@@ -1,0 +1,1904 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  AtmospherePreset,
+  CollisionBox,
+  ConeLightData,
+  ExplorerTelemetry,
+  LightAnchor,
+  StaticCarHeadlightRig,
+  WorldArtifact,
+} from '../types/world';
+import { formatStreetAddress, getCompassBearing } from '../utils/prng';
+import { AtmosphericAudioEngine } from './audioEngine';
+import { CityGenerator, GRID_STEP, createCityGenerator } from './cityGenerator';
+import { MaterialLibrary, createMaterialLibrary } from './materials';
+import {
+  RideableTrainState,
+  SUBWAY_CAR_OFFSETS,
+  SUBWAY_TRAIN_FLOOR_WORLD_Y,
+  SubwayTrainSystem,
+  createSubwayTrainSystem,
+} from './subwayTrainSystem';
+import {
+  KEY_LIGHT_DIR,
+  PointLightShadowData,
+  ShadowVolumeSystem,
+  computeConeBoundingSphere,
+} from './shadowVolumes';
+import { MoonSkySystem, createMoonSky } from './moonSky';
+import { PIER_MAX_X, PIER_MAX_Z, PIER_MIN_X, PIER_MIN_Z, TITANIC_SHIP_BOARDING_POS } from './titanicHarbor';
+import { ZeppelinFleet, createZeppelinFleet } from './zeppelinFleet';
+
+interface PresetConfig {
+  skyHex: number;
+  fogDensity: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  keyColor: number;
+  keyIntensity: number;
+  rimColor: number;
+  rimIntensity: number;
+  shadowTint: number;
+  shadowOpacity: number;
+}
+
+const PRESETS: Record<AtmospherePreset, PresetConfig> = {
+  dusk: {
+    skyHex: 0x070b14,
+    fogDensity: 0.0102,
+    hemiSky: 0x2a3b5c,
+    hemiGround: 0x090b10,
+    hemiIntensity: 0.25,
+    keyColor: 0xcfe2ff,
+    keyIntensity: 1.55,
+    rimColor: 0x3b5882,
+    rimIntensity: 0.42,
+    shadowTint: 0x050814,
+    shadowOpacity: 0.45,
+  },
+  midnight: {
+    skyHex: 0x03060d,
+    fogDensity: 0.0118,
+    hemiSky: 0x1b2b48,
+    hemiGround: 0x06070b,
+    hemiIntensity: 0.19,
+    keyColor: 0xd8e8ff,
+    keyIntensity: 1.45,
+    rimColor: 0x2e4a73,
+    rimIntensity: 0.38,
+    shadowTint: 0x02040a,
+    shadowOpacity: 0.42,
+  },
+  dawn: {
+    skyHex: 0x11121d,
+    fogDensity: 0.0092,
+    hemiSky: 0x3f435e,
+    hemiGround: 0x0f0d12,
+    hemiIntensity: 0.28,
+    keyColor: 0xd6e0fa,
+    keyIntensity: 1.50,
+    rimColor: 0x4b5c80,
+    rimIntensity: 0.44,
+    shadowTint: 0x080814,
+    shadowOpacity: 0.44,
+  },
+};
+
+export interface EngineCallbacks {
+  onTelemetry: (t: ExplorerTelemetry) => void;
+  onInspectArtifact: (artifact: WorldArtifact, intersection: string) => void;
+  onContextLost?: (lost: boolean) => void;
+}
+
+// Pre-allocated math helpers (zero GC inside animation loop)
+const _forward = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _handPos = new THREE.Vector3();
+const _handTarget = new THREE.Vector3();
+const _handDir = new THREE.Vector3();
+const _moveDir = new THREE.Vector3();
+const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _ndc = new THREE.Vector2(0, 0);
+const _centerNdc = new THREE.Vector2(0, 0);
+const _projScreenMatrix = new THREE.Matrix4();
+const _frustum = new THREE.Frustum();
+const _lightSphere = new THREE.Sphere();
+const _targetSkyColor = new THREE.Color();
+const _targetHemiSky = new THREE.Color();
+const _targetHemiGround = new THREE.Color();
+const _targetKeyColor = new THREE.Color();
+const _targetRimColor = new THREE.Color();
+
+const LIGHT_POOL_SIZE = 8;
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const probe = document.createElement('canvas');
+    const gl = probe.getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
+}
+
+export class ExplorationEngine {
+  private container: HTMLElement;
+  private callbacks: EngineCallbacks;
+  public audio: AtmosphericAudioEngine;
+
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private pmremTexture: THREE.Texture;
+
+  private mats: MaterialLibrary;
+  private city: CityGenerator;
+  private zeppelins: ZeppelinFleet;
+  private subwayTrains: SubwayTrainSystem;
+
+  private hemiLight: THREE.HemisphereLight;
+  private keyLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
+  private moonSky: MoonSkySystem;
+  private flashlight: THREE.SpotLight;
+  private flashlightTarget: THREE.Object3D;
+  private shadowVolumes: ShadowVolumeSystem;
+  private airshipGroups: THREE.Group[] = [];
+  private searchlightScratch: ConeLightData[] = [];
+  private airshipLightScratch: ConeLightData[] = [];
+  private trainHeadlightScratch: ConeLightData[] = [];
+  private carHeadlightScratch: StaticCarHeadlightRig[] = [];
+  private hotelInteriorLightScratch: ConeLightData[] = [];
+  private undergroundLightScratch: ConeLightData[] = [];
+  private lightPool: THREE.PointLight[] = [];
+  private pointLightScratch: PointLightShadowData[] = Array.from(
+    { length: LIGHT_POOL_SIZE },
+    () => ({
+      position: new THREE.Vector3(),
+      distance: 24,
+      decay: 1.6,
+      intensity: 0,
+    })
+  );
+  private topLightAnchors: Array<LightAnchor | null> = new Array(LIGHT_POOL_SIZE).fill(null);
+  private topLightDistSq = new Float64Array(LIGHT_POOL_SIZE);
+
+  private dustPoints: THREE.Points;
+  private dustBaseOffsets: Float32Array;
+
+  private currentPreset: AtmospherePreset = 'dusk';
+  private seed: number;
+
+  // Player & Camera state
+  private playerPos = new THREE.Vector3(0, 1.72, -32);
+  private velocity = new THREE.Vector3();
+  private yaw = 0; // Looking North (-Z) toward flagship hotel at (0, -70)
+  private pitch = 0.08;
+  private targetYaw = 0;
+  private targetPitch = 0.08;
+  private headBobPhase = 0;
+
+  private flashlightOn = true;
+  private flashlightLevel = 1;
+  private playerFlashlightData: ConeLightData = {
+    id: 'player_flashlight',
+    origin: new THREE.Vector3(),
+    direction: new THREE.Vector3(0, 0, -1),
+    cosInner: Math.cos((Math.PI / 5.4) * 0.52),
+    cosOuter: Math.cos(Math.PI / 5.4),
+    sinOuter: Math.sin(Math.PI / 5.4),
+    range: 48,
+    color: 0xffe0ad,
+    intensity: 0,
+    isUnderground: false,
+  };
+  private shadowVolumesOn = true;
+  private isExploring = false;
+  private isPausedByModal = false;
+  private isPointerLocked = false;
+  private isDraggingLook = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+
+  // Multi-touch look & virtual joystick state
+  private lookTouchId: number | null = null;
+  private touchStartX = 0;
+  private touchStartY = 0;
+  private lastTouchX = 0;
+  private lastTouchY = 0;
+  private touchStartTime = 0;
+  private touchMovedDist = 0;
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+
+  private keys: Record<string, boolean> = {};
+  private raycaster = new THREE.Raycaster();
+  private hoveredArtifact: WorldArtifact | null = null;
+  private discoveredIds = new Set<string>();
+
+  private frameId = 0;
+  private disposed = false;
+  private clock = new THREE.Clock();
+  private prevElapsed = 0;
+  private lastTelemetryTime = 0;
+  private lastStreamBx = 9999;
+  private lastStreamBz = 9999;
+  private ridingTrain: { lineZ: number; track: 0 | 1; trainId: number } | null = null;
+  private ridingTrainScratch: RideableTrainState = {
+    lineZ: 0,
+    track: 0,
+    trainId: 0,
+    dirSign: 1,
+    worldX: 0,
+    worldZ: 0,
+    doorOpen: 0,
+    speedNorm: 0,
+  };
+  private ridingAirship = false;
+  private airshipLocalPos = new THREE.Vector3(0, -11.0, 15.2);
+  private airshipZoneLabel = 'Flagship Airship · Observation Gondola';
+  private prevFlagshipYaw = 0;
+  private ridingAirshipEyeScratch = new THREE.Vector3();
+  private flagshipWorldPosScratch = new THREE.Vector3();
+
+  constructor(container: HTMLElement, seed: number, callbacks: EngineCallbacks) {
+    this.container = container;
+    this.seed = seed;
+    this.callbacks = callbacks;
+    this.audio = new AtmosphericAudioEngine();
+    this.isSoftwareGl = detectSoftwareWebGL();
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+      stencil: true,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+    );
+    this.renderer.setSize(width, height);
+    this.renderer.shadowMap.enabled = false;
+    this.renderer.domElement.style.touchAction = 'none';
+
+    const drawSize = new THREE.Vector2();
+    this.renderer.getDrawingBufferSize(drawSize);
+    this.shadowVolumes = new ShadowVolumeSystem(drawSize.x, drawSize.y);
+
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    const initPreset = PRESETS[this.currentPreset];
+    this.scene.background = new THREE.Color(initPreset.skyHex);
+    this.scene.fog = new THREE.FogExp2(initPreset.skyHex, initPreset.fogDensity);
+
+    // Mandatory studio environment map for metallic brass / copper / glass reflections,
+    // calibrated low so dark alleys stay moody while specular highlights stay vivid.
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.pmremTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.pmremTexture;
+    this.scene.environmentIntensity = 0.20;
+    pmremGenerator.dispose();
+
+    this.camera = new THREE.PerspectiveCamera(64, width / height, 0.12, 780);
+    this.camera.position.copy(this.playerPos);
+
+    // Three-point outdoor atmospheric lighting
+    this.hemiLight = new THREE.HemisphereLight(
+      initPreset.hemiSky,
+      initPreset.hemiGround,
+      initPreset.hemiIntensity
+    );
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(initPreset.keyColor, initPreset.keyIntensity);
+    this.keyLight.position.copy(KEY_LIGHT_DIR).multiplyScalar(110);
+    this.keyLight.castShadow = false;
+    this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
+
+    this.rimLight = new THREE.DirectionalLight(initPreset.rimColor, initPreset.rimIntensity);
+    this.rimLight.position.set(-KEY_LIGHT_DIR.x * 100, 68, -KEY_LIGHT_DIR.z * 100);
+    this.scene.add(this.rimLight);
+
+    this.moonSky = createMoonSky(KEY_LIGHT_DIR);
+    this.scene.add(this.moonSky.group);
+
+    // Handheld warm brass flashlight attached to camera view
+    this.flashlight = new THREE.SpotLight(0xffe0ad, 13, 48, Math.PI / 5.4, 0.48, 1.45);
+    this.flashlightTarget = new THREE.Object3D();
+    this.scene.add(this.flashlight);
+    this.scene.add(this.flashlightTarget);
+    this.flashlight.target = this.flashlightTarget;
+
+    // Fixed-size PointLight pool keeps Three.js NUM_POINT_LIGHTS shader count bounded at 8
+    for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
+      const pt = new THREE.PointLight(0xffb866, 0, 24, 1.6);
+      this.scene.add(pt);
+      this.lightPool.push(pt);
+    }
+
+    // Materials, Procedural City & Zeppelin Fleet
+    this.mats = createMaterialLibrary(this.renderer);
+    this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
+    this.scene.add(this.city.rootGroup);
+    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
+
+    this.zeppelins = createZeppelinFleet(this.mats);
+    this.scene.add(this.zeppelins.group);
+    this.airshipGroups = this.zeppelins.actors.map((a) => a.group);
+    this.shadowVolumes.setFlagshipInteriorTemplate(
+      this.zeppelins.getFlagshipInteriorTemplate()
+    );
+
+    this.subwayTrains = createSubwayTrainSystem(this.mats);
+    this.scene.add(this.subwayTrains.group);
+
+    // Atmospheric drifting dust/soot particles
+    const dustCount = 420;
+    const dustPos = new Float32Array(dustCount * 3);
+    this.dustBaseOffsets = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      this.dustBaseOffsets[i * 3] = (Math.random() - 0.5) * 65;
+      this.dustBaseOffsets[i * 3 + 1] = 0.4 + Math.random() * 18;
+      this.dustBaseOffsets[i * 3 + 2] = (Math.random() - 0.5) * 65;
+      dustPos[i * 3] = this.dustBaseOffsets[i * 3];
+      dustPos[i * 3 + 1] = this.dustBaseOffsets[i * 3 + 1];
+      dustPos[i * 3 + 2] = this.dustBaseOffsets[i * 3 + 2];
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    const dustMat = new THREE.PointsMaterial({
+      color: 0xd8cdb8,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.dustPoints = new THREE.Points(dustGeo, dustMat);
+    this.dustPoints.frustumCulled = false;
+    this.scene.add(this.dustPoints);
+
+    // Raycaster configured strictly for Layer 1 simplified artifact hitboxes
+    this.raycaster.layers.set(1);
+    this.raycaster.far = 7.5;
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.bindEvents();
+    this.startLoop();
+  }
+
+  private bindEvents(): void {
+    const canvas = this.renderer.domElement;
+
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('pointerlockerror', this.onPointerLockError);
+
+    canvas.addEventListener('mousedown', this.onCanvasMouseDown);
+    window.addEventListener('mousemove', this.onWindowMouseMove);
+    window.addEventListener('mouseup', this.onWindowMouseUp);
+    canvas.addEventListener('touchstart', this.onCanvasTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', this.onCanvasTouchMove, { passive: false });
+    canvas.addEventListener('touchend', this.onCanvasTouchEnd, { passive: false });
+    canvas.addEventListener('touchcancel', this.onCanvasTouchCancel);
+    canvas.addEventListener('webglcontextlost', this.onContextLost);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored);
+  }
+
+  private onResize = (): void => {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  };
+
+  private onContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.callbacks.onContextLost?.(true);
+  };
+
+  private onContextRestored = (): void => {
+    this.callbacks.onContextLost?.(false);
+  };
+
+  private onPointerLockChange = (): void => {
+    this.isPointerLocked = document.pointerLockElement === this.renderer.domElement;
+    this.emitTelemetryNow();
+  };
+
+  private onPointerLockError = (): void => {
+    this.isPointerLocked = false;
+  };
+
+  private onCanvasMouseDown = (e: MouseEvent): void => {
+    if (!this.isExploring || this.isPausedByModal) return;
+    this.audio.initAndStart();
+
+    // If clicking directly while unlocked and hovering an artifact, inspect it!
+    if (!this.isPointerLocked && this.hoveredArtifact) {
+      this.inspectHoveredArtifact();
+      return;
+    }
+
+    // If pointer locked, clicking inspects hovered artifact
+    if (this.isPointerLocked && this.hoveredArtifact) {
+      this.inspectHoveredArtifact();
+      return;
+    }
+
+    // Start drag-to-look AND attempt pointer lock on double/clean click
+    this.isDraggingLook = true;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+  };
+
+  private onWindowMouseMove = (e: MouseEvent): void => {
+    if (!this.isExploring || this.isPausedByModal) return;
+
+    if (this.isPointerLocked) {
+      const sens = 0.0021;
+      this.targetYaw -= e.movementX * sens;
+      this.targetPitch = THREE.MathUtils.clamp(
+        this.targetPitch - e.movementY * sens,
+        -1.32,
+        1.38
+      );
+      _ndc.set(0, 0);
+    } else {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      _ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      _ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      if (this.isDraggingLook) {
+        const dx = e.clientX - this.lastPointerX;
+        const dy = e.clientY - this.lastPointerY;
+        this.lastPointerX = e.clientX;
+        this.lastPointerY = e.clientY;
+        const dragSens = 0.0042;
+        this.targetYaw -= dx * dragSens;
+        this.targetPitch = THREE.MathUtils.clamp(
+          this.targetPitch - dy * dragSens,
+          -1.32,
+          1.38
+        );
+      }
+    }
+  };
+
+  private onWindowMouseUp = (): void => {
+    this.isDraggingLook = false;
+  };
+
+  private onCanvasTouchStart = (e: TouchEvent): void => {
+    if (!this.isExploring || this.isPausedByModal) return;
+    e.preventDefault();
+    this.audio.initAndStart();
+
+    if (this.lookTouchId === null && e.changedTouches.length > 0) {
+      const t = e.changedTouches[0];
+      this.lookTouchId = t.identifier;
+      this.touchStartX = t.clientX;
+      this.touchStartY = t.clientY;
+      this.lastTouchX = t.clientX;
+      this.lastTouchY = t.clientY;
+      this.touchStartTime = performance.now();
+      this.touchMovedDist = 0;
+
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      _ndc.x = ((t.clientX - rect.left) / rect.width) * 2 - 1;
+      _ndc.y = -((t.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+  };
+
+  private onCanvasTouchMove = (e: TouchEvent): void => {
+    if (!this.isExploring || this.isPausedByModal || this.lookTouchId === null) return;
+    e.preventDefault();
+
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === this.lookTouchId) {
+        const dx = t.clientX - this.lastTouchX;
+        const dy = t.clientY - this.lastTouchY;
+        this.lastTouchX = t.clientX;
+        this.lastTouchY = t.clientY;
+        this.touchMovedDist += Math.hypot(dx, dy);
+
+        const touchSens = 0.0048;
+        this.targetYaw -= dx * touchSens;
+        this.targetPitch = THREE.MathUtils.clamp(
+          this.targetPitch - dy * touchSens,
+          -1.32,
+          1.38
+        );
+
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        _ndc.x = ((t.clientX - rect.left) / rect.width) * 2 - 1;
+        _ndc.y = -((t.clientY - rect.top) / rect.height) * 2 + 1;
+        break;
+      }
+    }
+  };
+
+  private onCanvasTouchEnd = (e: TouchEvent): void => {
+    if (this.lookTouchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === this.lookTouchId) {
+        const elapsedMs = performance.now() - this.touchStartTime;
+        if (this.isExploring && !this.isPausedByModal && this.touchMovedDist < 14 && elapsedMs < 300) {
+          // Tap-to-inspect: raycast at tapped point or inspect hovered artifact
+          const rect = this.renderer.domElement.getBoundingClientRect();
+          _ndc.x = ((t.clientX - rect.left) / rect.width) * 2 - 1;
+          _ndc.y = -((t.clientY - rect.top) / rect.height) * 2 + 1;
+          this.updateRaycasting();
+          if (this.hoveredArtifact) {
+            this.inspectHoveredArtifact();
+          }
+          // Reset ray origin to screen center after tap
+          _ndc.set(0, 0);
+        }
+        this.lookTouchId = null;
+        break;
+      }
+    }
+  };
+
+  private onCanvasTouchCancel = (e: TouchEvent): void => {
+    if (this.lookTouchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === this.lookTouchId) {
+        this.lookTouchId = null;
+        break;
+      }
+    }
+  };
+
+  public setTouchMove(x: number, y: number): void {
+    this.touchMoveX = THREE.MathUtils.clamp(x, -1, 1);
+    this.touchMoveY = THREE.MathUtils.clamp(y, -1, 1);
+  }
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    this.keys[e.code] = true;
+    if (!this.isExploring || this.isPausedByModal) return;
+
+    if (e.code === 'KeyF') {
+      this.toggleFlashlight();
+    } else if (e.code === 'KeyV') {
+      this.toggleShadowVolumes();
+    } else if (e.code === 'KeyB') {
+      this.toggleBoardLowAirship();
+    } else if (e.code === 'KeyE') {
+      if (this.hoveredArtifact) {
+        this.inspectHoveredArtifact();
+      }
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent): void => {
+    this.keys[e.code] = false;
+  };
+
+  public enterExploration(lockMouse = true): void {
+    this.isExploring = true;
+    this.isPausedByModal = false;
+    this.audio.initAndStart();
+    if (lockMouse && this.renderer.domElement.requestPointerLock) {
+      try {
+        const res = this.renderer.domElement.requestPointerLock() as unknown;
+        if (res && typeof (res as Promise<void>).catch === 'function') {
+          (res as Promise<void>).catch(() => {});
+        }
+      } catch {
+        // Fallback drag-to-look remains active automatically
+      }
+    }
+  }
+
+  public requestPointerLock(): void {
+    if (!this.isExploring || this.isPausedByModal) return;
+    try {
+      const res = this.renderer.domElement.requestPointerLock?.() as unknown;
+      if (res && typeof (res as Promise<void>).catch === 'function') {
+        (res as Promise<void>).catch(() => {});
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  public setModalPaused(paused: boolean): void {
+    this.isPausedByModal = paused;
+    if (paused && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    if (paused) {
+      this.keys = {};
+      this.isDraggingLook = false;
+      this.lookTouchId = null;
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+    }
+  }
+
+  public toggleFlashlight(): boolean {
+    this.flashlightOn = !this.flashlightOn;
+    this.audio.playFlashlightClick();
+    this.emitTelemetryNow();
+    return this.flashlightOn;
+  }
+
+  public toggleShadowVolumes(): boolean {
+    this.shadowVolumesOn = !this.shadowVolumesOn;
+    this.audio.playFlashlightClick();
+    this.emitTelemetryNow();
+    return this.shadowVolumesOn;
+  }
+
+  public setAtmospherePreset(preset: AtmospherePreset): void {
+    this.currentPreset = preset;
+  }
+
+  public regenerateCity(newSeed: number): void {
+    this.seed = newSeed;
+    this.shadowVolumes.detachStaticCityRoot(this.city.shadowVolumeRoot);
+    this.scene.remove(this.city.rootGroup);
+    this.city.dispose();
+
+    this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
+    this.scene.add(this.city.rootGroup);
+    this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
+
+    this.playerPos.set(0, 1.72, -32);
+    this.velocity.set(0, 0, 0);
+    this.ridingTrain = null;
+    this.ridingAirship = false;
+    this.yaw = 0;
+    this.targetYaw = 0;
+    this.pitch = 0.08;
+    this.targetPitch = 0.08;
+    this.lastStreamBx = 9999;
+    this.lastStreamBz = 9999;
+    this.discoveredIds.clear();
+
+    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    this.emitTelemetryNow();
+  }
+
+  public teleportToNearestHotel(): void {
+    const dest = this.city.findNearestHotelEntrance(this.playerPos.x, this.playerPos.z);
+    if (dest) {
+      this.playerPos.copy(dest);
+      this.velocity.set(0, 0, 0);
+      this.ridingTrain = null;
+      this.ridingAirship = false;
+      this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+      this.emitTelemetryNow();
+    }
+  }
+
+  public teleportToNearestSubway(): void {
+    const dest = this.city.findNearestSubwayEntrance(this.playerPos.x, this.playerPos.z);
+    if (dest) {
+      this.playerPos.copy(dest.position);
+      this.yaw = dest.yaw;
+      this.targetYaw = dest.yaw;
+      this.pitch = -0.12;
+      this.targetPitch = -0.12;
+      this.velocity.set(0, 0, 0);
+      this.ridingTrain = null;
+      this.ridingAirship = false;
+      this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+      this.emitTelemetryNow();
+    }
+  }
+
+  public teleportToShip(): void {
+    this.playerPos.set(
+      TITANIC_SHIP_BOARDING_POS.x,
+      TITANIC_SHIP_BOARDING_POS.y,
+      TITANIC_SHIP_BOARDING_POS.z
+    );
+    this.yaw = TITANIC_SHIP_BOARDING_POS.yaw;
+    this.targetYaw = TITANIC_SHIP_BOARDING_POS.yaw;
+    this.pitch = 0.04;
+    this.targetPitch = 0.04;
+    this.velocity.set(0, 0, 0);
+    this.ridingTrain = null;
+    this.ridingAirship = false;
+    this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+    this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    this.emitTelemetryNow();
+  }
+
+  public toggleBoardLowAirship(): void {
+    if (this.ridingAirship) {
+      this.ridingAirship = false;
+      this.velocity.set(0, 0, 0);
+      this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
+      const fx = this.flagshipWorldPosScratch.x;
+      const fz = this.flagshipWorldPosScratch.z;
+      this.city.updateAroundPlayer(fx, fz);
+
+      let landed = false;
+      const radii = [0, 12, 24, 36, 48];
+      for (let rIdx = 0; rIdx < radii.length && !landed; rIdx++) {
+        const rad = radii[rIdx];
+        const steps = rad === 0 ? 1 : 8;
+        for (let s = 0; s < steps; s++) {
+          const ang = (s / steps) * Math.PI * 2;
+          const cx = fx + Math.cos(ang) * rad;
+          const cz = fz + Math.sin(ang) * rad;
+          const gy = this.city.getGroundHeightAt(cx, cz, 0);
+          if (gy < -0.3 || gy > 2.5) continue;
+          const colliders = this.city.getCollidersNear(cx, cz);
+          if (!this.collidesXZ(cx, cz, 0.78, colliders, gy, gy + 1.84)) {
+            this.playerPos.set(cx, gy + 1.72, cz);
+            landed = true;
+            break;
+          }
+        }
+      }
+      if (!landed) {
+        const hotelDest = this.city.findNearestHotelEntrance(fx, fz);
+        if (hotelDest) {
+          this.playerPos.copy(hotelDest);
+        } else {
+          this.playerPos.set(fx, 1.72, fz);
+        }
+      }
+      this.pitch = 0.08;
+      this.targetPitch = 0.08;
+      this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+      this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+      this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+      this.emitTelemetryNow();
+      return;
+    }
+
+    this.ridingTrain = null;
+    this.ridingAirship = true;
+    this.velocity.set(0, 0, 0);
+    this.zeppelins.getFlagshipBoardingLocalPos(this.airshipLocalPos);
+    this.prevFlagshipYaw = this.zeppelins.getFlagshipYaw();
+    this.yaw = this.prevFlagshipYaw + Math.PI;
+    this.targetYaw = this.yaw;
+    this.pitch = -0.14;
+    this.targetPitch = -0.14;
+    this.airshipZoneLabel = 'Flagship Airship · Observation Gondola';
+    this.zeppelins.computeFlagshipEyeWorld(this.airshipLocalPos, 0, 0, this.playerPos);
+    this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+    this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    this.emitTelemetryNow();
+  }
+
+  public inspectHoveredArtifact(): void {
+    if (!this.hoveredArtifact) return;
+    const art = this.hoveredArtifact;
+    art.discovered = true;
+    this.discoveredIds.add(art.instanceId);
+    if (art.lightAnchor) {
+      art.lightAnchor.baseIntensity = 1.6;
+    }
+    this.audio.playDiscoveryChime();
+    const bx = Math.round(this.playerPos.x / GRID_STEP);
+    const bz = Math.round(this.playerPos.z / GRID_STEP);
+    const addr = formatStreetAddress(bx, bz);
+    this.callbacks.onInspectArtifact(art, addr.intersection);
+    this.emitTelemetryNow();
+  }
+
+  private getTrainCorridorHalfWidth(trainRelX: number): number {
+    // Narrow to accordion gangway bellows width between cars (-11.12, 0, +11.12)
+    const joins = [-11.12, 0, 11.12];
+    for (let i = 0; i < joins.length; i++) {
+      if (Math.abs(trainRelX - joins[i]) < 0.78) {
+        return 0.40;
+      }
+    }
+    return 0.84;
+  }
+
+  private resolveMovement(delta: number, elapsed: number): number {
+    // Carry player smoothly with any boarded IRT train prior to walking displacement
+    if (this.ridingTrain) {
+      const carryDx = this.subwayTrains.getLocalTrainDeltaX(
+        this.ridingTrain.lineZ,
+        this.ridingTrain.track,
+        this.ridingTrain.trainId,
+        this.prevElapsed,
+        elapsed
+      );
+      this.playerPos.x += carryDx;
+    }
+
+    const keyForward = Number(Boolean(this.keys['KeyW'] || this.keys['ArrowUp'])) -
+      Number(Boolean(this.keys['KeyS'] || this.keys['ArrowDown']));
+    const keyRight = Number(Boolean(this.keys['KeyD'] || this.keys['ArrowRight'])) -
+      Number(Boolean(this.keys['KeyA'] || this.keys['ArrowLeft']));
+
+    const moveForward = THREE.MathUtils.clamp(keyForward + this.touchMoveY, -1, 1);
+    const moveRight = THREE.MathUtils.clamp(keyRight + this.touchMoveX, -1, 1);
+
+    const stickMag = Math.hypot(this.touchMoveX, this.touchMoveY);
+    const isBrisk =
+      Boolean(this.keys['ShiftLeft'] || this.keys['ShiftRight']) || stickMag > 0.85;
+    const maxSpeed = isBrisk ? 9.2 : 5.4;
+
+    _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
+    _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
+
+    _moveDir.set(0, 0, 0);
+    if (Math.abs(moveForward) > 0.01) _moveDir.addScaledVector(_forward, moveForward);
+    if (Math.abs(moveRight) > 0.01) _moveDir.addScaledVector(_right, moveRight);
+
+    const dirLen = _moveDir.length();
+    if (dirLen > 1) _moveDir.divideScalar(dirLen);
+
+    const targetVx = _moveDir.x * maxSpeed;
+    const targetVz = _moveDir.z * maxSpeed;
+    this.velocity.x = THREE.MathUtils.damp(this.velocity.x, targetVx, 10, delta);
+    this.velocity.z = THREE.MathUtils.damp(this.velocity.z, targetVz, 10, delta);
+
+    if (this.ridingAirship) {
+      const rideState = this.zeppelins.resolveFlagshipMovement(
+        this.airshipLocalPos,
+        this.velocity.x,
+        this.velocity.z,
+        delta,
+        this.ridingAirshipEyeScratch
+      );
+      this.airshipZoneLabel = rideState.zoneLabel;
+      this.playerPos.copy(this.ridingAirshipEyeScratch);
+      return Math.hypot(this.velocity.x, this.velocity.z);
+    }
+
+    const colliders = this.city.getCollidersNear(this.playerPos.x, this.playerPos.z);
+    const radius = 0.55;
+    const footY = this.playerPos.y - 1.72;
+    const headY = this.playerPos.y + 0.12;
+
+    if (this.ridingTrain) {
+      const state = this.subwayTrains.getLocalTrainStateById(
+        this.ridingTrain.lineZ,
+        this.ridingTrain.track,
+        this.ridingTrain.trainId,
+        elapsed,
+        this.ridingTrainScratch
+      );
+      const exitSign = this.ridingTrain.track === 0 ? -1 : 1;
+      const nearestStX = Math.round(state.worldX / 140) * 140;
+      const atPlatform = Math.abs(state.worldX - nearestStX) < 0.8;
+      const curRelX = this.playerPos.x - state.worldX;
+      const curRelZ = this.playerPos.z - state.worldZ;
+      const openDoor = atPlatform
+        ? this.subwayTrains.isTrainOpenDoorAt(curRelX, state.doorOpen)
+        : null;
+
+      // Safety resolve if doors close while player lingers on doorway sill
+      if (openDoor === null && exitSign * curRelZ > 0.84) {
+        if (exitSign * curRelZ <= 1.45) {
+          this.playerPos.z = state.worldZ + exitSign * 0.84;
+        } else {
+          this.playerPos.z = state.lineZ + (this.ridingTrain.track === 0 ? 4.48 : 14.32);
+          this.ridingTrain = null;
+        }
+      }
+
+      if (this.ridingTrain) {
+        const nextX = THREE.MathUtils.clamp(
+          this.playerPos.x + this.velocity.x * delta,
+          state.worldX - 21.35,
+          state.worldX + 21.35
+        );
+        const nextRelX = nextX - state.worldX;
+        const halfZNext = this.getTrainCorridorHalfWidth(nextRelX);
+
+        let allowX = Math.abs(curRelZ) <= halfZNext;
+        if (exitSign * curRelZ > 0.84 && openDoor !== null) {
+          allowX = Math.abs(nextRelX - openDoor) <= 0.36;
+        }
+        if (allowX) {
+          this.playerPos.x = nextX;
+        } else {
+          this.velocity.x = 0;
+        }
+
+        const clampedRelX = this.playerPos.x - state.worldX;
+        const halfZCur = this.getTrainCorridorHalfWidth(clampedRelX);
+        const nextZ = this.playerPos.z + this.velocity.z * delta;
+        const nextRelZ = nextZ - state.worldZ;
+
+        const minRelZ = this.ridingTrain.track === 0 && openDoor !== null ? -2.35 : -halfZCur;
+        const maxRelZ = this.ridingTrain.track === 1 && openDoor !== null ? 2.35 : halfZCur;
+        const clampedZ = THREE.MathUtils.clamp(
+          nextZ,
+          state.worldZ + minRelZ,
+          state.worldZ + maxRelZ
+        );
+
+        if (
+          (nextRelZ > maxRelZ && (this.ridingTrain.track !== 1 || openDoor === null)) ||
+          (nextRelZ < minRelZ && (this.ridingTrain.track !== 0 || openDoor === null))
+        ) {
+          this.velocity.z = 0;
+        }
+        this.playerPos.z = clampedZ;
+
+        // Disembark smoothly onto adjacent station platform once clear onto platform slab
+        if (exitSign * (this.playerPos.z - state.worldZ) > 1.75) {
+          this.ridingTrain = null;
+        }
+      }
+
+      if (this.ridingTrain) {
+        const targetEyeY = SUBWAY_TRAIN_FLOOR_WORLD_Y + 1.72;
+        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+        return Math.hypot(this.velocity.x, this.velocity.z);
+      }
+    }
+
+    // Standard city/platform movement with dynamic platform-edge safety & open-door train boarding
+    const stations = this.city.getActiveSubwayZones();
+    const nearLineZ = Math.round(this.playerPos.z / 140) * 140;
+    const localPlatformZ = this.playerPos.z - nearLineZ;
+    const onSubwayLevel = footY < -4.5 && footY > -7.2;
+    const onNorthEdge = onSubwayLevel && localPlatformZ > 3.5 && localPlatformZ < 8.0;
+    const onSouthEdge = onSubwayLevel && localPlatformZ > 10.8 && localPlatformZ < 15.3;
+    const onPlatformEdge = onNorthEdge || onSouthEdge;
+
+    const boardableTrain = onPlatformEdge
+      ? this.subwayTrains.findStopOrBoardingTrainNear(
+          this.playerPos.x,
+          this.playerPos.z,
+          elapsed,
+          stations,
+          this.ridingTrainScratch
+        )
+      : null;
+
+    const nextX = this.playerPos.x + this.velocity.x * delta;
+    let allowX = !this.collidesXZ(nextX, this.playerPos.z, radius, colliders, footY, headY);
+    if (
+      allowX &&
+      ((onNorthEdge && localPlatformZ > 4.55) || (onSouthEdge && localPlatformZ < 14.25))
+    ) {
+      const doorCenter =
+        boardableTrain !== null
+          ? this.subwayTrains.isTrainOpenDoorAt(
+              nextX - boardableTrain.worldX,
+              boardableTrain.doorOpen
+            )
+          : null;
+      if (doorCenter === null) allowX = false;
+    }
+    if (allowX) {
+      this.playerPos.x = nextX;
+    } else {
+      this.velocity.x = 0;
+    }
+
+    let nextZ = this.playerPos.z + this.velocity.z * delta;
+    if (onNorthEdge && nextZ > nearLineZ + 4.50) {
+      const doorCenter =
+        boardableTrain !== null && boardableTrain.track === 0
+          ? this.subwayTrains.isTrainOpenDoorAt(
+              this.playerPos.x - boardableTrain.worldX,
+              boardableTrain.doorOpen
+            )
+          : null;
+      if (
+        doorCenter !== null &&
+        Math.abs(this.playerPos.x - (boardableTrain!.worldX + doorCenter)) <= 0.42
+      ) {
+        // Walk cleanly across level platform gap into Track 0 car interior
+        nextZ = Math.min(nextZ, boardableTrain!.worldZ + 0.84);
+        if (nextZ >= boardableTrain!.worldZ - 1.48) {
+          this.ridingTrain = {
+            lineZ: boardableTrain!.lineZ,
+            track: 0,
+            trainId: boardableTrain!.trainId,
+          };
+        }
+      } else {
+        // Hold behind yellow platform edge safety curb when no open door is aligned
+        nextZ = Math.min(nextZ, nearLineZ + 4.50);
+        this.velocity.z = 0;
+      }
+    } else if (onSouthEdge && nextZ < nearLineZ + 14.30) {
+      const doorCenter =
+        boardableTrain !== null && boardableTrain.track === 1
+          ? this.subwayTrains.isTrainOpenDoorAt(
+              this.playerPos.x - boardableTrain.worldX,
+              boardableTrain.doorOpen
+            )
+          : null;
+      if (
+        doorCenter !== null &&
+        Math.abs(this.playerPos.x - (boardableTrain!.worldX + doorCenter)) <= 0.42
+      ) {
+        // Walk cleanly across level platform gap into Track 1 car interior
+        nextZ = Math.max(nextZ, boardableTrain!.worldZ - 0.84);
+        if (nextZ <= boardableTrain!.worldZ + 1.48) {
+          this.ridingTrain = {
+            lineZ: boardableTrain!.lineZ,
+            track: 1,
+            trainId: boardableTrain!.trainId,
+          };
+        }
+      } else {
+        // Hold behind yellow south platform safety curb when no open door is aligned
+        nextZ = Math.max(nextZ, nearLineZ + 14.30);
+        this.velocity.z = 0;
+      }
+    }
+
+    if (!this.collidesXZ(this.playerPos.x, nextZ, radius, colliders, footY, headY)) {
+      this.playerPos.z = nextZ;
+    } else {
+      this.velocity.z = 0;
+    }
+
+    // Smooth elevation tracking for sidewalks, lobby floors, subway stairs, and station platforms
+    const groundY =
+      this.ridingTrain || onPlatformEdge
+        ? SUBWAY_TRAIN_FLOOR_WORLD_Y
+        : this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, footY);
+    const targetEyeY = groundY + 1.72;
+    this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+
+    return Math.hypot(this.velocity.x, this.velocity.z);
+  }
+
+  private collidesXZ(
+    x: number,
+    z: number,
+    r: number,
+    boxes: CollisionBox[],
+    footY: number,
+    headY: number
+  ): boolean {
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      const minY = b.minY ?? -0.5;
+      if (b.maxY < footY + 0.38 || minY > headY) continue;
+      if (x + r > b.minX && x - r < b.maxX && z + r > b.minZ && z - r < b.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private updateRaycasting(): void {
+    const artifacts = this.city.getAllArtifacts();
+    const hitMeshes: THREE.Object3D[] = [];
+    for (let i = 0; i < artifacts.length; i++) {
+      const art = artifacts[i];
+      const hotelKey = art.lightAnchor?.hotelKey;
+      if (hotelKey && !this.city.isHotelInteriorVisible(hotelKey)) continue;
+      if (Math.abs(art.worldPosition.y - this.playerPos.y) > 3.2) continue;
+      if (art.worldPosition.distanceToSquared(this.playerPos) < 64) {
+        hitMeshes.push(art.hitMesh);
+      }
+    }
+
+    if (hitMeshes.length === 0) {
+      this.hoveredArtifact = null;
+      return;
+    }
+
+    const rayOrigin = this.isPointerLocked ? _centerNdc : _ndc;
+    this.raycaster.setFromCamera(rayOrigin, this.camera);
+    const hits = this.raycaster.intersectObjects(hitMeshes, false);
+
+    if (hits.length > 0) {
+      this.hoveredArtifact = (hits[0].object.userData.artifact as WorldArtifact) || null;
+    } else {
+      // Also allow proximity auto-focus within 2.5m if looking generally toward it
+      let closest: WorldArtifact | null = null;
+      let minDist = 6.25;
+      for (let i = 0; i < artifacts.length; i++) {
+        const art = artifacts[i];
+        const hotelKey = art.lightAnchor?.hotelKey;
+        if (hotelKey && !this.city.isHotelInteriorVisible(hotelKey)) continue;
+        if (Math.abs(art.worldPosition.y - this.playerPos.y) > 3.2) continue;
+        const d2 = art.worldPosition.distanceToSquared(this.playerPos);
+        if (d2 < minDist) {
+          minDist = d2;
+          closest = art;
+        }
+      }
+      this.hoveredArtifact = closest;
+    }
+  }
+
+  private updateAtmosphere(delta: number): void {
+    const p = PRESETS[this.currentPreset];
+    _targetSkyColor.setHex(p.skyHex);
+    _targetHemiSky.setHex(p.hemiSky);
+    _targetHemiGround.setHex(p.hemiGround);
+    _targetKeyColor.setHex(p.keyColor);
+    _targetRimColor.setHex(p.rimColor);
+
+    const lambda = 2.6;
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.lerp(_targetSkyColor, 1 - Math.exp(-lambda * delta));
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.lerp(_targetSkyColor, 1 - Math.exp(-lambda * delta));
+      this.scene.fog.density = THREE.MathUtils.damp(
+        this.scene.fog.density,
+        p.fogDensity,
+        lambda,
+        delta
+      );
+    }
+
+    const exteriorLightScale = THREE.MathUtils.clamp((this.playerPos.y + 3.4) / 2.6, 0, 1);
+    const hemiFloor = 0.14;
+    const envFloor = 0.055;
+
+    this.hemiLight.color.lerp(_targetHemiSky, 1 - Math.exp(-lambda * delta));
+    this.hemiLight.groundColor.lerp(_targetHemiGround, 1 - Math.exp(-lambda * delta));
+    this.hemiLight.intensity = THREE.MathUtils.damp(
+      this.hemiLight.intensity,
+      p.hemiIntensity * (hemiFloor + (1 - hemiFloor) * exteriorLightScale),
+      lambda,
+      delta
+    );
+
+    this.keyLight.color.lerp(_targetKeyColor, 1 - Math.exp(-lambda * delta));
+    this.keyLight.intensity = THREE.MathUtils.damp(
+      this.keyLight.intensity,
+      p.keyIntensity * exteriorLightScale,
+      lambda,
+      delta
+    );
+    this.rimLight.color.lerp(_targetRimColor, 1 - Math.exp(-lambda * delta));
+    this.rimLight.intensity = THREE.MathUtils.damp(
+      this.rimLight.intensity,
+      p.rimIntensity * exteriorLightScale,
+      lambda,
+      delta
+    );
+    this.scene.environmentIntensity = THREE.MathUtils.damp(
+      this.scene.environmentIntensity,
+      envFloor + (0.20 - envFloor) * exteriorLightScale,
+      lambda,
+      delta
+    );
+  }
+
+  private emitTelemetryNow(): void {
+    const bx = Math.round(this.playerPos.x / GRID_STEP);
+    const bz = Math.round(this.playerPos.z / GRID_STEP);
+    const addr = formatStreetAddress(bx, bz);
+    const block = this.city.getBlockAt(this.playerPos.x, this.playerPos.z);
+
+    let nearestZepp = Infinity;
+    for (let i = 0; i < this.zeppelins.actors.length; i++) {
+      const d = this.zeppelins.actors[i].group.position.distanceTo(this.playerPos);
+      if (d < nearestZepp) nearestZepp = d;
+    }
+
+    let landmarkLabel = block ? block.name : addr.district;
+    if (this.ridingAirship) {
+      landmarkLabel = this.airshipZoneLabel;
+    } else if (this.ridingTrain) {
+      const state = this.subwayTrains.getLocalTrainStateById(
+        this.ridingTrain.lineZ,
+        this.ridingTrain.track,
+        this.ridingTrain.trainId,
+        this.prevElapsed,
+        this.ridingTrainScratch
+      );
+      const dirLabel = state.dirSign > 0 ? 'Eastbound' : 'Westbound';
+      const localCarX = (this.playerPos.x - state.worldX) * state.dirSign;
+      let carNum = 1;
+      let bestDist = Infinity;
+      for (let i = 0; i < SUBWAY_CAR_OFFSETS.length; i++) {
+        const d = Math.abs(localCarX - SUBWAY_CAR_OFFSETS[i]);
+        if (d < bestDist) {
+          bestDist = d;
+          carNum = i + 1;
+        }
+      }
+      if (state.speedNorm < 0.02 && block?.subwayStation) {
+        const doorMsg = state.doorOpen > 0.58 ? 'Doors Open' : 'Boarding';
+        landmarkLabel = `${block.subwayStation.stationName} · IRT ${dirLabel} Car ${carNum}/4 (${doorMsg})`;
+      } else {
+        landmarkLabel = `IRT ${dirLabel} · Car ${carNum}/4`;
+      }
+    } else if (this.playerPos.y < -1.0 && block?.subwayStation) {
+      landmarkLabel =
+        this.playerPos.y < -7.5
+          ? `${block.subwayStation.stationName} · Transfer Underpass`
+          : `${block.subwayStation.stationName} · Subway`;
+    } else if (
+      this.playerPos.y < -1.0 &&
+      Math.abs(bx) % 2 === 0 &&
+      Math.abs(bz) % 2 === 1
+    ) {
+      landmarkLabel = 'IRT Transfer Corridor · Line N–S';
+    } else if (
+      this.playerPos.x >= -27.5 &&
+      this.playerPos.x <= 4.0 &&
+      this.playerPos.z >= 115 &&
+      this.playerPos.z <= 386 &&
+      this.playerPos.y >= 1.5
+    ) {
+      const s = this.playerPos.z - 250.0;
+      const sx = this.playerPos.x - -12.5;
+      if (this.playerPos.x > 1.2) {
+        landmarkLabel = 'RMS Titanic · White Star Boarding Gangway';
+      } else if (this.playerPos.y >= 20.4) {
+        landmarkLabel =
+          s >= -27.2 && s <= -13.2 && Math.abs(sx) <= 7.4
+            ? 'RMS Titanic · Boat Deck Dome Vestibule'
+            : 'RMS Titanic · Boat Deck Promenade';
+      } else if (this.playerPos.y >= 16.5) {
+        if (s < -39.0) {
+          landmarkLabel = 'RMS Titanic · A-Deck Fore Observation Deck';
+        } else if (s > -5.0 || Math.abs(sx) > 10.2) {
+          landmarkLabel = 'RMS Titanic · A-Deck Exterior Promenade';
+        } else {
+          landmarkLabel = 'RMS Titanic · A-Deck Dome Gallery';
+        }
+      } else if (this.playerPos.y >= 12.6) {
+        if (s < -93.0) {
+          landmarkLabel = 'RMS Titanic · Forecastle Bow Deck';
+        } else if (s < -62.0) {
+          landmarkLabel = 'RMS Titanic · Forward Well Deck';
+        } else if (s < -44.0) {
+          landmarkLabel = 'RMS Titanic · B-Deck Fore Promenade';
+        } else if (s > 106.0) {
+          landmarkLabel = 'RMS Titanic · Poop Stern Deck';
+        } else if (s > 59.5) {
+          landmarkLabel = 'RMS Titanic · Aft Well Deck';
+        } else if (s > 2.0) {
+          landmarkLabel = 'RMS Titanic · B-Deck Aft Promenade';
+        } else {
+          landmarkLabel =
+            s >= -13.0 ? 'RMS Titanic · B-Deck Café Parisien' : 'RMS Titanic · B-Deck Gallery';
+        }
+      } else if (this.playerPos.y >= 8.4) {
+        landmarkLabel = 'RMS Titanic · C-Deck Grand Staircase Mezzanine';
+      } else if (this.playerPos.y >= 6.2) {
+        landmarkLabel = 'RMS Titanic · Grand Staircase Clock Landing';
+      } else if (s >= -12.5) {
+        landmarkLabel = 'RMS Titanic · D-Deck First-Class Dining Saloon';
+      } else if (Math.abs(sx) <= 7.2 && s >= -36 && s <= -13) {
+        landmarkLabel = 'RMS Titanic · Grand Staircase Atrium';
+      } else {
+        landmarkLabel = 'RMS Titanic · D-Deck Boarding Reception';
+      }
+    } else if (
+      this.playerPos.x >= PIER_MIN_X &&
+      this.playerPos.x <= PIER_MAX_X &&
+      this.playerPos.z >= PIER_MIN_Z &&
+      this.playerPos.z <= PIER_MAX_Z
+    ) {
+      if (this.playerPos.z < 165) {
+        landmarkLabel = 'Pier 54 · RMS Titanic Bow';
+      } else if (this.playerPos.z < 295) {
+        landmarkLabel = 'Pier 54 · RMS Titanic Gangways';
+      } else {
+        landmarkLabel = 'Pier 54 · RMS Titanic Stern';
+      }
+    } else if (block?.kind === 'hotel' && this.city.isHotelInteriorVisible(block.key)) {
+      if (this.playerPos.y >= 16.8) {
+        landmarkLabel = `${block.name} · Floor 4 · Penthouse`;
+      } else if (this.playerPos.y >= 11.8) {
+        landmarkLabel = `${block.name} · Floor 3 · Ballroom`;
+      } else if (this.playerPos.y >= 6.6) {
+        landmarkLabel = `${block.name} · Floor 2 · Mezzanine`;
+      } else if (this.playerPos.y >= 4.0) {
+        landmarkLabel = `${block.name} · Grand Stair Landing`;
+      }
+    }
+
+    this.callbacks.onTelemetry({
+      intersection: addr.intersection,
+      districtLabel: addr.district,
+      bearingLabel: getCompassBearing(this.yaw),
+      nearestLandmark: landmarkLabel,
+      nearestZeppelinDist: this.ridingAirship ? 0 : Math.round(nearestZepp),
+      discoveredCount: this.discoveredIds.size,
+      totalSeenInWorld: this.city.getAllArtifacts().length,
+      flashlightOn: this.flashlightOn,
+      shadowVolumesOn: this.shadowVolumesOn,
+      ridingAirship: this.ridingAirship,
+      isPointerLocked: this.isPointerLocked,
+      hoveredArtifact: this.hoveredArtifact,
+    });
+  }
+
+  private tick = (): void => {
+    if (this.disposed) return;
+
+    const delta = Math.min(this.clock.getDelta(), 0.08);
+    const elapsed = this.clock.getElapsedTime();
+
+    let speed = 0;
+    if (!this.isExploring) {
+      // Gentle atmospheric title-screen vista slowly panning up toward hotel & Zeppelins
+      this.yaw = Math.sin(elapsed * 0.14) * 0.24;
+      this.pitch = 0.22 + Math.sin(elapsed * 0.18) * 0.07;
+      this.targetYaw = this.yaw;
+      this.targetPitch = this.pitch;
+      this.camera.position.set(
+        Math.sin(elapsed * 0.12) * 3.2,
+        2.3,
+        -29 + Math.cos(elapsed * 0.1) * 2.0
+      );
+    } else if (!this.isPausedByModal) {
+      // Smooth damped camera look
+      this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 18, delta);
+      this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 18, delta);
+
+      speed = this.resolveMovement(delta, elapsed);
+
+      // Subtle head-bob when walking
+      if (speed > 0.4) {
+        this.headBobPhase += delta * (speed * 1.45);
+      }
+      const bobY = speed > 0.4 ? Math.sin(this.headBobPhase) * 0.042 : 0;
+      const bobX = speed > 0.4 ? Math.cos(this.headBobPhase * 0.5) * 0.02 : 0;
+
+      // Slight extra floor height inside hotel lobbies (y = 0.18)
+      this.camera.position.set(
+        this.playerPos.x + bobX,
+        this.playerPos.y + bobY,
+        this.playerPos.z
+      );
+
+      // Stream city blocks around player when crossing block boundaries
+      const curBx = Math.round(this.playerPos.x / GRID_STEP);
+      const curBz = Math.round(this.playerPos.z / GRID_STEP);
+      if (curBx !== this.lastStreamBx || curBz !== this.lastStreamBz) {
+        this.lastStreamBx = curBx;
+        this.lastStreamBz = curBz;
+        this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+      }
+    }
+
+    _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+    this.camera.quaternion.setFromEuler(_euler);
+    this.camera.updateMatrixWorld();
+
+    // Build camera view frustum once per frame & cull out-of-view / buried blocks
+    _projScreenMatrix.multiplyMatrices(
+      this.camera.projectionMatrix,
+      this.camera.matrixWorldInverse
+    );
+    _frustum.setFromProjectionMatrix(_projScreenMatrix);
+    this.city.updateHotelDoors(
+      this.isExploring ? this.playerPos : this.camera.position,
+      delta
+    );
+    this.city.cullBlocks(_frustum, this.playerPos);
+
+    if (this.isExploring && !this.isPausedByModal) {
+      this.updateRaycasting();
+    }
+
+    const bobY = this.isExploring && !this.isPausedByModal && speed > 0.4 ? Math.sin(this.headBobPhase) * 0.042 : 0;
+    const bobX = this.isExploring && !this.isPausedByModal && speed > 0.4 ? Math.cos(this.headBobPhase * 0.5) * 0.02 : 0;
+
+    // Update overhead Zeppelins first when aboard so camera locks to exact frame-N matrixWorld (zero jitter)
+    const zeppStatus = this.zeppelins.update(
+      elapsed,
+      delta,
+      this.playerPos,
+      _frustum,
+      this.city.getSkyObstacles(),
+      this.city.getOpenPlazas(),
+      this.ridingAirship,
+      this.shadowVolumesOn
+    );
+    if (this.ridingAirship) {
+      const currYaw = this.zeppelins.getFlagshipYaw();
+      const deltaYaw = Math.atan2(
+        Math.sin(currYaw - this.prevFlagshipYaw),
+        Math.cos(currYaw - this.prevFlagshipYaw)
+      );
+      this.prevFlagshipYaw = currYaw;
+      this.yaw += deltaYaw;
+      this.targetYaw += deltaYaw;
+
+      this.zeppelins.computeFlagshipEyeWorld(this.airshipLocalPos, 0, 0, this.playerPos);
+      this.zeppelins.computeFlagshipEyeWorld(
+        this.airshipLocalPos,
+        bobX,
+        bobY,
+        this.camera.position
+      );
+      _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+      this.camera.quaternion.setFromEuler(_euler);
+      this.camera.updateMatrixWorld();
+      _projScreenMatrix.multiplyMatrices(
+        this.camera.projectionMatrix,
+        this.camera.matrixWorldInverse
+      );
+      _frustum.setFromProjectionMatrix(_projScreenMatrix);
+      this.city.cullBlocks(_frustum, this.playerPos);
+      this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
+    }
+
+    // Update handheld flashlight position (offset lower-left as if held in hand) & aim
+    _forward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    _right.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+    _up.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+
+    const handBob = speed > 0.4 ? THREE.MathUtils.clamp(speed / 6.5, 0, 1) * 0.015 : 0;
+    const swayX = Math.sin(this.headBobPhase * 0.5) * handBob;
+    const swayY = Math.abs(Math.cos(this.headBobPhase)) * handBob;
+
+    _handPos
+      .copy(this.camera.position)
+      .addScaledVector(_right, -0.34 + swayX)
+      .addScaledVector(_up, -0.30 + swayY)
+      .addScaledVector(_forward, 0.26);
+    _handTarget.copy(this.camera.position).addScaledVector(_forward, 16);
+    _handDir.subVectors(_handTarget, _handPos).normalize();
+
+    this.flashlight.position.copy(_handPos);
+    this.flashlightTarget.position.copy(_handTarget);
+
+    const targetFlashlightOn = this.isExploring && this.flashlightOn ? 1 : 0;
+    this.flashlightLevel = THREE.MathUtils.damp(
+      this.flashlightLevel,
+      targetFlashlightOn,
+      16,
+      delta
+    );
+    if (targetFlashlightOn === 0 && this.flashlightLevel < 0.002) {
+      this.flashlightLevel = 0;
+    }
+
+    if (this.shadowVolumesOn) {
+      this.flashlight.intensity = 0;
+      this.playerFlashlightData.origin.copy(_handPos);
+      this.playerFlashlightData.direction.copy(_handDir);
+      this.playerFlashlightData.intensity = this.flashlightLevel * 0.21;
+      this.playerFlashlightData.isUnderground = this.playerPos.y < -1.8;
+    } else {
+      this.flashlight.intensity = this.flashlightLevel * 13;
+      this.playerFlashlightData.intensity = 0;
+    }
+
+    // Anchor moonlight directional key light to snapped world grid along exact moon vector
+    const snapX = Math.round(this.playerPos.x / 20) * 20;
+    const snapZ = Math.round(this.playerPos.z / 20) * 20;
+    this.keyLight.position.set(
+      snapX + KEY_LIGHT_DIR.x * 110,
+      KEY_LIGHT_DIR.y * 110,
+      snapZ + KEY_LIGHT_DIR.z * 110
+    );
+    this.keyLight.target.position.set(snapX, 0, snapZ);
+
+    // Assign pooled PointLights to closest frustum-visible flickering anchors
+    this.updateLightPool(elapsed);
+    this.mats.updateFountainWater(elapsed);
+    this.mats.updateOceanWater(elapsed);
+    this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
+
+    // Update underground Subway Trains & spatial audio
+    const trainStatus = this.subwayTrains.update(
+      elapsed,
+      this.playerPos,
+      this.yaw,
+      _frustum,
+      this.city.getActiveSubwayZones()
+    );
+    const undergroundFactor = THREE.MathUtils.clamp((-this.playerPos.y + 0.2) / 4.5, 0, 1);
+    this.audio.updateSpatial(
+      zeppStatus.elevationFactor,
+      zeppStatus.pan,
+      speed,
+      delta,
+      undergroundFactor,
+      trainStatus.trainIntensity,
+      trainStatus.pan,
+      trainStatus.clackIntensity
+    );
+
+    // Update drifting dust motes around player
+    const posAttr = this.dustPoints.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < posAttr.count; i++) {
+      const bx = this.dustBaseOffsets[i * 3];
+      const by = this.dustBaseOffsets[i * 3 + 1];
+      const bz = this.dustBaseOffsets[i * 3 + 2];
+      posAttr.setXYZ(
+        i,
+        this.playerPos.x + bx + Math.sin(elapsed * 0.25 + i) * 1.4,
+        ((by + elapsed * 0.18) % 18) + 0.3,
+        this.playerPos.z + bz + Math.cos(elapsed * 0.22 + i) * 1.4
+      );
+    }
+    posAttr.needsUpdate = true;
+
+    this.updateAtmosphere(delta);
+    this.moonSky.update(
+      elapsed,
+      this.camera.position,
+      this.scene.background instanceof THREE.Color ? this.scene.background : _targetSkyColor,
+      this.keyLight.color
+    );
+
+    if (elapsed - this.lastTelemetryTime > 0.12) {
+      this.lastTelemetryTime = elapsed;
+      this.emitTelemetryNow();
+    }
+
+    if (this.shadowVolumesOn) {
+      this.zeppelins.getSearchlights(this.searchlightScratch);
+      this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
+      if (
+        this.ridingAirship ||
+        this.camera.position.distanceToSquared(this.flagshipWorldPosScratch) < 75 * 75
+      ) {
+        this.zeppelins.getAirshipLights(this.airshipLightScratch);
+      } else {
+        this.airshipLightScratch.length = 0;
+      }
+      if (this.ridingAirship || this.playerPos.y < -2.4) {
+        this.carHeadlightScratch.length = 0;
+        this.hotelInteriorLightScratch.length = 0;
+      } else {
+        this.city.getVisibleCarHeadlights(
+          this.camera.position,
+          _frustum,
+          this.carHeadlightScratch
+        );
+        this.city.getVisibleHotelInteriorLights(this.hotelInteriorLightScratch);
+        if (this.hotelInteriorLightScratch.length > 0) {
+          const camPos = this.camera.position;
+          const px = this.playerPos.x;
+          const py = this.playerPos.y;
+          const pz = this.playerPos.z;
+          for (let i = this.hotelInteriorLightScratch.length - 1; i >= 0; i--) {
+            const c = this.hotelInteriorLightScratch[i];
+            // Downward single-deck ceiling chandeliers located below the player's floor cannot illuminate this deck
+            if (c.range < 20 && c.direction.y < -0.45 && c.origin.y < py - 1.65) {
+              this.hotelInteriorLightScratch.splice(i, 1);
+              continue;
+            }
+            _lightSphere.radius = computeConeBoundingSphere(c, _lightSphere.center);
+            if (!_frustum.intersectsSphere(_lightSphere) && c.origin.distanceToSquared(camPos) > 16 * 16) {
+              this.hotelInteriorLightScratch.splice(i, 1);
+            }
+          }
+          if (this.hotelInteriorLightScratch.length > 1) {
+            const idealCeilY = py + 3.25;
+            const scoreInteriorCone = (c: ConeLightData): number => {
+              const dx = c.origin.x - px;
+              const dz = c.origin.z - pz;
+              const horizSq = dx * dx + dz * dz;
+              if (c.range >= 20) {
+                const inVerticalShaft = py <= c.origin.y + 0.5 && py >= c.origin.y - c.range;
+                const shaftPenalty = inVerticalShaft
+                  ? 0
+                  : 2500 + (c.origin.y - idealCeilY) * (c.origin.y - idealCeilY) * 16;
+                return horizSq + shaftPenalty;
+              }
+              const dyCeil = c.origin.y - idealCeilY;
+              const wrongDeckPenalty =
+                c.origin.y < py - 1.45 ? 4000 : c.origin.y > py + 4.85 ? 2200 : 0;
+              return horizSq + dyCeil * dyCeil * 4.0 + wrongDeckPenalty;
+            };
+            this.hotelInteriorLightScratch.sort(
+              (a, b) => scoreInteriorCone(a) - scoreInteriorCone(b)
+            );
+          }
+        }
+      }
+
+      this.undergroundLightScratch.length = 0;
+      this.trainHeadlightScratch.length = 0;
+      if (this.playerPos.y < -1.5) {
+        const camPos = this.camera.position;
+        if (this.playerPos.y < -2.2) {
+          this.subwayTrains.getHeadlights(this.trainHeadlightScratch);
+          for (let i = this.trainHeadlightScratch.length - 1; i >= 0; i--) {
+            const hl = this.trainHeadlightScratch[i];
+            if (hl.origin.distanceToSquared(camPos) > 55 * 55) {
+              this.trainHeadlightScratch.splice(i, 1);
+              continue;
+            }
+            _lightSphere.radius = computeConeBoundingSphere(hl, _lightSphere.center);
+            if (!_frustum.intersectsSphere(_lightSphere)) {
+              this.trainHeadlightScratch.splice(i, 1);
+            }
+          }
+          if (this.trainHeadlightScratch.length > 1) {
+            this.trainHeadlightScratch.sort(
+              (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
+            );
+          }
+          const maxHl = this.isSoftwareGl ? 1 : 2;
+          if (this.trainHeadlightScratch.length > maxHl) {
+            this.trainHeadlightScratch.length = maxHl;
+          }
+        }
+
+        const stations = this.city.getActiveSubwayZones();
+        for (let s = 0; s < stations.length; s++) {
+          const st = stations[s];
+          if (!st.isUndergroundVisible || !st.undergroundLights) continue;
+          for (let k = 0; k < st.undergroundLights.length; k++) {
+            const c = st.undergroundLights[k];
+            if (c.origin.distanceToSquared(camPos) > 20 * 20) continue;
+            _lightSphere.radius = computeConeBoundingSphere(c, _lightSphere.center);
+            if (!_frustum.intersectsSphere(_lightSphere)) continue;
+            this.undergroundLightScratch.push(c);
+          }
+        }
+        this.undergroundLightScratch.sort(
+          (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
+        );
+        const maxUg = this.isSoftwareGl ? 2 : 3;
+        if (this.undergroundLightScratch.length > maxUg) {
+          this.undergroundLightScratch.length = maxUg;
+        }
+      }
+
+      const p = PRESETS[this.currentPreset];
+      const fogDensity =
+        this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.density : p.fogDensity;
+
+      this.shadowVolumes.render(this.renderer, this.scene, this.camera, {
+        playerY: this.playerPos.y,
+        shadowTintHex: p.shadowTint,
+        shadowOpacity: p.shadowOpacity,
+        fogDensity,
+        searchlights: this.searchlightScratch,
+        trainHeadlights: this.trainHeadlightScratch,
+        carHeadlights: this.carHeadlightScratch,
+        hotelInteriorLights: this.hotelInteriorLightScratch,
+        undergroundLights: this.undergroundLightScratch,
+        airshipLights: this.airshipLightScratch,
+        playerFlashlight:
+          this.playerFlashlightData.intensity > 0.01 ? this.playerFlashlightData : null,
+        pointLights: this.pointLightScratch,
+        surfaceOccluders: this.city.getSurfaceOccluders(),
+        undergroundOccluders: this.city.getUndergroundOccluders(),
+        interiorOccluders: this.city.getVisibleHotelInteriorOccluders(),
+        airshipGroups: this.airshipGroups,
+        hotelDoors: this.city.getVisibleHotelDoors(),
+        appendDynamicTrainOccluders: this.subwayTrains.appendShadowOccluders,
+        appendAirshipGondolaOccluders: this.zeppelins.appendGondolaShadowOccluders,
+        playerInsideAirship: this.ridingAirship,
+        playerShadowActive: this.isExploring,
+        playerShadowPos: this.playerPos,
+        playerShadowYaw: this.yaw,
+        maxConeLights: this.isSoftwareGl ? 6 : 10,
+      });
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+    this.prevElapsed = elapsed;
+    this.scheduleNextFrame();
+  };
+
+  private updateLightPool(elapsed: number): void {
+    if (this.ridingAirship) {
+      for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
+        this.lightPool[i].intensity = 0;
+        this.pointLightScratch[i].intensity = 0;
+      }
+      return;
+    }
+
+    const anchors = this.city.getAllLightAnchors();
+    const px = this.playerPos.x;
+    const py = this.playerPos.y;
+    const pz = this.playerPos.z;
+    const inSubway = py < 0.15;
+    const deepSubway = py < -2.2;
+    const activePoolLimit = LIGHT_POOL_SIZE;
+
+    let count = 0;
+    for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
+      this.topLightAnchors[i] = null;
+      this.topLightDistSq[i] = Infinity;
+    }
+
+    for (let i = 0; i < anchors.length; i++) {
+      const a = anchors[i];
+      const dx = a.worldPos.x - px;
+      const dy = a.worldPos.y - py;
+      const dz = a.worldPos.z - pz;
+      const distSq = dx * dx + dy * dy + dz * dz;
+
+      if (distSq > 75 * 75) continue;
+      if (a.hotelKey && !this.city.isHotelInteriorVisible(a.hotelKey)) continue;
+      if (
+        a.hotelKey === 'titanic_interior' &&
+        a.hasConeShadow &&
+        a.distance < 22 &&
+        (a.worldPos.y < py - 0.25 || a.worldPos.y > py + 4.85)
+      ) {
+        continue;
+      }
+      if (a.isUnderground && !inSubway && distSq > 22 * 22) continue;
+      if (!a.isUnderground && deepSubway) continue;
+
+      if (distSq > 14 * 14) {
+        _lightSphere.set(a.worldPos, a.distance * 0.45);
+        if (!_frustum.intersectsSphere(_lightSphere)) continue;
+      }
+
+      let rankSq = distSq;
+      if (a.hotelKey === 'titanic_interior' && !a.hasConeShadow && (dy < -0.5 || dy > 4.2)) {
+        rankSq += 900;
+      }
+
+      if (count < activePoolLimit || rankSq < this.topLightDistSq[activePoolLimit - 1]) {
+        let insertAt = count < activePoolLimit ? count : activePoolLimit - 1;
+        while (insertAt > 0 && rankSq < this.topLightDistSq[insertAt - 1]) {
+          if (insertAt < activePoolLimit) {
+            this.topLightAnchors[insertAt] = this.topLightAnchors[insertAt - 1];
+            this.topLightDistSq[insertAt] = this.topLightDistSq[insertAt - 1];
+          }
+          insertAt--;
+        }
+        this.topLightAnchors[insertAt] = a;
+        this.topLightDistSq[insertAt] = rankSq;
+        if (count < activePoolLimit) count++;
+      }
+    }
+
+    for (let i = 0; i < activePoolLimit; i++) {
+      const pt = this.lightPool[i];
+      const plShadow = this.pointLightScratch[i];
+      const a = this.topLightAnchors[i];
+      if (!a) {
+        pt.intensity = 0;
+        plShadow.intensity = 0;
+        continue;
+      }
+      const wave =
+        Math.sin(elapsed * 2.1 + a.phase) * 0.08 +
+        Math.sin(elapsed * 13.7 + a.phase) * 0.04;
+      const glitch = Math.sin(elapsed * 0.9 + a.phase * 3) > 0.96 ? -0.35 : 0;
+      const hotelBounceScale =
+        this.shadowVolumesOn && a.hotelKey && (a.hasConeShadow || a.baseIntensity >= 10)
+          ? 0.26
+          : 1;
+      const subwayBounceScale =
+        this.shadowVolumesOn && a.isUnderground && a.hasConeShadow
+          ? this.ridingTrain
+            ? 0.10
+            : 0.24
+          : 1;
+      const minIntensity =
+        a.isUnderground && a.hasConeShadow && this.ridingTrain
+          ? 0.25
+          : a.hotelKey === 'titanic_interior' && a.hasConeShadow
+            ? Math.min(0.4, a.baseIntensity * 0.45)
+            : Math.min(1.2, a.baseIntensity * 0.8);
+      pt.position.copy(a.worldPos);
+      pt.color.setHex(a.color);
+      pt.distance = a.distance;
+      pt.decay = a.decay;
+      pt.intensity = Math.max(
+        minIntensity,
+        a.baseIntensity * 1.18 * hotelBounceScale * subwayBounceScale * (1 + wave + glitch)
+      );
+
+      plShadow.position.copy(pt.position);
+      plShadow.distance = pt.distance;
+      plShadow.decay = pt.decay;
+      plShadow.intensity =
+        a.hasConeShadow || a.baseIntensity < 1.5 || (a.hotelKey && a.baseIntensity >= 10)
+          ? 0
+          : pt.intensity;
+    }
+  }
+
+  private scheduleNextFrame(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+    if (!sync) {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        gl.deleteSync(sync);
+        return;
+      }
+      const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private startLoop(): void {
+    this.clock.start();
+    if (this.isSoftwareGl) {
+      this.frameId = window.setTimeout(this.tick, 16);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('pointerlockerror', this.onPointerLockError);
+
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('mousedown', this.onCanvasMouseDown);
+    window.removeEventListener('mousemove', this.onWindowMouseMove);
+    window.removeEventListener('mouseup', this.onWindowMouseUp);
+    canvas.removeEventListener('touchstart', this.onCanvasTouchStart);
+    canvas.removeEventListener('touchmove', this.onCanvasTouchMove);
+    canvas.removeEventListener('touchend', this.onCanvasTouchEnd);
+    canvas.removeEventListener('touchcancel', this.onCanvasTouchCancel);
+    canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+
+    this.audio.dispose();
+    this.shadowVolumes.dispose();
+    this.moonSky.dispose();
+    this.city.dispose();
+    this.zeppelins.dispose();
+    this.subwayTrains.dispose();
+    this.mats.dispose();
+    this.dustPoints.geometry.dispose();
+    (this.dustPoints.material as THREE.Material).dispose();
+    this.pmremTexture.dispose();
+    this.renderer.dispose();
+
+    if (canvas.parentElement === this.container) {
+      this.container.removeChild(canvas);
+    }
+  }
+}

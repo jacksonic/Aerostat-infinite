@@ -1,0 +1,194 @@
+import * as THREE from 'three';
+import type { OccluderTemplate } from '../engine/shadowVolumes';
+
+export type AtmospherePreset = 'dusk' | 'midnight' | 'dawn';
+
+export interface StoryArtifactTemplate {
+  id: string;
+  title: string;
+  category:
+    | 'Hotel Ledger'
+    | 'Airship Log'
+    | 'Civic Notice'
+    | 'Personal Effect'
+    | 'Broadcast'
+    | 'Street Letter';
+  date: string;
+  provenance: string;
+  excerpt: string;
+  body: string;
+  salutation?: string;
+  signature?: string;
+  propType: 'ledger' | 'watch' | 'luggage' | 'radio' | 'blueprint' | 'keyring' | 'letter';
+}
+
+export interface WorldArtifact {
+  instanceId: string;
+  template: StoryArtifactTemplate;
+  blockKey: string;
+  locationName: string;
+  worldPosition: THREE.Vector3;
+  hitMesh: THREE.Mesh;
+  lightAnchor?: LightAnchor;
+  group: THREE.Group;
+  discovered: boolean;
+}
+
+export interface LightAnchor {
+  worldPos: THREE.Vector3;
+  color: number;
+  baseIntensity: number;
+  distance: number;
+  decay: number;
+  phase: number;
+  isUnderground: boolean;
+  hotelKey?: string;
+  hasConeShadow?: boolean;
+}
+
+export interface CollisionBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  minY?: number;
+  maxY: number;
+}
+
+export interface HotelFloorSlab {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  y: number;
+}
+
+export interface HotelStairFlight {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  axis: 'x' | 'z';
+  dir: 1 | -1;
+  yLow: number;
+  yHigh: number;
+}
+
+export interface HotelInteriorZone {
+  worldX: number;
+  worldZ: number;
+  rotSteps: number;
+  floors: HotelFloorSlab[];
+  stairs: HotelStairFlight[];
+  isVisible: boolean;
+  leftDoorPivot?: THREE.Group;
+  rightDoorPivot?: THREE.Group;
+  doorOpenAmount: number;
+  doorCollider?: CollisionBox;
+  interiorOccluders?: StaticOccluderRecord[];
+  interiorLights?: ConeLightData[];
+}
+
+export interface SubwayStationZone {
+  worldX: number;
+  worldZ: number;
+  rotSteps: number; // 0 = stairwell descends -Z, platform runs along X
+  stationName: string;
+  // Stairwell ramp in local coords before rotation
+  stairMinX: number;
+  stairMaxX: number;
+  stairTopZ: number;
+  stairBotZ: number;
+  // Underground platform bounds in local coords
+  platMinX: number;
+  platMaxX: number;
+  platMinZ: number;
+  platMaxZ: number;
+  southPlatMinZ: number;
+  southPlatMaxZ: number;
+  // Track world axis info for animated trains
+  trackWorldCenter: THREE.Vector3;
+  stairWorldEntrance: THREE.Vector3;
+  southStairWorldEntrance: THREE.Vector3;
+  runsAlongX: boolean;
+  isUndergroundVisible: boolean;
+  undergroundLights?: ConeLightData[];
+}
+
+export interface ConeLightData {
+  id: string;
+  origin: THREE.Vector3;
+  direction: THREE.Vector3;
+  cosInner: number;
+  cosOuter: number;
+  sinOuter: number;
+  range: number;
+  color: number;
+  intensity: number;
+  isUnderground: boolean;
+  isAirshipLight?: boolean;
+  includeDynamicDoors?: boolean;
+  staticShadowGeometry?: THREE.BufferGeometry;
+}
+
+export interface StaticCarHeadlightRig {
+  light: ConeLightData;
+  boundsCenter: THREE.Vector3;
+  boundsRadius: number;
+}
+
+export interface StaticOccluderRecord {
+  template: OccluderTemplate;
+  matrix: THREE.Matrix4;
+  sphereCenter: THREE.Vector3;
+  sphereRadius: number;
+}
+
+export interface CityBlockRecord {
+  key: string;
+  bx: number;
+  bz: number;
+  kind: 'hotel' | 'district' | 'plaza';
+  name: string;
+  group: THREE.Group;
+  surfaceGroup: THREE.Group;
+  undergroundGroup?: THREE.Group;
+  hotelInteriorGroup?: THREE.Group;
+  boundingBox: THREE.Box3;
+  colliders: CollisionBox[];
+  skyObstacles: CollisionBox[];
+  artifacts: WorldArtifact[];
+  subwayStation?: SubwayStationZone;
+  southSubwayEntrance?: THREE.Vector3;
+  hotelInterior?: HotelInteriorZone;
+  shadowVolumeMesh?: THREE.Mesh;
+  shadowVolumeBounds?: THREE.Box3;
+  hotelInteriorShadowMesh?: THREE.Mesh;
+  surfaceOccluders?: StaticOccluderRecord[];
+  undergroundOccluders?: StaticOccluderRecord[];
+  carHeadlights?: StaticCarHeadlightRig[];
+  lightAnchors: LightAnchor[];
+}
+
+export interface ExplorerTelemetry {
+  intersection: string;
+  districtLabel: string;
+  bearingLabel: string;
+  nearestLandmark: string;
+  nearestZeppelinDist: number;
+  discoveredCount: number;
+  totalSeenInWorld: number;
+  flashlightOn: boolean;
+  shadowVolumesOn: boolean;
+  ridingAirship: boolean;
+  isPointerLocked: boolean;
+  hoveredArtifact: WorldArtifact | null;
+}
+
+export interface DiscoveredEntry {
+  instanceId: string;
+  template: StoryArtifactTemplate;
+  locationName: string;
+  intersection: string;
+  discoveredAt: string;
+}

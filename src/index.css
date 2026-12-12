@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background-color: #0b0d12;
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+}
+
+.touch-none-viewport {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.font-display {
+  font-family: "Playfair Display", Georgia, serif;
+}
+
+.font-mono-tabular {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbar for archive dossier panels */
+.archive-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.archive-scroll::-webkit-scrollbar-track {
+  background: rgba(11, 13, 18, 0.4);
+}
+.archive-scroll::-webkit-scrollbar-thumb {
+  background: rgba(200, 155, 84, 0.35);
+  border-radius: 3px;
+}
+.archive-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(200, 155, 84, 0.6);
+}

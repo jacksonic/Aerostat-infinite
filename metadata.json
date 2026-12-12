@@ -1,0 +1,6 @@
+{
+  "name": "Aerostat: New York 1934",
+  "description": "A first-person 3D exploration tool through procedurally generated crumbling New York Art Deco hotels, rumbling overhead Zeppelins, and forgotten archival history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

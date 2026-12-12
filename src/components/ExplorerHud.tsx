@@ -1,0 +1,334 @@
+import React from 'react';
+import {
+  BookOpen,
+  Building2,
+  ChevronDown,
+  ChevronUp,
+  Flashlight,
+  Gamepad2,
+  Layers,
+  MousePointerClick,
+  Navigation,
+  RefreshCw,
+  Ship,
+  TrainFront,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { AtmospherePreset, ExplorerTelemetry } from '../types/world';
+import { TouchControls } from './TouchControls';
+
+interface ExplorerHudProps {
+  telemetry: ExplorerTelemetry;
+  preset: AtmospherePreset;
+  muted: boolean;
+  dockCollapsed: boolean;
+  isTouchDevice: boolean;
+  touchControlsVisible: boolean;
+  onToggleDock: () => void;
+  onToggleTouchControls: () => void;
+  onToggleFlashlight: () => void;
+  onToggleShadowVolumes: () => void;
+  onToggleMute: () => void;
+  onChangePreset: (p: AtmospherePreset) => void;
+  onOpenArchive: () => void;
+  onTeleportHotel: () => void;
+  onToggleAirship: () => void;
+  onTeleportSubway: () => void;
+  onTeleportShip: () => void;
+  onNewSeed: () => void;
+  onLockPointer: () => void;
+  onTouchMove: (x: number, y: number) => void;
+  onInspectHovered: () => void;
+}
+
+export const ExplorerHud: React.FC<ExplorerHudProps> = ({
+  telemetry,
+  preset,
+  muted,
+  dockCollapsed,
+  isTouchDevice,
+  touchControlsVisible,
+  onToggleDock,
+  onToggleTouchControls,
+  onToggleFlashlight,
+  onToggleShadowVolumes,
+  onToggleMute,
+  onChangePreset,
+  onOpenArchive,
+  onTeleportHotel,
+  onToggleAirship,
+  onTeleportSubway,
+  onTeleportShip,
+  onNewSeed,
+  onLockPointer,
+  onTouchMove,
+  onInspectHovered,
+}) => {
+  const hovered = telemetry.hoveredArtifact;
+
+  return (
+    <>
+      {/* Top-Left Clean Unboxed Location Readout */}
+      <div className="pointer-events-none fixed top-4 left-4 sm:top-5 sm:left-6 z-10 max-w-[75vw] sm:max-w-md select-none">
+        <div className="font-display text-base sm:text-lg font-semibold tracking-tight text-[#F3ECE0] drop-shadow truncate">
+          {telemetry.nearestLandmark}
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-[#C7BFB0] font-mono-tabular drop-shadow">
+          <span>{telemetry.intersection}</span>
+          <span aria-hidden="true">·</span>
+          <span>{telemetry.bearingLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span>
+            {telemetry.ridingAirship
+              ? 'Aboard Airship'
+              : `Airship ${telemetry.nearestZeppelinDist}m`}
+          </span>
+        </div>
+      </div>
+
+      {/* Subtle Pointer Lock Hint when unlocked on desktop */}
+      {!isTouchDevice && !telemetry.isPointerLocked && (
+        <div className="fixed top-5 right-6 z-10">
+          <button
+            type="button"
+            onClick={onLockPointer}
+            className="inline-flex items-center gap-2 border border-white/15 bg-[#0B0D12]/88 px-3.5 py-2 text-xs font-medium text-[#E6E0D4] hover:border-[#C89B54]/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <MousePointerClick className="w-3.5 h-3.5 text-[#C89B54]" />
+            <span>Lock Mouse Look</span>
+          </button>
+        </div>
+      )}
+
+      {/* Center Minimal Precision Crosshair & Artifact Prompt */}
+      <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center select-none">
+        <div className="relative flex flex-col items-center">
+          <div
+            className={`rounded-full transition-transform duration-150 ${
+              hovered
+                ? 'w-3.5 h-3.5 border-2 border-[#C89B54] bg-[#C89B54]/25 scale-110'
+                : 'w-1.5 h-1.5 bg-[#E6E0D4]/75'
+            }`}
+          />
+          {hovered && (
+            <div className="mt-4 border border-[#C89B54]/40 bg-[#0B0D12]/90 px-3.5 py-1.5 text-center max-w-[260px]">
+              <div className="text-xs font-medium text-[#F3ECE0] truncate">
+                {hovered.template.title}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[#C89B54] font-mono-tabular">
+                {touchControlsVisible
+                  ? 'Tap Relic or Examine'
+                  : 'Press E or Click to Examine'}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Multi-Touch Virtual Joystick & Examine Button */}
+      {touchControlsVisible && (
+        <TouchControls
+          dockCollapsed={dockCollapsed}
+          hoveredArtifact={hovered}
+          onMoveVector={onTouchMove}
+          onInspect={onInspectHovered}
+        />
+      )}
+
+      {/* Collapsible Bottom Control Dock (Zero Viewport Occlusion) */}
+      <div
+        className={`fixed bottom-2 sm:bottom-5 left-1/2 z-10 -translate-x-1/2 flex flex-col items-center transition-transform duration-200 ease-out ${
+          dockCollapsed ? 'translate-y-[calc(100%-36px)]' : 'translate-y-0'
+        }`}
+        style={{ maxWidth: 'min(960px, 95vw)' }}
+      >
+        <button
+          type="button"
+          onClick={onToggleDock}
+          className="min-h-[36px] inline-flex items-center gap-1.5 border border-b-0 border-white/15 bg-[#0B0D12]/90 px-3.5 py-1 text-[11px] font-medium text-[#C7BFB0] hover:text-[#F3ECE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {dockCollapsed ? (
+            <>
+              <ChevronUp className="w-3.5 h-3.5" />
+              <span>Controls</span>
+            </>
+          ) : (
+            <>
+              <ChevronDown className="w-3.5 h-3.5" />
+              <span>Hide Controls</span>
+            </>
+          )}
+        </button>
+
+        <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 border border-white/15 bg-[#0B0D12]/94 px-2.5 sm:px-3.5 py-2 shadow-2xl">
+          {/* Flashlight Toggle */}
+          <button
+            type="button"
+            onClick={onToggleFlashlight}
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              telemetry.flashlightOn
+                ? 'bg-[#C89B54] text-[#0B0D12]'
+                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+            }`}
+          >
+            <Flashlight className="w-3.5 h-3.5" />
+            <span>{isTouchDevice ? 'Lamp' : 'Lamp (F)'}</span>
+          </button>
+
+          {/* Shadow Volumes Toggle */}
+          <button
+            type="button"
+            onClick={onToggleShadowVolumes}
+            aria-pressed={telemetry.shadowVolumesOn}
+            title="Toggle live stencil shadow volumes (V)"
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              telemetry.shadowVolumesOn
+                ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
+                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+            }`}
+          >
+            <Layers
+              className={`w-3.5 h-3.5 ${
+                telemetry.shadowVolumesOn ? 'text-[#C89B54]' : 'text-[#9A9284]'
+              }`}
+            />
+            <span>{isTouchDevice ? 'Shadows' : 'Shadow Volumes (V)'}</span>
+          </button>
+
+          {/* Audio Toggle */}
+          <button
+            type="button"
+            onClick={onToggleMute}
+            className="min-h-[40px] inline-flex items-center gap-1.5 bg-[#171B24] px-3 py-1.5 text-xs font-medium text-[#C7BFB0] hover:text-[#F3ECE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {muted ? (
+              <VolumeX className="w-3.5 h-3.5 text-[#B84A39]" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5 text-[#C89B54]" />
+            )}
+            <span>{muted ? 'Muted' : 'Audio'}</span>
+          </button>
+
+          {/* Touch Pad Toggle */}
+          <button
+            type="button"
+            onClick={onToggleTouchControls}
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              touchControlsVisible
+                ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/40'
+                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+            }`}
+          >
+            <Gamepad2 className="w-3.5 h-3.5 text-[#C89B54]" />
+            <span>Touch Pad</span>
+          </button>
+
+          <div className="hidden md:block h-5 w-px bg-white/10" aria-hidden="true" />
+
+          {/* Atmosphere Segmented Switch */}
+          <div className="flex items-center gap-1 bg-[#141821] p-0.5">
+            {(['dusk', 'midnight', 'dawn'] as AtmospherePreset[]).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => onChangePreset(p)}
+                className={`min-h-[36px] px-2.5 py-1 text-xs font-medium capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  preset === p
+                    ? 'bg-[#262C3B] text-[#F3ECE0]'
+                    : 'text-[#9A9284] hover:text-[#E6E0D4]'
+                }`}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden md:block h-5 w-px bg-white/10" aria-hidden="true" />
+
+          {/* Archive Journal */}
+          <button
+            type="button"
+            onClick={onOpenArchive}
+            className="min-h-[40px] inline-flex items-center gap-1.5 bg-[#171B24] px-3 py-1.5 text-xs font-medium text-[#E6E0D4] hover:bg-[#222836] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#C89B54]" />
+            <span>Archive</span>
+            <span className="font-mono-tabular text-[#C89B54]">
+              ({telemetry.discoveredCount})
+            </span>
+          </button>
+
+          {/* Nearest Hotel */}
+          <button
+            type="button"
+            onClick={onTeleportHotel}
+            className="min-h-[40px] inline-flex items-center gap-1.5 bg-[#171B24] px-3 py-1.5 text-xs font-medium text-[#C7BFB0] hover:text-[#F3ECE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Building2 className="w-3.5 h-3.5" />
+            <span>Hotel</span>
+          </button>
+
+          {/* Board / Disembark Low Airship */}
+          <button
+            type="button"
+            onClick={onToggleAirship}
+            aria-pressed={telemetry.ridingAirship}
+            title="Board or disembark the low flagship airship (B)"
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              telemetry.ridingAirship
+                ? 'bg-[#C89B54] text-[#0B0D12]'
+                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+            }`}
+          >
+            <Navigation
+              className={`w-3.5 h-3.5 ${
+                telemetry.ridingAirship ? 'text-[#0B0D12]' : 'text-[#C89B54]'
+              }`}
+            />
+            <span>
+              {telemetry.ridingAirship
+                ? isTouchDevice
+                  ? 'Disembark'
+                  : 'Disembark (B)'
+                : isTouchDevice
+                  ? 'Airship'
+                  : 'Airship (B)'}
+            </span>
+          </button>
+
+          {/* Nearest Subway */}
+          <button
+            type="button"
+            onClick={onTeleportSubway}
+            className="min-h-[40px] inline-flex items-center gap-1.5 bg-[#171B24] px-3 py-1.5 text-xs font-medium text-[#C7BFB0] hover:text-[#F3ECE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <TrainFront className="w-3.5 h-3.5 text-[#58A67D]" />
+            <span>Subway</span>
+          </button>
+
+          {/* RMS Titanic Ship */}
+          <button
+            type="button"
+            onClick={onTeleportShip}
+            title="Jump to Pier 54 & RMS Titanic boarding gangway"
+            className="min-h-[40px] inline-flex items-center gap-1.5 bg-[#171B24] px-3 py-1.5 text-xs font-medium text-[#C7BFB0] hover:text-[#F3ECE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Ship className="w-3.5 h-3.5 text-[#C89B54]" />
+            <span>Ship</span>
+          </button>
+
+          {/* New Seed */}
+          <button
+            type="button"
+            onClick={onNewSeed}
+            className="min-h-[40px] inline-flex items-center gap-1.5 bg-[#171B24] px-3 py-1.5 text-xs font-medium text-[#C7BFB0] hover:text-[#F3ECE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>New City</span>
+          </button>
+        </div>
+      </div>
+    </>
+  );
+};

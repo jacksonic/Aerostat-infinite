@@ -1,0 +1,3494 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  CollisionBox,
+  ConeLightData,
+  HotelFloorSlab,
+  HotelStairFlight,
+} from '../types/world';
+import { MaterialLibrary } from './materials';
+import {
+  DynamicTrainOccluderAppender,
+  OccluderTemplate,
+  UNIT_BOX_OCCLUDER,
+  appendBoxToRaw,
+  buildOccluderTemplate,
+  extrudePerspectiveIntoBuffer,
+  sphereIntersectsCone,
+} from './shadowVolumes';
+
+export interface ZeppelinActor {
+  group: THREE.Group;
+  propellers: THREE.Object3D[];
+  searchlightGroup: THREE.Group;
+  navBeacon: THREE.Mesh;
+  center: THREE.Vector2;
+  radiusX: number;
+  radiusZ: number;
+  altitude: number;
+  angularSpeed: number;
+  phase: number;
+  bobPhase: number;
+  scaleFactor: number;
+  isFlagship: boolean;
+}
+
+export interface FlagshipRideState {
+  zoneLabel: string;
+  deltaYaw: number;
+}
+
+export interface ZeppelinFleet {
+  group: THREE.Group;
+  actors: ZeppelinActor[];
+  update: (
+    elapsed: number,
+    delta: number,
+    playerPos: THREE.Vector3,
+    frustum: THREE.Frustum,
+    skyObstacles?: CollisionBox[],
+    openPlazas?: Array<{ x: number; z: number }>,
+    playerInsideFlagship?: boolean,
+    shadowVolumesOn?: boolean
+  ) => { nearestDistance: number; pan: number; elevationFactor: number };
+  getSearchlights: (out: ConeLightData[]) => void;
+  getAirshipLights: (out: ConeLightData[]) => void;
+  appendGondolaShadowOccluders: DynamicTrainOccluderAppender;
+  getFlagshipYaw: () => number;
+  getFlagshipWorldPosition: (out: THREE.Vector3) => void;
+  getFlagshipBoardingLocalPos: (out: THREE.Vector3) => void;
+  resolveFlagshipMovement: (
+    localFootPos: THREE.Vector3,
+    worldVx: number,
+    worldVz: number,
+    delta: number,
+    outEyeWorld: THREE.Vector3
+  ) => FlagshipRideState;
+  computeFlagshipEyeWorld: (
+    localFootPos: THREE.Vector3,
+    bobX: number,
+    bobY: number,
+    outEyeWorld: THREE.Vector3
+  ) => void;
+  getFlagshipLocalY: () => number;
+  getFlagshipInteriorTemplate: () => OccluderTemplate | null;
+  dispose: () => void;
+}
+
+const _nextPos = new THREE.Vector3();
+const _currPos = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _zeppSphere = new THREE.Sphere();
+const _localTemp = new THREE.Vector3();
+const _gondolaWorldMat = new THREE.Matrix4();
+
+const FLAGSHIP_HALF_LEN = 38;
+const FLAGSHIP_MAX_RADIUS = 8.4;
+const PLAYER_EYE_WORLD = 1.72;
+const PLAYER_RADIUS_WORLD = 0.55;
+
+function hullProfileRadius(z: number): number {
+  const t = THREE.MathUtils.clamp(z / (FLAGSHIP_HALF_LEN * 2) + 0.5, 0.0, 1.0);
+  if (t <= 0.0001 || t >= 0.9999) return 0.05;
+  const profile = Math.pow(Math.sin(t * Math.PI), 0.72) * (0.82 + 0.34 * t);
+  return Math.max(0.05, profile * FLAGSHIP_MAX_RADIUS);
+}
+
+function buildAirbagMembraneTexture(): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const cCanvas = document.createElement('canvas');
+  cCanvas.width = size;
+  cCanvas.height = size;
+  const ctx = cCanvas.getContext('2d')!;
+
+  const bCanvas = document.createElement('canvas');
+  bCanvas.width = size;
+  bCanvas.height = size;
+  const bCtx = bCanvas.getContext('2d')!;
+
+  // Warm doped goldbeater's skin & rubberized linen membrane
+  const baseGrad = ctx.createLinearGradient(0, 0, size, size);
+  baseGrad.addColorStop(0, '#cbb486');
+  baseGrad.addColorStop(0.5, '#dcc799');
+  baseGrad.addColorStop(1, '#b89f72');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  const cols = 8;
+  const rows = 8;
+  const cw = size / cols;
+  const ch = size / rows;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = c * cw;
+      const y = r * ch;
+      // Billowing pressurized cell pillow
+      const pGrad = bCtx.createRadialGradient(
+        x + cw * 0.5,
+        y + ch * 0.5,
+        4,
+        x + cw * 0.5,
+        y + ch * 0.5,
+        cw * 0.65
+      );
+      pGrad.addColorStop(0, '#ececec');
+      pGrad.addColorStop(0.75, '#a8a8a8');
+      pGrad.addColorStop(1, '#343434');
+      bCtx.fillStyle = pGrad;
+      bCtx.fillRect(x + 2, y + 2, cw - 4, ch - 4);
+
+      ctx.strokeStyle = 'rgba(78, 58, 34, 0.42)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x, y, cw, ch);
+
+      // Stitched rigging tape cross-straps
+      ctx.strokeStyle = 'rgba(110, 84, 48, 0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + cw, y + ch);
+      ctx.moveTo(x + cw, y);
+      ctx.lineTo(x, y + ch);
+      ctx.stroke();
+    }
+  }
+
+  const map = new THREE.CanvasTexture(cCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(4, 3);
+  map.needsUpdate = true;
+
+  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(4, 3);
+  bumpMap.needsUpdate = true;
+
+  return { map, bumpMap };
+}
+
+function buildHelmGaugeTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 192;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#17191d';
+  ctx.fillRect(0, 0, 512, 192);
+  ctx.strokeStyle = '#b48a46';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, 502, 182);
+
+  const dials = [
+    { x: 96, label: 'ALTITUDE', val: '140 FT', needle: -0.6 },
+    { x: 256, label: 'HEADING', val: 'NNE', needle: 0.35 },
+    { x: 416, label: 'HYDROGEN', val: '98% PSI', needle: 0.75 },
+  ];
+  for (const d of dials) {
+    ctx.fillStyle = '#efe2c2';
+    ctx.beginPath();
+    ctx.arc(d.x, 90, 52, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#9a7234';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    for (let t = 0; t < 12; t++) {
+      const a = (t / 12) * Math.PI * 2;
+      ctx.strokeStyle = '#241c14';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(d.x + Math.cos(a) * 40, 90 + Math.sin(a) * 40);
+      ctx.lineTo(d.x + Math.cos(a) * 47, 90 + Math.sin(a) * 47);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = '#a8281c';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(d.x, 90);
+    ctx.lineTo(d.x + Math.cos(d.needle) * 38, 90 + Math.sin(d.needle) * 38);
+    ctx.stroke();
+
+    ctx.fillStyle = '#d4aa60';
+    ctx.font = 'bold 15px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(d.label, d.x, 162);
+    ctx.fillStyle = '#261e16';
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(d.val, d.x, 114);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildArtDecoCarpetTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#5a131c';
+  ctx.fillRect(0, 0, size, size);
+
+  // Outer brass-gold & midnight borders
+  ctx.fillStyle = '#182230';
+  ctx.fillRect(14, 0, 26, size);
+  ctx.fillRect(size - 40, 0, 26, size);
+
+  ctx.strokeStyle = '#c89b48';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(46, 0);
+  ctx.lineTo(46, size);
+  ctx.moveTo(size - 46, 0);
+  ctx.lineTo(size - 46, size);
+  ctx.moveTo(58, 0);
+  ctx.lineTo(58, size);
+  ctx.moveTo(size - 58, 0);
+  ctx.lineTo(size - 58, size);
+  ctx.stroke();
+
+  // Art Deco interlocking gold chevrons & emerald medallions
+  const step = 128;
+  for (let y = 0; y < size; y += step) {
+    const cy = y + step * 0.5;
+    const cx = size * 0.5;
+
+    ctx.strokeStyle = 'rgba(214, 170, 86, 0.72)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 52);
+    ctx.lineTo(cx + 96, cy);
+    ctx.lineTo(cx, cy + 52);
+    ctx.lineTo(cx - 96, cy);
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.fillStyle = '#1c4d3e';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 28);
+    ctx.lineTo(cx + 50, cy);
+    ctx.lineTo(cx, cy + 28);
+    ctx.lineTo(cx - 50, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Sunburst rays
+    ctx.strokeStyle = 'rgba(232, 198, 122, 0.55)';
+    ctx.lineWidth = 2;
+    for (let r = 0; r < 8; r++) {
+      const a = (r / 8) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 10, cy + Math.sin(a) * 10);
+      ctx.lineTo(cx + Math.cos(a) * 42, cy + Math.sin(a) * 24);
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 5);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildSkyRouteMapTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#141e2b';
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Subtle brass grid
+  ctx.strokeStyle = 'rgba(198, 158, 84, 0.18)';
+  ctx.lineWidth = 1;
+  for (let gx = 32; gx < 512; gx += 32) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 16);
+    ctx.lineTo(gx, 240);
+    ctx.stroke();
+  }
+  for (let gy = 32; gy < 256; gy += 32) {
+    ctx.beginPath();
+    ctx.moveTo(16, gy);
+    ctx.lineTo(496, gy);
+    ctx.stroke();
+  }
+
+  // Stylized Manhattan Island silhouette & waterways
+  ctx.fillStyle = '#25384c';
+  ctx.beginPath();
+  ctx.moveTo(145, 220);
+  ctx.lineTo(175, 130);
+  ctx.lineTo(220, 62);
+  ctx.lineTo(260, 56);
+  ctx.lineTo(295, 118);
+  ctx.lineTo(265, 214);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#c89b48';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Airship cruise arc & compass rose
+  ctx.setLineDash([7, 5]);
+  ctx.strokeStyle = '#48f0d0';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(78, 185);
+  ctx.quadraticCurveTo(240, 74, 424, 156);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = '#e5be72';
+  ctx.beginPath();
+  ctx.arc(232, 128, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#d4aa5a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(416, 86, 26, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(416, 54);
+  ctx.lineTo(416, 118);
+  ctx.moveTo(384, 86);
+  ctx.lineTo(448, 86);
+  ctx.stroke();
+
+  ctx.fillStyle = '#e8c980';
+  ctx.font = 'bold 17px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('EASTERN AEROSTAT LINES · NEW YORK 1934', 256, 32);
+  ctx.font = '11px Georgia, serif';
+  ctx.fillStyle = '#9fd8cd';
+  ctx.fillText('MIDTOWN SKYWAY PATROL CIRCUIT', 256, 238);
+
+  ctx.strokeStyle = '#b48a46';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(8, 8, 496, 240);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildCafeMenuTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#151418';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = '#c89b48';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 236, 236);
+  ctx.lineWidth = 2;
+  ctx.strokeRect(20, 20, 216, 216);
+
+  ctx.fillStyle = '#ecc87c';
+  ctx.font = 'bold 24px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('SKY CAFÉ', 128, 60);
+  ctx.font = '14px Georgia, serif';
+  ctx.fillStyle = '#b6985e';
+  ctx.fillText('AEROSTAT CLUB · 1934', 128, 84);
+
+  ctx.strokeStyle = '#c89b48';
+  ctx.beginPath();
+  ctx.moveTo(48, 98);
+  ctx.lineTo(208, 98);
+  ctx.stroke();
+
+  const items = [
+    ['ESPRESSO', '15¢'],
+    ['CAPPUCCINO', '25¢'],
+    ['CAFÉ ROYAL', '35¢'],
+    ['BRIOCHE', '20¢'],
+  ];
+  ctx.font = 'bold 16px Georgia, serif';
+  items.forEach(([name, price], i) => {
+    const y = 132 + i * 26;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f2e6cc';
+    ctx.fillText(name, 36, y);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#e4b760';
+    ctx.fillText(price, 220, y);
+  });
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+interface FlagshipWalkLayout {
+  floors: HotelFloorSlab[];
+  stairs: HotelStairFlight[];
+  colliders: CollisionBox[];
+  gondolaLamp: THREE.PointLight;
+  airbagUtilityLamp: THREE.PointLight;
+  gondolaOccluderMatrices: THREE.Matrix4[];
+  interiorExtraOccluderMatrices: THREE.Matrix4[];
+  interiorOccluderTemplate: OccluderTemplate;
+  interiorDetailGroup: THREE.Group;
+  basicLoungeGroup: THREE.Group;
+}
+
+function bakeGroupByMaterial(
+  group: THREE.Group,
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T
+): void {
+  group.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const relMat = new THREE.Matrix4();
+
+  type Bucket = {
+    mat: THREE.Material;
+    renderOrder: number;
+    receiveShadow: boolean;
+    geos: THREE.BufferGeometry[];
+  };
+  const buckets = new Map<string, Bucket>();
+  const matIds = new WeakMap<THREE.Material, number>();
+  let nextMatId = 1;
+
+  group.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+    if (!mat) return;
+    let mid = matIds.get(mat);
+    if (mid === undefined) {
+      mid = nextMatId++;
+      matIds.set(mat, mid);
+    }
+    const key = `${mid}_${obj.renderOrder}_${obj.receiveShadow ? 1 : 0}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        mat,
+        renderOrder: obj.renderOrder,
+        receiveShadow: obj.receiveShadow,
+        geos: [],
+      };
+      buckets.set(key, bucket);
+    }
+
+    const src = obj.geometry;
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (!g.attributes.normal) {
+      g.computeVertexNormals();
+    }
+    if (!g.attributes.uv) {
+      const count = g.attributes.position.count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const attrName of Object.keys(g.attributes)) {
+      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+        g.deleteAttribute(attrName);
+      }
+    }
+    relMat.multiplyMatrices(invRoot, obj.matrixWorld);
+    g.applyMatrix4(relMat);
+    bucket.geos.push(g);
+  });
+
+  group.clear();
+
+  for (const bucket of buckets.values()) {
+    if (bucket.geos.length === 0) continue;
+    let finalGeo: THREE.BufferGeometry;
+    if (bucket.geos.length === 1) {
+      finalGeo = regGeo(bucket.geos[0]);
+    } else {
+      const merged = mergeGeometries(bucket.geos, false);
+      for (const tempGeo of bucket.geos) {
+        tempGeo.dispose();
+      }
+      if (!merged) continue;
+      finalGeo = regGeo(merged);
+    }
+    finalGeo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(finalGeo, bucket.mat);
+    mesh.renderOrder = bucket.renderOrder;
+    mesh.receiveShadow = bucket.receiveShadow;
+    group.add(mesh);
+  }
+}
+
+function buildFlagshipWalkableAirship(
+  root: THREE.Group,
+  mats: MaterialLibrary,
+  sharedGeos: THREE.BufferGeometry[],
+  sharedMats: THREE.Material[],
+  sharedTexs: THREE.Texture[]
+): FlagshipWalkLayout {
+  const halfLen = FLAGSHIP_HALF_LEN;
+  const maxRadius = FLAGSHIP_MAX_RADIUS;
+
+  const regGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    sharedGeos.push(g);
+    return g;
+  };
+  const regMat = <T extends THREE.Material>(m: T): T => {
+    sharedMats.push(m);
+    return m;
+  };
+
+  const regTex = <T extends THREE.Texture>(t: T): T => {
+    sharedTexs.push(t);
+    return t;
+  };
+
+  // Dedicated interior materials (clear glass, inner doped canvas, velvet upholstery, porcelain, coffee)
+  const glassMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xa2c8e0,
+      roughness: 0.12,
+      metalness: 0.16,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  const innerCanvasMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7b8088,
+      roughness: 0.84,
+      metalness: 0.08,
+    })
+  );
+  const flagshipHullMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: mats.zeppelinHull.map,
+      bumpMap: mats.zeppelinHull.bumpMap,
+      bumpScale: 3.2,
+      roughness: 0.64,
+      metalness: 0.28,
+    })
+  );
+  const girderMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x8a929a,
+      roughness: 0.42,
+      metalness: 0.68,
+    })
+  );
+  const airbagTex = buildAirbagMembraneTexture();
+  sharedTexs.push(airbagTex.map, airbagTex.bumpMap);
+  const airbagMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: airbagTex.map,
+      bumpMap: airbagTex.bumpMap,
+      bumpScale: 1.6,
+      color: 0xdcc79c,
+      emissive: new THREE.Color(0x000000),
+      emissiveIntensity: 0,
+      roughness: 0.66,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    })
+  );
+  const helmTex = regTex(buildHelmGaugeTexture());
+  const helmDialMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: helmTex,
+      emissiveMap: helmTex,
+      emissive: new THREE.Color(0xffdda2),
+      emissiveIntensity: 0.55,
+      roughness: 0.35,
+      metalness: 0.15,
+    })
+  );
+  const controlsFunLampMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x268878,
+      emissive: new THREE.Color(0x34f5d6),
+      emissiveIntensity: 0.95,
+      roughness: 0.2,
+      metalness: 0.12,
+    })
+  );
+  const carpetTex = regTex(buildArtDecoCarpetTexture());
+  const carpetDetailMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: carpetTex,
+      roughness: 0.9,
+      metalness: 0.02,
+    })
+  );
+  const skyMapTex = regTex(buildSkyRouteMapTexture());
+  const skyMapMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: skyMapTex,
+      emissiveMap: skyMapTex,
+      emissive: new THREE.Color(0x6c8898),
+      emissiveIntensity: 0.2,
+      roughness: 0.42,
+      metalness: 0.08,
+    })
+  );
+  const cafeMenuTex = regTex(buildCafeMenuTexture());
+  const cafeMenuMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: cafeMenuTex,
+      emissiveMap: cafeMenuTex,
+      emissive: new THREE.Color(0xd4a448),
+      emissiveIntensity: 0.22,
+      roughness: 0.35,
+      metalness: 0.05,
+    })
+  );
+  const tuftedVelvetMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7a1724,
+      roughness: 0.88,
+      metalness: 0.0,
+    })
+  );
+  const goldBrocadeMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd4a246,
+      roughness: 0.56,
+      metalness: 0.16,
+    })
+  );
+  const emeraldVelvetMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x165242,
+      roughness: 0.86,
+      metalness: 0.0,
+    })
+  );
+  const porcelainMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf4eee2,
+      roughness: 0.16,
+      metalness: 0.04,
+    })
+  );
+  const coffeeDarkMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x261209,
+      roughness: 0.1,
+      metalness: 0.05,
+    })
+  );
+  const pastryGoldMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd18a3a,
+      roughness: 0.72,
+      metalness: 0.0,
+    })
+  );
+  const palmLeafMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x255436,
+      roughness: 0.62,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  // 1. Custom Double-Walled Flagship Hull Skin with Real Window & Belly Hatch Cutouts
+  const zRings = [
+    -38, -35.5, -32, -28, -23.5, -18.5, -14.8, -11.6, -8.4, -5.2, -2.0,
+    1.2, 4.4, 7.6, 10.8, 14.0, 17.2, 20.4, 24.0, 28.0, 32.5, 36.0, 38.0,
+  ];
+  const nTheta = 36;
+  const colsPerRing = nTheta + 1;
+  const ringCount = zRings.length;
+  const vertTotal = ringCount * colsPerRing;
+
+  const outerPos = new Float32Array(vertTotal * 3);
+  const outerUv = new Float32Array(vertTotal * 2);
+  const innerPos = new Float32Array(vertTotal * 3);
+  const innerUv = new Float32Array(vertTotal * 2);
+
+  for (let i = 0; i < ringCount; i++) {
+    const z = zRings[i];
+    const r = hullProfileRadius(z);
+    const rIn = Math.max(0.03, r - 0.18);
+    const vCoord = (z + halfLen) / (halfLen * 2);
+    for (let j = 0; j < colsPerRing; j++) {
+      const idx = i * colsPerRing + j;
+      const theta = ((j % nTheta) / nTheta) * Math.PI * 2;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+
+      outerPos[idx * 3] = r * sinT;
+      outerPos[idx * 3 + 1] = r * cosT;
+      outerPos[idx * 3 + 2] = z;
+      outerUv[idx * 2] = j / nTheta;
+      outerUv[idx * 2 + 1] = vCoord;
+
+      innerPos[idx * 3] = rIn * sinT;
+      innerPos[idx * 3 + 1] = rIn * cosT;
+      innerPos[idx * 3 + 2] = z;
+      innerUv[idx * 2] = j / nTheta;
+      innerUv[idx * 2 + 1] = vCoord;
+    }
+  }
+
+  const outerIndices: number[] = [];
+  const innerIndices: number[] = [];
+  const cheekPos: number[] = [];
+  const cheekIdx: number[] = [];
+
+  const hullGlassStaticGroup = new THREE.Group();
+  root.add(hullGlassStaticGroup);
+
+  const addWindowQuadAndCheeks = (
+    i00: number,
+    i10: number,
+    i11: number,
+    i01: number
+  ) => {
+    const getP = (arr: Float32Array, idx: number): THREE.Vector3 =>
+      new THREE.Vector3(arr[idx * 3], arr[idx * 3 + 1], arr[idx * 3 + 2]);
+
+    const o00 = getP(outerPos, i00);
+    const o10 = getP(outerPos, i10);
+    const o11 = getP(outerPos, i11);
+    const o01 = getP(outerPos, i01);
+
+    const n00 = getP(innerPos, i00);
+    const n10 = getP(innerPos, i10);
+    const n11 = getP(innerPos, i11);
+    const n01 = getP(innerPos, i01);
+
+    // 4 solid brass window reveal/cheek quads bridging outer skin to inner canvas liner
+    const edges: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3][] = [
+      [o00, o10, n10, n00],
+      [o10, o11, n11, n10],
+      [o11, o01, n01, n11],
+      [o01, o00, n00, n01],
+    ];
+    for (const [a, b, c, d] of edges) {
+      const base = cheekPos.length / 3;
+      cheekPos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
+      cheekIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+
+    // Center clear glass pane across the window opening
+    const m00 = o00.clone().lerp(n00, 0.5);
+    const m10 = o10.clone().lerp(n10, 0.5);
+    const m11 = o11.clone().lerp(n11, 0.5);
+    const m01 = o01.clone().lerp(n01, 0.5);
+
+    const gGeo = regGeo(new THREE.BufferGeometry());
+    gGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(
+        new Float32Array([
+          m00.x, m00.y, m00.z,
+          m10.x, m10.y, m10.z,
+          m11.x, m11.y, m11.z,
+          m01.x, m01.y, m01.z,
+        ]),
+        3
+      )
+    );
+    gGeo.setIndex([0, 1, 2, 0, 2, 3]);
+    gGeo.computeVertexNormals();
+    const gMesh = new THREE.Mesh(gGeo, glassMat);
+    gMesh.renderOrder = 2;
+    hullGlassStaticGroup.add(gMesh);
+  };
+
+  const hullIsHole: boolean[][] = Array.from({ length: ringCount - 1 }, () =>
+    Array<boolean>(nTheta).fill(false)
+  );
+
+  for (let i = 0; i < ringCount - 1; i++) {
+    const z0 = zRings[i];
+    const z1 = zRings[i + 1];
+    const inBellyHatch = z0 >= -2.05 && z1 <= 4.45;
+    const inPromenadeWin = z0 >= -11.65 && z1 <= 17.25;
+    const inAirbagWin =
+      (z0 >= -5.25 && z1 <= -1.95) || (z0 >= 1.15 && z1 <= 4.45);
+
+    for (let j = 0; j < nTheta; j++) {
+      const i00 = i * colsPerRing + j;
+      const i10 = (i + 1) * colsPerRing + j;
+      const i11 = (i + 1) * colsPerRing + (j + 1);
+      const i01 = i * colsPerRing + (j + 1);
+
+      // Belly hatch cutout over Gondola companionway staircase
+      if (inBellyHatch && (j === 17 || j === 18)) {
+        hullIsHole[i][j] = true;
+        continue;
+      }
+
+      // Lower-Hull Promenade real window cutouts (y ~ -2.87..-5.40 on Deck 2)
+      if (inPromenadeWin && (j === 11 || j === 12 || j === 23 || j === 24)) {
+        hullIsHole[i][j] = true;
+        addWindowQuadAndCheeks(i00, i10, i11, i01);
+        continue;
+      }
+
+      // Airbag Chamber wing observation ports (y ~ -1.46..+1.46 on Deck 3)
+      if (inAirbagWin && (j === 8 || j === 9 || j === 26 || j === 27)) {
+        hullIsHole[i][j] = true;
+        addWindowQuadAndCheeks(i00, i10, i11, i01);
+        continue;
+      }
+
+      outerIndices.push(i00, i10, i11, i00, i11, i01);
+      innerIndices.push(i00, i11, i10, i00, i01, i11);
+    }
+  }
+
+  const outerHullGeo = regGeo(new THREE.BufferGeometry());
+  outerHullGeo.setAttribute('position', new THREE.BufferAttribute(outerPos, 3));
+  outerHullGeo.setAttribute('uv', new THREE.BufferAttribute(outerUv, 2));
+  outerHullGeo.setIndex(outerIndices);
+  outerHullGeo.computeVertexNormals();
+  const outerHullMesh = new THREE.Mesh(outerHullGeo, flagshipHullMat);
+  outerHullMesh.receiveShadow = true;
+  root.add(outerHullMesh);
+
+  const innerHullGeo = regGeo(new THREE.BufferGeometry());
+  innerHullGeo.setAttribute('position', new THREE.BufferAttribute(innerPos, 3));
+  innerHullGeo.setAttribute('uv', new THREE.BufferAttribute(innerUv, 2));
+  innerHullGeo.setIndex(innerIndices);
+  innerHullGeo.computeVertexNormals();
+  const innerHullMesh = new THREE.Mesh(innerHullGeo, innerCanvasMat);
+  innerHullMesh.receiveShadow = true;
+  root.add(innerHullMesh);
+
+  if (cheekPos.length > 0) {
+    const cheekGeo = regGeo(new THREE.BufferGeometry());
+    cheekGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(cheekPos), 3)
+    );
+    cheekGeo.setIndex(cheekIdx);
+    cheekGeo.computeVertexNormals();
+    const cheekMesh = new THREE.Mesh(cheekGeo, mats.agedBrass);
+    root.add(cheekMesh);
+  }
+
+  const decksStaticGroup = new THREE.Group();
+  root.add(decksStaticGroup);
+
+  // 2. Duralumin Structural Ring-Girders & Longitudinal Framing inside Hull
+  const ringZs = [
+    -28, -23.5, -18.5, -14.8, -11.6, -8.4, -5.2, -2.0, 1.2, 4.4, 7.6, 10.8, 14.0,
+    17.2, 20.4, 24.0, 28.0,
+  ];
+  for (const rz of ringZs) {
+    const rr = hullProfileRadius(rz) - 0.25;
+    if (rr < 2.4) continue;
+    // Open-bottom arched ring frame spanning 270 deg around upper hull & promenade flanks
+    const arcGeo = regGeo(new THREE.TorusGeometry(rr, 0.11, 6, 24, Math.PI * 1.44));
+    const arcMesh = new THREE.Mesh(arcGeo, girderMat);
+    arcMesh.position.set(0, 0, rz);
+    arcMesh.rotation.z = -Math.PI * 0.22;
+    decksStaticGroup.add(arcMesh);
+  }
+
+  // Longitudinal keel & dorsal aluminum spine girders
+  for (const ang of [-0.95, -0.48, 0, 0.48, 0.95]) {
+    const girderPts: THREE.Vector3[] = [];
+    for (let z = -30; z <= 30; z += 4) {
+      const rr = hullProfileRadius(z) - 0.28;
+      girderPts.push(new THREE.Vector3(rr * Math.sin(ang), rr * Math.cos(ang), z));
+    }
+    const gCurve = new THREE.CatmullRomCurve3(girderPts);
+    const gTube = regGeo(new THREE.TubeGeometry(gCurve, 24, 0.08, 6, false));
+    decksStaticGroup.add(new THREE.Mesh(gTube, girderMat));
+  }
+
+  // 3. Underslung Hollow Walkable Control & Observation Gondola (y = -11.00 .. -8.25)
+  const gondolaGroup = new THREE.Group();
+  root.add(gondolaGroup);
+
+  const gondolaStaticGroup = new THREE.Group();
+  gondolaGroup.add(gondolaStaticGroup);
+
+  const G_FLOOR = -11.00;
+  const G_CEIL = -8.25;
+
+  // Gondola Floor Deck & Brass Underbody Trim
+  const gFloorGeo = regGeo(new THREE.BoxGeometry(4.48, 0.24, 21.8));
+  const gFloorMesh = new THREE.Mesh(gFloorGeo, mats.mahoganyWood);
+  gFloorMesh.position.set(0, G_FLOOR - 0.12, 8.9);
+  gondolaStaticGroup.add(gFloorMesh);
+
+  // Lightweight exterior silhouette furniture/carpet (hidden when inside cabin)
+  const basicLoungeGroup = new THREE.Group();
+  gondolaGroup.add(basicLoungeGroup);
+
+  // Fancy Art Deco interior furniture, coffee bar, and trim (ONLY rendered when inside cabin)
+  const interiorDetailGroup = new THREE.Group();
+  interiorDetailGroup.visible = false;
+  gondolaGroup.add(interiorDetailGroup);
+
+  const gCarpetGeo = regGeo(new THREE.BoxGeometry(1.75, 0.024, 15.8));
+  const gCarpetMesh = new THREE.Mesh(gCarpetGeo, mats.hotelCarpet);
+  gCarpetMesh.position.set(0, G_FLOOR + 0.012, 11.4);
+  basicLoungeGroup.add(gCarpetMesh);
+
+  const gTopTrimGeo = regGeo(new THREE.BoxGeometry(4.62, 0.22, 22.0));
+  const gTopTrim = new THREE.Mesh(gTopTrimGeo, mats.agedBrass);
+  gTopTrim.position.set(0, G_CEIL + 0.08, 8.9);
+  // Only decorative rim outside hatch? Keep perimeter brass trim beams on Port/Stbd
+  gTopTrim.scale.set(0.12, 1, 1);
+  gTopTrim.position.set(-2.18, G_CEIL + 0.06, 8.9);
+  const gTopTrimR = gTopTrim.clone();
+  gTopTrimR.position.x = 2.18;
+  gondolaStaticGroup.add(gTopTrim, gTopTrimR);
+
+  // Gondola Side Lower Skirts (y = -11.12..-10.30) & Upper Headers (y = -8.80..-8.22)
+  const gSkirtGeo = regGeo(new THREE.BoxGeometry(0.18, 0.84, 20.6));
+  const gHeaderGeo = regGeo(new THREE.BoxGeometry(0.18, 0.58, 20.6));
+  for (const side of [-1, 1]) {
+    const skirt = new THREE.Mesh(gSkirtGeo, mats.sootConcrete);
+    skirt.position.set(side * 2.16, -10.72, 8.3);
+    const header = new THREE.Mesh(gHeaderGeo, mats.sootConcrete);
+    header.position.set(side * 2.16, -8.51, 8.3);
+    const sillBrass = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.24, 0.07, 17.0)),
+      mats.agedBrass
+    );
+    sillBrass.position.set(side * 2.14, -10.28, 9.6);
+    gondolaStaticGroup.add(skirt, header, sillBrass);
+
+    // Solid aft flank panel beside stairwell (z = -2.0 .. +1.6)
+    const aftSide = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.18, 1.56, 3.6)),
+      mats.sootConcrete
+    );
+    aftSide.position.set(side * 2.16, -9.55, -0.2);
+    gondolaStaticGroup.add(aftSide);
+
+    // Panoramic transparent side windows (z = +1.6 .. +17.8) with brass mullions
+    const mullionZs = [1.7, 4.3, 6.9, 9.5, 12.1, 14.7, 17.3];
+    const mullionGeo = regGeo(new THREE.BoxGeometry(0.20, 1.54, 0.24));
+    for (const mz of mullionZs) {
+      const mull = new THREE.Mesh(mullionGeo, mats.agedBrass);
+      mull.position.set(side * 2.16, -9.55, mz);
+      gondolaStaticGroup.add(mull);
+    }
+
+    const sideGlass = new THREE.Mesh(
+      regGeo(new THREE.PlaneGeometry(15.6, 1.48)),
+      glassMat
+    );
+    sideGlass.position.set(side * 2.16, -9.55, 9.5);
+    sideGlass.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    sideGlass.renderOrder = 2;
+    gondolaStaticGroup.add(sideGlass);
+  }
+
+  // Gondola Aft Bulkhead (z = -2.0)
+  const aftWall = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(4.48, 2.95, 0.18)),
+    mats.sootConcrete
+  );
+  aftWall.position.set(0, -9.62, -2.0);
+  gondolaStaticGroup.add(aftWall);
+
+  // Gondola Forward Observation Bridge Glass & Trim (z = +17.3 .. +19.8)
+  const bowSkirt = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(4.48, 0.84, 2.2)),
+    mats.sootConcrete
+  );
+  bowSkirt.position.set(0, -10.72, 18.7);
+  const bowHeader = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(4.48, 0.58, 2.2)),
+    mats.sootConcrete
+  );
+  bowHeader.position.set(0, -8.51, 18.7);
+  gondolaStaticGroup.add(bowSkirt, bowHeader);
+
+  for (const bx of [-2.12, -1.06, 1.06, 2.12]) {
+    const bMull = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.20, 1.54, 0.20)),
+      mats.agedBrass
+    );
+    bMull.position.set(bx, -9.55, 19.72);
+    gondolaStaticGroup.add(bMull);
+  }
+  const bowGlass = new THREE.Mesh(
+    regGeo(new THREE.PlaneGeometry(4.2, 1.48)),
+    glassMat
+  );
+  bowGlass.position.set(0, -9.55, 19.72);
+  bowGlass.renderOrder = 2;
+  gondolaStaticGroup.add(bowGlass);
+
+  // Side corner bow windows (z = 17.3 .. 19.7)
+  for (const side of [-1, 1]) {
+    const cornerGlass = new THREE.Mesh(
+      regGeo(new THREE.PlaneGeometry(2.36, 1.48)),
+      glassMat
+    );
+    cornerGlass.position.set(side * 2.16, -9.55, 18.5);
+    cornerGlass.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    cornerGlass.renderOrder = 2;
+    gondolaStaticGroup.add(cornerGlass);
+  }
+
+  // Gondola Ceiling Slabs (4 slabs leaving Stair 1 Hatch x:[-1.12,1.12], z:[-1.5,3.7] open!)
+  const gCeilF = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(4.42, 0.16, 16.2)),
+    mats.hotelPlasterGilt
+  );
+  gCeilF.position.set(0, G_CEIL, 11.8);
+  const gCeilA = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(4.42, 0.16, 0.5)),
+    mats.hotelPlasterGilt
+  );
+  gCeilA.position.set(0, G_CEIL, -1.75);
+  const gCeilL = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(1.10, 0.16, 5.2)),
+    mats.hotelPlasterGilt
+  );
+  gCeilL.position.set(-1.66, G_CEIL, 1.1);
+  const gCeilR = gCeilL.clone();
+  gCeilR.position.x = 1.66;
+  gondolaStaticGroup.add(gCeilF, gCeilA, gCeilL, gCeilR);
+
+  // Gondola Interior Art Deco Bridge Helm, Gauges, Telegraphs & Center Lounge Settees
+  const helmBase = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(1.15, 0.92, 0.65)),
+    mats.mahoganyWood
+  );
+  helmBase.position.set(0, G_FLOOR + 0.46, 18.2);
+  const helmDial = new THREE.Mesh(
+    regGeo(new THREE.PlaneGeometry(1.06, 0.40)),
+    helmDialMat
+  );
+  helmDial.position.set(0, G_FLOOR + 0.94, 17.98);
+  helmDial.rotation.x = -0.58;
+  helmDial.rotation.y = Math.PI;
+  const wheelRim = new THREE.Mesh(
+    regGeo(new THREE.TorusGeometry(0.32, 0.035, 8, 16)),
+    mats.agedBrass
+  );
+  wheelRim.position.set(0, G_FLOOR + 1.08, 17.78);
+  const telegraphL = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.11, 0.14, 0.95, 10)),
+    mats.agedBrass
+  );
+  telegraphL.position.set(-0.78, G_FLOOR + 0.48, 18.1);
+  const telegraphR = telegraphL.clone();
+  telegraphR.position.x = 0.78;
+  gondolaStaticGroup.add(helmBase, helmDial, wheelRim, telegraphL, telegraphR);
+
+  // Lightweight centerline settee silhouettes for exterior view only
+  for (const sz of [8.7, 13.3]) {
+    const base = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.96, 0.42, 2.0)),
+      mats.velvetCrimson
+    );
+    base.position.set(0, G_FLOOR + 0.21, sz);
+    const back = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.14, 0.56, 1.94)),
+      mats.mahoganyWood
+    );
+    back.position.set(0, G_FLOOR + 0.62, sz);
+    basicLoungeGroup.add(base, back);
+  }
+
+  // Playful Art Deco turquoise-prism pendant lamp centered over the front bridge controls
+  const ctrlPendantStem = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.035, 0.045, 0.56, 8)),
+    mats.agedBrass
+  );
+  ctrlPendantStem.position.set(0, G_CEIL - 0.34, 17.48);
+  const ctrlPendantCrown = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.24, 0.14, 0.12, 8)),
+    mats.agedBrass
+  );
+  ctrlPendantCrown.position.set(0, G_CEIL - 0.54, 17.48);
+  const ctrlFunOrb = new THREE.Mesh(
+    regGeo(new THREE.OctahedronGeometry(0.18, 1)),
+    controlsFunLampMat
+  );
+  ctrlFunOrb.position.set(0, G_CEIL - 0.65, 17.48);
+  const ctrlBrassRing = new THREE.Mesh(
+    regGeo(new THREE.TorusGeometry(0.23, 0.025, 6, 12)),
+    mats.agedBrass
+  );
+  ctrlBrassRing.rotation.x = Math.PI / 2;
+  ctrlBrassRing.position.set(0, G_CEIL - 0.62, 17.48);
+  gondolaStaticGroup.add(ctrlPendantStem, ctrlPendantCrown, ctrlFunOrb, ctrlBrassRing);
+
+  // ============================================================================
+  // FANCY CABIN DETAIL GROUP (only rendered while player is inside airship cabin)
+  // ============================================================================
+
+  // (a) Ornate Art Deco Patterned Carpet Runner & Brass Threshold Rods
+  const detailCarpetMesh = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(1.86, 0.022, 15.2)),
+    carpetDetailMat
+  );
+  detailCarpetMesh.position.set(0, G_FLOOR + 0.011, 11.4);
+  interiorDetailGroup.add(detailCarpetMesh);
+  for (const rodZ of [3.82, 17.68]) {
+    const rod = new THREE.Mesh(
+      regGeo(new THREE.CylinderGeometry(0.02, 0.02, 1.88, 8)),
+      mats.agedBrass
+    );
+    rod.rotation.z = Math.PI / 2;
+    rod.position.set(0, G_FLOOR + 0.022, rodZ);
+    interiorDetailGroup.add(rod);
+  }
+
+  // (b) Coffered Mahogany Ceiling Beams, Side Cornices & Bridge Sunburst Rosette
+  const ceilBeamGeo = regGeo(new THREE.BoxGeometry(4.06, 0.12, 0.18));
+  const ceilBeamBrassGeo = regGeo(new THREE.BoxGeometry(4.02, 0.025, 0.06));
+  for (const bz of [4.3, 6.9, 9.5, 12.1, 14.7, 17.3]) {
+    const beam = new THREE.Mesh(ceilBeamGeo, mats.mahoganyWood);
+    beam.position.set(0, G_CEIL - 0.13, bz);
+    const inlay = new THREE.Mesh(ceilBeamBrassGeo, mats.agedBrass);
+    inlay.position.set(0, G_CEIL - 0.195, bz);
+    interiorDetailGroup.add(beam, inlay);
+  }
+  const ceilRailGeo = regGeo(new THREE.BoxGeometry(0.14, 0.09, 15.4));
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(ceilRailGeo, mats.mahoganyWood);
+    rail.position.set(side * 1.98, G_CEIL - 0.12, 11.6);
+    interiorDetailGroup.add(rail);
+  }
+  const bridgeRosette = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.42, 0.48, 0.05, 8)),
+    mats.agedBrass
+  );
+  bridgeRosette.position.set(0, G_CEIL - 0.095, 17.48);
+  interiorDetailGroup.add(bridgeRosette);
+
+  // (c) Fluted Mahogany Wainscoting Panels, Brass Dado Rails & Velvet Window Valances
+  const wainscotPanelGeo = regGeo(new THREE.BoxGeometry(0.045, 0.52, 2.15));
+  const dadoRailGeo = regGeo(new THREE.BoxGeometry(0.06, 0.045, 15.4));
+  const innerPilasterGeo = regGeo(new THREE.BoxGeometry(0.06, 1.50, 0.12));
+  const valanceGeo = regGeo(new THREE.BoxGeometry(0.08, 0.14, 2.34));
+  const valanceTrimGeo = regGeo(new THREE.BoxGeometry(0.09, 0.025, 2.34));
+  for (const side of [-1, 1]) {
+    const dado = new THREE.Mesh(dadoRailGeo, mats.agedBrass);
+    dado.position.set(side * 2.04, -10.33, 9.6);
+    interiorDetailGroup.add(dado);
+
+    for (const mz of [1.7, 4.3, 6.9, 9.5, 12.1, 14.7, 17.3]) {
+      const pilaster = new THREE.Mesh(innerPilasterGeo, mats.mahoganyWood);
+      pilaster.position.set(side * 2.04, -9.55, mz);
+      interiorDetailGroup.add(pilaster);
+    }
+    for (const wz of [3.0, 5.6, 8.2, 10.8, 13.4, 16.0]) {
+      // Skip port lower wainscoting directly behind the coffee bar body (z=5.6) to avoid overlap
+      if (!(side === -1 && wz === 5.6)) {
+        const panel = new THREE.Mesh(wainscotPanelGeo, mats.mahoganyWood);
+        panel.position.set(side * 2.05, -10.66, wz);
+        interiorDetailGroup.add(panel);
+      }
+      const valance = new THREE.Mesh(valanceGeo, tuftedVelvetMat);
+      valance.position.set(side * 2.02, -8.84, wz);
+      const vTrim = new THREE.Mesh(valanceTrimGeo, goldBrocadeMat);
+      vTrim.position.set(side * 2.02, -8.91, wz);
+      interiorDetailGroup.add(valance, vTrim);
+    }
+  }
+
+  // (d) Framed Sky-Route Map & Brass Archway on Aft Bulkhead (z = -1.89)
+  const mapFrame = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(1.52, 0.84, 0.06)),
+    mats.mahoganyWood
+  );
+  mapFrame.position.set(0, -9.38, -1.88);
+  const mapBrassTrim = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(1.42, 0.74, 0.075)),
+    mats.agedBrass
+  );
+  mapBrassTrim.position.set(0, -9.38, -1.875);
+  const mapFace = new THREE.Mesh(
+    regGeo(new THREE.PlaneGeometry(1.34, 0.67)),
+    skyMapMat
+  );
+  mapFace.position.set(0, -9.38, -1.835);
+  interiorDetailGroup.add(mapFrame, mapBrassTrim, mapFace);
+
+  // (e) Upgraded Forward Bridge Controls: Wheel Spokes, Steering Column, Gyro-Compass & Telegraphs
+  const wheelHub = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.09, 10)),
+    mats.agedBrass
+  );
+  wheelHub.rotation.x = Math.PI / 2;
+  wheelHub.position.set(0, G_FLOOR + 1.08, 17.78);
+  interiorDetailGroup.add(wheelHub);
+  const spokeGeo = regGeo(new THREE.CylinderGeometry(0.014, 0.018, 0.62, 6));
+  for (let sp = 0; sp < 4; sp++) {
+    const spoke = new THREE.Mesh(spokeGeo, mats.mahoganyWood);
+    spoke.position.set(0, G_FLOOR + 1.08, 17.78);
+    spoke.rotation.z = (sp / 4) * Math.PI;
+    interiorDetailGroup.add(spoke);
+  }
+  const steerCol = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.045, 0.055, 0.42, 8)),
+    mats.agedBrass
+  );
+  steerCol.rotation.x = Math.PI / 2 - 0.25;
+  steerCol.position.set(0, G_FLOOR + 1.01, 17.95);
+  interiorDetailGroup.add(steerCol);
+
+  // Illuminated Gyro-Compass Binnacle ahead of the helm (z = 18.78)
+  const binnacleCol = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.11, 0.16, 0.92, 10)),
+    mats.mahoganyWood
+  );
+  binnacleCol.position.set(0, G_FLOOR + 0.46, 18.78);
+  const binnacleBowl = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.18, 0.13, 0.18, 10)),
+    mats.agedBrass
+  );
+  binnacleBowl.position.set(0, G_FLOOR + 0.98, 18.78);
+  const binnacleDome = new THREE.Mesh(
+    regGeo(new THREE.SphereGeometry(0.15, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+    glassMat
+  );
+  binnacleDome.position.set(0, G_FLOOR + 1.07, 18.78);
+  interiorDetailGroup.add(binnacleCol, binnacleBowl, binnacleDome);
+
+  // Engine Order Telegraph Heads & Levers
+  const teleHeadGeo = regGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 10));
+  teleHeadGeo.rotateZ(Math.PI / 2);
+  const teleFaceGeo = regGeo(new THREE.CircleGeometry(0.115, 10));
+  const teleLeverGeo = regGeo(new THREE.CylinderGeometry(0.012, 0.014, 0.24, 6));
+  const teleKnobGeo = regGeo(new THREE.SphereGeometry(0.028, 6, 6));
+  for (const side of [-1, 1]) {
+    const tx = side * 0.78;
+    const head = new THREE.Mesh(teleHeadGeo, mats.agedBrass);
+    head.position.set(tx, G_FLOOR + 1.03, 18.1);
+    const face = new THREE.Mesh(teleFaceGeo, porcelainMat);
+    face.position.set(tx, G_FLOOR + 1.03, 18.145);
+    const faceBack = new THREE.Mesh(teleFaceGeo, porcelainMat);
+    faceBack.rotation.y = Math.PI;
+    faceBack.position.set(tx, G_FLOOR + 1.03, 18.055);
+    const lever = new THREE.Mesh(teleLeverGeo, mats.agedBrass);
+    lever.position.set(tx + side * 0.06, G_FLOOR + 1.12, 18.13);
+    lever.rotation.x = 0.42;
+    const knob = new THREE.Mesh(teleKnobGeo, tuftedVelvetMat);
+    knob.position.set(tx + side * 0.06, G_FLOOR + 1.22, 18.18);
+    interiorDetailGroup.add(head, face, faceBack, lever, knob);
+  }
+
+  // (f) Sky-Café Coffee Bar (Port Side: x = -2.00 .. -1.00, z = 4.45 .. 6.55)
+  const coffeeBarGroup = new THREE.Group();
+  interiorDetailGroup.add(coffeeBarGroup);
+
+  const barKick = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(0.88, 0.09, 2.02)),
+    mats.agedBrass
+  );
+  barKick.position.set(-1.55, G_FLOOR + 0.045, 5.50);
+  const barCabinet = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(0.94, 0.87, 2.08)),
+    mats.mahoganyWood
+  );
+  barCabinet.position.set(-1.53, G_FLOOR + 0.525, 5.50);
+  coffeeBarGroup.add(barKick, barCabinet);
+
+  // Fluted Art Deco front pilasters & brass chevrons on cabin-facing bar apron
+  const pilasterFrontGeo = regGeo(new THREE.BoxGeometry(0.05, 0.82, 0.14));
+  const brassRibGeo = regGeo(new THREE.BoxGeometry(0.025, 0.78, 0.04));
+  for (const pz of [4.62, 5.06, 5.50, 5.94, 6.38]) {
+    const pWood = new THREE.Mesh(pilasterFrontGeo, mats.mahoganyWood);
+    pWood.position.set(-1.045, G_FLOOR + 0.53, pz);
+    const pBrass = new THREE.Mesh(brassRibGeo, mats.agedBrass);
+    pBrass.position.set(-1.015, G_FLOOR + 0.53, pz);
+    coffeeBarGroup.add(pWood, pBrass);
+  }
+
+  // Marble Bar Countertop & Brass Bullnose Rim
+  const barCounterTop = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(1.06, 0.065, 2.18)),
+    mats.lobbyMarble
+  );
+  barCounterTop.position.set(-1.48, G_FLOOR + 0.992, 5.50);
+  barCounterTop.receiveShadow = true;
+  const barCounterTrim = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(1.09, 0.04, 2.21)),
+    mats.agedBrass
+  );
+  barCounterTrim.position.set(-1.48, G_FLOOR + 0.955, 5.50);
+  coffeeBarGroup.add(barCounterTop, barCounterTrim);
+
+  // Brass Footrail along Cabin Side of Coffee Bar
+  const footRail = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.024, 0.024, 2.06, 10)),
+    mats.agedBrass
+  );
+  footRail.rotation.x = Math.PI / 2;
+  footRail.position.set(-0.92, G_FLOOR + 0.16, 5.50);
+  coffeeBarGroup.add(footRail);
+  for (const fz of [4.68, 5.50, 6.32]) {
+    const fPost = new THREE.Mesh(
+      regGeo(new THREE.CylinderGeometry(0.02, 0.028, 0.16, 8)),
+      mats.agedBrass
+    );
+    fPost.position.set(-0.92, G_FLOOR + 0.08, fz);
+    const fArm = new THREE.Mesh(
+      regGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.18, 8)),
+      mats.agedBrass
+    );
+    fArm.rotation.z = Math.PI / 2;
+    fArm.position.set(-1.00, G_FLOOR + 0.16, fz);
+    coffeeBarGroup.add(fPost, fArm);
+  }
+
+  // 1934 Brass Espresso Machine on Coffee Bar (z = 5.52, x = -1.56)
+  const barTopY = G_FLOOR + 1.025;
+  const espGroup = new THREE.Group();
+  espGroup.position.set(-1.56, barTopY, 5.52);
+  coffeeBarGroup.add(espGroup);
+
+  const espBase = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(0.36, 0.07, 0.44)),
+    mats.agedBrass
+  );
+  espBase.position.set(0, 0.035, 0);
+  const espBoiler = new THREE.Mesh(
+    regGeo(
+      new THREE.LatheGeometry(
+        [
+          new THREE.Vector2(0.01, 0),
+          new THREE.Vector2(0.16, 0),
+          new THREE.Vector2(0.16, 0.34),
+          new THREE.Vector2(0.14, 0.41),
+          new THREE.Vector2(0.08, 0.46),
+          new THREE.Vector2(0.025, 0.49),
+          new THREE.Vector2(0.045, 0.53),
+          new THREE.Vector2(0.0, 0.56),
+        ],
+        10
+      )
+    ),
+    mats.agedBrass
+  );
+  espBoiler.position.set(-0.02, 0.07, 0);
+  const espBoilerRing = new THREE.Mesh(
+    regGeo(new THREE.TorusGeometry(0.165, 0.015, 5, 10)),
+    mats.mahoganyWood
+  );
+  espBoilerRing.rotation.x = Math.PI / 2;
+  espBoilerRing.position.set(-0.02, 0.25, 0);
+  espGroup.add(espBase, espBoiler, espBoilerRing);
+
+  // Group heads, portafilters, steam wand & boiler pressure gauge
+  for (const gz of [-0.09, 0.09]) {
+    const gHead = new THREE.Mesh(
+      regGeo(new THREE.CylinderGeometry(0.04, 0.035, 0.10, 8)),
+      mats.agedBrass
+    );
+    gHead.position.set(0.13, 0.22, gz);
+    const handle = new THREE.Mesh(
+      regGeo(new THREE.CylinderGeometry(0.014, 0.018, 0.14, 6)),
+      mats.mahoganyWood
+    );
+    handle.rotation.z = Math.PI / 2;
+    handle.position.set(0.20, 0.19, gz);
+    espGroup.add(gHead, handle);
+  }
+  const steamWand = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.18, 6)),
+    mats.agedBrass
+  );
+  steamWand.rotation.z = -0.35;
+  steamWand.position.set(0.13, 0.24, 0.18);
+  const boilerGauge = new THREE.Mesh(
+    regGeo(new THREE.CircleGeometry(0.042, 8)),
+    porcelainMat
+  );
+  boilerGauge.rotation.y = Math.PI / 2;
+  boilerGauge.position.set(0.145, 0.36, 0);
+  espGroup.add(steamWand, boilerGauge);
+
+  // Glass Pastry Cloche Stand & Golden Brioches (z = 4.86, x = -1.46)
+  const clocheGroup = new THREE.Group();
+  clocheGroup.position.set(-1.46, barTopY, 4.86);
+  coffeeBarGroup.add(clocheGroup);
+
+  const cakeFoot = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.04, 0.10, 0.09, 8)),
+    mats.agedBrass
+  );
+  cakeFoot.position.y = 0.045;
+  const cakePlate = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.18, 0.16, 0.025, 10)),
+    porcelainMat
+  );
+  cakePlate.position.y = 0.10;
+  clocheGroup.add(cakeFoot, cakePlate);
+
+  const pastryGeo = regGeo(new THREE.TorusGeometry(0.038, 0.02, 5, 8, Math.PI * 1.35));
+  for (let k = 0; k < 3; k++) {
+    const ang = (k / 3) * Math.PI * 2;
+    const pastry = new THREE.Mesh(pastryGeo, pastryGoldMat);
+    pastry.rotation.x = Math.PI / 2;
+    pastry.rotation.z = ang;
+    pastry.position.set(Math.cos(ang) * 0.065, 0.125, Math.sin(ang) * 0.065);
+    clocheGroup.add(pastry);
+  }
+  const clocheDome = new THREE.Mesh(
+    regGeo(new THREE.SphereGeometry(0.165, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+    glassMat
+  );
+  clocheDome.position.y = 0.11;
+  clocheDome.renderOrder = 3;
+  const clocheKnob = new THREE.Mesh(
+    regGeo(new THREE.SphereGeometry(0.022, 6, 6)),
+    mats.agedBrass
+  );
+  clocheKnob.position.y = 0.285;
+  clocheGroup.add(clocheDome, clocheKnob);
+
+  // Demitasse Cups, Saucers, Silver Sugar Pot & Easel Menu Board (z = 6.08 .. 6.38)
+  const saucerGeo = regGeo(new THREE.CylinderGeometry(0.058, 0.036, 0.014, 8));
+  const cupBodyGeo = regGeo(new THREE.CylinderGeometry(0.038, 0.028, 0.048, 8));
+  const espressoDiscGeo = regGeo(new THREE.CircleGeometry(0.032, 8));
+  espressoDiscGeo.rotateX(-Math.PI / 2);
+
+  for (const [cx, cz] of [
+    [-1.24, 6.02],
+    [-1.40, 6.18],
+  ]) {
+    const s = new THREE.Mesh(saucerGeo, porcelainMat);
+    s.position.set(cx, barTopY + 0.007, cz);
+    const c = new THREE.Mesh(cupBodyGeo, porcelainMat);
+    c.position.set(cx, barTopY + 0.036, cz);
+    const e = new THREE.Mesh(espressoDiscGeo, coffeeDarkMat);
+    e.position.set(cx, barTopY + 0.056, cz);
+    coffeeBarGroup.add(s, c, e);
+  }
+  const menuBoard = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(0.025, 0.28, 0.24)),
+    mats.agedBrass
+  );
+  menuBoard.position.set(-1.58, barTopY + 0.135, 6.34);
+  menuBoard.rotation.z = -0.22;
+  menuBoard.rotation.y = 0.28;
+  const menuFace = new THREE.Mesh(
+    regGeo(new THREE.PlaneGeometry(0.20, 0.24)),
+    cafeMenuMat
+  );
+  menuFace.rotation.y = Math.PI / 2;
+  menuFace.position.set(0.015, 0, 0);
+  menuBoard.add(menuFace);
+  coffeeBarGroup.add(menuBoard);
+
+  // Two Velvet Swivel Barstools (x = -0.76, z = 5.02 & 5.98)
+  const stoolFootGeo = regGeo(new THREE.CylinderGeometry(0.055, 0.18, 0.07, 10));
+  const stoolStemGeo = regGeo(new THREE.CylinderGeometry(0.032, 0.04, 0.62, 8));
+  const stoolRingGeo = regGeo(new THREE.TorusGeometry(0.15, 0.016, 5, 10));
+  stoolRingGeo.rotateX(Math.PI / 2);
+  const stoolRimGeo = regGeo(new THREE.CylinderGeometry(0.205, 0.195, 0.045, 10));
+  const stoolSeatGeo = regGeo(new THREE.CylinderGeometry(0.195, 0.20, 0.095, 10));
+  for (const stz of [5.02, 5.98]) {
+    const stGroup = new THREE.Group();
+    stGroup.position.set(-0.76, G_FLOOR, stz);
+    const f = new THREE.Mesh(stoolFootGeo, mats.agedBrass);
+    f.position.y = 0.035;
+    const stem = new THREE.Mesh(stoolStemGeo, mats.agedBrass);
+    stem.position.y = 0.38;
+    const ring = new THREE.Mesh(stoolRingGeo, mats.agedBrass);
+    ring.position.y = 0.24;
+    const rim = new THREE.Mesh(stoolRimGeo, mats.mahoganyWood);
+    rim.position.y = 0.69;
+    const seat = new THREE.Mesh(stoolSeatGeo, tuftedVelvetMat);
+    seat.position.y = 0.76;
+    stGroup.add(f, stem, ring, rim, seat);
+    coffeeBarGroup.add(stGroup);
+  }
+
+  // (g) Two Fancy Art Deco Double-Sided Salon Sofas (z = 8.7 & z = 13.3)
+  const sofaFootGeo = regGeo(new THREE.CylinderGeometry(0.042, 0.024, 0.12, 6));
+  const sofaPlinthGeo = regGeo(new THREE.BoxGeometry(0.98, 0.15, 2.02));
+  const sofaPlinthTrimGeo = regGeo(new THREE.BoxGeometry(1.01, 0.03, 2.05));
+  const sofaCushionGeo = regGeo(new THREE.BoxGeometry(0.42, 0.16, 0.58));
+  const sofaBackSpineGeo = regGeo(new THREE.BoxGeometry(0.15, 0.66, 1.98));
+  const sofaBackCrestGeo = regGeo(new THREE.BoxGeometry(0.17, 0.11, 1.32));
+  const sofaBackRailGeo = regGeo(new THREE.BoxGeometry(0.18, 0.03, 1.96));
+  const sofaBackTuftGeo = regGeo(new THREE.BoxGeometry(0.11, 0.44, 0.41));
+  const sofaArmPanelGeo = regGeo(new THREE.BoxGeometry(0.98, 0.46, 0.14));
+  const sofaArmRollGeo = regGeo(new THREE.CylinderGeometry(0.095, 0.095, 0.98, 8));
+  sofaArmRollGeo.rotateZ(Math.PI / 2);
+  const sofaArmInlayGeo = regGeo(new THREE.BoxGeometry(0.86, 0.30, 0.155));
+  const pillowGeo = regGeo(new THREE.BoxGeometry(0.18, 0.22, 0.24));
+
+  for (const sz of [8.7, 13.3]) {
+    const sofa = new THREE.Group();
+    sofa.position.set(0, G_FLOOR, sz);
+    interiorDetailGroup.add(sofa);
+
+    // 6 Turned Brass Flared Feet grounded flush at y = 0
+    for (const fx of [-0.42, 0.42]) {
+      for (const fz of [-0.90, 0, 0.90]) {
+        const foot = new THREE.Mesh(sofaFootGeo, mats.agedBrass);
+        foot.position.set(fx, 0.06, fz);
+        sofa.add(foot);
+      }
+    }
+
+    // Carved Mahogany Plinth & Gold Apron Trim
+    const plinth = new THREE.Mesh(sofaPlinthGeo, mats.mahoganyWood);
+    plinth.position.y = 0.19;
+    const pTrim = new THREE.Mesh(sofaPlinthTrimGeo, mats.agedBrass);
+    pTrim.position.y = 0.135;
+    sofa.add(plinth, pTrim);
+
+    // 6 Channel-Tufted Velvet Seat Cushions (3 Port, 3 Starboard)
+    for (const cx of [-0.26, 0.26]) {
+      for (const cz of [-0.61, 0, 0.61]) {
+        const cushion = new THREE.Mesh(sofaCushionGeo, tuftedVelvetMat);
+        cushion.position.set(cx, 0.345, cz);
+        sofa.add(cushion);
+      }
+    }
+
+    // Stepped Art Deco Backrest Spine + Sunburst Crest + Brass Rail
+    const spine = new THREE.Mesh(sofaBackSpineGeo, mats.mahoganyWood);
+    spine.position.y = 0.60;
+    const crest = new THREE.Mesh(sofaBackCrestGeo, mats.mahoganyWood);
+    crest.position.y = 0.96;
+    const crestCap = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.19, 0.035, 0.68)),
+      mats.agedBrass
+    );
+    crestCap.position.y = 1.025;
+    const backRail = new THREE.Mesh(sofaBackRailGeo, mats.agedBrass);
+    backRail.position.y = 0.89;
+    sofa.add(spine, crest, crestCap, backRail);
+
+    // Quilted Velvet Backrest Bolsters (4 per side)
+    for (const bx of [-0.125, 0.125]) {
+      for (const bz of [-0.675, -0.225, 0.225, 0.675]) {
+        const tuft = new THREE.Mesh(sofaBackTuftGeo, tuftedVelvetMat);
+        tuft.position.set(bx, 0.61, bz);
+        sofa.add(tuft);
+      }
+    }
+
+    // Rolled Wing Armrests & Brass Cheek Inlays at North & South Ends
+    for (const az of [-0.94, 0.94]) {
+      const armPanel = new THREE.Mesh(sofaArmPanelGeo, mats.mahoganyWood);
+      armPanel.position.set(0, 0.36, az);
+      const armInlay = new THREE.Mesh(sofaArmInlayGeo, mats.agedBrass);
+      armInlay.position.set(0, 0.36, az);
+      const armRoll = new THREE.Mesh(sofaArmRollGeo, tuftedVelvetMat);
+      armRoll.position.set(0, 0.60, az);
+      sofa.add(armPanel, armInlay, armRoll);
+    }
+
+    // Angled Silk Throw Pillows (Emerald Velvet & Gold Brocade)
+    const pillowConfigs = [
+      { x: -0.27, z: -0.73, rz: 0.28, rx: 0.32, mat: goldBrocadeMat },
+      { x: 0.27, z: 0.73, rz: -0.28, rx: -0.32, mat: goldBrocadeMat },
+      { x: -0.27, z: 0.73, rz: 0.24, rx: -0.28, mat: emeraldVelvetMat },
+      { x: 0.27, z: -0.73, rz: -0.24, rx: 0.28, mat: emeraldVelvetMat },
+    ];
+    for (const pc of pillowConfigs) {
+      const pil = new THREE.Mesh(pillowGeo, pc.mat);
+      pil.position.set(pc.x, 0.51, pc.z);
+      pil.rotation.set(pc.rx, 0, pc.rz);
+      sofa.add(pil);
+    }
+  }
+
+  // (h) Center Octagonal Inlaid Cocktail Salon Table (x = 0, z = 11.00)
+  const tableGroup = new THREE.Group();
+  tableGroup.position.set(0, G_FLOOR, 11.0);
+  interiorDetailGroup.add(tableGroup);
+
+  const tblFoot = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.10, 0.28, 0.08, 8)),
+    mats.agedBrass
+  );
+  tblFoot.position.y = 0.04;
+  const tblCol = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.085, 0.11, 0.44, 8)),
+    mats.mahoganyWood
+  );
+  tblCol.position.y = 0.29;
+  const tblApron = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.45, 0.41, 0.055, 8)),
+    mats.mahoganyWood
+  );
+  tblApron.position.y = 0.52;
+  const tblTop = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.44, 0.44, 0.035, 8)),
+    mats.lobbyMarble
+  );
+  tblTop.position.y = 0.565;
+  const tblTray = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.18, 0.16, 0.015, 10)),
+    mats.agedBrass
+  );
+  tblTray.position.y = 0.59;
+  tableGroup.add(tblFoot, tblCol, tblApron, tblTop, tblTray);
+
+  for (const [tcx, tcz] of [
+    [-0.07, -0.05],
+    [0.07, 0.06],
+  ]) {
+    const tSaucer = new THREE.Mesh(saucerGeo, porcelainMat);
+    tSaucer.position.set(tcx, 0.605, tcz);
+    const tCup = new THREE.Mesh(cupBodyGeo, porcelainMat);
+    tCup.position.set(tcx, 0.634, tcz);
+    const tCoffee = new THREE.Mesh(espressoDiscGeo, coffeeDarkMat);
+    tCoffee.position.set(tcx, 0.654, tcz);
+    tableGroup.add(tSaucer, tCup, tCoffee);
+  }
+  const decanter = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.028, 0.065, 0.16, 8)),
+    glassMat
+  );
+  decanter.position.set(0.16, 0.66, -0.14);
+  decanter.renderOrder = 3;
+  tableGroup.add(decanter);
+
+  // (i) Three Fluted Brass Parlour Palm Planters in Cabin Corners
+  const urnFootGeo = regGeo(new THREE.CylinderGeometry(0.09, 0.13, 0.12, 8));
+  const urnBodyGeo = regGeo(new THREE.CylinderGeometry(0.18, 0.11, 0.34, 10));
+  const palmFrondGeo = regGeo(new THREE.PlaneGeometry(0.13, 0.52, 1, 1));
+  palmFrondGeo.translate(0, 0.26, 0);
+  for (const [px, pz] of [
+    [1.76, 4.22],
+    [-1.76, 19.15],
+    [1.76, 19.15],
+  ]) {
+    const planter = new THREE.Group();
+    planter.position.set(px, G_FLOOR, pz);
+    const uf = new THREE.Mesh(urnFootGeo, mats.agedBrass);
+    uf.position.y = 0.06;
+    const ub = new THREE.Mesh(urnBodyGeo, mats.agedBrass);
+    ub.position.y = 0.29;
+    planter.add(uf, ub);
+    for (let f = 0; f < 6; f++) {
+      const ang = (f / 6) * Math.PI * 2;
+      const frond = new THREE.Mesh(palmFrondGeo, palmLeafMat);
+      frond.position.y = 0.44;
+      frond.rotation.y = ang;
+      frond.rotation.x = 0.55 + (f % 2) * 0.18;
+      planter.add(frond);
+    }
+    interiorDetailGroup.add(planter);
+  }
+
+  // 4. Stair 1 (Gondola y=-11.00 at z=+3.6 -> Keel Promenade y=-6.00 at z=-1.4)
+  const D2_Y = -6.00;
+  const stair1Steps = 14;
+  for (let s = 0; s < stair1Steps; s++) {
+    const t = (s + 0.5) / stair1Steps;
+    const sz = THREE.MathUtils.lerp(3.6, -1.4, t);
+    const sy = THREE.MathUtils.lerp(G_FLOOR, D2_Y, (s + 1) / stair1Steps);
+    const tread = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(1.92, 0.16, 0.44)),
+      mats.mahoganyWood
+    );
+    tread.position.set(0, sy - 0.08, sz);
+    const runner = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(1.25, 0.025, 0.40)),
+      mats.hotelCarpet
+    );
+    runner.position.set(0, sy + 0.012, sz);
+    decksStaticGroup.add(tread, runner);
+  }
+  const s1Len = Math.hypot(5.0, 5.0);
+  const s1Angle = Math.atan2(5.0, 5.0);
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.08, 0.08, s1Len)),
+      mats.agedBrass
+    );
+    rail.position.set(side * 1.02, (G_FLOOR + D2_Y) * 0.5 + 0.96, 1.1);
+    rail.rotation.x = s1Angle;
+    decksStaticGroup.add(rail);
+  }
+
+  // 5. Deck 2: Lower-Hull Promenade & Keel Catwalk (y = -6.00)
+  const addDeckSlab = (
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+    yTop: number,
+    mat: THREE.Material
+  ) => {
+    const w = maxX - minX;
+    const d = maxZ - minZ;
+    const m = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w, 0.18, d)), mat);
+    m.position.set((minX + maxX) * 0.5, yTop - 0.09, (minZ + maxZ) * 0.5);
+    decksStaticGroup.add(m);
+  };
+
+  // Deck 2 Floor Slabs (open over Stair 1 well x:[-1.08,1.08], z:[-1.4,3.6], trimmed inside hull curve)
+  addDeckSlab(-3.15, 3.15, -11.6, -1.4, D2_Y, mats.mahoganyWood);
+  addDeckSlab(-4.18, -1.08, -1.4, 14.0, D2_Y, mats.mahoganyWood);
+  addDeckSlab(1.08, 4.18, -1.4, 14.0, D2_Y, mats.mahoganyWood);
+  addDeckSlab(-1.08, 1.08, 3.6, 14.0, D2_Y, mats.mahoganyWood);
+
+  // Lateral Promenade Observation Wings trimmed cleanly inside the Lower-Hull inner liner
+  for (const side of [-1, 1]) {
+    const wing = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.50, 0.16, 12.8)),
+      mats.rustedIron
+    );
+    wing.position.set(side * 4.40, D2_Y - 0.08, 5.0);
+    decksStaticGroup.add(wing);
+
+    // Outer brass safety handrail along trimmed promenade edge
+    const outerRail = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.07, 0.07, 12.7)),
+      mats.agedBrass
+    );
+    outerRail.position.set(side * 4.48, D2_Y + 0.94, 5.0);
+    decksStaticGroup.add(outerRail);
+    for (const pz of [-1.2, 1.3, 3.8, 6.3, 8.8, 11.3]) {
+      const post = new THREE.Mesh(
+        regGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.94, 6)),
+        mats.agedBrass
+      );
+      post.position.set(side * 4.48, D2_Y + 0.47, pz);
+      decksStaticGroup.add(post);
+    }
+  }
+
+  // Stair 1 Top Well Guardrails on Deck 2
+  const addRailSegment = (x0: number, z0: number, x1: number, z1: number, y: number) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const alongX = Math.abs(x1 - x0) >= Math.abs(z1 - z0);
+    const bar = new THREE.Mesh(
+      regGeo(
+        new THREE.BoxGeometry(
+          alongX ? len + 0.06 : 0.07,
+          0.07,
+          alongX ? 0.07 : len + 0.06
+        )
+      ),
+      mats.agedBrass
+    );
+    bar.position.set((x0 + x1) * 0.5, y + 0.94, (z0 + z1) * 0.5);
+    decksStaticGroup.add(bar);
+    const steps = Math.max(2, Math.round(len / 1.2));
+    for (let k = 0; k <= steps; k++) {
+      const pt = k / steps;
+      const p = new THREE.Mesh(
+        regGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.94, 6)),
+        mats.agedBrass
+      );
+      p.position.set(
+        THREE.MathUtils.lerp(x0, x1, pt),
+        y + 0.47,
+        THREE.MathUtils.lerp(z0, z1, pt)
+      );
+      decksStaticGroup.add(p);
+    }
+  };
+  addRailSegment(-1.08, -1.4, -1.08, 3.6, D2_Y);
+  addRailSegment(1.08, -1.4, 1.08, 3.6, D2_Y);
+  addRailSegment(-1.08, 3.6, 1.08, 3.6, D2_Y);
+  // Aft & forward Deck 2 perimeter guardrails anchored cleanly on trimmed deck edges
+  addRailSegment(-3.10, -11.5, 3.10, -11.5, D2_Y);
+  addRailSegment(-4.12, 13.9, 4.12, 13.9, D2_Y);
+  for (const side of [-1, 1]) {
+    addRailSegment(side * 3.10, -11.5, side * 3.10, -1.4, D2_Y);
+    addRailSegment(side * 3.10, -1.4, side * 4.48, -1.4, D2_Y);
+    addRailSegment(side * 4.12, 11.35, side * 4.48, 11.35, D2_Y);
+    addRailSegment(side * 4.12, 11.35, side * 4.12, 13.9, D2_Y);
+  }
+
+  // 6. Stair 2 (Deck 2 y=-6.00 at z=+12.2 -> Airbag Chamber y=-2.20 at z=+7.2)
+  const D3_Y = -2.20;
+  const stair2Steps = 12;
+  for (let s = 0; s < stair2Steps; s++) {
+    const t = (s + 0.5) / stair2Steps;
+    const sz = THREE.MathUtils.lerp(12.2, 7.2, t);
+    const sy = THREE.MathUtils.lerp(D2_Y, D3_Y, (s + 1) / stair2Steps);
+    const tread = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(2.1, 0.14, 0.48)),
+      mats.rustedIron
+    );
+    tread.position.set(0, sy - 0.07, sz);
+    const edgeBrass = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(2.1, 0.03, 0.05)),
+      mats.agedBrass
+    );
+    edgeBrass.position.set(0, sy + 0.01, sz + 0.21);
+    decksStaticGroup.add(tread, edgeBrass);
+  }
+  const s2Len = Math.hypot(5.0, D3_Y - D2_Y);
+  const s2Angle = Math.atan2(D3_Y - D2_Y, 5.0);
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.08, 0.08, s2Len)),
+      mats.agedBrass
+    );
+    rail.position.set(side * 1.08, (D2_Y + D3_Y) * 0.5 + 0.94, 9.7);
+    rail.rotation.x = s2Angle;
+    decksStaticGroup.add(rail);
+  }
+
+  // 7. Deck 3: Accessible Hydrogen Airbag Chamber (y = -2.20, z = -7.6 .. +7.2)
+  addDeckSlab(-3.3, 3.3, -7.6, 7.2, D3_Y, mats.rustedIron);
+  // Central brass inspection grating runner
+  const catwalkRunner = new THREE.Mesh(
+    regGeo(new THREE.BoxGeometry(2.0, 0.025, 14.4)),
+    mats.agedBrass
+  );
+  catwalkRunner.position.set(0, D3_Y + 0.012, -0.2);
+  decksStaticGroup.add(catwalkRunner);
+
+  // Wing observation catwalks extending out to the Mid-Hull Airbag Observation Ports!
+  for (const wz of [-3.6, 2.8]) {
+    addDeckSlab(-6.6, -3.3, wz - 1.25, wz + 1.25, D3_Y, mats.rustedIron);
+    addDeckSlab(3.3, 6.6, wz - 1.25, wz + 1.25, D3_Y, mats.rustedIron);
+    // Wing handrails
+    for (const side of [-1, 1]) {
+      addRailSegment(side * 3.3, wz - 1.2, side * 6.5, wz - 1.2, D3_Y);
+      addRailSegment(side * 3.3, wz + 1.2, side * 6.5, wz + 1.2, D3_Y);
+    }
+  }
+  // Airbag main catwalk guardrails (leaving wing portals open at z in [-4.8,-2.4] and [1.6,4.0], and stair at z=7.2)
+  for (const side of [-1, 1]) {
+    addRailSegment(side * 3.25, -7.5, side * 3.25, -4.8, D3_Y);
+    addRailSegment(side * 3.25, -2.4, side * 3.25, 1.6, D3_Y);
+    addRailSegment(side * 3.25, 4.0, side * 3.25, 7.1, D3_Y);
+  }
+  addRailSegment(-3.25, -7.5, 3.25, -7.5, D3_Y);
+  addRailSegment(-3.25, 7.1, -1.1, 7.1, D3_Y);
+  addRailSegment(1.1, 7.1, 3.25, 7.1, D3_Y);
+
+  // Monumental Pressurized Hydrogen Airbag Gas Cells:
+  // (a) Forward Gas Cell (z = +7.6 .. +34.5)
+  const fwdBagPts: THREE.Vector2[] = [];
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const z = THREE.MathUtils.lerp(7.8, 34.5, t);
+    const hullR = hullProfileRadius(z) - 0.55;
+    const capFade = i === 0 ? 0.85 : i === 14 ? 0.1 : 1.0;
+    fwdBagPts.push(new THREE.Vector2(Math.max(0.1, hullR * capFade), z));
+  }
+  const fwdBagGeo = regGeo(new THREE.LatheGeometry(fwdBagPts, 22));
+  fwdBagGeo.rotateX(Math.PI / 2);
+  const fwdBagMesh = new THREE.Mesh(fwdBagGeo, airbagMat);
+  root.add(fwdBagMesh);
+
+  // (b) Aft Gas Cell (z = -34.5 .. -7.8)
+  const aftBagPts: THREE.Vector2[] = [];
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const z = THREE.MathUtils.lerp(-34.5, -7.8, t);
+    const hullR = hullProfileRadius(z) - 0.55;
+    const capFade = i === 0 ? 0.1 : i === 14 ? 0.85 : 1.0;
+    aftBagPts.push(new THREE.Vector2(Math.max(0.1, hullR * capFade), z));
+  }
+  const aftBagGeo = regGeo(new THREE.LatheGeometry(aftBagPts, 22));
+  aftBagGeo.rotateX(Math.PI / 2);
+  const aftBagMesh = new THREE.Mesh(aftBagGeo, airbagMat);
+  root.add(aftBagMesh);
+
+  // (c) Walk-In Central Pressurized Airbag Canopy Vault (curving over & around Deck 3 at z = -7.6 .. +7.4)
+  // Upper vaulted pressurized membrane arch suspended above the Airbag catwalk
+  const vaultGeo = regGeo(
+    new THREE.CylinderGeometry(5.6, 5.6, 15.0, 20, 4, true, Math.PI * 0.44, Math.PI * 1.12)
+  );
+  vaultGeo.rotateX(Math.PI / 2);
+  const vaultMesh = new THREE.Mesh(vaultGeo, airbagMat);
+  vaultMesh.position.set(0, 1.45, -0.1);
+  root.add(vaultMesh);
+
+  // Brass Gas-Cell Airlock Entrance Ring at top of Stair 2 (z = +7.3)
+  const airlockArch = new THREE.Mesh(
+    regGeo(new THREE.TorusGeometry(2.2, 0.16, 8, 20, Math.PI * 1.2)),
+    mats.agedBrass
+  );
+  airlockArch.position.set(0, D3_Y + 0.9, 7.25);
+  airlockArch.rotation.z = -Math.PI * 0.1;
+  decksStaticGroup.add(airlockArch);
+
+  // Pressure Gauge Manifolds & Valve Wheels inside the Airbag Chamber
+  for (const gz of [-5.8, -0.4, 5.0]) {
+    for (const side of [-1, 1]) {
+      const stand = new THREE.Mesh(
+        regGeo(new THREE.CylinderGeometry(0.14, 0.22, 1.25, 8)),
+        mats.rustedIron
+      );
+      stand.position.set(side * 2.85, D3_Y + 0.625, gz);
+      const wheel = new THREE.Mesh(
+        regGeo(new THREE.TorusGeometry(0.22, 0.035, 6, 12)),
+        mats.agedBrass
+      );
+      wheel.position.set(side * 2.68, D3_Y + 1.05, gz);
+      wheel.rotation.y = Math.PI / 2;
+      const pipe = new THREE.Mesh(
+        regGeo(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 6)),
+        mats.agedBrass
+      );
+      pipe.position.set(side * 2.85, D3_Y + 2.1, gz);
+      decksStaticGroup.add(stand, wheel, pipe);
+    }
+  }
+
+  // Single dim industrial cage utility pendant hanging from the overhead airbag vault (0.65, 3.35, 0.40)
+  const airbagUtilityBulbMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c3e1e,
+      emissive: new THREE.Color(0xffb866),
+      emissiveIntensity: 0.72,
+      roughness: 0.35,
+      metalness: 0.05,
+    })
+  );
+  const utilityFlange = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.08, 8)),
+    mats.rustedIron
+  );
+  utilityFlange.position.set(0.65, 6.98, 0.40);
+  const utilityConduit = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.032, 0.032, 3.55, 6)),
+    mats.rustedIron
+  );
+  utilityConduit.position.set(0.65, 5.22, 0.40);
+  const utilityShade = new THREE.Mesh(
+    regGeo(new THREE.CylinderGeometry(0.10, 0.34, 0.20, 10)),
+    mats.rustedIron
+  );
+  utilityShade.position.set(0.65, 3.46, 0.40);
+  const utilityCageRing = new THREE.Mesh(
+    regGeo(new THREE.TorusGeometry(0.16, 0.018, 5, 10)),
+    mats.agedBrass
+  );
+  utilityCageRing.rotation.x = Math.PI / 2;
+  utilityCageRing.position.set(0.65, 3.32, 0.40);
+  const utilityBulb = new THREE.Mesh(
+    regGeo(new THREE.SphereGeometry(0.11, 8, 8)),
+    airbagUtilityBulbMat
+  );
+  utilityBulb.position.set(0.65, 3.34, 0.40);
+  decksStaticGroup.add(utilityFlange, utilityConduit, utilityShade, utilityCageRing, utilityBulb);
+
+  // Batch-merge static flagship meshes by material so cabin & hull render with minimal draw calls
+  bakeGroupByMaterial(hullGlassStaticGroup, regGeo);
+  bakeGroupByMaterial(gondolaStaticGroup, regGeo);
+  bakeGroupByMaterial(basicLoungeGroup, regGeo);
+  bakeGroupByMaterial(interiorDetailGroup, regGeo);
+  bakeGroupByMaterial(decksStaticGroup, regGeo);
+
+  // Reduced-brightness fill at front controls (only active when shadow volumes are disabled)
+  const gondolaLamp = new THREE.PointLight(0x34f5d6, 0, 9.5, 1.85);
+  gondolaLamp.position.set(0, -8.95, 17.48);
+  root.add(gondolaLamp);
+
+  // Fallback dim utility fill in airbag chamber (only active when shadow volumes are disabled)
+  const airbagUtilityLamp = new THREE.PointLight(0xffc076, 0, 17.0, 1.85);
+  airbagUtilityLamp.position.set(0.65, 3.30, 0.40);
+  root.add(airbagUtilityLamp);
+
+  // Gondola local shadow-casting boxes (used ONLY for lights on board the airship)
+  const gondolaOccluderMatrices: THREE.Matrix4[] = [];
+  const pushGondolaCaster = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) => {
+    const m = new THREE.Matrix4();
+    m.makeScale(sx, sy, sz);
+    m.setPosition(cx, cy, cz);
+    gondolaOccluderMatrices.push(m);
+  };
+  // Floor & Ceiling Slabs (leaving Stair 1 hatch x:[-1.11,1.11], z:[-1.5,3.7] open)
+  pushGondolaCaster(0, G_FLOOR - 0.12, 8.9, 4.48, 0.24, 21.8);
+  pushGondolaCaster(0, G_CEIL, 11.8, 4.42, 0.16, 16.2);
+  pushGondolaCaster(0, G_CEIL, -1.75, 4.42, 0.16, 0.5);
+  pushGondolaCaster(-1.66, G_CEIL, 1.1, 1.10, 0.16, 5.2);
+  pushGondolaCaster(1.66, G_CEIL, 1.1, 1.10, 0.16, 5.2);
+  // Port & Starboard Skirts, Headers, Aft Flanks, and Brass Window Mullions
+  for (const side of [-1, 1]) {
+    pushGondolaCaster(side * 2.16, -10.72, 8.3, 0.18, 0.84, 20.6);
+    pushGondolaCaster(side * 2.16, -8.51, 8.3, 0.18, 0.58, 20.6);
+    pushGondolaCaster(side * 2.16, -9.55, -0.2, 0.18, 1.56, 3.6);
+    for (const mz of [1.7, 4.3, 6.9, 9.5, 12.1, 14.7, 17.3]) {
+      pushGondolaCaster(side * 2.16, -9.55, mz, 0.20, 1.54, 0.24);
+    }
+  }
+  // Aft Bulkhead, Bow Skirt/Header & Bow Mullions
+  pushGondolaCaster(0, -9.62, -2.0, 4.48, 2.95, 0.18);
+  pushGondolaCaster(0, -10.72, 18.7, 4.48, 0.84, 2.2);
+  pushGondolaCaster(0, -8.51, 18.7, 4.48, 0.58, 2.2);
+  for (const bx of [-2.12, -1.06, 1.06, 2.12]) {
+    pushGondolaCaster(bx, -9.55, 19.72, 0.20, 1.54, 0.20);
+  }
+  // Gondola Interior Helm, Telegraphs, Binnacle, Planters, Coffee Bar, Table & Sofas
+  pushGondolaCaster(0, G_FLOOR + 0.46, 18.2, 1.15, 0.92, 0.65);
+  pushGondolaCaster(-0.78, G_FLOOR + 0.48, 18.1, 0.24, 0.95, 0.24);
+  pushGondolaCaster(0.78, G_FLOOR + 0.48, 18.1, 0.24, 0.95, 0.24);
+  pushGondolaCaster(0, G_FLOOR + 0.55, 18.78, 0.32, 1.10, 0.32);
+  for (const [px, pz] of [
+    [1.76, 4.22],
+    [-1.76, 19.15],
+    [1.76, 19.15],
+  ]) {
+    pushGondolaCaster(px, G_FLOOR + 0.32, pz, 0.34, 0.64, 0.34);
+  }
+  pushGondolaCaster(-1.53, G_FLOOR + 0.48, 5.50, 0.94, 0.96, 2.08);
+  pushGondolaCaster(-1.48, G_FLOOR + 0.986, 5.50, 1.02, 0.056, 2.14);
+  pushGondolaCaster(-0.92, G_FLOOR + 0.16, 5.50, 0.06, 0.06, 2.06);
+  for (const fz of [4.68, 5.50, 6.32]) {
+    pushGondolaCaster(-0.92, G_FLOOR + 0.08, fz, 0.06, 0.16, 0.06);
+  }
+  pushGondolaCaster(-1.56, G_FLOOR + 1.30, 5.52, 0.36, 0.56, 0.44);
+  pushGondolaCaster(-1.46, barTopY + 0.14, 4.86, 0.28, 0.29, 0.28);
+  pushGondolaCaster(-1.24, barTopY + 0.03, 6.02, 0.09, 0.07, 0.09);
+  pushGondolaCaster(-1.40, barTopY + 0.03, 6.18, 0.09, 0.07, 0.09);
+  pushGondolaCaster(-1.58, barTopY + 0.13, 6.34, 0.10, 0.27, 0.24);
+  pushGondolaCaster(-0.76, G_FLOOR + 0.40, 5.02, 0.38, 0.80, 0.38);
+  pushGondolaCaster(-0.76, G_FLOOR + 0.40, 5.98, 0.38, 0.80, 0.38);
+  pushGondolaCaster(0, G_FLOOR + 0.29, 11.0, 0.72, 0.58, 0.72);
+  for (const sz of [8.7, 13.3]) {
+    pushGondolaCaster(0, G_FLOOR + 0.21, sz, 0.96, 0.42, 2.0);
+    pushGondolaCaster(0, G_FLOOR + 0.62, sz, 0.14, 0.56, 1.94);
+  }
+
+  // Upper Airship Interior Shadows (Stair 1, Promenade Deck 2, Stair 2, Airbag Chamber Deck 3) for player flashlight
+  const interiorExtraOccluderMatrices: THREE.Matrix4[] = [];
+  const pushInteriorCaster = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) => {
+    const m = new THREE.Matrix4();
+    m.makeScale(sx, sy, sz);
+    m.setPosition(cx, cy, cz);
+    interiorExtraOccluderMatrices.push(m);
+  };
+  // Stair 1 stepped blocks
+  for (let s = 0; s < 5; s++) {
+    const t = (s + 0.5) / 5;
+    const sz = THREE.MathUtils.lerp(3.6, -1.4, t);
+    const sy = THREE.MathUtils.lerp(G_FLOOR, D2_Y, (s + 1) / 5);
+    pushInteriorCaster(0, sy - 0.32, sz, 1.92, 0.64, 1.05);
+  }
+  // Deck 2 Promenade floor slabs & observation wings (trimmed inside hull curve)
+  pushInteriorCaster(0, D2_Y - 0.09, -6.5, 6.3, 0.18, 10.2);
+  pushInteriorCaster(-2.63, D2_Y - 0.09, 6.3, 3.10, 0.18, 15.4);
+  pushInteriorCaster(2.63, D2_Y - 0.09, 6.3, 3.10, 0.18, 15.4);
+  pushInteriorCaster(0, D2_Y - 0.09, 8.8, 2.16, 0.18, 10.4);
+  for (const side of [-1, 1]) {
+    pushInteriorCaster(side * 4.40, D2_Y - 0.08, 5.0, 0.50, 0.16, 12.8);
+    pushInteriorCaster(side * 4.48, D2_Y + 0.94, 5.0, 0.08, 0.08, 12.7);
+    for (const pz of [-1.2, 1.3, 3.8, 6.3, 8.8, 11.3]) {
+      pushInteriorCaster(side * 4.48, D2_Y + 0.47, pz, 0.08, 0.94, 0.08);
+    }
+    pushInteriorCaster(side * 1.08, D2_Y + 0.94, 1.1, 0.08, 0.08, 5.0);
+    for (const pz of [-1.4, 0.25, 1.95, 3.6]) {
+      pushInteriorCaster(side * 1.08, D2_Y + 0.47, pz, 0.08, 0.94, 0.08);
+    }
+  }
+  pushInteriorCaster(0, D2_Y + 0.94, 3.6, 2.22, 0.08, 0.08);
+  // Stair 2 stepped blocks
+  for (let s = 0; s < 4; s++) {
+    const t = (s + 0.5) / 4;
+    const sz = THREE.MathUtils.lerp(12.2, 7.2, t);
+    const sy = THREE.MathUtils.lerp(D2_Y, D3_Y, (s + 1) / 4);
+    pushInteriorCaster(0, sy - 0.30, sz, 2.1, 0.60, 1.28);
+  }
+  // Deck 3 Airbag Chamber catwalk, observation alcoves & pressure manifolds
+  pushInteriorCaster(0, D3_Y - 0.09, -0.2, 6.6, 0.18, 14.8);
+  for (const wz of [-3.6, 2.8]) {
+    pushInteriorCaster(-4.95, D3_Y - 0.09, wz, 3.3, 0.18, 2.5);
+    pushInteriorCaster(4.95, D3_Y - 0.09, wz, 3.3, 0.18, 2.5);
+  }
+  for (const gz of [-5.8, -0.4, 5.0]) {
+    for (const side of [-1, 1]) {
+      pushInteriorCaster(side * 2.85, D3_Y + 0.625, gz, 0.40, 1.25, 0.40);
+      pushInteriorCaster(side * 2.85, D3_Y + 1.65, gz, 0.28, 1.10, 0.36);
+    }
+  }
+
+  // Exact Walkable Floors, Stairs & Collision Boxes (in ship-local coords before scaleFactor)
+  const floors: HotelFloorSlab[] = [
+    // Deck 1: Gondola
+    { minX: -2.05, maxX: 2.05, minZ: -1.85, maxZ: 19.6, y: G_FLOOR },
+    // Deck 2: Lower-Hull Promenade & Keel (leaving Stair 1 well x:[-1.08,1.08], z:[-1.4,3.6] open)
+    { minX: -3.12, maxX: 3.12, minZ: -11.5, maxZ: -1.4, y: D2_Y },
+    { minX: -4.60, maxX: -1.08, minZ: -1.4, maxZ: 11.4, y: D2_Y },
+    { minX: 1.08, maxX: 4.60, minZ: -1.4, maxZ: 11.4, y: D2_Y },
+    { minX: -4.15, maxX: -1.08, minZ: 11.4, maxZ: 14.0, y: D2_Y },
+    { minX: 1.08, maxX: 4.15, minZ: 11.4, maxZ: 14.0, y: D2_Y },
+    { minX: -1.08, maxX: 1.08, minZ: 3.6, maxZ: 14.0, y: D2_Y },
+    // Deck 3: Airbag Chamber Axial Catwalk & Wing Observation Alcoves
+    { minX: -3.25, maxX: 3.25, minZ: -7.5, maxZ: 7.2, y: D3_Y },
+    { minX: -6.5, maxX: -3.25, minZ: -4.8, maxZ: -2.4, y: D3_Y },
+    { minX: 3.25, maxX: 6.5, minZ: -4.8, maxZ: -2.4, y: D3_Y },
+    { minX: -6.5, maxX: -3.25, minZ: 1.6, maxZ: 4.0, y: D3_Y },
+    { minX: 3.25, maxX: 6.5, minZ: 1.6, maxZ: 4.0, y: D3_Y },
+  ];
+
+  const stairs: HotelStairFlight[] = [
+    // Stair 1: Gondola (+3.6) -> Deck 2 (-1.4)
+    {
+      minX: -0.96,
+      maxX: 0.96,
+      minZ: -1.4,
+      maxZ: 3.6,
+      axis: 'z',
+      dir: -1,
+      yLow: G_FLOOR,
+      yHigh: D2_Y,
+    },
+    // Stair 2: Deck 2 (+12.2) -> Airbag Chamber (+7.2)
+    {
+      minX: -1.05,
+      maxX: 1.05,
+      minZ: 7.2,
+      maxZ: 12.2,
+      axis: 'z',
+      dir: -1,
+      yLow: D2_Y,
+      yHigh: D3_Y,
+    },
+  ];
+
+  const colliders: CollisionBox[] = [
+    // Gondola perimeter walls
+    { minX: -2.4, maxX: -2.02, minZ: -2.2, maxZ: 20.0, minY: G_FLOOR, maxY: G_CEIL },
+    { minX: 2.02, maxX: 2.4, minZ: -2.2, maxZ: 20.0, minY: G_FLOOR, maxY: G_CEIL },
+    { minX: -2.4, maxX: 2.4, minZ: 19.55, maxZ: 20.1, minY: G_FLOOR, maxY: G_CEIL },
+    { minX: -2.4, maxX: 2.4, minZ: -2.2, maxZ: -1.85, minY: G_FLOOR, maxY: G_CEIL },
+    // Gondola interior helm, coffee bar & barstools, fancy sofas, cocktail table, binnacle & planters
+    { minX: -0.92, maxX: 0.92, minZ: 17.7, maxZ: 18.95, minY: G_FLOOR, maxY: G_FLOOR + 1.5 },
+    { minX: -2.08, maxX: -0.56, minZ: 4.40, maxZ: 6.60, minY: G_FLOOR, maxY: G_FLOOR + 1.4 },
+    { minX: -0.52, maxX: 0.52, minZ: 7.65, maxZ: 9.75, minY: G_FLOOR, maxY: G_FLOOR + 1.2 },
+    { minX: -0.45, maxX: 0.45, minZ: 10.55, maxZ: 11.45, minY: G_FLOOR, maxY: G_FLOOR + 1.1 },
+    { minX: -0.52, maxX: 0.52, minZ: 12.25, maxZ: 14.35, minY: G_FLOOR, maxY: G_FLOOR + 1.2 },
+    { minX: 1.54, maxX: 2.02, minZ: 4.00, maxZ: 4.46, minY: G_FLOOR, maxY: G_FLOOR + 1.2 },
+    { minX: -2.02, maxX: -1.52, minZ: 18.92, maxZ: 19.55, minY: G_FLOOR, maxY: G_FLOOR + 1.2 },
+    { minX: 1.52, maxX: 2.02, minZ: 18.92, maxZ: 19.55, minY: G_FLOOR, maxY: G_FLOOR + 1.2 },
+    // Stair 1 side walls (keeps player entering cleanly at z=+3.6)
+    { minX: -1.16, maxX: -0.98, minZ: -1.45, maxZ: 3.6, minY: G_FLOOR, maxY: D2_Y + 1.1 },
+    { minX: 0.98, maxX: 1.16, minZ: -1.45, maxZ: 3.6, minY: G_FLOOR, maxY: D2_Y + 1.1 },
+    { minX: -1.08, maxX: 1.08, minZ: 3.55, maxZ: 3.72, minY: D2_Y, maxY: D2_Y + 1.1 },
+    // Deck 2 perimeter rails & end bounds
+    { minX: -4.85, maxX: -4.42, minZ: -1.45, maxZ: 11.45, minY: D2_Y, maxY: D2_Y + 1.4 },
+    { minX: 4.42, maxX: 4.85, minZ: -1.45, maxZ: 11.45, minY: D2_Y, maxY: D2_Y + 1.4 },
+    { minX: -4.4, maxX: -4.08, minZ: 11.35, maxZ: 14.4, minY: D2_Y, maxY: D2_Y + 1.4 },
+    { minX: 4.08, maxX: 4.4, minZ: 11.35, maxZ: 14.4, minY: D2_Y, maxY: D2_Y + 1.4 },
+    { minX: -4.5, maxX: 4.5, minZ: -12.0, maxZ: -11.4, minY: D2_Y, maxY: D2_Y + 2.5 },
+    { minX: -4.5, maxX: 4.5, minZ: 13.85, maxZ: 14.4, minY: D2_Y, maxY: D2_Y + 2.5 },
+    { minX: -4.5, maxX: -3.08, minZ: -12.0, maxZ: -1.4, minY: D2_Y, maxY: D2_Y + 2.5 },
+    { minX: 3.08, maxX: 4.5, minZ: -12.0, maxZ: -1.4, minY: D2_Y, maxY: D2_Y + 2.5 },
+    // Stair 2 rails & well guard
+    { minX: -1.22, maxX: -1.05, minZ: 7.2, maxZ: 12.2, minY: D2_Y, maxY: D3_Y + 1.1 },
+    { minX: 1.05, maxX: 1.22, minZ: 7.2, maxZ: 12.2, minY: D2_Y, maxY: D3_Y + 1.1 },
+    // Deck 3 (Airbag Chamber) end bulkheads & catwalk rails
+    { minX: -6.8, maxX: 6.8, minZ: -7.8, maxZ: -7.45, minY: D3_Y, maxY: D3_Y + 2.5 },
+    { minX: -6.8, maxX: -1.1, minZ: 7.05, maxZ: 7.45, minY: D3_Y, maxY: D3_Y + 2.5 },
+    { minX: 1.1, maxX: 6.8, minZ: 7.05, maxZ: 7.45, minY: D3_Y, maxY: D3_Y + 2.5 },
+    { minX: -3.45, maxX: -3.22, minZ: -7.6, maxZ: -4.8, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: -3.45, maxX: -3.22, minZ: -2.4, maxZ: 1.6, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: -3.45, maxX: -3.22, minZ: 4.0, maxZ: 7.2, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: 3.22, maxX: 3.45, minZ: -7.6, maxZ: -4.8, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: 3.22, maxX: 3.45, minZ: -2.4, maxZ: 1.6, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: 3.22, maxX: 3.45, minZ: 4.0, maxZ: 7.2, minY: D3_Y, maxY: D3_Y + 1.2 },
+    // Airbag wing observation bay rails & hull glass boundary
+    { minX: -6.8, maxX: -6.38, minZ: -5.0, maxZ: 4.2, minY: D3_Y, maxY: D3_Y + 2.5 },
+    { minX: 6.38, maxX: 6.8, minZ: -5.0, maxZ: 4.2, minY: D3_Y, maxY: D3_Y + 2.5 },
+    { minX: -6.6, maxX: -3.25, minZ: -5.0, maxZ: -4.78, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: -6.6, maxX: -3.25, minZ: -2.42, maxZ: -2.2, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: -6.6, maxX: -3.25, minZ: 1.4, maxZ: 1.62, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: -6.6, maxX: -3.25, minZ: 3.98, maxZ: 4.2, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: 3.25, maxX: 6.6, minZ: -5.0, maxZ: -4.78, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: 3.25, maxX: 6.6, minZ: -2.42, maxZ: -2.2, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: 3.25, maxX: 6.6, minZ: 1.4, maxZ: 1.62, minY: D3_Y, maxY: D3_Y + 1.2 },
+    { minX: 3.25, maxX: 6.6, minZ: 3.98, maxZ: 4.2, minY: D3_Y, maxY: D3_Y + 1.2 },
+  ];
+
+  // Build closed 2-manifold Flagship Interior Shadow Volume Template (hull with window cutouts + gondola + decks + gas cells)
+  const occPos: number[] = [];
+  const occIdx: number[] = [];
+  const hullVertsPerShell = ringCount * nTheta;
+  for (let pass = 0; pass < 2; pass++) {
+    const srcArr = pass === 0 ? outerPos : innerPos;
+    for (let i = 0; i < ringCount; i++) {
+      for (let j = 0; j < nTheta; j++) {
+        const srcIdx = (i * colsPerRing + j) * 3;
+        occPos.push(srcArr[srcIdx], srcArr[srcIdx + 1], srcArr[srcIdx + 2]);
+      }
+    }
+  }
+  const outerV = (i: number, j: number) => i * nTheta + (j % nTheta);
+  const innerV = (i: number, j: number) => hullVertsPerShell + i * nTheta + (j % nTheta);
+
+  for (let i = 0; i < ringCount - 1; i++) {
+    for (let j = 0; j < nTheta; j++) {
+      const jNext = (j + 1) % nTheta;
+      const o00 = outerV(i, j);
+      const o10 = outerV(i + 1, j);
+      const o11 = outerV(i + 1, jNext);
+      const o01 = outerV(i, jNext);
+      const n00 = innerV(i, j);
+      const n10 = innerV(i + 1, j);
+      const n11 = innerV(i + 1, jNext);
+      const n01 = innerV(i, jNext);
+
+      if (!hullIsHole[i][j]) {
+        occIdx.push(o00, o10, o11, o00, o11, o01);
+        occIdx.push(n00, n11, n10, n00, n01, n11);
+      } else {
+        const jPrev = (j - 1 + nTheta) % nTheta;
+        if (!hullIsHole[i][jPrev]) {
+          occIdx.push(o00, o10, n10, o00, n10, n00);
+        }
+        if (i + 1 >= ringCount - 1 || !hullIsHole[i + 1][j]) {
+          occIdx.push(o10, o11, n11, o10, n11, n10);
+        }
+        if (!hullIsHole[i][jNext]) {
+          occIdx.push(o11, o01, n01, o11, n01, n11);
+        }
+        if (i - 1 < 0 || !hullIsHole[i - 1][j]) {
+          occIdx.push(o01, o00, n00, o01, n00, n01);
+        }
+      }
+    }
+  }
+  const lastHullRing = ringCount - 1;
+  for (let j = 0; j < nTheta; j++) {
+    const jNext = (j + 1) % nTheta;
+    // Tail cap (-Z)
+    occIdx.push(
+      outerV(0, j), outerV(0, jNext), innerV(0, jNext),
+      outerV(0, j), innerV(0, jNext), innerV(0, j)
+    );
+    // Nose cap (+Z)
+    occIdx.push(
+      outerV(lastHullRing, jNext), outerV(lastHullRing, j), innerV(lastHullRing, j),
+      outerV(lastHullRing, jNext), innerV(lastHullRing, j), innerV(lastHullRing, jNext)
+    );
+  }
+
+  // Closed Z-axis prisms for Forward & Aft Pressurized Hydrogen Gas Cells
+  const appendLatheZClosed = (zList: number[], rList: number[], radialSegs = 10) => {
+    const backPole = occPos.length / 3;
+    occPos.push(0, 0, zList[0]);
+    const ringBase = occPos.length / 3;
+    for (let k = 0; k < zList.length; k++) {
+      const z = zList[k];
+      const rad = rList[k];
+      for (let s = 0; s < radialSegs; s++) {
+        const ang = (s / radialSegs) * Math.PI * 2;
+        occPos.push(Math.sin(ang) * rad, Math.cos(ang) * rad, z);
+      }
+    }
+    const frontPole = occPos.length / 3;
+    occPos.push(0, 0, zList[zList.length - 1]);
+
+    for (let s = 0; s < radialSegs; s++) {
+      const sNext = (s + 1) % radialSegs;
+      occIdx.push(backPole, ringBase + s, ringBase + sNext);
+    }
+    for (let k = 0; k < zList.length - 1; k++) {
+      const r0 = ringBase + k * radialSegs;
+      const r1 = ringBase + (k + 1) * radialSegs;
+      for (let s = 0; s < radialSegs; s++) {
+        const sNext = (s + 1) % radialSegs;
+        const a0 = r0 + s;
+        const a1 = r1 + s;
+        const b1 = r1 + sNext;
+        const b0 = r0 + sNext;
+        occIdx.push(a0, a1, b1, a0, b1, b0);
+      }
+    }
+    const lastR = ringBase + (zList.length - 1) * radialSegs;
+    for (let s = 0; s < radialSegs; s++) {
+      const sNext = (s + 1) % radialSegs;
+      occIdx.push(frontPole, lastR + sNext, lastR + s);
+    }
+  };
+  appendLatheZClosed(
+    [7.8, 13.0, 20.0, 27.5, 34.0],
+    [
+      (hullProfileRadius(7.8) - 0.55) * 0.85,
+      hullProfileRadius(13.0) - 0.55,
+      hullProfileRadius(20.0) - 0.55,
+      hullProfileRadius(27.5) - 0.55,
+      (hullProfileRadius(34.0) - 0.55) * 0.45,
+    ]
+  );
+  appendLatheZClosed(
+    [-34.0, -27.5, -20.0, -13.0, -7.8],
+    [
+      (hullProfileRadius(-34.0) - 0.55) * 0.45,
+      hullProfileRadius(-27.5) - 0.55,
+      hullProfileRadius(-20.0) - 0.55,
+      hullProfileRadius(-13.0) - 0.55,
+      (hullProfileRadius(-7.8) - 0.55) * 0.85,
+    ]
+  );
+
+  // Gondola, Promenade, Airbag Decks & Railings from exact local caster matrices
+  for (const list of [gondolaOccluderMatrices, interiorExtraOccluderMatrices]) {
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i].elements;
+      appendBoxToRaw(occPos, occIdx, e[0], e[5], e[10], e[12], e[13], e[14]);
+    }
+  }
+  // Vertical brass window mullions along Lower-Hull Promenade bays
+  for (const side of [-1, 1]) {
+    for (const mz of [-8.4, -5.2, -2.0, 1.2, 4.4]) {
+      appendBoxToRaw(occPos, occIdx, 0.45, 2.35, 0.16, side * 7.18, -4.15, mz);
+    }
+  }
+  // Cruciform tail fins, aft keel & nose cap
+  appendBoxToRaw(occPos, occIdx, 0.45, 7.2, 10.5, 0, 7.2, -halfLen + 11.5);
+  appendBoxToRaw(occPos, occIdx, 0.45, 7.2, 10.5, 0, -7.2, -halfLen + 11.5);
+  appendBoxToRaw(occPos, occIdx, 7.2, 0.45, 10.5, 7.2, 0, -halfLen + 11.5);
+  appendBoxToRaw(occPos, occIdx, 7.2, 0.45, 10.5, -7.2, 0, -halfLen + 11.5);
+  appendBoxToRaw(occPos, occIdx, 1.5, 0.95, 18.0, 0, -maxRadius * 0.91, -13.0);
+
+  const interiorOccluderTemplate = buildOccluderTemplate(occPos, occIdx);
+
+  return {
+    floors,
+    stairs,
+    colliders,
+    gondolaLamp,
+    airbagUtilityLamp,
+    gondolaOccluderMatrices,
+    interiorExtraOccluderMatrices,
+    interiorOccluderTemplate,
+    interiorDetailGroup,
+    basicLoungeGroup,
+  };
+}
+
+function buildZeppelinModel(
+  mats: MaterialLibrary,
+  scaleFactor: number,
+  isFlagship: boolean,
+  sharedGeos: THREE.BufferGeometry[],
+  sharedMats: THREE.Material[],
+  sharedTexs: THREE.Texture[]
+): {
+  group: THREE.Group;
+  propellers: THREE.Object3D[];
+  searchlightGroup: THREE.Group;
+  navBeacon: THREE.Mesh;
+  walkLayout?: FlagshipWalkLayout;
+} {
+  const root = new THREE.Group();
+  const propellers: THREE.Object3D[] = [];
+  const halfLen = FLAGSHIP_HALF_LEN;
+  const maxRadius = FLAGSHIP_MAX_RADIUS;
+  let walkLayout: FlagshipWalkLayout | undefined;
+
+  if (isFlagship) {
+    walkLayout = buildFlagshipWalkableAirship(
+      root,
+      mats,
+      sharedGeos,
+      sharedMats,
+      sharedTexs
+    );
+  } else {
+    // Upper-altitude fleet ships keep lightweight solid Lathe hull + glowing windows
+    const pts: THREE.Vector2[] = [];
+    const steps = 22;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const y = (t - 0.5) * halfLen * 2;
+      const profile =
+        t === 0 || t === 1
+          ? 0.001
+          : Math.pow(Math.sin(t * Math.PI), 0.72) * (0.82 + 0.34 * t);
+      pts.push(new THREE.Vector2(Math.max(0.05, profile * maxRadius), y));
+    }
+    const hullGeo = new THREE.LatheGeometry(pts, 28);
+    hullGeo.rotateX(Math.PI / 2);
+    sharedGeos.push(hullGeo);
+
+    const hullMesh = new THREE.Mesh(hullGeo, mats.zeppelinHull);
+    hullMesh.castShadow = false;
+    hullMesh.receiveShadow = true;
+    root.add(hullMesh);
+
+    const gondolaGroup = new THREE.Group();
+    gondolaGroup.position.set(0, -maxRadius - 1.35, 9);
+
+    const gondolaBodyGeo = new THREE.BoxGeometry(3.8, 2.7, 17);
+    sharedGeos.push(gondolaBodyGeo);
+    gondolaGroup.add(new THREE.Mesh(gondolaBodyGeo, mats.sootConcrete));
+
+    const trimGeo = new THREE.BoxGeometry(4.05, 0.25, 17.3);
+    sharedGeos.push(trimGeo);
+    const topTrim = new THREE.Mesh(trimGeo, mats.agedBrass);
+    topTrim.position.y = 1.25;
+    gondolaGroup.add(topTrim);
+
+    const winGeo = new THREE.PlaneGeometry(1.55, 0.98);
+    const winFrameGeo = new THREE.BoxGeometry(0.14, 1.16, 1.73);
+    sharedGeos.push(winGeo, winFrameGeo);
+    for (let i = -3; i <= 3; i++) {
+      const wz = i * 2.25;
+      const frameL = new THREE.Mesh(winFrameGeo, mats.agedBrass);
+      frameL.position.set(-1.91, 0.16, wz);
+      const wLeft = new THREE.Mesh(winGeo, mats.airshipWindowLit);
+      wLeft.position.set(-1.99, 0.16, wz);
+      wLeft.rotation.y = -Math.PI / 2;
+      gondolaGroup.add(frameL, wLeft);
+
+      const frameR = new THREE.Mesh(winFrameGeo, mats.agedBrass);
+      frameR.position.set(1.91, 0.16, wz);
+      const wRight = new THREE.Mesh(winGeo, mats.airshipWindowLit);
+      wRight.position.set(1.99, 0.16, wz);
+      wRight.rotation.y = Math.PI / 2;
+      gondolaGroup.add(frameR, wRight);
+    }
+
+    const bowWinFrameGeo = new THREE.BoxGeometry(3.15, 1.24, 0.24);
+    const bowWinGeo = new THREE.PlaneGeometry(2.9, 1.02);
+    sharedGeos.push(bowWinFrameGeo, bowWinGeo);
+    const bowFrame = new THREE.Mesh(bowWinFrameGeo, mats.agedBrass);
+    bowFrame.position.set(0, 0.22, 8.48);
+    const bowWin = new THREE.Mesh(bowWinGeo, mats.airshipWindowLit);
+    bowWin.position.set(0, 0.22, 8.61);
+    gondolaGroup.add(bowFrame, bowWin);
+
+    root.add(gondolaGroup);
+
+    const hullWinGeo = new THREE.PlaneGeometry(2.1, 0.92);
+    const hullBezelGeo = new THREE.BoxGeometry(2.34, 1.14, 0.22);
+    sharedGeos.push(hullWinGeo, hullBezelGeo);
+    for (let i = 0; i < 8; i++) {
+      const wz = 4.0 + (i - 3.5) * 3.5;
+      const rAtZ = hullProfileRadius(wz);
+      for (const side of [-1, 1]) {
+        const bayHolder = new THREE.Group();
+        bayHolder.position.set(side * rAtZ * 0.8, -rAtZ * 0.54, wz);
+        bayHolder.rotation.y = side * (Math.PI / 2);
+        const bezel = new THREE.Mesh(hullBezelGeo, mats.agedBrass);
+        bezel.rotation.x = 0.52;
+        const pane = new THREE.Mesh(hullWinGeo, mats.airshipWindowLit);
+        pane.rotation.x = 0.52;
+        pane.position.set(0, -0.06, 0.12);
+        bayHolder.add(bezel, pane);
+        root.add(bayHolder);
+      }
+    }
+  }
+
+  // 2. Mooring Nose Cone & Brass Bow Cap
+  const noseGeo = new THREE.ConeGeometry(1.6, 4.2, 16);
+  noseGeo.rotateX(Math.PI / 2);
+  sharedGeos.push(noseGeo);
+  const noseCone = new THREE.Mesh(noseGeo, mats.agedBrass);
+  noseCone.position.set(0, 0, halfLen + 0.9);
+  root.add(noseCone);
+
+  // 3. Structural Belly Keel Spine (aft/forward segments outside flagship gondola)
+  const keelGeo = new THREE.BoxGeometry(1.5, 0.95, isFlagship ? 18 : 46);
+  sharedGeos.push(keelGeo);
+  if (isFlagship) {
+    const aftKeel = new THREE.Mesh(keelGeo, mats.rustedIron);
+    aftKeel.position.set(0, -maxRadius * 0.91, -13);
+    root.add(aftKeel);
+  } else {
+    const keel = new THREE.Mesh(keelGeo, mats.rustedIron);
+    keel.position.set(0, -maxRadius * 0.88, 0);
+    root.add(keel);
+  }
+
+  // 4. Cruciform Tail Stabilizers
+  const finShape = new THREE.Shape();
+  finShape.moveTo(0, 0);
+  finShape.lineTo(13, 0);
+  finShape.lineTo(11, 7.2);
+  finShape.lineTo(3, 7.2);
+  finShape.closePath();
+
+  const finGeo = new THREE.ExtrudeGeometry(finShape, {
+    depth: 0.36,
+    bevelEnabled: true,
+    bevelThickness: 0.1,
+    bevelSize: 0.1,
+    bevelSegments: 2,
+  });
+  finGeo.translate(-6.5, 0, -0.18);
+  sharedGeos.push(finGeo);
+
+  const finAngles = [0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2];
+  for (const ang of finAngles) {
+    const fin = new THREE.Mesh(finGeo, mats.zeppelinFin);
+    fin.rotation.y = Math.PI / 2;
+    const holder = new THREE.Group();
+    holder.rotation.z = ang;
+    fin.position.set(0, 3.6, -halfLen + 11.5);
+    holder.add(fin);
+    root.add(holder);
+  }
+
+  // 5. Outrigger Engine Nacelles + Spinning Propellers
+  const strutGeo = new THREE.CylinderGeometry(0.18, 0.24, 1.0, 8);
+  strutGeo.rotateZ(Math.PI / 2);
+  const nacelleGeo = new THREE.CapsuleGeometry(0.9, 2.6, 6, 12);
+  nacelleGeo.rotateX(Math.PI / 2);
+  const bladeGeo = new THREE.BoxGeometry(0.28, 3.6, 0.08);
+  const hubGeo = new THREE.SphereGeometry(0.32, 10, 10);
+  const nacellePortGeo = new THREE.PlaneGeometry(1.15, 0.38);
+  sharedGeos.push(strutGeo, nacelleGeo, bladeGeo, hubGeo, nacellePortGeo);
+
+  let floodStanchionGeo: THREE.BufferGeometry | null = null;
+  let floodCowlGeo: THREE.BufferGeometry | null = null;
+  let floodLensGeo: THREE.BufferGeometry | null = null;
+  let floodLensMat: THREE.MeshStandardMaterial | null = null;
+  if (isFlagship) {
+    floodStanchionGeo = new THREE.CylinderGeometry(0.05, 0.06, 0.94, 8);
+    floodCowlGeo = new THREE.CylinderGeometry(0.29, 0.18, 0.36, 12);
+    floodCowlGeo.rotateX(Math.PI / 2);
+    floodLensGeo = new THREE.CircleGeometry(0.24, 12);
+    floodLensMat = new THREE.MeshStandardMaterial({
+      color: 0x5c4222,
+      emissive: new THREE.Color(0xffb866),
+      emissiveIntensity: 0.85,
+      roughness: 0.3,
+      metalness: 0.1,
+    });
+    sharedGeos.push(floodStanchionGeo, floodCowlGeo, floodLensGeo);
+    sharedMats.push(floodLensMat);
+  }
+
+  const engineStations = isFlagship ? [6, -12] : [-3];
+  for (const ez of engineStations) {
+    const isFrontEngine = ez > 0;
+    const engineOutX = isFrontEngine ? 9.4 : 6.8;
+    const engineY = -maxRadius * 0.72;
+    for (const side of [-1, 1]) {
+      const enginePos = new THREE.Vector3(side * engineOutX, engineY, ez);
+      const innerX = side * 2.0;
+      const innerY = -maxRadius * 0.56;
+      const dx = enginePos.x - innerX;
+      const dy = enginePos.y - innerY;
+      const strut = new THREE.Mesh(strutGeo, mats.rustedIron);
+      strut.position.set((innerX + enginePos.x) * 0.5, (innerY + enginePos.y) * 0.5, ez);
+      strut.scale.set(Math.hypot(dx, dy), 1, 1);
+      strut.rotation.z = Math.atan2(dy, dx);
+      root.add(strut);
+
+      const nacelle = new THREE.Mesh(nacelleGeo, mats.agedBrass);
+      nacelle.position.copy(enginePos);
+      root.add(nacelle);
+
+      if (!isFlagship || isFrontEngine) {
+        const portWin = new THREE.Mesh(nacellePortGeo, mats.airshipWindowLit);
+        portWin.position.set(enginePos.x + side * 0.92, enginePos.y + 0.06, enginePos.z);
+        portWin.rotation.y = side * (Math.PI / 2);
+        root.add(portWin);
+      }
+
+      const propGroup = new THREE.Group();
+      propGroup.position.set(enginePos.x, enginePos.y, enginePos.z - 2.1);
+      propGroup.add(new THREE.Mesh(hubGeo, mats.agedBrass));
+
+      const b1 = new THREE.Mesh(bladeGeo, mats.mahoganyWood);
+      const b2 = new THREE.Mesh(bladeGeo, mats.mahoganyWood);
+      b2.rotation.z = Math.PI / 2;
+      propGroup.add(b1, b2);
+
+      root.add(propGroup);
+      propellers.push(propGroup);
+
+      // On flagship forward nacelles (ez === 6), suspend cabin floodlamps beneath the engine pods
+      if (isFlagship && ez > 0 && floodStanchionGeo && floodCowlGeo && floodLensGeo && floodLensMat) {
+        const floodStanchion = new THREE.Mesh(floodStanchionGeo, mats.agedBrass);
+        floodStanchion.position.set(enginePos.x, enginePos.y - 1.38, enginePos.z);
+
+        const floodPod = new THREE.Group();
+        floodPod.position.set(enginePos.x, -7.85, enginePos.z);
+        const aimTarget = new THREE.Vector3(0, -10.70, 6.90);
+        floodPod.lookAt(aimTarget);
+
+        const cowl = new THREE.Mesh(floodCowlGeo, mats.agedBrass);
+        const lens = new THREE.Mesh(floodLensGeo, floodLensMat);
+        lens.position.z = 0.185;
+        floodPod.add(cowl, lens);
+        root.add(floodStanchion, floodPod);
+      }
+    }
+  }
+
+  // 6. Sweeping Volumetric Searchlight Cone beneath forward gondola
+  const searchlightGroup = new THREE.Group();
+  searchlightGroup.position.set(0, -maxRadius - 3.0, isFlagship ? 16 : 13.5);
+
+  const beamLength = isFlagship ? 88 : 105;
+  const beamGeo = new THREE.CylinderGeometry(
+    0.45,
+    isFlagship ? 18 : 16,
+    beamLength,
+    28,
+    12,
+    true
+  );
+  beamGeo.translate(0, -beamLength / 2, 0);
+  sharedGeos.push(beamGeo);
+
+  searchlightGroup.add(new THREE.Mesh(beamGeo, mats.searchlightBeam));
+  root.add(searchlightGroup);
+
+  // 7. Navigation Beacon Lights & Belly Running Lights
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff5a3c, fog: false });
+  const greenMat = new THREE.MeshBasicMaterial({ color: 0x4de094, fog: false });
+  const amberRunningMat = new THREE.MeshBasicMaterial({ color: 0xffcc70, fog: false });
+  sharedMats.push(beaconMat, greenMat, amberRunningMat);
+
+  const beaconGeo = new THREE.SphereGeometry(0.56, 8, 8);
+  const floodLampGeo = new THREE.SphereGeometry(0.32, 8, 8);
+  sharedGeos.push(beaconGeo, floodLampGeo);
+
+  const navBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+  navBeacon.position.set(0, maxRadius + 0.5, 2);
+  if (isFlagship) {
+    navBeacon.visible = false;
+  } else {
+    root.add(navBeacon);
+
+    const portLamp = new THREE.Mesh(beaconGeo, beaconMat);
+    portLamp.position.set(-maxRadius - 0.2, 0, 8);
+    const stbdLamp = new THREE.Mesh(beaconGeo, greenMat);
+    stbdLamp.position.set(maxRadius + 0.2, 0, 8);
+    root.add(portLamp, stbdLamp);
+
+    for (let lz = -16; lz <= 18; lz += 8.5) {
+      const kl = new THREE.Mesh(floodLampGeo, amberRunningMat);
+      kl.position.set(0, -maxRadius * 0.94, lz);
+      root.add(kl);
+    }
+  }
+
+  root.scale.setScalar(scaleFactor);
+
+  return { group: root, propellers, searchlightGroup, navBeacon, walkLayout };
+}
+
+export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
+  const fleetGroup = new THREE.Group();
+  const sharedGeos: THREE.BufferGeometry[] = [];
+  const sharedMats: THREE.Material[] = [];
+  const sharedTexs: THREE.Texture[] = [];
+
+  const flightConfigs = [
+    // Low-Altitude Flagship patrolling slowly & diagonally over open plaza squares
+    {
+      center: new THREE.Vector2(0, 0),
+      radiusX: 12.5,
+      radiusZ: 7.5,
+      altitude: 41,
+      angularSpeed: 0.021,
+      phase: 0.35,
+      scale: 1.18,
+      isFlagship: true,
+    },
+    {
+      center: new THREE.Vector2(16, -20),
+      radiusX: 118,
+      radiusZ: 88,
+      altitude: 94,
+      angularSpeed: 0.04,
+      phase: 2.2,
+      scale: 1.05,
+      isFlagship: false,
+    },
+    {
+      center: new THREE.Vector2(-34, 22),
+      radiusX: 145,
+      radiusZ: 115,
+      altitude: 114,
+      angularSpeed: -0.031,
+      phase: 3.6,
+      scale: 1.22,
+      isFlagship: false,
+    },
+    {
+      center: new THREE.Vector2(42, 34),
+      radiusX: 175,
+      radiusZ: 135,
+      altitude: 134,
+      angularSpeed: 0.024,
+      phase: 5.1,
+      scale: 1.38,
+      isFlagship: false,
+    },
+  ];
+
+  let flagshipLayout: FlagshipWalkLayout | null = null;
+
+  const actors: ZeppelinActor[] = flightConfigs.map((cfg, idx) => {
+    const model = buildZeppelinModel(
+      mats,
+      cfg.scale,
+      cfg.isFlagship,
+      sharedGeos,
+      sharedMats,
+      sharedTexs
+    );
+    if (model.walkLayout) {
+      flagshipLayout = model.walkLayout;
+    }
+    fleetGroup.add(model.group);
+    return {
+      group: model.group,
+      propellers: model.propellers,
+      searchlightGroup: model.searchlightGroup,
+      navBeacon: model.navBeacon,
+      center: cfg.center,
+      radiusX: cfg.radiusX,
+      radiusZ: cfg.radiusZ,
+      altitude: cfg.altitude,
+      angularSpeed: cfg.angularSpeed,
+      phase: cfg.phase,
+      bobPhase: idx * 1.9,
+      scaleFactor: cfg.scale,
+      isFlagship: cfg.isFlagship,
+    };
+  });
+
+  const searchlightPool: ConeLightData[] = actors.map((a, idx) => {
+    const outerAng = a.isFlagship ? 0.235 : 0.185;
+    const innerAng = a.isFlagship ? 0.105 : 0.075;
+    return {
+      id: `zepp_sl_${idx}`,
+      origin: new THREE.Vector3(),
+      direction: new THREE.Vector3(0, -1, 0),
+      cosInner: Math.cos(innerAng),
+      cosOuter: Math.cos(outerAng),
+      sinOuter: Math.sin(outerAng),
+      range: a.isFlagship ? 112 : 165,
+      color: 0xffe2a8,
+      intensity: a.isFlagship ? 3.2 : 2.35,
+      isUnderground: false,
+    };
+  });
+
+  const gondolaLightConfigs = [
+    {
+      id: 'zepp_controls_fun',
+      localPos: new THREE.Vector3(0, -8.90, 17.48),
+      localDir: new THREE.Vector3(0, -0.78, 0.625).normalize(),
+      innerAng: 0.42,
+      outerAng: 1.04,
+      range: 9.0,
+      color: 0x34f5d6,
+      intensity: 0.34,
+    },
+    {
+      id: 'zepp_engine_port',
+      localPos: new THREE.Vector3(-9.4, -7.85, 6.0),
+      localDir: new THREE.Vector3(9.4, -2.85, 0.90).normalize(),
+      innerAng: 0.12,
+      outerAng: 0.255,
+      range: 17.5,
+      color: 0xffb866,
+      intensity: 0.56,
+    },
+    {
+      id: 'zepp_engine_stbd',
+      localPos: new THREE.Vector3(9.4, -7.85, 6.0),
+      localDir: new THREE.Vector3(-9.4, -2.85, 0.90).normalize(),
+      innerAng: 0.12,
+      outerAng: 0.255,
+      range: 17.5,
+      color: 0xffb866,
+      intensity: 0.56,
+    },
+    {
+      id: 'zepp_airbag_utility',
+      localPos: new THREE.Vector3(0.65, 3.35, 0.40),
+      localDir: new THREE.Vector3(-0.06, -1.0, -0.02).normalize(),
+      innerAng: 0.34,
+      outerAng: 1.02,
+      range: 17.0,
+      color: 0xffc076,
+      intensity: 0.26,
+    },
+  ];
+  const gondolaLightPool: ConeLightData[] = gondolaLightConfigs.map((cfg) => ({
+    id: cfg.id,
+    origin: new THREE.Vector3(),
+    direction: new THREE.Vector3(0, -1, 0),
+    cosInner: Math.cos(cfg.innerAng),
+    cosOuter: Math.cos(cfg.outerAng),
+    sinOuter: Math.sin(cfg.outerAng),
+    range: cfg.range,
+    color: cfg.color,
+    intensity: cfg.intensity,
+    isUnderground: false,
+    isAirshipLight: true,
+  }));
+
+  let fleetInitialized = false;
+  let fleetAnchorX = 0;
+  let fleetAnchorZ = 0;
+
+  let lowSquareInit = false;
+  let lowKinematicsInit = false;
+  let lowTargetSqX = 0;
+  let lowTargetSqZ = 0;
+  let lowPosX = 0;
+  let lowPosY = 41;
+  let lowPosZ = 0;
+  let lowVelX = 0;
+  let lowVelY = 0;
+  let lowVelZ = 0;
+  let lowAccX = 0;
+  let lowAccY = 0;
+  let lowAccZ = 0;
+  let lowFwdX = Math.SQRT1_2;
+  let lowFwdZ = Math.SQRT1_2;
+  let lowYaw = Math.atan2(lowFwdX, lowFwdZ);
+  let prevLowYaw = lowYaw;
+  let lowYawVel = 0;
+  let lowYawAcc = 0;
+  let lowRoll = 0;
+  let lowRollVel = 0;
+  let lowRollAcc = 0;
+
+  const MAX_ACC_XZ = 0.08;
+  const MAX_ACC_Y = 0.1;
+  const MAX_JERK_XZ = 0.075;
+  const MAX_JERK_Y = 0.095;
+  const MAX_SPEED_XZ = 1.65;
+  const MAX_SPEED_Y = 1.15;
+  const KP_XZ = 0.0484;
+  const KD_XZ = 0.405;
+  const KJ_XZ = 1.4;
+  const KP_Y = 0.075;
+  const KD_Y = 0.55;
+  const KJ_Y = 1.5;
+
+  const MAX_YAW_ACC = 0.012;
+  const MAX_YAW_JERK = 0.014;
+  const MAX_YAW_VEL = 0.065;
+  const KP_YAW = 0.032;
+  const KD_YAW = 0.34;
+  const KJ_YAW = 1.2;
+  const MAX_ROLL_ACC = 0.018;
+  const MAX_ROLL_JERK = 0.025;
+
+  let lastFlagshipLocalY = -11.0;
+
+  const update = (
+    elapsed: number,
+    delta: number,
+    playerPos: THREE.Vector3,
+    frustum: THREE.Frustum,
+    skyObstacles: CollisionBox[] = [],
+    openPlazas: Array<{ x: number; z: number }> = [],
+    playerInsideFlagship = false,
+    shadowVolumesOn = true
+  ) => {
+    if (flagshipLayout) {
+      const showCabinDetail = playerInsideFlagship && lastFlagshipLocalY < -4.0;
+      flagshipLayout.interiorDetailGroup.visible = showCabinDetail;
+      flagshipLayout.basicLoungeGroup.visible = !showCabinDetail;
+      flagshipLayout.gondolaLamp.intensity = shadowVolumesOn ? 0 : 2.2;
+      flagshipLayout.airbagUtilityLamp.intensity = shadowVolumesOn ? 0 : 1.0;
+    }
+    let nearestDistance = Infinity;
+    let nearestActor: ZeppelinActor | null = null;
+    const hideAllSky = !playerInsideFlagship && playerPos.y < -2.2;
+    const dt = Math.min(Math.max(delta, 0.001), 0.05);
+    prevLowYaw = lowYaw;
+
+    if (!fleetInitialized) {
+      fleetAnchorX = playerPos.x;
+      fleetAnchorZ = playerPos.z;
+      fleetInitialized = true;
+    } else {
+      fleetAnchorX = THREE.MathUtils.damp(fleetAnchorX, playerPos.x, 0.22, delta);
+      fleetAnchorZ = THREE.MathUtils.damp(fleetAnchorZ, playerPos.z, 0.22, delta);
+    }
+
+    if (!lowSquareInit) {
+      lowSquareInit = true;
+      if (openPlazas.length > 0) {
+        let bestDist = Infinity;
+        for (let p = 0; p < openPlazas.length; p++) {
+          const d = Math.hypot(openPlazas[p].x - playerPos.x, openPlazas[p].z - playerPos.z);
+          if (d < bestDist) {
+            bestDist = d;
+            lowTargetSqX = openPlazas[p].x;
+            lowTargetSqZ = openPlazas[p].z;
+          }
+        }
+      }
+    } else if (openPlazas.length > 0 && !playerInsideFlagship) {
+      const distToCurrSq = Math.hypot(lowTargetSqX - playerPos.x, lowTargetSqZ - playerPos.z);
+      if (distToCurrSq > 105) {
+        let bestDist = Infinity;
+        for (let p = 0; p < openPlazas.length; p++) {
+          const d = Math.hypot(openPlazas[p].x - playerPos.x, openPlazas[p].z - playerPos.z);
+          if (d < bestDist) {
+            bestDist = d;
+            lowTargetSqX = openPlazas[p].x;
+            lowTargetSqZ = openPlazas[p].z;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < actors.length; i++) {
+      const a = actors[i];
+      let x = 0;
+      let y = a.altitude;
+      let z = 0;
+      let nx = 0;
+      let nz = 0;
+      let bankAngle = a.angularSpeed > 0 ? -0.028 : 0.028;
+
+      if (i === 0) {
+        const theta = a.phase + elapsed * a.angularSpeed;
+        const sinT = Math.sin(theta);
+        const cosT = Math.cos(theta);
+        const sin2T = Math.sin(theta * 2.0);
+        const cos2T = Math.cos(theta * 2.0);
+
+        const u = a.radiusX * sinT;
+        const v = a.radiusZ * sin2T;
+        const targetX = lowTargetSqX + (u - v) * Math.SQRT1_2;
+        const targetZ = lowTargetSqZ + (u + v) * Math.SQRT1_2;
+
+        const du = a.radiusX * cosT * a.angularSpeed;
+        const dv = 2.0 * a.radiusZ * cos2T * a.angularSpeed;
+        const targetVx = (du - dv) * Math.SQRT1_2;
+        const targetVz = (du + dv) * Math.SQRT1_2;
+
+        if (!lowKinematicsInit) {
+          lowKinematicsInit = true;
+          lowPosX = targetX;
+          lowPosZ = targetZ;
+          lowPosY = a.altitude;
+          lowVelX = targetVx;
+          lowVelZ = targetVz;
+          lowVelY = 0;
+          const ddu = -a.radiusX * sinT * a.angularSpeed * a.angularSpeed;
+          const ddv = -4.0 * a.radiusZ * sin2T * a.angularSpeed * a.angularSpeed;
+          lowAccX = (ddu - ddv) * Math.SQRT1_2;
+          lowAccZ = (ddu + ddv) * Math.SQRT1_2;
+          lowAccY = 0;
+          const vLen0 = Math.max(0.0001, Math.hypot(targetVx, targetVz));
+          lowFwdX = targetVx / vLen0;
+          lowFwdZ = targetVz / vLen0;
+          lowYaw = Math.atan2(lowFwdX, lowFwdZ);
+          prevLowYaw = lowYaw;
+          lowYawVel = 0;
+          lowYawAcc = 0;
+          lowRoll = 0;
+          lowRollVel = 0;
+          lowRollAcc = 0;
+        }
+
+        const errX = targetX - lowPosX;
+        const errZ = targetZ - lowPosZ;
+        let desAx = KP_XZ * errX + KD_XZ * (targetVx - lowVelX);
+        let desAz = KP_XZ * errZ + KD_XZ * (targetVz - lowVelZ);
+
+        const halfLen = 38 * a.scaleFactor;
+        const hullClearRadius = 8.4 * a.scaleFactor + 3.4;
+        const hullClearSq = hullClearRadius * hullClearRadius;
+        const gondolaDrop = 11.4 * a.scaleFactor;
+
+        const spdNow = Math.hypot(lowVelX, lowVelZ);
+        const lookFwdX = spdNow > 0.08 ? lowVelX / spdNow : lowFwdX;
+        const lookFwdZ = spdNow > 0.08 ? lowVelZ / spdNow : lowFwdZ;
+        const lookAheadDist = Math.min(34, spdNow * 14.0);
+
+        let maxNeededAlt = 0;
+        let avoidAx = 0;
+        let avoidAz = 0;
+
+        for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+          const b = skyObstacles[bIdx];
+          if (b.maxY + 7.0 <= lowPosY - gondolaDrop) continue;
+
+          let minDistSq = Infinity;
+          let hit = false;
+          for (let s = 0; s <= 5; s++) {
+            const offset = -halfLen + (s / 5) * (halfLen * 2.0 + lookAheadDist);
+            const sx = lowPosX + lookFwdX * offset;
+            const sz = lowPosZ + lookFwdZ * offset;
+            const cxBox = sx < b.minX ? b.minX : sx > b.maxX ? b.maxX : sx;
+            const czBox = sz < b.minZ ? b.minZ : sz > b.maxZ ? b.maxZ : sz;
+            const dxBox = sx - cxBox;
+            const dzBox = sz - czBox;
+            const dSq = dxBox * dxBox + dzBox * dzBox;
+            if (dSq < hullClearSq) {
+              hit = true;
+              if (dSq < minDistSq) minDistSq = dSq;
+            }
+          }
+
+          if (hit) {
+            const needed = b.maxY + gondolaDrop + 7.0;
+            if (needed > maxNeededAlt) maxNeededAlt = needed;
+            const obCx = (b.minX + b.maxX) * 0.5;
+            const obCz = (b.minZ + b.maxZ) * 0.5;
+            const vx = lowPosX - obCx;
+            const vz = lowPosZ - obCz;
+            const vLen = Math.max(1, Math.hypot(vx, vz));
+            const proximity = 1.0 - Math.sqrt(minDistSq) / hullClearRadius;
+            const repulse = 0.06 * (0.35 + proximity);
+            avoidAx += (vx / vLen) * repulse;
+            avoidAz += (vz / vLen) * repulse;
+          }
+        }
+
+        desAx += avoidAx;
+        desAz += avoidAz;
+
+        const desAccMag = Math.hypot(desAx, desAz);
+        if (desAccMag > MAX_ACC_XZ) {
+          const scaleAcc = MAX_ACC_XZ / desAccMag;
+          desAx *= scaleAcc;
+          desAz *= scaleAcc;
+        }
+
+        const targetAlt =
+          Math.max(a.altitude, maxNeededAlt) + Math.sin(elapsed * 0.25 + a.bobPhase) * 1.1;
+        const desAy = THREE.MathUtils.clamp(
+          KP_Y * (targetAlt - lowPosY) + KD_Y * (0 - lowVelY),
+          -MAX_ACC_Y,
+          MAX_ACC_Y
+        );
+
+        const jerkX = THREE.MathUtils.clamp((desAx - lowAccX) * KJ_XZ, -MAX_JERK_XZ, MAX_JERK_XZ);
+        const jerkZ = THREE.MathUtils.clamp((desAz - lowAccZ) * KJ_XZ, -MAX_JERK_XZ, MAX_JERK_XZ);
+        const jerkY = THREE.MathUtils.clamp((desAy - lowAccY) * KJ_Y, -MAX_JERK_Y, MAX_JERK_Y);
+
+        lowAccX += jerkX * dt;
+        lowAccZ += jerkZ * dt;
+        lowAccY += jerkY * dt;
+
+        const accMag = Math.hypot(lowAccX, lowAccZ);
+        if (accMag > MAX_ACC_XZ) {
+          const scaleAcc = MAX_ACC_XZ / accMag;
+          lowAccX *= scaleAcc;
+          lowAccZ *= scaleAcc;
+        }
+        lowAccY = THREE.MathUtils.clamp(lowAccY, -MAX_ACC_Y, MAX_ACC_Y);
+
+        lowVelX += lowAccX * dt;
+        lowVelZ += lowAccZ * dt;
+        lowVelY += lowAccY * dt;
+
+        const velMag = Math.hypot(lowVelX, lowVelZ);
+        if (velMag > MAX_SPEED_XZ) {
+          const scaleVel = MAX_SPEED_XZ / velMag;
+          lowVelX *= scaleVel;
+          lowVelZ *= scaleVel;
+        }
+        lowVelY = THREE.MathUtils.clamp(lowVelY, -MAX_SPEED_Y, MAX_SPEED_Y);
+
+        lowPosX += lowVelX * dt;
+        lowPosZ += lowVelZ * dt;
+        lowPosY += lowVelY * dt;
+
+        if (velMag > 0.05) {
+          const targetYaw = Math.atan2(lowVelX, lowVelZ);
+          const yawErr = Math.atan2(Math.sin(targetYaw - lowYaw), Math.cos(targetYaw - lowYaw));
+          const desYawAcc = THREE.MathUtils.clamp(
+            KP_YAW * yawErr - KD_YAW * lowYawVel,
+            -MAX_YAW_ACC,
+            MAX_YAW_ACC
+          );
+          const yawJerk = THREE.MathUtils.clamp(
+            (desYawAcc - lowYawAcc) * KJ_YAW,
+            -MAX_YAW_JERK,
+            MAX_YAW_JERK
+          );
+          lowYawAcc = THREE.MathUtils.clamp(lowYawAcc + yawJerk * dt, -MAX_YAW_ACC, MAX_YAW_ACC);
+          lowYawVel = THREE.MathUtils.clamp(lowYawVel + lowYawAcc * dt, -MAX_YAW_VEL, MAX_YAW_VEL);
+          lowYaw += lowYawVel * dt;
+          lowFwdX = Math.sin(lowYaw);
+          lowFwdZ = Math.cos(lowYaw);
+        }
+
+        const latAcc = lowFwdZ * lowAccX - lowFwdX * lowAccZ;
+        const targetRoll = THREE.MathUtils.clamp(
+          -lowYawVel * 0.65 - latAcc * 0.25,
+          -0.035,
+          0.035
+        );
+        const desRollAcc = THREE.MathUtils.clamp(
+          0.08 * (targetRoll - lowRoll) - 0.55 * lowRollVel,
+          -MAX_ROLL_ACC,
+          MAX_ROLL_ACC
+        );
+        const rollJerk = THREE.MathUtils.clamp(
+          (desRollAcc - lowRollAcc) * 1.2,
+          -MAX_ROLL_JERK,
+          MAX_ROLL_JERK
+        );
+        lowRollAcc = THREE.MathUtils.clamp(lowRollAcc + rollJerk * dt, -MAX_ROLL_ACC, MAX_ROLL_ACC);
+        lowRollVel += lowRollAcc * dt;
+        lowRoll += lowRollVel * dt;
+        bankAngle = lowRoll;
+
+        x = lowPosX;
+        y = lowPosY;
+        z = lowPosZ;
+        nx = x + lowFwdX * 4.0;
+        nz = z + lowFwdZ * 4.0;
+      } else {
+        const ang = a.phase + elapsed * a.angularSpeed;
+        const nextAng = ang + a.angularSpeed * 0.25;
+
+        const anchorX = fleetAnchorX + a.center.x;
+        const anchorZ = fleetAnchorZ + a.center.y;
+
+        x = anchorX + Math.cos(ang) * a.radiusX;
+        z = anchorZ + Math.sin(ang) * a.radiusZ;
+        y = a.altitude + Math.sin(elapsed * 0.35 + a.bobPhase) * 2.4;
+
+        nx = anchorX + Math.cos(nextAng) * a.radiusX;
+        nz = anchorZ + Math.sin(nextAng) * a.radiusZ;
+      }
+
+      _currPos.set(x, y, z);
+      _nextPos.set(nx, y, nz);
+      _dir.subVectors(_nextPos, _currPos).normalize();
+
+      a.group.position.copy(_currPos);
+
+      _zeppSphere.center.set(_currPos.x, _currPos.y - 24 * a.scaleFactor, _currPos.z);
+      _zeppSphere.radius = 78 * a.scaleFactor;
+      const visibleInView =
+        (i === 0 && playerInsideFlagship) ||
+        (!hideAllSky && frustum.intersectsSphere(_zeppSphere));
+      a.group.visible = visibleInView;
+
+      if (visibleInView) {
+        a.group.lookAt(_nextPos);
+        a.group.rotateZ(bankAngle);
+
+        for (let p = 0; p < a.propellers.length; p++) {
+          a.propellers[p].rotation.z += delta * 18;
+        }
+
+        a.searchlightGroup.rotation.x = Math.sin(elapsed * 0.42 + a.bobPhase) * 0.22 + 0.14;
+        a.searchlightGroup.rotation.z = Math.cos(elapsed * 0.31 + a.bobPhase) * 0.26;
+        a.navBeacon.visible = !a.isFlagship && Math.sin(elapsed * 2.6 + a.bobPhase) > -0.35;
+
+        a.group.updateWorldMatrix(true, true);
+      }
+
+      const dist = _currPos.distanceTo(playerPos);
+      if (dist < nearestDistance) {
+        nearestDistance = dist;
+        nearestActor = a;
+      }
+    }
+
+    let pan = 0;
+    let elevationFactor = 0;
+    if (nearestActor) {
+      const dx = nearestActor.group.position.x - playerPos.x;
+      const dz = nearestActor.group.position.z - playerPos.z;
+      const horiz = Math.max(1, Math.hypot(dx, dz));
+      pan = THREE.MathUtils.clamp(dx / horiz, -1, 1);
+      elevationFactor = THREE.MathUtils.clamp(1 - nearestDistance / 320, 0, 1);
+    }
+
+    return { nearestDistance, pan, elevationFactor };
+  };
+
+  const getSearchlights = (out: ConeLightData[]): void => {
+    out.length = 0;
+    for (let i = 0; i < actors.length; i++) {
+      const a = actors[i];
+      if (!a.group.visible) continue;
+      const m = a.searchlightGroup.matrixWorld.elements;
+      const sl = searchlightPool[i];
+      sl.origin.set(m[12], m[13], m[14]);
+      sl.direction.set(-m[4], -m[5], -m[6]).normalize();
+      out.push(sl);
+    }
+  };
+
+  const getAirshipLights = (out: ConeLightData[]): void => {
+    out.length = 0;
+    const flagship = actors[0];
+    if (!flagship || !flagship.group.visible) return;
+    const mw = flagship.group.matrixWorld;
+    for (let i = 0; i < gondolaLightConfigs.length; i++) {
+      const cfg = gondolaLightConfigs[i];
+      const l = gondolaLightPool[i];
+      l.origin.copy(cfg.localPos).applyMatrix4(mw);
+      _localTemp.copy(cfg.localDir).transformDirection(mw).normalize();
+      l.direction.copy(_localTemp);
+    }
+    if (lastFlagshipLocalY > -7.8) {
+      out.push(gondolaLightPool[3], gondolaLightPool[1], gondolaLightPool[2], gondolaLightPool[0]);
+    } else {
+      out.push(gondolaLightPool[0], gondolaLightPool[1], gondolaLightPool[2], gondolaLightPool[3]);
+    }
+  };
+
+  const _invFlagshipWorld = new THREE.Matrix4();
+  const _localConeOrigin = new THREE.Vector3();
+  const _localConeDir = new THREE.Vector3();
+  const _localConeScratch: ConeLightData = {
+    id: '',
+    origin: _localConeOrigin,
+    direction: _localConeDir,
+    cosInner: 0,
+    cosOuter: 0,
+    sinOuter: 0,
+    range: 0,
+    color: 0,
+    intensity: 0,
+    isUnderground: false,
+  };
+
+  const appendGondolaShadowOccluders: DynamicTrainOccluderAppender = (
+    cone,
+    extrudeDist,
+    bias,
+    getBuffer,
+    ptr
+  ) => {
+    const flagship = actors[0];
+    if (!flagship || !flagship.group.visible || !flagshipLayout) return ptr;
+    const mw = flagship.group.matrixWorld;
+    const isFlashlight = cone.id === 'player_flashlight';
+    const isAirbagUtility = cone.id === 'zepp_airbag_utility';
+    const cullToLocalCone = isFlashlight || isAirbagUtility;
+
+    if (cullToLocalCone) {
+      _invFlagshipWorld.copy(mw).invert();
+      _localConeOrigin.copy(cone.origin).applyMatrix4(_invFlagshipWorld);
+      _localConeDir.copy(cone.direction).transformDirection(_invFlagshipWorld).normalize();
+      _localConeScratch.cosInner = cone.cosInner;
+      _localConeScratch.cosOuter = cone.cosOuter;
+      _localConeScratch.sinOuter = cone.sinOuter;
+      _localConeScratch.range = cone.range / flagship.scaleFactor;
+    }
+
+    const appendMatrices = (matsList: THREE.Matrix4[]): void => {
+      for (let i = 0; i < matsList.length; i++) {
+        const m = matsList[i];
+        if (cullToLocalCone) {
+          const e = m.elements;
+          const cx = e[12];
+          const cy = e[13];
+          const cz = e[14];
+          const hx = e[0] * 0.5;
+          const hy = e[5] * 0.5;
+          const hz = e[10] * 0.5;
+          if (isAirbagUtility && cy - hy > _localConeOrigin.y) {
+            continue;
+          }
+          if (
+            Math.abs(_localConeOrigin.x - cx) <= hx + 0.05 &&
+            Math.abs(_localConeOrigin.y - cy) <= hy + 0.05 &&
+            Math.abs(_localConeOrigin.z - cz) <= hz + 0.05
+          ) {
+            continue;
+          }
+          const radius = Math.hypot(hx, hy, hz);
+          if (!sphereIntersectsCone(cx, cy, cz, radius, _localConeScratch)) {
+            continue;
+          }
+        }
+        _gondolaWorldMat.multiplyMatrices(mw, m);
+        const buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+        ptr = extrudePerspectiveIntoBuffer(
+          UNIT_BOX_OCCLUDER,
+          _gondolaWorldMat,
+          cone.origin,
+          extrudeDist,
+          bias,
+          buf,
+          ptr
+        );
+      }
+    };
+
+    appendMatrices(flagshipLayout.gondolaOccluderMatrices);
+    if (isFlashlight || isAirbagUtility) {
+      appendMatrices(flagshipLayout.interiorExtraOccluderMatrices);
+    }
+    return ptr;
+  };
+
+  const collidesFlagshipXZ = (
+    lx: number,
+    lz: number,
+    r: number,
+    footY: number,
+    headY: number
+  ): boolean => {
+    if (!flagshipLayout) return false;
+    const boxes = flagshipLayout.colliders;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      const minY = b.minY ?? -20;
+      if (b.maxY < footY + 0.32 || minY > headY) continue;
+      if (lx + r > b.minX && lx - r < b.maxX && lz + r > b.minZ && lz - r < b.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const getFlagshipLocalGroundY = (lx: number, lz: number, currentFootY: number): number => {
+    if (!flagshipLayout) return -11.0;
+
+    let stairY: number | null = null;
+    let stairDiff = Infinity;
+    for (let i = 0; i < flagshipLayout.stairs.length; i++) {
+      const st = flagshipLayout.stairs[i];
+      if (
+        lx >= st.minX - 0.14 &&
+        lx <= st.maxX + 0.14 &&
+        lz >= st.minZ - 0.14 &&
+        lz <= st.maxZ + 0.14
+      ) {
+        const span = st.maxZ - st.minZ;
+        const rawT = THREE.MathUtils.clamp((lz - st.minZ) / span, 0, 1);
+        const t = st.dir === 1 ? rawT : 1 - rawT;
+        const sy = THREE.MathUtils.lerp(st.yLow, st.yHigh, t);
+        const deltaY = sy - currentFootY;
+        if (deltaY >= -0.95 && deltaY <= 0.95 && Math.abs(deltaY) < stairDiff) {
+          stairDiff = Math.abs(deltaY);
+          stairY = sy;
+        }
+      }
+    }
+    if (stairY !== null) return stairY;
+
+    let floorY: number | null = null;
+    let floorDiff = Infinity;
+    for (let i = 0; i < flagshipLayout.floors.length; i++) {
+      const fl = flagshipLayout.floors[i];
+      if (
+        lx >= fl.minX - 0.12 &&
+        lx <= fl.maxX + 0.12 &&
+        lz >= fl.minZ - 0.12 &&
+        lz <= fl.maxZ + 0.12
+      ) {
+        const deltaY = fl.y - currentFootY;
+        if (deltaY <= 1.25 && Math.abs(deltaY) < floorDiff) {
+          floorDiff = Math.abs(deltaY);
+          floorY = fl.y;
+        }
+      }
+    }
+    return floorY !== null ? floorY : currentFootY;
+  };
+
+  const computeFlagshipEyeWorld = (
+    localFootPos: THREE.Vector3,
+    bobX: number,
+    bobY: number,
+    outEyeWorld: THREE.Vector3
+  ): void => {
+    const flagship = actors[0];
+    const eyeLocal = (PLAYER_EYE_WORLD + bobY) / flagship.scaleFactor;
+    const xOff = bobX / flagship.scaleFactor;
+    _localTemp.set(localFootPos.x + xOff, localFootPos.y + eyeLocal, localFootPos.z);
+    _localTemp.applyMatrix4(flagship.group.matrixWorld);
+    outEyeWorld.copy(_localTemp);
+  };
+
+  const resolveFlagshipMovement = (
+    localFootPos: THREE.Vector3,
+    worldVx: number,
+    worldVz: number,
+    delta: number,
+    outEyeWorld: THREE.Vector3
+  ): FlagshipRideState => {
+    const flagship = actors[0];
+    const invScale = 1 / flagship.scaleFactor;
+    // Flagship +Z forward in world is (lowFwdX, lowFwdZ); +X starboard is (lowFwdZ, -lowFwdX)
+    const lvx = (worldVx * lowFwdZ - worldVz * lowFwdX) * invScale;
+    const lvz = (worldVx * lowFwdX + worldVz * lowFwdZ) * invScale;
+
+    const rLocal = PLAYER_RADIUS_WORLD * invScale;
+    const footY = localFootPos.y;
+    const headY = footY + 1.82 * invScale;
+
+    const nextLx = localFootPos.x + lvx * delta;
+    if (!collidesFlagshipXZ(nextLx, localFootPos.z, rLocal, footY, headY)) {
+      localFootPos.x = nextLx;
+    }
+
+    const nextLz = localFootPos.z + lvz * delta;
+    if (!collidesFlagshipXZ(localFootPos.x, nextLz, rLocal, footY, headY)) {
+      localFootPos.z = nextLz;
+    }
+
+    const targetLocalY = getFlagshipLocalGroundY(localFootPos.x, localFootPos.z, localFootPos.y);
+    localFootPos.y = THREE.MathUtils.damp(localFootPos.y, targetLocalY, 18, delta);
+    lastFlagshipLocalY = localFootPos.y;
+
+    computeFlagshipEyeWorld(localFootPos, 0, 0, outEyeWorld);
+
+    let zoneLabel = 'Flagship Airship · Observation Gondola';
+    if (localFootPos.y >= -3.1) {
+      zoneLabel = 'Flagship Airship · Gas-Cell Airbag';
+    } else if (localFootPos.y >= -7.8) {
+      zoneLabel = 'Flagship Airship · Hull Promenade';
+    } else if (localFootPos.z >= 15.2) {
+      zoneLabel = 'Flagship Airship · Forward Bridge';
+    }
+
+    const deltaYaw = Math.atan2(
+      Math.sin(lowYaw - prevLowYaw),
+      Math.cos(lowYaw - prevLowYaw)
+    );
+    return { zoneLabel, deltaYaw };
+  };
+
+  return {
+    group: fleetGroup,
+    actors,
+    update,
+    getSearchlights,
+    getAirshipLights,
+    appendGondolaShadowOccluders,
+    getFlagshipYaw: () => lowYaw,
+    getFlagshipWorldPosition: (out: THREE.Vector3) => {
+      out.set(lowPosX, lowPosY, lowPosZ);
+    },
+    getFlagshipBoardingLocalPos: (out: THREE.Vector3) => {
+      lastFlagshipLocalY = -11.0;
+      out.set(0, -11.0, 15.2);
+    },
+    resolveFlagshipMovement,
+    computeFlagshipEyeWorld,
+    getFlagshipLocalY: () => lastFlagshipLocalY,
+    getFlagshipInteriorTemplate: () => flagshipLayout?.interiorOccluderTemplate ?? null,
+    dispose: () => {
+      sharedGeos.forEach((g) => g.dispose());
+      sharedMats.forEach((m) => m.dispose());
+      sharedTexs.forEach((t) => t.dispose());
+    },
+  };
+}
