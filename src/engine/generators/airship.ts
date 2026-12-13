@@ -5,8 +5,8 @@ import {
   ConeLightData,
   HotelFloorSlab,
   HotelStairFlight,
-} from '../types/world';
-import { MaterialLibrary } from './materials';
+} from '../../types/world';
+import { MaterialLibrary } from '../materials';
 import {
   DynamicTrainOccluderAppender,
   OccluderTemplate,
@@ -15,7 +15,7 @@ import {
   buildOccluderTemplate,
   extrudePerspectiveIntoBuffer,
   sphereIntersectsCone,
-} from './shadowVolumes';
+} from '../shadowVolumes';
 
 export interface ZeppelinActor {
   group: THREE.Group;

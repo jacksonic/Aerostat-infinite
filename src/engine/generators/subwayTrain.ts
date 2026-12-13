@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ConeLightData, SubwayStationZone } from '../types/world';
-import { MaterialLibrary } from './materials';
+import { ConeLightData, SubwayStationZone } from '../../types/world';
+import { MaterialLibrary } from '../materials';
 import {
   DynamicTrainOccluderAppender,
   OccluderTemplate,
@@ -10,7 +10,7 @@ import {
   buildOccluderTemplate,
   extrudePerspectiveIntoBuffer,
   sphereIntersectsCone,
-} from './shadowVolumes';
+} from '../shadowVolumes';
 
 export interface SubwayAudioStatus {
   nearestTrainDist: number;

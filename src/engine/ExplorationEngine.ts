@@ -19,7 +19,7 @@ import {
   SUBWAY_TRAIN_FLOOR_WORLD_Y,
   SubwayTrainSystem,
   createSubwayTrainSystem,
-} from './subwayTrainSystem';
+} from './generators/subwayTrain';
 import {
   KEY_LIGHT_DIR,
   PointLightShadowData,
@@ -35,8 +35,8 @@ import {
   TITANIC_CENTER_X,
   TITANIC_CENTER_Z,
   TITANIC_SHIP_BOARDING_POS,
-} from './titanicHarbor';
-import { ZeppelinFleet, createZeppelinFleet } from './zeppelinFleet';
+} from './generators/titanic';
+import { ZeppelinFleet, createZeppelinFleet } from './generators/airship';
 
 interface PresetConfig {
   skyHex: number;

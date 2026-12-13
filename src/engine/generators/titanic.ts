@@ -6,8 +6,8 @@ import {
   HotelStairFlight,
   LightAnchor,
   StaticOccluderRecord,
-} from '../types/world';
-import { MaterialLibrary } from './materials';
+} from '../../types/world';
+import { MaterialLibrary } from '../materials';
 import {
   OccluderTemplate,
   StaticShadowCaster,
@@ -19,7 +19,7 @@ import {
   createClosedPrismOccluderTemplate,
   createExtrudedPolygonOccluderTemplate,
   createTriangularPrismOccluderTemplate,
-} from './shadowVolumes';
+} from '../shadowVolumes';
 
 export const WATERFRONT_BZ = 1;
 export const OCEAN_START_BZ = 2;

@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CollisionBox } from '../types/world';
-import { MaterialLibrary } from './materials';
+import { CollisionBox } from '../../types/world';
+import { MaterialLibrary } from '../materials';
 import {
   OccluderTemplate,
   StaticShadowCaster,
   UNIT_BOX_OCCLUDER,
   createClosedPrismOccluderTemplate,
   createTriangularPrismOccluderTemplate,
-} from './shadowVolumes';
+} from '../shadowVolumes';
 
 type ArchMaterialBucket =
   | 'limestone'

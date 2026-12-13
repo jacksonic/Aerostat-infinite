@@ -1,0 +1,664 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CollisionBox, LightAnchor } from '../../types/world';
+import { MaterialLibrary } from '../materials';
+import {
+  OccluderTemplate,
+  StaticShadowCaster,
+  UNIT_BOX_OCCLUDER,
+  buildStaticShadowVolumeGeometry,
+  createClosedPrismOccluderTemplate,
+} from '../shadowVolumes';
+
+export const BLOCK_SIZE = 58;
+export const STREET_WIDTH = 12;
+export const GRID_STEP = BLOCK_SIZE + STREET_WIDTH; // 70m center-to-center
+
+export interface WindowBatch {
+  dark: THREE.Matrix4[];
+  lit: THREE.Matrix4[];
+  boarded: THREE.Matrix4[];
+}
+
+export interface BakedStaticPart {
+  geo: THREE.BufferGeometry;
+  mat: THREE.Material;
+  renderOrder: number;
+  receiveShadow: boolean;
+}
+
+export function bakeGroupToParts(
+  group: THREE.Group,
+  regGeoFn: <T extends THREE.BufferGeometry>(g: T) => T
+): BakedStaticPart[] {
+  group.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const relMat = new THREE.Matrix4();
+  const instMat = new THREE.Matrix4();
+  const worldMat = new THREE.Matrix4();
+
+  type Bucket = {
+    mat: THREE.Material;
+    renderOrder: number;
+    receiveShadow: boolean;
+    geos: THREE.BufferGeometry[];
+  };
+  const buckets = new Map<string, Bucket>();
+  const matIds = new WeakMap<THREE.Material, number>();
+  let nextMatId = 1;
+
+  const pushGeoForMat = (
+    src: THREE.BufferGeometry,
+    xform: THREE.Matrix4,
+    mat: THREE.Material,
+    renderOrder: number,
+    receiveShadow: boolean
+  ) => {
+    let mid = matIds.get(mat);
+    if (mid === undefined) {
+      mid = nextMatId++;
+      matIds.set(mat, mid);
+    }
+    const key = `${mid}_${renderOrder}_${receiveShadow ? 1 : 0}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { mat, renderOrder, receiveShadow, geos: [] };
+      buckets.set(key, bucket);
+    }
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (!g.attributes.normal) {
+      g.computeVertexNormals();
+    }
+    if (!g.attributes.uv) {
+      const count = g.attributes.position.count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const attrName of Object.keys(g.attributes)) {
+      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+        g.deleteAttribute(attrName);
+      }
+    }
+    g.applyMatrix4(xform);
+    bucket.geos.push(g);
+  };
+
+  group.traverse((obj) => {
+    if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+      const inst = obj as THREE.InstancedMesh;
+      const mat = Array.isArray(inst.material) ? inst.material[0] : inst.material;
+      if (!mat) return;
+      worldMat.multiplyMatrices(invRoot, inst.matrixWorld);
+      for (let i = 0; i < inst.count; i++) {
+        inst.getMatrixAt(i, instMat);
+        relMat.multiplyMatrices(worldMat, instMat);
+        pushGeoForMat(inst.geometry, relMat, mat, inst.renderOrder, inst.receiveShadow);
+      }
+      return;
+    }
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (!mat) return;
+      relMat.multiplyMatrices(invRoot, mesh.matrixWorld);
+      pushGeoForMat(mesh.geometry, relMat, mat, mesh.renderOrder, mesh.receiveShadow);
+    }
+  });
+
+  const parts: BakedStaticPart[] = [];
+  for (const bucket of buckets.values()) {
+    if (bucket.geos.length === 0) continue;
+    let finalGeo: THREE.BufferGeometry;
+    if (bucket.geos.length === 1) {
+      finalGeo = regGeoFn(bucket.geos[0]);
+    } else {
+      const merged = mergeGeometries(bucket.geos, false);
+      for (let i = 0; i < bucket.geos.length; i++) {
+        bucket.geos[i].dispose();
+      }
+      if (!merged) continue;
+      finalGeo = regGeoFn(merged);
+    }
+    finalGeo.computeBoundingBox();
+    finalGeo.computeBoundingSphere();
+    parts.push({
+      geo: finalGeo,
+      mat: bucket.mat,
+      renderOrder: bucket.renderOrder,
+      receiveShadow: bucket.receiveShadow,
+    });
+  }
+  return parts;
+}
+
+const _winDummy = new THREE.Object3D();
+
+// Helper to transform local XZ box to world AABB given block center + 90deg rotation steps
+export function localBoxToWorldAABB(
+  cx: number,
+  cz: number,
+  rotSteps: number,
+  lx: number,
+  lz: number,
+  halfW: number,
+  halfD: number,
+  maxY: number,
+  minY = -0.5
+): CollisionBox {
+  const angle = rotSteps * (Math.PI / 2);
+  const cos = Math.round(Math.cos(angle));
+  const sin = Math.round(Math.sin(angle));
+
+  const wx = cx + lx * cos + lz * sin;
+  const wz = cz - lx * sin + lz * cos;
+
+  const w = rotSteps % 2 === 0 ? halfW : halfD;
+  const d = rotSteps % 2 === 0 ? halfD : halfW;
+
+  return {
+    minX: wx - w,
+    maxX: wx + w,
+    minZ: wz - d,
+    maxZ: wz + d,
+    minY,
+    maxY,
+  };
+}
+
+export function worldToLocalXZ(
+  wx: number,
+  wz: number,
+  cx: number,
+  cz: number,
+  rotSteps: number
+): [number, number] {
+  const angle = rotSteps * (Math.PI / 2);
+  const cos = Math.round(Math.cos(angle));
+  const sin = Math.round(Math.sin(angle));
+  const dx = wx - cx;
+  const dz = wz - cz;
+  return [dx * cos - dz * sin, dx * sin + dz * cos];
+}
+
+export function localToWorldXZ(
+  lx: number,
+  lz: number,
+  cx: number,
+  cz: number,
+  rotSteps: number
+): [number, number] {
+  const angle = rotSteps * (Math.PI / 2);
+  const cos = Math.round(Math.cos(angle));
+  const sin = Math.round(Math.sin(angle));
+  return [cx + lx * cos + lz * sin, cz - lx * sin + lz * cos];
+}
+
+export function localDirToWorld(
+  dlx: number,
+  dly: number,
+  dlz: number,
+  rotSteps: number
+): THREE.Vector3 {
+  const angle = rotSteps * (Math.PI / 2);
+  const cos = Math.round(Math.cos(angle));
+  const sin = Math.round(Math.sin(angle));
+  return new THREE.Vector3(dlx * cos + dlz * sin, dly, -dlx * sin + dlz * cos).normalize();
+}
+
+export function pushLightAnchor(
+  anchors: LightAnchor[],
+  cx: number,
+  cz: number,
+  rotSteps: number,
+  lx: number,
+  ly: number,
+  lz: number,
+  color: number,
+  baseIntensity: number,
+  distance: number,
+  decay: number,
+  phase: number,
+  isUnderground: boolean,
+  hotelKey?: string,
+  hasConeShadow = false,
+  isShoreLight = false
+): LightAnchor {
+  const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
+  const anchor: LightAnchor = {
+    worldPos: new THREE.Vector3(wx, ly, wz),
+    color,
+    baseIntensity,
+    distance,
+    decay,
+    phase,
+    isUnderground,
+    hotelKey,
+    hasConeShadow,
+    isShoreLight,
+  };
+  anchors.push(anchor);
+  return anchor;
+}
+
+export function applyBoxWorldUVs(
+  geo: THREE.BoxGeometry,
+  w: number,
+  h: number,
+  d: number,
+  refU: number,
+  refV = refU,
+  vOffset = 0
+): THREE.BoxGeometry {
+  const uv = geo.attributes.uv;
+  const norm = geo.attributes.normal;
+  for (let i = 0; i < uv.count; i++) {
+    const nx = Math.abs(norm.getX(i));
+    const ny = Math.abs(norm.getY(i));
+    let u = uv.getX(i);
+    let v = uv.getY(i);
+    if (nx > 0.5) {
+      u *= d / refU;
+      v = v * (h / refV) + vOffset;
+    } else if (ny > 0.5) {
+      u *= w / refU;
+      v *= d / refV;
+    } else {
+      u *= w / refU;
+      v = v * (h / refV) + vOffset;
+    }
+    uv.setXY(i, u, v);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+export interface BuildingExteriorDetailOpts {
+  x: number;
+  z: number;
+  yBase: number;
+  h: number;
+  w: number;
+  d: number;
+  wallMat: THREE.Material;
+  mats: MaterialLibrary;
+  includeCorners?: boolean;
+  includeBasePlinth?: boolean;
+  includeQuoins?: boolean;
+  includeCornice?: boolean;
+  solidCornice?: boolean;
+  includeRoof?: boolean;
+}
+
+export function appendBuildingExteriorDetails(
+  targetGroup: THREE.Group,
+  tmpGeos: THREE.BufferGeometry[],
+  opts: BuildingExteriorDetailOpts
+): void {
+  const {
+    x,
+    z,
+    yBase,
+    h,
+    w,
+    d,
+    wallMat,
+    mats,
+    includeCorners = true,
+    includeBasePlinth = false,
+    includeQuoins = true,
+    includeCornice = true,
+    solidCornice = true,
+    includeRoof = true,
+  } = opts;
+
+  const trimMat = wallMat === mats.limestone ? mats.sootConcrete : mats.limestone;
+  const corniceMat = mats.limestone;
+  const topY = yBase + h;
+
+  const pushBox = (
+    bw: number,
+    bh: number,
+    bd: number,
+    px: number,
+    py: number,
+    pz: number,
+    mat: THREE.Material,
+    refU = 20
+  ) => {
+    const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
+    tmpGeos.push(geo);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(px, py, pz);
+    targetGroup.add(mesh);
+  };
+
+  if (includeCorners) {
+    const pilasterW = 0.84;
+    const cornerOffX = w / 2 - 0.22;
+    const cornerOffZ = d / 2 - 0.22;
+    const pilasterH = Math.max(0.5, h - 0.28);
+
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const cx = x + sx * cornerOffX;
+        const cz = z + sz * cornerOffZ;
+
+        // Vertical projecting corner pilaster framing both adjacent walls
+        pushBox(pilasterW, pilasterH, pilasterW, cx, yBase + pilasterH / 2, cz, mats.limestone);
+
+        if (includeBasePlinth) {
+          pushBox(1.06, 1.32, 1.06, cx, yBase + 0.66, cz, trimMat);
+        }
+
+        if (includeQuoins) {
+          const qStart = yBase + (includeBasePlinth ? 1.85 : 0.75);
+          const qEnd = Math.min(topY - 1.25, yBase + 7.2);
+          for (let qy = qStart; qy <= qEnd; qy += 1.25) {
+            pushBox(0.96, 0.44, 0.96, cx, qy, cz, trimMat);
+          }
+        }
+
+        // Stepped capital block tucked directly beneath the cornice necking
+        if (includeCornice && h > 2.2) {
+          pushBox(1.0, 0.44, 1.0, cx, topY - 0.46, cz, trimMat);
+        }
+      }
+    }
+  }
+
+  if (includeCornice) {
+    if (solidCornice) {
+      // Under-cornice necking molding + projecting stone cornice crown
+      pushBox(w + 0.46, 0.3, d + 0.46, x, topY - 0.13, z, trimMat);
+      pushBox(w + 0.9, 0.34, d + 0.9, x, topY + 0.19, z, corniceMat);
+    } else {
+      // Hollow 4-sided perimeter belt cornice (keeps interior spaces such as hotel atriums open)
+      const beltW = 1.24;
+      pushBox(beltW, 0.38, d + 0.88, x - (w / 2 - 0.18), topY - 0.02, z, corniceMat);
+      pushBox(beltW, 0.38, d + 0.88, x + (w / 2 - 0.18), topY - 0.02, z, corniceMat);
+      pushBox(w + 0.88, 0.38, beltW, x, topY - 0.02, z - (d / 2 - 0.18), corniceMat);
+      pushBox(w + 0.88, 0.38, beltW, x, topY - 0.02, z + (d / 2 - 0.18), corniceMat);
+    }
+  }
+
+  if (includeRoof) {
+    // Built-up tar paper roof membrane inset cleanly inside the stone cornice rim
+    pushBox(w + 0.12, 0.06, d + 0.12, x, topY + 0.39, z, mats.tarPaperRoof, 8);
+  }
+}
+
+export function buildInstancedMeshFromMatrices(
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  matrices: THREE.Matrix4[]
+): THREE.InstancedMesh {
+  const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+  for (let i = 0; i < matrices.length; i++) {
+    inst.setMatrixAt(i, matrices[i]);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  inst.computeBoundingSphere();
+  return inst;
+}
+
+export function addWindowsGrid(
+  batch: WindowBatch,
+  width: number,
+  height: number,
+  depth: number,
+  yBase: number,
+  rng: () => number,
+  skipFrontGround = false,
+  xOffset = 0,
+  zOffset = 0
+): void {
+  const colsX = Math.max(2, Math.floor((width - 4) / 3.8));
+  const colsZ = Math.max(2, Math.floor((depth - 4) / 3.8));
+  const floors = Math.max(1, Math.floor((height - 2) / 4.2));
+  const spacingX = (width - 4) / colsX;
+  const spacingZ = (depth - 4) / colsZ;
+
+  const pushWin = (px: number, py: number, pz: number, rotY: number) => {
+    _winDummy.position.set(px, py, pz);
+    _winDummy.rotation.set(0, rotY, 0);
+    _winDummy.scale.set(1, 1, 1);
+    _winDummy.updateMatrix();
+    const r = rng();
+    const mat4 = _winDummy.matrix.clone();
+    if (r < 0.16) batch.lit.push(mat4);
+    else if (r < 0.38) batch.boarded.push(mat4);
+    else batch.dark.push(mat4);
+  };
+
+  for (let f = 0; f < floors; f++) {
+    const wy = yBase + 2.4 + f * 4.2;
+    if (wy > yBase + height - 1.6) continue;
+
+    for (let c = 0; c < colsX; c++) {
+      const wx = -((colsX - 1) * spacingX) / 2 + c * spacingX;
+      if (!(skipFrontGround && f === 0 && Math.abs(wx) < 6.2)) {
+        pushWin(xOffset + wx, wy, zOffset + depth / 2 + 0.05, 0);
+      }
+      pushWin(xOffset + wx, wy, zOffset - depth / 2 - 0.05, Math.PI);
+    }
+
+    for (let c = 0; c < colsZ; c++) {
+      const wz = -((colsZ - 1) * spacingZ) / 2 + c * spacingZ;
+      pushWin(xOffset + width / 2 + 0.05, wy, zOffset + wz, Math.PI / 2);
+      pushWin(xOffset - width / 2 - 0.05, wy, zOffset + wz, -Math.PI / 2);
+    }
+  }
+}
+
+export interface CityBuilderContext {
+  seed: number;
+  mats: MaterialLibrary;
+  isSoftwareGl: boolean;
+  shadowVolumeRoot: THREE.Group;
+  sharedGeos: Set<THREE.BufferGeometry>;
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T;
+  regMat: <T extends THREE.Material>(m: T) => T;
+  regTex: <T extends THREE.Texture>(t: T) => T;
+  streetPlaneGeo: THREE.PlaneGeometry;
+  sidewalkGeo: THREE.BoxGeometry;
+  windowPaneGeo: THREE.PlaneGeometry;
+  redSigMat: THREE.MeshBasicMaterial;
+  greenSigMat: THREE.MeshBasicMaterial;
+  carLampMat: THREE.MeshBasicMaterial;
+  lampPoleOccluder: OccluderTemplate;
+  pedestalOccluder: OccluderTemplate;
+  pushStaticBoxCaster: (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    rotSteps: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    w: number,
+    h: number,
+    d: number,
+    localRotX?: number,
+    localRotY?: number,
+    localRotZ?: number
+  ) => void;
+  pushStaticPrismCaster: (
+    casters: StaticShadowCaster[],
+    template: OccluderTemplate,
+    cx: number,
+    cz: number,
+    rotSteps: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    scaleX?: number,
+    scaleY?: number,
+    scaleZ?: number,
+    localRotY?: number
+  ) => void;
+  finalizeBlockShadowMesh: (
+    casters: StaticShadowCaster[],
+    extrudeDist?: number
+  ) => { mesh: THREE.Mesh; bounds: THREE.Box3 };
+  flushWindowBatch: (target: THREE.Group, batch: WindowBatch) => void;
+  dispose: () => void;
+}
+
+export function createCityBuilderContext(
+  seed: number,
+  mats: MaterialLibrary,
+  isSoftwareGl: boolean,
+  shadowVolumeRoot: THREE.Group
+): CityBuilderContext {
+  const shadowPlaceholderMat = new THREE.MeshBasicMaterial({
+    colorWrite: false,
+    depthWrite: false,
+  });
+  const shadowDummy = new THREE.Object3D();
+  shadowDummy.rotation.order = 'YXZ';
+
+  // Shared reusable geometries, materials & textures to minimize allocations & draw-call overhead
+  const sharedGeos = new Set<THREE.BufferGeometry>();
+  const regGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    sharedGeos.add(g);
+    return g;
+  };
+  const sharedMats: THREE.Material[] = [];
+  const regMat = <T extends THREE.Material>(m: T): T => {
+    sharedMats.push(m);
+    return m;
+  };
+  const sharedTexs: THREE.Texture[] = [];
+  const regTex = <T extends THREE.Texture>(t: T): T => {
+    sharedTexs.push(t);
+    return t;
+  };
+
+  const streetPlaneGeo = regGeo(new THREE.PlaneGeometry(GRID_STEP, GRID_STEP));
+  streetPlaneGeo.rotateX(-Math.PI / 2);
+
+  const sidewalkGeo = regGeo(
+    applyBoxWorldUVs(
+      new THREE.BoxGeometry(BLOCK_SIZE, 0.14, BLOCK_SIZE),
+      BLOCK_SIZE,
+      0.14,
+      BLOCK_SIZE,
+      BLOCK_SIZE
+    )
+  );
+  const windowPaneGeo = regGeo(new THREE.PlaneGeometry(1.5, 2.3));
+
+  const redSigMat = regMat(new THREE.MeshBasicMaterial({ color: 0xd93829 }));
+  const greenSigMat = regMat(new THREE.MeshBasicMaterial({ color: 0x3ea86b }));
+  const carLampMat = regMat(
+    mats.applyDistanceFade(new THREE.MeshBasicMaterial({ color: 0xfff0c2 }))
+  );
+
+  const lampPoleOccluder = createClosedPrismOccluderTemplate(0.14, 0.24, 5.6, 6);
+  const pedestalOccluder = createClosedPrismOccluderTemplate(0.32, 0.42, 0.86, 8);
+
+  const pushStaticBoxCaster = (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    rotSteps: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    w: number,
+    h: number,
+    d: number,
+    localRotX = 0,
+    localRotY = 0,
+    localRotZ = 0
+  ) => {
+    const rotAngle = rotSteps * (Math.PI / 2);
+    const cos = Math.round(Math.cos(rotAngle));
+    const sin = Math.round(Math.sin(rotAngle));
+    const wx = cx + lx * cos + lz * sin;
+    const wz = cz - lx * sin + lz * cos;
+    shadowDummy.position.set(wx, ly, wz);
+    shadowDummy.rotation.set(localRotX, rotAngle + localRotY, localRotZ);
+    shadowDummy.scale.set(w, h, d);
+    shadowDummy.updateMatrix();
+    casters.push({ template: UNIT_BOX_OCCLUDER, matrix: shadowDummy.matrix.clone() });
+  };
+
+  const pushStaticPrismCaster = (
+    casters: StaticShadowCaster[],
+    template: OccluderTemplate,
+    cx: number,
+    cz: number,
+    rotSteps: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    scaleX = 1,
+    scaleY = 1,
+    scaleZ = 1,
+    localRotY = 0
+  ) => {
+    const rotAngle = rotSteps * (Math.PI / 2);
+    const cos = Math.round(Math.cos(rotAngle));
+    const sin = Math.round(Math.sin(rotAngle));
+    const wx = cx + lx * cos + lz * sin;
+    const wz = cz - lx * sin + lz * cos;
+    shadowDummy.position.set(wx, ly, wz);
+    shadowDummy.rotation.set(0, rotAngle + localRotY, 0);
+    shadowDummy.scale.set(scaleX, scaleY, scaleZ);
+    shadowDummy.updateMatrix();
+    casters.push({ template, matrix: shadowDummy.matrix.clone() });
+  };
+
+  const finalizeBlockShadowMesh = (casters: StaticShadowCaster[], extrudeDist?: number) => {
+    const geo = buildStaticShadowVolumeGeometry(casters, undefined, extrudeDist);
+    const mesh = new THREE.Mesh(geo, shadowPlaceholderMat);
+    mesh.frustumCulled = false;
+    shadowVolumeRoot.add(mesh);
+    return {
+      mesh,
+      bounds: geo.boundingBox ? geo.boundingBox.clone() : new THREE.Box3(),
+    };
+  };
+
+  const flushWindowBatch = (target: THREE.Group, batch: WindowBatch): void => {
+    if (batch.dark.length > 0) {
+      target.add(buildInstancedMeshFromMatrices(windowPaneGeo, mats.windowDark, batch.dark));
+    }
+    if (batch.lit.length > 0) {
+      target.add(buildInstancedMeshFromMatrices(windowPaneGeo, mats.windowWarmLit, batch.lit));
+    }
+    if (batch.boarded.length > 0) {
+      target.add(buildInstancedMeshFromMatrices(windowPaneGeo, mats.windowBoarded, batch.boarded));
+    }
+  };
+
+  return {
+    seed,
+    mats,
+    isSoftwareGl,
+    shadowVolumeRoot,
+    sharedGeos,
+    regGeo,
+    regMat,
+    regTex,
+    streetPlaneGeo,
+    sidewalkGeo,
+    windowPaneGeo,
+    redSigMat,
+    greenSigMat,
+    carLampMat,
+    lampPoleOccluder,
+    pedestalOccluder,
+    pushStaticBoxCaster,
+    pushStaticPrismCaster,
+    finalizeBlockShadowMesh,
+    flushWindowBatch,
+    dispose: () => {
+      sharedGeos.forEach((g) => g.dispose());
+      sharedGeos.clear();
+      sharedMats.forEach((m) => m.dispose());
+      sharedTexs.forEach((t) => t.dispose());
+      shadowPlaceholderMat.dispose();
+    },
+  };
+}
