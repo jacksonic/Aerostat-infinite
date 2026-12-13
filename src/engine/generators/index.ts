@@ -4,6 +4,7 @@ export * from './hotel';
 export * from './subwayStation';
 export * from './subwayTrain';
 export * from './plaza';
+export * from './romanGarden';
 export * from './commonsArches';
 export * from './district';
 export * from './waterfront';

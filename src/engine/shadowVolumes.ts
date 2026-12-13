@@ -51,6 +51,8 @@ export interface PointLightShadowData {
 
 export interface ShadowRenderParams {
   playerY: number;
+  openAirFactor?: number;
+  showGardenTrains?: boolean;
   shadowTintHex: number;
   shadowOpacity: number;
   fogDensity: number;
@@ -1991,8 +1993,10 @@ export class ShadowVolumeSystem {
     renderer.setRenderTarget(this.workTarget);
     renderer.autoClear = false;
 
-    // 4. Key-Light Z-Fail Shadow Volume Pass (on surface / near stairs / inside airship)
-    const surfaceFade = THREE.MathUtils.clamp((params.playerY + 2.2) / 1.4, 0, 1);
+    // 4. Key-Light Z-Fail Shadow Volume Pass (on surface / sunken open-air gardens / near stairs / inside airship)
+    const surfaceFade =
+      params.openAirFactor ?? THREE.MathUtils.clamp((params.playerY + 2.2) / 1.4, 0, 1);
+    const isSurfaceExposed = surfaceFade > 0.05;
     const effectiveOpacity = params.shadowOpacity * surfaceFade;
     if (effectiveOpacity > 0.01) {
       if (playerShadowReady) {
@@ -2125,7 +2129,11 @@ export class ShadowVolumeSystem {
         this.selectedCones.push(params.airshipLights[i]);
       }
     }
-    if (params.hotelInteriorLights && params.playerY >= -1.5 && !params.playerInsideAirship) {
+    if (
+      params.hotelInteriorLights &&
+      (isSurfaceExposed || params.playerY >= -1.5) &&
+      !params.playerInsideAirship
+    ) {
       for (
         let i = 0;
         i < params.hotelInteriorLights.length && this.selectedCones.length < maxLights;
@@ -2136,7 +2144,11 @@ export class ShadowVolumeSystem {
         }
       }
     }
-    if (params.shoreLights && params.playerY >= -2.5 && !params.playerInsideAirship) {
+    if (
+      params.shoreLights &&
+      (isSurfaceExposed || params.playerY >= -2.5) &&
+      !params.playerInsideAirship
+    ) {
       for (
         let i = 0;
         i < params.shoreLights.length && this.selectedCones.length < maxLights;
@@ -2147,14 +2159,14 @@ export class ShadowVolumeSystem {
         }
       }
     }
-    if (params.playerY >= -2.2) {
+    if (isSurfaceExposed || params.playerY >= -2.2) {
       for (let i = 0; i < params.searchlights.length && this.selectedCones.length < maxLights; i++) {
         const sl = params.searchlights[i];
         if (params.playerInsideAirship && sl.id !== 'zepp_sl_0') continue;
         this.selectedCones.push(sl);
       }
     }
-    if (params.playerY < -1.5) {
+    if (params.playerY < -1.5 || params.showGardenTrains) {
       for (let i = 0; i < params.trainHeadlights.length && this.selectedCones.length < maxLights; i++) {
         this.selectedCones.push(params.trainHeadlights[i]);
       }
@@ -2168,12 +2180,16 @@ export class ShadowVolumeSystem {
         this.selectedCones.push(params.undergroundLights[i]);
       }
     }
-    if (params.playerY >= -1.8 && !params.playerInsideAirship) {
+    if ((isSurfaceExposed || params.playerY >= -1.8) && !params.playerInsideAirship) {
       for (let i = 0; i < params.carHeadlights.length && this.selectedCones.length < maxLights; i++) {
         this.selectedCones.push(params.carHeadlights[i].light);
       }
     }
-    if (!params.playerInsideAirship && params.airshipLights && params.playerY >= -1.5) {
+    if (
+      !params.playerInsideAirship &&
+      params.airshipLights &&
+      (isSurfaceExposed || params.playerY >= -1.5)
+    ) {
       for (
         let i = 0;
         i < params.airshipLights.length && this.selectedCones.length < maxLights;
@@ -2272,7 +2288,11 @@ export class ShadowVolumeSystem {
             ? params.undergroundOccluders
             : params.surfaceOccluders;
           const extra1 =
-            isFlashlight && !cone.isUnderground ? params.interiorOccluders : undefined;
+            isFlashlight && !cone.isUnderground
+              ? params.interiorOccluders
+              : cone.isUnderground && params.showGardenTrains
+                ? params.surfaceOccluders
+                : undefined;
           const extra2 = isFlashlight
             ? !cone.isUnderground && params.playerY < 0.25
               ? params.undergroundOccluders

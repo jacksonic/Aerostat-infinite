@@ -4,6 +4,7 @@ import {
   CollisionBox,
   ConeLightData,
   LightAnchor,
+  RomanGardenZone,
   StaticCarHeadlightRig,
   StaticOccluderRecord,
   SubwayStationZone,
@@ -15,6 +16,7 @@ import { DynamicHotelDoorState } from './shadowVolumes';
 import { createDistrictGenerator } from './generators/district';
 import { createHotelGenerator } from './generators/hotel';
 import { createPlazaGenerator } from './generators/plaza';
+import { createRomanGardenGenerator } from './generators/romanGarden';
 import {
   BLOCK_SIZE,
   GRID_STEP,
@@ -59,6 +61,9 @@ export interface CityGenerator {
   ) => void;
   getCollidersNear: (x: number, z: number) => CollisionBox[];
   getGroundHeightAt: (x: number, z: number, currentFootY: number) => number;
+  isOpenAirAt: (x: number, y: number, z: number) => boolean;
+  getOpenAirFactor: (x: number, y: number, z: number) => number;
+  isNearSubwayGarden: (x: number, z: number) => boolean;
   getActiveSubwayZones: () => SubwayStationZone[];
   getAllArtifacts: () => WorldArtifact[];
   getAllLightAnchors: () => LightAnchor[];
@@ -87,14 +92,20 @@ export function createCityGenerator(
   const subway = createSubwayStationGenerator(builderCtx, streetProps);
   const hotel = createHotelGenerator(builderCtx, streetProps, subway);
   const plaza = createPlazaGenerator(builderCtx, streetProps, subway);
+  const romanGarden = createRomanGardenGenerator(builderCtx, streetProps, subway);
   const district = createDistrictGenerator(builderCtx, streetProps, subway);
   const waterfront = createWaterfrontGenerator(builderCtx, streetProps, subway);
 
   const { buildHotelBlock } = hotel;
   const { buildPlazaBlock } = plaza;
+  const { buildRomanGardenBlock } = romanGarden;
   const { buildDistrictBlock } = district;
   const { buildWaterfrontTerminalBlock, buildOceanBlock } = waterfront;
-  const { attachNorthSouthTransferCorridor, attachSouthSubwayEntrance } = subway;
+  const {
+    attachNorthSouthTransferCorridor,
+    attachEastWestSubwayTunnel,
+    attachSouthSubwayEntrance,
+  } = subway;
 
   const titanicHarbor = createTitanicHarborSystem(mats);
   rootGroup.add(titanicHarbor.group);
@@ -107,6 +118,7 @@ export function createCityGenerator(
   const cachedBlocks: CityBlockRecord[] = [];
   const cachedArtifacts: WorldArtifact[] = [];
   const cachedSubwayZones: SubwayStationZone[] = [];
+  const cachedGardens: RomanGardenZone[] = [];
   const cachedLightAnchors: LightAnchor[] = [];
   const cachedSkyObstacles: CollisionBox[] = [];
   const cachedOpenPlazas: Array<{ x: number; z: number }> = [];
@@ -123,6 +135,7 @@ export function createCityGenerator(
     cachedBlocks.length = 0;
     cachedArtifacts.length = 0;
     cachedSubwayZones.length = 0;
+    cachedGardens.length = 0;
     cachedLightAnchors.length = 0;
     cachedSkyObstacles.length = 0;
     cachedOpenPlazas.length = 0;
@@ -140,8 +153,11 @@ export function createCityGenerator(
     }
     for (const rec of activeBlocks.values()) {
       cachedBlocks.push(rec);
-      if (rec.kind === 'plaza') {
+      if (rec.kind === 'plaza' || rec.kind === 'garden') {
         cachedOpenPlazas.push({ x: rec.bx * GRID_STEP, z: rec.bz * GRID_STEP });
+      }
+      if (rec.romanGarden) {
+        cachedGardens.push(rec.romanGarden);
       }
       for (let i = 0; i < rec.skyObstacles.length; i++) {
         cachedSkyObstacles.push(rec.skyObstacles[i]);
@@ -201,20 +217,38 @@ export function createCityGenerator(
     }
 
     const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
+    const isEWTrackBlock = bx % 2 !== 0 && bz % 2 === 0;
     const isNSConnector = bx % 2 === 0 && bz % 2 !== 0;
     const hasSouthSubwayEntry = bx % 2 === 0 && (bz - 1) % 2 === 0;
-    let kind: 'hotel' | 'district' | 'plaza';
+    let kind: 'hotel' | 'district' | 'plaza' | 'garden';
     if (bx === 0 && bz === -1) {
       kind = 'hotel';
     } else if (bx === 0 && bz === 0) {
       kind = 'plaza';
+    } else if ((bx === 1 && bz === 0) || (bx === 2 && bz === -1)) {
+      kind = 'garden';
     } else if (isSubwayGrid) {
       kind = rng() < 0.55 ? 'plaza' : 'district';
     } else {
       const roll = rng();
-      if (roll < 0.48) kind = 'hotel';
-      else if (roll < 0.6) kind = 'plaza';
+      if (roll < 0.36) kind = 'hotel';
+      else if (roll < 0.58) kind = 'garden';
+      else if (roll < 0.70) kind = 'plaza';
       else kind = 'district';
+    }
+
+    if (kind === 'garden') {
+      return buildRomanGardenBlock(
+        bx,
+        bz,
+        cx,
+        cz,
+        rng,
+        key,
+        isEWTrackBlock,
+        isNSConnector,
+        hasSouthSubwayEntry
+      );
     }
 
     const rec =
@@ -224,6 +258,9 @@ export function createCityGenerator(
         ? buildPlazaBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
         : buildDistrictBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry);
 
+    if (isEWTrackBlock) {
+      attachEastWestSubwayTunnel(rec, rng);
+    }
     if (isNSConnector) {
       attachNorthSouthTransferCorridor(rec, rng);
     }
@@ -304,10 +341,64 @@ export function createCityGenerator(
     }
   };
 
+  const isOpenAirAt = (x: number, y: number, z: number): boolean => {
+    if (y >= -0.6) return true;
+    const bx = Math.round(x / GRID_STEP);
+    const bz = Math.round(z / GRID_STEP);
+    const rec = activeBlocks.get(`${bx},${bz}`);
+    if (rec?.romanGarden) {
+      const rg = rec.romanGarden;
+      const lx = x - rg.worldX;
+      const lz = z - rg.worldZ;
+      if (
+        lx >= rg.basinMinX &&
+        lx <= rg.basinMaxX &&
+        lz >= rg.basinMinZ &&
+        lz <= rg.basinMaxZ
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const getOpenAirFactor = (x: number, y: number, z: number): number => {
+    if (y >= -0.6) return 1.0;
+    const bx = Math.round(x / GRID_STEP);
+    const bz = Math.round(z / GRID_STEP);
+    const rec = activeBlocks.get(`${bx},${bz}`);
+    if (rec?.romanGarden) {
+      const rg = rec.romanGarden;
+      const lx = x - rg.worldX;
+      const lz = z - rg.worldZ;
+      const outX = Math.max(rg.basinMinX - lx, lx - rg.basinMaxX, 0);
+      const outZ = Math.max(rg.basinMinZ - lz, lz - rg.basinMaxZ, 0);
+      const outDist = Math.hypot(outX, outZ);
+      if (outDist <= 0.001) return 1.0;
+      if (outDist < 4.0) {
+        return 1.0 - THREE.MathUtils.clamp(outDist / 4.0, 0, 1);
+      }
+      return 0.0;
+    }
+    return THREE.MathUtils.clamp((y + 3.4) / 2.6, 0, 1);
+  };
+
+  const isNearSubwayGarden = (x: number, z: number): boolean => {
+    for (let i = 0; i < cachedGardens.length; i++) {
+      const rg = cachedGardens[i];
+      if (!rg.hasSubwayTracks) continue;
+      const dx = rg.worldX - x;
+      const dz = rg.worldZ - z;
+      if (dx * dx + dz * dz < 105 * 105) return true;
+    }
+    return false;
+  };
+
   const cullBlocks = (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed = 0) => {
     const px = playerPos.x;
     const py = playerPos.y;
     const pz = playerPos.z;
+    const playerOpenAir = isOpenAirAt(px, py, pz);
     titanicHarbor.update(playerPos, true, elapsed);
     const maxDistSq = 285 * 285;
     const shadowMaxDistSq = 225 * 225;
@@ -324,7 +415,10 @@ export function createCityGenerator(
         (distSq <= maxDistSq && frustum.intersectsBox(rec.boundingBox));
       rec.group.visible = inView;
 
-      let surfaceVisible = py >= -2.4;
+      let surfaceVisible = playerOpenAir || py >= -2.4;
+      if (!surfaceVisible && rec.romanGarden && distSq < 115 * 115) {
+        surfaceVisible = true;
+      }
       if (!surfaceVisible && rec.subwayStation) {
         const sdx = rec.subwayStation.stairWorldEntrance.x - px;
         const sdz = rec.subwayStation.stairWorldEntrance.z - pz;
@@ -383,15 +477,37 @@ export function createCityGenerator(
             const ndz = rec.subwayStation.southStairWorldEntrance.z - pz;
             showUg = sdx * sdx + sdz * sdz < 78 * 78 || ndx * ndx + ndz * ndz < 78 * 78;
           }
+          // Keep stations adjacent to a nearby sunken Roman garden visible so trains & tunnel portals render cleanly
+          if (!showUg) {
+            for (let g = 0; g < cachedGardens.length; g++) {
+              const rg = cachedGardens[g];
+              const gdx = rg.worldX - px;
+              const gdz = rg.worldZ - pz;
+              if (gdx * gdx + gdz * gdz > 110 * 110) continue;
+              const adjEW =
+                rg.hasSubwayTracks &&
+                Math.abs(rg.worldZ - rec.subwayStation.worldZ) < 5 &&
+                Math.abs(rg.worldX - rec.subwayStation.worldX) <= GRID_STEP + 5;
+              const adjNS =
+                (rg.hasNSTunnel || rg.hasNorthPedTunnel) &&
+                Math.abs(rg.worldX - rec.subwayStation.worldX) < 5 &&
+                Math.abs(rg.worldZ - rec.subwayStation.worldZ) <= GRID_STEP + 5;
+              if (adjEW || adjNS) {
+                showUg = true;
+                break;
+              }
+            }
+          }
           rec.undergroundGroup.visible = showUg;
           rec.subwayStation.isUndergroundVisible = showUg;
         } else if (rec.undergroundGroup) {
-          // N-S transfer connector corridor & across-street south entrance stairwell
+          // N-S transfer corridor, E-W inter-station subway tunnel & across-street south entrance stairwell
           const nearSouthEntry =
             rec.southSubwayEntrance !== undefined &&
             Math.hypot(rec.southSubwayEntrance.x - px, rec.southSubwayEntrance.z - pz) < 78;
-          rec.undergroundGroup.visible =
-            nearSouthEntry || (py < 0.15 && Math.abs(dx) < 52 && Math.abs(dz) < 125);
+          const sameEWSubway = py < 0.15 && Math.abs(dz) < 48 && Math.abs(dx) < 155;
+          const sameNSSubway = py < 0.15 && Math.abs(dx) < 52 && Math.abs(dz) < 125;
+          rec.undergroundGroup.visible = nearSouthEntry || sameEWSubway || sameNSSubway;
         }
       } else {
         if (rec.subwayStation) {
@@ -575,6 +691,84 @@ export function createCityGenerator(
         ) {
           return -6.0;
         }
+      }
+    }
+
+    if (rec.romanGarden) {
+      const rg = rec.romanGarden;
+      const lx = x - cx;
+      const lz = z - cz;
+
+      if (currentFootY < -1.1) {
+        // Intersecting N-S pedestrian transfer tunnel stubs (under street at x = -21.0)
+        if (
+          rg.hasNSTunnel &&
+          lx >= -23.15 &&
+          lx <= -18.85 &&
+          (lz <= rg.basinMinZ + 0.25 || lz >= rg.basinMaxZ - 0.25)
+        ) {
+          return rg.floorY;
+        }
+        // Intersecting North station's East pedestrian entry tunnel stub (under street at x = 5.4)
+        if (
+          rg.hasNorthPedTunnel &&
+          lx >= 3.05 &&
+          lx <= 7.75 &&
+          lz <= rg.basinMinZ + 0.25
+        ) {
+          return rg.floorY;
+        }
+      }
+
+      if (
+        lx >= rg.basinMinX - 0.15 &&
+        lx <= rg.basinMaxX + 0.15 &&
+        lz >= rg.basinMinZ - 0.15 &&
+        lz <= rg.basinMaxZ + 0.15
+      ) {
+        let stairY: number | null = null;
+        let stairDiff = Infinity;
+        for (let i = 0; i < rg.stairs.length; i++) {
+          const st = rg.stairs[i];
+          if (
+            lx >= st.minX - 0.14 &&
+            lx <= st.maxX + 0.14 &&
+            lz >= st.minZ - 0.14 &&
+            lz <= st.maxZ + 0.14
+          ) {
+            const span = st.axis === 'z' ? st.maxZ - st.minZ : st.maxX - st.minX;
+            const coord = st.axis === 'z' ? lz - st.minZ : lx - st.minX;
+            const rawT = THREE.MathUtils.clamp(coord / span, 0, 1);
+            const t = st.dir === 1 ? rawT : 1 - rawT;
+            const sy = THREE.MathUtils.lerp(st.yLow, st.yHigh, t);
+            const deltaY = sy - currentFootY;
+            if (deltaY >= -1.15 && deltaY <= 1.15 && Math.abs(deltaY) < stairDiff) {
+              stairDiff = Math.abs(deltaY);
+              stairY = sy;
+            }
+          }
+        }
+        if (stairY !== null) return stairY;
+
+        let floorY: number | null = null;
+        let floorDiff = Infinity;
+        for (let i = 0; i < rg.floors.length; i++) {
+          const fl = rg.floors[i];
+          if (
+            lx >= fl.minX - 0.14 &&
+            lx <= fl.maxX + 0.14 &&
+            lz >= fl.minZ - 0.14 &&
+            lz <= fl.maxZ + 0.14
+          ) {
+            const deltaY = fl.y - currentFootY;
+            if (deltaY <= 1.45 && Math.abs(deltaY) < floorDiff) {
+              floorDiff = Math.abs(deltaY);
+              floorY = fl.y;
+            }
+          }
+        }
+        if (floorY !== null) return floorY;
+        return rg.floorY;
       }
     }
 
@@ -862,6 +1056,9 @@ export function createCityGenerator(
     getVisibleCarHeadlights,
     getCollidersNear,
     getGroundHeightAt,
+    isOpenAirAt,
+    getOpenAirFactor,
+    isNearSubwayGarden,
     getActiveSubwayZones,
     getAllArtifacts,
     getAllLightAnchors,

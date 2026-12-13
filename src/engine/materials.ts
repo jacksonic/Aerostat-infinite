@@ -56,6 +56,9 @@ export interface MaterialLibrary {
   fountainWater: THREE.MeshPhysicalMaterial;
   fountainJet: THREE.MeshStandardMaterial;
   oceanWater: THREE.MeshPhysicalMaterial;
+  romanTravertine: THREE.MeshStandardMaterial;
+  gardenGrass: THREE.MeshStandardMaterial;
+  cypressFoliage: THREE.MeshStandardMaterial;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
@@ -3539,6 +3542,106 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     return mat;
   };
 
+  // Procedural Roman Travertine Ashlar Stone (warm cream/ochre blocks with porous veining & mortar joints)
+  const [travCanvas, travCtx] = makeCanvas(512, 512);
+  travCtx.fillStyle = '#c8bca2';
+  travCtx.fillRect(0, 0, 512, 512);
+  const travRows = 8;
+  const travRowH = 512 / travRows;
+  for (let r = 0; r < travRows; r++) {
+    const y0 = r * travRowH;
+    const cols = 4;
+    const colW = 512 / cols;
+    const xOff = (r % 2) * (colW * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const x0 = c * colW + xOff;
+      const hash = Math.sin((r * 73 + c * 37) * 12.9898) * 43758.5453;
+      const frac = hash - Math.floor(hash);
+      const tone = 186 + Math.floor(frac * 26);
+      travCtx.fillStyle = `rgb(${tone}, ${tone - 12}, ${tone - 32})`;
+      travCtx.fillRect(x0 + 2, y0 + 2, colW - 4, travRowH - 4);
+      // Subtle horizontal travertine pores/veining
+      for (let v = 0; v < 9; v++) {
+        const vh = Math.sin((r * 19 + c * 41 + v * 13) * 78.233) * 43758.5453;
+        const vf = vh - Math.floor(vh);
+        travCtx.fillStyle = vf > 0.5 ? 'rgba(92,80,62,0.16)' : 'rgba(245,236,216,0.16)';
+        travCtx.fillRect(
+          x0 + 4 + ((v * 23) % (colW - 22)),
+          y0 + 6 + ((v * 11) % (travRowH - 12)),
+          14 + Math.floor(vf * 26),
+          2
+        );
+      }
+    }
+    // Mortar joint
+    travCtx.fillStyle = 'rgba(72,62,48,0.45)';
+    travCtx.fillRect(0, y0, 512, 3);
+  }
+  const travMap = regTex(configureColorTexture(travCanvas, maxAniso, 2, 2));
+  const romanTravertine = regMat(
+    new THREE.MeshStandardMaterial({
+      map: travMap,
+      bumpMap: rubbleBump,
+      bumpScale: 1.8,
+      roughness: 0.84,
+      metalness: 0.04,
+    })
+  );
+
+  // Procedural Moonlit Roman Garden Turf / Mossy Lawn
+  const [grassCanvas, grassCtx] = makeCanvas(256, 256);
+  grassCtx.fillStyle = '#253b26';
+  grassCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2800; i++) {
+    const gx = ((i * 73) % 256) + ((i * 19) % 5) - 2;
+    const gy = ((i * 137) % 256) + ((i * 11) % 5) - 2;
+    const shade = (i * 29) % 3;
+    grassCtx.fillStyle =
+      shade === 0
+        ? 'rgba(54, 88, 48, 0.55)'
+        : shade === 1
+        ? 'rgba(26, 48, 28, 0.6)'
+        : 'rgba(74, 104, 58, 0.35)';
+    grassCtx.fillRect(gx, gy, 2, 6);
+  }
+  const grassMap = regTex(configureColorTexture(grassCanvas, maxAniso, 4, 4));
+  const gardenGrass = regMat(
+    new THREE.MeshStandardMaterial({
+      map: grassMap,
+      bumpMap: velvetBump,
+      bumpScale: 2.2,
+      roughness: 0.94,
+      metalness: 0.02,
+    })
+  );
+
+  // Procedural Tuscan Cypress & Boxwood Evergreen Foliage
+  const [cypCanvas, cypCtx] = makeCanvas(256, 256);
+  cypCtx.fillStyle = '#182b1d';
+  cypCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2400; i++) {
+    const cxp = (i * 89) % 256;
+    const cyp = (i * 151) % 256;
+    const s = (i * 17) % 3;
+    cypCtx.fillStyle =
+      s === 0
+        ? 'rgba(34, 62, 38, 0.62)'
+        : s === 1
+        ? 'rgba(14, 28, 18, 0.72)'
+        : 'rgba(52, 82, 48, 0.42)';
+    cypCtx.fillRect(cxp, cyp, 3, 7);
+  }
+  const cypMap = regTex(configureColorTexture(cypCanvas, maxAniso, 2, 2));
+  const cypressFoliage = regMat(
+    new THREE.MeshStandardMaterial({
+      map: cypMap,
+      bumpMap: rubbleBump,
+      bumpScale: 2.8,
+      roughness: 0.9,
+      metalness: 0.02,
+    })
+  );
+
   // Apply smooth horizon haze & dissolve fade to all surface buildings, plazas, streets, and props
   const noDistanceFade = new Set<THREE.Material>([
     searchlightBeam,
@@ -3620,6 +3723,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     fountainWater,
     fountainJet,
     oceanWater,
+    romanTravertine,
+    gardenGrass,
+    cypressFoliage,
     updateFountainWater,
     updateOceanWater,
     updateDistanceFade,

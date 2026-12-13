@@ -145,11 +145,26 @@ export interface StaticOccluderRecord {
   sphereRadius: number;
 }
 
+export interface RomanGardenZone {
+  worldX: number;
+  worldZ: number;
+  basinMinX: number;
+  basinMaxX: number;
+  basinMinZ: number;
+  basinMaxZ: number;
+  floorY: number;
+  hasSubwayTracks: boolean;
+  hasNSTunnel: boolean;
+  hasNorthPedTunnel: boolean;
+  floors: HotelFloorSlab[];
+  stairs: HotelStairFlight[];
+}
+
 export interface CityBlockRecord {
   key: string;
   bx: number;
   bz: number;
-  kind: 'hotel' | 'district' | 'plaza';
+  kind: 'hotel' | 'district' | 'plaza' | 'garden';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;
@@ -162,6 +177,7 @@ export interface CityBlockRecord {
   subwayStation?: SubwayStationZone;
   southSubwayEntrance?: THREE.Vector3;
   hotelInterior?: HotelInteriorZone;
+  romanGarden?: RomanGardenZone;
   shadowVolumeMesh?: THREE.Mesh;
   shadowVolumeBounds?: THREE.Box3;
   hotelInteriorShadowMesh?: THREE.Mesh;

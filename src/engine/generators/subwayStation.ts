@@ -70,6 +70,7 @@ export interface SubwayStationGenerator {
     undergroundOccluders: StaticOccluderRecord[]
   ) => SubwayStationZone;
   attachNorthSouthTransferCorridor: (rec: CityBlockRecord, rng: () => number) => void;
+  attachEastWestSubwayTunnel: (rec: CityBlockRecord, rng: () => number) => void;
   attachSouthSubwayEntrance: (rec: CityBlockRecord, rng: () => number) => void;
   pushSubwaySurfaceCasters: (
     casters: StaticShadowCaster[],
@@ -244,14 +245,14 @@ export function createSubwayStationGenerator(
   const subBenchLegGeo = regGeo(new THREE.BoxGeometry(0.16, 0.46, 0.85));
   const subCordGeo = regGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.55, 6));
   const subBulbGeo = regGeo(new THREE.SphereGeometry(0.18, 8, 8));
-  const subRailGeo = regGeo(new THREE.BoxGeometry(140, 0.14, 0.12));
+  const subRailGeo = regGeo(new THREE.BoxGeometry(70, 0.14, 0.12));
   const subTieGeo = regGeo(new THREE.BoxGeometry(0.32, 0.12, 2.35));
   const subMidColGeo = regGeo(new THREE.BoxGeometry(0.32, 6.15, 0.32));
   const subTunnelRoofGeo = regGeo(
-    applyBoxWorldUVs(new THREE.BoxGeometry(45.55, 0.45, 12.8), 45.55, 0.45, 12.8, 12)
+    applyBoxWorldUVs(new THREE.BoxGeometry(10.55, 0.45, 12.8), 10.55, 0.45, 12.8, 12)
   );
   const subTunnelSideGeo = regGeo(
-    applyBoxWorldUVs(new THREE.BoxGeometry(45.55, 6.25, 0.45), 45.55, 6.25, 0.45, 12)
+    applyBoxWorldUVs(new THREE.BoxGeometry(10.55, 6.25, 0.45), 10.55, 6.25, 0.45, 12)
   );
   const subSigGeo = regGeo(new THREE.SphereGeometry(0.2, 8, 8));
   const subWallLampShadeGeo = regGeo(new THREE.BoxGeometry(0.32, 0.16, 0.22));
@@ -373,8 +374,8 @@ export function createSubwayStationGenerator(
   const SUB_COL_XS = [-18, -9, 0, 9, 18];
   const SUB_BENCH_XS = [-13.5, -4.5, 13.5];
   const SUB_PLAT_LIGHTS_X = [-15, -4, 6, 16];
-  const SUB_MID_COL_COUNT = 28;
-  const SUB_TUNNEL_SCONCE_XS = [31, 47, 63];
+  const SUB_MID_COL_COUNT = 14;
+  const SUB_TUNNEL_SCONCE_XS = [30];
 
   const bakedSubwayStationParts: BakedStaticPart[] = (() => {
     const protoGroup = new THREE.Group();
@@ -1366,9 +1367,9 @@ export function createSubwayStationGenerator(
     }
     protoGroup.add(cordInst, bulbInst);
 
-    // Track Pit, Ties, Rails, Center Columns & 140m Tunnels (open to South Platform in station!)
+    // Track Pit, Ties, Rails, Center Columns & Station-Block E-W Tunnel Stubs (x = -35..+35)
     const ballast = new THREE.Mesh(
-      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(140, 0.3, 10.65), 140, 0.3, 10.65, 48, 10.65)),
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70, 0.3, 10.65), 70, 0.3, 10.65, 48, 10.65)),
       mats.gravelBallast
     );
     ballast.position.set(0, -7.4, 9.4);
@@ -1383,11 +1384,11 @@ export function createSubwayStationGenerator(
     }
     protoGroup.add(railInst);
 
-    const tieCountPerTrack = 100;
+    const tieCountPerTrack = 50;
     const tiesMesh = new THREE.InstancedMesh(subTieGeo, mats.mahoganyWood, tieCountPerTrack * 2);
     let tieIdx = 0;
     for (let i = 0; i < tieCountPerTrack; i++) {
-      const tx = -69.3 + i * 1.4;
+      const tx = -34.3 + i * 1.4;
       _instDummy.position.set(tx, -7.2, 6.7);
       _instDummy.updateMatrix();
       tiesMesh.setMatrixAt(tieIdx++, _instDummy.matrix);
@@ -1399,7 +1400,7 @@ export function createSubwayStationGenerator(
 
     const midColInst = new THREE.InstancedMesh(subMidColGeo, mats.rustedIron, SUB_MID_COL_COUNT);
     for (let i = 0; i < SUB_MID_COL_COUNT; i++) {
-      _instDummy.position.set(-67.5 + i * 5.0, -4.175, 9.4);
+      _instDummy.position.set(-32.5 + i * 5.0, -4.175, 9.4);
       _instDummy.updateMatrix();
       midColInst.setMatrixAt(i, _instDummy.matrix);
     }
@@ -1407,8 +1408,8 @@ export function createSubwayStationGenerator(
 
     const tunnelRoofInst = new THREE.InstancedMesh(subTunnelRoofGeo, mats.sootConcrete, 2);
     const tunnelSideInst = new THREE.InstancedMesh(subTunnelSideGeo, mats.sootConcrete, 4);
-    const sigRedInst = new THREE.InstancedMesh(subSigGeo, redSigMat, 2);
-    const sigGreenInst = new THREE.InstancedMesh(subSigGeo, greenSigMat, 2);
+    const sigRedInst = new THREE.InstancedMesh(subSigGeo, redSigMat, 1);
+    const sigGreenInst = new THREE.InstancedMesh(subSigGeo, greenSigMat, 1);
     const tunnelShadeInst = new THREE.InstancedMesh(
       subWallLampShadeGeo,
       mats.agedBrass,
@@ -1423,7 +1424,7 @@ export function createSubwayStationGenerator(
     const sides = [-1, 1];
     for (let sIdx = 0; sIdx < sides.length; sIdx++) {
       const side = sides[sIdx];
-      const tx = side * 47.225;
+      const tx = side * 29.725;
       _instDummy.position.set(tx, -0.875, 9.4);
       _instDummy.updateMatrix();
       tunnelRoofInst.setMatrixAt(sIdx, _instDummy.matrix);
@@ -1433,14 +1434,10 @@ export function createSubwayStationGenerator(
       _instDummy.position.set(tx, -4.225, 14.95);
       _instDummy.updateMatrix();
       tunnelSideInst.setMatrixAt(sIdx * 2 + 1, _instDummy.matrix);
-      _instDummy.position.set(side * 34, -3.4, 9.4);
+      _instDummy.position.set(side * 31.5, -3.4, 9.4);
       _instDummy.updateMatrix();
       if (side < 0) sigRedInst.setMatrixAt(0, _instDummy.matrix);
       else sigGreenInst.setMatrixAt(0, _instDummy.matrix);
-      _instDummy.position.set(side * 58, -3.4, 9.4);
-      _instDummy.updateMatrix();
-      if (side < 0) sigGreenInst.setMatrixAt(1, _instDummy.matrix);
-      else sigRedInst.setMatrixAt(1, _instDummy.matrix);
 
       for (let tIdx = 0; tIdx < SUB_TUNNEL_SCONCE_XS.length; tIdx++) {
         const lx = side * SUB_TUNNEL_SCONCE_XS[tIdx];
@@ -1462,6 +1459,110 @@ export function createSubwayStationGenerator(
       tunnelShadeInst,
       tunnelBulbInst
     );
+
+    const baked = bakeGroupToParts(protoGroup, regGeo);
+    for (let i = 0; i < tmpGeos.length; i++) {
+      tmpGeos[i].dispose();
+    }
+    return baked;
+  })();
+
+  // Pre-bake 70m inter-station E-W subway tunnel segment (used on non-garden odd-bx, even-bz blocks)
+  const EW_TUNNEL_SCONCE_XS = [-22, 0, 22];
+  const bakedEastWestTunnelParts: BakedStaticPart[] = (() => {
+    const protoGroup = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const regTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      tmpGeos.push(g);
+      return g;
+    };
+
+    const ballast = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70, 0.3, 10.65), 70, 0.3, 10.65, 48, 10.65)),
+      mats.gravelBallast
+    );
+    ballast.position.set(0, -7.4, 9.4);
+    protoGroup.add(ballast);
+
+    const railZs = [6.0, 7.4, 11.4, 12.8];
+    const railInst = new THREE.InstancedMesh(subRailGeo, mats.agedBrass, railZs.length);
+    _instDummy.rotation.set(0, 0, 0);
+    _instDummy.scale.set(1, 1, 1);
+    for (let i = 0; i < railZs.length; i++) {
+      _instDummy.position.set(0, -7.12, railZs[i]);
+      _instDummy.updateMatrix();
+      railInst.setMatrixAt(i, _instDummy.matrix);
+    }
+    protoGroup.add(railInst);
+
+    const tieCountPerTrack = 50;
+    const tiesMesh = new THREE.InstancedMesh(subTieGeo, mats.mahoganyWood, tieCountPerTrack * 2);
+    let tieIdx = 0;
+    for (let i = 0; i < tieCountPerTrack; i++) {
+      const tx = -34.3 + i * 1.4;
+      _instDummy.position.set(tx, -7.2, 6.7);
+      _instDummy.updateMatrix();
+      tiesMesh.setMatrixAt(tieIdx++, _instDummy.matrix);
+      _instDummy.position.set(tx, -7.2, 12.1);
+      _instDummy.updateMatrix();
+      tiesMesh.setMatrixAt(tieIdx++, _instDummy.matrix);
+    }
+    protoGroup.add(tiesMesh);
+
+    const midColInst = new THREE.InstancedMesh(subMidColGeo, mats.rustedIron, SUB_MID_COL_COUNT);
+    for (let i = 0; i < SUB_MID_COL_COUNT; i++) {
+      _instDummy.position.set(-32.5 + i * 5.0, -4.175, 9.4);
+      _instDummy.updateMatrix();
+      midColInst.setMatrixAt(i, _instDummy.matrix);
+    }
+    protoGroup.add(midColInst);
+
+    const roof = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70.0, 0.45, 12.8), 70.0, 0.45, 12.8, 12)),
+      mats.sootConcrete
+    );
+    roof.position.set(0, -0.875, 9.4);
+    const sideN = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70.0, 6.25, 0.45), 70.0, 6.25, 0.45, 12)),
+      mats.sootConcrete
+    );
+    sideN.position.set(0, -4.225, 3.85);
+    const sideS = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70.0, 6.25, 0.45), 70.0, 6.25, 0.45, 12)),
+      mats.sootConcrete
+    );
+    sideS.position.set(0, -4.225, 14.95);
+    protoGroup.add(roof, sideN, sideS);
+
+    const sigR = new THREE.Mesh(subSigGeo, redSigMat);
+    sigR.position.set(16, -3.4, 9.4);
+    const sigG = new THREE.Mesh(subSigGeo, greenSigMat);
+    sigG.position.set(-16, -3.4, 9.4);
+    protoGroup.add(sigR, sigG);
+
+    const shadeInst = new THREE.InstancedMesh(
+      subWallLampShadeGeo,
+      mats.agedBrass,
+      EW_TUNNEL_SCONCE_XS.length * 2
+    );
+    const bulbInst = new THREE.InstancedMesh(
+      subWallLampBulbGeo,
+      mats.windowWarmLit,
+      EW_TUNNEL_SCONCE_XS.length * 2
+    );
+    let idx = 0;
+    for (let tIdx = 0; tIdx < EW_TUNNEL_SCONCE_XS.length; tIdx++) {
+      const lx = EW_TUNNEL_SCONCE_XS[tIdx];
+      for (const wz of [4.16, 14.64]) {
+        _instDummy.position.set(lx, -2.72, wz);
+        _instDummy.updateMatrix();
+        shadeInst.setMatrixAt(idx, _instDummy.matrix);
+        _instDummy.position.set(lx, -2.86, wz);
+        _instDummy.updateMatrix();
+        bulbInst.setMatrixAt(idx++, _instDummy.matrix);
+      }
+    }
+    protoGroup.add(shadeInst, bulbInst);
 
     const baked = bakeGroupToParts(protoGroup, regGeo);
     for (let i = 0; i < tmpGeos.length; i++) {
@@ -2162,13 +2263,13 @@ export function createSubwayStationGenerator(
     pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, 0, -6.745, 4.725, 48.0, 1.01, 0.35);
     pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, 0, -6.745, 14.075, 48.0, 1.01, 0.35);
     for (let i = 0; i < midColCount; i++) {
-      pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, -67.5 + i * 5.0, -4.175, 9.4, 0.34, 6.15, 0.34);
+      pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, -32.5 + i * 5.0, -4.175, 9.4, 0.34, 6.15, 0.34);
     }
     const sconceOccCount = ugCasters.length;
     for (const side of [-1, 1]) {
-      const tx = side * 47;
-      pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, tx, -4.1, 3.85, 46, 6.5, 0.45);
-      pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, tx, -4.1, 14.95, 46, 6.5, 0.45);
+      const tx = side * 29.725;
+      pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, tx, -4.1, 3.85, 10.6, 6.5, 0.45);
+      pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, tx, -4.1, 14.95, 10.6, 6.5, 0.45);
     }
     const stationOccs: StaticOccluderRecord[] = [];
     for (let i = 0; i < ugCasters.length; i++) {
@@ -2469,10 +2570,67 @@ export function createSubwayStationGenerator(
     rec.southSubwayEntrance = new THREE.Vector3(cx + 18.6, 0.14, cz - 22.4);
   }
 
+  function attachEastWestSubwayTunnel(
+    rec: CityBlockRecord,
+    rng: () => number
+  ): void {
+    const cx = rec.bx * GRID_STEP;
+    const cz = rec.bz * GRID_STEP;
+    if (!rec.undergroundGroup) {
+      const ug = new THREE.Group();
+      rec.group.add(ug);
+      rec.undergroundGroup = ug;
+    }
+    for (let i = 0; i < bakedEastWestTunnelParts.length; i++) {
+      const p = bakedEastWestTunnelParts[i];
+      const mesh = new THREE.Mesh(p.geo, p.mat);
+      mesh.receiveShadow = p.receiveShadow;
+      rec.undergroundGroup.add(mesh);
+    }
+    for (let tIdx = 0; tIdx < EW_TUNNEL_SCONCE_XS.length; tIdx++) {
+      const lx = EW_TUNNEL_SCONCE_XS[tIdx];
+      for (const wz of [4.24, 14.56]) {
+        pushLightAnchor(
+          rec.lightAnchors,
+          cx,
+          cz,
+          0,
+          lx,
+          -2.86,
+          wz,
+          0xffb866,
+          10,
+          20,
+          1.45,
+          rng() * Math.PI * 2,
+          true,
+          undefined,
+          true
+        );
+      }
+    }
+    const ugCasters: StaticShadowCaster[] = [];
+    for (let i = 0; i < SUB_MID_COL_COUNT; i++) {
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, -32.5 + i * 5.0, -4.175, 9.4, 0.34, 6.15, 0.34);
+    }
+    pushStaticBoxCaster(ugCasters, cx, cz, 0, 0, -4.1, 3.85, 70.0, 6.5, 0.45);
+    pushStaticBoxCaster(ugCasters, cx, cz, 0, 0, -4.1, 14.95, 70.0, 6.5, 0.45);
+    if (!rec.undergroundOccluders) {
+      rec.undergroundOccluders = [];
+    }
+    for (let i = 0; i < ugCasters.length; i++) {
+      rec.undergroundOccluders.push(buildStaticOccluderRecord(ugCasters[i]));
+    }
+    rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -12);
+    rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 38);
+    rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 38);
+  }
+
   return {
     addGroundWithSubwayCutout,
     buildSubwayStation,
     attachNorthSouthTransferCorridor,
+    attachEastWestSubwayTunnel,
     attachSouthSubwayEntrance,
     pushSubwaySurfaceCasters,
     pushSouthSubwaySurfaceCasters,

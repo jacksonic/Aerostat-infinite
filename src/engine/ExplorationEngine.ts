@@ -1027,9 +1027,10 @@ export class ExplorationEngine {
 
     // Standard city/platform movement with dynamic platform-edge safety & open-door train boarding
     const stations = this.city.getActiveSubwayZones();
+    const curBlock = this.city.getBlockAt(this.playerPos.x, this.playerPos.z);
     const nearLineZ = Math.round(this.playerPos.z / 140) * 140;
     const localPlatformZ = this.playerPos.z - nearLineZ;
-    const onSubwayLevel = footY < -4.5 && footY > -7.2;
+    const onSubwayLevel = Boolean(curBlock?.subwayStation) && footY < -4.5 && footY > -7.2;
     const onNorthEdge = onSubwayLevel && localPlatformZ > 3.5 && localPlatformZ < 8.0;
     const onSouthEdge = onSubwayLevel && localPlatformZ > 10.8 && localPlatformZ < 15.3;
     const onPlatformEdge = onNorthEdge || onSouthEdge;
@@ -1221,7 +1222,11 @@ export class ExplorationEngine {
       );
     }
 
-    const exteriorLightScale = THREE.MathUtils.clamp((this.playerPos.y + 3.4) / 2.6, 0, 1);
+    const exteriorLightScale = this.city.getOpenAirFactor(
+      this.playerPos.x,
+      this.playerPos.y,
+      this.playerPos.z
+    );
     const hemiFloor = 0.14;
     const envFloor = 0.055;
 
@@ -1295,6 +1300,19 @@ export class ExplorationEngine {
         landmarkLabel = `${block.subwayStation.stationName} · IRT ${dirLabel} Car ${carNum}/4 (${doorMsg})`;
       } else {
         landmarkLabel = `IRT ${dirLabel} · Car ${carNum}/4`;
+      }
+    } else if (block?.romanGarden) {
+      const inOpenAir = this.city.isOpenAirAt(
+        this.playerPos.x,
+        this.playerPos.y,
+        this.playerPos.z
+      );
+      if (!inOpenAir && this.playerPos.y < -1.0) {
+        landmarkLabel = `${block.name} · Stone Tunnel Arch`;
+      } else if (this.playerPos.y < 0.5) {
+        landmarkLabel = `${block.name} · Sunken Roman Garden`;
+      } else {
+        landmarkLabel = `${block.name} · Upper Balustrade`;
       }
     } else if (this.playerPos.y < -1.0 && block?.subwayStation) {
       landmarkLabel =
@@ -1543,12 +1561,19 @@ export class ExplorationEngine {
       this.flashlightLevel = 0;
     }
 
+    const playerOpenAirFactor = this.city.getOpenAirFactor(
+      this.playerPos.x,
+      this.playerPos.y,
+      this.playerPos.z
+    );
+
     if (this.shadowVolumesOn) {
       this.flashlight.intensity = 0;
       this.playerFlashlightData.origin.copy(_handPos);
       this.playerFlashlightData.direction.copy(_handDir);
       this.playerFlashlightData.intensity = this.flashlightLevel * 0.21;
-      this.playerFlashlightData.isUnderground = this.playerPos.y < -1.8;
+      this.playerFlashlightData.isUnderground =
+        playerOpenAirFactor < 0.5 && this.playerPos.y < -1.8;
     } else {
       this.flashlight.intensity = this.flashlightLevel * 13;
       this.playerFlashlightData.intensity = 0;
@@ -1578,7 +1603,7 @@ export class ExplorationEngine {
       _frustum,
       this.city.getActiveSubwayZones()
     );
-    const undergroundFactor = THREE.MathUtils.clamp((-this.playerPos.y + 0.2) / 4.5, 0, 1);
+    const undergroundFactor = 1 - playerOpenAirFactor;
     this.audio.updateSpatial(
       zeppStatus.elevationFactor,
       zeppStatus.pan,
@@ -1712,7 +1737,8 @@ export class ExplorationEngine {
       } else {
         this.airshipLightScratch.length = 0;
       }
-      if (this.ridingAirship || this.playerPos.y < -2.4) {
+      const nearSubwayGarden = this.city.isNearSubwayGarden(this.playerPos.x, this.playerPos.z);
+      if (this.ridingAirship || (playerOpenAirFactor < 0.05 && this.playerPos.y < -2.4)) {
         this.carHeadlightScratch.length = 0;
         this.hotelInteriorLightScratch.length = 0;
         this.shoreLightScratch.length = 0;
@@ -1790,13 +1816,13 @@ export class ExplorationEngine {
 
       this.undergroundLightScratch.length = 0;
       this.trainHeadlightScratch.length = 0;
-      if (this.playerPos.y < -1.5) {
+      if (this.playerPos.y < -1.5 || nearSubwayGarden) {
         const camPos = this.camera.position;
-        if (this.playerPos.y < -2.2) {
+        if (this.playerPos.y < -2.2 || nearSubwayGarden) {
           this.subwayTrains.getHeadlights(this.trainHeadlightScratch);
           for (let i = this.trainHeadlightScratch.length - 1; i >= 0; i--) {
             const hl = this.trainHeadlightScratch[i];
-            if (hl.origin.distanceToSquared(camPos) > 55 * 55) {
+            if (hl.origin.distanceToSquared(camPos) > 75 * 75) {
               this.trainHeadlightScratch.splice(i, 1);
               continue;
             }
@@ -1816,24 +1842,26 @@ export class ExplorationEngine {
           }
         }
 
-        const stations = this.city.getActiveSubwayZones();
-        for (let s = 0; s < stations.length; s++) {
-          const st = stations[s];
-          if (!st.isUndergroundVisible || !st.undergroundLights) continue;
-          for (let k = 0; k < st.undergroundLights.length; k++) {
-            const c = st.undergroundLights[k];
-            if (c.origin.distanceToSquared(camPos) > 20 * 20) continue;
-            _lightSphere.radius = computeConeBoundingSphere(c, _lightSphere.center);
-            if (!_frustum.intersectsSphere(_lightSphere)) continue;
-            this.undergroundLightScratch.push(c);
+        if (this.playerPos.y < -1.5) {
+          const stations = this.city.getActiveSubwayZones();
+          for (let s = 0; s < stations.length; s++) {
+            const st = stations[s];
+            if (!st.isUndergroundVisible || !st.undergroundLights) continue;
+            for (let k = 0; k < st.undergroundLights.length; k++) {
+              const c = st.undergroundLights[k];
+              if (c.origin.distanceToSquared(camPos) > 20 * 20) continue;
+              _lightSphere.radius = computeConeBoundingSphere(c, _lightSphere.center);
+              if (!_frustum.intersectsSphere(_lightSphere)) continue;
+              this.undergroundLightScratch.push(c);
+            }
           }
-        }
-        this.undergroundLightScratch.sort(
-          (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
-        );
-        const maxUg = this.isSoftwareGl ? 2 : 3;
-        if (this.undergroundLightScratch.length > maxUg) {
-          this.undergroundLightScratch.length = maxUg;
+          this.undergroundLightScratch.sort(
+            (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
+          );
+          const maxUg = this.isSoftwareGl ? 2 : 3;
+          if (this.undergroundLightScratch.length > maxUg) {
+            this.undergroundLightScratch.length = maxUg;
+          }
         }
       }
 
@@ -1843,6 +1871,8 @@ export class ExplorationEngine {
 
       this.shadowVolumes.render(this.renderer, this.scene, this.camera, {
         playerY: this.playerPos.y,
+        openAirFactor: playerOpenAirFactor,
+        showGardenTrains: nearSubwayGarden,
         shadowTintHex: p.shadowTint,
         shadowOpacity: p.shadowOpacity,
         fogDensity,
@@ -1889,8 +1919,9 @@ export class ExplorationEngine {
     const px = this.playerPos.x;
     const py = this.playerPos.y;
     const pz = this.playerPos.z;
-    const inSubway = py < 0.15;
-    const deepSubway = py < -2.2;
+    const playerOpenAir = this.city.isOpenAirAt(px, py, pz);
+    const inSubway = !playerOpenAir || py < 0.15;
+    const deepSubway = !playerOpenAir && py < -2.2;
     const activePoolLimit = LIGHT_POOL_SIZE;
 
     let count = 0;

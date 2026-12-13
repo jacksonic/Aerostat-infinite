@@ -136,6 +136,21 @@ export function generatePlazaName(rng: () => number): string {
   return PLAZA_NAMES[Math.floor(rng() * PLAZA_NAMES.length)];
 }
 
+const GARDEN_NAMES = [
+  'Sunken Villa Borghese',
+  'Palatine Terraces',
+  'Tiberius Cloister Gardens',
+  'Aurelian Peristyle Basin',
+  'Hadrian Sunken Nymphaeum',
+  'Via Appia Cypress Court',
+  'Capitoline Sunken Gardens',
+  'Villa d’Este Arcade',
+];
+
+export function generateGardenName(rng: () => number): string {
+  return GARDEN_NAMES[Math.floor(rng() * GARDEN_NAMES.length)];
+}
+
 export function getCompassBearing(yawRad: number): string {
   // Three.js camera looks down -Z when yaw = 0 -> North
   const deg = (((-yawRad * 180) / Math.PI) % 360 + 360) % 360;
