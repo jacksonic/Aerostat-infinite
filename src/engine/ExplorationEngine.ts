@@ -111,8 +111,16 @@ const _targetHemiSky = new THREE.Color();
 const _targetHemiGround = new THREE.Color();
 const _targetKeyColor = new THREE.Color();
 const _targetRimColor = new THREE.Color();
+const _dustDrawSize = new THREE.Vector2();
 
 const LIGHT_POOL_SIZE = 8;
+const DUST_COUNT = 520;
+const DUST_SPAN_X = 44;
+const DUST_SPAN_Y = 20;
+const DUST_SPAN_Z = 44;
+const DUST_HALF_X = DUST_SPAN_X * 0.5;
+const DUST_HALF_Y = DUST_SPAN_Y * 0.5;
+const DUST_HALF_Z = DUST_SPAN_Z * 0.5;
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -173,7 +181,9 @@ export class ExplorationEngine {
   private topLightDistSq = new Float64Array(LIGHT_POOL_SIZE);
 
   private dustPoints: THREE.Points;
+  private dustMat: THREE.ShaderMaterial;
   private dustBaseOffsets: Float32Array;
+  private dustWindOffset = new THREE.Vector3();
 
   private currentPreset: AtmospherePreset = 'dusk';
   private seed: number;
@@ -349,28 +359,70 @@ export class ExplorationEngine {
     this.subwayTrains = createSubwayTrainSystem(this.mats);
     this.scene.add(this.subwayTrains.group);
 
-    // Atmospheric drifting dust/soot particles
-    const dustCount = 420;
-    const dustPos = new Float32Array(dustCount * 3);
-    this.dustBaseOffsets = new Float32Array(dustCount * 3);
-    for (let i = 0; i < dustCount; i++) {
-      this.dustBaseOffsets[i * 3] = (Math.random() - 0.5) * 65;
-      this.dustBaseOffsets[i * 3 + 1] = 0.4 + Math.random() * 18;
-      this.dustBaseOffsets[i * 3 + 2] = (Math.random() - 0.5) * 65;
-      dustPos[i * 3] = this.dustBaseOffsets[i * 3];
-      dustPos[i * 3 + 1] = this.dustBaseOffsets[i * 3 + 1];
-      dustPos[i * 3 + 2] = this.dustBaseOffsets[i * 3 + 2];
+    // World-stationary atmospheric dust/soot particles that fade with distance from player
+    const dustPos = new Float32Array(DUST_COUNT * 3);
+    this.dustBaseOffsets = new Float32Array(DUST_COUNT * 3);
+    for (let i = 0; i < DUST_COUNT; i++) {
+      this.dustBaseOffsets[i * 3] = Math.random() * DUST_SPAN_X;
+      this.dustBaseOffsets[i * 3 + 1] = Math.random() * DUST_SPAN_Y;
+      this.dustBaseOffsets[i * 3 + 2] = Math.random() * DUST_SPAN_Z;
+      dustPos[i * 3] = this.playerPos.x + this.dustBaseOffsets[i * 3] - DUST_HALF_X;
+      dustPos[i * 3 + 1] = this.playerPos.y + this.dustBaseOffsets[i * 3 + 1] - DUST_HALF_Y;
+      dustPos[i * 3 + 2] = this.playerPos.z + this.dustBaseOffsets[i * 3 + 2] - DUST_HALF_Z;
     }
     const dustGeo = new THREE.BufferGeometry();
-    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-    const dustMat = new THREE.PointsMaterial({
-      color: 0xd8cdb8,
-      size: 0.14,
+    const dustPosAttr = new THREE.BufferAttribute(dustPos, 3);
+    dustPosAttr.setUsage(THREE.DynamicDrawUsage);
+    dustGeo.setAttribute('position', dustPosAttr);
+    this.dustMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0xd8cdb8) },
+        uOpacity: { value: 0.48 },
+        uSize: { value: 0.14 },
+        uPointScale: { value: drawSize.y * 0.5 },
+        uCenterPos: { value: new THREE.Vector3().copy(this.playerPos) },
+      },
+      vertexShader: `
+        uniform float uSize;
+        uniform float uPointScale;
+        uniform float uOpacity;
+        uniform vec3 uCenterPos;
+        varying float vAlpha;
+
+        void main() {
+          vec3 offset = position - uCenterPos;
+          float dist = length(offset);
+          float nearFade = smoothstep(0.25, 0.9, dist);
+          float distFade = 1.0 - smoothstep(3.0, 19.5, dist);
+          float boxFade =
+            (1.0 - smoothstep(15.0, 21.2, abs(offset.x))) *
+            (1.0 - smoothstep(5.5, 9.6, abs(offset.y))) *
+            (1.0 - smoothstep(15.0, 21.2, abs(offset.z)));
+          vAlpha = uOpacity * nearFade * distFade * boxFade;
+
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+          float depth = max(0.2, -mvPosition.z);
+          gl_PointSize = clamp(uSize * projectionMatrix[1][1] * uPointScale / depth, 1.2, 32.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        varying float vAlpha;
+
+        void main() {
+          float d = length(gl_PointCoord - vec2(0.5));
+          float circle = 1.0 - smoothstep(0.18, 0.5, d);
+          float alpha = vAlpha * circle;
+          if (alpha <= 0.002) discard;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
       transparent: true,
-      opacity: 0.42,
       depthWrite: false,
+      depthTest: true,
     });
-    this.dustPoints = new THREE.Points(dustGeo, dustMat);
+    this.dustPoints = new THREE.Points(dustGeo, this.dustMat);
     this.dustPoints.frustumCulled = false;
     this.scene.add(this.dustPoints);
 
@@ -1527,20 +1579,49 @@ export class ExplorationEngine {
       trainStatus.clackIntensity
     );
 
-    // Update drifting dust motes around player
+    // Update world-space wind-drifting dust motes wrapped around player (independent of player motion)
+    const gustWave =
+      0.5 + 0.5 * Math.sin(elapsed * 0.24 + Math.sin(elapsed * 0.09) * 1.35);
+    const gustStrength = Math.pow(gustWave, 2.2);
+    const windAngle =
+      0.42 + Math.sin(elapsed * 0.07) * 0.52 + Math.cos(elapsed * 0.13) * 0.24;
+    const windSpeed = 0.14 + gustStrength * 0.78;
+    this.dustWindOffset.x += Math.cos(windAngle) * windSpeed * delta;
+    this.dustWindOffset.y +=
+      (0.02 + Math.sin(elapsed * 0.29) * 0.05 + gustStrength * 0.04) * delta;
+    this.dustWindOffset.z += Math.sin(windAngle) * windSpeed * delta;
+
+    const dustCenter = this.isExploring ? this.playerPos : this.camera.position;
+    const cx = dustCenter.x;
+    const cy = dustCenter.y;
+    const cz = dustCenter.z;
     const posAttr = this.dustPoints.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < posAttr.count; i++) {
-      const bx = this.dustBaseOffsets[i * 3];
-      const by = this.dustBaseOffsets[i * 3 + 1];
-      const bz = this.dustBaseOffsets[i * 3 + 2];
-      posAttr.setXYZ(
-        i,
-        this.playerPos.x + bx + Math.sin(elapsed * 0.25 + i) * 1.4,
-        ((by + elapsed * 0.18) % 18) + 0.3,
-        this.playerPos.z + bz + Math.cos(elapsed * 0.22 + i) * 1.4
-      );
+      const speedScale = 0.8 + ((i * 37) % 11) * 0.04;
+      const bx =
+        this.dustBaseOffsets[i * 3] +
+        this.dustWindOffset.x * speedScale +
+        Math.sin(elapsed * 0.32 + i * 1.73) * 0.28;
+      const by =
+        this.dustBaseOffsets[i * 3 + 1] +
+        this.dustWindOffset.y * speedScale +
+        Math.sin(elapsed * 0.26 + i * 2.41) * 0.14;
+      const bz =
+        this.dustBaseOffsets[i * 3 + 2] +
+        this.dustWindOffset.z * speedScale +
+        Math.cos(elapsed * 0.29 + i * 1.19) * 0.28;
+      const relX =
+        ((((bx - cx + DUST_HALF_X) % DUST_SPAN_X) + DUST_SPAN_X) % DUST_SPAN_X) - DUST_HALF_X;
+      const relY =
+        ((((by - cy + DUST_HALF_Y) % DUST_SPAN_Y) + DUST_SPAN_Y) % DUST_SPAN_Y) - DUST_HALF_Y;
+      const relZ =
+        ((((bz - cz + DUST_HALF_Z) % DUST_SPAN_Z) + DUST_SPAN_Z) % DUST_SPAN_Z) - DUST_HALF_Z;
+      posAttr.setXYZ(i, cx + relX, cy + relY, cz + relZ);
     }
     posAttr.needsUpdate = true;
+    this.renderer.getDrawingBufferSize(_dustDrawSize);
+    this.dustMat.uniforms.uPointScale.value = _dustDrawSize.y * 0.5;
+    this.dustMat.uniforms.uCenterPos.value.set(cx, cy, cz);
 
     this.updateAtmosphere(delta);
     this.moonSky.update(
