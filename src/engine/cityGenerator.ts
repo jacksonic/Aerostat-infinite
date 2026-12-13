@@ -4750,7 +4750,7 @@ export function createCityGenerator(
         1.18,
         34,
         0xffcf88,
-        3.1
+        2.1
       ),
       bakeInteriorLight(
         'int_foyer',
@@ -4764,7 +4764,7 @@ export function createCityGenerator(
         1.24,
         20,
         0xffbe6b,
-        2.0,
+        1.1,
         true
       ),
       bakeInteriorLight(
@@ -4779,7 +4779,7 @@ export function createCityGenerator(
         1.22,
         19,
         0xffbe6b,
-        1.85
+        0.85
       ),
     ];
 
