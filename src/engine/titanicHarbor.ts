@@ -2275,18 +2275,6 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   );
   bForeRamp.position.set(0, (B_DECK_Y + wellFJoinY) * 0.5 - 0.13, -64.75);
   bForeRamp.rotation.x = Math.atan2(bForeRise, bForeRampLen);
-  pushSharedBoxOccluder(
-    true,
-    TITANIC_CENTER_X,
-    (B_DECK_Y + wellFJoinY) * 0.5 - 0.13,
-    TITANIC_CENTER_Z - 64.75,
-    11.3,
-    0.13,
-    (Math.hypot(bForeRampLen, bForeRise) + 0.1) * 0.5,
-    Math.atan2(bForeRise, bForeRampLen),
-    0,
-    0
-  );
 
   // Aft Main Weather Deck (s = +64 .. +81.5) + Transition Ramp from B-Deck Aft (s = +59.5, y=11.45)
   const aftJoinY = hullDeckTopY(64.0) + 0.12;
@@ -2298,18 +2286,6 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   );
   bAftRamp.position.set(0, (B_DECK_Y + aftJoinY) * 0.5 - 0.13, 61.75);
   bAftRamp.rotation.x = -Math.atan2(bAftRise, bAftRampLen);
-  pushSharedBoxOccluder(
-    true,
-    TITANIC_CENTER_X,
-    (B_DECK_Y + aftJoinY) * 0.5 - 0.13,
-    TITANIC_CENTER_Z + 61.75,
-    11.3,
-    0.13,
-    (Math.hypot(bAftRampLen, bAftRise) + 0.1) * 0.5,
-    -Math.atan2(bAftRise, bAftRampLen),
-    0,
-    0
-  );
   const teakWellMidA = new THREE.Mesh(
     regGeo(buildConformingDeckGeo(64.0, 81.5, 6, 0.45, 0.12, 0.22)),
     shipTeakMat
@@ -2478,19 +2454,15 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     addShipBox(interiorWallCreamMat, side * 12.6, B_DECK_Y - 0.30, -29.25, 2.0, 0.12, 66.0);
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 12.85, B_DECK_Y - 0.17, TITANIC_CENTER_Z - 29.25, 1.25, 0.17, 33.25);
   }
-  // B-Deck Fore Promenade Ceiling Soffit covering C-Deck Forward Cabin Wing (s = -62.6 .. -44.0, overlapping bowSlice2)
+  // B-Deck Fore Promenade Ceiling Soffit covering C-Deck Forward Cabin Wing (s = -62.0 .. -44.0)
   addShipBox(interiorWallCreamMat, 0, B_DECK_Y - 0.30, -53.0, 24.0, 0.12, 18.0);
-  pushSharedBoxOccluder(true, TITANIC_CENTER_X, B_DECK_Y - 0.17, TITANIC_CENTER_Z - 53.3, 12.0, 0.17, 9.3);
+  pushSharedBoxOccluder(true, TITANIC_CENTER_X, B_DECK_Y - 0.17, TITANIC_CENTER_Z - 53.0, 12.0, 0.17, 9.0);
 
   // Aft B-Deck Cross-Hall (s = +2.0 .. +8.0, 6m deep) + Wide Port/Stbd Promenades (3.2m wide) + Stern Terrace (s = +52.5..+59.5)
   addShipBox(shipTeakMat, 0, B_DECK_Y - 0.13, 5.0, 24.0, 0.26, 6.0);
-  pushSharedBoxOccluder(true, TITANIC_CENTER_X, B_DECK_Y - 0.13, TITANIC_CENTER_Z + 5.0, 12.0, 0.13, 3.0);
   addShipBox(shipTeakMat, -10.4, B_DECK_Y - 0.13, 33.75, 3.2, 0.26, 51.5);
   addShipBox(shipTeakMat, 10.4, B_DECK_Y - 0.13, 33.75, 3.2, 0.26, 51.5);
-  pushBoxOccluder(surfaceOccluders, true, TITANIC_CENTER_X - 10.4, B_DECK_Y - 0.13, TITANIC_CENTER_Z + 33.75, 1.6, 0.13, 25.75);
-  pushBoxOccluder(surfaceOccluders, true, TITANIC_CENTER_X + 10.4, B_DECK_Y - 0.13, TITANIC_CENTER_Z + 33.75, 1.6, 0.13, 25.75);
   addShipBox(shipTeakMat, 0, B_DECK_Y - 0.13, 56.0, 17.6, 0.26, 7.0);
-  pushBoxOccluder(surfaceOccluders, true, TITANIC_CENTER_X, B_DECK_Y - 0.13, TITANIC_CENTER_Z + 56.0, 8.8, 0.13, 3.5);
 
   // Fore A-Deck Observation Promenade (s = -56.0 .. -39.0, sx = -11.9 .. +11.9)
   addShipBox(shipTeakMat, 0, A_DECK_Y - 0.13, -47.5, 23.8, 0.26, 17.0);
@@ -2498,7 +2470,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.13, TITANIC_CENTER_Z - 50.0, 11.9, 0.13, 6.0);
   // Interior Cream Ceiling Soffit & Occluder under A-Deck Fore above B-Deck Fore Lounge (s = -44.0 .. -39.0)
   addShipBox(interiorWallCreamMat, 0, A_DECK_Y - 0.305, -41.5, 23.2, 0.12, 5.0);
-  pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 41.5, 11.9, 0.17, 2.5);
+  pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 41.5, 11.6, 0.17, 2.5);
   // Port & Starboard A-Deck Covered Promenades:
   // Flanking A-Deck Interior (-39..-5): [-11.9,-10.2] & [10.2,11.9]
   addShipBox(shipTeakMat, -11.05, A_DECK_Y - 0.13, -22.0, 1.7, 0.26, 34.0);
@@ -2511,7 +2483,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   addShipBox(shipTeakMat, 0, A_DECK_Y - 0.13, 1.5, 23.8, 0.26, 13.0);
   // Interior Cream Ceiling Soffit & Occluder under A-Deck Aft above B-Deck Café Parisien (s = -5.0 .. +2.0)
   addShipBox(interiorWallCreamMat, 0, A_DECK_Y - 0.305, -1.5, 23.2, 0.12, 7.0);
-  pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 1.5, 11.9, 0.17, 3.5);
+  pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 1.5, 11.6, 0.17, 3.5);
   // Exterior A-Deck Aft Cross-Verandah (s = +2.0 .. +8.0) overhang shadow caster above B-Deck Aft Cross-Hall
   pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.13, TITANIC_CENTER_Z + 5.0, 11.9, 0.13, 3.0);
   // Wide Port/Stbd Aft Covered Promenades (s = +8.0 .. +52.0, 2.7m wide each)
@@ -6248,7 +6220,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     const sx = playerPos.x - TITANIC_CENTER_X;
     const s = playerPos.z - TITANIC_CENTER_Z;
     interiorVisible =
-      nearHarbor && sx >= -34 && sx <= 38 && s >= -140 && s <= 140 && playerPos.y >= -1.2;
+      nearHarbor && sx >= -34 && sx <= 38 && s >= -140 && s <= 140 && playerPos.y >= -0.5;
     interiorGroup.visible = interiorVisible;
     interiorShadowVolumeMesh.visible = shadowVolumesEnabled && interiorVisible;
 
