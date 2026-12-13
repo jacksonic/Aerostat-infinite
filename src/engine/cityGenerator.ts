@@ -3527,7 +3527,7 @@ export function createCityGenerator(
       const railSpan = Math.hypot(span, st.yHigh - st.yLow);
       const slopeAngle = Math.atan2(st.yHigh - st.yLow, span);
       const midY = (st.yLow + st.yHigh) * 0.5 + 0.98;
-      const postCount = Math.max(4, Math.floor(stepCount * 0.5));
+      const postCount = Math.max(4, Math.floor(stepCount * 0.25));
 
       for (const side of [-1, 1] as const) {
         if (st.axis === 'z') {
@@ -3668,7 +3668,7 @@ export function createCityGenerator(
         alongX ? 0.18 : len + 0.08
       );
 
-      const count = Math.max(2, Math.floor(len / 0.65));
+      const count = Math.max(2, Math.floor(len / 1.2));
       for (let b = 0; b <= count; b++) {
         const t = b / count;
         const bxPos = THREE.MathUtils.lerp(x0, x1, t);
@@ -3739,8 +3739,8 @@ export function createCityGenerator(
     addBalustrade(-6.2, -8.0, -6.2, 11.2, F4);
     addBalustrade(6.2, -8.0, 6.2, 11.2, F4);
     addBalustrade(-6.2, 11.2, 6.2, 11.2, F4);
-    addBalustrade(-5.4, -8.0, 6.2, -8.0, F4);
-    addBalustrade(-5.4, -12.1, -5.4, -8.0, F4);
+    //addBalustrade(-5.4, -8.0, 6.2, -8.0, F4);
+    //addBalustrade(-5.4, -12.1, -5.4, -8.0, F4);
 
     // 4. Towering 4-Story Atrium Columns & Gilded Art Deco Rings
     for (const colX of [-6.2, 6.2]) {
