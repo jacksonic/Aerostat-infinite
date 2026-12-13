@@ -27,7 +27,15 @@ import {
   computeConeBoundingSphere,
 } from './shadowVolumes';
 import { MoonSkySystem, createMoonSky } from './moonSky';
-import { PIER_MAX_X, PIER_MAX_Z, PIER_MIN_X, PIER_MIN_Z, TITANIC_SHIP_BOARDING_POS } from './titanicHarbor';
+import {
+  PIER_MAX_X,
+  PIER_MAX_Z,
+  PIER_MIN_X,
+  PIER_MIN_Z,
+  TITANIC_CENTER_X,
+  TITANIC_CENTER_Z,
+  TITANIC_SHIP_BOARDING_POS,
+} from './titanicHarbor';
 import { ZeppelinFleet, createZeppelinFleet } from './zeppelinFleet';
 
 interface PresetConfig {
@@ -166,6 +174,7 @@ export class ExplorationEngine {
   private trainHeadlightScratch: ConeLightData[] = [];
   private carHeadlightScratch: StaticCarHeadlightRig[] = [];
   private hotelInteriorLightScratch: ConeLightData[] = [];
+  private shoreLightScratch: ConeLightData[] = [];
   private undergroundLightScratch: ConeLightData[] = [];
   private lightPool: THREE.PointLight[] = [];
   private pointLightScratch: PointLightShadowData[] = Array.from(
@@ -183,7 +192,6 @@ export class ExplorationEngine {
   private dustPoints: THREE.Points;
   private dustMat: THREE.ShaderMaterial;
   private dustBaseOffsets: Float32Array;
-  private dustWindOffset = new THREE.Vector3();
 
   private currentPreset: AtmospherePreset = 'dusk';
   private seed: number;
@@ -363,12 +371,15 @@ export class ExplorationEngine {
     const dustPos = new Float32Array(DUST_COUNT * 3);
     this.dustBaseOffsets = new Float32Array(DUST_COUNT * 3);
     for (let i = 0; i < DUST_COUNT; i++) {
-      this.dustBaseOffsets[i * 3] = Math.random() * DUST_SPAN_X;
-      this.dustBaseOffsets[i * 3 + 1] = Math.random() * DUST_SPAN_Y;
-      this.dustBaseOffsets[i * 3 + 2] = Math.random() * DUST_SPAN_Z;
-      dustPos[i * 3] = this.playerPos.x + this.dustBaseOffsets[i * 3] - DUST_HALF_X;
-      dustPos[i * 3 + 1] = this.playerPos.y + this.dustBaseOffsets[i * 3 + 1] - DUST_HALF_Y;
-      dustPos[i * 3 + 2] = this.playerPos.z + this.dustBaseOffsets[i * 3 + 2] - DUST_HALF_Z;
+      const px = this.playerPos.x + (Math.random() - 0.5) * DUST_SPAN_X;
+      const py = this.playerPos.y + (Math.random() - 0.5) * DUST_SPAN_Y;
+      const pz = this.playerPos.z + (Math.random() - 0.5) * DUST_SPAN_Z;
+      this.dustBaseOffsets[i * 3] = px;
+      this.dustBaseOffsets[i * 3 + 1] = py;
+      this.dustBaseOffsets[i * 3 + 2] = pz;
+      dustPos[i * 3] = px;
+      dustPos[i * 3 + 1] = py;
+      dustPos[i * 3 + 2] = pz;
     }
     const dustGeo = new THREE.BufferGeometry();
     const dustPosAttr = new THREE.BufferAttribute(dustPos, 3);
@@ -378,7 +389,7 @@ export class ExplorationEngine {
       uniforms: {
         uColor: { value: new THREE.Color(0xd8cdb8) },
         uOpacity: { value: 0.48 },
-        uSize: { value: 0.14 },
+        uSize: { value: 0.07 },
         uPointScale: { value: drawSize.y * 0.5 },
         uCenterPos: { value: new THREE.Vector3().copy(this.playerPos) },
       },
@@ -403,7 +414,7 @@ export class ExplorationEngine {
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mvPosition;
           float depth = max(0.2, -mvPosition.z);
-          gl_PointSize = clamp(uSize * projectionMatrix[1][1] * uPointScale / depth, 1.2, 32.0);
+          gl_PointSize = clamp(uSize * projectionMatrix[1][1] * uPointScale / depth, 1.0, 16.0);
         }
       `,
       fragmentShader: `
@@ -1452,7 +1463,7 @@ export class ExplorationEngine {
       this.isExploring ? this.playerPos : this.camera.position,
       delta
     );
-    this.city.cullBlocks(_frustum, this.playerPos);
+    this.city.cullBlocks(_frustum, this.playerPos, elapsed);
 
     if (this.isExploring && !this.isPausedByModal) {
       this.updateRaycasting();
@@ -1497,7 +1508,7 @@ export class ExplorationEngine {
         this.camera.matrixWorldInverse
       );
       _frustum.setFromProjectionMatrix(_projScreenMatrix);
-      this.city.cullBlocks(_frustum, this.playerPos);
+      this.city.cullBlocks(_frustum, this.playerPos, elapsed);
       this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
     }
 
@@ -1579,17 +1590,17 @@ export class ExplorationEngine {
       trainStatus.clackIntensity
     );
 
-    // Update world-space wind-drifting dust motes wrapped around player (independent of player motion)
+    // Update world-space wind-drifting & subway-draft dust motes wrapped around player
     const gustWave =
       0.5 + 0.5 * Math.sin(elapsed * 0.24 + Math.sin(elapsed * 0.09) * 1.35);
     const gustStrength = Math.pow(gustWave, 2.2);
     const windAngle =
       0.42 + Math.sin(elapsed * 0.07) * 0.52 + Math.cos(elapsed * 0.13) * 0.24;
     const windSpeed = 0.14 + gustStrength * 0.78;
-    this.dustWindOffset.x += Math.cos(windAngle) * windSpeed * delta;
-    this.dustWindOffset.y +=
-      (0.02 + Math.sin(elapsed * 0.29) * 0.05 + gustStrength * 0.04) * delta;
-    this.dustWindOffset.z += Math.sin(windAngle) * windSpeed * delta;
+    const windVx = Math.cos(windAngle) * windSpeed;
+    const windVy = 0.02 + Math.sin(elapsed * 0.29) * 0.05 + gustStrength * 0.04;
+    const windVz = Math.sin(windAngle) * windSpeed;
+    const trainWinds = this.subwayTrains.getActiveTrainWinds();
 
     const dustCenter = this.isExploring ? this.playerPos : this.camera.position;
     const cx = dustCenter.x;
@@ -1597,26 +1608,80 @@ export class ExplorationEngine {
     const cz = dustCenter.z;
     const posAttr = this.dustPoints.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < posAttr.count; i++) {
+      let px =
+        cx +
+        ((((this.dustBaseOffsets[i * 3] - cx + DUST_HALF_X) % DUST_SPAN_X) + DUST_SPAN_X) %
+          DUST_SPAN_X) -
+        DUST_HALF_X;
+      let py =
+        cy +
+        ((((this.dustBaseOffsets[i * 3 + 1] - cy + DUST_HALF_Y) % DUST_SPAN_Y) + DUST_SPAN_Y) %
+          DUST_SPAN_Y) -
+        DUST_HALF_Y;
+      let pz =
+        cz +
+        ((((this.dustBaseOffsets[i * 3 + 2] - cz + DUST_HALF_Z) % DUST_SPAN_Z) + DUST_SPAN_Z) %
+          DUST_SPAN_Z) -
+        DUST_HALF_Z;
+
       const speedScale = 0.8 + ((i * 37) % 11) * 0.04;
-      const bx =
-        this.dustBaseOffsets[i * 3] +
-        this.dustWindOffset.x * speedScale +
-        Math.sin(elapsed * 0.32 + i * 1.73) * 0.28;
-      const by =
-        this.dustBaseOffsets[i * 3 + 1] +
-        this.dustWindOffset.y * speedScale +
-        Math.sin(elapsed * 0.26 + i * 2.41) * 0.14;
-      const bz =
-        this.dustBaseOffsets[i * 3 + 2] +
-        this.dustWindOffset.z * speedScale +
-        Math.cos(elapsed * 0.29 + i * 1.19) * 0.28;
-      const relX =
-        ((((bx - cx + DUST_HALF_X) % DUST_SPAN_X) + DUST_SPAN_X) % DUST_SPAN_X) - DUST_HALF_X;
-      const relY =
-        ((((by - cy + DUST_HALF_Y) % DUST_SPAN_Y) + DUST_SPAN_Y) % DUST_SPAN_Y) - DUST_HALF_Y;
-      const relZ =
-        ((((bz - cz + DUST_HALF_Z) % DUST_SPAN_Z) + DUST_SPAN_Z) % DUST_SPAN_Z) - DUST_HALF_Z;
-      posAttr.setXYZ(i, cx + relX, cy + relY, cz + relZ);
+      const aboveGround = THREE.MathUtils.smoothstep(py, -1.6, 0.2);
+      const airFactor = 0.06 + 0.94 * aboveGround;
+      let vx = (windVx * airFactor + Math.sin(elapsed * 0.35 + i * 1.73) * 0.09) * speedScale;
+      let vy = (windVy * airFactor + Math.sin(elapsed * 0.28 + i * 2.41) * 0.04) * speedScale;
+      let vz = (windVz * airFactor + Math.cos(elapsed * 0.31 + i * 1.19) * 0.09) * speedScale;
+
+      if (trainWinds.length > 0 && py < 0.2) {
+        const yFactor = 1 - THREE.MathUtils.smoothstep(Math.abs(py + 4.4), 2.2, 4.4);
+        if (yFactor > 0.001) {
+          for (let t = 0; t < trainWinds.length; t++) {
+            const tw = trainWinds[t];
+            const dx = px - tw.x;
+            const dz = pz - tw.z;
+            const along = dx * tw.fwdX + dz * tw.fwdZ;
+            const lat = -dx * tw.fwdZ + dz * tw.fwdX;
+            let alongFactor = 0;
+            if (along >= -22 && along <= 22) {
+              alongFactor = 1;
+            } else if (along > 22 && along < 48) {
+              alongFactor = 1 - THREE.MathUtils.smoothstep(along, 22, 48);
+            } else if (along < -22 && along > -54) {
+              alongFactor = 1 - THREE.MathUtils.smoothstep(-along, 22, 54);
+            }
+            if (alongFactor <= 0.001) continue;
+            const latFactor = 1 - THREE.MathUtils.smoothstep(Math.abs(lat), 1.6, 13.5);
+            const strength = tw.speedNorm * alongFactor * latFactor * yFactor;
+            if (strength > 0.001) {
+              const gust = strength * 12.0 * speedScale;
+              vx += tw.fwdX * gust;
+              vz += tw.fwdZ * gust;
+              vy += Math.sin(elapsed * 5.2 + i * 2.1) * 1.2 * strength;
+            }
+          }
+        }
+      }
+
+      px += vx * delta;
+      py += vy * delta;
+      pz += vz * delta;
+
+      px =
+        cx +
+        ((((px - cx + DUST_HALF_X) % DUST_SPAN_X) + DUST_SPAN_X) % DUST_SPAN_X) -
+        DUST_HALF_X;
+      py =
+        cy +
+        ((((py - cy + DUST_HALF_Y) % DUST_SPAN_Y) + DUST_SPAN_Y) % DUST_SPAN_Y) -
+        DUST_HALF_Y;
+      pz =
+        cz +
+        ((((pz - cz + DUST_HALF_Z) % DUST_SPAN_Z) + DUST_SPAN_Z) % DUST_SPAN_Z) -
+        DUST_HALF_Z;
+
+      this.dustBaseOffsets[i * 3] = px;
+      this.dustBaseOffsets[i * 3 + 1] = py;
+      this.dustBaseOffsets[i * 3 + 2] = pz;
+      posAttr.setXYZ(i, px, py, pz);
     }
     posAttr.needsUpdate = true;
     this.renderer.getDrawingBufferSize(_dustDrawSize);
@@ -1650,18 +1715,32 @@ export class ExplorationEngine {
       if (this.ridingAirship || this.playerPos.y < -2.4) {
         this.carHeadlightScratch.length = 0;
         this.hotelInteriorLightScratch.length = 0;
+        this.shoreLightScratch.length = 0;
       } else {
         this.city.getVisibleCarHeadlights(
           this.camera.position,
           _frustum,
           this.carHeadlightScratch
         );
+        this.city.getVisibleShoreLights(
+          this.camera.position,
+          _frustum,
+          this.shoreLightScratch
+        );
         this.city.getVisibleHotelInteriorLights(this.hotelInteriorLightScratch);
+        const px = this.playerPos.x;
+        const py = this.playerPos.y;
+        const pz = this.playerPos.z;
+        const sx = px - TITANIC_CENTER_X;
+        const s = pz - TITANIC_CENTER_Z;
+        const insideTitanicInterior =
+          (py >= 2.8 && py <= 11.4 && s >= -86.5 && s <= 4.3 && sx >= -13.8 && sx <= 13.8) ||
+          (py > 11.4 && py <= 15.3 && s >= -44.2 && s <= 2.2 && sx >= -11.8 && sx <= 11.8) ||
+          (py > 15.3 && py <= 19.3 && s >= -39.2 && s <= -4.8 && sx >= -10.3 && sx <= 10.3) ||
+          (py > 19.3 && py <= 25.5 && s >= -55.0 && s <= -13.0 && sx >= -7.3 && sx <= 7.3);
+
         if (this.hotelInteriorLightScratch.length > 0) {
           const camPos = this.camera.position;
-          const px = this.playerPos.x;
-          const py = this.playerPos.y;
-          const pz = this.playerPos.z;
           for (let i = this.hotelInteriorLightScratch.length - 1; i >= 0; i--) {
             const c = this.hotelInteriorLightScratch[i];
             // Downward single-deck ceiling chandeliers located below the player's floor cannot illuminate this deck
@@ -1696,6 +1775,16 @@ export class ExplorationEngine {
               (a, b) => scoreInteriorCone(a) - scoreInteriorCone(b)
             );
           }
+          const maxInteriorCones = this.shoreLightScratch.length > 0
+            ? (insideTitanicInterior ? 6 : 2)
+            : 8;
+          if (this.hotelInteriorLightScratch.length > maxInteriorCones) {
+            this.hotelInteriorLightScratch.length = maxInteriorCones;
+          }
+        }
+        const maxShoreCones = insideTitanicInterior ? 3 : 7;
+        if (this.shoreLightScratch.length > maxShoreCones) {
+          this.shoreLightScratch.length = maxShoreCones;
         }
       }
 
@@ -1757,10 +1846,14 @@ export class ExplorationEngine {
         shadowTintHex: p.shadowTint,
         shadowOpacity: p.shadowOpacity,
         fogDensity,
+        keyLight: this.keyLight,
+        rimLight: this.rimLight,
+        suppressRimInShadow: this.city.isHotelInteriorVisible('titanic_interior'),
         searchlights: this.searchlightScratch,
         trainHeadlights: this.trainHeadlightScratch,
         carHeadlights: this.carHeadlightScratch,
         hotelInteriorLights: this.hotelInteriorLightScratch,
+        shoreLights: this.shoreLightScratch,
         undergroundLights: this.undergroundLightScratch,
         airshipLights: this.airshipLightScratch,
         playerFlashlight:
@@ -1777,7 +1870,7 @@ export class ExplorationEngine {
         playerShadowActive: this.isExploring,
         playerShadowPos: this.playerPos,
         playerShadowYaw: this.yaw,
-        maxConeLights: this.isSoftwareGl ? 6 : 10,
+        maxConeLights: this.isSoftwareGl ? 7 : 12,
       });
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -1811,6 +1904,8 @@ export class ExplorationEngine {
 
     for (let i = 0; i < anchors.length; i++) {
       const a = anchors[i];
+      if (a.baseIntensity <= 0.005) continue;
+      if (this.shadowVolumesOn && a.isShoreLight && a.hasConeShadow) continue;
       const dx = a.worldPos.x - px;
       const dy = a.worldPos.y - py;
       const dz = a.worldPos.z - pz;

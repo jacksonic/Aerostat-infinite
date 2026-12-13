@@ -54,10 +54,14 @@ export interface ShadowRenderParams {
   shadowTintHex: number;
   shadowOpacity: number;
   fogDensity: number;
+  keyLight?: THREE.DirectionalLight;
+  rimLight?: THREE.DirectionalLight;
+  suppressRimInShadow?: boolean;
   searchlights: ConeLightData[];
   trainHeadlights: ConeLightData[];
   carHeadlights: StaticCarHeadlightRig[];
   hotelInteriorLights?: ConeLightData[];
+  shoreLights?: ConeLightData[];
   undergroundLights?: ConeLightData[];
   airshipLights?: ConeLightData[];
   playerFlashlight?: ConeLightData | null;
@@ -283,6 +287,72 @@ export function createTriangularPrismOccluderTemplate(): OccluderTemplate {
     4, 1, 2, 4, 2, 5, // Right slope
     0, 3, 5, 0, 5, 2, // Left slope
   ];
+  return buildOccluderTemplate(pos, idx);
+}
+
+/**
+ * Closed 2-manifold CCW outward OccluderTemplate extruded from a 2D (u, v) contour
+ * into 3D (x = u, y in [yBottom..yTop], z = -v), matching ExtrudeGeometry rotated -PI/2 around X.
+ */
+export function createExtrudedPolygonOccluderTemplate(
+  contourUV: Array<{ x: number; y: number }>,
+  yBottom: number,
+  yTop: number,
+  localMatrix?: THREE.Matrix4
+): OccluderTemplate {
+  const pts: THREE.Vector2[] = [];
+  for (let i = 0; i < contourUV.length; i++) {
+    const p = contourUV[i];
+    if (pts.length > 0) {
+      const prev = pts[pts.length - 1];
+      if (Math.hypot(p.x - prev.x, p.y - prev.y) < 1e-4) continue;
+    }
+    pts.push(new THREE.Vector2(p.x, p.y));
+  }
+  if (pts.length > 2) {
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    if (Math.hypot(first.x - last.x, first.y - last.y) < 1e-4) {
+      pts.pop();
+    }
+  }
+  if (THREE.ShapeUtils.isClockWise(pts)) {
+    pts.reverse();
+  }
+
+  const tris2D = THREE.ShapeUtils.triangulateShape(pts, []);
+  const n = pts.length;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const v = new THREE.Vector3();
+
+  for (let i = 0; i < n; i++) {
+    v.set(pts[i].x, yBottom, -pts[i].y);
+    if (localMatrix) v.applyMatrix4(localMatrix);
+    pos.push(v.x, v.y, v.z);
+  }
+  for (let i = 0; i < n; i++) {
+    v.set(pts[i].x, yTop, -pts[i].y);
+    if (localMatrix) v.applyMatrix4(localMatrix);
+    pos.push(v.x, v.y, v.z);
+  }
+
+  // Bottom cap (-Y outward)
+  for (let t = 0; t < tris2D.length; t++) {
+    const [a, b, c] = tris2D[t];
+    idx.push(a, c, b);
+  }
+  // Top cap (+Y outward)
+  for (let t = 0; t < tris2D.length; t++) {
+    const [a, b, c] = tris2D[t];
+    idx.push(n + a, n + b, n + c);
+  }
+  // Side perimeter quads (outward)
+  for (let i = 0; i < n; i++) {
+    const next = (i + 1) % n;
+    idx.push(i, next, n + next, i, n + next, n + i);
+  }
+
   return buildOccluderTemplate(pos, idx);
 }
 
@@ -1190,6 +1260,15 @@ void main() {
 }
 `;
 
+const UNLIT_COPY_FRAG = /* glsl */ `
+uniform sampler2D tUnlit;
+uniform float uMix;
+varying vec2 vUv;
+void main() {
+  gl_FragColor = vec4(texture2D(tUnlit, vUv).rgb, uMix);
+}
+`;
+
 export class ShadowVolumeSystem {
   public readonly shadowScene: THREE.Scene;
 
@@ -1201,11 +1280,14 @@ export class ShadowVolumeSystem {
   private overlayCam: THREE.OrthographicCamera;
   private overlayGeo: THREE.PlaneGeometry;
   private overlayMat: THREE.MeshBasicMaterial;
+  private shadowUnlitScene: THREE.Scene;
+  private shadowUnlitMat: THREE.ShaderMaterial;
 
   // Multi-pass offscreen HDR + DepthStencil + DepthCopy targets for shadowed spotlights
   private rtWidth = 1;
   private rtHeight = 1;
   private rtInitialized = false;
+  private unlitTarget: THREE.WebGLRenderTarget;
   private workTarget: THREE.WebGLRenderTarget;
   private depthCopyTarget: THREE.WebGLRenderTarget;
 
@@ -1255,6 +1337,14 @@ export class ShadowVolumeSystem {
     workDepthTex.minFilter = THREE.NearestFilter;
     workDepthTex.magFilter = THREE.NearestFilter;
     workDepthTex.generateMipmaps = false;
+
+    this.unlitTarget = new THREE.WebGLRenderTarget(this.rtWidth, this.rtHeight, {
+      format: THREE.RGBAFormat,
+      type: THREE.HalfFloatType,
+      depthBuffer: true,
+      stencilBuffer: false,
+      samples: 0,
+    });
 
     this.workTarget = new THREE.WebGLRenderTarget(this.rtWidth, this.rtHeight, {
       format: THREE.RGBAFormat,
@@ -1350,6 +1440,34 @@ export class ShadowVolumeSystem {
     const overlayQuad = new THREE.Mesh(this.overlayGeo, this.overlayMat);
     overlayQuad.frustumCulled = false;
     this.overlayScene.add(overlayQuad);
+
+    // Stencil-masked unlit replacement pass (stencil != 0): removes 100% of global moonlight
+    // diffuse AND PBR specular highlights inside occluded interiors while keeping lights un-dimmed.
+    this.shadowUnlitScene = new THREE.Scene();
+    this.shadowUnlitMat = new THREE.ShaderMaterial({
+      vertexShader: BLIT_VERT,
+      fragmentShader: UNLIT_COPY_FRAG,
+      uniforms: {
+        tUnlit: { value: this.unlitTarget.texture },
+        uMix: { value: 1.0 },
+      },
+      transparent: true,
+      blending: THREE.NormalBlending,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+      stencilWrite: true,
+      stencilWriteMask: 0x00,
+      stencilFunc: THREE.NotEqualStencilFunc,
+      stencilRef: 0,
+      stencilFuncMask: 0xff,
+      stencilFail: THREE.KeepStencilOp,
+      stencilZFail: THREE.KeepStencilOp,
+      stencilZPass: THREE.KeepStencilOp,
+    });
+    const shadowUnlitQuad = new THREE.Mesh(this.overlayGeo, this.shadowUnlitMat);
+    shadowUnlitQuad.frustumCulled = false;
+    this.shadowUnlitScene.add(shadowUnlitQuad);
 
     // Dynamic + Static Cone Shadow Volume container
     this.coneShadowScene = new THREE.Scene();
@@ -1881,8 +1999,10 @@ export class ShadowVolumeSystem {
     if (!this.rtInitialized || w !== this.rtWidth || h !== this.rtHeight) {
       this.rtWidth = w;
       this.rtHeight = h;
+      this.unlitTarget.setSize(w, h);
       this.workTarget.setSize(w, h);
       this.depthCopyTarget.setSize(w, h);
+      renderer.initRenderTarget(this.unlitTarget);
       renderer.initRenderTarget(this.workTarget);
       renderer.initRenderTarget(this.depthCopyTarget);
       this.rtInitialized = true;
@@ -1908,7 +2028,33 @@ export class ShadowVolumeSystem {
     );
     const playerShadowReady = this.updatePlayerTransform(params);
 
-    // 2. Render primary scene into HDR DepthStencil workTarget (autoClear resets color, depth, stencil=0)
+    const surfaceFade = THREE.MathUtils.clamp((params.playerY + 2.2) / 1.4, 0, 1);
+    const effectiveOpacity = params.shadowOpacity * surfaceFade;
+    const hasKeyLight = Boolean(params.keyLight && params.keyLight.intensity > 0.002);
+    const runKeyShadowPass = effectiveOpacity > 0.01 && (hasKeyLight || !params.keyLight);
+
+    // 2a. Render unlit HDR pass (keyLight=0, plus rimLight=0 when inside/near Titanic) into unlitTarget
+    if (runKeyShadowPass && hasKeyLight && params.keyLight) {
+      const prevKeyIntensity = params.keyLight.intensity;
+      const rimLight = params.rimLight;
+      const prevRimIntensity = rimLight ? rimLight.intensity : 0;
+
+      params.keyLight.intensity = 0;
+      if (params.suppressRimInShadow && rimLight) {
+        rimLight.intensity = 0;
+      }
+
+      renderer.autoClear = true;
+      renderer.setRenderTarget(this.unlitTarget);
+      renderer.render(mainScene, camera);
+
+      params.keyLight.intensity = prevKeyIntensity;
+      if (rimLight) {
+        rimLight.intensity = prevRimIntensity;
+      }
+    }
+
+    // 2b. Render primary lit scene into HDR DepthStencil workTarget (autoClear resets color, depth, stencil=0)
     renderer.autoClear = true;
     renderer.setRenderTarget(this.workTarget);
     renderer.render(mainScene, camera);
@@ -1925,9 +2071,7 @@ export class ShadowVolumeSystem {
     renderer.autoClear = false;
 
     // 4. Key-Light Z-Fail Shadow Volume Pass (on surface / near stairs / inside airship)
-    const surfaceFade = THREE.MathUtils.clamp((params.playerY + 2.2) / 1.4, 0, 1);
-    const effectiveOpacity = params.shadowOpacity * surfaceFade;
-    if (effectiveOpacity > 0.01) {
+    if (runKeyShadowPass) {
       if (playerShadowReady) {
         const playerFloats = extrudeTemplateIntoBuffer(
           this.playerTemplate,
@@ -1953,9 +2097,15 @@ export class ShadowVolumeSystem {
       renderer.render(this.shadowScene, camera);
       this.shadowScene.overrideMaterial = null;
 
-      this.overlayMat.color.setHex(params.shadowTintHex);
-      this.overlayMat.opacity = effectiveOpacity;
-      renderer.render(this.overlayScene, this.overlayCam);
+      if (hasKeyLight) {
+        this.shadowUnlitMat.uniforms.tUnlit.value = this.unlitTarget.texture;
+        this.shadowUnlitMat.uniforms.uMix.value = surfaceFade;
+        renderer.render(this.shadowUnlitScene, this.overlayCam);
+      } else {
+        this.overlayMat.color.setHex(params.shadowTintHex);
+        this.overlayMat.opacity = effectiveOpacity;
+        renderer.render(this.overlayScene, this.overlayCam);
+      }
     } else {
       this.playerKeyMesh.visible = false;
     }
@@ -2064,7 +2214,20 @@ export class ShadowVolumeSystem {
         i < params.hotelInteriorLights.length && this.selectedCones.length < maxLights;
         i++
       ) {
-        this.selectedCones.push(params.hotelInteriorLights[i]);
+        if (params.hotelInteriorLights[i].intensity > 0.005) {
+          this.selectedCones.push(params.hotelInteriorLights[i]);
+        }
+      }
+    }
+    if (params.shoreLights && params.playerY >= -2.5 && !params.playerInsideAirship) {
+      for (
+        let i = 0;
+        i < params.shoreLights.length && this.selectedCones.length < maxLights;
+        i++
+      ) {
+        if (params.shoreLights[i].intensity > 0.005) {
+          this.selectedCones.push(params.shoreLights[i]);
+        }
       }
     }
     if (params.playerY >= -2.2) {
@@ -2277,6 +2440,7 @@ export class ShadowVolumeSystem {
     }
     this.doorMeshes.clear();
 
+    this.unlitTarget.dispose();
     this.workTarget.depthTexture?.dispose();
     this.workTarget.dispose();
     this.depthCopyTarget.depthTexture?.dispose();
@@ -2287,6 +2451,7 @@ export class ShadowVolumeSystem {
     this.coneLightMat.dispose();
     this.pointLightShadowMat.dispose();
     this.screenBlitMat.dispose();
+    this.shadowUnlitMat.dispose();
 
     this.overlayGeo.dispose();
     this.overlayMat.dispose();

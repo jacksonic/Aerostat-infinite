@@ -30,6 +30,14 @@ export interface RideableTrainState {
   speedNorm: number;
 }
 
+export interface SubwayTrainWind {
+  x: number;
+  z: number;
+  fwdX: number;
+  fwdZ: number;
+  speedNorm: number;
+}
+
 export interface SubwayTrainSystem {
   group: THREE.Group;
   update: (
@@ -39,6 +47,7 @@ export interface SubwayTrainSystem {
     frustum: THREE.Frustum,
     stations: SubwayStationZone[]
   ) => SubwayAudioStatus;
+  getActiveTrainWinds: () => readonly SubwayTrainWind[];
   getHeadlights: (out: ConeLightData[]) => void;
   getLocalTrainStateById: (
     lineZ: number,
@@ -1254,6 +1263,15 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     speedNorm: 0,
   };
 
+  const activeTrainWinds: SubwayTrainWind[] = [];
+  const trainWindPool: SubwayTrainWind[] = Array.from({ length: 16 }, () => ({
+    x: 0,
+    z: 0,
+    fwdX: 1,
+    fwdZ: 0,
+    speedNorm: 0,
+  }));
+
   const update = (
     elapsed: number,
     playerPos: THREE.Vector3,
@@ -1261,6 +1279,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     frustum: THREE.Frustum,
     stations: SubwayStationZone[]
   ): SubwayAudioStatus => {
+    activeTrainWinds.length = 0;
     for (let i = 0; i < POOL_SIZE; i++) {
       pool[i].group.visible = false;
     }
@@ -1334,6 +1353,19 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         if (computeAudio) {
           const toPlayerX = playerPos.x - _trainPos.x;
           const toPlayerZ = playerPos.z - _trainPos.z;
+          if (
+            speedNorm > 0.01 &&
+            toPlayerX * toPlayerX + toPlayerZ * toPlayerZ <= 95 * 95 &&
+            activeTrainWinds.length < trainWindPool.length
+          ) {
+            const w = trainWindPool[activeTrainWinds.length];
+            w.x = _trainPos.x;
+            w.z = _trainPos.z;
+            w.fwdX = _stationFwd.x * dirSign;
+            w.fwdZ = _stationFwd.z * dirSign;
+            w.speedNorm = speedNorm;
+            activeTrainWinds.push(w);
+          }
           const proj = THREE.MathUtils.clamp(
             toPlayerX * _stationFwd.x + toPlayerZ * _stationFwd.z,
             -21,
@@ -1662,6 +1694,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
   return {
     group: rootGroup,
     update,
+    getActiveTrainWinds: () => activeTrainWinds,
     getHeadlights,
     getLocalTrainStateById,
     getLocalTrainDeltaX,

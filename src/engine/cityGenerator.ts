@@ -67,13 +67,18 @@ export interface CityGenerator {
   shadowVolumeRoot: THREE.Group;
   activeBlocks: Map<string, CityBlockRecord>;
   updateAroundPlayer: (playerX: number, playerZ: number) => void;
-  cullBlocks: (frustum: THREE.Frustum, playerPos: THREE.Vector3) => void;
+  cullBlocks: (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed?: number) => void;
   updateHotelDoors: (playerPos: THREE.Vector3, delta: number) => void;
   getVisibleHotelDoors: () => DynamicHotelDoorState[];
   getSurfaceOccluders: () => StaticOccluderRecord[];
   getUndergroundOccluders: () => StaticOccluderRecord[];
   getVisibleHotelInteriorOccluders: () => StaticOccluderRecord[];
   getVisibleHotelInteriorLights: (out: ConeLightData[]) => void;
+  getVisibleShoreLights: (
+    camPos: THREE.Vector3,
+    frustum: THREE.Frustum,
+    out: ConeLightData[]
+  ) => void;
   getVisibleCarHeadlights: (
     playerPos: THREE.Vector3,
     frustum: THREE.Frustum,
@@ -302,7 +307,8 @@ function pushLightAnchor(
   phase: number,
   isUnderground: boolean,
   hotelKey?: string,
-  hasConeShadow = false
+  hasConeShadow = false,
+  isShoreLight = false
 ): LightAnchor {
   const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
   const anchor: LightAnchor = {
@@ -315,6 +321,7 @@ function pushLightAnchor(
     isUnderground,
     hotelKey,
     hasConeShadow,
+    isShoreLight,
   };
   anchors.push(anchor);
   return anchor;
@@ -6257,6 +6264,7 @@ export function createCityGenerator(
       lamp.position.set(lx, 0.14, 33.4);
       surfaceGroup.add(lamp);
       pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, 33.4);
+      const isNearTitanicShore = bx === 0 || (bx === -1 && lx === 26);
       pushLightAnchor(
         lightAnchors,
         cx,
@@ -6270,7 +6278,10 @@ export function createCityGenerator(
         28,
         1.5,
         rng() * Math.PI * 2,
-        false
+        false,
+        undefined,
+        isNearTitanicShore,
+        isNearTitanicShore
       );
       const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.65, 8), mats.rustedIron);
       bollard.position.set(lx + 2.2, 0.46, 33.9);
@@ -6388,7 +6399,24 @@ export function createCityGenerator(
       const approachLamp = buildStreetlamp(mats);
       approachLamp.position.set(3.2, 0.14, 24.0);
       surfaceGroup.add(approachLamp);
-      pushLightAnchor(lightAnchors, cx, cz, 0, 3.2, 5.64, 24.0, 0xffc670, 22, 26, 1.5, 0.9, false);
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        3.2,
+        5.64,
+        24.0,
+        0xffc670,
+        22,
+        26,
+        1.5,
+        0.9,
+        false,
+        undefined,
+        true,
+        true
+      );
     } else {
       // Neighboring Transatlantic Shipping Headhouses & Customs Sheds
       const shedSpecs = [
@@ -6875,11 +6903,11 @@ export function createCityGenerator(
     }
   };
 
-  const cullBlocks = (frustum: THREE.Frustum, playerPos: THREE.Vector3) => {
+  const cullBlocks = (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed = 0) => {
     const px = playerPos.x;
     const py = playerPos.y;
     const pz = playerPos.z;
-    titanicHarbor.update(playerPos, true);
+    titanicHarbor.update(playerPos, true, elapsed);
     const maxDistSq = 285 * 285;
     const shadowMaxDistSq = 225 * 225;
 
@@ -7351,7 +7379,9 @@ export function createCityGenerator(
     out.length = 0;
     if (titanicHarbor.isInteriorVisible()) {
       for (let j = 0; j < titanicHarbor.interiorLights.length; j++) {
-        out.push(titanicHarbor.interiorLights[j]);
+        if (titanicHarbor.interiorLights[j].intensity > 0.005) {
+          out.push(titanicHarbor.interiorLights[j]);
+        }
       }
     }
     for (let i = 0; i < cachedBlocks.length; i++) {
@@ -7360,6 +7390,29 @@ export function createCityGenerator(
       for (let j = 0; j < hi.interiorLights.length; j++) {
         out.push(hi.interiorLights[j]);
       }
+    }
+  };
+
+  const getVisibleShoreLights = (
+    camPos: THREE.Vector3,
+    frustum: THREE.Frustum,
+    out: ConeLightData[]
+  ): void => {
+    out.length = 0;
+    if (!titanicHarbor.isNearHarbor()) return;
+    const maxDistSq = 78 * 78;
+    for (let i = 0; i < titanicHarbor.shoreLights.length; i++) {
+      const sl = titanicHarbor.shoreLights[i];
+      if (sl.intensity <= 0.005) continue;
+      if (sl.origin.distanceToSquared(camPos) > maxDistSq) continue;
+      carSphereScratch.set(sl.origin, sl.range);
+      if (!frustum.intersectsSphere(carSphereScratch)) continue;
+      out.push(sl);
+    }
+    if (out.length > 1) {
+      out.sort(
+        (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
+      );
     }
   };
 
@@ -7404,6 +7457,7 @@ export function createCityGenerator(
     getUndergroundOccluders,
     getVisibleHotelInteriorOccluders,
     getVisibleHotelInteriorLights,
+    getVisibleShoreLights,
     getVisibleCarHeadlights,
     getCollidersNear,
     getGroundHeightAt,

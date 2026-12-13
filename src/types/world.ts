@@ -44,6 +44,7 @@ export interface LightAnchor {
   isUnderground: boolean;
   hotelKey?: string;
   hasConeShadow?: boolean;
+  isShoreLight?: boolean;
 }
 
 export interface CollisionBox {

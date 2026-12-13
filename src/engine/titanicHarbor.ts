@@ -17,6 +17,7 @@ import {
   buildStaticPerspectiveShadowVolumeGeometry,
   buildStaticShadowVolumeGeometry,
   createClosedPrismOccluderTemplate,
+  createExtrudedPolygonOccluderTemplate,
   createTriangularPrismOccluderTemplate,
 } from './shadowVolumes';
 
@@ -64,9 +65,11 @@ export interface TitanicHarborSystem {
   surfaceOccluders: StaticOccluderRecord[];
   interiorOccluders: StaticOccluderRecord[];
   interiorLights: ConeLightData[];
+  shoreLights: ConeLightData[];
+  isNearHarbor: () => boolean;
   isInteriorVisible: () => boolean;
   getGroundHeightAt: (x: number, z: number, currentFootY?: number) => number | null;
-  update: (playerPos: THREE.Vector3, shadowVolumesEnabled: boolean) => void;
+  update: (playerPos: THREE.Vector3, shadowVolumesEnabled: boolean, elapsed?: number) => void;
   dispose: () => void;
 }
 
@@ -255,10 +258,9 @@ function buildLoftedHullSection(
  * Watertight lofted hull slice OccluderTemplate (strictly paired half-edges & outward CCW)
  * sampling Titanic's real flared bow, parallel midbody & tapered stern.
  */
-function createHullSliceOccluder(sMin: number, sMax: number): OccluderTemplate {
+function createHullSliceOccluder(sMin: number, sMax: number, segs = 1): OccluderTemplate {
   const pos: number[] = [];
   const idx: number[] = [];
-  const stations = [sMin, sMax];
   const ringVerts = 6; // +X bilge, +X mid, +X top, -X top, -X mid, -X bilge
 
   const addRingAt = (s: number) => {
@@ -281,30 +283,36 @@ function createHullSliceOccluder(sMin: number, sMax: number): OccluderTemplate {
     }
   };
 
-  addRingAt(stations[0]);
-  addRingAt(stations[1]);
+  for (let i = 0; i <= segs; i++) {
+    addRingAt(THREE.MathUtils.lerp(sMin, sMax, i / segs));
+  }
 
-  // Center vertices for fore (-Z) & aft (+Z) end caps (indices 12 and 13)
+  // Center vertices for fore (-Z) & aft (+Z) end caps
   const foreCenterIdx = pos.length / 3;
   pos.push(0, (hullDeckTopY(sMin) - 2.2) * 0.5, sMin);
   const aftCenterIdx = pos.length / 3;
   pos.push(0, (hullDeckTopY(sMax) - 2.2) * 0.5, sMax);
 
-  // Side quads
-  for (let k = 0; k < ringVerts; k++) {
-    const kNext = (k + 1) % ringVerts;
-    const a = k;
-    const b = kNext;
-    const c = ringVerts + kNext;
-    const d = ringVerts + k;
-    idx.push(a, b, c, a, c, d);
+  // Side quads across segments
+  for (let r = 0; r < segs; r++) {
+    const baseA = r * ringVerts;
+    const baseB = (r + 1) * ringVerts;
+    for (let k = 0; k < ringVerts; k++) {
+      const kNext = (k + 1) % ringVerts;
+      const a = baseA + k;
+      const b = baseA + kNext;
+      const c = baseB + kNext;
+      const d = baseB + k;
+      idx.push(a, b, c, a, c, d);
+    }
   }
 
   // Fore (-Z) cap & Aft (+Z) cap
+  const aftBase = segs * ringVerts;
   for (let k = 0; k < ringVerts; k++) {
     const kNext = (k + 1) % ringVerts;
     idx.push(foreCenterIdx, kNext, k);
-    idx.push(aftCenterIdx, ringVerts + k, ringVerts + kNext);
+    idx.push(aftCenterIdx, aftBase + k, aftBase + kNext);
   }
 
   return buildOccluderTemplate(pos, idx);
@@ -357,6 +365,109 @@ function buildConformingDeckGeo(
   return geo;
 }
 
+function createClosedCurveTubeOccluderTemplate(
+  curve: THREE.Curve<THREE.Vector3>,
+  tubularSegments: number,
+  radius: number,
+  radialSegments: number
+): OccluderTemplate {
+  const frames = curve.computeFrenetFrames(tubularSegments, false);
+  const pos: number[] = [];
+  const idx: number[] = [];
+
+  const p0 = curve.getPointAt(0);
+  pos.push(p0.x, p0.y, p0.z);
+
+  const flipSign = new THREE.Vector3().crossVectors(frames.normals[0], frames.binormals[0]).dot(frames.tangents[0]) < 0 ? -1 : 1;
+
+  for (let i = 0; i <= tubularSegments; i++) {
+    const pt = curve.getPointAt(i / tubularSegments);
+    const N = frames.normals[i];
+    const B = frames.binormals[i];
+    for (let k = 0; k < radialSegments; k++) {
+      const theta = (k / radialSegments) * Math.PI * 2;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta) * flipSign;
+      pos.push(
+        pt.x + (N.x * cosT + B.x * sinT) * radius,
+        pt.y + (N.y * cosT + B.y * sinT) * radius,
+        pt.z + (N.z * cosT + B.z * sinT) * radius
+      );
+    }
+  }
+
+  const pEnd = curve.getPointAt(1);
+  const endCenterIdx = 1 + (tubularSegments + 1) * radialSegments;
+  pos.push(pEnd.x, pEnd.y, pEnd.z);
+
+  for (let i = 0; i < tubularSegments; i++) {
+    for (let k = 0; k < radialSegments; k++) {
+      const kNext = (k + 1) % radialSegments;
+      const a = 1 + i * radialSegments + k;
+      const b = 1 + (i + 1) * radialSegments + k;
+      const c = 1 + (i + 1) * radialSegments + kNext;
+      const d = 1 + i * radialSegments + kNext;
+      idx.push(a, d, c, a, c, b);
+    }
+  }
+
+  for (let k = 0; k < radialSegments; k++) {
+    const kNext = (k + 1) % radialSegments;
+    const a0 = 1 + k;
+    const d0 = 1 + kNext;
+    idx.push(0, d0, a0);
+
+    const bEnd = 1 + tubularSegments * radialSegments + k;
+    const cEnd = 1 + tubularSegments * radialSegments + kNext;
+    idx.push(endCenterIdx, bEnd, cEnd);
+  }
+
+  return buildOccluderTemplate(pos, idx);
+}
+
+function applyBoxWorldUVs(
+  geo: THREE.BoxGeometry,
+  w: number,
+  h: number,
+  d: number,
+  tileW: number,
+  tileH = tileW,
+  cx = 0,
+  cy = 0,
+  cz = 0
+): THREE.BoxGeometry {
+  const uvAttr = geo.getAttribute('uv');
+  if (!uvAttr) return geo;
+  const faceDims: Array<[number, number, number, number]> = [
+    [d, h, cz - d * 0.5, cy - h * 0.5], // +X
+    [d, h, cz - d * 0.5, cy - h * 0.5], // -X
+    [w, d, cx - w * 0.5, cz - d * 0.5], // +Y
+    [w, d, cx - w * 0.5, cz - d * 0.5], // -Y
+    [w, h, cx - w * 0.5, cy - h * 0.5], // +Z
+    [w, h, cx - w * 0.5, cy - h * 0.5], // -Z
+  ];
+  for (let f = 0; f < 6; f++) {
+    const [fw, fh, ox, oy] = faceDims[f];
+    const base = f * 4;
+    const uOff = ox / tileW;
+    const vOff = oy / tileH;
+    for (let i = 0; i < 4; i++) {
+      const idx = base + i;
+      const u = uvAttr.getX(idx);
+      const v = uvAttr.getY(idx);
+      uvAttr.setXY(idx, (u * fw) / tileW + uOff, (v * fh) / tileH + vOff);
+    }
+  }
+  uvAttr.needsUpdate = true;
+  return geo;
+}
+
+function hash2D(ix: number, iy: number, seed = 1): number {
+  let n = (ix * 374761393 + iy * 668265263 + seed * 1442695041) | 0;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
 function buildHullPlateTextures(): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
@@ -394,6 +505,424 @@ function buildHullPlateTextures(): {
     map: makeColorTex(c, 1, 1),
     bumpMap: makeBumpTex(b, 1, 1),
   };
+}
+
+function buildWhiteSteelPlateTextures(maxAniso: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const [c, ctx] = makeCanvas(size, size);
+  const [b, bCtx] = makeCanvas(size, size);
+  const [r, rCtx] = makeCanvas(size, size);
+
+  ctx.fillStyle = '#ded9ce';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#7c7c7c';
+  rCtx.fillRect(0, 0, size, size);
+
+  const rows = 4;
+  const rowH = size / rows;
+  const plateW = size / 2;
+
+  for (let row = 0; row < rows; row++) {
+    const y = row * rowH;
+    const offset = (row % 2) * (plateW * 0.5);
+
+    for (let p = -1; p < 3; p++) {
+      const px = p * plateW + offset;
+      const tone = (hash2D(p + 10, row, 17) - 0.5) * 14;
+      const baseR = Math.round(224 + tone);
+      const baseG = Math.round(220 + tone);
+      const baseB = Math.round(210 + tone * 0.9);
+      ctx.fillStyle = `rgb(${baseR}, ${baseG}, ${baseB})`;
+      ctx.fillRect(px, y, plateW, rowH);
+
+      const roughTone = Math.round(118 + (hash2D(p + 20, row, 31) - 0.5) * 26);
+      rCtx.fillStyle = `rgb(${roughTone}, ${roughTone}, ${roughTone})`;
+      rCtx.fillRect(px, y, plateW, rowH);
+
+      const bumpBase = Math.round(128 + (hash2D(p + 30, row, 43) - 0.5) * 10);
+      bCtx.fillStyle = `rgb(${bumpBase}, ${bumpBase}, ${bumpBase})`;
+      bCtx.fillRect(px, y, plateW, rowH);
+    }
+
+    // Rolled horizontal steel brush grain & subtle weathered streaks
+    for (let sy = 4; sy < rowH - 4; sy += 2) {
+      const hVal = hash2D(row, sy, 91);
+      const alpha = 0.025 + hVal * 0.045;
+      ctx.fillStyle = hVal > 0.5 ? `rgba(255,255,252,${alpha})` : `rgba(110,116,126,${alpha * 0.9})`;
+      ctx.fillRect(0, y + sy, size, 1);
+
+      const bVal = hVal > 0.5 ? 136 : 120;
+      bCtx.fillStyle = `rgb(${bVal}, ${bVal}, ${bVal})`;
+      bCtx.fillRect(0, y + sy, size, 1);
+
+      const rVal = hVal > 0.5 ? 98 : 138;
+      rCtx.fillStyle = `rgba(${rVal}, ${rVal}, ${rVal}, 0.35)`;
+      rCtx.fillRect(0, y + sy, size, 1);
+    }
+
+    // Horizontal plate lap seam + highlight lip + subtle soot/salt drip beneath
+    const dripGrad = ctx.createLinearGradient(0, y + 2, 0, y + 22);
+    dripGrad.addColorStop(0, 'rgba(65, 72, 82, 0.16)');
+    dripGrad.addColorStop(1, 'rgba(65, 72, 82, 0)');
+    ctx.fillStyle = dripGrad;
+    ctx.fillRect(0, y + 2, size, 20);
+
+    ctx.fillStyle = 'rgba(44, 52, 62, 0.42)';
+    ctx.fillRect(0, y, size, 3);
+    ctx.fillStyle = 'rgba(255, 255, 250, 0.58)';
+    ctx.fillRect(0, y + 3, size, 2);
+
+    bCtx.fillStyle = '#404040';
+    bCtx.fillRect(0, y, size, 3);
+    bCtx.fillStyle = '#a2a2a2';
+    bCtx.fillRect(0, y + 3, size, 2);
+
+    rCtx.fillStyle = '#c8c8c8';
+    rCtx.fillRect(0, y, size, 4);
+
+    // Vertical butt-straps & perimeter rivet rows
+    for (let x = offset; x < size + plateW; x += plateW) {
+      const vx = ((x % size) + size) % size;
+      ctx.fillStyle = 'rgba(48, 56, 66, 0.36)';
+      ctx.fillRect(vx, y, 3, rowH);
+      ctx.fillStyle = 'rgba(255, 255, 250, 0.46)';
+      ctx.fillRect(vx + 3, y, 2, rowH);
+
+      bCtx.fillStyle = '#484848';
+      bCtx.fillRect(vx, y, 3, rowH);
+      bCtx.fillStyle = '#9c9c9c';
+      bCtx.fillRect(vx + 3, y, 2, rowH);
+
+      rCtx.fillStyle = '#c0c0c0';
+      rCtx.fillRect(vx, y, 4, rowH);
+
+      // Vertical rivet columns flanking butt joint
+      for (let ry = y + 10; ry < y + rowH - 6; ry += 16) {
+        for (const dx of [-8, 10]) {
+          const rx = ((vx + dx) % size + size) % size;
+          ctx.fillStyle = 'rgba(60, 68, 78, 0.38)';
+          ctx.beginPath();
+          ctx.arc(rx, ry + 1, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(252, 250, 244, 0.85)';
+          ctx.beginPath();
+          ctx.arc(rx, ry, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+
+          bCtx.fillStyle = '#dedede';
+          bCtx.beginPath();
+          bCtx.arc(rx, ry, 2.3, 0, Math.PI * 2);
+          bCtx.fill();
+
+          rCtx.fillStyle = '#626262';
+          rCtx.beginPath();
+          rCtx.arc(rx, ry, 2.2, 0, Math.PI * 2);
+          rCtx.fill();
+        }
+      }
+    }
+
+    // Horizontal top & bottom plate rivets
+    for (let rx = 12; rx < size; rx += 16) {
+      for (const dy of [10, rowH - 9]) {
+        const ry = y + dy;
+        ctx.fillStyle = 'rgba(60, 68, 78, 0.35)';
+        ctx.beginPath();
+        ctx.arc(rx, ry + 1, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(252, 250, 244, 0.82)';
+        ctx.beginPath();
+        ctx.arc(rx, ry, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+
+        bCtx.fillStyle = '#dcdcdc';
+        bCtx.beginPath();
+        bCtx.arc(rx, ry, 2.2, 0, Math.PI * 2);
+        bCtx.fill();
+
+        rCtx.fillStyle = '#646464';
+        rCtx.beginPath();
+        rCtx.arc(rx, ry, 2.1, 0, Math.PI * 2);
+        rCtx.fill();
+      }
+    }
+  }
+
+  const map = makeColorTex(c, 1, 1);
+  const bumpMap = makeBumpTex(b, 1, 1);
+  const roughnessMap = makeBumpTex(r, 1, 1);
+  map.anisotropy = maxAniso;
+  bumpMap.anisotropy = maxAniso;
+  roughnessMap.anisotropy = maxAniso;
+  return { map, bumpMap, roughnessMap };
+}
+
+function buildInteriorWallpaperTextures(maxAniso: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const [c, ctx] = makeCanvas(size, size);
+  const [b, bCtx] = makeCanvas(size, size);
+  const [r, rCtx] = makeCanvas(size, size);
+
+  // Warm Edwardian champagne-ivory damask ground
+  ctx.fillStyle = '#dfd3b6';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#767676';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#d4d4d4';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Vertical Regency silk stripes (8 columns across 512px)
+  const stripeW = size / 8;
+  for (let i = 0; i < 8; i++) {
+    const sx = i * stripeW;
+    if (i % 2 === 0) {
+      ctx.fillStyle = '#e7ddc2';
+      ctx.fillRect(sx, 0, stripeW, size);
+      rCtx.fillStyle = '#9e9e9e';
+      rCtx.fillRect(sx, 0, stripeW, size);
+      bCtx.fillStyle = '#828282';
+      bCtx.fillRect(sx, 0, stripeW, size);
+    }
+    // Fine sage-gold pinstripe edging
+    ctx.fillStyle = 'rgba(166, 146, 98, 0.34)';
+    ctx.fillRect(sx, 0, 2, size);
+    ctx.fillRect(sx + stripeW - 2, 0, 2, size);
+    bCtx.fillStyle = '#969696';
+    bCtx.fillRect(sx, 0, 2, size);
+  }
+
+  // Subtle woven linen fabric crosshatch
+  for (let i = 0; i < size; i += 4) {
+    const tone = (hash2D(i, 7, 55) - 0.5) * 14;
+    ctx.fillStyle = tone > 0 ? 'rgba(255,248,232,0.06)' : 'rgba(110,92,62,0.05)';
+    ctx.fillRect(i, 0, 1, size);
+    ctx.fillRect(0, i, size, 1);
+
+    const bv = Math.round(120 + tone);
+    bCtx.fillStyle = `rgba(${bv},${bv},${bv},0.28)`;
+    bCtx.fillRect(i, 0, 2, size);
+    bCtx.fillRect(0, i, size, 2);
+  }
+
+  // Helper drawing a symmetric Edwardian acanthus & medallion damask motif
+  const drawDamaskMotif = (
+    targetCtx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scale: number,
+    fillMain: string,
+    strokeAccent: string
+  ) => {
+    targetCtx.save();
+    targetCtx.translate(cx, cy);
+    targetCtx.scale(scale, scale);
+
+    // Outer ogee diamond trellis frame
+    targetCtx.strokeStyle = strokeAccent;
+    targetCtx.lineWidth = 3.2;
+    targetCtx.beginPath();
+    targetCtx.moveTo(0, -64);
+    targetCtx.bezierCurveTo(22, -40, 48, -24, 52, 0);
+    targetCtx.bezierCurveTo(48, 24, 22, 40, 0, 64);
+    targetCtx.bezierCurveTo(-22, 40, -48, 24, -52, 0);
+    targetCtx.bezierCurveTo(-48, -24, -22, -40, 0, -64);
+    targetCtx.closePath();
+    targetCtx.stroke();
+
+    // Four symmetric acanthus scroll fronds
+    targetCtx.fillStyle = fillMain;
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        targetCtx.save();
+        targetCtx.scale(sx, sy);
+        targetCtx.beginPath();
+        targetCtx.moveTo(0, -4);
+        targetCtx.bezierCurveTo(10, -28, 34, -36, 32, -16);
+        targetCtx.bezierCurveTo(30, -4, 16, -2, 8, 0);
+        targetCtx.closePath();
+        targetCtx.fill();
+
+        targetCtx.beginPath();
+        targetCtx.moveTo(4, -14);
+        targetCtx.bezierCurveTo(16, -42, 6, -54, 0, -48);
+        targetCtx.bezierCurveTo(-2, -34, 2, -24, 4, -14);
+        targetCtx.closePath();
+        targetCtx.fill();
+        targetCtx.restore();
+      }
+    }
+
+    // Crown fleur-de-lis finial top & bottom + central rosette
+    for (const sy of [-1, 1]) {
+      targetCtx.beginPath();
+      targetCtx.moveTo(0, sy * 58);
+      targetCtx.quadraticCurveTo(11, sy * 42, 0, sy * 28);
+      targetCtx.quadraticCurveTo(-11, sy * 42, 0, sy * 58);
+      targetCtx.fill();
+    }
+    targetCtx.beginPath();
+    targetCtx.arc(0, 0, 9.5, 0, Math.PI * 2);
+    targetCtx.fill();
+
+    targetCtx.restore();
+  };
+
+  // Tile damask repeats cleanly across boundaries (staggered half-drop lattice)
+  const centers: Array<[number, number]> = [];
+  for (let gx = -128; gx <= size + 128; gx += 128) {
+    for (let gy = -128; gy <= size + 128; gy += 128) {
+      centers.push([gx, gy]);
+      centers.push([gx + 64, gy + 64]);
+    }
+  }
+  for (const [cx, cy] of centers) {
+    drawDamaskMotif(ctx, cx, cy, 0.92, 'rgba(196, 174, 126, 0.42)', 'rgba(174, 152, 102, 0.34)');
+    drawDamaskMotif(bCtx, cx, cy, 0.92, '#c0c0c0', '#a8a8a8');
+    drawDamaskMotif(rCtx, cx, cy, 0.92, '#6c6c6c', '#7e7e7e');
+  }
+
+  const map = makeColorTex(c, 1, 1);
+  const bumpMap = makeBumpTex(b, 1, 1);
+  const roughnessMap = makeBumpTex(r, 1, 1);
+  map.anisotropy = maxAniso;
+  bumpMap.anisotropy = maxAniso;
+  roughnessMap.anisotropy = maxAniso;
+  return { map, bumpMap, roughnessMap };
+}
+
+function buildPianoSheetMusicTexture(maxAniso: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 320);
+  ctx.fillStyle = '#efe4ca';
+  ctx.fillRect(0, 0, 512, 320);
+
+  // Center fold shadow & double-page framing
+  const foldGrad = ctx.createLinearGradient(242, 0, 270, 0);
+  foldGrad.addColorStop(0, 'rgba(60, 42, 22, 0)');
+  foldGrad.addColorStop(0.5, 'rgba(60, 42, 22, 0.28)');
+  foldGrad.addColorStop(1, 'rgba(60, 42, 22, 0)');
+  ctx.fillStyle = foldGrad;
+  ctx.fillRect(240, 0, 32, 320);
+
+  ctx.strokeStyle = 'rgba(110, 82, 48, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(10, 10, 492, 300);
+
+  ctx.fillStyle = '#2d2015';
+  ctx.font = 'bold 14px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText("SONGE D'AUTOMNE", 132, 34);
+  ctx.fillText('RMS TITANIC', 380, 34);
+
+  // Musical staves & notes on both pages
+  for (const pageX of [26, 274]) {
+    for (let stave = 0; stave < 4; stave++) {
+      const sy = 56 + stave * 62;
+      ctx.strokeStyle = 'rgba(42, 32, 22, 0.72)';
+      ctx.lineWidth = 1.1;
+      for (let line = 0; line < 5; line++) {
+        const ly = sy + line * 6;
+        ctx.beginPath();
+        ctx.moveTo(pageX, ly);
+        ctx.lineTo(pageX + 210, ly);
+        ctx.stroke();
+      }
+      for (let bar = 0; bar <= 3; bar++) {
+        const bx = pageX + bar * 70;
+        ctx.beginPath();
+        ctx.moveTo(bx, sy);
+        ctx.lineTo(bx, sy + 24);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#1f160f';
+      for (let n = 0; n < 12; n++) {
+        const nx = pageX + 12 + n * 16.5;
+        const ny = sy + ((n * 7 + stave * 5) % 9) * 3;
+        ctx.beginPath();
+        ctx.ellipse(nx, ny, 3.3, 2.3, -0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(nx + 2.4, ny - 15, 1.3, 15);
+      }
+    }
+  }
+
+  const tex = makeColorTex(c, 1, 1);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+function buildPianoRugTexture(maxAniso: number): THREE.CanvasTexture {
+  const size = 512;
+  const [c, ctx] = makeCanvas(size, size);
+
+  // Rich Edwardian Persian crimson field
+  ctx.fillStyle = '#5e1319';
+  ctx.fillRect(0, 0, size, size);
+
+  // Navy outer guard stripe & gold trim borders
+  ctx.strokeStyle = '#182236';
+  ctx.lineWidth = 52;
+  ctx.strokeRect(26, 26, size - 52, size - 52);
+  ctx.strokeStyle = '#c89b4b';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(54, 54, size - 108, size - 108);
+  ctx.lineWidth = 3;
+  ctx.strokeRect(14, 14, size - 28, size - 28);
+  ctx.strokeRect(68, 68, size - 136, size - 136);
+
+  // Repeating border florets
+  ctx.fillStyle = '#d3a959';
+  for (let p = 32; p <= size - 32; p += 32) {
+    for (const [bx, by] of [
+      [p, 30],
+      [p, size - 30],
+      [30, p],
+      [size - 30, p],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(bx, by, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Central diamond medallion
+  ctx.save();
+  ctx.translate(size * 0.5, size * 0.5);
+  ctx.fillStyle = '#1b263b';
+  ctx.strokeStyle = '#cfa352';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(0, -116);
+  ctx.lineTo(116, 0);
+  ctx.lineTo(0, 116);
+  ctx.lineTo(-116, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#751c24';
+  ctx.beginPath();
+  ctx.moveTo(0, -68);
+  ctx.lineTo(68, 0);
+  ctx.lineTo(0, 68);
+  ctx.lineTo(-68, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  const tex = makeColorTex(c, 1, 1);
+  tex.anisotropy = maxAniso;
+  return tex;
 }
 
 function buildTimberPlankTextures(): {
@@ -662,9 +1191,21 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     return t;
   };
 
+  const texAniso = mats.lobbyMarble.map?.anisotropy ?? 4;
+
   const hullPlateTex = buildHullPlateTextures();
   regTex(hullPlateTex.map);
   regTex(hullPlateTex.bumpMap);
+
+  const whiteSteelTex = buildWhiteSteelPlateTextures(texAniso);
+  regTex(whiteSteelTex.map);
+  regTex(whiteSteelTex.bumpMap);
+  regTex(whiteSteelTex.roughnessMap);
+
+  const wallpaperTex = buildInteriorWallpaperTextures(texAniso);
+  regTex(wallpaperTex.map);
+  regTex(wallpaperTex.bumpMap);
+  regTex(wallpaperTex.roughnessMap);
 
   const plankTex = buildTimberPlankTextures();
   regTex(plankTex.map);
@@ -693,9 +1234,13 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   const superstructureWhiteMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd9d5ca,
-      roughness: 0.58,
-      metalness: 0.14,
+      map: whiteSteelTex.map,
+      bumpMap: whiteSteelTex.bumpMap,
+      bumpScale: 1.65,
+      roughnessMap: whiteSteelTex.roughnessMap,
+      color: 0xf7f4ec,
+      roughness: 0.72,
+      metalness: 0.34,
       emissive: 0x161a20,
       emissiveIntensity: 0.22,
     })
@@ -753,6 +1298,20 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     })
   );
 
+  const interiorWallpaperMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: wallpaperTex.map,
+      bumpMap: wallpaperTex.bumpMap,
+      bumpScale: 1.1,
+      roughnessMap: wallpaperTex.roughnessMap,
+      color: 0xfaf5e8,
+      roughness: 0.88,
+      metalness: 0.04,
+      emissive: 0x221b11,
+      emissiveIntensity: 0.22,
+    })
+  );
+
   const interiorTileFloorMat = regMat(
     new THREE.MeshStandardMaterial({
       map: mats.lobbyMarble.map,
@@ -802,6 +1361,17 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   );
 
   const shipWarmWindowMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffdfa8,
+      emissive: 0xffb85c,
+      emissiveIntensity: 2.15,
+      roughness: 0.22,
+      metalness: 0.1,
+    })
+  );
+
+  // Dedicated shore-powered lamp/window material for Pier 54 so ship power loss does not darken the pier
+  const pierWarmLampMat = regMat(
     new THREE.MeshStandardMaterial({
       color: 0xffdfa8,
       emissive: 0xffb85c,
@@ -887,6 +1457,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   const surfaceOccluders: StaticOccluderRecord[] = [];
   const interiorOccluders: StaticOccluderRecord[] = [];
   const interiorLights: ConeLightData[] = [];
+  const shoreLights: ConeLightData[] = [];
   const colliders: CollisionBox[] = [];
   const lightAnchors: LightAnchor[] = [];
   const skyObstacles: CollisionBox[] = [];
@@ -951,7 +1522,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     sz = 1,
     rx = 0,
     ry = 0,
-    rz = 0
+    rz = 0,
+    addInteriorMoonlight = false
   ) => {
     _casterDummy.position.set(cx, cy, cz);
     _casterDummy.rotation.set(rx, ry, rz);
@@ -962,10 +1534,24 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     if (addMoonlightCaster) {
       shadowCasters.push(caster);
     }
+    if (addInteriorMoonlight) {
+      interiorShadowCasters.push(caster);
+    }
     if (targetArray) {
       targetArray.push(buildStaticOccluderRecord(caster));
     }
   };
+
+  const titanicConeLights: Array<{
+    data: ConeLightData;
+    baseIntensity: number;
+    offset: number;
+  }> = [];
+  const titanicLightAnchors: Array<{
+    anchor: LightAnchor;
+    baseIntensity: number;
+    offset: number;
+  }> = [];
 
   // Helper adding cone light + PointLight anchor for Titanic interior spaces
   const addInteriorConeLight = (
@@ -986,7 +1572,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   ) => {
     const dir = new THREE.Vector3(dx, dy, dz).normalize();
     const outerRad = THREE.MathUtils.degToRad(outerDeg);
-    interiorLights.push({
+    const coneData: ConeLightData = {
       id,
       origin: new THREE.Vector3(wx, wy, wz),
       direction: dir,
@@ -997,9 +1583,16 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       color,
       intensity,
       isUnderground: false,
+    };
+    const circuitOffset = Math.abs(phase * 0.19) % 0.22;
+    interiorLights.push(coneData);
+    titanicConeLights.push({
+      data: coneData,
+      baseIntensity: intensity,
+      offset: circuitOffset,
     });
     if (pointIntensity > 0) {
-      lightAnchors.push({
+      const anchor: LightAnchor = {
         worldPos: new THREE.Vector3(wx, wy - 0.35, wz),
         color,
         baseIntensity: pointIntensity,
@@ -1009,6 +1602,12 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
         isUnderground: false,
         hotelKey: 'titanic_interior',
         hasConeShadow: true,
+      };
+      lightAnchors.push(anchor);
+      titanicLightAnchors.push({
+        anchor,
+        baseIntensity: pointIntensity,
+        offset: circuitOffset,
       });
     }
   };
@@ -1035,6 +1634,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   rampMesh.position.set(13.0, 0.025, 106.75);
   rampMesh.rotation.x = -Math.atan2(0.11, 3.5);
   pierGroup.add(rampMesh);
+  pushBoxOccluder(surfaceOccluders, true, 13.0, 0.025, 106.75, 9.0, 0.17, 1.8, -Math.atan2(0.11, 3.5), 0, 0);
 
   const pierLen = PIER_MAX_Z - 108.5;
   const pierDeckGeo = regGeo(new THREE.BoxGeometry(18.0, 0.42, pierLen));
@@ -1042,6 +1642,16 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   pierDeckMesh.position.set(13.0, PIER_DECK_Y - 0.21, 108.5 + pierLen * 0.5);
   pierDeckMesh.receiveShadow = true;
   pierGroup.add(pierDeckMesh);
+  pushBoxOccluder(
+    surfaceOccluders,
+    true,
+    13.0,
+    PIER_DECK_Y - 0.21,
+    108.5 + pierLen * 0.5,
+    9.0,
+    0.21,
+    pierLen * 0.5
+  );
 
   const pierSkirtGeo = regGeo(new THREE.BoxGeometry(17.4, 2.2, PIER_MAX_Z - PIER_MIN_Z - 1.0));
   const pierSkirtMesh = new THREE.Mesh(pierSkirtGeo, creosotePileMat);
@@ -1065,6 +1675,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   const pileInst = new THREE.InstancedMesh(pileGeo, creosotePileMat, pileRows * pileXs.length);
   const capGeo = regGeo(new THREE.BoxGeometry(18.3, 0.34, 0.44));
   const capInst = new THREE.InstancedMesh(capGeo, creosotePileMat, pileRows);
+  const pierPileTemplate = createClosedPrismOccluderTemplate(0.26, 0.26, 2.4, 8);
   const dummy = new THREE.Object3D();
   let pIdx = 0;
   for (let r = 0; r < pileRows; r++) {
@@ -1073,10 +1684,14 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     capInst.setMatrixAt(r, dummy.matrix);
+    pushBoxOccluder(surfaceOccluders, true, 13.0, -0.35, pz, 9.15, 0.17, 0.22);
     for (let c = 0; c < pileXs.length; c++) {
       dummy.position.set(pileXs[c], -2.6, pz);
       dummy.updateMatrix();
       pileInst.setMatrixAt(pIdx++, dummy.matrix);
+      if (c === 0 || c === pileXs.length - 1) {
+        pushTemplateOccluder(pierPileTemplate, surfaceOccluders, true, pileXs[c], -1.4, pz);
+      }
     }
   }
   pierGroup.add(pileInst, capInst);
@@ -1090,6 +1705,9 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   const endCurb = new THREE.Mesh(regGeo(new THREE.BoxGeometry(18.0, 0.28, 0.5)), creosotePileMat);
   endCurb.position.set(13.0, PIER_DECK_Y + 0.14, PIER_MAX_Z - 0.25);
   pierGroup.add(westCurb, eastCurb, endCurb);
+  pushBoxOccluder(surfaceOccluders, true, 4.22, PIER_DECK_Y + 0.12, 108.5 + pierLen * 0.5, 0.225, 0.12, pierLen * 0.5);
+  pushBoxOccluder(surfaceOccluders, true, 21.78, PIER_DECK_Y + 0.12, 108.5 + pierLen * 0.5, 0.225, 0.12, pierLen * 0.5);
+  pushBoxOccluder(surfaceOccluders, true, 13.0, PIER_DECK_Y + 0.14, PIER_MAX_Z - 0.25, 9.0, 0.14, 0.25);
 
   // West pier railings segmented cleanly around the two Boarding Ramp & Bridge openings
   // Gap 1: [176.2, 194.2], Gap 2: [216.2, 234.2]
@@ -1121,16 +1739,19 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     postInst.setMatrixAt(rpIdx++, dummy.matrix);
+    pushBoxOccluder(surfaceOccluders, true, 21.82, PIER_DECK_Y + 0.54, pz, 0.06, 0.54, 0.06);
   }
   for (const pz of westPostZs) {
     dummy.position.set(4.18, PIER_DECK_Y + 0.54, pz);
     dummy.updateMatrix();
     postInst.setMatrixAt(rpIdx++, dummy.matrix);
+    pushBoxOccluder(surfaceOccluders, true, 4.18, PIER_DECK_Y + 0.54, pz, 0.06, 0.54, 0.06);
   }
   for (let px = 6.5; px <= 19.5; px += 3.25) {
     dummy.position.set(px, PIER_DECK_Y + 0.54, PIER_MAX_Z - 0.18);
     dummy.updateMatrix();
     postInst.setMatrixAt(rpIdx++, dummy.matrix);
+    pushBoxOccluder(surfaceOccluders, true, px, PIER_DECK_Y + 0.54, PIER_MAX_Z - 0.18, 0.06, 0.54, 0.06);
   }
   pierGroup.add(postInst);
 
@@ -1142,6 +1763,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       const bar = new THREE.Mesh(barGeo, pierIronMat);
       bar.position.set(4.18, ry, (zA + zB) * 0.5);
       pierGroup.add(bar);
+      pushBoxOccluder(surfaceOccluders, true, 4.18, ry, (zA + zB) * 0.5, 0.04, 0.04, segLen * 0.5);
     }
     colliders.push({
       minX: 3.85,
@@ -1157,12 +1779,23 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     const bar = new THREE.Mesh(eastRailGeo, pierIronMat);
     bar.position.set(21.82, ry, (PIER_MIN_Z + PIER_MAX_Z) * 0.5);
     pierGroup.add(bar);
+    pushBoxOccluder(
+      surfaceOccluders,
+      true,
+      21.82,
+      ry,
+      (PIER_MIN_Z + PIER_MAX_Z) * 0.5,
+      0.04,
+      0.04,
+      (PIER_MAX_Z - PIER_MIN_Z - 0.4) * 0.5
+    );
   }
   const railEndGeo = regGeo(new THREE.BoxGeometry(17.7, 0.08, 0.08));
   for (const ry of [PIER_DECK_Y + 0.55, PIER_DECK_Y + 1.04]) {
     const bar = new THREE.Mesh(railEndGeo, pierIronMat);
     bar.position.set(13.0, ry, PIER_MAX_Z - 0.18);
     pierGroup.add(bar);
+    pushBoxOccluder(surfaceOccluders, true, 13.0, ry, PIER_MAX_Z - 0.18, 8.85, 0.04, 0.04);
   }
   colliders.push(
     { minX: 21.5, maxX: 22.15, minZ: PIER_MIN_Z, maxZ: PIER_MAX_Z + 0.2, minY: -0.5, maxY: 2.3 },
@@ -1195,6 +1828,16 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   );
   shedCornice.position.set(shedX, PIER_DECK_Y + shedH + 0.25, shedZ);
   pierGroup.add(shedCornice);
+  pushBoxOccluder(
+    surfaceOccluders,
+    true,
+    shedX,
+    PIER_DECK_Y + shedH + 0.25,
+    shedZ,
+    (shedW + 0.5) * 0.5,
+    0.25,
+    (shedD + 0.5) * 0.5
+  );
 
   const shedRoofLower = new THREE.Mesh(
     regGeo(new THREE.BoxGeometry(shedW + 0.2, 2.2, shedD - 1.2)),
@@ -1203,7 +1846,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   shedRoofLower.position.set(shedX, PIER_DECK_Y + shedH + 1.5, shedZ);
   const shedClerestory = new THREE.Mesh(
     regGeo(new THREE.BoxGeometry(4.4, 1.8, shedD - 4.0)),
-    shipWarmWindowMat
+    pierWarmLampMat
   );
   shedClerestory.position.set(shedX, PIER_DECK_Y + shedH + 3.1, shedZ);
   const shedRoofCap = new THREE.Mesh(
@@ -1212,15 +1855,45 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   );
   shedRoofCap.position.set(shedX, PIER_DECK_Y + shedH + 4.15, shedZ);
   pierGroup.add(shedRoofLower, shedClerestory, shedRoofCap);
+  pushBoxOccluder(
+    surfaceOccluders,
+    true,
+    shedX,
+    PIER_DECK_Y + shedH + 3.1,
+    shedZ,
+    2.2,
+    0.9,
+    (shedD - 4.0) * 0.5
+  );
+  pushBoxOccluder(
+    surfaceOccluders,
+    true,
+    shedX,
+    PIER_DECK_Y + shedH + 4.15,
+    shedZ,
+    2.45,
+    0.275,
+    (shedD - 3.6) * 0.5
+  );
 
   const bayGeo = regGeo(new THREE.BoxGeometry(0.18, 4.4, 5.2));
   const bayFrameGeo = regGeo(new THREE.BoxGeometry(0.28, 4.9, 5.8));
   for (let bz = 122; bz <= 178; bz += 14) {
     const frame = new THREE.Mesh(bayFrameGeo, pierLimestoneMat);
     frame.position.set(shedX - shedW * 0.5 - 0.05, PIER_DECK_Y + 2.45, bz);
-    const pane = new THREE.Mesh(bayGeo, shipWarmWindowMat);
+    const pane = new THREE.Mesh(bayGeo, pierWarmLampMat);
     pane.position.set(shedX - shedW * 0.5 - 0.12, PIER_DECK_Y + 2.35, bz);
     pierGroup.add(frame, pane);
+    pushBoxOccluder(
+      surfaceOccluders,
+      true,
+      shedX - shedW * 0.5 - 0.05,
+      PIER_DECK_Y + 2.45,
+      bz,
+      0.14,
+      2.45,
+      2.9
+    );
   }
   const pierSignTex = regTex(
     buildPierSignTexture('PIER 54 · WHITE STAR LINE', 'RMS TITANIC · NORTH ATLANTIC BERTH')
@@ -1285,7 +1958,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   // Bollards
   const bollardBaseGeo = regGeo(new THREE.BoxGeometry(0.76, 0.16, 1.25));
   const bollardHornGeo = regGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.55, 10));
-  const bollardZs = [118, 140, 168, 198, 228, 258, 290, 322, 354, 384];
+  const bollardHornTemplate = createClosedPrismOccluderTemplate(0.18, 0.22, 0.55, 8);
+  const bollardZs = [118, 140, 168, 198, 240, 258, 290, 322, 354, 384];
   for (const bz of bollardZs) {
     const bBase = new THREE.Mesh(bollardBaseGeo, pierIronMat);
     bBase.position.set(4.95, PIER_DECK_Y + 0.08, bz);
@@ -1294,20 +1968,41 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     const h2 = new THREE.Mesh(bollardHornGeo, pierIronMat);
     h2.position.set(4.95, PIER_DECK_Y + 0.36, bz + 0.28);
     pierGroup.add(bBase, h1, h2);
+    pushBoxOccluder(surfaceOccluders, true, 4.95, PIER_DECK_Y + 0.08, bz, 0.38, 0.08, 0.625);
+    pushTemplateOccluder(bollardHornTemplate, surfaceOccluders, true, 4.95, PIER_DECK_Y + 0.36, bz - 0.28);
+    pushTemplateOccluder(bollardHornTemplate, surfaceOccluders, true, 4.95, PIER_DECK_Y + 0.36, bz + 0.28);
   }
 
   // Maritime Lamp Standards down Pier 54
   const lampPostGeo = regGeo(new THREE.CylinderGeometry(0.08, 0.14, 4.2, 8));
+  const lampPostTemplate = createClosedPrismOccluderTemplate(0.08, 0.14, 4.2, 8);
   const lampGlobeGeo = regGeo(new THREE.SphereGeometry(0.28, 10, 8));
   const lampZs = [114, 152, 190, 228, 266, 304, 342, 382];
+  const shoreLightSpecs: Array<{
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    dx: number;
+    dy: number;
+    dz: number;
+    innerDeg: number;
+    outerDeg: number;
+    range: number;
+    color: number;
+    intensity: number;
+    skipSamePole?: boolean;
+  }> = [];
+
   for (let i = 0; i < lampZs.length; i++) {
     const lz = lampZs[i];
     const lx = lz <= 236 ? 11.6 : 19.6;
     const pole = new THREE.Mesh(lampPostGeo, pierIronMat);
     pole.position.set(lx, PIER_DECK_Y + 2.1, lz);
-    const globe = new THREE.Mesh(lampGlobeGeo, shipWarmWindowMat);
+    const globe = new THREE.Mesh(lampGlobeGeo, pierWarmLampMat);
     globe.position.set(lx, PIER_DECK_Y + 4.35, lz);
     pierGroup.add(pole, globe);
+    pushTemplateOccluder(lampPostTemplate, surfaceOccluders, true, lx, PIER_DECK_Y + 2.1, lz);
     lightAnchors.push({
       worldPos: new THREE.Vector3(lx, PIER_DECK_Y + 4.3, lz),
       color: 0xffc670,
@@ -1316,6 +2011,23 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       decay: 1.55,
       phase: i * 1.1,
       isUnderground: false,
+      hasConeShadow: true,
+      isShoreLight: true,
+    });
+    shoreLightSpecs.push({
+      id: `pier_lamp_${i}`,
+      x: lx,
+      y: PIER_DECK_Y + 4.3,
+      z: lz,
+      dx: 0,
+      dy: -1,
+      dz: 0,
+      innerDeg: 72,
+      outerDeg: 152,
+      range: 32,
+      color: 0xffc670,
+      intensity: 0.13,
+      skipSamePole: true,
     });
   }
 
@@ -1334,6 +2046,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     crate.position.set(cx, PIER_DECK_Y + h * 0.5, cz);
     crate.rotation.y = ry;
     pierGroup.add(crate);
+    pushBoxOccluder(surfaceOccluders, true, cx, PIER_DECK_Y + h * 0.5, cz, w * 0.5, h * 0.5, d * 0.5, 0, ry, 0);
     colliders.push({
       minX: cx - w * 0.55,
       maxX: cx + w * 0.55,
@@ -1349,6 +2062,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     const camel = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.15, 0.85, 14.0)), creosotePileMat);
     camel.position.set(2.85, WATER_LEVEL_Y + 0.12, fz);
     pierGroup.add(camel);
+    pushBoxOccluder(surfaceOccluders, true, 2.85, WATER_LEVEL_Y + 0.12, fz, 0.575, 0.425, 7.0);
   }
 
   // =========================================================================
@@ -1561,6 +2275,18 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   );
   bForeRamp.position.set(0, (B_DECK_Y + wellFJoinY) * 0.5 - 0.13, -64.75);
   bForeRamp.rotation.x = Math.atan2(bForeRise, bForeRampLen);
+  pushSharedBoxOccluder(
+    true,
+    TITANIC_CENTER_X,
+    (B_DECK_Y + wellFJoinY) * 0.5 - 0.13,
+    TITANIC_CENTER_Z - 64.75,
+    11.3,
+    0.13,
+    (Math.hypot(bForeRampLen, bForeRise) + 0.1) * 0.5,
+    Math.atan2(bForeRise, bForeRampLen),
+    0,
+    0
+  );
 
   // Aft Main Weather Deck (s = +64 .. +81.5) + Transition Ramp from B-Deck Aft (s = +59.5, y=11.45)
   const aftJoinY = hullDeckTopY(64.0) + 0.12;
@@ -1572,6 +2298,18 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   );
   bAftRamp.position.set(0, (B_DECK_Y + aftJoinY) * 0.5 - 0.13, 61.75);
   bAftRamp.rotation.x = -Math.atan2(bAftRise, bAftRampLen);
+  pushSharedBoxOccluder(
+    true,
+    TITANIC_CENTER_X,
+    (B_DECK_Y + aftJoinY) * 0.5 - 0.13,
+    TITANIC_CENTER_Z + 61.75,
+    11.3,
+    0.13,
+    (Math.hypot(bAftRampLen, bAftRise) + 0.1) * 0.5,
+    -Math.atan2(bAftRise, bAftRampLen),
+    0,
+    0
+  );
   const teakWellMidA = new THREE.Mesh(
     regGeo(buildConformingDeckGeo(64.0, 81.5, 6, 0.45, 0.12, 0.22)),
     shipTeakMat
@@ -1663,7 +2401,13 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     h: number,
     d: number
   ): THREE.Mesh => {
-    const m = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w, h, d)), mat);
+    const boxGeo = new THREE.BoxGeometry(w, h, d);
+    if (mat === superstructureWhiteMat) {
+      applyBoxWorldUVs(boxGeo, w, h, d, 3.2, 3.2, sx, y, s);
+    } else if (mat === interiorWallpaperMat) {
+      applyBoxWorldUVs(boxGeo, w, h, d, 1.6, 1.6, sx, y, s);
+    }
+    const m = new THREE.Mesh(regGeo(boxGeo), mat);
     m.position.set(sx, y, s);
     shipGroup.add(m);
     return m;
@@ -1734,15 +2478,19 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     addShipBox(interiorWallCreamMat, side * 12.6, B_DECK_Y - 0.30, -29.25, 2.0, 0.12, 66.0);
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 12.85, B_DECK_Y - 0.17, TITANIC_CENTER_Z - 29.25, 1.25, 0.17, 33.25);
   }
-  // B-Deck Fore Promenade Ceiling Soffit covering C-Deck Forward Cabin Wing (s = -62.0 .. -44.0)
+  // B-Deck Fore Promenade Ceiling Soffit covering C-Deck Forward Cabin Wing (s = -62.6 .. -44.0, overlapping bowSlice2)
   addShipBox(interiorWallCreamMat, 0, B_DECK_Y - 0.30, -53.0, 24.0, 0.12, 18.0);
-  pushSharedBoxOccluder(true, TITANIC_CENTER_X, B_DECK_Y - 0.17, TITANIC_CENTER_Z - 53.0, 12.0, 0.17, 9.0);
+  pushSharedBoxOccluder(true, TITANIC_CENTER_X, B_DECK_Y - 0.17, TITANIC_CENTER_Z - 53.3, 12.0, 0.17, 9.3);
 
   // Aft B-Deck Cross-Hall (s = +2.0 .. +8.0, 6m deep) + Wide Port/Stbd Promenades (3.2m wide) + Stern Terrace (s = +52.5..+59.5)
   addShipBox(shipTeakMat, 0, B_DECK_Y - 0.13, 5.0, 24.0, 0.26, 6.0);
+  pushSharedBoxOccluder(true, TITANIC_CENTER_X, B_DECK_Y - 0.13, TITANIC_CENTER_Z + 5.0, 12.0, 0.13, 3.0);
   addShipBox(shipTeakMat, -10.4, B_DECK_Y - 0.13, 33.75, 3.2, 0.26, 51.5);
   addShipBox(shipTeakMat, 10.4, B_DECK_Y - 0.13, 33.75, 3.2, 0.26, 51.5);
+  pushBoxOccluder(surfaceOccluders, true, TITANIC_CENTER_X - 10.4, B_DECK_Y - 0.13, TITANIC_CENTER_Z + 33.75, 1.6, 0.13, 25.75);
+  pushBoxOccluder(surfaceOccluders, true, TITANIC_CENTER_X + 10.4, B_DECK_Y - 0.13, TITANIC_CENTER_Z + 33.75, 1.6, 0.13, 25.75);
   addShipBox(shipTeakMat, 0, B_DECK_Y - 0.13, 56.0, 17.6, 0.26, 7.0);
+  pushBoxOccluder(surfaceOccluders, true, TITANIC_CENTER_X, B_DECK_Y - 0.13, TITANIC_CENTER_Z + 56.0, 8.8, 0.13, 3.5);
 
   // Fore A-Deck Observation Promenade (s = -56.0 .. -39.0, sx = -11.9 .. +11.9)
   addShipBox(shipTeakMat, 0, A_DECK_Y - 0.13, -47.5, 23.8, 0.26, 17.0);
@@ -1750,7 +2498,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.13, TITANIC_CENTER_Z - 50.0, 11.9, 0.13, 6.0);
   // Interior Cream Ceiling Soffit & Occluder under A-Deck Fore above B-Deck Fore Lounge (s = -44.0 .. -39.0)
   addShipBox(interiorWallCreamMat, 0, A_DECK_Y - 0.305, -41.5, 23.2, 0.12, 5.0);
-  pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 41.5, 11.6, 0.17, 2.5);
+  pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 41.5, 11.9, 0.17, 2.5);
   // Port & Starboard A-Deck Covered Promenades:
   // Flanking A-Deck Interior (-39..-5): [-11.9,-10.2] & [10.2,11.9]
   addShipBox(shipTeakMat, -11.05, A_DECK_Y - 0.13, -22.0, 1.7, 0.26, 34.0);
@@ -1763,7 +2511,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   addShipBox(shipTeakMat, 0, A_DECK_Y - 0.13, 1.5, 23.8, 0.26, 13.0);
   // Interior Cream Ceiling Soffit & Occluder under A-Deck Aft above B-Deck Café Parisien (s = -5.0 .. +2.0)
   addShipBox(interiorWallCreamMat, 0, A_DECK_Y - 0.305, -1.5, 23.2, 0.12, 7.0);
-  pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 1.5, 11.6, 0.17, 3.5);
+  pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 1.5, 11.9, 0.17, 3.5);
   // Exterior A-Deck Aft Cross-Verandah (s = +2.0 .. +8.0) overhang shadow caster above B-Deck Aft Cross-Hall
   pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.13, TITANIC_CENTER_Z + 5.0, 11.9, 0.13, 3.0);
   // Wide Port/Stbd Aft Covered Promenades (s = +8.0 .. +52.0, 2.7m wide each)
@@ -1802,7 +2550,9 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   for (const side of [-1, 1] as const) {
     addShipBox(superstructureWhiteMat, side * 11.45, 18.88, 1, 1.5, 0.24, 114);
   }
-  const stanchionGeo = regGeo(new THREE.BoxGeometry(0.24, 2.55, 0.24));
+  const stanchionGeo = regGeo(
+    applyBoxWorldUVs(new THREE.BoxGeometry(0.24, 2.55, 0.24), 0.24, 2.55, 0.24, 3.2, 3.2)
+  );
   const stanchionXs = [-11.85, 11.85];
   const stanchionZs: number[] = [];
   for (let sz = -54; sz <= 56; sz += 3.2) {
@@ -2072,7 +2822,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   // Wide Port & Starboard Boat Deck Doors (s = -18..-14); Aft wall (-13.2) filled solidly against Funnel #2 house!
   addShipBox(superstructureWhiteMat, 0, 20.9, -27.40, 14.8, 3.0, 0.40); // Fore wall of vestibule (flush behind s = -27.20 stairwell!)
   addShipBox(superstructureWhiteMat, 0, 20.9, -13.2, 14.8, 3.0, 0.45); // Solid Aft wall of vestibule sealing into Funnel #2 house
-  addShipBox(interiorWallCreamMat, 0, 21.6, -13.43, 14.2, 1.6, 0.08);
+  addShipBox(interiorWallpaperMat, 0, 21.6, -13.43, 14.2, 1.6, 0.08);
   addShipBox(interiorOakMat, 0, 20.1, -13.43, 14.2, 1.4, 0.10);
   for (const side of [-1, 1] as const) {
     // Wall segment fore of Boat Deck Side Door (-27.20 .. -18.00) sealed cleanly to fore wall (-27.20) with real see-through glazed window bays!
@@ -2407,6 +3157,13 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   const lifeboatZs = [-42, -31, -20, -9, 16, 27, 38, 49];
   const boatBodyGeo = regGeo(new THREE.CylinderGeometry(0.62, 0.38, 7.6, 8));
   boatBodyGeo.rotateX(Math.PI * 0.5);
+  {
+    const uvAttr = boatBodyGeo.getAttribute('uv');
+    for (let i = 0; i < uvAttr.count; i++) {
+      uvAttr.setXY(i, uvAttr.getX(i) * 2.2, uvAttr.getY(i) * 2.4);
+    }
+    uvAttr.needsUpdate = true;
+  }
   const boatCoverGeo = regGeo(new THREE.BoxGeometry(1.18, 0.24, 7.2));
   const davitArmGeo = regGeo(new THREE.BoxGeometry(0.18, 2.45, 0.18));
   const lifeboatPrismTemplate = createClosedPrismOccluderTemplate(0.62, 0.44, 7.6, 8);
@@ -2471,7 +3228,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     funnelUnit.rotation.x = funnelRake;
 
     const casing = new THREE.Mesh(
-      regGeo(new THREE.BoxGeometry(5.6, 2.1, 7.6)),
+      regGeo(applyBoxWorldUVs(new THREE.BoxGeometry(5.6, 2.1, 7.6), 5.6, 2.1, 7.6, 3.2, 3.2)),
       superstructureWhiteMat
     );
     casing.position.set(0, 0.4, 0);
@@ -2585,8 +3342,14 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     mastGrp.add(lower, upper, yard, wirelessSpreader, tipBeacon);
 
     if (mc.hasCrowsNest) {
+      const nestGeo = new THREE.CylinderGeometry(0.86, 0.72, 1.35, 10);
+      const nestUv = nestGeo.getAttribute('uv');
+      for (let i = 0; i < nestUv.count; i++) {
+        nestUv.setXY(i, nestUv.getX(i) * 1.6, nestUv.getY(i) * 0.45);
+      }
+      nestUv.needsUpdate = true;
       const nest = new THREE.Mesh(
-        regGeo(new THREE.CylinderGeometry(0.86, 0.72, 1.35, 10)),
+        regGeo(nestGeo),
         superstructureWhiteMat
       );
       nest.position.set(0, 24.5, -0.55);
@@ -2695,7 +3458,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     [new THREE.Vector3(TITANIC_CENTER_X + 8.4, 12.8, 146), new THREE.Vector3(4.95, 0.62, 140)],
     [new THREE.Vector3(TITANIC_CENTER_X + 12.8, 11.4, 174), new THREE.Vector3(4.95, 0.62, 168)],
     [new THREE.Vector3(TITANIC_CENTER_X + 13.8, 11.0, 206), new THREE.Vector3(4.95, 0.62, 198)],
-    [new THREE.Vector3(TITANIC_CENTER_X + 13.9, 11.0, 240), new THREE.Vector3(4.95, 0.62, 228)],
+    [new THREE.Vector3(TITANIC_CENTER_X + 13.9, 11.0, 246), new THREE.Vector3(4.95, 0.62, 240)],
     [new THREE.Vector3(TITANIC_CENTER_X + 13.8, 11.0, 272), new THREE.Vector3(4.95, 0.62, 258)],
     [new THREE.Vector3(TITANIC_CENTER_X + 13.4, 11.2, 304), new THREE.Vector3(4.95, 0.62, 290)],
     [new THREE.Vector3(TITANIC_CENTER_X + 12.0, 11.4, 336), new THREE.Vector3(4.95, 0.62, 322)],
@@ -2709,6 +3472,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     shipGroup.parent!.add(
       new THREE.Mesh(regGeo(new THREE.TubeGeometry(curve, 14, 0.085, 6, false)), hawserRopeMat)
     );
+    const hawserTemplate = createClosedCurveTubeOccluderTemplate(curve, 14, 0.085, 6);
+    pushTemplateOccluder(hawserTemplate, surfaceOccluders, true, 0, 0, 0);
   }
 
   // Usable Pier-Side Boarding Ramps + Landings + Covered Gangway Bridges -> D-Deck Shell Doors!
@@ -2741,12 +3506,12 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     const appDeck = new THREE.Mesh(regGeo(new THREE.BoxGeometry(2.8, 0.22, hyp + 0.3)), shipTeakMat);
     appDeck.position.y = -0.11;
     const appSideE = new THREE.Mesh(
-      regGeo(new THREE.BoxGeometry(0.14, 1.05, hyp)),
+      regGeo(applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 1.05, hyp), 0.14, 1.05, hyp, 3.2, 3.2)),
       superstructureWhiteMat
     );
     appSideE.position.set(1.36, 0.48, 0);
     const appSideW = new THREE.Mesh(
-      regGeo(new THREE.BoxGeometry(0.14, 1.05, hyp)),
+      regGeo(applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 1.05, hyp), 0.14, 1.05, hyp, 3.2, 3.2)),
       superstructureWhiteMat
     );
     appSideW.position.set(-1.36, 0.48, 0);
@@ -2770,6 +3535,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
         );
         leg.position.set(px, PIER_DECK_Y + postH * 0.5, bz);
         rootGroup.add(leg);
+        pushBoxOccluder(surfaceOccluders, true, px, PIER_DECK_Y + postH * 0.5, bz, 0.11, postH * 0.5, 0.11);
       }
     }
 
@@ -2780,38 +3546,42 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
         pierIronMat
       );
       archPillar.position.set(px, PIER_DECK_Y + 1.7, rampStartZ + 0.15);
-      const archLamp = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.18, 8, 8)), shipWarmWindowMat);
+      const archLamp = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.18, 8, 8)), pierWarmLampMat);
       archLamp.position.set(px, PIER_DECK_Y + 3.55, rampStartZ + 0.15);
       rootGroup.add(archPillar, archLamp);
+      pushBoxOccluder(surfaceOccluders, true, px, PIER_DECK_Y + 1.7, rampStartZ + 0.15, 0.11, 1.7, 0.11);
     }
     const archBanner = new THREE.Mesh(regGeo(new THREE.BoxGeometry(2.9, 0.72, 0.14)), boardingSignMat);
     archBanner.position.set(rampX, PIER_DECK_Y + 3.2, rampStartZ + 0.15);
     rootGroup.add(archBanner);
+    pushBoxOccluder(surfaceOccluders, true, rampX, PIER_DECK_Y + 3.2, rampStartZ + 0.15, 1.45, 0.36, 0.07);
 
     // 2. Flat Timber Upper Boarding Landing (x = 4.2..7.0, z = gz-2 .. gz+2, y = 3.05)
     const landDeck = new THREE.Mesh(regGeo(new THREE.BoxGeometry(2.9, 0.28, 4.1)), shipTeakMat);
     landDeck.position.set(rampX, 3.05 - 0.14, gz);
     const landRailE = new THREE.Mesh(
-      regGeo(new THREE.BoxGeometry(0.14, 1.1, 4.1)),
+      regGeo(applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 1.1, 4.1), 0.14, 1.1, 4.1, 3.2, 3.2)),
       superstructureWhiteMat
     );
     landRailE.position.set(6.95, 3.05 + 0.55, gz);
     const landRailS = new THREE.Mesh(
-      regGeo(new THREE.BoxGeometry(2.9, 1.1, 0.14)),
+      regGeo(applyBoxWorldUVs(new THREE.BoxGeometry(2.9, 1.1, 0.14), 2.9, 1.1, 0.14, 3.2, 3.2)),
       superstructureWhiteMat
     );
     landRailS.position.set(rampX, 3.05 + 0.55, landEndZ);
     const landRailNW = new THREE.Mesh(
-      regGeo(new THREE.BoxGeometry(0.14, 1.1, 0.5)),
+      regGeo(applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 1.1, 0.5), 0.14, 1.1, 0.5, 3.2, 3.2)),
       superstructureWhiteMat
     );
     landRailNW.position.set(4.24, 3.05 + 0.55, gz - 1.9);
     rootGroup.add(landDeck, landRailE, landRailS, landRailNW);
+    pushBoxOccluder(surfaceOccluders, true, 4.24, 3.05 + 0.55, gz - 1.9, 0.07, 0.55, 0.25);
     for (const px of [4.35, 6.85]) {
       for (const pz of [gz - 1.8, gz + 1.8]) {
         const leg = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.24, 2.75, 0.24)), creosotePileMat);
         leg.position.set(px, PIER_DECK_Y + 1.375, pz);
         rootGroup.add(leg);
+        pushBoxOccluder(surfaceOccluders, true, px, PIER_DECK_Y + 1.375, pz, 0.12, 1.375, 0.12);
       }
     }
 
@@ -2830,12 +3600,12 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     const brDeck = new THREE.Mesh(regGeo(new THREE.BoxGeometry(brLen, 0.22, 3.3)), shipTeakMat);
     brDeck.position.y = -0.11;
     const brWallN = new THREE.Mesh(
-      regGeo(new THREE.BoxGeometry(brLen, 1.15, 0.14)),
+      regGeo(applyBoxWorldUVs(new THREE.BoxGeometry(brLen, 1.15, 0.14), brLen, 1.15, 0.14, 3.2, 3.2)),
       superstructureWhiteMat
     );
     brWallN.position.set(0, 0.58, -1.62);
     const brWallS = new THREE.Mesh(
-      regGeo(new THREE.BoxGeometry(brLen, 1.15, 0.14)),
+      regGeo(applyBoxWorldUVs(new THREE.BoxGeometry(brLen, 1.15, 0.14), brLen, 1.15, 0.14, 3.2, 3.2)),
       superstructureWhiteMat
     );
     brWallS.position.set(0, 0.58, 1.62);
@@ -2846,9 +3616,11 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     brCanopy.position.set(0, 2.72, 0);
     const brGlow = new THREE.Mesh(
       regGeo(new THREE.BoxGeometry(brLen - 0.3, 0.12, 0.65)),
-      shipWarmWindowMat
+      pierWarmLampMat
     );
     brGlow.position.set(0, 2.6, 0);
+    const brCx = (brStartX + brEndX) * 0.5;
+    const brCy = (3.05 + D_DECK_Y) * 0.5;
     for (const px of [-brLen * 0.4, 0, brLen * 0.4]) {
       for (const pz of [-1.6, 1.6]) {
         const post = new THREE.Mesh(
@@ -2857,6 +3629,19 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
         );
         post.position.set(px, 1.32, pz);
         bridgeInner.add(post);
+        pushBoxOccluder(
+          surfaceOccluders,
+          true,
+          brCx + Math.cos(brTilt) * px + Math.sin(brTilt) * 1.32,
+          brCy - Math.sin(brTilt) * px + Math.cos(brTilt) * 1.32,
+          gz + pz,
+          0.06,
+          1.325,
+          0.06,
+          0,
+          0,
+          -brTilt
+        );
       }
     }
     bridgeInner.add(brDeck, brWallN, brWallS, brCanopy, brGlow);
@@ -2871,8 +3656,6 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     pushBoxOccluder(surfaceOccluders, true, rampX, 3.05 - 0.14, gz, 1.45, 0.14, 2.05);
     pushBoxOccluder(surfaceOccluders, true, 6.95, 3.05 + 0.55, gz, 0.07, 0.55, 2.05);
     pushBoxOccluder(surfaceOccluders, true, rampX, 3.05 + 0.55, landEndZ, 1.45, 0.55, 0.07);
-    const brCx = (brStartX + brEndX) * 0.5;
-    const brCy = (3.05 + D_DECK_Y) * 0.5;
     pushBoxOccluder(surfaceOccluders, true, brCx, brCy - 0.11, gz, brLen * 0.5, 0.11, 1.65, 0, 0, -brTilt);
     pushBoxOccluder(surfaceOccluders, true, brCx + Math.sin(brTilt) * 0.58, brCy + Math.cos(brTilt) * 0.58, gz - 1.62, brLen * 0.5, 0.575, 0.07, 0, 0, -brTilt);
     pushBoxOccluder(surfaceOccluders, true, brCx + Math.sin(brTilt) * 0.58, brCy + Math.cos(brTilt) * 0.58, gz + 1.62, brLen * 0.5, 0.575, 0.07, 0, 0, -brTilt);
@@ -2935,7 +3718,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + wallX - 0.65, D_DECK_Y + 1.65, TITANIC_CENTER_Z + sPortal - 1.56, 0.575, 1.65, 0.07);
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + wallX - 0.65, D_DECK_Y + 1.65, TITANIC_CENTER_Z + sPortal + 1.56, 0.575, 1.65, 0.07);
 
-    // Gangway Bridge & Boarding Ramp Lights
+    // Gangway Bridge & Boarding Ramp Lights (wall-occluded via ShadowVolumeSystem!)
     lightAnchors.push(
       {
         worldPos: new THREE.Vector3(rampX, PIER_DECK_Y + 3.6, rampStartZ + 0.5),
@@ -2945,6 +3728,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
         decay: 1.5,
         phase: gz * 0.03,
         isUnderground: false,
+        hasConeShadow: true,
+        isShoreLight: true,
       },
       {
         worldPos: new THREE.Vector3(3.0, 5.4, gz),
@@ -2954,11 +3739,43 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
         decay: 1.5,
         phase: gz * 0.05,
         isUnderground: false,
+        hasConeShadow: true,
+        isShoreLight: true,
+      }
+    );
+    shoreLightSpecs.push(
+      {
+        id: `ramp_arch_${gz}`,
+        x: rampX,
+        y: PIER_DECK_Y + 3.6,
+        z: rampStartZ + 0.5,
+        dx: 0,
+        dy: -1,
+        dz: 0,
+        innerDeg: 68,
+        outerDeg: 138,
+        range: 26,
+        color: 0xffcf7e,
+        intensity: 0.12,
+      },
+      {
+        id: `gangway_bridge_${gz}`,
+        x: 3.0,
+        y: 5.4,
+        z: gz,
+        dx: -0.34,
+        dy: -0.94,
+        dz: 0,
+        innerDeg: 58,
+        outerDeg: 122,
+        range: 28,
+        color: 0xffc876,
+        intensity: 0.13,
       }
     );
   }
 
-  // Dockside exterior spotlights on bow nameplate & forward superstructure
+  // Dockside exterior spotlights on bow nameplate & forward/mid/aft superstructure (occluded by ship walls!)
   lightAnchors.push(
     {
       worldPos: new THREE.Vector3(-4.0, 11.5, 130),
@@ -2968,6 +3785,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       decay: 1.4,
       phase: 0.4,
       isUnderground: false,
+      hasConeShadow: true,
+      isShoreLight: true,
     },
     {
       worldPos: new THREE.Vector3(1.5, 14.0, 210),
@@ -2977,6 +3796,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       decay: 1.4,
       phase: 1.9,
       isUnderground: false,
+      hasConeShadow: true,
+      isShoreLight: true,
     },
     {
       worldPos: new THREE.Vector3(1.5, 14.0, 285),
@@ -2986,6 +3807,128 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       decay: 1.4,
       phase: 3.1,
       isUnderground: false,
+      hasConeShadow: true,
+      isShoreLight: true,
+    }
+  );
+  shoreLightSpecs.push(
+    {
+      id: 'dock_spot_bow',
+      x: -4.0,
+      y: 11.5,
+      z: 130,
+      dx: -0.90,
+      dy: -0.08,
+      dz: -0.43,
+      innerDeg: 38,
+      outerDeg: 76,
+      range: 44,
+      color: 0xffcf88,
+      intensity: 0.14,
+    },
+    {
+      id: 'dock_spot_mid',
+      x: 1.5,
+      y: 14.0,
+      z: 210,
+      dx: -0.98,
+      dy: -0.14,
+      dz: 0,
+      innerDeg: 40,
+      outerDeg: 78,
+      range: 46,
+      color: 0xffc87a,
+      intensity: 0.125,
+    },
+    {
+      id: 'dock_spot_aft',
+      x: 1.5,
+      y: 14.0,
+      z: 285,
+      dx: -0.98,
+      dy: -0.14,
+      dz: 0,
+      innerDeg: 40,
+      outerDeg: 78,
+      range: 46,
+      color: 0xffc87a,
+      intensity: 0.125,
+    },
+    // South Street Quay & Pier 54 Approach lamps (waterfront block bz=1, z=94..103.4) occluded by Titanic bow walls
+    {
+      id: 'quay_lamp_w2',
+      x: -44,
+      y: 5.64,
+      z: 103.4,
+      dx: 0,
+      dy: -1,
+      dz: 0,
+      innerDeg: 72,
+      outerDeg: 152,
+      range: 28,
+      color: 0xffc670,
+      intensity: 0.125,
+      skipSamePole: true,
+    },
+    {
+      id: 'quay_lamp_w',
+      x: -28,
+      y: 5.64,
+      z: 103.4,
+      dx: 0,
+      dy: -1,
+      dz: 0,
+      innerDeg: 72,
+      outerDeg: 152,
+      range: 28,
+      color: 0xffc670,
+      intensity: 0.125,
+      skipSamePole: true,
+    },
+    {
+      id: 'quay_lamp_c',
+      x: -4,
+      y: 5.64,
+      z: 103.4,
+      dx: 0,
+      dy: -1,
+      dz: 0,
+      innerDeg: 72,
+      outerDeg: 152,
+      range: 28,
+      color: 0xffc670,
+      intensity: 0.125,
+      skipSamePole: true,
+    },
+    {
+      id: 'quay_lamp_approach',
+      x: 3.2,
+      y: 5.64,
+      z: 94.0,
+      dx: 0,
+      dy: -1,
+      dz: 0,
+      innerDeg: 72,
+      outerDeg: 152,
+      range: 26,
+      color: 0xffc670,
+      intensity: 0.125,
+      skipSamePole: true,
+    },
+    {
+      id: 'quay_lamp_e',
+      x: 26,
+      y: 5.64,
+      z: 103.4,
+      dx: 0,
+      dy: -1,
+      dz: 0,
+      innerDeg: 72,
+      outerDeg: 152,
+      range: 28,
+      color: 0xffc670,
+      intensity: 0.125,
+      skipSamePole: true,
     }
   );
 
@@ -3008,7 +3951,13 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     ry = 0,
     rx = 0
   ) => {
-    const m = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w, h, d)), mat);
+    const boxGeo = new THREE.BoxGeometry(w, h, d);
+    if (mat === superstructureWhiteMat) {
+      applyBoxWorldUVs(boxGeo, w, h, d, 3.2, 3.2, sx, y, s);
+    } else if (mat === interiorWallpaperMat) {
+      applyBoxWorldUVs(boxGeo, w, h, d, 1.6, 1.6, sx, y, s);
+    }
+    const m = new THREE.Mesh(regGeo(boxGeo), mat);
     m.position.set(sx, y, s);
     m.rotation.set(rx, ry, 0);
     interiorGroup.add(m);
@@ -3428,10 +4377,10 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   addIntMesh(shipWarmWindowMat, -0.75, D_DECK_Y + 1.75, 3.82, 0.45, 0.65, 0.04);
   addIntMesh(shipWarmWindowMat, 0.75, D_DECK_Y + 1.75, 3.82, 0.45, 0.65, 0.04);
   // C-Deck Aft bulkhead (s = +2.1, full width -12.0..+13.5)
-  addIntMesh(interiorWallCreamMat, 0.75, C_DECK_Y + 2.0, 2.1, 25.5, 4.0, 0.32);
+  addIntMesh(interiorWallpaperMat, 0.75, C_DECK_Y + 2.0, 2.1, 25.5, 4.0, 0.32);
 
   // Port inner hull paneling (sx = -12.1) + Starboard inner hull paneling (sx = +13.55, split around Portals -59.5..-56.5 and -19.5..-16.5!)
-  addIntMesh(interiorWallCreamMat, -12.1, 7.2, -29.0, 0.35, 8.1, 66.4);
+  addIntMesh(interiorWallpaperMat, -12.1, 7.2, -29.0, 0.35, 8.1, 66.4);
   addIntMesh(interiorOakMat, -11.9, D_DECK_Y + 0.72, -29.0, 0.08, 1.44, 66.0);
   addIntMesh(interiorOakMat, -11.9, C_DECK_Y + 0.68, -30.0, 0.08, 1.36, 64.0);
   const stbdWallSegs: Array<[number, number]> = [
@@ -3442,12 +4391,12 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   for (const [sA, sB] of stbdWallSegs) {
     const len = sB - sA;
     const mid = (sA + sB) * 0.5;
-    addIntMesh(interiorWallCreamMat, 13.55, 7.2, mid, 0.35, 8.1, len);
+    addIntMesh(interiorWallpaperMat, 13.55, 7.2, mid, 0.35, 8.1, len);
     addIntMesh(interiorOakMat, 13.35, D_DECK_Y + 0.72, mid, 0.08, 1.44, len);
     addIntMesh(interiorOakMat, 13.35, C_DECK_Y + 0.68, mid, 0.08, 1.36, len);
   }
   for (const sPort of [-58, -18]) {
-    addIntMesh(interiorWallCreamMat, 13.55, 9.1, sPort, 0.35, 4.3, 3.05);
+    addIntMesh(interiorWallpaperMat, 13.55, 9.1, sPort, 0.35, 4.3, 3.05);
   }
 
   // D-Deck & C-Deck Recessed Multi-Pane Leaded Windows (extending all the way forward into C-Deck Suites!)
@@ -3840,21 +4789,21 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       [4.8, 9.8],
     ],
     1,
-    interiorWallCreamMat,
+    interiorWallpaperMat,
     false
   );
   // Central Crimson Corridor Carpet Runner (s = -61.6 .. -44.2)
   addIntMesh(shipCarpetMat, 0, C_DECK_Y + 0.018, -52.9, 3.3, 0.018, 17.4);
   // Corridor Partition Walls (sx = -2.4 & +2.4, with Suite Doorways at s = -58.5..-55.8 & -49.5..-46.8)
-  buildInteriorSideDoorWall(-2.4, C_DECK_Y, 4.0, -61.9, -44.1, [[-58.5, -55.8], [-49.5, -46.8]], -1, interiorWallCreamMat);
-  buildInteriorSideDoorWall(2.4, C_DECK_Y, 4.0, -61.9, -44.1, [[-58.5, -55.8], [-49.5, -46.8]], 1, interiorWallCreamMat);
+  buildInteriorSideDoorWall(-2.4, C_DECK_Y, 4.0, -61.9, -44.1, [[-58.5, -55.8], [-49.5, -46.8]], -1, interiorWallpaperMat);
+  buildInteriorSideDoorWall(2.4, C_DECK_Y, 4.0, -61.9, -44.1, [[-58.5, -55.8], [-49.5, -46.8]], 1, interiorWallpaperMat);
   // Transverse Suite Divider Walls at s = -53.0
-  addIntMesh(interiorWallCreamMat, -7.15, C_DECK_Y + 2.0, -53.0, 9.2, 4.0, 0.28);
+  addIntMesh(interiorWallpaperMat, -7.15, C_DECK_Y + 2.0, -53.0, 9.2, 4.0, 0.28);
   addIntMesh(interiorOakMat, -7.15, C_DECK_Y + 0.68, -53.0, 9.1, 1.36, 0.34);
   addShipCol(-11.8, -2.4, -53.2, -52.8, C_DECK_Y - 0.2, C_DECK_Y + 4.0);
   pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X - 7.15, C_DECK_Y + 2.0, TITANIC_CENTER_Z - 53.0, 4.6, 2.0, 0.14, 0, 0, 0, true);
 
-  addIntMesh(interiorWallCreamMat, 7.85, C_DECK_Y + 2.0, -53.0, 10.6, 4.0, 0.28);
+  addIntMesh(interiorWallpaperMat, 7.85, C_DECK_Y + 2.0, -53.0, 10.6, 4.0, 0.28);
   addIntMesh(interiorOakMat, 7.85, C_DECK_Y + 0.68, -53.0, 10.5, 1.36, 0.34);
   addShipCol(2.4, 13.3, -53.2, -52.8, C_DECK_Y - 0.2, C_DECK_Y + 4.0);
   pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + 7.85, C_DECK_Y + 2.0, TITANIC_CENTER_Z - 53.0, 5.3, 2.0, 0.14, 0, 0, 0, true);
@@ -3912,7 +4861,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   addShipCol(-8.8, 8.8, -86.4, -85.85, D_DECK_Y - 0.2, D_DECK_Y + 4.1);
   pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X, D_DECK_Y + 1.95, TITANIC_CENTER_Z - 86.1, 8.75, 2.0, 0.17, 0, 0, 0, true);
   for (const side of [-1, 1] as const) {
-    addIntMesh(interiorWallCreamMat, side * 8.75, D_DECK_Y + 1.95, -74.0, 0.34, 4.0, 24.4);
+    addIntMesh(interiorWallpaperMat, side * 8.75, D_DECK_Y + 1.95, -74.0, 0.34, 4.0, 24.4);
     addIntMesh(interiorOakMat, side * 8.54, D_DECK_Y + 0.68, -74.0, 0.08, 1.36, 24.0);
     addShipCol(side < 0 ? -9.0 : 8.5, side < 0 ? -8.5 : 9.0, -86.2, -62.0, D_DECK_Y - 0.2, D_DECK_Y + 4.1);
     pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + side * 8.75, D_DECK_Y + 1.95, TITANIC_CENTER_Z - 74.0, 0.17, 2.0, 12.2, 0, 0, 0, true);
@@ -3927,8 +4876,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     }
   }
   // Bow Central Corridor Walls (sx = ±2.0) with Berth Doorways at s = -79..-76 and s = -69.5..-66.5 + Transverse wall at s = -73.0
-  buildInteriorSideDoorWall(-2.0, D_DECK_Y, 3.85, -85.9, -62.2, [[-79.0, -76.0], [-69.5, -66.5]], -1, interiorWallCreamMat);
-  buildInteriorSideDoorWall(2.0, D_DECK_Y, 3.85, -85.9, -62.2, [[-79.0, -76.0], [-69.5, -66.5]], 1, interiorWallCreamMat);
+  buildInteriorSideDoorWall(-2.0, D_DECK_Y, 3.85, -85.9, -62.2, [[-79.0, -76.0], [-69.5, -66.5]], -1, interiorWallpaperMat);
+  buildInteriorSideDoorWall(2.0, D_DECK_Y, 3.85, -85.9, -62.2, [[-79.0, -76.0], [-69.5, -66.5]], 1, interiorWallpaperMat);
   for (const bxMid of [-5.3, 5.3]) {
     addIntMesh(interiorOakMat, bxMid, D_DECK_Y + 1.9, -73.0, 6.4, 3.85, 0.26);
     addShipCol(bxMid - 3.3, bxMid + 3.3, -73.2, -72.8, D_DECK_Y - 0.2, D_DECK_Y + 4.0);
@@ -4048,6 +4997,585 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + cx, D_DECK_Y + 0.48, TITANIC_CENTER_Z + cs, 0.26, 0.48, 0.26, 0, 0, 0, true);
     }
     addShipCol(tx - 1.4, tx + 1.4, ts - 1.4, ts + 1.4, D_DECK_Y - 0.1, D_DECK_Y + 1.6);
+  }
+
+  // 2b) D-Deck Grand Staircase Atrium Concert Grand Piano (behind main staircase at sx = 0, s = -18.8)
+  {
+    const pianoS = -18.8;
+    const pianoX = 0.0;
+    const pianoYaw = 0.28;
+
+    const pianoLacquerMat = regMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0b0a0d,
+        roughness: 0.14,
+        metalness: 0.06,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.10,
+      })
+    );
+    const soundboardSpruceMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xb98a4c,
+        roughness: 0.56,
+        metalness: 0.04,
+      })
+    );
+    const pianoIvoryMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf4eee0,
+        roughness: 0.28,
+        metalness: 0.02,
+      })
+    );
+    const pianoStringMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd8b468,
+        roughness: 0.24,
+        metalness: 0.88,
+      })
+    );
+    const rugTex = regTex(buildPianoRugTexture(texAniso));
+    const pianoRugMat = regMat(
+      new THREE.MeshStandardMaterial({
+        map: rugTex,
+        roughness: 0.92,
+        metalness: 0.02,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const sheetTex = regTex(buildPianoSheetMusicTexture(texAniso));
+    const sheetMusicMat = regMat(
+      new THREE.MeshStandardMaterial({
+        map: sheetTex,
+        roughness: 0.72,
+        metalness: 0.02,
+      })
+    );
+
+    // Woven Persian Carpet beneath the Grand Piano
+    const rugMesh = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(5.2, 0.018, 4.8)),
+      pianoRugMat
+    );
+    rugMesh.position.set(pianoX, D_DECK_Y + 0.018, pianoS + 0.2);
+    rugMesh.rotation.y = pianoYaw;
+    interiorGroup.add(rugMesh);
+
+    const pianoGroup = new THREE.Group();
+    pianoGroup.position.set(pianoX, D_DECK_Y, pianoS);
+    pianoGroup.rotation.y = pianoYaw;
+    interiorGroup.add(pianoGroup);
+
+    // 2D Grand Piano Contour (CCW in u,v -> mapped via rotateX(-PI/2) to x=u, z=-v)
+    const rimShape = new THREE.Shape();
+    rimShape.moveTo(-0.78, -0.56);
+    rimShape.lineTo(0.78, -0.56);
+    rimShape.lineTo(0.78, -0.18);
+    rimShape.bezierCurveTo(0.78, 0.25, 0.44, 0.42, 0.42, 0.78);
+    rimShape.bezierCurveTo(0.40, 1.18, 0.12, 1.44, -0.22, 1.44);
+    rimShape.bezierCurveTo(-0.56, 1.44, -0.78, 1.24, -0.78, 0.96);
+    rimShape.closePath();
+
+    // Hollow interior rim cutout (leaving solid rim wall & pinblock beam)
+    const rimHole = new THREE.Path();
+    rimHole.moveTo(-0.70, -0.18);
+    rimHole.lineTo(0.70, -0.18);
+    rimHole.bezierCurveTo(0.68, 0.22, 0.36, 0.39, 0.34, 0.76);
+    rimHole.bezierCurveTo(0.32, 1.12, 0.08, 1.35, -0.22, 1.35);
+    rimHole.bezierCurveTo(-0.52, 1.35, -0.70, 1.18, -0.70, 0.92);
+    rimHole.closePath();
+    rimShape.holes.push(rimHole);
+
+    const rimGeo = regGeo(
+      new THREE.ExtrudeGeometry(rimShape, {
+        depth: 0.26,
+        curveSegments: 14,
+        bevelEnabled: true,
+        bevelThickness: 0.012,
+        bevelSize: 0.012,
+        bevelSegments: 2,
+      })
+    );
+    rimGeo.rotateX(-Math.PI * 0.5);
+    const rimMesh = new THREE.Mesh(rimGeo, pianoLacquerMat);
+    rimMesh.position.y = 0.72;
+    pianoGroup.add(rimMesh);
+
+    // Solid Lower Belly + Spruce Soundboard inside cavity
+    const bellyShape = new THREE.Shape();
+    bellyShape.moveTo(-0.78, -0.56);
+    bellyShape.lineTo(0.78, -0.56);
+    bellyShape.lineTo(0.78, -0.18);
+    bellyShape.bezierCurveTo(0.78, 0.25, 0.44, 0.42, 0.42, 0.78);
+    bellyShape.bezierCurveTo(0.40, 1.18, 0.12, 1.44, -0.22, 1.44);
+    bellyShape.bezierCurveTo(-0.56, 1.44, -0.78, 1.24, -0.78, 0.96);
+    bellyShape.closePath();
+    const bellyPts = bellyShape.getPoints(10);
+
+    const bellyGeo = regGeo(
+      new THREE.ExtrudeGeometry(bellyShape, {
+        depth: 0.08,
+        curveSegments: 14,
+        bevelEnabled: false,
+      })
+    );
+    bellyGeo.rotateX(-Math.PI * 0.5);
+    const bellyMesh = new THREE.Mesh(bellyGeo, pianoLacquerMat);
+    bellyMesh.position.y = 0.67;
+    pianoGroup.add(bellyMesh);
+
+    const soundboardShape = new THREE.Shape();
+    soundboardShape.moveTo(-0.71, -0.20);
+    soundboardShape.lineTo(0.71, -0.20);
+    soundboardShape.bezierCurveTo(0.69, 0.22, 0.37, 0.39, 0.35, 0.76);
+    soundboardShape.bezierCurveTo(0.33, 1.13, 0.09, 1.36, -0.22, 1.36);
+    soundboardShape.bezierCurveTo(-0.53, 1.36, -0.71, 1.19, -0.71, 0.92);
+    soundboardShape.closePath();
+    const soundboardGeo = regGeo(
+      new THREE.ExtrudeGeometry(soundboardShape, {
+        depth: 0.03,
+        curveSegments: 12,
+        bevelEnabled: false,
+      })
+    );
+    soundboardGeo.rotateX(-Math.PI * 0.5);
+    const soundboardMesh = new THREE.Mesh(soundboardGeo, soundboardSpruceMat);
+    soundboardMesh.position.y = 0.75;
+    pianoGroup.add(soundboardMesh);
+
+    // Golden Cast-Iron Harp Plate Struts & Soundholes inside open body
+    for (const [hx, hz, hw, hd, ry] of [
+      [-0.45, -0.45, 0.07, 1.25, -0.05],
+      [-0.08, -0.52, 0.06, 1.35, 0.08],
+      [0.24, -0.34, 0.06, 0.95, 0.24],
+    ]) {
+      const strut = new THREE.Mesh(
+        regGeo(new THREE.BoxGeometry(hw, 0.03, hd)),
+        shipGoldMat
+      );
+      strut.position.set(hx, 0.80, hz);
+      strut.rotation.y = ry;
+      pianoGroup.add(strut);
+    }
+    const pinBlockPlate = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(1.38, 0.035, 0.22)),
+      shipGoldMat
+    );
+    pinBlockPlate.position.set(0, 0.79, 0.08);
+    pianoGroup.add(pinBlockPlate);
+
+    // 22 Diagonal Stretched Bronze Strings & Brass Tuning Pins (InstancedMesh)
+    const stringCount = 22;
+    const stringGeo = regGeo(new THREE.CylinderGeometry(0.004, 0.004, 1.0, 5));
+    stringGeo.rotateX(Math.PI * 0.5);
+    const stringInst = new THREE.InstancedMesh(stringGeo, pianoStringMat, stringCount);
+    const pinGeo = regGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.035, 6));
+    const pinInst = new THREE.InstancedMesh(pinGeo, shipGoldMat, stringCount);
+    const sDummy = new THREE.Object3D();
+    for (let si = 0; si < stringCount; si++) {
+      const t = si / (stringCount - 1);
+      const startX = THREE.MathUtils.lerp(-0.62, 0.62, t);
+      const startZ = 0.14;
+      const endX = THREE.MathUtils.lerp(-0.48, 0.28, t);
+      const endZ = THREE.MathUtils.lerp(-1.22, -0.35, t * t);
+      const len = Math.hypot(endX - startX, endZ - startZ);
+      sDummy.position.set((startX + endX) * 0.5, 0.818, (startZ + endZ) * 0.5);
+      sDummy.rotation.set(0, Math.atan2(endX - startX, endZ - startZ), 0);
+      sDummy.scale.set(1, 1, len);
+      sDummy.updateMatrix();
+      stringInst.setMatrixAt(si, sDummy.matrix);
+
+      sDummy.position.set(startX, 0.815, startZ);
+      sDummy.rotation.set(0, 0, 0);
+      sDummy.scale.set(1, 1, 1);
+      sDummy.updateMatrix();
+      pinInst.setMatrixAt(si, sDummy.matrix);
+    }
+    stringInst.instanceMatrix.needsUpdate = true;
+    stringInst.computeBoundingSphere();
+    pinInst.instanceMatrix.needsUpdate = true;
+    pinInst.computeBoundingSphere();
+    pianoGroup.add(stringInst, pinInst);
+
+    // Keybed, Cheekblocks, Fallboard & Brass Nameplate
+    const keybed = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(1.56, 0.085, 0.44)),
+      pianoLacquerMat
+    );
+    keybed.position.set(0, 0.682, 0.39);
+    pianoGroup.add(keybed);
+    for (const side of [-1, 1] as const) {
+      const cheek = new THREE.Mesh(
+        regGeo(new THREE.BoxGeometry(0.09, 0.14, 0.36)),
+        pianoLacquerMat
+      );
+      cheek.position.set(side * 0.735, 0.77, 0.41);
+      pianoGroup.add(cheek);
+    }
+    const fallboard = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(1.38, 0.14, 0.035)),
+      pianoLacquerMat
+    );
+    fallboard.position.set(0, 0.815, 0.25);
+    fallboard.rotation.x = -0.22;
+    const brassStrip = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.42, 0.028, 0.01)),
+      shipGoldMat
+    );
+    brassStrip.position.set(0, 0.815, 0.27);
+    brassStrip.rotation.x = -0.22;
+    pianoGroup.add(fallboard, brassStrip);
+
+    // Keyboard: Ivory Keybed Strip + 36 Ebony Sharp Keys (InstancedMesh)
+    const ivoryDeck = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(1.36, 0.028, 0.28)),
+      pianoIvoryMat
+    );
+    ivoryDeck.position.set(0, 0.738, 0.43);
+    pianoGroup.add(ivoryDeck);
+    const sharpCoords: number[] = [];
+    const whiteCount = 52;
+    const keySpan = 1.34;
+    const whiteStep = keySpan / whiteCount;
+    for (let wi = 0; wi < whiteCount - 1; wi++) {
+      const noteInOctave = wi % 7; // A=0, B=1, C=2, D=3, E=4, F=5, G=6
+      if (noteInOctave !== 1 && noteInOctave !== 4) {
+        sharpCoords.push(-keySpan * 0.5 + (wi + 1) * whiteStep);
+      }
+    }
+    const sharpGeo = regGeo(new THREE.BoxGeometry(whiteStep * 0.58, 0.024, 0.17));
+    const sharpInst = new THREE.InstancedMesh(sharpGeo, pianoLacquerMat, sharpCoords.length);
+    for (let si = 0; si < sharpCoords.length; si++) {
+      sDummy.position.set(sharpCoords[si], 0.758, 0.37);
+      sDummy.rotation.set(0, 0, 0);
+      sDummy.scale.set(1, 1, 1);
+      sDummy.updateMatrix();
+      sharpInst.setMatrixAt(si, sDummy.matrix);
+    }
+    sharpInst.instanceMatrix.needsUpdate = true;
+    sharpInst.computeBoundingSphere();
+    pianoGroup.add(sharpInst);
+
+    // Ornate Music Desk & Open Sheet Music Folio
+    const musicDeskGroup = new THREE.Group();
+    musicDeskGroup.position.set(0, 1.00, 0.19);
+    musicDeskGroup.rotation.x = -0.24;
+    const deskRail = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.76, 0.032, 0.06)),
+      pianoLacquerMat
+    );
+    deskRail.position.set(0, 0.015, 0.02);
+    const deskFrame = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.74, 0.24, 0.022)),
+      pianoLacquerMat
+    );
+    deskFrame.position.set(0, 0.14, -0.01);
+    const sheetMesh = new THREE.Mesh(
+      regGeo(new THREE.PlaneGeometry(0.56, 0.32)),
+      sheetMusicMat
+    );
+    sheetMesh.position.set(0, 0.17, 0.008);
+    musicDeskGroup.add(deskRail, deskFrame, sheetMesh);
+    pianoGroup.add(musicDeskGroup);
+
+    // Propped-Open Curved Grand Lid (hinged along spine x = -0.77, lifted 32°)
+    const lidShape = new THREE.Shape();
+    lidShape.moveTo(-0.78, -0.26);
+    lidShape.lineTo(0.78, -0.26);
+    lidShape.lineTo(0.78, -0.18);
+    lidShape.bezierCurveTo(0.78, 0.25, 0.44, 0.42, 0.42, 0.78);
+    lidShape.bezierCurveTo(0.40, 1.18, 0.12, 1.44, -0.22, 1.44);
+    lidShape.bezierCurveTo(-0.56, 1.44, -0.78, 1.24, -0.78, 0.96);
+    lidShape.closePath();
+    const lidPts = lidShape.getPoints(10);
+
+    const lidAngle = 0.56;
+    const lidPivotX = -0.77;
+    const lidPivotY = 0.99;
+    const lidGeo = regGeo(
+      new THREE.ExtrudeGeometry(lidShape, {
+        depth: 0.034,
+        curveSegments: 14,
+        bevelEnabled: true,
+        bevelThickness: 0.008,
+        bevelSize: 0.01,
+        bevelSegments: 2,
+      })
+    );
+    lidGeo.rotateX(-Math.PI * 0.5);
+    lidGeo.translate(-lidPivotX, 0, 0);
+    const lidMesh = new THREE.Mesh(lidGeo, pianoLacquerMat);
+    lidMesh.position.set(lidPivotX, lidPivotY, 0);
+    lidMesh.rotation.z = lidAngle;
+    pianoGroup.add(lidMesh);
+
+    // Brass Lid Hinges along Spine
+    for (const hz of [-0.96, -0.35, 0.14]) {
+      const hinge = new THREE.Mesh(
+        regGeo(new THREE.BoxGeometry(0.04, 0.045, 0.11)),
+        shipGoldMat
+      );
+      hinge.position.set(-0.775, 0.985, hz);
+      pianoGroup.add(hinge);
+    }
+
+    // Angled Lid Prop Stick (rim top to lid underside)
+    const propBase = new THREE.Vector3(0.67, 0.94, 0.05);
+    const propTip = new THREE.Vector3(
+      lidPivotX + 1.38 * Math.cos(lidAngle),
+      lidPivotY + 1.38 * Math.sin(lidAngle),
+      0.05
+    );
+    const propMid = new THREE.Vector3().lerpVectors(propBase, propTip, 0.5);
+    const propVec = new THREE.Vector3().subVectors(propTip, propBase);
+    const propLen = propVec.length();
+    const propQuat = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      propVec.clone().normalize()
+    );
+    const propStick = new THREE.Mesh(
+      regGeo(new THREE.CylinderGeometry(0.016, 0.022, propLen, 8)),
+      pianoLacquerMat
+    );
+    propStick.position.copy(propMid);
+    propStick.quaternion.copy(propQuat);
+    const propCap = new THREE.Mesh(
+      regGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.04, 8)),
+      shipGoldMat
+    );
+    propCap.position.copy(propBase);
+    propCap.quaternion.copy(propQuat);
+    pianoGroup.add(propStick, propCap);
+
+    // Three Turned Edwardian Grand Piano Legs (LatheGeometry) + Brass Caster Ferrules
+    const legProfile = [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(0.026, 0.0),
+      new THREE.Vector2(0.028, 0.06),
+      new THREE.Vector2(0.022, 0.10),
+      new THREE.Vector2(0.046, 0.24),
+      new THREE.Vector2(0.066, 0.42),
+      new THREE.Vector2(0.048, 0.52),
+      new THREE.Vector2(0.062, 0.60),
+      new THREE.Vector2(0.072, 0.68),
+      new THREE.Vector2(0.001, 0.68),
+    ];
+    const turnedLegGeo = regGeo(new THREE.LatheGeometry(legProfile, 12));
+    const casterGeo = regGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.045, 10));
+    const legMountGeo = regGeo(new THREE.BoxGeometry(0.16, 0.08, 0.16));
+    const pianoLegPositions: Array<[number, number]> = [
+      [-0.63, 0.44],
+      [0.63, 0.44],
+      [-0.24, -1.14],
+    ];
+    for (const [lx, lz] of pianoLegPositions) {
+      const leg = new THREE.Mesh(turnedLegGeo, pianoLacquerMat);
+      leg.position.set(lx, 0, lz);
+      const ferrule = new THREE.Mesh(casterGeo, shipGoldMat);
+      ferrule.position.set(lx, 0.025, lz);
+      const mount = new THREE.Mesh(legMountGeo, pianoLacquerMat);
+      mount.position.set(lx, 0.66, lz);
+      pianoGroup.add(leg, ferrule, mount);
+    }
+
+    // Carved Pedal Lyre & 3 Brass Pedals
+    const pedalBox = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.36, 0.10, 0.14)),
+      pianoLacquerMat
+    );
+    pedalBox.position.set(0, 0.07, 0.36);
+    pianoGroup.add(pedalBox);
+    for (const side of [-1, 1] as const) {
+      const lyreCol = new THREE.Mesh(
+        regGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.56, 8)),
+        pianoLacquerMat
+      );
+      lyreCol.position.set(side * 0.13, 0.38, 0.36);
+      const stayRod = new THREE.Mesh(
+        regGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.62, 6)),
+        shipGoldMat
+      );
+      stayRod.position.set(side * 0.11, 0.38, 0.18);
+      stayRod.rotation.x = 0.58;
+      pianoGroup.add(lyreCol, stayRod);
+    }
+    for (const px of [-0.085, 0, 0.085]) {
+      const pedal = new THREE.Mesh(
+        regGeo(new THREE.BoxGeometry(0.036, 0.018, 0.13)),
+        shipGoldMat
+      );
+      pedal.position.set(px, 0.06, 0.44);
+      pedal.rotation.x = 0.14;
+      pianoGroup.add(pedal);
+    }
+
+    // Padded Tufted Crimson Velvet Piano Bench (4 turned legs + mahogany frame + cushion)
+    const benchZ = 1.06;
+    const benchFrame = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.98, 0.07, 0.38)),
+      pianoLacquerMat
+    );
+    benchFrame.position.set(0, 0.43, benchZ);
+    const benchCushion = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.94, 0.068, 0.35)),
+      mats.velvetCrimson
+    );
+    benchCushion.position.set(0, 0.49, benchZ);
+    pianoGroup.add(benchFrame, benchCushion);
+    const benchLegGeo = regGeo(new THREE.CylinderGeometry(0.032, 0.020, 0.42, 8));
+    const benchLegs: Array<[number, number]> = [
+      [-0.42, benchZ - 0.13],
+      [0.42, benchZ - 0.13],
+      [-0.42, benchZ + 0.13],
+      [0.42, benchZ + 0.13],
+    ];
+    for (const [bx, bz] of benchLegs) {
+      const bLeg = new THREE.Mesh(benchLegGeo, pianoLacquerMat);
+      bLeg.position.set(bx, 0.21, bz);
+      const bTip = new THREE.Mesh(
+        regGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.035, 8)),
+        shipGoldMat
+      );
+      bTip.position.set(bx, 0.018, bz);
+      pianoGroup.add(bLeg, bTip);
+    }
+
+    // Nicely Shaped Custom Shadow Volumes (Curved Grand Body, Open Tilted Lid, 3 Turned Legs, Prop Stick, Music Desk, Lyre & Bench)
+    const pianoTransformMat = new THREE.Matrix4().compose(
+      new THREE.Vector3(TITANIC_CENTER_X + pianoX, D_DECK_Y, TITANIC_CENTER_Z + pianoS),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), pianoYaw),
+      new THREE.Vector3(1, 1, 1)
+    );
+    const pushPianoPartOccluder = (template: OccluderTemplate, localMat: THREE.Matrix4) => {
+      const worldMat = new THREE.Matrix4().multiplyMatrices(pianoTransformMat, localMat);
+      const caster: StaticShadowCaster = { template, matrix: worldMat };
+      interiorShadowCasters.push(caster);
+      interiorOccluders.push(buildStaticOccluderRecord(caster));
+    };
+
+    const identMat = new THREE.Matrix4();
+    // 1) Curved S-Bentside Grand Piano Body (y = 0.68 .. 0.98)
+    const pianoBodyTemplate = createExtrudedPolygonOccluderTemplate(bellyPts, 0.68, 0.98);
+    pushPianoPartOccluder(pianoBodyTemplate, identMat);
+
+    // 2) Curved Open Tilted Grand Lid (y = 0 .. 0.04, rotated +32° around spine hinge)
+    const lidLocalMat = new THREE.Matrix4()
+      .makeTranslation(lidPivotX, lidPivotY, 0)
+      .multiply(new THREE.Matrix4().makeRotationZ(lidAngle))
+      .multiply(new THREE.Matrix4().makeTranslation(-lidPivotX, 0, 0));
+    const pianoLidTemplate = createExtrudedPolygonOccluderTemplate(lidPts, 0.0, 0.04, lidLocalMat);
+    pushPianoPartOccluder(pianoLidTemplate, identMat);
+
+    // 3) Lid Prop Stick & 3 Tapered Turned Legs
+    const propTemplate = createClosedPrismOccluderTemplate(0.018, 0.022, propLen, 6);
+    pushPianoPartOccluder(
+      propTemplate,
+      new THREE.Matrix4().compose(propMid, propQuat, new THREE.Vector3(1, 1, 1))
+    );
+    const legShadowTemplate = createClosedPrismOccluderTemplate(0.068, 0.032, 0.68, 8);
+    for (const [lx, lz] of pianoLegPositions) {
+      pushPianoPartOccluder(
+        legShadowTemplate,
+        new THREE.Matrix4().makeTranslation(lx, 0.34, lz)
+      );
+    }
+
+    // 4) Keybed, Music Desk, Pedal Lyre Columns & Pedal Box
+    pushPianoPartOccluder(
+      UNIT_BOX_OCCLUDER,
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(0, 0.682, 0.39),
+        new THREE.Quaternion(),
+        new THREE.Vector3(1.56, 0.085, 0.44)
+      )
+    );
+    pushPianoPartOccluder(
+      UNIT_BOX_OCCLUDER,
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(0, 1.13, 0.16),
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.24),
+        new THREE.Vector3(0.74, 0.25, 0.03)
+      )
+    );
+    pushPianoPartOccluder(
+      UNIT_BOX_OCCLUDER,
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(0, 0.07, 0.36),
+        new THREE.Quaternion(),
+        new THREE.Vector3(0.36, 0.10, 0.14)
+      )
+    );
+    for (const side of [-1, 1] as const) {
+      pushPianoPartOccluder(
+        UNIT_BOX_OCCLUDER,
+        new THREE.Matrix4().compose(
+          new THREE.Vector3(side * 0.13, 0.38, 0.36),
+          new THREE.Quaternion(),
+          new THREE.Vector3(0.05, 0.56, 0.05)
+        )
+      );
+    }
+
+    // 5) Piano Bench Seat & 4 Tapered Bench Legs
+    pushPianoPartOccluder(
+      UNIT_BOX_OCCLUDER,
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(0, 0.46, benchZ),
+        new THREE.Quaternion(),
+        new THREE.Vector3(0.98, 0.12, 0.38)
+      )
+    );
+    const benchLegShadowTemplate = createClosedPrismOccluderTemplate(0.034, 0.022, 0.42, 6);
+    for (const [bx, bz] of benchLegs) {
+      pushPianoPartOccluder(
+        benchLegShadowTemplate,
+        new THREE.Matrix4().makeTranslation(bx, 0.21, bz)
+      );
+    }
+
+    // Colliders keeping walkway around the piano tight and smooth
+    const addLocalPianoCol = (lx0: number, lx1: number, lz0: number, lz1: number, maxY: number) => {
+      const cosY = Math.cos(pianoYaw);
+      const sinY = Math.sin(pianoYaw);
+      let minSx = Infinity, maxSx = -Infinity, minS = Infinity, maxS = -Infinity;
+      for (const cx of [lx0, lx1]) {
+        for (const cz of [lz0, lz1]) {
+          const rx = pianoX + cx * cosY + cz * sinY;
+          const rz = pianoS - cx * sinY + cz * cosY;
+          if (rx < minSx) minSx = rx;
+          if (rx > maxSx) maxSx = rx;
+          if (rz < minS) minS = rz;
+          if (rz > maxS) maxS = rz;
+        }
+      }
+      addShipCol(minSx, maxSx, minS, maxS, D_DECK_Y - 0.1, D_DECK_Y + maxY);
+    };
+    addLocalPianoCol(-0.84, 0.84, -0.58, 0.64, 1.85);
+    addLocalPianoCol(-0.78, 0.46, -1.46, -0.58, 1.85);
+    addLocalPianoCol(-0.52, 0.52, benchZ - 0.22, benchZ + 0.22, 0.85);
+
+    // Decorative Brass Atrium Spotlight Sconce on back of Mid-Landing Clock Wall casting the piano shadow!
+    const sconceMount = new THREE.Mesh(
+      regGeo(new THREE.CylinderGeometry(0.14, 0.18, 0.16, 10)),
+      shipGoldMat
+    );
+    sconceMount.rotation.x = Math.PI * 0.5;
+    sconceMount.position.set(-0.8, MID_LANDING_Y + 1.55, -23.12);
+    const sconceCone = new THREE.Mesh(
+      regGeo(new THREE.ConeGeometry(0.18, 0.28, 12)),
+      shipGoldMat
+    );
+    sconceCone.position.set(-0.74, MID_LANDING_Y + 1.48, -22.92);
+    sconceCone.rotation.set(0.68, 0, -0.22);
+    const sconceBulb = new THREE.Mesh(
+      regGeo(new THREE.SphereGeometry(0.11, 10, 8)),
+      shipWarmWindowMat
+    );
+    sconceBulb.position.set(-0.72, MID_LANDING_Y + 1.40, -22.85);
+    interiorGroup.add(sconceMount, sconceCone, sconceBulb);
   }
 
   // 3) C-Deck Mezzanine Aft Settees & Reading Tables (s = -8 .. -2, y = C_DECK_Y)
@@ -4347,6 +5875,22 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   // D-Deck Main Reception, Grand Staircase & Dining Saloon
   addChandelier('titanic_foyer_ch', 0, D_DECK_Y + 3.35, -54.0, 15.0, 1.08, 15, 0.7);
   addChandelier('titanic_stair_ch', 0, D_DECK_Y + 3.35, -39.0, 15.0, 1.02, 14, 1.4);
+  addInteriorConeLight(
+    'titanic_piano_spot',
+    TITANIC_CENTER_X - 0.70,
+    MID_LANDING_Y + 1.38,
+    TITANIC_CENTER_Z - 22.80,
+    0.16,
+    -0.75,
+    0.64,
+    24,
+    56,
+    14.5,
+    0.58,
+    4.2,
+    0xffd28a,
+    1.85
+  );
   addChandelier('titanic_dining_ch1', -5.5, D_DECK_Y + 3.35, -4.5, 14.5, 1.02, 14, 2.1);
   addChandelier('titanic_dining_ch2', 5.5, D_DECK_Y + 3.35, -4.5, 14.5, 1.02, 14, 2.8);
   // C-Deck Forward First-Class Cabin Wing (Corridor & Suites, s = -62..-44)
@@ -4385,9 +5929,9 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   // =========================================================================
   // 9. WATERTIGHT CONVEX HULL SHADOW CASTERS (Curved Bow, Midship, Stern)
   // =========================================================================
-  const bowSlice1 = createHullSliceOccluder(-134, -102);
+  const bowSlice1 = createHullSliceOccluder(-134, -102, 4);
   pushTemplateOccluder(bowSlice1, surfaceOccluders, true, TITANIC_CENTER_X, 0, TITANIC_CENTER_Z);
-  const bowSlice2 = createHullSliceOccluder(-102, -62.5);
+  const bowSlice2 = createHullSliceOccluder(-102, -62.5, 4);
   pushTemplateOccluder(bowSlice2, surfaceOccluders, true, TITANIC_CENTER_X, 0, TITANIC_CENTER_Z);
 
   // Lower midbody hull box (y = -5.6 .. -1.1) sealing waterline shadows along midship keel
@@ -4404,11 +5948,11 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + 13.7, 9.025, TITANIC_CENTER_Z + sPort, 0.35, 2.275, 1.50);
   }
   pushBoxOccluder(surfaceOccluders, true, TITANIC_CENTER_X - 13.7, 5.1, TITANIC_CENTER_Z - 29.15, 0.35, 6.2, 33.35);
-  const aftMidSlice = createHullSliceOccluder(4.2, 60.0);
+  const aftMidSlice = createHullSliceOccluder(4.2, 60.0, 2);
   pushTemplateOccluder(aftMidSlice, surfaceOccluders, true, TITANIC_CENTER_X, 0, TITANIC_CENTER_Z);
-  const sternSlice1 = createHullSliceOccluder(60.0, 98.0);
+  const sternSlice1 = createHullSliceOccluder(60.0, 98.0, 4);
   pushTemplateOccluder(sternSlice1, surfaceOccluders, true, TITANIC_CENTER_X, 0, TITANIC_CENTER_Z);
-  const sternSlice2 = createHullSliceOccluder(98.0, 134.0);
+  const sternSlice2 = createHullSliceOccluder(98.0, 134.0, 4);
   pushTemplateOccluder(sternSlice2, surfaceOccluders, true, TITANIC_CENTER_X, 0, TITANIC_CENTER_Z);
 
   // Narrowed Aft Superstructure (exact B-Deck & A-Deck outside walls) + Boat Deck Slabs + Funnel Houses
@@ -4428,6 +5972,47 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     minY: 0,
     maxY: 63.0,
   });
+
+  // Deduplicated union of all ship hull, exterior superstructure, interior floors/bulkheads, and Pier 54 occluders
+  // so shore lights cannot shine through any ship hull plate, bulkhead, cabin partition, or deck slab!
+  const shoreOccluderPool = Array.from(new Set([...surfaceOccluders, ...interiorOccluders]));
+  for (let i = 0; i < shoreLightSpecs.length; i++) {
+    const sp = shoreLightSpecs[i];
+    const dir = new THREE.Vector3(sp.dx, sp.dy, sp.dz).normalize();
+    const outerRad = THREE.MathUtils.degToRad(sp.outerDeg);
+    const cone: ConeLightData = {
+      id: sp.id,
+      origin: new THREE.Vector3(sp.x, sp.y, sp.z),
+      direction: dir,
+      cosInner: Math.cos(THREE.MathUtils.degToRad(sp.innerDeg)),
+      cosOuter: Math.cos(outerRad),
+      sinOuter: Math.sin(outerRad),
+      range: sp.range,
+      color: sp.color,
+      intensity: sp.intensity,
+      isUnderground: false,
+    };
+    let bakePool = shoreOccluderPool;
+    if (sp.skipSamePole) {
+      bakePool = shoreOccluderPool.filter((occ) => {
+        if (occ.sphereRadius >= 3.0) return true;
+        const dx = occ.sphereCenter.x - sp.x;
+        const dz = occ.sphereCenter.z - sp.z;
+        return dx * dx + dz * dz > 0.36;
+      });
+    }
+    cone.staticShadowGeometry = regGeo(
+      buildStaticPerspectiveShadowVolumeGeometry(
+        bakePool,
+        cone,
+        sp.range + 6,
+        -1,
+        -1,
+        0.035
+      )
+    );
+    shoreLights.push(cone);
+  }
 
   const shadowVolumeGeo = regGeo(buildStaticShadowVolumeGeometry(shadowCasters, undefined, 260));
   // OLD: const shadowPlaceholderMat = regMat(new THREE.MeshBasicMaterial({ visible: false }));
@@ -4569,7 +6154,90 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   let interiorVisible = false;
 
-  const update = (playerPos: THREE.Vector3, shadowVolumesEnabled: boolean): void => {
+  const WIN_DARK_COLOR = new THREE.Color(0x16222e);
+  const WIN_LIT_COLOR = new THREE.Color(0xffdfa8);
+  const WIN_EMISSIVE_COOL = new THREE.Color(0xff7224);
+  const WIN_EMISSIVE_WARM = new THREE.Color(0xffb85c);
+  const DOME_DARK_COLOR = new THREE.Color(0x18222c);
+  const DOME_LIT_COLOR = new THREE.Color(0xffebb8);
+  const DOME_EMISSIVE_COOL = new THREE.Color(0xff7626);
+  const DOME_EMISSIVE_WARM = new THREE.Color(0xffc668);
+  const CLOCK_DARK_COLOR = new THREE.Color(0x7c7466);
+  const CLOCK_LIT_COLOR = new THREE.Color(0xffffff);
+  const BIN_DARK_COLOR = new THREE.Color(0x645742);
+  const BIN_LIT_COLOR = new THREE.Color(0xd9be8c);
+  const MAST_DARK_COLOR = new THREE.Color(0x1c2026);
+  const MAST_LIT_COLOR = new THREE.Color(0xfff0cc);
+  const NAV_G_DARK_COLOR = new THREE.Color(0x0c2216);
+  const NAV_G_LIT_COLOR = new THREE.Color(0x45f29a);
+  const NAV_R_DARK_COLOR = new THREE.Color(0x260e0d);
+  const NAV_R_LIT_COLOR = new THREE.Color(0xf44f42);
+
+  // 60s repeating ship power cycle: 30s powered -> ~2s brownout flicker & death -> 30s dark -> ~1.4s generator surge back on
+  const evalTitanicPowerLevel = (t: number, offset = 0): number => {
+    const shifted = t - offset;
+    if (shifted < 0) return 1;
+    const cycleT = shifted % 60;
+    const cycleIdx = Math.floor(shifted / 60);
+
+    // Restoring power at 60s, 120s, ... (first cycle starts cleanly illuminated)
+    if (cycleIdx >= 1 && cycleT < 1.45) {
+      const u = cycleT / 1.45;
+      let level: number;
+      if (u < 0.14) {
+        level = 0.35 * (u / 0.14);
+      } else if (u < 0.28) {
+        level = 0.08;
+      } else if (u < 0.48) {
+        level = 0.12 + 0.72 * ((u - 0.28) / 0.2);
+      } else if (u < 0.64) {
+        level = 0.42;
+      } else if (u < 0.82) {
+        level = 0.55 + 0.4 * ((u - 0.64) / 0.18);
+      } else {
+        level = 0.82 + 0.18 * ((u - 0.82) / 0.18);
+      }
+      const jitter = Math.sin(t * 43 + offset * 29) * 0.08;
+      return THREE.MathUtils.clamp(level + jitter, 0, 1);
+    }
+
+    if (cycleT < 30.0) {
+      return 1;
+    }
+
+    // Power failure & dying filament flicker (30.0s .. 32.0s)
+    if (cycleT < 32.0) {
+      const u = (cycleT - 30.0) / 2.0;
+      let env: number;
+      if (u < 0.16) {
+        env = 1.0 - 0.78 * (u / 0.16);
+      } else if (u < 0.32) {
+        const s = (u - 0.16) / 0.16;
+        env = 0.22 + Math.sin(s * Math.PI) * 0.64;
+      } else if (u < 0.52) {
+        const s = (u - 0.32) / 0.2;
+        env = 0.1 + Math.sin(s * Math.PI) * 0.48;
+      } else if (u < 0.74) {
+        const s = (u - 0.52) / 0.22;
+        env = 0.04 + Math.sin(s * Math.PI) * 0.3;
+      } else {
+        const s = (u - 0.74) / 0.26;
+        env = 0.14 * Math.pow(1 - s, 1.8);
+      }
+      const jitter = Math.sin(t * 53 + offset * 37) * 0.11 * (1 - u * 0.5);
+      return THREE.MathUtils.clamp(env + jitter, 0, 1);
+    }
+
+    return 0;
+  };
+
+  let lastPowerSignature = -1;
+
+  const update = (
+    playerPos: THREE.Vector3,
+    shadowVolumesEnabled: boolean,
+    elapsed = 0
+  ): void => {
     const snappedX = Math.round(playerPos.x / 50) * 50;
     oceanMesh.position.x = snappedX;
 
@@ -4580,9 +6248,66 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     const sx = playerPos.x - TITANIC_CENTER_X;
     const s = playerPos.z - TITANIC_CENTER_Z;
     interiorVisible =
-      nearHarbor && sx >= -34 && sx <= 38 && s >= -140 && s <= 140 && playerPos.y >= -0.5;
+      nearHarbor && sx >= -34 && sx <= 38 && s >= -140 && s <= 140 && playerPos.y >= -1.2;
     interiorGroup.visible = interiorVisible;
     interiorShadowVolumeMesh.visible = shadowVolumesEnabled && interiorVisible;
+
+    const shipPower = evalTitanicPowerLevel(elapsed, 0);
+    const domePower = evalTitanicPowerLevel(elapsed, 0.16);
+    const navPower = evalTitanicPowerLevel(elapsed, 0.24);
+    const signature =
+      shipPower === 1 && domePower === 1 && navPower === 1
+        ? 1
+        : shipPower === 0 && domePower === 0 && navPower === 0
+          ? 0
+          : elapsed;
+
+    if (signature !== lastPowerSignature) {
+      lastPowerSignature = signature;
+
+      // Windows, portholes, cabin/saloon lamps, and chandeliers
+      shipWarmWindowMat.color.copy(WIN_DARK_COLOR).lerp(WIN_LIT_COLOR, shipPower);
+      shipWarmWindowMat.emissive.copy(WIN_EMISSIVE_COOL).lerp(WIN_EMISSIVE_WARM, shipPower);
+      shipWarmWindowMat.emissiveIntensity = 2.15 * shipPower;
+
+      shipDarkPaneMat.emissiveIntensity = 0.35 * shipPower;
+      shipWindowGlassMat.emissiveIntensity = 0.28 * shipPower;
+      interiorWallCreamMat.emissiveIntensity = 0.25 * shipPower;
+      interiorWallpaperMat.emissiveIntensity = 0.22 * shipPower;
+      linenClothMat.emissiveIntensity = 0.18 * shipPower;
+      shipGoldMat.emissiveIntensity = 0.24 * shipPower;
+      bowPlateMat.emissiveIntensity = 0.42 * shipPower;
+      sternPlateMat.emissiveIntensity = 0.42 * shipPower;
+
+      // Grand Staircase glass skylight dome & carved oak clock
+      domeGlassMat.color.copy(DOME_DARK_COLOR).lerp(DOME_LIT_COLOR, domePower);
+      domeGlassMat.emissive.copy(DOME_EMISSIVE_COOL).lerp(DOME_EMISSIVE_WARM, domePower);
+      domeGlassMat.emissiveIntensity = 1.9 * domePower;
+      clockMat.color.copy(CLOCK_DARK_COLOR).lerp(CLOCK_LIT_COLOR, domePower);
+      clockMat.emissiveIntensity = 0.72 * domePower;
+
+      // Mast beacons, bridge navigation lights & illuminated instruments
+      mastBeaconMat.color.copy(MAST_DARK_COLOR).lerp(MAST_LIT_COLOR, navPower);
+      navGreenMat.color.copy(NAV_G_DARK_COLOR).lerp(NAV_G_LIT_COLOR, navPower);
+      navRedMat.color.copy(NAV_R_DARK_COLOR).lerp(NAV_R_LIT_COLOR, navPower);
+      binnacleDialMat.color.copy(BIN_DARK_COLOR).lerp(BIN_LIT_COLOR, navPower);
+      binnacleDialMat.emissiveIntensity = 0.24 * navPower;
+      binPortMat.emissiveIntensity = 0.12 * navPower;
+      binStbdMat.emissiveIntensity = 0.12 * navPower;
+      teleDialMat.color.copy(CLOCK_DARK_COLOR).lerp(CLOCK_LIT_COLOR, navPower);
+      teleDialMat.emissiveIntensity = 0.22 * navPower;
+
+      // Shipboard interior cone & point lights
+      for (let i = 0; i < titanicConeLights.length; i++) {
+        const rec = titanicConeLights[i];
+        rec.data.intensity = rec.baseIntensity * evalTitanicPowerLevel(elapsed, rec.offset);
+      }
+      for (let i = 0; i < titanicLightAnchors.length; i++) {
+        const rec = titanicLightAnchors[i];
+        rec.anchor.baseIntensity =
+          rec.baseIntensity * evalTitanicPowerLevel(elapsed, rec.offset);
+      }
+    }
   };
 
   return {
@@ -4595,6 +6320,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     surfaceOccluders,
     interiorOccluders,
     interiorLights,
+    shoreLights,
+    isNearHarbor: () => rootGroup.visible,
     isInteriorVisible: () => interiorVisible,
     getGroundHeightAt,
     update,
