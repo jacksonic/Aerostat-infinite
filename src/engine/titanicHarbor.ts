@@ -4430,7 +4430,11 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   });
 
   const shadowVolumeGeo = regGeo(buildStaticShadowVolumeGeometry(shadowCasters, undefined, 260));
-  const shadowPlaceholderMat = regMat(new THREE.MeshBasicMaterial({ visible: false }));
+  // OLD: const shadowPlaceholderMat = regMat(new THREE.MeshBasicMaterial({ visible: false }));
+  const shadowPlaceholderMat = new THREE.MeshBasicMaterial({ // from cityGenerator
+    colorWrite: false,
+    depthWrite: false,
+  });
   const shadowVolumeMesh = new THREE.Mesh(shadowVolumeGeo, shadowPlaceholderMat);
   shadowVolumeMesh.frustumCulled = false;
 
