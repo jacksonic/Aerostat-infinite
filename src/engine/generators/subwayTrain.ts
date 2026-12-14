@@ -131,13 +131,20 @@ const DIAG_FWD_Z = Math.SQRT1_2;
 const DIAG_SIDE_X = -Math.SQRT1_2;
 const DIAG_SIDE_Z = Math.SQRT1_2;
 
-interface TrainPoolSlot {
-  group: THREE.Group;
+interface TrainDoorSet {
   nearDoorInst: THREE.InstancedMesh;
   nearDoorWinInst: THREE.InstancedMesh;
   farDoorInst: THREE.InstancedMesh;
   farDoorWinInst: THREE.InstancedMesh;
   nearDoorLocalXs: number[];
+}
+
+interface TrainPoolSlot {
+  group: THREE.Group;
+  evenGroup: THREE.Group;
+  oddGroup: THREE.Group;
+  evenDoors: TrainDoorSet;
+  oddDoors: TrainDoorSet;
   lastDoorOpen: number;
   lastPlatformOnPlusZ: boolean;
   beamOriginLocalX: number;
@@ -369,6 +376,34 @@ function evalTrainRocking(
   return out;
 }
 
+export function getSubwayCarRockSign(localCarX: number): number {
+  const halfBlend = 0.55;
+  if (localCarX <= -SUBWAY_CAR_PITCH - halfBlend) return 1;
+  if (localCarX < -SUBWAY_CAR_PITCH + halfBlend) {
+    const t = THREE.MathUtils.smoothstep(
+      localCarX,
+      -SUBWAY_CAR_PITCH - halfBlend,
+      -SUBWAY_CAR_PITCH + halfBlend
+    );
+    return 1 - 2 * t;
+  }
+  if (localCarX <= -halfBlend) return -1;
+  if (localCarX < halfBlend) {
+    const t = THREE.MathUtils.smoothstep(localCarX, -halfBlend, halfBlend);
+    return -1 + 2 * t;
+  }
+  if (localCarX <= SUBWAY_CAR_PITCH - halfBlend) return 1;
+  if (localCarX < SUBWAY_CAR_PITCH + halfBlend) {
+    const t = THREE.MathUtils.smoothstep(
+      localCarX,
+      SUBWAY_CAR_PITCH - halfBlend,
+      SUBWAY_CAR_PITCH + halfBlend
+    );
+    return 1 - 2 * t;
+  }
+  return -1;
+}
+
 function createEmptyTrainState(): RideableTrainState {
   return {
     lineType: 'ew',
@@ -520,7 +555,8 @@ interface BakedTrainPart {
 
 function bakeStaticInstancedParts(
   insts: THREE.InstancedMesh[],
-  regGeoFn: <T extends THREE.BufferGeometry>(g: T) => T
+  regGeoFn: <T extends THREE.BufferGeometry>(g: T) => T,
+  keepInstanceX?: (x: number) => boolean
 ): BakedTrainPart[] {
   const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const instMat = new THREE.Matrix4();
@@ -537,6 +573,7 @@ function bakeStaticInstancedParts(
     const src = inst.geometry;
     for (let i = 0; i < inst.count; i++) {
       inst.getMatrixAt(i, instMat);
+      if (keepInstanceX && !keepInstanceX(instMat.elements[12])) continue;
       const g = src.index ? src.toNonIndexed() : src.clone();
       if (!g.attributes.normal) {
         g.computeVertexNormals();
@@ -577,14 +614,17 @@ function bakeStaticInstancedParts(
 }
 
 interface TrainPrototype {
-  staticParts: BakedTrainPart[];
+  evenStaticParts: BakedTrainPart[];
+  oddStaticParts: BakedTrainPart[];
+  gangwayStaticParts: BakedTrainPart[];
   doorLeafGeo: THREE.BufferGeometry;
   doorLeafGlassGeo: THREE.BufferGeometry;
   beamGeo: THREE.BufferGeometry;
   doorMat: THREE.Material;
   glassMat: THREE.Material;
   beamMat: THREE.Material;
-  nearDoorLocalXs: number[];
+  evenDoorLocalXs: number[];
+  oddDoorLocalXs: number[];
   beamOriginLocalX: number;
 }
 
@@ -887,7 +927,8 @@ function createTrainPrototype(
   let endCornerIdx = 0;
   let endHeaderIdx = 0;
   let gangWallIdx = 0;
-  const nearDoorLocalXs: number[] = [];
+  const evenDoorLocalXs: number[] = [];
+  const oddDoorLocalXs: number[] = [];
 
   for (let cIdx = 0; cIdx < carOffsets.length; cIdx++) {
     const cx = carOffsets[cIdx];
@@ -1097,8 +1138,9 @@ function createTrainPrototype(
       }
 
       const doorBaseX = cx + dx;
+      const targetDoorXs = cIdx % 2 === 0 ? evenDoorLocalXs : oddDoorLocalXs;
       for (const leafSign of [-1, 1]) {
-        nearDoorLocalXs.push(doorBaseX + leafSign * 0.33);
+        targetDoorXs.push(doorBaseX + leafSign * 0.33);
       }
     }
 
@@ -1274,9 +1316,6 @@ function createTrainPrototype(
     cabMullionInst,
     cabWinGlassInst,
     consoleInst,
-    gangFloorInst,
-    gangWallInst,
-    gangRoofInst,
     antiClimberInst,
     couplerInst,
     grabRailInst,
@@ -1285,49 +1324,58 @@ function createTrainPrototype(
     headlampInst,
     tailLampInst,
   ];
+  const gangwayInsts = [gangFloorInst, gangWallInst, gangRoofInst];
 
-  const staticParts = bakeStaticInstancedParts(staticInsts, reg);
+  const isEvenCarX = (x: number): boolean =>
+    x < -SUBWAY_CAR_PITCH || (x >= 0 && x < SUBWAY_CAR_PITCH);
+  const evenStaticParts = bakeStaticInstancedParts(staticInsts, reg, isEvenCarX);
+  const oddStaticParts = bakeStaticInstancedParts(staticInsts, reg, (x) => !isEvenCarX(x));
+  const gangwayStaticParts = bakeStaticInstancedParts(gangwayInsts, reg);
+
   for (let i = 0; i < staticInsts.length; i++) {
     staticInsts[i].dispose();
+  }
+  for (let i = 0; i < gangwayInsts.length; i++) {
+    gangwayInsts[i].dispose();
   }
   for (let i = 0; i < tmpGeos.length; i++) {
     tmpGeos[i].dispose();
   }
 
   return {
-    staticParts,
+    evenStaticParts,
+    oddStaticParts,
+    gangwayStaticParts,
     doorLeafGeo,
     doorLeafGlassGeo,
     beamGeo,
     doorMat,
     glassMat,
     beamMat: mats.trainHeadlightBeam,
-    nearDoorLocalXs,
+    evenDoorLocalXs,
+    oddDoorLocalXs,
     beamOriginLocalX: noseX + 0.16,
   };
 }
 
-function instantiateTrainSlot(proto: TrainPrototype): {
-  train: THREE.Group;
-  nearDoorInst: THREE.InstancedMesh;
-  nearDoorWinInst: THREE.InstancedMesh;
-  farDoorInst: THREE.InstancedMesh;
-  farDoorWinInst: THREE.InstancedMesh;
-  nearDoorLocalXs: number[];
-  beamOriginLocalX: number;
-} {
-  const train = new THREE.Group();
-  for (let i = 0; i < proto.staticParts.length; i++) {
-    const part = proto.staticParts[i];
-    train.add(new THREE.Mesh(part.geo, part.mat));
-  }
-
-  // Sliding doors: either side can open depending on station platform side
-  const leafCountPerSide = proto.nearDoorLocalXs.length; // 24
+function createTrainDoorSet(
+  proto: TrainPrototype,
+  doorLocalXs: number[],
+  parentGroup: THREE.Group
+): TrainDoorSet {
+  const leafCountPerSide = doorLocalXs.length;
   const farDoorInst = new THREE.InstancedMesh(proto.doorLeafGeo, proto.doorMat, leafCountPerSide);
-  const farDoorWinInst = new THREE.InstancedMesh(proto.doorLeafGlassGeo, proto.glassMat, leafCountPerSide);
+  const farDoorWinInst = new THREE.InstancedMesh(
+    proto.doorLeafGlassGeo,
+    proto.glassMat,
+    leafCountPerSide
+  );
   const nearDoorInst = new THREE.InstancedMesh(proto.doorLeafGeo, proto.doorMat, leafCountPerSide);
-  const nearDoorWinInst = new THREE.InstancedMesh(proto.doorLeafGlassGeo, proto.glassMat, leafCountPerSide);
+  const nearDoorWinInst = new THREE.InstancedMesh(
+    proto.doorLeafGlassGeo,
+    proto.glassMat,
+    leafCountPerSide
+  );
   farDoorInst.frustumCulled = false;
   farDoorWinInst.frustumCulled = false;
   nearDoorInst.frustumCulled = false;
@@ -1335,7 +1383,7 @@ function instantiateTrainSlot(proto: TrainPrototype): {
 
   _dummy.scale.set(1, 1, 1);
   for (let i = 0; i < leafCountPerSide; i++) {
-    const lx = proto.nearDoorLocalXs[i];
+    const lx = doorLocalXs[i];
 
     _dummy.rotation.set(0, 0, 0);
     _dummy.position.set(lx, 2.15, 1.48);
@@ -1363,21 +1411,95 @@ function instantiateTrainSlot(proto: TrainPrototype): {
   nearDoorInst.computeBoundingSphere();
   nearDoorWinInst.computeBoundingSphere();
 
-  train.add(farDoorInst, farDoorWinInst, nearDoorInst, nearDoorWinInst);
-
-  const beam = new THREE.Mesh(proto.beamGeo, proto.beamMat);
-  beam.position.set(proto.beamOriginLocalX, 1.32, 0);
-  train.add(beam);
-
+  parentGroup.add(farDoorInst, farDoorWinInst, nearDoorInst, nearDoorWinInst);
   return {
-    train,
     nearDoorInst,
     nearDoorWinInst,
     farDoorInst,
     farDoorWinInst,
-    nearDoorLocalXs: proto.nearDoorLocalXs,
+    nearDoorLocalXs: doorLocalXs,
+  };
+}
+
+function instantiateTrainSlot(proto: TrainPrototype): {
+  train: THREE.Group;
+  evenGroup: THREE.Group;
+  oddGroup: THREE.Group;
+  evenDoors: TrainDoorSet;
+  oddDoors: TrainDoorSet;
+  beamOriginLocalX: number;
+} {
+  const train = new THREE.Group();
+  const evenGroup = new THREE.Group();
+  const oddGroup = new THREE.Group();
+  train.add(evenGroup, oddGroup);
+
+  for (let i = 0; i < proto.gangwayStaticParts.length; i++) {
+    const part = proto.gangwayStaticParts[i];
+    train.add(new THREE.Mesh(part.geo, part.mat));
+  }
+  for (let i = 0; i < proto.evenStaticParts.length; i++) {
+    const part = proto.evenStaticParts[i];
+    evenGroup.add(new THREE.Mesh(part.geo, part.mat));
+  }
+  for (let i = 0; i < proto.oddStaticParts.length; i++) {
+    const part = proto.oddStaticParts[i];
+    oddGroup.add(new THREE.Mesh(part.geo, part.mat));
+  }
+
+  // Sliding doors attached to each rocking parity group (12 leaves per side on even cars, 12 on odd cars)
+  const evenDoors = createTrainDoorSet(proto, proto.evenDoorLocalXs, evenGroup);
+  const oddDoors = createTrainDoorSet(proto, proto.oddDoorLocalXs, oddGroup);
+
+  // Lead cab (car index 3, odd) carries the headlight cone so it rocks with the lead car
+  const beam = new THREE.Mesh(proto.beamGeo, proto.beamMat);
+  beam.position.set(proto.beamOriginLocalX, 1.32, 0);
+  oddGroup.add(beam);
+
+  return {
+    train,
+    evenGroup,
+    oddGroup,
+    evenDoors,
+    oddDoors,
     beamOriginLocalX: proto.beamOriginLocalX,
   };
+}
+
+function updateDoorSetMatrices(
+  doors: TrainDoorSet,
+  nearSlide: number,
+  farSlide: number
+): void {
+  const xs = doors.nearDoorLocalXs;
+  _dummy.scale.set(1, 1, 1);
+
+  for (let i = 0; i < xs.length; i++) {
+    const leafSign = i % 2 === 0 ? -1 : 1;
+
+    const nearX = xs[i] + leafSign * nearSlide;
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.position.set(nearX, 2.15, -1.48);
+    _dummy.updateMatrix();
+    doors.nearDoorInst.setMatrixAt(i, _dummy.matrix);
+
+    _dummy.position.set(nearX, 2.38, -1.48);
+    _dummy.updateMatrix();
+    doors.nearDoorWinInst.setMatrixAt(i, _dummy.matrix);
+
+    const farX = xs[i] + leafSign * farSlide;
+    _dummy.position.set(farX, 2.15, 1.48);
+    _dummy.updateMatrix();
+    doors.farDoorInst.setMatrixAt(i, _dummy.matrix);
+
+    _dummy.position.set(farX, 2.38, 1.48);
+    _dummy.updateMatrix();
+    doors.farDoorWinInst.setMatrixAt(i, _dummy.matrix);
+  }
+  doors.nearDoorInst.instanceMatrix.needsUpdate = true;
+  doors.nearDoorWinInst.instanceMatrix.needsUpdate = true;
+  doors.farDoorInst.instanceMatrix.needsUpdate = true;
+  doors.farDoorWinInst.instanceMatrix.needsUpdate = true;
 }
 
 function updateSlotDoors(
@@ -1396,35 +1518,8 @@ function updateSlotDoors(
 
   const nearSlide = (platformOnPlusZ ? 0 : doorOpen) * 0.64;
   const farSlide = (platformOnPlusZ ? doorOpen : 0) * 0.64;
-  const xs = slot.nearDoorLocalXs;
-  _dummy.scale.set(1, 1, 1);
-
-  for (let i = 0; i < xs.length; i++) {
-    const leafSign = i % 2 === 0 ? -1 : 1;
-
-    const nearX = xs[i] + leafSign * nearSlide;
-    _dummy.rotation.set(0, 0, 0);
-    _dummy.position.set(nearX, 2.15, -1.48);
-    _dummy.updateMatrix();
-    slot.nearDoorInst.setMatrixAt(i, _dummy.matrix);
-
-    _dummy.position.set(nearX, 2.38, -1.48);
-    _dummy.updateMatrix();
-    slot.nearDoorWinInst.setMatrixAt(i, _dummy.matrix);
-
-    const farX = xs[i] + leafSign * farSlide;
-    _dummy.position.set(farX, 2.15, 1.48);
-    _dummy.updateMatrix();
-    slot.farDoorInst.setMatrixAt(i, _dummy.matrix);
-
-    _dummy.position.set(farX, 2.38, 1.48);
-    _dummy.updateMatrix();
-    slot.farDoorWinInst.setMatrixAt(i, _dummy.matrix);
-  }
-  slot.nearDoorInst.instanceMatrix.needsUpdate = true;
-  slot.nearDoorWinInst.instanceMatrix.needsUpdate = true;
-  slot.farDoorInst.instanceMatrix.needsUpdate = true;
-  slot.farDoorWinInst.instanceMatrix.needsUpdate = true;
+  updateDoorSetMatrices(slot.evenDoors, nearSlide, farSlide);
+  updateDoorSetMatrices(slot.oddDoors, nearSlide, farSlide);
 }
 
 export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSystem {
@@ -1466,11 +1561,10 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
       rootGroup.add(built.train);
       targetPool.push({
         group: built.train,
-        nearDoorInst: built.nearDoorInst,
-        nearDoorWinInst: built.nearDoorWinInst,
-        farDoorInst: built.farDoorInst,
-        farDoorWinInst: built.farDoorWinInst,
-        nearDoorLocalXs: built.nearDoorLocalXs,
+        evenGroup: built.evenGroup,
+        oddGroup: built.oddGroup,
+        evenDoors: built.evenDoors,
+        oddDoors: built.oddDoors,
         lastDoorOpen: 0,
         lastPlatformOnPlusZ: false,
         beamOriginLocalX: built.beamOriginLocalX,
@@ -1631,9 +1725,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
           getTrainRockPhaseSeed('ew', st.worldZ, track as 0 | 1, trainId)
         );
 
-        const localZ =
-          (isNorthTrack ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z) +
-          rock.lateralOffset;
+        const localZ = isNorthTrack ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z;
         _trainPos
           .set(st.worldX, -7.02, st.worldZ)
           .addScaledVector(_stationSide, localZ)
@@ -1657,7 +1749,13 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const slot = pool[slotIdx++];
         slot.group.visible = true;
         slot.group.position.copy(_trainPos);
-        slot.group.rotation.set(rock.rollRad * dirSign, angle + (dirSign < 0 ? Math.PI : 0), 0);
+        slot.group.rotation.set(0, angle + (dirSign < 0 ? Math.PI : 0), 0);
+        const localRoll = rock.rollRad * dirSign;
+        const localLat = rock.lateralOffset * dirSign;
+        slot.evenGroup.position.set(0, 0, localLat);
+        slot.evenGroup.rotation.set(localRoll, 0, 0);
+        slot.oddGroup.position.set(0, 0, -localLat);
+        slot.oddGroup.rotation.set(-localRoll, 0, 0);
         // Open platform-facing doors: Track 0 faces north platform (-Z), Track 1 faces south platform (+Z)
         const platformOnPlusZ = isNorthTrack ? dirSign < 0 : dirSign > 0;
         updateSlotDoors(slot, evalRes.doorOpen, platformOnPlusZ);
@@ -1691,7 +1789,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
           evalRes.speedNorm,
           getTrainRockPhaseSeed('diag', 0, track as 0 | 1, trainId)
         );
-        const localV = (track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V) + rock.lateralOffset;
+        const localV = track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V;
 
         _trainPos.set(
           st.worldX + worldS * DIAG_FWD_X + localV * DIAG_SIDE_X,
@@ -1717,7 +1815,13 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const slot = redPool[redSlotIdx++];
         slot.group.visible = true;
         slot.group.position.copy(_trainPos);
-        slot.group.rotation.set(rock.rollRad * dirSign, DIAG_ROT_Y + (dirSign < 0 ? Math.PI : 0), 0);
+        slot.group.rotation.set(0, DIAG_ROT_Y + (dirSign < 0 ? Math.PI : 0), 0);
+        const localRoll = rock.rollRad * dirSign;
+        const localLat = rock.lateralOffset * dirSign;
+        slot.evenGroup.position.set(0, 0, localLat);
+        slot.evenGroup.rotation.set(localRoll, 0, 0);
+        slot.oddGroup.position.set(0, 0, -localLat);
+        slot.oddGroup.rotation.set(-localRoll, 0, 0);
         // Both diagonal tracks' -Z left side faces center island platform v = 0
         updateSlotDoors(slot, evalRes.doorOpen, false);
         slot.group.updateMatrixWorld();
@@ -1740,7 +1844,8 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     for (let i = 0; i < targetPool.length; i++) {
       const slot = targetPool[i];
       if (!slot.group.visible) continue;
-      const m = slot.group.matrixWorld.elements;
+      // Front cab is on car index 3 (oddGroup)
+      const m = slot.oddGroup.matrixWorld.elements;
       const bx = slot.beamOriginLocalX;
       const hl = targetLights[i];
       hl.origin.set(
@@ -1907,8 +2012,10 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const carWz = gz0 + fwdZ * cx;
         if (!sphereIntersectsCone(carWx, gy0 + 2.4, carWz, 6.4, cone)) continue;
 
+        const carGroupMat =
+          cIdx % 2 === 0 ? slot.evenGroup.matrixWorld : slot.oddGroup.matrixWorld;
         _occCarOffset.makeTranslation(cx, 0, 0);
-        _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occCarOffset);
+        _occWorldMat.multiplyMatrices(carGroupMat, _occCarOffset);
 
         let buf = getBuffer(ptr + occluderTemplates.carShell.maxOutputTriangles * 9);
         ptr = extrudePerspectiveIntoBuffer(
@@ -1997,7 +2104,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
               // Lower solid door leaf
               _occScaleMat.makeScale(0.65, 0.68, 0.06);
               _occScaleMat.setPosition(cx + lx, 1.35, doorZ);
-              _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occScaleMat);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
               buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
               ptr = extrudePerspectiveIntoBuffer(
                 UNIT_BOX_OCCLUDER,
@@ -2012,7 +2119,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
               // Inner door stile around window
               _occScaleMat.makeScale(0.16, 1.42, 0.06);
               _occScaleMat.setPosition(cx + lx - leafSign * 0.245, 2.38, doorZ);
-              _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occScaleMat);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
               buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
               ptr = extrudePerspectiveIntoBuffer(
                 UNIT_BOX_OCCLUDER,
@@ -2026,7 +2133,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
 
               // Outer door stile around window
               _occScaleMat.setPosition(cx + lx + leafSign * 0.245, 2.38, doorZ);
-              _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occScaleMat);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
               buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
               ptr = extrudePerspectiveIntoBuffer(
                 UNIT_BOX_OCCLUDER,
@@ -2104,8 +2211,10 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const cdz = carWz - cameraPos.z;
         if (cdx * cdx + cdz * cdz > maxDistSq) continue;
 
+        const carGroupMat =
+          cIdx % 2 === 0 ? slot.evenGroup.matrixWorld : slot.oddGroup.matrixWorld;
         _occCarOffset.makeTranslation(cx, 0, 0);
-        _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occCarOffset);
+        _occWorldMat.multiplyMatrices(carGroupMat, _occCarOffset);
 
         let buf = getBuffer(ptr + occluderTemplates.carShell.maxOutputTriangles * 9);
         ptr = extrudeTemplateIntoBuffer(
@@ -2181,7 +2290,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
               // Lower solid door leaf
               _occScaleMat.makeScale(0.65, 0.67, 0.03);
               _occScaleMat.setPosition(cx + lx, 1.355, doorZ);
-              _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occScaleMat);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
               buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
               ptr = extrudeTemplateIntoBuffer(
                 UNIT_BOX_OCCLUDER,
@@ -2196,7 +2305,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
               // Top door transom rail
               _occScaleMat.makeScale(0.65, 0.21, 0.03);
               _occScaleMat.setPosition(cx + lx, 3.175, doorZ);
-              _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occScaleMat);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
               buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
               ptr = extrudeTemplateIntoBuffer(
                 UNIT_BOX_OCCLUDER,
@@ -2211,7 +2320,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
               // Inner door stile around window
               _occScaleMat.makeScale(0.155, 1.38, 0.03);
               _occScaleMat.setPosition(cx + lx - leafSign * 0.2475, 2.38, doorZ);
-              _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occScaleMat);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
               buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
               ptr = extrudeTemplateIntoBuffer(
                 UNIT_BOX_OCCLUDER,
@@ -2225,7 +2334,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
 
               // Outer door stile around window
               _occScaleMat.setPosition(cx + lx + leafSign * 0.2475, 2.38, doorZ);
-              _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occScaleMat);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
               buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
               ptr = extrudeTemplateIntoBuffer(
                 UNIT_BOX_OCCLUDER,

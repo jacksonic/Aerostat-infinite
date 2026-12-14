@@ -23,6 +23,7 @@ import {
   SUBWAY_TRAIN_FLOOR_WORLD_Y,
   SubwayTrainSystem,
   createSubwayTrainSystem,
+  getSubwayCarRockSign,
 } from './generators/subwayTrain';
 import {
   KEY_LIGHT_DIR,
@@ -1791,7 +1792,7 @@ export class ExplorationEngine {
     _euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
-    // Match gentle rigid-body rocking & lateral sway when riding inside a moving subway train
+    // Match gentle rigid-body rocking & lateral sway of the specific car (alternating cars rock opposite)
     if (this.isExploring && this.ridingTrain) {
       const st = this.subwayTrains.getLocalTrainStateById(
         this.ridingTrain.lineType,
@@ -1802,20 +1803,26 @@ export class ExplorationEngine {
         this.ridingTrainScratch
       );
       if (Math.abs(st.rollRad) > 1e-6 || Math.abs(st.lateralOffset) > 1e-6) {
-        const relLat =
-          (this.camera.position.x - st.worldX) * st.sideX +
-          (this.camera.position.z - st.worldZ) * st.sideZ;
-        const hPivot = this.camera.position.y - (st.floorY - 1.02);
-        const cosR = Math.cos(st.rollRad);
-        const sinR = Math.sin(st.rollRad);
-        const dLat = relLat * (cosR - 1) + hPivot * sinR + st.lateralOffset;
-        const dY = hPivot * (cosR - 1) - relLat * sinR;
-        this.camera.position.x += dLat * st.sideX;
-        this.camera.position.y += dY;
-        this.camera.position.z += dLat * st.sideZ;
-        _trainRollAxis.set(st.fwdX, 0, st.fwdZ);
-        _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.rollRad);
-        this.camera.quaternion.premultiply(_trainRollQuat);
+        const relDx = this.camera.position.x - st.worldX;
+        const relDz = this.camera.position.z - st.worldZ;
+        const relAlong = relDx * st.fwdX + relDz * st.fwdZ;
+        const relLat = relDx * st.sideX + relDz * st.sideZ;
+        const carSign = getSubwayCarRockSign(relAlong * st.dirSign);
+        const carRoll = st.rollRad * carSign;
+        const carLat = st.lateralOffset * carSign;
+        if (Math.abs(carRoll) > 1e-6 || Math.abs(carLat) > 1e-6) {
+          const hPivot = this.camera.position.y - (st.floorY - 1.02);
+          const cosR = Math.cos(carRoll);
+          const sinR = Math.sin(carRoll);
+          const dLat = relLat * (cosR - 1) + hPivot * sinR + carLat;
+          const dY = hPivot * (cosR - 1) - relLat * sinR;
+          this.camera.position.x += dLat * st.sideX;
+          this.camera.position.y += dY;
+          this.camera.position.z += dLat * st.sideZ;
+          _trainRollAxis.set(st.fwdX, 0, st.fwdZ);
+          _trainRollQuat.setFromAxisAngle(_trainRollAxis, carRoll);
+          this.camera.quaternion.premultiply(_trainRollQuat);
+        }
       }
     }
 
