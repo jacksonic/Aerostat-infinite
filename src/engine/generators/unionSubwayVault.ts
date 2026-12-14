@@ -1389,10 +1389,12 @@ export function createUnionSubwayVaultGenerator(
     // =========================================================================
     // Continuous 45° Red Island Platform across u in [-DIAG_HALF_SPAN_U, +DIAG_HALF_SPAN_U], |v| <= 3.99 (yellow curbs complete ±4.25)
     addBox(diagGroup, mats.subwayFloor, DIAG_HALF_SPAN_U * 2, VAULT_FLOOR_THICK, (DIAG_PLAT_HALF_V - 0.26) * 2, 0, UNION_RED_Y - VAULT_FLOOR_THICK * 0.5, 0, 48.4, 15.4);
+    // Solid concrete plinth sealing under the Red Island platform down to track sub-bed level (-16.242 .. -17.562)
+    addBox(diagGroup, mats.sootConcrete, DIAG_HALF_SPAN_U * 2, 1.32, (DIAG_PLAT_HALF_V - 0.01) * 2, 0, UNION_RED_Y - VAULT_FLOOR_THICK - 0.66 - 0.002, 0, 48, 8);
     // Yellow Safety Curb Slabs (|v| = 3.99..4.25) + External Brass Bullnose Coping (|v| = 4.25..4.37, zero coplanar overlap!)
     for (const sgn of [-1, 1]) {
-      addBox(diagGroup, mats.subwaySafetyYellow, DIAG_HALF_SPAN_U * 2 - 0.04, VAULT_FLOOR_THICK, 0.26, 0, UNION_RED_Y - VAULT_FLOOR_THICK * 0.5, sgn * 4.12, 8, 2);
-      addBox(diagGroup, mats.agedBrass, DIAG_HALF_SPAN_U * 2 - 0.06, 0.08, 0.12, 0, UNION_RED_Y - 0.04, sgn * 4.31, 8, 2);
+      addBox(diagGroup, mats.subwaySafetyYellow, DIAG_HALF_SPAN_U * 2, VAULT_FLOOR_THICK, 0.26, 0, UNION_RED_Y - VAULT_FLOOR_THICK * 0.5, sgn * 4.12, 8, 2);
+      addBox(diagGroup, mats.agedBrass, DIAG_HALF_SPAN_U * 2, 0.08, 0.12, 0, UNION_RED_Y - 0.04, sgn * 4.31, 8, 2);
     }
 
     // Red Track Ballast, Ties & Rails across full [-DIAG_HALF_SPAN_U, +DIAG_HALF_SPAN_U]
@@ -1429,20 +1431,30 @@ export function createUnionSubwayVaultGenerator(
     const diagApprMidU = DIAG_PORTAL_U + diagApprLen * 0.5;
     for (const endSign of [-1, 1]) {
       const mu = endSign * diagApprMidU;
-      // Tunnel roof (y = -11.00 .. -10.55) & outer tunnel walls (v = ±8.95)
+      // Tunnel roof (y = -11.10 .. -10.65) & outer tunnel walls (v = ±8.95)
       addBox(diagGroup, mats.sootConcrete, diagApprLen + 0.4, 0.45, 18.4, mu, -10.875, 0, 12, 12);
       addBox(diagGroup, mats.subwayTileWall, diagApprLen + 0.4, 6.45, 0.45, mu, -14.325, -8.95, 16, 6);
       addBox(diagGroup, mats.subwayTileWall, diagApprLen + 0.4, 6.45, 0.45, mu, -14.325, 8.95, 16, 6);
+      const [roofWx, roofWz] = localRotatedToWorldXZ(mu, 0, cx, cz, DIAG_ROT_Y);
+      pushStaticBoxCaster(undergroundCasters, roofWx, roofWz, 0, 0, -10.875, 0, diagApprLen + 0.4, 0.45, 18.4, 0, DIAG_ROT_Y, 0);
+      for (const wv of [-8.95, 8.95]) {
+        const [wallWx, wallWz] = localRotatedToWorldXZ(mu, wv, cx, cz, DIAG_ROT_Y);
+        pushStaticBoxCaster(undergroundCasters, wallWx, wallWz, 0, 0, -14.325, 0, diagApprLen + 0.4, 6.45, 0.45, 0, DIAG_ROT_Y, 0);
+      }
 
       // Centerline columns inside NW approach tunnel; flanking walkway columns on SE Harbourfront Loop approach
       for (let cu = 28; cu <= 49; cu += 7) {
         if (endSign < 0) {
           addBox(diagGroup, mats.rustedIron, 0.34, 6.15, 0.34, endSign * cu, -14.225, 0);
           colliders.push(localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, endSign * cu, 0, 0.22, 0.22, -11.0, -17.6));
+          const [colWx, colWz] = localRotatedToWorldXZ(endSign * cu, 0, cx, cz, DIAG_ROT_Y);
+          pushStaticBoxCaster(undergroundCasters, colWx, colWz, 0, 0, -14.225, 0, 0.36, 6.15, 0.36, 0, DIAG_ROT_Y, 0);
         } else {
           for (const cv of [-3.85, 3.85]) {
             addBox(diagGroup, mats.rustedIron, 0.34, 6.15, 0.34, endSign * cu, -14.225, cv);
             colliders.push(localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, endSign * cu, cv, 0.22, 0.22, -11.0, -17.6));
+            const [colWx, colWz] = localRotatedToWorldXZ(endSign * cu, cv, cx, cz, DIAG_ROT_Y);
+            pushStaticBoxCaster(undergroundCasters, colWx, colWz, 0, 0, -14.225, 0, 0.36, 6.15, 0.36, 0, DIAG_ROT_Y, 0);
           }
         }
       }
