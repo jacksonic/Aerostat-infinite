@@ -224,7 +224,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             type="button"
             onClick={onToggleHighlights}
             aria-pressed={telemetry.highlightsEnabled}
-            title="Toggle specular reflections, clearcoat, sheen, and bump shaders (V)"
+            title="Toggle specular reflections, clearcoat, sheen, and fancy shaders (V)"
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               telemetry.highlightsEnabled
                 ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'

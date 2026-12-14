@@ -2419,8 +2419,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     roughness: number;
     metalness: number;
     envMapIntensity: number;
-    bumpMap: THREE.Texture | null;
-    bumpScale: number;
     roughnessMap: THREE.Texture | null;
     clearcoat?: number;
     clearcoatRoughness?: number;
@@ -2433,74 +2431,49 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
 
   const applyHighlightStateToMaterial = (m: THREE.Material, enabled: boolean): void => {
     const base = highlightBaselines.get(m);
-    if (!base) return;
+    if (!base || !(m instanceof THREE.MeshStandardMaterial)) return;
 
-    if (m instanceof THREE.MeshStandardMaterial) {
-      const prevHasBump = m.bumpMap !== null;
-      const prevHasRough = m.roughnessMap !== null;
-      let prevClearcoat = 0;
-      let prevSheen = 0;
+    const prevHasRough = m.roughnessMap !== null;
+    let prevClearcoat = 0;
+    let prevSheen = 0;
+    if (m instanceof THREE.MeshPhysicalMaterial) {
+      prevClearcoat = m.clearcoat;
+      prevSheen = m.sheen;
+    }
+
+    if (enabled) {
+      m.roughness = base.roughness;
+      m.metalness = base.metalness;
+      m.envMapIntensity = base.envMapIntensity;
+      m.roughnessMap = base.roughnessMap;
       if (m instanceof THREE.MeshPhysicalMaterial) {
-        prevClearcoat = m.clearcoat;
-        prevSheen = m.sheen;
+        m.clearcoat = base.clearcoat ?? 0;
+        m.clearcoatRoughness = base.clearcoatRoughness ?? 0;
+        m.sheen = base.sheen ?? 0;
+        m.sheenRoughness = base.sheenRoughness ?? 1;
+        m.specularIntensity = base.specularIntensity ?? 1;
       }
+    } else {
+      m.roughness = 1.0;
+      m.metalness = 0.0;
+      m.envMapIntensity = 0.0;
+      m.roughnessMap = null;
+      if (m instanceof THREE.MeshPhysicalMaterial) {
+        m.clearcoat = 0;
+        m.sheen = 0;
+        m.specularIntensity = 0;
+      }
+    }
 
-      if (enabled) {
-        m.roughness = base.roughness;
-        m.metalness = base.metalness;
-        m.envMapIntensity = base.envMapIntensity;
-        m.bumpMap = base.bumpMap;
-        m.bumpScale = base.bumpScale;
-        m.roughnessMap = base.roughnessMap;
-        if (m instanceof THREE.MeshPhysicalMaterial) {
-          m.clearcoat = base.clearcoat ?? 0;
-          m.clearcoatRoughness = base.clearcoatRoughness ?? 0;
-          m.sheen = base.sheen ?? 0;
-          m.sheenRoughness = base.sheenRoughness ?? 1;
-          m.specularIntensity = base.specularIntensity ?? 1;
-        }
-      } else {
-        m.roughness = 1.0;
-        m.metalness = 0.0;
-        m.envMapIntensity = 0.0;
-        m.bumpMap = null;
-        m.bumpScale = 0;
-        m.roughnessMap = null;
-        if (m instanceof THREE.MeshPhysicalMaterial) {
-          m.clearcoat = 0;
-          m.sheen = 0;
-          m.specularIntensity = 0;
-        }
-      }
-
-      const nextHasBump = m.bumpMap !== null;
-      const nextHasRough = m.roughnessMap !== null;
-      const clearcoatChanged =
-        m instanceof THREE.MeshPhysicalMaterial &&
-        (prevClearcoat > 0) !== (m.clearcoat > 0);
-      const sheenChanged =
-        m instanceof THREE.MeshPhysicalMaterial &&
-        (prevSheen > 0) !== (m.sheen > 0);
-      if (
-        prevHasBump !== nextHasBump ||
-        prevHasRough !== nextHasRough ||
-        clearcoatChanged ||
-        sheenChanged
-      ) {
-        m.needsUpdate = true;
-      }
-    } else if (m instanceof THREE.MeshLambertMaterial && base.bumpMap !== null) {
-      const prevHasBump = m.bumpMap !== null;
-      if (enabled) {
-        m.bumpMap = base.bumpMap;
-        m.bumpScale = base.bumpScale;
-      } else {
-        m.bumpMap = null;
-        m.bumpScale = 0;
-      }
-      if (prevHasBump !== (m.bumpMap !== null)) {
-        m.needsUpdate = true;
-      }
+    const nextHasRough = m.roughnessMap !== null;
+    const clearcoatChanged =
+      m instanceof THREE.MeshPhysicalMaterial &&
+      (prevClearcoat > 0) !== (m.clearcoat > 0);
+    const sheenChanged =
+      m instanceof THREE.MeshPhysicalMaterial &&
+      (prevSheen > 0) !== (m.sheen > 0);
+    if (prevHasRough !== nextHasRough || clearcoatChanged || sheenChanged) {
+      m.needsUpdate = true;
     }
   };
 
@@ -2511,8 +2484,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         roughness: m.roughness,
         metalness: m.metalness,
         envMapIntensity: m.envMapIntensity,
-        bumpMap: m.bumpMap,
-        bumpScale: m.bumpScale,
         roughnessMap: m.roughnessMap,
       };
       if (m instanceof THREE.MeshPhysicalMaterial) {
@@ -2523,18 +2494,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         base.specularIntensity = m.specularIntensity;
       }
       highlightBaselines.set(m, base);
-      if (!highlightsEnabled) {
-        applyHighlightStateToMaterial(m, false);
-      }
-    } else if (m instanceof THREE.MeshLambertMaterial && m.bumpMap !== null) {
-      highlightBaselines.set(m, {
-        roughness: 1,
-        metalness: 0,
-        envMapIntensity: 0,
-        bumpMap: m.bumpMap,
-        bumpScale: m.bumpScale,
-        roughnessMap: null,
-      });
       if (!highlightsEnabled) {
         applyHighlightStateToMaterial(m, false);
       }
@@ -3719,13 +3678,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     waterShaderMode = mode;
     const animated = mode !== 'flat';
     waterFxEnabledUniform.value = animated ? 1.0 : 0.0;
-    const useFountainBump = animated && highlightsEnabled;
-    const prevBump = fountainWater.bumpMap !== null;
-    fountainWater.bumpMap = useFountainBump ? fountainWaterBump : null;
-    fountainWater.bumpScale = useFountainBump ? 1.45 : 0;
-    if (prevBump !== (fountainWater.bumpMap !== null)) {
-      fountainWater.needsUpdate = true;
-    }
+    fountainWater.bumpScale = animated ? 1.45 : 0;
     fountainJet.visible = animated;
   };
 
@@ -3734,14 +3687,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     highlightsEnabled = enabled;
     for (let i = 0; i < materials.length; i++) {
       applyHighlightStateToMaterial(materials[i], enabled);
-    }
-    // Re-sync fountainWater bump with current waterShaderMode
-    const useFountainBump = waterShaderMode !== 'flat' && highlightsEnabled;
-    const prevBump = fountainWater.bumpMap !== null;
-    fountainWater.bumpMap = useFountainBump ? fountainWaterBump : null;
-    fountainWater.bumpScale = useFountainBump ? 1.45 : 0;
-    if (prevBump !== (fountainWater.bumpMap !== null)) {
-      fountainWater.needsUpdate = true;
     }
   };
 

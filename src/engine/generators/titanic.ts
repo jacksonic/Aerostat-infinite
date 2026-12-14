@@ -6246,8 +6246,6 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     roughness: number;
     metalness: number;
     envMapIntensity: number;
-    bumpMap: THREE.Texture | null;
-    bumpScale: number;
     clearcoat?: number;
     specularIntensity?: number;
   }
@@ -6265,21 +6263,16 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
           roughness: m.roughness,
           metalness: m.metalness,
           envMapIntensity: m.envMapIntensity,
-          bumpMap: m.bumpMap,
-          bumpScale: m.bumpScale,
           clearcoat: m instanceof THREE.MeshPhysicalMaterial ? m.clearcoat : undefined,
           specularIntensity: m instanceof THREE.MeshPhysicalMaterial ? m.specularIntensity : undefined,
         };
         localHighlightBaselines.set(m, base);
       }
-      const prevBump = m.bumpMap !== null;
       const prevCoat = m instanceof THREE.MeshPhysicalMaterial ? m.clearcoat : 0;
       if (enabled) {
         m.roughness = base.roughness;
         m.metalness = base.metalness;
         m.envMapIntensity = base.envMapIntensity;
-        m.bumpMap = base.bumpMap;
-        m.bumpScale = base.bumpScale;
         if (m instanceof THREE.MeshPhysicalMaterial) {
           m.clearcoat = base.clearcoat ?? 0;
           m.specularIntensity = base.specularIntensity ?? 1;
@@ -6288,15 +6281,13 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
         m.roughness = 1.0;
         m.metalness = 0.0;
         m.envMapIntensity = 0.0;
-        m.bumpMap = null;
-        m.bumpScale = 0;
         if (m instanceof THREE.MeshPhysicalMaterial) {
           m.clearcoat = 0;
           m.specularIntensity = 0;
         }
       }
       const nextCoat = m instanceof THREE.MeshPhysicalMaterial ? m.clearcoat : 0;
-      if (prevBump !== (m.bumpMap !== null) || (prevCoat > 0) !== (nextCoat > 0)) {
+      if ((prevCoat > 0) !== (nextCoat > 0)) {
         m.needsUpdate = true;
       }
     }
