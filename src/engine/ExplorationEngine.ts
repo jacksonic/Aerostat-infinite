@@ -1129,7 +1129,10 @@ export class ExplorationEngine {
     const stations = this.city.getActiveSubwayZones();
     const curBlock = this.city.getBlockAt(this.playerPos.x, this.playerPos.z);
 
-    if (footY < -10.55) {
+    if (
+      footY < -10.55 &&
+      !(curBlock?.kind === 'union' && this.playerPos.x < -19.0 && footY > -12.5)
+    ) {
       const diagS = Math.SQRT1_2;
       const curU = (this.playerPos.x + this.playerPos.z) * diagS;
       const curV = (-this.playerPos.x + this.playerPos.z) * diagS;
@@ -1565,11 +1568,11 @@ export class ExplorationEngine {
       }
     } else if (block?.kind === 'union') {
       if (this.playerPos.y < -12.5) {
-        landmarkLabel = 'Union Station · Lower Platform (45° Red Line)';
+        landmarkLabel = 'Union Station · Grand Vault (45° Red Line)';
       } else if (this.playerPos.y < -7.8) {
-        landmarkLabel = 'Union Station · Transfer Mezzanine';
+        landmarkLabel = 'Union Station · Mid-Vault Skybridge';
       } else if (this.playerPos.y < -1.0) {
-        landmarkLabel = 'Union Station · Upper Subway (Green Line)';
+        landmarkLabel = 'Union Station · Grand Vault (Elevated Green Line)';
       } else if (this.playerPos.y >= 6.0) {
         landmarkLabel = 'Union Station · Grand Balcony';
       } else if (Math.abs(this.playerPos.x) < 26.8 && Math.abs(this.playerPos.z) < 26.8) {
@@ -2099,12 +2102,15 @@ export class ExplorationEngine {
       this.trainHeadlightScratch.length = 0;
       if (this.playerPos.y < -1.5 || nearSubwayGarden) {
         const camPos = this.camera.position;
+        const inUnionVault =
+          Math.abs(camPos.x) < 32 && Math.abs(camPos.z) < 32 && camPos.y < 1.5;
         if (this.playerPos.y < -2.2 || nearSubwayGarden) {
           this.subwayTrains.getHeadlights(this.trainHeadlightScratch);
+          const maxHlDeltaY = inUnionVault ? 16.0 : 5.5;
           for (let i = this.trainHeadlightScratch.length - 1; i >= 0; i--) {
             const hl = this.trainHeadlightScratch[i];
             if (
-              Math.abs(hl.origin.y - camPos.y) > 5.5 ||
+              Math.abs(hl.origin.y - camPos.y) > maxHlDeltaY ||
               hl.origin.distanceToSquared(camPos) > 75 * 75
             ) {
               this.trainHeadlightScratch.splice(i, 1);
@@ -2120,7 +2126,13 @@ export class ExplorationEngine {
               (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
             );
           }
-          const maxHl = this.isSoftwareGl ? 1 : 2;
+          const maxHl = inUnionVault
+            ? this.isSoftwareGl
+              ? 2
+              : 3
+            : this.isSoftwareGl
+              ? 1
+              : 2;
           if (this.trainHeadlightScratch.length > maxHl) {
             this.trainHeadlightScratch.length = maxHl;
           }
@@ -2128,14 +2140,16 @@ export class ExplorationEngine {
 
         if (this.playerPos.y < -1.5) {
           const stations = this.city.getActiveSubwayZones();
+          const maxUgDeltaY = inUnionVault ? 18.0 : 7.0;
+          const maxUgDistSq = inUnionVault ? 42 * 42 : 26 * 26;
           for (let s = 0; s < stations.length; s++) {
             const st = stations[s];
             if (!st.isUndergroundVisible || !st.undergroundLights) continue;
             for (let k = 0; k < st.undergroundLights.length; k++) {
               const c = st.undergroundLights[k];
               if (
-                Math.abs(c.origin.y - camPos.y) > 7.0 ||
-                c.origin.distanceToSquared(camPos) > 26 * 26
+                Math.abs(c.origin.y - camPos.y) > maxUgDeltaY ||
+                c.origin.distanceToSquared(camPos) > maxUgDistSq
               ) {
                 continue;
               }
@@ -2147,7 +2161,13 @@ export class ExplorationEngine {
           this.undergroundLightScratch.sort(
             (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
           );
-          const maxUg = this.isSoftwareGl ? 2 : 3;
+          const maxUg = inUnionVault
+            ? this.isSoftwareGl
+              ? 3
+              : 5
+            : this.isSoftwareGl
+              ? 2
+              : 3;
           if (this.undergroundLightScratch.length > maxUg) {
             this.undergroundLightScratch.length = maxUg;
           }

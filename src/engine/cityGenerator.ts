@@ -49,6 +49,7 @@ import {
   createTitanicHarborSystem,
 } from './generators/titanic';
 import { createUnionStationGenerator } from './generators/unionStation';
+import { getUnionVaultGroundHeightAt } from './generators/unionSubwayVault';
 import { createWaterfrontGenerator } from './generators/waterfront';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
@@ -607,7 +608,7 @@ export function createCityGenerator(
         if (rec.hotelInteriorGroup && rec.hotelInterior) {
           let showInterior = false;
           if (rec.kind === 'union') {
-            showInterior = py >= -6.8 && distSq < 92 * 92;
+            showInterior = py >= -12.5 && distSq < 92 * 92;
           } else if (py >= -1.5 && distSq < 46 * 46) {
             const [lx, lz] = worldToLocalXZ(
               px,
@@ -849,7 +850,7 @@ export function createCityGenerator(
       const vWorld = (-x + z) * Math.SQRT1_2;
       if (Math.abs(vWorld) <= 13.0) {
         const diagIdx = Math.round(uWorld / DIAG_STATION_SPACING);
-        if (diagIdx <= 0 && activeBlocks.has(`${diagIdx * 2},${diagIdx * 2}`)) {
+        if (diagIdx < 0 && activeBlocks.has(`${diagIdx * 2},${diagIdx * 2}`)) {
           const scx = diagIdx * 2 * GRID_STEP;
           const scz = diagIdx * 2 * GRID_STEP;
           const lx = x - scx;
@@ -890,10 +891,15 @@ export function createCityGenerator(
     const cx = rec.bx * GRID_STEP;
     const cz = rec.bz * GRID_STEP;
 
-    if (rec.subwayStation) {
+    if (rec.kind === 'union') {
+      const vaultY = getUnionVaultGroundHeightAt(x - cx, z - cz, currentFootY);
+      if (vaultY !== null) {
+        return vaultY;
+      }
+    } else if (rec.subwayStation) {
       const st = rec.subwayStation;
       const [lx, lz] = worldToLocalXZ(x, z, cx, cz, st.rotSteps);
-      const stairTopY = rec.kind === 'union' ? 0.18 : 0.14;
+      const stairTopY = 0.14;
 
       if (
         currentFootY < 2.5 &&
@@ -1177,7 +1183,7 @@ export function createCityGenerator(
       if (st) {
         const [wx, wz] =
           rec.kind === 'union'
-            ? [st.worldX + (st.stairMinX + st.stairMaxX) * 0.5, st.stairTopZ + st.worldZ - 1.2]
+            ? [st.worldX - 3.6, st.worldZ - 21.3]
             : localToWorldXZ(
                 (st.stairMinX + st.stairMaxX) * 0.5,
                 st.stairTopZ - 2.5,
@@ -1189,7 +1195,7 @@ export function createCityGenerator(
         if (dist < bestDist) {
           bestDist = dist;
           const angle = st.rotSteps * (Math.PI / 2);
-          const yaw = Math.PI + angle;
+          const yaw = rec.kind === 'union' ? Math.PI / 2 : Math.PI + angle;
           best = {
             position: new THREE.Vector3(wx, rec.kind === 'union' ? 1.90 : 1.86, wz),
             yaw,

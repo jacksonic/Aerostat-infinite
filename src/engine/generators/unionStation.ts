@@ -28,14 +28,13 @@ import {
   pushLightAnchor,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
+import { SubwayStationGenerator } from './subwayStation';
 import {
-  MAIN_STAIR_BOT_Z,
-  MAIN_STAIR_CENTER_X,
-  MAIN_STAIR_MAX_X,
-  MAIN_STAIR_MIN_X,
-  MAIN_STAIR_TOP_Z,
-  SubwayStationGenerator,
-} from './subwayStation';
+  UNION_NE_STAIR,
+  UNION_NW_STAIR,
+  UNION_SW_STAIR,
+  createUnionSubwayVaultGenerator,
+} from './unionSubwayVault';
 
 export interface UnionStationGenerator {
   buildUnionStationBlock: (
@@ -51,7 +50,7 @@ export interface UnionStationGenerator {
 export function createUnionStationGenerator(
   ctx: CityBuilderContext,
   streetProps: StreetPropsGenerator,
-  subway: SubwayStationGenerator
+  _subway?: SubwayStationGenerator
 ): UnionStationGenerator {
   const {
     seed,
@@ -66,7 +65,7 @@ export function createUnionStationGenerator(
     finalizeBlockShadowMesh,
   } = ctx;
   const { buildStreetlamp, buildArtifactProp, placeStreetCrowdAndLetters } = streetProps;
-  const { buildSubwayStation } = subway;
+  const { buildUnionVaultSubway } = createUnionSubwayVaultGenerator(ctx, streetProps);
 
   // Shared decorative geometries for Union Station central clock & chandeliers
   const chandRingLargeGeo = regGeo(new THREE.TorusGeometry(2.6, 0.1, 8, 24));
@@ -438,11 +437,15 @@ export function createUnionStationGenerator(
       floors.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, y: yTop });
     };
 
-    // Main Gallery Marble Floor cut cleanly around NE Subway Stairwell pit [MAIN_STAIR_MIN_X..MAIN_STAIR_MAX_X, MAIN_STAIR_TOP_Z..MAIN_STAIR_BOT_Z]
-    addGalleryFloorRect(-24.5, MAIN_STAIR_MIN_X, -24.5, 24.5);
-    addGalleryFloorRect(MAIN_STAIR_MAX_X, 24.5, -24.5, 24.5);
-    addGalleryFloorRect(MAIN_STAIR_MIN_X, MAIN_STAIR_MAX_X, -24.5, MAIN_STAIR_TOP_Z);
-    addGalleryFloorRect(MAIN_STAIR_MIN_X, MAIN_STAIR_MAX_X, MAIN_STAIR_BOT_Z, 24.5);
+    // Main Gallery Marble Floor cut cleanly around NW, NE, and SW Grand Vault Stairwell pits
+    addGalleryFloorRect(-24.5, 24.5, -24.5, UNION_NW_STAIR.minZ);
+    addGalleryFloorRect(-24.5, UNION_NW_STAIR.minX, UNION_NW_STAIR.minZ, UNION_NW_STAIR.maxZ);
+    addGalleryFloorRect(UNION_NW_STAIR.maxX, UNION_NE_STAIR.minX, UNION_NW_STAIR.minZ, UNION_NW_STAIR.maxZ);
+    addGalleryFloorRect(UNION_NE_STAIR.maxX, 24.5, UNION_NE_STAIR.minZ, UNION_NE_STAIR.maxZ);
+    addGalleryFloorRect(-24.5, 24.5, UNION_NW_STAIR.maxZ, UNION_SW_STAIR.minZ);
+    addGalleryFloorRect(-24.5, UNION_SW_STAIR.minX, UNION_SW_STAIR.minZ, UNION_SW_STAIR.maxZ);
+    addGalleryFloorRect(UNION_SW_STAIR.maxX, 24.5, UNION_SW_STAIR.minZ, UNION_SW_STAIR.maxZ);
+    addGalleryFloorRect(-24.5, 24.5, UNION_SW_STAIR.maxZ, 24.5);
 
     // 4 Entrance Portal Threshold Marble Slabs (spanning wall depth 24.5 .. 26.5)
     addGalleryFloorRect(-portalHalf - 0.2, portalHalf + 0.2, -26.5, -24.5);
@@ -450,13 +453,16 @@ export function createUnionStationGenerator(
     addGalleryFloorRect(-26.5, -24.5, -portalHalf - 0.2, portalHalf + 0.2);
     addGalleryFloorRect(24.5, 26.5, -portalHalf - 0.2, portalHalf + 0.2);
 
-    // Subtle 4cm brass nosing strip bridging Gallery Floor 0.18 cleanly to Subway Stair top step
-    const subNosing = new THREE.Mesh(
-      new THREE.BoxGeometry(MAIN_STAIR_MAX_X - MAIN_STAIR_MIN_X, 0.04, 0.08),
-      mats.agedBrass
-    );
-    subNosing.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y - 0.02, MAIN_STAIR_TOP_Z);
-    hotelInteriorGroup.add(subNosing);
+    // Subtle 4cm brass nosing strips bridging Gallery Floor 0.18 cleanly to each Grand Stair top step
+    for (const [nosX, nosMidZ, nosD] of [
+      [UNION_NW_STAIR.maxX, (UNION_NW_STAIR.minZ + UNION_NW_STAIR.maxZ) * 0.5, UNION_NW_STAIR.maxZ - UNION_NW_STAIR.minZ],
+      [UNION_NE_STAIR.minX, (UNION_NE_STAIR.minZ + UNION_NE_STAIR.maxZ) * 0.5, UNION_NE_STAIR.maxZ - UNION_NE_STAIR.minZ],
+      [UNION_SW_STAIR.maxX, (UNION_SW_STAIR.minZ + UNION_SW_STAIR.maxZ) * 0.5, UNION_SW_STAIR.maxZ - UNION_SW_STAIR.minZ],
+    ]) {
+      const subNosing = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, nosD), mats.agedBrass);
+      subNosing.position.set(nosX, GALLERY_Y - 0.02, nosMidZ);
+      hotelInteriorGroup.add(subNosing);
+    }
 
     // Rotunda Brass Compass-Rose Floor Inlays around Central Clock
     for (const [rIn, rOut] of [
@@ -648,57 +654,105 @@ export function createUnionStationGenerator(
       pushStaticBoxCaster(interiorCasters, cx, cz, 0, scx, 3.1, 15.8, 3.2, 5.6, 6.8);
     }
 
-    // 7. NE Gallery Interior Subway Concourse Entrance Archway & Brass Balustrade
-    // Surrounds the pit [MAIN_STAIR_MIN_X..MAIN_STAIR_MAX_X, MAIN_STAIR_TOP_Z..MAIN_STAIR_BOT_Z] on W, E, and S edges
-    const subPitRun = MAIN_STAIR_BOT_Z - MAIN_STAIR_TOP_Z; // 11.0
-    const subPitMidZ = (MAIN_STAIR_TOP_Z + MAIN_STAIR_BOT_Z) * 0.5; // -16.925
-    for (const rx of [MAIN_STAIR_MIN_X - 0.12, MAIN_STAIR_MAX_X + 0.12]) {
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, subPitRun + 0.3), mats.lobbyMarble);
-      curb.position.set(rx, GALLERY_Y + 0.12, subPitMidZ);
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, subPitRun + 0.2), mats.rustedIron);
-      rail.position.set(rx, GALLERY_Y + 0.72, subPitMidZ);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, subPitRun + 0.26), mats.agedBrass);
-      cap.position.set(rx, GALLERY_Y + 1.27, subPitMidZ);
-      hotelInteriorGroup.add(curb, rail, cap);
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, subPitMidZ, 0.22, subPitRun * 0.5 + 0.2, 2.2, -0.5));
-      pushStaticBoxCaster(interiorCasters, cx, cz, 0, rx, GALLERY_Y + 0.65, subPitMidZ, 0.24, 1.3, subPitRun + 0.2);
-    }
-    const sCurb = new THREE.Mesh(new THREE.BoxGeometry(4.84, 0.24, 0.24), mats.lobbyMarble);
-    sCurb.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 0.12, MAIN_STAIR_BOT_Z + 0.12);
-    const sRail = new THREE.Mesh(new THREE.BoxGeometry(4.78, 1.0, 0.14), mats.rustedIron);
-    sRail.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 0.72, MAIN_STAIR_BOT_Z + 0.12);
-    const sCap = new THREE.Mesh(new THREE.BoxGeometry(4.86, 0.1, 0.24), mats.agedBrass);
-    sCap.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 1.27, MAIN_STAIR_BOT_Z + 0.12);
-    hotelInteriorGroup.add(sCurb, sRail, sCap);
-    colliders.push(localBoxToWorldAABB(cx, cz, 0, MAIN_STAIR_CENTER_X, MAIN_STAIR_BOT_Z + 0.12, 2.5, 0.22, 2.2, -0.5));
-
-    // Monumental Gilded Subway Concourse Entry Arch at z = MAIN_STAIR_TOP_Z (-22.425)
-    for (const px of [MAIN_STAIR_MIN_X - 0.18, MAIN_STAIR_MAX_X + 0.18]) {
-      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.46, 4.4, 0.56), mats.agedBrass);
-      pylon.position.set(px, GALLERY_Y + 2.2, MAIN_STAIR_TOP_Z - 0.1);
-      hotelInteriorGroup.add(pylon);
-      pushStaticBoxCaster(interiorCasters, cx, cz, 0, px, GALLERY_Y + 2.2, MAIN_STAIR_TOP_Z - 0.1, 0.46, 4.4, 0.56);
-    }
-    const concourseHeader = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.55, 0.6), mats.agedBrass);
-    concourseHeader.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 4.45, MAIN_STAIR_TOP_Z - 0.1);
-    const concourseSignMat = mats.createUnionSignMaterial('SUBWAY CONCOURSE', 'GREEN E-W & RED 45° LINES');
-    const concourseSign = new THREE.Mesh(new THREE.BoxGeometry(4.9, 1.05, 0.28), concourseSignMat);
-    concourseSign.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 3.68, MAIN_STAIR_TOP_Z - 0.1);
-    const concourseRedSign = new THREE.Mesh(
-      new THREE.BoxGeometry(4.6, 0.54, 0.24),
-      mats.createRedLineSignMaterial('RED LINE · LOWER LEVEL')
+    // 7. Three Grand Gallery Interior Subway Concourse Stairwell Archways & Brass Balustrades (NW, NE, SW)
+    const concourseSignMat = mats.createUnionSignMaterial(
+      'SUBWAY CONCOURSE',
+      'GREEN E-W & RED 45° LINES'
     );
-    concourseRedSign.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 5.02, MAIN_STAIR_TOP_Z - 0.1);
-    const concourseGlobe = new THREE.Mesh(chandBulbGeo, mats.windowWarmLit);
-    concourseGlobe.scale.setScalar(1.6);
-    concourseGlobe.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 4.02, MAIN_STAIR_TOP_Z + 0.35);
-    hotelInteriorGroup.add(concourseHeader, concourseSign, concourseRedSign, concourseGlobe);
-    for (const gx of [MAIN_STAIR_MIN_X - 0.18, MAIN_STAIR_MAX_X + 0.18]) {
-      const rGlobe = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), redSigMat);
-      rGlobe.position.set(gx, GALLERY_Y + 4.95, MAIN_STAIR_TOP_Z - 0.1);
-      hotelInteriorGroup.add(rGlobe);
+    const concourseRedSignMat = mats.createRedLineSignMaterial('RED LINE (45°) & GREEN LINE');
+    const concourseRedGlobeGeo = new THREE.SphereGeometry(0.18, 10, 8);
+    const galleryStairWells = [
+      { ...UNION_NW_STAIR, topX: UNION_NW_STAIR.maxX, endX: UNION_NW_STAIR.minX, dirToNave: 1 },
+      { ...UNION_NE_STAIR, topX: UNION_NE_STAIR.minX, endX: UNION_NE_STAIR.maxX, dirToNave: -1 },
+      { ...UNION_SW_STAIR, topX: UNION_SW_STAIR.maxX, endX: UNION_SW_STAIR.minX, dirToNave: 1 },
+    ];
+    for (const sw of galleryStairWells) {
+      const pitW = sw.maxX - sw.minX;
+      const pitMidX = (sw.minX + sw.maxX) * 0.5;
+      const pitMidZ = (sw.minZ + sw.maxZ) * 0.5;
+      const pitD = sw.maxZ - sw.minZ;
+      for (const rz of [sw.minZ - 0.12, sw.maxZ + 0.12]) {
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(pitW + 0.3, 0.24, 0.24), mats.lobbyMarble);
+        curb.position.set(pitMidX, GALLERY_Y + 0.12, rz);
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(pitW + 0.2, 1.0, 0.14), mats.rustedIron);
+        rail.position.set(pitMidX, GALLERY_Y + 0.72, rz);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(pitW + 0.26, 0.1, 0.24), mats.agedBrass);
+        cap.position.set(pitMidX, GALLERY_Y + 1.27, rz);
+        hotelInteriorGroup.add(curb, rail, cap);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, pitMidX, rz, pitW * 0.5 + 0.2, 0.22, 2.2, -0.5)
+        );
+        pushStaticBoxCaster(
+          interiorCasters,
+          cx,
+          cz,
+          0,
+          pitMidX,
+          GALLERY_Y + 0.65,
+          rz,
+          pitW + 0.2,
+          1.3,
+          0.24
+        );
+      }
+      const endEdgeX = sw.endX + (sw.endX < sw.topX ? -0.12 : 0.12);
+      const eCurb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, pitD + 0.44), mats.lobbyMarble);
+      eCurb.position.set(endEdgeX, GALLERY_Y + 0.12, pitMidZ);
+      const eRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, pitD + 0.38), mats.rustedIron);
+      eRail.position.set(endEdgeX, GALLERY_Y + 0.72, pitMidZ);
+      const eCap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, pitD + 0.44), mats.agedBrass);
+      eCap.position.set(endEdgeX, GALLERY_Y + 1.27, pitMidZ);
+      hotelInteriorGroup.add(eCurb, eRail, eCap);
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, endEdgeX, pitMidZ, 0.22, pitD * 0.5 + 0.24, 2.2, -0.5)
+      );
+
+      // Gilded Subway Entrance Archway at stair throat (topX), facing inward toward Center Clock Nave
+      const archX = sw.topX + sw.dirToNave * 0.1;
+      for (const pz of [sw.minZ - 0.18, sw.maxZ + 0.18]) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.54, 4.4, 0.46), mats.agedBrass);
+        pylon.position.set(archX, GALLERY_Y + 2.2, pz);
+        const rGlobe = new THREE.Mesh(concourseRedGlobeGeo, redSigMat);
+        rGlobe.position.set(archX, GALLERY_Y + 4.95, pz);
+        hotelInteriorGroup.add(pylon, rGlobe);
+        pushStaticBoxCaster(interiorCasters, cx, cz, 0, archX, GALLERY_Y + 2.2, pz, 0.54, 4.4, 0.46);
+      }
+      const archHeader = new THREE.Mesh(
+        new THREE.BoxGeometry(0.58, 0.55, pitD + 0.8),
+        mats.agedBrass
+      );
+      archHeader.position.set(archX, GALLERY_Y + 4.45, pitMidZ);
+      const archSign = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 1.05, pitD + 0.4),
+        concourseSignMat
+      );
+      archSign.position.set(archX, GALLERY_Y + 3.68, pitMidZ);
+      const archRedSign = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.54, pitD + 0.2),
+        concourseRedSignMat
+      );
+      archRedSign.position.set(archX, GALLERY_Y + 5.02, pitMidZ);
+      const archGlobe = new THREE.Mesh(chandBulbGeo, mats.windowWarmLit);
+      archGlobe.scale.setScalar(1.5);
+      archGlobe.position.set(archX - sw.dirToNave * 0.35, GALLERY_Y + 4.02, pitMidZ);
+      hotelInteriorGroup.add(archHeader, archSign, archRedSign, archGlobe);
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        archX + sw.dirToNave * 0.7,
+        3.6,
+        pitMidZ,
+        0xffd28a,
+        20,
+        18,
+        1.45,
+        0.6,
+        false,
+        key
+      );
     }
-    pushLightAnchor(lightAnchors, cx, cz, 0, MAIN_STAIR_CENTER_X, 3.6, MAIN_STAIR_TOP_Z - 0.8, 0xffd28a, 22, 20, 1.45, 0.6, false, key);
 
     // 8. Colossal Interior Nave Columns, Barrel-Vault Coffered Ceiling & Hanging Brass Chandeliers
     const NAVE_CEIL_Y = 18.6;
@@ -899,22 +953,19 @@ export function createUnionStationGenerator(
     const surfaceOccluders = surfaceCasters.map(buildStaticOccluderRecord);
     const interiorShadow = finalizeBlockShadowMesh(interiorCasters, 48);
 
-    // 10. Multi-Tiered Underground Subway Station directly below Union Station (Green E-W + 45° Diagonal Red Line)
-    const subwayStation = buildSubwayStation(
+    // 10. Grand Vaulted Beaux-Arts Subway Hall directly below Union Station (Elevated Green E-W + Lower 45° Red Line)
+    const subwayStation = buildUnionVaultSubway(
       bx,
       bz,
       cx,
       cz,
-      0,
-      surfaceGroup,
       undergroundGroup,
       rng,
       key,
       colliders,
       artifacts,
       lightAnchors,
-      undergroundOccluders,
-      { skipSurfaceKiosk: true, hasLowerDiagLevel: true }
+      undergroundOccluders
     );
 
     const boundingBox = new THREE.Box3(
