@@ -1594,12 +1594,15 @@ export function createSubwayStationGenerator(
   const DIAG_ST_U_CUT_MAX = -5.0; // Lower ceiling cutout end (3.20m headroom)
   const DIAG_ST_U_BOT = -2.6; // Flight 2 foot on lower island y = -16.0
   const DIAG_ST_V_HALF = 2.4 * Math.SQRT1_2; // 1.697056275 (meets Flight 1 corner (-9.6, -7.2))
+  const DIAG_MEZZ_BACK_V_END = -0.8 * Math.SQRT1_2; // -0.565685425 (exact v of (-9.6, -10.4))
+  const DIAG_MEZZ_SW_U_START = -16.8 * Math.SQRT1_2; // -11.879393924 (exact u of (-9.6, -7.2))
+  const DIAG_SHAFT_CEIL_BOT = -6.44; // Underside of mezzanine/Flight 2 shaft ceiling cap (-6.44..-6.24)
   const DIAG_LOWER_CEIL_BOT = -11.15;
   const DIAG_LOWER_CEIL_TOP = -10.75;
   const DIAG_MEZZ_Y = -10.5;
   const DIAG_COL_US = [-21.5, -15.1, -11.4, -1.2, 4.1, 11.1, 15.1, 21.5];
   const DIAG_BENCH_US = [-18.5, 5.5, 14.5];
-  const DIAG_PLAT_LIGHTS_U = [-19.5, -12.5, -5.0, 4.5, 13.5, 21.5];
+  const DIAG_PLAT_LIGHTS_U = [-19.5, -12.5, -1.8, 4.5, 13.5, 21.5];
   const DIAG_STATION_SCONCE_US = [32, 43];
   const DIAG_TUNNEL_SCONCE_US = [-36, -12, 12, 36];
 
@@ -1760,7 +1763,8 @@ export function createSubwayStationGenerator(
       sMesh.receiveShadow = true;
       protoGroup.add(sMesh);
 
-      _instDummy.position.set(sx - f1StepD * 0.36, syTop + 0.012, -8.8);
+      // Leading (+X) brass safety nosing on each descending step
+      _instDummy.position.set(sx + f1StepD * 0.36, syTop + 0.012, -8.8);
       _instDummy.updateMatrix();
       f1TreadsInst.setMatrixAt(i, _instDummy.matrix);
     }
@@ -1804,24 +1808,49 @@ export function createSubwayStationGenerator(
     mezzFloor.receiveShadow = true;
     diagProto.add(mezzFloor);
 
-    // Mezzanine + Flight 2 Upper Shaft Ceiling Cap flush under Upper North Platform (-6.24)
-    const shaftLen = DIAG_ST_U_CUT_MAX - (DIAG_ST_U_BACK - 0.32);
-    const shaftCapW = mezzW + 0.64;
-    const shaftCap = new THREE.Mesh(
-      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(shaftLen, 0.2, shaftCapW), shaftLen, 0.2, shaftCapW, 12)),
-      mats.sootConcrete
+    // Mezzanine + Flight 2 Upper Shaft Ceiling Cap (-6.44..-6.24) clipped strictly to lx >= -9.6 (u - v >= -9.6*SQRT2)
+    // so it seals flush beneath the Upper North Platform without protruding west into Flight 1's open stairwell
+    const capUMin = DIAG_ST_U_BACK - 0.32;
+    const capUMax = DIAG_ST_U_CUT_MAX + 0.32;
+    const capVMax = DIAG_ST_V_HALF + 0.32;
+    const capVMin = -capVMax;
+    const clipLineC = -9.6 * Math.SQRT2;
+    const capUClip = clipLineC + capVMax; // intersection on v = +capVMax
+    const capVClip = capUMin - clipLineC; // intersection on u = capUMin
+    const shaftCapShape = new THREE.Shape();
+    shaftCapShape.moveTo(capUMin, capVMin);
+    shaftCapShape.lineTo(capUMax, capVMin);
+    shaftCapShape.lineTo(capUMax, capVMax);
+    shaftCapShape.lineTo(capUClip, capVMax);
+    shaftCapShape.lineTo(capUMin, capVClip);
+    shaftCapShape.closePath();
+    const shaftCapGeo = regTmp(
+      new THREE.ExtrudeGeometry(shaftCapShape, { depth: 0.2, bevelEnabled: false })
     );
-    shaftCap.position.set((DIAG_ST_U_BACK - 0.32 + DIAG_ST_U_CUT_MAX) * 0.5, -6.34, 0);
+    // Rotate XY-plane polygon into XZ-plane: (x, y, z) -> (x, -z, y), spanning y in [-0.20, 0]
+    shaftCapGeo.rotateX(Math.PI / 2);
+    const capPosAttr = shaftCapGeo.attributes.position;
+    const capUvAttr = shaftCapGeo.attributes.uv;
+    if (capUvAttr) {
+      for (let i = 0; i < capPosAttr.count; i++) {
+        capUvAttr.setXY(i, capPosAttr.getX(i) / 12, capPosAttr.getZ(i) / 12);
+      }
+      capUvAttr.needsUpdate = true;
+    }
+    const shaftCap = new THREE.Mesh(shaftCapGeo, mats.sootConcrete);
+    shaftCap.position.set(0, -6.24, 0);
     diagProto.add(shaftCap);
 
-    // Mezzanine enclosing walls (y = DIAG_LOWER_CEIL_TOP .. -6.24)
-    const mezzBackSpan = -0.315 - -(DIAG_ST_V_HALF + 0.32);
+    // Mezzanine enclosing walls (y = DIAG_LOWER_CEIL_TOP .. DIAG_SHAFT_CEIL_BOT, stopping cleanly below shaftCap)
+    const mezzWallH = DIAG_SHAFT_CEIL_BOT - DIAG_LOWER_CEIL_TOP; // 4.31m
+    const mezzWallY = (DIAG_LOWER_CEIL_TOP + DIAG_SHAFT_CEIL_BOT) * 0.5;
+    const mezzBackSpan = DIAG_MEZZ_BACK_V_END - -(DIAG_ST_V_HALF + 0.32);
     const mezzBackWall = new THREE.Mesh(
       regTmp(
         applyBoxWorldUVs(
-          new THREE.BoxGeometry(0.32, f1WallH, mezzBackSpan),
+          new THREE.BoxGeometry(0.32, mezzWallH, mezzBackSpan),
           0.32,
-          f1WallH,
+          mezzWallH,
           mezzBackSpan,
           16,
           4.9
@@ -1831,23 +1860,25 @@ export function createSubwayStationGenerator(
     );
     mezzBackWall.position.set(
       DIAG_ST_U_BACK - 0.16,
-      f1WallY,
-      (-(DIAG_ST_V_HALF + 0.32) + -0.315) * 0.5
+      mezzWallY,
+      (-(DIAG_ST_V_HALF + 0.32) + DIAG_MEZZ_BACK_V_END) * 0.5
     );
     const mezzNEMid = new THREE.Mesh(
-      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(mezzU, f1WallH, 0.32), mezzU, f1WallH, 0.32, 16, 4.9)),
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(mezzU, mezzWallH, 0.32), mezzU, mezzWallH, 0.32, 16, 4.9)),
       mats.subwayTileWall
     );
-    mezzNEMid.position.set((DIAG_ST_U_BACK + DIAG_ST_U_FRONT) * 0.5, f1WallY, -(DIAG_ST_V_HALF + 0.16));
-    const mezzSWLen = DIAG_ST_U_FRONT - -12.1;
+    mezzNEMid.position.set((DIAG_ST_U_BACK + DIAG_ST_U_FRONT) * 0.5, mezzWallY, -(DIAG_ST_V_HALF + 0.16));
+    const mezzSWLen = DIAG_ST_U_FRONT - DIAG_MEZZ_SW_U_START;
     const mezzSWWall = new THREE.Mesh(
-      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(mezzSWLen, f1WallH, 0.32), mezzSWLen, f1WallH, 0.32, 16, 4.9)),
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(mezzSWLen, mezzWallH, 0.32), mezzSWLen, mezzWallH, 0.32, 16, 4.9)),
       mats.subwayTileWall
     );
-    mezzSWWall.position.set((-12.1 + DIAG_ST_U_FRONT) * 0.5, f1WallY, DIAG_ST_V_HALF + 0.16);
+    mezzSWWall.position.set((DIAG_MEZZ_SW_U_START + DIAG_ST_U_FRONT) * 0.5, mezzWallY, DIAG_ST_V_HALF + 0.16);
     const mezzBulb = new THREE.Mesh(subBulbGeo, mats.windowWarmLit);
-    mezzBulb.position.set(-12.2, -6.58, 0);
-    diagProto.add(mezzBackWall, mezzNEMid, mezzSWWall, mezzBulb);
+    mezzBulb.position.set(-12.2, DIAG_SHAFT_CEIL_BOT - 0.14, 0);
+    const f2ShaftBulb = new THREE.Mesh(subBulbGeo, mats.windowWarmLit);
+    f2ShaftBulb.position.set(-7.8, DIAG_SHAFT_CEIL_BOT - 0.14, 0);
+    diagProto.add(mezzBackWall, mezzNEMid, mezzSWWall, mezzBulb, f2ShaftBulb);
 
     // Flight 2: Diagonal SE Staircase (u = -10.6 .. -2.6, y = -10.50 -> -16.00)
     const f2Steps = 20;
@@ -1874,9 +1905,9 @@ export function createSubwayStationGenerator(
     }
     diagProto.add(f2TreadsInst);
 
-    // Flight 2 Upper Shaft Walls (u in [-10.6, -5.0], full height from -16.00 up to -6.24)
+    // Flight 2 Upper Shaft Walls (u in [-10.6, -5.0], full height from -16.00 up to shaftCap underside -6.44)
     const f2ShaftLen = DIAG_ST_U_CUT_MAX - DIAG_ST_U_FRONT; // 5.6m
-    const f2ShaftH = -6.24 - DIAG_FLOOR_Y; // 9.76m
+    const f2ShaftH = DIAG_SHAFT_CEIL_BOT - DIAG_FLOOR_Y; // 9.56m
     const f2ShaftWallGeo = regTmp(
       applyBoxWorldUVs(new THREE.BoxGeometry(f2ShaftLen, f2ShaftH, 0.32), f2ShaftLen, f2ShaftH, 0.32, 16, 4.9)
     );
@@ -1886,38 +1917,53 @@ export function createSubwayStationGenerator(
     f2ShaftSW.position.set((DIAG_ST_U_FRONT + DIAG_ST_U_CUT_MAX) * 0.5, DIAG_FLOOR_Y + f2ShaftH * 0.5, DIAG_ST_V_HALF + 0.16);
     diagProto.add(f2ShaftNE, f2ShaftSW);
 
-    // Flight 2 NW Stair-Core End Closure Veneer (u = -10.6, seals solid back face toward -u)
+    // Flight 2 NW Stair-Core End Closure Veneer (u = -10.6, full outer width capping f2ShaftNE/SW cleanly)
     const f2BackH = DIAG_LOWER_CEIL_BOT - DIAG_FLOOR_Y; // 4.85m
     const f2BackVeneer = new THREE.Mesh(
-      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.16, f2BackH, mezzW), 0.16, f2BackH, mezzW, 16, 4.9)),
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.16, f2BackH, mezzW + 0.64), 0.16, f2BackH, mezzW + 0.64, 16, 4.9)),
       mats.subwayTileWall
     );
     f2BackVeneer.position.set(DIAG_ST_U_FRONT - 0.08, DIAG_FLOOR_Y + f2BackH * 0.5, 0);
     diagProto.add(f2BackVeneer);
 
-    // Flight 2 Lower Stepped Parapet Side Walls & Brass Handrail (u in [-5.0, -2.6])
-    const f2ParLen = DIAG_ST_U_BOT - DIAG_ST_U_CUT_MAX; // 2.4m
-    const f2ParGeo = regTmp(
-      applyBoxWorldUVs(new THREE.BoxGeometry(f2ParLen, 2.75, 0.32), f2ParLen, 2.75, 0.32, 16, 4.9)
-    );
-    const f2RailCapGeo = regTmp(new THREE.BoxGeometry(f2ParLen + 0.12, 0.09, 0.36));
-    for (const sign of [-1, 1]) {
-      const pv = sign * (DIAG_ST_V_HALF + 0.16);
-      const pw = new THREE.Mesh(f2ParGeo, mats.subwayTileWall);
-      pw.position.set((DIAG_ST_U_CUT_MAX + DIAG_ST_U_BOT) * 0.5, DIAG_FLOOR_Y + 1.375, pv);
-      const pc = new THREE.Mesh(f2RailCapGeo, mats.agedBrass);
-      pc.position.set((DIAG_ST_U_CUT_MAX + DIAG_ST_U_BOT) * 0.5, DIAG_FLOOR_Y + 2.795, pv);
-      diagProto.add(pw, pc);
+    // Flight 2 Lower Stepped Art Deco Balustrade Side Walls & Brass Caps (u in [-5.0, -2.6], stepping down with stairs)
+    const f2ParTiers: Array<[number, number, number]> = [
+      [-5.0, -4.2, 2.75], // top -13.25 (~1.10..1.65m above steps)
+      [-4.2, -3.4, 2.20], // top -13.80 (~1.10..1.65m above steps)
+      [-3.4, -2.6, 1.65], // top -14.35 (~1.10..1.65m above steps/floor)
+    ];
+    for (let tIdx = 0; tIdx < f2ParTiers.length; tIdx++) {
+      const [u0, u1, tierH] = f2ParTiers[tIdx];
+      const segLen = u1 - u0;
+      const segMidU = (u0 + u1) * 0.5;
+      const tierGeo = regTmp(
+        applyBoxWorldUVs(new THREE.BoxGeometry(segLen, tierH, 0.32), segLen, tierH, 0.32, 16, 4.9)
+      );
+      const capGeo = regTmp(new THREE.BoxGeometry(segLen + 0.06, 0.09, 0.36));
+      for (const sign of [-1, 1]) {
+        const pv = sign * (DIAG_ST_V_HALF + 0.16);
+        const pw = new THREE.Mesh(tierGeo, mats.subwayTileWall);
+        pw.position.set(segMidU, DIAG_FLOOR_Y + tierH * 0.5, pv);
+        const pc = new THREE.Mesh(capGeo, mats.agedBrass);
+        pc.position.set(segMidU, DIAG_FLOOR_Y + tierH + 0.045, pv);
+        diagProto.add(pw, pc);
+      }
     }
 
-    // Shaft Vertical Lintel at u = -5.0 sealing vertical step between -10.75 and -6.24
-    const f2LintelH = -6.24 - DIAG_LOWER_CEIL_BOT; // 4.91m
+    // Shaft Vertical Lintel at u = -5.0 sealing vertical step cleanly between lower ceiling top (-10.75) and shaftCap (-6.44)
+    const f2LintelH = DIAG_SHAFT_CEIL_BOT - DIAG_LOWER_CEIL_TOP; // 4.31m (zero overlap with -11.15..-10.75 slab)
     const f2Lintel = new THREE.Mesh(
       regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.32, f2LintelH, mezzW + 0.64), 0.32, f2LintelH, mezzW + 0.64, 16, 4.9)),
       mats.subwayTileWall
     );
-    f2Lintel.position.set(DIAG_ST_U_CUT_MAX + 0.16, DIAG_LOWER_CEIL_BOT + f2LintelH * 0.5, 0);
-    diagProto.add(f2Lintel);
+    f2Lintel.position.set(DIAG_ST_U_CUT_MAX + 0.16, DIAG_LOWER_CEIL_TOP + f2LintelH * 0.5, 0);
+    // Crisp brass header trim framing the lower ceiling cutout lip at u = -5.0
+    const f2CutTrim = new THREE.Mesh(
+      regTmp(new THREE.BoxGeometry(0.18, 0.1, mezzW)),
+      mats.agedBrass
+    );
+    f2CutTrim.position.set(DIAG_ST_U_CUT_MAX + 0.09, DIAG_LOWER_CEIL_BOT - 0.05, 0);
+    diagProto.add(f2Lintel, f2CutTrim);
 
     // 4. Lower 45° Center Island Platform (u in [-24.5, +24.5], v in [-4.25, +4.25], y = -16.00)
     const platLen = DIAG_PLAT_HALF_U * 2; // 49.0
@@ -2517,6 +2563,30 @@ export function createSubwayStationGenerator(
       kioskGlobe.position.set(stairCenterX, 3.54, stairTopZ + 0.9);
       surfaceRotGroup.add(pLeft, pRight, hood, signBoard, kioskGlobe);
 
+      if (hasLowerDiagLevel) {
+        const redSurfaceMat = mats.createRedLineSignMaterial('RED LINE EXPRESS');
+        const redSign = new THREE.Mesh(
+          new THREE.BoxGeometry(stairW + 0.3, 0.56, 0.22),
+          redSurfaceMat
+        );
+        redSign.position.set(stairCenterX, 4.52, stairTopZ - 0.48);
+        const redTrimGeo = new THREE.BoxGeometry(stairW + 0.42, 0.06, 0.26);
+        const redTrimBot = new THREE.Mesh(redTrimGeo, mats.agedBrass);
+        redTrimBot.position.set(stairCenterX, 4.24, stairTopZ - 0.48);
+        const redTrimTop = new THREE.Mesh(redTrimGeo, mats.agedBrass);
+        redTrimTop.position.set(stairCenterX, 4.82, stairTopZ - 0.48);
+        const redStemGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.22, 8);
+        const redGlobeGeo = new THREE.SphereGeometry(0.19, 10, 8);
+        for (const gx of [stairMinX - 0.15, stairMaxX + 0.15]) {
+          const stem = new THREE.Mesh(redStemGeo, mats.agedBrass);
+          stem.position.set(gx, 4.32, stairTopZ - 0.48);
+          const globe = new THREE.Mesh(redGlobeGeo, redSigMat);
+          globe.position.set(gx, 4.54, stairTopZ - 0.48);
+          surfaceRotGroup.add(stem, globe);
+        }
+        surfaceRotGroup.add(redSign, redTrimBot, redTrimTop);
+      }
+
       pushLightAnchor(
         lightAnchors,
         cx,
@@ -3083,18 +3153,18 @@ export function createSubwayStationGenerator(
       // OBB Colliders in 45° station coordinates (stationYaw = rotSteps*PI/2 + DIAG_ROT_Y)
       const diagYaw = rotSteps * (Math.PI / 2) + DIAG_ROT_Y;
       const mezzU = DIAG_ST_U_FRONT - DIAG_ST_U_BACK;
-      const mezzSWLen = DIAG_ST_U_FRONT - -12.1;
+      const mezzSWLen = DIAG_ST_U_FRONT - DIAG_MEZZ_SW_U_START;
       colliders.push(
-        // Mezzanine enclosing walls (y = -10.8 .. -6.2)
+        // Mezzanine enclosing walls (y = -10.8 .. -6.4)
         localRotatedBoxToWorldOBB(
           cx,
           cz,
           diagYaw,
           DIAG_ST_U_BACK - 0.16,
-          (-(DIAG_ST_V_HALF + 0.32) + -0.315) * 0.5,
+          (-(DIAG_ST_V_HALF + 0.32) + DIAG_MEZZ_BACK_V_END) * 0.5,
           0.18,
-          (DIAG_ST_V_HALF + 0.32 - 0.315) * 0.5,
-          -6.2,
+          (DIAG_MEZZ_BACK_V_END - -(DIAG_ST_V_HALF + 0.32)) * 0.5,
+          DIAG_SHAFT_CEIL_BOT,
           -10.8
         ),
         localRotatedBoxToWorldOBB(
@@ -3105,18 +3175,18 @@ export function createSubwayStationGenerator(
           -(DIAG_ST_V_HALF + 0.16),
           mezzU * 0.5 + 0.1,
           0.18,
-          -6.2,
+          DIAG_SHAFT_CEIL_BOT,
           -10.8
         ),
         localRotatedBoxToWorldOBB(
           cx,
           cz,
           diagYaw,
-          (-12.1 + DIAG_ST_U_FRONT) * 0.5,
+          (DIAG_MEZZ_SW_U_START + DIAG_ST_U_FRONT) * 0.5,
           DIAG_ST_V_HALF + 0.16,
-          mezzSWLen * 0.5 + 0.1,
+          mezzSWLen * 0.5 + 0.05,
           0.18,
-          -6.2,
+          DIAG_SHAFT_CEIL_BOT,
           -10.8
         ),
         // Flight 2 full-height shaft walls & lower parapet walls
@@ -3128,7 +3198,7 @@ export function createSubwayStationGenerator(
           -(DIAG_ST_V_HALF + 0.16),
           (DIAG_ST_U_CUT_MAX - DIAG_ST_U_FRONT) * 0.5,
           0.18,
-          -6.2,
+          DIAG_SHAFT_CEIL_BOT,
           -17.0
         ),
         localRotatedBoxToWorldOBB(
@@ -3139,7 +3209,7 @@ export function createSubwayStationGenerator(
           DIAG_ST_V_HALF + 0.16,
           (DIAG_ST_U_CUT_MAX - DIAG_ST_U_FRONT) * 0.5,
           0.18,
-          -6.2,
+          DIAG_SHAFT_CEIL_BOT,
           -17.0
         ),
         localRotatedBoxToWorldOBB(
@@ -3276,6 +3346,7 @@ export function createSubwayStationGenerator(
         });
       };
       pushDiagLightAnchor(-12.2, -6.9, 0, 0xffc978, 16, 17, 1.45);
+      pushDiagLightAnchor(-7.8, -6.9, 0, 0xffc978, 16, 17, 1.45);
       for (let i = 0; i < DIAG_PLAT_LIGHTS_U.length; i++) {
         for (const lv of [-1.8, 1.8]) {
           pushDiagLightAnchor(DIAG_PLAT_LIGHTS_U[i], -12.05, lv, 0xffca82, 23, 24, 1.4);
@@ -3578,6 +3649,43 @@ export function createSubwayStationGenerator(
       signStreet,
       kioskGlobe
     );
+
+    if (isDiagonalRedLineStation(rec.bx, stationBz)) {
+      const redSurfaceMat = mats.createRedLineSignMaterial('RED LINE EXPRESS');
+      const redSignEast = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.56, 4.6), redSurfaceMat);
+      redSignEast.position.set(19.05, 4.52, -22.4);
+      const redEastTrimGeo = new THREE.BoxGeometry(0.26, 0.06, 4.72);
+      const redEastBot = new THREE.Mesh(redEastTrimGeo, mats.agedBrass);
+      redEastBot.position.set(19.05, 4.24, -22.4);
+      const redEastTop = new THREE.Mesh(redEastTrimGeo, mats.agedBrass);
+      redEastTop.position.set(19.05, 4.82, -22.4);
+
+      const redSignStreet = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.52, 0.2), redSurfaceMat);
+      redSignStreet.position.set(17.6, 4.5, -25.12);
+      const redStreetTrimGeo = new THREE.BoxGeometry(2.72, 0.06, 0.24);
+      const redStreetBot = new THREE.Mesh(redStreetTrimGeo, mats.agedBrass);
+      redStreetBot.position.set(17.6, 4.24, -25.12);
+      const redStreetTop = new THREE.Mesh(redStreetTrimGeo, mats.agedBrass);
+      redStreetTop.position.set(17.6, 4.78, -25.12);
+
+      const redStemGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.22, 8);
+      const redGlobeGeo = new THREE.SphereGeometry(0.19, 10, 8);
+      for (const gz of [-24.85, -19.95]) {
+        const stem = new THREE.Mesh(redStemGeo, mats.agedBrass);
+        stem.position.set(19.05, 4.32, gz);
+        const globe = new THREE.Mesh(redGlobeGeo, redSigMat);
+        globe.position.set(19.05, 4.54, gz);
+        rec.surfaceGroup.add(stem, globe);
+      }
+      rec.surfaceGroup.add(
+        redSignEast,
+        redEastBot,
+        redEastTop,
+        redSignStreet,
+        redStreetBot,
+        redStreetTop
+      );
+    }
 
     pushLightAnchor(
       rec.lightAnchors,
