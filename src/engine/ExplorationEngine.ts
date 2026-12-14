@@ -696,7 +696,7 @@ export class ExplorationEngine {
     if (e.code === 'KeyF') {
       this.toggleFlashlight();
     } else if (e.code === 'KeyV') {
-      this.toggleShadowVolumes();
+      this.toggleHighlights();
     } else if (e.code === 'KeyO') {
       this.cycleWaterShaderMode();
     } else if (e.code === 'KeyB') {
@@ -751,6 +751,8 @@ export class ExplorationEngine {
       this.lookTouchId = null;
       this.touchMoveX = 0;
       this.touchMoveY = 0;
+    } else {
+      this.perfMonitor.resetWarmup();
     }
   }
 
@@ -761,11 +763,12 @@ export class ExplorationEngine {
     return this.flashlightOn;
   }
 
-  public toggleShadowVolumes(): boolean {
-    this.shadowVolumesOn = !this.shadowVolumesOn;
+  public toggleHighlights(): boolean {
+    const next = !this.perfMonitor.isHighlightsEnabled();
+    this.perfMonitor.setHighlightsEnabled(next);
+    this.applyHighlightsState(next);
     this.audio.playFlashlightClick();
-    this.emitTelemetryNow();
-    return this.shadowVolumesOn;
+    return next;
   }
 
   public cycleWaterShaderMode(): WaterShaderMode {
@@ -779,7 +782,10 @@ export class ExplorationEngine {
     return this.waterShaderMode;
   }
 
-  private applySpecularLightingState(enabled: boolean): void {
+  private applyHighlightsState(enabled: boolean): void {
+    this.scene.environment = enabled ? this.pmremTexture : null;
+    this.scene.environmentIntensity = enabled ? 0.20 : 0;
+    this.mats.setHighlightsEnabled(enabled);
     this.city.setSpecularEnabled(enabled);
     this.emitTelemetryNow();
   }
@@ -796,7 +802,8 @@ export class ExplorationEngine {
 
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setWaterShaderMode(this.waterShaderMode);
-    this.city.setSpecularEnabled(this.perfMonitor.isSpecularEnabled());
+    this.city.setSpecularEnabled(this.perfMonitor.isHighlightsEnabled());
+    this.perfMonitor.resetWarmup();
     this.scene.add(this.city.rootGroup);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
 
@@ -1701,9 +1708,9 @@ export class ExplorationEngine {
       discoveredCount: this.discoveredIds.size,
       totalSeenInWorld: this.city.getAllArtifacts().length,
       flashlightOn: this.flashlightOn,
-      shadowVolumesOn: this.shadowVolumesOn,
+      highlightsEnabled: this.perfMonitor.isHighlightsEnabled(),
+      highlightsAutoDisabled: this.perfMonitor.isAutoDisabled(),
       waterShaderMode: this.waterShaderMode,
-      specularEnabled: this.perfMonitor.isSpecularEnabled(),
       fps: Math.round(this.perfMonitor.getFps()),
       frameTimeMs: this.perfMonitor.getFrameTimeMs(),
       renderCalls: this.lastRenderCalls,
@@ -1719,8 +1726,8 @@ export class ExplorationEngine {
 
     const rawDelta = this.clock.getDelta();
     const perf = this.perfMonitor.sample(rawDelta);
-    if (perf.specularChanged) {
-      this.applySpecularLightingState(perf.specularEnabled);
+    if (perf.highlightsChanged) {
+      this.applyHighlightsState(perf.highlightsEnabled);
     }
     const delta = Math.min(rawDelta, 0.08);
     const elapsed = this.clock.getElapsedTime();

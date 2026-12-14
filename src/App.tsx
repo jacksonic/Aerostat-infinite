@@ -20,9 +20,9 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   discoveredCount: 0,
   totalSeenInWorld: 0,
   flashlightOn: true,
-  shadowVolumesOn: true,
+  highlightsEnabled: true,
+  highlightsAutoDisabled: false,
   waterShaderMode: 'waves',
-  specularEnabled: true,
   fps: 60,
   frameTimeMs: 16.7,
   renderCalls: 0,
@@ -175,8 +175,8 @@ export default function App() {
     engineRef.current?.toggleFlashlight();
   };
 
-  const handleToggleShadowVolumes = () => {
-    engineRef.current?.toggleShadowVolumes();
+  const handleToggleHighlights = () => {
+    engineRef.current?.toggleHighlights();
   };
 
   const handleToggleWaterEffects = () => {
@@ -280,7 +280,7 @@ export default function App() {
           onToggleDock={() => setDockCollapsed((prev) => !prev)}
           onToggleTouchControls={() => setTouchControlsVisible((prev) => !prev)}
           onToggleFlashlight={handleToggleFlashlight}
-          onToggleShadowVolumes={handleToggleShadowVolumes}
+          onToggleHighlights={handleToggleHighlights}
           onToggleWaterEffects={handleToggleWaterEffects}
           onToggleMute={handleToggleMute}
           onChangePreset={handleChangePreset}

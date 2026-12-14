@@ -6,11 +6,11 @@ import {
   ChevronUp,
   Flashlight,
   Gamepad2,
-  Layers,
   MousePointerClick,
   Navigation,
   RefreshCw,
   Ship,
+  Sparkles,
   TrainFront,
   Volume2,
   VolumeX,
@@ -29,7 +29,7 @@ interface ExplorerHudProps {
   onToggleDock: () => void;
   onToggleTouchControls: () => void;
   onToggleFlashlight: () => void;
-  onToggleShadowVolumes: () => void;
+  onToggleHighlights: () => void;
   onToggleWaterEffects: () => void;
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
@@ -54,7 +54,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleDock,
   onToggleTouchControls,
   onToggleFlashlight,
-  onToggleShadowVolumes,
+  onToggleHighlights,
   onToggleWaterEffects,
   onToggleMute,
   onChangePreset,
@@ -115,8 +115,13 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span aria-hidden="true">·</span>
           <span>{triLabel}</span>
           <span aria-hidden="true">·</span>
-          <span className={!telemetry.specularEnabled ? 'text-[#D96B52]' : undefined}>
-            Ocean Spec: {telemetry.specularEnabled ? 'On' : 'Off (Auto)'}
+          <span className={!telemetry.highlightsEnabled ? 'text-[#D96B52]' : undefined}>
+            Highlights:{' '}
+            {telemetry.highlightsEnabled
+              ? 'On'
+              : telemetry.highlightsAutoDisabled
+                ? 'Off (Auto)'
+                : 'Off'}
           </span>
           <span aria-hidden="true">·</span>
           <span className={telemetry.waterShaderMode !== 'waves' ? 'text-[#C89B54]' : undefined}>
@@ -214,24 +219,24 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             <span>{isTouchDevice ? 'Lamp' : 'Lamp (F)'}</span>
           </button>
 
-          {/* Shadow Volumes Toggle */}
+          {/* Highlights (Specular & Fancy Shaders) Toggle */}
           <button
             type="button"
-            onClick={onToggleShadowVolumes}
-            aria-pressed={telemetry.shadowVolumesOn}
-            title="Toggle live stencil shadow volumes (V)"
+            onClick={onToggleHighlights}
+            aria-pressed={telemetry.highlightsEnabled}
+            title="Toggle specular reflections, clearcoat, sheen, and bump shaders (V)"
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              telemetry.shadowVolumesOn
+              telemetry.highlightsEnabled
                 ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
                 : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
             }`}
           >
-            <Layers
+            <Sparkles
               className={`w-3.5 h-3.5 ${
-                telemetry.shadowVolumesOn ? 'text-[#C89B54]' : 'text-[#9A9284]'
+                telemetry.highlightsEnabled ? 'text-[#C89B54]' : 'text-[#9A9284]'
               }`}
             />
-            <span>{isTouchDevice ? 'Shadows' : 'Shadow Volumes (V)'}</span>
+            <span>{isTouchDevice ? 'Highlights' : 'Highlights (V)'}</span>
           </button>
 
           {/* Water Shader Mode Cycler */}

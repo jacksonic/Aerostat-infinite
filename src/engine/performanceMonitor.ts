@@ -1,58 +1,46 @@
 export interface PerformanceMonitorOptions {
-  /** FPS threshold below which all specular lighting is disabled (default: 30) */
+  /** FPS threshold below which highlights (specular & fancy shaders) are disabled (default: 30) */
   disableBelowFps?: number;
-  /** FPS threshold above which specular lighting is re-enabled (default: 50) */
-  enableAboveFps?: number;
   /** Sustained duration below disable threshold before toggling off (seconds) */
   lowFpsHoldSeconds?: number;
-  /** Sustained duration above enable threshold before toggling on (seconds) */
-  highFpsHoldSeconds?: number;
-  /** Grace period after startup or reset before automatic adjustments run (seconds) */
+  /** Grace period after startup or manual re-enable before automatic adjustments run (seconds) */
   warmupSeconds?: number;
-  /** Minimum delay after a state change before another toggle can occur (seconds) */
-  cooldownSeconds?: number;
 }
 
 export interface PerformanceSampleResult {
   fps: number;
   frameTimeMs: number;
-  specularEnabled: boolean;
-  specularChanged: boolean;
+  highlightsEnabled: boolean;
+  highlightsChanged: boolean;
+  autoDisabled: boolean;
 }
 
 /**
- * Monitors real-time frame rate and automatically disables ocean specular lighting
- * when FPS drops below 30, re-enabling it once FPS recovers above 50.
+ * Monitors real-time frame rate and automatically disables highlights (specular and fancy shaders)
+ * when FPS drops below 30. Once disabled, highlights remain off until the user manually re-enables them.
  */
 export class PerformanceMonitor {
   private readonly disableBelowFps: number;
-  private readonly enableAboveFps: number;
   private readonly lowFpsHoldSeconds: number;
-  private readonly highFpsHoldSeconds: number;
   private readonly warmupSeconds: number;
-  private readonly cooldownSeconds: number;
 
   private smoothedFps = 60;
   private smoothedFrameTimeMs = 1000 / 60;
-  private specularEnabled = true;
+  private highlightsEnabled = true;
+  private autoDisabled = false;
 
   private warmupRemaining: number;
-  private cooldownRemaining = 0;
   private lowFpsTimer = 0;
-  private highFpsTimer = 0;
 
   constructor(options: PerformanceMonitorOptions = {}) {
     this.disableBelowFps = options.disableBelowFps ?? 30;
-    this.enableAboveFps = options.enableAboveFps ?? 50;
     this.lowFpsHoldSeconds = options.lowFpsHoldSeconds ?? 0.5;
-    this.highFpsHoldSeconds = options.highFpsHoldSeconds ?? 0.75;
-    this.warmupSeconds = options.warmupSeconds ?? 1.0;
-    this.cooldownSeconds = options.cooldownSeconds ?? 1.0;
+    this.warmupSeconds = options.warmupSeconds ?? 1.5;
     this.warmupRemaining = this.warmupSeconds;
   }
 
   public sample(rawDelta: number): PerformanceSampleResult {
-    let specularChanged = false;
+    let highlightsChanged = false;
 
     // Ignore bogus / background-tab deltas so resuming a paused tab doesn't pollute FPS
     if (rawDelta > 0.0005 && rawDelta < 0.5) {
@@ -65,36 +53,17 @@ export class PerformanceMonitor {
       if (this.warmupRemaining > 0) {
         this.warmupRemaining = Math.max(0, this.warmupRemaining - rawDelta);
         this.lowFpsTimer = 0;
-        this.highFpsTimer = 0;
-      } else if (this.cooldownRemaining > 0) {
-        this.cooldownRemaining = Math.max(0, this.cooldownRemaining - rawDelta);
-        this.lowFpsTimer = 0;
-        this.highFpsTimer = 0;
-      } else if (this.specularEnabled) {
+      } else if (this.highlightsEnabled) {
         if (this.smoothedFps < this.disableBelowFps) {
           this.lowFpsTimer += rawDelta;
-          this.highFpsTimer = 0;
           if (this.lowFpsTimer >= this.lowFpsHoldSeconds) {
-            this.specularEnabled = false;
+            this.highlightsEnabled = false;
+            this.autoDisabled = true;
             this.lowFpsTimer = 0;
-            this.cooldownRemaining = this.cooldownSeconds;
-            specularChanged = true;
+            highlightsChanged = true;
           }
         } else {
           this.lowFpsTimer = 0;
-        }
-      } else {
-        if (this.smoothedFps > this.enableAboveFps) {
-          this.highFpsTimer += rawDelta;
-          this.lowFpsTimer = 0;
-          if (this.highFpsTimer >= this.highFpsHoldSeconds) {
-            this.specularEnabled = true;
-            this.highFpsTimer = 0;
-            this.cooldownRemaining = this.cooldownSeconds;
-            specularChanged = true;
-          }
-        } else {
-          this.highFpsTimer = 0;
         }
       }
     }
@@ -102,15 +71,25 @@ export class PerformanceMonitor {
     return {
       fps: this.smoothedFps,
       frameTimeMs: this.smoothedFrameTimeMs,
-      specularEnabled: this.specularEnabled,
-      specularChanged,
+      highlightsEnabled: this.highlightsEnabled,
+      highlightsChanged,
+      autoDisabled: this.autoDisabled,
     };
+  }
+
+  public setHighlightsEnabled(enabled: boolean): void {
+    this.highlightsEnabled = enabled;
+    this.autoDisabled = false;
+    this.lowFpsTimer = 0;
+    if (enabled) {
+      // Give shader recompilation a brief grace period so the toggle spike does not immediately re-trip < 30 FPS
+      this.warmupRemaining = Math.max(this.warmupSeconds, 2.0);
+    }
   }
 
   public resetWarmup(): void {
     this.warmupRemaining = this.warmupSeconds;
     this.lowFpsTimer = 0;
-    this.highFpsTimer = 0;
   }
 
   public getFps(): number {
@@ -121,7 +100,11 @@ export class PerformanceMonitor {
     return this.smoothedFrameTimeMs;
   }
 
-  public isSpecularEnabled(): boolean {
-    return this.specularEnabled;
+  public isHighlightsEnabled(): boolean {
+    return this.highlightsEnabled;
+  }
+
+  public isAutoDisabled(): boolean {
+    return this.autoDisabled;
   }
 }
