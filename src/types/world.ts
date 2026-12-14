@@ -221,6 +221,7 @@ export interface CityBlockRecord {
   hotelInteriorShadowMesh?: THREE.Mesh;
   surfaceOccluders?: StaticOccluderRecord[];
   undergroundOccluders?: StaticOccluderRecord[];
+  tunnelLights?: ConeLightData[];
   carHeadlights?: StaticCarHeadlightRig[];
   lightAnchors: LightAnchor[];
 }

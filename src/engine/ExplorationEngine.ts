@@ -2157,22 +2157,28 @@ export class ExplorationEngine {
         if (this.playerPos.y < -1.5) {
           const stations = this.city.getActiveSubwayZones();
           const maxUgDeltaY = inUnionVault ? 18.0 : 7.0;
-          const maxUgDistSq = inUnionVault ? 42 * 42 : 26 * 26;
+          const maxUgDistSq = inUnionVault ? 42 * 42 : this.ridingTrain ? 34 * 34 : 28 * 28;
+          const considerUgCone = (c: ConeLightData) => {
+            if (
+              Math.abs(c.origin.y - camPos.y) > maxUgDeltaY ||
+              c.origin.distanceToSquared(camPos) > maxUgDistSq
+            ) {
+              return;
+            }
+            _lightSphere.radius = computeConeBoundingSphere(c, _lightSphere.center);
+            if (!_frustum.intersectsSphere(_lightSphere)) return;
+            this.undergroundLightScratch.push(c);
+          };
           for (let s = 0; s < stations.length; s++) {
             const st = stations[s];
             if (!st.isUndergroundVisible || !st.undergroundLights) continue;
             for (let k = 0; k < st.undergroundLights.length; k++) {
-              const c = st.undergroundLights[k];
-              if (
-                Math.abs(c.origin.y - camPos.y) > maxUgDeltaY ||
-                c.origin.distanceToSquared(camPos) > maxUgDistSq
-              ) {
-                continue;
-              }
-              _lightSphere.radius = computeConeBoundingSphere(c, _lightSphere.center);
-              if (!_frustum.intersectsSphere(_lightSphere)) continue;
-              this.undergroundLightScratch.push(c);
+              considerUgCone(st.undergroundLights[k]);
             }
+          }
+          const tunnelLights = this.city.getVisibleTunnelLights();
+          for (let k = 0; k < tunnelLights.length; k++) {
+            considerUgCone(tunnelLights[k]);
           }
           this.undergroundLightScratch.sort(
             (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
@@ -2181,9 +2187,13 @@ export class ExplorationEngine {
             ? this.isSoftwareGl
               ? 3
               : 5
-            : this.isSoftwareGl
-              ? 2
-              : 3;
+            : this.ridingTrain
+              ? this.isSoftwareGl
+                ? 2
+                : 4
+              : this.isSoftwareGl
+                ? 2
+                : 3;
           if (this.undergroundLightScratch.length > maxUg) {
             this.undergroundLightScratch.length = maxUg;
           }

@@ -82,6 +82,7 @@ export interface CityGenerator {
   getOpenAirFactor: (x: number, y: number, z: number) => number;
   isNearSubwayGarden: (x: number, z: number) => boolean;
   getActiveSubwayZones: () => SubwayStationZone[];
+  getVisibleTunnelLights: () => ConeLightData[];
   getAllArtifacts: () => WorldArtifact[];
   getAllLightAnchors: () => LightAnchor[];
   getSkyObstacles: () => CollisionBox[];
@@ -432,6 +433,11 @@ export function createCityGenerator(
     if (record.subwayStation?.undergroundLights) {
       for (let i = 0; i < record.subwayStation.undergroundLights.length; i++) {
         record.subwayStation.undergroundLights[i].staticShadowGeometry?.dispose();
+      }
+    }
+    if (record.tunnelLights) {
+      for (let i = 0; i < record.tunnelLights.length; i++) {
+        record.tunnelLights[i].staticShadowGeometry?.dispose();
       }
     }
     record.group.traverse((obj) => {
@@ -1260,6 +1266,19 @@ export function createCityGenerator(
     }
     return cachedVisibleUgOccluders;
   };
+  const cachedVisibleTunnelLights: ConeLightData[] = [];
+  const getVisibleTunnelLights = (): ConeLightData[] => {
+    cachedVisibleTunnelLights.length = 0;
+    for (let i = 0; i < cachedBlocks.length; i++) {
+      const rec = cachedBlocks[i];
+      if (!rec.undergroundGroup?.visible || !rec.tunnelLights) continue;
+      const lights = rec.tunnelLights;
+      for (let j = 0; j < lights.length; j++) {
+        cachedVisibleTunnelLights.push(lights[j]);
+      }
+    }
+    return cachedVisibleTunnelLights;
+  };
   const getVisibleHotelInteriorOccluders = (): StaticOccluderRecord[] => {
     cachedInteriorOccluders.length = 0;
     if (titanicHarbor.isInteriorVisible()) {
@@ -1392,6 +1411,7 @@ export function createCityGenerator(
     getOpenAirFactor,
     isNearSubwayGarden,
     getActiveSubwayZones,
+    getVisibleTunnelLights,
     getAllArtifacts,
     getAllLightAnchors,
     getSkyObstacles,

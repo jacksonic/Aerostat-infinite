@@ -3063,9 +3063,9 @@ export function createSubwayStationGenerator(
             0.888,
             0.45,
             1.22,
-            18.5,
+            19.5,
             0xffb866,
-            0.30
+            0.46
           ),
           makeUgCone(
             `ssconce_${sIdx}_${tIdx}`,
@@ -3077,9 +3077,9 @@ export function createSubwayStationGenerator(
             -0.888,
             0.45,
             1.22,
-            18.5,
+            19.5,
             0xffb866,
-            0.30
+            0.46
           )
         );
       }
@@ -3467,8 +3467,8 @@ export function createSubwayStationGenerator(
         for (let i = 0; i < DIAG_STATION_SCONCE_US.length; i++) {
           const su = endSign * DIAG_STATION_SCONCE_US[i];
           undergroundLights.push(
-            makeDiagCone(`ne_sconce_${endSign}_${i}`, su, -12.86, -8.55, 0, -0.46, 0.888, 0.45, 1.22, 18.5, 0xffb866, 0.30),
-            makeDiagCone(`sw_sconce_${endSign}_${i}`, su, -12.86, 8.55, 0, -0.46, -0.888, 0.45, 1.22, 18.5, 0xffb866, 0.30)
+            makeDiagCone(`ne_sconce_${endSign}_${i}`, su, -12.86, -8.55, 0, -0.46, 0.888, 0.45, 1.22, 19.5, 0xffb866, 0.46),
+            makeDiagCone(`sw_sconce_${endSign}_${i}`, su, -12.86, 8.55, 0, -0.46, -0.888, 0.45, 1.22, 19.5, 0xffb866, 0.46)
           );
         }
       }
@@ -3752,6 +3752,27 @@ export function createSubwayStationGenerator(
       mesh.receiveShadow = p.receiveShadow;
       rec.undergroundGroup.add(mesh);
     }
+    const ugCasters: StaticShadowCaster[] = [];
+    for (let i = 0; i < SUB_MID_COL_COUNT; i++) {
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, -32.5 + i * 5.0, -4.175, 9.4, 0.34, 6.15, 0.34);
+    }
+    pushStaticBoxCaster(ugCasters, cx, cz, 0, 0, -4.1, 3.85, 70.0, 6.5, 0.45);
+    pushStaticBoxCaster(ugCasters, cx, cz, 0, 0, -4.1, 14.95, 70.0, 6.5, 0.45);
+    if (!rec.undergroundOccluders) {
+      rec.undergroundOccluders = [];
+    }
+    const ewOccs: StaticOccluderRecord[] = [];
+    for (let i = 0; i < ugCasters.length; i++) {
+      const occ = buildStaticOccluderRecord(ugCasters[i]);
+      ewOccs.push(occ);
+      rec.undergroundOccluders.push(occ);
+    }
+    if (!rec.tunnelLights) {
+      rec.tunnelLights = [];
+    }
+    const cosInnerEw = Math.cos(0.45);
+    const cosOuterEw = Math.cos(1.22);
+    const sinOuterEw = Math.sin(1.22);
     for (let tIdx = 0; tIdx < EW_TUNNEL_SCONCE_XS.length; tIdx++) {
       const lx = EW_TUNNEL_SCONCE_XS[tIdx];
       for (const wz of [4.24, 14.56]) {
@@ -3770,21 +3791,31 @@ export function createSubwayStationGenerator(
           rng() * Math.PI * 2,
           true,
           undefined,
-          false
+          true
         );
+        const isNorth = wz < 9.4;
+        const cone: ConeLightData = {
+          id: `${rec.key}_ew_sconce_${isNorth ? 'n' : 's'}_${tIdx}`,
+          origin: new THREE.Vector3(cx + lx, -2.86, cz + wz),
+          direction: new THREE.Vector3(0, -0.46, isNorth ? 0.888 : -0.888).normalize(),
+          cosInner: cosInnerEw,
+          cosOuter: cosOuterEw,
+          sinOuter: sinOuterEw,
+          range: 19.5,
+          color: 0xffb866,
+          intensity: 0.48,
+          isUnderground: true,
+        };
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          ewOccs,
+          cone,
+          23.5,
+          -1,
+          -1,
+          0.035
+        );
+        rec.tunnelLights.push(cone);
       }
-    }
-    const ugCasters: StaticShadowCaster[] = [];
-    for (let i = 0; i < SUB_MID_COL_COUNT; i++) {
-      pushStaticBoxCaster(ugCasters, cx, cz, 0, -32.5 + i * 5.0, -4.175, 9.4, 0.34, 6.15, 0.34);
-    }
-    pushStaticBoxCaster(ugCasters, cx, cz, 0, 0, -4.1, 3.85, 70.0, 6.5, 0.45);
-    pushStaticBoxCaster(ugCasters, cx, cz, 0, 0, -4.1, 14.95, 70.0, 6.5, 0.45);
-    if (!rec.undergroundOccluders) {
-      rec.undergroundOccluders = [];
-    }
-    for (let i = 0; i < ugCasters.length; i++) {
-      rec.undergroundOccluders.push(buildStaticOccluderRecord(ugCasters[i]));
     }
     rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -12);
     rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 38);
@@ -3810,24 +3841,6 @@ export function createSubwayStationGenerator(
       const mesh = new THREE.Mesh(p.geo, p.mat);
       mesh.receiveShadow = p.receiveShadow;
       rec.undergroundGroup.add(mesh);
-    }
-
-    const sconceUs = isTerminusStub ? [-36, -12, 12] : DIAG_TUNNEL_SCONCE_US;
-    for (let i = 0; i < sconceUs.length; i++) {
-      const su = sconceUs[i];
-      for (const wv of [-8.55, 8.55]) {
-        const [wx, wz] = localRotatedToWorldXZ(su, wv, cx, cz, DIAG_ROT_Y);
-        rec.lightAnchors.push({
-          worldPos: new THREE.Vector3(wx, -12.86, wz),
-          color: 0xffb866,
-          baseIntensity: 10.5,
-          distance: 22,
-          decay: 1.45,
-          phase: rng() * Math.PI * 2,
-          isUnderground: true,
-          hasConeShadow: false,
-        });
-      }
     }
 
     const ugCasters: StaticShadowCaster[] = [];
@@ -3871,8 +3884,57 @@ export function createSubwayStationGenerator(
     if (!rec.undergroundOccluders) {
       rec.undergroundOccluders = [];
     }
+    const diagOccs: StaticOccluderRecord[] = [];
     for (let i = 0; i < ugCasters.length; i++) {
-      rec.undergroundOccluders.push(buildStaticOccluderRecord(ugCasters[i]));
+      const occ = buildStaticOccluderRecord(ugCasters[i]);
+      diagOccs.push(occ);
+      rec.undergroundOccluders.push(occ);
+    }
+
+    if (!rec.tunnelLights) {
+      rec.tunnelLights = [];
+    }
+    const cosInnerDiag = Math.cos(0.45);
+    const cosOuterDiag = Math.cos(1.22);
+    const sinOuterDiag = Math.sin(1.22);
+    const sconceUs = isTerminusStub ? [-36, -12, 12] : DIAG_TUNNEL_SCONCE_US;
+    for (let i = 0; i < sconceUs.length; i++) {
+      const su = sconceUs[i];
+      for (const wv of [-8.55, 8.55]) {
+        const [wx, wz] = localRotatedToWorldXZ(su, wv, cx, cz, DIAG_ROT_Y);
+        rec.lightAnchors.push({
+          worldPos: new THREE.Vector3(wx, -12.86, wz),
+          color: 0xffb866,
+          baseIntensity: 10.5,
+          distance: 22,
+          decay: 1.45,
+          phase: rng() * Math.PI * 2,
+          isUnderground: true,
+          hasConeShadow: true,
+        });
+        const isNE = wv < 0;
+        const cone: ConeLightData = {
+          id: `${rec.key}_diag_sconce_${isNE ? 'ne' : 'sw'}_${i}`,
+          origin: new THREE.Vector3(wx, -12.86, wz),
+          direction: localRotatedDirToWorld(0, -0.46, isNE ? 0.888 : -0.888, DIAG_ROT_Y),
+          cosInner: cosInnerDiag,
+          cosOuter: cosOuterDiag,
+          sinOuter: sinOuterDiag,
+          range: 19.5,
+          color: 0xffb866,
+          intensity: 0.48,
+          isUnderground: true,
+        };
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          diagOccs,
+          cone,
+          23.5,
+          -1,
+          -1,
+          0.035
+        );
+        rec.tunnelLights.push(cone);
+      }
     }
 
     rec.hasDiagonalTunnel = true;

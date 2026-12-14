@@ -1917,10 +1917,10 @@ export function createUnionSubwayVaultGenerator(
       });
     }
 
-    // E-W & 45° Tunnel Sconce Light Anchors (no baked cones in approach tunnels -> full warm wall light)
+    // E-W & 45° Tunnel Sconce Light Anchors (paired with baked shadow cones below)
     for (const side of [-1, 1]) {
       for (const wz of [4.24, 14.56]) {
-        pushLightAnchor(lightAnchors, cx, cz, rotSteps, side * 30.0, -2.86, wz, 0xffb866, 9.5, 22, 1.45, rng() * 6.28, true, undefined, false);
+        pushLightAnchor(lightAnchors, cx, cz, rotSteps, side * 30.0, -2.86, wz, 0xffb866, 9.5, 22, 1.45, rng() * 6.28, true, undefined, true);
       }
       for (const su of [32, 44]) {
         for (const sv of [-8.55, 8.55]) {
@@ -1933,7 +1933,7 @@ export function createUnionSubwayVaultGenerator(
             decay: 1.45,
             phase: rng() * Math.PI * 2,
             isUnderground: true,
-            hasConeShadow: false,
+            hasConeShadow: true,
           });
         }
       }
@@ -2012,6 +2012,41 @@ export function createUnionSubwayVaultGenerator(
         0.04
       );
       undergroundLights.push(cone);
+    }
+    // E-W & 45° Approach Tunnel Wall Sconce Shadow Cones (cast moving window shadows into passing trains)
+    for (const side of [-1, 1]) {
+      const sideTag = side < 0 ? 'w' : 'e';
+      undergroundLights.push(
+        makeVaultCone(`ew_sconce_${sideTag}_n`, side * 30.0, -2.86, 4.24, 0, -0.46, 0.888, 0.45, 1.22, 19.5, 0xffb866, 0.48),
+        makeVaultCone(`ew_sconce_${sideTag}_s`, side * 30.0, -2.86, 14.56, 0, -0.46, -0.888, 0.45, 1.22, 19.5, 0xffb866, 0.48)
+      );
+      for (const su of [32, 44]) {
+        for (const sv of [-8.55, 8.55]) {
+          const [wx, wz] = localRotatedToWorldXZ(side * su, sv, cx, cz, DIAG_ROT_Y);
+          const isNE = sv < 0;
+          const sCone: ConeLightData = {
+            id: `${key}_uv_diag_sconce_${sideTag}_${su}_${isNE ? 'ne' : 'sw'}`,
+            origin: new THREE.Vector3(wx, -12.86, wz),
+            direction: localRotatedDirToWorld(0, -0.46, isNE ? 0.888 : -0.888, DIAG_ROT_Y),
+            cosInner: Math.cos(0.45),
+            cosOuter: Math.cos(1.22),
+            sinOuter: Math.sin(1.22),
+            range: 19.5,
+            color: 0xffb866,
+            intensity: 0.48,
+            isUnderground: true,
+          };
+          sCone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+            vaultOccs,
+            sCone,
+            23.5,
+            -1,
+            -1,
+            0.035
+          );
+          undergroundLights.push(sCone);
+        }
+      }
     }
 
     return {
