@@ -3,6 +3,7 @@ import { HISTORICAL_ARTIFACTS } from '../../data/historicalArchive';
 import {
   CityBlockRecord,
   CollisionBox,
+  ConeLightData,
   HotelFloorSlab,
   HotelStairFlight,
   LightAnchor,
@@ -14,6 +15,7 @@ import { generateGardenName, hashCoords } from '../../utils/prng';
 import {
   StaticShadowCaster,
   buildStaticOccluderRecord,
+  buildStaticPerspectiveShadowVolumeGeometry,
   createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
 import {
@@ -1208,7 +1210,9 @@ export function createRomanGardenGenerator(
               22,
               1.45,
               rng() * Math.PI * 2,
-              false
+              true,
+              undefined,
+              true
             );
           }
         }
@@ -2293,6 +2297,43 @@ export function createRomanGardenGenerator(
       stairs,
     };
 
+    let gardenStationLights: ConeLightData[] | undefined;
+    if (isSubwayStation) {
+      gardenStationLights = [];
+      const cosInnerG = Math.cos(0.55);
+      const cosOuterG = Math.cos(1.24);
+      const sinOuterG = Math.sin(1.24);
+      const canopyLampCoords: Array<[string, number, number]> = [
+        ['nw', -12.5, 2.65],
+        ['ne', 12.5, 2.65],
+        ['sw', -12.5, 16.15],
+        ['se', 12.5, 16.15],
+      ];
+      for (const [tag, lx, lz] of canopyLampCoords) {
+        const cone: ConeLightData = {
+          id: `${key}_gplat_${tag}`,
+          origin: new THREE.Vector3(cx + lx, GARDEN_FLOOR_Y + 3.78, cz + lz),
+          direction: new THREE.Vector3(0, -1, 0),
+          cosInner: cosInnerG,
+          cosOuter: cosOuterG,
+          sinOuter: sinOuterG,
+          range: 15.0,
+          color: 0xffcb7e,
+          intensity: 0.48,
+          isUnderground: true,
+        };
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          surfaceOccluders,
+          cone,
+          19.0,
+          -1,
+          -1,
+          0.035
+        );
+        gardenStationLights.push(cone);
+      }
+    }
+
     const subwayStation: SubwayStationZone | undefined = isSubwayStation
       ? {
           worldX: cx,
@@ -2315,6 +2356,7 @@ export function createRomanGardenGenerator(
           runsAlongX: true,
           isUndergroundVisible: false,
           hasDiagonalLowerLevel: false,
+          undergroundLights: gardenStationLights,
         }
       : undefined;
 

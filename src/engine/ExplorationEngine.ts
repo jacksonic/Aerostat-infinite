@@ -2241,15 +2241,15 @@ export class ExplorationEngine {
           );
           const maxUg = inUnionVault
             ? this.isSoftwareGl
-              ? 3
-              : 5
+              ? 4
+              : 8
             : this.ridingTrain
               ? this.isSoftwareGl
-                ? 2
-                : 4
+                ? 3
+                : 5
               : this.isSoftwareGl
-                ? 2
-                : 3;
+                ? 3
+                : 6;
           if (this.undergroundLightScratch.length > maxUg) {
             this.undergroundLightScratch.length = maxUg;
           }
@@ -2496,7 +2496,7 @@ export class ExplorationEngine {
         this.shadowVolumesOn && a.isUnderground && a.hasConeShadow
           ? this.ridingTrain
             ? 0.10
-            : 0.24
+            : 0.18
           : 1;
       const minIntensity =
         a.isUnderground && a.hasConeShadow && this.ridingTrain

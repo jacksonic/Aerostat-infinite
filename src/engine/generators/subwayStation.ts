@@ -2883,6 +2883,8 @@ export function createSubwayStationGenerator(
           22,
           1.45,
           rng() * Math.PI * 2,
+          true,
+          undefined,
           true
         );
       }
@@ -3047,6 +3049,40 @@ export function createSubwayStationGenerator(
       );
       return cone;
     };
+
+    for (let i = 0; i < platLightsX.length; i++) {
+      const lx = platLightsX[i];
+      undergroundLights.push(
+        makeUgCone(
+          `nplat_${i}`,
+          lx,
+          -1.78,
+          0.9,
+          0,
+          -1,
+          0,
+          0.55,
+          1.24,
+          17.5,
+          0xffcb82,
+          0.56
+        ),
+        makeUgCone(
+          `splat_${i}`,
+          lx,
+          -1.78,
+          18.2,
+          0,
+          -1,
+          0,
+          0.55,
+          1.24,
+          17.5,
+          0xffcb82,
+          0.56
+        )
+      );
+    }
 
     for (let sIdx = 0; sIdx < sides.length; sIdx++) {
       const side = sides[sIdx];
@@ -3349,7 +3385,7 @@ export function createSubwayStationGenerator(
       pushDiagLightAnchor(-7.8, -6.9, 0, 0xffc978, 16, 17, 1.45);
       for (let i = 0; i < DIAG_PLAT_LIGHTS_U.length; i++) {
         for (const lv of [-1.8, 1.8]) {
-          pushDiagLightAnchor(DIAG_PLAT_LIGHTS_U[i], -12.05, lv, 0xffca82, 23, 24, 1.4);
+          pushDiagLightAnchor(DIAG_PLAT_LIGHTS_U[i], -12.05, lv, 0xffca82, 23, 24, 1.4, true);
         }
       }
       for (const endSign of [-1, 1]) {
@@ -3472,13 +3508,14 @@ export function createSubwayStationGenerator(
           );
         }
       }
-      for (const spotU of [-19.5, -12.5, 4.5, 16.5]) {
+      for (let i = 0; i < DIAG_PLAT_LIGHTS_U.length; i++) {
+        const spotU = DIAG_PLAT_LIGHTS_U[i];
         undergroundLights.push(
-          makeDiagCone(`spot_${spotU}`, spotU, -11.4, 0, 0, -1, 0, 0.42, 1.15, 13.5, 0xffcb84, 0.34)
+          makeDiagCone(`spot_${i}`, spotU, -11.95, 0, 0, -1, 0, 0.52, 1.24, 16.5, 0xffca82, 0.52)
         );
       }
       undergroundLights.push(
-        makeDiagCone('mezz_spot', -12.2, -6.58, 0, 0, -1, 0, 0.45, 1.18, 12.0, 0xffc978, 0.32)
+        makeDiagCone('mezz_spot', -12.2, -6.58, 0, 0, -1, 0, 0.45, 1.18, 12.0, 0xffc978, 0.44)
       );
     }
 
