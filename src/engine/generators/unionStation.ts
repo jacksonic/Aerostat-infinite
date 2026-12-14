@@ -429,7 +429,7 @@ export function createUnionStationGenerator(
       const d = z1 - z0;
       const mesh = new THREE.Mesh(
         applyBoxWorldUVs(new THREE.BoxGeometry(w, thickness, d), w, thickness, d, 12),
-        mats.lobbyMarble
+        mats.limestone
       );
       mesh.position.set((x0 + x1) * 0.5, yTop - thickness * 0.5, (z0 + z1) * 0.5);
       mesh.receiveShadow = true;
@@ -481,7 +481,7 @@ export function createUnionStationGenerator(
     const clockGroup = new THREE.Group();
     hotelInteriorGroup.add(clockGroup);
 
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.85, 4.05, 0.16, 32), mats.lobbyMarble);
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.85, 4.05, 0.16, 32), mats.limestone);
     plinth.position.set(0, GALLERY_Y + 0.08, 0);
     plinth.receiveShadow = true;
     const deskBase = new THREE.Mesh(new THREE.CylinderGeometry(3.55, 3.6, 0.96, 32), mats.mahoganyWood);
@@ -491,7 +491,7 @@ export function createUnionStationGenerator(
     const grilleRing = new THREE.Mesh(new THREE.TorusGeometry(3.45, 0.055, 8, 32), mats.agedBrass);
     grilleRing.rotation.x = Math.PI / 2;
     grilleRing.position.set(0, GALLERY_Y + 1.62, 0);
-    const pavilionCore = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.48, 2.3, 20), mats.lobbyMarble);
+    const pavilionCore = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.48, 2.3, 20), mats.limestone);
     pavilionCore.position.set(0, GALLERY_Y + 1.25, 0);
     clockGroup.add(plinth, deskBase, deskTop, grilleRing, pavilionCore);
 
@@ -546,7 +546,7 @@ export function createUnionStationGenerator(
       const d = z1 - z0;
       const mesh = new THREE.Mesh(
         applyBoxWorldUVs(new THREE.BoxGeometry(w, 0.36, d), w, 0.36, d, 12),
-        mats.lobbyMarble
+        mats.limestone
       );
       mesh.position.set((x0 + x1) * 0.5, BALCONY_Y - 0.18, (z0 + z1) * 0.5);
       mesh.receiveShadow = true;
@@ -567,7 +567,7 @@ export function createUnionStationGenerator(
       for (const pz of [-19.0, -9.0, 9.0, 19.0]) {
         const pier = new THREE.Mesh(
           applyBoxWorldUVs(new THREE.BoxGeometry(0.68, BALCONY_Y - GALLERY_Y, 0.68), 0.68, 6.0, 0.68, 8),
-          mats.lobbyMarble
+          mats.limestone
         );
         pier.position.set(xSign * 19.0, (GALLERY_Y + BALCONY_Y) * 0.5, pz);
         hotelInteriorGroup.add(pier);
@@ -628,7 +628,7 @@ export function createUnionStationGenerator(
         const sz = THREE.MathUtils.lerp(9.0, 19.0, t);
         const syTop = THREE.MathUtils.lerp(GALLERY_Y, BALCONY_Y, t);
         const h = syTop - GALLERY_Y;
-        const step = new THREE.Mesh(new THREE.BoxGeometry(2.96, h, bStepD + 0.01), mats.lobbyMarble);
+        const step = new THREE.Mesh(new THREE.BoxGeometry(2.96, h, bStepD + 0.01), mats.limestone);
         step.position.set(scx, GALLERY_Y + h * 0.5, sz);
         step.receiveShadow = true;
         const tread = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.04, 0.08), mats.agedBrass);
@@ -639,9 +639,9 @@ export function createUnionStationGenerator(
       // Solid marble stringer walls on both sides of balcony staircases
       const innerEdgeX = xSign * 15.42;
       const outerEdgeX = xSign * 18.58;
-      const innerStr = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 10.2), mats.lobbyMarble);
+      const innerStr = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 10.2), mats.limestone);
       innerStr.position.set(innerEdgeX, GALLERY_Y + 1.8, 14.0);
-      const outerStr = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 10.2), mats.lobbyMarble);
+      const outerStr = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 10.2), mats.limestone);
       outerStr.position.set(outerEdgeX, GALLERY_Y + 1.8, 14.0);
       hotelInteriorGroup.add(innerStr, outerStr);
 
@@ -672,7 +672,7 @@ export function createUnionStationGenerator(
       const pitMidZ = (sw.minZ + sw.maxZ) * 0.5;
       const pitD = sw.maxZ - sw.minZ;
       for (const rz of [sw.minZ - 0.12, sw.maxZ + 0.12]) {
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(pitW + 0.3, 0.24, 0.24), mats.lobbyMarble);
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(pitW + 0.3, 0.24, 0.24), mats.limestone);
         curb.position.set(pitMidX, GALLERY_Y + 0.12, rz);
         const rail = new THREE.Mesh(new THREE.BoxGeometry(pitW + 0.2, 1.0, 0.14), mats.rustedIron);
         rail.position.set(pitMidX, GALLERY_Y + 0.72, rz);
@@ -696,7 +696,7 @@ export function createUnionStationGenerator(
         );
       }
       const endEdgeX = sw.endX + (sw.endX < sw.topX ? -0.12 : 0.12);
-      const eCurb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, pitD + 0.44), mats.lobbyMarble);
+      const eCurb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, pitD + 0.44), mats.limestone);
       eCurb.position.set(endEdgeX, GALLERY_Y + 0.12, pitMidZ);
       const eRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, pitD + 0.38), mats.rustedIron);
       eRail.position.set(endEdgeX, GALLERY_Y + 0.72, pitMidZ);
@@ -759,7 +759,7 @@ export function createUnionStationGenerator(
     const addNaveCol = (kx: number, kz: number) => {
       const base = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.85, 1.05), mats.agedBrass);
       base.position.set(kx, GALLERY_Y + 0.425, kz);
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, NAVE_CEIL_Y - 1.5, 16), mats.lobbyMarble);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, NAVE_CEIL_Y - 1.5, 16), mats.limestone);
       shaft.position.set(kx, GALLERY_Y + 0.85 + (NAVE_CEIL_Y - 1.5) * 0.5, kz);
       const cap = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.65, 1.18), mats.agedBrass);
       cap.position.set(kx, NAVE_CEIL_Y - 0.325, kz);

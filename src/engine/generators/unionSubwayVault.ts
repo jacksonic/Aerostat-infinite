@@ -725,8 +725,8 @@ export function createUnionSubwayVaultGenerator(
     addBox(protoGroup, mats.limestone, 0.55, 9.75, 10.65, -24.52, -12.525, 9.4, 16, 8); // z = 4.075 .. 14.725 (stops at -7.65!)
     addBox(protoGroup, mats.limestone, 0.55, 11.4, 9.775, -24.52, -11.7, 19.6125, 16, 8); // z = 14.725 .. 24.50
     colliders.push(
-      localBoxToWorldAABB(cx, cz, rotSteps, -24.52, -10.2125, 0.34, 14.3, -1.8, -6.2),
-      localBoxToWorldAABB(cx, cz, rotSteps, -24.52, 19.6125, 0.34, 4.9, -1.8, -6.2),
+      localBoxToWorldAABB(cx, cz, rotSteps, -24.52, -9.775, 0.34, 14.74, -1.8, -6.2),
+      localBoxToWorldAABB(cx, cz, rotSteps, -24.52, 19.175, 0.34, 5.34, -1.8, -6.2),
       localBoxToWorldAABB(cx, cz, rotSteps, -24.52, 6.49, 0.34, 18.05, -7.8, -17.4),
       localBoxToWorldAABB(cx, cz, rotSteps, -24.52, -3.7225, 0.34, 7.8, -5.8, -7.8),
       localBoxToWorldAABB(cx, cz, rotSteps, -24.52, 19.6125, 0.34, 4.9, -5.8, -7.8)
@@ -743,8 +743,8 @@ export function createUnionSubwayVaultGenerator(
     addBox(protoGroup, mats.limestone, 0.55, 11.4, 28.575, 24.52, -11.7, -10.2125, 16, 8); // z = -24.50 .. 4.075
     addBox(protoGroup, mats.limestone, 0.55, 9.75, 7.445, 24.52, -12.525, 7.7975, 16, 8); // z = 4.075 .. 11.52 (stops at -7.65!)
     colliders.push(
-      localBoxToWorldAABB(cx, cz, rotSteps, 24.52, -10.2125, 0.34, 14.3, -1.8, -6.2),
-      localBoxToWorldAABB(cx, cz, rotSteps, 24.52, 19.6125, 0.34, 4.9, -1.8, -6.2),
+      localBoxToWorldAABB(cx, cz, rotSteps, 24.52, -9.775, 0.34, 14.74, -1.8, -6.2),
+      localBoxToWorldAABB(cx, cz, rotSteps, 24.52, 19.175, 0.34, 5.34, -1.8, -6.2),
       localBoxToWorldAABB(cx, cz, rotSteps, 24.52, -6.49, 0.34, 18.05, -7.8, -17.4),
       localBoxToWorldAABB(cx, cz, rotSteps, 24.52, -10.2125, 0.34, 14.3, -5.8, -7.8)
     );
@@ -1016,6 +1016,8 @@ export function createUnionSubwayVaultGenerator(
       [18.5, -0.5, 18.5, -16.688],
       // North Cross-Bridge south edge (stopping flush at Upper 45° Stair threshold corner (-13.718, -16.688))
       [18.5, -16.688, -13.718, -16.688],
+      // North Cross-Bridge north void edge between NW & NE Gallery Stairs (x in [-5.2, +5.2], z = -19.2)
+      [-5.2, -19.2, 5.2, -19.2],
       // NW Diagonal Apron SW guardrail flanking the open Upper 45° Stair throat
       [-16.688, -13.718, -18.5, -13.718],
       // W-S Transfer Stair Pit Railings on South Platform (open ONLY at z = 22.40 Landing!)
@@ -1487,7 +1489,20 @@ export function createUnionSubwayVaultGenerator(
       protoGroup.add(cMesh);
     }
 
-    // Red Line Track Edge Ornamental Balustrade / Track-Edge Curb Guards? Leave track edges open except benches & plaques cleanly centered on Island!
+    // Red Island NW & SE Platform End Barriers (prevent walking into 45° approach tunnels while keeping trains clear)
+    for (const endU of [-24.25, 24.25]) {
+      addBox(diagGroup, mats.limestone, 0.24, 0.16, 8.5, endU, UNION_RED_Y + 0.08, 0, 8, 2);
+      addBox(diagGroup, mats.rustedIron, 0.12, 1.05, 8.4, endU, UNION_RED_Y + 0.62, 0, 8, 2);
+      addBox(diagGroup, mats.agedBrass, 0.18, 0.09, 8.56, endU, UNION_RED_Y + 1.18, 0, 8, 2);
+      for (const pv of [-4.1, -2.05, 0, 2.05, 4.1]) {
+        addBox(diagGroup, mats.agedBrass, 0.18, 1.24, 0.18, endU, UNION_RED_Y + 0.62, pv, 4, 2);
+      }
+      colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, endU, 0, 0.22, 4.35, -14.2, -16.2)
+      );
+    }
+
+    // Red Line Island Benches centered clear of boarding lanes
     for (const bu of [-21.0, 4.5, 16.5]) {
       const bSeat = new THREE.Mesh(gBenchSeat, mats.mahoganyWood);
       bSeat.position.set(bu, -15.55, 0);
