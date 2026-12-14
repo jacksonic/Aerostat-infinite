@@ -59,6 +59,9 @@ export interface MaterialLibrary {
   romanTravertine: THREE.MeshStandardMaterial;
   gardenGrass: THREE.MeshStandardMaterial;
   cypressFoliage: THREE.MeshStandardMaterial;
+  weatheredWood: THREE.MeshStandardMaterial;
+  crateWood: THREE.MeshStandardMaterial;
+  yardDirt: THREE.MeshStandardMaterial;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
@@ -3642,6 +3645,225 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  // Procedural Weathered Shabby Harbor Timber (sun-bleached gray-brown planks, knots, grain & nails)
+  const [woodCanvas, woodCtx] = makeCanvas(512, 512);
+  const [woodBumpCanvas, woodBumpCtx] = makeCanvas(512, 512);
+  woodCtx.fillStyle = '#4e4236';
+  woodCtx.fillRect(0, 0, 512, 512);
+  woodBumpCtx.fillStyle = '#7c7c7c';
+  woodBumpCtx.fillRect(0, 0, 512, 512);
+  const plankCount = 8;
+  const plankW = 512 / plankCount;
+  for (let p = 0; p < plankCount; p++) {
+    const px = p * plankW;
+    const h = Math.sin((p + 1) * 91.7) * 43758.5453;
+    const f = h - Math.floor(h);
+    const r = Math.round(76 + f * 36);
+    const g = Math.round(64 + f * 28);
+    const b = Math.round(51 + f * 22);
+    woodCtx.fillStyle = `rgb(${r},${g},${b})`;
+    woodCtx.fillRect(px + 2, 0, plankW - 4, 512);
+
+    // Subtle rain-rot gradient near bottom of plank
+    const rotGrad = woodCtx.createLinearGradient(0, 340, 0, 512);
+    rotGrad.addColorStop(0, 'rgba(22, 18, 14, 0)');
+    rotGrad.addColorStop(1, 'rgba(22, 18, 14, 0.42)');
+    woodCtx.fillStyle = rotGrad;
+    woodCtx.fillRect(px + 2, 340, plankW - 4, 172);
+
+    // Longitudinal wood grain & dry splits
+    for (let s = 0; s < 28; s++) {
+      const sh = Math.sin((p * 37 + s * 19) * 12.9898) * 43758.5453;
+      const sf = sh - Math.floor(sh);
+      const gx = px + 4 + sf * (plankW - 10);
+      woodCtx.fillStyle = s % 3 === 0 ? 'rgba(28, 22, 17, 0.34)' : 'rgba(138, 122, 102, 0.16)';
+      woodCtx.fillRect(gx, 0, 1.6 + (s % 2), 512);
+      woodBumpCtx.fillStyle = s % 3 === 0 ? 'rgba(42, 42, 42, 0.55)' : 'rgba(186, 186, 186, 0.42)';
+      woodBumpCtx.fillRect(gx, 0, 2, 512);
+    }
+
+    // Occasional dark knot
+    const ky = 64 + ((p * 139) % 360);
+    const kx = px + plankW * (0.3 + f * 0.4);
+    woodCtx.fillStyle = 'rgba(30, 22, 16, 0.58)';
+    woodCtx.beginPath();
+    woodCtx.ellipse(kx, ky, 5, 11, 0.15, 0, Math.PI * 2);
+    woodCtx.fill();
+    woodBumpCtx.fillStyle = '#242424';
+    woodBumpCtx.beginPath();
+    woodBumpCtx.ellipse(kx, ky, 5, 11, 0.15, 0, Math.PI * 2);
+    woodBumpCtx.fill();
+
+    // Deep recessed vertical plank gap
+    woodCtx.fillStyle = 'rgba(14, 11, 8, 0.85)';
+    woodCtx.fillRect(px, 0, 3, 512);
+    woodBumpCtx.fillStyle = '#0e0e0e';
+    woodBumpCtx.fillRect(px, 0, 4, 512);
+  }
+  const weatheredWoodMap = regTex(configureColorTexture(woodCanvas, maxAniso, 1, 1));
+  const weatheredWoodBump = regTex(configureDataTexture(woodBumpCanvas, maxAniso, 1, 1));
+  const weatheredWood = regMat(
+    new THREE.MeshStandardMaterial({
+      map: weatheredWoodMap,
+      bumpMap: weatheredWoodBump,
+      bumpScale: 2.6,
+      roughness: 0.93,
+      metalness: 0.02,
+    })
+  );
+
+  // Procedural Harbor Shipping Crate Wood (pine slats, perimeter battens, diagonal brace & cargo stencil)
+  const [crateCanvas, crateCtx] = makeCanvas(512, 512);
+  const [crateBumpCanvas, crateBumpCtx] = makeCanvas(512, 512);
+  crateCtx.fillStyle = '#8b6842';
+  crateCtx.fillRect(0, 0, 512, 512);
+  crateBumpCtx.fillStyle = '#606060';
+  crateBumpCtx.fillRect(0, 0, 512, 512);
+
+  // Horizontal interior pine slats
+  const slatRows = 7;
+  const slatH = 512 / slatRows;
+  for (let r = 0; r < slatRows; r++) {
+    const sy = r * slatH;
+    const sh = Math.sin((r + 3) * 57.3) * 43758.5453;
+    const sf = sh - Math.floor(sh);
+    const cr = Math.round(126 + sf * 32);
+    const cg = Math.round(94 + sf * 24);
+    const cb = Math.round(58 + sf * 18);
+    crateCtx.fillStyle = `rgb(${cr},${cg},${cb})`;
+    crateCtx.fillRect(0, sy + 2, 512, slatH - 4);
+    crateCtx.fillStyle = 'rgba(26, 18, 10, 0.72)';
+    crateCtx.fillRect(0, sy, 512, 3);
+    crateBumpCtx.fillStyle = '#141414';
+    crateBumpCtx.fillRect(0, sy, 512, 4);
+    for (let g = 0; g < 16; g++) {
+      crateCtx.fillStyle = g % 2 === 0 ? 'rgba(54, 36, 18, 0.16)' : 'rgba(182, 148, 102, 0.14)';
+      crateCtx.fillRect(0, sy + 5 + ((g * 13) % (slatH - 10)), 512, 2);
+    }
+  }
+
+  // Proud diagonal cross-brace batten
+  crateCtx.save();
+  crateCtx.translate(256, 256);
+  crateCtx.rotate(-Math.PI * 0.25);
+  crateCtx.fillStyle = '#7e5d3a';
+  crateCtx.fillRect(-310, -28, 620, 56);
+  crateCtx.strokeStyle = 'rgba(24, 16, 8, 0.75)';
+  crateCtx.lineWidth = 4;
+  crateCtx.strokeRect(-310, -28, 620, 56);
+  crateCtx.restore();
+
+  crateBumpCtx.save();
+  crateBumpCtx.translate(256, 256);
+  crateBumpCtx.rotate(-Math.PI * 0.25);
+  crateBumpCtx.fillStyle = '#c8c8c8';
+  crateBumpCtx.fillRect(-310, -26, 620, 52);
+  crateBumpCtx.restore();
+
+  // Outer raised wooden frame battens + rusted corner nail dots
+  const frameW = 48;
+  crateCtx.fillStyle = '#775634';
+  crateCtx.fillRect(0, 0, 512, frameW);
+  crateCtx.fillRect(0, 512 - frameW, 512, frameW);
+  crateCtx.fillRect(0, frameW, frameW, 512 - frameW * 2);
+  crateCtx.fillRect(512 - frameW, frameW, frameW, 512 - frameW * 2);
+  crateCtx.strokeStyle = 'rgba(22, 15, 9, 0.72)';
+  crateCtx.lineWidth = 4;
+  crateCtx.strokeRect(frameW, frameW, 512 - frameW * 2, 512 - frameW * 2);
+
+  crateBumpCtx.fillStyle = '#ececec';
+  crateBumpCtx.fillRect(0, 0, 512, frameW);
+  crateBumpCtx.fillRect(0, 512 - frameW, 512, frameW);
+  crateBumpCtx.fillRect(0, frameW, frameW, 512 - frameW * 2);
+  crateBumpCtx.fillRect(512 - frameW, frameW, frameW, 512 - frameW * 2);
+  crateBumpCtx.strokeStyle = '#181818';
+  crateBumpCtx.lineWidth = 5;
+  crateBumpCtx.strokeRect(frameW, frameW, 512 - frameW * 2, 512 - frameW * 2);
+
+  // Stenciled freight markings & corner nails
+  crateCtx.fillStyle = 'rgba(26, 22, 18, 0.62)';
+  crateCtx.font = 'bold 30px monospace';
+  crateCtx.textAlign = 'center';
+  crateCtx.fillText('PIER FREIGHT', 256, 138);
+  crateCtx.font = 'bold 24px monospace';
+  crateCtx.fillText('N.Y. HARBOR', 256, 392);
+  for (const nx of [22, 490]) {
+    for (const ny of [22, 490]) {
+      crateCtx.fillStyle = '#25211e';
+      crateCtx.beginPath();
+      crateCtx.arc(nx, ny, 5, 0, Math.PI * 2);
+      crateCtx.fill();
+    }
+  }
+  const crateWoodMap = regTex(configureColorTexture(crateCanvas, maxAniso, 1, 1));
+  const crateWoodBump = regTex(configureDataTexture(crateBumpCanvas, maxAniso, 1, 1));
+  const crateWood = regMat(
+    new THREE.MeshStandardMaterial({
+      map: crateWoodMap,
+      bumpMap: crateWoodBump,
+      bumpScale: 2.8,
+      roughness: 0.89,
+      metalness: 0.03,
+    })
+  );
+
+  // Procedural Harbor Packed Dirt & Cinder Yard Earth (damp soil, wheel ruts, pebbles & grime)
+  const [dirtCanvas, dirtCtx] = makeCanvas(512, 512);
+  const [dirtBumpCanvas, dirtBumpCtx] = makeCanvas(512, 512);
+  dirtCtx.fillStyle = '#473c31';
+  dirtCtx.fillRect(0, 0, 512, 512);
+  dirtBumpCtx.fillStyle = '#787878';
+  dirtBumpCtx.fillRect(0, 0, 512, 512);
+
+  // Soft blotchy damp earth & dry dust variation
+  for (let i = 0; i < 64; i++) {
+    const dx = ((i * 89) % 512);
+    const dy = ((i * 173) % 512);
+    const rad = 36 + ((i * 31) % 72);
+    const grad = dirtCtx.createRadialGradient(dx, dy, 4, dx, dy, rad);
+    const tone = i % 3 === 0 ? 'rgba(34, 28, 22, 0.42)' : i % 3 === 1 ? 'rgba(92, 78, 62, 0.28)' : 'rgba(56, 48, 38, 0.34)';
+    grad.addColorStop(0, tone);
+    grad.addColorStop(1, 'rgba(56, 48, 38, 0)');
+    dirtCtx.fillStyle = grad;
+    dirtCtx.fillRect(dx - rad, dy - rad, rad * 2, rad * 2);
+
+    const bGrad = dirtBumpCtx.createRadialGradient(dx, dy, 4, dx, dy, rad);
+    bGrad.addColorStop(0, i % 2 === 0 ? 'rgba(175,175,175,0.35)' : 'rgba(48,48,48,0.35)');
+    bGrad.addColorStop(1, 'rgba(120,120,120,0)');
+    dirtBumpCtx.fillStyle = bGrad;
+    dirtBumpCtx.fillRect(dx - rad, dy - rad, rad * 2, rad * 2);
+  }
+
+  // Scattered harbor gravel pebbles, soot cinders & occasional dry grass wisps
+  for (let i = 0; i < 3200; i++) {
+    const px = (i * 131 + (i % 7) * 19) % 512;
+    const py = (i * 257 + (i % 11) * 13) % 512;
+    const sz = 1.5 + (i % 4);
+    const m = i % 7;
+    dirtCtx.fillStyle =
+      m === 0
+        ? 'rgba(116, 102, 86, 0.55)'
+        : m === 1
+        ? 'rgba(26, 22, 19, 0.62)'
+        : m === 2
+        ? 'rgba(72, 66, 42, 0.42)'
+        : 'rgba(84, 70, 56, 0.45)';
+    dirtCtx.fillRect(px, py, sz, sz);
+    dirtBumpCtx.fillStyle = m % 2 === 0 ? 'rgba(218,218,218,0.55)' : 'rgba(34,34,34,0.55)';
+    dirtBumpCtx.fillRect(px, py, sz, sz);
+  }
+  const yardDirtMap = regTex(configureColorTexture(dirtCanvas, maxAniso, 3, 3));
+  const yardDirtBump = regTex(configureDataTexture(dirtBumpCanvas, maxAniso, 3, 3));
+  const yardDirt = regMat(
+    new THREE.MeshStandardMaterial({
+      map: yardDirtMap,
+      bumpMap: yardDirtBump,
+      bumpScale: 2.4,
+      roughness: 0.96,
+      metalness: 0.01,
+    })
+  );
+
   // Apply smooth horizon haze & dissolve fade to all surface buildings, plazas, streets, and props
   const noDistanceFade = new Set<THREE.Material>([
     searchlightBeam,
@@ -3726,6 +3948,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     romanTravertine,
     gardenGrass,
     cypressFoliage,
+    weatheredWood,
+    crateWood,
+    yardDirt,
     updateFountainWater,
     updateOceanWater,
     updateDistanceFade,
