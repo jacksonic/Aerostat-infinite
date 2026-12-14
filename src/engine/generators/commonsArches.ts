@@ -9,6 +9,7 @@ import {
   createClosedPrismOccluderTemplate,
   createTriangularPrismOccluderTemplate,
 } from '../shadowVolumes';
+import { FountainParticleLibrary } from './fountainParticles';
 
 type ArchMaterialBucket =
   | 'limestone'
@@ -19,8 +20,7 @@ type ArchMaterialBucket =
   | 'iron'
   | 'glassLit'
   | 'stoneDark'
-  | 'water'
-  | 'jet';
+  | 'water';
 
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -79,7 +79,6 @@ class ArchGeometryBuilder {
     glassLit: [],
     stoneDark: [],
     water: [],
-    jet: [],
   };
 
   public add(
@@ -772,18 +771,6 @@ function buildItalianateArchMeshes(
   return b.finalize(regGeo);
 }
 
-function swapGeometryUVs(geo: THREE.BufferGeometry): THREE.BufferGeometry {
-  const uv = geo.attributes.uv;
-  if (!uv) return geo;
-  for (let i = 0; i < uv.count; i++) {
-    const u = uv.getX(i);
-    const v = uv.getY(i);
-    uv.setXY(i, v, u);
-  }
-  uv.needsUpdate = true;
-  return geo;
-}
-
 function buildGrandFountainMeshes(
   regGeo: <T extends THREE.BufferGeometry>(g: T) => T
 ): MergedBucketMeshes {
@@ -883,16 +870,6 @@ function buildGrandFountainMeshes(
       // Diagonal piers: verdigris copper amphora urns
       b.add('copper', rimUrnGeo, rx, 1.44, rz, 0, 0, 0, 1, 1, 1, false);
     }
-
-    // Parabolic arcing water jet launching inward from outer bronze spout toward central pier
-    const jetCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.sin(ang) * 7.42, 1.18, Math.cos(ang) * 7.42),
-      new THREE.Vector3(Math.sin(ang) * 6.25, 2.35, Math.cos(ang) * 6.25),
-      new THREE.Vector3(Math.sin(ang) * 4.95, 2.52, Math.cos(ang) * 4.95),
-      new THREE.Vector3(Math.sin(ang) * 3.72, 1.82, Math.cos(ang) * 3.72),
-      new THREE.Vector3(Math.sin(ang) * 3.05, 0.94, Math.cos(ang) * 3.05),
-    ]);
-    b.add('jet', new THREE.TubeGeometry(jetCurve, 18, 0.068, 6, false), 0, 0, 0);
   }
   rimUrnGeo.dispose();
   spoutNozzleGeo.dispose();
@@ -944,18 +921,6 @@ function buildGrandFountainMeshes(
   lowerPoolGeo.rotateX(-Math.PI / 2);
   b.add('water', lowerPoolGeo, 0, 3.2, 0);
 
-  // 12 Parabolic Cascade Streams spilling from Lower Bowl down into Main Basin
-  for (let i = 0; i < 12; i++) {
-    const ang = (i / 12) * Math.PI * 2 + 0.12;
-    const cascadeCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.sin(ang) * 3.74, 3.24, Math.cos(ang) * 3.74),
-      new THREE.Vector3(Math.sin(ang) * 4.48, 3.05, Math.cos(ang) * 4.48),
-      new THREE.Vector3(Math.sin(ang) * 5.05, 2.15, Math.cos(ang) * 5.05),
-      new THREE.Vector3(Math.sin(ang) * 5.38, 0.94, Math.cos(ang) * 5.38),
-    ]);
-    b.add('jet', new THREE.TubeGeometry(cascadeCurve, 12, 0.075, 6, false), 0, 0, 0);
-  }
-
   // 5. Middle Fluted Baluster Chalice Stem & Four Coupled Colonnettes (y = 3.20..5.16)
   const stemPts = [
     new THREE.Vector2(0.0, 3.16),
@@ -999,18 +964,6 @@ function buildGrandFountainMeshes(
   upperPoolGeo.rotateX(-Math.PI / 2);
   b.add('water', upperPoolGeo, 0, 5.78, 0);
 
-  // 8 Parabolic Cascade Streams spilling from Upper Bowl into Lower Bowl
-  for (let i = 0; i < 8; i++) {
-    const ang = (i / 8) * Math.PI * 2 + 0.2;
-    const upperCascade = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.sin(ang) * 2.08, 5.82, Math.cos(ang) * 2.08),
-      new THREE.Vector3(Math.sin(ang) * 2.55, 5.65, Math.cos(ang) * 2.55),
-      new THREE.Vector3(Math.sin(ang) * 2.95, 4.65, Math.cos(ang) * 2.95),
-      new THREE.Vector3(Math.sin(ang) * 3.15, 3.18, Math.cos(ang) * 3.15),
-    ]);
-    b.add('jet', new THREE.TubeGeometry(upperCascade, 10, 0.055, 6, false), 0, 0, 0);
-  }
-
   // 7. Crowning Finial Pedestal, Acanthus Calyx, Verdigris Pine-Cone Dome & Brass Crown Nozzle
   b.add('marble', new THREE.CylinderGeometry(0.46, 0.68, 0.96, 12), 0, 6.24, 0);
   b.add('brass', new THREE.CylinderGeometry(0.56, 0.42, 0.24, 12), 0, 6.82, 0);
@@ -1025,24 +978,6 @@ function buildGrandFountainMeshes(
   ];
   b.add('copper', new THREE.LatheGeometry(finialDomePts, 14), 0, 6.94, 0);
   b.add('brass', new THREE.CylinderGeometry(0.11, 0.18, 0.34, 10), 0, 8.04, 0);
-
-  // 8. Central Crown Vertical Water Plume & Umbrella Spray Fan (UV swapped so flow rises smoothly!)
-  const plumeOuter = swapGeometryUVs(new THREE.CylinderGeometry(0.48, 0.14, 2.75, 12, 6, true));
-  b.add('jet', plumeOuter, 0, 9.54, 0);
-  const plumeCore = swapGeometryUVs(new THREE.CylinderGeometry(0.18, 0.11, 3.05, 10, 4, true));
-  b.add('jet', plumeCore, 0, 9.7, 0);
-
-  // 6 Arching Crown Plume Droops falling back into Upper Bowl
-  for (let i = 0; i < 6; i++) {
-    const ang = (i / 6) * Math.PI * 2;
-    const crownArc = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.sin(ang) * 0.14, 8.2, Math.cos(ang) * 0.14),
-      new THREE.Vector3(Math.sin(ang) * 0.52, 9.75, Math.cos(ang) * 0.52),
-      new THREE.Vector3(Math.sin(ang) * 1.1, 9.25, Math.cos(ang) * 1.1),
-      new THREE.Vector3(Math.sin(ang) * 1.48, 5.76, Math.cos(ang) * 1.48),
-    ]);
-    b.add('jet', new THREE.TubeGeometry(crownArc, 14, 0.045, 5, false), 0, 0, 0);
-  }
 
   return b.finalize(regGeo);
 }
@@ -1138,7 +1073,8 @@ export interface CommonsArchLibrary {
 }
 
 export function createCommonsArchLibrary(
-  regGeo: <T extends THREE.BufferGeometry>(g: T) => T
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  fountainParticles?: FountainParticleLibrary
 ): CommonsArchLibrary {
   const greekMeshes = buildGreekArchMeshes(regGeo);
   const italianateMeshes = buildItalianateArchMeshes(regGeo);
@@ -1177,16 +1113,15 @@ export function createCommonsArchLibrary(
       glassLit: mats.windowWarmLit,
       stoneDark: mats.sootConcrete,
       water: mats.fountainWater,
-      jet: mats.fountainJet,
     };
 
     (Object.keys(bucketMap) as ArchMaterialBucket[]).forEach((bucket) => {
       const geo = bucketMap[bucket];
       if (!geo) return;
       const mesh = new THREE.Mesh(geo, matMap[bucket]);
-      const isTransparentOrGlow = bucket === 'glassLit' || bucket === 'jet';
-      mesh.castShadow = castShadow && !isTransparentOrGlow && bucket !== 'water';
-      mesh.receiveShadow = !isTransparentOrGlow;
+      const isGlassLit = bucket === 'glassLit';
+      mesh.castShadow = castShadow && !isGlassLit && bucket !== 'water';
+      mesh.receiveShadow = !isGlassLit;
       group.add(mesh);
     });
     return group;
@@ -1201,7 +1136,11 @@ export function createCommonsArchLibrary(
   };
 
   const instantiateFountain = (mats: MaterialLibrary, castShadow: boolean): THREE.Group => {
-    return instantiateBuckets(fountainMeshes, mats, castShadow);
+    const group = instantiateBuckets(fountainMeshes, mats, castShadow);
+    if (fountainParticles) {
+      group.add(fountainParticles.createFountainPoints('grand'));
+    }
+    return group;
   };
 
   const toBlockLocal = (

@@ -58,7 +58,6 @@ export interface MaterialLibrary {
   hotelMirror: THREE.MeshPhysicalMaterial;
   hotelDoorFrostedGlass: THREE.MeshPhysicalMaterial;
   fountainWater: THREE.MeshLambertMaterial;
-  fountainJet: THREE.MeshStandardMaterial;
   oceanWater: THREE.MeshLambertMaterial;
   oceanWaterSpecular: THREE.MeshPhysicalMaterial;
   oceanWaterFlat: THREE.MeshLambertMaterial;
@@ -3505,43 +3504,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       .replace('#include <envmap_fragment>', '');
   };
 
-  // Frothy aerated water-jet streak texture (scrolls along U for TubeGeometry & plumes)
-  const [jetCanvas, jCtx] = makeCanvas(256, 128);
-  jCtx.fillStyle = '#89c4d1';
-  jCtx.fillRect(0, 0, 256, 128);
-  for (let i = 0; i < 68; i++) {
-    const sx = ((i * 73) % 256);
-    const sy = ((i * 41) % 128);
-    const len = 34 + (i % 5) * 18;
-    const h = 3 + (i % 3) * 3;
-    const grad = jCtx.createLinearGradient(sx, sy, sx + len, sy);
-    grad.addColorStop(0, 'rgba(235, 248, 255, 0)');
-    grad.addColorStop(0.35, 'rgba(238, 250, 255, 0.88)');
-    grad.addColorStop(0.75, 'rgba(205, 240, 248, 0.55)');
-    grad.addColorStop(1, 'rgba(235, 248, 255, 0)');
-    jCtx.fillStyle = grad;
-    jCtx.fillRect(sx, sy, len, h);
-    if (sx + len > 256) {
-      jCtx.fillRect(sx - 256, sy, len, h);
-    }
-  }
-  const fountainJetMap = regTex(configureColorTexture(jetCanvas, maxAniso, 2.2, 1.0));
-  const fountainJet = regMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xdff5fa,
-      map: fountainJetMap,
-      emissiveMap: fountainJetMap,
-      emissive: 0x62aabe,
-      emissiveIntensity: 0.45,
-      transparent: true,
-      opacity: 0.72,
-      roughness: 0.14,
-      metalness: 0.08,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    })
-  );
-
   // Animated Atlantic Ocean surface (diffuse-only MeshLambertMaterial + vertex swell & seawall foam, no specular)
   const oceanBumpSize = 256;
   const oceanBumpData = new Uint8Array(oceanBumpSize * oceanBumpSize * 4);
@@ -3743,7 +3705,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     const animated = mode !== 'flat';
     waterFxEnabledUniform.value = animated ? 1.0 : 0.0;
     fountainWater.bumpScale = animated ? 1.45 : 0;
-    fountainJet.visible = animated;
   };
 
   const setHighlightsEnabled = (enabled: boolean): void => {
@@ -3761,7 +3722,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       Math.sin(elapsed * 0.28) * 0.08,
       (elapsed * 0.045) % 1
     );
-    fountainJetMap.offset.x = -((elapsed * 1.65) % 1);
   };
 
   const updateOceanWater = (elapsed: number): void => {
@@ -4963,7 +4923,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     trainHeadlightBeam,
     carHeadlightBeam,
     hitInvisible,
-    fountainJet,
     zeppelinHull,
     zeppelinFin,
     airshipWindowLit,
@@ -5043,7 +5002,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     hotelMirror,
     hotelDoorFrostedGlass,
     fountainWater,
-    fountainJet,
     oceanWater,
     oceanWaterSpecular,
     oceanWaterFlat,

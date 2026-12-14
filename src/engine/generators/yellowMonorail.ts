@@ -371,8 +371,8 @@ export function appendBuildingTunnelLining(
         const mu = THREE.MathUtils.lerp(uMin + 0.35, uMax - 0.35, i / mullCount);
         pushBox(0.48, 2.35, 0.26, mu, 14.28, sideV, mats.monorailSteel);
       }
-      // Subtle translucent bronze-tinted glazing inside tunnel observation strip
-      pushBox(span - 0.4, 2.1, 0.04, uMid, 14.28, sideV, mats.hotelDoorFrostedGlass, 8);
+      // Subtle translucent bronze-tinted glazing sealing tunnel observation strip
+      pushBox(span + 0.04, 2.34, 0.04, uMid, 14.35, sideV, mats.hotelDoorFrostedGlass, 8);
     }
   }
 

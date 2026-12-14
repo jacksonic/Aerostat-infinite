@@ -23,6 +23,7 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   highlightsEnabled: true,
   highlightsMode: 'auto',
   waterShaderMode: 'waves',
+  fountainParticleScale: 1,
   fps: 60,
   frameTimeMs: 16.7,
   renderCalls: 0,

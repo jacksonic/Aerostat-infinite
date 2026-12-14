@@ -54,7 +54,8 @@ import {
 import { createUnionStationGenerator } from './generators/unionStation';
 import { getUnionVaultGroundHeightAt } from './generators/unionSubwayVault';
 import { createWaterfrontGenerator } from './generators/waterfront';
-import { createYellowMonorailGenerator, localXZToMonoUV } from './generators/yellowMonorail';
+import { createYellowMonorailGenerator, isPointInMonorailTunnel, localXZToMonoUV } from './generators/yellowMonorail';
+import { FountainParticlePreset } from './generators/fountainParticles';
 import {
   createRedLineLoopGenerator,
   getRedLineLoopGroundHeightAt,
@@ -108,6 +109,19 @@ export interface CityGenerator {
   areCargoShipsVisible: () => boolean;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   setSpecularEnabled: (enabled: boolean) => void;
+  setFountainParticleScale: (scale: number) => void;
+  getFountainParticleStats: () => {
+    scale: number;
+    counts: Record<FountainParticlePreset, number>;
+  };
+  updateFountainParticles: (
+    elapsed: number,
+    pointScale: number,
+    camPos: THREE.Vector3,
+    fogColor: THREE.Color,
+    fogDensity: number,
+    highlightsEnabled: boolean
+  ) => void;
   dispose: () => void;
 }
 
@@ -489,10 +503,10 @@ export function createCityGenerator(
       }
     }
     record.group.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh;
-        if (!builderCtx.sharedGeos.has(mesh.geometry)) {
-          mesh.geometry.dispose();
+      if ((obj as THREE.Mesh).isMesh || (obj as THREE.Points).isPoints) {
+        const renderable = obj as THREE.Mesh | THREE.Points;
+        if (!builderCtx.sharedGeos.has(renderable.geometry)) {
+          renderable.geometry.dispose();
         }
       }
     });
@@ -680,7 +694,7 @@ export function createCityGenerator(
           let showInterior = false;
           if (rec.kind === 'union') {
             showInterior = py >= -12.5 && distSq < 130 * 130;
-          } else if (py >= -1.5 && distSq < 46 * 46) {
+          } else if (py >= -1.5 && py <= 22.5 && distSq < 46 * 46) {
             const [lx, lz] = worldToLocalXZ(
               px,
               pz,
@@ -688,9 +702,15 @@ export function createCityGenerator(
               rec.hotelInterior.worldZ,
               rec.hotelInterior.rotSteps
             );
-            const insideHotel = lx >= -13.0 && lx <= 13.0 && lz >= -13.5 && lz <= 18.2;
+            const relX = px - rec.hotelInterior.worldX;
+            const relZ = pz - rec.hotelInterior.worldZ;
+            const inMonorailTunnel =
+              isYellowMonorailBlock(rec.bx, rec.bz) &&
+              isPointInMonorailTunnel(relX, py, relZ, 0.0, 0.0);
+            const insideHotel =
+              !inMonorailTunnel && lx >= -13.0 && lx <= 13.0 && lz >= -13.5 && lz <= 18.2;
             const approachingDoor = py <= 6.2 && Math.hypot(lx, lz - 17.3) <= 8.8;
-            const doorStillOpen = rec.hotelInterior.doorOpenAmount > 0.015;
+            const doorStillOpen = !inMonorailTunnel && rec.hotelInterior.doorOpenAmount > 0.015;
             showInterior = insideHotel || approachingDoor || doorStillOpen;
           }
           rec.hotelInteriorGroup.visible = showInterior;
@@ -1562,6 +1582,33 @@ export function createCityGenerator(
     titanicHarbor.setSpecularEnabled(enabled);
   };
 
+  const setFountainParticleScale = (scale: number): void => {
+    builderCtx.fountainParticles.setParticleScale(scale);
+  };
+
+  const getFountainParticleStats = () => ({
+    scale: builderCtx.fountainParticles.getParticleScale(),
+    counts: builderCtx.fountainParticles.getDrawCounts(),
+  });
+
+  const updateFountainParticles = (
+    elapsed: number,
+    pointScale: number,
+    camPos: THREE.Vector3,
+    fogColor: THREE.Color,
+    fogDensity: number,
+    highlightsEnabled: boolean
+  ): void => {
+    builderCtx.fountainParticles.update(
+      elapsed,
+      pointScale,
+      camPos,
+      fogColor,
+      fogDensity,
+      highlightsEnabled
+    );
+  };
+
   return {
     rootGroup,
     shadowVolumeRoot,
@@ -1597,6 +1644,9 @@ export function createCityGenerator(
     areCargoShipsVisible,
     setWaterShaderMode,
     setSpecularEnabled,
+    setFountainParticleScale,
+    getFountainParticleStats,
+    updateFountainParticles,
     dispose: () => {
       for (const rec of activeBlocks.values()) {
         disposeBlockRecord(rec);

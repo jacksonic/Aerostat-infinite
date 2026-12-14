@@ -224,6 +224,7 @@ export function createRomanGardenGenerator(
     pushStaticBoxCaster,
     pushStaticPrismCaster,
     finalizeBlockShadowMesh,
+    fountainParticles,
   } = ctx;
   const { buildStreetlamp, buildArtifactProp, placeStreetCrowdAndLetters } = streetProps;
 
@@ -244,7 +245,6 @@ export function createRomanGardenGenerator(
   const fountainPedGeo = regGeo(new THREE.CylinderGeometry(0.45, 0.65, 1.35, 12));
   const fountainBowlGeo = regGeo(new THREE.CylinderGeometry(1.65, 0.65, 0.42, 16));
   const fountainUpperBowlGeo = regGeo(new THREE.CylinderGeometry(0.95, 0.36, 0.32, 14));
-  const fountainJetGeo = regGeo(new THREE.CylinderGeometry(0.08, 0.22, 2.2, 10, 1, true));
   const subTieGeo = regGeo(new THREE.BoxGeometry(0.32, 0.12, 2.35));
   const subMidColGeo = regGeo(new THREE.BoxGeometry(0.32, 6.15, 0.32));
   const subRailSegGeo = regGeo(new THREE.BoxGeometry(70.0, 0.14, 0.12));
@@ -1759,9 +1759,9 @@ export function createRomanGardenGenerator(
         bowl2.position.set(mx, GARDEN_FLOOR_Y + 2.66, mz);
         stoneBakeGroup.add(ped, bowl1, ped2, bowl2);
 
-        const jet = new THREE.Mesh(fountainJetGeo, mats.fountainJet);
-        jet.position.set(mx, GARDEN_FLOOR_Y + 3.65, mz);
-        surfaceGroup.add(jet);
+        const spray = fountainParticles.createFountainPoints('garden');
+        spray.position.set(mx, GARDEN_FLOOR_Y, mz);
+        surfaceGroup.add(spray);
 
         pushStaticPrismCaster(staticCasters, fountainOccluder, cx, cz, 0, mx, GARDEN_FLOOR_Y + 1.35, mz);
         pushLightAnchor(

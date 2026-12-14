@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import {
+  FountainParticleLibrary,
+  createFountainParticleLibrary,
+} from './fountainParticles';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CollisionBox, LightAnchor } from '../../types/world';
 import { MaterialLibrary } from '../materials';
@@ -807,6 +811,7 @@ export interface CityBuilderContext {
   carLampMat: THREE.MeshBasicMaterial;
   lampPoleOccluder: OccluderTemplate;
   pedestalOccluder: OccluderTemplate;
+  fountainParticles: FountainParticleLibrary;
   pushStaticBoxCaster: (
     casters: StaticShadowCaster[],
     cx: number,
@@ -873,6 +878,7 @@ export function createCityBuilderContext(
     sharedTexs.push(t);
     return t;
   };
+  const fountainParticles = createFountainParticleLibrary(regGeo, regMat);
 
   const streetPlaneGeo = regGeo(new THREE.PlaneGeometry(GRID_STEP, GRID_STEP));
   streetPlaneGeo.rotateX(-Math.PI / 2);
@@ -990,6 +996,7 @@ export function createCityBuilderContext(
     carLampMat,
     lampPoleOccluder,
     pedestalOccluder,
+    fountainParticles,
     pushStaticBoxCaster,
     pushStaticPrismCaster,
     finalizeBlockShadowMesh,

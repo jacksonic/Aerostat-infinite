@@ -316,8 +316,17 @@ export function createUnionSubwayVaultGenerator(
   ctx: CityBuilderContext,
   streetProps: StreetPropsGenerator
 ): UnionSubwayVaultGenerator {
-  const { seed, mats, regGeo, redSigMat, greenSigMat, pedestalOccluder, pushStaticBoxCaster, pushStaticPrismCaster } =
-    ctx;
+  const {
+    seed,
+    mats,
+    regGeo,
+    redSigMat,
+    greenSigMat,
+    pedestalOccluder,
+    pushStaticBoxCaster,
+    pushStaticPrismCaster,
+    fountainParticles,
+  } = ctx;
   const { buildArtifactProp } = streetProps;
   const dummy = new THREE.Object3D();
 
@@ -2020,6 +2029,13 @@ export function createUnionSubwayVaultGenerator(
     }
     for (let i = 0; i < tmpGeos.length; i++) {
       tmpGeos[i].dispose();
+    }
+
+    // Sub-vault courtyard fountain ballistic particle plumes & cascades (apex well below -6.24 soffits)
+    for (const sgn of [-1, 1] as const) {
+      const vaultSpray = fountainParticles.createFountainPoints('vault');
+      vaultSpray.position.set(sgn * 16.0, -12.37, -sgn * 16.0);
+      undergroundRotGroup.add(vaultSpray);
     }
 
     // Historical Story Artifact on Lower Red Line Central Plaza (u = +11.0, v = 0, y = -16.0)

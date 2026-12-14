@@ -476,6 +476,7 @@ export class ExplorationEngine {
     // Materials, Procedural City & Zeppelin Fleet
     this.mats = createMaterialLibrary(this.renderer);
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
+    this.city.setFountainParticleScale(this.perfMonitor.getFountainParticleScale());
     this.scene.add(this.city.rootGroup);
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
@@ -2359,6 +2360,7 @@ export class ExplorationEngine {
       highlightsEnabled: this.perfMonitor.isHighlightsEnabled(),
       highlightsMode: this.perfMonitor.getHighlightsMode(),
       waterShaderMode: this.waterShaderMode,
+      fountainParticleScale: this.perfMonitor.getFountainParticleScale(),
       fps: Math.round(this.perfMonitor.getFps()),
       frameTimeMs: this.perfMonitor.getFrameTimeMs(),
       renderCalls: this.lastRenderCalls,
@@ -2376,6 +2378,9 @@ export class ExplorationEngine {
     const perf = this.perfMonitor.sample(rawDelta);
     if (perf.highlightsChanged) {
       this.applyHighlightsState(perf.highlightsEnabled);
+    }
+    if (perf.fountainParticleScaleChanged) {
+      this.city.setFountainParticleScale(perf.fountainParticleScale);
     }
     const delta = Math.min(rawDelta, 0.08);
     const elapsed = this.clock.getElapsedTime();
@@ -2788,6 +2793,20 @@ export class ExplorationEngine {
     this.dustMat.uniforms.uCenterPos.value.set(cx, cy, cz);
 
     this.updateAtmosphere(delta);
+    const fountainFogColor =
+      this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.color : _targetSkyColor;
+    const fountainFogDensity =
+      this.scene.fog instanceof THREE.FogExp2
+        ? this.scene.fog.density
+        : PRESETS[this.currentPreset].fogDensity;
+    this.city.updateFountainParticles(
+      elapsed,
+      _dustDrawSize.y * 0.5,
+      this.camera.position,
+      fountainFogColor,
+      fountainFogDensity,
+      this.perfMonitor.isHighlightsEnabled()
+    );
     this.moonSky.update(
       elapsed,
       this.camera.position,

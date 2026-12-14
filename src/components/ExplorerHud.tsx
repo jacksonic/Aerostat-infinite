@@ -139,6 +139,10 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span className={telemetry.waterShaderMode !== 'waves' ? 'text-[#C89B54]' : undefined}>
             Water: {waterModeLabel}
           </span>
+          <span aria-hidden="true">·</span>
+          <span className={telemetry.fountainParticleScale < 0.99 ? 'text-[#C89B54]' : undefined}>
+            Fountains: {Math.round(telemetry.fountainParticleScale * 100)}%
+          </span>
         </div>
       </div>
 

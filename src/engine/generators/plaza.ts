@@ -72,7 +72,7 @@ export function createPlazaGenerator(
     pushSouthSubwaySurfaceCasters,
   } = subway;
 
-  const commonsArches: CommonsArchLibrary = createCommonsArchLibrary(regGeo);
+  const commonsArches: CommonsArchLibrary = createCommonsArchLibrary(regGeo, ctx.fountainParticles);
 
   function buildPlazaBlock(
     bx: number,

@@ -287,6 +287,7 @@ export interface ExplorerTelemetry {
   highlightsEnabled: boolean;
   highlightsMode: HighlightsMode;
   waterShaderMode: WaterShaderMode;
+  fountainParticleScale: number;
   fps: number;
   frameTimeMs: number;
   renderCalls: number;
