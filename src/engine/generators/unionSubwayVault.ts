@@ -700,7 +700,7 @@ export function createUnionSubwayVaultGenerator(
     addBox(protoGroup, mats.limestone, 1.7, 4.15, 0.55, -23.65, -3.925, -24.52, 16, 6);
     addBox(protoGroup, mats.limestone, 3.6, 0.15, 0.55, -21.0, -1.90, -24.52, 16, 4); // above Belvedere portal (-2.0..-1.82)
     addBox(protoGroup, mats.limestone, 43.7, 4.15, 0.55, 2.65, -3.925, -24.52, 16, 6);
-    addBox(protoGroup, mats.limestone, 36.02, 11.4, 0.55, 6.49, -11.7, -24.52, 16, 8); // x = -11.52 .. +24.50
+    addBox(protoGroup, mats.limestone, 36.02, 11.16, 0.55, 6.49, -11.82, -24.52, 16, 8); // x = -11.52 .. +24.50 (top at -6.24)
     colliders.push(
       localBoxToWorldAABB(cx, cz, rotSteps, -23.65, -24.52, 0.9, 0.34, -1.8, -6.2),
       localBoxToWorldAABB(cx, cz, rotSteps, 2.65, -24.52, 21.9, 0.34, -1.8, -6.2),
@@ -711,7 +711,7 @@ export function createUnionSubwayVaultGenerator(
     addBox(protoGroup, mats.limestone, 27.65, 4.15, 0.55, -10.675, -3.925, 24.52, 16, 6);
     addBox(protoGroup, mats.limestone, 4.5, 0.15, 0.55, 5.4, -1.90, 24.52, 16, 4);
     addBox(protoGroup, mats.limestone, 16.85, 4.15, 0.55, 16.075, -3.925, 24.52, 16, 6);
-    addBox(protoGroup, mats.limestone, 36.02, 11.4, 0.55, -6.49, -11.7, 24.52, 16, 8); // x = -24.50 .. +11.52
+    addBox(protoGroup, mats.limestone, 36.02, 11.16, 0.55, -6.49, -11.82, 24.52, 16, 8); // x = -24.50 .. +11.52 (top at -6.24)
     colliders.push(
       localBoxToWorldAABB(cx, cz, rotSteps, -10.675, 24.52, 13.85, 0.34, -1.8, -6.2),
       localBoxToWorldAABB(cx, cz, rotSteps, 16.075, 24.52, 8.45, 0.34, -1.8, -6.2),
@@ -721,9 +721,9 @@ export function createUnionSubwayVaultGenerator(
     // West Wall (x = -24.5, upper open at Viaduct portal z in [4.075, 14.725], lower stops at NW corner z = -11.52 and drops to -7.65 beneath viaduct)
     addBox(protoGroup, mats.limestone, 0.55, 4.15, 28.575, -24.52, -3.925, -10.2125, 16, 6);
     addBox(protoGroup, mats.limestone, 0.55, 4.15, 9.775, -24.52, -3.925, 19.6125, 16, 6);
-    addBox(protoGroup, mats.limestone, 0.55, 11.4, 15.595, -24.52, -11.7, -3.7225, 16, 8); // z = -11.52 .. 4.075
+    addBox(protoGroup, mats.limestone, 0.55, 11.16, 15.595, -24.52, -11.82, -3.7225, 16, 8); // z = -11.52 .. 4.075
     addBox(protoGroup, mats.limestone, 0.55, 9.75, 10.65, -24.52, -12.525, 9.4, 16, 8); // z = 4.075 .. 14.725 (stops at -7.65!)
-    addBox(protoGroup, mats.limestone, 0.55, 11.4, 9.775, -24.52, -11.7, 19.6125, 16, 8); // z = 14.725 .. 24.50
+    addBox(protoGroup, mats.limestone, 0.55, 11.16, 9.775, -24.52, -11.82, 19.6125, 16, 8); // z = 14.725 .. 24.50
     colliders.push(
       localBoxToWorldAABB(cx, cz, rotSteps, -24.52, -9.775, 0.34, 14.74, -1.8, -6.2),
       localBoxToWorldAABB(cx, cz, rotSteps, -24.52, 19.175, 0.34, 5.34, -1.8, -6.2),
@@ -731,16 +731,16 @@ export function createUnionSubwayVaultGenerator(
       localBoxToWorldAABB(cx, cz, rotSteps, -24.52, -3.7225, 0.34, 7.8, -5.8, -7.8),
       localBoxToWorldAABB(cx, cz, rotSteps, -24.52, 19.6125, 0.34, 4.9, -5.8, -7.8)
     );
-    // Extra panel closing below Green viaduct portal bottom (-7.65) to -6.0 along West/East walls outside Viaduct [4.075..4.95 & 13.85..14.725]
+    // Extra panel closing below Green viaduct portal bottom (-7.65) to -6.24 along West/East walls outside Viaduct [4.075..4.95 & 13.85..14.725]
     for (const px of [-24.52, 24.52]) {
-      addBox(protoGroup, mats.limestone, 0.55, 1.85, 0.875, px, -6.925, 4.5125, 10, 4);
-      addBox(protoGroup, mats.limestone, 0.55, 1.85, 0.875, px, -6.925, 14.2875, 10, 4);
+      addBox(protoGroup, mats.limestone, 0.55, 1.61, 0.875, px, -7.045, 4.5125, 10, 4);
+      addBox(protoGroup, mats.limestone, 0.55, 1.61, 0.875, px, -7.045, 14.2875, 10, 4);
     }
 
     // East Wall (x = +24.5, upper open at Viaduct portal z in [4.075, 14.725], lower stops at SE corner z = +11.52 and drops to -7.65 beneath viaduct)
     addBox(protoGroup, mats.limestone, 0.55, 4.15, 28.575, 24.52, -3.925, -10.2125, 16, 6);
     addBox(protoGroup, mats.limestone, 0.55, 4.15, 9.775, 24.52, -3.925, 19.6125, 16, 6);
-    addBox(protoGroup, mats.limestone, 0.55, 11.4, 28.575, 24.52, -11.7, -10.2125, 16, 8); // z = -24.50 .. 4.075
+    addBox(protoGroup, mats.limestone, 0.55, 11.16, 28.575, 24.52, -11.82, -10.2125, 16, 8); // z = -24.50 .. 4.075
     addBox(protoGroup, mats.limestone, 0.55, 9.75, 7.445, 24.52, -12.525, 7.7975, 16, 8); // z = 4.075 .. 11.52 (stops at -7.65!)
     colliders.push(
       localBoxToWorldAABB(cx, cz, rotSteps, 24.52, -9.775, 0.34, 14.74, -1.8, -6.2),
@@ -798,7 +798,7 @@ export function createUnionSubwayVaultGenerator(
     }
 
     // 3b. North Belvedere N-S Transfer Corridor Extension (z = -35.0 .. -24.5, x in [-23.0, -19.0])
-    addBox(protoGroup, mats.subwayFloor, 4.0, 0.24, 10.55, -21.0, -6.12, -29.725, 48.4, 15.4);
+    addBox(protoGroup, mats.subwayFloor, 4.0, 0.24, 10.5, -21.0, -6.12, -29.75, 48.4, 15.4);
     addBox(protoGroup, mats.subwayTileWall, 0.35, 4.0, 10.55, -22.975, -4.0, -29.725, 16, 5.2, 1 - 4.0 / 5.2);
     addBox(protoGroup, mats.subwayTileWall, 0.35, 4.0, 10.55, -19.025, -4.0, -29.725, 16, 5.2, 1 - 4.0 / 5.2);
     addBox(protoGroup, mats.sootConcrete, 4.4, 0.45, 10.55, -21.0, -1.775, -29.725, 12, 12);
@@ -818,7 +818,7 @@ export function createUnionSubwayVaultGenerator(
     protoGroup.add(belvSign);
 
     // 3c. South (0, 1) Entry Corridor Extension (z = +24.5 .. +35.0, x in [3.15, 7.65])
-    addBox(protoGroup, mats.subwayFloor, 4.5, 0.24, 10.55, 5.4, -6.12, 29.725, 48.4, 15.4);
+    addBox(protoGroup, mats.subwayFloor, 4.5, 0.24, 10.5, 5.4, -6.12, 29.75, 48.4, 15.4);
     addBox(protoGroup, mats.subwayTileWall, 0.35, 4.0, 10.55, 3.025, -4.0, 29.725, 16, 5.2, 1 - 4.0 / 5.2);
     addBox(protoGroup, mats.subwayTileWall, 0.35, 4.0, 10.55, 7.775, -4.0, 29.725, 16, 5.2, 1 - 4.0 / 5.2);
     addBox(protoGroup, mats.sootConcrete, 5.1, 0.45, 10.55, 5.4, -1.775, 29.725, 12, 12);
@@ -953,15 +953,28 @@ export function createUnionSubwayVaultGenerator(
     // =========================================================================
     // 5. GREEN LEVEL (-6.0): TERRACES, CROSS-BRIDGE, BALCONIES & PLATFORMS
     // =========================================================================
-    // NW Terrace, NE Terrace, West Balcony, East Balcony, Green North Platform
+    // NW Terrace, NE Terrace, West Balcony, East Balcony, Green North Platform (main slab stops at z=4.69 before yellow curb)
     addRectSlab(mats.subwayFloor, -24.5, -15.2, -24.5, -18.5, UNION_GREEN_Y);
     addRectSlab(mats.subwayFloor, 15.2, 24.5, -24.5, -18.5, UNION_GREEN_Y);
     addRectSlab(mats.subwayFloor, -24.5, -18.5, -18.5, -0.5, UNION_GREEN_Y);
     addRectSlab(mats.subwayFloor, 18.5, 24.5, -18.5, -0.5, UNION_GREEN_Y);
-    addRectSlab(mats.subwayFloor, -24.5, 24.5, -0.5, 4.95, UNION_GREEN_Y);
+    addRectSlab(mats.subwayFloor, -24.5, 24.5, -0.5, 4.69, UNION_GREEN_Y);
 
-    // North Cross-Bridge linking NW & NE Terraces directly to East Balcony (z = -19.2 .. -16.688)
-    addRectSlab(mats.subwayFloor, -15.2, 18.5, -19.2, -16.688, UNION_GREEN_Y);
+    // North Cross-Bridge partitioned cleanly around NE Terrace (x >= 15.2, z <= -18.5) & NW Diagonal Apron (zero coplanar overlap)
+    addRectSlab(mats.subwayFloor, -15.2, 15.2, -19.2, -18.5, UNION_GREEN_Y);
+    addRectSlab(mats.subwayFloor, -13.718, 18.5, -18.5, -16.688, UNION_GREEN_Y);
+    const crossBridgeTriPoly: Array<[number, number]> = [
+      [-15.2, -18.5],
+      [-13.718, -18.5],
+      [-13.718, -16.688],
+    ];
+    const crossBridgeTriMesh = new THREE.Mesh(
+      regTmp(makeExtrudedXZSlabGeo(crossBridgeTriPoly, VAULT_FLOOR_THICK, 48.4, 15.4)),
+      mats.subwayFloor
+    );
+    crossBridgeTriMesh.position.y = UNION_GREEN_Y;
+    crossBridgeTriMesh.receiveShadow = true;
+    protoGroup.add(crossBridgeTriMesh);
 
     // NW Diagonal Apron Polygon bridging NW Terrace / Cross-Bridge / West Balcony cleanly into Upper 45° Stair threshold
     const apronMesh = new THREE.Mesh(
@@ -992,8 +1005,8 @@ export function createUnionSubwayVaultGenerator(
       }
     }
 
-    // Green South Platform (partitioned cleanly around W-S Stairwell Pit [-23.4,-19.4]×[15.40,22.40] and SW Gallery Stair [-15.2,-5.2]×[19.2,23.4])
-    addRectSlab(mats.subwayFloor, -24.5, 24.5, 13.85, 15.40, UNION_GREEN_Y);
+    // Green South Platform (starts at z=14.11 behind yellow curb; partitioned cleanly around W-S Stairwell Pit & SW Gallery Stair)
+    addRectSlab(mats.subwayFloor, -24.5, 24.5, 14.11, 15.40, UNION_GREEN_Y);
     addRectSlab(mats.subwayFloor, -24.5, -23.4, 15.40, 24.5, UNION_GREEN_Y);
     addRectSlab(mats.subwayFloor, -19.4, -15.2, 15.40, 24.5, UNION_GREEN_Y);
     addRectSlab(mats.subwayFloor, -23.4, -19.4, 22.40, 24.5, UNION_GREEN_Y);
@@ -1001,11 +1014,11 @@ export function createUnionSubwayVaultGenerator(
     addRectSlab(mats.subwayFloor, -15.2, -5.2, 23.4, 24.5, UNION_GREEN_Y);
     addRectSlab(mats.subwayFloor, -5.2, 24.5, 15.40, 24.5, UNION_GREEN_Y);
 
-    // Yellow Safety Curb Stripes along Green North & South Platform track edges
-    addBox(protoGroup, mats.subwaySafetyYellow, 49.0, 0.25, 0.26, 0, -6.115, 4.82, 8, 2);
-    addBox(protoGroup, mats.subwaySafetyYellow, 49.0, 0.25, 0.26, 0, -6.115, 13.98, 8, 2);
-    addBox(protoGroup, mats.agedBrass, 49.0, 0.05, 0.14, 0, -6.02, 4.96, 8, 2);
-    addBox(protoGroup, mats.agedBrass, 49.0, 0.05, 0.14, 0, -6.02, 13.84, 8, 2);
+    // Yellow Safety Curb Slabs (z = 4.69..4.95 & 13.85..14.11) + External Brass Bullnose Coping (non-overlapping!)
+    addBox(protoGroup, mats.subwaySafetyYellow, 48.48, VAULT_FLOOR_THICK, 0.26, 0, UNION_GREEN_Y - VAULT_FLOOR_THICK * 0.5, 4.82, 8, 2);
+    addBox(protoGroup, mats.subwaySafetyYellow, 48.48, VAULT_FLOOR_THICK, 0.26, 0, UNION_GREEN_Y - VAULT_FLOOR_THICK * 0.5, 13.98, 8, 2);
+    addBox(protoGroup, mats.agedBrass, 48.46, 0.08, 0.12, 0, UNION_GREEN_Y - 0.04, 5.01, 8, 2);
+    addBox(protoGroup, mats.agedBrass, 48.46, 0.08, 0.12, 0, UNION_GREEN_Y - 0.04, 13.79, 8, 2);
 
     // Overlook Brass & Iron Balustrades along every Green-Level Vault Void Edge + Rail Colliders
     const greenRailings: Array<[number, number, number, number]> = [
@@ -1125,22 +1138,22 @@ export function createUnionSubwayVaultGenerator(
       soffit.rotation.z = -gSlopeAng;
       protoGroup.add(soffit);
 
-      // Enclosure walls cleanly enclosing under-stair volume from -6.24 up to -0.22
+      // Enclosure walls cleanly enclosing under-stair volume from -6.22 up to -0.22 (2cm clear of -6.24 floor underside)
       const stairMidX = (st.minX + st.maxX) * 0.5;
       if (st.sealNorth) {
-        addBox(protoGroup, mats.limestone, 10.2, 6.02, 0.24, stairMidX, -3.23, st.minZ + 0.06, 14, 6);
+        addBox(protoGroup, mats.limestone, 10.2, 6.0, 0.24, stairMidX, -3.22, st.minZ + 0.06, 14, 6);
         colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, stairMidX, st.minZ, 5.15, 0.18, -0.2, -6.3));
       }
       if (st.sealSouth) {
-        addBox(protoGroup, mats.limestone, 10.2, 6.02, 0.24, stairMidX, -3.23, st.maxZ - 0.06, 14, 6);
+        addBox(protoGroup, mats.limestone, 10.2, 6.0, 0.24, stairMidX, -3.22, st.maxZ - 0.06, 14, 6);
         colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, stairMidX, st.maxZ, 5.15, 0.18, -0.2, -6.3));
       }
       if (st.sealEast) {
-        addBox(protoGroup, mats.limestone, 0.24, 5.29, 4.3, st.maxX + 0.14, -3.595, czSt, 14, 6);
+        addBox(protoGroup, mats.limestone, 0.24, 5.27, 4.3, st.maxX + 0.14, -3.585, czSt, 14, 6);
         colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, st.maxX + 0.14, czSt, 0.14, 2.2, -0.95, -6.3));
       }
       if (st.sealWest) {
-        addBox(protoGroup, mats.limestone, 0.24, 5.29, 4.3, st.minX - 0.14, -3.595, czSt, 14, 6);
+        addBox(protoGroup, mats.limestone, 0.24, 5.27, 4.3, st.minX - 0.14, -3.585, czSt, 14, 6);
         colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, st.minX - 0.14, czSt, 0.14, 2.2, -0.95, -6.3));
       }
 
@@ -1233,11 +1246,11 @@ export function createUnionSubwayVaultGenerator(
       localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, -6.0, 0, 0.2, 2.0, -13.5, -16.1)
     );
 
-    // Mid-Vault Hub Platform (u in [-12.8, -9.6], v in [-2.1, +2.1], y = -10.8, underside -11.16)
+    // Mid-Vault Hub Platform (u in [-12.8, -9.6], v in [-2.18, +2.10] cleanly abutting Skybridge at v=+2.10, y = -10.8, underside -11.16)
     const hubW = DIAG_HUB_END_U - DIAG_UPPER_END_U;
     const hubMidU = (DIAG_UPPER_END_U + DIAG_HUB_END_U) * 0.5;
-    addBox(diagGroup, mats.subwayFloor, hubW, 0.36, DIAG_STAIR_HALF_V * 2 + 0.16, hubMidU, UNION_MID_Y - 0.18, 0, 48.4, 15.4);
-    addBox(diagGroup, mats.agedBrass, hubW, 0.12, 0.16, hubMidU, UNION_MID_Y - 0.18, -DIAG_STAIR_HALF_V - 0.08, 8, 2);
+    addBox(diagGroup, mats.subwayFloor, hubW, 0.36, DIAG_STAIR_HALF_V * 2 + 0.08, hubMidU, UNION_MID_Y - 0.18, -0.04, 48.4, 15.4);
+    addBox(diagGroup, mats.agedBrass, hubW - 0.04, 0.12, 0.16, hubMidU, UNION_MID_Y - 0.18, -DIAG_STAIR_HALF_V - 0.16, 8, 2);
     // Railing only on NE edge (v = -2.1); SW edge (v = +2.1) opens onto Mid-Vault Skybridge!
     addBox(diagGroup, mats.rustedIron, hubW, 0.90, 0.12, hubMidU, UNION_MID_Y + 0.45, -DIAG_STAIR_HALF_V);
     addBox(diagGroup, mats.agedBrass, hubW + 0.1, 0.09, 0.16, hubMidU, UNION_MID_Y + 0.94, -DIAG_STAIR_HALF_V);
@@ -1292,10 +1305,10 @@ export function createUnionSubwayVaultGenerator(
       const midX = (gx0 + gx1) * 0.5;
       const midZ = (gz0 + gz1) * 0.5;
       const girder = new THREE.Mesh(
-        regTmp(new THREE.BoxGeometry(0.18, 0.34, len)),
+        regTmp(new THREE.BoxGeometry(0.18, 0.36, len)),
         mats.rustedIron
       );
-      girder.position.set(midX, UNION_MID_Y - 0.19, midZ);
+      girder.position.set(midX, UNION_MID_Y - 0.20, midZ);
       girder.rotation.y = yaw;
       protoGroup.add(girder);
       colliders.push(
@@ -1374,12 +1387,12 @@ export function createUnionSubwayVaultGenerator(
     // =========================================================================
     // 8. LOWER LEVEL (-16.0): 45° RED LINE ISLAND, TRACKS, TUNNELS & COURTS
     // =========================================================================
-    // Continuous 45° Red Island Platform across u in [-DIAG_HALF_SPAN_U, +DIAG_HALF_SPAN_U], |v| <= 4.25
-    addBox(diagGroup, mats.subwayFloor, DIAG_HALF_SPAN_U * 2, 0.24, DIAG_PLAT_HALF_V * 2, 0, UNION_RED_Y - 0.12, 0, 48.4, 15.4);
-    // Yellow Safety Edges along v = ±4.12
+    // Continuous 45° Red Island Platform across u in [-DIAG_HALF_SPAN_U, +DIAG_HALF_SPAN_U], |v| <= 3.99 (yellow curbs complete ±4.25)
+    addBox(diagGroup, mats.subwayFloor, DIAG_HALF_SPAN_U * 2, VAULT_FLOOR_THICK, (DIAG_PLAT_HALF_V - 0.26) * 2, 0, UNION_RED_Y - VAULT_FLOOR_THICK * 0.5, 0, 48.4, 15.4);
+    // Yellow Safety Curb Slabs (|v| = 3.99..4.25) + External Brass Bullnose Coping (|v| = 4.25..4.37, zero coplanar overlap!)
     for (const sgn of [-1, 1]) {
-      addBox(diagGroup, mats.subwaySafetyYellow, DIAG_HALF_SPAN_U * 2, 0.25, 0.26, 0, UNION_RED_Y - 0.115, sgn * 4.12, 8, 2);
-      addBox(diagGroup, mats.agedBrass, DIAG_HALF_SPAN_U * 2, 0.05, 0.14, 0, UNION_RED_Y - 0.02, sgn * 4.26, 8, 2);
+      addBox(diagGroup, mats.subwaySafetyYellow, DIAG_HALF_SPAN_U * 2 - 0.04, VAULT_FLOOR_THICK, 0.26, 0, UNION_RED_Y - VAULT_FLOOR_THICK * 0.5, sgn * 4.12, 8, 2);
+      addBox(diagGroup, mats.agedBrass, DIAG_HALF_SPAN_U * 2 - 0.06, 0.08, 0.12, 0, UNION_RED_Y - 0.04, sgn * 4.31, 8, 2);
     }
 
     // Red Track Ballast, Ties & Rails across full [-DIAG_HALF_SPAN_U, +DIAG_HALF_SPAN_U]
@@ -1604,19 +1617,26 @@ export function createUnionSubwayVaultGenerator(
         addTriGardenTier(sgn, td.leg, td.yBot, td.h);
       }
 
-      // Reflecting water basin tucked into Tier 3 terrace
+      // Reflecting water basin tucked into Tier 3 terrace (hollow sculpted stone rim with recessed floor — zero coplanar water overlap)
       const wx = sgn * 16.0;
       const wz = -sgn * 16.0;
+      const basinProfile = [
+        new THREE.Vector2(2.80, -0.22), // outer base at y = -12.76 (embedded 1cm below Tier 3 stone)
+        new THREE.Vector2(2.62, 0.28),  // outer rim lip at y = -12.26
+        new THREE.Vector2(2.24, 0.28),  // inner rim lip at y = -12.26
+        new THREE.Vector2(2.20, 0.06),  // inner basin wall down to recessed floor y = -12.48
+        new THREE.Vector2(0.0, 0.06),   // recessed inner floor center at y = -12.48
+      ];
       const basinRim = new THREE.Mesh(
-        regTmp(new THREE.CylinderGeometry(2.6, 2.8, 0.42, 16)),
+        regTmp(new THREE.LatheGeometry(basinProfile, 16)),
         mats.romanTravertine
       );
       basinRim.position.set(wx, -12.54, wz);
       const basinWater = new THREE.Mesh(
-        regTmp(new THREE.CylinderGeometry(2.25, 2.25, 0.08, 16)),
+        regTmp(new THREE.CylinderGeometry(2.22, 2.22, 0.06, 16)),
         mats.fountainWater
       );
-      basinWater.position.set(wx, -12.37, wz);
+      basinWater.position.set(wx, -12.37, wz); // water y in [-12.40, -12.34]: 8cm below rim lip, 8cm above inner floor
       const basinPed = new THREE.Mesh(
         regTmp(new THREE.CylinderGeometry(0.32, 0.45, 0.95, 10)),
         mats.agedBrass
@@ -1751,23 +1771,23 @@ export function createUnionSubwayVaultGenerator(
       const d1 = ug.z1 - ug.z0;
       const mx1 = (ug.x0 + ug.x1) * 0.5;
       const mz1 = (ug.z0 + ug.z1) * 0.5;
-      // Tier 1 limestone planter + brass coping + grass bed
+      // Tier 1 limestone planter + brass coping + grass bed (clean vertical separation)
       addBox(protoGroup, mats.limestone, w1, 0.54, d1, mx1, UNION_GREEN_Y + 0.27, mz1, 8, 4);
       addBox(protoGroup, mats.agedBrass, w1 + 0.08, 0.07, d1 + 0.08, mx1, UNION_GREEN_Y + 0.56, mz1, 8, 2);
-      addBox(protoGroup, mats.gardenGrass, w1 - 0.36, 0.08, d1 - 0.36, mx1, UNION_GREEN_Y + 0.57, mz1, 6, 6);
+      addBox(protoGroup, mats.gardenGrass, w1 - 0.36, 0.05, d1 - 0.36, mx1, UNION_GREEN_Y + 0.595, mz1, 6, 6);
 
       // Tier 2 elevated corner stone bed
       addBox(protoGroup, mats.romanTravertine, 1.8, 0.52, 1.8, ug.cxIn, UNION_GREEN_Y + 0.80, ug.czIn, 6, 4);
       addBox(protoGroup, mats.agedBrass, 1.86, 0.06, 1.86, ug.cxIn, UNION_GREEN_Y + 1.07, ug.czIn, 6, 2);
-      addBox(protoGroup, mats.gardenGrass, 1.54, 0.07, 1.54, ug.cxIn, UNION_GREEN_Y + 1.08, ug.czIn, 5, 5);
+      addBox(protoGroup, mats.gardenGrass, 1.54, 0.05, 1.54, ug.cxIn, UNION_GREEN_Y + 1.105, ug.czIn, 5, 5);
 
       // Compact cypress centerpiece (2.8m tall -> top -2.1, well clear of -1.92 vault haunch) + flanking shrubs & corner lamp
-      addGardenCypress(ug.cxIn, UNION_GREEN_Y + 1.08, ug.czIn, 0.62);
+      addGardenCypress(ug.cxIn, UNION_GREEN_Y + 1.10, ug.czIn, 0.62);
       const sxOut = ug.x0 + 0.68;
       const szOut = ug.z0 < 0 ? ug.z1 - 0.68 : ug.z0 + 0.68;
-      addGardenShrub(sxOut, UNION_GREEN_Y + 0.58, ug.czIn, 0.72, 0.62, 0.72);
-      addGardenShrub(ug.cxIn, UNION_GREEN_Y + 0.58, szOut, 0.72, 0.62, 0.72);
-      addGardenLamp(sxOut, UNION_GREEN_Y + 0.58, szOut);
+      addGardenShrub(sxOut, UNION_GREEN_Y + 0.60, ug.czIn, 0.72, 0.62, 0.72);
+      addGardenShrub(ug.cxIn, UNION_GREEN_Y + 0.60, szOut, 0.72, 0.62, 0.72);
+      addGardenLamp(sxOut, UNION_GREEN_Y + 0.60, szOut);
 
       // Solid collider around upper corner planter
       colliders.push(
@@ -1778,7 +1798,7 @@ export function createUnionSubwayVaultGenerator(
 
     // Red Island NW & SE Platform End Barriers (prevent walking into 45° approach tunnels while keeping trains clear)
     for (const endU of [-24.25, 24.25]) {
-      addBox(diagGroup, mats.limestone, 0.24, 0.16, 8.5, endU, UNION_RED_Y + 0.08, 0, 8, 2);
+      addBox(diagGroup, mats.limestone, 0.24, 0.16, 8.44, endU, UNION_RED_Y + 0.08, 0, 8, 2);
       addBox(diagGroup, mats.rustedIron, 0.12, 1.05, 8.4, endU, UNION_RED_Y + 0.62, 0, 8, 2);
       addBox(diagGroup, mats.agedBrass, 0.18, 0.09, 8.56, endU, UNION_RED_Y + 1.18, 0, 8, 2);
       for (const pv of [-4.1, -2.05, 0, 2.05, 4.1]) {
