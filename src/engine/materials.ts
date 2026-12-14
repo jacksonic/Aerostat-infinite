@@ -87,6 +87,11 @@ export interface MaterialLibrary {
   createRedLineSignMaterial: (label: string, subtitle?: string) => THREE.MeshStandardMaterial;
   createYellowLineSignMaterial: (label: string) => THREE.MeshStandardMaterial;
   createUnionSignMaterial: (title: string, subtitle?: string) => THREE.MeshStandardMaterial;
+  createGreenTransferSignMaterial: (
+    redText: string,
+    yellowText: string,
+    header?: string
+  ) => THREE.MeshStandardMaterial;
   createSubwayPosterMaterial: (variant: number) => THREE.MeshStandardMaterial;
   dispose: () => void;
 }
@@ -3739,6 +3744,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const redLineSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const yellowLineSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const unionSignCache = new Map<string, THREE.MeshStandardMaterial>();
+  const greenTransferSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const posterCache = new Map<number, THREE.MeshStandardMaterial>();
 
   const createMarqueeMaterial = (hotelName: string): THREE.MeshStandardMaterial => {
@@ -4173,6 +4179,130 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       )
     );
     unionSignCache.set(cacheKey, mat);
+    return mat;
+  };
+
+  const createGreenTransferSignMaterial = (
+    redText: string,
+    yellowText: string,
+    header = 'GREEN LINE · CONNECTIONS'
+  ): THREE.MeshStandardMaterial => {
+    const cacheKey = `${header}||${redText}||${yellowText}`;
+    if (greenTransferSignCache.has(cacheKey)) {
+      return greenTransferSignCache.get(cacheKey)!;
+    }
+    const [canvas, ctx] = makeCanvas(512, 160);
+    const [bCanvas, bCtx] = makeCanvas(512, 160);
+
+    // Classic 1930s IRT emerald-green enamel directory plaque with gold brass border
+    ctx.fillStyle = '#10281f';
+    ctx.fillRect(0, 0, 512, 160);
+    bCtx.fillStyle = '#484848';
+    bCtx.fillRect(0, 0, 512, 160);
+
+    ctx.strokeStyle = '#c89b54';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.strokeStyle = '#e5dcc8';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 16, 480, 128);
+
+    bCtx.strokeStyle = '#f2f2f2';
+    bCtx.lineWidth = 7;
+    bCtx.strokeRect(8, 8, 496, 144);
+
+    // Top Header
+    ctx.fillStyle = '#d4a656';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(header.toUpperCase(), 256, 31, 456);
+
+    // Thin divider rule
+    ctx.fillStyle = 'rgba(200, 155, 84, 0.55)';
+    ctx.fillRect(28, 45, 456, 2);
+
+    // Row 1: Red Line connection badge + platform side instructions
+    ctx.fillStyle = '#a81e2b';
+    ctx.beginPath();
+    ctx.arc(44, 72, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#f2e4cc';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#fbf4e6';
+    ctx.font = 'bold 19px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('R', 44, 73);
+
+    bCtx.fillStyle = '#e2e2e2';
+    bCtx.beginPath();
+    bCtx.arc(44, 72, 16, 0, Math.PI * 2);
+    bCtx.fill();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ff9a9e';
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText('RED:', 70, 72);
+    ctx.fillStyle = '#f6efe2';
+    ctx.font = 'bold 17px monospace';
+    ctx.fillText(redText.toUpperCase(), 120, 72, 366);
+
+    bCtx.textAlign = 'left';
+    bCtx.fillStyle = '#dedede';
+    bCtx.font = 'bold 17px monospace';
+    bCtx.fillText(`RED: ${redText.toUpperCase()}`, 70, 72, 416);
+
+    // Row 2: Yellow Line connection badge + platform side instructions
+    ctx.fillStyle = '#d9a520';
+    ctx.beginPath();
+    ctx.arc(44, 118, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#eef4fa';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#18140c';
+    ctx.font = 'bold 19px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Y', 44, 119);
+
+    bCtx.fillStyle = '#e2e2e2';
+    bCtx.beginPath();
+    bCtx.arc(44, 118, 16, 0, Math.PI * 2);
+    bCtx.fill();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f2cc6b';
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText('YEL:', 70, 118);
+    ctx.fillStyle = '#f6efe2';
+    ctx.font = 'bold 17px monospace';
+    ctx.fillText(yellowText.toUpperCase(), 120, 118, 366);
+
+    bCtx.textAlign = 'left';
+    bCtx.fillStyle = '#dedede';
+    bCtx.font = 'bold 17px monospace';
+    bCtx.fillText(`YEL: ${yellowText.toUpperCase()}`, 70, 118, 416);
+
+    const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));
+    const bump = regTex(configureDataTexture(bCanvas, maxAniso, 1, 1));
+    const mat = regMat(
+      applyDistanceFade(
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 1.5,
+          emissiveMap: tex,
+          emissive: new THREE.Color(0x88a48e),
+          emissiveIntensity: 0.65,
+          roughness: 0.40,
+          metalness: 0.25,
+        })
+      )
+    );
+    greenTransferSignCache.set(cacheKey, mat);
     return mat;
   };
 
@@ -5031,6 +5161,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     createRedLineSignMaterial,
     createYellowLineSignMaterial,
     createUnionSignMaterial,
+    createGreenTransferSignMaterial,
     createSubwayPosterMaterial,
     dispose: () => {
       textures.forEach((t) => t.dispose());

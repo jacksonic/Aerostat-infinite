@@ -2445,93 +2445,180 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   };
 
   // Aft Solid Exterior Superstructure aft of Walkable Promenades (s = +8.0 .. +52.5 / +52.0)
-  // Narrowed to sx in [-8.8, +8.8] (B-Deck) & [-9.2, +9.2] (A-Deck) and pulled back to leave spacious aft promenades & stern terraces!
-  addShipBox(superstructureWhiteMat, 0, 13.30, 30.25, 17.6, 3.7, 44.5); // B-Deck aft house (s: 8.0..52.5, y: 11.45..15.15)
-  addShipBox(superstructureWhiteMat, 0, 17.20, 30.0, 18.4, 3.7, 44.0);  // A-Deck aft core (s: 8.0..52.0, y: 15.35..19.05)
+  // Narrowed to sx in [-8.8, +8.8] (B-Deck) & [-9.2, +9.2] (A-Deck) and fitted cleanly below upper deck undersides
+  addShipBox(superstructureWhiteMat, 0, B_DECK_Y + 3.635 * 0.5, 30.25, 17.6, 3.635, 44.5); // B-Deck aft house (11.45..15.085)
+  addShipBox(superstructureWhiteMat, 0, A_DECK_Y + 3.705 * 0.5, 30.0, 18.4, 3.705, 44.0);  // A-Deck aft core (15.35..19.055)
   for (const side of [-1, 1] as const) {
     addExteriorWindowRow(side * 8.8, B_DECK_Y + 1.85, 10.5, 50.0, 3.4, 1.3, 1.35, true, side);
     addExteriorWindowRow(side * 9.2, A_DECK_Y + 1.85, 10.5, 49.5, 3.2, 1.5, 1.55, true, side);
   }
   // Aft A-Deck & B-Deck Verandah French Doors & Windows facing Spacious Aft Stern Overlooks (s = +52.0 / +52.5)
   for (const sxOff of [-5.2, 0, 5.2]) {
-    addShipBox(interiorOakMat, sxOff, A_DECK_Y + 1.35, 52.02, 1.8, 2.5, 0.1);
-    addShipBox(shipWarmWindowMat, sxOff, A_DECK_Y + 1.45, 52.08, 1.4, 2.0, 0.06);
-    addShipBox(interiorOakMat, sxOff, B_DECK_Y + 1.35, 52.52, 1.8, 2.5, 0.1);
-    addShipBox(shipWarmWindowMat, sxOff, B_DECK_Y + 1.45, 52.58, 1.4, 2.0, 0.06);
+    addShipBox(interiorOakMat, sxOff, A_DECK_Y + 1.35, 52.05, 1.8, 2.5, 0.1);
+    addShipBox(shipWarmWindowMat, sxOff, A_DECK_Y + 1.45, 52.12, 1.4, 2.0, 0.04);
+    addShipBox(interiorOakMat, sxOff, B_DECK_Y + 1.35, 52.55, 1.8, 2.5, 0.1);
+    addShipBox(shipWarmWindowMat, sxOff, B_DECK_Y + 1.45, 52.62, 1.4, 2.0, 0.04);
   }
+
+  // Watertight hull-conformal outer teak margin strip builder (strictly inside curved bow/midship hull skin)
+  const buildConformingMarginStripGeo = (
+    sStations: number[],
+    innerX: number,
+    side: -1 | 1,
+    yBot: number,
+    yTop: number,
+    hullInset: number
+  ): THREE.BufferGeometry => {
+    const n = sStations.length;
+    const xL = new Array<number>(n);
+    const xR = new Array<number>(n);
+    for (let i = 0; i < n; i++) {
+      const outer = Math.max(innerX + 0.08, hullHalfBeamAt(sStations[i], yTop) - hullInset);
+      xL[i] = side < 0 ? -outer : innerX;
+      xR[i] = side < 0 ? -innerX : outer;
+    }
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const uvScale = 2.2;
+    const pushQuad = (
+      p0: [number, number, number],
+      p1: [number, number, number],
+      p2: [number, number, number],
+      p3: [number, number, number],
+      nx: number,
+      ny: number,
+      nz: number,
+      u0: [number, number],
+      u1: [number, number],
+      u2: [number, number],
+      u3: [number, number]
+    ) => {
+      const base = positions.length / 3;
+      positions.push(...p0, ...p1, ...p2, ...p3);
+      normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      uvs.push(...u0, ...u1, ...u2, ...u3);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    for (let i = 0; i < n - 1; i++) {
+      const s0 = sStations[i];
+      const s1 = sStations[i + 1];
+      const l0 = xL[i];
+      const r0 = xR[i];
+      const l1 = xL[i + 1];
+      const r1 = xR[i + 1];
+      // Top (+Y)
+      pushQuad([l0, yTop, s0], [l1, yTop, s1], [r1, yTop, s1], [r0, yTop, s0], 0, 1, 0, [l0 / uvScale, s0 / uvScale], [l1 / uvScale, s1 / uvScale], [r1 / uvScale, s1 / uvScale], [r0 / uvScale, s0 / uvScale]);
+      // Bottom (-Y)
+      pushQuad([l0, yBot, s0], [r0, yBot, s0], [r1, yBot, s1], [l1, yBot, s1], 0, -1, 0, [l0 / uvScale, s0 / uvScale], [r0 / uvScale, s0 / uvScale], [r1 / uvScale, s1 / uvScale], [l1 / uvScale, s1 / uvScale]);
+      // Left (-X)
+      pushQuad([l0, yTop, s0], [l0, yBot, s0], [l1, yBot, s1], [l1, yTop, s1], -1, 0, 0, [s0 / uvScale, yTop / uvScale], [s0 / uvScale, yBot / uvScale], [s1 / uvScale, yBot / uvScale], [s1 / uvScale, yTop / uvScale]);
+      // Right (+X)
+      pushQuad([r0, yTop, s0], [r1, yTop, s1], [r1, yBot, s1], [r0, yBot, s0], 1, 0, 0, [s0 / uvScale, yTop / uvScale], [s1 / uvScale, yTop / uvScale], [s1 / uvScale, yBot / uvScale], [s0 / uvScale, yBot / uvScale]);
+    }
+    pushQuad([xL[0], yTop, sStations[0]], [xR[0], yTop, sStations[0]], [xR[0], yBot, sStations[0]], [xL[0], yBot, sStations[0]], 0, 0, -1, [xL[0] / uvScale, yTop / uvScale], [xR[0] / uvScale, yTop / uvScale], [xR[0] / uvScale, yBot / uvScale], [xL[0] / uvScale, yBot / uvScale]);
+    const last = n - 1;
+    pushQuad([xL[last], yTop, sStations[last]], [xL[last], yBot, sStations[last]], [xR[last], yBot, sStations[last]], [xR[last], yTop, sStations[last]], 0, 0, 1, [xL[last] / uvScale, yTop / uvScale], [xL[last] / uvScale, yBot / uvScale], [xR[last] / uvScale, yBot / uvScale], [xR[last] / uvScale, yTop / uvScale]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    return geo;
+  };
 
   // B-Deck & A-Deck Walkable Exterior Promenade Teak Floors (Zero overlap with Boat Deck or Interiors!)
-  // Fore B-Deck Open Promenade (s = -62.0 .. -44.0, sx = -12.0 .. +12.0)
-  addShipBox(shipTeakMat, 0, B_DECK_Y - 0.13, -53.0, 24.0, 0.26, 18.0);
-  // Midship Hull-Margin Cover Strips at B-Deck level (sx in [-14.1,-11.6] & [+11.6,+14.1], s in [-62.5,+4.0])
-  // Closes the hull-to-superstructure slot completely from both outside and inside C-Deck!
+  // Fore B-Deck Open Promenade (s = -61.99 .. -44.01, sx = -12.0 .. +12.0)
+  addShipBox(shipTeakMat, 0, B_DECK_Y - 0.13, -53.0, 24.0, 0.26, 17.98);
+  // Conforming Hull-Margin Teak Strips (s in [-62.0..+4.0], strictly inside hull curve and zero overlap with B-Deck wall/promenade edges)
   for (const side of [-1, 1] as const) {
-    addShipBox(shipTeakMat, side * 12.85, B_DECK_Y - 0.13, -29.25, 2.5, 0.26, 66.5);
-    addShipBox(interiorWallCreamMat, side * 12.6, B_DECK_Y - 0.30, -29.25, 2.0, 0.12, 66.0);
+    shipGroup.add(
+      new THREE.Mesh(
+        regGeo(buildConformingMarginStripGeo([-62.0, -58.0, -54.0, -50.0, -44.01], 12.01, side, B_DECK_Y - 0.26, B_DECK_Y, 0.08)),
+        shipTeakMat
+      ),
+      new THREE.Mesh(
+        regGeo(buildConformingMarginStripGeo([-43.99, 1.99], 11.91, side, B_DECK_Y - 0.26, B_DECK_Y, 0.08)),
+        shipTeakMat
+      ),
+      new THREE.Mesh(
+        regGeo(buildConformingMarginStripGeo([2.01, 4.0], 12.01, side, B_DECK_Y - 0.26, B_DECK_Y, 0.08)),
+        shipTeakMat
+      )
+    );
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 12.85, B_DECK_Y - 0.17, TITANIC_CENTER_Z - 29.25, 1.25, 0.17, 33.25);
   }
-  // B-Deck Fore Promenade Ceiling Soffit covering C-Deck Forward Cabin Wing (s = -62.0 .. -44.0)
-  addShipBox(interiorWallCreamMat, 0, B_DECK_Y - 0.30, -53.0, 24.0, 0.12, 18.0);
+  // Starboard C-Deck Ceiling Soffits strictly inside Starboard Wall (+13.36) and dropped cleanly below B-Deck teak (y = 11.06..11.16)
+  for (const [czSeg, cdSeg] of [
+    [-52.975, 17.85],
+    [-21.0, 45.9],
+    [2.975, 1.85],
+  ] as Array<[number, number]>) {
+    addShipBox(interiorWallCreamMat, 12.68, B_DECK_Y - 0.34, czSeg, 1.32, 0.10, cdSeg);
+  }
+  // B-Deck Fore Promenade Ceiling Soffit covering C-Deck Forward Cabin Wing (s = -61.90 .. -44.05, y = 11.06..11.16)
+  addShipBox(interiorWallCreamMat, 0, B_DECK_Y - 0.34, -52.975, 23.80, 0.10, 17.85);
   pushSharedBoxOccluder(true, TITANIC_CENTER_X, B_DECK_Y - 0.17, TITANIC_CENTER_Z - 53.0, 12.0, 0.17, 9.0);
 
-  // Aft B-Deck Cross-Hall (s = +2.0 .. +8.0, 6m deep) + Wide Port/Stbd Promenades (3.2m wide) + Stern Terrace (s = +52.5..+59.5)
-  addShipBox(shipTeakMat, 0, B_DECK_Y - 0.13, 5.0, 24.0, 0.26, 6.0);
-  addShipBox(shipTeakMat, -10.4, B_DECK_Y - 0.13, 33.75, 3.2, 0.26, 51.5);
-  addShipBox(shipTeakMat, 10.4, B_DECK_Y - 0.13, 33.75, 3.2, 0.26, 51.5);
-  addShipBox(shipTeakMat, 0, B_DECK_Y - 0.13, 56.0, 17.6, 0.26, 7.0);
+  // Aft B-Deck Cross-Hall (s = +2.01 .. +7.99) + Wide Port/Stbd Promenades + Stern Terrace
+  addShipBox(shipTeakMat, 0, B_DECK_Y - 0.13, 5.0, 24.0, 0.26, 5.98);
+  addShipBox(shipTeakMat, -10.405, B_DECK_Y - 0.13, 33.75, 3.19, 0.26, 51.48);
+  addShipBox(shipTeakMat, 10.405, B_DECK_Y - 0.13, 33.75, 3.19, 0.26, 51.48);
+  addShipBox(shipTeakMat, 0, B_DECK_Y - 0.13, 56.0, 17.58, 0.26, 6.98);
 
-  // Fore A-Deck Observation Promenade (s = -56.0 .. -39.0, sx = -11.9 .. +11.9)
-  addShipBox(shipTeakMat, 0, A_DECK_Y - 0.13, -47.5, 23.8, 0.26, 17.0);
+  // Fore A-Deck Observation Promenade (s = -56.0 .. -39.01, sx = -11.9 .. +11.9)
+  addShipBox(shipTeakMat, 0, A_DECK_Y - 0.13, -47.505, 23.8, 0.26, 16.99);
   // Shadow caster for Fore A-Deck Observation Promenade overhang under Bridge (s = -56.0 .. -44.0)
   pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.13, TITANIC_CENTER_Z - 50.0, 11.9, 0.13, 6.0);
-  // Interior Cream Ceiling Soffit & Occluder under A-Deck Fore above B-Deck Fore Lounge (s = -44.0 .. -39.0)
-  addShipBox(interiorWallCreamMat, 0, A_DECK_Y - 0.305, -41.5, 23.2, 0.12, 5.0);
+  // Interior Cream Ceiling Soffit & Occluder under A-Deck Fore above B-Deck Fore Lounge (s = -43.82 .. -39.18, y = 14.97..15.07)
+  addShipBox(interiorWallCreamMat, 0, A_DECK_Y - 0.33, -41.5, 23.10, 0.10, 4.64);
   pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 41.5, 11.6, 0.17, 2.5);
   // Port & Starboard A-Deck Covered Promenades:
-  // Flanking A-Deck Interior (-39..-5): [-11.9,-10.2] & [10.2,11.9]
-  addShipBox(shipTeakMat, -11.05, A_DECK_Y - 0.13, -22.0, 1.7, 0.26, 34.0);
-  addShipBox(shipTeakMat, 11.05, A_DECK_Y - 0.13, -22.0, 1.7, 0.26, 34.0);
+  // Flanking A-Deck Interior (-38.99..-5.01): [-11.9,-10.21] & [10.21,11.9]
+  addShipBox(shipTeakMat, -11.055, A_DECK_Y - 0.13, -22.0, 1.69, 0.26, 33.98);
+  addShipBox(shipTeakMat, 11.055, A_DECK_Y - 0.13, -22.0, 1.69, 0.26, 33.98);
   for (const side of [-1, 1] as const) {
-    addShipBox(interiorWallCreamMat, side * 10.9, A_DECK_Y - 0.305, -22.0, 1.4, 0.12, 34.0);
+    addShipBox(interiorWallCreamMat, side * 10.92, A_DECK_Y - 0.33, -22.0, 1.32, 0.10, 33.90);
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 11.05, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 22.0, 0.85, 0.17, 17.0);
   }
-  // Aft Cross-Verandah (s = -5.0 .. +8.0, full width 23.8m)
-  addShipBox(shipTeakMat, 0, A_DECK_Y - 0.13, 1.5, 23.8, 0.26, 13.0);
-  // Interior Cream Ceiling Soffit & Occluder under A-Deck Aft above B-Deck Café Parisien (s = -5.0 .. +2.0)
-  addShipBox(interiorWallCreamMat, 0, A_DECK_Y - 0.305, -1.5, 23.2, 0.12, 7.0);
+  // Aft Cross-Verandah (s = -4.99 .. +7.99, full width 23.8m)
+  addShipBox(shipTeakMat, 0, A_DECK_Y - 0.13, 1.5, 23.8, 0.26, 12.98);
+  // Interior Cream Ceiling Soffit & Occluder under A-Deck Aft above B-Deck Café Parisien (s = -4.82 .. +1.82)
+  addShipBox(interiorWallCreamMat, 0, A_DECK_Y - 0.33, -1.5, 23.10, 0.10, 6.64);
   pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.17, TITANIC_CENTER_Z - 1.5, 11.6, 0.17, 3.5);
   // Exterior A-Deck Aft Cross-Verandah (s = +2.0 .. +8.0) overhang shadow caster above B-Deck Aft Cross-Hall
   pushSharedBoxOccluder(true, TITANIC_CENTER_X, A_DECK_Y - 0.13, TITANIC_CENTER_Z + 5.0, 11.9, 0.13, 3.0);
-  // Wide Port/Stbd Aft Covered Promenades (s = +8.0 .. +52.0, 2.7m wide each)
-  addShipBox(shipTeakMat, -10.55, A_DECK_Y - 0.13, 30.0, 2.7, 0.26, 44.0);
-  addShipBox(shipTeakMat, 10.55, A_DECK_Y - 0.13, 30.0, 2.7, 0.26, 44.0);
+  // Wide Port/Stbd Aft Covered Promenades (s = +8.01 .. +51.99, 2.7m wide each)
+  addShipBox(shipTeakMat, -10.55, A_DECK_Y - 0.13, 30.0, 2.7, 0.26, 43.98);
+  addShipBox(shipTeakMat, 10.55, A_DECK_Y - 0.13, 30.0, 2.7, 0.26, 43.98);
   for (const side of [-1, 1] as const) {
     pushBoxOccluder(surfaceOccluders, true, TITANIC_CENTER_X + side * 10.55, A_DECK_Y - 0.13, TITANIC_CENTER_Z + 30.0, 1.35, 0.13, 22.0);
   }
-  // Spacious Aft Verandah Stern Overlook (s = +52.0 .. +59.5, 7.5m deep)
-  addShipBox(shipTeakMat, 0, A_DECK_Y - 0.13, 55.75, 23.8, 0.26, 7.5);
+  // Spacious Aft Verandah Stern Overlook (s = +52.01 .. +59.50, 7.49m deep)
+  addShipBox(shipTeakMat, 0, A_DECK_Y - 0.13, 55.755, 23.8, 0.26, 7.49);
   pushBoxOccluder(surfaceOccluders, true, TITANIC_CENTER_X, A_DECK_Y - 0.13, TITANIC_CENTER_Z + 55.75, 11.9, 0.13, 3.75);
 
   // Boat Deck Teak Deck (y = 19.06 .. 19.40)
   // NOTE: Keep Flights 4L (sx:-6.8..-4.2) & 4R (sx:+4.2..+6.8) over s in [-27.2,-18.0] COMPLETELY OPEN overhead!
-  // Left Wing Boat Deck (sx: -11.9 .. -7.4, s: -56 .. +58)
-  addShipBox(shipTeakMat, -9.65, BOAT_DECK_Y - 0.17, 1, 4.5, 0.34, 114);
-  // Right Wing Boat Deck (sx: +7.4 .. +11.9, s: -56 .. +58)
-  addShipBox(shipTeakMat, 9.65, BOAT_DECK_Y - 0.17, 1, 4.5, 0.34, 114);
-  // Fore Boat Deck under Bridge (sx: -7.4 .. +7.4, s: -56 .. -27.2)
-  addShipBox(shipTeakMat, 0, BOAT_DECK_Y - 0.17, -41.6, 14.8, 0.34, 28.8);
+  // Left Wing Boat Deck (sx: -11.9 .. -7.405, s: -56 .. +58)
+  addShipBox(shipTeakMat, -9.6525, BOAT_DECK_Y - 0.17, 1, 4.495, 0.34, 114);
+  // Right Wing Boat Deck (sx: +7.405 .. +11.9, s: -56 .. +58)
+  addShipBox(shipTeakMat, 9.6525, BOAT_DECK_Y - 0.17, 1, 4.495, 0.34, 114);
+  // Fore Boat Deck under Bridge (sx: -7.395 .. +7.395, s: -56 .. -27.21)
+  addShipBox(shipTeakMat, 0, BOAT_DECK_Y - 0.17, -41.605, 14.79, 0.34, 28.79);
   pushSharedBoxOccluder(true, TITANIC_CENTER_X, BOAT_DECK_Y - 0.17, TITANIC_CENTER_Z - 41.6, 7.4, 0.17, 14.4);
-  // Mid & Aft Boat Deck aft of Vestibule & Stairs 4L/4R (sx: -7.4 .. +7.4, s: -18.0 .. +58.0)
-  addShipBox(shipTeakMat, 0, BOAT_DECK_Y - 0.17, 20.0, 14.8, 0.34, 76.0);
-  // Narrow Outer Strips flanking Stairwells 4L/4R (sx in [-7.4,-6.8] & [6.8,7.4], s in [-27.2,-18.0])
-  addShipBox(shipTeakMat, -7.1, BOAT_DECK_Y - 0.17, -22.6, 0.6, 0.34, 9.2);
-  addShipBox(shipTeakMat, 7.1, BOAT_DECK_Y - 0.17, -22.6, 0.6, 0.34, 9.2);
+  // Mid & Aft Boat Deck aft of Vestibule & Stairs 4L/4R (sx: -7.395 .. +7.395, s: -17.99 .. +58.0)
+  addShipBox(shipTeakMat, 0, BOAT_DECK_Y - 0.17, 20.005, 14.79, 0.34, 75.99);
+  // Narrow Outer Strips flanking Stairwells 4L/4R (sx in [-7.395,-6.81] & [6.81,7.395], s in [-27.19,-18.01])
+  addShipBox(shipTeakMat, -7.1025, BOAT_DECK_Y - 0.17, -22.6, 0.585, 0.34, 9.18);
+  addShipBox(shipTeakMat, 7.1025, BOAT_DECK_Y - 0.17, -22.6, 0.585, 0.34, 9.18);
 
-  // A-Deck Interior & Promenade Cream Ceiling Soffits underneath Boat Deck (leaving 4L/4R & Dome shaft [-6.8,6.8]x[-27.2,-18.0] open!)
-  addShipBox(interiorWallCreamMat, 0, BOAT_DECK_Y - 0.39, -33.1, 20.4, 0.12, 11.8); // Fore A-Deck salon (-39..-27.2)
-  addShipBox(interiorWallCreamMat, 0, BOAT_DECK_Y - 0.39, -11.5, 20.4, 0.12, 13.0); // Aft A-Deck salon (-18..-5)
+  // A-Deck Interior & Promenade Cream Ceiling Soffits underneath Boat Deck (y = 18.94..19.04, strictly below 19.06 teak!)
+  addShipBox(interiorWallCreamMat, 0, BOAT_DECK_Y - 0.41, -33.1, 19.90, 0.10, 11.40); // Fore A-Deck salon (-38.80..-27.40)
+  addShipBox(interiorWallCreamMat, 0, BOAT_DECK_Y - 0.41, -11.5, 19.90, 0.10, 12.60); // Aft A-Deck salon (-17.80..-5.20)
   for (const side of [-1, 1] as const) {
-    addShipBox(interiorWallCreamMat, side * 8.5, BOAT_DECK_Y - 0.39, -22.6, 3.4, 0.12, 9.2); // Side aisles beside 4L/4R (-27.2..-18.0)
+    addShipBox(interiorWallCreamMat, side * 8.40, BOAT_DECK_Y - 0.41, -22.6, 3.10, 0.10, 9.16); // Side aisles beside 4L/4R (±6.85..±9.95)
   }
 
   // White Promenade Overhang Eave dropped cleanly BELOW Boat Deck Teak (y = 18.88, h = 0.24 -> 18.76..19.00)
@@ -2796,9 +2883,9 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     addShipCol(side < 0 ? -15.45 : 14.95, side < 0 ? -14.95 : 15.45, -54.2, -50.8, BRIDGE_Y - 0.2, BRIDGE_Y + 2.4);
   }
 
-  // Boat Deck Funnel Houses flanking Funnels (Funnel #2 extended flush to s = -13.2 so zero smokestack floats!)
-  addShipBox(superstructureWhiteMat, 0, 20.65, -35.6, 13.8, 2.45, 16.8); // Funnel #1 house (s: -44.0 .. -27.2)
-  addShipBox(superstructureWhiteMat, 0, 20.65, -2.35, 13.8, 2.45, 21.7); // Funnel #2 house (s: -13.2 .. +8.5, fills space under Funnel #2!)
+  // Boat Deck Funnel Houses flanking Funnels (strictly separated from Dome Vestibule Fore -27.60 & Aft -12.975 walls!)
+  addShipBox(superstructureWhiteMat, 0, 20.625, -35.81, 13.8, 2.45, 16.38); // Funnel #1 house (s: -44.0 .. -27.62)
+  addShipBox(superstructureWhiteMat, 0, 20.625, -2.225, 13.8, 2.45, 21.45); // Funnel #2 house (s: -12.95 .. +8.50)
   addShipBox(superstructureWhiteMat, 0, 20.6, 33.45, 13.8, 2.35, 40.1);  // Funnels #3 & #4 house (s: 13.4 .. 53.5)
   for (const side of [-1, 1] as const) {
     addExteriorWindowRow(side * 6.9, 20.75, -42.5, -29.0, 3.2, 1.2, 1.15, true, side);
@@ -2807,66 +2894,66 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   }
 
   // Hollow Dome Vestibule House on Boat Deck (s = -27.2 .. -13.2, sx = -7.4..+7.4)
-  // Wide Port & Starboard Boat Deck Doors (s = -18..-14); Aft wall (-13.2) filled solidly against Funnel #2 house!
-  addShipBox(superstructureWhiteMat, 0, 20.9, -27.40, 14.8, 3.0, 0.40); // Fore wall of vestibule (flush behind s = -27.20 stairwell!)
-  addShipBox(superstructureWhiteMat, 0, 20.9, -13.2, 14.8, 3.0, 0.45); // Solid Aft wall of vestibule sealing into Funnel #2 house
-  addShipBox(interiorWallpaperMat, 0, 21.6, -13.43, 14.2, 1.6, 0.08);
-  addShipBox(interiorOakMat, 0, 20.1, -13.43, 14.2, 1.4, 0.10);
+  // Wide Port & Starboard Boat Deck Doors (s = -18..-14); Aft wall (-13.2) sits cleanly fore of Funnel #2 house (-12.95)!
+  addShipBox(superstructureWhiteMat, 0, 20.9, -27.40, 14.8, 3.0, 0.40); // Fore wall of vestibule (-27.60 .. -27.20)
+  addShipBox(superstructureWhiteMat, 0, 20.9, -13.2, 14.8, 3.0, 0.45);  // Aft wall of vestibule (-13.425 .. -12.975)
+  addShipBox(interiorWallpaperMat, 0, 21.515, -13.48, 13.94, 1.41, 0.06);
+  addShipBox(interiorOakMat, 0, 20.105, -13.48, 13.94, 1.39, 0.06);
   for (const side of [-1, 1] as const) {
     // Wall segment fore of Boat Deck Side Door (-27.20 .. -18.00) sealed cleanly to fore wall (-27.20) with real see-through glazed window bays!
     addShipBox(superstructureWhiteMat, side * 7.2, 19.95, -22.60, 0.42, 1.1, 9.20);
     addShipBox(superstructureWhiteMat, side * 7.2, 22.0, -22.60, 0.42, 0.8, 9.20);
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 19.95, TITANIC_CENTER_Z - 22.60, 0.21, 0.55, 4.60);
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 22.0, TITANIC_CENTER_Z - 22.60, 0.21, 0.40, 4.60);
-    // Solid fore corner pier sealing -27.20 .. -25.375 cleanly
-    addShipBox(superstructureWhiteMat, side * 7.2, 21.05, -26.2875, 0.42, 1.15, 1.825);
-    pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 21.05, TITANIC_CENTER_Z - 26.2875, 0.21, 0.575, 0.9125);
+    // Solid fore corner pier sealing -27.20 .. -25.375 cleanly between 20.50..21.60
+    addShipBox(superstructureWhiteMat, side * 7.2, 21.05, -26.2875, 0.42, 1.10, 1.825);
+    pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 21.05, TITANIC_CENTER_Z - 26.2875, 0.21, 0.55, 0.9125);
     for (const wz of [-22.5, -19.4]) {
-      addShipBox(superstructureWhiteMat, side * 7.2, 21.05, wz, 0.42, 1.15, 0.45);
-      pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 21.05, TITANIC_CENTER_Z + wz, 0.21, 0.575, 0.225);
+      addShipBox(superstructureWhiteMat, side * 7.2, 21.05, wz, 0.42, 1.10, 0.45);
+      pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 21.05, TITANIC_CENTER_Z + wz, 0.21, 0.55, 0.225);
     }
     for (const wz of [-24.05, -20.95]) {
-      addShipBox(interiorOakMat, side * 7.2, 20.52, wz, 0.44, 0.08, 2.65);
-      addShipBox(interiorOakMat, side * 7.2, 21.58, wz, 0.44, 0.08, 2.65);
-      addShipBox(interiorOakMat, side * 7.2, 21.05, wz, 0.12, 1.05, 0.08);
+      addShipBox(interiorOakMat, side * 7.2, 20.54, wz, 0.44, 0.06, 2.60);
+      addShipBox(interiorOakMat, side * 7.2, 21.56, wz, 0.44, 0.06, 2.60);
+      addShipBox(interiorOakMat, side * 7.2, 21.05, wz, 0.12, 0.96, 0.08);
       addShipBox(interiorOakMat, side * 7.2, 21.24, wz, 0.12, 0.07, 2.60);
-      pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 20.52, TITANIC_CENTER_Z + wz, 0.22, 0.04, 1.325);
-      pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 21.58, TITANIC_CENTER_Z + wz, 0.22, 0.04, 1.325);
-      pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 21.05, TITANIC_CENTER_Z + wz, 0.06, 0.525, 0.05);
+      pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 20.54, TITANIC_CENTER_Z + wz, 0.22, 0.03, 1.30);
+      pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 21.56, TITANIC_CENTER_Z + wz, 0.22, 0.03, 1.30);
+      pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 21.05, TITANIC_CENTER_Z + wz, 0.06, 0.48, 0.05);
       pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 21.24, TITANIC_CENTER_Z + wz, 0.06, 0.04, 1.30);
-      const pane = addShipBox(shipWindowGlassMat, side * 7.2, 21.05, wz, 0.05, 1.02, 2.55);
+      const pane = addShipBox(shipWindowGlassMat, side * 7.2, 21.05, wz, 0.05, 0.96, 2.55);
       pane.renderOrder = 3;
     }
     // Overhead Lintel & Swung-open mahogany double doors at Boat Deck Side Doorways (-18 .. -14)
     addShipBox(superstructureWhiteMat, side * 7.2, 22.0, -16.0, 0.42, 0.8, 4.0);
-    addShipBox(superstructureWhiteMat, side * 7.2, 20.9, -13.7, 0.42, 3.0, 0.6);
+    addShipBox(superstructureWhiteMat, side * 7.2, 20.9, -13.715, 0.42, 3.0, 0.57);
     addShipBox(interiorOakMat, side * 7.85, 20.6, -17.85, 1.15, 2.4, 0.12);
     addShipBox(interiorOakMat, side * 7.85, 20.6, -14.15, 1.15, 2.4, 0.12);
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 22.0, TITANIC_CENTER_Z - 16.0, 0.21, 0.4, 2.0);
-    pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 20.9, TITANIC_CENTER_Z - 13.7, 0.21, 1.5, 0.3);
+    pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.2, 20.9, TITANIC_CENTER_Z - 13.715, 0.21, 1.5, 0.285);
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.85, 20.6, TITANIC_CENTER_Z - 17.85, 0.575, 1.2, 0.06);
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + side * 7.85, 20.6, TITANIC_CENTER_Z - 14.15, 0.575, 1.2, 0.06);
   }
 
-  // Boat Deck Dome Vestibule Roof & Cream Interior Ceiling (y = 22.34 .. 22.58, framing Dome Skylight Well [-4.2,4.2]x[-26.5,-15.5])
-  const domeRoofSlabs: Array<[number, number, number, number]> = [
-    [-5.8, -20.2, 3.2, 14.4],  // Port roof wing (-7.4..-4.2, s: -27.4..-13.0)
-    [5.8, -20.2, 3.2, 14.4],   // Starboard roof wing (4.2..7.4, s: -27.4..-13.0)
-    [0, -26.85, 8.4, 0.9],     // Fore roof strip (-4.2..4.2, s: -27.3..-26.4)
-    [0, -14.35, 8.4, 2.5],     // Aft roof strip above chandelier (-4.2..4.2, s: -15.6..-13.1)
+  // Boat Deck Dome Vestibule Roof & Cream Interior Ceiling (y = 22.40 .. 22.62, framing Dome Skylight Well [-4.2,4.2]x[-26.5,-15.5])
+  const domeRoofSlabs: Array<[number, number, number, number, number, number, number, number]> = [
+    [-5.8, -20.2, 3.2, 14.4, -5.59, -20.35, 2.74, 13.66], // Port roof wing
+    [5.8, -20.2, 3.2, 14.4, 5.59, -20.35, 2.74, 13.66],   // Starboard roof wing
+    [0, -26.90, 8.38, 1.0, 0, -26.78, 8.34, 0.78],        // Fore roof strip
+    [0, -14.30, 8.38, 2.6, 0, -14.56, 8.34, 2.08],        // Aft roof strip above chandelier
   ];
-  for (const [rx, rs, rw, rd] of domeRoofSlabs) {
-    addShipBox(superstructureWhiteMat, rx, 22.46, rs, rw, 0.22, rd);
-    addShipBox(interiorWallCreamMat, rx, 22.28, rs, Math.max(0.2, rw - 0.08), 0.10, Math.max(0.2, rd - 0.08));
-    pushSharedBoxOccluder(true, TITANIC_CENTER_X + rx, 22.40, TITANIC_CENTER_Z + rs, rw * 0.5, 0.14, rd * 0.5);
+  for (const [rx, rs, rw, rd, sx, sz, sw, sd] of domeRoofSlabs) {
+    addShipBox(superstructureWhiteMat, rx, 22.51, rs, rw, 0.22, rd);
+    addShipBox(interiorWallCreamMat, sx, 22.28, sz, sw, 0.10, sd);
+    pushSharedBoxOccluder(true, TITANIC_CENTER_X + rx, 22.51, TITANIC_CENTER_Z + rs, rw * 0.5, 0.11, rd * 0.5);
   }
 
   // Boat Deck Illuminated Cut-Glass Skylight Dome directly above the 4-deck Grand Staircase Atrium (s = -21)
   for (const side of [-1, 1] as const) {
-    addShipBox(superstructureWhiteMat, side * 4.2, 22.6, -21, 0.55, 1.2, 10.6);
+    addShipBox(superstructureWhiteMat, side * 4.2, 22.96, -21, 0.55, 0.68, 10.44);
   }
-  addShipBox(superstructureWhiteMat, 0, 22.6, -26.5, 8.9, 1.2, 0.55);
-  addShipBox(superstructureWhiteMat, 0, 22.6, -15.5, 8.9, 1.2, 0.55);
+  addShipBox(superstructureWhiteMat, 0, 22.96, -26.5, 8.9, 0.68, 0.55);
+  addShipBox(superstructureWhiteMat, 0, 22.96, -15.5, 8.9, 0.68, 0.55);
   const domeGlassMat = regMat(
     new THREE.MeshStandardMaterial({
       color: 0xffebb8,
@@ -4157,18 +4244,18 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       if (op.kind === 'door') {
         const doorH = 2.65;
         const lintelH = Math.max(0.4, wallH - doorH);
-        addShipBox(wallMat, opCx, yBase + doorH + lintelH * 0.5, sPos, opW + 0.02, lintelH, 0.32);
+        addShipBox(wallMat, opCx, yBase + doorH + lintelH * 0.5, sPos, opW, lintelH, 0.32);
         pushBulkheadBox(TITANIC_CENTER_X + opCx, yBase + doorH + lintelH * 0.5, TITANIC_CENTER_Z + sPos, opW * 0.5, lintelH * 0.5, 0.16);
-        addShipBox(interiorOakMat, opCx - opW * 0.5 + 0.05, yBase + doorH * 0.5, sPos, 0.1, doorH, 0.38);
-        addShipBox(interiorOakMat, opCx + opW * 0.5 - 0.05, yBase + doorH * 0.5, sPos, 0.1, doorH, 0.38);
+        addShipBox(interiorOakMat, opCx - opW * 0.5 + 0.05, yBase + (doorH - 0.06) * 0.5, sPos, 0.1, doorH - 0.06, 0.38);
+        addShipBox(interiorOakMat, opCx + opW * 0.5 - 0.05, yBase + (doorH - 0.06) * 0.5, sPos, 0.1, doorH - 0.06, 0.38);
         addShipBox(interiorOakMat, opCx, yBase + doorH, sPos, opW + 0.08, 0.12, 0.38);
-        addShipBox(shipGoldMat, opCx, yBase + 0.014, sPos, opW - 0.1, 0.02, 0.38);
+        addShipBox(shipGoldMat, opCx, yBase + 0.018, sPos, opW - 0.22, 0.02, 0.38);
         const leafLen = Math.min(1.05, opW * 0.44);
         for (const side of [-1, 1] as const) {
           const lx = opCx + side * (opW * 0.5 - 0.08);
           const lz = sPos + swingDirZ * (leafLen * 0.5 + 0.18);
-          addShipBox(interiorOakMat, lx, yBase + 1.25, lz, 0.1, 2.48, leafLen);
-          pushBulkheadBox(TITANIC_CENTER_X + lx, yBase + 1.25, TITANIC_CENTER_Z + lz, 0.05, 1.24, leafLen * 0.5);
+          addShipBox(interiorOakMat, lx, yBase + 1.255, lz, 0.1, 2.47, leafLen);
+          pushBulkheadBox(TITANIC_CENTER_X + lx, yBase + 1.255, TITANIC_CENTER_Z + lz, 0.05, 1.235, leafLen * 0.5);
           const dPane = addShipBox(
             shipWindowGlassMat,
             lx,
@@ -4179,34 +4266,34 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
             Math.max(0.3, leafLen - 0.24)
           );
           dPane.renderOrder = 3;
-          addShipBox(shipGoldMat, lx, yBase + 0.25, lz, 0.12, 0.35, Math.max(0.3, leafLen - 0.14));
+          addShipBox(shipGoldMat, lx, yBase + 0.25, lz, 0.12, 0.35, Math.max(0.3, leafLen - 0.18));
           addShipBox(shipGoldMat, lx, yBase + 1.12, lz + swingDirZ * (leafLen * 0.25), 0.16, 0.18, 0.06);
         }
       } else {
         const sillH = 1.05;
         const winH = 1.75;
         const headH = Math.max(0.4, wallH - sillH - winH);
-        addShipBox(wallMat, opCx, yBase + sillH * 0.5, sPos, opW + 0.02, sillH, 0.32);
+        addShipBox(wallMat, opCx, yBase + sillH * 0.5, sPos, opW, sillH, 0.32);
         pushBulkheadBox(TITANIC_CENTER_X + opCx, yBase + sillH * 0.5, TITANIC_CENTER_Z + sPos, opW * 0.5, sillH * 0.5, 0.16);
         addShipBox(
           wallMat,
           opCx,
           yBase + sillH + winH + headH * 0.5,
           sPos,
-          opW + 0.02,
+          opW,
           headH,
           0.32
         );
         pushBulkheadBox(TITANIC_CENTER_X + opCx, yBase + sillH + winH + headH * 0.5, TITANIC_CENTER_Z + sPos, opW * 0.5, headH * 0.5, 0.16);
-        addShipBox(interiorOakMat, opCx, yBase + sillH + 0.04, sPos, opW + 0.08, 0.08, 0.38);
-        addShipBox(interiorOakMat, opCx, yBase + sillH + winH - 0.04, sPos, opW + 0.08, 0.08, 0.38);
-        addShipBox(interiorOakMat, opCx, yBase + sillH + winH * 0.5, sPos, 0.09, winH, 0.12);
-        addShipBox(interiorOakMat, opCx, yBase + sillH + winH * 0.72, sPos, opW, 0.07, 0.12);
-        pushBulkheadBox(TITANIC_CENTER_X + opCx, yBase + sillH + 0.04, TITANIC_CENTER_Z + sPos, opW * 0.5 + 0.04, 0.04, 0.19);
-        pushBulkheadBox(TITANIC_CENTER_X + opCx, yBase + sillH + winH - 0.04, TITANIC_CENTER_Z + sPos, opW * 0.5 + 0.04, 0.04, 0.19);
+        addShipBox(interiorOakMat, opCx, yBase + sillH + 0.04, sPos, opW - 0.01, 0.08, 0.38);
+        addShipBox(interiorOakMat, opCx, yBase + sillH + winH - 0.04, sPos, opW - 0.01, 0.08, 0.38);
+        addShipBox(interiorOakMat, opCx, yBase + sillH + winH * 0.5, sPos, 0.09, winH - 0.16, 0.12);
+        addShipBox(interiorOakMat, opCx, yBase + sillH + winH * 0.72, sPos, opW - 0.02, 0.07, 0.12);
+        pushBulkheadBox(TITANIC_CENTER_X + opCx, yBase + sillH + 0.04, TITANIC_CENTER_Z + sPos, opW * 0.5, 0.04, 0.19);
+        pushBulkheadBox(TITANIC_CENTER_X + opCx, yBase + sillH + winH - 0.04, TITANIC_CENTER_Z + sPos, opW * 0.5, 0.04, 0.19);
         pushBulkheadBox(TITANIC_CENTER_X + opCx, yBase + sillH + winH * 0.5, TITANIC_CENTER_Z + sPos, 0.055, winH * 0.5, 0.07);
         pushBulkheadBox(TITANIC_CENTER_X + opCx, yBase + sillH + winH * 0.72, TITANIC_CENTER_Z + sPos, opW * 0.5, 0.04, 0.07);
-        const wPane = addShipBox(shipWindowGlassMat, opCx, yBase + sillH + winH * 0.5, sPos, opW - 0.06, winH - 0.12, 0.05);
+        const wPane = addShipBox(shipWindowGlassMat, opCx, yBase + sillH + winH * 0.5, sPos, opW - 0.06, winH - 0.16, 0.05);
         wPane.renderOrder = 3;
         addShipCol(op.x0, op.x1, sPos - 0.22, sPos + 0.22, yBase - 0.2, yBase + wallH);
       }
@@ -4253,19 +4340,25 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     pushSharedBoxOccluder(true, TITANIC_CENTER_X + wx, yBase + sillH + winH + headH * 0.5, TITANIC_CENTER_Z + (sStart + sEnd) * 0.5, 0.15, headH * 0.5, span * 0.5);
 
     for (let k = 0; k <= count; k++) {
-      const ps = sStart + k * step;
-      addShipBox(wallMat, wx, yBase + sillH + winH * 0.5, ps, 0.32, winH + 0.02, pierW);
-      pushSharedBoxOccluder(true, TITANIC_CENTER_X + wx, yBase + sillH + winH * 0.5, TITANIC_CENTER_Z + ps, 0.16, winH * 0.5, pierW * 0.5);
+      const ps =
+        k === 0
+          ? sStart + pierW * 0.25
+          : k === count
+            ? sEnd - pierW * 0.25
+            : sStart + k * step;
+      const pw = k === 0 || k === count ? pierW * 0.5 : pierW;
+      addShipBox(wallMat, wx, yBase + sillH + winH * 0.5, ps, 0.32, winH, pw);
+      pushSharedBoxOccluder(true, TITANIC_CENTER_X + wx, yBase + sillH + winH * 0.5, TITANIC_CENTER_Z + ps, 0.16, winH * 0.5, pw * 0.5);
     }
     for (let k = 0; k < count; k++) {
       const ws = sStart + (k + 0.5) * step;
       const openD = step - pierW;
-      addShipBox(interiorOakMat, wx, yBase + sillH + 0.04, ws, 0.36, 0.08, openD + 0.06);
-      addShipBox(interiorOakMat, wx, yBase + sillH + winH - 0.04, ws, 0.36, 0.08, openD + 0.06);
-      addShipBox(interiorOakMat, wx, yBase + sillH + winH * 0.5, ws, 0.1, winH - 0.08, 0.08);
-      addShipBox(interiorOakMat, wx, yBase + sillH + winH * 0.72, ws, 0.1, 0.07, openD);
-      pushSharedBoxOccluder(true, TITANIC_CENTER_X + wx, yBase + sillH + 0.04, TITANIC_CENTER_Z + ws, 0.18, 0.04, openD * 0.5 + 0.03);
-      pushSharedBoxOccluder(true, TITANIC_CENTER_X + wx, yBase + sillH + winH - 0.04, TITANIC_CENTER_Z + ws, 0.18, 0.04, openD * 0.5 + 0.03);
+      addShipBox(interiorOakMat, wx, yBase + sillH + 0.038, ws, 0.36, 0.072, openD - 0.01);
+      addShipBox(interiorOakMat, wx, yBase + sillH + winH - 0.038, ws, 0.36, 0.072, openD - 0.01);
+      addShipBox(interiorOakMat, wx, yBase + sillH + winH * 0.5, ws, 0.1, winH - 0.15, 0.08);
+      addShipBox(interiorOakMat, wx, yBase + sillH + winH * 0.72, ws, 0.1, 0.07, openD - 0.01);
+      pushSharedBoxOccluder(true, TITANIC_CENTER_X + wx, yBase + sillH + 0.04, TITANIC_CENTER_Z + ws, 0.18, 0.04, openD * 0.5);
+      pushSharedBoxOccluder(true, TITANIC_CENTER_X + wx, yBase + sillH + winH - 0.04, TITANIC_CENTER_Z + ws, 0.18, 0.04, openD * 0.5);
       pushSharedBoxOccluder(true, TITANIC_CENTER_X + wx, yBase + sillH + winH * 0.5, TITANIC_CENTER_Z + ws, 0.06, (winH - 0.08) * 0.5, 0.05);
       pushSharedBoxOccluder(true, TITANIC_CENTER_X + wx, yBase + sillH + winH * 0.72, TITANIC_CENTER_Z + ws, 0.06, 0.04, openD * 0.5);
       const pane = addShipBox(
@@ -4274,7 +4367,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
         yBase + sillH + winH * 0.5,
         ws,
         0.05,
-        winH - 0.12,
+        winH - 0.15,
         openD - 0.04
       );
       pane.renderOrder = 3;
@@ -4308,10 +4401,10 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       const opD = z1 - z0;
       const opCz = (z0 + z1) * 0.5;
       const lintelH = Math.max(0.4, wallH - doorH);
-      addShipBox(wallMat, wx, yBase + doorH + lintelH * 0.5, opCz, 0.28, lintelH, opD + 0.02);
+      addShipBox(wallMat, wx, yBase + doorH + lintelH * 0.5, opCz, 0.28, lintelH, opD);
       pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + wx, yBase + doorH + lintelH * 0.5, TITANIC_CENTER_Z + opCz, 0.14, lintelH * 0.5, opD * 0.5, 0, 0, 0, true);
-      addShipBox(interiorOakMat, wx, yBase + doorH * 0.5, z0 + 0.05, 0.34, doorH, 0.1);
-      addShipBox(interiorOakMat, wx, yBase + doorH * 0.5, z1 - 0.05, 0.34, doorH, 0.1);
+      addShipBox(interiorOakMat, wx, yBase + (doorH - 0.06) * 0.5, z0 + 0.05, 0.34, doorH - 0.06, 0.1);
+      addShipBox(interiorOakMat, wx, yBase + (doorH - 0.06) * 0.5, z1 - 0.05, 0.34, doorH - 0.06, 0.1);
       addShipBox(interiorOakMat, wx, yBase + doorH, opCz, 0.34, 0.12, opD + 0.06);
       const leafLen = Math.min(0.95, opD * 0.42);
       for (const side of [-1, 1] as const) {
@@ -4348,7 +4441,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     false
   );
   // C-Deck Fore Bulkhead (s = -62.1, y = C_DECK_Y..11.25) solid oak wall with leaded windows
-  addIntMesh(interiorOakMat, 0.8, C_DECK_Y + 2.0, -62.1, 25.8, 4.0, 0.35);
+  addIntMesh(interiorOakMat, 0.725, C_DECK_Y + 2.0, -62.1, 25.29, 4.0, 0.35);
   pushSharedBoxOccluder(true, TITANIC_CENTER_X + 0.8, C_DECK_Y + 2.0, TITANIC_CENTER_Z - 62.1, 12.9, 2.0, 0.18);
   addShipCol(-12.5, 14.2, -62.6, -61.8, C_DECK_Y - 0.3, 11.4);
   for (const wxFore of [-7.0, 0.0, 7.6]) {
@@ -4371,18 +4464,18 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     false
   );
   // C-Deck Aft solid bulkhead backing (s = +4.1, y = C_DECK_Y..11.25)
-  addIntMesh(interiorOakMat, 0.8, C_DECK_Y + 2.0, 4.1, 25.8, 4.0, 0.35);
-  // C-Deck Aft bulkhead (s = +2.1, full width -12.0..+13.5)
-  addIntMesh(interiorWallpaperMat, 0.75, C_DECK_Y + 2.0, 2.1, 25.5, 4.0, 0.32);
+  addIntMesh(interiorOakMat, 0.725, C_DECK_Y + 2.0, 4.1, 25.29, 4.0, 0.35);
+  // C-Deck Aft bulkhead (s = +2.1, full width cleanly between -11.92..+13.37 walls)
+  addIntMesh(interiorWallpaperMat, 0.725, C_DECK_Y + 2.0, 2.1, 25.29, 4.0, 0.32);
 
   // Port inner hull paneling (sx = -12.1) + Starboard inner hull paneling (sx = +13.55, split around Portals -59.5..-56.5 and -19.5..-16.5!)
-  addIntMesh(interiorWallpaperMat, -12.1, 7.2, -29.0, 0.35, 8.1, 66.4);
-  addIntMesh(interiorOakMat, -11.9, D_DECK_Y + 0.72, -29.0, 0.08, 1.44, 66.0);
-  addIntMesh(interiorOakMat, -11.9, C_DECK_Y + 0.68, -30.0, 0.08, 1.36, 64.0);
+  addIntMesh(interiorWallpaperMat, -12.1, 7.2, -29.0, 0.35, 8.1, 65.84);
+  addIntMesh(interiorOakMat, -11.9, D_DECK_Y + 0.72, -29.0, 0.08, 1.44, 65.8);
+  addIntMesh(interiorOakMat, -11.9, C_DECK_Y + 0.68, -30.0, 0.08, 1.36, 63.8);
   const stbdWallSegs: Array<[number, number]> = [
-    [-62.5, -59.5],
+    [-61.92, -59.5],
     [-56.5, -19.5],
-    [-16.5, 4.2],
+    [-16.5, 3.92],
   ];
   for (const [sA, sB] of stbdWallSegs) {
     const len = sB - sA;
@@ -4392,7 +4485,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     addIntMesh(interiorOakMat, 13.35, C_DECK_Y + 0.68, mid, 0.08, 1.36, len);
   }
   for (const sPort of [-58, -18]) {
-    addIntMesh(interiorWallpaperMat, 13.55, 9.1, sPort, 0.35, 4.3, 3.05);
+    addIntMesh(interiorWallpaperMat, 13.55, 9.1, sPort, 0.35, 4.3, 2.99);
   }
 
   // D-Deck & C-Deck Recessed Multi-Pane Leaded Windows (extending all the way forward into C-Deck Suites!)
@@ -4423,17 +4516,17 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     }
   }
 
-  // B-Deck Real Glazed Side Window Walls (sx = ±11.75 so inner face is flush at ±11.60 outside Flights 2L/2R!)
+  // B-Deck Real Glazed Side Window Walls (sx = ±11.75, strictly between fore/aft bulkhead inner faces s = -43.84..+1.84, y <= 15.085)
   for (const side of [-1, 1] as const) {
-    buildGlazedSideWall(side * 11.75, B_DECK_Y, 3.85, -44.0, 2.0, 4.6, 0.9, superstructureWhiteMat);
+    buildGlazedSideWall(side * 11.75, B_DECK_Y, 3.635, -43.84, 1.84, 4.568, 0.9, superstructureWhiteMat);
   }
-  // B-Deck Fore Bulkhead (s = -44.0) with Central Fore Deck Access Double Door + Windows
+  // B-Deck Fore Bulkhead (s = -44.0) with Central Fore Deck Access Double Door + Windows (owns outer corners ±11.90)
   buildForeAftDeckWall(
     -44.0,
     B_DECK_Y,
-    3.85,
-    -11.6,
-    11.6,
+    3.635,
+    -11.90,
+    11.90,
     [[-1.8, 1.8]],
     [
       [-9.6, -6.2],
@@ -4444,13 +4537,13 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     -1,
     superstructureWhiteMat
   );
-  // B-Deck Aft Bulkhead (s = +2.0) with Wide Port, Central & Starboard Aft Deck Access Doors + Windows
+  // B-Deck Aft Bulkhead (s = +2.0) with Wide Port, Central & Starboard Aft Deck Access Doors + Windows (owns outer corners ±11.90)
   buildForeAftDeckWall(
     2.0,
     B_DECK_Y,
-    3.85,
-    -11.6,
-    11.6,
+    3.635,
+    -11.90,
+    11.90,
     [
       [-11.2, -8.8],
       [-2.4, 2.4],
@@ -4464,17 +4557,17 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     superstructureWhiteMat
   );
 
-  // A-Deck Real Glazed Side Promenade Window Walls (sx = ±10.20, s = -39 .. -5)
+  // A-Deck Real Glazed Side Promenade Window Walls (sx = ±10.20, strictly between -38.84..-5.16, y <= 19.055 below Boat Deck teak)
   for (const side of [-1, 1] as const) {
-    buildGlazedSideWall(side * 10.20, A_DECK_Y, 3.95, -39.0, -5.0, 4.25, 0.85, superstructureWhiteMat);
+    buildGlazedSideWall(side * 10.20, A_DECK_Y, 3.705, -38.84, -5.16, 4.21, 0.85, superstructureWhiteMat);
   }
-  // A-Deck Fore Bulkhead (s = -39.0) with Twin Fore Deck Access Doors ([-7.6,-5.4], [5.4,7.6]) + Windows
+  // A-Deck Fore Bulkhead (s = -39.0) with Twin Fore Deck Access Doors ([-7.6,-5.4], [5.4,7.6]) + Windows (owns outer corners ±10.35)
   buildForeAftDeckWall(
     -39.0,
     A_DECK_Y,
-    3.95,
-    -10.2,
-    10.2,
+    3.705,
+    -10.35,
+    10.35,
     [
       [-7.6, -5.4],
       [5.4, 7.6],
@@ -4489,13 +4582,13 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     -1,
     superstructureWhiteMat
   );
-  // A-Deck Aft Bulkhead (s = -5.0) with Wide Port, Central & Starboard Aft Deck Access Doors + Windows
+  // A-Deck Aft Bulkhead (s = -5.0) with Wide Port, Central & Starboard Aft Deck Access Doors + Windows (owns outer corners ±10.35)
   buildForeAftDeckWall(
     -5.0,
     A_DECK_Y,
-    3.95,
-    -10.2,
-    10.2,
+    3.705,
+    -10.35,
+    10.35,
     [
       [-9.9, -7.4],
       [-2.4, 2.4],
@@ -4621,15 +4714,15 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   addShipCol(1.44, 1.68, -50.32, -46.3, BOAT_DECK_Y - 0.1, BRIDGE_Y + 0.4);
 
   // Under-stair oak enclosures & colliders prevent walking under low treads and getting trapped on Flights 2L/2R, 3, and 5!
-  addIntMesh(interiorOakMat, 0, (BOAT_DECK_Y + 20.85) * 0.5, -49.6, 2.76, 1.45, 1.6);
+  addIntMesh(interiorOakMat, 0, (BOAT_DECK_Y + 0.04 + 20.85) * 0.5, -49.6, 2.76, 1.41, 1.6);
   addShipCol(-1.42, 1.42, -50.4, -48.8, BOAT_DECK_Y - 0.1, 20.85);
-  addIntMesh(interiorOakMat, 0, (B_DECK_Y + 13.10) * 0.5, -30.95, 4.9, 1.65, 2.9);
+  addIntMesh(interiorOakMat, 0, (B_DECK_Y + 0.03 + 13.10) * 0.5, -30.95, 4.9, 1.62, 2.9);
   addShipCol(-2.48, 2.48, -32.4, -29.5, B_DECK_Y - 0.1, 13.10);
   for (const side of [-1, 1] as const) {
     addIntMesh(interiorOakMat, side * 10.0, (C_DECK_Y + 9.15) * 0.5, -14.9, 3.16, 1.90, 3.8);
     addShipCol(side < 0 ? -11.6 : 8.4, side < 0 ? -8.4 : 11.6, -16.8, -13.0, C_DECK_Y - 0.1, 9.15);
     // Outer side oak skirt & safety collider on Flights 2L & 2R so player cannot step off onto C-Deck
-    addIntMesh(interiorOakMat, side * 11.71, (C_DECK_Y + B_DECK_Y) * 0.5, -18.0, 0.22, 4.4, 10.0);
+    addIntMesh(interiorOakMat, side * 11.71, (C_DECK_Y + B_DECK_Y - 0.28) * 0.5, -18.0, 0.22, B_DECK_Y - 0.28 - C_DECK_Y, 9.96);
     addShipCol(side < 0 ? -11.82 : 11.62, side < 0 ? -11.62 : 11.82, -22.85, -13.10, C_DECK_Y - 0.1, B_DECK_Y + 1.2);
   }
 
@@ -4776,9 +4869,9 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   buildForeAftDeckWall(
     -44.0,
     C_DECK_Y,
-    4.0,
-    -11.95,
-    13.38,
+    3.79,
+    -11.90,
+    13.35,
     [[-2.2, 2.2]],
     [
       [-9.8, -4.8],
@@ -4791,15 +4884,15 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   // Central Crimson Corridor Carpet Runner (s = -61.6 .. -44.2)
   addIntMesh(shipCarpetMat, 0, C_DECK_Y + 0.018, -52.9, 3.3, 0.018, 17.4);
   // Corridor Partition Walls (sx = -2.4 & +2.4, with Suite Doorways at s = -58.5..-55.8 & -49.5..-46.8)
-  buildInteriorSideDoorWall(-2.4, C_DECK_Y, 4.0, -61.9, -44.1, [[-58.5, -55.8], [-49.5, -46.8]], -1, interiorWallpaperMat);
-  buildInteriorSideDoorWall(2.4, C_DECK_Y, 4.0, -61.9, -44.1, [[-58.5, -55.8], [-49.5, -46.8]], 1, interiorWallpaperMat);
+  buildInteriorSideDoorWall(-2.4, C_DECK_Y, 3.79, -61.88, -44.18, [[-58.5, -55.8], [-49.5, -46.8]], -1, interiorWallpaperMat);
+  buildInteriorSideDoorWall(2.4, C_DECK_Y, 3.79, -61.88, -44.18, [[-58.5, -55.8], [-49.5, -46.8]], 1, interiorWallpaperMat);
   // Transverse Suite Divider Walls at s = -53.0
-  addIntMesh(interiorWallpaperMat, -7.15, C_DECK_Y + 2.0, -53.0, 9.2, 4.0, 0.28);
+  addIntMesh(interiorWallpaperMat, -7.15, C_DECK_Y + 1.895, -53.0, 9.2, 3.79, 0.28);
   addIntMesh(interiorOakMat, -7.15, C_DECK_Y + 0.68, -53.0, 9.1, 1.36, 0.34);
   addShipCol(-11.8, -2.4, -53.2, -52.8, C_DECK_Y - 0.2, C_DECK_Y + 4.0);
   pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X - 7.15, C_DECK_Y + 2.0, TITANIC_CENTER_Z - 53.0, 4.6, 2.0, 0.14, 0, 0, 0, true);
 
-  addIntMesh(interiorWallpaperMat, 7.85, C_DECK_Y + 2.0, -53.0, 10.6, 4.0, 0.28);
+  addIntMesh(interiorWallpaperMat, 7.85, C_DECK_Y + 1.895, -53.0, 10.6, 3.79, 0.28);
   addIntMesh(interiorOakMat, 7.85, C_DECK_Y + 0.68, -53.0, 10.5, 1.36, 0.34);
   addShipCol(2.4, 13.3, -53.2, -52.8, C_DECK_Y - 0.2, C_DECK_Y + 4.0);
   pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + 7.85, C_DECK_Y + 2.0, TITANIC_CENTER_Z - 53.0, 5.3, 2.0, 0.14, 0, 0, 0, true);
@@ -5634,8 +5727,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   }
 
   // 5b) Command Bridge Lower Chart/Marconi Room (y = BOAT_DECK_Y) & Upper Wheelhouse + Wings (y = BRIDGE_Y)
-  addIntMesh(interiorOakMat, 0, BOAT_DECK_Y + 0.008, -49.5, 13.8, 0.04, 8.8);
-  addIntMesh(shipCarpetMat, 0, BOAT_DECK_Y + 0.036, -47.4, 11.4, 0.018, 2.8);
+  addIntMesh(interiorOakMat, 0, BOAT_DECK_Y + 0.018, -49.5, 13.7, 0.028, 8.7);
+  addIntMesh(shipCarpetMat, 0, BOAT_DECK_Y + 0.042, -47.4, 11.4, 0.016, 2.8);
 
   // North Atlantic Chart Table in Lower Chart Room (sx = 0, s = -52.6)
   const chartTex = regTex(buildAtlanticChartTexture());
@@ -5645,11 +5738,11 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       roughness: 0.48,
     })
   );
-  addIntMesh(interiorOakMat, 0, BOAT_DECK_Y + 0.46, -52.6, 2.4, 0.86, 1.2);
+  addIntMesh(interiorOakMat, 0, BOAT_DECK_Y + 0.475, -52.6, 2.4, 0.85, 1.2);
   addIntMesh(mats.mahoganyWood, 0, BOAT_DECK_Y + 0.92, -52.6, 2.55, 0.08, 1.35);
   const chartTop = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(2.25, 1.12)), chartMapMat);
   chartTop.rotation.x = -Math.PI * 0.5;
-  chartTop.position.set(0, BOAT_DECK_Y + 0.97, -52.6);
+  chartTop.position.set(0, BOAT_DECK_Y + 0.975, -52.6);
   const chartLamp = new THREE.Mesh(lampShadeGeo, shipGoldMat);
   chartLamp.position.set(-0.85, BOAT_DECK_Y + 1.24, -52.95);
   interiorGroup.add(chartTop, chartLamp);
@@ -5657,22 +5750,22 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   pushBoxOccluder(interiorOccluders, true, TITANIC_CENTER_X, BOAT_DECK_Y + 0.48, TITANIC_CENTER_Z - 52.6, 1.28, 0.48, 0.68);
 
   // Captain's Study Desk (Port: sx = -4.6, s = -51.8) & Marconi Wireless Telegraph Station (Starboard: sx = +4.6, s = -51.8)
-  addIntMesh(mats.mahoganyWood, -4.6, BOAT_DECK_Y + 0.44, -51.8, 1.75, 0.88, 0.95);
+  addIntMesh(mats.mahoganyWood, -4.6, BOAT_DECK_Y + 0.46, -51.8, 1.75, 0.85, 0.95);
   addIntMesh(shipGoldMat, -5.1, BOAT_DECK_Y + 1.08, -52.0, 0.24, 0.32, 0.24);
-  addIntMesh(mats.velvetCrimson, -4.6, BOAT_DECK_Y + 0.38, -50.85, 0.65, 0.76, 0.65);
+  addIntMesh(mats.velvetCrimson, -4.6, BOAT_DECK_Y + 0.40, -50.85, 0.65, 0.72, 0.65);
   addShipCol(-5.55, -3.65, -52.45, -50.45, BOAT_DECK_Y - 0.1, BOAT_DECK_Y + 1.5);
   pushBoxOccluder(interiorOccluders, true, TITANIC_CENTER_X - 4.6, BOAT_DECK_Y + 0.44, TITANIC_CENTER_Z - 51.8, 0.88, 0.44, 0.48);
 
-  addIntMesh(interiorOakMat, 4.6, BOAT_DECK_Y + 0.44, -51.8, 1.85, 0.88, 0.95);
+  addIntMesh(interiorOakMat, 4.6, BOAT_DECK_Y + 0.46, -51.8, 1.85, 0.85, 0.95);
   addIntMesh(shipGoldMat, 4.3, BOAT_DECK_Y + 1.05, -51.9, 0.45, 0.34, 0.32); // Brass Marconi tuner coil
   addIntMesh(pierIronMat, 4.9, BOAT_DECK_Y + 1.08, -51.9, 0.34, 0.36, 0.24); // Radio valve console
-  addIntMesh(interiorOakMat, 4.6, BOAT_DECK_Y + 0.32, -50.9, 0.55, 0.64, 0.52); // Operator stool
+  addIntMesh(interiorOakMat, 4.6, BOAT_DECK_Y + 0.34, -50.9, 0.55, 0.60, 0.52); // Operator stool
   addShipCol(3.6, 5.6, -52.45, -50.5, BOAT_DECK_Y - 0.1, BOAT_DECK_Y + 1.5);
   pushBoxOccluder(interiorOccluders, true, TITANIC_CENTER_X + 4.6, BOAT_DECK_Y + 0.44, TITANIC_CENTER_Z - 51.8, 0.92, 0.44, 0.48);
 
   // Upper Wheelhouse: Carved Ship's Helm Wheel (sx = 0, s = -53.5) with pedestal, hub, spokes & rim shadow volumes
   const helmGroup = new THREE.Group();
-  helmGroup.position.set(0, BRIDGE_Y, -53.5);
+  helmGroup.position.set(0, BRIDGE_Y + 0.048, -53.5);
   const helmStand = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.14, 0.24, 1.08, 12)), shipGoldMat);
   helmStand.position.y = 0.54;
   const wheelRim = new THREE.Mesh(regGeo(new THREE.TorusGeometry(0.56, 0.055, 8, 18)), interiorOakMat);
@@ -5713,7 +5806,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   // Brass Magnetic Binnacle Compass Stand (sx = 0, s = -52.1) with subtle dim compass dial light & detailed shadow casters
   const binnacleGroup = new THREE.Group();
-  binnacleGroup.position.set(0, BRIDGE_Y, -52.1);
+  binnacleGroup.position.set(0, BRIDGE_Y + 0.048, -52.1);
   const binCol = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.18, 0.28, 1.15, 12)), mats.mahoganyWood);
   binCol.position.y = 0.58;
   const binHood = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.24, 12, 10)), shipGoldMat);
@@ -5769,7 +5862,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     [13.6, -52.5],
   ]) {
     const tGrp = new THREE.Group();
-    tGrp.position.set(tx, BRIDGE_Y, ts);
+    tGrp.position.set(tx, Math.abs(tx) < 5 ? BRIDGE_Y + 0.048 : BRIDGE_Y, ts);
     const ped = new THREE.Mesh(telePedGeo, shipGoldMat);
     ped.position.y = 0.51;
     const head = new THREE.Mesh(teleHeadGeo, shipGoldMat);

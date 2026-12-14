@@ -279,6 +279,106 @@ export function isYellowMonorailTerminusStub(bx: number, bz: number): boolean {
   return bx === -bz && (bx === -1 || bx === -2);
 }
 
+export interface GreenLineConnectionSignInfo {
+  northTrackIsEast: boolean;
+  northDirLabel: string;
+  southDirLabel: string;
+  redSide: 'NORTH' | 'SOUTH' | 'HERE';
+  yellowSide: 'NORTH' | 'SOUTH' | 'HERE';
+  redText: string;
+  yellowText: string;
+}
+
+/**
+ * Computes which Green Line E-W station platform (NORTH vs SOUTH) connects to the
+ * 45° NW-SE Red Line (bx === bz <= 0) and 45° SW-NE Yellow Monorail (bx === -bz >= 0, bx % 4 === 0).
+ */
+export function getGreenLineConnectionInfo(
+  bx: number,
+  bz: number
+): GreenLineConnectionSignInfo {
+  const lineIdx = Math.round(bz / 2);
+  const northTrackIsEast = Math.abs(lineIdx) % 2 === 0;
+  const platformSideForDir = (dir: 1 | -1): 'NORTH' | 'SOUTH' =>
+    dir === 1
+      ? northTrackIsEast
+        ? 'NORTH'
+        : 'SOUTH'
+      : northTrackIsEast
+        ? 'SOUTH'
+        : 'NORTH';
+
+  const northDirLabel = northTrackIsEast
+    ? 'NORTH PLAT · EASTBOUND ->'
+    : 'NORTH PLAT · <- WESTBOUND';
+  const southDirLabel = northTrackIsEast
+    ? 'SOUTH PLAT · <- WESTBOUND'
+    : 'SOUTH PLAT · EASTBOUND ->';
+
+  let redSide: 'NORTH' | 'SOUTH' | 'HERE';
+  let redText: string;
+  if (bx === 0 && bz === 0) {
+    redSide = 'HERE';
+    redText = 'THIS STATION · WEST END STAIRS ↓';
+  } else if (isDiagonalRedLineStation(bx, bz)) {
+    redSide = 'NORTH';
+    redText = 'NORTH PLATFORM · STAIRS DOWN ↓';
+  } else if (bz <= 0) {
+    const redBx = bz;
+    const redDir: 1 | -1 = redBx > bx ? 1 : -1;
+    const stops = Math.max(1, Math.round(Math.abs(redBx - bx) / 2));
+    redSide = platformSideForDir(redDir);
+    const dirStr = redDir === 1 ? 'EASTBOUND' : 'WESTBOUND';
+    redText = `${redSide} PLATFORM (${dirStr} · ${stops} ${stops === 1 ? 'STOP' : 'STOPS'})`;
+  } else {
+    const toUnionDir: 1 | -1 = bx <= 0 ? 1 : -1;
+    redSide = platformSideForDir(toUnionDir);
+    redText = `${redSide} PLATFORM (TO UNION STA.)`;
+  }
+
+  let yellowSide: 'NORTH' | 'SOUTH' | 'HERE';
+  let yellowText: string;
+  if (bx === 0 && bz === 0) {
+    yellowSide = 'HERE';
+    yellowText = 'THIS STATION · UPPER GALLERY ↑';
+  } else if (bz <= 0 && bz % 4 === 0) {
+    const yelBx = -bz;
+    if (bx === yelBx) {
+      yellowSide = 'NORTH';
+      yellowText = 'NORTH EXIT · SURFACE MONORAIL ↑';
+    } else {
+      const yelDir: 1 | -1 = yelBx > bx ? 1 : -1;
+      const stops = Math.max(1, Math.round(Math.abs(yelBx - bx) / 2));
+      yellowSide = platformSideForDir(yelDir);
+      const dirStr = yelDir === 1 ? 'EASTBOUND' : 'WESTBOUND';
+      yellowText = `${yellowSide} PLATFORM (${dirStr} · ${stops} ${stops === 1 ? 'STOP' : 'STOPS'})`;
+    }
+  } else if (isDiagonalRedLineStation(bx, bz)) {
+    yellowSide = 'NORTH';
+    yellowText = 'NORTH PLAT · VIA RED LINE ↓';
+  } else if (bz <= 0) {
+    const redBx = bz;
+    const redDir: 1 | -1 = redBx > bx ? 1 : -1;
+    yellowSide = platformSideForDir(redDir);
+    const dirStr = redDir === 1 ? 'EASTBOUND' : 'WESTBOUND';
+    yellowText = `${yellowSide} PLATFORM (${dirStr} · VIA RED)`;
+  } else {
+    const toUnionDir: 1 | -1 = bx <= 0 ? 1 : -1;
+    yellowSide = platformSideForDir(toUnionDir);
+    yellowText = `${yellowSide} PLATFORM (TO UNION STA.)`;
+  }
+
+  return {
+    northTrackIsEast,
+    northDirLabel,
+    southDirLabel,
+    redSide,
+    yellowSide,
+    redText,
+    yellowText,
+  };
+}
+
 export interface WindowBatch {
   dark: THREE.Matrix4[];
   lit: THREE.Matrix4[];

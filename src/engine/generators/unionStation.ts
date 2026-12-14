@@ -346,10 +346,6 @@ export function createUnionStationGenerator(
         }
 
         // Grand Bronze Portal Pilasters, 4 Monumental Entrance Pillars, Canopy Marquee & Illuminated Signs
-        const unionRedCanopyMat = mats.createRedLineSignMaterial('RED LINE EXPRESS · SUBWAY');
-        const redStemGeo = new THREE.CylinderGeometry(0.06, 0.09, 0.26, 8);
-        const redGlobeGeo = new THREE.SphereGeometry(0.22, 10, 8);
-
         for (const xSign of [-1, 1]) {
           addExteriorBox(xSign * (portalHalf + 0.45), portalH * 0.5 + 0.1, zSign * 26.62, 0.9, portalH + 0.2, 0.42, mats.agedBrass, false);
           // Paired classical entrance pillars flanking each N/S doorway (inner ±4.35, outer ±6.15)
@@ -362,26 +358,11 @@ export function createUnionStationGenerator(
           mats.createUnionSignMaterial('UNION STATION', '1934 · GRAND TERMINAL')
         );
         extSign.position.set(0, portalH + 1.38, zSign * 26.82);
-        const redCanopySign = new THREE.Mesh(
-          new THREE.BoxGeometry(6.6, 0.64, 0.22),
-          unionRedCanopyMat
-        );
-        redCanopySign.position.set(0, portalH + 0.35, zSign * 28.86);
-        surfaceGroup.add(extSign, redCanopySign);
-        for (const gx of [-4.85, 4.85]) {
-          const stem = new THREE.Mesh(redStemGeo, mats.agedBrass);
-          stem.position.set(gx, portalH + 0.74, zSign * 28.60);
-          const globe = new THREE.Mesh(redGlobeGeo, redSigMat);
-          globe.position.set(gx, portalH + 0.98, zSign * 28.60);
-          surfaceGroup.add(stem, globe);
-        }
+        surfaceGroup.add(extSign);
         pushLightAnchor(lightAnchors, cx, cz, 0, 0, portalH - 0.3, zSign * 27.4, 0xffd28a, 24, 24, 1.45, rng() * Math.PI * 2, false);
       }
 
       // East (x = +25.5) & West (x = -25.5) walls between ±24.5 corners
-      const unionRedSideMat = mats.createRedLineSignMaterial('RED LINE EXPRESS · SUBWAY');
-      const redSideStemGeo = new THREE.CylinderGeometry(0.06, 0.09, 0.26, 8);
-      const redSideGlobeGeo = new THREE.SphereGeometry(0.22, 10, 8);
       for (const xSign of [-1, 1]) {
         const wx = xSign * 25.5;
         const outerX = xSign * 26.5;
@@ -496,19 +477,7 @@ export function createUnionStationGenerator(
           mats.createUnionSignMaterial('UNION STATION', '1934 · GRAND TERMINAL')
         );
         extSign.position.set(xSign * 26.82, portalH + 1.38, 0);
-        const redCanopySign = new THREE.Mesh(
-          new THREE.BoxGeometry(0.22, 0.64, 6.6),
-          unionRedSideMat
-        );
-        redCanopySign.position.set(xSign * 28.86, portalH + 0.35, 0);
-        surfaceGroup.add(extSign, redCanopySign);
-        for (const gz of [-4.85, 4.85]) {
-          const stem = new THREE.Mesh(redSideStemGeo, mats.agedBrass);
-          stem.position.set(xSign * 28.60, portalH + 0.74, gz);
-          const globe = new THREE.Mesh(redSideGlobeGeo, redSigMat);
-          globe.position.set(xSign * 28.60, portalH + 0.98, gz);
-          surfaceGroup.add(stem, globe);
-        }
+        surfaceGroup.add(extSign);
         pushLightAnchor(lightAnchors, cx, cz, 0, xSign * 27.4, portalH - 0.3, 0, 0xffd28a, 24, 24, 1.45, rng() * Math.PI * 2, false);
       }
 

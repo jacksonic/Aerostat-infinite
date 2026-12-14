@@ -24,6 +24,7 @@ import {
   GRID_STEP,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  getGreenLineConnectionInfo,
   localBoxToWorldAABB,
   localToWorldXZ,
   pushLightAnchor,
@@ -1196,6 +1197,42 @@ export function createRomanGardenGenerator(
               globe.position.set(lx, GARDEN_FLOOR_Y + 3.92, pf.lampZ);
               stoneBakeGroup.add(stem, globe);
               addRomanBench(lx, GARDEN_FLOOR_Y, pf.benchZ, 0);
+            }
+            // Suspended under-canopy Red/Yellow connection directory plaque & platform direction sign
+            const gardenConn = getGreenLineConnectionInfo(bx, bz);
+            const isNorthPlat = pf.colZ < 9.4;
+            const underSignZ = isNorthPlat ? 3.45 : 15.35;
+            const connMat = mats.createGreenTransferSignMaterial(
+              gardenConn.redText,
+              gardenConn.yellowText
+            );
+            const dirMat = mats.createSubwaySignMaterial(
+              isNorthPlat ? gardenConn.northDirLabel : gardenConn.southDirLabel
+            );
+            const connSignX = wMid < 0 ? -8.5 : 8.5;
+            const dirSignX = wMid < 0 ? -16.5 : 16.5;
+            const connBox = new THREE.Mesh(
+              new THREE.BoxGeometry(4.4, 1.16, 0.16),
+              connMat
+            );
+            connBox.position.set(connSignX, GARDEN_FLOOR_Y + 3.22, underSignZ);
+            const dirBox = new THREE.Mesh(
+              new THREE.BoxGeometry(3.8, 0.58, 0.14),
+              dirMat
+            );
+            dirBox.position.set(dirSignX, GARDEN_FLOOR_Y + 3.45, underSignZ);
+            surfaceGroup.add(connBox, dirBox);
+            const rodGeoConn = new THREE.CylinderGeometry(0.03, 0.03, 0.84, 6);
+            const rodGeoDir = new THREE.CylinderGeometry(0.03, 0.03, 0.92, 6);
+            for (const rxOff of [-1.75, 1.75]) {
+              const cRod = new THREE.Mesh(rodGeoConn, mats.agedBrass);
+              cRod.position.set(connSignX + rxOff, GARDEN_FLOOR_Y + 4.18, underSignZ);
+              surfaceGroup.add(cRod);
+            }
+            for (const rxOff of [-1.45, 1.45]) {
+              const dRod = new THREE.Mesh(rodGeoDir, mats.agedBrass);
+              dRod.position.set(dirSignX + rxOff, GARDEN_FLOOR_Y + 4.16, underSignZ);
+              surfaceGroup.add(dRod);
             }
             pushLightAnchor(
               lightAnchors,

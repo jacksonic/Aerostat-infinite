@@ -28,6 +28,7 @@ import {
   GRID_STEP,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  getGreenLineConnectionInfo,
   isDiagonalRedLineStation,
   localBoxToWorldAABB,
   localDirToWorld,
@@ -2838,22 +2839,43 @@ export function createSubwayStationGenerator(
     plaqueInst.computeBoundingSphere();
     undergroundRotGroup.add(plaqueInst);
 
-    // Directional track signs hanging above North & South platform edges
-    const lineIdx = Math.round(cz / 140);
-    const northTrackIsEast = Math.abs(lineIdx) % 2 === 0;
-    const nDirMat = mats.createSubwaySignMaterial(
-      northTrackIsEast ? 'NORTH PLAT · EASTBOUND ->' : 'NORTH PLAT · <- WESTBOUND'
-    );
-    const sDirMat = mats.createSubwaySignMaterial(
-      northTrackIsEast ? 'SOUTH PLAT · <- WESTBOUND' : 'SOUTH PLAT · EASTBOUND ->'
-    );
-    const dirSignGeo = new THREE.PlaneGeometry(3.8, 0.64);
+    // Directional track signs & Red/Yellow connection directory plaques hanging over North & South platform edges
+    const connInfo = getGreenLineConnectionInfo(bx, bz);
+    const nDirMat = mats.createSubwaySignMaterial(connInfo.northDirLabel);
+    const sDirMat = mats.createSubwaySignMaterial(connInfo.southDirLabel);
+    const dirSignGeo = new THREE.BoxGeometry(4.2, 0.64, 0.14);
+    const dirRodGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.66, 6);
     const nDirSign = new THREE.Mesh(dirSignGeo, nDirMat);
     nDirSign.position.set(-4.0, -2.05, 3.85);
     const sDirSign = new THREE.Mesh(dirSignGeo, sDirMat);
     sDirSign.position.set(-4.0, -2.05, 14.95);
-    sDirSign.rotation.y = Math.PI;
     undergroundRotGroup.add(nDirSign, sDirSign);
+    for (const sz of [3.85, 14.95]) {
+      for (const rx of [-5.7, -2.3]) {
+        const rod = new THREE.Mesh(dirRodGeo, mats.agedBrass);
+        rod.position.set(rx, -1.41, sz);
+        undergroundRotGroup.add(rod);
+      }
+    }
+
+    const connSignMat = mats.createGreenTransferSignMaterial(
+      connInfo.redText,
+      connInfo.yellowText
+    );
+    const connSignGeo = new THREE.BoxGeometry(4.6, 1.24, 0.16);
+    const connRodGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.60, 6);
+    for (const sz of [3.65, 15.15]) {
+      for (const cxSign of [-13.5, 4.5]) {
+        const signMesh = new THREE.Mesh(connSignGeo, connSignMat);
+        signMesh.position.set(cxSign, -2.28, sz);
+        undergroundRotGroup.add(signMesh);
+        for (const rxOff of [-1.85, 1.85]) {
+          const rod = new THREE.Mesh(connRodGeo, mats.agedBrass);
+          rod.position.set(cxSign + rxOff, -1.37, sz);
+          undergroundRotGroup.add(rod);
+        }
+      }
+    }
 
     const turnstileXs = SUB_TURNSTILE_XS;
     const colXs = SUB_COL_XS;

@@ -24,6 +24,7 @@ import {
   DIAG_TRACK_V,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  getGreenLineConnectionInfo,
   localBoxToWorldAABB,
   localDirToWorld,
   localRotatedBoxToWorldOBB,
@@ -1178,19 +1179,59 @@ export function createUnionSubwayVaultGenerator(
       colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, bxp, bzp, 1.72, 0.52, -4.9, -6.1));
     }
 
-    // Green Line Directional Signs
+    // Green Line Directional Signs & Red/Yellow Connection Directory Plaques
+    const unionConn = getGreenLineConnectionInfo(0, 0);
+    const dirSignGeo = regTmp(new THREE.BoxGeometry(4.8, 0.72, 0.14));
     const gNorthSign = new THREE.Mesh(
-      regTmp(new THREE.PlaneGeometry(4.4, 0.72)),
-      mats.createSubwaySignMaterial('UNION STATION · GREEN TRACK 1')
+      dirSignGeo,
+      mats.createSubwaySignMaterial(`UNION · ${unionConn.northDirLabel}`)
     );
-    gNorthSign.position.set(0, -3.2, 5.28);
-    gNorthSign.rotation.y = Math.PI;
+    gNorthSign.position.set(0, -3.15, 4.45);
     const gSouthSign = new THREE.Mesh(
-      regTmp(new THREE.PlaneGeometry(4.4, 0.72)),
-      mats.createSubwaySignMaterial('UNION STATION · GREEN TRACK 2')
+      dirSignGeo,
+      mats.createSubwaySignMaterial(`UNION · ${unionConn.southDirLabel}`)
     );
-    gSouthSign.position.set(0, -3.2, 13.52);
+    gSouthSign.position.set(0, -3.15, 14.35);
     protoGroup.add(gNorthSign, gSouthSign);
+    for (const sz of [4.45, 14.35]) {
+      for (const rx of [-1.95, 1.95]) {
+        const rodTop = unionVaultCeilingY(rx) + 0.04;
+        const rodBot = -2.80;
+        const rodLen = Math.max(0.2, rodTop - rodBot);
+        const rod = new THREE.Mesh(
+          regTmp(new THREE.CylinderGeometry(0.035, 0.035, rodLen, 6)),
+          mats.agedBrass
+        );
+        rod.position.set(rx, (rodTop + rodBot) * 0.5, sz);
+        protoGroup.add(rod);
+      }
+    }
+
+    const unionConnMat = mats.createGreenTransferSignMaterial(
+      unionConn.redText,
+      unionConn.yellowText,
+      'UNION STATION · LINE CONNECTIONS'
+    );
+    const unionConnGeo = regTmp(new THREE.BoxGeometry(4.8, 1.24, 0.16));
+    for (const sz of [3.35, 15.45]) {
+      for (const cxSign of [-10.5, 10.5]) {
+        const signMesh = new THREE.Mesh(unionConnGeo, unionConnMat);
+        signMesh.position.set(cxSign, -2.55, sz);
+        protoGroup.add(signMesh);
+        for (const rxOff of [-1.9, 1.9]) {
+          const rx = cxSign + rxOff;
+          const rodTop = unionVaultCeilingY(rx) + 0.04;
+          const rodBot = -1.94;
+          const rodLen = Math.max(0.2, rodTop - rodBot);
+          const rod = new THREE.Mesh(
+            regTmp(new THREE.CylinderGeometry(0.035, 0.035, rodLen, 6)),
+            mats.agedBrass
+          );
+          rod.position.set(rx, (rodTop + rodBot) * 0.5, sz);
+          protoGroup.add(rod);
+        }
+      }
+    }
 
     // =========================================================================
     // 6. THREE GRAND GALLERY STAIRS (NW, NE, SW: 0.18 <-> -6.0)
