@@ -18,10 +18,19 @@ import { PerformanceMonitor } from './performanceMonitor';
 import {
   DIAG_TRACK_V,
   MONO_FLOOR_Y,
+  MONO_LOOP_LEN,
   MONO_PLAT_HALF_U,
+  MONO_STATION_SPACING,
   MONO_TRACK_V,
+  MONO_UNION_Q,
 } from './generators/shared';
-import { MONO_CAR_OFFSETS, getMonoCarRockSign } from './generators/monorailTrain';
+import {
+  MONO_CAR_OFFSETS,
+  MONO_CAR_PITCH,
+  MonoCarPose,
+  evalMonoCarPoseOnTrack,
+  getMonoCarRockSign,
+} from './generators/monorailTrain';
 import {
   RideableTrainState,
   SUBWAY_CAR_OFFSETS,
@@ -29,6 +38,7 @@ import {
   SUBWAY_TRAIN_FLOOR_WORLD_Y,
   SubwayTrainSystem,
   createSubwayTrainSystem,
+  evalMonoCarBank,
   getSubwayCarRockSign,
 } from './generators/subwayTrain';
 import {
@@ -288,6 +298,9 @@ export class ExplorationEngine {
     lineZ: number;
     track: 0 | 1;
     trainId: number;
+    monoRelAlong?: number;
+    monoRelLat?: number;
+    monoLastYaw?: number;
   } | null = null;
   private trainCarryScratch = new THREE.Vector2();
   private ridingTrainScratch: RideableTrainState = {
@@ -312,6 +325,51 @@ export class ExplorationEngine {
     shudderAlong: 0,
     shudderY: 0,
     shudderPitchRad: 0,
+    q: 0,
+    yaw: 0,
+    bankRad: 0,
+  };
+  private monoPoseA: MonoCarPose = {
+    carX: 0,
+    carZ: 0,
+    fwdX: 1,
+    fwdZ: 0,
+    rightX: 0,
+    rightZ: 1,
+    yaw: 0,
+    rearBogieX: 0,
+    rearBogieZ: 0,
+    rearBogieYaw: 0,
+    frontBogieX: 0,
+    frontBogieZ: 0,
+    frontBogieYaw: 0,
+    curvature: 0,
+  };
+  private monoPoseB: MonoCarPose = {
+    carX: 0,
+    carZ: 0,
+    fwdX: 1,
+    fwdZ: 0,
+    rightX: 0,
+    rightZ: 1,
+    yaw: 0,
+    rearBogieX: 0,
+    rearBogieZ: 0,
+    rearBogieYaw: 0,
+    frontBogieX: 0,
+    frontBogieZ: 0,
+    frontBogieYaw: 0,
+    curvature: 0,
+  };
+  private monoRiderFrame = {
+    x: 0,
+    z: 0,
+    fwdX: 1,
+    fwdZ: 0,
+    rightX: 0,
+    rightZ: 1,
+    yaw: 0,
+    bankRad: 0,
   };
   private ridingAirship = false;
   private airshipLocalPos = new THREE.Vector3(0, -11.0, 15.2);
@@ -975,20 +1033,107 @@ export class ExplorationEngine {
     return 0.84;
   }
 
+  private evalMonoRiderFrame(
+    qCenter: number,
+    relAlong: number,
+    relLat: number,
+    speedNorm: number
+  ) {
+    const halfCar = MONO_CAR_PITCH * 0.5;
+    const blendHalf = 0.55;
+    let idxA = relAlong < -halfCar ? 0 : relAlong > halfCar ? 2 : 1;
+    let idxB = idxA;
+    let blendT = 0;
+
+    if (Math.abs(relAlong + halfCar) < blendHalf) {
+      idxA = 0;
+      idxB = 1;
+      blendT = THREE.MathUtils.smoothstep(relAlong, -halfCar - blendHalf, -halfCar + blendHalf);
+    } else if (Math.abs(relAlong - halfCar) < blendHalf) {
+      idxA = 1;
+      idxB = 2;
+      blendT = THREE.MathUtils.smoothstep(relAlong, halfCar - blendHalf, halfCar + blendHalf);
+    }
+
+    const offA = MONO_CAR_OFFSETS[idxA];
+    const pA = evalMonoCarPoseOnTrack(qCenter, offA, this.monoPoseA);
+    const locA = relAlong - offA;
+    const xA = pA.carX + locA * pA.fwdX + relLat * pA.rightX;
+    const zA = pA.carZ + locA * pA.fwdZ + relLat * pA.rightZ;
+    const bankA = evalMonoCarBank(qCenter + offA, speedNorm);
+
+    if (idxB === idxA || blendT <= 0) {
+      this.monoRiderFrame.x = xA;
+      this.monoRiderFrame.z = zA;
+      this.monoRiderFrame.fwdX = pA.fwdX;
+      this.monoRiderFrame.fwdZ = pA.fwdZ;
+      this.monoRiderFrame.rightX = pA.rightX;
+      this.monoRiderFrame.rightZ = pA.rightZ;
+      this.monoRiderFrame.yaw = pA.yaw;
+      this.monoRiderFrame.bankRad = bankA;
+      return this.monoRiderFrame;
+    }
+
+    const offB = MONO_CAR_OFFSETS[idxB];
+    const pB = evalMonoCarPoseOnTrack(qCenter, offB, this.monoPoseB);
+    const locB = relAlong - offB;
+    const xB = pB.carX + locB * pB.fwdX + relLat * pB.rightX;
+    const zB = pB.carZ + locB * pB.fwdZ + relLat * pB.rightZ;
+    const bankB = evalMonoCarBank(qCenter + offB, speedNorm);
+
+    const dYaw = Math.atan2(Math.sin(pB.yaw - pA.yaw), Math.cos(pB.yaw - pA.yaw));
+    const yaw = pA.yaw + dYaw * blendT;
+    const fwdX = Math.cos(yaw);
+    const fwdZ = -Math.sin(yaw);
+
+    this.monoRiderFrame.x = THREE.MathUtils.lerp(xA, xB, blendT);
+    this.monoRiderFrame.z = THREE.MathUtils.lerp(zA, zB, blendT);
+    this.monoRiderFrame.fwdX = fwdX;
+    this.monoRiderFrame.fwdZ = fwdZ;
+    this.monoRiderFrame.rightX = -fwdZ;
+    this.monoRiderFrame.rightZ = fwdX;
+    this.monoRiderFrame.yaw = yaw;
+    this.monoRiderFrame.bankRad = THREE.MathUtils.lerp(bankA, bankB, blendT);
+    return this.monoRiderFrame;
+  }
+
   private resolveMovement(delta: number, elapsed: number): number {
-    // Carry player smoothly with any boarded IRT train prior to walking displacement
+    // Carry player smoothly with any boarded IRT or articulated monorail train prior to walking displacement
     if (this.ridingTrain) {
-      this.subwayTrains.getLocalTrainDelta(
-        this.ridingTrain.lineType,
-        this.ridingTrain.lineZ,
-        this.ridingTrain.track,
-        this.ridingTrain.trainId,
-        this.prevElapsed,
-        elapsed,
-        this.trainCarryScratch
-      );
-      this.playerPos.x += this.trainCarryScratch.x;
-      this.playerPos.z += this.trainCarryScratch.y;
+      if (this.ridingTrain.lineType === 'mono') {
+        const mState = this.subwayTrains.getLocalTrainStateById(
+          'mono',
+          0,
+          this.ridingTrain.track,
+          this.ridingTrain.trainId,
+          elapsed,
+          this.ridingTrainScratch
+        );
+        this.ridingTrain.track = mState.track;
+        const frame = this.evalMonoRiderFrame(
+          mState.q ?? 0,
+          this.ridingTrain.monoRelAlong ?? 0,
+          this.ridingTrain.monoRelLat ?? 0,
+          mState.speedNorm
+        );
+        const prevYaw = this.ridingTrain.monoLastYaw ?? frame.yaw;
+        const deltaYaw = Math.atan2(Math.sin(frame.yaw - prevYaw), Math.cos(frame.yaw - prevYaw));
+        this.ridingTrain.monoLastYaw = frame.yaw;
+        this.yaw += deltaYaw;
+        this.targetYaw += deltaYaw;
+      } else {
+        this.subwayTrains.getLocalTrainDelta(
+          this.ridingTrain.lineType,
+          this.ridingTrain.lineZ,
+          this.ridingTrain.track,
+          this.ridingTrain.trainId,
+          this.prevElapsed,
+          elapsed,
+          this.trainCarryScratch
+        );
+        this.playerPos.x += this.trainCarryScratch.x;
+        this.playerPos.z += this.trainCarryScratch.y;
+      }
     }
 
     const keyForward = Number(Boolean(this.keys['KeyW'] || this.keys['ArrowUp'])) -
@@ -1063,135 +1208,196 @@ export class ExplorationEngine {
         }
       }
 
-      // Union Station (0, 0) is the SW upper gallery terminus of the Yellow Line monorail
-      if (state.lineType === 'mono' && this.ridingTrain.track === 1) {
-        const trainU = (state.worldX - state.worldZ) * Math.SQRT1_2;
-        if (trainU < -1.5) {
-          const playerU = (this.playerPos.x - this.playerPos.z) * Math.SQRT1_2;
-          const disembarkU = THREE.MathUtils.clamp(playerU, -16.5, 16.5);
-          const disembarkV = 4.75;
-          this.playerPos.x = (disembarkU + disembarkV) * Math.SQRT1_2;
-          this.playerPos.z = (-disembarkU + disembarkV) * Math.SQRT1_2;
-          this.playerPos.y = MONO_FLOOR_Y + 1.72;
-          this.ridingTrain = null;
-          this.velocity.set(0, 0, 0);
-          return 0;
-        }
-      }
+      if (state.lineType === 'mono') {
+        const qEff = state.q ?? 0;
+        const absQ = Math.abs(qEff);
+        const stIdx = Math.max(0, Math.round((absQ - MONO_UNION_Q) / MONO_STATION_SPACING));
+        const nearestStQ = (qEff >= 0 ? 1 : -1) * (MONO_UNION_Q + stIdx * MONO_STATION_SPACING);
+        const atPlatform = Math.abs(qEff - nearestStQ) < 0.8;
+        const curRelAlong = this.ridingTrain.monoRelAlong ?? 0;
+        let curRelLat = this.ridingTrain.monoRelLat ?? 0;
+        const openDoor = atPlatform
+          ? this.subwayTrains.isTrainOpenDoorAt(curRelAlong, state.doorOpen, 'mono')
+          : null;
 
-      const isDiag = state.lineType === 'diag';
-      const isMono = state.lineType === 'mono';
-      const diagS = Math.SQRT1_2;
-      const uX = isMono ? diagS : isDiag ? diagS : 1;
-      const uZ = isMono ? -diagS : isDiag ? diagS : 0;
-      const vX = isMono ? diagS : isDiag ? -diagS : 0;
-      const vZ = isMono ? diagS : isDiag ? diagS : 1;
-      const exitSign = isMono
-        ? this.ridingTrain.track === 0
-          ? -1
-          : 1
-        : isDiag
+        // Platform door side is always local -Z on both Track 0 and Track 1
+        if (openDoor === null && -curRelLat > 0.84) {
+          if (-curRelLat <= 1.45) {
+            curRelLat = -0.84;
+            this.ridingTrain.monoRelLat = curRelLat;
+          } else {
+            const stU = stIdx * MONO_STATION_SPACING;
+            const localAlong = state.track === 0 ? curRelAlong : -curRelAlong;
+            const absU = THREE.MathUtils.clamp(stU + localAlong, stU - 16.8, stU + 16.8);
+            const targetV = state.track === 0 ? -4.45 : 4.45;
+            this.playerPos.x = (absU + targetV) * Math.SQRT1_2;
+            this.playerPos.z = (-absU + targetV) * Math.SQRT1_2;
+            this.ridingTrain = null;
+          }
+        }
+
+        if (this.ridingTrain) {
+          const frameBefore = this.evalMonoRiderFrame(
+            qEff,
+            curRelAlong,
+            curRelLat,
+            state.speedNorm
+          );
+          let velAlong = this.velocity.x * frameBefore.fwdX + this.velocity.z * frameBefore.fwdZ;
+          let velLat = this.velocity.x * frameBefore.rightX + this.velocity.z * frameBefore.rightZ;
+          const maxHalfCarAlong = 15.80;
+          const nextRelAlong = THREE.MathUtils.clamp(
+            curRelAlong + velAlong * delta,
+            -maxHalfCarAlong,
+            maxHalfCarAlong
+          );
+          const halfLatNext = this.getTrainCorridorHalfWidth(nextRelAlong, true);
+
+          let allowAlong = Math.abs(curRelLat) <= halfLatNext;
+          if (-curRelLat > 0.84 && openDoor !== null) {
+            allowAlong = Math.abs(nextRelAlong - openDoor) <= 0.36;
+          }
+          let finalRelAlong = curRelAlong;
+          if (allowAlong) {
+            finalRelAlong = nextRelAlong;
+          } else {
+            velAlong = 0;
+          }
+
+          const halfLatCur = this.getTrainCorridorHalfWidth(finalRelAlong, true);
+          const nextRelLat = curRelLat + velLat * delta;
+          const minRelLat = openDoor !== null ? -2.35 : -halfLatCur;
+          const maxRelLat = halfLatCur;
+          const clampedRelLat = THREE.MathUtils.clamp(nextRelLat, minRelLat, maxRelLat);
+
+          if (nextRelLat > maxRelLat || (nextRelLat < minRelLat && openDoor === null)) {
+            velLat = 0;
+          }
+
+          const frameAfter = this.evalMonoRiderFrame(
+            qEff,
+            finalRelAlong,
+            clampedRelLat,
+            state.speedNorm
+          );
+          this.playerPos.x = frameAfter.x;
+          this.playerPos.z = frameAfter.z;
+          this.ridingTrain.monoRelAlong = finalRelAlong;
+          this.ridingTrain.monoRelLat = clampedRelLat;
+          this.ridingTrain.monoLastYaw = frameAfter.yaw;
+          this.velocity.x = velAlong * frameAfter.fwdX + velLat * frameAfter.rightX;
+          this.velocity.z = velAlong * frameAfter.fwdZ + velLat * frameAfter.rightZ;
+
+          if (-clampedRelLat > 1.75) {
+            this.ridingTrain = null;
+          }
+        }
+
+        if (this.ridingTrain) {
+          const targetEyeY = state.floorY + 1.72;
+          this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+          return Math.hypot(this.velocity.x, this.velocity.z);
+        }
+      } else {
+        const isDiag = state.lineType === 'diag';
+        const diagS = Math.SQRT1_2;
+        const uX = isDiag ? diagS : 1;
+        const uZ = isDiag ? diagS : 0;
+        const vX = isDiag ? -diagS : 0;
+        const vZ = isDiag ? diagS : 1;
+        const exitSign = isDiag
           ? this.ridingTrain.track === 0
             ? 1
             : -1
           : this.ridingTrain.track === 0
             ? -1
             : 1;
-      const trainAlong = state.worldX * uX + state.worldZ * uZ;
-      const nearestStAlong =
-        Math.round(trainAlong / state.stationSpacing) * state.stationSpacing;
-      const atPlatform = isMono
-        ? nearestStAlong >= -0.5 && Math.abs(trainAlong - nearestStAlong) < 0.8
-        : (!isDiag || nearestStAlong <= 0.5) && Math.abs(trainAlong - nearestStAlong) < 0.8;
-      const relDx = this.playerPos.x - state.worldX;
-      const relDz = this.playerPos.z - state.worldZ;
-      const curRelAlong = relDx * uX + relDz * uZ;
-      let curRelLat = relDx * vX + relDz * vZ;
-      const openDoor = atPlatform
-        ? this.subwayTrains.isTrainOpenDoorAt(curRelAlong, state.doorOpen, state.lineType)
-        : null;
+        const trainAlong = state.worldX * uX + state.worldZ * uZ;
+        const nearestStAlong =
+          Math.round(trainAlong / state.stationSpacing) * state.stationSpacing;
+        const atPlatform =
+          (!isDiag || nearestStAlong <= 0.5) && Math.abs(trainAlong - nearestStAlong) < 0.8;
+        const relDx = this.playerPos.x - state.worldX;
+        const relDz = this.playerPos.z - state.worldZ;
+        const curRelAlong = relDx * uX + relDz * uZ;
+        let curRelLat = relDx * vX + relDz * vZ;
+        const openDoor = atPlatform
+          ? this.subwayTrains.isTrainOpenDoorAt(curRelAlong, state.doorOpen, state.lineType)
+          : null;
 
-      // Safety resolve if doors close while player lingers on doorway sill
-      if (openDoor === null && exitSign * curRelLat > 0.84) {
-        if (exitSign * curRelLat <= 1.45) {
-          curRelLat = exitSign * 0.84;
-          this.playerPos.x = state.worldX + curRelAlong * uX + curRelLat * vX;
-          this.playerPos.z = state.worldZ + curRelAlong * uZ + curRelLat * vZ;
-        } else {
-          if (isMono) {
-            const absU = THREE.MathUtils.clamp(
-              trainAlong + curRelAlong,
-              nearestStAlong - 16.8,
-              nearestStAlong + 16.8
-            );
-            const targetV = this.ridingTrain.track === 0 ? -4.45 : 4.45;
-            this.playerPos.x = absU * uX + targetV * vX;
-            this.playerPos.z = absU * uZ + targetV * vZ;
-          } else if (isDiag) {
-            const absU = THREE.MathUtils.clamp(
-              trainAlong + curRelAlong,
-              nearestStAlong - 23.5,
-              nearestStAlong + 23.5
-            );
-            const targetV = this.ridingTrain.track === 0 ? -3.78 : 3.78;
-            this.playerPos.x = absU * uX + targetV * vX;
-            this.playerPos.z = absU * uZ + targetV * vZ;
+        // Safety resolve if doors close while player lingers on doorway sill
+        if (openDoor === null && exitSign * curRelLat > 0.84) {
+          if (exitSign * curRelLat <= 1.45) {
+            curRelLat = exitSign * 0.84;
+            this.playerPos.x = state.worldX + curRelAlong * uX + curRelLat * vX;
+            this.playerPos.z = state.worldZ + curRelAlong * uZ + curRelLat * vZ;
           } else {
-            this.playerPos.z = state.lineZ + (this.ridingTrain.track === 0 ? 4.48 : 14.32);
+            if (isDiag) {
+              const absU = THREE.MathUtils.clamp(
+                trainAlong + curRelAlong,
+                nearestStAlong - 23.5,
+                nearestStAlong + 23.5
+              );
+              const targetV = this.ridingTrain.track === 0 ? -3.78 : 3.78;
+              this.playerPos.x = absU * uX + targetV * vX;
+              this.playerPos.z = absU * uZ + targetV * vZ;
+            } else {
+              this.playerPos.z = state.lineZ + (this.ridingTrain.track === 0 ? 4.48 : 14.32);
+            }
+            this.ridingTrain = null;
           }
-          this.ridingTrain = null;
-        }
-      }
-
-      if (this.ridingTrain) {
-        const maxHalfCarAlong = isMono ? 15.80 : 21.35;
-        let velAlong = this.velocity.x * uX + this.velocity.z * uZ;
-        let velLat = this.velocity.x * vX + this.velocity.z * vZ;
-        const nextRelAlong = THREE.MathUtils.clamp(
-          curRelAlong + velAlong * delta,
-          -maxHalfCarAlong,
-          maxHalfCarAlong
-        );
-        const halfLatNext = this.getTrainCorridorHalfWidth(nextRelAlong, isMono);
-
-        let allowAlong = Math.abs(curRelLat) <= halfLatNext;
-        if (exitSign * curRelLat > 0.84 && openDoor !== null) {
-          allowAlong = Math.abs(nextRelAlong - openDoor) <= 0.36;
-        }
-        let finalRelAlong = curRelAlong;
-        if (allowAlong) {
-          finalRelAlong = nextRelAlong;
-        } else {
-          velAlong = 0;
         }
 
-        const halfLatCur = this.getTrainCorridorHalfWidth(finalRelAlong, isMono);
-        const nextRelLat = curRelLat + velLat * delta;
-        const minRelLat = exitSign === -1 && openDoor !== null ? -2.35 : -halfLatCur;
-        const maxRelLat = exitSign === 1 && openDoor !== null ? 2.35 : halfLatCur;
-        const clampedRelLat = THREE.MathUtils.clamp(nextRelLat, minRelLat, maxRelLat);
+        if (this.ridingTrain) {
+          const maxHalfCarAlong = 21.35;
+          let velAlong = this.velocity.x * uX + this.velocity.z * uZ;
+          let velLat = this.velocity.x * vX + this.velocity.z * vZ;
+          const nextRelAlong = THREE.MathUtils.clamp(
+            curRelAlong + velAlong * delta,
+            -maxHalfCarAlong,
+            maxHalfCarAlong
+          );
+          const halfLatNext = this.getTrainCorridorHalfWidth(nextRelAlong, false);
 
-        if (
-          (nextRelLat > maxRelLat && (exitSign !== 1 || openDoor === null)) ||
-          (nextRelLat < minRelLat && (exitSign !== -1 || openDoor === null))
-        ) {
-          velLat = 0;
+          let allowAlong = Math.abs(curRelLat) <= halfLatNext;
+          if (exitSign * curRelLat > 0.84 && openDoor !== null) {
+            allowAlong = Math.abs(nextRelAlong - openDoor) <= 0.36;
+          }
+          let finalRelAlong = curRelAlong;
+          if (allowAlong) {
+            finalRelAlong = nextRelAlong;
+          } else {
+            velAlong = 0;
+          }
+
+          const halfLatCur = this.getTrainCorridorHalfWidth(finalRelAlong, false);
+          const nextRelLat = curRelLat + velLat * delta;
+          const minRelLat = exitSign === -1 && openDoor !== null ? -2.35 : -halfLatCur;
+          const maxRelLat = exitSign === 1 && openDoor !== null ? 2.35 : halfLatCur;
+          const clampedRelLat = THREE.MathUtils.clamp(nextRelLat, minRelLat, maxRelLat);
+
+          if (
+            (nextRelLat > maxRelLat && (exitSign !== 1 || openDoor === null)) ||
+            (nextRelLat < minRelLat && (exitSign !== -1 || openDoor === null))
+          ) {
+            velLat = 0;
+          }
+          this.playerPos.x = state.worldX + finalRelAlong * uX + clampedRelLat * vX;
+          this.playerPos.z = state.worldZ + finalRelAlong * uZ + clampedRelLat * vZ;
+          this.velocity.x = velAlong * uX + velLat * vX;
+          this.velocity.z = velAlong * uZ + velLat * vZ;
+
+          // Disembark smoothly onto adjacent station platform once clear onto platform slab
+          if (exitSign * clampedRelLat > 1.75) {
+            this.ridingTrain = null;
+          }
         }
-        this.playerPos.x = state.worldX + finalRelAlong * uX + clampedRelLat * vX;
-        this.playerPos.z = state.worldZ + finalRelAlong * uZ + clampedRelLat * vZ;
-        this.velocity.x = velAlong * uX + velLat * vX;
-        this.velocity.z = velAlong * uZ + velLat * vZ;
 
-        // Disembark smoothly onto adjacent station platform once clear onto platform slab
-        if (exitSign * clampedRelLat > 1.75) {
-          this.ridingTrain = null;
+        if (this.ridingTrain) {
+          const targetEyeY = state.floorY + 1.72;
+          this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+          return Math.hypot(this.velocity.x, this.velocity.z);
         }
-      }
-
-      if (this.ridingTrain) {
-        const targetEyeY = state.floorY + 1.72;
-        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
-        return Math.hypot(this.velocity.x, this.velocity.z);
       }
     }
 
@@ -1252,11 +1458,27 @@ export class ExplorationEngine {
             const track0V = -MONO_TRACK_V;
             nextV = Math.min(nextV, track0V + 0.84);
             if (nextV >= track0V - 1.55) {
+              const initX = (finalU + nextV) * diagS;
+              const initZ = (-finalU + nextV) * diagS;
+              const relDx = initX - boardableTrain!.worldX;
+              const relDz = initZ - boardableTrain!.worldZ;
+              const monoRelAlong = THREE.MathUtils.clamp(
+                relDx * boardableTrain!.fwdX + relDz * boardableTrain!.fwdZ,
+                -15.80,
+                15.80
+              );
+              const monoRelLat =
+                relDx * boardableTrain!.sideX + relDz * boardableTrain!.sideZ;
               this.ridingTrain = {
                 lineType: 'mono',
                 lineZ: 0,
                 track: 0,
                 trainId: boardableTrain!.trainId,
+                monoRelAlong,
+                monoRelLat,
+                monoLastYaw:
+                  boardableTrain!.yaw ??
+                  Math.atan2(-boardableTrain!.fwdZ, boardableTrain!.fwdX),
               };
             }
           } else {
@@ -1272,11 +1494,27 @@ export class ExplorationEngine {
             const track1V = MONO_TRACK_V;
             nextV = Math.max(nextV, track1V - 0.84);
             if (nextV <= track1V + 1.55) {
+              const initX = (finalU + nextV) * diagS;
+              const initZ = (-finalU + nextV) * diagS;
+              const relDx = initX - boardableTrain!.worldX;
+              const relDz = initZ - boardableTrain!.worldZ;
+              const monoRelAlong = THREE.MathUtils.clamp(
+                relDx * boardableTrain!.fwdX + relDz * boardableTrain!.fwdZ,
+                -15.80,
+                15.80
+              );
+              const monoRelLat =
+                relDx * boardableTrain!.sideX + relDz * boardableTrain!.sideZ;
               this.ridingTrain = {
                 lineType: 'mono',
                 lineZ: 0,
                 track: 1,
                 trainId: boardableTrain!.trainId,
+                monoRelAlong,
+                monoRelLat,
+                monoLastYaw:
+                  boardableTrain!.yaw ??
+                  Math.atan2(-boardableTrain!.fwdZ, boardableTrain!.fwdX),
               };
             }
           } else {
@@ -1698,12 +1936,15 @@ export class ExplorationEngine {
       );
       const isDiag = state.lineType === 'diag';
       const isMono = state.lineType === 'mono';
-      const uX = isMono ? Math.SQRT1_2 : isDiag ? Math.SQRT1_2 : 1;
-      const uZ = isMono ? -Math.SQRT1_2 : isDiag ? Math.SQRT1_2 : 0;
+      const uX = isDiag ? Math.SQRT1_2 : 1;
+      const uZ = isDiag ? Math.SQRT1_2 : 0;
+      const onLoop = isMono && Math.abs(state.q ?? 0) <= MONO_LOOP_LEN * 0.5 + 15;
       const dirLabel = isMono
-        ? state.dirSign > 0
-          ? 'NE Express'
-          : 'SW to Union Stn'
+        ? onLoop
+          ? 'Harbor Loop'
+          : state.track === 0
+            ? 'NE Express'
+            : 'SW to Union Stn'
         : isDiag
           ? state.dirSign > 0
             ? 'SE to Union Stn'
@@ -1717,9 +1958,10 @@ export class ExplorationEngine {
           ? 'IRT Red Line'
           : 'IRT';
       const offsets = isMono ? MONO_CAR_OFFSETS : SUBWAY_CAR_OFFSETS;
-      const localCarX =
-        ((this.playerPos.x - state.worldX) * uX + (this.playerPos.z - state.worldZ) * uZ) *
-        state.dirSign;
+      const localCarX = isMono
+        ? (this.ridingTrain.monoRelAlong ?? 0)
+        : ((this.playerPos.x - state.worldX) * uX + (this.playerPos.z - state.worldZ) * uZ) *
+          state.dirSign;
       let carNum = 1;
       let bestDist = Infinity;
       for (let i = 0; i < offsets.length; i++) {
@@ -1956,7 +2198,7 @@ export class ExplorationEngine {
     _euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
-    // Match gentle rigid-body rocking, lateral sway, and brake-slippage shudder when riding inside a subway train
+    // Match gentle rigid-body rocking, centrifugal banking, lateral sway, and brake-slippage shudder when riding inside a train
     if (this.isExploring && this.ridingTrain) {
       const st = this.subwayTrains.getLocalTrainStateById(
         this.ridingTrain.lineType,
@@ -1966,7 +2208,36 @@ export class ExplorationEngine {
         elapsed,
         this.ridingTrainScratch
       );
-      if (
+      if (st.lineType === 'mono') {
+        const relAlong = this.ridingTrain.monoRelAlong ?? 0;
+        const relLat = this.ridingTrain.monoRelLat ?? 0;
+        const frame = this.evalMonoRiderFrame(st.q ?? 0, relAlong, relLat, st.speedNorm);
+        const carSign = getMonoCarRockSign(relAlong);
+        const totalRoll = frame.bankRad + st.rollRad * carSign;
+        if (Math.abs(totalRoll) > 1e-6) {
+          const hPivot = this.camera.position.y - (st.floorY + st.pivotYOffset);
+          const cosR = Math.cos(totalRoll);
+          const sinR = Math.sin(totalRoll);
+          const dLat = relLat * (cosR - 1) + hPivot * sinR;
+          const dY = hPivot * (cosR - 1) - relLat * sinR;
+          this.camera.position.x += dLat * frame.rightX;
+          this.camera.position.y += dY;
+          this.camera.position.z += dLat * frame.rightZ;
+          _trainRollAxis.set(frame.fwdX, 0, frame.fwdZ);
+          _trainRollQuat.setFromAxisAngle(_trainRollAxis, totalRoll);
+          this.camera.quaternion.premultiply(_trainRollQuat);
+        }
+        if (Math.abs(st.shudderAlong) > 1e-6 || Math.abs(st.shudderY) > 1e-6) {
+          this.camera.position.x += st.shudderAlong * frame.fwdX;
+          this.camera.position.y += st.shudderY;
+          this.camera.position.z += st.shudderAlong * frame.fwdZ;
+        }
+        if (Math.abs(st.shudderPitchRad) > 1e-6) {
+          _trainRollAxis.set(frame.rightX, 0, frame.rightZ);
+          _trainRollQuat.setFromAxisAngle(_trainRollAxis, -st.shudderPitchRad);
+          this.camera.quaternion.premultiply(_trainRollQuat);
+        }
+      } else if (
         Math.abs(st.rollRad) > 1e-6 ||
         Math.abs(st.lateralOffset) > 1e-6 ||
         Math.abs(st.shudderAlong) > 1e-6 ||
@@ -1977,10 +2248,7 @@ export class ExplorationEngine {
         const relDz = this.camera.position.z - st.worldZ;
         const relAlong = relDx * st.fwdX + relDz * st.fwdZ;
         const relLat = relDx * st.sideX + relDz * st.sideZ;
-        const carSign =
-          st.lineType === 'mono'
-            ? getMonoCarRockSign(relAlong * st.dirSign)
-            : getSubwayCarRockSign(relAlong * st.dirSign);
+        const carSign = getSubwayCarRockSign(relAlong * st.dirSign);
         const carRoll = st.rollRad * carSign;
         const carLat = st.lateralOffset * carSign;
         if (Math.abs(carRoll) > 1e-6 || Math.abs(carLat) > 1e-6) {

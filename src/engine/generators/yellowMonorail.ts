@@ -17,6 +17,9 @@ import {
   CityBuilderContext,
   MONO_FLOOR_Y,
   MONO_HALF_SPAN_U,
+  MONO_LOOP_ARC2_LEN,
+  MONO_LOOP_JOIN_U,
+  MONO_LOOP_LEN,
   MONO_PLAT_HALF_U,
   MONO_PLAT_INNER_V,
   MONO_PLAT_OUTER_V,
@@ -29,6 +32,7 @@ import {
   MONO_TUNNEL_MIN_Y,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  evalMonoTrackPoint,
   isYellowMonorailStation,
   localRotatedBoxToWorldOBB,
   localRotatedToWorldXZ,
@@ -1227,6 +1231,277 @@ export function createYellowMonorailGenerator(
     };
   }
 
+  /**
+   * Builds the sweeping 60m-diameter elevated ocean turnaround loop connecting Inbound Track 1 (+2.55)
+   * back onto Outbound Track 0 (-2.55) over open harbor water on block (-2, 2).
+   */
+  function addOceanTurnaroundLoop(
+    bakeGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    colliders: CollisionBox[],
+    lightAnchors: LightAnchor[],
+    staticCasters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockWorldU: number
+  ): void {
+    const halfLoop = MONO_LOOP_LEN * 0.5;
+    const halfArc2 = MONO_LOOP_ARC2_LEN * 0.5;
+    const qs: number[] = [];
+    const pushRange = (q0: number, q1: number, segs: number, skipStart: boolean) => {
+      for (let i = skipStart ? 1 : 0; i <= segs; i++) {
+        qs.push(THREE.MathUtils.lerp(q0, q1, i / segs));
+      }
+    };
+    pushRange(-halfLoop, -halfArc2, 6, false);
+    pushRange(-halfArc2, halfArc2, 36, true);
+    pushRange(halfArc2, halfLoop, 6, true);
+
+    const pushRotatedLoopBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      lu: number,
+      ly: number,
+      lv: number,
+      mat: THREE.Material,
+      yaw: number,
+      rotX = 0,
+      rotZ = 0,
+      uvRef = 10
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(lu, ly, lv);
+      m.rotation.order = 'YXZ';
+      m.rotation.set(rotX, yaw, rotZ);
+      bakeGroup.add(m);
+    };
+
+    const pts = qs.map((q) => evalMonoTrackPoint(q));
+    const bayCount = pts.length - 1;
+    const busbarOffsetSign = -1; // inside of loop
+
+    for (let i = 0; i < bayCount; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const u0 = p0.u - blockWorldU;
+      const v0 = p0.v;
+      const u1 = p1.u - blockWorldU;
+      const v1 = p1.v;
+      const du = u1 - u0;
+      const dv = v1 - v0;
+      const segLen = Math.hypot(du, dv);
+      const segYaw = Math.atan2(-dv, du);
+      const uMid = (u0 + u1) * 0.5;
+      const vMid = (v0 + v1) * 0.5;
+
+      // Single-track riveted 1930s box-truss guideway matching addSharedMonorailGuideway
+      pushRotatedLoopBox(segLen + 0.08, 0.14, 0.16, uMid, MONO_RAIL_Y + 0.03, vMid, mats.rustedIron, segYaw);
+      pushRotatedLoopBox(segLen + 0.06, 0.24, 0.08, uMid, MONO_RAIL_Y + 0.20, vMid, mats.monorailSteel, segYaw);
+      pushRotatedLoopBox(segLen + 0.08, 0.22, 0.50, uMid, 15.88, vMid, mats.monorailSteel, segYaw);
+      pushRotatedLoopBox(segLen + 0.08, 0.22, 0.56, uMid, MONO_TRUSS_TOP_Y - 0.06, vMid, mats.monorailSteel, segYaw);
+
+      const nU = -dv / segLen;
+      const nV = du / segLen;
+      pushRotatedLoopBox(
+        segLen + 0.06,
+        0.06,
+        0.05,
+        uMid + busbarOffsetSign * nU * 0.14,
+        MONO_RAIL_Y + 0.16,
+        vMid + busbarOffsetSign * nV * 0.14,
+        mats.agedBrass,
+        segYaw
+      );
+
+      // Vertical post at chord start & alternating diagonal lattice bracing along the curved web
+      pushRotatedLoopBox(0.18, 1.48, 0.36, u0, 16.60, v0, mats.monorailSteel, segYaw);
+      const diagLen = Math.hypot(segLen * 0.94, 1.38);
+      const diagAng = Math.atan2(1.38, segLen);
+      const diagDir = i % 2 === 0 ? 1 : -1;
+      pushRotatedLoopBox(diagLen, 0.12, 0.20, uMid, 16.60, vMid, mats.monorailSteel, segYaw, 0, diagDir * diagAng);
+
+      if (i % 2 === 0) {
+        const [wxMid, wzMid] = localRotatedToWorldXZ(uMid, vMid, cx, cz, MONO_ROT_Y);
+        pushStaticBoxCaster(
+          staticCasters,
+          cx,
+          cz,
+          0,
+          wxMid - cx,
+          16.60,
+          wzMid - cz,
+          segLen * 1.95,
+          1.62,
+          0.56,
+          0,
+          MONO_ROT_Y + segYaw,
+          0
+        );
+      }
+    }
+
+    // Dramatic single-track riveted steel ocean straddle A-frame portal bents on concrete caissons
+    const isUnsafeWaterCaisson = (wx: number, wz: number): boolean => {
+      if (wz < 107.0) return true; // Keep south of SEAWALL_Z (105.0)
+      // Avoid bx = -2 wooden pier & docked rowboats (worldX ∈ [-161, -143], worldZ ∈ [104, 153])
+      return wx > -161.0 && wx < -143.0 && wz > 104.0 && wz < 153.5;
+    };
+
+    const candidateBays = [3, 9, 13, 17, 21, 25, 29, 34, 42, 45];
+    const legFootPerp = 4.4;
+    const legTopPerp = 2.45;
+    const footTopY = 1.55;
+    const legTopY = 16.05;
+    const dY = legTopY - footTopY;
+    const dPerp = legFootPerp - legTopPerp;
+    const legLen = Math.hypot(dY, dPerp);
+    const tiltAng = Math.atan2(dPerp, dY);
+
+    for (let bIdx = 0; bIdx < candidateBays.length; bIdx++) {
+      const bay = candidateBays[bIdx];
+      const p = pts[bay];
+      const lu = p.u - blockWorldU;
+      const lv = p.v;
+      const bentYaw = Math.atan2(-p.tv, p.tu);
+      const cosB = Math.cos(bentYaw);
+      const sinB = Math.sin(bentYaw);
+      const bentQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), bentYaw);
+      const localBentToGroup = (lx: number, ly: number, lz: number, lRotX = 0) => {
+        const pos = new THREE.Vector3(lx, ly, lz).applyQuaternion(bentQuat);
+        pos.x += lu;
+        pos.z += lv;
+        const m = new THREE.Matrix4();
+        const lq = new THREE.Quaternion().setFromEuler(new THREE.Euler(lRotX, 0, 0));
+        m.compose(pos, new THREE.Quaternion().multiplyQuaternions(bentQuat, lq), new THREE.Vector3(1, 1, 1));
+        return m;
+      };
+      const localBentPos = (lx: number, lz: number): [number, number] => [
+        lu + lx * cosB + lz * sinB,
+        lv - lx * sinB + lz * cosB,
+      ];
+
+      let skip = false;
+      for (const sgn of [-1, 1]) {
+        const [fLu, fLv] = localBentPos(0, sgn * legFootPerp);
+        const [wx, wz] = localRotatedToWorldXZ(fLu, fLv, cx, cz, MONO_ROT_Y);
+        if (isUnsafeWaterCaisson(wx, wz)) {
+          skip = true;
+          break;
+        }
+      }
+      if (skip) continue;
+
+      const addBentPart = (
+        bw: number,
+        bh: number,
+        bd: number,
+        lx: number,
+        ly: number,
+        lz: number,
+        mat: THREE.Material,
+        lRotX = 0
+      ) => {
+        const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 10);
+        geo.applyMatrix4(localBentToGroup(lx, ly, lz, lRotX));
+        tmpGeos.push(geo);
+        bakeGroup.add(new THREE.Mesh(geo, mat));
+      };
+
+      for (const sgn of [-1, 1]) {
+        const fz = sgn * legFootPerp;
+        addBentPart(2.4, 5.8, 2.4, 0, -1.6, fz, mats.sootConcrete);
+        addBentPart(2.7, 0.45, 2.7, 0, 1.35, fz, mats.limestone);
+
+        const midPerp = sgn * (legFootPerp + legTopPerp) * 0.5;
+        const midY = (footTopY + legTopY) * 0.5;
+        for (const uOff of [-0.26, 0.26]) {
+          addBentPart(0.18, legLen, 0.40, uOff, midY, midPerp, mats.monorailSteel, -sgn * tiltAng);
+        }
+        for (let k = 1; k < 6; k++) {
+          const t = k / 6;
+          const lz = sgn * THREE.MathUtils.lerp(legFootPerp, legTopPerp, t);
+          const ly = THREE.MathUtils.lerp(footTopY, legTopY, t);
+          addBentPart(0.60, 0.14, 0.34, 0, ly, lz, mats.monorailSteel, -sgn * tiltAng);
+        }
+        // Inward haunch knee brace clear of swinging streamliner car width
+        addBentPart(0.42, 0.24, 1.65, 0, 15.62, sgn * 1.95, mats.monorailSteel, sgn * 0.48);
+
+        const [fLu, fLv] = localBentPos(0, fz);
+        const [wx, wz] = localRotatedToWorldXZ(fLu, fLv, cx, cz, MONO_ROT_Y);
+        colliders.push(
+          localRotatedBoxToWorldOBB(wx, wz, MONO_ROT_Y + bentYaw, 0, 0, 1.35, 1.35, 16.2, -4.5)
+        );
+        const [mLu, mLv] = localBentPos(0, midPerp);
+        const [wxM, wzM] = localRotatedToWorldXZ(mLu, mLv, cx, cz, MONO_ROT_Y);
+        pushStaticBoxCaster(
+          staticCasters,
+          cx,
+          cz,
+          0,
+          wxM - cx,
+          midY,
+          wzM - cz,
+          0.66,
+          legLen,
+          0.5,
+          -sgn * tiltAng,
+          MONO_ROT_Y + bentYaw,
+          0
+        );
+      }
+
+      // Overhead riveted portal cross-truss head above single track
+      const headSpan = legTopPerp * 2 + 1.0;
+      addBentPart(0.64, 0.28, headSpan, 0, 15.94, 0, mats.monorailSteel);
+      addBentPart(0.68, 0.30, headSpan + 0.3, 0, 17.42, 0, mats.monorailSteel);
+      for (const pz of [-2.4, -1.2, 0, 1.2, 2.4]) {
+        addBentPart(0.44, 1.48, 0.22, 0, 16.68, pz, mats.monorailSteel);
+      }
+
+      if (bay === 9 || bay === 17 || bay === 25 || bay === 34) {
+        const lampGeo = new THREE.SphereGeometry(0.24, 8, 6);
+        lampGeo.applyMatrix4(localBentToGroup(0, 17.85, 0));
+        tmpGeos.push(lampGeo);
+        bakeGroup.add(new THREE.Mesh(lampGeo, mats.windowWarmLit));
+        const [wxL, wzL] = localRotatedToWorldXZ(lu, lv, cx, cz, MONO_ROT_Y);
+        lightAnchors.push({
+          worldPos: new THREE.Vector3(wxL, 18.0, wzL),
+          color: 0xffd280,
+          baseIntensity: 18,
+          distance: 30,
+          decay: 1.35,
+          phase: bay * 0.4,
+          isUnderground: false,
+        });
+      }
+    }
+
+    // 1930s Art Deco Yellow Line beacon arch & marine lantern crowning SW ocean apex (q = 0)
+    const apexPt = pts[24];
+    const apexLu = apexPt.u - blockWorldU;
+    const apexLv = apexPt.v;
+    const apexYaw = Math.atan2(-apexPt.tv, apexPt.tu);
+    pushRotatedLoopBox(0.55, 1.35, 0.55, apexLu, 18.05, apexLv, mats.monorailSteel, apexYaw);
+    pushRotatedLoopBox(0.75, 0.22, 0.75, apexLu, 18.75, apexLv, mats.agedBrass, apexYaw);
+    const apexBeaconGeo = new THREE.SphereGeometry(0.32, 10, 8);
+    apexBeaconGeo.translate(apexLu, 19.12, apexLv);
+    tmpGeos.push(apexBeaconGeo);
+    bakeGroup.add(new THREE.Mesh(apexBeaconGeo, mats.windowWarmLit));
+    const [wxA, wzA] = localRotatedToWorldXZ(apexLu, apexLv, cx, cz, MONO_ROT_Y);
+    lightAnchors.push({
+      worldPos: new THREE.Vector3(wxA, 19.2, wzA),
+      color: 0xffe08e,
+      baseIntensity: 24,
+      distance: 36,
+      decay: 1.3,
+      phase: 1.1,
+      isUnderground: false,
+    });
+  }
+
   function attachYellowMonorailViaduct(
     rec: CityBlockRecord,
     kind: 'ocean' | 'waterfront' | 'hotel' | 'district' | 'plaza' | 'garden' | 'union',
@@ -1235,11 +1510,12 @@ export function createYellowMonorailGenerator(
     rec.hasMonorail = true;
     const cx = rec.bx * (BLOCK_SIZE + 12);
     const cz = rec.bz * (BLOCK_SIZE + 12);
+    const blockWorldU = (cx - cz) * Math.SQRT1_2;
     const staticCasters: StaticShadowCaster[] = [];
     const existingColliders = [...rec.colliders];
 
     const isOceanStubEnd = kind === 'ocean' && rec.bx === -2 && rec.bz === 2;
-    const uStart = isOceanStubEnd ? -43.5 : -MONO_HALF_SPAN_U + 0.01;
+    const uStart = isOceanStubEnd ? MONO_LOOP_JOIN_U - blockWorldU : -MONO_HALF_SPAN_U + 0.01;
     const uEnd = MONO_HALF_SPAN_U - 0.01;
 
     addSharedMonorailGuideway(rec.surfaceGroup, staticCasters, cx, cz, uStart, uEnd);
@@ -1295,23 +1571,13 @@ export function createYellowMonorailGenerator(
         false
       );
     } else if (kind === 'ocean') {
-      for (const bu of [-42.0, -14.0, 22.0]) {
-        addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, bu, -4.5, true, true);
-      }
       if (isOceanStubEnd) {
-        // Steel end-stop truss frame & warm beacon lamps at u = -43.5
-        const endCap = new THREE.Mesh(
-          applyBoxWorldUVs(new THREE.BoxGeometry(0.65, 1.75, 6.2), 0.65, 1.75, 6.2, 8),
-          mats.monorailSteel
-        );
-        endCap.position.set(-43.2, 16.5, 0);
-        tmpGeos.push(endCap.geometry);
-        bakeGroup.add(endCap);
-        for (const sgn of [-1, 1]) {
-          const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), ctx.redSigMat);
-          lamp.position.set(-43.55, 16.2, sgn * MONO_TRACK_V);
-          tmpGeos.push(lamp.geometry);
-          bakeGroup.add(lamp);
+        // Straight twin-track caisson bent on the ocean neck before curving into the 60m harbor loop
+        addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, 40.5, -4.5, true, true);
+        addOceanTurnaroundLoop(bakeGroup, tmpGeos, rec.colliders, rec.lightAnchors, staticCasters, cx, cz, blockWorldU);
+      } else {
+        for (const bu of [-42.0, -14.0, 22.0]) {
+          addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, bu, -4.5, true, true);
         }
       }
     } else if (kind === 'plaza' && isYellowMonorailStation(rec.bx, rec.bz)) {
@@ -1362,15 +1628,26 @@ export function createYellowMonorailGenerator(
       }
     }
 
-    // Ensure frustum culling & airships stay safely aware of the elevated viaduct
-    rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 44);
-    rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 44);
-    rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 44);
-    rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 44);
+    // Ensure frustum culling & airships stay safely aware of the elevated viaduct / ocean loop
+    const extSpan = isOceanStubEnd ? 50 : 44;
+    rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - extSpan);
+    rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + extSpan);
+    rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - extSpan);
+    rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + extSpan);
     rec.boundingBox.max.y = Math.max(rec.boundingBox.max.y, 22);
     rec.skyObstacles.push(
       localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 0, 0, MONO_HALF_SPAN_U, 6.2, 20.5, 10.5)
     );
+    if (isOceanStubEnd) {
+      rec.skyObstacles.push({
+        minX: -182,
+        maxX: -112,
+        minZ: 112,
+        maxZ: 182,
+        minY: 10.5,
+        maxY: 20.5,
+      });
+    }
   }
 
   return {

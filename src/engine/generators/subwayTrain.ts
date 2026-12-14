@@ -18,16 +18,22 @@ import {
   DIAG_STATION_SPACING,
   DIAG_TRACK_V,
   MONO_FLOOR_Y,
+  MONO_LOOP_LEN,
   MONO_RAIL_Y,
-  MONO_ROT_Y,
   MONO_STATION_SPACING,
   MONO_TRACK_V,
+  MONO_UNION_Q,
+  MonoTrackPoint,
+  evalMonoTrackPoint,
 } from './shared';
 import {
   MONO_CAR_OFFSETS,
   MONO_DOOR_Y_OFFSET,
+  MonoCarPose,
+  MonorailTrainPrototype,
   createMonorailOccluderTemplates,
   createMonorailTrainPrototype,
+  evalMonoCarPoseOnTrack,
 } from './monorailTrain';
 
 export interface SubwayAudioStatus {
@@ -59,6 +65,9 @@ export interface RideableTrainState {
   shudderAlong: number;
   shudderY: number;
   shudderPitchRad: number;
+  q?: number;
+  yaw?: number;
+  bankRad?: number;
 }
 
 export interface SubwayTrainWind {
@@ -155,8 +164,11 @@ const MONO_HALF_SPAN = MONO_STATION_SPACING * 0.5; // 197.9899m
 const MONO_RUN_DUR = 36.0;
 const MONO_DELAY_SEC = 12.0;
 const MONO_HEADWAY = MONO_RUN_DUR + MONO_DELAY_SEC; // 48.0s
-const MONO_OUTBOUND_PHASE_OFFSET = 6.0;
-const MONO_INBOUND_PHASE_OFFSET = 28.0;
+const MONO_PHASE_OFFSET = 14.0;
+const MONO_LOOP_HALF_TIME = 28.0;
+const MONO_DWELL_HALF = 0.16 * MONO_RUN_DUR; // 5.76s
+const MONO_LOOP_ACCEL_TIME = 10.0;
+const MONO_MAX_SPEED = (2.0 * MONO_HALF_SPAN) / (0.34 * MONO_RUN_DUR); // 32.3513 m/s
 const MONO_FWD_X = Math.SQRT1_2;
 const MONO_FWD_Z = -Math.SQRT1_2;
 const MONO_SIDE_X = Math.SQRT1_2;
@@ -183,6 +195,17 @@ interface TrainPoolSlot {
   beamParentParity: 'even' | 'odd';
 }
 
+interface MonorailPoolSlot {
+  group: THREE.Group;
+  cars: THREE.Group[];
+  carDoors: TrainDoorSet[];
+  bogies: THREE.Group[];
+  gangways: THREE.Group[];
+  lastDoorOpen: number;
+  beamOriginLocalX: number;
+  beamOriginY: number;
+}
+
 const _stationFwd = new THREE.Vector3();
 const _stationSide = new THREE.Vector3();
 const _trainPos = new THREE.Vector3();
@@ -192,6 +215,29 @@ const _dummy = new THREE.Object3D();
 const _occCarOffset = new THREE.Matrix4();
 const _occWorldMat = new THREE.Matrix4();
 const _occScaleMat = new THREE.Matrix4();
+const _shudderZeroScratch = { along: 0, y: 0, rollRad: 0, pitchRad: 0 };
+const _trackPtScratch: MonoTrackPoint = {
+  x: 0,
+  z: 0,
+  tx: MONO_FWD_X,
+  tz: MONO_FWD_Z,
+  u: 0,
+  v: 0,
+  tu: 1,
+  tv: 0,
+  curvature: 0,
+};
+const _bankPtScratch: MonoTrackPoint = {
+  x: 0,
+  z: 0,
+  tx: MONO_FWD_X,
+  tz: MONO_FWD_Z,
+  u: 0,
+  v: 0,
+  tu: 1,
+  tv: 0,
+  curvature: 0,
+};
 
 export interface TrainOccluderTemplates {
   carShell: OccluderTemplate;
@@ -540,6 +586,9 @@ function createEmptyTrainState(): RideableTrainState {
     shudderAlong: 0,
     shudderY: 0,
     shudderPitchRad: 0,
+    q: 0,
+    yaw: 0,
+    bankRad: 0,
   };
 }
 
@@ -629,38 +678,104 @@ export function evalDiagTrainById(
   return out;
 }
 
+function evalMonoSmoothBank(qVal: number, speedMps: number): number {
+  if (Math.abs(qVal) >= MONO_LOOP_LEN * 0.5 + 16 || speedMps <= 0.1) return 0;
+  let kSum = 0;
+  kSum += 0.12 * evalMonoTrackPoint(qVal - 14, _bankPtScratch).curvature;
+  kSum += 0.22 * evalMonoTrackPoint(qVal - 7, _bankPtScratch).curvature;
+  kSum += 0.32 * evalMonoTrackPoint(qVal, _bankPtScratch).curvature;
+  kSum += 0.22 * evalMonoTrackPoint(qVal + 7, _bankPtScratch).curvature;
+  kSum += 0.12 * evalMonoTrackPoint(qVal + 14, _bankPtScratch).curvature;
+  return THREE.MathUtils.clamp(-kSum * speedMps * speedMps * 0.012, -0.075, 0.075);
+}
+
+export function evalMonoCarBank(qVal: number, speedNorm: number): number {
+  return evalMonoSmoothBank(qVal, speedNorm * MONO_MAX_SPEED);
+}
+
 export function evalMonoTrainById(
-  track: 0 | 1,
+  _track: 0 | 1,
   trainId: number,
   elapsed: number,
   out: RideableTrainState = createEmptyTrainState()
 ): RideableTrainState {
-  const dirSign: 1 | -1 = track === 0 ? 1 : -1;
-  const phaseOffset = track === 0 ? MONO_OUTBOUND_PHASE_OFFSET : MONO_INBOUND_PHASE_OFFSET;
-  const tOrigin = elapsed + phaseOffset - trainId * MONO_HEADWAY;
-  const g = Math.floor(tOrigin / MONO_RUN_DUR);
-  const u = (tOrigin - g * MONO_RUN_DUR) / MONO_RUN_DUR;
-  const { s, speedNorm, doorOpen } = evalScheduleAtPhase(u, MONO_HALF_SPAN);
-  const phaseSeed = getTrainRockPhaseSeed('mono', 0, track, trainId);
-  const shudder = evalTrainBrakeShudder(u, 0.34, MONO_RUN_DUR, phaseSeed);
-  const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
+  const t = elapsed + MONO_PHASE_OFFSET - trainId * MONO_HEADWAY;
+  const phaseSeed = getTrainRockPhaseSeed('mono', 0, 0, trainId);
 
-  const worldU = (g * MONO_STATION_SPACING + s) * dirSign;
-  const worldV = track === 0 ? -MONO_TRACK_V : MONO_TRACK_V;
+  let q = 0;
+  let speedNorm = 0;
+  let doorOpen = 0;
+  let shudder = _shudderZeroScratch;
+
+  if (t >= MONO_LOOP_HALF_TIME) {
+    const tau = t - MONO_LOOP_HALF_TIME;
+    const shifted = tau + 0.5 * MONO_RUN_DUR;
+    const g = Math.floor(shifted / MONO_RUN_DUR);
+    const u = (shifted - g * MONO_RUN_DUR) / MONO_RUN_DUR;
+    const res = evalScheduleAtPhase(u, MONO_HALF_SPAN);
+    q = MONO_UNION_Q + g * MONO_STATION_SPACING + res.s;
+    speedNorm = res.speedNorm;
+    doorOpen = res.doorOpen;
+    shudder = evalTrainBrakeShudder(u, 0.34, MONO_RUN_DUR, phaseSeed);
+  } else if (t <= -MONO_LOOP_HALF_TIME) {
+    const tau = -MONO_LOOP_HALF_TIME - t;
+    const shifted = tau + 0.5 * MONO_RUN_DUR;
+    const g = Math.floor(shifted / MONO_RUN_DUR);
+    const tCenter = -MONO_LOOP_HALF_TIME - g * MONO_RUN_DUR;
+    const uFwd = THREE.MathUtils.clamp(0.5 + (t - tCenter) / MONO_RUN_DUR, 0, 1);
+    const res = evalScheduleAtPhase(uFwd, MONO_HALF_SPAN);
+    q = -MONO_UNION_Q - g * MONO_STATION_SPACING + res.s;
+    speedNorm = res.speedNorm;
+    doorOpen = res.doorOpen;
+    shudder = evalTrainBrakeShudder(uFwd, 0.34, MONO_RUN_DUR, phaseSeed);
+  } else {
+    const moveHalf = MONO_LOOP_HALF_TIME - MONO_DWELL_HALF;
+    const tCruise = moveHalf - MONO_LOOP_ACCEL_TIME;
+    const vLoop = MONO_UNION_Q / (moveHalf - 0.5 * MONO_LOOP_ACCEL_TIME);
+    const absT = Math.abs(t);
+    const sSign = t >= 0 ? 1 : -1;
+
+    if (absT <= tCruise) {
+      q = t * vLoop;
+      speedNorm = vLoop / MONO_MAX_SPEED;
+    } else if (absT < moveHalf) {
+      const rem = moveHalf - absT;
+      const decel = vLoop / MONO_LOOP_ACCEL_TIME;
+      q = sSign * (MONO_UNION_Q - 0.5 * decel * rem * rem);
+      speedNorm = (vLoop * (rem / MONO_LOOP_ACCEL_TIME)) / MONO_MAX_SPEED;
+    } else {
+      q = sSign * MONO_UNION_Q;
+      speedNorm = 0;
+      const uDoor =
+        t < 0
+          ? 0.5 + (t + MONO_LOOP_HALF_TIME) / MONO_RUN_DUR
+          : 0.5 + (t - MONO_LOOP_HALF_TIME) / MONO_RUN_DUR;
+      doorOpen = evalDoorWithBounce(uDoor, 0.355, 0.393, 0.016, 0.594, 0.640, 0.016);
+    }
+
+    const uShud = (t - moveHalf) / MONO_RUN_DUR + 0.34;
+    shudder = evalTrainBrakeShudder(uShud, 0.34, MONO_RUN_DUR, phaseSeed);
+  }
+
+  const qEff = q + shudder.along;
+  evalMonoTrackPoint(qEff, _trackPtScratch);
+  const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
+  const speedMps = speedNorm * MONO_MAX_SPEED;
+  const bankRad = evalMonoSmoothBank(qEff, speedMps);
 
   out.lineType = 'mono';
   out.lineZ = 0;
-  out.track = track;
-  out.dirSign = dirSign;
+  out.track = qEff >= 0 ? 0 : 1;
+  out.dirSign = 1;
   out.trainId = trainId;
-  out.worldX = worldU * MONO_FWD_X + worldV * MONO_SIDE_X;
-  out.worldZ = worldU * MONO_FWD_Z + worldV * MONO_SIDE_Z;
+  out.worldX = _trackPtScratch.x;
+  out.worldZ = _trackPtScratch.z;
   out.floorY = MONO_FLOOR_Y;
   out.pivotYOffset = MONO_RAIL_Y - MONO_FLOOR_Y;
-  out.fwdX = MONO_FWD_X;
-  out.fwdZ = MONO_FWD_Z;
-  out.sideX = MONO_SIDE_X;
-  out.sideZ = MONO_SIDE_Z;
+  out.fwdX = _trackPtScratch.tx;
+  out.fwdZ = _trackPtScratch.tz;
+  out.sideX = -_trackPtScratch.tz;
+  out.sideZ = _trackPtScratch.tx;
   out.stationSpacing = MONO_STATION_SPACING;
   out.doorOpen = doorOpen;
   out.speedNorm = speedNorm;
@@ -669,6 +784,9 @@ export function evalMonoTrainById(
   out.shudderAlong = shudder.along;
   out.shudderY = shudder.y;
   out.shudderPitchRad = shudder.pitchRad;
+  out.q = qEff;
+  out.yaw = Math.atan2(-_trackPtScratch.tz, _trackPtScratch.tx);
+  out.bankRad = bankRad;
   return out;
 }
 
@@ -1525,7 +1643,7 @@ function createTrainPrototype(
 }
 
 function createTrainDoorSet(
-  proto: TrainPrototype,
+  proto: Pick<TrainPrototype, 'doorLeafGeo' | 'doorLeafGlassGeo' | 'doorMat' | 'glassMat'>,
   doorLocalXs: number[],
   parentGroup: THREE.Group
 ): TrainDoorSet {
@@ -1638,6 +1756,65 @@ function instantiateTrainSlot(proto: TrainPrototype): {
   };
 }
 
+function instantiateMonorailSlot(proto: MonorailTrainPrototype): MonorailPoolSlot {
+  const group = new THREE.Group();
+  const cars: THREE.Group[] = [];
+  const carDoors: TrainDoorSet[] = [];
+  const bogies: THREE.Group[] = [];
+  const gangways: THREE.Group[] = [];
+
+  for (let c = 0; c < 3; c++) {
+    const carGroup = new THREE.Group();
+    carGroup.rotation.order = 'YXZ';
+    const parts = c === 0 ? proto.carTailParts : c === 1 ? proto.carMidParts : proto.carLeadParts;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      carGroup.add(new THREE.Mesh(part.geo, part.mat));
+    }
+    carDoors.push(createTrainDoorSet(proto, proto.carDoorLocalXs, carGroup));
+    if (c === 2) {
+      const beam = new THREE.Mesh(proto.beamGeo, proto.beamMat);
+      beam.position.set(proto.beamOriginLocalX, proto.beamOriginY, 0);
+      carGroup.add(beam);
+    }
+    group.add(carGroup);
+    cars.push(carGroup);
+  }
+
+  for (let b = 0; b < 6; b++) {
+    const bogieGroup = new THREE.Group();
+    bogieGroup.rotation.order = 'YXZ';
+    for (let i = 0; i < proto.bogieStaticParts.length; i++) {
+      const part = proto.bogieStaticParts[i];
+      bogieGroup.add(new THREE.Mesh(part.geo, part.mat));
+    }
+    group.add(bogieGroup);
+    bogies.push(bogieGroup);
+  }
+
+  for (let g = 0; g < 2; g++) {
+    const gangGroup = new THREE.Group();
+    gangGroup.rotation.order = 'YXZ';
+    for (let i = 0; i < proto.gangwaySingleParts.length; i++) {
+      const part = proto.gangwaySingleParts[i];
+      gangGroup.add(new THREE.Mesh(part.geo, part.mat));
+    }
+    group.add(gangGroup);
+    gangways.push(gangGroup);
+  }
+
+  return {
+    group,
+    cars,
+    carDoors,
+    bogies,
+    gangways,
+    lastDoorOpen: -1,
+    beamOriginLocalX: proto.beamOriginLocalX,
+    beamOriginY: proto.beamOriginY,
+  };
+}
+
 function updateDoorSetMatrices(
   doors: TrainDoorSet,
   nearSlide: number,
@@ -1700,13 +1877,13 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
   const sharedMats: THREE.Material[] = [];
   const sharedTexs: THREE.Texture[] = [];
 
-  // Pool of 8 E-W green IRT trains + 6 45° diagonal Red Line trains + 4 Yellow Line hanging monorail trains
+  // Pool of 8 E-W green IRT trains + 6 45° diagonal Red Line trains + 6 Yellow Line hanging monorail trains
   const POOL_SIZE = 8;
   const DIAG_POOL_SIZE = 6;
-  const MONO_POOL_SIZE = 4;
+  const MONO_POOL_SIZE = 6;
   const pool: TrainPoolSlot[] = [];
   const redPool: TrainPoolSlot[] = [];
-  const monoPool: TrainPoolSlot[] = [];
+  const monoPool: MonorailPoolSlot[] = [];
   const headlightPool: ConeLightData[] = [];
   const redHeadlightPool: ConeLightData[] = [];
   const monoHeadlightPool: ConeLightData[] = [];
@@ -1768,11 +1945,52 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
 
   initPoolSlots(greenProto, POOL_SIZE, pool, headlightPool, 'sub_hl_', 0xffe4ad, true);
   initPoolSlots(redProto, DIAG_POOL_SIZE, redPool, redHeadlightPool, 'sub_red_hl_', 0xffdc9a, true);
-  initPoolSlots(monoProto, MONO_POOL_SIZE, monoPool, monoHeadlightPool, 'mono_hl_', 0xffe59e, false, 52, 2.8);
+
+  for (let i = 0; i < MONO_POOL_SIZE; i++) {
+    const slot = instantiateMonorailSlot(monoProto);
+    slot.group.visible = false;
+    rootGroup.add(slot.group);
+    monoPool.push(slot);
+    monoHeadlightPool.push({
+      id: `mono_hl_${i}`,
+      origin: new THREE.Vector3(),
+      direction: new THREE.Vector3(1, 0, 0),
+      cosInner,
+      cosOuter,
+      sinOuter,
+      range: 52,
+      color: 0xffe59e,
+      intensity: 2.8,
+      isUnderground: false,
+    });
+  }
 
   const rankedStations: Array<{ zone: SubwayStationZone; distSq: number }> = [];
   const _prevStateScratch: RideableTrainState = createEmptyTrainState();
   const _currStateScratch: RideableTrainState = createEmptyTrainState();
+  const _monoStateScratch: RideableTrainState = createEmptyTrainState();
+  const _monoCarPoseScratch: MonoCarPose = {
+    carX: 0,
+    carZ: 0,
+    fwdX: 1,
+    fwdZ: 0,
+    rightX: 0,
+    rightZ: 1,
+    yaw: 0,
+    rearBogieX: 0,
+    rearBogieZ: 0,
+    rearBogieYaw: 0,
+    frontBogieX: 0,
+    frontBogieZ: 0,
+    frontBogieYaw: 0,
+    curvature: 0,
+  };
+  const _monoCarEndX = [0, 0, 0];
+  const _monoCarEndZ = [0, 0, 0];
+  const _monoCarFwdX = [1, 1, 1];
+  const _monoCarFwdZ = [0, 0, 0];
+  const _monoCarYaw = [0, 0, 0];
+  const _monoCarBank = [0, 0, 0];
 
   const activeTrainWinds: SubwayTrainWind[] = [];
   const trainWindPool: SubwayTrainWind[] = Array.from({ length: 28 }, () => ({
@@ -2003,72 +2221,108 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
       }
     }
 
-    // 3. Elevated 45° Yellow Line Hanging Monorail Trains (overhead rail = MONO_RAIL_Y = 15.65, floor = 11.60)
+    // 3. Elevated 45° Yellow Line Hanging Monorail Trains + Harbor Turnaround Loop (overhead rail = MONO_RAIL_Y = 15.65, floor = 11.60)
     const playerU = playerPos.x * MONO_FWD_X + playerPos.z * MONO_FWD_Z;
     const playerV = playerPos.x * MONO_SIDE_X + playerPos.z * MONO_SIDE_Z;
-    if (Math.abs(playerV) <= 220 && playerU >= -280) {
-      const centerStIdx = Math.max(0, Math.round(playerU / MONO_STATION_SPACING));
-      const minStIdx = Math.max(0, centerStIdx - 1);
-      const maxStIdx = centerStIdx + 1;
-      for (let stIdx = minStIdx; stIdx <= maxStIdx; stIdx++) {
-        const stWorldU = stIdx * MONO_STATION_SPACING;
-        const stX = stWorldU * MONO_FWD_X;
-        const stZ = stWorldU * MONO_FWD_Z;
-        const dxSt = stX - playerPos.x;
-        const dzSt = stZ - playerPos.z;
-        const computeAudio = dxSt * dxSt + dzSt * dzSt <= 280 * 280;
+    if (Math.abs(playerV) <= 280 && playerU >= -340) {
+      const uRef = Math.max(0, playerU);
+      const tOutCenter = MONO_LOOP_HALF_TIME + (uRef / MONO_STATION_SPACING) * MONO_RUN_DUR;
+      const tInCenter = -MONO_LOOP_HALF_TIME - (uRef / MONO_STATION_SPACING) * MONO_RUN_DUR;
+      const winHalfT = 95.0;
+      const outMinId = Math.floor(
+        (elapsed + MONO_PHASE_OFFSET - (tOutCenter + winHalfT)) / MONO_HEADWAY
+      );
+      const outMaxId = Math.ceil(
+        (elapsed + MONO_PHASE_OFFSET - (tOutCenter - winHalfT)) / MONO_HEADWAY
+      );
+      const inMinId = Math.floor(
+        (elapsed + MONO_PHASE_OFFSET - (tInCenter + winHalfT)) / MONO_HEADWAY
+      );
+      const inMaxId = Math.ceil(
+        (elapsed + MONO_PHASE_OFFSET - (tInCenter - winHalfT)) / MONO_HEADWAY
+      );
 
-        for (let track = 0; track < 2; track++) {
-          const dirSign: 1 | -1 = track === 0 ? 1 : -1;
-          const phaseOffset =
-            track === 0 ? MONO_OUTBOUND_PHASE_OFFSET : MONO_INBOUND_PHASE_OFFSET;
-          const dirStationIdx = dirSign * stIdx;
-          const rawPhase = elapsed + phaseOffset - dirStationIdx * MONO_RUN_DUR;
-          const trainId = Math.floor(rawPhase / MONO_HEADWAY);
-          const cyclePos = rawPhase - trainId * MONO_HEADWAY;
-          if (cyclePos >= MONO_RUN_DUR) continue;
-
-          const uMono = cyclePos / MONO_RUN_DUR;
-          const evalRes = evalScheduleAtPhase(uMono, MONO_HALF_SPAN);
-          const phaseSeed = getTrainRockPhaseSeed('mono', 0, track as 0 | 1, trainId);
-          const shudder = evalTrainBrakeShudder(uMono, 0.34, MONO_RUN_DUR, phaseSeed);
-          const rock = evalTrainRocking(elapsed, evalRes.speedNorm, phaseSeed, shudder.rollRad);
-          const worldS = (evalRes.s + shudder.along) * dirSign;
-          const localV = track === 0 ? -MONO_TRACK_V : MONO_TRACK_V;
-
-          _trainPos.set(
-            stX + worldS * MONO_FWD_X + localV * MONO_SIDE_X,
-            MONO_RAIL_Y + shudder.y,
-            stZ + worldS * MONO_FWD_Z + localV * MONO_SIDE_Z
+      const processMonoTrain = (trainId: number) => {
+        const mState = evalMonoTrainById(0, trainId, elapsed, _monoStateScratch);
+        const dxM = mState.worldX - playerPos.x;
+        const dzM = mState.worldZ - playerPos.z;
+        if (dxM * dxM + dzM * dzM <= 320 * 320) {
+          _trainPos.set(mState.worldX, MONO_RAIL_Y + mState.shudderY, mState.worldZ);
+          recordTrainAudioAndWind(
+            mState.speedNorm,
+            1,
+            MONO_FLOOR_Y + 1.5,
+            mState.fwdX,
+            mState.fwdZ
           );
-
-          if (computeAudio) {
-            recordTrainAudioAndWind(
-              evalRes.speedNorm,
-              dirSign,
-              MONO_FLOOR_Y + 1.5,
-              MONO_FWD_X,
-              MONO_FWD_Z
-            );
-          }
-
-          if (monoSlotIdx >= MONO_POOL_SIZE) continue;
-          _trainSphere.center.set(_trainPos.x, MONO_FLOOR_Y + 1.8, _trainPos.z);
-          _trainSphere.radius = 48;
-          if (!frustum.intersectsSphere(_trainSphere)) continue;
-
-          const slot = monoPool[monoSlotIdx++];
-          slot.group.visible = true;
-          slot.group.position.copy(_trainPos);
-          slot.group.rotation.set(0, MONO_ROT_Y + (dirSign < 0 ? Math.PI : 0), 0);
-          const localRoll = rock.rollRad * 0.68 * dirSign;
-          slot.evenGroup.position.set(0, 0, 0);
-          slot.evenGroup.rotation.set(localRoll, 0, 0);
-          slot.oddGroup.position.set(0, 0, 0);
-          slot.oddGroup.rotation.set(-localRoll, 0, 0);
-          updateSlotDoors(slot, evalRes.doorOpen, false);
-          slot.group.updateMatrixWorld();
         }
+
+        if (monoSlotIdx >= MONO_POOL_SIZE) return;
+        _trainSphere.center.set(mState.worldX, MONO_FLOOR_Y + 1.8, mState.worldZ);
+        _trainSphere.radius = 28;
+        if (!frustum.intersectsSphere(_trainSphere)) return;
+
+        const slot = monoPool[monoSlotIdx++];
+        slot.group.visible = true;
+        const qEff = mState.q ?? 0;
+        const railY = MONO_RAIL_Y + mState.shudderY;
+        const speedMps = mState.speedNorm * MONO_MAX_SPEED;
+
+        for (let cIdx = 0; cIdx < 3; cIdx++) {
+          const offset = MONO_CAR_OFFSETS[cIdx];
+          const pose = evalMonoCarPoseOnTrack(qEff, offset, _monoCarPoseScratch);
+          const car = slot.cars[cIdx];
+          const carSign = cIdx % 2 === 0 ? 1 : -1;
+          const localRoll = mState.rollRad * carSign;
+          const carBank = evalMonoSmoothBank(qEff + offset, speedMps);
+          car.position.set(pose.carX, railY, pose.carZ);
+          car.rotation.set(carBank + localRoll, pose.yaw, 0);
+
+          const rearBogie = slot.bogies[cIdx * 2];
+          rearBogie.position.set(pose.rearBogieX, railY, pose.rearBogieZ);
+          rearBogie.rotation.set(0, pose.rearBogieYaw, 0);
+
+          const frontBogie = slot.bogies[cIdx * 2 + 1];
+          frontBogie.position.set(pose.frontBogieX, railY, pose.frontBogieZ);
+          frontBogie.rotation.set(0, pose.frontBogieYaw, 0);
+
+          _monoCarEndX[cIdx] = pose.carX;
+          _monoCarEndZ[cIdx] = pose.carZ;
+          _monoCarFwdX[cIdx] = pose.fwdX;
+          _monoCarFwdZ[cIdx] = pose.fwdZ;
+          _monoCarYaw[cIdx] = pose.yaw;
+          _monoCarBank[cIdx] = carBank;
+        }
+
+        for (let gIdx = 0; gIdx < 2; gIdx++) {
+          const gang = slot.gangways[gIdx];
+          const ax = _monoCarEndX[gIdx] + _monoCarFwdX[gIdx] * 5.13;
+          const az = _monoCarEndZ[gIdx] + _monoCarFwdZ[gIdx] * 5.13;
+          const bx = _monoCarEndX[gIdx + 1] - _monoCarFwdX[gIdx + 1] * 5.13;
+          const bz = _monoCarEndZ[gIdx + 1] - _monoCarFwdZ[gIdx + 1] * 5.13;
+          const gdx = bx - ax;
+          const gdz = bz - az;
+          const gYaw = gdx * gdx + gdz * gdz > 1e-6 ? Math.atan2(-gdz, gdx) : _monoCarYaw[gIdx];
+          gang.position.set(0.5 * (ax + bx), railY, 0.5 * (az + bz));
+          gang.rotation.set(0.5 * (_monoCarBank[gIdx] + _monoCarBank[gIdx + 1]), gYaw, 0);
+        }
+
+        if (Math.abs(slot.lastDoorOpen - mState.doorOpen) >= 0.0005) {
+          slot.lastDoorOpen = mState.doorOpen;
+          const slide = mState.doorOpen * 0.64;
+          for (let cIdx = 0; cIdx < 3; cIdx++) {
+            updateDoorSetMatrices(slot.carDoors[cIdx], slide, 0);
+          }
+        }
+        slot.group.updateMatrixWorld();
+      };
+
+      for (let id = outMinId; id <= outMaxId; id++) {
+        processMonoTrain(id);
+      }
+      for (let id = inMinId; id <= inMaxId; id++) {
+        if (id >= outMinId && id <= outMaxId) continue;
+        processMonoTrain(id);
       }
     }
 
@@ -2103,11 +2357,30 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     }
   };
 
+  const pushMonoHeadlights = (out: ConeLightData[]) => {
+    for (let i = 0; i < monoPool.length; i++) {
+      const slot = monoPool[i];
+      if (!slot.group.visible) continue;
+      const cabGroup = slot.cars[2];
+      const m = cabGroup.matrixWorld.elements;
+      const bx = slot.beamOriginLocalX;
+      const by = slot.beamOriginY;
+      const hl = monoHeadlightPool[i];
+      hl.origin.set(
+        m[0] * bx + m[4] * by + m[12],
+        m[1] * bx + m[5] * by + m[13],
+        m[2] * bx + m[6] * by + m[14]
+      );
+      hl.direction.set(m[0], m[1], m[2]).normalize();
+      out.push(hl);
+    }
+  };
+
   const getHeadlights = (out: ConeLightData[]): void => {
     out.length = 0;
     pushPoolHeadlights(pool, headlightPool, out);
     pushPoolHeadlights(redPool, redHeadlightPool, out);
-    pushPoolHeadlights(monoPool, monoHeadlightPool, out);
+    pushMonoHeadlights(out);
   };
 
   const getLocalTrainStateById = (
@@ -2172,18 +2445,17 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
       const stationIdx = Math.round(uWorld / MONO_STATION_SPACING);
       if (stationIdx < 0) return null;
 
-      const dirSign: 1 | -1 = track === 0 ? 1 : -1;
-      const phaseOffset =
-        track === 0 ? MONO_OUTBOUND_PHASE_OFFSET : MONO_INBOUND_PHASE_OFFSET;
-      const dirStationIdx = dirSign * stationIdx;
-      const rawPhase = elapsed + phaseOffset - dirStationIdx * MONO_RUN_DUR;
-      const trainId = Math.floor(rawPhase / MONO_HEADWAY);
-      const cyclePos = rawPhase - trainId * MONO_HEADWAY;
-      if (cyclePos >= MONO_RUN_DUR) return null;
+      const tTarget =
+        track === 0
+          ? MONO_LOOP_HALF_TIME + stationIdx * MONO_RUN_DUR
+          : -MONO_LOOP_HALF_TIME - stationIdx * MONO_RUN_DUR;
+      const trainId = Math.round((elapsed + MONO_PHASE_OFFSET - tTarget) / MONO_HEADWAY);
 
       const state = evalMonoTrainById(track, trainId, elapsed, out);
-      const alongDiff = (px - state.worldX) * MONO_FWD_X + (pz - state.worldZ) * MONO_FWD_Z;
-      if (Math.abs(alongDiff) <= 17.5) {
+      if (state.track !== track) return null;
+      const alongDiff = (px - state.worldX) * state.fwdX + (pz - state.worldZ) * state.fwdZ;
+      const latDiff = (px - state.worldX) * state.sideX + (pz - state.worldZ) * state.sideZ;
+      if (Math.abs(alongDiff) <= 17.5 && Math.abs(latDiff) <= 3.1) {
         return state;
       }
       return null;
@@ -2471,14 +2743,162 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
       appendSlot(redPool[rIdx], `sub_red_hl_${rIdx}`, SUBWAY_CAR_OFFSETS, occluderTemplates, 0, 2.2);
     }
     for (let mIdx = 0; mIdx < MONO_POOL_SIZE; mIdx++) {
-      appendSlot(
-        monoPool[mIdx],
-        `mono_hl_${mIdx}`,
-        MONO_CAR_OFFSETS,
-        monoOccluderTemplates,
-        MONO_DOOR_Y_OFFSET,
-        -2.2
-      );
+      const slot = monoPool[mIdx];
+      if (!slot.group.visible || cone.id === `mono_hl_${mIdx}`) continue;
+
+      const midM = slot.cars[1].matrixWorld.elements;
+      if (!sphereIntersectsCone(midM[12], midM[13] - 2.2, midM[14], 22.0, cone)) continue;
+
+      for (let cIdx = 0; cIdx < slot.cars.length; cIdx++) {
+        const carGroupMat = slot.cars[cIdx].matrixWorld;
+        const cm = carGroupMat.elements;
+        const fwdX = cm[0];
+        const fwdZ = cm[2];
+        const sideX = cm[8];
+        const sideZ = cm[10];
+        const carWx = cm[12];
+        const carWy = cm[13];
+        const carWz = cm[14];
+        if (!sphereIntersectsCone(carWx, carWy - 2.2, carWz, 6.8, cone)) continue;
+
+        let buf = getBuffer(ptr + monoOccluderTemplates.carShell.maxOutputTriangles * 9);
+        ptr = extrudePerspectiveIntoBuffer(
+          monoOccluderTemplates.carShell,
+          carGroupMat,
+          cone.origin,
+          extrudeDist,
+          bias,
+          buf,
+          ptr
+        );
+
+        if (cIdx === 0) {
+          buf = getBuffer(ptr + monoOccluderTemplates.rearCab.maxOutputTriangles * 9);
+          ptr = extrudePerspectiveIntoBuffer(
+            monoOccluderTemplates.rearCab,
+            carGroupMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        } else if (cIdx === slot.cars.length - 1) {
+          buf = getBuffer(ptr + monoOccluderTemplates.frontCab.maxOutputTriangles * 9);
+          ptr = extrudePerspectiveIntoBuffer(
+            monoOccluderTemplates.frontCab,
+            carGroupMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+
+        buf = getBuffer(ptr + monoOccluderTemplates.closedDoorsPlusZ.maxOutputTriangles * 9);
+        ptr = extrudePerspectiveIntoBuffer(
+          monoOccluderTemplates.closedDoorsPlusZ,
+          carGroupMat,
+          cone.origin,
+          extrudeDist,
+          bias,
+          buf,
+          ptr
+        );
+
+        if (slot.lastDoorOpen <= 0.02) {
+          buf = getBuffer(ptr + monoOccluderTemplates.closedDoorsMinusZ.maxOutputTriangles * 9);
+          ptr = extrudePerspectiveIntoBuffer(
+            monoOccluderTemplates.closedDoorsMinusZ,
+            carGroupMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        } else {
+          const doorZ = -1.48;
+          const slide = slot.lastDoorOpen * 0.64;
+          for (let d = 0; d < SUBWAY_DOOR_XS.length; d++) {
+            const dx = SUBWAY_DOOR_XS[d];
+            if (
+              !sphereIntersectsCone(
+                carWx + fwdX * dx + sideX * doorZ,
+                carWy + 2.15 + MONO_DOOR_Y_OFFSET,
+                carWz + fwdZ * dx + sideZ * doorZ,
+                1.85,
+                cone
+              )
+            ) {
+              continue;
+            }
+            for (const leafSign of [-1, 1]) {
+              const lx = dx + leafSign * (0.33 + slide);
+
+              _occScaleMat.makeScale(0.65, 0.68, 0.06);
+              _occScaleMat.setPosition(lx, 1.35 + MONO_DOOR_Y_OFFSET, doorZ);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
+              buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+              ptr = extrudePerspectiveIntoBuffer(
+                UNIT_BOX_OCCLUDER,
+                _occWorldMat,
+                cone.origin,
+                extrudeDist,
+                bias,
+                buf,
+                ptr
+              );
+
+              _occScaleMat.makeScale(0.16, 1.42, 0.06);
+              _occScaleMat.setPosition(lx - leafSign * 0.245, 2.38 + MONO_DOOR_Y_OFFSET, doorZ);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
+              buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+              ptr = extrudePerspectiveIntoBuffer(
+                UNIT_BOX_OCCLUDER,
+                _occWorldMat,
+                cone.origin,
+                extrudeDist,
+                bias,
+                buf,
+                ptr
+              );
+
+              _occScaleMat.setPosition(lx + leafSign * 0.245, 2.38 + MONO_DOOR_Y_OFFSET, doorZ);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
+              buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+              ptr = extrudePerspectiveIntoBuffer(
+                UNIT_BOX_OCCLUDER,
+                _occWorldMat,
+                cone.origin,
+                extrudeDist,
+                bias,
+                buf,
+                ptr
+              );
+            }
+          }
+        }
+      }
+
+      for (let g = 0; g < slot.gangways.length; g++) {
+        const gMat = slot.gangways[g].matrixWorld;
+        const gm = gMat.elements;
+        if (!sphereIntersectsCone(gm[12], gm[13] + 2.1 + MONO_DOOR_Y_OFFSET, gm[14], 2.2, cone)) {
+          continue;
+        }
+        const buf = getBuffer(ptr + monoOccluderTemplates.gangway.maxOutputTriangles * 9);
+        ptr = extrudePerspectiveIntoBuffer(
+          monoOccluderTemplates.gangway,
+          gMat,
+          cone.origin,
+          extrudeDist,
+          bias,
+          buf,
+          ptr
+        );
+      }
     }
     return ptr;
   };
@@ -2687,13 +3107,164 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     if (cameraPos.y <= 3.5) {
       appendDirPool(pool, POOL_SIZE, SUBWAY_CAR_OFFSETS, occluderTemplates, 0);
     }
-    appendDirPool(
-      monoPool,
-      MONO_POOL_SIZE,
-      MONO_CAR_OFFSETS,
-      monoOccluderTemplates,
-      MONO_DOOR_Y_OFFSET
-    );
+
+    for (let mIdx = 0; mIdx < MONO_POOL_SIZE; mIdx++) {
+      const slot = monoPool[mIdx];
+      if (!slot.group.visible) continue;
+
+      const midE = slot.cars[1].matrixWorld.elements;
+      const tdx = midE[12] - cameraPos.x;
+      const tdz = midE[14] - cameraPos.z;
+      if (tdx * tdx + tdz * tdz > (115 + 25) * (115 + 25)) continue;
+
+      for (let cIdx = 0; cIdx < slot.cars.length; cIdx++) {
+        const carGroupMat = slot.cars[cIdx].matrixWorld;
+        const cm = carGroupMat.elements;
+        const cdx = cm[12] - cameraPos.x;
+        const cdz = cm[14] - cameraPos.z;
+        if (cdx * cdx + cdz * cdz > maxDistSq) continue;
+
+        let buf = getBuffer(ptr + monoOccluderTemplates.carShell.maxOutputTriangles * 9);
+        ptr = extrudeTemplateIntoBuffer(
+          monoOccluderTemplates.carShell,
+          carGroupMat,
+          lightDir,
+          extrudeDist,
+          bias,
+          buf,
+          ptr
+        );
+
+        if (cIdx === 0) {
+          buf = getBuffer(ptr + monoOccluderTemplates.rearCab.maxOutputTriangles * 9);
+          ptr = extrudeTemplateIntoBuffer(
+            monoOccluderTemplates.rearCab,
+            carGroupMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        } else if (cIdx === slot.cars.length - 1) {
+          buf = getBuffer(ptr + monoOccluderTemplates.frontCab.maxOutputTriangles * 9);
+          ptr = extrudeTemplateIntoBuffer(
+            monoOccluderTemplates.frontCab,
+            carGroupMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+
+        buf = getBuffer(ptr + monoOccluderTemplates.closedDoorsPlusZ.maxOutputTriangles * 9);
+        ptr = extrudeTemplateIntoBuffer(
+          monoOccluderTemplates.closedDoorsPlusZ,
+          carGroupMat,
+          lightDir,
+          extrudeDist,
+          bias,
+          buf,
+          ptr
+        );
+
+        if (slot.lastDoorOpen <= 0.02) {
+          buf = getBuffer(ptr + monoOccluderTemplates.closedDoorsMinusZ.maxOutputTriangles * 9);
+          ptr = extrudeTemplateIntoBuffer(
+            monoOccluderTemplates.closedDoorsMinusZ,
+            carGroupMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        } else {
+          const slide = slot.lastDoorOpen * 0.64;
+          for (let d = 0; d < SUBWAY_DOOR_XS.length; d++) {
+            const dx = SUBWAY_DOOR_XS[d];
+            for (const leafSign of [-1, 1]) {
+              const lx = dx + leafSign * (0.33 + slide);
+
+              _occScaleMat.makeScale(0.65, 0.67, 0.03);
+              _occScaleMat.setPosition(lx, 1.355 + MONO_DOOR_Y_OFFSET, -1.48);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
+              buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+              ptr = extrudeTemplateIntoBuffer(
+                UNIT_BOX_OCCLUDER,
+                _occWorldMat,
+                lightDir,
+                extrudeDist,
+                bias,
+                buf,
+                ptr
+              );
+
+              _occScaleMat.makeScale(0.65, 0.21, 0.03);
+              _occScaleMat.setPosition(lx, 3.175 + MONO_DOOR_Y_OFFSET, -1.48);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
+              buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+              ptr = extrudeTemplateIntoBuffer(
+                UNIT_BOX_OCCLUDER,
+                _occWorldMat,
+                lightDir,
+                extrudeDist,
+                bias,
+                buf,
+                ptr
+              );
+
+              _occScaleMat.makeScale(0.155, 1.38, 0.03);
+              _occScaleMat.setPosition(lx - leafSign * 0.2475, 2.38 + MONO_DOOR_Y_OFFSET, -1.48);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
+              buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+              ptr = extrudeTemplateIntoBuffer(
+                UNIT_BOX_OCCLUDER,
+                _occWorldMat,
+                lightDir,
+                extrudeDist,
+                bias,
+                buf,
+                ptr
+              );
+
+              _occScaleMat.setPosition(lx + leafSign * 0.2475, 2.38 + MONO_DOOR_Y_OFFSET, -1.48);
+              _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
+              buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+              ptr = extrudeTemplateIntoBuffer(
+                UNIT_BOX_OCCLUDER,
+                _occWorldMat,
+                lightDir,
+                extrudeDist,
+                bias,
+                buf,
+                ptr
+              );
+            }
+          }
+        }
+      }
+
+      for (let g = 0; g < slot.gangways.length; g++) {
+        const gMat = slot.gangways[g].matrixWorld;
+        const gm = gMat.elements;
+        const gdx = gm[12] - cameraPos.x;
+        const gdz = gm[14] - cameraPos.z;
+        if (gdx * gdx + gdz * gdz > maxDistSq) continue;
+        const buf = getBuffer(ptr + monoOccluderTemplates.gangway.maxOutputTriangles * 9);
+        ptr = extrudeTemplateIntoBuffer(
+          monoOccluderTemplates.gangway,
+          gMat,
+          lightDir,
+          extrudeDist,
+          bias,
+          buf,
+          ptr
+        );
+      }
+    }
     return ptr;
   };
 

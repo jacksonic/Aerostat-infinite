@@ -36,11 +36,11 @@ export function isDiagonalRedLineTerminusStub(bx: number, bz: number): boolean {
   return bx === 1 && bz === 1;
 }
 
-// 45° SW–NE Yellow Line 1903 Hanging Monorail constants (along x = -z, bx === -bz, 90° to Red Line)
+// 45° SW–NE Yellow Line 1930s Hanging Monorail constants (along x = -z, bx === -bz, 90° to Red Line)
 export const MONO_ROT_Y = Math.PI / 4; // +u = (+SQRT1_2, 0, -SQRT1_2) NE, +v = (+SQRT1_2, 0, +SQRT1_2) SE
 export const MONO_FLOOR_Y = 11.6; // Walkable suspended car floor & open gallery platform
 export const MONO_RAIL_Y = 15.65; // Overhead running rail & pendulum rocking pivot
-export const MONO_TRUSS_TOP_Y = 17.35; // Top of riveted 1903 steel truss guideway (< Union nave 18.6)
+export const MONO_TRUSS_TOP_Y = 17.35; // Top of riveted 1930s steel truss guideway (< Union nave 18.6)
 export const MONO_TRACK_V = 2.55; // Track 0 NW (NE-bound) at -2.55, Track 1 SE (SW-bound) at +2.55
 export const MONO_PLAT_INNER_V = 4.02;
 export const MONO_PLAT_OUTER_V = 7.50;
@@ -50,6 +50,114 @@ export const MONO_TUNNEL_MAX_Y = 17.75;
 export const MONO_TUNNEL_HALF_V = 4.65;
 export const MONO_HALF_SPAN_U = (GRID_STEP / 2) * Math.SQRT2; // 49.497474683m per diagonal block
 export const MONO_STATION_SPACING = GRID_STEP * 4 * Math.SQRT2; // 395.979797464m station-to-station
+
+export const MONO_BOGIE_HALF_BASE = 3.40;
+export const MONO_LOOP_JOIN_U = -160.0; // 11.5m past seawall (u = -148.49), over open water
+export const MONO_LOOP_FILLET_R = 24.0;
+export const MONO_LOOP_RADIUS = 30.0; // 60m diameter turnaround loop over harbor ocean
+export const MONO_LOOP_ALPHA = Math.acos(
+  (MONO_TRACK_V + MONO_LOOP_FILLET_R) / (MONO_LOOP_RADIUS + MONO_LOOP_FILLET_R)
+);
+export const MONO_LOOP_CENTER_U =
+  MONO_LOOP_JOIN_U - (MONO_LOOP_RADIUS + MONO_LOOP_FILLET_R) * Math.sin(MONO_LOOP_ALPHA);
+export const MONO_LOOP_ARC1_LEN = MONO_LOOP_FILLET_R * MONO_LOOP_ALPHA;
+export const MONO_LOOP_ARC2_LEN = MONO_LOOP_RADIUS * (Math.PI + 2 * MONO_LOOP_ALPHA);
+export const MONO_LOOP_LEN = 2 * MONO_LOOP_ARC1_LEN + MONO_LOOP_ARC2_LEN;
+export const MONO_UNION_Q = Math.abs(MONO_LOOP_JOIN_U) + MONO_LOOP_LEN * 0.5;
+
+export interface MonoTrackPoint {
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+  u: number;
+  v: number;
+  tu: number;
+  tv: number;
+  curvature: number;
+}
+
+/**
+ * Evaluates exact C1-continuous world position, tangent, (u,v) track coordinates,
+ * and signed curvature along the continuous Yellow Line (Inbound SE -> Ocean Loop -> Outbound NE).
+ * q = 0 sits at the SW ocean loop apex; q = -MONO_UNION_Q at Union SE; q = +MONO_UNION_Q at Union NW.
+ */
+export function evalMonoTrackPoint(
+  q: number,
+  out: MonoTrackPoint = {
+    x: 0,
+    z: 0,
+    tx: 0,
+    tz: 0,
+    u: 0,
+    v: 0,
+    tu: 0,
+    tv: 0,
+    curvature: 0,
+  }
+): MonoTrackPoint {
+  const halfLoop = MONO_LOOP_LEN * 0.5;
+  const halfArc2 = MONO_LOOP_ARC2_LEN * 0.5;
+
+  let u: number;
+  let v: number;
+  let tu: number;
+  let tv: number;
+  let curvature: number;
+
+  if (q <= -halfLoop) {
+    u = MONO_LOOP_JOIN_U + (-halfLoop - q);
+    v = MONO_TRACK_V;
+    tu = -1;
+    tv = 0;
+    curvature = 0;
+  } else if (q < -halfArc2) {
+    const s = q + halfLoop;
+    const theta = s / MONO_LOOP_FILLET_R;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    u = MONO_LOOP_JOIN_U - MONO_LOOP_FILLET_R * sinT;
+    v = MONO_TRACK_V + MONO_LOOP_FILLET_R - MONO_LOOP_FILLET_R * cosT;
+    tu = -cosT;
+    tv = sinT;
+    curvature = 1 / MONO_LOOP_FILLET_R;
+  } else if (q <= halfArc2) {
+    const phi = Math.PI + q / MONO_LOOP_RADIUS;
+    const cosP = Math.cos(phi);
+    const sinP = Math.sin(phi);
+    u = MONO_LOOP_CENTER_U + MONO_LOOP_RADIUS * cosP;
+    v = MONO_LOOP_RADIUS * sinP;
+    tu = -sinP;
+    tv = cosP;
+    curvature = -1 / MONO_LOOP_RADIUS;
+  } else if (q < halfLoop) {
+    const beta = (halfLoop - q) / MONO_LOOP_FILLET_R;
+    const cosB = Math.cos(beta);
+    const sinB = Math.sin(beta);
+    u = MONO_LOOP_JOIN_U - MONO_LOOP_FILLET_R * sinB;
+    v = -(MONO_TRACK_V + MONO_LOOP_FILLET_R) + MONO_LOOP_FILLET_R * cosB;
+    tu = cosB;
+    tv = sinB;
+    curvature = 1 / MONO_LOOP_FILLET_R;
+  } else {
+    u = MONO_LOOP_JOIN_U + (q - halfLoop);
+    v = -MONO_TRACK_V;
+    tu = 1;
+    tv = 0;
+    curvature = 0;
+  }
+
+  out.u = u;
+  out.v = v;
+  out.tu = tu;
+  out.tv = tv;
+  out.curvature = curvature;
+  out.x = (u + v) * Math.SQRT1_2;
+  out.z = (-u + v) * Math.SQRT1_2;
+  out.tx = (tu + tv) * Math.SQRT1_2;
+  out.tz = (-tu + tv) * Math.SQRT1_2;
+  return out;
+}
 
 export function isYellowMonorailBlock(bx: number, bz: number): boolean {
   return bx === -bz && bx >= -2;

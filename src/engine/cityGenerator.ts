@@ -573,7 +573,7 @@ export function createCityGenerator(
   const isNearMonorail = (x: number, z: number): boolean => {
     const u = (x - z) * Math.SQRT1_2;
     const v = (x + z) * Math.SQRT1_2;
-    return Math.abs(v) < 115 && u > -260;
+    return Math.abs(v) < 115 && u > -290;
   };
 
   const cullBlocks = (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed = 0) => {

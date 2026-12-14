@@ -46,11 +46,11 @@ export function getHarborPierLayout(seed: number, bx: number): HarborPierLayout 
   const h = hashCoords(seed, bx, 1, 881);
   const h2 = hashCoords(seed, bx, 1, 1453);
 
-  // Showcase variety right beside Pier 54 (bx = -2, -1, +1, +2, +3); ~1/3 cargo ships across the infinite harbor
+  // Showcase variety right beside Pier 54 (bx = -3, -1, +1, +2, +3); keep bx = -2 open for the monorail harbor loop
   let hasCargoShip: boolean;
-  if (bx === 1 || bx === -2 || bx === 3) {
+  if (bx === 1 || bx === -3 || bx === 3) {
     hasCargoShip = true;
-  } else if (bx === -1 || bx === 2) {
+  } else if (bx === -1 || bx === -2 || bx === 2) {
     hasCargoShip = false;
   } else {
     hasCargoShip = h % 3 === 0;
@@ -63,14 +63,14 @@ export function getHarborPierLayout(seed: number, bx: number): HarborPierLayout 
   else if (bx === -2) rowboatCount = 2;
   else rowboatCount = (((h >>> 3) % 3) as 0 | 1 | 2);
 
-  // Keep cargo ships comfortably away from Titanic (west of bx=0) and Pier 54 (east of bx=0)
+  // Keep cargo ships comfortably away from Titanic (west of bx=0), Pier 54 (east of bx=0), and ocean loop (west of bx=-3 pier)
   const shipSide: -1 | 1 =
-    bx === -1 ? -1 : bx === 1 ? 1 : ((h >>> 6) & 1) === 0 ? 1 : -1;
+    bx === -1 || bx === -3 ? -1 : bx === 1 ? 1 : ((h >>> 6) & 1) === 0 ? 1 : -1;
 
   // Ship size varies continuously from compact coastal freighter (56m x 13.4m) to heavy ocean freighter (94m x 17.6m)
   let shipSizeT: number;
   if (bx === 1) shipSizeT = 0.48; // Medium Atlantic freighter right beside Pier 54
-  else if (bx === -2) shipSizeT = 0.92; // Large heavy ocean freighter
+  else if (bx === -3) shipSizeT = 0.92; // Large heavy ocean freighter safely west of loop
   else if (bx === 3) shipSizeT = 0.08; // Compact coastal tramp steamer
   else shipSizeT = ((h2 % 1000) / 1000);
 
@@ -80,12 +80,17 @@ export function getHarborPierLayout(seed: number, bx: number): HarborPierLayout 
 
   const pierWidth = hasCargoShip
     ? THREE.MathUtils.lerp(11.6, 13.0, shipSizeT)
-    : 10.6 + ((h >>> 8) % 5) * 0.65;
+    : bx === -2
+      ? 10.6
+      : 10.6 + ((h >>> 8) % 5) * 0.65;
 
   // Bias pier opposite the docked cargo ship so the combined pier+ship footprint stays well inside [-35, +35]
   let pierCenterX: number;
   if (hasCargoShip) {
     pierCenterX = -shipSide * 9.5;
+  } else if (bx === -2) {
+    // Low wooden rowboat pier extending neatly under NE arc into center of the 60m ocean loop
+    pierCenterX = -12.0;
   } else {
     const offsets = [-10.0, -4.5, 4.5, 9.5];
     pierCenterX = offsets[(h >>> 10) % offsets.length];
@@ -98,6 +103,7 @@ export function getHarborPierLayout(seed: number, bx: number): HarborPierLayout 
     pierLength = Math.round(shipLen + 20.0 + ((h2 >>> 8) % 12));
   } else {
     if (bx === -1) pierLength = 64.0;
+    else if (bx === -2) pierLength = 44.0;
     else if (bx === 2) pierLength = 42.0;
     else pierLength = 38.0 + ((h >>> 12) % 57);
   }
