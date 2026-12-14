@@ -1917,10 +1917,10 @@ export function createUnionSubwayVaultGenerator(
       });
     }
 
-    // E-W & 45° Tunnel Sconce Light Anchors
+    // E-W & 45° Tunnel Sconce Light Anchors (no baked cones in approach tunnels -> full warm wall light)
     for (const side of [-1, 1]) {
       for (const wz of [4.24, 14.56]) {
-        pushLightAnchor(lightAnchors, cx, cz, rotSteps, side * 30.0, -2.86, wz, 0xffb866, 10, 20, 1.45, rng() * 6.28, true, undefined, true);
+        pushLightAnchor(lightAnchors, cx, cz, rotSteps, side * 30.0, -2.86, wz, 0xffb866, 9.5, 22, 1.45, rng() * 6.28, true, undefined, false);
       }
       for (const su of [32, 44]) {
         for (const sv of [-8.55, 8.55]) {
@@ -1928,12 +1928,12 @@ export function createUnionSubwayVaultGenerator(
           lightAnchors.push({
             worldPos: new THREE.Vector3(wx, -12.86, wz),
             color: 0xffb866,
-            baseIntensity: 11,
-            distance: 20,
+            baseIntensity: 10.5,
+            distance: 22,
             decay: 1.45,
             phase: rng() * Math.PI * 2,
             isUnderground: true,
-            hasConeShadow: true,
+            hasConeShadow: false,
           });
         }
       }

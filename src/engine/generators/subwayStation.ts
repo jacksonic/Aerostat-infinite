@@ -3764,13 +3764,13 @@ export function createSubwayStationGenerator(
           -2.86,
           wz,
           0xffb866,
-          10,
-          20,
+          9.5,
+          22,
           1.45,
           rng() * Math.PI * 2,
           true,
           undefined,
-          true
+          false
         );
       }
     }
@@ -3820,12 +3820,12 @@ export function createSubwayStationGenerator(
         rec.lightAnchors.push({
           worldPos: new THREE.Vector3(wx, -12.86, wz),
           color: 0xffb866,
-          baseIntensity: 11,
-          distance: 21,
+          baseIntensity: 10.5,
+          distance: 22,
           decay: 1.45,
           phase: rng() * Math.PI * 2,
           isUnderground: true,
-          hasConeShadow: true,
+          hasConeShadow: false,
         });
       }
     }
