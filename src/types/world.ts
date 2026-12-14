@@ -156,6 +156,14 @@ export interface RomanGardenZone {
   hasSubwayTracks: boolean;
   hasNSTunnel: boolean;
   hasNorthPedTunnel: boolean;
+  mergeNorth: boolean;
+  mergeSouth: boolean;
+  mergeEast: boolean;
+  mergeWest: boolean;
+  mergeNW: boolean;
+  mergeNE: boolean;
+  mergeSW: boolean;
+  mergeSE: boolean;
   floors: HotelFloorSlab[];
   stairs: HotelStairFlight[];
 }

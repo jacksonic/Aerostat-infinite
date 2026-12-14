@@ -16,7 +16,13 @@ import { DynamicHotelDoorState } from './shadowVolumes';
 import { createDistrictGenerator } from './generators/district';
 import { createHotelGenerator } from './generators/hotel';
 import { createPlazaGenerator } from './generators/plaza';
-import { createRomanGardenGenerator } from './generators/romanGarden';
+import {
+  GARDEN_BASIN_HALF,
+  RomanGardenNeighbors,
+  createRomanGardenGenerator,
+  getRomanGardenSurfaceY,
+  isLocalInRomanGardenBasin,
+} from './generators/romanGarden';
 import {
   BLOCK_SIZE,
   GRID_STEP,
@@ -92,7 +98,7 @@ export function createCityGenerator(
   const subway = createSubwayStationGenerator(builderCtx, streetProps);
   const hotel = createHotelGenerator(builderCtx, streetProps, subway);
   const plaza = createPlazaGenerator(builderCtx, streetProps, subway);
-  const romanGarden = createRomanGardenGenerator(builderCtx, streetProps, subway);
+  const romanGarden = createRomanGardenGenerator(builderCtx, streetProps);
   const district = createDistrictGenerator(builderCtx, streetProps, subway);
   const waterfront = createWaterfrontGenerator(builderCtx, streetProps, subway);
 
@@ -189,17 +195,45 @@ export function createCityGenerator(
     }
   };
 
+  function classifyBlockKind(
+    bx: number,
+    bz: number
+  ): 'ocean' | 'waterfront' | 'hotel' | 'district' | 'plaza' | 'garden' {
+    if (bz >= OCEAN_START_BZ) return 'ocean';
+    if (bz === WATERFRONT_BZ) return 'waterfront';
+    if (bx === 0 && bz === -1) return 'hotel';
+    if (bx === 0 && bz === 0) return 'plaza';
+    if ((bx === 1 && bz === 0) || (bx === 1 && bz === -1) || (bx === 2 && bz === -1)) {
+      return 'garden';
+    }
+    const kindRng = mulberry32(hashCoords(seed, bx, bz));
+    const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
+    if (isSubwayGrid) {
+      return kindRng() < 0.55 ? 'plaza' : 'district';
+    }
+    const roll = kindRng();
+    if (roll < 0.35) return 'hotel';
+    if (roll < 0.6) return 'garden';
+    if (roll < 0.72) return 'plaza';
+    return 'district';
+  }
+
+  function isGardenBlock(bx: number, bz: number): boolean {
+    return classifyBlockKind(bx, bz) === 'garden';
+  }
+
   function createBlock(bx: number, bz: number): CityBlockRecord {
     const key = `${bx},${bz}`;
     const rng = mulberry32(hashCoords(seed, bx, bz));
     const cx = bx * GRID_STEP;
     const cz = bz * GRID_STEP;
 
-    if (bz >= OCEAN_START_BZ) {
+    const kind = classifyBlockKind(bx, bz);
+    if (kind === 'ocean') {
       return buildOceanBlock(bx, bz, cx, cz, key);
     }
 
-    if (bz === WATERFRONT_BZ) {
+    if (kind === 'waterfront') {
       const hasSouthSubwayEntry = bx % 2 === 0;
       const rec = buildWaterfrontTerminalBlock(
         bx,
@@ -216,28 +250,37 @@ export function createCityGenerator(
       return rec;
     }
 
+    // Consume first roll on random blocks to keep downstream building RNG sequences consistent
+    const isFixedBlock =
+      (bx === 0 && bz === -1) ||
+      (bx === 0 && bz === 0) ||
+      (bx === 1 && bz === 0) ||
+      (bx === 1 && bz === -1) ||
+      (bx === 2 && bz === -1);
+    if (!isFixedBlock) {
+      rng();
+    }
+
     const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
     const isEWTrackBlock = bx % 2 !== 0 && bz % 2 === 0;
     const isNSConnector = bx % 2 === 0 && bz % 2 !== 0;
     const hasSouthSubwayEntry = bx % 2 === 0 && (bz - 1) % 2 === 0;
-    let kind: 'hotel' | 'district' | 'plaza' | 'garden';
-    if (bx === 0 && bz === -1) {
-      kind = 'hotel';
-    } else if (bx === 0 && bz === 0) {
-      kind = 'plaza';
-    } else if ((bx === 1 && bz === 0) || (bx === 2 && bz === -1)) {
-      kind = 'garden';
-    } else if (isSubwayGrid) {
-      kind = rng() < 0.55 ? 'plaza' : 'district';
-    } else {
-      const roll = rng();
-      if (roll < 0.36) kind = 'hotel';
-      else if (roll < 0.58) kind = 'garden';
-      else if (roll < 0.70) kind = 'plaza';
-      else kind = 'district';
-    }
 
     if (kind === 'garden') {
+      const north = isGardenBlock(bx, bz - 1);
+      const south = isGardenBlock(bx, bz + 1);
+      const east = isGardenBlock(bx + 1, bz);
+      const west = isGardenBlock(bx - 1, bz);
+      const neighbors: RomanGardenNeighbors = {
+        north,
+        south,
+        east,
+        west,
+        nw: north && west && isGardenBlock(bx - 1, bz - 1),
+        ne: north && east && isGardenBlock(bx + 1, bz - 1),
+        sw: south && west && isGardenBlock(bx - 1, bz + 1),
+        se: south && east && isGardenBlock(bx + 1, bz + 1),
+      };
       return buildRomanGardenBlock(
         bx,
         bz,
@@ -247,7 +290,8 @@ export function createCityGenerator(
         key,
         isEWTrackBlock,
         isNSConnector,
-        hasSouthSubwayEntry
+        hasSouthSubwayEntry,
+        neighbors
       );
     }
 
@@ -348,16 +392,7 @@ export function createCityGenerator(
     const rec = activeBlocks.get(`${bx},${bz}`);
     if (rec?.romanGarden) {
       const rg = rec.romanGarden;
-      const lx = x - rg.worldX;
-      const lz = z - rg.worldZ;
-      if (
-        lx >= rg.basinMinX &&
-        lx <= rg.basinMaxX &&
-        lz >= rg.basinMinZ &&
-        lz <= rg.basinMaxZ
-      ) {
-        return true;
-      }
+      return isLocalInRomanGardenBasin(rg, x - rg.worldX, z - rg.worldZ, 0.05);
     }
     return false;
   };
@@ -371,10 +406,11 @@ export function createCityGenerator(
       const rg = rec.romanGarden;
       const lx = x - rg.worldX;
       const lz = z - rg.worldZ;
-      const outX = Math.max(rg.basinMinX - lx, lx - rg.basinMaxX, 0);
-      const outZ = Math.max(rg.basinMinZ - lz, lz - rg.basinMaxZ, 0);
+      if (isLocalInRomanGardenBasin(rg, lx, lz, 0.05)) return 1.0;
+      // Smooth 4m fade as player steps through a stone tunnel arch into an enclosed under-street tunnel stub
+      const outX = Math.max(-GARDEN_BASIN_HALF - lx, lx - GARDEN_BASIN_HALF, 0);
+      const outZ = Math.max(-GARDEN_BASIN_HALF - lz, lz - GARDEN_BASIN_HALF, 0);
       const outDist = Math.hypot(outX, outZ);
-      if (outDist <= 0.001) return 1.0;
       if (outDist < 4.0) {
         return 1.0 - THREE.MathUtils.clamp(outDist / 4.0, 0, 1);
       }
@@ -705,27 +741,24 @@ export function createCityGenerator(
           rg.hasNSTunnel &&
           lx >= -23.15 &&
           lx <= -18.85 &&
-          (lz <= rg.basinMinZ + 0.25 || lz >= rg.basinMaxZ - 0.25)
+          ((!rg.mergeNorth && lz <= -GARDEN_BASIN_HALF + 0.25) ||
+            (!rg.mergeSouth && lz >= GARDEN_BASIN_HALF - 0.25))
         ) {
           return rg.floorY;
         }
         // Intersecting North station's East pedestrian entry tunnel stub (under street at x = 5.4)
         if (
           rg.hasNorthPedTunnel &&
+          !rg.mergeNorth &&
           lx >= 3.05 &&
           lx <= 7.75 &&
-          lz <= rg.basinMinZ + 0.25
+          lz <= -GARDEN_BASIN_HALF + 0.25
         ) {
           return rg.floorY;
         }
       }
 
-      if (
-        lx >= rg.basinMinX - 0.15 &&
-        lx <= rg.basinMaxX + 0.15 &&
-        lz >= rg.basinMinZ - 0.15 &&
-        lz <= rg.basinMaxZ + 0.15
-      ) {
+      if (isLocalInRomanGardenBasin(rg, lx, lz, 0.15)) {
         let stairY: number | null = null;
         let stairDiff = Infinity;
         for (let i = 0; i < rg.stairs.length; i++) {
@@ -770,6 +803,9 @@ export function createCityGenerator(
         if (floorY !== null) return floorY;
         return rg.floorY;
       }
+
+      // Non-sunken surface cell on a Roman garden block (accounts for extended sidewalks across omitted roads)
+      return getRomanGardenSurfaceY(rg, lx, lz);
     }
 
     if (rec.hotelInterior) {
