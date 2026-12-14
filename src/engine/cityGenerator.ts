@@ -700,6 +700,16 @@ export function createCityGenerator(
         return THREE.MathUtils.lerp(0.14, -6.0, t);
       }
 
+      if (
+        lx >= st.stairMinX - 0.1 &&
+        lx <= st.stairMaxX + 0.1 &&
+        lz > st.stairBotZ &&
+        lz <= st.platMinZ + 0.25 &&
+        currentFootY < -1.1
+      ) {
+        return -6.0;
+      }
+
       if (currentFootY < -1.1) {
         const inTransferX = lx >= -22.95 && lx <= -19.05;
         if (inTransferX) {
@@ -960,7 +970,13 @@ export function createCityGenerator(
     for (const rec of activeBlocks.values()) {
       const st = rec.subwayStation;
       if (st) {
-        const [wx, wz] = localToWorldXZ(14.4, -23.5, st.worldX, st.worldZ, st.rotSteps);
+        const [wx, wz] = localToWorldXZ(
+          (st.stairMinX + st.stairMaxX) * 0.5,
+          st.stairTopZ - 2.5,
+          st.worldX,
+          st.worldZ,
+          st.rotSteps
+        );
         const dist = Math.hypot(wx - x, wz - z);
         if (dist < bestDist) {
           bestDist = dist;

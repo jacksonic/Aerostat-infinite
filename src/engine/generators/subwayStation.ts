@@ -46,6 +46,14 @@ const SUBWAY_STATIONS = [
 
 const _instDummy = new THREE.Object3D();
 
+export const MAIN_STAIR_MIN_X = 12.2;
+export const MAIN_STAIR_MAX_X = 16.6;
+export const MAIN_STAIR_CENTER_X = (MAIN_STAIR_MIN_X + MAIN_STAIR_MAX_X) / 2; // 14.4
+export const MAIN_STAIR_TOP_Z = -22.425;
+export const MAIN_STAIR_BOT_Z = -11.425;
+export const MAIN_STAIR_RUN = MAIN_STAIR_BOT_Z - MAIN_STAIR_TOP_Z; // 11.0
+const MAIN_STAIR_MID_Z = (MAIN_STAIR_TOP_Z + MAIN_STAIR_BOT_Z) / 2; // -16.925
+
 export interface SubwayStationGenerator {
   addGroundWithSubwayCutout: (
     targetGroup: THREE.Group,
@@ -111,13 +119,13 @@ export function createSubwayStationGenerator(
     rotSteps: number
   ) => {
     // North Kiosk canopy, twin pillars, signboard & stair perimeter railings
-    pushStaticBoxCaster(casters, cx, cz, rotSteps, 14.4, 4.0, -20.1, 5.5, 0.42, 3.0);
-    pushStaticBoxCaster(casters, cx, cz, rotSteps, 12.05, 1.965, -20.9, 0.42, 3.65, 0.42);
-    pushStaticBoxCaster(casters, cx, cz, rotSteps, 16.75, 1.965, -20.9, 0.42, 3.65, 0.42);
-    pushStaticBoxCaster(casters, cx, cz, rotSteps, 14.4, 3.29, -21.48, 4.9, 1.0, 0.24);
-    pushStaticBoxCaster(casters, cx, cz, rotSteps, 12.1, 0.75, -15.33, 0.24, 1.24, 10.72);
-    pushStaticBoxCaster(casters, cx, cz, rotSteps, 16.7, 0.75, -15.33, 0.24, 1.24, 10.72);
-    pushStaticBoxCaster(casters, cx, cz, rotSteps, 14.4, 0.75, -9.88, 4.84, 1.24, 0.24);
+    pushStaticBoxCaster(casters, cx, cz, rotSteps, MAIN_STAIR_CENTER_X, 4.0, MAIN_STAIR_TOP_Z + 0.9, 5.5, 0.42, 3.0);
+    pushStaticBoxCaster(casters, cx, cz, rotSteps, MAIN_STAIR_MIN_X - 0.15, 1.965, MAIN_STAIR_TOP_Z + 0.1, 0.42, 3.65, 0.42);
+    pushStaticBoxCaster(casters, cx, cz, rotSteps, MAIN_STAIR_MAX_X + 0.15, 1.965, MAIN_STAIR_TOP_Z + 0.1, 0.42, 3.65, 0.42);
+    pushStaticBoxCaster(casters, cx, cz, rotSteps, MAIN_STAIR_CENTER_X, 3.29, MAIN_STAIR_TOP_Z - 0.48, 4.9, 1.0, 0.24);
+    pushStaticBoxCaster(casters, cx, cz, rotSteps, MAIN_STAIR_MIN_X - 0.1, 0.75, MAIN_STAIR_MID_Z + 0.17, 0.24, 1.24, 10.72);
+    pushStaticBoxCaster(casters, cx, cz, rotSteps, MAIN_STAIR_MAX_X + 0.1, 0.75, MAIN_STAIR_MID_Z + 0.17, 0.24, 1.24, 10.72);
+    pushStaticBoxCaster(casters, cx, cz, rotSteps, MAIN_STAIR_CENTER_X, 0.75, MAIN_STAIR_BOT_Z + 0.12, 4.84, 1.24, 0.24);
   };
 
   const pushSouthSubwaySurfaceCasters = (
@@ -364,12 +372,11 @@ export function createSubwayStationGenerator(
   subCashCrankGripGeo.rotateZ(Math.PI / 2);
 
   // Pre-bake static underground subway station & hollow token booth prototype once across all stations
-  const SUB_STAIR_MIN_X = 12.2;
-  const SUB_STAIR_MAX_X = 16.6;
-  const SUB_STAIR_CENTER_X = (SUB_STAIR_MIN_X + SUB_STAIR_MAX_X) / 2; // 14.4
-  const SUB_STAIR_TOP_Z = -21.0;
-  const SUB_STAIR_BOT_Z = -10.0;
-  const SUB_STAIR_RUN = SUB_STAIR_BOT_Z - SUB_STAIR_TOP_Z; // 11.0
+  const SUB_STAIR_MIN_X = MAIN_STAIR_MIN_X;
+  const SUB_STAIR_MAX_X = MAIN_STAIR_MAX_X;
+  const SUB_STAIR_CENTER_X = MAIN_STAIR_CENTER_X;
+  const SUB_STAIR_TOP_Z = MAIN_STAIR_TOP_Z;
+  const SUB_STAIR_BOT_Z = MAIN_STAIR_BOT_Z;
   const SUB_TURNSTILE_XS = [-3.6, -1.8, 0.0, 1.8];
   const SUB_COL_XS = [-18, -9, 0, 9, 18];
   const SUB_BENCH_XS = [-13.5, -4.5, 13.5];
@@ -385,7 +392,7 @@ export function createSubwayStationGenerator(
       return g;
     };
 
-    // Stepped Stairwell (descends +Z from z = -21.0, y = 0.14 down to z = -10.0, y = -6.0)
+    // Stepped Stairwell (descends +Z evenly from z = -22.425, y = 0.14 down to z = -11.425, y = -6.0, flush with station north wall)
     const stepsInst = new THREE.InstancedMesh(subStepGeo, mats.sootConcrete, subStepCount);
     const treadsInst = new THREE.InstancedMesh(subTreadGeo, mats.agedBrass, subStepCount);
     _instDummy.rotation.set(0, 0, 0);
@@ -404,44 +411,15 @@ export function createSubwayStationGenerator(
     stepsInst.receiveShadow = true;
     protoGroup.add(stepsInst, treadsInst);
 
+    // Full-length tiled stairwell side walls (z = -22.425 .. -11.425) meeting north station wall cleanly flush
     const stairWallGeo = regTmp(
-      applyBoxWorldUVs(new THREE.BoxGeometry(0.32, 6.0, 9.575), 0.32, 6.0, 9.575, 16, 6.0)
+      applyBoxWorldUVs(new THREE.BoxGeometry(0.32, 6.0, MAIN_STAIR_RUN), 0.32, 6.0, MAIN_STAIR_RUN, 16, 6.0)
     );
     const sWallL = new THREE.Mesh(stairWallGeo, mats.subwayTileWall);
-    sWallL.position.set(SUB_STAIR_MIN_X - 0.16, -3.0, -16.2125);
+    sWallL.position.set(SUB_STAIR_MIN_X - 0.16, -3.0, MAIN_STAIR_MID_Z);
     const sWallR = new THREE.Mesh(stairWallGeo, mats.subwayTileWall);
-    sWallR.position.set(SUB_STAIR_MAX_X + 0.16, -3.0, -16.2125);
-    const stairRimGeo = regTmp(
-      applyBoxWorldUVs(
-        new THREE.BoxGeometry(0.32, 1.1, 1.425),
-        0.32,
-        1.1,
-        1.425,
-        16,
-        5.2,
-        1 - 1.1 / 5.2
-      )
-    );
-    const sWallRimL = new THREE.Mesh(stairRimGeo, mats.subwayTileWall);
-    sWallRimL.position.set(SUB_STAIR_MIN_X - 0.16, -0.55, -10.7125);
-    const sWallRimR = new THREE.Mesh(stairRimGeo, mats.subwayTileWall);
-    sWallRimR.position.set(SUB_STAIR_MAX_X + 0.16, -0.55, -10.7125);
-    const sStairHeadCurb = new THREE.Mesh(
-      regTmp(
-        applyBoxWorldUVs(
-          new THREE.BoxGeometry(5.04, 0.65, 0.32),
-          5.04,
-          0.65,
-          0.32,
-          16,
-          5.2,
-          1 - 0.65 / 5.2
-        )
-      ),
-      mats.subwayTileWall
-    );
-    sStairHeadCurb.position.set(SUB_STAIR_CENTER_X, -0.325, -9.84);
-    protoGroup.add(sWallL, sWallR, sWallRimL, sWallRimR, sStairHeadCurb);
+    sWallR.position.set(SUB_STAIR_MAX_X + 0.16, -3.0, MAIN_STAIR_MID_Z);
+    protoGroup.add(sWallL, sWallR);
 
     // North & South Concourse/Platform Tiles (with underpass stair pit cutouts at x:-22.8..-19.2)
     const addPlatTileBox = (x0: number, x1: number, z0: number, z1: number) => {
@@ -455,6 +433,8 @@ export function createSubwayStationGenerator(
       mesh.receiveShadow = true;
       protoGroup.add(mesh);
     };
+    // North stairwell doorway threshold floor (z = -11.425 .. -10.975, seamlessly meeting bottom step)
+    addPlatTileBox(SUB_STAIR_MIN_X, SUB_STAIR_MAX_X, -11.425, -10.975);
     // North platform tiles (z = -10.975 .. 4.95, x = -24.0 .. 24.0)
     addPlatTileBox(-24.0, 24.0, -10.975, -3.2);
     addPlatTileBox(-24.0, 24.0, 2.8, 4.95);
@@ -487,21 +467,22 @@ export function createSubwayStationGenerator(
     yellowStripSouth.position.set(0, -5.985, 14.14);
     protoGroup.add(yellowStrip, yellowStripSouth);
 
+    // Continuous station ceiling slab (z = -10.975 .. +26.425, underside at y = -1.10) + north-wall cap strips clear of nLintel
     const ceilingSlab = new THREE.Mesh(
-      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(48.9, 0.45, 36.425), 48.9, 0.45, 36.425, 12)),
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(48.9, 0.45, 37.4), 48.9, 0.45, 37.4, 12)),
       mats.sootConcrete
     );
-    ceilingSlab.position.set(0, -0.875, 8.2125);
+    ceilingSlab.position.set(0, -0.875, 7.725);
     const ceilLeftStrip = new THREE.Mesh(
-      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(36.33, 0.45, 1.425), 36.33, 0.45, 1.425, 12)),
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(36.65, 0.45, 0.45), 36.65, 0.45, 0.45, 12)),
       mats.sootConcrete
     );
-    ceilLeftStrip.position.set(-6.285, -0.875, -10.7125);
+    ceilLeftStrip.position.set(-6.125, -0.875, -11.2);
     const ceilRightStrip = new THREE.Mesh(
-      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(7.53, 0.45, 1.425), 7.53, 0.45, 1.425, 12)),
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(7.85, 0.45, 0.45), 7.85, 0.45, 0.45, 12)),
       mats.sootConcrete
     );
-    ceilRightStrip.position.set(20.685, -0.875, -10.7125);
+    ceilRightStrip.position.set(20.525, -0.875, -11.2);
     protoGroup.add(ceilingSlab, ceilLeftStrip, ceilRightStrip);
 
     const nWallWest = new THREE.Mesh(
@@ -534,21 +515,22 @@ export function createSubwayStationGenerator(
       mats.subwayTileWall
     );
     nWallRight.position.set(20.3, -3.55, -11.2);
+    // Main stair entrance overhead header (y = -1.48 .. 0.00 -> 4.52m headroom matching station girders, sealing cleanly to street level)
     const nLintel = new THREE.Mesh(
       regTmp(
         applyBoxWorldUVs(
-          new THREE.BoxGeometry(4.4, 2.9, 0.45),
+          new THREE.BoxGeometry(4.4, 1.48, 0.45),
           4.4,
-          2.9,
+          1.48,
           0.45,
           16,
           4.9,
-          1 - 2.9 / 4.9
+          1 - 1.48 / 4.9
         )
       ),
       mats.subwayTileWall
     );
-    nLintel.position.set(SUB_STAIR_CENTER_X, -1.45, -11.2);
+    nLintel.position.set(SUB_STAIR_CENTER_X, -0.74, -11.2);
 
     const endWallGeo = regTmp(
       applyBoxWorldUVs(new THREE.BoxGeometry(0.45, 4.9, 15.5), 0.45, 4.9, 15.5, 16, 4.9)
@@ -1818,13 +1800,14 @@ export function createSubwayStationGenerator(
         ? '42nd St · Herald Sq'
         : SUBWAY_STATIONS[hashCoords(seed, bx, bz, 303) % SUBWAY_STATIONS.length];
 
-    const stairMinX = 12.2;
-    const stairMaxX = 16.6;
-    const stairCenterX = (stairMinX + stairMaxX) / 2; // 14.4
+    const stairMinX = MAIN_STAIR_MIN_X;
+    const stairMaxX = MAIN_STAIR_MAX_X;
+    const stairCenterX = MAIN_STAIR_CENTER_X; // 14.4
     const stairW = stairMaxX - stairMinX; // 4.4
-    const stairTopZ = -21.0;
-    const stairBotZ = -10.0;
-    const stairRun = stairBotZ - stairTopZ; // 11.0
+    const stairTopZ = MAIN_STAIR_TOP_Z; // -22.425
+    const stairBotZ = MAIN_STAIR_BOT_Z; // -11.425
+    const stairRun = MAIN_STAIR_RUN; // 11.0
+    const stairMidZ = MAIN_STAIR_MID_Z; // -16.925
 
     // 1. Surface Art Deco Wrought-Iron Kiosk & Railings (inside surfaceRotGroup)
     const railSideGeo = new THREE.BoxGeometry(0.18, 1.15, 10.72);
@@ -1833,23 +1816,23 @@ export function createSubwayStationGenerator(
     const railTopBackGeo = new THREE.BoxGeometry(4.84, 0.12, 0.24);
 
     const railL = new THREE.Mesh(railSideGeo, mats.rustedIron);
-    railL.position.set(stairMinX - 0.1, 0.715, -15.33);
+    railL.position.set(stairMinX - 0.1, 0.715, stairMidZ + 0.17);
     const railR = new THREE.Mesh(railSideGeo, mats.rustedIron);
-    railR.position.set(stairMaxX + 0.1, 0.715, -15.33);
+    railR.position.set(stairMaxX + 0.1, 0.715, stairMidZ + 0.17);
     const railBack = new THREE.Mesh(railBackGeo, mats.rustedIron);
-    railBack.position.set(stairCenterX, 0.715, -9.88);
+    railBack.position.set(stairCenterX, 0.715, stairBotZ + 0.12);
 
     const topL = new THREE.Mesh(railTopSideGeo, mats.agedBrass);
-    topL.position.set(stairMinX - 0.1, 1.35, -15.34);
+    topL.position.set(stairMinX - 0.1, 1.35, stairMidZ + 0.16);
     const topR = new THREE.Mesh(railTopSideGeo, mats.agedBrass);
-    topR.position.set(stairMaxX + 0.1, 1.35, -15.34);
+    topR.position.set(stairMaxX + 0.1, 1.35, stairMidZ + 0.16);
     const topBack = new THREE.Mesh(railTopBackGeo, mats.agedBrass);
-    topBack.position.set(stairCenterX, 1.35, -9.87);
+    topBack.position.set(stairCenterX, 1.35, stairBotZ + 0.13);
     surfaceRotGroup.add(railL, railR, railBack, topL, topR, topBack);
 
     colliders.push(
-      localBoxToWorldAABB(cx, cz, rotSteps, stairMinX - 0.12, -15.5, 0.28, 5.7, 2.0, -0.2),
-      localBoxToWorldAABB(cx, cz, rotSteps, stairMaxX + 0.12, -15.5, 0.28, 5.7, 2.0, -0.2),
+      localBoxToWorldAABB(cx, cz, rotSteps, stairMinX - 0.12, stairMidZ, 0.28, 5.7, 2.0, -0.2),
+      localBoxToWorldAABB(cx, cz, rotSteps, stairMaxX + 0.12, stairMidZ, 0.28, 5.7, 2.0, -0.2),
       localBoxToWorldAABB(cx, cz, rotSteps, stairCenterX, stairBotZ + 0.15, 2.5, 0.28, 2.0, -0.2)
     );
 
@@ -1922,8 +1905,8 @@ export function createSubwayStationGenerator(
     }
 
     colliders.push(
-      localBoxToWorldAABB(cx, cz, rotSteps, stairMinX - 0.2, -15.5, 0.25, 5.6, -0.2, -6.8),
-      localBoxToWorldAABB(cx, cz, rotSteps, stairMaxX + 0.2, -15.5, 0.25, 5.6, -0.2, -6.8),
+      localBoxToWorldAABB(cx, cz, rotSteps, stairMinX - 0.2, stairMidZ, 0.25, 5.6, -0.2, -6.8),
+      localBoxToWorldAABB(cx, cz, rotSteps, stairMaxX + 0.2, stairMidZ, 0.25, 5.6, -0.2, -6.8),
       localBoxToWorldAABB(cx, cz, rotSteps, -23.5, -11.2, 0.7, 0.35, -0.8, -7.5),
       localBoxToWorldAABB(cx, cz, rotSteps, -3.5, -11.2, 15.7, 0.35, -0.8, -7.5),
       localBoxToWorldAABB(cx, cz, rotSteps, 20.5, -11.2, 3.9, 0.35, -0.8, -7.5),
@@ -1961,7 +1944,7 @@ export function createSubwayStationGenerator(
       rotSteps,
       stairCenterX,
       -1.6,
-      -15.5,
+      stairMidZ,
       0xffc978,
       12,
       14,
@@ -2217,7 +2200,7 @@ export function createSubwayStationGenerator(
     pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, -21.0, -1.9, -11.2, 3.8, 2.0, 0.5);
     pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, -3.5, -3.5, -11.2, 31.4, 5.2, 0.45);
     pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, 20.5, -3.5, -11.2, 7.8, 5.2, 0.45);
-    pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, stairCenterX, -1.9, -11.2, 4.6, 2.0, 0.5);
+    pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, stairCenterX, -0.74, -11.2, 4.6, 1.48, 0.5);
     pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, stairMinX - 0.16, -2.9, (stairTopZ + stairBotZ) / 2, 0.32, 6.4, stairRun + 0.6);
     pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, stairMaxX + 0.16, -2.9, (stairTopZ + stairBotZ) / 2, 0.32, 6.4, stairRun + 0.6);
     pushStaticBoxCaster(ugCasters, cx, cz, rotSteps, -24.2, -3.5, -3.2, 0.45, 5.2, 16.4);

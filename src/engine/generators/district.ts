@@ -26,7 +26,13 @@ import {
   pushLightAnchor,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
-import { SubwayStationGenerator } from './subwayStation';
+import {
+  MAIN_STAIR_BOT_Z,
+  MAIN_STAIR_MAX_X,
+  MAIN_STAIR_MIN_X,
+  MAIN_STAIR_TOP_Z,
+  SubwayStationGenerator,
+} from './subwayStation';
 
 export interface DistrictGenerator {
   buildDistrictBlock: (
@@ -113,7 +119,13 @@ export function createDistrictGenerator(
     const undergroundOccluders: StaticOccluderRecord[] = [];
 
     if (hasSubway) {
-      addGroundWithSubwayCutout(localRotGroup, 12.2, 16.6, -21.0, -10.0);
+      addGroundWithSubwayCutout(
+        localRotGroup,
+        MAIN_STAIR_MIN_X,
+        MAIN_STAIR_MAX_X,
+        MAIN_STAIR_TOP_Z,
+        MAIN_STAIR_BOT_Z
+      );
       undergroundGroup = new THREE.Group();
       blockGroup.add(undergroundGroup);
       const undergroundRotGroup = new THREE.Group();
