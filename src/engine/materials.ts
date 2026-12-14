@@ -11,7 +11,7 @@ export interface MaterialLibrary {
   sidewalk: THREE.MeshStandardMaterial;
   lobbyMarble: THREE.MeshStandardMaterial;
   mahoganyWood: THREE.MeshStandardMaterial;
-  agedBrass: THREE.MeshPhysicalMaterial;
+  agedBrass: THREE.MeshStandardMaterial;
   verdigrisCopper: THREE.MeshStandardMaterial;
   velvetCrimson: THREE.MeshStandardMaterial;
   windowDark: THREE.MeshStandardMaterial;
@@ -71,8 +71,8 @@ export interface MaterialLibrary {
   shipHullRed: THREE.MeshStandardMaterial;
   shipHullPaints: THREE.MeshStandardMaterial[];
   shipSteelDeck: THREE.MeshStandardMaterial;
-  unionClockFace: THREE.MeshStandardMaterial;
-  unionDepartureBoard: THREE.MeshStandardMaterial;
+  unionClockFace: THREE.MeshLambertMaterial;
+  unionDepartureBoard: THREE.MeshLambertMaterial;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
@@ -2681,14 +2681,10 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   );
 
   const agedBrass = regMat(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xb78b46,
-      bumpMap: metalBump,
-      bumpScale: 0.75,
-      roughness: 0.34,
-      metalness: 0.92,
-      anisotropy: 0.7,
-      clearcoat: 0.18,
+      roughness: 0.36,
+      metalness: 0.85,
     })
   );
 
@@ -3058,26 +3054,20 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   );
 
   const unionClockFace = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       map: unionClockTex.map,
-      bumpMap: unionClockTex.bumpMap,
-      bumpScale: 1.4,
       emissiveMap: unionClockTex.map,
       emissive: new THREE.Color(0xffdf9e),
       emissiveIntensity: 0.92,
-      roughness: 0.34,
-      metalness: 0.12,
     })
   );
 
   const unionDepartureBoard = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       map: unionBoardTex,
       emissiveMap: unionBoardTex,
       emissive: new THREE.Color(0xf0c980),
       emissiveIntensity: 0.72,
-      roughness: 0.45,
-      metalness: 0.25,
     })
   );
 
