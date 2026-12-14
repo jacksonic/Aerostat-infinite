@@ -390,7 +390,6 @@ export interface HarborPiersGenerator {
     cz: number;
     layout: HarborPierLayout;
     rng: () => number;
-    surfaceGroup: THREE.Group;
     extGroup: THREE.Group;
     extTmpGeos: THREE.BufferGeometry[];
     colliders: CollisionBox[];
@@ -424,7 +423,6 @@ export function createHarborPiersGenerator(
     cz: number;
     layout: HarborPierLayout;
     rng: () => number;
-    surfaceGroup: THREE.Group;
     extGroup: THREE.Group;
     extTmpGeos: THREE.BufferGeometry[];
     colliders: CollisionBox[];
@@ -438,7 +436,6 @@ export function createHarborPiersGenerator(
       cz,
       layout,
       rng,
-      surfaceGroup,
       extGroup,
       extTmpGeos,
       colliders,
@@ -810,7 +807,7 @@ export function createHarborPiersGenerator(
     for (let lz = pierStartZ + 14.0; lz <= pierEndZ - 8.0; lz += 28.0) {
       const lamp = buildStreetlamp(mats);
       lamp.position.set(lampX, HARBOR_PIER_DECK_Y, lz);
-      surfaceGroup.add(lamp);
+      extGroup.add(lamp);
       pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, lampX, HARBOR_PIER_DECK_Y + 2.8, lz);
       pushLightAnchor(
         lightAnchors,
@@ -836,7 +833,7 @@ export function createHarborPiersGenerator(
     addBox(0.54, 0.54, 0.54, beaconX, HARBOR_PIER_DECK_Y + 3.7, beaconZ, mats.agedBrass);
     const beaconGlobe = new THREE.Mesh(lampGlobeGeo, bx % 2 === 0 ? greenSigMat : redSigMat);
     beaconGlobe.position.set(beaconX, HARBOR_PIER_DECK_Y + 4.15, beaconZ);
-    surfaceGroup.add(beaconGlobe);
+    extGroup.add(beaconGlobe);
     pushStaticBoxCaster(staticCasters, cx, cz, 0, beaconX, HARBOR_PIER_DECK_Y + 2.0, beaconZ, 0.32, 4.0, 0.32);
     pushLightAnchor(
       lightAnchors,
@@ -1640,7 +1637,7 @@ export function createHarborPiersGenerator(
         const mastLamp = new THREE.Mesh(lampGlobeGeo, mats.windowWarmLit);
         mastLamp.scale.setScalar(0.85);
         mastLamp.position.set(shipCenterX, mainDeckY + mastHeight + 0.3, mz);
-        surfaceGroup.add(mastLamp);
+        extGroup.add(mastLamp);
         pushStaticPrismCaster(staticCasters, shipMastOccluder, cx, cz, 0, shipCenterX, mainDeckY + mastHeight * 0.5, mz, 1, mastHeight / 15.0, 1);
         pushShipCol(-0.42, 0.42, ms.s - 0.42, ms.s + 0.42, mainDeckY, mainDeckY + 3.0);
         skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, shipCenterX, mz, 2.8, 2.8, mainDeckY + mastHeight + 2.0));
@@ -1885,7 +1882,7 @@ export function createHarborPiersGenerator(
         const navLamp = new THREE.Mesh(lampGlobeGeo, navMat);
         navLamp.scale.setScalar(0.55);
         navLamp.position.set(shipCenterX + wx, bridgeDeckY + 1.34, toZ(bridgeMaxS - 0.02));
-        surfaceGroup.add(navLamp);
+        extGroup.add(navLamp);
 
         // Lightweight brass wing engine-order telegraph stand (boxes instead of multi-seg cylinders)
         addShipBox(0.18, 1.02, 0.18, ws * (bridgeWingHalfW - 0.65), bridgeDeckY + 0.51, bridgeMaxS - 0.65, mats.agedBrass);
@@ -1984,7 +1981,7 @@ export function createHarborPiersGenerator(
       const bridgeLamp = new THREE.Mesh(lampGlobeGeo, mats.windowWarmLit);
       bridgeLamp.scale.setScalar(0.5);
       bridgeLamp.position.set(shipCenterX, wheelhouseRoofY - 0.22, toZ(whMidS));
-      surfaceGroup.add(bridgeLamp);
+      extGroup.add(bridgeLamp);
 
       // Warm interior wheelhouse light + main deck working light
       pushLightAnchor(

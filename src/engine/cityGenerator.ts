@@ -85,6 +85,8 @@ export interface CityGenerator {
     x: number,
     z: number
   ) => { position: THREE.Vector3; yaw: number } | null;
+  setPiersVisible: (visible: boolean) => void;
+  arePiersVisible: () => boolean;
   dispose: () => void;
 }
 
@@ -132,6 +134,7 @@ export function createCityGenerator(
   const cachedSkyObstacles: CollisionBox[] = [];
   const cachedOpenPlazas: Array<{ x: number; z: number }> = [];
   const cachedDoorStates: DynamicHotelDoorState[] = [];
+  let piersVisible = true;
   const cachedSurfaceOccluders: StaticOccluderRecord[] = [];
   const cachedUndergroundOccluders: StaticOccluderRecord[] = [];
   const cachedVisibleUgOccluders: StaticOccluderRecord[] = [];
@@ -139,6 +142,28 @@ export function createCityGenerator(
   const cachedCarRigs: StaticCarHeadlightRig[] = [];
   const carSphereScratch = new THREE.Sphere();
   const carSortScratch: Array<{ rig: StaticCarHeadlightRig; distSq: number }> = [];
+
+  const rebuildSurfaceOccluders = (): Map<string, number> => {
+    cachedSurfaceOccluders.length = 0;
+    for (let i = 0; i < titanicHarbor.surfaceOccluders.length; i++) {
+      cachedSurfaceOccluders.push(titanicHarbor.surfaceOccluders[i]);
+    }
+    const blockOccStartMap = new Map<string, number>();
+    for (const rec of activeBlocks.values()) {
+      blockOccStartMap.set(rec.key, cachedSurfaceOccluders.length);
+      if (rec.surfaceOccluders) {
+        for (let i = 0; i < rec.surfaceOccluders.length; i++) {
+          cachedSurfaceOccluders.push(rec.surfaceOccluders[i]);
+        }
+      }
+      if (piersVisible && rec.pierOccluders) {
+        for (let i = 0; i < rec.pierOccluders.length; i++) {
+          cachedSurfaceOccluders.push(rec.pierOccluders[i]);
+        }
+      }
+    }
+    return blockOccStartMap;
+  };
 
   const rebuildCaches = () => {
     cachedBlocks.length = 0;
@@ -148,7 +173,6 @@ export function createCityGenerator(
     cachedLightAnchors.length = 0;
     cachedSkyObstacles.length = 0;
     cachedOpenPlazas.length = 0;
-    cachedSurfaceOccluders.length = 0;
     cachedUndergroundOccluders.length = 0;
     cachedCarRigs.length = 0;
     for (let i = 0; i < titanicHarbor.skyObstacles.length; i++) {
@@ -157,10 +181,7 @@ export function createCityGenerator(
     for (let i = 0; i < titanicHarbor.lightAnchors.length; i++) {
       cachedLightAnchors.push(titanicHarbor.lightAnchors[i]);
     }
-    for (let i = 0; i < titanicHarbor.surfaceOccluders.length; i++) {
-      cachedSurfaceOccluders.push(titanicHarbor.surfaceOccluders[i]);
-    }
-    const blockOccStartMap = new Map<string, number>();
+    const blockOccStartMap = rebuildSurfaceOccluders();
     for (const rec of activeBlocks.values()) {
       cachedBlocks.push(rec);
       if (rec.kind === 'plaza' || rec.kind === 'garden') {
@@ -180,12 +201,6 @@ export function createCityGenerator(
       }
       for (let i = 0; i < rec.lightAnchors.length; i++) {
         cachedLightAnchors.push(rec.lightAnchors[i]);
-      }
-      blockOccStartMap.set(rec.key, cachedSurfaceOccluders.length);
-      if (rec.surfaceOccluders) {
-        for (let i = 0; i < rec.surfaceOccluders.length; i++) {
-          cachedSurfaceOccluders.push(rec.surfaceOccluders[i]);
-        }
       }
       if (rec.undergroundOccluders) {
         for (let i = 0; i < rec.undergroundOccluders.length; i++) {
@@ -361,6 +376,10 @@ export function createCityGenerator(
       shadowVolumeRoot.remove(record.shadowVolumeMesh);
       record.shadowVolumeMesh.geometry.dispose();
     }
+    if (record.pierShadowMesh) {
+      shadowVolumeRoot.remove(record.pierShadowMesh);
+      record.pierShadowMesh.geometry.dispose();
+    }
     if (record.hotelInteriorShadowMesh) {
       shadowVolumeRoot.remove(record.hotelInteriorShadowMesh);
       record.hotelInteriorShadowMesh.geometry.dispose();
@@ -515,9 +534,19 @@ export function createCityGenerator(
           (effDistSq < 48 * 48 ||
             (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.shadowVolumeBounds)));
       }
+      if (rec.pierShadowMesh && rec.pierShadowBounds) {
+        rec.pierShadowMesh.visible =
+          piersVisible &&
+          surfaceVisible &&
+          (effDistSq < 48 * 48 ||
+            (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.pierShadowBounds)));
+      }
 
       if (inView) {
         rec.surfaceGroup.visible = surfaceVisible;
+        if (rec.pierGroup) {
+          rec.pierGroup.visible = piersVisible && surfaceVisible;
+        }
         if (rec.hotelInteriorGroup && rec.hotelInterior) {
           let showInterior = false;
           if (py >= -1.5 && distSq < 46 * 46) {
@@ -1212,6 +1241,23 @@ export function createCityGenerator(
     }
   };
 
+  const setPiersVisible = (visible: boolean): void => {
+    if (piersVisible === visible) return;
+    piersVisible = visible;
+    for (let i = 0; i < cachedBlocks.length; i++) {
+      const rec = cachedBlocks[i];
+      if (rec.pierGroup) {
+        rec.pierGroup.visible = piersVisible && rec.surfaceGroup.visible;
+      }
+      if (rec.pierShadowMesh) {
+        rec.pierShadowMesh.visible = piersVisible && rec.surfaceGroup.visible;
+      }
+    }
+    rebuildSurfaceOccluders();
+  };
+
+  const arePiersVisible = (): boolean => piersVisible;
+
   return {
     rootGroup,
     shadowVolumeRoot,
@@ -1240,6 +1286,8 @@ export function createCityGenerator(
     getBlockAt,
     findNearestHotelEntrance,
     findNearestSubwayEntrance,
+    setPiersVisible,
+    arePiersVisible,
     dispose: () => {
       for (const rec of activeBlocks.values()) {
         disposeBlockRecord(rec);

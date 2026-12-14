@@ -220,6 +220,10 @@ export class ExplorationEngine {
     isUnderground: false,
   };
   private shadowVolumesOn = true;
+  private piersVisible = true;
+  private smoothedFps = 60;
+  private lastRenderCalls = 0;
+  private lastRenderTriangles = 0;
   private isExploring = false;
   private isPausedByModal = false;
   private isPointerLocked = false;
@@ -291,6 +295,7 @@ export class ExplorationEngine {
     );
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = false;
+    this.renderer.info.autoReset = false;
     this.renderer.domElement.style.touchAction = 'none';
 
     const drawSize = new THREE.Vector2();
@@ -651,6 +656,8 @@ export class ExplorationEngine {
       this.toggleFlashlight();
     } else if (e.code === 'KeyV') {
       this.toggleShadowVolumes();
+    } else if (e.code === 'KeyP') {
+      this.togglePiersVisible();
     } else if (e.code === 'KeyB') {
       this.toggleBoardLowAirship();
     } else if (e.code === 'KeyE') {
@@ -720,6 +727,14 @@ export class ExplorationEngine {
     return this.shadowVolumesOn;
   }
 
+  public togglePiersVisible(): boolean {
+    this.piersVisible = !this.piersVisible;
+    this.city.setPiersVisible(this.piersVisible);
+    this.audio.playFlashlightClick();
+    this.emitTelemetryNow();
+    return this.piersVisible;
+  }
+
   public setAtmospherePreset(preset: AtmospherePreset): void {
     this.currentPreset = preset;
   }
@@ -731,6 +746,7 @@ export class ExplorationEngine {
     this.city.dispose();
 
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
+    this.city.setPiersVisible(this.piersVisible);
     this.scene.add(this.city.rootGroup);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
 
@@ -1412,6 +1428,10 @@ export class ExplorationEngine {
       totalSeenInWorld: this.city.getAllArtifacts().length,
       flashlightOn: this.flashlightOn,
       shadowVolumesOn: this.shadowVolumesOn,
+      piersVisible: this.piersVisible,
+      fps: Math.round(this.smoothedFps),
+      renderCalls: this.lastRenderCalls,
+      renderTriangles: this.lastRenderTriangles,
       ridingAirship: this.ridingAirship,
       isPointerLocked: this.isPointerLocked,
       hoveredArtifact: this.hoveredArtifact,
@@ -1421,7 +1441,11 @@ export class ExplorationEngine {
   private tick = (): void => {
     if (this.disposed) return;
 
-    const delta = Math.min(this.clock.getDelta(), 0.08);
+    const rawDelta = this.clock.getDelta();
+    if (rawDelta > 0.0005 && rawDelta < 0.5) {
+      this.smoothedFps = this.smoothedFps * 0.9 + (1 / rawDelta) * 0.1;
+    }
+    const delta = Math.min(rawDelta, 0.08);
     const elapsed = this.clock.getElapsedTime();
 
     let speed = 0;
@@ -1869,6 +1893,7 @@ export class ExplorationEngine {
       const fogDensity =
         this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.density : p.fogDensity;
 
+      this.renderer.info.reset();
       this.shadowVolumes.render(this.renderer, this.scene, this.camera, {
         playerY: this.playerPos.y,
         openAirFactor: playerOpenAirFactor,
@@ -1900,8 +1925,11 @@ export class ExplorationEngine {
         maxConeLights: this.isSoftwareGl ? 7 : 12,
       });
     } else {
+      this.renderer.info.reset();
       this.renderer.render(this.scene, this.camera);
     }
+    this.lastRenderCalls = this.renderer.info.render.calls;
+    this.lastRenderTriangles = this.renderer.info.render.triangles;
     this.prevElapsed = elapsed;
     this.scheduleNextFrame();
   };

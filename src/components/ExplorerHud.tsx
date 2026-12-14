@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Anchor,
   BookOpen,
   Building2,
   ChevronDown,
@@ -29,6 +30,7 @@ interface ExplorerHudProps {
   onToggleTouchControls: () => void;
   onToggleFlashlight: () => void;
   onToggleShadowVolumes: () => void;
+  onTogglePiers: () => void;
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
   onOpenArchive: () => void;
@@ -53,6 +55,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleTouchControls,
   onToggleFlashlight,
   onToggleShadowVolumes,
+  onTogglePiers,
   onToggleMute,
   onChangePreset,
   onOpenArchive,
@@ -66,6 +69,10 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onInspectHovered,
 }) => {
   const hovered = telemetry.hoveredArtifact;
+  const triLabel =
+    telemetry.renderTriangles >= 1000
+      ? `${(telemetry.renderTriangles / 1000).toFixed(1)}k tris`
+      : `${telemetry.renderTriangles} tris`;
 
   return (
     <>
@@ -84,6 +91,19 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
               ? 'Aboard Airship'
               : `Airship ${telemetry.nearestZeppelinDist}m`}
           </span>
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] text-[#9A9284] font-mono-tabular drop-shadow">
+          <span>{telemetry.fps} FPS</span>
+          <span aria-hidden="true">·</span>
+          <span>{telemetry.renderCalls} calls</span>
+          <span aria-hidden="true">·</span>
+          <span>{triLabel}</span>
+          {!telemetry.piersVisible && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-[#C89B54]">Piers Hidden</span>
+            </>
+          )}
         </div>
       </div>
 
@@ -194,6 +214,26 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
               }`}
             />
             <span>{isTouchDevice ? 'Shadows' : 'Shadow Volumes (V)'}</span>
+          </button>
+
+          {/* Harbor Piers Toggle */}
+          <button
+            type="button"
+            onClick={onTogglePiers}
+            aria-pressed={telemetry.piersVisible}
+            title="Toggle harbor pier & cargo ship geometry rendering (P)"
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              telemetry.piersVisible
+                ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
+                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+            }`}
+          >
+            <Anchor
+              className={`w-3.5 h-3.5 ${
+                telemetry.piersVisible ? 'text-[#C89B54]' : 'text-[#9A9284]'
+              }`}
+            />
+            <span>{isTouchDevice ? 'Piers' : 'Piers (P)'}</span>
           </button>
 
           {/* Audio Toggle */}

@@ -21,6 +21,10 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   totalSeenInWorld: 0,
   flashlightOn: true,
   shadowVolumesOn: true,
+  piersVisible: true,
+  fps: 60,
+  renderCalls: 0,
+  renderTriangles: 0,
   ridingAirship: false,
   isPointerLocked: false,
   hoveredArtifact: null,
@@ -173,6 +177,10 @@ export default function App() {
     engineRef.current?.toggleShadowVolumes();
   };
 
+  const handleTogglePiers = () => {
+    engineRef.current?.togglePiersVisible();
+  };
+
   const handleToggleMute = () => {
     const next = !muted;
     setMuted(next);
@@ -271,6 +279,7 @@ export default function App() {
           onToggleTouchControls={() => setTouchControlsVisible((prev) => !prev)}
           onToggleFlashlight={handleToggleFlashlight}
           onToggleShadowVolumes={handleToggleShadowVolumes}
+          onTogglePiers={handleTogglePiers}
           onToggleMute={handleToggleMute}
           onChangePreset={handleChangePreset}
           onOpenArchive={handleOpenArchive}

@@ -431,21 +431,46 @@ export function createWaterfrontGenerator(
     }
 
     let harborWalkable: HarborWalkableZone | undefined;
+    let pierGroup: THREE.Group | undefined;
+    let pierShadowMesh: THREE.Mesh | undefined;
+    let pierShadowBounds: THREE.Box3 | undefined;
+    let pierOccluders: ReturnType<typeof buildStaticOccluderRecord>[] | undefined;
     if (pierLayout) {
+      const pierExtGroup = new THREE.Group();
+      const pierTmpGeos: THREE.BufferGeometry[] = [];
+      const pierCasters: StaticShadowCaster[] = [];
       harborWalkable = harborPiers.buildHarborPierAndVessels({
         bx,
         cx,
         cz,
         layout: pierLayout,
         rng,
-        surfaceGroup,
-        extGroup,
-        extTmpGeos,
+        extGroup: pierExtGroup,
+        extTmpGeos: pierTmpGeos,
         colliders,
         skyObstacles,
         lightAnchors,
-        staticCasters,
+        staticCasters: pierCasters,
       });
+
+      pierGroup = new THREE.Group();
+      const bakedPierParts = bakeGroupToParts(pierExtGroup, (g) => g);
+      for (let i = 0; i < pierTmpGeos.length; i++) {
+        pierTmpGeos[i].dispose();
+      }
+      for (let i = 0; i < bakedPierParts.length; i++) {
+        const part = bakedPierParts[i];
+        const m = new THREE.Mesh(part.geo, part.mat);
+        m.castShadow = !isSoftwareGl;
+        m.receiveShadow = true;
+        pierGroup.add(m);
+      }
+      surfaceGroup.add(pierGroup);
+
+      const pierShadow = finalizeBlockShadowMesh(pierCasters);
+      pierShadowMesh = pierShadow.mesh;
+      pierShadowBounds = pierShadow.bounds;
+      pierOccluders = pierCasters.map(buildStaticOccluderRecord);
     }
 
     // =========================================================================
@@ -1411,6 +1436,10 @@ export function createWaterfrontGenerator(
       skyObstacles,
       artifacts,
       harborWalkable,
+      pierGroup,
+      pierShadowMesh,
+      pierShadowBounds,
+      pierOccluders,
       shadowVolumeMesh: staticShadow.mesh,
       shadowVolumeBounds: staticShadow.bounds,
       surfaceOccluders,
