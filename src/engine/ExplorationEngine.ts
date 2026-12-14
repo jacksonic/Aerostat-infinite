@@ -125,7 +125,10 @@ const _targetKeyColor = new THREE.Color();
 const _targetRimColor = new THREE.Color();
 const _dustDrawSize = new THREE.Vector2();
 
-const LIGHT_POOL_SIZE = 8;
+const LIGHT_POOL_SIZE = 16;
+const LIGHT_PHASE_IN_DIST = 125;
+const LIGHT_UNDERGROUND_SURFACE_DIST = 36;
+const LIGHT_FADE_DURATION = 0.3;
 const DUST_COUNT = 520;
 const DUST_SPAN_X = 44;
 const DUST_SPAN_Y = 20;
@@ -192,6 +195,19 @@ export class ExplorationEngine {
   );
   private topLightAnchors: Array<LightAnchor | null> = new Array(LIGHT_POOL_SIZE).fill(null);
   private topLightDistSq = new Float64Array(LIGHT_POOL_SIZE);
+  private lightSlotStates: Array<{
+    active: LightAnchor | null;
+    pending: LightAnchor | null;
+    fade: number;
+    state: 'idle' | 'fading_in' | 'active' | 'fading_out';
+  }> = Array.from({ length: LIGHT_POOL_SIZE }, () => ({
+    active: null,
+    pending: null,
+    fade: 0,
+    state: 'idle' as const,
+  }));
+  private desiredLightSet = new Set<LightAnchor>();
+  private assignedLightSet = new Set<LightAnchor>();
 
   private dustPoints: THREE.Points;
   private dustMat: THREE.ShaderMaterial;
@@ -365,7 +381,7 @@ export class ExplorationEngine {
     this.scene.add(this.flashlightTarget);
     this.flashlight.target = this.flashlightTarget;
 
-    // Fixed-size PointLight pool keeps Three.js NUM_POINT_LIGHTS shader count bounded at 8
+    // Fixed-size PointLight pool keeps Three.js NUM_POINT_LIGHTS shader count bounded at 16
     for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
       const pt = new THREE.PointLight(0xffb866, 0, 24, 1.6);
       this.scene.add(pt);
@@ -1875,7 +1891,7 @@ export class ExplorationEngine {
     this.keyLight.target.position.set(snapX, 0, snapZ);
 
     // Assign pooled PointLights to closest frustum-visible flickering anchors
-    this.updateLightPool(elapsed);
+    this.updateLightPool(elapsed, delta);
     this.mats.updateFountainWater(elapsed);
     this.mats.updateOceanWater(elapsed);
     this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
@@ -2219,23 +2235,10 @@ export class ExplorationEngine {
     this.scheduleNextFrame();
   };
 
-  private updateLightPool(elapsed: number): void {
-    if (this.ridingAirship) {
-      for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
-        this.lightPool[i].intensity = 0;
-        this.pointLightScratch[i].intensity = 0;
-      }
-      return;
-    }
-
-    const anchors = this.city.getAllLightAnchors();
-    const px = this.playerPos.x;
-    const py = this.playerPos.y;
-    const pz = this.playerPos.z;
-    const playerOpenAir = this.city.isOpenAirAt(px, py, pz);
-    const inSubway = !playerOpenAir || py < 0.15;
-    const deepSubway = !playerOpenAir && py < -2.2;
+  private updateLightPool(elapsed: number, dt: number): void {
     const activePoolLimit = LIGHT_POOL_SIZE;
+    this.desiredLightSet.clear();
+    this.assignedLightSet.clear();
 
     let count = 0;
     for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
@@ -2243,62 +2246,177 @@ export class ExplorationEngine {
       this.topLightDistSq[i] = Infinity;
     }
 
-    for (let i = 0; i < anchors.length; i++) {
-      const a = anchors[i];
-      if (a.baseIntensity <= 0.005) continue;
-      if (this.shadowVolumesOn && a.isShoreLight && a.hasConeShadow) continue;
-      const dx = a.worldPos.x - px;
-      const dy = a.worldPos.y - py;
-      const dz = a.worldPos.z - pz;
-      const distSq = dx * dx + dy * dy + dz * dz;
+    if (!this.ridingAirship) {
+      const anchors = this.city.getAllLightAnchors();
+      const px = this.playerPos.x;
+      const py = this.playerPos.y;
+      const pz = this.playerPos.z;
+      const playerOpenAir = this.city.isOpenAirAt(px, py, pz);
+      const inSubway = !playerOpenAir || py < 0.15;
+      const deepSubway = !playerOpenAir && py < -2.2;
+      const maxPhaseInDistSq = LIGHT_PHASE_IN_DIST * LIGHT_PHASE_IN_DIST;
+      const maxUndergroundSurfaceDistSq =
+        LIGHT_UNDERGROUND_SURFACE_DIST * LIGHT_UNDERGROUND_SURFACE_DIST;
 
-      if (distSq > 75 * 75) continue;
-      if (a.hotelKey && !this.city.isHotelInteriorVisible(a.hotelKey)) continue;
-      if (
-        a.hotelKey === 'titanic_interior' &&
-        a.hasConeShadow &&
-        a.distance < 22 &&
-        (a.worldPos.y < py - 0.25 || a.worldPos.y > py + 4.85)
-      ) {
-        continue;
-      }
-      if (a.isUnderground && !inSubway && distSq > 22 * 22) continue;
-      if (!a.isUnderground && deepSubway) continue;
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i];
+        if (a.baseIntensity <= 0.005) continue;
+        if (this.shadowVolumesOn && a.isShoreLight && a.hasConeShadow) continue;
+        const dx = a.worldPos.x - px;
+        const dy = a.worldPos.y - py;
+        const dz = a.worldPos.z - pz;
+        const distSq = dx * dx + dy * dy + dz * dz;
 
-      if (distSq > 14 * 14) {
-        _lightSphere.set(a.worldPos, a.distance * 0.45);
-        if (!_frustum.intersectsSphere(_lightSphere)) continue;
-      }
-
-      let rankSq = distSq;
-      if (a.hotelKey === 'titanic_interior' && !a.hasConeShadow && (dy < -0.5 || dy > 4.2)) {
-        rankSq += 900;
-      }
-
-      if (count < activePoolLimit || rankSq < this.topLightDistSq[activePoolLimit - 1]) {
-        let insertAt = count < activePoolLimit ? count : activePoolLimit - 1;
-        while (insertAt > 0 && rankSq < this.topLightDistSq[insertAt - 1]) {
-          if (insertAt < activePoolLimit) {
-            this.topLightAnchors[insertAt] = this.topLightAnchors[insertAt - 1];
-            this.topLightDistSq[insertAt] = this.topLightDistSq[insertAt - 1];
-          }
-          insertAt--;
+        if (distSq > maxPhaseInDistSq) continue;
+        if (a.hotelKey && !this.city.isHotelInteriorVisible(a.hotelKey)) continue;
+        if (
+          a.hotelKey === 'titanic_interior' &&
+          a.hasConeShadow &&
+          a.distance < 22 &&
+          (a.worldPos.y < py - 0.25 || a.worldPos.y > py + 4.85)
+        ) {
+          continue;
         }
-        this.topLightAnchors[insertAt] = a;
-        this.topLightDistSq[insertAt] = rankSq;
-        if (count < activePoolLimit) count++;
+        if (a.isUnderground && !inSubway && distSq > maxUndergroundSurfaceDistSq) continue;
+        if (!a.isUnderground && deepSubway) continue;
+
+        if (distSq > 22 * 22) {
+          _lightSphere.set(a.worldPos, a.distance * 0.65);
+          if (!_frustum.intersectsSphere(_lightSphere)) continue;
+        }
+
+        let rankSq = distSq;
+        if (a.hotelKey === 'titanic_interior' && !a.hasConeShadow && (dy < -0.5 || dy > 4.2)) {
+          rankSq += 900;
+        }
+
+        if (count < activePoolLimit || rankSq < this.topLightDistSq[activePoolLimit - 1]) {
+          let insertAt = count < activePoolLimit ? count : activePoolLimit - 1;
+          while (insertAt > 0 && rankSq < this.topLightDistSq[insertAt - 1]) {
+            if (insertAt < activePoolLimit) {
+              this.topLightAnchors[insertAt] = this.topLightAnchors[insertAt - 1];
+              this.topLightDistSq[insertAt] = this.topLightDistSq[insertAt - 1];
+            }
+            insertAt--;
+          }
+          this.topLightAnchors[insertAt] = a;
+          this.topLightDistSq[insertAt] = rankSq;
+          if (count < activePoolLimit) count++;
+        }
+      }
+
+      for (let i = 0; i < count; i++) {
+        const a = this.topLightAnchors[i];
+        if (a) this.desiredLightSet.add(a);
       }
     }
 
+    // Pass 1: Keep slots whose active anchor is still desired (sticky assignment prevents rank-swap flicker)
     for (let i = 0; i < activePoolLimit; i++) {
+      const slot = this.lightSlotStates[i];
+      if (slot.active !== null && this.desiredLightSet.has(slot.active)) {
+        this.assignedLightSet.add(slot.active);
+        slot.pending = null;
+        if (slot.state === 'fading_out') {
+          slot.state = 'fading_in';
+        }
+      }
+    }
+
+    // Pass 2: Preserve queued pending anchors that are still desired, and begin fading out deallocated active anchors
+    for (let i = 0; i < activePoolLimit; i++) {
+      const slot = this.lightSlotStates[i];
+      if (slot.active !== null && !this.desiredLightSet.has(slot.active)) {
+        slot.state = 'fading_out';
+        if (
+          slot.pending !== null &&
+          this.desiredLightSet.has(slot.pending) &&
+          !this.assignedLightSet.has(slot.pending)
+        ) {
+          this.assignedLightSet.add(slot.pending);
+        } else {
+          slot.pending = null;
+        }
+      } else if (slot.active === null) {
+        slot.pending = null;
+        slot.state = 'idle';
+        slot.fade = 0;
+      }
+    }
+
+    // Pass 3: Allocate newly desired anchors into idle slots first, or queue onto fading-out slots (lowest fade first)
+    for (let k = 0; k < count; k++) {
+      const a = this.topLightAnchors[k];
+      if (!a || this.assignedLightSet.has(a)) continue;
+
+      let targetSlotIdx = -1;
+      for (let i = 0; i < activePoolLimit; i++) {
+        if (this.lightSlotStates[i].state === 'idle') {
+          targetSlotIdx = i;
+          break;
+        }
+      }
+
+      if (targetSlotIdx !== -1) {
+        const slot = this.lightSlotStates[targetSlotIdx];
+        slot.active = a;
+        slot.pending = null;
+        slot.fade = 0;
+        slot.state = 'fading_in';
+        this.assignedLightSet.add(a);
+        continue;
+      }
+
+      let bestFade = Infinity;
+      for (let i = 0; i < activePoolLimit; i++) {
+        const slot = this.lightSlotStates[i];
+        if (slot.state === 'fading_out' && slot.pending === null && slot.fade < bestFade) {
+          bestFade = slot.fade;
+          targetSlotIdx = i;
+        }
+      }
+      if (targetSlotIdx !== -1) {
+        this.lightSlotStates[targetSlotIdx].pending = a;
+        this.assignedLightSet.add(a);
+      }
+    }
+
+    // Pass 4: Advance 0.3s fade-out / 0.3s fade-in timers and apply to PointLights
+    const fadeStep = Math.max(0, dt) / LIGHT_FADE_DURATION;
+    for (let i = 0; i < activePoolLimit; i++) {
+      const slot = this.lightSlotStates[i];
       const pt = this.lightPool[i];
       const plShadow = this.pointLightScratch[i];
-      const a = this.topLightAnchors[i];
-      if (!a) {
+
+      if (slot.state === 'fading_out') {
+        slot.fade = Math.max(0, slot.fade - fadeStep);
+        if (slot.fade <= 0) {
+          if (slot.pending !== null) {
+            slot.active = slot.pending;
+            slot.pending = null;
+            slot.fade = 0;
+            slot.state = 'fading_in';
+          } else {
+            slot.active = null;
+            slot.fade = 0;
+            slot.state = 'idle';
+          }
+        }
+      } else if (slot.state === 'fading_in') {
+        slot.fade = Math.min(1, slot.fade + fadeStep);
+        if (slot.fade >= 1) {
+          slot.state = 'active';
+        }
+      }
+
+      const a = slot.active;
+      if (!a || slot.fade <= 0) {
         pt.intensity = 0;
         plShadow.intensity = 0;
         continue;
       }
+
+      const fadeWeight = slot.fade * slot.fade * (3 - 2 * slot.fade);
       const wave =
         Math.sin(elapsed * 2.1 + a.phase) * 0.08 +
         Math.sin(elapsed * 13.7 + a.phase) * 0.04;
@@ -2319,14 +2437,15 @@ export class ExplorationEngine {
           : a.hotelKey === 'titanic_interior' && a.hasConeShadow
             ? Math.min(0.4, a.baseIntensity * 0.45)
             : Math.min(1.2, a.baseIntensity * 0.8);
+      const targetIntensity = Math.max(
+        minIntensity,
+        a.baseIntensity * 1.18 * hotelBounceScale * subwayBounceScale * (1 + wave + glitch)
+      );
       pt.position.copy(a.worldPos);
       pt.color.setHex(a.color);
       pt.distance = a.distance;
       pt.decay = a.decay;
-      pt.intensity = Math.max(
-        minIntensity,
-        a.baseIntensity * 1.18 * hotelBounceScale * subwayBounceScale * (1 + wave + glitch)
-      );
+      pt.intensity = targetIntensity * fadeWeight;
 
       plShadow.position.copy(pt.position);
       plShadow.distance = pt.distance;
