@@ -19,6 +19,18 @@ export class AtmosphericAudioEngine {
   private trainPanner: StereoPannerNode | null = null;
   private clackAccum = 0;
 
+  // Curve squealing & heavy flange-grinding synthesizer nodes
+  private grindGain: GainNode | null = null;
+  private grindLowFilter: BiquadFilterNode | null = null;
+  private grindMidFilter: BiquadFilterNode | null = null;
+  private squealGain: GainNode | null = null;
+  private squealNoiseFilter: BiquadFilterNode | null = null;
+  private squealToneFilter: BiquadFilterNode | null = null;
+  private squealOscA: OscillatorNode | null = null;
+  private squealOscB: OscillatorNode | null = null;
+  private curvePanner: StereoPannerNode | null = null;
+  private curveModPhase = 0;
+
   private musicTimer: number | null = null;
   private padTimer: number | null = null;
   private stepAccum = 0;
@@ -70,6 +82,7 @@ export class AtmosphericAudioEngine {
       this.setupWindAndVinyl(ctx, ambienceGain);
       this.setupZeppelinRumble(ctx, ambienceGain);
       this.setupSubwayRumble(ctx, ambienceGain);
+      this.setupCurveSquealAndGrind(ctx, ambienceGain);
       this.startSoundtrackLoops();
 
       this.started = true;
@@ -179,6 +192,125 @@ export class AtmosphericAudioEngine {
     noiseSrc.start();
     oscLow.start();
     oscSub.start();
+  }
+
+  private setupCurveSquealAndGrind(ctx: AudioContext, dest: AudioNode): void {
+    // Gritty metallic noise buffer with subtle chatter modulation for flange-on-rail contact
+    const bufferSize = ctx.sampleRate * 3;
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      data[i] = white * (0.78 + 0.22 * Math.sin(i * 0.041));
+    }
+
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = buffer;
+    noiseSrc.loop = true;
+
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = 0;
+    panner.connect(dest);
+    this.curvePanner = panner;
+
+    // 1. Heavy Flange Grinding Branch (340 Hz low churn + 1080 Hz metallic scrape)
+    const grindGain = ctx.createGain();
+    grindGain.gain.value = 0.0001;
+    grindGain.connect(panner);
+    this.grindGain = grindGain;
+
+    const grindLowFilter = ctx.createBiquadFilter();
+    grindLowFilter.type = 'bandpass';
+    grindLowFilter.frequency.value = 340;
+    grindLowFilter.Q.value = 2.6;
+    this.grindLowFilter = grindLowFilter;
+
+    const grindMidFilter = ctx.createBiquadFilter();
+    grindMidFilter.type = 'bandpass';
+    grindMidFilter.frequency.value = 1080;
+    grindMidFilter.Q.value = 4.2;
+    this.grindMidFilter = grindMidFilter;
+
+    const grindMidMix = ctx.createGain();
+    grindMidMix.gain.value = 0.65;
+
+    const grindLfo = ctx.createOscillator();
+    grindLfo.type = 'sine';
+    grindLfo.frequency.value = 3.3;
+    const grindLfoGain = ctx.createGain();
+    grindLfoGain.gain.value = 65;
+    grindLfo.connect(grindLfoGain);
+    grindLfoGain.connect(grindLowFilter.frequency);
+
+    noiseSrc.connect(grindLowFilter);
+    noiseSrc.connect(grindMidFilter);
+    grindLowFilter.connect(grindGain);
+    grindMidFilter.connect(grindMidMix);
+    grindMidMix.connect(grindGain);
+
+    // 2. High-Pitched Wheel-Flange Squealing Branch (resonant noise band + inharmonic steel bending modes)
+    const squealGain = ctx.createGain();
+    squealGain.gain.value = 0.0001;
+    squealGain.connect(panner);
+    this.squealGain = squealGain;
+
+    const squealNoiseFilter = ctx.createBiquadFilter();
+    squealNoiseFilter.type = 'bandpass';
+    squealNoiseFilter.frequency.value = 2250;
+    squealNoiseFilter.Q.value = 18;
+    this.squealNoiseFilter = squealNoiseFilter;
+
+    const squealNoiseMix = ctx.createGain();
+    squealNoiseMix.gain.value = 0.55;
+
+    const squealToneFilter = ctx.createBiquadFilter();
+    squealToneFilter.type = 'bandpass';
+    squealToneFilter.frequency.value = 2350;
+    squealToneFilter.Q.value = 1.9;
+    this.squealToneFilter = squealToneFilter;
+
+    const squealOscA = ctx.createOscillator();
+    squealOscA.type = 'triangle';
+    squealOscA.frequency.value = 2080;
+    this.squealOscA = squealOscA;
+
+    const squealOscB = ctx.createOscillator();
+    squealOscB.type = 'sine';
+    squealOscB.frequency.value = 3050;
+    this.squealOscB = squealOscB;
+
+    const oscAMix = ctx.createGain();
+    oscAMix.gain.value = 0.18;
+    const oscBMix = ctx.createGain();
+    oscBMix.gain.value = 0.11;
+
+    const slipLfo = ctx.createOscillator();
+    slipLfo.type = 'sine';
+    slipLfo.frequency.value = 17.5;
+    const slipGainA = ctx.createGain();
+    slipGainA.gain.value = 26;
+    const slipGainB = ctx.createGain();
+    slipGainB.gain.value = 34;
+    slipLfo.connect(slipGainA);
+    slipLfo.connect(slipGainB);
+    slipGainA.connect(squealOscA.frequency);
+    slipGainB.connect(squealOscB.frequency);
+
+    noiseSrc.connect(squealNoiseFilter);
+    squealNoiseFilter.connect(squealNoiseMix);
+    squealNoiseMix.connect(squealGain);
+
+    squealOscA.connect(oscAMix);
+    squealOscB.connect(oscBMix);
+    oscAMix.connect(squealToneFilter);
+    oscBMix.connect(squealToneFilter);
+    squealToneFilter.connect(squealGain);
+
+    noiseSrc.start();
+    grindLfo.start();
+    squealOscA.start();
+    squealOscB.start();
+    slipLfo.start();
   }
 
   private setupZeppelinRumble(ctx: AudioContext, dest: AudioNode): void {
@@ -326,7 +458,13 @@ export class AtmosphericAudioEngine {
     undergroundFactor = 0,
     trainIntensity = 0,
     trainPan = 0,
-    clackIntensity = 0
+    clackIntensity = 0,
+    isNearestElevated = false,
+    curveSqueal = 0,
+    curveGrind = 0,
+    curvePan = 0,
+    curvePitchFactor = 0.5,
+    curveIsElevated = false
   ): void {
     if (!this.ctx || !this.started) return;
     const now = this.ctx.currentTime;
@@ -347,12 +485,14 @@ export class AtmosphericAudioEngine {
       this.windGain.gain.setTargetAtTime(0.42 * surfaceScale, now, 0.25);
     }
 
+    const trainOpenness = isNearestElevated
+      ? 1 - undergroundFactor * 0.8
+      : 0.14 + undergroundFactor * 0.86;
+
     if (this.trainGain && this.trainFilter && this.trainPanner) {
-      // Underground trains roar vividly; street-level hears deep muffled subterranean bass
-      const targetTrainGain =
-        trainIntensity * (0.14 + undergroundFactor * 0.34);
-      const targetTrainCutoff =
-        115 + trainIntensity * (undergroundFactor > 0.4 ? 760 : 85);
+      // Same-altitude trains roar vividly; through-earth/street separations hear muffled subterranean bass
+      const targetTrainGain = trainIntensity * (0.12 + trainOpenness * 0.36);
+      const targetTrainCutoff = 115 + trainIntensity * (85 + trainOpenness * 680);
       this.trainGain.gain.setTargetAtTime(
         Math.max(0.0001, targetTrainGain),
         now,
@@ -362,8 +502,8 @@ export class AtmosphericAudioEngine {
       this.trainPanner.pan.setTargetAtTime(trainPan, now, 0.1);
     }
 
-    // Rhythmic steel rail-joint clack-clack when a train passes nearby underground
-    if (clackIntensity > 0.15 && undergroundFactor > 0.35) {
+    // Rhythmic steel rail-joint clack-clack when a train passes nearby in the same acoustic space
+    if (clackIntensity > 0.15 && trainOpenness > 0.45) {
       this.clackAccum += delta * (4.4 + clackIntensity * 2.2);
       if (this.clackAccum >= 1) {
         this.clackAccum = 0;
@@ -371,6 +511,64 @@ export class AtmosphericAudioEngine {
       }
     } else {
       this.clackAccum = 0.5;
+    }
+
+    // Steel wheel-flange squealing & grinding on curved/loop subway and elevated monorail tracks
+    this.curveModPhase += delta;
+    const tMod = this.curveModPhase;
+    const rawSlip =
+      0.52 +
+      0.32 * Math.sin(tMod * 2.3) +
+      0.24 * Math.sin(tMod * 6.1) +
+      0.16 * Math.cos(tMod * 11.7);
+    const slipWave = 0.42 + 0.58 * Math.min(1, Math.max(0, rawSlip));
+    const pitchDrift = Math.sin(tMod * 1.4) * 55 + Math.sin(tMod * 4.3) * 24;
+
+    const curveOpenness = curveIsElevated
+      ? 1 - undergroundFactor * 0.85
+      : 0.14 + undergroundFactor * 0.86;
+    const squealOpenness = curveIsElevated
+      ? 1 - undergroundFactor * 0.92
+      : 0.05 + undergroundFactor * 0.95;
+
+    if (this.grindGain && this.grindLowFilter && this.grindMidFilter && this.curvePanner) {
+      const targetGrindGain = Math.max(0.0001, curveGrind * 0.24 * curveOpenness);
+      this.grindGain.gain.setTargetAtTime(targetGrindGain, now, 0.08);
+      this.grindLowFilter.frequency.setTargetAtTime(
+        290 + curvePitchFactor * 170,
+        now,
+        0.1
+      );
+      this.grindMidFilter.frequency.setTargetAtTime(
+        (860 + curvePitchFactor * 540) * (0.35 + 0.65 * curveOpenness),
+        now,
+        0.1
+      );
+      this.curvePanner.pan.setTargetAtTime(curvePan, now, 0.09);
+    }
+
+    if (
+      this.squealGain &&
+      this.squealNoiseFilter &&
+      this.squealToneFilter &&
+      this.squealOscA &&
+      this.squealOscB
+    ) {
+      const targetSquealGain = Math.max(
+        0.0001,
+        curveSqueal * 0.085 * squealOpenness * slipWave
+      );
+      const baseNoiseFreq = 1850 + curvePitchFactor * 980 + pitchDrift;
+      const baseOscFreq = 1880 + curvePitchFactor * 680 + pitchDrift;
+      this.squealGain.gain.setTargetAtTime(targetSquealGain, now, 0.06);
+      this.squealNoiseFilter.frequency.setTargetAtTime(baseNoiseFreq, now, 0.08);
+      this.squealToneFilter.frequency.setTargetAtTime(baseNoiseFreq + 90, now, 0.08);
+      this.squealOscA.frequency.setTargetAtTime(baseOscFreq, now, 0.08);
+      this.squealOscB.frequency.setTargetAtTime(
+        (1880 + curvePitchFactor * 680) * 1.465 - pitchDrift * 0.6,
+        now,
+        0.08
+      );
     }
 
     // Footstep cadence synced with movement speed

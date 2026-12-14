@@ -50,7 +50,8 @@ export interface ZeppelinFleet {
     openPlazas?: Array<{ x: number; z: number }>,
     playerInsideFlagship?: boolean,
     shadowVolumesOn?: boolean,
-    renderEnabled?: boolean
+    renderEnabled?: boolean,
+    openAirFactor?: number
   ) => { nearestDistance: number; pan: number; elevationFactor: number };
   setRenderEnabled: (enabled: boolean) => void;
   getSearchlights: (out: ConeLightData[]) => void;
@@ -2919,7 +2920,8 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     openPlazas: Array<{ x: number; z: number }> = [],
     playerInsideFlagship = false,
     shadowVolumesOn = true,
-    renderEnabledParam?: boolean
+    renderEnabledParam?: boolean,
+    openAirFactor?: number
   ) => {
     if (renderEnabledParam !== undefined) {
       renderEnabled = renderEnabledParam;
@@ -2934,7 +2936,9 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     }
     let nearestDistance = Infinity;
     let nearestActor: ZeppelinActor | null = null;
-    const hideAllSky = !playerInsideFlagship && playerPos.y < -2.2;
+    const hideAllSky =
+      !playerInsideFlagship &&
+      (openAirFactor !== undefined ? openAirFactor < 0.05 : playerPos.y < -2.2);
     const dt = Math.min(Math.max(delta, 0.001), 0.05);
     prevLowYaw = lowYaw;
 

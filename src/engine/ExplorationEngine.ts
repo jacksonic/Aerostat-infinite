@@ -2537,6 +2537,10 @@ export class ExplorationEngine {
     const bobY = this.isExploring && !this.isPausedByModal && speed > 0.4 ? Math.sin(this.headBobPhase) * 0.042 : 0;
     const bobX = this.isExploring && !this.isPausedByModal && speed > 0.4 ? Math.cos(this.headBobPhase * 0.5) * 0.02 : 0;
 
+    const playerOpenAirFactor = this.ridingAirship
+      ? 1.0
+      : this.city.getOpenAirFactor(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+
     // Update overhead Zeppelins first when aboard so camera locks to exact frame-N matrixWorld (zero jitter)
     const zeppStatus = this.zeppelins.update(
       elapsed,
@@ -2546,7 +2550,9 @@ export class ExplorationEngine {
       this.city.getSkyObstacles(),
       this.city.getOpenPlazas(),
       this.ridingAirship,
-      this.shadowVolumesOn
+      this.shadowVolumesOn,
+      undefined,
+      playerOpenAirFactor
     );
     if (this.ridingAirship) {
       const currYaw = this.zeppelins.getFlagshipYaw();
@@ -2608,12 +2614,6 @@ export class ExplorationEngine {
       this.flashlightLevel = 0;
     }
 
-    const playerOpenAirFactor = this.city.getOpenAirFactor(
-      this.playerPos.x,
-      this.playerPos.y,
-      this.playerPos.z
-    );
-
     if (this.shadowVolumesOn) {
       this.flashlight.intensity = 0;
       this.playerFlashlightData.origin.copy(_handPos);
@@ -2659,7 +2659,13 @@ export class ExplorationEngine {
       undergroundFactor,
       trainStatus.trainIntensity,
       trainStatus.pan,
-      trainStatus.clackIntensity
+      trainStatus.clackIntensity,
+      trainStatus.isNearestElevated,
+      trainStatus.curveSqueal,
+      trainStatus.curveGrind,
+      trainStatus.curvePan,
+      trainStatus.curvePitchFactor,
+      trainStatus.curveIsElevated
     );
 
     // Update world-space wind-drifting & subway-draft dust motes wrapped around player

@@ -50,6 +50,12 @@ export interface SubwayAudioStatus {
   pan: number;
   trainIntensity: number;
   clackIntensity: number;
+  isNearestElevated: boolean;
+  curveSqueal: number;
+  curveGrind: number;
+  curvePan: number;
+  curvePitchFactor: number;
+  curveIsElevated: boolean;
 }
 
 export interface RideableTrainState {
@@ -2474,6 +2480,17 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     fwdZ: 0,
     speedNorm: 0,
   }));
+  const _audioCurvePt: MonoTrackPoint = {
+    x: 0,
+    z: 0,
+    tx: 1,
+    tz: 0,
+    u: 0,
+    v: 0,
+    tu: 1,
+    tv: 0,
+    curvature: 0,
+  };
 
   const update = (
     elapsed: number,
@@ -2509,6 +2526,13 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     let nearestIntensity = 0;
     let nearestPan = 0;
     let nearestClack = 0;
+    let nearestIsElevated = false;
+    let bestCurveScore = 0;
+    let curveSqueal = 0;
+    let curveGrind = 0;
+    let curvePan = 0;
+    let curvePitchFactor = 0;
+    let curveIsElevated = false;
 
     const rightX = Math.cos(playerYaw);
     const rightZ = -Math.sin(playerYaw);
@@ -2518,7 +2542,8 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
       dirSign: 1 | -1,
       windY: number,
       fwdX: number,
-      fwdZ: number
+      fwdZ: number,
+      isElevated = false
     ) => {
       const toPlayerX = playerPos.x - _trainPos.x;
       const toPlayerZ = playerPos.z - _trainPos.z;
@@ -2541,19 +2566,94 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
 
       const dist = _closestPt.distanceTo(playerPos);
       const motionScale = 0.14 + 0.72 * speedNorm;
-      const rawInt = THREE.MathUtils.clamp(1 - (dist - 3) / 68, 0, 1) * motionScale;
+      const nearRef = isElevated ? 6 : 3;
+      const maxAudibleSpan = isElevated ? 115 : 68;
+      const rawInt = THREE.MathUtils.clamp(1 - (dist - nearRef) / maxAudibleSpan, 0, 1) * motionScale;
 
       if (rawInt > nearestIntensity || dist < nearestTrainDist) {
         if (dist < nearestTrainDist) nearestTrainDist = dist;
         if (rawInt > nearestIntensity) {
           nearestIntensity = rawInt;
+          nearestIsElevated = isElevated;
           const dx = _closestPt.x - playerPos.x;
           const dz = _closestPt.z - playerPos.z;
           const horiz = Math.max(1, Math.hypot(dx, dz));
           nearestPan = THREE.MathUtils.clamp((dx * rightX + dz * rightZ) / horiz, -1, 1);
           nearestClack =
-            THREE.MathUtils.clamp(1 - (dist - 3) / 68, 0, 1) * (0.85 * speedNorm);
+            THREE.MathUtils.clamp(1 - (dist - nearRef) / maxAudibleSpan, 0, 1) *
+            (0.85 * speedNorm);
         }
+      }
+    };
+
+    const recordCurvedTrainAudio = (
+      qCenter: number,
+      carOffsets: readonly number[],
+      halfLoop: number,
+      maxCarSpan: number,
+      trackEvalFn: (q: number, out?: MonoTrackPoint) => MonoTrackPoint,
+      refCurvature: number,
+      railY: number,
+      speedNorm: number,
+      isElevated: boolean
+    ) => {
+      if (speedNorm < 0.03 || Math.abs(qCenter) > halfLoop + maxCarSpan) return;
+
+      let maxK = 0;
+      let sumK = 0;
+      let bestCurvedDistSq = Infinity;
+      let bestX = 0;
+      let bestZ = 0;
+
+      for (let i = 0; i < carOffsets.length; i++) {
+        const pt = trackEvalFn(qCenter + carOffsets[i], _audioCurvePt);
+        const kNorm = THREE.MathUtils.clamp(Math.abs(pt.curvature) / refCurvature, 0, 1);
+        sumK += kNorm;
+        if (kNorm > maxK) maxK = kNorm;
+        if (kNorm > 0.05) {
+          const dx = pt.x - playerPos.x;
+          const dy = railY - playerPos.y;
+          const dz = pt.z - playerPos.z;
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq < bestCurvedDistSq) {
+            bestCurvedDistSq = dSq;
+            bestX = pt.x;
+            bestZ = pt.z;
+          }
+        }
+      }
+      if (maxK <= 0.01 || bestCurvedDistSq === Infinity) return;
+
+      const dist = Math.sqrt(bestCurvedDistSq);
+      const curveFactor = 0.55 * maxK + 0.45 * (sumK / carOffsets.length);
+      const prox = isElevated
+        ? Math.pow(THREE.MathUtils.clamp(1 - (dist - 8) / 127, 0, 1), 1.3)
+        : Math.pow(THREE.MathUtils.clamp(1 - (dist - 4) / 78, 0, 1), 1.35);
+      if (prox <= 0.002) return;
+
+      const grindSpeed = THREE.MathUtils.smoothstep(speedNorm, 0.04, 0.35);
+      const squealSpeed = THREE.MathUtils.smoothstep(speedNorm, 0.08, 0.45);
+      const grind = THREE.MathUtils.clamp(prox * curveFactor * grindSpeed, 0, 1);
+      const squeal = THREE.MathUtils.clamp(
+        prox * curveFactor * squealSpeed * (0.78 + 0.22 * maxK),
+        0,
+        1
+      );
+      const score = Math.max(grind, squeal);
+      if (score > bestCurveScore) {
+        bestCurveScore = score;
+        curveSqueal = squeal;
+        curveGrind = grind;
+        curveIsElevated = isElevated;
+        curvePitchFactor = THREE.MathUtils.clamp(
+          (isElevated ? 0.52 : 0.24) + 0.34 * maxK + 0.24 * speedNorm,
+          0,
+          1
+        );
+        const dx = bestX - playerPos.x;
+        const dz = bestZ - playerPos.z;
+        const horiz = Math.max(1, Math.hypot(dx, dz));
+        curvePan = THREE.MathUtils.clamp((dx * rightX + dz * rightZ) / horiz, -1, 1);
       }
     };
 
@@ -2676,6 +2776,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const dzR = rState.worldZ - playerPos.z;
         const floorBaseY =
           SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y + rState.pivotYOffset + rState.shudderY;
+        const qEff = rState.q ?? 0;
         if (dxR * dxR + dzR * dzR <= 220 * 220) {
           _trainPos.set(rState.worldX, floorBaseY, rState.worldZ);
           recordTrainAudioAndWind(
@@ -2683,7 +2784,19 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
             1,
             -14.4,
             rState.fwdX,
-            rState.fwdZ
+            rState.fwdZ,
+            false
+          );
+          recordCurvedTrainAudio(
+            qEff,
+            SUBWAY_CAR_OFFSETS,
+            RED_LOOP_LEN * 0.5,
+            21.0,
+            evalRedTrackPoint,
+            0.05,
+            floorBaseY,
+            rState.speedNorm,
+            false
           );
         }
 
@@ -2694,7 +2807,6 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
 
         const slot = redPool[redSlotIdx++];
         slot.group.visible = true;
-        const qEff = rState.q ?? 0;
 
         for (let cIdx = 0; cIdx < 4; cIdx++) {
           const offset = SUBWAY_CAR_OFFSETS[cIdx];
@@ -2782,14 +2894,28 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const mState = evalMonoTrainById(0, trainId, elapsed, _monoStateScratch);
         const dxM = mState.worldX - playerPos.x;
         const dzM = mState.worldZ - playerPos.z;
+        const qEff = mState.q ?? 0;
+        const railY = MONO_RAIL_Y + mState.shudderY;
         if (dxM * dxM + dzM * dzM <= 320 * 320) {
-          _trainPos.set(mState.worldX, MONO_RAIL_Y + mState.shudderY, mState.worldZ);
+          _trainPos.set(mState.worldX, railY, mState.worldZ);
           recordTrainAudioAndWind(
             mState.speedNorm,
             1,
             MONO_FLOOR_Y + 1.5,
             mState.fwdX,
-            mState.fwdZ
+            mState.fwdZ,
+            true
+          );
+          recordCurvedTrainAudio(
+            qEff,
+            MONO_CAR_OFFSETS,
+            MONO_LOOP_LEN * 0.5,
+            16.0,
+            evalMonoTrackPoint,
+            0.038,
+            MONO_RAIL_Y,
+            mState.speedNorm,
+            true
           );
         }
 
@@ -2800,8 +2926,6 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
 
         const slot = monoPool[monoSlotIdx++];
         slot.group.visible = true;
-        const qEff = mState.q ?? 0;
-        const railY = MONO_RAIL_Y + mState.shudderY;
         const speedMps = mState.speedNorm * MONO_MAX_SPEED;
 
         for (let cIdx = 0; cIdx < 3; cIdx++) {
@@ -2867,6 +2991,12 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
       pan: nearestPan,
       trainIntensity: nearestIntensity,
       clackIntensity: nearestClack,
+      isNearestElevated: nearestIsElevated,
+      curveSqueal,
+      curveGrind,
+      curvePan,
+      curvePitchFactor,
+      curveIsElevated,
     };
   };
 
