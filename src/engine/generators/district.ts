@@ -16,15 +16,25 @@ import {
 } from '../shadowVolumes';
 import {
   CityBuilderContext,
+  MONO_TUNNEL_MAX_Y,
+  MONO_TUNNEL_MIN_Y,
   WindowBatch,
   addWindowsGrid,
   appendBuildingExteriorDetails,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  isYellowMonorailBlock,
   localBoxToWorldAABB,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
+import {
+  appendBoxWithMonorailTunnel,
+  appendBuildingTunnelLining,
+  computeTunnelSpanInBox,
+  doesBoxIntersectMonorailTunnel,
+  isPointInMonorailTunnel,
+} from './yellowMonorail';
 import { StreetPropsGenerator } from './streetProps';
 import {
   MAIN_STAIR_BOT_Z,
@@ -161,6 +171,7 @@ export function createDistrictGenerator(
     }
 
     const { district } = formatStreetAddress(bx, bz);
+    const hasMonorailTunnel = isYellowMonorailBlock(bx, bz);
 
     const subOffsets: Array<{ x: number; z: number; w: number; d: number; h: number }> = [
       { x: -11, z: -10, w: 18, d: 18, h: 24 + Math.floor(rng() * 26) },
@@ -177,11 +188,50 @@ export function createDistrictGenerator(
     subOffsets.forEach((b, idx) => {
       const mat =
         idx % 3 === 0 ? mats.darkBrick : idx % 3 === 1 ? mats.terracotta : mats.limestone;
-      const bodyGeo = applyBoxWorldUVs(new THREE.BoxGeometry(b.w, b.h, b.d), b.w, b.h, b.d, 20);
-      distExtTmpGeos.push(bodyGeo);
-      const mesh = new THREE.Mesh(bodyGeo, mat);
-      mesh.position.set(b.x, b.h / 2 + 0.14, b.z);
-      distExtGroup.add(mesh);
+      const carvesMonorail =
+        hasMonorailTunnel && doesBoxIntersectMonorailTunnel(b.x, b.z, b.w, b.d, 0.14, b.h);
+      if (carvesMonorail) {
+        b.h = Math.max(b.h, Math.ceil(MONO_TUNNEL_MAX_Y + 3.0));
+      }
+
+      if (carvesMonorail) {
+        appendBoxWithMonorailTunnel(
+          distExtGroup,
+          distExtTmpGeos,
+          b.x,
+          b.z,
+          b.w,
+          b.d,
+          0.14,
+          b.h,
+          mat,
+          20
+        );
+        const midV = (b.x + b.z) * Math.SQRT1_2;
+        const halfSpanV = (b.w + b.d) * 0.5 * Math.SQRT1_2;
+        if (midV - halfSpanV <= -4.4 && midV + halfSpanV >= 4.4) {
+          const span = computeTunnelSpanInBox(b.x, b.z, b.w, b.d);
+          if (span) {
+            appendBuildingTunnelLining(
+              distExtGroup,
+              distExtTmpGeos,
+              span.uMin,
+              span.uMax,
+              mats,
+              lightAnchors,
+              cx,
+              cz,
+              { enclosedWalls: false, addPortals: true }
+            );
+          }
+        }
+      } else {
+        const bodyGeo = applyBoxWorldUVs(new THREE.BoxGeometry(b.w, b.h, b.d), b.w, b.h, b.d, 20);
+        distExtTmpGeos.push(bodyGeo);
+        const mesh = new THREE.Mesh(bodyGeo, mat);
+        mesh.position.set(b.x, b.h / 2 + 0.14, b.z);
+        distExtGroup.add(mesh);
+      }
 
       appendBuildingExteriorDetails(distExtGroup, distExtTmpGeos, {
         x: b.x,
@@ -198,6 +248,14 @@ export function createDistrictGenerator(
         includeCornice: true,
         solidCornice: true,
         includeRoof: true,
+        skipYRange: carvesMonorail
+          ? {
+              minY: MONO_TUNNEL_MIN_Y - 0.15,
+              maxY: MONO_TUNNEL_MAX_Y + 0.15,
+              testXZ: (lx, lz) =>
+                isPointInMonorailTunnel(lx, MONO_TUNNEL_MIN_Y + 2, lz, 0.7, 0.5),
+            }
+          : undefined,
       });
 
       if (idx === 0) {
@@ -219,11 +277,51 @@ export function createDistrictGenerator(
         localRotGroup.add(leg, tank, roof);
       }
 
-      addWindowsGrid(windowBatch, b.w, b.h, b.d, 0.14, rng, false, b.x, b.z);
-
-      colliders.push(
-        localBoxToWorldAABB(cx, cz, rotSteps, b.x, b.z, b.w / 2 + 0.14, b.d / 2 + 0.14, b.h)
+      addWindowsGrid(
+        windowBatch,
+        b.w,
+        b.h,
+        b.d,
+        0.14,
+        rng,
+        false,
+        b.x,
+        b.z,
+        carvesMonorail
+          ? (lx, ly, lz) => isPointInMonorailTunnel(lx, ly, lz, 0.65, 0.45)
+          : undefined
       );
+
+      if (carvesMonorail) {
+        colliders.push(
+          localBoxToWorldAABB(
+            cx,
+            cz,
+            rotSteps,
+            b.x,
+            b.z,
+            b.w / 2 + 0.14,
+            b.d / 2 + 0.14,
+            MONO_TUNNEL_MIN_Y,
+            -1
+          ),
+          localBoxToWorldAABB(
+            cx,
+            cz,
+            rotSteps,
+            b.x,
+            b.z,
+            b.w / 2 + 0.14,
+            b.d / 2 + 0.14,
+            b.h,
+            MONO_TUNNEL_MAX_Y
+          )
+        );
+      } else {
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, b.x, b.z, b.w / 2 + 0.14, b.d / 2 + 0.14, b.h)
+        );
+      }
       skyObstacles.push(
         localBoxToWorldAABB(
           cx,
@@ -334,7 +432,27 @@ export function createDistrictGenerator(
     );
 
     subOffsets.forEach((b, idx) => {
-      pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, b.x, b.h / 2 + 0.14, b.z, b.w, b.h, b.d);
+      if (hasMonorailTunnel && doesBoxIntersectMonorailTunnel(b.x, b.z, b.w, b.d, 0.14, b.h)) {
+        const lowH = MONO_TUNNEL_MIN_Y - 0.14;
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, b.x, 0.14 + lowH * 0.5, b.z, b.w, lowH, b.d);
+        const highH = b.h + 0.14 - MONO_TUNNEL_MAX_Y;
+        if (highH > 0.05) {
+          pushStaticBoxCaster(
+            staticCasters,
+            cx,
+            cz,
+            rotSteps,
+            b.x,
+            MONO_TUNNEL_MAX_Y + highH * 0.5,
+            b.z,
+            b.w,
+            highH,
+            b.d
+          );
+        }
+      } else {
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, b.x, b.h / 2 + 0.14, b.z, b.w, b.h, b.d);
+      }
       if (idx === 0) {
         pushStaticPrismCaster(staticCasters, waterTankLegOccluder, cx, cz, rotSteps, b.x, b.h + 1.40, b.z);
         pushStaticPrismCaster(staticCasters, waterTankOccluder, cx, cz, rotSteps, b.x, b.h + 3.80, b.z);

@@ -14,6 +14,7 @@ import { CommonsArchLibrary, createCommonsArchLibrary } from './commonsArches';
 import {
   CityBuilderContext,
   localBoxToWorldAABB,
+  localRotatedBoxToWorldOBB,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
@@ -149,7 +150,12 @@ export function createPlazaGenerator(
     const fountain = commonsArches.instantiateFountain(mats, !isSoftwareGl);
     fountain.position.set(0, 0.14, 0);
     localRotGroup.add(fountain);
-    colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, 0, 0, 8.9, 8.9, 1.8));
+    colliders.push(
+      localBoxToWorldAABB(cx, cz, rotSteps, 0, 0, 8.6, 3.6, 1.8),
+      localBoxToWorldAABB(cx, cz, rotSteps, 0, 0, 3.6, 8.6, 1.8),
+      localRotatedBoxToWorldOBB(cx, cz, Math.PI / 4, 0, 0, 8.6, 3.6, 1.8),
+      localRotatedBoxToWorldOBB(cx, cz, Math.PI / 4, 0, 0, 3.6, 8.6, 1.8)
+    );
     pushLightAnchor(
       lightAnchors,
       cx,

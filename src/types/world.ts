@@ -183,6 +183,42 @@ export interface RomanGardenZone {
   stairs: HotelStairFlight[];
 }
 
+export interface RotatedFloorSlab {
+  minU: number;
+  maxU: number;
+  minV: number;
+  maxV: number;
+  y: number;
+}
+
+export interface RotatedStairFlight {
+  minU: number;
+  maxU: number;
+  minV: number;
+  maxV: number;
+  axis: 'u' | 'v';
+  dir: 1 | -1;
+  yLow: number;
+  yHigh: number;
+}
+
+export interface MonorailStationZone {
+  worldX: number;
+  worldZ: number;
+  stationName: string;
+  stationIdx: number;
+  rotY: number;
+  platMinU: number;
+  platMaxU: number;
+  nwPlatMinV: number;
+  nwPlatMaxV: number;
+  sePlatMinV: number;
+  sePlatMaxV: number;
+  floorY: number;
+  floors: RotatedFloorSlab[];
+  stairs: RotatedStairFlight[];
+}
+
 export interface HarborWalkableZone {
   worldX: number;
   worldZ: number;
@@ -213,12 +249,16 @@ export interface CityBlockRecord {
   hotelInterior?: HotelInteriorZone;
   romanGarden?: RomanGardenZone;
   harborWalkable?: HarborWalkableZone;
+  monorailStation?: MonorailStationZone;
+  hasMonorail?: boolean;
   unionClockHands?: Array<{ hourPivot: THREE.Object3D; minutePivot: THREE.Object3D }>;
   hasDiagonalTunnel?: boolean;
   cargoShipGroup?: THREE.Group;
   cargoShipShadowMesh?: THREE.Mesh;
   cargoShipShadowBounds?: THREE.Box3;
   cargoShipOccluders?: StaticOccluderRecord[];
+  monorailShadowMesh?: THREE.Mesh;
+  monorailShadowBounds?: THREE.Box3;
   shadowVolumeMesh?: THREE.Mesh;
   shadowVolumeBounds?: THREE.Box3;
   hotelInteriorShadowMesh?: THREE.Mesh;

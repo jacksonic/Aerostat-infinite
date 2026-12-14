@@ -1,0 +1,1369 @@
+import * as THREE from 'three';
+import {
+  CityBlockRecord,
+  CollisionBox,
+  LightAnchor,
+  MonorailStationZone,
+  RotatedFloorSlab,
+  RotatedStairFlight,
+} from '../../types/world';
+import { MaterialLibrary } from '../materials';
+import {
+  StaticShadowCaster,
+  buildStaticOccluderRecord,
+} from '../shadowVolumes';
+import {
+  BLOCK_SIZE,
+  CityBuilderContext,
+  MONO_FLOOR_Y,
+  MONO_HALF_SPAN_U,
+  MONO_PLAT_HALF_U,
+  MONO_PLAT_INNER_V,
+  MONO_PLAT_OUTER_V,
+  MONO_RAIL_Y,
+  MONO_ROT_Y,
+  MONO_TRACK_V,
+  MONO_TRUSS_TOP_Y,
+  MONO_TUNNEL_HALF_V,
+  MONO_TUNNEL_MAX_Y,
+  MONO_TUNNEL_MIN_Y,
+  applyBoxWorldUVs,
+  bakeGroupToParts,
+  isYellowMonorailStation,
+  localRotatedBoxToWorldOBB,
+  localRotatedToWorldXZ,
+} from './shared';
+
+export type Pt2 = [number, number];
+
+/**
+ * Inverse transform from block-local (lx, lz) into the 45° SW-NE monorail frame (u, v)
+ * corresponding to group rotation.y = MONO_ROT_Y (+Math.PI / 4).
+ */
+export function localXZToMonoUV(lx: number, lz: number): [number, number] {
+  return [(lx - lz) * Math.SQRT1_2, (lx + lz) * Math.SQRT1_2];
+}
+
+export function monoUVToLocalXZ(u: number, v: number): [number, number] {
+  return [(u + v) * Math.SQRT1_2, (-u + v) * Math.SQRT1_2];
+}
+
+export function isPointInMonorailTunnel(
+  lx: number,
+  ly: number,
+  lz: number,
+  padV = 0.65,
+  padY = 0.45
+): boolean {
+  if (ly < MONO_TUNNEL_MIN_Y - padY || ly > MONO_TUNNEL_MAX_Y + padY) return false;
+  const v = (lx + lz) * Math.SQRT1_2;
+  return Math.abs(v) <= MONO_TUNNEL_HALF_V + padV;
+}
+
+export function doesBoxIntersectMonorailTunnel(
+  x: number,
+  z: number,
+  w: number,
+  d: number,
+  yBase: number,
+  h: number
+): boolean {
+  const yTop = yBase + h;
+  if (yTop <= MONO_TUNNEL_MIN_Y + 0.05 || yBase >= MONO_TUNNEL_MAX_Y - 0.05) return false;
+  const vCenter = (x + z) * Math.SQRT1_2;
+  const vHalfSpan = (w + d) * 0.5 * Math.SQRT1_2;
+  return vCenter - vHalfSpan < MONO_TUNNEL_HALF_V - 0.05 && vCenter + vHalfSpan > -MONO_TUNNEL_HALF_V + 0.05;
+}
+
+/**
+ * Sutherland-Hodgman 2D polygon half-plane clip keeping points where x * nx + z * nz <= maxDot.
+ */
+export function clipPolygonHalfPlane(
+  pts: Pt2[],
+  nx: number,
+  nz: number,
+  maxDot: number
+): Pt2[] {
+  if (pts.length === 0) return [];
+  const out: Pt2[] = [];
+  const eps = 1e-6;
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    const da = a[0] * nx + a[1] * nz - maxDot;
+    const db = b[0] * nx + b[1] * nz - maxDot;
+    const inA = da <= eps;
+    const inB = db <= eps;
+    if (inA && inB) {
+      out.push(b);
+    } else if (inA && !inB) {
+      const denom = da - db;
+      const t = Math.abs(denom) > 1e-9 ? da / denom : 0;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    } else if (!inA && inB) {
+      const denom = da - db;
+      const t = Math.abs(denom) > 1e-9 ? da / denom : 0;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      out.push(b);
+    }
+  }
+  // Remove near-duplicate vertices
+  const cleaned: Pt2[] = [];
+  for (let i = 0; i < out.length; i++) {
+    const prev = cleaned[cleaned.length - 1];
+    if (!prev || Math.hypot(out[i][0] - prev[0], out[i][1] - prev[1]) > 1e-4) {
+      cleaned.push(out[i]);
+    }
+  }
+  if (
+    cleaned.length > 1 &&
+    Math.hypot(cleaned[0][0] - cleaned[cleaned.length - 1][0], cleaned[0][1] - cleaned[cleaned.length - 1][1]) < 1e-4
+  ) {
+    cleaned.pop();
+  }
+  return cleaned;
+}
+
+function polygonSignedArea2(pts: Pt2[]): number {
+  let sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return sum;
+}
+
+/**
+ * Builds a clean non-indexed extruded prism from a convex XZ polygon with outward normals
+ * and world-scaled UVs matching applyBoxWorldUVs.
+ */
+export function buildVerticalPrismGeometry(
+  rawPts: Pt2[],
+  yMin: number,
+  yMax: number,
+  uvScale = 20
+): THREE.BufferGeometry {
+  const area2 = polygonSignedArea2(rawPts);
+  const pts = area2 < 0 ? [...rawPts].reverse() : rawPts;
+  const h = yMax - yMin;
+
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const pushTri = (
+    ax: number, ay: number, az: number, au: number, av: number,
+    bx: number, by: number, bz: number, bu: number, bv: number,
+    cx: number, cy: number, cz: number, cu: number, cv: number
+  ) => {
+    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    uv.push(au, av, bu, bv, cu, cv);
+  };
+
+  // Top (+Y) & Bottom (-Y) caps (for signedArea2 > 0, (p0, p[i+1], p[i]) yields +Y normal)
+  const p0 = pts[0];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    pushTri(
+      p0[0], yMax, p0[1], p0[0] / uvScale, p0[1] / uvScale,
+      p2[0], yMax, p2[1], p2[0] / uvScale, p2[1] / uvScale,
+      p1[0], yMax, p1[1], p1[0] / uvScale, p1[1] / uvScale
+    );
+    pushTri(
+      p0[0], yMin, p0[1], p0[0] / uvScale, p0[1] / uvScale,
+      p1[0], yMin, p1[1], p1[0] / uvScale, p1[1] / uvScale,
+      p2[0], yMin, p2[1], p2[0] / uvScale, p2[1] / uvScale
+    );
+  }
+
+  // Outward side walls along polygon perimeter
+  const v0 = yMin / uvScale;
+  const v1 = (yMin + h) / uvScale;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const edgeLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (edgeLen < 1e-4) continue;
+    const u0 = 0;
+    const u1 = edgeLen / uvScale;
+    // Triangle winding (a_bot, a_top, b_top) & (a_bot, b_top, b_bot) yields outward (+dz, 0, -dx) normal
+    pushTri(
+      a[0], yMin, a[1], u0, v0,
+      a[0], yMax, a[1], u0, v1,
+      b[0], yMax, b[1], u1, v1
+    );
+    pushTri(
+      a[0], yMin, a[1], u0, v0,
+      b[0], yMax, b[1], u1, v1,
+      b[0], yMin, b[1], u1, v0
+    );
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Adds an axis-aligned masonry box carved cleanly around the 45° Yellow Line monorail tunnel
+ * (y in [MONO_TUNNEL_MIN_Y, MONO_TUNNEL_MAX_Y], |v| <= MONO_TUNNEL_HALF_V) without coplanar overlaps.
+ */
+export function appendBoxWithMonorailTunnel(
+  targetGroup: THREE.Group,
+  tmpGeos: THREE.BufferGeometry[],
+  x: number,
+  z: number,
+  w: number,
+  d: number,
+  yBase: number,
+  h: number,
+  mat: THREE.Material,
+  uvScale = 20
+): void {
+  const pushBoxPart = (bw: number, bh: number, bd: number, px: number, py: number, pz: number) => {
+    if (bw <= 0.02 || bh <= 0.02 || bd <= 0.02) return;
+    const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvScale);
+    tmpGeos.push(geo);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(px, py, pz);
+    targetGroup.add(m);
+  };
+
+  if (!doesBoxIntersectMonorailTunnel(x, z, w, d, yBase, h)) {
+    pushBoxPart(w, h, d, x, yBase + h * 0.5, z);
+    return;
+  }
+
+  const yTop = yBase + h;
+  if (yBase < MONO_TUNNEL_MIN_Y - 0.02) {
+    const lowTop = Math.min(yTop, MONO_TUNNEL_MIN_Y);
+    const lowH = lowTop - yBase;
+    pushBoxPart(w, lowH, d, x, yBase + lowH * 0.5, z);
+  }
+  if (yTop > MONO_TUNNEL_MAX_Y + 0.02) {
+    const highBot = Math.max(yBase, MONO_TUNNEL_MAX_Y);
+    const highH = yTop - highBot;
+    pushBoxPart(w, highH, d, x, highBot + highH * 0.5, z);
+  }
+
+  const midBot = Math.max(yBase, MONO_TUNNEL_MIN_Y);
+  const midTop = Math.min(yTop, MONO_TUNNEL_MAX_Y);
+  if (midTop - midBot > 0.02) {
+    const rect: Pt2[] = [
+      [x - w * 0.5, z - d * 0.5],
+      [x + w * 0.5, z - d * 0.5],
+      [x + w * 0.5, z + d * 0.5],
+      [x - w * 0.5, z + d * 0.5],
+    ];
+    // NW pier: v <= -MONO_TUNNEL_HALF_V  =>  (px + pz) * SQRT1_2 <= -MONO_TUNNEL_HALF_V
+    const nwPts = clipPolygonHalfPlane(rect, Math.SQRT1_2, Math.SQRT1_2, -MONO_TUNNEL_HALF_V);
+    if (nwPts.length >= 3 && Math.abs(polygonSignedArea2(nwPts)) > 0.08) {
+      const geo = buildVerticalPrismGeometry(nwPts, midBot, midTop, uvScale);
+      tmpGeos.push(geo);
+      targetGroup.add(new THREE.Mesh(geo, mat));
+    }
+    // SE pier: v >= +MONO_TUNNEL_HALF_V  =>  (-px - pz) * SQRT1_2 <= -MONO_TUNNEL_HALF_V
+    const sePts = clipPolygonHalfPlane(rect, -Math.SQRT1_2, -Math.SQRT1_2, -MONO_TUNNEL_HALF_V);
+    if (sePts.length >= 3 && Math.abs(polygonSignedArea2(sePts)) > 0.08) {
+      const geo = buildVerticalPrismGeometry(sePts, midBot, midTop, uvScale);
+      tmpGeos.push(geo);
+      targetGroup.add(new THREE.Mesh(geo, mat));
+    }
+  }
+}
+
+/**
+ * Computes the longitudinal monorail corridor span [uMin, uMax] through an axis-aligned footprint.
+ */
+export function computeTunnelSpanInBox(
+  x: number,
+  z: number,
+  w: number,
+  d: number
+): { uMin: number; uMax: number } | null {
+  const rect: Pt2[] = [
+    [x - w * 0.5, z - d * 0.5],
+    [x + w * 0.5, z - d * 0.5],
+    [x + w * 0.5, z + d * 0.5],
+    [x - w * 0.5, z + d * 0.5],
+  ];
+  let clipped = clipPolygonHalfPlane(rect, Math.SQRT1_2, Math.SQRT1_2, MONO_TUNNEL_HALF_V);
+  clipped = clipPolygonHalfPlane(clipped, -Math.SQRT1_2, -Math.SQRT1_2, MONO_TUNNEL_HALF_V);
+  if (clipped.length < 3 || Math.abs(polygonSignedArea2(clipped)) < 0.05) return null;
+  let uMin = Infinity;
+  let uMax = -Infinity;
+  for (let i = 0; i < clipped.length; i++) {
+    const u = (clipped[i][0] - clipped[i][1]) * Math.SQRT1_2;
+    if (u < uMin) uMin = u;
+    if (u > uMax) uMax = u;
+  }
+  return uMax - uMin > 0.25 ? { uMin, uMax } : null;
+}
+
+/**
+ * Lines a carved building monorail tunnel with riveted 1903 steel deck/ceiling, transverse arched ribs,
+ * stone-trimmed steel entry/exit portal arches, and warm overhead interior lights.
+ */
+export function appendBuildingTunnelLining(
+  parent: THREE.Group,
+  tmpGeos: THREE.BufferGeometry[],
+  uMin: number,
+  uMax: number,
+  mats: MaterialLibrary,
+  lightAnchors: LightAnchor[],
+  cx: number,
+  cz: number,
+  options: { enclosedWalls?: boolean; addPortals?: boolean } = {}
+): void {
+  const span = uMax - uMin;
+  if (span < 0.5) return;
+  const uMid = (uMin + uMax) * 0.5;
+  const { enclosedWalls = false, addPortals = true } = options;
+
+  const tunGroup = new THREE.Group();
+  tunGroup.rotation.y = MONO_ROT_Y;
+  parent.add(tunGroup);
+
+  const pushBox = (
+    bw: number,
+    bh: number,
+    bd: number,
+    u: number,
+    y: number,
+    v: number,
+    mat: THREE.Material,
+    uvRef = 14
+  ) => {
+    const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
+    tmpGeos.push(geo);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(u, y, v);
+    tunGroup.add(mesh);
+  };
+
+  // Inset steel-trimmed concrete soffits & bumper curbs (non-coplanar with clipped masonry at ±4.65 / 10.75 / 17.75)
+  pushBox(span + 0.08, 0.14, (MONO_TUNNEL_HALF_V - 0.07) * 2, uMid, MONO_TUNNEL_MIN_Y + 0.07, 0, mats.sootConcrete);
+  pushBox(span + 0.08, 0.14, (MONO_TUNNEL_HALF_V - 0.07) * 2, uMid, MONO_TUNNEL_MAX_Y - 0.07, 0, mats.monorailSteel);
+
+  for (const sgn of [-1, 1]) {
+    const sideV = sgn * (MONO_TUNNEL_HALF_V - 0.08);
+    // Bumper curb & brass accent rail
+    pushBox(span + 0.08, 0.62, 0.24, uMid, MONO_TUNNEL_MIN_Y + 0.36, sideV - sgn * 0.08, mats.monorailSteel);
+    pushBox(span + 0.08, 0.09, 0.08, uMid, MONO_TUNNEL_MIN_Y + 0.72, sideV - sgn * 0.16, mats.agedBrass);
+
+    if (enclosedWalls) {
+      // Hotel atrium enclosed tunnel walls (lower wainscoting + upper spandrel + mullions framing warm-lit observation slits)
+      pushBox(span + 0.08, 2.35, 0.22, uMid, MONO_TUNNEL_MIN_Y + 1.25, sideV, mats.monorailSteel);
+      pushBox(span + 0.08, 2.15, 0.22, uMid, MONO_TUNNEL_MAX_Y - 1.15, sideV, mats.monorailSteel);
+      pushBox(span + 0.08, 0.14, 0.28, uMid, MONO_TUNNEL_MIN_Y + 2.48, sideV - sgn * 0.02, mats.agedBrass);
+      pushBox(span + 0.08, 0.14, 0.28, uMid, MONO_TUNNEL_MAX_Y - 2.26, sideV - sgn * 0.02, mats.agedBrass);
+      const mullCount = Math.max(3, Math.floor(span / 4.2));
+      for (let i = 0; i <= mullCount; i++) {
+        const mu = THREE.MathUtils.lerp(uMin + 0.35, uMax - 0.35, i / mullCount);
+        pushBox(0.48, 2.35, 0.26, mu, 14.28, sideV, mats.monorailSteel);
+      }
+      // Subtle translucent bronze-tinted glazing inside tunnel observation strip
+      pushBox(span - 0.4, 2.1, 0.04, uMid, 14.28, sideV, mats.hotelDoorFrostedGlass, 8);
+    }
+  }
+
+  // Riveted steel transverse tunnel ribs every ~4.6m
+  const ribSteps = Math.max(2, Math.round(span / 4.6));
+  for (let i = 0; i <= ribSteps; i++) {
+    const ru = THREE.MathUtils.lerp(uMin + 0.25, uMax - 0.25, i / ribSteps);
+    for (const sgn of [-1, 1]) {
+      pushBox(0.32, 6.65, 0.28, ru, 14.25, sgn * (MONO_TUNNEL_HALF_V - 0.22), mats.monorailSteel);
+      pushBox(0.38, 1.35, 1.05, ru, 16.95, sgn * (MONO_TUNNEL_HALF_V - 0.56), mats.monorailSteel);
+    }
+    pushBox(0.34, 0.36, (MONO_TUNNEL_HALF_V - 0.14) * 2, ru, MONO_TUNNEL_MAX_Y - 0.28, 0, mats.monorailSteel);
+  }
+
+  // Entry & exit riveted steel + aged brass portal arch frames
+  if (addPortals) {
+    for (const endDir of [-1, 1] as const) {
+      const pu = endDir < 0 ? uMin - 0.12 : uMax + 0.12;
+      for (const sgn of [-1, 1]) {
+        pushBox(0.58, 7.15, 0.62, pu, 14.25, sgn * (MONO_TUNNEL_HALF_V + 0.14), mats.monorailSteel);
+        pushBox(0.68, 0.38, 0.72, pu, MONO_TUNNEL_MIN_Y + 0.18, sgn * (MONO_TUNNEL_HALF_V + 0.14), mats.agedBrass);
+      }
+      pushBox(0.64, 0.68, (MONO_TUNNEL_HALF_V + 0.45) * 2, pu, MONO_TUNNEL_MAX_Y + 0.12, 0, mats.monorailSteel);
+      pushBox(0.72, 0.22, (MONO_TUNNEL_HALF_V + 0.48) * 2, pu, MONO_TUNNEL_MAX_Y + 0.48, 0, mats.agedBrass);
+      // Warm glowing keystone medallion over each portal mouth
+      pushBox(0.68, 0.64, 1.35, pu, MONO_TUNNEL_MAX_Y + 0.14, 0, mats.agedBrass);
+      pushBox(0.72, 0.36, 0.72, pu, MONO_TUNNEL_MAX_Y + 0.14, 0, mats.windowWarmLit, 4);
+    }
+  }
+
+  // Warm overhead tunnel lamps & PointLight anchors
+  const lampCount = Math.max(1, Math.min(3, Math.round(span / 12)));
+  for (let i = 0; i < lampCount; i++) {
+    const lu = THREE.MathUtils.lerp(uMin + span * 0.22, uMax - span * 0.22, lampCount === 1 ? 0.5 : i / (lampCount - 1));
+    for (const sgn of [-1, 1]) {
+      pushBox(0.85, 0.14, 0.28, lu, MONO_TUNNEL_MAX_Y - 0.26, sgn * 3.85, mats.windowWarmLit, 4);
+    }
+    const [wx, wz] = localRotatedToWorldXZ(lu, 0, cx, cz, MONO_ROT_Y);
+    lightAnchors.push({
+      worldPos: new THREE.Vector3(wx, MONO_TUNNEL_MAX_Y - 0.8, wz),
+      color: 0xffcc7a,
+      baseIntensity: 18,
+      distance: 22,
+      decay: 1.5,
+      phase: Math.abs(lu) * 0.3,
+      isUnderground: false,
+    });
+  }
+}
+
+export interface YellowMonorailGenerator {
+  attachYellowMonorailViaduct: (
+    rec: CityBlockRecord,
+    kind: 'ocean' | 'waterfront' | 'hotel' | 'district' | 'plaza' | 'garden' | 'union',
+    rng: () => number
+  ) => void;
+  addSharedMonorailGuideway: (
+    targetGroup: THREE.Group,
+    staticCasters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    uStart?: number,
+    uEnd?: number
+  ) => void;
+}
+
+export function createYellowMonorailGenerator(
+  ctx: CityBuilderContext
+): YellowMonorailGenerator {
+  const {
+    mats,
+    isSoftwareGl,
+    finalizeBlockShadowMesh,
+    pushStaticBoxCaster,
+  } = ctx;
+
+  const isRotatedColliderHit = (
+    colliders: CollisionBox[],
+    wx: number,
+    wz: number,
+    minY: number,
+    maxY: number,
+    pad = 0.75
+  ): boolean => {
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      const cMin = c.minY ?? -0.5;
+      if (c.maxY < minY || cMin > maxY) continue;
+      if (wx + pad > c.minX && wx - pad < c.maxX && wz + pad > c.minZ && wz - pad < c.maxZ) {
+        if (c.obb) {
+          const dx = wx - c.obb.cx;
+          const dz = wz - c.obb.cz;
+          const lu = dx * c.obb.cos - dz * c.obb.sin;
+          const lv = dx * c.obb.sin + dz * c.obb.cos;
+          if (Math.abs(lu) < c.obb.hx + pad && Math.abs(lv) < c.obb.hz + pad) return true;
+          continue;
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+
+  /**
+   * Builds the continuous 1903 riveted steel lattice truss guideway and twin overhead running rails.
+   */
+  function addSharedMonorailGuideway(
+    targetGroup: THREE.Group,
+    staticCasters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    uStart = -MONO_HALF_SPAN_U + 0.01,
+    uEnd = MONO_HALF_SPAN_U - 0.01
+  ): void {
+    const span = uEnd - uStart;
+    if (span <= 0.5) return;
+    const uMid = (uStart + uEnd) * 0.5;
+
+    const bakeGroup = new THREE.Group();
+    bakeGroup.rotation.y = MONO_ROT_Y;
+    const tmpGeos: THREE.BufferGeometry[] = [];
+
+    const pushTrussBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      u: number,
+      y: number,
+      v: number,
+      mat: THREE.Material,
+      rotZ = 0,
+      rotX = 0,
+      castShadow = false
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 10);
+      tmpGeos.push(geo);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(u, y, v);
+      if (rotZ !== 0 || rotX !== 0) {
+        mesh.rotation.set(rotX, 0, rotZ);
+      }
+      bakeGroup.add(mesh);
+      if (castShadow) {
+        const [wx, wz] = localRotatedToWorldXZ(u, v, cx, cz, MONO_ROT_Y);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx - cx, y, wz - cz, bw, bh, bd, rotX, MONO_ROT_Y, rotZ);
+      }
+    };
+
+    // Twin continuous overhead box-truss longitudinal girders directly over each running rail (v = ±2.55)
+    for (const sgn of [-1, 1]) {
+      const tv = sgn * MONO_TRACK_V;
+      // Overhead steel running rail head + web I-beam (top rail riding surface at y = MONO_RAIL_Y = 15.65)
+      pushTrussBox(span, 0.14, 0.16, uMid, MONO_RAIL_Y + 0.03, tv, mats.rustedIron);
+      pushTrussBox(span, 0.24, 0.08, uMid, MONO_RAIL_Y + 0.20, tv, mats.monorailSteel);
+      // Lower & upper double chords of riveted steel truss (y = 15.88 .. 17.32)
+      pushTrussBox(span, 0.22, 0.48, uMid, 15.88, tv, mats.monorailSteel, 0, 0, true);
+      pushTrussBox(span, 0.22, 0.52, uMid, MONO_TRUSS_TOP_Y - 0.06, tv, mats.monorailSteel, 0, 0, true);
+      // Brass-copper insulated power busbar strip tucked beside web
+      pushTrussBox(span, 0.06, 0.05, uMid, MONO_RAIL_Y + 0.16, tv - sgn * 0.14, mats.agedBrass);
+    }
+
+    // Alternating riveted lattice diagonals, vertical stanchions, and transverse overhead cross-trusses
+    const bayLen = 4.95;
+    const bayCount = Math.max(2, Math.round(span / bayLen));
+    const actualBay = span / bayCount;
+    const diagLen = Math.hypot(actualBay * 0.96, 1.38);
+    const diagAng = Math.atan2(1.38, actualBay);
+    const crossSpan = MONO_TRACK_V * 2 + 0.56;
+
+    for (let i = 0; i < bayCount; i++) {
+      const u0 = uStart + i * actualBay;
+      const uC = u0 + actualBay * 0.5;
+      const diagDir = i % 2 === 0 ? 1 : -1;
+
+      for (const sgn of [-1, 1]) {
+        const tv = sgn * MONO_TRACK_V;
+        pushTrussBox(0.18, 1.48, 0.34, u0, 16.60, tv, mats.monorailSteel);
+        pushTrussBox(diagLen, 0.12, 0.18, uC, 16.60, tv, mats.monorailSteel, diagDir * diagAng);
+      }
+
+      // Every other bay, tie NW and SE longitudinal trusses together overhead (above rail & car hangers)
+      if (i % 2 === 0) {
+        pushTrussBox(0.24, 0.22, crossSpan, u0, 16.30, 0, mats.monorailSteel, 0, 0, true);
+        pushTrussBox(0.26, 0.24, crossSpan + 0.2, u0, MONO_TRUSS_TOP_Y - 0.04, 0, mats.monorailSteel);
+        pushTrussBox(0.14, 1.06, 0.14, u0, 16.78, 0, mats.monorailSteel);
+        // Diagonal overhead wind bracing X-straps in the top chord plane
+        const windLen = Math.hypot(actualBay * 1.9, crossSpan * 0.85);
+        pushTrussBox(0.14, 0.08, windLen, u0 + actualBay, MONO_TRUSS_TOP_Y - 0.05, 0, mats.monorailSteel, 0, 0, false);
+      }
+    }
+
+    const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    for (let i = 0; i < bakedParts.length; i++) {
+      const part = bakedParts[i];
+      const mesh = new THREE.Mesh(part.geo, part.mat);
+      mesh.castShadow = !isSoftwareGl;
+      mesh.receiveShadow = true;
+      targetGroup.add(mesh);
+    }
+  }
+
+  /**
+   * Builds monumental fluted Roman garden marble pillars topped with 1903 riveted steel cantilevered trusses.
+   */
+  function addRomanGardenMarbleSupport(
+    bakeGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    colliders: CollisionBox[],
+    lightAnchors: LightAnchor[],
+    staticCasters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    uPos: number,
+    baseY: number,
+    shaftRadius: number,
+    isMainCentralPillar: boolean
+  ): void {
+    const pushPart = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      u: number,
+      y: number,
+      v: number,
+      rotX = 0,
+      rotY = 0,
+      rotZ = 0
+    ) => {
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(u, y, v);
+      m.rotation.set(rotX, rotY, rotZ);
+      bakeGroup.add(m);
+    };
+
+    const plinthTopY = baseY + 1.85;
+    const colTopY = 14.42;
+    const capTopY = 15.14;
+
+    // 1. Stepped classical travertine & marble pedestal plinth (rises cleanly out of reflecting pool / garden floor)
+    const pw = isMainCentralPillar ? 3.5 : 2.25;
+    pushPart(
+      applyBoxWorldUVs(new THREE.BoxGeometry(pw, 0.72, pw), pw, 0.72, pw, 8),
+      mats.romanTravertine,
+      uPos,
+      baseY + 0.34,
+      0
+    );
+    pushPart(
+      applyBoxWorldUVs(new THREE.BoxGeometry(pw * 0.74, 0.82, pw * 0.74), pw * 0.74, 0.82, pw * 0.74, 8),
+      mats.lobbyMarble,
+      uPos,
+      baseY + 1.11,
+      0
+    );
+    pushPart(
+      applyBoxWorldUVs(new THREE.BoxGeometry(pw * 0.80, 0.18, pw * 0.80), pw * 0.80, 0.18, pw * 0.80, 8),
+      mats.agedBrass,
+      uPos,
+      baseY + 1.60,
+      0
+    );
+    pushPart(
+      new THREE.CylinderGeometry(shaftRadius * 1.18, shaftRadius * 1.32, 0.42, 16),
+      mats.lobbyMarble,
+      uPos,
+      plinthTopY - 0.16,
+      0
+    );
+    pushPart(
+      new THREE.TorusGeometry(shaftRadius * 1.08, 0.08, 8, 18),
+      mats.agedBrass,
+      uPos,
+      plinthTopY + 0.06,
+      0,
+      Math.PI / 2,
+      0,
+      0
+    );
+
+    // 2. Monumental fluted marble column shaft (fits cleanly inside the 2.16m gap between passing Track 0 & Track 1 cars!)
+    const shaftH = colTopY - plinthTopY;
+    pushPart(
+      new THREE.CylinderGeometry(shaftRadius * 0.92, shaftRadius, shaftH, 16),
+      mats.lobbyMarble,
+      uPos,
+      plinthTopY + shaftH * 0.5,
+      0
+    );
+    // 8 projecting vertical marble flutes + periodic decorative bronze banding rings
+    const fluteCount = 8;
+    const fluteR = isMainCentralPillar ? 0.065 : 0.05;
+    for (let f = 0; f < fluteCount; f++) {
+      const a = (f / fluteCount) * Math.PI * 2;
+      const fr = shaftRadius * 0.94;
+      pushPart(
+        new THREE.CylinderGeometry(fluteR, fluteR * 1.08, shaftH - 0.35, 6),
+        mats.romanTravertine,
+        uPos + Math.cos(a) * fr,
+        plinthTopY + shaftH * 0.5,
+        Math.sin(a) * fr
+      );
+    }
+    for (const bandY of [baseY + 7.4, 7.6]) {
+      if (bandY > plinthTopY + 1.2 && bandY < colTopY - 1.2) {
+        pushPart(
+          new THREE.TorusGeometry(shaftRadius * 0.98, 0.065, 8, 18),
+          mats.agedBrass,
+          uPos,
+          bandY,
+          0,
+          Math.PI / 2,
+          0,
+          0
+        );
+      }
+    }
+
+    // 3. Flared Classical Corinthian/Doric Marble Capital + Abacus right above car roofs (y = 14.42..15.14)
+    pushPart(
+      new THREE.CylinderGeometry(shaftRadius * 1.68, shaftRadius * 0.94, 0.52, 16),
+      mats.lobbyMarble,
+      uPos,
+      colTopY + 0.26,
+      0
+    );
+    const abacusW = shaftRadius * 3.1;
+    pushPart(
+      applyBoxWorldUVs(new THREE.BoxGeometry(abacusW, 0.26, abacusW), abacusW, 0.26, abacusW, 8),
+      mats.romanTravertine,
+      uPos,
+      capTopY - 0.13,
+      0
+    );
+    pushPart(
+      new THREE.BoxGeometry(abacusW + 0.16, 0.10, abacusW + 0.16),
+      mats.agedBrass,
+      uPos,
+      capTopY + 0.05,
+      0
+    );
+
+    // 4. Ornate 1903 Riveted Steel Cantilevered Cross-Trusses perched atop the marble pillar capital (y = 15.16..17.55)
+    const trussW = 0.66;
+    const cantileverHalfV = 3.95;
+    // Steel bearing shoe
+    pushPart(new THREE.BoxGeometry(1.45, 0.26, 2.2), mats.monorailSteel, uPos, capTopY + 0.22, 0);
+    // Main upper & lower cantilevered riveted steel cross-girder chords carrying both tracks
+    pushPart(new THREE.BoxGeometry(trussW, 0.28, cantileverHalfV * 2), mats.monorailSteel, uPos, 15.96, 0);
+    pushPart(new THREE.BoxGeometry(trussW + 0.08, 0.30, cantileverHalfV * 2), mats.monorailSteel, uPos, 17.42, 0);
+    // Vertical steel truss posts & gusset plates
+    for (const pv of [-3.7, -2.55, -1.1, 0, 1.1, 2.55, 3.7]) {
+      pushPart(new THREE.BoxGeometry(0.46, 1.48, 0.24), mats.monorailSteel, uPos, 16.69, pv);
+    }
+    // Angled riveted compression knee-brace struts flaring from marble capital out to tracks (y > 15.1 > car roofs!)
+    for (const sgn of [-1, 1]) {
+      pushPart(
+        new THREE.BoxGeometry(0.42, 0.26, 2.45),
+        mats.monorailSteel,
+        uPos,
+        15.62,
+        sgn * 1.92,
+        sgn * 0.44,
+        0,
+        0
+      );
+      pushPart(
+        new THREE.BoxGeometry(0.42, 0.26, 1.85),
+        mats.monorailSteel,
+        uPos,
+        16.68,
+        sgn * 3.12,
+        sgn * 0.84,
+        0,
+        0
+      );
+      pushPart(
+        new THREE.BoxGeometry(0.46, 0.28, 0.28),
+        mats.agedBrass,
+        uPos,
+        15.96,
+        sgn * MONO_TRACK_V
+      );
+    }
+    // Cross-web diagonals inside the top T-truss frame
+    for (const dv of [-1.82, 1.82]) {
+      const ang = dv < 0 ? 0.72 : -0.72;
+      pushPart(new THREE.BoxGeometry(0.24, 0.16, 2.05), mats.monorailSteel, uPos, 16.69, dv, ang, 0, 0);
+    }
+
+    // Uplights & colliders
+    const [wx, wz] = localRotatedToWorldXZ(uPos, 0, cx, cz, MONO_ROT_Y);
+    colliders.push(
+      localRotatedBoxToWorldOBB(
+        cx,
+        cz,
+        MONO_ROT_Y,
+        uPos,
+        0,
+        pw * 0.46,
+        pw * 0.46,
+        plinthTopY,
+        baseY - 0.5
+      ),
+      localRotatedBoxToWorldOBB(
+        cx,
+        cz,
+        MONO_ROT_Y,
+        uPos,
+        0,
+        shaftRadius + 0.12,
+        shaftRadius + 0.12,
+        colTopY,
+        baseY - 0.5
+      )
+    );
+    pushStaticBoxCaster(
+      staticCasters,
+      cx,
+      cz,
+      0,
+      wx - cx,
+      (baseY + capTopY) * 0.5,
+      wz - cz,
+      shaftRadius * 2.05,
+      capTopY - baseY,
+      shaftRadius * 2.05,
+      0,
+      MONO_ROT_Y,
+      0
+    );
+    pushStaticBoxCaster(
+      staticCasters,
+      cx,
+      cz,
+      0,
+      wx - cx,
+      16.68,
+      wz - cz,
+      trussW,
+      1.65,
+      cantileverHalfV * 2,
+      0,
+      MONO_ROT_Y,
+      0
+    );
+
+    if (isMainCentralPillar) {
+      for (const sgnU of [-1, 1]) {
+        pushPart(
+          new THREE.CylinderGeometry(0.14, 0.18, 0.24, 8),
+          mats.windowWarmLit,
+          uPos + sgnU * 1.05,
+          plinthTopY + 0.12,
+          0
+        );
+      }
+      lightAnchors.push({
+        worldPos: new THREE.Vector3(wx, baseY + 4.8, wz),
+        color: 0xffd286,
+        baseIntensity: 20,
+        distance: 26,
+        decay: 1.4,
+        phase: Math.abs(uPos) * 0.2,
+        isUnderground: false,
+      });
+    }
+  }
+
+  /**
+   * Builds a 1903 Wuppertal straddle A-frame riveted steel portal bent carrying both rails across streets/plazas/water.
+   */
+  function addSteelAFrameBent(
+    bakeGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    colliders: CollisionBox[],
+    existingColliders: CollisionBox[],
+    staticCasters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    uPos: number,
+    footBaseY: number,
+    withCaisson = false,
+    forcePlacement = false
+  ): void {
+    const legFootV = 6.25;
+    const legTopV = 4.05;
+    if (!forcePlacement && !withCaisson) {
+      for (const sgn of [-1, 1]) {
+        const [wx, wz] = localRotatedToWorldXZ(uPos, sgn * legFootV, cx, cz, MONO_ROT_Y);
+        if (isRotatedColliderHit(existingColliders, wx, wz, 0.0, 12.0, 0.95)) {
+          return;
+        }
+      }
+    }
+
+    const pushBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      u: number,
+      y: number,
+      v: number,
+      mat: THREE.Material,
+      rotX = 0,
+      rotZ = 0
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 10);
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(u, y, v);
+      m.rotation.set(rotX, 0, rotZ);
+      bakeGroup.add(m);
+    };
+
+    const footTopY = Math.max(footBaseY + 0.55, 0.55);
+    const legTopY = 16.05;
+    const dY = legTopY - footTopY;
+    const dV = legFootV - legTopV;
+    const legLen = Math.hypot(dY, dV);
+    const tiltX = Math.atan2(dV, dY);
+
+    for (const sgn of [-1, 1]) {
+      const fv = sgn * legFootV;
+      if (withCaisson) {
+        pushBox(2.6, 5.8, 2.6, uPos, -1.6, fv, mats.sootConcrete);
+        pushBox(2.9, 0.45, 2.9, uPos, 1.35, fv, mats.limestone);
+      } else {
+        pushBox(1.15, Math.max(0.8, footTopY + 0.4), 1.15, uPos, (footTopY - 0.4) * 0.5, fv, mats.limestone);
+        pushBox(0.95, 0.24, 0.95, uPos, footTopY + 0.12, fv, mats.monorailSteel);
+      }
+
+      // Double-chord riveted steel lattice A-frame inclined portal legs
+      const midV = sgn * (legFootV + legTopV) * 0.5;
+      const midY = (footTopY + legTopY) * 0.5;
+      for (const uOff of [-0.28, 0.28]) {
+        pushBox(0.18, legLen, 0.42, uPos + uOff, midY, midV, mats.monorailSteel, -sgn * tiltX);
+      }
+      // Cross lacing struts connecting the twin chords along the inclined leg
+      const laceSteps = 6;
+      for (let k = 1; k < laceSteps; k++) {
+        const t = k / laceSteps;
+        const lv = sgn * THREE.MathUtils.lerp(legFootV, legTopV, t);
+        const ly = THREE.MathUtils.lerp(footTopY, legTopY, t);
+        pushBox(0.64, 0.14, 0.36, uPos, ly, lv, mats.monorailSteel, -sgn * tiltX);
+      }
+      // Corner haunch knee-brace into overhead cross-truss
+      pushBox(0.46, 0.28, 2.1, uPos, 15.48, sgn * 3.45, mats.monorailSteel, -sgn * 0.55);
+
+      const [wx, wz] = localRotatedToWorldXZ(uPos, fv, cx, cz, MONO_ROT_Y);
+      colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, uPos, fv, 0.62, 0.62, footTopY + 4.0, footBaseY - 0.5)
+      );
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, wx - cx, midY, wz - cz, 0.72, legLen, 0.55, -sgn * tiltX, MONO_ROT_Y, 0);
+    }
+
+    // Overhead riveted steel portal cross-truss girder spanning legs and both running rails
+    const headSpan = legTopV * 2 + 1.1;
+    pushBox(0.68, 0.28, headSpan, uPos, 15.94, 0, mats.monorailSteel);
+    pushBox(0.72, 0.30, headSpan + 0.3, uPos, 17.42, 0, mats.monorailSteel);
+    for (const pv of [-3.9, -2.55, 0, 2.55, 3.9]) {
+      pushBox(0.46, 1.48, 0.24, uPos, 16.68, pv, mats.monorailSteel);
+    }
+    const [wxC, wzC] = localRotatedToWorldXZ(uPos, 0, cx, cz, MONO_ROT_Y);
+    pushStaticBoxCaster(staticCasters, cx, cz, 0, wxC - cx, 16.68, wzC - cz, 0.7, 1.6, headSpan, 0, MONO_ROT_Y, 0);
+  }
+
+  /**
+   * Builds an intermediate 1903 Open-Air Elevated Monorail Station over a Plaza block (`isYellowMonorailStation`).
+   */
+  function attachElevatedPlazaStation(
+    rec: CityBlockRecord,
+    rng: () => number,
+    bakeGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    staticCasters: StaticShadowCaster[]
+  ): MonorailStationZone {
+    const cx = rec.bx * (BLOCK_SIZE + 12);
+    const cz = rec.bz * (BLOCK_SIZE + 12);
+    const stIdx = Math.round(rec.bx / 4);
+    const stationName = `${rec.name.replace(' Plaza', '')} Aerie`;
+
+    const floors: RotatedFloorSlab[] = [];
+    const stairs: RotatedStairFlight[] = [];
+
+    const pushStMesh = (
+      bw: number,
+      bh: number,
+      bd: number,
+      u: number,
+      y: number,
+      v: number,
+      mat: THREE.Material,
+      rotX = 0,
+      rotZ = 0,
+      uvRef = 10
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(u, y, v);
+      if (rotX !== 0 || rotZ !== 0) m.rotation.set(rotX, 0, rotZ);
+      bakeGroup.add(m);
+    };
+
+    const platLen = MONO_PLAT_HALF_U * 2; // 35.0
+    const platW = MONO_PLAT_OUTER_V - MONO_PLAT_INNER_V; // 3.48
+    const platMidV = (MONO_PLAT_INNER_V + MONO_PLAT_OUTER_V) * 0.5; // 5.76
+
+    // Twin open elevated side platforms (NW: v in [-7.50, -4.02], SE: v in [4.02, 7.50], y = 11.6)
+    for (const sgn of [-1, 1] as const) {
+      const vMin = sgn < 0 ? -MONO_PLAT_OUTER_V : MONO_PLAT_INNER_V;
+      const vMax = sgn < 0 ? -MONO_PLAT_INNER_V : MONO_PLAT_OUTER_V;
+      const cv = sgn * platMidV;
+      const innerEdgeV = sgn * (MONO_PLAT_INNER_V + 0.25);
+
+      pushStMesh(platLen, 0.34, platW - 0.52, 0, MONO_FLOOR_Y - 0.17, sgn * (MONO_PLAT_INNER_V + 0.5 + (platW - 0.52) * 0.5), mats.limestone, 0, 0, 12);
+      pushStMesh(platLen, 0.34, 0.50, 0, MONO_FLOOR_Y - 0.17, innerEdgeV, mats.subwaySafetyYellow, 0, 0, 4);
+      floors.push({ minU: -MONO_PLAT_HALF_U, maxU: MONO_PLAT_HALF_U, minV: vMin, maxV: vMax, y: MONO_FLOOR_Y });
+
+      // Platform steel girder fascia & cantilevered deck struts
+      pushStMesh(platLen, 0.38, 0.24, 0, MONO_FLOOR_Y - 0.22, sgn * (MONO_PLAT_OUTER_V + 0.08), mats.monorailSteel);
+      for (const pu of [-16, -8, 0, 8, 16]) {
+        pushStMesh(0.32, 0.38, platW + 0.3, pu, MONO_FLOOR_Y - 0.42, cv, mats.monorailSteel);
+        // Cantilever brace up to overhead steel portal frame at v = ±7.8
+        pushStMesh(0.32, 4.4, 0.32, pu, MONO_FLOOR_Y + 2.15, sgn * (MONO_PLAT_OUTER_V - 0.15), mats.monorailSteel);
+      }
+
+      // Open-air 1903 platform steel & translucent canopy awnings + warm hanging lamps (leave central view open!)
+      pushStMesh(platLen - 1.2, 0.16, 2.75, 0, MONO_FLOOR_Y + 4.35, sgn * (MONO_PLAT_OUTER_V - 1.25), mats.verdigrisCopper);
+      pushStMesh(platLen - 1.0, 0.14, 0.22, 0, MONO_FLOOR_Y + 4.22, sgn * (MONO_PLAT_INNER_V + 0.28), mats.agedBrass);
+
+      // Illuminating Yellow Line station plaques facing the tracks & platforms
+      const signMat = mats.createYellowLineSignMaterial(stationName);
+      pushStMesh(5.8, 0.92, 0.16, 0, MONO_FLOOR_Y + 3.45, sgn * (MONO_PLAT_OUTER_V - 0.22), signMat, 0, 0, 1);
+      for (const lu of [-11, 0, 11]) {
+        pushStMesh(0.32, 0.32, 0.32, lu, MONO_FLOOR_Y + 3.85, cv, mats.windowWarmLit, 0, 0, 4);
+        const [wx, wz] = localRotatedToWorldXZ(lu, cv, cx, cz, MONO_ROT_Y);
+        rec.lightAnchors.push({
+          worldPos: new THREE.Vector3(wx, MONO_FLOOR_Y + 3.5, wz),
+          color: 0xffd584,
+          baseIntensity: 18,
+          distance: 22,
+          decay: 1.5,
+          phase: rng() * Math.PI * 2,
+          isUnderground: false,
+        });
+      }
+
+      // Perimeter safety balustrades (leave u in [6.5, 13.5] open on outer edge v = ±7.50 for stair throat!)
+      const addPlatRail = (u0: number, u1: number, v0: number, v1: number, yBase = MONO_FLOOR_Y) => {
+        const alongU = Math.abs(u1 - u0) >= Math.abs(v1 - v0);
+        const len = Math.hypot(u1 - u0, v1 - v0);
+        const mu = (u0 + u1) * 0.5;
+        const mv = (v0 + v1) * 0.5;
+        pushStMesh(alongU ? len : 0.14, 1.02, alongU ? 0.14 : len, mu, yBase + 0.51, mv, mats.rustedIron);
+        pushStMesh(alongU ? len + 0.08 : 0.22, 0.10, alongU ? 0.22 : len + 0.08, mu, yBase + 1.07, mv, mats.agedBrass);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(
+            cx,
+            cz,
+            MONO_ROT_Y,
+            mu,
+            mv,
+            Math.max(0.18, alongU ? len * 0.5 : 0.18),
+            Math.max(0.18, alongU ? 0.18 : len * 0.5),
+            yBase + 1.6,
+            yBase - 0.15
+          )
+        );
+      };
+
+      addPlatRail(-MONO_PLAT_HALF_U, -MONO_PLAT_HALF_U, vMin, vMax);
+      addPlatRail(MONO_PLAT_HALF_U, MONO_PLAT_HALF_U, vMin, vMax);
+      addPlatRail(-MONO_PLAT_HALF_U, 4.0, sgn * MONO_PLAT_OUTER_V, sgn * MONO_PLAT_OUTER_V);
+      addPlatRail(6.5, MONO_PLAT_HALF_U, sgn * MONO_PLAT_OUTER_V, sgn * MONO_PLAT_OUTER_V);
+    }
+
+    // 4 heavy outer steel support columns supporting the elevated station outside central plaza fountain & crossover bridge (u = ±17.1, v = ±7.8)
+    for (const pu of [-17.1, 17.1]) {
+      for (const sgn of [-1, 1]) {
+        const pv = sgn * 7.8;
+        pushStMesh(0.75, 16.2, 0.75, pu, 8.1, pv, mats.monorailSteel);
+        pushStMesh(1.1, 0.65, 1.1, pu, 0.45, pv, mats.limestone);
+        rec.colliders.push(localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, pu, pv, 0.52, 0.52, 16.5, -0.5));
+        const [wx, wz] = localRotatedToWorldXZ(pu, pv, cx, cz, MONO_ROT_Y);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx - cx, 8.1, wz - cz, 0.75, 16.2, 0.75, 0, MONO_ROT_Y, 0);
+      }
+      // Transverse steel frame overhead & under-platform
+      pushStMesh(0.62, 0.36, 16.2, pu, MONO_TRUSS_TOP_Y - 0.1, 0, mats.monorailSteel);
+      pushStMesh(0.48, 0.36, 15.8, pu, MONO_FLOOR_Y - 0.38, 0, mats.monorailSteel);
+    }
+
+    // Walkable Stairway & Under-Track Crossover Bridge (y = 8.2, clears plaza fountain & hanging cars!)
+    const BRIDGE_Y = 8.2;
+    const addRotatedSlabAndStairs = () => {
+      // Under-track crossover bridge (u in [13.5, 16.5], v in [-7.5, +7.5], y = 8.2)
+      pushStMesh(3.0, 0.32, 15.0, 15.0, BRIDGE_Y - 0.16, 0, mats.limestone, 0, 0, 10);
+      floors.push({ minU: 13.5, maxU: 16.5, minV: -7.5, maxV: 7.5, y: BRIDGE_Y });
+      // Bridge railings at u = 13.5 & u = 16.5 across [-7.5..7.5]
+      for (const ru of [13.54, 16.46]) {
+        pushStMesh(0.14, 1.0, 15.0, ru, BRIDGE_Y + 0.5, 0, mats.rustedIron);
+        pushStMesh(0.22, 0.10, 15.0, ru, BRIDGE_Y + 1.05, 0, mats.agedBrass);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, ru, 0, 0.18, 7.5, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
+        );
+      }
+
+      // Twin platform-to-bridge stairs (NW v in [-10.0, -7.5] and SE v in [7.5, 10.0], u in [6.5, 13.5], climbs -u -> 11.6 at u in [4.0, 6.5] top landing)
+      for (const sgn of [-1, 1] as const) {
+        const landVMin = sgn < 0 ? -10.0 : 7.5;
+        const landVMax = sgn < 0 ? -7.5 : 10.0;
+        const landMidV = (landVMin + landVMax) * 0.5;
+        // Bottom landing at u in [13.5, 16.5], y = 8.2
+        pushStMesh(3.0, 0.32, 2.5, 15.0, BRIDGE_Y - 0.16, landMidV, mats.limestone, 0, 0, 10);
+        floors.push({ minU: 13.5, maxU: 16.5, minV: landVMin, maxV: landVMax, y: BRIDGE_Y });
+        // Back wall rail on bottom landing
+        pushStMesh(0.14, 1.0, 2.5, 16.46, BRIDGE_Y + 0.5, landMidV, mats.rustedIron);
+        pushStMesh(0.22, 0.10, 2.5, 16.46, BRIDGE_Y + 1.05, landMidV, mats.agedBrass);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 16.46, landMidV, 0.18, 1.25, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
+        );
+        if (sgn > 0) {
+          // Seal outer SE end at v = +10.0
+          pushStMesh(3.0, 1.0, 0.14, 15.0, BRIDGE_Y + 0.5, 9.96, mats.rustedIron);
+          pushStMesh(3.0, 0.10, 0.22, 15.0, BRIDGE_Y + 1.05, 9.96, mats.agedBrass);
+          rec.colliders.push(
+            localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 15.0, 9.96, 1.5, 0.18, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
+          );
+        }
+
+        // Top turn landing at u in [4.0, 6.5], y = 11.6 (opens smoothly into platform across v = ±7.50)
+        pushStMesh(2.5, 0.34, 2.5, 5.25, MONO_FLOOR_Y - 0.17, landMidV, mats.limestone, 0, 0, 10);
+        floors.push({ minU: 4.0, maxU: 6.5, minV: landVMin, maxV: landVMax, y: MONO_FLOOR_Y });
+        pushStMesh(0.14, 1.02, 2.5, 4.04, MONO_FLOOR_Y + 0.51, landMidV, mats.rustedIron);
+        pushStMesh(0.22, 0.10, 2.58, 4.04, MONO_FLOOR_Y + 1.07, landMidV, mats.agedBrass);
+        pushStMesh(2.5, 1.02, 0.14, 5.25, MONO_FLOOR_Y + 0.51, sgn * 9.96, mats.rustedIron);
+        pushStMesh(2.58, 0.10, 0.22, 5.25, MONO_FLOOR_Y + 1.07, sgn * 9.96, mats.agedBrass);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 4.04, landMidV, 0.18, 1.25, MONO_FLOOR_Y + 1.6, MONO_FLOOR_Y - 0.15),
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 5.25, sgn * 9.96, 1.25, 0.18, MONO_FLOOR_Y + 1.6, MONO_FLOOR_Y - 0.15)
+        );
+
+        // Sloped stair flight u in [6.5, 13.5], yLow = 8.2 at u = 13.5, yHigh = 11.6 at u = 6.5 (dir = -1)
+        stairs.push({
+          minU: 6.5,
+          maxU: 13.5,
+          minV: landVMin,
+          maxV: landVMax,
+          axis: 'u',
+          dir: -1,
+          yLow: BRIDGE_Y,
+          yHigh: MONO_FLOOR_Y,
+        });
+        const steps = 14;
+        const stepU = 7.0 / steps;
+        const slopeAng = Math.atan2(MONO_FLOOR_Y - BRIDGE_Y, 7.0);
+        const strLen = Math.hypot(7.0, MONO_FLOOR_Y - BRIDGE_Y);
+        for (let i = 0; i < steps; i++) {
+          const t = (i + 0.5) / steps;
+          const su = THREE.MathUtils.lerp(6.5, 13.5, t);
+          const sy = THREE.MathUtils.lerp(MONO_FLOOR_Y, BRIDGE_Y, t);
+          pushStMesh(stepU + 0.04, 0.36, 2.38, su, sy - 0.18, landMidV, mats.limestone, 0, 0, 8);
+          pushStMesh(0.08, 0.04, 2.36, su - stepU * 0.36, sy + 0.015, landMidV, mats.agedBrass);
+        }
+        // Sloped steel stringer rails on outer sides (strictly bounded to stair [6.6..13.4])
+        pushStMesh(strLen, 0.95, 0.14, 10.0, (BRIDGE_Y + MONO_FLOOR_Y) * 0.5 + 0.48, sgn * 9.94, mats.rustedIron, 0, -slopeAng);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 10.0, sgn * 9.94, 3.4, 0.18, MONO_FLOOR_Y + 1.4, BRIDGE_Y - 0.2)
+        );
+        // Inner stringer guard along v = ±7.5
+        pushStMesh(strLen, 0.95, 0.14, 10.0, (BRIDGE_Y + MONO_FLOOR_Y) * 0.5 + 0.48, sgn * 7.54, mats.rustedIron, 0, -slopeAng);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 10.0, sgn * 7.54, 3.4, 0.18, MONO_FLOOR_Y + 1.4, BRIDGE_Y - 0.2)
+        );
+      }
+
+      // Ground-to-Bridge Grand Stair on NW side: v in [-12.5, -10.0], u in [-3.5, +13.5], climbs +u from 0.14 -> 8.2
+      // Turn landing at u in [13.5, 16.5], v in [-12.5, -10.0], y = 8.2
+      pushStMesh(3.0, 0.32, 2.5, 15.0, BRIDGE_Y - 0.16, -11.25, mats.limestone, 0, 0, 10);
+      floors.push({ minU: 13.5, maxU: 16.5, minV: -12.5, maxV: -10.0, y: BRIDGE_Y });
+      // Cantilevered steel bracket beams tying the landing & crossover cleanly to the outer column at (17.1, -7.8)
+      pushStMesh(1.6, 0.42, 0.45, 16.3, BRIDGE_Y - 0.42, -7.8, mats.monorailSteel);
+      pushStMesh(0.45, 0.45, 4.8, 16.2, BRIDGE_Y - 0.42, -10.1, mats.monorailSteel);
+      pushStMesh(0.36, 0.36, 3.8, 16.2, BRIDGE_Y - 1.5, -9.4, mats.monorailSteel, 0.55);
+      // Landing corner guard rails at u = 16.46 & v = -12.46
+      pushStMesh(0.14, 1.0, 2.5, 16.46, BRIDGE_Y + 0.5, -11.25, mats.rustedIron);
+      pushStMesh(0.22, 0.10, 2.5, 16.46, BRIDGE_Y + 1.05, -11.25, mats.agedBrass);
+      pushStMesh(3.0, 1.0, 0.14, 15.0, BRIDGE_Y + 0.5, -12.46, mats.rustedIron);
+      pushStMesh(3.0, 0.10, 0.22, 15.0, BRIDGE_Y + 1.05, -12.46, mats.agedBrass);
+      rec.colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 16.46, -11.25, 0.18, 1.25, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15),
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 15.0, -12.46, 1.5, 0.18, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
+      );
+
+      stairs.push({
+        minU: -3.5,
+        maxU: 13.5,
+        minV: -12.5,
+        maxV: -10.0,
+        axis: 'u',
+        dir: 1,
+        yLow: 0.14,
+        yHigh: BRIDGE_Y,
+      });
+      const gSteps = 26;
+      const gStepU = 17.0 / gSteps;
+      const gAng = Math.atan2(BRIDGE_Y - 0.14, 17.0);
+      const gStrLen = Math.hypot(17.0, BRIDGE_Y - 0.14);
+      for (let i = 0; i < gSteps; i++) {
+        const t = (i + 0.5) / gSteps;
+        const su = THREE.MathUtils.lerp(-3.5, 13.5, t);
+        const sy = THREE.MathUtils.lerp(0.14, BRIDGE_Y, t);
+        pushStMesh(gStepU + 0.04, 0.36, 2.38, su, sy - 0.18, -11.25, mats.limestone, 0, 0, 8);
+        pushStMesh(0.08, 0.04, 2.36, su + gStepU * 0.36, sy + 0.015, -11.25, mats.agedBrass);
+      }
+      // Illuminated Yellow Line Monorail overhead entry sign at plaza stair foot (u = -3.5, v = -11.25)
+      pushStMesh(0.32, 3.6, 0.32, -3.5, 1.94, -12.48, mats.monorailSteel);
+      pushStMesh(0.32, 3.6, 0.32, -3.5, 1.94, -10.02, mats.monorailSteel);
+      pushStMesh(0.50, 0.72, 2.86, -3.5, 3.74, -11.25, mats.createYellowLineSignMaterial('YELLOW LINE · MONORAIL ↑'), 0, 0, 1);
+
+      // Steel stringer guards along ground stair (stepped minY lets plaza walkers walk under upper stair span)
+      pushStMesh(gStrLen, 0.95, 0.14, 5.0, (0.14 + BRIDGE_Y) * 0.5 + 0.48, -12.44, mats.rustedIron, 0, gAng);
+      pushStMesh(gStrLen, 0.95, 0.14, 5.0, (0.14 + BRIDGE_Y) * 0.5 + 0.48, -10.06, mats.rustedIron, 0, gAng);
+      rec.colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, -1.0, -12.44, 2.5, 0.18, 4.2, -0.5),
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, -1.0, -10.06, 2.5, 0.18, 4.2, -0.5),
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 7.5, -12.44, 6.0, 0.18, BRIDGE_Y + 1.2, 2.1),
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 7.5, -10.06, 6.0, 0.18, BRIDGE_Y + 1.2, 2.1)
+      );
+    };
+    addRotatedSlabAndStairs();
+
+    return {
+      worldX: cx,
+      worldZ: cz,
+      stationName,
+      stationIdx: stIdx,
+      rotY: MONO_ROT_Y,
+      platMinU: -MONO_PLAT_HALF_U,
+      platMaxU: MONO_PLAT_HALF_U,
+      nwPlatMinV: -MONO_PLAT_OUTER_V,
+      nwPlatMaxV: -MONO_PLAT_INNER_V,
+      sePlatMinV: MONO_PLAT_INNER_V,
+      sePlatMaxV: MONO_PLAT_OUTER_V,
+      floorY: MONO_FLOOR_Y,
+      floors,
+      stairs,
+    };
+  }
+
+  function attachYellowMonorailViaduct(
+    rec: CityBlockRecord,
+    kind: 'ocean' | 'waterfront' | 'hotel' | 'district' | 'plaza' | 'garden' | 'union',
+    rng: () => number
+  ): void {
+    rec.hasMonorail = true;
+    const cx = rec.bx * (BLOCK_SIZE + 12);
+    const cz = rec.bz * (BLOCK_SIZE + 12);
+    const staticCasters: StaticShadowCaster[] = [];
+    const existingColliders = [...rec.colliders];
+
+    const isOceanStubEnd = kind === 'ocean' && rec.bx === -2 && rec.bz === 2;
+    const uStart = isOceanStubEnd ? -43.5 : -MONO_HALF_SPAN_U + 0.01;
+    const uEnd = MONO_HALF_SPAN_U - 0.01;
+
+    addSharedMonorailGuideway(rec.surfaceGroup, staticCasters, cx, cz, uStart, uEnd);
+
+    const bakeGroup = new THREE.Group();
+    bakeGroup.rotation.y = MONO_ROT_Y;
+    const tmpGeos: THREE.BufferGeometry[] = [];
+
+    if (kind === 'garden') {
+      const hasEW = Boolean(rec.romanGarden?.hasSubwayTracks);
+      const centerU = hasEW ? 14.42 : 0.0;
+      // Monumental classical marble pillar with riveted steel cross-trusses perched on top!
+      addRomanGardenMarbleSupport(
+        bakeGroup,
+        tmpGeos,
+        rec.colliders,
+        rec.lightAnchors,
+        staticCasters,
+        cx,
+        cz,
+        centerU,
+        -6.08,
+        0.72,
+        true
+      );
+      // Flanking rim marble pillars with steel truss brackets near NE & SW garden rim corners
+      addRomanGardenMarbleSupport(
+        bakeGroup,
+        tmpGeos,
+        rec.colliders,
+        rec.lightAnchors,
+        staticCasters,
+        cx,
+        cz,
+        -40.5,
+        -6.08,
+        0.54,
+        false
+      );
+      addRomanGardenMarbleSupport(
+        bakeGroup,
+        tmpGeos,
+        rec.colliders,
+        rec.lightAnchors,
+        staticCasters,
+        cx,
+        cz,
+        40.5,
+        -6.08,
+        0.54,
+        false
+      );
+    } else if (kind === 'ocean') {
+      for (const bu of [-42.0, -14.0, 22.0]) {
+        addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, bu, -4.5, true, true);
+      }
+      if (isOceanStubEnd) {
+        // Steel end-stop truss frame & warm beacon lamps at u = -43.5
+        const endCap = new THREE.Mesh(
+          applyBoxWorldUVs(new THREE.BoxGeometry(0.65, 1.75, 6.2), 0.65, 1.75, 6.2, 8),
+          mats.monorailSteel
+        );
+        endCap.position.set(-43.2, 16.5, 0);
+        tmpGeos.push(endCap.geometry);
+        bakeGroup.add(endCap);
+        for (const sgn of [-1, 1]) {
+          const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), ctx.redSigMat);
+          lamp.position.set(-43.55, 16.2, sgn * MONO_TRACK_V);
+          tmpGeos.push(lamp.geometry);
+          bakeGroup.add(lamp);
+        }
+      }
+    } else if (kind === 'plaza' && isYellowMonorailStation(rec.bx, rec.bz)) {
+      rec.monorailStation = attachElevatedPlazaStation(rec, rng, bakeGroup, tmpGeos, staticCasters);
+      // Outer street-approach A-frame bents flanking the plaza arches
+      for (const bu of [-42.0, 42.0]) {
+        addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, bu, 0.0, false, false);
+      }
+    } else {
+      // Streets, district blocks, hotels, waterfront sheds, and non-station plazas
+      const bentUs =
+        kind === 'plaza' ? [-42.0, -28.0, 28.0, 42.0] : [-42.0, -14.0, 14.0, 42.0];
+      for (let i = 0; i < bentUs.length; i++) {
+        addSteelAFrameBent(
+          bakeGroup,
+          tmpGeos,
+          rec.colliders,
+          existingColliders,
+          staticCasters,
+          cx,
+          cz,
+          bentUs[i],
+          0.0,
+          false,
+          false
+        );
+      }
+    }
+
+    const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    for (let i = 0; i < bakedParts.length; i++) {
+      const part = bakedParts[i];
+      const mesh = new THREE.Mesh(part.geo, part.mat);
+      mesh.castShadow = !isSoftwareGl;
+      mesh.receiveShadow = true;
+      rec.surfaceGroup.add(mesh);
+    }
+
+    // Shadow volume mesh + surface occluders for crisp moonlight & headlight shadows
+    if (staticCasters.length > 0) {
+      const sh = finalizeBlockShadowMesh(staticCasters, 54);
+      rec.monorailShadowMesh = sh.mesh;
+      rec.monorailShadowBounds = sh.bounds;
+      if (!rec.surfaceOccluders) rec.surfaceOccluders = [];
+      for (let i = 0; i < staticCasters.length; i++) {
+        rec.surfaceOccluders.push(buildStaticOccluderRecord(staticCasters[i]));
+      }
+    }
+
+    // Ensure frustum culling & airships stay safely aware of the elevated viaduct
+    rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 44);
+    rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 44);
+    rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 44);
+    rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 44);
+    rec.boundingBox.max.y = Math.max(rec.boundingBox.max.y, 22);
+    rec.skyObstacles.push(
+      localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 0, 0, MONO_HALF_SPAN_U, 6.2, 20.5, 10.5)
+    );
+  }
+
+  return {
+    attachYellowMonorailViaduct,
+    addSharedMonorailGuideway,
+  };
+}

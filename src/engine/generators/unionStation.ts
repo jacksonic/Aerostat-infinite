@@ -8,6 +8,8 @@ import {
   HotelInteriorZone,
   HotelStairFlight,
   LightAnchor,
+  MonorailStationZone,
+  RotatedFloorSlab,
   StaticOccluderRecord,
   WorldArtifact,
 } from '../../types/world';
@@ -21,9 +23,20 @@ import {
   BLOCK_SIZE,
   CityBuilderContext,
   GRID_STEP,
+  MONO_FLOOR_Y,
+  MONO_HALF_SPAN_U,
+  MONO_PLAT_HALF_U,
+  MONO_PLAT_INNER_V,
+  MONO_PLAT_OUTER_V,
+  MONO_ROT_Y,
+  MONO_TRUSS_TOP_Y,
+  MONO_TUNNEL_MAX_Y,
+  MONO_TUNNEL_MIN_Y,
   applyBoxWorldUVs,
+  bakeGroupToParts,
   localBoxToWorldAABB,
   localDirToWorld,
+  localRotatedBoxToWorldOBB,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
@@ -35,6 +48,12 @@ import {
   UNION_SW_STAIR,
   createUnionSubwayVaultGenerator,
 } from './unionSubwayVault';
+import {
+  appendBoxWithMonorailTunnel,
+  buildVerticalPrismGeometry,
+  createYellowMonorailGenerator,
+  isPointInMonorailTunnel,
+} from './yellowMonorail';
 
 export interface UnionStationGenerator {
   buildUnionStationBlock: (
@@ -66,6 +85,7 @@ export function createUnionStationGenerator(
   } = ctx;
   const { buildStreetlamp, buildArtifactProp, placeStreetCrowdAndLetters } = streetProps;
   const { buildUnionVaultSubway } = createUnionSubwayVaultGenerator(ctx, streetProps);
+  const { addSharedMonorailGuideway } = createYellowMonorailGenerator(ctx);
 
   // Shared decorative geometries for Union Station central clock & chandeliers
   const chandRingLargeGeo = regGeo(new THREE.TorusGeometry(2.6, 0.1, 8, 24));
@@ -214,21 +234,63 @@ export function createUnionStationGenerator(
       const sidePanelLen = 24.5 - portalHalf; // 19.9 (between ±24.5 corners on E/W)
       const sideCenter = portalHalf + sidePanelLen * 0.5; // 14.55
 
+      const portalCarveGroup = new THREE.Group();
+      const portalTmpGeos: THREE.BufferGeometry[] = [];
+
       // North (z = -25.5) & South (z = +25.5) full-corner wings + portal lintels
       for (const zSign of [-1, 1]) {
         const wz = zSign * 25.5;
         const outerZ = zSign * 26.5;
         for (const xSign of [-1, 1]) {
-          addExteriorBox(xSign * wingCenter, wallH * 0.5, wz, wallSpanOut, wallH, wallThick, mats.unionLimestone);
-          colliders.push(
-            localBoxToWorldAABB(cx, cz, 0, xSign * wingCenter, wz, wallSpanOut * 0.5, wallThick * 0.5, wallH, -0.5)
-          );
+          const isMonoCorner = xSign * zSign < 0; // NE (+1, -1) and SW (-1, +1) corners pierced by Yellow Line
+          if (isMonoCorner) {
+            appendBoxWithMonorailTunnel(
+              portalCarveGroup,
+              portalTmpGeos,
+              xSign * wingCenter,
+              wz,
+              wallSpanOut,
+              wallThick,
+              0,
+              wallH,
+              mats.unionLimestone,
+              12
+            );
+            // Lower wall collider + upper lintel collider leave 10.75..17.75 corner portal clear
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, xSign * wingCenter, wz, wallSpanOut * 0.5, wallThick * 0.5, MONO_TUNNEL_MIN_Y, -0.5),
+              localBoxToWorldAABB(cx, cz, 0, xSign * wingCenter, wz, wallSpanOut * 0.5, wallThick * 0.5, wallH, MONO_TUNNEL_MAX_Y)
+            );
+            pushStaticBoxCaster(surfaceCasters, cx, cz, 0, xSign * wingCenter, MONO_TUNNEL_MIN_Y * 0.5, wz, wallSpanOut, MONO_TUNNEL_MIN_Y, wallThick);
+            pushStaticBoxCaster(
+              surfaceCasters,
+              cx,
+              cz,
+              0,
+              xSign * wingCenter,
+              (MONO_TUNNEL_MAX_Y + wallH) * 0.5,
+              wz,
+              wallSpanOut,
+              wallH - MONO_TUNNEL_MAX_Y,
+              wallThick
+            );
+          } else {
+            addExteriorBox(xSign * wingCenter, wallH * 0.5, wz, wallSpanOut, wallH, wallThick, mats.unionLimestone);
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, xSign * wingCenter, wz, wallSpanOut * 0.5, wallThick * 0.5, wallH, -0.5)
+            );
+          }
           // Rusticated base plinth & carved water-table molding along wing
           addExteriorBox(xSign * wingCenter, 0.95, outerZ + zSign * 0.16, wallSpanOut - 0.1, 1.9, 0.34, mats.romanTravertine, false);
           addExteriorBox(xSign * wingCenter, 2.02, outerZ + zSign * 0.22, wallSpanOut + 0.04, 0.24, 0.44, mats.unionLimestone, false);
-          // Mid-wall string course & brass inlay strip
-          addExteriorBox(xSign * wingCenter, 15.85, outerZ + zSign * 0.18, wallSpanOut, 0.38, 0.38, mats.unionLimestone, false);
-          addExteriorBox(xSign * wingCenter, 16.12, outerZ + zSign * 0.22, wallSpanOut, 0.12, 0.28, mats.agedBrass, false);
+          // Mid-wall string course & brass inlay strip (clipped around NE/SW monorail portal!)
+          if (isMonoCorner) {
+            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, xSign * wingCenter, outerZ + zSign * 0.18, wallSpanOut, 0.38, 15.66, 0.38, mats.unionLimestone, 12);
+            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, xSign * wingCenter, outerZ + zSign * 0.22, wallSpanOut, 0.28, 16.06, 0.12, mats.agedBrass, 12);
+          } else {
+            addExteriorBox(xSign * wingCenter, 15.85, outerZ + zSign * 0.18, wallSpanOut, 0.38, 0.38, mats.unionLimestone, false);
+            addExteriorBox(xSign * wingCenter, 16.12, outerZ + zSign * 0.22, wallSpanOut, 0.12, 0.28, mats.agedBrass, false);
+          }
         }
         addExteriorBox(0, portalH + lintelH * 0.5, wz, portalHalf * 2, lintelH, wallThick, mats.unionLimestone);
         // Portal entablature cornice & brass frieze above doorway
@@ -244,6 +306,7 @@ export function createUnionStationGenerator(
 
         // Tall arched cathedral clerestory windows + stepped limestone pediments & corbel sills
         for (const wx of [-18.5, -11.5, 11.5, 18.5]) {
+          if (isPointInMonorailTunnel(wx, 12.0, wz, 2.2, 1.5)) continue;
           const pane = new THREE.Mesh(new THREE.BoxGeometry(3.6, 12.2, 2.08), mats.windowWarmLit);
           pane.position.set(wx, 8.8, wz);
           const sash = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.35, 2.2), mats.agedBrass);
@@ -264,7 +327,12 @@ export function createUnionStationGenerator(
 
         // Engaged classical limestone wall pilasters dividing window bays along N/S facades
         for (const px of [-22.4, -15.0, -7.8, 7.8, 15.0, 22.4]) {
-          addExteriorBox(px, 10.6, outerZ + zSign * 0.18, 1.15, 16.6, 0.38, mats.unionLimestone, false);
+          if (isPointInMonorailTunnel(px, 14.0, outerZ, 1.1, 0.5)) {
+            addExteriorBox(px, (2.3 + MONO_TUNNEL_MIN_Y) * 0.5, outerZ + zSign * 0.18, 1.15, MONO_TUNNEL_MIN_Y - 2.3, 0.38, mats.unionLimestone, false);
+            addExteriorBox(px, (MONO_TUNNEL_MAX_Y + 18.9) * 0.5, outerZ + zSign * 0.18, 1.15, 18.9 - MONO_TUNNEL_MAX_Y, 0.38, mats.unionLimestone, false);
+          } else {
+            addExteriorBox(px, 10.6, outerZ + zSign * 0.18, 1.15, 16.6, 0.38, mats.unionLimestone, false);
+          }
           addExteriorBox(px, 2.42, outerZ + zSign * 0.24, 1.38, 0.56, 0.50, mats.romanTravertine, false);
           addExteriorBox(px, 19.12, outerZ + zSign * 0.26, 1.44, 0.52, 0.54, mats.agedBrass, false);
         }
@@ -317,16 +385,54 @@ export function createUnionStationGenerator(
         const wx = xSign * 25.5;
         const outerX = xSign * 26.5;
         for (const zSign of [-1, 1]) {
-          addExteriorBox(wx, wallH * 0.5, zSign * sideCenter, wallThick, wallH, sidePanelLen, mats.unionLimestone);
-          colliders.push(
-            localBoxToWorldAABB(cx, cz, 0, wx, zSign * sideCenter, wallThick * 0.5, sidePanelLen * 0.5, wallH, -0.5)
-          );
+          const isMonoCorner = xSign * zSign < 0;
+          if (isMonoCorner) {
+            appendBoxWithMonorailTunnel(
+              portalCarveGroup,
+              portalTmpGeos,
+              wx,
+              zSign * sideCenter,
+              wallThick,
+              sidePanelLen,
+              0,
+              wallH,
+              mats.unionLimestone,
+              12
+            );
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, wx, zSign * sideCenter, wallThick * 0.5, sidePanelLen * 0.5, MONO_TUNNEL_MIN_Y, -0.5),
+              localBoxToWorldAABB(cx, cz, 0, wx, zSign * sideCenter, wallThick * 0.5, sidePanelLen * 0.5, wallH, MONO_TUNNEL_MAX_Y)
+            );
+            pushStaticBoxCaster(surfaceCasters, cx, cz, 0, wx, MONO_TUNNEL_MIN_Y * 0.5, zSign * sideCenter, wallThick, MONO_TUNNEL_MIN_Y, sidePanelLen);
+            pushStaticBoxCaster(
+              surfaceCasters,
+              cx,
+              cz,
+              0,
+              wx,
+              (MONO_TUNNEL_MAX_Y + wallH) * 0.5,
+              zSign * sideCenter,
+              wallThick,
+              wallH - MONO_TUNNEL_MAX_Y,
+              sidePanelLen
+            );
+          } else {
+            addExteriorBox(wx, wallH * 0.5, zSign * sideCenter, wallThick, wallH, sidePanelLen, mats.unionLimestone);
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, wx, zSign * sideCenter, wallThick * 0.5, sidePanelLen * 0.5, wallH, -0.5)
+            );
+          }
           // Rusticated base plinth & water-table molding along E/W wing
           addExteriorBox(outerX + xSign * 0.16, 0.95, zSign * wingCenter, 0.34, 1.9, wallSpanOut - 0.1, mats.romanTravertine, false);
           addExteriorBox(outerX + xSign * 0.22, 2.02, zSign * wingCenter, 0.44, 0.24, wallSpanOut + 0.04, mats.unionLimestone, false);
           // Mid-wall string course & brass inlay strip
-          addExteriorBox(outerX + xSign * 0.18, 15.85, zSign * wingCenter, 0.38, 0.38, wallSpanOut, mats.unionLimestone, false);
-          addExteriorBox(outerX + xSign * 0.22, 16.12, zSign * wingCenter, 0.28, 0.12, wallSpanOut, mats.agedBrass, false);
+          if (isMonoCorner) {
+            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, outerX + xSign * 0.18, zSign * wingCenter, 0.38, wallSpanOut, 15.66, 0.38, mats.unionLimestone, 12);
+            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, outerX + xSign * 0.22, zSign * wingCenter, 0.28, wallSpanOut, 16.06, 0.12, mats.agedBrass, 12);
+          } else {
+            addExteriorBox(outerX + xSign * 0.18, 15.85, zSign * wingCenter, 0.38, 0.38, wallSpanOut, mats.unionLimestone, false);
+            addExteriorBox(outerX + xSign * 0.22, 16.12, zSign * wingCenter, 0.28, 0.12, wallSpanOut, mats.agedBrass, false);
+          }
         }
         addExteriorBox(wx, portalH + lintelH * 0.5, 0, wallThick, lintelH, portalHalf * 2, mats.unionLimestone);
         addExteriorBox(outerX + xSign * 0.22, 15.85, 0, 0.46, 0.42, portalHalf * 2 + 1.8, mats.unionLimestone, false);
@@ -339,6 +445,7 @@ export function createUnionStationGenerator(
         surfaceGroup.add(sideRosette);
 
         for (const wz of [-18.0, -11.2, 11.2, 18.0]) {
+          if (isPointInMonorailTunnel(wx, 12.0, wz, 2.2, 1.5)) continue;
           const pane = new THREE.Mesh(new THREE.BoxGeometry(2.08, 12.2, 3.6), mats.windowWarmLit);
           pane.position.set(wx, 8.8, wz);
           const sillB = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.35, 3.9), mats.agedBrass);
@@ -359,7 +466,12 @@ export function createUnionStationGenerator(
 
         // Engaged classical limestone wall pilasters along E/W facades
         for (const pz of [-21.8, -14.6, -7.8, 7.8, 14.6, 21.8]) {
-          addExteriorBox(outerX + xSign * 0.18, 10.6, pz, 0.38, 16.6, 1.15, mats.unionLimestone, false);
+          if (isPointInMonorailTunnel(outerX, 14.0, pz, 1.1, 0.5)) {
+            addExteriorBox(outerX + xSign * 0.18, (2.3 + MONO_TUNNEL_MIN_Y) * 0.5, pz, 0.38, MONO_TUNNEL_MIN_Y - 2.3, 1.15, mats.unionLimestone, false);
+            addExteriorBox(outerX + xSign * 0.18, (MONO_TUNNEL_MAX_Y + 18.9) * 0.5, pz, 0.38, 18.9 - MONO_TUNNEL_MAX_Y, 1.15, mats.unionLimestone, false);
+          } else {
+            addExteriorBox(outerX + xSign * 0.18, 10.6, pz, 0.38, 16.6, 1.15, mats.unionLimestone, false);
+          }
           addExteriorBox(outerX + xSign * 0.24, 2.42, pz, 0.50, 0.56, 1.38, mats.romanTravertine, false);
           addExteriorBox(outerX + xSign * 0.26, 19.12, pz, 0.54, 0.52, 1.44, mats.agedBrass, false);
         }
@@ -402,8 +514,12 @@ export function createUnionStationGenerator(
       // Alternating Rusticated Corner Quoin Blocks climbing all 4 exterior building corners (±26.5, ±26.5)
       for (const xSign of [-1, 1]) {
         for (const zSign of [-1, 1]) {
+          const isMonoCorner = xSign * zSign < 0;
           for (let qIdx = 0; qIdx < 12; qIdx++) {
             const qy = 2.8 + qIdx * 1.45;
+            if (isMonoCorner && qy >= MONO_TUNNEL_MIN_Y - 0.55 && qy <= MONO_TUNNEL_MAX_Y + 0.55) {
+              continue;
+            }
             const longX = qIdx % 2 === 0;
             const qw = longX ? 2.1 : 1.35;
             const qd = longX ? 1.35 : 2.1;
@@ -414,6 +530,42 @@ export function createUnionStationGenerator(
           // Corner crown brass finial block below cornice
           addExteriorBox(xSign * 26.25, 19.35, zSign * 26.25, 1.45, 0.72, 1.45, mats.agedBrass, false);
         }
+      }
+
+      // Riveted 1903 Steel Corner Portal Frames & Yellow Line Monorail Plaques at NE (+32.8) & SW (-32.8)
+      const portalRotGroup = new THREE.Group();
+      portalRotGroup.rotation.y = MONO_ROT_Y;
+      portalCarveGroup.add(portalRotGroup);
+      const yellowExtSignMat = mats.createYellowLineSignMaterial('YELLOW LINE MONORAIL');
+      for (const pu of [-32.8, 32.8]) {
+        for (const sgn of [-1, 1]) {
+          const post = new THREE.Mesh(
+            applyBoxWorldUVs(new THREE.BoxGeometry(0.76, 7.1, 0.68), 0.76, 7.1, 0.68, 8),
+            mats.monorailSteel
+          );
+          post.position.set(pu, 14.25, sgn * 4.75);
+          portalTmpGeos.push(post.geometry);
+          portalRotGroup.add(post);
+        }
+        const archBeam = new THREE.Mesh(
+          applyBoxWorldUVs(new THREE.BoxGeometry(0.84, 0.72, 10.6), 0.84, 0.72, 10.6, 8),
+          mats.monorailSteel
+        );
+        archBeam.position.set(pu, MONO_TUNNEL_MAX_Y + 0.16, 0);
+        const plaque = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.92, 5.4), yellowExtSignMat);
+        plaque.position.set(pu, MONO_TUNNEL_MAX_Y + 0.96, 0);
+        portalTmpGeos.push(archBeam.geometry, plaque.geometry);
+        portalRotGroup.add(archBeam, plaque);
+      }
+
+      const carveBaked = bakeGroupToParts(portalCarveGroup, (g) => g);
+      for (let i = 0; i < portalTmpGeos.length; i++) portalTmpGeos[i].dispose();
+      for (let i = 0; i < carveBaked.length; i++) {
+        const part = carveBaked[i];
+        const m = new THREE.Mesh(part.geo, part.mat);
+        m.castShadow = !isSoftwareGl;
+        m.receiveShadow = true;
+        surfaceGroup.add(m);
       }
     };
     addFacadeWallSet();
@@ -687,12 +839,12 @@ export function createUnionStationGenerator(
     clockCase.position.set(0, 7.45, 0);
     const clockCapBox = new THREE.Mesh(new THREE.BoxGeometry(3.84, 0.45, 3.84), mats.agedBrass);
     clockCapBox.position.set(0, 9.42, 0);
-    const clockDome = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 1.72, 1.45, 16), mats.agedBrass);
-    clockDome.position.set(0, 10.35, 0);
-    const clockOrb = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10), mats.agedBrass);
-    clockOrb.position.set(0, 11.2, 0);
-    const clockSpire = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.35, 10), mats.agedBrass);
-    clockSpire.position.set(0, 12.15, 0);
+    const clockDome = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 1.72, 1.05, 16), mats.agedBrass);
+    clockDome.position.set(0, 10.12, 0);
+    const clockOrb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 10), mats.agedBrass);
+    clockOrb.position.set(0, 10.78, 0);
+    const clockSpire = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.36, 10), mats.agedBrass);
+    clockSpire.position.set(0, 10.98, 0);
     clockGroup.add(clockPed, clockBaseBox, clockCase, clockCapBox, clockDome, clockOrb, clockSpire);
 
     // 4 Giant Illuminated Opal-Glass Clock Faces (N / S / E / W)
@@ -702,28 +854,43 @@ export function createUnionStationGenerator(
     buildClockFaceAssembly(clockGroup, -1.75, 7.45, 0, -Math.PI / 2, 1.46);
 
     pushLightAnchor(lightAnchors, cx, cz, 0, 0, 9.8, 0, 0xffe2a2, 28, 28, 1.35, 0.2, false, key);
-    colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, 0, 3.72, 3.72, 12.0, -0.5));
+    colliders.push(
+      localBoxToWorldAABB(cx, cz, 0, 0, 0, 3.72, 3.72, 2.8, -0.5),
+      localBoxToWorldAABB(cx, cz, 0, 0, 0, 1.92, 1.92, 11.25, -0.5)
+    );
     pushStaticBoxCaster(interiorCasters, cx, cz, 0, 0, 0.72, 0, 7.3, 1.12, 7.3);
     pushStaticBoxCaster(interiorCasters, cx, cz, 0, 0, 5.2, 0, 2.2, 8.8, 2.2);
 
-    // 6. Grand Walkable East & West Mezzanine Balconies (y = 6.2) & Twin Marble Staircases
-    const addBalconySlab = (x0: number, x1: number, z0: number, z1: number) => {
+    // 6. Grand Walkable East & West Mezzanine Balconies (y = 6.2), North Cross-Bridge & Monorail Platform Stairs (6.2 -> 11.6)
+    const addBalconySlab = (x0: number, x1: number, z0: number, z1: number, yTop = BALCONY_Y) => {
       const w = x1 - x0;
       const d = z1 - z0;
       const mesh = new THREE.Mesh(
         applyBoxWorldUVs(new THREE.BoxGeometry(w, 0.36, d), w, 0.36, d, 12),
         mats.limestone
       );
-      mesh.position.set((x0 + x1) * 0.5, BALCONY_Y - 0.18, (z0 + z1) * 0.5);
+      mesh.position.set((x0 + x1) * 0.5, yTop - 0.18, (z0 + z1) * 0.5);
       mesh.receiveShadow = true;
       hotelInteriorGroup.add(mesh);
-      floors.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, y: BALCONY_Y });
-      pushStaticBoxCaster(interiorCasters, cx, cz, 0, (x0 + x1) * 0.5, BALCONY_Y - 0.18, (z0 + z1) * 0.5, w, 0.36, d);
+      floors.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, y: yTop });
+      pushStaticBoxCaster(interiorCasters, cx, cz, 0, (x0 + x1) * 0.5, yTop - 0.18, (z0 + z1) * 0.5, w, 0.36, d);
     };
 
     // West & East Balconies (x in [-24.5, -18.5] & [18.5, 24.5], z in [-22.5, +22.5])
     addBalconySlab(-24.5, -18.5, -22.5, 22.5);
     addBalconySlab(18.5, 24.5, -22.5, 22.5);
+    // North Cross-Balcony Bridge at y = 6.2 (connects West & East balconies cleanly beneath the hanging monorail!)
+    addBalconySlab(-18.5, 18.5, -21.5, -18.5);
+    for (const bzEdge of [-21.42, -18.58]) {
+      const bRail = new THREE.Mesh(new THREE.BoxGeometry(37.0, 1.04, 0.14), mats.rustedIron);
+      bRail.position.set(0, BALCONY_Y + 0.52, bzEdge);
+      const bCap = new THREE.Mesh(new THREE.BoxGeometry(37.0, 0.10, 0.22), mats.agedBrass);
+      bCap.position.set(0, BALCONY_Y + 1.09, bzEdge);
+      hotelInteriorGroup.add(bRail, bCap);
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, 0, bzEdge, 18.5, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15)
+      );
+    }
     // Stair top landings flush with balconies at z in [19.0, 22.5]
     addBalconySlab(-18.5, -15.5, 19.0, 22.5);
     addBalconySlab(15.5, 18.5, 19.0, 22.5);
@@ -741,13 +908,22 @@ export function createUnionStationGenerator(
         pushStaticBoxCaster(interiorCasters, cx, cz, 0, xSign * 19.0, (GALLERY_Y + BALCONY_Y) * 0.5, pz, 0.68, 6.0, 0.68);
       }
 
-      // Balcony railings along inner rim x = ±18.58 (open along z in [19.0, 22.5] for stair landings)
-      const railSpanZ = 41.5; // -22.5 .. +19.0
-      const railMidZ = (-22.5 + 19.0) * 0.5; // -1.75
-      const railPost = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.04, railSpanZ), mats.rustedIron);
-      railPost.position.set(xSign * 18.58, BALCONY_Y + 0.52, railMidZ);
-      const railCap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, railSpanZ), mats.agedBrass);
-      railCap.position.set(xSign * 18.58, BALCONY_Y + 1.09, railMidZ);
+      // Balcony railings along inner rim x = ±18.58 (open along z in [-21.5, -18.5] for Cross-Bridge and [19.0, 22.5] for stair landings)
+      for (const [rz0, rz1] of [
+        [-22.5, -21.5],
+        [-18.5, 19.0],
+      ]) {
+        const rLen = rz1 - rz0;
+        const rMid = (rz0 + rz1) * 0.5;
+        const railPost = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.04, rLen), mats.rustedIron);
+        railPost.position.set(xSign * 18.58, BALCONY_Y + 0.52, rMid);
+        const railCap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, rLen), mats.agedBrass);
+        railCap.position.set(xSign * 18.58, BALCONY_Y + 1.09, rMid);
+        hotelInteriorGroup.add(railPost, railCap);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, xSign * 18.58, rMid, 0.18, rLen * 0.5, BALCONY_Y + 1.6, BALCONY_Y - 0.15)
+        );
+      }
       // End balcony rails at z = -22.42 and z = +22.42
       const endRailN = new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.04, 0.14), mats.rustedIron);
       endRailN.position.set(xSign * 21.5, BALCONY_Y + 0.52, -22.42);
@@ -757,11 +933,9 @@ export function createUnionStationGenerator(
       endRailS.position.set(xSign * 20.0, BALCONY_Y + 0.52, 22.42);
       const endCapS = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.1, 0.22), mats.agedBrass);
       endCapS.position.set(xSign * 20.0, BALCONY_Y + 1.09, 22.42);
-      hotelInteriorGroup.add(railPost, railCap, endRailN, endCapN, endRailS, endCapS);
+      hotelInteriorGroup.add(endRailN, endCapN, endRailS, endCapS);
 
-      // Balcony railing colliders ONLY active at balcony elevation (minY = 6.0 so street level y = 0.18 walks freely!)
       colliders.push(
-        localBoxToWorldAABB(cx, cz, 0, xSign * 18.58, railMidZ, 0.18, railSpanZ * 0.5, BALCONY_Y + 1.6, BALCONY_Y - 0.15),
         localBoxToWorldAABB(cx, cz, 0, xSign * 21.5, -22.42, 3.0, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15),
         localBoxToWorldAABB(cx, cz, 0, xSign * 20.0, 22.42, 4.5, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15)
       );
@@ -818,6 +992,149 @@ export function createUnionStationGenerator(
         localBoxToWorldAABB(cx, cz, 0, scx, 18.8, 1.5, 0.3, BALCONY_Y - 1.2, -0.5)
       );
       pushStaticBoxCaster(interiorCasters, cx, cz, 0, scx, 3.1, 15.8, 3.2, 5.6, 6.8);
+    }
+
+    // 6b. Balcony-to-Monorail Platform Staircases & Landings (West & East Balconies y = 6.2 -> y = 11.6)
+    const monoStairSignMat = mats.createYellowLineSignMaterial('MONORAIL PLATFORM ↑');
+    for (const sgn of [-1, 1] as const) {
+      // West (sgn = -1): z in [7.2, 15.8], climbs -Z -> y=11.6 landing z in [4.6, 7.2]
+      // East (sgn = +1): z in [-15.8, -7.2], climbs +Z -> y=11.6 landing z in [-7.2, -4.6]
+      const xMin = sgn < 0 ? -24.2 : 21.0;
+      const xMax = sgn < 0 ? -21.0 : 24.2;
+      const stairMidX = (xMin + xMax) * 0.5;
+      const innerStrX = sgn < 0 ? -20.92 : 20.92;
+      const outerGuardX = sgn < 0 ? -24.42 : 24.42;
+      const zLow = sgn < 0 ? 15.8 : -15.8;
+      const zHigh = sgn < 0 ? 7.2 : -7.2;
+      const zMin = Math.min(zLow, zHigh);
+      const zMax = Math.max(zLow, zHigh);
+
+      stairs.push({
+        minX: xMin,
+        maxX: xMax,
+        minZ: zMin,
+        maxZ: zMax,
+        axis: 'z',
+        dir: sgn < 0 ? -1 : 1,
+        yLow: BALCONY_Y,
+        yHigh: MONO_FLOOR_Y,
+      });
+
+      const mSteps = 18;
+      const mStepD = 8.6 / mSteps;
+      for (let i = 0; i < mSteps; i++) {
+        const t = (i + 0.5) / mSteps;
+        const sz = THREE.MathUtils.lerp(zLow, zHigh, t);
+        const sy = THREE.MathUtils.lerp(BALCONY_Y, MONO_FLOOR_Y, t);
+        const step = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.36, mStepD + 0.04), mats.limestone);
+        step.position.set(stairMidX, sy - 0.18, sz);
+        step.receiveShadow = true;
+        const tread = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.04, 0.08), mats.agedBrass);
+        tread.position.set(stairMidX, sy + 0.015, sz - Math.sign(zHigh - zLow) * mStepD * 0.35);
+        hotelInteriorGroup.add(step, tread);
+      }
+
+      // Inner sloped stringer balustrade & brass handrail dividing stair from balcony promenade (x = ±20.92)
+      const strLen = Math.hypot(8.6, MONO_FLOOR_Y - BALCONY_Y);
+      const slopeAng = -sgn * Math.atan2(MONO_FLOOR_Y - BALCONY_Y, 8.6);
+      const midZ = (zMin + zMax) * 0.5;
+      const midY = (BALCONY_Y + MONO_FLOOR_Y) * 0.5;
+      const strWall = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.05, strLen), mats.limestone);
+      strWall.position.set(innerStrX, midY + 0.45, midZ);
+      strWall.rotation.x = slopeAng;
+      const strRail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.10, strLen + 0.12), mats.agedBrass);
+      strRail.position.set(innerStrX, midY + 1.02, midZ);
+      strRail.rotation.x = slopeAng;
+      hotelInteriorGroup.add(strWall, strRail);
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, innerStrX, (zMin + zMax) * 0.5, 0.18, 4.4, MONO_FLOOR_Y + 1.4, BALCONY_Y - 0.2),
+        localBoxToWorldAABB(cx, cz, 0, outerGuardX, sgn < 0 ? 10.2 : -10.2, 0.18, 5.7, MONO_FLOOR_Y + 2.0, BALCONY_Y - 0.2)
+      );
+
+      // Illuminated brass sign gantry at stair foot on balcony
+      for (const px of [xMin + 0.12, xMax - 0.12]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.4, 0.24), mats.agedBrass);
+        post.position.set(px, BALCONY_Y + 1.7, zLow);
+        hotelInteriorGroup.add(post);
+      }
+      const gantry = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.72, 0.26), monoStairSignMat);
+      gantry.position.set(stairMidX, BALCONY_Y + 3.4, zLow);
+      hotelInteriorGroup.add(gantry);
+
+      // Under-landing closure at z = ±7.2 so balcony walkers cannot slip under low underside
+      const underWall = new THREE.Mesh(new THREE.BoxGeometry(3.5, 4.8, 0.24), mats.limestone);
+      underWall.position.set(sgn < 0 ? -22.65 : 22.65, BALCONY_Y + 2.4, zHigh);
+      hotelInteriorGroup.add(underWall);
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, sgn < 0 ? -22.65 : 22.65, zHigh, 1.75, 0.22, MONO_FLOOR_Y - 1.2, BALCONY_Y - 0.2)
+      );
+
+      // Upper Landing Deck at y = 11.6 + seamless triangular prism apron connecting flush to rotated Open Monorail Platform (v = ±7.50)
+      const landZMin = sgn < 0 ? 4.6 : -7.2;
+      const landZMax = sgn < 0 ? 7.2 : -4.6;
+      const landXMin = sgn < 0 ? -24.4 : 17.68;
+      const landXMax = sgn < 0 ? -17.68 : 24.4;
+      const lw = landXMax - landXMin;
+      const ld = landZMax - landZMin;
+      const landRect = new THREE.Mesh(
+        applyBoxWorldUVs(new THREE.BoxGeometry(lw, 0.36, ld), lw, 0.36, ld, 12),
+        mats.limestone
+      );
+      landRect.position.set((landXMin + landXMax) * 0.5, MONO_FLOOR_Y - 0.18, (landZMin + landZMax) * 0.5);
+      landRect.receiveShadow = true;
+      hotelInteriorGroup.add(landRect);
+
+      const wedgePts: Array<[number, number]> =
+        sgn < 0
+          ? [
+              [-17.68, 7.07],
+              [-15.2, 4.6],
+              [-17.68, 4.6],
+            ]
+          : [
+              [17.68, -7.07],
+              [15.2, -4.6],
+              [17.68, -4.6],
+            ];
+      const wedgeMesh = new THREE.Mesh(
+        buildVerticalPrismGeometry(wedgePts, MONO_FLOOR_Y - 0.36, MONO_FLOOR_Y, 12),
+        mats.limestone
+      );
+      wedgeMesh.receiveShadow = true;
+      hotelInteriorGroup.add(wedgeMesh);
+
+      floors.push({
+        minX: sgn < 0 ? -24.4 : 15.2,
+        maxX: sgn < 0 ? -15.2 : 24.4,
+        minZ: landZMin,
+        maxZ: landZMax,
+        y: MONO_FLOOR_Y,
+      });
+
+      // Top landing guard balustrades sealing all exposed perimeter edges except stair & platform throat
+      const railConfigs: Array<[number, number, number, number]> =
+        sgn < 0
+          ? [
+              [-24.4, -15.2, 4.64, 4.64],
+              [-21.0, -17.68, 7.12, 7.12],
+            ]
+          : [
+              [15.2, 24.4, -4.64, -4.64],
+              [17.68, 21.0, -7.12, -7.12],
+            ];
+      for (const [rx0, rx1, rz0, rz1] of railConfigs) {
+        const span = Math.abs(rx1 - rx0);
+        const mx = (rx0 + rx1) * 0.5;
+        const mz = (rz0 + rz1) * 0.5;
+        const rPost = new THREE.Mesh(new THREE.BoxGeometry(span, 1.04, 0.14), mats.rustedIron);
+        rPost.position.set(mx, MONO_FLOOR_Y + 0.52, mz);
+        const rCap = new THREE.Mesh(new THREE.BoxGeometry(span + 0.08, 0.10, 0.22), mats.agedBrass);
+        rCap.position.set(mx, MONO_FLOOR_Y + 1.09, mz);
+        hotelInteriorGroup.add(rPost, rCap);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, mx, mz, span * 0.5, 0.18, MONO_FLOOR_Y + 1.6, MONO_FLOOR_Y - 0.15)
+        );
+      }
     }
 
     // 7. Three Grand Gallery Interior Subway Concourse Stairwell Archways & Brass Balustrades (NW, NE, SW)
@@ -933,9 +1250,40 @@ export function createUnionStationGenerator(
       colliders.push(localBoxToWorldAABB(cx, cz, 0, kx, kz, 0.58, 0.58, NAVE_CEIL_Y, -0.5));
       pushStaticBoxCaster(interiorCasters, cx, cz, 0, kx, NAVE_CEIL_Y * 0.5, kz, 0.96, NAVE_CEIL_Y, 0.96);
     };
-    for (const kx of [-10.2, 10.2]) {
-      for (const kz of [-17.5, -9.5, 9.5, 17.5]) {
-        addNaveCol(kx, kz);
+    // Shift corner columns clear of the NW/SE open monorail platforms & portals
+    for (const [kx, kz] of [
+      [-10.2, -17.5],
+      [-10.2, -9.5],
+      [-10.2, 22.2],
+      [10.2, -22.2],
+      [10.2, 9.5],
+      [10.2, 17.5],
+    ]) {
+      addNaveCol(kx, kz);
+    }
+
+    // 4 Riveted Steel & Limestone Monorail Gallery Support Piers flanking the open platforms
+    const monoRotPlinthGroup = new THREE.Group();
+    monoRotPlinthGroup.rotation.y = MONO_ROT_Y;
+    hotelInteriorGroup.add(monoRotPlinthGroup);
+    for (const pu of [-13.5, 13.5]) {
+      for (const sgn of [-1, 1]) {
+        const pv = sgn * 8.1;
+        const pBase = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.85, 1.05), mats.agedBrass);
+        pBase.position.set(pu, GALLERY_Y + 0.425, pv);
+        const pShaft = new THREE.Mesh(
+          applyBoxWorldUVs(new THREE.BoxGeometry(0.84, NAVE_CEIL_Y - 1.2, 0.84), 0.84, NAVE_CEIL_Y - 1.2, 0.84, 8),
+          mats.monorailSteel
+        );
+        pShaft.position.set(pu, GALLERY_Y + 0.85 + (NAVE_CEIL_Y - 1.5) * 0.5, pv);
+        const pCap = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.55, 1.16), mats.agedBrass);
+        pCap.position.set(pu, NAVE_CEIL_Y - 0.275, pv);
+        monoRotPlinthGroup.add(pBase, pShaft, pCap);
+        colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, pu, pv, 0.56, 0.56, NAVE_CEIL_Y, -0.5)
+        );
+        const [wxCol, wzCol] = [(pu + pv) * Math.SQRT1_2, (-pu + pv) * Math.SQRT1_2];
+        pushStaticBoxCaster(interiorCasters, cx, cz, 0, wxCol, NAVE_CEIL_Y * 0.5, wzCol, 0.92, NAVE_CEIL_Y, 0.92, 0, MONO_ROT_Y, 0);
       }
     }
 
@@ -1039,14 +1387,12 @@ export function createUnionStationGenerator(
       hotelInteriorGroup.add(lunette);
     }
 
-    // 6 Grand Brass & Crystal Chandeliers
+    // 4 Side Wing Chandeliers + 2 High Rotunda Barrel-Vault Chandeliers (all clear of monorail corridor)
     const chandSpots: Array<[number, number]> = [
-      [-9.5, -13.0],
-      [9.5, -13.0],
-      [-9.5, 0.0],
-      [9.5, 0.0],
-      [-9.5, 13.0],
-      [9.5, 13.0],
+      [-9.5, -14.0],
+      [-14.2, -5.0],
+      [14.2, 5.0],
+      [9.5, 14.0],
     ];
     for (let i = 0; i < chandSpots.length; i++) {
       const [chX, chZ] = chandSpots[i];
@@ -1066,6 +1412,189 @@ export function createUnionStationGenerator(
       }
       pushLightAnchor(lightAnchors, cx, cz, 0, chX, 14.4, chZ, 0xffd592, 26, 26, 1.38, rng() * Math.PI * 2, false, key);
     }
+    const highRotundaStemGeo = new THREE.CylinderGeometry(0.06, 0.08, 4.4, 8);
+    for (const chZ of [-14.5, 14.5]) {
+      const stem = new THREE.Mesh(highRotundaStemGeo, mats.agedBrass);
+      stem.position.set(0, 22.8, chZ);
+      const rLarge = new THREE.Mesh(chandRingLargeGeo, mats.agedBrass);
+      rLarge.position.set(0, 20.6, chZ);
+      const rSmall = new THREE.Mesh(chandRingSmallGeo, mats.agedBrass);
+      rSmall.position.set(0, 19.9, chZ);
+      hotelInteriorGroup.add(stem, rLarge, rSmall);
+      for (let b = 0; b < 8; b++) {
+        const a = (b / 8) * Math.PI * 2;
+        const bulb = new THREE.Mesh(chandBulbGeo, mats.windowWarmLit);
+        bulb.position.set(Math.cos(a) * 2.6, 20.38, chZ + Math.sin(a) * 2.6);
+        hotelInteriorGroup.add(bulb);
+      }
+      pushLightAnchor(lightAnchors, cx, cz, 0, 0, 19.8, chZ, 0xffd592, 28, 28, 1.35, rng() * Math.PI * 2, false, key);
+    }
+
+    // 8b. Union Station Upper Gallery Open Yellow Line Monorail Platform (y = 11.6) & Continuous Steel Guideway
+    addSharedMonorailGuideway(
+      surfaceGroup,
+      surfaceCasters,
+      cx,
+      cz,
+      -MONO_HALF_SPAN_U + 0.01,
+      MONO_HALF_SPAN_U - 0.01
+    );
+
+    const monoPlatGroup = new THREE.Group();
+    monoPlatGroup.rotation.y = MONO_ROT_Y;
+    hotelInteriorGroup.add(monoPlatGroup);
+
+    const platFloors: RotatedFloorSlab[] = [];
+    const platLen = MONO_PLAT_HALF_U * 2; // 35.0m
+    const platW = MONO_PLAT_OUTER_V - MONO_PLAT_INNER_V; // 3.48m
+    const platMidV = (MONO_PLAT_INNER_V + MONO_PLAT_OUTER_V) * 0.5;
+    const yellowExpressSignMat = mats.createYellowLineSignMaterial('YELLOW LINE · NE EXPRESS');
+    const yellowArriveSignMat = mats.createYellowLineSignMaterial('UNION STA · ARRIVALS');
+
+    for (const sgn of [-1, 1] as const) {
+      const vMin = sgn < 0 ? -MONO_PLAT_OUTER_V : MONO_PLAT_INNER_V;
+      const vMax = sgn < 0 ? -MONO_PLAT_INNER_V : MONO_PLAT_OUTER_V;
+      const cv = sgn * platMidV;
+      const deckW = platW - 0.52;
+
+      const deckSlab = new THREE.Mesh(
+        applyBoxWorldUVs(new THREE.BoxGeometry(platLen, 0.36, deckW), platLen, 0.36, deckW, 12),
+        mats.limestone
+      );
+      deckSlab.position.set(0, MONO_FLOOR_Y - 0.18, sgn * (MONO_PLAT_INNER_V + 0.5 + deckW * 0.5));
+      deckSlab.receiveShadow = true;
+
+      const curbSlab = new THREE.Mesh(
+        applyBoxWorldUVs(new THREE.BoxGeometry(platLen, 0.36, 0.50), platLen, 0.36, 0.50, 4),
+        mats.subwaySafetyYellow
+      );
+      curbSlab.position.set(0, MONO_FLOOR_Y - 0.18, sgn * (MONO_PLAT_INNER_V + 0.25));
+      curbSlab.receiveShadow = true;
+
+      const outerGirder = new THREE.Mesh(
+        applyBoxWorldUVs(new THREE.BoxGeometry(platLen, 0.42, 0.26), platLen, 0.42, 0.26, 8),
+        mats.monorailSteel
+      );
+      outerGirder.position.set(0, MONO_FLOOR_Y - 0.22, sgn * (MONO_PLAT_OUTER_V + 0.08));
+      monoPlatGroup.add(deckSlab, curbSlab, outerGirder);
+
+      platFloors.push({ minU: -MONO_PLAT_HALF_U, maxU: MONO_PLAT_HALF_U, minV: vMin, maxV: vMax, y: MONO_FLOOR_Y });
+      const [wxDeck, wzDeck] = [cv * Math.SQRT1_2, cv * Math.SQRT1_2];
+      pushStaticBoxCaster(interiorCasters, cx, cz, 0, wxDeck, MONO_FLOOR_Y - 0.18, wzDeck, platLen, 0.36, platW, 0, MONO_ROT_Y, 0);
+
+      // Open wrought-iron & aged-brass gallery balustrades overlooking the central clock rotunda
+      const addGalleryPlatRail = (u0: number, u1: number, rv0: number, rv1: number) => {
+        const alongU = Math.abs(u1 - u0) >= Math.abs(rv1 - rv0);
+        const len = Math.hypot(u1 - u0, rv1 - rv0);
+        const mu = (u0 + u1) * 0.5;
+        const mv = (rv0 + rv1) * 0.5;
+        const rPost = new THREE.Mesh(
+          new THREE.BoxGeometry(alongU ? len : 0.14, 1.04, alongU ? 0.14 : len),
+          mats.rustedIron
+        );
+        rPost.position.set(mu, MONO_FLOOR_Y + 0.52, mv);
+        const rCap = new THREE.Mesh(
+          new THREE.BoxGeometry(alongU ? len + 0.08 : 0.22, 0.10, alongU ? 0.22 : len + 0.08),
+          mats.agedBrass
+        );
+        rCap.position.set(mu, MONO_FLOOR_Y + 1.09, mv);
+        monoPlatGroup.add(rPost, rCap);
+        colliders.push(
+          localRotatedBoxToWorldOBB(
+            cx,
+            cz,
+            MONO_ROT_Y,
+            mu,
+            mv,
+            Math.max(0.18, alongU ? len * 0.5 : 0.18),
+            Math.max(0.18, alongU ? 0.18 : len * 0.5),
+            MONO_FLOOR_Y + 1.6,
+            MONO_FLOOR_Y - 0.15
+          )
+        );
+      };
+
+      addGalleryPlatRail(-MONO_PLAT_HALF_U, -MONO_PLAT_HALF_U, vMin, vMax);
+      addGalleryPlatRail(MONO_PLAT_HALF_U, MONO_PLAT_HALF_U, vMin, vMax);
+      if (sgn < 0) {
+        // Leave u in [-17.5, -14.0] wide open onto West Top Landing
+        addGalleryPlatRail(-14.0, MONO_PLAT_HALF_U, -MONO_PLAT_OUTER_V, -MONO_PLAT_OUTER_V);
+      } else {
+        // Leave u in [+14.0, +17.5] wide open onto East Top Landing
+        addGalleryPlatRail(-MONO_PLAT_HALF_U, 14.0, MONO_PLAT_OUTER_V, MONO_PLAT_OUTER_V);
+      }
+
+      // Platform benches tucked along the outer railing (clear of landing openings!)
+      for (const bu of [-6.5, 6.5]) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 0.72), mats.mahoganyWood);
+        seat.position.set(bu, MONO_FLOOR_Y + 0.48, sgn * (MONO_PLAT_OUTER_V - 0.65));
+        const bBack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.52, 0.12), mats.mahoganyWood);
+        bBack.position.set(bu, MONO_FLOOR_Y + 0.74, sgn * (MONO_PLAT_OUTER_V - 0.96));
+        monoPlatGroup.add(seat, bBack);
+        colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, bu, sgn * (MONO_PLAT_OUTER_V - 0.75), 1.65, 0.42, MONO_FLOOR_Y + 1.2, MONO_FLOOR_Y - 0.15)
+        );
+      }
+
+      // Warm hanging platform lanterns & overhead Yellow Line signs
+      for (const lu of [-10, 0, 10]) {
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.35, 6), mats.agedBrass);
+        stem.position.set(lu, MONO_FLOOR_Y + 4.95, cv);
+        const globe = new THREE.Mesh(chandBulbGeo, mats.windowWarmLit);
+        globe.scale.setScalar(1.3);
+        globe.position.set(lu, MONO_FLOOR_Y + 4.25, cv);
+        monoPlatGroup.add(stem, globe);
+        const [wxL, wzL] = [(lu + cv) * Math.SQRT1_2, (-lu + cv) * Math.SQRT1_2];
+        pushLightAnchor(lightAnchors, cx, cz, 0, wxL, MONO_FLOOR_Y + 3.9, wzL, 0xffd584, 18, 20, 1.45, rng() * Math.PI * 2, false, key);
+      }
+      const pSign = new THREE.Mesh(
+        new THREE.BoxGeometry(5.8, 0.88, 0.16),
+        sgn < 0 ? yellowExpressSignMat : yellowArriveSignMat
+      );
+      pSign.position.set(0, MONO_FLOOR_Y + 3.6, sgn * (MONO_PLAT_OUTER_V - 0.35));
+      monoPlatGroup.add(pSign);
+    }
+
+    // 5 Ornate 1903 Riveted Steel Arch Frames suspending the platforms from the overhead truss guideway
+    for (const pu of [-16, -8, 0, 8, 16]) {
+      const topTie = new THREE.Mesh(
+        applyBoxWorldUVs(new THREE.BoxGeometry(0.36, 0.34, MONO_PLAT_OUTER_V * 2 + 0.8), 0.36, 0.34, MONO_PLAT_OUTER_V * 2 + 0.8, 8),
+        mats.monorailSteel
+      );
+      topTie.position.set(pu, MONO_TRUSS_TOP_Y - 0.12, 0);
+      monoPlatGroup.add(topTie);
+
+      for (const sgn of [-1, 1] as const) {
+        const deckBeam = new THREE.Mesh(
+          applyBoxWorldUVs(new THREE.BoxGeometry(0.30, 0.38, platW + 0.5), 0.30, 0.38, platW + 0.5, 8),
+          mats.monorailSteel
+        );
+        deckBeam.position.set(pu, MONO_FLOOR_Y - 0.40, sgn * platMidV);
+        const outerPost = new THREE.Mesh(
+          applyBoxWorldUVs(new THREE.BoxGeometry(0.32, 6.2, 0.32), 0.32, 6.2, 0.32, 8),
+          mats.monorailSteel
+        );
+        outerPost.position.set(pu, MONO_FLOOR_Y + 2.65, sgn * (MONO_PLAT_OUTER_V + 0.08));
+        monoPlatGroup.add(deckBeam, outerPost);
+      }
+    }
+
+    const monorailStation: MonorailStationZone = {
+      worldX: cx,
+      worldZ: cz,
+      stationName: 'Union Station',
+      stationIdx: 0,
+      rotY: MONO_ROT_Y,
+      platMinU: -MONO_PLAT_HALF_U,
+      platMaxU: MONO_PLAT_HALF_U,
+      nwPlatMinV: -MONO_PLAT_OUTER_V,
+      nwPlatMaxV: -MONO_PLAT_INNER_V,
+      sePlatMinV: MONO_PLAT_INNER_V,
+      sePlatMaxV: MONO_PLAT_OUTER_V,
+      floorY: MONO_FLOOR_Y,
+      floors: platFloors,
+      stairs: [],
+    };
 
     // 9. Departure Boards, Brass Ticket Windows, Waiting Benches & Archival Artifact
     for (const zSign of [-1, 1]) {
@@ -1180,10 +1709,10 @@ export function createUnionStationGenerator(
 
     const interiorLights: ConeLightData[] = [
       bakeGalleryCone('union_rotunda_spot', 0, 21.8, 0, 0, -1, 0, 0.48, 1.16, 26, 0xffd796, 1.45),
-      bakeGalleryCone('union_nw_chand', -9.5, 14.3, -13.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
-      bakeGalleryCone('union_ne_chand', 9.5, 14.3, -13.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
-      bakeGalleryCone('union_sw_chand', -9.5, 14.3, 13.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
-      bakeGalleryCone('union_se_chand', 9.5, 14.3, 13.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
+      bakeGalleryCone('union_nw_chand', -9.5, 14.3, -14.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
+      bakeGalleryCone('union_wn_chand', -14.2, 14.3, -5.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
+      bakeGalleryCone('union_es_chand', 14.2, 14.3, 5.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
+      bakeGalleryCone('union_se_chand', 9.5, 14.3, 14.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
     ];
 
     const hotelInterior: HotelInteriorZone = {
@@ -1238,6 +1767,8 @@ export function createUnionStationGenerator(
       artifacts,
       subwayStation,
       hotelInterior,
+      monorailStation,
+      hasMonorail: true,
       unionClockHands,
       hasDiagonalTunnel: true,
       shadowVolumeMesh: staticShadow.mesh,

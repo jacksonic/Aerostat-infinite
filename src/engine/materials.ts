@@ -38,6 +38,8 @@ export interface MaterialLibrary {
   subwaySafetyYellow: THREE.MeshStandardMaterial;
   subwayTrainBody: THREE.MeshLambertMaterial;
   subwayTrainBodyRed: THREE.MeshLambertMaterial;
+  subwayTrainBodyYellow: THREE.MeshLambertMaterial;
+  monorailSteel: THREE.MeshStandardMaterial;
   subwayWindowLit: THREE.MeshStandardMaterial;
   gravelBallast: THREE.MeshStandardMaterial;
   hitInvisible: THREE.MeshBasicMaterial;
@@ -84,6 +86,7 @@ export interface MaterialLibrary {
   createEvacuationWallSignMaterial: (code: string) => THREE.MeshStandardMaterial;
   createSubwaySignMaterial: (stationName: string) => THREE.MeshStandardMaterial;
   createRedLineSignMaterial: (label: string) => THREE.MeshStandardMaterial;
+  createYellowLineSignMaterial: (label: string) => THREE.MeshStandardMaterial;
   createUnionSignMaterial: (title: string, subtitle?: string) => THREE.MeshStandardMaterial;
   createSubwayPosterMaterial: (variant: number) => THREE.MeshStandardMaterial;
   dispose: () => void;
@@ -1623,6 +1626,7 @@ function buildUnionDepartureBoardTexture(maxAniso: number): THREE.CanvasTexture 
   ctx.fillText('UNION STATION · TRAIN DEPARTURES', w / 2, 65);
 
   const rows = [
+    { line: 'YELLOW M', badge: '#b88618', route: '1903 HANGING MONORAIL · NE EXPRESS', track: 'UPPER GAL.', status: 'BOARDING' },
     { line: 'RED 45°', badge: '#99202a', route: 'HARBOR TERMINUS · 14TH ST · 42ND ST', track: 'LOWER PL.', status: 'ON TIME' },
     { line: 'RED 45°', badge: '#99202a', route: 'UNION STA. LOOP · NW EXPRESS', track: 'LOWER PL.', status: 'BOARDING' },
     { line: 'GREEN E', badge: '#1b4f3a', route: 'LEXINGTON · CANAL ST · BATTERY', track: 'UPPER 1', status: 'ON TIME' },
@@ -1632,28 +1636,28 @@ function buildUnionDepartureBoardTexture(maxAniso: number): THREE.CanvasTexture 
 
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
-    const ry = 120 + i * 72;
+    const ry = 114 + i * 62;
     ctx.fillStyle = i % 2 === 0 ? '#181a1e' : '#14161a';
-    ctx.fillRect(36, ry, w - 72, 60);
+    ctx.fillRect(36, ry, w - 72, 52);
     ctx.fillStyle = r.badge;
-    ctx.fillRect(46, ry + 10, 128, 40);
+    ctx.fillRect(46, ry + 8, 128, 36);
 
     ctx.fillStyle = '#f7efe0';
     ctx.font = 'bold 21px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(r.line, 110, ry + 32);
+    ctx.fillText(r.line, 110, ry + 27);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#e7dec9';
-    ctx.font = 'bold 22px monospace';
-    ctx.fillText(r.route, 194, ry + 32);
+    ctx.font = 'bold 21px monospace';
+    ctx.fillText(r.route, 194, ry + 27);
 
     ctx.fillStyle = '#c89b54';
-    ctx.fillText(r.track, 690, ry + 32);
+    ctx.fillText(r.track, 690, ry + 27);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = r.status === 'BOARDING' ? '#ff9d5c' : '#9fe0b0';
-    ctx.fillText(r.status, w - 54, ry + 32);
+    ctx.fillText(r.status, w - 54, ry + 27);
   }
 
   return configureColorTexture(canvas, maxAniso, 1, 1);
@@ -2610,6 +2614,15 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   regTex(trainBodyRedTex.map);
   regTex(trainBodyRedTex.bumpMap);
 
+  const trainBodyYellowTex = buildTrainBodyTexture(maxAniso, {
+    upper: '#c89b2c',
+    lower: '#694513',
+    gold: '#e0b85a',
+    cream: '#f2e8cc',
+  });
+  regTex(trainBodyYellowTex.map);
+  regTex(trainBodyYellowTex.bumpMap);
+
   const unionClockTex = buildUnionClockFaceTexture(maxAniso);
   regTex(unionClockTex.map);
   regTex(unionClockTex.bumpMap);
@@ -3154,6 +3167,12 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const subwayTrainBodyRed = regMat(
     new THREE.MeshLambertMaterial({
       map: trainBodyRedTex.map,
+    })
+  );
+
+  const subwayTrainBodyYellow = regMat(
+    new THREE.MeshLambertMaterial({
+      map: trainBodyYellowTex.map,
     })
   );
 
@@ -3713,6 +3732,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const signCache = new Map<string, THREE.MeshStandardMaterial>();
   const subwaySignCache = new Map<string, THREE.MeshStandardMaterial>();
   const redLineSignCache = new Map<string, THREE.MeshStandardMaterial>();
+  const yellowLineSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const unionSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const posterCache = new Map<number, THREE.MeshStandardMaterial>();
 
@@ -3963,6 +3983,84 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       )
     );
     redLineSignCache.set(label, mat);
+    return mat;
+  };
+
+  const createYellowLineSignMaterial = (label: string): THREE.MeshStandardMaterial => {
+    if (yellowLineSignCache.has(label)) return yellowLineSignCache.get(label)!;
+    const [canvas, ctx] = makeCanvas(512, 128);
+    const [bCanvas, bCtx] = makeCanvas(512, 128);
+
+    // 1903 Elevated Hanging Monorail charcoal-navy & ochre gold enamel plaque
+    ctx.fillStyle = '#141922';
+    ctx.fillRect(0, 0, 512, 128);
+    bCtx.fillStyle = '#484848';
+    bCtx.fillRect(0, 0, 512, 128);
+
+    ctx.strokeStyle = '#e0b34c';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(8, 8, 496, 112);
+
+    ctx.strokeStyle = '#f2e8cc';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 16, 480, 96);
+
+    bCtx.strokeStyle = '#f2f2f2';
+    bCtx.lineWidth = 7;
+    bCtx.strokeRect(8, 8, 496, 112);
+
+    // Left & right circular yellow 'M' medallions
+    for (const cxBadge of [48, 464]) {
+      ctx.fillStyle = '#d9a520';
+      ctx.beginPath();
+      ctx.arc(cxBadge, 64, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#18140c';
+      ctx.font = 'bold 26px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('M', cxBadge, 65);
+
+      bCtx.fillStyle = '#e8e8e8';
+      bCtx.beginPath();
+      bCtx.arc(cxBadge, 64, 22, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+
+    ctx.fillStyle = '#e8bd55';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('YELLOW LINE · 1903 HANGING MONORAIL', 256, 36);
+
+    ctx.fillStyle = '#fbf2d8';
+    ctx.font = 'bold 26px "Playfair Display", Georgia, serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label.toUpperCase(), 256, 76, 344);
+
+    bCtx.fillStyle = '#e2e2e2';
+    bCtx.font = 'bold 26px "Playfair Display", Georgia, serif';
+    bCtx.textAlign = 'center';
+    bCtx.textBaseline = 'middle';
+    bCtx.fillText(label.toUpperCase(), 256, 76, 344);
+
+    const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));
+    const bump = regTex(configureDataTexture(bCanvas, maxAniso, 1, 1));
+    const mat = regMat(
+      applyDistanceFade(
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 1.5,
+          emissiveMap: tex,
+          emissive: new THREE.Color(0x9a7b34),
+          emissiveIntensity: 0.85,
+          roughness: 0.4,
+          metalness: 0.25,
+        })
+      )
+    );
+    yellowLineSignCache.set(label, mat);
     return mat;
   };
 
@@ -4752,6 +4850,26 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  // 5. 1903 Riveted Slate-Iron Steel Trusswork for the Yellow Line Hanging Monorail
+  const monoSteelTex = buildRivetedSteelPlateSet([50, 56, 64], {
+    rows: 5,
+    cols: 3,
+    rustDrips: 0.22,
+    roughBase: 0.62,
+    seedOffset: 71,
+    brightenSeam: 0.22,
+  });
+  const monorailSteel = regMat(
+    new THREE.MeshStandardMaterial({
+      map: monoSteelTex.map,
+      bumpMap: monoSteelTex.bumpMap,
+      bumpScale: 1.8,
+      roughnessMap: monoSteelTex.roughnessMap,
+      roughness: 0.85,
+      metalness: 0.52,
+    })
+  );
+
   // Apply smooth horizon haze & dissolve fade to all surface buildings, plazas, streets, and props
   const noDistanceFade = new Set<THREE.Material>([
     searchlightBeam,
@@ -4767,6 +4885,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     subwaySafetyYellow,
     subwayTrainBody,
     subwayTrainBodyRed,
+    subwayTrainBodyYellow,
     subwayWindowLit,
     gravelBallast,
     oceanWater,
@@ -4817,6 +4936,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     subwaySafetyYellow,
     subwayTrainBody,
     subwayTrainBodyRed,
+    subwayTrainBodyYellow,
+    monorailSteel,
     subwayWindowLit,
     gravelBallast,
     hitInvisible,
@@ -4863,6 +4984,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     createEvacuationWallSignMaterial,
     createSubwaySignMaterial,
     createRedLineSignMaterial,
+    createYellowLineSignMaterial,
     createUnionSignMaterial,
     createSubwayPosterMaterial,
     dispose: () => {

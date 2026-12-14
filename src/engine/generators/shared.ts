@@ -36,6 +36,33 @@ export function isDiagonalRedLineTerminusStub(bx: number, bz: number): boolean {
   return bx === 1 && bz === 1;
 }
 
+// 45° SW–NE Yellow Line 1903 Hanging Monorail constants (along x = -z, bx === -bz, 90° to Red Line)
+export const MONO_ROT_Y = Math.PI / 4; // +u = (+SQRT1_2, 0, -SQRT1_2) NE, +v = (+SQRT1_2, 0, +SQRT1_2) SE
+export const MONO_FLOOR_Y = 11.6; // Walkable suspended car floor & open gallery platform
+export const MONO_RAIL_Y = 15.65; // Overhead running rail & pendulum rocking pivot
+export const MONO_TRUSS_TOP_Y = 17.35; // Top of riveted 1903 steel truss guideway (< Union nave 18.6)
+export const MONO_TRACK_V = 2.55; // Track 0 NW (NE-bound) at -2.55, Track 1 SE (SW-bound) at +2.55
+export const MONO_PLAT_INNER_V = 4.02;
+export const MONO_PLAT_OUTER_V = 7.50;
+export const MONO_PLAT_HALF_U = 17.5;
+export const MONO_TUNNEL_MIN_Y = 10.75;
+export const MONO_TUNNEL_MAX_Y = 17.75;
+export const MONO_TUNNEL_HALF_V = 4.65;
+export const MONO_HALF_SPAN_U = (GRID_STEP / 2) * Math.SQRT2; // 49.497474683m per diagonal block
+export const MONO_STATION_SPACING = GRID_STEP * 4 * Math.SQRT2; // 395.979797464m station-to-station
+
+export function isYellowMonorailBlock(bx: number, bz: number): boolean {
+  return bx === -bz && bx >= -2;
+}
+
+export function isYellowMonorailStation(bx: number, bz: number): boolean {
+  return bx === -bz && bx >= 0 && bx % 4 === 0;
+}
+
+export function isYellowMonorailTerminusStub(bx: number, bz: number): boolean {
+  return bx === -bz && (bx === -1 || bx === -2);
+}
+
 export interface WindowBatch {
   dark: THREE.Matrix4[];
   lit: THREE.Matrix4[];
@@ -367,6 +394,7 @@ export interface BuildingExteriorDetailOpts {
   includeCornice?: boolean;
   solidCornice?: boolean;
   includeRoof?: boolean;
+  skipYRange?: { minY: number; maxY: number; testXZ: (x: number, z: number) => boolean };
 }
 
 export function appendBuildingExteriorDetails(
@@ -389,6 +417,7 @@ export function appendBuildingExteriorDetails(
     includeCornice = true,
     solidCornice = true,
     includeRoof = true,
+    skipYRange,
   } = opts;
 
   const trimMat = wallMat === mats.limestone ? mats.sootConcrete : mats.limestone;
@@ -422,9 +451,23 @@ export function appendBuildingExteriorDetails(
       for (const sz of [-1, 1]) {
         const cx = x + sx * cornerOffX;
         const cz = z + sz * cornerOffZ;
+        const skipCorner = Boolean(skipYRange && skipYRange.testXZ(cx, cz));
 
         // Vertical projecting corner pilaster framing both adjacent walls
-        pushBox(pilasterW, pilasterH, pilasterW, cx, yBase + pilasterH / 2, cz, mats.limestone);
+        if (skipCorner && skipYRange) {
+          const pTop = yBase + pilasterH;
+          if (skipYRange.minY > yBase + 0.2) {
+            const botH = Math.min(skipYRange.minY, pTop) - yBase;
+            pushBox(pilasterW, botH, pilasterW, cx, yBase + botH / 2, cz, mats.limestone);
+          }
+          if (pTop > skipYRange.maxY + 0.2) {
+            const botStart = Math.max(yBase, skipYRange.maxY);
+            const upH = pTop - botStart;
+            pushBox(pilasterW, upH, pilasterW, cx, botStart + upH / 2, cz, mats.limestone);
+          }
+        } else {
+          pushBox(pilasterW, pilasterH, pilasterW, cx, yBase + pilasterH / 2, cz, mats.limestone);
+        }
 
         if (includeBasePlinth) {
           pushBox(1.06, 1.32, 1.06, cx, yBase + 0.66, cz, trimMat);
@@ -434,6 +477,9 @@ export function appendBuildingExteriorDetails(
           const qStart = yBase + (includeBasePlinth ? 1.85 : 0.75);
           const qEnd = Math.min(topY - 1.25, yBase + 7.2);
           for (let qy = qStart; qy <= qEnd; qy += 1.25) {
+            if (skipCorner && skipYRange && qy >= skipYRange.minY && qy <= skipYRange.maxY) {
+              continue;
+            }
             pushBox(0.96, 0.44, 0.96, cx, qy, cz, trimMat);
           }
         }
@@ -490,7 +536,8 @@ export function addWindowsGrid(
   rng: () => number,
   skipFrontGround = false,
   xOffset = 0,
-  zOffset = 0
+  zOffset = 0,
+  skipPredicate?: (px: number, py: number, pz: number) => boolean
 ): void {
   const colsX = Math.max(2, Math.floor((width - 4) / 3.8));
   const colsZ = Math.max(2, Math.floor((depth - 4) / 3.8));
@@ -499,6 +546,7 @@ export function addWindowsGrid(
   const spacingZ = (depth - 4) / colsZ;
 
   const pushWin = (px: number, py: number, pz: number, rotY: number) => {
+    if (skipPredicate && skipPredicate(px, py, pz)) return;
     _winDummy.position.set(px, py, pz);
     _winDummy.rotation.set(0, rotY, 0);
     _winDummy.scale.set(1, 1, 1);

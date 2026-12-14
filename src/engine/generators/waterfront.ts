@@ -19,15 +19,25 @@ import {
   BLOCK_SIZE,
   CityBuilderContext,
   GRID_STEP,
+  MONO_TUNNEL_MAX_Y,
+  MONO_TUNNEL_MIN_Y,
   WindowBatch,
   addWindowsGrid,
   appendBuildingExteriorDetails,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  isYellowMonorailBlock,
   localBoxToWorldAABB,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
+import {
+  appendBoxWithMonorailTunnel,
+  appendBuildingTunnelLining,
+  computeTunnelSpanInBox,
+  doesBoxIntersectMonorailTunnel,
+  isPointInMonorailTunnel,
+} from './yellowMonorail';
 import {
   HarborPierLayout,
   createHarborPiersGenerator,
@@ -370,6 +380,7 @@ export function createWaterfrontGenerator(
         true
       );
     } else {
+      const hasMonorailTunnel = isYellowMonorailBlock(bx, bz);
       // Neighboring Transatlantic Shipping Headhouses & Customs Sheds
       const shedSpecs = [
         { x: -15.0, z: 6.5, w: 23.0, d: 24.0, h: 12.0 + Math.floor(rng() * 5) },
@@ -377,11 +388,50 @@ export function createWaterfrontGenerator(
       ];
       shedSpecs.forEach((b, idx) => {
         const wallMat = idx === 0 ? mats.darkBrick : mats.terracotta;
-        const bodyGeo = applyBoxWorldUVs(new THREE.BoxGeometry(b.w, b.h, b.d), b.w, b.h, b.d, 20);
-        extTmpGeos.push(bodyGeo);
-        const body = new THREE.Mesh(bodyGeo, wallMat);
-        body.position.set(b.x, b.h * 0.5 + 0.14, b.z);
-        extGroup.add(body);
+        const carvesMonorail =
+          hasMonorailTunnel && doesBoxIntersectMonorailTunnel(b.x, b.z, b.w, b.d, 0.14, b.h);
+        if (carvesMonorail) {
+          b.h = Math.max(b.h, Math.ceil(MONO_TUNNEL_MAX_Y + 3.0));
+        }
+
+        if (carvesMonorail) {
+          appendBoxWithMonorailTunnel(
+            extGroup,
+            extTmpGeos,
+            b.x,
+            b.z,
+            b.w,
+            b.d,
+            0.14,
+            b.h,
+            wallMat,
+            20
+          );
+          const midV = (b.x + b.z) * Math.SQRT1_2;
+          const halfSpanV = (b.w + b.d) * 0.5 * Math.SQRT1_2;
+          if (midV - halfSpanV <= -4.4 && midV + halfSpanV >= 4.4) {
+            const span = computeTunnelSpanInBox(b.x, b.z, b.w, b.d);
+            if (span) {
+              appendBuildingTunnelLining(
+                extGroup,
+                extTmpGeos,
+                span.uMin,
+                span.uMax,
+                mats,
+                lightAnchors,
+                cx,
+                cz,
+                { enclosedWalls: false, addPortals: true }
+              );
+            }
+          }
+        } else {
+          const bodyGeo = applyBoxWorldUVs(new THREE.BoxGeometry(b.w, b.h, b.d), b.w, b.h, b.d, 20);
+          extTmpGeos.push(bodyGeo);
+          const body = new THREE.Mesh(bodyGeo, wallMat);
+          body.position.set(b.x, b.h * 0.5 + 0.14, b.z);
+          extGroup.add(body);
+        }
 
         appendBuildingExteriorDetails(extGroup, extTmpGeos, {
           x: b.x,
@@ -398,6 +448,14 @@ export function createWaterfrontGenerator(
           includeCornice: true,
           solidCornice: true,
           includeRoof: true,
+          skipYRange: carvesMonorail
+            ? {
+                minY: MONO_TUNNEL_MIN_Y - 0.15,
+                maxY: MONO_TUNNEL_MAX_Y + 0.15,
+                testXZ: (lx, lz) =>
+                  isPointInMonorailTunnel(lx, MONO_TUNNEL_MIN_Y + 2, lz, 0.7, 0.5),
+              }
+            : undefined,
         });
 
         const gable = new THREE.Mesh(
@@ -419,14 +477,83 @@ export function createWaterfrontGenerator(
         cargoDoor.position.set(b.x, 2.24, b.z + b.d * 0.5 + 0.04);
         surfaceGroup.add(cargoDoor);
 
-        addWindowsGrid(windowBatch, b.w, b.h, b.d, 0.14, rng, false, b.x, b.z);
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, 0, b.x, b.z, b.w * 0.5 + 0.15, b.d * 0.5 + 0.15, b.h + 2)
+        addWindowsGrid(
+          windowBatch,
+          b.w,
+          b.h,
+          b.d,
+          0.14,
+          rng,
+          false,
+          b.x,
+          b.z,
+          carvesMonorail
+            ? (lx, ly, lz) => isPointInMonorailTunnel(lx, ly, lz, 0.65, 0.45)
+            : undefined
         );
+
+        if (carvesMonorail) {
+          colliders.push(
+            localBoxToWorldAABB(
+              cx,
+              cz,
+              0,
+              b.x,
+              b.z,
+              b.w * 0.5 + 0.15,
+              b.d * 0.5 + 0.15,
+              MONO_TUNNEL_MIN_Y,
+              -1
+            ),
+            localBoxToWorldAABB(
+              cx,
+              cz,
+              0,
+              b.x,
+              b.z,
+              b.w * 0.5 + 0.15,
+              b.d * 0.5 + 0.15,
+              b.h + 2,
+              MONO_TUNNEL_MAX_Y
+            )
+          );
+          const lowH = MONO_TUNNEL_MIN_Y - 0.14;
+          pushStaticBoxCaster(
+            staticCasters,
+            cx,
+            cz,
+            0,
+            b.x,
+            0.14 + lowH * 0.5,
+            b.z,
+            b.w,
+            lowH,
+            b.d
+          );
+          const highH = b.h + 0.14 - MONO_TUNNEL_MAX_Y;
+          if (highH > 0.05) {
+            pushStaticBoxCaster(
+              staticCasters,
+              cx,
+              cz,
+              0,
+              b.x,
+              MONO_TUNNEL_MAX_Y + highH * 0.5,
+              b.z,
+              b.w,
+              highH,
+              b.d
+            );
+          }
+        } else {
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, b.x, b.z, b.w * 0.5 + 0.15, b.d * 0.5 + 0.15, b.h + 2)
+          );
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, b.x, b.h * 0.5 + 0.14, b.z, b.w, b.h, b.d);
+        }
         skyObstacles.push(
           localBoxToWorldAABB(cx, cz, 0, b.x, b.z, b.w * 0.5 + 0.5, b.d * 0.5 + 0.5, b.h + 3)
         );
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, b.x, b.h * 0.5 + 0.14, b.z, b.w, b.h, b.d);
       });
     }
 

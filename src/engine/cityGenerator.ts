@@ -38,6 +38,8 @@ import {
   isDiagonalRedLineStation,
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
+  isYellowMonorailBlock,
+  isYellowMonorailStation,
   localToWorldXZ,
   worldToLocalXZ,
 } from './generators/shared';
@@ -52,6 +54,7 @@ import {
 import { createUnionStationGenerator } from './generators/unionStation';
 import { getUnionVaultGroundHeightAt } from './generators/unionSubwayVault';
 import { createWaterfrontGenerator } from './generators/waterfront';
+import { createYellowMonorailGenerator, localXZToMonoUV } from './generators/yellowMonorail';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -82,6 +85,7 @@ export interface CityGenerator {
   isOpenAirAt: (x: number, y: number, z: number) => boolean;
   getOpenAirFactor: (x: number, y: number, z: number) => number;
   isNearSubwayGarden: (x: number, z: number) => boolean;
+  isNearMonorail: (x: number, z: number) => boolean;
   getActiveSubwayZones: () => SubwayStationZone[];
   getVisibleTunnelLights: () => ConeLightData[];
   getAllArtifacts: () => WorldArtifact[];
@@ -119,6 +123,7 @@ export function createCityGenerator(
   const romanGarden = createRomanGardenGenerator(builderCtx, streetProps);
   const district = createDistrictGenerator(builderCtx, streetProps, subway);
   const waterfront = createWaterfrontGenerator(builderCtx, streetProps, subway);
+  const yellowMonorail = createYellowMonorailGenerator(builderCtx);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildHotelBlock } = hotel;
@@ -282,6 +287,9 @@ export function createCityGenerator(
     ) {
       return 'garden';
     }
+    if (isYellowMonorailStation(bx, bz) && bx > 0) {
+      return 'plaza';
+    }
     const kindRng = mulberry32(hashCoords(seed, bx, bz));
     const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
     if (isSubwayGrid) {
@@ -310,7 +318,11 @@ export function createCityGenerator(
 
     const kind = classifyBlockKind(bx, bz);
     if (kind === 'ocean') {
-      return buildOceanBlock(bx, bz, cx, cz, key);
+      const rec = buildOceanBlock(bx, bz, cx, cz, key);
+      if (isYellowMonorailBlock(bx, bz)) {
+        yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
+      }
+      return rec;
     }
 
     if (kind === 'waterfront') {
@@ -329,6 +341,9 @@ export function createCityGenerator(
       }
       if (isDiagonalRedLineTerminusStub(bx, bz)) {
         attachDiagonalRedLineTunnel(rec, rng, true);
+      }
+      if (isYellowMonorailBlock(bx, bz)) {
+        yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
       }
       return rec;
     }
@@ -385,6 +400,9 @@ export function createCityGenerator(
       if (isDiagonalRedLineTunnel(bx, bz)) {
         attachDiagonalRedLineTunnel(rec, rng, false);
       }
+      if (isYellowMonorailBlock(bx, bz)) {
+        yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
+      }
       return rec;
     }
 
@@ -415,6 +433,9 @@ export function createCityGenerator(
       rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 44);
       rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 44);
     }
+    if (isYellowMonorailBlock(bx, bz)) {
+      yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
+    }
     return rec;
   }
 
@@ -423,6 +444,10 @@ export function createCityGenerator(
     if (record.shadowVolumeMesh) {
       shadowVolumeRoot.remove(record.shadowVolumeMesh);
       record.shadowVolumeMesh.geometry.dispose();
+    }
+    if (record.monorailShadowMesh) {
+      shadowVolumeRoot.remove(record.monorailShadowMesh);
+      record.monorailShadowMesh.geometry.dispose();
     }
     if (record.cargoShipShadowMesh) {
       shadowVolumeRoot.remove(record.cargoShipShadowMesh);
@@ -545,6 +570,12 @@ export function createCityGenerator(
     return false;
   };
 
+  const isNearMonorail = (x: number, z: number): boolean => {
+    const u = (x - z) * Math.SQRT1_2;
+    const v = (x + z) * Math.SQRT1_2;
+    return Math.abs(v) < 115 && u > -260;
+  };
+
   const cullBlocks = (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed = 0) => {
     const px = playerPos.x;
     const py = playerPos.y;
@@ -601,6 +632,12 @@ export function createCityGenerator(
           (effDistSq < 48 * 48 ||
             (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.shadowVolumeBounds)));
       }
+      if (rec.monorailShadowMesh && rec.monorailShadowBounds) {
+        rec.monorailShadowMesh.visible =
+          surfaceVisible &&
+          (effDistSq < 48 * 48 ||
+            (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.monorailShadowBounds)));
+      }
       if (rec.cargoShipShadowMesh && rec.cargoShipShadowBounds) {
         rec.cargoShipShadowMesh.visible =
           cargoShipsVisible &&
@@ -626,7 +663,7 @@ export function createCityGenerator(
         if (rec.hotelInteriorGroup && rec.hotelInterior) {
           let showInterior = false;
           if (rec.kind === 'union') {
-            showInterior = py >= -12.5 && distSq < 92 * 92;
+            showInterior = py >= -12.5 && distSq < 130 * 130;
           } else if (py >= -1.5 && distSq < 46 * 46) {
             const [lx, lz] = worldToLocalXZ(
               px,
@@ -1091,6 +1128,54 @@ export function createCityGenerator(
       return getRomanGardenSurfaceY(rg, lx, lz);
     }
 
+    if (rec.monorailStation) {
+      const ms = rec.monorailStation;
+      const [lu, lv] = localXZToMonoUV(x - cx, z - cz);
+
+      let stairY: number | null = null;
+      let stairDiff = Infinity;
+      for (let i = 0; i < ms.stairs.length; i++) {
+        const st = ms.stairs[i];
+        if (
+          lu >= st.minU - 0.18 &&
+          lu <= st.maxU + 0.18 &&
+          lv >= st.minV - 0.18 &&
+          lv <= st.maxV + 0.18
+        ) {
+          const span = st.axis === 'u' ? st.maxU - st.minU : st.maxV - st.minV;
+          const coord = st.axis === 'u' ? lu - st.minU : lv - st.minV;
+          const rawT = THREE.MathUtils.clamp(coord / span, 0, 1);
+          const t = st.dir === 1 ? rawT : 1 - rawT;
+          const sy = THREE.MathUtils.lerp(st.yLow, st.yHigh, t);
+          const deltaY = sy - currentFootY;
+          if (deltaY >= -1.25 && deltaY <= 1.25 && Math.abs(deltaY) < stairDiff) {
+            stairDiff = Math.abs(deltaY);
+            stairY = sy;
+          }
+        }
+      }
+      if (stairY !== null) return stairY;
+
+      let floorY: number | null = null;
+      let floorDiff = Infinity;
+      for (let i = 0; i < ms.floors.length; i++) {
+        const fl = ms.floors[i];
+        if (
+          lu >= fl.minU - 0.18 &&
+          lu <= fl.maxU + 0.18 &&
+          lv >= fl.minV - 0.18 &&
+          lv <= fl.maxV + 0.18
+        ) {
+          const deltaY = fl.y - currentFootY;
+          if (deltaY >= -1.65 && deltaY <= 1.45 && Math.abs(deltaY) < floorDiff) {
+            floorDiff = Math.abs(deltaY);
+            floorY = fl.y;
+          }
+        }
+      }
+      if (floorY !== null) return floorY;
+    }
+
     if (rec.hotelInterior) {
       const hi = rec.hotelInterior;
       const [lx, lz] = worldToLocalXZ(x, z, cx, cz, hi.rotSteps);
@@ -1181,7 +1266,7 @@ export function createCityGenerator(
       if (dist < bestDist) {
         bestDist = dist;
         const rotSteps =
-          rec.bx === 0 && rec.bz === -1
+          (rec.bx === 0 && rec.bz === -1) || isYellowMonorailBlock(rec.bx, rec.bz)
             ? 0
             : Math.floor(mulberry32(hashCoords(seed, rec.bx, rec.bz))() * 4);
         const angle = rotSteps * (Math.PI / 2);
@@ -1447,6 +1532,7 @@ export function createCityGenerator(
     isOpenAirAt,
     getOpenAirFactor,
     isNearSubwayGarden,
+    isNearMonorail,
     getActiveSubwayZones,
     getVisibleTunnelLights,
     getAllArtifacts,
