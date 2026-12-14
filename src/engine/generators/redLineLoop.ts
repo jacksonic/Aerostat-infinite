@@ -126,7 +126,7 @@ export function getRedLineLoopGroundHeightAt(
   const uWorld = (x + z) * Math.SQRT1_2;
   const vWorld = (-x + z) * Math.SQRT1_2;
 
-  if (r > 26.5 && !(uWorld >= 48.5 && uWorld <= 75.0 && Math.abs(vWorld) <= 9.5)) {
+  if (r > 26.5 && !(uWorld >= 44.5 && uWorld <= 75.0 && Math.abs(vWorld) <= 9.5)) {
     return null;
   }
 
@@ -183,7 +183,7 @@ export function getRedLineLoopGroundHeightAt(
   if (currentFootY < -10.5) {
     if (
       r <= LOOP_HALL_R + 0.1 ||
-      (uWorld >= 48.5 &&
+      (uWorld >= 44.5 &&
         uWorld <= RED_LOOP_CENTER_U + NECK_END_LU + 0.25 &&
         Math.abs(vWorld) <= getRedLineLoopWalkwayHalfV(uWorld) + 0.12)
     ) {
@@ -191,7 +191,7 @@ export function getRedLineLoopGroundHeightAt(
     }
     if (
       r <= LOOP_OUTER_R + 0.2 ||
-      (uWorld >= 48.5 && uWorld <= 75.0 && Math.abs(vWorld) <= 9.0)
+      (uWorld >= 44.5 && uWorld <= 75.0 && Math.abs(vWorld) <= 9.0)
     ) {
       return -17.25;
     }
@@ -400,6 +400,20 @@ export function createRedLineLoopGenerator(ctx: CityBuilderContext): RedLineLoop
     floorMesh.position.set(0, DIAG_FLOOR_Y - LOOP_FLOOR_THICK, 0);
     floorMesh.receiveShadow = true;
     diagGroup.add(floorMesh);
+
+    // Recessed concrete seam-sealing apron under the Union/Loop floor joint (zero coplanar overlap, seals sub-pixel cracks)
+    addDiagBox(
+      mats.sootConcrete,
+      0.48,
+      0.20,
+      DIAG_PLAT_HALF_V * 2 - 0.04,
+      FLOOR_START_LU,
+      DIAG_FLOOR_Y - 0.11,
+      0,
+      0,
+      4,
+      4
+    );
 
     // -------------------------------------------------------------------------
     // 2. Open Curved Safety Curbs, Brass Bullnose & Curb-Edge Safety Colliders

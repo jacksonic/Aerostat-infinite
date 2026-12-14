@@ -975,6 +975,19 @@ export function createCityGenerator(
       return loopY;
     }
 
+    // World-space lookup for Union Station's 45° Red Line diagonal corners extending past ±35m into adjacent blocks
+    if (
+      currentFootY < -10.5 &&
+      Math.abs(x) <= 42.5 &&
+      Math.abs(z) <= 42.5 &&
+      activeBlocks.has('0,0')
+    ) {
+      const vaultY = getUnionVaultGroundHeightAt(x, z, currentFootY);
+      if (vaultY !== null) {
+        return vaultY;
+      }
+    }
+
     if (rec.kind === 'union') {
       const vaultY = getUnionVaultGroundHeightAt(x - cx, z - cz, currentFootY);
       if (vaultY !== null) {

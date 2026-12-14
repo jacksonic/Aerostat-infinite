@@ -111,7 +111,8 @@ export function getUnionVaultGroundHeightAt(
   z: number,
   currentFootY: number
 ): number | null {
-  if (Math.abs(x) > 35.6 || Math.abs(z) > 35.6 || currentFootY > 2.2) return null;
+  if (Math.abs(x) > 42.5 || Math.abs(z) > 42.5 || currentFootY > 2.2) return null;
+  if ((Math.abs(x) > 35.6 || Math.abs(z) > 35.6) && currentFootY >= -10.5) return null;
 
   const u = (x + z) * Math.SQRT1_2;
   const v = (-x + z) * Math.SQRT1_2;
