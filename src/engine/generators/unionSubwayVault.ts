@@ -1489,6 +1489,293 @@ export function createUnionSubwayVaultGenerator(
       protoGroup.add(cMesh);
     }
 
+    // 8b. Decorative Tiered Gardens in Unused Concourse & Outer Red Line Sub-Vault Corners
+    const gTrunkGeo = regTmp(new THREE.CylinderGeometry(0.11, 0.17, 1.0, 7));
+    const gCypLowGeo = regTmp(new THREE.ConeGeometry(0.76, 1.9, 9));
+    const gCypMidGeo = regTmp(new THREE.ConeGeometry(0.60, 2.0, 9));
+    const gCypTopGeo = regTmp(new THREE.ConeGeometry(0.38, 1.6, 9));
+    const gShrubGeo = regTmp(new THREE.DodecahedronGeometry(0.55, 1));
+    const gUrnBaseGeo = regTmp(new THREE.CylinderGeometry(0.20, 0.28, 0.38, 10));
+    const gUrnBodyGeo = regTmp(new THREE.CylinderGeometry(0.36, 0.17, 0.56, 10));
+    const gLampPostGeo = regTmp(new THREE.CylinderGeometry(0.06, 0.09, 0.85, 8));
+    const gLampGlobeGeo = regTmp(new THREE.SphereGeometry(0.16, 8, 8));
+
+    const addGardenCypress = (gx: number, gy: number, gz: number, scale = 1.0) => {
+      const trunk = new THREE.Mesh(gTrunkGeo, mats.mahoganyWood);
+      trunk.scale.setScalar(scale);
+      trunk.position.set(gx, gy + 0.5 * scale, gz);
+      const low = new THREE.Mesh(gCypLowGeo, mats.cypressFoliage);
+      low.scale.setScalar(scale);
+      low.position.set(gx, gy + 1.55 * scale, gz);
+      const mid = new THREE.Mesh(gCypMidGeo, mats.cypressFoliage);
+      mid.scale.setScalar(scale);
+      mid.position.set(gx, gy + 2.65 * scale, gz);
+      const top = new THREE.Mesh(gCypTopGeo, mats.cypressFoliage);
+      top.scale.setScalar(scale);
+      top.position.set(gx, gy + 3.60 * scale, gz);
+      protoGroup.add(trunk, low, mid, top);
+    };
+
+    const addGardenShrub = (gx: number, gy: number, gz: number, sx = 1.0, sy = 0.72, sz = sx) => {
+      const shrub = new THREE.Mesh(gShrubGeo, mats.cypressFoliage);
+      shrub.scale.set(sx, sy, sz);
+      shrub.position.set(gx, gy + 0.36 * sy, gz);
+      protoGroup.add(shrub);
+    };
+
+    const addGardenUrn = (gx: number, gy: number, gz: number) => {
+      const base = new THREE.Mesh(gUrnBaseGeo, mats.romanTravertine);
+      base.position.set(gx, gy + 0.19, gz);
+      const body = new THREE.Mesh(gUrnBodyGeo, mats.agedBrass);
+      body.position.set(gx, gy + 0.64, gz);
+      const bush = new THREE.Mesh(gShrubGeo, mats.cypressFoliage);
+      bush.scale.set(0.62, 0.52, 0.62);
+      bush.position.set(gx, gy + 1.04, gz);
+      protoGroup.add(base, body, bush);
+    };
+
+    const addGardenLamp = (gx: number, gy: number, gz: number) => {
+      const post = new THREE.Mesh(gLampPostGeo, mats.agedBrass);
+      post.position.set(gx, gy + 0.425, gz);
+      const globe = new THREE.Mesh(gLampGlobeGeo, mats.windowWarmLit);
+      globe.position.set(gx, gy + 0.94, gz);
+      protoGroup.add(post, globe);
+    };
+
+    // Helper to build a triangular tiered terrace (stone base + slightly inset grass bed + brass trim strip along hypotenuse)
+    const addTriGardenTier = (
+      cornerSign: 1 | -1, // +1 = NE corner (+24.2, -24.2), -1 = SW corner (-24.2, +24.2)
+      legSpan: number,
+      yBot: number,
+      height: number
+    ) => {
+      const cX = cornerSign * 24.2;
+      const cZ = -cornerSign * 24.2;
+      const pA: [number, number] = [cX - cornerSign * legSpan, cZ];
+      const pB: [number, number] = [cX, cZ];
+      const pC: [number, number] = [cX, cZ + cornerSign * legSpan];
+      const stonePoly: Array<[number, number]> = cornerSign > 0 ? [pA, pB, pC] : [pA, pC, pB];
+      const stoneMesh = new THREE.Mesh(
+        regTmp(makeExtrudedXZSlabGeo(stonePoly, height, 12, 12)),
+        mats.limestone
+      );
+      stoneMesh.position.y = yBot + height;
+      stoneMesh.receiveShadow = true;
+      protoGroup.add(stoneMesh);
+
+      // Slightly inset lush grass lawn on top of stone terrace (prevents coplanar z-fighting)
+      const inset = 0.55;
+      const gSpan = Math.max(1.5, legSpan - inset * 2.414);
+      const gX = cX - cornerSign * inset;
+      const gZ = cZ + cornerSign * inset;
+      const gA: [number, number] = [gX - cornerSign * gSpan, gZ];
+      const gB: [number, number] = [gX, gZ];
+      const gC: [number, number] = [gX, gZ + cornerSign * gSpan];
+      const grassPoly: Array<[number, number]> = cornerSign > 0 ? [gA, gB, gC] : [gA, gC, gB];
+      const grassMesh = new THREE.Mesh(
+        regTmp(makeExtrudedXZSlabGeo(grassPoly, 0.08, 8, 8)),
+        mats.gardenGrass
+      );
+      grassMesh.position.y = yBot + height + 0.04;
+      grassMesh.receiveShadow = true;
+      protoGroup.add(grassMesh);
+
+      // Brass coping bar along the diagonal terrace edge facing the Red Line tracks
+      const hypLen = legSpan * Math.SQRT2;
+      const mx = (pA[0] + pC[0]) * 0.5;
+      const mz = (pA[1] + pC[1]) * 0.5;
+      const trim = new THREE.Mesh(
+        regTmp(new THREE.BoxGeometry(hypLen, 0.12, 0.22)),
+        mats.agedBrass
+      );
+      trim.position.set(mx, yBot + height + 0.04, mz);
+      trim.rotation.y = DIAG_ROT_Y;
+      protoGroup.add(trim);
+    };
+
+    // Build 3-Tier Cascading Gardens in both NE (+1) and SW (-1) outer Red Line Sub-Vault Courts
+    const tierDefs = [
+      { leg: 34.4, yBot: UNION_RED_Y, h: 0.95 }, // Tier 1 top: -15.05 (front v = ±9.85, clear of Red track wall ±8.95)
+      { leg: 27.4, yBot: -15.05, h: 1.15 },      // Tier 2 top: -13.90
+      { leg: 20.4, yBot: -13.90, h: 1.15 },      // Tier 3 top: -12.75
+    ];
+    for (const sgn of [1, -1] as Array<1 | -1>) {
+      for (const td of tierDefs) {
+        addTriGardenTier(sgn, td.leg, td.yBot, td.h);
+      }
+
+      // Reflecting water basin tucked into Tier 3 terrace
+      const wx = sgn * 16.0;
+      const wz = -sgn * 16.0;
+      const basinRim = new THREE.Mesh(
+        regTmp(new THREE.CylinderGeometry(2.6, 2.8, 0.42, 16)),
+        mats.romanTravertine
+      );
+      basinRim.position.set(wx, -12.54, wz);
+      const basinWater = new THREE.Mesh(
+        regTmp(new THREE.CylinderGeometry(2.25, 2.25, 0.08, 16)),
+        mats.fountainWater
+      );
+      basinWater.position.set(wx, -12.37, wz);
+      const basinPed = new THREE.Mesh(
+        regTmp(new THREE.CylinderGeometry(0.32, 0.45, 0.95, 10)),
+        mats.agedBrass
+      );
+      basinPed.position.set(wx, -12.1, wz);
+      const basinBowl = new THREE.Mesh(
+        regTmp(new THREE.CylinderGeometry(1.15, 0.42, 0.28, 14)),
+        mats.agedBrass
+      );
+      basinBowl.position.set(wx, -11.55, wz);
+      protoGroup.add(basinRim, basinWater, basinPed, basinBowl);
+    }
+
+    // NE Sub-Vault Court Foliage, Urns & Warm Garden Lamps (strictly clear of piers & overhead -6.24 slabs)
+    for (const [cxp, czp, sc] of [
+      [-1.8, -21.2, 0.92],
+      [6.8, -14.8, 1.05],
+      [13.4, -8.2, 1.05],
+      [21.2, 1.8, 0.88],
+      [10.2, -20.8, 0.96],
+      [16.4, -10.8, 0.96],
+      [21.6, -21.6, 1.08],
+      [21.6, -13.0, 0.92],
+      [13.0, -21.6, 0.92],
+    ] as Array<[number, number, number]>) {
+      const vDist = Math.abs((-cxp + czp) * Math.SQRT1_2);
+      const baseY = vDist > 19.6 ? -12.75 : vDist > 14.7 ? -13.90 : -15.05;
+      addGardenCypress(cxp, baseY, czp, sc);
+    }
+    for (const [sxp, szp] of [
+      [-5.6, -22.2],
+      [1.8, -17.5],
+      [9.8, -10.5],
+      [17.5, -3.2],
+      [22.4, 5.2],
+      [6.5, -21.8],
+      [14.0, -14.2],
+      [21.2, -7.2],
+      [18.8, -19.2],
+    ] as Array<[number, number]>) {
+      const vDist = Math.abs((-sxp + szp) * Math.SQRT1_2);
+      const baseY = vDist > 19.6 ? -12.75 : vDist > 14.7 ? -13.90 : -15.05;
+      addGardenShrub(sxp, baseY, szp, 1.25, 0.85, 1.25);
+    }
+    for (const [uxp, uzp] of [
+      [-3.5, -21.8],
+      [4.2, -16.2],
+      [11.8, -9.2],
+      [19.5, -1.5],
+      [12.4, -18.6],
+      [18.6, -12.4],
+    ] as Array<[number, number]>) {
+      const vDist = Math.abs((-uxp + uzp) * Math.SQRT1_2);
+      const baseY = vDist > 19.6 ? -12.75 : vDist > 14.7 ? -13.90 : -15.05;
+      addGardenUrn(uxp, baseY, uzp);
+    }
+    for (const [lxp, lzp] of [
+      [0.0, -19.2],
+      [8.5, -12.4],
+      [15.6, -5.8],
+      [13.8, -13.8],
+      [20.2, -20.2],
+    ] as Array<[number, number]>) {
+      const vDist = Math.abs((-lxp + lzp) * Math.SQRT1_2);
+      const baseY = vDist > 19.6 ? -12.75 : vDist > 14.7 ? -13.90 : -15.05;
+      addGardenLamp(lxp, baseY, lzp);
+    }
+
+    // SW Sub-Vault Court Foliage, Urns & Lamps (low shrubs under West Promenade/Skybridge -11.16, tall cypresses in open SW bays)
+    for (const [cxp, czp, sc] of [
+      [-21.4, -4.5, 0.90],
+      [-12.2, 5.2, 0.92],
+      [-6.5, 11.2, 0.92],
+      [-2.2, 16.5, 0.95],
+      [4.5, 21.6, 0.90],
+      [-14.5, 18.2, 1.02],
+      [-21.2, 21.4, 1.05],
+      [-10.2, 21.4, 0.94],
+      [-15.6, 11.4, 0.90],
+    ] as Array<[number, number, number]>) {
+      const vDist = Math.abs((-cxp + czp) * Math.SQRT1_2);
+      const baseY = vDist > 19.6 ? -12.75 : vDist > 14.7 ? -13.90 : -15.05;
+      addGardenCypress(cxp, baseY, czp, sc);
+    }
+    for (const [sxp, szp] of [
+      [-22.2, 5.5],
+      [-21.6, 9.8],
+      [-21.8, 13.4],
+      [-16.2, 6.8],
+      [-12.5, 9.5],
+      [-11.2, 14.8],
+      [-6.8, 18.8],
+      [-18.2, 18.5],
+      [1.2, 21.8],
+    ] as Array<[number, number]>) {
+      const vDist = Math.abs((-sxp + szp) * Math.SQRT1_2);
+      const baseY = vDist > 19.6 ? -12.75 : vDist > 14.7 ? -13.90 : -15.05;
+      addGardenShrub(sxp, baseY, szp, 1.2, 0.78, 1.2);
+    }
+    for (const [uxp, uzp] of [
+      [-21.6, -1.8],
+      [-11.5, 6.8],
+      [-4.2, 14.2],
+      [2.8, 20.6],
+      [-13.0, 19.5],
+    ] as Array<[number, number]>) {
+      const vDist = Math.abs((-uxp + uzp) * Math.SQRT1_2);
+      const baseY = vDist > 19.6 ? -12.75 : vDist > 14.7 ? -13.90 : -15.05;
+      addGardenUrn(uxp, baseY, uzp);
+    }
+    for (const [lxp, lzp] of [
+      [-17.2, -0.8],
+      [-10.2, 10.2],
+      [-3.0, 17.5],
+      [-13.8, 13.8],
+      [-20.2, 20.2],
+    ] as Array<[number, number]>) {
+      const vDist = Math.abs((-lxp + lzp) * Math.SQRT1_2);
+      const baseY = vDist > 19.6 ? -12.75 : vDist > 14.7 ? -13.90 : -15.05;
+      addGardenLamp(lxp, baseY, lzp);
+    }
+
+    // Upper Concourse Tiered Corner Planters in Unused NE Terrace & SE South Platform Corners (y = -6.0)
+    const upperCornerGardens: Array<{ x0: number; x1: number; z0: number; z1: number; cxIn: number; czIn: number }> = [
+      // NE Terrace outer corner (leaves 6.0m walkway from NE Stair & 4.5m south to Cross-Bridge)
+      { x0: 21.2, x1: 24.2, z0: -24.2, z1: -21.2, cxIn: 23.1, czIn: -23.1 },
+      // SE Green South Platform outer corner (clear of Track 2 doors, South Plaza exit, and East bench)
+      { x0: 21.2, x1: 24.2, z0: 21.2, z1: 24.2, cxIn: 23.1, czIn: 23.1 },
+    ];
+    for (const ug of upperCornerGardens) {
+      const w1 = ug.x1 - ug.x0;
+      const d1 = ug.z1 - ug.z0;
+      const mx1 = (ug.x0 + ug.x1) * 0.5;
+      const mz1 = (ug.z0 + ug.z1) * 0.5;
+      // Tier 1 limestone planter + brass coping + grass bed
+      addBox(protoGroup, mats.limestone, w1, 0.54, d1, mx1, UNION_GREEN_Y + 0.27, mz1, 8, 4);
+      addBox(protoGroup, mats.agedBrass, w1 + 0.08, 0.07, d1 + 0.08, mx1, UNION_GREEN_Y + 0.56, mz1, 8, 2);
+      addBox(protoGroup, mats.gardenGrass, w1 - 0.36, 0.08, d1 - 0.36, mx1, UNION_GREEN_Y + 0.57, mz1, 6, 6);
+
+      // Tier 2 elevated corner stone bed
+      addBox(protoGroup, mats.romanTravertine, 1.8, 0.52, 1.8, ug.cxIn, UNION_GREEN_Y + 0.80, ug.czIn, 6, 4);
+      addBox(protoGroup, mats.agedBrass, 1.86, 0.06, 1.86, ug.cxIn, UNION_GREEN_Y + 1.07, ug.czIn, 6, 2);
+      addBox(protoGroup, mats.gardenGrass, 1.54, 0.07, 1.54, ug.cxIn, UNION_GREEN_Y + 1.08, ug.czIn, 5, 5);
+
+      // Compact cypress centerpiece (2.8m tall -> top -2.1, well clear of -1.92 vault haunch) + flanking shrubs & corner lamp
+      addGardenCypress(ug.cxIn, UNION_GREEN_Y + 1.08, ug.czIn, 0.62);
+      const sxOut = ug.x0 + 0.68;
+      const szOut = ug.z0 < 0 ? ug.z1 - 0.68 : ug.z0 + 0.68;
+      addGardenShrub(sxOut, UNION_GREEN_Y + 0.58, ug.czIn, 0.72, 0.62, 0.72);
+      addGardenShrub(ug.cxIn, UNION_GREEN_Y + 0.58, szOut, 0.72, 0.62, 0.72);
+      addGardenLamp(sxOut, UNION_GREEN_Y + 0.58, szOut);
+
+      // Solid collider around upper corner planter
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, rotSteps, mx1, mz1, w1 * 0.5 + 0.08, d1 * 0.5 + 0.08, UNION_GREEN_Y + 2.2, UNION_GREEN_Y - 0.2)
+      );
+      pushStaticBoxCaster(undergroundCasters, cx, cz, rotSteps, mx1, UNION_GREEN_Y + 0.55, mz1, w1, 1.1, d1);
+    }
+
     // Red Island NW & SE Platform End Barriers (prevent walking into 45° approach tunnels while keeping trains clear)
     for (const endU of [-24.25, 24.25]) {
       addBox(diagGroup, mats.limestone, 0.24, 0.16, 8.5, endU, UNION_RED_Y + 0.08, 0, 8, 2);
@@ -1581,6 +1868,8 @@ export function createUnionSubwayVaultGenerator(
       [-14.0, -3.0, 17.5, 22],  // Green South W
       [12.0, -3.0, 17.5, 22],   // Green South E
       [-21.4, -8.2, 8.2, 18],   // West Under-Viaduct Promenade
+      [16.0, -10.4, -16.0, 22], // NE Tiered Garden Basin
+      [-16.0, -10.4, 16.0, 22], // SW Tiered Garden Basin
     ] as Array<[number, number, number, number]>) {
       pushLightAnchor(lightAnchors, cx, cz, rotSteps, lx, ly, lz, 0xffca7a, 18, dist, 1.45, rng() * 6.28, true);
     }
