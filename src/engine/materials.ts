@@ -36,8 +36,8 @@ export interface MaterialLibrary {
   subwayTileWall: THREE.MeshStandardMaterial;
   subwayFloor: THREE.MeshStandardMaterial;
   subwaySafetyYellow: THREE.MeshStandardMaterial;
-  subwayTrainBody: THREE.MeshStandardMaterial;
-  subwayTrainBodyRed: THREE.MeshStandardMaterial;
+  subwayTrainBody: THREE.MeshLambertMaterial;
+  subwayTrainBodyRed: THREE.MeshLambertMaterial;
   subwayWindowLit: THREE.MeshStandardMaterial;
   gravelBallast: THREE.MeshStandardMaterial;
   hitInvisible: THREE.MeshBasicMaterial;
@@ -3064,22 +3064,14 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   );
 
   const subwayTrainBody = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       map: trainBodyTex.map,
-      bumpMap: trainBodyTex.bumpMap,
-      bumpScale: 2.4,
-      roughness: 0.48,
-      metalness: 0.5,
     })
   );
 
   const subwayTrainBodyRed = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       map: trainBodyRedTex.map,
-      bumpMap: trainBodyRedTex.bumpMap,
-      bumpScale: 2.4,
-      roughness: 0.44,
-      metalness: 0.48,
     })
   );
 

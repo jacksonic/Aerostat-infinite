@@ -410,7 +410,7 @@ export function evalDiagTrainById(
 }
 
 function createRouteSignMaterial(variant: 'green' | 'red'): {
-  mat: THREE.MeshStandardMaterial;
+  mat: THREE.MeshLambertMaterial;
   tex: THREE.CanvasTexture;
 } {
   const c = document.createElement('canvas');
@@ -440,13 +440,11 @@ function createRouteSignMaterial(variant: 'green' | 'red'): {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     map: tex,
     emissiveMap: tex,
     emissive: new THREE.Color(variant === 'red' ? 0xffc6a0 : 0xffdfa3),
-    emissiveIntensity: 1.8,
-    roughness: 0.35,
-    metalness: 0.1,
+    emissiveIntensity: 1.5,
   });
   return { mat, tex };
 }
@@ -526,8 +524,68 @@ interface TrainPrototype {
   beamOriginLocalX: number;
 }
 
+interface TrainCommonMaterials {
+  glassMat: THREE.MeshBasicMaterial;
+  creamInteriorMat: THREE.MeshLambertMaterial;
+  rattanSeatMat: THREE.MeshLambertMaterial;
+  trainWoodMat: THREE.MeshLambertMaterial;
+  trainIronMat: THREE.MeshLambertMaterial;
+  trainRoofMat: THREE.MeshLambertMaterial;
+  trainBrassMat: THREE.MeshLambertMaterial;
+  wheelSteelMat: THREE.MeshLambertMaterial;
+  headlampMat: THREE.MeshBasicMaterial;
+  tailLampMat: THREE.MeshBasicMaterial;
+}
+
+function createTrainCommonMaterials(sharedMats: THREE.Material[]): TrainCommonMaterials {
+  // Lightweight front-side glass (3D window boxes already have outward-facing faces on both sides, halving transparent overdraw!)
+  const glassMat = new THREE.MeshBasicMaterial({
+    color: 0x9ac0d8,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    side: THREE.FrontSide,
+  });
+  // Shared Lambert materials avoid MeshPhysicalMaterial clearcoat, bumpMap screen-space derivatives, GGX specular, and surface distance-fade shaders
+  const creamInteriorMat = new THREE.MeshLambertMaterial({ color: 0xd9cfb8 });
+  const rattanSeatMat = new THREE.MeshLambertMaterial({ color: 0x8f6b3a });
+  const trainWoodMat = new THREE.MeshLambertMaterial({ color: 0x5c3621 });
+  const trainIronMat = new THREE.MeshLambertMaterial({ color: 0x2c2726 });
+  const trainRoofMat = new THREE.MeshLambertMaterial({ color: 0x3a3d42 });
+  const trainBrassMat = new THREE.MeshLambertMaterial({ color: 0xb88e46 });
+  const wheelSteelMat = new THREE.MeshLambertMaterial({ color: 0xa4aeb9 });
+  const headlampMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
+  const tailLampMat = new THREE.MeshBasicMaterial({ color: 0xe03224 });
+
+  sharedMats.push(
+    glassMat,
+    creamInteriorMat,
+    rattanSeatMat,
+    trainWoodMat,
+    trainIronMat,
+    trainRoofMat,
+    trainBrassMat,
+    wheelSteelMat,
+    headlampMat,
+    tailLampMat
+  );
+  return {
+    glassMat,
+    creamInteriorMat,
+    rattanSeatMat,
+    trainWoodMat,
+    trainIronMat,
+    trainRoofMat,
+    trainBrassMat,
+    wheelSteelMat,
+    headlampMat,
+    tailLampMat,
+  };
+}
+
 function createTrainPrototype(
   mats: MaterialLibrary,
+  commonMats: TrainCommonMaterials,
   sharedGeos: THREE.BufferGeometry[],
   sharedMats: THREE.Material[],
   sharedTexs: THREE.Texture[],
@@ -549,54 +607,24 @@ function createTrainPrototype(
     return g;
   };
 
-  // Materials local to subway car details (transparent glass, cream roof liner, rattan cushion)
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x9ac0d8,
-    roughness: 0.12,
-    metalness: 0.15,
-    transparent: true,
-    opacity: 0.24,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const creamInteriorMat = new THREE.MeshStandardMaterial({
-    color: 0xd9cfb8,
-    roughness: 0.62,
-    metalness: 0.05,
-  });
-  const rattanSeatMat = new THREE.MeshStandardMaterial({
-    color: 0x8f6b3a,
-    roughness: 0.68,
-    metalness: 0.04,
-  });
-  const unlitDomeMat = new THREE.MeshStandardMaterial({
-    color: 0x35383c,
-    roughness: 0.45,
-    metalness: 0.14,
-  });
-  const doorMat =
-    variant === 'red'
-      ? new THREE.MeshStandardMaterial({
-          color: 0x6b171f,
-          roughness: 0.44,
-          metalness: 0.48,
-        })
-      : mats.carSedanDark;
-  const headlampMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
-  const tailLampMat = new THREE.MeshBasicMaterial({ color: 0xe03224 });
-  const { mat: routeSignMat, tex: routeSignTex } = createRouteSignMaterial(variant);
-  sharedMats.push(
+  const {
     glassMat,
     creamInteriorMat,
     rattanSeatMat,
-    unlitDomeMat,
+    trainWoodMat,
+    trainIronMat,
+    trainRoofMat,
+    trainBrassMat,
+    wheelSteelMat,
     headlampMat,
     tailLampMat,
-    routeSignMat
-  );
-  if (variant === 'red') {
-    sharedMats.push(doorMat);
-  }
+  } = commonMats;
+
+  const doorMat = new THREE.MeshLambertMaterial({
+    color: variant === 'red' ? 0x6b171f : 0x202731,
+  });
+  const { mat: routeSignMat, tex: routeSignTex } = createRouteSignMaterial(variant);
+  sharedMats.push(doorMat, routeSignMat);
   sharedTexs.push(routeSignTex);
 
   // 1. Hollow Floor Deck (top flush at localY = +1.02 => world y = -6.00) & Undercarriage
@@ -668,7 +696,7 @@ function createTrainPrototype(
   const gangWallGeo = tmpReg(new THREE.BoxGeometry(carGap + 0.16, 2.18, 0.08));
   const gangRoofGeo = tmpReg(new THREE.BoxGeometry(carGap + 0.16, 0.12, 1.56));
 
-  // Animated 2-leaf sliding door leaf + double-sided glass glazing (clear of exterior belt trim)
+  // Animated 2-leaf sliding door leaf + glazing (clear of exterior belt trim)
   const doorLeafGeo = reg(new THREE.BoxGeometry(0.65, 2.26, 0.04));
   const doorLeafGlassGeo = reg(new THREE.BoxGeometry(0.34, 1.38, 0.064));
 
@@ -680,33 +708,33 @@ function createTrainPrototype(
   const lampHousingGeo = tmpReg(new THREE.CylinderGeometry(0.17, 0.2, 0.22, 10));
   lampHousingGeo.rotateZ(Math.PI / 2);
   const lampLensGeo = tmpReg(new THREE.SphereGeometry(0.15, 8, 8));
-  const beamGeo = reg(new THREE.CylinderGeometry(0.32, 5.2, 28, 24, 8, true));
+  const beamGeo = reg(new THREE.CylinderGeometry(0.32, 5.2, 28, 16, 1, true));
   beamGeo.rotateZ(Math.PI / 2);
   beamGeo.translate(14, 0, 0);
 
   // Build static InstancedMeshes to bake down into material-bucketed meshes
-  const floorInst = new THREE.InstancedMesh(floorGeo, mats.mahoganyWood, carCount);
-  const runnerInst = new THREE.InstancedMesh(aisleRunnerGeo, mats.sootConcrete, carCount);
-  const chassisInst = new THREE.InstancedMesh(chassisGeo, mats.rustedIron, carCount);
-  const skirtSillInst = new THREE.InstancedMesh(skirtSillGeo, mats.agedBrass, carCount);
-  const underBoxInst = new THREE.InstancedMesh(underBoxGeo, mats.rustedIron, carCount * 2);
-  const tankInst = new THREE.InstancedMesh(tankGeo, mats.sootConcrete, carCount * 2);
+  const floorInst = new THREE.InstancedMesh(floorGeo, trainWoodMat, carCount);
+  const runnerInst = new THREE.InstancedMesh(aisleRunnerGeo, trainRoofMat, carCount);
+  const chassisInst = new THREE.InstancedMesh(chassisGeo, trainIronMat, carCount);
+  const skirtSillInst = new THREE.InstancedMesh(skirtSillGeo, trainBrassMat, carCount);
+  const underBoxInst = new THREE.InstancedMesh(underBoxGeo, trainIronMat, carCount * 2);
+  const tankInst = new THREE.InstancedMesh(tankGeo, trainRoofMat, carCount * 2);
 
   const bogieCount = carCount * 2;
-  const bogieSideInst = new THREE.InstancedMesh(bogieSideGeo, mats.rustedIron, bogieCount * 2);
-  const bogieBolsterInst = new THREE.InstancedMesh(bogieBolsterGeo, mats.rustedIron, bogieCount);
-  const springInst = new THREE.InstancedMesh(springGeo, mats.agedBrass, bogieCount * 4);
-  const shoeInst = new THREE.InstancedMesh(shoeBeamGeo, mats.mahoganyWood, bogieCount * 2);
+  const bogieSideInst = new THREE.InstancedMesh(bogieSideGeo, trainIronMat, bogieCount * 2);
+  const bogieBolsterInst = new THREE.InstancedMesh(bogieBolsterGeo, trainIronMat, bogieCount);
+  const springInst = new THREE.InstancedMesh(springGeo, trainBrassMat, bogieCount * 4);
+  const shoeInst = new THREE.InstancedMesh(shoeBeamGeo, trainWoodMat, bogieCount * 2);
   const axleCount = bogieCount * 2;
-  const axleInst = new THREE.InstancedMesh(axleGeo, mats.rustedIron, axleCount);
-  const wheelTreadInst = new THREE.InstancedMesh(wheelTreadGeo, mats.chromeTrim, axleCount * 2);
-  const wheelFlangeInst = new THREE.InstancedMesh(wheelFlangeGeo, mats.rustedIron, axleCount * 2);
+  const axleInst = new THREE.InstancedMesh(axleGeo, trainIronMat, axleCount);
+  const wheelTreadInst = new THREE.InstancedMesh(wheelTreadGeo, wheelSteelMat, axleCount * 2);
+  const wheelFlangeInst = new THREE.InstancedMesh(wheelFlangeGeo, trainIronMat, axleCount * 2);
 
   // Wall piers: 4 bays x 2 sides x 4 cars
   const lowerLongInst = new THREE.InstancedMesh(lowerLongGeo, bodyMat, carCount * 4);
   const lowerEndInst = new THREE.InstancedMesh(lowerEndGeo, bodyMat, carCount * 4);
-  const beltLongInst = new THREE.InstancedMesh(beltBayLongGeo, mats.agedBrass, carCount * 4);
-  const beltEndInst = new THREE.InstancedMesh(beltBayEndGeo, mats.agedBrass, carCount * 4);
+  const beltLongInst = new THREE.InstancedMesh(beltBayLongGeo, trainBrassMat, carCount * 4);
+  const beltEndInst = new THREE.InstancedMesh(beltBayEndGeo, trainBrassMat, carCount * 4);
 
   // Window belt pillars & panes: per car side: 4 corner posts, 4 wide jambs, 2 mullions, 6 windows -> x2 sides x4 cars
   const cornerPostInst = new THREE.InstancedMesh(cornerPostGeo, bodyMat, carCount * 8);
@@ -716,22 +744,22 @@ function createTrainPrototype(
 
   // Roof & upper headers
   const upperHeaderInst = new THREE.InstancedMesh(upperHeaderGeo, bodyMat, carCount * 2);
-  const eaveTrimInst = new THREE.InstancedMesh(eaveTrimGeo, mats.agedBrass, carCount * 2);
+  const eaveTrimInst = new THREE.InstancedMesh(eaveTrimGeo, trainBrassMat, carCount * 2);
   const eaveSlopeInst = new THREE.InstancedMesh(eaveSlopeGeo, creamInteriorMat, carCount * 2);
   const monitorWallInst = new THREE.InstancedMesh(monitorWallGeo, creamInteriorMat, carCount * 2);
-  const roofDeckInst = new THREE.InstancedMesh(roofDeckGeo, mats.sootConcrete, carCount);
+  const roofDeckInst = new THREE.InstancedMesh(roofDeckGeo, trainRoofMat, carCount);
   const roofLinerInst = new THREE.InstancedMesh(roofLinerGeo, creamInteriorMat, carCount);
 
   // Interior furniture & lights
   const benchEndSeatInst = new THREE.InstancedMesh(benchEndSeatGeo, rattanSeatMat, carCount * 4);
   const benchMidSeatInst = new THREE.InstancedMesh(benchMidSeatGeo, rattanSeatMat, carCount * 4);
-  const benchEndBackInst = new THREE.InstancedMesh(benchEndBackGeo, mats.mahoganyWood, carCount * 4);
-  const benchMidBackInst = new THREE.InstancedMesh(benchMidBackGeo, mats.mahoganyWood, carCount * 4);
-  const poleInst = new THREE.InstancedMesh(poleGeo, mats.agedBrass, carCount * 12);
-  const strapRailInst = new THREE.InstancedMesh(strapRailGeo, mats.agedBrass, carCount * 2);
-  const strapDropInst = new THREE.InstancedMesh(strapDropGeo, mats.rustedIron, carCount * 12);
-  const strapHandleInst = new THREE.InstancedMesh(strapHandleGeo, mats.agedBrass, carCount * 12);
-  const domeInst = new THREE.InstancedMesh(ceilingDomeGeo, unlitDomeMat, carCount * 4);
+  const benchEndBackInst = new THREE.InstancedMesh(benchEndBackGeo, trainWoodMat, carCount * 4);
+  const benchMidBackInst = new THREE.InstancedMesh(benchMidBackGeo, trainWoodMat, carCount * 4);
+  const poleInst = new THREE.InstancedMesh(poleGeo, trainBrassMat, carCount * 12);
+  const strapRailInst = new THREE.InstancedMesh(strapRailGeo, trainBrassMat, carCount * 2);
+  const strapDropInst = new THREE.InstancedMesh(strapDropGeo, trainIronMat, carCount * 12);
+  const strapHandleInst = new THREE.InstancedMesh(strapHandleGeo, trainBrassMat, carCount * 12);
+  const domeInst = new THREE.InstancedMesh(ceilingDomeGeo, trainRoofMat, carCount * 4);
 
   // End bulkheads & gangways
   const endCornerInst = new THREE.InstancedMesh(endCornerGeo, bodyMat, carCount * 4);
@@ -741,18 +769,18 @@ function createTrainPrototype(
   const cabUpperInst = new THREE.InstancedMesh(cabUpperCenterGeo, bodyMat, 2);
   const cabMullionInst = new THREE.InstancedMesh(cabMullionGeo, bodyMat, 4);
   const cabWinGlassInst = new THREE.InstancedMesh(cabWinGlassGeo, glassMat, 2);
-  const consoleInst = new THREE.InstancedMesh(consoleGeo, mats.rustedIron, 2);
+  const consoleInst = new THREE.InstancedMesh(consoleGeo, trainIronMat, 2);
 
-  const gangFloorInst = new THREE.InstancedMesh(gangFloorGeo, mats.sootConcrete, carCount - 1);
-  const gangWallInst = new THREE.InstancedMesh(gangWallGeo, mats.rustedIron, (carCount - 1) * 2);
-  const gangRoofInst = new THREE.InstancedMesh(gangRoofGeo, mats.rustedIron, carCount - 1);
+  const gangFloorInst = new THREE.InstancedMesh(gangFloorGeo, trainRoofMat, carCount - 1);
+  const gangWallInst = new THREE.InstancedMesh(gangWallGeo, trainIronMat, (carCount - 1) * 2);
+  const gangRoofInst = new THREE.InstancedMesh(gangRoofGeo, trainIronMat, carCount - 1);
 
   // Cab exterior noses
-  const antiClimberInst = new THREE.InstancedMesh(antiClimberGeo, mats.rustedIron, 2);
-  const couplerInst = new THREE.InstancedMesh(couplerGeo, mats.rustedIron, 2);
-  const grabRailInst = new THREE.InstancedMesh(grabRailGeo, mats.agedBrass, 8);
+  const antiClimberInst = new THREE.InstancedMesh(antiClimberGeo, trainIronMat, 2);
+  const couplerInst = new THREE.InstancedMesh(couplerGeo, trainIronMat, 2);
+  const grabRailInst = new THREE.InstancedMesh(grabRailGeo, trainBrassMat, 8);
   const signInst = new THREE.InstancedMesh(signGeo, routeSignMat, 2);
-  const lampHousingInst = new THREE.InstancedMesh(lampHousingGeo, mats.agedBrass, 5);
+  const lampHousingInst = new THREE.InstancedMesh(lampHousingGeo, trainBrassMat, 5);
   const headlampInst = new THREE.InstancedMesh(lampLensGeo, headlampMat, 3);
   const tailLampInst = new THREE.InstancedMesh(lampLensGeo, tailLampMat, 2);
 
@@ -1342,8 +1370,9 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
   const cosInner = Math.cos(innerAng);
   const sinOuter = Math.sin(outerAng);
 
-  const greenProto = createTrainPrototype(mats, sharedGeos, sharedMats, sharedTexs, 'green');
-  const redProto = createTrainPrototype(mats, sharedGeos, sharedMats, sharedTexs, 'red');
+  const commonMats = createTrainCommonMaterials(sharedMats);
+  const greenProto = createTrainPrototype(mats, commonMats, sharedGeos, sharedMats, sharedTexs, 'green');
+  const redProto = createTrainPrototype(mats, commonMats, sharedGeos, sharedMats, sharedTexs, 'red');
 
   const initPoolSlots = (
     proto: TrainPrototype,
