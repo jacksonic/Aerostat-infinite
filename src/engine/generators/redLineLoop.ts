@@ -369,7 +369,7 @@ export function createRedLineLoopGenerator(ctx: CityBuilderContext): RedLineLoop
     diagGroup.add(floorMesh);
 
     // -------------------------------------------------------------------------
-    // 2. Curved Safety Curbs, Brass Bullnose & Waist-High Perimeter Balustrades
+    // 2. Open Curved Safety Curbs, Brass Bullnose & Curb-Edge Safety Colliders
     // -------------------------------------------------------------------------
     for (let i = 0; i < floorPts.length - 1; i++) {
       const [u0, v0] = floorPts[i];
@@ -417,11 +417,9 @@ export function createRedLineLoopGenerator(ctx: CityBuilderContext): RedLineLoop
         2
       );
 
-      // Perimeter safety balustrade & OBB collider keeping pedestrians clear of moving trains
+      // Curb-edge safety OBB collider keeping pedestrians clear of moving trains
       const railU = midU + nx * 0.22;
       const railV = midV + nz * 0.22;
-      addDiagBox(mats.rustedIron, len + 0.04, 1.0, 0.10, railU, DIAG_FLOOR_Y + 0.52, railV, rotLocalY, 6, 2);
-      addDiagBox(mats.agedBrass, len + 0.06, 0.09, 0.16, railU, DIAG_FLOOR_Y + 1.07, railV, rotLocalY, 6, 2);
       const [wxR, wzR] = localRotatedToWorldXZ(railU, railV, cx, cz, DIAG_ROT_Y);
       rec.colliders.push(
         localRotatedBoxToWorldOBB(
@@ -926,7 +924,7 @@ export function createRedLineLoopGenerator(ctx: CityBuilderContext): RedLineLoop
       const anch: LightAnchor = {
         worldPos: new THREE.Vector3(wx, -12.86, wz),
         color: 0xffb866,
-        baseIntensity: 13.5,
+        baseIntensity: 1.35,
         distance: 34,
         decay: 1.4,
         phase: rng() * Math.PI * 2,
@@ -945,7 +943,7 @@ export function createRedLineLoopGenerator(ctx: CityBuilderContext): RedLineLoop
         sinOuter: sinOuterLoop,
         range: 34,
         color: 0xffb866,
-        intensity: 0.62,
+        intensity: 0.062,
         isUnderground: true,
       };
       cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(

@@ -1229,7 +1229,7 @@ export function createUnionStationGenerator(
         3.6,
         pitMidZ,
         0xffd28a,
-        20,
+        2.0,
         18,
         1.45,
         0.6,

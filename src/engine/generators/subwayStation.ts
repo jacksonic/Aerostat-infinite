@@ -2596,7 +2596,7 @@ export function createSubwayStationGenerator(
         3.3,
         stairTopZ + 0.9,
         0xffca7a,
-        18,
+        1.8,
         20,
         1.5,
         rng() * Math.PI * 2,
@@ -2693,7 +2693,7 @@ export function createSubwayStationGenerator(
       -1.6,
       stairMidZ,
       0xffc978,
-      12,
+      1.2,
       14,
       1.6,
       rng() * Math.PI * 2,
@@ -2725,7 +2725,7 @@ export function createSubwayStationGenerator(
       -5.6,
       0.0,
       0xffca7a,
-      14,
+      1.4,
       15,
       1.5,
       rng() * Math.PI * 2,
@@ -2740,7 +2740,7 @@ export function createSubwayStationGenerator(
       -5.6,
       19.2,
       0xffca7a,
-      14,
+      1.4,
       15,
       1.5,
       rng() * Math.PI * 2,
@@ -3338,7 +3338,7 @@ export function createSubwayStationGenerator(
         -2.2,
         -8.8,
         0xffc978,
-        14,
+        1.4,
         16,
         1.5,
         rng() * Math.PI * 2,
@@ -3353,7 +3353,7 @@ export function createSubwayStationGenerator(
         -6.8,
         -8.8,
         0xffc978,
-        15,
+        1.5,
         16,
         1.5,
         rng() * Math.PI * 2,
@@ -3381,8 +3381,8 @@ export function createSubwayStationGenerator(
           hasConeShadow,
         });
       };
-      pushDiagLightAnchor(-12.2, -6.9, 0, 0xffc978, 16, 17, 1.45);
-      pushDiagLightAnchor(-7.8, -6.9, 0, 0xffc978, 16, 17, 1.45);
+      pushDiagLightAnchor(-12.2, -6.9, 0, 0xffc978, 1.6, 17, 1.45);
+      pushDiagLightAnchor(-7.8, -6.9, 0, 0xffc978, 1.6, 17, 1.45);
       for (let i = 0; i < DIAG_PLAT_LIGHTS_U.length; i++) {
         for (const lv of [-1.8, 1.8]) {
           pushDiagLightAnchor(DIAG_PLAT_LIGHTS_U[i], -12.05, lv, 0xffca82, 7.7, 24, 1.4, true);
@@ -3515,7 +3515,7 @@ export function createSubwayStationGenerator(
         );
       }
       undergroundLights.push(
-        makeDiagCone('mezz_spot', -12.2, -6.58, 0, 0, -1, 0, 0.45, 1.18, 12.0, 0xffc978, 0.44)
+        makeDiagCone('mezz_spot', -12.2, -6.58, 0, 0, -1, 0, 0.45, 1.18, 12.0, 0xffc978, 0.044)
       );
     }
 
@@ -3733,7 +3733,7 @@ export function createSubwayStationGenerator(
       3.3,
       -22.4,
       0xffca7a,
-      18,
+      1.8,
       20,
       1.5,
       rng() * Math.PI * 2,
@@ -3749,7 +3749,7 @@ export function createSubwayStationGenerator(
         -2.35,
         lz,
         0xffc978,
-        14,
+        lz === -22.4 ? 1.4 : 14,
         16,
         1.5,
         rng() * Math.PI * 2,

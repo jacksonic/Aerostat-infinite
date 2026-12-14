@@ -1817,7 +1817,7 @@ export function createUnionSubwayVaultGenerator(
       );
     }
 
-    // SE Harbourfront Loop approach walkway safety rails + overhead hanging platform sign
+    // SE Harbourfront Loop approach walkway curb-edge safety colliders + overhead hanging platform sign
     {
       const walkStartU = 24.5;
       const walkEndU = DIAG_HALF_SPAN_U;
@@ -1825,11 +1825,6 @@ export function createUnionSubwayVaultGenerator(
       const walkMidU = (walkStartU + walkEndU) * 0.5;
       for (const sgn of [-1, 1]) {
         const railV = sgn * 4.08;
-        addBox(diagGroup, mats.rustedIron, walkLen, 0.88, 0.12, walkMidU, UNION_RED_Y + 0.44, railV, 8, 2);
-        addBox(diagGroup, mats.agedBrass, walkLen + 0.08, 0.09, 0.18, walkMidU, UNION_RED_Y + 0.94, railV, 8, 2);
-        for (let pu = 25.0; pu <= DIAG_HALF_SPAN_U - 0.2; pu += 3.5) {
-          addBox(diagGroup, mats.agedBrass, 0.16, 1.02, 0.16, pu, UNION_RED_Y + 0.51, railV, 4, 2);
-        }
         colliders.push(
           localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, walkMidU, railV, walkLen * 0.5 + 0.1, 0.16, -14.2, -16.2)
         );
@@ -1916,8 +1911,8 @@ export function createUnionSubwayVaultGenerator(
       pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, -1.35, rz, 0xffd28a, 11.3, 34, 1.35, rng() * 6.28, true, undefined, true);
     }
     for (const [lx, ly, lz, dist, baseInt, hasCone] of [
-      [-18.0, -3.4, -20.8, 22, 18, false], // NW Terrace
-      [18.0, -3.4, -20.8, 22, 18, false],  // NE Terrace
+      [-18.0, -3.4, -20.8, 22, 1.8, false], // NW Terrace
+      [18.0, -3.4, -20.8, 22, 1.8, false],  // NE Terrace
       [-21.0, -2.14, -29.0, 18, 18, false],// North Belvedere Corridor
       [5.4, -2.14, 29.8, 18, 18, false],   // South Entry Corridor
       [-14.0, -3.0, 2.2, 22, 6.0, true],   // Green North W
@@ -1933,11 +1928,11 @@ export function createUnionSubwayVaultGenerator(
 
     // 45° Red Line Island & Mid-Vault Skybridge Light Anchors
     for (const [lu, ly, lv, baseInt, hasCone] of [
-      [-17.2, -5.8, 0, 20, false],  // Upper 45° stair
-      [-11.2, -8.3, 0, 20, true],   // Mid-Vault Hub
+      [-17.2, -5.8, 0, 2.0, false], // Upper 45° stair
+      [-11.2, -8.3, 0, 2.0, true],  // Mid-Vault Hub
       [-11.2, -8.3, 8.0, 20, false],// Skybridge
       [-22.0, -12.6, 0, 6.7, true], // Red NW Island
-      [-2.0, -12.8, 0, 6.7, true],  // Red Stair Foot
+      [-2.0, -12.8, 0, 0.67, true], // Red Stair Foot
       [11.0, -12.6, 0, 6.7, true],  // Red Central Artifact Plaza
       [21.0, -12.6, 0, 6.7, false], // Red SE Island
     ] as Array<[number, number, number, number, boolean]>) {
@@ -1965,7 +1960,7 @@ export function createUnionSubwayVaultGenerator(
           lightAnchors.push({
             worldPos: new THREE.Vector3(wx, -12.86, wz),
             color: 0xffb866,
-            baseIntensity: 10.5,
+            baseIntensity: side > 0 ? 1.05 : 10.5,
             distance: 22,
             decay: 1.45,
             phase: rng() * Math.PI * 2,
@@ -2081,7 +2076,7 @@ export function createUnionSubwayVaultGenerator(
             sinOuter: Math.sin(1.22),
             range: 19.5,
             color: 0xffb866,
-            intensity: 0.48,
+            intensity: side > 0 ? 0.048 : 0.48,
             isUnderground: true,
           };
           sCone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
