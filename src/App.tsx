@@ -21,7 +21,7 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   totalSeenInWorld: 0,
   flashlightOn: true,
   shadowVolumesOn: true,
-  airshipsVisible: true,
+  cargoShipsVisible: true,
   fps: 60,
   renderCalls: 0,
   renderTriangles: 0,
@@ -177,8 +177,8 @@ export default function App() {
     engineRef.current?.toggleShadowVolumes();
   };
 
-  const handleToggleAirships = () => {
-    engineRef.current?.toggleAirshipsVisible();
+  const handleToggleCargoShips = () => {
+    engineRef.current?.toggleCargoShipsVisible();
   };
 
   const handleToggleMute = () => {
@@ -279,7 +279,7 @@ export default function App() {
           onToggleTouchControls={() => setTouchControlsVisible((prev) => !prev)}
           onToggleFlashlight={handleToggleFlashlight}
           onToggleShadowVolumes={handleToggleShadowVolumes}
-          onToggleAirships={handleToggleAirships}
+          onToggleCargoShips={handleToggleCargoShips}
           onToggleMute={handleToggleMute}
           onChangePreset={handleChangePreset}
           onOpenArchive={handleOpenArchive}

@@ -85,8 +85,8 @@ export interface CityGenerator {
     x: number,
     z: number
   ) => { position: THREE.Vector3; yaw: number } | null;
-  setPiersVisible: (visible: boolean) => void;
-  arePiersVisible: () => boolean;
+  setCargoShipsVisible: (visible: boolean) => void;
+  areCargoShipsVisible: () => boolean;
   dispose: () => void;
 }
 
@@ -134,7 +134,7 @@ export function createCityGenerator(
   const cachedSkyObstacles: CollisionBox[] = [];
   const cachedOpenPlazas: Array<{ x: number; z: number }> = [];
   const cachedDoorStates: DynamicHotelDoorState[] = [];
-  let piersVisible = true;
+  let cargoShipsVisible = true;
   const cachedSurfaceOccluders: StaticOccluderRecord[] = [];
   const cachedUndergroundOccluders: StaticOccluderRecord[] = [];
   const cachedVisibleUgOccluders: StaticOccluderRecord[] = [];
@@ -156,9 +156,9 @@ export function createCityGenerator(
           cachedSurfaceOccluders.push(rec.surfaceOccluders[i]);
         }
       }
-      if (piersVisible && rec.pierOccluders) {
-        for (let i = 0; i < rec.pierOccluders.length; i++) {
-          cachedSurfaceOccluders.push(rec.pierOccluders[i]);
+      if (cargoShipsVisible && rec.cargoShipOccluders) {
+        for (let i = 0; i < rec.cargoShipOccluders.length; i++) {
+          cachedSurfaceOccluders.push(rec.cargoShipOccluders[i]);
         }
       }
     }
@@ -376,9 +376,9 @@ export function createCityGenerator(
       shadowVolumeRoot.remove(record.shadowVolumeMesh);
       record.shadowVolumeMesh.geometry.dispose();
     }
-    if (record.pierShadowMesh) {
-      shadowVolumeRoot.remove(record.pierShadowMesh);
-      record.pierShadowMesh.geometry.dispose();
+    if (record.cargoShipShadowMesh) {
+      shadowVolumeRoot.remove(record.cargoShipShadowMesh);
+      record.cargoShipShadowMesh.geometry.dispose();
     }
     if (record.hotelInteriorShadowMesh) {
       shadowVolumeRoot.remove(record.hotelInteriorShadowMesh);
@@ -534,18 +534,18 @@ export function createCityGenerator(
           (effDistSq < 48 * 48 ||
             (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.shadowVolumeBounds)));
       }
-      if (rec.pierShadowMesh && rec.pierShadowBounds) {
-        rec.pierShadowMesh.visible =
-          piersVisible &&
+      if (rec.cargoShipShadowMesh && rec.cargoShipShadowBounds) {
+        rec.cargoShipShadowMesh.visible =
+          cargoShipsVisible &&
           surfaceVisible &&
           (effDistSq < 48 * 48 ||
-            (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.pierShadowBounds)));
+            (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.cargoShipShadowBounds)));
       }
 
       if (inView) {
         rec.surfaceGroup.visible = surfaceVisible;
-        if (rec.pierGroup) {
-          rec.pierGroup.visible = piersVisible && surfaceVisible;
+        if (rec.cargoShipGroup) {
+          rec.cargoShipGroup.visible = cargoShipsVisible && surfaceVisible;
         }
         if (rec.hotelInteriorGroup && rec.hotelInterior) {
           let showInterior = false;
@@ -1241,22 +1241,22 @@ export function createCityGenerator(
     }
   };
 
-  const setPiersVisible = (visible: boolean): void => {
-    if (piersVisible === visible) return;
-    piersVisible = visible;
+  const setCargoShipsVisible = (visible: boolean): void => {
+    if (cargoShipsVisible === visible) return;
+    cargoShipsVisible = visible;
     for (let i = 0; i < cachedBlocks.length; i++) {
       const rec = cachedBlocks[i];
-      if (rec.pierGroup) {
-        rec.pierGroup.visible = piersVisible && rec.surfaceGroup.visible;
+      if (rec.cargoShipGroup) {
+        rec.cargoShipGroup.visible = cargoShipsVisible && rec.surfaceGroup.visible;
       }
-      if (rec.pierShadowMesh) {
-        rec.pierShadowMesh.visible = piersVisible && rec.surfaceGroup.visible;
+      if (rec.cargoShipShadowMesh) {
+        rec.cargoShipShadowMesh.visible = cargoShipsVisible && rec.surfaceGroup.visible;
       }
     }
     rebuildSurfaceOccluders();
   };
 
-  const arePiersVisible = (): boolean => piersVisible;
+  const areCargoShipsVisible = (): boolean => cargoShipsVisible;
 
   return {
     rootGroup,
@@ -1286,8 +1286,8 @@ export function createCityGenerator(
     getBlockAt,
     findNearestHotelEntrance,
     findNearestSubwayEntrance,
-    setPiersVisible,
-    arePiersVisible,
+    setCargoShipsVisible,
+    areCargoShipsVisible,
     dispose: () => {
       for (const rec of activeBlocks.values()) {
         disposeBlockRecord(rec);

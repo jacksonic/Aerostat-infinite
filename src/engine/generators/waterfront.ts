@@ -431,46 +431,55 @@ export function createWaterfrontGenerator(
     }
 
     let harborWalkable: HarborWalkableZone | undefined;
-    let pierGroup: THREE.Group | undefined;
-    let pierShadowMesh: THREE.Mesh | undefined;
-    let pierShadowBounds: THREE.Box3 | undefined;
-    let pierOccluders: ReturnType<typeof buildStaticOccluderRecord>[] | undefined;
+    let cargoShipGroup: THREE.Group | undefined;
+    let cargoShipShadowMesh: THREE.Mesh | undefined;
+    let cargoShipShadowBounds: THREE.Box3 | undefined;
+    let cargoShipOccluders: ReturnType<typeof buildStaticOccluderRecord>[] | undefined;
     if (pierLayout) {
-      const pierExtGroup = new THREE.Group();
-      const pierTmpGeos: THREE.BufferGeometry[] = [];
-      const pierCasters: StaticShadowCaster[] = [];
+      const cargoExtGroup = pierLayout.hasCargoShip ? new THREE.Group() : undefined;
+      const cargoTmpGeos: THREE.BufferGeometry[] | undefined = pierLayout.hasCargoShip
+        ? []
+        : undefined;
+      const cargoCasters: StaticShadowCaster[] | undefined = pierLayout.hasCargoShip
+        ? []
+        : undefined;
       harborWalkable = harborPiers.buildHarborPierAndVessels({
         bx,
         cx,
         cz,
         layout: pierLayout,
         rng,
-        extGroup: pierExtGroup,
-        extTmpGeos: pierTmpGeos,
+        extGroup,
+        extTmpGeos,
+        cargoExtGroup,
+        cargoTmpGeos,
         colliders,
         skyObstacles,
         lightAnchors,
-        staticCasters: pierCasters,
+        staticCasters,
+        cargoStaticCasters: cargoCasters,
       });
 
-      pierGroup = new THREE.Group();
-      const bakedPierParts = bakeGroupToParts(pierExtGroup, (g) => g);
-      for (let i = 0; i < pierTmpGeos.length; i++) {
-        pierTmpGeos[i].dispose();
-      }
-      for (let i = 0; i < bakedPierParts.length; i++) {
-        const part = bakedPierParts[i];
-        const m = new THREE.Mesh(part.geo, part.mat);
-        m.castShadow = !isSoftwareGl;
-        m.receiveShadow = true;
-        pierGroup.add(m);
-      }
-      surfaceGroup.add(pierGroup);
+      if (cargoExtGroup && cargoTmpGeos && cargoCasters) {
+        cargoShipGroup = new THREE.Group();
+        const bakedShipParts = bakeGroupToParts(cargoExtGroup, (g) => g);
+        for (let i = 0; i < cargoTmpGeos.length; i++) {
+          cargoTmpGeos[i].dispose();
+        }
+        for (let i = 0; i < bakedShipParts.length; i++) {
+          const part = bakedShipParts[i];
+          const m = new THREE.Mesh(part.geo, part.mat);
+          m.castShadow = !isSoftwareGl;
+          m.receiveShadow = true;
+          cargoShipGroup.add(m);
+        }
+        surfaceGroup.add(cargoShipGroup);
 
-      const pierShadow = finalizeBlockShadowMesh(pierCasters);
-      pierShadowMesh = pierShadow.mesh;
-      pierShadowBounds = pierShadow.bounds;
-      pierOccluders = pierCasters.map(buildStaticOccluderRecord);
+        const shipShadow = finalizeBlockShadowMesh(cargoCasters);
+        cargoShipShadowMesh = shipShadow.mesh;
+        cargoShipShadowBounds = shipShadow.bounds;
+        cargoShipOccluders = cargoCasters.map(buildStaticOccluderRecord);
+      }
     }
 
     // =========================================================================
@@ -1436,10 +1445,10 @@ export function createWaterfrontGenerator(
       skyObstacles,
       artifacts,
       harborWalkable,
-      pierGroup,
-      pierShadowMesh,
-      pierShadowBounds,
-      pierOccluders,
+      cargoShipGroup,
+      cargoShipShadowMesh,
+      cargoShipShadowBounds,
+      cargoShipOccluders,
       shadowVolumeMesh: staticShadow.mesh,
       shadowVolumeBounds: staticShadow.bounds,
       surfaceOccluders,

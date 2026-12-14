@@ -201,10 +201,10 @@ export interface CityBlockRecord {
   hotelInterior?: HotelInteriorZone;
   romanGarden?: RomanGardenZone;
   harborWalkable?: HarborWalkableZone;
-  pierGroup?: THREE.Group;
-  pierShadowMesh?: THREE.Mesh;
-  pierShadowBounds?: THREE.Box3;
-  pierOccluders?: StaticOccluderRecord[];
+  cargoShipGroup?: THREE.Group;
+  cargoShipShadowMesh?: THREE.Mesh;
+  cargoShipShadowBounds?: THREE.Box3;
+  cargoShipOccluders?: StaticOccluderRecord[];
   shadowVolumeMesh?: THREE.Mesh;
   shadowVolumeBounds?: THREE.Box3;
   hotelInteriorShadowMesh?: THREE.Mesh;
@@ -224,7 +224,7 @@ export interface ExplorerTelemetry {
   totalSeenInWorld: number;
   flashlightOn: boolean;
   shadowVolumesOn: boolean;
-  airshipsVisible: boolean;
+  cargoShipsVisible: boolean;
   fps: number;
   renderCalls: number;
   renderTriangles: number;

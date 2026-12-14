@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Anchor,
   BookOpen,
   Building2,
   ChevronDown,
@@ -9,7 +10,6 @@ import {
   Layers,
   MousePointerClick,
   Navigation,
-  Plane,
   RefreshCw,
   Ship,
   TrainFront,
@@ -30,7 +30,7 @@ interface ExplorerHudProps {
   onToggleTouchControls: () => void;
   onToggleFlashlight: () => void;
   onToggleShadowVolumes: () => void;
-  onToggleAirships: () => void;
+  onToggleCargoShips: () => void;
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
   onOpenArchive: () => void;
@@ -55,7 +55,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleTouchControls,
   onToggleFlashlight,
   onToggleShadowVolumes,
-  onToggleAirships,
+  onToggleCargoShips,
   onToggleMute,
   onChangePreset,
   onOpenArchive,
@@ -98,10 +98,10 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span>{telemetry.renderCalls} calls</span>
           <span aria-hidden="true">·</span>
           <span>{triLabel}</span>
-          {!telemetry.airshipsVisible && (
+          {!telemetry.cargoShipsVisible && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-[#C89B54]">Airships Hidden</span>
+              <span className="text-[#C89B54]">Cargo Ships Hidden</span>
             </>
           )}
         </div>
@@ -216,24 +216,24 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             <span>{isTouchDevice ? 'Shadows' : 'Shadow Volumes (V)'}</span>
           </button>
 
-          {/* Airship Rendering Toggle */}
+          {/* Cargo Ship Rendering Toggle */}
           <button
             type="button"
-            onClick={onToggleAirships}
-            aria-pressed={telemetry.airshipsVisible}
-            title="Toggle all airship rendering, searchlights & shadows (Z)"
+            onClick={onToggleCargoShips}
+            aria-pressed={telemetry.cargoShipsVisible}
+            title="Toggle harbor cargo ship geometry & shadow rendering (C)"
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              telemetry.airshipsVisible
+              telemetry.cargoShipsVisible
                 ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
                 : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
             }`}
           >
-            <Plane
+            <Anchor
               className={`w-3.5 h-3.5 ${
-                telemetry.airshipsVisible ? 'text-[#C89B54]' : 'text-[#9A9284]'
+                telemetry.cargoShipsVisible ? 'text-[#C89B54]' : 'text-[#9A9284]'
               }`}
             />
-            <span>{isTouchDevice ? 'Airships' : 'Airships (Z)'}</span>
+            <span>{isTouchDevice ? 'Cargo Ships' : 'Cargo Ships (C)'}</span>
           </button>
 
           {/* Audio Toggle */}
