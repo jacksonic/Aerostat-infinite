@@ -171,6 +171,17 @@ export interface RomanGardenZone {
   stairs: HotelStairFlight[];
 }
 
+export interface HarborWalkableZone {
+  worldX: number;
+  worldZ: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  floors: HotelFloorSlab[];
+  stairs: HotelStairFlight[];
+}
+
 export interface CityBlockRecord {
   key: string;
   bx: number;
@@ -189,6 +200,7 @@ export interface CityBlockRecord {
   southSubwayEntrance?: THREE.Vector3;
   hotelInterior?: HotelInteriorZone;
   romanGarden?: RomanGardenZone;
+  harborWalkable?: HarborWalkableZone;
   shadowVolumeMesh?: THREE.Mesh;
   shadowVolumeBounds?: THREE.Box3;
   hotelInteriorShadowMesh?: THREE.Mesh;

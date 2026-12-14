@@ -3,6 +3,7 @@ import {
   CityBlockRecord,
   CollisionBox,
   ConeLightData,
+  HarborWalkableZone,
   LightAnchor,
   StaticCarHeadlightRig,
   WorldArtifact,
@@ -27,6 +28,11 @@ import {
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
+import {
+  HarborPierLayout,
+  createHarborPiersGenerator,
+  getHarborPierLayout,
+} from './harborPiers';
 import { StreetPropsGenerator } from './streetProps';
 import { SubwayStationGenerator } from './subwayStation';
 import { PIER_MAX_X, PIER_MIN_X } from './titanic';
@@ -90,13 +96,13 @@ export function createWaterfrontGenerator(
     flushWindowBatch,
   } = ctx;
   const {
-    lampGlobeGeo,
     buildStreetlamp,
     build1920sTruck,
     push1920sTruckCasters,
     placeStreetCrowdAndLetters,
   } = streetProps;
   const { addGroundWithSubwayCutout, pushSouthSubwaySurfaceCasters } = subway;
+  const harborPiers = createHarborPiersGenerator(ctx, streetProps);
 
   const yardBollardOccluder = createClosedPrismOccluderTemplate(0.14, 0.16, 0.95, 8);
   const quayBollardOccluder = createClosedPrismOccluderTemplate(0.22, 0.26, 0.65, 8);
@@ -157,14 +163,16 @@ export function createWaterfrontGenerator(
     coping.position.set(0, 0.16, 34.72);
     surfaceGroup.add(seawallFace, coping);
 
-    // Seawall Balustrades (leave Pier 54 entrance open at bx===0, x in [PIER_MIN_X, PIER_MAX_X])
-    const balustradeSegments: Array<[number, number]> =
-      bx === 0
-        ? [
-            [-GRID_STEP / 2, PIER_MIN_X],
-            [PIER_MAX_X, GRID_STEP / 2],
-          ]
-        : [[-GRID_STEP / 2, GRID_STEP / 2]];
+    const pierLayout: HarborPierLayout | null =
+      bx !== 0 ? getHarborPierLayout(seed, bx) : null;
+
+    // Seawall Balustrades (leave Pier 54 open at bx===0, and leave each harbor pier entrance open on bx!==0!)
+    const openMinX = bx === 0 ? PIER_MIN_X : pierLayout!.pierMinX + 0.35;
+    const openMaxX = bx === 0 ? PIER_MAX_X : pierLayout!.pierMaxX - 0.35;
+    const balustradeSegments: Array<[number, number]> = [
+      [-GRID_STEP / 2, openMinX],
+      [openMaxX, GRID_STEP / 2],
+    ];
 
     for (const [x0, x1] of balustradeSegments) {
       const span = x1 - x0;
@@ -195,9 +203,9 @@ export function createWaterfrontGenerator(
       });
     }
 
-    // Coastal Bollards & Maritime Quay Lamps along Promenade
+    // Coastal Bollards & Maritime Quay Lamps along Promenade (skip pier gateway!)
     for (const lx of [-28, -4, 26]) {
-      if (bx === 0 && lx > PIER_MIN_X - 1 && lx < PIER_MAX_X + 1) continue;
+      if (lx > openMinX - 1.2 && lx < openMaxX + 1.2) continue;
       const lamp = buildStreetlamp(mats);
       lamp.position.set(lx, 0.14, 33.4);
       surfaceGroup.add(lamp);
@@ -221,10 +229,13 @@ export function createWaterfrontGenerator(
         isNearTitanicShore,
         isNearTitanicShore
       );
-      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.65, 8), mats.rustedIron);
-      bollard.position.set(lx + 2.2, 0.46, 33.9);
-      surfaceGroup.add(bollard);
-      pushStaticPrismCaster(staticCasters, quayBollardOccluder, cx, cz, 0, lx + 2.2, 0.46, 33.9);
+      const bollX = lx + 2.2;
+      if (bollX <= openMinX - 0.8 || bollX >= openMaxX + 0.8) {
+        const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.65, 8), mats.rustedIron);
+        bollard.position.set(bollX, 0.46, 33.9);
+        surfaceGroup.add(bollard);
+        pushStaticPrismCaster(staticCasters, quayBollardOccluder, cx, cz, 0, bollX, 0.46, 33.9);
+      }
     }
 
     const extGroup = new THREE.Group();
@@ -417,18 +428,24 @@ export function createWaterfrontGenerator(
         );
         pushStaticBoxCaster(staticCasters, cx, cz, 0, b.x, b.h * 0.5 + 0.14, b.z, b.w, b.h, b.d);
       });
+    }
 
-      // Decorative neighboring short stub pier jetty jutting into harbor (visual Chelsea Piers horizon silhouette!)
-      const stubDeck = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.38, 18.0), mats.mahoganyWood);
-      stubDeck.position.set(-14.0, -0.05, 44.0);
-      const stubShed = new THREE.Mesh(new THREE.BoxGeometry(10.5, 5.8, 13.0), mats.darkBrick);
-      stubShed.position.set(-14.0, 2.95, 43.0);
-      const stubCap = new THREE.Mesh(new THREE.BoxGeometry(11.0, 1.6, 13.4), mats.verdigrisCopper);
-      stubCap.position.set(-14.0, 6.45, 43.0);
-      const stubBeacon = new THREE.Mesh(lampGlobeGeo, mats.windowWarmLit);
-      stubBeacon.position.set(-14.0, 7.6, 49.0);
-      surfaceGroup.add(stubDeck, stubShed, stubCap, stubBeacon);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, -14.0, 3.6, 43.0, 10.5, 7.2, 13.0);
+    let harborWalkable: HarborWalkableZone | undefined;
+    if (pierLayout) {
+      harborWalkable = harborPiers.buildHarborPierAndVessels({
+        bx,
+        cx,
+        cz,
+        layout: pierLayout,
+        rng,
+        surfaceGroup,
+        extGroup,
+        extTmpGeos,
+        colliders,
+        skyObstacles,
+        lightAnchors,
+        staticCasters,
+      });
     }
 
     // =========================================================================
@@ -1375,9 +1392,10 @@ export function createWaterfrontGenerator(
       });
     }
 
+    const maxPierZ = pierLayout ? pierLayout.pierEndZ + 12 : 56;
     const boundingBox = new THREE.Box3(
       new THREE.Vector3(cx - 40, -6, cz - 40),
-      new THREE.Vector3(cx + 40, 32, cz + 56)
+      new THREE.Vector3(cx + 40, 38, cz + Math.max(56, maxPierZ))
     );
 
     return {
@@ -1392,6 +1410,7 @@ export function createWaterfrontGenerator(
       colliders,
       skyObstacles,
       artifacts,
+      harborWalkable,
       shadowVolumeMesh: staticShadow.mesh,
       shadowVolumeBounds: staticShadow.bounds,
       surfaceOccluders,

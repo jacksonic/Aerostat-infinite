@@ -650,9 +650,12 @@ export function createCityGenerator(
     const bx = Math.round(x / GRID_STEP);
     const bz = Math.round(z / GRID_STEP);
     const out: CollisionBox[] = [];
+    const visited = new Set<string>();
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
-        const rec = activeBlocks.get(`${bx + dx},${bz + dz}`);
+        const key = `${bx + dx},${bz + dz}`;
+        visited.add(key);
+        const rec = activeBlocks.get(key);
         if (rec) {
           for (let i = 0; i < rec.colliders.length; i++) {
             out.push(rec.colliders[i]);
@@ -660,7 +663,18 @@ export function createCityGenerator(
         }
       }
     }
-    if (z >= SEAWALL_Z - 8.0) {
+    // Include waterfront piers & docked cargo ships that extend south over ocean blocks (bz >= 2)
+    if (z >= SEAWALL_Z - 12.0) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const wfKey = `${bx + dx},${WATERFRONT_BZ}`;
+        if (visited.has(wfKey)) continue;
+        const wfRec = activeBlocks.get(wfKey);
+        if (wfRec) {
+          for (let i = 0; i < wfRec.colliders.length; i++) {
+            out.push(wfRec.colliders[i]);
+          }
+        }
+      }
       for (let i = 0; i < titanicHarbor.colliders.length; i++) {
         out.push(titanicHarbor.colliders[i]);
       }
@@ -669,13 +683,75 @@ export function createCityGenerator(
   };
 
   const getGroundHeightAt = (x: number, z: number, currentFootY: number): number => {
+    const bx = Math.round(x / GRID_STEP);
+    const bz = Math.round(z / GRID_STEP);
+
+    // Check walkable harbor piers, boarding gangways, cargo ship decks, companionway stairs & bridges
+    if (z >= SEAWALL_Z - 6.0) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const wfRec = activeBlocks.get(`${bx + dx},${WATERFRONT_BZ}`);
+        const hw = wfRec?.harborWalkable;
+        if (!hw) continue;
+        const lx = x - hw.worldX;
+        const lz = z - hw.worldZ;
+        if (
+          lx < hw.minX - 0.5 ||
+          lx > hw.maxX + 0.5 ||
+          lz < hw.minZ - 0.5 ||
+          lz > hw.maxZ + 0.5
+        ) {
+          continue;
+        }
+        let stairY: number | null = null;
+        let stairDiff = Infinity;
+        for (let i = 0; i < hw.stairs.length; i++) {
+          const st = hw.stairs[i];
+          if (
+            lx >= st.minX - 0.14 &&
+            lx <= st.maxX + 0.14 &&
+            lz >= st.minZ - 0.14 &&
+            lz <= st.maxZ + 0.14
+          ) {
+            const span = st.axis === 'z' ? st.maxZ - st.minZ : st.maxX - st.minX;
+            const coord = st.axis === 'z' ? lz - st.minZ : lx - st.minX;
+            const rawT = THREE.MathUtils.clamp(coord / span, 0, 1);
+            const t = st.dir === 1 ? rawT : 1 - rawT;
+            const sy = THREE.MathUtils.lerp(st.yLow, st.yHigh, t);
+            const deltaY = sy - currentFootY;
+            if (deltaY >= -1.25 && deltaY <= 1.25 && Math.abs(deltaY) < stairDiff) {
+              stairDiff = Math.abs(deltaY);
+              stairY = sy;
+            }
+          }
+        }
+        if (stairY !== null) return stairY;
+
+        let floorY: number | null = null;
+        let floorDiff = Infinity;
+        for (let i = 0; i < hw.floors.length; i++) {
+          const fl = hw.floors[i];
+          if (
+            lx >= fl.minX - 0.14 &&
+            lx <= fl.maxX + 0.14 &&
+            lz >= fl.minZ - 0.14 &&
+            lz <= fl.maxZ + 0.14
+          ) {
+            const deltaY = fl.y - currentFootY;
+            if (deltaY <= 1.45 && Math.abs(deltaY) < floorDiff) {
+              floorDiff = Math.abs(deltaY);
+              floorY = fl.y;
+            }
+          }
+        }
+        if (floorY !== null) return floorY;
+      }
+    }
+
     const harborGroundY = titanicHarbor.getGroundHeightAt(x, z, currentFootY);
     if (harborGroundY !== null) {
       return harborGroundY;
     }
 
-    const bx = Math.round(x / GRID_STEP);
-    const bz = Math.round(z / GRID_STEP);
     const rec = activeBlocks.get(`${bx},${bz}`);
     if (!rec) return 0.0;
 

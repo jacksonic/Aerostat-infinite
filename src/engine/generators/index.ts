@@ -8,5 +8,6 @@ export * from './romanGarden';
 export * from './commonsArches';
 export * from './district';
 export * from './waterfront';
+export * from './harborPiers';
 export * from './titanic';
 export * from './airship';
