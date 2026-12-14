@@ -919,25 +919,23 @@ export function createCityGenerator(
         }
       }
 
-      if (isLocalInRomanGardenBasin(rg, lx, lz, 0.15)) {
+      if (isLocalInRomanGardenBasin(rg, lx, lz, 0)) {
         let stairY: number | null = null;
-        let stairDiff = Infinity;
         for (let i = 0; i < rg.stairs.length; i++) {
           const st = rg.stairs[i];
           if (
-            lx >= st.minX - 0.14 &&
-            lx <= st.maxX + 0.14 &&
-            lz >= st.minZ - 0.14 &&
-            lz <= st.maxZ + 0.14
+            lx >= st.minX - 0.18 &&
+            lx <= st.maxX + 0.18 &&
+            lz >= st.minZ - 0.18 &&
+            lz <= st.maxZ + 0.18
           ) {
             const span = st.axis === 'z' ? st.maxZ - st.minZ : st.maxX - st.minX;
             const coord = st.axis === 'z' ? lz - st.minZ : lx - st.minX;
             const rawT = THREE.MathUtils.clamp(coord / span, 0, 1);
             const t = st.dir === 1 ? rawT : 1 - rawT;
             const sy = THREE.MathUtils.lerp(st.yLow, st.yHigh, t);
-            const deltaY = sy - currentFootY;
-            if (deltaY >= -1.15 && deltaY <= 1.15 && Math.abs(deltaY) < stairDiff) {
-              stairDiff = Math.abs(deltaY);
+            // Solid masonry stairs have no walkable underside: always support players above or stepping onto them
+            if (sy <= currentFootY + 1.65 && (stairY === null || sy > stairY)) {
               stairY = sy;
             }
           }
@@ -945,18 +943,15 @@ export function createCityGenerator(
         if (stairY !== null) return stairY;
 
         let floorY: number | null = null;
-        let floorDiff = Infinity;
         for (let i = 0; i < rg.floors.length; i++) {
           const fl = rg.floors[i];
           if (
-            lx >= fl.minX - 0.14 &&
-            lx <= fl.maxX + 0.14 &&
-            lz >= fl.minZ - 0.14 &&
-            lz <= fl.maxZ + 0.14
+            lx >= fl.minX - 0.18 &&
+            lx <= fl.maxX + 0.18 &&
+            lz >= fl.minZ - 0.18 &&
+            lz <= fl.maxZ + 0.18
           ) {
-            const deltaY = fl.y - currentFootY;
-            if (deltaY <= 1.45 && Math.abs(deltaY) < floorDiff) {
-              floorDiff = Math.abs(deltaY);
+            if (fl.y <= currentFootY + 1.65 && (floorY === null || fl.y > floorY)) {
               floorY = fl.y;
             }
           }

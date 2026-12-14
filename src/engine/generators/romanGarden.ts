@@ -1263,8 +1263,11 @@ export function createRomanGardenGenerator(
       const pierD = sp.wall === 'north' || sp.wall === 'south' ? ld - 0.02 : ld;
       const pierCx = sp.wall === 'east' ? lcx - 0.01 : sp.wall === 'west' ? lcx + 0.01 : lcx;
       const pierCz = sp.wall === 'south' ? lcz - 0.01 : sp.wall === 'north' ? lcz + 0.01 : lcz;
-      const landH = RIM_Y - (GARDEN_FLOOR_Y + 0.005);
-      addBox(pierW, landH, pierD, pierCx, GARDEN_FLOOR_Y + 0.005 + landH * 0.5, pierCz, mats.romanTravertine, 12);
+      // Lower pier stops at y = 0.0 (recessed 2cm from retaining wall to prevent coplanar z-fighting);
+      // flush full-width top slab (y = 0.0 .. RIM_Y) meets the sidewalk edge at ±B with zero visual gap.
+      const lowerPierH = 0.0 - (GARDEN_FLOOR_Y + 0.005);
+      addBox(pierW, lowerPierH, pierD, pierCx, GARDEN_FLOOR_Y + 0.005 + lowerPierH * 0.5, pierCz, mats.romanTravertine, 12);
+      addBox(lw, RIM_Y, ld, lcx, RIM_Y * 0.5, lcz, mats.romanTravertine, 12);
       floors.push({
         minX: sp.landMinX,
         maxX: sp.landMaxX,
