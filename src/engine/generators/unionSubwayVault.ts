@@ -595,32 +595,120 @@ export function createUnionSubwayVaultGenerator(
       railGroup.position.set(mx, yBase, mz);
       railGroup.rotation.y = ang;
 
-      const midRail = new THREE.Mesh(
-        regTmp(new THREE.BoxGeometry(0.10, 0.88, len)),
+      const curb = new THREE.Mesh(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.16, 0.10, len + 0.02), 0.16, 0.10, len + 0.02, 8)),
+        mats.limestone
+      );
+      curb.position.set(0, 0.05, 0);
+      const botRail = new THREE.Mesh(
+        regTmp(new THREE.BoxGeometry(0.06, 0.055, len)),
         mats.rustedIron
       );
-      midRail.position.set(0, 0.48, 0);
+      botRail.position.set(0, 0.16, 0);
+      const midRail = new THREE.Mesh(
+        regTmp(new THREE.BoxGeometry(0.06, 0.055, len)),
+        mats.rustedIron
+      );
+      midRail.position.set(0, 0.54, 0);
+      const topSubRail = new THREE.Mesh(
+        regTmp(new THREE.BoxGeometry(0.07, 0.05, len)),
+        mats.rustedIron
+      );
+      topSubRail.position.set(0, 0.90, 0);
       const topCap = new THREE.Mesh(
         regTmp(new THREE.BoxGeometry(0.15, 0.08, len + 0.06)),
         mats.agedBrass
       );
-      topCap.position.set(0, 0.96, 0);
-      const curb = new THREE.Mesh(
-        regTmp(new THREE.BoxGeometry(0.18, 0.12, len + 0.04)),
-        mats.limestone
-      );
-      curb.position.set(0, 0.06, 0);
-      railGroup.add(midRail, topCap, curb);
+      topCap.position.set(0, 0.98, 0);
+      railGroup.add(curb, botRail, midRail, topSubRail, topCap);
 
-      const postCount = Math.max(2, Math.round(len / 3.0) + 1);
-      const postGeo = regTmp(new THREE.BoxGeometry(0.16, 1.04, 0.16));
+      const balCount = Math.max(2, Math.floor(len / 0.48) + 1);
+      const balGeo = regTmp(new THREE.BoxGeometry(0.045, 0.74, 0.045));
+      for (let i = 0; i < balCount; i++) {
+        const t = (i + 0.5) / balCount - 0.5;
+        const bal = new THREE.Mesh(balGeo, mats.rustedIron);
+        bal.position.set(0, 0.53, t * Math.max(0.05, len - 0.22));
+        railGroup.add(bal);
+      }
+
+      const postCount = Math.max(2, Math.round(len / 3.2) + 1);
+      const postGeo = regTmp(new THREE.BoxGeometry(0.14, 1.00, 0.14));
+      const finGeo = regTmp(new THREE.BoxGeometry(0.17, 0.05, 0.17));
       for (let i = 0; i < postCount; i++) {
         const pz = -len * 0.5 + (len * i) / (postCount - 1);
         const post = new THREE.Mesh(postGeo, mats.agedBrass);
-        post.position.set(0, 0.52, pz);
-        railGroup.add(post);
+        post.position.set(0, 0.50, pz);
+        const fin = new THREE.Mesh(finGeo, mats.agedBrass);
+        fin.position.set(0, 1.025, pz);
+        railGroup.add(post, fin);
       }
       parent.add(railGroup);
+    };
+
+    const addSlopedVaultRailing = (
+      x0: number,
+      y0: number,
+      z0: number,
+      x1: number,
+      y1: number,
+      z1: number,
+      opts?: { parent?: THREE.Object3D; stringerMat?: THREE.Material }
+    ) => {
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const dz = z1 - z0;
+      const horizLen = Math.hypot(dx, dz);
+      if (horizLen < 0.05) return;
+      const slopeLen = Math.hypot(horizLen, dy);
+      const parent = opts?.parent ?? protoGroup;
+      const stringerMat = opts?.stringerMat ?? mats.rustedIron;
+
+      const g = new THREE.Group();
+      g.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+      g.rotation.y = Math.atan2(dx, dz);
+      const pitch = -Math.atan2(dy, horizLen);
+
+      const str = new THREE.Mesh(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.20, 0.36, slopeLen + 0.18), 0.20, 0.36, slopeLen + 0.18, 12)),
+        stringerMat
+      );
+      str.position.set(0, -0.18, 0);
+      str.rotation.x = pitch;
+      g.add(str);
+
+      const addBar = (w: number, h: number, yOff: number, mat: THREE.Material, extraLen = 0.10) => {
+        const bar = new THREE.Mesh(regTmp(new THREE.BoxGeometry(w, h, slopeLen + extraLen)), mat);
+        bar.position.set(0, yOff, 0);
+        bar.rotation.x = pitch;
+        g.add(bar);
+      };
+      addBar(0.06, 0.055, 0.16, mats.rustedIron);
+      addBar(0.06, 0.055, 0.54, mats.rustedIron);
+      addBar(0.07, 0.05, 0.90, mats.rustedIron);
+      addBar(0.15, 0.08, 0.98, mats.agedBrass, 0.18);
+
+      const balGeo = regTmp(new THREE.BoxGeometry(0.045, 0.82, 0.045));
+      const balCount = Math.max(2, Math.floor(horizLen / 0.48));
+      for (let i = 0; i < balCount; i++) {
+        const t = (i + 0.5) / balCount - 0.5;
+        const bal = new THREE.Mesh(balGeo, mats.rustedIron);
+        bal.position.set(0, dy * t + 0.55, horizLen * t);
+        g.add(bal);
+      }
+
+      const postGeo = regTmp(new THREE.BoxGeometry(0.14, 1.06, 0.14));
+      const finGeo = regTmp(new THREE.BoxGeometry(0.17, 0.05, 0.17));
+      const newelTs = horizLen > 6.0 ? [-0.5, 0, 0.5] : [-0.5, 0.5];
+      for (const nt of newelTs) {
+        const yAtT = dy * nt;
+        const post = new THREE.Mesh(postGeo, mats.agedBrass);
+        post.position.set(0, yAtT + 0.52, horizLen * nt);
+        const fin = new THREE.Mesh(finGeo, mats.agedBrass);
+        fin.position.set(0, yAtT + 1.07, horizLen * nt);
+        g.add(post, fin);
+      }
+
+      parent.add(g);
     };
 
     // =========================================================================
@@ -1139,22 +1227,43 @@ export function createUnionSubwayVaultGenerator(
       soffit.rotation.z = -gSlopeAng;
       protoGroup.add(soffit);
 
-      // Enclosure walls cleanly enclosing under-stair volume from -6.22 up to -0.22 (2cm clear of -6.24 floor underside)
+      // Open sloped balustrades climbing both sides of the Grand Gallery Stairs + Green-level pit railings & slim columns (replaces 6m bunker walls)
       const stairMidX = (st.minX + st.maxX) * 0.5;
+      addSlopedVaultRailing(st.xTop, UNION_GALLERY_Y, st.minZ + 0.08, st.xBot, UNION_GREEN_Y, st.minZ + 0.08, {
+        stringerMat: mats.limestone,
+      });
+      addSlopedVaultRailing(st.xTop, UNION_GALLERY_Y, st.maxZ - 0.08, st.xBot, UNION_GREEN_Y, st.maxZ - 0.08, {
+        stringerMat: mats.limestone,
+      });
+
+      const highEndX = st.sealEast ? st.maxX + 0.14 : st.minX - 0.14;
+      const colH = -0.35 - UNION_GREEN_Y;
+      if (st.maxZ < 0) {
+        // NW & NE Stairs border North Cross-Bridge on their South edge (st.maxZ); keep st.minZ clean above lower Red vault
+        addRailingSegment(st.minX - 0.12, st.maxZ - 0.06, st.maxX + 0.12, st.maxZ - 0.06, UNION_GREEN_Y);
+        addBox(protoGroup, mats.rustedIron, 0.22, colH, 0.22, highEndX, UNION_GREEN_Y + colH * 0.5, st.maxZ - 0.08);
+        addBox(protoGroup, mats.agedBrass, 0.32, 0.18, 0.32, highEndX, UNION_GREEN_Y + 0.09, st.maxZ - 0.08);
+      } else {
+        // SW Stair sits cleanly on the Green South Platform: guard all 3 closed edges at -6.0 and support high end with slim iron posts
+        addRailingSegment(st.minX - 0.12, st.minZ + 0.06, st.maxX + 0.12, st.minZ + 0.06, UNION_GREEN_Y);
+        addRailingSegment(st.minX - 0.12, st.maxZ - 0.06, st.maxX + 0.12, st.maxZ - 0.06, UNION_GREEN_Y);
+        addRailingSegment(highEndX, st.minZ + 0.06, highEndX, st.maxZ - 0.06, UNION_GREEN_Y);
+        for (const colZ of [st.minZ + 0.08, st.maxZ - 0.08]) {
+          addBox(protoGroup, mats.rustedIron, 0.22, colH, 0.22, highEndX, UNION_GREEN_Y + colH * 0.5, colZ);
+          addBox(protoGroup, mats.agedBrass, 0.32, 0.18, 0.32, highEndX, UNION_GREEN_Y + 0.09, colZ);
+        }
+      }
+
       if (st.sealNorth) {
-        addBox(protoGroup, mats.limestone, 10.2, 6.0, 0.24, stairMidX, -3.22, st.minZ + 0.06, 14, 6);
-        colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, stairMidX, st.minZ, 5.15, 0.18, -0.2, -6.3));
+        colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, stairMidX, st.minZ, 5.15, 0.18, 0.8, -6.3));
       }
       if (st.sealSouth) {
-        addBox(protoGroup, mats.limestone, 10.2, 6.0, 0.24, stairMidX, -3.22, st.maxZ - 0.06, 14, 6);
-        colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, stairMidX, st.maxZ, 5.15, 0.18, -0.2, -6.3));
+        colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, stairMidX, st.maxZ, 5.15, 0.18, 0.8, -6.3));
       }
       if (st.sealEast) {
-        addBox(protoGroup, mats.limestone, 0.24, 5.27, 4.3, st.maxX + 0.14, -3.585, czSt, 14, 6);
         colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, st.maxX + 0.14, czSt, 0.14, 2.2, -0.95, -6.3));
       }
       if (st.sealWest) {
-        addBox(protoGroup, mats.limestone, 0.24, 5.27, 4.3, st.minX - 0.14, -3.585, czSt, 14, 6);
         colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, st.minX - 0.14, czSt, 0.14, 2.2, -0.95, -6.3));
       }
 
@@ -1203,25 +1312,62 @@ export function createUnionSubwayVaultGenerator(
       sInst.receiveShadow = true;
       diagGroup.add(sInst, tInst);
 
-      // Sloped steel stringers & brass handrails along v = ±2.1
+      // Sloped steel stringers, intermediate rails, vertical balusters, and brass handrails along v = ±2.1
       const midU = (u0 + u1) * 0.5;
       const midY = (y0 + y1) * 0.5;
       const slopeLen = Math.hypot(u1 - u0, y1 - y0);
       const pitch = Math.atan2(y0 - y1, u1 - u0); // positive drops towards +U -> tilt -pitch around Z!
+      const dBalGeo = regTmp(new THREE.BoxGeometry(0.045, 0.86, 0.045));
+      const dNewelGeo = regTmp(new THREE.BoxGeometry(0.14, 1.08, 0.14));
+      const dFinialGeo = regTmp(new THREE.BoxGeometry(0.17, 0.05, 0.17));
+      const dBalCount = Math.max(2, Math.floor(lenU / 0.48));
       for (const sideV of [-DIAG_STAIR_HALF_V, DIAG_STAIR_HALF_V]) {
         const strMesh = new THREE.Mesh(
-          regTmp(new THREE.BoxGeometry(slopeLen + 0.35, 0.44, 0.16)),
+          regTmp(new THREE.BoxGeometry(slopeLen + 0.30, 0.40, 0.16)),
           mats.rustedIron
         );
-        strMesh.position.set(midU, midY - 0.24, sideV);
+        strMesh.position.set(midU, midY - 0.22, sideV);
         strMesh.rotation.z = -pitch;
+
+        const botRail = new THREE.Mesh(
+          regTmp(new THREE.BoxGeometry(slopeLen + 0.16, 0.055, 0.06)),
+          mats.rustedIron
+        );
+        botRail.position.set(midU, midY + 0.16, sideV);
+        botRail.rotation.z = -pitch;
+
+        const midRail = new THREE.Mesh(
+          regTmp(new THREE.BoxGeometry(slopeLen + 0.16, 0.055, 0.06)),
+          mats.rustedIron
+        );
+        midRail.position.set(midU, midY + 0.54, sideV);
+        midRail.rotation.z = -pitch;
+
         const railMesh = new THREE.Mesh(
-          regTmp(new THREE.BoxGeometry(slopeLen + 0.25, 0.10, 0.16)),
+          regTmp(new THREE.BoxGeometry(slopeLen + 0.24, 0.09, 0.15)),
           mats.agedBrass
         );
         railMesh.position.set(midU, midY + 0.96, sideV);
         railMesh.rotation.z = -pitch;
-        diagGroup.add(strMesh, railMesh);
+        diagGroup.add(strMesh, botRail, midRail, railMesh);
+
+        for (let b = 0; b < dBalCount; b++) {
+          const bt = (b + 0.5) / dBalCount - 0.5;
+          const bal = new THREE.Mesh(dBalGeo, mats.rustedIron);
+          bal.position.set(midU + lenU * bt, midY + (y1 - y0) * bt + 0.54, sideV);
+          diagGroup.add(bal);
+        }
+
+        const nTs = lenU > 6.0 ? [-0.5, 0, 0.5] : [-0.5, 0.5];
+        for (const nt of nTs) {
+          const nu = midU + lenU * nt;
+          const ny = midY + (y1 - y0) * nt;
+          const post = new THREE.Mesh(dNewelGeo, mats.agedBrass);
+          post.position.set(nu, ny + 0.52, sideV);
+          const fin = new THREE.Mesh(dFinialGeo, mats.agedBrass);
+          fin.position.set(nu, ny + 1.07, sideV);
+          diagGroup.add(post, fin);
+        }
 
         // OBB Collider keeping walkers safely inside stair flight (minY matches low y1 - 0.2 so ground Red Island walkers below aren't blocked by high flight!)
         colliders.push(
@@ -1242,7 +1388,7 @@ export function createUnionSubwayVaultGenerator(
 
     buildDiagStairFlight(DIAG_UPPER_START_U, DIAG_UPPER_END_U, UNION_GREEN_Y, UNION_MID_Y, 18);
     buildDiagStairFlight(DIAG_HUB_END_U, DIAG_LOWER_END_U, UNION_MID_Y, UNION_RED_Y, 18);
-    addBox(diagGroup, mats.limestone, 0.24, 2.5, 4.0, -6.0, -14.75, 0, 8, 4);
+    addRailingSegment(-6.0, -2.05, -6.0, 2.05, UNION_RED_Y, diagGroup);
     colliders.push(
       localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, -6.0, 0, 0.2, 2.0, -13.5, -16.1)
     );
@@ -1252,9 +1398,8 @@ export function createUnionSubwayVaultGenerator(
     const hubMidU = (DIAG_UPPER_END_U + DIAG_HUB_END_U) * 0.5;
     addBox(diagGroup, mats.subwayFloor, hubW, 0.36, DIAG_STAIR_HALF_V * 2 + 0.08, hubMidU, UNION_MID_Y - 0.18, -0.04, 48.4, 15.4);
     addBox(diagGroup, mats.agedBrass, hubW - 0.04, 0.12, 0.16, hubMidU, UNION_MID_Y - 0.18, -DIAG_STAIR_HALF_V - 0.16, 8, 2);
-    // Railing only on NE edge (v = -2.1); SW edge (v = +2.1) opens onto Mid-Vault Skybridge!
-    addBox(diagGroup, mats.rustedIron, hubW, 0.90, 0.12, hubMidU, UNION_MID_Y + 0.45, -DIAG_STAIR_HALF_V);
-    addBox(diagGroup, mats.agedBrass, hubW + 0.1, 0.09, 0.16, hubMidU, UNION_MID_Y + 0.94, -DIAG_STAIR_HALF_V);
+    // Open railing only on NE edge (v = -2.1); SW edge (v = +2.1) opens onto Mid-Vault Skybridge!
+    addRailingSegment(DIAG_UPPER_END_U, -DIAG_STAIR_HALF_V, DIAG_HUB_END_U, -DIAG_STAIR_HALF_V, UNION_MID_Y, diagGroup);
     colliders.push(
       localRotatedBoxToWorldOBB(
         cx,
@@ -1356,19 +1501,13 @@ export function createUnionSubwayVaultGenerator(
     }
     wsStepInst.receiveShadow = true;
     protoGroup.add(wsStepInst, wsTreadInst);
-    // Steel side stringers under W-S Stair
-    const wsSlopeLen = Math.hypot(wsRun, UNION_GREEN_Y - UNION_MID_Y);
-    const wsPitch = Math.atan2(UNION_GREEN_Y - UNION_MID_Y, wsRun);
+    // Full sloped steel stringers, wrought-iron balusters & aged-brass handrails along both W-S Stair edges
     for (const sx of [WS_PROM_MIN_X + 0.08, WS_PROM_MAX_X - 0.08]) {
-      const str = new THREE.Mesh(
-        regTmp(new THREE.BoxGeometry(0.18, 0.42, wsSlopeLen + 0.3)),
-        mats.rustedIron
-      );
-      str.position.set(sx, (UNION_MID_Y + UNION_GREEN_Y) * 0.5 - 0.22, (WS_STAIR_BOT_Z + WS_STAIR_TOP_Z) * 0.5);
-      str.rotation.x = -wsPitch;
-      protoGroup.add(str);
+      addSlopedVaultRailing(sx, UNION_MID_Y, WS_STAIR_BOT_Z, sx, UNION_GREEN_Y, WS_STAIR_TOP_Z, {
+        stringerMat: mats.rustedIron,
+      });
       colliders.push(
-        localBoxToWorldAABB(cx, cz, rotSteps, sx, (WS_STAIR_BOT_Z + WS_STAIR_TOP_Z) * 0.5, 0.16, wsRun * 0.5, UNION_GREEN_Y + 0.8, UNION_MID_Y)
+        localBoxToWorldAABB(cx, cz, rotSteps, sx, (WS_STAIR_BOT_Z + WS_STAIR_TOP_Z) * 0.5, 0.16, wsRun * 0.5 + 0.08, UNION_GREEN_Y + 1.2, UNION_MID_Y - 0.2)
       );
     }
 

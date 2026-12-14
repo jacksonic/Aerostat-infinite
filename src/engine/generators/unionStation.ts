@@ -20,6 +20,7 @@ import {
   buildStaticPerspectiveShadowVolumeGeometry,
 } from '../shadowVolumes';
 import {
+  BakedStaticPart,
   BLOCK_SIZE,
   CityBuilderContext,
   GRID_STEP,
@@ -863,6 +864,151 @@ export function createUnionStationGenerator(
     pushStaticBoxCaster(interiorCasters, cx, cz, 0, 0, 5.2, 0, 2.2, 8.8, 2.2);
 
     // 6. Grand Walkable East & West Mezzanine Balconies (y = 6.2), North Cross-Bridge & Monorail Platform Stairs (6.2 -> 11.6)
+    const railingProtoGroup = new THREE.Group();
+    const monoRailingGroup = new THREE.Group();
+    monoRailingGroup.rotation.y = MONO_ROT_Y;
+    railingProtoGroup.add(monoRailingGroup);
+    const railingTmpGeos: THREE.BufferGeometry[] = [];
+    const regRailTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      railingTmpGeos.push(g);
+      return g;
+    };
+
+    const addOpenRailing = (
+      x0: number,
+      z0: number,
+      x1: number,
+      z1: number,
+      yBase: number,
+      opts?: { parent?: THREE.Object3D; withCurb?: boolean; height?: number }
+    ) => {
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      if (len < 0.05) return;
+      const parent = opts?.parent ?? railingProtoGroup;
+      const withCurb = opts?.withCurb ?? true;
+      const height = opts?.height ?? 1.04;
+      const mx = (x0 + x1) * 0.5;
+      const mz = (z0 + z1) * 0.5;
+      const ang = Math.atan2(x1 - x0, z1 - z0);
+
+      const g = new THREE.Group();
+      g.position.set(mx, yBase, mz);
+      g.rotation.y = ang;
+
+      if (withCurb) {
+        const curb = new THREE.Mesh(
+          regRailTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.16, 0.10, len + 0.02), 0.16, 0.10, len + 0.02, 8)),
+          mats.limestone
+        );
+        curb.position.set(0, 0.05, 0);
+        g.add(curb);
+      }
+
+      const botRail = new THREE.Mesh(regRailTmp(new THREE.BoxGeometry(0.06, 0.055, len)), mats.rustedIron);
+      botRail.position.set(0, 0.16, 0);
+      const midRail = new THREE.Mesh(regRailTmp(new THREE.BoxGeometry(0.06, 0.055, len)), mats.rustedIron);
+      midRail.position.set(0, 0.56, 0);
+      const topSub = new THREE.Mesh(regRailTmp(new THREE.BoxGeometry(0.07, 0.05, len)), mats.rustedIron);
+      topSub.position.set(0, height - 0.08, 0);
+      const cap = new THREE.Mesh(regRailTmp(new THREE.BoxGeometry(0.15, 0.08, len + 0.06)), mats.agedBrass);
+      cap.position.set(0, height, 0);
+      g.add(botRail, midRail, topSub, cap);
+
+      const balH = Math.max(0.24, height - 0.24);
+      const balCount = Math.max(2, Math.floor(len / 0.48) + 1);
+      const balGeo = regRailTmp(new THREE.BoxGeometry(0.045, balH, 0.045));
+      for (let i = 0; i < balCount; i++) {
+        const t = (i + 0.5) / balCount - 0.5;
+        const bal = new THREE.Mesh(balGeo, mats.rustedIron);
+        bal.position.set(0, 0.16 + balH * 0.5, t * Math.max(0.05, len - 0.22));
+        g.add(bal);
+      }
+
+      const newelCount = Math.max(2, Math.round(len / 3.6) + 1);
+      const newelGeo = regRailTmp(new THREE.BoxGeometry(0.14, height + 0.02, 0.14));
+      const finialGeo = regRailTmp(new THREE.BoxGeometry(0.17, 0.05, 0.17));
+      for (let i = 0; i < newelCount; i++) {
+        const pz = -len * 0.5 + (len * i) / (newelCount - 1);
+        const post = new THREE.Mesh(newelGeo, mats.agedBrass);
+        post.position.set(0, (height + 0.02) * 0.5, pz);
+        const fin = new THREE.Mesh(finialGeo, mats.agedBrass);
+        fin.position.set(0, height + 0.045, pz);
+        g.add(post, fin);
+      }
+
+      parent.add(g);
+    };
+
+    const addSlopedStairRailing = (
+      x0: number,
+      y0: number,
+      z0: number,
+      x1: number,
+      y1: number,
+      z1: number,
+      opts?: { parent?: THREE.Object3D; stringerMat?: THREE.Material; includeStringer?: boolean }
+    ) => {
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const dz = z1 - z0;
+      const horizLen = Math.hypot(dx, dz);
+      if (horizLen < 0.05) return;
+      const slopeLen = Math.hypot(horizLen, dy);
+      const parent = opts?.parent ?? railingProtoGroup;
+      const includeStringer = opts?.includeStringer ?? true;
+      const stringerMat = opts?.stringerMat ?? mats.rustedIron;
+
+      const g = new THREE.Group();
+      g.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+      g.rotation.y = Math.atan2(dx, dz);
+      const pitch = -Math.atan2(dy, horizLen);
+
+      if (includeStringer) {
+        const str = new THREE.Mesh(
+          regRailTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.20, 0.36, slopeLen + 0.18), 0.20, 0.36, slopeLen + 0.18, 12)),
+          stringerMat
+        );
+        str.position.set(0, -0.18, 0);
+        str.rotation.x = pitch;
+        g.add(str);
+      }
+
+      const addSlopedBar = (w: number, h: number, yOff: number, mat: THREE.Material, extraLen = 0.10) => {
+        const bar = new THREE.Mesh(regRailTmp(new THREE.BoxGeometry(w, h, slopeLen + extraLen)), mat);
+        bar.position.set(0, yOff, 0);
+        bar.rotation.x = pitch;
+        g.add(bar);
+      };
+      addSlopedBar(0.06, 0.055, 0.16, mats.rustedIron);
+      addSlopedBar(0.06, 0.055, 0.56, mats.rustedIron);
+      addSlopedBar(0.07, 0.05, 0.94, mats.rustedIron);
+      addSlopedBar(0.15, 0.08, 1.02, mats.agedBrass, 0.18);
+
+      const balGeo = regRailTmp(new THREE.BoxGeometry(0.045, 0.86, 0.045));
+      const balCount = Math.max(2, Math.floor(horizLen / 0.48));
+      for (let i = 0; i < balCount; i++) {
+        const t = (i + 0.5) / balCount - 0.5;
+        const yAtT = dy * t;
+        const bal = new THREE.Mesh(balGeo, mats.rustedIron);
+        bal.position.set(0, yAtT + 0.57, horizLen * t);
+        g.add(bal);
+      }
+
+      const newelGeo = regRailTmp(new THREE.BoxGeometry(0.15, 1.10, 0.15));
+      const finGeo = regRailTmp(new THREE.BoxGeometry(0.18, 0.05, 0.18));
+      const newelTs = horizLen > 6.0 ? [-0.5, 0, 0.5] : [-0.5, 0.5];
+      for (const nt of newelTs) {
+        const yAtT = dy * nt;
+        const post = new THREE.Mesh(newelGeo, mats.agedBrass);
+        post.position.set(0, yAtT + 0.54, horizLen * nt);
+        const fin = new THREE.Mesh(finGeo, mats.agedBrass);
+        fin.position.set(0, yAtT + 1.11, horizLen * nt);
+        g.add(post, fin);
+      }
+
+      parent.add(g);
+    };
+
     const addBalconySlab = (x0: number, x1: number, z0: number, z1: number, yTop = BALCONY_Y) => {
       const w = x1 - x0;
       const d = z1 - z0;
@@ -883,13 +1029,9 @@ export function createUnionStationGenerator(
     // North Cross-Balcony Bridge at y = 6.2 (connects West & East balconies cleanly beneath the hanging monorail!)
     addBalconySlab(-18.5, 18.5, -21.5, -18.5);
     for (const bzEdge of [-21.42, -18.58]) {
-      const bRail = new THREE.Mesh(new THREE.BoxGeometry(37.0, 1.04, 0.14), mats.rustedIron);
-      bRail.position.set(0, BALCONY_Y + 0.52, bzEdge);
-      const bCap = new THREE.Mesh(new THREE.BoxGeometry(37.0, 0.10, 0.22), mats.agedBrass);
-      bCap.position.set(0, BALCONY_Y + 1.09, bzEdge);
-      hotelInteriorGroup.add(bRail, bCap);
+      addOpenRailing(-18.58, bzEdge, 18.58, bzEdge, BALCONY_Y);
       colliders.push(
-        localBoxToWorldAABB(cx, cz, 0, 0, bzEdge, 18.5, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15)
+        localBoxToWorldAABB(cx, cz, 0, 0, bzEdge, 18.6, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15)
       );
     }
     // Stair top landings flush with balconies at z in [19.0, 22.5]
@@ -916,29 +1058,24 @@ export function createUnionStationGenerator(
       ]) {
         const rLen = rz1 - rz0;
         const rMid = (rz0 + rz1) * 0.5;
-        const railPost = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.04, rLen), mats.rustedIron);
-        railPost.position.set(xSign * 18.58, BALCONY_Y + 0.52, rMid);
-        const railCap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, rLen), mats.agedBrass);
-        railCap.position.set(xSign * 18.58, BALCONY_Y + 1.09, rMid);
-        hotelInteriorGroup.add(railPost, railCap);
+        addOpenRailing(xSign * 18.58, rz0, xSign * 18.58, rz1, BALCONY_Y);
         colliders.push(
-          localBoxToWorldAABB(cx, cz, 0, xSign * 18.58, rMid, 0.18, rLen * 0.5, BALCONY_Y + 1.6, BALCONY_Y - 0.15)
+          localBoxToWorldAABB(cx, cz, 0, xSign * 18.58, rMid, 0.18, rLen * 0.5 + 0.08, BALCONY_Y + 1.6, BALCONY_Y - 0.15)
         );
       }
       // End balcony rails at z = -22.42 and z = +22.42
-      const endRailN = new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.04, 0.14), mats.rustedIron);
-      endRailN.position.set(xSign * 21.5, BALCONY_Y + 0.52, -22.42);
-      const endCapN = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.1, 0.22), mats.agedBrass);
-      endCapN.position.set(xSign * 21.5, BALCONY_Y + 1.09, -22.42);
-      const endRailS = new THREE.Mesh(new THREE.BoxGeometry(9.0, 1.04, 0.14), mats.rustedIron);
-      endRailS.position.set(xSign * 20.0, BALCONY_Y + 0.52, 22.42);
-      const endCapS = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.1, 0.22), mats.agedBrass);
-      endCapS.position.set(xSign * 20.0, BALCONY_Y + 1.09, 22.42);
-      hotelInteriorGroup.add(endRailN, endCapN, endRailS, endCapS);
+      addOpenRailing(xSign * 18.5, -22.42, xSign * 24.5, -22.42, BALCONY_Y);
+      addOpenRailing(xSign * 15.5, 22.42, xSign * 24.5, 22.42, BALCONY_Y);
+      // Inner landing guard railing at x = ±15.42 across z in [19.0, 22.42] (seals top of Balcony Stairs)
+      addOpenRailing(xSign * 15.42, 19.0, xSign * 15.42, 22.42, BALCONY_Y);
+      // Exterior doorway overlook railing at x = ±24.42 across z in [-4.65, 4.65] (prevents falling through tall E/W entrance portals)
+      addOpenRailing(xSign * 24.42, -4.65, xSign * 24.42, 4.65, BALCONY_Y);
 
       colliders.push(
-        localBoxToWorldAABB(cx, cz, 0, xSign * 21.5, -22.42, 3.0, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15),
-        localBoxToWorldAABB(cx, cz, 0, xSign * 20.0, 22.42, 4.5, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15)
+        localBoxToWorldAABB(cx, cz, 0, xSign * 21.5, -22.42, 3.08, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15),
+        localBoxToWorldAABB(cx, cz, 0, xSign * 20.0, 22.42, 4.58, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15),
+        localBoxToWorldAABB(cx, cz, 0, xSign * 15.42, 20.71, 0.18, 1.85, BALCONY_Y + 1.6, BALCONY_Y - 0.15),
+        localBoxToWorldAABB(cx, cz, 0, xSign * 24.42, 0, 0.22, 4.85, BALCONY_Y + 1.6, BALCONY_Y - 0.15)
       );
 
       pushLightAnchor(lightAnchors, cx, cz, 0, xSign * 21.2, BALCONY_Y + 3.4, -11.0, 0xffcc82, 16, 18, 1.5, rng() * Math.PI * 2, false, key);
@@ -977,19 +1114,20 @@ export function createUnionStationGenerator(
         hotelInteriorGroup.add(step, tread);
       }
 
-      // Solid marble stringer walls on both sides of balcony staircases
+      // Open sloped limestone stringer + wrought-iron balusters & aged-brass handrails on both sides of balcony staircases
       const innerEdgeX = xSign * 15.42;
       const outerEdgeX = xSign * 18.58;
-      const innerStr = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 10.2), mats.limestone);
-      innerStr.position.set(innerEdgeX, GALLERY_Y + 1.8, 14.0);
-      const outerStr = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 10.2), mats.limestone);
-      outerStr.position.set(outerEdgeX, GALLERY_Y + 1.8, 14.0);
-      hotelInteriorGroup.add(innerStr, outerStr);
+      addSlopedStairRailing(innerEdgeX, GALLERY_Y, 9.0, innerEdgeX, BALCONY_Y, 19.0, {
+        stringerMat: mats.limestone,
+      });
+      addSlopedStairRailing(outerEdgeX, GALLERY_Y, 9.0, outerEdgeX, BALCONY_Y, 19.0, {
+        stringerMat: mats.limestone,
+      });
 
-      // Colliders keep ground-floor & stair walkers cleanly inside stair stringers without blocking balcony entrance
+      // Colliders keep ground-floor & stair walkers cleanly inside stair balustrades without blocking balcony entrance
       colliders.push(
-        localBoxToWorldAABB(cx, cz, 0, innerEdgeX, 14.0, 0.18, 5.1, BALCONY_Y + 1.2, -0.5),
-        localBoxToWorldAABB(cx, cz, 0, outerEdgeX, 14.0, 0.18, 5.1, BALCONY_Y + 1.2, -0.5),
+        localBoxToWorldAABB(cx, cz, 0, innerEdgeX, 14.0, 0.18, 5.1, BALCONY_Y + 1.6, -0.5),
+        localBoxToWorldAABB(cx, cz, 0, outerEdgeX, 14.0, 0.18, 5.1, BALCONY_Y + 1.6, -0.5),
         localBoxToWorldAABB(cx, cz, 0, scx, 18.8, 1.5, 0.3, BALCONY_Y - 1.2, -0.5)
       );
       pushStaticBoxCaster(interiorCasters, cx, cz, 0, scx, 3.1, 15.8, 3.2, 5.6, 6.8);
@@ -1004,6 +1142,7 @@ export function createUnionStationGenerator(
       const xMax = sgn < 0 ? -21.0 : 24.2;
       const stairMidX = (xMin + xMax) * 0.5;
       const innerStrX = sgn < 0 ? -20.92 : 20.92;
+      const outerRailX = sgn < 0 ? -24.34 : 24.34;
       const outerGuardX = sgn < 0 ? -24.42 : 24.42;
       const zLow = sgn < 0 ? 15.8 : -15.8;
       const zHigh = sgn < 0 ? 7.2 : -7.2;
@@ -1035,18 +1174,13 @@ export function createUnionStationGenerator(
         hotelInteriorGroup.add(step, tread);
       }
 
-      // Inner sloped stringer balustrade & brass handrail dividing stair from balcony promenade (x = ±20.92)
-      const strLen = Math.hypot(8.6, MONO_FLOOR_Y - BALCONY_Y);
-      const slopeAng = -sgn * Math.atan2(MONO_FLOOR_Y - BALCONY_Y, 8.6);
-      const midZ = (zMin + zMax) * 0.5;
-      const midY = (BALCONY_Y + MONO_FLOOR_Y) * 0.5;
-      const strWall = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.05, strLen), mats.limestone);
-      strWall.position.set(innerStrX, midY + 0.45, midZ);
-      strWall.rotation.x = slopeAng;
-      const strRail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.10, strLen + 0.12), mats.agedBrass);
-      strRail.position.set(innerStrX, midY + 1.02, midZ);
-      strRail.rotation.x = slopeAng;
-      hotelInteriorGroup.add(strWall, strRail);
+      // Open sloped steel stringers, wrought-iron balusters & brass handrails on both inner and outer stair sides
+      addSlopedStairRailing(innerStrX, BALCONY_Y, zLow, innerStrX, MONO_FLOOR_Y, zHigh, {
+        stringerMat: mats.rustedIron,
+      });
+      addSlopedStairRailing(outerRailX, BALCONY_Y, zLow, outerRailX, MONO_FLOOR_Y, zHigh, {
+        stringerMat: mats.rustedIron,
+      });
       colliders.push(
         localBoxToWorldAABB(cx, cz, 0, innerStrX, (zMin + zMax) * 0.5, 0.18, 4.4, MONO_FLOOR_Y + 1.4, BALCONY_Y - 0.2),
         localBoxToWorldAABB(cx, cz, 0, outerGuardX, sgn < 0 ? 10.2 : -10.2, 0.18, 5.7, MONO_FLOOR_Y + 2.0, BALCONY_Y - 0.2)
@@ -1062,12 +1196,25 @@ export function createUnionStationGenerator(
       gantry.position.set(stairMidX, BALCONY_Y + 3.4, zLow);
       hotelInteriorGroup.add(gantry);
 
-      // Under-landing closure at z = ±7.2 so balcony walkers cannot slip under low underside
-      const underWall = new THREE.Mesh(new THREE.BoxGeometry(3.5, 4.8, 0.24), mats.limestone);
-      underWall.position.set(sgn < 0 ? -22.65 : 22.65, BALCONY_Y + 2.4, zHigh);
-      hotelInteriorGroup.add(underWall);
+      // Open balcony-level guard railing + slim riveted cast-iron support columns under y = 11.6 landing (replaces solid 4.8m wall)
+      addOpenRailing(xMin - 0.1, zHigh, xMax + 0.1, zHigh, BALCONY_Y);
+      const colH = MONO_FLOOR_Y - 0.36 - BALCONY_Y;
+      for (const [colX, colZ] of [
+        [sgn < 0 ? -21.05 : 21.05, zHigh],
+        [sgn < 0 ? -24.25 : 24.25, zHigh],
+        [sgn < 0 ? -18.62 : 18.62, sgn < 0 ? 4.75 : -4.75],
+      ] as Array<[number, number]>) {
+        const sCol = new THREE.Mesh(new THREE.BoxGeometry(0.22, colH, 0.22), mats.monorailSteel);
+        sCol.position.set(colX, BALCONY_Y + colH * 0.5, colZ);
+        const sBase = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.32), mats.agedBrass);
+        sBase.position.set(colX, BALCONY_Y + 0.09, colZ);
+        const sCap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.32), mats.agedBrass);
+        sCap.position.set(colX, MONO_FLOOR_Y - 0.44, colZ);
+        hotelInteriorGroup.add(sCol, sBase, sCap);
+      }
       colliders.push(
-        localBoxToWorldAABB(cx, cz, 0, sgn < 0 ? -22.65 : 22.65, zHigh, 1.75, 0.22, MONO_FLOOR_Y - 1.2, BALCONY_Y - 0.2)
+        localBoxToWorldAABB(cx, cz, 0, sgn < 0 ? -22.65 : 22.65, zHigh, 1.75, 0.22, MONO_FLOOR_Y - 1.2, BALCONY_Y - 0.2),
+        localBoxToWorldAABB(cx, cz, 0, sgn < 0 ? -18.62 : 18.62, sgn < 0 ? 4.75 : -4.75, 0.20, 0.20, MONO_FLOOR_Y - 0.36, BALCONY_Y - 0.15)
       );
 
       // Upper Landing Deck at y = 11.6 + seamless triangular prism apron connecting flush to rotated Open Monorail Platform (v = ±7.50)
@@ -1112,7 +1259,7 @@ export function createUnionStationGenerator(
         y: MONO_FLOOR_Y,
       });
 
-      // Top landing guard balustrades sealing all exposed perimeter edges except stair & platform throat
+      // Top landing open guard balustrades sealing all exposed perimeter edges except stair & platform throat
       const railConfigs: Array<[number, number, number, number]> =
         sgn < 0
           ? [
@@ -1127,13 +1274,9 @@ export function createUnionStationGenerator(
         const span = Math.abs(rx1 - rx0);
         const mx = (rx0 + rx1) * 0.5;
         const mz = (rz0 + rz1) * 0.5;
-        const rPost = new THREE.Mesh(new THREE.BoxGeometry(span, 1.04, 0.14), mats.rustedIron);
-        rPost.position.set(mx, MONO_FLOOR_Y + 0.52, mz);
-        const rCap = new THREE.Mesh(new THREE.BoxGeometry(span + 0.08, 0.10, 0.22), mats.agedBrass);
-        rCap.position.set(mx, MONO_FLOOR_Y + 1.09, mz);
-        hotelInteriorGroup.add(rPost, rCap);
+        addOpenRailing(rx0, rz0, rx1, rz1, MONO_FLOOR_Y);
         colliders.push(
-          localBoxToWorldAABB(cx, cz, 0, mx, mz, span * 0.5, 0.18, MONO_FLOOR_Y + 1.6, MONO_FLOOR_Y - 0.15)
+          localBoxToWorldAABB(cx, cz, 0, mx, mz, span * 0.5 + 0.08, 0.18, MONO_FLOOR_Y + 1.6, MONO_FLOOR_Y - 0.15)
         );
       }
     }
@@ -1156,13 +1299,7 @@ export function createUnionStationGenerator(
       const pitMidZ = (sw.minZ + sw.maxZ) * 0.5;
       const pitD = sw.maxZ - sw.minZ;
       for (const rz of [sw.minZ - 0.12, sw.maxZ + 0.12]) {
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(pitW + 0.3, 0.24, 0.24), mats.limestone);
-        curb.position.set(pitMidX, GALLERY_Y + 0.12, rz);
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(pitW + 0.2, 1.0, 0.14), mats.rustedIron);
-        rail.position.set(pitMidX, GALLERY_Y + 0.72, rz);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(pitW + 0.26, 0.1, 0.24), mats.agedBrass);
-        cap.position.set(pitMidX, GALLERY_Y + 1.27, rz);
-        hotelInteriorGroup.add(curb, rail, cap);
+        addOpenRailing(sw.minX - 0.12, rz, sw.maxX + 0.12, rz, GALLERY_Y);
         colliders.push(
           localBoxToWorldAABB(cx, cz, 0, pitMidX, rz, pitW * 0.5 + 0.2, 0.22, 2.2, -0.5)
         );
@@ -1180,13 +1317,7 @@ export function createUnionStationGenerator(
         );
       }
       const endEdgeX = sw.endX + (sw.endX < sw.topX ? -0.12 : 0.12);
-      const eCurb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, pitD + 0.44), mats.limestone);
-      eCurb.position.set(endEdgeX, GALLERY_Y + 0.12, pitMidZ);
-      const eRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, pitD + 0.38), mats.rustedIron);
-      eRail.position.set(endEdgeX, GALLERY_Y + 0.72, pitMidZ);
-      const eCap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, pitD + 0.44), mats.agedBrass);
-      eCap.position.set(endEdgeX, GALLERY_Y + 1.27, pitMidZ);
-      hotelInteriorGroup.add(eCurb, eRail, eCap);
+      addOpenRailing(endEdgeX, sw.minZ - 0.12, endEdgeX, sw.maxZ + 0.12, GALLERY_Y);
       colliders.push(
         localBoxToWorldAABB(cx, cz, 0, endEdgeX, pitMidZ, 0.22, pitD * 0.5 + 0.24, 2.2, -0.5)
       );
@@ -1248,15 +1379,15 @@ export function createUnionStationGenerator(
       const cap = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.65, 1.18), mats.agedBrass);
       cap.position.set(kx, NAVE_CEIL_Y - 0.325, kz);
       hotelInteriorGroup.add(base, shaft, cap);
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, kx, kz, 0.58, 0.58, NAVE_CEIL_Y, -0.5));
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, kx, kz, 0.58, 0.58, NAVE_CEIL_Y, GALLERY_Y - 0.15));
       pushStaticBoxCaster(interiorCasters, cx, cz, 0, kx, NAVE_CEIL_Y * 0.5, kz, 0.96, NAVE_CEIL_Y, 0.96);
     };
-    // Shift corner columns clear of the NW/SE open monorail platforms & portals
+    // Shift corner columns clear of the NW/SE open monorail platforms & portals (u = ∓19.59, v = ±5.16) and the z = ±[19.2..23.4] vault stairwells
     for (const [kx, kz] of [
       [-10.2, -17.5],
       [-10.2, -9.5],
-      [-10.2, 22.2],
-      [10.2, -22.2],
+      [-10.2, 17.5],
+      [10.2, -17.5],
       [10.2, 9.5],
       [10.2, 17.5],
     ]) {
@@ -1493,17 +1624,7 @@ export function createUnionStationGenerator(
         const len = Math.hypot(u1 - u0, rv1 - rv0);
         const mu = (u0 + u1) * 0.5;
         const mv = (rv0 + rv1) * 0.5;
-        const rPost = new THREE.Mesh(
-          new THREE.BoxGeometry(alongU ? len : 0.14, 1.04, alongU ? 0.14 : len),
-          mats.rustedIron
-        );
-        rPost.position.set(mu, MONO_FLOOR_Y + 0.52, mv);
-        const rCap = new THREE.Mesh(
-          new THREE.BoxGeometry(alongU ? len + 0.08 : 0.22, 0.10, alongU ? 0.22 : len + 0.08),
-          mats.agedBrass
-        );
-        rCap.position.set(mu, MONO_FLOOR_Y + 1.09, mv);
-        monoPlatGroup.add(rPost, rCap);
+        addOpenRailing(u0, rv0, u1, rv1, MONO_FLOOR_Y, { parent: monoRailingGroup });
         colliders.push(
           localRotatedBoxToWorldOBB(
             cx,
@@ -1511,8 +1632,8 @@ export function createUnionStationGenerator(
             MONO_ROT_Y,
             mu,
             mv,
-            Math.max(0.18, alongU ? len * 0.5 : 0.18),
-            Math.max(0.18, alongU ? 0.18 : len * 0.5),
+            Math.max(0.18, alongU ? len * 0.5 + 0.08 : 0.18),
+            Math.max(0.18, alongU ? 0.18 : len * 0.5 + 0.08),
             MONO_FLOOR_Y + 1.6,
             MONO_FLOOR_Y - 0.15
           )
@@ -1718,6 +1839,17 @@ export function createUnionStationGenerator(
     artifacts.push(builtGalleryArt.artifact);
     colliders.push(localBoxToWorldAABB(cx, cz, 0, 5.2, 0.0, 0.45, 0.45, 1.5, -0.5));
     pushStaticPrismCaster(interiorCasters, pedestalOccluder, cx, cz, 0, 5.2, GALLERY_Y + 0.43, 0.0);
+
+    // Bake open Beaux-Arts gallery, balcony, stair, and monorail platform railings cleanly
+    const bakedRailParts: BakedStaticPart[] = bakeGroupToParts(railingProtoGroup, regGeo);
+    for (let i = 0; i < bakedRailParts.length; i++) {
+      const p = bakedRailParts[i];
+      const m = new THREE.Mesh(p.geo, p.mat);
+      m.renderOrder = p.renderOrder;
+      m.receiveShadow = p.receiveShadow;
+      hotelInteriorGroup.add(m);
+    }
+    for (let i = 0; i < railingTmpGeos.length; i++) railingTmpGeos[i].dispose();
 
     // Build interior occluders, chandelier spotlights, and baked directional shadow meshes
     const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
