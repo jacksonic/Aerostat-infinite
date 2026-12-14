@@ -224,7 +224,7 @@ export interface ExplorerTelemetry {
   totalSeenInWorld: number;
   flashlightOn: boolean;
   shadowVolumesOn: boolean;
-  cargoShipsVisible: boolean;
+  waterEffectsOn: boolean;
   fps: number;
   renderCalls: number;
   renderTriangles: number;

@@ -220,7 +220,7 @@ export class ExplorationEngine {
     isUnderground: false,
   };
   private shadowVolumesOn = true;
-  private cargoShipsVisible = true;
+  private waterEffectsOn = true;
   private smoothedFps = 60;
   private lastRenderCalls = 0;
   private lastRenderTriangles = 0;
@@ -656,8 +656,8 @@ export class ExplorationEngine {
       this.toggleFlashlight();
     } else if (e.code === 'KeyV') {
       this.toggleShadowVolumes();
-    } else if (e.code === 'KeyC') {
-      this.toggleCargoShipsVisible();
+    } else if (e.code === 'KeyO') {
+      this.toggleWaterEffects();
     } else if (e.code === 'KeyB') {
       this.toggleBoardLowAirship();
     } else if (e.code === 'KeyE') {
@@ -727,12 +727,13 @@ export class ExplorationEngine {
     return this.shadowVolumesOn;
   }
 
-  public toggleCargoShipsVisible(): boolean {
-    this.cargoShipsVisible = !this.cargoShipsVisible;
-    this.city.setCargoShipsVisible(this.cargoShipsVisible);
+  public toggleWaterEffects(): boolean {
+    this.waterEffectsOn = !this.waterEffectsOn;
+    this.mats.setWaterEffectsEnabled(this.waterEffectsOn);
+    this.city.setWaterEffectsEnabled(this.waterEffectsOn);
     this.audio.playFlashlightClick();
     this.emitTelemetryNow();
-    return this.cargoShipsVisible;
+    return this.waterEffectsOn;
   }
 
   public setAtmospherePreset(preset: AtmospherePreset): void {
@@ -746,7 +747,7 @@ export class ExplorationEngine {
     this.city.dispose();
 
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
-    this.city.setCargoShipsVisible(this.cargoShipsVisible);
+    this.city.setWaterEffectsEnabled(this.waterEffectsOn);
     this.scene.add(this.city.rootGroup);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
 
@@ -1428,7 +1429,7 @@ export class ExplorationEngine {
       totalSeenInWorld: this.city.getAllArtifacts().length,
       flashlightOn: this.flashlightOn,
       shadowVolumesOn: this.shadowVolumesOn,
-      cargoShipsVisible: this.cargoShipsVisible,
+      waterEffectsOn: this.waterEffectsOn,
       fps: Math.round(this.smoothedFps),
       renderCalls: this.lastRenderCalls,
       renderTriangles: this.lastRenderTriangles,

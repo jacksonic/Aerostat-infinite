@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Anchor,
   BookOpen,
   Building2,
   ChevronDown,
@@ -15,6 +14,7 @@ import {
   TrainFront,
   Volume2,
   VolumeX,
+  Waves,
 } from 'lucide-react';
 import { AtmospherePreset, ExplorerTelemetry } from '../types/world';
 import { TouchControls } from './TouchControls';
@@ -30,7 +30,7 @@ interface ExplorerHudProps {
   onToggleTouchControls: () => void;
   onToggleFlashlight: () => void;
   onToggleShadowVolumes: () => void;
-  onToggleCargoShips: () => void;
+  onToggleWaterEffects: () => void;
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
   onOpenArchive: () => void;
@@ -55,7 +55,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleTouchControls,
   onToggleFlashlight,
   onToggleShadowVolumes,
-  onToggleCargoShips,
+  onToggleWaterEffects,
   onToggleMute,
   onChangePreset,
   onOpenArchive,
@@ -98,10 +98,10 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span>{telemetry.renderCalls} calls</span>
           <span aria-hidden="true">·</span>
           <span>{triLabel}</span>
-          {!telemetry.cargoShipsVisible && (
+          {!telemetry.waterEffectsOn && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-[#C89B54]">Cargo Ships Hidden</span>
+              <span className="text-[#C89B54]">Water FX Off</span>
             </>
           )}
         </div>
@@ -216,24 +216,24 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             <span>{isTouchDevice ? 'Shadows' : 'Shadow Volumes (V)'}</span>
           </button>
 
-          {/* Cargo Ship Rendering Toggle */}
+          {/* Water Effects Toggle */}
           <button
             type="button"
-            onClick={onToggleCargoShips}
-            aria-pressed={telemetry.cargoShipsVisible}
-            title="Toggle harbor cargo ship geometry & shadow rendering (C)"
+            onClick={onToggleWaterEffects}
+            aria-pressed={telemetry.waterEffectsOn}
+            title="Toggle ocean wave mesh, reflections, foam & fountain water effects (O)"
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              telemetry.cargoShipsVisible
+              telemetry.waterEffectsOn
                 ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
                 : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
             }`}
           >
-            <Anchor
+            <Waves
               className={`w-3.5 h-3.5 ${
-                telemetry.cargoShipsVisible ? 'text-[#C89B54]' : 'text-[#9A9284]'
+                telemetry.waterEffectsOn ? 'text-[#C89B54]' : 'text-[#9A9284]'
               }`}
             />
-            <span>{isTouchDevice ? 'Cargo Ships' : 'Cargo Ships (C)'}</span>
+            <span>{isTouchDevice ? 'Water FX' : 'Water FX (O)'}</span>
           </button>
 
           {/* Audio Toggle */}

@@ -56,6 +56,7 @@ export interface MaterialLibrary {
   fountainWater: THREE.MeshPhysicalMaterial;
   fountainJet: THREE.MeshStandardMaterial;
   oceanWater: THREE.MeshPhysicalMaterial;
+  oceanWaterFlat: THREE.MeshLambertMaterial;
   romanTravertine: THREE.MeshStandardMaterial;
   gardenGrass: THREE.MeshStandardMaterial;
   cypressFoliage: THREE.MeshStandardMaterial;
@@ -67,6 +68,7 @@ export interface MaterialLibrary {
   shipHullRed: THREE.MeshStandardMaterial;
   shipHullPaints: THREE.MeshStandardMaterial[];
   shipSteelDeck: THREE.MeshStandardMaterial;
+  setWaterEffectsEnabled: (enabled: boolean) => void;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
@@ -3057,6 +3059,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   regTex(fountainWaterBump);
 
   const fountainTimeUniform = { value: 0 };
+  const waterFxEnabledUniform = { value: 1.0 };
   const fountainWater = regMat(
     new THREE.MeshPhysicalMaterial({
       color: 0x15444d,
@@ -3073,6 +3076,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   );
   fountainWater.onBeforeCompile = (shader) => {
     shader.uniforms.uFountainTime = fountainTimeUniform;
+    shader.uniforms.uWaterFxEnabled = waterFxEnabledUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -3089,17 +3093,20 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         '#include <common>',
         `#include <common>
         uniform float uFountainTime;
+        uniform float uWaterFxEnabled;
         varying vec2 vPoolUv;`
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        float poolR = length(vPoolUv - vec2(0.5)) * 2.0;
-        float rippleA = sin(poolR * 38.0 - uFountainTime * 5.2);
-        float rippleB = sin(poolR * 62.0 - uFountainTime * 7.6 + 1.4);
-        float crest = smoothstep(0.45, 0.98, rippleA * 0.55 + rippleB * 0.45);
-        float splashRing = exp(-pow((poolR - 0.42) * 8.0, 2.0)) * 0.65 + exp(-pow((poolR - 0.68) * 7.0, 2.0)) * 0.55;
-        totalEmissiveRadiance += vec3(0.14, 0.34, 0.38) * (crest * 0.55 + splashRing * (0.45 + 0.35 * crest));`
+        if (uWaterFxEnabled > 0.5) {
+          float poolR = length(vPoolUv - vec2(0.5)) * 2.0;
+          float rippleA = sin(poolR * 38.0 - uFountainTime * 5.2);
+          float rippleB = sin(poolR * 62.0 - uFountainTime * 7.6 + 1.4);
+          float crest = smoothstep(0.45, 0.98, rippleA * 0.55 + rippleB * 0.45);
+          float splashRing = exp(-pow((poolR - 0.42) * 8.0, 2.0)) * 0.65 + exp(-pow((poolR - 0.68) * 7.0, 2.0)) * 0.55;
+          totalEmissiveRadiance += vec3(0.14, 0.34, 0.38) * (crest * 0.55 + splashRing * (0.45 + 0.35 * crest));
+        }`
       );
   };
 
@@ -3253,7 +3260,28 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       );
   };
 
+  // Ultra-lightweight flat ocean fallback (no waves, no clearcoat, no bumpMap, no PMREM/glint shader)
+  const oceanWaterFlat = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0x071a28,
+      emissive: 0x051420,
+      emissiveIntensity: 0.48,
+    })
+  );
+
+  let waterEffectsEnabled = true;
+
+  const setWaterEffectsEnabled = (enabled: boolean): void => {
+    waterEffectsEnabled = enabled;
+    waterFxEnabledUniform.value = enabled ? 1.0 : 0.0;
+    fountainWater.bumpScale = enabled ? 1.45 : 0;
+    fountainWater.clearcoat = enabled ? 1.0 : 0;
+    fountainWater.envMapIntensity = enabled ? 1.5 : 0;
+    fountainJet.visible = enabled;
+  };
+
   const updateFountainWater = (elapsed: number): void => {
+    if (!waterEffectsEnabled) return;
     fountainTimeUniform.value = elapsed;
     fountainWaterBump.offset.set(
       Math.sin(elapsed * 0.28) * 0.08,
@@ -3263,6 +3291,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   };
 
   const updateOceanWater = (elapsed: number): void => {
+    if (!waterEffectsEnabled) return;
     oceanTimeUniform.value = elapsed;
     oceanBumpTex.offset.set(
       (elapsed * 0.012) % 1,
@@ -4197,6 +4226,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     subwayWindowLit,
     gravelBallast,
     oceanWater,
+    oceanWaterFlat,
   ]);
   for (let i = 0; i < materials.length; i++) {
     const m = materials[i];
@@ -4261,6 +4291,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     fountainWater,
     fountainJet,
     oceanWater,
+    oceanWaterFlat,
     romanTravertine,
     gardenGrass,
     cypressFoliage,
@@ -4272,6 +4303,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     shipHullRed,
     shipHullPaints,
     shipSteelDeck,
+    setWaterEffectsEnabled,
     updateFountainWater,
     updateOceanWater,
     updateDistanceFade,

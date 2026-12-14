@@ -87,6 +87,7 @@ export interface CityGenerator {
   ) => { position: THREE.Vector3; yaw: number } | null;
   setCargoShipsVisible: (visible: boolean) => void;
   areCargoShipsVisible: () => boolean;
+  setWaterEffectsEnabled: (enabled: boolean) => void;
   dispose: () => void;
 }
 
@@ -1258,6 +1259,10 @@ export function createCityGenerator(
 
   const areCargoShipsVisible = (): boolean => cargoShipsVisible;
 
+  const setWaterEffectsEnabled = (enabled: boolean): void => {
+    titanicHarbor.setWaterEffectsEnabled(enabled);
+  };
+
   return {
     rootGroup,
     shadowVolumeRoot,
@@ -1288,6 +1293,7 @@ export function createCityGenerator(
     findNearestSubwayEntrance,
     setCargoShipsVisible,
     areCargoShipsVisible,
+    setWaterEffectsEnabled,
     dispose: () => {
       for (const rec of activeBlocks.values()) {
         disposeBlockRecord(rec);

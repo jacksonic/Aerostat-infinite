@@ -69,6 +69,7 @@ export interface TitanicHarborSystem {
   isNearHarbor: () => boolean;
   isInteriorVisible: () => boolean;
   getGroundHeightAt: (x: number, z: number, currentFootY?: number) => number | null;
+  setWaterEffectsEnabled: (enabled: boolean) => void;
   update: (playerPos: THREE.Vector3, shadowVolumesEnabled: boolean, elapsed?: number) => void;
   dispose: () => void;
 }
@@ -1622,6 +1623,15 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   oceanMesh.receiveShadow = false;
   oceanMesh.frustumCulled = false;
   rootGroup.add(oceanMesh);
+
+  const flatOceanGeo = regGeo(new THREE.PlaneGeometry(1750, 960, 1, 1));
+  flatOceanGeo.rotateX(-Math.PI / 2);
+  const flatOceanMesh = new THREE.Mesh(flatOceanGeo, mats.oceanWaterFlat);
+  flatOceanMesh.position.set(0, WATER_LEVEL_Y, SEAWALL_Z + 478);
+  flatOceanMesh.receiveShadow = false;
+  flatOceanMesh.frustumCulled = false;
+  flatOceanMesh.visible = false;
+  rootGroup.add(flatOceanMesh);
 
   // =========================================================================
   // 2. PIER 54 OCEAN LINER FINGER PIER (x = 4..22, z = 105..398)
@@ -6205,6 +6215,11 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   let lastPowerSignature = -1;
 
+  const setWaterEffectsEnabled = (enabled: boolean): void => {
+    oceanMesh.visible = enabled;
+    flatOceanMesh.visible = !enabled;
+  };
+
   const update = (
     playerPos: THREE.Vector3,
     shadowVolumesEnabled: boolean,
@@ -6212,6 +6227,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   ): void => {
     const snappedX = Math.round(playerPos.x / 50) * 50;
     oceanMesh.position.x = snappedX;
+    flatOceanMesh.position.x = snappedX;
 
     const nearHarbor = playerPos.y > -2.5 && playerPos.z > -165;
     rootGroup.visible = nearHarbor;
@@ -6296,6 +6312,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     isNearHarbor: () => rootGroup.visible,
     isInteriorVisible: () => interiorVisible,
     getGroundHeightAt,
+    setWaterEffectsEnabled,
     update,
     dispose: () => {
       geos.forEach((g) => g.dispose());
