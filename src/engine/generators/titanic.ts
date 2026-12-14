@@ -71,6 +71,7 @@ export interface TitanicHarborSystem {
   isInteriorVisible: () => boolean;
   getGroundHeightAt: (x: number, z: number, currentFootY?: number) => number | null;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
+  setSpecularEnabled: (enabled: boolean) => void;
   update: (playerPos: THREE.Vector3, shadowVolumesEnabled: boolean, elapsed?: number) => void;
   dispose: () => void;
 }
@@ -6219,15 +6220,31 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   let lastPowerSignature = -1;
 
-  const setWaterShaderMode = (mode: WaterShaderMode): void => {
-    if (mode === 'flat') {
+  let currentWaterMode: WaterShaderMode = 'waves';
+  let specularLightingEnabled = true;
+
+  const applyOceanMaterial = (): void => {
+    if (currentWaterMode === 'flat') {
       oceanMesh.visible = false;
       flatOceanMesh.visible = true;
     } else {
-      oceanMesh.material = mode === 'specular' ? mats.oceanWaterSpecular : mats.oceanWater;
+      oceanMesh.material =
+        currentWaterMode === 'specular' && specularLightingEnabled
+          ? mats.oceanWaterSpecular
+          : mats.oceanWater;
       oceanMesh.visible = true;
       flatOceanMesh.visible = false;
     }
+  };
+
+  const setWaterShaderMode = (mode: WaterShaderMode): void => {
+    currentWaterMode = mode;
+    applyOceanMaterial();
+  };
+
+  const setSpecularEnabled = (enabled: boolean): void => {
+    specularLightingEnabled = enabled;
+    applyOceanMaterial();
   };
 
   const update = (
@@ -6323,6 +6340,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     isInteriorVisible: () => interiorVisible,
     getGroundHeightAt,
     setWaterShaderMode,
+    setSpecularEnabled,
     update,
     dispose: () => {
       geos.forEach((g) => g.dispose());

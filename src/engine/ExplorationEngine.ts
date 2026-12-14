@@ -14,6 +14,7 @@ import { formatStreetAddress, getCompassBearing } from '../utils/prng';
 import { AtmosphericAudioEngine } from './audioEngine';
 import { CityGenerator, GRID_STEP, createCityGenerator } from './cityGenerator';
 import { MaterialLibrary, createMaterialLibrary } from './materials';
+import { PerformanceMonitor } from './performanceMonitor';
 import { DIAG_TRACK_V } from './generators/shared';
 import {
   RideableTrainState,
@@ -224,7 +225,7 @@ export class ExplorationEngine {
   };
   private shadowVolumesOn = true;
   private waterShaderMode: WaterShaderMode = 'waves';
-  private smoothedFps = 60;
+  private perfMonitor = new PerformanceMonitor();
   private lastRenderCalls = 0;
   private lastRenderTriangles = 0;
   private isExploring = false;
@@ -462,6 +463,9 @@ export class ExplorationEngine {
     this.raycaster.layers.set(1);
     this.raycaster.far = 7.5;
 
+    // Ensure every PBR material across city, harbor, airships, and trains shares the global specular toggle
+    this.mats.applySpecularControlToObject(this.scene);
+
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -469,6 +473,13 @@ export class ExplorationEngine {
     this.bindEvents();
     this.startLoop();
   }
+
+  private onVisibilityChange = (): void => {
+    if (!document.hidden) {
+      this.clock.getDelta();
+      this.perfMonitor.resetWarmup();
+    }
+  };
 
   private bindEvents(): void {
     const canvas = this.renderer.domElement;
@@ -478,6 +489,7 @@ export class ExplorationEngine {
     window.addEventListener('keyup', this.onKeyUp);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('pointerlockerror', this.onPointerLockError);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
 
     canvas.addEventListener('mousedown', this.onCanvasMouseDown);
     window.addEventListener('mousemove', this.onWindowMouseMove);
@@ -754,6 +766,15 @@ export class ExplorationEngine {
     return this.waterShaderMode;
   }
 
+  private applySpecularLightingState(enabled: boolean): void {
+    this.mats.setSpecularEnabled(enabled);
+    this.city.setSpecularEnabled(enabled);
+    if (!enabled) {
+      this.scene.environmentIntensity = 0;
+    }
+    this.emitTelemetryNow();
+  }
+
   public setAtmospherePreset(preset: AtmospherePreset): void {
     this.currentPreset = preset;
   }
@@ -766,6 +787,7 @@ export class ExplorationEngine {
 
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setWaterShaderMode(this.waterShaderMode);
+    this.city.setSpecularEnabled(this.perfMonitor.isSpecularEnabled());
     this.scene.add(this.city.rootGroup);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
 
@@ -782,6 +804,8 @@ export class ExplorationEngine {
     this.discoveredIds.clear();
 
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    this.mats.applySpecularControlToObject(this.city.rootGroup);
+    this.perfMonitor.resetWarmup();
     this.emitTelemetryNow();
   }
 
@@ -1470,9 +1494,12 @@ export class ExplorationEngine {
       lambda,
       delta
     );
+    const targetEnvIntensity = this.perfMonitor.isSpecularEnabled()
+      ? envFloor + (0.20 - envFloor) * exteriorLightScale
+      : 0;
     this.scene.environmentIntensity = THREE.MathUtils.damp(
       this.scene.environmentIntensity,
-      envFloor + (0.20 - envFloor) * exteriorLightScale,
+      targetEnvIntensity,
       lambda,
       delta
     );
@@ -1668,7 +1695,9 @@ export class ExplorationEngine {
       flashlightOn: this.flashlightOn,
       shadowVolumesOn: this.shadowVolumesOn,
       waterShaderMode: this.waterShaderMode,
-      fps: Math.round(this.smoothedFps),
+      specularEnabled: this.perfMonitor.isSpecularEnabled(),
+      fps: Math.round(this.perfMonitor.getFps()),
+      frameTimeMs: this.perfMonitor.getFrameTimeMs(),
       renderCalls: this.lastRenderCalls,
       renderTriangles: this.lastRenderTriangles,
       ridingAirship: this.ridingAirship,
@@ -1681,8 +1710,9 @@ export class ExplorationEngine {
     if (this.disposed) return;
 
     const rawDelta = this.clock.getDelta();
-    if (rawDelta > 0.0005 && rawDelta < 0.5) {
-      this.smoothedFps = this.smoothedFps * 0.9 + (1 / rawDelta) * 0.1;
+    const perf = this.perfMonitor.sample(rawDelta);
+    if (perf.specularChanged) {
+      this.applySpecularLightingState(perf.specularEnabled);
     }
     const delta = Math.min(rawDelta, 0.08);
     const elapsed = this.clock.getElapsedTime();
@@ -2351,6 +2381,7 @@ export class ExplorationEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('pointerlockerror', this.onPointerLockError);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
 
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('mousedown', this.onCanvasMouseDown);

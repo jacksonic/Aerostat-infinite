@@ -99,11 +99,25 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           </span>
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] text-[#9A9284] font-mono-tabular drop-shadow">
-          <span>{telemetry.fps} FPS</span>
+          <span
+            className={
+              telemetry.fps < 30
+                ? 'text-[#D96B52]'
+                : telemetry.fps > 50
+                  ? 'text-[#A8C99A]'
+                  : 'text-[#C89B54]'
+            }
+          >
+            {telemetry.fps} FPS ({telemetry.frameTimeMs.toFixed(1)}ms)
+          </span>
           <span aria-hidden="true">·</span>
           <span>{telemetry.renderCalls} calls</span>
           <span aria-hidden="true">·</span>
           <span>{triLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span className={!telemetry.specularEnabled ? 'text-[#D96B52]' : undefined}>
+            Specular: {telemetry.specularEnabled ? 'On' : 'Off (Auto)'}
+          </span>
           <span aria-hidden="true">·</span>
           <span className={telemetry.waterShaderMode !== 'waves' ? 'text-[#C89B54]' : undefined}>
             Water: {waterModeLabel}

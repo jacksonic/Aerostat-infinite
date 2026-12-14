@@ -238,7 +238,9 @@ export interface ExplorerTelemetry {
   flashlightOn: boolean;
   shadowVolumesOn: boolean;
   waterShaderMode: WaterShaderMode;
+  specularEnabled: boolean;
   fps: number;
+  frameTimeMs: number;
   renderCalls: number;
   renderTriangles: number;
   ridingAirship: boolean;

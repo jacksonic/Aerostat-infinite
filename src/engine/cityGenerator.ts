@@ -95,6 +95,7 @@ export interface CityGenerator {
   setCargoShipsVisible: (visible: boolean) => void;
   areCargoShipsVisible: () => boolean;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
+  setSpecularEnabled: (enabled: boolean) => void;
   dispose: () => void;
 }
 
@@ -458,6 +459,7 @@ export function createCityGenerator(
         needed.add(key);
         if (!activeBlocks.has(key)) {
           const rec = createBlock(bx, bz);
+          mats.applySpecularControlToObject(rec.group);
           activeBlocks.set(key, rec);
           rootGroup.add(rec.group);
           changed = true;
@@ -1361,6 +1363,10 @@ export function createCityGenerator(
     titanicHarbor.setWaterShaderMode(mode);
   };
 
+  const setSpecularEnabled = (enabled: boolean): void => {
+    titanicHarbor.setSpecularEnabled(enabled);
+  };
+
   return {
     rootGroup,
     shadowVolumeRoot,
@@ -1392,6 +1398,7 @@ export function createCityGenerator(
     setCargoShipsVisible,
     areCargoShipsVisible,
     setWaterShaderMode,
+    setSpecularEnabled,
     dispose: () => {
       for (const rec of activeBlocks.values()) {
         disposeBlockRecord(rec);
