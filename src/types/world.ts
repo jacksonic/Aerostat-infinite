@@ -214,6 +214,8 @@ export interface CityBlockRecord {
   lightAnchors: LightAnchor[];
 }
 
+export type WaterShaderMode = 'waves' | 'specular' | 'flat';
+
 export interface ExplorerTelemetry {
   intersection: string;
   districtLabel: string;
@@ -224,7 +226,7 @@ export interface ExplorerTelemetry {
   totalSeenInWorld: number;
   flashlightOn: boolean;
   shadowVolumesOn: boolean;
-  waterEffectsOn: boolean;
+  waterShaderMode: WaterShaderMode;
   fps: number;
   renderCalls: number;
   renderTriangles: number;

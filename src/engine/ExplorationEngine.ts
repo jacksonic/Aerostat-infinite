@@ -7,6 +7,7 @@ import {
   ExplorerTelemetry,
   LightAnchor,
   StaticCarHeadlightRig,
+  WaterShaderMode,
   WorldArtifact,
 } from '../types/world';
 import { formatStreetAddress, getCompassBearing } from '../utils/prng';
@@ -220,7 +221,7 @@ export class ExplorationEngine {
     isUnderground: false,
   };
   private shadowVolumesOn = true;
-  private waterEffectsOn = true;
+  private waterShaderMode: WaterShaderMode = 'waves';
   private smoothedFps = 60;
   private lastRenderCalls = 0;
   private lastRenderTriangles = 0;
@@ -657,7 +658,7 @@ export class ExplorationEngine {
     } else if (e.code === 'KeyV') {
       this.toggleShadowVolumes();
     } else if (e.code === 'KeyO') {
-      this.toggleWaterEffects();
+      this.cycleWaterShaderMode();
     } else if (e.code === 'KeyB') {
       this.toggleBoardLowAirship();
     } else if (e.code === 'KeyE') {
@@ -727,13 +728,15 @@ export class ExplorationEngine {
     return this.shadowVolumesOn;
   }
 
-  public toggleWaterEffects(): boolean {
-    this.waterEffectsOn = !this.waterEffectsOn;
-    this.mats.setWaterEffectsEnabled(this.waterEffectsOn);
-    this.city.setWaterEffectsEnabled(this.waterEffectsOn);
+  public cycleWaterShaderMode(): WaterShaderMode {
+    const order: WaterShaderMode[] = ['waves', 'specular', 'flat'];
+    const nextIdx = (order.indexOf(this.waterShaderMode) + 1) % order.length;
+    this.waterShaderMode = order[nextIdx];
+    this.mats.setWaterShaderMode(this.waterShaderMode);
+    this.city.setWaterShaderMode(this.waterShaderMode);
     this.audio.playFlashlightClick();
     this.emitTelemetryNow();
-    return this.waterEffectsOn;
+    return this.waterShaderMode;
   }
 
   public setAtmospherePreset(preset: AtmospherePreset): void {
@@ -747,7 +750,7 @@ export class ExplorationEngine {
     this.city.dispose();
 
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
-    this.city.setWaterEffectsEnabled(this.waterEffectsOn);
+    this.city.setWaterShaderMode(this.waterShaderMode);
     this.scene.add(this.city.rootGroup);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
 
@@ -1429,7 +1432,7 @@ export class ExplorationEngine {
       totalSeenInWorld: this.city.getAllArtifacts().length,
       flashlightOn: this.flashlightOn,
       shadowVolumesOn: this.shadowVolumesOn,
-      waterEffectsOn: this.waterEffectsOn,
+      waterShaderMode: this.waterShaderMode,
       fps: Math.round(this.smoothedFps),
       renderCalls: this.lastRenderCalls,
       renderTriangles: this.lastRenderTriangles,

@@ -8,6 +8,7 @@ import {
   StaticCarHeadlightRig,
   StaticOccluderRecord,
   SubwayStationZone,
+  WaterShaderMode,
   WorldArtifact,
 } from '../types/world';
 import { hashCoords, mulberry32 } from '../utils/prng';
@@ -87,7 +88,7 @@ export interface CityGenerator {
   ) => { position: THREE.Vector3; yaw: number } | null;
   setCargoShipsVisible: (visible: boolean) => void;
   areCargoShipsVisible: () => boolean;
-  setWaterEffectsEnabled: (enabled: boolean) => void;
+  setWaterShaderMode: (mode: WaterShaderMode) => void;
   dispose: () => void;
 }
 
@@ -1259,8 +1260,8 @@ export function createCityGenerator(
 
   const areCargoShipsVisible = (): boolean => cargoShipsVisible;
 
-  const setWaterEffectsEnabled = (enabled: boolean): void => {
-    titanicHarbor.setWaterEffectsEnabled(enabled);
+  const setWaterShaderMode = (mode: WaterShaderMode): void => {
+    titanicHarbor.setWaterShaderMode(mode);
   };
 
   return {
@@ -1293,7 +1294,7 @@ export function createCityGenerator(
     findNearestSubwayEntrance,
     setCargoShipsVisible,
     areCargoShipsVisible,
-    setWaterEffectsEnabled,
+    setWaterShaderMode,
     dispose: () => {
       for (const rec of activeBlocks.values()) {
         disposeBlockRecord(rec);

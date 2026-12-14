@@ -73,6 +73,12 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
     telemetry.renderTriangles >= 1000
       ? `${(telemetry.renderTriangles / 1000).toFixed(1)}k tris`
       : `${telemetry.renderTriangles} tris`;
+  const waterModeLabel =
+    telemetry.waterShaderMode === 'specular'
+      ? 'Specular'
+      : telemetry.waterShaderMode === 'flat'
+        ? 'Flat'
+        : 'Waves';
 
   return (
     <>
@@ -98,12 +104,10 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span>{telemetry.renderCalls} calls</span>
           <span aria-hidden="true">·</span>
           <span>{triLabel}</span>
-          {!telemetry.waterEffectsOn && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-[#C89B54]">Water FX Off</span>
-            </>
-          )}
+          <span aria-hidden="true">·</span>
+          <span className={telemetry.waterShaderMode !== 'waves' ? 'text-[#C89B54]' : undefined}>
+            Water: {waterModeLabel}
+          </span>
         </div>
       </div>
 
@@ -216,24 +220,25 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             <span>{isTouchDevice ? 'Shadows' : 'Shadow Volumes (V)'}</span>
           </button>
 
-          {/* Water Effects Toggle */}
+          {/* Water Shader Mode Cycler */}
           <button
             type="button"
             onClick={onToggleWaterEffects}
-            aria-pressed={telemetry.waterEffectsOn}
-            title="Toggle ocean wave mesh, reflections, foam & fountain water effects (O)"
+            title="Cycle water shader: Waves (diffuse) → Specular (moonlit) → Flat (O)"
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              telemetry.waterEffectsOn
-                ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
-                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+              telemetry.waterShaderMode === 'flat'
+                ? 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+                : 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
             }`}
           >
             <Waves
               className={`w-3.5 h-3.5 ${
-                telemetry.waterEffectsOn ? 'text-[#C89B54]' : 'text-[#9A9284]'
+                telemetry.waterShaderMode === 'flat' ? 'text-[#9A9284]' : 'text-[#C89B54]'
               }`}
             />
-            <span>{isTouchDevice ? 'Water FX' : 'Water FX (O)'}</span>
+            <span>
+              {isTouchDevice ? `Water: ${waterModeLabel}` : `Water: ${waterModeLabel} (O)`}
+            </span>
           </button>
 
           {/* Audio Toggle */}

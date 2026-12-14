@@ -6,6 +6,7 @@ import {
   HotelStairFlight,
   LightAnchor,
   StaticOccluderRecord,
+  WaterShaderMode,
 } from '../../types/world';
 import { MaterialLibrary } from '../materials';
 import {
@@ -69,7 +70,7 @@ export interface TitanicHarborSystem {
   isNearHarbor: () => boolean;
   isInteriorVisible: () => boolean;
   getGroundHeightAt: (x: number, z: number, currentFootY?: number) => number | null;
-  setWaterEffectsEnabled: (enabled: boolean) => void;
+  setWaterShaderMode: (mode: WaterShaderMode) => void;
   update: (playerPos: THREE.Vector3, shadowVolumesEnabled: boolean, elapsed?: number) => void;
   dispose: () => void;
 }
@@ -1618,7 +1619,10 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   // =========================================================================
   const oceanGeo = regGeo(new THREE.PlaneGeometry(1750, 960, 140, 88));
   oceanGeo.rotateX(-Math.PI / 2);
-  const oceanMesh = new THREE.Mesh(oceanGeo, mats.oceanWater);
+  const oceanMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.Material> = new THREE.Mesh(
+    oceanGeo,
+    mats.oceanWater
+  );
   oceanMesh.position.set(0, WATER_LEVEL_Y, SEAWALL_Z + 478);
   oceanMesh.receiveShadow = false;
   oceanMesh.frustumCulled = false;
@@ -6215,9 +6219,15 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   let lastPowerSignature = -1;
 
-  const setWaterEffectsEnabled = (enabled: boolean): void => {
-    oceanMesh.visible = enabled;
-    flatOceanMesh.visible = !enabled;
+  const setWaterShaderMode = (mode: WaterShaderMode): void => {
+    if (mode === 'flat') {
+      oceanMesh.visible = false;
+      flatOceanMesh.visible = true;
+    } else {
+      oceanMesh.material = mode === 'specular' ? mats.oceanWaterSpecular : mats.oceanWater;
+      oceanMesh.visible = true;
+      flatOceanMesh.visible = false;
+    }
   };
 
   const update = (
@@ -6312,7 +6322,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     isNearHarbor: () => rootGroup.visible,
     isInteriorVisible: () => interiorVisible,
     getGroundHeightAt,
-    setWaterEffectsEnabled,
+    setWaterShaderMode,
     update,
     dispose: () => {
       geos.forEach((g) => g.dispose());

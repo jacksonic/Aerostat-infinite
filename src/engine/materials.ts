@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WaterShaderMode } from '../types/world';
 
 export interface MaterialLibrary {
   limestone: THREE.MeshStandardMaterial;
@@ -56,6 +57,7 @@ export interface MaterialLibrary {
   fountainWater: THREE.MeshLambertMaterial;
   fountainJet: THREE.MeshStandardMaterial;
   oceanWater: THREE.MeshLambertMaterial;
+  oceanWaterSpecular: THREE.MeshPhysicalMaterial;
   oceanWaterFlat: THREE.MeshLambertMaterial;
   romanTravertine: THREE.MeshStandardMaterial;
   gardenGrass: THREE.MeshStandardMaterial;
@@ -68,7 +70,7 @@ export interface MaterialLibrary {
   shipHullRed: THREE.MeshStandardMaterial;
   shipHullPaints: THREE.MeshStandardMaterial[];
   shipSteelDeck: THREE.MeshStandardMaterial;
-  setWaterEffectsEnabled: (enabled: boolean) => void;
+  setWaterShaderMode: (mode: WaterShaderMode) => void;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
@@ -3247,6 +3249,84 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       .replace('#include <envmap_fragment>', '');
   };
 
+  // Full moonlit specular Atlantic Ocean surface (MeshPhysicalMaterial + clearcoat + moonlight glint)
+  const oceanWaterSpecular = regMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x071a28,
+      bumpMap: oceanBumpTex,
+      bumpScale: 2.1,
+      roughness: 0.13,
+      metalness: 0.14,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.75,
+      emissive: 0x051420,
+      emissiveIntensity: 0.52,
+    })
+  );
+  oceanWaterSpecular.customProgramCacheKey = () => 'atlanticOceanWaterSpecular';
+  oceanWaterSpecular.onBeforeCompile = (shader) => {
+    shader.uniforms.uOceanTime = oceanTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uOceanTime;
+        varying vec3 vOceanWorldPos;
+        varying float vOceanCrest;`
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+        vec3 wp0 = (modelMatrix * vec4(position, 1.0)).xyz;
+        float wallCalmN = smoothstep(104.5, 114.0, wp0.z);
+        float p1 = wp0.x * 0.14 + wp0.z * 0.21 - uOceanTime * 0.92;
+        float p2 = -wp0.x * 0.23 + wp0.z * 0.18 - uOceanTime * 1.18;
+        float p3 = wp0.x * 0.37 + wp0.z * 0.34 - uOceanTime * 1.55;
+        float dHx = wallCalmN * (0.095 * 0.14 * cos(p1) - 0.065 * 0.23 * cos(p2) + 0.032 * 0.37 * cos(p3));
+        float dHz = wallCalmN * (0.095 * 0.21 * cos(p1) + 0.065 * 0.18 * cos(p2) + 0.032 * 0.34 * cos(p3));
+        objectNormal = normalize(vec3(-dHx * 1.6, 1.0, -dHz * 1.6));`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec3 wpV = (modelMatrix * vec4(position, 1.0)).xyz;
+        float wallCalmV = smoothstep(104.5, 114.0, wpV.z);
+        float w1 = sin(wpV.x * 0.14 + wpV.z * 0.21 - uOceanTime * 0.92) * 0.095;
+        float w2 = sin(-wpV.x * 0.23 + wpV.z * 0.18 - uOceanTime * 1.18) * 0.065;
+        float w3 = sin(wpV.x * 0.37 + wpV.z * 0.34 - uOceanTime * 1.55) * 0.032;
+        float swell = (w1 + w2 + w3) * wallCalmV;
+        transformed.y += swell;
+        vOceanCrest = clamp((swell / 0.18) * 0.5 + 0.5, 0.0, 1.0);
+        vOceanWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uOceanTime;
+        varying vec3 vOceanWorldPos;
+        varying float vOceanCrest;`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        float chopA = sin(vOceanWorldPos.x * 0.85 + vOceanWorldPos.z * 1.15 - uOceanTime * 1.8);
+        float chopB = cos(vOceanWorldPos.x * 1.45 - vOceanWorldPos.z * 0.92 + uOceanTime * 1.35);
+        float facet = clamp(chopA * 0.5 + chopB * 0.5, -1.0, 1.0);
+        vec3 viewDirW = normalize(cameraPosition - vOceanWorldPos);
+        vec3 moonDirW = normalize(vec3(-0.36, 0.84, 0.41));
+        vec3 microN = normalize(vec3(chopA * 0.075, 1.0, chopB * 0.075));
+        vec3 halfV = normalize(moonDirW + viewDirW);
+        float moonGlint = pow(max(dot(microN, halfV), 0.0), 42.0) * 0.42;
+        float glintSparkle = smoothstep(0.62, 0.98, facet) * pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 10.0) * 0.24;
+        float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0));
+        float foamPulse = 0.65 + 0.35 * sin(vOceanWorldPos.x * 0.32 - uOceanTime * 1.9);
+        float foam = seawallBand * foamPulse * 0.28;
+        totalEmissiveRadiance += vec3(0.18, 0.26, 0.34) * (moonGlint + glintSparkle + vOceanCrest * 0.06) + vec3(0.24, 0.32, 0.38) * foam;`
+      );
+  };
+
   // Ultra-lightweight flat ocean fallback (no waves, no bumpMap, no specular/envMap shader)
   const oceanWaterFlat = regMat(
     new THREE.MeshLambertMaterial({
@@ -3262,17 +3342,18 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     shader.fragmentShader = shader.fragmentShader.replace('#include <envmap_fragment>', '');
   };
 
-  let waterEffectsEnabled = true;
+  let waterShaderMode: WaterShaderMode = 'waves';
 
-  const setWaterEffectsEnabled = (enabled: boolean): void => {
-    waterEffectsEnabled = enabled;
-    waterFxEnabledUniform.value = enabled ? 1.0 : 0.0;
-    fountainWater.bumpScale = enabled ? 1.45 : 0;
-    fountainJet.visible = enabled;
+  const setWaterShaderMode = (mode: WaterShaderMode): void => {
+    waterShaderMode = mode;
+    const animated = mode !== 'flat';
+    waterFxEnabledUniform.value = animated ? 1.0 : 0.0;
+    fountainWater.bumpScale = animated ? 1.45 : 0;
+    fountainJet.visible = animated;
   };
 
   const updateFountainWater = (elapsed: number): void => {
-    if (!waterEffectsEnabled) return;
+    if (waterShaderMode === 'flat') return;
     fountainTimeUniform.value = elapsed;
     fountainWaterBump.offset.set(
       Math.sin(elapsed * 0.28) * 0.08,
@@ -3282,7 +3363,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   };
 
   const updateOceanWater = (elapsed: number): void => {
-    if (!waterEffectsEnabled) return;
+    if (waterShaderMode === 'flat') return;
     oceanTimeUniform.value = elapsed;
     oceanBumpTex.offset.set(
       (elapsed * 0.012) % 1,
@@ -4217,6 +4298,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     subwayWindowLit,
     gravelBallast,
     oceanWater,
+    oceanWaterSpecular,
     oceanWaterFlat,
   ]);
   for (let i = 0; i < materials.length; i++) {
@@ -4282,6 +4364,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     fountainWater,
     fountainJet,
     oceanWater,
+    oceanWaterSpecular,
     oceanWaterFlat,
     romanTravertine,
     gardenGrass,
@@ -4294,7 +4377,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     shipHullRed,
     shipHullPaints,
     shipSteelDeck,
-    setWaterEffectsEnabled,
+    setWaterShaderMode,
     updateFountainWater,
     updateOceanWater,
     updateDistanceFade,

@@ -21,7 +21,7 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   totalSeenInWorld: 0,
   flashlightOn: true,
   shadowVolumesOn: true,
-  waterEffectsOn: true,
+  waterShaderMode: 'waves',
   fps: 60,
   renderCalls: 0,
   renderTriangles: 0,
@@ -178,7 +178,7 @@ export default function App() {
   };
 
   const handleToggleWaterEffects = () => {
-    engineRef.current?.toggleWaterEffects();
+    engineRef.current?.cycleWaterShaderMode();
   };
 
   const handleToggleMute = () => {
