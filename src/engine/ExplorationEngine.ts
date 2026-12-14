@@ -2218,6 +2218,7 @@ export class ExplorationEngine {
         airshipGroups: this.airshipGroups,
         hotelDoors: this.city.getVisibleHotelDoors(),
         appendDynamicTrainOccluders: this.subwayTrains.appendShadowOccluders,
+        appendDirectionalTrainOccluders: this.subwayTrains.appendDirectionalShadowOccluders,
         appendAirshipGondolaOccluders: this.zeppelins.appendGondolaShadowOccluders,
         playerInsideAirship: this.ridingAirship,
         playerShadowActive: this.isExploring,

@@ -42,6 +42,15 @@ export type DynamicTrainOccluderAppender = (
   ptr: number
 ) => number;
 
+export type DynamicTrainDirectionalOccluderAppender = (
+  lightDir: THREE.Vector3,
+  extrudeDist: number,
+  bias: number,
+  cameraPos: THREE.Vector3,
+  getBuffer: ShadowBufferAllocator,
+  ptr: number
+) => number;
+
 export interface PointLightShadowData {
   position: THREE.Vector3;
   distance: number;
@@ -71,6 +80,7 @@ export interface ShadowRenderParams {
   airshipGroups: THREE.Group[];
   hotelDoors: DynamicHotelDoorState[];
   appendDynamicTrainOccluders?: DynamicTrainOccluderAppender;
+  appendDirectionalTrainOccluders?: DynamicTrainDirectionalOccluderAppender;
   appendAirshipGondolaOccluders?: DynamicTrainOccluderAppender;
   playerInsideAirship?: boolean;
   playerShadowActive?: boolean;
@@ -1303,6 +1313,10 @@ export class ShadowVolumeSystem {
   private playerKeyBuffer: Float32Array;
   private playerKeyMesh: THREE.Mesh;
 
+  private dynamicTrainKeyBuffer: Float32Array;
+  private dynamicTrainKeyGeo: THREE.BufferGeometry;
+  private dynamicTrainKeyMesh: THREE.Mesh;
+
   private doorMeshes = new Map<
     string,
     { mesh: THREE.Mesh; buffer: Float32Array; lastOpen: number }
@@ -1549,6 +1563,35 @@ export class ShadowVolumeSystem {
     this.playerKeyMesh.frustumCulled = false;
     this.playerKeyMesh.visible = false;
     this.shadowScene.add(this.playerKeyMesh);
+
+    // Pre-allocated dynamic shadow volume geometry for open-air Roman garden subway trains (global moon key light)
+    this.dynamicTrainKeyBuffer = new Float32Array(24576 * 3);
+    this.dynamicTrainKeyGeo = new THREE.BufferGeometry();
+    const trainKeyAttr = new THREE.BufferAttribute(this.dynamicTrainKeyBuffer, 3);
+    trainKeyAttr.setUsage(THREE.DynamicDrawUsage);
+    this.dynamicTrainKeyGeo.setAttribute('position', trainKeyAttr);
+    this.dynamicTrainKeyGeo.setDrawRange(0, 0);
+    this.dynamicTrainKeyMesh = new THREE.Mesh(this.dynamicTrainKeyGeo, this.volumePlaceholderMat);
+    this.dynamicTrainKeyMesh.frustumCulled = false;
+    this.dynamicTrainKeyMesh.visible = false;
+    this.shadowScene.add(this.dynamicTrainKeyMesh);
+  }
+
+  private ensureDynamicTrainKeyCapacity(requiredFloats: number): Float32Array {
+    if (requiredFloats <= this.dynamicTrainKeyBuffer.length) {
+      return this.dynamicTrainKeyBuffer;
+    }
+    let nextLen = this.dynamicTrainKeyBuffer.length;
+    while (nextLen < requiredFloats) {
+      nextLen *= 2;
+    }
+    const next = new Float32Array(nextLen);
+    next.set(this.dynamicTrainKeyBuffer);
+    this.dynamicTrainKeyBuffer = next;
+    const attr = new THREE.BufferAttribute(this.dynamicTrainKeyBuffer, 3);
+    attr.setUsage(THREE.DynamicDrawUsage);
+    this.dynamicTrainKeyGeo.setAttribute('position', attr);
+    return this.dynamicTrainKeyBuffer;
   }
 
   public attachStaticCityRoot(root: THREE.Group): void {
@@ -2017,6 +2060,26 @@ export class ShadowVolumeSystem {
         this.playerKeyMesh.visible = false;
       }
 
+      if (params.showGardenTrains && params.appendDirectionalTrainOccluders) {
+        const trainKeyFloats = params.appendDirectionalTrainOccluders(
+          KEY_LIGHT_DIR,
+          42,
+          0.02,
+          camera.position,
+          (needed) => this.ensureDynamicTrainKeyCapacity(needed),
+          0
+        );
+        if (trainKeyFloats > 0) {
+          (this.dynamicTrainKeyGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+          this.dynamicTrainKeyGeo.setDrawRange(0, trainKeyFloats / 3);
+          this.dynamicTrainKeyMesh.visible = true;
+        } else {
+          this.dynamicTrainKeyMesh.visible = false;
+        }
+      } else {
+        this.dynamicTrainKeyMesh.visible = false;
+      }
+
       this.shadowScene.overrideMaterial = this.backStencilMat;
       renderer.render(this.shadowScene, camera);
 
@@ -2029,6 +2092,7 @@ export class ShadowVolumeSystem {
       renderer.render(this.overlayScene, this.overlayCam);
     } else {
       this.playerKeyMesh.visible = false;
+      this.dynamicTrainKeyMesh.visible = false;
     }
 
     // 4b. Active PointLight player shadow volumes (streetlamps, kiosk lamps, signs, artifacts)
@@ -2370,6 +2434,9 @@ export class ShadowVolumeSystem {
 
     this.shadowScene.remove(this.playerKeyMesh);
     this.playerKeyMesh.geometry.dispose();
+
+    this.shadowScene.remove(this.dynamicTrainKeyMesh);
+    this.dynamicTrainKeyGeo.dispose();
 
     for (const entry of this.doorMeshes.values()) {
       this.shadowScene.remove(entry.mesh);
