@@ -5,6 +5,7 @@ import {
   CollisionBox,
   ConeLightData,
   ExplorerTelemetry,
+  HighlightsMode,
   LightAnchor,
   StaticCarHeadlightRig,
   WaterShaderMode,
@@ -251,8 +252,8 @@ export class ExplorationEngine {
   private targetPitch = 0.08;
   private headBobPhase = 0;
 
-  private flashlightOn = true;
-  private flashlightLevel = 1;
+  private flashlightOn = false;
+  private flashlightLevel = 0;
   private playerFlashlightData: ConeLightData = {
     id: 'player_flashlight',
     origin: new THREE.Vector3(),
@@ -268,6 +269,7 @@ export class ExplorationEngine {
   private shadowVolumesOn = true;
   private waterShaderMode: WaterShaderMode = 'waves';
   private perfMonitor = new PerformanceMonitor();
+  private appliedHighlightsEnabled = true;
   private lastRenderCalls = 0;
   private lastRenderTriangles = 0;
   private isExploring = false;
@@ -457,8 +459,8 @@ export class ExplorationEngine {
     this.moonSky = createMoonSky(KEY_LIGHT_DIR);
     this.scene.add(this.moonSky.group);
 
-    // Handheld warm brass flashlight attached to camera view
-    this.flashlight = new THREE.SpotLight(0xffe0ad, 13, 48, Math.PI / 5.4, 0.48, 1.45);
+    // Handheld warm brass flashlight attached to camera view (starts off on load)
+    this.flashlight = new THREE.SpotLight(0xffe0ad, 0, 48, Math.PI / 5.4, 0.48, 1.45);
     this.flashlightTarget = new THREE.Object3D();
     this.scene.add(this.flashlight);
     this.scene.add(this.flashlightTarget);
@@ -779,7 +781,7 @@ export class ExplorationEngine {
     if (e.code === 'KeyF') {
       this.toggleFlashlight();
     } else if (e.code === 'KeyV') {
-      this.toggleHighlights();
+      this.cycleHighlightsMode();
     } else if (e.code === 'KeyO') {
       this.cycleWaterShaderMode();
     } else if (e.code === 'KeyB') {
@@ -846,12 +848,11 @@ export class ExplorationEngine {
     return this.flashlightOn;
   }
 
-  public toggleHighlights(): boolean {
-    const next = !this.perfMonitor.isHighlightsEnabled();
-    this.perfMonitor.setHighlightsEnabled(next);
-    this.applyHighlightsState(next);
+  public cycleHighlightsMode(): HighlightsMode {
+    const { mode, highlightsEnabled } = this.perfMonitor.cycleHighlightsMode();
+    this.applyHighlightsState(highlightsEnabled);
     this.audio.playFlashlightClick();
-    return next;
+    return mode;
   }
 
   public cycleWaterShaderMode(): WaterShaderMode {
@@ -866,10 +867,13 @@ export class ExplorationEngine {
   }
 
   private applyHighlightsState(enabled: boolean): void {
-    this.scene.environment = enabled ? this.pmremTexture : null;
-    this.scene.environmentIntensity = enabled ? 0.20 : 0;
-    this.mats.setHighlightsEnabled(enabled);
-    this.city.setSpecularEnabled(enabled);
+    if (enabled !== this.appliedHighlightsEnabled) {
+      this.appliedHighlightsEnabled = enabled;
+      this.scene.environment = enabled ? this.pmremTexture : null;
+      this.scene.environmentIntensity = enabled ? 0.20 : 0;
+      this.mats.setHighlightsEnabled(enabled);
+      this.city.setSpecularEnabled(enabled);
+    }
     this.emitTelemetryNow();
   }
 
@@ -885,7 +889,7 @@ export class ExplorationEngine {
 
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setWaterShaderMode(this.waterShaderMode);
-    this.city.setSpecularEnabled(this.perfMonitor.isHighlightsEnabled());
+    this.city.setSpecularEnabled(this.appliedHighlightsEnabled);
     this.perfMonitor.resetWarmup();
     this.scene.add(this.city.rootGroup);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
@@ -902,6 +906,22 @@ export class ExplorationEngine {
     this.lastStreamBz = 9999;
     this.discoveredIds.clear();
 
+    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    this.perfMonitor.resetWarmup();
+    this.emitTelemetryNow();
+  }
+
+  public teleportToUnionStation(): void {
+    this.playerPos.set(0, 0.18 + 1.72, -15.0);
+    this.yaw = Math.PI;
+    this.targetYaw = Math.PI;
+    this.pitch = 0.12;
+    this.targetPitch = 0.12;
+    this.velocity.set(0, 0, 0);
+    this.ridingTrain = null;
+    this.ridingAirship = false;
+    this.lastStreamBx = 0;
+    this.lastStreamBz = 0;
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
     this.perfMonitor.resetWarmup();
     this.emitTelemetryNow();
@@ -2080,12 +2100,14 @@ export class ExplorationEngine {
       lambda,
       delta
     );
-    this.scene.environmentIntensity = THREE.MathUtils.damp(
-      this.scene.environmentIntensity,
-      envFloor + (0.20 - envFloor) * exteriorLightScale,
-      lambda,
-      delta
-    );
+    this.scene.environmentIntensity = this.appliedHighlightsEnabled
+      ? THREE.MathUtils.damp(
+          this.scene.environmentIntensity,
+          envFloor + (0.20 - envFloor) * exteriorLightScale,
+          lambda,
+          delta
+        )
+      : 0;
   }
 
   private emitTelemetryNow(): void {
@@ -2335,7 +2357,7 @@ export class ExplorationEngine {
       totalSeenInWorld: this.city.getAllArtifacts().length,
       flashlightOn: this.flashlightOn,
       highlightsEnabled: this.perfMonitor.isHighlightsEnabled(),
-      highlightsAutoDisabled: this.perfMonitor.isAutoDisabled(),
+      highlightsMode: this.perfMonitor.getHighlightsMode(),
       waterShaderMode: this.waterShaderMode,
       fps: Math.round(this.perfMonitor.getFps()),
       frameTimeMs: this.perfMonitor.getFrameTimeMs(),

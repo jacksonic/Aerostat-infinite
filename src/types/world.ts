@@ -273,6 +273,7 @@ export interface CityBlockRecord {
 }
 
 export type WaterShaderMode = 'waves' | 'specular' | 'flat';
+export type HighlightsMode = 'off' | 'on' | 'auto';
 
 export interface ExplorerTelemetry {
   intersection: string;
@@ -284,7 +285,7 @@ export interface ExplorerTelemetry {
   totalSeenInWorld: number;
   flashlightOn: boolean;
   highlightsEnabled: boolean;
-  highlightsAutoDisabled: boolean;
+  highlightsMode: HighlightsMode;
   waterShaderMode: WaterShaderMode;
   fps: number;
   frameTimeMs: number;

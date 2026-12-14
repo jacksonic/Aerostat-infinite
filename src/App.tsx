@@ -19,9 +19,9 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   nearestZeppelinDist: 145,
   discoveredCount: 0,
   totalSeenInWorld: 0,
-  flashlightOn: true,
+  flashlightOn: false,
   highlightsEnabled: true,
-  highlightsAutoDisabled: false,
+  highlightsMode: 'auto',
   waterShaderMode: 'waves',
   fps: 60,
   frameTimeMs: 16.7,
@@ -176,7 +176,7 @@ export default function App() {
   };
 
   const handleToggleHighlights = () => {
-    engineRef.current?.toggleHighlights();
+    engineRef.current?.cycleHighlightsMode();
   };
 
   const handleToggleWaterEffects = () => {
@@ -207,6 +207,10 @@ export default function App() {
   const handleCloseArchive = () => {
     setArchiveOpen(false);
     engineRef.current?.setModalPaused(false);
+  };
+
+  const handleTeleportUnionStation = () => {
+    engineRef.current?.teleportToUnionStation();
   };
 
   const handleTeleportHotel = () => {
@@ -285,6 +289,7 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onChangePreset={handleChangePreset}
           onOpenArchive={handleOpenArchive}
+          onTeleportUnionStation={handleTeleportUnionStation}
           onTeleportHotel={handleTeleportHotel}
           onToggleAirship={handleToggleAirship}
           onTeleportSubway={handleTeleportSubway}

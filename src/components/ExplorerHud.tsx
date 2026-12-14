@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Flashlight,
   Gamepad2,
+  Landmark,
   MousePointerClick,
   Navigation,
   RefreshCw,
@@ -34,6 +35,7 @@ interface ExplorerHudProps {
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
   onOpenArchive: () => void;
+  onTeleportUnionStation: () => void;
   onTeleportHotel: () => void;
   onToggleAirship: () => void;
   onTeleportSubway: () => void;
@@ -59,6 +61,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleMute,
   onChangePreset,
   onOpenArchive,
+  onTeleportUnionStation,
   onTeleportHotel,
   onToggleAirship,
   onTeleportSubway,
@@ -79,6 +82,20 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
       : telemetry.waterShaderMode === 'flat'
         ? 'Flat'
         : 'Waves';
+  const highlightsModeLabel =
+    telemetry.highlightsMode === 'on'
+      ? 'On'
+      : telemetry.highlightsMode === 'off'
+        ? 'Off'
+        : 'Auto';
+  const highlightsStatusText =
+    telemetry.highlightsMode === 'auto'
+      ? telemetry.highlightsEnabled
+        ? 'Auto (On)'
+        : 'Auto (Off)'
+      : telemetry.highlightsMode === 'on'
+        ? 'On'
+        : 'Off';
 
   return (
     <>
@@ -101,9 +118,9 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] text-[#9A9284] font-mono-tabular drop-shadow">
           <span
             className={
-              telemetry.fps < 20
+              telemetry.fps < 30
                 ? 'text-[#D96B52]'
-                : telemetry.fps > 50
+                : telemetry.fps >= 60
                   ? 'text-[#A8C99A]'
                   : 'text-[#C89B54]'
             }
@@ -116,12 +133,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span>{triLabel}</span>
           <span aria-hidden="true">·</span>
           <span className={!telemetry.highlightsEnabled ? 'text-[#D96B52]' : undefined}>
-            Highlights:{' '}
-            {telemetry.highlightsEnabled
-              ? 'On'
-              : telemetry.highlightsAutoDisabled
-                ? 'Off (Auto)'
-                : 'Off'}
+            Highlights: {highlightsStatusText}
           </span>
           <span aria-hidden="true">·</span>
           <span className={telemetry.waterShaderMode !== 'waves' ? 'text-[#C89B54]' : undefined}>
@@ -184,7 +196,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
         className={`fixed bottom-2 sm:bottom-5 left-1/2 z-10 -translate-x-1/2 flex flex-col items-center transition-transform duration-200 ease-out ${
           dockCollapsed ? 'translate-y-[calc(100%-36px)]' : 'translate-y-0'
         }`}
-        style={{ maxWidth: 'min(960px, 95vw)' }}
+        style={{ maxWidth: 'min(1080px, 95vw)' }}
       >
         <button
           type="button"
@@ -219,24 +231,35 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             <span>{isTouchDevice ? 'Lamp' : 'Lamp (F)'}</span>
           </button>
 
-          {/* Highlights (Specular & Fancy Shaders) Toggle */}
+          {/* Highlights (Specular & Fancy Shaders) Tri-State Cycler */}
           <button
             type="button"
             onClick={onToggleHighlights}
-            aria-pressed={telemetry.highlightsEnabled}
-            title="Toggle specular reflections, clearcoat, sheen, and fancy shaders (V)"
+            title="Cycle highlights (specular & fancy shaders): Off → On → Auto (<30 / >60 FPS) (V)"
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              telemetry.highlightsEnabled
-                ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
-                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+              telemetry.highlightsMode === 'off'
+                ? 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+                : telemetry.highlightsMode === 'on'
+                  ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/60'
+                  : telemetry.highlightsEnabled
+                    ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
+                    : 'bg-[#1B1E28] text-[#C7BFB0] border border-[#D96B52]/45'
             }`}
           >
             <Sparkles
               className={`w-3.5 h-3.5 ${
-                telemetry.highlightsEnabled ? 'text-[#C89B54]' : 'text-[#9A9284]'
+                telemetry.highlightsMode === 'off'
+                  ? 'text-[#9A9284]'
+                  : telemetry.highlightsEnabled
+                    ? 'text-[#C89B54]'
+                    : 'text-[#D96B52]'
               }`}
             />
-            <span>{isTouchDevice ? 'Highlights' : 'Highlights (V)'}</span>
+            <span>
+              {isTouchDevice
+                ? `Highlights: ${highlightsModeLabel}`
+                : `Highlights: ${highlightsModeLabel} (V)`}
+            </span>
           </button>
 
           {/* Water Shader Mode Cycler */}
@@ -321,6 +344,17 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             <span className="font-mono-tabular text-[#C89B54]">
               ({telemetry.discoveredCount})
             </span>
+          </button>
+
+          {/* Union Station */}
+          <button
+            type="button"
+            onClick={onTeleportUnionStation}
+            title="Jump to Union Station Grand Clock Gallery"
+            className="min-h-[40px] inline-flex items-center gap-1.5 bg-[#171B24] px-3 py-1.5 text-xs font-medium text-[#C7BFB0] hover:text-[#F3ECE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Landmark className="w-3.5 h-3.5 text-[#C89B54]" />
+            <span>Union Station</span>
           </button>
 
           {/* Nearest Hotel */}
