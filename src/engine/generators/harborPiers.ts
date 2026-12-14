@@ -415,10 +415,8 @@ export function createHarborPiersGenerator(
   } = ctx;
   const { buildStreetlamp, lampGlobeGeo } = streetProps;
 
-  const pierPilingOccluder = createClosedPrismOccluderTemplate(0.24, 0.28, 3.0, 6);
-  const pierBollardOccluder = createClosedPrismOccluderTemplate(0.2, 0.24, 0.65, 8);
-  const shipMastOccluder = createClosedPrismOccluderTemplate(0.24, 0.34, 15.0, 8);
-  const shipFunnelOccluder = createClosedPrismOccluderTemplate(1.45, 1.55, 8.0, 10);
+  const shipMastOccluder = createClosedPrismOccluderTemplate(0.24, 0.34, 15.0, 6);
+  const shipFunnelOccluder = createClosedPrismOccluderTemplate(1.45, 1.55, 8.0, 8);
 
   function buildHarborPierAndVessels(params: {
     bx: number;
@@ -545,7 +543,7 @@ export function createHarborPiersGenerator(
       });
     };
 
-    // Build stepped exterior companionway staircase & register walkable HotelStairFlight
+    // Build stepped exterior companionway staircase (or smooth single-slab boarding ramp when stepCount <= 1)
     const buildWalkableStair = (
       flight: HotelStairFlight,
       stepCount: number,
@@ -561,28 +559,37 @@ export function createHarborPiersGenerator(
       const d = flight.maxZ - flight.minZ;
       const run = isZ ? d : w;
       const rise = flight.yHigh - flight.yLow;
-      const stepRun = run / stepCount;
-      const stepThick = Math.max(0.11, (rise / stepCount) * 0.96);
-
-      for (let i = 0; i < stepCount; i++) {
-        const t = (i + 0.5) / stepCount;
-        const u = flight.dir === 1 ? t : 1 - t;
-        const topY = THREE.MathUtils.lerp(flight.yLow, flight.yHigh, t);
-        if (isZ) {
-          const sz = THREE.MathUtils.lerp(flight.minZ, flight.maxZ, u);
-          addBox(w - 0.14, stepThick, stepRun, (flight.minX + flight.maxX) * 0.5, topY - stepThick * 0.5, sz, stepMat, 4);
-        } else {
-          const sx = THREE.MathUtils.lerp(flight.minX, flight.maxX, u);
-          addBox(stepRun, stepThick, d - 0.14, sx, topY - stepThick * 0.5, (flight.minZ + flight.maxZ) * 0.5, stepMat, 4);
-        }
-      }
-
-      // Sloped steel stringers & handrails along both sides of the staircase
       const slopeLen = Math.hypot(run, rise);
       const pitch = Math.atan2(rise, run);
       const midX = (flight.minX + flight.maxX) * 0.5;
       const midZ = (flight.minZ + flight.maxZ) * 0.5;
       const midY = (flight.yLow + flight.yHigh) * 0.5;
+
+      if (stepCount <= 1) {
+        // Single low-poly sloped plank ramp slab instead of 16 step boxes
+        if (isZ) {
+          const rotX = flight.dir === 1 ? -pitch : pitch;
+          addBox(w - 0.14, 0.18, slopeLen, midX, midY - 0.09, midZ, stepMat, 6, rotX, 0, 0);
+        } else {
+          const rotZ = flight.dir === 1 ? pitch : -pitch;
+          addBox(slopeLen, 0.18, d - 0.14, midX, midY - 0.09, midZ, stepMat, 6, 0, 0, rotZ);
+        }
+      } else {
+        const stepRun = run / stepCount;
+        const stepThick = Math.max(0.11, (rise / stepCount) * 0.96);
+        for (let i = 0; i < stepCount; i++) {
+          const t = (i + 0.5) / stepCount;
+          const u = flight.dir === 1 ? t : 1 - t;
+          const topY = THREE.MathUtils.lerp(flight.yLow, flight.yHigh, t);
+          if (isZ) {
+            const sz = THREE.MathUtils.lerp(flight.minZ, flight.maxZ, u);
+            addBox(w - 0.14, stepThick, stepRun, midX, topY - stepThick * 0.5, sz, stepMat, 4);
+          } else {
+            const sx = THREE.MathUtils.lerp(flight.minX, flight.maxX, u);
+            addBox(stepRun, stepThick, d - 0.14, sx, topY - stepThick * 0.5, midZ, stepMat, 4);
+          }
+        }
+      }
 
       // Simple sloped shadow volume slab tucked slightly beneath the step nosings (no self-shadow acne)
       if (castStaticShadow) {
@@ -595,6 +602,7 @@ export function createHarborPiersGenerator(
         }
       }
 
+      // Lightweight sloped stringer, top handrail & end stanchions
       const sides: Array<{ enabled: boolean; sign: -1 | 1 }> = [
         { enabled: addLeftRail, sign: -1 },
         { enabled: addRightRail, sign: 1 },
@@ -606,8 +614,7 @@ export function createHarborPiersGenerator(
           const rotX = flight.dir === 1 ? -pitch : pitch;
           addBox(0.08, 0.22, slopeLen, rx, midY - 0.05, midZ, railMat, 0, rotX, 0, 0);
           addBox(0.06, 0.06, slopeLen, rx, midY + 0.96, midZ, railMat, 0, rotX, 0, 0);
-          addBox(0.05, 0.05, slopeLen, rx, midY + 0.54, midZ, railMat, 0, rotX, 0, 0);
-          for (const endT of [0.06, 0.5, 0.94]) {
+          for (const endT of [0.06, 0.94]) {
             const u = flight.dir === 1 ? endT : 1 - endT;
             const py = THREE.MathUtils.lerp(flight.yLow, flight.yHigh, endT);
             const pz = THREE.MathUtils.lerp(flight.minZ, flight.maxZ, u);
@@ -619,8 +626,7 @@ export function createHarborPiersGenerator(
           const rotZ = flight.dir === 1 ? pitch : -pitch;
           addBox(slopeLen, 0.22, 0.08, midX, midY - 0.05, rz, railMat, 0, 0, 0, rotZ);
           addBox(slopeLen, 0.06, 0.06, midX, midY + 0.96, rz, railMat, 0, 0, 0, rotZ);
-          addBox(slopeLen, 0.05, 0.05, midX, midY + 0.54, rz, railMat, 0, 0, 0, rotZ);
-          for (const endT of [0.06, 0.5, 0.94]) {
+          for (const endT of [0.06, 0.94]) {
             const u = flight.dir === 1 ? endT : 1 - endT;
             const py = THREE.MathUtils.lerp(flight.yLow, flight.yHigh, endT);
             const px = THREE.MathUtils.lerp(flight.minX, flight.maxX, u);
@@ -632,7 +638,7 @@ export function createHarborPiersGenerator(
     };
 
     // =========================================================================
-    // 1. WALKABLE TIMBER HARBOR PIER (varying length, pilings, bollards & lamps)
+    // 1. WALKABLE TIMBER HARBOR PIER (box piling legs, bollards & maritime lamps)
     // =========================================================================
     // Smooth entry ramp from quay promenade (y=0.14 at z=34.9) to pier deck (y=0.24 at z=37.4)
     addBox(pierWidth, 0.22, 2.5, pierCenterX, 0.08, pierStartZ + 1.25, mats.weatheredWood, 8, -0.04, 0, 0);
@@ -688,21 +694,18 @@ export function createHarborPiersGenerator(
     addBox(0.32, curbH, pierLength - 0.4, pierMaxX - 0.16, curbY, pierStartZ + pierLength * 0.5, mats.mahoganyWood, 6);
     addBox(pierWidth - 0.66, curbH, 0.32, pierCenterX, curbY, pierEndZ - 0.16, mats.mahoganyWood, 6);
 
-    // Creosote timber piling bents descending into water + horizontal cross-beams
-    const pilingCols = [pierMinX + 0.55, pierCenterX - pierWidth * 0.18, pierCenterX + pierWidth * 0.18, pierMaxX - 0.55];
-    for (let pz = pierStartZ + 3.0; pz <= pierEndZ - 0.8; pz += 6.5) {
-      addBox(pierWidth - 0.4, 0.28, 0.28, pierCenterX, -0.22, pz, mats.mahoganyWood, 6);
-      for (const px of pilingCols) {
-        addCyl(0.24, 0.28, 5.1, 8, px, -2.65, pz, mats.mahoganyWood);
-      }
-      // Outer fender pilings sticking proudly above deck edge
-      for (const fx of [pierMinX - 0.18, pierMaxX + 0.18]) {
-        addCyl(0.21, 0.24, 5.6, 8, fx, -2.1, pz, mats.mahoganyWood);
-        pushStaticPrismCaster(staticCasters, pierPilingOccluder, cx, cz, 0, fx, -0.8, pz);
+    // Simplified square heavy-timber piling bents (boxes instead of cylinders: 3 box legs + 1 cross-beam per bent!)
+    for (let pz = pierStartZ + 3.5; pz <= pierEndZ - 0.8; pz += 9.0) {
+      addBox(pierWidth - 0.3, 0.28, 0.28, pierCenterX, -0.24, pz, mats.mahoganyWood, 6);
+      // Center structural box leg descending into water
+      addBox(0.42, 4.9, 0.42, pierCenterX, -2.75, pz, mats.mahoganyWood);
+      // Outer square timber piling/fender legs rising slightly proud of deck edge
+      for (const fx of [pierMinX - 0.14, pierMaxX + 0.14]) {
+        addBox(0.38, 5.5, 0.38, fx, -2.05, pz, mats.mahoganyWood);
       }
     }
 
-    // Pierhead safety rail at seaward tip + side safety posts/chains (solid colliders prevent walking into water!)
+    // Pierhead safety rail at seaward tip + side safety posts/rails (solid colliders prevent walking into water!)
     const addPierEdgeRail = (
       x0: number,
       z0: number,
@@ -727,7 +730,7 @@ export function createHarborPiersGenerator(
       for (const [s0, s1] of segs) {
         const len = s1 - s0;
         const mid = (s0 + s1) * 0.5;
-        const posts = Math.max(2, Math.round(len / 4.2) + 1);
+        const posts = Math.max(2, Math.round(len / 6.5) + 1);
         for (let p = 0; p < posts; p++) {
           const coord = s0 + (p / (posts - 1)) * len;
           const px = alongX ? coord : fixed;
@@ -782,8 +785,8 @@ export function createHarborPiersGenerator(
     );
     addPierEdgeRail(pierMinX + 0.22, pierEndZ - 0.22, pierMaxX - 0.22, pierEndZ - 0.22);
 
-    // Cast-iron mooring bollards along both pier sides (with cylindrical shadow casters!)
-    for (let bzPos = pierStartZ + 8.0; bzPos <= pierEndZ - 4.0; bzPos += 14.0) {
+    // Cast-iron mooring bollards along both pier sides (lightweight square iron posts + caps)
+    for (let bzPos = pierStartZ + 9.0; bzPos <= pierEndZ - 4.0; bzPos += 18.0) {
       for (const side of [-1, 1] as const) {
         const bxPos = side < 0 ? pierMinX + 0.82 : pierMaxX - 0.82;
         // Skip bollard if it falls inside cargo ship boarding ramp footprint
@@ -795,16 +798,16 @@ export function createHarborPiersGenerator(
         ) {
           continue;
         }
-        addCyl(0.2, 0.24, 0.56, 8, bxPos, HARBOR_PIER_DECK_Y + 0.28, bzPos, mats.rustedIron);
-        addCyl(0.26, 0.24, 0.1, 8, bxPos, HARBOR_PIER_DECK_Y + 0.58, bzPos, mats.rustedIron);
-        pushStaticPrismCaster(staticCasters, pierBollardOccluder, cx, cz, 0, bxPos, HARBOR_PIER_DECK_Y + 0.32, bzPos);
+        addBox(0.36, 0.56, 0.36, bxPos, HARBOR_PIER_DECK_Y + 0.28, bzPos, mats.rustedIron);
+        addBox(0.46, 0.1, 0.46, bxPos, HARBOR_PIER_DECK_Y + 0.61, bzPos, mats.rustedIron);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, bxPos, HARBOR_PIER_DECK_Y + 0.32, bzPos, 0.4, 0.64, 0.4);
       }
     }
 
     // Maritime Pier Lamps lighting the length of the pier + Pierhead Navigation Beacon
     const lampSide = hasCargoShip ? -shipSide : (bx % 2 === 0 ? 1 : -1);
     const lampX = lampSide < 0 ? pierMinX + 1.05 : pierMaxX - 1.05;
-    for (let lz = pierStartZ + 14.0; lz <= pierEndZ - 8.0; lz += 26.0) {
+    for (let lz = pierStartZ + 14.0; lz <= pierEndZ - 8.0; lz += 28.0) {
       const lamp = buildStreetlamp(mats);
       lamp.position.set(lampX, HARBOR_PIER_DECK_Y, lz);
       surfaceGroup.add(lamp);
@@ -826,15 +829,15 @@ export function createHarborPiersGenerator(
       );
     }
 
-    // Pierhead red/green navigation beacon post at seaward end
+    // Pierhead red/green navigation beacon post at seaward end (square iron post + brass lantern)
     const beaconX = pierCenterX;
     const beaconZ = pierEndZ - 1.0;
-    addCyl(0.14, 0.18, 3.6, 8, beaconX, HARBOR_PIER_DECK_Y + 1.8, beaconZ, mats.rustedIron);
+    addBox(0.28, 3.6, 0.28, beaconX, HARBOR_PIER_DECK_Y + 1.8, beaconZ, mats.rustedIron);
     addBox(0.54, 0.54, 0.54, beaconX, HARBOR_PIER_DECK_Y + 3.7, beaconZ, mats.agedBrass);
     const beaconGlobe = new THREE.Mesh(lampGlobeGeo, bx % 2 === 0 ? greenSigMat : redSigMat);
     beaconGlobe.position.set(beaconX, HARBOR_PIER_DECK_Y + 4.15, beaconZ);
     surfaceGroup.add(beaconGlobe);
-    pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, beaconX, HARBOR_PIER_DECK_Y + 2.0, beaconZ);
+    pushStaticBoxCaster(staticCasters, cx, cz, 0, beaconX, HARBOR_PIER_DECK_Y + 2.0, beaconZ, 0.32, 4.0, 0.32);
     pushLightAnchor(
       lightAnchors,
       cx,
@@ -951,7 +954,7 @@ export function createHarborPiersGenerator(
       const rdy = tieY - bowY;
       const rdz = tieZ - bowWorldZ;
       const ropeLen = Math.hypot(rdx, rdy, rdz);
-      const ropeGeo = new THREE.CylinderGeometry(0.025, 0.025, ropeLen, 6);
+      const ropeGeo = new THREE.BoxGeometry(0.045, ropeLen, 0.045);
       extTmpGeos.push(ropeGeo);
       const ropeMesh = new THREE.Mesh(ropeGeo, mats.weatheredWood);
       ropeMesh.position.set(
@@ -1177,18 +1180,24 @@ export function createHarborPiersGenerator(
       const bootTopY = -1.25;
       const hullKeelY = -2.85;
 
-      // 1. Continuous smooth iron-oxide red antifouling boot-topping across entire vessel length
+      // 1. Continuous smooth iron-oxide red antifouling boot-topping (sparse on straight midbody, curved at bow/stern)
+      const poopStations = makeStationRange(-shipHalfLen, -aftWellEnd, 5);
+      const midStations: number[] = [
+        ...makeStationRange(-aftWellEnd, aftCurveStart, 2),
+        foreCurveStart,
+        ...makeStationRange(foreCurveStart, foreWellEnd, 2).slice(1),
+      ];
+      const foreStations = makeStationRange(foreWellEnd, shipHalfLen, 6);
+
       const fullBootStations: number[] = [
-        ...makeStationRange(-shipHalfLen, -aftWellEnd, 10),
-        ...makeStationRange(-aftWellEnd, aftCurveStart, 4).slice(1),
-        0,
-        ...makeStationRange(foreCurveStart, foreWellEnd, 4),
-        ...makeStationRange(foreWellEnd, shipHalfLen, 12).slice(1),
+        ...poopStations,
+        ...midStations.slice(1),
+        ...foreStations.slice(1),
       ];
       addHullGeo(
         buildLoftedCargoHullBand(
           fullBootStations,
-          () => [hullKeelY, -2.05, bootTopY],
+          () => [hullKeelY, bootTopY],
           cargoHalfBeamAt,
           9.0,
           3.4
@@ -1196,13 +1205,12 @@ export function createHarborPiersGenerator(
         mats.shipHullRed
       );
 
-      // 2. Smooth lofted painted riveted-steel topsides in 3 crisp watertight sections (Poop, Midbody, Forecastle)
+      // 2. Smooth lofted painted riveted-steel topsides in 3 crisp watertight sections (2 vertical rows, flared bow & cruiser stern)
       // Each stops cleanly at deckY - 0.14 so the 0.14m wooden weather deck sits flush on top with zero z-fighting!
-      const poopStations = makeStationRange(-shipHalfLen, -aftWellEnd, 12);
       addHullGeo(
         buildLoftedCargoHullBand(
           poopStations,
-          () => [bootTopY, (bootTopY + poopDeckY - 0.14) * 0.5, poopDeckY - 0.14],
+          () => [bootTopY, poopDeckY - 0.14],
           cargoHalfBeamAt,
           9.5,
           4.0
@@ -1210,15 +1218,10 @@ export function createHarborPiersGenerator(
         hullPaint
       );
 
-      const midStations: number[] = [
-        ...makeStationRange(-aftWellEnd, aftCurveStart, 5),
-        ...makeStationRange(aftCurveStart, foreCurveStart, 6).slice(1),
-        ...makeStationRange(foreCurveStart, foreWellEnd, 5).slice(1),
-      ];
       addHullGeo(
         buildLoftedCargoHullBand(
           midStations,
-          () => [bootTopY, (bootTopY + mainDeckY - 0.14) * 0.5, mainDeckY - 0.14],
+          () => [bootTopY, mainDeckY - 0.14],
           cargoHalfBeamAt,
           9.5,
           4.0
@@ -1226,11 +1229,10 @@ export function createHarborPiersGenerator(
         hullPaint
       );
 
-      const foreStations = makeStationRange(foreWellEnd, shipHalfLen, 14);
       addHullGeo(
         buildLoftedCargoHullBand(
           foreStations,
-          () => [bootTopY, (bootTopY + forecastleY - 0.14) * 0.5, forecastleY - 0.14],
+          () => [bootTopY, forecastleY - 0.14],
           cargoHalfBeamAt,
           9.5,
           4.0
@@ -1238,21 +1240,21 @@ export function createHarborPiersGenerator(
         hullPaint
       );
 
-      // Simple, watertight curved hull static shadow volumes (3 smooth low-poly sections matching real hull taper!)
+      // Simple, watertight curved hull static shadow volumes (compact low-poly sections matching real hull taper!)
       const poopHullOcc = createCargoHullOccluder(
-        makeStationRange(-shipHalfLen, -aftWellEnd, 4),
+        makeStationRange(-shipHalfLen, -aftWellEnd, 2),
         WATER_LEVEL_Y,
         () => poopDeckY - 0.12,
         cargoHalfBeamAt
       );
       const midHullOcc = createCargoHullOccluder(
-        [-aftWellEnd, aftCurveStart, 0, foreCurveStart, foreWellEnd],
+        [-aftWellEnd, aftCurveStart, foreCurveStart, foreWellEnd],
         WATER_LEVEL_Y,
         () => mainDeckY - 0.12,
         cargoHalfBeamAt
       );
       const foreHullOcc = createCargoHullOccluder(
-        makeStationRange(foreWellEnd, shipHalfLen, 4),
+        makeStationRange(foreWellEnd, shipHalfLen, 3),
         WATER_LEVEL_Y,
         () => forecastleY - 0.12,
         cargoHalfBeamAt
@@ -1261,7 +1263,7 @@ export function createHarborPiersGenerator(
       pushStaticPrismCaster(staticCasters, midHullOcc, cx, cz, 0, shipCenterX, 0, shipCenterZ, 1, 1, 1, hullRotY);
       pushStaticPrismCaster(staticCasters, foreHullOcc, cx, cz, 0, shipCenterX, 0, shipCenterZ, 1, 1, 1, hullRotY);
 
-      // 3. Smooth hull-conforming walkable weather decks (sitting cleanly at deckY - 0.14 .. deckY)
+      // 3. Smooth hull-conforming walkable weather decks (reusing compact hull stations, sitting at deckY - 0.14 .. deckY)
       const buildCurvedDeck = (stations: number[], deckY: number, inset = 0.04) => {
         const quadStations: SweptQuadStation[] = stations.map((s) => {
           const hw = Math.max(0.24, cargoHalfBeamAt(s, deckY) - inset);
@@ -1270,8 +1272,8 @@ export function createHarborPiersGenerator(
         addHullGeo(buildSweptQuadStrip(quadStations, 8.0, 8.0), mats.weatheredWood);
       };
       buildCurvedDeck(midStations, mainDeckY, 0.04);
-      buildCurvedDeck(makeStationRange(foreWellEnd, shipHalfLen - 0.12, 12), forecastleY, 0.04);
-      buildCurvedDeck(makeStationRange(-shipHalfLen + 0.12, -aftWellEnd, 10), poopDeckY, 0.04);
+      buildCurvedDeck(makeStationRange(foreWellEnd, shipHalfLen - 0.12, 6), forecastleY, 0.04);
+      buildCurvedDeck(makeStationRange(-shipHalfLen + 0.12, -aftWellEnd, 5), poopDeckY, 0.04);
 
       // Clean vertical steel break bulkheads sitting proudly in front of the Forecastle & Poop step faces (zero z-fighting)
       const foreBreakW = cargoHalfBeamAt(foreWellEnd, forecastleY) * 2 - 0.44;
@@ -1281,7 +1283,7 @@ export function createHarborPiersGenerator(
       const poopBreakH = poopDeckY - 0.14 - mainDeckY;
       addShipBox(poopBreakW, poopBreakH, 0.1, 0, mainDeckY + poopBreakH * 0.5, -aftWellEnd + 0.06, superSteel, 8);
 
-      // 4. Smooth curved steel bulwarks & mahogany cap rails following the exact hull contour!
+      // 4. Smooth curved steel bulwarks & mahogany cap rails (only subdividing curved ends, never straight midbody!)
       const buildCurvedBulwark = (
         stations: number[],
         side: -1 | 1,
@@ -1311,6 +1313,26 @@ export function createHarborPiersGenerator(
         addHullGeo(buildSweptQuadStrip(capStations, 6.0, 1.0), mats.mahoganyWood);
       };
 
+      // Build minimal stations for any [s0, s1] main-deck span: 1 segment across straight midbody, 2 on curved shoulders
+      const makeMidBulwarkStations = (s0: number, s1: number): number[] => {
+        const pts: number[] = [s0];
+        const pushUnique = (v: number) => {
+          if (v > pts[pts.length - 1] + 0.15 && v < s1 - 0.15) pts.push(v);
+        };
+        if (s0 < aftCurveStart) {
+          const aEnd = Math.min(s1, aftCurveStart);
+          pushUnique((s0 + aEnd) * 0.5);
+          pushUnique(aEnd);
+        }
+        if (s1 > foreCurveStart) {
+          const fStart = Math.max(s0, foreCurveStart);
+          pushUnique(fStart);
+          pushUnique((fStart + s1) * 0.5);
+        }
+        pts.push(s1);
+        return pts;
+      };
+
       // Main Deck curved port & starboard bulwarks (clean 3.2m open boarding gate on pier-facing side at gangShipS)
       for (const side of [-1, 1] as const) {
         const spans: Array<[number, number]> =
@@ -1322,8 +1344,7 @@ export function createHarborPiersGenerator(
             : [[-aftWellEnd, foreWellEnd]];
         for (const [s0, s1] of spans) {
           if (s1 - s0 < 0.4) continue;
-          const segStations = makeStationRange(s0, s1, Math.max(4, Math.round((s1 - s0) / 3.5)));
-          buildCurvedBulwark(segStations, side, mainDeckY);
+          buildCurvedBulwark(makeMidBulwarkStations(s0, s1), side, mainDeckY);
           // Simple static shadow caster along parallel midbody portion of main deck bulwark
           const c0 = Math.max(s0, aftCurveStart);
           const c1 = Math.min(s1, foreCurveStart);
@@ -1382,12 +1403,12 @@ export function createHarborPiersGenerator(
       addCurvedDeckZone(foreCurveStart, foreWellEnd, 4, mainDeckY, true);
       addCurvedDeckZone(-aftWellEnd, aftCurveStart, 4, mainDeckY, true);
 
-      // Forecastle curved bulwarks (gentle upward bow sheer toward pointed stem) + walkable curved bow deck
+      // Forecastle curved bulwarks (6 compact segments, gentle upward bow sheer toward stem) + walkable curved bow deck
       const bowSheerFn = (s: number) => {
         const t = THREE.MathUtils.clamp((s - foreWellEnd) / Math.max(0.1, shipHalfLen - foreWellEnd), 0, 1);
         return t * t * 0.32;
       };
-      const foreBulwarkStations = makeStationRange(foreWellEnd, shipHalfLen - 0.08, 12);
+      const foreBulwarkStations = makeStationRange(foreWellEnd, shipHalfLen - 0.08, 6);
       buildCurvedBulwark(foreBulwarkStations, -1, forecastleY, bowSheerFn);
       buildCurvedBulwark(foreBulwarkStations, 1, forecastleY, bowSheerFn);
       // Curved walkable forecastle floor & fitted bow perimeter colliders
@@ -1396,23 +1417,23 @@ export function createHarborPiersGenerator(
       const bowTipHW = cargoHalfBeamAt(foreWalkEnd, forecastleY);
       pushShipCol(-bowTipHW, bowTipHW, foreWalkEnd - 0.1, foreWalkEnd + 0.35, forecastleY - 0.2, forecastleY + 1.9);
 
-      // Anchor windlass machinery on Forecastle Deck (with steel drum & simple shadow caster)
+      // Anchor windlass machinery on Forecastle Deck (box housing & capstan bar + simple shadow caster)
       const windlassS = foreWellEnd + (shipHalfLen - foreWellEnd) * 0.36;
       addShipBox(1.9, 0.92, 1.15, 0, forecastleY + 0.46, windlassS, mats.rustedIron);
-      addCyl(0.28, 0.28, 2.35, 10, shipCenterX, forecastleY + 0.62, toZ(windlassS), deckSteel, 0, 0, Math.PI * 0.5);
+      addShipBox(2.35, 0.42, 0.42, 0, forecastleY + 0.62, windlassS, deckSteel);
       pushShipCol(-1.05, 1.05, windlassS - 0.65, windlassS + 0.65, forecastleY, forecastleY + 1.35);
       pushShipCaster(0, forecastleY + 0.46, windlassS, 1.9, 0.92, 1.15);
 
-      // Poop Deck curved cruiser-stern bulwarks + walkable curved stern deck
-      const poopBulwarkStations = makeStationRange(-shipHalfLen + 0.08, -aftWellEnd, 12);
+      // Poop Deck curved cruiser-stern bulwarks (5 compact segments) + walkable curved stern deck
+      const poopBulwarkStations = makeStationRange(-shipHalfLen + 0.08, -aftWellEnd, 5);
       buildCurvedBulwark(poopBulwarkStations, -1, poopDeckY);
       buildCurvedBulwark(poopBulwarkStations, 1, poopDeckY);
       const sternWalkEnd = -shipHalfLen + 0.95;
       addCurvedDeckZone(sternWalkEnd, -aftWellEnd, 4, poopDeckY, true);
       const sternTipHW = cargoHalfBeamAt(sternWalkEnd, poopDeckY);
       pushShipCol(-sternTipHW, sternTipHW, sternWalkEnd - 0.35, sternWalkEnd + 0.1, poopDeckY - 0.2, poopDeckY + 1.9);
-      // Aft ensign flagstaff at stern
-      addCyl(0.06, 0.09, 3.8, 6, shipCenterX, poopDeckY + 1.9, toZ(sternWalkEnd + 0.15), mats.mahoganyWood);
+      // Aft ensign flagstaff at stern (lightweight square timber staff)
+      addShipBox(0.12, 3.8, 0.12, 0, poopDeckY + 1.9, sternWalkEnd + 0.15, mats.mahoganyWood);
 
       // Forecastle & Poop Deck Companionway Stairs (wide 1.95m flights -> 1.73m clear inner width!)
       const fcStairX0 = 1.4;
@@ -1431,7 +1452,7 @@ export function createHarborPiersGenerator(
           yLow: mainDeckY,
           yHigh: forecastleY,
         },
-        8,
+        5,
         deckSteel,
         mats.rustedIron,
         true,
@@ -1469,7 +1490,7 @@ export function createHarborPiersGenerator(
           yLow: mainDeckY,
           yHigh: poopDeckY,
         },
-        7,
+        5,
         deckSteel,
         mats.rustedIron,
         true,
@@ -1499,7 +1520,7 @@ export function createHarborPiersGenerator(
       const rampStartZ = gangZ - 11.7;
       const rampEndZ = gangZ - 1.55;
 
-      // Pier-side ascending boarding ramp (y = 0.24 -> mainDeckY over 10.15m)
+      // Pier-side ascending boarding ramp (single smooth sloped wooden slab instead of 16 step boxes!)
       buildWalkableStair(
         {
           minX: rampX0,
@@ -1511,7 +1532,7 @@ export function createHarborPiersGenerator(
           yLow: HARBOR_PIER_DECK_Y,
           yHigh: mainDeckY,
         },
-        16,
+        1,
         mats.weatheredWood,
         mats.rustedIron,
         true,
@@ -1519,7 +1540,7 @@ export function createHarborPiersGenerator(
         true
       );
       // Timber trestle legs supporting the boarding ramp & upper landing
-      for (const tz of [rampStartZ + 3.5, rampStartZ + 7.2, rampEndZ + 0.2, gangZ + 1.45]) {
+      for (const tz of [rampStartZ + 5.2, rampEndZ + 0.2, gangZ + 1.45]) {
         const t = THREE.MathUtils.clamp((tz - rampStartZ) / (rampEndZ - rampStartZ), 0, 1);
         const legTop = THREE.MathUtils.lerp(HARBOR_PIER_DECK_Y, mainDeckY, t) - 0.16;
         const legH = legTop - HARBOR_PIER_DECK_Y;
@@ -1563,19 +1584,13 @@ export function createHarborPiersGenerator(
         const hw = hatchHalfW * 2;
         addShipBox(hw, 1.04, hLen, 0, mainDeckY + 0.52, sCenter, deckSteel, 8);
         addShipBox(hw - 0.22, 0.16, hLen - 0.22, 0, mainDeckY + 1.12, sCenter, mats.tarPaperRoof, 6);
-        // Steel & timber battening bars resting cleanly on top of tarpaulin (y = mainDeckY + 1.20..1.26)
-        for (let b = -1; b <= 1; b++) {
-          addShipBox(hw - 0.28, 0.06, 0.12, 0, mainDeckY + 1.23, sCenter + b * (hLen * 0.28), mats.mahoganyWood);
-        }
         pushShipCol(-hatchHalfW - 0.1, hatchHalfW + 0.1, sCenter - hLen * 0.5 - 0.1, sCenter + hLen * 0.5 + 0.1, mainDeckY - 0.1, mainDeckY + 1.7);
         pushShipCaster(0, mainDeckY + 0.58, sCenter, hw, 1.16, hLen);
 
-        // Lashed wooden crates sitting cleanly above battens (y = mainDeckY + 1.264+) with shadow casters
+        // Lashed wooden crates sitting cleanly atop hatch cover (y = mainDeckY + 1.204+)
         if (rng() > 0.28) {
-          addShipBox(1.35, 1.04, 1.25, -hatchHalfW * 0.42, mainDeckY + 1.784, sCenter - hLen * 0.15, mats.crateWood, 0, 0, 0.16, 0);
-          pushShipCaster(-hatchHalfW * 0.42, mainDeckY + 1.784, sCenter - hLen * 0.15, 1.35, 1.04, 1.25, 0, 0.16, 0);
-          addShipBox(1.05, 0.88, 1.05, hatchHalfW * 0.38, mainDeckY + 1.704, sCenter + hLen * 0.18, mats.crateWood, 0, 0, -0.24, 0);
-          pushShipCaster(hatchHalfW * 0.38, mainDeckY + 1.704, sCenter + hLen * 0.18, 1.05, 0.88, 1.05, 0, -0.24, 0);
+          addShipBox(1.35, 1.04, 1.25, -hatchHalfW * 0.42, mainDeckY + 1.724, sCenter - hLen * 0.15, mats.crateWood, 0, 0, 0.16, 0);
+          addShipBox(1.05, 0.88, 1.05, hatchHalfW * 0.38, mainDeckY + 1.644, sCenter + hLen * 0.18, mats.crateWood, 0, 0, -0.24, 0);
         }
       };
 
@@ -1598,7 +1613,7 @@ export function createHarborPiersGenerator(
         buildCargoHatch((aftHatchStart + aftHatchEnd) * 0.5, Math.min(6.6, aftAvail * 0.68));
       }
 
-      // Fore & Aft Tall Steel Cargo Masts + Yardarms + Angled Boom Derricks + Masthead Lamps
+      // Fore & Aft Tall Steel Cargo Masts + Yardarms + Angled Box Boom Derricks + Masthead Lamps
       const mastHeight = THREE.MathUtils.lerp(13.5, 18.5, shipSizeT);
       const foreMastS =
         foreAvail >= 3.2
@@ -1611,29 +1626,15 @@ export function createHarborPiersGenerator(
       ];
       for (const ms of mastSpots) {
         const mz = toZ(ms.s);
-        addCyl(0.24, 0.36, mastHeight, 8, shipCenterX, mainDeckY + mastHeight * 0.5, mz, deckSteel);
-        // Steel cross-tree yardarm (+ shadow caster)
+        addCyl(0.24, 0.36, mastHeight, 6, shipCenterX, mainDeckY + mastHeight * 0.5, mz, deckSteel);
+        // Steel cross-tree yardarm
         addBox(5.2, 0.18, 0.18, shipCenterX, mainDeckY + mastHeight * 0.68, mz, mats.rustedIron);
-        pushShipCaster(0, mainDeckY + mastHeight * 0.68, ms.s, 5.2, 0.18, 0.18);
-        // Twin angled steel cargo boom derricks (+ simple shadow casters)
+        // Twin angled steel box cargo boom derricks (12 tris each instead of 24-tri cylinders)
         for (const bs of [-1, 1] as const) {
           const boomLen = 9.2;
           const boomRotX = ms.boomDir * 0.72;
           const boomRotZ = -bs * 0.16;
-          addCyl(
-            0.1,
-            0.13,
-            boomLen,
-            6,
-            shipCenterX + bs * 1.15,
-            mainDeckY + 5.8,
-            mz + bowDir * ms.boomDir * 3.0,
-            mats.rustedIron,
-            bowDir * boomRotX,
-            0,
-            boomRotZ
-          );
-          pushShipCaster(bs * 1.15, mainDeckY + 5.8, ms.s + ms.boomDir * 3.0, 0.24, boomLen, 0.24, boomRotX, 0, boomRotZ);
+          addShipBox(0.2, boomLen, 0.2, bs * 1.15, mainDeckY + 5.8, ms.s + ms.boomDir * 3.0, mats.rustedIron, 0, boomRotX, 0, boomRotZ);
         }
         // Glowing masthead lamp
         const mastLamp = new THREE.Mesh(lampGlobeGeo, mats.windowWarmLit);
@@ -1654,12 +1655,12 @@ export function createHarborPiersGenerator(
       addShipBox(houseW, houseWallH, houseD, 0, mainDeckY + houseWallH * 0.5, 0, superSteel, 10);
       // Dark steel lower base rubbing-band along deckhouse perimeter
       addShipBox(houseW + 0.08, 0.32, houseD + 0.08, 0, mainDeckY + 0.16, 0, deckSteel, 8);
-      // Warm lit brass portholes along port & starboard riveted steel deckhouse walls
+      // Warm lit brass-framed cabin windows along port & starboard riveted steel deckhouse walls (lightweight boxes!)
       for (const ps of [-1, 1] as const) {
-        for (let k = -2; k <= 2; k++) {
-          const portholeS = k * (superHalfLen * 0.36);
-          addCyl(0.32, 0.32, 0.1, 10, shipCenterX + ps * (houseHalfW + 0.04), mainDeckY + 1.55, toZ(portholeS), mats.agedBrass, 0, 0, Math.PI * 0.5);
-          addCyl(0.23, 0.23, 0.13, 10, shipCenterX + ps * (houseHalfW + 0.06), mainDeckY + 1.55, toZ(portholeS), mats.windowWarmLit, 0, 0, Math.PI * 0.5);
+        for (const frac of [-0.62, -0.21, 0.21, 0.62]) {
+          const winS = superHalfLen * frac;
+          addShipBox(0.06, 0.64, 0.64, ps * (houseHalfW + 0.03), mainDeckY + 1.55, winS, mats.agedBrass);
+          addShipBox(0.08, 0.48, 0.48, ps * (houseHalfW + 0.05), mainDeckY + 1.55, winS, mats.windowWarmLit);
         }
       }
       pushShipCol(-houseHalfW - 0.08, houseHalfW + 0.08, -superHalfLen - 0.08, superHalfLen + 0.08, mainDeckY - 0.1, boatDeckY - 0.15);
@@ -1686,7 +1687,7 @@ export function createHarborPiersGenerator(
           yLow: mainDeckY,
           yHigh: boatDeckY,
         },
-        13,
+        8,
         deckSteel,
         mats.rustedIron,
         bowDir === -1, // outer rail on forward side; inner side hugs deckhouse wall
@@ -1748,21 +1749,20 @@ export function createHarborPiersGenerator(
       // Riveted painted-steel boiler casing base (+ static shadow caster)
       addShipBox(funnelR * 2.15, 1.4, funnelR * 2.25, 0, boatDeckY + 0.7, funnelS, superSteel, 6);
       pushShipCaster(0, boatDeckY + 0.7, funnelS, funnelR * 2.15, 1.4, funnelR * 2.25);
-      // Raked main steel funnel cylinder + black steel smoke-hood crown + brass whistle pipe
-      addCyl(funnelR * 0.94, funnelR, funnelH * 0.74, 14, shipCenterX, boatDeckY + 1.32 + funnelH * 0.37, funnelZ, funnelMat, -bowDir * 0.07, 0, 0);
-      addCyl(funnelR * 0.91, funnelR * 0.94, funnelH * 0.26, 14, shipCenterX, boatDeckY + 1.32 + funnelH * 0.87, funnelZ - bowDir * 0.32, funnelTopBandMat, -bowDir * 0.07, 0, 0);
-      addCyl(0.11, 0.12, funnelH * 0.82, 8, shipCenterX, boatDeckY + 1.32 + funnelH * 0.42, funnelZ + bowDir * (funnelR + 0.14), mats.agedBrass, -bowDir * 0.07, 0, 0);
+      // Raked main steel funnel cylinder (10-seg) + black steel smoke-hood crown + box steam whistle pipe
+      addCyl(funnelR * 0.94, funnelR, funnelH * 0.74, 10, shipCenterX, boatDeckY + 1.32 + funnelH * 0.37, funnelZ, funnelMat, -bowDir * 0.07, 0, 0);
+      addCyl(funnelR * 0.91, funnelR * 0.94, funnelH * 0.26, 10, shipCenterX, boatDeckY + 1.32 + funnelH * 0.87, funnelZ - bowDir * 0.32, funnelTopBandMat, -bowDir * 0.07, 0, 0);
+      addShipBox(0.18, funnelH * 0.82, 0.18, 0, boatDeckY + 1.32 + funnelH * 0.42, funnelS + funnelR + 0.14, mats.agedBrass, 0, -0.07, 0, 0);
       pushShipCol(-funnelR * 1.12, funnelR * 1.12, funnelS - funnelR * 1.18, funnelS + funnelR * 1.18, boatDeckY, boatDeckY + funnelH + 1.5);
       pushStaticPrismCaster(staticCasters, shipFunnelOccluder, cx, cz, 0, shipCenterX, boatDeckY + 1.32 + funnelH * 0.5, funnelZ - bowDir * 0.16, funnelR / 1.5, funnelH / 8.0, funnelR / 1.5);
       skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, shipCenterX, funnelZ, funnelR + 1.6, funnelR + 1.6, boatDeckY + funnelH + 2.5));
 
-      // Pair of Tapered White Lifeboats suspended OUTBOARD on curved steel davits (keeps Boat Deck catwalks 100% open!)
+      // Pair of Compact 4-Station Tapered White Lifeboats suspended OUTBOARD on steel davits
       for (const ls of [-1, 1] as const) {
         const lbX = ls * (houseHalfW + 0.68);
         const lbLen = 4.6;
-        const lbStations: SweptQuadStation[] = [-0.5, -0.34, -0.15, 0, 0.15, 0.34, 0.5].map((f) => {
-          const wScale = Math.max(0.18, Math.cos(f * Math.PI * 0.92));
-          const hw = 0.68 * wScale;
+        const lbStations: SweptQuadStation[] = [-0.5, -0.2, 0.2, 0.5].map((f) => {
+          const hw = Math.abs(f) > 0.3 ? 0.18 : 0.66;
           return {
             xRight: lbX * bowDir + hw,
             xLeft: lbX * bowDir - hw,
@@ -1772,7 +1772,6 @@ export function createHarborPiersGenerator(
           };
         });
         addHullGeo(buildSweptQuadStrip(lbStations, 4.0, 2.0), superSteel);
-        // Canvas boat cover sitting cleanly atop gunwale (y = boatDeckY + 1.84 .. 1.98)
         const coverStations: SweptQuadStation[] = lbStations.map((st) => ({
           xRight: st.xRight + 0.03,
           xLeft: st.xLeft - 0.03,
@@ -1781,12 +1780,10 @@ export function createHarborPiersGenerator(
           s: st.s,
         }));
         addHullGeo(buildSweptQuadStrip(coverStations, 4.0, 2.0), mats.tarPaperRoof);
-        // Steel davit stanchions mounted cleanly on the Boat Deck outer rail edge
         for (const ds of [-1.85, 1.85]) {
           addShipBox(0.12, 2.1, 0.12, ls * (houseHalfW + 0.04), boatDeckY + 1.05, funnelS + ds, mats.rustedIron);
           addShipBox(0.76, 0.12, 0.12, ls * (houseHalfW + 0.36), boatDeckY + 2.08, funnelS + ds, mats.rustedIron);
         }
-        // Simple static shadow volume for hanging lifeboat
         pushShipCaster(lbX, boatDeckY + 1.52, funnelS, 1.32, 0.92, lbLen * 0.88);
       }
 
@@ -1827,7 +1824,7 @@ export function createHarborPiersGenerator(
           yLow: boatDeckY,
           yHigh: bridgeDeckY,
         },
-        13,
+        8,
         deckSteel,
         mats.rustedIron,
         bowDir === 1,
@@ -1859,14 +1856,11 @@ export function createHarborPiersGenerator(
       addShipFloor(-bridgeWingHalfW + 0.2, bridgeWingHalfW - 0.2, bridgeMinS, bridgeMaxS, bridgeDeckY);
       pushShipCaster(0, bridgeDeckY - 0.14, bridgeMidS, bridgeWingHalfW * 2, 0.2, bridgeD + 0.2);
 
-      // High steel knee-brackets tucked cleanly ABOVE Boat Deck catwalk headroom (>= 2.15m clearance underneath!)
+      // High steel support beams tucked cleanly ABOVE Boat Deck catwalk headroom (>= 2.15m clearance underneath!)
       const wingOverhang = bridgeWingHalfW - bHouseHalfW;
       for (const ws of [-1, 1] as const) {
         for (const ks of [bridgeMinS + 0.65, bridgeMaxS - 0.65]) {
-          // Horizontal cantilevered steel I-beam right beneath Bridge Deck slab (y = bridgeDeckY - 0.30 .. -0.18)
           addShipBox(wingOverhang, 0.14, 0.18, ws * (bHouseHalfW + wingOverhang * 0.5), bridgeDeckY - 0.25, ks, mats.rustedIron);
-          // Compact high knee gusset tucked right against cabin top wall (y >= boatDeckY + 2.15m!)
-          addShipBox(0.75, 0.14, 0.16, ws * (bHouseHalfW + 0.34), bridgeDeckY - 0.46, ks, mats.rustedIron, 0, 0, 0, ws * 0.58);
         }
       }
 
@@ -1893,9 +1887,9 @@ export function createHarborPiersGenerator(
         navLamp.position.set(shipCenterX + wx, bridgeDeckY + 1.34, toZ(bridgeMaxS - 0.02));
         surfaceGroup.add(navLamp);
 
-        // Brass wing engine-order telegraph stand (tucked near forward wing corner, clear of walkway!)
-        addCyl(0.08, 0.12, 1.05, 8, shipCenterX + ws * (bridgeWingHalfW - 0.65), bridgeDeckY + 0.525, toZ(bridgeMaxS - 0.65), mats.agedBrass);
-        addCyl(0.16, 0.16, 0.1, 10, shipCenterX + ws * (bridgeWingHalfW - 0.65), bridgeDeckY + 1.12, toZ(bridgeMaxS - 0.65), mats.agedBrass, Math.PI * 0.5, 0, 0);
+        // Lightweight brass wing engine-order telegraph stand (boxes instead of multi-seg cylinders)
+        addShipBox(0.18, 1.02, 0.18, ws * (bridgeWingHalfW - 0.65), bridgeDeckY + 0.51, bridgeMaxS - 0.65, mats.agedBrass);
+        addShipBox(0.28, 0.28, 0.12, ws * (bridgeWingHalfW - 0.65), bridgeDeckY + 1.12, bridgeMaxS - 0.65, mats.agedBrass);
       }
 
       // Aft Bridge Deck steel guardrail (split cleanly around Stair #2 arrival gate sx = st2LandX0 .. st2LandX1!)
@@ -1962,29 +1956,28 @@ export function createHarborPiersGenerator(
         addShipBox(whWallT + 0.02, 0.38, doorHalf * 2, sxWall, wheelhouseRoofY - 0.19, whMidS, mats.mahoganyWood);
       }
 
-      // 4. Overhanging steel/tarpaulin wheelhouse roof + signal mast (+ roof shadow caster so moonlight streams through windows!)
+      // 4. Overhanging steel wheelhouse roof + box signal mast (+ roof shadow caster so moonlight streams through windows!)
       addShipBox(whHalfW * 2 + 0.85, 0.2, whD + 0.95, 0, wheelhouseRoofY + 0.1, whMidS, deckSteel, 6);
       pushShipCaster(0, wheelhouseRoofY + 0.1, whMidS, whHalfW * 2 + 0.85, 0.22, whD + 0.95);
-      addCyl(0.06, 0.1, 4.6, 8, shipCenterX, wheelhouseRoofY + 2.5, toZ(whMidS), mats.rustedIron);
-      addBox(2.4, 0.08, 0.08, shipCenterX, wheelhouseRoofY + 3.7, toZ(whMidS), mats.rustedIron);
-      pushShipCaster(0, wheelhouseRoofY + 2.5, whMidS, 0.18, 4.6, 0.18);
+      addShipBox(0.14, 4.6, 0.14, 0, wheelhouseRoofY + 2.5, whMidS, mats.rustedIron);
+      addShipBox(2.4, 0.08, 0.08, 0, wheelhouseRoofY + 3.7, whMidS, mats.rustedIron);
 
-      // Walk-In Wheelhouse Interior Details: Ship's Helm Wheel, Compass Binnacle, Engine Telegraph & Chart Table!
+      // Walk-In Wheelhouse Interior Details (low-poly Helm Wheel, Compass Binnacle, Engine Telegraph & Chart Table!)
       const helmS = whMaxS - 0.82;
       addShipBox(0.32, 1.05, 0.34, 0, bridgeDeckY + 0.525, helmS, mats.mahoganyWood);
-      const wheelRingGeo = new THREE.TorusGeometry(0.46, 0.045, 8, 16);
+      const wheelRingGeo = new THREE.TorusGeometry(0.46, 0.045, 5, 10);
       extTmpGeos.push(wheelRingGeo);
       const wheelRing = new THREE.Mesh(wheelRingGeo, mats.mahoganyWood);
       wheelRing.position.set(shipCenterX, bridgeDeckY + 1.18, toZ(helmS - 0.22));
       extGroup.add(wheelRing);
-      for (let sp = 0; sp < 4; sp++) {
-        addShipBox(1.1, 0.04, 0.04, 0, bridgeDeckY + 1.18, helmS - 0.22, mats.agedBrass, 0, 0, 0, (sp * Math.PI) / 4);
+      for (let sp = 0; sp < 2; sp++) {
+        addShipBox(1.06, 0.04, 0.04, 0, bridgeDeckY + 1.18, helmS - 0.22, mats.agedBrass, 0, 0, 0, sp * Math.PI * 0.5);
       }
-      // Brass compass binnacle right forward of helm
-      addCyl(0.18, 0.24, 1.15, 10, shipCenterX, bridgeDeckY + 0.575, toZ(whMaxS - 0.4), mats.agedBrass);
-      // Brass Engine-Order Telegraph beside the helm
-      addCyl(0.08, 0.14, 1.1, 8, shipCenterX + 0.82, bridgeDeckY + 0.55, toZ(helmS), mats.agedBrass);
-      addCyl(0.2, 0.2, 0.12, 12, shipCenterX + 0.82, bridgeDeckY + 1.18, toZ(helmS), mats.windowWarmLit, Math.PI * 0.5, 0, 0);
+      // Brass compass binnacle right forward of helm (compact 6-sided brass column)
+      addCyl(0.18, 0.22, 1.12, 6, shipCenterX, bridgeDeckY + 0.56, toZ(whMaxS - 0.4), mats.agedBrass);
+      // Brass Engine-Order Telegraph beside the helm (box stand + lit dial)
+      addShipBox(0.18, 1.06, 0.18, 0.82, bridgeDeckY + 0.53, helmS, mats.agedBrass);
+      addShipBox(0.32, 0.32, 0.12, 0.82, bridgeDeckY + 1.18, helmS, mats.windowWarmLit);
       // Wooden Chart Table along aft wheelhouse wall with illuminated nautical chart
       addShipBox(1.85, 0.92, 0.68, -whHalfW * 0.32, bridgeDeckY + 0.46, whMinS + 0.44, mats.mahoganyWood);
       addShipBox(1.2, 0.02, 0.48, -whHalfW * 0.32, bridgeDeckY + 0.935, whMinS + 0.44, mats.letterParchment);
