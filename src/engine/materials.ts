@@ -63,6 +63,10 @@ export interface MaterialLibrary {
   crateWood: THREE.MeshStandardMaterial;
   yardDirt: THREE.MeshStandardMaterial;
   truckPaints: THREE.MeshPhysicalMaterial[];
+  shipSteelWhite: THREE.MeshStandardMaterial;
+  shipHullRed: THREE.MeshStandardMaterial;
+  shipHullPaints: THREE.MeshStandardMaterial[];
+  shipSteelDeck: THREE.MeshStandardMaterial;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
@@ -3890,6 +3894,292 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     )
   );
 
+  // Procedural Riveted Marine Steel Plating for Cargo Ships (hull strakes, painted steel superstructure, non-skid steel deck)
+  const buildRivetedSteelPlateSet = (
+    baseRgb: [number, number, number],
+    opts: {
+      rows: number;
+      cols: number;
+      rustDrips: number;
+      roughBase: number;
+      seedOffset: number;
+      brightenSeam: number;
+    }
+  ): {
+    map: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+    roughnessMap: THREE.CanvasTexture;
+  } => {
+    const size = 512;
+    const [cCanvas, cCtx] = makeCanvas(size, size);
+    const [bCanvas, bCtx] = makeCanvas(size, size);
+    const [rCanvas, rCtx] = makeCanvas(size, size);
+
+    const [br, bg, bb] = baseRgb;
+    cCtx.fillStyle = `rgb(${br},${bg},${bb})`;
+    cCtx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, size, size);
+    const rInit = Math.round(opts.roughBase * 255);
+    rCtx.fillStyle = `rgb(${rInit},${rInit},${rInit})`;
+    rCtx.fillRect(0, 0, size, size);
+
+    const rowH = size / opts.rows;
+    const plateW = size / opts.cols;
+    const hashP = (a: number, b: number, salt: number) => {
+      const v = Math.sin((a * 127.1 + b * 311.7 + (salt + opts.seedOffset) * 74.7) * 12.9898) * 43758.5453;
+      return v - Math.floor(v);
+    };
+
+    for (let row = 0; row < opts.rows; row++) {
+      const y = row * rowH;
+      const offset = (row % 2) * (plateW * 0.5);
+
+      for (let p = -1; p <= opts.cols + 1; p++) {
+        const px = p * plateW + offset;
+        const shade = (hashP(p + 13, row, 1) - 0.5) * 16;
+        const cr = Math.max(8, Math.min(248, Math.round(br + shade)));
+        const cg = Math.max(8, Math.min(248, Math.round(bg + shade)));
+        const cb = Math.max(8, Math.min(248, Math.round(bb + shade * 0.92)));
+        cCtx.fillStyle = `rgb(${cr},${cg},${cb})`;
+        cCtx.fillRect(px, y, plateW, rowH);
+
+        const rv = Math.max(60, Math.min(245, Math.round(rInit + (hashP(p + 29, row, 2) - 0.5) * 34)));
+        rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+        rCtx.fillRect(px, y, plateW, rowH);
+
+        const bv = Math.round(128 + (hashP(p + 41, row, 3) - 0.5) * 14);
+        bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+        bCtx.fillRect(px, y, plateW, rowH);
+      }
+
+      // Rolled horizontal steel grain streaks
+      for (let sy = 4; sy < rowH - 4; sy += 3) {
+        const hv = hashP(row, sy, 4);
+        const alpha = 0.025 + hv * 0.04;
+        cCtx.fillStyle = hv > 0.5 ? `rgba(255,255,250,${alpha})` : `rgba(12,16,22,${alpha * 1.1})`;
+        cCtx.fillRect(0, y + sy, size, 1.2);
+        bCtx.fillStyle = hv > 0.5 ? 'rgba(148,148,148,0.4)' : 'rgba(110,110,110,0.4)';
+        bCtx.fillRect(0, y + sy, size, 1.2);
+      }
+
+      // Horizontal lap seam shadow, upper highlight lip & salt/rust drip
+      const dripH = Math.min(rowH * 0.45, 24);
+      const dripGrad = cCtx.createLinearGradient(0, y + 2, 0, y + dripH);
+      dripGrad.addColorStop(0, `rgba(42, 34, 28, ${opts.rustDrips})`);
+      dripGrad.addColorStop(1, 'rgba(42, 34, 28, 0)');
+      cCtx.fillStyle = dripGrad;
+      cCtx.fillRect(0, y + 2, size, dripH);
+
+      cCtx.fillStyle = 'rgba(10, 14, 18, 0.52)';
+      cCtx.fillRect(0, y, size, 3);
+      cCtx.fillStyle = `rgba(255, 252, 246, ${opts.brightenSeam})`;
+      cCtx.fillRect(0, y + 3, size, 2);
+
+      bCtx.fillStyle = '#323232';
+      bCtx.fillRect(0, y, size, 3);
+      bCtx.fillStyle = '#bababa';
+      bCtx.fillRect(0, y + 3, size, 2);
+
+      rCtx.fillStyle = '#c8c8c8';
+      rCtx.fillRect(0, y, size, 4);
+
+      // Vertical butt straps & flanking rivet columns
+      for (let x = offset; x < size + plateW; x += plateW) {
+        const vx = ((x % size) + size) % size;
+        cCtx.fillStyle = 'rgba(10, 14, 18, 0.44)';
+        cCtx.fillRect(vx, y, 3, rowH);
+        cCtx.fillStyle = `rgba(255, 252, 246, ${opts.brightenSeam * 0.8})`;
+        cCtx.fillRect(vx + 3, y, 2, rowH);
+
+        bCtx.fillStyle = '#3c3c3c';
+        bCtx.fillRect(vx, y, 3, rowH);
+        bCtx.fillStyle = '#a8a8a8';
+        bCtx.fillRect(vx + 3, y, 2, rowH);
+
+        for (let ry = y + 9; ry < y + rowH - 6; ry += 14) {
+          for (const dx of [-7, 9]) {
+            const rx = ((vx + dx) % size + size) % size;
+            cCtx.fillStyle = 'rgba(10, 14, 18, 0.45)';
+            cCtx.beginPath();
+            cCtx.arc(rx, ry + 1, 2.2, 0, Math.PI * 2);
+            cCtx.fill();
+            cCtx.fillStyle = `rgba(245, 242, 236, ${Math.min(0.65, opts.brightenSeam + 0.14)})`;
+            cCtx.beginPath();
+            cCtx.arc(rx, ry, 1.8, 0, Math.PI * 2);
+            cCtx.fill();
+
+            bCtx.fillStyle = '#e6e6e6';
+            bCtx.beginPath();
+            bCtx.arc(rx, ry, 2.1, 0, Math.PI * 2);
+            bCtx.fill();
+          }
+        }
+      }
+
+      // Horizontal rivet rows near top & bottom of each strake
+      for (let rx = 10; rx < size; rx += 16) {
+        for (const dy of [8, rowH - 8]) {
+          const ry = y + dy;
+          cCtx.fillStyle = 'rgba(10, 14, 18, 0.38)';
+          cCtx.beginPath();
+          cCtx.arc(rx, ry + 1, 2.0, 0, Math.PI * 2);
+          cCtx.fill();
+          bCtx.fillStyle = '#e0e0e0';
+          bCtx.beginPath();
+          bCtx.arc(rx, ry, 2.0, 0, Math.PI * 2);
+          bCtx.fill();
+        }
+      }
+    }
+
+    // Subtle vertical rust & salt weathering streaks
+    for (let s = 0; s < 18; s++) {
+      const sx = hashP(s, 7, 9) * size;
+      const sy = hashP(s, 11, 9) * size * 0.7;
+      const sw = 4 + hashP(s, 17, 9) * 14;
+      const sh = 42 + hashP(s, 23, 9) * 130;
+      const g = cCtx.createLinearGradient(sx, sy, sx, sy + sh);
+      const isRust = s % 3 === 0;
+      g.addColorStop(
+        0,
+        isRust
+          ? `rgba(88, 42, 22, ${opts.rustDrips * 0.85})`
+          : `rgba(18, 22, 28, ${opts.rustDrips * 0.65})`
+      );
+      g.addColorStop(1, 'rgba(18, 22, 28, 0)');
+      cCtx.fillStyle = g;
+      cCtx.fillRect(sx, sy, sw, sh);
+    }
+
+    return {
+      map: regTex(configureColorTexture(cCanvas, maxAniso, 1, 1)),
+      bumpMap: regTex(configureDataTexture(bCanvas, maxAniso, 1, 1)),
+      roughnessMap: regTex(configureDataTexture(rCanvas, maxAniso, 1, 1)),
+    };
+  };
+
+  // 1. Weathered Off-White / Cream Painted Marine Steel Superstructure (replaces masonry on deckhouses/bridge/wheelhouse)
+  const shipSuperTex = buildRivetedSteelPlateSet([208, 204, 194], {
+    rows: 4,
+    cols: 2,
+    rustDrips: 0.16,
+    roughBase: 0.56,
+    seedOffset: 11,
+    brightenSeam: 0.42,
+  });
+  const shipSteelWhite = regMat(
+    new THREE.MeshStandardMaterial({
+      map: shipSuperTex.map,
+      bumpMap: shipSuperTex.bumpMap,
+      bumpScale: 1.5,
+      roughnessMap: shipSuperTex.roughnessMap,
+      roughness: 0.88,
+      metalness: 0.34,
+    })
+  );
+
+  // 2. Iron-Oxide Antifouling Riveted Steel Boot-Topping
+  const shipRedTex = buildRivetedSteelPlateSet([104, 34, 28], {
+    rows: 5,
+    cols: 3,
+    rustDrips: 0.24,
+    roughBase: 0.66,
+    seedOffset: 23,
+    brightenSeam: 0.16,
+  });
+  const shipHullRed = regMat(
+    new THREE.MeshStandardMaterial({
+      map: shipRedTex.map,
+      bumpMap: shipRedTex.bumpMap,
+      bumpScale: 1.9,
+      roughnessMap: shipRedTex.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.36,
+    })
+  );
+
+  // 3. Riveted Painted Steel Freighter Hull Palette (shared bump & roughness maps + tinted riveted plate maps)
+  const hullPlateSpecs: Array<[number, number, number]> = [
+    [34, 39, 46], // Weathered Charcoal Iron Black
+    [36, 52, 68], // North Atlantic Slate Navy
+    [60, 68, 76], // Merchant Hull Steel Grey
+    [34, 54, 46], // Deep Freighter Harbor Green
+    [48, 62, 74], // Weathered Maritime Blue-Grey
+  ];
+  const shipHullPaints = hullPlateSpecs.map((rgb, idx) => {
+    const tex = buildRivetedSteelPlateSet(rgb, {
+      rows: 6,
+      cols: 3,
+      rustDrips: 0.28,
+      roughBase: 0.62,
+      seedOffset: 37 + idx * 17,
+      brightenSeam: 0.18,
+    });
+    return regMat(
+      new THREE.MeshStandardMaterial({
+        map: tex.map,
+        bumpMap: tex.bumpMap,
+        bumpScale: 2.0,
+        roughnessMap: tex.roughnessMap,
+        roughness: 0.9,
+        metalness: 0.44,
+      })
+    );
+  });
+
+  // 4. Painted Dark Steel Non-Skid Diamond-Plate Deck & Companionway Stair Tread Material
+  const [deckPlateCanvas, deckPlateCtx] = makeCanvas(512, 512);
+  const [deckPlateBumpCanvas, deckPlateBumpCtx] = makeCanvas(512, 512);
+  deckPlateCtx.fillStyle = '#363c44';
+  deckPlateCtx.fillRect(0, 0, 512, 512);
+  deckPlateBumpCtx.fillStyle = '#686868';
+  deckPlateBumpCtx.fillRect(0, 0, 512, 512);
+  // Welded steel deck plates (4x4 grid)
+  for (let py = 0; py < 4; py++) {
+    for (let px = 0; px < 4; px++) {
+      const tone = 50 + (((px * 7 + py * 13) % 5) - 2) * 4;
+      deckPlateCtx.fillStyle = `rgb(${tone}, ${tone + 4}, ${tone + 9})`;
+      deckPlateCtx.fillRect(px * 128 + 2, py * 128 + 2, 124, 124);
+      deckPlateCtx.strokeStyle = 'rgba(14, 17, 22, 0.72)';
+      deckPlateCtx.lineWidth = 3;
+      deckPlateCtx.strokeRect(px * 128 + 1.5, py * 128 + 1.5, 125, 125);
+      deckPlateBumpCtx.strokeStyle = '#242424';
+      deckPlateBumpCtx.lineWidth = 4;
+      deckPlateBumpCtx.strokeRect(px * 128 + 2, py * 128 + 2, 124, 124);
+    }
+  }
+  // Raised diamond tread lugs
+  for (let ty = 12; ty < 512; ty += 16) {
+    for (let tx = 12; tx < 512; tx += 16) {
+      const odd = ((tx + ty) / 16) % 2 === 0;
+      deckPlateCtx.save();
+      deckPlateCtx.translate(tx, ty);
+      deckPlateCtx.rotate(odd ? Math.PI * 0.25 : -Math.PI * 0.25);
+      deckPlateCtx.fillStyle = 'rgba(128, 138, 150, 0.22)';
+      deckPlateCtx.fillRect(-4, -1.5, 8, 3);
+      deckPlateCtx.restore();
+
+      deckPlateBumpCtx.save();
+      deckPlateBumpCtx.translate(tx, ty);
+      deckPlateBumpCtx.rotate(odd ? Math.PI * 0.25 : -Math.PI * 0.25);
+      deckPlateBumpCtx.fillStyle = '#dcdcdc';
+      deckPlateBumpCtx.fillRect(-4, -1.6, 8, 3.2);
+      deckPlateBumpCtx.restore();
+    }
+  }
+  const shipSteelDeckMap = regTex(configureColorTexture(deckPlateCanvas, maxAniso, 2, 2));
+  const shipSteelDeckBump = regTex(configureDataTexture(deckPlateBumpCanvas, maxAniso, 2, 2));
+  const shipSteelDeck = regMat(
+    new THREE.MeshStandardMaterial({
+      map: shipSteelDeckMap,
+      bumpMap: shipSteelDeckBump,
+      bumpScale: 2.2,
+      roughness: 0.64,
+      metalness: 0.58,
+    })
+  );
+
   // Apply smooth horizon haze & dissolve fade to all surface buildings, plazas, streets, and props
   const noDistanceFade = new Set<THREE.Material>([
     searchlightBeam,
@@ -3978,6 +4268,10 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     crateWood,
     yardDirt,
     truckPaints,
+    shipSteelWhite,
+    shipHullRed,
+    shipHullPaints,
+    shipSteelDeck,
     updateFountainWater,
     updateOceanWater,
     updateDistanceFade,

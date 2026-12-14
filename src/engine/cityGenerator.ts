@@ -485,11 +485,14 @@ export function createCityGenerator(
       const dx = rec.bx * GRID_STEP - px;
       const dz = rec.bz * GRID_STEP - pz;
       const distSq = dx * dx + dz * dz;
+      const effDistSq = rec.harborWalkable
+        ? Math.min(distSq, rec.boundingBox.distanceToPoint(playerPos) ** 2)
+        : distSq;
 
       const inView =
-        distSq < 42 * 42 ||
+        effDistSq < 42 * 42 ||
         (py < 0.15 && distSq < 88 * 88) ||
-        (distSq <= maxDistSq && frustum.intersectsBox(rec.boundingBox));
+        (effDistSq <= maxDistSq && frustum.intersectsBox(rec.boundingBox));
       rec.group.visible = inView;
 
       let surfaceVisible = playerOpenAir || py >= -2.4;
@@ -509,8 +512,8 @@ export function createCityGenerator(
       if (rec.shadowVolumeMesh && rec.shadowVolumeBounds) {
         rec.shadowVolumeMesh.visible =
           surfaceVisible &&
-          (distSq < 48 * 48 ||
-            (distSq <= shadowMaxDistSq && frustum.intersectsBox(rec.shadowVolumeBounds)));
+          (effDistSq < 48 * 48 ||
+            (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.shadowVolumeBounds)));
       }
 
       if (inView) {
