@@ -136,6 +136,9 @@ export interface StaticCarHeadlightRig {
   light: ConeLightData;
   boundsCenter: THREE.Vector3;
   boundsRadius: number;
+  selfOccluderStart?: number;
+  selfOccluderEnd?: number;
+  bakedNeighborKey?: string;
 }
 
 export interface StaticOccluderRecord {

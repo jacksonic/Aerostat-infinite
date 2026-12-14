@@ -810,7 +810,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       const slatYs = isDead ? [1.24, 1.56] : [1.24, 1.56, 1.88];
       for (const sy of slatYs) {
         const slat = new THREE.Mesh(truckSideSlatGeo, matsLib.weatheredWood);
-        slat.position.set(side * 0.99, sy, -1.24);
+        slat.position.set(side * 0.935, sy, -1.24);
         if (isDead && sy === 1.56 && side === 1) {
           slat.rotation.x = 0.04;
         }

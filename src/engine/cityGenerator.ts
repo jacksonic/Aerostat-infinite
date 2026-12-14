@@ -12,7 +12,10 @@ import {
 } from '../types/world';
 import { hashCoords, mulberry32 } from '../utils/prng';
 import { MaterialLibrary } from './materials';
-import { DynamicHotelDoorState } from './shadowVolumes';
+import {
+  DynamicHotelDoorState,
+  buildStaticPerspectiveShadowVolumeGeometry,
+} from './shadowVolumes';
 import { createDistrictGenerator } from './generators/district';
 import { createHotelGenerator } from './generators/hotel';
 import { createPlazaGenerator } from './generators/plaza';
@@ -157,6 +160,7 @@ export function createCityGenerator(
     for (let i = 0; i < titanicHarbor.surfaceOccluders.length; i++) {
       cachedSurfaceOccluders.push(titanicHarbor.surfaceOccluders[i]);
     }
+    const blockOccStartMap = new Map<string, number>();
     for (const rec of activeBlocks.values()) {
       cachedBlocks.push(rec);
       if (rec.kind === 'plaza' || rec.kind === 'garden') {
@@ -177,6 +181,7 @@ export function createCityGenerator(
       for (let i = 0; i < rec.lightAnchors.length; i++) {
         cachedLightAnchors.push(rec.lightAnchors[i]);
       }
+      blockOccStartMap.set(rec.key, cachedSurfaceOccluders.length);
       if (rec.surfaceOccluders) {
         for (let i = 0; i < rec.surfaceOccluders.length; i++) {
           cachedSurfaceOccluders.push(rec.surfaceOccluders[i]);
@@ -191,6 +196,42 @@ export function createCityGenerator(
         for (let i = 0; i < rec.carHeadlights.length; i++) {
           cachedCarRigs.push(rec.carHeadlights[i]);
         }
+      }
+    }
+
+    // Re-bake vehicle headlight shadow volumes against all loaded surface occluders (including adjacent blocks,
+    // subway entrances, fences, crates, bollards & neighboring buildings) whenever a block's 3x3 neighborhood changes.
+    for (const rec of activeBlocks.values()) {
+      if (!rec.carHeadlights || rec.carHeadlights.length === 0) continue;
+      let neighborMask = 0;
+      let bit = 1;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (activeBlocks.has(`${rec.bx + dx},${rec.bz + dz}`)) {
+            neighborMask |= bit;
+          }
+          bit <<= 1;
+        }
+      }
+      const neighborKey = String(neighborMask);
+      const blockOccStart = blockOccStartMap.get(rec.key) ?? 0;
+
+      for (let i = 0; i < rec.carHeadlights.length; i++) {
+        const rig = rec.carHeadlights[i];
+        if (rig.bakedNeighborKey === neighborKey) continue;
+        const exStart =
+          rig.selfOccluderStart !== undefined ? blockOccStart + rig.selfOccluderStart : -1;
+        const exEnd =
+          rig.selfOccluderEnd !== undefined ? blockOccStart + rig.selfOccluderEnd : exStart;
+        rig.light.staticShadowGeometry?.dispose();
+        rig.light.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          cachedSurfaceOccluders,
+          rig.light,
+          rig.light.range + 10,
+          exStart,
+          exEnd
+        );
+        rig.bakedNeighborKey = neighborKey;
       }
     }
   };

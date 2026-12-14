@@ -1688,18 +1688,21 @@ export function createHotelGenerator(
         intensity: 2.8,
         isUnderground: false,
       };
+      const selfEnd = carCasterEnd - 1;
       coneData.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
         surfaceOccluders,
         coneData,
         range + 10,
         carCasterStart,
-        carCasterEnd
+        selfEnd
       );
       const boundsCenter = originVec.clone().addScaledVector(dirVec, range * 0.5);
       carHeadlights.push({
         light: coneData,
         boundsCenter,
         boundsRadius: range * 0.58,
+        selfOccluderStart: carCasterStart,
+        selfOccluderEnd: selfEnd,
       });
     }
 

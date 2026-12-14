@@ -12,6 +12,7 @@ import {
   StaticShadowCaster,
   buildStaticOccluderRecord,
   buildStaticPerspectiveShadowVolumeGeometry,
+  createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
 import {
   BLOCK_SIZE,
@@ -95,7 +96,11 @@ export function createWaterfrontGenerator(
     push1920sTruckCasters,
     placeStreetCrowdAndLetters,
   } = streetProps;
-  const { addGroundWithSubwayCutout } = subway;
+  const { addGroundWithSubwayCutout, pushSouthSubwaySurfaceCasters } = subway;
+
+  const yardBollardOccluder = createClosedPrismOccluderTemplate(0.14, 0.16, 0.95, 8);
+  const quayBollardOccluder = createClosedPrismOccluderTemplate(0.22, 0.26, 0.65, 8);
+  const oilDrumOccluder = createClosedPrismOccluderTemplate(0.32, 0.32, 0.92, 8);
 
   function buildWaterfrontTerminalBlock(
     bx: number,
@@ -170,12 +175,14 @@ export function createWaterfrontGenerator(
       const railCap = new THREE.Mesh(new THREE.BoxGeometry(span, 0.16, 0.36), mats.limestone);
       railCap.position.set(midX, 1.06, 34.62);
       surfaceGroup.add(railWall, railCap);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, midX, 0.64, 34.62, span, 1.0, 0.3);
 
       // Periodic stone piers along balustrade
       for (let px = x0 + 2; px <= x1 - 1; px += 12) {
         const pier = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.26, 0.56), mats.limestone);
         pier.position.set(px, 0.77, 34.62);
         surfaceGroup.add(pier);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, px, 0.77, 34.62, 0.65, 1.26, 0.56);
       }
 
       colliders.push({
@@ -217,6 +224,7 @@ export function createWaterfrontGenerator(
       const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.65, 8), mats.rustedIron);
       bollard.position.set(lx + 2.2, 0.46, 33.9);
       surfaceGroup.add(bollard);
+      pushStaticPrismCaster(staticCasters, quayBollardOccluder, cx, cz, 0, lx + 2.2, 0.46, 33.9);
     }
 
     const extGroup = new THREE.Group();
@@ -326,10 +334,12 @@ export function createWaterfrontGenerator(
       trunkSpot.position.set(6.5, 0.59, 12.5);
       surfaceGroup.add(trunkSpot);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, 6.5, 12.5, 0.85, 0.6, 1.5));
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, 6.5, 0.59, 12.5, 1.6, 0.9, 1.1);
 
       const approachLamp = buildStreetlamp(mats);
       approachLamp.position.set(3.2, 0.14, 24.0);
       surfaceGroup.add(approachLamp);
+      pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, 3.2, 2.94, 24.0);
       pushLightAnchor(
         lightAnchors,
         cx,
@@ -426,7 +436,8 @@ export function createWaterfrontGenerator(
     // Variety: shabby wood-fenced empty yard, 1920s freight truck w/ headlights,
     // haphazard stacks of shipping crates, and empty dirt yard.
     // =========================================================================
-    const YARD_TOP_Y = 0.152;
+    // 28mm proud above sidewalk (0.140) so large dirt slabs never z-fight at distance
+    const YARD_TOP_Y = 0.168;
     const parkedTruckInfos: ParkedTruckHeadlightInfo[] = [];
 
     const addExtBox = (
@@ -477,6 +488,8 @@ export function createWaterfrontGenerator(
       extGroup.add(m);
     };
 
+    let fallenPlankCounter = 0;
+
     const buildShabbyWoodFenceRun = (
       x0: number,
       z0: number,
@@ -515,7 +528,7 @@ export function createWaterfrontGenerator(
         const mx = x0 + ux * midS;
         const mz = z0 + uz * midS;
 
-        // Horizontal weathered stringer rails (slightly uneven height/tilt)
+        // Horizontal weathered stringer rails (middle layer at +0.035n -> clear of boards & posts)
         for (const railY of [0.64, 1.48]) {
           const rJitter = (rng() - 0.5) * 0.05;
           const rTilt = (rng() - 0.5) * 0.015;
@@ -523,10 +536,10 @@ export function createWaterfrontGenerator(
             addExtBox(
               spanLen,
               0.1,
-              0.06,
+              0.055,
               mx,
               YARD_TOP_Y + railY + rJitter,
-              mz + nz * 0.04,
+              mz + nz * 0.035,
               mats.weatheredWood,
               4,
               0,
@@ -535,10 +548,10 @@ export function createWaterfrontGenerator(
             );
           } else {
             addExtBox(
-              0.06,
+              0.055,
               0.1,
               spanLen,
-              mx + nx * 0.04,
+              mx + nx * 0.035,
               YARD_TOP_Y + railY + rJitter,
               mz,
               mats.weatheredWood,
@@ -550,7 +563,7 @@ export function createWaterfrontGenerator(
           }
         }
 
-        // Crooked fence posts every ~2.35m
+        // Crooked fence posts every ~2.35m (inner layer at +0.105n -> clear of rails & boards)
         const postCount = Math.max(2, Math.round(spanLen / 2.35) + 1);
         for (let p = 0; p < postCount; p++) {
           const ps = s0 + (p / (postCount - 1)) * spanLen;
@@ -558,21 +571,21 @@ export function createWaterfrontGenerator(
           const pz = z0 + uz * ps;
           const postH = 1.88 + rng() * 0.32;
           addExtBox(
-            0.14,
+            0.13,
             postH,
-            0.14,
-            px + nx * 0.05,
+            0.13,
+            px + nx * 0.105,
             YARD_TOP_Y + postH * 0.5 - 0.02,
-            pz + nz * 0.05,
+            pz + nz * 0.105,
             mats.weatheredWood,
             3,
+            (rng() - 0.5) * 0.06,
             (rng() - 0.5) * 0.07,
-            (rng() - 0.5) * 0.08,
-            (rng() - 0.5) * 0.07
+            (rng() - 0.5) * 0.06
           );
         }
 
-        // Individual rough, uneven shabby wooden fence boards (occasional gaps & snapped/leaning boards)
+        // Individual rough, uneven shabby wooden fence boards (outer layer at -0.028n -> zero overlap)
         let cur = s0 + 0.14;
         while (cur < s1 - 0.08) {
           const boardW = 0.21 + rng() * 0.07;
@@ -580,14 +593,15 @@ export function createWaterfrontGenerator(
           if (gapRoll < 0.11 && cur > s0 + 0.5 && cur < s1 - 0.5) {
             // Missing plank gap — occasionally drop a fallen plank in the dirt inside the yard
             if (rng() < 0.35) {
-              const fx = x0 + ux * cur + nx * (0.55 + rng() * 0.85);
-              const fz = z0 + uz * cur + nz * (0.55 + rng() * 0.85);
+              const fx = x0 + ux * cur + nx * (0.65 + rng() * 0.85);
+              const fz = z0 + uz * cur + nz * (0.65 + rng() * 0.85);
+              const plankLift = (fallenPlankCounter++ % 3) * 0.006;
               addExtBox(
                 0.24,
                 0.04,
                 1.55,
                 fx,
-                YARD_TOP_Y + 0.022,
+                YARD_TOP_Y + 0.024 + plankLift,
                 fz,
                 mats.weatheredWood,
                 3,
@@ -601,27 +615,27 @@ export function createWaterfrontGenerator(
           }
           const isSnapped = gapRoll < 0.22;
           const boardH = isSnapped ? 0.78 + rng() * 0.52 : 1.62 + rng() * 0.54;
-          const bxPos = x0 + ux * cur - nx * (0.02 + (rng() - 0.5) * 0.015);
-          const bzPos = z0 + uz * cur - nz * (0.02 + (rng() - 0.5) * 0.015);
-          const leanSide = (rng() - 0.5) * (isSnapped ? 0.16 : 0.075);
-          const leanOut = (rng() - 0.5) * 0.065;
+          const bxPos = x0 + ux * cur - nx * (0.028 + (rng() - 0.5) * 0.008);
+          const bzPos = z0 + uz * cur - nz * (0.028 + (rng() - 0.5) * 0.008);
+          const leanSide = (rng() - 0.5) * (isSnapped ? 0.14 : 0.065);
+          const leanOut = (rng() - 0.5) * 0.05;
           if (alongX) {
             addExtBox(
               boardW,
               boardH,
-              0.045,
+              0.042,
               bxPos,
               YARD_TOP_Y + boardH * 0.5 - 0.01,
               bzPos,
               mats.weatheredWood,
               3,
               leanOut,
-              (rng() - 0.5) * 0.05,
+              (rng() - 0.5) * 0.04,
               leanSide
             );
           } else {
             addExtBox(
-              0.045,
+              0.042,
               boardH,
               boardW,
               bxPos,
@@ -630,11 +644,11 @@ export function createWaterfrontGenerator(
               mats.weatheredWood,
               3,
               leanSide,
-              (rng() - 0.5) * 0.05,
+              (rng() - 0.5) * 0.04,
               leanOut
             );
           }
-          cur += boardW + 0.018 + rng() * 0.026;
+          cur += boardW + 0.02 + rng() * 0.026;
         }
 
         // Solid collider & shadow caster for this fence span
@@ -673,7 +687,7 @@ export function createWaterfrontGenerator(
         }
       }
 
-      // Sagging half-ajar wooden gate leaf swinging inward into the yard
+      // Sagging half-ajar wooden gate leaf swinging inward into the yard (+ shadow caster)
       if (gateHalfW > 0 && alongX) {
         const hingeX = x0 + ux * gStart;
         const hingeZ = z0 + uz * gStart;
@@ -694,7 +708,7 @@ export function createWaterfrontGenerator(
           leafYaw,
           -0.055
         );
-        // Diagonal gate cross-brace
+        // Diagonal gate cross-brace (proud by 1cm on both sides -> zero z-fighting)
         addExtBox(
           1.78,
           0.11,
@@ -708,6 +722,21 @@ export function createWaterfrontGenerator(
           leafYaw,
           0.52
         );
+        pushStaticBoxCaster(
+          staticCasters,
+          cx,
+          cz,
+          0,
+          leafMidX,
+          YARD_TOP_Y + 0.82,
+          leafMidZ,
+          leafLen,
+          1.56,
+          0.1,
+          0.04,
+          leafYaw,
+          -0.055
+        );
       }
     };
 
@@ -718,47 +747,26 @@ export function createWaterfrontGenerator(
       const ycx = (minX + maxX) * 0.5;
       const ycz = (minZ + maxZ) * 0.5;
 
-      // Rear freight bay door on the north back wall of the harbor building (stands proud -> zero z-fighting)
-      addExtBox(3.8, 3.85, 0.3, ycx, 2.06, buildingBackZ - 0.16, mats.weatheredWood, 4);
-      addExtBox(3.2, 3.4, 0.12, ycx, 1.88, buildingBackZ - 0.3, mats.rustedIron, 4);
-      addExtBox(4.2, 0.24, 0.72, ycx, 0.26, buildingBackZ - 0.42, mats.sootConcrete, 4);
-      // Small weathered canopy lintel above rear freight door
-      addExtBox(4.4, 0.14, 1.05, ycx, 4.02, buildingBackZ - 0.56, mats.rustedIron, 4, 0.14, 0, 0);
+      // Rear freight bay door on north back wall (step, frame, shutter & canopy strictly stacked -> zero coplanar overlap)
+      addExtBox(4.2, 0.22, 0.74, ycx, 0.27, buildingBackZ - 0.39, mats.sootConcrete, 4);
+      addExtBox(3.8, 3.64, 0.28, ycx, 2.2, buildingBackZ - 0.16, mats.weatheredWood, 4);
+      addExtBox(3.2, 3.36, 0.08, ycx, 2.06, buildingBackZ - 0.32, mats.rustedIron, 4);
+      addExtBox(4.4, 0.14, 1.05, ycx, 4.1, buildingBackZ - 0.56, mats.rustedIron, 4, 0.14, 0, 0);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, ycx, 2.15, buildingBackZ - 0.2, 3.8, 3.7, 0.34);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, ycx, 4.1, buildingBackZ - 0.56, 4.4, 0.16, 1.05, 0.14, 0, 0);
 
-      // Packed dirt yard ground surface (inset cleanly inside yard bounds, top flush at YARD_TOP_Y)
+      // Single unbroken packed dirt yard slab (36mm thick, bottom buried at 0.132 inside sidewalk, top cleanly at 0.168)
       const padW = yw - 0.24;
       const padD = yd - 0.24;
-      addExtBox(padW, 0.014, padD, ycx, YARD_TOP_Y - 0.007, ycz, mats.yardDirt, 10);
-
-      // Subtle scattered damp cinder/earth patches (strictly above dirt slab -> zero z-fighting)
-      const patchCount = kind === 'empty_dirt' ? 4 : 2;
-      for (let p = 0; p < patchCount; p++) {
-        const pw = 2.6 + rng() * 3.8;
-        const pd = 2.2 + rng() * 3.2;
-        const px = minX + pw * 0.5 + 0.6 + rng() * Math.max(0.5, yw - pw - 1.2);
-        const pz = minZ + pd * 0.5 + 0.6 + rng() * Math.max(0.5, yd - pd - 1.2);
-        addExtBox(
-          pw,
-          0.006,
-          pd,
-          px,
-          YARD_TOP_Y + 0.004,
-          pz,
-          p % 2 === 0 ? mats.rubbleStone : mats.sootConcrete,
-          8,
-          0,
-          (rng() - 0.5) * 0.35,
-          0
-        );
-      }
+      addExtBox(padW, 0.036, padD, ycx, YARD_TOP_Y - 0.018, ycz, mats.yardDirt, 10);
 
       if (kind === 'shabby_fence') {
-        // 1. EMPTY YARD WITH SHABBY WOOD FENCE (West, North w/ sagging open gate, East)
-        buildShabbyWoodFenceRun(minX + 0.12, maxZ, minX + 0.12, minZ + 0.12, false);
+        // 1. EMPTY YARD WITH SHABBY WOOD FENCE (West & East stop cleanly before North corner posts)
+        buildShabbyWoodFenceRun(minX + 0.12, maxZ, minX + 0.12, minZ + 0.32, false);
         buildShabbyWoodFenceRun(minX + 0.12, minZ + 0.12, maxX - 0.12, minZ + 0.12, true);
-        buildShabbyWoodFenceRun(maxX - 0.12, minZ + 0.12, maxX - 0.12, maxZ, false);
+        buildShabbyWoodFenceRun(maxX - 0.12, minZ + 0.32, maxX - 0.12, maxZ, false);
 
-        // Sparse desolate touches inside the empty fenced yard (1-2 loose stones / discarded timber)
+        // Sparse desolate touches inside the empty fenced yard (loose stones)
         for (let s = 0; s < 3; s++) {
           const sx = minX + 2.0 + rng() * Math.max(1.0, yw - 4.0);
           const sz = minZ + 2.0 + rng() * Math.max(1.0, yd - 4.0);
@@ -850,28 +858,28 @@ export function createWaterfrontGenerator(
               false
             );
 
-            // Twin dirt wheel-track ruts ahead of live truck (clamped inside yard)
-            const rutDist = 2.8;
-            const rutLen = 3.8;
+            // Twin non-overlapping dirt wheel-track ruts starting cleanly 0.5m ahead of front bumper (18mm proud)
+            const rutDist = 4.55;
+            const rutLen = 3.1;
             const rutHalfX = absSin * (rutLen * 0.5) + absCos * 1.15;
             const rutHalfZ = absCos * (rutLen * 0.5) + absSin * 1.15;
             const rcx = tx + fwdX * rutDist;
             const rcz = tz + fwdZ * rutDist;
             if (
-              rcx - rutHalfX > minX + 0.25 &&
-              rcx + rutHalfX < maxX - 0.25 &&
-              rcz - rutHalfZ > minZ + 0.25 &&
-              rcz + rutHalfZ < maxZ - 0.25
+              rcx - rutHalfX > minX + 0.35 &&
+              rcx + rutHalfX < maxX - 0.35 &&
+              rcz - rutHalfZ > minZ + 0.35 &&
+              rcz + rutHalfZ < maxZ - 0.35
             ) {
               for (const trackSide of [-0.9, 0.9]) {
                 const rx = rcx + Math.cos(rotY) * trackSide;
                 const rz = rcz - Math.sin(rotY) * trackSide;
                 addExtBox(
                   0.46,
-                  0.008,
+                  0.02,
                   rutLen,
                   rx,
-                  YARD_TOP_Y + 0.005,
+                  YARD_TOP_Y + 0.008,
                   rz,
                   mats.sootConcrete,
                   6,
@@ -882,17 +890,18 @@ export function createWaterfrontGenerator(
               }
             }
           } else {
-            // Spare loose cinder block & cribbing timber lying in the dirt near the abandoned truck
-            const sideX = tx + Math.cos(rotY) * 1.65 + fwdX * 0.6;
-            const sideZ = tz - Math.sin(rotY) * 1.65 + fwdZ * 0.6;
+            // Spare loose cinder block & cribbing timber lying in the dirt near the abandoned truck (+ shadow caster)
+            const sideX = tx + Math.cos(rotY) * 1.75 + fwdX * 0.55;
+            const sideZ = tz - Math.sin(rotY) * 1.75 + fwdZ * 0.55;
             if (
-              sideX > minX + 0.6 &&
-              sideX < maxX - 0.6 &&
-              sideZ > minZ + 0.6 &&
-              sideZ < maxZ - 0.6
+              sideX > minX + 0.8 &&
+              sideX < maxX - 0.8 &&
+              sideZ > minZ + 0.8 &&
+              sideZ < maxZ - 0.8
             ) {
               addExtBox(0.38, 0.2, 0.24, sideX, YARD_TOP_Y + 0.1, sideZ, mats.sootConcrete, 2, 0, rotY + 0.55, 0);
-              addExtBox(0.68, 0.08, 0.2, sideX + 0.35, YARD_TOP_Y + 0.04, sideZ - 0.28, mats.weatheredWood, 3, 0, rotY - 0.4, 0);
+              pushStaticBoxCaster(staticCasters, cx, cz, 0, sideX, YARD_TOP_Y + 0.1, sideZ, 0.38, 0.2, 0.24, 0, rotY + 0.55, 0);
+              addExtBox(0.68, 0.08, 0.2, sideX + 0.52, YARD_TOP_Y + 0.04, sideZ - 0.34, mats.weatheredWood, 3, 0, rotY - 0.4, 0);
             }
           }
 
@@ -980,7 +989,7 @@ export function createWaterfrontGenerator(
             // Tucked diagonally into a far corner of the yard
             desiredX = signFlip > 0 ? maxX - 4.8 - rng() * 1.6 : minX + 4.8 + rng() * 1.6;
             desiredZ = ((th >>> 13) & 1) === 0 ? maxZ - 4.2 - rng() * 1.2 : minZ + 4.4 + rng() * 1.2;
-            truckRotY = (rng() * Math.PI * 2);
+            truckRotY = rng() * Math.PI * 2;
           }
 
           placeYardTruck(
@@ -995,10 +1004,14 @@ export function createWaterfrontGenerator(
           );
         }
 
-        // Weathered timber wheel-stop bollards along yard corners & a couple of dockside drums near back wall
+        // Weathered timber wheel-stop bollards along yard edges (each with cylindrical shadow caster & collider!)
         for (const sideX of [minX + 0.55, maxX - 0.55]) {
           for (const bzPos of [minZ + 1.2, ycz]) {
             addExtCylinder(0.14, 0.16, 0.95, 8, sideX, YARD_TOP_Y + 0.475, bzPos, mats.weatheredWood);
+            pushStaticPrismCaster(staticCasters, yardBollardOccluder, cx, cz, 0, sideX, YARD_TOP_Y + 0.475, bzPos);
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, sideX, bzPos, 0.2, 0.2, YARD_TOP_Y + 1.1)
+            );
           }
         }
         const drumX = minX + 2.2;
@@ -1008,14 +1021,17 @@ export function createWaterfrontGenerator(
         );
         if (clearOfTrucks) {
           addExtCylinder(0.32, 0.32, 0.92, 10, drumX, YARD_TOP_Y + 0.46, drumZ, mats.rustedIron);
+          pushStaticPrismCaster(staticCasters, oilDrumOccluder, cx, cz, 0, drumX, YARD_TOP_Y + 0.46, drumZ);
           addExtCylinder(0.32, 0.32, 0.92, 10, drumX + 0.72, YARD_TOP_Y + 0.46, drumZ + 0.2, mats.verdigrisCopper);
+          pushStaticPrismCaster(staticCasters, oilDrumOccluder, cx, cz, 0, drumX + 0.72, YARD_TOP_Y + 0.46, drumZ + 0.2);
           addExtBox(1.05, 0.95, 1.05, drumX + 1.75, YARD_TOP_Y + 0.475, drumZ - 0.15, mats.crateWood, 0, 0, 0.22, 0);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, drumX + 1.75, YARD_TOP_Y + 0.475, drumZ - 0.15, 1.05, 0.95, 1.05, 0, 0.22, 0);
           colliders.push(
             localBoxToWorldAABB(cx, cz, 0, drumX + 0.8, drumZ, 1.5, 0.9, YARD_TOP_Y + 1.2)
           );
         }
       } else if (kind === 'crates') {
-        // 3. HAPHAZARD STACKS OF SHIPPING CRATES (+ pallets & dockside drums)
+        // 3. HAPHAZARD STACKS OF SHIPPING CRATES (+ pallets & dockside drums, all casting shadows)
         const clusterSpots: Array<[number, number]> = [
           [minX + yw * 0.24, minZ + yd * 0.32],
           [minX + yw * 0.73, minZ + yd * 0.3],
@@ -1026,33 +1042,34 @@ export function createWaterfrontGenerator(
 
         for (let c = 0; c < clusterCount; c++) {
           const [baseCx, baseCz] = clusterSpots[c];
-          const jx = baseCx + (rng() - 0.5) * 1.4;
-          const jz = baseCz + (rng() - 0.5) * 1.1;
+          const jx = baseCx + (rng() - 0.5) * 1.2;
+          const jz = baseCz + (rng() - 0.5) * 0.95;
 
           // Optional weathered wooden pallet underneath stack
           let stackBaseY = YARD_TOP_Y + 0.002;
           if (rng() > 0.35) {
-            const pYaw = (rng() - 0.5) * 0.45;
-            addExtBox(2.2, 0.12, 1.85, jx, YARD_TOP_Y + 0.062, jz, mats.weatheredWood, 3, 0, pYaw, 0);
-            stackBaseY = YARD_TOP_Y + 0.125;
+            const pYaw = (rng() - 0.5) * 0.4;
+            addExtBox(2.4, 0.12, 2.0, jx, YARD_TOP_Y + 0.062, jz, mats.weatheredWood, 3, 0, pYaw, 0);
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, jx, YARD_TOP_Y + 0.062, jz, 2.4, 0.12, 2.0, 0, pYaw, 0);
+            stackBaseY = YARD_TOP_Y + 0.126;
           }
 
-          // Base tier: 2-3 varied shipping crates at crooked angles
+          // Base tier: 2-3 varied shipping crates cleanly separated so adjacent crates never share coplanar faces
           const baseCrates: Array<{ x: number; z: number; w: number; h: number; d: number; topY: number }> = [];
           const baseCount = 2 + Math.floor(rng() * 2);
           const offsets: Array<[number, number]> = [
-            [-0.78, -0.42],
-            [0.74, -0.22],
-            [-0.12, 0.88],
+            [-0.96, -0.54],
+            [0.96, -0.34],
+            [0.0, 0.98],
           ];
           for (let b = 0; b < baseCount; b++) {
             const [ox, oz] = offsets[b];
-            const cw = 0.95 + rng() * 0.65;
-            const ch = 0.8 + rng() * 0.58;
-            const cd = 0.9 + rng() * 0.58;
-            const crx = THREE.MathUtils.clamp(jx + ox + (rng() - 0.5) * 0.28, minX + cw * 0.6 + 0.3, maxX - cw * 0.6 - 0.3);
-            const crz = THREE.MathUtils.clamp(jz + oz + (rng() - 0.5) * 0.28, minZ + cd * 0.6 + 0.3, maxZ - cd * 0.6 - 0.3);
-            const cYaw = (rng() - 0.5) * 0.72;
+            const cw = 0.88 + rng() * 0.46;
+            const ch = 0.78 + b * 0.16 + rng() * 0.24;
+            const cd = 0.86 + rng() * 0.44;
+            const crx = THREE.MathUtils.clamp(jx + ox + (rng() - 0.5) * 0.18, minX + cw * 0.65 + 0.3, maxX - cw * 0.65 - 0.3);
+            const crz = THREE.MathUtils.clamp(jz + oz + (rng() - 0.5) * 0.18, minZ + cd * 0.65 + 0.3, maxZ - cd * 0.65 - 0.3);
+            const cYaw = (rng() - 0.5) * 0.68;
             const matPick = rng() < 0.72 ? mats.crateWood : rng() < 0.88 ? mats.mahoganyWood : mats.weatheredWood;
             addExtBox(cw, ch, cd, crx, stackBaseY + ch * 0.5, crz, matPick, 0, 0, cYaw, 0);
             pushStaticBoxCaster(staticCasters, cx, cz, 0, crx, stackBaseY + ch * 0.5, crz, cw, ch, cd, 0, cYaw, 0);
@@ -1075,13 +1092,13 @@ export function createWaterfrontGenerator(
           const tier2Count = 1 + (rng() > 0.38 ? 1 : 0);
           for (let t = 0; t < Math.min(tier2Count, baseCrates.length); t++) {
             const sup = baseCrates[t];
-            const cw = Math.max(0.68, sup.w * (0.68 + rng() * 0.26));
-            const ch = 0.65 + rng() * 0.48;
-            const cd = Math.max(0.68, sup.d * (0.68 + rng() * 0.26));
-            const tx = sup.x + (rng() - 0.5) * 0.26;
-            const tz = sup.z + (rng() - 0.5) * 0.26;
+            const cw = Math.max(0.68, sup.w * (0.68 + rng() * 0.24));
+            const ch = 0.65 + rng() * 0.44;
+            const cd = Math.max(0.68, sup.d * (0.68 + rng() * 0.24));
+            const tx = sup.x + (rng() - 0.5) * 0.22;
+            const tz = sup.z + (rng() - 0.5) * 0.22;
             const tYaw = (rng() - 0.5) * 1.1;
-            const tBase = sup.topY + 0.002;
+            const tBase = sup.topY + 0.004;
             const matPick = rng() < 0.8 ? mats.crateWood : mats.weatheredWood;
             addExtBox(cw, ch, cd, tx, tBase + ch * 0.5, tz, matPick, 0, 0, tYaw, 0);
             pushStaticBoxCaster(staticCasters, cx, cz, 0, tx, tBase + ch * 0.5, tz, cw, ch, cd, 0, tYaw, 0);
@@ -1091,29 +1108,19 @@ export function createWaterfrontGenerator(
               const s3w = 0.58 + rng() * 0.24;
               const s3h = 0.52 + rng() * 0.26;
               const s3d = 0.56 + rng() * 0.24;
-              const s3Base = tBase + ch + 0.002;
+              const s3Base = tBase + ch + 0.004;
               const s3Yaw = (rng() - 0.5) * 1.4;
-              addExtBox(
-                s3w,
-                s3h,
-                s3d,
-                tx + (rng() - 0.5) * 0.16,
-                s3Base + s3h * 0.5,
-                tz + (rng() - 0.5) * 0.16,
-                mats.crateWood,
-                0,
-                0,
-                s3Yaw,
-                0
-              );
+              const s3x = tx + (rng() - 0.5) * 0.14;
+              const s3z = tz + (rng() - 0.5) * 0.14;
+              addExtBox(s3w, s3h, s3d, s3x, s3Base + s3h * 0.5, s3z, mats.crateWood, 0, 0, s3Yaw, 0);
               pushStaticBoxCaster(
                 staticCasters,
                 cx,
                 cz,
                 0,
-                tx,
+                s3x,
                 s3Base + s3h * 0.5,
-                tz,
+                s3z,
                 s3w,
                 s3h,
                 s3d,
@@ -1124,19 +1131,18 @@ export function createWaterfrontGenerator(
             }
           }
 
-          // Tilted crate leaning diagonally against the stack or a pair of iron drums beside it
+          // Tilted crate leaning diagonally against the stack or rusted harbor drum beside it (+ shadow caster)
           if (baseCrates.length > 0 && rng() > 0.35) {
             const ref = baseCrates[0];
-            const leanX = THREE.MathUtils.clamp(ref.x - ref.w * 0.72 - 0.32, minX + 0.6, maxX - 0.6);
-            const leanZ = THREE.MathUtils.clamp(ref.z + 0.25, minZ + 0.6, maxZ - 0.6);
+            const leanX = THREE.MathUtils.clamp(ref.x - ref.w * 0.72 - 0.42, minX + 0.65, maxX - 0.65);
+            const leanZ = THREE.MathUtils.clamp(ref.z + 0.25, minZ + 0.65, maxZ - 0.65);
             if (rng() > 0.45) {
-              // Leaning tilted wooden crate
               addExtBox(
                 0.78,
                 0.72,
                 0.76,
                 leanX,
-                YARD_TOP_Y + 0.42,
+                YARD_TOP_Y + 0.44,
                 leanZ,
                 mats.crateWood,
                 0,
@@ -1144,25 +1150,68 @@ export function createWaterfrontGenerator(
                 0.35,
                 -0.36
               );
+              pushStaticBoxCaster(
+                staticCasters,
+                cx,
+                cz,
+                0,
+                leanX,
+                YARD_TOP_Y + 0.44,
+                leanZ,
+                0.78,
+                0.72,
+                0.76,
+                0.12,
+                0.35,
+                -0.36
+              );
             } else {
-              // Rusted harbor oil barrel
               addExtCylinder(0.32, 0.32, 0.92, 10, leanX, YARD_TOP_Y + 0.46, leanZ, mats.rustedIron);
-              pushStaticBoxCaster(staticCasters, cx, cz, 0, leanX, YARD_TOP_Y + 0.46, leanZ, 0.64, 0.92, 0.64);
+              pushStaticPrismCaster(staticCasters, oilDrumOccluder, cx, cz, 0, leanX, YARD_TOP_Y + 0.46, leanZ);
             }
           }
         }
       } else {
-        // 4. EMPTY DIRT YARD (stark vacant harbor lot — open walkable dirt with minimal debris)
-        // Low weathered timber wheel-curb along one side edge & a few scattered loose stones
-        addExtBox(0.24, 0.18, Math.min(6.5, yd * 0.45), minX + 0.35, YARD_TOP_Y + 0.09, ycz, mats.weatheredWood, 4);
+        // 4. EMPTY DIRT YARD (stark vacant harbor lot — strictly disjoint non-overlapping earth patches)
+        const patchCells: Array<[number, number, number, number]> = [
+          [minX + 0.8, ycx - 0.6, minZ + 0.8, ycz - 0.6],
+          [ycx + 0.6, maxX - 0.8, minZ + 0.8, ycz - 0.6],
+          [minX + 0.8, ycx - 0.6, ycz + 0.6, maxZ - 0.8],
+        ];
+        for (let p = 0; p < patchCells.length; p++) {
+          const [cx0, cx1, cz0, cz1] = patchCells[p];
+          const availW = cx1 - cx0;
+          const availD = cz1 - cz0;
+          if (availW < 2.2 || availD < 2.2) continue;
+          const pw = Math.min(availW - 0.6, 2.4 + rng() * 2.4);
+          const pd = Math.min(availD - 0.6, 2.0 + rng() * 2.0);
+          const px = cx0 + (availW - pw) * (0.2 + rng() * 0.6) + pw * 0.5;
+          const pz = cz0 + (availD - pd) * (0.2 + rng() * 0.6) + pd * 0.5;
+          // 16mm proud above YARD_TOP_Y (bottom embedded 2mm inside dirt), strictly disjoint per quadrant
+          addExtBox(
+            pw,
+            0.018,
+            pd,
+            px,
+            YARD_TOP_Y + 0.007,
+            pz,
+            p % 2 === 0 ? mats.rubbleStone : mats.sootConcrete,
+            8
+          );
+        }
+
+        // Low weathered timber wheel-curb along west edge (+ shadow caster) & scattered loose stones
+        const curbLen = Math.min(6.5, yd * 0.45);
+        addExtBox(0.24, 0.18, curbLen, minX + 0.35, YARD_TOP_Y + 0.09, ycz, mats.weatheredWood, 4);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, minX + 0.35, YARD_TOP_Y + 0.09, ycz, 0.24, 0.18, curbLen);
         for (let s = 0; s < 5; s++) {
           const sx = minX + 1.4 + rng() * Math.max(1.0, yw - 2.8);
           const sz = minZ + 1.4 + rng() * Math.max(1.0, yd - 2.8);
           const rw = 0.22 + rng() * 0.38;
-          const rh = 0.08 + rng() * 0.14;
-          addExtBox(rw, rh, rw * (0.7 + rng() * 0.5), sx, YARD_TOP_Y + rh * 0.5, sz, mats.rubbleStone, 2, 0, rng() * Math.PI, 0);
+          const rh = 0.1 + rng() * 0.14;
+          addExtBox(rw, rh, rw * (0.7 + rng() * 0.5), sx, YARD_TOP_Y + 0.016 + rh * 0.5, sz, mats.rubbleStone, 2, 0, rng() * Math.PI, 0);
         }
-        // Single forgotten wooden pallet lying flat near the back wall corner
+        // Single forgotten wooden pallet lying flat in SE corner (outside disjoint patches)
         addExtBox(
           1.45,
           0.11,
@@ -1176,6 +1225,7 @@ export function createWaterfrontGenerator(
           0.28,
           0
         );
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, maxX - 1.9, YARD_TOP_Y + 0.056, maxZ - 1.5, 1.45, 0.11, 1.15, 0, 0.28, 0);
       }
     };
 
@@ -1269,10 +1319,14 @@ export function createWaterfrontGenerator(
       staticCasters
     );
 
+    if (hasSouthSubwayEntry) {
+      pushSouthSubwaySurfaceCasters(staticCasters, cx, cz);
+    }
+
     const staticShadow = finalizeBlockShadowMesh(staticCasters);
     const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
 
-    // Pre-bake 1920s harbor truck headlight perspective shadow volumes ONCE at block load
+    // Pre-bake 1920s harbor truck headlight perspective shadow volumes (re-baked with cross-block occluders in cityGenerator)
     const carHeadlights: StaticCarHeadlightRig[] = [];
     for (let i = 0; i < parkedTruckInfos.length; i++) {
       const info = parkedTruckInfos[i];
@@ -1291,6 +1345,7 @@ export function createWaterfrontGenerator(
       const outerAng = 0.31;
       const innerAng = 0.14;
       const range = 28;
+      const selfEnd = info.casterEnd - 1;
       const coneData: ConeLightData = {
         id: `${key}_${info.idSuffix}_hl`,
         origin: originVec,
@@ -1308,13 +1363,15 @@ export function createWaterfrontGenerator(
         coneData,
         range + 10,
         info.casterStart,
-        info.casterEnd
+        selfEnd
       );
       const boundsCenter = originVec.clone().addScaledVector(dirVec, range * 0.5);
       carHeadlights.push({
         light: coneData,
         boundsCenter,
         boundsRadius: range * 0.58,
+        selfOccluderStart: info.casterStart,
+        selfOccluderEnd: selfEnd,
       });
     }
 
