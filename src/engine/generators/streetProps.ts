@@ -19,6 +19,14 @@ export interface PersonShadowSpec {
   scale?: THREE.Vector3;
 }
 
+export interface TruckBuildOptions {
+  variantIdx?: number;
+  withCargo?: boolean;
+  isDead?: boolean;
+  /** [frontLeft, frontRight, rearLeft, rearRight]; false = wheel missing & supported on blocks */
+  wheelMask?: [boolean, boolean, boolean, boolean];
+}
+
 export interface StreetPropsGenerator {
   lampGlobeGeo: THREE.SphereGeometry;
   ledgerBookGeo: THREE.BoxGeometry;
@@ -27,8 +35,7 @@ export interface StreetPropsGenerator {
   buildVintageCar: (matsLib: MaterialLibrary, isTaxi: boolean, variantIdx?: number) => THREE.Group;
   build1920sTruck: (
     matsLib: MaterialLibrary,
-    variantIdx?: number,
-    withCargo?: boolean
+    options?: TruckBuildOptions
   ) => THREE.Group;
   buildArmchair: (matsLib: MaterialLibrary) => THREE.Group;
   buildLuggageStack: (matsLib: MaterialLibrary) => THREE.Group;
@@ -288,6 +295,13 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   truckHubCapGeo.rotateZ(Math.PI / 2);
   const truckCargoCrateGeo = regGeo(new THREE.BoxGeometry(0.84, 0.72, 0.84));
   const truckCargoBarrelGeo = regGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.88, 12));
+  const truckAxleGeo = regGeo(new THREE.CylinderGeometry(0.055, 0.055, 1.72, 8));
+  truckAxleGeo.rotateZ(Math.PI / 2);
+  const truckBrakeDrumGeo = regGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.14, 12));
+  truckBrakeDrumGeo.rotateZ(Math.PI / 2);
+  const truckCinderBlockLowGeo = regGeo(new THREE.BoxGeometry(0.38, 0.22, 0.26));
+  const truckCinderBlockMidGeo = regGeo(new THREE.BoxGeometry(0.34, 0.2, 0.23));
+  const truckTimberShimGeo = regGeo(new THREE.BoxGeometry(0.42, 0.08, 0.22));
 
   // Composite Hotel Interior & Street Props
   const chairSeatGeo = regGeo(new THREE.BoxGeometry(1.05, 0.42, 1.0));
@@ -657,43 +671,71 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
 
   function build1920sTruck(
     matsLib: MaterialLibrary,
-    variantIdx = 0,
-    withCargo = true
+    options: TruckBuildOptions = {}
   ): THREE.Group {
-    const g = new THREE.Group();
-    const paintPool = [
-      matsLib.carSedanDark,
-      matsLib.carSedanMaroon,
-      matsLib.cypressFoliage,
-      matsLib.rustedIron,
-    ];
-    const bodyMat = paintPool[Math.abs(variantIdx) % paintPool.length];
-    const fenderMat = matsLib.rustedIron;
+    const {
+      variantIdx = 0,
+      withCargo = true,
+      isDead = false,
+      wheelMask = isDead ? [false, false, false, false] : [true, true, true, true],
+    } = options;
 
-    // Twin steel chassis frame rails + heavy front iron bumper + hand-crank lug
+    const g = new THREE.Group();
+    const bodyGroup = new THREE.Group();
+    g.add(bodyGroup);
+
+    const paintPool = matsLib.truckPaints.length > 0 ? matsLib.truckPaints : [matsLib.carSedanDark];
+    const bodyMat = paintPool[Math.abs(variantIdx) % paintPool.length];
+    const fenderMat = variantIdx % 3 === 0 ? bodyMat : matsLib.rustedIron;
+    const radShellMat = isDead
+      ? variantIdx % 2 === 0
+        ? matsLib.verdigrisCopper
+        : matsLib.rustedIron
+      : matsLib.agedBrass;
+
+    // Subtle chassis list/sag when wheels are missing asymmetrically
+    const [hasFL, hasFR, hasRL, hasRR] = wheelMask;
+    const leftMissing = (hasFL ? 0 : 1) + (hasRL ? 0 : 1);
+    const rightMissing = (hasFR ? 0 : 1) + (hasRR ? 0 : 1);
+    const frontMissing = (hasFL ? 0 : 1) + (hasFR ? 0 : 1);
+    const rearMissing = (hasRL ? 0 : 1) + (hasRR ? 0 : 1);
+    if (isDead) {
+      bodyGroup.rotation.z = (leftMissing - rightMissing) * 0.022;
+      bodyGroup.rotation.x = (frontMissing - rearMissing) * 0.016;
+      // Slightly raised on tall cribbing when all 4 wheels are stripped
+      if (leftMissing + rightMissing === 4) {
+        bodyGroup.position.y = 0.03;
+      }
+    }
+
+    // Twin steel chassis frame rails + axles + heavy front iron bumper + hand-crank lug
     for (const side of [-1, 1] as const) {
       const rail = new THREE.Mesh(truckFrameRailGeo, matsLib.rustedIron);
       rail.position.set(side * 0.48, 0.56, 0.0);
-      g.add(rail);
+      bodyGroup.add(rail);
     }
+    const frontAxle = new THREE.Mesh(truckAxleGeo, matsLib.rustedIron);
+    frontAxle.position.set(0, 0.43, 1.76);
+    const rearAxle = new THREE.Mesh(truckAxleGeo, matsLib.rustedIron);
+    rearAxle.position.set(0, 0.5, -1.56);
     const bumper = new THREE.Mesh(truckBumperGeo, matsLib.rustedIron);
     bumper.position.set(0, 0.54, 2.6);
-    const crank = new THREE.Mesh(truckCrankGeo, matsLib.agedBrass);
+    const crank = new THREE.Mesh(truckCrankGeo, isDead ? matsLib.rustedIron : matsLib.agedBrass);
     crank.position.set(0, 0.64, 2.68);
-    g.add(bumper, crank);
+    bodyGroup.add(frontAxle, rearAxle, bumper, crank);
 
-    // Tapered 1920s upright engine hood & tall brass radiator shell
+    // Tapered 1920s upright engine hood & tall radiator shell
     const hood = new THREE.Mesh(truckHoodGeo, bodyMat);
     hood.position.set(0, 1.18, 1.76);
     const hoodCap = new THREE.Mesh(truckHoodCapGeo, bodyMat);
     hoodCap.position.set(0, 1.6, 1.76);
-    const radShell = new THREE.Mesh(truckRadShellGeo, matsLib.agedBrass);
+    const radShell = new THREE.Mesh(truckRadShellGeo, radShellMat);
     radShell.position.set(0, 1.16, 2.42);
     const radCore = new THREE.Mesh(truckRadCoreGeo, matsLib.rustedIron);
     radCore.position.set(0, 1.16, 2.49);
-    const radCap = new THREE.Mesh(truckRadCapGeo, matsLib.agedBrass);
+    const radCap = new THREE.Mesh(truckRadCapGeo, radShellMat);
     radCap.position.set(0, 1.64, 2.42);
-    g.add(hood, hoodCap, radShell, radCore, radCap);
+    bodyGroup.add(hood, hoodCap, radShell, radCore, radCap);
 
     // Tall boxy 1920s cab (lower doors, back wall, upright split windshield, roof & sun visor)
     const cabLower = new THREE.Mesh(truckCabLowerGeo, bodyMat);
@@ -709,13 +751,13 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     const cabVisor = new THREE.Mesh(truckCabVisorGeo, bodyMat);
     cabVisor.position.set(0, 2.28, 1.38);
     cabVisor.rotation.x = 0.24;
-    g.add(cabLower, cabBack, windshieldFrame, windshieldGlass, cabRoof, cabVisor);
+    bodyGroup.add(cabLower, cabBack, windshieldFrame, windshieldGlass, cabRoof, cabVisor);
 
     for (const px of [-0.76, 0.76]) {
       for (const pz of [0.32, 1.12]) {
         const post = new THREE.Mesh(truckCabPostGeo, bodyMat);
         post.position.set(px, 1.92, pz);
-        g.add(post);
+        bodyGroup.add(post);
       }
     }
 
@@ -728,7 +770,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     const steerWheel = new THREE.Mesh(truckSteerWheelGeo, matsLib.mahoganyWood);
     steerWheel.position.set(0.38, 1.68, 0.78);
     steerWheel.rotation.x = Math.PI * 0.5 - 0.52;
-    g.add(seat, steerCol, steerWheel);
+    bodyGroup.add(seat, steerCol, steerWheel);
 
     // 1920s sheet-metal front mudguard fenders & running boards
     for (const side of [-1, 1] as const) {
@@ -742,41 +784,58 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       fRear.rotation.x = -0.68;
       const runBoard = new THREE.Mesh(truckRunBoardGeo, matsLib.weatheredWood);
       runBoard.position.set(side * 0.82, 0.52, 0.72);
-      g.add(fTop, fFront, fRear, runBoard);
+      bodyGroup.add(fTop, fFront, fRear, runBoard);
     }
 
     // Weathered timber flatbed + slatted stake-bed sides + tailgate
     const bedDeck = new THREE.Mesh(truckBedDeckGeo, matsLib.weatheredWood);
     bedDeck.position.set(0, 0.96, -1.24);
-    g.add(bedDeck);
+    bodyGroup.add(bedDeck);
     for (const bz of [-2.4, -1.6, -0.8, -0.05]) {
       const beam = new THREE.Mesh(truckBedBeamGeo, matsLib.rustedIron);
       beam.position.set(0, 0.82, bz);
-      g.add(beam);
+      bodyGroup.add(beam);
     }
     for (const side of [-1, 1] as const) {
       for (const sz of [-2.62, -1.94, -1.25, -0.56, 0.14]) {
+        // Dead trucks occasionally miss a rear stake post
+        if (isDead && side === 1 && sz === -2.62) continue;
         const stake = new THREE.Mesh(truckStakePostGeo, matsLib.weatheredWood);
         stake.position.set(side * 1.0, 1.56, sz);
-        g.add(stake);
+        if (isDead && sz === -1.94) {
+          stake.rotation.z = side * 0.08;
+        }
+        bodyGroup.add(stake);
       }
-      for (const sy of [1.24, 1.56, 1.88]) {
+      const slatYs = isDead ? [1.24, 1.56] : [1.24, 1.56, 1.88];
+      for (const sy of slatYs) {
         const slat = new THREE.Mesh(truckSideSlatGeo, matsLib.weatheredWood);
         slat.position.set(side * 0.99, sy, -1.24);
-        g.add(slat);
+        if (isDead && sy === 1.56 && side === 1) {
+          slat.rotation.x = 0.04;
+        }
+        bodyGroup.add(slat);
       }
     }
     for (const sy of [1.24, 1.56, 1.88]) {
       const fSlat = new THREE.Mesh(truckFrontSlatGeo, matsLib.weatheredWood);
       fSlat.position.set(0, sy, 0.16);
-      g.add(fSlat);
+      bodyGroup.add(fSlat);
     }
-    const tailgate = new THREE.Mesh(truckTailgateGeo, matsLib.weatheredWood);
-    tailgate.position.set(0, 1.32, -2.68);
-    g.add(tailgate);
+    // Live trucks have closed tailgate; dead trucks have tailgate dropped/hanging or missing
+    if (!isDead) {
+      const tailgate = new THREE.Mesh(truckTailgateGeo, matsLib.weatheredWood);
+      tailgate.position.set(0, 1.32, -2.68);
+      bodyGroup.add(tailgate);
+    } else if (variantIdx % 2 === 0) {
+      const droppedGate = new THREE.Mesh(truckTailgateGeo, matsLib.weatheredWood);
+      droppedGate.position.set(0, 0.68, -2.74);
+      droppedGate.rotation.x = 0.14;
+      bodyGroup.add(droppedGate);
+    }
 
     // Optional harbor cargo loaded in the stake bed
-    if (withCargo) {
+    if (withCargo && !isDead) {
       const c1 = new THREE.Mesh(truckCargoCrateGeo, matsLib.crateWood);
       c1.position.set(-0.38, 1.39, -0.58);
       c1.rotation.y = 0.08;
@@ -790,47 +849,112 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       c3.rotation.y = -0.22;
       const barrel = new THREE.Mesh(truckCargoBarrelGeo, matsLib.rustedIron);
       barrel.position.set(-0.46, 1.47, -1.96);
-      g.add(c1, c2, c3, barrel);
+      bodyGroup.add(c1, c2, c3, barrel);
+    } else if (isDead && variantIdx % 2 === 1) {
+      // Tipped-over rusted oil drum left in the stripped truck bed
+      const barrel = new THREE.Mesh(truckCargoBarrelGeo, matsLib.rustedIron);
+      barrel.position.set(0.18, 1.35, -1.35);
+      barrel.rotation.set(Math.PI * 0.5, 0.42, 0);
+      bodyGroup.add(barrel);
     }
 
-    // Brass-rimmed 1920s drum headlights on upright stalks, glowing lenses & volumetric headlight beams
+    // Brass-rimmed 1920s drum headlights (glowing + volumetric beams when live; dark & knocked askew when dead)
     const lampBar = new THREE.Mesh(truckLampBarGeo, matsLib.rustedIron);
     lampBar.position.set(0, 0.96, 2.38);
-    g.add(lampBar);
+    bodyGroup.add(lampBar);
     for (const side of [-1, 1] as const) {
       const stalk = new THREE.Mesh(truckLampStalkGeo, matsLib.rustedIron);
       stalk.position.set(side * 0.66, 0.9, 2.38);
-      const pod = new THREE.Mesh(truckDrumLampGeo, matsLib.agedBrass);
+      const pod = new THREE.Mesh(truckDrumLampGeo, radShellMat);
       pod.position.set(side * 0.66, 1.08, 2.38);
-      const lens = new THREE.Mesh(truckLampLensGeo, carLampMat);
+      const lens = new THREE.Mesh(truckLampLensGeo, isDead ? matsLib.carGlass : carLampMat);
       lens.position.set(side * 0.66, 1.08, 2.49);
-      const beam = new THREE.Mesh(carHeadlightBeamGeo, matsLib.carHeadlightBeam);
-      beam.position.set(side * 0.66, 1.08, 2.5);
-      beam.rotation.x = 0.065;
-      g.add(stalk, pod, lens, beam);
+      if (isDead && side === -1) {
+        // Knocked askew dead headlamp
+        pod.rotation.set(0.24, -0.18, 0.22);
+        lens.position.set(side * 0.64, 1.05, 2.48);
+      }
+      bodyGroup.add(stalk, pod, lens);
+      if (!isDead) {
+        const beam = new THREE.Mesh(carHeadlightBeamGeo, matsLib.carHeadlightBeam);
+        beam.position.set(side * 0.66, 1.08, 2.5);
+        beam.rotation.x = 0.065;
+        bodyGroup.add(beam);
+      }
     }
 
-    // Ruby red rear tail lantern
-    const tail = new THREE.Mesh(carTailLampGeo, redSigMat);
+    // Rear tail lantern (ruby glowing when live, dead rusted housing when abandoned)
+    const tail = new THREE.Mesh(carTailLampGeo, isDead ? matsLib.rustedIron : redSigMat);
     tail.position.set(-0.72, 0.78, -2.69);
-    g.add(tail);
+    bodyGroup.add(tail);
 
-    // Heavy 1920s front & larger dual-width rear wheels
-    for (const side of [-1, 1] as const) {
-      const fTire = new THREE.Mesh(truckFrontTireGeo, matsLib.carTire);
-      fTire.position.set(side * 0.86, 0.43, 1.76);
-      const fRim = new THREE.Mesh(truckFrontRimGeo, bodyMat);
-      fRim.position.set(side * 0.86, 0.43, 1.76);
-      const fHub = new THREE.Mesh(truckHubCapGeo, matsLib.agedBrass);
-      fHub.position.set(side * 0.92, 0.43, 1.76);
+    // Wheels (or exposed rusted brake drums + stacked cinder blocks & timber cribbing when missing!)
+    const wheelSlots: Array<{
+      present: boolean;
+      side: -1 | 1;
+      isFront: boolean;
+      x: number;
+      y: number;
+      z: number;
+    }> = [
+      { present: hasFL, side: -1, isFront: true, x: -0.86, y: 0.43, z: 1.76 },
+      { present: hasFR, side: 1, isFront: true, x: 0.86, y: 0.43, z: 1.76 },
+      { present: hasRL, side: -1, isFront: false, x: -0.9, y: 0.5, z: -1.56 },
+      { present: hasRR, side: 1, isFront: false, x: 0.9, y: 0.5, z: -1.56 },
+    ];
 
-      const rTire = new THREE.Mesh(truckRearTireGeo, matsLib.carTire);
-      rTire.position.set(side * 0.9, 0.5, -1.56);
-      const rRim = new THREE.Mesh(truckRearRimGeo, bodyMat);
-      rRim.position.set(side * 0.9, 0.5, -1.56);
-      const rHub = new THREE.Mesh(truckHubCapGeo, matsLib.agedBrass);
-      rHub.position.set(side * 0.98, 0.5, -1.56);
-      g.add(fTire, fRim, fHub, rTire, rRim, rHub);
+    for (let i = 0; i < wheelSlots.length; i++) {
+      const slot = wheelSlots[i];
+      if (slot.present) {
+        const tire = new THREE.Mesh(
+          slot.isFront ? truckFrontTireGeo : truckRearTireGeo,
+          matsLib.carTire
+        );
+        tire.position.set(slot.x, slot.y, slot.z);
+        const rim = new THREE.Mesh(
+          slot.isFront ? truckFrontRimGeo : truckRearRimGeo,
+          bodyMat
+        );
+        rim.position.set(slot.x, slot.y, slot.z);
+        const hub = new THREE.Mesh(truckHubCapGeo, radShellMat);
+        hub.position.set(slot.x + slot.side * (slot.isFront ? 0.06 : 0.08), slot.y, slot.z);
+        bodyGroup.add(tire, rim, hub);
+      } else {
+        // Bare rusted brake drum on exposed axle stub
+        const drum = new THREE.Mesh(truckBrakeDrumGeo, matsLib.rustedIron);
+        drum.position.set(slot.side * 0.78, slot.y, slot.z);
+        bodyGroup.add(drum);
+
+        // Grounded stack of weathered concrete cinder blocks + timber cribbing supporting the frame rail
+        const blockX = slot.side * 0.52;
+        const blockZ = slot.z + (slot.isFront ? -0.16 : 0.2);
+        const yawSign = (i % 2 === 0 ? 1 : -1) * slot.side;
+
+        const bLow = new THREE.Mesh(truckCinderBlockLowGeo, matsLib.sootConcrete);
+        bLow.position.set(blockX, 0.11, blockZ);
+        bLow.rotation.y = yawSign * 0.11;
+
+        const bMid = new THREE.Mesh(truckCinderBlockMidGeo, matsLib.rubbleStone);
+        bMid.position.set(blockX + slot.side * 0.015, 0.322, blockZ - 0.01);
+        bMid.rotation.y = -yawSign * 0.09;
+
+        const shim = new THREE.Mesh(truckTimberShimGeo, matsLib.weatheredWood);
+        shim.position.set(blockX, 0.464, blockZ);
+        shim.rotation.y = yawSign * 0.06;
+
+        g.add(bLow, bMid, shim);
+      }
+    }
+
+    // On stripped dead trucks, occasionally leave one removed flat rubber tire lying on the dirt beside the truck
+    if (isDead && leftMissing + rightMissing >= 2) {
+      const looseTire = new THREE.Mesh(truckFrontTireGeo, matsLib.carTire);
+      looseTire.rotation.z = Math.PI * 0.5;
+      looseTire.position.set(-1.38, 0.115, 0.45);
+      const looseRim = new THREE.Mesh(truckFrontRimGeo, bodyMat);
+      looseRim.rotation.z = Math.PI * 0.5;
+      looseRim.position.set(-1.38, 0.115, 0.45);
+      g.add(looseTire, looseRim);
     }
 
     return g;

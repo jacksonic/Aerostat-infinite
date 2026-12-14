@@ -767,82 +767,231 @@ export function createWaterfrontGenerator(
           addExtBox(rw, rh, rw * 0.85, sx, YARD_TOP_Y + rh * 0.5, sz, mats.rubbleStone, 2, 0, rng() * Math.PI, 0);
         }
       } else if (kind === 'truck') {
-        // 2. 1920s HARBOR FREIGHT TRUCK WITH GLOWING HEADLIGHTS
-        const truckX = ycx + (rng() - 0.5) * Math.min(4.2, yw * 0.22);
-        const truckZ = ycz + 0.6 + (rng() - 0.5) * Math.min(2.6, yd * 0.16);
-        // Face generally north toward the street/avenue (rotY ≈ Math.PI) at a natural parked angle
-        const truckRotY = Math.PI + (rng() - 0.5) * 0.68;
+        // 2. 1920s HARBOR FREIGHT TRUCKS (varied angles, positions, colors & dead trucks up on blocks)
+        const DEAD_WHEEL_MASKS: Array<[boolean, boolean, boolean, boolean]> = [
+          [false, false, false, false], // all 4 stripped, propped up on blocks
+          [false, false, false, true], // 3 wheels missing
+          [true, true, false, false], // rear axle up on blocks
+          [false, false, true, true], // front axle up on blocks
+          [false, true, true, false], // diagonal 2 missing
+        ];
 
-        const truck = build1920sTruck(mats, variantIdx, rng() > 0.2);
-        truck.position.set(truckX, YARD_TOP_Y, truckZ);
-        truck.rotation.y = truckRotY;
-        surfaceGroup.add(truck);
+        const placedTruckCoords: Array<[number, number]> = [];
 
-        const casterStart = staticCasters.length;
-        push1920sTruckCasters(staticCasters, cx, cz, 0, truckX, truckZ, truckRotY, YARD_TOP_Y);
-        const casterEnd = staticCasters.length;
+        const placeYardTruck = (
+          desiredX: number,
+          desiredZ: number,
+          rotY: number,
+          colorIdx: number,
+          isDead: boolean,
+          wheelMask: [boolean, boolean, boolean, boolean],
+          withCargo: boolean,
+          idSuffix: string
+        ) => {
+          // Clamp rotated truck footprint strictly inside yard bounds regardless of orientation
+          const absCos = Math.abs(Math.cos(rotY));
+          const absSin = Math.abs(Math.sin(rotY));
+          const halfSpanX = absSin * 2.85 + absCos * 1.35;
+          const halfSpanZ = absCos * 2.85 + absSin * 1.35;
+          const tx = THREE.MathUtils.clamp(
+            desiredX,
+            minX + halfSpanX + 0.35,
+            maxX - halfSpanX - 0.35
+          );
+          const tz = THREE.MathUtils.clamp(
+            desiredZ,
+            minZ + halfSpanZ + 0.35,
+            maxZ - halfSpanZ - 0.35
+          );
 
-        parkedTruckInfos.push({
-          idSuffix: `trk_${variantIdx}`,
-          x: truckX,
-          z: truckZ,
-          baseY: YARD_TOP_Y,
-          rotY: truckRotY,
-          casterStart,
-          casterEnd,
-        });
+          const truck = build1920sTruck(mats, {
+            variantIdx: colorIdx,
+            withCargo,
+            isDead,
+            wheelMask,
+          });
+          truck.position.set(tx, YARD_TOP_Y, tz);
+          truck.rotation.y = rotY;
+          surfaceGroup.add(truck);
+          placedTruckCoords.push([tx, tz]);
 
-        // Warm localized bounce glow ahead of the brass headlamps
-        const fwdX = Math.sin(truckRotY);
-        const fwdZ = Math.cos(truckRotY);
-        pushLightAnchor(
-          lightAnchors,
-          cx,
-          cz,
-          0,
-          truckX + fwdX * 4.2,
-          1.35,
-          truckZ + fwdZ * 4.2,
-          0xffe1a6,
-          11,
-          14,
-          1.7,
-          rng() * Math.PI * 2,
-          false
-        );
+          const casterStart = staticCasters.length;
+          push1920sTruckCasters(staticCasters, cx, cz, 0, tx, tz, rotY, YARD_TOP_Y);
+          const casterEnd = staticCasters.length;
 
-        // 3 tight AABBs along the truck's angled centerline so player collides accurately around it
-        for (const offset of [-1.72, 0.0, 1.72]) {
-          colliders.push(
-            localBoxToWorldAABB(
+          const fwdX = Math.sin(rotY);
+          const fwdZ = Math.cos(rotY);
+
+          if (!isDead) {
+            parkedTruckInfos.push({
+              idSuffix,
+              x: tx,
+              z: tz,
+              baseY: YARD_TOP_Y,
+              rotY,
+              casterStart,
+              casterEnd,
+            });
+
+            // Warm localized bounce glow ahead of the brass headlamps
+            pushLightAnchor(
+              lightAnchors,
               cx,
               cz,
               0,
-              truckX + fwdX * offset,
-              truckZ + fwdZ * offset,
-              1.12,
-              1.12,
-              YARD_TOP_Y + 2.4
-            )
-          );
-        }
+              tx + fwdX * 4.2,
+              1.35,
+              tz + fwdZ * 4.2,
+              0xffe1a6,
+              11,
+              14,
+              1.7,
+              rng() * Math.PI * 2,
+              false
+            );
 
-        // Twin dirt wheel-track ruts leading from the street into the truck's bay
-        for (const trackSide of [-0.92, 0.92]) {
-          const rx = truckX + Math.cos(truckRotY) * trackSide + fwdX * 4.2;
-          const rz = truckZ - Math.sin(truckRotY) * trackSide + fwdZ * 4.2;
-          addExtBox(
-            0.48,
-            0.008,
-            Math.min(7.5, yd * 0.45),
-            rx,
-            YARD_TOP_Y + 0.005,
-            rz,
-            mats.sootConcrete,
-            6,
-            0,
+            // Twin dirt wheel-track ruts ahead of live truck (clamped inside yard)
+            const rutDist = 2.8;
+            const rutLen = 3.8;
+            const rutHalfX = absSin * (rutLen * 0.5) + absCos * 1.15;
+            const rutHalfZ = absCos * (rutLen * 0.5) + absSin * 1.15;
+            const rcx = tx + fwdX * rutDist;
+            const rcz = tz + fwdZ * rutDist;
+            if (
+              rcx - rutHalfX > minX + 0.25 &&
+              rcx + rutHalfX < maxX - 0.25 &&
+              rcz - rutHalfZ > minZ + 0.25 &&
+              rcz + rutHalfZ < maxZ - 0.25
+            ) {
+              for (const trackSide of [-0.9, 0.9]) {
+                const rx = rcx + Math.cos(rotY) * trackSide;
+                const rz = rcz - Math.sin(rotY) * trackSide;
+                addExtBox(
+                  0.46,
+                  0.008,
+                  rutLen,
+                  rx,
+                  YARD_TOP_Y + 0.005,
+                  rz,
+                  mats.sootConcrete,
+                  6,
+                  0,
+                  rotY,
+                  0
+                );
+              }
+            }
+          } else {
+            // Spare loose cinder block & cribbing timber lying in the dirt near the abandoned truck
+            const sideX = tx + Math.cos(rotY) * 1.65 + fwdX * 0.6;
+            const sideZ = tz - Math.sin(rotY) * 1.65 + fwdZ * 0.6;
+            if (
+              sideX > minX + 0.6 &&
+              sideX < maxX - 0.6 &&
+              sideZ > minZ + 0.6 &&
+              sideZ < maxZ - 0.6
+            ) {
+              addExtBox(0.38, 0.2, 0.24, sideX, YARD_TOP_Y + 0.1, sideZ, mats.sootConcrete, 2, 0, rotY + 0.55, 0);
+              addExtBox(0.68, 0.08, 0.2, sideX + 0.35, YARD_TOP_Y + 0.04, sideZ - 0.28, mats.weatheredWood, 3, 0, rotY - 0.4, 0);
+            }
+          }
+
+          // 3 tight AABBs along the truck's angled centerline so player collides accurately around it
+          for (const offset of [-1.72, 0.0, 1.72]) {
+            colliders.push(
+              localBoxToWorldAABB(
+                cx,
+                cz,
+                0,
+                tx + fwdX * offset,
+                tz + fwdZ * offset,
+                1.12,
+                1.12,
+                YARD_TOP_Y + 2.4
+              )
+            );
+          }
+        };
+
+        if (bx === 0) {
+          // Pier 54 wide yard showcases BOTH a live teal delivery truck w/ headlights AND a dead barn-red truck up on blocks
+          placeYardTruck(
+            ycx + 6.8,
+            ycz - 0.8,
+            Math.PI + 0.54,
+            0, // Harbor Slate Teal
+            false,
+            [true, true, true, true],
+            true,
+            'p54_live'
+          );
+          placeYardTruck(
+            minX + 5.8,
+            maxZ - 4.4,
+            Math.PI * 0.5 + 0.34,
+            1, // Barn Red / Freight Crimson
+            true,
+            [false, false, false, true],
+            false,
+            'p54_dead'
+          );
+        } else {
+          const th = hashCoords(seed, bx, bz, 919 + variantIdx * 37);
+          const colorIdx = th % 8;
+          const poseIdx = (th >>> 3) % 5;
+
+          // Guarantee dead-on-blocks showcase near central harbor (bx === -2) + ~38% dead trucks elsewhere
+          const isDead =
+            bx === -2
+              ? true
+              : bx === 2
+              ? false
+              : ((th >>> 6) % 100) < 38;
+          const wheelMask: [boolean, boolean, boolean, boolean] = isDead
+            ? DEAD_WHEEL_MASKS[(th >>> 9) % DEAD_WHEEL_MASKS.length]
+            : [true, true, true, true];
+
+          let desiredX = ycx;
+          let desiredZ = ycz;
+          let truckRotY = Math.PI;
+          const signFlip = ((th >>> 12) & 1) === 0 ? 1 : -1;
+
+          if (poseIdx === 0) {
+            // Backed toward the rear loading bay, angled out NW or NE toward the street
+            desiredX = ycx + signFlip * (1.2 + rng() * Math.min(3.5, yw * 0.2));
+            desiredZ = maxZ - 4.3 - rng() * 1.4;
+            truckRotY = Math.PI + signFlip * (0.28 + rng() * 0.52);
+          } else if (poseIdx === 1) {
+            // Pulled in nose-first from the street, headlights illuminating the harbor building's brick back wall
+            desiredX = ycx + signFlip * (1.4 + rng() * Math.min(3.8, yw * 0.22));
+            desiredZ = minZ + 4.4 + rng() * 1.8;
+            truckRotY = -signFlip * (0.22 + rng() * 0.56);
+          } else if (poseIdx === 2) {
+            // Parked crossways on the west side facing East-Northeast / East-Southeast
+            desiredX = minX + 5.2 + rng() * 2.2;
+            desiredZ = ycz + (rng() - 0.5) * Math.min(5.2, yd * 0.34);
+            truckRotY = Math.PI * 0.5 + (rng() - 0.5) * 0.78;
+          } else if (poseIdx === 3) {
+            // Parked crossways on the east side facing West-Northwest / West-Southwest
+            desiredX = maxX - 5.2 - rng() * 2.2;
+            desiredZ = ycz + (rng() - 0.5) * Math.min(5.2, yd * 0.34);
+            truckRotY = -Math.PI * 0.5 + (rng() - 0.5) * 0.78;
+          } else {
+            // Tucked diagonally into a far corner of the yard
+            desiredX = signFlip > 0 ? maxX - 4.8 - rng() * 1.6 : minX + 4.8 + rng() * 1.6;
+            desiredZ = ((th >>> 13) & 1) === 0 ? maxZ - 4.2 - rng() * 1.2 : minZ + 4.4 + rng() * 1.2;
+            truckRotY = (rng() * Math.PI * 2);
+          }
+
+          placeYardTruck(
+            desiredX,
+            desiredZ,
             truckRotY,
-            0
+            colorIdx,
+            isDead,
+            wheelMask,
+            !isDead && rng() > 0.22,
+            `trk_${variantIdx}`
           );
         }
 
@@ -854,7 +1003,10 @@ export function createWaterfrontGenerator(
         }
         const drumX = minX + 2.2;
         const drumZ = maxZ - 1.4;
-        if (Math.hypot(drumX - truckX, drumZ - truckZ) > 3.6) {
+        const clearOfTrucks = placedTruckCoords.every(
+          ([tx, tz]) => Math.hypot(drumX - tx, drumZ - tz) > 4.2
+        );
+        if (clearOfTrucks) {
           addExtCylinder(0.32, 0.32, 0.92, 10, drumX, YARD_TOP_Y + 0.46, drumZ, mats.rustedIron);
           addExtCylinder(0.32, 0.32, 0.92, 10, drumX + 0.72, YARD_TOP_Y + 0.46, drumZ + 0.2, mats.verdigrisCopper);
           addExtBox(1.05, 0.95, 1.05, drumX + 1.75, YARD_TOP_Y + 0.475, drumZ - 0.15, mats.crateWood, 0, 0, 0.22, 0);

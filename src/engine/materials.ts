@@ -62,6 +62,7 @@ export interface MaterialLibrary {
   weatheredWood: THREE.MeshStandardMaterial;
   crateWood: THREE.MeshStandardMaterial;
   yardDirt: THREE.MeshStandardMaterial;
+  truckPaints: THREE.MeshPhysicalMaterial[];
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
@@ -3864,6 +3865,31 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  // 1920s Harbor Commercial Truck Enamel Paint Palette (weathered working-truck colors)
+  const truckPaintSpecs: Array<{ color: number; roughness: number; clearcoat: number }> = [
+    { color: 0x2c4e5c, roughness: 0.44, clearcoat: 0.42 }, // Harbor Slate Teal
+    { color: 0x762922, roughness: 0.46, clearcoat: 0.38 }, // Barn Red / Freight Crimson
+    { color: 0x3e4c30, roughness: 0.52, clearcoat: 0.28 }, // Olive Drab / Surplus Green
+    { color: 0xa4772c, roughness: 0.45, clearcoat: 0.4 }, // Ochre Mustard / Delivery Gold
+    { color: 0xa19175, roughness: 0.5, clearcoat: 0.32 }, // Dusty Cream / Milk-Wagon Tan
+    { color: 0x22304a, roughness: 0.42, clearcoat: 0.46 }, // Prussian Dockside Navy
+    { color: 0x25272b, roughness: 0.48, clearcoat: 0.34 }, // Weathered Charcoal Black
+    { color: 0x7f4124, roughness: 0.58, clearcoat: 0.18 }, // Sun-Bleached Rust Terracotta
+  ];
+  const truckPaints = truckPaintSpecs.map((spec) =>
+    regMat(
+      new THREE.MeshPhysicalMaterial({
+        color: spec.color,
+        bumpMap: metalBump,
+        bumpScale: 0.45,
+        roughness: spec.roughness,
+        metalness: 0.26,
+        clearcoat: spec.clearcoat,
+        clearcoatRoughness: 0.32,
+      })
+    )
+  );
+
   // Apply smooth horizon haze & dissolve fade to all surface buildings, plazas, streets, and props
   const noDistanceFade = new Set<THREE.Material>([
     searchlightBeam,
@@ -3951,6 +3977,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     weatheredWood,
     crateWood,
     yardDirt,
+    truckPaints,
     updateFountainWater,
     updateOceanWater,
     updateDistanceFade,
