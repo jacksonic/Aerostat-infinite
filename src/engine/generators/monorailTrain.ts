@@ -155,12 +155,14 @@ export function getMonoCarRockSign(localCarX: number): number {
   const join = MONO_CAR_PITCH * 0.5; // ±5.56m
   if (localCarX <= -join - halfBlend) return 1;
   if (localCarX < -join + halfBlend) {
-    const t = THREE.MathUtils.smoothstep(localCarX, -join - halfBlend, -join + halfBlend);
+    const u = THREE.MathUtils.clamp((localCarX - (-join - halfBlend)) / (2 * halfBlend), 0, 1);
+    const t = u * u * u * (10 + u * (-15 + 6 * u));
     return 1 - 2 * t;
   }
   if (localCarX <= join - halfBlend) return -1;
   if (localCarX < join + halfBlend) {
-    const t = THREE.MathUtils.smoothstep(localCarX, join - halfBlend, join + halfBlend);
+    const u = THREE.MathUtils.clamp((localCarX - (join - halfBlend)) / (2 * halfBlend), 0, 1);
+    const t = u * u * u * (10 + u * (-15 + 6 * u));
     return -1 + 2 * t;
   }
   return 1;

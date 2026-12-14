@@ -17,8 +17,12 @@ import {
   DIAG_ROT_Y,
   DIAG_STATION_SPACING,
   DIAG_TRACK_V,
+  MONO_BOGIE_HALF_BASE,
   MONO_FLOOR_Y,
+  MONO_LOOP_ARC2_LEN,
+  MONO_LOOP_FILLET_R,
   MONO_LOOP_LEN,
+  MONO_LOOP_RADIUS,
   MONO_RAIL_Y,
   MONO_STATION_SPACING,
   MONO_TRACK_V,
@@ -219,17 +223,6 @@ const _occWorldMat = new THREE.Matrix4();
 const _occScaleMat = new THREE.Matrix4();
 const _shudderZeroScratch = { along: 0, y: 0, rollRad: 0, pitchRad: 0 };
 const _trackPtScratch: MonoTrackPoint = {
-  x: 0,
-  z: 0,
-  tx: MONO_FWD_X,
-  tz: MONO_FWD_Z,
-  u: 0,
-  v: 0,
-  tu: 1,
-  tv: 0,
-  curvature: 0,
-};
-const _bankPtScratch: MonoTrackPoint = {
   x: 0,
   z: 0,
   tx: MONO_FWD_X,
@@ -680,15 +673,42 @@ export function evalDiagTrainById(
   return out;
 }
 
+const MONO_BANK_HALF_LOOP = MONO_LOOP_LEN * 0.5;
+const MONO_BANK_HALF_ARC2 = MONO_LOOP_ARC2_LEN * 0.5;
+const MONO_BANK_K_FILLET = 1 / MONO_LOOP_FILLET_R;
+const MONO_BANK_K_LOOP = -1 / MONO_LOOP_RADIUS;
+const MONO_BANK_LEAD = MONO_BOGIE_HALF_BASE;
+const MONO_BANK_TRANSITION_LEN = 40.0;
+const MONO_BANK_GAIN = 0.0095;
+const MONO_BANK_MAX_RAD = 0.075;
+
+function evalJerkSmoothStep(u: number): number {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  const u2 = u * u;
+  return u2 * u2 * (35 + u * (-84 + u * (70 - 20 * u)));
+}
+
 function evalMonoSmoothBank(qVal: number, speedMps: number): number {
-  if (Math.abs(qVal) >= MONO_LOOP_LEN * 0.5 + 16 || speedMps <= 0.1) return 0;
-  let kSum = 0;
-  kSum += 0.12 * evalMonoTrackPoint(qVal - 14, _bankPtScratch).curvature;
-  kSum += 0.22 * evalMonoTrackPoint(qVal - 7, _bankPtScratch).curvature;
-  kSum += 0.32 * evalMonoTrackPoint(qVal, _bankPtScratch).curvature;
-  kSum += 0.22 * evalMonoTrackPoint(qVal + 7, _bankPtScratch).curvature;
-  kSum += 0.12 * evalMonoTrackPoint(qVal + 14, _bankPtScratch).curvature;
-  return THREE.MathUtils.clamp(-kSum * speedMps * speedMps * 0.012, -0.075, 0.075);
+  if (
+    speedMps <= 0.1 ||
+    qVal <= -MONO_BANK_HALF_LOOP - MONO_BANK_LEAD ||
+    qVal >= MONO_BANK_HALF_LOOP - MONO_BANK_LEAD + MONO_BANK_TRANSITION_LEN
+  ) {
+    return 0;
+  }
+  const invSpan = 1 / MONO_BANK_TRANSITION_LEN;
+  const s0 = evalJerkSmoothStep((qVal - (-MONO_BANK_HALF_LOOP - MONO_BANK_LEAD)) * invSpan);
+  const s1 = evalJerkSmoothStep((qVal - (-MONO_BANK_HALF_ARC2 - MONO_BANK_LEAD)) * invSpan);
+  const s2 = evalJerkSmoothStep((qVal - (MONO_BANK_HALF_ARC2 - MONO_BANK_LEAD)) * invSpan);
+  const s3 = evalJerkSmoothStep((qVal - (MONO_BANK_HALF_LOOP - MONO_BANK_LEAD)) * invSpan);
+  const kSmooth =
+    MONO_BANK_K_FILLET * s0 +
+    (MONO_BANK_K_LOOP - MONO_BANK_K_FILLET) * s1 +
+    (MONO_BANK_K_FILLET - MONO_BANK_K_LOOP) * s2 -
+    MONO_BANK_K_FILLET * s3;
+  const rawBank = -kSmooth * speedMps * speedMps * MONO_BANK_GAIN;
+  return MONO_BANK_MAX_RAD * Math.tanh(rawBank / MONO_BANK_MAX_RAD);
 }
 
 export function evalMonoCarBank(qVal: number, speedNorm: number): number {

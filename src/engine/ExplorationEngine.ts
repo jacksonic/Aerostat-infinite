@@ -1049,11 +1049,13 @@ export class ExplorationEngine {
     if (Math.abs(relAlong + halfCar) < blendHalf) {
       idxA = 0;
       idxB = 1;
-      blendT = THREE.MathUtils.smoothstep(relAlong, -halfCar - blendHalf, -halfCar + blendHalf);
+      const t = THREE.MathUtils.clamp((relAlong - (-halfCar - blendHalf)) / (2 * blendHalf), 0, 1);
+      blendT = t * t * t * (10 + t * (-15 + 6 * t));
     } else if (Math.abs(relAlong - halfCar) < blendHalf) {
       idxA = 1;
       idxB = 2;
-      blendT = THREE.MathUtils.smoothstep(relAlong, halfCar - blendHalf, halfCar + blendHalf);
+      const t = THREE.MathUtils.clamp((relAlong - (halfCar - blendHalf)) / (2 * blendHalf), 0, 1);
+      blendT = t * t * t * (10 + t * (-15 + 6 * t));
     }
 
     const offA = MONO_CAR_OFFSETS[idxA];
