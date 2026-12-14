@@ -1,7 +1,7 @@
 export interface PerformanceMonitorOptions {
-  /** FPS threshold below which highlights (specular & fancy shaders) are disabled (default: 30) */
+  /** FPS threshold below which highlights (specular & fancy shaders) are disabled (default: 20) */
   disableBelowFps?: number;
-  /** Sustained duration below disable threshold before toggling off (seconds) */
+  /** Sustained duration below disable threshold before toggling off (seconds, default: 1.0) */
   lowFpsHoldSeconds?: number;
   /** Grace period after startup or manual re-enable before automatic adjustments run (seconds) */
   warmupSeconds?: number;
@@ -17,7 +17,7 @@ export interface PerformanceSampleResult {
 
 /**
  * Monitors real-time frame rate and automatically disables highlights (specular and fancy shaders)
- * when FPS drops below 30. Once disabled, highlights remain off until the user manually re-enables them.
+ * when FPS drops below 20 for 1 second. Once disabled, highlights remain off until the user manually re-enables them.
  */
 export class PerformanceMonitor {
   private readonly disableBelowFps: number;
@@ -33,8 +33,8 @@ export class PerformanceMonitor {
   private lowFpsTimer = 0;
 
   constructor(options: PerformanceMonitorOptions = {}) {
-    this.disableBelowFps = options.disableBelowFps ?? 30;
-    this.lowFpsHoldSeconds = options.lowFpsHoldSeconds ?? 0.5;
+    this.disableBelowFps = options.disableBelowFps ?? 20;
+    this.lowFpsHoldSeconds = options.lowFpsHoldSeconds ?? 1.0;
     this.warmupSeconds = options.warmupSeconds ?? 1.5;
     this.warmupRemaining = this.warmupSeconds;
   }
@@ -82,7 +82,7 @@ export class PerformanceMonitor {
     this.autoDisabled = false;
     this.lowFpsTimer = 0;
     if (enabled) {
-      // Give shader recompilation a brief grace period so the toggle spike does not immediately re-trip < 30 FPS
+      // Give shader recompilation a brief grace period so the toggle spike does not immediately re-trip < 20 FPS
       this.warmupRemaining = Math.max(this.warmupSeconds, 2.0);
     }
   }

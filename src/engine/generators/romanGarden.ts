@@ -7,6 +7,7 @@ import {
   HotelStairFlight,
   LightAnchor,
   RomanGardenZone,
+  SubwayStationZone,
   WorldArtifact,
 } from '../../types/world';
 import { generateGardenName, hashCoords } from '../../utils/prng';
@@ -131,7 +132,8 @@ export interface RomanGardenGenerator {
     hasSubwayTracks: boolean,
     hasNSTunnel: boolean,
     hasNorthPedTunnel: boolean,
-    neighbors?: RomanGardenNeighbors
+    neighbors?: RomanGardenNeighbors,
+    isSubwayStation?: boolean
   ) => CityBlockRecord;
 }
 
@@ -318,7 +320,8 @@ export function createRomanGardenGenerator(
     hasSubwayTracks: boolean,
     hasNSTunnel: boolean,
     hasNorthPedTunnel: boolean,
-    neighbors: RomanGardenNeighbors = NO_GARDEN_NEIGHBORS
+    neighbors: RomanGardenNeighbors = NO_GARDEN_NEIGHBORS,
+    isSubwayStation = false
   ): CityBlockRecord {
     const blockGroup = new THREE.Group();
     blockGroup.position.set(cx, 0, cz);
@@ -681,19 +684,34 @@ export function createRomanGardenGenerator(
     };
 
     if (hasSubwayTracks) {
-      // North garden floor slab (z: -24.5 .. 4.72) & South garden floor slab (z: 14.08 .. 24.5)
-      addSunkenFloorRect(-B, B, -B, 4.72);
-      addSunkenFloorRect(-B, B, 14.08, B);
-      // Open-air sunken track pit retaining aprons (split cleanly around central bridge x = -2.86..+2.86, top flush at -6.005)
-      const apronSegs: Array<[number, number]> = [
-        [-24.48, -2.86],
-        [2.86, 24.48],
-      ];
-      for (const [ax0, ax1] of apronSegs) {
-        const aw = ax1 - ax0;
-        const amx = (ax0 + ax1) * 0.5;
-        addBox(aw, 1.38, 0.44, amx, -6.695, 4.94, mats.romanTravertine, 12);
-        addBox(aw, 1.38, 0.44, amx, -6.695, 13.86, mats.romanTravertine, 12);
+      if (isSubwayStation) {
+        // Outdoor Garden Subway Station: flush travertine North & South boarding platforms with non-overlapping yellow safety curbs & brass bullnoses
+        addSunkenFloorRect(-B, B, -B, 4.69);
+        addSunkenFloorRect(-B, B, 14.11, B);
+        // Yellow Safety Curb Slabs (z = 4.69..4.95 & 13.85..14.11, top flush at -6.00)
+        addBox(B * 2 - 0.04, 0.24, 0.26, 0, GARDEN_FLOOR_Y - 0.12, 4.82, mats.subwaySafetyYellow, 8);
+        addBox(B * 2 - 0.04, 0.24, 0.26, 0, GARDEN_FLOOR_Y - 0.12, 13.98, mats.subwaySafetyYellow, 8);
+        // External Aged Brass Bullnose Coping along track drop edges
+        addBox(B * 2 - 0.06, 0.08, 0.12, 0, GARDEN_FLOOR_Y - 0.04, 5.01, mats.agedBrass, 8);
+        addBox(B * 2 - 0.06, 0.08, 0.12, 0, GARDEN_FLOOR_Y - 0.04, 13.79, mats.agedBrass, 8);
+        // Travertine track-pit retaining walls cleanly below floor/curb underside (-6.24 .. -7.38)
+        addBox(B * 2 - 0.04, 1.14, 0.42, 0, -6.81, 4.90, mats.romanTravertine, 12);
+        addBox(B * 2 - 0.04, 1.14, 0.42, 0, -6.81, 13.90, mats.romanTravertine, 12);
+      } else {
+        // North garden floor slab (z: -24.5 .. 4.72) & South garden floor slab (z: 14.08 .. 24.5)
+        addSunkenFloorRect(-B, B, -B, 4.72);
+        addSunkenFloorRect(-B, B, 14.08, B);
+        // Open-air sunken track pit retaining aprons (split cleanly around central bridge x = -2.86..+2.86, top flush at -6.005)
+        const apronSegs: Array<[number, number]> = [
+          [-24.48, -2.86],
+          [2.86, 24.48],
+        ];
+        for (const [ax0, ax1] of apronSegs) {
+          const aw = ax1 - ax0;
+          const amx = (ax0 + ax1) * 0.5;
+          addBox(aw, 1.38, 0.44, amx, -6.695, 4.94, mats.romanTravertine, 12);
+          addBox(aw, 1.38, 0.44, amx, -6.695, 13.86, mats.romanTravertine, 12);
+        }
       }
 
       // Continuous gravel ballast, wooden ties & 4 brass rails across entire 70m block (-35..+35)
@@ -713,11 +731,13 @@ export function createRomanGardenGenerator(
         stoneBakeGroup.add(tieN, tieS);
       }
 
-      // Track-side Roman stone safety balustrades (cleanly clear of bridge x=±2.92 and retaining walls x=±24.5)
-      addBalustradeRun(-24.0, 4.5, -3.28, 4.5, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
-      addBalustradeRun(3.28, 4.5, 24.0, 4.5, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
-      addBalustradeRun(-24.0, 14.3, -3.28, 14.3, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
-      addBalustradeRun(3.28, 14.3, 24.0, 14.3, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
+      if (!isSubwayStation) {
+        // Track-side Roman stone safety balustrades on non-station pass-through gardens
+        addBalustradeRun(-24.0, 4.5, -3.28, 4.5, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
+        addBalustradeRun(3.28, 4.5, 24.0, 4.5, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
+        addBalustradeRun(-24.0, 14.3, -3.28, 14.3, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
+        addBalustradeRun(3.28, 14.3, 24.0, 14.3, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
+      }
     } else {
       // Full continuous sunken Roman flagstone courtyard
       addSunkenFloorRect(-B, B, -B, B);
@@ -726,8 +746,30 @@ export function createRomanGardenGenerator(
     // Extend sunken travertine floor cleanly across all omitted-road bands & diagonal 2x2 quad corners!
     if (neighbors.north) addSunkenFloorRect(-B, B, -H, -B);
     if (neighbors.south) addSunkenFloorRect(-B, B, B, H);
-    if (neighbors.west) addSunkenFloorRect(-H, -B, -B, B);
-    if (neighbors.east) addSunkenFloorRect(B, H, -B, B);
+    if (neighbors.west) {
+      if (hasSubwayTracks) {
+        addSunkenFloorRect(-H, -B, -B, 4.72);
+        addSunkenFloorRect(-H, -B, 14.08, B);
+        addBox(H - B, 1.38, 0.44, -(H + B) * 0.5, -6.695, 4.94, mats.romanTravertine, 12);
+        addBox(H - B, 1.38, 0.44, -(H + B) * 0.5, -6.695, 13.86, mats.romanTravertine, 12);
+        addBalustradeRun(-H + 0.35, 4.5, -B - 0.35, 4.5, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
+        addBalustradeRun(-H + 0.35, 14.3, -B - 0.35, 14.3, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
+      } else {
+        addSunkenFloorRect(-H, -B, -B, B);
+      }
+    }
+    if (neighbors.east) {
+      if (hasSubwayTracks) {
+        addSunkenFloorRect(B, H, -B, 4.72);
+        addSunkenFloorRect(B, H, 14.08, B);
+        addBox(H - B, 1.38, 0.44, (H + B) * 0.5, -6.695, 4.94, mats.romanTravertine, 12);
+        addBox(H - B, 1.38, 0.44, (H + B) * 0.5, -6.695, 13.86, mats.romanTravertine, 12);
+        addBalustradeRun(B + 0.35, 4.5, H - 0.35, 4.5, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
+        addBalustradeRun(B + 0.35, 14.3, H - 0.35, 14.3, GARDEN_FLOOR_Y, true, true, -7.5, -4.2);
+      } else {
+        addSunkenFloorRect(B, H, -B, B);
+      }
+    }
     if (neighbors.nw) addSunkenFloorRect(-H, -B, -H, -B);
     if (neighbors.ne) addSunkenFloorRect(B, H, -H, -B);
     if (neighbors.sw) addSunkenFloorRect(-H, -B, B, H);
@@ -885,21 +927,38 @@ export function createRomanGardenGenerator(
     const westGaps: Array<[number, number]> = [];
     const eastGaps: Array<[number, number]> = [];
 
+    const hasNorthNSTunnel = hasNSTunnel || isSubwayStation;
+    const hasSouthNSTunnel = hasNSTunnel || (isSubwayStation && bz < 0);
+    const hasSouthPedTunnel = isSubwayStation;
+    const blockWestStair = hasNSTunnel || isSubwayStation;
+
     if (hasSubwayTracks) {
       if (!neighbors.west) westGaps.push([4.0, 14.8]);
       if (!neighbors.east) eastGaps.push([4.0, 14.8]);
     }
-    if (hasNSTunnel) {
-      if (!neighbors.north) northGaps.push([-24.0, -18.0]);
-      if (!neighbors.south) southGaps.push([-24.0, -18.0]);
+    if (hasNorthNSTunnel && !neighbors.north) {
+      northGaps.push([-24.0, -18.0]);
+    }
+    if (hasSouthNSTunnel && !neighbors.south) {
+      southGaps.push([-24.0, -18.0]);
     }
     if (hasNorthPedTunnel && !neighbors.north) {
       northGaps.push([2.4, 8.4]);
     }
+    if (hasSouthPedTunnel && !neighbors.south) {
+      southGaps.push([2.4, 8.4]);
+    }
 
     buildRetainingWallSpans('x', -WALL_CENTER, 1, northWallSpans, northGaps, !neighbors.north ? [[-15.7, 0.1]] : []);
-    buildRetainingWallSpans('x', WALL_CENTER, -1, southWallSpans, southGaps, !neighbors.south ? [[3.2, 19.0]] : []);
-    buildRetainingWallSpans('z', -WALL_CENTER, 1, westWallSpans, westGaps, !neighbors.west && !hasNSTunnel ? [[-21.7, -5.9]] : []);
+    buildRetainingWallSpans(
+      'x',
+      WALL_CENTER,
+      -1,
+      southWallSpans,
+      southGaps,
+      !neighbors.south ? (isSubwayStation ? [[-15.7, 0.1]] : [[3.2, 19.0]]) : []
+    );
+    buildRetainingWallSpans('z', -WALL_CENTER, 1, westWallSpans, westGaps, !neighbors.west && !blockWestStair ? [[-21.7, -5.9]] : []);
     buildRetainingWallSpans(
       'z',
       WALL_CENTER,
@@ -909,9 +968,10 @@ export function createRomanGardenGenerator(
       !neighbors.east ? (hasNSTunnel ? [[-21.7, -5.9], [5.9, 21.7]] : [[-21.7, -5.9]]) : []
     );
 
-    // Build Twin Roman Stone Subway Tunnel Arches + Under-Street Tunnel Stubs (West & East)
+    // Build Twin Roman Stone Subway Tunnel Arches + Under-Street Tunnel Stubs (only on non-merged West/East walls!)
     if (hasSubwayTracks) {
       for (const side of [-1, 1] as const) {
+        if ((side < 0 && neighbors.west) || (side > 0 && neighbors.east)) continue;
         const wallX = side * WALL_CENTER;
         const inward = -side;
 
@@ -978,83 +1038,258 @@ export function createRomanGardenGenerator(
       }
 
       // =========================================================================
-      // 2b. CENTRAL ROMAN ARCHED STONE FOOTBRIDGE OVER THE SUBWAY TRACKS
+      // 2b. ROMAN FOOTBRIDGE OVER SUBWAY TRACKS (+ OUTDOOR GARDEN STATION CANOPIES)
       // =========================================================================
       const BRIDGE_DECK_Y = -1.85;
       const BRIDGE_SOFFIT_Y = BRIDGE_DECK_Y - 0.42; // -2.27
-      for (const trackZ of [6.7, 12.1]) {
-        const bSpandrel = new THREE.Mesh(bridgeArchSpandrelGeo, mats.romanTravertine);
-        bSpandrel.rotation.y = Math.PI / 2;
-        bSpandrel.position.set(0, 0, trackZ);
-        bSpandrel.receiveShadow = true;
-        stoneBakeGroup.add(bSpandrel);
+      if (isSubwayStation) {
+        // Open-span Roman Station Overpass clearing BOTH full-length North & South boarding platforms (z=1.9..4.95 & 13.85..16.9)
+        const pierH = BRIDGE_SOFFIT_Y - 0.01 - -7.38;
+        const pierMidY = (-7.38 + (BRIDGE_SOFFIT_Y - 0.01)) * 0.5;
+        // Center pier strictly between Track 0 & Track 1 at z = 9.4
+        addBox(4.3, pierH, 0.78, 0, pierMidY, 9.4, mats.romanTravertine, 10);
+        addBox(4.5, 0.28, 0.96, 0, -4.38, 9.4, mats.limestone, 8);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, pierMidY, 9.4, 4.3, pierH, 0.78);
 
+        // Twin back-of-platform limestone bridge piers (z = 1.65 & 17.15) leaving full 3.1m open boarding promenades beneath deck!
+        for (const colX of [-1.85, 1.85]) {
+          for (const colZ of [1.65, 17.15]) {
+            const base = new THREE.Mesh(columnBaseGeo, mats.romanTravertine);
+            base.position.set(colX, GARDEN_FLOOR_Y + 0.175, colZ);
+            const shaft = new THREE.Mesh(columnShaftGeo, mats.limestone);
+            shaft.position.set(colX, GARDEN_FLOOR_Y + 2.04, colZ);
+            const cap = new THREE.Mesh(columnCapGeo, mats.romanTravertine);
+            cap.position.set(colX, BRIDGE_SOFFIT_Y - 0.14, colZ);
+            stoneBakeGroup.add(base, shaft, cap);
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, colX, colZ, 0.42, 0.42, BRIDGE_SOFFIT_Y, GARDEN_FLOOR_Y - 0.2)
+            );
+            pushStaticPrismCaster(staticCasters, romanColOccluder, cx, cz, 0, colX, GARDEN_FLOOR_Y + 1.9, colZ);
+          }
+        }
+
+        // Elevated Overpass Deck spanning z = 1.4 .. 17.4 (3.73m clear headroom over platforms, 0.59m above train roofs)
+        addBox(4.5, 0.42, 16.0, 0, BRIDGE_DECK_Y - 0.21, 9.4, mats.romanTravertine, 12);
+        addBox(0.08, 0.14, 16.08, -2.29, BRIDGE_DECK_Y - 0.08, 9.4, mats.agedBrass, 10);
+        addBox(0.08, 0.14, 16.08, 2.29, BRIDGE_DECK_Y - 0.08, 9.4, mats.agedBrass, 10);
+        floors.push({ minX: -2.2, maxX: 2.2, minZ: 1.4, maxZ: 17.4, y: BRIDGE_DECK_Y });
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, BRIDGE_DECK_Y - 0.21, 9.4, 4.5, 0.42, 16.0);
+
+        addBalustradeRun(-2.05, 1.65, -2.05, 17.15, BRIDGE_DECK_Y, true, true, -2.4, -0.3);
+        addBalustradeRun(2.05, 1.65, 2.05, 17.15, BRIDGE_DECK_Y, true, true, -2.4, -0.3);
+
+        // Station Overpass Stair Ramps set cleanly behind the platforms into the North & South gardens
+        const stationBridgeRamps: Array<{ zLow: number; zHigh: number; dir: 1 | -1 }> = [
+          { zLow: -4.2, zHigh: 1.4, dir: 1 },
+          { zLow: 17.4, zHigh: 22.0, dir: -1 },
+        ];
+        for (const ramp of stationBridgeRamps) {
+          const span = ramp.zHigh - ramp.zLow;
+          const stepCount = 16;
+          const stepD = span / stepCount;
+          for (let s = 0; s < stepCount; s++) {
+            const t = (s + 0.5) / stepCount;
+            const elev = ramp.dir === 1 ? t : 1 - t;
+            const sy = THREE.MathUtils.lerp(GARDEN_FLOOR_Y, BRIDGE_DECK_Y, elev);
+            const sz = ramp.zLow + t * span;
+            const stepH = Math.max(0.18, sy - (GARDEN_FLOOR_Y + 0.005));
+            addBox(3.84, stepH, stepD - 0.002, 0, GARDEN_FLOOR_Y + 0.005 + stepH * 0.5, sz, mats.romanTravertine, 10);
+          }
+          const cheekZ0 = ramp.dir === 1 ? ramp.zLow : ramp.zLow + 0.02;
+          const cheekZ1 = ramp.dir === 1 ? ramp.zHigh - 0.02 : ramp.zHigh;
+          const cheekSpan = cheekZ1 - cheekZ0;
+          const rampMidZ = (cheekZ0 + cheekZ1) * 0.5;
+          const cheekH = 3.2;
+          for (const sx of [-2.12, 2.12]) {
+            addBox(0.34, cheekH, cheekSpan, sx, GARDEN_FLOOR_Y + 0.005 + cheekH * 0.5, rampMidZ, mats.romanTravertine, 10);
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, sx, rampMidZ, 0.22, cheekSpan * 0.5, BRIDGE_DECK_Y + 1.2, GARDEN_FLOOR_Y - 0.2)
+            );
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, sx, GARDEN_FLOOR_Y + cheekH * 0.5, rampMidZ, 0.34, cheekH, cheekSpan);
+          }
+          stairs.push({
+            minX: -2.0,
+            maxX: 2.0,
+            minZ: ramp.zLow,
+            maxZ: ramp.zHigh,
+            axis: 'z',
+            dir: ramp.dir,
+            yLow: GARDEN_FLOOR_Y,
+            yHigh: BRIDGE_DECK_Y,
+          });
+        }
+
+        for (const bxPos of [-2.05, 2.05]) {
+          for (const bzPos of [1.65, 17.15]) {
+            addBrazier(bxPos, BRIDGE_DECK_Y + 1.24, bzPos, bzPos === 1.65);
+          }
+        }
+
+        // Illuminated IRT Garden Station Nameplates on Overpass Deck Sides & Platform Canopy Friezes
+        const stationSignMat = mats.createSubwaySignMaterial(`${gardenName.toUpperCase()} · GARDEN`);
+        const overpassSignGeo = new THREE.PlaneGeometry(5.2, 0.72);
         for (const sideX of [-1, 1] as const) {
-          const bArchivolt = new THREE.Mesh(bridgeArchivoltGeo, mats.limestone);
-          bArchivolt.rotation.y = Math.PI / 2;
-          bArchivolt.position.set(sideX * 2.82, -4.4, trackZ);
-          stoneBakeGroup.add(bArchivolt);
+          const ovSign = new THREE.Mesh(overpassSignGeo, stationSignMat);
+          ovSign.position.set(sideX * 2.36, BRIDGE_DECK_Y - 0.22, 9.4);
+          ovSign.rotation.y = sideX > 0 ? Math.PI / 2 : -Math.PI / 2;
+          surfaceGroup.add(ovSign);
         }
-      }
-      const pierH = BRIDGE_SOFFIT_Y - 0.01 - -7.38;
-      const pierMidY = (-7.38 + (BRIDGE_SOFFIT_Y - 0.01)) * 0.5;
-      addBox(5.68, pierH, 0.8, 0, pierMidY, 9.4, mats.romanTravertine, 10);
-      addBox(5.86, 0.28, 1.0, 0, -4.38, 9.4, mats.limestone, 8);
-      addBox(5.68, pierH, 0.38, 0, pierMidY, 4.21, mats.romanTravertine, 10);
-      addBox(5.68, pierH, 0.38, 0, pierMidY, 14.59, mats.romanTravertine, 10);
 
-      addBox(5.84, 0.42, 10.6, 0, BRIDGE_DECK_Y - 0.21, 9.4, mats.romanTravertine, 12);
-      floors.push({ minX: -2.8, maxX: 2.8, minZ: 4.1, maxZ: 14.7, y: BRIDGE_DECK_Y });
+        // Open-Air Classical Roman Colonnade Platform Shelters (North & South Platforms, West & East Wings)
+        const canopySignGeo = new THREE.PlaneGeometry(4.4, 0.68);
+        const canopyGlobeGeo = new THREE.SphereGeometry(0.18, 8, 8);
+        const canopyStemGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.42, 6);
+        const platformConfigs = [
+          { colZ: 1.45, canopyZ: 2.50, frontZ: 4.22, backZ: 0.78, benchZ: 1.05, slopeRot: -0.07, signZ: 4.30, signRot: 0, lampZ: 2.65 },
+          { colZ: 17.35, canopyZ: 16.30, frontZ: 14.58, backZ: 18.02, benchZ: 17.75, slopeRot: 0.07, signZ: 14.50, signRot: Math.PI, lampZ: 16.15 },
+        ];
+        const wingRanges: Array<[number, number]> = [
+          [-20.5, -4.5],
+          [4.5, 20.5],
+        ];
+        for (const pf of platformConfigs) {
+          for (const [wx0, wx1] of wingRanges) {
+            const wLen = wx1 - wx0;
+            const wMid = (wx0 + wx1) * 0.5;
+            const colXs = [wx0 + 1.0, wMid, wx1 - 1.0];
+            for (const colX of colXs) {
+              const base = new THREE.Mesh(columnBaseGeo, mats.romanTravertine);
+              base.position.set(colX, GARDEN_FLOOR_Y + 0.175, pf.colZ);
+              const shaft = new THREE.Mesh(columnShaftGeo, mats.limestone);
+              shaft.position.set(colX, GARDEN_FLOOR_Y + 2.095, pf.colZ);
+              const cap = new THREE.Mesh(columnCapGeo, mats.romanTravertine);
+              cap.position.set(colX, GARDEN_FLOOR_Y + 3.985, pf.colZ);
+              stoneBakeGroup.add(base, shaft, cap);
+              colliders.push(
+                localBoxToWorldAABB(cx, cz, 0, colX, pf.colZ, 0.40, 0.40, GARDEN_FLOOR_Y + 4.3, GARDEN_FLOOR_Y - 0.2)
+              );
+              pushStaticPrismCaster(staticCasters, romanColOccluder, cx, cz, 0, colX, GARDEN_FLOOR_Y + 2.1, pf.colZ);
+            }
 
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, pierMidY, 9.4, 5.68, pierH, 0.8);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, BRIDGE_DECK_Y - 0.21, 9.4, 5.84, 0.42, 10.6);
+            // Architrave beam over colonnade + sloped verdigris copper canopy roof + brass eaves
+            addBox(wLen + 0.4, 0.34, 0.62, wMid, GARDEN_FLOOR_Y + 4.28, pf.colZ, mats.romanTravertine, 12);
+            const roofMesh = new THREE.Mesh(
+              regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(wLen + 0.6, 0.16, 3.36), wLen + 0.6, 0.16, 3.36, 10)),
+              mats.verdigrisCopper
+            );
+            roofMesh.position.set(wMid, GARDEN_FLOOR_Y + 4.52, pf.canopyZ);
+            roofMesh.rotation.x = pf.slopeRot;
+            roofMesh.receiveShadow = true;
+            stoneBakeGroup.add(roofMesh);
+            addBox(wLen + 0.72, 0.16, 0.10, wMid, GARDEN_FLOOR_Y + 4.62, pf.frontZ, mats.agedBrass, 8);
+            addBox(wLen + 0.72, 0.16, 0.10, wMid, GARDEN_FLOOR_Y + 4.38, pf.backZ, mats.agedBrass, 8);
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, wMid, GARDEN_FLOOR_Y + 4.50, pf.canopyZ, wLen + 0.6, 0.26, 3.36);
 
-      addBalustradeRun(-2.65, 4.4, -2.65, 14.4, BRIDGE_DECK_Y, true, true, -2.4, -0.3);
-      addBalustradeRun(2.65, 4.4, 2.65, 14.4, BRIDGE_DECK_Y, true, true, -2.4, -0.3);
+            // Track-facing illuminated IRT station sign mounted cleanly under front brass fascia
+            const pSign = new THREE.Mesh(canopySignGeo, stationSignMat);
+            pSign.position.set(wMid, GARDEN_FLOOR_Y + 4.02, pf.signZ);
+            pSign.rotation.y = pf.signRot;
+            surfaceGroup.add(pSign);
 
-      const bridgeRamps: Array<{ zLow: number; zHigh: number; dir: 1 | -1 }> = [
-        { zLow: -1.8, zHigh: 4.1, dir: 1 },
-        { zLow: 14.7, zHigh: 19.2, dir: -1 },
-      ];
-      for (const ramp of bridgeRamps) {
-        const span = ramp.zHigh - ramp.zLow;
-        const stepCount = 16;
-        const stepD = span / stepCount;
-        for (let s = 0; s < stepCount; s++) {
-          const t = (s + 0.5) / stepCount;
-          const elev = ramp.dir === 1 ? t : 1 - t;
-          const sy = THREE.MathUtils.lerp(GARDEN_FLOOR_Y, BRIDGE_DECK_Y, elev);
-          const sz = ramp.zLow + t * span;
-          const stepH = Math.max(0.18, sy - (GARDEN_FLOOR_Y + 0.005));
-          addBox(5.04, stepH, stepD - 0.002, 0, GARDEN_FLOOR_Y + 0.005 + stepH * 0.5, sz, mats.romanTravertine, 10);
+            // Warm hanging brass platform globe lanterns + commuter benches tucked behind columns
+            for (const lx of [wMid - 3.5, wMid + 3.5]) {
+              const stem = new THREE.Mesh(canopyStemGeo, mats.agedBrass);
+              stem.position.set(lx, GARDEN_FLOOR_Y + 4.22, pf.lampZ);
+              const globe = new THREE.Mesh(canopyGlobeGeo, mats.windowWarmLit);
+              globe.position.set(lx, GARDEN_FLOOR_Y + 3.92, pf.lampZ);
+              stoneBakeGroup.add(stem, globe);
+              addRomanBench(lx, GARDEN_FLOOR_Y, pf.benchZ, 0);
+            }
+            pushLightAnchor(
+              lightAnchors,
+              cx,
+              cz,
+              0,
+              wMid,
+              GARDEN_FLOOR_Y + 3.65,
+              pf.lampZ,
+              0xffcb7e,
+              15,
+              22,
+              1.45,
+              rng() * Math.PI * 2,
+              false
+            );
+          }
         }
-        const cheekZ0 = ramp.dir === 1 ? ramp.zLow : ramp.zLow + 0.02;
-        const cheekZ1 = ramp.dir === 1 ? ramp.zHigh - 0.02 : ramp.zHigh;
-        const cheekSpan = cheekZ1 - cheekZ0;
-        const rampMidZ = (cheekZ0 + cheekZ1) * 0.5;
-        const cheekH = 3.2;
-        for (const sx of [-2.72, 2.72]) {
-          addBox(0.36, cheekH, cheekSpan, sx, GARDEN_FLOOR_Y + 0.005 + cheekH * 0.5, rampMidZ, mats.romanTravertine, 10);
-          colliders.push(
-            localBoxToWorldAABB(cx, cz, 0, sx, rampMidZ, 0.24, cheekSpan * 0.5, BRIDGE_DECK_Y + 1.2, GARDEN_FLOOR_Y - 0.2)
-          );
-          pushStaticBoxCaster(staticCasters, cx, cz, 0, sx, GARDEN_FLOOR_Y + cheekH * 0.5, rampMidZ, 0.36, cheekH, cheekSpan);
-        }
-        stairs.push({
-          minX: -2.6,
-          maxX: 2.6,
-          minZ: ramp.zLow,
-          maxZ: ramp.zHigh,
-          axis: 'z',
-          dir: ramp.dir,
-          yLow: GARDEN_FLOOR_Y,
-          yHigh: BRIDGE_DECK_Y,
-        });
-      }
+        regTmp(canopyGlobeGeo);
+        regTmp(canopyStemGeo);
+      } else {
+        // Non-station pass-through Roman arched footbridge
+        for (const trackZ of [6.7, 12.1]) {
+          const bSpandrel = new THREE.Mesh(bridgeArchSpandrelGeo, mats.romanTravertine);
+          bSpandrel.rotation.y = Math.PI / 2;
+          bSpandrel.position.set(0, 0, trackZ);
+          bSpandrel.receiveShadow = true;
+          stoneBakeGroup.add(bSpandrel);
 
-      for (const bxPos of [-2.65, 2.65]) {
-        for (const bzPos of [4.4, 14.4]) {
-          addBrazier(bxPos, BRIDGE_DECK_Y + 1.24, bzPos, bzPos === 4.4);
+          for (const sideX of [-1, 1] as const) {
+            const bArchivolt = new THREE.Mesh(bridgeArchivoltGeo, mats.limestone);
+            bArchivolt.rotation.y = Math.PI / 2;
+            bArchivolt.position.set(sideX * 2.82, -4.4, trackZ);
+            stoneBakeGroup.add(bArchivolt);
+          }
+        }
+        const pierH = BRIDGE_SOFFIT_Y - 0.01 - -7.38;
+        const pierMidY = (-7.38 + (BRIDGE_SOFFIT_Y - 0.01)) * 0.5;
+        addBox(5.68, pierH, 0.8, 0, pierMidY, 9.4, mats.romanTravertine, 10);
+        addBox(5.86, 0.28, 1.0, 0, -4.38, 9.4, mats.limestone, 8);
+        addBox(5.68, pierH, 0.38, 0, pierMidY, 4.21, mats.romanTravertine, 10);
+        addBox(5.68, pierH, 0.38, 0, pierMidY, 14.59, mats.romanTravertine, 10);
+
+        addBox(5.84, 0.42, 10.6, 0, BRIDGE_DECK_Y - 0.21, 9.4, mats.romanTravertine, 12);
+        floors.push({ minX: -2.8, maxX: 2.8, minZ: 4.1, maxZ: 14.7, y: BRIDGE_DECK_Y });
+
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, pierMidY, 9.4, 5.68, pierH, 0.8);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, BRIDGE_DECK_Y - 0.21, 9.4, 5.84, 0.42, 10.6);
+
+        addBalustradeRun(-2.65, 4.4, -2.65, 14.4, BRIDGE_DECK_Y, true, true, -2.4, -0.3);
+        addBalustradeRun(2.65, 4.4, 2.65, 14.4, BRIDGE_DECK_Y, true, true, -2.4, -0.3);
+
+        const bridgeRamps: Array<{ zLow: number; zHigh: number; dir: 1 | -1 }> = [
+          { zLow: -1.8, zHigh: 4.1, dir: 1 },
+          { zLow: 14.7, zHigh: 19.2, dir: -1 },
+        ];
+        for (const ramp of bridgeRamps) {
+          const span = ramp.zHigh - ramp.zLow;
+          const stepCount = 16;
+          const stepD = span / stepCount;
+          for (let s = 0; s < stepCount; s++) {
+            const t = (s + 0.5) / stepCount;
+            const elev = ramp.dir === 1 ? t : 1 - t;
+            const sy = THREE.MathUtils.lerp(GARDEN_FLOOR_Y, BRIDGE_DECK_Y, elev);
+            const sz = ramp.zLow + t * span;
+            const stepH = Math.max(0.18, sy - (GARDEN_FLOOR_Y + 0.005));
+            addBox(5.04, stepH, stepD - 0.002, 0, GARDEN_FLOOR_Y + 0.005 + stepH * 0.5, sz, mats.romanTravertine, 10);
+          }
+          const cheekZ0 = ramp.dir === 1 ? ramp.zLow : ramp.zLow + 0.02;
+          const cheekZ1 = ramp.dir === 1 ? ramp.zHigh - 0.02 : ramp.zHigh;
+          const cheekSpan = cheekZ1 - cheekZ0;
+          const rampMidZ = (cheekZ0 + cheekZ1) * 0.5;
+          const cheekH = 3.2;
+          for (const sx of [-2.72, 2.72]) {
+            addBox(0.36, cheekH, cheekSpan, sx, GARDEN_FLOOR_Y + 0.005 + cheekH * 0.5, rampMidZ, mats.romanTravertine, 10);
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, sx, rampMidZ, 0.24, cheekSpan * 0.5, BRIDGE_DECK_Y + 1.2, GARDEN_FLOOR_Y - 0.2)
+            );
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, sx, GARDEN_FLOOR_Y + cheekH * 0.5, rampMidZ, 0.36, cheekH, cheekSpan);
+          }
+          stairs.push({
+            minX: -2.6,
+            maxX: 2.6,
+            minZ: ramp.zLow,
+            maxZ: ramp.zHigh,
+            axis: 'z',
+            dir: ramp.dir,
+            yLow: GARDEN_FLOOR_Y,
+            yHigh: BRIDGE_DECK_Y,
+          });
+        }
+
+        for (const bxPos of [-2.65, 2.65]) {
+          for (const bzPos of [4.4, 14.4]) {
+            addBrazier(bxPos, BRIDGE_DECK_Y + 1.24, bzPos, bzPos === 4.4);
+          }
         }
       }
     }
@@ -1127,12 +1362,17 @@ export function createRomanGardenGenerator(
       );
     };
 
-    if (hasNSTunnel) {
-      if (!neighbors.north) buildPedestrianTunnelPortal(-21.0, -1, 4.0);
-      if (!neighbors.south) buildPedestrianTunnelPortal(-21.0, 1, 4.0);
+    if (hasNorthNSTunnel && !neighbors.north) {
+      buildPedestrianTunnelPortal(-21.0, -1, 4.0);
+    }
+    if (hasSouthNSTunnel && !neighbors.south) {
+      buildPedestrianTunnelPortal(-21.0, 1, 4.0);
     }
     if (hasNorthPedTunnel && !neighbors.north) {
       buildPedestrianTunnelPortal(5.4, -1, 4.4);
+    }
+    if (hasSouthPedTunnel && !neighbors.south) {
+      buildPedestrianTunnelPortal(5.4, 1, 4.4);
     }
 
     // =========================================================================
@@ -1168,23 +1408,44 @@ export function createRomanGardenGenerator(
       });
     }
     if (!neighbors.south) {
-      stairSpecs.push({
-        wall: 'south',
-        landMinX: 15.4,
-        landMaxX: 18.8,
-        landMinZ: 21.1,
-        landMaxZ: B,
-        flight: {
-          minX: 3.4,
-          maxX: 15.4,
-          minZ: 21.1,
-          maxZ: B,
-          axis: 'x',
-          dir: 1,
-          yLow: GARDEN_FLOOR_Y,
-          yHigh: RIM_Y,
-        },
-      });
+      if (isSubwayStation) {
+        // Placed east of the South East pedestrian tunnel (x = 5.4) so it stays clear of both the tunnel portal and central overpass stair
+        stairSpecs.push({
+          wall: 'south',
+          landMinX: 19.6,
+          landMaxX: 23.0,
+          landMinZ: 21.1,
+          landMaxZ: B,
+          flight: {
+            minX: 9.4,
+            maxX: 19.6,
+            minZ: 21.1,
+            maxZ: B,
+            axis: 'x',
+            dir: 1,
+            yLow: GARDEN_FLOOR_Y,
+            yHigh: RIM_Y,
+          },
+        });
+      } else {
+        stairSpecs.push({
+          wall: 'south',
+          landMinX: 15.4,
+          landMaxX: 18.8,
+          landMinZ: 21.1,
+          landMaxZ: B,
+          flight: {
+            minX: 3.4,
+            maxX: 15.4,
+            minZ: 21.1,
+            maxZ: B,
+            axis: 'x',
+            dir: 1,
+            yLow: GARDEN_FLOOR_Y,
+            yHigh: RIM_Y,
+          },
+        });
+      }
     }
     if (!neighbors.east) {
       stairSpecs.push({
@@ -1224,7 +1485,7 @@ export function createRomanGardenGenerator(
         });
       }
     }
-    if (!neighbors.west && !hasNSTunnel) {
+    if (!neighbors.west && !blockWestStair) {
       stairSpecs.push({
         wall: 'west',
         landMinX: -B,
@@ -1313,12 +1574,13 @@ export function createRomanGardenGenerator(
       } else if (sp.wall === 'south') {
         rimOpenings.south.push([sp.landMinX, sp.landMaxX]);
         addBalustradeRun(sp.landMinX, 21.1, sp.landMaxX, 21.1, RIM_Y, true, true, -6.2, RIM_Y + 1.3);
-        addBalustradeRun(sp.landMaxX, 21.1, sp.landMaxX, RIM_BAL_COORD, RIM_Y, true, true, -6.2, RIM_Y + 1.3);
-        const cheekMidX = (fl.minX + fl.maxX) * 0.5 - 0.14;
+        const backX = fl.dir === 1 ? sp.landMaxX : sp.landMinX;
+        addBalustradeRun(backX, 21.1, backX, RIM_BAL_COORD, RIM_Y, true, true, -6.2, RIM_Y + 1.3);
+        const cheekMidX = (fl.minX + fl.maxX) * 0.5 + (fl.dir === 1 ? -0.14 : 0.14);
         addBox(span - 0.28, cheekH, 0.34, cheekMidX, cheekMidY, 21.04, mats.romanTravertine, 10);
         colliders.push(localBoxToWorldAABB(cx, cz, 0, cheekMidX, 21.04, span * 0.5, 0.24, RIM_Y + 0.8, -6.4));
         pushStaticBoxCaster(staticCasters, cx, cz, 0, cheekMidX, cheekMidY, 21.04, span, cheekH, 0.34);
-        addBrazier(fl.minX - 0.45, GARDEN_FLOOR_Y, 21.04, true);
+        addBrazier(fl.dir === 1 ? fl.minX - 0.45 : fl.maxX + 0.45, GARDEN_FLOOR_Y, 21.04, true);
       } else if (sp.wall === 'east') {
         rimOpenings.east.push([sp.landMinZ, sp.landMaxZ]);
         addBalustradeRun(21.1, sp.landMinZ, 21.1, sp.landMaxZ, RIM_Y, true, true, -6.2, RIM_Y + 1.3);
@@ -1805,8 +2067,20 @@ export function createRomanGardenGenerator(
     if (hasSubwayTracks) {
       addReflectingPool(-15.5, -5.8, -14.8, -6.2, true);
       addReflectingPool(5.8, 15.5, -14.8, -6.2, true);
-      addParterreBed(-17.8, -5.8, -4.6, 2.2, true);
-      addParterreBed(5.8, 17.8, -4.6, 2.2, true);
+      if (isSubwayStation) {
+        // Keep North parterres north of the platform colonnade (colZ = 1.45, benchZ = 1.05) and overpass stair (x = ±2.1)
+        addParterreBed(-17.8, -5.2, -5.2, -1.0, true);
+        addParterreBed(5.2, 17.8, -5.2, -1.0, true);
+        // Compact South-West garden parterre tucked cleanly behind the South platform colonnade & clear of N-S tunnel (-21) and overpass stair (±2.1)
+        addParterreBed(-16.2, -5.0, 19.6, 22.8, true);
+      } else {
+        addParterreBed(-17.8, -5.8, -4.6, 2.2, true);
+        addParterreBed(5.8, 17.8, -4.6, 2.2, true);
+        addParterreBed(-17.5, -5.8, 15.6, 19.6, true);
+        addParterreBed(5.8, 17.5, 15.6, 19.6, true);
+        addRomanBench(-10.5, GARDEN_FLOOR_Y, 15.1, 0);
+        addRomanBench(10.5, GARDEN_FLOOR_Y, 15.1, 0);
+      }
       // Leave central north avenue open when merged with a North garden so vista leads straight to the giant statue!
       if (neighbors.north) {
         addRomanPergola('x', -16.5, -17.6, -6.2, -17.6, 3);
@@ -1814,10 +2088,6 @@ export function createRomanGardenGenerator(
       } else {
         addRomanPergola('x', -14.5, -17.6, 14.5, -17.6, 7);
       }
-      addParterreBed(-17.5, -5.8, 15.6, 19.6, true);
-      addParterreBed(5.8, 17.5, 15.6, 19.6, true);
-      addRomanBench(-10.5, GARDEN_FLOOR_Y, 15.1, 0);
-      addRomanBench(10.5, GARDEN_FLOOR_Y, 15.1, 0);
       addRomanBench(-10.5, GARDEN_FLOOR_Y, -16.0, 0);
       addRomanBench(10.5, GARDEN_FLOOR_Y, -16.0, 0);
     } else {
@@ -1848,20 +2118,28 @@ export function createRomanGardenGenerator(
     }
 
     // Expanded sunken garden features filling each omitted-road strip + Monumental Statues on East & South seams!
+    const seamSouthBedZMin = hasSubwayTracks ? 15.6 : 11.6;
+    const seamSouthBedZMax = hasSubwayTracks ? 22.0 : 21.2;
+    const seamSouthBenchZ = hasSubwayTracks ? 14.9 : 9.8;
+    const seamEastStatueZ = hasSubwayTracks ? -2.8 : 0;
     if (neighbors.east) {
       addParterreBed(25.2, 34.2, -21.2, -11.6, true);
-      addParterreBed(25.2, 34.2, 11.6, 21.2, true);
+      addParterreBed(25.2, 34.2, seamSouthBedZMin, seamSouthBedZMax, true);
       addRomanBench(29.8, GARDEN_FLOOR_Y, -9.8, 0);
-      addRomanBench(29.8, GARDEN_FLOOR_Y, 9.8, 0);
-      // West block owns the colossal statue right on the omitted East road midpoint (x = +35.0, z = 0.0)
+      if (!isSubwayStation) {
+        addRomanBench(29.8, GARDEN_FLOOR_Y, seamSouthBenchZ, 0);
+      }
+      // West block owns the colossal statue right on the omitted East road midpoint (shifted north of track trench if E-W tracks pass through)
       const statVar = hashCoords(seed, bx, bz, 401);
-      addMonumentalRomanStatue(H, 0, statVar, Math.PI / 2);
+      addMonumentalRomanStatue(H, seamEastStatueZ, statVar, Math.PI / 2);
     }
     if (neighbors.west) {
       addParterreBed(-34.2, -25.2, -21.2, -11.6, true);
-      addParterreBed(-34.2, -25.2, 11.6, 21.2, true);
+      addParterreBed(-34.2, -25.2, seamSouthBedZMin, seamSouthBedZMax, true);
       addRomanBench(-29.8, GARDEN_FLOOR_Y, -9.8, 0);
-      addRomanBench(-29.8, GARDEN_FLOOR_Y, 9.8, 0);
+      if (!isSubwayStation) {
+        addRomanBench(-29.8, GARDEN_FLOOR_Y, seamSouthBenchZ, 0);
+      }
     }
     if (neighbors.south) {
       addParterreBed(-21.2, -11.6, 25.2, 34.2, true);
@@ -1951,8 +2229,15 @@ export function createRomanGardenGenerator(
     artifacts.push(built.artifact);
     pushStaticPrismCaster(staticCasters, pedestalOccluder, cx, cz, 0, artX, GARDEN_FLOOR_Y + 0.43, artZ);
 
-    // 1934 Evening Strollers admiring the sunken Roman gardens
-    const crowdSpots = hasSubwayTracks
+    // 1934 Evening Strollers & Commuters admiring the sunken Roman gardens / waiting on outdoor platforms
+    const crowdSpots = isSubwayStation
+      ? [
+          { x: -9.5, z: 3.1, y: GARDEN_FLOOR_Y, rotY: 0.15, withLetter: true },
+          { x: 11.2, z: 2.9, y: GARDEN_FLOOR_Y, rotY: -0.25, withLetter: false },
+          { x: -10.8, z: 15.6, y: GARDEN_FLOOR_Y, rotY: Math.PI - 0.2, withLetter: false },
+          { x: 9.8, z: 15.8, y: GARDEN_FLOOR_Y, rotY: Math.PI + 0.15, withLetter: false },
+        ]
+      : hasSubwayTracks
       ? [
           { x: -3.6, z: -7.5, y: GARDEN_FLOOR_Y, rotY: 0.5, withLetter: true },
           { x: 4.2, z: -9.8, y: GARDEN_FLOOR_Y, rotY: -0.7, withLetter: false },
@@ -1991,8 +2276,11 @@ export function createRomanGardenGenerator(
       basinMaxZ: neighbors.south ? H : B,
       floorY: GARDEN_FLOOR_Y,
       hasSubwayTracks,
-      hasNSTunnel,
+      isSubwayStation,
+      hasNSTunnel: hasNorthNSTunnel,
+      hasSouthNSTunnel,
       hasNorthPedTunnel,
+      hasSouthPedTunnel,
       mergeNorth: neighbors.north,
       mergeSouth: neighbors.south,
       mergeEast: neighbors.east,
@@ -2004,6 +2292,31 @@ export function createRomanGardenGenerator(
       floors,
       stairs,
     };
+
+    const subwayStation: SubwayStationZone | undefined = isSubwayStation
+      ? {
+          worldX: cx,
+          worldZ: cz,
+          rotSteps: 0,
+          stationName: `${gardenName} · Garden Station`,
+          stairMinX: -15.5,
+          stairMaxX: -12.1,
+          stairTopZ: -B,
+          stairBotZ: -21.1,
+          platMinX: -B,
+          platMaxX: B,
+          platMinZ: -B,
+          platMaxZ: 4.95,
+          southPlatMinZ: 13.85,
+          southPlatMaxZ: B,
+          trackWorldCenter: new THREE.Vector3(cx, -5.0, cz + 9.4),
+          stairWorldEntrance: new THREE.Vector3(cx - 13.8, RIM_Y, cz - B),
+          southStairWorldEntrance: new THREE.Vector3(cx + 21.3, RIM_Y, cz + B),
+          runsAlongX: true,
+          isUndergroundVisible: false,
+          hasDiagonalLowerLevel: false,
+        }
+      : undefined;
 
     // Expand bounding box slightly past East/South seams when this block owns a monumental statue on ±35
     const boundingBox = new THREE.Box3(
@@ -2027,6 +2340,7 @@ export function createRomanGardenGenerator(
       colliders,
       skyObstacles: [],
       artifacts,
+      subwayStation,
       romanGarden,
       shadowVolumeMesh: staticShadow.mesh,
       shadowVolumeBounds: staticShadow.bounds,

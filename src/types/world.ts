@@ -166,8 +166,11 @@ export interface RomanGardenZone {
   basinMaxZ: number;
   floorY: number;
   hasSubwayTracks: boolean;
+  isSubwayStation?: boolean;
   hasNSTunnel: boolean;
+  hasSouthNSTunnel?: boolean;
   hasNorthPedTunnel: boolean;
+  hasSouthPedTunnel?: boolean;
   mergeNorth: boolean;
   mergeSouth: boolean;
   mergeEast: boolean;

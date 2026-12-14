@@ -101,7 +101,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] text-[#9A9284] font-mono-tabular drop-shadow">
           <span
             className={
-              telemetry.fps < 30
+              telemetry.fps < 20
                 ? 'text-[#D96B52]'
                 : telemetry.fps > 50
                   ? 'text-[#A8C99A]'

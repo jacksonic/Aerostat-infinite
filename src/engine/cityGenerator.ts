@@ -35,6 +35,7 @@ import {
   GRID_STEP,
   STREET_WIDTH,
   createCityBuilderContext,
+  isDiagonalRedLineStation,
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
   localToWorldXZ,
@@ -273,13 +274,22 @@ export function createCityGenerator(
     if (bz === WATERFRONT_BZ) return 'waterfront';
     if (bx === 0 && bz === -1) return 'hotel';
     if (bx === 0 && bz === 0) return 'union';
-    if ((bx === 1 && bz === 0) || (bx === 1 && bz === -1) || (bx === 2 && bz === -1)) {
+    if (
+      (bx === 1 && bz === 0) ||
+      (bx === 1 && bz === -1) ||
+      (bx === 2 && bz === -1) ||
+      (bx === 2 && bz === 0)
+    ) {
       return 'garden';
     }
     const kindRng = mulberry32(hashCoords(seed, bx, bz));
     const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
     if (isSubwayGrid) {
-      return kindRng() < 0.55 ? 'plaza' : 'district';
+      const r = kindRng();
+      if (!isDiagonalRedLineStation(bx, bz) && r < 0.30) {
+        return 'garden';
+      }
+      return r < 0.68 ? 'plaza' : 'district';
     }
     const roll = kindRng();
     if (roll < 0.35) return 'hotel';
@@ -333,7 +343,8 @@ export function createCityGenerator(
       (bx === 0 && bz === 0) ||
       (bx === 1 && bz === 0) ||
       (bx === 1 && bz === -1) ||
-      (bx === 2 && bz === -1);
+      (bx === 2 && bz === -1) ||
+      (bx === 2 && bz === 0);
     if (!isFixedBlock) {
       rng();
     }
@@ -365,10 +376,11 @@ export function createCityGenerator(
         cz,
         rng,
         key,
-        isEWTrackBlock,
+        isEWTrackBlock || isSubwayGrid,
         isNSConnector,
         hasSouthSubwayEntry,
-        neighbors
+        neighbors,
+        isSubwayGrid
       );
       if (isDiagonalRedLineTunnel(bx, bz)) {
         attachDiagonalRedLineTunnel(rec, rng, false);
@@ -634,7 +646,7 @@ export function createCityGenerator(
             rec.hotelInteriorShadowMesh.visible = showInterior;
           }
         }
-        if (rec.undergroundGroup && rec.subwayStation) {
+        if (rec.subwayStation) {
           let showUg = false;
           if (py < 0.15) {
             // Keep current station and immediate neighboring stations along E-W, N-S, and 45° diagonal lines visible
@@ -664,7 +676,7 @@ export function createCityGenerator(
                 Math.abs(rg.worldZ - rec.subwayStation.worldZ) < 5 &&
                 Math.abs(rg.worldX - rec.subwayStation.worldX) <= GRID_STEP + 5;
               const adjNS =
-                (rg.hasNSTunnel || rg.hasNorthPedTunnel) &&
+                (rg.hasNSTunnel || rg.hasSouthNSTunnel || rg.hasNorthPedTunnel || rg.hasSouthPedTunnel) &&
                 Math.abs(rg.worldX - rec.subwayStation.worldX) < 5 &&
                 Math.abs(rg.worldZ - rec.subwayStation.worldZ) <= GRID_STEP + 5;
               if (adjEW || adjNS) {
@@ -673,8 +685,12 @@ export function createCityGenerator(
               }
             }
           }
-          rec.undergroundGroup.visible = showUg;
-          rec.subwayStation.isUndergroundVisible = showUg;
+          if (rec.undergroundGroup) {
+            rec.undergroundGroup.visible = showUg;
+          }
+          rec.subwayStation.isUndergroundVisible = rec.romanGarden
+            ? surfaceVisible || showUg
+            : showUg;
         } else if (rec.undergroundGroup) {
           // N-S transfer corridor, E-W inter-station subway tunnel, 45° diagonal Red Line tunnel & south entrance
           const nearSouthEntry =
@@ -902,7 +918,7 @@ export function createCityGenerator(
       if (vaultY !== null) {
         return vaultY;
       }
-    } else if (rec.subwayStation) {
+    } else if (rec.subwayStation && !rec.romanGarden) {
       const st = rec.subwayStation;
       const [lx, lz] = worldToLocalXZ(x, z, cx, cz, st.rotSteps);
       const stairTopY = 0.14;
@@ -966,7 +982,7 @@ export function createCityGenerator(
           return -6.0;
         }
       }
-    } else {
+    } else if (!rec.romanGarden) {
       const lx = x - cx;
       const lz = z - cz;
       if (
@@ -1010,22 +1026,21 @@ export function createCityGenerator(
 
       if (currentFootY < -1.1) {
         // Intersecting N-S pedestrian transfer tunnel stubs (under street at x = -21.0)
+        const hasSouthNS = rg.hasSouthNSTunnel ?? rg.hasNSTunnel;
         if (
-          rg.hasNSTunnel &&
           lx >= -23.15 &&
           lx <= -18.85 &&
-          ((!rg.mergeNorth && lz <= -GARDEN_BASIN_HALF + 0.25) ||
-            (!rg.mergeSouth && lz >= GARDEN_BASIN_HALF - 0.25))
+          ((rg.hasNSTunnel && !rg.mergeNorth && lz <= -GARDEN_BASIN_HALF + 0.25) ||
+            (hasSouthNS && !rg.mergeSouth && lz >= GARDEN_BASIN_HALF - 0.25))
         ) {
           return rg.floorY;
         }
-        // Intersecting North station's East pedestrian entry tunnel stub (under street at x = 5.4)
+        // Intersecting North/South station East pedestrian entry tunnel stubs (under street at x = 5.4)
         if (
-          rg.hasNorthPedTunnel &&
-          !rg.mergeNorth &&
           lx >= 3.05 &&
           lx <= 7.75 &&
-          lz <= -GARDEN_BASIN_HALF + 0.25
+          ((rg.hasNorthPedTunnel && !rg.mergeNorth && lz <= -GARDEN_BASIN_HALF + 0.25) ||
+            (rg.hasSouthPedTunnel && !rg.mergeSouth && lz >= GARDEN_BASIN_HALF - 0.25))
         ) {
           return rg.floorY;
         }
@@ -1187,23 +1202,45 @@ export function createCityGenerator(
     for (const rec of activeBlocks.values()) {
       const st = rec.subwayStation;
       if (st) {
-        const [wx, wz] =
-          rec.kind === 'union'
-            ? [st.worldX - 3.6, st.worldZ - 21.3]
-            : localToWorldXZ(
-                (st.stairMinX + st.stairMaxX) * 0.5,
-                st.stairTopZ - 2.5,
-                st.worldX,
-                st.worldZ,
-                st.rotSteps
-              );
+        let wx: number;
+        let wz: number;
+        let wy = rec.kind === 'union' ? 1.90 : 1.86;
+        let yaw: number;
+        if (rec.kind === 'union') {
+          wx = st.worldX - 3.6;
+          wz = st.worldZ - 21.3;
+          yaw = Math.PI / 2;
+        } else if (rec.romanGarden) {
+          if (!rec.romanGarden.mergeNorth) {
+            wx = st.worldX - 13.8;
+            wz = st.worldZ - 23.0;
+            yaw = -Math.PI / 2;
+          } else if (!rec.romanGarden.mergeSouth) {
+            wx = st.worldX + 21.3;
+            wz = st.worldZ + 23.0;
+            yaw = Math.PI / 2;
+          } else {
+            wx = st.worldX - 8.5;
+            wz = st.worldZ + 3.0;
+            wy = -4.28;
+            yaw = Math.PI;
+          }
+        } else {
+          [wx, wz] = localToWorldXZ(
+            (st.stairMinX + st.stairMaxX) * 0.5,
+            st.stairTopZ - 2.5,
+            st.worldX,
+            st.worldZ,
+            st.rotSteps
+          );
+          const angle = st.rotSteps * (Math.PI / 2);
+          yaw = Math.PI + angle;
+        }
         const dist = Math.hypot(wx - x, wz - z);
         if (dist < bestDist) {
           bestDist = dist;
-          const angle = st.rotSteps * (Math.PI / 2);
-          const yaw = rec.kind === 'union' ? Math.PI / 2 : Math.PI + angle;
           best = {
-            position: new THREE.Vector3(wx, rec.kind === 'union' ? 1.90 : 1.86, wz),
+            position: new THREE.Vector3(wx, wy, wz),
             yaw,
           };
         }

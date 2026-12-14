@@ -42,6 +42,8 @@ export interface RideableTrainState {
   stationSpacing: number;
   doorOpen: number;
   speedNorm: number;
+  rollRad: number;
+  lateralOffset: number;
 }
 
 export interface SubwayTrainWind {
@@ -328,6 +330,45 @@ function evalLocalSAndSpeed(u: number): { s: number; speedNorm: number; doorOpen
   return { s, speedNorm, doorOpen };
 }
 
+const MAX_TRAIN_ROCK_ROLL_RAD = THREE.MathUtils.degToRad(2.0);
+// 0.05m half-amplitude => 0.10m total horizontal side-to-side travel
+const MAX_TRAIN_ROCK_LATERAL_HALF = 0.05;
+
+function getTrainRockPhaseSeed(
+  lineType: 'ew' | 'diag',
+  lineZ: number,
+  track: 0 | 1,
+  trainId: number
+): number {
+  return trainId * 1.73 + track * 2.41 + (lineType === 'diag' ? 5.19 : lineZ * 0.037);
+}
+
+const _rockScratch = { rollRad: 0, lateralOffset: 0 };
+
+function evalTrainRocking(
+  elapsed: number,
+  speedNorm: number,
+  phaseSeed: number,
+  out = _rockScratch
+): { rollRad: number; lateralOffset: number } {
+  if (speedNorm <= 0.001) {
+    out.rollRad = 0;
+    out.lateralOffset = 0;
+    return out;
+  }
+  const amp = Math.min(1, Math.pow(THREE.MathUtils.clamp(speedNorm, 0, 1), 0.75));
+  const rollWave =
+    0.7 * Math.sin(elapsed * 2.15 + phaseSeed) +
+    0.3 * Math.sin(elapsed * 3.65 + phaseSeed * 1.7);
+  const swayWave =
+    0.72 * Math.sin(elapsed * 1.65 + phaseSeed + 0.8) +
+    0.28 * Math.sin(elapsed * 2.95 + phaseSeed * 1.3);
+  out.rollRad = THREE.MathUtils.clamp(rollWave, -1, 1) * amp * MAX_TRAIN_ROCK_ROLL_RAD;
+  out.lateralOffset =
+    THREE.MathUtils.clamp(swayWave, -1, 1) * amp * MAX_TRAIN_ROCK_LATERAL_HALF;
+  return out;
+}
+
 function createEmptyTrainState(): RideableTrainState {
   return {
     lineType: 'ew',
@@ -345,6 +386,8 @@ function createEmptyTrainState(): RideableTrainState {
     stationSpacing: STATION_SPACING,
     doorOpen: 0,
     speedNorm: 0,
+    rollRad: 0,
+    lateralOffset: 0,
   };
 }
 
@@ -363,6 +406,11 @@ export function evalLocalTrainById(
   const g = Math.floor(tOrigin / LOCAL_RUN_DUR);
   const u = (tOrigin - g * LOCAL_RUN_DUR) / LOCAL_RUN_DUR;
   const { s, speedNorm, doorOpen } = evalLocalSAndSpeed(u);
+  const rock = evalTrainRocking(
+    elapsed,
+    speedNorm,
+    getTrainRockPhaseSeed('ew', lineZ, track, trainId)
+  );
 
   out.lineType = 'ew';
   out.lineZ = lineZ;
@@ -379,6 +427,8 @@ export function evalLocalTrainById(
   out.stationSpacing = STATION_SPACING;
   out.doorOpen = doorOpen;
   out.speedNorm = speedNorm;
+  out.rollRad = rock.rollRad;
+  out.lateralOffset = rock.lateralOffset;
   return out;
 }
 
@@ -394,6 +444,11 @@ export function evalDiagTrainById(
   const g = Math.floor(tOrigin / DIAG_RUN_DUR);
   const u = (tOrigin - g * DIAG_RUN_DUR) / DIAG_RUN_DUR;
   const { s, speedNorm, doorOpen } = evalScheduleAtPhase(u, DIAG_HALF_SPAN);
+  const rock = evalTrainRocking(
+    elapsed,
+    speedNorm,
+    getTrainRockPhaseSeed('diag', 0, track, trainId)
+  );
 
   const worldU = (g * DIAG_STATION_SPACING + s) * dirSign;
   const worldV = track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V;
@@ -413,6 +468,8 @@ export function evalDiagTrainById(
   out.stationSpacing = DIAG_STATION_SPACING;
   out.doorOpen = doorOpen;
   out.speedNorm = speedNorm;
+  out.rollRad = rock.rollRad;
+  out.lateralOffset = rock.lateralOffset;
   return out;
 }
 
@@ -1405,6 +1462,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     for (let i = 0; i < count; i++) {
       const built = instantiateTrainSlot(proto);
       built.train.visible = false;
+      built.train.rotation.order = 'YXZ';
       rootGroup.add(built.train);
       targetPool.push({
         group: built.train,
@@ -1560,14 +1618,22 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const dirStationIdx = dirSign * stationGridIdx;
         const rawPhase =
           elapsed + stationSeedPhase + phaseOffset - dirStationIdx * LOCAL_RUN_DUR;
-        const cyclePos = ((rawPhase % LOCAL_HEADWAY) + LOCAL_HEADWAY) % LOCAL_HEADWAY;
+        const trainId = Math.floor(rawPhase / LOCAL_HEADWAY);
+        const cyclePos = rawPhase - trainId * LOCAL_HEADWAY;
         if (cyclePos >= LOCAL_RUN_DUR) continue;
 
         const u = cyclePos / LOCAL_RUN_DUR;
         const evalRes = evalLocalSAndSpeed(u);
         const worldS = evalRes.s * dirSign;
+        const rock = evalTrainRocking(
+          elapsed,
+          evalRes.speedNorm,
+          getTrainRockPhaseSeed('ew', st.worldZ, track as 0 | 1, trainId)
+        );
 
-        const localZ = isNorthTrack ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z;
+        const localZ =
+          (isNorthTrack ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z) +
+          rock.lateralOffset;
         _trainPos
           .set(st.worldX, -7.02, st.worldZ)
           .addScaledVector(_stationSide, localZ)
@@ -1591,7 +1657,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const slot = pool[slotIdx++];
         slot.group.visible = true;
         slot.group.position.copy(_trainPos);
-        slot.group.rotation.y = angle + (dirSign < 0 ? Math.PI : 0);
+        slot.group.rotation.set(rock.rollRad * dirSign, angle + (dirSign < 0 ? Math.PI : 0), 0);
         // Open platform-facing doors: Track 0 faces north platform (-Z), Track 1 faces south platform (+Z)
         const platformOnPlusZ = isNorthTrack ? dirSign < 0 : dirSign > 0;
         updateSlotDoors(slot, evalRes.doorOpen, platformOnPlusZ);
@@ -1614,12 +1680,18 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const phaseOffset = track === 0 ? DIAG_OUTBOUND_PHASE_OFFSET : DIAG_INBOUND_PHASE_OFFSET;
         const dirStationIdx = dirSign * stationIdx;
         const rawPhase = elapsed + phaseOffset - dirStationIdx * DIAG_RUN_DUR;
-        const cyclePos = ((rawPhase % DIAG_HEADWAY) + DIAG_HEADWAY) % DIAG_HEADWAY;
+        const trainId = Math.floor(rawPhase / DIAG_HEADWAY);
+        const cyclePos = rawPhase - trainId * DIAG_HEADWAY;
         if (cyclePos >= DIAG_RUN_DUR) continue;
 
         const evalRes = evalScheduleAtPhase(cyclePos / DIAG_RUN_DUR, DIAG_HALF_SPAN);
         const worldS = evalRes.s * dirSign;
-        const localV = track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V;
+        const rock = evalTrainRocking(
+          elapsed,
+          evalRes.speedNorm,
+          getTrainRockPhaseSeed('diag', 0, track as 0 | 1, trainId)
+        );
+        const localV = (track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V) + rock.lateralOffset;
 
         _trainPos.set(
           st.worldX + worldS * DIAG_FWD_X + localV * DIAG_SIDE_X,
@@ -1645,7 +1717,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const slot = redPool[redSlotIdx++];
         slot.group.visible = true;
         slot.group.position.copy(_trainPos);
-        slot.group.rotation.y = DIAG_ROT_Y + (dirSign < 0 ? Math.PI : 0);
+        slot.group.rotation.set(rock.rollRad * dirSign, DIAG_ROT_Y + (dirSign < 0 ? Math.PI : 0), 0);
         // Both diagonal tracks' -Z left side faces center island platform v = 0
         updateSlotDoors(slot, evalRes.doorOpen, false);
         slot.group.updateMatrixWorld();

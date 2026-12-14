@@ -113,6 +113,8 @@ const _handTarget = new THREE.Vector3();
 const _handDir = new THREE.Vector3();
 const _moveDir = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _trainRollAxis = new THREE.Vector3();
+const _trainRollQuat = new THREE.Quaternion();
 const _ndc = new THREE.Vector2(0, 0);
 const _centerNdc = new THREE.Vector2(0, 0);
 const _projScreenMatrix = new THREE.Matrix4();
@@ -297,6 +299,8 @@ export class ExplorationEngine {
     stationSpacing: 140,
     doorOpen: 0,
     speedNorm: 0,
+    rollRad: 0,
+    lateralOffset: 0,
   };
   private ridingAirship = false;
   private airshipLocalPos = new THREE.Vector3(0, -11.0, 15.2);
@@ -1585,9 +1589,18 @@ export class ExplorationEngine {
             ? `${block.name} · 45° Red Line Tunnel`
             : `${block.name} · Stone Tunnel Arch`;
       } else if (this.playerPos.y < 0.5) {
-        landmarkLabel = `${block.name} · Sunken Roman Garden`;
+        if (block.subwayStation) {
+          landmarkLabel =
+            this.playerPos.y > -2.5
+              ? `${block.subwayStation.stationName} · Overpass`
+              : `${block.subwayStation.stationName} · Outdoor Platforms`;
+        } else {
+          landmarkLabel = `${block.name} · Sunken Roman Garden`;
+        }
       } else {
-        landmarkLabel = `${block.name} · Upper Balustrade`;
+        landmarkLabel = block.subwayStation
+          ? `${block.subwayStation.stationName} · Upper Balustrade`
+          : `${block.name} · Upper Balustrade`;
       }
     } else if (block?.kind === 'union') {
       if (this.playerPos.y < -12.5) {
@@ -1777,6 +1790,35 @@ export class ExplorationEngine {
 
     _euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
+
+    // Match gentle rigid-body rocking & lateral sway when riding inside a moving subway train
+    if (this.isExploring && this.ridingTrain) {
+      const st = this.subwayTrains.getLocalTrainStateById(
+        this.ridingTrain.lineType,
+        this.ridingTrain.lineZ,
+        this.ridingTrain.track,
+        this.ridingTrain.trainId,
+        elapsed,
+        this.ridingTrainScratch
+      );
+      if (Math.abs(st.rollRad) > 1e-6 || Math.abs(st.lateralOffset) > 1e-6) {
+        const relLat =
+          (this.camera.position.x - st.worldX) * st.sideX +
+          (this.camera.position.z - st.worldZ) * st.sideZ;
+        const hPivot = this.camera.position.y - (st.floorY - 1.02);
+        const cosR = Math.cos(st.rollRad);
+        const sinR = Math.sin(st.rollRad);
+        const dLat = relLat * (cosR - 1) + hPivot * sinR + st.lateralOffset;
+        const dY = hPivot * (cosR - 1) - relLat * sinR;
+        this.camera.position.x += dLat * st.sideX;
+        this.camera.position.y += dY;
+        this.camera.position.z += dLat * st.sideZ;
+        _trainRollAxis.set(st.fwdX, 0, st.fwdZ);
+        _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.rollRad);
+        this.camera.quaternion.premultiply(_trainRollQuat);
+      }
+    }
+
     this.camera.updateMatrixWorld();
 
     // Build camera view frustum once per frame & cull out-of-view / buried blocks
