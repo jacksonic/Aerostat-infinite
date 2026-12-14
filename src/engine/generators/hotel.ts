@@ -844,10 +844,10 @@ export function createHotelGenerator(
     artifacts.push(upperBuilt.artifact);
 
     // Hotel Atrium Interior Lighting Anchors (only active while inside this hotel!)
-    pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, MID + 2.0, -5.0, 0xffbe6b, 20, 26, 1.5, 0.4, false, key);
-    pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, F2 + 2.8, 1.5, 0xffbe6b, 24, 30, 1.4, 1.2, false, key);
-    pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, F3 + 3.0, 1.5, 0xffc87a, 24, 30, 1.4, 2.1, false, key);
-    pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, F4 + 3.2, 1.5, 0xffcf88, 22, 28, 1.4, 3.0, false, key);
+    pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, MID + 2.0, -5.0, 0xffbe6b, 10, 26, 1.5, 0.4, false, key);
+    pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, F2 + 2.8, 1.5, 0xffbe6b, 12, 30, 1.4, 1.2, false, key);
+    pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, F3 + 3.0, 1.5, 0xffc87a, 12, 30, 1.4, 2.1, false, key);
+    pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, F4 + 3.2, 1.5, 0xffcf88, 11, 28, 1.4, 3.0, false, key);
 
     for (let i = 1; i < floors.length; i++) {
       const fl = floors[i];
@@ -1180,6 +1180,34 @@ export function createHotelGenerator(
     marqueeBoard.position.set(0, 6.1, 22.3);
     localRotGroup.add(marqueeBoard);
 
+    // 4 Classical Beaux-Arts Portico Columns flanking the front entrance & supporting the marquee canopy
+    const entColSpecs: Array<[number, number, number]> = [
+      [-4.1, 18.75, 5.04],
+      [4.1, 18.75, 5.04],
+      [-5.1, 21.85, 4.92],
+      [5.1, 21.85, 4.92],
+    ];
+    for (const [colX, colZ, topY] of entColSpecs) {
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.52, 0.94), mats.limestone);
+      plinth.position.set(colX, 0.40, colZ);
+      plinth.receiveShadow = true;
+      const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.44, 0.16, 12), mats.agedBrass);
+      baseRing.position.set(colX, 0.74, colZ);
+      const shaftBot = 0.82;
+      const shaftTop = topY - 0.36;
+      const shaftH = shaftTop - shaftBot;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.36, shaftH, 12), mats.romanTravertine);
+      shaft.position.set(colX, shaftBot + shaftH * 0.5, colZ);
+      shaft.castShadow = !isSoftwareGl;
+      shaft.receiveShadow = true;
+      const neckRing = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.33, 0.14, 12), mats.agedBrass);
+      neckRing.position.set(colX, shaftTop + 0.07, colZ);
+      const abacus = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.24, 0.90), mats.limestone);
+      abacus.position.set(colX, topY - 0.10, colZ);
+      localRotGroup.add(plinth, baseRing, shaft, neckRing, abacus);
+      colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, colX, colZ, 0.48, 0.48, 5.2, 0.0));
+    }
+
     pushLightAnchor(
       lightAnchors,
       cx,
@@ -1189,7 +1217,7 @@ export function createHotelGenerator(
       5.8,
       12,
       0xffb45c,
-      22,
+      11,
       24,
       1.5,
       rng() * Math.PI * 2,
@@ -1542,7 +1570,7 @@ export function createHotelGenerator(
         1.18,
         34,
         0xffcf88,
-        2.1
+        1.05
       ),
       bakeInteriorLight(
         'int_foyer',
@@ -1556,7 +1584,7 @@ export function createHotelGenerator(
         1.24,
         20,
         0xffbe6b,
-        1.1,
+        0.55,
         true
       ),
       bakeInteriorLight(
@@ -1571,7 +1599,7 @@ export function createHotelGenerator(
         1.22,
         19,
         0xffbe6b,
-        0.85
+        0.425
       ),
     ];
 
@@ -1579,9 +1607,12 @@ export function createHotelGenerator(
     interiorShadow.mesh.visible = false;
 
     const staticCasters: StaticShadowCaster[] = [];
+    for (const [colX, colZ, topY] of entColSpecs) {
+      pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, colX, topY * 0.5, colZ, 0.72, topY - 0.14, 0.72);
+    }
 
     const hotelCrowd = [
-      { x: 5.4, z: 21.8, y: 0.18, rotY: 0.45 + rng() * 0.6, withLetter: true },
+      { x: 6.3, z: 21.8, y: 0.18, rotY: 0.45 + rng() * 0.6, withLetter: true },
       {
         x: hasSouthSubwayEntry && rotSteps === 2 ? -20.5 : -9.8,
         z: hasSouthSubwayEntry && rotSteps === 2 ? 19.6 : 22.4,
