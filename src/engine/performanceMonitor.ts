@@ -21,7 +21,7 @@ export interface PerformanceSampleResult {
 }
 
 /**
- * Monitors real-time frame rate and automatically disables all specular lighting
+ * Monitors real-time frame rate and automatically disables ocean specular lighting
  * when FPS drops below 30, re-enabling it once FPS recovers above 50.
  */
 export class PerformanceMonitor {

@@ -74,9 +74,6 @@ export interface MaterialLibrary {
   unionClockFace: THREE.MeshStandardMaterial;
   unionDepartureBoard: THREE.MeshStandardMaterial;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
-  setSpecularEnabled: (enabled: boolean) => void;
-  applySpecularControl: <T extends THREE.Material>(mat: T) => T;
-  applySpecularControlToObject: (root: THREE.Object3D) => void;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
@@ -2412,110 +2409,12 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     cityFadeUniform.value.y = camZ;
   };
 
-  const specularEnabledUniform = { value: 1.0 };
-  const specularPatched = new WeakSet<THREE.Material>();
-  let autoPatchSpecularOnReg = false;
-
-  const patchSpecularControlShader = (shader: THREE.WebGLProgramParametersWithUniforms) => {
-    shader.uniforms.uSpecularEnabled = specularEnabledUniform;
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform float uSpecularEnabled;`
-      )
-      .replace(
-        '#include <lights_physical_pars_fragment>',
-        `#include <lights_physical_pars_fragment>
-        void RE_Direct_SpecularToggle( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
-          if ( uSpecularEnabled > 0.5 ) {
-            RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
-          } else {
-            float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
-            reflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseColor );
-          }
-        }
-        void RE_IndirectDiffuse_SpecularToggle( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
-          if ( uSpecularEnabled > 0.5 ) {
-            RE_IndirectDiffuse_Physical( irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
-          } else {
-            reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
-          }
-        }
-        void RE_IndirectSpecular_SpecularToggle( const in vec3 radiance, const in vec3 irradiance, const in vec3 clearcoatRadiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
-          if ( uSpecularEnabled > 0.5 ) {
-            RE_IndirectSpecular_Physical( radiance, irradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
-          }
-        }
-        #undef RE_Direct
-        #define RE_Direct RE_Direct_SpecularToggle
-        #undef RE_IndirectDiffuse
-        #define RE_IndirectDiffuse RE_IndirectDiffuse_SpecularToggle
-        #undef RE_IndirectSpecular
-        #define RE_IndirectSpecular RE_IndirectSpecular_SpecularToggle`
-      )
-      .replace(
-        '#include <lights_fragment_maps>',
-        `if ( uSpecularEnabled > 0.5 ) {
-          #include <lights_fragment_maps>
-        }`
-      )
-      .replace(
-        'outgoingLight = outgoingLight * ( 1.0 - material.clearcoat * Fcc ) + ( clearcoatSpecularDirect + clearcoatSpecularIndirect ) * material.clearcoat;',
-        `if ( uSpecularEnabled > 0.5 ) {
-          outgoingLight = outgoingLight * ( 1.0 - material.clearcoat * Fcc ) + ( clearcoatSpecularDirect + clearcoatSpecularIndirect ) * material.clearcoat;
-        }`
-      );
-  };
-
-  const applySpecularControl = <T extends THREE.Material>(mat: T): T => {
-    if (
-      specularPatched.has(mat) ||
-      !(mat instanceof THREE.MeshStandardMaterial)
-    ) {
-      return mat;
-    }
-    specularPatched.add(mat);
-    const prevCompile = mat.onBeforeCompile;
-    const prevCacheKey = mat.customProgramCacheKey?.bind(mat);
-    mat.onBeforeCompile = (shader, rendererArg) => {
-      if (prevCompile) prevCompile.call(mat, shader, rendererArg);
-      patchSpecularControlShader(shader);
-    };
-    mat.customProgramCacheKey = () => {
-      const base = prevCacheKey ? prevCacheKey() : '';
-      return base ? `${base}|specToggle` : 'specToggle';
-    };
-    return mat;
-  };
-
-  const applySpecularControlToObject = (root: THREE.Object3D): void => {
-    root.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.material) return;
-      if (Array.isArray(mesh.material)) {
-        for (let i = 0; i < mesh.material.length; i++) {
-          applySpecularControl(mesh.material[i]);
-        }
-      } else {
-        applySpecularControl(mesh.material);
-      }
-    });
-  };
-
-  const setSpecularEnabled = (enabled: boolean): void => {
-    specularEnabledUniform.value = enabled ? 1.0 : 0.0;
-  };
-
   const regTex = <T extends THREE.Texture>(t: T): T => {
     textures.push(t);
     return t;
   };
   const regMat = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
-    if (autoPatchSpecularOnReg) {
-      applySpecularControl(m);
-    }
     return m;
   };
 
@@ -3660,7 +3559,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0));
         float foamPulse = 0.65 + 0.35 * sin(vOceanWorldPos.x * 0.32 - uOceanTime * 1.9);
         float foam = seawallBand * foamPulse * 0.28;
-        totalEmissiveRadiance += vec3(0.18, 0.26, 0.34) * ((moonGlint + glintSparkle) * uSpecularEnabled + vOceanCrest * 0.06) + vec3(0.24, 0.32, 0.38) * foam;`
+        totalEmissiveRadiance += vec3(0.18, 0.26, 0.34) * (moonGlint + glintSparkle + vOceanCrest * 0.06) + vec3(0.24, 0.32, 0.38) * foam;`
       );
   };
 
@@ -4777,9 +4676,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     if (!noDistanceFade.has(m)) {
       applyDistanceFade(m);
     }
-    applySpecularControl(m);
   }
-  autoPatchSpecularOnReg = true;
 
   return {
     limestone,
@@ -4854,9 +4751,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     unionClockFace,
     unionDepartureBoard,
     setWaterShaderMode,
-    setSpecularEnabled,
-    applySpecularControl,
-    applySpecularControlToObject,
     updateFountainWater,
     updateOceanWater,
     updateDistanceFade,

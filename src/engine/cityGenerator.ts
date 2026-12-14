@@ -459,7 +459,6 @@ export function createCityGenerator(
         needed.add(key);
         if (!activeBlocks.has(key)) {
           const rec = createBlock(bx, bz);
-          mats.applySpecularControlToObject(rec.group);
           activeBlocks.set(key, rec);
           rootGroup.add(rec.group);
           changed = true;

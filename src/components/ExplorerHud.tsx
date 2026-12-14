@@ -116,7 +116,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span>{triLabel}</span>
           <span aria-hidden="true">·</span>
           <span className={!telemetry.specularEnabled ? 'text-[#D96B52]' : undefined}>
-            Specular: {telemetry.specularEnabled ? 'On' : 'Off (Auto)'}
+            Ocean Spec: {telemetry.specularEnabled ? 'On' : 'Off (Auto)'}
           </span>
           <span aria-hidden="true">·</span>
           <span className={telemetry.waterShaderMode !== 'waves' ? 'text-[#C89B54]' : undefined}>

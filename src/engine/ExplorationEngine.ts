@@ -463,9 +463,6 @@ export class ExplorationEngine {
     this.raycaster.layers.set(1);
     this.raycaster.far = 7.5;
 
-    // Ensure every PBR material across city, harbor, airships, and trains shares the global specular toggle
-    this.mats.applySpecularControlToObject(this.scene);
-
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -767,11 +764,7 @@ export class ExplorationEngine {
   }
 
   private applySpecularLightingState(enabled: boolean): void {
-    this.mats.setSpecularEnabled(enabled);
     this.city.setSpecularEnabled(enabled);
-    if (!enabled) {
-      this.scene.environmentIntensity = 0;
-    }
     this.emitTelemetryNow();
   }
 
@@ -804,7 +797,6 @@ export class ExplorationEngine {
     this.discoveredIds.clear();
 
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
-    this.mats.applySpecularControlToObject(this.city.rootGroup);
     this.perfMonitor.resetWarmup();
     this.emitTelemetryNow();
   }
@@ -1494,12 +1486,9 @@ export class ExplorationEngine {
       lambda,
       delta
     );
-    const targetEnvIntensity = this.perfMonitor.isSpecularEnabled()
-      ? envFloor + (0.20 - envFloor) * exteriorLightScale
-      : 0;
     this.scene.environmentIntensity = THREE.MathUtils.damp(
       this.scene.environmentIntensity,
-      targetEnvIntensity,
+      envFloor + (0.20 - envFloor) * exteriorLightScale,
       lambda,
       delta
     );
