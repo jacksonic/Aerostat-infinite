@@ -36,6 +36,28 @@ export function isDiagonalRedLineTerminusStub(bx: number, bz: number): boolean {
   return bx === 1 && bz === 1;
 }
 
+// 45° NW–SE Diagonal Red Line Harbourfront Loop constants centered on block (1, 1)
+export const RED_LOOP_CENTER_X = GRID_STEP; // 70.0
+export const RED_LOOP_CENTER_Z = GRID_STEP; // 70.0
+export const RED_LOOP_CENTER_U = 2 * DIAG_HALF_SPAN_U; // 98.994949366
+export const RED_LOOP_RADIUS = 21.0;
+export const RED_LOOP_FILLET_R = 17.0;
+export const RED_LOOP_ALPHA = Math.acos(
+  (DIAG_TRACK_V + RED_LOOP_FILLET_R) / (RED_LOOP_RADIUS + RED_LOOP_FILLET_R)
+);
+export const RED_LOOP_JOIN_U =
+  RED_LOOP_CENTER_U - (RED_LOOP_RADIUS + RED_LOOP_FILLET_R) * Math.sin(RED_LOOP_ALPHA);
+export const RED_LOOP_ARC1_LEN = RED_LOOP_FILLET_R * RED_LOOP_ALPHA;
+export const RED_LOOP_ARC2_LEN = RED_LOOP_RADIUS * (Math.PI + 2 * RED_LOOP_ALPHA);
+export const RED_LOOP_LEN = 2 * RED_LOOP_ARC1_LEN + RED_LOOP_ARC2_LEN;
+export const RED_UNION_Q = RED_LOOP_JOIN_U + RED_LOOP_LEN * 0.5;
+
+export const RED_LOOP_STAIR_CORE_R = 0.5;
+export const RED_LOOP_STAIR_OUTER_R = 2.2;
+export const RED_LOOP_STAIR_TURNS = 3 + 7 / 12;
+export const RED_LOOP_STAIR_START_ANGLE = -0.75 * Math.PI;
+export const RED_LOOP_STAIR_TOP_ANGLE = (5 / 12) * Math.PI;
+
 // 45° SW–NE Yellow Line 1930s Hanging Monorail constants (along x = -z, bx === -bz, 90° to Red Line)
 export const MONO_ROT_Y = Math.PI / 4; // +u = (+SQRT1_2, 0, -SQRT1_2) NE, +v = (+SQRT1_2, 0, +SQRT1_2) SE
 export const MONO_FLOOR_Y = 11.6; // Walkable suspended car floor & open gallery platform
@@ -156,6 +178,88 @@ export function evalMonoTrackPoint(
   out.z = (-u + v) * Math.SQRT1_2;
   out.tx = (tu + tv) * Math.SQRT1_2;
   out.tz = (-tu + tv) * Math.SQRT1_2;
+  return out;
+}
+
+/**
+ * Evaluates exact C1-continuous world position, tangent, (u,v) track coordinates,
+ * and signed curvature along the 45° Diagonal Red Line Harbourfront Loop on block (1, 1).
+ * q = 0 sits at the SE loop apex; q = -RED_UNION_Q at Union SE (Track 1); q = +RED_UNION_Q at Union NW (Track 0).
+ */
+export function evalRedTrackPoint(
+  q: number,
+  out: MonoTrackPoint = {
+    x: 0,
+    z: 0,
+    tx: 0,
+    tz: 0,
+    u: 0,
+    v: 0,
+    tu: 0,
+    tv: 0,
+    curvature: 0,
+  }
+): MonoTrackPoint {
+  const halfLoop = RED_LOOP_LEN * 0.5;
+  const halfArc2 = RED_LOOP_ARC2_LEN * 0.5;
+
+  let u: number;
+  let v: number;
+  let tu: number;
+  let tv: number;
+  let curvature: number;
+
+  if (q <= -halfLoop) {
+    u = RED_LOOP_JOIN_U - (-halfLoop - q);
+    v = DIAG_TRACK_V;
+    tu = 1;
+    tv = 0;
+    curvature = 0;
+  } else if (q < -halfArc2) {
+    const s = q + halfLoop;
+    const theta = s / RED_LOOP_FILLET_R;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    u = RED_LOOP_JOIN_U + RED_LOOP_FILLET_R * sinT;
+    v = DIAG_TRACK_V + RED_LOOP_FILLET_R * (1 - cosT);
+    tu = cosT;
+    tv = sinT;
+    curvature = 1 / RED_LOOP_FILLET_R;
+  } else if (q <= halfArc2) {
+    const phi = -q / RED_LOOP_RADIUS;
+    const cosP = Math.cos(phi);
+    const sinP = Math.sin(phi);
+    u = RED_LOOP_CENTER_U + RED_LOOP_RADIUS * cosP;
+    v = RED_LOOP_RADIUS * sinP;
+    tu = sinP;
+    tv = -cosP;
+    curvature = -1 / RED_LOOP_RADIUS;
+  } else if (q < halfLoop) {
+    const beta = (halfLoop - q) / RED_LOOP_FILLET_R;
+    const cosB = Math.cos(beta);
+    const sinB = Math.sin(beta);
+    u = RED_LOOP_JOIN_U + RED_LOOP_FILLET_R * sinB;
+    v = -(DIAG_TRACK_V + RED_LOOP_FILLET_R) + RED_LOOP_FILLET_R * cosB;
+    tu = -cosB;
+    tv = sinB;
+    curvature = 1 / RED_LOOP_FILLET_R;
+  } else {
+    u = RED_LOOP_JOIN_U - (q - halfLoop);
+    v = -DIAG_TRACK_V;
+    tu = -1;
+    tv = 0;
+    curvature = 0;
+  }
+
+  out.u = u;
+  out.v = v;
+  out.tu = tu;
+  out.tv = tv;
+  out.curvature = curvature;
+  out.x = (u - v) * Math.SQRT1_2;
+  out.z = (u + v) * Math.SQRT1_2;
+  out.tx = (tu - tv) * Math.SQRT1_2;
+  out.tz = (tu + tv) * Math.SQRT1_2;
   return out;
 }
 

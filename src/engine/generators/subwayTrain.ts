@@ -14,7 +14,6 @@ import {
   sphereIntersectsCone,
 } from '../shadowVolumes';
 import {
-  DIAG_ROT_Y,
   DIAG_STATION_SPACING,
   DIAG_TRACK_V,
   MONO_BOGIE_HALF_BASE,
@@ -28,7 +27,11 @@ import {
   MONO_TRACK_V,
   MONO_UNION_Q,
   MonoTrackPoint,
+  RED_LOOP_CENTER_X,
+  RED_LOOP_CENTER_Z,
+  RED_UNION_Q,
   evalMonoTrackPoint,
+  evalRedTrackPoint,
 } from './shared';
 import {
   MONO_CAR_OFFSETS,
@@ -133,6 +136,7 @@ export interface SubwayTrainSystem {
 export const SUBWAY_CAR_LEN = 10.5;
 export const SUBWAY_CAR_GAP = 0.62;
 export const SUBWAY_CAR_PITCH = SUBWAY_CAR_LEN + SUBWAY_CAR_GAP; // 11.12m
+export const SUBWAY_BOGIE_HALF_BASE = 3.65;
 export const SUBWAY_CAR_OFFSETS = [
   -1.5 * SUBWAY_CAR_PITCH,
   -0.5 * SUBWAY_CAR_PITCH,
@@ -152,13 +156,16 @@ const NORTH_TRACK_PHASE_OFFSET = 2.0;
 const SOUTH_TRACK_PHASE_OFFSET = 14.5;
 const STATION_SPACING = 140.0;
 
-// 45° Diagonal Red Line Schedule Constants
+// 45° Diagonal Red Line Schedule Constants + Harbourfront Loop Turnaround
 const DIAG_HALF_SPAN = DIAG_STATION_SPACING * 0.5; // 98.99495m
 const DIAG_RUN_DUR = 25.0;
 const DIAG_DELAY_SEC = 13.0;
 const DIAG_HEADWAY = DIAG_RUN_DUR + DIAG_DELAY_SEC; // 38.0s
-const DIAG_OUTBOUND_PHASE_OFFSET = 4.0;
-const DIAG_INBOUND_PHASE_OFFSET = 23.0;
+const RED_PHASE_OFFSET = 4.0;
+const RED_LOOP_HALF_TIME = 19.0;
+const RED_DWELL_HALF = 0.16 * DIAG_RUN_DUR; // 4.0s
+const RED_LOOP_ACCEL_TIME = 6.0;
+const RED_MAX_SPEED = (2.0 * DIAG_HALF_SPAN) / (0.34 * DIAG_RUN_DUR);
 const DIAG_FWD_X = Math.SQRT1_2;
 const DIAG_FWD_Z = Math.SQRT1_2;
 const DIAG_SIDE_X = -Math.SQRT1_2;
@@ -201,6 +208,17 @@ interface TrainPoolSlot {
   beamParentParity: 'even' | 'odd';
 }
 
+interface ArticulatedSubwayPoolSlot {
+  group: THREE.Group;
+  cars: THREE.Group[];
+  carDoors: TrainDoorSet[];
+  bogies: THREE.Group[];
+  gangways: THREE.Group[];
+  lastDoorOpen: number;
+  beamOriginLocalX: number;
+  beamOriginY: number;
+}
+
 interface MonorailPoolSlot {
   group: THREE.Group;
   cars: THREE.Group[];
@@ -227,6 +245,50 @@ const _trackPtScratch: MonoTrackPoint = {
   z: 0,
   tx: MONO_FWD_X,
   tz: MONO_FWD_Z,
+  u: 0,
+  v: 0,
+  tu: 1,
+  tv: 0,
+  curvature: 0,
+};
+const _redTrackPtScratch: MonoTrackPoint = {
+  x: 0,
+  z: 0,
+  tx: DIAG_FWD_X,
+  tz: DIAG_FWD_Z,
+  u: 0,
+  v: 0,
+  tu: 1,
+  tv: 0,
+  curvature: 0,
+};
+const _redRearBogiePt: MonoTrackPoint = {
+  x: 0,
+  z: 0,
+  tx: DIAG_FWD_X,
+  tz: DIAG_FWD_Z,
+  u: 0,
+  v: 0,
+  tu: 1,
+  tv: 0,
+  curvature: 0,
+};
+const _redFrontBogiePt: MonoTrackPoint = {
+  x: 0,
+  z: 0,
+  tx: DIAG_FWD_X,
+  tz: DIAG_FWD_Z,
+  u: 0,
+  v: 0,
+  tu: 1,
+  tv: 0,
+  curvature: 0,
+};
+const _redMidBogiePt: MonoTrackPoint = {
+  x: 0,
+  z: 0,
+  tx: DIAG_FWD_X,
+  tz: DIAG_FWD_Z,
   u: 0,
   v: 0,
   tu: 1,
@@ -630,38 +692,137 @@ export function evalLocalTrainById(
   return out;
 }
 
+export function evalRedCarPoseOnTrack(
+  qCenter: number,
+  carOffsetX: number,
+  out: MonoCarPose = {
+    carX: 0,
+    carZ: 0,
+    fwdX: 1,
+    fwdZ: 0,
+    rightX: 0,
+    rightZ: 1,
+    yaw: 0,
+    rearBogieX: 0,
+    rearBogieZ: 0,
+    rearBogieYaw: 0,
+    frontBogieX: 0,
+    frontBogieZ: 0,
+    frontBogieYaw: 0,
+    curvature: 0,
+  }
+): MonoCarPose {
+  const qCar = qCenter + carOffsetX;
+  evalRedTrackPoint(qCar - SUBWAY_BOGIE_HALF_BASE, _redRearBogiePt);
+  evalRedTrackPoint(qCar + SUBWAY_BOGIE_HALF_BASE, _redFrontBogiePt);
+  evalRedTrackPoint(qCar, _redMidBogiePt);
+
+  const carX = (_redRearBogiePt.x + _redFrontBogiePt.x) * 0.5;
+  const carZ = (_redRearBogiePt.z + _redFrontBogiePt.z) * 0.5;
+  const dx = _redFrontBogiePt.x - _redRearBogiePt.x;
+  const dz = _redFrontBogiePt.z - _redRearBogiePt.z;
+  const chordLen = Math.hypot(dx, dz) || 1;
+  const fwdX = dx / chordLen;
+  const fwdZ = dz / chordLen;
+
+  out.carX = carX;
+  out.carZ = carZ;
+  out.fwdX = fwdX;
+  out.fwdZ = fwdZ;
+  out.rightX = -fwdZ;
+  out.rightZ = fwdX;
+  out.yaw = Math.atan2(-fwdZ, fwdX);
+  out.rearBogieX = _redRearBogiePt.x;
+  out.rearBogieZ = _redRearBogiePt.z;
+  out.rearBogieYaw = Math.atan2(-_redRearBogiePt.tz, _redRearBogiePt.tx);
+  out.frontBogieX = _redFrontBogiePt.x;
+  out.frontBogieZ = _redFrontBogiePt.z;
+  out.frontBogieYaw = Math.atan2(-_redFrontBogiePt.tz, _redFrontBogiePt.tx);
+  out.curvature = _redMidBogiePt.curvature;
+  return out;
+}
+
 export function evalDiagTrainById(
-  track: 0 | 1,
+  _track: 0 | 1,
   trainId: number,
   elapsed: number,
   out: RideableTrainState = createEmptyTrainState()
 ): RideableTrainState {
-  const dirSign: 1 | -1 = track === 0 ? -1 : 1;
-  const phaseOffset = track === 0 ? DIAG_OUTBOUND_PHASE_OFFSET : DIAG_INBOUND_PHASE_OFFSET;
-  const tOrigin = elapsed + phaseOffset - trainId * DIAG_HEADWAY;
-  const g = Math.floor(tOrigin / DIAG_RUN_DUR);
-  const u = (tOrigin - g * DIAG_RUN_DUR) / DIAG_RUN_DUR;
-  const { s, speedNorm, doorOpen } = evalScheduleAtPhase(u, DIAG_HALF_SPAN);
-  const phaseSeed = getTrainRockPhaseSeed('diag', 0, track, trainId);
-  const shudder = evalTrainBrakeShudder(u, 0.34, DIAG_RUN_DUR, phaseSeed);
-  const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
+  const t = elapsed + RED_PHASE_OFFSET - trainId * DIAG_HEADWAY;
+  const phaseSeed = getTrainRockPhaseSeed('diag', 0, 0, trainId);
 
-  const worldU = (g * DIAG_STATION_SPACING + s) * dirSign;
-  const worldV = track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V;
+  let q = 0;
+  let speedNorm = 0;
+  let doorOpen = 0;
+  let shudder = _shudderZeroScratch;
+
+  if (t >= RED_LOOP_HALF_TIME) {
+    const tau = t - RED_LOOP_HALF_TIME;
+    const shifted = tau + 0.5 * DIAG_RUN_DUR;
+    const g = Math.floor(shifted / DIAG_RUN_DUR);
+    const u = (shifted - g * DIAG_RUN_DUR) / DIAG_RUN_DUR;
+    const res = evalScheduleAtPhase(u, DIAG_HALF_SPAN);
+    q = RED_UNION_Q + g * DIAG_STATION_SPACING + res.s;
+    speedNorm = res.speedNorm;
+    doorOpen = res.doorOpen;
+    shudder = evalTrainBrakeShudder(u, 0.34, DIAG_RUN_DUR, phaseSeed);
+  } else if (t <= -RED_LOOP_HALF_TIME) {
+    const tau = -RED_LOOP_HALF_TIME - t;
+    const shifted = tau + 0.5 * DIAG_RUN_DUR;
+    const g = Math.floor(shifted / DIAG_RUN_DUR);
+    const tCenter = -RED_LOOP_HALF_TIME - g * DIAG_RUN_DUR;
+    const uFwd = THREE.MathUtils.clamp(0.5 + (t - tCenter) / DIAG_RUN_DUR, 0, 1);
+    const res = evalScheduleAtPhase(uFwd, DIAG_HALF_SPAN);
+    q = -RED_UNION_Q - g * DIAG_STATION_SPACING + res.s;
+    speedNorm = res.speedNorm;
+    doorOpen = res.doorOpen;
+    shudder = evalTrainBrakeShudder(uFwd, 0.34, DIAG_RUN_DUR, phaseSeed);
+  } else {
+    const moveHalf = RED_LOOP_HALF_TIME - RED_DWELL_HALF;
+    const tCruise = moveHalf - RED_LOOP_ACCEL_TIME;
+    const vLoop = RED_UNION_Q / (moveHalf - 0.5 * RED_LOOP_ACCEL_TIME);
+    const absT = Math.abs(t);
+    const sSign = t >= 0 ? 1 : -1;
+
+    if (absT <= tCruise) {
+      q = t * vLoop;
+      speedNorm = vLoop / RED_MAX_SPEED;
+    } else if (absT < moveHalf) {
+      const rem = moveHalf - absT;
+      const decel = vLoop / RED_LOOP_ACCEL_TIME;
+      q = sSign * (RED_UNION_Q - 0.5 * decel * rem * rem);
+      speedNorm = (vLoop * (rem / RED_LOOP_ACCEL_TIME)) / RED_MAX_SPEED;
+    } else {
+      q = sSign * RED_UNION_Q;
+      speedNorm = 0;
+      const uDoor =
+        t < 0
+          ? 0.5 + (t + RED_LOOP_HALF_TIME) / DIAG_RUN_DUR
+          : 0.5 + (t - RED_LOOP_HALF_TIME) / DIAG_RUN_DUR;
+      doorOpen = evalDoorWithBounce(uDoor, 0.355, 0.393, 0.016, 0.594, 0.640, 0.016);
+    }
+
+    const uShud = (t - moveHalf) / DIAG_RUN_DUR + 0.34;
+    shudder = evalTrainBrakeShudder(uShud, 0.34, DIAG_RUN_DUR, phaseSeed);
+  }
+
+  const qEff = q + shudder.along;
+  evalRedTrackPoint(qEff, _redTrackPtScratch);
+  const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
 
   out.lineType = 'diag';
   out.lineZ = 0;
-  out.track = track;
-  out.dirSign = dirSign;
+  out.track = qEff >= 0 ? 0 : 1;
+  out.dirSign = 1;
   out.trainId = trainId;
-  out.worldX = worldU * DIAG_FWD_X + worldV * DIAG_SIDE_X;
-  out.worldZ = worldU * DIAG_FWD_Z + worldV * DIAG_SIDE_Z;
+  out.worldX = _redTrackPtScratch.x;
+  out.worldZ = _redTrackPtScratch.z;
   out.floorY = SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y;
   out.pivotYOffset = -1.02;
-  out.fwdX = DIAG_FWD_X;
-  out.fwdZ = DIAG_FWD_Z;
-  out.sideX = DIAG_SIDE_X;
-  out.sideZ = DIAG_SIDE_Z;
+  out.fwdX = _redTrackPtScratch.tx;
+  out.fwdZ = _redTrackPtScratch.tz;
+  out.sideX = -_redTrackPtScratch.tz;
+  out.sideZ = _redTrackPtScratch.tx;
   out.stationSpacing = DIAG_STATION_SPACING;
   out.doorOpen = doorOpen;
   out.speedNorm = speedNorm;
@@ -670,6 +831,9 @@ export function evalDiagTrainById(
   out.shudderAlong = shudder.along;
   out.shudderY = shudder.y;
   out.shudderPitchRad = shudder.pitchRad;
+  out.q = qEff;
+  out.yaw = Math.atan2(-_redTrackPtScratch.tz, _redTrackPtScratch.tx);
+  out.bankRad = 0;
   return out;
 }
 
@@ -860,7 +1024,8 @@ export interface BakedTrainPart {
 export function bakeStaticInstancedParts(
   insts: THREE.InstancedMesh[],
   regGeoFn: <T extends THREE.BufferGeometry>(g: T) => T,
-  keepInstanceX?: (x: number) => boolean
+  keepInstanceX?: (x: number) => boolean,
+  shiftX = 0
 ): BakedTrainPart[] {
   const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const instMat = new THREE.Matrix4();
@@ -878,6 +1043,7 @@ export function bakeStaticInstancedParts(
     for (let i = 0; i < inst.count; i++) {
       inst.getMatrixAt(i, instMat);
       if (keepInstanceX && !keepInstanceX(instMat.elements[12])) continue;
+      if (shiftX !== 0) instMat.elements[12] += shiftX;
       const g = src.index ? src.toNonIndexed() : src.clone();
       if (!g.attributes.normal) {
         g.computeVertexNormals();
@@ -921,6 +1087,13 @@ export interface TrainPrototype {
   evenStaticParts: BakedTrainPart[];
   oddStaticParts: BakedTrainPart[];
   gangwayStaticParts: BakedTrainPart[];
+  carTailParts?: BakedTrainPart[];
+  carMidParts?: BakedTrainPart[];
+  carLeadParts?: BakedTrainPart[];
+  bogieSingleParts?: BakedTrainPart[];
+  gangwaySingleParts?: BakedTrainPart[];
+  carDoorLocalXs?: number[];
+  carBeamOriginLocalX?: number;
   doorLeafGeo: THREE.BufferGeometry;
   doorLeafGlassGeo: THREE.BufferGeometry;
   beamGeo: THREE.BufferGeometry;
@@ -1577,20 +1750,13 @@ function createTrainPrototype(
     tailLampInst.setMatrixAt(i, _dummy.matrix);
   });
 
-  const staticInsts = [
+  const bodyStaticInsts = [
     floorInst,
     runnerInst,
     chassisInst,
     skirtSillInst,
     underBoxInst,
     tankInst,
-    bogieSideInst,
-    bogieBolsterInst,
-    springInst,
-    shoeInst,
-    axleInst,
-    wheelTreadInst,
-    wheelFlangeInst,
     lowerLongInst,
     lowerEndInst,
     beltLongInst,
@@ -1630,13 +1796,92 @@ function createTrainPrototype(
     headlampInst,
     tailLampInst,
   ];
+  const bogieInsts = [
+    bogieSideInst,
+    bogieBolsterInst,
+    springInst,
+    shoeInst,
+    axleInst,
+    wheelTreadInst,
+    wheelFlangeInst,
+  ];
+  const staticInsts = [...bodyStaticInsts, ...bogieInsts];
   const gangwayInsts = [gangFloorInst, gangWallInst, gangRoofInst];
 
   const isEvenCarX = (x: number): boolean =>
     x < -SUBWAY_CAR_PITCH || (x >= 0 && x < SUBWAY_CAR_PITCH);
-  const evenStaticParts = bakeStaticInstancedParts(staticInsts, reg, isEvenCarX);
-  const oddStaticParts = bakeStaticInstancedParts(staticInsts, reg, (x) => !isEvenCarX(x));
-  const gangwayStaticParts = bakeStaticInstancedParts(gangwayInsts, reg);
+  let evenStaticParts: BakedTrainPart[] = [];
+  let oddStaticParts: BakedTrainPart[] = [];
+  let gangwayStaticParts: BakedTrainPart[] = [];
+  let carTailParts: BakedTrainPart[] | undefined;
+  let carMidParts: BakedTrainPart[] | undefined;
+  let carLeadParts: BakedTrainPart[] | undefined;
+  let bogieSingleParts: BakedTrainPart[] | undefined;
+  let gangwaySingleParts: BakedTrainPart[] | undefined;
+  let carDoorLocalXs: number[] | undefined;
+  let carBeamOriginLocalX: number | undefined;
+
+  if (variant === 'red') {
+    carTailParts = bakeStaticInstancedParts(
+      bodyStaticInsts,
+      reg,
+      (x) => x < -SUBWAY_CAR_PITCH,
+      -SUBWAY_CAR_OFFSETS[0]
+    );
+    carMidParts = bakeStaticInstancedParts(
+      bodyStaticInsts,
+      reg,
+      (x) => x >= -SUBWAY_CAR_PITCH && x < 0,
+      -SUBWAY_CAR_OFFSETS[1]
+    );
+    carLeadParts = bakeStaticInstancedParts(
+      bodyStaticInsts,
+      reg,
+      (x) => x >= SUBWAY_CAR_PITCH,
+      -SUBWAY_CAR_OFFSETS[3]
+    );
+    const sampleBogieX = SUBWAY_CAR_OFFSETS[1] - SUBWAY_BOGIE_HALF_BASE;
+    bogieSingleParts = bakeStaticInstancedParts(
+      bogieInsts,
+      reg,
+      (x) => Math.abs(x - sampleBogieX) < 1.8,
+      -sampleBogieX
+    );
+
+    const extGangLen = carGap + 0.72;
+    const extGangFloorGeo = tmpReg(new THREE.BoxGeometry(extGangLen, 0.08, 1.48));
+    const extGangWallGeo = tmpReg(new THREE.BoxGeometry(extGangLen, 2.18, 0.08));
+    const extGangRoofGeo = tmpReg(new THREE.BoxGeometry(extGangLen, 0.12, 1.56));
+    const extGangFloorInst = new THREE.InstancedMesh(extGangFloorGeo, trainRoofMat, 1);
+    const extGangWallInst = new THREE.InstancedMesh(extGangWallGeo, trainIronMat, 2);
+    const extGangRoofInst = new THREE.InstancedMesh(extGangRoofGeo, trainIronMat, 1);
+    _dummy.scale.set(1, 1, 1);
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.position.set(0, 0.975, 0);
+    _dummy.updateMatrix();
+    extGangFloorInst.setMatrixAt(0, _dummy.matrix);
+    _dummy.position.set(0, 3.2, 0);
+    _dummy.updateMatrix();
+    extGangRoofInst.setMatrixAt(0, _dummy.matrix);
+    _dummy.position.set(0, 2.11, -0.72);
+    _dummy.updateMatrix();
+    extGangWallInst.setMatrixAt(0, _dummy.matrix);
+    _dummy.position.set(0, 2.11, 0.72);
+    _dummy.updateMatrix();
+    extGangWallInst.setMatrixAt(1, _dummy.matrix);
+    const extGangInsts = [extGangFloorInst, extGangWallInst, extGangRoofInst];
+    gangwaySingleParts = bakeStaticInstancedParts(extGangInsts, reg);
+    for (let i = 0; i < extGangInsts.length; i++) {
+      extGangInsts[i].dispose();
+    }
+
+    carDoorLocalXs = SUBWAY_DOOR_XS.flatMap((dx) => [dx - 0.33, dx + 0.33]);
+    carBeamOriginLocalX = carLen / 2 - 0.06 + 0.16;
+  } else {
+    evenStaticParts = bakeStaticInstancedParts(staticInsts, reg, isEvenCarX);
+    oddStaticParts = bakeStaticInstancedParts(staticInsts, reg, (x) => !isEvenCarX(x));
+    gangwayStaticParts = bakeStaticInstancedParts(gangwayInsts, reg);
+  }
 
   for (let i = 0; i < staticInsts.length; i++) {
     staticInsts[i].dispose();
@@ -1652,6 +1897,13 @@ function createTrainPrototype(
     evenStaticParts,
     oddStaticParts,
     gangwayStaticParts,
+    carTailParts,
+    carMidParts,
+    carLeadParts,
+    bogieSingleParts,
+    gangwaySingleParts,
+    carDoorLocalXs,
+    carBeamOriginLocalX,
     doorLeafGeo,
     doorLeafGlassGeo,
     beamGeo,
@@ -1780,6 +2032,76 @@ function instantiateTrainSlot(proto: TrainPrototype): {
   };
 }
 
+function instantiateArticulatedSubwaySlot(proto: TrainPrototype): ArticulatedSubwayPoolSlot {
+  const group = new THREE.Group();
+  const cars: THREE.Group[] = [];
+  const carDoors: TrainDoorSet[] = [];
+  const bogies: THREE.Group[] = [];
+  const gangways: THREE.Group[] = [];
+  const doorLocalXs = proto.carDoorLocalXs ?? [];
+  const beamOriginLocalX = proto.carBeamOriginLocalX ?? 5.35;
+  const beamOriginY = proto.beamOriginY ?? 1.32;
+
+  const carPartSets = [
+    proto.carTailParts ?? [],
+    proto.carMidParts ?? [],
+    proto.carMidParts ?? [],
+    proto.carLeadParts ?? [],
+  ];
+  for (let c = 0; c < 4; c++) {
+    const carGroup = new THREE.Group();
+    carGroup.rotation.order = 'YXZ';
+    const parts = carPartSets[c];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      carGroup.add(new THREE.Mesh(part.geo, part.mat));
+    }
+    carDoors.push(createTrainDoorSet(proto, doorLocalXs, carGroup, 1.48));
+    if (c === 3) {
+      const beam = new THREE.Mesh(proto.beamGeo, proto.beamMat);
+      beam.position.set(beamOriginLocalX, beamOriginY, 0);
+      carGroup.add(beam);
+    }
+    group.add(carGroup);
+    cars.push(carGroup);
+  }
+
+  const bogieParts = proto.bogieSingleParts ?? [];
+  for (let b = 0; b < 8; b++) {
+    const bogieGroup = new THREE.Group();
+    bogieGroup.rotation.order = 'YXZ';
+    for (let i = 0; i < bogieParts.length; i++) {
+      const part = bogieParts[i];
+      bogieGroup.add(new THREE.Mesh(part.geo, part.mat));
+    }
+    group.add(bogieGroup);
+    bogies.push(bogieGroup);
+  }
+
+  const gangParts = proto.gangwaySingleParts ?? [];
+  for (let g = 0; g < 3; g++) {
+    const gangGroup = new THREE.Group();
+    gangGroup.rotation.order = 'YXZ';
+    for (let i = 0; i < gangParts.length; i++) {
+      const part = gangParts[i];
+      gangGroup.add(new THREE.Mesh(part.geo, part.mat));
+    }
+    group.add(gangGroup);
+    gangways.push(gangGroup);
+  }
+
+  return {
+    group,
+    cars,
+    carDoors,
+    bogies,
+    gangways,
+    lastDoorOpen: -1,
+    beamOriginLocalX,
+    beamOriginY,
+  };
+}
+
 function instantiateMonorailSlot(proto: MonorailTrainPrototype): MonorailPoolSlot {
   const group = new THREE.Group();
   const cars: THREE.Group[] = [];
@@ -1901,12 +2223,12 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
   const sharedMats: THREE.Material[] = [];
   const sharedTexs: THREE.Texture[] = [];
 
-  // Pool of 8 E-W green IRT trains + 6 45° diagonal Red Line trains + 6 Yellow Line hanging monorail trains
+  // Pool of 8 E-W green IRT trains + 8 45° articulated Red Line trains + 6 Yellow Line hanging monorail trains
   const POOL_SIZE = 8;
-  const DIAG_POOL_SIZE = 6;
+  const DIAG_POOL_SIZE = 8;
   const MONO_POOL_SIZE = 6;
   const pool: TrainPoolSlot[] = [];
-  const redPool: TrainPoolSlot[] = [];
+  const redPool: ArticulatedSubwayPoolSlot[] = [];
   const monoPool: MonorailPoolSlot[] = [];
   const headlightPool: ConeLightData[] = [];
   const redHeadlightPool: ConeLightData[] = [];
@@ -1968,7 +2290,25 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
   };
 
   initPoolSlots(greenProto, POOL_SIZE, pool, headlightPool, 'sub_hl_', 0xffe4ad, true);
-  initPoolSlots(redProto, DIAG_POOL_SIZE, redPool, redHeadlightPool, 'sub_red_hl_', 0xffdc9a, true);
+
+  for (let i = 0; i < DIAG_POOL_SIZE; i++) {
+    const slot = instantiateArticulatedSubwaySlot(redProto);
+    slot.group.visible = false;
+    rootGroup.add(slot.group);
+    redPool.push(slot);
+    redHeadlightPool.push({
+      id: `sub_red_hl_${i}`,
+      origin: new THREE.Vector3(),
+      direction: new THREE.Vector3(1, 0, 0),
+      cosInner,
+      cosOuter,
+      sinOuter,
+      range: 38,
+      color: 0xffdc9a,
+      intensity: 2.65,
+      isUnderground: true,
+    });
+  }
 
   for (let i = 0; i < MONO_POOL_SIZE; i++) {
     const slot = instantiateMonorailSlot(monoProto);
@@ -1992,6 +2332,28 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
   const rankedStations: Array<{ zone: SubwayStationZone; distSq: number }> = [];
   const _prevStateScratch: RideableTrainState = createEmptyTrainState();
   const _currStateScratch: RideableTrainState = createEmptyTrainState();
+  const _redStateScratch: RideableTrainState = createEmptyTrainState();
+  const _redCarPoseScratch: MonoCarPose = {
+    carX: 0,
+    carZ: 0,
+    fwdX: 1,
+    fwdZ: 0,
+    rightX: 0,
+    rightZ: 1,
+    yaw: 0,
+    rearBogieX: 0,
+    rearBogieZ: 0,
+    rearBogieYaw: 0,
+    frontBogieX: 0,
+    frontBogieZ: 0,
+    frontBogieYaw: 0,
+    curvature: 0,
+  };
+  const _redCarEndX = [0, 0, 0, 0];
+  const _redCarEndZ = [0, 0, 0, 0];
+  const _redCarFwdX = [1, 1, 1, 1];
+  const _redCarFwdZ = [0, 0, 0, 0];
+  const _redCarYaw = [0, 0, 0, 0];
   const _monoStateScratch: RideableTrainState = createEmptyTrainState();
   const _monoCarPoseScratch: MonoCarPose = {
     carX: 0,
@@ -2181,67 +2543,130 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
       }
     }
 
-    // 2. New 45° Diagonal Red Line Trains (y = -17.02, floor = -16.00)
-    for (let sIdx = 0; sIdx < rankedStations.length; sIdx++) {
-      const st = rankedStations[sIdx].zone;
-      if (!st.hasDiagonalLowerLevel) continue;
-      const computeAudio = rankedStations[sIdx].distSq <= 185 * 185;
-      if (!computeAudio && (!st.isUndergroundVisible || redSlotIdx >= DIAG_POOL_SIZE)) continue;
+    // 2. 45° Diagonal Red Line Trains + Harbourfront Loop Turnaround (rail top = -17.02, floor = -16.00)
+    const playerDiagU = playerPos.x * DIAG_FWD_X + playerPos.z * DIAG_FWD_Z;
+    const playerDiagV = playerPos.x * DIAG_SIDE_X + playerPos.z * DIAG_SIDE_Z;
+    let redCanRender = playerPos.y < -4.5;
+    if (!redCanRender) {
+      for (let i = 0; i < rankedStations.length; i++) {
+        if (
+          rankedStations[i].zone.hasDiagonalLowerLevel &&
+          rankedStations[i].zone.isUndergroundVisible
+        ) {
+          redCanRender = true;
+          break;
+        }
+      }
+    }
+    if (
+      !redCanRender &&
+      Math.hypot(playerPos.x - RED_LOOP_CENTER_X, playerPos.z - RED_LOOP_CENTER_Z) < 95
+    ) {
+      redCanRender = true;
+    }
 
-      const stationIdx = Math.round(((st.worldX + st.worldZ) * Math.SQRT1_2) / DIAG_STATION_SPACING);
-      if (stationIdx > 0) continue;
+    if (Math.abs(playerDiagV) <= 240 && playerDiagU <= 240) {
+      const uRef = Math.min(0, playerDiagU);
+      const tOutCenter = RED_LOOP_HALF_TIME + (-uRef / DIAG_STATION_SPACING) * DIAG_RUN_DUR;
+      const tInCenter = -RED_LOOP_HALF_TIME - (-uRef / DIAG_STATION_SPACING) * DIAG_RUN_DUR;
+      const winHalfT = 80.0;
+      const outMinId = Math.floor(
+        (elapsed + RED_PHASE_OFFSET - (tOutCenter + winHalfT)) / DIAG_HEADWAY
+      );
+      const outMaxId = Math.ceil(
+        (elapsed + RED_PHASE_OFFSET - (tOutCenter - winHalfT)) / DIAG_HEADWAY
+      );
+      const inMinId = Math.floor(
+        (elapsed + RED_PHASE_OFFSET - (tInCenter + winHalfT)) / DIAG_HEADWAY
+      );
+      const inMaxId = Math.ceil(
+        (elapsed + RED_PHASE_OFFSET - (tInCenter - winHalfT)) / DIAG_HEADWAY
+      );
 
-      for (let track = 0; track < 2; track++) {
-        const dirSign: 1 | -1 = track === 0 ? -1 : 1;
-        const phaseOffset = track === 0 ? DIAG_OUTBOUND_PHASE_OFFSET : DIAG_INBOUND_PHASE_OFFSET;
-        const dirStationIdx = dirSign * stationIdx;
-        const rawPhase = elapsed + phaseOffset - dirStationIdx * DIAG_RUN_DUR;
-        const trainId = Math.floor(rawPhase / DIAG_HEADWAY);
-        const cyclePos = rawPhase - trainId * DIAG_HEADWAY;
-        if (cyclePos >= DIAG_RUN_DUR) continue;
-
-        const uDiag = cyclePos / DIAG_RUN_DUR;
-        const evalRes = evalScheduleAtPhase(uDiag, DIAG_HALF_SPAN);
-        const phaseSeed = getTrainRockPhaseSeed('diag', 0, track as 0 | 1, trainId);
-        const shudder = evalTrainBrakeShudder(uDiag, 0.34, DIAG_RUN_DUR, phaseSeed);
-        const worldS = (evalRes.s + shudder.along) * dirSign;
-        const rock = evalTrainRocking(elapsed, evalRes.speedNorm, phaseSeed, shudder.rollRad);
-        const localV = track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V;
-
-        _trainPos.set(
-          st.worldX + worldS * DIAG_FWD_X + localV * DIAG_SIDE_X,
-          -17.02 + shudder.y,
-          st.worldZ + worldS * DIAG_FWD_Z + localV * DIAG_SIDE_Z
-        );
-
-        if (computeAudio) {
+      const processRedTrain = (trainId: number) => {
+        const rState = evalDiagTrainById(0, trainId, elapsed, _redStateScratch);
+        const dxR = rState.worldX - playerPos.x;
+        const dzR = rState.worldZ - playerPos.z;
+        const floorBaseY =
+          SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y + rState.pivotYOffset + rState.shudderY;
+        if (dxR * dxR + dzR * dzR <= 220 * 220) {
+          _trainPos.set(rState.worldX, floorBaseY, rState.worldZ);
           recordTrainAudioAndWind(
-            evalRes.speedNorm,
-            dirSign,
+            rState.speedNorm,
+            1,
             -14.4,
-            DIAG_FWD_X,
-            DIAG_FWD_Z
+            rState.fwdX,
+            rState.fwdZ
           );
         }
 
-        if (!st.isUndergroundVisible || redSlotIdx >= DIAG_POOL_SIZE) continue;
-        _trainSphere.center.set(_trainPos.x, -15.4, _trainPos.z);
-        _trainSphere.radius = 52;
-        if (!frustum.intersectsSphere(_trainSphere)) continue;
+        if (!redCanRender || redSlotIdx >= DIAG_POOL_SIZE) return;
+        _trainSphere.center.set(rState.worldX, -15.4, rState.worldZ);
+        _trainSphere.radius = 30;
+        if (dxR * dxR + dzR * dzR > 85 * 85 && !frustum.intersectsSphere(_trainSphere)) return;
 
         const slot = redPool[redSlotIdx++];
         slot.group.visible = true;
-        slot.group.position.copy(_trainPos);
-        slot.group.rotation.set(0, DIAG_ROT_Y + (dirSign < 0 ? Math.PI : 0), 0);
-        const localRoll = rock.rollRad * dirSign;
-        const localLat = rock.lateralOffset * dirSign;
-        slot.evenGroup.position.set(0, 0, localLat);
-        slot.evenGroup.rotation.set(localRoll, 0, 0);
-        slot.oddGroup.position.set(0, 0, -localLat);
-        slot.oddGroup.rotation.set(-localRoll, 0, 0);
-        // Both diagonal tracks' -Z left side faces center island platform v = 0
-        updateSlotDoors(slot, evalRes.doorOpen, false);
+        const qEff = rState.q ?? 0;
+
+        for (let cIdx = 0; cIdx < 4; cIdx++) {
+          const offset = SUBWAY_CAR_OFFSETS[cIdx];
+          const pose = evalRedCarPoseOnTrack(qEff, offset, _redCarPoseScratch);
+          const car = slot.cars[cIdx];
+          const carSign = cIdx % 2 === 0 ? 1 : -1;
+          const localRoll = rState.rollRad * carSign;
+          const localLat = rState.lateralOffset * carSign;
+          car.position.set(
+            pose.carX + localLat * pose.rightX,
+            floorBaseY,
+            pose.carZ + localLat * pose.rightZ
+          );
+          car.rotation.set(localRoll, pose.yaw, 0);
+
+          const rearBogie = slot.bogies[cIdx * 2];
+          rearBogie.position.set(pose.rearBogieX, floorBaseY, pose.rearBogieZ);
+          rearBogie.rotation.set(0, pose.rearBogieYaw, 0);
+
+          const frontBogie = slot.bogies[cIdx * 2 + 1];
+          frontBogie.position.set(pose.frontBogieX, floorBaseY, pose.frontBogieZ);
+          frontBogie.rotation.set(0, pose.frontBogieYaw, 0);
+
+          _redCarEndX[cIdx] = pose.carX;
+          _redCarEndZ[cIdx] = pose.carZ;
+          _redCarFwdX[cIdx] = pose.fwdX;
+          _redCarFwdZ[cIdx] = pose.fwdZ;
+          _redCarYaw[cIdx] = pose.yaw;
+        }
+
+        for (let gIdx = 0; gIdx < 3; gIdx++) {
+          const gang = slot.gangways[gIdx];
+          const ax = _redCarEndX[gIdx] + _redCarFwdX[gIdx] * 5.25;
+          const az = _redCarEndZ[gIdx] + _redCarFwdZ[gIdx] * 5.25;
+          const bx = _redCarEndX[gIdx + 1] - _redCarFwdX[gIdx + 1] * 5.25;
+          const bz = _redCarEndZ[gIdx + 1] - _redCarFwdZ[gIdx + 1] * 5.25;
+          const gdx = bx - ax;
+          const gdz = bz - az;
+          const gYaw = gdx * gdx + gdz * gdz > 1e-6 ? Math.atan2(-gdz, gdx) : _redCarYaw[gIdx];
+          gang.position.set(0.5 * (ax + bx), floorBaseY, 0.5 * (az + bz));
+          gang.rotation.set(0, gYaw, 0);
+        }
+
+        if (Math.abs(slot.lastDoorOpen - rState.doorOpen) >= 0.0005) {
+          slot.lastDoorOpen = rState.doorOpen;
+          const nearSlide = rState.doorOpen * 0.64;
+          for (let cIdx = 0; cIdx < 4; cIdx++) {
+            updateDoorSetMatrices(slot.carDoors[cIdx], nearSlide, 0);
+          }
+        }
         slot.group.updateMatrixWorld();
+      };
+
+      for (let id = outMinId; id <= outMaxId; id++) {
+        processRedTrain(id);
+      }
+      for (let id = inMinId; id <= inMaxId; id++) {
+        if (id >= outMinId && id <= outMaxId) continue;
+        processRedTrain(id);
       }
     }
 
@@ -2381,6 +2806,25 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     }
   };
 
+  const pushArticulatedRedHeadlights = (out: ConeLightData[]) => {
+    for (let i = 0; i < redPool.length; i++) {
+      const slot = redPool[i];
+      if (!slot.group.visible) continue;
+      const cabGroup = slot.cars[3];
+      const m = cabGroup.matrixWorld.elements;
+      const bx = slot.beamOriginLocalX;
+      const by = slot.beamOriginY;
+      const hl = redHeadlightPool[i];
+      hl.origin.set(
+        m[0] * bx + m[4] * by + m[12],
+        m[1] * bx + m[5] * by + m[13],
+        m[2] * bx + m[6] * by + m[14]
+      );
+      hl.direction.set(m[0], m[1], m[2]).normalize();
+      out.push(hl);
+    }
+  };
+
   const pushMonoHeadlights = (out: ConeLightData[]) => {
     for (let i = 0; i < monoPool.length; i++) {
       const slot = monoPool[i];
@@ -2403,7 +2847,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
   const getHeadlights = (out: ConeLightData[]): void => {
     out.length = 0;
     pushPoolHeadlights(pool, headlightPool, out);
-    pushPoolHeadlights(redPool, redHeadlightPool, out);
+    pushArticulatedRedHeadlights(out);
     pushMonoHeadlights(out);
   };
 
@@ -2504,17 +2948,18 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const stIdx = Math.round(((st.worldX + st.worldZ) * Math.SQRT1_2) / DIAG_STATION_SPACING);
         if (stIdx !== stationIdx) continue;
 
-        const dirSign: 1 | -1 = track === 0 ? -1 : 1;
-        const phaseOffset = track === 0 ? DIAG_OUTBOUND_PHASE_OFFSET : DIAG_INBOUND_PHASE_OFFSET;
-        const dirStationIdx = dirSign * stationIdx;
-        const rawPhase = elapsed + phaseOffset - dirStationIdx * DIAG_RUN_DUR;
-        const trainId = Math.floor(rawPhase / DIAG_HEADWAY);
-        const cyclePos = rawPhase - trainId * DIAG_HEADWAY;
-        if (cyclePos >= DIAG_RUN_DUR) continue;
+        const g = -stationIdx;
+        const tTarget =
+          track === 0
+            ? RED_LOOP_HALF_TIME + g * DIAG_RUN_DUR
+            : -RED_LOOP_HALF_TIME - g * DIAG_RUN_DUR;
+        const trainId = Math.round((elapsed + RED_PHASE_OFFSET - tTarget) / DIAG_HEADWAY);
 
         const state = evalDiagTrainById(track, trainId, elapsed, out);
-        const alongDiff = (px - state.worldX) * DIAG_FWD_X + (pz - state.worldZ) * DIAG_FWD_Z;
-        if (Math.abs(alongDiff) <= 22.6) {
+        if (state.track !== track) return null;
+        const alongDiff = (px - state.worldX) * state.fwdX + (pz - state.worldZ) * state.fwdZ;
+        const latDiff = (px - state.worldX) * state.sideX + (pz - state.worldZ) * state.sideZ;
+        if (Math.abs(alongDiff) <= 22.6 && Math.abs(latDiff) <= 3.1) {
           return state;
         }
       }
@@ -2765,7 +3210,162 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         appendSlot(pool[sIdx], `sub_hl_${sIdx}`, SUBWAY_CAR_OFFSETS, occluderTemplates, 0, 2.2);
       }
       for (let rIdx = 0; rIdx < DIAG_POOL_SIZE; rIdx++) {
-        appendSlot(redPool[rIdx], `sub_red_hl_${rIdx}`, SUBWAY_CAR_OFFSETS, occluderTemplates, 0, 2.2);
+        const slot = redPool[rIdx];
+        if (!slot.group.visible || cone.id === `sub_red_hl_${rIdx}`) continue;
+
+        const midM = slot.cars[1].matrixWorld.elements;
+        if (!sphereIntersectsCone(midM[12], midM[13] + 2.2, midM[14], 26.0, cone)) continue;
+
+        for (let cIdx = 0; cIdx < slot.cars.length; cIdx++) {
+          const carGroupMat = slot.cars[cIdx].matrixWorld;
+          const cm = carGroupMat.elements;
+          const fwdX = cm[0];
+          const fwdZ = cm[2];
+          const sideX = cm[8];
+          const sideZ = cm[10];
+          const carWx = cm[12];
+          const carWy = cm[13];
+          const carWz = cm[14];
+          if (!sphereIntersectsCone(carWx, carWy + 2.2, carWz, 6.8, cone)) continue;
+
+          let buf = getBuffer(ptr + occluderTemplates.carShell.maxOutputTriangles * 9);
+          ptr = extrudePerspectiveIntoBuffer(
+            occluderTemplates.carShell,
+            carGroupMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+
+          if (cIdx === 0) {
+            buf = getBuffer(ptr + occluderTemplates.rearCab.maxOutputTriangles * 9);
+            ptr = extrudePerspectiveIntoBuffer(
+              occluderTemplates.rearCab,
+              carGroupMat,
+              cone.origin,
+              extrudeDist,
+              bias,
+              buf,
+              ptr
+            );
+          } else if (cIdx === slot.cars.length - 1) {
+            buf = getBuffer(ptr + occluderTemplates.frontCab.maxOutputTriangles * 9);
+            ptr = extrudePerspectiveIntoBuffer(
+              occluderTemplates.frontCab,
+              carGroupMat,
+              cone.origin,
+              extrudeDist,
+              bias,
+              buf,
+              ptr
+            );
+          }
+
+          buf = getBuffer(ptr + occluderTemplates.closedDoorsPlusZ.maxOutputTriangles * 9);
+          ptr = extrudePerspectiveIntoBuffer(
+            occluderTemplates.closedDoorsPlusZ,
+            carGroupMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+
+          if (slot.lastDoorOpen <= 0.02) {
+            buf = getBuffer(ptr + occluderTemplates.closedDoorsMinusZ.maxOutputTriangles * 9);
+            ptr = extrudePerspectiveIntoBuffer(
+              occluderTemplates.closedDoorsMinusZ,
+              carGroupMat,
+              cone.origin,
+              extrudeDist,
+              bias,
+              buf,
+              ptr
+            );
+          } else {
+            const doorZ = -1.48;
+            const slide = slot.lastDoorOpen * 0.64;
+            for (let d = 0; d < SUBWAY_DOOR_XS.length; d++) {
+              const dx = SUBWAY_DOOR_XS[d];
+              if (
+                !sphereIntersectsCone(
+                  carWx + fwdX * dx + sideX * doorZ,
+                  carWy + 2.15,
+                  carWz + fwdZ * dx + sideZ * doorZ,
+                  1.85,
+                  cone
+                )
+              ) {
+                continue;
+              }
+              for (const leafSign of [-1, 1]) {
+                const lx = dx + leafSign * (0.33 + slide);
+
+                _occScaleMat.makeScale(0.65, 0.68, 0.06);
+                _occScaleMat.setPosition(lx, 1.35, doorZ);
+                _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
+                buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+                ptr = extrudePerspectiveIntoBuffer(
+                  UNIT_BOX_OCCLUDER,
+                  _occWorldMat,
+                  cone.origin,
+                  extrudeDist,
+                  bias,
+                  buf,
+                  ptr
+                );
+
+                _occScaleMat.makeScale(0.16, 1.42, 0.06);
+                _occScaleMat.setPosition(lx - leafSign * 0.245, 2.38, doorZ);
+                _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
+                buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+                ptr = extrudePerspectiveIntoBuffer(
+                  UNIT_BOX_OCCLUDER,
+                  _occWorldMat,
+                  cone.origin,
+                  extrudeDist,
+                  bias,
+                  buf,
+                  ptr
+                );
+
+                _occScaleMat.setPosition(lx + leafSign * 0.245, 2.38, doorZ);
+                _occWorldMat.multiplyMatrices(carGroupMat, _occScaleMat);
+                buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+                ptr = extrudePerspectiveIntoBuffer(
+                  UNIT_BOX_OCCLUDER,
+                  _occWorldMat,
+                  cone.origin,
+                  extrudeDist,
+                  bias,
+                  buf,
+                  ptr
+                );
+              }
+            }
+          }
+        }
+
+        for (let g = 0; g < slot.gangways.length; g++) {
+          const gMat = slot.gangways[g].matrixWorld;
+          const gm = gMat.elements;
+          if (!sphereIntersectsCone(gm[12], gm[13] + 2.1, gm[14], 2.2, cone)) {
+            continue;
+          }
+          const buf = getBuffer(ptr + occluderTemplates.gangway.maxOutputTriangles * 9);
+          ptr = extrudePerspectiveIntoBuffer(
+            occluderTemplates.gangway,
+            gMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
       }
     }
     if (

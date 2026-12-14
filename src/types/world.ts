@@ -248,6 +248,7 @@ export interface CityBlockRecord {
   artifacts: WorldArtifact[];
   subwayStation?: SubwayStationZone;
   southSubwayEntrance?: THREE.Vector3;
+  redLoopEntrance?: THREE.Vector3;
   hotelInterior?: HotelInteriorZone;
   romanGarden?: RomanGardenZone;
   harborWalkable?: HarborWalkableZone;

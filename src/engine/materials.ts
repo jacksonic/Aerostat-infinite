@@ -85,7 +85,7 @@ export interface MaterialLibrary {
   createMarqueeMaterial: (hotelName: string) => THREE.MeshStandardMaterial;
   createEvacuationWallSignMaterial: (code: string) => THREE.MeshStandardMaterial;
   createSubwaySignMaterial: (stationName: string) => THREE.MeshStandardMaterial;
-  createRedLineSignMaterial: (label: string) => THREE.MeshStandardMaterial;
+  createRedLineSignMaterial: (label: string, subtitle?: string) => THREE.MeshStandardMaterial;
   createYellowLineSignMaterial: (label: string) => THREE.MeshStandardMaterial;
   createUnionSignMaterial: (title: string, subtitle?: string) => THREE.MeshStandardMaterial;
   createSubwayPosterMaterial: (variant: number) => THREE.MeshStandardMaterial;
@@ -3965,8 +3965,12 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     return mat;
   };
 
-  const createRedLineSignMaterial = (label: string): THREE.MeshStandardMaterial => {
-    if (redLineSignCache.has(label)) return redLineSignCache.get(label)!;
+  const createRedLineSignMaterial = (
+    label: string,
+    subtitle?: string
+  ): THREE.MeshStandardMaterial => {
+    const cacheKey = `${label}||${subtitle ?? ''}`;
+    if (redLineSignCache.has(cacheKey)) return redLineSignCache.get(cacheKey)!;
     const [canvas, ctx] = makeCanvas(512, 128);
     const [bCanvas, bCtx] = makeCanvas(512, 128);
 
@@ -3995,21 +3999,40 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     bCtx.fillRect(22, 22, 46, 84);
     bCtx.fillRect(444, 22, 46, 84);
 
-    ctx.fillStyle = '#f0c67a';
-    ctx.font = 'bold 14px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('IRT · 45° RED LINE', 256, 36);
+    if (subtitle) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f8f0e2';
+      ctx.font = 'bold 23px "Playfair Display", Georgia, serif';
+      ctx.fillText(label.toUpperCase(), 256, 46, 368);
+      ctx.fillStyle = '#f0c67a';
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText(subtitle.toUpperCase(), 256, 88, 368);
 
-    ctx.fillStyle = '#f8f0e2';
-    ctx.font = 'bold 28px "Playfair Display", Georgia, serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label.toUpperCase(), 256, 76, 360);
+      bCtx.textAlign = 'center';
+      bCtx.textBaseline = 'middle';
+      bCtx.fillStyle = '#e2e2e2';
+      bCtx.font = 'bold 23px "Playfair Display", Georgia, serif';
+      bCtx.fillText(label.toUpperCase(), 256, 46, 368);
+      bCtx.font = 'bold 18px monospace';
+      bCtx.fillText(subtitle.toUpperCase(), 256, 88, 368);
+    } else {
+      ctx.fillStyle = '#f0c67a';
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('IRT · 45° RED LINE', 256, 36);
 
-    bCtx.fillStyle = '#e2e2e2';
-    bCtx.font = 'bold 28px "Playfair Display", Georgia, serif';
-    bCtx.textAlign = 'center';
-    bCtx.textBaseline = 'middle';
-    bCtx.fillText(label.toUpperCase(), 256, 76, 360);
+      ctx.fillStyle = '#f8f0e2';
+      ctx.font = 'bold 28px "Playfair Display", Georgia, serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label.toUpperCase(), 256, 76, 360);
+
+      bCtx.fillStyle = '#e2e2e2';
+      bCtx.font = 'bold 28px "Playfair Display", Georgia, serif';
+      bCtx.textAlign = 'center';
+      bCtx.textBaseline = 'middle';
+      bCtx.fillText(label.toUpperCase(), 256, 76, 360);
+    }
 
     const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));
     const bump = regTex(configureDataTexture(bCanvas, maxAniso, 1, 1));
@@ -4027,7 +4050,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         })
       )
     );
-    redLineSignCache.set(label, mat);
+    redLineSignCache.set(cacheKey, mat);
     return mat;
   };
 

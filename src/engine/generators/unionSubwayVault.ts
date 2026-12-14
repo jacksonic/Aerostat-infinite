@@ -1434,10 +1434,17 @@ export function createUnionSubwayVaultGenerator(
       addBox(diagGroup, mats.subwayTileWall, diagApprLen + 0.4, 6.45, 0.45, mu, -14.325, -8.95, 16, 6);
       addBox(diagGroup, mats.subwayTileWall, diagApprLen + 0.4, 6.45, 0.45, mu, -14.325, 8.95, 16, 6);
 
-      // Centerline columns inside approach tunnels every 7m
+      // Centerline columns inside NW approach tunnel; flanking walkway columns on SE Harbourfront Loop approach
       for (let cu = 28; cu <= 49; cu += 7) {
-        addBox(diagGroup, mats.rustedIron, 0.34, 6.15, 0.34, endSign * cu, -14.225, 0);
-        colliders.push(localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, endSign * cu, 0, 0.22, 0.22, -11.0, -17.6));
+        if (endSign < 0) {
+          addBox(diagGroup, mats.rustedIron, 0.34, 6.15, 0.34, endSign * cu, -14.225, 0);
+          colliders.push(localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, endSign * cu, 0, 0.22, 0.22, -11.0, -17.6));
+        } else {
+          for (const cv of [-3.85, 3.85]) {
+            addBox(diagGroup, mats.rustedIron, 0.34, 6.15, 0.34, endSign * cu, -14.225, cv);
+            colliders.push(localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, endSign * cu, cv, 0.22, 0.22, -11.0, -17.6));
+          }
+        }
       }
 
       // 45° Tunnel Wall Colliders outside chamber
@@ -1462,7 +1469,7 @@ export function createUnionSubwayVaultGenerator(
       addBox(diagGroup, mats.agedBrass, 0.62, 0.24, 18.6, endSign * DIAG_PORTAL_U, -11.02, 0, 8, 2);
       const redArchSign = new THREE.Mesh(
         regTmp(new THREE.BoxGeometry(0.18, 0.84, 6.2)),
-        mats.createRedLineSignMaterial('RED LINE EXPRESS · 45°')
+        mats.createRedLineSignMaterial(endSign > 0 ? 'Harbourfront Loop' : 'RED LINE EXPRESS · 45°')
       );
       redArchSign.position.set(endSign * (DIAG_PORTAL_U - 0.16), -10.35, 0);
       diagGroup.add(redArchSign);
@@ -1796,8 +1803,9 @@ export function createUnionSubwayVaultGenerator(
       pushStaticBoxCaster(undergroundCasters, cx, cz, rotSteps, mx1, UNION_GREEN_Y + 0.55, mz1, w1, 1.1, d1);
     }
 
-    // Red Island NW & SE Platform End Barriers (prevent walking into 45° approach tunnels while keeping trains clear)
-    for (const endU of [-24.25, 24.25]) {
+    // Red Island NW Platform End Barrier (SE end at +24.25 stays open for the Harbourfront Loop walkway)
+    {
+      const endU = -24.25;
       addBox(diagGroup, mats.limestone, 0.24, 0.16, 8.44, endU, UNION_RED_Y + 0.08, 0, 8, 2);
       addBox(diagGroup, mats.rustedIron, 0.12, 1.05, 8.4, endU, UNION_RED_Y + 0.62, 0, 8, 2);
       addBox(diagGroup, mats.agedBrass, 0.18, 0.09, 8.56, endU, UNION_RED_Y + 1.18, 0, 8, 2);
@@ -1807,6 +1815,35 @@ export function createUnionSubwayVaultGenerator(
       colliders.push(
         localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, endU, 0, 0.22, 4.35, -14.2, -16.2)
       );
+    }
+
+    // SE Harbourfront Loop approach walkway safety rails + overhead hanging platform sign
+    {
+      const walkStartU = 24.5;
+      const walkEndU = DIAG_HALF_SPAN_U;
+      const walkLen = walkEndU - walkStartU;
+      const walkMidU = (walkStartU + walkEndU) * 0.5;
+      for (const sgn of [-1, 1]) {
+        const railV = sgn * 4.08;
+        addBox(diagGroup, mats.rustedIron, walkLen, 0.88, 0.12, walkMidU, UNION_RED_Y + 0.44, railV, 8, 2);
+        addBox(diagGroup, mats.agedBrass, walkLen + 0.08, 0.09, 0.18, walkMidU, UNION_RED_Y + 0.94, railV, 8, 2);
+        for (let pu = 25.0; pu <= DIAG_HALF_SPAN_U - 0.2; pu += 3.5) {
+          addBox(diagGroup, mats.agedBrass, 0.16, 1.02, 0.16, pu, UNION_RED_Y + 0.51, railV, 4, 2);
+        }
+        colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, walkMidU, railV, walkLen * 0.5 + 0.1, 0.16, -14.2, -16.2)
+        );
+      }
+
+      const loopPlatSign = new THREE.Mesh(
+        regTmp(new THREE.BoxGeometry(0.16, 0.68, 4.4)),
+        mats.createRedLineSignMaterial('Harbourfront Loop')
+      );
+      loopPlatSign.position.set(24.0, -12.65, 0);
+      diagGroup.add(loopPlatSign);
+      for (const rv of [-1.75, 1.75]) {
+        addBox(diagGroup, mats.rustedIron, 0.08, 1.65, 0.08, 24.0, -11.49, rv, 2, 2);
+      }
     }
 
     // Red Line Island Benches centered clear of boarding lanes

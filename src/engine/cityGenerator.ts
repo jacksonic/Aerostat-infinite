@@ -55,6 +55,10 @@ import { createUnionStationGenerator } from './generators/unionStation';
 import { getUnionVaultGroundHeightAt } from './generators/unionSubwayVault';
 import { createWaterfrontGenerator } from './generators/waterfront';
 import { createYellowMonorailGenerator, localXZToMonoUV } from './generators/yellowMonorail';
+import {
+  createRedLineLoopGenerator,
+  getRedLineLoopGroundHeightAt,
+} from './generators/redLineLoop';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -125,6 +129,7 @@ export function createCityGenerator(
   const district = createDistrictGenerator(builderCtx, streetProps, subway);
   const waterfront = createWaterfrontGenerator(builderCtx, streetProps, subway);
   const yellowMonorail = createYellowMonorailGenerator(builderCtx);
+  const redLineLoop = createRedLineLoopGenerator(builderCtx);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildHotelBlock } = hotel;
@@ -341,7 +346,7 @@ export function createCityGenerator(
         attachSouthSubwayEntrance(rec, rng);
       }
       if (isDiagonalRedLineTerminusStub(bx, bz)) {
-        attachDiagonalRedLineTunnel(rec, rng, true);
+        redLineLoop.attachRedLineHarbourfrontLoop(rec, rng);
       }
       if (isYellowMonorailBlock(bx, bz)) {
         yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
@@ -632,6 +637,11 @@ export function createCityGenerator(
         const sdz = rec.southSubwayEntrance.z - pz;
         surfaceVisible = sdx * sdx + sdz * sdz < 28 * 28;
       }
+      if (!surfaceVisible && rec.redLoopEntrance) {
+        const rdx = rec.redLoopEntrance.x - px;
+        const rdz = rec.redLoopEntrance.z - pz;
+        surfaceVisible = rdx * rdx + rdz * rdz < 28 * 28;
+      }
       if (rec.shadowVolumeMesh && rec.shadowVolumeBounds) {
         rec.shadowVolumeMesh.visible =
           surfaceVisible &&
@@ -739,9 +749,13 @@ export function createCityGenerator(
           const nearSouthEntry =
             rec.southSubwayEntrance !== undefined &&
             Math.hypot(rec.southSubwayEntrance.x - px, rec.southSubwayEntrance.z - pz) < 78;
+          const nearRedLoopEntry =
+            rec.redLoopEntrance !== undefined &&
+            Math.hypot(rec.redLoopEntrance.x - px, rec.redLoopEntrance.z - pz) < 78;
           const sameEWSubway = py < 0.15 && Math.abs(dz) < 48 && Math.abs(dx) < 155;
           const sameNSSubway = py < 0.15 && Math.abs(dx) < 52 && Math.abs(dz) < 125;
-          rec.undergroundGroup.visible = nearSouthEntry || sameEWSubway || sameNSSubway || sameDiagLine;
+          rec.undergroundGroup.visible =
+            nearSouthEntry || nearRedLoopEntry || sameEWSubway || sameNSSubway || sameDiagLine;
         }
       } else {
         if (rec.subwayStation) {
@@ -955,6 +969,11 @@ export function createCityGenerator(
 
     const cx = rec.bx * GRID_STEP;
     const cz = rec.bz * GRID_STEP;
+
+    const loopY = getRedLineLoopGroundHeightAt(x, z, currentFootY);
+    if (loopY !== null) {
+      return loopY;
+    }
 
     if (rec.kind === 'union') {
       const vaultY = getUnionVaultGroundHeightAt(x - cx, z - cz, currentFootY);

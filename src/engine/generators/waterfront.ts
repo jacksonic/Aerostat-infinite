@@ -26,11 +26,13 @@ import {
   appendBuildingExteriorDetails,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  isDiagonalRedLineTerminusStub,
   isYellowMonorailBlock,
   localBoxToWorldAABB,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
+import { pushRedLoopSurfaceCasters } from './redLineLoop';
 import {
   appendBoxWithMonorailTunnel,
   appendBuildingTunnelLining,
@@ -141,6 +143,8 @@ export function createWaterfrontGenerator(
 
     if (hasSouthSubwayEntry) {
       addGroundWithSubwayCutout(surfaceGroup, 7.6, 18.6, -24.6, -20.2);
+    } else if (isDiagonalRedLineTerminusStub(bx, bz)) {
+      addGroundWithSubwayCutout(surfaceGroup, -2.3, 2.3, -2.3, 2.3);
     } else {
       const street = new THREE.Mesh(streetPlaneGeo, mats.asphalt);
       street.receiveShadow = true;
@@ -1499,6 +1503,8 @@ export function createWaterfrontGenerator(
 
     if (hasSouthSubwayEntry) {
       pushSouthSubwaySurfaceCasters(staticCasters, cx, cz);
+    } else if (isDiagonalRedLineTerminusStub(bx, bz)) {
+      pushRedLoopSurfaceCasters(staticCasters, cx, cz);
     }
 
     const staticShadow = finalizeBlockShadowMesh(staticCasters);
