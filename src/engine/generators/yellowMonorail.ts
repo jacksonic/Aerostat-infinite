@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   CityBlockRecord,
   CollisionBox,
+  ConeLightData,
   LightAnchor,
   MonorailStationZone,
   RotatedFloorSlab,
@@ -11,6 +12,7 @@ import { MaterialLibrary } from '../materials';
 import {
   StaticShadowCaster,
   buildStaticOccluderRecord,
+  buildStaticPerspectiveShadowVolumeGeometry,
 } from '../shadowVolumes';
 import {
   BLOCK_SIZE,
@@ -984,6 +986,19 @@ export function createYellowMonorailGenerator(
       if (rotX !== 0 || rotZ !== 0) m.rotation.set(rotX, 0, rotZ);
       bakeGroup.add(m);
     };
+    const pushStCaster = (
+      bw: number,
+      bh: number,
+      bd: number,
+      u: number,
+      y: number,
+      v: number,
+      rotX = 0,
+      rotZ = 0
+    ) => {
+      const [wx, wz] = localRotatedToWorldXZ(u, v, cx, cz, MONO_ROT_Y);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, wx - cx, y, wz - cz, bw, bh, bd, rotX, MONO_ROT_Y, rotZ);
+    };
 
     const platLen = MONO_PLAT_HALF_U * 2; // 35.0
     const platW = MONO_PLAT_OUTER_V - MONO_PLAT_INNER_V; // 3.48
@@ -998,6 +1013,7 @@ export function createYellowMonorailGenerator(
 
       pushStMesh(platLen, 0.34, platW - 0.52, 0, MONO_FLOOR_Y - 0.17, sgn * (MONO_PLAT_INNER_V + 0.5 + (platW - 0.52) * 0.5), mats.limestone, 0, 0, 12);
       pushStMesh(platLen, 0.34, 0.50, 0, MONO_FLOOR_Y - 0.17, innerEdgeV, mats.subwaySafetyYellow, 0, 0, 4);
+      pushStCaster(platLen, 0.34, platW, 0, MONO_FLOOR_Y - 0.17, cv);
       floors.push({ minU: -MONO_PLAT_HALF_U, maxU: MONO_PLAT_HALF_U, minV: vMin, maxV: vMax, y: MONO_FLOOR_Y });
 
       // Platform steel girder fascia & cantilevered deck struts
@@ -1010,6 +1026,7 @@ export function createYellowMonorailGenerator(
 
       // Open-air 1930s platform steel & translucent canopy awnings + warm hanging lamps (leave central view open!)
       pushStMesh(platLen - 1.2, 0.16, 2.75, 0, MONO_FLOOR_Y + 4.35, sgn * (MONO_PLAT_OUTER_V - 1.25), mats.verdigrisCopper);
+      pushStCaster(platLen - 1.2, 0.16, 2.75, 0, MONO_FLOOR_Y + 4.35, sgn * (MONO_PLAT_OUTER_V - 1.25));
       pushStMesh(platLen - 1.0, 0.14, 0.22, 0, MONO_FLOOR_Y + 4.22, sgn * (MONO_PLAT_INNER_V + 0.28), mats.agedBrass);
 
       // Illuminating Yellow Line station plaques facing the tracks & platforms
@@ -1070,7 +1087,9 @@ export function createYellowMonorailGenerator(
       }
       // Transverse steel frame overhead & under-platform
       pushStMesh(0.62, 0.36, 16.2, pu, MONO_TRUSS_TOP_Y - 0.1, 0, mats.monorailSteel);
+      pushStCaster(0.62, 0.36, 16.2, pu, MONO_TRUSS_TOP_Y - 0.1, 0);
       pushStMesh(0.48, 0.36, 15.8, pu, MONO_FLOOR_Y - 0.38, 0, mats.monorailSteel);
+      pushStCaster(0.48, 0.36, 15.8, pu, MONO_FLOOR_Y - 0.38, 0);
     }
 
     // Walkable Stairway & Under-Track Crossover Bridge (y = 8.2, clears plaza fountain & hanging cars!)
@@ -1078,6 +1097,7 @@ export function createYellowMonorailGenerator(
     const addRotatedSlabAndStairs = () => {
       // Under-track crossover bridge (u in [13.5, 16.5], v in [-7.5, +7.5], y = 8.2)
       pushStMesh(3.0, 0.32, 15.0, 15.0, BRIDGE_Y - 0.16, 0, mats.limestone, 0, 0, 10);
+      pushStCaster(3.0, 0.32, 15.0, 15.0, BRIDGE_Y - 0.16, 0);
       floors.push({ minU: 13.5, maxU: 16.5, minV: -7.5, maxV: 7.5, y: BRIDGE_Y });
       // Bridge railings at u = 13.5 & u = 16.5 across [-7.5..7.5]
       for (const ru of [13.54, 16.46]) {
@@ -1095,6 +1115,7 @@ export function createYellowMonorailGenerator(
         const landMidV = (landVMin + landVMax) * 0.5;
         // Bottom landing at u in [13.5, 16.5], y = 8.2
         pushStMesh(3.0, 0.32, 2.5, 15.0, BRIDGE_Y - 0.16, landMidV, mats.limestone, 0, 0, 10);
+        pushStCaster(3.0, 0.32, 2.5, 15.0, BRIDGE_Y - 0.16, landMidV);
         floors.push({ minU: 13.5, maxU: 16.5, minV: landVMin, maxV: landVMax, y: BRIDGE_Y });
         // Back wall rail on bottom landing
         pushStMesh(0.14, 1.0, 2.5, 16.46, BRIDGE_Y + 0.5, landMidV, mats.rustedIron);
@@ -1113,6 +1134,7 @@ export function createYellowMonorailGenerator(
 
         // Top turn landing at u in [4.0, 6.5], y = 11.6 (opens smoothly into platform across v = ±7.50)
         pushStMesh(2.5, 0.34, 2.5, 5.25, MONO_FLOOR_Y - 0.17, landMidV, mats.limestone, 0, 0, 10);
+        pushStCaster(2.5, 0.34, 2.5, 5.25, MONO_FLOOR_Y - 0.17, landMidV);
         floors.push({ minU: 4.0, maxU: 6.5, minV: landVMin, maxV: landVMax, y: MONO_FLOOR_Y });
         pushStMesh(0.14, 1.02, 2.5, 4.04, MONO_FLOOR_Y + 0.51, landMidV, mats.rustedIron);
         pushStMesh(0.22, 0.10, 2.58, 4.04, MONO_FLOOR_Y + 1.07, landMidV, mats.agedBrass);
@@ -1138,6 +1160,7 @@ export function createYellowMonorailGenerator(
         const stepU = 7.0 / steps;
         const slopeAng = Math.atan2(MONO_FLOOR_Y - BRIDGE_Y, 7.0);
         const strLen = Math.hypot(7.0, MONO_FLOOR_Y - BRIDGE_Y);
+        pushStCaster(strLen, 0.36, 2.38, 10.0, (BRIDGE_Y + MONO_FLOOR_Y) * 0.5 - 0.18, landMidV, 0, -slopeAng);
         for (let i = 0; i < steps; i++) {
           const t = (i + 0.5) / steps;
           const su = THREE.MathUtils.lerp(6.5, 13.5, t);
@@ -1160,6 +1183,7 @@ export function createYellowMonorailGenerator(
       // Ground-to-Bridge Grand Stair on NW side: v in [-12.5, -10.0], u in [-3.5, +13.5], climbs +u from 0.14 -> 8.2
       // Turn landing at u in [13.5, 16.5], v in [-12.5, -10.0], y = 8.2
       pushStMesh(3.0, 0.32, 2.5, 15.0, BRIDGE_Y - 0.16, -11.25, mats.limestone, 0, 0, 10);
+      pushStCaster(3.0, 0.32, 2.5, 15.0, BRIDGE_Y - 0.16, -11.25);
       floors.push({ minU: 13.5, maxU: 16.5, minV: -12.5, maxV: -10.0, y: BRIDGE_Y });
       // Cantilevered steel bracket beams tying the landing & crossover cleanly to the outer column at (17.1, -7.8)
       pushStMesh(1.6, 0.42, 0.45, 16.3, BRIDGE_Y - 0.42, -7.8, mats.monorailSteel);
@@ -1189,6 +1213,7 @@ export function createYellowMonorailGenerator(
       const gStepU = 17.0 / gSteps;
       const gAng = Math.atan2(BRIDGE_Y - 0.14, 17.0);
       const gStrLen = Math.hypot(17.0, BRIDGE_Y - 0.14);
+      pushStCaster(gStrLen, 0.36, 2.38, 5.0, (0.14 + BRIDGE_Y) * 0.5 - 0.18, -11.25, 0, gAng);
       for (let i = 0; i < gSteps; i++) {
         const t = (i + 0.5) / gSteps;
         const su = THREE.MathUtils.lerp(-3.5, 13.5, t);
@@ -1626,6 +1651,40 @@ export function createYellowMonorailGenerator(
       for (let i = 0; i < staticCasters.length; i++) {
         rec.surfaceOccluders.push(buildStaticOccluderRecord(staticCasters[i]));
       }
+    }
+
+    if (rec.monorailStation) {
+      const stationLights: ConeLightData[] = [];
+      for (const sgn of [-1, 1] as const) {
+        const [wx, wz] = localRotatedToWorldXZ(0, sgn * 5.76, cx, cz, MONO_ROT_Y);
+        const dv = -sgn * 0.39;
+        const dir = new THREE.Vector3(dv * Math.SQRT1_2, -0.92, dv * Math.SQRT1_2).normalize();
+        const innerAng = 0.58;
+        const outerAng = 1.22;
+        const cone: ConeLightData = {
+          id: `${rec.key}_mono_st_${sgn < 0 ? 'nw' : 'se'}`,
+          origin: new THREE.Vector3(wx, MONO_FLOOR_Y + 4.05, wz),
+          direction: dir,
+          cosInner: Math.cos(innerAng),
+          cosOuter: Math.cos(outerAng),
+          sinOuter: Math.sin(outerAng),
+          range: 22,
+          color: 0xffd584,
+          intensity: 1.25,
+          isUnderground: false,
+          includeDynamicMonorail: true,
+        };
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          rec.surfaceOccluders ?? [],
+          cone,
+          cone.range + 8,
+          -1,
+          -1,
+          0.03
+        );
+        stationLights.push(cone);
+      }
+      rec.monorailStation.stationLights = stationLights;
     }
 
     // Ensure frustum culling & airships stay safely aware of the elevated viaduct / ocean loop

@@ -70,6 +70,7 @@ export interface CityGenerator {
   getUndergroundOccluders: () => StaticOccluderRecord[];
   getVisibleHotelInteriorOccluders: () => StaticOccluderRecord[];
   getVisibleHotelInteriorLights: (out: ConeLightData[]) => void;
+  getVisibleMonorailStationLights: (out: ConeLightData[]) => void;
   getVisibleShoreLights: (
     camPos: THREE.Vector3,
     frustum: THREE.Frustum,
@@ -477,6 +478,11 @@ export function createCityGenerator(
         record.tunnelLights[i].staticShadowGeometry?.dispose();
       }
     }
+    if (record.monorailStation?.stationLights) {
+      for (let i = 0; i < record.monorailStation.stationLights.length; i++) {
+        record.monorailStation.stationLights[i].staticShadowGeometry?.dispose();
+      }
+    }
     record.group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -573,7 +579,7 @@ export function createCityGenerator(
   const isNearMonorail = (x: number, z: number): boolean => {
     const u = (x - z) * Math.SQRT1_2;
     const v = (x + z) * Math.SQRT1_2;
-    return Math.abs(v) < 115 && u > -290;
+    return Math.abs(v) < 165 && u > -360;
   };
 
   const cullBlocks = (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed = 0) => {
@@ -1436,6 +1442,17 @@ export function createCityGenerator(
     }
   };
 
+  const getVisibleMonorailStationLights = (out: ConeLightData[]): void => {
+    out.length = 0;
+    for (let i = 0; i < cachedBlocks.length; i++) {
+      const rec = cachedBlocks[i];
+      if (!rec.group.visible || !rec.monorailStation?.stationLights) continue;
+      for (let j = 0; j < rec.monorailStation.stationLights.length; j++) {
+        out.push(rec.monorailStation.stationLights[j]);
+      }
+    }
+  };
+
   const getVisibleShoreLights = (
     camPos: THREE.Vector3,
     frustum: THREE.Frustum,
@@ -1525,6 +1542,7 @@ export function createCityGenerator(
     getUndergroundOccluders,
     getVisibleHotelInteriorOccluders,
     getVisibleHotelInteriorLights,
+    getVisibleMonorailStationLights,
     getVisibleShoreLights,
     getVisibleCarHeadlights,
     getCollidersNear,

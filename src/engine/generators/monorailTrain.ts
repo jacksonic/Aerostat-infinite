@@ -24,6 +24,7 @@ export const MONO_CAR_OFFSETS = [-MONO_CAR_PITCH, 0, MONO_CAR_PITCH];
 export const MONO_DOOR_XS = [-3.05, 0, 3.05];
 export const MONO_PIVOT_Y_OFFSET = 4.05; // MONO_RAIL_Y (15.65) - MONO_FLOOR_Y (11.60)
 export const MONO_DOOR_Y_OFFSET = -5.07; // Shifts subway floor y=1.02 down to y=-4.05 (MONO_FLOOR_Y)
+export const MONO_DOOR_Z = 1.44; // Flush inside car ±1.42 body skin and clear of ±1.47 platform curb
 export const MONO_BEAM_LOCAL_Y = -3.62; // 15.65 - 3.62 = 12.03 world y (aligned with cyclops nose headlamp)
 
 export interface MonorailTrainPrototype {
@@ -417,10 +418,11 @@ export function createMonorailTrainPrototype(
   const shroudCapGeo = tmpReg(new THREE.ConeGeometry(0.18, 0.34, 8));
   shroudCapGeo.rotateZ(-Math.PI / 2);
   shroudCapGeo.scale(1, 1, 0.45);
-  const shroudChromeTrimGeo = tmpReg(new THREE.BoxGeometry(1.66, 0.045, 0.175));
+  const shroudChromeTrimGeo = tmpReg(new THREE.BoxGeometry(1.66, 0.045, 0.14));
   const hangerFairingVertGeo = tmpReg(new THREE.BoxGeometry(0.36, 0.68, 0.16));
   const hangerFairingDiagGeo = tmpReg(new THREE.BoxGeometry(0.36, 0.78, 0.16));
-  const hangerChromeSpineGeo = tmpReg(new THREE.BoxGeometry(0.39, 0.72, 0.05));
+  const hangerChromeSpineGeo = tmpReg(new THREE.BoxGeometry(0.39, 0.66, 0.04));
+  const bogieLowerBeamGeo = tmpReg(new THREE.BoxGeometry(1.42, 0.14, 0.22));
   const bogieKingpinGeo = tmpReg(new THREE.CylinderGeometry(0.17, 0.19, 0.24, 12));
   const wheelTreadGeo = tmpReg(new THREE.CylinderGeometry(0.18, 0.18, 0.10, 12));
   wheelTreadGeo.rotateX(Math.PI / 2);
@@ -435,34 +437,37 @@ export function createMonorailTrainPrototype(
   const bolsterSocketGeo = tmpReg(new THREE.CylinderGeometry(0.26, 0.28, 0.12, 12));
   const bolsterSpringGeo = tmpReg(new THREE.CylinderGeometry(0.09, 0.09, 0.20, 8));
 
-  // 2. Smooth 1930s Tapered Boat-Tail Underbelly Hull & Oak Floor (top y = -4.05, min y = -4.45)
-  const floorGeo = tmpReg(new THREE.BoxGeometry(carLen - 0.14, 0.10, 2.74));
-  const aisleRunnerGeo = tmpReg(new THREE.BoxGeometry(carLen - 0.18, 0.03, 1.26));
-  const bellyUpperBeamGeo = tmpReg(new THREE.BoxGeometry(carLen - 0.08, 0.20, 2.66));
-  const bellyKeelGeo = tmpReg(new THREE.BoxGeometry(carLen - 0.28, 0.18, 2.08));
-  const skirtSillGeo = tmpReg(new THREE.BoxGeometry(carLen + 0.02, 0.12, 2.84));
-  const skirtChromeRibGeo = tmpReg(new THREE.BoxGeometry(carLen - 0.06, 0.045, 2.86));
-  const endApronGeo = tmpReg(new THREE.BoxGeometry(0.14, 0.34, 2.38));
+  // 2. Smooth 1930s Tapered Boat-Tail Underbelly Hull & Oak Floor (flush at x = ±5.18)
+  const carHalfEnd = carLen / 2 - 0.07; // 5.18
+  const floorGeo = tmpReg(new THREE.BoxGeometry(carHalfEnd * 2 - 0.02, 0.10, 2.74));
+  const aisleRunnerGeo = tmpReg(new THREE.BoxGeometry(carHalfEnd * 2 - 0.10, 0.024, 1.24));
+  const bellyUpperBeamGeo = tmpReg(new THREE.BoxGeometry(carHalfEnd * 2 - 0.06, 0.20, 2.66));
+  const bellyKeelGeo = tmpReg(new THREE.BoxGeometry(carHalfEnd * 2 - 0.18, 0.18, 2.08));
+  const skirtSillGeo = tmpReg(new THREE.BoxGeometry(carHalfEnd * 2 - 0.04, 0.11, 2.80));
+  const skirtChromeRibGeo = tmpReg(new THREE.BoxGeometry(carHalfEnd * 2 - 0.08, 0.045, 2.84));
+  const endApronGeo = tmpReg(new THREE.BoxGeometry(0.11, 0.28, 2.34));
 
   // 3. Flush Golden-Yellow Streamliner Body Sides, Brushed-Chrome Speed Stripes & Deco Transom Windows
   const wallHalfZ = 1.37; // outer skin ±1.42 (<= 1.44 platform clearance)
   const lowerLongGeo = tmpReg(new THREE.BoxGeometry(1.73, 0.50, 0.10));
-  const lowerEndGeo = tmpReg(new THREE.BoxGeometry(1.48, 0.50, 0.10));
-  const cornerPostGeo = tmpReg(new THREE.BoxGeometry(0.40, 1.64, 0.10));
+  const lowerEndGeo = tmpReg(new THREE.BoxGeometry(1.47, 0.50, 0.10));
+  const cornerPostGeo = tmpReg(new THREE.BoxGeometry(0.38, 1.64, 0.10));
+  const innerEndPostGeo = tmpReg(new THREE.BoxGeometry(0.40, 1.64, 0.10));
   const wideJambGeo = tmpReg(new THREE.BoxGeometry(0.16, 1.64, 0.10));
-  const narrowMullionGeo = tmpReg(new THREE.BoxGeometry(0.13, 1.64, 0.10));
-  const chromeWindowTrimGeo = tmpReg(new THREE.BoxGeometry(1.78, 0.045, 0.115));
-  const chromeEndTrimGeo = tmpReg(new THREE.BoxGeometry(1.52, 0.045, 0.115));
-  const chromeTransomBarGeo = tmpReg(new THREE.BoxGeometry(0.68, 0.045, 0.095));
-  const chromeBeltSpeedBarGeo = tmpReg(new THREE.BoxGeometry(carLen - 0.06, 0.06, 0.03));
-  const sideWinGlassGeo = tmpReg(new THREE.BoxGeometry(0.66, 1.56, 0.014));
+  const narrowMullionGeo = tmpReg(new THREE.BoxGeometry(0.13, 1.60, 0.116));
+  const chromeWindowTrimGeo = tmpReg(new THREE.BoxGeometry(1.74, 0.045, 0.13));
+  const chromeEndTrimGeo = tmpReg(new THREE.BoxGeometry(1.48, 0.045, 0.13));
+  const chromeTransomBarGeo = tmpReg(new THREE.BoxGeometry(0.62, 0.045, 0.05));
+  const beltSpeedEndGeo = tmpReg(new THREE.BoxGeometry(1.45, 0.055, 0.024));
+  const beltSpeedMidGeo = tmpReg(new THREE.BoxGeometry(1.71, 0.055, 0.024));
+  const sideWinGlassGeo = tmpReg(new THREE.BoxGeometry(0.68, 1.62, 0.014));
 
-  // 4. Smooth Curved 1930s "Turtleback" Barrel Roof (base y = -1.70, crown y = -1.07)
-  const upperHeaderGeo = tmpReg(new THREE.BoxGeometry(carLen - 0.08, 0.24, 0.10));
-  const eaveChromeTrimGeo = tmpReg(new THREE.BoxGeometry(carLen + 0.02, 0.075, 0.13));
+  // 4. Smooth Curved 1930s "Turtleback" Barrel Roof (base y = -1.70, crown y = -1.07, flush at ±5.18)
+  const upperHeaderGeo = tmpReg(new THREE.BoxGeometry(carHalfEnd * 2, 0.24, 0.10));
+  const eaveChromeTrimGeo = tmpReg(new THREE.BoxGeometry(carHalfEnd * 2 - 0.06, 0.075, 0.13));
 
   const barrelOuterGeo = tmpReg(
-    new THREE.CylinderGeometry(1.40, 1.40, carLen - 0.04, 12, 1, true, 0, Math.PI)
+    new THREE.CylinderGeometry(1.40, 1.40, carHalfEnd * 2, 12, 1, true, 0, Math.PI)
   );
   barrelOuterGeo.rotateZ(Math.PI / 2);
   barrelOuterGeo.scale(1, 0.45, 1);
@@ -470,7 +475,7 @@ export function createMonorailTrainPrototype(
   const barrelInnerRaw = new THREE.CylinderGeometry(
     1.32,
     1.32,
-    carLen - 0.14,
+    carHalfEnd * 2,
     10,
     1,
     true,
@@ -483,40 +488,50 @@ export function createMonorailTrainPrototype(
   if (barrelInnerGeo !== barrelInnerRaw) barrelInnerRaw.dispose();
 
   const archShape = new THREE.Shape();
-  archShape.moveTo(1.40, 0);
-  archShape.absellipse(0, 0, 1.40, 0.63, 0, Math.PI, false, 0);
-  archShape.lineTo(1.40, 0);
+  archShape.moveTo(1.39, 0);
+  archShape.absellipse(0, 0, 1.39, 0.625, 0, Math.PI, false, 0);
+  archShape.lineTo(1.39, 0);
   const archCapPlusGeo = tmpReg(new THREE.ShapeGeometry(archShape, 12));
   archCapPlusGeo.rotateY(Math.PI / 2);
   const archCapMinusGeo = tmpReg(new THREE.ShapeGeometry(archShape, 12));
   archCapMinusGeo.rotateY(-Math.PI / 2);
 
-  const dorsalSpineGeo = tmpReg(new THREE.BoxGeometry(carLen - 0.28, 0.11, 0.46));
-  const dorsalChromeStripGeo = tmpReg(new THREE.BoxGeometry(carLen - 0.22, 0.045, 0.10));
+  const archInnerShape = new THREE.Shape();
+  archInnerShape.moveTo(1.315, 0);
+  archInnerShape.absellipse(0, 0, 1.315, 0.565, 0, Math.PI, false, 0);
+  archInnerShape.lineTo(1.315, 0);
+  const archCapInnerPlusGeo = tmpReg(new THREE.ShapeGeometry(archInnerShape, 12));
+  archCapInnerPlusGeo.rotateY(-Math.PI / 2);
+  const archCapInnerMinusGeo = tmpReg(new THREE.ShapeGeometry(archInnerShape, 12));
+  archCapInnerMinusGeo.rotateY(Math.PI / 2);
+
+  const dorsalSpineGeo = tmpReg(new THREE.BoxGeometry(carHalfEnd * 2 - 0.14, 0.11, 0.46));
+  const dorsalChromeStripGeo = tmpReg(new THREE.BoxGeometry(carHalfEnd * 2 - 0.10, 0.04, 0.10));
   const ceilingLightTroughGeo = tmpReg(new THREE.BoxGeometry(carLen - 1.25, 0.045, 0.30));
   const ceilingLightFinGeo = tmpReg(new THREE.BoxGeometry(carLen - 1.20, 0.06, 0.04));
 
   // 5. 1930s Art Deco Pullman Interior
-  const benchEndSeatGeo = tmpReg(new THREE.BoxGeometry(1.36, 0.42, 0.44));
-  const benchMidSeatGeo = tmpReg(new THREE.BoxGeometry(1.58, 0.42, 0.44));
+  const benchEndSeatGeo = tmpReg(new THREE.BoxGeometry(1.36, 0.425, 0.42));
+  const benchMidSeatGeo = tmpReg(new THREE.BoxGeometry(1.58, 0.425, 0.42));
   const benchEndBackGeo = tmpReg(new THREE.BoxGeometry(1.36, 0.50, 0.09));
   const benchMidBackGeo = tmpReg(new THREE.BoxGeometry(1.58, 0.50, 0.09));
   const benchChromeCapGeo = tmpReg(new THREE.BoxGeometry(1.36, 0.04, 0.10));
   const benchMidChromeCapGeo = tmpReg(new THREE.BoxGeometry(1.58, 0.04, 0.10));
-  const poleGeo = tmpReg(new THREE.CylinderGeometry(0.025, 0.025, 2.74, 8));
+  const poleGeo = tmpReg(new THREE.CylinderGeometry(0.025, 0.025, 2.86, 8));
   const strapRailGeo = tmpReg(new THREE.CylinderGeometry(0.018, 0.018, carLen - 0.65, 8));
   strapRailGeo.rotateZ(Math.PI / 2);
   const strapDropGeo = tmpReg(new THREE.CylinderGeometry(0.014, 0.014, 0.30, 6));
   const strapHandleGeo = tmpReg(new THREE.TorusGeometry(0.055, 0.013, 6, 12));
 
-  // 6. Car Bulkheads & Extended Articulated Accordion Gangway (origin at gangway center 0, length 1.06m)
-  const endCornerGeo = tmpReg(new THREE.BoxGeometry(0.10, 2.28, 0.74));
-  const endHeaderGeo = tmpReg(new THREE.BoxGeometry(0.10, 0.32, 2.76));
-  const gangLen = carGap + 0.44; // 1.06m keeps outer curve sealed at ~21° articulation
-  const gangFloorGeo = tmpReg(new THREE.BoxGeometry(gangLen, 0.08, 1.48));
-  const gangWallGeo = tmpReg(new THREE.BoxGeometry(gangLen, 2.30, 0.08));
-  const gangRoofGeo = tmpReg(new THREE.BoxGeometry(gangLen, 0.12, 1.56));
-  const gangRibGeo = tmpReg(new THREE.BoxGeometry(0.06, 2.38, 1.60));
+  // 6. Car Gangway Bulkheads & Extended Open-Passage Articulated Gangway (length 1.28m)
+  const endCornerGeo = tmpReg(new THREE.BoxGeometry(0.09, 2.13, 0.69));
+  const endHeaderGeo = tmpReg(new THREE.BoxGeometry(0.11, 0.28, 2.60));
+  const gangLen = carGap + 0.66; // 1.28m keeps outer curve sealed across tight fillets
+  const gangFloorGeo = tmpReg(new THREE.BoxGeometry(gangLen, 0.08, 1.44));
+  const gangWallGeo = tmpReg(new THREE.BoxGeometry(gangLen, 2.16, 0.08));
+  const gangRoofGeo = tmpReg(new THREE.BoxGeometry(gangLen + 0.02, 0.12, 1.56));
+  const gangRibSideGeo = tmpReg(new THREE.BoxGeometry(0.06, 2.26, 0.08));
+  const gangRibTopGeo = tmpReg(new THREE.BoxGeometry(0.06, 0.09, 1.60));
 
   // 7. Hollow sliding door leaves shifted down by MONO_DOOR_Y_OFFSET (-5.07) to match overhead-rail origin
   const doorBotPart = new THREE.BoxGeometry(0.65, 0.67, 0.04);
@@ -539,29 +554,48 @@ export function createMonorailTrainPrototype(
   const doorLeafGlassGeo = reg(new THREE.BoxGeometry(0.34, 1.38, 0.014));
   doorLeafGlassGeo.translate(0, yOff, 0);
 
-  // 8. 1930s Streamlined Bullet Nose & Aerodynamic Tail Assemblies (local end.x = ±5.13 on single car)
+  // 8. 1930s Streamlined Bullet Nose & Aerodynamic Tail Assemblies (local endX = ±5.18 on single car)
   const prowUpperGeo = tmpReg(
-    new THREE.CylinderGeometry(1.38, 1.28, 0.68, 12, 1, false, 0, Math.PI)
+    new THREE.CylinderGeometry(1.40, 1.30, 0.67, 12, 1, true, 0, Math.PI)
   );
-  prowUpperGeo.scale(0.74, 1, 1);
+  prowUpperGeo.scale(0.72, 1, 1);
 
   const prowLowerSkirtGeo = tmpReg(
-    new THREE.CylinderGeometry(1.28, 1.21, 0.40, 12, 1, false, 0, Math.PI)
+    new THREE.CylinderGeometry(1.30, 1.21, 0.40, 12, 1, false, 0, Math.PI)
   );
-  prowLowerSkirtGeo.scale(0.74, 1, 1);
+  prowLowerSkirtGeo.scale(0.72, 1, 1);
+
+  const prowInnerRaw = new THREE.CylinderGeometry(
+    1.30,
+    1.22,
+    0.74,
+    12,
+    1,
+    true,
+    0,
+    Math.PI
+  );
+  prowInnerRaw.scale(0.68, 1, 1);
+  const prowInnerGeo = tmpReg(flipGeometryWinding(prowInnerRaw));
+  if (prowInnerGeo !== prowInnerRaw) prowInnerRaw.dispose();
+
+  const cabFloorExtGeo = tmpReg(
+    new THREE.CylinderGeometry(1.18, 1.18, 0.075, 12, 1, false, 0, Math.PI)
+  );
+  cabFloorExtGeo.scale(0.66, 1, 1);
 
   const makeWhiskerGeo = (yVal: number, h: number) => {
     const t = (yVal - -4.40) / 1.08;
-    const r = THREE.MathUtils.lerp(1.21, 1.38, THREE.MathUtils.clamp(t, 0, 1)) + 0.025;
+    const r = THREE.MathUtils.lerp(1.21, 1.40, THREE.MathUtils.clamp(t, 0, 1)) + 0.025;
     const g = tmpReg(new THREE.CylinderGeometry(r, r, h, 12, 1, false, 0, Math.PI));
-    g.scale(0.75, 1, 1);
+    g.scale(0.73, 1, 1);
     return g;
   };
   const whiskerSpecs = [
     { y: -3.38, h: 0.055, geo: makeWhiskerGeo(-3.38, 0.055) },
     { y: -3.57, h: 0.05, geo: makeWhiskerGeo(-3.57, 0.05) },
     { y: -3.87, h: 0.05, geo: makeWhiskerGeo(-3.87, 0.05) },
-    { y: -4.11, h: 0.055, geo: makeWhiskerGeo(-4.11, 0.055) },
+    { y: -4.12, h: 0.05, geo: makeWhiskerGeo(-4.12, 0.05) },
     { y: -4.35, h: 0.075, geo: makeWhiskerGeo(-4.35, 0.075) },
   ];
 
@@ -570,10 +604,37 @@ export function createMonorailTrainPrototype(
   );
   noseDomeGeo.scale(0.54, 0.45, 1.0);
 
+  const noseDomeInnerRaw = new THREE.SphereGeometry(
+    1.32,
+    12,
+    6,
+    Math.PI / 2,
+    Math.PI,
+    0,
+    Math.PI / 2
+  );
+  noseDomeInnerRaw.scale(0.50, 0.43, 1.0);
+  const noseDomeInnerGeo = tmpReg(flipGeometryWinding(noseDomeInnerRaw));
+  if (noseDomeInnerGeo !== noseDomeInnerRaw) noseDomeInnerRaw.dispose();
+
   const noseBrowGeo = tmpReg(
-    new THREE.CylinderGeometry(1.40, 1.38, 0.34, 12, 1, false, 0, Math.PI)
+    new THREE.CylinderGeometry(1.40, 1.38, 0.34, 12, 1, true, 0, Math.PI)
   );
   noseBrowGeo.scale(0.54, 1, 1);
+
+  const noseBrowInnerRaw = new THREE.CylinderGeometry(
+    1.32,
+    1.30,
+    0.34,
+    12,
+    1,
+    true,
+    0,
+    Math.PI
+  );
+  noseBrowInnerRaw.scale(0.50, 1, 1);
+  const noseBrowInnerGeo = tmpReg(flipGeometryWinding(noseBrowInnerRaw));
+  if (noseBrowInnerGeo !== noseBrowInnerRaw) noseBrowInnerRaw.dispose();
 
   const noseSpineCrestGeo = tmpReg(new THREE.BoxGeometry(0.68, 0.12, 0.24));
   const prowCenterCrestGeo = tmpReg(new THREE.BoxGeometry(0.16, 1.04, 0.14));
@@ -604,7 +665,7 @@ export function createMonorailTrainPrototype(
 
   const pillarMidLen = createStrutTransform(pSillMidL, pBrowMidL).len;
   const cabAPillarGeo = tmpReg(new THREE.BoxGeometry(0.10, pillarMidLen + 0.06, 0.10));
-  const cabOuterPillarGeo = tmpReg(new THREE.BoxGeometry(0.12, 1.34, 0.10));
+  const cabOuterPillarGeo = tmpReg(new THREE.BoxGeometry(0.10, 1.34, 0.10));
   const cabBrowSideBarLen = createStrutTransform(pBrowOutL, pBrowMidL).len;
   const cabTrimSideBarGeo = tmpReg(new THREE.BoxGeometry(0.08, cabBrowSideBarLen + 0.06, 0.08));
   const cabSillSideBarLen = createStrutTransform(pSillOutL, pSillMidL).len;
@@ -615,6 +676,7 @@ export function createMonorailTrainPrototype(
 
   const consoleGeo = tmpReg(new THREE.BoxGeometry(0.46, 0.92, 0.58));
   const consoleChromeGeo = tmpReg(new THREE.BoxGeometry(0.50, 0.08, 0.62));
+  const signBackGeo = tmpReg(new THREE.BoxGeometry(0.14, 0.32, 1.20));
   const signGeo = tmpReg(new THREE.PlaneGeometry(1.16, 0.28));
 
   const cyclopsHousingGeo = tmpReg(new THREE.CylinderGeometry(0.19, 0.22, 0.34, 12));
@@ -644,6 +706,7 @@ export function createMonorailTrainPrototype(
   const bHangerVertInst = new THREE.InstancedMesh(hangerFairingVertGeo, darkChromeMat, 2);
   const bHangerDiagInst = new THREE.InstancedMesh(hangerFairingDiagGeo, darkChromeMat, 2);
   const bHangerSpineInst = new THREE.InstancedMesh(hangerChromeSpineGeo, chromeMat, 2);
+  const bLowerBeamInst = new THREE.InstancedMesh(bogieLowerBeamGeo, streamlineDarkMat, 1);
   const bKingpinInst = new THREE.InstancedMesh(bogieKingpinGeo, chromeMat, 1);
   const bAxleInst = new THREE.InstancedMesh(bogieAxleGeo, trainIronMat, 2);
   const bWheelTreadInst = new THREE.InstancedMesh(wheelTreadGeo, wheelSteelMat, 4);
@@ -651,6 +714,10 @@ export function createMonorailTrainPrototype(
 
   _dummy.scale.set(1, 1, 1);
   _dummy.rotation.set(0, 0, 0);
+  _dummy.position.set(0, -0.91, 0.04);
+  _dummy.updateMatrix();
+  bLowerBeamInst.setMatrixAt(0, _dummy.matrix);
+
   _dummy.position.set(0, -0.94, 0);
   _dummy.updateMatrix();
   bKingpinInst.setMatrixAt(0, _dummy.matrix);
@@ -668,7 +735,7 @@ export function createMonorailTrainPrototype(
     _dummy.updateMatrix();
     bShroudCoreInst.setMatrixAt(sIdx, _dummy.matrix);
 
-    _dummy.position.set(0, 0.06, side * 0.38);
+    _dummy.position.set(0, 0.06, side * 0.40);
     _dummy.updateMatrix();
     bShroudTrimInst.setMatrixAt(sIdx, _dummy.matrix);
 
@@ -694,7 +761,7 @@ export function createMonorailTrainPrototype(
     _dummy.updateMatrix();
     bHangerDiagInst.setMatrixAt(sIdx, _dummy.matrix);
 
-    _dummy.position.set(hOff, -0.74, 0.25);
+    _dummy.position.set(hOff, -0.771, 0.253);
     _dummy.updateMatrix();
     bHangerSpineInst.setMatrixAt(sIdx, _dummy.matrix);
 
@@ -724,6 +791,7 @@ export function createMonorailTrainPrototype(
     bHangerVertInst,
     bHangerDiagInst,
     bHangerSpineInst,
+    bLowerBeamInst,
     bKingpinInst,
     bAxleInst,
     bWheelTreadInst,
@@ -745,25 +813,24 @@ export function createMonorailTrainPrototype(
   const bellySkirtInst = new THREE.InstancedMesh(bellyKeelGeo, streamlineDarkMat, 1);
   const skirtSillInst = new THREE.InstancedMesh(skirtSillGeo, darkChromeMat, 1);
   const skirtChromeRibInst = new THREE.InstancedMesh(skirtChromeRibGeo, chromeMat, 1);
-  const endApronInst = new THREE.InstancedMesh(endApronGeo, streamlineDarkMat, 2);
 
   const lowerLongInst = new THREE.InstancedMesh(lowerLongGeo, bodyMat, 4);
   const lowerEndInst = new THREE.InstancedMesh(lowerEndGeo, bodyMat, 4);
-  const cornerPostInst = new THREE.InstancedMesh(cornerPostGeo, bodyMat, 8);
+  const cornerPostInst = new THREE.InstancedMesh(cornerPostGeo, bodyMat, 4);
+  const innerEndPostInst = new THREE.InstancedMesh(innerEndPostGeo, bodyMat, 4);
   const wideJambInst = new THREE.InstancedMesh(wideJambGeo, bodyMat, 8);
   const mullionInst = new THREE.InstancedMesh(narrowMullionGeo, chromeMat, 4);
   const winTrimLongInst = new THREE.InstancedMesh(chromeWindowTrimGeo, chromeMat, 8);
   const winTrimEndInst = new THREE.InstancedMesh(chromeEndTrimGeo, chromeMat, 8);
   const transomBarInst = new THREE.InstancedMesh(chromeTransomBarGeo, chromeMat, 12);
-  const beltSpeedBarInst = new THREE.InstancedMesh(chromeBeltSpeedBarGeo, chromeMat, 4);
+  const beltSpeedEndInst = new THREE.InstancedMesh(beltSpeedEndGeo, chromeMat, 8);
+  const beltSpeedMidInst = new THREE.InstancedMesh(beltSpeedMidGeo, chromeMat, 8);
   const sideWinGlassInst = new THREE.InstancedMesh(sideWinGlassGeo, glassMat, 12);
 
   const upperHeaderInst = new THREE.InstancedMesh(upperHeaderGeo, bodyMat, 2);
   const eaveChromeTrimInst = new THREE.InstancedMesh(eaveChromeTrimGeo, chromeMat, 2);
   const barrelOuterInst = new THREE.InstancedMesh(barrelOuterGeo, darkChromeMat, 1);
   const barrelInnerInst = new THREE.InstancedMesh(barrelInnerGeo, creamInteriorMat, 1);
-  const archCapPlusInst = new THREE.InstancedMesh(archCapPlusGeo, darkChromeMat, 1);
-  const archCapMinusInst = new THREE.InstancedMesh(archCapMinusGeo, darkChromeMat, 1);
   const dorsalSpineInst = new THREE.InstancedMesh(dorsalSpineGeo, darkChromeMat, 1);
   const dorsalChromeInst = new THREE.InstancedMesh(dorsalChromeStripGeo, chromeMat, 2);
   const ceilingGlowInst = new THREE.InstancedMesh(ceilingLightTroughGeo, ceilingGlowMat, 1);
@@ -779,9 +846,6 @@ export function createMonorailTrainPrototype(
   const strapRailInst = new THREE.InstancedMesh(strapRailGeo, chromeMat, 2);
   const strapDropInst = new THREE.InstancedMesh(strapDropGeo, chromeMat, 12);
   const strapHandleInst = new THREE.InstancedMesh(strapHandleGeo, chromeMat, 12);
-
-  const endCornerInst = new THREE.InstancedMesh(endCornerGeo, bodyMat, 4);
-  const endHeaderInst = new THREE.InstancedMesh(endHeaderGeo, darkChromeMat, 2);
 
   let bolsterIdx = 0;
   let springIdx = 0;
@@ -823,7 +887,7 @@ export function createMonorailTrainPrototype(
   _dummy.updateMatrix();
   bellySkirtInst.setMatrixAt(0, _dummy.matrix);
 
-  _dummy.position.set(0, -4.10, 0);
+  _dummy.position.set(0, -4.115, 0);
   _dummy.updateMatrix();
   skirtSillInst.setMatrixAt(0, _dummy.matrix);
 
@@ -831,22 +895,17 @@ export function createMonorailTrainPrototype(
   _dummy.updateMatrix();
   skirtChromeRibInst.setMatrixAt(0, _dummy.matrix);
 
-  let apronIdx = 0;
-  for (const endDir of [-1, 1]) {
-    _dummy.position.set(endDir * (carLen / 2 - 0.12), -4.25, 0);
-    _dummy.updateMatrix();
-    endApronInst.setMatrixAt(apronIdx++, _dummy.matrix);
-  }
-
   let lowerLongIdx = 0;
   let lowerEndIdx = 0;
   let cornerPostIdx = 0;
+  let innerEndPostIdx = 0;
   let wideJambIdx = 0;
   let mullionIdx = 0;
   let winTrimLongIdx = 0;
   let winTrimEndIdx = 0;
   let sideWinIdx = 0;
-  let beltSpeedIdx = 0;
+  let beltSpeedEndIdx = 0;
+  let beltSpeedMidIdx = 0;
   let upperIdx = 0;
   let benchEndIdx = 0;
   let benchMidIdx = 0;
@@ -856,26 +915,32 @@ export function createMonorailTrainPrototype(
   for (const side of [-1, 1]) {
     const wallZ = side * wallHalfZ;
 
-    for (const bx of [-4.45, 4.45]) {
+    for (const bx of [-4.445, 4.445]) {
       _dummy.rotation.set(0, 0, 0);
       _dummy.position.set(bx, 1.27 + yOff, wallZ);
       _dummy.updateMatrix();
       lowerEndInst.setMatrixAt(lowerEndIdx++, _dummy.matrix);
 
-      _dummy.position.set(bx, 1.24 + yOff, side * 1.09);
+      _dummy.position.set(bx, 1.230 + yOff, side * 1.08);
       _dummy.updateMatrix();
       benchEndSeatInst.setMatrixAt(benchEndIdx, _dummy.matrix);
-      _dummy.position.set(bx, 1.70 + yOff, side * 1.27);
+      _dummy.position.set(bx, 1.70 + yOff, side * 1.255);
       _dummy.updateMatrix();
       benchEndBackInst.setMatrixAt(benchEndIdx, _dummy.matrix);
-      _dummy.position.set(bx, 1.97 + yOff, side * 1.27);
+      _dummy.position.set(bx, 1.97 + yOff, side * 1.255);
       _dummy.updateMatrix();
       benchEndCapInst.setMatrixAt(benchEndIdx++, _dummy.matrix);
 
       for (const ty of [1.53, 3.16]) {
-        _dummy.position.set(bx, ty + yOff, side * (wallHalfZ + 0.006));
+        _dummy.position.set(bx, ty + yOff, wallZ);
         _dummy.updateMatrix();
         winTrimEndInst.setMatrixAt(winTrimEndIdx++, _dummy.matrix);
+      }
+
+      for (const sy of [1.14, 1.45]) {
+        _dummy.position.set(bx, sy + yOff, side * (wallHalfZ + 0.056));
+        _dummy.updateMatrix();
+        beltSpeedEndInst.setMatrixAt(beltSpeedEndIdx++, _dummy.matrix);
       }
     }
 
@@ -885,35 +950,40 @@ export function createMonorailTrainPrototype(
       _dummy.updateMatrix();
       lowerLongInst.setMatrixAt(lowerLongIdx++, _dummy.matrix);
 
-      _dummy.position.set(bx, 1.24 + yOff, side * 1.09);
+      _dummy.position.set(bx, 1.230 + yOff, side * 1.08);
       _dummy.updateMatrix();
       benchMidSeatInst.setMatrixAt(benchMidIdx, _dummy.matrix);
-      _dummy.position.set(bx, 1.70 + yOff, side * 1.27);
+      _dummy.position.set(bx, 1.70 + yOff, side * 1.255);
       _dummy.updateMatrix();
       benchMidBackInst.setMatrixAt(benchMidIdx, _dummy.matrix);
-      _dummy.position.set(bx, 1.97 + yOff, side * 1.27);
+      _dummy.position.set(bx, 1.97 + yOff, side * 1.255);
       _dummy.updateMatrix();
       benchMidCapInst.setMatrixAt(benchMidIdx++, _dummy.matrix);
 
       for (const ty of [1.53, 3.16]) {
-        _dummy.position.set(bx, ty + yOff, side * (wallHalfZ + 0.006));
+        _dummy.position.set(bx, ty + yOff, wallZ);
         _dummy.updateMatrix();
         winTrimLongInst.setMatrixAt(winTrimLongIdx++, _dummy.matrix);
       }
+
+      for (const sy of [1.14, 1.45]) {
+        _dummy.position.set(bx, sy + yOff, side * (wallHalfZ + 0.056));
+        _dummy.updateMatrix();
+        beltSpeedMidInst.setMatrixAt(beltSpeedMidIdx++, _dummy.matrix);
+      }
     }
 
-    for (const sy of [1.14, 1.49]) {
-      _dummy.rotation.set(0, 0, 0);
-      _dummy.position.set(0, sy + yOff, side * (wallHalfZ + 0.048));
-      _dummy.updateMatrix();
-      beltSpeedBarInst.setMatrixAt(beltSpeedIdx++, _dummy.matrix);
-    }
-
-    for (const px of [-4.99, -3.91, 3.91, 4.99]) {
+    for (const px of [-4.99, 4.99]) {
       _dummy.rotation.set(0, 0, 0);
       _dummy.position.set(px, 2.34 + yOff, wallZ);
       _dummy.updateMatrix();
       cornerPostInst.setMatrixAt(cornerPostIdx++, _dummy.matrix);
+    }
+    for (const px of [-3.91, 3.91]) {
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.position.set(px, 2.34 + yOff, wallZ);
+      _dummy.updateMatrix();
+      innerEndPostInst.setMatrixAt(innerEndPostIdx++, _dummy.matrix);
     }
     for (const px of [-2.31, -0.74, 0.74, 2.31]) {
       _dummy.rotation.set(0, 0, 0);
@@ -975,22 +1045,14 @@ export function createMonorailTrainPrototype(
   _dummy.updateMatrix();
   barrelInnerInst.setMatrixAt(0, _dummy.matrix);
 
-  _dummy.position.set(carLen / 2 - 0.04, -1.70, 0);
-  _dummy.updateMatrix();
-  archCapPlusInst.setMatrixAt(0, _dummy.matrix);
-
-  _dummy.position.set(-carLen / 2 + 0.04, -1.70, 0);
-  _dummy.updateMatrix();
-  archCapMinusInst.setMatrixAt(0, _dummy.matrix);
-
   _dummy.position.set(0, -1.06, 0);
   _dummy.updateMatrix();
   dorsalSpineInst.setMatrixAt(0, _dummy.matrix);
 
-  _dummy.position.set(0, -1.03, -0.25);
+  _dummy.position.set(0, -1.01, -0.26);
   _dummy.updateMatrix();
   dorsalChromeInst.setMatrixAt(0, _dummy.matrix);
-  _dummy.position.set(0, -1.03, 0.25);
+  _dummy.position.set(0, -1.01, 0.26);
   _dummy.updateMatrix();
   dorsalChromeInst.setMatrixAt(1, _dummy.matrix);
 
@@ -1010,26 +1072,10 @@ export function createMonorailTrainPrototype(
     for (const pOff of [-0.72, 0.72]) {
       for (const side of [-1, 1]) {
         _dummy.rotation.set(0, 0, 0);
-        _dummy.position.set(dx + pOff, 2.38 + yOff, side * 0.86);
+        _dummy.position.set(dx + pOff, 2.43 + yOff, side * 0.86);
         _dummy.updateMatrix();
         poleInst.setMatrixAt(poleIdx++, _dummy.matrix);
       }
-    }
-  }
-
-  let endCornerIdx = 0;
-  let endHeaderIdx = 0;
-  for (const endDir of [-1, 1]) {
-    const endX = endDir * (carLen / 2 - 0.06);
-    _dummy.rotation.set(0, 0, 0);
-    _dummy.position.set(endX, 3.30 + yOff, 0);
-    _dummy.updateMatrix();
-    endHeaderInst.setMatrixAt(endHeaderIdx++, _dummy.matrix);
-
-    for (const side of [-1, 1]) {
-      _dummy.position.set(endX, 2.13 + yOff, side * 0.99);
-      _dummy.updateMatrix();
-      endCornerInst.setMatrixAt(endCornerIdx++, _dummy.matrix);
     }
   }
 
@@ -1044,23 +1090,22 @@ export function createMonorailTrainPrototype(
     bellySkirtInst,
     skirtSillInst,
     skirtChromeRibInst,
-    endApronInst,
     lowerLongInst,
     lowerEndInst,
     cornerPostInst,
+    innerEndPostInst,
     wideJambInst,
     mullionInst,
     winTrimLongInst,
     winTrimEndInst,
     transomBarInst,
-    beltSpeedBarInst,
+    beltSpeedEndInst,
+    beltSpeedMidInst,
     sideWinGlassInst,
     upperHeaderInst,
     eaveChromeTrimInst,
     barrelOuterInst,
     barrelInnerInst,
-    archCapPlusInst,
-    archCapMinusInst,
     dorsalSpineInst,
     dorsalChromeInst,
     ceilingGlowInst,
@@ -1075,15 +1120,54 @@ export function createMonorailTrainPrototype(
     strapRailInst,
     strapDropInst,
     strapHandleInst,
-    endCornerInst,
-    endHeaderInst,
   ];
 
+  const buildGangwayEndInsts = (endDir: 1 | -1): THREE.InstancedMesh[] => {
+    const endCorner = new THREE.InstancedMesh(endCornerGeo, bodyMat, 2);
+    const endHeader = new THREE.InstancedMesh(endHeaderGeo, darkChromeMat, 1);
+    const endApron = new THREE.InstancedMesh(endApronGeo, streamlineDarkMat, 1);
+    const archCapOuter = new THREE.InstancedMesh(
+      endDir > 0 ? archCapPlusGeo : archCapMinusGeo,
+      darkChromeMat,
+      1
+    );
+    const archCapInner = new THREE.InstancedMesh(
+      endDir > 0 ? archCapInnerPlusGeo : archCapInnerMinusGeo,
+      creamInteriorMat,
+      1
+    );
+
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.position.set(endDir * 5.14, -1.79, 0);
+    _dummy.updateMatrix();
+    endHeader.setMatrixAt(0, _dummy.matrix);
+
+    _dummy.position.set(endDir * 5.135, -4.26, 0);
+    _dummy.updateMatrix();
+    endApron.setMatrixAt(0, _dummy.matrix);
+
+    _dummy.position.set(endDir * 5.185, -1.70, 0);
+    _dummy.updateMatrix();
+    archCapOuter.setMatrixAt(0, _dummy.matrix);
+
+    _dummy.position.set(endDir * 5.145, -1.72, 0);
+    _dummy.updateMatrix();
+    archCapInner.setMatrixAt(0, _dummy.matrix);
+
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1;
+      _dummy.position.set(endDir * 5.12, -2.995, side * 0.965);
+      _dummy.updateMatrix();
+      endCorner.setMatrixAt(i, _dummy.matrix);
+    }
+    return [endCorner, endHeader, endApron, archCapOuter, archCapInner];
+  };
+
   // =========================================================================
-  // C. Build Single-Car Front Lead Nose (+5.13) & Rear Tail Nose (-5.13)
+  // C. Build Single-Car Front Lead Nose (+5.18) & Rear Tail Nose (-5.18)
   // =========================================================================
   const buildCabEndInsts = (dir: 1 | -1): THREE.InstancedMesh[] => {
-    const endX = dir * (carLen / 2 - 0.12); // ±5.13
+    const endX = dir * carHalfEnd; // ±5.18
     const rotY = dir > 0 ? 0 : Math.PI;
     const endQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
     const localToCabMat = (
@@ -1102,13 +1186,17 @@ export function createMonorailTrainPrototype(
 
     const prowUpperInst = new THREE.InstancedMesh(prowUpperGeo, bodyMat, 1);
     const prowLowerInst = new THREE.InstancedMesh(prowLowerSkirtGeo, streamlineDarkMat, 1);
+    const prowInnerInst = new THREE.InstancedMesh(prowInnerGeo, streamlineDarkMat, 1);
+    const cabFloorExtInst = new THREE.InstancedMesh(cabFloorExtGeo, trainWoodMat, 1);
     const whiskerInsts = whiskerSpecs.map((w) => {
       const inst = new THREE.InstancedMesh(w.geo, chromeMat, 1);
       inst.setMatrixAt(0, localToCabMat(0, w.y, 0));
       return inst;
     });
     const noseDomeInst = new THREE.InstancedMesh(noseDomeGeo, darkChromeMat, 1);
+    const noseDomeInnerInst = new THREE.InstancedMesh(noseDomeInnerGeo, creamInteriorMat, 1);
     const noseBrowInst = new THREE.InstancedMesh(noseBrowGeo, bodyMat, 1);
+    const noseBrowInnerInst = new THREE.InstancedMesh(noseBrowInnerGeo, creamInteriorMat, 1);
     const noseSpineCrestInst = new THREE.InstancedMesh(noseSpineCrestGeo, chromeMat, 1);
     const prowCenterCrestInst = new THREE.InstancedMesh(prowCenterCrestGeo, chromeMat, 1);
     const cabWinGlassInst = new THREE.InstancedMesh(cabWinGlassGeo, glassMat, 1);
@@ -1119,13 +1207,18 @@ export function createMonorailTrainPrototype(
     const cabTrimCenterBarInst = new THREE.InstancedMesh(cabTrimCenterBarGeo, chromeMat, 2);
     const consoleInst = new THREE.InstancedMesh(consoleGeo, streamlineDarkMat, 1);
     const consoleChromeInst = new THREE.InstancedMesh(consoleChromeGeo, chromeMat, 1);
+    const signBackInst = new THREE.InstancedMesh(signBackGeo, darkChromeMat, 1);
     const signInst = new THREE.InstancedMesh(signGeo, routeSignMat, 1);
 
-    prowUpperInst.setMatrixAt(0, localToCabMat(0, -3.66, 0));
+    prowUpperInst.setMatrixAt(0, localToCabMat(0, -3.655, 0));
     prowLowerInst.setMatrixAt(0, localToCabMat(0, -4.20, 0));
+    prowInnerInst.setMatrixAt(0, localToCabMat(0, -3.69, 0));
+    cabFloorExtInst.setMatrixAt(0, localToCabMat(0.015, -4.092, 0));
     prowCenterCrestInst.setMatrixAt(0, localToCabMat(0.99, -3.86, 0));
     noseDomeInst.setMatrixAt(0, localToCabMat(0, -1.70, 0));
+    noseDomeInnerInst.setMatrixAt(0, localToCabMat(0, -1.72, 0));
     noseBrowInst.setMatrixAt(0, localToCabMat(0, -1.87, 0));
+    noseBrowInnerInst.setMatrixAt(0, localToCabMat(0, -1.87, 0));
     noseSpineCrestInst.setMatrixAt(0, localToCabMat(0.32, -1.16, 0));
     cabWinGlassInst.setMatrixAt(0, localToCabMat(0, 0, 0));
 
@@ -1141,7 +1234,7 @@ export function createMonorailTrainPrototype(
         pIdx,
         localToCabMat(midStrut.pos.x, midStrut.pos.y, midStrut.pos.z, midStrut.quat)
       );
-      cabOuterPillarInst.setMatrixAt(pIdx, localToCabMat(0, -2.67, sgn * 1.36));
+      cabOuterPillarInst.setMatrixAt(pIdx, localToCabMat(0.06, -2.67, sgn * 1.35));
 
       const browSide = createStrutTransform(pBO, pBM);
       cabBrowSideBarInst.setMatrixAt(
@@ -1160,6 +1253,7 @@ export function createMonorailTrainPrototype(
     cabTrimCenterBarInst.setMatrixAt(1, localToCabMat(0.69, -2.02, 0));
 
     const signQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+    signBackInst.setMatrixAt(0, localToCabMat(0.69, -1.87, 0));
     signInst.setMatrixAt(0, localToCabMat(0.77, -1.87, 0, signQuat));
     consoleInst.setMatrixAt(0, localToCabMat(-0.18, -3.58, 0.36));
     consoleChromeInst.setMatrixAt(0, localToCabMat(-0.18, -3.12, 0.36));
@@ -1167,9 +1261,13 @@ export function createMonorailTrainPrototype(
     const out = [
       prowUpperInst,
       prowLowerInst,
+      prowInnerInst,
+      cabFloorExtInst,
       ...whiskerInsts,
       noseDomeInst,
+      noseDomeInnerInst,
       noseBrowInst,
+      noseBrowInnerInst,
       noseSpineCrestInst,
       prowCenterCrestInst,
       cabWinGlassInst,
@@ -1180,6 +1278,7 @@ export function createMonorailTrainPrototype(
       cabTrimCenterBarInst,
       consoleInst,
       consoleChromeInst,
+      signBackInst,
       signInst,
     ];
 
@@ -1219,51 +1318,78 @@ export function createMonorailTrainPrototype(
 
   const leadCabInsts = buildCabEndInsts(1);
   const tailCabInsts = buildCabEndInsts(-1);
+  const gangEndPosInsts = buildGangwayEndInsts(1);
+  const gangEndNegInsts = buildGangwayEndInsts(-1);
 
-  const carMidParts = bakeStaticInstancedParts(baseCarInsts, reg);
-  const carLeadParts = bakeStaticInstancedParts([...baseCarInsts, ...leadCabInsts], reg);
-  const carTailParts = bakeStaticInstancedParts([...baseCarInsts, ...tailCabInsts], reg);
+  const carMidParts = bakeStaticInstancedParts(
+    [...baseCarInsts, ...gangEndNegInsts, ...gangEndPosInsts],
+    reg
+  );
+  const carLeadParts = bakeStaticInstancedParts(
+    [...baseCarInsts, ...leadCabInsts, ...gangEndNegInsts],
+    reg
+  );
+  const carTailParts = bakeStaticInstancedParts(
+    [...baseCarInsts, ...tailCabInsts, ...gangEndPosInsts],
+    reg
+  );
 
   // =========================================================================
-  // D. Single Articulated Accordion Gangway Prototype (origin at (0, 0, 0))
+  // D. Single Articulated Open-Doorway Accordion Gangway Prototype (origin at (0, 0, 0))
   // =========================================================================
   const gangFloorInst = new THREE.InstancedMesh(gangFloorGeo, streamlineDarkMat, 1);
   const gangWallInst = new THREE.InstancedMesh(gangWallGeo, streamlineDarkMat, 2);
   const gangRoofInst = new THREE.InstancedMesh(gangRoofGeo, darkChromeMat, 1);
-  const gangRibInst = new THREE.InstancedMesh(gangRibGeo, chromeMat, 2);
+  const gangRibSideInst = new THREE.InstancedMesh(gangRibSideGeo, chromeMat, 4);
+  const gangRibTopInst = new THREE.InstancedMesh(gangRibTopGeo, chromeMat, 2);
 
   _dummy.rotation.set(0, 0, 0);
-  _dummy.position.set(0, 0.98 + yOff, 0);
+  _dummy.position.set(0, -4.082, 0);
   _dummy.updateMatrix();
   gangFloorInst.setMatrixAt(0, _dummy.matrix);
 
-  _dummy.position.set(0, 3.24 + yOff, 0);
+  _dummy.position.set(0, -1.83, 0);
   _dummy.updateMatrix();
   gangRoofInst.setMatrixAt(0, _dummy.matrix);
 
+  let gangRibSideIdx = 0;
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? -1 : 1;
-    _dummy.position.set(0, 2.12 + yOff, side * 0.72);
+    _dummy.position.set(0, -2.97, side * 0.72);
     _dummy.updateMatrix();
     gangWallInst.setMatrixAt(i, _dummy.matrix);
 
-    _dummy.position.set(side * 0.18, 2.14 + yOff, 0);
+    const xRib = side * 0.22;
+    _dummy.position.set(xRib, -1.78, 0);
     _dummy.updateMatrix();
-    gangRibInst.setMatrixAt(i, _dummy.matrix);
+    gangRibTopInst.setMatrixAt(i, _dummy.matrix);
+
+    for (const zSgn of [-1, 1]) {
+      _dummy.position.set(xRib, -2.97, zSgn * 0.76);
+      _dummy.updateMatrix();
+      gangRibSideInst.setMatrixAt(gangRibSideIdx++, _dummy.matrix);
+    }
   }
 
-  const gangwayInsts = [gangFloorInst, gangWallInst, gangRoofInst, gangRibInst];
+  const gangwayInsts = [
+    gangFloorInst,
+    gangWallInst,
+    gangRoofInst,
+    gangRibSideInst,
+    gangRibTopInst,
+  ];
   const gangwaySingleParts = bakeStaticInstancedParts(gangwayInsts, reg);
 
   for (let i = 0; i < bogieInsts.length; i++) bogieInsts[i].dispose();
   for (let i = 0; i < baseCarInsts.length; i++) baseCarInsts[i].dispose();
   for (let i = 0; i < leadCabInsts.length; i++) leadCabInsts[i].dispose();
   for (let i = 0; i < tailCabInsts.length; i++) tailCabInsts[i].dispose();
+  for (let i = 0; i < gangEndPosInsts.length; i++) gangEndPosInsts[i].dispose();
+  for (let i = 0; i < gangEndNegInsts.length; i++) gangEndNegInsts[i].dispose();
   for (let i = 0; i < gangwayInsts.length; i++) gangwayInsts[i].dispose();
   for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
 
   const carDoorLocalXs = MONO_DOOR_XS.flatMap((dx) => [dx - 0.33, dx + 0.33]);
-  const leadEndX = carLen / 2 - 0.12; // 5.13
 
   return {
     carTailParts,
@@ -1278,7 +1404,7 @@ export function createMonorailTrainPrototype(
     glassMat,
     beamMat: mats.trainHeadlightBeam,
     carDoorLocalXs,
-    beamOriginLocalX: leadEndX + 1.15, // 6.28 relative to Car 2 center (= 17.40 <= 17.48)
+    beamOriginLocalX: carHalfEnd + 1.12, // 6.30 relative to Car 2 center
     beamOriginY: MONO_BEAM_LOCAL_Y,
   };
 }
@@ -1288,15 +1414,15 @@ export function createMonorailOccluderTemplates(): TrainOccluderTemplates {
   const carGap = MONO_CAR_GAP;
   const yOff = MONO_DOOR_Y_OFFSET;
 
-  // 1. Hollow hanging single-car shell (bolsters + shrouded bogies + turtleback roof + pillars + floor)
+  // 1. Hollow hanging single-car shell (bolsters + inset shrouded bogies + inset turtleback roof + pillars + floor)
   const carPos: number[] = [];
   const carIdx: number[] = [];
 
-  appendBoxToRaw(carPos, carIdx, carLen - 0.14, 0.34, 2.58, 0, -4.25, 0);
+  appendBoxToRaw(carPos, carIdx, carLen - 0.18, 0.34, 2.58, 0, -4.25, 0);
 
   for (const bx of [-MONO_BOGIE_HALF_BASE, MONO_BOGIE_HALF_BASE]) {
-    appendBoxToRaw(carPos, carIdx, 0.44, 0.16, 1.98, bx, -1.04, 0);
-    appendBoxToRaw(carPos, carIdx, 1.85, 0.28, 0.92, bx, 0.02, 0);
+    appendBoxToRaw(carPos, carIdx, 0.44, 0.16, 1.94, bx, -1.04, 0);
+    appendBoxToRaw(carPos, carIdx, 1.66, 0.28, 0.78, bx, 0.04, 0);
     for (const hOff of [-0.54, 0.54]) {
       appendBoxToRaw(carPos, carIdx, 0.34, 0.86, 0.28, bx + hOff, -0.52, 0.28);
     }
@@ -1304,43 +1430,41 @@ export function createMonorailOccluderTemplates(): TrainOccluderTemplates {
 
   for (const side of [-1, 1]) {
     const wallZ = side * 1.37;
-    for (const bx of [-4.45, 4.45]) {
-      appendBoxToRaw(carPos, carIdx, 1.48, 0.56, 0.08, bx, 1.24 + yOff, wallZ);
+    for (const bx of [-4.445, 4.445]) {
+      appendBoxToRaw(carPos, carIdx, 1.47, 0.50, 0.08, bx, 1.27 + yOff, wallZ);
     }
     for (const bx of [-1.525, 1.525]) {
-      appendBoxToRaw(carPos, carIdx, 1.73, 0.56, 0.08, bx, 1.24 + yOff, wallZ);
+      appendBoxToRaw(carPos, carIdx, 1.73, 0.50, 0.08, bx, 1.27 + yOff, wallZ);
     }
-    for (const px of [-4.99, -3.91, 3.91, 4.99]) {
-      appendBoxToRaw(carPos, carIdx, 0.40, 1.67, 0.08, px, 2.345 + yOff, wallZ);
+    for (const px of [-4.99, 4.99]) {
+      appendBoxToRaw(carPos, carIdx, 0.38, 1.64, 0.08, px, 2.34 + yOff, wallZ);
+    }
+    for (const px of [-3.91, 3.91]) {
+      appendBoxToRaw(carPos, carIdx, 0.40, 1.64, 0.08, px, 2.34 + yOff, wallZ);
     }
     for (const px of [-2.31, -0.74, 0.74, 2.31]) {
-      appendBoxToRaw(carPos, carIdx, 0.16, 1.67, 0.08, px, 2.345 + yOff, wallZ);
+      appendBoxToRaw(carPos, carIdx, 0.16, 1.64, 0.08, px, 2.34 + yOff, wallZ);
     }
     for (const px of [-1.525, 1.525]) {
-      appendBoxToRaw(carPos, carIdx, 0.13, 1.67, 0.08, px, 2.345 + yOff, wallZ);
+      appendBoxToRaw(carPos, carIdx, 0.13, 1.60, 0.08, px, 2.34 + yOff, wallZ);
     }
   }
 
-  appendBoxToRaw(carPos, carIdx, carLen - 0.12, 0.28, 2.66, 0, -1.56, 0);
-  appendBoxToRaw(carPos, carIdx, carLen - 0.16, 0.36, 1.88, 0, -1.27, 0);
+  // Strictly inset inside curved turtleback roof ellipse so moonlight never self-shadows outer roof
+  appendBoxToRaw(carPos, carIdx, carLen - 0.24, 0.26, 2.38, 0, -1.57, 0);
+  appendBoxToRaw(carPos, carIdx, carLen - 0.28, 0.24, 1.56, 0, -1.34, 0);
 
-  for (const endDir of [-1, 1]) {
-    const endX = endDir * (carLen / 2 - 0.06);
-    for (const side of [-1, 1]) {
-      appendBoxToRaw(carPos, carIdx, 0.08, 2.24, 0.72, endX, 2.12 + yOff, side * 0.99);
-    }
-  }
   const carShell = buildOccluderTemplate(carPos, carIdx);
 
   const makeCabEnd = (dir: 1 | -1): OccluderTemplate => {
     const p: number[] = [];
     const ix: number[] = [];
-    const baseEx = dir * (carLen / 2 - 0.12);
-    appendBoxToRaw(p, ix, 0.94, 0.98, 2.36, baseEx + dir * 0.46, -3.86, 0);
-    appendBoxToRaw(p, ix, 0.68, 0.44, 2.40, baseEx + dir * 0.34, -1.76, 0);
-    appendBoxToRaw(p, ix, 0.56, 0.36, 1.68, baseEx + dir * 0.28, -1.36, 0);
-    appendBoxToRaw(p, ix, 0.14, 1.30, 0.12, baseEx + dir * 0.80, -2.67, -0.56);
-    appendBoxToRaw(p, ix, 0.14, 1.30, 0.12, baseEx + dir * 0.80, -2.67, 0.56);
+    const baseEx = dir * (carLen / 2 - 0.07); // ±5.18, inset inside curved streamlined prow/brow/dome
+    appendBoxToRaw(p, ix, 0.64, 0.94, 1.60, baseEx + dir * 0.34, -3.86, 0);
+    appendBoxToRaw(p, ix, 0.44, 0.34, 1.56, baseEx + dir * 0.24, -1.87, 0);
+    appendBoxToRaw(p, ix, 0.36, 0.28, 1.16, baseEx + dir * 0.20, -1.52, 0);
+    appendBoxToRaw(p, ix, 0.10, 1.30, 0.10, baseEx + dir * 0.78, -2.67, -0.56);
+    appendBoxToRaw(p, ix, 0.10, 1.30, 0.10, baseEx + dir * 0.78, -2.67, 0.56);
     return buildOccluderTemplate(p, ix);
   };
   const frontCab = makeCabEnd(1);
@@ -1348,17 +1472,17 @@ export function createMonorailOccluderTemplates(): TrainOccluderTemplates {
 
   const gPos: number[] = [];
   const gIdx: number[] = [];
-  const gangLen = carGap + 0.44;
-  appendBoxToRaw(gPos, gIdx, gangLen, 0.08, 1.48, 0, 0.94 + yOff, 0);
-  appendBoxToRaw(gPos, gIdx, gangLen, 0.12, 1.56, 0, 3.24 + yOff, 0);
-  appendBoxToRaw(gPos, gIdx, gangLen, 2.30, 0.08, 0, 2.12 + yOff, -0.72);
-  appendBoxToRaw(gPos, gIdx, gangLen, 2.30, 0.08, 0, 2.12 + yOff, 0.72);
+  const gangLen = carGap + 0.66;
+  appendBoxToRaw(gPos, gIdx, gangLen, 0.08, 1.44, 0, -4.082, 0);
+  appendBoxToRaw(gPos, gIdx, gangLen + 0.02, 0.12, 1.56, 0, -1.83, 0);
+  appendBoxToRaw(gPos, gIdx, gangLen, 2.16, 0.08, 0, -2.97, -0.72);
+  appendBoxToRaw(gPos, gIdx, gangLen, 2.16, 0.08, 0, -2.97, 0.72);
   const gangway = buildOccluderTemplate(gPos, gIdx);
 
   const makeClosedDoorsSide = (side: -1 | 1): OccluderTemplate => {
     const p: number[] = [];
     const ix: number[] = [];
-    const dz = side * 1.48;
+    const dz = side * MONO_DOOR_Z;
     for (const dx of MONO_DOOR_XS) {
       appendBoxToRaw(p, ix, 1.30, 0.67, 0.03, dx, 1.355 + yOff, dz);
       appendBoxToRaw(p, ix, 1.30, 0.21, 0.03, dx, 3.175 + yOff, dz);

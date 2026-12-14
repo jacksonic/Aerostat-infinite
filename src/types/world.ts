@@ -138,6 +138,7 @@ export interface ConeLightData {
   isUnderground: boolean;
   isAirshipLight?: boolean;
   includeDynamicDoors?: boolean;
+  includeDynamicMonorail?: boolean;
   staticShadowGeometry?: THREE.BufferGeometry;
 }
 
@@ -217,6 +218,7 @@ export interface MonorailStationZone {
   floorY: number;
   floors: RotatedFloorSlab[];
   stairs: RotatedStairFlight[];
+  stationLights?: ConeLightData[];
 }
 
 export interface HarborWalkableZone {

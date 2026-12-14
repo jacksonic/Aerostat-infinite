@@ -200,6 +200,7 @@ export class ExplorationEngine {
   private trainHeadlightScratch: ConeLightData[] = [];
   private carHeadlightScratch: StaticCarHeadlightRig[] = [];
   private hotelInteriorLightScratch: ConeLightData[] = [];
+  private monoStationLightScratch: ConeLightData[] = [];
   private shoreLightScratch: ConeLightData[] = [];
   private undergroundLightScratch: ConeLightData[] = [];
   private lightPool: THREE.PointLight[] = [];
@@ -2563,6 +2564,10 @@ export class ExplorationEngine {
           this.shoreLightScratch
         );
         this.city.getVisibleHotelInteriorLights(this.hotelInteriorLightScratch);
+        this.city.getVisibleMonorailStationLights(this.monoStationLightScratch);
+        for (let i = 0; i < this.monoStationLightScratch.length; i++) {
+          this.hotelInteriorLightScratch.push(this.monoStationLightScratch[i]);
+        }
         const px = this.playerPos.x;
         const py = this.playerPos.y;
         const pz = this.playerPos.z;

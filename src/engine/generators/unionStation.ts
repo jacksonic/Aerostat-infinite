@@ -841,7 +841,7 @@ export function createUnionStationGenerator(
     clockCapBox.position.set(0, 9.42, 0);
     const clockDome = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 1.72, 1.05, 16), mats.agedBrass);
     clockDome.position.set(0, 10.12, 0);
-    const clockOrb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 10), mats.agedBrass);
+    const clockOrb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 10), mats.windowWarmLit);
     clockOrb.position.set(0, 10.78, 0);
     const clockSpire = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.36, 10), mats.agedBrass);
     clockSpire.position.set(0, 10.98, 0);
@@ -853,12 +853,13 @@ export function createUnionStationGenerator(
     buildClockFaceAssembly(clockGroup, 1.75, 7.45, 0, Math.PI / 2, 1.46);
     buildClockFaceAssembly(clockGroup, -1.75, 7.45, 0, -Math.PI / 2, 1.46);
 
-    pushLightAnchor(lightAnchors, cx, cz, 0, 0, 9.8, 0, 0xffe2a2, 28, 28, 1.35, 0.2, false, key);
+    pushLightAnchor(lightAnchors, cx, cz, 0, 0, 10.95, 0, 0xffe2a2, 28, 28, 1.35, 0.2, false, key);
     colliders.push(
       localBoxToWorldAABB(cx, cz, 0, 0, 0, 3.72, 3.72, 2.8, -0.5),
       localBoxToWorldAABB(cx, cz, 0, 0, 0, 1.92, 1.92, 11.25, -0.5)
     );
     pushStaticBoxCaster(interiorCasters, cx, cz, 0, 0, 0.72, 0, 7.3, 1.12, 7.3);
+    const clockTowerCasterIdx = interiorCasters.length;
     pushStaticBoxCaster(interiorCasters, cx, cz, 0, 0, 5.2, 0, 2.2, 8.8, 2.2);
 
     // 6. Grand Walkable East & West Mezzanine Balconies (y = 6.2), North Cross-Bridge & Monorail Platform Stairs (6.2 -> 11.6)
@@ -1431,6 +1432,7 @@ export function createUnionStationGenerator(
     }
 
     // 8b. Union Station Upper Gallery Open Yellow Line Monorail Platform (y = 11.6) & Continuous Steel Guideway
+    const guidewayCasterStart = surfaceCasters.length;
     addSharedMonorailGuideway(
       surfaceGroup,
       surfaceCasters,
@@ -1439,6 +1441,9 @@ export function createUnionStationGenerator(
       -MONO_HALF_SPAN_U + 0.01,
       MONO_HALF_SPAN_U - 0.01
     );
+    for (let ci = guidewayCasterStart; ci < surfaceCasters.length; ci++) {
+      interiorCasters.push(surfaceCasters[ci]);
+    }
 
     const monoPlatGroup = new THREE.Group();
     monoPlatGroup.rotation.y = MONO_ROT_Y;
@@ -1537,7 +1542,7 @@ export function createUnionStationGenerator(
       }
 
       // Warm hanging platform lanterns & overhead Yellow Line signs
-      for (const lu of [-10, 0, 10]) {
+      for (const lu of [-8, 0, 8]) {
         const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.35, 6), mats.agedBrass);
         stem.position.set(lu, MONO_FLOOR_Y + 4.95, cv);
         const globe = new THREE.Mesh(chandBulbGeo, mats.windowWarmLit);
@@ -1563,6 +1568,21 @@ export function createUnionStationGenerator(
       );
       topTie.position.set(pu, MONO_TRUSS_TOP_Y - 0.12, 0);
       monoPlatGroup.add(topTie);
+      pushStaticBoxCaster(
+        interiorCasters,
+        cx,
+        cz,
+        0,
+        pu * Math.SQRT1_2,
+        MONO_TRUSS_TOP_Y - 0.12,
+        -pu * Math.SQRT1_2,
+        0.36,
+        0.34,
+        MONO_PLAT_OUTER_V * 2 + 0.8,
+        0,
+        MONO_ROT_Y,
+        0
+      );
 
       for (const sgn of [-1, 1] as const) {
         const deckBeam = new THREE.Mesh(
@@ -1576,6 +1596,38 @@ export function createUnionStationGenerator(
         );
         outerPost.position.set(pu, MONO_FLOOR_Y + 2.65, sgn * (MONO_PLAT_OUTER_V + 0.08));
         monoPlatGroup.add(deckBeam, outerPost);
+        const vBeam = sgn * platMidV;
+        pushStaticBoxCaster(
+          interiorCasters,
+          cx,
+          cz,
+          0,
+          (pu + vBeam) * Math.SQRT1_2,
+          MONO_FLOOR_Y - 0.40,
+          (-pu + vBeam) * Math.SQRT1_2,
+          0.30,
+          0.38,
+          platW + 0.5,
+          0,
+          MONO_ROT_Y,
+          0
+        );
+        const vPost = sgn * (MONO_PLAT_OUTER_V + 0.08);
+        pushStaticBoxCaster(
+          interiorCasters,
+          cx,
+          cz,
+          0,
+          (pu + vPost) * Math.SQRT1_2,
+          MONO_FLOOR_Y + 2.65,
+          (-pu + vPost) * Math.SQRT1_2,
+          0.32,
+          6.2,
+          0.32,
+          0,
+          MONO_ROT_Y,
+          0
+        );
       }
     }
 
@@ -1681,7 +1733,9 @@ export function createUnionStationGenerator(
       outerAng: number,
       range: number,
       color: number,
-      intensity: number
+      intensity: number,
+      includeDynamicMonorail = false,
+      excludeCasterIdx = -1
     ): ConeLightData => {
       const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, 0);
       const cone: ConeLightData = {
@@ -1696,23 +1750,43 @@ export function createUnionStationGenerator(
         intensity,
         isUnderground: false,
       };
+      if (includeDynamicMonorail) {
+        cone.includeDynamicMonorail = true;
+      }
       cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
         interiorOccs,
         cone,
         range + 8,
-        -1,
-        -1,
+        excludeCasterIdx,
+        excludeCasterIdx,
         0.03
       );
       return cone;
     };
 
     const interiorLights: ConeLightData[] = [
-      bakeGalleryCone('union_rotunda_spot', 0, 21.8, 0, 0, -1, 0, 0.48, 1.16, 26, 0xffd796, 1.45),
-      bakeGalleryCone('union_nw_chand', -9.5, 14.3, -14.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
-      bakeGalleryCone('union_wn_chand', -14.2, 14.3, -5.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
-      bakeGalleryCone('union_es_chand', 14.2, 14.3, 5.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
-      bakeGalleryCone('union_se_chand', 9.5, 14.3, 14.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
+      bakeGalleryCone(
+        'union_clock_spot',
+        0,
+        10.95,
+        0,
+        0,
+        -1,
+        0,
+        0.52,
+        1.24,
+        22,
+        0xffe2a2,
+        1.45,
+        false,
+        clockTowerCasterIdx
+      ),
+      bakeGalleryCone('union_n_rotunda_chand', 0, 19.8, -14.5, 0, -1, 0, 0.48, 1.16, 26, 0xffd592, 1.35, true),
+      bakeGalleryCone('union_s_rotunda_chand', 0, 19.8, 14.5, 0, -1, 0, 0.48, 1.16, 26, 0xffd592, 1.35, true),
+      bakeGalleryCone('union_nw_chand', -9.5, 14.3, -14.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85, true),
+      bakeGalleryCone('union_wn_chand', -14.2, 14.3, -5.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85, true),
+      bakeGalleryCone('union_es_chand', 14.2, 14.3, 5.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85, true),
+      bakeGalleryCone('union_se_chand', 9.5, 14.3, 14.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85, true),
     ];
 
     const hotelInterior: HotelInteriorZone = {

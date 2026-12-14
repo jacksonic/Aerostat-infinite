@@ -1917,7 +1917,8 @@ export class ShadowVolumeSystem {
             ptr
           );
         }
-      } else if (appendDynamicTrainOccluders) {
+      }
+      if (appendDynamicTrainOccluders) {
         ptr = appendDynamicTrainOccluders(
           cone,
           extrudeDist,
@@ -2063,7 +2064,7 @@ export class ShadowVolumeSystem {
       if (params.showGardenTrains && params.appendDirectionalTrainOccluders) {
         const trainKeyFloats = params.appendDirectionalTrainOccluders(
           KEY_LIGHT_DIR,
-          42,
+          64,
           0.02,
           camera.position,
           (needed) => this.ensureDynamicTrainKeyCapacity(needed),
@@ -2320,10 +2321,14 @@ export class ShadowVolumeSystem {
               Math.min(200, cone.range + 10),
               dynPtr
             );
-          } else if (cone.isUnderground && params.appendDynamicTrainOccluders) {
+          }
+          if (
+            params.appendDynamicTrainOccluders &&
+            (cone.isUnderground || cone.includeDynamicMonorail)
+          ) {
             dynPtr = params.appendDynamicTrainOccluders(
               cone,
-              Math.min(16, cone.range),
+              cone.includeDynamicMonorail ? Math.min(28, cone.range + 4) : Math.min(16, cone.range),
               0.032,
               this.ensureDynamicConeCapacity,
               dynPtr
@@ -2352,7 +2357,7 @@ export class ShadowVolumeSystem {
             ? params.undergroundOccluders
             : params.surfaceOccluders;
           const extra1 =
-            isFlashlight && !cone.isUnderground
+            (isFlashlight || cone.id.startsWith('mono_hl_')) && !cone.isUnderground
               ? params.interiorOccluders
               : cone.isUnderground && params.showGardenTrains
                 ? params.surfaceOccluders
