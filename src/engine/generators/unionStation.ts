@@ -182,6 +182,33 @@ export function createUnionStationGenerator(
       return mesh;
     };
 
+    // Shared geometries for monumental exterior door pillars & cornice dentils
+    const doorColPedGeo = new THREE.BoxGeometry(1.12, 1.32, 1.12);
+    const doorColPlinthGeo = new THREE.CylinderGeometry(0.56, 0.62, 0.24, 14);
+    const doorColShaftGeo = new THREE.CylinderGeometry(0.42, 0.50, 6.26, 16);
+    const doorColCapGeo = new THREE.BoxGeometry(1.14, 0.36, 1.14);
+    const doorColNeckGeo = new THREE.CylinderGeometry(0.52, 0.44, 0.24, 14);
+    const dentilGeo = new THREE.BoxGeometry(0.42, 0.46, 0.42);
+    const rosetteGeo = new THREE.CylinderGeometry(0.48, 0.48, 0.14, 12);
+
+    const addEntrancePillar = (px: number, pz: number) => {
+      const ped = new THREE.Mesh(doorColPedGeo, mats.unionLimestone);
+      ped.position.set(px, 0.14 + 0.66, pz);
+      const plinthRing = new THREE.Mesh(doorColPlinthGeo, mats.agedBrass);
+      plinthRing.position.set(px, 1.58, pz);
+      const shaft = new THREE.Mesh(doorColShaftGeo, mats.unionLimestone);
+      shaft.position.set(px, 4.83, pz);
+      const neckRing = new THREE.Mesh(doorColNeckGeo, mats.agedBrass);
+      neckRing.position.set(px, 8.02, pz);
+      const cap = new THREE.Mesh(doorColCapGeo, mats.agedBrass);
+      cap.position.set(px, 8.26, pz);
+      ped.receiveShadow = true;
+      shaft.receiveShadow = true;
+      surfaceGroup.add(ped, plinthRing, shaft, neckRing, cap);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.58, 0.58, 8.5, -0.5));
+      pushStaticBoxCaster(surfaceCasters, cx, cz, 0, px, 4.3, pz, 1.04, 8.3, 1.04);
+    };
+
     const addFacadeWallSet = () => {
       const wingCenter = portalHalf + wallSpanOut * 0.5; // 15.55
       const sidePanelLen = 24.5 - portalHalf; // 19.9 (between ±24.5 corners on E/W)
@@ -190,15 +217,32 @@ export function createUnionStationGenerator(
       // North (z = -25.5) & South (z = +25.5) full-corner wings + portal lintels
       for (const zSign of [-1, 1]) {
         const wz = zSign * 25.5;
+        const outerZ = zSign * 26.5;
         for (const xSign of [-1, 1]) {
-          addExteriorBox(xSign * wingCenter, wallH * 0.5, wz, wallSpanOut, wallH, wallThick, mats.limestone);
+          addExteriorBox(xSign * wingCenter, wallH * 0.5, wz, wallSpanOut, wallH, wallThick, mats.unionLimestone);
           colliders.push(
             localBoxToWorldAABB(cx, cz, 0, xSign * wingCenter, wz, wallSpanOut * 0.5, wallThick * 0.5, wallH, -0.5)
           );
+          // Rusticated base plinth & carved water-table molding along wing
+          addExteriorBox(xSign * wingCenter, 0.95, outerZ + zSign * 0.16, wallSpanOut - 0.1, 1.9, 0.34, mats.romanTravertine, false);
+          addExteriorBox(xSign * wingCenter, 2.02, outerZ + zSign * 0.22, wallSpanOut + 0.04, 0.24, 0.44, mats.unionLimestone, false);
+          // Mid-wall string course & brass inlay strip
+          addExteriorBox(xSign * wingCenter, 15.85, outerZ + zSign * 0.18, wallSpanOut, 0.38, 0.38, mats.unionLimestone, false);
+          addExteriorBox(xSign * wingCenter, 16.12, outerZ + zSign * 0.22, wallSpanOut, 0.12, 0.28, mats.agedBrass, false);
         }
-        addExteriorBox(0, portalH + lintelH * 0.5, wz, portalHalf * 2, lintelH, wallThick, mats.limestone);
+        addExteriorBox(0, portalH + lintelH * 0.5, wz, portalHalf * 2, lintelH, wallThick, mats.unionLimestone);
+        // Portal entablature cornice & brass frieze above doorway
+        addExteriorBox(0, 15.85, outerZ + zSign * 0.22, portalHalf * 2 + 1.8, 0.42, 0.46, mats.unionLimestone, false);
+        addExteriorBox(0, 16.14, outerZ + zSign * 0.26, portalHalf * 2 + 1.8, 0.14, 0.32, mats.agedBrass, false);
+        // Sculpted decorative keystone & pediment panel above each N/S entrance
+        addExteriorBox(0, 13.0, outerZ + zSign * 0.20, 6.4, 2.6, 0.38, mats.romanTravertine, false);
+        addExteriorBox(0, 14.55, outerZ + zSign * 0.28, 7.2, 0.42, 0.52, mats.unionLimestone, false);
+        const portalRosette = new THREE.Mesh(rosetteGeo, mats.agedBrass);
+        portalRosette.rotation.x = Math.PI / 2;
+        portalRosette.position.set(0, 13.0, outerZ + zSign * 0.42);
+        surfaceGroup.add(portalRosette);
 
-        // Tall arched cathedral clerestory windows on North & South facades
+        // Tall arched cathedral clerestory windows + stepped limestone pediments & corbel sills
         for (const wx of [-18.5, -11.5, 11.5, 18.5]) {
           const pane = new THREE.Mesh(new THREE.BoxGeometry(3.6, 12.2, 2.08), mats.windowWarmLit);
           pane.position.set(wx, 8.8, wz);
@@ -208,18 +252,42 @@ export function createUnionStationGenerator(
           sillTop.position.set(wx, 14.95, wz);
           const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.18, 12.2, 2.16), mats.rustedIron);
           mullion.position.set(wx, 8.8, wz);
-          surfaceGroup.add(pane, sash, sillTop, mullion);
+          // Stepped exterior limestone window hood pediment, keystone & sill corbels
+          const hood = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.42, 0.48), mats.unionLimestone);
+          hood.position.set(wx, 15.35, outerZ + zSign * 0.22);
+          const keystone = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.86, 0.54), mats.romanTravertine);
+          keystone.position.set(wx, 15.22, outerZ + zSign * 0.26);
+          const sillStone = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.32, 0.44), mats.unionLimestone);
+          sillStone.position.set(wx, 2.42, outerZ + zSign * 0.20);
+          surfaceGroup.add(pane, sash, sillTop, mullion, hood, keystone, sillStone);
         }
 
-        // Grand Bronze Portal Pilasters, Canopy Marquee & Illuminated "UNION STATION" Sign
+        // Engaged classical limestone wall pilasters dividing window bays along N/S facades
+        for (const px of [-22.4, -15.0, -7.8, 7.8, 15.0, 22.4]) {
+          addExteriorBox(px, 10.6, outerZ + zSign * 0.18, 1.15, 16.6, 0.38, mats.unionLimestone, false);
+          addExteriorBox(px, 2.42, outerZ + zSign * 0.24, 1.38, 0.56, 0.50, mats.romanTravertine, false);
+          addExteriorBox(px, 19.12, outerZ + zSign * 0.26, 1.44, 0.52, 0.54, mats.agedBrass, false);
+        }
+
+        // Cornice dentil / modillion brackets beneath the heavy y = 20.6 cornice
+        for (let dx = -25.0; dx <= 25.0; dx += 2.0) {
+          const dMesh = new THREE.Mesh(dentilGeo, mats.romanTravertine);
+          dMesh.position.set(dx, 19.72, outerZ + zSign * 0.28);
+          surfaceGroup.add(dMesh);
+        }
+
+        // Grand Bronze Portal Pilasters, 4 Monumental Entrance Pillars, Canopy Marquee & Illuminated Signs
         const unionRedCanopyMat = mats.createRedLineSignMaterial('RED LINE EXPRESS · SUBWAY');
         const redStemGeo = new THREE.CylinderGeometry(0.06, 0.09, 0.26, 8);
         const redGlobeGeo = new THREE.SphereGeometry(0.22, 10, 8);
 
         for (const xSign of [-1, 1]) {
           addExteriorBox(xSign * (portalHalf + 0.45), portalH * 0.5 + 0.1, zSign * 26.62, 0.9, portalH + 0.2, 0.42, mats.agedBrass, false);
+          // Paired classical entrance pillars flanking each N/S doorway (inner ±4.35, outer ±6.15)
+          addEntrancePillar(xSign * 4.35, zSign * 27.95);
+          addEntrancePillar(xSign * 6.15, zSign * 27.95);
         }
-        addExteriorBox(0, portalH + 0.35, zSign * 27.55, 11.4, 0.52, 2.4, mats.verdigrisCopper);
+        addExteriorBox(0, portalH + 0.35, zSign * 27.55, 13.8, 0.52, 2.5, mats.verdigrisCopper);
         const extSign = new THREE.Mesh(
           new THREE.BoxGeometry(8.6, 1.32, 0.32),
           mats.createUnionSignMaterial('UNION STATION', '1934 · GRAND TERMINAL')
@@ -229,13 +297,13 @@ export function createUnionStationGenerator(
           new THREE.BoxGeometry(6.6, 0.64, 0.22),
           unionRedCanopyMat
         );
-        redCanopySign.position.set(0, portalH + 0.35, zSign * 28.82);
+        redCanopySign.position.set(0, portalH + 0.35, zSign * 28.86);
         surfaceGroup.add(extSign, redCanopySign);
         for (const gx of [-4.85, 4.85]) {
           const stem = new THREE.Mesh(redStemGeo, mats.agedBrass);
-          stem.position.set(gx, portalH + 0.74, zSign * 28.55);
+          stem.position.set(gx, portalH + 0.74, zSign * 28.60);
           const globe = new THREE.Mesh(redGlobeGeo, redSigMat);
-          globe.position.set(gx, portalH + 0.98, zSign * 28.55);
+          globe.position.set(gx, portalH + 0.98, zSign * 28.60);
           surfaceGroup.add(stem, globe);
         }
         pushLightAnchor(lightAnchors, cx, cz, 0, 0, portalH - 0.3, zSign * 27.4, 0xffd28a, 24, 24, 1.45, rng() * Math.PI * 2, false);
@@ -247,13 +315,28 @@ export function createUnionStationGenerator(
       const redSideGlobeGeo = new THREE.SphereGeometry(0.22, 10, 8);
       for (const xSign of [-1, 1]) {
         const wx = xSign * 25.5;
+        const outerX = xSign * 26.5;
         for (const zSign of [-1, 1]) {
-          addExteriorBox(wx, wallH * 0.5, zSign * sideCenter, wallThick, wallH, sidePanelLen, mats.limestone);
+          addExteriorBox(wx, wallH * 0.5, zSign * sideCenter, wallThick, wallH, sidePanelLen, mats.unionLimestone);
           colliders.push(
             localBoxToWorldAABB(cx, cz, 0, wx, zSign * sideCenter, wallThick * 0.5, sidePanelLen * 0.5, wallH, -0.5)
           );
+          // Rusticated base plinth & water-table molding along E/W wing
+          addExteriorBox(outerX + xSign * 0.16, 0.95, zSign * wingCenter, 0.34, 1.9, wallSpanOut - 0.1, mats.romanTravertine, false);
+          addExteriorBox(outerX + xSign * 0.22, 2.02, zSign * wingCenter, 0.44, 0.24, wallSpanOut + 0.04, mats.unionLimestone, false);
+          // Mid-wall string course & brass inlay strip
+          addExteriorBox(outerX + xSign * 0.18, 15.85, zSign * wingCenter, 0.38, 0.38, wallSpanOut, mats.unionLimestone, false);
+          addExteriorBox(outerX + xSign * 0.22, 16.12, zSign * wingCenter, 0.28, 0.12, wallSpanOut, mats.agedBrass, false);
         }
-        addExteriorBox(wx, portalH + lintelH * 0.5, 0, wallThick, lintelH, portalHalf * 2, mats.limestone);
+        addExteriorBox(wx, portalH + lintelH * 0.5, 0, wallThick, lintelH, portalHalf * 2, mats.unionLimestone);
+        addExteriorBox(outerX + xSign * 0.22, 15.85, 0, 0.46, 0.42, portalHalf * 2 + 1.8, mats.unionLimestone, false);
+        addExteriorBox(outerX + xSign * 0.26, 16.14, 0, 0.32, 0.14, portalHalf * 2 + 1.8, mats.agedBrass, false);
+        addExteriorBox(outerX + xSign * 0.20, 13.0, 0, 0.38, 2.6, 6.4, mats.romanTravertine, false);
+        addExteriorBox(outerX + xSign * 0.28, 14.55, 0, 0.52, 0.42, 7.2, mats.unionLimestone, false);
+        const sideRosette = new THREE.Mesh(rosetteGeo, mats.agedBrass);
+        sideRosette.rotation.z = Math.PI / 2;
+        sideRosette.position.set(outerX + xSign * 0.42, 13.0, 0);
+        surfaceGroup.add(sideRosette);
 
         for (const wz of [-18.0, -11.2, 11.2, 18.0]) {
           const pane = new THREE.Mesh(new THREE.BoxGeometry(2.08, 12.2, 3.6), mats.windowWarmLit);
@@ -264,13 +347,37 @@ export function createUnionStationGenerator(
           sillT.position.set(wx, 14.95, wz);
           const mullion = new THREE.Mesh(new THREE.BoxGeometry(2.16, 12.2, 0.18), mats.rustedIron);
           mullion.position.set(wx, 8.8, wz);
-          surfaceGroup.add(pane, sillB, sillT, mullion);
+          // Stepped exterior limestone window hood pediment, keystone & sill stone
+          const hood = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.42, 4.5), mats.unionLimestone);
+          hood.position.set(outerX + xSign * 0.22, 15.35, wz);
+          const keystone = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.86, 0.72), mats.romanTravertine);
+          keystone.position.set(outerX + xSign * 0.26, 15.22, wz);
+          const sillStone = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.32, 4.4), mats.unionLimestone);
+          sillStone.position.set(outerX + xSign * 0.20, 2.42, wz);
+          surfaceGroup.add(pane, sillB, sillT, mullion, hood, keystone, sillStone);
+        }
+
+        // Engaged classical limestone wall pilasters along E/W facades
+        for (const pz of [-21.8, -14.6, -7.8, 7.8, 14.6, 21.8]) {
+          addExteriorBox(outerX + xSign * 0.18, 10.6, pz, 0.38, 16.6, 1.15, mats.unionLimestone, false);
+          addExteriorBox(outerX + xSign * 0.24, 2.42, pz, 0.50, 0.56, 1.38, mats.romanTravertine, false);
+          addExteriorBox(outerX + xSign * 0.26, 19.12, pz, 0.54, 0.52, 1.44, mats.agedBrass, false);
+        }
+
+        // Cornice dentils along E/W facades
+        for (let dz = -25.0; dz <= 25.0; dz += 2.0) {
+          const dMesh = new THREE.Mesh(dentilGeo, mats.romanTravertine);
+          dMesh.position.set(outerX + xSign * 0.28, 19.72, dz);
+          surfaceGroup.add(dMesh);
         }
 
         for (const zSign of [-1, 1]) {
           addExteriorBox(xSign * 26.62, portalH * 0.5 + 0.1, zSign * (portalHalf + 0.45), 0.42, portalH + 0.2, 0.9, mats.agedBrass, false);
+          // Paired classical entrance pillars flanking each E/W doorway (inner ±4.35, outer ±6.15)
+          addEntrancePillar(xSign * 27.95, zSign * 4.35);
+          addEntrancePillar(xSign * 27.95, zSign * 6.15);
         }
-        addExteriorBox(xSign * 27.55, portalH + 0.35, 0, 2.4, 0.52, 11.4, mats.verdigrisCopper);
+        addExteriorBox(xSign * 27.55, portalH + 0.35, 0, 2.5, 0.52, 13.8, mats.verdigrisCopper);
         const extSign = new THREE.Mesh(
           new THREE.BoxGeometry(0.32, 1.32, 8.6),
           mats.createUnionSignMaterial('UNION STATION', '1934 · GRAND TERMINAL')
@@ -280,35 +387,62 @@ export function createUnionStationGenerator(
           new THREE.BoxGeometry(0.22, 0.64, 6.6),
           unionRedSideMat
         );
-        redCanopySign.position.set(xSign * 28.82, portalH + 0.35, 0);
+        redCanopySign.position.set(xSign * 28.86, portalH + 0.35, 0);
         surfaceGroup.add(extSign, redCanopySign);
         for (const gz of [-4.85, 4.85]) {
           const stem = new THREE.Mesh(redSideStemGeo, mats.agedBrass);
-          stem.position.set(xSign * 28.55, portalH + 0.74, gz);
+          stem.position.set(xSign * 28.60, portalH + 0.74, gz);
           const globe = new THREE.Mesh(redSideGlobeGeo, redSigMat);
-          globe.position.set(xSign * 28.55, portalH + 0.98, gz);
+          globe.position.set(xSign * 28.60, portalH + 0.98, gz);
           surfaceGroup.add(stem, globe);
         }
         pushLightAnchor(lightAnchors, cx, cz, 0, xSign * 27.4, portalH - 0.3, 0, 0xffd28a, 24, 24, 1.45, rng() * Math.PI * 2, false);
+      }
+
+      // Alternating Rusticated Corner Quoin Blocks climbing all 4 exterior building corners (±26.5, ±26.5)
+      for (const xSign of [-1, 1]) {
+        for (const zSign of [-1, 1]) {
+          for (let qIdx = 0; qIdx < 12; qIdx++) {
+            const qy = 2.8 + qIdx * 1.45;
+            const longX = qIdx % 2 === 0;
+            const qw = longX ? 2.1 : 1.35;
+            const qd = longX ? 1.35 : 2.1;
+            const qx = xSign * (26.68 - qw * 0.5 + 0.14);
+            const qz = zSign * (26.68 - qd * 0.5 + 0.14);
+            addExteriorBox(qx, qy, qz, qw, 1.24, qd, mats.romanTravertine, false);
+          }
+          // Corner crown brass finial block below cornice
+          addExteriorBox(xSign * 26.25, 19.35, zSign * 26.25, 1.45, 0.72, 1.45, mats.agedBrass, false);
+        }
       }
     };
     addFacadeWallSet();
 
     // 3. Stepped Upper Clerestory Drum, Corner Turrets, Verdigris Copper Barrel Roof & Exterior Facade Clocks
     addExteriorBox(0, 20.6, 0, 54.0, 1.2, 54.0, mats.agedBrass); // Heavy Beaux-Arts cornice belt
-    addExteriorBox(0, 22.8, 0, 48.0, 3.4, 48.0, mats.terracotta); // Upper attic frieze
+    addExteriorBox(0, 22.8, 0, 48.0, 3.4, 48.0, mats.unionLimestone); // Upper limestone attic frieze
+    addExteriorBox(0, 24.65, 0, 49.0, 0.42, 49.0, mats.agedBrass, false); // Upper attic coping
     addExteriorBox(0, 26.4, 0, 24.0, 4.2, 45.0, mats.verdigrisCopper); // Stepped nave vault block
     addExteriorBox(0, 29.6, 0, 14.0, 2.8, 42.0, mats.verdigrisCopper); // Ridge monitor skylight housing
     const ridgeGlow = new THREE.Mesh(new THREE.BoxGeometry(14.3, 1.2, 38.0), mats.windowWarmLit);
     ridgeGlow.position.set(0, 29.6, 0);
     surfaceGroup.add(ridgeGlow);
 
+    // Attic frieze pilasters & brass medallions along all 4 upper sides
+    for (const sgn of [-1, 1]) {
+      for (const off of [-16, -8, 0, 8, 16]) {
+        addExteriorBox(off, 22.8, sgn * 24.18, 1.1, 3.2, 0.38, mats.romanTravertine, false);
+        addExteriorBox(sgn * 24.18, 22.8, off, 0.38, 3.2, 1.1, mats.romanTravertine, false);
+      }
+    }
+
     // Side wing copper roofs closing y = 20..24.5 completely
     for (const xSign of [-1, 1]) {
       addExteriorBox(xSign * 17.5, 25.0, 0, 11.5, 1.2, 46.0, mats.verdigrisCopper);
       for (const zSign of [-1, 1]) {
-        // 4 Monumental Corner Pavilions / Turrets with gilded spire finials
-        addExteriorBox(xSign * 23.0, 23.5, zSign * 23.0, 7.6, 7.0, 7.6, mats.limestone);
+        // 4 Monumental Corner Pavilions / Turrets with corner pilasters & gilded spire finials
+        addExteriorBox(xSign * 23.0, 23.5, zSign * 23.0, 7.6, 7.0, 7.6, mats.unionLimestone);
+        addExteriorBox(xSign * 23.0, 27.1, zSign * 23.0, 8.2, 0.42, 8.2, mats.agedBrass, false);
         addExteriorBox(xSign * 23.0, 27.9, zSign * 23.0, 6.2, 1.8, 6.2, mats.verdigrisCopper);
         const finial = new THREE.Mesh(new THREE.ConeGeometry(1.1, 3.4, 8), mats.agedBrass);
         finial.position.set(xSign * 23.0, 30.5, zSign * 23.0);
@@ -364,7 +498,7 @@ export function createUnionStationGenerator(
     };
 
     for (const zSign of [-1, 1]) {
-      addExteriorBox(0, 26.8, zSign * 24.4, 8.8, 5.2, 2.2, mats.limestone);
+      addExteriorBox(0, 26.8, zSign * 24.4, 8.8, 5.2, 2.2, mats.unionLimestone);
       addExteriorBox(0, 29.8, zSign * 24.4, 9.4, 0.9, 2.6, mats.agedBrass);
       buildClockFaceAssembly(
         surfaceGroup,
@@ -400,9 +534,9 @@ export function createUnionStationGenerator(
     placeStreetCrowdAndLetters(
       surfaceGroup,
       [
-        { x: -6.2, z: -28.0, y: 0.14, rotY: 2.95, withLetter: true },
-        { x: 6.4, z: -28.2, y: 0.14, rotY: 3.35, withLetter: false },
-        { x: -27.8, z: 6.5, y: 0.14, rotY: -1.45, withLetter: rng() > 0.5 },
+        { x: -8.2, z: -28.0, y: 0.14, rotY: 2.95, withLetter: true },
+        { x: 8.2, z: -28.2, y: 0.14, rotY: 3.35, withLetter: false },
+        { x: -27.8, z: 8.2, y: 0.14, rotY: -1.45, withLetter: rng() > 0.5 },
       ],
       bx,
       bz,

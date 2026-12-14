@@ -71,6 +71,7 @@ export interface MaterialLibrary {
   shipHullRed: THREE.MeshStandardMaterial;
   shipHullPaints: THREE.MeshStandardMaterial[];
   shipSteelDeck: THREE.MeshStandardMaterial;
+  unionLimestone: THREE.MeshStandardMaterial;
   unionClockFace: THREE.MeshLambertMaterial;
   unionDepartureBoard: THREE.MeshLambertMaterial;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
@@ -2594,6 +2595,35 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  const unionLimeTex = buildRefinedMasonryTextures(
+    {
+      baseRgb: [164, 152, 134],
+      mortarHex: '#3c3730',
+      sootStrength: 0.36,
+      rows: 6,
+      cols: 3,
+      style: 'ashlar',
+      seed: 1934,
+      repeatX: 1,
+      repeatY: 1,
+    },
+    maxAniso
+  );
+  regTex(unionLimeTex.map);
+  regTex(unionLimeTex.bumpMap);
+  regTex(unionLimeTex.roughnessMap);
+
+  const unionLimestone = regMat(
+    new THREE.MeshStandardMaterial({
+      map: unionLimeTex.map,
+      bumpMap: unionLimeTex.bumpMap,
+      bumpScale: 5.2,
+      roughnessMap: unionLimeTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.03,
+    })
+  );
+
   const terracotta = regMat(
     new THREE.MeshStandardMaterial({
       map: terraTex.map,
@@ -4738,6 +4768,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     shipHullRed,
     shipHullPaints,
     shipSteelDeck,
+    unionLimestone,
     unionClockFace,
     unionDepartureBoard,
     setWaterShaderMode,
