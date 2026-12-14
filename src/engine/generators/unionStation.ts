@@ -418,14 +418,46 @@ export function createUnionStationGenerator(
     };
     addFacadeWallSet();
 
-    // 3. Stepped Upper Clerestory Drum, Corner Turrets, Verdigris Copper Barrel Roof & Exterior Facade Clocks
+    // 3. Stepped Upper Clerestory Drum, Corner Turrets, Barrel-Curved Verdigris Copper Roof & Exterior Facade Clocks
     addExteriorBox(0, 20.6, 0, 54.0, 1.2, 54.0, mats.agedBrass); // Heavy Beaux-Arts cornice belt
     addExteriorBox(0, 22.8, 0, 48.0, 3.4, 48.0, mats.unionLimestone); // Upper limestone attic frieze
     addExteriorBox(0, 24.65, 0, 49.0, 0.42, 49.0, mats.agedBrass, false); // Upper attic coping
-    addExteriorBox(0, 26.4, 0, 24.0, 4.2, 45.0, mats.verdigrisCopper); // Stepped nave vault block
-    addExteriorBox(0, 29.6, 0, 14.0, 2.8, 42.0, mats.verdigrisCopper); // Ridge monitor skylight housing
-    const ridgeGlow = new THREE.Mesh(new THREE.BoxGeometry(14.3, 1.2, 38.0), mats.windowWarmLit);
-    ridgeGlow.position.set(0, 29.6, 0);
+
+    // Monumental Barrel-Curved Green Weathered Copper Roof spanning the Grand Gallery Nave (z in [-23.2, +23.2])
+    const extBarrelGeo = new THREE.CylinderGeometry(12.8, 12.8, 46.4, 24, 1, true, -Math.PI / 2, Math.PI);
+    extBarrelGeo.rotateX(-Math.PI / 2);
+    const extBarrelRoof = new THREE.Mesh(extBarrelGeo, mats.verdigrisCopper);
+    extBarrelRoof.scale.set(1, 0.64, 1); // rises 8.19m from y = 24.2 to crown y = 32.39
+    extBarrelRoof.position.set(0, 24.2, 0);
+    extBarrelRoof.castShadow = !isSoftwareGl;
+    extBarrelRoof.receiveShadow = true;
+    surfaceGroup.add(extBarrelRoof);
+    pushStaticBoxCaster(surfaceCasters, cx, cz, 0, 0, 27.6, 0, 24.0, 6.8, 46.0);
+
+    // Arched Copper & Limestone Gable End Tympanums closing North & South ends of the barrel roof
+    const extGableGeo = new THREE.CircleGeometry(12.8, 24, 0, Math.PI);
+    for (const zSign of [-1, 1]) {
+      const gable = new THREE.Mesh(extGableGeo, mats.verdigrisCopper);
+      gable.scale.set(1, 0.64, 1);
+      gable.position.set(0, 24.2, zSign * 23.2);
+      if (zSign < 0) gable.rotation.y = Math.PI;
+      surfaceGroup.add(gable);
+    }
+
+    // Standing-Seam Exterior Arch Ribs hugging the curved copper roof
+    const extRibGeo = new THREE.TorusGeometry(12.88, 0.20, 6, 24, Math.PI);
+    for (const rz of [-21, -15, -9, -3, 3, 9, 15, 21]) {
+      const eRib = new THREE.Mesh(extRibGeo, mats.agedBrass);
+      eRib.scale.set(1, 0.64, 1);
+      eRib.position.set(0, 24.2, rz);
+      surfaceGroup.add(eRib);
+    }
+
+    // Crown Ridge Skylight Monitor & Brass Cresting perched atop the barrel vault
+    addExteriorBox(0, 32.55, 0, 5.2, 1.35, 38.5, mats.verdigrisCopper);
+    addExteriorBox(0, 33.35, 0, 5.8, 0.28, 39.2, mats.agedBrass, false);
+    const ridgeGlow = new THREE.Mesh(new THREE.BoxGeometry(5.36, 0.72, 36.8), mats.windowWarmLit);
+    ridgeGlow.position.set(0, 32.55, 0);
     surfaceGroup.add(ridgeGlow);
 
     // Attic frieze pilasters & brass medallions along all 4 upper sides
@@ -907,22 +939,105 @@ export function createUnionStationGenerator(
       }
     }
 
-    // Coffered ceiling deck + glowing vaulted nave ribs & skylight panels
+    // Side wing coffered ceiling decks (x in ±[10.2..24.5], y = 18.6)
     const sideCeilGeo = applyBoxWorldUVs(new THREE.BoxGeometry(14.5, 0.6, 49.0), 14.5, 0.6, 49.0, 12);
     for (const xSign of [-1, 1]) {
       const sc = new THREE.Mesh(sideCeilGeo, mats.hotelPlasterGilt);
       sc.position.set(xSign * 17.25, NAVE_CEIL_Y + 0.3, 0);
       hotelInteriorGroup.add(sc);
+      // Longitudinal brass entablature beam crowning the nave colonnade at x = ±10.2
+      const entab = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 49.0), mats.agedBrass);
+      entab.position.set(xSign * 10.2, NAVE_CEIL_Y + 0.25, 0);
+      hotelInteriorGroup.add(entab);
     }
-    const vaultRibGeo = new THREE.BoxGeometry(20.6, 0.65, 0.72);
+
+    // Grand Barrel-Curved Green Weathered Copper Gallery Vault (x in [-10.4, +10.4], y = 18.6 .. 25.1, z in [-24.5, +24.5])
+    const buildBarrelArcShell = (
+      rx: number,
+      ry: number,
+      lenZ: number,
+      yBase: number,
+      segs: number,
+      inward: boolean,
+      thetaStart = -Math.PI / 2,
+      thetaEnd = Math.PI / 2
+    ): THREE.BufferGeometry => {
+      const pos: number[] = [];
+      const uv: number[] = [];
+      const z0 = -lenZ * 0.5;
+      const z1 = lenZ * 0.5;
+      const pushTri = (
+        ax: number, ay: number, az: number, au: number, av: number,
+        bx: number, by: number, bz: number, bu: number, bv: number,
+        cx: number, cy: number, cz: number, cu: number, cv: number
+      ) => {
+        pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+        uv.push(au, av, bu, bv, cu, cv);
+      };
+      const arcPerRad = (rx + ry) * 0.5;
+      for (let i = 0; i < segs; i++) {
+        const a0 = THREE.MathUtils.lerp(thetaStart, thetaEnd, i / segs);
+        const a1 = THREE.MathUtils.lerp(thetaStart, thetaEnd, (i + 1) / segs);
+        const x0 = Math.sin(a0) * rx;
+        const y0 = yBase + Math.cos(a0) * ry;
+        const x1 = Math.sin(a1) * rx;
+        const y1 = yBase + Math.cos(a1) * ry;
+        const v0 = (a0 * arcPerRad) / 10;
+        const v1 = (a1 * arcPerRad) / 10;
+        const u0 = z0 / 10;
+        const u1 = z1 / 10;
+        if (inward) {
+          pushTri(x0, y0, z0, u0, v0, x1, y1, z0, u0, v1, x1, y1, z1, u1, v1);
+          pushTri(x0, y0, z0, u0, v0, x1, y1, z1, u1, v1, x0, y0, z1, u1, v0);
+        } else {
+          pushTri(x0, y0, z0, u0, v0, x1, y1, z1, u1, v1, x1, y1, z0, u0, v1);
+          pushTri(x0, y0, z0, u0, v0, x0, y0, z1, u1, v0, x1, y1, z1, u1, v1);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const innerCopperVault = new THREE.Mesh(
+      buildBarrelArcShell(10.4, 6.45, 49.0, NAVE_CEIL_Y, 24, true),
+      mats.verdigrisCopper
+    );
+    hotelInteriorGroup.add(innerCopperVault);
+
+    // Curved Crown Skylight Strip & Longitudinal Brass Purlins hugging the copper vault apex
+    const innerSkylight = new THREE.Mesh(
+      buildBarrelArcShell(10.22, 6.28, 42.0, NAVE_CEIL_Y, 8, true, -0.34, 0.34),
+      mats.windowWarmLit
+    );
+    hotelInteriorGroup.add(innerSkylight);
+    for (const pAng of [-0.95, -0.35, 0.35, 0.95]) {
+      const purlin = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 48.6), mats.agedBrass);
+      purlin.position.set(Math.sin(pAng) * 10.22, NAVE_CEIL_Y + Math.cos(pAng) * 6.28, 0);
+      purlin.rotation.z = -pAng;
+      hotelInteriorGroup.add(purlin);
+    }
+
+    // 7 Curved Transverse Brass Arch Ribs spanning the copper barrel vault
+    const archRibGeo = new THREE.TorusGeometry(10.2, 0.26, 8, 24, Math.PI);
     for (const rz of [-18, -12, -6, 0, 6, 12, 18]) {
-      const rib = new THREE.Mesh(vaultRibGeo, mats.agedBrass);
-      rib.position.set(0, 21.8, rz);
+      const rib = new THREE.Mesh(archRibGeo, mats.agedBrass);
+      rib.scale.set(1, 6.26 / 10.2, 1);
+      rib.position.set(0, NAVE_CEIL_Y, rz);
       hotelInteriorGroup.add(rib);
     }
-    const skylight = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.35, 42.0), mats.windowWarmLit);
-    skylight.position.set(0, 22.8, 0);
-    hotelInteriorGroup.add(skylight);
+
+    // Arched North & South Interior Lunette End Walls closing the barrel vault at z = ±24.42
+    const lunetteGeo = new THREE.CircleGeometry(10.45, 24, 0, Math.PI);
+    for (const zSign of [-1, 1]) {
+      const lunette = new THREE.Mesh(lunetteGeo, mats.limestone);
+      lunette.scale.set(1, 6.5 / 10.45, 1);
+      lunette.position.set(0, NAVE_CEIL_Y, zSign * 24.42);
+      if (zSign > 0) lunette.rotation.y = Math.PI;
+      hotelInteriorGroup.add(lunette);
+    }
 
     // 6 Grand Brass & Crystal Chandeliers
     const chandSpots: Array<[number, number]> = [
