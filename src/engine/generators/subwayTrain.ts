@@ -29,6 +29,7 @@ import {
   MonoTrackPoint,
   RED_LOOP_CENTER_X,
   RED_LOOP_CENTER_Z,
+  RED_LOOP_LEN,
   RED_UNION_Q,
   evalMonoTrackPoint,
   evalRedTrackPoint,
@@ -156,16 +157,73 @@ const NORTH_TRACK_PHASE_OFFSET = 2.0;
 const SOUTH_TRACK_PHASE_OFFSET = 14.5;
 const STATION_SPACING = 140.0;
 
+export interface LoopSpeedProfile {
+  unionQ: number;
+  qGate: number;
+  vNormal: number;
+  vLoop: number;
+  dRamp: number;
+  dCruise: number;
+  dStation: number;
+  tLoop: number;
+  tRamp: number;
+  tCruise: number;
+  tStation: number;
+  moveHalf: number;
+  dwellHalf: number;
+  halfTime: number;
+}
+
+function createLoopSpeedProfile(cfg: {
+  unionQ: number;
+  qGate: number;
+  vNormal: number;
+  dRamp: number;
+  dStation: number;
+  dwellHalf: number;
+}): LoopSpeedProfile {
+  const vLoop = 0.5 * cfg.vNormal;
+  const dCruise = Math.max(0, cfg.unionQ - cfg.qGate - cfg.dRamp - cfg.dStation);
+  const tLoop = cfg.qGate / vLoop;
+  const tRamp = cfg.dRamp / (0.75 * cfg.vNormal);
+  const tCruise = dCruise / cfg.vNormal;
+  const tStation = cfg.dStation / (0.5 * cfg.vNormal);
+  const moveHalf = tLoop + tRamp + tCruise + tStation;
+  return {
+    unionQ: cfg.unionQ,
+    qGate: cfg.qGate,
+    vNormal: cfg.vNormal,
+    vLoop,
+    dRamp: cfg.dRamp,
+    dCruise,
+    dStation: cfg.dStation,
+    tLoop,
+    tRamp,
+    tCruise,
+    tStation,
+    moveHalf,
+    dwellHalf: cfg.dwellHalf,
+    halfTime: moveHalf + cfg.dwellHalf,
+  };
+}
+
 // 45° Diagonal Red Line Schedule Constants + Harbourfront Loop Turnaround
 const DIAG_HALF_SPAN = DIAG_STATION_SPACING * 0.5; // 98.99495m
 const DIAG_RUN_DUR = 25.0;
 const DIAG_DELAY_SEC = 13.0;
 const DIAG_HEADWAY = DIAG_RUN_DUR + DIAG_DELAY_SEC; // 38.0s
 const RED_PHASE_OFFSET = 4.0;
-const RED_LOOP_HALF_TIME = 19.0;
 const RED_DWELL_HALF = 0.16 * DIAG_RUN_DUR; // 4.0s
-const RED_LOOP_ACCEL_TIME = 6.0;
 const RED_MAX_SPEED = (2.0 * DIAG_HALF_SPAN) / (0.34 * DIAG_RUN_DUR);
+export const RED_LOOP_PROFILE = createLoopSpeedProfile({
+  unionQ: RED_UNION_Q,
+  qGate: RED_LOOP_LEN * 0.5 + 6.0,
+  vNormal: 15.0,
+  dRamp: 26.0,
+  dStation: 26.0,
+  dwellHalf: RED_DWELL_HALF,
+});
+export const RED_LOOP_HALF_TIME = RED_LOOP_PROFILE.halfTime;
 const DIAG_FWD_X = Math.SQRT1_2;
 const DIAG_FWD_Z = Math.SQRT1_2;
 const DIAG_SIDE_X = -Math.SQRT1_2;
@@ -177,14 +235,69 @@ const MONO_RUN_DUR = 36.0;
 const MONO_DELAY_SEC = 12.0;
 const MONO_HEADWAY = MONO_RUN_DUR + MONO_DELAY_SEC; // 48.0s
 const MONO_PHASE_OFFSET = 14.0;
-const MONO_LOOP_HALF_TIME = 28.0;
 const MONO_DWELL_HALF = 0.16 * MONO_RUN_DUR; // 5.76s
-const MONO_LOOP_ACCEL_TIME = 10.0;
 const MONO_MAX_SPEED = (2.0 * MONO_HALF_SPAN) / (0.34 * MONO_RUN_DUR); // 32.3513 m/s
+export const MONO_LOOP_PROFILE = createLoopSpeedProfile({
+  unionQ: MONO_UNION_Q,
+  qGate: MONO_LOOP_LEN * 0.5 + 16.0,
+  vNormal: 22.0,
+  dRamp: 58.0,
+  dStation: 58.0,
+  dwellHalf: MONO_DWELL_HALF,
+});
+export const MONO_LOOP_HALF_TIME = MONO_LOOP_PROFILE.halfTime;
 const MONO_FWD_X = Math.SQRT1_2;
 const MONO_FWD_Z = -Math.SQRT1_2;
 const MONO_SIDE_X = Math.SQRT1_2;
 const MONO_SIDE_Z = Math.SQRT1_2;
+
+const _loopMotionScratch = { q: 0, speedNorm: 0 };
+
+function evalLoopMotion(
+  profile: LoopSpeedProfile,
+  t: number,
+  maxSpeed: number,
+  out = _loopMotionScratch
+): { q: number; speedNorm: number } {
+  const absT = Math.abs(t);
+  const sSign = t >= 0 ? 1 : -1;
+  let q: number;
+  let v: number;
+
+  if (absT <= profile.tLoop) {
+    q = t * profile.vLoop;
+    v = profile.vLoop;
+  } else if (absT <= profile.tLoop + profile.tRamp) {
+    const u = (absT - profile.tLoop) / profile.tRamp;
+    const u2 = u * u;
+    const rampVal = u2 * u * (10 + u * (-15 + 6 * u));
+    const rampInt = u2 * u2 * (2.5 + u * (-3 + u));
+    q =
+      sSign *
+      (profile.qGate +
+        (profile.vLoop * u + (profile.vNormal - profile.vLoop) * rampInt) * profile.tRamp);
+    v = profile.vLoop + (profile.vNormal - profile.vLoop) * rampVal;
+  } else if (absT <= profile.tLoop + profile.tRamp + profile.tCruise) {
+    q =
+      sSign *
+      (profile.qGate +
+        profile.dRamp +
+        (absT - profile.tLoop - profile.tRamp) * profile.vNormal);
+    v = profile.vNormal;
+  } else if (absT < profile.moveHalf) {
+    const rem = profile.moveHalf - absT;
+    const decel = profile.vNormal / profile.tStation;
+    q = sSign * (profile.unionQ - 0.5 * decel * rem * rem);
+    v = decel * rem;
+  } else {
+    q = sSign * profile.unionQ;
+    v = 0;
+  }
+
+  out.q = q;
+  out.speedNorm = v / maxSpeed;
+  return out;
+}
 
 interface TrainDoorSet {
   nearDoorInst: THREE.InstancedMesh;
@@ -778,23 +891,10 @@ export function evalDiagTrainById(
     doorOpen = res.doorOpen;
     shudder = evalTrainBrakeShudder(uFwd, 0.34, DIAG_RUN_DUR, phaseSeed);
   } else {
-    const moveHalf = RED_LOOP_HALF_TIME - RED_DWELL_HALF;
-    const tCruise = moveHalf - RED_LOOP_ACCEL_TIME;
-    const vLoop = RED_UNION_Q / (moveHalf - 0.5 * RED_LOOP_ACCEL_TIME);
-    const absT = Math.abs(t);
-    const sSign = t >= 0 ? 1 : -1;
-
-    if (absT <= tCruise) {
-      q = t * vLoop;
-      speedNorm = vLoop / RED_MAX_SPEED;
-    } else if (absT < moveHalf) {
-      const rem = moveHalf - absT;
-      const decel = vLoop / RED_LOOP_ACCEL_TIME;
-      q = sSign * (RED_UNION_Q - 0.5 * decel * rem * rem);
-      speedNorm = (vLoop * (rem / RED_LOOP_ACCEL_TIME)) / RED_MAX_SPEED;
-    } else {
-      q = sSign * RED_UNION_Q;
-      speedNorm = 0;
+    const loopRes = evalLoopMotion(RED_LOOP_PROFILE, t, RED_MAX_SPEED);
+    q = loopRes.q;
+    speedNorm = loopRes.speedNorm;
+    if (Math.abs(t) >= RED_LOOP_PROFILE.moveHalf) {
       const uDoor =
         t < 0
           ? 0.5 + (t + RED_LOOP_HALF_TIME) / DIAG_RUN_DUR
@@ -802,7 +902,7 @@ export function evalDiagTrainById(
       doorOpen = evalDoorWithBounce(uDoor, 0.355, 0.393, 0.016, 0.594, 0.640, 0.016);
     }
 
-    const uShud = (t - moveHalf) / DIAG_RUN_DUR + 0.34;
+    const uShud = (t - RED_LOOP_PROFILE.moveHalf) / DIAG_RUN_DUR + 0.34;
     shudder = evalTrainBrakeShudder(uShud, 0.34, DIAG_RUN_DUR, phaseSeed);
   }
 
@@ -915,23 +1015,10 @@ export function evalMonoTrainById(
     doorOpen = res.doorOpen;
     shudder = evalTrainBrakeShudder(uFwd, 0.34, MONO_RUN_DUR, phaseSeed);
   } else {
-    const moveHalf = MONO_LOOP_HALF_TIME - MONO_DWELL_HALF;
-    const tCruise = moveHalf - MONO_LOOP_ACCEL_TIME;
-    const vLoop = MONO_UNION_Q / (moveHalf - 0.5 * MONO_LOOP_ACCEL_TIME);
-    const absT = Math.abs(t);
-    const sSign = t >= 0 ? 1 : -1;
-
-    if (absT <= tCruise) {
-      q = t * vLoop;
-      speedNorm = vLoop / MONO_MAX_SPEED;
-    } else if (absT < moveHalf) {
-      const rem = moveHalf - absT;
-      const decel = vLoop / MONO_LOOP_ACCEL_TIME;
-      q = sSign * (MONO_UNION_Q - 0.5 * decel * rem * rem);
-      speedNorm = (vLoop * (rem / MONO_LOOP_ACCEL_TIME)) / MONO_MAX_SPEED;
-    } else {
-      q = sSign * MONO_UNION_Q;
-      speedNorm = 0;
+    const loopRes = evalLoopMotion(MONO_LOOP_PROFILE, t, MONO_MAX_SPEED);
+    q = loopRes.q;
+    speedNorm = loopRes.speedNorm;
+    if (Math.abs(t) >= MONO_LOOP_PROFILE.moveHalf) {
       const uDoor =
         t < 0
           ? 0.5 + (t + MONO_LOOP_HALF_TIME) / MONO_RUN_DUR
@@ -939,7 +1026,7 @@ export function evalMonoTrainById(
       doorOpen = evalDoorWithBounce(uDoor, 0.355, 0.393, 0.016, 0.594, 0.640, 0.016);
     }
 
-    const uShud = (t - moveHalf) / MONO_RUN_DUR + 0.34;
+    const uShud = (t - MONO_LOOP_PROFILE.moveHalf) / MONO_RUN_DUR + 0.34;
     shudder = evalTrainBrakeShudder(uShud, 0.34, MONO_RUN_DUR, phaseSeed);
   }
 
