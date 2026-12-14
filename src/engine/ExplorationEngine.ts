@@ -2519,7 +2519,7 @@ export class ExplorationEngine {
             : 0.18
           : 1;
       const minIntensity =
-        a.isUnderground && a.hasConeShadow && this.ridingTrain
+        a.isUnderground && a.hasConeShadow
           ? 0.25
           : a.hotelKey === 'titanic_interior' && a.hasConeShadow
             ? Math.min(0.4, a.baseIntensity * 0.45)

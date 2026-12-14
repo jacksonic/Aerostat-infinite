@@ -1876,39 +1876,39 @@ export function createUnionSubwayVaultGenerator(
 
     // Light Anchors: Vault Crown Chandeliers, Green Platforms, Terraces, Skybridge/Promenade & Red Line Island
     for (const rz of [-18.8, -6.4, 6.4, 18.8]) {
-      pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, -1.35, rz, 0xffd28a, 34, 34, 1.35, rng() * 6.28, true, undefined, true);
+      pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, -1.35, rz, 0xffd28a, 11.3, 34, 1.35, rng() * 6.28, true, undefined, true);
     }
-    for (const [lx, ly, lz, dist, hasCone] of [
-      [-18.0, -3.4, -20.8, 22, false], // NW Terrace
-      [18.0, -3.4, -20.8, 22, false],  // NE Terrace
-      [-21.0, -2.14, -29.0, 18, false],// North Belvedere Corridor
-      [5.4, -2.14, 29.8, 18, false],   // South Entry Corridor
-      [-14.0, -3.0, 2.2, 22, true],    // Green North W
-      [12.0, -3.0, 2.2, 22, true],     // Green North E
-      [-14.0, -3.0, 17.5, 22, true],   // Green South W
-      [12.0, -3.0, 17.5, 22, true],    // Green South E
-      [-21.4, -8.2, 8.2, 18, false],   // West Under-Viaduct Promenade
-      [16.0, -10.4, -16.0, 22, false], // NE Tiered Garden Basin
-      [-16.0, -10.4, 16.0, 22, false], // SW Tiered Garden Basin
-    ] as Array<[number, number, number, number, boolean]>) {
-      pushLightAnchor(lightAnchors, cx, cz, rotSteps, lx, ly, lz, 0xffca7a, 18, dist, 1.45, rng() * 6.28, true, undefined, hasCone);
+    for (const [lx, ly, lz, dist, baseInt, hasCone] of [
+      [-18.0, -3.4, -20.8, 22, 18, false], // NW Terrace
+      [18.0, -3.4, -20.8, 22, 18, false],  // NE Terrace
+      [-21.0, -2.14, -29.0, 18, 18, false],// North Belvedere Corridor
+      [5.4, -2.14, 29.8, 18, 18, false],   // South Entry Corridor
+      [-14.0, -3.0, 2.2, 22, 6.0, true],   // Green North W
+      [12.0, -3.0, 2.2, 22, 6.0, true],    // Green North E
+      [-14.0, -3.0, 17.5, 22, 6.0, true],  // Green South W
+      [12.0, -3.0, 17.5, 22, 6.0, true],   // Green South E
+      [-21.4, -8.2, 8.2, 18, 18, false],   // West Under-Viaduct Promenade
+      [16.0, -10.4, -16.0, 22, 18, false], // NE Tiered Garden Basin
+      [-16.0, -10.4, 16.0, 22, 18, false], // SW Tiered Garden Basin
+    ] as Array<[number, number, number, number, number, boolean]>) {
+      pushLightAnchor(lightAnchors, cx, cz, rotSteps, lx, ly, lz, 0xffca7a, baseInt, dist, 1.45, rng() * 6.28, true, undefined, hasCone);
     }
 
     // 45° Red Line Island & Mid-Vault Skybridge Light Anchors
-    for (const [lu, ly, lv, hasCone] of [
-      [-17.2, -5.8, 0, false],  // Upper 45° stair
-      [-11.2, -8.3, 0, true],   // Mid-Vault Hub
-      [-11.2, -8.3, 8.0, false],// Skybridge
-      [-22.0, -12.6, 0, true],  // Red NW Island
-      [-2.0, -12.8, 0, true],   // Red Stair Foot
-      [11.0, -12.6, 0, true],   // Red Central Artifact Plaza
-      [21.0, -12.6, 0, false],  // Red SE Island
-    ] as Array<[number, number, number, boolean]>) {
+    for (const [lu, ly, lv, baseInt, hasCone] of [
+      [-17.2, -5.8, 0, 20, false],  // Upper 45° stair
+      [-11.2, -8.3, 0, 20, true],   // Mid-Vault Hub
+      [-11.2, -8.3, 8.0, 20, false],// Skybridge
+      [-22.0, -12.6, 0, 6.7, true], // Red NW Island
+      [-2.0, -12.8, 0, 6.7, true],  // Red Stair Foot
+      [11.0, -12.6, 0, 6.7, true],  // Red Central Artifact Plaza
+      [21.0, -12.6, 0, 6.7, false], // Red SE Island
+    ] as Array<[number, number, number, number, boolean]>) {
       const [wx, wz] = localRotatedToWorldXZ(lu, lv, cx, cz, DIAG_ROT_Y);
       lightAnchors.push({
         worldPos: new THREE.Vector3(wx, ly, wz),
         color: 0xffcb7e,
-        baseIntensity: 20,
+        baseIntensity: baseInt,
         distance: 24,
         decay: 1.4,
         phase: rng() * Math.PI * 2,
@@ -1982,7 +1982,7 @@ export function createUnionSubwayVaultGenerator(
     // 3 Vault Crown Downlights (cast Green Viaduct girder shadows down onto Red Island!)
     for (const rz of [-12.8, 0.0, 12.8]) {
       undergroundLights.push(
-        makeVaultCone(`crown_${rz}`, 0, -1.1, rz, 0, -1, 0, 0.55, 1.25, 22.0, 0xffd28a, 0.52)
+        makeVaultCone(`crown_${rz}`, 0, -1.1, rz, 0, -1, 0, 0.55, 1.25, 22.0, 0xffd28a, 0.17)
       );
     }
     // 4 Elevated Green Line Platform Overhead Spotlights (cast bench, planter & balustrade shadows)
@@ -1993,7 +1993,7 @@ export function createUnionSubwayVaultGenerator(
       ['gse', 12.0, 17.5],
     ] as Array<[string, number, number]>) {
       undergroundLights.push(
-        makeVaultCone(tag, gx, -2.85, gz, 0, -1, 0, 0.55, 1.24, 17.5, 0xffca7a, 0.54)
+        makeVaultCone(tag, gx, -2.85, gz, 0, -1, 0, 0.55, 1.24, 17.5, 0xffca7a, 0.18)
       );
     }
     // 2 Red Plaza Spotlights
@@ -2011,7 +2011,7 @@ export function createUnionSubwayVaultGenerator(
         sinOuter: Math.sin(1.18),
         range: 14.0,
         color: 0xffcb84,
-        intensity: 0.52,
+        intensity: 0.17,
         isUnderground: true,
       };
       cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(

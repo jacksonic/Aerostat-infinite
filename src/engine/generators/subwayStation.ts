@@ -2879,7 +2879,7 @@ export function createSubwayStationGenerator(
           -1.85,
           lz,
           0xffcb82,
-          22,
+          7.3,
           22,
           1.45,
           rng() * Math.PI * 2,
@@ -3065,7 +3065,7 @@ export function createSubwayStationGenerator(
           1.24,
           17.5,
           0xffcb82,
-          0.56
+          0.19
         ),
         makeUgCone(
           `splat_${i}`,
@@ -3079,7 +3079,7 @@ export function createSubwayStationGenerator(
           1.24,
           17.5,
           0xffcb82,
-          0.56
+          0.19
         )
       );
     }
@@ -3385,7 +3385,7 @@ export function createSubwayStationGenerator(
       pushDiagLightAnchor(-7.8, -6.9, 0, 0xffc978, 16, 17, 1.45);
       for (let i = 0; i < DIAG_PLAT_LIGHTS_U.length; i++) {
         for (const lv of [-1.8, 1.8]) {
-          pushDiagLightAnchor(DIAG_PLAT_LIGHTS_U[i], -12.05, lv, 0xffca82, 23, 24, 1.4, true);
+          pushDiagLightAnchor(DIAG_PLAT_LIGHTS_U[i], -12.05, lv, 0xffca82, 7.7, 24, 1.4, true);
         }
       }
       for (const endSign of [-1, 1]) {
@@ -3511,7 +3511,7 @@ export function createSubwayStationGenerator(
       for (let i = 0; i < DIAG_PLAT_LIGHTS_U.length; i++) {
         const spotU = DIAG_PLAT_LIGHTS_U[i];
         undergroundLights.push(
-          makeDiagCone(`spot_${i}`, spotU, -11.95, 0, 0, -1, 0, 0.52, 1.24, 16.5, 0xffca82, 0.52)
+          makeDiagCone(`spot_${i}`, spotU, -11.95, 0, 0, -1, 0, 0.52, 1.24, 16.5, 0xffca82, 0.17)
         );
       }
       undergroundLights.push(

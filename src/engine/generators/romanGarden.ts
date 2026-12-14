@@ -1206,7 +1206,7 @@ export function createRomanGardenGenerator(
               GARDEN_FLOOR_Y + 3.65,
               pf.lampZ,
               0xffcb7e,
-              15,
+              5.0,
               22,
               1.45,
               rng() * Math.PI * 2,
@@ -2319,7 +2319,7 @@ export function createRomanGardenGenerator(
           sinOuter: sinOuterG,
           range: 15.0,
           color: 0xffcb7e,
-          intensity: 0.48,
+          intensity: 0.16,
           isUnderground: true,
         };
         cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
