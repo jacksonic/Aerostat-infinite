@@ -44,6 +44,9 @@ export interface RideableTrainState {
   speedNorm: number;
   rollRad: number;
   lateralOffset: number;
+  shudderAlong: number;
+  shudderY: number;
+  shudderPitchRad: number;
 }
 
 export interface SubwayTrainWind {
@@ -272,6 +275,39 @@ function getLineSeedPhase(lineZ: number): number {
   return Math.abs(lineZ * 0.07) % 11;
 }
 
+function evalDoorWithBounce(
+  u: number,
+  openStart: number,
+  openEnd: number,
+  openBounceDur: number,
+  closeStart: number,
+  closeEnd: number,
+  closeBounceDur: number
+): number {
+  if (u < openStart) return 0;
+  if (u < openEnd) {
+    const t = (u - openStart) / (openEnd - openStart);
+    return t * t * (3 - 2 * t);
+  }
+  const openBounceEnd = openEnd + openBounceDur;
+  if (u < openBounceEnd) {
+    const b = (u - openEnd) / openBounceDur;
+    const rebound = 0.105 * Math.abs(Math.sin(b * Math.PI * 2.0)) * Math.exp(-b * 2.4) * (1 - b);
+    return 1 - rebound;
+  }
+  if (u <= closeStart) return 1;
+  if (u < closeEnd) {
+    const t = 1 - (u - closeStart) / (closeEnd - closeStart);
+    return t * t * (3 - 2 * t);
+  }
+  const closeBounceEnd = closeEnd + closeBounceDur;
+  if (u < closeBounceEnd) {
+    const b = (u - closeEnd) / closeBounceDur;
+    return 0.105 * Math.abs(Math.sin(b * Math.PI * 2.0)) * Math.exp(-b * 2.4) * (1 - b);
+  }
+  return 0;
+}
+
 function evalScheduleAtPhase(
   u: number,
   halfSpan: number
@@ -288,15 +324,7 @@ function evalScheduleAtPhase(
   } else if (u <= 0.66) {
     s = 0;
     speedNorm = 0;
-    if (u >= 0.355 && u < 0.395) {
-      const t = (u - 0.355) / 0.04;
-      doorOpen = t * t * (3 - 2 * t);
-    } else if (u >= 0.395 && u <= 0.595) {
-      doorOpen = 1;
-    } else if (u > 0.595 && u <= 0.645) {
-      const t = 1 - (u - 0.595) / 0.05;
-      doorOpen = t * t * (3 - 2 * t);
-    }
+    doorOpen = evalDoorWithBounce(u, 0.355, 0.393, 0.016, 0.594, 0.640, 0.016);
   } else {
     const p = (u - 0.66) / 0.34;
     s = halfSpan * (p * p);
@@ -319,15 +347,7 @@ function evalLocalSAndSpeed(u: number): { s: number; speedNorm: number; doorOpen
   } else if (u <= 0.68) {
     s = 0;
     speedNorm = 0;
-    if (u >= 0.335 && u < 0.38) {
-      const t = (u - 0.335) / 0.045;
-      doorOpen = t * t * (3 - 2 * t);
-    } else if (u >= 0.38 && u <= 0.61) {
-      doorOpen = 1;
-    } else if (u > 0.61 && u <= 0.66) {
-      const t = 1 - (u - 0.61) / 0.05;
-      doorOpen = t * t * (3 - 2 * t);
-    }
+    doorOpen = evalDoorWithBounce(u, 0.335, 0.378, 0.018, 0.608, 0.658, 0.018);
   } else {
     const p = (u - 0.68) / 0.32;
     s = 70 * (p * p);
@@ -340,6 +360,8 @@ function evalLocalSAndSpeed(u: number): { s: number; speedNorm: number; doorOpen
 const MAX_TRAIN_ROCK_ROLL_RAD = THREE.MathUtils.degToRad(2.0);
 // 0.05m half-amplitude => 0.10m total horizontal side-to-side travel
 const MAX_TRAIN_ROCK_LATERAL_HALF = 0.05;
+const MAX_BRAKE_PITCH_RAD = THREE.MathUtils.degToRad(0.24);
+const MAX_BRAKE_ROLL_RAD = THREE.MathUtils.degToRad(0.28);
 
 function getTrainRockPhaseSeed(
   lineType: 'ew' | 'diag',
@@ -350,27 +372,84 @@ function getTrainRockPhaseSeed(
   return trainId * 1.73 + track * 2.41 + (lineType === 'diag' ? 5.19 : lineZ * 0.037);
 }
 
+const _shudderScratch = { along: 0, y: 0, rollRad: 0, pitchRad: 0 };
+
+function evalTrainBrakeShudder(
+  u: number,
+  stopU: number,
+  runDur: number,
+  phaseSeed: number,
+  out = _shudderScratch
+): { along: number; y: number; rollRad: number; pitchRad: number } {
+  const dtFromStop = (u - stopU) * runDur; // negative while braking in, positive right after stopping
+  if (dtFromStop < -1.35 || dtFromStop > 0.58) {
+    out.along = 0;
+    out.y = 0;
+    out.rollRad = 0;
+    out.pitchRad = 0;
+    return out;
+  }
+
+  if (dtFromStop < 0) {
+    // Stick-slip cast-iron brake chatter during final 1.35s before full lockup
+    const timeToStop = -dtFromStop;
+    const progress = 1 - timeToStop / 1.35; // 0 -> 1
+    const env = progress * progress * (1 - 0.15 * progress);
+    const slipWave =
+      0.62 * Math.sin(timeToStop * 27.0 + phaseSeed) +
+      0.38 * Math.sin(timeToStop * 43.0 + phaseSeed * 1.9);
+    const buzzWave =
+      0.65 * Math.sin(timeToStop * 37.0 + phaseSeed * 0.7) +
+      0.35 * Math.cos(timeToStop * 53.0 + phaseSeed * 1.3);
+    out.along = slipWave * env * 0.028;
+    out.y = buzzWave * env * 0.0085;
+    out.rollRad = slipWave * env * MAX_BRAKE_ROLL_RAD * 0.75;
+    out.pitchRad = (0.35 + 0.35 * slipWave) * env * MAX_BRAKE_PITCH_RAD * 0.6;
+    return out;
+  }
+
+  // Final brake lockup grab & coupler recoil settle over ~0.55s
+  const t = dtFromStop;
+  const decay = Math.exp(-t * 6.8);
+  const fadeEnd = THREE.MathUtils.smoothstep(0.58 - t, 0, 0.1);
+  const env = decay * fadeEnd;
+  out.along = 0.044 * Math.sin(t * 17.5) * env;
+  out.y = -0.011 * Math.sin(t * 23.0) * env;
+  out.rollRad = Math.sin(t * 19.5 + phaseSeed) * env * MAX_BRAKE_ROLL_RAD;
+  out.pitchRad = Math.sin(t * 13.0) * Math.exp(-t * 6.0) * fadeEnd * MAX_BRAKE_PITCH_RAD;
+  return out;
+}
+
 const _rockScratch = { rollRad: 0, lateralOffset: 0 };
 
 function evalTrainRocking(
   elapsed: number,
   speedNorm: number,
   phaseSeed: number,
+  brakeRollRad = 0,
   out = _rockScratch
 ): { rollRad: number; lateralOffset: number } {
-  if (speedNorm <= 0.001) {
+  if (speedNorm <= 0.001 && Math.abs(brakeRollRad) <= 1e-6) {
     out.rollRad = 0;
     out.lateralOffset = 0;
     return out;
   }
-  const amp = Math.min(1, Math.pow(THREE.MathUtils.clamp(speedNorm, 0, 1), 0.75));
+  const amp =
+    speedNorm <= 0.001
+      ? 0
+      : Math.min(1, Math.pow(THREE.MathUtils.clamp(speedNorm, 0, 1), 0.75));
   const rollWave =
     0.7 * Math.sin(elapsed * 2.15 + phaseSeed) +
     0.3 * Math.sin(elapsed * 3.65 + phaseSeed * 1.7);
   const swayWave =
     0.72 * Math.sin(elapsed * 1.65 + phaseSeed + 0.8) +
     0.28 * Math.sin(elapsed * 2.95 + phaseSeed * 1.3);
-  out.rollRad = THREE.MathUtils.clamp(rollWave, -1, 1) * amp * MAX_TRAIN_ROCK_ROLL_RAD;
+  const baseRoll = THREE.MathUtils.clamp(rollWave, -1, 1) * amp * MAX_TRAIN_ROCK_ROLL_RAD;
+  out.rollRad = THREE.MathUtils.clamp(
+    baseRoll + brakeRollRad,
+    -MAX_TRAIN_ROCK_ROLL_RAD,
+    MAX_TRAIN_ROCK_ROLL_RAD
+  );
   out.lateralOffset =
     THREE.MathUtils.clamp(swayWave, -1, 1) * amp * MAX_TRAIN_ROCK_LATERAL_HALF;
   return out;
@@ -423,6 +502,9 @@ function createEmptyTrainState(): RideableTrainState {
     speedNorm: 0,
     rollRad: 0,
     lateralOffset: 0,
+    shudderAlong: 0,
+    shudderY: 0,
+    shudderPitchRad: 0,
   };
 }
 
@@ -441,11 +523,9 @@ export function evalLocalTrainById(
   const g = Math.floor(tOrigin / LOCAL_RUN_DUR);
   const u = (tOrigin - g * LOCAL_RUN_DUR) / LOCAL_RUN_DUR;
   const { s, speedNorm, doorOpen } = evalLocalSAndSpeed(u);
-  const rock = evalTrainRocking(
-    elapsed,
-    speedNorm,
-    getTrainRockPhaseSeed('ew', lineZ, track, trainId)
-  );
+  const phaseSeed = getTrainRockPhaseSeed('ew', lineZ, track, trainId);
+  const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
+  const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
 
   out.lineType = 'ew';
   out.lineZ = lineZ;
@@ -464,6 +544,9 @@ export function evalLocalTrainById(
   out.speedNorm = speedNorm;
   out.rollRad = rock.rollRad;
   out.lateralOffset = rock.lateralOffset;
+  out.shudderAlong = shudder.along;
+  out.shudderY = shudder.y;
+  out.shudderPitchRad = shudder.pitchRad;
   return out;
 }
 
@@ -479,11 +562,9 @@ export function evalDiagTrainById(
   const g = Math.floor(tOrigin / DIAG_RUN_DUR);
   const u = (tOrigin - g * DIAG_RUN_DUR) / DIAG_RUN_DUR;
   const { s, speedNorm, doorOpen } = evalScheduleAtPhase(u, DIAG_HALF_SPAN);
-  const rock = evalTrainRocking(
-    elapsed,
-    speedNorm,
-    getTrainRockPhaseSeed('diag', 0, track, trainId)
-  );
+  const phaseSeed = getTrainRockPhaseSeed('diag', 0, track, trainId);
+  const shudder = evalTrainBrakeShudder(u, 0.34, DIAG_RUN_DUR, phaseSeed);
+  const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
 
   const worldU = (g * DIAG_STATION_SPACING + s) * dirSign;
   const worldV = track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V;
@@ -505,6 +586,9 @@ export function evalDiagTrainById(
   out.speedNorm = speedNorm;
   out.rollRad = rock.rollRad;
   out.lateralOffset = rock.lateralOffset;
+  out.shudderAlong = shudder.along;
+  out.shudderY = shudder.y;
+  out.shudderPitchRad = shudder.pitchRad;
   return out;
 }
 
@@ -1508,7 +1592,7 @@ function updateSlotDoors(
   platformOnPlusZ: boolean
 ): void {
   if (
-    Math.abs(slot.lastDoorOpen - doorOpen) < 0.002 &&
+    Math.abs(slot.lastDoorOpen - doorOpen) < 0.0005 &&
     slot.lastPlatformOnPlusZ === platformOnPlusZ
   ) {
     return;
@@ -1718,16 +1802,14 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
 
         const u = cyclePos / LOCAL_RUN_DUR;
         const evalRes = evalLocalSAndSpeed(u);
-        const worldS = evalRes.s * dirSign;
-        const rock = evalTrainRocking(
-          elapsed,
-          evalRes.speedNorm,
-          getTrainRockPhaseSeed('ew', st.worldZ, track as 0 | 1, trainId)
-        );
+        const phaseSeed = getTrainRockPhaseSeed('ew', st.worldZ, track as 0 | 1, trainId);
+        const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
+        const worldS = (evalRes.s + shudder.along) * dirSign;
+        const rock = evalTrainRocking(elapsed, evalRes.speedNorm, phaseSeed, shudder.rollRad);
 
         const localZ = isNorthTrack ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z;
         _trainPos
-          .set(st.worldX, -7.02, st.worldZ)
+          .set(st.worldX, -7.02 + shudder.y, st.worldZ)
           .addScaledVector(_stationSide, localZ)
           .addScaledVector(_stationFwd, worldS);
 
@@ -1782,18 +1864,17 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         const cyclePos = rawPhase - trainId * DIAG_HEADWAY;
         if (cyclePos >= DIAG_RUN_DUR) continue;
 
-        const evalRes = evalScheduleAtPhase(cyclePos / DIAG_RUN_DUR, DIAG_HALF_SPAN);
-        const worldS = evalRes.s * dirSign;
-        const rock = evalTrainRocking(
-          elapsed,
-          evalRes.speedNorm,
-          getTrainRockPhaseSeed('diag', 0, track as 0 | 1, trainId)
-        );
+        const uDiag = cyclePos / DIAG_RUN_DUR;
+        const evalRes = evalScheduleAtPhase(uDiag, DIAG_HALF_SPAN);
+        const phaseSeed = getTrainRockPhaseSeed('diag', 0, track as 0 | 1, trainId);
+        const shudder = evalTrainBrakeShudder(uDiag, 0.34, DIAG_RUN_DUR, phaseSeed);
+        const worldS = (evalRes.s + shudder.along) * dirSign;
+        const rock = evalTrainRocking(elapsed, evalRes.speedNorm, phaseSeed, shudder.rollRad);
         const localV = track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V;
 
         _trainPos.set(
           st.worldX + worldS * DIAG_FWD_X + localV * DIAG_SIDE_X,
-          -17.02,
+          -17.02 + shudder.y,
           st.worldZ + worldS * DIAG_FWD_Z + localV * DIAG_SIDE_Z
         );
 

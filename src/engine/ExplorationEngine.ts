@@ -302,6 +302,9 @@ export class ExplorationEngine {
     speedNorm: 0,
     rollRad: 0,
     lateralOffset: 0,
+    shudderAlong: 0,
+    shudderY: 0,
+    shudderPitchRad: 0,
   };
   private ridingAirship = false;
   private airshipLocalPos = new THREE.Vector3(0, -11.0, 15.2);
@@ -1792,7 +1795,7 @@ export class ExplorationEngine {
     _euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
-    // Match gentle rigid-body rocking & lateral sway of the specific car (alternating cars rock opposite)
+    // Match gentle rigid-body rocking, lateral sway, and brake-slippage shudder when riding inside a subway train
     if (this.isExploring && this.ridingTrain) {
       const st = this.subwayTrains.getLocalTrainStateById(
         this.ridingTrain.lineType,
@@ -1802,7 +1805,13 @@ export class ExplorationEngine {
         elapsed,
         this.ridingTrainScratch
       );
-      if (Math.abs(st.rollRad) > 1e-6 || Math.abs(st.lateralOffset) > 1e-6) {
+      if (
+        Math.abs(st.rollRad) > 1e-6 ||
+        Math.abs(st.lateralOffset) > 1e-6 ||
+        Math.abs(st.shudderAlong) > 1e-6 ||
+        Math.abs(st.shudderY) > 1e-6 ||
+        Math.abs(st.shudderPitchRad) > 1e-6
+      ) {
         const relDx = this.camera.position.x - st.worldX;
         const relDz = this.camera.position.z - st.worldZ;
         const relAlong = relDx * st.fwdX + relDz * st.fwdZ;
@@ -1821,6 +1830,17 @@ export class ExplorationEngine {
           this.camera.position.z += dLat * st.sideZ;
           _trainRollAxis.set(st.fwdX, 0, st.fwdZ);
           _trainRollQuat.setFromAxisAngle(_trainRollAxis, carRoll);
+          this.camera.quaternion.premultiply(_trainRollQuat);
+        }
+        if (Math.abs(st.shudderAlong) > 1e-6 || Math.abs(st.shudderY) > 1e-6) {
+          const alongWorld = st.shudderAlong * st.dirSign;
+          this.camera.position.x += alongWorld * st.fwdX;
+          this.camera.position.y += st.shudderY;
+          this.camera.position.z += alongWorld * st.fwdZ;
+        }
+        if (Math.abs(st.shudderPitchRad) > 1e-6) {
+          _trainRollAxis.set(st.sideX * st.dirSign, 0, st.sideZ * st.dirSign);
+          _trainRollQuat.setFromAxisAngle(_trainRollAxis, -st.shudderPitchRad);
           this.camera.quaternion.premultiply(_trainRollQuat);
         }
       }
