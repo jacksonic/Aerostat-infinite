@@ -1493,6 +1493,58 @@ function buildTrainBodyTexture(
   };
 }
 
+function buildStreamlinerTrainTexture(maxAniso: number): THREE.CanvasTexture {
+  const size = 512;
+  const [cCanvas, cCtx] = makeCanvas(size, size);
+
+  // 1930s Streamline Moderne baked golden-canary aluminum lacquer upper hull
+  const upperGrad = cCtx.createLinearGradient(0, 0, 0, size * 0.56);
+  upperGrad.addColorStop(0, '#e2b130');
+  upperGrad.addColorStop(0.55, '#d19b22');
+  upperGrad.addColorStop(1, '#ba8216');
+  cCtx.fillStyle = upperGrad;
+  cCtx.fillRect(0, 0, size, size * 0.56);
+
+  // Subtle flush sheet-metal panel hairline seams (no chunky rustic rivets)
+  cCtx.fillStyle = 'rgba(30, 22, 12, 0.24)';
+  for (let x = 0; x < size; x += 64) {
+    cCtx.fillRect(x, 0, 1.5, size);
+  }
+
+  // Deep streamline charcoal-navy lower boat-tail skirt
+  const lowerGrad = cCtx.createLinearGradient(0, size * 0.56, 0, size);
+  lowerGrad.addColorStop(0, '#2a303a');
+  lowerGrad.addColorStop(1, '#1c2028');
+  cCtx.fillStyle = lowerGrad;
+  cCtx.fillRect(0, size * 0.56, size, size * 0.44);
+
+  // Art Deco horizontal triple brushed-chrome beltline speed-stripes
+  cCtx.fillStyle = '#eef4fa';
+  cCtx.fillRect(0, size * 0.435, size, 8);
+  cCtx.fillStyle = '#8b97a6';
+  cCtx.fillRect(0, size * 0.453, size, 6);
+  cCtx.fillStyle = '#f4f8fc';
+  cCtx.fillRect(0, size * 0.47, size, 12);
+  cCtx.fillStyle = '#202630';
+  cCtx.fillRect(0, size * 0.494, size, 3);
+  cCtx.fillStyle = '#b8c4d0';
+  cCtx.fillRect(0, size * 0.506, size, 8);
+  cCtx.fillStyle = '#6c7785';
+  cCtx.fillRect(0, size * 0.525, size, 5);
+
+  // Subtle Art Deco horizontal stainless steel fluting ribs along lower valance skirt
+  for (const ry of [0.62, 0.70, 0.78, 0.86]) {
+    cCtx.fillStyle = 'rgba(206, 218, 232, 0.36)';
+    cCtx.fillRect(0, size * ry, size, 3);
+    cCtx.fillStyle = 'rgba(14, 18, 24, 0.45)';
+    cCtx.fillRect(0, size * ry + 3, size, 2);
+  }
+  cCtx.fillStyle = '#d4a336';
+  cCtx.fillRect(0, size * 0.935, size, 5);
+
+  return configureColorTexture(cCanvas, maxAniso, 2, 1);
+}
+
 function buildUnionClockFaceTexture(maxAniso: number): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
@@ -1626,7 +1678,7 @@ function buildUnionDepartureBoardTexture(maxAniso: number): THREE.CanvasTexture 
   ctx.fillText('UNION STATION · TRAIN DEPARTURES', w / 2, 65);
 
   const rows = [
-    { line: 'YELLOW M', badge: '#b88618', route: '1903 HANGING MONORAIL · NE EXPRESS', track: 'UPPER GAL.', status: 'BOARDING' },
+    { line: 'YELLOW M', badge: '#b88618', route: '1930s HANGING MONORAIL · NE EXPRESS', track: 'UPPER GAL.', status: 'BOARDING' },
     { line: 'RED 45°', badge: '#99202a', route: 'HARBOR TERMINUS · 14TH ST · 42ND ST', track: 'LOWER PL.', status: 'ON TIME' },
     { line: 'RED 45°', badge: '#99202a', route: 'UNION STA. LOOP · NW EXPRESS', track: 'LOWER PL.', status: 'BOARDING' },
     { line: 'GREEN E', badge: '#1b4f3a', route: 'LEXINGTON · CANAL ST · BATTERY', track: 'UPPER 1', status: 'ON TIME' },
@@ -2614,14 +2666,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   regTex(trainBodyRedTex.map);
   regTex(trainBodyRedTex.bumpMap);
 
-  const trainBodyYellowTex = buildTrainBodyTexture(maxAniso, {
-    upper: '#c89b2c',
-    lower: '#694513',
-    gold: '#e0b85a',
-    cream: '#f2e8cc',
-  });
-  regTex(trainBodyYellowTex.map);
-  regTex(trainBodyYellowTex.bumpMap);
+  const trainBodyYellowTex = regTex(buildStreamlinerTrainTexture(maxAniso));
 
   const unionClockTex = buildUnionClockFaceTexture(maxAniso);
   regTex(unionClockTex.map);
@@ -3172,7 +3217,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
 
   const subwayTrainBodyYellow = regMat(
     new THREE.MeshLambertMaterial({
-      map: trainBodyYellowTex.map,
+      map: trainBodyYellowTex,
     })
   );
 
@@ -3991,7 +4036,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     const [canvas, ctx] = makeCanvas(512, 128);
     const [bCanvas, bCtx] = makeCanvas(512, 128);
 
-    // 1903 Elevated Hanging Monorail charcoal-navy & ochre gold enamel plaque
+    // 1930s Art Deco Streamliner charcoal-navy, ochre-gold & brushed-chrome enamel plaque
     ctx.fillStyle = '#141922';
     ctx.fillRect(0, 0, 512, 128);
     bCtx.fillStyle = '#484848';
@@ -4001,20 +4046,39 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     ctx.lineWidth = 5;
     ctx.strokeRect(8, 8, 496, 112);
 
-    ctx.strokeStyle = '#f2e8cc';
+    ctx.strokeStyle = '#c8d4e2';
     ctx.lineWidth = 2;
     ctx.strokeRect(16, 16, 480, 96);
+
+    // Art Deco stepped chrome corner accents
+    ctx.fillStyle = '#b9c6d4';
+    for (const sx of [16, 482]) {
+      for (const sy of [16, 98]) {
+        ctx.fillRect(sx, sy, 14, 14);
+      }
+    }
 
     bCtx.strokeStyle = '#f2f2f2';
     bCtx.lineWidth = 7;
     bCtx.strokeRect(8, 8, 496, 112);
 
-    // Left & right circular yellow 'M' medallions
+    // Left & right circular yellow 'M' medallions with Art Deco triple chrome speed-wings
     for (const cxBadge of [48, 464]) {
+      const dir = cxBadge < 256 ? 1 : -1;
+      for (let b = 0; b < 3; b++) {
+        const wy = 24 + b * 6;
+        const wLen = 46 - b * 10;
+        ctx.fillStyle = b === 1 ? '#eef4fa' : '#96a5b6';
+        ctx.fillRect(cxBadge + (dir > 0 ? 28 : -28 - wLen), wy, wLen, 3);
+      }
+
       ctx.fillStyle = '#d9a520';
       ctx.beginPath();
       ctx.arc(cxBadge, 64, 22, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#eef4fa';
+      ctx.lineWidth = 2;
+      ctx.stroke();
       ctx.fillStyle = '#18140c';
       ctx.font = 'bold 26px Georgia, serif';
       ctx.textAlign = 'center';
@@ -4031,7 +4095,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     ctx.font = 'bold 14px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText('YELLOW LINE · 1903 HANGING MONORAIL', 256, 36);
+    ctx.fillText('YELLOW LINE · HANGING MONORAIL', 256, 36);
 
     ctx.fillStyle = '#fbf2d8';
     ctx.font = 'bold 26px "Playfair Display", Georgia, serif';
@@ -4850,7 +4914,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
-  // 5. 1903 Riveted Slate-Iron Steel Trusswork for the Yellow Line Hanging Monorail
+  // 5. 1930s Riveted Slate-Iron Steel Trusswork for the Yellow Line Hanging Monorail
   const monoSteelTex = buildRivetedSteelPlateSet([50, 56, 64], {
     rows: 5,
     cols: 3,

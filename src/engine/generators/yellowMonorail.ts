@@ -304,7 +304,7 @@ export function computeTunnelSpanInBox(
 }
 
 /**
- * Lines a carved building monorail tunnel with riveted 1903 steel deck/ceiling, transverse arched ribs,
+ * Lines a carved building monorail tunnel with riveted 1930s steel deck/ceiling, transverse arched ribs,
  * stone-trimmed steel entry/exit portal arches, and warm overhead interior lights.
  */
 export function appendBuildingTunnelLining(
@@ -471,7 +471,7 @@ export function createYellowMonorailGenerator(
   };
 
   /**
-   * Builds the continuous 1903 riveted steel lattice truss guideway and twin overhead running rails.
+   * Builds the continuous 1930s riveted steel lattice truss guideway and twin overhead running rails.
    */
   function addSharedMonorailGuideway(
     targetGroup: THREE.Group,
@@ -485,8 +485,10 @@ export function createYellowMonorailGenerator(
     if (span <= 0.5) return;
     const uMid = (uStart + uEnd) * 0.5;
 
+    const rootBakeGroup = new THREE.Group();
     const bakeGroup = new THREE.Group();
     bakeGroup.rotation.y = MONO_ROT_Y;
+    rootBakeGroup.add(bakeGroup);
     const tmpGeos: THREE.BufferGeometry[] = [];
 
     const pushTrussBox = (
@@ -499,19 +501,20 @@ export function createYellowMonorailGenerator(
       mat: THREE.Material,
       rotZ = 0,
       rotX = 0,
-      castShadow = false
+      castShadow = false,
+      rotY = 0
     ) => {
       const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 10);
       tmpGeos.push(geo);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(u, y, v);
-      if (rotZ !== 0 || rotX !== 0) {
-        mesh.rotation.set(rotX, 0, rotZ);
+      if (rotZ !== 0 || rotX !== 0 || rotY !== 0) {
+        mesh.rotation.set(rotX, rotY, rotZ);
       }
       bakeGroup.add(mesh);
       if (castShadow) {
         const [wx, wz] = localRotatedToWorldXZ(u, v, cx, cz, MONO_ROT_Y);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx - cx, y, wz - cz, bw, bh, bd, rotX, MONO_ROT_Y, rotZ);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx - cx, y, wz - cz, bw, bh, bd, rotX, MONO_ROT_Y + rotY, rotZ);
       }
     };
 
@@ -552,13 +555,19 @@ export function createYellowMonorailGenerator(
         pushTrussBox(0.24, 0.22, crossSpan, u0, 16.30, 0, mats.monorailSteel, 0, 0, true);
         pushTrussBox(0.26, 0.24, crossSpan + 0.2, u0, MONO_TRUSS_TOP_Y - 0.04, 0, mats.monorailSteel);
         pushTrussBox(0.14, 1.06, 0.14, u0, 16.78, 0, mats.monorailSteel);
-        // Diagonal overhead wind bracing X-straps in the top chord plane
-        const windLen = Math.hypot(actualBay * 1.9, crossSpan * 0.85);
-        pushTrussBox(0.14, 0.08, windLen, u0 + actualBay, MONO_TRUSS_TOP_Y - 0.05, 0, mats.monorailSteel, 0, 0, false);
+        // Diagonal overhead wind bracing X-straps in the top chord plane (fit strictly inside top chords & bay span)
+        if (i + 2 <= bayCount) {
+          const windDu = actualBay * 1.9;
+          const windDv = crossSpan * 0.85;
+          const windLen = Math.hypot(windDu, windDv);
+          const windAngY = Math.atan2(windDu, windDv);
+          pushTrussBox(0.14, 0.08, windLen, u0 + actualBay, MONO_TRUSS_TOP_Y - 0.05, 0, mats.monorailSteel, 0, 0, false, windAngY);
+          pushTrussBox(0.14, 0.08, windLen, u0 + actualBay, MONO_TRUSS_TOP_Y - 0.05, 0, mats.monorailSteel, 0, 0, false, -windAngY);
+        }
       }
     }
 
-    const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+    const bakedParts = bakeGroupToParts(rootBakeGroup, (g) => g);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
     for (let i = 0; i < bakedParts.length; i++) {
       const part = bakedParts[i];
@@ -570,7 +579,7 @@ export function createYellowMonorailGenerator(
   }
 
   /**
-   * Builds monumental fluted Roman garden marble pillars topped with 1903 riveted steel cantilevered trusses.
+   * Builds monumental fluted Roman garden marble pillars topped with 1930s riveted steel cantilevered trusses.
    */
   function addRomanGardenMarbleSupport(
     bakeGroup: THREE.Group,
@@ -709,7 +718,7 @@ export function createYellowMonorailGenerator(
       0
     );
 
-    // 4. Ornate 1903 Riveted Steel Cantilevered Cross-Trusses perched atop the marble pillar capital (y = 15.16..17.55)
+    // 4. Ornate 1930s Riveted Steel Cantilevered Cross-Trusses perched atop the marble pillar capital (y = 15.16..17.55)
     const trussW = 0.66;
     const cantileverHalfV = 3.95;
     // Steel bearing shoe
@@ -729,7 +738,7 @@ export function createYellowMonorailGenerator(
         uPos,
         15.62,
         sgn * 1.92,
-        sgn * 0.44,
+        -sgn * 0.44,
         0,
         0
       );
@@ -739,7 +748,7 @@ export function createYellowMonorailGenerator(
         uPos,
         16.68,
         sgn * 3.12,
-        sgn * 0.84,
+        -sgn * 0.84,
         0,
         0
       );
@@ -837,7 +846,7 @@ export function createYellowMonorailGenerator(
   }
 
   /**
-   * Builds a 1903 Wuppertal straddle A-frame riveted steel portal bent carrying both rails across streets/plazas/water.
+   * Builds a 1930s riveted steel straddle A-frame portal bent carrying both rails across streets/plazas/water.
    */
   function addSteelAFrameBent(
     bakeGroup: THREE.Group,
@@ -914,7 +923,7 @@ export function createYellowMonorailGenerator(
         pushBox(0.64, 0.14, 0.36, uPos, ly, lv, mats.monorailSteel, -sgn * tiltX);
       }
       // Corner haunch knee-brace into overhead cross-truss
-      pushBox(0.46, 0.28, 2.1, uPos, 15.48, sgn * 3.45, mats.monorailSteel, -sgn * 0.55);
+      pushBox(0.46, 0.28, 2.1, uPos, 15.48, sgn * 3.45, mats.monorailSteel, sgn * 0.55);
 
       const [wx, wz] = localRotatedToWorldXZ(uPos, fv, cx, cz, MONO_ROT_Y);
       colliders.push(
@@ -935,7 +944,7 @@ export function createYellowMonorailGenerator(
   }
 
   /**
-   * Builds an intermediate 1903 Open-Air Elevated Monorail Station over a Plaza block (`isYellowMonorailStation`).
+   * Builds an intermediate 1930s Open-Air Elevated Monorail Station over a Plaza block (`isYellowMonorailStation`).
    */
   function attachElevatedPlazaStation(
     rec: CityBlockRecord,
@@ -995,7 +1004,7 @@ export function createYellowMonorailGenerator(
         pushStMesh(0.32, 4.4, 0.32, pu, MONO_FLOOR_Y + 2.15, sgn * (MONO_PLAT_OUTER_V - 0.15), mats.monorailSteel);
       }
 
-      // Open-air 1903 platform steel & translucent canopy awnings + warm hanging lamps (leave central view open!)
+      // Open-air 1930s platform steel & translucent canopy awnings + warm hanging lamps (leave central view open!)
       pushStMesh(platLen - 1.2, 0.16, 2.75, 0, MONO_FLOOR_Y + 4.35, sgn * (MONO_PLAT_OUTER_V - 1.25), mats.verdigrisCopper);
       pushStMesh(platLen - 1.0, 0.14, 0.22, 0, MONO_FLOOR_Y + 4.22, sgn * (MONO_PLAT_INNER_V + 0.28), mats.agedBrass);
 
@@ -1235,8 +1244,10 @@ export function createYellowMonorailGenerator(
 
     addSharedMonorailGuideway(rec.surfaceGroup, staticCasters, cx, cz, uStart, uEnd);
 
+    const rootBakeGroup = new THREE.Group();
     const bakeGroup = new THREE.Group();
     bakeGroup.rotation.y = MONO_ROT_Y;
+    rootBakeGroup.add(bakeGroup);
     const tmpGeos: THREE.BufferGeometry[] = [];
 
     if (kind === 'garden') {
@@ -1266,7 +1277,7 @@ export function createYellowMonorailGenerator(
         cx,
         cz,
         -40.5,
-        -6.08,
+        0.0,
         0.54,
         false
       );
@@ -1279,7 +1290,7 @@ export function createYellowMonorailGenerator(
         cx,
         cz,
         40.5,
-        -6.08,
+        0.0,
         0.54,
         false
       );
@@ -1330,7 +1341,7 @@ export function createYellowMonorailGenerator(
       }
     }
 
-    const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+    const bakedParts = bakeGroupToParts(rootBakeGroup, (g) => g);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
     for (let i = 0; i < bakedParts.length; i++) {
       const part = bakedParts[i];
