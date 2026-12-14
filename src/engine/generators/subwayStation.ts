@@ -19,11 +19,21 @@ import {
   BLOCK_SIZE,
   BakedStaticPart,
   CityBuilderContext,
+  DIAG_FLOOR_Y,
+  DIAG_HALF_SPAN_U,
+  DIAG_PLAT_HALF_U,
+  DIAG_PLAT_HALF_V,
+  DIAG_ROT_Y,
+  DIAG_TRACK_V,
   GRID_STEP,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  isDiagonalRedLineStation,
   localBoxToWorldAABB,
   localDirToWorld,
+  localRotatedBoxToWorldOBB,
+  localRotatedDirToWorld,
+  localRotatedToWorldXZ,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
@@ -75,11 +85,17 @@ export interface SubwayStationGenerator {
     colliders: CollisionBox[],
     artifacts: WorldArtifact[],
     lightAnchors: LightAnchor[],
-    undergroundOccluders: StaticOccluderRecord[]
+    undergroundOccluders: StaticOccluderRecord[],
+    options?: { skipSurfaceKiosk?: boolean; hasLowerDiagLevel?: boolean }
   ) => SubwayStationZone;
   attachNorthSouthTransferCorridor: (rec: CityBlockRecord, rng: () => number) => void;
   attachEastWestSubwayTunnel: (rec: CityBlockRecord, rng: () => number) => void;
   attachSouthSubwayEntrance: (rec: CityBlockRecord, rng: () => number) => void;
+  attachDiagonalRedLineTunnel: (
+    rec: CityBlockRecord,
+    rng: () => number,
+    isTerminusStub?: boolean
+  ) => void;
   pushSubwaySurfaceCasters: (
     casters: StaticShadowCaster[],
     cx: number,
@@ -384,6 +400,26 @@ export function createSubwayStationGenerator(
   const SUB_MID_COL_COUNT = 14;
   const SUB_TUNNEL_SCONCE_XS = [30];
 
+  const subNorthPlatFullGeo = regGeo(
+    applyBoxWorldUVs(new THREE.BoxGeometry(48.0, 0.24, 7.775), 48.0, 0.24, 7.775, 48.4, 15.4)
+  );
+  const subNorthPlatCutDefs: Array<{ cx: number; cz: number; geo: THREE.BoxGeometry }> = (
+    [
+      [-24.0, -16.6, -10.975, -3.2],
+      [-9.6, 24.0, -10.975, -3.2],
+      [-16.6, -9.6, -10.975, -10.4],
+      [-16.6, -9.6, -7.2, -3.2],
+    ] as Array<[number, number, number, number]>
+  ).map(([x0, x1, z0, z1]) => {
+    const w = x1 - x0;
+    const d = z1 - z0;
+    return {
+      cx: (x0 + x1) / 2,
+      cz: (z0 + z1) / 2,
+      geo: regGeo(applyBoxWorldUVs(new THREE.BoxGeometry(w, 0.24, d), w, 0.24, d, 48.4, 15.4)),
+    };
+  });
+
   const bakedSubwayStationParts: BakedStaticPart[] = (() => {
     const protoGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
@@ -421,7 +457,7 @@ export function createSubwayStationGenerator(
     sWallR.position.set(SUB_STAIR_MAX_X + 0.16, -3.0, MAIN_STAIR_MID_Z);
     protoGroup.add(sWallL, sWallR);
 
-    // North & South Concourse/Platform Tiles (with underpass stair pit cutouts at x:-22.8..-19.2)
+    // North & South Concourse/Platform Tiles (underpass stair pit cutouts at x:-22.8..-19.2; north back floor added per station)
     const addPlatTileBox = (x0: number, x1: number, z0: number, z1: number) => {
       const w = x1 - x0;
       const d = z1 - z0;
@@ -435,8 +471,7 @@ export function createSubwayStationGenerator(
     };
     // North stairwell doorway threshold floor (z = -11.425 .. -10.975, seamlessly meeting bottom step)
     addPlatTileBox(SUB_STAIR_MIN_X, SUB_STAIR_MAX_X, -11.425, -10.975);
-    // North platform tiles (z = -10.975 .. 4.95, x = -24.0 .. 24.0)
-    addPlatTileBox(-24.0, 24.0, -10.975, -3.2);
+    // North platform tiles (z = -3.2 .. 4.95; back zone -10.975 .. -3.2 is added dynamically in buildSubwayStation)
     addPlatTileBox(-24.0, 24.0, 2.8, 4.95);
     addPlatTileBox(-24.0, -22.8, -3.2, 2.8);
     addPlatTileBox(-19.2, 24.0, -3.2, 2.8);
@@ -1553,6 +1588,626 @@ export function createSubwayStationGenerator(
     return baked;
   })();
 
+  // 45° Diagonal Red Line Lower Level constants (station-local before DIAG_ROT_Y = -PI/4)
+  const DIAG_ST_U_BACK = -20 * Math.SQRT1_2; // -14.142135624 (meets Flight 1 corner (-9.6, -10.4))
+  const DIAG_ST_U_FRONT = -10.6;
+  const DIAG_ST_U_CUT_MAX = -5.0; // Lower ceiling cutout end (3.20m headroom)
+  const DIAG_ST_U_BOT = -2.6; // Flight 2 foot on lower island y = -16.0
+  const DIAG_ST_V_HALF = 2.4 * Math.SQRT1_2; // 1.697056275 (meets Flight 1 corner (-9.6, -7.2))
+  const DIAG_LOWER_CEIL_BOT = -11.15;
+  const DIAG_LOWER_CEIL_TOP = -10.75;
+  const DIAG_MEZZ_Y = -10.5;
+  const DIAG_COL_US = [-21.5, -15.1, -11.4, -1.2, 4.1, 11.1, 15.1, 21.5];
+  const DIAG_BENCH_US = [-18.5, 5.5, 14.5];
+  const DIAG_PLAT_LIGHTS_U = [-19.5, -12.5, -5.0, 4.5, 13.5, 21.5];
+  const DIAG_STATION_SCONCE_US = [32, 43];
+  const DIAG_TUNNEL_SCONCE_US = [-36, -12, 12, 36];
+
+  // Helper to populate standard diagonal twin-track tunnel geometry over [u0, u1]
+  const populateDiagTunnelSegment = (
+    diagProto: THREE.Group,
+    regTmp: <T extends THREE.BufferGeometry>(g: T) => T,
+    u0: number,
+    u1: number,
+    includeOuterWalls: boolean,
+    sconceUs: number[],
+    colStepStart: number,
+    colStepEnd: number
+  ) => {
+    const len = u1 - u0;
+    const midU = (u0 + u1) * 0.5;
+
+    // Gravel ballast
+    const ballast = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(len, 0.3, 17.6), len, 0.3, 17.6, 48, 17.6)),
+      mats.gravelBallast
+    );
+    ballast.position.set(midU, -17.4, 0);
+    diagProto.add(ballast);
+
+    // Steel rails along v = -6.0 ± 0.72 and v = +6.0 ± 0.72
+    const railGeo = regTmp(new THREE.BoxGeometry(len, 0.14, 0.12));
+    const railVs = [-DIAG_TRACK_V - 0.72, -DIAG_TRACK_V + 0.72, DIAG_TRACK_V - 0.72, DIAG_TRACK_V + 0.72];
+    for (let i = 0; i < railVs.length; i++) {
+      const rMesh = new THREE.Mesh(railGeo, mats.agedBrass);
+      rMesh.position.set(midU, -17.12, railVs[i]);
+      diagProto.add(rMesh);
+    }
+
+    // Wooden sleepers
+    const tieSpacing = 1.4;
+    const tieCount = Math.max(2, Math.floor(len / tieSpacing));
+    const tiesInst = new THREE.InstancedMesh(subTieGeo, mats.mahoganyWood, tieCount * 2);
+    _instDummy.rotation.set(0, 0, 0);
+    _instDummy.scale.set(1, 1, 1);
+    let tieIdx = 0;
+    for (let i = 0; i < tieCount; i++) {
+      const tu = u0 + ((i + 0.5) / tieCount) * len;
+      _instDummy.position.set(tu, -17.2, -DIAG_TRACK_V);
+      _instDummy.updateMatrix();
+      tiesInst.setMatrixAt(tieIdx++, _instDummy.matrix);
+      _instDummy.position.set(tu, -17.2, DIAG_TRACK_V);
+      _instDummy.updateMatrix();
+      tiesInst.setMatrixAt(tieIdx++, _instDummy.matrix);
+    }
+    diagProto.add(tiesInst);
+
+    if (includeOuterWalls) {
+      const roof = new THREE.Mesh(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(len, 0.4, 18.36), len, 0.4, 18.36, 12)),
+        mats.sootConcrete
+      );
+      roof.position.set(midU, (DIAG_LOWER_CEIL_BOT + DIAG_LOWER_CEIL_TOP) * 0.5, 0);
+      const sideWallGeo = regTmp(
+        applyBoxWorldUVs(new THREE.BoxGeometry(len, 6.25, 0.45), len, 6.25, 0.45, 12)
+      );
+      const wallNE = new THREE.Mesh(sideWallGeo, mats.sootConcrete);
+      wallNE.position.set(midU, -14.275, -8.95);
+      const wallSW = new THREE.Mesh(sideWallGeo, mats.sootConcrete);
+      wallSW.position.set(midU, -14.275, 8.95);
+      diagProto.add(roof, wallNE, wallSW);
+
+      // Center track-divider iron columns along v = 0
+      const colSpan = colStepEnd - colStepStart;
+      const colStep = 7.0;
+      const cCount = Math.floor(colSpan / colStep) + 1;
+      if (cCount > 0) {
+        const colInst = new THREE.InstancedMesh(subMidColGeo, mats.rustedIron, cCount);
+        for (let i = 0; i < cCount; i++) {
+          _instDummy.position.set(colStepStart + i * colStep, -14.225, 0);
+          _instDummy.updateMatrix();
+          colInst.setMatrixAt(i, _instDummy.matrix);
+        }
+        diagProto.add(colInst);
+      }
+
+      // Tunnel sconces along outer walls
+      if (sconceUs.length > 0) {
+        const shadeInst = new THREE.InstancedMesh(
+          subWallLampShadeGeo,
+          mats.agedBrass,
+          sconceUs.length * 2
+        );
+        const bulbInst = new THREE.InstancedMesh(
+          subWallLampBulbGeo,
+          mats.windowWarmLit,
+          sconceUs.length * 2
+        );
+        let sIdx = 0;
+        for (let i = 0; i < sconceUs.length; i++) {
+          const su = sconceUs[i];
+          for (const wv of [-8.62, 8.62]) {
+            _instDummy.position.set(su, -12.72, wv);
+            _instDummy.updateMatrix();
+            shadeInst.setMatrixAt(sIdx, _instDummy.matrix);
+            _instDummy.position.set(su, -12.86, wv);
+            _instDummy.updateMatrix();
+            bulbInst.setMatrixAt(sIdx++, _instDummy.matrix);
+          }
+        }
+        diagProto.add(shadeInst, bulbInst);
+      }
+    }
+  };
+
+  // Pre-bake 45° Diagonal Red Line Lower Level Station + 2-Flight Transfer Staircase
+  const bakedDiagLowerStationParts: BakedStaticPart[] = (() => {
+    const protoGroup = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const regTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      tmpGeos.push(g);
+      return g;
+    };
+
+    // 1. Upper North Platform Transfer Pit Guardrails (lx in [-16.6, -9.6], lz in [-10.4, -7.2])
+    const railSideGeo = regTmp(new THREE.BoxGeometry(7.24, 1.06, 0.14));
+    const railSideCapGeo = regTmp(new THREE.BoxGeometry(7.28, 0.08, 0.18));
+    const railEastGeo = regTmp(new THREE.BoxGeometry(0.14, 1.06, 3.44));
+    const railEastCapGeo = regTmp(new THREE.BoxGeometry(0.18, 0.08, 3.48));
+
+    const rN = new THREE.Mesh(railSideGeo, mats.rustedIron);
+    rN.position.set(-13.1, -5.47, -10.45);
+    const rNCap = new THREE.Mesh(railSideCapGeo, mats.agedBrass);
+    rNCap.position.set(-13.1, -4.9, -10.45);
+    const rS = new THREE.Mesh(railSideGeo, mats.rustedIron);
+    rS.position.set(-13.1, -5.47, -7.15);
+    const rSCap = new THREE.Mesh(railSideCapGeo, mats.agedBrass);
+    rSCap.position.set(-13.1, -4.9, -7.15);
+    const rE = new THREE.Mesh(railEastGeo, mats.rustedIron);
+    rE.position.set(-9.55, -5.47, -8.8);
+    const rECap = new THREE.Mesh(railEastCapGeo, mats.agedBrass);
+    rECap.position.set(-9.55, -4.9, -8.8);
+    protoGroup.add(rN, rNCap, rS, rSCap, rE, rECap);
+
+    // 2. Flight 1: Axis-aligned Eastward staircase (lx = -16.6..-9.6, lz = -10.4..-7.2, y = -6.00 -> -10.50)
+    const f1Steps = 18;
+    const f1Run = 7.0;
+    const f1StepD = f1Run / f1Steps;
+    const f1TreadGeo = regTmp(new THREE.BoxGeometry(0.08, 0.04, 3.12));
+    const f1TreadsInst = new THREE.InstancedMesh(f1TreadGeo, mats.agedBrass, f1Steps);
+    _instDummy.rotation.set(0, 0, 0);
+    _instDummy.scale.set(1, 1, 1);
+    for (let i = 0; i < f1Steps; i++) {
+      const t = (i + 0.5) / f1Steps;
+      const sx = THREE.MathUtils.lerp(-16.6, -9.6, t);
+      const syTop = THREE.MathUtils.lerp(-6.0, DIAG_MEZZ_Y, t);
+      const sh = syTop - DIAG_LOWER_CEIL_TOP;
+      const sMesh = new THREE.Mesh(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(f1StepD + 0.004, sh, 3.19), f1StepD, sh, 3.19, 12)),
+        mats.subwayFloor
+      );
+      sMesh.position.set(sx, DIAG_LOWER_CEIL_TOP + sh * 0.5, -8.8);
+      sMesh.receiveShadow = true;
+      protoGroup.add(sMesh);
+
+      _instDummy.position.set(sx - f1StepD * 0.36, syTop + 0.012, -8.8);
+      _instDummy.updateMatrix();
+      f1TreadsInst.setMatrixAt(i, _instDummy.matrix);
+    }
+    protoGroup.add(f1TreadsInst);
+
+    // Flight 1 Tiled Side Walls (sitting flush on DIAG_LOWER_CEIL_TOP up to upper slab -6.24)
+    const f1WallH = -6.24 - DIAG_LOWER_CEIL_TOP; // 4.51m
+    const f1WallY = (DIAG_LOWER_CEIL_TOP + -6.24) * 0.5;
+    const f1WallGeo = regTmp(
+      applyBoxWorldUVs(new THREE.BoxGeometry(7.0, f1WallH, 0.32), 7.0, f1WallH, 0.32, 16, 4.9)
+    );
+    const f1WallN = new THREE.Mesh(f1WallGeo, mats.subwayTileWall);
+    f1WallN.position.set(-13.1, f1WallY, -10.56);
+    const f1WallS = new THREE.Mesh(f1WallGeo, mats.subwayTileWall);
+    f1WallS.position.set(-13.1, f1WallY, -7.04);
+    protoGroup.add(f1WallN, f1WallS);
+
+    // Flight 1 overhead pendant bulbs
+    const f1UpperCord = new THREE.Mesh(subCordGeo, mats.rustedIron);
+    f1UpperCord.position.set(-14.0, -1.35, -8.8);
+    const f1UpperBulb = new THREE.Mesh(subBulbGeo, mats.windowWarmLit);
+    f1UpperBulb.position.set(-14.0, -1.68, -8.8);
+    const f1LowBulb = new THREE.Mesh(subBulbGeo, mats.windowWarmLit);
+    f1LowBulb.position.set(-11.2, -6.5, -8.8);
+    protoGroup.add(f1UpperCord, f1UpperBulb, f1LowBulb);
+
+    // 3. Diagonal 45° Sub-Group (rotated by DIAG_ROT_Y = -PI/4)
+    const diagProto = new THREE.Group();
+    diagProto.rotation.y = DIAG_ROT_Y;
+    protoGroup.add(diagProto);
+
+    // Mezzanine floor slab (u in [uBack, uFront], y in [DIAG_LOWER_CEIL_TOP, DIAG_MEZZ_Y])
+    const mezzU = DIAG_ST_U_FRONT - DIAG_ST_U_BACK;
+    const mezzW = DIAG_ST_V_HALF * 2;
+    const mezzH = DIAG_MEZZ_Y - DIAG_LOWER_CEIL_TOP; // 0.25m
+    const mezzFloor = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(mezzU, mezzH, mezzW), mezzU, mezzH, mezzW, 48.4, 15.4)),
+      mats.subwayFloor
+    );
+    mezzFloor.position.set((DIAG_ST_U_BACK + DIAG_ST_U_FRONT) * 0.5, DIAG_LOWER_CEIL_TOP + mezzH * 0.5, 0);
+    mezzFloor.receiveShadow = true;
+    diagProto.add(mezzFloor);
+
+    // Mezzanine + Flight 2 Upper Shaft Ceiling Cap flush under Upper North Platform (-6.24)
+    const shaftLen = DIAG_ST_U_CUT_MAX - (DIAG_ST_U_BACK - 0.32);
+    const shaftCapW = mezzW + 0.64;
+    const shaftCap = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(shaftLen, 0.2, shaftCapW), shaftLen, 0.2, shaftCapW, 12)),
+      mats.sootConcrete
+    );
+    shaftCap.position.set((DIAG_ST_U_BACK - 0.32 + DIAG_ST_U_CUT_MAX) * 0.5, -6.34, 0);
+    diagProto.add(shaftCap);
+
+    // Mezzanine enclosing walls (y = DIAG_LOWER_CEIL_TOP .. -6.24)
+    const mezzBackSpan = -0.315 - -(DIAG_ST_V_HALF + 0.32);
+    const mezzBackWall = new THREE.Mesh(
+      regTmp(
+        applyBoxWorldUVs(
+          new THREE.BoxGeometry(0.32, f1WallH, mezzBackSpan),
+          0.32,
+          f1WallH,
+          mezzBackSpan,
+          16,
+          4.9
+        )
+      ),
+      mats.subwayTileWall
+    );
+    mezzBackWall.position.set(
+      DIAG_ST_U_BACK - 0.16,
+      f1WallY,
+      (-(DIAG_ST_V_HALF + 0.32) + -0.315) * 0.5
+    );
+    const mezzNEMid = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(mezzU, f1WallH, 0.32), mezzU, f1WallH, 0.32, 16, 4.9)),
+      mats.subwayTileWall
+    );
+    mezzNEMid.position.set((DIAG_ST_U_BACK + DIAG_ST_U_FRONT) * 0.5, f1WallY, -(DIAG_ST_V_HALF + 0.16));
+    const mezzSWLen = DIAG_ST_U_FRONT - -12.1;
+    const mezzSWWall = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(mezzSWLen, f1WallH, 0.32), mezzSWLen, f1WallH, 0.32, 16, 4.9)),
+      mats.subwayTileWall
+    );
+    mezzSWWall.position.set((-12.1 + DIAG_ST_U_FRONT) * 0.5, f1WallY, DIAG_ST_V_HALF + 0.16);
+    const mezzBulb = new THREE.Mesh(subBulbGeo, mats.windowWarmLit);
+    mezzBulb.position.set(-12.2, -6.58, 0);
+    diagProto.add(mezzBackWall, mezzNEMid, mezzSWWall, mezzBulb);
+
+    // Flight 2: Diagonal SE Staircase (u = -10.6 .. -2.6, y = -10.50 -> -16.00)
+    const f2Steps = 20;
+    const f2Run = DIAG_ST_U_BOT - DIAG_ST_U_FRONT; // 8.0m
+    const f2StepD = f2Run / f2Steps;
+    const f2TreadGeo = regTmp(new THREE.BoxGeometry(0.08, 0.04, mezzW - 0.06));
+    const f2TreadsInst = new THREE.InstancedMesh(f2TreadGeo, mats.agedBrass, f2Steps);
+    for (let j = 0; j < f2Steps; j++) {
+      const t = (j + 0.5) / f2Steps;
+      const su = THREE.MathUtils.lerp(DIAG_ST_U_FRONT, DIAG_ST_U_BOT, t);
+      const syTop = THREE.MathUtils.lerp(DIAG_MEZZ_Y, DIAG_FLOOR_Y, t);
+      const sh = syTop - DIAG_FLOOR_Y;
+      const sMesh = new THREE.Mesh(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(f2StepD + 0.004, sh, mezzW - 0.01), f2StepD, sh, mezzW, 12)),
+        mats.subwayFloor
+      );
+      sMesh.position.set(su, DIAG_FLOOR_Y + sh * 0.5, 0);
+      sMesh.receiveShadow = true;
+      diagProto.add(sMesh);
+
+      _instDummy.position.set(su + f2StepD * 0.36, syTop + 0.012, 0);
+      _instDummy.updateMatrix();
+      f2TreadsInst.setMatrixAt(j, _instDummy.matrix);
+    }
+    diagProto.add(f2TreadsInst);
+
+    // Flight 2 Upper Shaft Walls (u in [-10.6, -5.0], full height from -16.00 up to -6.24)
+    const f2ShaftLen = DIAG_ST_U_CUT_MAX - DIAG_ST_U_FRONT; // 5.6m
+    const f2ShaftH = -6.24 - DIAG_FLOOR_Y; // 9.76m
+    const f2ShaftWallGeo = regTmp(
+      applyBoxWorldUVs(new THREE.BoxGeometry(f2ShaftLen, f2ShaftH, 0.32), f2ShaftLen, f2ShaftH, 0.32, 16, 4.9)
+    );
+    const f2ShaftNE = new THREE.Mesh(f2ShaftWallGeo, mats.subwayTileWall);
+    f2ShaftNE.position.set((DIAG_ST_U_FRONT + DIAG_ST_U_CUT_MAX) * 0.5, DIAG_FLOOR_Y + f2ShaftH * 0.5, -(DIAG_ST_V_HALF + 0.16));
+    const f2ShaftSW = new THREE.Mesh(f2ShaftWallGeo, mats.subwayTileWall);
+    f2ShaftSW.position.set((DIAG_ST_U_FRONT + DIAG_ST_U_CUT_MAX) * 0.5, DIAG_FLOOR_Y + f2ShaftH * 0.5, DIAG_ST_V_HALF + 0.16);
+    diagProto.add(f2ShaftNE, f2ShaftSW);
+
+    // Flight 2 NW Stair-Core End Closure Veneer (u = -10.6, seals solid back face toward -u)
+    const f2BackH = DIAG_LOWER_CEIL_BOT - DIAG_FLOOR_Y; // 4.85m
+    const f2BackVeneer = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.16, f2BackH, mezzW), 0.16, f2BackH, mezzW, 16, 4.9)),
+      mats.subwayTileWall
+    );
+    f2BackVeneer.position.set(DIAG_ST_U_FRONT - 0.08, DIAG_FLOOR_Y + f2BackH * 0.5, 0);
+    diagProto.add(f2BackVeneer);
+
+    // Flight 2 Lower Stepped Parapet Side Walls & Brass Handrail (u in [-5.0, -2.6])
+    const f2ParLen = DIAG_ST_U_BOT - DIAG_ST_U_CUT_MAX; // 2.4m
+    const f2ParGeo = regTmp(
+      applyBoxWorldUVs(new THREE.BoxGeometry(f2ParLen, 2.75, 0.32), f2ParLen, 2.75, 0.32, 16, 4.9)
+    );
+    const f2RailCapGeo = regTmp(new THREE.BoxGeometry(f2ParLen + 0.12, 0.09, 0.36));
+    for (const sign of [-1, 1]) {
+      const pv = sign * (DIAG_ST_V_HALF + 0.16);
+      const pw = new THREE.Mesh(f2ParGeo, mats.subwayTileWall);
+      pw.position.set((DIAG_ST_U_CUT_MAX + DIAG_ST_U_BOT) * 0.5, DIAG_FLOOR_Y + 1.375, pv);
+      const pc = new THREE.Mesh(f2RailCapGeo, mats.agedBrass);
+      pc.position.set((DIAG_ST_U_CUT_MAX + DIAG_ST_U_BOT) * 0.5, DIAG_FLOOR_Y + 2.795, pv);
+      diagProto.add(pw, pc);
+    }
+
+    // Shaft Vertical Lintel at u = -5.0 sealing vertical step between -10.75 and -6.24
+    const f2LintelH = -6.24 - DIAG_LOWER_CEIL_BOT; // 4.91m
+    const f2Lintel = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.32, f2LintelH, mezzW + 0.64), 0.32, f2LintelH, mezzW + 0.64, 16, 4.9)),
+      mats.subwayTileWall
+    );
+    f2Lintel.position.set(DIAG_ST_U_CUT_MAX + 0.16, DIAG_LOWER_CEIL_BOT + f2LintelH * 0.5, 0);
+    diagProto.add(f2Lintel);
+
+    // 4. Lower 45° Center Island Platform (u in [-24.5, +24.5], v in [-4.25, +4.25], y = -16.00)
+    const platLen = DIAG_PLAT_HALF_U * 2; // 49.0
+    const platW = DIAG_PLAT_HALF_V * 2; // 8.5
+    const islandFloor = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(platLen, 0.24, platW), platLen, 0.24, platW, 48.4, 15.4)),
+      mats.subwayFloor
+    );
+    islandFloor.position.set(0, DIAG_FLOOR_Y - 0.12, 0);
+    islandFloor.receiveShadow = true;
+    diagProto.add(islandFloor);
+
+    const apronGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(platLen, 1.01, 0.35), platLen, 1.01, 0.35, 12));
+    const apronNE = new THREE.Mesh(apronGeo, mats.sootConcrete);
+    apronNE.position.set(0, -16.745, -DIAG_PLAT_HALF_V + 0.175);
+    const apronSW = new THREE.Mesh(apronGeo, mats.sootConcrete);
+    apronSW.position.set(0, -16.745, DIAG_PLAT_HALF_V - 0.175);
+    const yellowGeo = regTmp(new THREE.BoxGeometry(platLen - 0.04, 0.05, 0.52));
+    const yellowNE = new THREE.Mesh(yellowGeo, mats.subwaySafetyYellow);
+    yellowNE.position.set(0, DIAG_FLOOR_Y + 0.015, -DIAG_PLAT_HALF_V + 0.29);
+    const yellowSW = new THREE.Mesh(yellowGeo, mats.subwaySafetyYellow);
+    yellowSW.position.set(0, DIAG_FLOOR_Y + 0.015, DIAG_PLAT_HALF_V - 0.29);
+    diagProto.add(apronNE, apronSW, yellowNE, yellowSW);
+
+    // Platform end safety balustrades at u = ±24.42
+    const endRailBarGeo = regTmp(new THREE.BoxGeometry(0.16, 1.06, platW - 0.2));
+    const endRailCapGeo = regTmp(new THREE.BoxGeometry(0.22, 0.09, platW - 0.12));
+    for (const endSign of [-1, 1]) {
+      const eu = endSign * (DIAG_PLAT_HALF_U - 0.08);
+      const bar = new THREE.Mesh(endRailBarGeo, mats.rustedIron);
+      bar.position.set(eu, DIAG_FLOOR_Y + 0.53, 0);
+      const cap = new THREE.Mesh(endRailCapGeo, mats.agedBrass);
+      cap.position.set(eu, DIAG_FLOOR_Y + 1.1, 0);
+      diagProto.add(bar, cap);
+    }
+
+    // Platform Columns along v = ±2.35 (crimson/iron aesthetic matching Red Line)
+    const dColH = DIAG_LOWER_CEIL_BOT - DIAG_FLOOR_Y; // 4.85m
+    const dColShaftGeo = regTmp(new THREE.BoxGeometry(0.36, dColH - 0.7, 0.36));
+    const dColCapGeo = regTmp(new THREE.BoxGeometry(0.56, 0.25, 0.56));
+    const dColCount = DIAG_COL_US.length * 2;
+    const dColBaseInst = new THREE.InstancedMesh(subColBaseGeo, mats.rustedIron, dColCount);
+    const dColShaftInst = new THREE.InstancedMesh(dColShaftGeo, mats.velvetCrimson, dColCount);
+    const dColCapInst = new THREE.InstancedMesh(dColCapGeo, mats.agedBrass, dColCount);
+    _instDummy.rotation.set(0, 0, 0);
+    _instDummy.scale.set(1, 1, 1);
+    let dcIdx = 0;
+    for (let i = 0; i < DIAG_COL_US.length; i++) {
+      const cu = DIAG_COL_US[i];
+      for (const cv of [-2.35, 2.35]) {
+        _instDummy.position.set(cu, DIAG_FLOOR_Y + 0.225, cv);
+        _instDummy.updateMatrix();
+        dColBaseInst.setMatrixAt(dcIdx, _instDummy.matrix);
+        _instDummy.position.set(cu, DIAG_FLOOR_Y + 0.45 + (dColH - 0.7) * 0.5, cv);
+        _instDummy.updateMatrix();
+        dColShaftInst.setMatrixAt(dcIdx, _instDummy.matrix);
+        _instDummy.position.set(cu, DIAG_LOWER_CEIL_BOT - 0.125, cv);
+        _instDummy.updateMatrix();
+        dColCapInst.setMatrixAt(dcIdx++, _instDummy.matrix);
+      }
+    }
+    diagProto.add(dColBaseInst, dColShaftInst, dColCapInst);
+
+    // Centerline Mahogany Benches on Island Platform (v = 0)
+    const dBenchSeatInst = new THREE.InstancedMesh(subBenchSeatGeo, mats.mahoganyWood, DIAG_BENCH_US.length);
+    const dBenchBackInst = new THREE.InstancedMesh(subBenchBackGeo, mats.mahoganyWood, DIAG_BENCH_US.length);
+    const dBenchLegInst = new THREE.InstancedMesh(subBenchLegGeo, mats.rustedIron, DIAG_BENCH_US.length * 2);
+    for (let i = 0; i < DIAG_BENCH_US.length; i++) {
+      const bu = DIAG_BENCH_US[i];
+      _instDummy.position.set(bu, DIAG_FLOOR_Y + 0.52, 0);
+      _instDummy.updateMatrix();
+      dBenchSeatInst.setMatrixAt(i, _instDummy.matrix);
+      _instDummy.position.set(bu, DIAG_FLOOR_Y + 0.82, 0);
+      _instDummy.updateMatrix();
+      dBenchBackInst.setMatrixAt(i, _instDummy.matrix);
+      _instDummy.position.set(bu - 1.35, DIAG_FLOOR_Y + 0.25, 0);
+      _instDummy.updateMatrix();
+      dBenchLegInst.setMatrixAt(i * 2, _instDummy.matrix);
+      _instDummy.position.set(bu + 1.35, DIAG_FLOOR_Y + 0.25, 0);
+      _instDummy.updateMatrix();
+      dBenchLegInst.setMatrixAt(i * 2 + 1, _instDummy.matrix);
+    }
+    diagProto.add(dBenchSeatInst, dBenchBackInst, dBenchLegInst);
+
+    // Lower Station Ceiling (4 non-overlapping slabs around shaft cutout u in [-10.6, -5.0], v in [-(vHalf+0.32), +(vHalf+0.32)])
+    const ceilCutV = DIAG_ST_V_HALF + 0.32;
+    const addLowerCeilSlab = (u0: number, u1: number, v0: number, v1: number) => {
+      const lu = u1 - u0;
+      const lv = v1 - v0;
+      const m = new THREE.Mesh(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(lu, 0.4, lv), lu, 0.4, lv, 12)),
+        mats.sootConcrete
+      );
+      m.position.set((u0 + u1) * 0.5, (DIAG_LOWER_CEIL_BOT + DIAG_LOWER_CEIL_TOP) * 0.5, (v0 + v1) * 0.5);
+      diagProto.add(m);
+    };
+    addLowerCeilSlab(-DIAG_PLAT_HALF_U, DIAG_ST_U_FRONT, -9.18, 9.18);
+    addLowerCeilSlab(DIAG_ST_U_CUT_MAX, DIAG_PLAT_HALF_U, -9.18, 9.18);
+    addLowerCeilSlab(DIAG_ST_U_FRONT, DIAG_ST_U_CUT_MAX, -9.18, -ceilCutV);
+    addLowerCeilSlab(DIAG_ST_U_FRONT, DIAG_ST_U_CUT_MAX, ceilCutV, 9.18);
+
+    // Transverse Lower Ceiling Girders (skipping over Flight 2 cutout)
+    const dGirderGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.42, 0.34, 17.9), 0.42, 0.34, 17.9, 12));
+    const dGirderInst = new THREE.InstancedMesh(dGirderGeo, mats.rustedIron, DIAG_COL_US.length);
+    for (let i = 0; i < DIAG_COL_US.length; i++) {
+      _instDummy.position.set(DIAG_COL_US[i], DIAG_LOWER_CEIL_BOT - 0.17, 0);
+      _instDummy.updateMatrix();
+      dGirderInst.setMatrixAt(i, _instDummy.matrix);
+    }
+    diagProto.add(dGirderInst);
+
+    // Overhead Lower Platform Edison Lamps
+    const dCordInst = new THREE.InstancedMesh(subCordGeo, mats.rustedIron, DIAG_PLAT_LIGHTS_U.length * 2);
+    const dBulbInst = new THREE.InstancedMesh(subBulbGeo, mats.windowWarmLit, DIAG_PLAT_LIGHTS_U.length * 2);
+    let dlIdx = 0;
+    for (let i = 0; i < DIAG_PLAT_LIGHTS_U.length; i++) {
+      const lu = DIAG_PLAT_LIGHTS_U[i];
+      for (const lv of [-1.8, 1.8]) {
+        _instDummy.position.set(lu, DIAG_LOWER_CEIL_BOT - 0.25, lv);
+        _instDummy.updateMatrix();
+        dCordInst.setMatrixAt(dlIdx, _instDummy.matrix);
+        _instDummy.position.set(lu, DIAG_LOWER_CEIL_BOT - 0.58, lv);
+        _instDummy.updateMatrix();
+        dBulbInst.setMatrixAt(dlIdx++, _instDummy.matrix);
+      }
+    }
+    diagProto.add(dCordInst, dBulbInst);
+
+    // Lower Station Outer Tiled Walls & Signature Crimson Red Line Stripe
+    const outWallGeo = regTmp(
+      applyBoxWorldUVs(new THREE.BoxGeometry(platLen, 6.25, 0.45), platLen, 6.25, 0.45, 16, 4.9)
+    );
+    const stripeGeo = regTmp(new THREE.BoxGeometry(platLen, 0.28, 0.06));
+    for (const sSign of [-1, 1]) {
+      const wv = sSign * 8.95;
+      const w = new THREE.Mesh(outWallGeo, mats.subwayTileWall);
+      w.position.set(0, -14.275, wv);
+      const stripe = new THREE.Mesh(stripeGeo, mats.velvetCrimson);
+      stripe.position.set(0, -12.95, sSign * 8.71);
+      diagProto.add(w, stripe);
+    }
+
+    // Continuous track ballast, sleepers, and rails across full diagonal station block [-DIAG_HALF_SPAN_U, +DIAG_HALF_SPAN_U]
+    populateDiagTunnelSegment(diagProto, regTmp, -DIAG_HALF_SPAN_U, DIAG_HALF_SPAN_U, false, [], 0, -1);
+
+    // Station-end diagonal approach tunnels ([-DIAG_HALF_SPAN_U..-24.5] & [+24.5..+DIAG_HALF_SPAN_U])
+    const appLen = DIAG_HALF_SPAN_U - DIAG_PLAT_HALF_U;
+    const appRoofGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(appLen, 0.4, 18.36), appLen, 0.4, 18.36, 12));
+    const appWallGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(appLen, 6.25, 0.45), appLen, 6.25, 0.45, 12));
+    const appCenterUs = [-47.5, -40.5, -33.5, -26.5, 26.5, 33.5, 40.5, 47.5];
+    const appColInst = new THREE.InstancedMesh(subMidColGeo, mats.rustedIron, appCenterUs.length);
+    for (let i = 0; i < appCenterUs.length; i++) {
+      _instDummy.position.set(appCenterUs[i], -14.225, 0);
+      _instDummy.updateMatrix();
+      appColInst.setMatrixAt(i, _instDummy.matrix);
+    }
+    const appShadeInst = new THREE.InstancedMesh(
+      subWallLampShadeGeo,
+      mats.agedBrass,
+      DIAG_STATION_SCONCE_US.length * 4
+    );
+    const appBulbInst = new THREE.InstancedMesh(
+      subWallLampBulbGeo,
+      mats.windowWarmLit,
+      DIAG_STATION_SCONCE_US.length * 4
+    );
+    let asIdx = 0;
+    for (const endSign of [-1, 1]) {
+      const midU = endSign * (DIAG_PLAT_HALF_U + appLen * 0.5);
+      const roof = new THREE.Mesh(appRoofGeo, mats.sootConcrete);
+      roof.position.set(midU, (DIAG_LOWER_CEIL_BOT + DIAG_LOWER_CEIL_TOP) * 0.5, 0);
+      const wNE = new THREE.Mesh(appWallGeo, mats.sootConcrete);
+      wNE.position.set(midU, -14.275, -8.95);
+      const wSW = new THREE.Mesh(appWallGeo, mats.sootConcrete);
+      wSW.position.set(midU, -14.275, 8.95);
+      diagProto.add(roof, wNE, wSW);
+
+      const sig = new THREE.Mesh(subSigGeo, endSign < 0 ? greenSigMat : redSigMat);
+      sig.position.set(endSign * 31.5, -13.4, 0);
+      diagProto.add(sig);
+
+      for (let i = 0; i < DIAG_STATION_SCONCE_US.length; i++) {
+        const su = endSign * DIAG_STATION_SCONCE_US[i];
+        for (const wv of [-8.62, 8.62]) {
+          _instDummy.position.set(su, -12.72, wv);
+          _instDummy.updateMatrix();
+          appShadeInst.setMatrixAt(asIdx, _instDummy.matrix);
+          _instDummy.position.set(su, -12.86, wv);
+          _instDummy.updateMatrix();
+          appBulbInst.setMatrixAt(asIdx++, _instDummy.matrix);
+        }
+      }
+    }
+    diagProto.add(appColInst, appShadeInst, appBulbInst);
+
+    const baked = bakeGroupToParts(protoGroup, regGeo);
+    for (let i = 0; i < tmpGeos.length; i++) {
+      tmpGeos[i].dispose();
+    }
+    return baked;
+  })();
+
+  // Pre-bake full diagonal running tunnel segment for odd diagonal blocks (k, k)
+  const bakedDiagTunnelParts: BakedStaticPart[] = (() => {
+    const protoGroup = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const regTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      tmpGeos.push(g);
+      return g;
+    };
+    const diagProto = new THREE.Group();
+    diagProto.rotation.y = DIAG_ROT_Y;
+    protoGroup.add(diagProto);
+
+    populateDiagTunnelSegment(
+      diagProto,
+      regTmp,
+      -DIAG_HALF_SPAN_U,
+      DIAG_HALF_SPAN_U,
+      true,
+      DIAG_TUNNEL_SCONCE_US,
+      -49,
+      49
+    );
+    const sigR = new THREE.Mesh(subSigGeo, redSigMat);
+    sigR.position.set(16, -13.4, 0);
+    const sigG = new THREE.Mesh(subSigGeo, greenSigMat);
+    sigG.position.set(-16, -13.4, 0);
+    diagProto.add(sigR, sigG);
+
+    const baked = bakeGroupToParts(protoGroup, regGeo);
+    for (let i = 0; i < tmpGeos.length; i++) {
+      tmpGeos[i].dispose();
+    }
+    return baked;
+  })();
+
+  // Pre-bake sealed SE turnaround stub on waterfront block (1, 1)
+  const DIAG_STUB_END_U = 26.0;
+  const bakedDiagTerminusStubParts: BakedStaticPart[] = (() => {
+    const protoGroup = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const regTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      tmpGeos.push(g);
+      return g;
+    };
+    const diagProto = new THREE.Group();
+    diagProto.rotation.y = DIAG_ROT_Y;
+    protoGroup.add(diagProto);
+
+    populateDiagTunnelSegment(
+      diagProto,
+      regTmp,
+      -DIAG_HALF_SPAN_U,
+      DIAG_STUB_END_U,
+      true,
+      [-36, -12, 12],
+      -49,
+      21
+    );
+
+    const bulkhead = new THREE.Mesh(
+      regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.6, 6.65, 18.36), 0.6, 6.65, 18.36, 12)),
+      mats.sootConcrete
+    );
+    bulkhead.position.set(DIAG_STUB_END_U + 0.3, -14.075, 0);
+    diagProto.add(bulkhead);
+
+    const bumperGeo = regTmp(new THREE.BoxGeometry(0.95, 0.9, 2.2));
+    const bumperSignGeo = regTmp(new THREE.PlaneGeometry(3.8, 0.72));
+    const endSignMat = mats.createRedLineSignMaterial('HARBOR TERMINUS · END OF LINE');
+    for (const tv of [-DIAG_TRACK_V, DIAG_TRACK_V]) {
+      const bumper = new THREE.Mesh(bumperGeo, mats.rustedIron);
+      bumper.position.set(DIAG_STUB_END_U - 1.1, -16.85, tv);
+      const lamp = new THREE.Mesh(subSigGeo, redSigMat);
+      lamp.position.set(DIAG_STUB_END_U - 1.5, -16.1, tv);
+      diagProto.add(bumper, lamp);
+    }
+    const bulkSign = new THREE.Mesh(bumperSignGeo, endSignMat);
+    bulkSign.position.set(DIAG_STUB_END_U - 0.04, -13.2, 0);
+    bulkSign.rotation.y = -Math.PI / 2;
+    diagProto.add(bulkSign);
+
+    const baked = bakeGroupToParts(protoGroup, regGeo);
+    for (let i = 0; i < tmpGeos.length; i++) {
+      tmpGeos[i].dispose();
+    }
+    return baked;
+  })();
+
   // Pre-bake Across-the-Street South Subway Entrance Stairwell + L-Turn Under-Street Connector
   const bakedSouthSubwayEntryParts: BakedStaticPart[] = (() => {
     const protoGroup = new THREE.Group();
@@ -1793,12 +2448,15 @@ export function createSubwayStationGenerator(
     colliders: CollisionBox[],
     artifacts: WorldArtifact[],
     lightAnchors: LightAnchor[],
-    undergroundOccluders: StaticOccluderRecord[]
+    undergroundOccluders: StaticOccluderRecord[],
+    options?: { skipSurfaceKiosk?: boolean; hasLowerDiagLevel?: boolean }
   ): SubwayStationZone {
     const stationName =
       bx === 0 && bz === 0
-        ? '42nd St · Herald Sq'
+        ? 'Union Station'
         : SUBWAY_STATIONS[hashCoords(seed, bx, bz, 303) % SUBWAY_STATIONS.length];
+    const hasLowerDiagLevel = options?.hasLowerDiagLevel ?? isDiagonalRedLineStation(bx, bz);
+    const skipSurfaceKiosk = Boolean(options?.skipSurfaceKiosk);
 
     const stairMinX = MAIN_STAIR_MIN_X;
     const stairMaxX = MAIN_STAIR_MAX_X;
@@ -1809,69 +2467,72 @@ export function createSubwayStationGenerator(
     const stairRun = MAIN_STAIR_RUN; // 11.0
     const stairMidZ = MAIN_STAIR_MID_Z; // -16.925
 
-    // 1. Surface Art Deco Wrought-Iron Kiosk & Railings (inside surfaceRotGroup)
-    const railSideGeo = new THREE.BoxGeometry(0.18, 1.15, 10.72);
-    const railBackGeo = new THREE.BoxGeometry(4.78, 1.15, 0.18);
-    const railTopSideGeo = new THREE.BoxGeometry(0.24, 0.12, 10.7);
-    const railTopBackGeo = new THREE.BoxGeometry(4.84, 0.12, 0.24);
-
-    const railL = new THREE.Mesh(railSideGeo, mats.rustedIron);
-    railL.position.set(stairMinX - 0.1, 0.715, stairMidZ + 0.17);
-    const railR = new THREE.Mesh(railSideGeo, mats.rustedIron);
-    railR.position.set(stairMaxX + 0.1, 0.715, stairMidZ + 0.17);
-    const railBack = new THREE.Mesh(railBackGeo, mats.rustedIron);
-    railBack.position.set(stairCenterX, 0.715, stairBotZ + 0.12);
-
-    const topL = new THREE.Mesh(railTopSideGeo, mats.agedBrass);
-    topL.position.set(stairMinX - 0.1, 1.35, stairMidZ + 0.16);
-    const topR = new THREE.Mesh(railTopSideGeo, mats.agedBrass);
-    topR.position.set(stairMaxX + 0.1, 1.35, stairMidZ + 0.16);
-    const topBack = new THREE.Mesh(railTopBackGeo, mats.agedBrass);
-    topBack.position.set(stairCenterX, 1.35, stairBotZ + 0.13);
-    surfaceRotGroup.add(railL, railR, railBack, topL, topR, topBack);
-
-    colliders.push(
-      localBoxToWorldAABB(cx, cz, rotSteps, stairMinX - 0.12, stairMidZ, 0.28, 5.7, 2.0, -0.2),
-      localBoxToWorldAABB(cx, cz, rotSteps, stairMaxX + 0.12, stairMidZ, 0.28, 5.7, 2.0, -0.2),
-      localBoxToWorldAABB(cx, cz, rotSteps, stairCenterX, stairBotZ + 0.15, 2.5, 0.28, 2.0, -0.2)
-    );
-
-    const pillarGeo = new THREE.BoxGeometry(0.42, 3.65, 0.42);
-    const pLeft = new THREE.Mesh(pillarGeo, mats.verdigrisCopper);
-    pLeft.position.set(stairMinX - 0.15, 1.965, stairTopZ + 0.1);
-    const pRight = new THREE.Mesh(pillarGeo, mats.verdigrisCopper);
-    pRight.position.set(stairMaxX + 0.15, 1.965, stairTopZ + 0.1);
-
-    const hood = new THREE.Mesh(
-      new THREE.BoxGeometry(stairW + 1.1, 0.42, 3.0),
-      mats.verdigrisCopper
-    );
-    hood.position.set(stairCenterX, 4.0, stairTopZ + 0.9);
-    hood.castShadow = !isSoftwareGl;
-
     const signMat = mats.createSubwaySignMaterial(stationName);
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(stairW + 0.5, 1.0, 0.24), signMat);
-    signBoard.position.set(stairCenterX, 3.29, stairTopZ - 0.48);
 
-    const kioskGlobe = new THREE.Mesh(lampGlobeGeo, mats.windowWarmLit);
-    kioskGlobe.position.set(stairCenterX, 3.54, stairTopZ + 0.9);
-    surfaceRotGroup.add(pLeft, pRight, hood, signBoard, kioskGlobe);
+    // 1. Surface Art Deco Wrought-Iron Kiosk & Railings (omitted inside Union Station's grand interior concourse)
+    if (!skipSurfaceKiosk) {
+      const railSideGeo = new THREE.BoxGeometry(0.18, 1.15, 10.72);
+      const railBackGeo = new THREE.BoxGeometry(4.78, 1.15, 0.18);
+      const railTopSideGeo = new THREE.BoxGeometry(0.24, 0.12, 10.7);
+      const railTopBackGeo = new THREE.BoxGeometry(4.84, 0.12, 0.24);
 
-    pushLightAnchor(
-      lightAnchors,
-      cx,
-      cz,
-      rotSteps,
-      stairCenterX,
-      3.3,
-      stairTopZ + 0.9,
-      0xffca7a,
-      18,
-      20,
-      1.5,
-      rng() * Math.PI * 2,
-      false
-    );
+      const railL = new THREE.Mesh(railSideGeo, mats.rustedIron);
+      railL.position.set(stairMinX - 0.1, 0.715, stairMidZ + 0.17);
+      const railR = new THREE.Mesh(railSideGeo, mats.rustedIron);
+      railR.position.set(stairMaxX + 0.1, 0.715, stairMidZ + 0.17);
+      const railBack = new THREE.Mesh(railBackGeo, mats.rustedIron);
+      railBack.position.set(stairCenterX, 0.715, stairBotZ + 0.12);
+
+      const topL = new THREE.Mesh(railTopSideGeo, mats.agedBrass);
+      topL.position.set(stairMinX - 0.1, 1.35, stairMidZ + 0.16);
+      const topR = new THREE.Mesh(railTopSideGeo, mats.agedBrass);
+      topR.position.set(stairMaxX + 0.1, 1.35, stairMidZ + 0.16);
+      const topBack = new THREE.Mesh(railTopBackGeo, mats.agedBrass);
+      topBack.position.set(stairCenterX, 1.35, stairBotZ + 0.13);
+      surfaceRotGroup.add(railL, railR, railBack, topL, topR, topBack);
+
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, rotSteps, stairMinX - 0.12, stairMidZ, 0.28, 5.7, 2.0, -0.2),
+        localBoxToWorldAABB(cx, cz, rotSteps, stairMaxX + 0.12, stairMidZ, 0.28, 5.7, 2.0, -0.2),
+        localBoxToWorldAABB(cx, cz, rotSteps, stairCenterX, stairBotZ + 0.15, 2.5, 0.28, 2.0, -0.2)
+      );
+
+      const pillarGeo = new THREE.BoxGeometry(0.42, 3.65, 0.42);
+      const pLeft = new THREE.Mesh(pillarGeo, mats.verdigrisCopper);
+      pLeft.position.set(stairMinX - 0.15, 1.965, stairTopZ + 0.1);
+      const pRight = new THREE.Mesh(pillarGeo, mats.verdigrisCopper);
+      pRight.position.set(stairMaxX + 0.15, 1.965, stairTopZ + 0.1);
+
+      const hood = new THREE.Mesh(
+        new THREE.BoxGeometry(stairW + 1.1, 0.42, 3.0),
+        mats.verdigrisCopper
+      );
+      hood.position.set(stairCenterX, 4.0, stairTopZ + 0.9);
+      hood.castShadow = !isSoftwareGl;
+
+      const signBoard = new THREE.Mesh(new THREE.BoxGeometry(stairW + 0.5, 1.0, 0.24), signMat);
+      signBoard.position.set(stairCenterX, 3.29, stairTopZ - 0.48);
+
+      const kioskGlobe = new THREE.Mesh(lampGlobeGeo, mats.windowWarmLit);
+      kioskGlobe.position.set(stairCenterX, 3.54, stairTopZ + 0.9);
+      surfaceRotGroup.add(pLeft, pRight, hood, signBoard, kioskGlobe);
+
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        rotSteps,
+        stairCenterX,
+        3.3,
+        stairTopZ + 0.9,
+        0xffca7a,
+        18,
+        20,
+        1.5,
+        rng() * Math.PI * 2,
+        false
+      );
+    }
 
     // 2. Shared pre-baked Underground Station & Token Booth meshes (merged by material)
     for (let i = 0; i < bakedSubwayStationParts.length; i++) {
@@ -1880,6 +2541,22 @@ export function createSubwayStationGenerator(
       m.renderOrder = part.renderOrder;
       m.receiveShadow = part.receiveShadow;
       undergroundRotGroup.add(m);
+    }
+
+    // Upper North Platform Back Floor Slab (solid on standard stations; cut around Flight 1 pit on diagonal stations)
+    if (!hasLowerDiagLevel) {
+      const nBackMesh = new THREE.Mesh(subNorthPlatFullGeo, mats.subwayFloor);
+      nBackMesh.position.set(0, -6.12, -7.0875);
+      nBackMesh.receiveShadow = true;
+      undergroundRotGroup.add(nBackMesh);
+    } else {
+      for (let i = 0; i < subNorthPlatCutDefs.length; i++) {
+        const piece = subNorthPlatCutDefs[i];
+        const m = new THREE.Mesh(piece.geo, mats.subwayFloor);
+        m.position.set(piece.cx, -6.12, piece.cz);
+        m.receiveShadow = true;
+        undergroundRotGroup.add(m);
+      }
     }
 
     // Coastal boundary station (bz === 0): seal the south N-S transfer stub cleanly so tunnels don't open into ocean
@@ -2338,6 +3015,402 @@ export function createSubwayStationGenerator(
       }
     }
 
+    if (hasLowerDiagLevel) {
+      // Upper North Platform Red Line double-sided pit gantry & trackside hanging signs (avoid overlapping north wall mosaic plaques)
+      const redPitSignMat = mats.createRedLineSignMaterial('RED LINE (45°) · LOWER LEVEL');
+      const pitGantrySign = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.72, 3.2),
+        redPitSignMat
+      );
+      pitGantrySign.position.set(-16.6, -2.4, -8.8);
+      const pitTracksideSign = new THREE.Mesh(
+        new THREE.BoxGeometry(3.8, 0.68, 0.16),
+        mats.createRedLineSignMaterial('RED LINE (45°) · DOWN')
+      );
+      pitTracksideSign.position.set(-13.1, -2.25, -7.15);
+      undergroundRotGroup.add(pitGantrySign, pitTracksideSign);
+
+      // Flight 1 + Pit Guardrail colliders (keep Flight 1 walls above y = -11.0 clear of -16.0 lower walkways)
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, rotSteps, -13.1, -10.56, 3.6, 0.18, -4.2, -11.0),
+        localBoxToWorldAABB(cx, cz, rotSteps, -13.1, -7.04, 3.6, 0.18, -4.2, -11.0),
+        localBoxToWorldAABB(cx, cz, rotSteps, -9.55, -8.8, 0.2, 1.85, -4.2, -6.2)
+      );
+
+      // Baked Flight 1 + Mezzanine + Flight 2 + Lower 45° Island Station & Approach Tunnels
+      for (let i = 0; i < bakedDiagLowerStationParts.length; i++) {
+        const part = bakedDiagLowerStationParts[i];
+        const m = new THREE.Mesh(part.geo, part.mat);
+        m.renderOrder = part.renderOrder;
+        m.receiveShadow = part.receiveShadow;
+        undergroundRotGroup.add(m);
+      }
+
+      // Per-station crimson mosaic plaques & track direction signage inside 45° lower hall
+      const diagSignGroup = new THREE.Group();
+      diagSignGroup.rotation.y = DIAG_ROT_Y;
+      undergroundRotGroup.add(diagSignGroup);
+
+      const redStationPlaqueMat = mats.createRedLineSignMaterial(stationName);
+      const redNwDirMat = mats.createRedLineSignMaterial('RED LINE · <- NW EXPRESS');
+      const redSeDirMat = mats.createRedLineSignMaterial(
+        bx === 0 && bz === 0
+          ? 'UNION STA. TERMINUS · ARRIVALS'
+          : 'RED LINE · SE TO UNION STA. ->'
+      );
+      const redUpExitMat = mats.createRedLineSignMaterial('UP TO GREEN E-W & STREET');
+
+      const dPlaqueGeo = new THREE.PlaneGeometry(3.8, 0.95);
+      const dDirGeo = new THREE.PlaneGeometry(3.8, 0.64);
+      for (const pu of [-16.0, 0.0, 16.0]) {
+        const pNE = new THREE.Mesh(dPlaqueGeo, redStationPlaqueMat);
+        pNE.position.set(pu, -12.15, -8.7);
+        const pSW = new THREE.Mesh(dPlaqueGeo, redStationPlaqueMat);
+        pSW.position.set(pu, -12.15, 8.7);
+        pSW.rotation.y = Math.PI;
+        diagSignGroup.add(pNE, pSW);
+      }
+      const dDirNE = new THREE.Mesh(dDirGeo, redNwDirMat);
+      dDirNE.position.set(4.5, -12.05, -3.15);
+      const dDirSW = new THREE.Mesh(dDirGeo, redSeDirMat);
+      dDirSW.position.set(4.5, -12.05, 3.15);
+      dDirSW.rotation.y = Math.PI;
+      const dCoreSign = new THREE.Mesh(dDirGeo, redUpExitMat);
+      dCoreSign.position.set(DIAG_ST_U_FRONT - 0.175, -12.85, 0);
+      dCoreSign.rotation.y = -Math.PI / 2;
+      diagSignGroup.add(dDirNE, dDirSW, dCoreSign);
+
+      // OBB Colliders in 45° station coordinates (stationYaw = rotSteps*PI/2 + DIAG_ROT_Y)
+      const diagYaw = rotSteps * (Math.PI / 2) + DIAG_ROT_Y;
+      const mezzU = DIAG_ST_U_FRONT - DIAG_ST_U_BACK;
+      const mezzSWLen = DIAG_ST_U_FRONT - -12.1;
+      colliders.push(
+        // Mezzanine enclosing walls (y = -10.8 .. -6.2)
+        localRotatedBoxToWorldOBB(
+          cx,
+          cz,
+          diagYaw,
+          DIAG_ST_U_BACK - 0.16,
+          (-(DIAG_ST_V_HALF + 0.32) + -0.315) * 0.5,
+          0.18,
+          (DIAG_ST_V_HALF + 0.32 - 0.315) * 0.5,
+          -6.2,
+          -10.8
+        ),
+        localRotatedBoxToWorldOBB(
+          cx,
+          cz,
+          diagYaw,
+          (DIAG_ST_U_BACK + DIAG_ST_U_FRONT) * 0.5,
+          -(DIAG_ST_V_HALF + 0.16),
+          mezzU * 0.5 + 0.1,
+          0.18,
+          -6.2,
+          -10.8
+        ),
+        localRotatedBoxToWorldOBB(
+          cx,
+          cz,
+          diagYaw,
+          (-12.1 + DIAG_ST_U_FRONT) * 0.5,
+          DIAG_ST_V_HALF + 0.16,
+          mezzSWLen * 0.5 + 0.1,
+          0.18,
+          -6.2,
+          -10.8
+        ),
+        // Flight 2 full-height shaft walls & lower parapet walls
+        localRotatedBoxToWorldOBB(
+          cx,
+          cz,
+          diagYaw,
+          (DIAG_ST_U_FRONT + DIAG_ST_U_CUT_MAX) * 0.5,
+          -(DIAG_ST_V_HALF + 0.16),
+          (DIAG_ST_U_CUT_MAX - DIAG_ST_U_FRONT) * 0.5,
+          0.18,
+          -6.2,
+          -17.0
+        ),
+        localRotatedBoxToWorldOBB(
+          cx,
+          cz,
+          diagYaw,
+          (DIAG_ST_U_FRONT + DIAG_ST_U_CUT_MAX) * 0.5,
+          DIAG_ST_V_HALF + 0.16,
+          (DIAG_ST_U_CUT_MAX - DIAG_ST_U_FRONT) * 0.5,
+          0.18,
+          -6.2,
+          -17.0
+        ),
+        localRotatedBoxToWorldOBB(
+          cx,
+          cz,
+          diagYaw,
+          (DIAG_ST_U_CUT_MAX + DIAG_ST_U_BOT) * 0.5,
+          -(DIAG_ST_V_HALF + 0.16),
+          (DIAG_ST_U_BOT - DIAG_ST_U_CUT_MAX) * 0.5 + 0.1,
+          0.18,
+          -12.5,
+          -17.0
+        ),
+        localRotatedBoxToWorldOBB(
+          cx,
+          cz,
+          diagYaw,
+          (DIAG_ST_U_CUT_MAX + DIAG_ST_U_BOT) * 0.5,
+          DIAG_ST_V_HALF + 0.16,
+          (DIAG_ST_U_BOT - DIAG_ST_U_CUT_MAX) * 0.5 + 0.1,
+          0.18,
+          -12.5,
+          -17.0
+        ),
+        // Flight 2 NW stair-core end wall (maxY = -11.4 allows Mezzanine walkers at -10.50 to step onto Flight 2 while blocking -16.0 platform walkers)
+        localRotatedBoxToWorldOBB(
+          cx,
+          cz,
+          diagYaw,
+          DIAG_ST_U_FRONT - 0.18,
+          0,
+          0.22,
+          DIAG_ST_V_HALF + 0.16,
+          -11.4,
+          -17.0
+        ),
+        // Platform end safety balustrades
+        localRotatedBoxToWorldOBB(
+          cx,
+          cz,
+          diagYaw,
+          -DIAG_PLAT_HALF_U + 0.08,
+          0,
+          0.2,
+          DIAG_PLAT_HALF_V,
+          -13.5,
+          -17.0
+        ),
+        localRotatedBoxToWorldOBB(
+          cx,
+          cz,
+          diagYaw,
+          DIAG_PLAT_HALF_U - 0.08,
+          0,
+          0.2,
+          DIAG_PLAT_HALF_V,
+          -13.5,
+          -17.0
+        ),
+        // Outer Red Line track walls
+        localRotatedBoxToWorldOBB(cx, cz, diagYaw, 0, -8.95, DIAG_HALF_SPAN_U, 0.35, -11.0, -17.6),
+        localRotatedBoxToWorldOBB(cx, cz, diagYaw, 0, 8.95, DIAG_HALF_SPAN_U, 0.35, -11.0, -17.6)
+      );
+
+      for (let i = 0; i < DIAG_COL_US.length; i++) {
+        const cu = DIAG_COL_US[i];
+        colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, diagYaw, cu, -2.35, 0.25, 0.25, -11.0, -17.0),
+          localRotatedBoxToWorldOBB(cx, cz, diagYaw, cu, 2.35, 0.25, 0.25, -11.0, -17.0)
+        );
+      }
+      for (let i = 0; i < DIAG_BENCH_US.length; i++) {
+        colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, diagYaw, DIAG_BENCH_US[i], 0, 1.72, 0.52, -14.2, -17.0)
+        );
+      }
+      for (const appU of [-47.5, -40.5, -33.5, -26.5, 26.5, 33.5, 40.5, 47.5]) {
+        colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, diagYaw, appU, 0, 0.22, 0.22, -11.0, -17.6)
+        );
+      }
+
+      // Light anchors for Flight 1, Mezzanine, Lower Platform, and Diagonal Approach Tunnels
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        rotSteps,
+        -14.0,
+        -2.2,
+        -8.8,
+        0xffc978,
+        14,
+        16,
+        1.5,
+        rng() * Math.PI * 2,
+        true
+      );
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        rotSteps,
+        -11.2,
+        -6.8,
+        -8.8,
+        0xffc978,
+        15,
+        16,
+        1.5,
+        rng() * Math.PI * 2,
+        true
+      );
+      const pushDiagLightAnchor = (
+        lu: number,
+        ly: number,
+        lv: number,
+        color: number,
+        baseInt: number,
+        dist: number,
+        decay: number,
+        hasConeShadow = false
+      ) => {
+        const [wx, wz] = localRotatedToWorldXZ(lu, lv, cx, cz, diagYaw);
+        lightAnchors.push({
+          worldPos: new THREE.Vector3(wx, ly, wz),
+          color,
+          baseIntensity: baseInt,
+          distance: dist,
+          decay,
+          phase: rng() * Math.PI * 2,
+          isUnderground: true,
+          hasConeShadow,
+        });
+      };
+      pushDiagLightAnchor(-12.2, -6.9, 0, 0xffc978, 16, 17, 1.45);
+      for (let i = 0; i < DIAG_PLAT_LIGHTS_U.length; i++) {
+        for (const lv of [-1.8, 1.8]) {
+          pushDiagLightAnchor(DIAG_PLAT_LIGHTS_U[i], -12.05, lv, 0xffca82, 23, 24, 1.4);
+        }
+      }
+      for (const endSign of [-1, 1]) {
+        for (let i = 0; i < DIAG_STATION_SCONCE_US.length; i++) {
+          const su = endSign * DIAG_STATION_SCONCE_US[i];
+          for (const wv of [-8.55, 8.55]) {
+            pushDiagLightAnchor(su, -12.86, wv, 0xffb866, 11, 21, 1.45, true);
+          }
+        }
+      }
+
+      // Lower-level static shadow occluders (diagonal columns, benches, stair core & outer walls)
+      const diagCasters: StaticShadowCaster[] = [];
+      const pushDiagBoxCaster = (
+        lu: number,
+        ly: number,
+        lv: number,
+        w: number,
+        h: number,
+        d: number
+      ) => {
+        const [slx, slz] = localRotatedToWorldXZ(lu, lv, 0, 0, DIAG_ROT_Y);
+        pushStaticBoxCaster(diagCasters, cx, cz, rotSteps, slx, ly, slz, w, h, d, 0, DIAG_ROT_Y, 0);
+      };
+      // Flight 2 stair core & shaft walls
+      pushDiagBoxCaster(
+        (DIAG_ST_U_FRONT + DIAG_ST_U_BOT) * 0.5,
+        -14.3,
+        0,
+        DIAG_ST_U_BOT - DIAG_ST_U_FRONT,
+        3.4,
+        DIAG_ST_V_HALF * 2
+      );
+      pushDiagBoxCaster(
+        (DIAG_ST_U_FRONT + DIAG_ST_U_CUT_MAX) * 0.5,
+        -11.12,
+        -(DIAG_ST_V_HALF + 0.16),
+        DIAG_ST_U_CUT_MAX - DIAG_ST_U_FRONT,
+        9.76,
+        0.32
+      );
+      pushDiagBoxCaster(
+        (DIAG_ST_U_FRONT + DIAG_ST_U_CUT_MAX) * 0.5,
+        -11.12,
+        DIAG_ST_V_HALF + 0.16,
+        DIAG_ST_U_CUT_MAX - DIAG_ST_U_FRONT,
+        9.76,
+        0.32
+      );
+      // Lower platform columns, benches & retaining aprons
+      for (let i = 0; i < DIAG_COL_US.length; i++) {
+        for (const cv of [-2.35, 2.35]) {
+          pushDiagBoxCaster(DIAG_COL_US[i], -13.6, cv, 0.42, 4.8, 0.42);
+        }
+      }
+      for (let i = 0; i < DIAG_BENCH_US.length; i++) {
+        pushDiagBoxCaster(DIAG_BENCH_US[i], -15.45, 0, 3.4, 0.72, 1.0);
+      }
+      pushDiagBoxCaster(0, -16.745, -DIAG_PLAT_HALF_V + 0.175, DIAG_PLAT_HALF_U * 2, 1.01, 0.35);
+      pushDiagBoxCaster(0, -16.745, DIAG_PLAT_HALF_V - 0.175, DIAG_PLAT_HALF_U * 2, 1.01, 0.35);
+      for (const appU of [-47.5, -40.5, -33.5, -26.5, 26.5, 33.5, 40.5, 47.5]) {
+        pushDiagBoxCaster(appU, -14.225, 0, 0.34, 6.15, 0.34);
+      }
+      const diagConeOccCount = diagCasters.length;
+      pushDiagBoxCaster(0, -14.275, -8.95, DIAG_HALF_SPAN_U * 2, 6.25, 0.45);
+      pushDiagBoxCaster(0, -14.275, 8.95, DIAG_HALF_SPAN_U * 2, 6.25, 0.45);
+
+      const diagOccs: StaticOccluderRecord[] = [];
+      for (let i = 0; i < diagCasters.length; i++) {
+        const occRec = buildStaticOccluderRecord(diagCasters[i]);
+        diagOccs.push(occRec);
+        undergroundOccluders.push(occRec);
+      }
+      const diagPlatConeOccs = diagOccs.slice(0, diagConeOccCount);
+
+      const makeDiagCone = (
+        suffix: string,
+        lu: number,
+        ly: number,
+        lv: number,
+        dlu: number,
+        dly: number,
+        dlv: number,
+        innerAng: number,
+        outerAng: number,
+        range: number,
+        color: number,
+        intensity: number
+      ): ConeLightData => {
+        const [wx, wz] = localRotatedToWorldXZ(lu, lv, cx, cz, diagYaw);
+        const cone: ConeLightData = {
+          id: `${key}_diag_${suffix}`,
+          origin: new THREE.Vector3(wx, ly, wz),
+          direction: localRotatedDirToWorld(dlu, dly, dlv, diagYaw),
+          cosInner: Math.cos(innerAng),
+          cosOuter: Math.cos(outerAng),
+          sinOuter: Math.sin(outerAng),
+          range,
+          color,
+          intensity,
+          isUnderground: true,
+        };
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          diagPlatConeOccs,
+          cone,
+          range + 4,
+          -1,
+          -1,
+          0.035
+        );
+        return cone;
+      };
+
+      for (const endSign of [-1, 1]) {
+        for (let i = 0; i < DIAG_STATION_SCONCE_US.length; i++) {
+          const su = endSign * DIAG_STATION_SCONCE_US[i];
+          undergroundLights.push(
+            makeDiagCone(`ne_sconce_${endSign}_${i}`, su, -12.86, -8.55, 0, -0.46, 0.888, 0.45, 1.22, 18.5, 0xffb866, 0.30),
+            makeDiagCone(`sw_sconce_${endSign}_${i}`, su, -12.86, 8.55, 0, -0.46, -0.888, 0.45, 1.22, 18.5, 0xffb866, 0.30)
+          );
+        }
+      }
+      for (const spotU of [-19.5, -12.5, 4.5, 16.5]) {
+        undergroundLights.push(
+          makeDiagCone(`spot_${spotU}`, spotU, -11.4, 0, 0, -1, 0, 0.42, 1.15, 13.5, 0xffcb84, 0.34)
+        );
+      }
+      undergroundLights.push(
+        makeDiagCone('mezz_spot', -12.2, -6.58, 0, 0, -1, 0, 0.45, 1.18, 12.0, 0xffc978, 0.32)
+      );
+    }
+
     return {
       worldX: cx,
       worldZ: cz,
@@ -2358,6 +3431,7 @@ export function createSubwayStationGenerator(
       southStairWorldEntrance: new THREE.Vector3(sStairEntX, 0.14, sStairEntZ),
       runsAlongX: rotSteps % 2 === 0,
       isUndergroundVisible: false,
+      hasDiagonalLowerLevel: hasLowerDiagLevel,
       undergroundLights,
     };
   }
@@ -2434,7 +3508,7 @@ export function createSubwayStationGenerator(
     const stationBz = rec.bz - 1;
     const stationName =
       rec.bx === 0 && stationBz === 0
-        ? '42nd St · Herald Sq'
+        ? 'Union Station'
         : SUBWAY_STATIONS[hashCoords(seed, rec.bx, stationBz, 303) % SUBWAY_STATIONS.length];
 
     if (!rec.undergroundGroup) {
@@ -2609,12 +3683,105 @@ export function createSubwayStationGenerator(
     rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 38);
   }
 
+  function attachDiagonalRedLineTunnel(
+    rec: CityBlockRecord,
+    rng: () => number,
+    isTerminusStub = false
+  ): void {
+    const cx = rec.bx * GRID_STEP;
+    const cz = rec.bz * GRID_STEP;
+    if (!rec.undergroundGroup) {
+      const ug = new THREE.Group();
+      rec.group.add(ug);
+      rec.undergroundGroup = ug;
+    }
+
+    const parts = isTerminusStub ? bakedDiagTerminusStubParts : bakedDiagTunnelParts;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      const mesh = new THREE.Mesh(p.geo, p.mat);
+      mesh.receiveShadow = p.receiveShadow;
+      rec.undergroundGroup.add(mesh);
+    }
+
+    const sconceUs = isTerminusStub ? [-36, -12, 12] : DIAG_TUNNEL_SCONCE_US;
+    for (let i = 0; i < sconceUs.length; i++) {
+      const su = sconceUs[i];
+      for (const wv of [-8.55, 8.55]) {
+        const [wx, wz] = localRotatedToWorldXZ(su, wv, cx, cz, DIAG_ROT_Y);
+        rec.lightAnchors.push({
+          worldPos: new THREE.Vector3(wx, -12.86, wz),
+          color: 0xffb866,
+          baseIntensity: 11,
+          distance: 21,
+          decay: 1.45,
+          phase: rng() * Math.PI * 2,
+          isUnderground: true,
+          hasConeShadow: true,
+        });
+      }
+    }
+
+    const ugCasters: StaticShadowCaster[] = [];
+    const pushTunnelBoxCaster = (
+      lu: number,
+      ly: number,
+      lv: number,
+      w: number,
+      h: number,
+      d: number
+    ) => {
+      const [lx, lz] = localRotatedToWorldXZ(lu, lv, 0, 0, DIAG_ROT_Y);
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, lx, ly, lz, w, h, d, 0, DIAG_ROT_Y, 0);
+    };
+
+    const uMin = -DIAG_HALF_SPAN_U;
+    const uMax = isTerminusStub ? DIAG_STUB_END_U : DIAG_HALF_SPAN_U;
+    const tunnelSpan = uMax - uMin;
+    const tunnelMidU = (uMin + uMax) * 0.5;
+    const colStart = -49;
+    const colEnd = isTerminusStub ? 21 : 49;
+    for (let cu = colStart; cu <= colEnd; cu += 7) {
+      pushTunnelBoxCaster(cu, -14.225, 0, 0.34, 6.15, 0.34);
+      rec.colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, cu, 0, 0.22, 0.22, -11.0, -17.6)
+      );
+    }
+    pushTunnelBoxCaster(tunnelMidU, -14.275, -8.95, tunnelSpan, 6.25, 0.45);
+    pushTunnelBoxCaster(tunnelMidU, -14.275, 8.95, tunnelSpan, 6.25, 0.45);
+    rec.colliders.push(
+      localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, tunnelMidU, -8.95, tunnelSpan * 0.5, 0.35, -11.0, -17.6),
+      localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, tunnelMidU, 8.95, tunnelSpan * 0.5, 0.35, -11.0, -17.6)
+    );
+    if (isTerminusStub) {
+      pushTunnelBoxCaster(DIAG_STUB_END_U + 0.3, -14.075, 0, 0.6, 6.65, 18.36);
+      rec.colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, DIAG_STUB_END_U + 0.2, 0, 0.4, 9.2, -11.0, -17.6)
+      );
+    }
+
+    if (!rec.undergroundOccluders) {
+      rec.undergroundOccluders = [];
+    }
+    for (let i = 0; i < ugCasters.length; i++) {
+      rec.undergroundOccluders.push(buildStaticOccluderRecord(ugCasters[i]));
+    }
+
+    rec.hasDiagonalTunnel = true;
+    rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -20);
+    rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 44);
+    rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 44);
+    rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 44);
+    rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 44);
+  }
+
   return {
     addGroundWithSubwayCutout,
     buildSubwayStation,
     attachNorthSouthTransferCorridor,
     attachEastWestSubwayTunnel,
     attachSouthSubwayEntrance,
+    attachDiagonalRedLineTunnel,
     pushSubwaySurfaceCasters,
     pushSouthSubwaySurfaceCasters,
   };

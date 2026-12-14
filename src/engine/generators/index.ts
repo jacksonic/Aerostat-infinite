@@ -3,6 +3,7 @@ export * from './streetProps';
 export * from './hotel';
 export * from './subwayStation';
 export * from './subwayTrain';
+export * from './unionStation';
 export * from './plaza';
 export * from './romanGarden';
 export * from './commonsArches';

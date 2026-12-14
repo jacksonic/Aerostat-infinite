@@ -37,6 +37,7 @@ export interface MaterialLibrary {
   subwayFloor: THREE.MeshStandardMaterial;
   subwaySafetyYellow: THREE.MeshStandardMaterial;
   subwayTrainBody: THREE.MeshStandardMaterial;
+  subwayTrainBodyRed: THREE.MeshStandardMaterial;
   subwayWindowLit: THREE.MeshStandardMaterial;
   gravelBallast: THREE.MeshStandardMaterial;
   hitInvisible: THREE.MeshBasicMaterial;
@@ -70,6 +71,8 @@ export interface MaterialLibrary {
   shipHullRed: THREE.MeshStandardMaterial;
   shipHullPaints: THREE.MeshStandardMaterial[];
   shipSteelDeck: THREE.MeshStandardMaterial;
+  unionClockFace: THREE.MeshStandardMaterial;
+  unionDepartureBoard: THREE.MeshStandardMaterial;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
@@ -78,6 +81,8 @@ export interface MaterialLibrary {
   createMarqueeMaterial: (hotelName: string) => THREE.MeshStandardMaterial;
   createEvacuationWallSignMaterial: (code: string) => THREE.MeshStandardMaterial;
   createSubwaySignMaterial: (stationName: string) => THREE.MeshStandardMaterial;
+  createRedLineSignMaterial: (label: string) => THREE.MeshStandardMaterial;
+  createUnionSignMaterial: (title: string, subtitle?: string) => THREE.MeshStandardMaterial;
   createSubwayPosterMaterial: (variant: number) => THREE.MeshStandardMaterial;
   dispose: () => void;
 }
@@ -1412,7 +1417,20 @@ function buildSafetyYellowTexture(maxAniso: number): {
   };
 }
 
-function buildTrainBodyTexture(maxAniso: number): {
+function buildTrainBodyTexture(
+  maxAniso: number,
+  palette: {
+    upper: string;
+    lower: string;
+    gold: string;
+    cream: string;
+  } = {
+    upper: '#2d4034',
+    lower: '#1b261f',
+    gold: '#c89b54',
+    cream: '#dcd2bc',
+  }
+): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
 } {
@@ -1420,8 +1438,8 @@ function buildTrainBodyTexture(maxAniso: number): {
   const [cCanvas, cCtx] = makeCanvas(size, size);
   const [bCanvas, bCtx] = makeCanvas(size, size);
 
-  // 1930s IRT Olive-Green & Weathered Steel siding
-  cCtx.fillStyle = '#2d4034';
+  // 1930s IRT painted steel siding (green for E-W, crimson-red for 45° diagonal express)
+  cCtx.fillStyle = palette.upper;
   cCtx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#707070';
   bCtx.fillRect(0, 0, size, size);
@@ -1449,11 +1467,11 @@ function buildTrainBodyTexture(maxAniso: number): {
   }
 
   // Cream & gold Art Deco beltline trim molding
-  cCtx.fillStyle = '#c89b54';
+  cCtx.fillStyle = palette.gold;
   cCtx.fillRect(0, size * 0.44, size, 14);
-  cCtx.fillStyle = '#dcd2bc';
+  cCtx.fillStyle = palette.cream;
   cCtx.fillRect(0, size * 0.48, size, 20);
-  cCtx.fillStyle = '#1b261f';
+  cCtx.fillStyle = palette.lower;
   cCtx.fillRect(0, size * 0.56, size, size * 0.44);
 
   const beltGrad = bCtx.createLinearGradient(0, size * 0.44, 0, size * 0.54);
@@ -1468,6 +1486,175 @@ function buildTrainBodyTexture(maxAniso: number): {
     map: configureColorTexture(cCanvas, maxAniso, 2, 1),
     bumpMap: configureDataTexture(bCanvas, maxAniso, 2, 1),
   };
+}
+
+function buildUnionClockFaceTexture(maxAniso: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const cx = size / 2;
+  const cy = size / 2;
+  const [cCanvas, cCtx] = makeCanvas(size, size);
+  const [bCanvas, bCtx] = makeCanvas(size, size);
+
+  // Backlit opal-glass radial luminance
+  const dialGrad = cCtx.createRadialGradient(cx, cy, 24, cx, cy, 246);
+  dialGrad.addColorStop(0, '#fff7e0');
+  dialGrad.addColorStop(0.62, '#f5e4bc');
+  dialGrad.addColorStop(0.92, '#dec188');
+  dialGrad.addColorStop(1, '#9e7c44');
+  cCtx.fillStyle = dialGrad;
+  cCtx.fillRect(0, 0, size, size);
+
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  // Outer brass chapter rings
+  cCtx.strokeStyle = '#3d2914';
+  cCtx.lineWidth = 10;
+  cCtx.beginPath();
+  cCtx.arc(cx, cy, 238, 0, Math.PI * 2);
+  cCtx.stroke();
+
+  cCtx.strokeStyle = '#6c4b22';
+  cCtx.lineWidth = 4;
+  cCtx.beginPath();
+  cCtx.arc(cx, cy, 218, 0, Math.PI * 2);
+  cCtx.stroke();
+
+  cCtx.beginPath();
+  cCtx.arc(cx, cy, 134, 0, Math.PI * 2);
+  cCtx.stroke();
+
+  bCtx.strokeStyle = '#ececec';
+  bCtx.lineWidth = 10;
+  bCtx.beginPath();
+  bCtx.arc(cx, cy, 238, 0, Math.PI * 2);
+  bCtx.stroke();
+
+  // Art Deco inner sunburst spokes
+  cCtx.strokeStyle = 'rgba(130, 92, 42, 0.34)';
+  cCtx.lineWidth = 2;
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    cCtx.beginPath();
+    cCtx.moveTo(cx + Math.cos(a) * 32, cy + Math.sin(a) * 32);
+    cCtx.lineTo(cx + Math.cos(a) * 130, cy + Math.sin(a) * 130);
+    cCtx.stroke();
+  }
+
+  // 60 minute ticks
+  for (let m = 0; m < 60; m++) {
+    const a = (m / 60) * Math.PI * 2 - Math.PI / 2;
+    const isHour = m % 5 === 0;
+    const r0 = isHour ? 202 : 208;
+    const r1 = 218;
+    cCtx.strokeStyle = isHour ? '#23160a' : '#4a3219';
+    cCtx.lineWidth = isHour ? 5 : 2;
+    cCtx.beginPath();
+    cCtx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    cCtx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    cCtx.stroke();
+  }
+
+  // Roman numerals I .. XII
+  const numerals = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+  cCtx.fillStyle = '#1f1409';
+  bCtx.fillStyle = '#d8d8d8';
+  cCtx.font = 'bold 34px "Playfair Display", Georgia, serif';
+  bCtx.font = 'bold 34px "Playfair Display", Georgia, serif';
+  cCtx.textAlign = 'center';
+  cCtx.textBaseline = 'middle';
+  bCtx.textAlign = 'center';
+  bCtx.textBaseline = 'middle';
+
+  for (let h = 0; h < 12; h++) {
+    const a = (h / 12) * Math.PI * 2 - Math.PI / 2;
+    const tx = cx + Math.cos(a) * 168;
+    const ty = cy + Math.sin(a) * 168;
+    cCtx.save();
+    cCtx.translate(tx, ty);
+    cCtx.rotate(a + Math.PI / 2);
+    cCtx.fillText(numerals[h], 0, 0);
+    cCtx.restore();
+
+    bCtx.save();
+    bCtx.translate(tx, ty);
+    bCtx.rotate(a + Math.PI / 2);
+    bCtx.fillText(numerals[h], 0, 0);
+    bCtx.restore();
+  }
+
+  // Center bronze rosette
+  cCtx.fillStyle = '#473014';
+  cCtx.beginPath();
+  cCtx.arc(cx, cy, 18, 0, Math.PI * 2);
+  cCtx.fill();
+
+  return {
+    map: configureColorTexture(cCanvas, maxAniso, 1, 1),
+    bumpMap: configureDataTexture(bCanvas, maxAniso, 1, 1),
+  };
+}
+
+function buildUnionDepartureBoardTexture(maxAniso: number): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const [canvas, ctx] = makeCanvas(w, h);
+  ctx.fillStyle = '#101114';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = '#c89b54';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(10, 10, w - 20, h - 20);
+  ctx.strokeStyle = '#6b5025';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(22, 22, w - 44, h - 44);
+
+  ctx.fillStyle = '#1b1d22';
+  ctx.fillRect(28, 28, w - 56, 74);
+  ctx.fillStyle = '#f2c878';
+  ctx.font = 'bold 34px "Playfair Display", Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('UNION STATION · TRAIN DEPARTURES', w / 2, 65);
+
+  const rows = [
+    { line: 'RED 45°', badge: '#99202a', route: 'HARBOR TERMINUS · 14TH ST · 42ND ST', track: 'LOWER PL.', status: 'ON TIME' },
+    { line: 'RED 45°', badge: '#99202a', route: 'UNION STA. LOOP · NW EXPRESS', track: 'LOWER PL.', status: 'BOARDING' },
+    { line: 'GREEN E', badge: '#1b4f3a', route: 'LEXINGTON · CANAL ST · BATTERY', track: 'UPPER 1', status: 'ON TIME' },
+    { line: 'GREEN W', badge: '#1b4f3a', route: 'TIMES SQ · PENN TERMINAL · 59TH', track: 'UPPER 2', status: '2 MIN' },
+    { line: 'N-S IRT', badge: '#264452', route: 'BELVEDERE CONCOURSE · TITANIC PIER', track: 'TRANSF.', status: 'OPEN' },
+  ];
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const ry = 120 + i * 72;
+    ctx.fillStyle = i % 2 === 0 ? '#181a1e' : '#14161a';
+    ctx.fillRect(36, ry, w - 72, 60);
+    ctx.fillStyle = r.badge;
+    ctx.fillRect(46, ry + 10, 128, 40);
+
+    ctx.fillStyle = '#f7efe0';
+    ctx.font = 'bold 21px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(r.line, 110, ry + 32);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e7dec9';
+    ctx.font = 'bold 22px monospace';
+    ctx.fillText(r.route, 194, ry + 32);
+
+    ctx.fillStyle = '#c89b54';
+    ctx.fillText(r.track, 690, ry + 32);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = r.status === 'BOARDING' ? '#ff9d5c' : '#9fe0b0';
+    ctx.fillText(r.status, w - 54, ry + 32);
+  }
+
+  return configureColorTexture(canvas, maxAniso, 1, 1);
 }
 
 function buildBallastTexture(maxAniso: number): {
@@ -2331,6 +2518,21 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   regTex(trainBodyTex.map);
   regTex(trainBodyTex.bumpMap);
 
+  const trainBodyRedTex = buildTrainBodyTexture(maxAniso, {
+    upper: '#881f28',
+    lower: '#511117',
+    gold: '#d8a656',
+    cream: '#f2e6cf',
+  });
+  regTex(trainBodyRedTex.map);
+  regTex(trainBodyRedTex.bumpMap);
+
+  const unionClockTex = buildUnionClockFaceTexture(maxAniso);
+  regTex(unionClockTex.map);
+  regTex(unionClockTex.bumpMap);
+
+  const unionBoardTex = regTex(buildUnionDepartureBoardTexture(maxAniso));
+
   const ballastTex = buildBallastTexture(maxAniso);
   regTex(ballastTex.map);
   regTex(ballastTex.bumpMap);
@@ -2842,6 +3044,40 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       bumpScale: 2.4,
       roughness: 0.48,
       metalness: 0.5,
+    })
+  );
+
+  const subwayTrainBodyRed = regMat(
+    new THREE.MeshStandardMaterial({
+      map: trainBodyRedTex.map,
+      bumpMap: trainBodyRedTex.bumpMap,
+      bumpScale: 2.4,
+      roughness: 0.44,
+      metalness: 0.48,
+    })
+  );
+
+  const unionClockFace = regMat(
+    new THREE.MeshStandardMaterial({
+      map: unionClockTex.map,
+      bumpMap: unionClockTex.bumpMap,
+      bumpScale: 1.4,
+      emissiveMap: unionClockTex.map,
+      emissive: new THREE.Color(0xffdf9e),
+      emissiveIntensity: 0.92,
+      roughness: 0.34,
+      metalness: 0.12,
+    })
+  );
+
+  const unionDepartureBoard = regMat(
+    new THREE.MeshStandardMaterial({
+      map: unionBoardTex,
+      emissiveMap: unionBoardTex,
+      emissive: new THREE.Color(0xf0c980),
+      emissiveIntensity: 0.72,
+      roughness: 0.45,
+      metalness: 0.25,
     })
   );
 
@@ -3374,6 +3610,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const marqueeCache = new Map<string, THREE.MeshStandardMaterial>();
   const signCache = new Map<string, THREE.MeshStandardMaterial>();
   const subwaySignCache = new Map<string, THREE.MeshStandardMaterial>();
+  const redLineSignCache = new Map<string, THREE.MeshStandardMaterial>();
+  const unionSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const posterCache = new Map<number, THREE.MeshStandardMaterial>();
 
   const createMarqueeMaterial = (hotelName: string): THREE.MeshStandardMaterial => {
@@ -3557,6 +3795,137 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       )
     );
     subwaySignCache.set(stationName, mat);
+    return mat;
+  };
+
+  const createRedLineSignMaterial = (label: string): THREE.MeshStandardMaterial => {
+    if (redLineSignCache.has(label)) return redLineSignCache.get(label)!;
+    const [canvas, ctx] = makeCanvas(512, 128);
+    const [bCanvas, bCtx] = makeCanvas(512, 128);
+
+    // Crimson & gold 45° Diagonal Red Line enamel mosaic plaque
+    ctx.fillStyle = '#360d12';
+    ctx.fillRect(0, 0, 512, 128);
+    bCtx.fillStyle = '#484848';
+    bCtx.fillRect(0, 0, 512, 128);
+
+    ctx.strokeStyle = '#d8a656';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(8, 8, 496, 112);
+
+    ctx.strokeStyle = '#f2e4cc';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 16, 480, 96);
+
+    bCtx.strokeStyle = '#f2f2f2';
+    bCtx.lineWidth = 7;
+    bCtx.strokeRect(8, 8, 496, 112);
+
+    ctx.fillStyle = '#8c1d28';
+    ctx.fillRect(22, 22, 46, 84);
+    ctx.fillRect(444, 22, 46, 84);
+    bCtx.fillStyle = '#bcbcbc';
+    bCtx.fillRect(22, 22, 46, 84);
+    bCtx.fillRect(444, 22, 46, 84);
+
+    ctx.fillStyle = '#f0c67a';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('IRT · 45° RED LINE', 256, 36);
+
+    ctx.fillStyle = '#f8f0e2';
+    ctx.font = 'bold 28px "Playfair Display", Georgia, serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label.toUpperCase(), 256, 76, 360);
+
+    bCtx.fillStyle = '#e2e2e2';
+    bCtx.font = 'bold 28px "Playfair Display", Georgia, serif';
+    bCtx.textAlign = 'center';
+    bCtx.textBaseline = 'middle';
+    bCtx.fillText(label.toUpperCase(), 256, 76, 360);
+
+    const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));
+    const bump = regTex(configureDataTexture(bCanvas, maxAniso, 1, 1));
+    const mat = regMat(
+      applyDistanceFade(
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 1.5,
+          emissiveMap: tex,
+          emissive: new THREE.Color(0x9a3d38),
+          emissiveIntensity: 0.65,
+          roughness: 0.4,
+          metalness: 0.25,
+        })
+      )
+    );
+    redLineSignCache.set(label, mat);
+    return mat;
+  };
+
+  const createUnionSignMaterial = (
+    title: string,
+    subtitle = 'GRAND CENTRAL CONCOURSE'
+  ): THREE.MeshStandardMaterial => {
+    const cacheKey = `${title}||${subtitle}`;
+    if (unionSignCache.has(cacheKey)) return unionSignCache.get(cacheKey)!;
+    const [canvas, ctx] = makeCanvas(512, 128);
+    const [bCanvas, bCtx] = makeCanvas(512, 128);
+
+    ctx.fillStyle = '#141210';
+    ctx.fillRect(0, 0, 512, 128);
+    bCtx.fillStyle = '#4c4c4c';
+    bCtx.fillRect(0, 0, 512, 128);
+
+    ctx.strokeStyle = '#d4a254';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, 496, 112);
+    ctx.strokeStyle = '#f2dec0';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 16, 480, 96);
+
+    bCtx.strokeStyle = '#f2f2f2';
+    bCtx.lineWidth = 7;
+    bCtx.strokeRect(8, 8, 496, 112);
+
+    ctx.fillStyle = '#735325';
+    ctx.fillRect(22, 22, 34, 84);
+    ctx.fillRect(456, 22, 34, 84);
+
+    ctx.fillStyle = '#d4a254';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(subtitle.toUpperCase(), 256, 36, 390);
+
+    ctx.fillStyle = '#f7ebd4';
+    ctx.font = 'bold 31px "Playfair Display", Georgia, serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title.toUpperCase(), 256, 78, 390);
+
+    bCtx.fillStyle = '#e0e0e0';
+    bCtx.font = 'bold 31px "Playfair Display", Georgia, serif';
+    bCtx.textAlign = 'center';
+    bCtx.textBaseline = 'middle';
+    bCtx.fillText(title.toUpperCase(), 256, 78, 390);
+
+    const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));
+    const bump = regTex(configureDataTexture(bCanvas, maxAniso, 1, 1));
+    const mat = regMat(
+      applyDistanceFade(
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 1.5,
+          emissiveMap: tex,
+          emissive: new THREE.Color(0x9c7232),
+          emissiveIntensity: 0.72,
+          roughness: 0.44,
+          metalness: 0.35,
+        })
+      )
+    );
+    unionSignCache.set(cacheKey, mat);
     return mat;
   };
 
@@ -4295,6 +4664,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     subwayFloor,
     subwaySafetyYellow,
     subwayTrainBody,
+    subwayTrainBodyRed,
     subwayWindowLit,
     gravelBallast,
     oceanWater,
@@ -4344,6 +4714,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     subwayFloor,
     subwaySafetyYellow,
     subwayTrainBody,
+    subwayTrainBodyRed,
     subwayWindowLit,
     gravelBallast,
     hitInvisible,
@@ -4377,6 +4748,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     shipHullRed,
     shipHullPaints,
     shipSteelDeck,
+    unionClockFace,
+    unionDepartureBoard,
     setWaterShaderMode,
     updateFountainWater,
     updateOceanWater,
@@ -4385,6 +4758,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     createMarqueeMaterial,
     createEvacuationWallSignMaterial,
     createSubwaySignMaterial,
+    createRedLineSignMaterial,
+    createUnionSignMaterial,
     createSubwayPosterMaterial,
     dispose: () => {
       textures.forEach((t) => t.dispose());

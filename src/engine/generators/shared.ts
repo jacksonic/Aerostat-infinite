@@ -14,6 +14,28 @@ export const BLOCK_SIZE = 58;
 export const STREET_WIDTH = 12;
 export const GRID_STEP = BLOCK_SIZE + STREET_WIDTH; // 70m center-to-center
 
+// 45° NW–SE Diagonal Red Line Subway constants (along x = z, bx === bz)
+export const DIAG_ROT_Y = -Math.PI / 4; // +u = (+SQRT1_2, 0, +SQRT1_2), +v = (-SQRT1_2, 0, +SQRT1_2)
+export const DIAG_FLOOR_Y = -16.0;
+export const DIAG_MEZZ_Y = -10.5;
+export const DIAG_TRACK_V = 6.0;
+export const DIAG_PLAT_HALF_U = 24.5;
+export const DIAG_PLAT_HALF_V = 4.25;
+export const DIAG_HALF_SPAN_U = (GRID_STEP / 2) * Math.SQRT2; // 49.497474683m per diagonal block
+export const DIAG_STATION_SPACING = GRID_STEP * 2 * Math.SQRT2; // 197.989898732m station-to-station
+
+export function isDiagonalRedLineStation(bx: number, bz: number): boolean {
+  return bx === bz && bx % 2 === 0 && bz <= 0;
+}
+
+export function isDiagonalRedLineTunnel(bx: number, bz: number): boolean {
+  return bx === bz && bx % 2 !== 0 && bz < 0;
+}
+
+export function isDiagonalRedLineTerminusStub(bx: number, bz: number): boolean {
+  return bx === 1 && bz === 1;
+}
+
 export interface WindowBatch {
   dark: THREE.Matrix4[];
   lit: THREE.Matrix4[];
@@ -162,6 +184,65 @@ export function localBoxToWorldAABB(
     minY,
     maxY,
   };
+}
+
+export function localRotatedBoxToWorldOBB(
+  worldCx: number,
+  worldCz: number,
+  rotY: number,
+  localX: number,
+  localZ: number,
+  halfX: number,
+  halfZ: number,
+  maxY: number,
+  minY = -0.5
+): CollisionBox {
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  const cx = worldCx + localX * cos + localZ * sin;
+  const cz = worldCz - localX * sin + localZ * cos;
+  const extX = Math.abs(halfX * cos) + Math.abs(halfZ * sin);
+  const extZ = Math.abs(halfX * sin) + Math.abs(halfZ * cos);
+
+  return {
+    minX: cx - extX,
+    maxX: cx + extX,
+    minZ: cz - extZ,
+    maxZ: cz + extZ,
+    minY,
+    maxY,
+    obb: {
+      cx,
+      cz,
+      cos,
+      sin,
+      hx: halfX,
+      hz: halfZ,
+    },
+  };
+}
+
+export function localRotatedToWorldXZ(
+  lx: number,
+  lz: number,
+  worldCx: number,
+  worldCz: number,
+  rotY: number
+): [number, number] {
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  return [worldCx + lx * cos + lz * sin, worldCz - lx * sin + lz * cos];
+}
+
+export function localRotatedDirToWorld(
+  dlx: number,
+  dly: number,
+  dlz: number,
+  rotY: number
+): THREE.Vector3 {
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  return new THREE.Vector3(dlx * cos + dlz * sin, dly, -dlx * sin + dlz * cos).normalize();
 }
 
 export function worldToLocalXZ(

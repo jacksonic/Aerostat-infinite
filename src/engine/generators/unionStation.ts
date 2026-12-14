@@ -1,0 +1,913 @@
+import * as THREE from 'three';
+import { HISTORICAL_ARTIFACTS } from '../../data/historicalArchive';
+import {
+  CityBlockRecord,
+  CollisionBox,
+  ConeLightData,
+  HotelFloorSlab,
+  HotelInteriorZone,
+  HotelStairFlight,
+  LightAnchor,
+  StaticOccluderRecord,
+  WorldArtifact,
+} from '../../types/world';
+import { hashCoords } from '../../utils/prng';
+import {
+  StaticShadowCaster,
+  buildStaticOccluderRecord,
+  buildStaticPerspectiveShadowVolumeGeometry,
+} from '../shadowVolumes';
+import {
+  BLOCK_SIZE,
+  CityBuilderContext,
+  GRID_STEP,
+  applyBoxWorldUVs,
+  localBoxToWorldAABB,
+  localDirToWorld,
+  localToWorldXZ,
+  pushLightAnchor,
+} from './shared';
+import { StreetPropsGenerator } from './streetProps';
+import {
+  MAIN_STAIR_BOT_Z,
+  MAIN_STAIR_CENTER_X,
+  MAIN_STAIR_MAX_X,
+  MAIN_STAIR_MIN_X,
+  MAIN_STAIR_TOP_Z,
+  SubwayStationGenerator,
+} from './subwayStation';
+
+export interface UnionStationGenerator {
+  buildUnionStationBlock: (
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ) => CityBlockRecord;
+}
+
+export function createUnionStationGenerator(
+  ctx: CityBuilderContext,
+  streetProps: StreetPropsGenerator,
+  subway: SubwayStationGenerator
+): UnionStationGenerator {
+  const {
+    seed,
+    mats,
+    isSoftwareGl,
+    regGeo,
+    lampPoleOccluder,
+    pedestalOccluder,
+    pushStaticBoxCaster,
+    pushStaticPrismCaster,
+    finalizeBlockShadowMesh,
+  } = ctx;
+  const { buildStreetlamp, buildArtifactProp, placeStreetCrowdAndLetters } = streetProps;
+  const { buildSubwayStation } = subway;
+
+  // Shared decorative geometries for Union Station central clock & chandeliers
+  const chandRingLargeGeo = regGeo(new THREE.TorusGeometry(2.6, 0.1, 8, 24));
+  chandRingLargeGeo.rotateX(Math.PI / 2);
+  const chandRingSmallGeo = regGeo(new THREE.TorusGeometry(1.4, 0.08, 8, 18));
+  chandRingSmallGeo.rotateX(Math.PI / 2);
+  const chandBulbGeo = regGeo(new THREE.SphereGeometry(0.14, 8, 6));
+  const chandStemGeo = regGeo(new THREE.CylinderGeometry(0.06, 0.08, 7.2, 8));
+  const bankerShadeGeo = regGeo(new THREE.BoxGeometry(0.32, 0.16, 0.2));
+  const bankerPostGeo = regGeo(new THREE.CylinderGeometry(0.03, 0.045, 0.34, 8));
+
+  function buildUnionStationBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ): CityBlockRecord {
+    const blockGroup = new THREE.Group();
+    blockGroup.position.set(cx, 0, cz);
+
+    const surfaceGroup = new THREE.Group();
+    const undergroundGroup = new THREE.Group();
+    const hotelInteriorGroup = new THREE.Group();
+    hotelInteriorGroup.visible = true;
+    undergroundGroup.visible = false;
+    blockGroup.add(surfaceGroup, hotelInteriorGroup, undergroundGroup);
+
+    const colliders: CollisionBox[] = [];
+    const skyObstacles: CollisionBox[] = [
+      {
+        minX: cx - 27,
+        maxX: cx + 27,
+        minZ: cz - 27,
+        maxZ: cz + 27,
+        maxY: 36,
+      },
+    ];
+    const artifacts: WorldArtifact[] = [];
+    const lightAnchors: LightAnchor[] = [];
+    const surfaceCasters: StaticShadowCaster[] = [];
+    const interiorCasters: StaticShadowCaster[] = [];
+    const undergroundOccluders: StaticOccluderRecord[] = [];
+
+    // 1. Non-overlapping Street Asphalt (35m frame outside 26.5m building walls) & Sidewalk Collar (29m outside 24.5m gallery)
+    const addAsphaltStrip = (x0: number, x1: number, z0: number, z1: number) => {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      if (w <= 0 || d <= 0) return;
+      const geo = new THREE.PlaneGeometry(w, d);
+      geo.rotateX(-Math.PI / 2);
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, uv.getX(i) * (w / GRID_STEP), uv.getY(i) * (d / GRID_STEP));
+      }
+      const mesh = new THREE.Mesh(geo, mats.asphalt);
+      mesh.position.set((x0 + x1) * 0.5, 0, (z0 + z1) * 0.5);
+      mesh.receiveShadow = true;
+      surfaceGroup.add(mesh);
+    };
+    const addSidewalkStrip = (x0: number, x1: number, z0: number, z1: number) => {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      if (w <= 0 || d <= 0) return;
+      const mesh = new THREE.Mesh(
+        applyBoxWorldUVs(new THREE.BoxGeometry(w, 0.14, d), w, 0.14, d, BLOCK_SIZE),
+        mats.sidewalk
+      );
+      mesh.position.set((x0 + x1) * 0.5, 0.07, (z0 + z1) * 0.5);
+      mesh.receiveShadow = true;
+      surfaceGroup.add(mesh);
+    };
+
+    const sHalf = GRID_STEP / 2; // 35
+    const bHalf = BLOCK_SIZE / 2; // 29
+    const wallOut = 26.5;
+    addAsphaltStrip(-sHalf, -bHalf, -sHalf, sHalf);
+    addAsphaltStrip(bHalf, sHalf, -sHalf, sHalf);
+    addAsphaltStrip(-bHalf, bHalf, -sHalf, -bHalf);
+    addAsphaltStrip(-bHalf, bHalf, bHalf, sHalf);
+
+    addSidewalkStrip(-bHalf, -wallOut, -bHalf, bHalf);
+    addSidewalkStrip(wallOut, bHalf, -bHalf, bHalf);
+    addSidewalkStrip(-wallOut, wallOut, -bHalf, -wallOut);
+    addSidewalkStrip(-wallOut, wallOut, wallOut, bHalf);
+
+    // 2. Monumental Beaux-Arts / Art Deco Exterior Shell (x, z in [-26.5, +26.5], 4 wide open 9.2m portals)
+    const wallH = 20.0;
+    const portalHalf = 4.6;
+    const portalH = 8.2;
+    const lintelH = wallH - portalH; // 11.8
+    const wallSpanOut = wallOut - portalHalf; // 21.9
+    const wallThick = 2.0; // inner wall face = ±24.5, outer = ±26.5
+
+    const addExteriorBox = (
+      x: number,
+      y: number,
+      z: number,
+      w: number,
+      h: number,
+      d: number,
+      mat: THREE.Material,
+      addSurfaceCaster = true
+    ) => {
+      const mesh = new THREE.Mesh(applyBoxWorldUVs(new THREE.BoxGeometry(w, h, d), w, h, d, 12), mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = !isSoftwareGl;
+      mesh.receiveShadow = true;
+      surfaceGroup.add(mesh);
+      if (addSurfaceCaster) {
+        pushStaticBoxCaster(surfaceCasters, cx, cz, 0, x, y, z, w, h, d);
+      }
+      return mesh;
+    };
+
+    const addFacadeWallSet = () => {
+      const wingCenter = portalHalf + wallSpanOut * 0.5; // 15.55
+      const sidePanelLen = 24.5 - portalHalf; // 19.9 (between ±24.5 corners on E/W)
+      const sideCenter = portalHalf + sidePanelLen * 0.5; // 14.55
+
+      // North (z = -25.5) & South (z = +25.5) full-corner wings + portal lintels
+      for (const zSign of [-1, 1]) {
+        const wz = zSign * 25.5;
+        for (const xSign of [-1, 1]) {
+          addExteriorBox(xSign * wingCenter, wallH * 0.5, wz, wallSpanOut, wallH, wallThick, mats.limestone);
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, xSign * wingCenter, wz, wallSpanOut * 0.5, wallThick * 0.5, wallH, -0.5)
+          );
+        }
+        addExteriorBox(0, portalH + lintelH * 0.5, wz, portalHalf * 2, lintelH, wallThick, mats.limestone);
+
+        // Tall arched cathedral clerestory windows on North & South facades
+        for (const wx of [-18.5, -11.5, 11.5, 18.5]) {
+          const pane = new THREE.Mesh(new THREE.BoxGeometry(3.6, 12.2, 2.08), mats.windowWarmLit);
+          pane.position.set(wx, 8.8, wz);
+          const sash = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.35, 2.2), mats.agedBrass);
+          sash.position.set(wx, 2.7, wz);
+          const sillTop = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.45, 2.2), mats.agedBrass);
+          sillTop.position.set(wx, 14.95, wz);
+          const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.18, 12.2, 2.16), mats.rustedIron);
+          mullion.position.set(wx, 8.8, wz);
+          surfaceGroup.add(pane, sash, sillTop, mullion);
+        }
+
+        // Grand Bronze Portal Pilasters, Canopy Marquee & Illuminated "UNION STATION" Sign
+        for (const xSign of [-1, 1]) {
+          addExteriorBox(xSign * (portalHalf + 0.45), portalH * 0.5 + 0.1, zSign * 26.62, 0.9, portalH + 0.2, 0.42, mats.agedBrass, false);
+        }
+        addExteriorBox(0, portalH + 0.35, zSign * 27.55, 11.4, 0.52, 2.4, mats.verdigrisCopper);
+        const extSign = new THREE.Mesh(
+          new THREE.BoxGeometry(8.6, 1.32, 0.32),
+          mats.createUnionSignMaterial('UNION STATION', '1934 · GRAND TERMINAL')
+        );
+        extSign.position.set(0, portalH + 1.38, zSign * 26.82);
+        surfaceGroup.add(extSign);
+        pushLightAnchor(lightAnchors, cx, cz, 0, 0, portalH - 0.3, zSign * 27.4, 0xffd28a, 24, 24, 1.45, rng() * Math.PI * 2, false);
+      }
+
+      // East (x = +25.5) & West (x = -25.5) walls between ±24.5 corners
+      for (const xSign of [-1, 1]) {
+        const wx = xSign * 25.5;
+        for (const zSign of [-1, 1]) {
+          addExteriorBox(wx, wallH * 0.5, zSign * sideCenter, wallThick, wallH, sidePanelLen, mats.limestone);
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, wx, zSign * sideCenter, wallThick * 0.5, sidePanelLen * 0.5, wallH, -0.5)
+          );
+        }
+        addExteriorBox(wx, portalH + lintelH * 0.5, 0, wallThick, lintelH, portalHalf * 2, mats.limestone);
+
+        for (const wz of [-18.0, -11.2, 11.2, 18.0]) {
+          const pane = new THREE.Mesh(new THREE.BoxGeometry(2.08, 12.2, 3.6), mats.windowWarmLit);
+          pane.position.set(wx, 8.8, wz);
+          const sillB = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.35, 3.9), mats.agedBrass);
+          sillB.position.set(wx, 2.7, wz);
+          const sillT = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.45, 3.9), mats.agedBrass);
+          sillT.position.set(wx, 14.95, wz);
+          const mullion = new THREE.Mesh(new THREE.BoxGeometry(2.16, 12.2, 0.18), mats.rustedIron);
+          mullion.position.set(wx, 8.8, wz);
+          surfaceGroup.add(pane, sillB, sillT, mullion);
+        }
+
+        for (const zSign of [-1, 1]) {
+          addExteriorBox(xSign * 26.62, portalH * 0.5 + 0.1, zSign * (portalHalf + 0.45), 0.42, portalH + 0.2, 0.9, mats.agedBrass, false);
+        }
+        addExteriorBox(xSign * 27.55, portalH + 0.35, 0, 2.4, 0.52, 11.4, mats.verdigrisCopper);
+        const extSign = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, 1.32, 8.6),
+          mats.createUnionSignMaterial('UNION STATION', '1934 · GRAND TERMINAL')
+        );
+        extSign.position.set(xSign * 26.82, portalH + 1.38, 0);
+        surfaceGroup.add(extSign);
+        pushLightAnchor(lightAnchors, cx, cz, 0, xSign * 27.4, portalH - 0.3, 0, 0xffd28a, 24, 24, 1.45, rng() * Math.PI * 2, false);
+      }
+    };
+    addFacadeWallSet();
+
+    // 3. Stepped Upper Clerestory Drum, Corner Turrets, Verdigris Copper Barrel Roof & Exterior Facade Clocks
+    addExteriorBox(0, 20.6, 0, 54.0, 1.2, 54.0, mats.agedBrass); // Heavy Beaux-Arts cornice belt
+    addExteriorBox(0, 22.8, 0, 48.0, 3.4, 48.0, mats.terracotta); // Upper attic frieze
+    addExteriorBox(0, 26.4, 0, 24.0, 4.2, 45.0, mats.verdigrisCopper); // Stepped nave vault block
+    addExteriorBox(0, 29.6, 0, 14.0, 2.8, 42.0, mats.verdigrisCopper); // Ridge monitor skylight housing
+    const ridgeGlow = new THREE.Mesh(new THREE.BoxGeometry(14.3, 1.2, 38.0), mats.windowWarmLit);
+    ridgeGlow.position.set(0, 29.6, 0);
+    surfaceGroup.add(ridgeGlow);
+
+    // Side wing copper roofs closing y = 20..24.5 completely
+    for (const xSign of [-1, 1]) {
+      addExteriorBox(xSign * 17.5, 25.0, 0, 11.5, 1.2, 46.0, mats.verdigrisCopper);
+      for (const zSign of [-1, 1]) {
+        // 4 Monumental Corner Pavilions / Turrets with gilded spire finials
+        addExteriorBox(xSign * 23.0, 23.5, zSign * 23.0, 7.6, 7.0, 7.6, mats.limestone);
+        addExteriorBox(xSign * 23.0, 27.9, zSign * 23.0, 6.2, 1.8, 6.2, mats.verdigrisCopper);
+        const finial = new THREE.Mesh(new THREE.ConeGeometry(1.1, 3.4, 8), mats.agedBrass);
+        finial.position.set(xSign * 23.0, 30.5, zSign * 23.0);
+        surfaceGroup.add(finial);
+      }
+    }
+
+    // North & South Rooftop Ornamental Exterior Clocks overlooking the avenue & harbor
+    const unionClockHands: Array<{ hourPivot: THREE.Object3D; minutePivot: THREE.Object3D }> = [];
+    const buildClockFaceAssembly = (
+      parent: THREE.Object3D,
+      px: number,
+      py: number,
+      pz: number,
+      rotY: number,
+      radius: number
+    ) => {
+      const mount = new THREE.Group();
+      mount.position.set(px, py, pz);
+      mount.rotation.y = rotY;
+      parent.add(mount);
+
+      const dial = new THREE.Mesh(new THREE.CircleGeometry(radius, 32), mats.unionClockFace);
+      const bezel = new THREE.Mesh(
+        new THREE.TorusGeometry(radius + 0.06, 0.1, 10, 32),
+        mats.agedBrass
+      );
+      bezel.position.z = 0.03;
+      mount.add(dial, bezel);
+
+      const hourPivot = new THREE.Group();
+      hourPivot.position.z = 0.06;
+      const hourHand = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11 * (radius / 1.45), radius * 0.54, 0.04),
+        mats.rustedIron
+      );
+      hourHand.position.y = radius * 0.22;
+      hourPivot.add(hourHand);
+
+      const minutePivot = new THREE.Group();
+      minutePivot.position.z = 0.095;
+      const minuteHand = new THREE.Mesh(
+        new THREE.BoxGeometry(0.075 * (radius / 1.45), radius * 0.78, 0.04),
+        mats.rustedIron
+      );
+      minuteHand.position.y = radius * 0.34;
+      minutePivot.add(minuteHand);
+
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), mats.agedBrass);
+      cap.position.z = 0.12;
+      mount.add(hourPivot, minutePivot, cap);
+      unionClockHands.push({ hourPivot, minutePivot });
+    };
+
+    for (const zSign of [-1, 1]) {
+      addExteriorBox(0, 26.8, zSign * 24.4, 8.8, 5.2, 2.2, mats.limestone);
+      addExteriorBox(0, 29.8, zSign * 24.4, 9.4, 0.9, 2.6, mats.agedBrass);
+      buildClockFaceAssembly(
+        surfaceGroup,
+        0,
+        26.8,
+        zSign * 25.55,
+        zSign > 0 ? 0 : Math.PI,
+        1.65
+      );
+    }
+
+    // Corner & Portal Streetlamps
+    for (const lx of [-27.6, -7.2, 7.2, 27.6]) {
+      for (const lz of [-27.6, 27.6]) {
+        if (Math.abs(lx) < 10 && Math.abs(lz) < 27) continue;
+        const lamp = buildStreetlamp(mats);
+        lamp.position.set(lx, 0.14, lz);
+        surfaceGroup.add(lamp);
+        pushStaticPrismCaster(surfaceCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, lz);
+        pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.7, lz, 0xffd188, 17, 22, 1.5, rng() * Math.PI * 2, false);
+      }
+    }
+    for (const lz of [-11.5, 11.5]) {
+      for (const lx of [-27.6, 27.6]) {
+        const lamp = buildStreetlamp(mats);
+        lamp.position.set(lx, 0.14, lz);
+        surfaceGroup.add(lamp);
+        pushStaticPrismCaster(surfaceCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, lz);
+        pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.7, lz, 0xffd188, 17, 22, 1.5, rng() * Math.PI * 2, false);
+      }
+    }
+
+    placeStreetCrowdAndLetters(
+      surfaceGroup,
+      [
+        { x: -6.2, z: -28.0, y: 0.14, rotY: 2.95, withLetter: true },
+        { x: 6.4, z: -28.2, y: 0.14, rotY: 3.35, withLetter: false },
+        { x: -27.8, z: 6.5, y: 0.14, rotY: -1.45, withLetter: rng() > 0.5 },
+      ],
+      bx,
+      bz,
+      cx,
+      cz,
+      0,
+      key,
+      'Union Station Plaza',
+      rng,
+      artifacts,
+      lightAnchors,
+      surfaceCasters
+    );
+
+    // 4. Grand Interior Gallery (hotelInteriorGroup + HotelInteriorZone)
+    const GALLERY_Y = 0.18;
+    const BALCONY_Y = 6.2;
+    const floors: HotelFloorSlab[] = [];
+    const stairs: HotelStairFlight[] = [];
+
+    // Helper for non-overlapping Gallery Marble Floor slabs at y = 0.18 (top 0.18, bottom 0.00)
+    const addGalleryFloorRect = (x0: number, x1: number, z0: number, z1: number, yTop = GALLERY_Y, thickness = 0.18) => {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const mesh = new THREE.Mesh(
+        applyBoxWorldUVs(new THREE.BoxGeometry(w, thickness, d), w, thickness, d, 12),
+        mats.lobbyMarble
+      );
+      mesh.position.set((x0 + x1) * 0.5, yTop - thickness * 0.5, (z0 + z1) * 0.5);
+      mesh.receiveShadow = true;
+      hotelInteriorGroup.add(mesh);
+      floors.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, y: yTop });
+    };
+
+    // Main Gallery Marble Floor cut cleanly around NE Subway Stairwell pit [MAIN_STAIR_MIN_X..MAIN_STAIR_MAX_X, MAIN_STAIR_TOP_Z..MAIN_STAIR_BOT_Z]
+    addGalleryFloorRect(-24.5, MAIN_STAIR_MIN_X, -24.5, 24.5);
+    addGalleryFloorRect(MAIN_STAIR_MAX_X, 24.5, -24.5, 24.5);
+    addGalleryFloorRect(MAIN_STAIR_MIN_X, MAIN_STAIR_MAX_X, -24.5, MAIN_STAIR_TOP_Z);
+    addGalleryFloorRect(MAIN_STAIR_MIN_X, MAIN_STAIR_MAX_X, MAIN_STAIR_BOT_Z, 24.5);
+
+    // 4 Entrance Portal Threshold Marble Slabs (spanning wall depth 24.5 .. 26.5)
+    addGalleryFloorRect(-portalHalf - 0.2, portalHalf + 0.2, -26.5, -24.5);
+    addGalleryFloorRect(-portalHalf - 0.2, portalHalf + 0.2, 24.5, 26.5);
+    addGalleryFloorRect(-26.5, -24.5, -portalHalf - 0.2, portalHalf + 0.2);
+    addGalleryFloorRect(24.5, 26.5, -portalHalf - 0.2, portalHalf + 0.2);
+
+    // Subtle 4cm brass nosing strip bridging Gallery Floor 0.18 cleanly to Subway Stair top step
+    const subNosing = new THREE.Mesh(
+      new THREE.BoxGeometry(MAIN_STAIR_MAX_X - MAIN_STAIR_MIN_X, 0.04, 0.08),
+      mats.agedBrass
+    );
+    subNosing.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y - 0.02, MAIN_STAIR_TOP_Z);
+    hotelInteriorGroup.add(subNosing);
+
+    // Rotunda Brass Compass-Rose Floor Inlays around Central Clock
+    for (const [rIn, rOut] of [
+      [4.5, 4.95],
+      [7.8, 8.05],
+      [11.4, 11.65],
+    ]) {
+      const ringGeo = new THREE.RingGeometry(rIn, rOut, 40);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ring = new THREE.Mesh(ringGeo, mats.agedBrass);
+      ring.position.set(0, GALLERY_Y + 0.008, 0);
+      hotelInteriorGroup.add(ring);
+    }
+
+    // 5. Large Central 4-Faced Clock & Circular Information Pavilion at (0, 0)
+    const clockGroup = new THREE.Group();
+    hotelInteriorGroup.add(clockGroup);
+
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.85, 4.05, 0.16, 32), mats.lobbyMarble);
+    plinth.position.set(0, GALLERY_Y + 0.08, 0);
+    plinth.receiveShadow = true;
+    const deskBase = new THREE.Mesh(new THREE.CylinderGeometry(3.55, 3.6, 0.96, 32), mats.mahoganyWood);
+    deskBase.position.set(0, GALLERY_Y + 0.64, 0);
+    const deskTop = new THREE.Mesh(new THREE.CylinderGeometry(3.72, 3.68, 0.12, 32), mats.agedBrass);
+    deskTop.position.set(0, GALLERY_Y + 1.18, 0);
+    const grilleRing = new THREE.Mesh(new THREE.TorusGeometry(3.45, 0.055, 8, 32), mats.agedBrass);
+    grilleRing.rotation.x = Math.PI / 2;
+    grilleRing.position.set(0, GALLERY_Y + 1.62, 0);
+    const pavilionCore = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.48, 2.3, 20), mats.lobbyMarble);
+    pavilionCore.position.set(0, GALLERY_Y + 1.25, 0);
+    clockGroup.add(plinth, deskBase, deskTop, grilleRing, pavilionCore);
+
+    // 8 Art Deco banker's lamps & brass stanchions around Information Desk
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const lr = 3.22;
+      const lx = Math.cos(a) * lr;
+      const lz = Math.sin(a) * lr;
+      const post = new THREE.Mesh(bankerPostGeo, mats.agedBrass);
+      post.position.set(lx, GALLERY_Y + 1.4, lz);
+      const shade = new THREE.Mesh(bankerShadeGeo, mats.verdigrisCopper);
+      shade.position.set(lx, GALLERY_Y + 1.62, lz);
+      shade.rotation.y = -a + Math.PI / 2;
+      const bulb = new THREE.Mesh(chandBulbGeo, mats.windowWarmLit);
+      bulb.scale.setScalar(0.55);
+      bulb.position.set(lx, GALLERY_Y + 1.54, lz);
+      clockGroup.add(post, shade, bulb);
+    }
+
+    // Monumental Central Pedestal Column + 4-Faced Giant Clock (center y = 7.45, face diameter 2.9m)
+    const clockPed = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 1.05, 3.05, 16), mats.agedBrass);
+    clockPed.position.set(0, 3.92, 0);
+    const clockBaseBox = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.55, 2.8), mats.agedBrass);
+    clockBaseBox.position.set(0, 5.42, 0);
+    const clockCase = new THREE.Mesh(new THREE.BoxGeometry(3.46, 3.56, 3.46), mats.agedBrass);
+    clockCase.position.set(0, 7.45, 0);
+    const clockCapBox = new THREE.Mesh(new THREE.BoxGeometry(3.84, 0.45, 3.84), mats.agedBrass);
+    clockCapBox.position.set(0, 9.42, 0);
+    const clockDome = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 1.72, 1.45, 16), mats.agedBrass);
+    clockDome.position.set(0, 10.35, 0);
+    const clockOrb = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10), mats.agedBrass);
+    clockOrb.position.set(0, 11.2, 0);
+    const clockSpire = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.35, 10), mats.agedBrass);
+    clockSpire.position.set(0, 12.15, 0);
+    clockGroup.add(clockPed, clockBaseBox, clockCase, clockCapBox, clockDome, clockOrb, clockSpire);
+
+    // 4 Giant Illuminated Opal-Glass Clock Faces (N / S / E / W)
+    buildClockFaceAssembly(clockGroup, 0, 7.45, -1.75, Math.PI, 1.46);
+    buildClockFaceAssembly(clockGroup, 0, 7.45, 1.75, 0, 1.46);
+    buildClockFaceAssembly(clockGroup, 1.75, 7.45, 0, Math.PI / 2, 1.46);
+    buildClockFaceAssembly(clockGroup, -1.75, 7.45, 0, -Math.PI / 2, 1.46);
+
+    pushLightAnchor(lightAnchors, cx, cz, 0, 0, 9.8, 0, 0xffe2a2, 28, 28, 1.35, 0.2, false, key);
+    colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, 0, 3.72, 3.72, 12.0, -0.5));
+    pushStaticBoxCaster(interiorCasters, cx, cz, 0, 0, 0.72, 0, 7.3, 1.12, 7.3);
+    pushStaticBoxCaster(interiorCasters, cx, cz, 0, 0, 5.2, 0, 2.2, 8.8, 2.2);
+
+    // 6. Grand Walkable East & West Mezzanine Balconies (y = 6.2) & Twin Marble Staircases
+    const addBalconySlab = (x0: number, x1: number, z0: number, z1: number) => {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const mesh = new THREE.Mesh(
+        applyBoxWorldUVs(new THREE.BoxGeometry(w, 0.36, d), w, 0.36, d, 12),
+        mats.lobbyMarble
+      );
+      mesh.position.set((x0 + x1) * 0.5, BALCONY_Y - 0.18, (z0 + z1) * 0.5);
+      mesh.receiveShadow = true;
+      hotelInteriorGroup.add(mesh);
+      floors.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, y: BALCONY_Y });
+      pushStaticBoxCaster(interiorCasters, cx, cz, 0, (x0 + x1) * 0.5, BALCONY_Y - 0.18, (z0 + z1) * 0.5, w, 0.36, d);
+    };
+
+    // West & East Balconies (x in [-24.5, -18.5] & [18.5, 24.5], z in [-22.5, +22.5])
+    addBalconySlab(-24.5, -18.5, -22.5, 22.5);
+    addBalconySlab(18.5, 24.5, -22.5, 22.5);
+    // Stair top landings flush with balconies at z in [19.0, 22.5]
+    addBalconySlab(-18.5, -15.5, 19.0, 22.5);
+    addBalconySlab(15.5, 18.5, 19.0, 22.5);
+
+    // Balcony supporting marble arcade piers (along x = ±19.1, z = -19, -9, +9, +19)
+    for (const xSign of [-1, 1]) {
+      for (const pz of [-19.0, -9.0, 9.0, 19.0]) {
+        const pier = new THREE.Mesh(
+          applyBoxWorldUVs(new THREE.BoxGeometry(0.68, BALCONY_Y - GALLERY_Y, 0.68), 0.68, 6.0, 0.68, 8),
+          mats.lobbyMarble
+        );
+        pier.position.set(xSign * 19.0, (GALLERY_Y + BALCONY_Y) * 0.5, pz);
+        hotelInteriorGroup.add(pier);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, xSign * 19.0, pz, 0.38, 0.38, BALCONY_Y, -0.5));
+        pushStaticBoxCaster(interiorCasters, cx, cz, 0, xSign * 19.0, (GALLERY_Y + BALCONY_Y) * 0.5, pz, 0.68, 6.0, 0.68);
+      }
+
+      // Balcony railings along inner rim x = ±18.58 (open along z in [19.0, 22.5] for stair landings)
+      const railSpanZ = 41.5; // -22.5 .. +19.0
+      const railMidZ = (-22.5 + 19.0) * 0.5; // -1.75
+      const railPost = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.04, railSpanZ), mats.rustedIron);
+      railPost.position.set(xSign * 18.58, BALCONY_Y + 0.52, railMidZ);
+      const railCap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, railSpanZ), mats.agedBrass);
+      railCap.position.set(xSign * 18.58, BALCONY_Y + 1.09, railMidZ);
+      // End balcony rails at z = -22.42 and z = +22.42
+      const endRailN = new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.04, 0.14), mats.rustedIron);
+      endRailN.position.set(xSign * 21.5, BALCONY_Y + 0.52, -22.42);
+      const endCapN = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.1, 0.22), mats.agedBrass);
+      endCapN.position.set(xSign * 21.5, BALCONY_Y + 1.09, -22.42);
+      const endRailS = new THREE.Mesh(new THREE.BoxGeometry(9.0, 1.04, 0.14), mats.rustedIron);
+      endRailS.position.set(xSign * 20.0, BALCONY_Y + 0.52, 22.42);
+      const endCapS = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.1, 0.22), mats.agedBrass);
+      endCapS.position.set(xSign * 20.0, BALCONY_Y + 1.09, 22.42);
+      hotelInteriorGroup.add(railPost, railCap, endRailN, endCapN, endRailS, endCapS);
+
+      // Balcony railing colliders ONLY active at balcony elevation (minY = 6.0 so street level y = 0.18 walks freely!)
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, xSign * 18.58, railMidZ, 0.18, railSpanZ * 0.5, BALCONY_Y + 1.6, BALCONY_Y - 0.15),
+        localBoxToWorldAABB(cx, cz, 0, xSign * 21.5, -22.42, 3.0, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15),
+        localBoxToWorldAABB(cx, cz, 0, xSign * 20.0, 22.42, 4.5, 0.18, BALCONY_Y + 1.6, BALCONY_Y - 0.15)
+      );
+
+      pushLightAnchor(lightAnchors, cx, cz, 0, xSign * 21.2, BALCONY_Y + 3.4, -11.0, 0xffcc82, 16, 18, 1.5, rng() * Math.PI * 2, false, key);
+      pushLightAnchor(lightAnchors, cx, cz, 0, xSign * 21.2, BALCONY_Y + 3.4, 11.0, 0xffcc82, 16, 18, 1.5, rng() * Math.PI * 2, false, key);
+    }
+
+    // Twin Grand Balcony Marble Staircases (x = ±[15.5..18.5], z = +9.0 -> +19.0, y = 0.18 -> 6.20)
+    const bStairSteps = 20;
+    const bStairRun = 10.0;
+    const bStepD = bStairRun / bStairSteps;
+    for (const xSign of [-1, 1]) {
+      const scx = xSign * 17.0;
+      const minX = xSign < 0 ? -18.5 : 15.5;
+      const maxX = xSign < 0 ? -15.5 : 18.5;
+      stairs.push({
+        minX,
+        maxX,
+        minZ: 9.0,
+        maxZ: 19.0,
+        axis: 'z',
+        dir: 1,
+        yLow: GALLERY_Y,
+        yHigh: BALCONY_Y,
+      });
+
+      for (let i = 0; i < bStairSteps; i++) {
+        const t = (i + 0.5) / bStairSteps;
+        const sz = THREE.MathUtils.lerp(9.0, 19.0, t);
+        const syTop = THREE.MathUtils.lerp(GALLERY_Y, BALCONY_Y, t);
+        const h = syTop - GALLERY_Y;
+        const step = new THREE.Mesh(new THREE.BoxGeometry(2.96, h, bStepD + 0.01), mats.lobbyMarble);
+        step.position.set(scx, GALLERY_Y + h * 0.5, sz);
+        step.receiveShadow = true;
+        const tread = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.04, 0.08), mats.agedBrass);
+        tread.position.set(scx, syTop + 0.012, sz - bStepD * 0.36);
+        hotelInteriorGroup.add(step, tread);
+      }
+
+      // Solid marble stringer walls on both sides of balcony staircases
+      const innerEdgeX = xSign * 15.42;
+      const outerEdgeX = xSign * 18.58;
+      const innerStr = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 10.2), mats.lobbyMarble);
+      innerStr.position.set(innerEdgeX, GALLERY_Y + 1.8, 14.0);
+      const outerStr = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 10.2), mats.lobbyMarble);
+      outerStr.position.set(outerEdgeX, GALLERY_Y + 1.8, 14.0);
+      hotelInteriorGroup.add(innerStr, outerStr);
+
+      // Colliders keep ground-floor & stair walkers cleanly inside stair stringers without blocking balcony entrance
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, innerEdgeX, 14.0, 0.18, 5.1, BALCONY_Y + 1.2, -0.5),
+        localBoxToWorldAABB(cx, cz, 0, outerEdgeX, 14.0, 0.18, 5.1, BALCONY_Y + 1.2, -0.5),
+        localBoxToWorldAABB(cx, cz, 0, scx, 18.8, 1.5, 0.3, BALCONY_Y - 1.2, -0.5)
+      );
+      pushStaticBoxCaster(interiorCasters, cx, cz, 0, scx, 3.1, 15.8, 3.2, 5.6, 6.8);
+    }
+
+    // 7. NE Gallery Interior Subway Concourse Entrance Archway & Brass Balustrade
+    // Surrounds the pit [MAIN_STAIR_MIN_X..MAIN_STAIR_MAX_X, MAIN_STAIR_TOP_Z..MAIN_STAIR_BOT_Z] on W, E, and S edges
+    const subPitRun = MAIN_STAIR_BOT_Z - MAIN_STAIR_TOP_Z; // 11.0
+    const subPitMidZ = (MAIN_STAIR_TOP_Z + MAIN_STAIR_BOT_Z) * 0.5; // -16.925
+    for (const rx of [MAIN_STAIR_MIN_X - 0.12, MAIN_STAIR_MAX_X + 0.12]) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, subPitRun + 0.3), mats.lobbyMarble);
+      curb.position.set(rx, GALLERY_Y + 0.12, subPitMidZ);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, subPitRun + 0.2), mats.rustedIron);
+      rail.position.set(rx, GALLERY_Y + 0.72, subPitMidZ);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, subPitRun + 0.26), mats.agedBrass);
+      cap.position.set(rx, GALLERY_Y + 1.27, subPitMidZ);
+      hotelInteriorGroup.add(curb, rail, cap);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, subPitMidZ, 0.22, subPitRun * 0.5 + 0.2, 2.2, -0.5));
+      pushStaticBoxCaster(interiorCasters, cx, cz, 0, rx, GALLERY_Y + 0.65, subPitMidZ, 0.24, 1.3, subPitRun + 0.2);
+    }
+    const sCurb = new THREE.Mesh(new THREE.BoxGeometry(4.84, 0.24, 0.24), mats.lobbyMarble);
+    sCurb.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 0.12, MAIN_STAIR_BOT_Z + 0.12);
+    const sRail = new THREE.Mesh(new THREE.BoxGeometry(4.78, 1.0, 0.14), mats.rustedIron);
+    sRail.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 0.72, MAIN_STAIR_BOT_Z + 0.12);
+    const sCap = new THREE.Mesh(new THREE.BoxGeometry(4.86, 0.1, 0.24), mats.agedBrass);
+    sCap.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 1.27, MAIN_STAIR_BOT_Z + 0.12);
+    hotelInteriorGroup.add(sCurb, sRail, sCap);
+    colliders.push(localBoxToWorldAABB(cx, cz, 0, MAIN_STAIR_CENTER_X, MAIN_STAIR_BOT_Z + 0.12, 2.5, 0.22, 2.2, -0.5));
+
+    // Monumental Gilded Subway Concourse Entry Arch at z = MAIN_STAIR_TOP_Z (-22.425)
+    for (const px of [MAIN_STAIR_MIN_X - 0.18, MAIN_STAIR_MAX_X + 0.18]) {
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.46, 4.4, 0.56), mats.agedBrass);
+      pylon.position.set(px, GALLERY_Y + 2.2, MAIN_STAIR_TOP_Z - 0.1);
+      hotelInteriorGroup.add(pylon);
+      pushStaticBoxCaster(interiorCasters, cx, cz, 0, px, GALLERY_Y + 2.2, MAIN_STAIR_TOP_Z - 0.1, 0.46, 4.4, 0.56);
+    }
+    const concourseHeader = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.55, 0.6), mats.agedBrass);
+    concourseHeader.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 4.45, MAIN_STAIR_TOP_Z - 0.1);
+    const concourseSignMat = mats.createUnionSignMaterial('SUBWAY CONCOURSE', 'GREEN E-W & RED 45° LINES');
+    const concourseSign = new THREE.Mesh(new THREE.BoxGeometry(4.9, 1.05, 0.28), concourseSignMat);
+    concourseSign.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 3.68, MAIN_STAIR_TOP_Z - 0.1);
+    const concourseGlobe = new THREE.Mesh(chandBulbGeo, mats.windowWarmLit);
+    concourseGlobe.scale.setScalar(1.6);
+    concourseGlobe.position.set(MAIN_STAIR_CENTER_X, GALLERY_Y + 4.02, MAIN_STAIR_TOP_Z + 0.35);
+    hotelInteriorGroup.add(concourseHeader, concourseSign, concourseGlobe);
+    pushLightAnchor(lightAnchors, cx, cz, 0, MAIN_STAIR_CENTER_X, 3.6, MAIN_STAIR_TOP_Z - 0.8, 0xffd28a, 22, 20, 1.45, 0.6, false, key);
+
+    // 8. Colossal Interior Nave Columns, Barrel-Vault Coffered Ceiling & Hanging Brass Chandeliers
+    const NAVE_CEIL_Y = 18.6;
+    const addNaveCol = (kx: number, kz: number) => {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.85, 1.05), mats.agedBrass);
+      base.position.set(kx, GALLERY_Y + 0.425, kz);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, NAVE_CEIL_Y - 1.5, 16), mats.lobbyMarble);
+      shaft.position.set(kx, GALLERY_Y + 0.85 + (NAVE_CEIL_Y - 1.5) * 0.5, kz);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.65, 1.18), mats.agedBrass);
+      cap.position.set(kx, NAVE_CEIL_Y - 0.325, kz);
+      hotelInteriorGroup.add(base, shaft, cap);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, kx, kz, 0.58, 0.58, NAVE_CEIL_Y, -0.5));
+      pushStaticBoxCaster(interiorCasters, cx, cz, 0, kx, NAVE_CEIL_Y * 0.5, kz, 0.96, NAVE_CEIL_Y, 0.96);
+    };
+    for (const kx of [-10.2, 10.2]) {
+      for (const kz of [-17.5, -9.5, 9.5, 17.5]) {
+        addNaveCol(kx, kz);
+      }
+    }
+
+    // Coffered ceiling deck + glowing vaulted nave ribs & skylight panels
+    const sideCeilGeo = applyBoxWorldUVs(new THREE.BoxGeometry(14.5, 0.6, 49.0), 14.5, 0.6, 49.0, 12);
+    for (const xSign of [-1, 1]) {
+      const sc = new THREE.Mesh(sideCeilGeo, mats.hotelPlasterGilt);
+      sc.position.set(xSign * 17.25, NAVE_CEIL_Y + 0.3, 0);
+      hotelInteriorGroup.add(sc);
+    }
+    const vaultRibGeo = new THREE.BoxGeometry(20.6, 0.65, 0.72);
+    for (const rz of [-18, -12, -6, 0, 6, 12, 18]) {
+      const rib = new THREE.Mesh(vaultRibGeo, mats.agedBrass);
+      rib.position.set(0, 21.8, rz);
+      hotelInteriorGroup.add(rib);
+    }
+    const skylight = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.35, 42.0), mats.windowWarmLit);
+    skylight.position.set(0, 22.8, 0);
+    hotelInteriorGroup.add(skylight);
+
+    // 6 Grand Brass & Crystal Chandeliers
+    const chandSpots: Array<[number, number]> = [
+      [-9.5, -13.0],
+      [9.5, -13.0],
+      [-9.5, 0.0],
+      [9.5, 0.0],
+      [-9.5, 13.0],
+      [9.5, 13.0],
+    ];
+    for (let i = 0; i < chandSpots.length; i++) {
+      const [chX, chZ] = chandSpots[i];
+      const stem = new THREE.Mesh(chandStemGeo, mats.agedBrass);
+      stem.position.set(chX, 18.6, chZ);
+      const rLarge = new THREE.Mesh(chandRingLargeGeo, mats.agedBrass);
+      rLarge.position.set(chX, 15.0, chZ);
+      const rSmall = new THREE.Mesh(chandRingSmallGeo, mats.agedBrass);
+      rSmall.position.set(chX, 14.3, chZ);
+      hotelInteriorGroup.add(stem, rLarge, rSmall);
+
+      for (let b = 0; b < 8; b++) {
+        const a = (b / 8) * Math.PI * 2;
+        const bulb = new THREE.Mesh(chandBulbGeo, mats.windowWarmLit);
+        bulb.position.set(chX + Math.cos(a) * 2.6, 14.78, chZ + Math.sin(a) * 2.6);
+        hotelInteriorGroup.add(bulb);
+      }
+      pushLightAnchor(lightAnchors, cx, cz, 0, chX, 14.4, chZ, 0xffd592, 26, 26, 1.38, rng() * Math.PI * 2, false, key);
+    }
+
+    // 9. Departure Boards, Brass Ticket Windows, Waiting Benches & Archival Artifact
+    for (const zSign of [-1, 1]) {
+      const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.5, 0.22), mats.agedBrass);
+      boardFrame.position.set(0, 11.4, zSign * 24.36);
+      const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 3.2), mats.unionDepartureBoard);
+      boardFace.position.set(0, 11.4, zSign * 24.22);
+      if (zSign > 0) boardFace.rotation.y = Math.PI;
+      hotelInteriorGroup.add(boardFrame, boardFace);
+    }
+
+    // Ticket Windows recessed along West wall (z in [-16..-9]) and East wall (z in [+9..+16])
+    const ticketSignMat = mats.createUnionSignMaterial('TICKET WINDOWS', 'TRANS-CONTINENTAL & IRT');
+    for (const [tx, tz, facingSign] of [
+      [-24.2, -12.5, 1],
+      [24.2, 12.5, -1],
+    ] as Array<[number, number, number]>) {
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 7.2), mats.mahoganyWood);
+      counter.position.set(tx, GALLERY_Y + 0.575, tz);
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.45, 7.2), mats.agedBrass);
+      hood.position.set(tx, GALLERY_Y + 3.25, tz);
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.72), ticketSignMat);
+      sign.position.set(tx + facingSign * 0.42, GALLERY_Y + 3.25, tz);
+      sign.rotation.y = facingSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      hotelInteriorGroup.add(counter, hood, sign);
+      for (const gz of [-2.4, -0.8, 0.8, 2.4]) {
+        const mull = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.9, 0.14), mats.agedBrass);
+        mull.position.set(tx + facingSign * 0.25, GALLERY_Y + 2.1, tz + gz);
+        hotelInteriorGroup.add(mull);
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, tx, tz, 0.55, 3.65, 3.5, -0.5));
+      pushStaticBoxCaster(interiorCasters, cx, cz, 0, tx, GALLERY_Y + 1.1, tz, 0.95, 2.2, 7.2);
+    }
+
+    // Carved Oak & Brass Waiting Benches (clear of portals, clock & subway stairs)
+    for (const [bxPos, bzPos] of [
+      [-9.5, -14.0],
+      [-9.5, 14.0],
+      [9.5, 14.0],
+    ]) {
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 1.3), mats.mahoganyWood);
+      seat.position.set(bxPos, GALLERY_Y + 0.52, bzPos);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.62, 0.14), mats.mahoganyWood);
+      back.position.set(bxPos, GALLERY_Y + 0.85, bzPos);
+      const legL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.5, 1.1), mats.agedBrass);
+      legL.position.set(bxPos - 1.55, GALLERY_Y + 0.25, bzPos);
+      const legR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.5, 1.1), mats.agedBrass);
+      legR.position.set(bxPos + 1.55, GALLERY_Y + 0.25, bzPos);
+      hotelInteriorGroup.add(seat, back, legL, legR);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, bxPos, bzPos, 1.95, 0.68, 1.4, -0.5));
+      pushStaticBoxCaster(interiorCasters, cx, cz, 0, bxPos, GALLERY_Y + 0.55, bzPos, 3.8, 0.8, 1.3);
+    }
+
+    // Gallery Archival Story Artifact near the Central Clock Pavilion
+    const artIdx = hashCoords(seed, bx, bz, 888) % HISTORICAL_ARTIFACTS.length;
+    const builtGalleryArt = buildArtifactProp(
+      HISTORICAL_ARTIFACTS[artIdx],
+      `${key}_union_art`,
+      key,
+      'Union Station · Grand Clock Gallery',
+      new THREE.Vector3(cx + 5.2, GALLERY_Y, cz + 0.0),
+      true,
+      false,
+      lightAnchors,
+      key
+    );
+    builtGalleryArt.group.position.set(5.2, GALLERY_Y, 0.0);
+    hotelInteriorGroup.add(builtGalleryArt.group);
+    artifacts.push(builtGalleryArt.artifact);
+    colliders.push(localBoxToWorldAABB(cx, cz, 0, 5.2, 0.0, 0.45, 0.45, 1.5, -0.5));
+    pushStaticPrismCaster(interiorCasters, pedestalOccluder, cx, cz, 0, 5.2, GALLERY_Y + 0.43, 0.0);
+
+    // Build interior occluders, chandelier spotlights, and baked directional shadow meshes
+    const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
+    const bakeGalleryCone = (
+      suffix: string,
+      lx: number,
+      ly: number,
+      lz: number,
+      dlx: number,
+      dly: number,
+      dlz: number,
+      innerAng: number,
+      outerAng: number,
+      range: number,
+      color: number,
+      intensity: number
+    ): ConeLightData => {
+      const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, 0);
+      const cone: ConeLightData = {
+        id: `${key}_${suffix}`,
+        origin: new THREE.Vector3(wx, ly, wz),
+        direction: localDirToWorld(dlx, dly, dlz, 0),
+        cosInner: Math.cos(innerAng),
+        cosOuter: Math.cos(outerAng),
+        sinOuter: Math.sin(outerAng),
+        range,
+        color,
+        intensity,
+        isUnderground: false,
+      };
+      cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+        interiorOccs,
+        cone,
+        range + 8,
+        -1,
+        -1,
+        0.03
+      );
+      return cone;
+    };
+
+    const interiorLights: ConeLightData[] = [
+      bakeGalleryCone('union_rotunda_spot', 0, 21.8, 0, 0, -1, 0, 0.48, 1.16, 26, 0xffd796, 1.45),
+      bakeGalleryCone('union_nw_chand', -9.5, 14.3, -13.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
+      bakeGalleryCone('union_ne_chand', 9.5, 14.3, -13.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
+      bakeGalleryCone('union_sw_chand', -9.5, 14.3, 13.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
+      bakeGalleryCone('union_se_chand', 9.5, 14.3, 13.0, 0, -1, 0, 0.52, 1.2, 22, 0xffcf88, 0.85),
+    ];
+
+    const hotelInterior: HotelInteriorZone = {
+      worldX: cx,
+      worldZ: cz,
+      rotSteps: 0,
+      floors,
+      stairs,
+      isVisible: true,
+      doorOpenAmount: 1,
+      interiorOccluders: interiorOccs,
+      interiorLights,
+    };
+
+    const staticShadow = finalizeBlockShadowMesh(surfaceCasters);
+    const surfaceOccluders = surfaceCasters.map(buildStaticOccluderRecord);
+    const interiorShadow = finalizeBlockShadowMesh(interiorCasters, 48);
+
+    // 10. Multi-Tiered Underground Subway Station directly below Union Station (Green E-W + 45° Diagonal Red Line)
+    const subwayStation = buildSubwayStation(
+      bx,
+      bz,
+      cx,
+      cz,
+      0,
+      surfaceGroup,
+      undergroundGroup,
+      rng,
+      key,
+      colliders,
+      artifacts,
+      lightAnchors,
+      undergroundOccluders,
+      { skipSurfaceKiosk: true, hasLowerDiagLevel: true }
+    );
+
+    const boundingBox = new THREE.Box3(
+      new THREE.Vector3(cx - 44, -20, cz - 44),
+      new THREE.Vector3(cx + 44, 42, cz + 44)
+    );
+
+    return {
+      key,
+      bx,
+      bz,
+      kind: 'union',
+      name: 'Union Station',
+      group: blockGroup,
+      surfaceGroup,
+      undergroundGroup,
+      hotelInteriorGroup,
+      boundingBox,
+      colliders,
+      skyObstacles,
+      artifacts,
+      subwayStation,
+      hotelInterior,
+      unionClockHands,
+      hasDiagonalTunnel: true,
+      shadowVolumeMesh: staticShadow.mesh,
+      shadowVolumeBounds: staticShadow.bounds,
+      hotelInteriorShadowMesh: interiorShadow.mesh,
+      surfaceOccluders,
+      undergroundOccluders,
+      lightAnchors,
+    };
+  }
+
+  return {
+    buildUnionStationBlock,
+  };
+}

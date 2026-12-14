@@ -29,9 +29,14 @@ import {
 } from './generators/romanGarden';
 import {
   BLOCK_SIZE,
+  DIAG_FLOOR_Y,
+  DIAG_MEZZ_Y,
+  DIAG_STATION_SPACING,
   GRID_STEP,
   STREET_WIDTH,
   createCityBuilderContext,
+  isDiagonalRedLineTerminusStub,
+  isDiagonalRedLineTunnel,
   localToWorldXZ,
   worldToLocalXZ,
 } from './generators/shared';
@@ -43,6 +48,7 @@ import {
   WATERFRONT_BZ,
   createTitanicHarborSystem,
 } from './generators/titanic';
+import { createUnionStationGenerator } from './generators/unionStation';
 import { createWaterfrontGenerator } from './generators/waterfront';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
@@ -103,12 +109,14 @@ export function createCityGenerator(
   const builderCtx = createCityBuilderContext(seed, mats, isSoftwareGl, shadowVolumeRoot);
   const streetProps = createStreetPropsGenerator(builderCtx);
   const subway = createSubwayStationGenerator(builderCtx, streetProps);
+  const unionStation = createUnionStationGenerator(builderCtx, streetProps, subway);
   const hotel = createHotelGenerator(builderCtx, streetProps, subway);
   const plaza = createPlazaGenerator(builderCtx, streetProps, subway);
   const romanGarden = createRomanGardenGenerator(builderCtx, streetProps);
   const district = createDistrictGenerator(builderCtx, streetProps, subway);
   const waterfront = createWaterfrontGenerator(builderCtx, streetProps, subway);
 
+  const { buildUnionStationBlock } = unionStation;
   const { buildHotelBlock } = hotel;
   const { buildPlazaBlock } = plaza;
   const { buildRomanGardenBlock } = romanGarden;
@@ -118,6 +126,7 @@ export function createCityGenerator(
     attachNorthSouthTransferCorridor,
     attachEastWestSubwayTunnel,
     attachSouthSubwayEntrance,
+    attachDiagonalRedLineTunnel,
   } = subway;
 
   const titanicHarbor = createTitanicHarborSystem(mats);
@@ -256,11 +265,11 @@ export function createCityGenerator(
   function classifyBlockKind(
     bx: number,
     bz: number
-  ): 'ocean' | 'waterfront' | 'hotel' | 'district' | 'plaza' | 'garden' {
+  ): 'ocean' | 'waterfront' | 'hotel' | 'district' | 'plaza' | 'garden' | 'union' {
     if (bz >= OCEAN_START_BZ) return 'ocean';
     if (bz === WATERFRONT_BZ) return 'waterfront';
     if (bx === 0 && bz === -1) return 'hotel';
-    if (bx === 0 && bz === 0) return 'plaza';
+    if (bx === 0 && bz === 0) return 'union';
     if ((bx === 1 && bz === 0) || (bx === 1 && bz === -1) || (bx === 2 && bz === -1)) {
       return 'garden';
     }
@@ -305,7 +314,14 @@ export function createCityGenerator(
       if (hasSouthSubwayEntry) {
         attachSouthSubwayEntrance(rec, rng);
       }
+      if (isDiagonalRedLineTerminusStub(bx, bz)) {
+        attachDiagonalRedLineTunnel(rec, rng, true);
+      }
       return rec;
+    }
+
+    if (kind === 'union') {
+      return buildUnionStationBlock(bx, bz, cx, cz, rng, key);
     }
 
     // Consume first roll on random blocks to keep downstream building RNG sequences consistent
@@ -339,7 +355,7 @@ export function createCityGenerator(
         sw: south && west && isGardenBlock(bx - 1, bz + 1),
         se: south && east && isGardenBlock(bx + 1, bz + 1),
       };
-      return buildRomanGardenBlock(
+      const rec = buildRomanGardenBlock(
         bx,
         bz,
         cx,
@@ -351,6 +367,10 @@ export function createCityGenerator(
         hasSouthSubwayEntry,
         neighbors
       );
+      if (isDiagonalRedLineTunnel(bx, bz)) {
+        attachDiagonalRedLineTunnel(rec, rng, false);
+      }
+      return rec;
     }
 
     const rec =
@@ -368,6 +388,17 @@ export function createCityGenerator(
     }
     if (hasSouthSubwayEntry) {
       attachSouthSubwayEntrance(rec, rng);
+    }
+    if (isDiagonalRedLineTunnel(bx, bz)) {
+      attachDiagonalRedLineTunnel(rec, rng, false);
+    }
+    if (rec.subwayStation?.hasDiagonalLowerLevel) {
+      rec.hasDiagonalTunnel = true;
+      rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -20);
+      rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 44);
+      rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 44);
+      rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 44);
+      rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 44);
     }
     return rec;
   }
@@ -454,6 +485,7 @@ export function createCityGenerator(
     const rec = activeBlocks.get(`${bx},${bz}`);
     if (rec?.romanGarden) {
       const rg = rec.romanGarden;
+      if (y < rg.floorY - 0.8) return false;
       return isLocalInRomanGardenBasin(rg, x - rg.worldX, z - rg.worldZ, 0.05);
     }
     return false;
@@ -466,6 +498,7 @@ export function createCityGenerator(
     const rec = activeBlocks.get(`${bx},${bz}`);
     if (rec?.romanGarden) {
       const rg = rec.romanGarden;
+      if (y < rg.floorY - 0.8) return 0.0;
       const lx = x - rg.worldX;
       const lz = z - rg.worldZ;
       if (isLocalInRomanGardenBasin(rg, lx, lz, 0.05)) return 1.0;
@@ -497,6 +530,8 @@ export function createCityGenerator(
     const py = playerPos.y;
     const pz = playerPos.z;
     const playerOpenAir = isOpenAirAt(px, py, pz);
+    const playerDiagU = (px + pz) * Math.SQRT1_2;
+    const playerDiagV = (-px + pz) * Math.SQRT1_2;
     titanicHarbor.update(playerPos, true, elapsed);
     const maxDistSq = 285 * 285;
     const shadowMaxDistSq = 225 * 225;
@@ -509,10 +544,20 @@ export function createCityGenerator(
       const effDistSq = rec.harborWalkable
         ? Math.min(distSq, rec.boundingBox.distanceToPoint(playerPos) ** 2)
         : distSq;
+      const blockDiagU = (rec.bx * GRID_STEP + rec.bz * GRID_STEP) * Math.SQRT1_2;
+      const isDiagBlock = Boolean(
+        rec.hasDiagonalTunnel || rec.subwayStation?.hasDiagonalLowerLevel
+      );
+      const sameDiagLine =
+        isDiagBlock &&
+        py < -4.5 &&
+        Math.abs(playerDiagV) < 48 &&
+        Math.abs(blockDiagU - playerDiagU) < 220;
 
       const inView =
         effDistSq < 42 * 42 ||
         (py < 0.15 && distSq < 88 * 88) ||
+        sameDiagLine ||
         (effDistSq <= maxDistSq && frustum.intersectsBox(rec.boundingBox));
       rec.group.visible = inView;
 
@@ -549,9 +594,20 @@ export function createCityGenerator(
         if (rec.cargoShipGroup) {
           rec.cargoShipGroup.visible = cargoShipsVisible && surfaceVisible;
         }
+        if (rec.unionClockHands) {
+          const totalMins = 10 * 60 + 10 + elapsed / 60;
+          const minAngle = -((totalMins % 60) / 60) * Math.PI * 2;
+          const hourAngle = -(((totalMins / 60) % 12) / 12) * Math.PI * 2;
+          for (let h = 0; h < rec.unionClockHands.length; h++) {
+            rec.unionClockHands[h].minutePivot.rotation.z = minAngle;
+            rec.unionClockHands[h].hourPivot.rotation.z = hourAngle;
+          }
+        }
         if (rec.hotelInteriorGroup && rec.hotelInterior) {
           let showInterior = false;
-          if (py >= -1.5 && distSq < 46 * 46) {
+          if (rec.kind === 'union') {
+            showInterior = py >= -6.8 && distSq < 92 * 92;
+          } else if (py >= -1.5 && distSq < 46 * 46) {
             const [lx, lz] = worldToLocalXZ(
               px,
               pz,
@@ -573,14 +629,14 @@ export function createCityGenerator(
         if (rec.undergroundGroup && rec.subwayStation) {
           let showUg = false;
           if (py < 0.15) {
-            // Keep current station and immediate neighboring stations along E-W and N-S lines visible
+            // Keep current station and immediate neighboring stations along E-W, N-S, and 45° diagonal lines visible
             const sameEWLine =
               Math.abs(rec.subwayStation.trackWorldCenter.z - pz) < 48 &&
               Math.abs(rec.subwayStation.worldX - px) < 155;
             const sameNSLine =
               Math.abs(rec.subwayStation.worldX - px) < 48 &&
               Math.abs(rec.subwayStation.worldZ - pz) < 155;
-            showUg = sameEWLine || sameNSLine || distSq < 68 * 68;
+            showUg = sameEWLine || sameNSLine || sameDiagLine || distSq < 68 * 68;
           } else {
             const sdx = rec.subwayStation.stairWorldEntrance.x - px;
             const sdz = rec.subwayStation.stairWorldEntrance.z - pz;
@@ -612,13 +668,13 @@ export function createCityGenerator(
           rec.undergroundGroup.visible = showUg;
           rec.subwayStation.isUndergroundVisible = showUg;
         } else if (rec.undergroundGroup) {
-          // N-S transfer corridor, E-W inter-station subway tunnel & across-street south entrance stairwell
+          // N-S transfer corridor, E-W inter-station subway tunnel, 45° diagonal Red Line tunnel & south entrance
           const nearSouthEntry =
             rec.southSubwayEntrance !== undefined &&
             Math.hypot(rec.southSubwayEntrance.x - px, rec.southSubwayEntrance.z - pz) < 78;
           const sameEWSubway = py < 0.15 && Math.abs(dz) < 48 && Math.abs(dx) < 155;
           const sameNSSubway = py < 0.15 && Math.abs(dx) < 52 && Math.abs(dz) < 125;
-          rec.undergroundGroup.visible = nearSouthEntry || sameEWSubway || sameNSSubway;
+          rec.undergroundGroup.visible = nearSouthEntry || sameEWSubway || sameNSSubway || sameDiagLine;
         }
       } else {
         if (rec.subwayStation) {
@@ -786,6 +842,47 @@ export function createCityGenerator(
       return harborGroundY;
     }
 
+    // World-space lookup for 45° Diagonal Red Line transfer stairs, mezzanine, and lower island platform
+    if (currentFootY < -5.2) {
+      const uWorld = (x + z) * Math.SQRT1_2;
+      const vWorld = (-x + z) * Math.SQRT1_2;
+      if (Math.abs(vWorld) <= 13.0) {
+        const diagIdx = Math.round(uWorld / DIAG_STATION_SPACING);
+        if (diagIdx <= 0 && activeBlocks.has(`${diagIdx * 2},${diagIdx * 2}`)) {
+          const scx = diagIdx * 2 * GRID_STEP;
+          const scz = diagIdx * 2 * GRID_STEP;
+          const lx = x - scx;
+          const lz = z - scz;
+          const lu = uWorld - diagIdx * DIAG_STATION_SPACING;
+          const lv = vWorld;
+
+          if (lx >= -16.75 && lx <= -9.45 && lz >= -10.5 && lz <= -7.1 && currentFootY > -12.0) {
+            const t = THREE.MathUtils.clamp((lx + 16.6) / 7.0, 0, 1);
+            return THREE.MathUtils.lerp(-6.0, DIAG_MEZZ_Y, t);
+          }
+          if (
+            lu >= -14.25 &&
+            lu <= -10.5 &&
+            Math.abs(lv) <= 1.85 &&
+            currentFootY > -12.5 &&
+            currentFootY < -8.0
+          ) {
+            return DIAG_MEZZ_Y;
+          }
+          if (lu >= -10.65 && lu <= -2.55 && Math.abs(lv) <= 1.85 && currentFootY < -9.0) {
+            const t = THREE.MathUtils.clamp((lu + 10.6) / 8.0, 0, 1);
+            const sy = THREE.MathUtils.lerp(DIAG_MEZZ_Y, DIAG_FLOOR_Y, t);
+            if (Math.abs(sy - currentFootY) <= 1.85) {
+              return sy;
+            }
+          }
+          if (Math.abs(lu) <= 24.8 && Math.abs(lv) <= 4.4 && currentFootY < -13.5) {
+            return DIAG_FLOOR_Y;
+          }
+        }
+      }
+    }
+
     const rec = activeBlocks.get(`${bx},${bz}`);
     if (!rec) return 0.0;
 
@@ -795,8 +892,10 @@ export function createCityGenerator(
     if (rec.subwayStation) {
       const st = rec.subwayStation;
       const [lx, lz] = worldToLocalXZ(x, z, cx, cz, st.rotSteps);
+      const stairTopY = rec.kind === 'union' ? 0.18 : 0.14;
 
       if (
+        currentFootY < 2.5 &&
         lx >= st.stairMinX - 0.1 &&
         lx <= st.stairMaxX + 0.1 &&
         lz >= st.stairTopZ &&
@@ -807,7 +906,7 @@ export function createCityGenerator(
           0,
           1
         );
-        return THREE.MathUtils.lerp(0.14, -6.0, t);
+        return THREE.MathUtils.lerp(stairTopY, -6.0, t);
       }
 
       if (
@@ -891,7 +990,7 @@ export function createCityGenerator(
       }
     }
 
-    if (rec.romanGarden) {
+    if (rec.romanGarden && currentFootY >= -11.5) {
       const rg = rec.romanGarden;
       const lx = x - cx;
       const lz = z - cz;
@@ -1019,7 +1118,7 @@ export function createCityGenerator(
       return 0.14;
     }
     if (localDx <= BLOCK_SIZE / 2 && Math.abs(localDz) <= BLOCK_SIZE / 2) {
-      return rec.kind === 'hotel' ? 0.18 : 0.14;
+      return rec.kind === 'hotel' || rec.kind === 'union' ? 0.18 : 0.14;
     }
     return 0.0;
   };
@@ -1075,20 +1174,23 @@ export function createCityGenerator(
     for (const rec of activeBlocks.values()) {
       const st = rec.subwayStation;
       if (st) {
-        const [wx, wz] = localToWorldXZ(
-          (st.stairMinX + st.stairMaxX) * 0.5,
-          st.stairTopZ - 2.5,
-          st.worldX,
-          st.worldZ,
-          st.rotSteps
-        );
+        const [wx, wz] =
+          rec.kind === 'union'
+            ? [st.worldX + (st.stairMinX + st.stairMaxX) * 0.5, st.stairTopZ + st.worldZ - 1.2]
+            : localToWorldXZ(
+                (st.stairMinX + st.stairMaxX) * 0.5,
+                st.stairTopZ - 2.5,
+                st.worldX,
+                st.worldZ,
+                st.rotSteps
+              );
         const dist = Math.hypot(wx - x, wz - z);
         if (dist < bestDist) {
           bestDist = dist;
           const angle = st.rotSteps * (Math.PI / 2);
           const yaw = Math.PI + angle;
           best = {
-            position: new THREE.Vector3(wx, 1.86, wz),
+            position: new THREE.Vector3(wx, rec.kind === 'union' ? 1.90 : 1.86, wz),
             yaw,
           };
         }
@@ -1143,7 +1245,7 @@ export function createCityGenerator(
     cachedVisibleUgOccluders.length = 0;
     for (let i = 0; i < cachedBlocks.length; i++) {
       const rec = cachedBlocks[i];
-      if (!rec.subwayStation?.isUndergroundVisible || !rec.undergroundOccluders) continue;
+      if (!rec.undergroundGroup?.visible || !rec.undergroundOccluders) continue;
       const occs = rec.undergroundOccluders;
       for (let j = 0; j < occs.length; j++) {
         cachedVisibleUgOccluders.push(occs[j]);

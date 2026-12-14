@@ -54,6 +54,14 @@ export interface CollisionBox {
   maxZ: number;
   minY?: number;
   maxY: number;
+  obb?: {
+    cx: number;
+    cz: number;
+    cos: number;
+    sin: number;
+    hx: number;
+    hz: number;
+  };
 }
 
 export interface HotelFloorSlab {
@@ -113,6 +121,7 @@ export interface SubwayStationZone {
   southStairWorldEntrance: THREE.Vector3;
   runsAlongX: boolean;
   isUndergroundVisible: boolean;
+  hasDiagonalLowerLevel?: boolean;
   undergroundLights?: ConeLightData[];
 }
 
@@ -186,7 +195,7 @@ export interface CityBlockRecord {
   key: string;
   bx: number;
   bz: number;
-  kind: 'hotel' | 'district' | 'plaza' | 'garden';
+  kind: 'hotel' | 'district' | 'plaza' | 'garden' | 'union';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;
@@ -201,6 +210,8 @@ export interface CityBlockRecord {
   hotelInterior?: HotelInteriorZone;
   romanGarden?: RomanGardenZone;
   harborWalkable?: HarborWalkableZone;
+  unionClockHands?: Array<{ hourPivot: THREE.Object3D; minutePivot: THREE.Object3D }>;
+  hasDiagonalTunnel?: boolean;
   cargoShipGroup?: THREE.Group;
   cargoShipShadowMesh?: THREE.Mesh;
   cargoShipShadowBounds?: THREE.Box3;

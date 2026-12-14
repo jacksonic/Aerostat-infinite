@@ -11,6 +11,11 @@ import {
   extrudePerspectiveIntoBuffer,
   sphereIntersectsCone,
 } from '../shadowVolumes';
+import {
+  DIAG_ROT_Y,
+  DIAG_STATION_SPACING,
+  DIAG_TRACK_V,
+} from './shared';
 
 export interface SubwayAudioStatus {
   nearestTrainDist: number;
@@ -20,18 +25,26 @@ export interface SubwayAudioStatus {
 }
 
 export interface RideableTrainState {
+  lineType: 'ew' | 'diag';
   lineZ: number;
   track: 0 | 1;
   dirSign: 1 | -1;
   trainId: number;
   worldX: number;
   worldZ: number;
+  floorY: number;
+  fwdX: number;
+  fwdZ: number;
+  sideX: number;
+  sideZ: number;
+  stationSpacing: number;
   doorOpen: number;
   speedNorm: number;
 }
 
 export interface SubwayTrainWind {
   x: number;
+  y: number;
   z: number;
   fwdX: number;
   fwdZ: number;
@@ -50,22 +63,26 @@ export interface SubwayTrainSystem {
   getActiveTrainWinds: () => readonly SubwayTrainWind[];
   getHeadlights: (out: ConeLightData[]) => void;
   getLocalTrainStateById: (
+    lineType: 'ew' | 'diag',
     lineZ: number,
     track: 0 | 1,
     trainId: number,
     elapsed: number,
     out?: RideableTrainState
   ) => RideableTrainState;
-  getLocalTrainDeltaX: (
+  getLocalTrainDelta: (
+    lineType: 'ew' | 'diag',
     lineZ: number,
     track: 0 | 1,
     trainId: number,
     prevElapsed: number,
-    currElapsed: number
-  ) => number;
+    currElapsed: number,
+    out: THREE.Vector2
+  ) => THREE.Vector2;
   findStopOrBoardingTrainNear: (
     px: number,
     pz: number,
+    footY: number,
     elapsed: number,
     stations: SubwayStationZone[],
     out?: RideableTrainState
@@ -88,6 +105,7 @@ export const SUBWAY_DOOR_XS = [-3.05, 0, 3.05];
 export const SUBWAY_TRACK_LOCAL_Z = 6.7;
 export const SUBWAY_SOUTH_TRACK_LOCAL_Z = 12.1;
 export const SUBWAY_TRAIN_FLOOR_WORLD_Y = -6.0;
+export const SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y = -16.0;
 
 const TRAIN_DELAY_SEC = 10.0;
 const LOCAL_RUN_DUR = 22.0;
@@ -95,6 +113,18 @@ const LOCAL_HEADWAY = LOCAL_RUN_DUR + TRAIN_DELAY_SEC; // 32.0s
 const NORTH_TRACK_PHASE_OFFSET = 2.0;
 const SOUTH_TRACK_PHASE_OFFSET = 14.5;
 const STATION_SPACING = 140.0;
+
+// 45° Diagonal Red Line Schedule Constants
+const DIAG_HALF_SPAN = DIAG_STATION_SPACING * 0.5; // 98.99495m
+const DIAG_RUN_DUR = 25.0;
+const DIAG_DELAY_SEC = 13.0;
+const DIAG_HEADWAY = DIAG_RUN_DUR + DIAG_DELAY_SEC; // 38.0s
+const DIAG_OUTBOUND_PHASE_OFFSET = 4.0;
+const DIAG_INBOUND_PHASE_OFFSET = 23.0;
+const DIAG_FWD_X = Math.SQRT1_2;
+const DIAG_FWD_Z = Math.SQRT1_2;
+const DIAG_SIDE_X = -Math.SQRT1_2;
+const DIAG_SIDE_Z = Math.SQRT1_2;
 
 interface TrainPoolSlot {
   group: THREE.Group;
@@ -226,6 +256,40 @@ function getLineSeedPhase(lineZ: number): number {
   return Math.abs(lineZ * 0.07) % 11;
 }
 
+function evalScheduleAtPhase(
+  u: number,
+  halfSpan: number
+): { s: number; speedNorm: number; doorOpen: number } {
+  let s: number;
+  let speedNorm: number;
+  let doorOpen = 0;
+
+  if (u < 0.34) {
+    const p = u / 0.34;
+    const easeOut = 1 - (1 - p) * (1 - p);
+    s = -halfSpan * (1 - easeOut);
+    speedNorm = THREE.MathUtils.clamp(1 - p, 0, 1);
+  } else if (u <= 0.66) {
+    s = 0;
+    speedNorm = 0;
+    if (u >= 0.355 && u < 0.395) {
+      const t = (u - 0.355) / 0.04;
+      doorOpen = t * t * (3 - 2 * t);
+    } else if (u >= 0.395 && u <= 0.595) {
+      doorOpen = 1;
+    } else if (u > 0.595 && u <= 0.645) {
+      const t = 1 - (u - 0.595) / 0.05;
+      doorOpen = t * t * (3 - 2 * t);
+    }
+  } else {
+    const p = (u - 0.66) / 0.34;
+    s = halfSpan * (p * p);
+    speedNorm = THREE.MathUtils.clamp(p, 0, 1);
+  }
+
+  return { s, speedNorm, doorOpen };
+}
+
 function evalLocalSAndSpeed(u: number): { s: number; speedNorm: number; doorOpen: number } {
   let s: number;
   let speedNorm: number;
@@ -257,21 +321,32 @@ function evalLocalSAndSpeed(u: number): { s: number; speedNorm: number; doorOpen
   return { s, speedNorm, doorOpen };
 }
 
+function createEmptyTrainState(): RideableTrainState {
+  return {
+    lineType: 'ew',
+    lineZ: 0,
+    track: 0,
+    dirSign: 1,
+    trainId: 0,
+    worldX: 0,
+    worldZ: SUBWAY_TRACK_LOCAL_Z,
+    floorY: SUBWAY_TRAIN_FLOOR_WORLD_Y,
+    fwdX: 1,
+    fwdZ: 0,
+    sideX: 0,
+    sideZ: 1,
+    stationSpacing: STATION_SPACING,
+    doorOpen: 0,
+    speedNorm: 0,
+  };
+}
+
 export function evalLocalTrainById(
   lineZ: number,
   track: 0 | 1,
   trainId: number,
   elapsed: number,
-  out: RideableTrainState = {
-    lineZ,
-    track,
-    dirSign: 1,
-    trainId,
-    worldX: 0,
-    worldZ: lineZ + (track === 0 ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z),
-    doorOpen: 0,
-    speedNorm: 0,
-  }
+  out: RideableTrainState = createEmptyTrainState()
 ): RideableTrainState {
   const lineDir = getLineDirection(lineZ);
   const dirSign: 1 | -1 = track === 0 ? lineDir : (lineDir === 1 ? -1 : 1);
@@ -282,18 +357,59 @@ export function evalLocalTrainById(
   const u = (tOrigin - g * LOCAL_RUN_DUR) / LOCAL_RUN_DUR;
   const { s, speedNorm, doorOpen } = evalLocalSAndSpeed(u);
 
+  out.lineType = 'ew';
   out.lineZ = lineZ;
   out.track = track;
   out.dirSign = dirSign;
   out.trainId = trainId;
   out.worldX = (g * STATION_SPACING + s) * dirSign;
   out.worldZ = lineZ + (track === 0 ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z);
+  out.floorY = SUBWAY_TRAIN_FLOOR_WORLD_Y;
+  out.fwdX = 1;
+  out.fwdZ = 0;
+  out.sideX = 0;
+  out.sideZ = 1;
+  out.stationSpacing = STATION_SPACING;
   out.doorOpen = doorOpen;
   out.speedNorm = speedNorm;
   return out;
 }
 
-function createRouteSignMaterial(): {
+export function evalDiagTrainById(
+  track: 0 | 1,
+  trainId: number,
+  elapsed: number,
+  out: RideableTrainState = createEmptyTrainState()
+): RideableTrainState {
+  const dirSign: 1 | -1 = track === 0 ? -1 : 1;
+  const phaseOffset = track === 0 ? DIAG_OUTBOUND_PHASE_OFFSET : DIAG_INBOUND_PHASE_OFFSET;
+  const tOrigin = elapsed + phaseOffset - trainId * DIAG_HEADWAY;
+  const g = Math.floor(tOrigin / DIAG_RUN_DUR);
+  const u = (tOrigin - g * DIAG_RUN_DUR) / DIAG_RUN_DUR;
+  const { s, speedNorm, doorOpen } = evalScheduleAtPhase(u, DIAG_HALF_SPAN);
+
+  const worldU = (g * DIAG_STATION_SPACING + s) * dirSign;
+  const worldV = track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V;
+
+  out.lineType = 'diag';
+  out.lineZ = 0;
+  out.track = track;
+  out.dirSign = dirSign;
+  out.trainId = trainId;
+  out.worldX = worldU * DIAG_FWD_X + worldV * DIAG_SIDE_X;
+  out.worldZ = worldU * DIAG_FWD_Z + worldV * DIAG_SIDE_Z;
+  out.floorY = SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y;
+  out.fwdX = DIAG_FWD_X;
+  out.fwdZ = DIAG_FWD_Z;
+  out.sideX = DIAG_SIDE_X;
+  out.sideZ = DIAG_SIDE_Z;
+  out.stationSpacing = DIAG_STATION_SPACING;
+  out.doorOpen = doorOpen;
+  out.speedNorm = speedNorm;
+  return out;
+}
+
+function createRouteSignMaterial(variant: 'green' | 'red'): {
   mat: THREE.MeshStandardMaterial;
   tex: THREE.CanvasTexture;
 } {
@@ -301,14 +417,14 @@ function createRouteSignMaterial(): {
   c.width = 256;
   c.height = 64;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#090b0e';
+  ctx.fillStyle = variant === 'red' ? '#24090d' : '#090b0e';
   ctx.fillRect(0, 0, 256, 64);
 
-  ctx.strokeStyle = '#9e7d3b';
+  ctx.strokeStyle = variant === 'red' ? '#d4a254' : '#9e7d3b';
   ctx.lineWidth = 4;
   ctx.strokeRect(3, 3, 250, 58);
 
-  ctx.fillStyle = '#1f7a4c';
+  ctx.fillStyle = variant === 'red' ? '#a6212c' : '#1f7a4c';
   ctx.beginPath();
   ctx.arc(38, 32, 18, 0, Math.PI * 2);
   ctx.fill();
@@ -316,18 +432,18 @@ function createRouteSignMaterial(): {
   ctx.font = '700 22px Georgia, serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('7', 38, 33);
+  ctx.fillText(variant === 'red' ? '1' : '7', 38, 33);
 
-  ctx.fillStyle = '#ffdf9a';
-  ctx.font = '700 22px Georgia, serif';
-  ctx.fillText('IRT · LOCAL', 152, 33);
+  ctx.fillStyle = variant === 'red' ? '#ffe5b4' : '#ffdf9a';
+  ctx.font = '700 20px Georgia, serif';
+  ctx.fillText(variant === 'red' ? '45° RED EXPRESS' : 'IRT · LOCAL', 152, 33);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     emissiveMap: tex,
-    emissive: new THREE.Color(0xffdfa3),
+    emissive: new THREE.Color(variant === 'red' ? 0xffc6a0 : 0xffdfa3),
     emissiveIntensity: 1.8,
     roughness: 0.35,
     metalness: 0.1,
@@ -414,12 +530,14 @@ function createTrainPrototype(
   mats: MaterialLibrary,
   sharedGeos: THREE.BufferGeometry[],
   sharedMats: THREE.Material[],
-  sharedTexs: THREE.Texture[]
+  sharedTexs: THREE.Texture[],
+  variant: 'green' | 'red'
 ): TrainPrototype {
   const carLen = SUBWAY_CAR_LEN;
   const carGap = SUBWAY_CAR_GAP;
   const carOffsets = SUBWAY_CAR_OFFSETS;
   const carCount = carOffsets.length;
+  const bodyMat = variant === 'red' ? mats.subwayTrainBodyRed : mats.subwayTrainBody;
 
   const reg = <T extends THREE.BufferGeometry>(g: T): T => {
     sharedGeos.push(g);
@@ -456,9 +574,17 @@ function createTrainPrototype(
     roughness: 0.45,
     metalness: 0.14,
   });
+  const doorMat =
+    variant === 'red'
+      ? new THREE.MeshStandardMaterial({
+          color: 0x6b171f,
+          roughness: 0.44,
+          metalness: 0.48,
+        })
+      : mats.carSedanDark;
   const headlampMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
   const tailLampMat = new THREE.MeshBasicMaterial({ color: 0xe03224 });
-  const { mat: routeSignMat, tex: routeSignTex } = createRouteSignMaterial();
+  const { mat: routeSignMat, tex: routeSignTex } = createRouteSignMaterial(variant);
   sharedMats.push(
     glassMat,
     creamInteriorMat,
@@ -468,6 +594,9 @@ function createTrainPrototype(
     tailLampMat,
     routeSignMat
   );
+  if (variant === 'red') {
+    sharedMats.push(doorMat);
+  }
   sharedTexs.push(routeSignTex);
 
   // 1. Hollow Floor Deck (top flush at localY = +1.02 => world y = -6.00) & Undercarriage
@@ -574,19 +703,19 @@ function createTrainPrototype(
   const wheelFlangeInst = new THREE.InstancedMesh(wheelFlangeGeo, mats.rustedIron, axleCount * 2);
 
   // Wall piers: 4 bays x 2 sides x 4 cars
-  const lowerLongInst = new THREE.InstancedMesh(lowerLongGeo, mats.subwayTrainBody, carCount * 4);
-  const lowerEndInst = new THREE.InstancedMesh(lowerEndGeo, mats.subwayTrainBody, carCount * 4);
+  const lowerLongInst = new THREE.InstancedMesh(lowerLongGeo, bodyMat, carCount * 4);
+  const lowerEndInst = new THREE.InstancedMesh(lowerEndGeo, bodyMat, carCount * 4);
   const beltLongInst = new THREE.InstancedMesh(beltBayLongGeo, mats.agedBrass, carCount * 4);
   const beltEndInst = new THREE.InstancedMesh(beltBayEndGeo, mats.agedBrass, carCount * 4);
 
   // Window belt pillars & panes: per car side: 4 corner posts, 4 wide jambs, 2 mullions, 6 windows -> x2 sides x4 cars
-  const cornerPostInst = new THREE.InstancedMesh(cornerPostGeo, mats.subwayTrainBody, carCount * 8);
-  const wideJambInst = new THREE.InstancedMesh(wideJambGeo, mats.subwayTrainBody, carCount * 8);
-  const mullionInst = new THREE.InstancedMesh(narrowMullionGeo, mats.subwayTrainBody, carCount * 4);
+  const cornerPostInst = new THREE.InstancedMesh(cornerPostGeo, bodyMat, carCount * 8);
+  const wideJambInst = new THREE.InstancedMesh(wideJambGeo, bodyMat, carCount * 8);
+  const mullionInst = new THREE.InstancedMesh(narrowMullionGeo, bodyMat, carCount * 4);
   const sideWinGlassInst = new THREE.InstancedMesh(sideWinGlassGeo, glassMat, carCount * 12);
 
   // Roof & upper headers
-  const upperHeaderInst = new THREE.InstancedMesh(upperHeaderGeo, mats.subwayTrainBody, carCount * 2);
+  const upperHeaderInst = new THREE.InstancedMesh(upperHeaderGeo, bodyMat, carCount * 2);
   const eaveTrimInst = new THREE.InstancedMesh(eaveTrimGeo, mats.agedBrass, carCount * 2);
   const eaveSlopeInst = new THREE.InstancedMesh(eaveSlopeGeo, creamInteriorMat, carCount * 2);
   const monitorWallInst = new THREE.InstancedMesh(monitorWallGeo, creamInteriorMat, carCount * 2);
@@ -605,12 +734,12 @@ function createTrainPrototype(
   const domeInst = new THREE.InstancedMesh(ceilingDomeGeo, unlitDomeMat, carCount * 4);
 
   // End bulkheads & gangways
-  const endCornerInst = new THREE.InstancedMesh(endCornerGeo, mats.subwayTrainBody, carCount * 4);
-  const endHeaderInst = new THREE.InstancedMesh(endHeaderGeo, mats.subwayTrainBody, carCount * 2);
-  const endMonitorHeaderInst = new THREE.InstancedMesh(endMonitorHeaderGeo, mats.subwayTrainBody, carCount * 2);
-  const cabLowerInst = new THREE.InstancedMesh(cabLowerCenterGeo, mats.subwayTrainBody, 2);
-  const cabUpperInst = new THREE.InstancedMesh(cabUpperCenterGeo, mats.subwayTrainBody, 2);
-  const cabMullionInst = new THREE.InstancedMesh(cabMullionGeo, mats.subwayTrainBody, 4);
+  const endCornerInst = new THREE.InstancedMesh(endCornerGeo, bodyMat, carCount * 4);
+  const endHeaderInst = new THREE.InstancedMesh(endHeaderGeo, bodyMat, carCount * 2);
+  const endMonitorHeaderInst = new THREE.InstancedMesh(endMonitorHeaderGeo, bodyMat, carCount * 2);
+  const cabLowerInst = new THREE.InstancedMesh(cabLowerCenterGeo, bodyMat, 2);
+  const cabUpperInst = new THREE.InstancedMesh(cabUpperCenterGeo, bodyMat, 2);
+  const cabMullionInst = new THREE.InstancedMesh(cabMullionGeo, bodyMat, 4);
   const cabWinGlassInst = new THREE.InstancedMesh(cabWinGlassGeo, glassMat, 2);
   const consoleInst = new THREE.InstancedMesh(consoleGeo, mats.rustedIron, 2);
 
@@ -1065,7 +1194,7 @@ function createTrainPrototype(
     doorLeafGeo,
     doorLeafGlassGeo,
     beamGeo,
-    doorMat: mats.carSedanDark,
+    doorMat,
     glassMat,
     beamMat: mats.trainHeadlightBeam,
     nearDoorLocalXs,
@@ -1199,10 +1328,13 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
   const sharedMats: THREE.Material[] = [];
   const sharedTexs: THREE.Texture[] = [];
 
-  // Pool of 8 instanced 4-car IRT trains (up to 4 visible stations x 2 bidirectional tracks)
+  // Pool of 8 instanced 4-car E-W green IRT trains + 6 instanced 4-car 45° diagonal Red Line trains
   const POOL_SIZE = 8;
+  const DIAG_POOL_SIZE = 6;
   const pool: TrainPoolSlot[] = [];
+  const redPool: TrainPoolSlot[] = [];
   const headlightPool: ConeLightData[] = [];
+  const redHeadlightPool: ConeLightData[] = [];
   const occluderTemplates = createTrainOccluderTemplates();
   const outerAng = 0.25;
   const innerAng = 0.11;
@@ -1210,62 +1342,58 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
   const cosInner = Math.cos(innerAng);
   const sinOuter = Math.sin(outerAng);
 
-  const trainProto = createTrainPrototype(mats, sharedGeos, sharedMats, sharedTexs);
+  const greenProto = createTrainPrototype(mats, sharedGeos, sharedMats, sharedTexs, 'green');
+  const redProto = createTrainPrototype(mats, sharedGeos, sharedMats, sharedTexs, 'red');
 
-  for (let i = 0; i < POOL_SIZE; i++) {
-    const built = instantiateTrainSlot(trainProto);
-    built.train.visible = false;
-    rootGroup.add(built.train);
-    pool.push({
-      group: built.train,
-      nearDoorInst: built.nearDoorInst,
-      nearDoorWinInst: built.nearDoorWinInst,
-      farDoorInst: built.farDoorInst,
-      farDoorWinInst: built.farDoorWinInst,
-      nearDoorLocalXs: built.nearDoorLocalXs,
-      lastDoorOpen: 0,
-      lastPlatformOnPlusZ: false,
-      beamOriginLocalX: built.beamOriginLocalX,
-    });
-    headlightPool.push({
-      id: `sub_hl_${i}`,
-      origin: new THREE.Vector3(),
-      direction: new THREE.Vector3(1, 0, 0),
-      cosInner,
-      cosOuter,
-      sinOuter,
-      range: 38,
-      color: 0xffe4ad,
-      intensity: 2.65,
-      isUnderground: true,
-    });
-  }
+  const initPoolSlots = (
+    proto: TrainPrototype,
+    count: number,
+    targetPool: TrainPoolSlot[],
+    targetLights: ConeLightData[],
+    idPrefix: string,
+    beamColor: number
+  ) => {
+    for (let i = 0; i < count; i++) {
+      const built = instantiateTrainSlot(proto);
+      built.train.visible = false;
+      rootGroup.add(built.train);
+      targetPool.push({
+        group: built.train,
+        nearDoorInst: built.nearDoorInst,
+        nearDoorWinInst: built.nearDoorWinInst,
+        farDoorInst: built.farDoorInst,
+        farDoorWinInst: built.farDoorWinInst,
+        nearDoorLocalXs: built.nearDoorLocalXs,
+        lastDoorOpen: 0,
+        lastPlatformOnPlusZ: false,
+        beamOriginLocalX: built.beamOriginLocalX,
+      });
+      targetLights.push({
+        id: `${idPrefix}${i}`,
+        origin: new THREE.Vector3(),
+        direction: new THREE.Vector3(1, 0, 0),
+        cosInner,
+        cosOuter,
+        sinOuter,
+        range: 38,
+        color: beamColor,
+        intensity: 2.65,
+        isUnderground: true,
+      });
+    }
+  };
+
+  initPoolSlots(greenProto, POOL_SIZE, pool, headlightPool, 'sub_hl_', 0xffe4ad);
+  initPoolSlots(redProto, DIAG_POOL_SIZE, redPool, redHeadlightPool, 'sub_red_hl_', 0xffdc9a);
 
   const rankedStations: Array<{ zone: SubwayStationZone; distSq: number }> = [];
-  const _prevStateScratch: RideableTrainState = {
-    lineZ: 0,
-    track: 0,
-    dirSign: 1,
-    trainId: 0,
-    worldX: 0,
-    worldZ: 0,
-    doorOpen: 0,
-    speedNorm: 0,
-  };
-  const _currStateScratch: RideableTrainState = {
-    lineZ: 0,
-    track: 0,
-    dirSign: 1,
-    trainId: 0,
-    worldX: 0,
-    worldZ: 0,
-    doorOpen: 0,
-    speedNorm: 0,
-  };
+  const _prevStateScratch: RideableTrainState = createEmptyTrainState();
+  const _currStateScratch: RideableTrainState = createEmptyTrainState();
 
   const activeTrainWinds: SubwayTrainWind[] = [];
-  const trainWindPool: SubwayTrainWind[] = Array.from({ length: 16 }, () => ({
+  const trainWindPool: SubwayTrainWind[] = Array.from({ length: 24 }, () => ({
     x: 0,
+    y: -4.4,
     z: 0,
     fwdX: 1,
     fwdZ: 0,
@@ -1282,6 +1410,9 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     activeTrainWinds.length = 0;
     for (let i = 0; i < POOL_SIZE; i++) {
       pool[i].group.visible = false;
+    }
+    for (let i = 0; i < DIAG_POOL_SIZE; i++) {
+      redPool[i].group.visible = false;
     }
 
     if (stations.length === 0) {
@@ -1303,6 +1434,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     rankedStations.sort((a, b) => a.distSq - b.distSq);
 
     let slotIdx = 0;
+    let redSlotIdx = 0;
     let nearestTrainDist = 999;
     let nearestIntensity = 0;
     let nearestPan = 0;
@@ -1311,6 +1443,51 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     const rightX = Math.cos(playerYaw);
     const rightZ = -Math.sin(playerYaw);
 
+    const recordTrainAudioAndWind = (
+      speedNorm: number,
+      dirSign: 1 | -1,
+      windY: number,
+      fwdX: number,
+      fwdZ: number
+    ) => {
+      const toPlayerX = playerPos.x - _trainPos.x;
+      const toPlayerZ = playerPos.z - _trainPos.z;
+      if (
+        speedNorm > 0.01 &&
+        toPlayerX * toPlayerX + toPlayerZ * toPlayerZ <= 95 * 95 &&
+        activeTrainWinds.length < trainWindPool.length
+      ) {
+        const w = trainWindPool[activeTrainWinds.length];
+        w.x = _trainPos.x;
+        w.y = windY;
+        w.z = _trainPos.z;
+        w.fwdX = fwdX * dirSign;
+        w.fwdZ = fwdZ * dirSign;
+        w.speedNorm = speedNorm;
+        activeTrainWinds.push(w);
+      }
+      const proj = THREE.MathUtils.clamp(toPlayerX * fwdX + toPlayerZ * fwdZ, -21, 21);
+      _closestPt.set(_trainPos.x + fwdX * proj, _trainPos.y, _trainPos.z + fwdZ * proj);
+
+      const dist = _closestPt.distanceTo(playerPos);
+      const motionScale = 0.14 + 0.72 * speedNorm;
+      const rawInt = THREE.MathUtils.clamp(1 - (dist - 3) / 68, 0, 1) * motionScale;
+
+      if (rawInt > nearestIntensity || dist < nearestTrainDist) {
+        if (dist < nearestTrainDist) nearestTrainDist = dist;
+        if (rawInt > nearestIntensity) {
+          nearestIntensity = rawInt;
+          const dx = _closestPt.x - playerPos.x;
+          const dz = _closestPt.z - playerPos.z;
+          const horiz = Math.max(1, Math.hypot(dx, dz));
+          nearestPan = THREE.MathUtils.clamp((dx * rightX + dz * rightZ) / horiz, -1, 1);
+          nearestClack =
+            THREE.MathUtils.clamp(1 - (dist - 3) / 68, 0, 1) * (0.85 * speedNorm);
+        }
+      }
+    };
+
+    // 1. Existing E-W Green IRT Trains (y = -7.02)
     for (let sIdx = 0; sIdx < rankedStations.length; sIdx++) {
       const st = rankedStations[sIdx].zone;
       const computeAudio = rankedStations[sIdx].distSq <= 185 * 185;
@@ -1329,7 +1506,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
 
       for (let track = 0; track < 2; track++) {
         const isNorthTrack = track === 0;
-        const dirSign = isNorthTrack ? lineDir : -lineDir;
+        const dirSign: 1 | -1 = isNorthTrack ? lineDir : (lineDir === 1 ? -1 : 1);
         const phaseOffset = isNorthTrack ? NORTH_TRACK_PHASE_OFFSET : SOUTH_TRACK_PHASE_OFFSET;
         const dirStationIdx = dirSign * stationGridIdx;
         const rawPhase =
@@ -1339,10 +1516,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
 
         const u = cyclePos / LOCAL_RUN_DUR;
         const evalRes = evalLocalSAndSpeed(u);
-        const travelS = evalRes.s;
-        const speedNorm = evalRes.speedNorm;
-        const doorOpen = evalRes.doorOpen;
-        const worldS = travelS * dirSign;
+        const worldS = evalRes.s * dirSign;
 
         const localZ = isNorthTrack ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z;
         _trainPos
@@ -1351,44 +1525,13 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
           .addScaledVector(_stationFwd, worldS);
 
         if (computeAudio) {
-          const toPlayerX = playerPos.x - _trainPos.x;
-          const toPlayerZ = playerPos.z - _trainPos.z;
-          if (
-            speedNorm > 0.01 &&
-            toPlayerX * toPlayerX + toPlayerZ * toPlayerZ <= 95 * 95 &&
-            activeTrainWinds.length < trainWindPool.length
-          ) {
-            const w = trainWindPool[activeTrainWinds.length];
-            w.x = _trainPos.x;
-            w.z = _trainPos.z;
-            w.fwdX = _stationFwd.x * dirSign;
-            w.fwdZ = _stationFwd.z * dirSign;
-            w.speedNorm = speedNorm;
-            activeTrainWinds.push(w);
-          }
-          const proj = THREE.MathUtils.clamp(
-            toPlayerX * _stationFwd.x + toPlayerZ * _stationFwd.z,
-            -21,
-            21
+          recordTrainAudioAndWind(
+            evalRes.speedNorm,
+            dirSign,
+            -4.4,
+            _stationFwd.x,
+            _stationFwd.z
           );
-          _closestPt.copy(_trainPos).addScaledVector(_stationFwd, proj);
-
-          const dist = _closestPt.distanceTo(playerPos);
-          const motionScale = 0.14 + 0.72 * speedNorm;
-          const rawInt = THREE.MathUtils.clamp(1 - (dist - 3) / 68, 0, 1) * motionScale;
-
-          if (rawInt > nearestIntensity || dist < nearestTrainDist) {
-            if (dist < nearestTrainDist) nearestTrainDist = dist;
-            if (rawInt > nearestIntensity) {
-              nearestIntensity = rawInt;
-              const dx = _closestPt.x - playerPos.x;
-              const dz = _closestPt.z - playerPos.z;
-              const horiz = Math.max(1, Math.hypot(dx, dz));
-              nearestPan = THREE.MathUtils.clamp((dx * rightX + dz * rightZ) / horiz, -1, 1);
-              nearestClack =
-                THREE.MathUtils.clamp(1 - (dist - 3) / 68, 0, 1) * (0.85 * speedNorm);
-            }
-          }
         }
 
         if (!st.isUndergroundVisible || slotIdx >= POOL_SIZE) continue;
@@ -1402,7 +1545,60 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         slot.group.rotation.y = angle + (dirSign < 0 ? Math.PI : 0);
         // Open platform-facing doors: Track 0 faces north platform (-Z), Track 1 faces south platform (+Z)
         const platformOnPlusZ = isNorthTrack ? dirSign < 0 : dirSign > 0;
-        updateSlotDoors(slot, doorOpen, platformOnPlusZ);
+        updateSlotDoors(slot, evalRes.doorOpen, platformOnPlusZ);
+        slot.group.updateMatrixWorld();
+      }
+    }
+
+    // 2. New 45° Diagonal Red Line Trains (y = -17.02, floor = -16.00)
+    for (let sIdx = 0; sIdx < rankedStations.length; sIdx++) {
+      const st = rankedStations[sIdx].zone;
+      if (!st.hasDiagonalLowerLevel) continue;
+      const computeAudio = rankedStations[sIdx].distSq <= 185 * 185;
+      if (!computeAudio && (!st.isUndergroundVisible || redSlotIdx >= DIAG_POOL_SIZE)) continue;
+
+      const stationIdx = Math.round(((st.worldX + st.worldZ) * Math.SQRT1_2) / DIAG_STATION_SPACING);
+      if (stationIdx > 0) continue;
+
+      for (let track = 0; track < 2; track++) {
+        const dirSign: 1 | -1 = track === 0 ? -1 : 1;
+        const phaseOffset = track === 0 ? DIAG_OUTBOUND_PHASE_OFFSET : DIAG_INBOUND_PHASE_OFFSET;
+        const dirStationIdx = dirSign * stationIdx;
+        const rawPhase = elapsed + phaseOffset - dirStationIdx * DIAG_RUN_DUR;
+        const cyclePos = ((rawPhase % DIAG_HEADWAY) + DIAG_HEADWAY) % DIAG_HEADWAY;
+        if (cyclePos >= DIAG_RUN_DUR) continue;
+
+        const evalRes = evalScheduleAtPhase(cyclePos / DIAG_RUN_DUR, DIAG_HALF_SPAN);
+        const worldS = evalRes.s * dirSign;
+        const localV = track === 0 ? -DIAG_TRACK_V : DIAG_TRACK_V;
+
+        _trainPos.set(
+          st.worldX + worldS * DIAG_FWD_X + localV * DIAG_SIDE_X,
+          -17.02,
+          st.worldZ + worldS * DIAG_FWD_Z + localV * DIAG_SIDE_Z
+        );
+
+        if (computeAudio) {
+          recordTrainAudioAndWind(
+            evalRes.speedNorm,
+            dirSign,
+            -14.4,
+            DIAG_FWD_X,
+            DIAG_FWD_Z
+          );
+        }
+
+        if (!st.isUndergroundVisible || redSlotIdx >= DIAG_POOL_SIZE) continue;
+        _trainSphere.center.set(_trainPos.x, -15.4, _trainPos.z);
+        _trainSphere.radius = 52;
+        if (!frustum.intersectsSphere(_trainSphere)) continue;
+
+        const slot = redPool[redSlotIdx++];
+        slot.group.visible = true;
+        slot.group.position.copy(_trainPos);
+        slot.group.rotation.y = DIAG_ROT_Y + (dirSign < 0 ? Math.PI : 0);
+        // Both diagonal tracks' -Z left side faces center island platform v = 0
+        updateSlotDoors(slot, evalRes.doorOpen, false);
         slot.group.updateMatrixWorld();
       }
     }
@@ -1415,14 +1611,17 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     };
   };
 
-  const getHeadlights = (out: ConeLightData[]): void => {
-    out.length = 0;
-    for (let i = 0; i < POOL_SIZE; i++) {
-      const slot = pool[i];
+  const pushPoolHeadlights = (
+    targetPool: TrainPoolSlot[],
+    targetLights: ConeLightData[],
+    out: ConeLightData[]
+  ) => {
+    for (let i = 0; i < targetPool.length; i++) {
+      const slot = targetPool[i];
       if (!slot.group.visible) continue;
       const m = slot.group.matrixWorld.elements;
       const bx = slot.beamOriginLocalX;
-      const hl = headlightPool[i];
+      const hl = targetLights[i];
       hl.origin.set(
         m[0] * bx + m[4] * 1.32 + m[12],
         m[1] * bx + m[5] * 1.32 + m[13],
@@ -1433,35 +1632,91 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     }
   };
 
+  const getHeadlights = (out: ConeLightData[]): void => {
+    out.length = 0;
+    pushPoolHeadlights(pool, headlightPool, out);
+    pushPoolHeadlights(redPool, redHeadlightPool, out);
+  };
+
   const getLocalTrainStateById = (
+    lineType: 'ew' | 'diag',
     lineZ: number,
     track: 0 | 1,
     trainId: number,
     elapsed: number,
     out?: RideableTrainState
   ): RideableTrainState => {
-    return evalLocalTrainById(lineZ, track, trainId, elapsed, out);
+    return lineType === 'diag'
+      ? evalDiagTrainById(track, trainId, elapsed, out)
+      : evalLocalTrainById(lineZ, track, trainId, elapsed, out);
   };
 
-  const getLocalTrainDeltaX = (
+  const getLocalTrainDelta = (
+    lineType: 'ew' | 'diag',
     lineZ: number,
     track: 0 | 1,
     trainId: number,
     prevElapsed: number,
-    currElapsed: number
-  ): number => {
-    evalLocalTrainById(lineZ, track, trainId, prevElapsed, _prevStateScratch);
-    evalLocalTrainById(lineZ, track, trainId, currElapsed, _currStateScratch);
-    return _currStateScratch.worldX - _prevStateScratch.worldX;
+    currElapsed: number,
+    out: THREE.Vector2
+  ): THREE.Vector2 => {
+    if (lineType === 'diag') {
+      evalDiagTrainById(track, trainId, prevElapsed, _prevStateScratch);
+      evalDiagTrainById(track, trainId, currElapsed, _currStateScratch);
+    } else {
+      evalLocalTrainById(lineZ, track, trainId, prevElapsed, _prevStateScratch);
+      evalLocalTrainById(lineZ, track, trainId, currElapsed, _currStateScratch);
+    }
+    return out.set(
+      _currStateScratch.worldX - _prevStateScratch.worldX,
+      _currStateScratch.worldZ - _prevStateScratch.worldZ
+    );
   };
 
   const findStopOrBoardingTrainNear = (
     px: number,
     pz: number,
+    footY: number,
     elapsed: number,
     stations: SubwayStationZone[],
     out?: RideableTrainState
   ): RideableTrainState | null => {
+    if (footY < -10.5) {
+      const uWorld = px * DIAG_FWD_X + pz * DIAG_FWD_Z;
+      const vWorld = px * DIAG_SIDE_X + pz * DIAG_SIDE_Z;
+      let track: 0 | 1 | null = null;
+      const distNE = Math.abs(-DIAG_TRACK_V - vWorld);
+      const distSW = Math.abs(DIAG_TRACK_V - vWorld);
+      if (distNE <= 3.1 && distNE <= distSW) track = 0;
+      else if (distSW <= 3.1) track = 1;
+      if (track === null) return null;
+
+      const stationIdx = Math.round(uWorld / DIAG_STATION_SPACING);
+      if (stationIdx > 0) return null;
+
+      for (let i = 0; i < stations.length; i++) {
+        const st = stations[i];
+        if (!st.hasDiagonalLowerLevel) continue;
+        const stIdx = Math.round(((st.worldX + st.worldZ) * Math.SQRT1_2) / DIAG_STATION_SPACING);
+        if (stIdx !== stationIdx) continue;
+
+        const dirSign: 1 | -1 = track === 0 ? -1 : 1;
+        const phaseOffset = track === 0 ? DIAG_OUTBOUND_PHASE_OFFSET : DIAG_INBOUND_PHASE_OFFSET;
+        const dirStationIdx = dirSign * stationIdx;
+        const rawPhase = elapsed + phaseOffset - dirStationIdx * DIAG_RUN_DUR;
+        const trainId = Math.floor(rawPhase / DIAG_HEADWAY);
+        const cyclePos = rawPhase - trainId * DIAG_HEADWAY;
+        if (cyclePos >= DIAG_RUN_DUR) continue;
+
+        const state = evalDiagTrainById(track, trainId, elapsed, out);
+        const alongDiff = (px - state.worldX) * DIAG_FWD_X + (pz - state.worldZ) * DIAG_FWD_Z;
+        if (Math.abs(alongDiff) <= 22.6) {
+          return state;
+        }
+      }
+      return null;
+    }
+
     for (let i = 0; i < stations.length; i++) {
       const st = stations[i];
       const distNorth = Math.abs(st.worldZ + SUBWAY_TRACK_LOCAL_Z - pz);
@@ -1511,10 +1766,8 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     getBuffer,
     ptr
   ) => {
-    for (let sIdx = 0; sIdx < POOL_SIZE; sIdx++) {
-      const slot = pool[sIdx];
-      if (!slot.group.visible) continue;
-      if (cone.id === `sub_hl_${sIdx}`) continue;
+    const appendSlot = (slot: TrainPoolSlot, selfConeId: string) => {
+      if (!slot.group.visible || cone.id === selfConeId) return;
 
       const gm = slot.group.matrixWorld.elements;
       const fwdX = gm[0];
@@ -1525,7 +1778,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
       const gy0 = gm[13];
       const gz0 = gm[14];
 
-      if (!sphereIntersectsCone(gx0, gy0 + 2.2, gz0, 24.5, cone)) continue;
+      if (!sphereIntersectsCone(gx0, gy0 + 2.2, gz0, 24.5, cone)) return;
 
       for (let cIdx = 0; cIdx < SUBWAY_CAR_OFFSETS.length; cIdx++) {
         const cx = SUBWAY_CAR_OFFSETS[cIdx];
@@ -1687,6 +1940,13 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
           ptr
         );
       }
+    };
+
+    for (let sIdx = 0; sIdx < POOL_SIZE; sIdx++) {
+      appendSlot(pool[sIdx], `sub_hl_${sIdx}`);
+    }
+    for (let rIdx = 0; rIdx < DIAG_POOL_SIZE; rIdx++) {
+      appendSlot(redPool[rIdx], `sub_red_hl_${rIdx}`);
     }
     return ptr;
   };
@@ -1697,7 +1957,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     getActiveTrainWinds: () => activeTrainWinds,
     getHeadlights,
     getLocalTrainStateById,
-    getLocalTrainDeltaX,
+    getLocalTrainDelta,
     findStopOrBoardingTrainNear,
     isTrainOpenDoorAt,
     appendShadowOccluders,

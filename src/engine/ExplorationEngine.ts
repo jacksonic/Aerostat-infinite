@@ -14,9 +14,11 @@ import { formatStreetAddress, getCompassBearing } from '../utils/prng';
 import { AtmosphericAudioEngine } from './audioEngine';
 import { CityGenerator, GRID_STEP, createCityGenerator } from './cityGenerator';
 import { MaterialLibrary, createMaterialLibrary } from './materials';
+import { DIAG_TRACK_V } from './generators/shared';
 import {
   RideableTrainState,
   SUBWAY_CAR_OFFSETS,
+  SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y,
   SUBWAY_TRAIN_FLOOR_WORLD_Y,
   SubwayTrainSystem,
   createSubwayTrainSystem,
@@ -255,14 +257,27 @@ export class ExplorationEngine {
   private lastTelemetryTime = 0;
   private lastStreamBx = 9999;
   private lastStreamBz = 9999;
-  private ridingTrain: { lineZ: number; track: 0 | 1; trainId: number } | null = null;
+  private ridingTrain: {
+    lineType: 'ew' | 'diag';
+    lineZ: number;
+    track: 0 | 1;
+    trainId: number;
+  } | null = null;
+  private trainCarryScratch = new THREE.Vector2();
   private ridingTrainScratch: RideableTrainState = {
+    lineType: 'ew',
     lineZ: 0,
     track: 0,
     trainId: 0,
     dirSign: 1,
     worldX: 0,
     worldZ: 0,
+    floorY: SUBWAY_TRAIN_FLOOR_WORLD_Y,
+    fwdX: 1,
+    fwdZ: 0,
+    sideX: 0,
+    sideZ: 1,
+    stationSpacing: 140,
     doorOpen: 0,
     speedNorm: 0,
   };
@@ -909,14 +924,17 @@ export class ExplorationEngine {
   private resolveMovement(delta: number, elapsed: number): number {
     // Carry player smoothly with any boarded IRT train prior to walking displacement
     if (this.ridingTrain) {
-      const carryDx = this.subwayTrains.getLocalTrainDeltaX(
+      this.subwayTrains.getLocalTrainDelta(
+        this.ridingTrain.lineType,
         this.ridingTrain.lineZ,
         this.ridingTrain.track,
         this.ridingTrain.trainId,
         this.prevElapsed,
-        elapsed
+        elapsed,
+        this.trainCarryScratch
       );
-      this.playerPos.x += carryDx;
+      this.playerPos.x += this.trainCarryScratch.x;
+      this.playerPos.z += this.trainCarryScratch.y;
     }
 
     const keyForward = Number(Boolean(this.keys['KeyW'] || this.keys['ArrowUp'])) -
@@ -967,79 +985,125 @@ export class ExplorationEngine {
 
     if (this.ridingTrain) {
       const state = this.subwayTrains.getLocalTrainStateById(
+        this.ridingTrain.lineType,
         this.ridingTrain.lineZ,
         this.ridingTrain.track,
         this.ridingTrain.trainId,
         elapsed,
         this.ridingTrainScratch
       );
-      const exitSign = this.ridingTrain.track === 0 ? -1 : 1;
-      const nearestStX = Math.round(state.worldX / 140) * 140;
-      const atPlatform = Math.abs(state.worldX - nearestStX) < 0.8;
-      const curRelX = this.playerPos.x - state.worldX;
-      const curRelZ = this.playerPos.z - state.worldZ;
+
+      // Union Station (0, 0) is the SE passenger terminus of the diagonal Red Line
+      if (state.lineType === 'diag' && this.ridingTrain.track === 1) {
+        const trainU = (state.worldX + state.worldZ) * Math.SQRT1_2;
+        if (trainU > 1.5) {
+          const playerU = (this.playerPos.x + this.playerPos.z) * Math.SQRT1_2;
+          const disembarkU = THREE.MathUtils.clamp(playerU, -21, 21);
+          const disembarkV = 3.55;
+          this.playerPos.x = (disembarkU - disembarkV) * Math.SQRT1_2;
+          this.playerPos.z = (disembarkU + disembarkV) * Math.SQRT1_2;
+          this.playerPos.y = SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y + 1.72;
+          this.ridingTrain = null;
+          this.velocity.set(0, 0, 0);
+          return 0;
+        }
+      }
+
+      const isDiag = state.lineType === 'diag';
+      const diagS = Math.SQRT1_2;
+      const uX = isDiag ? diagS : 1;
+      const uZ = isDiag ? diagS : 0;
+      const vX = isDiag ? -diagS : 0;
+      const vZ = isDiag ? diagS : 1;
+      const exitSign = isDiag
+        ? this.ridingTrain.track === 0
+          ? 1
+          : -1
+        : this.ridingTrain.track === 0
+          ? -1
+          : 1;
+      const trainAlong = state.worldX * uX + state.worldZ * uZ;
+      const nearestStAlong =
+        Math.round(trainAlong / state.stationSpacing) * state.stationSpacing;
+      const atPlatform =
+        (!isDiag || nearestStAlong <= 0.5) && Math.abs(trainAlong - nearestStAlong) < 0.8;
+      const relDx = this.playerPos.x - state.worldX;
+      const relDz = this.playerPos.z - state.worldZ;
+      const curRelAlong = relDx * uX + relDz * uZ;
+      let curRelLat = relDx * vX + relDz * vZ;
       const openDoor = atPlatform
-        ? this.subwayTrains.isTrainOpenDoorAt(curRelX, state.doorOpen)
+        ? this.subwayTrains.isTrainOpenDoorAt(curRelAlong, state.doorOpen)
         : null;
 
       // Safety resolve if doors close while player lingers on doorway sill
-      if (openDoor === null && exitSign * curRelZ > 0.84) {
-        if (exitSign * curRelZ <= 1.45) {
-          this.playerPos.z = state.worldZ + exitSign * 0.84;
+      if (openDoor === null && exitSign * curRelLat > 0.84) {
+        if (exitSign * curRelLat <= 1.45) {
+          curRelLat = exitSign * 0.84;
+          this.playerPos.x = state.worldX + curRelAlong * uX + curRelLat * vX;
+          this.playerPos.z = state.worldZ + curRelAlong * uZ + curRelLat * vZ;
         } else {
-          this.playerPos.z = state.lineZ + (this.ridingTrain.track === 0 ? 4.48 : 14.32);
+          if (isDiag) {
+            const absU = THREE.MathUtils.clamp(
+              trainAlong + curRelAlong,
+              nearestStAlong - 23.5,
+              nearestStAlong + 23.5
+            );
+            const targetV = this.ridingTrain.track === 0 ? -3.78 : 3.78;
+            this.playerPos.x = absU * uX + targetV * vX;
+            this.playerPos.z = absU * uZ + targetV * vZ;
+          } else {
+            this.playerPos.z = state.lineZ + (this.ridingTrain.track === 0 ? 4.48 : 14.32);
+          }
           this.ridingTrain = null;
         }
       }
 
       if (this.ridingTrain) {
-        const nextX = THREE.MathUtils.clamp(
-          this.playerPos.x + this.velocity.x * delta,
-          state.worldX - 21.35,
-          state.worldX + 21.35
+        let velAlong = this.velocity.x * uX + this.velocity.z * uZ;
+        let velLat = this.velocity.x * vX + this.velocity.z * vZ;
+        const nextRelAlong = THREE.MathUtils.clamp(
+          curRelAlong + velAlong * delta,
+          -21.35,
+          21.35
         );
-        const nextRelX = nextX - state.worldX;
-        const halfZNext = this.getTrainCorridorHalfWidth(nextRelX);
+        const halfLatNext = this.getTrainCorridorHalfWidth(nextRelAlong);
 
-        let allowX = Math.abs(curRelZ) <= halfZNext;
-        if (exitSign * curRelZ > 0.84 && openDoor !== null) {
-          allowX = Math.abs(nextRelX - openDoor) <= 0.36;
+        let allowAlong = Math.abs(curRelLat) <= halfLatNext;
+        if (exitSign * curRelLat > 0.84 && openDoor !== null) {
+          allowAlong = Math.abs(nextRelAlong - openDoor) <= 0.36;
         }
-        if (allowX) {
-          this.playerPos.x = nextX;
+        let finalRelAlong = curRelAlong;
+        if (allowAlong) {
+          finalRelAlong = nextRelAlong;
         } else {
-          this.velocity.x = 0;
+          velAlong = 0;
         }
 
-        const clampedRelX = this.playerPos.x - state.worldX;
-        const halfZCur = this.getTrainCorridorHalfWidth(clampedRelX);
-        const nextZ = this.playerPos.z + this.velocity.z * delta;
-        const nextRelZ = nextZ - state.worldZ;
-
-        const minRelZ = this.ridingTrain.track === 0 && openDoor !== null ? -2.35 : -halfZCur;
-        const maxRelZ = this.ridingTrain.track === 1 && openDoor !== null ? 2.35 : halfZCur;
-        const clampedZ = THREE.MathUtils.clamp(
-          nextZ,
-          state.worldZ + minRelZ,
-          state.worldZ + maxRelZ
-        );
+        const halfLatCur = this.getTrainCorridorHalfWidth(finalRelAlong);
+        const nextRelLat = curRelLat + velLat * delta;
+        const minRelLat = exitSign === -1 && openDoor !== null ? -2.35 : -halfLatCur;
+        const maxRelLat = exitSign === 1 && openDoor !== null ? 2.35 : halfLatCur;
+        const clampedRelLat = THREE.MathUtils.clamp(nextRelLat, minRelLat, maxRelLat);
 
         if (
-          (nextRelZ > maxRelZ && (this.ridingTrain.track !== 1 || openDoor === null)) ||
-          (nextRelZ < minRelZ && (this.ridingTrain.track !== 0 || openDoor === null))
+          (nextRelLat > maxRelLat && (exitSign !== 1 || openDoor === null)) ||
+          (nextRelLat < minRelLat && (exitSign !== -1 || openDoor === null))
         ) {
-          this.velocity.z = 0;
+          velLat = 0;
         }
-        this.playerPos.z = clampedZ;
+        this.playerPos.x = state.worldX + finalRelAlong * uX + clampedRelLat * vX;
+        this.playerPos.z = state.worldZ + finalRelAlong * uZ + clampedRelLat * vZ;
+        this.velocity.x = velAlong * uX + velLat * vX;
+        this.velocity.z = velAlong * uZ + velLat * vZ;
 
         // Disembark smoothly onto adjacent station platform once clear onto platform slab
-        if (exitSign * (this.playerPos.z - state.worldZ) > 1.75) {
+        if (exitSign * clampedRelLat > 1.75) {
           this.ridingTrain = null;
         }
       }
 
       if (this.ridingTrain) {
-        const targetEyeY = SUBWAY_TRAIN_FLOOR_WORLD_Y + 1.72;
+        const targetEyeY = state.floorY + 1.72;
         this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
         return Math.hypot(this.velocity.x, this.velocity.z);
       }
@@ -1048,6 +1112,120 @@ export class ExplorationEngine {
     // Standard city/platform movement with dynamic platform-edge safety & open-door train boarding
     const stations = this.city.getActiveSubwayZones();
     const curBlock = this.city.getBlockAt(this.playerPos.x, this.playerPos.z);
+
+    if (footY < -10.55) {
+      const diagS = Math.SQRT1_2;
+      const curU = (this.playerPos.x + this.playerPos.z) * diagS;
+      const curV = (-this.playerPos.x + this.playerPos.z) * diagS;
+      const stU = curBlock?.subwayStation
+        ? (curBlock.subwayStation.worldX + curBlock.subwayStation.worldZ) * diagS
+        : 0;
+      const localStU = curU - stU;
+      const onLowerPlat =
+        Boolean(curBlock?.subwayStation?.hasDiagonalLowerLevel) &&
+        footY < -14.2 &&
+        footY > -17.4 &&
+        Math.abs(localStU) < 24.8;
+      const onDiagTrack0Edge = onLowerPlat && curV < -2.2;
+      const onDiagTrack1Edge = onLowerPlat && curV > 2.2;
+      const onDiagPlatformEdge = onDiagTrack0Edge || onDiagTrack1Edge;
+
+      const boardableDiag = onDiagPlatformEdge
+        ? this.subwayTrains.findStopOrBoardingTrainNear(
+            this.playerPos.x,
+            this.playerPos.z,
+            footY,
+            elapsed,
+            stations,
+            this.ridingTrainScratch
+          )
+        : null;
+      const boardableTrain =
+        boardableDiag && boardableDiag.lineType === 'diag' ? boardableDiag : null;
+      const boardU = boardableTrain ? (boardableTrain.worldX + boardableTrain.worldZ) * diagS : 0;
+
+      let velU = this.velocity.x * diagS + this.velocity.z * diagS;
+      let velV = -this.velocity.x * diagS + this.velocity.z * diagS;
+      const nextU = curU + velU * delta;
+      const tryUX = (nextU - curV) * diagS;
+      const tryUZ = (nextU + curV) * diagS;
+      let allowU = !this.collidesXZ(tryUX, tryUZ, radius, colliders, footY, headY);
+      if (allowU && ((onDiagTrack0Edge && curV < -3.85) || (onDiagTrack1Edge && curV > 3.85))) {
+        const doorCenter =
+          boardableTrain !== null
+            ? this.subwayTrains.isTrainOpenDoorAt(nextU - boardU, boardableTrain.doorOpen)
+            : null;
+        if (doorCenter === null) allowU = false;
+      }
+      const finalU = allowU ? nextU : curU;
+      if (!allowU) velU = 0;
+
+      let nextV = curV + velV * delta;
+      if (onDiagTrack0Edge && nextV < -3.8) {
+        const doorCenter =
+          boardableTrain !== null && boardableTrain.track === 0
+            ? this.subwayTrains.isTrainOpenDoorAt(finalU - boardU, boardableTrain.doorOpen)
+            : null;
+        if (doorCenter !== null && Math.abs(finalU - (boardU + doorCenter)) <= 0.42) {
+          const track0V = -DIAG_TRACK_V;
+          nextV = Math.max(nextV, track0V - 0.84);
+          if (nextV <= track0V + 1.48) {
+            this.ridingTrain = {
+              lineType: 'diag',
+              lineZ: boardableTrain!.lineZ,
+              track: 0,
+              trainId: boardableTrain!.trainId,
+            };
+          }
+        } else {
+          nextV = Math.max(nextV, -3.8);
+          velV = 0;
+        }
+      } else if (onDiagTrack1Edge && nextV > 3.8) {
+        const doorCenter =
+          boardableTrain !== null && boardableTrain.track === 1
+            ? this.subwayTrains.isTrainOpenDoorAt(finalU - boardU, boardableTrain.doorOpen)
+            : null;
+        if (doorCenter !== null && Math.abs(finalU - (boardU + doorCenter)) <= 0.42) {
+          const track1V = DIAG_TRACK_V;
+          nextV = Math.min(nextV, track1V + 0.84);
+          if (nextV >= track1V - 1.48) {
+            this.ridingTrain = {
+              lineType: 'diag',
+              lineZ: boardableTrain!.lineZ,
+              track: 1,
+              trainId: boardableTrain!.trainId,
+            };
+          }
+        } else {
+          nextV = Math.min(nextV, 3.8);
+          velV = 0;
+        }
+      }
+
+      const tryVX = (finalU - nextV) * diagS;
+      const tryVZ = (finalU + nextV) * diagS;
+      if (!this.collidesXZ(tryVX, tryVZ, radius, colliders, footY, headY)) {
+        this.playerPos.x = tryVX;
+        this.playerPos.z = tryVZ;
+      } else {
+        this.playerPos.x = (finalU - curV) * diagS;
+        this.playerPos.z = (finalU + curV) * diagS;
+        velV = 0;
+      }
+      this.velocity.x = velU * diagS - velV * diagS;
+      this.velocity.z = velU * diagS + velV * diagS;
+
+      const groundY =
+        this.ridingTrain || onDiagPlatformEdge
+          ? SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y
+          : this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, footY);
+      const targetEyeY = groundY + 1.72;
+      this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+
+      return Math.hypot(this.velocity.x, this.velocity.z);
+    }
+
     const nearLineZ = Math.round(this.playerPos.z / 140) * 140;
     const localPlatformZ = this.playerPos.z - nearLineZ;
     const onSubwayLevel = Boolean(curBlock?.subwayStation) && footY < -4.5 && footY > -7.2;
@@ -1055,15 +1233,18 @@ export class ExplorationEngine {
     const onSouthEdge = onSubwayLevel && localPlatformZ > 10.8 && localPlatformZ < 15.3;
     const onPlatformEdge = onNorthEdge || onSouthEdge;
 
-    const boardableTrain = onPlatformEdge
+    const boardableCandidate = onPlatformEdge
       ? this.subwayTrains.findStopOrBoardingTrainNear(
           this.playerPos.x,
           this.playerPos.z,
+          footY,
           elapsed,
           stations,
           this.ridingTrainScratch
         )
       : null;
+    const boardableTrain =
+      boardableCandidate && boardableCandidate.lineType === 'ew' ? boardableCandidate : null;
 
     const nextX = this.playerPos.x + this.velocity.x * delta;
     let allowX = !this.collidesXZ(nextX, this.playerPos.z, radius, colliders, footY, headY);
@@ -1103,6 +1284,7 @@ export class ExplorationEngine {
         nextZ = Math.min(nextZ, boardableTrain!.worldZ + 0.84);
         if (nextZ >= boardableTrain!.worldZ - 1.48) {
           this.ridingTrain = {
+            lineType: 'ew',
             lineZ: boardableTrain!.lineZ,
             track: 0,
             trainId: boardableTrain!.trainId,
@@ -1129,6 +1311,7 @@ export class ExplorationEngine {
         nextZ = Math.max(nextZ, boardableTrain!.worldZ - 0.84);
         if (nextZ <= boardableTrain!.worldZ + 1.48) {
           this.ridingTrain = {
+            lineType: 'ew',
             lineZ: boardableTrain!.lineZ,
             track: 1,
             trainId: boardableTrain!.trainId,
@@ -1171,6 +1354,20 @@ export class ExplorationEngine {
       const minY = b.minY ?? -0.5;
       if (b.maxY < footY + 0.38 || minY > headY) continue;
       if (x + r > b.minX && x - r < b.maxX && z + r > b.minZ && z - r < b.maxZ) {
+        if (b.obb) {
+          const dx = x - b.obb.cx;
+          const dz = z - b.obb.cz;
+          const lu = dx * b.obb.cos - dz * b.obb.sin;
+          const lv = dx * b.obb.sin + dz * b.obb.cos;
+          const cx = Math.max(-b.obb.hx, Math.min(b.obb.hx, lu));
+          const cz = Math.max(-b.obb.hz, Math.min(b.obb.hz, lv));
+          const ex = lu - cx;
+          const ez = lv - cz;
+          if (ex * ex + ez * ez < r * r) {
+            return true;
+          }
+          continue;
+        }
         return true;
       }
     }
@@ -1298,14 +1495,27 @@ export class ExplorationEngine {
       landmarkLabel = this.airshipZoneLabel;
     } else if (this.ridingTrain) {
       const state = this.subwayTrains.getLocalTrainStateById(
+        this.ridingTrain.lineType,
         this.ridingTrain.lineZ,
         this.ridingTrain.track,
         this.ridingTrain.trainId,
         this.prevElapsed,
         this.ridingTrainScratch
       );
-      const dirLabel = state.dirSign > 0 ? 'Eastbound' : 'Westbound';
-      const localCarX = (this.playerPos.x - state.worldX) * state.dirSign;
+      const isDiag = state.lineType === 'diag';
+      const uX = isDiag ? Math.SQRT1_2 : 1;
+      const uZ = isDiag ? Math.SQRT1_2 : 0;
+      const dirLabel = isDiag
+        ? state.dirSign > 0
+          ? 'SE to Union Stn'
+          : 'NW Express'
+        : state.dirSign > 0
+          ? 'Eastbound'
+          : 'Westbound';
+      const linePrefix = isDiag ? 'IRT Red Line' : 'IRT';
+      const localCarX =
+        ((this.playerPos.x - state.worldX) * uX + (this.playerPos.z - state.worldZ) * uZ) *
+        state.dirSign;
       let carNum = 1;
       let bestDist = Infinity;
       for (let i = 0; i < SUBWAY_CAR_OFFSETS.length; i++) {
@@ -1317,9 +1527,9 @@ export class ExplorationEngine {
       }
       if (state.speedNorm < 0.02 && block?.subwayStation) {
         const doorMsg = state.doorOpen > 0.58 ? 'Doors Open' : 'Boarding';
-        landmarkLabel = `${block.subwayStation.stationName} · IRT ${dirLabel} Car ${carNum}/4 (${doorMsg})`;
+        landmarkLabel = `${block.subwayStation.stationName} · ${linePrefix} ${dirLabel} Car ${carNum}/4 (${doorMsg})`;
       } else {
-        landmarkLabel = `IRT ${dirLabel} · Car ${carNum}/4`;
+        landmarkLabel = `${linePrefix} ${dirLabel} · Car ${carNum}/4`;
       }
     } else if (block?.romanGarden) {
       const inOpenAir = this.city.isOpenAirAt(
@@ -1328,17 +1538,42 @@ export class ExplorationEngine {
         this.playerPos.z
       );
       if (!inOpenAir && this.playerPos.y < -1.0) {
-        landmarkLabel = `${block.name} · Stone Tunnel Arch`;
+        landmarkLabel =
+          this.playerPos.y < -10.5
+            ? `${block.name} · 45° Red Line Tunnel`
+            : `${block.name} · Stone Tunnel Arch`;
       } else if (this.playerPos.y < 0.5) {
         landmarkLabel = `${block.name} · Sunken Roman Garden`;
       } else {
         landmarkLabel = `${block.name} · Upper Balustrade`;
       }
+    } else if (block?.kind === 'union') {
+      if (this.playerPos.y < -12.5) {
+        landmarkLabel = 'Union Station · Lower Platform (45° Red Line)';
+      } else if (this.playerPos.y < -7.8) {
+        landmarkLabel = 'Union Station · Transfer Mezzanine';
+      } else if (this.playerPos.y < -1.0) {
+        landmarkLabel = 'Union Station · Upper Subway (Green Line)';
+      } else if (this.playerPos.y >= 6.0) {
+        landmarkLabel = 'Union Station · Grand Balcony';
+      } else if (Math.abs(this.playerPos.x) < 26.8 && Math.abs(this.playerPos.z) < 26.8) {
+        landmarkLabel = 'Union Station · Grand Clock Gallery';
+      } else {
+        landmarkLabel = 'Union Station';
+      }
     } else if (this.playerPos.y < -1.0 && block?.subwayStation) {
-      landmarkLabel =
-        this.playerPos.y < -7.5
-          ? `${block.subwayStation.stationName} · Transfer Underpass`
-          : `${block.subwayStation.stationName} · Subway`;
+      if (block.subwayStation.hasDiagonalLowerLevel && this.playerPos.y < -12.5) {
+        landmarkLabel = `${block.subwayStation.stationName} · Lower Platform (45° Red Line)`;
+      } else if (block.subwayStation.hasDiagonalLowerLevel && this.playerPos.y < -7.8) {
+        landmarkLabel = `${block.subwayStation.stationName} · Transfer Mezzanine`;
+      } else {
+        landmarkLabel =
+          this.playerPos.y < -7.5
+            ? `${block.subwayStation.stationName} · Transfer Underpass`
+            : `${block.subwayStation.stationName} · Subway`;
+      }
+    } else if (this.playerPos.y < -10.5 && block?.hasDiagonalTunnel) {
+      landmarkLabel = 'IRT Red Line · 45° Tunnel';
     } else if (
       this.playerPos.y < -1.0 &&
       Math.abs(bx) % 2 === 0 &&
@@ -1462,7 +1697,7 @@ export class ExplorationEngine {
       this.camera.position.set(
         Math.sin(elapsed * 0.12) * 3.2,
         2.3,
-        -29 + Math.cos(elapsed * 0.1) * 2.0
+        -31.5 + Math.cos(elapsed * 0.1) * 1.5
       );
     } else if (!this.isPausedByModal) {
       // Smooth damped camera look
@@ -1685,31 +1920,30 @@ export class ExplorationEngine {
       let vz = (windVz * airFactor + Math.cos(elapsed * 0.31 + i * 1.19) * 0.09) * speedScale;
 
       if (trainWinds.length > 0 && py < 0.2) {
-        const yFactor = 1 - THREE.MathUtils.smoothstep(Math.abs(py + 4.4), 2.2, 4.4);
-        if (yFactor > 0.001) {
-          for (let t = 0; t < trainWinds.length; t++) {
-            const tw = trainWinds[t];
-            const dx = px - tw.x;
-            const dz = pz - tw.z;
-            const along = dx * tw.fwdX + dz * tw.fwdZ;
-            const lat = -dx * tw.fwdZ + dz * tw.fwdX;
-            let alongFactor = 0;
-            if (along >= -22 && along <= 22) {
-              alongFactor = 1;
-            } else if (along > 22 && along < 48) {
-              alongFactor = 1 - THREE.MathUtils.smoothstep(along, 22, 48);
-            } else if (along < -22 && along > -54) {
-              alongFactor = 1 - THREE.MathUtils.smoothstep(-along, 22, 54);
-            }
-            if (alongFactor <= 0.001) continue;
-            const latFactor = 1 - THREE.MathUtils.smoothstep(Math.abs(lat), 1.6, 13.5);
-            const strength = tw.speedNorm * alongFactor * latFactor * yFactor;
-            if (strength > 0.001) {
-              const gust = strength * 12.0 * speedScale;
-              vx += tw.fwdX * gust;
-              vz += tw.fwdZ * gust;
-              vy += Math.sin(elapsed * 5.2 + i * 2.1) * 1.2 * strength;
-            }
+        for (let t = 0; t < trainWinds.length; t++) {
+          const tw = trainWinds[t];
+          const yFactor = 1 - THREE.MathUtils.smoothstep(Math.abs(py - tw.y), 2.2, 4.4);
+          if (yFactor <= 0.001) continue;
+          const dx = px - tw.x;
+          const dz = pz - tw.z;
+          const along = dx * tw.fwdX + dz * tw.fwdZ;
+          const lat = -dx * tw.fwdZ + dz * tw.fwdX;
+          let alongFactor = 0;
+          if (along >= -22 && along <= 22) {
+            alongFactor = 1;
+          } else if (along > 22 && along < 48) {
+            alongFactor = 1 - THREE.MathUtils.smoothstep(along, 22, 48);
+          } else if (along < -22 && along > -54) {
+            alongFactor = 1 - THREE.MathUtils.smoothstep(-along, 22, 54);
+          }
+          if (alongFactor <= 0.001) continue;
+          const latFactor = 1 - THREE.MathUtils.smoothstep(Math.abs(lat), 1.6, 13.5);
+          const strength = tw.speedNorm * alongFactor * latFactor * yFactor;
+          if (strength > 0.001) {
+            const gust = strength * 12.0 * speedScale;
+            vx += tw.fwdX * gust;
+            vz += tw.fwdZ * gust;
+            vy += Math.sin(elapsed * 5.2 + i * 2.1) * 1.2 * strength;
           }
         }
       }
@@ -1850,7 +2084,10 @@ export class ExplorationEngine {
           this.subwayTrains.getHeadlights(this.trainHeadlightScratch);
           for (let i = this.trainHeadlightScratch.length - 1; i >= 0; i--) {
             const hl = this.trainHeadlightScratch[i];
-            if (hl.origin.distanceToSquared(camPos) > 75 * 75) {
+            if (
+              Math.abs(hl.origin.y - camPos.y) > 5.5 ||
+              hl.origin.distanceToSquared(camPos) > 75 * 75
+            ) {
               this.trainHeadlightScratch.splice(i, 1);
               continue;
             }
@@ -1877,7 +2114,12 @@ export class ExplorationEngine {
             if (!st.isUndergroundVisible || !st.undergroundLights) continue;
             for (let k = 0; k < st.undergroundLights.length; k++) {
               const c = st.undergroundLights[k];
-              if (c.origin.distanceToSquared(camPos) > 20 * 20) continue;
+              if (
+                Math.abs(c.origin.y - camPos.y) > 7.0 ||
+                c.origin.distanceToSquared(camPos) > 26 * 26
+              ) {
+                continue;
+              }
               _lightSphere.radius = computeConeBoundingSphere(c, _lightSphere.center);
               if (!_frustum.intersectsSphere(_lightSphere)) continue;
               this.undergroundLightScratch.push(c);
