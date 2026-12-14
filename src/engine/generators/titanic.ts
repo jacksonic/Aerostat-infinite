@@ -21,6 +21,7 @@ import {
   createExtrudedPolygonOccluderTemplate,
   createTriangularPrismOccluderTemplate,
 } from '../shadowVolumes';
+import { buildTitanicEngineRoom } from './titanicEngineRoom';
 
 export const WATERFRONT_BZ = 1;
 export const OCEAN_START_BZ = 2;
@@ -4356,13 +4357,21 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     addIntMesh(interiorOakMat, wxFore, C_DECK_Y + 3.01, -61.84, 2.04, 0.1, 0.14);
   }
 
-  // D-Deck & C-Deck Aft Bulkhead (s = +4.1) + Decorative Double Saloon Doors
-  addIntMesh(interiorOakMat, 0.8, 7.2, 4.1, 25.8, 8.1, 0.35);
-  addIntMesh(shipGoldMat, 0, D_DECK_Y + 1.4, 3.88, 3.2, 2.75, 0.08);
-  addIntMesh(interiorOakMat, -0.75, D_DECK_Y + 1.35, 3.85, 1.35, 2.6, 0.08);
-  addIntMesh(interiorOakMat, 0.75, D_DECK_Y + 1.35, 3.85, 1.35, 2.6, 0.08);
-  addIntMesh(shipWarmWindowMat, -0.75, D_DECK_Y + 1.75, 3.82, 0.45, 0.65, 0.04);
-  addIntMesh(shipWarmWindowMat, 0.75, D_DECK_Y + 1.75, 3.82, 0.45, 0.65, 0.04);
+  // D-Deck Aft Bulkhead (s = +4.1) OPENED cleanly onto the Engine Room Forward Observation Balcony!
+  buildForeAftDeckWall(
+    4.1,
+    D_DECK_Y,
+    4.0,
+    -12.1,
+    13.7,
+    [[-2.0, 2.0]],
+    [],
+    -1,
+    interiorOakMat,
+    false
+  );
+  // C-Deck Aft solid bulkhead backing (s = +4.1, y = C_DECK_Y..11.25)
+  addIntMesh(interiorOakMat, 0.8, C_DECK_Y + 2.0, 4.1, 25.8, 4.0, 0.35);
   // C-Deck Aft bulkhead (s = +2.1, full width -12.0..+13.5)
   addIntMesh(interiorWallpaperMat, 0.75, C_DECK_Y + 2.0, 2.1, 25.5, 4.0, 0.32);
 
@@ -4502,7 +4511,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   // Interior Hull & Boundary Colliders (Aligned cleanly to real walls across D/C/B/A!)
   addShipCol(-12.6, -11.75, -62.5, 4.5, D_DECK_Y - 0.5, 11.4); // Port D/C wall
-  addShipCol(-12.5, 14.2, 3.85, 4.6, D_DECK_Y - 0.5, 11.4);    // Aft D/C bulkhead
+  addShipCol(-12.5, 14.2, 3.85, 4.6, C_DECK_Y - 0.3, 11.4);     // Aft C-Deck bulkhead above D-Deck engine doorway
   addShipCol(-12.2, 13.8, 1.85, 2.4, C_DECK_Y - 0.5, B_DECK_Y - 0.15); // Aft C-Deck wall
   // Starboard wall colliders around Open Portals (-59.5..-56.5 and -19.5..-16.5)
   addShipCol(13.3, 14.2, -62.5, -59.5, D_DECK_Y - 0.5, 11.4);
@@ -4518,7 +4527,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   addShipCol(10.0, 10.45, -39.2, -4.8, A_DECK_Y - 0.3, BOAT_DECK_Y - 0.2);   // A-Deck Starboard Glazed Window Wall
 
   // Exterior & Interior Structural Occluders for Moonlight & Baked Dynamic Interior Cones
-  pushSharedBoxOccluder(true, TITANIC_CENTER_X + 0.8, 7.2, TITANIC_CENTER_Z + 4.02, 12.9, 4.1, 0.18);
+  pushSharedBoxOccluder(true, TITANIC_CENTER_X + 0.8, C_DECK_Y + 2.0, TITANIC_CENTER_Z + 4.02, 12.9, 2.0, 0.18);
   pushSharedBoxOccluder(true, TITANIC_CENTER_X + 0.75, C_DECK_Y + 2.0, TITANIC_CENTER_Z + 2.1, 12.75, 2.0, 0.16);
   pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X - 12.1, 7.2, TITANIC_CENTER_Z - 29.0, 0.2, 4.1, 33.2, 0, 0, 0, true);
   for (const [sA, sB] of stbdWallSegs) {
@@ -5898,6 +5907,40 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   addChandelier('titanic_boat_vest', 0, BOAT_DECK_Y + 2.55, -14.3, 10.5, 0.92, 9, 6.7);
   // Note: Upper Wheelhouse & Lower Chart/Marconi Room remain dark except for the Wheelhouse instrument cluster & moonlight!
 
+  // Build Vast Ribbed-Metal Aft Engine & Boiler Room (s = 4.1 .. 82.0, y = -1.40 .. 10.60)
+  const engineRoom = buildTitanicEngineRoom({
+    hullHalfBeamAt,
+    applyBoxWorldUVs,
+    regGeo,
+    regMat,
+    regTex,
+    maxAniso: texAniso,
+    titanicCenterX: TITANIC_CENTER_X,
+    titanicCenterZ: TITANIC_CENTER_Z,
+    interiorGroup,
+    shipFloors,
+    shipStairs,
+    brassMat: shipGoldMat,
+    ironMat: pierIronMat,
+    addShipCol,
+    pushInteriorOccluder: (cx, cy, cz, hw, hh, hd, rx, ry, rz, addInteriorMoonlight) =>
+      pushBoxOccluder(
+        interiorOccluders,
+        false,
+        cx,
+        cy,
+        cz,
+        hw,
+        hh,
+        hd,
+        rx,
+        ry,
+        rz,
+        addInteriorMoonlight
+      ),
+    addInteriorConeLight,
+  });
+
   // Bake perspective shadow-volume geometry for every Titanic interior light against interiorOccluders!
   for (let i = 0; i < interiorLights.length; i++) {
     const cone = interiorLights[i];
@@ -6113,10 +6156,12 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       }
     }
 
-    // 3. Aboard RMS Titanic Interior Decks, Grand Staircase, Promenades, Boat Deck, Command Bridge Wings, Forecastle & Poop Deck!
+    // 3. Aboard RMS Titanic Interior Decks, Grand Staircase, Aft Engine Room, Promenades, Boat Deck, Command Bridge Wings, Forecastle & Poop Deck!
     const sx = x - TITANIC_CENTER_X;
     const s = z - TITANIC_CENTER_Z;
-    if (sx >= -16.2 && sx <= 16.2 && s >= -131.5 && s <= 131.5 && currentFootY >= 1.6) {
+    const minShipFootY =
+      s >= 3.5 && s <= 83.0 && Math.abs(sx) <= 13.6 ? -2.0 : 1.6;
+    if (sx >= -16.2 && sx <= 16.2 && s >= -131.5 && s <= 131.5 && currentFootY >= minShipFootY) {
       const shipY = evalShipInteriorGround(sx, s, currentFootY);
       if (shipY !== null) {
         return shipY;
@@ -6309,7 +6354,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     const sx = playerPos.x - TITANIC_CENTER_X;
     const s = playerPos.z - TITANIC_CENTER_Z;
     interiorVisible =
-      nearHarbor && sx >= -34 && sx <= 38 && s >= -140 && s <= 140 && playerPos.y >= -0.5;
+      nearHarbor && sx >= -34 && sx <= 38 && s >= -140 && s <= 140 && playerPos.y >= -1.8;
     interiorGroup.visible = interiorVisible;
     interiorShadowVolumeMesh.visible = shadowVolumesEnabled && interiorVisible;
 
@@ -6330,6 +6375,9 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       shipWarmWindowMat.color.copy(WIN_DARK_COLOR).lerp(WIN_LIT_COLOR, shipPower);
       shipWarmWindowMat.emissive.copy(WIN_EMISSIVE_COOL).lerp(WIN_EMISSIVE_WARM, shipPower);
       shipWarmWindowMat.emissiveIntensity = 2.15 * shipPower;
+
+      engineRoom.utilityBulbMat.color.setHex(0x2b2016).lerp(WIN_LIT_COLOR, shipPower);
+      engineRoom.utilityBulbMat.emissiveIntensity = 0.92 * shipPower;
 
       shipDarkPaneMat.emissiveIntensity = 0.35 * shipPower;
       shipWindowGlassMat.emissiveIntensity = 0.28 * shipPower;

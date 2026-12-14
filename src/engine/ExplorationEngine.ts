@@ -2276,11 +2276,11 @@ export class ExplorationEngine {
       this.playerPos.x <= 4.0 &&
       this.playerPos.z >= 115 &&
       this.playerPos.z <= 386 &&
-      this.playerPos.y >= 1.5
+      this.playerPos.y >= -1.8
     ) {
       const s = this.playerPos.z - 250.0;
       const sx = this.playerPos.x - -12.5;
-      if (this.playerPos.x > 1.2) {
+      if (this.playerPos.x > 1.2 && this.playerPos.y >= 1.5) {
         landmarkLabel = 'RMS Titanic · White Star Boarding Gangway';
       } else if (this.playerPos.y >= 20.4) {
         landmarkLabel =
@@ -2311,6 +2311,14 @@ export class ExplorationEngine {
         } else {
           landmarkLabel =
             s >= -13.0 ? 'RMS Titanic · B-Deck Café Parisien' : 'RMS Titanic · B-Deck Gallery';
+        }
+      } else if (s >= 4.0 && this.playerPos.y < 11.2) {
+        if (s >= 49.0) {
+          landmarkLabel = 'RMS Titanic · Aft Reciprocating Engine Room';
+        } else if (s >= 14.0) {
+          landmarkLabel = 'RMS Titanic · Boiler Rooms & Firing Aisle';
+        } else {
+          landmarkLabel = 'RMS Titanic · Engine Room Observation Gallery';
         }
       } else if (this.playerPos.y >= 8.4) {
         landmarkLabel = 'RMS Titanic · C-Deck Grand Staircase Mezzanine';
@@ -2858,6 +2866,7 @@ export class ExplorationEngine {
         const sx = px - TITANIC_CENTER_X;
         const s = pz - TITANIC_CENTER_Z;
         const insideTitanicInterior =
+          (py >= -1.8 && py <= 10.9 && s >= 3.8 && s <= 82.5 && sx >= -13.8 && sx <= 13.8) ||
           (py >= 2.8 && py <= 11.4 && s >= -86.5 && s <= 4.3 && sx >= -13.8 && sx <= 13.8) ||
           (py > 11.4 && py <= 15.3 && s >= -44.2 && s <= 2.2 && sx >= -11.8 && sx <= 11.8) ||
           (py > 15.3 && py <= 19.3 && s >= -39.2 && s <= -4.8 && sx >= -10.3 && sx <= 10.3) ||
