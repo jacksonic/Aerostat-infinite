@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Anchor,
   BookOpen,
   Building2,
   ChevronDown,
@@ -10,6 +9,7 @@ import {
   Layers,
   MousePointerClick,
   Navigation,
+  Plane,
   RefreshCw,
   Ship,
   TrainFront,
@@ -30,7 +30,7 @@ interface ExplorerHudProps {
   onToggleTouchControls: () => void;
   onToggleFlashlight: () => void;
   onToggleShadowVolumes: () => void;
-  onTogglePiers: () => void;
+  onToggleAirships: () => void;
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
   onOpenArchive: () => void;
@@ -55,7 +55,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleTouchControls,
   onToggleFlashlight,
   onToggleShadowVolumes,
-  onTogglePiers,
+  onToggleAirships,
   onToggleMute,
   onChangePreset,
   onOpenArchive,
@@ -98,10 +98,10 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span>{telemetry.renderCalls} calls</span>
           <span aria-hidden="true">·</span>
           <span>{triLabel}</span>
-          {!telemetry.piersVisible && (
+          {!telemetry.airshipsVisible && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-[#C89B54]">Piers Hidden</span>
+              <span className="text-[#C89B54]">Airships Hidden</span>
             </>
           )}
         </div>
@@ -216,24 +216,24 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             <span>{isTouchDevice ? 'Shadows' : 'Shadow Volumes (V)'}</span>
           </button>
 
-          {/* Harbor Piers Toggle */}
+          {/* Airship Rendering Toggle */}
           <button
             type="button"
-            onClick={onTogglePiers}
-            aria-pressed={telemetry.piersVisible}
-            title="Toggle harbor pier & cargo ship geometry rendering (P)"
+            onClick={onToggleAirships}
+            aria-pressed={telemetry.airshipsVisible}
+            title="Toggle all airship rendering, searchlights & shadows (Z)"
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              telemetry.piersVisible
+              telemetry.airshipsVisible
                 ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
                 : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
             }`}
           >
-            <Anchor
+            <Plane
               className={`w-3.5 h-3.5 ${
-                telemetry.piersVisible ? 'text-[#C89B54]' : 'text-[#9A9284]'
+                telemetry.airshipsVisible ? 'text-[#C89B54]' : 'text-[#9A9284]'
               }`}
             />
-            <span>{isTouchDevice ? 'Piers' : 'Piers (P)'}</span>
+            <span>{isTouchDevice ? 'Airships' : 'Airships (Z)'}</span>
           </button>
 
           {/* Audio Toggle */}

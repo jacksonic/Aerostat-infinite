@@ -220,7 +220,7 @@ export class ExplorationEngine {
     isUnderground: false,
   };
   private shadowVolumesOn = true;
-  private piersVisible = true;
+  private airshipsVisible = true;
   private smoothedFps = 60;
   private lastRenderCalls = 0;
   private lastRenderTriangles = 0;
@@ -656,8 +656,8 @@ export class ExplorationEngine {
       this.toggleFlashlight();
     } else if (e.code === 'KeyV') {
       this.toggleShadowVolumes();
-    } else if (e.code === 'KeyP') {
-      this.togglePiersVisible();
+    } else if (e.code === 'KeyZ') {
+      this.toggleAirshipsVisible();
     } else if (e.code === 'KeyB') {
       this.toggleBoardLowAirship();
     } else if (e.code === 'KeyE') {
@@ -727,12 +727,12 @@ export class ExplorationEngine {
     return this.shadowVolumesOn;
   }
 
-  public togglePiersVisible(): boolean {
-    this.piersVisible = !this.piersVisible;
-    this.city.setPiersVisible(this.piersVisible);
+  public toggleAirshipsVisible(): boolean {
+    this.airshipsVisible = !this.airshipsVisible;
+    this.zeppelins.setRenderEnabled(this.airshipsVisible);
     this.audio.playFlashlightClick();
     this.emitTelemetryNow();
-    return this.piersVisible;
+    return this.airshipsVisible;
   }
 
   public setAtmospherePreset(preset: AtmospherePreset): void {
@@ -746,7 +746,6 @@ export class ExplorationEngine {
     this.city.dispose();
 
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
-    this.city.setPiersVisible(this.piersVisible);
     this.scene.add(this.city.rootGroup);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
 
@@ -1428,7 +1427,7 @@ export class ExplorationEngine {
       totalSeenInWorld: this.city.getAllArtifacts().length,
       flashlightOn: this.flashlightOn,
       shadowVolumesOn: this.shadowVolumesOn,
-      piersVisible: this.piersVisible,
+      airshipsVisible: this.airshipsVisible,
       fps: Math.round(this.smoothedFps),
       renderCalls: this.lastRenderCalls,
       renderTriangles: this.lastRenderTriangles,
@@ -1523,7 +1522,8 @@ export class ExplorationEngine {
       this.city.getSkyObstacles(),
       this.city.getOpenPlazas(),
       this.ridingAirship,
-      this.shadowVolumesOn
+      this.shadowVolumesOn,
+      this.airshipsVisible
     );
     if (this.ridingAirship) {
       const currYaw = this.zeppelins.getFlagshipYaw();
@@ -1751,14 +1751,19 @@ export class ExplorationEngine {
     }
 
     if (this.shadowVolumesOn) {
-      this.zeppelins.getSearchlights(this.searchlightScratch);
-      this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
-      if (
-        this.ridingAirship ||
-        this.camera.position.distanceToSquared(this.flagshipWorldPosScratch) < 75 * 75
-      ) {
-        this.zeppelins.getAirshipLights(this.airshipLightScratch);
+      if (this.airshipsVisible) {
+        this.zeppelins.getSearchlights(this.searchlightScratch);
+        this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
+        if (
+          this.ridingAirship ||
+          this.camera.position.distanceToSquared(this.flagshipWorldPosScratch) < 75 * 75
+        ) {
+          this.zeppelins.getAirshipLights(this.airshipLightScratch);
+        } else {
+          this.airshipLightScratch.length = 0;
+        }
       } else {
+        this.searchlightScratch.length = 0;
         this.airshipLightScratch.length = 0;
       }
       const nearSubwayGarden = this.city.isNearSubwayGarden(this.playerPos.x, this.playerPos.z);
@@ -1917,8 +1922,10 @@ export class ExplorationEngine {
         airshipGroups: this.airshipGroups,
         hotelDoors: this.city.getVisibleHotelDoors(),
         appendDynamicTrainOccluders: this.subwayTrains.appendShadowOccluders,
-        appendAirshipGondolaOccluders: this.zeppelins.appendGondolaShadowOccluders,
-        playerInsideAirship: this.ridingAirship,
+        appendAirshipGondolaOccluders: this.airshipsVisible
+          ? this.zeppelins.appendGondolaShadowOccluders
+          : undefined,
+        playerInsideAirship: this.ridingAirship && this.airshipsVisible,
         playerShadowActive: this.isExploring,
         playerShadowPos: this.playerPos,
         playerShadowYaw: this.yaw,

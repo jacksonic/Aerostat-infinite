@@ -49,8 +49,10 @@ export interface ZeppelinFleet {
     skyObstacles?: CollisionBox[],
     openPlazas?: Array<{ x: number; z: number }>,
     playerInsideFlagship?: boolean,
-    shadowVolumesOn?: boolean
+    shadowVolumesOn?: boolean,
+    renderEnabled?: boolean
   ) => { nearestDistance: number; pan: number; elevationFactor: number };
+  setRenderEnabled: (enabled: boolean) => void;
   getSearchlights: (out: ConeLightData[]) => void;
   getAirshipLights: (out: ConeLightData[]) => void;
   appendGondolaShadowOccluders: DynamicTrainOccluderAppender;
@@ -2892,6 +2894,21 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   const MAX_ROLL_JERK = 0.025;
 
   let lastFlagshipLocalY = -11.0;
+  let renderEnabled = true;
+
+  const setRenderEnabled = (enabled: boolean): void => {
+    renderEnabled = enabled;
+    fleetGroup.visible = enabled;
+    if (!enabled) {
+      for (let i = 0; i < actors.length; i++) {
+        actors[i].group.visible = false;
+      }
+      if (flagshipLayout) {
+        flagshipLayout.gondolaLamp.intensity = 0;
+        flagshipLayout.airbagUtilityLamp.intensity = 0;
+      }
+    }
+  };
 
   const update = (
     elapsed: number,
@@ -2901,14 +2918,19 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     skyObstacles: CollisionBox[] = [],
     openPlazas: Array<{ x: number; z: number }> = [],
     playerInsideFlagship = false,
-    shadowVolumesOn = true
+    shadowVolumesOn = true,
+    renderEnabledParam?: boolean
   ) => {
+    if (renderEnabledParam !== undefined) {
+      renderEnabled = renderEnabledParam;
+    }
+    fleetGroup.visible = renderEnabled;
     if (flagshipLayout) {
-      const showCabinDetail = playerInsideFlagship && lastFlagshipLocalY < -4.0;
+      const showCabinDetail = renderEnabled && playerInsideFlagship && lastFlagshipLocalY < -4.0;
       flagshipLayout.interiorDetailGroup.visible = showCabinDetail;
-      flagshipLayout.basicLoungeGroup.visible = !showCabinDetail;
-      flagshipLayout.gondolaLamp.intensity = shadowVolumesOn ? 0 : 2.2;
-      flagshipLayout.airbagUtilityLamp.intensity = shadowVolumesOn ? 0 : 1.0;
+      flagshipLayout.basicLoungeGroup.visible = renderEnabled && !showCabinDetail;
+      flagshipLayout.gondolaLamp.intensity = renderEnabled && !shadowVolumesOn ? 2.2 : 0;
+      flagshipLayout.airbagUtilityLamp.intensity = renderEnabled && !shadowVolumesOn ? 1.0 : 0;
     }
     let nearestDistance = Infinity;
     let nearestActor: ZeppelinActor | null = null;
@@ -3179,8 +3201,9 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       _zeppSphere.center.set(_currPos.x, _currPos.y - 24 * a.scaleFactor, _currPos.z);
       _zeppSphere.radius = 78 * a.scaleFactor;
       const visibleInView =
-        (i === 0 && playerInsideFlagship) ||
-        (!hideAllSky && frustum.intersectsSphere(_zeppSphere));
+        renderEnabled &&
+        ((i === 0 && playerInsideFlagship) ||
+          (!hideAllSky && frustum.intersectsSphere(_zeppSphere)));
       a.group.visible = visibleInView;
 
       if (visibleInView) {
@@ -3196,6 +3219,10 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         a.navBeacon.visible = !a.isFlagship && Math.sin(elapsed * 2.6 + a.bobPhase) > -0.35;
 
         a.group.updateWorldMatrix(true, true);
+      } else if (i === 0 && playerInsideFlagship) {
+        a.group.lookAt(_nextPos);
+        a.group.rotateZ(bankAngle);
+        a.group.updateWorldMatrix(true, false);
       }
 
       const dist = _currPos.distanceTo(playerPos);
@@ -3220,6 +3247,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
 
   const getSearchlights = (out: ConeLightData[]): void => {
     out.length = 0;
+    if (!renderEnabled) return;
     for (let i = 0; i < actors.length; i++) {
       const a = actors[i];
       if (!a.group.visible) continue;
@@ -3233,6 +3261,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
 
   const getAirshipLights = (out: ConeLightData[]): void => {
     out.length = 0;
+    if (!renderEnabled) return;
     const flagship = actors[0];
     if (!flagship || !flagship.group.visible) return;
     const mw = flagship.group.matrixWorld;
@@ -3273,6 +3302,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     getBuffer,
     ptr
   ) => {
+    if (!renderEnabled) return ptr;
     const flagship = actors[0];
     if (!flagship || !flagship.group.visible || !flagshipLayout) return ptr;
     const mw = flagship.group.matrixWorld;
@@ -3470,6 +3500,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     group: fleetGroup,
     actors,
     update,
+    setRenderEnabled,
     getSearchlights,
     getAirshipLights,
     appendGondolaShadowOccluders,
