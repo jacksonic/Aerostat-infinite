@@ -2353,13 +2353,16 @@ export class ShadowVolumeSystem {
           }
           if (
             params.appendDynamicTrainOccluders &&
-            (cone.isUnderground || cone.includeDynamicMonorail || cone.includeDynamicStreetcarDoors)
+            (cone.isUnderground ||
+              cone.includeDynamicMonorail ||
+              cone.includeDynamicStreetcarDoors ||
+              cone.includeDynamicVehicles)
           ) {
             dynPtr = params.appendDynamicTrainOccluders(
               cone,
               cone.includeDynamicStreetcarDoors
                 ? Math.min(20, cone.range + 4)
-                : cone.includeDynamicMonorail
+                : cone.includeDynamicMonorail || cone.includeDynamicVehicles
                   ? Math.min(28, cone.range + 4)
                   : Math.min(16, cone.range),
               cone.includeDynamicStreetcarDoors ? 0.022 : 0.032,

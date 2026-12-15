@@ -23,9 +23,15 @@ export interface MaterialLibrary {
   taxiYellow: THREE.MeshPhysicalMaterial;
   carSedanDark: THREE.MeshPhysicalMaterial;
   carSedanMaroon: THREE.MeshPhysicalMaterial;
+  carSedanNavy: THREE.MeshPhysicalMaterial;
+  carSedanForest: THREE.MeshPhysicalMaterial;
   chromeTrim: THREE.MeshPhysicalMaterial;
   carTire: THREE.MeshStandardMaterial;
   carGlass: THREE.MeshStandardMaterial;
+  vehicleWindowGlass: THREE.MeshStandardMaterial;
+  carInteriorLeather: THREE.MeshStandardMaterial;
+  carInteriorCarpet: THREE.MeshStandardMaterial;
+  carDashGlow: THREE.MeshStandardMaterial;
   taxiSignLit: THREE.MeshStandardMaterial;
   zeppelinHull: THREE.MeshStandardMaterial;
   zeppelinFin: THREE.MeshStandardMaterial;
@@ -2989,6 +2995,26 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  const carSedanNavy = regMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x162438,
+      roughness: 0.29,
+      metalness: 0.34,
+      clearcoat: 0.91,
+      clearcoatRoughness: 0.12,
+    })
+  );
+
+  const carSedanForest = regMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x183127,
+      roughness: 0.31,
+      metalness: 0.3,
+      clearcoat: 0.89,
+      clearcoatRoughness: 0.13,
+    })
+  );
+
   const chromeTrim = regMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xd0d6de,
@@ -3015,6 +3041,44 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       color: 0x0b1018,
       roughness: 0.08,
       metalness: 0.78,
+    })
+  );
+
+  const vehicleWindowGlass = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x9ec4dc,
+      roughness: 0.08,
+      metalness: 0.22,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  const carInteriorLeather = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x4b2a1c,
+      roughness: 0.72,
+      metalness: 0.06,
+    })
+  );
+
+  const carInteriorCarpet = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x26211e,
+      roughness: 0.94,
+      metalness: 0.02,
+    })
+  );
+
+  const carDashGlow = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffe4a8,
+      emissive: 0xffba52,
+      emissiveIntensity: 0.95,
+      roughness: 0.3,
+      metalness: 0.1,
     })
   );
 
@@ -5722,6 +5786,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     oceanWater,
     oceanWaterSpecular,
     oceanWaterFlat,
+    vehicleWindowGlass,
   ]);
   for (let i = 0; i < materials.length; i++) {
     const m = materials[i];
@@ -5751,9 +5816,15 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     taxiYellow,
     carSedanDark,
     carSedanMaroon,
+    carSedanNavy,
+    carSedanForest,
     chromeTrim,
     carTire,
     carGlass,
+    vehicleWindowGlass,
+    carInteriorLeather,
+    carInteriorCarpet,
+    carDashGlow,
     taxiSignLit,
     zeppelinHull,
     zeppelinFin,

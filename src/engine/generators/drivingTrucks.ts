@@ -27,9 +27,14 @@ import {
 } from './truckYards';
 
 export const TRUCK_MIN_YARD_DWELL_SEC = 120;
-export const TRUCK_HALF_LEN = 2.69;
-export const TRUCK_HALF_WIDTH = 1.04;
-export const TRUCK_WHEELBASE = 3.32; // Front z=+1.76, Rear z=-1.56
+export const TRUCK_SCALE = 1.2;
+export const TRUCK_HALF_LEN = 3.23; // 2.69 * 1.2
+export const TRUCK_HALF_WIDTH = 1.25; // 1.04 * 1.2
+export const TRUCK_WHEELBASE = 3.984; // Front z=+2.112, Rear z=-1.872
+export const TRUCK_BED_FLOOR_Y = 1.236; // Top of weathered timber flatbed deck
+export const TRUCK_BED_MIN_ALONG = -3.02;
+export const TRUCK_BED_MAX_ALONG = -1.1;
+export const TRUCK_BED_HALF_LAT = 0.96;
 export const TRUCK_POOL_SIZE = 10;
 
 export type TruckPhase =
@@ -56,6 +61,33 @@ export interface TruckCollisionResult {
   impulseX: number;
   impulseZ: number;
   shoveSide: -1 | 0 | 1;
+}
+
+export interface TruckBoardCandidate {
+  truckId: number;
+  relAlong: number;
+  relLat: number;
+  distance: number;
+  autoStepIn: boolean;
+  speedMps: number;
+  destLabel: string;
+}
+
+export interface TruckRiderState {
+  truckId: number;
+  x: number;
+  y: number;
+  z: number;
+  fwdX: number;
+  fwdZ: number;
+  yaw: number;
+  bedFloorY: number;
+  cabPitchRad: number;
+  cabRollRad: number;
+  cabBounceY: number;
+  signedSpeed: number;
+  phase: TruckPhase;
+  destLabel: string;
 }
 
 export interface DrivingTruckDebugSnapshot {
@@ -94,12 +126,23 @@ export interface DrivingTruckSystem {
     options?: { hideForHotel?: boolean }
   ) => DrivingTruckAudioStatus;
   getHeadlights: (out: ConeLightData[]) => void;
+  getActiveVehicleObstacles: (out: TrafficVehicleObstacle[]) => void;
+  findBoardableTruckBedNear: (
+    px: number,
+    pz: number,
+    footY: number
+  ) => TruckBoardCandidate | null;
+  getTruckRiderStateById: (
+    truckId: number,
+    out?: TruckRiderState
+  ) => TruckRiderState | null;
   resolvePlayerCollision: (
     x: number,
     z: number,
     radius: number,
     footY: number,
-    preferSide?: -1 | 1
+    preferSide?: -1 | 1,
+    excludeTruckId?: number
   ) => TruckCollisionResult;
   appendShadowOccluders: DynamicTrainOccluderAppender;
   appendDirectionalShadowOccluders: DynamicTrainDirectionalOccluderAppender;
@@ -600,9 +643,10 @@ export function createDrivingTruckSystem(
   };
 
   // =========================================================================
-  // 1. REUSABLE 1920s/1930s TRUCK BODY & WHEEL GEOMETRIES (ZERO COPLANARS)
+  // 1. REUSABLE 1920s/1930s TRUCK BODY & WHEEL GEOMETRIES (1.2x, HOLLOW CAB INTERIOR, ZERO COPLANARS)
   // =========================================================================
-  const BODY_PIVOT_Y = 0.62;
+  const TS = TRUCK_SCALE;
+  const BODY_PIVOT_Y = 0.62 * TS;
   const paintPool =
     mats.truckPaints.length > 0 ? mats.truckPaints : [mats.carSedanDark];
   const carLampMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffefc2 }));
@@ -664,84 +708,137 @@ export function createDrivingTruckSystem(
       if (rx || ry || rz) m.rotation.set(rx, ry, rz);
       tempGroup.add(m);
     };
+    const addTorus = (
+      r: number,
+      tube: number,
+      rSegs: number,
+      tSegs: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: THREE.Material,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const geo = new THREE.TorusGeometry(r, tube, rSegs, tSegs);
+      tmpParts.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y - BODY_PIVOT_Y, z);
+      if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+      tempGroup.add(m);
+    };
 
-    // Frame rails, axles, bumper, crank
+    // Frame rails, axles, bumper, crank (1.2x scale)
     for (const side of [-1, 1] as const) {
-      addBox(0.12, 0.16, 5.15, side * 0.48, 0.56, 0.0, mats.rustedIron);
+      addBox(0.12 * TS, 0.16 * TS, 5.15 * TS, side * 0.48 * TS, 0.56 * TS, 0.0, mats.rustedIron);
     }
-    addCyl(0.055, 0.055, 1.64, 8, 0, 0.43, 1.76, mats.rustedIron, 0, 0, Math.PI * 0.5);
-    addCyl(0.055, 0.055, 1.64, 8, 0, 0.50, -1.56, mats.rustedIron, 0, 0, Math.PI * 0.5);
-    addBox(1.96, 0.16, 0.14, 0, 0.54, 2.6, mats.rustedIron);
-    addCyl(0.035, 0.035, 0.22, 8, 0, 0.64, 2.68, mats.agedBrass, Math.PI * 0.5, 0, 0);
+    addCyl(0.055 * TS, 0.055 * TS, 1.64 * TS, 8, 0, 0.43 * TS, 1.76 * TS, mats.rustedIron, 0, 0, Math.PI * 0.5);
+    addCyl(0.055 * TS, 0.055 * TS, 1.64 * TS, 8, 0, 0.5 * TS, -1.56 * TS, mats.rustedIron, 0, 0, Math.PI * 0.5);
+    addBox(1.96 * TS, 0.16 * TS, 0.14 * TS, 0, 0.54 * TS, 2.6 * TS, mats.rustedIron);
+    addCyl(0.035 * TS, 0.035 * TS, 0.22 * TS, 8, 0, 0.64 * TS, 2.68 * TS, mats.agedBrass, Math.PI * 0.5, 0, 0);
 
-    // Upright hood & tall radiator shell
-    addBox(0.94, 0.78, 1.24, 0, 1.18, 1.76, bodyMat);
-    addBox(0.90, 0.10, 1.26, 0, 1.60, 1.76, bodyMat);
-    addBox(0.92, 0.88, 0.16, 0, 1.16, 2.42, radShellMat);
-    addBox(0.74, 0.72, 0.06, 0, 1.16, 2.49, mats.rustedIron);
-    addCyl(0.065, 0.075, 0.09, 10, 0, 1.64, 2.42, radShellMat);
+    // Upright hood & tall radiator shell (1.2x scale)
+    addBox(0.94 * TS, 0.78 * TS, 1.24 * TS, 0, 1.18 * TS, 1.78 * TS, bodyMat);
+    addBox(0.9 * TS, 0.1 * TS, 1.26 * TS, 0, 1.6 * TS, 1.78 * TS, bodyMat);
+    addBox(0.92 * TS, 0.88 * TS, 0.16 * TS, 0, 1.16 * TS, 2.44 * TS, radShellMat);
+    addBox(0.74 * TS, 0.72 * TS, 0.06 * TS, 0, 1.16 * TS, 2.52 * TS, mats.rustedIron);
+    addCyl(0.065 * TS, 0.075 * TS, 0.09 * TS, 10, 0, 1.64 * TS, 2.44 * TS, radShellMat);
 
-    // Boxy cab, upright split windshield, roof & sun visor (non-overlapping posts & frame)
-    addBox(1.64, 0.84, 0.92, 0, 1.14, 0.72, bodyMat);
-    addBox(1.60, 1.56, 0.12, 0, 1.56, 0.28, bodyMat);
-    addBox(1.50, 0.72, 0.08, 0, 1.90, 1.13, bodyMat);
-    addBox(1.38, 0.58, 0.11, 0, 1.90, 1.13, mats.carGlass);
-    addBox(1.74, 0.10, 1.12, 0, 2.34, 0.76, mats.tarPaperRoof);
-    addBox(1.66, 0.05, 0.36, 0, 2.28, 1.38, bodyMat, 0.24, 0, 0);
+    // Hollow 1920s cab shell (floorboard, firewall, left/right doors + interior panels, rear bulkhead w/ window)
+    addBox(1.74, 0.08, 1.02, 0, 0.9, 0.85, mats.weatheredWood);
+    addBox(1.8, 0.88, 0.08, 0, 1.41, 1.3, bodyMat);
+    for (const side of [-1, 1] as const) {
+      addBox(0.1, 0.92, 0.94, side * 0.96, 1.41, 0.85, bodyMat);
+      addBox(0.04, 0.76, 0.8, side * 0.905, 1.41, 0.85, mats.carInteriorLeather);
+      addBox(0.04, 0.036, 0.16, side * 1.03, 1.72, 0.62, radShellMat);
+    }
+    addBox(1.8, 0.98, 0.11, 0, 1.42, 0.34, bodyMat);
+    addBox(1.8, 0.24, 0.11, 0, 2.64, 0.34, bodyMat);
+    for (const side of [-1, 1] as const) {
+      addBox(0.34, 0.65, 0.08, side * 0.71, 2.215, 0.34, bodyMat);
+    }
+    addBox(1.0, 0.57, 0.02, 0, 2.215, 0.34, mats.vehicleWindowGlass);
 
-    for (const px of [-0.74, 0.74]) {
-      for (const pz of [0.32, 1.12]) {
-        addBox(0.08, 0.74, 0.08, px, 1.92, pz, bodyMat);
+    // 4 Corner cab posts + split windshield rails/mullion/transparent glass + roof + headliner + visor
+    for (const px of [-0.92, 0.92]) {
+      for (const pz of [0.465, 1.3]) {
+        addBox(0.096, 0.86, 0.096, px, 2.31, pz, bodyMat);
       }
     }
+    addBox(1.66, 0.07, 0.08, 0, 2.7, 1.31, bodyMat);
+    addBox(1.66, 0.07, 0.08, 0, 1.92, 1.31, bodyMat);
+    addBox(0.05, 0.7, 0.08, 0, 2.31, 1.31, bodyMat);
+    addBox(1.64, 0.68, 0.02, 0, 2.31, 1.31, mats.vehicleWindowGlass);
+    addBox(1.74 * TS, 0.1 * TS, 1.12 * TS, 0, 2.34 * TS, 0.76 * TS, mats.tarPaperRoof);
+    addBox(1.72, 0.028, 0.82, 0, 2.715, 0.84, mats.weatheredWood);
+    addBox(1.66 * TS, 0.05 * TS, 0.36 * TS, 0, 2.28 * TS, 1.38 * TS, bodyMat, 0.24, 0, 0);
 
-    // Cab seat & steering wheel silhouette
-    addBox(1.42, 0.28, 0.44, 0, 1.12, 0.56, mats.mahoganyWood);
-    addCyl(0.03, 0.03, 0.78, 8, 0.38, 1.36, 0.96, mats.rustedIron, -0.52, 0, 0);
-
-    // Front fenders & running boards
-    for (const side of [-1, 1] as const) {
-      addBox(0.42, 0.06, 0.86, side * 0.78, 0.96, 1.78, fenderMat);
-      addBox(0.40, 0.06, 0.58, side * 0.78, 0.82, 2.34, fenderMat, 0.48, 0, 0);
-      addBox(0.40, 0.06, 0.58, side * 0.78, 0.74, 1.24, fenderMat, -0.68, 0, 0);
-      addBox(0.36, 0.06, 1.14, side * 0.82, 0.52, 0.72, mats.weatheredWood);
+    // Detailed 1920s cab interior: dashboard, glowing brass gauges, leather bench seat & backrest, wheel, levers, pedals
+    addBox(1.7, 0.3, 0.22, 0, 1.66, 1.13, mats.mahoganyWood);
+    addBox(0.54, 0.15, 0.04, 0.36, 1.68, 1.015, radShellMat);
+    addCyl(0.046, 0.046, 0.03, 10, 0.24, 1.68, 0.985, mats.carDashGlow, Math.PI * 0.5, 0, 0);
+    addCyl(0.046, 0.046, 0.03, 10, 0.48, 1.68, 0.985, mats.carDashGlow, Math.PI * 0.5, 0, 0);
+    addBox(1.6, 0.17, 0.46, 0, 1.045, 0.69, mats.mahoganyWood);
+    addBox(1.64, 0.21, 0.52, 0, 1.255, 0.69, mats.carInteriorLeather);
+    addBox(1.64, 0.62, 0.13, 0, 1.69, 0.49, mats.carInteriorLeather, -0.1, 0, 0);
+    addCyl(0.034, 0.034, 0.88, 8, 0.44, 1.54, 1.09, mats.rustedIron, -0.56, 0, 0);
+    addTorus(0.22, 0.026, 6, 14, 0.44, 1.88, 0.88, mats.mahoganyWood, Math.PI * 0.5 - 0.56, 0, 0);
+    addBox(0.4, 0.026, 0.026, 0.44, 1.88, 0.88, mats.rustedIron, -0.56, 0, 0);
+    addCyl(0.018, 0.02, 0.64, 6, 0.04, 1.26, 0.99, mats.rustedIron, -0.22, 0, 0);
+    const knobGeo = new THREE.SphereGeometry(0.04, 8, 6);
+    tmpParts.push(knobGeo);
+    const knobM = new THREE.Mesh(knobGeo, radShellMat);
+    knobM.position.set(0.04, 1.57 - BODY_PIVOT_Y, 0.92);
+    tempGroup.add(knobM);
+    addCyl(0.016, 0.018, 0.52, 6, -0.12, 1.2, 0.93, mats.rustedIron, -0.18, 0, 0);
+    for (const px of [0.28, 0.42, 0.56]) {
+      addBox(0.07, 0.12, 0.03, px, 1.05, 1.18, mats.rustedIron, -0.35, 0, 0);
     }
 
-    // Timber flatbed + cross beams + slatted stake sides + closed tailgate
-    addBox(2.00, 0.14, 2.92, 0, 0.96, -1.24, mats.weatheredWood);
+    // Front fenders & running boards (1.2x scale)
+    for (const side of [-1, 1] as const) {
+      addBox(0.42 * TS, 0.06 * TS, 0.86 * TS, side * 0.78 * TS, 0.96 * TS, 1.78 * TS, fenderMat);
+      addBox(0.4 * TS, 0.06 * TS, 0.58 * TS, side * 0.78 * TS, 0.82 * TS, 2.34 * TS, fenderMat, 0.48, 0, 0);
+      addBox(0.4 * TS, 0.06 * TS, 0.58 * TS, side * 0.78 * TS, 0.74 * TS, 1.24 * TS, fenderMat, -0.68, 0, 0);
+      addBox(0.36 * TS, 0.06 * TS, 1.14 * TS, side * 0.82 * TS, 0.52 * TS, 0.72 * TS, mats.weatheredWood);
+    }
+
+    // Timber flatbed + cross beams + slatted stake sides + half-height tailgate (1.2x scale, rear bed wide open for riders!)
+    addBox(2.0 * TS, 0.14 * TS, 2.92 * TS, 0, 0.96 * TS, -1.24 * TS, mats.weatheredWood);
     for (const bz of [-2.4, -1.6, -0.8, -0.05]) {
-      addBox(1.86, 0.14, 0.14, 0, 0.82, bz, mats.rustedIron);
+      addBox(1.86 * TS, 0.14 * TS, 0.14 * TS, 0, 0.84 * TS, bz * TS, mats.rustedIron);
     }
     for (const side of [-1, 1] as const) {
       for (const sz of [-2.62, -1.94, -1.25, -0.56, 0.14]) {
-        addBox(0.08, 1.12, 0.08, side * 1.0, 1.56, sz, mats.weatheredWood);
+        addBox(0.08 * TS, 1.12 * TS, 0.08 * TS, side * 1.0 * TS, 1.56 * TS, sz * TS, mats.weatheredWood);
       }
       for (const sy of [1.24, 1.56, 1.88]) {
-        addBox(0.055, 0.16, 2.76, side * 0.92, sy, -1.24, mats.weatheredWood);
+        addBox(0.055 * TS, 0.16 * TS, 2.76 * TS, side * 0.92 * TS, sy * TS, -1.24 * TS, mats.weatheredWood);
       }
     }
     for (const sy of [1.24, 1.56, 1.88]) {
-      addBox(1.76, 0.16, 0.055, 0, sy, 0.15, mats.weatheredWood);
+      addBox(1.76 * TS, 0.16 * TS, 0.055 * TS, 0, sy * TS, 0.15 * TS, mats.weatheredWood);
     }
-    addBox(1.90, 0.62, 0.075, 0, 1.32, -2.69, mats.weatheredWood);
+    // Lowered rear tailgate board so players can visually step into the open flatbed cleanly
+    addBox(1.9 * TS, 0.44 * TS, 0.075 * TS, 0, 1.24 * TS, -2.69 * TS, mats.weatheredWood);
 
-    // Optional cargo cleanly seated 8mm proud above flatbed deck (y=1.038)
+    // Optional cargo cleanly stacked at the FRONT of the flatbed (z > -1.0), leaving [-3.02..-1.10] open for riding!
     if (withCargo) {
-      addBox(0.84, 0.72, 0.84, -0.44, 1.398, -0.56, mats.crateWood, 0, 0.08, 0);
-      addBox(0.72, 0.59, 0.77, 0.46, 1.333, -1.18, mats.crateWood, 0, -0.14, 0);
-      addBox(0.62, 0.52, 0.64, -0.32, 2.026, -0.60, mats.crateWood, 0, -0.22, 0);
-      addCyl(0.32, 0.32, 0.88, 12, -0.46, 1.478, -1.96, mats.rustedIron);
+      addBox(0.86, 0.78, 0.82, -0.54, 1.636, -0.44, mats.crateWood, 0, 0.06, 0);
+      addBox(0.74, 0.64, 0.74, 0.56, 1.566, -0.48, mats.crateWood, 0, -0.1, 0);
+      addCyl(0.3, 0.3, 0.92, 12, -0.64, 1.706, -1.22, mats.rustedIron);
     }
 
-    // Brass drum headlights + lamp bar + volumetric forward beams
-    addCyl(0.022, 0.022, 1.36, 8, 0, 0.96, 2.38, mats.rustedIron, 0, 0, Math.PI * 0.5);
+    // Brass drum headlights + lamp bar (1.2x scale)
+    addCyl(0.022 * TS, 0.022 * TS, 1.36 * TS, 8, 0, 0.96 * TS, 2.4 * TS, mats.rustedIron, 0, 0, Math.PI * 0.5);
     for (const side of [-1, 1] as const) {
-      addCyl(0.028, 0.032, 0.34, 8, side * 0.66, 0.90, 2.38, mats.rustedIron);
-      addCyl(0.14, 0.115, 0.24, 12, side * 0.66, 1.08, 2.38, radShellMat, Math.PI * 0.5, 0, 0);
-      const lensGeo = new THREE.SphereGeometry(0.125, 10, 8);
+      addCyl(0.028 * TS, 0.032 * TS, 0.34 * TS, 8, side * 0.66 * TS, 0.9 * TS, 2.4 * TS, mats.rustedIron);
+      addCyl(0.14 * TS, 0.115 * TS, 0.24 * TS, 12, side * 0.66 * TS, 1.08 * TS, 2.4 * TS, radShellMat, Math.PI * 0.5, 0, 0);
+      const lensGeo = new THREE.SphereGeometry(0.125 * TS, 10, 8);
       tmpParts.push(lensGeo);
       const lensM = new THREE.Mesh(lensGeo, carLampMat);
-      lensM.position.set(side * 0.66, 1.08 - BODY_PIVOT_Y, 2.49);
+      lensM.position.set(side * 0.66 * TS, 1.08 * TS - BODY_PIVOT_Y, 2.51 * TS);
       tempGroup.add(lensM);
     }
 
@@ -807,34 +904,34 @@ export function createDrivingTruckSystem(
     }
   }
 
-  // Shared wheel & brake-lamp geometries (outside bodyPivot so wheels stay planted!)
-  const frontTireGeo = regGeo(new THREE.TorusGeometry(0.32, 0.11, 10, 16));
+  // Shared 1.2x wheel & brake-lamp geometries (outside bodyPivot so wheels stay planted!)
+  const frontTireGeo = regGeo(new THREE.TorusGeometry(0.32 * TS, 0.11 * TS, 10, 16));
   frontTireGeo.rotateY(Math.PI * 0.5);
-  const frontRimGeo = regGeo(new THREE.CylinderGeometry(0.27, 0.27, 0.16, 12));
+  const frontRimGeo = regGeo(new THREE.CylinderGeometry(0.27 * TS, 0.27 * TS, 0.16 * TS, 12));
   frontRimGeo.rotateZ(Math.PI * 0.5);
-  const rearTireGeo = regGeo(new THREE.TorusGeometry(0.37, 0.135, 10, 16));
+  const rearTireGeo = regGeo(new THREE.TorusGeometry(0.37 * TS, 0.135 * TS, 10, 16));
   rearTireGeo.rotateY(Math.PI * 0.5);
-  const rearRimGeo = regGeo(new THREE.CylinderGeometry(0.31, 0.31, 0.24, 12));
+  const rearRimGeo = regGeo(new THREE.CylinderGeometry(0.31 * TS, 0.31 * TS, 0.24 * TS, 12));
   rearRimGeo.rotateZ(Math.PI * 0.5);
-  const hubCapGeo = regGeo(new THREE.CylinderGeometry(0.085, 0.095, 0.14, 10));
+  const hubCapGeo = regGeo(new THREE.CylinderGeometry(0.085 * TS, 0.095 * TS, 0.14 * TS, 10));
   hubCapGeo.rotateZ(Math.PI * 0.5);
-  const brakeLampGeo = regGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.09, 8));
+  const brakeLampGeo = regGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.1, 8));
   brakeLampGeo.rotateX(Math.PI * 0.5);
-  const beamGeo = regGeo(new THREE.CylinderGeometry(0.09, 1.75, 10.5, 16, 4, true));
+  const beamGeo = regGeo(new THREE.CylinderGeometry(0.11, 1.9, 11.2, 16, 4, true));
   beamGeo.rotateX(-Math.PI * 0.5);
-  beamGeo.translate(0, 0, 5.25);
+  beamGeo.translate(0, 0, 5.6);
 
   const buildWheelGroup = (isFront: boolean, side: -1 | 1): THREE.Group => {
     const wg = new THREE.Group();
     const tire = new THREE.Mesh(isFront ? frontTireGeo : rearTireGeo, mats.carTire);
     const rim = new THREE.Mesh(isFront ? frontRimGeo : rearRimGeo, mats.rustedIron);
     const hub = new THREE.Mesh(hubCapGeo, mats.agedBrass);
-    hub.position.set(side * (isFront ? 0.06 : 0.08), 0, 0);
+    hub.position.set(side * (isFront ? 0.06 * TS : 0.08 * TS), 0, 0);
     wg.add(tire, rim, hub);
     return wg;
   };
 
-  // Prebuild truck shadow occluders (hood, cab, stake bed relative to bodyPivot origin at y = BODY_PIVOT_Y)
+  // Prebuild 1.2x hollow-cab & open-bed shadow occluders (leaves cab windows & cargo bed open to moonlight!)
   const nearOccluders: StaticOccluderRecord[] = [];
   const farHullOccluder = UNIT_BOX_OCCLUDER;
   const _occQuat = new THREE.Quaternion();
@@ -848,9 +945,22 @@ export function createDrivingTruckSystem(
     m.compose(_occPos, _occQuat, _occScale);
     nearOccluders.push(buildStaticOccluderRecord({ template: UNIT_BOX_OCCLUDER, matrix: m }));
   };
-  pushOcc(1.42, 1.08, 1.50, 0, 0.96, 1.65);
-  pushOcc(1.70, 1.76, 1.04, 0, 1.48, 0.72);
-  pushOcc(2.04, 1.36, 2.90, 0, 1.26, -1.24);
+  // Engine hood + front fenders
+  pushOcc(1.68, 1.28, 1.78, 0, 1.14, 2.02);
+  // Hollow cab: lower beltline box + roof slab + corner posts
+  pushOcc(2.0, 1.0, 1.1, 0, 1.38, 0.864);
+  pushOcc(2.08, 0.14, 1.36, 0, 2.81, 0.912);
+  for (const side of [-1, 1] as const) {
+    pushOcc(0.22, 0.88, 0.14, side * 0.86, 2.31, 0.36);
+    pushOcc(0.12, 0.88, 0.12, side * 0.88, 2.31, 1.34);
+  }
+  // Open-bed flatbed deck + left/right stake rails + front headboard (hollow center for riders!)
+  pushOcc(2.42, 0.22, 3.5, 0, 1.14, -1.488);
+  for (const side of [-1, 1] as const) {
+    pushOcc(0.14, 1.14, 3.36, side * 1.15, 1.82, -1.488);
+  }
+  pushOcc(2.18, 1.14, 0.14, 0, 1.82, 0.18);
+
   const nearMaxFloats = nearOccluders.reduce(
     (s, r) => s + r.template.maxOutputTriangles * 9,
     0
@@ -858,7 +968,7 @@ export function createDrivingTruckSystem(
   const _occFarMat = new THREE.Matrix4();
   const _occFarPos = new THREE.Vector3();
   const _occFarQuat = new THREE.Quaternion();
-  const _occFarScale = new THREE.Vector3(2.0, 2.0, 5.2);
+  const _occFarScale = new THREE.Vector3(2.45, 2.45, 6.25);
   const _occUp = new THREE.Vector3(0, 1, 0);
   const _occWorldMat = new THREE.Matrix4();
 
@@ -912,30 +1022,30 @@ export function createDrivingTruckSystem(
 
     for (const side of [-1, 1] as const) {
       const beam = new THREE.Mesh(beamGeo, mats.carHeadlightBeam);
-      beam.position.set(side * 0.66, 1.08 - BODY_PIVOT_Y, 2.50);
+      beam.position.set(side * 0.66 * TS, 1.08 * TS - BODY_PIVOT_Y, 2.52 * TS);
       beam.rotation.x = 0.065;
       bodyPivot.add(beam);
     }
 
     const brakeLampMesh = new THREE.Mesh(brakeLampGeo, brakeIdleMat);
-    brakeLampMesh.position.set(-0.72, 0.78 - BODY_PIVOT_Y, -2.69);
+    brakeLampMesh.position.set(-0.72 * TS, 0.78 * TS - BODY_PIVOT_Y, -2.69 * TS);
     bodyPivot.add(brakeLampMesh);
 
     const steerFL = new THREE.Group();
-    steerFL.position.set(-0.86, 0.43, 1.76);
+    steerFL.position.set(-0.86 * TS, 0.43 * TS, 1.76 * TS);
     const wheelFL = buildWheelGroup(true, -1);
     steerFL.add(wheelFL);
 
     const steerFR = new THREE.Group();
-    steerFR.position.set(0.86, 0.43, 1.76);
+    steerFR.position.set(0.86 * TS, 0.43 * TS, 1.76 * TS);
     const wheelFR = buildWheelGroup(true, 1);
     steerFR.add(wheelFR);
 
     const wheelRL = buildWheelGroup(false, -1);
-    wheelRL.position.set(-0.90, 0.50, -1.56);
+    wheelRL.position.set(-0.9 * TS, 0.5 * TS, -1.56 * TS);
 
     const wheelRR = buildWheelGroup(false, 1);
-    wheelRR.position.set(0.90, 0.50, -1.56);
+    wheelRR.position.set(0.9 * TS, 0.5 * TS, -1.56 * TS);
 
     root.add(steerFL, steerFR, wheelRL, wheelRR);
     root.visible = false;
@@ -1205,7 +1315,9 @@ export function createDrivingTruckSystem(
         const depRightDotInward = depDir.rx * oInfo.inwardX + depDir.rz * oInfo.inwardZ;
         const depSameSide = depRightDotInward > 0;
         const depTurnR = depSameSide ? 4.6 : 7.2;
-        const depTurnStartDist = depSameSide ? 6.05 : 5.75; // from street centerline along inward
+        const depTurnStartDist = depSameSide
+          ? depTurnR + TRUCK_LANE_OFFSET
+          : depTurnR - TRUCK_LANE_OFFSET;
         const originStreetCenterCoord =
           originBay.streetAxis === 'NS'
             ? (originBay.streetIndex - 0.5) * GRID_STEP
@@ -1413,7 +1525,9 @@ export function createDrivingTruckSystem(
         const arrRightDotInward = arrDir.rx * dInfo.inwardX + arrDir.rz * dInfo.inwardZ;
         const arrSameSide = arrRightDotInward > 0;
         const arrTurnR = arrSameSide ? 4.6 : 7.2;
-        const arrTurnEndDist = arrSameSide ? 6.05 : 5.75; // distance from street center along inward
+        const arrTurnEndDist = arrSameSide
+          ? arrTurnR + TRUCK_LANE_OFFSET
+          : arrTurnR - TRUCK_LANE_OFFSET;
 
         const destStreetCenterCoord = (destBay.streetIndex - 0.5) * GRID_STEP;
         const destMouthStreetWorldX =
@@ -2037,10 +2151,10 @@ export function createDrivingTruckSystem(
       actor.signedSpeed = isRevPhase ? -nextSpeedMag : nextSpeedMag;
       actor.pathS += nextSpeedMag * dt;
 
-      // Wheel roll rotation
+      // Wheel roll rotation (1.2x tire radii: 0.516m front, 0.60m rear)
       const signedDist = actor.signedSpeed * dt;
-      actor.wheelRotFront += signedDist / 0.43;
-      actor.wheelRotRear += signedDist / 0.50;
+      actor.wheelRotFront += signedDist / (0.43 * TS);
+      actor.wheelRotRear += signedDist / (0.5 * TS);
 
       // Damped cab suspension smoothing
       const smooth = Math.min(1, dt * 11);
@@ -2188,8 +2302,8 @@ export function createDrivingTruckSystem(
         }
       }
 
-      _sphereScratch.center.set(actor.x, actor.y + 1.25, actor.z);
-      _sphereScratch.radius = 4.5;
+      _sphereScratch.center.set(actor.x, actor.y + 1.5, actor.z);
+      _sphereScratch.radius = 5.4;
       const inRangeAndFrustum =
         !hideForHotel &&
         dist < 220 &&
@@ -2235,8 +2349,8 @@ export function createDrivingTruckSystem(
       const actor = actors[i];
       const m = slot.bodyMatrixWorld.elements;
       const hl = headlightPool[i];
-      const ly = 1.08 - BODY_PIVOT_Y;
-      const lz = 2.55;
+      const ly = 1.08 * TS - BODY_PIVOT_Y;
+      const lz = 2.58 * TS;
       hl.origin.set(
         m[4] * ly + m[8] * lz + m[12],
         m[5] * ly + m[9] * lz + m[13],
@@ -2250,14 +2364,168 @@ export function createDrivingTruckSystem(
     }
   }
 
+  const obstaclePool: TrafficVehicleObstacle[] = [];
+  for (let i = 0; i < TRUCK_POOL_SIZE; i++) {
+    obstaclePool.push({
+      id: `trk_${i}`,
+      kind: 'truck',
+      x: 0,
+      z: 0,
+      fwdX: 0,
+      fwdZ: 1,
+      halfLen: TRUCK_HALF_LEN,
+      halfWidth: TRUCK_HALF_WIDTH,
+      speedMps: 0,
+      priority: 2,
+    });
+  }
+
+  function getActiveVehicleObstacles(out: TrafficVehicleObstacle[]): void {
+    for (let i = 0; i < actors.length; i++) {
+      const a = actors[i];
+      const obs = obstaclePool[i];
+      obs.id = `trk_${a.id}`;
+      obs.x = a.x;
+      obs.z = a.z;
+      obs.fwdX = a.fwdX;
+      obs.fwdZ = a.fwdZ;
+      obs.halfLen = TRUCK_HALF_LEN;
+      obs.halfWidth = TRUCK_HALF_WIDTH;
+      obs.speedMps = Math.abs(a.signedSpeed);
+      obs.priority = 2;
+      out.push(obs);
+    }
+  }
+
+  const formatTruckDestLabel = (a: TruckActorState): string => {
+    const bay = a.destBay ?? a.originBay;
+    if (bay.kind === 'dock_yard') return `Harbor Dock Yard (Pier ${54 + bay.bx})`;
+    return `Storefront Alley (${bay.bx}, ${bay.bz})`;
+  };
+
+  function findBoardableTruckBedNear(
+    px: number,
+    pz: number,
+    footY: number
+  ): TruckBoardCandidate | null {
+    if (footY < -0.5 || footY > 3.2) return null;
+    let best: TruckBoardCandidate | null = null;
+    let bestDist = Infinity;
+
+    for (let i = 0; i < actors.length; i++) {
+      const a = actors[i];
+      const speedAbs = Math.abs(a.signedSpeed);
+      // Allow climbing aboard stopped or moderately slow trucks (<= 4.5 m/s)
+      if (speedAbs > 4.5) continue;
+      if (Math.abs(footY - a.y) > 1.8) continue;
+
+      const dx = px - a.x;
+      const dz = pz - a.z;
+      if (dx * dx + dz * dz > 6.4 * 6.4) continue;
+
+      const sideX = -a.fwdZ;
+      const sideZ = a.fwdX;
+      const relAlong = dx * a.fwdX + dz * a.fwdZ;
+      const relLat = dx * sideX + dz * sideZ;
+
+      // Distance from the open rear flatbed zone [TRUCK_BED_MIN_ALONG..TRUCK_BED_MAX_ALONG] x [-TRUCK_BED_HALF_LAT..+TRUCK_BED_HALF_LAT]
+      const clampedAlong = THREE.MathUtils.clamp(
+        relAlong,
+        TRUCK_BED_MIN_ALONG,
+        TRUCK_BED_MAX_ALONG
+      );
+      const clampedLat = THREE.MathUtils.clamp(
+        relLat,
+        -TRUCK_BED_HALF_LAT,
+        TRUCK_BED_HALF_LAT
+      );
+      const dBed = Math.hypot(relAlong - clampedAlong, relLat - clampedLat);
+
+      // Must be near the rear bed or tailgate (not standing directly at the front bumper!)
+      if (relAlong > 0.25 || dBed > 2.35) continue;
+
+      const autoStepIn =
+        speedAbs < 1.8 &&
+        relAlong <= -2.75 &&
+        relAlong >= -3.95 &&
+        Math.abs(relLat) <= 1.05 &&
+        footY >= a.y - 0.25;
+
+      if (dBed < bestDist) {
+        bestDist = dBed;
+        best = {
+          truckId: a.id,
+          relAlong: THREE.MathUtils.clamp(
+            relAlong,
+            TRUCK_BED_MIN_ALONG + 0.12,
+            TRUCK_BED_MAX_ALONG - 0.12
+          ),
+          relLat: THREE.MathUtils.clamp(
+            relLat,
+            -TRUCK_BED_HALF_LAT + 0.12,
+            TRUCK_BED_HALF_LAT - 0.12
+          ),
+          distance: dBed,
+          autoStepIn,
+          speedMps: speedAbs,
+          destLabel: formatTruckDestLabel(a),
+        };
+      }
+    }
+    return best;
+  }
+
+  function getTruckRiderStateById(
+    truckId: number,
+    out?: TruckRiderState
+  ): TruckRiderState | null {
+    for (let i = 0; i < actors.length; i++) {
+      const a = actors[i];
+      if (a.id !== truckId) continue;
+      const target: TruckRiderState = out ?? {
+        truckId: a.id,
+        x: 0,
+        y: 0,
+        z: 0,
+        fwdX: 0,
+        fwdZ: 1,
+        yaw: 0,
+        bedFloorY: 0,
+        cabPitchRad: 0,
+        cabRollRad: 0,
+        cabBounceY: 0,
+        signedSpeed: 0,
+        phase: a.phase,
+        destLabel: '',
+      };
+      target.truckId = a.id;
+      target.x = a.x;
+      target.y = a.y;
+      target.z = a.z;
+      target.fwdX = a.fwdX;
+      target.fwdZ = a.fwdZ;
+      target.yaw = a.yaw;
+      target.bedFloorY = a.y + TRUCK_BED_FLOOR_Y + a.cabBounceY;
+      target.cabPitchRad = a.cabPitchRad;
+      target.cabRollRad = a.cabRollRad;
+      target.cabBounceY = a.cabBounceY;
+      target.signedSpeed = a.signedSpeed;
+      target.phase = a.phase;
+      target.destLabel = formatTruckDestLabel(a);
+      return target;
+    }
+    return null;
+  }
+
   function resolvePlayerCollision(
     x: number,
     z: number,
     radius: number,
     footY: number,
-    preferSide?: -1 | 1
+    preferSide?: -1 | 1,
+    excludeTruckId?: number
   ): TruckCollisionResult {
-    if (footY < -0.45 || footY > 3.1) {
+    if (footY < -0.45 || footY > 3.6) {
       return { x, z, hit: false, shoved: false, impulseX: 0, impulseZ: 0, shoveSide: 0 };
     }
     let rx = x;
@@ -2270,12 +2538,13 @@ export function createDrivingTruckSystem(
 
     for (let i = 0; i < actors.length; i++) {
       const a = actors[i];
+      if (excludeTruckId !== undefined && a.id === excludeTruckId) continue;
       if (!visualSlots[i].visible && Math.hypot(rx - a.x, rz - a.z) > 12.0) continue;
-      if (footY < a.y - 0.45 || footY > a.y + 2.5) continue;
+      if (footY < a.y - 0.45 || footY > a.y + 3.0) continue;
 
       const dx = rx - a.x;
       const dz = rz - a.z;
-      if (dx * dx + dz * dz > 5.0 * 5.0) continue;
+      if (dx * dx + dz * dz > 6.2 * 6.2) continue;
 
       const sideX = -a.fwdZ;
       const sideZ = a.fwdX;
@@ -2295,7 +2564,7 @@ export function createDrivingTruckSystem(
         const signedAlongMotion = relAlong * motionSign;
         const inFrontOfMotion =
           signedAlongMotion > 0 &&
-          (penAlong < penLat || signedAlongMotion > TRUCK_HALF_LEN - 0.95);
+          (penAlong < penLat || signedAlongMotion > TRUCK_HALF_LEN - 1.1);
 
         if (moving && inFrontOfMotion) {
           const sSide: -1 | 1 = preferSide ?? (relLat >= -0.05 ? 1 : -1);
@@ -2344,13 +2613,13 @@ export function createDrivingTruckSystem(
     getBuffer,
     ptr
   ) => {
-    const detailDistSq = 48 * 48;
+    const detailDistSq = 54 * 54;
     for (let i = 0; i < actors.length; i++) {
       const slot = visualSlots[i];
       if (!slot.visible) continue;
       if (cone.id === headlightPool[i].id) continue;
       const a = actors[i];
-      if (!sphereIntersectsCone(a.x, a.y + 1.25, a.z, 3.6, cone)) continue;
+      if (!sphereIntersectsCone(a.x, a.y + 1.5, a.z, 4.4, cone)) continue;
 
       const dx = a.x - cone.origin.x;
       const dz = a.z - cone.origin.z;
@@ -2371,7 +2640,7 @@ export function createDrivingTruckSystem(
         }
       } else {
         const buf = getBuffer(ptr + farHullOccluder.maxOutputTriangles * 9);
-        _occFarPos.set(a.x, a.y + 1.15, a.z);
+        _occFarPos.set(a.x, a.y + 1.4, a.z);
         _occFarQuat.setFromAxisAngle(_occUp, a.yaw);
         _occFarMat.compose(_occFarPos, _occFarQuat, _occFarScale);
         ptr = extrudePerspectiveIntoBuffer(
@@ -2396,8 +2665,8 @@ export function createDrivingTruckSystem(
     getBuffer,
     ptr
   ) => {
-    const detailDistSq = 65 * 65;
-    const maxDistSq = 120 * 120;
+    const detailDistSq = 72 * 72;
+    const maxDistSq = 128 * 128;
     for (let i = 0; i < actors.length; i++) {
       const slot = visualSlots[i];
       if (!slot.visible) continue;
@@ -2424,7 +2693,7 @@ export function createDrivingTruckSystem(
         }
       } else {
         const buf = getBuffer(ptr + farHullOccluder.maxOutputTriangles * 9);
-        _occFarPos.set(a.x, a.y + 1.15, a.z);
+        _occFarPos.set(a.x, a.y + 1.4, a.z);
         _occFarQuat.setFromAxisAngle(_occUp, a.yaw);
         _occFarMat.compose(_occFarPos, _occFarQuat, _occFarScale);
         ptr = extrudeTemplateIntoBuffer(
@@ -2471,6 +2740,9 @@ export function createDrivingTruckSystem(
     group: rootGroup,
     update,
     getHeadlights,
+    getActiveVehicleObstacles,
+    findBoardableTruckBedNear,
+    getTruckRiderStateById,
     resolvePlayerCollision,
     appendShadowOccluders,
     appendDirectionalShadowOccluders,

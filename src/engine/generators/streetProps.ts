@@ -154,55 +154,11 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   const lampGlobeGeo = regGeo(new THREE.SphereGeometry(0.28, 10, 10));
   const lampCapGeo = regGeo(new THREE.ConeGeometry(0.34, 0.35, 8));
 
-  // Composite 1930s Sculpted Vintage Sedan & Checker Cab Geometries
-  const carBodyShape = new THREE.Shape();
-  carBodyShape.moveTo(-2.12, 0.38);
-  carBodyShape.lineTo(2.04, 0.38);
-  carBodyShape.lineTo(2.08, 0.46);
-  carBodyShape.lineTo(2.06, 1.04);
-  carBodyShape.quadraticCurveTo(2.03, 1.15, 1.9, 1.17);
-  carBodyShape.lineTo(0.86, 1.22);
-  carBodyShape.lineTo(0.48, 1.66);
-  carBodyShape.quadraticCurveTo(-0.22, 1.73, -1.02, 1.66);
-  carBodyShape.quadraticCurveTo(-1.46, 1.38, -1.68, 1.16);
-  carBodyShape.quadraticCurveTo(-2.1, 1.06, -2.16, 0.68);
-  carBodyShape.closePath();
-
-  const carBodyGeo = regGeo(
-    new THREE.ExtrudeGeometry(carBodyShape, {
-      depth: 1.56,
-      bevelEnabled: true,
-      bevelThickness: 0.08,
-      bevelSize: 0.06,
-      bevelSegments: 3,
-      curveSegments: 10,
-    })
-  );
-  carBodyGeo.translate(0, 0, -0.78);
-  carBodyGeo.rotateY(-Math.PI / 2);
-
-  const carGlassShape = new THREE.Shape();
-  carGlassShape.moveTo(-1.44, 1.25);
-  carGlassShape.lineTo(0.81, 1.24);
-  carGlassShape.lineTo(0.49, 1.61);
-  carGlassShape.lineTo(-0.98, 1.61);
-  carGlassShape.closePath();
-  const carGlassGeo = regGeo(
-    new THREE.ExtrudeGeometry(carGlassShape, {
-      depth: 1.7,
-      bevelEnabled: true,
-      bevelThickness: 0.015,
-      bevelSize: 0.01,
-      bevelSegments: 1,
-    })
-  );
-  carGlassGeo.translate(0, 0, -0.85);
-  carGlassGeo.rotateY(-Math.PI / 2);
-
+  // Composite 1930s Sculpted Vintage Sedan & Checker Cab Geometries (hollow cabin + detailed interior)
   const carFenderShape = new THREE.Shape();
   carFenderShape.moveTo(2.08, 0.34);
   carFenderShape.lineTo(1.88, 0.26);
-  carFenderShape.absarc(1.4, 0.37, 0.45, -0.16, Math.PI + 0.14, false);
+  carFenderShape.absarc(1.42, 0.37, 0.45, -0.16, Math.PI + 0.14, false);
   carFenderShape.lineTo(0.86, 0.25);
   carFenderShape.lineTo(-0.84, 0.25);
   carFenderShape.absarc(-1.38, 0.37, 0.45, -0.14, Math.PI + 0.16, false);
@@ -215,27 +171,78 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   carFenderShape.closePath();
   const carFenderGeo = regGeo(
     new THREE.ExtrudeGeometry(carFenderShape, {
-      depth: 0.26,
+      depth: 0.2,
       bevelEnabled: true,
-      bevelThickness: 0.03,
+      bevelThickness: 0.02,
       bevelSize: 0.02,
       bevelSegments: 2,
       curveSegments: 16,
     })
   );
-  carFenderGeo.translate(0, 0, -0.13);
+  carFenderGeo.translate(0, 0, -0.1);
   carFenderGeo.rotateY(-Math.PI / 2);
 
-  const carPillarGeo = regGeo(new THREE.BoxGeometry(1.75, 0.38, 0.11));
-  const carGrilleGeo = regGeo(new THREE.BoxGeometry(0.68, 0.68, 0.14));
-  const carGrilleBarGeo = regGeo(new THREE.BoxGeometry(0.05, 0.72, 0.16));
-  const carBeltTrimGeo = regGeo(new THREE.BoxGeometry(1.75, 0.05, 2.95));
+  // Sculpted lower body, hollow cabin shell, pillars, roof & transparent windows
+  const carUnderbodyGeo = regGeo(new THREE.BoxGeometry(1.44, 0.05, 2.02));
+  const carHoodLowerGeo = regGeo(new THREE.BoxGeometry(1.3, 0.66, 1.36));
+  const carHoodCrownGeo = regGeo(new THREE.BoxGeometry(1.18, 0.14, 1.3));
+  const carHoodOrnamentGeo = regGeo(new THREE.BoxGeometry(0.045, 0.075, 0.32));
+  const carHoodLouverGeo = regGeo(new THREE.BoxGeometry(0.05, 0.04, 0.72));
+  const carTrunkLowerGeo = regGeo(new THREE.BoxGeometry(1.42, 0.66, 0.84));
+  const carTrunkLidGeo = regGeo(new THREE.BoxGeometry(1.34, 0.16, 0.76));
+  const carFirewallGeo = regGeo(new THREE.BoxGeometry(1.34, 0.72, 0.09));
+  const carRearBulkheadGeo = regGeo(new THREE.BoxGeometry(1.34, 0.72, 0.09));
+  const carDoorLowerFrontGeo = regGeo(new THREE.BoxGeometry(0.06, 0.72, 0.82));
+  const carDoorLowerRearGeo = regGeo(new THREE.BoxGeometry(0.06, 0.72, 0.9));
+  const carDoorCardFrontGeo = regGeo(new THREE.BoxGeometry(0.022, 0.6, 0.74));
+  const carDoorCardRearGeo = regGeo(new THREE.BoxGeometry(0.022, 0.6, 0.82));
+  const carDoorHandleGeo = regGeo(new THREE.BoxGeometry(0.035, 0.032, 0.15));
+  const carBeltSideGeo = regGeo(new THREE.BoxGeometry(0.036, 0.04, 1.76));
+  const carRunTrimGeo = regGeo(new THREE.BoxGeometry(0.055, 0.035, 1.48));
+  const carAPillarGeo = regGeo(new THREE.BoxGeometry(0.036, 0.56, 0.065));
+  const carBPillarGeo = regGeo(new THREE.BoxGeometry(0.036, 0.5, 0.085));
+  const carCPillarGeo = regGeo(new THREE.BoxGeometry(0.036, 0.55, 0.13));
+  const carRoofRailGeo = regGeo(new THREE.BoxGeometry(0.08, 0.08, 1.56));
+  const carRoofMainGeo = regGeo(new THREE.BoxGeometry(1.52, 0.06, 1.62));
+  const carRoofCrownGeo = regGeo(new THREE.BoxGeometry(1.26, 0.06, 1.34));
+  const carHeadlinerGeo = regGeo(new THREE.BoxGeometry(1.24, 0.022, 1.44));
+  const carDomeLampGeo = regGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.024, 10));
+  const carWindshieldGlassGeo = regGeo(new THREE.BoxGeometry(1.28, 0.48, 0.018));
+  const carWindshieldMullionGeo = regGeo(new THREE.BoxGeometry(0.034, 0.5, 0.036));
+  const carRearGlassGeo = regGeo(new THREE.BoxGeometry(1.24, 0.45, 0.018));
+  const carFrontSideGlassGeo = regGeo(new THREE.BoxGeometry(0.018, 0.46, 0.66));
+  const carRearSideGlassGeo = regGeo(new THREE.BoxGeometry(0.018, 0.46, 0.74));
+
+  // Detailed 1930s car interior geometries
+  const carCarpetGeo = regGeo(new THREE.BoxGeometry(1.3, 0.028, 1.84));
+  const carTunnelGeo = regGeo(new THREE.BoxGeometry(0.22, 0.11, 1.7));
+  const carDashGeo = regGeo(new THREE.BoxGeometry(1.24, 0.24, 0.22));
+  const carDashTrimGeo = regGeo(new THREE.BoxGeometry(1.2, 0.032, 0.04));
+  const carGaugeGeo = regGeo(new THREE.CylinderGeometry(0.046, 0.046, 0.032, 10));
+  carGaugeGeo.rotateX(Math.PI / 2);
+  const carSteerColGeo = regGeo(new THREE.CylinderGeometry(0.024, 0.026, 0.48, 8));
+  const carSteerWheelGeo = regGeo(new THREE.TorusGeometry(0.18, 0.02, 6, 14));
+  const carSteerSpokeGeo = regGeo(new THREE.BoxGeometry(0.32, 0.022, 0.022));
+  const carSeatBaseGeo = regGeo(new THREE.BoxGeometry(1.14, 0.16, 0.36));
+  const carFrontCushionGeo = regGeo(new THREE.BoxGeometry(1.24, 0.19, 0.45));
+  const carFrontBackGeo = regGeo(new THREE.BoxGeometry(1.2, 0.46, 0.12));
+  const carRearCushionGeo = regGeo(new THREE.BoxGeometry(1.24, 0.21, 0.48));
+  const carRearBackGeo = regGeo(new THREE.BoxGeometry(1.2, 0.52, 0.13));
+  const carRearArmrestGeo = regGeo(new THREE.BoxGeometry(0.1, 0.09, 0.38));
+  const carParcelShelfGeo = regGeo(new THREE.BoxGeometry(1.24, 0.04, 0.18));
+  const carGrabRailGeo = regGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.92, 8));
+  carGrabRailGeo.rotateZ(Math.PI / 2);
+
+  const carGrilleGeo = regGeo(new THREE.BoxGeometry(0.72, 0.7, 0.12));
+  const carGrilleBarGeo = regGeo(new THREE.BoxGeometry(0.04, 0.72, 0.05));
   const carBumperGeo = regGeo(new THREE.BoxGeometry(1.98, 0.13, 0.1));
-  const carOverriderGeo = regGeo(new THREE.BoxGeometry(0.07, 0.24, 0.12));
+  const carOverriderGeo = regGeo(new THREE.BoxGeometry(0.07, 0.24, 0.14));
 
   const carTireGeo = regGeo(new THREE.TorusGeometry(0.275, 0.095, 10, 20));
   carTireGeo.rotateY(Math.PI / 2);
-  const carWheelRimGeo = regGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.15, 14));
+  const carWhitewallGeo = regGeo(new THREE.TorusGeometry(0.235, 0.026, 6, 16));
+  carWhitewallGeo.rotateY(Math.PI / 2);
+  const carWheelRimGeo = regGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.15, 14));
   carWheelRimGeo.rotateZ(Math.PI / 2);
   const carHubcapGeo = regGeo(new THREE.SphereGeometry(0.13, 12, 8));
   carHubcapGeo.scale(0.45, 1, 1);
@@ -256,60 +263,84 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   carTailLampGeo.rotateX(Math.PI / 2);
   const carTaxiSignGeo = regGeo(new THREE.BoxGeometry(0.56, 0.18, 0.24));
 
-  // Composite 1920s Harbor Flatbed / Stake-Bed Cargo Truck Geometries
-  const truckFrameRailGeo = regGeo(new THREE.BoxGeometry(0.12, 0.16, 5.15));
-  const truckBumperGeo = regGeo(new THREE.BoxGeometry(1.96, 0.16, 0.14));
-  const truckCrankGeo = regGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 8));
+  // Composite 1920s Harbor Flatbed / Stake-Bed Cargo Truck Geometries (scaled 1.2x + hollow cab interior)
+  const TS = 1.2;
+  const truckFrameRailGeo = regGeo(new THREE.BoxGeometry(0.12 * TS, 0.16 * TS, 5.15 * TS));
+  const truckBumperGeo = regGeo(new THREE.BoxGeometry(1.96 * TS, 0.16 * TS, 0.14 * TS));
+  const truckCrankGeo = regGeo(new THREE.CylinderGeometry(0.035 * TS, 0.035 * TS, 0.22 * TS, 8));
   truckCrankGeo.rotateX(Math.PI / 2);
-  const truckHoodGeo = regGeo(new THREE.BoxGeometry(0.94, 0.78, 1.24));
-  const truckHoodCapGeo = regGeo(new THREE.BoxGeometry(0.9, 0.1, 1.26));
-  const truckRadShellGeo = regGeo(new THREE.BoxGeometry(0.92, 0.88, 0.16));
-  const truckRadCoreGeo = regGeo(new THREE.BoxGeometry(0.74, 0.72, 0.06));
-  const truckRadCapGeo = regGeo(new THREE.CylinderGeometry(0.065, 0.075, 0.09, 10));
-  const truckCabLowerGeo = regGeo(new THREE.BoxGeometry(1.64, 0.84, 0.92));
-  const truckCabBackGeo = regGeo(new THREE.BoxGeometry(1.60, 1.56, 0.12));
-  const truckCabPostGeo = regGeo(new THREE.BoxGeometry(0.08, 0.78, 0.08));
-  const truckCabRoofGeo = regGeo(new THREE.BoxGeometry(1.74, 0.1, 1.12));
-  const truckCabVisorGeo = regGeo(new THREE.BoxGeometry(1.66, 0.05, 0.36));
-  const truckWindshieldFrameGeo = regGeo(new THREE.BoxGeometry(1.50, 0.72, 0.08));
-  const truckWindshieldGlassGeo = regGeo(new THREE.BoxGeometry(1.38, 0.58, 0.11));
-  const truckSeatGeo = regGeo(new THREE.BoxGeometry(1.42, 0.28, 0.44));
-  const truckSteerColGeo = regGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.78, 8));
-  const truckSteerWheelGeo = regGeo(new THREE.TorusGeometry(0.19, 0.025, 6, 14));
-  const truckFenderTopGeo = regGeo(new THREE.BoxGeometry(0.42, 0.06, 0.86));
-  const truckFenderSlopeGeo = regGeo(new THREE.BoxGeometry(0.40, 0.06, 0.58));
-  const truckRunBoardGeo = regGeo(new THREE.BoxGeometry(0.36, 0.06, 1.14));
-  const truckBedDeckGeo = regGeo(new THREE.BoxGeometry(2.00, 0.14, 2.92));
-  const truckBedBeamGeo = regGeo(new THREE.BoxGeometry(1.86, 0.14, 0.14));
-  const truckStakePostGeo = regGeo(new THREE.BoxGeometry(0.08, 1.12, 0.08));
-  const truckSideSlatGeo = regGeo(new THREE.BoxGeometry(0.055, 0.16, 2.76));
-  const truckFrontSlatGeo = regGeo(new THREE.BoxGeometry(1.76, 0.16, 0.055));
-  const truckTailgateGeo = regGeo(new THREE.BoxGeometry(1.90, 0.62, 0.075));
-  const truckLampStalkGeo = regGeo(new THREE.CylinderGeometry(0.028, 0.032, 0.34, 8));
-  const truckLampBarGeo = regGeo(new THREE.CylinderGeometry(0.022, 0.022, 1.36, 8));
+  const truckHoodGeo = regGeo(new THREE.BoxGeometry(0.94 * TS, 0.78 * TS, 1.24 * TS));
+  const truckHoodCapGeo = regGeo(new THREE.BoxGeometry(0.9 * TS, 0.1 * TS, 1.26 * TS));
+  const truckRadShellGeo = regGeo(new THREE.BoxGeometry(0.92 * TS, 0.88 * TS, 0.16 * TS));
+  const truckRadCoreGeo = regGeo(new THREE.BoxGeometry(0.74 * TS, 0.72 * TS, 0.06 * TS));
+  const truckRadCapGeo = regGeo(new THREE.CylinderGeometry(0.065 * TS, 0.075 * TS, 0.09 * TS, 10));
+
+  // Hollow 1920s truck cab panels + transparent windshield & rear window + interior details
+  const truckCabFloorGeo = regGeo(new THREE.BoxGeometry(1.74, 0.08, 1.02));
+  const truckCabFirewallGeo = regGeo(new THREE.BoxGeometry(1.8, 0.88, 0.08));
+  const truckCabDoorGeo = regGeo(new THREE.BoxGeometry(0.1, 0.92, 0.94));
+  const truckCabDoorCardGeo = regGeo(new THREE.BoxGeometry(0.04, 0.76, 0.8));
+  const truckCabDoorHandleGeo = regGeo(new THREE.BoxGeometry(0.04, 0.036, 0.16));
+  const truckCabBackLowerGeo = regGeo(new THREE.BoxGeometry(1.8, 0.98, 0.11));
+  const truckCabBackHeaderGeo = regGeo(new THREE.BoxGeometry(1.8, 0.24, 0.11));
+  const truckCabBackPillarGeo = regGeo(new THREE.BoxGeometry(0.34, 0.65, 0.08));
+  const truckRearGlassGeo = regGeo(new THREE.BoxGeometry(1.0, 0.58, 0.02));
+  const truckCabPostGeo = regGeo(new THREE.BoxGeometry(0.096, 0.86, 0.096));
+  const truckCabRoofGeo = regGeo(new THREE.BoxGeometry(1.74 * TS, 0.1 * TS, 1.12 * TS));
+  const truckCabHeadlinerGeo = regGeo(new THREE.BoxGeometry(1.72, 0.028, 0.82));
+  const truckCabVisorGeo = regGeo(new THREE.BoxGeometry(1.66 * TS, 0.05 * TS, 0.36 * TS));
+  const truckWindshieldRailGeo = regGeo(new THREE.BoxGeometry(1.68, 0.07, 0.08));
+  const truckWindshieldMullionGeo = regGeo(new THREE.BoxGeometry(0.05, 0.72, 0.08));
+  const truckWindshieldGlassGeo = regGeo(new THREE.BoxGeometry(1.64, 0.7, 0.02));
+  const truckDashGeo = regGeo(new THREE.BoxGeometry(1.7, 0.3, 0.22));
+  const truckInstrumentPlateGeo = regGeo(new THREE.BoxGeometry(0.54, 0.15, 0.04));
+  const truckDialGeo = regGeo(new THREE.CylinderGeometry(0.046, 0.046, 0.03, 10));
+  truckDialGeo.rotateX(Math.PI / 2);
+  const truckSeatBaseGeo = regGeo(new THREE.BoxGeometry(1.6, 0.17, 0.46));
+  const truckSeatGeo = regGeo(new THREE.BoxGeometry(1.64, 0.21, 0.52));
+  const truckSeatBackGeo = regGeo(new THREE.BoxGeometry(1.64, 0.62, 0.13));
+  const truckSteerColGeo = regGeo(new THREE.CylinderGeometry(0.034, 0.034, 0.88, 8));
+  const truckSteerWheelGeo = regGeo(new THREE.TorusGeometry(0.22, 0.026, 6, 14));
+  const truckSteerSpokeGeo = regGeo(new THREE.BoxGeometry(0.4, 0.026, 0.026));
+  const truckShiftLeverGeo = regGeo(new THREE.CylinderGeometry(0.018, 0.02, 0.64, 6));
+  const truckShiftKnobGeo = regGeo(new THREE.SphereGeometry(0.04, 8, 6));
+  const truckBrakeLeverGeo = regGeo(new THREE.CylinderGeometry(0.016, 0.018, 0.52, 6));
+  const truckPedalGeo = regGeo(new THREE.BoxGeometry(0.07, 0.12, 0.03));
+
+  const truckFenderTopGeo = regGeo(new THREE.BoxGeometry(0.42 * TS, 0.06 * TS, 0.86 * TS));
+  const truckFenderSlopeGeo = regGeo(new THREE.BoxGeometry(0.4 * TS, 0.06 * TS, 0.58 * TS));
+  const truckRunBoardGeo = regGeo(new THREE.BoxGeometry(0.36 * TS, 0.06 * TS, 1.14 * TS));
+  const truckBedDeckGeo = regGeo(new THREE.BoxGeometry(2.0 * TS, 0.14 * TS, 2.92 * TS));
+  const truckBedBeamGeo = regGeo(new THREE.BoxGeometry(1.86 * TS, 0.14 * TS, 0.14 * TS));
+  const truckStakePostGeo = regGeo(new THREE.BoxGeometry(0.08 * TS, 1.12 * TS, 0.08 * TS));
+  const truckSideSlatGeo = regGeo(new THREE.BoxGeometry(0.055 * TS, 0.16 * TS, 2.76 * TS));
+  const truckFrontSlatGeo = regGeo(new THREE.BoxGeometry(1.76 * TS, 0.16 * TS, 0.055 * TS));
+  const truckTailgateGeo = regGeo(new THREE.BoxGeometry(1.9 * TS, 0.52 * TS, 0.075 * TS));
+  const truckLampStalkGeo = regGeo(new THREE.CylinderGeometry(0.028 * TS, 0.032 * TS, 0.34 * TS, 8));
+  const truckLampBarGeo = regGeo(new THREE.CylinderGeometry(0.022 * TS, 0.022 * TS, 1.36 * TS, 8));
   truckLampBarGeo.rotateZ(Math.PI / 2);
-  const truckDrumLampGeo = regGeo(new THREE.CylinderGeometry(0.14, 0.115, 0.24, 14));
+  const truckDrumLampGeo = regGeo(new THREE.CylinderGeometry(0.14 * TS, 0.115 * TS, 0.24 * TS, 14));
   truckDrumLampGeo.rotateX(Math.PI / 2);
-  const truckLampLensGeo = regGeo(new THREE.SphereGeometry(0.125, 10, 8));
-  const truckFrontTireGeo = regGeo(new THREE.TorusGeometry(0.32, 0.11, 10, 18));
+  const truckLampLensGeo = regGeo(new THREE.SphereGeometry(0.125 * TS, 10, 8));
+  const truckFrontTireGeo = regGeo(new THREE.TorusGeometry(0.32 * TS, 0.11 * TS, 10, 18));
   truckFrontTireGeo.rotateY(Math.PI / 2);
-  const truckFrontRimGeo = regGeo(new THREE.CylinderGeometry(0.27, 0.27, 0.16, 12));
+  const truckFrontRimGeo = regGeo(new THREE.CylinderGeometry(0.27 * TS, 0.27 * TS, 0.16 * TS, 12));
   truckFrontRimGeo.rotateZ(Math.PI / 2);
-  const truckRearTireGeo = regGeo(new THREE.TorusGeometry(0.37, 0.135, 10, 18));
+  const truckRearTireGeo = regGeo(new THREE.TorusGeometry(0.37 * TS, 0.135 * TS, 10, 18));
   truckRearTireGeo.rotateY(Math.PI / 2);
-  const truckRearRimGeo = regGeo(new THREE.CylinderGeometry(0.31, 0.31, 0.24, 12));
+  const truckRearRimGeo = regGeo(new THREE.CylinderGeometry(0.31 * TS, 0.31 * TS, 0.24 * TS, 12));
   truckRearRimGeo.rotateZ(Math.PI / 2);
-  const truckHubCapGeo = regGeo(new THREE.CylinderGeometry(0.085, 0.095, 0.14, 10));
+  const truckHubCapGeo = regGeo(new THREE.CylinderGeometry(0.085 * TS, 0.095 * TS, 0.14 * TS, 10));
   truckHubCapGeo.rotateZ(Math.PI / 2);
-  const truckCargoCrateGeo = regGeo(new THREE.BoxGeometry(0.84, 0.72, 0.84));
-  const truckCargoBarrelGeo = regGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.88, 12));
-  const truckAxleGeo = regGeo(new THREE.CylinderGeometry(0.055, 0.055, 1.72, 8));
+  const truckCargoCrateGeo = regGeo(new THREE.BoxGeometry(0.84 * TS, 0.72 * TS, 0.84 * TS));
+  const truckCargoBarrelGeo = regGeo(new THREE.CylinderGeometry(0.32 * TS, 0.32 * TS, 0.88 * TS, 12));
+  const truckAxleGeo = regGeo(new THREE.CylinderGeometry(0.055 * TS, 0.055 * TS, 1.72 * TS, 8));
   truckAxleGeo.rotateZ(Math.PI / 2);
-  const truckBrakeDrumGeo = regGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.14, 12));
+  const truckBrakeDrumGeo = regGeo(new THREE.CylinderGeometry(0.18 * TS, 0.18 * TS, 0.14 * TS, 12));
   truckBrakeDrumGeo.rotateZ(Math.PI / 2);
-  const truckCinderBlockLowGeo = regGeo(new THREE.BoxGeometry(0.38, 0.22, 0.26));
-  const truckCinderBlockMidGeo = regGeo(new THREE.BoxGeometry(0.34, 0.2, 0.23));
-  const truckTimberShimGeo = regGeo(new THREE.BoxGeometry(0.42, 0.08, 0.22));
+  const truckCinderBlockLowGeo = regGeo(new THREE.BoxGeometry(0.38 * TS, 0.22 * TS, 0.26 * TS));
+  const truckCinderBlockMidGeo = regGeo(new THREE.BoxGeometry(0.34 * TS, 0.2 * TS, 0.23 * TS));
+  const truckTimberShimGeo = regGeo(new THREE.BoxGeometry(0.42 * TS, 0.08 * TS, 0.22 * TS));
 
   // Composite Hotel Interior & Street Props
   const chairSeatGeo = regGeo(new THREE.BoxGeometry(1.05, 0.42, 1.0));
@@ -479,24 +510,41 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     carZ: number,
     carRotY: number
   ) => {
-    pushStaticBoxCaster(casters, cx, cz, rotSteps, carX, 0.68, carZ, 1.92, 0.72, 4.32, 0, carRotY, 0);
     const sinR = Math.sin(carRotY);
     const cosR = Math.cos(carRotY);
-    pushStaticBoxCaster(
-      casters,
-      cx,
-      cz,
-      rotSteps,
-      carX - 0.22 * sinR,
-      1.36,
-      carZ - 0.22 * cosR,
-      1.66,
-      0.56,
-      2.05,
-      0,
-      carRotY,
-      0
-    );
+    const pushLocal = (
+      lx: number,
+      ly: number,
+      lz: number,
+      w: number,
+      h: number,
+      d: number
+    ) => {
+      pushStaticBoxCaster(
+        casters,
+        cx,
+        cz,
+        rotSteps,
+        carX + lx * cosR + lz * sinR,
+        ly,
+        carZ - lx * sinR + lz * cosR,
+        w,
+        h,
+        d,
+        0,
+        carRotY,
+        0
+      );
+    };
+    // Lower sculpted body, hood, fenders & trunk (hollow above beltline so moonlight streams through windows)
+    pushLocal(0, 0.76, 0.0, 1.9, 0.78, 4.32);
+    // Crowned cabin roof slab
+    pushLocal(0, 1.74, -0.32, 1.5, 0.11, 1.66);
+    // Side B/C roof pillars so window frames cast crisp shadows across interior seats
+    for (const side of [-1, 1] as const) {
+      pushLocal(side * 0.7, 1.43, -0.24, 0.09, 0.52, 0.11);
+      pushLocal(side * 0.7, 1.43, -1.14, 0.09, 0.54, 0.16);
+    }
   };
 
   const push1920sTruckCasters = (
@@ -511,54 +559,45 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   ) => {
     const sinR = Math.sin(truckRotY);
     const cosR = Math.cos(truckRotY);
-    // Engine hood + lower chassis
-    pushStaticBoxCaster(
-      casters,
-      cx,
-      cz,
-      rotSteps,
-      truckX + 1.65 * sinR,
-      baseY + 0.96,
-      truckZ + 1.65 * cosR,
-      1.42,
-      1.08,
-      1.5,
-      0,
-      truckRotY,
-      0
-    );
-    // Tall boxy 1920s cab
-    pushStaticBoxCaster(
-      casters,
-      cx,
-      cz,
-      rotSteps,
-      truckX + 0.72 * sinR,
-      baseY + 1.48,
-      truckZ + 0.72 * cosR,
-      1.7,
-      1.76,
-      1.04,
-      0,
-      truckRotY,
-      0
-    );
-    // Wooden stake flatbed cargo body
-    pushStaticBoxCaster(
-      casters,
-      cx,
-      cz,
-      rotSteps,
-      truckX - 1.24 * sinR,
-      baseY + 1.26,
-      truckZ - 1.24 * cosR,
-      2.08,
-      1.36,
-      2.9,
-      0,
-      truckRotY,
-      0
-    );
+    const pushLocal = (
+      lx: number,
+      ly: number,
+      lz: number,
+      w: number,
+      h: number,
+      d: number
+    ) => {
+      pushStaticBoxCaster(
+        casters,
+        cx,
+        cz,
+        rotSteps,
+        truckX + lx * cosR + lz * sinR,
+        baseY + ly,
+        truckZ - lx * sinR + lz * cosR,
+        w,
+        h,
+        d,
+        0,
+        truckRotY,
+        0
+      );
+    };
+    // Scaled 1.2x hood + radiator + front fenders
+    pushLocal(0, 1.14, 2.02, 1.68, 1.28, 1.78);
+    // Hollow 1.2x cab: lower doors/beltline + roof + corner posts (leaves windshield/doors/rear window open to light!)
+    pushLocal(0, 1.38, 0.864, 2.0, 1.0, 1.1);
+    pushLocal(0, 2.81, 0.912, 2.08, 0.14, 1.36);
+    for (const side of [-1, 1] as const) {
+      pushLocal(side * 0.86, 2.31, 0.36, 0.22, 0.88, 0.14);
+      pushLocal(side * 0.88, 2.31, 1.34, 0.12, 0.88, 0.12);
+    }
+    // Open-bed 1.2x stake flatbed: deck slab + left/right stake rails + front headboard
+    pushLocal(0, 1.14, -1.488, 2.42, 0.22, 3.5);
+    for (const side of [-1, 1] as const) {
+      pushLocal(side * 1.15, 1.82, -1.488, 0.14, 1.14, 3.36);
+    }
+    pushLocal(0, 1.82, 0.18, 2.18, 1.14, 0.14);
   };
 
   function buildStreetlamp(matsLib: MaterialLibrary): THREE.Group {
@@ -583,22 +622,107 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     variantIdx = 0
   ): THREE.Group {
     const g = new THREE.Group();
+    const sedanPalette = [
+      matsLib.carSedanDark,
+      matsLib.carSedanMaroon,
+      matsLib.carSedanNavy,
+      matsLib.carSedanForest,
+    ];
     const bodyMat = isTaxi
       ? matsLib.taxiYellow
+      : sedanPalette[Math.abs(variantIdx) % sedanPalette.length];
+    const seatMat = isTaxi
+      ? matsLib.carInteriorLeather
       : variantIdx % 2 === 0
-      ? matsLib.carSedanDark
-      : matsLib.carSedanMaroon;
+      ? matsLib.velvetCrimson
+      : matsLib.carInteriorLeather;
 
-    // Sculpted fastback/notchback clearcoat body + window greenhouse + pillars
-    const body = new THREE.Mesh(carBodyGeo, bodyMat);
-    const glass = new THREE.Mesh(carGlassGeo, matsLib.carGlass);
-    const bPillar = new THREE.Mesh(carPillarGeo, bodyMat);
-    bPillar.position.set(0, 1.43, -0.22);
-    const cPillar = new THREE.Mesh(carPillarGeo, bodyMat);
-    cPillar.position.set(0, 1.43, -0.92);
-    const belt = new THREE.Mesh(carBeltTrimGeo, matsLib.chromeTrim);
-    belt.position.set(0, 1.08, 0.2);
-    g.add(body, glass, bPillar, cPillar, belt);
+    const addPart = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+      g.add(m);
+      return m;
+    };
+
+    // Underbody pan + sculpted Art Deco engine hood + rear bustle trunk
+    addPart(carUnderbodyGeo, matsLib.rustedIron, 0, 0.385, -0.28);
+    addPart(carHoodLowerGeo, bodyMat, 0, 0.74, 1.4);
+    addPart(carHoodCrownGeo, bodyMat, 0, 1.12, 1.39);
+    addPart(carHoodOrnamentGeo, matsLib.chromeTrim, 0, 1.245, 1.92);
+    addPart(carTrunkLowerGeo, bodyMat, 0, 0.74, -1.7);
+    addPart(carTrunkLidGeo, bodyMat, 0, 1.13, -1.66, -0.22, 0, 0);
+    for (const side of [-1, 1] as const) {
+      addPart(carHoodLouverGeo, matsLib.chromeTrim, side * 0.655, 0.9, 1.42);
+      addPart(carHoodLouverGeo, matsLib.chromeTrim, side * 0.655, 0.8, 1.42);
+    }
+
+    // Hollow cabin shell: front firewall, rear bulkhead, lower doors, door cards, handles & chrome belt trim
+    addPart(carFirewallGeo, bodyMat, 0, 0.8, 0.66);
+    addPart(carRearBulkheadGeo, bodyMat, 0, 0.8, -1.22);
+    for (const side of [-1, 1] as const) {
+      addPart(carDoorLowerFrontGeo, bodyMat, side * 0.7, 0.8, 0.19);
+      addPart(carDoorLowerRearGeo, bodyMat, side * 0.7, 0.8, -0.71);
+      addPart(carDoorCardFrontGeo, seatMat, side * 0.648, 0.8, 0.19);
+      addPart(carDoorCardRearGeo, seatMat, side * 0.648, 0.8, -0.71);
+      addPart(carBeltSideGeo, matsLib.chromeTrim, side * 0.732, 1.09, -0.28);
+      addPart(carDoorHandleGeo, matsLib.chromeTrim, side * 0.762, 1.01, -0.09);
+      addPart(carDoorHandleGeo, matsLib.chromeTrim, side * 0.762, 1.01, -0.44);
+      addPart(carRunTrimGeo, matsLib.chromeTrim, side * 0.968, 0.34, 0.0);
+    }
+
+    // Hollow upper greenhouse: A/B/C pillars, crowned Art Deco roof, interior headliner, dome lamp & transparent glass
+    for (const side of [-1, 1] as const) {
+      addPart(carAPillarGeo, bodyMat, side * 0.7, 1.43, 0.55, -0.3, 0, 0);
+      addPart(carBPillarGeo, bodyMat, side * 0.7, 1.43, -0.24);
+      addPart(carCPillarGeo, bodyMat, side * 0.7, 1.43, -1.14, 0.24, 0, 0);
+      addPart(carRoofRailGeo, bodyMat, side * 0.695, 1.695, -0.3);
+      addPart(carFrontSideGlassGeo, matsLib.vehicleWindowGlass, side * 0.7, 1.42, 0.16);
+      addPart(carRearSideGlassGeo, matsLib.vehicleWindowGlass, side * 0.7, 1.42, -0.68);
+    }
+    addPart(carRoofMainGeo, bodyMat, 0, 1.745, -0.3);
+    addPart(carRoofCrownGeo, bodyMat, 0, 1.795, -0.3);
+    addPart(carHeadlinerGeo, matsLib.carInteriorCarpet, 0, 1.675, -0.3);
+    addPart(carDomeLampGeo, matsLib.carDashGlow, 0, 1.652, -0.3);
+    addPart(carWindshieldGlassGeo, matsLib.vehicleWindowGlass, 0, 1.43, 0.55, -0.3, 0, 0);
+    addPart(carWindshieldMullionGeo, matsLib.chromeTrim, 0, 1.43, 0.55, -0.3, 0, 0);
+    addPart(carRearGlassGeo, matsLib.vehicleWindowGlass, 0, 1.43, -1.14, 0.24, 0, 0);
+
+    // Detailed 1930s Cabin Interior: carpet, tunnel, walnut dashboard, glowing gauges, steering wheel, front & rear bench seats
+    addPart(carCarpetGeo, matsLib.carInteriorCarpet, 0, 0.435, -0.28);
+    addPart(carTunnelGeo, matsLib.carInteriorCarpet, 0, 0.49, -0.28);
+    addPart(carDashGeo, matsLib.mahoganyWood, 0, 1.07, 0.49);
+    addPart(carDashTrimGeo, matsLib.chromeTrim, 0, 1.08, 0.376);
+    addPart(carGaugeGeo, matsLib.carDashGlow, 0.36, 1.09, 0.358);
+    addPart(carGaugeGeo, matsLib.carDashGlow, 0.21, 1.09, 0.358);
+    addPart(carGaugeGeo, matsLib.carDashGlow, -0.02, 1.09, 0.358);
+    addPart(carSteerColGeo, matsLib.chromeTrim, 0.36, 0.97, 0.4, -0.74, 0, 0);
+    addPart(carSteerWheelGeo, matsLib.mahoganyWood, 0.36, 1.16, 0.19, Math.PI * 0.5 - 0.74, 0, 0);
+    addPart(carSteerSpokeGeo, matsLib.chromeTrim, 0.36, 1.16, 0.19, -0.74, 0, 0);
+
+    // Front bench seat + rear passenger grab bar
+    addPart(carSeatBaseGeo, matsLib.mahoganyWood, 0, 0.54, -0.04);
+    addPart(carFrontCushionGeo, seatMat, 0, 0.69, -0.03);
+    addPart(carFrontBackGeo, seatMat, 0, 0.97, -0.22, -0.14, 0, 0);
+    addPart(carGrabRailGeo, matsLib.chromeTrim, 0, 1.09, -0.31);
+
+    // Plush rear passenger bench seat + tufted backrest + armrests + rear parcel shelf
+    addPart(carSeatBaseGeo, matsLib.mahoganyWood, 0, 0.54, -0.84);
+    addPart(carRearCushionGeo, seatMat, 0, 0.7, -0.84);
+    addPart(carRearBackGeo, seatMat, 0, 1.02, -1.07, -0.15, 0, 0);
+    for (const side of [-1, 1] as const) {
+      addPart(carRearArmrestGeo, seatMat, side * 0.57, 0.87, -0.82);
+    }
+    addPart(carParcelShelfGeo, matsLib.carInteriorCarpet, 0, 1.17, -1.11);
 
     // Sweeping wheel-arch fenders & running boards
     for (const side of [-1, 1]) {
@@ -607,72 +731,54 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       g.add(fender);
     }
 
-    // Chrome radiator grille + vertical center ornament strip
-    const grille = new THREE.Mesh(carGrilleGeo, matsLib.chromeTrim);
-    grille.position.set(0, 0.77, 2.09);
-    const grilleBar = new THREE.Mesh(carGrilleBarGeo, matsLib.chromeTrim);
-    grilleBar.position.set(0, 0.78, 2.12);
-    g.add(grille, grilleBar);
+    // Fluted Art Deco chrome radiator grille
+    addPart(carGrilleGeo, matsLib.chromeTrim, 0, 0.77, 2.13);
+    for (const gx of [-0.26, -0.13, 0, 0.13, 0.26]) {
+      addPart(carGrilleBarGeo, matsLib.chromeTrim, gx, 0.78, 2.195);
+    }
 
     // Front & rear split chrome bumpers with vertical overrider guards
-    for (const bz of [2.27, -2.28]) {
-      const bumper = new THREE.Mesh(carBumperGeo, matsLib.chromeTrim);
-      bumper.position.set(0, 0.36, bz);
-      g.add(bumper);
+    for (const bz of [2.3, -2.29]) {
+      addPart(carBumperGeo, matsLib.chromeTrim, 0, 0.36, bz);
       for (const ox of [-0.46, 0.46]) {
-        const guard = new THREE.Mesh(carOverriderGeo, matsLib.chromeTrim);
-        guard.position.set(ox, 0.38, bz);
-        g.add(guard);
+        addPart(carOverriderGeo, matsLib.chromeTrim, ox, 0.38, bz);
       }
     }
 
     // Bullet chrome headlamp pods, glowing warm lenses & forward headlight cones + ruby taillights
     for (const side of [-1, 1]) {
-      const pod = new THREE.Mesh(carLampPodGeo, matsLib.chromeTrim);
-      pod.position.set(side * 0.66, 0.87, 1.98);
-      const lens = new THREE.Mesh(carLampLensGeo, carLampMat);
-      lens.position.set(side * 0.66, 0.87, 2.08);
+      addPart(carLampPodGeo, matsLib.chromeTrim, side * 0.66, 0.87, 1.98);
+      addPart(carLampLensGeo, carLampMat, side * 0.66, 0.87, 2.08);
       const beam = new THREE.Mesh(carHeadlightBeamGeo, matsLib.carHeadlightBeam);
       beam.position.set(side * 0.66, 0.87, 2.09);
       beam.rotation.x = 0.055;
+      g.add(beam);
 
-      const tail = new THREE.Mesh(carTailLampGeo, redSigMat);
-      tail.position.set(side * 0.68, 0.74, -2.14);
-      g.add(pod, lens, beam, tail);
+      addPart(carTailLampGeo, redSigMat, side * 0.68, 0.74, -2.14);
     }
 
     // Rear Continental spare wheel mounted on bustle trunk
-    const spareTire = new THREE.Mesh(carSpareTireGeo, matsLib.carTire);
-    spareTire.position.set(0, 0.81, -2.15);
-    spareTire.rotation.x = -0.18;
-    const spareCap = new THREE.Mesh(carSpareCapGeo, bodyMat);
-    spareCap.position.set(0, 0.81, -2.16);
-    spareCap.rotation.x = -0.18;
-    g.add(spareTire, spareCap);
+    addPart(carSpareTireGeo, matsLib.carTire, 0, 0.81, -2.17, -0.18, 0, 0);
+    addPart(carSpareCapGeo, bodyMat, 0, 0.81, -2.18, -0.18, 0, 0);
 
     // Illuminated Checker cab TAXI roof crest
     if (isTaxi) {
-      const crest = new THREE.Mesh(carTaxiSignGeo, matsLib.taxiSignLit);
-      crest.position.set(0, 1.79, 0.24);
-      g.add(crest);
+      addPart(carTaxiSignGeo, matsLib.taxiSignLit, 0, 1.88, 0.2);
     }
 
-    // 4 Realistic wheels: rubber tire + painted steel dish + gleaming chrome hubcap
+    // 4 Realistic whitewall wheels: rubber tire + ivory whitewall ring + painted steel dish + gleaming chrome hubcap
     const wheelCoords: [number, number][] = [
-      [-0.86, 1.4],
-      [0.86, 1.4],
+      [-0.86, 1.42],
+      [0.86, 1.42],
       [-0.86, -1.38],
       [0.86, -1.38],
     ];
     for (const [wx, wz] of wheelCoords) {
       const side = Math.sign(wx);
-      const tire = new THREE.Mesh(carTireGeo, matsLib.carTire);
-      tire.position.set(wx, 0.37, wz);
-      const rim = new THREE.Mesh(carWheelRimGeo, bodyMat);
-      rim.position.set(wx, 0.37, wz);
-      const cap = new THREE.Mesh(carHubcapGeo, matsLib.chromeTrim);
-      cap.position.set(wx + side * 0.08, 0.37, wz);
-      g.add(tire, rim, cap);
+      addPart(carTireGeo, matsLib.carTire, wx, 0.37, wz);
+      addPart(carWhitewallGeo, matsLib.silkIvory, wx + side * 0.055, 0.37, wz);
+      addPart(carWheelRimGeo, bodyMat, wx, 0.37, wz);
+      addPart(carHubcapGeo, matsLib.chromeTrim, wx + side * 0.085, 0.37, wz);
     }
     return g;
   }
@@ -701,7 +807,6 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         : matsLib.rustedIron
       : matsLib.agedBrass;
 
-    // Subtle chassis list/sag when wheels are missing asymmetrically
     const [hasFL, hasFR, hasRL, hasRR] = wheelMask;
     const leftMissing = (hasFL ? 0 : 1) + (hasRL ? 0 : 1);
     const rightMissing = (hasFR ? 0 : 1) + (hasRR ? 0 : 1);
@@ -710,193 +815,248 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     if (isDead) {
       bodyGroup.rotation.z = (leftMissing - rightMissing) * 0.022;
       bodyGroup.rotation.x = (frontMissing - rearMissing) * 0.016;
-      // Slightly raised on tall cribbing when all 4 wheels are stripped
       if (leftMissing + rightMissing === 4) {
-        bodyGroup.position.y = 0.03;
+        bodyGroup.position.y = 0.036;
       }
     }
 
-    // Twin steel chassis frame rails + axles + heavy front iron bumper + hand-crank lug
+    const addBody = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+      bodyGroup.add(m);
+      return m;
+    };
+
+    // Twin steel chassis frame rails + axles + heavy front iron bumper + hand-crank lug (1.2x scale)
     for (const side of [-1, 1] as const) {
-      const rail = new THREE.Mesh(truckFrameRailGeo, matsLib.rustedIron);
-      rail.position.set(side * 0.48, 0.56, 0.0);
-      bodyGroup.add(rail);
+      addBody(truckFrameRailGeo, matsLib.rustedIron, side * 0.48 * TS, 0.56 * TS, 0.0);
     }
-    const frontAxle = new THREE.Mesh(truckAxleGeo, matsLib.rustedIron);
-    frontAxle.position.set(0, 0.43, 1.76);
-    const rearAxle = new THREE.Mesh(truckAxleGeo, matsLib.rustedIron);
-    rearAxle.position.set(0, 0.5, -1.56);
-    const bumper = new THREE.Mesh(truckBumperGeo, matsLib.rustedIron);
-    bumper.position.set(0, 0.54, 2.6);
-    const crank = new THREE.Mesh(truckCrankGeo, isDead ? matsLib.rustedIron : matsLib.agedBrass);
-    crank.position.set(0, 0.64, 2.68);
-    bodyGroup.add(frontAxle, rearAxle, bumper, crank);
+    addBody(truckAxleGeo, matsLib.rustedIron, 0, 0.43 * TS, 1.76 * TS);
+    addBody(truckAxleGeo, matsLib.rustedIron, 0, 0.5 * TS, -1.56 * TS);
+    addBody(truckBumperGeo, matsLib.rustedIron, 0, 0.54 * TS, 2.6 * TS);
+    addBody(
+      truckCrankGeo,
+      isDead ? matsLib.rustedIron : matsLib.agedBrass,
+      0,
+      0.64 * TS,
+      2.68 * TS
+    );
 
-    // Tapered 1920s upright engine hood & tall radiator shell
-    const hood = new THREE.Mesh(truckHoodGeo, bodyMat);
-    hood.position.set(0, 1.18, 1.76);
-    const hoodCap = new THREE.Mesh(truckHoodCapGeo, bodyMat);
-    hoodCap.position.set(0, 1.6, 1.76);
-    const radShell = new THREE.Mesh(truckRadShellGeo, radShellMat);
-    radShell.position.set(0, 1.16, 2.42);
-    const radCore = new THREE.Mesh(truckRadCoreGeo, matsLib.rustedIron);
-    radCore.position.set(0, 1.16, 2.49);
-    const radCap = new THREE.Mesh(truckRadCapGeo, radShellMat);
-    radCap.position.set(0, 1.64, 2.42);
-    bodyGroup.add(hood, hoodCap, radShell, radCore, radCap);
+    // Tapered 1920s upright engine hood & tall radiator shell (1.2x scale)
+    addBody(truckHoodGeo, bodyMat, 0, 1.18 * TS, 1.78 * TS);
+    addBody(truckHoodCapGeo, bodyMat, 0, 1.6 * TS, 1.78 * TS);
+    addBody(truckRadShellGeo, radShellMat, 0, 1.16 * TS, 2.44 * TS);
+    addBody(truckRadCoreGeo, matsLib.rustedIron, 0, 1.16 * TS, 2.52 * TS);
+    addBody(truckRadCapGeo, radShellMat, 0, 1.64 * TS, 2.44 * TS);
 
-    // Tall boxy 1920s cab (lower doors, back wall, upright split windshield, roof & sun visor)
-    const cabLower = new THREE.Mesh(truckCabLowerGeo, bodyMat);
-    cabLower.position.set(0, 1.14, 0.72);
-    const cabBack = new THREE.Mesh(truckCabBackGeo, bodyMat);
-    cabBack.position.set(0, 1.56, 0.28);
-    const windshieldFrame = new THREE.Mesh(truckWindshieldFrameGeo, bodyMat);
-    windshieldFrame.position.set(0, 1.9, 1.13);
-    const windshieldGlass = new THREE.Mesh(truckWindshieldGlassGeo, matsLib.carGlass);
-    windshieldGlass.position.set(0, 1.9, 1.13);
-    const cabRoof = new THREE.Mesh(truckCabRoofGeo, matsLib.tarPaperRoof);
-    cabRoof.position.set(0, 2.34, 0.76);
-    const cabVisor = new THREE.Mesh(truckCabVisorGeo, bodyMat);
-    cabVisor.position.set(0, 2.28, 1.38);
-    cabVisor.rotation.x = 0.24;
-    bodyGroup.add(cabLower, cabBack, windshieldFrame, windshieldGlass, cabRoof, cabVisor);
+    // Hollow 1920s Cab (floorboard, firewall, left/right doors + interior panels, rear bulkhead w/ window, split windshield, roof & visor)
+    addBody(truckCabFloorGeo, matsLib.weatheredWood, 0, 0.9, 0.85);
+    addBody(truckCabFirewallGeo, bodyMat, 0, 1.41, 1.3);
+    for (const side of [-1, 1] as const) {
+      addBody(truckCabDoorGeo, bodyMat, side * 0.96, 1.41, 0.85);
+      addBody(truckCabDoorCardGeo, matsLib.carInteriorLeather, side * 0.905, 1.41, 0.85);
+      addBody(truckCabDoorHandleGeo, radShellMat, side * 1.03, 1.72, 0.62);
+    }
+    // Rear cab bulkhead with open transparent window aperture
+    addBody(truckCabBackLowerGeo, bodyMat, 0, 1.42, 0.34);
+    addBody(truckCabBackHeaderGeo, bodyMat, 0, 2.64, 0.34);
+    for (const side of [-1, 1] as const) {
+      addBody(truckCabBackPillarGeo, bodyMat, side * 0.71, 2.215, 0.34);
+    }
+    addBody(
+      truckRearGlassGeo,
+      isDead ? matsLib.carGlass : matsLib.vehicleWindowGlass,
+      0,
+      2.215,
+      0.34
+    );
 
-    for (const px of [-0.74, 0.74]) {
-      for (const pz of [0.32, 1.12]) {
-        const post = new THREE.Mesh(truckCabPostGeo, bodyMat);
-        post.position.set(px, 1.92, pz);
-        bodyGroup.add(post);
+    // 4 Corner cab posts + split windshield rails/mullion/transparent glass + roof + headliner + visor
+    for (const px of [-0.92, 0.92]) {
+      for (const pz of [0.465, 1.3]) {
+        addBody(truckCabPostGeo, bodyMat, px, 2.31, pz);
       }
     }
+    addBody(truckWindshieldRailGeo, bodyMat, 0, 2.7, 1.31);
+    addBody(truckWindshieldRailGeo, bodyMat, 0, 1.92, 1.31);
+    addBody(truckWindshieldMullionGeo, bodyMat, 0, 2.31, 1.31);
+    addBody(
+      truckWindshieldGlassGeo,
+      isDead ? matsLib.carGlass : matsLib.vehicleWindowGlass,
+      0,
+      2.31,
+      1.31
+    );
+    addBody(truckCabRoofGeo, matsLib.tarPaperRoof, 0, 2.34 * TS, 0.76 * TS);
+    addBody(truckCabHeadlinerGeo, matsLib.weatheredWood, 0, 2.715, 0.84);
+    addBody(truckCabVisorGeo, bodyMat, 0, 2.28 * TS, 1.38 * TS, 0.24, 0, 0);
 
-    // Cab interior bench seat & steering wheel silhouette
-    const seat = new THREE.Mesh(truckSeatGeo, matsLib.mahoganyWood);
-    seat.position.set(0, 1.12, 0.56);
-    const steerCol = new THREE.Mesh(truckSteerColGeo, matsLib.rustedIron);
-    steerCol.position.set(0.38, 1.36, 0.96);
-    steerCol.rotation.x = -0.52;
-    const steerWheel = new THREE.Mesh(truckSteerWheelGeo, matsLib.mahoganyWood);
-    steerWheel.position.set(0.38, 1.68, 0.78);
-    steerWheel.rotation.x = Math.PI * 0.5 - 0.52;
-    bodyGroup.add(seat, steerCol, steerWheel);
-
-    // 1920s sheet-metal front mudguard fenders & running boards
-    for (const side of [-1, 1] as const) {
-      const fTop = new THREE.Mesh(truckFenderTopGeo, fenderMat);
-      fTop.position.set(side * 0.78, 0.96, 1.78);
-      const fFront = new THREE.Mesh(truckFenderSlopeGeo, fenderMat);
-      fFront.position.set(side * 0.78, 0.82, 2.34);
-      fFront.rotation.x = 0.48;
-      const fRear = new THREE.Mesh(truckFenderSlopeGeo, fenderMat);
-      fRear.position.set(side * 0.78, 0.74, 1.24);
-      fRear.rotation.x = -0.68;
-      const runBoard = new THREE.Mesh(truckRunBoardGeo, matsLib.weatheredWood);
-      runBoard.position.set(side * 0.82, 0.52, 0.72);
-      bodyGroup.add(fTop, fFront, fRear, runBoard);
+    // Detailed 1920s Cab Interior: mahogany dash, brass gauges, upholstered bench seat & backrest, spoked wheel, shifters & pedals
+    addBody(truckDashGeo, matsLib.mahoganyWood, 0, 1.66, 1.13);
+    addBody(truckInstrumentPlateGeo, radShellMat, 0.36, 1.68, 1.015);
+    addBody(truckDialGeo, isDead ? matsLib.rustedIron : matsLib.carDashGlow, 0.24, 1.68, 0.985);
+    addBody(truckDialGeo, isDead ? matsLib.rustedIron : matsLib.carDashGlow, 0.48, 1.68, 0.985);
+    addBody(truckSeatBaseGeo, matsLib.mahoganyWood, 0, 1.045, 0.69);
+    addBody(truckSeatGeo, matsLib.carInteriorLeather, 0, 1.255, 0.69);
+    addBody(truckSeatBackGeo, matsLib.carInteriorLeather, 0, 1.69, 0.49, -0.1, 0, 0);
+    addBody(truckSteerColGeo, matsLib.rustedIron, 0.44, 1.54, 1.09, -0.56, 0, 0);
+    addBody(
+      truckSteerWheelGeo,
+      matsLib.mahoganyWood,
+      0.44,
+      1.88,
+      0.88,
+      Math.PI * 0.5 - 0.56,
+      0,
+      0
+    );
+    addBody(truckSteerSpokeGeo, matsLib.rustedIron, 0.44, 1.88, 0.88, -0.56, 0, 0);
+    addBody(truckShiftLeverGeo, matsLib.rustedIron, 0.04, 1.26, 0.99, -0.22, 0, 0);
+    addBody(truckShiftKnobGeo, radShellMat, 0.04, 1.57, 0.92);
+    addBody(truckBrakeLeverGeo, matsLib.rustedIron, -0.12, 1.2, 0.93, -0.18, 0, 0);
+    for (const px of [0.28, 0.42, 0.56]) {
+      addBody(truckPedalGeo, matsLib.rustedIron, px, 1.05, 1.18, -0.35, 0, 0);
     }
 
-    // Weathered timber flatbed + slatted stake-bed sides + tailgate
-    const bedDeck = new THREE.Mesh(truckBedDeckGeo, matsLib.weatheredWood);
-    bedDeck.position.set(0, 0.96, -1.24);
-    bodyGroup.add(bedDeck);
+    // 1920s sheet-metal front mudguard fenders & running boards (1.2x scale)
+    for (const side of [-1, 1] as const) {
+      addBody(truckFenderTopGeo, fenderMat, side * 0.78 * TS, 0.96 * TS, 1.78 * TS);
+      addBody(truckFenderSlopeGeo, fenderMat, side * 0.78 * TS, 0.82 * TS, 2.34 * TS, 0.48, 0, 0);
+      addBody(truckFenderSlopeGeo, fenderMat, side * 0.78 * TS, 0.74 * TS, 1.24 * TS, -0.68, 0, 0);
+      addBody(truckRunBoardGeo, matsLib.weatheredWood, side * 0.82 * TS, 0.52 * TS, 0.72 * TS);
+    }
+
+    // Weathered timber flatbed + cross beams + slatted stake-bed sides + tailgate (1.2x scale)
+    addBody(truckBedDeckGeo, matsLib.weatheredWood, 0, 0.96 * TS, -1.24 * TS);
     for (const bz of [-2.4, -1.6, -0.8, -0.05]) {
-      const beam = new THREE.Mesh(truckBedBeamGeo, matsLib.rustedIron);
-      beam.position.set(0, 0.82, bz);
-      bodyGroup.add(beam);
+      addBody(truckBedBeamGeo, matsLib.rustedIron, 0, 0.84 * TS, bz * TS);
     }
     for (const side of [-1, 1] as const) {
       for (const sz of [-2.62, -1.94, -1.25, -0.56, 0.14]) {
-        // Dead trucks occasionally miss a rear stake post
         if (isDead && side === 1 && sz === -2.62) continue;
-        const stake = new THREE.Mesh(truckStakePostGeo, matsLib.weatheredWood);
-        stake.position.set(side * 1.0, 1.56, sz);
+        const stake = addBody(
+          truckStakePostGeo,
+          matsLib.weatheredWood,
+          side * 1.0 * TS,
+          1.56 * TS,
+          sz * TS
+        );
         if (isDead && sz === -1.94) {
           stake.rotation.z = side * 0.08;
         }
-        bodyGroup.add(stake);
       }
       const slatYs = isDead ? [1.24, 1.56] : [1.24, 1.56, 1.88];
       for (const sy of slatYs) {
-        const slat = new THREE.Mesh(truckSideSlatGeo, matsLib.weatheredWood);
-        slat.position.set(side * 0.92, sy, -1.24);
+        const slat = addBody(
+          truckSideSlatGeo,
+          matsLib.weatheredWood,
+          side * 0.92 * TS,
+          sy * TS,
+          -1.24 * TS
+        );
         if (isDead && sy === 1.56 && side === 1) {
           slat.rotation.x = 0.04;
         }
-        bodyGroup.add(slat);
       }
     }
     for (const sy of [1.24, 1.56, 1.88]) {
-      const fSlat = new THREE.Mesh(truckFrontSlatGeo, matsLib.weatheredWood);
-      fSlat.position.set(0, sy, 0.15);
-      bodyGroup.add(fSlat);
+      addBody(truckFrontSlatGeo, matsLib.weatheredWood, 0, sy * TS, 0.15 * TS);
     }
-    // Live trucks have closed tailgate; dead trucks have tailgate dropped/hanging or missing
     if (!isDead) {
-      const tailgate = new THREE.Mesh(truckTailgateGeo, matsLib.weatheredWood);
-      tailgate.position.set(0, 1.32, -2.69);
-      bodyGroup.add(tailgate);
+      addBody(truckTailgateGeo, matsLib.weatheredWood, 0, 1.28 * TS, -2.69 * TS);
     } else if (variantIdx % 2 === 0) {
-      const droppedGate = new THREE.Mesh(truckTailgateGeo, matsLib.weatheredWood);
-      droppedGate.position.set(0, 0.68, -2.74);
-      droppedGate.rotation.x = 0.14;
-      bodyGroup.add(droppedGate);
+      addBody(truckTailgateGeo, matsLib.weatheredWood, 0, 0.68 * TS, -2.74 * TS, 0.14, 0, 0);
     }
 
-    // Optional harbor cargo loaded in the stake bed
+    // Optional harbor cargo loaded toward the front of the stake bed (leaving open rear deck room!)
     if (withCargo && !isDead) {
-      const c1 = new THREE.Mesh(truckCargoCrateGeo, matsLib.crateWood);
-      c1.position.set(-0.44, 1.385, -0.56);
-      c1.rotation.y = 0.08;
-      const c2 = new THREE.Mesh(truckCargoCrateGeo, matsLib.crateWood);
-      c2.scale.set(0.86, 0.82, 0.92);
-      c2.position.set(0.46, 1.3, -1.18);
-      c2.rotation.y = -0.14;
-      const c3 = new THREE.Mesh(truckCargoCrateGeo, matsLib.crateWood);
-      c3.scale.set(0.74, 0.72, 0.76);
-      c3.position.set(-0.32, 2.01, -0.6);
-      c3.rotation.y = -0.22;
-      const barrel = new THREE.Mesh(truckCargoBarrelGeo, matsLib.rustedIron);
-      barrel.position.set(-0.46, 1.47, -1.96);
-      bodyGroup.add(c1, c2, c3, barrel);
+      const c1 = addBody(
+        truckCargoCrateGeo,
+        matsLib.crateWood,
+        -0.46 * TS,
+        1.398 * TS,
+        -0.46 * TS,
+        0,
+        0.08,
+        0
+      );
+      c1.scale.set(0.92, 0.92, 0.92);
+      const c2 = addBody(
+        truckCargoCrateGeo,
+        matsLib.crateWood,
+        0.48 * TS,
+        1.31 * TS,
+        -0.52 * TS,
+        0,
+        -0.12,
+        0
+      );
+      c2.scale.set(0.8, 0.78, 0.84);
+      const barrel = addBody(
+        truckCargoBarrelGeo,
+        matsLib.rustedIron,
+        -0.58 * TS,
+        1.48 * TS,
+        -1.22 * TS
+      );
+      barrel.scale.set(0.95, 0.95, 0.95);
     } else if (isDead && variantIdx % 2 === 1) {
-      // Tipped-over rusted oil drum left in the stripped truck bed
-      const barrel = new THREE.Mesh(truckCargoBarrelGeo, matsLib.rustedIron);
-      barrel.position.set(0.18, 1.35, -1.35);
-      barrel.rotation.set(Math.PI * 0.5, 0.42, 0);
-      bodyGroup.add(barrel);
+      addBody(
+        truckCargoBarrelGeo,
+        matsLib.rustedIron,
+        0.18 * TS,
+        1.35 * TS,
+        -1.35 * TS,
+        Math.PI * 0.5,
+        0.42,
+        0
+      );
     }
 
-    // Brass-rimmed 1920s drum headlights (glowing + volumetric beams when live; dark & knocked askew when dead)
-    const lampBar = new THREE.Mesh(truckLampBarGeo, matsLib.rustedIron);
-    lampBar.position.set(0, 0.96, 2.38);
-    bodyGroup.add(lampBar);
+    // Brass-rimmed 1920s drum headlights (1.2x scale)
+    addBody(truckLampBarGeo, matsLib.rustedIron, 0, 0.96 * TS, 2.4 * TS);
     for (const side of [-1, 1] as const) {
-      const stalk = new THREE.Mesh(truckLampStalkGeo, matsLib.rustedIron);
-      stalk.position.set(side * 0.66, 0.9, 2.38);
-      const pod = new THREE.Mesh(truckDrumLampGeo, radShellMat);
-      pod.position.set(side * 0.66, 1.08, 2.38);
-      const lens = new THREE.Mesh(truckLampLensGeo, isDead ? matsLib.carGlass : carLampMat);
-      lens.position.set(side * 0.66, 1.08, 2.49);
+      addBody(truckLampStalkGeo, matsLib.rustedIron, side * 0.66 * TS, 0.9 * TS, 2.4 * TS);
+      const pod = addBody(truckDrumLampGeo, radShellMat, side * 0.66 * TS, 1.08 * TS, 2.4 * TS);
+      const lens = addBody(
+        truckLampLensGeo,
+        isDead ? matsLib.carGlass : carLampMat,
+        side * 0.66 * TS,
+        1.08 * TS,
+        2.51 * TS
+      );
       if (isDead && side === -1) {
-        // Knocked askew dead headlamp
         pod.rotation.set(0.24, -0.18, 0.22);
-        lens.position.set(side * 0.64, 1.05, 2.48);
+        lens.position.set(side * 0.64 * TS, 1.05 * TS, 2.5 * TS);
       }
-      bodyGroup.add(stalk, pod, lens);
       if (!isDead) {
         const beam = new THREE.Mesh(carHeadlightBeamGeo, matsLib.carHeadlightBeam);
-        beam.position.set(side * 0.66, 1.08, 2.5);
+        beam.position.set(side * 0.66 * TS, 1.08 * TS, 2.52 * TS);
         beam.rotation.x = 0.065;
         bodyGroup.add(beam);
       }
     }
 
-    // Rear tail lantern (ruby glowing when live, dead rusted housing when abandoned)
-    const tail = new THREE.Mesh(carTailLampGeo, isDead ? matsLib.rustedIron : redSigMat);
-    tail.position.set(-0.72, 0.78, -2.69);
-    bodyGroup.add(tail);
+    // Rear tail lantern
+    addBody(
+      carTailLampGeo,
+      isDead ? matsLib.rustedIron : redSigMat,
+      -0.72 * TS,
+      0.78 * TS,
+      -2.69 * TS
+    );
 
-    // Wheels (or exposed rusted brake drums + stacked cinder blocks & timber cribbing when missing!)
+    // Wheels (1.2x scale) or exposed brake drums + cinder blocks
     const wheelSlots: Array<{
       present: boolean;
       side: -1 | 1;
@@ -905,63 +1065,66 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       y: number;
       z: number;
     }> = [
-      { present: hasFL, side: -1, isFront: true, x: -0.86, y: 0.43, z: 1.76 },
-      { present: hasFR, side: 1, isFront: true, x: 0.86, y: 0.43, z: 1.76 },
-      { present: hasRL, side: -1, isFront: false, x: -0.9, y: 0.5, z: -1.56 },
-      { present: hasRR, side: 1, isFront: false, x: 0.9, y: 0.5, z: -1.56 },
+      { present: hasFL, side: -1, isFront: true, x: -0.86 * TS, y: 0.43 * TS, z: 1.76 * TS },
+      { present: hasFR, side: 1, isFront: true, x: 0.86 * TS, y: 0.43 * TS, z: 1.76 * TS },
+      { present: hasRL, side: -1, isFront: false, x: -0.9 * TS, y: 0.5 * TS, z: -1.56 * TS },
+      { present: hasRR, side: 1, isFront: false, x: 0.9 * TS, y: 0.5 * TS, z: -1.56 * TS },
     ];
 
     for (let i = 0; i < wheelSlots.length; i++) {
       const slot = wheelSlots[i];
       if (slot.present) {
-        const tire = new THREE.Mesh(
+        addBody(
           slot.isFront ? truckFrontTireGeo : truckRearTireGeo,
-          matsLib.carTire
+          matsLib.carTire,
+          slot.x,
+          slot.y,
+          slot.z
         );
-        tire.position.set(slot.x, slot.y, slot.z);
-        const rim = new THREE.Mesh(
+        addBody(
           slot.isFront ? truckFrontRimGeo : truckRearRimGeo,
-          bodyMat
+          bodyMat,
+          slot.x,
+          slot.y,
+          slot.z
         );
-        rim.position.set(slot.x, slot.y, slot.z);
-        const hub = new THREE.Mesh(truckHubCapGeo, radShellMat);
-        hub.position.set(slot.x + slot.side * (slot.isFront ? 0.06 : 0.08), slot.y, slot.z);
-        bodyGroup.add(tire, rim, hub);
+        addBody(
+          truckHubCapGeo,
+          radShellMat,
+          slot.x + slot.side * (slot.isFront ? 0.06 * TS : 0.08 * TS),
+          slot.y,
+          slot.z
+        );
       } else {
-        // Bare rusted brake drum on exposed axle stub
-        const drum = new THREE.Mesh(truckBrakeDrumGeo, matsLib.rustedIron);
-        drum.position.set(slot.side * 0.78, slot.y, slot.z);
-        bodyGroup.add(drum);
+        addBody(truckBrakeDrumGeo, matsLib.rustedIron, slot.side * 0.78 * TS, slot.y, slot.z);
 
-        // Grounded stack of weathered concrete cinder blocks + timber cribbing supporting the frame rail
-        const blockX = slot.side * 0.52;
-        const blockZ = slot.z + (slot.isFront ? -0.16 : 0.2);
+        const blockX = slot.side * 0.52 * TS;
+        const blockZ = slot.z + (slot.isFront ? -0.16 * TS : 0.2 * TS);
         const yawSign = (i % 2 === 0 ? 1 : -1) * slot.side;
 
         const bLow = new THREE.Mesh(truckCinderBlockLowGeo, matsLib.sootConcrete);
-        bLow.position.set(blockX, 0.11, blockZ);
+        bLow.position.set(blockX, 0.11 * TS, blockZ);
         bLow.rotation.y = yawSign * 0.11;
 
         const bMid = new THREE.Mesh(truckCinderBlockMidGeo, matsLib.rubbleStone);
-        bMid.position.set(blockX + slot.side * 0.015, 0.322, blockZ - 0.01);
+        bMid.position.set(blockX + slot.side * 0.015 * TS, 0.322 * TS, blockZ - 0.01 * TS);
         bMid.rotation.y = -yawSign * 0.09;
 
         const shim = new THREE.Mesh(truckTimberShimGeo, matsLib.weatheredWood);
-        shim.position.set(blockX, 0.464, blockZ);
+        shim.position.set(blockX, 0.464 * TS, blockZ);
         shim.rotation.y = yawSign * 0.06;
 
         g.add(bLow, bMid, shim);
       }
     }
 
-    // On stripped dead trucks, occasionally leave one removed flat rubber tire lying on the dirt beside the truck
     if (isDead && leftMissing + rightMissing >= 2) {
       const looseTire = new THREE.Mesh(truckFrontTireGeo, matsLib.carTire);
       looseTire.rotation.z = Math.PI * 0.5;
-      looseTire.position.set(-1.38, 0.115, 0.45);
+      looseTire.position.set(-1.38 * TS, 0.115 * TS, 0.45 * TS);
       const looseRim = new THREE.Mesh(truckFrontRimGeo, bodyMat);
       looseRim.rotation.z = Math.PI * 0.5;
-      looseRim.position.set(-1.38, 0.115, 0.45);
+      looseRim.position.set(-1.38 * TS, 0.115 * TS, 0.45 * TS);
       g.add(looseTire, looseRim);
     }
 

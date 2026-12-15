@@ -143,6 +143,7 @@ export interface ConeLightData {
   includeDynamicDoors?: boolean;
   includeDynamicMonorail?: boolean;
   includeDynamicStreetcarDoors?: boolean;
+  includeDynamicVehicles?: boolean;
   staticShadowGeometry?: THREE.BufferGeometry;
   staticShadowMatrix?: THREE.Matrix4;
 }
@@ -343,6 +344,8 @@ export interface ExplorerTelemetry {
   renderCalls: number;
   renderTriangles: number;
   ridingAirship: boolean;
+  ridingVehicle?: 'truck' | 'car' | null;
+  ridePrompt?: string | null;
   isPointerLocked: boolean;
   hoveredArtifact: WorldArtifact | null;
 }

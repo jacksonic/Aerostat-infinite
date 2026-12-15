@@ -170,7 +170,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
                 : 'w-1.5 h-1.5 bg-[#E6E0D4]/75'
             }`}
           />
-          {hovered && (
+          {hovered ? (
             <div className="mt-4 border border-[#C89B54]/40 bg-[#0B0D12]/90 px-3.5 py-1.5 text-center max-w-[260px]">
               <div className="text-xs font-medium text-[#F3ECE0] truncate">
                 {hovered.template.title}
@@ -181,7 +181,13 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
                   : 'Press E or Click to Examine'}
               </div>
             </div>
-          )}
+          ) : telemetry.ridePrompt ? (
+            <div className="mt-4 border border-[#C89B54]/35 bg-[#0B0D12]/88 px-3.5 py-1.5 text-center max-w-[300px]">
+              <div className="text-[11px] text-[#E6D5B3] font-mono-tabular">
+                {telemetry.ridePrompt}
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
 

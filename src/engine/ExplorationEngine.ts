@@ -60,8 +60,24 @@ import {
 } from './generators/streetcarVehicle';
 import {
   DrivingTruckSystem,
+  TRUCK_BED_FLOOR_Y,
+  TRUCK_BED_HALF_LAT,
+  TRUCK_BED_MAX_ALONG,
+  TRUCK_BED_MIN_ALONG,
+  TRUCK_HALF_LEN,
+  TRUCK_HALF_WIDTH,
+  TruckRiderState,
   createDrivingTruckSystem,
 } from './generators/drivingTrucks';
+import {
+  CAR_HALF_WIDTH,
+  CAR_REAR_SEAT_ALONG,
+  CAR_REAR_SEAT_EYE_Y,
+  CAR_REAR_SEAT_LAT,
+  CarRiderState,
+  DrivingCarSystem,
+  createDrivingCarSystem,
+} from './generators/drivingCars';
 import {
   DynamicTrainDirectionalOccluderAppender,
   DynamicTrainOccluderAppender,
@@ -212,6 +228,7 @@ export class ExplorationEngine {
   private subwayTrains: SubwayTrainSystem;
   private streetcars: StreetcarSystem;
   private drivingTrucks: DrivingTruckSystem;
+  private drivingCars: DrivingCarSystem;
 
   private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
@@ -227,7 +244,9 @@ export class ExplorationEngine {
   private streetcarHeadlightScratch: ConeLightData[] = [];
   private streetcarInteriorLightScratch: ConeLightData[] = [];
   private truckHeadlightScratch: ConeLightData[] = [];
+  private carHeadlightDynamicScratch: ConeLightData[] = [];
   private trkCandidateScratch: ConeLightData[] = [];
+  private carObstacleScratch: TrafficVehicleObstacle[] = [];
   private vehicleObstacleScratch: TrafficVehicleObstacle[] = [];
   private carHeadlightScratch: StaticCarHeadlightRig[] = [];
   private hotelInteriorLightScratch: ConeLightData[] = [];
@@ -365,6 +384,52 @@ export class ExplorationEngine {
     rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
     frontBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
   };
+  private ridingTruck: {
+    truckId: number;
+    relAlong: number;
+    relLat: number;
+    lastYaw: number;
+  } | null = null;
+  private ridingCar: {
+    carId: number;
+    seatSide: -1 | 1;
+    relLat: number;
+    lastYaw: number;
+  } | null = null;
+  private ridePrompt: string | null = null;
+  private ridingTruckScratch: TruckRiderState = {
+    truckId: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    fwdX: 0,
+    fwdZ: 1,
+    yaw: 0,
+    bedFloorY: TRUCK_BED_FLOOR_Y,
+    cabPitchRad: 0,
+    cabRollRad: 0,
+    cabBounceY: 0,
+    signedSpeed: 0,
+    phase: 'PARKED_IN_YARD',
+    destLabel: '',
+  };
+  private ridingCarScratch: CarRiderState = {
+    carId: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    fwdX: 0,
+    fwdZ: 1,
+    yaw: 0,
+    bodyPitchRad: 0,
+    bodyRollRad: 0,
+    bodyBounceY: 0,
+    signedSpeed: 0,
+    phase: 'PARKED_AT_HOTEL',
+    vehicleLabel: '1930s Art Deco Sedan',
+    originHotelName: '',
+    destHotelName: '',
+  };
   private appendCombinedTrainOccluders: DynamicTrainOccluderAppender = (
     cone,
     extrudeDist,
@@ -372,13 +437,16 @@ export class ExplorationEngine {
     getBuffer,
     ptr
   ) => {
-    if (!cone.includeDynamicStreetcarDoors) {
+    if (!cone.includeDynamicStreetcarDoors && !cone.includeDynamicVehicles) {
       ptr = this.subwayTrains.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
     }
     if (!cone.isUnderground) {
-      ptr = this.streetcars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+      if (!cone.includeDynamicVehicles) {
+        ptr = this.streetcars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+      }
       if (!cone.includeDynamicStreetcarDoors) {
         ptr = this.drivingTrucks.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+        ptr = this.drivingCars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
       }
     }
     return ptr;
@@ -408,6 +476,14 @@ export class ExplorationEngine {
       ptr
     );
     ptr = this.drivingTrucks.appendDirectionalShadowOccluders(
+      lightDir,
+      extrudeDist,
+      bias,
+      cameraPos,
+      getBuffer,
+      ptr
+    );
+    ptr = this.drivingCars.appendDirectionalShadowOccluders(
       lightDir,
       extrudeDist,
       bias,
@@ -615,6 +691,13 @@ export class ExplorationEngine {
       this.city.getStreetcarNetwork()
     );
     this.scene.add(this.drivingTrucks.group);
+
+    this.drivingCars = createDrivingCarSystem(
+      this.seed,
+      this.mats,
+      this.city.getStreetcarNetwork()
+    );
+    this.scene.add(this.drivingCars.group);
 
     // World-stationary atmospheric dust/soot particles that fade with distance from player
     const dustPos = new Float32Array(DUST_COUNT * 3);
@@ -915,9 +998,178 @@ export class ExplorationEngine {
     } else if (e.code === 'KeyE') {
       if (this.hoveredArtifact) {
         this.inspectHoveredArtifact();
+      } else {
+        this.tryToggleVehicleRide();
       }
     }
   };
+
+  public tryToggleVehicleRide(): boolean {
+    if (this.ridingAirship || this.ridingTrain || this.ridingStreetcar) return false;
+    const colliders = this.city.getCollidersNear(this.playerPos.x, this.playerPos.z);
+    const radius = 0.55;
+
+    if (this.ridingCar) {
+      const st = this.drivingCars.getCarRiderStateById(
+        this.ridingCar.carId,
+        this.ridingCarScratch
+      );
+      const prefSide = this.ridingCar.seatSide;
+      this.ridingCar = null;
+      this.velocity.set(0, 0, 0);
+      if (st) {
+        const sideX = -st.fwdZ;
+        const sideZ = st.fwdX;
+        const exitCandidates: Array<{ x: number; z: number; doorSide: -1 | 1 }> = [
+          {
+            x: st.x + st.fwdX * -0.7 + sideX * prefSide * (CAR_HALF_WIDTH + 0.92),
+            z: st.z + st.fwdZ * -0.7 + sideZ * prefSide * (CAR_HALF_WIDTH + 0.92),
+            doorSide: prefSide,
+          },
+          {
+            x: st.x + st.fwdX * -0.7 - sideX * prefSide * (CAR_HALF_WIDTH + 0.92),
+            z: st.z + st.fwdZ * -0.7 - sideZ * prefSide * (CAR_HALF_WIDTH + 0.92),
+            doorSide: (prefSide === 1 ? -1 : 1) as -1 | 1,
+          },
+          {
+            x: st.x - st.fwdX * 3.1,
+            z: st.z - st.fwdZ * 3.1,
+            doorSide: prefSide,
+          },
+        ];
+        for (const cand of exitCandidates) {
+          const gy = this.city.getGroundHeightAt(cand.x, cand.z, 0);
+          if (!this.collidesXZ(cand.x, cand.z, radius, colliders, gy, gy + 1.84)) {
+            this.drivingCars.triggerRearDoorOpen(st.carId, cand.doorSide, 1.5);
+            this.playerPos.set(cand.x, gy + 1.72, cand.z);
+            this.emitTelemetryNow();
+            return true;
+          }
+        }
+        this.drivingCars.triggerRearDoorOpen(st.carId, prefSide, 1.5);
+        this.playerPos.set(
+          exitCandidates[0].x,
+          this.city.getGroundHeightAt(exitCandidates[0].x, exitCandidates[0].z, 0) + 1.72,
+          exitCandidates[0].z
+        );
+      }
+      this.emitTelemetryNow();
+      return true;
+    }
+
+    if (this.ridingTruck) {
+      const st = this.drivingTrucks.getTruckRiderStateById(
+        this.ridingTruck.truckId,
+        this.ridingTruckScratch
+      );
+      const curLat = this.ridingTruck.relLat;
+      this.ridingTruck = null;
+      this.velocity.set(0, 0, 0);
+      if (st) {
+        const sideX = -st.fwdZ;
+        const sideZ = st.fwdX;
+        const prefSide: -1 | 1 = curLat >= 0 ? 1 : -1;
+        const exitCandidates: Array<{ x: number; z: number }> = [
+          {
+            x: st.x - st.fwdX * (TRUCK_HALF_LEN + 0.85),
+            z: st.z - st.fwdZ * (TRUCK_HALF_LEN + 0.85),
+          },
+          {
+            x: st.x + st.fwdX * -2.0 + sideX * prefSide * (TRUCK_HALF_WIDTH + 0.95),
+            z: st.z + st.fwdZ * -2.0 + sideZ * prefSide * (TRUCK_HALF_WIDTH + 0.95),
+          },
+          {
+            x: st.x + st.fwdX * -2.0 - sideX * prefSide * (TRUCK_HALF_WIDTH + 0.95),
+            z: st.z + st.fwdZ * -2.0 - sideZ * prefSide * (TRUCK_HALF_WIDTH + 0.95),
+          },
+        ];
+        for (const cand of exitCandidates) {
+          const gy = this.city.getGroundHeightAt(cand.x, cand.z, 0);
+          if (!this.collidesXZ(cand.x, cand.z, radius, colliders, gy, gy + 1.84)) {
+            this.playerPos.set(cand.x, gy + 1.72, cand.z);
+            this.emitTelemetryNow();
+            return true;
+          }
+        }
+        this.playerPos.set(
+          exitCandidates[0].x,
+          this.city.getGroundHeightAt(exitCandidates[0].x, exitCandidates[0].z, 0) + 1.72,
+          exitCandidates[0].z
+        );
+      }
+      this.emitTelemetryNow();
+      return true;
+    }
+
+    const footY = this.playerPos.y - 1.72;
+    const carCand = this.drivingCars.findBoardableCarNear(
+      this.playerPos.x,
+      this.playerPos.z,
+      footY
+    );
+    const truckCand = this.drivingTrucks.findBoardableTruckBedNear(
+      this.playerPos.x,
+      this.playerPos.z,
+      footY
+    );
+    const pickCar =
+      carCand !== null && (truckCand === null || carCand.distance <= truckCand.distance);
+
+    if (pickCar && carCand) {
+      const st = this.drivingCars.getCarRiderStateById(carCand.carId, this.ridingCarScratch);
+      if (st) {
+        const sideX = -st.fwdZ;
+        const sideZ = st.fwdX;
+        const relLat = carCand.seatSide * CAR_REAR_SEAT_LAT;
+        this.ridingCar = {
+          carId: carCand.carId,
+          seatSide: carCand.seatSide,
+          relLat,
+          lastYaw: st.yaw,
+        };
+        this.drivingCars.triggerRearDoorOpen(carCand.carId, carCand.seatSide, 1.35);
+        this.playerPos.set(
+          st.x + st.fwdX * CAR_REAR_SEAT_ALONG + sideX * relLat,
+          st.y + CAR_REAR_SEAT_EYE_Y + st.bodyBounceY,
+          st.z + st.fwdZ * CAR_REAR_SEAT_ALONG + sideZ * relLat
+        );
+        this.yaw = st.yaw + Math.PI;
+        this.targetYaw = this.yaw;
+        this.pitch = -0.04;
+        this.targetPitch = -0.04;
+        this.velocity.set(0, 0, 0);
+        this.emitTelemetryNow();
+        return true;
+      }
+    }
+
+    if (truckCand) {
+      const st = this.drivingTrucks.getTruckRiderStateById(
+        truckCand.truckId,
+        this.ridingTruckScratch
+      );
+      if (st) {
+        const sideX = -st.fwdZ;
+        const sideZ = st.fwdX;
+        this.ridingTruck = {
+          truckId: truckCand.truckId,
+          relAlong: truckCand.relAlong,
+          relLat: truckCand.relLat,
+          lastYaw: st.yaw,
+        };
+        this.playerPos.set(
+          st.x + st.fwdX * truckCand.relAlong + sideX * truckCand.relLat,
+          st.bedFloorY + 1.72,
+          st.z + st.fwdZ * truckCand.relAlong + sideZ * truckCand.relLat
+        );
+        this.velocity.set(0, 0, 0);
+        this.emitTelemetryNow();
+        return true;
+      }
+    }
+
+    return false;
+  }
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys[e.code] = false;
@@ -1016,6 +1268,8 @@ export class ExplorationEngine {
     this.streetcars.dispose();
     this.scene.remove(this.drivingTrucks.group);
     this.drivingTrucks.dispose();
+    this.scene.remove(this.drivingCars.group);
+    this.drivingCars.dispose();
 
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setWaterShaderMode(this.waterShaderMode);
@@ -1031,11 +1285,19 @@ export class ExplorationEngine {
       this.city.getStreetcarNetwork()
     );
     this.scene.add(this.drivingTrucks.group);
+    this.drivingCars = createDrivingCarSystem(
+      this.seed,
+      this.mats,
+      this.city.getStreetcarNetwork()
+    );
+    this.scene.add(this.drivingCars.group);
 
     this.playerPos.set(0, 1.72, -32);
     this.velocity.set(0, 0, 0);
     this.ridingTrain = null;
     this.ridingStreetcar = null;
+    this.ridingTruck = null;
+    this.ridingCar = null;
     this.ridingAirship = false;
     this.yaw = 0;
     this.targetYaw = 0;
@@ -1059,6 +1321,8 @@ export class ExplorationEngine {
     this.velocity.set(0, 0, 0);
     this.ridingTrain = null;
     this.ridingStreetcar = null;
+    this.ridingTruck = null;
+    this.ridingCar = null;
     this.ridingAirship = false;
     this.lastStreamBx = 0;
     this.lastStreamBz = 0;
@@ -1074,6 +1338,8 @@ export class ExplorationEngine {
       this.velocity.set(0, 0, 0);
       this.ridingTrain = null;
       this.ridingStreetcar = null;
+      this.ridingTruck = null;
+      this.ridingCar = null;
       this.ridingAirship = false;
       this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
       this.emitTelemetryNow();
@@ -1091,6 +1357,8 @@ export class ExplorationEngine {
       this.velocity.set(0, 0, 0);
       this.ridingTrain = null;
       this.ridingStreetcar = null;
+      this.ridingTruck = null;
+      this.ridingCar = null;
       this.ridingAirship = false;
       this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
       this.emitTelemetryNow();
@@ -1110,6 +1378,8 @@ export class ExplorationEngine {
     this.velocity.set(0, 0, 0);
     this.ridingTrain = null;
     this.ridingStreetcar = null;
+    this.ridingTruck = null;
+    this.ridingCar = null;
     this.ridingAirship = false;
     this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
     this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
@@ -1164,6 +1434,8 @@ export class ExplorationEngine {
 
     this.ridingTrain = null;
     this.ridingStreetcar = null;
+    this.ridingTruck = null;
+    this.ridingCar = null;
     this.ridingAirship = true;
     this.velocity.set(0, 0, 0);
     this.zeppelins.getFlagshipBoardingLocalPos(this.airshipLocalPos);
@@ -1423,6 +1695,58 @@ export class ExplorationEngine {
         this.playerPos.x += this.trainCarryScratch.x;
         this.playerPos.z += this.trainCarryScratch.y;
       }
+    } else if (this.ridingTruck) {
+      const st = this.drivingTrucks.getTruckRiderStateById(
+        this.ridingTruck.truckId,
+        this.ridingTruckScratch
+      );
+      if (!st) {
+        this.ridingTruck = null;
+      } else {
+        const sideX = -st.fwdZ;
+        const sideZ = st.fwdX;
+        this.playerPos.x =
+          st.x +
+          this.ridingTruck.relAlong * st.fwdX +
+          this.ridingTruck.relLat * sideX;
+        this.playerPos.z =
+          st.z +
+          this.ridingTruck.relAlong * st.fwdZ +
+          this.ridingTruck.relLat * sideZ;
+        const deltaYaw = Math.atan2(
+          Math.sin(st.yaw - this.ridingTruck.lastYaw),
+          Math.cos(st.yaw - this.ridingTruck.lastYaw)
+        );
+        this.ridingTruck.lastYaw = st.yaw;
+        this.yaw += deltaYaw;
+        this.targetYaw += deltaYaw;
+      }
+    } else if (this.ridingCar) {
+      const st = this.drivingCars.getCarRiderStateById(
+        this.ridingCar.carId,
+        this.ridingCarScratch
+      );
+      if (!st) {
+        this.ridingCar = null;
+      } else {
+        const sideX = -st.fwdZ;
+        const sideZ = st.fwdX;
+        this.playerPos.x =
+          st.x +
+          CAR_REAR_SEAT_ALONG * st.fwdX +
+          this.ridingCar.relLat * sideX;
+        this.playerPos.z =
+          st.z +
+          CAR_REAR_SEAT_ALONG * st.fwdZ +
+          this.ridingCar.relLat * sideZ;
+        const deltaYaw = Math.atan2(
+          Math.sin(st.yaw - this.ridingCar.lastYaw),
+          Math.cos(st.yaw - this.ridingCar.lastYaw)
+        );
+        this.ridingCar.lastYaw = st.yaw;
+        this.yaw += deltaYaw;
+        this.targetYaw += deltaYaw;
+      }
     }
 
     const keyForward = Number(Boolean(this.keys['KeyW'] || this.keys['ArrowUp'])) -
@@ -1463,7 +1787,79 @@ export class ExplorationEngine {
       );
       this.airshipZoneLabel = rideState.zoneLabel;
       this.playerPos.copy(this.ridingAirshipEyeScratch);
+      this.ridePrompt = null;
       return Math.hypot(this.velocity.x, this.velocity.z);
+    }
+
+    if (this.ridingCar) {
+      const st = this.drivingCars.getCarRiderStateById(
+        this.ridingCar.carId,
+        this.ridingCarScratch
+      );
+      if (st) {
+        const sideX = -st.fwdZ;
+        const sideZ = st.fwdX;
+        // Allow gentle side-to-side shifting across the plush rear passenger bench
+        const velLat = this.velocity.x * sideX + this.velocity.z * sideZ;
+        this.ridingCar.relLat = THREE.MathUtils.clamp(
+          this.ridingCar.relLat + velLat * delta * 0.35,
+          -CAR_REAR_SEAT_LAT,
+          CAR_REAR_SEAT_LAT
+        );
+        this.ridingCar.seatSide = this.ridingCar.relLat >= 0 ? 1 : -1;
+        this.playerPos.x =
+          st.x + CAR_REAR_SEAT_ALONG * st.fwdX + this.ridingCar.relLat * sideX;
+        this.playerPos.z =
+          st.z + CAR_REAR_SEAT_ALONG * st.fwdZ + this.ridingCar.relLat * sideZ;
+        const targetEyeY = st.y + CAR_REAR_SEAT_EYE_Y + st.bodyBounceY;
+        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+        this.ridePrompt = `Riding ${st.vehicleLabel} · Press E to Exit`;
+        return 0;
+      }
+      this.ridingCar = null;
+    }
+
+    if (this.ridingTruck) {
+      const st = this.drivingTrucks.getTruckRiderStateById(
+        this.ridingTruck.truckId,
+        this.ridingTruckScratch
+      );
+      if (st) {
+        const sideX = -st.fwdZ;
+        const sideZ = st.fwdX;
+        const velAlong = this.velocity.x * st.fwdX + this.velocity.z * st.fwdZ;
+        const velLat = this.velocity.x * sideX + this.velocity.z * sideZ;
+        const canStepOffTailgate = Math.abs(st.signedSpeed) < 2.2;
+        const rawAlong = this.ridingTruck.relAlong + velAlong * delta;
+        const nextLat = THREE.MathUtils.clamp(
+          this.ridingTruck.relLat + velLat * delta,
+          -TRUCK_BED_HALF_LAT,
+          TRUCK_BED_HALF_LAT
+        );
+        if (canStepOffTailgate && rawAlong < TRUCK_BED_MIN_ALONG - 0.22) {
+          const exitX = st.x - st.fwdX * (TRUCK_HALF_LEN + 0.78) + sideX * nextLat;
+          const exitZ = st.z - st.fwdZ * (TRUCK_HALF_LEN + 0.78) + sideZ * nextLat;
+          const gy = this.city.getGroundHeightAt(exitX, exitZ, 0);
+          this.ridingTruck = null;
+          this.playerPos.set(exitX, gy + 1.72, exitZ);
+          this.ridePrompt = null;
+          return Math.hypot(this.velocity.x, this.velocity.z);
+        }
+        const nextAlong = THREE.MathUtils.clamp(
+          rawAlong,
+          TRUCK_BED_MIN_ALONG,
+          TRUCK_BED_MAX_ALONG
+        );
+        this.ridingTruck.relAlong = nextAlong;
+        this.ridingTruck.relLat = nextLat;
+        this.playerPos.x = st.x + nextAlong * st.fwdX + nextLat * sideX;
+        this.playerPos.z = st.z + nextAlong * st.fwdZ + nextLat * sideZ;
+        const targetEyeY = st.bedFloorY + 1.72;
+        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+        this.ridePrompt = 'Riding in Truck Bed · Press E to Step Off';
+        return Math.hypot(velAlong, velLat) * 0.5;
+      }
+      this.ridingTruck = null;
     }
 
     const colliders = this.city.getCollidersNear(this.playerPos.x, this.playerPos.z);
@@ -2298,7 +2694,40 @@ export class ExplorationEngine {
       }
     }
 
-    if (!this.ridingTrain && !this.ridingStreetcar && footY >= -0.45 && footY <= 2.6) {
+    if (!this.ridingTrain && !this.ridingStreetcar && footY >= -0.45 && footY <= 3.1) {
+      // Natural tailgate walk-up boarding onto slow/stopped truck beds
+      const truckCandPre = this.drivingTrucks.findBoardableTruckBedNear(
+        this.playerPos.x,
+        this.playerPos.z,
+        footY
+      );
+      if (truckCandPre && truckCandPre.autoStepIn) {
+        const st = this.drivingTrucks.getTruckRiderStateById(
+          truckCandPre.truckId,
+          this.ridingTruckScratch
+        );
+        if (st) {
+          const velTowardTruck = this.velocity.x * st.fwdX + this.velocity.z * st.fwdZ;
+          if (velTowardTruck > 0.35) {
+            const sideX = -st.fwdZ;
+            const sideZ = st.fwdX;
+            this.ridingTruck = {
+              truckId: truckCandPre.truckId,
+              relAlong: TRUCK_BED_MIN_ALONG + 0.16,
+              relLat: truckCandPre.relLat,
+              lastYaw: st.yaw,
+            };
+            this.playerPos.set(
+              st.x + this.ridingTruck.relAlong * st.fwdX + this.ridingTruck.relLat * sideX,
+              st.bedFloorY + 1.72,
+              st.z + this.ridingTruck.relAlong * st.fwdZ + this.ridingTruck.relLat * sideZ
+            );
+            this.ridePrompt = 'Riding in Truck Bed · Press E to Step Off';
+            return Math.hypot(this.velocity.x, this.velocity.z);
+          }
+        }
+      }
+
       let trkCol = this.drivingTrucks.resolvePlayerCollision(
         this.playerPos.x,
         this.playerPos.z,
@@ -2342,6 +2771,70 @@ export class ExplorationEngine {
           this.velocity.z = trkCol.impulseZ;
         }
       }
+
+      let carCol = this.drivingCars.resolvePlayerCollision(
+        this.playerPos.x,
+        this.playerPos.z,
+        radius,
+        footY
+      );
+      if (carCol.hit) {
+        if (!this.collidesXZ(carCol.x, carCol.z, radius, colliders, footY, headY)) {
+          this.playerPos.x = carCol.x;
+          this.playerPos.z = carCol.z;
+        } else if (carCol.shoved && carCol.shoveSide !== 0) {
+          const altCol = this.drivingCars.resolvePlayerCollision(
+            this.playerPos.x,
+            this.playerPos.z,
+            radius,
+            footY,
+            carCol.shoveSide === 1 ? -1 : 1
+          );
+          if (!this.collidesXZ(altCol.x, altCol.z, radius, colliders, footY, headY)) {
+            carCol = altCol;
+            this.playerPos.x = carCol.x;
+            this.playerPos.z = carCol.z;
+          } else {
+            if (!this.collidesXZ(carCol.x, this.playerPos.z, radius, colliders, footY, headY)) {
+              this.playerPos.x = carCol.x;
+            }
+            if (!this.collidesXZ(this.playerPos.x, carCol.z, radius, colliders, footY, headY)) {
+              this.playerPos.z = carCol.z;
+            }
+          }
+        } else {
+          if (!this.collidesXZ(carCol.x, this.playerPos.z, radius, colliders, footY, headY)) {
+            this.playerPos.x = carCol.x;
+          }
+          if (!this.collidesXZ(this.playerPos.x, carCol.z, radius, colliders, footY, headY)) {
+            this.playerPos.z = carCol.z;
+          }
+        }
+        if (carCol.shoved) {
+          this.velocity.x = carCol.impulseX;
+          this.velocity.z = carCol.impulseZ;
+        }
+      }
+
+      const nearCar = this.drivingCars.findBoardableCarNear(
+        this.playerPos.x,
+        this.playerPos.z,
+        footY
+      );
+      const nearTruck = this.drivingTrucks.findBoardableTruckBedNear(
+        this.playerPos.x,
+        this.playerPos.z,
+        footY
+      );
+      if (nearCar && (!nearTruck || nearCar.distance <= nearTruck.distance)) {
+        this.ridePrompt = `Press E to Ride in ${nearCar.vehicleLabel} Rear Seat`;
+      } else if (nearTruck) {
+        this.ridePrompt = 'Press E to Climb into Truck Bed';
+      } else {
+        this.ridePrompt = null;
+      }
+    } else {
+      this.ridePrompt = null;
     }
 
     // Smooth elevation tracking for sidewalks, lobby floors, subway stairs, and station platforms
@@ -2510,6 +3003,26 @@ export class ExplorationEngine {
     let landmarkLabel = block ? block.name : addr.district;
     if (this.ridingAirship) {
       landmarkLabel = this.airshipZoneLabel;
+    } else if (this.ridingCar) {
+      const st = this.drivingCars.getCarRiderStateById(
+        this.ridingCar.carId,
+        this.ridingCarScratch
+      );
+      landmarkLabel = st
+        ? st.phase === 'PARKED_AT_HOTEL'
+          ? `${st.vehicleLabel} · Parked at ${st.originHotelName}`
+          : `${st.vehicleLabel} · En Route to ${st.destHotelName}`
+        : '1930s Sedan · Rear Seat';
+    } else if (this.ridingTruck) {
+      const st = this.drivingTrucks.getTruckRiderStateById(
+        this.ridingTruck.truckId,
+        this.ridingTruckScratch
+      );
+      landmarkLabel = st
+        ? st.phase === 'PARKED_IN_YARD'
+          ? `1920s Freight Truck Bed · Parked at ${st.destLabel}`
+          : `1920s Freight Truck Bed · Bound for ${st.destLabel}`
+        : '1920s Freight Truck Bed';
     } else if (this.ridingStreetcar) {
       const st = this.streetcars.getStreetcarStateById(
         this.ridingStreetcar.routeIdx,
@@ -2809,6 +3322,8 @@ export class ExplorationEngine {
       renderCalls: this.lastRenderCalls,
       renderTriangles: this.lastRenderTriangles,
       ridingAirship: this.ridingAirship,
+      ridingVehicle: this.ridingCar ? 'car' : this.ridingTruck ? 'truck' : null,
+      ridePrompt: this.ridePrompt,
       isPointerLocked: this.isPointerLocked,
       hoveredArtifact: this.hoveredArtifact,
     });
@@ -2848,11 +3363,11 @@ export class ExplorationEngine {
       speed = this.resolveMovement(delta, elapsed);
 
       // Subtle head-bob when walking
-      if (speed > 0.4) {
+      if (speed > 0.4 && !this.ridingCar) {
         this.headBobPhase += delta * (speed * 1.45);
       }
-      const bobY = speed > 0.4 ? Math.sin(this.headBobPhase) * 0.042 : 0;
-      const bobX = speed > 0.4 ? Math.cos(this.headBobPhase * 0.5) * 0.02 : 0;
+      const bobY = speed > 0.4 && !this.ridingCar ? Math.sin(this.headBobPhase) * 0.042 : 0;
+      const bobX = speed > 0.4 && !this.ridingCar ? Math.cos(this.headBobPhase * 0.5) * 0.02 : 0;
 
       // Slight extra floor height inside hotel lobbies (y = 0.18)
       this.camera.position.set(
@@ -2874,8 +3389,46 @@ export class ExplorationEngine {
     _euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
-    // Match gentle rigid-body rocking, centrifugal banking, lateral sway, and brake-slippage shudder when riding inside a streetcar or train
-    if (this.isExploring && this.ridingStreetcar) {
+    // Match gentle rigid-body rocking, centrifugal banking, lateral sway, and brake-slippage shudder when riding inside a vehicle
+    if (this.isExploring && this.ridingTruck) {
+      const st = this.drivingTrucks.getTruckRiderStateById(
+        this.ridingTruck.truckId,
+        this.ridingTruckScratch
+      );
+      if (st) {
+        const sideX = -st.fwdZ;
+        const sideZ = st.fwdX;
+        if (Math.abs(st.cabRollRad) > 1e-5) {
+          _trainRollAxis.set(st.fwdX, 0, st.fwdZ);
+          _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.cabRollRad * 0.75);
+          this.camera.quaternion.premultiply(_trainRollQuat);
+        }
+        if (Math.abs(st.cabPitchRad) > 1e-5) {
+          _trainRollAxis.set(sideX, 0, sideZ);
+          _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.cabPitchRad * 0.75);
+          this.camera.quaternion.premultiply(_trainRollQuat);
+        }
+      }
+    } else if (this.isExploring && this.ridingCar) {
+      const st = this.drivingCars.getCarRiderStateById(
+        this.ridingCar.carId,
+        this.ridingCarScratch
+      );
+      if (st) {
+        const sideX = -st.fwdZ;
+        const sideZ = st.fwdX;
+        if (Math.abs(st.bodyRollRad) > 1e-5) {
+          _trainRollAxis.set(st.fwdX, 0, st.fwdZ);
+          _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.bodyRollRad * 0.65);
+          this.camera.quaternion.premultiply(_trainRollQuat);
+        }
+        if (Math.abs(st.bodyPitchRad) > 1e-5) {
+          _trainRollAxis.set(sideX, 0, sideZ);
+          _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.bodyPitchRad * 0.65);
+          this.camera.quaternion.premultiply(_trainRollQuat);
+        }
+      }
+    } else if (this.isExploring && this.ridingStreetcar) {
       const st = this.streetcars.getStreetcarStateById(
         this.ridingStreetcar.routeIdx,
         this.ridingStreetcar.trackDir,
@@ -3172,6 +3725,8 @@ export class ExplorationEngine {
       260,
       this.vehicleObstacleScratch
     );
+    const sharedObsCount = this.vehicleObstacleScratch.length;
+    this.drivingCars.getActiveVehicleObstacles(this.vehicleObstacleScratch);
     const truckStatus = this.drivingTrucks.update(
       delta,
       elapsed,
@@ -3179,6 +3734,20 @@ export class ExplorationEngine {
       this.yaw,
       _frustum,
       this.vehicleObstacleScratch,
+      { hideForHotel: insideHotel }
+    );
+    this.carObstacleScratch.length = 0;
+    for (let i = 0; i < sharedObsCount; i++) {
+      this.carObstacleScratch.push(this.vehicleObstacleScratch[i]);
+    }
+    this.drivingTrucks.getActiveVehicleObstacles(this.carObstacleScratch);
+    const carStatus = this.drivingCars.update(
+      delta,
+      elapsed,
+      this.playerPos,
+      this.yaw,
+      _frustum,
+      this.carObstacleScratch,
       { hideForHotel: insideHotel }
     );
     const undergroundFactor = 1 - playerOpenAirFactor;
@@ -3255,13 +3824,16 @@ export class ExplorationEngine {
       pianoProximity,
       pianoPan
     );
+    const carEngWeighted = carStatus.engineIntensity * 0.72;
+    const useCarEngine = carEngWeighted > truckStatus.engineIntensity;
+    const useCarBrake = carStatus.brakeSqueal > truckStatus.brakeSqueal;
     this.audio.updateTruckAudio(
-      insideHotel ? 0 : truckStatus.engineIntensity,
-      truckStatus.engineRpm,
-      truckStatus.engineLurch,
-      truckStatus.enginePan,
-      insideHotel ? 0 : truckStatus.brakeSqueal,
-      truckStatus.brakePan,
+      insideHotel ? 0 : Math.max(truckStatus.engineIntensity, carEngWeighted),
+      useCarEngine ? Math.min(1, carStatus.engineRpm * 1.15) : truckStatus.engineRpm,
+      useCarEngine ? 0.05 : truckStatus.engineLurch,
+      useCarEngine ? carStatus.enginePan : truckStatus.enginePan,
+      insideHotel ? 0 : Math.max(truckStatus.brakeSqueal, carStatus.brakeSqueal),
+      useCarBrake ? carStatus.brakePan : truckStatus.brakePan,
       undergroundFactor
     );
 
@@ -3493,13 +4065,16 @@ export class ExplorationEngine {
         this.streetcars.getHeadlights(this.streetcarHeadlightScratch);
         this.streetcars.getInteriorLights(this.streetcarInteriorLightScratch);
         this.drivingTrucks.getHeadlights(this.truckHeadlightScratch);
+        this.drivingCars.getHeadlights(this.carHeadlightDynamicScratch);
       } else {
         this.streetcarHeadlightScratch.length = 0;
         this.streetcarInteriorLightScratch.length = 0;
         this.truckHeadlightScratch.length = 0;
+        this.carHeadlightDynamicScratch.length = 0;
       }
       const hasVisibleStreetcars = this.streetcarHeadlightScratch.length > 0;
       const hasVisibleTrucks = this.truckHeadlightScratch.length > 0;
+      const hasVisibleCars = this.carHeadlightDynamicScratch.length > 0;
       if (this.playerPos.y < -1.5 || nearSubwayGarden || nearMonorail) {
         const camPos = this.camera.position;
         const inUnionVault =
@@ -3641,7 +4216,7 @@ export class ExplorationEngine {
         this.streetcarInteriorLightScratch.length = 0;
       }
 
-      if (!insideHotel && this.playerPos.y >= -2.5 && hasVisibleTrucks) {
+      if (!insideHotel && this.playerPos.y >= -2.5 && (hasVisibleTrucks || hasVisibleCars)) {
         const camPos = this.camera.position;
         const trkCandidates = this.trkCandidateScratch;
         trkCandidates.length = 0;
@@ -3652,13 +4227,20 @@ export class ExplorationEngine {
           if (!_frustum.intersectsSphere(_lightSphere)) continue;
           trkCandidates.push(hl);
         }
+        for (let i = 0; i < this.carHeadlightDynamicScratch.length; i++) {
+          const hl = this.carHeadlightDynamicScratch[i];
+          if (hl.origin.distanceToSquared(camPos) > 85 * 85) continue;
+          _lightSphere.radius = computeConeBoundingSphere(hl, _lightSphere.center);
+          if (!_frustum.intersectsSphere(_lightSphere)) continue;
+          trkCandidates.push(hl);
+        }
         if (trkCandidates.length > 1) {
           trkCandidates.sort(
             (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
           );
         }
-        const maxTrkHl = this.isSoftwareGl ? 1 : 2;
-        for (let i = 0; i < Math.min(maxTrkHl, trkCandidates.length); i++) {
+        const maxVehHl = this.isSoftwareGl ? 2 : 3;
+        for (let i = 0; i < Math.min(maxVehHl, trkCandidates.length); i++) {
           this.trainHeadlightScratch.push(trkCandidates[i]);
         }
       }
@@ -3672,7 +4254,11 @@ export class ExplorationEngine {
         playerY: this.playerPos.y,
         openAirFactor: playerOpenAirFactor,
         showGardenTrains:
-          nearSubwayGarden || nearMonorail || hasVisibleStreetcars || hasVisibleTrucks,
+          nearSubwayGarden ||
+          nearMonorail ||
+          hasVisibleStreetcars ||
+          hasVisibleTrucks ||
+          hasVisibleCars,
         shadowTintHex: p.shadowTint,
         shadowOpacity: p.shadowOpacity,
         fogDensity,
@@ -3696,7 +4282,7 @@ export class ExplorationEngine {
         appendDirectionalTrainOccluders: this.appendCombinedDirectionalTrainOccluders,
         appendAirshipGondolaOccluders: this.zeppelins.appendGondolaShadowOccluders,
         playerInsideAirship: this.ridingAirship,
-        playerShadowActive: this.isExploring,
+        playerShadowActive: this.isExploring && !this.ridingCar,
         playerShadowPos: this.playerPos,
         playerShadowYaw: this.yaw,
         maxConeLights: this.isSoftwareGl ? 7 : 12,
@@ -4015,6 +4601,7 @@ export class ExplorationEngine {
     this.subwayTrains.dispose();
     this.streetcars.dispose();
     this.drivingTrucks.dispose();
+    this.drivingCars.dispose();
     this.mats.dispose();
     this.dustPoints.geometry.dispose();
     (this.dustPoints.material as THREE.Material).dispose();

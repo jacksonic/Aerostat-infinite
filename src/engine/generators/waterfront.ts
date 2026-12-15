@@ -1014,8 +1014,8 @@ export function createWaterfrontGenerator(
           // Clamp rotated truck footprint strictly inside yard bounds regardless of orientation
           const absCos = Math.abs(Math.cos(rotY));
           const absSin = Math.abs(Math.sin(rotY));
-          const halfSpanX = absSin * 2.85 + absCos * 1.35;
-          const halfSpanZ = absCos * 2.85 + absSin * 1.35;
+          const halfSpanX = absSin * 3.35 + absCos * 1.56;
+          const halfSpanZ = absCos * 3.35 + absSin * 1.56;
           let tx = THREE.MathUtils.clamp(
             desiredX,
             minX + halfSpanX + 0.35,
@@ -1070,9 +1070,9 @@ export function createWaterfrontGenerator(
               cx,
               cz,
               0,
-              tx + fwdX * 4.2,
-              1.35,
-              tz + fwdZ * 4.2,
+              tx + fwdX * 4.8,
+              1.5,
+              tz + fwdZ * 4.8,
               0xffe1a6,
               11,
               14,
@@ -1082,10 +1082,10 @@ export function createWaterfrontGenerator(
             );
 
             // Twin non-overlapping dirt wheel-track ruts starting cleanly 0.5m ahead of front bumper (18mm proud)
-            const rutDist = 4.55;
+            const rutDist = 5.3;
             const rutLen = 3.1;
-            const rutHalfX = absSin * (rutLen * 0.5) + absCos * 1.15;
-            const rutHalfZ = absCos * (rutLen * 0.5) + absSin * 1.15;
+            const rutHalfX = absSin * (rutLen * 0.5) + absCos * 1.3;
+            const rutHalfZ = absCos * (rutLen * 0.5) + absSin * 1.3;
             const rcx = tx + fwdX * rutDist;
             const rcz = tz + fwdZ * rutDist;
             if (
@@ -1094,7 +1094,7 @@ export function createWaterfrontGenerator(
               rcz - rutHalfZ > minZ + 0.35 &&
               rcz + rutHalfZ < maxZ - 0.35
             ) {
-              for (const trackSide of [-0.9, 0.9]) {
+              for (const trackSide of [-1.05, 1.05]) {
                 const rx = rcx + Math.cos(rotY) * trackSide;
                 const rz = rcz - Math.sin(rotY) * trackSide;
                 addExtBox(
@@ -1114,8 +1114,8 @@ export function createWaterfrontGenerator(
             }
           } else {
             // Spare loose cinder block & cribbing timber lying in the dirt near the abandoned truck (+ shadow caster)
-            const sideX = tx + Math.cos(rotY) * 1.75 + fwdX * 0.55;
-            const sideZ = tz - Math.sin(rotY) * 1.75 + fwdZ * 0.55;
+            const sideX = tx + Math.cos(rotY) * 2.0 + fwdX * 0.65;
+            const sideZ = tz - Math.sin(rotY) * 2.0 + fwdZ * 0.65;
             if (
               sideX > minX + 0.8 &&
               sideX < maxX - 0.8 &&
@@ -1129,7 +1129,7 @@ export function createWaterfrontGenerator(
           }
 
           // 3 tight AABBs along the truck's angled centerline so player collides accurately around it
-          for (const offset of [-1.72, 0.0, 1.72]) {
+          for (const offset of [-2.05, 0.0, 2.05]) {
             colliders.push(
               localBoxToWorldAABB(
                 cx,
@@ -1137,9 +1137,9 @@ export function createWaterfrontGenerator(
                 0,
                 tx + fwdX * offset,
                 tz + fwdZ * offset,
-                1.12,
-                1.12,
-                YARD_TOP_Y + 2.4
+                1.32,
+                1.32,
+                YARD_TOP_Y + 2.88
               )
             );
           }
@@ -1566,10 +1566,10 @@ export function createWaterfrontGenerator(
         -Math.sin(pitchDown),
         Math.cos(info.rotY) * horiz
       ).normalize();
-      const localHeadX = info.x + Math.sin(info.rotY) * 2.54;
-      const localHeadZ = info.z + Math.cos(info.rotY) * 2.54;
+      const localHeadX = info.x + Math.sin(info.rotY) * 3.06;
+      const localHeadZ = info.z + Math.cos(info.rotY) * 3.06;
       const [worldOx, worldOz] = localToWorldXZ(localHeadX, localHeadZ, cx, cz, 0);
-      const originVec = new THREE.Vector3(worldOx, info.baseY + 1.08, worldOz);
+      const originVec = new THREE.Vector3(worldOx, info.baseY + 1.3, worldOz);
 
       const outerAng = 0.31;
       const innerAng = 0.14;
@@ -1586,6 +1586,7 @@ export function createWaterfrontGenerator(
         color: 0xffe4ad,
         intensity: 3.0,
         isUnderground: false,
+        includeDynamicVehicles: true,
       };
       coneData.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
         surfaceOccluders,

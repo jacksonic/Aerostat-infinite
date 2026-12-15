@@ -1723,9 +1723,9 @@ export function createHotelGenerator(
     let parkedCarInfo: { x: number; z: number; rotY: number } | null = null;
     if (rng() > 0.3) {
       const isTaxi = rng() > 0.4;
-      const carX = -8.5 + rng() * 5;
-      const carZ = 31.2;
-      const carRotY = Math.PI / 2 + (rng() - 0.5) * 0.25;
+      const carX = -11.4 + rng() * 2.4;
+      const carZ = 30.8;
+      const carRotY = Math.PI / 2 + (rng() - 0.5) * 0.2;
       const sinR = Math.sin(carRotY);
       const cosR = Math.cos(carRotY);
       const carPts: Array<[number, number]> = [[carX, carZ]];
@@ -2066,8 +2066,9 @@ export function createHotelGenerator(
         color: 0xffe4ad,
         intensity: 2.8,
         isUnderground: false,
+        includeDynamicVehicles: true,
       };
-      const selfEnd = carCasterEnd - 1;
+      const selfEnd = carCasterEnd;
       coneData.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
         surfaceOccluders,
         coneData,

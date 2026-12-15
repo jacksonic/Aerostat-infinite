@@ -671,8 +671,8 @@ export function createStorefrontGenerator(
     ): boolean => {
       const absCos = Math.abs(Math.cos(rotY));
       const absSin = Math.abs(Math.sin(rotY));
-      const halfSpanX = absSin * 2.85 + absCos * 1.35;
-      const halfSpanZ = absCos * 2.85 + absSin * 1.35;
+      const halfSpanX = absSin * 3.35 + absCos * 1.56;
+      const halfSpanZ = absCos * 3.35 + absSin * 1.56;
       const tx = THREE.MathUtils.clamp(desiredX, -20.8 + halfSpanX, 20.8 - halfSpanX);
       const tz = THREE.MathUtils.clamp(desiredZ, -5.2 + halfSpanZ, 5.2 - halfSpanZ);
 
@@ -682,8 +682,8 @@ export function createStorefrontGenerator(
       for (let i = 0; i < plannedTrucks.length; i++) {
         const pt = plannedTrucks[i];
         if (
-          Math.abs(tx - pt.tx) < halfSpanX + pt.halfSpanX + 2.2 &&
-          Math.abs(tz - pt.tz) < halfSpanZ + pt.halfSpanZ + 1.4
+          Math.abs(tx - pt.tx) < halfSpanX + pt.halfSpanX + 2.0 &&
+          Math.abs(tz - pt.tz) < halfSpanZ + pt.halfSpanZ + 1.15
         ) {
           return false;
         }
@@ -713,8 +713,8 @@ export function createStorefrontGenerator(
       if (isDead) {
         const fwdX = Math.sin(rotY);
         const fwdZ = Math.cos(rotY);
-        const sideX = tx + Math.cos(rotY) * 1.72 + fwdX * 0.55;
-        const sideZ = tz - Math.sin(rotY) * 1.72 + fwdZ * 0.55;
+        const sideX = tx + Math.cos(rotY) * 1.98 + fwdX * 0.65;
+        const sideZ = tz - Math.sin(rotY) * 1.98 + fwdZ * 0.65;
         if (
           Math.abs(sideX) <= 20.0 &&
           Math.abs(sideZ) <= 4.7 &&
@@ -1006,7 +1006,7 @@ export function createStorefrontGenerator(
 
       const fwdX = Math.sin(pt.rotY);
       const fwdZ = Math.cos(pt.rotY);
-      for (const offset of [-1.72, 0.0, 1.72]) {
+      for (const offset of [-2.05, 0.0, 2.05]) {
         colliders.push(
           localBoxToWorldAABB(
             cx,
@@ -1014,9 +1014,9 @@ export function createStorefrontGenerator(
             rotSteps,
             pt.tx + fwdX * offset,
             pt.tz + fwdZ * offset,
-            1.12,
-            1.12,
-            ALLEY_TOP_Y + 2.4
+            1.32,
+            1.32,
+            ALLEY_TOP_Y + 2.88
           )
         );
       }
@@ -1036,9 +1036,9 @@ export function createStorefrontGenerator(
           cx,
           cz,
           rotSteps,
-          pt.tx + fwdX * 4.2,
-          1.35,
-          pt.tz + fwdZ * 4.2,
+          pt.tx + fwdX * 4.8,
+          1.5,
+          pt.tz + fwdZ * 4.8,
           0xffe1a6,
           9,
           13,
@@ -1175,10 +1175,10 @@ export function createStorefrontGenerator(
         Math.cos(info.rotY) * horiz,
         rotSteps
       );
-      const localHeadX = info.x + Math.sin(info.rotY) * 2.54;
-      const localHeadZ = info.z + Math.cos(info.rotY) * 2.54;
+      const localHeadX = info.x + Math.sin(info.rotY) * 3.06;
+      const localHeadZ = info.z + Math.cos(info.rotY) * 3.06;
       const [worldOx, worldOz] = localToWorldXZ(localHeadX, localHeadZ, cx, cz, rotSteps);
-      const originVec = new THREE.Vector3(worldOx, info.baseY + 1.08, worldOz);
+      const originVec = new THREE.Vector3(worldOx, info.baseY + 1.3, worldOz);
 
       const outerAng = 0.31;
       const innerAng = 0.14;
@@ -1195,6 +1195,7 @@ export function createStorefrontGenerator(
         color: 0xffe4ad,
         intensity: 2.6,
         isUnderground: false,
+        includeDynamicVehicles: true,
       };
       coneData.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
         surfaceOccluders,
