@@ -33,22 +33,24 @@ import {
   DIAG_MEZZ_Y,
   DIAG_STATION_SPACING,
   GRID_STEP,
+  OCEAN_START_BZ,
   STREET_WIDTH,
+  WATERFRONT_BZ,
+  classifyBlockKind as classifyBlockKindShared,
   createCityBuilderContext,
-  isDiagonalRedLineStation,
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
+  isGardenBlock as isGardenBlockShared,
   isYellowMonorailBlock,
-  isYellowMonorailStation,
   localToWorldXZ,
   worldToLocalXZ,
 } from './generators/shared';
 import { createStreetPropsGenerator } from './generators/streetProps';
+import { StreetcarNetwork, createStreetcarNetwork } from './generators/streetcarNetwork';
+import { createStreetcarTrackGenerator } from './generators/streetcarTrack';
 import { createSubwayStationGenerator } from './generators/subwayStation';
 import {
-  OCEAN_START_BZ,
   SEAWALL_Z,
-  WATERFRONT_BZ,
   createTitanicHarborSystem,
 } from './generators/titanic';
 import { createUnionStationGenerator } from './generators/unionStation';
@@ -100,6 +102,7 @@ export interface CityGenerator {
   getOpenPlazas: () => Array<{ x: number; z: number }>;
   isHotelInteriorVisible: (hotelKey: string) => boolean;
   isInsideHotelAt: (x: number, y: number, z: number) => boolean;
+  getStreetcarNetwork: () => StreetcarNetwork;
   getBlockAt: (x: number, z: number) => CityBlockRecord | undefined;
   findNearestHotelEntrance: (x: number, z: number) => THREE.Vector3 | null;
   findNearestSubwayEntrance: (
@@ -135,6 +138,8 @@ export function createCityGenerator(
   const shadowVolumeRoot = new THREE.Group();
 
   const builderCtx = createCityBuilderContext(seed, mats, isSoftwareGl, shadowVolumeRoot);
+  const streetcarNetwork = createStreetcarNetwork(seed);
+  const streetcarTrack = createStreetcarTrackGenerator(builderCtx, streetcarNetwork);
   const streetProps = createStreetPropsGenerator(builderCtx);
   const subway = createSubwayStationGenerator(builderCtx, streetProps);
   const unionStation = createUnionStationGenerator(builderCtx, streetProps, subway);
@@ -143,7 +148,10 @@ export function createCityGenerator(
   const romanGarden = createRomanGardenGenerator(builderCtx, streetProps);
   const district = createDistrictGenerator(builderCtx, streetProps, subway);
   const waterfront = createWaterfrontGenerator(builderCtx, streetProps, subway);
-  const yellowMonorail = createYellowMonorailGenerator(builderCtx);
+  const yellowMonorail = createYellowMonorailGenerator(
+    builderCtx,
+    (wx, wz, pad) => streetcarNetwork.isPointNearTrack(wx, wz, pad)
+  );
   const redLineLoop = createRedLineLoopGenerator(builderCtx);
 
   const { buildUnionStationBlock } = unionStation;
@@ -296,39 +304,11 @@ export function createCityGenerator(
     bx: number,
     bz: number
   ): 'ocean' | 'waterfront' | 'hotel' | 'district' | 'plaza' | 'garden' | 'union' {
-    if (bz >= OCEAN_START_BZ) return 'ocean';
-    if (bz === WATERFRONT_BZ) return 'waterfront';
-    if (bx === 0 && bz === -1) return 'hotel';
-    if (bx === 0 && bz === 0) return 'union';
-    if (
-      (bx === 1 && bz === 0) ||
-      (bx === 1 && bz === -1) ||
-      (bx === 2 && bz === -1) ||
-      (bx === 2 && bz === 0)
-    ) {
-      return 'garden';
-    }
-    if (isYellowMonorailStation(bx, bz) && bx > 0) {
-      return 'plaza';
-    }
-    const kindRng = mulberry32(hashCoords(seed, bx, bz));
-    const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
-    if (isSubwayGrid) {
-      const r = kindRng();
-      if (!isDiagonalRedLineStation(bx, bz) && r < 0.30) {
-        return 'garden';
-      }
-      return r < 0.68 ? 'plaza' : 'district';
-    }
-    const roll = kindRng();
-    if (roll < 0.35) return 'hotel';
-    if (roll < 0.6) return 'garden';
-    if (roll < 0.72) return 'plaza';
-    return 'district';
+    return classifyBlockKindShared(seed, bx, bz);
   }
 
   function isGardenBlock(bx: number, bz: number): boolean {
-    return classifyBlockKind(bx, bz) === 'garden';
+    return isGardenBlockShared(seed, bx, bz);
   }
 
   function createBlock(bx: number, bz: number): CityBlockRecord {
@@ -366,11 +346,14 @@ export function createCityGenerator(
       if (isYellowMonorailBlock(bx, bz)) {
         yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
       }
+      streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
     }
 
     if (kind === 'union') {
-      return buildUnionStationBlock(bx, bz, cx, cz, rng, key);
+      const rec = buildUnionStationBlock(bx, bz, cx, cz, rng, key);
+      streetcarTrack.attachStreetcarInfrastructure(rec);
+      return rec;
     }
 
     // Consume first roll on random blocks to keep downstream building RNG sequences consistent
@@ -424,6 +407,7 @@ export function createCityGenerator(
       if (isYellowMonorailBlock(bx, bz)) {
         yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
       }
+      streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
     }
 
@@ -457,6 +441,7 @@ export function createCityGenerator(
     if (isYellowMonorailBlock(bx, bz)) {
       yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
     }
+    streetcarTrack.attachStreetcarInfrastructure(rec);
     return rec;
   }
 
@@ -469,6 +454,10 @@ export function createCityGenerator(
     if (record.monorailShadowMesh) {
       shadowVolumeRoot.remove(record.monorailShadowMesh);
       record.monorailShadowMesh.geometry.dispose();
+    }
+    if (record.streetcarShadowMesh) {
+      shadowVolumeRoot.remove(record.streetcarShadowMesh);
+      record.streetcarShadowMesh.geometry.dispose();
     }
     if (record.cargoShipShadowMesh) {
       shadowVolumeRoot.remove(record.cargoShipShadowMesh);
@@ -692,6 +681,13 @@ export function createCityGenerator(
           surfaceVisible &&
           (effDistSq < 48 * 48 ||
             (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.monorailShadowBounds)));
+      }
+      if (rec.streetcarShadowMesh && rec.streetcarShadowBounds) {
+        rec.streetcarShadowMesh.visible =
+          !playerInsideHotel &&
+          surfaceVisible &&
+          (effDistSq < 48 * 48 ||
+            (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.streetcarShadowBounds)));
       }
       if (rec.cargoShipShadowMesh && rec.cargoShipShadowBounds) {
         rec.cargoShipShadowMesh.visible =
@@ -1672,6 +1668,7 @@ export function createCityGenerator(
     getOpenPlazas,
     isHotelInteriorVisible,
     isInsideHotelAt,
+    getStreetcarNetwork: () => streetcarNetwork,
     getBlockAt,
     findNearestHotelEntrance,
     findNearestSubwayEntrance,

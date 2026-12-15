@@ -22,9 +22,9 @@ import {
   createTriangularPrismOccluderTemplate,
 } from '../shadowVolumes';
 import { buildTitanicEngineRoom } from './titanicEngineRoom';
+import { OCEAN_START_BZ, WATERFRONT_BZ } from './shared';
 
-export const WATERFRONT_BZ = 1;
-export const OCEAN_START_BZ = 2;
+export { OCEAN_START_BZ, WATERFRONT_BZ };
 export const SEAWALL_Z = 105.0; // South edge of bz = 1 street/quay band
 export const WATER_LEVEL_Y = -2.2;
 

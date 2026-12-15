@@ -441,7 +441,8 @@ export interface YellowMonorailGenerator {
 }
 
 export function createYellowMonorailGenerator(
-  ctx: CityBuilderContext
+  ctx: CityBuilderContext,
+  isStreetcarTrackNear?: (wx: number, wz: number, pad?: number) => boolean
 ): YellowMonorailGenerator {
   const {
     mats,
@@ -864,17 +865,44 @@ export function createYellowMonorailGenerator(
     staticCasters: StaticShadowCaster[],
     cx: number,
     cz: number,
-    uPos: number,
+    rawUPos: number,
     footBaseY: number,
     withCaisson = false,
     forcePlacement = false
   ): void {
     const legFootV = 6.25;
     const legTopV = 4.05;
+    let uPos = rawUPos;
     if (!forcePlacement && !withCaisson) {
-      for (const sgn of [-1, 1]) {
-        const [wx, wz] = localRotatedToWorldXZ(uPos, sgn * legFootV, cx, cz, MONO_ROT_Y);
-        if (isRotatedColliderHit(existingColliders, wx, wz, 0.0, 12.0, 0.95)) {
+      const checkFeet = (candU: number): 'ok' | 'collider' | 'track' => {
+        let trackHit = false;
+        for (const sgn of [-1, 1]) {
+          const [wx, wz] = localRotatedToWorldXZ(candU, sgn * legFootV, cx, cz, MONO_ROT_Y);
+          if (isRotatedColliderHit(existingColliders, wx, wz, 0.0, 12.0, 0.95)) {
+            return 'collider';
+          }
+          if (isStreetcarTrackNear && isStreetcarTrackNear(wx, wz, 2.75)) {
+            trackHit = true;
+          }
+        }
+        return trackHit ? 'track' : 'ok';
+      };
+
+      const baseStatus = checkFeet(uPos);
+      if (baseStatus === 'collider') {
+        return;
+      }
+      if (baseStatus === 'track') {
+        let shifted = false;
+        for (const delta of [6.5, -6.5]) {
+          const candU = uPos + delta;
+          if (Math.abs(candU) <= 46.0 && checkFeet(candU) === 'ok') {
+            uPos = candU;
+            shifted = true;
+            break;
+          }
+        }
+        if (!shifted) {
           return;
         }
       }

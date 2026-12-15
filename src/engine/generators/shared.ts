@@ -5,6 +5,7 @@ import {
 } from './fountainParticles';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CollisionBox, LightAnchor } from '../../types/world';
+import { generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
 import { MaterialLibrary } from '../materials';
 import {
   OccluderTemplate,
@@ -13,6 +14,9 @@ import {
   buildStaticShadowVolumeGeometry,
   createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
+
+export const WATERFRONT_BZ = 1;
+export const OCEAN_START_BZ = 2;
 
 export const BLOCK_SIZE = 58;
 export const STREET_WIDTH = 12;
@@ -277,6 +281,71 @@ export function isYellowMonorailStation(bx: number, bz: number): boolean {
 
 export function isYellowMonorailTerminusStub(bx: number, bz: number): boolean {
   return bx === -bz && (bx === -1 || bx === -2);
+}
+
+export type CityBlockKind =
+  | 'ocean'
+  | 'waterfront'
+  | 'hotel'
+  | 'district'
+  | 'plaza'
+  | 'garden'
+  | 'union';
+
+export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlockKind {
+  if (bz >= OCEAN_START_BZ) return 'ocean';
+  if (bz === WATERFRONT_BZ) return 'waterfront';
+  if (bx === 0 && bz === -1) return 'hotel';
+  if (bx === 0 && bz === 0) return 'union';
+  if (
+    (bx === 1 && bz === 0) ||
+    (bx === 1 && bz === -1) ||
+    (bx === 2 && bz === -1) ||
+    (bx === 2 && bz === 0)
+  ) {
+    return 'garden';
+  }
+  if (isYellowMonorailStation(bx, bz) && bx > 0) {
+    return 'plaza';
+  }
+  const kindRng = mulberry32(hashCoords(seed, bx, bz));
+  const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
+  if (isSubwayGrid) {
+    const r = kindRng();
+    if (!isDiagonalRedLineStation(bx, bz) && r < 0.30) {
+      return 'garden';
+    }
+    return r < 0.68 ? 'plaza' : 'district';
+  }
+  const roll = kindRng();
+  if (roll < 0.35) return 'hotel';
+  if (roll < 0.6) return 'garden';
+  if (roll < 0.72) return 'plaza';
+  return 'district';
+}
+
+export function isGardenBlock(seed: number, bx: number, bz: number): boolean {
+  return classifyBlockKind(seed, bx, bz) === 'garden';
+}
+
+/**
+ * Deterministic hotel entrance rotation steps (0..3) matching buildHotelBlock in hotel.ts.
+ */
+export function getHotelRotSteps(seed: number, bx: number, bz: number): number {
+  const rng = mulberry32(hashCoords(seed, bx, bz));
+  const isFixedBlock =
+    (bx === 0 && bz === -1) ||
+    (bx === 0 && bz === 0) ||
+    (bx === 1 && bz === 0) ||
+    (bx === 1 && bz === -1) ||
+    (bx === 2 && bz === -1) ||
+    (bx === 2 && bz === 0);
+  if (!isFixedBlock) {
+    rng();
+  }
+  generateHotelName(rng);
+  const rolledRotSteps = bx === 0 && bz === -1 ? 0 : Math.floor(rng() * 4);
+  return isYellowMonorailBlock(bx, bz) ? 0 : rolledRotSteps;
 }
 
 export interface GreenLineConnectionSignInfo {

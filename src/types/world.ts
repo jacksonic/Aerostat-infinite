@@ -273,6 +273,8 @@ export interface CityBlockRecord {
   cargoShipOccluders?: StaticOccluderRecord[];
   monorailShadowMesh?: THREE.Mesh;
   monorailShadowBounds?: THREE.Box3;
+  streetcarShadowMesh?: THREE.Mesh;
+  streetcarShadowBounds?: THREE.Box3;
   shadowVolumeMesh?: THREE.Mesh;
   shadowVolumeBounds?: THREE.Box3;
   hotelInteriorShadowMesh?: THREE.Mesh;

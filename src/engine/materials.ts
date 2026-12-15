@@ -82,6 +82,12 @@ export interface MaterialLibrary {
   tardisDoorNotice: THREE.MeshStandardMaterial;
   tardisStJohnBadge: THREE.MeshStandardMaterial;
   tardisRoofBeacon: THREE.MeshStandardMaterial;
+  streetcarPurple: THREE.MeshLambertMaterial;
+  streetcarWhite: THREE.MeshLambertMaterial;
+  streetcarRailSteel: THREE.MeshStandardMaterial;
+  streetcarRailGroove: THREE.MeshStandardMaterial;
+  streetcarWire: THREE.MeshLambertMaterial;
+  streetcarPoleIron: THREE.MeshStandardMaterial;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   setHighlightsEnabled: (enabled: boolean) => void;
   updateFountainWater: (elapsed: number) => void;
@@ -99,6 +105,8 @@ export interface MaterialLibrary {
     yellowText: string,
     header?: string
   ) => THREE.MeshStandardMaterial;
+  createStreetcarStopSignMaterial: (routeLabel: string) => THREE.MeshStandardMaterial;
+  createStreetcarDestSignMaterial: (label: string) => THREE.MeshLambertMaterial;
   createSubwayPosterMaterial: (variant: number) => THREE.MeshStandardMaterial;
   dispose: () => void;
 }
@@ -3752,6 +3760,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const yellowLineSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const unionSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const greenTransferSignCache = new Map<string, THREE.MeshStandardMaterial>();
+  const streetcarStopSignCache = new Map<string, THREE.MeshStandardMaterial>();
+  const streetcarDestSignCache = new Map<string, THREE.MeshLambertMaterial>();
   const posterCache = new Map<number, THREE.MeshStandardMaterial>();
 
   const createMarqueeMaterial = (hotelName: string): THREE.MeshStandardMaterial => {
@@ -4314,6 +4324,107 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       )
     );
     greenTransferSignCache.set(cacheKey, mat);
+    return mat;
+  };
+
+  const createStreetcarStopSignMaterial = (
+    routeLabel: string
+  ): THREE.MeshStandardMaterial => {
+    if (streetcarStopSignCache.has(routeLabel)) {
+      return streetcarStopSignCache.get(routeLabel)!;
+    }
+    const [canvas, ctx] = makeCanvas(256, 128);
+    const [bCanvas, bCtx] = makeCanvas(256, 128);
+
+    // 1930s Art Deco royal purple & cream streetcar stop enamel blade (2:1)
+    ctx.fillStyle = '#3a1858';
+    ctx.fillRect(0, 0, 256, 128);
+    bCtx.fillStyle = '#4c4c4c';
+    bCtx.fillRect(0, 0, 256, 128);
+
+    ctx.fillStyle = '#f3efe6';
+    ctx.fillRect(6, 6, 244, 116);
+    ctx.fillStyle = '#3a1858';
+    ctx.fillRect(12, 12, 232, 104);
+
+    // Cream header band for bold dark purple lettering
+    ctx.fillStyle = '#f3efe6';
+    ctx.fillRect(18, 18, 220, 38);
+    ctx.fillStyle = '#2d1146';
+    ctx.font = 'bold 21px "Trebuchet MS", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('STREETCAR STOP', 128, 38, 210);
+
+    // Route & direction line on deep purple lower field
+    ctx.fillStyle = '#fbf7ee';
+    ctx.font = 'bold 20px "Playfair Display", Georgia, serif';
+    ctx.fillText(routeLabel.toUpperCase(), 128, 86, 214);
+
+    bCtx.strokeStyle = '#efefef';
+    bCtx.lineWidth = 6;
+    bCtx.strokeRect(8, 8, 240, 112);
+    bCtx.fillStyle = '#dcdcdc';
+    bCtx.font = 'bold 21px "Trebuchet MS", Arial, sans-serif';
+    bCtx.textAlign = 'center';
+    bCtx.textBaseline = 'middle';
+    bCtx.fillText('STREETCAR STOP', 128, 38, 210);
+    bCtx.font = 'bold 20px Georgia, serif';
+    bCtx.fillText(routeLabel.toUpperCase(), 128, 86, 214);
+
+    const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    const bump = regTex(configureDataTexture(bCanvas, maxAniso, 1, 1));
+    bump.wrapS = THREE.ClampToEdgeWrapping;
+    bump.wrapT = THREE.ClampToEdgeWrapping;
+
+    const mat = regMat(
+      applyDistanceFade(
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 1.4,
+          emissiveMap: tex,
+          emissive: new THREE.Color(0xcab6e8),
+          emissiveIntensity: 0.78,
+          roughness: 0.38,
+          metalness: 0.22,
+        })
+      )
+    );
+    streetcarStopSignCache.set(routeLabel, mat);
+    return mat;
+  };
+
+  const createStreetcarDestSignMaterial = (label: string): THREE.MeshLambertMaterial => {
+    if (streetcarDestSignCache.has(label)) {
+      return streetcarDestSignCache.get(label)!;
+    }
+    const [canvas, ctx] = makeCanvas(256, 64);
+    ctx.fillStyle = '#0f0c14';
+    ctx.fillRect(0, 0, 256, 64);
+    ctx.strokeStyle = '#d7c2f0';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, 248, 56);
+    ctx.fillStyle = '#fff9eb';
+    ctx.font = 'bold 22px "Trebuchet MS", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label.toUpperCase(), 128, 33, 232);
+
+    const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    const mat = regMat(
+      new THREE.MeshLambertMaterial({
+        map: tex,
+        emissiveMap: tex,
+        emissive: new THREE.Color(0xfff4d6),
+        emissiveIntensity: 0.95,
+      })
+    );
+    streetcarDestSignCache.set(label, mat);
     return mat;
   };
 
@@ -5265,6 +5376,46 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  // 7. 1930s Purple & White PCC Streetcar Body, Rails, Overhead Trolley Wires & Cast-Iron Poles
+  const streetcarPurple = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0x4b1f6f,
+    })
+  );
+  const streetcarWhite = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0xf3efe6,
+    })
+  );
+  const streetcarRailSteel = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x626b78,
+      roughness: 0.46,
+      metalness: 0.72,
+    })
+  );
+  const streetcarRailGroove = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x181c22,
+      roughness: 0.88,
+      metalness: 0.18,
+    })
+  );
+  const streetcarWire = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0x3b332c,
+      emissive: 0x12100d,
+      emissiveIntensity: 0.25,
+    })
+  );
+  const streetcarPoleIron = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x262b33,
+      roughness: 0.56,
+      metalness: 0.58,
+    })
+  );
+
   // Apply smooth horizon haze & dissolve fade to all surface buildings, plazas, streets, and props
   const noDistanceFade = new Set<THREE.Material>([
     searchlightBeam,
@@ -5280,6 +5431,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     subwayTrainBody,
     subwayTrainBodyRed,
     subwayTrainBodyYellow,
+    streetcarPurple,
+    streetcarWhite,
     subwayWindowLit,
     gravelBallast,
     oceanWater,
@@ -5373,6 +5526,12 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     tardisDoorNotice,
     tardisStJohnBadge,
     tardisRoofBeacon,
+    streetcarPurple,
+    streetcarWhite,
+    streetcarRailSteel,
+    streetcarRailGroove,
+    streetcarWire,
+    streetcarPoleIron,
     setWaterShaderMode,
     setHighlightsEnabled,
     updateFountainWater,
@@ -5386,6 +5545,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     createYellowLineSignMaterial,
     createUnionSignMaterial,
     createGreenTransferSignMaterial,
+    createStreetcarStopSignMaterial,
+    createStreetcarDestSignMaterial,
     createSubwayPosterMaterial,
     dispose: () => {
       textures.forEach((t) => t.dispose());
