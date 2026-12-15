@@ -227,6 +227,7 @@ export function createRomanGardenGenerator(
     pushStaticPrismCaster,
     finalizeBlockShadowMesh,
     fountainParticles,
+    isPointInStreetcarClearance,
   } = ctx;
   const { buildStreetlamp, buildArtifactProp, placeStreetCrowdAndLetters } = streetProps;
   const tardisGen = createTardisGenerator(ctx);
@@ -2229,24 +2230,34 @@ export function createRomanGardenGenerator(
     ];
     cornerLamps.forEach((cl, idx) => {
       if (cl.sunken) return;
+      let lx = cl.lx;
+      let lz = cl.lz;
+      const lampPhase = idx % 2 === 0 ? rng() * Math.PI * 2 : 0;
+      if (isPointInStreetcarClearance(cx + lx, cz + lz, 0.65)) {
+        const inX = Math.sign(lx) * 25.6;
+        const inZ = Math.sign(lz) * 25.6;
+        if (isPointInStreetcarClearance(cx + inX, cz + inZ, 0.65)) return;
+        lx = inX;
+        lz = inZ;
+      }
       const lamp = buildStreetlamp(mats);
-      lamp.position.set(cl.lx, RIM_Y, cl.lz);
+      lamp.position.set(lx, RIM_Y, lz);
       surfaceGroup.add(lamp);
-      pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, cl.lx, 2.94, cl.lz);
+      pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, lz);
       if (idx % 2 === 0) {
         pushLightAnchor(
           lightAnchors,
           cx,
           cz,
           0,
-          cl.lx,
+          lx,
           5.9,
-          cl.lz,
+          lz,
           0xffc978,
           16,
           24,
           1.55,
-          rng() * Math.PI * 2,
+          lampPhase,
           false
         );
       }

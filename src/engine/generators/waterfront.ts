@@ -106,6 +106,7 @@ export function createWaterfrontGenerator(
     pushStaticPrismCaster,
     finalizeBlockShadowMesh,
     flushWindowBatch,
+    isPointInStreetcarClearance,
   } = ctx;
   const {
     buildStreetlamp,
@@ -217,34 +218,39 @@ export function createWaterfrontGenerator(
       });
     }
 
-    // Coastal Bollards & Maritime Quay Lamps along Promenade (skip pier gateway!)
+    // Coastal Bollards & Maritime Quay Lamps along Promenade (skip pier gateway & streetcar track clearance!)
     for (const lx of [-28, -4, 26]) {
       if (lx > openMinX - 1.2 && lx < openMaxX + 1.2) continue;
-      const lamp = buildStreetlamp(mats);
-      lamp.position.set(lx, 0.14, 33.4);
-      surfaceGroup.add(lamp);
-      pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, 33.4);
-      const isNearTitanicShore = bx === 0 || (bx === -1 && lx === 26);
-      pushLightAnchor(
-        lightAnchors,
-        cx,
-        cz,
-        0,
-        lx,
-        5.64,
-        33.4,
-        0xffc670,
-        22,
-        28,
-        1.5,
-        rng() * Math.PI * 2,
-        false,
-        undefined,
-        isNearTitanicShore,
-        isNearTitanicShore
-      );
+      if (!isPointInStreetcarClearance(cx + lx, cz + 33.4, 0.55)) {
+        const lamp = buildStreetlamp(mats);
+        lamp.position.set(lx, 0.14, 33.4);
+        surfaceGroup.add(lamp);
+        pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, 33.4);
+        const isNearTitanicShore = bx === 0 || (bx === -1 && lx === 26);
+        pushLightAnchor(
+          lightAnchors,
+          cx,
+          cz,
+          0,
+          lx,
+          5.64,
+          33.4,
+          0xffc670,
+          22,
+          28,
+          1.5,
+          rng() * Math.PI * 2,
+          false,
+          undefined,
+          isNearTitanicShore,
+          isNearTitanicShore
+        );
+      }
       const bollX = lx + 2.2;
-      if (bollX <= openMinX - 0.8 || bollX >= openMaxX + 0.8) {
+      if (
+        (bollX <= openMinX - 0.8 || bollX >= openMaxX + 0.8) &&
+        !isPointInStreetcarClearance(cx + bollX, cz + 33.9, 0.55)
+      ) {
         const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.65, 8), mats.rustedIron);
         bollard.position.set(bollX, 0.46, 33.9);
         surfaceGroup.add(bollard);
@@ -362,9 +368,9 @@ export function createWaterfrontGenerator(
       pushStaticBoxCaster(staticCasters, cx, cz, 0, 6.5, 0.59, 12.5, 1.6, 0.9, 1.1);
 
       const approachLamp = buildStreetlamp(mats);
-      approachLamp.position.set(3.2, 0.14, 24.0);
+      approachLamp.position.set(3.2, 0.14, 19.5);
       surfaceGroup.add(approachLamp);
-      pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, 3.2, 2.94, 24.0);
+      pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, 3.2, 2.94, 19.5);
       pushLightAnchor(
         lightAnchors,
         cx,
@@ -372,7 +378,7 @@ export function createWaterfrontGenerator(
         0,
         3.2,
         5.64,
-        24.0,
+        19.5,
         0xffc670,
         22,
         26,
@@ -1482,8 +1488,10 @@ export function createWaterfrontGenerator(
     flushWindowBatch(surfaceGroup, windowBatch);
 
     const wfCrowd = [
-      { x: -16.0, z: 31.8, y: 0.14, rotY: 0.15, withLetter: bx === 0 },
-      { x: 25.0, z: 31.2, y: 0.14, rotY: -0.45, withLetter: false },
+      { x: -14.0, z: 33.3, y: 0.14, rotY: 0.15, withLetter: bx === 0 },
+      bx === 0
+        ? { x: -2.0, z: 19.6, y: 0.14, rotY: -0.35, withLetter: false }
+        : { x: 10.5, z: 20.2, y: 0.14, rotY: -0.45, withLetter: false },
     ];
     placeStreetCrowdAndLetters(
       surfaceGroup,

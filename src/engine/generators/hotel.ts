@@ -79,6 +79,7 @@ export function createHotelGenerator(
     pushStaticPrismCaster,
     finalizeBlockShadowMesh,
     flushWindowBatch,
+    isPointInStreetcarClearance,
   } = ctx;
   const {
     buildStreetlamp,
@@ -1677,41 +1678,74 @@ export function createHotelGenerator(
     addWindowsGrid(windowBatch, 38, groundH, 36, 0, rng, true);
     flushWindowBatch(localRotGroup, windowBatch);
 
-    const lamp1X = -13.5;
-    const lamp1 = buildStreetlamp(mats);
-    lamp1.position.set(lamp1X, 0.14, 27.2);
-    localRotGroup.add(lamp1);
-    pushLightAnchor(
-      lightAnchors,
-      cx,
-      cz,
-      rotSteps,
-      lamp1X,
-      5.64,
-      27.2,
-      0xffb866,
-      16 + rng() * 10,
-      24,
-      1.8,
-      rng() * Math.PI * 2,
-      false
-    );
+    const pickHotelLampPos = (lx: number, lz: number): [number, number] | null => {
+      const [wx0, wz0] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
+      if (!isPointInStreetcarClearance(wx0, wz0, 0.65)) return [lx, lz];
+      const [wx1, wz1] = localToWorldXZ(lx, 25.0, cx, cz, rotSteps);
+      if (!isPointInStreetcarClearance(wx1, wz1, 0.65)) return [lx, 25.0];
+      return null;
+    };
 
-    const lamp2 = buildStreetlamp(mats);
-    lamp2.position.set(14.5, 0.14, 27.2);
-    lamp2.rotation.z = 0.08;
-    localRotGroup.add(lamp2);
+    const lamp1Pos = pickHotelLampPos(-13.5, 27.2);
+    const lamp1Dist = 16 + rng() * 10;
+    const lamp1Phase = rng() * Math.PI * 2;
+    if (lamp1Pos) {
+      const lamp1 = buildStreetlamp(mats);
+      lamp1.position.set(lamp1Pos[0], 0.14, lamp1Pos[1]);
+      localRotGroup.add(lamp1);
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        rotSteps,
+        lamp1Pos[0],
+        5.64,
+        lamp1Pos[1],
+        0xffb866,
+        lamp1Dist,
+        24,
+        1.8,
+        lamp1Phase,
+        false
+      );
+    }
+
+    const lamp2Pos = pickHotelLampPos(14.5, 27.2);
+    if (lamp2Pos) {
+      const lamp2 = buildStreetlamp(mats);
+      lamp2.position.set(lamp2Pos[0], 0.14, lamp2Pos[1]);
+      lamp2.rotation.z = 0.08;
+      localRotGroup.add(lamp2);
+    }
 
     let parkedCarInfo: { x: number; z: number; rotY: number } | null = null;
     if (rng() > 0.3) {
-      const car = buildVintageCar(mats, rng() > 0.4, Math.abs(bx + bz));
-      car.position.set(-8.5 + rng() * 5, 0, 31.2);
-      car.rotation.y = Math.PI / 2 + (rng() - 0.5) * 0.25;
-      localRotGroup.add(car);
-      colliders.push(
-        localBoxToWorldAABB(cx, cz, rotSteps, car.position.x, car.position.z, 2.2, 1.2, 1.8)
-      );
-      parkedCarInfo = { x: car.position.x, z: car.position.z, rotY: car.rotation.y };
+      const isTaxi = rng() > 0.4;
+      const carX = -8.5 + rng() * 5;
+      const carZ = 31.2;
+      const carRotY = Math.PI / 2 + (rng() - 0.5) * 0.25;
+      const sinR = Math.sin(carRotY);
+      const cosR = Math.cos(carRotY);
+      const carPts: Array<[number, number]> = [[carX, carZ]];
+      for (const along of [-2.3, 2.3]) {
+        for (const lat of [-1.05, 1.05]) {
+          carPts.push([carX + sinR * along + cosR * lat, carZ + cosR * along - sinR * lat]);
+        }
+      }
+      const carClear = carPts.every(([lx, lz]) => {
+        const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
+        return !isPointInStreetcarClearance(wx, wz, 0.75);
+      });
+      if (carClear) {
+        const car = buildVintageCar(mats, isTaxi, Math.abs(bx + bz));
+        car.position.set(carX, 0, carZ);
+        car.rotation.y = carRotY;
+        localRotGroup.add(car);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, carX, carZ, 2.2, 1.2, 1.8)
+        );
+        parkedCarInfo = { x: carX, z: carZ, rotY: carRotY };
+      }
     }
 
     const signMat = mats.createEvacuationWallSignMaterial(
@@ -1971,8 +2005,12 @@ export function createHotelGenerator(
     pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, crownX, groundH + tier1H + tier2H + crownH / 2 + 0.4, -2, 15, crownH, 15);
     pushStaticPrismCaster(staticCasters, hotelSpireOccluder, cx, cz, rotSteps, crownX, groundH + tier1H + tier2H + crownH + 3.0, -2);
     // Streetlamps
-    pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, rotSteps, lamp1X, 2.94, 27.2);
-    pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, rotSteps, 14.5, 2.94, 27.2);
+    if (lamp1Pos) {
+      pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, rotSteps, lamp1Pos[0], 2.94, lamp1Pos[1]);
+    }
+    if (lamp2Pos) {
+      pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, rotSteps, lamp2Pos[0], 2.94, lamp2Pos[1]);
+    }
     if (hasSouthSubwayEntry) {
       pushSouthSubwaySurfaceCasters(staticCasters, cx, cz);
     }

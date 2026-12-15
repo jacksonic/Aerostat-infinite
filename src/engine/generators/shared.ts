@@ -1015,6 +1015,8 @@ export interface CityBuilderContext {
     extrudeDist?: number
   ) => { mesh: THREE.Mesh; bounds: THREE.Box3 };
   flushWindowBatch: (target: THREE.Group, batch: WindowBatch) => void;
+  isPointNearStreetcarTrack: (wx: number, wz: number, pad?: number) => boolean;
+  isPointInStreetcarClearance: (wx: number, wz: number, extraPad?: number) => boolean;
   dispose: () => void;
 }
 
@@ -1022,7 +1024,11 @@ export function createCityBuilderContext(
   seed: number,
   mats: MaterialLibrary,
   isSoftwareGl: boolean,
-  shadowVolumeRoot: THREE.Group
+  shadowVolumeRoot: THREE.Group,
+  streetcarClearance?: {
+    isPointNearTrack: (wx: number, wz: number, pad?: number) => boolean;
+    isPointInStreetcarClearance: (wx: number, wz: number, extraPad?: number) => boolean;
+  }
 ): CityBuilderContext {
   const shadowPlaceholderMat = new THREE.MeshBasicMaterial({
     colorWrite: false,
@@ -1170,6 +1176,8 @@ export function createCityBuilderContext(
     pushStaticPrismCaster,
     finalizeBlockShadowMesh,
     flushWindowBatch,
+    isPointNearStreetcarTrack: streetcarClearance?.isPointNearTrack ?? (() => false),
+    isPointInStreetcarClearance: streetcarClearance?.isPointInStreetcarClearance ?? (() => false),
     dispose: () => {
       sharedGeos.forEach((g) => g.dispose());
       sharedGeos.clear();

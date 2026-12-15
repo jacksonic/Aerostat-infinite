@@ -83,6 +83,7 @@ export function createUnionStationGenerator(
     pushStaticBoxCaster,
     pushStaticPrismCaster,
     finalizeBlockShadowMesh,
+    isPointInStreetcarClearance,
   } = ctx;
   const { buildStreetlamp, buildArtifactProp, placeStreetCrowdAndLetters } = streetProps;
   const { buildUnionVaultSubway } = createUnionSubwayVaultGenerator(ctx, streetProps);
@@ -681,20 +682,24 @@ export function createUnionStationGenerator(
     for (const lx of [-27.6, -7.2, 7.2, 27.6]) {
       for (const lz of [-27.6, 27.6]) {
         if (Math.abs(lx) < 10 && Math.abs(lz) < 27) continue;
+        const lampPhase = rng() * Math.PI * 2;
+        if (isPointInStreetcarClearance(cx + lx, cz + lz, 0.65)) continue;
         const lamp = buildStreetlamp(mats);
         lamp.position.set(lx, 0.14, lz);
         surfaceGroup.add(lamp);
         pushStaticPrismCaster(surfaceCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, lz);
-        pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.7, lz, 0xffd188, 17, 22, 1.5, rng() * Math.PI * 2, false);
+        pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.7, lz, 0xffd188, 17, 22, 1.5, lampPhase, false);
       }
     }
     for (const lz of [-19.2, 19.2]) {
       for (const lx of [-27.6, 27.6]) {
+        const lampPhase = rng() * Math.PI * 2;
+        if (isPointInStreetcarClearance(cx + lx, cz + lz, 0.65)) continue;
         const lamp = buildStreetlamp(mats);
         lamp.position.set(lx, 0.14, lz);
         surfaceGroup.add(lamp);
         pushStaticPrismCaster(surfaceCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, lz);
-        pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.7, lz, 0xffd188, 17, 22, 1.5, rng() * Math.PI * 2, false);
+        pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.7, lz, 0xffd188, 17, 22, 1.5, lampPhase, false);
       }
     }
 

@@ -75,6 +75,7 @@ export function createDistrictGenerator(
     pushStaticPrismCaster,
     finalizeBlockShadowMesh,
     flushWindowBatch,
+    isPointInStreetcarClearance,
   } = ctx;
   const {
     buildStreetlamp,
@@ -350,34 +351,52 @@ export function createDistrictGenerator(
 
     flushWindowBatch(localRotGroup, windowBatch);
 
-    const hydrant = new THREE.Group();
-    hydrant.position.set(27.2, 0.14, 18.5);
-    const hb = new THREE.Mesh(hydrantBodyGeo, mats.velvetCrimson);
-    hb.position.y = 0.425;
-    const hc = new THREE.Mesh(hydrantCapGeo, mats.agedBrass);
-    hc.position.y = 0.85;
-    hydrant.add(hb, hc);
-    localRotGroup.add(hydrant);
+    const pickClearLocal = (x0: number, z0: number, xAlt: number, zAlt: number): [number, number] | null => {
+      const [wx0, wz0] = localToWorldXZ(x0, z0, cx, cz, rotSteps);
+      if (!isPointInStreetcarClearance(wx0, wz0, 0.65)) return [x0, z0];
+      const [wx1, wz1] = localToWorldXZ(xAlt, zAlt, cx, cz, rotSteps);
+      if (!isPointInStreetcarClearance(wx1, wz1, 0.65)) return [xAlt, zAlt];
+      return null;
+    };
 
-    const lamp = buildStreetlamp(mats);
-    lamp.position.set(-27.0, 0.14, 27.0);
-    localRotGroup.add(lamp);
-    if (rng() > 0.35) {
-      pushLightAnchor(
-        lightAnchors,
-        cx,
-        cz,
-        rotSteps,
-        -27.0,
-        5.64,
-        27.0,
-        0xffb866,
-        16 + rng() * 10,
-        24,
-        1.8,
-        rng() * Math.PI * 2,
-        false
-      );
+    const hydrantPos = pickClearLocal(27.2, 18.5, 24.8, 18.5);
+    if (hydrantPos) {
+      const hydrant = new THREE.Group();
+      hydrant.position.set(hydrantPos[0], 0.14, hydrantPos[1]);
+      const hb = new THREE.Mesh(hydrantBodyGeo, mats.velvetCrimson);
+      hb.position.y = 0.425;
+      const hc = new THREE.Mesh(hydrantCapGeo, mats.agedBrass);
+      hc.position.y = 0.85;
+      hydrant.add(hb, hc);
+      localRotGroup.add(hydrant);
+    }
+
+    const distLampPos = pickClearLocal(-27.0, 27.0, -24.5, 24.5);
+    const hasLampLight = rng() > 0.35;
+    if (distLampPos) {
+      const lamp = buildStreetlamp(mats);
+      lamp.position.set(distLampPos[0], 0.14, distLampPos[1]);
+      localRotGroup.add(lamp);
+      if (hasLampLight) {
+        pushLightAnchor(
+          lightAnchors,
+          cx,
+          cz,
+          rotSteps,
+          distLampPos[0],
+          5.64,
+          distLampPos[1],
+          0xffb866,
+          16 + rng() * 10,
+          24,
+          1.8,
+          rng() * Math.PI * 2,
+          false
+        );
+      }
+    } else if (hasLampLight) {
+      rng();
+      rng();
     }
 
     let hasDistrictArtifact = false;
@@ -459,8 +478,12 @@ export function createDistrictGenerator(
         pushStaticPrismCaster(staticCasters, waterTankConeOccluder, cx, cz, rotSteps, b.x, b.h + 6.35, b.z);
       }
     });
-    pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, rotSteps, -27.0, 2.94, 27.0);
-    pushStaticPrismCaster(staticCasters, hydrantOccluder, cx, cz, rotSteps, 27.2, 0.14 + 0.48, 18.5);
+    if (distLampPos) {
+      pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, rotSteps, distLampPos[0], 2.94, distLampPos[1]);
+    }
+    if (hydrantPos) {
+      pushStaticPrismCaster(staticCasters, hydrantOccluder, cx, cz, rotSteps, hydrantPos[0], 0.14 + 0.48, hydrantPos[1]);
+    }
     if (hasDistrictArtifact) {
       pushStaticPrismCaster(staticCasters, pedestalOccluder, cx, cz, rotSteps, 0, 0.14 + 0.43, 0);
     }

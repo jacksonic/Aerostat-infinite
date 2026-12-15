@@ -207,7 +207,7 @@ export function createStreetcarTrackGenerator(
       if (isInsideUnionPlatformFootprint(wx, wz)) {
         return null;
       }
-      if (network.isPointNearTrack(wx, wz, 2.35)) {
+      if (network.isPointNearTrack(wx, wz, 2.35) || network.isPointInStreetcarClearance(wx, wz, 0.75)) {
         return null;
       }
       if (hasColliderNear(rec.colliders, wx, wz, 0.45, 0.8)) {

@@ -116,7 +116,15 @@ export interface StreetPropsGenerator {
 }
 
 export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetPropsGenerator {
-  const { seed, mats, regGeo, redSigMat, carLampMat, pushStaticBoxCaster } = ctx;
+  const {
+    seed,
+    mats,
+    regGeo,
+    redSigMat,
+    carLampMat,
+    pushStaticBoxCaster,
+    isPointInStreetcarClearance,
+  } = ctx;
 
   // Articulated standing-person occluder templates (heads, 1934 hats, gowns, tailored torsos, limbs, canes)
   const personHeadOccluder = createClosedPrismOccluderTemplate(0.092, 0.102, 0.21, 8);
@@ -1459,11 +1467,51 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     crowdCasters?: StaticShadowCaster[]
   ): void {
     spots.forEach((spot, idx) => {
+      let sx = spot.x;
+      let sy = spot.y;
+      let sz = spot.z;
+      const [initWx, initWz] = localToWorldXZ(sx, sz, cx, cz, rotSteps);
+      if (isPointInStreetcarClearance(initWx, initWz, 0.85)) {
+        const candidates: Array<[number, number]> = [];
+        for (const inset of [26.6, 25.0, 23.5]) {
+          const ix = Math.abs(spot.x) > inset ? Math.sign(spot.x) * inset : spot.x;
+          const iz = Math.abs(spot.z) > inset ? Math.sign(spot.z) * inset : spot.z;
+          if (Math.abs(spot.z) >= Math.abs(spot.x)) {
+            candidates.push([spot.x, iz], [ix, iz], [ix, spot.z]);
+          } else {
+            candidates.push([ix, spot.z], [ix, iz], [spot.x, iz]);
+          }
+        }
+        const dirInX = -Math.sign(spot.x || 1);
+        const dirInZ = -Math.sign(spot.z || 1);
+        if (Math.abs(spot.z) >= Math.abs(spot.x)) {
+          candidates.push([spot.x, spot.z + dirInZ * 2.5], [spot.x, spot.z + dirInZ * 4.5]);
+        } else {
+          candidates.push([spot.x + dirInX * 2.5, spot.z], [spot.x + dirInX * 4.5, spot.z]);
+        }
+
+        let picked = false;
+        for (let c = 0; c < candidates.length; c++) {
+          const [nx, nz] = candidates[c];
+          const [cwx, cwz] = localToWorldXZ(nx, nz, cx, cz, rotSteps);
+          if (!isPointInStreetcarClearance(cwx, cwz, 0.85)) {
+            sx = nx;
+            sz = nz;
+            if (sy < 0.14 && Math.abs(sx) <= 28.8 && Math.abs(sz) <= 28.8) {
+              sy = 0.14;
+            }
+            picked = true;
+            break;
+          }
+        }
+        if (!picked) return;
+      }
+
       const style: 'gown' | 'tuxedo' = (bx + bz + idx) % 2 === 0 ? 'gown' : 'tuxedo';
       const poseIdx = Math.floor(rng() * 4);
       const variantSeed = Math.abs(hashCoords(seed, bx + idx, bz - idx, 61 + idx));
       const built = buildGlamorousPerson(style, poseIdx, variantSeed);
-      built.group.position.set(spot.x, spot.y, spot.z);
+      built.group.position.set(sx, sy, sz);
       built.group.rotation.y = spot.rotY;
 
       if (crowdCasters) {
@@ -1503,10 +1551,35 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       if (spot.withLetter) {
         const cosR = Math.cos(spot.rotY);
         const sinR = Math.sin(spot.rotY);
-        const lx = spot.x + built.letterOffset.x * cosR + built.letterOffset.z * sinR;
-        const lz = spot.z - built.letterOffset.x * sinR + built.letterOffset.z * cosR;
-        const [wax, waz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
-        const worldPos = new THREE.Vector3(wax, spot.y, waz);
+        const offX = built.letterOffset.x * cosR + built.letterOffset.z * sinR;
+        const offZ = -built.letterOffset.x * sinR + built.letterOffset.z * cosR;
+        let lx = sx + offX;
+        let lz = sz + offZ;
+        let [wax, waz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
+        let letterYaw = rng() * Math.PI * 2;
+        if (isPointInStreetcarClearance(wax, waz, 0.75)) {
+          const flippedX = sx - offX;
+          const flippedZ = sz - offZ;
+          const [fx, fz] = localToWorldXZ(flippedX, flippedZ, cx, cz, rotSteps);
+          if (!isPointInStreetcarClearance(fx, fz, 0.75)) {
+            lx = flippedX;
+            lz = flippedZ;
+            wax = fx;
+            waz = fz;
+          } else {
+            const inX = sx - Math.sign(sx || 1) * 0.55;
+            const inZ = sz - Math.sign(sz || 1) * 0.55;
+            const [ix, iz] = localToWorldXZ(inX, inZ, cx, cz, rotSteps);
+            if (isPointInStreetcarClearance(ix, iz, 0.75)) {
+              return;
+            }
+            lx = inX;
+            lz = inZ;
+            wax = ix;
+            waz = iz;
+          }
+        }
+        const worldPos = new THREE.Vector3(wax, sy, waz);
         const letterTpl =
           STREET_LETTERS[hashCoords(seed, bx, bz, 303 + idx) % STREET_LETTERS.length];
         const builtLetter = buildArtifactProp(
@@ -1519,8 +1592,8 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
           false,
           lightAnchors
         );
-        builtLetter.group.position.set(lx, spot.y, lz);
-        builtLetter.group.rotation.y = rng() * Math.PI * 2;
+        builtLetter.group.position.set(lx, sy, lz);
+        builtLetter.group.rotation.y = letterYaw;
         targetGroup.add(builtLetter.group);
         artifacts.push(builtLetter.artifact);
       }

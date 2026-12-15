@@ -1637,32 +1637,33 @@ export function createYellowMonorailGenerator(
         true
       );
       // Flanking rim marble pillars with steel truss brackets near NE & SW garden rim corners
-      addRomanGardenMarbleSupport(
-        bakeGroup,
-        tmpGeos,
-        rec.colliders,
-        rec.lightAnchors,
-        staticCasters,
-        cx,
-        cz,
-        -40.5,
-        0.0,
-        0.54,
-        false
-      );
-      addRomanGardenMarbleSupport(
-        bakeGroup,
-        tmpGeos,
-        rec.colliders,
-        rec.lightAnchors,
-        staticCasters,
-        cx,
-        cz,
-        40.5,
-        0.0,
-        0.54,
-        false
-      );
+      for (const rawU of [-40.5, 40.5]) {
+        let flankU = rawU;
+        const [wx0, wz0] = localRotatedToWorldXZ(flankU, 0, cx, cz, MONO_ROT_Y);
+        if (ctx.isPointInStreetcarClearance(wx0, wz0, 1.55)) {
+          for (const candAbs of [38.2, 36.5]) {
+            const candU = Math.sign(rawU) * candAbs;
+            const [cwx, cwz] = localRotatedToWorldXZ(candU, 0, cx, cz, MONO_ROT_Y);
+            if (!ctx.isPointInStreetcarClearance(cwx, cwz, 1.55)) {
+              flankU = candU;
+              break;
+            }
+          }
+        }
+        addRomanGardenMarbleSupport(
+          bakeGroup,
+          tmpGeos,
+          rec.colliders,
+          rec.lightAnchors,
+          staticCasters,
+          cx,
+          cz,
+          flankU,
+          0.0,
+          0.54,
+          false
+        );
+      }
     } else if (kind === 'ocean') {
       if (isOceanStubEnd) {
         // Straight twin-track caisson bent on the ocean neck before curving into the 60m harbor loop

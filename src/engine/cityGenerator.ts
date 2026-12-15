@@ -137,8 +137,12 @@ export function createCityGenerator(
   const rootGroup = new THREE.Group();
   const shadowVolumeRoot = new THREE.Group();
 
-  const builderCtx = createCityBuilderContext(seed, mats, isSoftwareGl, shadowVolumeRoot);
   const streetcarNetwork = createStreetcarNetwork(seed);
+  const builderCtx = createCityBuilderContext(seed, mats, isSoftwareGl, shadowVolumeRoot, {
+    isPointNearTrack: (wx, wz, pad) => streetcarNetwork.isPointNearTrack(wx, wz, pad),
+    isPointInStreetcarClearance: (wx, wz, extraPad) =>
+      streetcarNetwork.isPointInStreetcarClearance(wx, wz, extraPad),
+  });
   const streetcarTrack = createStreetcarTrackGenerator(builderCtx, streetcarNetwork);
   const streetProps = createStreetPropsGenerator(builderCtx);
   const subway = createSubwayStationGenerator(builderCtx, streetProps);

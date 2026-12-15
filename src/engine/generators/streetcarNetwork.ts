@@ -229,6 +229,7 @@ export interface StreetcarNetwork {
     qTarget: number
   ) => number;
   isPointNearTrack: (wx: number, wz: number, pad?: number) => boolean;
+  isPointInStreetcarClearance: (wx: number, wz: number, extraPad?: number) => boolean;
   getBuildingWallAnchor: (
     bx: number,
     bz: number,
@@ -858,7 +859,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         // Right-hand side = Forward x Up = (-tz, 0, tx)
         const rx = -pt.tz;
         const rz = pt.tx;
-        const curbOff = isWaterfront ? 2.4 : 6.35;
+        const curbOff = isWaterfront ? 2.65 : 6.35;
         const signFwdOff = routeIdx === 0 && isWaterfront && trackDir === 0 ? 3.2 : 5.75;
         let signX = pt.x + pt.tx * signFwdOff + rx * curbOff;
         let signZ = pt.z + pt.tz * signFwdOff + rz * curbOff;
@@ -1588,6 +1589,57 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     return false;
   }
 
+  function isPointInStreetcarClearance(wx: number, wz: number, extraPad = 0.65): boolean {
+    const bx = Math.round(wx / GRID_STEP);
+    const bz = Math.round(wz / GRID_STEP);
+    const nearRoutes = getRoutesNearBlock(bx, bz);
+    for (let r = 0; r < nearRoutes.length; r++) {
+      const tracks = nearRoutes[r].tracks;
+      for (let tIdx = 0; tIdx < tracks.length; tIdx++) {
+        const segs = tracks[tIdx].segments;
+        for (let i = 0; i < segs.length; i++) {
+          const s = segs[i];
+          if (s.type === 'line') {
+            const dx = s.x1 - s.x0;
+            const dz = s.z1 - s.z0;
+            const lSq = dx * dx + dz * dz;
+            const t =
+              lSq > 1e-6
+                ? THREE.MathUtils.clamp(((wx - s.x0) * dx + (wz - s.z0) * dz) / lSq, 0, 1)
+                : 0;
+            const px = s.x0 + t * dx;
+            const pz = s.z0 + t * dz;
+            if (Math.hypot(wx - px, wz - pz) <= STREETCAR_CAR_HALF_WIDTH + extraPad) return true;
+          } else {
+            const rad = Math.hypot(wx - s.cx, wz - s.cz);
+            const chordRad = Math.sqrt(
+              Math.max(1.0, s.radius * s.radius - STREETCAR_BOGIE_HALF_BASE * STREETCAR_BOGIE_HALF_BASE)
+            );
+            const innerReach = s.radius - chordRad + STREETCAR_CAR_HALF_WIDTH + extraPad;
+            const outerReach =
+              Math.hypot(chordRad + STREETCAR_CAR_HALF_WIDTH, STREETCAR_CAR_HALF_LEN - 0.9) -
+              s.radius +
+              extraPad;
+            if (rad >= s.radius - innerReach && rad <= s.radius + outerReach) {
+              const ang = Math.atan2(wz - s.cz, wx - s.cx);
+              let rel = ang - s.startAngle;
+              if (s.sweepAngle >= 0) {
+                while (rel < -0.22) rel += Math.PI * 2;
+                while (rel > Math.PI * 2 - 0.22) rel -= Math.PI * 2;
+                if (rel >= -0.22 && rel <= s.sweepAngle + 0.22) return true;
+              } else {
+                while (rel > 0.22) rel -= Math.PI * 2;
+                while (rel < -Math.PI * 2 + 0.22) rel += Math.PI * 2;
+                if (rel <= 0.22 && rel >= s.sweepAngle - 0.22) return true;
+              }
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   function getBuildingWallAnchor(
     bx: number,
     bz: number,
@@ -1728,6 +1780,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     evalStreetcarById,
     getFirstCarIdAtTime,
     isPointNearTrack,
+    isPointInStreetcarClearance,
     getBuildingWallAnchor,
   };
 }
