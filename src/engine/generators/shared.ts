@@ -345,6 +345,10 @@ export function isGardenBlock(seed: number, bx: number, bz: number): boolean {
   return classifyBlockKind(seed, bx, bz) === 'garden';
 }
 
+export function isPlazaBlock(seed: number, bx: number, bz: number): boolean {
+  return classifyBlockKind(seed, bx, bz) === 'plaza';
+}
+
 /**
  * Deterministic hotel entrance rotation steps (0..3) matching buildHotelBlock in hotel.ts.
  */

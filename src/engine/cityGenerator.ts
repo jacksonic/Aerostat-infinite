@@ -4,6 +4,7 @@ import {
   CollisionBox,
   ConeLightData,
   LightAnchor,
+  PlazaNeighbors,
   RomanGardenZone,
   StaticCarHeadlightRig,
   StaticOccluderRecord,
@@ -21,7 +22,7 @@ import {
 import { createBrownstoneGenerator } from './generators/brownstone';
 import { createDistrictGenerator } from './generators/district';
 import { createHotelGenerator } from './generators/hotel';
-import { createPlazaGenerator } from './generators/plaza';
+import { createPlazaGenerator, getPlazaSurfaceY } from './generators/plaza';
 import { createStorefrontGenerator } from './generators/storefront';
 import {
   GARDEN_BASIN_HALF,
@@ -45,6 +46,7 @@ import {
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
   isGardenBlock as isGardenBlockShared,
+  isPlazaBlock as isPlazaBlockShared,
   isYellowMonorailBlock,
   localToWorldXZ,
   worldToLocalXZ,
@@ -334,6 +336,10 @@ export function createCityGenerator(
     return isGardenBlockShared(seed, bx, bz);
   }
 
+  function isPlazaBlock(bx: number, bz: number): boolean {
+    return isPlazaBlockShared(seed, bx, bz);
+  }
+
   function createBlock(bx: number, bz: number): CityBlockRecord {
     const key = `${bx},${bz}`;
     const rng = mulberry32(hashCoords(seed, bx, bz));
@@ -434,11 +440,39 @@ export function createCityGenerator(
       return rec;
     }
 
+    const buildPlazaWithNeighbors = (): CityBlockRecord => {
+      const north = isPlazaBlock(bx, bz - 1);
+      const south = isPlazaBlock(bx, bz + 1);
+      const east = isPlazaBlock(bx + 1, bz);
+      const west = isPlazaBlock(bx - 1, bz);
+      const plazaNeighbors: PlazaNeighbors = {
+        north,
+        south,
+        east,
+        west,
+        nw: north && west && isPlazaBlock(bx - 1, bz - 1),
+        ne: north && east && isPlazaBlock(bx + 1, bz - 1),
+        sw: south && west && isPlazaBlock(bx - 1, bz + 1),
+        se: south && east && isPlazaBlock(bx + 1, bz + 1),
+      };
+      return buildPlazaBlock(
+        bx,
+        bz,
+        cx,
+        cz,
+        rng,
+        key,
+        isSubwayGrid,
+        hasSouthSubwayEntry,
+        plazaNeighbors
+      );
+    };
+
     const rec =
       kind === 'hotel'
         ? buildHotelBlock(bx, bz, cx, cz, rng, key, hasSouthSubwayEntry)
         : kind === 'plaza'
-        ? buildPlazaBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        ? buildPlazaWithNeighbors()
         : kind === 'storefront'
         ? buildStorefrontBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
         : kind === 'brownstone'
@@ -1389,6 +1423,10 @@ export function createCityGenerator(
       if (Math.abs(lx) < ps.basinHalf && Math.abs(lz) < ps.basinHalf) {
         return ps.floorY;
       }
+    }
+
+    if (rec.plazaNeighbors) {
+      return getPlazaSurfaceY(rec.plazaNeighbors, x - cx, z - cz);
     }
 
     const localDx = Math.abs(x - cx);

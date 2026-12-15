@@ -21,7 +21,10 @@ type ArchMaterialBucket =
   | 'glassLit'
   | 'stoneDark'
   | 'water'
-  | 'wood';
+  | 'wood'
+  | 'travertine'
+  | 'foliage'
+  | 'soil';
 
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -81,6 +84,9 @@ class ArchGeometryBuilder {
     stoneDark: [],
     water: [],
     wood: [],
+    travertine: [],
+    foliage: [],
+    soil: [],
   };
 
   public add(
@@ -1664,6 +1670,370 @@ function buildSunkenMeetingMeshes(
   return b.finalize(regGeo);
 }
 
+export type ParkBenchStyle = 'classic' | 'double_planter' | 'paired_nook' | 'l_corner';
+export type ConversationAreaStyle = 'pergola' | 'exedra' | 'bistro' | 'alcove';
+
+function appendParkBenchToBuilder(
+  b: ArchGeometryBuilder,
+  cx: number,
+  baseY: number,
+  cz: number,
+  rotY: number,
+  len = 2.6
+): void {
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  const toWorld = (lx: number, lz: number): [number, number] => [
+    cx + lx * cos + lz * sin,
+    cz - lx * sin + lz * cos,
+  ];
+  const placeBox = (
+    bucket: ArchMaterialBucket,
+    w: number,
+    h: number,
+    d: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    rx = 0
+  ) => {
+    const [wx, wz] = toWorld(lx, lz);
+    b.addBox(bucket, w, h, d, wx, baseY + ly, wz, rx, rotY, 0, 5);
+  };
+
+  // 3 sculpted cast-iron leg frames (embedded 0.02 below baseY; uprights embedded 8mm into foot shoe)
+  const legXs = [-len * 0.41, 0, len * 0.41];
+  for (let i = 0; i < legXs.length; i++) {
+    const ux = legXs[i];
+    placeBox('iron', 0.1, 0.068, 0.58, ux, 0.014, 0.0);
+    placeBox('iron', 0.062, 0.416, 0.062, ux, 0.244, 0.21);
+    placeBox('iron', 0.062, 0.85, 0.062, ux, 0.468, -0.22, -0.13);
+    placeBox('iron', 0.052, 0.05, 0.34, ux, 0.405, 0.0);
+  }
+
+  // 3 mahogany seat slats (strictly above leg tops at 0.452)
+  for (const sz of [0.18, 0.01, -0.16]) {
+    placeBox('wood', len, 0.042, 0.13, 0, 0.478, sz);
+  }
+
+  // 2 gently inclined mahogany backrest slats
+  placeBox('wood', len, 0.135, 0.036, 0, 0.665, -0.22, -0.14);
+  placeBox('wood', len, 0.135, 0.036, 0, 0.845, -0.252, -0.14);
+
+  // End armrests & brass finials
+  for (const side of [-1, 1] as const) {
+    const ax = side * (len * 0.5 + 0.036);
+    placeBox('iron', 0.048, 0.19, 0.44, ax, 0.57, 0.0);
+    placeBox('brass', 0.064, 0.038, 0.5, ax, 0.692, 0.01);
+    const [fx, fz] = toWorld(ax, 0.25);
+    b.add('brass', new THREE.SphereGeometry(0.04, 8, 6), fx, baseY + 0.728, fz);
+  }
+}
+
+function appendPlanterUrnToBuilder(
+  b: ArchGeometryBuilder,
+  cx: number,
+  baseY: number,
+  cz: number,
+  scale = 1.0
+): void {
+  const s = scale;
+  // Stepped limestone plinth embedded slightly below baseY (each tier embedded into previous)
+  b.addBox('limestone', 0.92 * s, 0.14 * s, 0.92 * s, cx, baseY + 0.05 * s, cz, 0, 0, 0, 6);
+  // Fluted planter bowl (embedded into plinth)
+  b.add(
+    'limestone',
+    new THREE.CylinderGeometry(0.46 * s, 0.34 * s, 0.56 * s, 10),
+    cx,
+    baseY + 0.382 * s,
+    cz
+  );
+  // Marble collar rim (embedded into bowl)
+  b.add(
+    'marble',
+    new THREE.CylinderGeometry(0.51 * s, 0.47 * s, 0.11 * s, 10),
+    cx,
+    baseY + 0.698 * s,
+    cz
+  );
+  // Dark soil bed (embedded into marble collar)
+  b.add(
+    'soil',
+    new THREE.CylinderGeometry(0.42 * s, 0.4 * s, 0.065 * s, 10),
+    cx,
+    baseY + 0.736 * s,
+    cz
+  );
+  // Sculpted trimmed topiary bush (2 stacked spheres)
+  b.add('foliage', new THREE.SphereGeometry(0.42 * s, 10, 8), cx, baseY + 1.06 * s, cz);
+  b.add('foliage', new THREE.SphereGeometry(0.26 * s, 8, 6), cx, baseY + 1.48 * s, cz);
+}
+
+function appendBistroTableToBuilder(
+  b: ArchGeometryBuilder,
+  cx: number,
+  baseY: number,
+  cz: number,
+  radius = 0.64,
+  withChessInlay = true
+): void {
+  // Cast-iron claw plinth & fluted column (embedded 10mm into plinth & brass collar)
+  b.add('iron', new THREE.CylinderGeometry(0.24, 0.34, 0.09, 10), cx, baseY + 0.025, cz);
+  b.add('iron', new THREE.CylinderGeometry(0.07, 0.095, 0.645, 10), cx, baseY + 0.376, cz);
+  b.add('brass', new THREE.CylinderGeometry(0.14, 0.08, 0.085, 10), cx, baseY + 0.684, cz);
+  // Circular marble tabletop + brass apron trim
+  b.add('marble', new THREE.CylinderGeometry(radius, radius * 0.98, 0.056, 16), cx, baseY + 0.74, cz);
+  b.add('brass', new THREE.TorusGeometry(radius + 0.005, 0.018, 6, 20), cx, baseY + 0.74, cz, Math.PI / 2, 0, 0);
+  if (withChessInlay) {
+    // Raised brass-framed dark stone chessboard plaque (each layer embedded 4-5mm into layer below)
+    b.addBox('brass', 0.48, 0.018, 0.48, cx, baseY + 0.772, cz, 0, Math.PI / 4, 0, 4);
+    b.addBox('stoneDark', 0.42, 0.02, 0.42, cx, baseY + 0.786, cz, 0, Math.PI / 4, 0, 4);
+  }
+}
+
+function buildParkBenchMeshes(
+  style: ParkBenchStyle,
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T
+): MergedBucketMeshes {
+  const b = new ArchGeometryBuilder();
+  if (style === 'classic') {
+    appendParkBenchToBuilder(b, 0, 0, 0, 0, 2.6);
+  } else if (style === 'double_planter') {
+    // Raised limestone & marble planter spine separating two back-to-back promenade benches
+    b.addBox('limestone', 2.9, 0.56, 0.72, 0, 0.26, 0, 0, 0, 0, 6);
+    b.addBox('marble', 3.04, 0.11, 0.84, 0, 0.582, 0, 0, 0, 0, 6);
+    b.addBox('soil', 2.66, 0.06, 0.52, 0, 0.628, 0, 0, 0, 0, 4);
+    // 3 sculpted cypress shrubs along the spine
+    for (const sx of [-0.9, 0, 0.9]) {
+      const r = sx === 0 ? 0.36 : 0.3;
+      b.add('foliage', new THREE.SphereGeometry(r, 9, 7), sx, 0.9 + (sx === 0 ? 0.06 : 0), 0);
+    }
+    for (const sx of [-1.42, 1.42]) {
+      b.add('brass', new THREE.SphereGeometry(0.11, 8, 6), sx, 0.74, 0);
+    }
+    appendParkBenchToBuilder(b, 0, 0, 0.78, 0, 2.55);
+    appendParkBenchToBuilder(b, 0, 0, -0.78, Math.PI, 2.55);
+  } else if (style === 'paired_nook') {
+    // Intimate travertine runner with marble end curb trims (overlapping cleanly by 3cm, distinct Y)
+    b.addBox('travertine', 3.4, 0.06, 4.4, 0, 0.01, 0, 0, 0, 0, 8);
+    b.addBox('marble', 3.52, 0.052, 0.18, 0, 0.011, 2.24, 0, 0, 0, 6);
+    b.addBox('marble', 3.52, 0.052, 0.18, 0, 0.011, -2.24, 0, 0, 0, 6);
+    appendParkBenchToBuilder(b, 0, 0.04, -1.62, 0, 2.55);
+    appendParkBenchToBuilder(b, 0, 0.04, 1.62, Math.PI, 2.55);
+    appendBistroTableToBuilder(b, 0, 0.04, 0, 0.56, true);
+  } else {
+    // 'l_corner': L-shaped conversation benches framing a corner planter urn & round side table
+    b.addBox('travertine', 3.8, 0.06, 3.8, 0, 0.01, 0, 0, 0, 0, 8);
+    appendPlanterUrnToBuilder(b, -1.25, 0.04, -1.25, 0.95);
+    appendParkBenchToBuilder(b, 0.45, 0.04, -1.25, 0, 2.35);
+    appendParkBenchToBuilder(b, -1.25, 0.04, 0.45, Math.PI / 2, 2.35);
+    appendBistroTableToBuilder(b, 0.45, 0.04, 0.45, 0.54, false);
+  }
+  return b.finalize(regGeo);
+}
+
+function buildConversationAreaMeshes(
+  style: ConversationAreaStyle,
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T
+): MergedBucketMeshes {
+  const b = new ArchGeometryBuilder();
+  const PAD_TOP = 0.044;
+
+  if (style === 'pergola') {
+    // 1. Octagonal travertine dais + marble border curb
+    b.add('travertine', new THREE.CylinderGeometry(4.55, 4.72, 0.064, 8), 0, 0.012, 0, 0, Math.PI / 8, 0);
+    b.add('marble', new THREE.TorusGeometry(4.58, 0.055, 6, 8), 0, 0.036, 0, Math.PI / 2, 0, Math.PI / 8);
+
+    // 2. 4 Fluted cast-iron & brass pergola corner columns + open bronze/verdigris trellis canopy
+    for (const sx of [-1, 1] as const) {
+      for (const sz of [-1, 1] as const) {
+        const px = sx * 2.75;
+        const pz = sz * 2.75;
+        b.addBox('marble', 0.62, 0.34, 0.62, px, PAD_TOP + 0.15, pz, 0, 0, 0, 5);
+        b.addBox('limestone', 0.48, 0.14, 0.48, px, PAD_TOP + 0.37, pz, 0, 0, 0, 5);
+        b.add('iron', new THREE.CylinderGeometry(0.11, 0.14, 2.7, 10), px, PAD_TOP + 1.76, pz);
+        b.add('brass', new THREE.CylinderGeometry(0.19, 0.12, 0.2, 10), px, PAD_TOP + 3.16, pz);
+      }
+    }
+    // Perimeter pergola beams (4 sides; Z-beams inset slightly in Y so no coplanar cross-joint)
+    for (const sz of [-2.75, 2.75]) {
+      b.addBox('copper', 6.18, 0.24, 0.24, 0, PAD_TOP + 3.35, sz, 0, 0, 0, 8);
+      b.addBox('brass', 6.26, 0.065, 0.28, 0, PAD_TOP + 3.49, sz, 0, 0, 0, 8);
+    }
+    for (const sx of [-2.75, 2.75]) {
+      b.addBox('copper', 0.24, 0.22, 5.24, sx, PAD_TOP + 3.35, 0, 0, 0, 0, 8);
+      b.addBox('brass', 0.28, 0.055, 5.2, sx, PAD_TOP + 3.49, 0, 0, 0, 0, 8);
+    }
+    // Overhead trellis cross-rafters
+    for (let i = -3; i <= 3; i++) {
+      b.addBox('wood', 0.09, 0.14, 5.38, i * 0.78, PAD_TOP + 3.58, 0, 0, 0, 0, 6);
+    }
+    // Central hanging warm Art Deco lantern
+    b.add('brass', new THREE.CylinderGeometry(0.025, 0.025, 0.62, 6), 0, PAD_TOP + 3.24, 0);
+    b.add('copper', new THREE.ConeGeometry(0.32, 0.18, 8), 0, PAD_TOP + 2.94, 0);
+    b.add('glassLit', new THREE.SphereGeometry(0.22, 10, 8), 0, PAD_TOP + 2.74, 0);
+    b.add('brass', new THREE.ConeGeometry(0.11, 0.12, 8), 0, PAD_TOP + 2.5, 0, Math.PI, 0, 0);
+
+    // 3. 4 Inward-facing park benches + central parlor table
+    appendParkBenchToBuilder(b, 0, PAD_TOP, -2.55, 0, 2.5);
+    appendParkBenchToBuilder(b, 0, PAD_TOP, 2.55, Math.PI, 2.5);
+    appendParkBenchToBuilder(b, -2.55, PAD_TOP, 0, Math.PI / 2, 2.5);
+    appendParkBenchToBuilder(b, 2.55, PAD_TOP, 0, -Math.PI / 2, 2.5);
+    appendBistroTableToBuilder(b, 0, PAD_TOP, 0, 0.88, true);
+  } else if (style === 'exedra') {
+    // 1. Circular travertine medallion
+    b.add('travertine', new THREE.CylinderGeometry(4.7, 4.88, 0.064, 20), 0, 0.012, 0);
+    b.add('marble', new THREE.TorusGeometry(4.72, 0.055, 6, 24), 0, 0.036, 0, Math.PI / 2, 0, 0);
+
+    // 2. Central stepped circular planter with layered cypress centerpiece & boxwood ring
+    b.add('limestone', new THREE.CylinderGeometry(1.94, 2.02, 0.64, 16), 0, PAD_TOP + 0.3, 0);
+    b.add('marble', new THREE.CylinderGeometry(2.08, 1.98, 0.12, 16), 0, PAD_TOP + 0.662, 0);
+    b.add('soil', new THREE.CylinderGeometry(1.82, 1.8, 0.06, 16), 0, PAD_TOP + 0.71, 0);
+    // Tall central sculpted cypress tree (trunk + 3 tapered foliage tiers)
+    b.add('wood', new THREE.CylinderGeometry(0.14, 0.2, 0.9, 8), 0, PAD_TOP + 1.08, 0);
+    b.add('foliage', new THREE.ConeGeometry(1.05, 1.35, 10), 0, PAD_TOP + 1.85, 0);
+    b.add('foliage', new THREE.ConeGeometry(0.82, 1.25, 10), 0, PAD_TOP + 2.55, 0);
+    b.add('foliage', new THREE.ConeGeometry(0.52, 1.05, 10), 0, PAD_TOP + 3.22, 0);
+    // 4 low flanking boxwood spheres & brass rim spheres
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2;
+      b.add('foliage', new THREE.SphereGeometry(0.46, 9, 7), Math.cos(ang) * 1.18, PAD_TOP + 1.02, Math.sin(ang) * 1.18);
+      const bAng = ang + Math.PI / 4;
+      b.add('brass', new THREE.SphereGeometry(0.1, 8, 6), Math.cos(bAng) * 1.96, PAD_TOP + 0.78, Math.sin(bAng) * 1.96);
+    }
+
+    // 3. 4 Radially arranged park benches around the planter + 2 companion urns
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const r = 3.28;
+      appendParkBenchToBuilder(b, Math.sin(ang) * r, PAD_TOP, Math.cos(ang) * r, ang, 2.35);
+    }
+    appendPlanterUrnToBuilder(b, -3.75, PAD_TOP, 0, 0.85);
+    appendPlanterUrnToBuilder(b, 3.75, PAD_TOP, 0, 0.85);
+  } else if (style === 'bistro') {
+    // 1. Rectangular travertine & marble-bordered terrace pad (cleanly staggered borders, zero coplanar)
+    b.addBox('travertine', 7.8, 0.064, 6.2, 0, 0.012, 0, 0, 0, 0, 10);
+    for (const sz of [-3.14, 3.14]) {
+      b.addBox('marble', 8.08, 0.056, 0.18, 0, 0.014, sz, 0, 0, 0, 8);
+    }
+    for (const sx of [-3.94, 3.94]) {
+      b.addBox('marble', 0.18, 0.048, 6.14, sx, 0.014, 0, 0, 0, 0, 8);
+    }
+
+    // 2. Twin Parisian chess tables flanked by 4 face-to-face conversation benches
+    for (const tx of [-1.92, 1.92]) {
+      appendBistroTableToBuilder(b, tx, PAD_TOP, 0, 0.68, true);
+      appendParkBenchToBuilder(b, tx, PAD_TOP, -1.55, 0, 2.45);
+      appendParkBenchToBuilder(b, tx, PAD_TOP, 1.55, Math.PI, 2.45);
+    }
+    // 4 Corner limestone planter urns
+    for (const sx of [-3.42, 3.42]) {
+      for (const sz of [-2.58, 2.58]) {
+        appendPlanterUrnToBuilder(b, sx, PAD_TOP, sz, 0.82);
+      }
+    }
+  } else {
+    // 'alcove': Two opposing curved low-wall limestone alcoves + central brass armillary sundial
+    b.add('travertine', new THREE.CylinderGeometry(4.65, 4.82, 0.064, 16), 0, 0.012, 0);
+    b.add('marble', new THREE.TorusGeometry(4.68, 0.055, 6, 20), 0, 0.036, 0, Math.PI / 2, 0, 0);
+
+    // Two opposing 3-segment dwarf balustrade alcove walls (north & south) cradling 4 angled benches
+    for (const side of [-1, 1] as const) {
+      const baseRot = side < 0 ? 0 : Math.PI;
+      for (const seg of [-1, 0, 1] as const) {
+        const ang = baseRot + seg * 0.48;
+        const rWall = 3.72;
+        const wx = Math.sin(ang) * rWall;
+        const wz = -Math.cos(ang) * rWall;
+        // Stagger center segment vertically by 12mm so angled joints never share horizontal planes
+        const segBump = seg === 0 ? 0.012 : 0.0;
+        b.addBox('limestone', 1.78, 0.86, 0.34, wx, PAD_TOP + 0.41 + segBump, wz, 0, -ang, 0, 6);
+        b.addBox('marble', 1.86, 0.12, 0.46, wx, PAD_TOP + 0.885 + segBump, wz, 0, -ang, 0, 6);
+      }
+      // End pier finials on each alcove crescent (distinct bottom & top Y from wall segments)
+      for (const endSign of [-1, 1] as const) {
+        const ang = baseRot + endSign * 0.75;
+        const ex = Math.sin(ang) * 3.72;
+        const ez = -Math.cos(ang) * 3.72;
+        b.addBox('limestone', 0.56, 1.08, 0.56, ex, PAD_TOP + 0.515, ez, 0, -ang, 0, 5);
+        b.addBox('marble', 0.64, 0.12, 0.64, ex, PAD_TOP + 1.092, ez, 0, -ang, 0, 5);
+        b.add('brass', new THREE.SphereGeometry(0.16, 10, 8), ex, PAD_TOP + 1.28, ez);
+      }
+      // 2 inward-facing benches tucked neatly inside each crescent alcove (staggered 5mm so ends never share plane)
+      for (const bSign of [-1, 1] as const) {
+        const bAng = baseRot + bSign * 0.42;
+        const rBench = 2.75;
+        const bx = Math.sin(bAng) * rBench;
+        const bz = -Math.cos(bAng) * rBench;
+        appendParkBenchToBuilder(b, bx, PAD_TOP + (bSign > 0 ? 0.005 : 0), bz, -bAng, 1.85);
+      }
+    }
+
+    // Central fluted marble pedestal & gleaming brass armillary sphere (embedded stacked tiers)
+    b.add('limestone', new THREE.CylinderGeometry(0.86, 0.96, 0.18, 12), 0, PAD_TOP + 0.07, 0);
+    b.add('marble', new THREE.CylinderGeometry(0.42, 0.52, 0.99, 12), 0, PAD_TOP + 0.64, 0);
+    b.add('marble', new THREE.CylinderGeometry(0.62, 0.48, 0.16, 12), 0, PAD_TOP + 1.19, 0);
+    const armY = PAD_TOP + 1.96;
+    b.add('copper', new THREE.CylinderGeometry(0.08, 0.14, 0.27, 10), 0, PAD_TOP + 1.38, 0);
+    b.add('brass', new THREE.TorusGeometry(0.58, 0.036, 8, 22), 0, armY, 0, 0, 0, 0);
+    b.add('brass', new THREE.TorusGeometry(0.54, 0.032, 8, 22), 0, armY, 0, Math.PI / 2, 0.38, 0);
+    b.add('copper', new THREE.TorusGeometry(0.5, 0.03, 8, 22), 0, armY, 0, 0.45, Math.PI / 3, 0.25);
+    b.add('brass', new THREE.CylinderGeometry(0.022, 0.022, 1.48, 6), 0, armY, 0, 0, 0, -0.58);
+    b.add('brass', new THREE.SphereGeometry(0.11, 10, 8), 0, armY, 0);
+  }
+
+  return b.finalize(regGeo);
+}
+
+function buildQuadPavilionMeshes(
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T
+): MergedBucketMeshes {
+  const b = new ArchGeometryBuilder();
+
+  // Stepped circular marble & travertine rotunda dais
+  b.add('limestone', new THREE.CylinderGeometry(5.25, 5.42, 0.08, 24), 0, 0.02, 0);
+  b.add('travertine', new THREE.CylinderGeometry(4.65, 4.72, 0.048, 24), 0, 0.064, 0);
+  const DTOP = 0.088;
+
+  // 8 Fluted rotunda columns arranged on diagonals/octants (embedded stacked tiers)
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const r = 4.08;
+    const px = Math.sin(ang) * r;
+    const pz = Math.cos(ang) * r;
+    b.add('marble', new THREE.CylinderGeometry(0.24, 0.28, 0.34, 10), px, DTOP + 0.15, pz);
+    b.add('iron', new THREE.CylinderGeometry(0.12, 0.15, 3.16, 10), px, DTOP + 1.87, pz);
+    b.add('brass', new THREE.CylinderGeometry(0.22, 0.14, 0.22, 10), px, DTOP + 3.51, pz);
+  }
+
+  // Ring entablature & open-ribbed verdigris copper dome cupola
+  b.add('limestone', new THREE.TorusGeometry(4.08, 0.2, 8, 24), 0, DTOP + 3.74, 0, Math.PI / 2, 0, 0);
+  b.add('brass', new THREE.TorusGeometry(4.24, 0.055, 6, 24), 0, DTOP + 3.92, 0, Math.PI / 2, 0, 0);
+  b.add('copper', new THREE.TorusGeometry(2.85, 0.11, 6, 20), 0, DTOP + 4.65, 0, Math.PI / 2, 0, 0);
+  b.add('copper', new THREE.CylinderGeometry(0.75, 0.95, 0.24, 12), 0, DTOP + 5.15, 0);
+  b.add('brass', new THREE.ConeGeometry(0.32, 0.72, 10), 0, DTOP + 5.62, 0);
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const rx = Math.sin(ang) * 2.4;
+    const rz = Math.cos(ang) * 2.4;
+    b.addBox('copper', 0.13, 0.14, 3.55, rx, DTOP + 4.46, rz, 0.39, ang, 0, 6);
+  }
+  // Central pendant lantern
+  b.add('brass', new THREE.CylinderGeometry(0.03, 0.03, 1.45, 6), 0, DTOP + 4.35, 0);
+  b.add('copper', new THREE.ConeGeometry(0.38, 0.22, 10), 0, DTOP + 3.62, 0);
+  b.add('glassLit', new THREE.SphereGeometry(0.26, 10, 8), 0, DTOP + 3.38, 0);
+
+  // 4 Inward-facing diagonal park benches + central compass table
+  for (let i = 0; i < 4; i++) {
+    const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const r = 2.95;
+    appendParkBenchToBuilder(b, Math.sin(ang) * r, DTOP, Math.cos(ang) * r, ang + Math.PI, 2.2);
+  }
+  appendBistroTableToBuilder(b, 0, DTOP, 0, 0.95, true);
+
+  return b.finalize(regGeo);
+}
+
 export type CommonsArchStyle = 'greek' | 'italianate' | 'art_nouveau';
 export type CommonsLowWallStyle = 'classical' | 'art_nouveau';
 export type CommonsWallWingType = 'greek' | 'triple';
@@ -1842,6 +2212,82 @@ export interface CommonsArchLibrary {
     baseY: number,
     pushPrism: PushStaticPrismCasterFn
   ) => void;
+  instantiateParkBench: (
+    style: ParkBenchStyle,
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ) => THREE.Group;
+  instantiateConversationArea: (
+    style: ConversationAreaStyle,
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ) => THREE.Group;
+  instantiateQuadPavilion: (mats: MaterialLibrary, castShadow: boolean) => THREE.Group;
+  pushParkBenchColliders: (
+    style: ParkBenchStyle,
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    bx: number,
+    bz: number,
+    rotY: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => void;
+  pushConversationAreaColliders: (
+    style: ConversationAreaStyle,
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    ax: number,
+    az: number,
+    rotY: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => void;
+  pushQuadPavilionColliders: (
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    px: number,
+    pz: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => void;
+  pushParkBenchShadowCasters: (
+    style: ParkBenchStyle,
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    bx: number,
+    baseY: number,
+    bz: number,
+    rotY: number,
+    pushBox: PushStaticBoxCasterFn
+  ) => void;
+  pushConversationAreaShadowCasters: (
+    style: ConversationAreaStyle,
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    ax: number,
+    baseY: number,
+    az: number,
+    rotY: number,
+    pushBox: PushStaticBoxCasterFn,
+    pushPrism: PushStaticPrismCasterFn
+  ) => void;
+  pushQuadPavilionShadowCasters: (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    px: number,
+    baseY: number,
+    pz: number,
+    pushBox: PushStaticBoxCasterFn,
+    pushPrism: PushStaticPrismCasterFn
+  ) => void;
 }
 
 export function createCommonsArchLibrary(
@@ -1867,6 +2313,20 @@ export function createCommonsArchLibrary(
   };
   const sunkenMeetingMeshes = buildSunkenMeetingMeshes(regGeo);
 
+  const parkBenchMeshes: Record<ParkBenchStyle, MergedBucketMeshes> = {
+    classic: buildParkBenchMeshes('classic', regGeo),
+    double_planter: buildParkBenchMeshes('double_planter', regGeo),
+    paired_nook: buildParkBenchMeshes('paired_nook', regGeo),
+    l_corner: buildParkBenchMeshes('l_corner', regGeo),
+  };
+  const conversationAreaMeshes: Record<ConversationAreaStyle, MergedBucketMeshes> = {
+    pergola: buildConversationAreaMeshes('pergola', regGeo),
+    exedra: buildConversationAreaMeshes('exedra', regGeo),
+    bistro: buildConversationAreaMeshes('bistro', regGeo),
+    alcove: buildConversationAreaMeshes('alcove', regGeo),
+  };
+  const quadPavilionMeshes = buildQuadPavilionMeshes(regGeo);
+
   // Shared watertight shadow occluder templates
   const greekColOccluder = createClosedPrismOccluderTemplate(0.32, 0.36, 4.95, 10);
   const greekUrnOccluder = createClosedPrismOccluderTemplate(0.28, 0.2, 0.94, 8);
@@ -1888,6 +2348,14 @@ export function createCommonsArchLibrary(
   const decoDaisOccluder = createClosedPrismOccluderTemplate(5.3, 5.5, 0.56, 10);
   const decoPierOccluder = createClosedPrismOccluderTemplate(1.2, 1.45, 1.5, 8);
 
+  const exedraPlanterOccluder = createClosedPrismOccluderTemplate(2.0, 2.04, 0.72, 12);
+  const exedraCypressOccluder = createClosedPrismOccluderTemplate(0.18, 1.02, 2.65, 8);
+  const pergolaColOccluder = createClosedPrismOccluderTemplate(0.16, 0.22, 3.25, 8);
+  const bistroTableOccluder = createClosedPrismOccluderTemplate(0.68, 0.64, 0.78, 10);
+  const armillaryPedOccluder = createClosedPrismOccluderTemplate(0.54, 0.86, 1.35, 10);
+  const quadColOccluder = createClosedPrismOccluderTemplate(0.16, 0.22, 3.55, 8);
+  const quadDomeCapOccluder = createClosedPrismOccluderTemplate(0.85, 2.65, 1.35, 10);
+
   const instantiateBuckets = (
     bucketMap: MergedBucketMeshes,
     mats: MaterialLibrary,
@@ -1905,6 +2373,9 @@ export function createCommonsArchLibrary(
       stoneDark: mats.sootConcrete,
       water: mats.fountainWater,
       wood: mats.mahoganyWood,
+      travertine: mats.romanTravertine,
+      foliage: mats.cypressFoliage,
+      soil: mats.yardDirt,
     };
 
     (Object.keys(bucketMap) as ArchMaterialBucket[]).forEach((bucket) => {
@@ -2432,6 +2903,367 @@ export function createCommonsArchLibrary(
     pushPrism(casters, fntFinialCapOccluder, cx, cz, blockRotSteps, 0, baseY + 7.56, 0);
   };
 
+  const instantiateParkBench = (
+    style: ParkBenchStyle,
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ): THREE.Group => instantiateBuckets(parkBenchMeshes[style], mats, castShadow);
+
+  const instantiateConversationArea = (
+    style: ConversationAreaStyle,
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ): THREE.Group => instantiateBuckets(conversationAreaMeshes[style], mats, castShadow);
+
+  const instantiateQuadPavilion = (
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ): THREE.Group => instantiateBuckets(quadPavilionMeshes, mats, castShadow);
+
+  const pushLocalRotatedOBBCollider = (
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    anchorX: number,
+    anchorZ: number,
+    anchorRotY: number,
+    lx: number,
+    lz: number,
+    localRotY: number,
+    halfW: number,
+    halfD: number,
+    maxY: number
+  ) => {
+    const [blx, blz] = toBlockLocal(anchorX, anchorZ, anchorRotY, lx, lz);
+    const blockAngle = blockRotSteps * (Math.PI / 2);
+    const bc = Math.round(Math.cos(blockAngle));
+    const bs = Math.round(Math.sin(blockAngle));
+    const wx = cx + blx * bc + blz * bs;
+    const wz = cz - blx * bs + blz * bc;
+    const totAngle = blockAngle + anchorRotY + localRotY;
+    const cos = Math.cos(totAngle);
+    const sin = Math.sin(totAngle);
+    const ex = Math.abs(cos) * halfW + Math.abs(sin) * halfD;
+    const ez = Math.abs(sin) * halfW + Math.abs(cos) * halfD;
+    colliders.push({
+      minX: wx - ex,
+      maxX: wx + ex,
+      minZ: wz - ez,
+      maxZ: wz + ez,
+      maxY,
+      obb: { cx: wx, cz: wz, cos, sin, hx: halfW, hz: halfD },
+    });
+  };
+
+  const pushParkBenchColliders = (
+    style: ParkBenchStyle,
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    bx: number,
+    bz: number,
+    rotY: number,
+    _localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => {
+    const addBox = (lx: number, lz: number, hw: number, hd: number, maxY: number, lRot = 0) =>
+      pushLocalRotatedOBBCollider(
+        colliders,
+        cx,
+        cz,
+        blockRotSteps,
+        bx,
+        bz,
+        rotY,
+        lx,
+        lz,
+        lRot,
+        hw,
+        hd,
+        maxY
+      );
+    if (style === 'classic') {
+      addBox(0, 0, 1.36, 0.36, 1.15);
+    } else if (style === 'double_planter') {
+      addBox(0, 0, 1.54, 1.14, 1.25);
+    } else if (style === 'paired_nook') {
+      addBox(0, -1.62, 1.34, 0.36, 1.15);
+      addBox(0, 1.62, 1.34, 0.36, 1.15);
+      addBox(0, 0, 0.6, 0.6, 1.0);
+    } else {
+      addBox(-1.25, -1.25, 0.54, 0.54, 1.65);
+      addBox(0.45, -1.25, 1.24, 0.36, 1.15);
+      addBox(-1.25, 0.45, 0.36, 1.24, 1.15);
+      addBox(0.45, 0.45, 0.58, 0.58, 1.0);
+    }
+  };
+
+  const pushConversationAreaColliders = (
+    style: ConversationAreaStyle,
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    ax: number,
+    az: number,
+    rotY: number,
+    _localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => {
+    const addBox = (lx: number, lz: number, hw: number, hd: number, maxY: number, lRot = 0) =>
+      pushLocalRotatedOBBCollider(
+        colliders,
+        cx,
+        cz,
+        blockRotSteps,
+        ax,
+        az,
+        rotY,
+        lx,
+        lz,
+        lRot,
+        hw,
+        hd,
+        maxY
+      );
+
+    if (style === 'pergola') {
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
+          addBox(sx * 2.75, sz * 2.75, 0.36, 0.36, 3.8);
+        }
+      }
+      addBox(0, -2.55, 1.32, 0.36, 1.15);
+      addBox(0, 2.55, 1.32, 0.36, 1.15);
+      addBox(-2.55, 0, 0.36, 1.32, 1.15);
+      addBox(2.55, 0, 0.36, 1.32, 1.15);
+      addBox(0, 0, 0.92, 0.92, 1.0);
+    } else if (style === 'exedra') {
+      addBox(0, 0, 2.02, 1.25, 1.8, 0);
+      addBox(0, 0, 1.25, 2.02, 1.8, 0);
+      addBox(0, 0, 1.98, 1.22, 1.8, Math.PI / 4);
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        addBox(Math.sin(ang) * 3.28, Math.cos(ang) * 3.28, 1.24, 0.36, 1.15, ang);
+      }
+      addBox(-3.75, 0, 0.46, 0.46, 1.55);
+      addBox(3.75, 0, 0.46, 0.46, 1.55);
+    } else if (style === 'bistro') {
+      for (const tx of [-1.92, 1.92]) {
+        addBox(tx, 0, 0.72, 0.72, 1.0);
+        addBox(tx, -1.55, 1.28, 0.36, 1.15);
+        addBox(tx, 1.55, 1.28, 0.36, 1.15);
+      }
+      for (const sx of [-3.42, 3.42]) {
+        for (const sz of [-2.58, 2.58]) {
+          addBox(sx, sz, 0.44, 0.44, 1.55);
+        }
+      }
+    } else {
+      // 'alcove'
+      for (const side of [-1, 1] as const) {
+        const baseRot = side < 0 ? 0 : Math.PI;
+        for (const seg of [-1, 0, 1] as const) {
+          const ang = baseRot + seg * 0.48;
+          addBox(Math.sin(ang) * 3.72, -Math.cos(ang) * 3.72, 0.98, 0.28, 1.25, -ang);
+        }
+        for (const bSign of [-1, 1] as const) {
+          const bAng = baseRot + bSign * 0.36;
+          addBox(Math.sin(bAng) * 2.75, -Math.cos(bAng) * 2.75, 1.04, 0.36, 1.15, -bAng);
+        }
+      }
+      addBox(0, 0, 0.92, 0.92, 2.6);
+    }
+  };
+
+  const pushQuadPavilionColliders = (
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    px: number,
+    pz: number,
+    _localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => {
+    const addBox = (lx: number, lz: number, hw: number, hd: number, maxY: number, lRot = 0) =>
+      pushLocalRotatedOBBCollider(colliders, cx, cz, 0, px, pz, 0, lx, lz, lRot, hw, hd, maxY);
+
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      addBox(Math.sin(ang) * 4.08, Math.cos(ang) * 4.08, 0.28, 0.28, 4.2, ang);
+    }
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      addBox(Math.sin(ang) * 2.95, Math.cos(ang) * 2.95, 1.16, 0.36, 1.2, ang + Math.PI);
+    }
+    addBox(0, 0, 0.98, 0.98, 1.1);
+  };
+
+  const pushParkBenchShadowCasters = (
+    style: ParkBenchStyle,
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    bx: number,
+    baseY: number,
+    bz: number,
+    rotY: number,
+    pushBox: PushStaticBoxCasterFn
+  ) => {
+    const addBox = (
+      lx: number,
+      ly: number,
+      lz: number,
+      w: number,
+      h: number,
+      d: number,
+      lRot = 0
+    ) => {
+      const [blx, blz] = toBlockLocal(bx, bz, rotY, lx, lz);
+      pushBox(casters, cx, cz, blockRotSteps, blx, baseY + ly, blz, w, h, d, 0, rotY + lRot, 0);
+    };
+    if (style === 'classic') {
+      addBox(0, 0.48, 0, 2.58, 0.88, 0.56);
+    } else if (style === 'double_planter') {
+      addBox(0, 0.52, 0, 2.96, 1.04, 1.98);
+    } else if (style === 'paired_nook') {
+      addBox(0, 0.52, -1.62, 2.55, 0.88, 0.56);
+      addBox(0, 0.52, 1.62, 2.55, 0.88, 0.56);
+      addBox(0, 0.42, 0, 1.04, 0.78, 1.04);
+    } else {
+      addBox(-1.25, 0.72, -1.25, 0.86, 1.38, 0.86);
+      addBox(0.45, 0.52, -1.25, 2.35, 0.88, 0.56);
+      addBox(-1.25, 0.52, 0.45, 0.56, 0.88, 2.35);
+      addBox(0.45, 0.42, 0.45, 0.96, 0.78, 0.96);
+    }
+  };
+
+  const pushConversationAreaShadowCasters = (
+    style: ConversationAreaStyle,
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    ax: number,
+    baseY: number,
+    az: number,
+    rotY: number,
+    pushBox: PushStaticBoxCasterFn,
+    pushPrism: PushStaticPrismCasterFn
+  ) => {
+    const addBox = (
+      lx: number,
+      ly: number,
+      lz: number,
+      w: number,
+      h: number,
+      d: number,
+      lRot = 0
+    ) => {
+      const [blx, blz] = toBlockLocal(ax, az, rotY, lx, lz);
+      pushBox(casters, cx, cz, blockRotSteps, blx, baseY + ly, blz, w, h, d, 0, rotY + lRot, 0);
+    };
+    const addPrism = (template: OccluderTemplate, lx: number, ly: number, lz: number) => {
+      const [blx, blz] = toBlockLocal(ax, az, rotY, lx, lz);
+      pushPrism(casters, template, cx, cz, blockRotSteps, blx, baseY + ly, blz, 1, 1, 1, rotY);
+    };
+
+    if (style === 'pergola') {
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
+          addPrism(pergolaColOccluder, sx * 2.75, 1.66, sz * 2.75);
+        }
+      }
+      for (const sz of [-2.75, 2.75]) {
+        addBox(0, 3.42, sz, 6.18, 0.28, 0.28);
+      }
+      for (const sx of [-2.75, 2.75]) {
+        addBox(sx, 3.42, 0, 0.28, 0.28, 5.24);
+      }
+      addBox(0, 0.52, -2.55, 2.48, 0.88, 0.56);
+      addBox(0, 0.52, 2.55, 2.48, 0.88, 0.56);
+      addBox(-2.55, 0.52, 0, 0.56, 0.88, 2.48);
+      addBox(2.55, 0.52, 0, 0.56, 0.88, 2.48);
+      addPrism(bistroTableOccluder, 0, 0.43, 0);
+    } else if (style === 'exedra') {
+      addPrism(exedraPlanterOccluder, 0, 0.4, 0);
+      addPrism(exedraCypressOccluder, 0, 2.02, 0);
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        addBox(Math.sin(ang) * 3.28, 0.52, Math.cos(ang) * 3.28, 2.35, 0.88, 0.56, ang);
+      }
+    } else if (style === 'bistro') {
+      for (const tx of [-1.92, 1.92]) {
+        addPrism(bistroTableOccluder, tx, 0.43, 0);
+        addBox(tx, 0.52, -1.55, 2.45, 0.88, 0.56);
+        addBox(tx, 0.52, 1.55, 2.45, 0.88, 0.56);
+      }
+      for (const sx of [-3.42, 3.42]) {
+        for (const sz of [-2.58, 2.58]) {
+          addBox(sx, 0.65, sz, 0.74, 1.24, 0.74);
+        }
+      }
+    } else {
+      for (const side of [-1, 1] as const) {
+        const baseRot = side < 0 ? 0 : Math.PI;
+        for (const seg of [-1, 0, 1] as const) {
+          const ang = baseRot + seg * 0.48;
+          addBox(Math.sin(ang) * 3.72, 0.5, -Math.cos(ang) * 3.72, 1.84, 0.96, 0.42, -ang);
+        }
+        for (const bSign of [-1, 1] as const) {
+          const bAng = baseRot + bSign * 0.36;
+          addBox(Math.sin(bAng) * 2.75, 0.52, -Math.cos(bAng) * 2.75, 1.95, 0.88, 0.56, -bAng);
+        }
+      }
+      addPrism(armillaryPedOccluder, 0, 0.72, 0);
+    }
+  };
+
+  const pushQuadPavilionShadowCasters = (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    px: number,
+    baseY: number,
+    pz: number,
+    pushBox: PushStaticBoxCasterFn,
+    pushPrism: PushStaticPrismCasterFn
+  ) => {
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      pushPrism(
+        casters,
+        quadColOccluder,
+        cx,
+        cz,
+        0,
+        px + Math.sin(ang) * 4.08,
+        baseY + 1.86,
+        pz + Math.cos(ang) * 4.08
+      );
+    }
+    pushPrism(casters, quadDomeCapOccluder, cx, cz, 0, px, baseY + 4.55, pz);
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      pushBox(
+        casters,
+        cx,
+        cz,
+        0,
+        px + Math.sin(ang) * 2.95,
+        baseY + 0.54,
+        pz + Math.cos(ang) * 2.95,
+        2.2,
+        0.88,
+        0.56,
+        0,
+        ang + Math.PI,
+        0
+      );
+    }
+    pushPrism(casters, bistroTableOccluder, cx, cz, 0, px, baseY + 0.46, pz);
+  };
+
   return {
     greekMeshes,
     italianateMeshes,
@@ -2454,5 +3286,14 @@ export function createCommonsArchLibrary(
     pushArtDecoShadowCasters,
     pushSunkenMeetingShadowCasters,
     pushFountainShadowCasters,
+    instantiateParkBench,
+    instantiateConversationArea,
+    instantiateQuadPavilion,
+    pushParkBenchColliders,
+    pushConversationAreaColliders,
+    pushQuadPavilionColliders,
+    pushParkBenchShadowCasters,
+    pushConversationAreaShadowCasters,
+    pushQuadPavilionShadowCasters,
   };
 }

@@ -261,6 +261,17 @@ export interface PlazaVariantInfo {
   hasLowWalls: boolean;
 }
 
+export interface PlazaNeighbors {
+  north: boolean;
+  south: boolean;
+  east: boolean;
+  west: boolean;
+  nw: boolean;
+  ne: boolean;
+  sw: boolean;
+  se: boolean;
+}
+
 export interface PlazaSunkenZone {
   worldX: number;
   worldZ: number;
@@ -293,6 +304,7 @@ export interface CityBlockRecord {
   monorailStation?: MonorailStationZone;
   plazaSunken?: PlazaSunkenZone;
   plazaVariant?: PlazaVariantInfo;
+  plazaNeighbors?: PlazaNeighbors;
   hasMonorail?: boolean;
   monorailGroup?: THREE.Group;
   unionClockHands?: Array<{ hourPivot: THREE.Object3D; minutePivot: THREE.Object3D }>;

@@ -8,6 +8,7 @@ import {
   getHotelRotSteps,
   getLowriseRotSteps,
   isGardenBlock,
+  isPlazaBlock,
   isYellowMonorailBlock,
 } from './shared';
 
@@ -53,22 +54,26 @@ export function streetZ(sz: number): number {
 
 /**
  * Returns true if N-S street corridor `sx` across row `bz` is open to traffic
- * (blocked only when two east/west neighboring Roman gardens merge over the omitted road).
+ * (blocked when two east/west neighboring Roman gardens or two abutting plazas merge over the omitted road).
  */
 export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
   if (bz > WATERFRONT_BZ) return false;
   if (bz === WATERFRONT_BZ) return true;
-  return !(isGardenBlock(seed, sx - 1, bz) && isGardenBlock(seed, sx, bz));
+  if (isGardenBlock(seed, sx - 1, bz) && isGardenBlock(seed, sx, bz)) return false;
+  if (isPlazaBlock(seed, sx - 1, bz) && isPlazaBlock(seed, sx, bz)) return false;
+  return true;
 }
 
 /**
  * Returns true if E-W street corridor `sz` across column `bx` is open to traffic
- * (blocked only when two north/south neighboring Roman gardens merge over the omitted road).
+ * (blocked when two north/south neighboring Roman gardens or two abutting plazas merge over the omitted road).
  */
 export function isEWStreetOpen(seed: number, bx: number, sz: number): boolean {
   if (sz > WATERFRONT_BZ) return false;
   if (sz === WATERFRONT_BZ) return true;
-  return !(isGardenBlock(seed, bx, sz - 1) && isGardenBlock(seed, bx, sz));
+  if (isGardenBlock(seed, bx, sz - 1) && isGardenBlock(seed, bx, sz)) return false;
+  if (isPlazaBlock(seed, bx, sz - 1) && isPlazaBlock(seed, bx, sz)) return false;
+  return true;
 }
 
 export interface StreetcarTrackSegment {
