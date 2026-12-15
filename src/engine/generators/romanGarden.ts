@@ -26,6 +26,7 @@ import {
   bakeGroupToParts,
   getGreenLineConnectionInfo,
   isInsideOppositeUnionPlatform,
+  isYellowMonorailBlock,
   localBoxToWorldAABB,
   localToWorldXZ,
   pushLightAnchor,
@@ -250,6 +251,26 @@ export function createRomanGardenGenerator(
   const fountainPedGeo = regGeo(new THREE.CylinderGeometry(0.45, 0.65, 1.35, 12));
   const fountainBowlGeo = regGeo(new THREE.CylinderGeometry(1.65, 0.65, 0.42, 16));
   const fountainUpperBowlGeo = regGeo(new THREE.CylinderGeometry(0.95, 0.36, 0.32, 14));
+  const colFountainDrumGeo = regGeo(new THREE.CylinderGeometry(2.74, 2.86, 0.88, 24));
+  const colFountainLowerBowlGeo = regGeo(new THREE.CylinderGeometry(3.02, 2.52, 0.34, 24));
+  const colFountainLowerRimGeo = regGeo(new THREE.TorusGeometry(2.96, 0.13, 10, 24));
+  colFountainLowerRimGeo.rotateX(Math.PI / 2);
+  const colFountainLowerWaterGeo = regGeo(new THREE.CircleGeometry(2.92, 24));
+  colFountainLowerWaterGeo.rotateX(-Math.PI / 2);
+  const colFountainLowerSpoutGeo = regGeo(new THREE.CylinderGeometry(0.06, 0.085, 0.3, 8));
+  colFountainLowerSpoutGeo.rotateZ(Math.PI / 2);
+  const colFountainUpperCorbelGeo = regGeo(new THREE.CylinderGeometry(1.42, 0.88, 0.42, 20));
+  const colFountainUpperBowlGeo = regGeo(new THREE.CylinderGeometry(1.98, 1.32, 0.34, 24));
+  const colFountainUpperRimGeo = regGeo(new THREE.TorusGeometry(1.94, 0.095, 10, 24));
+  colFountainUpperRimGeo.rotateX(Math.PI / 2);
+  const colFountainUpperWaterGeo = regGeo(new THREE.CircleGeometry(1.9, 24));
+  colFountainUpperWaterGeo.rotateX(-Math.PI / 2);
+  const colFountainShaftCollarGeo = regGeo(new THREE.TorusGeometry(0.84, 0.075, 8, 20));
+  colFountainShaftCollarGeo.rotateX(Math.PI / 2);
+  const colFountainSpoutBandGeo = regGeo(new THREE.TorusGeometry(0.8, 0.07, 8, 20));
+  colFountainSpoutBandGeo.rotateX(Math.PI / 2);
+  const colFountainUpperSpoutGeo = regGeo(new THREE.CylinderGeometry(0.05, 0.07, 0.28, 8));
+  colFountainUpperSpoutGeo.rotateZ(Math.PI / 2);
   const subTieGeo = regGeo(new THREE.BoxGeometry(0.32, 0.12, 2.35));
   const subMidColGeo = regGeo(new THREE.BoxGeometry(0.32, 6.15, 0.32));
   const subRailSegGeo = regGeo(new THREE.BoxGeometry(70.0, 0.14, 0.12));
@@ -294,6 +315,7 @@ export function createRomanGardenGenerator(
   const cypressOccluder = createClosedPrismOccluderTemplate(0.18, 0.96, 6.2, 8);
   const brazierOccluder = createClosedPrismOccluderTemplate(0.22, 0.28, 1.35, 6);
   const fountainOccluder = createClosedPrismOccluderTemplate(0.85, 1.55, 2.4, 10);
+  const colFountainOccluder = createClosedPrismOccluderTemplate(2.85, 2.05, 2.5, 12);
   const statueBodyOccluder = createClosedPrismOccluderTemplate(0.62, 0.96, 4.9, 10);
   const statueSphereOccluder = createClosedPrismOccluderTemplate(1.35, 1.35, 2.6, 10);
 
@@ -1767,7 +1789,8 @@ export function createRomanGardenGenerator(
       pxMax: number,
       pzMin: number,
       pzMax: number,
-      withCenterFountain: boolean
+      withCenterFountain: boolean,
+      integrateMonorailColumn = false
     ) => {
       const w = pxMax - pxMin;
       const d = pzMax - pzMin;
@@ -1789,7 +1812,76 @@ export function createRomanGardenGenerator(
         localBoxToWorldAABB(cx, cz, 0, mx, mz, w * 0.5, d * 0.5, GARDEN_FLOOR_Y + 0.85, GARDEN_FLOOR_Y - 0.2)
       );
 
-      if (withCenterFountain) {
+      if (withCenterFountain && integrateMonorailColumn) {
+        // Wide 3-tier integrated classical fountain wrapping the central monorail marble plinth & fluted shaft
+        const drum = new THREE.Mesh(colFountainDrumGeo, mats.romanTravertine);
+        drum.position.set(mx, GARDEN_FLOOR_Y + 0.52, mz);
+        const lowerBowl = new THREE.Mesh(colFountainLowerBowlGeo, mats.limestone);
+        lowerBowl.position.set(mx, GARDEN_FLOOR_Y + 1.11, mz);
+        const lowerRim = new THREE.Mesh(colFountainLowerRimGeo, mats.romanTravertine);
+        lowerRim.position.set(mx, GARDEN_FLOOR_Y + 1.32, mz);
+        const lowerWater = new THREE.Mesh(colFountainLowerWaterGeo, mats.fountainWater);
+        lowerWater.position.set(mx, GARDEN_FLOOR_Y + 1.33, mz);
+        surfaceGroup.add(lowerWater);
+
+        const corbel = new THREE.Mesh(colFountainUpperCorbelGeo, mats.romanTravertine);
+        corbel.position.set(mx, GARDEN_FLOOR_Y + 2.28, mz);
+        const upperBowl = new THREE.Mesh(colFountainUpperBowlGeo, mats.limestone);
+        upperBowl.position.set(mx, GARDEN_FLOOR_Y + 2.54, mz);
+        const upperRim = new THREE.Mesh(colFountainUpperRimGeo, mats.romanTravertine);
+        upperRim.position.set(mx, GARDEN_FLOOR_Y + 2.72, mz);
+        const upperWater = new THREE.Mesh(colFountainUpperWaterGeo, mats.fountainWater);
+        upperWater.position.set(mx, GARDEN_FLOOR_Y + 2.73, mz);
+        surfaceGroup.add(upperWater);
+
+        const shaftCollar = new THREE.Mesh(colFountainShaftCollarGeo, mats.agedBrass);
+        shaftCollar.position.set(mx, GARDEN_FLOOR_Y + 2.74, mz);
+        const spoutBand = new THREE.Mesh(colFountainSpoutBandGeo, mats.agedBrass);
+        spoutBand.position.set(mx, GARDEN_FLOOR_Y + 3.25, mz);
+
+        stoneBakeGroup.add(
+          drum,
+          lowerBowl,
+          lowerRim,
+          corbel,
+          upperBowl,
+          upperRim,
+          shaftCollar,
+          spoutBand
+        );
+
+        for (let k = 0; k < 8; k++) {
+          const ang = (k / 8) * Math.PI * 2;
+          const lowerSpout = new THREE.Mesh(colFountainLowerSpoutGeo, mats.agedBrass);
+          lowerSpout.position.set(mx + Math.cos(ang) * 3.04, GARDEN_FLOOR_Y + 1.32, mz + Math.sin(ang) * 3.04);
+          lowerSpout.rotation.y = -ang;
+          const upperSpout = new THREE.Mesh(colFountainUpperSpoutGeo, mats.agedBrass);
+          upperSpout.position.set(mx + Math.cos(ang) * 0.9, GARDEN_FLOOR_Y + 3.25, mz + Math.sin(ang) * 0.9);
+          upperSpout.rotation.y = -ang;
+          stoneBakeGroup.add(lowerSpout, upperSpout);
+        }
+
+        const spray = fountainParticles.createFountainPoints('garden_column');
+        spray.position.set(mx, GARDEN_FLOOR_Y, mz);
+        surfaceGroup.add(spray);
+
+        pushStaticPrismCaster(staticCasters, colFountainOccluder, cx, cz, 0, mx, GARDEN_FLOOR_Y + 1.35, mz);
+        pushLightAnchor(
+          lightAnchors,
+          cx,
+          cz,
+          0,
+          mx - 1.65,
+          GARDEN_FLOOR_Y + 2.95,
+          mz + 1.65,
+          0x9fd2ff,
+          14,
+          20,
+          1.55,
+          rng() * Math.PI * 2,
+          false
+        );
+      } else if (withCenterFountain) {
         const ped = new THREE.Mesh(fountainPedGeo, mats.romanTravertine);
         ped.position.set(mx, GARDEN_FLOOR_Y + 0.72, mz);
         const bowl1 = new THREE.Mesh(fountainBowlGeo, mats.limestone);
@@ -2109,13 +2201,27 @@ export function createRomanGardenGenerator(
     };
 
     // Core block landscaping
+    const isMonorailGarden = isYellowMonorailBlock(bx, bz);
     if (hasSubwayTracks) {
-      addReflectingPool(-15.5, -5.8, -14.8, -6.2, true);
-      addReflectingPool(5.8, 15.5, -14.8, -6.2, true);
+      const monoColX = 14.42 * Math.SQRT1_2;
+      const monoColZ = -monoColX;
+      addReflectingPool(-15.5, -5.8, -14.8, -6.2, true, false);
+      if (isMonorailGarden) {
+        addReflectingPool(
+          monoColX - 5.2,
+          monoColX + 5.2,
+          monoColZ - 4.8,
+          monoColZ + 4.8,
+          true,
+          true
+        );
+      } else {
+        addReflectingPool(5.8, 15.5, -14.8, -6.2, true, false);
+      }
       if (isSubwayStation) {
         // Keep North parterres north of the platform colonnade (colZ = 1.45, benchZ = 1.05) and overpass stair (x = ±2.1)
         addParterreBed(-17.8, -5.2, -5.2, -1.0, true);
-        addParterreBed(5.2, 17.8, -5.2, -1.0, true);
+        addParterreBed(5.2, 17.8, isMonorailGarden ? -4.5 : -5.2, -1.0, true);
         // Compact South-West garden parterre tucked cleanly behind the South platform colonnade & clear of N-S tunnel (-21) and overpass stair (±2.1)
         addParterreBed(-16.2, -5.0, 19.6, 22.8, true);
       } else {
@@ -2134,9 +2240,18 @@ export function createRomanGardenGenerator(
         addRomanPergola('x', -14.5, -17.6, 14.5, -17.6, 7);
       }
       addRomanBench(-10.5, GARDEN_FLOOR_Y, -16.0, 0);
-      addRomanBench(10.5, GARDEN_FLOOR_Y, -16.0, 0);
+      addRomanBench(
+        isMonorailGarden ? monoColX : 10.5,
+        GARDEN_FLOOR_Y,
+        isMonorailGarden ? -16.2 : -16.0,
+        0
+      );
     } else {
-      addReflectingPool(-6.2, 6.2, -6.2, 6.2, true);
+      if (isMonorailGarden) {
+        addReflectingPool(-6.8, 6.8, -6.8, 6.8, true, true);
+      } else {
+        addReflectingPool(-6.2, 6.2, -6.2, 6.2, true, false);
+      }
       const westXMin = hasNSTunnel ? -16.8 : -17.4;
       addParterreBed(westXMin, -8.8, -17.2, -8.8, true);
       addParterreBed(8.8, 17.4, -17.2, -8.8, true);
@@ -2151,15 +2266,17 @@ export function createRomanGardenGenerator(
         addRomanPergola('z', 17.6, -7.2, 17.6, 7.2, 5);
       }
 
-      addRomanBench(0, GARDEN_FLOOR_Y, -7.8, 0);
-      addRomanBench(0, GARDEN_FLOOR_Y, 7.8, 0);
-      addRomanBench(-7.8, GARDEN_FLOOR_Y, 0, Math.PI / 2);
-      addRomanBench(7.8, GARDEN_FLOOR_Y, 0, Math.PI / 2);
+      const benchOff = isMonorailGarden ? 8.15 : 7.8;
+      addRomanBench(0, GARDEN_FLOOR_Y, -benchOff, 0);
+      addRomanBench(0, GARDEN_FLOOR_Y, benchOff, 0);
+      addRomanBench(-benchOff, GARDEN_FLOOR_Y, 0, Math.PI / 2);
+      addRomanBench(benchOff, GARDEN_FLOOR_Y, 0, Math.PI / 2);
 
-      addBrazier(-7.4, GARDEN_FLOOR_Y, -7.4, true);
-      addBrazier(7.4, GARDEN_FLOOR_Y, 7.4, true);
-      addBrazier(-7.4, GARDEN_FLOOR_Y, 7.4, false);
-      addBrazier(7.4, GARDEN_FLOOR_Y, -7.4, false);
+      const brazierOff = isMonorailGarden ? 7.85 : 7.4;
+      addBrazier(-brazierOff, GARDEN_FLOOR_Y, -brazierOff, true);
+      addBrazier(brazierOff, GARDEN_FLOOR_Y, brazierOff, true);
+      addBrazier(-brazierOff, GARDEN_FLOOR_Y, brazierOff, false);
+      addBrazier(brazierOff, GARDEN_FLOOR_Y, -brazierOff, false);
     }
 
     // Expanded sunken garden features filling each omitted-road strip + Monumental Statues on East & South seams!

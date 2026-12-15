@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../../utils/prng';
 
-export type FountainParticlePreset = 'grand' | 'garden' | 'vault';
+export type FountainParticlePreset = 'grand' | 'garden' | 'garden_column' | 'vault';
 
 export const FOUNTAIN_PARTICLE_LIMITS: Record<
   FountainParticlePreset,
@@ -9,6 +9,7 @@ export const FOUNTAIN_PARTICLE_LIMITS: Record<
 > = {
   grand: { minCount: 240, maxCount: 2400 },
   garden: { minCount: 96, maxCount: 960 },
+  garden_column: { minCount: 112, maxCount: 1120 },
   vault: { minCount: 64, maxCount: 640 },
 };
 
@@ -392,6 +393,124 @@ function buildPresetGeometry(
         rng
       );
     }
+  } else if (preset === 'garden_column') {
+    const rng = mulberry32(91813);
+
+    // 1. 8 brass collar spouts arcing outward from the fluted marble column into the upper bowl (288 pts)
+    for (let i = 0; i < 8; i++) {
+      const baseAng = (i / 8) * Math.PI * 2;
+      for (let p = 0; p < 36; p++) {
+        const ang = baseAng + (rng() - 0.5) * 0.03;
+        const endAng = baseAng + (rng() - 0.5) * 0.06;
+        const endR = 1.40 + rng() * 0.34;
+        pushArcParticle(
+          list,
+          Math.sin(ang) * 0.98,
+          3.26,
+          Math.cos(ang) * 0.98,
+          Math.sin(endAng) * endR,
+          2.72,
+          Math.cos(endAng) * endR,
+          3.64 + rng() * 0.24,
+          0.08 + rng() * 0.04,
+          1,
+          rng
+        );
+      }
+    }
+
+    // 2. 12 upper-bowl rim cascades dropping to wide lower basin (288 pts)
+    for (let i = 0; i < 12; i++) {
+      const baseAng = (i / 12) * Math.PI * 2 + 0.14;
+      for (let p = 0; p < 24; p++) {
+        const ang = baseAng + (rng() - 0.5) * 0.035;
+        const endAng = baseAng + (rng() - 0.5) * 0.055;
+        const endR = 2.36 + rng() * 0.40;
+        pushArcParticle(
+          list,
+          Math.sin(ang) * 1.94,
+          2.74,
+          Math.cos(ang) * 1.94,
+          Math.sin(endAng) * endR,
+          1.33,
+          Math.cos(endAng) * endR,
+          2.80 + rng() * 0.06,
+          0.075 + rng() * 0.035,
+          0,
+          rng
+        );
+      }
+    }
+
+    // 3. 16 lower-basin rim cascades spilling into reflecting pool inside [-4.2..4.2] (352 pts)
+    for (let i = 0; i < 16; i++) {
+      const baseAng = (i / 16) * Math.PI * 2 + 0.08;
+      for (let p = 0; p < 22; p++) {
+        const ang = baseAng + (rng() - 0.5) * 0.035;
+        const endAng = baseAng + (rng() - 0.5) * 0.055;
+        const endR = 3.50 + rng() * 0.36;
+        pushArcParticle(
+          list,
+          Math.sin(ang) * 3.04,
+          1.34,
+          Math.cos(ang) * 3.04,
+          Math.sin(endAng) * endR,
+          0.52,
+          Math.cos(endAng) * endR,
+          1.42 + rng() * 0.07,
+          0.08 + rng() * 0.04,
+          0,
+          rng
+        );
+      }
+    }
+
+    // 4. Pool, lower basin & upper bowl splash mist rings (192 pts)
+    for (let p = 0; p < 80; p++) {
+      const ang = rng() * Math.PI * 2;
+      const r = 3.68 + (rng() - 0.5) * 0.48;
+      pushSplashParticle(
+        list,
+        Math.sin(ang) * r,
+        0.54,
+        Math.cos(ang) * r,
+        0.75 + rng() * 0.9,
+        0.28 + rng() * 0.58,
+        0.34 + rng() * 0.28,
+        0.12 + rng() * 0.07,
+        rng
+      );
+    }
+    for (let p = 0; p < 64; p++) {
+      const ang = rng() * Math.PI * 2;
+      const r = 2.56 + (rng() - 0.5) * 0.44;
+      pushSplashParticle(
+        list,
+        Math.sin(ang) * r,
+        1.35,
+        Math.cos(ang) * r,
+        0.65 + rng() * 0.78,
+        0.24 + rng() * 0.48,
+        0.3 + rng() * 0.24,
+        0.11 + rng() * 0.06,
+        rng
+      );
+    }
+    for (let p = 0; p < 48; p++) {
+      const ang = rng() * Math.PI * 2;
+      const r = 1.56 + (rng() - 0.5) * 0.36;
+      pushSplashParticle(
+        list,
+        Math.sin(ang) * r,
+        2.74,
+        Math.cos(ang) * r,
+        0.65 + rng() * 0.78,
+        0.24 + rng() * 0.46,
+        0.28 + rng() * 0.24,
+        0.105 + rng() * 0.06,
+        rng
+      );
+    }
   } else {
     const rng = mulberry32(77319);
 
@@ -474,7 +593,13 @@ function buildPresetGeometry(
 
   // Deterministic Fisher-Yates shuffle so any prefix [0..drawCount) preserves full emitter coverage
   const shuffleRng = mulberry32(
-    preset === 'grand' ? 131071 : preset === 'garden' ? 524287 : 65537
+    preset === 'grand'
+      ? 131071
+      : preset === 'garden'
+        ? 524287
+        : preset === 'garden_column'
+          ? 786433
+          : 65537
   );
   for (let i = list.length - 1; i > 0; i--) {
     const j = Math.floor(shuffleRng() * (i + 1));
@@ -527,6 +652,12 @@ function buildPresetGeometry(
       new THREE.Vector3(2.6, 5.6, 2.6)
     );
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2.8, 0), 3.8);
+  } else if (preset === 'garden_column') {
+    geo.boundingBox = new THREE.Box3(
+      new THREE.Vector3(-4.4, 0.3, -4.4),
+      new THREE.Vector3(4.4, 4.3, 4.4)
+    );
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2.2, 0), 5.0);
   } else {
     geo.boundingBox = new THREE.Box3(
       new THREE.Vector3(-2.1, -0.1, -2.1),
@@ -676,6 +807,7 @@ export function createFountainParticleLibrary(
   const presetGeos: Record<FountainParticlePreset, THREE.BufferGeometry> = {
     grand: buildPresetGeometry('grand', regGeo),
     garden: buildPresetGeometry('garden', regGeo),
+    garden_column: buildPresetGeometry('garden_column', regGeo),
     vault: buildPresetGeometry('vault', regGeo),
   };
 
@@ -683,6 +815,7 @@ export function createFountainParticleLibrary(
   const drawCounts: Record<FountainParticlePreset, number> = {
     grand: FOUNTAIN_PARTICLE_LIMITS.grand.maxCount,
     garden: FOUNTAIN_PARTICLE_LIMITS.garden.maxCount,
+    garden_column: FOUNTAIN_PARTICLE_LIMITS.garden_column.maxCount,
     vault: FOUNTAIN_PARTICLE_LIMITS.vault.maxCount,
   };
 
@@ -703,6 +836,7 @@ export function createFountainParticleLibrary(
   const getDrawCounts = (): Record<FountainParticlePreset, number> => ({
     grand: drawCounts.grand,
     garden: drawCounts.garden,
+    garden_column: drawCounts.garden_column,
     vault: drawCounts.vault,
   });
 
