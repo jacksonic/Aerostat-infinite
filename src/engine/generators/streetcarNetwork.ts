@@ -6,6 +6,7 @@ import {
   WATERFRONT_BZ,
   classifyBlockKind,
   getHotelRotSteps,
+  getLowriseRotSteps,
   isGardenBlock,
   isYellowMonorailBlock,
 } from './shared';
@@ -1680,6 +1681,21 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         boxes.push(
           { minX: -26.5, maxX: -3.5, minZ: -5.5, maxZ: 18.5, minHeight: 10.0 },
           { minX: 3.5, maxX: 24.5, minZ: -3.5, maxZ: 18.5, minHeight: 10.0 }
+        );
+      }
+    } else if (kind === 'storefront' || kind === 'brownstone') {
+      const hasSubway = bx % 2 === 0 && bz % 2 === 0;
+      const rotSteps = getLowriseRotSteps(seed, bx, bz);
+      const minHeight = kind === 'brownstone' ? 9.5 : 7.4;
+      if (rotSteps % 2 === 0) {
+        boxes.push(
+          { minX: -21.6, maxX: hasSubway ? 0.0 : 21.6, minZ: -19.0, maxZ: -5.8, minHeight },
+          { minX: -21.6, maxX: 21.6, minZ: 5.8, maxZ: 19.0, minHeight }
+        );
+      } else {
+        boxes.push(
+          { minX: -19.0, maxX: -5.8, minZ: -21.6, maxZ: 21.6, minHeight },
+          { minX: 5.8, maxX: 19.0, minZ: -21.6, maxZ: 21.6, minHeight }
         );
       }
     } else {

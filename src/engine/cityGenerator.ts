@@ -17,9 +17,11 @@ import {
   DynamicHotelDoorState,
   buildStaticPerspectiveShadowVolumeGeometry,
 } from './shadowVolumes';
+import { createBrownstoneGenerator } from './generators/brownstone';
 import { createDistrictGenerator } from './generators/district';
 import { createHotelGenerator } from './generators/hotel';
 import { createPlazaGenerator } from './generators/plaza';
+import { createStorefrontGenerator } from './generators/storefront';
 import {
   GARDEN_BASIN_HALF,
   RomanGardenNeighbors,
@@ -29,6 +31,7 @@ import {
 } from './generators/romanGarden';
 import {
   BLOCK_SIZE,
+  CityBlockKind,
   DIAG_FLOOR_Y,
   DIAG_MEZZ_Y,
   DIAG_STATION_SPACING,
@@ -151,6 +154,8 @@ export function createCityGenerator(
   const plaza = createPlazaGenerator(builderCtx, streetProps, subway);
   const romanGarden = createRomanGardenGenerator(builderCtx, streetProps);
   const district = createDistrictGenerator(builderCtx, streetProps, subway);
+  const storefront = createStorefrontGenerator(builderCtx, streetProps, subway);
+  const brownstone = createBrownstoneGenerator(builderCtx, streetProps, subway);
   const waterfront = createWaterfrontGenerator(builderCtx, streetProps, subway);
   const yellowMonorail = createYellowMonorailGenerator(
     builderCtx,
@@ -163,6 +168,8 @@ export function createCityGenerator(
   const { buildPlazaBlock } = plaza;
   const { buildRomanGardenBlock } = romanGarden;
   const { buildDistrictBlock } = district;
+  const { buildStorefrontBlock } = storefront;
+  const { buildBrownstoneBlock } = brownstone;
   const { buildWaterfrontTerminalBlock, buildOceanBlock } = waterfront;
   const {
     attachNorthSouthTransferCorridor,
@@ -307,7 +314,7 @@ export function createCityGenerator(
   function classifyBlockKind(
     bx: number,
     bz: number
-  ): 'ocean' | 'waterfront' | 'hotel' | 'district' | 'plaza' | 'garden' | 'union' {
+  ): CityBlockKind {
     return classifyBlockKindShared(seed, bx, bz);
   }
 
@@ -420,6 +427,10 @@ export function createCityGenerator(
         ? buildHotelBlock(bx, bz, cx, cz, rng, key, hasSouthSubwayEntry)
         : kind === 'plaza'
         ? buildPlazaBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        : kind === 'storefront'
+        ? buildStorefrontBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        : kind === 'brownstone'
+        ? buildBrownstoneBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
         : buildDistrictBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry);
 
     if (isEWTrackBlock) {

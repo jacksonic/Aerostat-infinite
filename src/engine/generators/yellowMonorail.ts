@@ -16,6 +16,7 @@ import {
 } from '../shadowVolumes';
 import {
   BLOCK_SIZE,
+  CityBlockKind,
   CityBuilderContext,
   MONO_FLOOR_Y,
   MONO_HALF_SPAN_U,
@@ -427,7 +428,7 @@ export function appendBuildingTunnelLining(
 export interface YellowMonorailGenerator {
   attachYellowMonorailViaduct: (
     rec: CityBlockRecord,
-    kind: 'ocean' | 'waterfront' | 'hotel' | 'district' | 'plaza' | 'garden' | 'union',
+    kind: CityBlockKind,
     rng: () => number
   ) => void;
   addSharedMonorailGuideway: (
@@ -1597,7 +1598,7 @@ export function createYellowMonorailGenerator(
 
   function attachYellowMonorailViaduct(
     rec: CityBlockRecord,
-    kind: 'ocean' | 'waterfront' | 'hotel' | 'district' | 'plaza' | 'garden' | 'union',
+    kind: CityBlockKind,
     rng: () => number
   ): void {
     rec.hasMonorail = true;
@@ -1681,9 +1682,13 @@ export function createYellowMonorailGenerator(
         addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, bu, 0.0, false, false);
       }
     } else {
-      // Streets, district blocks, hotels, waterfront sheds, and non-station plazas
+      // Streets, district blocks, hotels, storefronts, brownstones, waterfront sheds, and non-station plazas
       const bentUs =
-        kind === 'plaza' ? [-42.0, -28.0, 28.0, 42.0] : [-42.0, -14.0, 14.0, 42.0];
+        kind === 'plaza'
+          ? [-42.0, -28.0, 28.0, 42.0]
+          : kind === 'storefront' || kind === 'brownstone'
+            ? [-42.0, 0.0, 42.0]
+            : [-42.0, -14.0, 14.0, 42.0];
       for (let i = 0; i < bentUs.length; i++) {
         addSteelAFrameBent(
           bakeGroup,

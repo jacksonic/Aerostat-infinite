@@ -241,7 +241,7 @@ export interface CityBlockRecord {
   key: string;
   bx: number;
   bz: number;
-  kind: 'hotel' | 'district' | 'plaza' | 'garden' | 'union';
+  kind: 'hotel' | 'district' | 'plaza' | 'garden' | 'waterfront' | 'ocean' | 'union' | 'storefront' | 'brownstone';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;

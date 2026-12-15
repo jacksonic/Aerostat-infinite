@@ -290,7 +290,18 @@ export type CityBlockKind =
   | 'district'
   | 'plaza'
   | 'garden'
-  | 'union';
+  | 'union'
+  | 'storefront'
+  | 'brownstone';
+
+export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
+  const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
+  const hasSouthSubwayEntry = bx % 2 === 0 && (bz - 1) % 2 === 0;
+  if (isSubwayGrid || hasSouthSubwayEntry || isYellowMonorailBlock(bx, bz)) {
+    return 0;
+  }
+  return hashCoords(seed, bx, bz, 811) % 2;
+}
 
 export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlockKind {
   if (bz >= OCEAN_START_BZ) return 'ocean';
@@ -315,13 +326,19 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
     if (!isDiagonalRedLineStation(bx, bz) && r < 0.30) {
       return 'garden';
     }
-    return r < 0.68 ? 'plaza' : 'district';
+    if (r < 0.56) return 'plaza';
+    if (r < 0.68) return 'district';
+    if (r < 0.84) return 'storefront';
+    return 'brownstone';
   }
   const roll = kindRng();
-  if (roll < 0.35) return 'hotel';
-  if (roll < 0.6) return 'garden';
-  if (roll < 0.72) return 'plaza';
-  return 'district';
+  if (roll < 0.25) return 'hotel';
+  if (roll < 0.35) return 'brownstone';
+  if (roll < 0.60) return 'garden';
+  if (roll < 0.66) return 'plaza';
+  if (roll < 0.72) return 'district';
+  if (roll < 0.88) return 'storefront';
+  return 'brownstone';
 }
 
 export function isGardenBlock(seed: number, bx: number, bz: number): boolean {

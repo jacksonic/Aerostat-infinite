@@ -15,3 +15,5 @@ export * from './waterfront';
 export * from './harborPiers';
 export * from './titanic';
 export * from './airship';
+export * from './storefront';
+export * from './brownstone';

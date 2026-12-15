@@ -88,6 +88,14 @@ export interface MaterialLibrary {
   streetcarRailGroove: THREE.MeshStandardMaterial;
   streetcarWire: THREE.MeshLambertMaterial;
   streetcarPoleIron: THREE.MeshStandardMaterial;
+  brownstone: THREE.MeshStandardMaterial;
+  brownstoneDark: THREE.MeshStandardMaterial;
+  storefrontCharcoal: THREE.MeshStandardMaterial;
+  storefrontWoodDark: THREE.MeshStandardMaterial;
+  storefrontGlassDark: THREE.MeshStandardMaterial;
+  storefrontGlassDimLit: THREE.MeshStandardMaterial;
+  awningStripedBurgundy: THREE.MeshStandardMaterial;
+  awningStripedForest: THREE.MeshStandardMaterial;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   setHighlightsEnabled: (enabled: boolean) => void;
   updateFountainWater: (elapsed: number) => void;
@@ -108,6 +116,7 @@ export interface MaterialLibrary {
   createStreetcarStopSignMaterial: (routeLabel: string) => THREE.MeshStandardMaterial;
   createStreetcarDestSignMaterial: (label: string) => THREE.MeshLambertMaterial;
   createSubwayPosterMaterial: (variant: number) => THREE.MeshStandardMaterial;
+  createStorefrontSignMaterial: (shopName: string, subtitle: string) => THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
@@ -3763,6 +3772,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const streetcarStopSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const streetcarDestSignCache = new Map<string, THREE.MeshLambertMaterial>();
   const posterCache = new Map<number, THREE.MeshStandardMaterial>();
+  const storefrontSignCache = new Map<string, THREE.MeshStandardMaterial>();
 
   const createMarqueeMaterial = (hotelName: string): THREE.MeshStandardMaterial => {
     if (marqueeCache.has(hotelName)) return marqueeCache.get(hotelName)!;
@@ -4516,6 +4526,85 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       })
     );
     posterCache.set(key, mat);
+    return mat;
+  };
+
+  const createStorefrontSignMaterial = (
+    shopName: string,
+    subtitle: string
+  ): THREE.MeshStandardMaterial => {
+    const cacheKey = `${shopName}|${subtitle}`;
+    if (storefrontSignCache.has(cacheKey)) {
+      return storefrontSignCache.get(cacheKey)!;
+    }
+    const [canvas, ctx] = makeCanvas(512, 96);
+    const [bCanvas, bCtx] = makeCanvas(512, 96);
+
+    // Deep charcoal-slate 1930s commercial enamel signboard with double antique gold-leaf border
+    ctx.fillStyle = '#15181c';
+    ctx.fillRect(0, 0, 512, 96);
+    bCtx.fillStyle = '#4c4c4c';
+    bCtx.fillRect(0, 0, 512, 96);
+
+    ctx.strokeStyle = '#c8a65a';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(6, 6, 500, 84);
+    ctx.strokeStyle = '#8b6f36';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(12, 12, 488, 72);
+
+    bCtx.strokeStyle = '#e6e6e6';
+    bCtx.lineWidth = 5;
+    bCtx.strokeRect(6, 6, 500, 84);
+
+    // Subtle corner Art Deco brackets
+    ctx.fillStyle = '#c8a65a';
+    for (const sx of [16, 488]) {
+      for (const sy of [16, 72]) {
+        ctx.fillRect(sx, sy, 8, 8);
+      }
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e8cf92';
+    ctx.font = 'bold 31px "Playfair Display", Georgia, serif';
+    ctx.fillText(shopName.toUpperCase(), 256, 39, 456);
+
+    ctx.fillStyle = '#b99d62';
+    ctx.font = 'bold 14px "Trebuchet MS", Arial, sans-serif';
+    ctx.fillText(subtitle.toUpperCase(), 256, 70, 444);
+
+    bCtx.textAlign = 'center';
+    bCtx.textBaseline = 'middle';
+    bCtx.fillStyle = '#dedede';
+    bCtx.font = 'bold 31px "Playfair Display", Georgia, serif';
+    bCtx.fillText(shopName.toUpperCase(), 256, 39, 456);
+    bCtx.font = 'bold 14px "Trebuchet MS", Arial, sans-serif';
+    bCtx.fillText(subtitle.toUpperCase(), 256, 70, 444);
+
+    const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    const bump = regTex(configureDataTexture(bCanvas, maxAniso, 1, 1));
+    bump.wrapS = THREE.ClampToEdgeWrapping;
+    bump.wrapT = THREE.ClampToEdgeWrapping;
+
+    const mat = regMat(
+      applyDistanceFade(
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 1.3,
+          emissiveMap: tex,
+          emissive: new THREE.Color(0xd9b366),
+          emissiveIntensity: 0.18,
+          roughness: 0.42,
+          metalness: 0.35,
+        })
+      )
+    );
+    storefrontSignCache.set(cacheKey, mat);
     return mat;
   };
 
@@ -5416,6 +5505,201 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  // 8. 1930s Carved Brownstone Rowhouses & Dark Commercial Storefront Materials
+  const brownstoneTex = buildRefinedMasonryTextures(
+    {
+      baseRgb: [108, 72, 58],
+      mortarHex: '#2b1c17',
+      sootStrength: 0.58,
+      rows: 10,
+      cols: 6,
+      style: 'ashlar',
+      seed: 6101,
+      repeatX: 2,
+      repeatY: 4,
+    },
+    maxAniso
+  );
+  regTex(brownstoneTex.map);
+  regTex(brownstoneTex.bumpMap);
+  regTex(brownstoneTex.roughnessMap);
+  const brownstone = regMat(
+    new THREE.MeshStandardMaterial({
+      map: brownstoneTex.map,
+      bumpMap: brownstoneTex.bumpMap,
+      bumpScale: 4.5,
+      roughnessMap: brownstoneTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    })
+  );
+
+  const brownstoneDarkTex = buildRefinedMasonryTextures(
+    {
+      baseRgb: [82, 54, 44],
+      mortarHex: '#211512',
+      sootStrength: 0.66,
+      rows: 10,
+      cols: 6,
+      style: 'ashlar',
+      seed: 6133,
+      repeatX: 2,
+      repeatY: 4,
+    },
+    maxAniso
+  );
+  regTex(brownstoneDarkTex.map);
+  regTex(brownstoneDarkTex.bumpMap);
+  regTex(brownstoneDarkTex.roughnessMap);
+  const brownstoneDark = regMat(
+    new THREE.MeshStandardMaterial({
+      map: brownstoneDarkTex.map,
+      bumpMap: brownstoneDarkTex.bumpMap,
+      bumpScale: 4.8,
+      roughnessMap: brownstoneDarkTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    })
+  );
+
+  const storefrontCharcoalTex = buildRefinedMasonryTextures(
+    {
+      baseRgb: [46, 48, 52],
+      mortarHex: '#17191c',
+      sootStrength: 0.72,
+      rows: 12,
+      cols: 8,
+      style: 'brick',
+      seed: 6179,
+      repeatX: 2,
+      repeatY: 4,
+    },
+    maxAniso
+  );
+  regTex(storefrontCharcoalTex.map);
+  regTex(storefrontCharcoalTex.bumpMap);
+  regTex(storefrontCharcoalTex.roughnessMap);
+  const storefrontCharcoal = regMat(
+    new THREE.MeshStandardMaterial({
+      map: storefrontCharcoalTex.map,
+      bumpMap: storefrontCharcoalTex.bumpMap,
+      bumpScale: 5.5,
+      roughnessMap: storefrontCharcoalTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.08,
+    })
+  );
+
+  const [sfWoodC, sfWoodCtx] = makeCanvas(128, 128);
+  const [sfWoodBC, sfWoodBCtx] = makeCanvas(128, 128);
+  sfWoodCtx.fillStyle = '#201815';
+  sfWoodCtx.fillRect(0, 0, 128, 128);
+  sfWoodBCtx.fillStyle = '#787878';
+  sfWoodBCtx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 128; i += 4) {
+    const shade = (i % 16 === 0) ? 20 : 28 + ((i * 7) % 10);
+    sfWoodCtx.fillStyle = `rgb(${shade + 8}, ${shade + 2}, ${shade})`;
+    sfWoodCtx.fillRect(0, i, 128, 3);
+    const bShade = (i % 16 === 0) ? 92 : 138;
+    sfWoodBCtx.fillStyle = `rgb(${bShade}, ${bShade}, ${bShade})`;
+    sfWoodBCtx.fillRect(0, i, 128, 3);
+  }
+  sfWoodCtx.strokeStyle = '#120d0b';
+  sfWoodCtx.lineWidth = 3;
+  sfWoodCtx.strokeRect(4, 4, 120, 120);
+  const sfWoodMap = regTex(configureColorTexture(sfWoodC, maxAniso, 1, 1));
+  const sfWoodBump = regTex(configureDataTexture(sfWoodBC, maxAniso, 1, 1));
+  const storefrontWoodDark = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2a201c,
+      map: sfWoodMap,
+      bumpMap: sfWoodBump,
+      bumpScale: 1.6,
+      roughness: 0.62,
+      metalness: 0.12,
+    })
+  );
+
+  const storefrontGlassDark = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x10161d,
+      emissive: 0x090e14,
+      emissiveIntensity: 0.35,
+      roughness: 0.14,
+      metalness: 0.68,
+    })
+  );
+
+  const [sfLitC, sfLitCtx] = makeCanvas(256, 256);
+  sfLitCtx.fillStyle = '#241b12';
+  sfLitCtx.fillRect(0, 0, 256, 256);
+  // Dusty warm ambient gradient & interior shop shelf silhouettes
+  const sfGrad = sfLitCtx.createLinearGradient(0, 0, 0, 256);
+  sfGrad.addColorStop(0, '#4f3518');
+  sfGrad.addColorStop(0.55, '#68441e');
+  sfGrad.addColorStop(1, '#261a10');
+  sfLitCtx.fillStyle = sfGrad;
+  sfLitCtx.fillRect(0, 0, 256, 256);
+  sfLitCtx.fillStyle = 'rgba(18, 12, 8, 0.55)';
+  for (let sy = 36; sy < 230; sy += 46) {
+    sfLitCtx.fillRect(14, sy, 228, 9);
+  }
+  for (let sx = 28; sx < 228; sx += 34) {
+    sfLitCtx.fillRect(sx, 72, 16, 42);
+    sfLitCtx.fillRect(sx + 8, 154, 14, 38);
+  }
+  sfLitCtx.strokeStyle = 'rgba(20, 14, 10, 0.72)';
+  sfLitCtx.lineWidth = 6;
+  sfLitCtx.strokeRect(3, 3, 250, 250);
+  const sfLitMap = regTex(configureColorTexture(sfLitC, maxAniso, 1, 1));
+  const storefrontGlassDimLit = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x221d16,
+      map: sfLitMap,
+      emissive: 0x8a5b28,
+      emissiveMap: sfLitMap,
+      emissiveIntensity: 0.48,
+      roughness: 0.18,
+      metalness: 0.45,
+    })
+  );
+
+  const makeAwningMaterial = (stripeColor: string, creamColor: string): THREE.MeshStandardMaterial => {
+    const [awC, awCtx] = makeCanvas(256, 256);
+    const [awBC, awBCtx] = makeCanvas(256, 256);
+    awCtx.fillStyle = creamColor;
+    awCtx.fillRect(0, 0, 256, 256);
+    awBCtx.fillStyle = '#828282';
+    awBCtx.fillRect(0, 0, 256, 256);
+    const stripeCount = 8;
+    const bandW = 256 / (stripeCount * 2);
+    for (let s = 0; s < stripeCount; s++) {
+      awCtx.fillStyle = stripeColor;
+      awCtx.fillRect(s * bandW * 2, 0, bandW, 256);
+      awBCtx.fillStyle = '#a0a0a0';
+      awBCtx.fillRect(s * bandW * 2, 0, bandW, 256);
+    }
+    for (let y = 0; y < 256; y += 4) {
+      awCtx.fillStyle = y % 8 === 0 ? 'rgba(18, 15, 12, 0.12)' : 'rgba(255, 245, 225, 0.05)';
+      awCtx.fillRect(0, y, 256, 2);
+      awBCtx.fillStyle = y % 8 === 0 ? 'rgba(40,40,40,0.35)' : 'rgba(180,180,180,0.25)';
+      awBCtx.fillRect(0, y, 256, 2);
+    }
+    const awMap = regTex(configureColorTexture(awC, maxAniso, 1, 1));
+    const awBump = regTex(configureDataTexture(awBC, maxAniso, 1, 1));
+    return regMat(
+      new THREE.MeshStandardMaterial({
+        map: awMap,
+        bumpMap: awBump,
+        bumpScale: 1.5,
+        roughness: 0.92,
+        metalness: 0.02,
+      })
+    );
+  };
+  const awningStripedBurgundy = makeAwningMaterial('#4a151b', '#8e7e68');
+  const awningStripedForest = makeAwningMaterial('#143227', '#887c68');
+
   // Apply smooth horizon haze & dissolve fade to all surface buildings, plazas, streets, and props
   const noDistanceFade = new Set<THREE.Material>([
     searchlightBeam,
@@ -5532,6 +5816,14 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     streetcarRailGroove,
     streetcarWire,
     streetcarPoleIron,
+    brownstone,
+    brownstoneDark,
+    storefrontCharcoal,
+    storefrontWoodDark,
+    storefrontGlassDark,
+    storefrontGlassDimLit,
+    awningStripedBurgundy,
+    awningStripedForest,
     setWaterShaderMode,
     setHighlightsEnabled,
     updateFountainWater,
@@ -5548,6 +5840,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     createStreetcarStopSignMaterial,
     createStreetcarDestSignMaterial,
     createSubwayPosterMaterial,
+    createStorefrontSignMaterial,
     dispose: () => {
       textures.forEach((t) => t.dispose());
       materials.forEach((m) => m.dispose());
