@@ -141,6 +141,15 @@ export interface DrivingCarSystem {
     carId: number,
     out?: CarRiderState
   ) => CarRiderState | null;
+  computeCarSeatEyeWorld: (
+    carId: number,
+    relLat: number,
+    out: THREE.Vector3
+  ) => boolean;
+  getCarBodyTiltQuaternion: (
+    carId: number,
+    out: THREE.Quaternion
+  ) => boolean;
   triggerRearDoorOpen: (carId: number, side: -1 | 1, durationSec?: number) => void;
   resolvePlayerCollision: (
     x: number,
@@ -2670,6 +2679,51 @@ export function createDrivingCarSystem(
     return null;
   }
 
+  const _tiltYawQ = new THREE.Quaternion();
+  const _tiltYawInvQ = new THREE.Quaternion();
+  const _tiltBodyQ = new THREE.Quaternion();
+  const _tiltEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+  const _tiltYAxis = new THREE.Vector3(0, 1, 0);
+
+  function computeCarSeatEyeWorld(
+    carId: number,
+    relLat: number,
+    out: THREE.Vector3
+  ): boolean {
+    for (let i = 0; i < actors.length; i++) {
+      if (actors[i].id !== carId) continue;
+      const actor = actors[i];
+      const slot = visualSlots[i];
+      slot.root.position.set(actor.x, actor.y, actor.z);
+      slot.root.rotation.y = actor.yaw;
+      slot.bodyPivot.position.set(actor.bodyLatJiggle, BODY_PIVOT_Y + actor.bodyBounceY, 0);
+      slot.bodyPivot.rotation.set(actor.bodyPitchRad, 0, actor.bodyRollRad);
+      slot.root.updateMatrixWorld(true);
+      // side = (-fwdZ, fwdX) corresponds to local -X in root/bodyPivot space
+      out.set(-relLat, CAR_REAR_SEAT_EYE_Y - BODY_PIVOT_Y, CAR_REAR_SEAT_ALONG);
+      slot.bodyPivot.localToWorld(out);
+      return true;
+    }
+    return false;
+  }
+
+  function getCarBodyTiltQuaternion(
+    carId: number,
+    out: THREE.Quaternion
+  ): boolean {
+    for (let i = 0; i < actors.length; i++) {
+      if (actors[i].id !== carId) continue;
+      const actor = actors[i];
+      _tiltYawQ.setFromAxisAngle(_tiltYAxis, actor.yaw);
+      _tiltYawInvQ.copy(_tiltYawQ).invert();
+      _tiltEuler.set(actor.bodyPitchRad, 0, actor.bodyRollRad, 'XYZ');
+      _tiltBodyQ.setFromEuler(_tiltEuler);
+      out.copy(_tiltYawQ).multiply(_tiltBodyQ).multiply(_tiltYawInvQ);
+      return true;
+    }
+    return false;
+  }
+
   function triggerRearDoorOpen(carId: number, side: -1 | 1, durationSec = 1.4): void {
     for (let i = 0; i < actors.length; i++) {
       if (actors[i].id !== carId) continue;
@@ -2965,6 +3019,8 @@ export function createDrivingCarSystem(
     getActiveVehicleObstacles,
     findBoardableCarNear,
     getCarRiderStateById,
+    computeCarSeatEyeWorld,
+    getCarBodyTiltQuaternion,
     triggerRearDoorOpen,
     resolvePlayerCollision,
     appendShadowOccluders,

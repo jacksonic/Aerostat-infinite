@@ -138,6 +138,16 @@ export interface DrivingTruckSystem {
     truckId: number,
     out?: TruckRiderState
   ) => TruckRiderState | null;
+  computeTruckBedEyeWorld: (
+    truckId: number,
+    relAlong: number,
+    relLat: number,
+    out: THREE.Vector3
+  ) => boolean;
+  getTruckBodyTiltQuaternion: (
+    truckId: number,
+    out: THREE.Quaternion
+  ) => boolean;
   resolvePlayerCollision: (
     x: number,
     z: number,
@@ -2693,6 +2703,51 @@ export function createDrivingTruckSystem(
     return null;
   }
 
+  const _tiltYawQ = new THREE.Quaternion();
+  const _tiltYawInvQ = new THREE.Quaternion();
+  const _tiltBodyQ = new THREE.Quaternion();
+  const _tiltEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+  const _tiltYAxis = new THREE.Vector3(0, 1, 0);
+
+  function computeTruckBedEyeWorld(
+    truckId: number,
+    relAlong: number,
+    relLat: number,
+    out: THREE.Vector3
+  ): boolean {
+    for (let i = 0; i < actors.length; i++) {
+      if (actors[i].id !== truckId) continue;
+      const actor = actors[i];
+      const slot = visualSlots[i];
+      slot.root.position.set(actor.x, actor.y, actor.z);
+      slot.root.rotation.y = actor.yaw;
+      slot.bodyPivot.position.set(actor.cabLatJiggle, BODY_PIVOT_Y + actor.cabBounceY, 0);
+      slot.bodyPivot.rotation.set(actor.cabPitchRad, 0, actor.cabRollRad);
+      slot.root.updateMatrixWorld(true);
+      out.set(-relLat, TRUCK_BED_FLOOR_Y + 1.72 - BODY_PIVOT_Y, relAlong);
+      slot.bodyPivot.localToWorld(out);
+      return true;
+    }
+    return false;
+  }
+
+  function getTruckBodyTiltQuaternion(
+    truckId: number,
+    out: THREE.Quaternion
+  ): boolean {
+    for (let i = 0; i < actors.length; i++) {
+      if (actors[i].id !== truckId) continue;
+      const actor = actors[i];
+      _tiltYawQ.setFromAxisAngle(_tiltYAxis, actor.yaw);
+      _tiltYawInvQ.copy(_tiltYawQ).invert();
+      _tiltEuler.set(actor.cabPitchRad, 0, actor.cabRollRad, 'XYZ');
+      _tiltBodyQ.setFromEuler(_tiltEuler);
+      out.copy(_tiltYawQ).multiply(_tiltBodyQ).multiply(_tiltYawInvQ);
+      return true;
+    }
+    return false;
+  }
+
   function resolvePlayerCollision(
     x: number,
     z: number,
@@ -2931,6 +2986,8 @@ export function createDrivingTruckSystem(
     getActiveVehicleObstacles,
     findBoardableTruckBedNear,
     getTruckRiderStateById,
+    computeTruckBedEyeWorld,
+    getTruckBodyTiltQuaternion,
     resolvePlayerCollision,
     appendShadowOccluders,
     appendDirectionalShadowOccluders,

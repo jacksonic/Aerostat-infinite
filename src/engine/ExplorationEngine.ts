@@ -1116,8 +1116,6 @@ export class ExplorationEngine {
     if (pickCar && carCand) {
       const st = this.drivingCars.getCarRiderStateById(carCand.carId, this.ridingCarScratch);
       if (st) {
-        const sideX = -st.fwdZ;
-        const sideZ = st.fwdX;
         const relLat = carCand.seatSide * CAR_REAR_SEAT_LAT;
         this.ridingCar = {
           carId: carCand.carId,
@@ -1126,11 +1124,7 @@ export class ExplorationEngine {
           lastYaw: st.yaw,
         };
         this.drivingCars.triggerRearDoorOpen(carCand.carId, carCand.seatSide, 1.35);
-        this.playerPos.set(
-          st.x + st.fwdX * CAR_REAR_SEAT_ALONG + sideX * relLat,
-          st.y + CAR_REAR_SEAT_EYE_Y + st.bodyBounceY,
-          st.z + st.fwdZ * CAR_REAR_SEAT_ALONG + sideZ * relLat
-        );
+        this.drivingCars.computeCarSeatEyeWorld(carCand.carId, relLat, this.playerPos);
         this.yaw = st.yaw + Math.PI;
         this.targetYaw = this.yaw;
         this.pitch = -0.04;
@@ -1147,18 +1141,17 @@ export class ExplorationEngine {
         this.ridingTruckScratch
       );
       if (st) {
-        const sideX = -st.fwdZ;
-        const sideZ = st.fwdX;
         this.ridingTruck = {
           truckId: truckCand.truckId,
           relAlong: truckCand.relAlong,
           relLat: truckCand.relLat,
           lastYaw: st.yaw,
         };
-        this.playerPos.set(
-          st.x + st.fwdX * truckCand.relAlong + sideX * truckCand.relLat,
-          st.bedFloorY + 1.72,
-          st.z + st.fwdZ * truckCand.relAlong + sideZ * truckCand.relLat
+        this.drivingTrucks.computeTruckBedEyeWorld(
+          truckCand.truckId,
+          truckCand.relAlong,
+          truckCand.relLat,
+          this.playerPos
         );
         this.velocity.set(0, 0, 0);
         this.emitTelemetryNow();
@@ -1700,24 +1693,6 @@ export class ExplorationEngine {
       );
       if (!st) {
         this.ridingTruck = null;
-      } else {
-        const sideX = -st.fwdZ;
-        const sideZ = st.fwdX;
-        this.playerPos.x =
-          st.x +
-          this.ridingTruck.relAlong * st.fwdX +
-          this.ridingTruck.relLat * sideX;
-        this.playerPos.z =
-          st.z +
-          this.ridingTruck.relAlong * st.fwdZ +
-          this.ridingTruck.relLat * sideZ;
-        const deltaYaw = Math.atan2(
-          Math.sin(st.yaw - this.ridingTruck.lastYaw),
-          Math.cos(st.yaw - this.ridingTruck.lastYaw)
-        );
-        this.ridingTruck.lastYaw = st.yaw;
-        this.yaw += deltaYaw;
-        this.targetYaw += deltaYaw;
       }
     } else if (this.ridingCar) {
       const st = this.drivingCars.getCarRiderStateById(
@@ -1726,24 +1701,6 @@ export class ExplorationEngine {
       );
       if (!st) {
         this.ridingCar = null;
-      } else {
-        const sideX = -st.fwdZ;
-        const sideZ = st.fwdX;
-        this.playerPos.x =
-          st.x +
-          CAR_REAR_SEAT_ALONG * st.fwdX +
-          this.ridingCar.relLat * sideX;
-        this.playerPos.z =
-          st.z +
-          CAR_REAR_SEAT_ALONG * st.fwdZ +
-          this.ridingCar.relLat * sideZ;
-        const deltaYaw = Math.atan2(
-          Math.sin(st.yaw - this.ridingCar.lastYaw),
-          Math.cos(st.yaw - this.ridingCar.lastYaw)
-        );
-        this.ridingCar.lastYaw = st.yaw;
-        this.yaw += deltaYaw;
-        this.targetYaw += deltaYaw;
       }
     }
 
@@ -1805,12 +1762,11 @@ export class ExplorationEngine {
           CAR_REAR_SEAT_LAT
         );
         this.ridingCar.seatSide = this.ridingCar.relLat >= 0 ? 1 : -1;
-        this.playerPos.x =
-          st.x + CAR_REAR_SEAT_ALONG * st.fwdX + this.ridingCar.relLat * sideX;
-        this.playerPos.z =
-          st.z + CAR_REAR_SEAT_ALONG * st.fwdZ + this.ridingCar.relLat * sideZ;
-        const targetEyeY = st.y + CAR_REAR_SEAT_EYE_Y + st.bodyBounceY;
-        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+        this.drivingCars.computeCarSeatEyeWorld(
+          this.ridingCar.carId,
+          this.ridingCar.relLat,
+          this.playerPos
+        );
         this.ridePrompt = `Riding ${st.vehicleLabel} · Press E to Exit`;
         return 0;
       }
@@ -1850,10 +1806,12 @@ export class ExplorationEngine {
         );
         this.ridingTruck.relAlong = nextAlong;
         this.ridingTruck.relLat = nextLat;
-        this.playerPos.x = st.x + nextAlong * st.fwdX + nextLat * sideX;
-        this.playerPos.z = st.z + nextAlong * st.fwdZ + nextLat * sideZ;
-        const targetEyeY = st.bedFloorY + 1.72;
-        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+        this.drivingTrucks.computeTruckBedEyeWorld(
+          this.ridingTruck.truckId,
+          nextAlong,
+          nextLat,
+          this.playerPos
+        );
         this.ridePrompt = 'Riding in Truck Bed · Press E to Step Off';
         return Math.hypot(velAlong, velLat) * 0.5;
       }
@@ -3387,46 +3345,9 @@ export class ExplorationEngine {
     _euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
-    // Match gentle rigid-body rocking, centrifugal banking, lateral sway, and brake-slippage shudder when riding inside a vehicle
-    if (this.isExploring && this.ridingTruck) {
-      const st = this.drivingTrucks.getTruckRiderStateById(
-        this.ridingTruck.truckId,
-        this.ridingTruckScratch
-      );
-      if (st) {
-        const sideX = -st.fwdZ;
-        const sideZ = st.fwdX;
-        if (Math.abs(st.cabRollRad) > 1e-5) {
-          _trainRollAxis.set(st.fwdX, 0, st.fwdZ);
-          _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.cabRollRad * 0.75);
-          this.camera.quaternion.premultiply(_trainRollQuat);
-        }
-        if (Math.abs(st.cabPitchRad) > 1e-5) {
-          _trainRollAxis.set(sideX, 0, sideZ);
-          _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.cabPitchRad * 0.75);
-          this.camera.quaternion.premultiply(_trainRollQuat);
-        }
-      }
-    } else if (this.isExploring && this.ridingCar) {
-      const st = this.drivingCars.getCarRiderStateById(
-        this.ridingCar.carId,
-        this.ridingCarScratch
-      );
-      if (st) {
-        const sideX = -st.fwdZ;
-        const sideZ = st.fwdX;
-        if (Math.abs(st.bodyRollRad) > 1e-5) {
-          _trainRollAxis.set(st.fwdX, 0, st.fwdZ);
-          _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.bodyRollRad * 0.65);
-          this.camera.quaternion.premultiply(_trainRollQuat);
-        }
-        if (Math.abs(st.bodyPitchRad) > 1e-5) {
-          _trainRollAxis.set(sideX, 0, sideZ);
-          _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.bodyPitchRad * 0.65);
-          this.camera.quaternion.premultiply(_trainRollQuat);
-        }
-      }
-    } else if (this.isExploring && this.ridingStreetcar) {
+    // Match gentle rigid-body rocking, centrifugal banking, lateral sway, and brake-slippage shudder when riding inside a rail vehicle
+    // (Car and truck riders are rigidly locked to exact Frame-N bodyPivot.matrixWorld right after drivingCars/drivingTrucks.update)
+    if (this.isExploring && this.ridingStreetcar) {
       const st = this.streetcars.getStreetcarStateById(
         this.ridingStreetcar.routeIdx,
         this.ridingStreetcar.trackDir,
@@ -3748,6 +3669,115 @@ export class ExplorationEngine {
       this.carObstacleScratch,
       { hideForHotel: insideHotel }
     );
+
+    // Lock player position, camera, frustum & flashlight to exact Frame-N vehicle bodyPivot.matrixWorld (zero 1-frame lag or relative cabin jitter!)
+    if (this.isExploring && (this.ridingCar || this.ridingTruck)) {
+      let lockedVehicle = false;
+      if (this.ridingCar) {
+        const st = this.drivingCars.getCarRiderStateById(
+          this.ridingCar.carId,
+          this.ridingCarScratch
+        );
+        if (st) {
+          const deltaYaw = Math.atan2(
+            Math.sin(st.yaw - this.ridingCar.lastYaw),
+            Math.cos(st.yaw - this.ridingCar.lastYaw)
+          );
+          this.ridingCar.lastYaw = st.yaw;
+          this.yaw += deltaYaw;
+          this.targetYaw += deltaYaw;
+          this.drivingCars.computeCarSeatEyeWorld(
+            this.ridingCar.carId,
+            this.ridingCar.relLat,
+            this.playerPos
+          );
+          this.camera.position.copy(this.playerPos);
+          _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+          this.camera.quaternion.setFromEuler(_euler);
+          if (this.drivingCars.getCarBodyTiltQuaternion(this.ridingCar.carId, _trainRollQuat)) {
+            this.camera.quaternion.premultiply(_trainRollQuat);
+          }
+          lockedVehicle = true;
+        } else {
+          this.ridingCar = null;
+        }
+      } else if (this.ridingTruck) {
+        const st = this.drivingTrucks.getTruckRiderStateById(
+          this.ridingTruck.truckId,
+          this.ridingTruckScratch
+        );
+        if (st) {
+          const deltaYaw = Math.atan2(
+            Math.sin(st.yaw - this.ridingTruck.lastYaw),
+            Math.cos(st.yaw - this.ridingTruck.lastYaw)
+          );
+          this.ridingTruck.lastYaw = st.yaw;
+          this.yaw += deltaYaw;
+          this.targetYaw += deltaYaw;
+          this.drivingTrucks.computeTruckBedEyeWorld(
+            this.ridingTruck.truckId,
+            this.ridingTruck.relAlong,
+            this.ridingTruck.relLat,
+            this.playerPos
+          );
+          this.camera.position.set(
+            this.playerPos.x + bobX,
+            this.playerPos.y + bobY,
+            this.playerPos.z
+          );
+          _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+          this.camera.quaternion.setFromEuler(_euler);
+          if (
+            this.drivingTrucks.getTruckBodyTiltQuaternion(
+              this.ridingTruck.truckId,
+              _trainRollQuat
+            )
+          ) {
+            this.camera.quaternion.premultiply(_trainRollQuat);
+          }
+          lockedVehicle = true;
+        } else {
+          this.ridingTruck = null;
+        }
+      }
+
+      if (lockedVehicle) {
+        this.camera.updateMatrixWorld();
+        _projScreenMatrix.multiplyMatrices(
+          this.camera.projectionMatrix,
+          this.camera.matrixWorldInverse
+        );
+        _frustum.setFromProjectionMatrix(_projScreenMatrix);
+
+        // Keep handheld flashlight locked to Frame-N camera as well
+        _forward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+        _right.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+        _up.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+        _handPos
+          .copy(this.camera.position)
+          .addScaledVector(_right, -0.34 + swayX)
+          .addScaledVector(_up, -0.30 + swayY)
+          .addScaledVector(_forward, 0.26);
+        _handTarget.copy(this.camera.position).addScaledVector(_forward, 16);
+        _handDir.subVectors(_handTarget, _handPos).normalize();
+        this.flashlight.position.copy(_handPos);
+        this.flashlightTarget.position.copy(_handTarget);
+        if (this.shadowVolumesOn) {
+          this.playerFlashlightData.origin.copy(_handPos);
+          this.playerFlashlightData.direction.copy(_handDir);
+        }
+
+        const curBx = Math.round(this.playerPos.x / GRID_STEP);
+        const curBz = Math.round(this.playerPos.z / GRID_STEP);
+        if (curBx !== this.lastStreamBx || curBz !== this.lastStreamBz) {
+          this.lastStreamBx = curBx;
+          this.lastStreamBz = curBz;
+          this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+        }
+        this.city.cullBlocks(_frustum, this.playerPos, elapsed);
+        this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
+      }
+    }
     const undergroundFactor = 1 - playerOpenAirFactor;
     const streetcarRumble = insideHotel ? 0 : streetcarStatus.rumbleIntensity;
     const useStreetcarTrainAudio =
