@@ -36,6 +36,7 @@ import {
   applyBoxWorldUVs,
   bakeGroupToParts,
   evalMonoTrackPoint,
+  isInsideOppositeUnionPlatform,
   isYellowMonorailStation,
   localRotatedBoxToWorldOBB,
   localRotatedToWorldXZ,
@@ -857,6 +858,7 @@ export function createYellowMonorailGenerator(
 
   /**
    * Builds a 1930s riveted steel straddle A-frame portal bent carrying both rails across streets/plazas/water.
+   * When crossing streetcar tracks, widens its straddle portal legs to clear both tracks and overhead trolley wires.
    */
   function addSteelAFrameBent(
     bakeGroup: THREE.Group,
@@ -871,39 +873,120 @@ export function createYellowMonorailGenerator(
     withCaisson = false,
     forcePlacement = false
   ): void {
-    const legFootV = 6.25;
-    const legTopV = 4.05;
+    const baseFootV = 6.25;
+    const legTopVFor = (footV: number): number => (footV > 8.0 ? footV - 1.25 : 4.05);
     let uPos = rawUPos;
+    let legFootVNeg = baseFootV;
+    let legFootVPos = baseFootV;
+
     if (!forcePlacement && !withCaisson) {
-      const checkFeet = (candU: number): 'ok' | 'collider' | 'track' => {
-        let trackHit = false;
-        for (const sgn of [-1, 1]) {
-          const [wx, wz] = localRotatedToWorldXZ(candU, sgn * legFootV, cx, cz, MONO_ROT_Y);
-          if (isRotatedColliderHit(existingColliders, wx, wz, 0.0, 12.0, 0.95)) {
-            return 'collider';
-          }
-          if (isStreetcarTrackNear && isStreetcarTrackNear(wx, wz, 3.05)) {
-            trackHit = true;
+      const checkSingleFoot = (
+        candU: number,
+        sgn: -1 | 1,
+        footV: number
+      ): 'ok' | 'collider' | 'track' => {
+        const [wx, wz] = localRotatedToWorldXZ(candU, sgn * footV, cx, cz, MONO_ROT_Y);
+        if (footV > 8.0 && (Math.abs(wx - cx) > 42.0 || Math.abs(wz - cz) > 42.0)) {
+          return 'collider';
+        }
+        if (isInsideOppositeUnionPlatform(wx, wz, 0.8)) {
+          return 'collider';
+        }
+        if (isRotatedColliderHit(existingColliders, wx, wz, 0.0, 12.0, 0.95)) {
+          return 'collider';
+        }
+        if (
+          (isStreetcarTrackNear && isStreetcarTrackNear(wx, wz, 3.05)) ||
+          ctx.isPointInStreetcarClearance(wx, wz, 1.05)
+        ) {
+          return 'track';
+        }
+        const topV = legTopVFor(footV);
+        for (const t of [0.22, 0.35]) {
+          const midV = THREE.MathUtils.lerp(footV, topV, t);
+          const [mx, mz] = localRotatedToWorldXZ(candU, sgn * midV, cx, cz, MONO_ROT_Y);
+          if (ctx.isPointInStreetcarClearance(mx, mz, 0.75)) {
+            return 'track';
           }
         }
-        return trackHit ? 'track' : 'ok';
+        return 'ok';
       };
 
-      const baseStatus = checkFeet(uPos);
-      if (baseStatus === 'collider') {
-        return;
-      }
-      if (baseStatus === 'track') {
-        let shifted = false;
-        for (const delta of [6.5, -6.5]) {
-          const candU = uPos + delta;
-          if (Math.abs(candU) <= 46.0 && checkFeet(candU) === 'ok') {
-            uPos = candU;
-            shifted = true;
+      const negBase = checkSingleFoot(uPos, -1, baseFootV);
+      const posBase = checkSingleFoot(uPos, 1, baseFootV);
+      if (negBase !== 'ok' || posBase !== 'ok') {
+        if (negBase !== 'track' && posBase !== 'track') {
+          return;
+        }
+        const wideCandidates = [10.0, 11.5, 13.0, 14.5, 16.0, 16.5, 17.0, 17.5, 18.0];
+        let resolved = false;
+
+        // Priority 1: Symmetric wide straddle portal at rawUPos
+        for (let i = 0; i < wideCandidates.length; i++) {
+          const candV = wideCandidates[i];
+          if (
+            checkSingleFoot(uPos, -1, candV) === 'ok' &&
+            checkSingleFoot(uPos, 1, candV) === 'ok'
+          ) {
+            legFootVNeg = candV;
+            legFootVPos = candV;
+            resolved = true;
             break;
           }
         }
-        if (!shifted) {
+
+        // Priority 2: Asymmetric wide straddle portal at rawUPos
+        if (!resolved) {
+          const allCandidates = [baseFootV, ...wideCandidates];
+          let foundNeg: number | null = negBase === 'ok' ? baseFootV : null;
+          let foundPos: number | null = posBase === 'ok' ? baseFootV : null;
+          if (foundNeg === null) {
+            for (let i = 0; i < allCandidates.length; i++) {
+              if (checkSingleFoot(uPos, -1, allCandidates[i]) === 'ok') {
+                foundNeg = allCandidates[i];
+                break;
+              }
+            }
+          }
+          if (foundPos === null) {
+            for (let i = 0; i < allCandidates.length; i++) {
+              if (checkSingleFoot(uPos, 1, allCandidates[i]) === 'ok') {
+                foundPos = allCandidates[i];
+                break;
+              }
+            }
+          }
+          if (foundNeg !== null && foundPos !== null) {
+            legFootVNeg = foundNeg;
+            legFootVPos = foundPos;
+            resolved = true;
+          }
+        }
+
+        // Priority 3: Shift uPos +/- 6.5 (trying standard and wider spans)
+        if (!resolved) {
+          const allCandidates = [baseFootV, ...wideCandidates];
+          for (const delta of [6.5, -6.5]) {
+            const candU = uPos + delta;
+            if (Math.abs(candU) > 46.0) continue;
+            for (let i = 0; i < allCandidates.length; i++) {
+              const candV = allCandidates[i];
+              if (
+                checkSingleFoot(candU, -1, candV) === 'ok' &&
+                checkSingleFoot(candU, 1, candV) === 'ok'
+              ) {
+                uPos = candU;
+                legFootVNeg = candV;
+                legFootVPos = candV;
+                resolved = true;
+                break;
+              }
+            }
+            if (resolved) break;
+          }
+        }
+
+        if (!resolved) {
           return;
         }
       }
@@ -931,12 +1014,17 @@ export function createYellowMonorailGenerator(
     const footTopY = Math.max(footBaseY + 0.55, 0.55);
     const legTopY = 16.05;
     const dY = legTopY - footTopY;
-    const dV = legFootV - legTopV;
-    const legLen = Math.hypot(dY, dV);
-    const tiltX = Math.atan2(dV, dY);
+    const legTopVNeg = legTopVFor(legFootVNeg);
+    const legTopVPos = legTopVFor(legFootVPos);
 
-    for (const sgn of [-1, 1]) {
+    for (const sgn of [-1, 1] as const) {
+      const legFootV = sgn < 0 ? legFootVNeg : legFootVPos;
+      const legTopV = sgn < 0 ? legTopVNeg : legTopVPos;
+      const dV = legFootV - legTopV;
+      const legLen = Math.hypot(dY, dV);
+      const tiltX = Math.atan2(dV, dY);
       const fv = sgn * legFootV;
+
       if (withCaisson) {
         pushBox(2.6, 5.8, 2.6, uPos, -1.6, fv, mats.sootConcrete);
         pushBox(2.9, 0.45, 2.9, uPos, 1.35, fv, mats.limestone);
@@ -959,24 +1047,51 @@ export function createYellowMonorailGenerator(
         const ly = THREE.MathUtils.lerp(footTopY, legTopY, t);
         pushBox(0.64, 0.14, 0.36, uPos, ly, lv, mats.monorailSteel, -sgn * tiltX);
       }
-      // Corner haunch knee-brace into overhead cross-truss
-      pushBox(0.46, 0.28, 2.1, uPos, 15.48, sgn * 3.45, mats.monorailSteel, sgn * 0.55);
+      // Corner haunch knee-brace into overhead cross-truss (bw=0.42 avoids coplanars with verticals/chords)
+      if (legFootV > 8.0) {
+        pushBox(0.42, 0.30, 2.6, uPos, 15.32, sgn * (legTopV - 0.85), mats.monorailSteel, sgn * 0.62);
+      } else {
+        pushBox(0.42, 0.28, 2.1, uPos, 15.48, sgn * (legTopV - 0.60), mats.monorailSteel, sgn * 0.55);
+      }
 
-      const [wx, wz] = localRotatedToWorldXZ(uPos, fv, cx, cz, MONO_ROT_Y);
       colliders.push(
         localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, uPos, fv, 0.62, 0.62, footTopY + 4.0, footBaseY - 0.5)
       );
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, wx - cx, midY, wz - cz, 0.72, legLen, 0.55, -sgn * tiltX, MONO_ROT_Y, 0);
+      const [midWx, midWz] = localRotatedToWorldXZ(uPos, midV, cx, cz, MONO_ROT_Y);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, midWx - cx, midY, midWz - cz, 0.72, legLen, 0.55, -sgn * tiltX, MONO_ROT_Y, 0);
     }
 
     // Overhead riveted steel portal cross-truss girder spanning legs and both running rails
-    const headSpan = legTopV * 2 + 1.1;
-    pushBox(0.68, 0.28, headSpan, uPos, 15.94, 0, mats.monorailSteel);
-    pushBox(0.72, 0.30, headSpan + 0.3, uPos, 17.42, 0, mats.monorailSteel);
-    for (const pv of [-3.9, -2.55, 0, 2.55, 3.9]) {
+    const vMinTop = -legTopVNeg - 0.55;
+    const vMaxTop = legTopVPos + 0.55;
+    const headSpan = vMaxTop - vMinTop;
+    const headMidV = (vMinTop + vMaxTop) * 0.5;
+    pushBox(0.68, 0.28, headSpan, uPos, 15.94, headMidV, mats.monorailSteel);
+    pushBox(0.72, 0.30, headSpan + 0.3, uPos, 17.42, headMidV, mats.monorailSteel);
+    for (const pv of [-2.55, 0, 2.55]) {
       pushBox(0.46, 1.48, 0.24, uPos, 16.68, pv, mats.monorailSteel);
     }
-    const [wxC, wzC] = localRotatedToWorldXZ(uPos, 0, cx, cz, MONO_ROT_Y);
+    for (const sgn of [-1, 1] as const) {
+      const legTopV = sgn < 0 ? legTopVNeg : legTopVPos;
+      const outerV = legTopV - 0.15;
+      if (legTopV <= 4.5) {
+        pushBox(0.46, 1.48, 0.24, uPos, 16.68, sgn * outerV, mats.monorailSteel);
+      } else {
+        const outerBays = Math.max(2, Math.round((outerV - 2.55) / 2.55));
+        const bayW = (outerV - 2.55) / outerBays;
+        const diagLen = Math.hypot(bayW * 0.88, 1.18);
+        const diagAng = Math.atan2(1.18, bayW * 0.88);
+        for (let k = 1; k <= outerBays; k++) {
+          const v0 = sgn * (2.55 + (k - 1) * bayW);
+          const v1 = sgn * (2.55 + k * bayW);
+          pushBox(0.46, 1.48, 0.24, uPos, 16.68, v1, mats.monorailSteel);
+          const rotX = (k % 2 === 0 ? 1 : -1) * sgn * diagAng;
+          const diagBw = k % 2 === 0 ? 0.26 : 0.30;
+          pushBox(diagBw, 0.16, diagLen, uPos, 16.68, (v0 + v1) * 0.5, mats.monorailSteel, rotX);
+        }
+      }
+    }
+    const [wxC, wzC] = localRotatedToWorldXZ(uPos, headMidV, cx, cz, MONO_ROT_Y);
     pushStaticBoxCaster(staticCasters, cx, cz, 0, wxC - cx, 16.68, wzC - cz, 0.7, 1.6, headSpan, 0, MONO_ROT_Y, 0);
   }
 
@@ -1766,7 +1881,7 @@ export function createYellowMonorailGenerator(
     }
 
     // Ensure frustum culling & airships stay safely aware of the elevated viaduct / ocean loop
-    const extSpan = isOceanStubEnd ? 50 : 44;
+    const extSpan = isOceanStubEnd ? 50 : 45;
     rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - extSpan);
     rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + extSpan);
     rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - extSpan);

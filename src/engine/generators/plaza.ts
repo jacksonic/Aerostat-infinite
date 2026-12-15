@@ -53,9 +53,15 @@ export function selectPlazaVariant(seed: number, bx: number, bz: number): PlazaV
   const archVariant: PlazaArchVariant =
     archRoll < 45 ? 'art_nouveau' : archRoll < 65 ? 'mixed' : 'classical';
 
-  // Keep monorail interchange plazas anchored with the signature fountain beneath the station bridge
+  const monorailCenterpieces: readonly PlazaCenterpieceVariant[] = [
+    'art_deco_sculpture',
+    'sunken_meeting',
+    'fountain',
+  ];
   const centerpiece: PlazaCenterpieceVariant = isYellowMonorailStation(bx, bz)
-    ? 'fountain'
+    ? monorailCenterpieces[
+        (((Math.round(bx / 4) - 1 + (hashCoords(seed, 0, 0, 739) % 3)) % 3) + 3) % 3
+      ]
     : centerRoll < 34
       ? 'fountain'
       : centerRoll < 67
