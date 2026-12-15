@@ -2677,13 +2677,19 @@ export class ExplorationEngine {
     this.mats.updateOceanWater(elapsed);
     this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
 
-    // Update underground Subway Trains & spatial audio
+    // Update underground Subway Trains & spatial audio (hide monorails when player is inside a hotel)
+    const insideHotel = this.city.isInsideHotelAt(
+      this.playerPos.x,
+      this.playerPos.y,
+      this.playerPos.z
+    );
     const trainStatus = this.subwayTrains.update(
       elapsed,
       this.playerPos,
       this.yaw,
       _frustum,
-      this.city.getActiveSubwayZones()
+      this.city.getActiveSubwayZones(),
+      { hideMonorails: insideHotel }
     );
     const undergroundFactor = 1 - playerOpenAirFactor;
     this.audio.updateSpatial(
@@ -2839,7 +2845,7 @@ export class ExplorationEngine {
         this.airshipLightScratch.length = 0;
       }
       const nearSubwayGarden = this.city.isNearSubwayGarden(this.playerPos.x, this.playerPos.z);
-      const nearMonorail = this.city.isNearMonorail(this.playerPos.x, this.playerPos.z);
+      const nearMonorail = !insideHotel && this.city.isNearMonorail(this.playerPos.x, this.playerPos.z);
       if (this.ridingAirship || (playerOpenAirFactor < 0.05 && this.playerPos.y < -2.4)) {
         this.carHeadlightScratch.length = 0;
         this.hotelInteriorLightScratch.length = 0;
@@ -2856,9 +2862,13 @@ export class ExplorationEngine {
           this.shoreLightScratch
         );
         this.city.getVisibleHotelInteriorLights(this.hotelInteriorLightScratch);
-        this.city.getVisibleMonorailStationLights(this.monoStationLightScratch);
-        for (let i = 0; i < this.monoStationLightScratch.length; i++) {
-          this.hotelInteriorLightScratch.push(this.monoStationLightScratch[i]);
+        if (!insideHotel) {
+          this.city.getVisibleMonorailStationLights(this.monoStationLightScratch);
+          for (let i = 0; i < this.monoStationLightScratch.length; i++) {
+            this.hotelInteriorLightScratch.push(this.monoStationLightScratch[i]);
+          }
+        } else {
+          this.monoStationLightScratch.length = 0;
         }
         const px = this.playerPos.x;
         const py = this.playerPos.y;
@@ -3080,6 +3090,7 @@ export class ExplorationEngine {
       const py = this.playerPos.y;
       const pz = this.playerPos.z;
       const playerOpenAir = this.city.isOpenAirAt(px, py, pz);
+      const playerInsideHotel = this.city.isInsideHotelAt(px, py, pz);
       const inSubway = !playerOpenAir || py < 0.15;
       const deepSubway = !playerOpenAir && py < -2.2;
       const maxPhaseInDistSq = LIGHT_PHASE_IN_DIST * LIGHT_PHASE_IN_DIST;
@@ -3089,6 +3100,7 @@ export class ExplorationEngine {
       for (let i = 0; i < anchors.length; i++) {
         const a = anchors[i];
         if (a.baseIntensity <= 0.005) continue;
+        if (playerInsideHotel && a.isMonorailLight) continue;
         if (this.shadowVolumesOn && a.isShoreLight && a.hasConeShadow) continue;
         const dx = a.worldPos.x - px;
         const dy = a.worldPos.y - py;
@@ -3245,30 +3257,37 @@ export class ExplorationEngine {
       }
 
       const fadeWeight = slot.fade * slot.fade * (3 - 2 * slot.fade);
-      const wave =
-        Math.sin(elapsed * 2.1 + a.phase) * 0.08 +
-        Math.sin(elapsed * 13.7 + a.phase) * 0.04;
-      const glitch = Math.sin(elapsed * 0.9 + a.phase * 3) > 0.96 ? -0.35 : 0;
-      const hotelBounceScale =
-        this.shadowVolumesOn && a.hotelKey && (a.hasConeShadow || a.baseIntensity >= 10)
-          ? 0.26
-          : 1;
-      const subwayBounceScale =
-        this.shadowVolumesOn && a.isUnderground && a.hasConeShadow
-          ? this.ridingTrain
-            ? 0.10
-            : 0.18
-          : 1;
-      const minIntensity =
-        a.isUnderground && a.hasConeShadow
-          ? Math.min(0.25, a.baseIntensity * 0.06)
-          : a.hotelKey === 'titanic_interior' && a.hasConeShadow
-            ? Math.min(0.4, a.baseIntensity * 0.45)
-            : Math.min(1.2, a.baseIntensity * 0.8);
-      const targetIntensity = Math.max(
-        minIntensity,
-        a.baseIntensity * 1.18 * hotelBounceScale * subwayBounceScale * (1 + wave + glitch)
-      );
+      let targetIntensity: number;
+      if (a.pulseRate !== undefined) {
+        const pulse01 = 0.5 - 0.5 * Math.cos(elapsed * a.pulseRate + a.phase);
+        const minFactor = a.pulseMinFactor ?? 0.16;
+        targetIntensity = a.baseIntensity * (minFactor + (1 - minFactor) * pulse01);
+      } else {
+        const wave =
+          Math.sin(elapsed * 2.1 + a.phase) * 0.08 +
+          Math.sin(elapsed * 13.7 + a.phase) * 0.04;
+        const glitch = Math.sin(elapsed * 0.9 + a.phase * 3) > 0.96 ? -0.35 : 0;
+        const hotelBounceScale =
+          this.shadowVolumesOn && a.hotelKey && (a.hasConeShadow || a.baseIntensity >= 10)
+            ? 0.26
+            : 1;
+        const subwayBounceScale =
+          this.shadowVolumesOn && a.isUnderground && a.hasConeShadow
+            ? this.ridingTrain
+              ? 0.10
+              : 0.18
+            : 1;
+        const minIntensity =
+          a.isUnderground && a.hasConeShadow
+            ? Math.min(0.25, a.baseIntensity * 0.06)
+            : a.hotelKey === 'titanic_interior' && a.hasConeShadow
+              ? Math.min(0.4, a.baseIntensity * 0.45)
+              : Math.min(1.2, a.baseIntensity * 0.8);
+        targetIntensity = Math.max(
+          minIntensity,
+          a.baseIntensity * 1.18 * hotelBounceScale * subwayBounceScale * (1 + wave + glitch)
+        );
+      }
       pt.position.copy(a.worldPos);
       pt.color.setHex(a.color);
       pt.distance = a.distance;

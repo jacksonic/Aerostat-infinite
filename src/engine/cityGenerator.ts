@@ -99,6 +99,7 @@ export interface CityGenerator {
   getSkyObstacles: () => CollisionBox[];
   getOpenPlazas: () => Array<{ x: number; z: number }>;
   isHotelInteriorVisible: (hotelKey: string) => boolean;
+  isInsideHotelAt: (x: number, y: number, z: number) => boolean;
   getBlockAt: (x: number, z: number) => CityBlockRecord | undefined;
   findNearestHotelEntrance: (x: number, z: number) => THREE.Vector3 | null;
   findNearestSubwayEntrance: (
@@ -601,11 +602,31 @@ export function createCityGenerator(
     return Math.abs(v) < 165 && u > -360;
   };
 
+  let lastPlayerInsideHotel = false;
+
+  const isInsideHotelAt = (px: number, py: number, pz: number): boolean => {
+    if (py < -1.5 || py > 22.5) return false;
+    const rec = getBlockAt(px, pz);
+    if (!rec || rec.kind !== 'hotel' || !rec.hotelInterior) return false;
+    const hi = rec.hotelInterior;
+    const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
+    if (lx < -13.0 || lx > 13.0 || lz < -13.5 || lz > 17.4) return false;
+    if (
+      isYellowMonorailBlock(rec.bx, rec.bz) &&
+      isPointInMonorailTunnel(px - hi.worldX, py, pz - hi.worldZ, 0.0, 0.0)
+    ) {
+      return false;
+    }
+    return true;
+  };
+
   const cullBlocks = (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed = 0) => {
     const px = playerPos.x;
     const py = playerPos.y;
     const pz = playerPos.z;
     const playerOpenAir = isOpenAirAt(px, py, pz);
+    const playerInsideHotel = isInsideHotelAt(px, py, pz);
+    lastPlayerInsideHotel = playerInsideHotel;
     const playerDiagU = (px + pz) * Math.SQRT1_2;
     const playerDiagV = (-px + pz) * Math.SQRT1_2;
     titanicHarbor.update(playerPos, true, elapsed);
@@ -662,8 +683,12 @@ export function createCityGenerator(
           (effDistSq < 48 * 48 ||
             (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.shadowVolumeBounds)));
       }
+      if (rec.monorailGroup) {
+        rec.monorailGroup.visible = inView && surfaceVisible && !playerInsideHotel;
+      }
       if (rec.monorailShadowMesh && rec.monorailShadowBounds) {
         rec.monorailShadowMesh.visible =
+          !playerInsideHotel &&
           surfaceVisible &&
           (effDistSq < 48 * 48 ||
             (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.monorailShadowBounds)));
@@ -689,6 +714,12 @@ export function createCityGenerator(
             rec.unionClockHands[h].minutePivot.rotation.z = minAngle;
             rec.unionClockHands[h].hourPivot.rotation.z = hourAngle;
           }
+        }
+        if (rec.tardisBeacon) {
+          const tb = rec.tardisBeacon;
+          const pulse01 = 0.5 - 0.5 * Math.cos(elapsed * tb.pulseRate + tb.phase);
+          tb.mat.emissiveIntensity =
+            tb.minEmissive + (tb.maxEmissive - tb.minEmissive) * pulse01;
         }
         if (rec.hotelInteriorGroup && rec.hotelInterior) {
           let showInterior = false;
@@ -1496,9 +1527,12 @@ export function createCityGenerator(
 
   const getVisibleMonorailStationLights = (out: ConeLightData[]): void => {
     out.length = 0;
+    if (lastPlayerInsideHotel) return;
     for (let i = 0; i < cachedBlocks.length; i++) {
       const rec = cachedBlocks[i];
-      if (!rec.group.visible || !rec.monorailStation?.stationLights) continue;
+      if (!rec.group.visible || !rec.monorailGroup?.visible || !rec.monorailStation?.stationLights) {
+        continue;
+      }
       for (let j = 0; j < rec.monorailStation.stationLights.length; j++) {
         out.push(rec.monorailStation.stationLights[j]);
       }
@@ -1637,6 +1671,7 @@ export function createCityGenerator(
     getSkyObstacles,
     getOpenPlazas,
     isHotelInteriorVisible,
+    isInsideHotelAt,
     getBlockAt,
     findNearestHotelEntrance,
     findNearestSubwayEntrance,

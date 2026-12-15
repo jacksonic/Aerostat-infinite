@@ -522,10 +522,21 @@ export function createUnionStationGenerator(
           mats.monorailSteel
         );
         archBeam.position.set(pu, MONO_TUNNEL_MAX_Y + 0.16, 0);
-        const plaque = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.92, 5.4), yellowExtSignMat);
-        plaque.position.set(pu, MONO_TUNNEL_MAX_Y + 0.96, 0);
-        portalTmpGeos.push(archBeam.geometry, plaque.geometry);
-        portalRotGroup.add(archBeam, plaque);
+        const plaqueCase = new THREE.Mesh(
+          applyBoxWorldUVs(new THREE.BoxGeometry(0.86, 1.18, 4.52), 0.86, 1.18, 4.52, 8),
+          mats.monorailSteel
+        );
+        plaqueCase.position.set(pu, MONO_TUNNEL_MAX_Y + 1.08, 0);
+        portalTmpGeos.push(archBeam.geometry, plaqueCase.geometry);
+        portalRotGroup.add(archBeam, plaqueCase);
+        for (const side of [-1, 1] as const) {
+          const faceGeo = new THREE.PlaneGeometry(4.4, 1.1);
+          portalTmpGeos.push(faceGeo);
+          const face = new THREE.Mesh(faceGeo, yellowExtSignMat);
+          face.position.set(pu + side * 0.444, MONO_TUNNEL_MAX_Y + 1.08, 0);
+          face.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+          portalRotGroup.add(face);
+        }
       }
 
       const carveBaked = bakeGroupToParts(portalCarveGroup, (g) => g);
@@ -1161,7 +1172,15 @@ export function createUnionStationGenerator(
         post.position.set(px, BALCONY_Y + 1.7, zLow);
         hotelInteriorGroup.add(post);
       }
-      const gantry = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.72, 0.26), monoStairSignMat);
+      const gantryMats: THREE.Material[] = [
+        mats.agedBrass,
+        mats.agedBrass,
+        mats.agedBrass,
+        mats.agedBrass,
+        monoStairSignMat,
+        monoStairSignMat,
+      ];
+      const gantry = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.8, 0.24), gantryMats);
       gantry.position.set(stairMidX, BALCONY_Y + 3.4, zLow);
       hotelInteriorGroup.add(gantry);
 
@@ -1640,12 +1659,18 @@ export function createUnionStationGenerator(
         globe.position.set(lu, MONO_FLOOR_Y + 4.25, cv);
         monoPlatGroup.add(stem, globe);
         const [wxL, wzL] = [(lu + cv) * Math.SQRT1_2, (-lu + cv) * Math.SQRT1_2];
-        pushLightAnchor(lightAnchors, cx, cz, 0, wxL, MONO_FLOOR_Y + 3.9, wzL, 0xffd584, 18, 20, 1.45, rng() * Math.PI * 2, false, key);
+        pushLightAnchor(lightAnchors, cx, cz, 0, wxL, MONO_FLOOR_Y + 3.9, wzL, 0xffd584, 18, 20, 1.45, rng() * Math.PI * 2, false, key).isMonorailLight = true;
       }
-      const pSign = new THREE.Mesh(
-        new THREE.BoxGeometry(5.8, 0.88, 0.16),
-        sgn < 0 ? yellowExpressSignMat : yellowArriveSignMat
-      );
+      const pSignFaceMat = sgn < 0 ? yellowExpressSignMat : yellowArriveSignMat;
+      const pSignMats: THREE.Material[] = [
+        mats.agedBrass,
+        mats.agedBrass,
+        mats.agedBrass,
+        mats.agedBrass,
+        pSignFaceMat,
+        pSignFaceMat,
+      ];
+      const pSign = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.1, 0.16), pSignMats);
       pSign.position.set(0, MONO_FLOOR_Y + 3.6, sgn * (MONO_PLAT_OUTER_V - 0.35));
       monoPlatGroup.add(pSign);
     }

@@ -45,6 +45,9 @@ export interface LightAnchor {
   hotelKey?: string;
   hasConeShadow?: boolean;
   isShoreLight?: boolean;
+  isMonorailLight?: boolean;
+  pulseRate?: number;
+  pulseMinFactor?: number;
 }
 
 export interface CollisionBox {
@@ -254,7 +257,15 @@ export interface CityBlockRecord {
   harborWalkable?: HarborWalkableZone;
   monorailStation?: MonorailStationZone;
   hasMonorail?: boolean;
+  monorailGroup?: THREE.Group;
   unionClockHands?: Array<{ hourPivot: THREE.Object3D; minutePivot: THREE.Object3D }>;
+  tardisBeacon?: {
+    mat: THREE.MeshStandardMaterial;
+    phase: number;
+    pulseRate: number;
+    minEmissive: number;
+    maxEmissive: number;
+  };
   hasDiagonalTunnel?: boolean;
   cargoShipGroup?: THREE.Group;
   cargoShipShadowMesh?: THREE.Mesh;

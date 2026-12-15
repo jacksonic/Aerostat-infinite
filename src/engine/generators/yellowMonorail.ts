@@ -419,6 +419,7 @@ export function appendBuildingTunnelLining(
       decay: 1.5,
       phase: Math.abs(lu) * 0.3,
       isUnderground: false,
+      isMonorailLight: true,
     });
   }
 }
@@ -847,6 +848,7 @@ export function createYellowMonorailGenerator(
         decay: 1.4,
         phase: Math.abs(uPos) * 0.2,
         isUnderground: false,
+        isMonorailLight: true,
       });
     }
   }
@@ -986,6 +988,41 @@ export function createYellowMonorailGenerator(
       if (rotX !== 0 || rotZ !== 0) m.rotation.set(rotX, 0, rotZ);
       bakeGroup.add(m);
     };
+    const pushSignPlaque = (
+      signW: number,
+      signH: number,
+      casingDepth: number,
+      u: number,
+      y: number,
+      v: number,
+      signMat: THREE.Material,
+      broadAxis: 'z' | 'x'
+    ) => {
+      const framePad = 0.08;
+      if (broadAxis === 'z') {
+        pushStMesh(signW + framePad, signH + framePad, casingDepth, u, y, v, mats.monorailSteel);
+        const faceOffset = casingDepth * 0.5 + 0.012;
+        for (const side of [-1, 1] as const) {
+          const geo = new THREE.PlaneGeometry(signW, signH);
+          tmpGeos.push(geo);
+          const face = new THREE.Mesh(geo, signMat);
+          face.position.set(u, y, v + side * faceOffset);
+          if (side < 0) face.rotation.y = Math.PI;
+          bakeGroup.add(face);
+        }
+      } else {
+        pushStMesh(casingDepth, signH + framePad, signW + framePad, u, y, v, mats.monorailSteel);
+        const faceOffset = casingDepth * 0.5 + 0.012;
+        for (const side of [-1, 1] as const) {
+          const geo = new THREE.PlaneGeometry(signW, signH);
+          tmpGeos.push(geo);
+          const face = new THREE.Mesh(geo, signMat);
+          face.position.set(u + side * faceOffset, y, v);
+          face.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+          bakeGroup.add(face);
+        }
+      }
+    };
     const pushStCaster = (
       bw: number,
       bh: number,
@@ -1029,9 +1066,9 @@ export function createYellowMonorailGenerator(
       pushStCaster(platLen - 1.2, 0.16, 2.75, 0, MONO_FLOOR_Y + 4.35, sgn * (MONO_PLAT_OUTER_V - 1.25));
       pushStMesh(platLen - 1.0, 0.14, 0.22, 0, MONO_FLOOR_Y + 4.22, sgn * (MONO_PLAT_INNER_V + 0.28), mats.agedBrass);
 
-      // Illuminating Yellow Line station plaques facing the tracks & platforms
+      // Illuminating Yellow Line station plaques facing the tracks & platforms (exact 4:1 ratio matching 512x128 canvas)
       const signMat = mats.createYellowLineSignMaterial(stationName);
-      pushStMesh(5.8, 0.92, 0.16, 0, MONO_FLOOR_Y + 3.45, sgn * (MONO_PLAT_OUTER_V - 0.22), signMat, 0, 0, 1);
+      pushSignPlaque(4.0, 1.0, 0.16, 0, MONO_FLOOR_Y + 3.45, sgn * (MONO_PLAT_OUTER_V - 0.22), signMat, 'z');
       for (const lu of [-11, 0, 11]) {
         pushStMesh(0.32, 0.32, 0.32, lu, MONO_FLOOR_Y + 3.85, cv, mats.windowWarmLit, 0, 0, 4);
         const [wx, wz] = localRotatedToWorldXZ(lu, cv, cx, cz, MONO_ROT_Y);
@@ -1043,6 +1080,7 @@ export function createYellowMonorailGenerator(
           decay: 1.5,
           phase: rng() * Math.PI * 2,
           isUnderground: false,
+          isMonorailLight: true,
         });
       }
 
@@ -1221,10 +1259,10 @@ export function createYellowMonorailGenerator(
         pushStMesh(gStepU + 0.04, 0.36, 2.38, su, sy - 0.18, -11.25, mats.limestone, 0, 0, 8);
         pushStMesh(0.08, 0.04, 2.36, su + gStepU * 0.36, sy + 0.015, -11.25, mats.agedBrass);
       }
-      // Illuminated Yellow Line Monorail overhead entry sign at plaza stair foot (u = -3.5, v = -11.25)
+      // Illuminated Yellow Line Monorail overhead entry sign at plaza stair foot (exact 4:1 ratio matching 512x128 canvas)
       pushStMesh(0.32, 3.6, 0.32, -3.5, 1.94, -12.48, mats.monorailSteel);
       pushStMesh(0.32, 3.6, 0.32, -3.5, 1.94, -10.02, mats.monorailSteel);
-      pushStMesh(0.50, 0.72, 2.86, -3.5, 3.74, -11.25, mats.createYellowLineSignMaterial('YELLOW LINE · MONORAIL ↑'), 0, 0, 1);
+      pushSignPlaque(2.88, 0.72, 0.22, -3.5, 3.74, -11.25, mats.createYellowLineSignMaterial('YELLOW LINE · MONORAIL ↑'), 'x');
 
       // Steel stringer guards along ground stair (stepped minY lets plaza walkers walk under upper stair span)
       pushStMesh(gStrLen, 0.95, 0.14, 5.0, (0.14 + BRIDGE_Y) * 0.5 + 0.48, -12.44, mats.rustedIron, 0, gAng);
@@ -1500,6 +1538,7 @@ export function createYellowMonorailGenerator(
           decay: 1.35,
           phase: bay * 0.4,
           isUnderground: false,
+          isMonorailLight: true,
         });
       }
     }
@@ -1524,6 +1563,7 @@ export function createYellowMonorailGenerator(
       decay: 1.3,
       phase: 1.1,
       isUnderground: false,
+      isMonorailLight: true,
     });
   }
 
@@ -1632,6 +1672,8 @@ export function createYellowMonorailGenerator(
       }
     }
 
+    const monorailGroup = new THREE.Group();
+    monorailGroup.name = 'yellow_monorail_group';
     const bakedParts = bakeGroupToParts(rootBakeGroup, (g) => g);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
     for (let i = 0; i < bakedParts.length; i++) {
@@ -1639,8 +1681,10 @@ export function createYellowMonorailGenerator(
       const mesh = new THREE.Mesh(part.geo, part.mat);
       mesh.castShadow = !isSoftwareGl;
       mesh.receiveShadow = true;
-      rec.surfaceGroup.add(mesh);
+      monorailGroup.add(mesh);
     }
+    rec.monorailGroup = monorailGroup;
+    rec.surfaceGroup.add(monorailGroup);
 
     // Shadow volume mesh + surface occluders for crisp moonlight & headlight shadows
     if (staticCasters.length > 0) {

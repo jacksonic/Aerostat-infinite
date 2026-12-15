@@ -101,7 +101,8 @@ export interface SubwayTrainSystem {
     playerPos: THREE.Vector3,
     playerYaw: number,
     frustum: THREE.Frustum,
-    stations: SubwayStationZone[]
+    stations: SubwayStationZone[],
+    options?: { hideMonorails?: boolean }
   ) => SubwayAudioStatus;
   getActiveTrainWinds: () => readonly SubwayTrainWind[];
   getHeadlights: (out: ConeLightData[]) => void;
@@ -2497,8 +2498,10 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     playerPos: THREE.Vector3,
     playerYaw: number,
     frustum: THREE.Frustum,
-    stations: SubwayStationZone[]
+    stations: SubwayStationZone[],
+    options?: { hideMonorails?: boolean }
   ): SubwayAudioStatus => {
+    const hideMonorails = Boolean(options?.hideMonorails);
     activeTrainWinds.length = 0;
     for (let i = 0; i < POOL_SIZE; i++) {
       pool[i].group.visible = false;
@@ -2919,7 +2922,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
           );
         }
 
-        if (monoSlotIdx >= MONO_POOL_SIZE) return;
+        if (hideMonorails || monoSlotIdx >= MONO_POOL_SIZE) return;
         _trainSphere.center.set(mState.worldX, MONO_FLOOR_Y + 1.8, mState.worldZ);
         _trainSphere.radius = 28;
         if (dxM * dxM + dzM * dzM > 85 * 85 && !frustum.intersectsSphere(_trainSphere)) return;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WaterShaderMode } from '../types/world';
+import { mulberry32 } from '../utils/prng';
 
 export interface MaterialLibrary {
   limestone: THREE.MeshStandardMaterial;
@@ -75,6 +76,12 @@ export interface MaterialLibrary {
   unionLimestone: THREE.MeshStandardMaterial;
   unionClockFace: THREE.MeshLambertMaterial;
   unionDepartureBoard: THREE.MeshLambertMaterial;
+  tardisBlueWood: THREE.MeshStandardMaterial;
+  tardisWindowGlass: THREE.MeshStandardMaterial;
+  tardisSignTop: THREE.MeshStandardMaterial;
+  tardisDoorNotice: THREE.MeshStandardMaterial;
+  tardisStJohnBadge: THREE.MeshStandardMaterial;
+  tardisRoofBeacon: THREE.MeshStandardMaterial;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   setHighlightsEnabled: (enabled: boolean) => void;
   updateFountainWater: (elapsed: number) => void;
@@ -4098,7 +4105,11 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     bCtx.fillText(label.toUpperCase(), 256, 76, 344);
 
     const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
     const bump = regTex(configureDataTexture(bCanvas, maxAniso, 1, 1));
+    bump.wrapS = THREE.ClampToEdgeWrapping;
+    bump.wrapT = THREE.ClampToEdgeWrapping;
     const mat = regMat(
       applyDistanceFade(
         new THREE.MeshStandardMaterial({
@@ -5047,6 +5058,213 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  // 6. TARDIS (British Police Box) Painted Wood, Illuminated Signs, Frosted Windows & Roof Lantern
+  const [tardisWoodC, tardisWoodCtx] = makeCanvas(256, 256);
+  const [tardisWoodBC, tardisWoodBCtx] = makeCanvas(256, 256);
+  tardisWoodCtx.fillStyle = '#0e2c5c';
+  tardisWoodCtx.fillRect(0, 0, 256, 256);
+  tardisWoodBCtx.fillStyle = '#808080';
+  tardisWoodBCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 256; i++) {
+    const grain = Math.sin(i * 0.42) * 7 + Math.sin(i * 1.37) * 4;
+    const r = Math.max(8, Math.min(34, Math.round(14 + grain * 0.45)));
+    const g = Math.max(28, Math.min(72, Math.round(45 + grain * 0.85)));
+    const b = Math.max(66, Math.min(122, Math.round(94 + grain * 1.25)));
+    tardisWoodCtx.fillStyle = `rgb(${r},${g},${b})`;
+    tardisWoodCtx.fillRect(i, 0, 1, 256);
+    const bv = Math.max(80, Math.min(185, Math.round(128 + grain * 3.2)));
+    tardisWoodBCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    tardisWoodBCtx.fillRect(i, 0, 1, 256);
+  }
+  // Subtle weathered paint speckles & vertical timber plank seams
+  const tardisRng = mulberry32(19631123);
+  for (let s = 0; s < 320; s++) {
+    const sx = tardisRng() * 256;
+    const sy = tardisRng() * 256;
+    const sw = 1 + tardisRng() * 2;
+    const sh = 6 + tardisRng() * 28;
+    tardisWoodCtx.fillStyle = tardisRng() > 0.5 ? 'rgba(28,68,128,0.16)' : 'rgba(6,16,38,0.18)';
+    tardisWoodCtx.fillRect(sx, sy, sw, sh);
+  }
+  const tardisWoodMap = regTex(configureColorTexture(tardisWoodC, maxAniso, 1, 1));
+  const tardisWoodBump = regTex(configureDataTexture(tardisWoodBC, maxAniso, 1, 1));
+  const tardisBlueWood = regMat(
+    new THREE.MeshStandardMaterial({
+      map: tardisWoodMap,
+      bumpMap: tardisWoodBump,
+      bumpScale: 1.15,
+      roughness: 0.54,
+      metalness: 0.08,
+    })
+  );
+
+  // Frosted pebbled Police Box window glass with gentle warm-white interior glow
+  const [tardisWinC, tardisWinCtx] = makeCanvas(128, 128);
+  const [tardisWinBC, tardisWinBCtx] = makeCanvas(128, 128);
+  tardisWinCtx.fillStyle = '#dde6f0';
+  tardisWinCtx.fillRect(0, 0, 128, 128);
+  tardisWinBCtx.fillStyle = '#808080';
+  tardisWinBCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 8) {
+    for (let x = 0; x < 128; x += 8) {
+      const n = (tardisRng() - 0.5) * 26;
+      const v = Math.max(185, Math.min(246, Math.round(220 + n)));
+      tardisWinCtx.fillStyle = `rgb(${v},${Math.min(250, v + 4)},${Math.min(255, v + 10)})`;
+      tardisWinCtx.fillRect(x, y, 8, 8);
+      const bv = Math.max(60, Math.min(210, Math.round(128 + n * 2.4)));
+      tardisWinBCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      tardisWinBCtx.fillRect(x, y, 8, 8);
+    }
+  }
+  const tardisWinMap = regTex(configureColorTexture(tardisWinC, maxAniso, 1, 1));
+  const tardisWinBump = regTex(configureDataTexture(tardisWinBC, maxAniso, 1, 1));
+  const tardisWindowGlass = regMat(
+    new THREE.MeshStandardMaterial({
+      map: tardisWinMap,
+      bumpMap: tardisWinBump,
+      bumpScale: 0.85,
+      emissive: 0xdbe7f5,
+      emissiveMap: tardisWinMap,
+      emissiveIntensity: 0.42,
+      roughness: 0.28,
+      metalness: 0.06,
+    })
+  );
+
+  // Illuminated Top Sign: "POLICE  PUBLIC CALL  BOX" (white backlit letters on dark glass)
+  const [tSignC, tSignCtx] = makeCanvas(512, 84);
+  tSignCtx.fillStyle = '#070a10';
+  tSignCtx.fillRect(0, 0, 512, 84);
+  tSignCtx.strokeStyle = 'rgba(180, 200, 225, 0.25)';
+  tSignCtx.lineWidth = 3;
+  tSignCtx.strokeRect(4, 4, 504, 76);
+  tSignCtx.fillStyle = '#f8fbff';
+  tSignCtx.textAlign = 'center';
+  tSignCtx.textBaseline = 'middle';
+  tSignCtx.font = 'bold 42px "Trebuchet MS", Arial, sans-serif';
+  tSignCtx.fillText('POLICE', 108, 43);
+  tSignCtx.fillText('BOX', 426, 43);
+  tSignCtx.font = 'bold 20px "Trebuchet MS", Arial, sans-serif';
+  tSignCtx.fillText('PUBLIC', 274, 28);
+  tSignCtx.fillText('CALL', 274, 56);
+  const tSignMap = regTex(configureColorTexture(tSignC, maxAniso, 1, 1));
+  const tardisSignTop = regMat(
+    new THREE.MeshStandardMaterial({
+      map: tSignMap,
+      emissive: 0xf4f9ff,
+      emissiveMap: tSignMap,
+      emissiveIntensity: 1.05,
+      roughness: 0.3,
+      metalness: 0.08,
+    })
+  );
+
+  // Illuminated Front Door Notice Plaque ("POLICE TELEPHONE / FREE FOR USE OF PUBLIC / PULL TO OPEN")
+  const [tNoticeC, tNoticeCtx] = makeCanvas(256, 320);
+  tNoticeCtx.fillStyle = '#f2f0e6';
+  tNoticeCtx.fillRect(0, 0, 256, 320);
+  tNoticeCtx.strokeStyle = '#141820';
+  tNoticeCtx.lineWidth = 10;
+  tNoticeCtx.strokeRect(10, 10, 236, 300);
+  tNoticeCtx.lineWidth = 2;
+  tNoticeCtx.strokeRect(20, 20, 216, 280);
+  tNoticeCtx.fillStyle = '#11161f';
+  tNoticeCtx.textAlign = 'center';
+  tNoticeCtx.textBaseline = 'middle';
+  tNoticeCtx.font = 'bold 21px "Trebuchet MS", Arial, sans-serif';
+  tNoticeCtx.fillText('POLICE TELEPHONE', 128, 46, 200);
+  tNoticeCtx.fillRect(36, 62, 184, 3);
+  tNoticeCtx.font = 'bold 34px "Trebuchet MS", Arial, sans-serif';
+  tNoticeCtx.fillText('FREE', 128, 92);
+  tNoticeCtx.font = 'bold 14px "Trebuchet MS", Arial, sans-serif';
+  tNoticeCtx.fillText('FOR USE OF', 128, 118);
+  tNoticeCtx.font = 'bold 30px "Trebuchet MS", Arial, sans-serif';
+  tNoticeCtx.fillText('PUBLIC', 128, 145);
+  tNoticeCtx.fillRect(36, 166, 184, 2);
+  tNoticeCtx.font = 'bold 12px "Trebuchet MS", Arial, sans-serif';
+  tNoticeCtx.fillText('ADVICE & ASSISTANCE', 128, 184, 204);
+  tNoticeCtx.fillText('OBTAINABLE IMMEDIATELY', 128, 202, 204);
+  tNoticeCtx.fillText('OFFICERS & CARS', 128, 224, 204);
+  tNoticeCtx.fillText('RESPOND TO ALL CALLS', 128, 242, 204);
+  tNoticeCtx.fillRect(36, 257, 184, 3);
+  tNoticeCtx.font = 'bold 22px "Trebuchet MS", Arial, sans-serif';
+  tNoticeCtx.fillText('PULL TO OPEN', 128, 282, 200);
+  const tNoticeMap = regTex(configureColorTexture(tNoticeC, maxAniso, 1, 1));
+  const tardisDoorNotice = regMat(
+    new THREE.MeshStandardMaterial({
+      map: tNoticeMap,
+      emissive: 0xfff9ec,
+      emissiveMap: tNoticeMap,
+      emissiveIntensity: 0.78,
+      roughness: 0.34,
+      metalness: 0.04,
+    })
+  );
+
+  // Classic circular St. John Ambulance door emblem
+  const [tBadgeC, tBadgeCtx] = makeCanvas(128, 128);
+  tBadgeCtx.fillStyle = '#0e2c5c';
+  tBadgeCtx.fillRect(0, 0, 128, 128);
+  tBadgeCtx.fillStyle = '#f2f2ee';
+  tBadgeCtx.beginPath();
+  tBadgeCtx.arc(64, 64, 58, 0, Math.PI * 2);
+  tBadgeCtx.fill();
+  tBadgeCtx.fillStyle = '#12151a';
+  tBadgeCtx.beginPath();
+  tBadgeCtx.arc(64, 64, 50, 0, Math.PI * 2);
+  tBadgeCtx.fill();
+  tBadgeCtx.strokeStyle = '#f2f2ee';
+  tBadgeCtx.lineWidth = 3;
+  tBadgeCtx.beginPath();
+  tBadgeCtx.arc(64, 64, 41, 0, Math.PI * 2);
+  tBadgeCtx.stroke();
+  // Maltese cross emblem in center
+  tBadgeCtx.fillStyle = '#f2f2ee';
+  for (let a = 0; a < 4; a++) {
+    tBadgeCtx.save();
+    tBadgeCtx.translate(64, 64);
+    tBadgeCtx.rotate((a * Math.PI) / 2);
+    tBadgeCtx.beginPath();
+    tBadgeCtx.moveTo(0, -3);
+    tBadgeCtx.lineTo(-10, -28);
+    tBadgeCtx.lineTo(0, -22);
+    tBadgeCtx.lineTo(10, -28);
+    tBadgeCtx.closePath();
+    tBadgeCtx.fill();
+    tBadgeCtx.restore();
+  }
+  const tBadgeMap = regTex(configureColorTexture(tBadgeC, maxAniso, 1, 1));
+  const tardisStJohnBadge = regMat(
+    new THREE.MeshStandardMaterial({
+      map: tBadgeMap,
+      roughness: 0.42,
+      metalness: 0.14,
+    })
+  );
+
+  // Fresnel white roof lantern glass (emissiveIntensity smoothly pulsed per frame in cityGenerator)
+  const [tBeaconC, tBeaconCtx] = makeCanvas(64, 64);
+  tBeaconCtx.fillStyle = '#eef4fc';
+  tBeaconCtx.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 8) {
+    tBeaconCtx.fillStyle = 'rgba(180, 196, 218, 0.35)';
+    tBeaconCtx.fillRect(0, y, 64, 2);
+    tBeaconCtx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    tBeaconCtx.fillRect(0, y + 3, 64, 2);
+  }
+  const tBeaconMap = regTex(configureColorTexture(tBeaconC, maxAniso, 1, 1));
+  const tardisRoofBeacon = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tBeaconMap,
+      emissive: 0xf4f8ff,
+      emissiveMap: tBeaconMap,
+      emissiveIntensity: 0.35,
+      roughness: 0.18,
+      metalness: 0.04,
+    })
+  );
+
   // Apply smooth horizon haze & dissolve fade to all surface buildings, plazas, streets, and props
   const noDistanceFade = new Set<THREE.Material>([
     searchlightBeam,
@@ -5149,6 +5367,12 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     unionLimestone,
     unionClockFace,
     unionDepartureBoard,
+    tardisBlueWood,
+    tardisWindowGlass,
+    tardisSignTop,
+    tardisDoorNotice,
+    tardisStJohnBadge,
+    tardisRoofBeacon,
     setWaterShaderMode,
     setHighlightsEnabled,
     updateFountainWater,

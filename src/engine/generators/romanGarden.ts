@@ -30,6 +30,7 @@ import {
   pushLightAnchor,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
+import { createTardisGenerator } from './tardis';
 
 export const GARDEN_BASIN_HALF = 24.5;
 export const GARDEN_FLOOR_Y = -6.0;
@@ -228,6 +229,7 @@ export function createRomanGardenGenerator(
     fountainParticles,
   } = ctx;
   const { buildStreetlamp, buildArtifactProp, placeStreetCrowdAndLetters } = streetProps;
+  const tardisGen = createTardisGenerator(ctx);
 
   // Shared reusable Roman garden geometries (never disposed per block)
   const balusterGeo = regGeo(new THREE.CylinderGeometry(0.065, 0.085, 0.78, 8));
@@ -2305,6 +2307,24 @@ export function createRomanGardenGenerator(
       staticCasters
     );
 
+    // Doctor Who's TARDIS (blue British Police Box) tucked beside the west stone stairs in the Roman Garden 1 block east of Union Station / player start
+    let tardisBeacon: CityBlockRecord['tardisBeacon'];
+    if (bx === 1 && bz === 0) {
+      const builtTardis = tardisGen.buildTardis(
+        cx,
+        cz,
+        -17.6,
+        GARDEN_FLOOR_Y,
+        -21.2,
+        0.28,
+        colliders,
+        lightAnchors,
+        staticCasters
+      );
+      surfaceGroup.add(builtTardis.group);
+      tardisBeacon = builtTardis.beacon;
+    }
+
     const staticShadow = finalizeBlockShadowMesh(staticCasters);
     const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
 
@@ -2421,6 +2441,7 @@ export function createRomanGardenGenerator(
       artifacts,
       subwayStation,
       romanGarden,
+      tardisBeacon,
       shadowVolumeMesh: staticShadow.mesh,
       shadowVolumeBounds: staticShadow.bounds,
       surfaceOccluders,
