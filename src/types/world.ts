@@ -237,6 +237,25 @@ export interface HarborWalkableZone {
   stairs: HotelStairFlight[];
 }
 
+export type PlazaArchVariant = 'classical' | 'art_nouveau' | 'mixed';
+export type PlazaCenterpieceVariant = 'fountain' | 'art_deco_sculpture' | 'sunken_meeting';
+
+export interface PlazaVariantInfo {
+  archVariant: PlazaArchVariant;
+  centerpiece: PlazaCenterpieceVariant;
+  artDecoStyle: 0 | 1 | 2;
+  hasLowWalls: boolean;
+}
+
+export interface PlazaSunkenZone {
+  worldX: number;
+  worldZ: number;
+  rotSteps: number;
+  basinHalf: number;
+  floorY: number;
+  stairs: HotelStairFlight[];
+}
+
 export interface CityBlockRecord {
   key: string;
   bx: number;
@@ -258,6 +277,8 @@ export interface CityBlockRecord {
   romanGarden?: RomanGardenZone;
   harborWalkable?: HarborWalkableZone;
   monorailStation?: MonorailStationZone;
+  plazaSunken?: PlazaSunkenZone;
+  plazaVariant?: PlazaVariantInfo;
   hasMonorail?: boolean;
   monorailGroup?: THREE.Group;
   unionClockHands?: Array<{ hourPivot: THREE.Object3D; minutePivot: THREE.Object3D }>;

@@ -563,6 +563,15 @@ export function createCityGenerator(
       if (y < rg.floorY - 0.8) return false;
       return isLocalInRomanGardenBasin(rg, x - rg.worldX, z - rg.worldZ, 0.05);
     }
+    if (rec?.plazaSunken && y >= rec.plazaSunken.floorY - 0.5) {
+      const [lx, lz] = worldToLocalXZ(x, z, bx * GRID_STEP, bz * GRID_STEP, rec.plazaSunken.rotSteps);
+      if (
+        Math.abs(lx) <= rec.plazaSunken.basinHalf + 0.15 &&
+        Math.abs(lz) <= rec.plazaSunken.basinHalf + 0.15
+      ) {
+        return true;
+      }
+    }
     return false;
   };
 
@@ -585,6 +594,15 @@ export function createCityGenerator(
         return 1.0 - THREE.MathUtils.clamp(outDist / 4.0, 0, 1);
       }
       return 0.0;
+    }
+    if (rec?.plazaSunken && y >= rec.plazaSunken.floorY - 0.5) {
+      const [lx, lz] = worldToLocalXZ(x, z, bx * GRID_STEP, bz * GRID_STEP, rec.plazaSunken.rotSteps);
+      if (
+        Math.abs(lx) <= rec.plazaSunken.basinHalf + 0.15 &&
+        Math.abs(lz) <= rec.plazaSunken.basinHalf + 0.15
+      ) {
+        return 1.0;
+      }
     }
     return THREE.MathUtils.clamp((y + 3.4) / 2.6, 0, 1);
   };
@@ -1336,6 +1354,29 @@ export function createCityGenerator(
         }
       }
       if (floorY !== null) return floorY;
+    }
+
+    if (rec.plazaSunken && currentFootY >= -1.0) {
+      const ps = rec.plazaSunken;
+      const [lx, lz] = worldToLocalXZ(x, z, ps.worldX, ps.worldZ, ps.rotSteps);
+      for (let i = 0; i < ps.stairs.length; i++) {
+        const st = ps.stairs[i];
+        if (
+          lx >= st.minX - 0.12 &&
+          lx <= st.maxX + 0.12 &&
+          lz >= st.minZ - 0.12 &&
+          lz <= st.maxZ + 0.12
+        ) {
+          const span = st.axis === 'z' ? st.maxZ - st.minZ : st.maxX - st.minX;
+          const coord = st.axis === 'z' ? lz - st.minZ : lx - st.minX;
+          const rawT = THREE.MathUtils.clamp(coord / span, 0, 1);
+          const t = st.dir === 1 ? rawT : 1 - rawT;
+          return THREE.MathUtils.lerp(st.yLow, st.yHigh, t);
+        }
+      }
+      if (Math.abs(lx) < ps.basinHalf && Math.abs(lz) < ps.basinHalf) {
+        return ps.floorY;
+      }
     }
 
     const localDx = Math.abs(x - cx);

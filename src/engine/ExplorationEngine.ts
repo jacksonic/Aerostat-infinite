@@ -2700,6 +2700,14 @@ export class ExplorationEngine {
       } else if (this.playerPos.y >= 4.0) {
         landmarkLabel = `${block.name} · Grand Stair Landing`;
       }
+    } else if (block?.plazaSunken && this.playerPos.y < 1.8) {
+      const ps = block.plazaSunken;
+      if (
+        Math.abs(this.playerPos.x - ps.worldX) <= ps.basinHalf + 0.3 &&
+        Math.abs(this.playerPos.z - ps.worldZ) <= ps.basinHalf + 0.3
+      ) {
+        landmarkLabel = `${block.name} · Sunken Meeting Court`;
+      }
     }
 
     this.callbacks.onTelemetry({

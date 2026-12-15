@@ -20,7 +20,8 @@ type ArchMaterialBucket =
   | 'iron'
   | 'glassLit'
   | 'stoneDark'
-  | 'water';
+  | 'water'
+  | 'wood';
 
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -79,6 +80,7 @@ class ArchGeometryBuilder {
     glassLit: [],
     stoneDark: [],
     water: [],
+    wood: [],
   };
 
   public add(
@@ -982,14 +984,760 @@ function buildGrandFountainMeshes(
   return b.finalize(regGeo);
 }
 
+function createArtNouveauSpandrelGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-6.92, 2.65);
+  shape.lineTo(-5.72, 2.65);
+  // Left pointed-oval Art Nouveau side arch (center x=-4.65, crown y=4.55)
+  shape.bezierCurveTo(-5.72, 3.88, -5.12, 4.35, -4.65, 4.55);
+  shape.bezierCurveTo(-4.18, 4.35, -3.58, 3.88, -3.58, 2.65);
+  // Inner pier underside step
+  shape.lineTo(-3.55, 3.05);
+  shape.lineTo(-2.14, 3.05);
+  // Central elongated horseshoe Art Nouveau arch (span -2.14..+2.14, crown y=6.08)
+  shape.bezierCurveTo(-2.30, 4.10, -1.65, 5.86, 0.0, 6.08);
+  shape.bezierCurveTo(1.65, 5.86, 2.30, 4.10, 2.14, 3.05);
+  // Right inner pier underside step
+  shape.lineTo(3.55, 3.05);
+  shape.lineTo(3.58, 2.65);
+  // Right pointed-oval Art Nouveau side arch
+  shape.bezierCurveTo(3.58, 3.88, 4.18, 4.35, 4.65, 4.55);
+  shape.bezierCurveTo(5.12, 4.35, 5.72, 3.88, 5.72, 2.65);
+  shape.lineTo(6.92, 2.65);
+  // Continuous undulating botanical skyline cresting back to -6.92
+  shape.lineTo(6.92, 5.95);
+  shape.bezierCurveTo(6.05, 6.18, 5.20, 5.64, 3.70, 5.82);
+  shape.bezierCurveTo(2.45, 5.98, 1.50, 7.64, 0.0, 7.64);
+  shape.bezierCurveTo(-1.50, 7.64, -2.45, 5.98, -3.70, 5.82);
+  shape.bezierCurveTo(-5.20, 5.64, -6.05, 6.18, -6.92, 5.95);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 1.12,
+    bevelEnabled: true,
+    bevelThickness: 0.022,
+    bevelSize: 0.02,
+    bevelSegments: 2,
+    curveSegments: 26,
+  });
+  geo.translate(0, 0, -0.56);
+  scaleGeometryUVs(geo, 0.1);
+  return geo;
+}
+
+function createArtNouveauCopingGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-7.16, 5.91);
+  shape.bezierCurveTo(-6.20, 6.14, -5.28, 5.60, -3.70, 5.78);
+  shape.bezierCurveTo(-2.45, 5.94, -1.50, 7.60, 0.0, 7.60);
+  shape.bezierCurveTo(1.50, 7.60, 2.45, 5.94, 3.70, 5.78);
+  shape.bezierCurveTo(5.28, 5.60, 6.20, 6.14, 7.16, 5.91);
+  shape.lineTo(7.16, 6.19);
+  shape.bezierCurveTo(6.20, 6.42, 5.28, 5.88, 3.70, 6.06);
+  shape.bezierCurveTo(2.45, 6.22, 1.50, 7.88, 0.0, 7.88);
+  shape.bezierCurveTo(-1.50, 7.88, -2.45, 6.22, -3.70, 6.06);
+  shape.bezierCurveTo(-5.28, 5.88, -6.20, 6.42, -7.16, 6.19);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 1.38,
+    bevelEnabled: true,
+    bevelThickness: 0.02,
+    bevelSize: 0.018,
+    bevelSegments: 2,
+    curveSegments: 26,
+  });
+  geo.translate(0, 0, -0.69);
+  scaleGeometryUVs(geo, 0.14);
+  return geo;
+}
+
+function createArtNouveauCenterArchivoltGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-2.14, 3.05);
+  shape.bezierCurveTo(-2.30, 4.10, -1.65, 5.86, 0.0, 6.08);
+  shape.bezierCurveTo(1.65, 5.86, 2.30, 4.10, 2.14, 3.05);
+  shape.lineTo(2.42, 3.05);
+  shape.bezierCurveTo(2.58, 4.22, 1.88, 6.12, 0.0, 6.35);
+  shape.bezierCurveTo(-1.88, 6.12, -2.58, 4.22, -2.42, 3.05);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.11,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.012,
+    bevelSegments: 2,
+    curveSegments: 24,
+  });
+  geo.translate(0, 0, -0.055);
+  scaleGeometryUVs(geo, 0.16);
+  return geo;
+}
+
+function createArtNouveauSideArchivoltGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-1.07, 2.65);
+  shape.bezierCurveTo(-1.07, 3.88, -0.47, 4.35, 0.0, 4.55);
+  shape.bezierCurveTo(0.47, 4.35, 1.07, 3.88, 1.07, 2.65);
+  shape.lineTo(1.30, 2.65);
+  shape.bezierCurveTo(1.30, 4.02, 0.62, 4.55, 0.0, 4.78);
+  shape.bezierCurveTo(-0.62, 4.55, -1.30, 4.02, -1.30, 2.65);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.11,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.012,
+    bevelSegments: 2,
+    curveSegments: 20,
+  });
+  geo.translate(0, 0, -0.055);
+  scaleGeometryUVs(geo, 0.16);
+  return geo;
+}
+
+function createArtNouveauLancetPanelGeometry(w: number, h: number, depth = 0.06): THREE.BufferGeometry {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw * 0.88, -hh);
+  shape.bezierCurveTo(-hw * 0.94, -hh * 0.25, -hw * 1.15, hh * 0.35, -hw * 0.72, hh * 0.74);
+  shape.quadraticCurveTo(0, hh * 1.12, hw * 0.72, hh * 0.74);
+  shape.bezierCurveTo(hw * 1.15, hh * 0.35, hw * 0.94, -hh * 0.25, hw * 0.88, -hh);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.01,
+    bevelSegments: 2,
+    curveSegments: 14,
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  scaleGeometryUVs(geo, 0.25);
+  return geo;
+}
+
+function buildArtNouveauArchMeshes(
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T
+): MergedBucketMeshes {
+  const b = new ArchGeometryBuilder();
+
+  // 1. Four Tapered Botanical Limestone & Marble Piers
+  // Inner piers: x = ±2.85 (width 1.40 -> ±2.15..3.55), Outer piers: x = ±6.30 (width 1.16 -> ±5.72..6.88)
+  const innerPierXs = [-2.85, 2.85];
+  const outerPierXs = [-6.30, 6.30];
+
+  for (const px of innerPierXs) {
+    b.addBox('limestone', 1.62, 0.22, 1.44, px, 0.11, 0);
+    b.addBox('marble', 1.50, 0.14, 1.34, px, 0.29, 0);
+    b.addBox('limestone', 1.38, 2.52, 1.22, px, 1.62, 0);
+    b.addBox('brass', 1.46, 0.08, 1.28, px, 2.91, 0);
+    b.addBox('marble', 1.56, 0.14, 1.34, px, 3.01, 0);
+  }
+  for (const px of outerPierXs) {
+    b.addBox('limestone', 1.36, 0.20, 1.38, px, 0.10, 0);
+    b.addBox('marble', 1.26, 0.14, 1.28, px, 0.27, 0);
+    b.addBox('limestone', 1.14, 2.14, 1.18, px, 1.41, 0);
+    b.addBox('brass', 1.22, 0.08, 1.24, px, 2.51, 0);
+    b.addBox('marble', 1.32, 0.14, 1.30, px, 2.61, 0);
+  }
+
+  // Proud terracotta lancet relief panels on front/back faces of piers
+  const innerLancet = createArtNouveauLancetPanelGeometry(0.58, 1.86, 0.06);
+  const outerLancet = createArtNouveauLancetPanelGeometry(0.46, 1.48, 0.06);
+  for (const px of innerPierXs) {
+    b.add('terracotta', innerLancet, px, 1.58, 0.635, 0, 0, 0, 1, 1, 1, false);
+    b.add('terracotta', innerLancet, px, 1.58, -0.635, 0, Math.PI, 0, 1, 1, 1, false);
+  }
+  for (const px of outerPierXs) {
+    b.add('terracotta', outerLancet, px, 1.39, 0.615, 0, 0, 0, 1, 1, 1, false);
+    b.add('terracotta', outerLancet, px, 1.39, -0.615, 0, Math.PI, 0, 1, 1, 1, false);
+  }
+  innerLancet.dispose();
+  outerLancet.dispose();
+
+  // 2. Unified Tripartite Art Nouveau Extruded Spandrel, Undulating Copper Crest & Whiplash Archivolts
+  b.add('limestone', createArtNouveauSpandrelGeometry(), 0, 0, 0);
+  b.add('copper', createArtNouveauCopingGeometry(), 0, 0, 0);
+
+  const centerArchivolt = createArtNouveauCenterArchivoltGeometry();
+  b.add('copper', centerArchivolt, 0, 0, 0.635, 0, 0, 0, 1, 1, 1, false);
+  b.add('copper', centerArchivolt, 0, 0, -0.635, 0, 0, 0, 1, 1, 1, true);
+
+  const sideArchivolt = createArtNouveauSideArchivoltGeometry();
+  for (const side of [-1, 1] as const) {
+    const sx = side * 4.65;
+    b.add('copper', sideArchivolt, sx, 0, 0.635, 0, 0, 0, 1, 1, 1, false);
+    b.add('copper', sideArchivolt, sx, 0, -0.635, 0, 0, 0, 1, 1, 1, false);
+  }
+  sideArchivolt.dispose();
+
+  // 3. Sinuous Verdigris-Copper Botanical Stalk Colonnettes & Whiplash Tendril Brackets
+  const innerStalkCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.36, 0),
+    new THREE.Vector3(0.06, 1.25, 0.05),
+    new THREE.Vector3(-0.04, 2.25, 0.02),
+    new THREE.Vector3(0.0, 2.95, 0),
+  ]);
+  const innerStalkGeo = new THREE.TubeGeometry(innerStalkCurve, 14, 0.085, 8, false);
+  const whiplashBracketCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.18, 0.36, 0),
+    new THREE.Vector3(0.46, 0.72, 0),
+    new THREE.Vector3(0.74, 0.86, 0),
+  ]);
+  const whiplashBracketGeo = new THREE.TubeGeometry(whiplashBracketCurve, 12, 0.042, 7, false);
+  const budGeo = new THREE.SphereGeometry(0.11, 8, 6);
+
+  const stalkSpecs: Array<{ x: number; dirX: number }> = [
+    { x: -2.18, dirX: 1 },
+    { x: 2.18, dirX: -1 },
+    { x: -3.52, dirX: -1 },
+    { x: 3.52, dirX: 1 },
+    { x: -5.75, dirX: 1 },
+    { x: 5.75, dirX: -1 },
+  ];
+  for (const s of stalkSpecs) {
+    const isOuter = Math.abs(s.x) > 4.5;
+    for (const cz of [-0.68, 0.68]) {
+      b.add(
+        'copper',
+        innerStalkGeo,
+        s.x,
+        0,
+        cz,
+        0,
+        0,
+        0,
+        s.dirX,
+        isOuter ? 0.86 : 1.0,
+        cz > 0 ? 1 : -1,
+        false
+      );
+      b.add('brass', budGeo, s.x, isOuter ? 2.55 : 2.95, cz, 0, 0, 0, 1, 1.35, 1, false);
+      if (Math.abs(s.x) < 3.0) {
+        b.add(
+          'copper',
+          whiplashBracketGeo,
+          s.x,
+          2.92,
+          cz > 0 ? 0.54 : -0.54,
+          0,
+          0,
+          0,
+          s.dirX,
+          1,
+          1,
+          false
+        );
+      }
+    }
+  }
+  innerStalkGeo.dispose();
+  whiplashBracketGeo.dispose();
+  budGeo.dispose();
+
+  // 4. Delicate Upper Transom Peacock-Fan Wrought-Iron & Brass Tracery (strictly in arch crowns)
+  const centerFanArc = new THREE.TorusGeometry(1.12, 0.032, 6, 18, Math.PI * 0.92);
+  b.add('copper', centerFanArc, 0, 4.92, 0, 0, 0, Math.PI * 0.04, 1, 1, 1, true);
+  b.add('brass', new THREE.TorusGeometry(0.32, 0.035, 6, 14), 0, 5.05, 0);
+  const centerSpokeGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.74, 8);
+  for (let i = -3; i <= 3; i++) {
+    const ang = (i / 3) * (Math.PI * 0.36);
+    b.add(
+      'brass',
+      centerSpokeGeo,
+      Math.sin(ang) * 0.72,
+      5.05 + Math.cos(ang) * 0.72,
+      0,
+      0,
+      0,
+      -ang,
+      1,
+      1,
+      1,
+      false
+    );
+  }
+  centerSpokeGeo.dispose();
+
+  const sideSpokeGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.48, 8);
+  for (const side of [-1, 1] as const) {
+    const sx = side * 4.65;
+    b.add('copper', new THREE.TorusGeometry(0.62, 0.028, 6, 14, Math.PI * 0.88), sx, 3.88, 0, 0, 0, Math.PI * 0.06);
+    for (let i = -2; i <= 2; i++) {
+      const ang = (i / 2) * (Math.PI * 0.32);
+      b.add(
+        'brass',
+        sideSpokeGeo,
+        sx + Math.sin(ang) * 0.38,
+        3.96 + Math.cos(ang) * 0.38,
+        0,
+        0,
+        0,
+        -ang,
+        1,
+        1,
+        1,
+        false
+      );
+    }
+  }
+  sideSpokeGeo.dispose();
+
+  // 5. Embossed Botanical Crest Escutcheons, Side Medallions & Glowing Lotus Pier Finials
+  for (const tz of [-0.66, 0.66]) {
+    b.add('brass', new THREE.TorusGeometry(0.46, 0.06, 8, 18), 0, 6.82, tz);
+    b.add('terracotta', new THREE.CylinderGeometry(0.38, 0.38, 0.06, 14), 0, 6.82, tz - Math.sign(tz) * 0.02, Math.PI / 2, 0, 0);
+    b.add('brass', new THREE.SphereGeometry(0.14, 10, 8), 0, 6.82, tz + Math.sign(tz) * 0.03);
+    for (const side of [-1, 1] as const) {
+      const mx = side * 4.65;
+      b.add('copper', new THREE.TorusGeometry(0.28, 0.045, 7, 16), mx, 5.20, tz);
+      b.add('brass', new THREE.SphereGeometry(0.10, 8, 6), mx, 5.20, tz + Math.sign(tz) * 0.02);
+    }
+  }
+
+  // Central botanical palmette crest + 2 outer lotus calyx frosted glassLit tulip lamps
+  b.add('copper', new THREE.CylinderGeometry(0.22, 0.42, 0.36, 10), 0, 7.98, 0);
+  b.add('brass', new THREE.CylinderGeometry(0.06, 0.16, 0.56, 8), 0, 8.38, 0);
+  for (const side of [-1, 1] as const) {
+    const px = side * 6.30;
+    b.add('limestone', new THREE.BoxGeometry(0.84, 0.28, 0.84), px, 6.24, 0);
+    b.add('copper', new THREE.CylinderGeometry(0.32, 0.18, 0.26, 10), px, 6.51, 0);
+    b.add('glassLit', new THREE.SphereGeometry(0.28, 12, 10), px, 6.88, 0);
+    b.add('brass', new THREE.ConeGeometry(0.30, 0.22, 10), px, 7.16, 0);
+  }
+
+  // 6. Suspended Art Nouveau Blossom Lanterns (central + side bays)
+  b.add('iron', new THREE.CylinderGeometry(0.024, 0.024, 0.72, 6), 0, 5.42, 0);
+  b.add('copper', new THREE.ConeGeometry(0.28, 0.22, 10), 0, 5.06, 0);
+  b.add('glassLit', new THREE.CylinderGeometry(0.18, 0.12, 0.32, 10), 0, 4.82, 0);
+  b.add('brass', new THREE.SphereGeometry(0.08, 8, 6), 0, 4.62, 0);
+  for (const side of [-1, 1] as const) {
+    const lx = side * 4.65;
+    b.add('iron', new THREE.CylinderGeometry(0.02, 0.02, 0.46, 6), lx, 4.10, 0);
+    b.add('copper', new THREE.ConeGeometry(0.20, 0.16, 8), lx, 3.86, 0);
+    b.add('glassLit', new THREE.CylinderGeometry(0.13, 0.08, 0.24, 8), lx, 3.68, 0);
+  }
+
+  return b.finalize(regGeo);
+}
+
+function buildLowWallMeshes(
+  style: CommonsLowWallStyle,
+  wingType: CommonsWallWingType,
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T
+): MergedBucketMeshes {
+  const b = new ArchGeometryBuilder();
+  const wallLen = wingType === 'greek' ? 14.40 : 13.52;
+
+  // Low masonry plinth, inset waist wall & projecting marble coping
+  b.addBox('limestone', wallLen, 0.22, 0.54, 0, 0.11, 0);
+  b.addBox(style === 'art_nouveau' ? 'terracotta' : 'limestone', wallLen - 0.04, 0.42, 0.42, 0, 0.43, 0);
+  b.addBox('marble', wallLen, 0.10, 0.52, 0, 0.69, 0);
+
+  // Two proud intermediate balustrade piers dividing the wing cleanly into 3 bays (bottom at +0.01 avoiding plinth coplanar)
+  const pierXs = [-wallLen * 0.22, wallLen * 0.22];
+  for (const px of pierXs) {
+    b.addBox('limestone', 0.62, 1.13, 0.66, px, 0.575, 0);
+    b.addBox('marble', 0.72, 0.12, 0.76, px, 1.20, 0);
+    if (style === 'art_nouveau') {
+      b.add('copper', new THREE.CylinderGeometry(0.16, 0.09, 0.18, 10), px, 1.34, 0);
+      b.add('brass', new THREE.SphereGeometry(0.13, 10, 8), px, 1.48, 0);
+    } else {
+      b.add('brass', new THREE.SphereGeometry(0.17, 10, 8), px, 1.42, 0);
+    }
+  }
+
+  // Three wrought-iron / verdigris botanical railing bays atop coping (y = 0.74..1.16)
+  const bayStarts = [-wallLen * 0.5 + 0.14, pierXs[0] + 0.33, pierXs[1] + 0.33];
+  const bayEnds = [pierXs[0] - 0.33, pierXs[1] - 0.33, wallLen * 0.5 - 0.14];
+  const picketGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.38, 6);
+  const finialGeo = new THREE.ConeGeometry(0.036, 0.08, 6);
+  const hoopGeo = new THREE.TorusGeometry(0.32, 0.024, 6, 12, Math.PI);
+  const budGeo = new THREE.SphereGeometry(0.042, 6, 6);
+
+  for (let bi = 0; bi < 3; bi++) {
+    const x0 = bayStarts[bi];
+    const x1 = bayEnds[bi];
+    const bw = x1 - x0;
+    const bc = (x0 + x1) * 0.5;
+    if (bw < 0.6) continue;
+
+    // Top & bottom iron rails (distinct depth 0.065 vs pickets 0.044)
+    b.addBox(style === 'art_nouveau' ? 'copper' : 'iron', bw, 0.045, 0.065, bc, 1.14, 0);
+    b.addBox(style === 'art_nouveau' ? 'copper' : 'iron', bw, 0.04, 0.065, bc, 0.76, 0);
+
+    if (style === 'art_nouveau') {
+      const hoopCount = Math.max(3, Math.floor(bw / 0.72));
+      const step = bw / hoopCount;
+      for (let hi = 0; hi < hoopCount; hi++) {
+        const hx = x0 + (hi + 0.5) * step;
+        b.add('copper', hoopGeo, hx, 0.77, 0, 0, 0, 0, (step * 0.46) / 0.32, 1, 1, false);
+        b.add('brass', budGeo, hx, 1.10, 0, 0, 0, 0, 1, 1, 1, false);
+        if (hi > 0) {
+          b.add('copper', picketGeo, x0 + hi * step, 0.95, 0, 0, 0, 0, 1, 1, 1, false);
+        }
+      }
+    } else {
+      const pCount = Math.max(4, Math.floor(bw / 0.38));
+      for (let pi = 0; pi < pCount; pi++) {
+        const px = THREE.MathUtils.lerp(x0 + 0.14, x1 - 0.14, pi / Math.max(1, pCount - 1));
+        b.add('iron', picketGeo, px, 0.95, 0, 0, 0, 0, 1, 1, 1, false);
+        b.add('brass', finialGeo, px, 1.19, 0, 0, 0, 0, 1, 1, 1, false);
+      }
+    }
+  }
+  picketGeo.dispose();
+  finialGeo.dispose();
+  hoopGeo.dispose();
+  budGeo.dispose();
+
+  return b.finalize(regGeo);
+}
+
+function buildCornerPierMeshes(
+  style: CommonsLowWallStyle,
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T
+): MergedBucketMeshes {
+  const b = new ArchGeometryBuilder();
+  b.addBox('limestone', 1.44, 0.26, 1.44, 0, 0.13, 0);
+  b.addBox('marble', 1.32, 0.14, 1.32, 0, 0.33, 0);
+  b.addBox(style === 'art_nouveau' ? 'terracotta' : 'limestone', 1.16, 0.86, 1.16, 0, 0.83, 0);
+  b.addBox('marble', 1.36, 0.16, 1.36, 0, 1.34, 0);
+  if (style === 'art_nouveau') {
+    b.add('copper', new THREE.CylinderGeometry(0.32, 0.18, 0.30, 10), 0, 1.57, 0);
+    b.add('glassLit', new THREE.SphereGeometry(0.24, 10, 8), 0, 1.88, 0);
+    b.add('brass', new THREE.ConeGeometry(0.24, 0.20, 10), 0, 2.12, 0);
+  } else {
+    const urnPts = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.26, 0.0),
+      new THREE.Vector2(0.14, 0.16),
+      new THREE.Vector2(0.32, 0.52),
+      new THREE.Vector2(0.22, 0.72),
+      new THREE.Vector2(0.28, 0.80),
+      new THREE.Vector2(0.18, 0.80),
+    ];
+    b.add('copper', new THREE.LatheGeometry(urnPts, 12), 0, 1.42, 0);
+  }
+  return b.finalize(regGeo);
+}
+
+function buildArtDecoInstallationMeshes(
+  variant: ArtDecoInstallationStyle,
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T
+): MergedBucketMeshes {
+  const b = new ArchGeometryBuilder();
+
+  if (variant === 0) {
+    // 0: Sunburst Ziggurat Obelisk
+    b.add('stoneDark', new THREE.CylinderGeometry(5.35, 5.55, 0.24, 8), 0, 0.12, 0);
+    b.add('limestone', new THREE.CylinderGeometry(4.45, 4.65, 0.22, 8), 0, 0.35, 0);
+    b.add('marble', new THREE.CylinderGeometry(3.45, 3.65, 0.24, 8), 0, 0.58, 0);
+
+    // 5-tier stepped Deco obelisk shaft with gilded corner fins & warm glassLit vertical flutes
+    const tiers: Array<[number, number, number, ArchMaterialBucket]> = [
+      [2.60, 0.70, 2.15, 'limestone'],
+      [2.05, 2.15, 3.60, 'marble'],
+      [1.56, 3.60, 5.20, 'limestone'],
+      [1.14, 5.20, 6.80, 'marble'],
+      [0.74, 6.80, 8.40, 'limestone'],
+    ];
+    for (const [w, y0, y1, mat] of tiers) {
+      const h = y1 - y0;
+      b.addBox(mat, w, h, w, 0, y0 + h * 0.5, 0);
+      b.addBox('brass', w + 0.18, 0.08, w + 0.18, 0, y1 - 0.03, 0);
+      b.addBox('brass', w * 0.22, h - 0.12, w + 0.10, 0, y0 + h * 0.5, 0);
+      b.addBox('brass', w + 0.10, h - 0.16, w * 0.22, 0, y0 + h * 0.5, 0);
+    }
+    // Glowing corner frosted flutes
+    for (const sx of [-1, 1] as const) {
+      for (const sz of [-1, 1] as const) {
+        b.addBox('glassLit', 0.16, 4.16, 0.16, sx * 0.88, 2.81, sz * 0.88);
+      }
+    }
+    // Gleaming brass pyramidal pinnacle (y = 8.40..9.65)
+    b.add('brass', new THREE.ConeGeometry(0.64, 1.25, 4), 0, 9.02, 0, 0, Math.PI / 4, 0);
+
+    // Iconic Art Deco Sunburst Halo & 12 Non-overlapping Outer Rays (at y = 5.35)
+    b.add('brass', new THREE.TorusGeometry(1.95, 0.09, 8, 24), 0, 5.35, 0);
+    b.add('copper', new THREE.TorusGeometry(1.48, 0.065, 8, 24), 0, 5.35, 0);
+    for (let r = 0; r < 12; r++) {
+      const ang = (r / 12) * Math.PI * 2;
+      const rayDepth = r % 2 === 0 ? 0.10 : 0.08;
+      b.addBox(
+        'brass',
+        0.10,
+        1.12,
+        rayDepth,
+        Math.sin(ang) * 2.08,
+        5.35 + Math.cos(ang) * 2.08,
+        0,
+        0,
+        0,
+        -ang
+      );
+    }
+
+    // 4 Diagonal stepped marble chevron corner plinths
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const px = Math.sin(ang) * 4.25;
+      const pz = Math.cos(ang) * 4.25;
+      b.addBox('marble', 0.92, 0.90, 0.92, px, 0.68, pz, 0, ang, 0);
+      b.addBox('brass', 0.66, 0.72, 0.66, px, 1.49, pz, 0, ang, 0);
+      b.add('glassLit', new THREE.SphereGeometry(0.24, 10, 8), px, 2.02, pz);
+    }
+  } else if (variant === 1) {
+    // 1: Celestial Astrolabe & Winged Rings
+    b.add('stoneDark', new THREE.CylinderGeometry(5.45, 5.65, 0.20, 32), 0, 0.10, 0);
+    b.add('limestone', new THREE.CylinderGeometry(4.65, 4.82, 0.22, 32), 0, 0.31, 0);
+    b.add('marble', new THREE.CylinderGeometry(3.75, 3.92, 0.22, 32), 0, 0.53, 0);
+    b.addBox('brass', 7.2, 0.020, 0.14, 0, 0.654, 0);
+    b.addBox('brass', 0.14, 0.020, 7.2, 0, 0.659, 0);
+
+    // Central octagonal pier & 4 swept Deco fin buttresses
+    b.add('limestone', new THREE.CylinderGeometry(1.18, 1.45, 1.42, 8), 0, 1.35, 0);
+    b.add('brass', new THREE.CylinderGeometry(1.26, 1.26, 0.12, 8), 0, 2.08, 0);
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2;
+      const fx = Math.sin(ang) * 1.95;
+      const fz = Math.cos(ang) * 1.95;
+      b.addBox('marble', 0.42, 2.25, 1.38, fx, 1.75, fz, 0, ang, 0);
+      b.addBox('brass', 0.48, 0.10, 1.44, fx, 2.88, fz, 0, ang, 0);
+    }
+
+    // Three interlocking tilted brass & verdigris astrolabe rings around glowing orb core (center y = 4.45)
+    b.add('brass', new THREE.TorusGeometry(2.95, 0.11, 10, 32), 0, 4.45, 0, 0.34, 0.45, 0.2);
+    b.add('copper', new THREE.TorusGeometry(2.38, 0.095, 10, 28), 0, 4.45, 0, -0.58, 0.92, -0.35);
+    b.add('brass', new THREE.TorusGeometry(1.80, 0.085, 10, 24), 0, 4.45, 0, 1.02, -0.45, 0.6);
+    b.add('glassLit', new THREE.SphereGeometry(0.58, 14, 12), 0, 4.45, 0);
+    // Diagonal celestial meridian spear (6.2m long) piercing the orb core
+    b.add('brass', new THREE.CylinderGeometry(0.055, 0.11, 6.2, 10), 0, 4.45, 0, 0.45, 0.35, -0.52);
+
+    // 4 Perimeter Art Deco light bollards
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const bx = Math.sin(ang) * 4.95;
+      const bz = Math.cos(ang) * 4.95;
+      b.addBox('marble', 0.66, 0.85, 0.66, bx, 0.62, bz, 0, ang, 0);
+      b.addBox('glassLit', 0.44, 0.38, 0.44, bx, 1.24, bz, 0, ang, 0);
+      b.addBox('brass', 0.54, 0.08, 0.54, bx, 1.47, bz, 0, ang, 0);
+    }
+  } else {
+    // 2: Tri-Winged Cascade Monolith
+    b.add('stoneDark', new THREE.CylinderGeometry(5.40, 5.60, 0.22, 6), 0, 0.11, 0);
+    b.add('limestone', new THREE.CylinderGeometry(4.55, 4.75, 0.22, 6), 0, 0.33, 0);
+    b.add('marble', new THREE.CylinderGeometry(3.65, 3.85, 0.22, 6), 0, 0.55, 0);
+
+    const wingHeights = [6.6, 7.7, 8.8];
+    for (let w = 0; w < 3; w++) {
+      const ang = (w / 3) * Math.PI * 2 + Math.PI / 6;
+      const hOuter = wingHeights[w];
+      const hInner = hOuter - 1.35;
+      const cxOuter = Math.sin(ang) * 2.55;
+      const czOuter = Math.cos(ang) * 2.55;
+      const cxMid = Math.sin(ang) * 1.45;
+      const czMid = Math.cos(ang) * 1.45;
+      b.addBox('limestone', 0.78, hInner, 1.45, cxOuter, 0.67 + hInner * 0.5, czOuter, 0, ang, 0);
+      b.addBox('marble', 0.68, hOuter, 1.25, cxMid, 0.65 + hOuter * 0.5, czMid, 0, ang, 0);
+      b.addBox('copper', 0.84, 0.28, 1.32, cxMid, 0.65 + hOuter * 0.65, czMid, 0, ang, 0);
+      b.addBox('brass', 0.88, 0.16, 1.36, cxMid, 0.65 + hOuter + 0.08, czMid, 0, ang, 0);
+    }
+
+    // Central fluted frosted-glass light spire + brass octahedron crown
+    b.add('glassLit', new THREE.CylinderGeometry(0.46, 0.56, 6.6, 8), 0, 3.96, 0);
+    for (let f = 0; f < 4; f++) {
+      const fang = (f / 4) * Math.PI;
+      b.addBox('brass', 0.14, 6.64 - f * 0.03, 1.18, 0, 4.04, 0, 0, fang, 0);
+    }
+    b.add('brass', new THREE.CylinderGeometry(0.68, 0.52, 0.34, 8), 0, 7.42, 0);
+    b.add('brass', new THREE.OctahedronGeometry(0.55, 0), 0, 8.20, 0);
+  }
+
+  return b.finalize(regGeo);
+}
+
+function buildSunkenMeetingMeshes(
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T
+): MergedBucketMeshes {
+  const b = new ArchGeometryBuilder();
+
+  // 1. Recessed Court Floor Slab (top at y = -0.50, underside at y = -0.60, strictly above subway ceiling -0.65)
+  b.addBox('limestone', 16.88, 0.10, 16.88, 0, -0.55, 0, 0, 0, 0, 12);
+
+  // Dark slate courtyard border inlay strips (proud of -0.50 floor, underside clear at -0.506)
+  for (const sgn of [-1, 1] as const) {
+    b.addBox('stoneDark', 14.6, 0.014, 0.54, 0, -0.499, sgn * 7.05, 0, 0, 0, 8);
+    b.addBox('stoneDark', 0.54, 0.014, 13.52, sgn * 7.05, -0.499, 0, 0, 0, 0, 8);
+  }
+
+  // Central inlaid octagonal marble medallion & brass compass star
+  b.add('marble', new THREE.CylinderGeometry(3.25, 3.25, 0.014, 8), 0, -0.495, 0);
+  const compRing = new THREE.TorusGeometry(3.25, 0.035, 6, 8);
+  compRing.rotateX(Math.PI / 2);
+  compRing.rotateY(Math.PI / 8);
+  b.add('brass', compRing, 0, -0.490, 0);
+  b.addBox('brass', 6.2, 0.012, 0.10, 0, -0.486, 0);
+  b.addBox('brass', 0.10, 0.012, 6.2, 0, -0.481, 0);
+
+  // 2. Central Low Octagonal Gathering Table & Glowing Frosted Lantern Brazier
+  b.add('limestone', new THREE.CylinderGeometry(1.18, 1.32, 0.63, 8), 0, -0.195, 0);
+  b.add('marble', new THREE.CylinderGeometry(1.42, 1.32, 0.14, 8), 0, 0.19, 0);
+  b.add('brass', new THREE.CylinderGeometry(0.68, 0.76, 0.08, 10), 0, 0.30, 0);
+  b.add('glassLit', new THREE.CylinderGeometry(0.42, 0.36, 0.34, 8), 0, 0.51, 0);
+  b.add('brass', new THREE.CylinderGeometry(0.14, 0.56, 0.18, 8), 0, 0.76, 0);
+  b.add('brass', new THREE.SphereGeometry(0.11, 8, 6), 0, 0.90, 0);
+
+  // 3. Four Cardinal Wide Entrance Stairs (dir = 0..3 -> +Z, +X, -Z, -X) & Flanking Retaining Walls + Benches
+  const rotateXZ = (lx: number, lz: number, rotY: number): [number, number] => {
+    const c = Math.round(Math.cos(rotY));
+    const s = Math.round(Math.sin(rotY));
+    return [lx * c + lz * s, -lx * s + lz * c];
+  };
+
+  for (let side = 0; side < 4; side++) {
+    const rotY = side * (Math.PI / 2);
+    const placeBox = (
+      mat: ArchMaterialBucket,
+      w: number,
+      h: number,
+      d: number,
+      lx: number,
+      ly: number,
+      lz: number
+    ) => {
+      const [wx, wz] = rotateXZ(lx, lz, rotY);
+      b.addBox(mat, w, h, d, wx, ly, wz, 0, rotY, 0);
+    };
+
+    // 3 non-overlapping limestone stair treads across z in [7.20..8.385] ascending -0.50 -> +0.14
+    placeBox('limestone', 4.40, 0.16, 0.39, 0, -0.42, 7.39);
+    placeBox('limestone', 4.40, 0.32, 0.39, 0, -0.34, 7.79);
+    placeBox('limestone', 4.40, 0.48, 0.39, 0, -0.26, 8.19);
+    // Proud brass tread nosings
+    placeBox('brass', 4.34, 0.016, 0.05, 0, -0.334, 7.215);
+    placeBox('brass', 4.34, 0.016, 0.05, 0, -0.174, 7.615);
+    placeBox('brass', 4.34, 0.016, 0.05, 0, -0.014, 8.015);
+
+    // Flanking stepped cheek walls & inner newel orb pedestals (at lx = ±2.41)
+    for (const cSide of [-1, 1] as const) {
+      const cxCheek = cSide * 2.41;
+      placeBox('limestone', 0.38, 0.88, 1.62, cxCheek, -0.06, 8.00);
+      placeBox('marble', 0.46, 0.09, 1.70, cxCheek, 0.425, 8.00);
+      placeBox('marble', 0.50, 0.57, 0.50, cxCheek, -0.225, 7.22);
+      const [ox, oz] = rotateXZ(cxCheek, 7.22, rotY);
+      b.add('brass', new THREE.SphereGeometry(0.18, 10, 8), ox, 0.21, oz);
+    }
+
+    // Left & Right retaining walls, rim parapets capping the sidewalk cutout & built-in mahogany benches
+    for (const bSide of [-1, 1] as const) {
+      const bxWall = bSide * 5.29;
+      const bxBench = bSide * 4.95;
+      placeBox('limestone', 5.30, 0.635, 0.36, bxWall, -0.1825, 8.19);
+      placeBox('marble', 5.30, 0.31, 0.82, bxWall, 0.293, 8.36);
+      placeBox('brass', 5.26, 0.06, 0.24, bxWall, 0.478, 8.36);
+
+      // Mahogany & limestone built-in conversation bench tucked against retaining wall (stops at ±7.00, clear of corner return)
+      placeBox('wood', 4.10, 0.08, 0.56, bxBench, -0.06, 7.66);
+      placeBox('wood', 4.10, 0.40, 0.09, bxBench, 0.18, 7.92);
+      placeBox('limestone', 0.28, 0.40, 0.48, bxBench - 1.45, -0.30, 7.66);
+      placeBox('limestone', 0.28, 0.40, 0.48, bxBench + 1.45, -0.30, 7.66);
+    }
+  }
+
+  // 4. Four Corner Rim Pier Pedestals & Urn Finials (at ±8.42, ±8.42) + 4 Inner Lamp Plinth Pads (±6.65)
+  for (const sx of [-1, 1] as const) {
+    for (const sz of [-1, 1] as const) {
+      b.addBox('limestone', 0.92, 0.66, 0.92, sx * 8.42, 0.43, sz * 8.42);
+      b.addBox('marble', 1.04, 0.12, 1.04, sx * 8.42, 0.82, sz * 8.42);
+      b.add('brass', new THREE.SphereGeometry(0.24, 12, 10), sx * 8.42, 1.12, sz * 8.42);
+      b.add('limestone', new THREE.CylinderGeometry(0.46, 0.52, 0.074, 8), sx * 6.65, -0.477, sz * 6.65);
+    }
+  }
+
+  return b.finalize(regGeo);
+}
+
+export type CommonsArchStyle = 'greek' | 'italianate' | 'art_nouveau';
+export type CommonsLowWallStyle = 'classical' | 'art_nouveau';
+export type CommonsWallWingType = 'greek' | 'triple';
+export type ArtDecoInstallationStyle = 0 | 1 | 2;
+
+export type LocalBoxToWorldAABBFn = (
+  cx: number,
+  cz: number,
+  rotSteps: number,
+  lx: number,
+  lz: number,
+  halfW: number,
+  halfD: number,
+  maxY: number,
+  minY?: number
+) => CollisionBox;
+
+export type PushStaticBoxCasterFn = (
+  casters: StaticShadowCaster[],
+  cx: number,
+  cz: number,
+  rotSteps: number,
+  lx: number,
+  ly: number,
+  lz: number,
+  w: number,
+  h: number,
+  d: number,
+  localRotX?: number,
+  localRotY?: number,
+  localRotZ?: number
+) => void;
+
+export type PushStaticPrismCasterFn = (
+  casters: StaticShadowCaster[],
+  template: OccluderTemplate,
+  cx: number,
+  cz: number,
+  rotSteps: number,
+  lx: number,
+  ly: number,
+  lz: number,
+  scaleX?: number,
+  scaleY?: number,
+  scaleZ?: number,
+  localRotY?: number
+) => void;
+
 export interface CommonsArchLibrary {
   greekMeshes: MergedBucketMeshes;
   italianateMeshes: MergedBucketMeshes;
+  artNouveauMeshes: MergedBucketMeshes;
   fountainMeshes: MergedBucketMeshes;
-  instantiateArch: (style: 'greek' | 'italianate', mats: MaterialLibrary, castShadow: boolean) => THREE.Group;
+  instantiateArch: (style: CommonsArchStyle, mats: MaterialLibrary, castShadow: boolean) => THREE.Group;
   instantiateFountain: (mats: MaterialLibrary, castShadow: boolean) => THREE.Group;
+  instantiateLowWall: (
+    style: CommonsLowWallStyle,
+    wingType: CommonsWallWingType,
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ) => THREE.Group;
+  instantiateCornerPier: (
+    style: CommonsLowWallStyle,
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ) => THREE.Group;
+  instantiateArtDeco: (
+    variant: ArtDecoInstallationStyle,
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ) => THREE.Group;
+  instantiateSunkenMeeting: (mats: MaterialLibrary, castShadow: boolean) => THREE.Group;
   pushArchColliders: (
-    style: 'greek' | 'italianate',
+    style: CommonsArchStyle,
     colliders: CollisionBox[],
     cx: number,
     cz: number,
@@ -997,20 +1745,45 @@ export interface CommonsArchLibrary {
     archX: number,
     archZ: number,
     archRotY: number,
-    localBoxToWorldAABB: (
-      cx: number,
-      cz: number,
-      rotSteps: number,
-      lx: number,
-      lz: number,
-      halfW: number,
-      halfD: number,
-      maxY: number,
-      minY?: number
-    ) => CollisionBox
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => void;
+  pushLowWallColliders: (
+    wingType: CommonsWallWingType,
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    wallX: number,
+    wallZ: number,
+    wallRotY: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => void;
+  pushCornerPierColliders: (
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    px: number,
+    pz: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => void;
+  pushArtDecoColliders: (
+    variant: ArtDecoInstallationStyle,
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => void;
+  pushSunkenMeetingColliders: (
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
   ) => void;
   pushArchShadowCasters: (
-    style: 'greek' | 'italianate',
+    style: CommonsArchStyle,
     casters: StaticShadowCaster[],
     cx: number,
     cz: number,
@@ -1019,35 +1792,47 @@ export interface CommonsArchLibrary {
     baseY: number,
     archZ: number,
     archRotY: number,
-    pushBox: (
-      casters: StaticShadowCaster[],
-      cx: number,
-      cz: number,
-      rotSteps: number,
-      lx: number,
-      ly: number,
-      lz: number,
-      w: number,
-      h: number,
-      d: number,
-      localRotX?: number,
-      localRotY?: number,
-      localRotZ?: number
-    ) => void,
-    pushPrism: (
-      casters: StaticShadowCaster[],
-      template: OccluderTemplate,
-      cx: number,
-      cz: number,
-      rotSteps: number,
-      lx: number,
-      ly: number,
-      lz: number,
-      scaleX?: number,
-      scaleY?: number,
-      scaleZ?: number,
-      localRotY?: number
-    ) => void
+    pushBox: PushStaticBoxCasterFn,
+    pushPrism: PushStaticPrismCasterFn
+  ) => void;
+  pushLowWallShadowCasters: (
+    wingType: CommonsWallWingType,
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    wallX: number,
+    baseY: number,
+    wallZ: number,
+    wallRotY: number,
+    pushBox: PushStaticBoxCasterFn
+  ) => void;
+  pushCornerPierShadowCasters: (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    px: number,
+    baseY: number,
+    pz: number,
+    pushBox: PushStaticBoxCasterFn
+  ) => void;
+  pushArtDecoShadowCasters: (
+    variant: ArtDecoInstallationStyle,
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    baseY: number,
+    pushBox: PushStaticBoxCasterFn,
+    pushPrism: PushStaticPrismCasterFn
+  ) => void;
+  pushSunkenMeetingShadowCasters: (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    pushBox: PushStaticBoxCasterFn
   ) => void;
   pushFountainShadowCasters: (
     casters: StaticShadowCaster[],
@@ -1055,20 +1840,7 @@ export interface CommonsArchLibrary {
     cz: number,
     blockRotSteps: number,
     baseY: number,
-    pushPrism: (
-      casters: StaticShadowCaster[],
-      template: OccluderTemplate,
-      cx: number,
-      cz: number,
-      rotSteps: number,
-      lx: number,
-      ly: number,
-      lz: number,
-      scaleX?: number,
-      scaleY?: number,
-      scaleZ?: number,
-      localRotY?: number
-    ) => void
+    pushPrism: PushStaticPrismCasterFn
   ) => void;
 }
 
@@ -1078,14 +1850,30 @@ export function createCommonsArchLibrary(
 ): CommonsArchLibrary {
   const greekMeshes = buildGreekArchMeshes(regGeo);
   const italianateMeshes = buildItalianateArchMeshes(regGeo);
+  const artNouveauMeshes = buildArtNouveauArchMeshes(regGeo);
   const fountainMeshes = buildGrandFountainMeshes(regGeo);
 
-  // Shared watertight shadow occluder templates for classical arches & grand fountain
+  const lowWallClassicalGreek = buildLowWallMeshes('classical', 'greek', regGeo);
+  const lowWallClassicalTriple = buildLowWallMeshes('classical', 'triple', regGeo);
+  const lowWallArtNouveauGreek = buildLowWallMeshes('art_nouveau', 'greek', regGeo);
+  const lowWallArtNouveauTriple = buildLowWallMeshes('art_nouveau', 'triple', regGeo);
+  const cornerPierClassical = buildCornerPierMeshes('classical', regGeo);
+  const cornerPierArtNouveau = buildCornerPierMeshes('art_nouveau', regGeo);
+
+  const artDecoMeshes: Record<ArtDecoInstallationStyle, MergedBucketMeshes> = {
+    0: buildArtDecoInstallationMeshes(0, regGeo),
+    1: buildArtDecoInstallationMeshes(1, regGeo),
+    2: buildArtDecoInstallationMeshes(2, regGeo),
+  };
+  const sunkenMeetingMeshes = buildSunkenMeetingMeshes(regGeo);
+
+  // Shared watertight shadow occluder templates
   const greekColOccluder = createClosedPrismOccluderTemplate(0.32, 0.36, 4.95, 10);
   const greekUrnOccluder = createClosedPrismOccluderTemplate(0.28, 0.2, 0.94, 8);
   const greekPedimentOccluder = createTriangularPrismOccluderTemplate();
   const italColonnetteOccluder = createClosedPrismOccluderTemplate(0.15, 0.17, 2.35, 8);
   const italUrnOccluder = createClosedPrismOccluderTemplate(0.26, 0.18, 0.76, 8);
+  const artNouveauFinialOccluder = createClosedPrismOccluderTemplate(0.22, 0.26, 0.96, 8);
 
   const fntStepsOccluder = createClosedPrismOccluderTemplate(9.0, 9.45, 0.36, 14);
   const fntBasinWallOccluder = createClosedPrismOccluderTemplate(8.46, 8.5, 0.82, 16);
@@ -1096,6 +1884,9 @@ export function createCommonsArchLibrary(
   const fntUpperBowlOccluder = createClosedPrismOccluderTemplate(2.18, 0.92, 0.78, 12);
   const fntFinialPedOccluder = createClosedPrismOccluderTemplate(0.48, 0.68, 1.15, 8);
   const fntFinialCapOccluder = createClosedPrismOccluderTemplate(0.14, 0.56, 1.25, 8);
+
+  const decoDaisOccluder = createClosedPrismOccluderTemplate(5.3, 5.5, 0.56, 10);
+  const decoPierOccluder = createClosedPrismOccluderTemplate(1.2, 1.45, 1.5, 8);
 
   const instantiateBuckets = (
     bucketMap: MergedBucketMeshes,
@@ -1113,6 +1904,7 @@ export function createCommonsArchLibrary(
       glassLit: mats.windowWarmLit,
       stoneDark: mats.sootConcrete,
       water: mats.fountainWater,
+      wood: mats.mahoganyWood,
     };
 
     (Object.keys(bucketMap) as ArchMaterialBucket[]).forEach((bucket) => {
@@ -1128,11 +1920,58 @@ export function createCommonsArchLibrary(
   };
 
   const instantiateArch = (
-    style: 'greek' | 'italianate',
+    style: CommonsArchStyle,
     mats: MaterialLibrary,
     castShadow: boolean
   ): THREE.Group => {
-    return instantiateBuckets(style === 'greek' ? greekMeshes : italianateMeshes, mats, castShadow);
+    const map =
+      style === 'greek'
+        ? greekMeshes
+        : style === 'italianate'
+          ? italianateMeshes
+          : artNouveauMeshes;
+    return instantiateBuckets(map, mats, castShadow);
+  };
+
+  const instantiateLowWall = (
+    style: CommonsLowWallStyle,
+    wingType: CommonsWallWingType,
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ): THREE.Group => {
+    const map =
+      style === 'art_nouveau'
+        ? wingType === 'greek'
+          ? lowWallArtNouveauGreek
+          : lowWallArtNouveauTriple
+        : wingType === 'greek'
+          ? lowWallClassicalGreek
+          : lowWallClassicalTriple;
+    return instantiateBuckets(map, mats, castShadow);
+  };
+
+  const instantiateCornerPier = (
+    style: CommonsLowWallStyle,
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ): THREE.Group => {
+    return instantiateBuckets(
+      style === 'art_nouveau' ? cornerPierArtNouveau : cornerPierClassical,
+      mats,
+      castShadow
+    );
+  };
+
+  const instantiateArtDeco = (
+    variant: ArtDecoInstallationStyle,
+    mats: MaterialLibrary,
+    castShadow: boolean
+  ): THREE.Group => {
+    return instantiateBuckets(artDecoMeshes[variant], mats, castShadow);
+  };
+
+  const instantiateSunkenMeeting = (mats: MaterialLibrary, castShadow: boolean): THREE.Group => {
+    return instantiateBuckets(sunkenMeetingMeshes, mats, castShadow);
   };
 
   const instantiateFountain = (mats: MaterialLibrary, castShadow: boolean): THREE.Group => {
@@ -1156,7 +1995,7 @@ export function createCommonsArchLibrary(
   };
 
   const pushArchColliders = (
-    style: 'greek' | 'italianate',
+    style: CommonsArchStyle,
     colliders: CollisionBox[],
     cx: number,
     cz: number,
@@ -1164,17 +2003,7 @@ export function createCommonsArchLibrary(
     archX: number,
     archZ: number,
     archRotY: number,
-    localBoxToWorldAABB: (
-      cx: number,
-      cz: number,
-      rotSteps: number,
-      lx: number,
-      lz: number,
-      halfW: number,
-      halfD: number,
-      maxY: number,
-      minY?: number
-    ) => CollisionBox
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
   ) => {
     const swapped = Math.abs(Math.round(Math.sin(archRotY))) === 1;
     const addCollider = (lx: number, lz: number, hw: number, hd: number, maxY: number) => {
@@ -1195,22 +2024,125 @@ export function createCommonsArchLibrary(
     };
 
     if (style === 'greek') {
-      // Left & Right stylobate wings + outer urn pedestals (central 4.4m arch stays open!)
       addCollider(-3.85, 0, 1.9, 1.24, 5.9);
       addCollider(3.85, 0, 1.9, 1.24, 5.9);
       addCollider(-5.6, 0, 0.48, 0.48, 2.0);
       addCollider(5.6, 0, 0.48, 0.48, 2.0);
-    } else {
-      // Four rusticated piers (leaving all 3 round arches open to walk through!)
+    } else if (style === 'italianate') {
       addCollider(-2.85, 0, 0.84, 1.05, 5.8);
       addCollider(2.85, 0, 0.84, 1.05, 5.8);
       addCollider(-6.3, 0, 0.68, 0.96, 5.8);
       addCollider(6.3, 0, 0.68, 0.96, 5.8);
+    } else {
+      // Three-part Art Nouveau arch: 4 piers solid, central and both side openings stay open
+      addCollider(-2.85, 0, 0.80, 0.92, 5.9);
+      addCollider(2.85, 0, 0.80, 0.92, 5.9);
+      addCollider(-6.3, 0, 0.68, 0.88, 5.9);
+      addCollider(6.3, 0, 0.68, 0.88, 5.9);
+    }
+  };
+
+  const pushLowWallColliders = (
+    wingType: CommonsWallWingType,
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    wallX: number,
+    wallZ: number,
+    wallRotY: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => {
+    const swapped = Math.abs(Math.round(Math.sin(wallRotY))) === 1;
+    const hw = wingType === 'greek' ? 7.26 : 6.82;
+    const hd = 0.36;
+    colliders.push(
+      localBoxToWorldAABB(
+        cx,
+        cz,
+        blockRotSteps,
+        wallX,
+        wallZ,
+        swapped ? hd : hw,
+        swapped ? hw : hd,
+        1.45,
+        0
+      )
+    );
+  };
+
+  const pushCornerPierColliders = (
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    px: number,
+    pz: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => {
+    colliders.push(localBoxToWorldAABB(cx, cz, blockRotSteps, px, pz, 0.72, 0.72, 2.25, 0));
+  };
+
+  const pushArtDecoColliders = (
+    _variant: ArtDecoInstallationStyle,
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => {
+    colliders.push(
+      localBoxToWorldAABB(cx, cz, blockRotSteps, 0, 0, 4.9, 3.2, 2.2, 0),
+      localBoxToWorldAABB(cx, cz, blockRotSteps, 0, 0, 3.2, 4.9, 2.2, 0),
+      localBoxToWorldAABB(cx, cz, blockRotSteps, 0, 0, 2.4, 2.4, 9.5, 0)
+    );
+  };
+
+  const pushSunkenMeetingColliders = (
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    localBoxToWorldAABB: LocalBoxToWorldAABBFn
+  ) => {
+    // Low central gathering table / brazier
+    colliders.push(localBoxToWorldAABB(cx, cz, blockRotSteps, 0, 0, 1.38, 1.38, 0.95, -0.55));
+    // 4 Corner rim pier pedestals
+    for (const sx of [-1, 1] as const) {
+      for (const sz of [-1, 1] as const) {
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, blockRotSteps, sx * 8.42, sz * 8.42, 0.52, 0.52, 1.45, -0.55)
+        );
+      }
+    }
+    // 8 Rim parapet + retaining walls & 4 stair cheek walls (leaving 4 cardinal [-2.20..+2.20] stairways open)
+    for (const bSide of [-1, 1] as const) {
+      const bxWall = bSide * 5.29;
+      for (const zSign of [-1, 1] as const) {
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, blockRotSteps, bxWall, zSign * 8.36, 2.66, 0.46, 0.75, -0.55),
+          localBoxToWorldAABB(cx, cz, blockRotSteps, zSign * 8.36, bxWall, 0.46, 2.66, 0.75, -0.55)
+        );
+        // Built-in benches
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, blockRotSteps, bxWall, zSign * 7.66, 2.30, 0.28, 0.25, -0.55),
+          localBoxToWorldAABB(cx, cz, blockRotSteps, zSign * 7.66, bxWall, 0.28, 2.30, 0.25, -0.55)
+        );
+      }
+    }
+    for (const cSide of [-1, 1] as const) {
+      const cPos = cSide * 2.41;
+      for (const eSign of [-1, 1] as const) {
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, blockRotSteps, cPos, eSign * 8.00, 0.24, 0.85, 0.65, -0.55),
+          localBoxToWorldAABB(cx, cz, blockRotSteps, eSign * 8.00, cPos, 0.85, 0.24, 0.65, -0.55)
+        );
+      }
     }
   };
 
   const pushArchShadowCasters = (
-    style: 'greek' | 'italianate',
+    style: CommonsArchStyle,
     casters: StaticShadowCaster[],
     cx: number,
     cz: number,
@@ -1219,35 +2151,8 @@ export function createCommonsArchLibrary(
     baseY: number,
     archZ: number,
     archRotY: number,
-    pushBox: (
-      casters: StaticShadowCaster[],
-      cx: number,
-      cz: number,
-      rotSteps: number,
-      lx: number,
-      ly: number,
-      lz: number,
-      w: number,
-      h: number,
-      d: number,
-      localRotX?: number,
-      localRotY?: number,
-      localRotZ?: number
-    ) => void,
-    pushPrism: (
-      casters: StaticShadowCaster[],
-      template: OccluderTemplate,
-      cx: number,
-      cz: number,
-      rotSteps: number,
-      lx: number,
-      ly: number,
-      lz: number,
-      scaleX?: number,
-      scaleY?: number,
-      scaleZ?: number,
-      localRotY?: number
-    ) => void
+    pushBox: PushStaticBoxCasterFn,
+    pushPrism: PushStaticPrismCasterFn
   ) => {
     const addBox = (
       lx: number,
@@ -1279,20 +2184,17 @@ export function createCommonsArchLibrary(
     };
 
     if (style === 'greek') {
-      // Stylobate plinths, solid piers, upper piers & outer urns
       for (const side of [-1, 1] as const) {
         addBox(side * 3.85, 0.24, 0, 3.8, 0.48, 2.45);
         addBox(side * 3.85, 3.24, 0, 2.66, 5.52, 1.18);
         addBox(side * 5.6, 0.47, 0, 0.92, 0.94, 0.92);
         addPrism(greekUrnOccluder, side * 5.6, 1.41, 0);
       }
-      // 8 fluted columns
       for (const colX of [-4.9, -2.72, 2.72, 4.9]) {
         for (const colZ of [-0.74, 0.74]) {
           addPrism(greekColOccluder, colX, 3.45, colZ);
         }
       }
-      // Curved arch ring & spandrel shoulders
       const archSegs = 8;
       for (let i = 0; i < archSegs; i++) {
         const ang = ((i + 0.5) / archSegs) * Math.PI;
@@ -1313,15 +2215,10 @@ export function createCommonsArchLibrary(
       addBox(-2.15, 5.58, 0, 1.15, 0.85, 1.4);
       addBox(2.15, 5.58, 0, 1.15, 0.85, 1.4);
       addBox(0, 5.78, 0, 0.72, 0.76, 1.66);
-
-      // Entablature & Geison cornice
       addBox(0, 6.72, 0, 12.1, 1.32, 2.62);
-
-      // Triangular Greek Pediment & Acroteria
       addPrism(greekPedimentOccluder, 0, 7.38, 0, 12.0, 2.02, 2.65);
       addBox(0, 9.75, 0, 0.68, 0.76, 0.68);
-    } else {
-      // Four rusticated Italianate piers + colonnettes
+    } else if (style === 'italianate') {
       for (const px of [-2.85, 2.85]) {
         addBox(px, 3.09, 0, 1.54, 6.18, 1.52);
       }
@@ -1334,8 +2231,6 @@ export function createCommonsArchLibrary(
           addPrism(italColonnetteOccluder, cxLocal, isOuter ? 1.85 : 2.1, czLocal);
         }
       }
-
-      // Central grand arch ring & keystone
       const mainSegs = 8;
       for (let i = 0; i < mainSegs; i++) {
         const ang = ((i + 0.5) / mainSegs) * Math.PI;
@@ -1356,8 +2251,6 @@ export function createCommonsArchLibrary(
       addBox(-1.9, 5.66, 0, 0.95, 1.0, 1.42);
       addBox(1.9, 5.66, 0, 0.95, 1.0, 1.42);
       addBox(0, 5.9, 0, 0.72, 0.64, 1.68);
-
-      // Flanking side arch rings & upper spandrels
       for (const side of [-1, 1] as const) {
         const sx = side * 4.65;
         for (let i = 0; i < 6; i++) {
@@ -1378,8 +2271,6 @@ export function createCommonsArchLibrary(
         }
         addBox(sx, 5.18, 0, 2.2, 2.0, 1.38);
       }
-
-      // Deep overhanging bracketed cornice + balustrade pedestals & urns
       addBox(0, 6.72, 0, 14.6, 0.98, 2.82);
       for (const px of [-6.3, -2.85, 2.85, 6.3]) {
         addBox(px, 7.71, 0, 0.96, 1.02, 0.96);
@@ -1392,6 +2283,117 @@ export function createCommonsArchLibrary(
       ] as const) {
         addBox(bx, 7.68, 0, bw, 0.92, 1.12);
       }
+    } else {
+      // Three-part Art Nouveau Arch occluders (leaving all 3 openings clear)
+      for (const px of [-2.85, 2.85]) {
+        addBox(px, 2.95, 0, 1.42, 5.9, 1.26);
+      }
+      for (const px of [-6.3, 6.3]) {
+        addBox(px, 2.95, 0, 1.20, 5.9, 1.22);
+        addPrism(artNouveauFinialOccluder, px, 6.68, 0);
+      }
+      // Central elongated arch haunches & cresting crown
+      addBox(0, 6.82, 0, 4.6, 1.56, 1.22);
+      addBox(-1.95, 5.38, 0, 1.0, 1.32, 1.20);
+      addBox(1.95, 5.38, 0, 1.0, 1.32, 1.20);
+      for (const side of [-1, 1] as const) {
+        addBox(side * 4.65, 5.20, 0, 2.24, 1.48, 1.20);
+      }
+    }
+  };
+
+  const pushLowWallShadowCasters = (
+    wingType: CommonsWallWingType,
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    wallX: number,
+    baseY: number,
+    wallZ: number,
+    wallRotY: number,
+    pushBox: PushStaticBoxCasterFn
+  ) => {
+    const wallLen = wingType === 'greek' ? 14.52 : 13.64;
+    pushBox(casters, cx, cz, blockRotSteps, wallX, baseY + 0.37, wallZ, wallLen, 0.74, 0.52, 0, wallRotY, 0);
+    for (const px of [-wallLen * 0.22, wallLen * 0.22]) {
+      const [bx, bz] = toBlockLocal(wallX, wallZ, wallRotY, px, 0);
+      pushBox(casters, cx, cz, blockRotSteps, bx, baseY + 0.62, bz, 0.68, 1.24, 0.68, 0, wallRotY, 0);
+    }
+  };
+
+  const pushCornerPierShadowCasters = (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    px: number,
+    baseY: number,
+    pz: number,
+    pushBox: PushStaticBoxCasterFn
+  ) => {
+    pushBox(casters, cx, cz, blockRotSteps, px, baseY + 0.72, pz, 1.32, 1.44, 1.32);
+  };
+
+  const pushArtDecoShadowCasters = (
+    variant: ArtDecoInstallationStyle,
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    baseY: number,
+    pushBox: PushStaticBoxCasterFn,
+    pushPrism: PushStaticPrismCasterFn
+  ) => {
+    pushPrism(casters, decoDaisOccluder, cx, cz, blockRotSteps, 0, baseY + 0.28, 0);
+    if (variant === 0) {
+      pushBox(casters, cx, cz, blockRotSteps, 0, baseY + 4.85, 0, 2.2, 8.2, 2.2);
+      pushBox(casters, cx, cz, blockRotSteps, 0, baseY + 5.35, 0, 3.8, 3.8, 0.42);
+    } else if (variant === 1) {
+      pushPrism(casters, decoPierOccluder, cx, cz, blockRotSteps, 0, baseY + 1.35, 0);
+      pushBox(casters, cx, cz, blockRotSteps, 0, baseY + 4.45, 0, 4.8, 4.8, 0.48, 0.34, 0.45, 0.2);
+    } else {
+      for (let w = 0; w < 3; w++) {
+        const ang = (w / 3) * Math.PI * 2 + Math.PI / 6;
+        pushBox(
+          casters,
+          cx,
+          cz,
+          blockRotSteps,
+          Math.sin(ang) * 1.9,
+          baseY + 4.4,
+          Math.cos(ang) * 1.9,
+          0.78,
+          7.6,
+          1.35,
+          0,
+          ang,
+          0
+        );
+      }
+    }
+  };
+
+  const pushSunkenMeetingShadowCasters = (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockRotSteps: number,
+    pushBox: PushStaticBoxCasterFn
+  ) => {
+    // Low central table + rim corner piers + parapet walls
+    pushBox(casters, cx, cz, blockRotSteps, 0, -0.06, 0, 2.2, 0.88, 2.2);
+    for (const sx of [-1, 1] as const) {
+      for (const sz of [-1, 1] as const) {
+        pushBox(casters, cx, cz, blockRotSteps, sx * 8.42, 0.49, sz * 8.42, 0.96, 0.78, 0.96);
+      }
+    }
+    for (const bSide of [-1, 1] as const) {
+      const bxWall = bSide * 5.29;
+      for (const zSign of [-1, 1] as const) {
+        pushBox(casters, cx, cz, blockRotSteps, bxWall, 0.28, zSign * 8.36, 5.3, 0.38, 0.82);
+        pushBox(casters, cx, cz, blockRotSteps, zSign * 8.36, 0.28, bxWall, 0.82, 0.38, 5.3);
+      }
     }
   };
 
@@ -1401,20 +2403,7 @@ export function createCommonsArchLibrary(
     cz: number,
     blockRotSteps: number,
     baseY: number,
-    pushPrism: (
-      casters: StaticShadowCaster[],
-      template: OccluderTemplate,
-      cx: number,
-      cz: number,
-      rotSteps: number,
-      lx: number,
-      ly: number,
-      lz: number,
-      scaleX?: number,
-      scaleY?: number,
-      scaleZ?: number,
-      localRotY?: number
-    ) => void
+    pushPrism: PushStaticPrismCasterFn
   ) => {
     pushPrism(casters, fntStepsOccluder, cx, cz, blockRotSteps, 0, baseY + 0.18, 0);
     pushPrism(casters, fntBasinWallOccluder, cx, cz, blockRotSteps, 0, baseY + 0.77, 0);
@@ -1446,11 +2435,24 @@ export function createCommonsArchLibrary(
   return {
     greekMeshes,
     italianateMeshes,
+    artNouveauMeshes,
     fountainMeshes,
     instantiateArch,
     instantiateFountain,
+    instantiateLowWall,
+    instantiateCornerPier,
+    instantiateArtDeco,
+    instantiateSunkenMeeting,
     pushArchColliders,
+    pushLowWallColliders,
+    pushCornerPierColliders,
+    pushArtDecoColliders,
+    pushSunkenMeetingColliders,
     pushArchShadowCasters,
+    pushLowWallShadowCasters,
+    pushCornerPierShadowCasters,
+    pushArtDecoShadowCasters,
+    pushSunkenMeetingShadowCasters,
     pushFountainShadowCasters,
   };
 }
