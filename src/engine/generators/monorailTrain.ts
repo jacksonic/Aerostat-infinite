@@ -42,7 +42,10 @@ export interface MonorailTrainPrototype {
   carDoorLocalXs: number[];
   beamOriginLocalX: number;
   beamOriginY: number;
-  strapRailParts: BakedTrainPart[];
+  strapDropGeo: THREE.BufferGeometry;
+  strapHandleGeo: THREE.BufferGeometry;
+  strapDropMat: THREE.Material;
+  strapHandleMat: THREE.Material;
   strapPivotY: number;
 }
 
@@ -524,8 +527,11 @@ export function createMonorailTrainPrototype(
   const poleGeo = tmpReg(new THREE.CylinderGeometry(0.025, 0.025, 2.86, 8));
   const strapRailGeo = tmpReg(new THREE.CylinderGeometry(0.018, 0.018, carLen - 0.65, 8));
   strapRailGeo.rotateZ(Math.PI / 2);
-  const strapDropGeo = tmpReg(new THREE.CylinderGeometry(0.014, 0.014, 0.30, 6));
-  const strapHandleGeo = tmpReg(new THREE.TorusGeometry(0.055, 0.013, 6, 12));
+  const strapDropGeo = reg(new THREE.CylinderGeometry(0.014, 0.014, 0.30, 6));
+  strapDropGeo.translate(0, -0.15, 0);
+  const strapHandleGeo = reg(new THREE.TorusGeometry(0.055, 0.013, 6, 12));
+  strapHandleGeo.rotateY(Math.PI / 2);
+  strapHandleGeo.translate(0, -0.35, 0);
 
   // 6. Car Gangway Bulkheads & Extended Open-Passage Articulated Gangway (length 1.28m)
   const endCornerGeo = tmpReg(new THREE.BoxGeometry(0.09, 2.13, 0.69));
@@ -848,8 +854,6 @@ export function createMonorailTrainPrototype(
   const benchMidCapInst = new THREE.InstancedMesh(benchMidChromeCapGeo, chromeMat, 4);
   const poleInst = new THREE.InstancedMesh(poleGeo, chromeMat, 12);
   const strapRailInst = new THREE.InstancedMesh(strapRailGeo, chromeMat, 2);
-  const strapDropInst = new THREE.InstancedMesh(strapDropGeo, chromeMat, 6);
-  const strapHandleInst = new THREE.InstancedMesh(strapHandleGeo, chromeMat, 6);
 
   let bolsterIdx = 0;
   let springIdx = 0;
@@ -914,7 +918,6 @@ export function createMonorailTrainPrototype(
   let benchEndIdx = 0;
   let benchMidIdx = 0;
   let strapRailIdx = 0;
-  let strapIdx = 0;
 
   for (const side of [-1, 1]) {
     const wallZ = side * wallHalfZ;
@@ -1026,18 +1029,6 @@ export function createMonorailTrainPrototype(
     _dummy.position.set(0, 3.30 + yOff, side * 0.66);
     _dummy.updateMatrix();
     strapRailInst.setMatrixAt(strapRailIdx++, _dummy.matrix);
-  }
-
-  for (const sx of [-4.2, -2.5, -1.2, 1.2, 2.5, 4.2]) {
-    _dummy.rotation.set(0, 0, 0);
-    _dummy.position.set(sx, -0.15, 0);
-    _dummy.updateMatrix();
-    strapDropInst.setMatrixAt(strapIdx, _dummy.matrix);
-
-    _dummy.rotation.set(0, Math.PI / 2, 0);
-    _dummy.position.set(sx, -0.35, 0);
-    _dummy.updateMatrix();
-    strapHandleInst.setMatrixAt(strapIdx++, _dummy.matrix);
   }
 
   _dummy.rotation.set(0, 0, 0);
@@ -1381,7 +1372,6 @@ export function createMonorailTrainPrototype(
     gangRibTopInst,
   ];
   const gangwaySingleParts = bakeStaticInstancedParts(gangwayInsts, reg);
-  const strapRailParts = bakeStaticInstancedParts([strapDropInst, strapHandleInst], reg);
 
   for (let i = 0; i < bogieInsts.length; i++) bogieInsts[i].dispose();
   for (let i = 0; i < baseCarInsts.length; i++) baseCarInsts[i].dispose();
@@ -1390,8 +1380,6 @@ export function createMonorailTrainPrototype(
   for (let i = 0; i < gangEndPosInsts.length; i++) gangEndPosInsts[i].dispose();
   for (let i = 0; i < gangEndNegInsts.length; i++) gangEndNegInsts[i].dispose();
   for (let i = 0; i < gangwayInsts.length; i++) gangwayInsts[i].dispose();
-  strapDropInst.dispose();
-  strapHandleInst.dispose();
   for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
 
   const carDoorLocalXs = MONO_DOOR_XS.flatMap((dx) => [dx - 0.33, dx + 0.33]);
@@ -1411,7 +1399,10 @@ export function createMonorailTrainPrototype(
     carDoorLocalXs,
     beamOriginLocalX: carHalfEnd + 1.12, // 6.30 relative to Car 2 center
     beamOriginY: MONO_BEAM_LOCAL_Y,
-    strapRailParts,
+    strapDropGeo,
+    strapHandleGeo,
+    strapDropMat: chromeMat,
+    strapHandleMat: chromeMat,
     strapPivotY: 3.30 + yOff,
   };
 }

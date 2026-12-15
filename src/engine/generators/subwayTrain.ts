@@ -75,6 +75,7 @@ export interface RideableTrainState {
   stationSpacing: number;
   doorOpen: number;
   speedNorm: number;
+  accelNorm: number;
   rollRad: number;
   lateralOffset: number;
   phaseSeed: number;
@@ -154,6 +155,15 @@ export const SUBWAY_CAR_OFFSETS = [
   1.5 * SUBWAY_CAR_PITCH,
 ];
 export const SUBWAY_DOOR_XS = [-3.05, 0, 3.05];
+export const SUBWAY_STRAP_XS = [-4.2, -2.5, -1.2, 1.2, 2.5, 4.2] as const;
+export const SUBWAY_STRAP_SIDES = [-1, 1] as const;
+const MAX_STRAP_SWING_ROLL_RAD = THREE.MathUtils.degToRad(17.0); // 0.2967 rad — stays clear of grab poles
+const MAX_STRAP_SWING_PITCH_RAD = THREE.MathUtils.degToRad(8.0);
+const STRAP_ROLL_INERTIAL_RAD = THREE.MathUtils.degToRad(8.5);
+const STRAP_SWAY_INERTIAL_RAD = THREE.MathUtils.degToRad(4.2);
+const STRAP_LAT_DIRECT_RAD = THREE.MathUtils.degToRad(2.2);
+const STRAP_FREE_FLUTTER_RAD = THREE.MathUtils.degToRad(2.2);
+const STRAP_LONG_ACCEL_RAD = THREE.MathUtils.degToRad(4.8);
 export const SUBWAY_TRACK_LOCAL_Z = 6.7;
 export const SUBWAY_SOUTH_TRACK_LOCAL_Z = 12.1;
 export const SUBWAY_TRAIN_FLOOR_WORLD_Y = -6.0;
@@ -260,18 +270,19 @@ const MONO_FWD_Z = -Math.SQRT1_2;
 const MONO_SIDE_X = Math.SQRT1_2;
 const MONO_SIDE_Z = Math.SQRT1_2;
 
-const _loopMotionScratch = { q: 0, speedNorm: 0 };
+const _loopMotionScratch = { q: 0, speedNorm: 0, accelNorm: 0 };
 
 function evalLoopMotion(
   profile: LoopSpeedProfile,
   t: number,
   maxSpeed: number,
   out = _loopMotionScratch
-): { q: number; speedNorm: number } {
+): { q: number; speedNorm: number; accelNorm: number } {
   const absT = Math.abs(t);
   const sSign = t >= 0 ? 1 : -1;
   let q: number;
   let v: number;
+  let accelNorm = 0;
 
   if (absT <= profile.tLoop) {
     q = t * profile.vLoop;
@@ -286,6 +297,7 @@ function evalLoopMotion(
       (profile.qGate +
         (profile.vLoop * u + (profile.vNormal - profile.vLoop) * rampInt) * profile.tRamp);
     v = profile.vLoop + (profile.vNormal - profile.vLoop) * rampVal;
+    accelNorm = sSign * 0.45 * Math.sin(Math.PI * u);
   } else if (absT <= profile.tLoop + profile.tRamp + profile.tCruise) {
     q =
       sSign *
@@ -298,13 +310,28 @@ function evalLoopMotion(
     const decel = profile.vNormal / profile.tStation;
     q = sSign * (profile.unionQ - 0.5 * decel * rem * rem);
     v = decel * rem;
+    if (sSign > 0) {
+      accelNorm = -THREE.MathUtils.smoothstep(profile.tStation - rem, 0, 0.45);
+    } else {
+      accelNorm =
+        THREE.MathUtils.smoothstep(rem, 0, 0.45) *
+        THREE.MathUtils.smoothstep(profile.tStation - rem, 0, 0.45);
+    }
   } else {
     q = sSign * profile.unionQ;
     v = 0;
+    if (t >= profile.moveHalf) {
+      const dtAfterStop = t - profile.moveHalf;
+      if (dtAfterStop < 0.58) {
+        const fade = THREE.MathUtils.smoothstep(0.58 - dtAfterStop, 0, 0.14);
+        accelNorm = -Math.cos(dtAfterStop * 7.5) * Math.exp(-dtAfterStop * 5.2) * fade;
+      }
+    }
   }
 
   out.q = q;
   out.speedNorm = v / maxSpeed;
+  out.accelNorm = accelNorm;
   return out;
 }
 
@@ -317,11 +344,18 @@ interface TrainDoorSet {
   doorZ: number;
 }
 
+interface CarStrapSet {
+  dropInst: THREE.InstancedMesh;
+  handleInst: THREE.InstancedMesh;
+  pivotY: number;
+  atRest: boolean;
+}
+
 interface TrainPoolSlot {
   group: THREE.Group;
   cars: THREE.Group[];
   carDoors: TrainDoorSet[];
-  carStrapPivots: Array<[THREE.Group, THREE.Group]>;
+  carStraps: CarStrapSet[];
   lastDoorOpen: number;
   lastPlatformOnPlusZ: boolean;
   beamOriginLocalX: number;
@@ -332,7 +366,7 @@ interface ArticulatedSubwayPoolSlot {
   group: THREE.Group;
   cars: THREE.Group[];
   carDoors: TrainDoorSet[];
-  carStrapPivots: Array<[THREE.Group, THREE.Group]>;
+  carStraps: CarStrapSet[];
   bogies: THREE.Group[];
   gangways: THREE.Group[];
   lastDoorOpen: number;
@@ -344,7 +378,7 @@ interface MonorailPoolSlot {
   group: THREE.Group;
   cars: THREE.Group[];
   carDoors: TrainDoorSet[];
-  carStrapPivots: Array<[THREE.Group, THREE.Group]>;
+  carStraps: CarStrapSet[];
   bogies: THREE.Group[];
   gangways: THREE.Group[];
   lastDoorOpen: number;
@@ -559,6 +593,30 @@ function evalDoorWithBounce(
   if (u < closeBounceEnd) {
     const b = (u - closeEnd) / closeBounceDur;
     return 0.105 * Math.abs(Math.sin(b * Math.PI * 2.0)) * Math.exp(-b * 2.4) * (1 - b);
+  }
+  return 0;
+}
+
+function evalBrakeStopAccelNorm(
+  u: number,
+  stopU: number,
+  startU: number,
+  runDur: number
+): number {
+  if (u < stopU) {
+    return -THREE.MathUtils.smoothstep(u, 0, 0.03);
+  }
+  const dtAfterStop = (u - stopU) * runDur;
+  if (dtAfterStop < 0.58) {
+    const fade = THREE.MathUtils.smoothstep(0.58 - dtAfterStop, 0, 0.14);
+    return -Math.cos(dtAfterStop * 7.5) * Math.exp(-dtAfterStop * 5.2) * fade;
+  }
+  if (u > startU) {
+    const p = (u - startU) / (1 - startU);
+    return (
+      THREE.MathUtils.smoothstep(p, 0, 0.10) *
+      THREE.MathUtils.smoothstep(1 - p, 0, 0.08)
+    );
   }
   return 0;
 }
@@ -881,6 +939,133 @@ export function evalMonoCarRockAtLocalX(
   return evalMonoCarRock(elapsed, speedNorm, phaseSeed, brakeRollRad, 2);
 }
 
+const _strapSwingScratch = { rotX: 0, rotZ: 0 };
+
+function hashStrapRand(phaseSeed: number, carIdx: number, strapIdx: number, salt: number): number {
+  const s =
+    Math.sin(phaseSeed * 12.9898 + carIdx * 78.233 + strapIdx * 45.164 + salt * 37.719) *
+    43758.5453;
+  return s - Math.floor(s);
+}
+
+/**
+ * Evaluates physical damped-pendulum counter-sway (rotX) and longitudinal swing (rotZ)
+ * for an individual overhead strap hanger relative to its car's rail pivot.
+ */
+export function evalStrapHangerSwing(
+  elapsed: number,
+  speedNorm: number,
+  phaseSeed: number,
+  carIdx: number,
+  strapIdx: number,
+  localRoll: number,
+  localLat: number,
+  dirSign: 1 | -1,
+  brakeRollRad: number,
+  shudderAlong: number,
+  shudderPitchRad: number,
+  accelNorm: number,
+  centrifugalRotX: number,
+  rockScale = 1.0,
+  out: { rotX: number; rotZ: number } = _strapSwingScratch
+): { rotX: number; rotZ: number } {
+  if (
+    speedNorm <= 0.001 &&
+    Math.abs(localRoll) <= 1e-6 &&
+    Math.abs(localLat) <= 1e-6 &&
+    Math.abs(brakeRollRad) <= 1e-6 &&
+    Math.abs(accelNorm) <= 1e-4 &&
+    Math.abs(shudderAlong) <= 1e-6 &&
+    Math.abs(shudderPitchRad) <= 1e-6 &&
+    Math.abs(centrifugalRotX) <= 1e-6
+  ) {
+    out.rotX = 0;
+    out.rotZ = 0;
+    return out;
+  }
+
+  const amp =
+    speedNorm <= 0.001
+      ? 0
+      : Math.min(1, Math.pow(THREE.MathUtils.clamp(speedNorm, 0, 1), 0.75));
+  const baseSign = carIdx % 2 === 0 ? 1 : -1;
+  // Match exact per-car rocking frequencies/phases from evalSubwayCarRock
+  const rollFreq = 0.88 + hashCarRand(phaseSeed, carIdx, 1) * 0.26;
+  const rollPhaseOff = (hashCarRand(phaseSeed, carIdx, 2) - 0.5) * 1.35;
+  const rollHarm2Phase = hashCarRand(phaseSeed, carIdx, 3) * Math.PI * 2;
+  const rollAmpScale = 0.80 + hashCarRand(phaseSeed, carIdx, 4) * 0.34;
+  const swayFreq = 0.86 + hashCarRand(phaseSeed, carIdx, 5) * 0.28;
+  const swayPhaseOff = (hashCarRand(phaseSeed, carIdx, 6) - 0.5) * 1.45;
+  const swayHarm2Phase = hashCarRand(phaseSeed, carIdx, 7) * Math.PI * 2;
+  const swayAmpScale = 0.78 + hashCarRand(phaseSeed, carIdx, 8) * 0.36;
+  const brakeScale = 0.82 + hashCarRand(phaseSeed, carIdx, 9) * 0.34;
+
+  // Per-strap physical pendulum lag & liveliness variation (7°–16° phase lag)
+  const phaseLag = 0.12 + hashStrapRand(phaseSeed, carIdx, strapIdx, 1) * 0.16;
+  const strapAmpMul = 0.85 + hashStrapRand(phaseSeed, carIdx, strapIdx, 2) * 0.33;
+  const flutterPhase = hashStrapRand(phaseSeed, carIdx, strapIdx, 3) * Math.PI * 2;
+  const flutterFreq = 4.85 + hashStrapRand(phaseSeed, carIdx, strapIdx, 4) * 0.65;
+
+  // Phase-lagged driven pendulum response opposing the car's roll & lateral sway
+  const rollLagWave =
+    0.64 * Math.sin(elapsed * 2.15 * rollFreq + phaseSeed + rollPhaseOff - phaseLag) +
+    0.36 * Math.sin(elapsed * 3.65 * (2 - rollFreq) + rollHarm2Phase - phaseLag * 1.45);
+  const swayLagWave =
+    0.66 * Math.sin(elapsed * 1.65 * swayFreq + phaseSeed + 0.8 + swayPhaseOff - phaseLag * 0.85) +
+    0.34 * Math.sin(elapsed * 2.95 * (2 - swayFreq) + swayHarm2Phase - phaseLag * 1.25);
+
+  const counterSign = -dirSign * baseSign;
+  const rollInertial =
+    counterSign *
+    THREE.MathUtils.clamp(rollLagWave, -1, 1) *
+    amp *
+    rockScale *
+    rollAmpScale *
+    strapAmpMul *
+    STRAP_ROLL_INERTIAL_RAD;
+  const swayInertial =
+    counterSign *
+    THREE.MathUtils.clamp(swayLagWave, -1, 1) *
+    amp *
+    rockScale *
+    swayAmpScale *
+    strapAmpMul *
+    STRAP_SWAY_INERTIAL_RAD;
+  const latDirect =
+    -(localLat / MAX_TRAIN_ROCK_LATERAL_HALF) * STRAP_LAT_DIRECT_RAD * strapAmpMul;
+  const freeFlutter =
+    Math.sin(elapsed * flutterFreq + flutterPhase) *
+    amp *
+    rockScale *
+    strapAmpMul *
+    STRAP_FREE_FLUTTER_RAD;
+  const brakeKick =
+    counterSign * brakeRollRad * brakeScale * (3.8 + hashStrapRand(phaseSeed, carIdx, strapIdx, 5) * 1.4);
+
+  // -localRoll cancels car roll so rest is plumb with ground; inertial terms pivot visibly against car sway
+  out.rotX = THREE.MathUtils.clamp(
+    -localRoll + rollInertial + swayInertial + latDirect + freeFlutter + brakeKick + centrifugalRotX,
+    -MAX_STRAP_SWING_ROLL_RAD,
+    MAX_STRAP_SWING_ROLL_RAD
+  );
+
+  // Longitudinal swing: braking (accelNorm < 0) swings straps forward (+rotZ), accelerating swings backward (-rotZ)
+  const longFlutter =
+    Math.cos(elapsed * (flutterFreq * 0.92) + flutterPhase * 1.3) *
+    amp *
+    0.012 *
+    strapAmpMul;
+  out.rotZ = THREE.MathUtils.clamp(
+    -accelNorm * STRAP_LONG_ACCEL_RAD * strapAmpMul +
+      shudderPitchRad * 11.5 * strapAmpMul +
+      shudderAlong * 2.8 * strapAmpMul +
+      longFlutter,
+    -MAX_STRAP_SWING_PITCH_RAD,
+    MAX_STRAP_SWING_PITCH_RAD
+  );
+  return out;
+}
+
 export function getSubwayCarRockSign(localCarX: number): number {
   const halfBlend = 0.55;
   if (localCarX <= -SUBWAY_CAR_PITCH - halfBlend) return 1;
@@ -927,6 +1112,7 @@ function createEmptyTrainState(): RideableTrainState {
     stationSpacing: STATION_SPACING,
     doorOpen: 0,
     speedNorm: 0,
+    accelNorm: 0,
     rollRad: 0,
     lateralOffset: 0,
     phaseSeed: 0,
@@ -955,6 +1141,7 @@ export function evalLocalTrainById(
   const g = Math.floor(tOrigin / LOCAL_RUN_DUR);
   const u = (tOrigin - g * LOCAL_RUN_DUR) / LOCAL_RUN_DUR;
   const { s, speedNorm, doorOpen } = evalLocalSAndSpeed(u);
+  const accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
   const phaseSeed = getTrainRockPhaseSeed('ew', lineZ, track, trainId);
   const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
   const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
@@ -975,6 +1162,7 @@ export function evalLocalTrainById(
   out.stationSpacing = STATION_SPACING;
   out.doorOpen = doorOpen;
   out.speedNorm = speedNorm;
+  out.accelNorm = accelNorm;
   out.rollRad = rock.rollRad;
   out.lateralOffset = rock.lateralOffset;
   out.phaseSeed = phaseSeed;
@@ -1047,6 +1235,7 @@ export function evalDiagTrainById(
   let q = 0;
   let speedNorm = 0;
   let doorOpen = 0;
+  let accelNorm = 0;
   let shudder = _shudderZeroScratch;
 
   if (t >= RED_LOOP_HALF_TIME) {
@@ -1058,6 +1247,7 @@ export function evalDiagTrainById(
     q = RED_UNION_Q + g * DIAG_STATION_SPACING + res.s;
     speedNorm = res.speedNorm;
     doorOpen = res.doorOpen;
+    accelNorm = evalBrakeStopAccelNorm(u, 0.34, 0.66, DIAG_RUN_DUR);
     shudder = evalTrainBrakeShudder(u, 0.34, DIAG_RUN_DUR, phaseSeed);
   } else if (t <= -RED_LOOP_HALF_TIME) {
     const tau = -RED_LOOP_HALF_TIME - t;
@@ -1069,11 +1259,13 @@ export function evalDiagTrainById(
     q = -RED_UNION_Q - g * DIAG_STATION_SPACING + res.s;
     speedNorm = res.speedNorm;
     doorOpen = res.doorOpen;
+    accelNorm = evalBrakeStopAccelNorm(uFwd, 0.34, 0.66, DIAG_RUN_DUR);
     shudder = evalTrainBrakeShudder(uFwd, 0.34, DIAG_RUN_DUR, phaseSeed);
   } else {
     const loopRes = evalLoopMotion(RED_LOOP_PROFILE, t, RED_MAX_SPEED);
     q = loopRes.q;
     speedNorm = loopRes.speedNorm;
+    accelNorm = loopRes.accelNorm;
     if (Math.abs(t) >= RED_LOOP_PROFILE.moveHalf) {
       const uDoor =
         t < 0
@@ -1106,6 +1298,7 @@ export function evalDiagTrainById(
   out.stationSpacing = DIAG_STATION_SPACING;
   out.doorOpen = doorOpen;
   out.speedNorm = speedNorm;
+  out.accelNorm = accelNorm;
   out.rollRad = rock.rollRad;
   out.lateralOffset = rock.lateralOffset;
   out.phaseSeed = phaseSeed;
@@ -1173,6 +1366,7 @@ export function evalMonoTrainById(
   let q = 0;
   let speedNorm = 0;
   let doorOpen = 0;
+  let accelNorm = 0;
   let shudder = _shudderZeroScratch;
 
   if (t >= MONO_LOOP_HALF_TIME) {
@@ -1184,6 +1378,7 @@ export function evalMonoTrainById(
     q = MONO_UNION_Q + g * MONO_STATION_SPACING + res.s;
     speedNorm = res.speedNorm;
     doorOpen = res.doorOpen;
+    accelNorm = evalBrakeStopAccelNorm(u, 0.34, 0.66, MONO_RUN_DUR);
     shudder = evalTrainBrakeShudder(u, 0.34, MONO_RUN_DUR, phaseSeed);
   } else if (t <= -MONO_LOOP_HALF_TIME) {
     const tau = -MONO_LOOP_HALF_TIME - t;
@@ -1195,11 +1390,13 @@ export function evalMonoTrainById(
     q = -MONO_UNION_Q - g * MONO_STATION_SPACING + res.s;
     speedNorm = res.speedNorm;
     doorOpen = res.doorOpen;
+    accelNorm = evalBrakeStopAccelNorm(uFwd, 0.34, 0.66, MONO_RUN_DUR);
     shudder = evalTrainBrakeShudder(uFwd, 0.34, MONO_RUN_DUR, phaseSeed);
   } else {
     const loopRes = evalLoopMotion(MONO_LOOP_PROFILE, t, MONO_MAX_SPEED);
     q = loopRes.q;
     speedNorm = loopRes.speedNorm;
+    accelNorm = loopRes.accelNorm;
     if (Math.abs(t) >= MONO_LOOP_PROFILE.moveHalf) {
       const uDoor =
         t < 0
@@ -1234,6 +1431,7 @@ export function evalMonoTrainById(
   out.stationSpacing = MONO_STATION_SPACING;
   out.doorOpen = doorOpen;
   out.speedNorm = speedNorm;
+  out.accelNorm = accelNorm;
   out.rollRad = rock.rollRad * 0.68;
   out.lateralOffset = 0;
   out.phaseSeed = phaseSeed;
@@ -1362,7 +1560,10 @@ export interface TrainPrototype {
   carTailParts: BakedTrainPart[];
   carMidParts: BakedTrainPart[];
   carLeadParts: BakedTrainPart[];
-  strapRailParts: BakedTrainPart[];
+  strapDropGeo: THREE.BufferGeometry;
+  strapHandleGeo: THREE.BufferGeometry;
+  strapDropMat: THREE.Material;
+  strapHandleMat: THREE.Material;
   strapPivotY: number;
   bogieSingleParts?: BakedTrainPart[];
   gangwaySingleParts?: BakedTrainPart[];
@@ -1533,8 +1734,11 @@ function createTrainPrototype(
   const poleGeo = tmpReg(new THREE.CylinderGeometry(0.025, 0.025, 2.62, 8));
   const strapRailGeo = tmpReg(new THREE.CylinderGeometry(0.018, 0.018, carLen - 0.65, 8));
   strapRailGeo.rotateZ(Math.PI / 2);
-  const strapDropGeo = tmpReg(new THREE.CylinderGeometry(0.014, 0.014, 0.32, 6));
-  const strapHandleGeo = tmpReg(new THREE.TorusGeometry(0.055, 0.013, 6, 12));
+  const strapDropGeo = reg(new THREE.CylinderGeometry(0.014, 0.014, 0.32, 6));
+  strapDropGeo.translate(0, -0.16, 0);
+  const strapHandleGeo = reg(new THREE.TorusGeometry(0.055, 0.013, 6, 12));
+  strapHandleGeo.rotateY(Math.PI / 2);
+  strapHandleGeo.translate(0, -0.36, 0);
   const ceilingDomeGeo = tmpReg(new THREE.SphereGeometry(0.14, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55));
   ceilingDomeGeo.rotateX(Math.PI);
 
@@ -1627,8 +1831,6 @@ function createTrainPrototype(
   const benchMidBackInst = new THREE.InstancedMesh(benchMidBackGeo, trainWoodMat, carCount * 4);
   const poleInst = new THREE.InstancedMesh(poleGeo, trainBrassMat, carCount * 12);
   const strapRailInst = new THREE.InstancedMesh(strapRailGeo, trainBrassMat, carCount * 2);
-  const strapDropInst = new THREE.InstancedMesh(strapDropGeo, trainIronMat, 6);
-  const strapHandleInst = new THREE.InstancedMesh(strapHandleGeo, trainBrassMat, 6);
   const domeInst = new THREE.InstancedMesh(ceilingDomeGeo, trainRoofMat, carCount * 4);
 
   // End bulkheads & gangways
@@ -1675,7 +1877,6 @@ function createTrainPrototype(
   let benchMidIdx = 0;
   let poleIdx = 0;
   let strapRailIdx = 0;
-  let strapIdx = 0;
   let domeIdx = 0;
   let endCornerIdx = 0;
   let endHeaderIdx = 0;
@@ -2068,23 +2269,6 @@ function createTrainPrototype(
   const staticInsts = [...bodyStaticInsts, ...bogieInsts];
   const gangwayInsts = [gangFloorInst, gangWallInst, gangRoofInst];
 
-  // Single overhead rail's 6 dangling hand straps + brass loops in rail-pivot local space (origin at y=3.24, z=side*0.66)
-  for (const sx of [-4.2, -2.5, -1.2, 1.2, 2.5, 4.2]) {
-    _dummy.scale.set(1, 1, 1);
-    _dummy.rotation.set(0, 0, 0);
-    _dummy.position.set(sx, -0.16, 0);
-    _dummy.updateMatrix();
-    strapDropInst.setMatrixAt(strapIdx, _dummy.matrix);
-
-    _dummy.rotation.set(0, Math.PI / 2, 0);
-    _dummy.position.set(sx, -0.36, 0);
-    _dummy.updateMatrix();
-    strapHandleInst.setMatrixAt(strapIdx++, _dummy.matrix);
-  }
-  const strapRailParts = bakeStaticInstancedParts([strapDropInst, strapHandleInst], reg);
-  strapDropInst.dispose();
-  strapHandleInst.dispose();
-
   const evenStaticParts: BakedTrainPart[] = [];
   const oddStaticParts: BakedTrainPart[] = [];
   let gangwayStaticParts: BakedTrainPart[] = [];
@@ -2170,7 +2354,10 @@ function createTrainPrototype(
     carTailParts,
     carMidParts,
     carLeadParts,
-    strapRailParts,
+    strapDropGeo,
+    strapHandleGeo,
+    strapDropMat: trainIronMat,
+    strapHandleMat: trainBrassMat,
     strapPivotY: 3.24,
     bogieSingleParts,
     gangwaySingleParts,
@@ -2253,36 +2440,125 @@ function createTrainDoorSet(
   };
 }
 
-function attachCarStrapPivots(
+function createCarStrapSet(
   carGroup: THREE.Group,
-  strapRailParts: BakedTrainPart[],
-  strapPivotY: number
-): [THREE.Group, THREE.Group] {
-  const pivotL = new THREE.Group();
-  pivotL.position.set(0, strapPivotY, -0.66);
-  const pivotR = new THREE.Group();
-  pivotR.position.set(0, strapPivotY, 0.66);
-  for (let i = 0; i < strapRailParts.length; i++) {
-    const part = strapRailParts[i];
-    pivotL.add(new THREE.Mesh(part.geo, part.mat));
-    pivotR.add(new THREE.Mesh(part.geo, part.mat));
+  proto: {
+    strapDropGeo: THREE.BufferGeometry;
+    strapHandleGeo: THREE.BufferGeometry;
+    strapDropMat: THREE.Material;
+    strapHandleMat: THREE.Material;
+    strapPivotY: number;
   }
-  carGroup.add(pivotL, pivotR);
-  return [pivotL, pivotR];
+): CarStrapSet {
+  const count = SUBWAY_STRAP_SIDES.length * SUBWAY_STRAP_XS.length;
+  const dropInst = new THREE.InstancedMesh(proto.strapDropGeo, proto.strapDropMat, count);
+  const handleInst = new THREE.InstancedMesh(proto.strapHandleGeo, proto.strapHandleMat, count);
+  dropInst.frustumCulled = false;
+  handleInst.frustumCulled = false;
+
+  _dummy.scale.set(1, 1, 1);
+  _dummy.rotation.set(0, 0, 0);
+  let sIdx = 0;
+  for (let sideIdx = 0; sideIdx < SUBWAY_STRAP_SIDES.length; sideIdx++) {
+    const zPos = SUBWAY_STRAP_SIDES[sideIdx] * 0.66;
+    for (let xIdx = 0; xIdx < SUBWAY_STRAP_XS.length; xIdx++) {
+      _dummy.position.set(SUBWAY_STRAP_XS[xIdx], proto.strapPivotY, zPos);
+      _dummy.updateMatrix();
+      dropInst.setMatrixAt(sIdx, _dummy.matrix);
+      handleInst.setMatrixAt(sIdx, _dummy.matrix);
+      sIdx++;
+    }
+  }
+  dropInst.instanceMatrix.needsUpdate = true;
+  handleInst.instanceMatrix.needsUpdate = true;
+  carGroup.add(dropInst, handleInst);
+
+  return {
+    dropInst,
+    handleInst,
+    pivotY: proto.strapPivotY,
+    atRest: true,
+  };
+}
+
+function updateCarStrapSet(
+  straps: CarStrapSet,
+  elapsed: number,
+  speedNorm: number,
+  phaseSeed: number,
+  carIdx: number,
+  localRoll: number,
+  localLat: number,
+  dirSign: 1 | -1,
+  brakeRollRad: number,
+  shudderAlong: number,
+  shudderPitchRad: number,
+  accelNorm: number,
+  centrifugalRotX: number,
+  rockScale = 1.0
+): void {
+  const isAtRest =
+    speedNorm <= 0.001 &&
+    Math.abs(localRoll) <= 1e-6 &&
+    Math.abs(localLat) <= 1e-6 &&
+    Math.abs(brakeRollRad) <= 1e-6 &&
+    Math.abs(accelNorm) <= 1e-4 &&
+    Math.abs(shudderAlong) <= 1e-6 &&
+    Math.abs(shudderPitchRad) <= 1e-6 &&
+    Math.abs(centrifugalRotX) <= 1e-6;
+  if (isAtRest && straps.atRest) return;
+
+  _dummy.scale.set(1, 1, 1);
+  let sIdx = 0;
+  for (let sideIdx = 0; sideIdx < SUBWAY_STRAP_SIDES.length; sideIdx++) {
+    const zPos = SUBWAY_STRAP_SIDES[sideIdx] * 0.66;
+    for (let xIdx = 0; xIdx < SUBWAY_STRAP_XS.length; xIdx++) {
+      if (isAtRest) {
+        _dummy.rotation.set(0, 0, 0);
+      } else {
+        const swing = evalStrapHangerSwing(
+          elapsed,
+          speedNorm,
+          phaseSeed,
+          carIdx,
+          sIdx,
+          localRoll,
+          localLat,
+          dirSign,
+          brakeRollRad,
+          shudderAlong,
+          shudderPitchRad,
+          accelNorm,
+          centrifugalRotX,
+          rockScale,
+          _strapSwingScratch
+        );
+        _dummy.rotation.set(swing.rotX, 0, swing.rotZ);
+      }
+      _dummy.position.set(SUBWAY_STRAP_XS[xIdx], straps.pivotY, zPos);
+      _dummy.updateMatrix();
+      straps.dropInst.setMatrixAt(sIdx, _dummy.matrix);
+      straps.handleInst.setMatrixAt(sIdx, _dummy.matrix);
+      sIdx++;
+    }
+  }
+  straps.dropInst.instanceMatrix.needsUpdate = true;
+  straps.handleInst.instanceMatrix.needsUpdate = true;
+  straps.atRest = isAtRest;
 }
 
 function instantiateTrainSlot(proto: TrainPrototype): {
   train: THREE.Group;
   cars: THREE.Group[];
   carDoors: TrainDoorSet[];
-  carStrapPivots: Array<[THREE.Group, THREE.Group]>;
+  carStraps: CarStrapSet[];
   beamOriginLocalX: number;
   beamOriginY: number;
 } {
   const train = new THREE.Group();
   const cars: THREE.Group[] = [];
   const carDoors: TrainDoorSet[] = [];
-  const carStrapPivots: Array<[THREE.Group, THREE.Group]> = [];
+  const carStraps: CarStrapSet[] = [];
 
   for (let i = 0; i < proto.gangwayStaticParts.length; i++) {
     const part = proto.gangwayStaticParts[i];
@@ -2311,7 +2587,7 @@ function instantiateTrainSlot(proto: TrainPrototype): {
       carGroup.add(new THREE.Mesh(part.geo, part.mat));
     }
     carDoors.push(createTrainDoorSet(proto, proto.carDoorLocalXs, carGroup, 1.48));
-    carStrapPivots.push(attachCarStrapPivots(carGroup, proto.strapRailParts, proto.strapPivotY));
+    carStraps.push(createCarStrapSet(carGroup, proto));
     if (c === 3) {
       const beam = new THREE.Mesh(proto.beamGeo, proto.beamMat);
       beam.position.set(beamOriginLocalX, beamOriginY, 0);
@@ -2325,7 +2601,7 @@ function instantiateTrainSlot(proto: TrainPrototype): {
     train,
     cars,
     carDoors,
-    carStrapPivots,
+    carStraps,
     beamOriginLocalX,
     beamOriginY,
   };
@@ -2335,7 +2611,7 @@ function instantiateArticulatedSubwaySlot(proto: TrainPrototype): ArticulatedSub
   const group = new THREE.Group();
   const cars: THREE.Group[] = [];
   const carDoors: TrainDoorSet[] = [];
-  const carStrapPivots: Array<[THREE.Group, THREE.Group]> = [];
+  const carStraps: CarStrapSet[] = [];
   const bogies: THREE.Group[] = [];
   const gangways: THREE.Group[] = [];
   const doorLocalXs = proto.carDoorLocalXs;
@@ -2357,7 +2633,7 @@ function instantiateArticulatedSubwaySlot(proto: TrainPrototype): ArticulatedSub
       carGroup.add(new THREE.Mesh(part.geo, part.mat));
     }
     carDoors.push(createTrainDoorSet(proto, doorLocalXs, carGroup, 1.48));
-    carStrapPivots.push(attachCarStrapPivots(carGroup, proto.strapRailParts, proto.strapPivotY));
+    carStraps.push(createCarStrapSet(carGroup, proto));
     if (c === 3) {
       const beam = new THREE.Mesh(proto.beamGeo, proto.beamMat);
       beam.position.set(beamOriginLocalX, beamOriginY, 0);
@@ -2395,7 +2671,7 @@ function instantiateArticulatedSubwaySlot(proto: TrainPrototype): ArticulatedSub
     group,
     cars,
     carDoors,
-    carStrapPivots,
+    carStraps,
     bogies,
     gangways,
     lastDoorOpen: -1,
@@ -2408,7 +2684,7 @@ function instantiateMonorailSlot(proto: MonorailTrainPrototype): MonorailPoolSlo
   const group = new THREE.Group();
   const cars: THREE.Group[] = [];
   const carDoors: TrainDoorSet[] = [];
-  const carStrapPivots: Array<[THREE.Group, THREE.Group]> = [];
+  const carStraps: CarStrapSet[] = [];
   const bogies: THREE.Group[] = [];
   const gangways: THREE.Group[] = [];
 
@@ -2421,7 +2697,7 @@ function instantiateMonorailSlot(proto: MonorailTrainPrototype): MonorailPoolSlo
       carGroup.add(new THREE.Mesh(part.geo, part.mat));
     }
     carDoors.push(createTrainDoorSet(proto, proto.carDoorLocalXs, carGroup, MONO_DOOR_Z));
-    carStrapPivots.push(attachCarStrapPivots(carGroup, proto.strapRailParts, proto.strapPivotY));
+    carStraps.push(createCarStrapSet(carGroup, proto));
     if (c === 2) {
       const beam = new THREE.Mesh(proto.beamGeo, proto.beamMat);
       beam.position.set(proto.beamOriginLocalX, proto.beamOriginY, 0);
@@ -2457,7 +2733,7 @@ function instantiateMonorailSlot(proto: MonorailTrainPrototype): MonorailPoolSlo
     group,
     cars,
     carDoors,
-    carStrapPivots,
+    carStraps,
     bogies,
     gangways,
     lastDoorOpen: -1,
@@ -2572,7 +2848,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
         group: built.train,
         cars: built.cars,
         carDoors: built.carDoors,
-        carStrapPivots: built.carStrapPivots,
+        carStraps: built.carStraps,
         lastDoorOpen: 0,
         lastPlatformOnPlusZ: false,
         beamOriginLocalX: built.beamOriginLocalX,
@@ -2900,6 +3176,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
 
         const u = cyclePos / LOCAL_RUN_DUR;
         const evalRes = evalLocalSAndSpeed(u);
+        const accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
         const phaseSeed = getTrainRockPhaseSeed('ew', st.worldZ, track as 0 | 1, trainId);
         const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
         const worldS = (evalRes.s + shudder.along) * dirSign;
@@ -2943,10 +3220,23 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
           const car = slot.cars[cIdx];
           car.position.set(SUBWAY_CAR_OFFSETS[cIdx], 0, localLat);
           car.rotation.set(localRoll, 0, 0);
-          // Keep strap hanger drops & brass loops perfectly vertical with the ground
-          const strapPivots = slot.carStrapPivots[cIdx];
-          strapPivots[0].rotation.x = -localRoll;
-          strapPivots[1].rotation.x = -localRoll;
+          // Pivot overhead strap hangers against car sway and longitudinal accel
+          updateCarStrapSet(
+            slot.carStraps[cIdx],
+            elapsed,
+            evalRes.speedNorm,
+            phaseSeed,
+            cIdx,
+            localRoll,
+            localLat,
+            dirSign,
+            shudder.rollRad,
+            shudder.along,
+            shudder.pitchRad,
+            accelNorm,
+            0,
+            1.0
+          );
         }
         // Open platform-facing doors: Track 0 faces north platform (-Z), Track 1 faces south platform (+Z)
         const platformOnPlusZ = isNorthTrack ? dirSign < 0 : dirSign > 0;
@@ -3053,10 +3343,29 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
             pose.carZ + localLat * pose.rightZ
           );
           car.rotation.set(localRoll, pose.yaw, 0);
-          // Keep strap hanger drops & brass loops perfectly vertical with the ground
-          const strapPivots = slot.carStrapPivots[cIdx];
-          strapPivots[0].rotation.x = -localRoll;
-          strapPivots[1].rotation.x = -localRoll;
+          // Pivot overhead strap hangers against car sway, loop centrifugal force, and longitudinal accel
+          const redSpeedMps = rState.speedNorm * RED_MAX_SPEED;
+          const redCentrifugalRotX = THREE.MathUtils.clamp(
+            (pose.curvature * redSpeedMps * redSpeedMps) / 9.81,
+            -0.14,
+            0.14
+          );
+          updateCarStrapSet(
+            slot.carStraps[cIdx],
+            elapsed,
+            rState.speedNorm,
+            rState.phaseSeed,
+            cIdx,
+            localRoll,
+            localLat,
+            1,
+            rState.brakeRollRad,
+            rState.shudderAlong,
+            rState.shudderPitchRad,
+            rState.accelNorm,
+            redCentrifugalRotX,
+            1.0
+          );
 
           const rearBogie = slot.bogies[cIdx * 2];
           rearBogie.position.set(pose.rearBogieX, floorBaseY, pose.rearBogieZ);
@@ -3179,10 +3488,23 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
           const totalCarRoll = carBank + localRoll;
           car.position.set(pose.carX, railY, pose.carZ);
           car.rotation.set(totalCarRoll, pose.yaw, 0);
-          // Keep strap hanger drops & chrome loops perfectly vertical with the ground
-          const strapPivots = slot.carStrapPivots[cIdx];
-          strapPivots[0].rotation.x = -totalCarRoll;
-          strapPivots[1].rotation.x = -totalCarRoll;
+          // Pivot overhead strap hangers against car roll, banking, and longitudinal accel
+          updateCarStrapSet(
+            slot.carStraps[cIdx],
+            elapsed,
+            mState.speedNorm,
+            mState.phaseSeed,
+            cIdx,
+            totalCarRoll,
+            0,
+            1,
+            mState.brakeRollRad,
+            mState.shudderAlong,
+            mState.shudderPitchRad,
+            mState.accelNorm,
+            0,
+            0.78
+          );
 
           const rearBogie = slot.bogies[cIdx * 2];
           rearBogie.position.set(pose.rearBogieX, railY, pose.rearBogieZ);
@@ -4374,6 +4696,24 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     appendShadowOccluders,
     appendDirectionalShadowOccluders,
     dispose: () => {
+      for (const s of pool) {
+        for (const cs of s.carStraps) {
+          cs.dropInst.dispose();
+          cs.handleInst.dispose();
+        }
+      }
+      for (const s of redPool) {
+        for (const cs of s.carStraps) {
+          cs.dropInst.dispose();
+          cs.handleInst.dispose();
+        }
+      }
+      for (const s of monoPool) {
+        for (const cs of s.carStraps) {
+          cs.dropInst.dispose();
+          cs.handleInst.dispose();
+        }
+      }
       sharedGeos.forEach((g) => g.dispose());
       sharedMats.forEach((m) => m.dispose());
       sharedTexs.forEach((t) => t.dispose());

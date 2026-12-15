@@ -519,6 +519,7 @@ export class ExplorationEngine {
     stationSpacing: 140,
     doorOpen: 0,
     speedNorm: 0,
+    accelNorm: 0,
     rollRad: 0,
     lateralOffset: 0,
     phaseSeed: 0,
