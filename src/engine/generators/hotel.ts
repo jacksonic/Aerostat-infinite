@@ -1943,7 +1943,7 @@ export function createHotelGenerator(
         rotY: -1.1 + rng() * 0.5,
         withLetter: false,
       },
-      { x: 2.2, z: 31.8, y: 0.0, rotY: 2.2 + rng() * 0.5, withLetter: rng() > 0.35 },
+      { x: 2.2, z: 26.2, y: 0.14, rotY: 2.2 + rng() * 0.5, withLetter: rng() > 0.35 },
       { x: -21.8, z: 11.5, y: 0.18, rotY: 1.4 + rng() * 0.6, withLetter: rng() > 0.45 },
     ];
     placeStreetCrowdAndLetters(

@@ -427,7 +427,7 @@ export function createDistrictGenerator(
       { x: -12.4, z: 22.6, y: 0.14, rotY: 0.35 + rng() * 0.8, withLetter: true },
       { x: 22.4, z: 7.5, y: 0.14, rotY: -1.5 + rng() * 0.6, withLetter: false },
       { x: -22.4, z: -8.5, y: 0.14, rotY: 1.9 + rng() * 0.6, withLetter: rng() > 0.45 },
-      { x: 6.5, z: -31.8, y: 0.0, rotY: -2.6 + rng() * 0.7, withLetter: rng() > 0.4 },
+      { x: 6.5, z: -26.4, y: 0.14, rotY: -2.6 + rng() * 0.7, withLetter: rng() > 0.4 },
     ];
     const filteredDistrictCrowd = hasSouthSubwayEntry
       ? districtCrowd.filter((spot) => {

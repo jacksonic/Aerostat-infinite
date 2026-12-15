@@ -1217,11 +1217,18 @@ export function createPlazaGenerator(
 
     const [crowdEdgeX, crowdEdgeZ] = toSurfaceXZ(4.6, 31.8);
     const crowdEdgeY = getPlazaSurfaceY(neighbors, crowdEdgeX, crowdEdgeZ);
+    const isCrowdEdgeMerged = crowdEdgeY >= 0.14;
     const plazaCrowd = [
       { x: -12.8, z: -13.4, y: 0.14, rotY: 0.7 + rng() * 0.7, withLetter: true },
       { x: 11.6, z: 14.2, y: 0.14, rotY: -0.9 + rng() * 0.6, withLetter: false },
       { x: -18.8, z: 1.4, y: 0.14, rotY: 2.1 + rng() * 0.6, withLetter: rng() > 0.4 },
-      { x: 4.6, z: 31.8, y: crowdEdgeY, rotY: 1.6 + rng() * 0.7, withLetter: true },
+      {
+        x: 4.6,
+        z: isCrowdEdgeMerged ? 31.8 : 26.2,
+        y: isCrowdEdgeMerged ? crowdEdgeY : 0.14,
+        rotY: 1.6 + rng() * 0.7,
+        withLetter: true,
+      },
       ...(isSunken
         ? [
             { x: -3.8, z: -3.6, y: SUNKEN_FLOOR_Y, rotY: 0.8 + rng() * 0.5, withLetter: false },

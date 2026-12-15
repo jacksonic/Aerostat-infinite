@@ -706,9 +706,9 @@ export function createUnionStationGenerator(
     placeStreetCrowdAndLetters(
       surfaceGroup,
       [
-        { x: -8.2, z: -28.0, y: 0.14, rotY: 2.95, withLetter: true },
-        { x: 8.2, z: -28.2, y: 0.14, rotY: 3.35, withLetter: false },
-        { x: -28.4, z: 9.2, y: 0.28, rotY: 1.45, withLetter: rng() > 0.5 },
+        { x: -8.2, z: -26.8, y: 0.14, rotY: 2.95, withLetter: true },
+        { x: 8.2, z: -26.8, y: 0.14, rotY: 3.35, withLetter: false },
+        { x: -27.4, z: 9.2, y: 0.28, rotY: 1.45, withLetter: rng() > 0.5 },
       ],
       bx,
       bz,
