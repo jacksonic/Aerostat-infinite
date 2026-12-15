@@ -1103,7 +1103,7 @@ export function createYellowMonorailGenerator(
         rec.lightAnchors.push({
           worldPos: new THREE.Vector3(wx, MONO_FLOOR_Y + 3.5, wz),
           color: 0xffd584,
-          baseIntensity: 18,
+          baseIntensity: 6.12,
           distance: 22,
           decay: 1.5,
           phase: rng() * Math.PI * 2,
@@ -1742,7 +1742,7 @@ export function createYellowMonorailGenerator(
           sinOuter: Math.sin(outerAng),
           range: 22,
           color: 0xffd584,
-          intensity: 1.25,
+          intensity: 0.425,
           isUnderground: false,
           includeDynamicMonorail: true,
         };

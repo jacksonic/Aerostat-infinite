@@ -38,6 +38,8 @@ export interface FlagshipRideState {
   deltaYaw: number;
 }
 
+export type ZeppelinRelocationPhase = 'idle' | 'fading_out' | 'fading_in';
+
 export interface ZeppelinFleet {
   group: THREE.Group;
   actors: ZeppelinActor[];
@@ -54,6 +56,13 @@ export interface ZeppelinFleet {
     openAirFactor?: number
   ) => { nearestDistance: number; pan: number; elevationFactor: number };
   setRenderEnabled: (enabled: boolean) => void;
+  getRelocationState: () => {
+    phase: ZeppelinRelocationPhase;
+    opacity: number;
+    timer: number;
+    anchorX: number;
+    anchorZ: number;
+  };
   getSearchlights: (out: ConeLightData[]) => void;
   getAirshipLights: (out: ConeLightData[]) => void;
   appendGondolaShadowOccluders: DynamicTrainOccluderAppender;
@@ -2772,6 +2781,106 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     };
   });
 
+  const ownedMatSet = new Set<THREE.Material>(sharedMats);
+  const clonedGlobalMats = new Map<THREE.Material, THREE.Material>();
+  const fleetUniqueMats = new Set<THREE.Material>();
+  const ensureOwnedMat = (mat: THREE.Material): THREE.Material => {
+    if (ownedMatSet.has(mat)) {
+      fleetUniqueMats.add(mat);
+      return mat;
+    }
+    let cloned = clonedGlobalMats.get(mat);
+    if (!cloned) {
+      cloned = mat.clone();
+      clonedGlobalMats.set(mat, cloned);
+      ownedMatSet.add(cloned);
+      sharedMats.push(cloned);
+    }
+    fleetUniqueMats.add(cloned);
+    return cloned;
+  };
+  fleetGroup.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map(ensureOwnedMat);
+    } else {
+      mesh.material = ensureOwnedMat(mesh.material);
+    }
+  });
+  for (let i = 0; i < actors.length; i++) {
+    actors[i].group.userData.fleetOpacity = 1.0;
+  }
+
+  type FleetFadeEntry =
+    | {
+        kind: 'shaderOpacity';
+        mat: THREE.ShaderMaterial;
+        baseOpacity: number;
+      }
+    | {
+        kind: 'standard';
+        mat: THREE.Material;
+        baseOpacity: number;
+        baseTransparent: boolean;
+        baseEmissiveIntensity: number;
+      };
+  const fadeEntries: FleetFadeEntry[] = [];
+  fleetUniqueMats.forEach((mat) => {
+    if (
+      mat instanceof THREE.ShaderMaterial &&
+      mat.uniforms &&
+      'uOpacity' in mat.uniforms
+    ) {
+      fadeEntries.push({
+        kind: 'shaderOpacity',
+        mat,
+        baseOpacity: Number(mat.uniforms.uOpacity.value) || 0.14,
+      });
+    } else {
+      const hasEmissive =
+        'emissiveIntensity' in mat &&
+        typeof (mat as THREE.MeshStandardMaterial).emissiveIntensity === 'number';
+      fadeEntries.push({
+        kind: 'standard',
+        mat,
+        baseOpacity: mat.opacity,
+        baseTransparent: mat.transparent,
+        baseEmissiveIntensity: hasEmissive
+          ? (mat as THREE.MeshStandardMaterial).emissiveIntensity
+          : -1,
+      });
+    }
+  });
+
+  let lastAppliedOpacity = 1.0;
+  const applyFleetOpacity = (alpha: number): void => {
+    const clamped = THREE.MathUtils.clamp(alpha, 0, 1);
+    if (Math.abs(clamped - lastAppliedOpacity) <= 1e-4) return;
+    lastAppliedOpacity = clamped;
+    for (let i = 0; i < actors.length; i++) {
+      actors[i].group.userData.fleetOpacity = clamped;
+    }
+    for (let i = 0; i < fadeEntries.length; i++) {
+      const entry = fadeEntries[i];
+      if (entry.kind === 'shaderOpacity') {
+        entry.mat.uniforms.uOpacity.value = entry.baseOpacity * clamped;
+      } else {
+        entry.mat.opacity = entry.baseOpacity * clamped;
+        const nextTransparent = entry.baseTransparent || clamped < 0.999;
+        if (entry.mat.transparent !== nextTransparent) {
+          entry.mat.transparent = nextTransparent;
+          entry.mat.needsUpdate = true;
+        }
+        if (entry.baseEmissiveIntensity > 0) {
+          (entry.mat as THREE.MeshStandardMaterial).emissiveIntensity =
+            entry.baseEmissiveIntensity * clamped;
+        }
+      }
+    }
+  };
+
+  const baseSearchlightIntensities = actors.map((a) => (a.isFlagship ? 3.2 : 2.35));
   const searchlightPool: ConeLightData[] = actors.map((a, idx) => {
     const outerAng = a.isFlagship ? 0.235 : 0.185;
     const innerAng = a.isFlagship ? 0.105 : 0.075;
@@ -2784,7 +2893,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       sinOuter: Math.sin(outerAng),
       range: a.isFlagship ? 112 : 165,
       color: 0xffe2a8,
-      intensity: a.isFlagship ? 3.2 : 2.35,
+      intensity: baseSearchlightIntensities[idx],
       isUnderground: false,
     };
   });
@@ -2831,6 +2940,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       intensity: 0.26,
     },
   ];
+  const baseGondolaLightIntensities = gondolaLightConfigs.map((cfg) => cfg.intensity);
   const gondolaLightPool: ConeLightData[] = gondolaLightConfigs.map((cfg) => ({
     id: cfg.id,
     origin: new THREE.Vector3(),
@@ -2845,9 +2955,25 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     isAirshipLight: true,
   }));
 
+  const FLEET_FADE_OUT_DUR = 5.0;
+  const FLEET_FADE_IN_DUR = 5.0;
+  const FLEET_DRIFT_MAX_SPEED = 4.5;
+  const FLEET_CATCHUP_ANCHOR_DIST = 175;
+  const FLEET_CATCHUP_FLAGSHIP_DIST = 210;
+  const FLEET_FAST_PLAYER_SPEED = 10.5;
+  const FLEET_FAST_CATCHUP_DIST = 135;
+
   let fleetInitialized = false;
   let fleetAnchorX = 0;
   let fleetAnchorZ = 0;
+  let relocPhase: ZeppelinRelocationPhase = 'idle';
+  let relocTimer = 0;
+  let fleetOpacity = 1.0;
+  let prevPlayerX = 0;
+  let prevPlayerZ = 0;
+  let playerSpeedXZ = 0;
+  let playerMoveDirX = 0;
+  let playerMoveDirZ = 1;
 
   let lowSquareInit = false;
   let lowKinematicsInit = false;
@@ -2897,6 +3023,118 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   let lastFlagshipLocalY = -11.0;
   let renderEnabled = true;
 
+  const pickPlazaNear = (
+    tx: number,
+    tz: number,
+    openPlazas: Array<{ x: number; z: number }>,
+    maxDist = 110
+  ): { x: number; z: number } => {
+    let bestX = tx;
+    let bestZ = tz;
+    let bestDist = maxDist;
+    for (let p = 0; p < openPlazas.length; p++) {
+      const d = Math.hypot(openPlazas[p].x - tx, openPlazas[p].z - tz);
+      if (d < bestDist) {
+        bestDist = d;
+        bestX = openPlazas[p].x;
+        bestZ = openPlazas[p].z;
+      }
+    }
+    return { x: bestX, z: bestZ };
+  };
+
+  const snapFlagshipToTarget = (elapsed: number, skyObstacles: CollisionBox[]): void => {
+    const a0 = actors[0];
+    if (!a0) return;
+    const theta = a0.phase + elapsed * a0.angularSpeed;
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    const sin2T = Math.sin(theta * 2.0);
+    const cos2T = Math.cos(theta * 2.0);
+
+    const u = a0.radiusX * sinT;
+    const v = a0.radiusZ * sin2T;
+    const targetX = lowTargetSqX + (u - v) * Math.SQRT1_2;
+    const targetZ = lowTargetSqZ + (u + v) * Math.SQRT1_2;
+
+    const du = a0.radiusX * cosT * a0.angularSpeed;
+    const dv = 2.0 * a0.radiusZ * cos2T * a0.angularSpeed;
+    const targetVx = (du - dv) * Math.SQRT1_2;
+    const targetVz = (du + dv) * Math.SQRT1_2;
+
+    const halfLen = 38 * a0.scaleFactor;
+    const hullClearRadius = 8.4 * a0.scaleFactor + 3.4;
+    const hullClearSq = hullClearRadius * hullClearRadius;
+    const gondolaDrop = 11.4 * a0.scaleFactor;
+    const vLen0 = Math.max(0.0001, Math.hypot(targetVx, targetVz));
+    const dirX = targetVx / vLen0;
+    const dirZ = targetVz / vLen0;
+
+    let maxNeededAlt = 0;
+    for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+      const b = skyObstacles[bIdx];
+      let hit = false;
+      for (let s = 0; s <= 5; s++) {
+        const offset = -halfLen + (s / 5) * (halfLen * 2.0 + 18.0);
+        const sx = targetX + dirX * offset;
+        const sz = targetZ + dirZ * offset;
+        const cxBox = sx < b.minX ? b.minX : sx > b.maxX ? b.maxX : sx;
+        const czBox = sz < b.minZ ? b.minZ : sz > b.maxZ ? b.maxZ : sz;
+        const dxBox = sx - cxBox;
+        const dzBox = sz - czBox;
+        if (dxBox * dxBox + dzBox * dzBox < hullClearSq) {
+          hit = true;
+          break;
+        }
+      }
+      if (hit) {
+        const needed = b.maxY + gondolaDrop + 7.0;
+        if (needed > maxNeededAlt) maxNeededAlt = needed;
+      }
+    }
+
+    lowKinematicsInit = true;
+    lowPosX = targetX;
+    lowPosZ = targetZ;
+    lowPosY = Math.max(a0.altitude, maxNeededAlt) + Math.sin(elapsed * 0.25 + a0.bobPhase) * 1.1;
+    lowVelX = targetVx;
+    lowVelZ = targetVz;
+    lowVelY = 0;
+    lowAccX = 0;
+    lowAccZ = 0;
+    lowAccY = 0;
+    lowFwdX = dirX;
+    lowFwdZ = dirZ;
+    lowYaw = Math.atan2(lowFwdX, lowFwdZ);
+    prevLowYaw = lowYaw;
+    lowYawVel = 0;
+    lowYawAcc = 0;
+    lowRoll = 0;
+    lowRollVel = 0;
+    lowRollAcc = 0;
+  };
+
+  const relocateFleetToPlayerArea = (
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    openPlazas: Array<{ x: number; z: number }>,
+    skyObstacles: CollisionBox[]
+  ): void => {
+    let targetX = playerPos.x;
+    let targetZ = playerPos.z;
+    if (playerSpeedXZ >= 4.0 && playerSpeedXZ <= 40.0) {
+      const leadDist = Math.min(playerSpeedXZ * 2.5, 55);
+      targetX += playerMoveDirX * leadDist;
+      targetZ += playerMoveDirZ * leadDist;
+    }
+    fleetAnchorX = targetX;
+    fleetAnchorZ = targetZ;
+    const sq = pickPlazaNear(targetX, targetZ, openPlazas, 110);
+    lowTargetSqX = sq.x;
+    lowTargetSqZ = sq.z;
+    snapFlagshipToTarget(elapsed, skyObstacles);
+  };
+
   const setRenderEnabled = (enabled: boolean): void => {
     renderEnabled = enabled;
     fleetGroup.visible = enabled;
@@ -2927,56 +3165,125 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       renderEnabled = renderEnabledParam;
     }
     fleetGroup.visible = renderEnabled;
-    if (flagshipLayout) {
-      const showCabinDetail = renderEnabled && playerInsideFlagship && lastFlagshipLocalY < -4.0;
-      flagshipLayout.interiorDetailGroup.visible = showCabinDetail;
-      flagshipLayout.basicLoungeGroup.visible = renderEnabled && !showCabinDetail;
-      flagshipLayout.gondolaLamp.intensity = renderEnabled && !shadowVolumesOn ? 2.2 : 0;
-      flagshipLayout.airbagUtilityLamp.intensity = renderEnabled && !shadowVolumesOn ? 1.0 : 0;
-    }
     let nearestDistance = Infinity;
     let nearestActor: ZeppelinActor | null = null;
     const hideAllSky =
       !playerInsideFlagship &&
       (openAirFactor !== undefined ? openAirFactor < 0.05 : playerPos.y < -2.2);
+    const fadeDt = Math.min(Math.max(delta, 0), 0.1);
     const dt = Math.min(Math.max(delta, 0.001), 0.05);
     prevLowYaw = lowYaw;
 
     if (!fleetInitialized) {
       fleetAnchorX = playerPos.x;
       fleetAnchorZ = playerPos.z;
+      prevPlayerX = playerPos.x;
+      prevPlayerZ = playerPos.z;
+      playerSpeedXZ = 0;
       fleetInitialized = true;
     } else {
-      fleetAnchorX = THREE.MathUtils.damp(fleetAnchorX, playerPos.x, 0.22, delta);
-      fleetAnchorZ = THREE.MathUtils.damp(fleetAnchorZ, playerPos.z, 0.22, delta);
+      const stepDx = playerPos.x - prevPlayerX;
+      const stepDz = playerPos.z - prevPlayerZ;
+      const stepDist = Math.hypot(stepDx, stepDz);
+      prevPlayerX = playerPos.x;
+      prevPlayerZ = playerPos.z;
+      if (stepDist > 40) {
+        playerSpeedXZ = 0;
+      } else {
+        const instSpeed = fadeDt > 1e-4 ? stepDist / fadeDt : 0;
+        playerSpeedXZ = THREE.MathUtils.damp(playerSpeedXZ, instSpeed, 6, fadeDt);
+        if (stepDist > 0.05) {
+          playerMoveDirX = stepDx / stepDist;
+          playerMoveDirZ = stepDz / stepDist;
+        }
+      }
     }
 
     if (!lowSquareInit) {
       lowSquareInit = true;
-      if (openPlazas.length > 0) {
-        let bestDist = Infinity;
-        for (let p = 0; p < openPlazas.length; p++) {
-          const d = Math.hypot(openPlazas[p].x - playerPos.x, openPlazas[p].z - playerPos.z);
-          if (d < bestDist) {
-            bestDist = d;
-            lowTargetSqX = openPlazas[p].x;
-            lowTargetSqZ = openPlazas[p].z;
+      const chosen = pickPlazaNear(playerPos.x, playerPos.z, openPlazas, Infinity);
+      lowTargetSqX = chosen.x;
+      lowTargetSqZ = chosen.z;
+    }
+
+    if (playerInsideFlagship) {
+      relocPhase = 'idle';
+      relocTimer = 0;
+      fleetOpacity = 1.0;
+    } else {
+      const anchorDist = Math.hypot(playerPos.x - fleetAnchorX, playerPos.z - fleetAnchorZ);
+      const flagshipDist = lowKinematicsInit
+        ? Math.hypot(playerPos.x - lowPosX, playerPos.z - lowPosZ)
+        : Math.hypot(playerPos.x - lowTargetSqX, playerPos.z - lowTargetSqZ);
+
+      const driftAnchorTowardPlayer = () => {
+        if (anchorDist <= 1e-4) return;
+        const rawStep = anchorDist * (1 - Math.exp(-0.22 * dt));
+        const maxStep = FLEET_DRIFT_MAX_SPEED * dt;
+        const frac = Math.min(rawStep, maxStep) / anchorDist;
+        fleetAnchorX += (playerPos.x - fleetAnchorX) * frac;
+        fleetAnchorZ += (playerPos.z - fleetAnchorZ) * frac;
+      };
+
+      const needsCatchup =
+        anchorDist > FLEET_CATCHUP_ANCHOR_DIST ||
+        flagshipDist > FLEET_CATCHUP_FLAGSHIP_DIST ||
+        (playerSpeedXZ > FLEET_FAST_PLAYER_SPEED &&
+          (anchorDist > FLEET_FAST_CATCHUP_DIST || flagshipDist > FLEET_FAST_CATCHUP_DIST));
+
+      if (relocPhase === 'idle') {
+        if (needsCatchup) {
+          relocPhase = 'fading_out';
+          relocTimer = 0;
+        } else {
+          driftAnchorTowardPlayer();
+          const distToCurrSq = Math.hypot(lowTargetSqX - playerPos.x, lowTargetSqZ - playerPos.z);
+          if (openPlazas.length > 0 && distToCurrSq > 105 && flagshipDist <= 140) {
+            const sq = pickPlazaNear(playerPos.x, playerPos.z, openPlazas, 110);
+            lowTargetSqX = sq.x;
+            lowTargetSqZ = sq.z;
+          }
+        }
+      } else if (relocPhase === 'fading_out') {
+        relocTimer += fadeDt;
+        if (relocTimer >= FLEET_FADE_OUT_DUR - 1e-5) {
+          fleetOpacity = 0;
+          relocateFleetToPlayerArea(elapsed, playerPos, openPlazas, skyObstacles);
+          relocPhase = 'fading_in';
+          relocTimer = 0;
+        } else {
+          fleetOpacity = THREE.MathUtils.clamp(1 - relocTimer / FLEET_FADE_OUT_DUR, 0, 1);
+        }
+      } else if (relocPhase === 'fading_in') {
+        driftAnchorTowardPlayer();
+        if (
+          anchorDist > FLEET_CATCHUP_ANCHOR_DIST ||
+          flagshipDist > FLEET_CATCHUP_FLAGSHIP_DIST
+        ) {
+          relocPhase = 'fading_out';
+          relocTimer = (1 - fleetOpacity) * FLEET_FADE_OUT_DUR;
+        } else {
+          relocTimer += fadeDt;
+          if (relocTimer >= FLEET_FADE_IN_DUR - 1e-5) {
+            fleetOpacity = 1.0;
+            relocPhase = 'idle';
+            relocTimer = 0;
+          } else {
+            fleetOpacity = THREE.MathUtils.clamp(relocTimer / FLEET_FADE_IN_DUR, 0, 1);
           }
         }
       }
-    } else if (openPlazas.length > 0 && !playerInsideFlagship) {
-      const distToCurrSq = Math.hypot(lowTargetSqX - playerPos.x, lowTargetSqZ - playerPos.z);
-      if (distToCurrSq > 105) {
-        let bestDist = Infinity;
-        for (let p = 0; p < openPlazas.length; p++) {
-          const d = Math.hypot(openPlazas[p].x - playerPos.x, openPlazas[p].z - playerPos.z);
-          if (d < bestDist) {
-            bestDist = d;
-            lowTargetSqX = openPlazas[p].x;
-            lowTargetSqZ = openPlazas[p].z;
-          }
-        }
-      }
+    }
+
+    applyFleetOpacity(fleetOpacity);
+
+    if (flagshipLayout) {
+      const showCabinDetail = renderEnabled && playerInsideFlagship && lastFlagshipLocalY < -4.0;
+      flagshipLayout.interiorDetailGroup.visible = showCabinDetail;
+      flagshipLayout.basicLoungeGroup.visible = renderEnabled && !showCabinDetail;
+      const lampFade = renderEnabled ? fleetOpacity : 0;
+      flagshipLayout.gondolaLamp.intensity = !shadowVolumesOn ? 2.2 * lampFade : 0;
+      flagshipLayout.airbagUtilityLamp.intensity = !shadowVolumesOn ? 1.0 * lampFade : 0;
     }
 
     for (let i = 0; i < actors.length; i++) {
@@ -3206,6 +3513,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       _zeppSphere.radius = 78 * a.scaleFactor;
       const visibleInView =
         renderEnabled &&
+        fleetOpacity > 0.001 &&
         ((i === 0 && playerInsideFlagship) ||
           (!hideAllSky && frustum.intersectsSphere(_zeppSphere)));
       a.group.visible = visibleInView;
@@ -3243,7 +3551,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       const dz = nearestActor.group.position.z - playerPos.z;
       const horiz = Math.max(1, Math.hypot(dx, dz));
       pan = THREE.MathUtils.clamp(dx / horiz, -1, 1);
-      elevationFactor = THREE.MathUtils.clamp(1 - nearestDistance / 320, 0, 1);
+      elevationFactor = THREE.MathUtils.clamp(1 - nearestDistance / 320, 0, 1) * fleetOpacity;
     }
 
     return { nearestDistance, pan, elevationFactor };
@@ -3251,7 +3559,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
 
   const getSearchlights = (out: ConeLightData[]): void => {
     out.length = 0;
-    if (!renderEnabled) return;
+    if (!renderEnabled || fleetOpacity <= 0.001) return;
     for (let i = 0; i < actors.length; i++) {
       const a = actors[i];
       if (!a.group.visible) continue;
@@ -3259,13 +3567,14 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       const sl = searchlightPool[i];
       sl.origin.set(m[12], m[13], m[14]);
       sl.direction.set(-m[4], -m[5], -m[6]).normalize();
+      sl.intensity = baseSearchlightIntensities[i] * fleetOpacity;
       out.push(sl);
     }
   };
 
   const getAirshipLights = (out: ConeLightData[]): void => {
     out.length = 0;
-    if (!renderEnabled) return;
+    if (!renderEnabled || fleetOpacity <= 0.001) return;
     const flagship = actors[0];
     if (!flagship || !flagship.group.visible) return;
     const mw = flagship.group.matrixWorld;
@@ -3275,6 +3584,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       l.origin.copy(cfg.localPos).applyMatrix4(mw);
       _localTemp.copy(cfg.localDir).transformDirection(mw).normalize();
       l.direction.copy(_localTemp);
+      l.intensity = baseGondolaLightIntensities[i] * fleetOpacity;
     }
     if (lastFlagshipLocalY > -7.8) {
       out.push(gondolaLightPool[3], gondolaLightPool[1], gondolaLightPool[2], gondolaLightPool[0]);
@@ -3505,6 +3815,13 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     actors,
     update,
     setRenderEnabled,
+    getRelocationState: () => ({
+      phase: relocPhase,
+      opacity: fleetOpacity,
+      timer: relocTimer,
+      anchorX: fleetAnchorX,
+      anchorZ: fleetAnchorZ,
+    }),
     getSearchlights,
     getAirshipLights,
     appendGondolaShadowOccluders,

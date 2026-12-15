@@ -1659,7 +1659,7 @@ export function createUnionStationGenerator(
         globe.position.set(lu, MONO_FLOOR_Y + 4.25, cv);
         monoPlatGroup.add(stem, globe);
         const [wxL, wzL] = [(lu + cv) * Math.SQRT1_2, (-lu + cv) * Math.SQRT1_2];
-        pushLightAnchor(lightAnchors, cx, cz, 0, wxL, MONO_FLOOR_Y + 3.9, wzL, 0xffd584, 18, 20, 1.45, rng() * Math.PI * 2, false, key).isMonorailLight = true;
+        pushLightAnchor(lightAnchors, cx, cz, 0, wxL, MONO_FLOOR_Y + 3.9, wzL, 0xffd584, 6.12, 20, 1.45, rng() * Math.PI * 2, false, key).isMonorailLight = true;
       }
       const pSignFaceMat = sgn < 0 ? yellowExpressSignMat : yellowArriveSignMat;
       const pSignMats: THREE.Material[] = [

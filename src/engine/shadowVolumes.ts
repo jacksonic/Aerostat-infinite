@@ -1627,7 +1627,8 @@ export class ShadowVolumeSystem {
     for (let i = 0; i < this.airshipMeshes.length; i++) {
       const mesh = this.airshipMeshes[i];
       const actorGroup = airshipGroups[i];
-      if (!actorGroup || !actorGroup.visible) {
+      const actorFade = (actorGroup?.userData?.fleetOpacity as number | undefined) ?? 1;
+      if (!actorGroup || !actorGroup.visible || actorFade < 0.25) {
         mesh.visible = false;
         continue;
       }
