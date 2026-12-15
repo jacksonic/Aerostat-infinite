@@ -25,6 +25,12 @@ export const STREETCAR_CAR_HALF_LEN = 8.28;
 export const STREETCAR_CAR_HALF_WIDTH = 1.512;
 export const STREETCAR_DOOR_FRONT_X = 5.52;
 export const STREETCAR_DOOR_CENTER_X = -0.06;
+export const STREETCAR_TURRET_X = -4.65;
+export const STREETCAR_TURRET_Y = 3.88;
+export const STREETCAR_POLE_HORIZ = 4.75;
+export const STREETCAR_POLE_DY = STREETCAR_WIRE_HEIGHT - STREETCAR_TURRET_Y;
+export const STREETCAR_POLE_LEN = Math.hypot(STREETCAR_POLE_HORIZ, STREETCAR_POLE_DY);
+export const STREETCAR_POLE_BASE_PITCH = Math.atan2(STREETCAR_POLE_DY, STREETCAR_POLE_HORIZ);
 export const STREETCAR_HEADWAY = 38.0;
 export const STREETCAR_DWELL_DUR = 7.5;
 export const STREETCAR_CRUISE_SPEED = 11.5;
@@ -154,6 +160,8 @@ export interface StreetcarEvalState {
   pitchRad: number;
   rollRad: number;
   poleYawOffset: number;
+  polePitchRad: number;
+  poleWireQ: number;
   doorOpen: number;
   speedMps: number;
   speedNorm: number;
@@ -1166,6 +1174,22 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     return out;
   }
 
+  const _poleBodyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const _poleBodyQuat = new THREE.Quaternion();
+  const _poleBodyQuatInv = new THREE.Quaternion();
+  const _turretWorld = new THREE.Vector3();
+  const _poleLocal = new THREE.Vector3();
+  const _wireSearchPt: StreetcarTrackPoint = {
+    x: 0,
+    y: 0,
+    z: 0,
+    tx: 0,
+    tz: 0,
+    curvature: 0,
+    segmentIdx: 0,
+  };
+  const POLE_LEN_SQ = STREETCAR_POLE_LEN * STREETCAR_POLE_LEN;
+
   function evalStreetcarById(
     route: StreetcarRouteData,
     carId: number,
@@ -1185,6 +1209,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       pitchRad: 0,
       rollRad: 0,
       poleYawOffset: 0,
+      polePitchRad: STREETCAR_POLE_BASE_PITCH,
+      poleWireQ: 0,
       doorOpen: 0,
       speedMps: 0,
       speedNorm: 0,
@@ -1289,20 +1315,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const chordHoriz = Math.max(1e-4, Math.hypot(chordX, chordZ));
     const fwdX = chordX / chordHoriz;
     const fwdZ = chordZ / chordHoriz;
+    const yaw = Math.atan2(-fwdZ, fwdX);
     const pitchRad = Math.atan2(out.frontBogie.y - out.rearBogie.y, chordHoriz);
-
-    const wirePt = evalTrackPoint(route, q - 6.24);
-    const turretX = cx - 1.92 * fwdX;
-    const turretZ = cz - 1.92 * fwdZ;
-    const wdx = wirePt.x - turretX;
-    const wdz = wirePt.z - turretZ;
-    const relX = wdx * fwdX + wdz * fwdZ;
-    const relZ = wdx * -fwdZ + wdz * fwdX;
-    const poleYawOffset = THREE.MathUtils.clamp(
-      Math.atan2(relZ, Math.max(0.5, -relX)),
-      -0.55,
-      0.55
-    );
 
     const speedNorm = THREE.MathUtils.clamp(speedMps / STREETCAR_CRUISE_SPEED, 0, 1.25);
     const sway =
@@ -1310,20 +1324,80 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         ? Math.sin(elapsed * 2.4 + phaseSeed) * 0.011 * Math.min(1, speedNorm)
         : 0;
 
+    const centerX = cx + fwdX * shudderAlong;
+    const centerY = cy + shudderY;
+    const centerZ = cz + fwdZ * shudderAlong;
+    const totalPitchRad = pitchRad + shudderPitchRad;
+    const totalRollRad = sway + shudderRollRad;
+
+    // Solve exact 3D turret-to-wire intersection along the track behind the car
+    _poleBodyEuler.set(totalRollRad, yaw, totalPitchRad, 'YXZ');
+    _poleBodyQuat.setFromEuler(_poleBodyEuler);
+    _poleBodyQuatInv.copy(_poleBodyQuat).invert();
+    _turretWorld.set(STREETCAR_TURRET_X, STREETCAR_TURRET_Y, 0).applyQuaternion(_poleBodyQuat);
+    _turretWorld.x += centerX;
+    _turretWorld.y += centerY;
+    _turretWorld.z += centerZ;
+
+    let loQ = Math.max(route.minQ, q - 12.5);
+    let hiQ = Math.max(route.minQ, q - STREETCAR_BOGIE_HALF_BASE);
+    evalTrackPoint(route, loQ, _wireSearchPt);
+    const distLoSq =
+      (_wireSearchPt.x - _turretWorld.x) ** 2 +
+      (_wireSearchPt.y + STREETCAR_WIRE_HEIGHT - _turretWorld.y) ** 2 +
+      (_wireSearchPt.z - _turretWorld.z) ** 2;
+
+    let poleYawOffset = 0;
+    let polePitchRad = STREETCAR_POLE_BASE_PITCH;
+    let poleWireQ = loQ;
+    if (distLoSq >= POLE_LEN_SQ && hiQ > loQ) {
+      for (let iter = 0; iter < 12; iter++) {
+        const midQ = (loQ + hiQ) * 0.5;
+        evalTrackPoint(route, midQ, _wireSearchPt);
+        const dSq =
+          (_wireSearchPt.x - _turretWorld.x) ** 2 +
+          (_wireSearchPt.y + STREETCAR_WIRE_HEIGHT - _turretWorld.y) ** 2 +
+          (_wireSearchPt.z - _turretWorld.z) ** 2;
+        if (dSq > POLE_LEN_SQ) {
+          loQ = midQ;
+        } else {
+          hiQ = midQ;
+        }
+      }
+      poleWireQ = (loQ + hiQ) * 0.5;
+      evalTrackPoint(route, poleWireQ, _wireSearchPt);
+      _poleLocal
+        .set(
+          _wireSearchPt.x - _turretWorld.x,
+          _wireSearchPt.y + STREETCAR_WIRE_HEIGHT - _turretWorld.y,
+          _wireSearchPt.z - _turretWorld.z
+        )
+        .applyQuaternion(_poleBodyQuatInv);
+      const horizLen = Math.max(0.25, Math.hypot(_poleLocal.x, _poleLocal.z));
+      poleYawOffset = THREE.MathUtils.clamp(
+        Math.atan2(_poleLocal.z, Math.max(0.25, -_poleLocal.x)),
+        -1.2,
+        1.2
+      );
+      polePitchRad = THREE.MathUtils.clamp(Math.atan2(_poleLocal.y, horizLen), 0.12, 0.95);
+    }
+
     out.routeIdx = route.routeIdx;
     out.carId = carId;
     out.q = q;
-    out.centerX = cx + fwdX * shudderAlong;
-    out.centerY = cy + shudderY;
-    out.centerZ = cz + fwdZ * shudderAlong;
+    out.centerX = centerX;
+    out.centerY = centerY;
+    out.centerZ = centerZ;
     out.fwdX = fwdX;
     out.fwdZ = fwdZ;
     out.sideX = -fwdZ;
     out.sideZ = fwdX;
-    out.yaw = Math.atan2(-fwdZ, fwdX);
-    out.pitchRad = pitchRad + shudderPitchRad;
-    out.rollRad = sway + shudderRollRad;
+    out.yaw = yaw;
+    out.pitchRad = totalPitchRad;
+    out.rollRad = totalRollRad;
     out.poleYawOffset = poleYawOffset;
+    out.polePitchRad = polePitchRad;
+    out.poleWireQ = poleWireQ;
     out.doorOpen = doorOpen;
     out.speedMps = speedMps;
     out.speedNorm = speedNorm;

@@ -17,8 +17,11 @@ import {
   STREETCAR_DOOR_FRONT_X,
   STREETCAR_FLOOR_OFFSET_Y,
   STREETCAR_HEADWAY,
+  STREETCAR_POLE_BASE_PITCH,
+  STREETCAR_POLE_LEN,
   STREETCAR_ROUTE_SPACING,
-  STREETCAR_WIRE_HEIGHT,
+  STREETCAR_TURRET_X,
+  STREETCAR_TURRET_Y,
   StreetcarEvalState,
   StreetcarNetwork,
   StreetcarRouteData,
@@ -96,6 +99,7 @@ interface StreetcarPoolSlot {
   group: THREE.Group;
   bodyPivot: THREE.Group;
   polePivot: THREE.Group;
+  tensionRope: THREE.Mesh;
   rearBogie: THREE.Group;
   frontBogie: THREE.Group;
   doorPairs: DoorPairSet[];
@@ -147,6 +151,7 @@ export function createStreetcarSystem(
   const amberLampMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffb833 }));
   const tailLightMat = regMat(new THREE.MeshBasicMaterial({ color: 0xff2b20 }));
   const wirePoleMat = mats.streetcarWire;
+  const ropeMat = regMat(new THREE.MeshLambertMaterial({ color: 0x9b8668 }));
   const glassMat = regMat(
     new THREE.MeshLambertMaterial({
       color: 0xdde9f4,
@@ -445,10 +450,10 @@ export function createStreetcarSystem(
     addCurvedArcBand(1.52, 1.56, 0.036, -0.22, 0.22, 6, -BODY_HALF_X, gy, 0, chromeMat, Math.PI);
   }
 
-  // Classic PCC Rear Trolley Rope Retriever Drum + brass spring cap + diagonal retriever cord
-  addBodyCyl(0.16, 0.16, 0.14, 12, -BODY_HALF_X - 1.50, 1.28, 0, darkIronMat, 0, 0, Math.PI / 2);
-  addBodyCyl(0.12, 0.12, 0.05, 12, -BODY_HALF_X - 1.575, 1.28, 0, brassMat, 0, 0, Math.PI / 2);
-  addBodyBox(0.025, 1.92, 0.025, -BODY_HALF_X - 1.40, 2.28, 0, darkIronMat, 0, 0, -0.15);
+  // Classic PCC Rear Trolley Rope Retriever Drum + brass spring cap + top rope-guide eyelet
+  addBodyCyl(0.16, 0.16, 0.16, 12, -BODY_HALF_X - 1.53, 1.28, 0, darkIronMat, 0, 0, Math.PI / 2);
+  addBodyCyl(0.12, 0.12, 0.05, 12, -BODY_HALF_X - 1.615, 1.28, 0, brassMat, 0, 0, Math.PI / 2);
+  addBodyCyl(0.032, 0.032, 0.06, 8, -BODY_HALF_X - 1.61, 1.43, 0, brassMat);
 
   // Flush-mounted twin chrome & ruby tail/brake lamps strictly ON the R=1.50 tail curve (theta = ±28 deg)
   for (const side of [-1, 1] as const) {
@@ -626,7 +631,7 @@ export function createStreetcarSystem(
   addBodyBox(11.50, 0.18, 1.50, -0.24, 3.70, 0, purpleMat);
   addSemiDisc(0.75, 0.168, 10, 5.49, 3.70, 0, purpleMat, 0);
   addSemiDisc(0.75, 0.168, 10, -5.97, 3.70, 0, purpleMat, Math.PI);
-  addBodyBox(2.60, 0.12, 0.86, -1.92, 3.83, 0, darkIronMat); // Trolley base mount pad
+  addBodyBox(2.20, 0.12, 0.86, STREETCAR_TURRET_X, 3.83, 0, darkIronMat); // Trolley base mount pad
 
   // -------------------------------------------------------------------------
   // 7. Scaled Walkable 1930s Interior (Purple-White Seats, Soffit, Lamps, Rear Bench, Cab)
@@ -746,15 +751,20 @@ export function createStreetcarSystem(
   const axleGeo = regGeo(new THREE.CylinderGeometry(0.065, 0.065, 1.80, 8));
   axleGeo.rotateX(Math.PI / 2);
 
-  // Trolley pole spanning diagonally from turret base (y=3.88) up to overhead wire y=5.85 (dy=+1.97)
-  const POLE_DX = -4.32;
-  const POLE_DY = STREETCAR_WIRE_HEIGHT - 3.88; // 1.97m
-  const poleLen = Math.hypot(POLE_DX, POLE_DY);
-  const poleGeo = regGeo(new THREE.CylinderGeometry(0.02, 0.036, poleLen, 6));
-  poleGeo.rotateZ(Math.atan2(-POLE_DX, POLE_DY));
+  // 2-DOF articulated trolley pole spanning from turret (STREETCAR_TURRET_X, 3.88) beyond rear of car to overhead wire
+  const poleGeo = regGeo(new THREE.CylinderGeometry(0.02, 0.036, STREETCAR_POLE_LEN, 6));
+  poleGeo.rotateZ(Math.PI / 2);
   const harpGeo = regGeo(new THREE.BoxGeometry(0.12, 0.09, 0.14));
   const trolleyWheelGeo = regGeo(new THREE.CylinderGeometry(0.062, 0.062, 0.045, 10));
   trolleyWheelGeo.rotateX(Math.PI / 2);
+  const poleBaseTurretGeo = regGeo(new THREE.CylinderGeometry(0.13, 0.16, 0.12, 8));
+  const ropeEyeGeo = regGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.04, 6));
+  const tensionRopeGeo = regGeo(new THREE.CylinderGeometry(0.013, 0.013, 1.0, 6));
+  const ROPE_SPOOL_X = -BODY_HALF_X - 1.61; // -8.39
+  const ROPE_SPOOL_Y = 1.44;
+  const ROPE_SPOOL_Z = 0;
+  const ROPE_POLE_OFFSET_X = -(STREETCAR_POLE_LEN - 0.14);
+  const ROPE_POLE_OFFSET_Y = -0.06;
 
   function buildBogieGroup(): THREE.Group {
     const bg = new THREE.Group();
@@ -863,15 +873,26 @@ export function createStreetcarSystem(
 
     const polePivot = new THREE.Group();
     polePivot.name = 'streetcar_trolley_pole';
-    polePivot.position.set(-1.92, 3.88, 0);
+    polePivot.position.set(STREETCAR_TURRET_X, STREETCAR_TURRET_Y, 0);
+    polePivot.rotation.order = 'YZX';
     const poleRod = new THREE.Mesh(poleGeo, wirePoleMat);
-    poleRod.position.set(POLE_DX * 0.5, POLE_DY * 0.5, 0);
+    poleRod.position.set(-STREETCAR_POLE_LEN * 0.5, 0, 0);
     const harp = new THREE.Mesh(harpGeo, brassMat);
-    harp.position.set(POLE_DX, POLE_DY - 0.04, 0);
+    harp.position.set(-STREETCAR_POLE_LEN + 0.06, -0.02, 0);
     const tWheel = new THREE.Mesh(trolleyWheelGeo, brassMat);
-    tWheel.position.set(POLE_DX, POLE_DY, 0);
-    polePivot.add(poleRod, harp, tWheel);
+    tWheel.name = 'streetcar_trolley_wheel';
+    tWheel.position.set(-STREETCAR_POLE_LEN, 0, 0);
+    const turretCap = new THREE.Mesh(poleBaseTurretGeo, darkIronMat);
+    turretCap.position.set(0, 0.02, 0);
+    const ropeEye = new THREE.Mesh(ropeEyeGeo, brassMat);
+    ropeEye.name = 'streetcar_pole_rope_eye';
+    ropeEye.position.set(ROPE_POLE_OFFSET_X, ROPE_POLE_OFFSET_Y, 0);
+    polePivot.add(poleRod, harp, tWheel, turretCap, ropeEye);
     bodyPivot.add(polePivot);
+
+    const tensionRope = new THREE.Mesh(tensionRopeGeo, ropeMat);
+    tensionRope.name = 'streetcar_trolley_rope';
+    bodyPivot.add(tensionRope);
 
     const rearBogie = buildBogieGroup();
     const frontBogie = buildBogieGroup();
@@ -884,6 +905,7 @@ export function createStreetcarSystem(
       group: g,
       bodyPivot,
       polePivot,
+      tensionRope,
       rearBogie,
       frontBogie,
       doorPairs,
@@ -944,6 +966,8 @@ export function createStreetcarSystem(
     pitchRad: 0,
     rollRad: 0,
     poleYawOffset: 0,
+    polePitchRad: STREETCAR_POLE_BASE_PITCH,
+    poleWireQ: 0,
     doorOpen: 0,
     speedMps: 0,
     speedNorm: 0,
@@ -960,6 +984,8 @@ export function createStreetcarSystem(
   const _sphereScratch = new THREE.Sphere();
   const _forwardVecScratch = new THREE.Vector3();
   const _rightVecScratch = new THREE.Vector3();
+  const _ropeDirScratch = new THREE.Vector3();
+  const _upAxis = new THREE.Vector3(0, 1, 0);
 
   interface CandidateCar {
     route: StreetcarRouteData;
@@ -1036,6 +1062,8 @@ export function createStreetcarSystem(
             pitchRad: 0,
             rollRad: 0,
             poleYawOffset: 0,
+            polePitchRad: STREETCAR_POLE_BASE_PITCH,
+            poleWireQ: 0,
             doorOpen: 0,
             speedMps: 0,
             speedNorm: 0,
@@ -1126,7 +1154,30 @@ export function createStreetcarSystem(
       slot.bodyPivot.position.set(st.centerX, st.centerY, st.centerZ);
       slot.bodyPivot.rotation.order = 'YXZ';
       slot.bodyPivot.rotation.set(st.rollRad, st.yaw, st.pitchRad);
-      slot.polePivot.rotation.y = st.poleYawOffset;
+      slot.polePivot.rotation.set(0, st.poleYawOffset, -st.polePitchRad);
+
+      // Keep tension rope taut from rear retriever spool eyelet to moving trolley pole tie-off eye
+      const cosP = Math.cos(st.polePitchRad);
+      const sinP = Math.sin(st.polePitchRad);
+      const cosY = Math.cos(st.poleYawOffset);
+      const sinY = Math.sin(st.poleYawOffset);
+      const px1 = ROPE_POLE_OFFSET_X * cosP + ROPE_POLE_OFFSET_Y * sinP;
+      const py1 = -ROPE_POLE_OFFSET_X * sinP + ROPE_POLE_OFFSET_Y * cosP;
+      const hx = STREETCAR_TURRET_X + px1 * cosY;
+      const hy = STREETCAR_TURRET_Y + py1;
+      const hz = -px1 * sinY;
+      const dxR = hx - ROPE_SPOOL_X;
+      const dyR = hy - ROPE_SPOOL_Y;
+      const dzR = hz - ROPE_SPOOL_Z;
+      const rLen = Math.max(0.05, Math.hypot(dxR, dyR, dzR));
+      slot.tensionRope.position.set(
+        (ROPE_SPOOL_X + hx) * 0.5,
+        (ROPE_SPOOL_Y + hy) * 0.5,
+        (ROPE_SPOOL_Z + hz) * 0.5
+      );
+      slot.tensionRope.scale.set(1, rLen, 1);
+      _ropeDirScratch.set(dxR / rLen, dyR / rLen, dzR / rLen);
+      slot.tensionRope.quaternion.setFromUnitVectors(_upAxis, _ropeDirScratch);
 
       slot.rearBogie.position.set(st.rearBogie.x, st.rearBogie.y, st.rearBogie.z);
       slot.rearBogie.rotation.y = Math.atan2(-st.rearBogie.tz, st.rearBogie.tx);

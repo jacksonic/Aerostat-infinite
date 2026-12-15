@@ -336,6 +336,8 @@ export class ExplorationEngine {
     pitchRad: 0,
     rollRad: 0,
     poleYawOffset: 0,
+    polePitchRad: 0,
+    poleWireQ: 0,
     doorOpen: 0,
     speedMps: 0,
     speedNorm: 0,
