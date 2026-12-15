@@ -38,6 +38,7 @@ import {
   MAIN_STAIR_TOP_Z,
   SubwayStationGenerator,
 } from './subwayStation';
+import { getStorefrontYardBay } from './truckYards';
 
 const STOREFRONT_SHOPS: ReadonlyArray<{ name: string; subtitle: string }> = [
   { name: 'H. Vance & Sons', subtitle: 'Clothiers · Tailors' },
@@ -610,10 +611,35 @@ export function createStorefrontGenerator(
       }
     }
 
-    // 6. Storefront Back Alley Roadway, 1920s Freight Trucks, Dockyard Crate Stacks, Oil Drums & Bollards
+    // 6. Storefront Back Alley Roadway, Active Delivery Truck Bay, 1920s Freight Trucks, Dockyard Crates, Oil Drums & Bollards
     const ALLEY_TOP_Y = 0.166;
     const hasAlleyArtifact = rng() > 0.48;
+    const drivingBay = getStorefrontYardBay(seed, bx, bz);
+    const alleyArtX = hasAlleyArtifact && drivingBay && drivingBay.mouthSign < 0 ? 15.5 : -15.5;
+    const overlapsDrivingBay = (lx: number, lz: number, padX = 0, padZ = 0): boolean => {
+      if (!drivingBay) return false;
+      return (
+        lx + padX > drivingBay.localClearMinX &&
+        lx - padX < drivingBay.localClearMaxX &&
+        lz + padZ > drivingBay.localClearMinZ &&
+        lz - padZ < drivingBay.localClearMaxZ
+      );
+    };
+
     pushBox(42.6, 0.036, 10.6, 0, ALLEY_TOP_Y - 0.018, 0, mats.asphalt, 12);
+    if (drivingBay) {
+      // Curb-cut apron bridging street mouth to alley slab (top 0.156, bottom 0.130 -> zero coplanars)
+      pushBox(
+        drivingBay.localApronW,
+        0.026,
+        drivingBay.localApronD,
+        drivingBay.localApronX,
+        0.143,
+        drivingBay.localApronZ,
+        mats.asphalt,
+        10
+      );
+    }
 
     const DEAD_WHEEL_MASKS: Array<[boolean, boolean, boolean, boolean]> = [
       [false, false, false, false],
@@ -650,8 +676,9 @@ export function createStorefrontGenerator(
       const tx = THREE.MathUtils.clamp(desiredX, -20.8 + halfSpanX, 20.8 - halfSpanX);
       const tz = THREE.MathUtils.clamp(desiredZ, -5.2 + halfSpanZ, 5.2 - halfSpanZ);
 
+      if (overlapsDrivingBay(tx, tz, halfSpanX + 0.55, halfSpanZ + 0.45)) return false;
       if (isNearMonoLeg(tx, tz, halfSpanX + 1.65, halfSpanZ + 1.65)) return false;
-      if (hasAlleyArtifact && Math.hypot(tx + 15.5, tz) < halfSpanX + 2.2) return false;
+      if (hasAlleyArtifact && Math.hypot(tx - alleyArtX, tz) < halfSpanX + 2.2) return false;
       for (let i = 0; i < plannedTrucks.length; i++) {
         const pt = plannedTrucks[i];
         if (
@@ -691,8 +718,9 @@ export function createStorefrontGenerator(
         if (
           Math.abs(sideX) <= 20.0 &&
           Math.abs(sideZ) <= 4.7 &&
+          !overlapsDrivingBay(sideX, sideZ, 0.9, 0.9) &&
           !isNearMonoLeg(sideX, sideZ, 1.8, 1.8) &&
-          (!hasAlleyArtifact || Math.hypot(sideX + 15.5, sideZ) > 2.2)
+          (!hasAlleyArtifact || Math.hypot(sideX - alleyArtX, sideZ) > 2.2)
         ) {
           pushBox(0.38, 0.2, 0.24, sideX, ALLEY_TOP_Y + 0.106, sideZ, mats.sootConcrete, 2, 0, rotY + 0.55);
           pushStaticBoxCaster(
@@ -719,26 +747,49 @@ export function createStorefrontGenerator(
     const truckHash = hashCoords(seed, bx, bz, 977);
     const eastFlankSide: -1 | 1 = (truckHash & 1) === 0 ? -1 : 1;
     const eastFacingSign: -1 | 1 = ((truckHash >>> 1) & 1) === 0 ? 1 : -1;
-    const eastX = 10.6 + ((truckHash >>> 2) % 50) * 0.1;
-    const eastRotY = eastFacingSign * Math.PI * 0.5 + (((truckHash >>> 8) % 21) - 10) * 0.014;
-    tryPlanTruck(eastX, eastFlankSide * 2.25, eastRotY, 0);
+    const yawJitter = (((truckHash >>> 8) % 21) - 10) * 0.014;
+    if (drivingBay) {
+      const nonBayDir = -drivingBay.mouthSign;
+      const primaryX = hasAlleyArtifact
+        ? nonBayDir * 9.8
+        : nonBayDir * (10.6 + ((truckHash >>> 2) % 45) * 0.1);
+      // Point toward the alley interior (opposite nonBayDir) so live headlamps always illuminate alley crates & walls
+      const inwardFacingSign = -nonBayDir;
+      const primaryRotY = inwardFacingSign * Math.PI * 0.5 + yawJitter;
+      tryPlanTruck(primaryX, eastFlankSide * 2.65, primaryRotY, 0);
+      if (((truckHash >>> 13) % 100) < 62) {
+        const westSide: -1 | 1 = (-eastFlankSide) as -1 | 1;
+        const westRotY =
+          inwardFacingSign * Math.PI * 0.5 + (((truckHash >>> 16) % 21) - 10) * 0.015;
+        if (!tryPlanTruck(nonBayDir * (10.2 + ((truckHash >>> 21) % 16) * 0.1), westSide * 2.65, westRotY, 1)) {
+          tryPlanTruck(nonBayDir * 1.4, westSide * 2.75, westRotY, 1);
+        }
+      }
+    } else {
+      const eastX = 10.6 + ((truckHash >>> 2) % 50) * 0.1;
+      const eastRotY = eastFacingSign * Math.PI * 0.5 + yawJitter;
+      tryPlanTruck(eastX, eastFlankSide * 2.25, eastRotY, 0);
 
-    // Optional 2nd alley truck on west/center flank (opposite Z side)
-    if (((truckHash >>> 13) % 100) < 62) {
-      const westSide: -1 | 1 = (-eastFlankSide) as -1 | 1;
-      const westFacing: -1 | 1 = ((truckHash >>> 14) & 1) === 0 ? 1 : -1;
-      const westRotY = westFacing * Math.PI * 0.5 + (((truckHash >>> 16) % 21) - 10) * 0.015;
-      if (!hasAlleyArtifact) {
-        const westX = -15.6 + ((truckHash >>> 21) % 36) * 0.12;
-        tryPlanTruck(westX, westSide * 2.25, westRotY, 1);
-      } else {
-        const midWestX = -10.2 + ((truckHash >>> 21) % 14) * 0.08;
-        tryPlanTruck(midWestX, westSide * 2.3, westRotY, 1);
+      // Optional 2nd alley truck on west/center flank (opposite Z side)
+      if (((truckHash >>> 13) % 100) < 62) {
+        const westSide: -1 | 1 = (-eastFlankSide) as -1 | 1;
+        const westFacing: -1 | 1 = ((truckHash >>> 14) & 1) === 0 ? 1 : -1;
+        const westRotY = westFacing * Math.PI * 0.5 + (((truckHash >>> 16) % 21) - 10) * 0.015;
+        if (!hasAlleyArtifact) {
+          const westX = -15.6 + ((truckHash >>> 21) % 36) * 0.12;
+          tryPlanTruck(westX, westSide * 2.25, westRotY, 1);
+        } else {
+          const midWestX = -10.2 + ((truckHash >>> 21) % 14) * 0.08;
+          tryPlanTruck(midWestX, westSide * 2.3, westRotY, 1);
+        }
       }
     }
 
     if (plannedTrucks.length === 0) {
-      tryPlanTruck(12.5, 2.25, -Math.PI * 0.5, 0);
+      const nonBayDir = drivingBay ? -drivingBay.mouthSign : 1;
+      if (!tryPlanTruck(nonBayDir * 10.2, 2.7, -Math.PI * 0.5, 0)) {
+        tryPlanTruck(nonBayDir * 12.5, -2.7, Math.PI * 0.5, 0);
+      }
     }
 
     // Haphazard Dockyard-Style Shipping Crate Stacks, Wooden Pallets, Oil Drums & Bollards
@@ -760,7 +811,7 @@ export function createStorefrontGenerator(
 
       if (hasSubway && jx > -1.0 && jz < 0) continue;
       if (isNearMonoLeg(jx, jz, 2.75, 2.55)) continue;
-      if (hasAlleyArtifact && Math.hypot(jx + 15.5, jz) < 3.2) continue;
+      if (hasAlleyArtifact && Math.hypot(jx - alleyArtX, jz) < 3.2) continue;
 
       const clearOfTrucks = plannedTrucks.every(
         (t) =>
@@ -868,8 +919,9 @@ export function createStorefrontGenerator(
         const isDrumSpotClear = (dx: number, dz: number): boolean =>
           Math.abs(dx) <= 19.8 &&
           Math.abs(dz) <= 4.8 &&
+          !overlapsDrivingBay(dx, dz, 0.85, 0.85) &&
           !isNearMonoLeg(dx, dz, 2.0, 2.0) &&
-          (!hasAlleyArtifact || Math.hypot(dx + 15.5, dz) > 2.4) &&
+          (!hasAlleyArtifact || Math.hypot(dx - alleyArtX, dz) > 2.4) &&
           baseCrates.every((c) => Math.hypot(dx - c.x, dz - c.z) >= 1.1) &&
           plannedTrucks.every(
             (t) => Math.abs(dx - t.tx) >= t.halfSpanX + 1.1 || Math.abs(dz - t.tz) >= t.halfSpanZ + 1.1
@@ -900,6 +952,7 @@ export function createStorefrontGenerator(
       [20.5, 4.85],
     ] as const) {
       if (hasSubway && bxB > -1 && bzB < 0) continue;
+      if (overlapsDrivingBay(bxB, bzB, 0.45, 0.45)) continue;
       if (isNearMonoLeg(bxB, bzB, 1.8, 1.8)) continue;
       if (
         plannedTrucks.some(
@@ -1055,7 +1108,7 @@ export function createStorefrontGenerator(
 
     // Place optional alley artifact far from central u=0 monorail bent (seated cleanly on alley roadway slab)
     if (hasAlleyArtifact) {
-      const artifactPosX = -15.5;
+      const artifactPosX = alleyArtX;
       const artIndex = hashCoords(seed, bx, bz, 61) % HISTORICAL_ARTIFACTS.length;
       const template = HISTORICAL_ARTIFACTS[artIndex];
       const [wax, waz] = localToWorldXZ(artifactPosX, 0, cx, cz, rotSteps);

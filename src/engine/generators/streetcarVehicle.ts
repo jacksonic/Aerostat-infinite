@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ConeLightData, StaticOccluderRecord } from '../../types/world';
+import { ConeLightData, StaticOccluderRecord, TrafficVehicleObstacle } from '../../types/world';
 import { MaterialLibrary } from '../materials';
 import {
   DynamicTrainDirectionalOccluderAppender,
@@ -72,6 +72,7 @@ export interface StreetcarSystem {
     elapsed: number,
     out?: StreetcarEvalState
   ) => StreetcarEvalState | null;
+  getActiveVehicleObstacles: (out: TrafficVehicleObstacle[]) => void;
   findBoardableStreetcarNear: (
     px: number,
     pz: number,
@@ -2197,12 +2198,50 @@ export function createStreetcarSystem(
 
   void STREETCAR_FLOOR_OFFSET_Y;
 
+  const vehicleObstaclePool: TrafficVehicleObstacle[] = Array.from(
+    { length: STREETCAR_POOL_SIZE },
+    (_, i) => ({
+      id: `sc_pool_${i}`,
+      kind: 'streetcar',
+      x: 0,
+      z: 0,
+      fwdX: 0,
+      fwdZ: 1,
+      halfLen: STREETCAR_CAR_HALF_LEN,
+      halfWidth: STREETCAR_CAR_HALF_WIDTH,
+      speedMps: 0,
+      priority: 3,
+    })
+  );
+
+  function getActiveVehicleObstacles(out: TrafficVehicleObstacle[]): void {
+    out.length = 0;
+    let ptr = 0;
+    for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
+      const slot = pool[i];
+      if (!slot.group.visible) continue;
+      const obs = vehicleObstaclePool[ptr++];
+      obs.id = `sc_${slot.activeRouteIdx}_${slot.activeTrackDir}_${slot.activeCarId}`;
+      obs.kind = 'streetcar';
+      obs.x = slot.centerX;
+      obs.z = slot.centerZ;
+      obs.fwdX = slot.fwdX;
+      obs.fwdZ = slot.fwdZ;
+      obs.halfLen = STREETCAR_CAR_HALF_LEN;
+      obs.halfWidth = STREETCAR_CAR_HALF_WIDTH;
+      obs.speedMps = slot.speedMps;
+      obs.priority = 3;
+      out.push(obs);
+    }
+  }
+
   return {
     group: rootGroup,
     update,
     getHeadlights,
     getInteriorLights,
     getStreetcarStateById,
+    getActiveVehicleObstacles,
     findBoardableStreetcarNear,
     isOpenDoorAt,
     resolveExteriorCollision,

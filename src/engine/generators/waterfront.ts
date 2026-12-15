@@ -48,8 +48,12 @@ import {
 import { StreetPropsGenerator } from './streetProps';
 import { SubwayStationGenerator } from './subwayStation';
 import { PIER_MAX_X, PIER_MIN_X } from './titanic';
-
-type HarborBackYardKind = 'shabby_fence' | 'truck' | 'crates' | 'empty_dirt';
+import {
+  HarborBackYardKind,
+  TruckYardBay,
+  getDockYardBay,
+  pickHarborBackYardKind,
+} from './truckYards';
 
 interface BackYardSpec {
   minX: number;
@@ -59,6 +63,7 @@ interface BackYardSpec {
   buildingBackZ: number;
   kind: HarborBackYardKind;
   variantIdx: number;
+  activeBay: TruckYardBay | null;
 }
 
 interface ParkedTruckHeadlightInfo {
@@ -929,11 +934,20 @@ export function createWaterfrontGenerator(
     };
 
     const buildHarborBackYard = (spec: BackYardSpec) => {
-      const { minX, maxX, minZ, maxZ, buildingBackZ, kind, variantIdx } = spec;
+      const { minX, maxX, minZ, maxZ, buildingBackZ, kind, variantIdx, activeBay } = spec;
       const yw = maxX - minX;
       const yd = maxZ - minZ;
       const ycx = (minX + maxX) * 0.5;
       const ycz = (minZ + maxZ) * 0.5;
+      const overlapsBay = (lx: number, lz: number, padX = 0, padZ = 0): boolean => {
+        if (!activeBay) return false;
+        return (
+          lx + padX > activeBay.localClearMinX &&
+          lx - padX < activeBay.localClearMaxX &&
+          lz + padZ > activeBay.localClearMinZ &&
+          lz - padZ < activeBay.localClearMaxZ
+        );
+      };
 
       // Rear freight bay door on north back wall (step, frame, shutter & canopy strictly stacked -> zero coplanar overlap)
       addExtBox(4.2, 0.22, 0.74, ycx, 0.27, buildingBackZ - 0.39, mats.sootConcrete, 4);
@@ -947,6 +961,19 @@ export function createWaterfrontGenerator(
       const padW = yw - 0.24;
       const padD = yd - 0.24;
       addExtBox(padW, 0.036, padD, ycx, YARD_TOP_Y - 0.018, ycz, mats.yardDirt, 10);
+      if (activeBay) {
+        // Curb-cut driveway apron bridging north street curb to dirt yard edge (top 0.156 -> zero coplanars)
+        addExtBox(
+          activeBay.localApronW,
+          0.026,
+          activeBay.localApronD,
+          activeBay.localApronX,
+          0.143,
+          activeBay.localApronZ,
+          mats.sootConcrete,
+          8
+        );
+      }
 
       if (kind === 'shabby_fence') {
         // 1. EMPTY YARD WITH SHABBY WOOD FENCE (West & East stop cleanly before North corner posts)
@@ -989,7 +1016,7 @@ export function createWaterfrontGenerator(
           const absSin = Math.abs(Math.sin(rotY));
           const halfSpanX = absSin * 2.85 + absCos * 1.35;
           const halfSpanZ = absCos * 2.85 + absSin * 1.35;
-          const tx = THREE.MathUtils.clamp(
+          let tx = THREE.MathUtils.clamp(
             desiredX,
             minX + halfSpanX + 0.35,
             maxX - halfSpanX - 0.35
@@ -999,6 +1026,14 @@ export function createWaterfrontGenerator(
             minZ + halfSpanZ + 0.35,
             maxZ - halfSpanZ - 0.35
           );
+          if (activeBay && overlapsBay(tx, tz, halfSpanX + 0.55, halfSpanZ + 0.45)) {
+            const bayMidX = (activeBay.localClearMinX + activeBay.localClearMaxX) * 0.5;
+            tx =
+              bayMidX < ycx
+                ? Math.max(activeBay.localClearMaxX + halfSpanX + 0.7, maxX - halfSpanX - 0.55)
+                : Math.min(activeBay.localClearMinX - halfSpanX - 0.7, minX + halfSpanX + 0.55);
+            tx = THREE.MathUtils.clamp(tx, minX + halfSpanX + 0.35, maxX - halfSpanX - 0.35);
+          }
 
           const truck = build1920sTruck(mats, {
             variantIdx: colorIdx,
@@ -1204,9 +1239,11 @@ export function createWaterfrontGenerator(
         }
         const drumX = minX + 2.2;
         const drumZ = maxZ - 1.4;
-        const clearOfTrucks = placedTruckCoords.every(
-          ([tx, tz]) => Math.hypot(drumX - tx, drumZ - tz) > 4.2
-        );
+        const clearOfTrucks =
+          !overlapsBay(drumX + 0.8, drumZ, 1.6, 1.0) &&
+          placedTruckCoords.every(
+            ([tx, tz]) => Math.hypot(drumX - tx, drumZ - tz) > 4.2
+          );
         if (clearOfTrucks) {
           addExtCylinder(0.32, 0.32, 0.92, 10, drumX, YARD_TOP_Y + 0.46, drumZ, mats.rustedIron);
           pushStaticPrismCaster(staticCasters, oilDrumOccluder, cx, cz, 0, drumX, YARD_TOP_Y + 0.46, drumZ);
@@ -1230,8 +1267,16 @@ export function createWaterfrontGenerator(
 
         for (let c = 0; c < clusterCount; c++) {
           const [baseCx, baseCz] = clusterSpots[c];
-          const jx = baseCx + (rng() - 0.5) * 1.2;
+          let jx = baseCx + (rng() - 0.5) * 1.2;
           const jz = baseCz + (rng() - 0.5) * 0.95;
+          if (activeBay && overlapsBay(jx, jz, 2.1, 1.9)) {
+            const bayMidX = (activeBay.localClearMinX + activeBay.localClearMaxX) * 0.5;
+            jx =
+              bayMidX < ycx
+                ? Math.min(maxX - 2.4, activeBay.localClearMaxX + 2.3)
+                : Math.max(minX + 2.4, activeBay.localClearMinX - 2.3);
+            if (overlapsBay(jx, jz, 1.6, 1.6)) continue;
+          }
 
           // Optional weathered wooden pallet underneath stack
           let stackBaseY = YARD_TOP_Y + 0.002;
@@ -1257,6 +1302,7 @@ export function createWaterfrontGenerator(
             const cd = 0.86 + rng() * 0.44;
             const crx = THREE.MathUtils.clamp(jx + ox + (rng() - 0.5) * 0.18, minX + cw * 0.65 + 0.3, maxX - cw * 0.65 - 0.3);
             const crz = THREE.MathUtils.clamp(jz + oz + (rng() - 0.5) * 0.18, minZ + cd * 0.65 + 0.3, maxZ - cd * 0.65 - 0.3);
+            if (overlapsBay(crx, crz, cw * 0.6 + 0.25, cd * 0.6 + 0.25)) continue;
             const cYaw = (rng() - 0.5) * 0.68;
             const matPick = rng() < 0.72 ? mats.crateWood : rng() < 0.88 ? mats.mahoganyWood : mats.weatheredWood;
             addExtBox(cw, ch, cd, crx, stackBaseY + ch * 0.5, crz, matPick, 0, 0, cYaw, 0);
@@ -1324,38 +1370,40 @@ export function createWaterfrontGenerator(
             const ref = baseCrates[0];
             const leanX = THREE.MathUtils.clamp(ref.x - ref.w * 0.72 - 0.42, minX + 0.65, maxX - 0.65);
             const leanZ = THREE.MathUtils.clamp(ref.z + 0.25, minZ + 0.65, maxZ - 0.65);
-            if (rng() > 0.45) {
-              addExtBox(
-                0.78,
-                0.72,
-                0.76,
-                leanX,
-                YARD_TOP_Y + 0.44,
-                leanZ,
-                mats.crateWood,
-                0,
-                0.12,
-                0.35,
-                -0.36
-              );
-              pushStaticBoxCaster(
-                staticCasters,
-                cx,
-                cz,
-                0,
-                leanX,
-                YARD_TOP_Y + 0.44,
-                leanZ,
-                0.78,
-                0.72,
-                0.76,
-                0.12,
-                0.35,
-                -0.36
-              );
-            } else {
-              addExtCylinder(0.32, 0.32, 0.92, 10, leanX, YARD_TOP_Y + 0.46, leanZ, mats.rustedIron);
-              pushStaticPrismCaster(staticCasters, oilDrumOccluder, cx, cz, 0, leanX, YARD_TOP_Y + 0.46, leanZ);
+            if (!overlapsBay(leanX, leanZ, 0.85, 0.85)) {
+              if (rng() > 0.45) {
+                addExtBox(
+                  0.78,
+                  0.72,
+                  0.76,
+                  leanX,
+                  YARD_TOP_Y + 0.44,
+                  leanZ,
+                  mats.crateWood,
+                  0,
+                  0.12,
+                  0.35,
+                  -0.36
+                );
+                pushStaticBoxCaster(
+                  staticCasters,
+                  cx,
+                  cz,
+                  0,
+                  leanX,
+                  YARD_TOP_Y + 0.44,
+                  leanZ,
+                  0.78,
+                  0.72,
+                  0.76,
+                  0.12,
+                  0.35,
+                  -0.36
+                );
+              } else {
+                addExtCylinder(0.32, 0.32, 0.92, 10, leanX, YARD_TOP_Y + 0.46, leanZ, mats.rustedIron);
+                pushStaticPrismCaster(staticCasters, oilDrumOccluder, cx, cz, 0, leanX, YARD_TOP_Y + 0.46, leanZ);
+              }
             }
           }
         }
@@ -1390,54 +1438,40 @@ export function createWaterfrontGenerator(
 
         // Low weathered timber wheel-curb along west edge (+ shadow caster) & scattered loose stones
         const curbLen = Math.min(6.5, yd * 0.45);
-        addExtBox(0.24, 0.18, curbLen, minX + 0.35, YARD_TOP_Y + 0.09, ycz, mats.weatheredWood, 4);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, minX + 0.35, YARD_TOP_Y + 0.09, ycz, 0.24, 0.18, curbLen);
+        if (!overlapsBay(minX + 0.35, ycz, 0.6, curbLen * 0.5 + 0.4)) {
+          addExtBox(0.24, 0.18, curbLen, minX + 0.35, YARD_TOP_Y + 0.09, ycz, mats.weatheredWood, 4);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, minX + 0.35, YARD_TOP_Y + 0.09, ycz, 0.24, 0.18, curbLen);
+        }
         for (let s = 0; s < 5; s++) {
           const sx = minX + 1.4 + rng() * Math.max(1.0, yw - 2.8);
           const sz = minZ + 1.4 + rng() * Math.max(1.0, yd - 2.8);
           const rw = 0.22 + rng() * 0.38;
           const rh = 0.1 + rng() * 0.14;
-          addExtBox(rw, rh, rw * (0.7 + rng() * 0.5), sx, YARD_TOP_Y + 0.016 + rh * 0.5, sz, mats.rubbleStone, 2, 0, rng() * Math.PI, 0);
+          if (!overlapsBay(sx, sz, rw + 0.2, rw + 0.2)) {
+            addExtBox(rw, rh, rw * (0.7 + rng() * 0.5), sx, YARD_TOP_Y + 0.016 + rh * 0.5, sz, mats.rubbleStone, 2, 0, rng() * Math.PI, 0);
+          }
         }
         // Single forgotten wooden pallet lying flat in SE corner (outside disjoint patches)
-        addExtBox(
-          1.45,
-          0.11,
-          1.15,
-          maxX - 1.9,
-          YARD_TOP_Y + 0.056,
-          maxZ - 1.5,
-          mats.weatheredWood,
-          3,
-          0,
-          0.28,
-          0
-        );
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, maxX - 1.9, YARD_TOP_Y + 0.056, maxZ - 1.5, 1.45, 0.11, 1.15, 0, 0.28, 0);
+        if (!overlapsBay(maxX - 1.9, maxZ - 1.5, 1.0, 0.9)) {
+          addExtBox(
+            1.45,
+            0.11,
+            1.15,
+            maxX - 1.9,
+            YARD_TOP_Y + 0.056,
+            maxZ - 1.5,
+            mats.weatheredWood,
+            3,
+            0,
+            0.28,
+            0
+          );
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, maxX - 1.9, YARD_TOP_Y + 0.056, maxZ - 1.5, 1.45, 0.11, 1.15, 0, 0.28, 0);
+        }
       }
     };
 
-    const ALL_YARD_KINDS: HarborBackYardKind[] = [
-      'shabby_fence',
-      'truck',
-      'crates',
-      'empty_dirt',
-    ];
-
-    const pickBackYardKind = (buildingIdx: number): HarborBackYardKind => {
-      // Showcase all four back-yard varieties right beside Pier 54 so players see every type immediately
-      if (bx === 0) return 'truck';
-      if (bx === 1) return buildingIdx === 0 ? 'crates' : 'shabby_fence';
-      if (bx === -1) return buildingIdx === 0 ? 'shabby_fence' : 'empty_dirt';
-      if (bx === 2) return buildingIdx === 0 ? 'empty_dirt' : 'truck';
-      if (bx === -2) return buildingIdx === 0 ? 'truck' : 'crates';
-
-      const h = hashCoords(seed, bx, bz, 709);
-      const first = h % ALL_YARD_KINDS.length;
-      if (buildingIdx === 0) return ALL_YARD_KINDS[first];
-      const step = 1 + ((h >>> 2) % (ALL_YARD_KINDS.length - 1));
-      return ALL_YARD_KINDS[(first + step) % ALL_YARD_KINDS.length];
-    };
+    const dockBay = getDockYardBay(seed, bx, bz);
 
     if (bx === 0) {
       // Behind Pier 54 Grand Headhouse (x: -27..+4, z: -8..+16 -> yard north of z=-8, clear of east subway kiosk at x: 7.3..20)
@@ -1447,8 +1481,9 @@ export function createWaterfrontGenerator(
         minZ: -27.0,
         maxZ: -8.2,
         buildingBackZ: -8.0,
-        kind: pickBackYardKind(0),
+        kind: pickHarborBackYardKind(seed, bx, bz, 0),
         variantIdx: 0,
+        activeBay: dockBay && dockBay.yardSlotIdx === 0 ? dockBay : null,
       });
     } else {
       // Behind West shipping shed (x: -26.5..-3.5, z: -5.5..+18.5)
@@ -1458,8 +1493,9 @@ export function createWaterfrontGenerator(
         minZ: -27.0,
         maxZ: -5.7,
         buildingBackZ: -5.5,
-        kind: pickBackYardKind(0),
+        kind: pickHarborBackYardKind(seed, bx, bz, 0),
         variantIdx: Math.abs(bx) * 2,
+        activeBay: dockBay && dockBay.yardSlotIdx === 0 ? dockBay : null,
       });
       // Behind East customs shed (x: +3.5..+24.5, z: -3.5..+18.5; stay south of subway entrance z=-20.1 when hasSouthSubwayEntry)
       buildHarborBackYard({
@@ -1468,8 +1504,9 @@ export function createWaterfrontGenerator(
         minZ: hasSouthSubwayEntry ? -18.5 : -27.0,
         maxZ: -3.7,
         buildingBackZ: -3.5,
-        kind: pickBackYardKind(1),
+        kind: pickHarborBackYardKind(seed, bx, bz, 1),
         variantIdx: Math.abs(bx) * 2 + 1,
+        activeBay: dockBay && dockBay.yardSlotIdx === 1 ? dockBay : null,
       });
     }
 

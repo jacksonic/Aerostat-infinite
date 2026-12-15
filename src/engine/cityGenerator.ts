@@ -8,6 +8,7 @@ import {
   StaticCarHeadlightRig,
   StaticOccluderRecord,
   SubwayStationZone,
+  TrafficVehicleObstacle,
   WaterShaderMode,
   WorldArtifact,
 } from '../types/world';
@@ -90,6 +91,12 @@ export interface CityGenerator {
     playerPos: THREE.Vector3,
     frustum: THREE.Frustum,
     out: StaticCarHeadlightRig[]
+  ) => void;
+  getNearbyParkedCarObstacles: (
+    px: number,
+    pz: number,
+    maxDist: number,
+    out: TrafficVehicleObstacle[]
   ) => void;
   getCollidersNear: (x: number, z: number) => CollisionBox[];
   getGroundHeightAt: (x: number, z: number, currentFootY: number) => number;
@@ -200,6 +207,7 @@ export function createCityGenerator(
   const cachedVisibleUgOccluders: StaticOccluderRecord[] = [];
   const cachedInteriorOccluders: StaticOccluderRecord[] = [];
   const cachedCarRigs: StaticCarHeadlightRig[] = [];
+  const cachedParkedCars: TrafficVehicleObstacle[] = [];
   const carSphereScratch = new THREE.Sphere();
   const carSortScratch: Array<{ rig: StaticCarHeadlightRig; distSq: number }> = [];
 
@@ -235,6 +243,7 @@ export function createCityGenerator(
     cachedOpenPlazas.length = 0;
     cachedUndergroundOccluders.length = 0;
     cachedCarRigs.length = 0;
+    cachedParkedCars.length = 0;
     for (let i = 0; i < titanicHarbor.skyObstacles.length; i++) {
       cachedSkyObstacles.push(titanicHarbor.skyObstacles[i]);
     }
@@ -271,6 +280,9 @@ export function createCityGenerator(
         for (let i = 0; i < rec.carHeadlights.length; i++) {
           cachedCarRigs.push(rec.carHeadlights[i]);
         }
+      }
+      if (rec.parkedCar) {
+        cachedParkedCars.push(rec.parkedCar);
       }
     }
 
@@ -1656,6 +1668,23 @@ export function createCityGenerator(
     }
   };
 
+  const getNearbyParkedCarObstacles = (
+    px: number,
+    pz: number,
+    maxDist: number,
+    out: TrafficVehicleObstacle[]
+  ): void => {
+    const maxDistSq = maxDist * maxDist;
+    for (let i = 0; i < cachedParkedCars.length; i++) {
+      const car = cachedParkedCars[i];
+      const dx = car.x - px;
+      const dz = car.z - pz;
+      if (dx * dx + dz * dz <= maxDistSq) {
+        out.push(car);
+      }
+    }
+  };
+
   const setCargoShipsVisible = (visible: boolean): void => {
     if (cargoShipsVisible === visible) return;
     cargoShipsVisible = visible;
@@ -1723,6 +1752,7 @@ export function createCityGenerator(
     getVisibleMonorailStationLights,
     getVisibleShoreLights,
     getVisibleCarHeadlights,
+    getNearbyParkedCarObstacles,
     getCollidersNear,
     getGroundHeightAt,
     isOpenAirAt,

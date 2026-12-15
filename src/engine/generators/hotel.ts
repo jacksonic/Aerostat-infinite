@@ -9,6 +9,7 @@ import {
   HotelStairFlight,
   LightAnchor,
   StaticCarHeadlightRig,
+  TrafficVehicleObstacle,
   WorldArtifact,
 } from '../../types/world';
 import { generateHotelName, hashCoords } from '../../utils/prng';
@@ -2089,6 +2090,29 @@ export function createHotelGenerator(
       new THREE.Vector3(cx + 38, 78, cz + 38)
     );
 
+    let parkedCar: TrafficVehicleObstacle | undefined;
+    if (parkedCarInfo) {
+      const [carWx, carWz] = localToWorldXZ(parkedCarInfo.x, parkedCarInfo.z, cx, cz, rotSteps);
+      const carFwd = localDirToWorld(
+        Math.sin(parkedCarInfo.rotY),
+        0,
+        Math.cos(parkedCarInfo.rotY),
+        rotSteps
+      );
+      parkedCar = {
+        id: `${key}_parked_car`,
+        kind: 'car',
+        x: carWx,
+        z: carWz,
+        fwdX: carFwd.x,
+        fwdZ: carFwd.z,
+        halfLen: 2.25,
+        halfWidth: 1.0,
+        speedMps: 0,
+        priority: 0,
+      };
+    }
+
     return {
       key,
       bx,
@@ -2108,6 +2132,7 @@ export function createHotelGenerator(
       hotelInteriorShadowMesh: interiorShadow.mesh,
       surfaceOccluders,
       carHeadlights,
+      parkedCar,
       lightAnchors,
     };
   }

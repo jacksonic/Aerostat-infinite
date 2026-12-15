@@ -224,6 +224,20 @@ export class AtmosphericAudioEngine {
   private curvePanner: StereoPannerNode | null = null;
   private curveModPhase = 0;
 
+  // Underpowered 1920s freight truck engine chug & rough brake squeal nodes
+  private truckEnginePanner: StereoPannerNode | null = null;
+  private truckEngineGain: GainNode | null = null;
+  private truckEngineFilter: BiquadFilterNode | null = null;
+  private truckEngineOscA: OscillatorNode | null = null;
+  private truckEngineOscB: OscillatorNode | null = null;
+  private truckChugLfo: OscillatorNode | null = null;
+  private truckBrakePanner: StereoPannerNode | null = null;
+  private truckBrakeGain: GainNode | null = null;
+  private truckBrakeNoiseFilter: BiquadFilterNode | null = null;
+  private truckBrakeOsc: OscillatorNode | null = null;
+  private lastTruckEngineIntensity = 0;
+  private lastTruckBrakeSqueal = 0;
+
   // Titanic lonely minor-key piano bar nodes & sequencer state
   private pianoBusGain: GainNode | null = null;
   private pianoFilter: BiquadFilterNode | null = null;
@@ -289,6 +303,7 @@ export class AtmosphericAudioEngine {
       this.setupZeppelinRumble(ctx, ambienceGain);
       this.setupSubwayRumble(ctx, ambienceGain);
       this.setupCurveSquealAndGrind(ctx, ambienceGain);
+      this.setupTruckAudio(ctx, ambienceGain);
       this.setupTitanicPiano(ctx, master);
       this.startSoundtrackLoops();
 
@@ -518,6 +533,113 @@ export class AtmosphericAudioEngine {
     squealOscA.start();
     squealOscB.start();
     slipLfo.start();
+  }
+
+  private setupTruckAudio(ctx: AudioContext, dest: AudioNode): void {
+    // 1. Underpowered 1920s 4-cylinder chugging engine (low sawtooth + harmonic triangle + cylinder-chug AM)
+    const engPanner = ctx.createStereoPanner();
+    engPanner.pan.value = 0;
+    engPanner.connect(dest);
+    this.truckEnginePanner = engPanner;
+
+    const engGain = ctx.createGain();
+    engGain.gain.value = 0.0001;
+    engGain.connect(engPanner);
+    this.truckEngineGain = engGain;
+
+    const engFilter = ctx.createBiquadFilter();
+    engFilter.type = 'lowpass';
+    engFilter.frequency.value = 180;
+    engFilter.Q.value = 1.6;
+    engFilter.connect(engGain);
+    this.truckEngineFilter = engFilter;
+
+    const oscA = ctx.createOscillator();
+    oscA.type = 'sawtooth';
+    oscA.frequency.value = 38;
+    const oscAMix = ctx.createGain();
+    oscAMix.gain.value = 0.45;
+    oscA.connect(oscAMix);
+    oscAMix.connect(engFilter);
+    this.truckEngineOscA = oscA;
+
+    const oscB = ctx.createOscillator();
+    oscB.type = 'triangle';
+    oscB.frequency.value = 76;
+    const oscBMix = ctx.createGain();
+    oscBMix.gain.value = 0.35;
+    oscB.connect(oscBMix);
+    oscBMix.connect(engFilter);
+    this.truckEngineOscB = oscB;
+
+    const chugLfo = ctx.createOscillator();
+    chugLfo.type = 'sine';
+    chugLfo.frequency.value = 10.5;
+    const chugDepth = ctx.createGain();
+    chugDepth.gain.value = 65;
+    chugLfo.connect(chugDepth);
+    chugDepth.connect(engFilter.frequency);
+    this.truckChugLfo = chugLfo;
+
+    oscA.start();
+    oscB.start();
+    chugLfo.start();
+
+    // 2. Rough mechanical drum brake squeal (gritty filtered chatter noise + resonant dry-shoe tone)
+    const brkBufferSize = ctx.sampleRate * 2;
+    const brkBuffer = ctx.createBuffer(1, brkBufferSize, ctx.sampleRate);
+    const brkData = brkBuffer.getChannelData(0);
+    for (let i = 0; i < brkBufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      brkData[i] = white * (0.65 + 0.35 * Math.sin(i * 0.068));
+    }
+    const brkNoiseSrc = ctx.createBufferSource();
+    brkNoiseSrc.buffer = brkBuffer;
+    brkNoiseSrc.loop = true;
+
+    const brkPanner = ctx.createStereoPanner();
+    brkPanner.pan.value = 0;
+    brkPanner.connect(dest);
+    this.truckBrakePanner = brkPanner;
+
+    const brkGain = ctx.createGain();
+    brkGain.gain.value = 0.0001;
+    brkGain.connect(brkPanner);
+    this.truckBrakeGain = brkGain;
+
+    const brkNoiseFilter = ctx.createBiquadFilter();
+    brkNoiseFilter.type = 'bandpass';
+    brkNoiseFilter.frequency.value = 1780;
+    brkNoiseFilter.Q.value = 13;
+    this.truckBrakeNoiseFilter = brkNoiseFilter;
+
+    const brkOsc = ctx.createOscillator();
+    brkOsc.type = 'triangle';
+    brkOsc.frequency.value = 1650;
+    this.truckBrakeOsc = brkOsc;
+
+    const brkChatterLfo = ctx.createOscillator();
+    brkChatterLfo.type = 'sine';
+    brkChatterLfo.frequency.value = 23.0;
+    const brkChatterGain = ctx.createGain();
+    brkChatterGain.gain.value = 48;
+    brkChatterLfo.connect(brkChatterGain);
+    brkChatterGain.connect(brkOsc.frequency);
+
+    const brkNoiseMix = ctx.createGain();
+    brkNoiseMix.gain.value = 0.42;
+    const brkOscMix = ctx.createGain();
+    brkOscMix.gain.value = 0.12;
+
+    brkNoiseSrc.connect(brkNoiseFilter);
+    brkNoiseFilter.connect(brkNoiseMix);
+    brkNoiseMix.connect(brkGain);
+    brkOsc.connect(brkOscMix);
+    brkOscMix.connect(brkGain);
+
+    brkNoiseSrc.start();
+    brkOsc.start();
+    brkChatterLfo.start();
   }
 
   private setupZeppelinRumble(ctx: AudioContext, dest: AudioNode): void {
@@ -985,6 +1107,70 @@ export class AtmosphericAudioEngine {
     } else {
       this.stepAccum = 0.65;
     }
+  }
+
+  public updateTruckAudio(
+    engineIntensity: number,
+    engineRpm: number,
+    engineLurch: number,
+    enginePan: number,
+    brakeSqueal: number,
+    brakePan: number,
+    undergroundFactor = 0
+  ): void {
+    const surfaceScale = Math.max(0.05, 1 - undergroundFactor * 0.88);
+    const clampedEng = Math.min(1, Math.max(0, engineIntensity)) * surfaceScale;
+    const clampedRpm = Math.min(1, Math.max(0, engineRpm));
+    const clampedLurch = Math.min(1, Math.max(0, engineLurch));
+    const clampedBrk = Math.min(1, Math.max(0, brakeSqueal)) * surfaceScale;
+    this.lastTruckEngineIntensity = clampedEng;
+    this.lastTruckBrakeSqueal = clampedBrk;
+
+    if (!this.ctx || !this.started) return;
+    const now = this.ctx.currentTime;
+
+    if (
+      this.truckEngineGain &&
+      this.truckEngineFilter &&
+      this.truckEngineOscA &&
+      this.truckEngineOscB &&
+      this.truckChugLfo &&
+      this.truckEnginePanner
+    ) {
+      const targetGain = Math.max(0.0001, clampedEng * 0.24 * (0.75 + clampedLurch * 0.45));
+      const baseHz = 34 + clampedRpm * 46 - clampedLurch * 6;
+      this.truckEngineGain.gain.setTargetAtTime(targetGain, now, 0.08);
+      this.truckEngineFilter.frequency.setTargetAtTime(
+        135 + clampedRpm * 240 + clampedLurch * 90,
+        now,
+        0.09
+      );
+      this.truckEngineOscA.frequency.setTargetAtTime(baseHz, now, 0.06);
+      this.truckEngineOscB.frequency.setTargetAtTime(baseHz * 2.0, now, 0.06);
+      this.truckChugLfo.frequency.setTargetAtTime(8.0 + clampedRpm * 11.5, now, 0.1);
+      this.truckEnginePanner.pan.setTargetAtTime(Math.min(1, Math.max(-1, enginePan)), now, 0.08);
+    }
+
+    if (
+      this.truckBrakeGain &&
+      this.truckBrakeNoiseFilter &&
+      this.truckBrakeOsc &&
+      this.truckBrakePanner
+    ) {
+      const brkGainVal = Math.max(0.0001, clampedBrk * 0.095);
+      const jitter = Math.sin(this.curveModPhase * 17.5) * 90;
+      this.truckBrakeGain.gain.setTargetAtTime(brkGainVal, now, 0.04);
+      this.truckBrakeNoiseFilter.frequency.setTargetAtTime(1650 + clampedBrk * 520 + jitter, now, 0.06);
+      this.truckBrakeOsc.frequency.setTargetAtTime(1520 + clampedBrk * 380 - jitter * 0.4, now, 0.06);
+      this.truckBrakePanner.pan.setTargetAtTime(Math.min(1, Math.max(-1, brakePan)), now, 0.07);
+    }
+  }
+
+  public getTruckAudioDebugState(): { engineIntensity: number; brakeSqueal: number } {
+    return {
+      engineIntensity: this.lastTruckEngineIntensity,
+      brakeSqueal: this.lastTruckBrakeSqueal,
+    };
   }
 
   private playRailClack(intensity: number, pan: number): void {

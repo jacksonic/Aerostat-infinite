@@ -163,6 +163,19 @@ export interface StaticOccluderRecord {
   sphereRadius: number;
 }
 
+export interface TrafficVehicleObstacle {
+  id: string;
+  kind: 'truck' | 'car' | 'streetcar';
+  x: number;
+  z: number;
+  fwdX: number;
+  fwdZ: number;
+  halfLen: number;
+  halfWidth: number;
+  speedMps: number;
+  priority: number;
+}
+
 export interface RomanGardenZone {
   worldX: number;
   worldZ: number;
@@ -305,6 +318,7 @@ export interface CityBlockRecord {
   undergroundOccluders?: StaticOccluderRecord[];
   tunnelLights?: ConeLightData[];
   carHeadlights?: StaticCarHeadlightRig[];
+  parkedCar?: TrafficVehicleObstacle;
   lightAnchors: LightAnchor[];
 }
 
