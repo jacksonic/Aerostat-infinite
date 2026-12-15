@@ -3,7 +3,9 @@ import { HISTORICAL_ARTIFACTS } from '../../data/historicalArchive';
 import {
   CityBlockRecord,
   CollisionBox,
+  ConeLightData,
   LightAnchor,
+  StaticCarHeadlightRig,
   StaticOccluderRecord,
   SubwayStationZone,
   WorldArtifact,
@@ -12,6 +14,7 @@ import { formatStreetAddress, hashCoords } from '../../utils/prng';
 import {
   StaticShadowCaster,
   buildStaticOccluderRecord,
+  buildStaticPerspectiveShadowVolumeGeometry,
   createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
 import {
@@ -23,6 +26,7 @@ import {
   isInsideOppositeUnionPlatform,
   isYellowMonorailBlock,
   localBoxToWorldAABB,
+  localDirToWorld,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
@@ -89,6 +93,8 @@ export function createStorefrontGenerator(
   } = ctx;
   const {
     buildStreetlamp,
+    build1920sTruck,
+    push1920sTruckCasters,
     buildArtifactProp,
     placeStreetCrowdAndLetters,
   } = streetProps;
@@ -100,6 +106,8 @@ export function createStorefrontGenerator(
   } = subway;
 
   const hydrantOccluder = createClosedPrismOccluderTemplate(0.2, 0.22, 0.96, 8);
+  const oilDrumOccluder = createClosedPrismOccluderTemplate(0.31, 0.31, 0.92, 10);
+  const bollardOccluder = createClosedPrismOccluderTemplate(0.14, 0.16, 0.95, 8);
   const hydrantBodyGeo = regGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.85, 8));
   const hydrantCapGeo = regGeo(new THREE.SphereGeometry(0.2, 8, 8));
   const signFaceGeo = regGeo(new THREE.PlaneGeometry(7.6, 0.72));
@@ -180,6 +188,13 @@ export function createStorefrontGenerator(
 
     const { district } = formatStreetAddress(bx, bz);
     const isMonorail = isYellowMonorailBlock(bx, bz);
+    const isNearMonoLeg = (px: number, pz: number, padX = 1.75, padZ = 1.75): boolean => {
+      if (!isMonorail) return false;
+      return (
+        (Math.abs(px + 4.42) < padX && Math.abs(pz + 4.42) < padZ) ||
+        (Math.abs(px - 4.42) < padX && Math.abs(pz - 4.42) < padZ)
+      );
+    };
 
     const extGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
@@ -194,13 +209,36 @@ export function createStorefrontGenerator(
       pz: number,
       mat: THREE.Material,
       refU = 8,
-      rotX = 0
+      rotX = 0,
+      rotY = 0,
+      rotZ = 0
     ) => {
       const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
       tmpGeos.push(geo);
       const m = new THREE.Mesh(geo, mat);
       m.position.set(px, py, pz);
-      if (rotX !== 0) m.rotation.x = rotX;
+      if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
+      extGroup.add(m);
+    };
+
+    const pushCylinder = (
+      rTop: number,
+      rBot: number,
+      bh: number,
+      segs: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rotX = 0,
+      rotY = 0,
+      rotZ = 0
+    ) => {
+      const geo = new THREE.CylinderGeometry(rTop, rBot, bh, segs);
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(px, py, pz);
+      if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
       extGroup.add(m);
     };
 
@@ -507,7 +545,7 @@ export function createStorefrontGenerator(
           }
         }
 
-        // 5. Rear Service Alley Door + Tucked Crates/Barrels (strictly |x| >= 7.2 & |z| >= 5.15 so central alley & u=0 bent stay clear!)
+        // 5. Rear Service Alley Door + Threshold Step & Angled Rain Awning
         pushBox(
           1.24,
           2.38,
@@ -518,23 +556,11 @@ export function createStorefrontGenerator(
           mats.rustedIron,
           4
         );
-        if (Math.abs(sx) >= 8.0 && rng() > 0.32) {
-          const crateX = sx + (sx > 0 ? 1.85 : -1.85);
-          const crateZ = rearWallZ + inZ * 0.34;
-          pushBox(0.84, 0.72, 0.64, crateX, 0.13 + 0.36, crateZ, mats.crateWood, 2);
-          if (rng() > 0.45) {
-            pushBox(
-              0.56,
-              0.52,
-              0.52,
-              crateX + (sx > 0 ? -0.92 : 0.92),
-              0.13 + 0.26,
-              rearWallZ + inZ * 0.29,
-              mats.weatheredWood,
-              2
-            );
-          }
+        const stepZ = rearWallZ + inZ * 0.34;
+        if (!isNearMonoLeg(sx, stepZ, 2.0, 1.8)) {
+          pushBox(1.46, 0.14, 0.56, sx, 0.145 + 0.07, stepZ, mats.sootConcrete, 4);
         }
+        pushBox(1.64, 0.06, 0.68, sx, 2.66, rearWallZ + inZ * 0.36, mats.rustedIron, 4, inZ * 0.26);
 
         // Colliders, skyObstacles, and static shadow casters
         colliders.push(
@@ -584,6 +610,309 @@ export function createStorefrontGenerator(
       }
     }
 
+    // 6. Storefront Back Alley Roadway, 1920s Freight Trucks, Dockyard Crate Stacks, Oil Drums & Bollards
+    const ALLEY_TOP_Y = 0.166;
+    const hasAlleyArtifact = rng() > 0.48;
+    pushBox(42.6, 0.036, 10.6, 0, ALLEY_TOP_Y - 0.018, 0, mats.asphalt, 12);
+
+    const DEAD_WHEEL_MASKS: Array<[boolean, boolean, boolean, boolean]> = [
+      [false, false, false, false],
+      [false, false, false, true],
+      [true, true, false, false],
+      [false, false, true, true],
+      [false, true, true, false],
+    ];
+
+    interface PlannedAlleyTruck {
+      tx: number;
+      tz: number;
+      rotY: number;
+      halfSpanX: number;
+      halfSpanZ: number;
+      colorIdx: number;
+      isDead: boolean;
+      wheelMask: [boolean, boolean, boolean, boolean];
+      withCargo: boolean;
+      idSuffix: string;
+    }
+
+    const plannedTrucks: PlannedAlleyTruck[] = [];
+    const tryPlanTruck = (
+      desiredX: number,
+      desiredZ: number,
+      rotY: number,
+      slotIdx: number
+    ): boolean => {
+      const absCos = Math.abs(Math.cos(rotY));
+      const absSin = Math.abs(Math.sin(rotY));
+      const halfSpanX = absSin * 2.85 + absCos * 1.35;
+      const halfSpanZ = absCos * 2.85 + absSin * 1.35;
+      const tx = THREE.MathUtils.clamp(desiredX, -20.8 + halfSpanX, 20.8 - halfSpanX);
+      const tz = THREE.MathUtils.clamp(desiredZ, -5.2 + halfSpanZ, 5.2 - halfSpanZ);
+
+      if (isNearMonoLeg(tx, tz, halfSpanX + 1.65, halfSpanZ + 1.65)) return false;
+      if (hasAlleyArtifact && Math.hypot(tx + 15.5, tz) < halfSpanX + 2.2) return false;
+      for (let i = 0; i < plannedTrucks.length; i++) {
+        const pt = plannedTrucks[i];
+        if (
+          Math.abs(tx - pt.tx) < halfSpanX + pt.halfSpanX + 2.2 &&
+          Math.abs(tz - pt.tz) < halfSpanZ + pt.halfSpanZ + 1.4
+        ) {
+          return false;
+        }
+      }
+
+      const th = hashCoords(seed, bx, bz, 937 + slotIdx * 41);
+      const colorIdx = th % 8;
+      const isDead = ((th >>> 3) % 100) < 30;
+      const wheelMask: [boolean, boolean, boolean, boolean] = isDead
+        ? DEAD_WHEEL_MASKS[(th >>> 10) % DEAD_WHEEL_MASKS.length]
+        : [true, true, true, true];
+      const withCargo = !isDead && ((th >>> 13) % 100) < 86;
+
+      plannedTrucks.push({
+        tx,
+        tz,
+        rotY,
+        halfSpanX,
+        halfSpanZ,
+        colorIdx,
+        isDead,
+        wheelMask,
+        withCargo,
+        idSuffix: `alley_trk_${slotIdx}`,
+      });
+
+      if (isDead) {
+        const fwdX = Math.sin(rotY);
+        const fwdZ = Math.cos(rotY);
+        const sideX = tx + Math.cos(rotY) * 1.72 + fwdX * 0.55;
+        const sideZ = tz - Math.sin(rotY) * 1.72 + fwdZ * 0.55;
+        if (
+          Math.abs(sideX) <= 20.0 &&
+          Math.abs(sideZ) <= 4.7 &&
+          !isNearMonoLeg(sideX, sideZ, 1.8, 1.8) &&
+          (!hasAlleyArtifact || Math.hypot(sideX + 15.5, sideZ) > 2.2)
+        ) {
+          pushBox(0.38, 0.2, 0.24, sideX, ALLEY_TOP_Y + 0.106, sideZ, mats.sootConcrete, 2, 0, rotY + 0.55);
+          pushStaticBoxCaster(
+            staticCasters,
+            cx,
+            cz,
+            rotSteps,
+            sideX,
+            ALLEY_TOP_Y + 0.106,
+            sideZ,
+            0.38,
+            0.2,
+            0.24,
+            0,
+            rotY + 0.55,
+            0
+          );
+          pushBox(0.68, 0.08, 0.2, sideX + 0.58, ALLEY_TOP_Y + 0.046, sideZ - 0.34, mats.weatheredWood, 3, 0, rotY - 0.4);
+        }
+      }
+      return true;
+    };
+
+    const truckHash = hashCoords(seed, bx, bz, 977);
+    const eastFlankSide: -1 | 1 = (truckHash & 1) === 0 ? -1 : 1;
+    const eastFacingSign: -1 | 1 = ((truckHash >>> 1) & 1) === 0 ? 1 : -1;
+    const eastX = 10.6 + ((truckHash >>> 2) % 50) * 0.1;
+    const eastRotY = eastFacingSign * Math.PI * 0.5 + (((truckHash >>> 8) % 21) - 10) * 0.014;
+    tryPlanTruck(eastX, eastFlankSide * 2.25, eastRotY, 0);
+
+    // Optional 2nd alley truck on west/center flank (opposite Z side)
+    if (((truckHash >>> 13) % 100) < 62) {
+      const westSide: -1 | 1 = (-eastFlankSide) as -1 | 1;
+      const westFacing: -1 | 1 = ((truckHash >>> 14) & 1) === 0 ? 1 : -1;
+      const westRotY = westFacing * Math.PI * 0.5 + (((truckHash >>> 16) % 21) - 10) * 0.015;
+      if (!hasAlleyArtifact) {
+        const westX = -15.6 + ((truckHash >>> 21) % 36) * 0.12;
+        tryPlanTruck(westX, westSide * 2.25, westRotY, 1);
+      } else {
+        const midWestX = -10.2 + ((truckHash >>> 21) % 14) * 0.08;
+        tryPlanTruck(midWestX, westSide * 2.3, westRotY, 1);
+      }
+    }
+
+    if (plannedTrucks.length === 0) {
+      tryPlanTruck(12.5, 2.25, -Math.PI * 0.5, 0);
+    }
+
+    // Haphazard Dockyard-Style Shipping Crate Stacks, Wooden Pallets, Oil Drums & Bollards
+    const crateCandidateSpots: Array<[number, number]> = [];
+    for (const cxSpot of [-18.0, -10.8, -1.6, 4.2, 11.4, 18.0]) {
+      for (const czSpot of [-4.05, 4.05]) {
+        crateCandidateSpots.push([cxSpot, czSpot]);
+      }
+    }
+    const spotOffset = hashCoords(seed, bx, bz, 757) % crateCandidateSpots.length;
+    const placedClusters: Array<[number, number]> = [];
+    const targetClusters = 4 + (hashCoords(seed, bx, bz, 769) % 2); // 4-5 clusters desired
+
+    for (let si = 0; si < crateCandidateSpots.length && placedClusters.length < targetClusters; si++) {
+      const [baseCx, baseCz] = crateCandidateSpots[(si + spotOffset) % crateCandidateSpots.length];
+      const wallDir: -1 | 1 = baseCz > 0 ? 1 : -1;
+      const jx = THREE.MathUtils.clamp(baseCx + (rng() - 0.5) * 0.85, -19.2, 19.2);
+      const jz = wallDir * (3.95 + (rng() - 0.5) * 0.2);
+
+      if (hasSubway && jx > -1.0 && jz < 0) continue;
+      if (isNearMonoLeg(jx, jz, 2.75, 2.55)) continue;
+      if (hasAlleyArtifact && Math.hypot(jx + 15.5, jz) < 3.2) continue;
+
+      const clearOfTrucks = plannedTrucks.every(
+        (t) =>
+          Math.abs(jx - t.tx) >= t.halfSpanX + 1.85 ||
+          Math.abs(jz - t.tz) >= t.halfSpanZ + 1.75
+      );
+      if (!clearOfTrucks) continue;
+      if (placedClusters.some(([px, pz]) => Math.hypot(jx - px, jz - pz) < 4.2)) continue;
+
+      placedClusters.push([jx, jz]);
+
+      // Optional weathered wooden pallet underneath stack
+      let stackBaseY = ALLEY_TOP_Y + 0.006;
+      if (rng() > 0.32) {
+        const pYaw = (rng() - 0.5) * 0.34;
+        pushBox(2.2, 0.12, 1.6, jx, ALLEY_TOP_Y + 0.064, jz + wallDir * 0.08, mats.weatheredWood, 3, 0, pYaw);
+        pushStaticBoxCaster(
+          staticCasters,
+          cx,
+          cz,
+          rotSteps,
+          jx,
+          ALLEY_TOP_Y + 0.064,
+          jz + wallDir * 0.08,
+          2.2,
+          0.12,
+          1.6,
+          0,
+          pYaw,
+          0
+        );
+        stackBaseY = ALLEY_TOP_Y + 0.13;
+      }
+
+      // Base tier: 2-3 strictly separated shipping crates leaning toward the rear wall
+      const baseCrates: Array<{ x: number; z: number; w: number; h: number; d: number; topY: number; yaw: number }> = [];
+      const baseCount = 2 + Math.floor(rng() * 2);
+      const baseOffsets: Array<[number, number]> = [
+        [-0.94, -wallDir * 0.24],
+        [0.94, wallDir * 0.12],
+        [0.02, wallDir * 0.72],
+      ];
+      for (let b = 0; b < baseCount; b++) {
+        const [ox, oz] = baseOffsets[b];
+        const cw = 0.72 + rng() * 0.2;
+        const ch = 0.68 + b * 0.17 + rng() * 0.08;
+        const cd = 0.68 + rng() * 0.2;
+        const crx = THREE.MathUtils.clamp(jx + ox + (rng() - 0.5) * 0.1, -20.2, 20.2);
+        const crz = THREE.MathUtils.clamp(jz + oz + (rng() - 0.5) * 0.08, -4.95, 4.95);
+        if (Math.abs(crz) < 2.65) continue;
+        if (baseCrates.some((prev) => Math.hypot(crx - prev.x, crz - prev.z) < 1.34)) continue;
+
+        const cYaw = (rng() - 0.5) * 0.58;
+        const matPick = rng() < 0.72 ? mats.crateWood : rng() < 0.88 ? mats.mahoganyWood : mats.weatheredWood;
+        pushBox(cw, ch, cd, crx, stackBaseY + ch * 0.5, crz, matPick, 2, 0, cYaw);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, crx, stackBaseY + ch * 0.5, crz, cw, ch, cd, 0, cYaw, 0);
+        const absC = Math.abs(Math.cos(cYaw));
+        const absS = Math.abs(Math.sin(cYaw));
+        colliders.push(
+          localBoxToWorldAABB(
+            cx,
+            cz,
+            rotSteps,
+            crx,
+            crz,
+            absC * cw * 0.5 + absS * cd * 0.5 + 0.06,
+            absS * cw * 0.5 + absC * cd * 0.5 + 0.06,
+            stackBaseY + ch + 0.4
+          )
+        );
+        baseCrates.push({ x: crx, z: crz, w: cw, h: ch, d: cd, topY: stackBaseY + ch, yaw: cYaw });
+      }
+
+      // 2nd tier: 1-2 smaller skewed crates stacked safely on top
+      const tier2Crates: Array<{ x: number; z: number; w: number; d: number; topY: number; yaw: number }> = [];
+      const tier2Count = Math.min(baseCrates.length, 1 + Math.floor(rng() * 2));
+      for (let t2 = 0; t2 < tier2Count; t2++) {
+        const base = baseCrates[t2];
+        const cw2 = base.w * (0.58 + rng() * 0.14);
+        const ch2 = 0.48 + rng() * 0.18;
+        const cd2 = base.d * (0.58 + rng() * 0.14);
+        const y2 = base.topY + 0.008;
+        const yaw2 = base.yaw + (t2 % 2 === 0 ? 1 : -1) * (0.32 + rng() * 0.4);
+        const mat2 = rng() < 0.7 ? mats.crateWood : mats.mahoganyWood;
+        pushBox(cw2, ch2, cd2, base.x, y2 + ch2 * 0.5, base.z, mat2, 2, 0, yaw2);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, base.x, y2 + ch2 * 0.5, base.z, cw2, ch2, cd2, 0, yaw2, 0);
+        tier2Crates.push({ x: base.x, z: base.z, w: cw2, d: cd2, topY: y2 + ch2, yaw: yaw2 });
+      }
+
+      // Optional 3rd-tier crown crate
+      if (tier2Crates.length > 0 && rng() > 0.5) {
+        const sup = tier2Crates[0];
+        const cw3 = Math.max(0.36, sup.w * 0.62);
+        const ch3 = 0.36 + rng() * 0.12;
+        const cd3 = Math.max(0.36, sup.d * 0.62);
+        const y3 = sup.topY + 0.008;
+        const yaw3 = sup.yaw + 0.52;
+        pushBox(cw3, ch3, cd3, sup.x, y3 + ch3 * 0.5, sup.z, mats.crateWood, 2, 0, yaw3);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sup.x, y3 + ch3 * 0.5, sup.z, cw3, ch3, cd3, 0, yaw3, 0);
+      }
+
+      // Dockyard oil drums beside ~55% of clusters (strictly outside crates & clear of trucks)
+      if (rng() < 0.55) {
+        const drumDir = jx > 0 ? -1 : 1;
+        const isDrumSpotClear = (dx: number, dz: number): boolean =>
+          Math.abs(dx) <= 19.8 &&
+          Math.abs(dz) <= 4.8 &&
+          !isNearMonoLeg(dx, dz, 2.0, 2.0) &&
+          (!hasAlleyArtifact || Math.hypot(dx + 15.5, dz) > 2.4) &&
+          baseCrates.every((c) => Math.hypot(dx - c.x, dz - c.z) >= 1.1) &&
+          plannedTrucks.every(
+            (t) => Math.abs(dx - t.tx) >= t.halfSpanX + 1.1 || Math.abs(dz - t.tz) >= t.halfSpanZ + 1.1
+          );
+        const drumX = jx + drumDir * 1.96;
+        const drumZ = jz + wallDir * 0.25;
+        if (isDrumSpotClear(drumX, drumZ)) {
+          pushCylinder(0.31, 0.31, 0.86, 10, drumX, ALLEY_TOP_Y - 0.01 + 0.43, drumZ, mats.rustedIron);
+          pushStaticPrismCaster(staticCasters, oilDrumOccluder, cx, cz, rotSteps, drumX, ALLEY_TOP_Y + 0.42, drumZ);
+          colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, drumX, drumZ, 0.36, 0.36, ALLEY_TOP_Y + 1.0));
+
+          const drum2X = drumX + drumDir * 0.74;
+          const drum2Z = drumZ - wallDir * 0.14;
+          if (isDrumSpotClear(drum2X, drum2Z)) {
+            pushCylinder(0.3, 0.3, 0.94, 10, drum2X, ALLEY_TOP_Y - 0.01 + 0.47, drum2Z, mats.verdigrisCopper);
+            pushStaticPrismCaster(staticCasters, oilDrumOccluder, cx, cz, rotSteps, drum2X, ALLEY_TOP_Y + 0.46, drum2Z);
+            colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, drum2X, drum2Z, 0.35, 0.35, ALLEY_TOP_Y + 1.0));
+          }
+        }
+      }
+    }
+
+    // Weathered timber bollards framing alley ends
+    for (const [bxB, bzB] of [
+      [-20.5, -4.85],
+      [-20.5, 4.85],
+      [20.5, -4.85],
+      [20.5, 4.85],
+    ] as const) {
+      if (hasSubway && bxB > -1 && bzB < 0) continue;
+      if (isNearMonoLeg(bxB, bzB, 1.8, 1.8)) continue;
+      if (
+        plannedTrucks.some(
+          (t) => Math.abs(bxB - t.tx) < t.halfSpanX + 0.9 && Math.abs(bzB - t.tz) < t.halfSpanZ + 0.9
+        )
+      ) {
+        continue;
+      }
+      pushCylinder(0.14, 0.16, 0.95, 8, bxB, ALLEY_TOP_Y - 0.01 + 0.475, bzB, mats.weatheredWood);
+      pushStaticPrismCaster(staticCasters, bollardOccluder, cx, cz, rotSteps, bxB, ALLEY_TOP_Y + 0.465, bzB);
+      colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, bxB, bzB, 0.22, 0.22, ALLEY_TOP_Y + 1.05));
+    }
+
     const bakedParts = bakeGroupToParts(extGroup, (g) => g);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
     for (let i = 0; i < bakedParts.length; i++) {
@@ -595,6 +924,77 @@ export function createStorefrontGenerator(
     }
 
     flushWindowBatch(localRotGroup, windowBatch);
+
+    // Place 1920s freight trucks directly in localRotGroup (preserving shared geometries & casters)
+    const parkedTruckInfos: Array<{
+      idSuffix: string;
+      x: number;
+      z: number;
+      baseY: number;
+      rotY: number;
+      casterStart: number;
+      casterEnd: number;
+    }> = [];
+    for (let ti = 0; ti < plannedTrucks.length; ti++) {
+      const pt = plannedTrucks[ti];
+      const truck = build1920sTruck(mats, {
+        variantIdx: pt.colorIdx,
+        withCargo: pt.withCargo,
+        isDead: pt.isDead,
+        wheelMask: pt.wheelMask,
+      });
+      truck.position.set(pt.tx, ALLEY_TOP_Y, pt.tz);
+      truck.rotation.y = pt.rotY;
+      localRotGroup.add(truck);
+
+      const casterStart = staticCasters.length;
+      push1920sTruckCasters(staticCasters, cx, cz, rotSteps, pt.tx, pt.tz, pt.rotY, ALLEY_TOP_Y);
+      const casterEnd = staticCasters.length;
+
+      const fwdX = Math.sin(pt.rotY);
+      const fwdZ = Math.cos(pt.rotY);
+      for (const offset of [-1.72, 0.0, 1.72]) {
+        colliders.push(
+          localBoxToWorldAABB(
+            cx,
+            cz,
+            rotSteps,
+            pt.tx + fwdX * offset,
+            pt.tz + fwdZ * offset,
+            1.12,
+            1.12,
+            ALLEY_TOP_Y + 2.4
+          )
+        );
+      }
+
+      if (!pt.isDead) {
+        parkedTruckInfos.push({
+          idSuffix: pt.idSuffix,
+          x: pt.tx,
+          z: pt.tz,
+          baseY: ALLEY_TOP_Y,
+          rotY: pt.rotY,
+          casterStart,
+          casterEnd,
+        });
+        pushLightAnchor(
+          lightAnchors,
+          cx,
+          cz,
+          rotSteps,
+          pt.tx + fwdX * 4.2,
+          1.35,
+          pt.tz + fwdZ * 4.2,
+          0xffe1a6,
+          9,
+          13,
+          1.7,
+          rng() * Math.PI * 2,
+          false
+        );
+      }
+    }
 
     const pickClearLocal = (x0: number, z0: number, xAlt: number, zAlt: number): [number, number] | null => {
       const [wx0, wz0] = localToWorldXZ(x0, z0, cx, cz, rotSteps);
@@ -653,10 +1053,9 @@ export function createStorefrontGenerator(
       pushStaticPrismCaster(staticCasters, hydrantOccluder, cx, cz, rotSteps, hydrantPos[0], 0.14 + 0.48, hydrantPos[1]);
     }
 
-    // Place optional alley artifact far from central u=0 monorail bent (which lands near ±4.42, ±4.42)
-    let artifactPosX: number | null = null;
-    if (rng() > 0.48) {
-      artifactPosX = -15.5;
+    // Place optional alley artifact far from central u=0 monorail bent (seated cleanly on alley roadway slab)
+    if (hasAlleyArtifact) {
+      const artifactPosX = -15.5;
       const artIndex = hashCoords(seed, bx, bz, 61) % HISTORICAL_ARTIFACTS.length;
       const template = HISTORICAL_ARTIFACTS[artIndex];
       const [wax, waz] = localToWorldXZ(artifactPosX, 0, cx, cz, rotSteps);
@@ -665,15 +1064,15 @@ export function createStorefrontGenerator(
         `${key}_art0`,
         key,
         `${district} Storefronts`,
-        new THREE.Vector3(wax, 0.14, waz),
+        new THREE.Vector3(wax, ALLEY_TOP_Y, waz),
         true,
         false,
         lightAnchors
       );
-      builtArt.group.position.set(artifactPosX, 0.14, 0);
+      builtArt.group.position.set(artifactPosX, ALLEY_TOP_Y, 0);
       localRotGroup.add(builtArt.group);
       artifacts.push(builtArt.artifact);
-      pushStaticPrismCaster(staticCasters, pedestalOccluder, cx, cz, rotSteps, artifactPosX, 0.14 + 0.43, 0);
+      pushStaticPrismCaster(staticCasters, pedestalOccluder, cx, cz, rotSteps, artifactPosX, ALLEY_TOP_Y + 0.43, 0);
     }
 
     // 3 evening pedestrians along sidewalks (never crossing south subway cutout or alley monorail bent)
@@ -712,6 +1111,55 @@ export function createStorefrontGenerator(
     const staticShadow = finalizeBlockShadowMesh(staticCasters);
     const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
 
+    const carHeadlights: StaticCarHeadlightRig[] = [];
+    for (let i = 0; i < parkedTruckInfos.length; i++) {
+      const info = parkedTruckInfos[i];
+      const pitchDown = 0.065;
+      const horiz = Math.cos(pitchDown);
+      const dirVec = localDirToWorld(
+        Math.sin(info.rotY) * horiz,
+        -Math.sin(pitchDown),
+        Math.cos(info.rotY) * horiz,
+        rotSteps
+      );
+      const localHeadX = info.x + Math.sin(info.rotY) * 2.54;
+      const localHeadZ = info.z + Math.cos(info.rotY) * 2.54;
+      const [worldOx, worldOz] = localToWorldXZ(localHeadX, localHeadZ, cx, cz, rotSteps);
+      const originVec = new THREE.Vector3(worldOx, info.baseY + 1.08, worldOz);
+
+      const outerAng = 0.31;
+      const innerAng = 0.14;
+      const range = 24;
+      const selfEnd = info.casterEnd - 1;
+      const coneData: ConeLightData = {
+        id: `${key}_${info.idSuffix}_hl`,
+        origin: originVec,
+        direction: dirVec,
+        cosInner: Math.cos(innerAng),
+        cosOuter: Math.cos(outerAng),
+        sinOuter: Math.sin(outerAng),
+        range,
+        color: 0xffe4ad,
+        intensity: 2.6,
+        isUnderground: false,
+      };
+      coneData.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+        surfaceOccluders,
+        coneData,
+        range + 10,
+        info.casterStart,
+        selfEnd
+      );
+      const boundsCenter = originVec.clone().addScaledVector(dirVec, range * 0.5);
+      carHeadlights.push({
+        light: coneData,
+        boundsCenter,
+        boundsRadius: range * 0.58,
+        selfOccluderStart: info.casterStart,
+        selfOccluderEnd: selfEnd,
+      });
+    }
+
     const extX = hasSubway ? 72 : 38;
     const extZ = hasSubway ? 40 : 38;
     const minY = hasSubway ? -12 : -1;
@@ -739,6 +1187,7 @@ export function createStorefrontGenerator(
       shadowVolumeBounds: staticShadow.bounds,
       surfaceOccluders,
       undergroundOccluders,
+      carHeadlights,
       lightAnchors,
     };
   }

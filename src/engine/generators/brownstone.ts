@@ -81,6 +81,7 @@ export function createBrownstoneGenerator(
   } = subway;
 
   const hydrantOccluder = createClosedPrismOccluderTemplate(0.2, 0.22, 0.96, 8);
+  const yardTreeOccluder = createClosedPrismOccluderTemplate(0.55, 0.72, 3.2, 8);
   const hydrantBodyGeo = regGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.85, 8));
   const hydrantCapGeo = regGeo(new THREE.SphereGeometry(0.2, 8, 8));
 
@@ -174,13 +175,52 @@ export function createBrownstoneGenerator(
       pz: number,
       mat: THREE.Material,
       refU = 8,
-      rotX = 0
+      rotX = 0,
+      rotY = 0,
+      rotZ = 0
     ) => {
       const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
       tmpGeos.push(geo);
       const m = new THREE.Mesh(geo, mat);
       m.position.set(px, py, pz);
-      if (rotX !== 0) m.rotation.x = rotX;
+      if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
+      extGroup.add(m);
+    };
+
+    const pushCylinder = (
+      rTop: number,
+      rBot: number,
+      bh: number,
+      segs: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rotX = 0,
+      rotY = 0,
+      rotZ = 0
+    ) => {
+      const geo = new THREE.CylinderGeometry(rTop, rBot, bh, segs);
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(px, py, pz);
+      if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
+      extGroup.add(m);
+    };
+
+    const pushCone = (
+      radius: number,
+      bh: number,
+      segs: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material
+    ) => {
+      const geo = new THREE.ConeGeometry(radius, bh, segs);
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(px, py, pz);
       extGroup.add(m);
     };
 
@@ -681,10 +721,6 @@ export function createBrownstoneGenerator(
             }
             pushBox(0.42, 2.45, 0.06, bayX + 0.45, 6.02, rearWallZ + inZ * 0.36, mats.rustedIron, 2, inZ * 0.24);
           }
-          // Low rear service yard timber divider tucked close to rear wall
-          if (houseIdx % 2 === 0) {
-            pushBox(2.6, 0.96, 0.08, stoopX, 0.11 + 0.48, rearWallZ + inZ * 0.34, mats.weatheredWood, 4);
-          }
         }
 
         colliders.push(
@@ -757,6 +793,430 @@ export function createBrownstoneGenerator(
         for (const wzOffset of [-2.8, 2.8]) {
           for (const wy of [5.95, 8.15]) {
             pushWin(endX + endNormSign * 0.05, wy, row.zCenter + wzOffset, rotY, 0.88, 0.82, true);
+          }
+        }
+      }
+    }
+
+    // 8. Private Fenced Backyards (Wood & Brick Fences, Mews Walkway & Walkable Gates)
+    const YARD_TOP_Y = 0.168;
+    const MEWS_HALF_W = 1.35;
+    const isNearMonoLeg = (px: number, pz: number, padX = 1.75, padZ = 1.75): boolean => {
+      if (!isMonorail) return false;
+      return (
+        (Math.abs(px + 4.42) < padX && Math.abs(pz + 4.42) < padZ) ||
+        (Math.abs(px - 4.42) < padX && Math.abs(pz - 4.42) < padZ)
+      );
+    };
+
+    type FenceNodeKind = 'wood' | 'brick' | 'wall';
+    const pushWoodPost = (px: number, pz: number) => {
+      pushBox(0.14, 1.94, 0.14, px, 0.12 + 0.97, pz, mats.storefrontWoodDark, 4);
+      pushBox(0.18, 0.05, 0.18, px, 2.05 + 0.025, pz, mats.mahoganyWood, 4);
+    };
+    const pushBrickPier = (px: number, pz: number, stoneMat: THREE.Material) => {
+      pushBox(0.38, 1.9, 0.38, px, 0.15 + 0.95, pz, mats.darkBrick, 6);
+      pushBox(0.46, 0.1, 0.46, px, 2.04 + 0.05, pz, stoneMat, 6);
+    };
+
+    const buildWoodFenceSpan = (
+      x0: number,
+      z0: number,
+      x1: number,
+      z1: number,
+      startNode: FenceNodeKind,
+      endNode: FenceNodeKind,
+      normSign: -1 | 1,
+      addCollider = true
+    ) => {
+      const alongX = Math.abs(z1 - z0) < 1e-4;
+      const len = alongX ? Math.abs(x1 - x0) : Math.abs(z1 - z0);
+      if (len < 0.25) return;
+      const dir = alongX ? (x1 >= x0 ? 1 : -1) : z1 >= z0 ? 1 : -1;
+      const nSub = len > 2.35 ? Math.max(2, Math.round(len / 2.15)) : 1;
+      const subPts: Array<{ x: number; z: number; kind: FenceNodeKind }> = [];
+      for (let i = 0; i <= nSub; i++) {
+        const t = i / nSub;
+        const kind: FenceNodeKind = i === 0 ? startNode : i === nSub ? endNode : 'wood';
+        subPts.push({
+          x: THREE.MathUtils.lerp(x0, x1, t),
+          z: THREE.MathUtils.lerp(z0, z1, t),
+          kind,
+        });
+        if (i > 0 && i < nSub) {
+          pushWoodPost(subPts[i].x, subPts[i].z);
+        }
+      }
+
+      for (let i = 0; i < nSub; i++) {
+        const a = subPts[i];
+        const b = subPts[i + 1];
+        const bayLen = alongX ? Math.abs(b.x - a.x) : Math.abs(b.z - a.z);
+        const railInA = a.kind === 'brick' ? 0.155 : a.kind === 'wall' ? 0.04 : 0.05;
+        const railInB = b.kind === 'brick' ? 0.155 : b.kind === 'wall' ? 0.04 : 0.05;
+        const railLen = bayLen - railInA - railInB;
+        if (railLen > 0.08) {
+          const midS =
+            (alongX ? (a.x + b.x) * 0.5 : (a.z + b.z) * 0.5) +
+            dir * ((railInA - railInB) * 0.5);
+          const railNormOff = normSign * 0.012;
+          const rx = alongX ? midS : a.x + railNormOff;
+          const rz = alongX ? a.z + railNormOff : midS;
+          const trimX = alongX ? midS : a.x;
+          const trimZ = alongX ? a.z : midS;
+          for (const railY of [YARD_TOP_Y + 0.44, YARD_TOP_Y + 1.44]) {
+            pushBox(
+              alongX ? railLen : 0.044,
+              0.09,
+              alongX ? 0.044 : railLen,
+              rx,
+              railY,
+              rz,
+              mats.storefrontWoodDark,
+              4
+            );
+          }
+          pushBox(
+            alongX ? railLen : 0.095,
+            0.045,
+            alongX ? 0.095 : railLen,
+            trimX,
+            YARD_TOP_Y + 1.835,
+            trimZ,
+            mats.mahoganyWood,
+            4
+          );
+        }
+
+        const pickInA = a.kind === 'brick' ? 0.215 : a.kind === 'wall' ? 0.045 : 0.092;
+        const pickInB = b.kind === 'brick' ? 0.215 : b.kind === 'wall' ? 0.045 : 0.092;
+        const clearLen = bayLen - pickInA - pickInB;
+        if (clearLen >= 0.18) {
+          const pw = Math.min(0.2, clearLen * 0.92);
+          const nPickets = Math.max(1, Math.floor((clearLen + 0.025) / 0.23));
+          const p0S = (alongX ? a.x : a.z) + dir * (pickInA + pw * 0.5);
+          const p1S = (alongX ? b.x : b.z) - dir * (pickInB + pw * 0.5);
+          const picNormOff = -normSign * 0.036;
+          for (let k = 0; k < nPickets; k++) {
+            const pS = nPickets === 1 ? (p0S + p1S) * 0.5 : THREE.MathUtils.lerp(p0S, p1S, k / (nPickets - 1));
+            const pH = 1.66 + (k % 4) * 0.028;
+            const px = alongX ? pS : a.x + picNormOff;
+            const pz = alongX ? a.z + picNormOff : pS;
+            pushBox(
+              alongX ? pw : 0.032,
+              pH,
+              alongX ? 0.032 : pw,
+              px,
+              YARD_TOP_Y + 0.02 + pH * 0.5,
+              pz,
+              mats.weatheredWood,
+              4
+            );
+          }
+        }
+      }
+
+      const midX = (x0 + x1) * 0.5;
+      const midZ = (z0 + z1) * 0.5;
+      const casterW = alongX ? len : 0.16;
+      const casterD = alongX ? 0.16 : len;
+      pushStaticBoxCaster(
+        staticCasters,
+        cx,
+        cz,
+        rotSteps,
+        midX,
+        YARD_TOP_Y + 0.94,
+        midZ,
+        casterW,
+        1.88,
+        casterD
+      );
+      if (addCollider) {
+        colliders.push(
+          localBoxToWorldAABB(
+            cx,
+            cz,
+            rotSteps,
+            midX,
+            midZ,
+            alongX ? len * 0.5 + 0.08 : 0.18,
+            alongX ? 0.18 : len * 0.5 + 0.08,
+            YARD_TOP_Y + 2.05
+          )
+        );
+      }
+    };
+
+    const buildBrickFenceSpan = (
+      x0: number,
+      z0: number,
+      x1: number,
+      z1: number,
+      startNode: FenceNodeKind,
+      endNode: FenceNodeKind,
+      stoneMat: THREE.Material,
+      addCollider = true
+    ) => {
+      const alongX = Math.abs(z1 - z0) < 1e-4;
+      const len = alongX ? Math.abs(x1 - x0) : Math.abs(z1 - z0);
+      if (len < 0.35) return;
+      const dir = alongX ? (x1 >= x0 ? 1 : -1) : z1 >= z0 ? 1 : -1;
+      const nSub = len > 3.6 ? 2 : 1;
+      const subPts: Array<{ x: number; z: number; kind: FenceNodeKind }> = [];
+      for (let i = 0; i <= nSub; i++) {
+        const t = i / nSub;
+        const kind: FenceNodeKind = i === 0 ? startNode : i === nSub ? endNode : 'brick';
+        subPts.push({
+          x: THREE.MathUtils.lerp(x0, x1, t),
+          z: THREE.MathUtils.lerp(z0, z1, t),
+          kind,
+        });
+        if (i > 0 && i < nSub) {
+          pushBrickPier(subPts[i].x, subPts[i].z, stoneMat);
+        }
+      }
+
+      for (let i = 0; i < nSub; i++) {
+        const a = subPts[i];
+        const b = subPts[i + 1];
+        const bayLen = alongX ? Math.abs(b.x - a.x) : Math.abs(b.z - a.z);
+        const inA = a.kind === 'brick' ? 0.155 : a.kind === 'wall' ? 0.04 : 0.055;
+        const inB = b.kind === 'brick' ? 0.155 : b.kind === 'wall' ? 0.04 : 0.055;
+        const wallLen = bayLen - inA - inB;
+        if (wallLen > 0.12) {
+          const midS = (alongX ? (a.x + b.x) * 0.5 : (a.z + b.z) * 0.5) + dir * ((inA - inB) * 0.5);
+          const wx = alongX ? midS : a.x;
+          const wz = alongX ? a.z : midS;
+          pushBox(
+            alongX ? wallLen : 0.22,
+            1.69,
+            alongX ? 0.22 : wallLen,
+            wx,
+            0.13 + 0.845,
+            wz,
+            mats.darkBrick,
+            8
+          );
+        }
+
+        const copInA = a.kind === 'brick' ? 0.175 : a.kind === 'wall' ? 0.055 : 0.068;
+        const copInB = b.kind === 'brick' ? 0.175 : b.kind === 'wall' ? 0.055 : 0.068;
+        const copLen = bayLen - copInA - copInB;
+        if (copLen > 0.12) {
+          const midS = (alongX ? (a.x + b.x) * 0.5 : (a.z + b.z) * 0.5) + dir * ((copInA - copInB) * 0.5);
+          const wx = alongX ? midS : a.x;
+          const wz = alongX ? a.z : midS;
+          pushBox(
+            alongX ? copLen : 0.28,
+            0.1,
+            alongX ? 0.28 : copLen,
+            wx,
+            1.8 + 0.05,
+            wz,
+            stoneMat,
+            6
+          );
+        }
+      }
+
+      const midX = (x0 + x1) * 0.5;
+      const midZ = (z0 + z1) * 0.5;
+      const casterW = alongX ? len : 0.28;
+      const casterD = alongX ? 0.28 : len;
+      pushStaticBoxCaster(
+        staticCasters,
+        cx,
+        cz,
+        rotSteps,
+        midX,
+        0.14 + 0.9,
+        midZ,
+        casterW,
+        1.8,
+        casterD
+      );
+      if (addCollider) {
+        colliders.push(
+          localBoxToWorldAABB(
+            cx,
+            cz,
+            rotSteps,
+            midX,
+            midZ,
+            alongX ? len * 0.5 + 0.1 : 0.22,
+            alongX ? 0.22 : len * 0.5 + 0.1,
+            2.15
+          )
+        );
+      }
+    };
+
+    for (let rowIdx = 0; rowIdx < rowSpecs.length; rowIdx++) {
+      const row = rowSpecs[rowIdx];
+      const outZ = row.outZ;
+      const inZ = -outZ as -1 | 1;
+      const rearWallZ = row.zCenter + inZ * (houseD * 0.5);
+      const mewsZ = -inZ * MEWS_HALF_W;
+      const activeHouses = hasSubway && outZ < 0 ? [0, 1, 2] : [0, 1, 2, 3, 4, 5];
+      const activeSet = new Set(activeHouses);
+
+      const rowFenceMode = hashCoords(seed, bx, bz, 811 + rowIdx * 31) % 3;
+      const lotFenceKind = (hIdx: number): 'wood' | 'brick' =>
+        rowFenceMode === 0
+          ? 'wood'
+          : rowFenceMode === 1
+            ? 'brick'
+            : (hIdx + rowIdx) % 2 === 0
+              ? 'wood'
+              : 'brick';
+      const stoneTrimMat = (bx + rowIdx) % 2 === 0 ? mats.limestone : mats.brownstoneDark;
+
+      const boundaryKinds: FenceNodeKind[] = new Array(7).fill('wood');
+      for (let bIdx = 0; bIdx <= 6; bIdx++) {
+        const leftActive = bIdx > 0 && activeSet.has(bIdx - 1);
+        const rightActive = bIdx < 6 && activeSet.has(bIdx);
+        if (!leftActive && !rightActive) continue;
+        const bxPos = -21.6 + bIdx * 7.2;
+        const leftK = leftActive ? lotFenceKind(bIdx - 1) : null;
+        const rightK = rightActive ? lotFenceKind(bIdx) : null;
+        const bKind: 'wood' | 'brick' = leftK === 'brick' || rightK === 'brick' ? 'brick' : 'wood';
+        boundaryKinds[bIdx] = bKind;
+        if (bKind === 'brick') {
+          pushBrickPier(bxPos, mewsZ, stoneTrimMat);
+        } else {
+          pushWoodPost(bxPos, mewsZ);
+        }
+        if (bKind === 'brick') {
+          buildBrickFenceSpan(bxPos, rearWallZ, bxPos, mewsZ, 'wall', bKind, stoneTrimMat, true);
+        } else {
+          buildWoodFenceSpan(bxPos, rearWallZ, bxPos, mewsZ, 'wall', bKind, bIdx % 2 === 0 ? 1 : -1, true);
+        }
+      }
+
+      for (const hIdx of activeHouses) {
+        const hx = houseXs[hIdx];
+        const doorSide = hIdx % 2 === 0 ? 1 : -1;
+        const stoopX = hx + doorSide * 1.78;
+        const lotKind = lotFenceKind(hIdx);
+        const leftX = hx - 3.6;
+        const rightX = hx + 3.6;
+        const leftCorner = boundaryKinds[hIdx];
+        const rightCorner = boundaryKinds[hIdx + 1];
+
+        // Grass / soil backyard ground pad (0.028m above sidewalk)
+        const yardMat = (hashCoords(seed, bx, bz, 841 + rowIdx * 17 + hIdx) % 4) === 0 ? mats.yardDirt : mats.gardenGrass;
+        pushBox(6.72, 0.044, 4.14, hx, YARD_TOP_Y - 0.022, (rearWallZ + mewsZ) * 0.5, yardMat, 6);
+
+        // Rear stone patio & door threshold step
+        const patioZ = rearWallZ + inZ * 0.9;
+        if (!isNearMonoLeg(stoopX, patioZ, 2.25, 1.95)) {
+          pushBox(2.52, 0.044, 1.44, stoopX, YARD_TOP_Y + 0.004, patioZ, stoneTrimMat, 4);
+        }
+        const backStepZ = rearWallZ + inZ * 0.28;
+        if (!isNearMonoLeg(stoopX, backStepZ, 1.9, 1.8)) {
+          pushBox(1.38, 0.14, 0.44, stoopX, 0.17 + 0.07, backStepZ, mats.brownstone, 4);
+        }
+
+        // Mews back fence with centered rear gate aligned to stoopX
+        const gateHalfW = 0.88;
+        const gL = stoopX - gateHalfW;
+        const gR = stoopX + gateHalfW;
+        if (lotKind === 'brick') {
+          pushBrickPier(gL, mewsZ, stoneTrimMat);
+          pushBrickPier(gR, mewsZ, stoneTrimMat);
+          buildBrickFenceSpan(leftX, mewsZ, gL, mewsZ, leftCorner, 'brick', stoneTrimMat, true);
+          buildBrickFenceSpan(gR, mewsZ, rightX, mewsZ, 'brick', rightCorner, stoneTrimMat, true);
+        } else {
+          pushWoodPost(gL, mewsZ);
+          pushWoodPost(gR, mewsZ);
+          buildWoodFenceSpan(leftX, mewsZ, gL, mewsZ, leftCorner, 'wood', inZ, true);
+          buildWoodFenceSpan(gR, mewsZ, rightX, mewsZ, 'wood', rightCorner, inZ, true);
+        }
+
+        const gateRoll = hashCoords(seed, bx, bz, 887 + rowIdx * 23 + hIdx * 7) % 100;
+        const isGateOpen = (hIdx === 0 && rowIdx === 0) || (hIdx === 1 && rowIdx === 1) || gateRoll < 60;
+        const clearGateW = lotKind === 'brick' ? 1.32 : 1.56;
+        const leafW = Math.min(1.24, clearGateW - 0.08);
+        const yardInDir = -inZ;
+        if (isGateOpen) {
+          const gateYaw = -yardInDir * 1.02;
+          const ux = Math.cos(gateYaw);
+          const uz = -Math.sin(gateYaw);
+          const hingeX = gL + (lotKind === 'brick' ? 0.23 : 0.1);
+          const lx = hingeX + ux * (leafW * 0.5);
+          const lz = mewsZ + uz * (leafW * 0.5);
+          if (!isNearMonoLeg(lx, lz, 1.5, 1.5)) {
+            if (lotKind === 'brick') {
+              pushBox(leafW, 0.06, 0.056, lx, YARD_TOP_Y + 0.28, lz, mats.rustedIron, 2, 0, gateYaw);
+              pushBox(leafW, 0.06, 0.056, lx, YARD_TOP_Y + 1.32, lz, mats.rustedIron, 2, 0, gateYaw);
+              for (let bp = -2; bp <= 2; bp++) {
+                const dist = leafW * (0.5 + bp * 0.18);
+                const bpx = hingeX + ux * dist;
+                const bpz = mewsZ + uz * dist;
+                pushBox(0.028, 1.24, 0.028, bpx, YARD_TOP_Y + 0.8, bpz, mats.rustedIron, 2, 0, gateYaw);
+              }
+            } else {
+              pushBox(leafW, 1.44, 0.04, lx, YARD_TOP_Y + 0.78, lz, mats.weatheredWood, 4, 0, gateYaw);
+              pushBox(leafW - 0.04, 0.08, 0.065, lx, YARD_TOP_Y + 0.36, lz, mats.mahoganyWood, 2, 0, gateYaw);
+            }
+            pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, lx, YARD_TOP_Y + 0.75, lz, leafW, 1.44, 0.12, 0, gateYaw, 0);
+          }
+        } else {
+          if (lotKind === 'brick') {
+            pushBox(leafW, 0.06, 0.056, stoopX, YARD_TOP_Y + 0.28, mewsZ, mats.rustedIron, 2);
+            pushBox(leafW, 0.06, 0.056, stoopX, YARD_TOP_Y + 1.32, mewsZ, mats.rustedIron, 2);
+            for (let bp = -3; bp <= 3; bp++) {
+              pushBox(0.028, 1.28, 0.028, stoopX + bp * 0.18, YARD_TOP_Y + 0.8, mewsZ, mats.rustedIron, 2);
+            }
+          } else {
+            pushBox(leafW, 1.46, 0.04, stoopX, YARD_TOP_Y + 0.79, mewsZ, mats.weatheredWood, 4);
+            pushBox(leafW - 0.06, 0.08, 0.068, stoopX, YARD_TOP_Y + 0.36, mewsZ, mats.mahoganyWood, 2);
+            pushBox(leafW - 0.06, 0.08, 0.068, stoopX, YARD_TOP_Y + 1.22, mewsZ, mats.mahoganyWood, 2);
+          }
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, stoopX, mewsZ, leafW * 0.5 + 0.06, 0.16, YARD_TOP_Y + 1.75)
+          );
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, stoopX, YARD_TOP_Y + 0.75, mewsZ, leafW, 1.44, 0.12);
+        }
+
+        // Backyard interior feature opposite patio (strictly clear of u=0 monorail bent legs)
+        const propX = hx - doorSide * 1.55;
+        const propZ = rearWallZ + inZ * 2.45;
+        if (!isNearMonoLeg(propX, propZ, 1.95, 1.95)) {
+          const propStyle = hashCoords(seed, bx, bz, 911 + rowIdx * 29 + hIdx * 13) % 4;
+          if (propStyle === 0) {
+            // Backyard cypress tree
+            pushCylinder(0.14, 0.19, 1.45, 8, propX, YARD_TOP_Y + 0.715, propZ, mats.mahoganyWood);
+            pushCone(0.84, 1.95, 8, propX, YARD_TOP_Y + 2.08, propZ, mats.cypressFoliage);
+            pushCone(0.58, 1.45, 8, propX, YARD_TOP_Y + 3.05, propZ, mats.cypressFoliage);
+            pushStaticPrismCaster(staticCasters, yardTreeOccluder, cx, cz, rotSteps, propX, YARD_TOP_Y + 1.6, propZ);
+            colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, propX, propZ, 0.34, 0.34, YARD_TOP_Y + 2.4));
+          } else if (propStyle === 1) {
+            // Garden bench + brick shrub planter
+            pushBox(0.14, 0.42, 0.42, propX - 0.56, YARD_TOP_Y + 0.2, propZ, stoneTrimMat, 2);
+            pushBox(0.14, 0.42, 0.42, propX + 0.56, YARD_TOP_Y + 0.2, propZ, stoneTrimMat, 2);
+            pushBox(1.42, 0.07, 0.48, propX, YARD_TOP_Y + 0.44, propZ, mats.mahoganyWood, 4);
+            pushBox(1.36, 0.34, 0.06, propX, YARD_TOP_Y + 0.68, propZ - inZ * 0.2, mats.mahoganyWood, 4, inZ * 0.14);
+            pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, propX, YARD_TOP_Y + 0.44, propZ, 1.42, 0.88, 0.54);
+            colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, propX, propZ, 0.76, 0.32, YARD_TOP_Y + 1.1));
+          } else if (propStyle === 2) {
+            // Raised brick planter bed & shrubs
+            pushBox(2.04, 0.44, 1.12, propX, YARD_TOP_Y + 0.21, propZ, mats.darkBrick, 6);
+            pushBox(1.76, 0.1, 0.86, propX, YARD_TOP_Y + 0.42, propZ, mats.yardDirt, 4);
+            pushCone(0.42, 0.78, 7, propX - 0.48, YARD_TOP_Y + 0.82, propZ, mats.cypressFoliage);
+            pushCone(0.36, 0.68, 7, propX + 0.46, YARD_TOP_Y + 0.77, propZ + 0.06, mats.cypressFoliage);
+            pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, propX, YARD_TOP_Y + 0.24, propZ, 2.04, 0.48, 1.12);
+            colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, propX, propZ, 1.06, 0.6, YARD_TOP_Y + 1.1));
+          } else {
+            // Sloped timber coal bin & clothesline T-post
+            pushBox(1.22, 0.78, 0.68, propX - 0.35, YARD_TOP_Y + 0.38, propZ, mats.weatheredWood, 4);
+            pushBox(1.32, 0.06, 0.76, propX - 0.35, YARD_TOP_Y + 0.82, propZ, mats.mahoganyWood, 4, -inZ * 0.1);
+            pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, propX - 0.35, YARD_TOP_Y + 0.42, propZ, 1.26, 0.86, 0.72);
+            colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, propX - 0.35, propZ, 0.68, 0.42, YARD_TOP_Y + 1.1));
+            pushBox(0.11, 2.28, 0.11, propX + 0.78, YARD_TOP_Y + 1.13, propZ, mats.storefrontWoodDark, 4);
+            pushBox(0.92, 0.09, 0.14, propX + 0.78, YARD_TOP_Y + 2.29, propZ, mats.mahoganyWood, 4);
+            pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, propX + 0.78, YARD_TOP_Y + 1.14, propZ, 0.14, 2.28, 0.14);
           }
         }
       }

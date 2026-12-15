@@ -267,24 +267,24 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   const truckRadCoreGeo = regGeo(new THREE.BoxGeometry(0.74, 0.72, 0.06));
   const truckRadCapGeo = regGeo(new THREE.CylinderGeometry(0.065, 0.075, 0.09, 10));
   const truckCabLowerGeo = regGeo(new THREE.BoxGeometry(1.64, 0.84, 0.92));
-  const truckCabBackGeo = regGeo(new THREE.BoxGeometry(1.64, 1.56, 0.12));
-  const truckCabPostGeo = regGeo(new THREE.BoxGeometry(0.08, 0.76, 0.08));
+  const truckCabBackGeo = regGeo(new THREE.BoxGeometry(1.60, 1.56, 0.12));
+  const truckCabPostGeo = regGeo(new THREE.BoxGeometry(0.08, 0.78, 0.08));
   const truckCabRoofGeo = regGeo(new THREE.BoxGeometry(1.74, 0.1, 1.12));
   const truckCabVisorGeo = regGeo(new THREE.BoxGeometry(1.66, 0.05, 0.36));
-  const truckWindshieldFrameGeo = regGeo(new THREE.BoxGeometry(1.56, 0.72, 0.08));
-  const truckWindshieldGlassGeo = regGeo(new THREE.BoxGeometry(1.42, 0.58, 0.095));
+  const truckWindshieldFrameGeo = regGeo(new THREE.BoxGeometry(1.50, 0.72, 0.08));
+  const truckWindshieldGlassGeo = regGeo(new THREE.BoxGeometry(1.38, 0.58, 0.11));
   const truckSeatGeo = regGeo(new THREE.BoxGeometry(1.42, 0.28, 0.44));
   const truckSteerColGeo = regGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.78, 8));
   const truckSteerWheelGeo = regGeo(new THREE.TorusGeometry(0.19, 0.025, 6, 14));
   const truckFenderTopGeo = regGeo(new THREE.BoxGeometry(0.42, 0.06, 0.86));
-  const truckFenderSlopeGeo = regGeo(new THREE.BoxGeometry(0.42, 0.06, 0.58));
+  const truckFenderSlopeGeo = regGeo(new THREE.BoxGeometry(0.40, 0.06, 0.58));
   const truckRunBoardGeo = regGeo(new THREE.BoxGeometry(0.36, 0.06, 1.14));
-  const truckBedDeckGeo = regGeo(new THREE.BoxGeometry(2.08, 0.14, 2.92));
+  const truckBedDeckGeo = regGeo(new THREE.BoxGeometry(2.00, 0.14, 2.92));
   const truckBedBeamGeo = regGeo(new THREE.BoxGeometry(1.86, 0.14, 0.14));
   const truckStakePostGeo = regGeo(new THREE.BoxGeometry(0.08, 1.12, 0.08));
-  const truckSideSlatGeo = regGeo(new THREE.BoxGeometry(0.055, 0.16, 2.84));
-  const truckFrontSlatGeo = regGeo(new THREE.BoxGeometry(1.98, 0.16, 0.055));
-  const truckTailgateGeo = regGeo(new THREE.BoxGeometry(2.02, 0.62, 0.075));
+  const truckSideSlatGeo = regGeo(new THREE.BoxGeometry(0.055, 0.16, 2.76));
+  const truckFrontSlatGeo = regGeo(new THREE.BoxGeometry(1.76, 0.16, 0.055));
+  const truckTailgateGeo = regGeo(new THREE.BoxGeometry(1.90, 0.62, 0.075));
   const truckLampStalkGeo = regGeo(new THREE.CylinderGeometry(0.028, 0.032, 0.34, 8));
   const truckLampBarGeo = regGeo(new THREE.CylinderGeometry(0.022, 0.022, 1.36, 8));
   truckLampBarGeo.rotateZ(Math.PI / 2);
@@ -749,7 +749,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     const cabLower = new THREE.Mesh(truckCabLowerGeo, bodyMat);
     cabLower.position.set(0, 1.14, 0.72);
     const cabBack = new THREE.Mesh(truckCabBackGeo, bodyMat);
-    cabBack.position.set(0, 1.56, 0.3);
+    cabBack.position.set(0, 1.56, 0.28);
     const windshieldFrame = new THREE.Mesh(truckWindshieldFrameGeo, bodyMat);
     windshieldFrame.position.set(0, 1.9, 1.13);
     const windshieldGlass = new THREE.Mesh(truckWindshieldGlassGeo, matsLib.carGlass);
@@ -761,7 +761,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     cabVisor.rotation.x = 0.24;
     bodyGroup.add(cabLower, cabBack, windshieldFrame, windshieldGlass, cabRoof, cabVisor);
 
-    for (const px of [-0.76, 0.76]) {
+    for (const px of [-0.74, 0.74]) {
       for (const pz of [0.32, 1.12]) {
         const post = new THREE.Mesh(truckCabPostGeo, bodyMat);
         post.position.set(px, 1.92, pz);
@@ -818,7 +818,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       const slatYs = isDead ? [1.24, 1.56] : [1.24, 1.56, 1.88];
       for (const sy of slatYs) {
         const slat = new THREE.Mesh(truckSideSlatGeo, matsLib.weatheredWood);
-        slat.position.set(side * 0.935, sy, -1.24);
+        slat.position.set(side * 0.92, sy, -1.24);
         if (isDead && sy === 1.56 && side === 1) {
           slat.rotation.x = 0.04;
         }
@@ -827,13 +827,13 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     }
     for (const sy of [1.24, 1.56, 1.88]) {
       const fSlat = new THREE.Mesh(truckFrontSlatGeo, matsLib.weatheredWood);
-      fSlat.position.set(0, sy, 0.16);
+      fSlat.position.set(0, sy, 0.15);
       bodyGroup.add(fSlat);
     }
     // Live trucks have closed tailgate; dead trucks have tailgate dropped/hanging or missing
     if (!isDead) {
       const tailgate = new THREE.Mesh(truckTailgateGeo, matsLib.weatheredWood);
-      tailgate.position.set(0, 1.32, -2.68);
+      tailgate.position.set(0, 1.32, -2.69);
       bodyGroup.add(tailgate);
     } else if (variantIdx % 2 === 0) {
       const droppedGate = new THREE.Mesh(truckTailgateGeo, matsLib.weatheredWood);
@@ -845,15 +845,15 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     // Optional harbor cargo loaded in the stake bed
     if (withCargo && !isDead) {
       const c1 = new THREE.Mesh(truckCargoCrateGeo, matsLib.crateWood);
-      c1.position.set(-0.38, 1.39, -0.58);
+      c1.position.set(-0.44, 1.385, -0.56);
       c1.rotation.y = 0.08;
       const c2 = new THREE.Mesh(truckCargoCrateGeo, matsLib.crateWood);
       c2.scale.set(0.86, 0.82, 0.92);
-      c2.position.set(0.42, 1.32, -1.12);
+      c2.position.set(0.46, 1.3, -1.18);
       c2.rotation.y = -0.14;
       const c3 = new THREE.Mesh(truckCargoCrateGeo, matsLib.crateWood);
       c3.scale.set(0.74, 0.72, 0.76);
-      c3.position.set(-0.28, 2.01, -0.62);
+      c3.position.set(-0.32, 2.01, -0.6);
       c3.rotation.y = -0.22;
       const barrel = new THREE.Mesh(truckCargoBarrelGeo, matsLib.rustedIron);
       barrel.position.set(-0.46, 1.47, -1.96);
@@ -1340,7 +1340,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       const cover = new THREE.Mesh(ledgerBookGeo, mats.velvetCrimson);
       cover.position.y = 0.045;
       const clasp = new THREE.Mesh(ledgerClaspGeo, mats.agedBrass);
-      clasp.position.set(0.24, 0.05, 0);
+      clasp.position.set(0.24, 0.062, 0);
       const pen = new THREE.Mesh(ledgerPenGeo, mats.agedBrass);
       pen.rotation.z = Math.PI / 2;
       pen.rotation.y = 0.4;
