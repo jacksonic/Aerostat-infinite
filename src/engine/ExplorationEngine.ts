@@ -1508,7 +1508,7 @@ export class ExplorationEngine {
               (clampedRelLat > 0.86
                 ? THREE.MathUtils.lerp(
                     STREETCAR_FLOOR_OFFSET_Y,
-                    0.26,
+                    0.38,
                     THREE.MathUtils.clamp((clampedRelLat - 0.86) / 0.65, 0, 1)
                   )
                 : STREETCAR_FLOOR_OFFSET_Y);
