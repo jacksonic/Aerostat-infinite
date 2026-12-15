@@ -9,7 +9,7 @@ import {
   UNIT_BOX_OCCLUDER,
   createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
-import { CityBuilderContext, localToWorldXZ } from './shared';
+import { CityBuilderContext, isInsideOppositeUnionPlatform, localToWorldXZ } from './shared';
 
 export interface PersonShadowSpec {
   parent: THREE.Object3D;
@@ -1471,7 +1471,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       let sy = spot.y;
       let sz = spot.z;
       const [initWx, initWz] = localToWorldXZ(sx, sz, cx, cz, rotSteps);
-      if (isPointInStreetcarClearance(initWx, initWz, 0.85)) {
+      if (isPointInStreetcarClearance(initWx, initWz, 0.85) || isInsideOppositeUnionPlatform(initWx, initWz, 0.45)) {
         const candidates: Array<[number, number]> = [];
         for (const inset of [26.6, 25.0, 23.5]) {
           const ix = Math.abs(spot.x) > inset ? Math.sign(spot.x) * inset : spot.x;
@@ -1494,7 +1494,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         for (let c = 0; c < candidates.length; c++) {
           const [nx, nz] = candidates[c];
           const [cwx, cwz] = localToWorldXZ(nx, nz, cx, cz, rotSteps);
-          if (!isPointInStreetcarClearance(cwx, cwz, 0.85)) {
+          if (!isPointInStreetcarClearance(cwx, cwz, 0.85) && !isInsideOppositeUnionPlatform(cwx, cwz, 0.45)) {
             sx = nx;
             sz = nz;
             if (sy < 0.14 && Math.abs(sx) <= 28.8 && Math.abs(sz) <= 28.8) {
@@ -1557,11 +1557,11 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         let lz = sz + offZ;
         let [wax, waz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
         let letterYaw = rng() * Math.PI * 2;
-        if (isPointInStreetcarClearance(wax, waz, 0.75)) {
+        if (isPointInStreetcarClearance(wax, waz, 0.75) || isInsideOppositeUnionPlatform(wax, waz, 0.45)) {
           const flippedX = sx - offX;
           const flippedZ = sz - offZ;
           const [fx, fz] = localToWorldXZ(flippedX, flippedZ, cx, cz, rotSteps);
-          if (!isPointInStreetcarClearance(fx, fz, 0.75)) {
+          if (!isPointInStreetcarClearance(fx, fz, 0.75) && !isInsideOppositeUnionPlatform(fx, fz, 0.45)) {
             lx = flippedX;
             lz = flippedZ;
             wax = fx;
@@ -1570,7 +1570,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
             const inX = sx - Math.sign(sx || 1) * 0.55;
             const inZ = sz - Math.sign(sz || 1) * 0.55;
             const [ix, iz] = localToWorldXZ(inX, inZ, cx, cz, rotSteps);
-            if (isPointInStreetcarClearance(ix, iz, 0.75)) {
+            if (isPointInStreetcarClearance(ix, iz, 0.75) || isInsideOppositeUnionPlatform(ix, iz, 0.45)) {
               return;
             }
             lx = inX;

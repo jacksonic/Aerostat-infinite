@@ -1,3 +1,196 @@
+export interface PianoBarNote {
+  beat: number;
+  midi: number;
+  vel: number;
+  dur: number;
+  hand: 'L' | 'R';
+}
+
+const PIANO_BEAT_SEC = 60 / 66; // Slow ~66 BPM late-night ballroom ballad
+const PIANO_BAR_BEATS = 4;
+
+// 16-bar Lonely C-Minor 1930s Piano Bar Ballad (pitch classes strictly in C minor: C, D, Eb, F, G, Ab, Bb, B)
+export const PIANO_BAR_BARS: ReadonlyArray<ReadonlyArray<PianoBarNote>> = [
+  // Bar 0: Cm9
+  [
+    { beat: 0.0, midi: 36, vel: 0.56, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 43, vel: 0.44, dur: 3.2, hand: 'L' },
+    { beat: 1.0, midi: 51, vel: 0.42, dur: 2.3, hand: 'L' },
+    { beat: 1.03, midi: 55, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.06, midi: 62, vel: 0.38, dur: 2.2, hand: 'L' },
+    { beat: 0.5, midi: 67, vel: 0.58, dur: 1.4, hand: 'R' },
+    { beat: 1.5, midi: 72, vel: 0.66, dur: 1.5, hand: 'R' },
+    { beat: 2.5, midi: 75, vel: 0.72, dur: 1.5, hand: 'R' },
+    { beat: 3.5, midi: 74, vel: 0.54, dur: 1.1, hand: 'R' },
+  ],
+  // Bar 1: Cm7/Bb
+  [
+    { beat: 0.0, midi: 34, vel: 0.54, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 43, vel: 0.42, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 51, vel: 0.40, dur: 2.2, hand: 'L' },
+    { beat: 1.04, midi: 58, vel: 0.40, dur: 2.2, hand: 'L' },
+    { beat: 0.0, midi: 72, vel: 0.62, dur: 2.8, hand: 'R' },
+    { beat: 3.0, midi: 67, vel: 0.42, dur: 1.4, hand: 'R' },
+  ],
+  // Bar 2: Abmaj7
+  [
+    { beat: 0.0, midi: 32, vel: 0.56, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 39, vel: 0.44, dur: 3.2, hand: 'L' },
+    { beat: 1.0, midi: 48, vel: 0.42, dur: 2.3, hand: 'L' },
+    { beat: 1.03, midi: 55, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.06, midi: 63, vel: 0.36, dur: 2.2, hand: 'L' },
+    { beat: 0.5, midi: 68, vel: 0.58, dur: 1.5, hand: 'R' },
+    { beat: 1.75, midi: 70, vel: 0.54, dur: 1.1, hand: 'R' },
+    { beat: 2.5, midi: 72, vel: 0.68, dur: 1.5, hand: 'R' },
+    { beat: 3.5, midi: 67, vel: 0.50, dur: 1.0, hand: 'R' },
+  ],
+  // Bar 3: G7b9
+  [
+    { beat: 0.0, midi: 31, vel: 0.56, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 38, vel: 0.42, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 53, vel: 0.42, dur: 2.3, hand: 'L' },
+    { beat: 1.04, midi: 59, vel: 0.44, dur: 2.3, hand: 'L' },
+    { beat: 1.08, midi: 68, vel: 0.40, dur: 2.0, hand: 'L' },
+    { beat: 0.0, midi: 65, vel: 0.56, dur: 1.6, hand: 'R' },
+    { beat: 1.5, midi: 63, vel: 0.52, dur: 1.3, hand: 'R' },
+    { beat: 2.5, midi: 62, vel: 0.48, dur: 2.1, hand: 'R' },
+  ],
+  // Bar 4: Cm(add9)
+  [
+    { beat: 0.0, midi: 36, vel: 0.54, dur: 3.3, hand: 'L' },
+    { beat: 0.04, midi: 43, vel: 0.42, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 50, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.03, midi: 51, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.06, midi: 55, vel: 0.38, dur: 2.2, hand: 'L' },
+    { beat: 0.5, midi: 67, vel: 0.56, dur: 1.2, hand: 'R' },
+    { beat: 1.5, midi: 72, vel: 0.64, dur: 1.3, hand: 'R' },
+    { beat: 2.5, midi: 74, vel: 0.68, dur: 1.2, hand: 'R' },
+    { beat: 3.5, midi: 75, vel: 0.72, dur: 1.2, hand: 'R' },
+  ],
+  // Bar 5: Fm9/C
+  [
+    { beat: 0.0, midi: 41, vel: 0.54, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 48, vel: 0.42, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 51, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.04, midi: 56, vel: 0.42, dur: 2.3, hand: 'L' },
+    { beat: 1.08, midi: 62, vel: 0.36, dur: 2.1, hand: 'L' },
+    { beat: 0.5, midi: 77, vel: 0.70, dur: 1.8, hand: 'R' },
+    { beat: 2.0, midi: 75, vel: 0.62, dur: 1.5, hand: 'R' },
+    { beat: 3.25, midi: 72, vel: 0.54, dur: 1.3, hand: 'R' },
+  ],
+  // Bar 6: Dm7b5
+  [
+    { beat: 0.0, midi: 38, vel: 0.55, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 44, vel: 0.44, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 48, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.04, midi: 53, vel: 0.42, dur: 2.3, hand: 'L' },
+    { beat: 1.08, midi: 60, vel: 0.36, dur: 2.1, hand: 'L' },
+    { beat: 0.0, midi: 74, vel: 0.64, dur: 1.7, hand: 'R' },
+    { beat: 1.5, midi: 72, vel: 0.58, dur: 1.5, hand: 'R' },
+    { beat: 2.75, midi: 68, vel: 0.50, dur: 1.8, hand: 'R' },
+  ],
+  // Bar 7: G7alt
+  [
+    { beat: 0.0, midi: 31, vel: 0.58, dur: 3.5, hand: 'L' },
+    { beat: 0.04, midi: 41, vel: 0.44, dur: 3.2, hand: 'L' },
+    { beat: 1.0, midi: 47, vel: 0.44, dur: 2.3, hand: 'L' },
+    { beat: 1.04, midi: 51, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.08, midi: 56, vel: 0.38, dur: 2.1, hand: 'L' },
+    { beat: 0.0, midi: 67, vel: 0.54, dur: 2.2, hand: 'R' },
+    { beat: 2.0, midi: 71, vel: 0.58, dur: 1.3, hand: 'R' },
+    { beat: 3.0, midi: 74, vel: 0.52, dur: 1.5, hand: 'R' },
+  ],
+  // Bar 8: Fm9
+  [
+    { beat: 0.0, midi: 41, vel: 0.54, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 48, vel: 0.42, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 55, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.04, midi: 56, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.08, midi: 63, vel: 0.38, dur: 2.1, hand: 'L' },
+    { beat: 0.5, midi: 72, vel: 0.64, dur: 1.4, hand: 'R' },
+    { beat: 1.5, midi: 70, vel: 0.58, dur: 1.2, hand: 'R' },
+    { beat: 2.5, midi: 68, vel: 0.56, dur: 1.2, hand: 'R' },
+    { beat: 3.5, midi: 67, vel: 0.48, dur: 1.1, hand: 'R' },
+  ],
+  // Bar 9: Bb13
+  [
+    { beat: 0.0, midi: 34, vel: 0.54, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 41, vel: 0.42, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 44, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.04, midi: 50, vel: 0.42, dur: 2.3, hand: 'L' },
+    { beat: 1.08, midi: 55, vel: 0.38, dur: 2.1, hand: 'L' },
+    { beat: 0.5, midi: 65, vel: 0.54, dur: 1.3, hand: 'R' },
+    { beat: 1.5, midi: 67, vel: 0.56, dur: 1.2, hand: 'R' },
+    { beat: 2.5, midi: 68, vel: 0.58, dur: 1.2, hand: 'R' },
+    { beat: 3.5, midi: 70, vel: 0.60, dur: 1.1, hand: 'R' },
+  ],
+  // Bar 10: Ebmaj7
+  [
+    { beat: 0.0, midi: 39, vel: 0.54, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 46, vel: 0.42, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 55, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.04, midi: 62, vel: 0.38, dur: 2.2, hand: 'L' },
+    { beat: 0.5, midi: 67, vel: 0.60, dur: 1.5, hand: 'R' },
+    { beat: 1.75, midi: 70, vel: 0.62, dur: 1.3, hand: 'R' },
+    { beat: 2.75, midi: 75, vel: 0.72, dur: 1.9, hand: 'R' },
+  ],
+  // Bar 11: Abmaj7
+  [
+    { beat: 0.0, midi: 32, vel: 0.54, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 39, vel: 0.42, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 48, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.04, midi: 55, vel: 0.38, dur: 2.2, hand: 'L' },
+    { beat: 0.0, midi: 74, vel: 0.64, dur: 1.7, hand: 'R' },
+    { beat: 1.5, midi: 72, vel: 0.60, dur: 1.4, hand: 'R' },
+    { beat: 2.75, midi: 70, vel: 0.52, dur: 1.0, hand: 'R' },
+    { beat: 3.5, midi: 68, vel: 0.48, dur: 1.1, hand: 'R' },
+  ],
+  // Bar 12: Dm7b5
+  [
+    { beat: 0.0, midi: 38, vel: 0.54, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 44, vel: 0.42, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 48, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.04, midi: 53, vel: 0.40, dur: 2.2, hand: 'L' },
+    { beat: 0.5, midi: 65, vel: 0.56, dur: 1.3, hand: 'R' },
+    { beat: 1.5, midi: 68, vel: 0.60, dur: 1.3, hand: 'R' },
+    { beat: 2.5, midi: 72, vel: 0.64, dur: 2.0, hand: 'R' },
+  ],
+  // Bar 13: G7b9
+  [
+    { beat: 0.0, midi: 31, vel: 0.56, dur: 3.4, hand: 'L' },
+    { beat: 0.04, midi: 38, vel: 0.42, dur: 3.1, hand: 'L' },
+    { beat: 1.0, midi: 53, vel: 0.40, dur: 2.3, hand: 'L' },
+    { beat: 1.04, midi: 56, vel: 0.38, dur: 2.2, hand: 'L' },
+    { beat: 1.08, midi: 59, vel: 0.42, dur: 2.1, hand: 'L' },
+    { beat: 0.25, midi: 71, vel: 0.62, dur: 1.4, hand: 'R' },
+    { beat: 1.5, midi: 72, vel: 0.64, dur: 1.2, hand: 'R' },
+    { beat: 2.5, midi: 71, vel: 0.54, dur: 1.0, hand: 'R' },
+    { beat: 3.25, midi: 67, vel: 0.46, dur: 1.2, hand: 'R' },
+  ],
+  // Bar 14: Cm(add9)
+  [
+    { beat: 0.0, midi: 36, vel: 0.56, dur: 3.6, hand: 'L' },
+    { beat: 0.04, midi: 43, vel: 0.42, dur: 3.3, hand: 'L' },
+    { beat: 1.0, midi: 51, vel: 0.40, dur: 2.4, hand: 'L' },
+    { beat: 1.04, midi: 55, vel: 0.38, dur: 2.4, hand: 'L' },
+    { beat: 1.08, midi: 62, vel: 0.36, dur: 2.3, hand: 'L' },
+    { beat: 0.5, midi: 63, vel: 0.56, dur: 1.7, hand: 'R' },
+    { beat: 2.0, midi: 62, vel: 0.48, dur: 1.4, hand: 'R' },
+    { beat: 3.0, midi: 60, vel: 0.44, dur: 1.8, hand: 'R' },
+  ],
+  // Bar 15: G7sus4 -> G7b9 lingering turnaround
+  [
+    { beat: 0.0, midi: 31, vel: 0.54, dur: 3.5, hand: 'L' },
+    { beat: 0.04, midi: 38, vel: 0.40, dur: 3.2, hand: 'L' },
+    { beat: 1.0, midi: 48, vel: 0.36, dur: 1.2, hand: 'L' },
+    { beat: 2.25, midi: 47, vel: 0.40, dur: 1.6, hand: 'L' },
+    { beat: 2.29, midi: 53, vel: 0.38, dur: 1.6, hand: 'L' },
+    { beat: 2.33, midi: 56, vel: 0.34, dur: 1.5, hand: 'L' },
+    { beat: 1.0, midi: 62, vel: 0.48, dur: 1.6, hand: 'R' },
+    { beat: 2.5, midi: 67, vel: 0.44, dur: 1.8, hand: 'R' },
+  ],
+];
+
 export class AtmosphericAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -30,6 +223,19 @@ export class AtmosphericAudioEngine {
   private squealOscB: OscillatorNode | null = null;
   private curvePanner: StereoPannerNode | null = null;
   private curveModPhase = 0;
+
+  // Titanic lonely minor-key piano bar nodes & sequencer state
+  private pianoBusGain: GainNode | null = null;
+  private pianoFilter: BiquadFilterNode | null = null;
+  private pianoPanner: StereoPannerNode | null = null;
+  private pianoMasterGain: GainNode | null = null;
+  private pianoProximity = 0;
+  private pianoPan = 0;
+  private pianoBarActive = false;
+  private pianoBarIndex = 0;
+  private pianoCycleCount = 0;
+  private pianoBeatClock = 0;
+  private pianoAwayTimer = 0;
 
   private musicTimer: number | null = null;
   private padTimer: number | null = null;
@@ -83,6 +289,7 @@ export class AtmosphericAudioEngine {
       this.setupZeppelinRumble(ctx, ambienceGain);
       this.setupSubwayRumble(ctx, ambienceGain);
       this.setupCurveSquealAndGrind(ctx, ambienceGain);
+      this.setupTitanicPiano(ctx, master);
       this.startSoundtrackLoops();
 
       this.started = true;
@@ -450,6 +657,153 @@ export class AtmosphericAudioEngine {
     osc2.stop(now + 3.4);
   }
 
+  private setupTitanicPiano(ctx: AudioContext, master: GainNode): void {
+    const bus = ctx.createGain();
+    bus.gain.value = 1.0;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 1800;
+    filter.Q.value = 0.65;
+
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = 0;
+
+    const pianoMaster = ctx.createGain();
+    pianoMaster.gain.value = 0.0001;
+
+    bus.connect(filter);
+    filter.connect(panner);
+    panner.connect(pianoMaster);
+    pianoMaster.connect(master);
+
+    // Subtle smoky lounge tape-slap ambience inside the Titanic ballroom / A-Deck bar
+    if (typeof ctx.createDelay === 'function') {
+      const delay = ctx.createDelay(1.0);
+      delay.delayTime.value = 0.28;
+
+      const delayFilter = ctx.createBiquadFilter();
+      delayFilter.type = 'lowpass';
+      delayFilter.frequency.value = 1450;
+
+      const delayFb = ctx.createGain();
+      delayFb.gain.value = 0.24;
+
+      const delayWet = ctx.createGain();
+      delayWet.gain.value = 0.26;
+
+      bus.connect(delay);
+      delay.connect(delayFilter);
+      delayFilter.connect(delayFb);
+      delayFb.connect(delay);
+      delayFilter.connect(delayWet);
+      delayWet.connect(filter);
+    }
+
+    this.pianoBusGain = bus;
+    this.pianoFilter = filter;
+    this.pianoPanner = panner;
+    this.pianoMasterGain = pianoMaster;
+  }
+
+  private triggerPianoBarNote(note: PianoBarNote, delaySec = 0): void {
+    if (!this.ctx || !this.pianoBusGain || this.muted) return;
+    const startTime = this.ctx.currentTime + Math.max(0, delaySec);
+    const freq = 440 * Math.pow(2, (note.midi - 69) / 12);
+    const durSec = Math.max(0.45, note.dur * PIANO_BEAT_SEC);
+
+    const osc1 = this.ctx.createOscillator();
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(freq, startTime);
+    osc1.detune.setValueAtTime(
+      (note.hand === 'L' ? -2.2 : 1.8) + (Math.random() - 0.5) * 3.5,
+      startTime
+    );
+
+    const osc2 = this.ctx.createOscillator();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(freq * 2, startTime);
+
+    const osc3 = this.ctx.createOscillator();
+    osc3.type = 'sine';
+    osc3.frequency.setValueAtTime(freq * 3, startTime);
+
+    const h2Gain = this.ctx.createGain();
+    h2Gain.gain.value = 0.22 + note.vel * 0.14;
+
+    const h3Gain = this.ctx.createGain();
+    h3Gain.gain.value = 0.08 * note.vel;
+
+    const noteFilter = this.ctx.createBiquadFilter();
+    noteFilter.type = 'lowpass';
+    const peakCutoff = Math.min(4800, freq * (3.0 + note.vel * 2.4));
+    const tailCutoff = Math.max(260, freq * 1.35);
+    noteFilter.frequency.setValueAtTime(peakCutoff, startTime);
+    noteFilter.frequency.exponentialRampToValueAtTime(
+      tailCutoff,
+      startTime + durSec * 0.72
+    );
+
+    const peakGain = (note.hand === 'L' ? 0.13 : 0.16) * note.vel;
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.016);
+    env.gain.linearRampToValueAtTime(
+      peakGain * 0.54,
+      startTime + Math.min(0.24, durSec * 0.35)
+    );
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + durSec);
+
+    osc1.connect(noteFilter);
+    osc2.connect(h2Gain);
+    h2Gain.connect(noteFilter);
+    osc3.connect(h3Gain);
+    h3Gain.connect(noteFilter);
+    noteFilter.connect(env);
+    env.connect(this.pianoBusGain);
+
+    const stopTime = startTime + durSec + 0.08;
+    osc1.start(startTime);
+    osc2.start(startTime);
+    osc3.start(startTime);
+    osc1.stop(stopTime);
+    osc2.stop(stopTime);
+    osc3.stop(stopTime);
+  }
+
+  private schedulePianoBarBar(barIdx: number, beatOffsetSec = 0): void {
+    const bar = PIANO_BAR_BARS[barIdx % PIANO_BAR_BARS.length];
+    if (!bar) return;
+    for (const note of bar) {
+      const delaySec = Math.max(0, note.beat * PIANO_BEAT_SEC - beatOffsetSec);
+      this.triggerPianoBarNote(note, delaySec);
+    }
+  }
+
+  public getTitanicPianoState(): {
+    active: boolean;
+    barIndex: number;
+    cycleCount: number;
+    beatClock: number;
+    awayTimer: number;
+    proximity: number;
+    pan: number;
+    masterGain: number;
+    filterCutoff: number;
+  } {
+    return {
+      active: this.pianoBarActive,
+      barIndex: this.pianoBarIndex,
+      cycleCount: this.pianoCycleCount,
+      beatClock: this.pianoBeatClock,
+      awayTimer: this.pianoAwayTimer,
+      proximity: this.pianoProximity,
+      pan: this.pianoPan,
+      masterGain: this.pianoMasterGain?.gain.value ?? 0,
+      filterCutoff: this.pianoFilter?.frequency.value ?? 0,
+    };
+  }
+
   public updateSpatial(
     elevationFactor: number,
     pan: number,
@@ -464,12 +818,62 @@ export class AtmosphericAudioEngine {
     curveGrind = 0,
     curvePan = 0,
     curvePitchFactor = 0.5,
-    curveIsElevated = false
+    curveIsElevated = false,
+    pianoProximity = 0,
+    pianoPan = 0
   ): void {
     if (!this.ctx || !this.started) return;
     const now = this.ctx.currentTime;
+    const safeDelta = Math.min(Math.max(delta, 0), 0.25);
 
     const surfaceScale = 1 - undergroundFactor * 0.82;
+
+    const clampedProx = Math.min(1, Math.max(0, pianoProximity));
+    const clampedPianoPan = Math.min(1, Math.max(-1, pianoPan));
+    this.pianoProximity = clampedProx;
+    this.pianoPan = clampedPianoPan;
+
+    if (this.musicGain) {
+      const targetMusicGain = 0.48 * (1 - clampedProx * 0.78);
+      this.musicGain.gain.setTargetAtTime(targetMusicGain, now, 0.35);
+    }
+
+    if (this.pianoMasterGain && this.pianoFilter && this.pianoPanner) {
+      const easedProx = clampedProx * (0.45 + 0.55 * clampedProx);
+      const targetPianoGain = clampedProx > 0.005 ? Math.max(0.0001, easedProx * 0.62) : 0.0001;
+      const targetCutoff = 520 + clampedProx * 3900;
+      this.pianoMasterGain.gain.setTargetAtTime(targetPianoGain, now, 0.22);
+      this.pianoFilter.frequency.setTargetAtTime(targetCutoff, now, 0.25);
+      this.pianoPanner.pan.setTargetAtTime(clampedPianoPan, now, 0.14);
+    }
+
+    if (clampedProx > 0.02) {
+      this.pianoAwayTimer = 0;
+      if (!this.pianoBarActive) {
+        this.pianoBarActive = true;
+        this.pianoBeatClock = 0;
+        this.schedulePianoBarBar(this.pianoBarIndex, 0);
+      } else {
+        this.pianoBeatClock += safeDelta / PIANO_BEAT_SEC;
+        while (this.pianoBeatClock >= PIANO_BAR_BEATS) {
+          this.pianoBeatClock -= PIANO_BAR_BEATS;
+          this.pianoBarIndex = (this.pianoBarIndex + 1) % PIANO_BAR_BARS.length;
+          if (this.pianoBarIndex === 0) {
+            this.pianoCycleCount += 1;
+          }
+          this.schedulePianoBarBar(this.pianoBarIndex, 0);
+        }
+      }
+    } else if (this.pianoBarActive) {
+      this.pianoAwayTimer += safeDelta;
+      if (this.pianoAwayTimer >= 8.0) {
+        this.pianoBarActive = false;
+        this.pianoBarIndex = 0;
+        this.pianoCycleCount = 0;
+        this.pianoBeatClock = 0;
+        this.pianoAwayTimer = 0;
+      }
+    }
 
     if (this.zeppGain && this.zeppFilter && this.zeppPanner) {
       const targetGain = (0.04 + elevationFactor * 0.28) * surfaceScale;

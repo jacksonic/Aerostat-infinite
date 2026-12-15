@@ -30,6 +30,7 @@ import {
   applyBoxWorldUVs,
   bakeGroupToParts,
   buildInstancedMeshFromMatrices,
+  isInsideOppositeUnionPlatform,
   isYellowMonorailBlock,
   localBoxToWorldAABB,
   localDirToWorld,
@@ -1680,9 +1681,9 @@ export function createHotelGenerator(
 
     const pickHotelLampPos = (lx: number, lz: number): [number, number] | null => {
       const [wx0, wz0] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
-      if (!isPointInStreetcarClearance(wx0, wz0, 0.65)) return [lx, lz];
+      if (!isPointInStreetcarClearance(wx0, wz0, 0.65) && !isInsideOppositeUnionPlatform(wx0, wz0, 0.35)) return [lx, lz];
       const [wx1, wz1] = localToWorldXZ(lx, 25.0, cx, cz, rotSteps);
-      if (!isPointInStreetcarClearance(wx1, wz1, 0.65)) return [lx, 25.0];
+      if (!isPointInStreetcarClearance(wx1, wz1, 0.65) && !isInsideOppositeUnionPlatform(wx1, wz1, 0.35)) return [lx, 25.0];
       return null;
     };
 
@@ -1734,7 +1735,7 @@ export function createHotelGenerator(
       }
       const carClear = carPts.every(([lx, lz]) => {
         const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
-        return !isPointInStreetcarClearance(wx, wz, 0.75);
+        return !isPointInStreetcarClearance(wx, wz, 0.75) && !isInsideOppositeUnionPlatform(wx, wz, 0.45);
       });
       if (carClear) {
         const car = buildVintageCar(mats, isTaxi, Math.abs(bx + bz));

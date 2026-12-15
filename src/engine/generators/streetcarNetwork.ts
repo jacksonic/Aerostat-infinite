@@ -881,7 +881,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           tx: pt.tx,
           tz: pt.tz,
           signX,
-          signY: isWaterfront ? STREETCAR_QUAY_ELEV_Y : 0.14,
+          signY: isWaterfront ? STREETCAR_QUAY_ELEV_Y : isUnionPlatform ? 0.28 : 0.14,
           signZ,
           label,
           routeLabel: rLabel,
@@ -934,10 +934,10 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         const qVal = pickStopNearZ(true, bz, prevQ);
         if (qVal !== null) {
           const isUnion = routeIdx === 0 && bz === 0;
-          const isUnionPlat = isUnion && trackDir === 1;
+          const isUnionPlat = isUnion;
           const stopName = isUnion
             ? trackDir === 0
-              ? 'Union West · Waterfront'
+              ? 'Union West Annex Platform · Waterfront'
               : 'Union East Platform · Waterfront'
             : `${Math.abs(bz)} Av · Southbound`;
           firstStops.push(makeStopCandidate(qVal, stopName, 'Southbound', false, isUnionPlat));
@@ -965,10 +965,10 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         const qVal = pickStopNearZ(false, bz, prevQ);
         if (qVal !== null) {
           const isUnion = routeIdx === 0 && bz === 0;
-          const isUnionPlat = isUnion && trackDir === 1;
+          const isUnionPlat = isUnion;
           const stopName = isUnion
             ? trackDir === 0
-              ? 'Union East · Uptown'
+              ? 'Union East Annex Platform · Uptown'
               : 'Union West Platform · Uptown'
             : `${Math.abs(bz)} Av · Northbound`;
           secondStops.push(makeStopCandidate(qVal, stopName, 'Northbound', false, isUnionPlat));

@@ -10,6 +10,7 @@ import {
   OCEAN_START_BZ,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  isInsideOppositeUnionPlatform,
   localBoxToWorldAABB,
   pushLightAnchor,
 } from './shared';
@@ -198,7 +199,8 @@ export function createStreetcarTrackGenerator(
     };
 
     const isInsideUnionPlatformFootprint = (wx: number, wz: number): boolean =>
-      Math.abs(wx) >= 26.2 && Math.abs(wx) <= 30.6 && Math.abs(wz) <= 16.8;
+      (Math.abs(wx) >= 26.2 && Math.abs(wx) <= 30.6 && Math.abs(wz) <= 16.8) ||
+      isInsideOppositeUnionPlatform(wx, wz, 0.35);
 
     const addTractionPole = (wx: number, groundY: number, wz: number): [number, number, number] | null => {
       for (const p of placedPolePositions) {
@@ -825,6 +827,252 @@ export function createStreetcarTrackGenerator(
         for (let stIdx = 0; stIdx < track.stops.length; stIdx++) {
           addStopSignpost(track, stIdx);
         }
+      }
+    }
+
+    // Across-the-street cantilevered Beaux-Arts covered platforms on (-1, 0) West Annex & (1, 0) East Annex
+    if (rec.bz === 0 && (rec.bx === -1 || rec.bx === 1)) {
+      const oppSign = -rec.bx; // +1 on (-1, 0) facing East toward Track 0, -1 on (1, 0) facing West toward Track 0
+      const addOppPart = (
+        geo: THREE.BufferGeometry,
+        mat: THREE.Material,
+        px: number,
+        py: number,
+        pz: number,
+        sx = 1,
+        sy = 1,
+        sz = 1,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(px, py, pz);
+        m.scale.set(sx, sy, sz);
+        if (ry !== 0) m.rotation.y = ry;
+        if (rz !== 0) m.rotation.z = rz;
+        bakeGroup.add(m);
+        return m;
+      };
+
+      // Shared geometries registered once in tmpGeos for clean disposal after bake
+      const oppColPlinthGeo = regTmp(new THREE.BoxGeometry(0.32, 0.40, 0.32));
+      const oppColShaftGeo = regTmp(new THREE.CylinderGeometry(0.085, 0.115, 3.196, 10));
+      const oppColCollarGeo = regTmp(new THREE.CylinderGeometry(0.125, 0.125, 0.08, 10));
+      const oppColCapGeo = regTmp(new THREE.CylinderGeometry(0.155, 0.105, 0.176, 10));
+      const oppTieGeo = regTmp(new THREE.BoxGeometry(2.84, 0.14, 0.12));
+      const oppBraceGeo = regTmp(new THREE.BoxGeometry(1.46, 0.085, 0.084));
+      const oppRibGeo = regTmp(
+        new THREE.CylinderGeometry(1.0, 1.0, 0.12, 14, 1, false, -Math.PI * 0.5, Math.PI)
+      );
+      oppRibGeo.rotateX(-Math.PI * 0.5);
+      const oppWindbreakPostGeo = regTmp(new THREE.BoxGeometry(0.09, 2.66, 0.12));
+      const oppBenchSeatGeo = regTmp(new THREE.BoxGeometry(0.68, 0.10, 2.30));
+      const oppBenchBackGeo = regTmp(new THREE.BoxGeometry(0.10, 0.478, 2.30));
+      const oppBenchLegGeo = regTmp(new THREE.BoxGeometry(0.56, 0.385, 0.14));
+      const oppLampStemGeo = regTmp(new THREE.CylinderGeometry(0.025, 0.025, 0.38, 6));
+      const oppLampCapGeo = regTmp(new THREE.CylinderGeometry(0.07, 0.15, 0.09, 8));
+      const oppLampGlobeGeo = regTmp(new THREE.SphereGeometry(0.13, 10, 8));
+
+      // Main limestone deck slab (|lx| in [26.52, 29.84], y in [-0.04, 0.28], z in [-15.2, 15.2])
+      addOppPart(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(3.32, 0.32, 30.4), 3.32, 0.32, 30.4, 12)),
+        mats.limestone,
+        oppSign * 28.18,
+        0.12,
+        0
+      );
+      // Travertine bullnose curb & proud aged-brass safety warning strip
+      addOppPart(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.30, 0.30, 30.36), 0.30, 0.30, 30.36, 12)),
+        mats.romanTravertine,
+        oppSign * 30.00,
+        0.11,
+        0
+      );
+      addOppPart(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.30, 0.03, 30.34), 0.30, 0.03, 30.34, 8)),
+        mats.agedBrass,
+        oppSign * 29.995,
+        0.277,
+        0
+      );
+      // Rear sidewalk curb step (bridges sidewalk y=0.14 cleanly to platform deck y=0.28 with 0.01m seam clearance)
+      addOppPart(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.36, 0.11, 30.36), 0.36, 0.11, 30.36, 10)),
+        mats.limestone,
+        oppSign * 26.33,
+        0.155,
+        0
+      );
+
+      // Two-step North & South end access ramps bridging 0.28 deck to 0.14 sidewalk
+      const rampUpperGeo = regTmp(
+        applyBoxWorldUVs(new THREE.BoxGeometry(3.62, 0.255, 0.38), 3.62, 0.255, 0.38, 8)
+      );
+      const rampLowerGeo = regTmp(
+        applyBoxWorldUVs(new THREE.BoxGeometry(3.62, 0.192, 0.38), 3.62, 0.192, 0.38, 8)
+      );
+      for (const zSign of [-1, 1] as const) {
+        addOppPart(rampUpperGeo, mats.limestone, oppSign * 28.33, 0.0875, zSign * 15.40);
+        addOppPart(rampLowerGeo, mats.limestone, oppSign * 28.33, 0.056, zSign * 15.80);
+      }
+
+      // 8 Rear cast-iron & brass columns + cantilevered wrought-iron knee braces (ZERO front-side columns!)
+      const oppInnerColZ = [-14.8, -10.8, -6.8, -2.4, 2.4, 6.8, 10.8, 14.8];
+      for (const pz of oppInnerColZ) {
+        const px = oppSign * 27.15;
+        addOppPart(oppColPlinthGeo, mats.streetcarPoleIron, px, 0.482, pz);
+        addOppPart(oppColShaftGeo, mats.streetcarPoleIron, px, 2.282, pz);
+        addOppPart(oppColCollarGeo, mats.agedBrass, px, 3.12, pz);
+        addOppPart(oppColCapGeo, mats.agedBrass, px, 3.970, pz);
+        rec.colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.16, 0.16, 4.15, 0.2));
+        pushStaticBoxCaster(streetcarCasters, cx, cz, 0, px, 2.18, pz, 0.22, 3.8, 0.22);
+        addOppPart(oppTieGeo, mats.streetcarPoleIron, oppSign * 28.58, 4.18, pz);
+        addOppPart(
+          oppBraceGeo,
+          mats.streetcarPoleIron,
+          oppSign * 27.77,
+          3.60,
+          pz,
+          1,
+          1,
+          1,
+          0,
+          oppSign * 0.72
+        );
+        addOppPart(oppRibGeo, mats.agedBrass, oppSign * 28.58, 4.338, pz, 1.65, 0.727, 1.0);
+      }
+
+      // Continuous fascias, travertine soffit & vaulted verdigris-copper roof (<= 5.04m, well under 5.85m overhead wires)
+      addOppPart(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 0.26, 31.0), 0.14, 0.26, 31.0, 12)),
+        mats.agedBrass,
+        oppSign * 30.08,
+        4.20,
+        0
+      );
+      addOppPart(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 0.26, 31.0), 0.14, 0.26, 31.0, 12)),
+        mats.agedBrass,
+        oppSign * 27.08,
+        4.20,
+        0
+      );
+      addOppPart(
+        regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(2.84, 0.04, 30.92), 2.84, 0.04, 30.92, 12)),
+        mats.romanTravertine,
+        oppSign * 28.58,
+        4.31,
+        0
+      );
+      const oppVaultGeo = regTmp(
+        new THREE.CylinderGeometry(1.0, 1.0, 30.96, 14, 1, false, -Math.PI * 0.5, Math.PI)
+      );
+      oppVaultGeo.rotateX(-Math.PI * 0.5);
+      addOppPart(oppVaultGeo, mats.verdigrisCopper, oppSign * 28.58, 4.335, 0, 1.59, 0.70, 1.0);
+      pushStaticBoxCaster(streetcarCasters, cx, cz, 0, oppSign * 28.58, 4.58, 0, 3.16, 0.48, 30.96);
+
+      // Glazed wrought-iron end windbreak screens (with outer cantilevered stanchion posts)
+      const wbBaseGeo = regTmp(new THREE.BoxGeometry(1.17, 0.88, 0.10));
+      const wbSillGeo = regTmp(new THREE.BoxGeometry(1.19, 0.06, 0.13));
+      const wbGlassGeo = regTmp(new THREE.BoxGeometry(1.15, 1.60, 0.05));
+      const wbTopGeo = regTmp(new THREE.BoxGeometry(1.19, 0.08, 0.13));
+      for (const zSign of [-1, 1] as const) {
+        const wz = zSign * 14.8;
+        const wx = oppSign * 27.915;
+        addOppPart(wbBaseGeo, mats.streetcarPoleIron, wx, 0.725, wz);
+        addOppPart(wbSillGeo, mats.agedBrass, wx, 1.205, wz);
+        addOppPart(wbGlassGeo, mats.carGlass, wx, 2.04, wz);
+        addOppPart(wbTopGeo, mats.agedBrass, wx, 2.89, wz);
+        addOppPart(oppWindbreakPostGeo, mats.streetcarPoleIron, oppSign * 28.56, 1.605, wz);
+        rec.colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, 0.62, 0.12, 3.0, 0.2));
+      }
+
+      // Mahogany & brass waiting benches along rear wall (leaving center zone clear for boarding circulation)
+      for (const bzPos of [-12.8, -8.8, 8.8, 12.8]) {
+        const bxPos = oppSign * 27.72;
+        addOppPart(oppBenchSeatGeo, mats.mahoganyWood, bxPos, 0.72, bzPos);
+        addOppPart(oppBenchBackGeo, mats.mahoganyWood, oppSign * 27.435, 1.011, bzPos);
+        addOppPart(oppBenchLegGeo, mats.agedBrass, bxPos, 0.4745, bzPos - 0.92);
+        addOppPart(oppBenchLegGeo, mats.agedBrass, bxPos, 0.4745, bzPos + 0.92);
+        rec.colliders.push(localBoxToWorldAABB(cx, cz, 0, bxPos, bzPos, 0.36, 1.18, 1.35, 0.2));
+        pushStaticBoxCaster(streetcarCasters, cx, cz, 0, bxPos, 0.65, bzPos, 0.68, 0.70, 2.30);
+      }
+
+      // Illuminated track-facing Beaux-Arts fascia name sign
+      const oppSignMat = mats.createUnionSignMaterial(
+        oppSign > 0 ? 'UNION STATION · WEST ANNEX' : 'UNION STATION · EAST ANNEX',
+        oppSign > 0 ? 'LINE A STREETCAR · WATERFRONT' : 'LINE A STREETCAR · UPTOWN'
+      );
+      addOppPart(
+        regTmp(new THREE.BoxGeometry(0.08, 0.60, 4.80)),
+        mats.agedBrass,
+        oppSign * 30.22,
+        4.20,
+        0
+      );
+      addOppPart(
+        regTmp(new THREE.PlaneGeometry(4.60, 0.54)),
+        oppSignMat,
+        oppSign * 30.268,
+        4.20,
+        0,
+        1,
+        1,
+        1,
+        oppSign > 0 ? Math.PI / 2 : -Math.PI / 2
+      );
+
+      // Suspended purple-and-cream enamel STREETCAR STOP blade sign aligned above front boarding door
+      const frontStopZ = oppSign * 5.5;
+      const oppStopBladeMat = mats.createStreetcarStopSignMaterial(
+        oppSign > 0 ? 'Line A · Waterfront' : 'Line A · Uptown'
+      );
+      const bladeFaceGeo = regTmp(new THREE.PlaneGeometry(0.92, 0.44));
+      addOppPart(oppLampStemGeo, mats.agedBrass, oppSign * 29.40, 4.04, frontStopZ, 1, 1.4, 1);
+      addOppPart(
+        regTmp(new THREE.BoxGeometry(0.96, 0.48, 0.18)),
+        mats.streetcarPoleIron,
+        oppSign * 29.40,
+        3.55,
+        frontStopZ
+      );
+      addOppPart(bladeFaceGeo, oppStopBladeMat, oppSign * 29.40, 3.55, frontStopZ + 0.098, 1, 1, 1, 0);
+      addOppPart(
+        bladeFaceGeo,
+        oppStopBladeMat,
+        oppSign * 29.40,
+        3.55,
+        frontStopZ - 0.098,
+        1,
+        1,
+        1,
+        Math.PI
+      );
+
+      // Warm canopy pendant lanterns & platform light anchors
+      for (const lzPos of [-12.8, -4.6, 4.6, 12.8]) {
+        const lxPos = oppSign * 29.38;
+        addOppPart(oppLampStemGeo, mats.agedBrass, lxPos, 4.115, lzPos);
+        addOppPart(oppLampCapGeo, mats.agedBrass, lxPos, 3.92, lzPos);
+        addOppPart(oppLampGlobeGeo, mats.windowWarmLit, lxPos, 3.78, lzPos);
+      }
+      for (const az of [-9.8, 9.8]) {
+        pushLightAnchor(
+          rec.lightAnchors,
+          cx,
+          cz,
+          0,
+          oppSign * 29.0,
+          3.68,
+          az,
+          0xffd99c,
+          15,
+          20,
+          1.25,
+          Math.abs(rec.bx) * 0.7 + az * 0.05,
+          false
+        );
       }
     }
 

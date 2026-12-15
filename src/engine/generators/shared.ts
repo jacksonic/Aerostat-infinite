@@ -465,6 +465,11 @@ export function getGreenLineConnectionInfo(
   };
 }
 
+export function isInsideOppositeUnionPlatform(wx: number, wz: number, pad = 0): boolean {
+  const ax = Math.abs(wx);
+  return ax >= 39.55 - pad && ax <= 43.95 + pad && Math.abs(wz) <= 16.5 + pad;
+}
+
 export interface WindowBatch {
   dark: THREE.Matrix4[];
   lit: THREE.Matrix4[];

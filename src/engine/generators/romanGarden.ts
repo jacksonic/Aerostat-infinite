@@ -25,6 +25,7 @@ import {
   applyBoxWorldUVs,
   bakeGroupToParts,
   getGreenLineConnectionInfo,
+  isInsideOppositeUnionPlatform,
   localBoxToWorldAABB,
   localToWorldXZ,
   pushLightAnchor,
@@ -2233,10 +2234,10 @@ export function createRomanGardenGenerator(
       let lx = cl.lx;
       let lz = cl.lz;
       const lampPhase = idx % 2 === 0 ? rng() * Math.PI * 2 : 0;
-      if (isPointInStreetcarClearance(cx + lx, cz + lz, 0.65)) {
+      if (isPointInStreetcarClearance(cx + lx, cz + lz, 0.65) || isInsideOppositeUnionPlatform(cx + lx, cz + lz, 0.35)) {
         const inX = Math.sign(lx) * 25.6;
         const inZ = Math.sign(lz) * 25.6;
-        if (isPointInStreetcarClearance(cx + inX, cz + inZ, 0.65)) return;
+        if (isPointInStreetcarClearance(cx + inX, cz + inZ, 0.65) || isInsideOppositeUnionPlatform(cx + inX, cz + inZ, 0.35)) return;
         lx = inX;
         lz = inZ;
       }

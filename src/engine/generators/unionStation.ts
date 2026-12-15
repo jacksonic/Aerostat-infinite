@@ -742,13 +742,15 @@ export function createUnionStationGenerator(
         sx = 1,
         sy = 1,
         sz = 1,
-        ry = 0
+        ry = 0,
+        rz = 0
       ) => {
         platTmpGeos.add(geo);
         const m = new THREE.Mesh(geo, mat);
         m.position.set(px, py, pz);
         m.scale.set(sx, sy, sz);
         if (ry !== 0) m.rotation.y = ry;
+        if (rz !== 0) m.rotation.z = rz;
         platGroup.add(m);
         return m;
       };
@@ -756,13 +758,17 @@ export function createUnionStationGenerator(
       const platColPlinthGeo = new THREE.BoxGeometry(0.32, 0.40, 0.32);
       const platColShaftGeo = new THREE.CylinderGeometry(0.085, 0.115, 3.196, 10);
       const platColCapGeo = new THREE.CylinderGeometry(0.155, 0.105, 0.176, 10);
+      const platColCollarGeo = new THREE.CylinderGeometry(0.125, 0.125, 0.08, 10);
+      const platColBraceGeo = new THREE.BoxGeometry(1.46, 0.085, 0.084);
+      const platDoorCantBeamGeo = new THREE.BoxGeometry(1.74, 0.14, 0.12);
+      const platDoorBraceGeo = new THREE.BoxGeometry(1.44, 0.085, 0.084);
+      const platWindbreakPostGeo = new THREE.BoxGeometry(0.09, 2.66, 0.12);
       const platOuterFasciaGeo = applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 0.26, 31.0), 0.14, 0.26, 31.0, 12);
       const platBayInnerFasciaGeo = applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 0.26, 8.44), 0.14, 0.26, 8.44, 10);
       const platCenterInnerFasciaGeo = applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 0.26, 14.0), 0.14, 0.26, 14.0, 10);
       const platBaySoffitGeo = applyBoxWorldUVs(new THREE.BoxGeometry(2.84, 0.04, 8.38), 2.84, 0.04, 8.38, 10);
       const platCenterSoffitGeo = applyBoxWorldUVs(new THREE.BoxGeometry(1.20, 0.04, 13.94), 1.20, 0.04, 13.94, 10);
       const platBayTieGeo = new THREE.BoxGeometry(2.84, 0.14, 0.12);
-      const platCenterTieGeo = new THREE.BoxGeometry(1.20, 0.14, 0.12);
       const platBayVaultGeo = new THREE.CylinderGeometry(1.0, 1.0, 8.42, 14, 1, false, -Math.PI * 0.5, Math.PI);
       platBayVaultGeo.rotateX(-Math.PI * 0.5);
       const platCenterVaultGeo = new THREE.CylinderGeometry(1.0, 1.0, 13.98, 14, 1, false, -Math.PI * 0.5, Math.PI);
@@ -845,29 +851,24 @@ export function createUnionStationGenerator(
           );
         }
 
-        // Fluted cast-iron & brass canopy columns (clearing streetcar open doors and Union doorway portals)
-        const outerColZ = [-14.8, -10.8, -7.2, -3.4, 3.4, 7.2, 10.8, 14.8];
+        // Fluted cast-iron & brass rear canopy columns + cantilevered wrought-iron knee braces (unobstructed street-facing boarding apron)
         const innerColZ = [-14.8, -10.8, -7.2, 7.2, 10.8, 14.8];
-        for (const pz of outerColZ) {
-          const px = xSign * 29.62;
-          addPlatPart(platColPlinthGeo, mats.streetcarPoleIron, px, 0.482, pz);
-          addPlatPart(platColShaftGeo, mats.streetcarPoleIron, px, 2.282, pz);
-          addPlatPart(platColCapGeo, mats.agedBrass, px, 3.970, pz);
-          colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.16, 0.16, 4.15, 0.2));
-          pushStaticBoxCaster(surfaceCasters, cx, cz, 0, px, 2.18, pz, 0.22, 3.8, 0.22);
-        }
         for (const pz of innerColZ) {
           const px = xSign * 27.15;
           addPlatPart(platColPlinthGeo, mats.streetcarPoleIron, px, 0.482, pz);
           addPlatPart(platColShaftGeo, mats.streetcarPoleIron, px, 2.282, pz);
+          addPlatPart(platColCollarGeo, mats.agedBrass, px, 3.12, pz);
           addPlatPart(platColCapGeo, mats.agedBrass, px, 3.970, pz);
           colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.16, 0.16, 4.15, 0.2));
           pushStaticBoxCaster(surfaceCasters, cx, cz, 0, px, 2.18, pz, 0.22, 3.8, 0.22);
           addPlatPart(platBayTieGeo, mats.streetcarPoleIron, xSign * 28.58, 4.18, pz);
+          addPlatPart(platColBraceGeo, mats.streetcarPoleIron, xSign * 27.77, 3.60, pz, 1, 1, 1, 0, xSign * 0.72);
           addPlatPart(platRibGeo, mats.agedBrass, xSign * 28.58, 4.338, pz, 1.65, 0.727, 1.0);
         }
-        for (const pz of [-3.4, 3.4]) {
-          addPlatPart(platCenterTieGeo, mats.streetcarPoleIron, xSign * 29.38, 4.18, pz);
+        // Central portal canopy cantilevers anchored directly from the 4 limestone entrance pillars (±4.35, ±6.15)
+        for (const pz of [-6.15, -4.35, 4.35, 6.15]) {
+          addPlatPart(platDoorCantBeamGeo, mats.streetcarPoleIron, xSign * 29.13, 4.18, pz);
+          addPlatPart(platDoorBraceGeo, mats.streetcarPoleIron, xSign * 28.78, 3.62, pz, 1, 1, 1, 0, xSign * 0.72);
           addPlatPart(platRibGeo, mats.agedBrass, xSign * 29.40, 4.338, pz, 0.794, 0.481, 1.0);
         }
 
@@ -897,6 +898,7 @@ export function createUnionStationGenerator(
           addPlatPart(new THREE.BoxGeometry(1.19, 0.06, 0.13), mats.agedBrass, wx, 1.205, wz);
           addPlatPart(new THREE.BoxGeometry(1.15, 1.60, 0.05), mats.carGlass, wx, 2.04, wz);
           addPlatPart(new THREE.BoxGeometry(1.19, 0.08, 0.13), mats.agedBrass, wx, 2.89, wz);
+          addPlatPart(platWindbreakPostGeo, mats.streetcarPoleIron, xSign * 28.56, 1.605, wz);
           colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, 0.62, 0.12, 3.0, 0.2));
         }
 

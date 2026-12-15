@@ -57,6 +57,16 @@ export const TITANIC_SHIP_BOARDING_POS = {
   yaw: Math.PI + 0.18,
 } as const;
 
+export const TITANIC_PIANO_POSITIONS: ReadonlyArray<{
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}> = [
+  { id: 'd_deck_grand', x: TITANIC_CENTER_X, y: D_DECK_Y + 0.9, z: TITANIC_CENTER_Z - 18.8 },
+  { id: 'a_deck_lounge', x: TITANIC_CENTER_X - 4.6, y: A_DECK_Y + 0.82, z: TITANIC_CENTER_Z - 8.8 },
+];
+
 export interface TitanicHarborSystem {
   group: THREE.Group;
   shadowVolumeMesh: THREE.Mesh;

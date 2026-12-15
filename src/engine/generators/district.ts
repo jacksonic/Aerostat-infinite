@@ -23,6 +23,7 @@ import {
   appendBuildingExteriorDetails,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  isInsideOppositeUnionPlatform,
   isYellowMonorailBlock,
   localBoxToWorldAABB,
   localToWorldXZ,
@@ -353,9 +354,9 @@ export function createDistrictGenerator(
 
     const pickClearLocal = (x0: number, z0: number, xAlt: number, zAlt: number): [number, number] | null => {
       const [wx0, wz0] = localToWorldXZ(x0, z0, cx, cz, rotSteps);
-      if (!isPointInStreetcarClearance(wx0, wz0, 0.65)) return [x0, z0];
+      if (!isPointInStreetcarClearance(wx0, wz0, 0.65) && !isInsideOppositeUnionPlatform(wx0, wz0, 0.35)) return [x0, z0];
       const [wx1, wz1] = localToWorldXZ(xAlt, zAlt, cx, cz, rotSteps);
-      if (!isPointInStreetcarClearance(wx1, wz1, 0.65)) return [xAlt, zAlt];
+      if (!isPointInStreetcarClearance(wx1, wz1, 0.65) && !isInsideOppositeUnionPlatform(wx1, wz1, 0.35)) return [xAlt, zAlt];
       return null;
     };
 

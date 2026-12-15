@@ -1156,6 +1156,19 @@ export function createCityGenerator(
       }
     }
 
+    if (
+      currentFootY >= -1.0 &&
+      Math.abs(z) <= 16.0 &&
+      Math.abs(x) >= 39.72 &&
+      Math.abs(x) <= 43.84
+    ) {
+      const ax = Math.abs(x);
+      const az = Math.abs(z);
+      const tX = ax <= 43.48 ? 1 : Math.max(0, Math.min(1, (43.84 - ax) / 0.36));
+      const tZ = az <= 15.2 ? 1 : Math.max(0, Math.min(1, (16.0 - az) / 0.8));
+      return 0.14 + 0.14 * Math.min(tX, tZ);
+    }
+
     if (rec.romanGarden && currentFootY >= -11.5) {
       const rg = rec.romanGarden;
       const lx = x - cx;

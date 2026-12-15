@@ -73,6 +73,7 @@ import {
   PIER_MIN_Z,
   TITANIC_CENTER_X,
   TITANIC_CENTER_Z,
+  TITANIC_PIANO_POSITIONS,
   TITANIC_SHIP_BOARDING_POS,
 } from './generators/titanic';
 import { ZeppelinFleet, createZeppelinFleet } from './generators/airship';
@@ -2532,6 +2533,17 @@ export class ExplorationEngine {
           Math.abs((-this.playerPos.x + this.playerPos.z) * Math.SQRT1_2) <= 9.5))
     ) {
       landmarkLabel = 'IRT Red Line · Harbourfront Loop';
+    } else if (
+      this.playerPos.y >= 1.5 &&
+      this.playerPos.y < 3.5 &&
+      Math.abs(this.playerPos.z) <= 16.0 &&
+      Math.abs(this.playerPos.x) >= 39.7 &&
+      Math.abs(this.playerPos.x) <= 43.8
+    ) {
+      landmarkLabel =
+        this.playerPos.x < 0
+          ? 'Union Station · West Annex Streetcar Platform'
+          : 'Union Station · East Annex Streetcar Platform';
     } else if (block?.romanGarden) {
       const inOpenAir = this.city.isOpenAirAt(
         this.playerPos.x,
@@ -3091,6 +3103,35 @@ export class ExplorationEngine {
     const mergedCurvePitch = useStreetcarCurve ? 0.62 : trainStatus.curvePitchFactor;
     const mergedCurveElevated = useStreetcarCurve ? true : trainStatus.curveIsElevated;
 
+    let pianoProximity = 0;
+    let pianoPan = 0;
+    if (
+      !this.ridingAirship &&
+      this.playerPos.y >= 2.0 &&
+      Math.abs(this.playerPos.z - TITANIC_CENTER_Z) <= 65 &&
+      Math.abs(this.playerPos.x - TITANIC_CENTER_X) <= 20
+    ) {
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+      let bestProx = 0;
+      for (const p of TITANIC_PIANO_POSITIONS) {
+        const dx = p.x - this.playerPos.x;
+        const dy = p.y - this.playerPos.y;
+        const dz = p.z - this.playerPos.z;
+        const effDist = Math.hypot(dx, dy * 2.8, dz);
+        const prox = Math.max(0, Math.min(1, 1 - Math.max(0, effDist - 2.4) / 14.5));
+        if (prox > bestProx) {
+          bestProx = prox;
+          const horiz = Math.hypot(dx, dz);
+          pianoPan =
+            horiz > 0.25
+              ? Math.max(-1, Math.min(1, (dx * rightX + dz * rightZ) / Math.max(horiz, 2.0)))
+              : 0;
+        }
+      }
+      pianoProximity = bestProx;
+    }
+
     this.audio.updateSpatial(
       zeppStatus.elevationFactor,
       zeppStatus.pan,
@@ -3105,7 +3146,9 @@ export class ExplorationEngine {
       mergedCurveGrind,
       mergedCurvePan,
       mergedCurvePitch,
-      mergedCurveElevated
+      mergedCurveElevated,
+      pianoProximity,
+      pianoPan
     );
 
     // Update world-space wind-drifting & subway-draft dust motes wrapped around player
