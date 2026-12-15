@@ -26,12 +26,12 @@ import {
   isTruckNSRoadOpen,
 } from './truckYards';
 
-export const CAR_MIN_HOTEL_DWELL_SEC = 120;
+export const CAR_MIN_HOTEL_DWELL_SEC = 30;
 export const CAR_HALF_LEN = 2.3;
 export const CAR_HALF_WIDTH = 0.96;
 export const CAR_WHEELBASE = 2.8; // Front z=+1.42, Rear z=-1.38
 export const CAR_REAR_SEAT_EYE_Y = 1.44;
-export const CAR_REAR_SEAT_ALONG = -0.78;
+export const CAR_REAR_SEAT_ALONG = -0.56;
 export const CAR_REAR_SEAT_LAT = 0.34;
 export const CAR_POOL_SIZE = 10;
 
@@ -40,6 +40,8 @@ export type DrivingCarPhase =
   | 'LEAVING_HOTEL'
   | 'DRIVING_ROAD'
   | 'ENTERING_HOTEL';
+
+export type CarEvadeStage = 'none' | 'backup' | 'steer_around';
 
 export interface DrivingCarAudioStatus {
   nearestDist: number;
@@ -103,9 +105,13 @@ export interface DrivingCarDebugSnapshot {
   gear: number;
   bodyPitchRad: number;
   bodyRollRad: number;
+  bodyBounceY: number;
   brakeSqueal: number;
   yielding: boolean;
   yieldJerkPulse: number;
+  evadeStage: CarEvadeStage;
+  evadeCount: number;
+  bumpCount: number;
   dwellRemaining: number;
   hasMoved: boolean;
   completedTrips: number;
@@ -242,6 +248,27 @@ interface CarActorState {
   bodyPitchRad: number;
   bodyRollRad: number;
   bodyBounceY: number;
+  bodyLatJiggle: number;
+  swayPhase: number;
+  roadJigglePhase: number;
+  evadeStage: CarEvadeStage;
+  evadeTimer: number;
+  evadeDir: -1 | 1;
+  evadeLatOffset: number;
+  evadeLatTarget: number;
+  evadeYawOffset: number;
+  evadeCooldown: number;
+  evadeCount: number;
+  bumpOffsetX: number;
+  bumpOffsetZ: number;
+  bumpVelX: number;
+  bumpVelZ: number;
+  bumpYawOffset: number;
+  bumpYawVel: number;
+  bumpRollImpulse: number;
+  bumpPitchImpulse: number;
+  bumpStunTimer: number;
+  bumpCount: number;
   engineRpm: number;
   brakeSqueal: number;
   isBraking: boolean;
@@ -534,6 +561,9 @@ interface YieldDecision {
   targetMaxSpeed: number;
   desiredLateralShift: number;
   urgentStop: boolean;
+  blockerRelLat: number;
+  blockerKind: TrafficVehicleObstacle['kind'] | null;
+  blockerSpeed: number;
 }
 
 function evaluateCarYieldDecision(
@@ -550,6 +580,10 @@ function evaluateCarYieldDecision(
   let targetMaxSpeed = 99;
   const desiredLateralShift = 0;
   let urgentStop = false;
+  let blockerRelLat = 0;
+  let blockerKind: TrafficVehicleObstacle['kind'] | null = null;
+  let blockerSpeed = 0;
+  let bestBlockerDist = Infinity;
 
   const sideX = -fwdZ;
   const sideZ = fwdX;
@@ -641,6 +675,12 @@ function evaluateCarYieldDecision(
         0,
         (inImmediateFront ? relAlong0 : along) - (CAR_HALF_LEN + obs.halfLen + 1.6)
       );
+      if (clearDist < bestBlockerDist) {
+        bestBlockerDist = clearDist;
+        blockerRelLat = relLat0;
+        blockerKind = obs.kind;
+        blockerSpeed = obsSpeed;
+      }
       if (
         clearDist < 1.6 ||
         (inImmediateFront && relAlong0 < CAR_HALF_LEN + obs.halfLen + 2.0)
@@ -655,7 +695,15 @@ function evaluateCarYieldDecision(
     }
   }
 
-  return { mustYield, targetMaxSpeed, desiredLateralShift, urgentStop };
+  return {
+    mustYield,
+    targetMaxSpeed,
+    desiredLateralShift,
+    urgentStop,
+    blockerRelLat,
+    blockerKind,
+    blockerSpeed,
+  };
 }
 
 export function createDrivingCarSystem(
@@ -1624,6 +1672,27 @@ export function createDrivingCarSystem(
       bodyPitchRad: 0,
       bodyRollRad: 0,
       bodyBounceY: 0,
+      bodyLatJiggle: 0,
+      swayPhase: rng() * Math.PI * 2,
+      roadJigglePhase: rng() * Math.PI * 2,
+      evadeStage: 'none',
+      evadeTimer: 0,
+      evadeDir: -1,
+      evadeLatOffset: 0,
+      evadeLatTarget: 0,
+      evadeYawOffset: 0,
+      evadeCooldown: 0,
+      evadeCount: 0,
+      bumpOffsetX: 0,
+      bumpOffsetZ: 0,
+      bumpVelX: 0,
+      bumpVelZ: 0,
+      bumpYawOffset: 0,
+      bumpYawVel: 0,
+      bumpRollImpulse: 0,
+      bumpPitchImpulse: 0,
+      bumpStunTimer: 0,
+      bumpCount: 0,
       engineRpm: 0.16,
       brakeSqueal: 0,
       isBraking: false,
@@ -1653,8 +1722,8 @@ export function createDrivingCarSystem(
     const targetCount = Math.min(CAR_POOL_SIZE, Math.max(2, sortedBays.length - 1));
     for (let i = 0; i < targetCount; i++) {
       const bay = sortedBays[i];
-      // Stagger initial departures so hotel cars begin moving quickly while enforcing >= 120s dwell after trips!
-      const initDwell = i < 4 ? 1.5 + i * 2.5 : 10 + (i - 4) * 5.0 + rng() * 3.0;
+      // Stagger initial departures within <= 28s so cars only stop up to 30s at a time
+      const initDwell = i < 4 ? 1.5 + i * 2.5 : Math.min(28.0, 10 + (i - 4) * 3.0 + rng() * 2.5);
       spawnActorAtBay(i, bay, initDwell);
     }
   };
@@ -1817,8 +1886,23 @@ export function createDrivingCarSystem(
             actor.gear = 1;
             actor.shiftEngageTimer = 0;
             actor.yieldBlockedTimer = 0;
+            actor.evadeStage = 'none';
+            actor.evadeTimer = 0;
+            actor.evadeLatOffset = 0;
+            actor.evadeLatTarget = 0;
+            actor.evadeYawOffset = 0;
+            actor.evadeCooldown = 0;
+            actor.bumpOffsetX = 0;
+            actor.bumpOffsetZ = 0;
+            actor.bumpVelX = 0;
+            actor.bumpVelZ = 0;
+            actor.bumpYawOffset = 0;
+            actor.bumpYawVel = 0;
+            actor.bumpRollImpulse = 0;
+            actor.bumpPitchImpulse = 0;
+            actor.bumpStunTimer = 0;
           } else {
-            actor.dwellRemaining = 8.0 + rng() * 10.0;
+            actor.dwellRemaining = 4.0 + rng() * 4.0;
           }
         }
         continue;
@@ -1839,6 +1923,9 @@ export function createDrivingCarSystem(
 
       sampleCarPath(activeSegs, actor.pathS, _sampleScratch);
       const remDist = Math.max(0, activeTotalLen - actor.pathS);
+
+      if (actor.evadeCooldown > 0) actor.evadeCooldown = Math.max(0, actor.evadeCooldown - dt);
+      if (actor.bumpStunTimer > 0) actor.bumpStunTimer = Math.max(0, actor.bumpStunTimer - dt);
 
       // Compute smooth lookahead speed limit
       let desiredSpeedMag = _sampleScratch.speedLimit;
@@ -1874,11 +1961,35 @@ export function createDrivingCarSystem(
         _allObstaclesScratch
       );
 
-      actor.yielding = yieldDecision.mustYield;
+      // Trigger backup-and-steer-around maneuver if blocked on a road
+      if (
+        actor.phase === 'DRIVING_ROAD' &&
+        actor.evadeStage === 'none' &&
+        actor.evadeCooldown <= 0 &&
+        actor.bumpStunTimer <= 0 &&
+        remDist > 6.5 &&
+        actor.pathS > 1.2 &&
+        Math.abs(_sampleScratch.curvature) < 0.02 &&
+        yieldDecision.mustYield &&
+        curSpeedMag < 0.85 &&
+        actor.yieldBlockedTimer >= 1.6 &&
+        (yieldDecision.blockerKind !== 'streetcar' || yieldDecision.blockerSpeed < 0.5)
+      ) {
+        // Default pass left (-1, toward center of 12m street); pass right (+1) only if blocker sits on left
+        const passRight = yieldDecision.blockerRelLat < -0.65;
+        actor.evadeDir = passRight ? 1 : -1;
+        actor.evadeLatTarget = passRight ? 2.05 : -2.6;
+        actor.evadeStage = 'backup';
+        actor.evadeTimer = 1.25;
+        actor.evadeCount++;
+        actor.yieldBlockedTimer = 0;
+      }
+
+      actor.yielding = actor.evadeStage === 'none' && yieldDecision.mustYield;
       if (actor.yielding) {
         desiredSpeedMag = Math.min(desiredSpeedMag, yieldDecision.targetMaxSpeed);
-        if (curSpeedMag < 0.8) actor.yieldBlockedTimer += dt;
-      } else {
+        if (curSpeedMag < 0.85) actor.yieldBlockedTimer += dt;
+      } else if (actor.evadeStage === 'none') {
         actor.yieldBlockedTimer = Math.max(0, actor.yieldBlockedTimer - dt * 2.0);
       }
 
@@ -1889,61 +2000,140 @@ export function createDrivingCarSystem(
       let brakingNow = false;
       let targetSqueal = 0;
       let jerkyPulse = 0;
+      let nextSignedSpeed = actor.signedSpeed;
+      let steerOverride: number | null = null;
 
-      if (actor.yielding && (curSpeedMag > desiredSpeedMag + 0.12 || yieldDecision.urgentStop)) {
-        // Jerky yielding slowdown to let streetcars, trucks, or crossing cars pass!
+      if (actor.bumpStunTimer > 0) {
+        // Briefly stunned while rocking on springs after a streetcar bump
         brakingNow = true;
-        actor.brakePhase += dt * 15.5;
-        jerkyPulse = 0.52 + 0.48 * Math.sin(actor.yieldPhase * 12.5);
-        const baseDecel = yieldDecision.urgentStop ? 5.6 : 3.2;
-        accelMag = -(baseDecel * (0.45 + 0.9 * jerkyPulse));
-        pitchTarget = 0.022 + 0.016 * jerkyPulse;
-        bounceTarget = -0.01 * jerkyPulse;
-        targetSqueal =
-          curSpeedMag > 0.4
-            ? THREE.MathUtils.clamp((curSpeedMag / 6.5) * (0.4 + 0.5 * jerkyPulse), 0, 0.85)
-            : 0;
-      } else if (curSpeedMag > desiredSpeedMag + 0.3) {
-        brakingNow = true;
-        actor.brakePhase += dt * 13.0;
-        const speedExcess = curSpeedMag - desiredSpeedMag;
-        const shudder = Math.sin(actor.brakePhase * 1.4);
-        accelMag = -THREE.MathUtils.clamp(1.7 + speedExcess * 0.9, 1.4, 4.6);
-        pitchTarget = 0.018 + 0.008 * shudder;
-        bounceTarget = -0.006 * Math.abs(shudder);
-        targetSqueal =
-          curSpeedMag > 0.45 && speedExcess > 1.2
-            ? THREE.MathUtils.clamp((speedExcess / 5.0) * 0.65, 0, 0.7)
-            : 0;
+        nextSignedSpeed = THREE.MathUtils.lerp(actor.signedSpeed, 0, Math.min(1, dt * 6.5));
+        pitchTarget = 0.025;
+        targetSqueal = Math.abs(nextSignedSpeed) > 0.3 ? 0.65 : 0.25;
+      } else if (actor.evadeStage === 'backup') {
+        // Stage 1: Back up ~2.2-2.6m while cutting front wheels opposite to swing nose around blocker
+        actor.evadeTimer = Math.max(0, actor.evadeTimer - dt);
+        const targetRev = -2.15;
+        nextSignedSpeed = THREE.MathUtils.lerp(actor.signedSpeed, targetRev, Math.min(1, dt * 4.2));
+        steerOverride = -actor.evadeDir * 0.44;
+        actor.evadeLatOffset = THREE.MathUtils.lerp(
+          actor.evadeLatOffset,
+          actor.evadeDir * 0.35,
+          Math.min(1, dt * 2.5)
+        );
+        actor.evadeYawOffset = THREE.MathUtils.lerp(
+          actor.evadeYawOffset,
+          -actor.evadeDir * 0.14,
+          Math.min(1, dt * 3.5)
+        );
+        pitchTarget = 0.016;
+        if (actor.evadeTimer <= 0 || actor.pathS <= 0.55) {
+          actor.evadeStage = 'steer_around';
+          actor.evadeTimer = 5.4;
+        }
+      } else if (actor.evadeStage === 'steer_around') {
+        // Stage 2: Drive forward while smoothly steering laterally around the obstacle, then merge back into lane
+        actor.evadeTimer = Math.max(0, actor.evadeTimer - dt);
+        const passSpeedCap = Math.min(desiredSpeedMag, 6.6);
+        let targetFwd = passSpeedCap;
+        // Still brake if a fast streetcar or immediate dead-ahead obstacle crosses the new offset path
+        if (
+          yieldDecision.mustYield &&
+          (yieldDecision.blockerKind === 'streetcar' || yieldDecision.urgentStop)
+        ) {
+          targetFwd = Math.min(targetFwd, yieldDecision.targetMaxSpeed);
+          brakingNow = curSpeedMag > targetFwd + 0.2;
+        }
+        const prevLat = actor.evadeLatOffset;
+        const onCurve = Math.abs(_sampleScratch.curvature) > 0.02;
+        const mergeNow = actor.evadeTimer < 1.4 || remDist < 8.5 || onCurve;
+        const desiredLat = mergeNow ? 0 : actor.evadeLatTarget;
+        actor.evadeLatOffset = THREE.MathUtils.lerp(
+          actor.evadeLatOffset,
+          desiredLat,
+          Math.min(1, dt * (onCurve ? 5.5 : mergeNow ? 2.8 : 3.2))
+        );
+        const latRate = (actor.evadeLatOffset - prevLat) / Math.max(dt, 1e-3);
+        const steerSign = THREE.MathUtils.clamp(-latRate * 0.14, -0.34, 0.34);
+        actor.evadeYawOffset = THREE.MathUtils.lerp(
+          actor.evadeYawOffset,
+          steerSign,
+          Math.min(1, dt * 6.5)
+        );
+        steerOverride = THREE.MathUtils.clamp(steerSign * 1.45, -0.52, 0.52);
+
+        const spdDiff = targetFwd - Math.max(0, actor.signedSpeed);
+        const accel = spdDiff >= 0 ? Math.min(2.4, spdDiff * 1.8) : Math.max(-4.5, spdDiff * 2.5);
+        nextSignedSpeed = THREE.MathUtils.clamp(Math.max(0, actor.signedSpeed) + accel * dt, 0, 7.2);
+        pitchTarget = accel > 0.3 ? -0.014 : accel < -0.5 ? 0.02 : 0;
+
+        if (actor.evadeTimer <= 0 && Math.abs(actor.evadeLatOffset) < 0.08) {
+          actor.evadeStage = 'none';
+          actor.evadeLatOffset = 0;
+          actor.evadeYawOffset = 0;
+          actor.evadeCooldown = 4.0;
+          actor.yieldBlockedTimer = 0;
+        }
       } else {
-        // Smooth 1930s inline-6 sedan acceleration with gentle gear transitions
-        const prevGear = actor.gear;
-        if (curSpeedMag < 3.4) actor.gear = 1;
-        else if (curSpeedMag < 6.8) actor.gear = 2;
-        else actor.gear = 3;
-        if (actor.gear !== prevGear && actor.gear > prevGear) {
-          actor.shiftEngageTimer = 0.22;
+        // Normal forward driving + jerky yielding
+        actor.evadeLatOffset = THREE.MathUtils.lerp(actor.evadeLatOffset, 0, Math.min(1, dt * 4.0));
+        actor.evadeYawOffset = THREE.MathUtils.lerp(actor.evadeYawOffset, 0, Math.min(1, dt * 6.0));
+
+        if (actor.yielding && (curSpeedMag > desiredSpeedMag + 0.12 || yieldDecision.urgentStop)) {
+          brakingNow = true;
+          actor.brakePhase += dt * 15.5;
+          jerkyPulse = 0.52 + 0.48 * Math.sin(actor.yieldPhase * 12.5);
+          const baseDecel = yieldDecision.urgentStop ? 5.6 : 3.2;
+          accelMag = -(baseDecel * (0.45 + 0.9 * jerkyPulse));
+          pitchTarget = 0.024 + 0.018 * jerkyPulse;
+          bounceTarget = -0.012 * jerkyPulse;
+          targetSqueal =
+            curSpeedMag > 0.4
+              ? THREE.MathUtils.clamp((curSpeedMag / 6.5) * (0.4 + 0.5 * jerkyPulse), 0, 0.85)
+              : 0;
+        } else if (curSpeedMag > desiredSpeedMag + 0.3) {
+          brakingNow = true;
+          actor.brakePhase += dt * 13.0;
+          const speedExcess = curSpeedMag - desiredSpeedMag;
+          const shudder = Math.sin(actor.brakePhase * 1.4);
+          accelMag = -THREE.MathUtils.clamp(1.7 + speedExcess * 0.9, 1.4, 4.6);
+          pitchTarget = 0.02 + 0.009 * shudder;
+          bounceTarget = -0.007 * Math.abs(shudder);
+          targetSqueal =
+            curSpeedMag > 0.45 && speedExcess > 1.2
+              ? THREE.MathUtils.clamp((speedExcess / 5.0) * 0.65, 0, 0.7)
+              : 0;
+        } else {
+          const prevGear = actor.gear;
+          if (curSpeedMag < 3.4) actor.gear = 1;
+          else if (curSpeedMag < 6.8) actor.gear = 2;
+          else actor.gear = 3;
+          if (actor.gear !== prevGear && actor.gear > prevGear) {
+            actor.shiftEngageTimer = 0.22;
+          }
+          if (actor.shiftEngageTimer > 0) {
+            actor.shiftEngageTimer = Math.max(0, actor.shiftEngageTimer - dt);
+          }
+          const gearAccel = actor.gear === 1 ? 2.5 : actor.gear === 2 ? 2.1 : 1.65;
+          const speedGap = THREE.MathUtils.clamp((desiredSpeedMag - curSpeedMag) / 2.2, 0, 1);
+          accelMag = gearAccel * speedGap;
+          pitchTarget = -(0.012 + (actor.shiftEngageTimer > 0 ? 0.01 : 0)) * speedGap;
         }
-        if (actor.shiftEngageTimer > 0) {
-          actor.shiftEngageTimer = Math.max(0, actor.shiftEngageTimer - dt);
+
+        let nextSpeedMag = THREE.MathUtils.clamp(curSpeedMag + accelMag * dt, 0, 10.8);
+        if (yieldDecision.urgentStop && nextSpeedMag < 0.3 && curSpeedMag < 0.3) {
+          nextSpeedMag = 0;
         }
-        const gearAccel = actor.gear === 1 ? 2.5 : actor.gear === 2 ? 2.1 : 1.65;
-        const speedGap = THREE.MathUtils.clamp((desiredSpeedMag - curSpeedMag) / 2.2, 0, 1);
-        accelMag = gearAccel * speedGap;
-        pitchTarget = -(0.01 + (actor.shiftEngageTimer > 0 ? 0.008 : 0)) * speedGap;
-        bounceTarget = 0.0025 * Math.sin(actor.enginePhase * 14);
+        nextSignedSpeed = nextSpeedMag;
       }
 
-      actor.enginePhase += dt * (1.5 + curSpeedMag * 0.3);
+      const nextSpeedMag = Math.abs(nextSignedSpeed);
+      actor.enginePhase += dt * (1.5 + nextSpeedMag * 0.32);
+      actor.swayPhase += dt * (1.85 + nextSpeedMag * 0.36);
+      actor.roadJigglePhase += dt * (5.6 + nextSpeedMag * 2.45);
       if (actor.yielding) actor.yieldPhase += dt;
       actor.yieldJerkPulse = jerkyPulse;
       actor.isBraking = brakingNow;
       actor.brakeSqueal = THREE.MathUtils.lerp(actor.brakeSqueal, targetSqueal, Math.min(1, dt * 12));
-
-      let nextSpeedMag = THREE.MathUtils.clamp(curSpeedMag + accelMag * dt, 0, 10.8);
-      if (yieldDecision.urgentStop && nextSpeedMag < 0.3 && curSpeedMag < 0.3) {
-        nextSpeedMag = 0;
-      }
 
       const gearTop = actor.gear === 1 ? 3.8 : actor.gear === 2 ? 7.2 : 10.8;
       const gearMin = actor.gear === 1 ? 0.0 : actor.gear === 2 ? 3.0 : 6.4;
@@ -1954,15 +2144,119 @@ export function createDrivingCarSystem(
       );
       actor.engineRpm = THREE.MathUtils.lerp(actor.engineRpm, rpmNorm, Math.min(1, dt * 7));
 
-      actor.signedSpeed = nextSpeedMag;
-      actor.pathS += nextSpeedMag * dt;
-      actor.wheelRot += (nextSpeedMag * dt) / 0.37;
+      actor.signedSpeed = nextSignedSpeed;
+      actor.pathS = Math.max(0.25, actor.pathS + nextSignedSpeed * dt);
+      actor.wheelRot += (nextSignedSpeed * dt) / 0.37;
+
+      // Streetcar physical collision bump check (moving streetcars knock cars out of the way!)
+      let bumpedThisStep = false;
+      for (let oi = 0; oi < _allObstaclesScratch.length; oi++) {
+        const obs = _allObstaclesScratch[oi];
+        if (obs.kind !== 'streetcar' || obs.speedMps <= 0.25) continue;
+        const dx = actor.x - obs.x;
+        const dz = actor.z - obs.z;
+        if (dx * dx + dz * dz > 14.5 * 14.5) continue;
+        const scFwdX = obs.fwdX;
+        const scFwdZ = obs.fwdZ;
+        const scSideX = -scFwdZ;
+        const scSideZ = scFwdX;
+        const relAlong = dx * scFwdX + dz * scFwdZ;
+        const relLat = dx * scSideX + dz * scSideZ;
+        const dotFF = Math.abs(actor.fwdX * scFwdX + actor.fwdZ * scFwdZ);
+        const dotFS = Math.abs(actor.fwdX * scSideX + actor.fwdZ * scSideZ);
+        const carHalfAlong = CAR_HALF_LEN * dotFF + CAR_HALF_WIDTH * dotFS;
+        const carHalfLat = CAR_HALF_LEN * dotFS + CAR_HALF_WIDTH * dotFF;
+        const overlapAlong = obs.halfLen + carHalfAlong + 0.16 - Math.abs(relAlong);
+        const overlapLat = obs.halfWidth + carHalfLat + 0.2 - Math.abs(relLat);
+        if (overlapAlong > 0 && overlapLat > 0) {
+          bumpedThisStep = true;
+          const pushSide = relLat >= -0.05 ? 1 : -1;
+          const sep = overlapLat + 0.32;
+          actor.bumpOffsetX += scSideX * pushSide * sep;
+          actor.bumpOffsetZ += scSideZ * pushSide * sep;
+          const shoveSpeed = THREE.MathUtils.clamp(5.2 + obs.speedMps * 0.7, 5.8, 11.5);
+          actor.bumpVelX = scSideX * pushSide * shoveSpeed + scFwdX * obs.speedMps * 0.35;
+          actor.bumpVelZ = scSideZ * pushSide * shoveSpeed + scFwdZ * obs.speedMps * 0.35;
+          actor.bumpYawVel = pushSide * (relAlong >= 0 ? -2.4 : 1.9);
+          actor.bumpRollImpulse = pushSide * 0.16;
+          actor.bumpPitchImpulse = 0.055;
+          actor.bumpStunTimer = 0.75;
+          actor.signedSpeed *= 0.3;
+          actor.brakeSqueal = Math.max(actor.brakeSqueal, 0.94);
+          actor.bumpCount++;
+          break;
+        }
+      }
+
+      // Integrate & damp streetcar bump displacement and recovery
+      actor.bumpOffsetX += actor.bumpVelX * dt;
+      actor.bumpOffsetZ += actor.bumpVelZ * dt;
+      actor.bumpYawOffset += actor.bumpYawVel * dt;
+      const velDamp = Math.exp(-5.4 * dt);
+      actor.bumpVelX *= velDamp;
+      actor.bumpVelZ *= velDamp;
+      actor.bumpYawVel *= Math.exp(-6.2 * dt);
+      const bumpDist = Math.hypot(actor.bumpOffsetX, actor.bumpOffsetZ);
+      if (bumpDist > 4.0) {
+        const s = 4.0 / bumpDist;
+        actor.bumpOffsetX *= s;
+        actor.bumpOffsetZ *= s;
+      }
+      actor.bumpYawOffset = THREE.MathUtils.clamp(actor.bumpYawOffset, -0.65, 0.65);
+      actor.bumpRollImpulse *= Math.exp(-4.5 * dt);
+      actor.bumpPitchImpulse *= Math.exp(-5.0 * dt);
+      if (!bumpedThisStep && actor.bumpStunTimer <= 0) {
+        const recRate = Math.min(1, dt * (0.8 + nextSpeedMag * 0.2));
+        actor.bumpOffsetX = THREE.MathUtils.lerp(actor.bumpOffsetX, 0, recRate);
+        actor.bumpOffsetZ = THREE.MathUtils.lerp(actor.bumpOffsetZ, 0, recRate);
+        actor.bumpYawOffset = THREE.MathUtils.lerp(actor.bumpYawOffset, 0, Math.min(1, dt * 1.8));
+      }
+
+      // Lush 1930s driving sway & road-cobble jiggle (body roll, pitch bob, vertical & lateral bounce)
+      const moveNorm = THREE.MathUtils.clamp(nextSpeedMag / 7.2, 0, 1);
+      const driveActive = nextSpeedMag > 0.15 ? 0.25 + 0.75 * moveNorm : 0;
+      const swayRoll =
+        (0.015 * Math.sin(actor.swayPhase * 1.35) +
+          0.008 * Math.sin(actor.swayPhase * 2.45 + 1.1)) *
+        driveActive;
+      const jiggleY =
+        (0.015 * Math.sin(actor.roadJigglePhase) +
+          0.009 * Math.sin(actor.roadJigglePhase * 1.87 + 0.7) +
+          0.005 * Math.sin(actor.roadJigglePhase * 3.1)) *
+          moveNorm +
+        0.0018 * Math.sin(actor.enginePhase * 22);
+      const jigglePitch =
+        (0.01 * Math.sin(actor.roadJigglePhase * 0.92 + 0.4) +
+          0.005 * Math.sin(actor.roadJigglePhase * 2.1)) *
+        moveNorm;
+      const jiggleRoll =
+        0.008 * Math.sin(actor.roadJigglePhase * 1.43 + 2.0) * moveNorm +
+        0.0012 * Math.sin(actor.enginePhase * 19);
+      const latJiggleTarget = 0.018 * Math.sin(actor.swayPhase * 1.9 + 0.5) * moveNorm;
 
       const smooth = Math.min(1, dt * 10);
-      actor.bodyPitchRad = THREE.MathUtils.lerp(actor.bodyPitchRad, pitchTarget, smooth);
-      rollTarget = -THREE.MathUtils.clamp(_sampleScratch.curvature * nextSpeedMag * 0.022, -0.028, 0.028);
+      const cornerRoll = -THREE.MathUtils.clamp(
+        _sampleScratch.curvature * nextSpeedMag * 0.045,
+        -0.055,
+        0.055
+      );
+      rollTarget = cornerRoll + swayRoll + jiggleRoll + actor.bumpRollImpulse;
+      actor.bodyPitchRad = THREE.MathUtils.lerp(
+        actor.bodyPitchRad,
+        pitchTarget + jigglePitch + actor.bumpPitchImpulse,
+        smooth
+      );
       actor.bodyRollRad = THREE.MathUtils.lerp(actor.bodyRollRad, rollTarget, smooth);
-      actor.bodyBounceY = THREE.MathUtils.lerp(actor.bodyBounceY, bounceTarget, smooth);
+      actor.bodyBounceY = THREE.MathUtils.lerp(
+        actor.bodyBounceY,
+        bounceTarget + jiggleY,
+        Math.min(1, dt * 13)
+      );
+      actor.bodyLatJiggle = THREE.MathUtils.lerp(
+        actor.bodyLatJiggle,
+        latJiggleTarget,
+        Math.min(1, dt * 11)
+      );
 
       const wasMoving = actor.wasMovingLastStep;
       actor.wasMovingLastStep = nextSpeedMag > 0.25;
@@ -1970,13 +2264,16 @@ export function createDrivingCarSystem(
         actor.haltReboundTimer = 0.45;
       }
 
-      if (actor.pathS >= activeTotalLen - 0.05) {
+      if (actor.pathS >= activeTotalLen - 0.05 && actor.evadeStage !== 'backup') {
         if (actor.phase === 'LEAVING_HOTEL') {
           actor.phase = 'DRIVING_ROAD';
           actor.pathS = 0;
         } else if (actor.phase === 'DRIVING_ROAD') {
           actor.phase = 'ENTERING_HOTEL';
           actor.pathS = 0;
+          actor.evadeStage = 'none';
+          actor.evadeLatOffset = 0;
+          actor.evadeYawOffset = 0;
         } else if (actor.phase === 'ENTERING_HOTEL') {
           const arrivedBay = actor.destBay ?? actor.originBay;
           targetedBayIds.delete(arrivedBay.id);
@@ -1994,8 +2291,17 @@ export function createDrivingCarSystem(
           actor.signedSpeed = 0;
           actor.hasMoved = true;
           actor.completedTrips++;
-          // Dwell curbside at hotel >= 2 minutes (120..180s) similar to truck yard behavior
-          const dwellDur = CAR_MIN_HOTEL_DWELL_SEC + rng() * 60.0;
+          actor.evadeStage = 'none';
+          actor.evadeLatOffset = 0;
+          actor.evadeYawOffset = 0;
+          actor.bumpOffsetX = 0;
+          actor.bumpOffsetZ = 0;
+          actor.bumpVelX = 0;
+          actor.bumpVelZ = 0;
+          actor.bumpYawOffset = 0;
+          actor.bumpYawVel = 0;
+          // Cars only stop for 30s at a time at hotels!
+          const dwellDur = CAR_MIN_HOTEL_DWELL_SEC;
           actor.dwellRemaining = dwellDur;
           actor.lastDwellDuration = dwellDur;
           actor.haltReboundTimer = 0.45;
@@ -2010,17 +2316,36 @@ export function createDrivingCarSystem(
           ? actor.roadSegments
           : actor.enterSegments;
       sampleCarPath(postSegs, actor.pathS, _sampleScratch);
-      actor.x = _sampleScratch.x;
+      const baseSideX = -_sampleScratch.fwdZ;
+      const baseSideZ = _sampleScratch.fwdX;
+      let nextX = _sampleScratch.x + baseSideX * actor.evadeLatOffset + actor.bumpOffsetX;
+      let nextZ = _sampleScratch.z + baseSideZ * actor.evadeLatOffset + actor.bumpOffsetZ;
+      // Keep evasive/bumped cars safely inside clear road asphalt during DRIVING_ROAD
+      if (
+        actor.phase === 'DRIVING_ROAD' &&
+        (Math.abs(actor.evadeLatOffset) > 0.01 || Math.abs(actor.bumpOffsetX) + Math.abs(actor.bumpOffsetZ) > 0.01) &&
+        Math.abs(_sampleScratch.curvature) < 0.02
+      ) {
+        const maxRoadLat = Math.abs(actor.bumpOffsetX) + Math.abs(actor.bumpOffsetZ) > 0.1 ? 4.85 : 4.45;
+        if (Math.abs(_sampleScratch.fwdZ) >= Math.abs(_sampleScratch.fwdX)) {
+          const streetCenterX = (Math.round(_sampleScratch.x / GRID_STEP + 0.5) - 0.5) * GRID_STEP;
+          nextX = THREE.MathUtils.clamp(nextX, streetCenterX - maxRoadLat, streetCenterX + maxRoadLat);
+        } else {
+          const streetCenterZ = (Math.round(_sampleScratch.z / GRID_STEP + 0.5) - 0.5) * GRID_STEP;
+          nextZ = THREE.MathUtils.clamp(nextZ, streetCenterZ - maxRoadLat, streetCenterZ + maxRoadLat);
+        }
+      }
+      actor.x = nextX;
       actor.y = _sampleScratch.y;
-      actor.z = _sampleScratch.z;
-      actor.fwdX = _sampleScratch.fwdX;
-      actor.fwdZ = _sampleScratch.fwdZ;
-      actor.yaw = Math.atan2(actor.fwdX, actor.fwdZ);
-      const targetSteer = THREE.MathUtils.clamp(
-        Math.atan(CAR_WHEELBASE * _sampleScratch.curvature),
-        -0.6,
-        0.6
-      );
+      actor.z = nextZ;
+      const baseYaw = Math.atan2(_sampleScratch.fwdX, _sampleScratch.fwdZ);
+      actor.yaw = baseYaw + actor.evadeYawOffset + actor.bumpYawOffset;
+      actor.fwdX = Math.sin(actor.yaw);
+      actor.fwdZ = Math.cos(actor.yaw);
+      const targetSteer =
+        steerOverride !== null
+          ? steerOverride
+          : THREE.MathUtils.clamp(Math.atan(CAR_WHEELBASE * _sampleScratch.curvature), -0.6, 0.6);
       actor.steerAngle = THREE.MathUtils.lerp(actor.steerAngle, targetSteer, Math.min(1, dt * 9));
     }
   }
@@ -2112,7 +2437,7 @@ export function createDrivingCarSystem(
       slot.root.position.set(actor.x, actor.y, actor.z);
       slot.root.rotation.y = actor.yaw;
 
-      slot.bodyPivot.position.set(0, BODY_PIVOT_Y + actor.bodyBounceY, 0);
+      slot.bodyPivot.position.set(actor.bodyLatJiggle, BODY_PIVOT_Y + actor.bodyBounceY, 0);
       slot.bodyPivot.rotation.set(actor.bodyPitchRad, 0, actor.bodyRollRad);
 
       // Front-hinged rear doors swing cleanly outward!
@@ -2555,9 +2880,13 @@ export function createDrivingCarSystem(
       gear: a.gear,
       bodyPitchRad: a.bodyPitchRad,
       bodyRollRad: a.bodyRollRad,
+      bodyBounceY: a.bodyBounceY,
       brakeSqueal: a.brakeSqueal,
       yielding: a.yielding,
       yieldJerkPulse: a.yieldJerkPulse,
+      evadeStage: a.evadeStage,
+      evadeCount: a.evadeCount,
+      bumpCount: a.bumpCount,
       dwellRemaining: a.dwellRemaining,
       hasMoved: a.hasMoved,
       completedTrips: a.completedTrips,
