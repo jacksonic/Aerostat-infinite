@@ -1122,7 +1122,7 @@ export function createStreetcarSystem(
   const INT_LIGHT_SIN_OUTER = Math.sin(INT_LIGHT_OUTER_ANG);
   const INT_LIGHT_RANGE = 14.5;
   const INT_LIGHT_COLOR = 0xffdf9e;
-  const INT_LIGHT_INTENSITY = 0.126;
+  const INT_LIGHT_INTENSITY = 0.063;
 
   const shellOccluders: StaticOccluderRecord[] = [];
   const moonShellOccluders: StaticOccluderRecord[] = [];

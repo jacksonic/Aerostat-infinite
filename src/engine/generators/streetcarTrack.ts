@@ -169,11 +169,9 @@ export function createStreetcarTrackGenerator(
 
     const claimUncoveredIntervals = (
       key: string,
-      aRaw: number,
-      bRaw: number
+      a: number,
+      b: number
     ): Array<[number, number]> => {
-      const a = Math.min(aRaw, bRaw);
-      const b = Math.max(aRaw, bRaw);
       if (b - a < 0.05) return [];
       const existing = emittedLineIntervals.get(key) ?? [];
       let uncovered: Array<[number, number]> = [[a, b]];
@@ -439,20 +437,24 @@ export function createStreetcarTrackGenerator(
           if (seg.x0 >= bMinX && seg.x0 < bMaxX) {
             const zLo = Math.max(bMinZ, Math.min(seg.z0, seg.z1));
             const zHi = Math.min(bMaxZ, Math.max(seg.z0, seg.z1));
-            const key = `ns:${Math.round(seg.x0 * 100)}:${Math.round(seg.y0 * 100)}`;
-            const uncovered = claimUncoveredIntervals(key, zLo, zHi);
-            for (const [za, zb] of uncovered) {
-              emitStraightRailsAndWire(seg.x0, seg.y0, za, seg.x0, seg.y0, zb, nx, nz);
+            if (zHi > zLo + 0.05) {
+              const key = `ns:${Math.round(seg.x0 * 100)}:${Math.round(seg.y0 * 100)}`;
+              const uncovered = claimUncoveredIntervals(key, zLo, zHi);
+              for (const [za, zb] of uncovered) {
+                emitStraightRailsAndWire(seg.x0, seg.y0, za, seg.x0, seg.y0, zb, nx, nz);
+              }
             }
           }
         } else if (isAxisEW) {
           if (seg.z0 >= bMinZ && seg.z0 < bMaxZ) {
             const xLo = Math.max(bMinX, Math.min(seg.x0, seg.x1));
             const xHi = Math.min(bMaxX, Math.max(seg.x0, seg.x1));
-            const key = `ew:${Math.round(seg.z0 * 100)}:${Math.round(seg.y0 * 100)}`;
-            const uncovered = claimUncoveredIntervals(key, xLo, xHi);
-            for (const [xa, xb] of uncovered) {
-              emitStraightRailsAndWire(xa, seg.y0, seg.z0, xb, seg.y0, seg.z0, nx, nz);
+            if (xHi > xLo + 0.05) {
+              const key = `ew:${Math.round(seg.z0 * 100)}:${Math.round(seg.y0 * 100)}`;
+              const uncovered = claimUncoveredIntervals(key, xLo, xHi);
+              for (const [xa, xb] of uncovered) {
+                emitStraightRailsAndWire(xa, seg.y0, seg.z0, xb, seg.y0, seg.z0, nx, nz);
+              }
             }
           }
         } else {
