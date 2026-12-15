@@ -512,7 +512,7 @@ export function createStreetcarTrackGenerator(
       collar.position.set(lx, sy + 2.25, lz);
 
       const bladeCase = new THREE.Mesh(
-        regTmp(new THREE.BoxGeometry(0.09, 0.54, 1.02)),
+        regTmp(new THREE.BoxGeometry(0.20, 0.54, 1.02)),
         mats.streetcarPoleIron
       );
       bladeCase.position.set(lx, sy + 2.66, lz);
@@ -526,7 +526,7 @@ export function createStreetcarTrackGenerator(
         const dirSideX = Math.cos(-yaw) * side; // Wait: blade normal is along car forward (st.tx, st.tz)!
         const normX = st.tx * side;
         const normZ = st.tz * side;
-        face.position.set(lx + normX * 0.058, sy + 2.66, lz + normZ * 0.058);
+        face.position.set(lx + normX * 0.106, sy + 2.66, lz + normZ * 0.106);
         face.rotation.y = Math.atan2(normX, normZ);
         bakeGroup.add(face);
         void dirSideX;

@@ -69,6 +69,7 @@ export interface ShadowRenderParams {
   trainHeadlights: ConeLightData[];
   carHeadlights: StaticCarHeadlightRig[];
   hotelInteriorLights?: ConeLightData[];
+  streetcarInteriorLights?: ConeLightData[];
   shoreLights?: ConeLightData[];
   undergroundLights?: ConeLightData[];
   airshipLights?: ConeLightData[];
@@ -2210,6 +2211,21 @@ export class ShadowVolumeSystem {
       }
     }
     if (
+      params.streetcarInteriorLights &&
+      (isSurfaceExposed || params.playerY >= -2.5) &&
+      !params.playerInsideAirship
+    ) {
+      for (
+        let i = 0;
+        i < params.streetcarInteriorLights.length && this.selectedCones.length < maxLights;
+        i++
+      ) {
+        if (params.streetcarInteriorLights[i].intensity > 0.005) {
+          this.selectedCones.push(params.streetcarInteriorLights[i]);
+        }
+      }
+    }
+    if (
       params.shoreLights &&
       (isSurfaceExposed || params.playerY >= -2.5) &&
       !params.playerInsideAirship
@@ -2308,6 +2324,16 @@ export class ShadowVolumeSystem {
           const posAttr = cone.staticShadowGeometry.getAttribute('position');
           if (posAttr && posAttr.count > 0) {
             this.staticConeMesh.geometry = cone.staticShadowGeometry;
+            if (cone.staticShadowMatrix) {
+              this.staticConeMesh.matrixAutoUpdate = false;
+              this.staticConeMesh.matrix.copy(cone.staticShadowMatrix);
+              this.staticConeMesh.matrixWorld.copy(cone.staticShadowMatrix);
+              this.staticConeMesh.matrixWorldNeedsUpdate = false;
+            } else {
+              this.staticConeMesh.matrixAutoUpdate = true;
+              this.staticConeMesh.matrix.identity();
+              this.staticConeMesh.matrixWorld.identity();
+            }
             this.staticConeMesh.visible = true;
             hasVolumeVerts = true;
           } else {
@@ -2324,12 +2350,16 @@ export class ShadowVolumeSystem {
           }
           if (
             params.appendDynamicTrainOccluders &&
-            (cone.isUnderground || cone.includeDynamicMonorail)
+            (cone.isUnderground || cone.includeDynamicMonorail || cone.includeDynamicStreetcarDoors)
           ) {
             dynPtr = params.appendDynamicTrainOccluders(
               cone,
-              cone.includeDynamicMonorail ? Math.min(28, cone.range + 4) : Math.min(16, cone.range),
-              0.032,
+              cone.includeDynamicStreetcarDoors
+                ? Math.min(20, cone.range + 4)
+                : cone.includeDynamicMonorail
+                  ? Math.min(28, cone.range + 4)
+                  : Math.min(16, cone.range),
+              cone.includeDynamicStreetcarDoors ? 0.022 : 0.032,
               this.ensureDynamicConeCapacity,
               dynPtr
             );
@@ -2417,6 +2447,9 @@ export class ShadowVolumeSystem {
 
       renderer.setScissorTest(false);
       this.staticConeMesh.geometry = this.emptyStaticGeo;
+      this.staticConeMesh.matrixAutoUpdate = true;
+      this.staticConeMesh.matrix.identity();
+      this.staticConeMesh.matrixWorld.identity();
       this.staticConeMesh.visible = false;
       this.dynamicConeMesh.visible = false;
     }

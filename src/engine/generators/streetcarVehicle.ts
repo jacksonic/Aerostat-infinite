@@ -1,10 +1,16 @@
 import * as THREE from 'three';
-import { ConeLightData } from '../../types/world';
+import { ConeLightData, StaticOccluderRecord } from '../../types/world';
 import { MaterialLibrary } from '../materials';
 import {
   DynamicTrainDirectionalOccluderAppender,
   DynamicTrainOccluderAppender,
+  OccluderTemplate,
   UNIT_BOX_OCCLUDER,
+  appendBoxToRaw,
+  buildOccluderTemplate,
+  buildStaticOccluderRecord,
+  buildStaticPerspectiveShadowVolumeGeometry,
+  createExtrudedPolygonOccluderTemplate,
   extrudePerspectiveIntoBuffer,
   extrudeTemplateIntoBuffer,
   sphereIntersectsCone,
@@ -57,6 +63,7 @@ export interface StreetcarSystem {
     options?: { hideForHotel?: boolean }
   ) => StreetcarAudioStatus;
   getHeadlights: (out: ConeLightData[]) => void;
+  getInteriorLights: (out: ConeLightData[]) => void;
   getStreetcarStateById: (
     routeIdx: number,
     carId: number,
@@ -639,7 +646,7 @@ export function createStreetcarSystem(
   addBodyBox(13.0, 0.06, 2.04, 0, 3.24, 0, whiteMat); // Main ceiling soffit
   addSemiDisc(1.02, 0.05, 12, 6.48, 3.24, 0, whiteMat, 0);
   addSemiDisc(1.02, 0.05, 12, -6.48, 3.24, 0, whiteMat, Math.PI);
-  for (let lx = -5.4; lx <= 5.41; lx += 2.16) {
+  for (const lx of [-5.40, -2.73, STREETCAR_DOOR_CENTER_X, 2.73, STREETCAR_DOOR_FRONT_X]) {
     addBodyCyl(0.19, 0.21, 0.07, 10, lx, 3.18, 0, domeLampMat);
   }
   // 8 rows of plush purple seats with cream-white grab tops along both walls (aisle clear [-0.78..+0.78])
@@ -929,14 +936,230 @@ export function createStreetcarSystem(
 
   const pool: StreetcarPoolSlot[] = [];
   const headlightPool: ConeLightData[] = [];
+  const interiorRearLightPool: ConeLightData[] = [];
+  const interiorFrontLightPool: ConeLightData[] = [];
   const outerAng = 0.28;
   const innerAng = 0.12;
   const cosOuter = Math.cos(outerAng);
   const cosInner = Math.cos(innerAng);
   const sinOuter = Math.sin(outerAng);
 
+  // Two dim incandescent ceiling lights (center/rear door + front ceiling) with pre-baked rigid local shell shadows
+  const REAR_INT_LIGHT_LOCAL = new THREE.Vector3(STREETCAR_DOOR_CENTER_X, 2.98, 0);
+  const FRONT_INT_LIGHT_LOCAL = new THREE.Vector3(STREETCAR_DOOR_FRONT_X, 2.98, 0);
+  const INT_LIGHT_INNER_ANG = 1.38;
+  const INT_LIGHT_OUTER_ANG = 1.72;
+  const INT_LIGHT_COS_INNER = Math.cos(INT_LIGHT_INNER_ANG);
+  const INT_LIGHT_COS_OUTER = Math.cos(INT_LIGHT_OUTER_ANG);
+  const INT_LIGHT_SIN_OUTER = Math.sin(INT_LIGHT_OUTER_ANG);
+  const INT_LIGHT_RANGE = 14.5;
+  const INT_LIGHT_COLOR = 0xffdf9e;
+  const INT_LIGHT_INTENSITY = 0.42;
+
+  const shellOccluders: StaticOccluderRecord[] = [];
+  const _occQuat = new THREE.Quaternion();
+  const _occScale = new THREE.Vector3();
+  const _occPos = new THREE.Vector3();
+  const _occUp = new THREE.Vector3(0, 1, 0);
+  const pushLocalBoxOcc = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    ry = 0
+  ) => {
+    const matrix = new THREE.Matrix4();
+    _occPos.set(x, y, z);
+    _occQuat.setFromAxisAngle(_occUp, ry);
+    _occScale.set(w, h, d);
+    matrix.compose(_occPos, _occQuat, _occScale);
+    shellOccluders.push(buildStaticOccluderRecord({ template: UNIT_BOX_OCCLUDER, matrix }));
+  };
+
+  // Watertight roof stadium slab (y = 3.24..3.52)
+  const roofContour: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i <= 10; i++) {
+    const th = -Math.PI * 0.5 + (Math.PI * i) / 10;
+    roofContour.push({ x: BODY_HALF_X + 1.48 * Math.cos(th), y: 1.48 * Math.sin(th) });
+  }
+  for (let i = 0; i <= 10; i++) {
+    const th = Math.PI * 0.5 + (Math.PI * i) / 10;
+    roofContour.push({ x: -BODY_HALF_X + 1.48 * Math.cos(th), y: 1.48 * Math.sin(th) });
+  }
+  shellOccluders.push(
+    buildStaticOccluderRecord({
+      template: createExtrudedPolygonOccluderTemplate(roofContour, 3.24, 3.52),
+      matrix: new THREE.Matrix4(),
+    })
+  );
+
+  // Main interior floor + 3 right bays outside doorways + semicircular end floors + doorway stepwell treads/risers
+  pushLocalBoxOcc(13.58, 0.20, 2.04, 0, 0.54, -0.40);
+  for (const [x0, x1] of [
+    [-6.79, STREETCAR_DOOR_CENTER_X - 0.81],
+    [STREETCAR_DOOR_CENTER_X + 0.81, STREETCAR_DOOR_FRONT_X - 0.81],
+    [STREETCAR_DOOR_FRONT_X + 0.81, 6.79],
+  ] as Array<[number, number]>) {
+    pushLocalBoxOcc(x1 - x0, 0.20, 0.82, (x0 + x1) * 0.5, 0.54, 1.02);
+  }
+  const frontFloorSemi: Array<{ x: number; y: number }> = [];
+  const rearFloorSemi: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i <= 10; i++) {
+    const th = -Math.PI * 0.5 + (Math.PI * i) / 10;
+    frontFloorSemi.push({ x: 6.75 + 1.48 * Math.cos(th), y: 1.48 * Math.sin(th) });
+    rearFloorSemi.push({ x: -6.75 - 1.48 * Math.cos(th), y: 1.48 * Math.sin(th) });
+  }
+  shellOccluders.push(
+    buildStaticOccluderRecord({
+      template: createExtrudedPolygonOccluderTemplate(frontFloorSemi, 0.44, 0.64),
+      matrix: new THREE.Matrix4(),
+    }),
+    buildStaticOccluderRecord({
+      template: createExtrudedPolygonOccluderTemplate(rearFloorSemi, 0.44, 0.64),
+      matrix: new THREE.Matrix4(),
+    })
+  );
+  for (const dxDoor of [STREETCAR_DOOR_FRONT_X, STREETCAR_DOOR_CENTER_X]) {
+    pushLocalBoxOcc(1.62, 0.07, 0.40, dxDoor, 0.26, 1.24);
+    pushLocalBoxOcc(1.62, 0.07, 0.40, dxDoor, 0.45, 0.84);
+    pushLocalBoxOcc(1.62, 0.24, 0.06, dxDoor, 0.50, 0.63);
+    pushLocalBoxOcc(1.62, 0.24, 0.06, dxDoor, 0.35, 1.04);
+  }
+
+  // Straight & curved upper letterboard / brow (y = 2.82..3.26)
+  pushLocalBoxOcc(13.60, 0.44, 0.12, 0, 3.04, -1.44);
+  pushLocalBoxOcc(13.60, 0.44, 0.12, 0, 3.04, 1.44);
+  const prowSegDegs = [-81, -63, -45, -27, -9, 9, 27, 45, 63, 81];
+  for (let k = 0; k < prowSegDegs.length; k++) {
+    const th = (prowSegDegs[k] * Math.PI) / 180;
+    const cosT = Math.cos(th);
+    const sinT = Math.sin(th);
+    pushLocalBoxOcc(0.14, 0.44, 0.54, BODY_HALF_X + 1.44 * cosT, 3.04, 1.44 * sinT, -th);
+    pushLocalBoxOcc(0.14, 0.44, 0.54, -BODY_HALF_X - 1.44 * cosT, 3.04, 1.44 * sinT, th);
+    // Curved lower purple apron (y = 0.44..1.74)
+    pushLocalBoxOcc(0.14, 1.30, 0.54, BODY_HALF_X + 1.44 * cosT, 1.09, 1.44 * sinT, -th);
+    pushLocalBoxOcc(0.14, 1.30, 0.54, -BODY_HALF_X - 1.44 * cosT, 1.09, 1.44 * sinT, th);
+  }
+
+  // Straight lower purple flanks (left uninterrupted, right split cleanly around open doorways)
+  pushLocalBoxOcc(13.60, 1.30, 0.12, 0, 1.09, -1.44);
+  for (const [x0, x1] of [
+    [-6.80, STREETCAR_DOOR_CENTER_X - 0.81],
+    [STREETCAR_DOOR_CENTER_X + 0.81, STREETCAR_DOOR_FRONT_X - 0.81],
+    [STREETCAR_DOOR_FRONT_X + 0.81, 6.80],
+  ] as Array<[number, number]>) {
+    pushLocalBoxOcc(x1 - x0, 1.30, 0.12, (x0 + x1) * 0.5, 1.09, 1.44);
+  }
+
+  // Window piers, right-side door jambs & curved front/rear window mullions (open windows & doorways left unoccluded)
+  for (const px of [-6.58, -4.92, -3.26, -1.60, 0.94, 2.60, 4.26, 6.60]) {
+    pushLocalBoxOcc(0.28, 1.12, 0.10, px, 2.28, -1.435);
+    const inCenterDoor = px > STREETCAR_DOOR_CENTER_X - 0.92 && px < STREETCAR_DOOR_CENTER_X + 0.92;
+    const inFrontDoor = px > STREETCAR_DOOR_FRONT_X - 0.92 && px < STREETCAR_DOOR_FRONT_X + 0.92;
+    if (!inCenterDoor && !inFrontDoor) {
+      pushLocalBoxOcc(0.28, 1.12, 0.10, px, 2.28, 1.435);
+    }
+  }
+  for (const dxDoor of [STREETCAR_DOOR_FRONT_X, STREETCAR_DOOR_CENTER_X]) {
+    for (const sgn of [-1, 1] as const) {
+      pushLocalBoxOcc(0.10, 2.38, 0.15, dxDoor + sgn * 0.86, 1.635, 1.435);
+    }
+  }
+  pushLocalBoxOcc(0.10, 1.12, 0.14, BODY_HALF_X + 1.435, 2.28, 0);
+  for (const side of [-1, 1] as const) {
+    for (const [angDeg, wPost] of [
+      [44, 0.14],
+      [82, 0.13],
+    ] as Array<[number, number]>) {
+      const thP = side * ((angDeg * Math.PI) / 180);
+      pushLocalBoxOcc(
+        0.10,
+        1.12,
+        wPost,
+        BODY_HALF_X + 1.435 * Math.cos(thP),
+        2.28,
+        1.435 * Math.sin(thP),
+        -thP
+      );
+    }
+    for (const angDeg of [28, 78]) {
+      const thR = side * ((angDeg * Math.PI) / 180);
+      pushLocalBoxOcc(
+        0.10,
+        1.12,
+        0.14,
+        -BODY_HALF_X - 1.435 * Math.cos(thR),
+        2.28,
+        1.435 * Math.sin(thR),
+        thR
+      );
+    }
+  }
+
+  const bakeDummyDir = new THREE.Vector3(0, -1, 0);
+  const rearInteriorShadowGeo = regGeo(
+    buildStaticPerspectiveShadowVolumeGeometry(
+      shellOccluders,
+      {
+        id: 'streetcar_bake_rear',
+        origin: REAR_INT_LIGHT_LOCAL,
+        direction: bakeDummyDir,
+        cosInner: INT_LIGHT_COS_INNER,
+        cosOuter: INT_LIGHT_COS_OUTER,
+        sinOuter: INT_LIGHT_SIN_OUTER,
+        range: INT_LIGHT_RANGE,
+        color: INT_LIGHT_COLOR,
+        intensity: INT_LIGHT_INTENSITY,
+        isUnderground: false,
+      },
+      18.0,
+      -1,
+      -1,
+      0.025
+    )
+  );
+  const frontInteriorShadowGeo = regGeo(
+    buildStaticPerspectiveShadowVolumeGeometry(
+      shellOccluders,
+      {
+        id: 'streetcar_bake_front',
+        origin: FRONT_INT_LIGHT_LOCAL,
+        direction: bakeDummyDir,
+        cosInner: INT_LIGHT_COS_INNER,
+        cosOuter: INT_LIGHT_COS_OUTER,
+        sinOuter: INT_LIGHT_SIN_OUTER,
+        range: INT_LIGHT_RANGE,
+        color: INT_LIGHT_COLOR,
+        intensity: INT_LIGHT_INTENSITY,
+        isUnderground: false,
+      },
+      18.0,
+      -1,
+      -1,
+      0.025
+    )
+  );
+
+  // Dynamic bifold panel occluders (lower panel + header + left/right stiles, leaving the 0.28m window glass open)
+  const createBifoldDoorPanelOccluder = (dir: -1 | 1): OccluderTemplate => {
+    const pos: number[] = [];
+    const idx: number[] = [];
+    const cx = -dir * DOOR_PANEL_W * 0.5;
+    const cz = DOOR_THICK * 0.5;
+    appendBoxToRaw(pos, idx, DOOR_PANEL_W + 0.004, 1.29, DOOR_THICK, cx, 1.095, cz);
+    appendBoxToRaw(pos, idx, DOOR_PANEL_W + 0.004, 0.27, DOOR_THICK, cx, 2.675, cz);
+    appendBoxToRaw(pos, idx, 0.064, 0.804, DOOR_THICK, cx - 0.171, 2.14, cz);
+    appendBoxToRaw(pos, idx, 0.064, 0.804, DOOR_THICK, cx + 0.171, 2.14, cz);
+    return buildOccluderTemplate(pos, idx);
+  };
+  const doorPanelOccFwd = createBifoldDoorPanelOccluder(1);
+  const doorPanelOccAft = createBifoldDoorPanelOccluder(-1);
+
   for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
-    pool.push(instantiateSlot(i));
+    const slot = instantiateSlot(i);
+    pool.push(slot);
     headlightPool.push({
       id: `streetcar_hl_${i}`,
       origin: new THREE.Vector3(),
@@ -948,6 +1171,36 @@ export function createStreetcarSystem(
       color: 0xfff0c4,
       intensity: 2.45,
       isUnderground: false,
+    });
+    interiorRearLightPool.push({
+      id: `streetcar_int_rear_${i}`,
+      origin: new THREE.Vector3(),
+      direction: new THREE.Vector3(0, -1, 0),
+      cosInner: INT_LIGHT_COS_INNER,
+      cosOuter: INT_LIGHT_COS_OUTER,
+      sinOuter: INT_LIGHT_SIN_OUTER,
+      range: INT_LIGHT_RANGE,
+      color: INT_LIGHT_COLOR,
+      intensity: INT_LIGHT_INTENSITY,
+      isUnderground: false,
+      includeDynamicStreetcarDoors: true,
+      staticShadowGeometry: rearInteriorShadowGeo,
+      staticShadowMatrix: slot.bodyMatrixWorld,
+    });
+    interiorFrontLightPool.push({
+      id: `streetcar_int_front_${i}`,
+      origin: new THREE.Vector3(),
+      direction: new THREE.Vector3(0, -1, 0),
+      cosInner: INT_LIGHT_COS_INNER,
+      cosOuter: INT_LIGHT_COS_OUTER,
+      sinOuter: INT_LIGHT_SIN_OUTER,
+      range: INT_LIGHT_RANGE,
+      color: INT_LIGHT_COLOR,
+      intensity: INT_LIGHT_INTENSITY,
+      isUnderground: false,
+      includeDynamicStreetcarDoors: true,
+      staticShadowGeometry: frontInteriorShadowGeo,
+      staticShadowMatrix: slot.bodyMatrixWorld,
     });
   }
 
@@ -1225,6 +1478,36 @@ export function createStreetcarSystem(
     }
   }
 
+  function getInteriorLights(out: ConeLightData[]): void {
+    out.length = 0;
+    const lxRear = REAR_INT_LIGHT_LOCAL.x;
+    const lxFront = FRONT_INT_LIGHT_LOCAL.x;
+    const ly = REAR_INT_LIGHT_LOCAL.y;
+    for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
+      const slot = pool[i];
+      if (!slot.group.visible) continue;
+      const m = slot.bodyMatrixWorld.elements;
+
+      const rLight = interiorRearLightPool[i];
+      rLight.origin.set(
+        m[0] * lxRear + m[4] * ly + m[12],
+        m[1] * lxRear + m[5] * ly + m[13],
+        m[2] * lxRear + m[6] * ly + m[14]
+      );
+      rLight.direction.set(-m[4], -m[5], -m[6]).normalize();
+
+      const fLight = interiorFrontLightPool[i];
+      fLight.origin.set(
+        m[0] * lxFront + m[4] * ly + m[12],
+        m[1] * lxFront + m[5] * ly + m[13],
+        m[2] * lxFront + m[6] * ly + m[14]
+      );
+      fLight.direction.set(-m[4], -m[5], -m[6]).normalize();
+
+      out.push(rLight, fLight);
+    }
+  }
+
   function getStreetcarStateById(
     routeIdx: number,
     carId: number,
@@ -1385,6 +1668,53 @@ export function createStreetcarSystem(
       const slot = pool[i];
       if (!slot.group.visible) continue;
       if (cone.id === headlightPool[i].id) continue;
+      if (cone.id === interiorRearLightPool[i].id || cone.id === interiorFrontLightPool[i].id) {
+        const panelNeed = doorPanelOccFwd.maxOutputTriangles * 9;
+        for (let d = 0; d < slot.doorPairs.length; d++) {
+          const dp = slot.doorPairs[d];
+          let buf = getBuffer(ptr + panelNeed);
+          ptr = extrudePerspectiveIntoBuffer(
+            doorPanelOccFwd,
+            dp.frontBifold.outerPivot.matrixWorld,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+          buf = getBuffer(ptr + panelNeed);
+          ptr = extrudePerspectiveIntoBuffer(
+            doorPanelOccFwd,
+            dp.frontBifold.innerPivot.matrixWorld,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+          buf = getBuffer(ptr + panelNeed);
+          ptr = extrudePerspectiveIntoBuffer(
+            doorPanelOccAft,
+            dp.rearBifold.outerPivot.matrixWorld,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+          buf = getBuffer(ptr + panelNeed);
+          ptr = extrudePerspectiveIntoBuffer(
+            doorPanelOccAft,
+            dp.rearBifold.innerPivot.matrixWorld,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+        continue;
+      }
       if (
         !sphereIntersectsCone(
           slot.centerX,
@@ -1452,6 +1782,7 @@ export function createStreetcarSystem(
     group: rootGroup,
     update,
     getHeadlights,
+    getInteriorLights,
     getStreetcarStateById,
     findBoardableStreetcarNear,
     isOpenDoorAt,

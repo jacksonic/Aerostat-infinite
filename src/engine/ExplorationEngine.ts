@@ -217,6 +217,7 @@ export class ExplorationEngine {
   private airshipLightScratch: ConeLightData[] = [];
   private trainHeadlightScratch: ConeLightData[] = [];
   private streetcarHeadlightScratch: ConeLightData[] = [];
+  private streetcarInteriorLightScratch: ConeLightData[] = [];
   private carHeadlightScratch: StaticCarHeadlightRig[] = [];
   private hotelInteriorLightScratch: ConeLightData[] = [];
   private monoStationLightScratch: ConeLightData[] = [];
@@ -358,7 +359,9 @@ export class ExplorationEngine {
     getBuffer,
     ptr
   ) => {
-    ptr = this.subwayTrains.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+    if (!cone.includeDynamicStreetcarDoors) {
+      ptr = this.subwayTrains.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+    }
     if (!cone.isUnderground) {
       ptr = this.streetcars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
     }
@@ -3311,8 +3314,10 @@ export class ExplorationEngine {
       this.trainHeadlightScratch.length = 0;
       if (!insideHotel) {
         this.streetcars.getHeadlights(this.streetcarHeadlightScratch);
+        this.streetcars.getInteriorLights(this.streetcarInteriorLightScratch);
       } else {
         this.streetcarHeadlightScratch.length = 0;
+        this.streetcarInteriorLightScratch.length = 0;
       }
       const hasVisibleStreetcars = this.streetcarHeadlightScratch.length > 0;
       if (this.playerPos.y < -1.5 || nearSubwayGarden || nearMonorail) {
@@ -3428,6 +3433,32 @@ export class ExplorationEngine {
         for (let i = 0; i < Math.min(maxScHl, scCandidates.length); i++) {
           this.trainHeadlightScratch.push(scCandidates[i]);
         }
+
+        for (let i = this.streetcarInteriorLightScratch.length - 1; i >= 0; i--) {
+          const il = this.streetcarInteriorLightScratch[i];
+          const dSq = il.origin.distanceToSquared(camPos);
+          if (dSq > 42 * 42) {
+            this.streetcarInteriorLightScratch.splice(i, 1);
+            continue;
+          }
+          if (dSq > 16 * 16) {
+            _lightSphere.radius = computeConeBoundingSphere(il, _lightSphere.center);
+            if (!_frustum.intersectsSphere(_lightSphere)) {
+              this.streetcarInteriorLightScratch.splice(i, 1);
+            }
+          }
+        }
+        if (this.streetcarInteriorLightScratch.length > 1) {
+          this.streetcarInteriorLightScratch.sort(
+            (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
+          );
+        }
+        const maxScInt = this.isSoftwareGl ? 2 : 4;
+        if (this.streetcarInteriorLightScratch.length > maxScInt) {
+          this.streetcarInteriorLightScratch.length = maxScInt;
+        }
+      } else {
+        this.streetcarInteriorLightScratch.length = 0;
       }
 
       const p = PRESETS[this.currentPreset];
@@ -3446,6 +3477,7 @@ export class ExplorationEngine {
         trainHeadlights: this.trainHeadlightScratch,
         carHeadlights: this.carHeadlightScratch,
         hotelInteriorLights: this.hotelInteriorLightScratch,
+        streetcarInteriorLights: this.streetcarInteriorLightScratch,
         shoreLights: this.shoreLightScratch,
         undergroundLights: this.undergroundLightScratch,
         airshipLights: this.airshipLightScratch,

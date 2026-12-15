@@ -142,7 +142,9 @@ export interface ConeLightData {
   isAirshipLight?: boolean;
   includeDynamicDoors?: boolean;
   includeDynamicMonorail?: boolean;
+  includeDynamicStreetcarDoors?: boolean;
   staticShadowGeometry?: THREE.BufferGeometry;
+  staticShadowMatrix?: THREE.Matrix4;
 }
 
 export interface StaticCarHeadlightRig {
