@@ -71,8 +71,6 @@ import {
 } from './generators/drivingTrucks';
 import {
   CAR_HALF_WIDTH,
-  CAR_REAR_SEAT_ALONG,
-  CAR_REAR_SEAT_EYE_Y,
   CAR_REAR_SEAT_LAT,
   CarRiderState,
   DrivingCarSystem,
@@ -1014,6 +1012,7 @@ export class ExplorationEngine {
       );
       const prefSide = this.ridingCar.seatSide;
       this.ridingCar = null;
+      this.ridePrompt = null;
       this.velocity.set(0, 0, 0);
       if (st) {
         const sideX = -st.fwdZ;
@@ -1062,6 +1061,7 @@ export class ExplorationEngine {
       );
       const curLat = this.ridingTruck.relLat;
       this.ridingTruck = null;
+      this.ridePrompt = null;
       this.velocity.set(0, 0, 0);
       if (st) {
         const sideX = -st.fwdZ;
@@ -1123,6 +1123,7 @@ export class ExplorationEngine {
           relLat,
           lastYaw: st.yaw,
         };
+        this.ridePrompt = `Riding ${st.vehicleLabel} · Press E to Exit`;
         this.drivingCars.triggerRearDoorOpen(carCand.carId, carCand.seatSide, 1.35);
         this.drivingCars.computeCarSeatEyeWorld(carCand.carId, relLat, this.playerPos);
         this.yaw = st.yaw + Math.PI;
@@ -1147,6 +1148,7 @@ export class ExplorationEngine {
           relLat: truckCand.relLat,
           lastYaw: st.yaw,
         };
+        this.ridePrompt = 'Riding in Truck Bed · Press E to Step Off';
         this.drivingTrucks.computeTruckBedEyeWorld(
           truckCand.truckId,
           truckCand.relAlong,

@@ -181,7 +181,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
                   : 'Press E or Click to Examine'}
               </div>
             </div>
-          ) : telemetry.ridePrompt ? (
+          ) : telemetry.ridePrompt && !telemetry.ridingVehicle ? (
             <div className="mt-4 border border-[#C89B54]/35 bg-[#0B0D12]/88 px-3.5 py-1.5 text-center max-w-[300px]">
               <div className="text-[11px] text-[#E6D5B3] font-mono-tabular">
                 {telemetry.ridePrompt}
@@ -190,6 +190,27 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           ) : null}
         </div>
       </div>
+
+      {/* Bottom-Left Active Vehicle Riding Notification */}
+      {telemetry.ridingVehicle && telemetry.ridePrompt && (
+        <div
+          className={`pointer-events-none fixed left-4 sm:left-6 z-20 select-none transition-[bottom] duration-200 ${
+            touchControlsVisible
+              ? dockCollapsed
+                ? 'bottom-44'
+                : 'bottom-60 sm:bottom-56'
+              : dockCollapsed
+                ? 'bottom-4 sm:bottom-5'
+                : 'bottom-28 sm:bottom-24 min-[1720px]:bottom-5'
+          }`}
+        >
+          <div className="border border-[#C89B54]/40 bg-[#0B0D12]/90 px-3.5 py-2 shadow-lg max-w-[min(340px,85vw)]">
+            <div className="text-[11px] sm:text-xs text-[#E6D5B3] font-mono-tabular">
+              {telemetry.ridePrompt}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Multi-Touch Virtual Joystick & Examine Button */}
       {touchControlsVisible && (
