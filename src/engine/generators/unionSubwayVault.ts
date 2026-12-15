@@ -411,7 +411,7 @@ export function createUnionSubwayVaultGenerator(
       }
     };
 
-    const yTopOf = (x: number) => Math.min(VAULT_CROWN_Y, unionVaultCeilingY(x) + VAULT_FLOOR_THICK);
+    const yTopOf = (x: number) => Math.min(-0.11, unionVaultCeilingY(x) + VAULT_FLOOR_THICK);
 
     for (let i = 0; i < segs; i++) {
       const xa = THREE.MathUtils.lerp(x0, x1, i / segs);
@@ -457,6 +457,120 @@ export function createUnionSubwayVaultGenerator(
     geo.computeVertexNormals();
     return geo;
   };
+
+  /**
+   * Builds a solid parabolic-arched vertical panel spanning [x0..x1] x [z0..z1]
+   * between per-x profile functions yBotFn(x) and yTopFn(x), with outward normals and triplanar UVs.
+   */
+  const makeParabolicWallSlabGeo = (
+    x0: number,
+    x1: number,
+    z0: number,
+    z1: number,
+    yBotFn: (x: number) => number,
+    yTopFn: (x: number) => number,
+    segs: number,
+    uvScaleU: number,
+    uvScaleV: number
+  ): THREE.BufferGeometry => {
+    const positions: number[] = [];
+    const pushTri = (
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      cx: number,
+      cy: number,
+      cz: number
+    ) => {
+      positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    };
+
+    for (let i = 0; i < segs; i++) {
+      const xa = THREE.MathUtils.lerp(x0, x1, i / segs);
+      const xb = THREE.MathUtils.lerp(x0, x1, (i + 1) / segs);
+      const ya = yBotFn(xa);
+      const yb = yBotFn(xb);
+      const ta = yTopFn(xa);
+      const tb = yTopFn(xb);
+
+      // Bottom (-Y) & Top (+Y)
+      pushTri(xa, ya, z0, xb, yb, z0, xb, yb, z1);
+      pushTri(xa, ya, z0, xb, yb, z1, xa, ya, z1);
+      pushTri(xa, ta, z0, xb, tb, z1, xb, tb, z0);
+      pushTri(xa, ta, z0, xa, ta, z1, xb, tb, z1);
+
+      // North (-Z) & South (+Z) vertical faces
+      pushTri(xa, ya, z0, xa, ta, z0, xb, tb, z0);
+      pushTri(xa, ya, z0, xb, tb, z0, xb, yb, z0);
+      pushTri(xa, ya, z1, xb, tb, z1, xa, ta, z1);
+      pushTri(xa, ya, z1, xb, yb, z1, xb, tb, z1);
+    }
+
+    // West (-X) & East (+X) end caps
+    const y0 = yBotFn(x0);
+    const t0 = yTopFn(x0);
+    if (t0 > y0 + 0.005) {
+      pushTri(x0, y0, z0, x0, y0, z1, x0, t0, z1);
+      pushTri(x0, y0, z0, x0, t0, z1, x0, t0, z0);
+    }
+    const y1 = yBotFn(x1);
+    const t1 = yTopFn(x1);
+    if (t1 > y1 + 0.005) {
+      pushTri(x1, y1, z0, x1, t1, z1, x1, y1, z1);
+      pushTri(x1, y1, z0, x1, t1, z0, x1, t1, z1);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((positions.length / 3) * 2), 2));
+    geo.computeVertexNormals();
+    applyTriplanarWorldUVs(geo, uvScaleU, uvScaleV);
+    return geo;
+  };
+
+  const makeVaultLunetteGeo = (
+    x0: number,
+    x1: number,
+    zMin: number,
+    zMax: number,
+    yBot: number,
+    yTopCap: number,
+    segs: number
+  ): THREE.BufferGeometry =>
+    makeParabolicWallSlabGeo(
+      x0,
+      x1,
+      zMin,
+      zMax,
+      () => yBot,
+      (x) => Math.min(yTopCap, unionVaultCeilingY(x) + 0.16),
+      segs,
+      16,
+      6
+    );
+
+  const makeCurvedCoamingPanelGeo = (
+    x0: number,
+    x1: number,
+    zMin: number,
+    zMax: number,
+    yTop: number,
+    segs: number
+  ): THREE.BufferGeometry =>
+    makeParabolicWallSlabGeo(
+      x0,
+      x1,
+      zMin,
+      zMax,
+      (x) => unionVaultCeilingY(x) - 0.04,
+      () => yTop,
+      segs,
+      10,
+      4
+    );
 
   /**
    * Builds a curved transverse Beaux-Arts stone rib & brass fascia hugging unionVaultCeilingY(x).
@@ -749,23 +863,47 @@ export function createUnionSubwayVaultGenerator(
       protoGroup.add(m);
     }
 
-    // Stairwell Ceiling Coamings: vertical stone & gilt surrounds sealing gap between Gallery slab (-0.22) and curved vault soffit
+    // Arched Beaux-Arts Limestone Lunettes & Framing Brass End Ribs sealing North & South ends of the barrel vault
+    for (const [zMin, zMax, ribZ] of [
+      [-24.77, -24.27, -24.20],
+      [24.27, 24.77, 24.20],
+    ] as const) {
+      const lunette = new THREE.Mesh(
+        regTmp(makeVaultLunetteGeo(-24.46, 24.46, zMin, zMax, -1.94, -0.13, 24)),
+        mats.limestone
+      );
+      lunette.receiveShadow = true;
+      const endRib = new THREE.Mesh(
+        regTmp(makeArchRibGeo(-23.80, 23.80, ribZ, 0.20, 0.24, 24)),
+        mats.agedBrass
+      );
+      protoGroup.add(lunette, endRib);
+    }
+
+    // Stairwell Ceiling Coamings: curved plaster & gilt surrounds sealing vault soffit cleanly up into Gallery slab (y = +0.02)
     for (const hole of [UNION_NW_STAIR, UNION_NE_STAIR, UNION_SW_STAIR]) {
-      const yMinX = unionVaultCeilingY(hole.minX);
-      const yMaxX = unionVaultCeilingY(hole.maxX);
-      const yMidX = unionVaultCeilingY((hole.minX + hole.maxX) * 0.5);
-      const hMid = VAULT_CROWN_Y - yMidX;
-      if (VAULT_CROWN_Y - yMinX > 0.04) {
-        const h = VAULT_CROWN_Y - yMinX;
-        addBox(protoGroup, mats.hotelPlasterGilt, 0.24, h, hole.maxZ - hole.minZ, hole.minX - 0.12, VAULT_CROWN_Y - h * 0.5, (hole.minZ + hole.maxZ) * 0.5, 10, 4);
-      }
-      if (VAULT_CROWN_Y - yMaxX > 0.04) {
-        const h = VAULT_CROWN_Y - yMaxX;
-        addBox(protoGroup, mats.hotelPlasterGilt, 0.24, h, hole.maxZ - hole.minZ, hole.maxX + 0.12, VAULT_CROWN_Y - h * 0.5, (hole.minZ + hole.maxZ) * 0.5, 10, 4);
-      }
-      const hSill = Math.max(0.18, hMid + 0.35);
-      for (const hz of [hole.minZ - 0.12, hole.maxZ + 0.12]) {
-        addBox(protoGroup, mats.hotelPlasterGilt, hole.maxX - hole.minX + 0.48, hSill, 0.24, (hole.minX + hole.maxX) * 0.5, VAULT_CROWN_Y - hSill * 0.5, hz, 10, 4);
+      const yTop = 0.02;
+      const holeZSpan = hole.maxZ - hole.minZ + 0.08;
+      const midZ = (hole.minZ + hole.maxZ) * 0.5;
+
+      const yWestBot = Math.min(unionVaultCeilingY(hole.minX), unionVaultCeilingY(hole.minX - 0.26)) - 0.03;
+      const hWest = yTop - yWestBot;
+      addBox(protoGroup, mats.hotelPlasterGilt, 0.24, hWest, holeZSpan, hole.minX - 0.14, (yTop + yWestBot) * 0.5, midZ, 10, 4);
+
+      const yEastBot = Math.min(unionVaultCeilingY(hole.maxX), unionVaultCeilingY(hole.maxX + 0.26)) - 0.03;
+      const hEast = yTop - yEastBot;
+      addBox(protoGroup, mats.hotelPlasterGilt, 0.24, hEast, holeZSpan, hole.maxX + 0.14, (yTop + yEastBot) * 0.5, midZ, 10, 4);
+
+      for (const [czMin, czMax] of [
+        [hole.minZ - 0.26, hole.minZ - 0.04],
+        [hole.maxZ + 0.04, hole.maxZ + 0.26],
+      ] as const) {
+        const coamMesh = new THREE.Mesh(
+          regTmp(makeCurvedCoamingPanelGeo(hole.minX - 0.26, hole.maxX + 0.26, czMin, czMax, yTop, 8)),
+          mats.hotelPlasterGilt
+        );
+        coamMesh.receiveShadow = true;
+        protoGroup.add(coamMesh);
       }
     }
 
@@ -797,7 +935,7 @@ export function createUnionSubwayVaultGenerator(
     // =========================================================================
     // North Wall (z = -24.5, upper open at Belvedere x in [-22.8, -19.2], lower stops at NW corner x = -11.52)
     addBox(protoGroup, mats.limestone, 1.7, 4.15, 0.55, -23.65, -3.925, -24.52, 16, 6);
-    addBox(protoGroup, mats.limestone, 3.6, 0.15, 0.55, -21.0, -1.90, -24.52, 16, 4); // above Belvedere portal (-2.0..-1.82)
+    addBox(protoGroup, mats.limestone, 3.6, 0.15, 0.55, -21.0, -1.925, -24.52, 16, 4); // above Belvedere portal (-2.00..-1.85)
     addBox(protoGroup, mats.limestone, 43.7, 4.15, 0.55, 2.65, -3.925, -24.52, 16, 6);
     addBox(protoGroup, mats.limestone, 36.02, 11.16, 0.55, 6.49, -11.82, -24.52, 16, 8); // x = -11.52 .. +24.50 (top at -6.24)
     colliders.push(
@@ -808,7 +946,7 @@ export function createUnionSubwayVaultGenerator(
 
     // South Wall (z = +24.5, upper open at South (0,1) Entry x in [3.15, 7.65], lower stops at SE corner x = +11.52)
     addBox(protoGroup, mats.limestone, 27.65, 4.15, 0.55, -10.675, -3.925, 24.52, 16, 6);
-    addBox(protoGroup, mats.limestone, 4.5, 0.15, 0.55, 5.4, -1.90, 24.52, 16, 4);
+    addBox(protoGroup, mats.limestone, 4.5, 0.15, 0.55, 5.4, -1.925, 24.52, 16, 4); // above South entry portal (-2.00..-1.85)
     addBox(protoGroup, mats.limestone, 16.85, 4.15, 0.55, 16.075, -3.925, 24.52, 16, 6);
     addBox(protoGroup, mats.limestone, 36.02, 11.16, 0.55, -6.49, -11.82, 24.52, 16, 8); // x = -24.50 .. +11.52 (top at -6.24)
     colliders.push(
@@ -873,8 +1011,8 @@ export function createUnionSubwayVaultGenerator(
       addBox(protoGroup, mats.sootConcrete, 10.52, 6.45, 0.45, tx, -4.325, 14.95, 12, 6);
       addBox(protoGroup, mats.gravelBallast, 10.52, 0.3, 10.65, tx, -7.4, 9.4, 12, 10);
 
-      // Decorative limestone & brass viaduct portal surround on chamber interior face
-      addBox(protoGroup, mats.romanTravertine, 0.52, 0.68, 10.6, side * 24.22, -1.52, 9.4, 8, 4);
+      // Decorative limestone & brass viaduct portal surround sealing E-W tunnel ceiling (-1.10) & walls (4.075 / 14.725)
+      addBox(protoGroup, mats.romanTravertine, 0.44, 0.86, 10.76, side * 24.30, -1.49, 9.4, 8, 4);
       addBox(protoGroup, mats.agedBrass, 0.58, 0.14, 10.7, side * 24.20, -1.88, 9.4, 4, 2);
 
       // Portal signals & wall sconces
