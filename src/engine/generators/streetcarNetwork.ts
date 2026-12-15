@@ -160,6 +160,8 @@ export interface StreetcarEvalState {
   maxCurvature: number;
   shudderY: number;
   shudderAlong: number;
+  shudderPitchRad: number;
+  shudderRollRad: number;
   atStopIdx: number;
   destLabel: string;
   rearBogie: StreetcarTrackPoint;
@@ -1084,12 +1086,84 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     return out;
   }
 
-  function evalDoorRebound(t: number): number {
-    if (t <= 0) return 0;
-    if (t >= 1) return 1;
-    const base = t * t * (3 - 2 * t);
-    const bounce = t > 0.72 ? Math.sin(((t - 0.72) / 0.28) * Math.PI * 2) * 0.032 * (1 - t) * 3.5 : 0;
-    return THREE.MathUtils.clamp(base + bounce, 0, 1.03);
+  function evalStreetcarDoorWithBounce(dtSinceArr: number, dwellDur: number): number {
+    const openStart = 0.25;
+    const openEnd = 1.05;
+    const openBounceDur = 0.44;
+    const closeStart = Math.max(openEnd + openBounceDur + 0.5, dwellDur - 1.50);
+    const closeEnd = dwellDur - 0.65;
+    const closeBounceDur = 0.45;
+    const amp = 0.115;
+
+    if (dtSinceArr < openStart) return 0;
+    if (dtSinceArr < openEnd) {
+      const t = (dtSinceArr - openStart) / (openEnd - openStart);
+      return t * t * (3 - 2 * t);
+    }
+    const openBounceEnd = openEnd + openBounceDur;
+    if (dtSinceArr < openBounceEnd) {
+      const b = (dtSinceArr - openEnd) / openBounceDur;
+      const rebound = amp * Math.abs(Math.sin(b * Math.PI * 2.0)) * Math.exp(-b * 2.4) * (1 - b);
+      return 1 - rebound;
+    }
+    if (dtSinceArr <= closeStart) return 1;
+    if (dtSinceArr < closeEnd) {
+      const t = 1 - (dtSinceArr - closeStart) / (closeEnd - closeStart);
+      return t * t * (3 - 2 * t);
+    }
+    const closeBounceEnd = closeEnd + closeBounceDur;
+    if (dtSinceArr < closeBounceEnd) {
+      const b = (dtSinceArr - closeEnd) / closeBounceDur;
+      return amp * Math.abs(Math.sin(b * Math.PI * 2.0)) * Math.exp(-b * 2.4) * (1 - b);
+    }
+    return 0;
+  }
+
+  const MAX_SC_BRAKE_PITCH_RAD = THREE.MathUtils.degToRad(0.32);
+  const MAX_SC_BRAKE_ROLL_RAD = THREE.MathUtils.degToRad(0.30);
+  const _scShudderScratch = { along: 0, y: 0, rollRad: 0, pitchRad: 0 };
+
+  function evalStreetcarBrakeShudder(
+    dtFromStop: number,
+    phaseSeed: number,
+    out = _scShudderScratch
+  ): { along: number; y: number; rollRad: number; pitchRad: number } {
+    if (dtFromStop < -1.35 || dtFromStop > 0.62) {
+      out.along = 0;
+      out.y = 0;
+      out.rollRad = 0;
+      out.pitchRad = 0;
+      return out;
+    }
+
+    if (dtFromStop < 0) {
+      // Stick-slip cast-iron brake chatter during final 1.35s before stopping
+      const timeToStop = -dtFromStop;
+      const progress = 1 - timeToStop / 1.35;
+      const env = progress * progress * (1 - 0.15 * progress);
+      const slipWave =
+        0.62 * Math.sin(timeToStop * 27.0 + phaseSeed) +
+        0.38 * Math.sin(timeToStop * 43.0 + phaseSeed * 1.9);
+      const buzzWave =
+        0.65 * Math.sin(timeToStop * 37.0 + phaseSeed * 0.7) +
+        0.35 * Math.cos(timeToStop * 53.0 + phaseSeed * 1.3);
+      out.along = slipWave * env * 0.028;
+      out.y = buzzWave * env * 0.0085;
+      out.rollRad = slipWave * env * MAX_SC_BRAKE_ROLL_RAD * 0.75;
+      out.pitchRad = -(0.42 + 0.35 * slipWave) * env * MAX_SC_BRAKE_PITCH_RAD * 0.65;
+      return out;
+    }
+
+    // Final brake lockup grab & spring suspension recoil settle over ~0.62s
+    const t = dtFromStop;
+    const decay = Math.exp(-t * 6.4);
+    const fadeEnd = THREE.MathUtils.smoothstep(0.62 - t, 0, 0.12);
+    const env = decay * fadeEnd;
+    out.along = 0.046 * Math.sin(t * 17.5) * env;
+    out.y = -0.011 * Math.sin(t * 23.0) * env;
+    out.rollRad = Math.sin(t * 19.5 + phaseSeed) * env * MAX_SC_BRAKE_ROLL_RAD;
+    out.pitchRad = Math.sin(t * 13.0) * Math.exp(-t * 5.8) * fadeEnd * MAX_SC_BRAKE_PITCH_RAD;
+    return out;
   }
 
   function evalStreetcarById(
@@ -1117,6 +1191,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       maxCurvature: 0,
       shudderY: 0,
       shudderAlong: 0,
+      shudderPitchRad: 0,
+      shudderRollRad: 0,
       atStopIdx: -1,
       destLabel: 'WATERFRONT · PIER 54',
       rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
@@ -1138,6 +1214,9 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     let atStopIdx = -1;
     let shudderAlong = 0;
     let shudderY = 0;
+    let shudderPitchRad = 0;
+    let shudderRollRad = 0;
+    const phaseSeed = carId * 2.13 + route.routeIdx * 1.37;
 
     // Check stop dwell windows via binary search
     let lo = 0;
@@ -1155,18 +1234,14 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       speedMps = 0;
       atStopIdx = lo;
       const dtSinceArr = tCar - st.arriveT;
-      const dtUntilDep = st.departT - tCar;
-      if (dtSinceArr < 0.7) {
-        doorOpen = evalDoorRebound(dtSinceArr / 0.7);
-      } else if (dtUntilDep < 0.7) {
-        doorOpen = evalDoorRebound(dtUntilDep / 0.7);
-      } else {
-        doorOpen = 1.0;
-      }
-      if (dtSinceArr < 0.55) {
-        const dec = 1 - dtSinceArr / 0.55;
-        shudderAlong = Math.sin(dtSinceArr * 38.0) * 0.022 * dec * dec;
-        shudderY = Math.cos(dtSinceArr * 46.0) * 0.008 * dec;
+      const dwellDur = Math.max(2.0, st.departT - st.arriveT);
+      doorOpen = evalStreetcarDoorWithBounce(dtSinceArr, dwellDur);
+      if (dtSinceArr <= 0.62) {
+        const sh = evalStreetcarBrakeShudder(dtSinceArr, phaseSeed);
+        shudderAlong = sh.along;
+        shudderY = sh.y;
+        shudderPitchRad = sh.pitchRad;
+        shudderRollRad = sh.rollRad;
       }
     } else if (lo < legs.length) {
       const leg = legs[lo];
@@ -1187,6 +1262,16 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       q = THREE.MathUtils.lerp(leg.qs[ti], leg.qs[ti + 1], frac);
       const localDqDTau = (leg.qs[ti + 1] - leg.qs[ti]) / spanTau;
       speedMps = Math.max(0, (localDqDTau * dTauDu) / leg.runDur);
+      if (leg.runDur > 1.5) {
+        const dtToNextStop = tCar - (leg.departT + leg.runDur);
+        if (dtToNextStop >= -1.35) {
+          const sh = evalStreetcarBrakeShudder(dtToNextStop, phaseSeed);
+          shudderAlong = sh.along;
+          shudderY = sh.y;
+          shudderPitchRad = sh.pitchRad;
+          shudderRollRad = sh.rollRad;
+        }
+      }
     }
 
     if (q - STREETCAR_BOGIE_HALF_BASE < route.minQ || q + STREETCAR_BOGIE_HALF_BASE > route.maxQ) {
@@ -1220,10 +1305,9 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     );
 
     const speedNorm = THREE.MathUtils.clamp(speedMps / STREETCAR_CRUISE_SPEED, 0, 1.25);
-    const rockPhase = carId * 2.13 + route.routeIdx * 1.37;
     const sway =
       speedNorm > 0.02
-        ? Math.sin(elapsed * 2.4 + rockPhase) * 0.011 * Math.min(1, speedNorm)
+        ? Math.sin(elapsed * 2.4 + phaseSeed) * 0.011 * Math.min(1, speedNorm)
         : 0;
 
     out.routeIdx = route.routeIdx;
@@ -1237,8 +1321,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     out.sideX = -fwdZ;
     out.sideZ = fwdX;
     out.yaw = Math.atan2(-fwdZ, fwdX);
-    out.pitchRad = pitchRad;
-    out.rollRad = sway;
+    out.pitchRad = pitchRad + shudderPitchRad;
+    out.rollRad = sway + shudderRollRad;
     out.poleYawOffset = poleYawOffset;
     out.doorOpen = doorOpen;
     out.speedMps = speedMps;
@@ -1249,6 +1333,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     );
     out.shudderY = shudderY;
     out.shudderAlong = shudderAlong;
+    out.shudderPitchRad = shudderPitchRad;
+    out.shudderRollRad = shudderRollRad;
     out.atStopIdx = atStopIdx;
     out.destLabel =
       q < -18

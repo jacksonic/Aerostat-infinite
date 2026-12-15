@@ -34,6 +34,16 @@ export interface StreetcarAudioStatus {
   curvePan: number;
 }
 
+export interface StreetcarCollisionResult {
+  x: number;
+  z: number;
+  hit: boolean;
+  bounced: boolean;
+  impulseX: number;
+  impulseZ: number;
+  bounceSide: -1 | 0 | 1;
+}
+
 export interface StreetcarSystem {
   group: THREE.Group;
   update: (
@@ -58,15 +68,27 @@ export interface StreetcarSystem {
     out?: StreetcarEvalState
   ) => StreetcarEvalState | null;
   isOpenDoorAt: (relAlong: number, doorOpen: number) => number | null;
-  resolveExteriorCollision: (x: number, z: number, radius: number, footY: number) => [number, number];
+  resolveExteriorCollision: (
+    x: number,
+    z: number,
+    radius: number,
+    footY: number,
+    preferSide?: -1 | 1
+  ) => StreetcarCollisionResult;
   appendShadowOccluders: DynamicTrainOccluderAppender;
   appendDirectionalShadowOccluders: DynamicTrainDirectionalOccluderAppender;
   dispose: () => void;
 }
 
-interface DoorLeafPair {
-  frontLeaf: THREE.Mesh;
-  rearLeaf: THREE.Mesh;
+interface BifoldDoorHalf {
+  outerPivot: THREE.Group;
+  innerPivot: THREE.Group;
+  dir: -1 | 1;
+}
+
+interface DoorPairSet {
+  frontBifold: BifoldDoorHalf;
+  rearBifold: BifoldDoorHalf;
   centerX: number;
 }
 
@@ -76,11 +98,12 @@ interface StreetcarPoolSlot {
   polePivot: THREE.Group;
   rearBogie: THREE.Group;
   frontBogie: THREE.Group;
-  doorPairs: DoorLeafPair[];
+  doorPairs: DoorPairSet[];
   destSignMesh: THREE.Mesh;
   activeRouteIdx: number;
   activeCarId: number;
   lastDoorOpen: number;
+  speedMps: number;
   centerX: number;
   centerY: number;
   centerZ: number;
@@ -702,12 +725,17 @@ export function createStreetcarSystem(
     mergedBodyParts.push({ geo: mergedGeo, mat });
   }
 
-  // Dynamic Animated Geometry Templates (Full-height bi-fold doors, scaled Bogie Trucks, Swiveling Trolley Pole)
-  const doorLowerGeo = regGeo(new THREE.BoxGeometry(0.814, 1.29, 0.045)); // y = 0.45..1.74
-  const doorGlassGeo = regGeo(new THREE.BoxGeometry(0.64, 0.80, 0.02)); // y = 1.74..2.54
-  const doorStileGeo = regGeo(new THREE.BoxGeometry(0.088, 0.80, 0.045));
-  const doorHeaderGeo = regGeo(new THREE.BoxGeometry(0.814, 0.27, 0.045)); // y = 2.54..2.81
-  const doorAstragalGeo = regGeo(new THREE.BoxGeometry(0.032, 2.36, 0.056));
+  // Dynamic Animated Geometry Templates (Articulated bifold doors, scaled Bogie Trucks, Swiveling Trolley Pole)
+  const DOOR_PANEL_W = 0.404;
+  const DOOR_THICK = 0.036;
+  const DOOR_FOLD_MAX_RAD = 1.36;
+  const doorLowerGeo = regGeo(new THREE.BoxGeometry(DOOR_PANEL_W, 1.29, DOOR_THICK)); // y = 0.45..1.74
+  const doorHeaderGeo = regGeo(new THREE.BoxGeometry(DOOR_PANEL_W, 0.27, DOOR_THICK)); // y = 2.54..2.81
+  const doorStileGeo = regGeo(new THREE.BoxGeometry(0.062, 0.80, DOOR_THICK)); // y = 1.74..2.54
+  const doorGlassGeo = regGeo(new THREE.BoxGeometry(0.28, 0.80, 0.018)); // y = 1.74..2.54
+  const doorBeltTrimGeo = regGeo(new THREE.BoxGeometry(0.39, 0.048, 0.01));
+  const doorHingePinGeo = regGeo(new THREE.CylinderGeometry(0.016, 0.016, 2.34, 6));
+  const doorAstragalGeo = regGeo(new THREE.BoxGeometry(0.028, 2.36, 0.046));
   const bogieFrameGeo = regGeo(new THREE.BoxGeometry(2.52, 0.21, 0.16));
   const bogieBolsterGeo = regGeo(new THREE.BoxGeometry(0.50, 0.19, 1.76));
   // Standard-gauge 1.435m wheelsets with larger 0.36m radius wheels
@@ -774,37 +802,67 @@ export function createStreetcarSystem(
     destSignMesh.position.set(BODY_HALF_X + 1.608, 3.04, 0);
     bodyPivot.add(destSignMesh);
 
-    const doorPairs: DoorLeafPair[] = [];
+    const buildBifoldPanel = (dir: -1 | 1, addAstragal: boolean): THREE.Group => {
+      const panel = new THREE.Group();
+      const cx = -dir * DOOR_PANEL_W * 0.5;
+      const cz = DOOR_THICK * 0.5;
+
+      const lower = new THREE.Mesh(doorLowerGeo, purpleMat);
+      lower.position.set(cx, 1.095, cz);
+      const header = new THREE.Mesh(doorHeaderGeo, whiteMat);
+      header.position.set(cx, 2.675, cz);
+      const leftStile = new THREE.Mesh(doorStileGeo, whiteMat);
+      leftStile.position.set(cx - 0.171, 2.14, cz);
+      const rightStile = new THREE.Mesh(doorStileGeo, whiteMat);
+      rightStile.position.set(cx + 0.171, 2.14, cz);
+      const glass = new THREE.Mesh(doorGlassGeo, glassMat);
+      glass.position.set(cx, 2.14, cz);
+      glass.renderOrder = 3;
+      const beltTrim = new THREE.Mesh(doorBeltTrimGeo, chromeMat);
+      beltTrim.position.set(cx, 1.74, DOOR_THICK + 0.005);
+
+      panel.add(lower, header, leftStile, rightStile, glass, beltTrim);
+      if (addAstragal) {
+        const astragal = new THREE.Mesh(doorAstragalGeo, darkIronMat);
+        astragal.position.set(-dir * DOOR_PANEL_W, 1.63, cz);
+        panel.add(astragal);
+      }
+      return panel;
+    };
+
+    const doorPairs: DoorPairSet[] = [];
     for (const dxDoor of [STREETCAR_DOOR_FRONT_X, STREETCAR_DOOR_CENTER_X]) {
-      const buildLeaf = (dir: -1 | 1): THREE.Mesh => {
-        const leaf = new THREE.Mesh(doorLowerGeo, purpleMat);
-        leaf.position.set(dxDoor + dir * 0.409, 1.095, 1.46);
-        const top = new THREE.Mesh(doorHeaderGeo, whiteMat);
-        top.position.set(0, 1.58, 0);
-        const glass = new THREE.Mesh(doorGlassGeo, glassMat);
-        glass.position.set(0, 1.045, 0);
-        glass.renderOrder = 3;
-        const leftStile = new THREE.Mesh(doorStileGeo, whiteMat);
-        leftStile.position.set(-0.363, 1.045, 0);
-        const rightStile = new THREE.Mesh(doorStileGeo, whiteMat);
-        rightStile.position.set(0.363, 1.045, 0);
-        leaf.add(top, glass, leftStile, rightStile);
-        if (dir === 1) {
-          const astragal = new THREE.Mesh(doorAstragalGeo, darkIronMat);
-          astragal.position.set(-0.409, 0.535, 0);
-          leaf.add(astragal);
-        }
-        bodyPivot.add(leaf);
-        return leaf;
+      const doorTag = dxDoor > 0 ? 'front' : 'center';
+      const buildBifoldHalf = (dir: -1 | 1): BifoldDoorHalf => {
+        const outerPivot = new THREE.Group();
+        outerPivot.name = `streetcar_door_${doorTag}_${dir > 0 ? 'fwd' : 'aft'}`;
+        outerPivot.position.set(dxDoor + dir * (DOOR_PANEL_W * 2), 0, 1.442);
+
+        const jambPin = new THREE.Mesh(doorHingePinGeo, darkIronMat);
+        jambPin.position.set(0, 1.63, 0.016);
+        outerPivot.add(jambPin, buildBifoldPanel(dir, false));
+
+        const innerPivot = new THREE.Group();
+        innerPivot.name = `${outerPivot.name}_inner`;
+        innerPivot.position.set(-dir * DOOR_PANEL_W, 0, 0);
+
+        const midPin = new THREE.Mesh(doorHingePinGeo, darkIronMat);
+        midPin.position.set(0, 1.63, 0.016);
+        innerPivot.add(midPin, buildBifoldPanel(dir, dir === 1));
+
+        outerPivot.add(innerPivot);
+        bodyPivot.add(outerPivot);
+        return { outerPivot, innerPivot, dir };
       };
       doorPairs.push({
-        frontLeaf: buildLeaf(1),
-        rearLeaf: buildLeaf(-1),
+        frontBifold: buildBifoldHalf(1),
+        rearBifold: buildBifoldHalf(-1),
         centerX: dxDoor,
       });
     }
 
     const polePivot = new THREE.Group();
+    polePivot.name = 'streetcar_trolley_pole';
     polePivot.position.set(-1.92, 3.88, 0);
     const poleRod = new THREE.Mesh(poleGeo, wirePoleMat);
     poleRod.position.set(POLE_DX * 0.5, POLE_DY * 0.5, 0);
@@ -833,6 +891,7 @@ export function createStreetcarSystem(
       activeRouteIdx: 0,
       activeCarId: 0,
       lastDoorOpen: 0,
+      speedMps: 0,
       centerX: 0,
       centerY: 0,
       centerZ: 0,
@@ -891,6 +950,8 @@ export function createStreetcarSystem(
     maxCurvature: 0,
     shudderY: 0,
     shudderAlong: 0,
+    shudderPitchRad: 0,
+    shudderRollRad: 0,
     atStopIdx: -1,
     destLabel: 'WATERFRONT · PIER 54',
     rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
@@ -981,6 +1042,8 @@ export function createStreetcarSystem(
             maxCurvature: 0,
             shudderY: 0,
             shudderAlong: 0,
+            shudderPitchRad: 0,
+            shudderRollRad: 0,
             atStopIdx: -1,
             destLabel: '',
             rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
@@ -1051,6 +1114,7 @@ export function createStreetcarSystem(
       slot.activeRouteIdx = st.routeIdx;
       slot.activeCarId = st.carId;
       slot.lastDoorOpen = st.doorOpen;
+      slot.speedMps = st.speedMps;
       slot.centerX = st.centerX;
       slot.centerY = st.centerY;
       slot.centerZ = st.centerZ;
@@ -1069,14 +1133,14 @@ export function createStreetcarSystem(
       slot.frontBogie.position.set(st.frontBogie.x, st.frontBogie.y, st.frontBogie.z);
       slot.frontBogie.rotation.y = Math.atan2(-st.frontBogie.tz, st.frontBogie.tx);
 
-      // Animate right-side bi-fold door leaves sliding clear to +/- 0.72m outside doorway width
-      const slide = st.doorOpen * 0.72;
+      // Animate right-side 4-panel articulated bifold door pairs folding outward cleanly at jamb hinges
+      const foldAngle = THREE.MathUtils.clamp(st.doorOpen, 0, 1.05) * DOOR_FOLD_MAX_RAD;
       for (let d = 0; d < slot.doorPairs.length; d++) {
         const dp = slot.doorPairs[d];
-        dp.frontLeaf.position.x = dp.centerX + 0.409 + slide;
-        dp.frontLeaf.position.z = 1.46 + st.doorOpen * 0.06;
-        dp.rearLeaf.position.x = dp.centerX - 0.409 - slide;
-        dp.rearLeaf.position.z = 1.46 + st.doorOpen * 0.06;
+        dp.frontBifold.outerPivot.rotation.y = foldAngle;
+        dp.frontBifold.innerPivot.rotation.y = -2 * foldAngle;
+        dp.rearBifold.outerPivot.rotation.y = -foldAngle;
+        dp.rearBifold.innerPivot.rotation.y = 2 * foldAngle;
       }
 
       const wantDestMat = mats.createStreetcarDestSignMaterial(st.destLabel);
@@ -1168,11 +1232,20 @@ export function createStreetcarSystem(
     x: number,
     z: number,
     radius: number,
-    footY: number
-  ): [number, number] {
-    if (footY < -0.4 || footY > 4.1) return [x, z];
+    footY: number,
+    preferSide?: -1 | 1
+  ): StreetcarCollisionResult {
+    if (footY < -0.4 || footY > 4.1) {
+      return { x, z, hit: false, bounced: false, impulseX: 0, impulseZ: 0, bounceSide: 0 };
+    }
     let rx = x;
     let rz = z;
+    let hit = false;
+    let bounced = false;
+    let impulseX = 0;
+    let impulseZ = 0;
+    let bounceSide: -1 | 0 | 1 = 0;
+
     for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
       const slot = pool[i];
       if (!slot.group.visible) continue;
@@ -1195,12 +1268,47 @@ export function createStreetcarSystem(
         if (openDoorCenter !== null && Math.abs(relAlong - openDoorCenter) <= 0.56) {
           continue;
         }
+        hit = true;
         const penAlong = halfAlong - Math.abs(relAlong);
         const penLat = halfLat - Math.abs(relLat);
-        if (penLat <= penAlong) {
-          const pushLat = (relLat >= 0 ? 1 : -1) * penLat;
-          rx += slot.sideX * pushLat;
-          rz += slot.sideZ * pushLat;
+        const moving = slot.speedMps > 0.35;
+        const inFrontOfCar =
+          relAlong > 0 && (penAlong < penLat || relAlong > STREETCAR_CAR_HALF_LEN - 0.85);
+
+        if (moving && inFrontOfCar) {
+          const bSide: -1 | 1 = preferSide ?? (relLat >= -0.05 ? 1 : -1);
+          const distToSideEdge = halfLat - bSide * relLat;
+          if (penAlong < penLat) {
+            const latStep = Math.min(
+              distToSideEdge,
+              Math.max(0.55, penAlong * 1.9 + slot.speedMps * 0.05)
+            );
+            rx += slot.sideX * bSide * latStep;
+            rz += slot.sideZ * bSide * latStep;
+            if (latStep < distToSideEdge - 1e-4) {
+              rx += slot.fwdX * penAlong;
+              rz += slot.fwdZ * penAlong;
+            }
+          } else {
+            rx += slot.sideX * bSide * distToSideEdge;
+            rz += slot.sideZ * bSide * distToSideEdge;
+          }
+          const latBounceSpeed = THREE.MathUtils.clamp(7.5 + slot.speedMps * 0.65, 8.5, 16.0);
+          const fwdGlanceSpeed = slot.speedMps * 0.22;
+          impulseX = slot.sideX * bSide * latBounceSpeed + slot.fwdX * fwdGlanceSpeed;
+          impulseZ = slot.sideZ * bSide * latBounceSpeed + slot.fwdZ * fwdGlanceSpeed;
+          bounced = true;
+          bounceSide = bSide;
+        } else if (penLat <= penAlong) {
+          const pushSide: -1 | 1 = relLat >= 0 ? 1 : -1;
+          rx += slot.sideX * pushSide * penLat;
+          rz += slot.sideZ * pushSide * penLat;
+          if (moving && !bounced) {
+            impulseX = slot.sideX * pushSide * 3.2;
+            impulseZ = slot.sideZ * pushSide * 3.2;
+            bounced = true;
+            bounceSide = pushSide;
+          }
         } else {
           const pushAlong = (relAlong >= 0 ? 1 : -1) * penAlong;
           rx += slot.fwdX * pushAlong;
@@ -1208,7 +1316,7 @@ export function createStreetcarSystem(
         }
       }
     }
-    return [rx, rz];
+    return { x: rx, z: rz, hit, bounced, impulseX, impulseZ, bounceSide };
   }
 
   // Dynamic shadow volume extrusion using scaled UNIT_BOX_OCCLUDER for each visible streetcar body

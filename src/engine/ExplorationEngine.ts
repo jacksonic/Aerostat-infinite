@@ -342,6 +342,8 @@ export class ExplorationEngine {
     maxCurvature: 0,
     shudderY: 0,
     shudderAlong: 0,
+    shudderPitchRad: 0,
+    shudderRollRad: 0,
     atStopIdx: -1,
     destLabel: 'WATERFRONT · PIER 54',
     rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
@@ -1497,7 +1499,7 @@ export class ExplorationEngine {
           }
           if (this.ridingStreetcar) {
             const floorY =
-              st.centerY +
+              (st.centerY - st.shudderY) +
               (clampedRelLat > 0.86
                 ? THREE.MathUtils.lerp(
                     STREETCAR_FLOOR_OFFSET_Y,
@@ -2203,14 +2205,49 @@ export class ExplorationEngine {
         }
       }
       if (!boarded) {
-        const [resolvedScX, resolvedScZ] = this.streetcars.resolveExteriorCollision(
+        let scCol = this.streetcars.resolveExteriorCollision(
           this.playerPos.x,
           this.playerPos.z,
           radius,
           footY
         );
-        this.playerPos.x = resolvedScX;
-        this.playerPos.z = resolvedScZ;
+        if (scCol.hit) {
+          if (!this.collidesXZ(scCol.x, scCol.z, radius, colliders, footY, headY)) {
+            this.playerPos.x = scCol.x;
+            this.playerPos.z = scCol.z;
+          } else if (scCol.bounced && scCol.bounceSide !== 0) {
+            const altCol = this.streetcars.resolveExteriorCollision(
+              this.playerPos.x,
+              this.playerPos.z,
+              radius,
+              footY,
+              scCol.bounceSide === 1 ? -1 : 1
+            );
+            if (!this.collidesXZ(altCol.x, altCol.z, radius, colliders, footY, headY)) {
+              scCol = altCol;
+              this.playerPos.x = scCol.x;
+              this.playerPos.z = scCol.z;
+            } else {
+              if (!this.collidesXZ(scCol.x, this.playerPos.z, radius, colliders, footY, headY)) {
+                this.playerPos.x = scCol.x;
+              }
+              if (!this.collidesXZ(this.playerPos.x, scCol.z, radius, colliders, footY, headY)) {
+                this.playerPos.z = scCol.z;
+              }
+            }
+          } else {
+            if (!this.collidesXZ(scCol.x, this.playerPos.z, radius, colliders, footY, headY)) {
+              this.playerPos.x = scCol.x;
+            }
+            if (!this.collidesXZ(this.playerPos.x, scCol.z, radius, colliders, footY, headY)) {
+              this.playerPos.z = scCol.z;
+            }
+          }
+          if (scCol.bounced) {
+            this.velocity.x = scCol.impulseX;
+            this.velocity.z = scCol.impulseZ;
+          }
+        }
       }
     }
 
@@ -2740,10 +2777,8 @@ export class ExplorationEngine {
           _trainRollQuat.setFromAxisAngle(_trainRollAxis, st.pitchRad);
           this.camera.quaternion.premultiply(_trainRollQuat);
         }
-        if (Math.abs(st.shudderAlong) > 1e-6 || Math.abs(st.shudderY) > 1e-6) {
-          this.camera.position.x += st.shudderAlong * st.fwdX;
+        if (Math.abs(st.shudderY) > 1e-6) {
           this.camera.position.y += st.shudderY;
-          this.camera.position.z += st.shudderAlong * st.fwdZ;
         }
       }
     } else if (this.isExploring && this.ridingTrain) {
