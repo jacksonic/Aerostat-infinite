@@ -1253,11 +1253,11 @@ export function createYellowMonorailGenerator(
 
       addPlatRail(-MONO_PLAT_HALF_U, -MONO_PLAT_HALF_U, vMin, vMax);
       addPlatRail(MONO_PLAT_HALF_U, MONO_PLAT_HALF_U, vMin, vMax);
-      addPlatRail(-MONO_PLAT_HALF_U, 4.0, sgn * MONO_PLAT_OUTER_V, sgn * MONO_PLAT_OUTER_V);
-      addPlatRail(6.5, MONO_PLAT_HALF_U, sgn * MONO_PLAT_OUTER_V, sgn * MONO_PLAT_OUTER_V);
+      addPlatRail(-MONO_PLAT_HALF_U, 0.8, sgn * MONO_PLAT_OUTER_V, sgn * MONO_PLAT_OUTER_V);
+      addPlatRail(3.2, MONO_PLAT_HALF_U, sgn * MONO_PLAT_OUTER_V, sgn * MONO_PLAT_OUTER_V);
     }
 
-    // 4 heavy outer steel support columns supporting the elevated station outside central plaza fountain & crossover bridge (u = ±17.1, v = ±7.8)
+    // 4 heavy outer steel support columns supporting the elevated station outside central plaza centerpiece & crossover bridge (u = ±17.1, v = ±7.8)
     for (const pu of [-17.1, 17.1]) {
       for (const sgn of [-1, 1]) {
         const pv = sgn * 7.8;
@@ -1274,63 +1274,82 @@ export function createYellowMonorailGenerator(
       pushStCaster(0.48, 0.36, 15.8, pu, MONO_FLOOR_Y - 0.38, 0);
     }
 
-    // Walkable Stairway & Under-Track Crossover Bridge (y = 8.2, clears plaza fountain & hanging cars!)
+    // Walkable Stairway & Under-Track Crossover Bridge (y = 8.2, tucked inside u in [9.2, 11.8] so all stairs/landings stay >= 3m clear of plaza arches)
     const BRIDGE_Y = 8.2;
     const addRotatedSlabAndStairs = () => {
-      // Under-track crossover bridge (u in [13.5, 16.5], v in [-7.5, +7.5], y = 8.2)
-      pushStMesh(3.0, 0.32, 15.0, 15.0, BRIDGE_Y - 0.16, 0, mats.limestone, 0, 0, 10);
-      pushStCaster(3.0, 0.32, 15.0, 15.0, BRIDGE_Y - 0.16, 0);
-      floors.push({ minU: 13.5, maxU: 16.5, minV: -7.5, maxV: 7.5, y: BRIDGE_Y });
-      // Bridge railings at u = 13.5 & u = 16.5 across [-7.5..7.5]
-      for (const ru of [13.54, 16.46]) {
-        pushStMesh(0.14, 1.0, 15.0, ru, BRIDGE_Y + 0.5, 0, mats.rustedIron);
-        pushStMesh(0.22, 0.10, 15.0, ru, BRIDGE_Y + 1.05, 0, mats.agedBrass);
+      // Under-track crossover bridge (u in [9.2, 11.8], v in [-7.5, +7.5], y = 8.2)
+      pushStMesh(2.6, 0.32, 15.0, 10.5, BRIDGE_Y - 0.16, 0, mats.limestone, 0, 0, 10);
+      pushStCaster(2.6, 0.32, 15.0, 10.5, BRIDGE_Y - 0.16, 0);
+      floors.push({ minU: 9.2, maxU: 11.8, minV: -7.5, maxV: 7.5, y: BRIDGE_Y });
+      // Bridge railings at u = 9.24 & u = 11.76 across [-7.48..7.48]
+      for (const ru of [9.24, 11.76]) {
+        pushStMesh(0.14, 1.0, 14.96, ru, BRIDGE_Y + 0.5, 0, mats.rustedIron);
+        pushStMesh(0.22, 0.10, 15.04, ru, BRIDGE_Y + 1.05, 0, mats.agedBrass);
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, ru, 0, 0.18, 7.5, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, ru, 0, 0.16, 7.5, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
         );
       }
 
-      // Twin platform-to-bridge stairs (NW v in [-10.0, -7.5] and SE v in [7.5, 10.0], u in [6.5, 13.5], climbs -u -> 11.6 at u in [4.0, 6.5] top landing)
+      // Suspended 1930s riveted steel cross-girders & hanger rods supporting crossover bridge & landings directly from elevated station steelwork
+      for (const bu of [9.48, 11.52]) {
+        pushStMesh(0.32, 0.40, 21.8, bu, 7.72, -1.05, mats.monorailSteel);
+        pushStCaster(0.32, 0.40, 21.8, bu, 7.72, -1.05);
+      }
+      for (const hu of [9.26, 11.74]) {
+        for (const sgnH of [-1, 1] as const) {
+          pushStMesh(0.26, 3.74, 0.26, hu, 9.57, sgnH * 7.54, mats.monorailSteel);
+          pushStCaster(0.26, 3.74, 0.26, hu, 9.57, sgnH * 7.54);
+        }
+      }
+      // Angled outer tension-tie struts framing outside the u = 11.80 bridge & turn landings
+      const nwTieLen = Math.hypot(4.17, 3.52);
+      const nwTieAng = Math.atan2(3.52, 4.17);
+      pushStMesh(0.24, 0.24, nwTieLen, 11.94, 9.48, -9.665, mats.monorailSteel, -nwTieAng);
+      const seTieLen = Math.hypot(2.07, 3.52);
+      const seTieAng = Math.atan2(3.52, 2.07);
+      pushStMesh(0.24, 0.24, seTieLen, 11.94, 9.48, 8.615, mats.monorailSteel, seTieAng);
+
+      // Twin platform-to-bridge stairs (NW v in [-10.0, -7.5] and SE v in [7.5, 10.0], u in [3.2, 9.2], climbs -u -> 11.6 at u in [0.8, 3.2] top landing)
       for (const sgn of [-1, 1] as const) {
         const landVMin = sgn < 0 ? -10.0 : 7.5;
         const landVMax = sgn < 0 ? -7.5 : 10.0;
         const landMidV = (landVMin + landVMax) * 0.5;
-        // Bottom landing at u in [13.5, 16.5], y = 8.2
-        pushStMesh(3.0, 0.32, 2.5, 15.0, BRIDGE_Y - 0.16, landMidV, mats.limestone, 0, 0, 10);
-        pushStCaster(3.0, 0.32, 2.5, 15.0, BRIDGE_Y - 0.16, landMidV);
-        floors.push({ minU: 13.5, maxU: 16.5, minV: landVMin, maxV: landVMax, y: BRIDGE_Y });
+        // Bottom landing at u in [9.2, 11.8], y = 8.2
+        pushStMesh(2.6, 0.32, 2.5, 10.5, BRIDGE_Y - 0.16, landMidV, mats.limestone, 0, 0, 10);
+        pushStCaster(2.6, 0.32, 2.5, 10.5, BRIDGE_Y - 0.16, landMidV);
+        floors.push({ minU: 9.2, maxU: 11.8, minV: landVMin, maxV: landVMax, y: BRIDGE_Y });
         // Back wall rail on bottom landing
-        pushStMesh(0.14, 1.0, 2.5, 16.46, BRIDGE_Y + 0.5, landMidV, mats.rustedIron);
-        pushStMesh(0.22, 0.10, 2.5, 16.46, BRIDGE_Y + 1.05, landMidV, mats.agedBrass);
+        pushStMesh(0.14, 1.0, 2.46, 11.76, BRIDGE_Y + 0.5, landMidV, mats.rustedIron);
+        pushStMesh(0.22, 0.10, 2.48, 11.76, BRIDGE_Y + 1.05, landMidV, mats.agedBrass);
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 16.46, landMidV, 0.18, 1.25, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 11.76, landMidV, 0.16, 1.25, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
         );
         if (sgn > 0) {
-          // Seal outer SE end at v = +10.0
-          pushStMesh(3.0, 1.0, 0.14, 15.0, BRIDGE_Y + 0.5, 9.96, mats.rustedIron);
-          pushStMesh(3.0, 0.10, 0.22, 15.0, BRIDGE_Y + 1.05, 9.96, mats.agedBrass);
+          // Seal outer SE end at v = +10.0 (offset slightly in bw to avoid corner coplanars)
+          pushStMesh(2.4, 1.0, 0.14, 10.48, BRIDGE_Y + 0.5, 9.96, mats.rustedIron);
+          pushStMesh(2.42, 0.10, 0.22, 10.48, BRIDGE_Y + 1.05, 9.96, mats.agedBrass);
           rec.colliders.push(
-            localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 15.0, 9.96, 1.5, 0.18, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
+            localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 10.5, 9.96, 1.3, 0.16, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
           );
         }
 
-        // Top turn landing at u in [4.0, 6.5], y = 11.6 (opens smoothly into platform across v = ±7.50)
-        pushStMesh(2.5, 0.34, 2.5, 5.25, MONO_FLOOR_Y - 0.17, landMidV, mats.limestone, 0, 0, 10);
-        pushStCaster(2.5, 0.34, 2.5, 5.25, MONO_FLOOR_Y - 0.17, landMidV);
-        floors.push({ minU: 4.0, maxU: 6.5, minV: landVMin, maxV: landVMax, y: MONO_FLOOR_Y });
-        pushStMesh(0.14, 1.02, 2.5, 4.04, MONO_FLOOR_Y + 0.51, landMidV, mats.rustedIron);
-        pushStMesh(0.22, 0.10, 2.58, 4.04, MONO_FLOOR_Y + 1.07, landMidV, mats.agedBrass);
-        pushStMesh(2.5, 1.02, 0.14, 5.25, MONO_FLOOR_Y + 0.51, sgn * 9.96, mats.rustedIron);
-        pushStMesh(2.58, 0.10, 0.22, 5.25, MONO_FLOOR_Y + 1.07, sgn * 9.96, mats.agedBrass);
+        // Top turn landing at u in [0.8, 3.2], y = 11.6 (opens smoothly into platform across v = ±7.50)
+        pushStMesh(2.4, 0.34, 2.5, 2.0, MONO_FLOOR_Y - 0.17, landMidV, mats.limestone, 0, 0, 10);
+        pushStCaster(2.4, 0.34, 2.5, 2.0, MONO_FLOOR_Y - 0.17, landMidV);
+        floors.push({ minU: 0.8, maxU: 3.2, minV: landVMin, maxV: landVMax, y: MONO_FLOOR_Y });
+        pushStMesh(0.14, 1.02, 2.34, 0.84, MONO_FLOOR_Y + 0.51, landMidV, mats.rustedIron);
+        pushStMesh(0.22, 0.10, 2.36, 0.84, MONO_FLOOR_Y + 1.07, landMidV, mats.agedBrass);
+        pushStMesh(2.28, 1.02, 0.14, 2.02, MONO_FLOOR_Y + 0.51, sgn * 9.96, mats.rustedIron);
+        pushStMesh(2.30, 0.10, 0.22, 2.02, MONO_FLOOR_Y + 1.07, sgn * 9.96, mats.agedBrass);
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 4.04, landMidV, 0.18, 1.25, MONO_FLOOR_Y + 1.6, MONO_FLOOR_Y - 0.15),
-          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 5.25, sgn * 9.96, 1.25, 0.18, MONO_FLOOR_Y + 1.6, MONO_FLOOR_Y - 0.15)
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 0.84, landMidV, 0.16, 1.25, MONO_FLOOR_Y + 1.6, MONO_FLOOR_Y - 0.15),
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 2.0, sgn * 9.96, 1.2, 0.16, MONO_FLOOR_Y + 1.6, MONO_FLOOR_Y - 0.15)
         );
 
-        // Sloped stair flight u in [6.5, 13.5], yLow = 8.2 at u = 13.5, yHigh = 11.6 at u = 6.5 (dir = -1)
+        // Sloped stair flight u in [3.2, 9.2], yLow = 8.2 at u = 9.2, yHigh = 11.6 at u = 3.2 (dir = -1)
         stairs.push({
-          minU: 6.5,
-          maxU: 13.5,
+          minU: 3.2,
+          maxU: 9.2,
           minV: landVMin,
           maxV: landVMax,
           axis: 'u',
@@ -1338,84 +1357,80 @@ export function createYellowMonorailGenerator(
           yLow: BRIDGE_Y,
           yHigh: MONO_FLOOR_Y,
         });
-        const steps = 14;
-        const stepU = 7.0 / steps;
-        const slopeAng = Math.atan2(MONO_FLOOR_Y - BRIDGE_Y, 7.0);
-        const strLen = Math.hypot(7.0, MONO_FLOOR_Y - BRIDGE_Y);
-        pushStCaster(strLen, 0.36, 2.38, 10.0, (BRIDGE_Y + MONO_FLOOR_Y) * 0.5 - 0.18, landMidV, 0, -slopeAng);
+        const steps = 12;
+        const stepU = 6.0 / steps;
+        const slopeAng = Math.atan2(MONO_FLOOR_Y - BRIDGE_Y, 6.0);
+        const strLen = Math.hypot(6.0, MONO_FLOOR_Y - BRIDGE_Y);
+        pushStCaster(strLen, 0.36, 2.34, 6.2, (BRIDGE_Y + MONO_FLOOR_Y) * 0.5 - 0.18, landMidV, 0, -slopeAng);
         for (let i = 0; i < steps; i++) {
           const t = (i + 0.5) / steps;
-          const su = THREE.MathUtils.lerp(6.5, 13.5, t);
+          const su = THREE.MathUtils.lerp(3.2, 9.2, t);
           const sy = THREE.MathUtils.lerp(MONO_FLOOR_Y, BRIDGE_Y, t);
-          pushStMesh(stepU + 0.04, 0.36, 2.38, su, sy - 0.18, landMidV, mats.limestone, 0, 0, 8);
-          pushStMesh(0.08, 0.04, 2.36, su - stepU * 0.36, sy + 0.015, landMidV, mats.agedBrass);
+          pushStMesh(stepU + 0.04, 0.36, 2.34, su, sy - 0.18, landMidV, mats.limestone, 0, 0, 8);
+          pushStMesh(0.08, 0.04, 2.30, su - stepU * 0.36, sy + 0.015, landMidV, mats.agedBrass);
         }
-        // Sloped steel stringer rails on outer sides (strictly bounded to stair [6.6..13.4])
-        pushStMesh(strLen, 0.95, 0.14, 10.0, (BRIDGE_Y + MONO_FLOOR_Y) * 0.5 + 0.48, sgn * 9.94, mats.rustedIron, 0, -slopeAng);
+        // Sloped steel stringer rails on outer sides (strictly bounded to stair [3.3..9.1])
+        pushStMesh(strLen, 0.95, 0.14, 6.2, (BRIDGE_Y + MONO_FLOOR_Y) * 0.5 + 0.48, sgn * 9.94, mats.rustedIron, 0, -slopeAng);
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 10.0, sgn * 9.94, 3.4, 0.18, MONO_FLOOR_Y + 1.4, BRIDGE_Y - 0.2)
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 6.2, sgn * 9.94, 2.9, 0.16, MONO_FLOOR_Y + 1.4, BRIDGE_Y - 0.2)
         );
-        // Inner stringer guard along v = ±7.5
-        pushStMesh(strLen, 0.95, 0.14, 10.0, (BRIDGE_Y + MONO_FLOOR_Y) * 0.5 + 0.48, sgn * 7.54, mats.rustedIron, 0, -slopeAng);
+        // Inner stringer guard along v = ±7.56
+        pushStMesh(strLen, 0.95, 0.14, 6.2, (BRIDGE_Y + MONO_FLOOR_Y) * 0.5 + 0.48, sgn * 7.56, mats.rustedIron, 0, -slopeAng);
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 10.0, sgn * 7.54, 3.4, 0.18, MONO_FLOOR_Y + 1.4, BRIDGE_Y - 0.2)
+          localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 6.2, sgn * 7.56, 2.9, 0.16, MONO_FLOOR_Y + 1.4, BRIDGE_Y - 0.2)
         );
       }
 
-      // Ground-to-Bridge Grand Stair on NW side: v in [-12.5, -10.0], u in [-3.5, +13.5], climbs +u from 0.14 -> 8.2
-      // Turn landing at u in [13.5, 16.5], v in [-12.5, -10.0], y = 8.2
-      pushStMesh(3.0, 0.32, 2.5, 15.0, BRIDGE_Y - 0.16, -11.25, mats.limestone, 0, 0, 10);
-      pushStCaster(3.0, 0.32, 2.5, 15.0, BRIDGE_Y - 0.16, -11.25);
-      floors.push({ minU: 13.5, maxU: 16.5, minV: -12.5, maxV: -10.0, y: BRIDGE_Y });
-      // Cantilevered steel bracket beams tying the landing & crossover cleanly to the outer column at (17.1, -7.8)
-      pushStMesh(1.6, 0.42, 0.45, 16.3, BRIDGE_Y - 0.42, -7.8, mats.monorailSteel);
-      pushStMesh(0.45, 0.45, 4.8, 16.2, BRIDGE_Y - 0.42, -10.1, mats.monorailSteel);
-      pushStMesh(0.36, 0.36, 3.8, 16.2, BRIDGE_Y - 1.5, -9.4, mats.monorailSteel, 0.55);
-      // Landing corner guard rails at u = 16.46 & v = -12.46
-      pushStMesh(0.14, 1.0, 2.5, 16.46, BRIDGE_Y + 0.5, -11.25, mats.rustedIron);
-      pushStMesh(0.22, 0.10, 2.5, 16.46, BRIDGE_Y + 1.05, -11.25, mats.agedBrass);
-      pushStMesh(3.0, 1.0, 0.14, 15.0, BRIDGE_Y + 0.5, -12.46, mats.rustedIron);
-      pushStMesh(3.0, 0.10, 0.22, 15.0, BRIDGE_Y + 1.05, -12.46, mats.agedBrass);
+      // Ground-to-Bridge Grand Stair on NW side: v in [-12.1, -10.0], u in [-4.2, +9.2], climbs +u from 0.14 -> 8.2
+      // Turn landing at u in [9.2, 11.8], v in [-12.1, -10.0], y = 8.2
+      pushStMesh(2.6, 0.32, 2.1, 10.5, BRIDGE_Y - 0.16, -11.05, mats.limestone, 0, 0, 10);
+      pushStCaster(2.6, 0.32, 2.1, 10.5, BRIDGE_Y - 0.16, -11.05);
+      floors.push({ minU: 9.2, maxU: 11.8, minV: -12.1, maxV: -10.0, y: BRIDGE_Y });
+      // Landing corner guard rails at u = 11.76 & v = -12.06 (gapped slightly at corner to prevent coplanars)
+      pushStMesh(0.14, 1.0, 2.02, 11.76, BRIDGE_Y + 0.5, -11.01, mats.rustedIron);
+      pushStMesh(0.22, 0.10, 2.04, 11.76, BRIDGE_Y + 1.05, -11.01, mats.agedBrass);
+      pushStMesh(2.44, 1.0, 0.14, 10.46, BRIDGE_Y + 0.5, -12.06, mats.rustedIron);
+      pushStMesh(2.46, 0.10, 0.22, 10.46, BRIDGE_Y + 1.05, -12.06, mats.agedBrass);
       rec.colliders.push(
-        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 16.46, -11.25, 0.18, 1.25, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15),
-        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 15.0, -12.46, 1.5, 0.18, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 11.76, -11.05, 0.16, 1.05, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15),
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 10.5, -12.06, 1.3, 0.16, BRIDGE_Y + 1.6, BRIDGE_Y - 0.15)
       );
 
       stairs.push({
-        minU: -3.5,
-        maxU: 13.5,
-        minV: -12.5,
+        minU: -4.2,
+        maxU: 9.2,
+        minV: -12.1,
         maxV: -10.0,
         axis: 'u',
         dir: 1,
         yLow: 0.14,
         yHigh: BRIDGE_Y,
       });
-      const gSteps = 26;
-      const gStepU = 17.0 / gSteps;
-      const gAng = Math.atan2(BRIDGE_Y - 0.14, 17.0);
-      const gStrLen = Math.hypot(17.0, BRIDGE_Y - 0.14);
-      pushStCaster(gStrLen, 0.36, 2.38, 5.0, (0.14 + BRIDGE_Y) * 0.5 - 0.18, -11.25, 0, gAng);
+      const gSteps = 24;
+      const gStepU = 13.4 / gSteps;
+      const gAng = Math.atan2(BRIDGE_Y - 0.14, 13.4);
+      const gStrLen = Math.hypot(13.4, BRIDGE_Y - 0.14);
+      pushStCaster(gStrLen, 0.36, 1.98, 2.5, (0.14 + BRIDGE_Y) * 0.5 - 0.18, -11.05, 0, gAng);
       for (let i = 0; i < gSteps; i++) {
         const t = (i + 0.5) / gSteps;
-        const su = THREE.MathUtils.lerp(-3.5, 13.5, t);
+        const su = THREE.MathUtils.lerp(-4.2, 9.2, t);
         const sy = THREE.MathUtils.lerp(0.14, BRIDGE_Y, t);
-        pushStMesh(gStepU + 0.04, 0.36, 2.38, su, sy - 0.18, -11.25, mats.limestone, 0, 0, 8);
-        pushStMesh(0.08, 0.04, 2.36, su + gStepU * 0.36, sy + 0.015, -11.25, mats.agedBrass);
+        pushStMesh(gStepU + 0.04, 0.36, 1.98, su, sy - 0.18, -11.05, mats.limestone, 0, 0, 8);
+        pushStMesh(0.08, 0.04, 1.94, su + gStepU * 0.36, sy + 0.015, -11.05, mats.agedBrass);
       }
       // Illuminated Yellow Line Monorail overhead entry sign at plaza stair foot (exact 4:1 ratio matching 512x128 canvas)
-      pushStMesh(0.32, 3.6, 0.32, -3.5, 1.94, -12.48, mats.monorailSteel);
-      pushStMesh(0.32, 3.6, 0.32, -3.5, 1.94, -10.02, mats.monorailSteel);
-      pushSignPlaque(2.88, 0.72, 0.22, -3.5, 3.74, -11.25, mats.createYellowLineSignMaterial('YELLOW LINE · MONORAIL ↑'), 'x');
+      pushStMesh(0.32, 3.6, 0.32, -4.2, 1.94, -12.08, mats.monorailSteel);
+      pushStMesh(0.32, 3.6, 0.32, -4.2, 1.94, -10.02, mats.monorailSteel);
+      pushSignPlaque(2.48, 0.62, 0.22, -4.2, 3.74, -11.05, mats.createYellowLineSignMaterial('YELLOW LINE · MONORAIL ↑'), 'x');
 
       // Steel stringer guards along ground stair (stepped minY lets plaza walkers walk under upper stair span)
-      pushStMesh(gStrLen, 0.95, 0.14, 5.0, (0.14 + BRIDGE_Y) * 0.5 + 0.48, -12.44, mats.rustedIron, 0, gAng);
-      pushStMesh(gStrLen, 0.95, 0.14, 5.0, (0.14 + BRIDGE_Y) * 0.5 + 0.48, -10.06, mats.rustedIron, 0, gAng);
+      pushStMesh(gStrLen, 0.95, 0.14, 2.5, (0.14 + BRIDGE_Y) * 0.5 + 0.48, -12.06, mats.rustedIron, 0, gAng);
+      pushStMesh(gStrLen, 0.95, 0.14, 2.5, (0.14 + BRIDGE_Y) * 0.5 + 0.48, -10.04, mats.rustedIron, 0, gAng);
       rec.colliders.push(
-        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, -1.0, -12.44, 2.5, 0.18, 4.2, -0.5),
-        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, -1.0, -10.06, 2.5, 0.18, 4.2, -0.5),
-        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 7.5, -12.44, 6.0, 0.18, BRIDGE_Y + 1.2, 2.1),
-        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 7.5, -10.06, 6.0, 0.18, BRIDGE_Y + 1.2, 2.1)
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, -2.0, -12.06, 2.2, 0.16, 4.2, -0.5),
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, -2.0, -10.04, 2.2, 0.16, 4.2, -0.5),
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 4.7, -12.06, 4.5, 0.16, BRIDGE_Y + 1.2, 2.2),
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 4.7, -10.04, 4.5, 0.16, BRIDGE_Y + 1.2, 2.2)
       );
     };
     addRotatedSlabAndStairs();
