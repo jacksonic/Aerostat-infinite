@@ -1028,7 +1028,7 @@ export function createDrivingCarSystem(
     return wg;
   };
 
-  // Hollow-cabin shadow occluders (lower body/hood/trunk + roof + B/C pillars -> moonlight casts through windows!)
+  // Hollow-cabin shadow occluders (lower body + wheels/axles + roof + A/B/C pillars -> grounded tire shadows & open windows!)
   const nearOccluders: StaticOccluderRecord[] = [];
   const farHullOccluder = UNIT_BOX_OCCLUDER;
   const _occQuat = new THREE.Quaternion();
@@ -1043,25 +1043,35 @@ export function createDrivingCarSystem(
     nearOccluders.push(buildStaticOccluderRecord({ template: UNIT_BOX_OCCLUDER, matrix: m }));
   };
   pushOcc(1.9, 0.78, 4.32, 0, 0.76, 0.0);
+  pushOcc(1.94, 0.64, 0.7, 0, 0.34, 1.42);
+  pushOcc(1.94, 0.64, 0.7, 0, 0.34, -1.38);
   pushOcc(1.5, 0.11, 1.66, 0, 1.74, -0.32);
   for (const side of [-1, 1] as const) {
+    pushOcc(0.08, 0.52, 0.09, side * 0.7, 1.43, 0.55);
     pushOcc(0.09, 0.52, 0.11, side * 0.7, 1.43, -0.24);
     pushOcc(0.09, 0.54, 0.16, side * 0.7, 1.43, -1.14);
   }
-  const nearMaxFloats = nearOccluders.reduce(
-    (s, r) => s + r.template.maxOutputTriangles * 9,
-    0
+  const rearDoorOccLocalMat = new THREE.Matrix4().compose(
+    new THREE.Vector3(0, 0.8 - BODY_PIVOT_Y, -0.45),
+    new THREE.Quaternion(),
+    new THREE.Vector3(0.07, 0.72, 0.86)
   );
+  const nearMaxFloats =
+    nearOccluders.reduce((s, r) => s + r.template.maxOutputTriangles * 9, 0) +
+    UNIT_BOX_OCCLUDER.maxOutputTriangles * 9 * 2;
   const _occFarMat = new THREE.Matrix4();
   const _occFarPos = new THREE.Vector3();
   const _occFarQuat = new THREE.Quaternion();
-  const _occFarScale = new THREE.Vector3(1.9, 1.45, 4.35);
+  const _occFarScale = new THREE.Vector3(1.9, 1.55, 4.35);
+  const _occBodyMat = new THREE.Matrix4();
+  const _occBodyScale = new THREE.Vector3(1, 1, 1);
   const _occUp = new THREE.Vector3(0, 1, 0);
   const _occWorldMat = new THREE.Matrix4();
+  let lastHideForHotel = false;
 
   // Headlight spot pool
-  const outerAng = 0.28;
-  const innerAng = 0.12;
+  const outerAng = 0.29;
+  const innerAng = 0.13;
   const cosOuter = Math.cos(outerAng);
   const cosInner = Math.cos(innerAng);
   const sinOuter = Math.sin(outerAng);
@@ -1074,9 +1084,9 @@ export function createDrivingCarSystem(
       cosInner,
       cosOuter,
       sinOuter,
-      range: 26,
+      range: 28,
       color: 0xffe4aa,
-      intensity: 1.85,
+      intensity: 2.4,
       isUnderground: false,
     });
   }
@@ -2027,6 +2037,7 @@ export function createDrivingCarSystem(
     stepPhysics(delta, playerPos, externalObstacles);
 
     const hideForHotel = Boolean(options?.hideForHotel);
+    lastHideForHotel = hideForHotel;
     const status: DrivingCarAudioStatus = {
       nearestDist: 9999,
       engineIntensity: 0,
@@ -2079,10 +2090,20 @@ export function createDrivingCarSystem(
 
       _sphereScratch.center.set(actor.x, actor.y + 1.0, actor.z);
       _sphereScratch.radius = 3.8;
-      const inRangeAndFrustum =
+      let inRangeAndFrustum =
         !hideForHotel &&
         dist < 210 &&
-        (dist < 48 || frustum.intersectsSphere(_sphereScratch));
+        (dist < 56 || frustum.intersectsSphere(_sphereScratch));
+      if (!inRangeAndFrustum && !hideForHotel && dist < 95) {
+        // Keep cars active when their forward headlight cone sweeps into the camera frustum
+        _sphereScratch.center.set(
+          actor.x + actor.fwdX * 15.0,
+          actor.y + 0.5,
+          actor.z + actor.fwdZ * 15.0
+        );
+        _sphereScratch.radius = 16.0;
+        inRangeAndFrustum = frustum.intersectsSphere(_sphereScratch);
+      }
 
       slot.visible = inRangeAndFrustum;
       slot.root.visible = inRangeAndFrustum;
@@ -2147,7 +2168,7 @@ export function createDrivingCarSystem(
       hl.direction
         .set(m[8] - m[4] * 0.055, m[9] - m[5] * 0.055, m[10] - m[6] * 0.055)
         .normalize();
-      hl.intensity = actor.phase === 'PARKED_AT_HOTEL' ? 1.15 : 2.0;
+      hl.intensity = actor.phase === 'PARKED_AT_HOTEL' ? 1.25 : 2.4;
       out.push(hl);
     }
   }
@@ -2362,23 +2383,56 @@ export function createDrivingCarSystem(
     getBuffer,
     ptr
   ) => {
+    if (lastHideForHotel) return ptr;
     const detailDistSq = 48 * 48;
     for (let i = 0; i < actors.length; i++) {
-      const slot = visualSlots[i];
-      if (!slot.visible) continue;
       if (cone.id === headlightPool[i].id) continue;
       const a = actors[i];
       if (!sphereIntersectsCone(a.x, a.y + 1.0, a.z, 3.0, cone)) continue;
 
+      const slot = visualSlots[i];
       const dx = a.x - cone.origin.x;
       const dz = a.z - cone.origin.z;
       if (dx * dx + dz * dz <= detailDistSq) {
         const buf = getBuffer(ptr + nearMaxFloats);
+        let bodyMat: THREE.Matrix4;
+        if (slot.visible) {
+          bodyMat = slot.bodyMatrixWorld;
+        } else {
+          _occFarPos.set(a.x, a.y + BODY_PIVOT_Y + a.bodyBounceY, a.z);
+          _occFarQuat.setFromAxisAngle(_occUp, a.yaw);
+          _occBodyMat.compose(_occFarPos, _occFarQuat, _occBodyScale);
+          bodyMat = _occBodyMat;
+        }
         for (let k = 0; k < nearOccluders.length; k++) {
           const rec = nearOccluders[k];
-          _occWorldMat.multiplyMatrices(slot.bodyMatrixWorld, rec.matrix);
+          _occWorldMat.multiplyMatrices(bodyMat, rec.matrix);
           ptr = extrudePerspectiveIntoBuffer(
             rec.template,
+            _occWorldMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+        if (slot.visible && a.doorOpenL > 0.03) {
+          _occWorldMat.multiplyMatrices(slot.rearDoorL.matrixWorld, rearDoorOccLocalMat);
+          ptr = extrudePerspectiveIntoBuffer(
+            UNIT_BOX_OCCLUDER,
+            _occWorldMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+        if (slot.visible && a.doorOpenR > 0.03) {
+          _occWorldMat.multiplyMatrices(slot.rearDoorR.matrixWorld, rearDoorOccLocalMat);
+          ptr = extrudePerspectiveIntoBuffer(
+            UNIT_BOX_OCCLUDER,
             _occWorldMat,
             cone.origin,
             extrudeDist,
@@ -2414,6 +2468,7 @@ export function createDrivingCarSystem(
     getBuffer,
     ptr
   ) => {
+    if (lastHideForHotel) return ptr;
     const detailDistSq = 65 * 65;
     const maxDistSq = 115 * 115;
     for (let i = 0; i < actors.length; i++) {
@@ -2432,6 +2487,30 @@ export function createDrivingCarSystem(
           _occWorldMat.multiplyMatrices(slot.bodyMatrixWorld, rec.matrix);
           ptr = extrudeTemplateIntoBuffer(
             rec.template,
+            _occWorldMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+        if (a.doorOpenL > 0.03) {
+          _occWorldMat.multiplyMatrices(slot.rearDoorL.matrixWorld, rearDoorOccLocalMat);
+          ptr = extrudeTemplateIntoBuffer(
+            UNIT_BOX_OCCLUDER,
+            _occWorldMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+        if (a.doorOpenR > 0.03) {
+          _occWorldMat.multiplyMatrices(slot.rearDoorR.matrixWorld, rearDoorOccLocalMat);
+          ptr = extrudeTemplateIntoBuffer(
+            UNIT_BOX_OCCLUDER,
             _occWorldMat,
             lightDir,
             extrudeDist,

@@ -441,9 +441,7 @@ export class ExplorationEngine {
       ptr = this.subwayTrains.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
     }
     if (!cone.isUnderground) {
-      if (!cone.includeDynamicVehicles) {
-        ptr = this.streetcars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
-      }
+      ptr = this.streetcars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
       if (!cone.includeDynamicStreetcarDoors) {
         ptr = this.drivingTrucks.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
         ptr = this.drivingCars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
@@ -4222,24 +4220,46 @@ export class ExplorationEngine {
         trkCandidates.length = 0;
         for (let i = 0; i < this.truckHeadlightScratch.length; i++) {
           const hl = this.truckHeadlightScratch[i];
-          if (hl.origin.distanceToSquared(camPos) > 85 * 85) continue;
           _lightSphere.radius = computeConeBoundingSphere(hl, _lightSphere.center);
+          if (
+            hl.origin.distanceToSquared(camPos) > 95 * 95 &&
+            _lightSphere.center.distanceToSquared(camPos) > 85 * 85
+          ) {
+            continue;
+          }
           if (!_frustum.intersectsSphere(_lightSphere)) continue;
           trkCandidates.push(hl);
         }
         for (let i = 0; i < this.carHeadlightDynamicScratch.length; i++) {
           const hl = this.carHeadlightDynamicScratch[i];
-          if (hl.origin.distanceToSquared(camPos) > 85 * 85) continue;
           _lightSphere.radius = computeConeBoundingSphere(hl, _lightSphere.center);
+          if (
+            hl.origin.distanceToSquared(camPos) > 95 * 95 &&
+            _lightSphere.center.distanceToSquared(camPos) > 85 * 85
+          ) {
+            continue;
+          }
           if (!_frustum.intersectsSphere(_lightSphere)) continue;
           trkCandidates.push(hl);
         }
         if (trkCandidates.length > 1) {
-          trkCandidates.sort(
-            (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
-          );
+          const riddenCarHlId = this.ridingCar ? `driving_car_hl_${this.ridingCar.carId}` : '';
+          const riddenTruckHlId = this.ridingTruck
+            ? `driving_truck_hl_${this.ridingTruck.truckId}`
+            : '';
+          const scoreHl = (hl: ConeLightData): number => {
+            if (hl.id === riddenCarHlId || hl.id === riddenTruckHlId) return -1e6;
+            const dOrig = hl.origin.distanceTo(camPos);
+            const mx = hl.origin.x + hl.direction.x * (hl.range * 0.45);
+            const my = hl.origin.y + hl.direction.y * (hl.range * 0.45);
+            const mz = hl.origin.z + hl.direction.z * (hl.range * 0.45);
+            const dMid = Math.hypot(mx - camPos.x, my - camPos.y, mz - camPos.z);
+            const isMoving = hl.intensity > 1.5;
+            return Math.min(dOrig, dMid) + (isMoving ? 0 : 18);
+          };
+          trkCandidates.sort((a, b) => scoreHl(a) - scoreHl(b));
         }
-        const maxVehHl = this.isSoftwareGl ? 2 : 3;
+        const maxVehHl = this.isSoftwareGl ? 3 : 5;
         for (let i = 0; i < Math.min(maxVehHl, trkCandidates.length); i++) {
           this.trainHeadlightScratch.push(trkCandidates[i]);
         }
@@ -4285,7 +4305,7 @@ export class ExplorationEngine {
         playerShadowActive: this.isExploring && !this.ridingCar,
         playerShadowPos: this.playerPos,
         playerShadowYaw: this.yaw,
-        maxConeLights: this.isSoftwareGl ? 7 : 12,
+        maxConeLights: this.isSoftwareGl ? 8 : 14,
       });
     } else {
       this.renderer.info.reset();

@@ -536,12 +536,15 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         0
       );
     };
-    // Lower sculpted body, hood, fenders & trunk (hollow above beltline so moonlight streams through windows)
+    // Lower sculpted body, hood, fenders & trunk + front/rear wheel blocks (grounded shadows for low headlights)
     pushLocal(0, 0.76, 0.0, 1.9, 0.78, 4.32);
+    pushLocal(0, 0.34, 1.42, 1.94, 0.64, 0.7);
+    pushLocal(0, 0.34, -1.38, 1.94, 0.64, 0.7);
     // Crowned cabin roof slab
     pushLocal(0, 1.74, -0.32, 1.5, 0.11, 1.66);
-    // Side B/C roof pillars so window frames cast crisp shadows across interior seats
+    // Side A/B/C roof pillars so window frames cast crisp shadows across interior seats & road
     for (const side of [-1, 1] as const) {
+      pushLocal(side * 0.7, 1.43, 0.55, 0.08, 0.52, 0.09);
       pushLocal(side * 0.7, 1.43, -0.24, 0.09, 0.52, 0.11);
       pushLocal(side * 0.7, 1.43, -1.14, 0.09, 0.54, 0.16);
     }
@@ -583,8 +586,10 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         0
       );
     };
-    // Scaled 1.2x hood + radiator + front fenders
+    // Scaled 1.2x hood + radiator + front fenders + front/rear wheel/axle blocks
     pushLocal(0, 1.14, 2.02, 1.68, 1.28, 1.78);
+    pushLocal(0, 0.5, 1.76 * TS, 2.26, 0.96, 1.0);
+    pushLocal(0, 0.58, -1.56 * TS, 2.38, 1.12, 1.16);
     // Hollow 1.2x cab: lower doors/beltline + roof + corner posts (leaves windshield/doors/rear window open to light!)
     pushLocal(0, 1.38, 0.864, 2.0, 1.0, 1.1);
     pushLocal(0, 2.81, 0.912, 2.08, 0.14, 1.36);

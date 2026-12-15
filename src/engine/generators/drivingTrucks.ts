@@ -945,8 +945,10 @@ export function createDrivingTruckSystem(
     m.compose(_occPos, _occQuat, _occScale);
     nearOccluders.push(buildStaticOccluderRecord({ template: UNIT_BOX_OCCLUDER, matrix: m }));
   };
-  // Engine hood + front fenders
+  // Engine hood + front fenders + front & rear 1.2x wheel/axle blocks
   pushOcc(1.68, 1.28, 1.78, 0, 1.14, 2.02);
+  pushOcc(2.26, 0.96, 1.0, 0, 0.5, 1.76 * TS);
+  pushOcc(2.38, 1.12, 1.16, 0, 0.58, -1.56 * TS);
   // Hollow cab: lower beltline box + roof slab + corner posts
   pushOcc(2.0, 1.0, 1.1, 0, 1.38, 0.864);
   pushOcc(2.08, 0.14, 1.36, 0, 2.81, 0.912);
@@ -969,8 +971,11 @@ export function createDrivingTruckSystem(
   const _occFarPos = new THREE.Vector3();
   const _occFarQuat = new THREE.Quaternion();
   const _occFarScale = new THREE.Vector3(2.45, 2.45, 6.25);
+  const _occBodyMat = new THREE.Matrix4();
+  const _occBodyScale = new THREE.Vector3(1, 1, 1);
   const _occUp = new THREE.Vector3(0, 1, 0);
   const _occWorldMat = new THREE.Matrix4();
+  let lastHideForHotel = false;
 
   // Headlight spot pool
   const outerAng = 0.28;
@@ -2248,6 +2253,7 @@ export function createDrivingTruckSystem(
     stepPhysics(delta, playerPos, externalObstacles);
 
     const hideForHotel = Boolean(options?.hideForHotel);
+    lastHideForHotel = hideForHotel;
     const status: DrivingTruckAudioStatus = {
       nearestDist: 9999,
       engineIntensity: 0,
@@ -2304,10 +2310,19 @@ export function createDrivingTruckSystem(
 
       _sphereScratch.center.set(actor.x, actor.y + 1.5, actor.z);
       _sphereScratch.radius = 5.4;
-      const inRangeAndFrustum =
+      let inRangeAndFrustum =
         !hideForHotel &&
         dist < 220 &&
-        (dist < 52 || frustum.intersectsSphere(_sphereScratch));
+        (dist < 56 || frustum.intersectsSphere(_sphereScratch));
+      if (!inRangeAndFrustum && !hideForHotel && dist < 95) {
+        _sphereScratch.center.set(
+          actor.x + actor.fwdX * 16.0,
+          actor.y + 0.8,
+          actor.z + actor.fwdZ * 16.0
+        );
+        _sphereScratch.radius = 16.5;
+        inRangeAndFrustum = frustum.intersectsSphere(_sphereScratch);
+      }
 
       slot.visible = inRangeAndFrustum;
       slot.root.visible = inRangeAndFrustum;
@@ -2613,21 +2628,30 @@ export function createDrivingTruckSystem(
     getBuffer,
     ptr
   ) => {
+    if (lastHideForHotel) return ptr;
     const detailDistSq = 54 * 54;
     for (let i = 0; i < actors.length; i++) {
-      const slot = visualSlots[i];
-      if (!slot.visible) continue;
       if (cone.id === headlightPool[i].id) continue;
       const a = actors[i];
       if (!sphereIntersectsCone(a.x, a.y + 1.5, a.z, 4.4, cone)) continue;
 
+      const slot = visualSlots[i];
       const dx = a.x - cone.origin.x;
       const dz = a.z - cone.origin.z;
       if (dx * dx + dz * dz <= detailDistSq) {
         const buf = getBuffer(ptr + nearMaxFloats);
+        let bodyMat: THREE.Matrix4;
+        if (slot.visible) {
+          bodyMat = slot.bodyMatrixWorld;
+        } else {
+          _occFarPos.set(a.x, a.y + BODY_PIVOT_Y + a.cabBounceY, a.z);
+          _occFarQuat.setFromAxisAngle(_occUp, a.yaw);
+          _occBodyMat.compose(_occFarPos, _occFarQuat, _occBodyScale);
+          bodyMat = _occBodyMat;
+        }
         for (let k = 0; k < nearOccluders.length; k++) {
           const rec = nearOccluders[k];
-          _occWorldMat.multiplyMatrices(slot.bodyMatrixWorld, rec.matrix);
+          _occWorldMat.multiplyMatrices(bodyMat, rec.matrix);
           ptr = extrudePerspectiveIntoBuffer(
             rec.template,
             _occWorldMat,
@@ -2665,6 +2689,7 @@ export function createDrivingTruckSystem(
     getBuffer,
     ptr
   ) => {
+    if (lastHideForHotel) return ptr;
     const detailDistSq = 72 * 72;
     const maxDistSq = 128 * 128;
     for (let i = 0; i < actors.length; i++) {

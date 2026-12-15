@@ -1685,7 +1685,7 @@ export function createStreetcarSystem(
 
           _sphereScratch.center.set(st.centerX, st.centerY + 2.05, st.centerZ);
           _sphereScratch.radius = 11.5;
-          if (distSq > 55 * 55 && !frustum.intersectsSphere(_sphereScratch)) {
+          if (distSq > 72 * 72 && !frustum.intersectsSphere(_sphereScratch)) {
             continue;
           }
 

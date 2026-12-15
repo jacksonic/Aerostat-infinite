@@ -1863,10 +1863,20 @@ export class ShadowVolumeSystem {
   ): number {
     let ptr = 0;
     const useAirshipOccluders = cone.isAirshipLight || onlyAirshipInterior;
+    const isVehicleHeadlight =
+      cone.id.startsWith('driving_car_hl_') ||
+      cone.id.startsWith('driving_truck_hl_') ||
+      cone.id.startsWith('streetcar_hl_');
     const extrudeDist = useAirshipOccluders
       ? Math.min(48, cone.range + 6)
       : Math.min(200, cone.range + 14);
-    const bias = useAirshipOccluders ? 0.015 : cone.isUnderground ? 0.036 : 0.065;
+    const bias = useAirshipOccluders
+      ? 0.015
+      : isVehicleHeadlight
+        ? 0.028
+        : cone.isUnderground
+          ? 0.036
+          : 0.065;
 
     if (useAirshipOccluders) {
       if (appendAirshipGondolaOccluders) {
@@ -1956,10 +1966,19 @@ export class ShadowVolumeSystem {
       const d = hotelDoors[i];
       if (!d.visible || !d.leftDoorPivot || !d.rightDoorPivot) continue;
 
+      d.leftDoorPivot.updateWorldMatrix(true, false);
+      const lm = d.leftDoorPivot.matrixWorld.elements;
+      if (!sphereIntersectsCone(lm[12], lm[13] + 1.85, lm[14], 4.8, cone)) {
+        d.rightDoorPivot.updateWorldMatrix(true, false);
+        const rm = d.rightDoorPivot.matrixWorld.elements;
+        if (!sphereIntersectsCone(rm[12], rm[13] + 1.85, rm[14], 4.8, cone)) continue;
+      } else {
+        d.rightDoorPivot.updateWorldMatrix(true, false);
+      }
+
       const needed = ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9 * 2;
       this.ensureDynamicConeCapacity(needed);
 
-      d.leftDoorPivot.updateWorldMatrix(true, false);
       _doorLocalOffset.makeScale(2.9, 3.32, 0.16);
       _doorLocalOffset.setPosition(1.45, 1.86, 0);
       _doorLeafMat.multiplyMatrices(d.leftDoorPivot.matrixWorld, _doorLocalOffset);
@@ -1973,7 +1992,6 @@ export class ShadowVolumeSystem {
         ptr
       );
 
-      d.rightDoorPivot.updateWorldMatrix(true, false);
       _doorLocalOffset.makeScale(2.9, 3.32, 0.16);
       _doorLocalOffset.setPosition(-1.45, 1.86, 0);
       _doorLeafMat.multiplyMatrices(d.rightDoorPivot.matrixWorld, _doorLocalOffset);
@@ -2228,6 +2246,11 @@ export class ShadowVolumeSystem {
         }
       }
     }
+    if (params.playerY < -1.5 || params.showGardenTrains) {
+      for (let i = 0; i < params.trainHeadlights.length && this.selectedCones.length < maxLights; i++) {
+        this.selectedCones.push(params.trainHeadlights[i]);
+      }
+    }
     if (
       params.shoreLights &&
       (isSurfaceExposed || params.playerY >= -2.5) &&
@@ -2248,11 +2271,6 @@ export class ShadowVolumeSystem {
         const sl = params.searchlights[i];
         if (params.playerInsideAirship && sl.id !== 'zepp_sl_0') continue;
         this.selectedCones.push(sl);
-      }
-    }
-    if (params.playerY < -1.5 || params.showGardenTrains) {
-      for (let i = 0; i < params.trainHeadlights.length && this.selectedCones.length < maxLights; i++) {
-        this.selectedCones.push(params.trainHeadlights[i]);
       }
     }
     if (params.undergroundLights && params.playerY < -1.5) {
@@ -2362,10 +2380,12 @@ export class ShadowVolumeSystem {
               cone,
               cone.includeDynamicStreetcarDoors
                 ? Math.min(20, cone.range + 4)
-                : cone.includeDynamicMonorail || cone.includeDynamicVehicles
-                  ? Math.min(28, cone.range + 4)
-                  : Math.min(16, cone.range),
-              cone.includeDynamicStreetcarDoors ? 0.022 : 0.032,
+                : cone.includeDynamicVehicles
+                  ? Math.min(40, cone.range + 8)
+                  : cone.includeDynamicMonorail
+                    ? Math.min(28, cone.range + 4)
+                    : Math.min(16, cone.range),
+              cone.includeDynamicStreetcarDoors ? 0.022 : cone.includeDynamicVehicles ? 0.028 : 0.032,
               this.ensureDynamicConeCapacity,
               dynPtr
             );
@@ -2387,13 +2407,18 @@ export class ShadowVolumeSystem {
             this.dynamicConeMesh.visible = false;
           }
         } else {
-          // Dynamic perspective shadow volume for moving searchlight / train headlight / flashlight / player
+          // Dynamic perspective shadow volume for moving searchlight / train headlight / vehicle headlight / flashlight / player
           const insideAirshipFlashlight = Boolean(isFlashlight && params.playerInsideAirship);
+          const isVehicleHeadlight =
+            cone.id.startsWith('driving_car_hl_') ||
+            cone.id.startsWith('driving_truck_hl_') ||
+            cone.id.startsWith('streetcar_hl_');
           const occPool = cone.isUnderground
             ? params.undergroundOccluders
             : params.surfaceOccluders;
           const extra1 =
-            (isFlashlight || cone.id.startsWith('mono_hl_')) && !cone.isUnderground
+            (isFlashlight || isVehicleHeadlight || cone.id.startsWith('mono_hl_')) &&
+            !cone.isUnderground
               ? params.interiorOccluders
               : cone.isUnderground && params.showGardenTrains
                 ? params.surfaceOccluders
