@@ -11,11 +11,14 @@ import {
 } from './shared';
 
 export const STREETCAR_ROUTE_SPACING = 3; // Perpendicular N-S routes every 3 blocks (south home = 3k, north home = 3k + 1)
+export const STREETCAR_TRACK_HALF_SEP = 2.9; // Half center-to-center track separation (5.8m total) for safe opposing corner sweeps
 export const STREETCAR_GAUGE = 1.435;
-export const STREETCAR_CORNER_RADIUS = 14.0;
-export const STREETCAR_QUAY_RADIUS = 11.0;
-export const STREETCAR_QUAY_LOCAL_Z = 27.4; // z = 97.4 on waterfront bz = 1
-export const STREETCAR_QUAY_WORLD_Z = WATERFRONT_BZ * GRID_STEP + STREETCAR_QUAY_LOCAL_Z; // 97.4
+export const STREETCAR_CORNER_RADIUS = 10.0;
+export const STREETCAR_INNER_CORNER_RADIUS = 8.4; // Keeps inner railhead <= 5.97m from street center (outside 6.0m curb)
+export const STREETCAR_OUTER_CORNER_RADIUS = 10.0; // Non-concentric wider turn (+0.578m opposing car gap)
+export const STREETCAR_QUAY_RADIUS = 15.0;
+export const STREETCAR_QUAY_LOCAL_Z = 27.2; // z = 97.2 on waterfront bz = 1 (tracks at 94.3 & 100.1)
+export const STREETCAR_QUAY_WORLD_Z = WATERFRONT_BZ * GRID_STEP + STREETCAR_QUAY_LOCAL_Z; // 97.2
 export const STREETCAR_QUAY_ELEV_Y = 0.14;
 export const STREETCAR_WIRE_HEIGHT = 5.85;
 export const STREETCAR_POLE_WIRE_Y = 6.50;
@@ -36,6 +39,8 @@ export const STREETCAR_DWELL_DUR = 7.5;
 export const STREETCAR_CRUISE_SPEED = 11.5;
 export const STREETCAR_CURVE_SPEED = 6.0;
 export const STREETCAR_INIT_NORTH_SZ = -48; // Initial north horizon; extends north on demand in 48-row chunks
+
+export type StreetcarTrackDir = 0 | 1;
 
 export function streetX(sx: number): number {
   return (sx - 0.5) * GRID_STEP;
@@ -89,6 +94,7 @@ export interface StreetcarTrackSegment {
 
 export interface StreetcarStop {
   index: number;
+  trackDir: StreetcarTrackDir;
   q: number;
   x: number;
   y: number;
@@ -102,6 +108,7 @@ export interface StreetcarStop {
   routeLabel: string;
   directionName: string;
   isWaterfront: boolean;
+  isUnionPlatform?: boolean;
   arriveT: number;
   departT: number;
 }
@@ -117,22 +124,36 @@ export interface StreetcarLegWarpTable {
   speeds: Float64Array;
 }
 
+export interface StreetcarTrackData {
+  routeIdx: number;
+  trackDir: StreetcarTrackDir;
+  label: string;
+  minQ: number;
+  maxQ: number;
+  segments: StreetcarTrackSegment[];
+  stops: StreetcarStop[];
+  legTables: StreetcarLegWarpTable[];
+  phaseOffset: number;
+}
+
 export interface StreetcarRouteData {
   routeIdx: number;
   label: string;
   southHomeSx: number;
   northHomeSx: number;
   minSz: number;
+  tracks: [StreetcarTrackData, StreetcarTrackData];
+  // Primary (trackDir = 0) convenience aliases
   minQ: number;
   maxQ: number;
   segments: StreetcarTrackSegment[];
   stops: StreetcarStop[];
   legTables: StreetcarLegWarpTable[];
+  phaseOffset: number;
   minWorldX: number;
   maxWorldX: number;
   minWorldZ: number;
   maxWorldZ: number;
-  phaseOffset: number;
 }
 
 export interface StreetcarTrackPoint {
@@ -147,6 +168,7 @@ export interface StreetcarTrackPoint {
 
 export interface StreetcarEvalState {
   routeIdx: number;
+  trackDir: StreetcarTrackDir;
   carId: number;
   q: number;
   centerX: number;
@@ -189,14 +211,23 @@ export interface StreetcarNetwork {
   getRouteLabel: (routeIdx: number) => string;
   getRoute: (routeIdx: number, requiredMinSz?: number) => StreetcarRouteData;
   getRoutesNearBlock: (bx: number, bz: number) => StreetcarRouteData[];
-  evalTrackPoint: (route: StreetcarRouteData, q: number, out?: StreetcarTrackPoint) => StreetcarTrackPoint;
+  evalTrackPoint: (
+    track: StreetcarTrackData | StreetcarRouteData,
+    q: number,
+    out?: StreetcarTrackPoint
+  ) => StreetcarTrackPoint;
   evalStreetcarById: (
     route: StreetcarRouteData,
+    trackDir: StreetcarTrackDir,
     carId: number,
     elapsed: number,
     out?: StreetcarEvalState
   ) => StreetcarEvalState | null;
-  getFirstCarIdAtTime: (route: StreetcarRouteData, elapsed: number, qTarget: number) => number;
+  getFirstCarIdAtTime: (
+    track: StreetcarTrackData | StreetcarRouteData,
+    elapsed: number,
+    qTarget: number
+  ) => number;
   isPointNearTrack: (wx: number, wz: number, pad?: number) => boolean;
   getBuildingWallAnchor: (
     bx: number,
@@ -521,39 +552,30 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       else northLegNorthward.push(...nChunk.slice(1));
     }
 
-    // Build continuous oriented polyline: North -> South on southLeg -> Quay West -> Quay East -> North on northLeg
+    // Build canonical centerline vertices (exact streetX/streetZ grid + waterfront quay centerline, uniform corner radius)
     const simpSouth = simplifyCollinearGrid(southLegNorthward);
     const simpNorth = simplifyCollinearGrid(northLegNorthward);
     const southOutbound = [...simpSouth].reverse();
 
-    const isBufferCol = (sx: number) =>
-      ((sx % STREETCAR_ROUTE_SPACING) + STREETCAR_ROUTE_SPACING) % STREETCAR_ROUTE_SPACING === 2;
-    const BUFFER_LANE_OFFSET = 1.95;
-    const BUFFER_CORNER_RADIUS = 11.5;
-
-    const rawVertices: WorldVertex[] = [];
+    const rawCenterVertices: WorldVertex[] = [];
     for (let i = 0; i < southOutbound.length; i++) {
       const pt = southOutbound[i];
-      const usesBufferRadius =
-        isBufferCol(pt.sx) ||
-        (i > 0 && isBufferCol(southOutbound[i - 1].sx)) ||
-        (i + 1 < southOutbound.length && isBufferCol(southOutbound[i + 1].sx));
-      rawVertices.push({
-        x: streetX(pt.sx) - (isBufferCol(pt.sx) ? BUFFER_LANE_OFFSET : 0),
+      rawCenterVertices.push({
+        x: streetX(pt.sx),
         y: 0,
         z: streetZ(pt.sz),
-        radius: usesBufferRadius ? BUFFER_CORNER_RADIUS : STREETCAR_CORNER_RADIUS,
+        radius: STREETCAR_CORNER_RADIUS,
         rampElev: 'none',
       });
     }
-    rawVertices.push({
+    rawCenterVertices.push({
       x: streetX(southHomeSx),
       y: 0,
       z: STREETCAR_QUAY_WORLD_Z,
       radius: STREETCAR_QUAY_RADIUS,
       rampElev: 'up',
     });
-    rawVertices.push({
+    rawCenterVertices.push({
       x: streetX(northHomeSx),
       y: 0,
       z: STREETCAR_QUAY_WORLD_Z,
@@ -562,25 +584,21 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     });
     for (let i = 0; i < simpNorth.length; i++) {
       const pt = simpNorth[i];
-      const usesBufferRadius =
-        isBufferCol(pt.sx) ||
-        (i > 0 && isBufferCol(simpNorth[i - 1].sx)) ||
-        (i + 1 < simpNorth.length && isBufferCol(simpNorth[i + 1].sx));
-      rawVertices.push({
-        x: streetX(pt.sx) + (isBufferCol(pt.sx) ? BUFFER_LANE_OFFSET : 0),
+      rawCenterVertices.push({
+        x: streetX(pt.sx),
         y: 0,
         z: streetZ(pt.sz),
-        radius: usesBufferRadius ? BUFFER_CORNER_RADIUS : STREETCAR_CORNER_RADIUS,
+        radius: STREETCAR_CORNER_RADIUS,
         rampElev: 'none',
       });
     }
 
     // Drop duplicate vertices or collinear triple points
-    const vertices: WorldVertex[] = [rawVertices[0]];
-    for (let i = 1; i < rawVertices.length - 1; i++) {
-      const a = vertices[vertices.length - 1];
-      const b = rawVertices[i];
-      const c = rawVertices[i + 1];
+    const centerVertices: WorldVertex[] = [rawCenterVertices[0]];
+    for (let i = 1; i < rawCenterVertices.length - 1; i++) {
+      const a = centerVertices[centerVertices.length - 1];
+      const b = rawCenterVertices[i];
+      const c = rawCenterVertices[i + 1];
       if (Math.hypot(b.x - a.x, b.z - a.z) < 0.1) continue;
       const d0x = b.x - a.x;
       const d0z = b.z - a.z;
@@ -591,59 +609,174 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       if (l1 < 0.1) continue;
       const cross = (d0x * d1z - d0z * d1x) / (l0 * l1);
       if (Math.abs(cross) < 1e-4 && b.rampElev === 'none') continue;
-      vertices.push(b);
+      centerVertices.push(b);
     }
-    vertices.push(rawVertices[rawVertices.length - 1]);
+    centerVertices.push(rawCenterVertices[rawCenterVertices.length - 1]);
 
-    // Convert polyline into C1-continuous line + quarter-circle arc segments
-    const segments: StreetcarTrackSegment[] = [];
-    let qCursor = 0;
-    let prevX = vertices[0].x;
-    let prevZ = vertices[0].z;
-    let prevY = vertices[0].y;
-    let quaySegIdx = -1;
+    const rLabel = getRouteLabel(routeIdx);
+    const halfSep = STREETCAR_TRACK_HALF_SEP;
 
-    for (let i = 1; i < vertices.length - 1; i++) {
-      const corner = vertices[i];
-      const next = vertices[i + 1];
-      const dxIn = corner.x - prevX;
-      const dzIn = corner.z - prevZ;
-      const lenIn = Math.hypot(dxIn, dzIn);
-      const txIn = dxIn / lenIn;
-      const tzIn = dzIn / lenIn;
+    const buildDirectionalTrack = (
+      baseVertices: WorldVertex[],
+      trackDir: StreetcarTrackDir
+    ): StreetcarTrackData => {
+      const verts: WorldVertex[] =
+        trackDir === 0
+          ? baseVertices
+          : [...baseVertices].reverse().map((v) => ({
+              ...v,
+              rampElev: v.rampElev === 'up' ? 'down' : v.rampElev === 'down' ? 'up' : 'none',
+            }));
 
-      const dxOut = next.x - corner.x;
-      const dzOut = next.z - corner.z;
-      const lenOut = Math.hypot(dxOut, dzOut);
-      const txOut = dxOut / lenOut;
-      const tzOut = dzOut / lenOut;
+      // Offset every straight by +halfSep to the RIGHT of travel and use concentric corner arcs
+      // so opposing cars around the same corner share the exact arc center with R_in = Rc - halfSep, R_out = Rc + halfSep.
+      const segments: StreetcarTrackSegment[] = [];
+      let qCursor = 0;
 
-      const r = corner.radius;
-      const enterX = corner.x - txIn * r;
-      const enterZ = corner.z - tzIn * r;
-      const exitX = corner.x + txOut * r;
-      const exitZ = corner.z + tzOut * r;
-      const enterY = corner.rampElev === 'down' ? STREETCAR_QUAY_ELEV_Y : 0;
-      const exitY = corner.rampElev === 'up' ? STREETCAR_QUAY_ELEV_Y : 0;
+      const dInitX = verts[1].x - verts[0].x;
+      const dInitZ = verts[1].z - verts[0].z;
+      const lInit = Math.max(1e-4, Math.hypot(dInitX, dInitZ));
+      const tInitX = dInitX / lInit;
+      const tInitZ = dInitZ / lInit;
+      let prevX = verts[0].x - tInitZ * halfSep;
+      let prevZ = verts[0].z + tInitX * halfSep;
+      let prevY = verts[0].y;
+      let quaySegIdx = -1;
 
-      const lineLen = Math.hypot(enterX - prevX, enterZ - prevZ);
-      if (lineLen > 0.05) {
-        if (corner.rampElev === 'down') {
-          quaySegIdx = segments.length;
+      for (let i = 1; i < verts.length - 1; i++) {
+        const prevV = verts[i - 1];
+        const corner = verts[i];
+        const nextV = verts[i + 1];
+
+        const dxIn = corner.x - prevV.x;
+        const dzIn = corner.z - prevV.z;
+        const lenIn = Math.max(1e-4, Math.hypot(dxIn, dzIn));
+        const txIn = dxIn / lenIn;
+        const tzIn = dzIn / lenIn;
+
+        const dxOut = nextV.x - corner.x;
+        const dzOut = nextV.z - corner.z;
+        const lenOut = Math.max(1e-4, Math.hypot(dxOut, dzOut));
+        const txOut = dxOut / lenOut;
+        const tzOut = dzOut / lenOut;
+
+        const rInX = -tzIn;
+        const rInZ = txIn;
+        const rOutX = -tzOut;
+        const rOutZ = txOut;
+
+        // cross > 0 = right turn (inner track), cross < 0 = left turn (outer track)
+        const cross = txIn * tzOut - tzIn * txOut;
+        const rTrack =
+          corner.rampElev === 'none'
+            ? cross > 0
+              ? STREETCAR_INNER_CORNER_RADIUS
+              : STREETCAR_OUTER_CORNER_RADIUS
+            : cross > 0
+              ? Math.max(4.0, corner.radius - halfSep)
+              : corner.radius + halfSep;
+        const cornerOffX = corner.x + (rInX + rOutX) * halfSep;
+        const cornerOffZ = corner.z + (rInZ + rOutZ) * halfSep;
+        const enterX = cornerOffX - txIn * rTrack;
+        const enterZ = cornerOffZ - tzIn * rTrack;
+        const exitX = cornerOffX + txOut * rTrack;
+        const exitZ = cornerOffZ + tzOut * rTrack;
+        const enterY = corner.rampElev === 'down' ? STREETCAR_QUAY_ELEV_Y : 0;
+        const exitY = corner.rampElev === 'up' ? STREETCAR_QUAY_ELEV_Y : 0;
+
+        const lineLen = Math.hypot(enterX - prevX, enterZ - prevZ);
+        if (lineLen > 0.05) {
+          if (corner.rampElev === 'down') {
+            quaySegIdx = segments.length;
+          }
+          segments.push({
+            type: 'line',
+            qStart: qCursor,
+            qEnd: qCursor + lineLen,
+            len: lineLen,
+            x0: prevX,
+            z0: prevZ,
+            x1: enterX,
+            z1: enterZ,
+            y0: prevY,
+            y1: enterY,
+            tx: txIn,
+            tz: tzIn,
+            cx: 0,
+            cz: 0,
+            radius: 0,
+            startAngle: 0,
+            sweepAngle: 0,
+            rampElev: 'none',
+          });
+          qCursor += lineLen;
         }
+
+        const nX = cross > 0 ? -tzIn : tzIn;
+        const nZ = cross > 0 ? txIn : -txIn;
+        const arcCx = enterX + nX * rTrack;
+        const arcCz = enterZ + nZ * rTrack;
+        const startAngle = Math.atan2(enterZ - arcCz, enterX - arcCx);
+        const endAngle = Math.atan2(exitZ - arcCz, exitX - arcCx);
+        let sweep = endAngle - startAngle;
+        while (sweep <= -Math.PI) sweep += Math.PI * 2;
+        while (sweep > Math.PI) sweep -= Math.PI * 2;
+        const arcLen = Math.abs(sweep) * rTrack;
+
+        segments.push({
+          type: 'arc',
+          qStart: qCursor,
+          qEnd: qCursor + arcLen,
+          len: arcLen,
+          x0: enterX,
+          z0: enterZ,
+          x1: exitX,
+          z1: exitZ,
+          y0: enterY,
+          y1: exitY,
+          tx: txIn,
+          tz: tzIn,
+          cx: arcCx,
+          cz: arcCz,
+          radius: rTrack,
+          startAngle,
+          sweepAngle: sweep,
+          rampElev: corner.rampElev,
+        });
+        qCursor += arcLen;
+        prevX = exitX;
+        prevZ = exitZ;
+        prevY = exitY;
+      }
+
+      // Final straight segment north to anchor
+      const lastPrevV = verts[verts.length - 2];
+      const lastV = verts[verts.length - 1];
+      const fDxC = lastV.x - lastPrevV.x;
+      const fDzC = lastV.z - lastPrevV.z;
+      const fLenC = Math.max(1e-4, Math.hypot(fDxC, fDzC));
+      const tLastX = fDxC / fLenC;
+      const tLastZ = fDzC / fLenC;
+      const endX = lastV.x - tLastZ * halfSep;
+      const endZ = lastV.z + tLastX * halfSep;
+
+      const finalDx = endX - prevX;
+      const finalDz = endZ - prevZ;
+      const finalLen = Math.hypot(finalDx, finalDz);
+      if (finalLen > 0.05) {
         segments.push({
           type: 'line',
           qStart: qCursor,
-          qEnd: qCursor + lineLen,
-          len: lineLen,
+          qEnd: qCursor + finalLen,
+          len: finalLen,
           x0: prevX,
           z0: prevZ,
-          x1: enterX,
-          z1: enterZ,
+          x1: endX,
+          z1: endZ,
           y0: prevY,
-          y1: enterY,
-          tx: txIn,
-          tz: tzIn,
+          y1: 0,
+          tx: finalDx / finalLen,
+          tz: finalDz / finalLen,
           cx: 0,
           cz: 0,
           radius: 0,
@@ -651,346 +784,312 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           sweepAngle: 0,
           rampElev: 'none',
         });
-        qCursor += lineLen;
+        qCursor += finalLen;
       }
 
-      // Circle center is offset from tangent entry point along inward turn normal
-      const cross = txIn * tzOut - tzIn * txOut; // +1 = turning left in (x,-z)? Actually atan2 angle: let's compute center directly!
-      const nX = cross > 0 ? -tzIn : tzIn;
-      const nZ = cross > 0 ? txIn : -txIn;
-      const arcCx = enterX + nX * r;
-      const arcCz = enterZ + nZ * r;
-      const startAngle = Math.atan2(enterZ - arcCz, enterX - arcCx);
-      const endAngle = Math.atan2(exitZ - arcCz, exitX - arcCx);
-      let sweep = endAngle - startAngle;
-      while (sweep <= -Math.PI) sweep += Math.PI * 2;
-      while (sweep > Math.PI) sweep -= Math.PI * 2;
-      const arcLen = Math.abs(sweep) * r;
-
-      segments.push({
-        type: 'arc',
-        qStart: qCursor,
-        qEnd: qCursor + arcLen,
-        len: arcLen,
-        x0: enterX,
-        z0: enterZ,
-        x1: exitX,
-        z1: exitZ,
-        y0: enterY,
-        y1: exitY,
-        tx: txIn,
-        tz: tzIn,
-        cx: arcCx,
-        cz: arcCz,
-        radius: r,
-        startAngle,
-        sweepAngle: sweep,
-        rampElev: corner.rampElev,
-      });
-      qCursor += arcLen;
-      prevX = exitX;
-      prevZ = exitZ;
-      prevY = exitY;
-    }
-
-    // Final straight segment north to anchor
-    const lastV = vertices[vertices.length - 1];
-    const finalDx = lastV.x - prevX;
-    const finalDz = lastV.z - prevZ;
-    const finalLen = Math.hypot(finalDx, finalDz);
-    if (finalLen > 0.05) {
-      segments.push({
-        type: 'line',
-        qStart: qCursor,
-        qEnd: qCursor + finalLen,
-        len: finalLen,
-        x0: prevX,
-        z0: prevZ,
-        x1: lastV.x,
-        z1: lastV.z,
-        y0: prevY,
-        y1: 0,
-        tx: finalDx / finalLen,
-        tz: finalDz / finalLen,
-        cx: 0,
-        cz: 0,
-        radius: 0,
-        startAngle: 0,
-        sweepAngle: 0,
-        rampElev: 'none',
-      });
-      qCursor += finalLen;
-    }
-
-    // Shift q origin so q = 0 sits at exact midpoint of waterfront quay straight
-    const qOrigin =
-      quaySegIdx >= 0
-        ? (segments[quaySegIdx].qStart + segments[quaySegIdx].qEnd) * 0.5
-        : qCursor * 0.5;
-    for (let i = 0; i < segments.length; i++) {
-      segments[i].qStart -= qOrigin;
-      segments[i].qEnd -= qOrigin;
-    }
-
-    const evalLocalTrack = (
-      q: number,
-      out: StreetcarTrackPoint = {
-        x: 0,
-        y: 0,
-        z: 0,
-        tx: 0,
-        tz: 0,
-        curvature: 0,
-        segmentIdx: 0,
+      // Shift q origin so q = 0 sits at exact midpoint of waterfront quay straight
+      const qOrigin =
+        quaySegIdx >= 0
+          ? (segments[quaySegIdx].qStart + segments[quaySegIdx].qEnd) * 0.5
+          : qCursor * 0.5;
+      for (let i = 0; i < segments.length; i++) {
+        segments[i].qStart -= qOrigin;
+        segments[i].qEnd -= qOrigin;
       }
-    ): StreetcarTrackPoint => {
-      let lo = 0;
-      let hi = segments.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (q > segments[mid].qEnd) lo = mid + 1;
-        else hi = mid;
-      }
-      const seg = segments[lo];
-      const u = THREE.MathUtils.clamp((q - seg.qStart) / seg.len, 0, 1);
-      if (seg.type === 'line') {
-        out.x = THREE.MathUtils.lerp(seg.x0, seg.x1, u);
-        out.y = THREE.MathUtils.lerp(seg.y0, seg.y1, u);
-        out.z = THREE.MathUtils.lerp(seg.z0, seg.z1, u);
-        out.tx = seg.tx;
-        out.tz = seg.tz;
-        out.curvature = 0;
-      } else {
-        const ang = seg.startAngle + seg.sweepAngle * u;
-        const cosA = Math.cos(ang);
-        const sinA = Math.sin(ang);
-        out.x = seg.cx + seg.radius * cosA;
-        out.z = seg.cz + seg.radius * sinA;
-        const dirSgn = seg.sweepAngle >= 0 ? 1 : -1;
-        out.tx = -sinA * dirSgn;
-        out.tz = cosA * dirSgn;
-        const sm = u * u * (3 - 2 * u);
-        out.y =
-          seg.rampElev === 'up'
-            ? STREETCAR_QUAY_ELEV_Y * sm
-            : seg.rampElev === 'down'
-              ? STREETCAR_QUAY_ELEV_Y * (1 - sm)
-              : THREE.MathUtils.lerp(seg.y0, seg.y1, u);
-        out.curvature = -dirSgn / seg.radius;
-      }
-      out.segmentIdx = lo;
-      return out;
-    };
 
-    // Place stops every 2 blocks along both Southbound (q < 0) and Northbound (q > 0) legs, plus q = 0 at Waterfront Quay
-    const rLabel = getRouteLabel(routeIdx);
-    const makeStopCandidate = (
-      qVal: number,
-      label: string,
-      dirName: string,
-      isWaterfront: boolean
-    ): StreetcarStop => {
-      const pt = evalLocalTrack(qVal);
-      // Right-hand side = Forward x Up = (-tz, 0, tx)
-      const rx = -pt.tz;
-      const rz = pt.tx;
-      const curbOff = isWaterfront ? 3.2 : 6.35;
-      const signFwdOff = 5.75; // Aligned near front boarding door
-      const sxNear = Math.round(pt.x / GRID_STEP + 0.5);
-      const signX =
-        !isWaterfront && Math.abs(pt.tz) > 0.5
-          ? streetX(sxNear) + rx * curbOff
-          : pt.x + pt.tx * signFwdOff + rx * curbOff;
-      return {
-        index: 0,
-        q: qVal,
-        x: pt.x,
-        y: pt.y,
-        z: pt.z,
-        tx: pt.tx,
-        tz: pt.tz,
-        signX,
-        signY: isWaterfront ? STREETCAR_QUAY_ELEV_Y : 0.14,
-        signZ: pt.z + pt.tz * signFwdOff + rz * curbOff,
-        label,
-        routeLabel: rLabel,
-        directionName: dirName,
-        isWaterfront,
-        arriveT: 0,
-        departT: 0,
-      };
-    };
-
-    const pickStopNearZ = (isSouthLeg: boolean, targetBz: number, minGapQ: number): number | null => {
-      const targetZ = targetBz * GRID_STEP;
-      let bestQ: number | null = null;
-      let bestScore = Infinity;
-      const segStart = isSouthLeg ? 0 : quaySegIdx + 1;
-      const segEnd = isSouthLeg ? quaySegIdx : segments.length;
-
-      for (let i = segStart; i < segEnd; i++) {
-        const seg = segments[i];
-        if (seg.type !== 'line' || seg.len < 16.0) continue;
-        // Skip curves & keep >= 8m margin from tangent ends
-        const qMin = seg.qStart + 8.0;
-        const qMax = seg.qEnd - 8.0;
-        if (qMax <= qMin) continue;
-
-        let candQ: number;
-        if (Math.abs(seg.tz) > 0.5) {
-          // N-S segment: solve z(q) === targetZ
-          const tRaw = (targetZ - seg.z0) / (seg.z1 - seg.z0);
-          candQ = THREE.MathUtils.clamp(seg.qStart + tRaw * seg.len, qMin, qMax);
+      const evalLocalTrack = (
+        q: number,
+        out: StreetcarTrackPoint = {
+          x: 0,
+          y: 0,
+          z: 0,
+          tx: 0,
+          tz: 0,
+          curvature: 0,
+          segmentIdx: 0,
+        }
+      ): StreetcarTrackPoint => {
+        let lo = 0;
+        let hi = segments.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (q > segments[mid].qEnd) lo = mid + 1;
+          else hi = mid;
+        }
+        const seg = segments[lo];
+        const u = THREE.MathUtils.clamp((q - seg.qStart) / seg.len, 0, 1);
+        if (seg.type === 'line') {
+          out.x = THREE.MathUtils.lerp(seg.x0, seg.x1, u);
+          out.y = THREE.MathUtils.lerp(seg.y0, seg.y1, u);
+          out.z = THREE.MathUtils.lerp(seg.z0, seg.z1, u);
+          out.tx = seg.tx;
+          out.tz = seg.tz;
+          out.curvature = 0;
         } else {
-          // E-W detour segment on this row: only consider if within 1 block of targetZ
-          candQ = (qMin + qMax) * 0.5;
+          const ang = seg.startAngle + seg.sweepAngle * u;
+          const cosA = Math.cos(ang);
+          const sinA = Math.sin(ang);
+          out.x = seg.cx + seg.radius * cosA;
+          out.z = seg.cz + seg.radius * sinA;
+          const dirSgn = seg.sweepAngle >= 0 ? 1 : -1;
+          out.tx = -sinA * dirSgn;
+          out.tz = cosA * dirSgn;
+          out.y =
+            seg.rampElev === 'up'
+              ? STREETCAR_QUAY_ELEV_Y * THREE.MathUtils.smoothstep(u, 0.0, 0.45)
+              : seg.rampElev === 'down'
+                ? STREETCAR_QUAY_ELEV_Y * (1 - THREE.MathUtils.smoothstep(u, 0.55, 1.0))
+                : THREE.MathUtils.lerp(seg.y0, seg.y1, u);
+          out.curvature = -dirSgn / seg.radius;
         }
-        const pt = evalLocalTrack(candQ);
-        const distZ = Math.abs(pt.z - targetZ);
-        if (distZ > 36) continue;
-        if (minGapQ !== 0 && Math.abs(candQ - minGapQ) < 88.0) continue;
+        out.segmentIdx = lo;
+        return out;
+      };
 
-        const score = distZ + (Math.abs(pt.tz) < 0.5 ? 18.0 : 0.0);
-        if (score < bestScore) {
-          bestScore = score;
-          bestQ = candQ;
+      // Place stops every 2 blocks along both Southbound (q < 0) and Northbound (q > 0) legs, plus q = 0 at Waterfront Quay
+      const makeStopCandidate = (
+        qVal: number,
+        label: string,
+        dirName: string,
+        isWaterfront: boolean,
+        isUnionPlatform = false
+      ): StreetcarStop => {
+        const pt = evalLocalTrack(qVal);
+        // Right-hand side = Forward x Up = (-tz, 0, tx)
+        const rx = -pt.tz;
+        const rz = pt.tx;
+        const curbOff = isWaterfront ? 2.4 : 6.35;
+        const signFwdOff = routeIdx === 0 && isWaterfront && trackDir === 0 ? 3.2 : 5.75;
+        let signX = pt.x + pt.tx * signFwdOff + rx * curbOff;
+        let signZ = pt.z + pt.tz * signFwdOff + rz * curbOff;
+        if (!isWaterfront && Math.abs(pt.tz) > 0.5) {
+          const sxNear = Math.round(pt.x / GRID_STEP + 0.5);
+          signX = streetX(sxNear) + rx * curbOff;
+        } else if (!isWaterfront && Math.abs(pt.tx) > 0.5) {
+          const szNear = Math.round(pt.z / GRID_STEP + 0.5);
+          signZ = streetZ(szNear) + rz * curbOff;
         }
-      }
-      return bestQ;
-    };
+        return {
+          index: 0,
+          trackDir,
+          q: qVal,
+          x: pt.x,
+          y: pt.y,
+          z: pt.z,
+          tx: pt.tx,
+          tz: pt.tz,
+          signX,
+          signY: isWaterfront ? STREETCAR_QUAY_ELEV_Y : 0.14,
+          signZ,
+          label,
+          routeLabel: rLabel,
+          directionName: dirName,
+          isWaterfront,
+          isUnionPlatform,
+          arriveT: 0,
+          departT: 0,
+        };
+      };
 
-    const southStops: StreetcarStop[] = [];
-    for (let bz = 0; bz >= anchorSz + 2; bz -= 2) {
-      const prevQ = southStops.length > 0 ? southStops[southStops.length - 1].q : 0;
-      const qVal = pickStopNearZ(true, bz, prevQ);
-      if (qVal !== null) {
-        const stopName =
-          routeIdx === 0 && bz === 0
-            ? 'Union West · Gate'
+      const pickStopNearZ = (isFirstLeg: boolean, targetBz: number, minGapQ: number): number | null => {
+        const targetZ = targetBz * GRID_STEP;
+        let bestQ: number | null = null;
+        let bestScore = Infinity;
+        const segStart = isFirstLeg ? 0 : quaySegIdx + 1;
+        const segEnd = isFirstLeg ? quaySegIdx : segments.length;
+
+        for (let i = segStart; i < segEnd; i++) {
+          const seg = segments[i];
+          if (seg.type !== 'line' || seg.len < 16.0) continue;
+          const qMin = seg.qStart + 8.0;
+          const qMax = seg.qEnd - 8.0;
+          if (qMax <= qMin) continue;
+
+          let candQ: number;
+          if (Math.abs(seg.tz) > 0.5) {
+            const tRaw = (targetZ - seg.z0) / (seg.z1 - seg.z0);
+            candQ = THREE.MathUtils.clamp(seg.qStart + tRaw * seg.len, qMin, qMax);
+          } else {
+            candQ = (qMin + qMax) * 0.5;
+          }
+          const pt = evalLocalTrack(candQ);
+          const distZ = Math.abs(pt.z - targetZ);
+          if (distZ > 36) continue;
+          if (minGapQ !== 0 && Math.abs(candQ - minGapQ) < 88.0) continue;
+
+          const score = distZ + (Math.abs(pt.tz) < 0.5 ? 18.0 : 0.0);
+          if (score < bestScore) {
+            bestScore = score;
+            bestQ = candQ;
+          }
+        }
+        return bestQ;
+      };
+
+      const firstStops: StreetcarStop[] = [];
+      for (let bz = 0; bz >= anchorSz + 2; bz -= 2) {
+        const prevQ = firstStops.length > 0 ? firstStops[firstStops.length - 1].q : 0;
+        const qVal = pickStopNearZ(true, bz, prevQ);
+        if (qVal !== null) {
+          const isUnion = routeIdx === 0 && bz === 0;
+          const isUnionPlat = isUnion && trackDir === 1;
+          const stopName = isUnion
+            ? trackDir === 0
+              ? 'Union West · Waterfront'
+              : 'Union East Platform · Waterfront'
             : `${Math.abs(bz)} Av · Southbound`;
-        southStops.push(makeStopCandidate(qVal, stopName, 'Southbound', false));
+          firstStops.push(makeStopCandidate(qVal, stopName, 'Southbound', false, isUnionPlat));
+        }
       }
-    }
-    southStops.reverse(); // Ascending q toward q = 0
+      firstStops.reverse(); // Ascending q toward q = 0
 
-    const quayStop = makeStopCandidate(
-      0,
-      routeIdx === 0 ? 'Pier 54 · Waterfront' : 'Harbor Quay',
-      'Waterfront Loop',
-      true
-    );
+      const quayStop = makeStopCandidate(
+        0,
+        routeIdx === 0
+          ? trackDir === 0
+            ? 'Pier 54 · Eastbound'
+            : 'Pier 54 · Westbound'
+          : trackDir === 0
+            ? 'Harbor Quay · Eastbound'
+            : 'Harbor Quay · Westbound',
+        trackDir === 0 ? 'Eastbound Quay' : 'Westbound Quay',
+        true,
+        false
+      );
 
-    const northStops: StreetcarStop[] = [];
-    for (let bz = 0; bz >= anchorSz + 2; bz -= 2) {
-      const prevQ = northStops.length > 0 ? northStops[northStops.length - 1].q : 0;
-      const qVal = pickStopNearZ(false, bz, prevQ);
-      if (qVal !== null) {
-        const stopName =
-          routeIdx === 0 && bz === 0
-            ? 'Union East · Garden'
+      const secondStops: StreetcarStop[] = [];
+      for (let bz = 0; bz >= anchorSz + 2; bz -= 2) {
+        const prevQ = secondStops.length > 0 ? secondStops[secondStops.length - 1].q : 0;
+        const qVal = pickStopNearZ(false, bz, prevQ);
+        if (qVal !== null) {
+          const isUnion = routeIdx === 0 && bz === 0;
+          const isUnionPlat = isUnion && trackDir === 1;
+          const stopName = isUnion
+            ? trackDir === 0
+              ? 'Union East · Uptown'
+              : 'Union West Platform · Uptown'
             : `${Math.abs(bz)} Av · Northbound`;
-        northStops.push(makeStopCandidate(qVal, stopName, 'Northbound', false));
+          secondStops.push(makeStopCandidate(qVal, stopName, 'Northbound', false, isUnionPlat));
+        }
       }
-    }
 
-    const stops: StreetcarStop[] = [...southStops, quayStop, ...northStops];
-    for (let i = 0; i < stops.length; i++) {
-      stops[i].index = i;
-    }
-    const quayStopIdx = southStops.length;
+      const stops: StreetcarStop[] = [...firstStops, quayStop, ...secondStops];
+      for (let i = 0; i < stops.length; i++) {
+        stops[i].index = i;
+      }
+      const quayStopIdx = firstStops.length;
 
-    // Build C1-continuous, strictly monotonic schedule tables anchored at quayStop.departT = 0
-    const legTables: StreetcarLegWarpTable[] = [];
-    const buildLegTable = (fromQ: number, toQ: number): StreetcarLegWarpTable => {
-      const N = 48;
-      const qs = new Float64Array(N + 1);
-      const taus = new Float64Array(N + 1);
-      const speeds = new Float64Array(N + 1);
+      // Build C1-continuous, strictly monotonic schedule tables anchored at quayStop.departT = 0
+      const legTables: StreetcarLegWarpTable[] = [];
+      const buildLegTable = (fromQ: number, toQ: number): StreetcarLegWarpTable => {
+        const N = 48;
+        const qs = new Float64Array(N + 1);
+        const taus = new Float64Array(N + 1);
+        const speeds = new Float64Array(N + 1);
 
-      const speedAt = (q: number): number => {
-        const pt = evalLocalTrack(q);
-        if (Math.abs(pt.curvature) > 1e-4) return STREETCAR_CURVE_SPEED;
-        const seg = segments[pt.segmentIdx];
-        let minCurveDist = 999;
-        if (pt.segmentIdx > 0 && segments[pt.segmentIdx - 1].type === 'arc') {
-          minCurveDist = Math.min(minCurveDist, q - seg.qStart);
+        const speedAt = (q: number): number => {
+          const pt = evalLocalTrack(q);
+          if (Math.abs(pt.curvature) > 1e-4) return STREETCAR_CURVE_SPEED;
+          const seg = segments[pt.segmentIdx];
+          let minCurveDist = 999;
+          if (pt.segmentIdx > 0 && segments[pt.segmentIdx - 1].type === 'arc') {
+            minCurveDist = Math.min(minCurveDist, q - seg.qStart);
+          }
+          if (pt.segmentIdx + 1 < segments.length && segments[pt.segmentIdx + 1].type === 'arc') {
+            minCurveDist = Math.min(minCurveDist, seg.qEnd - q);
+          }
+          if (minCurveDist < 6.0) {
+            const t = THREE.MathUtils.clamp(minCurveDist / 6.0, 0, 1);
+            return THREE.MathUtils.lerp(STREETCAR_CURVE_SPEED, STREETCAR_CRUISE_SPEED, t * t * (3 - 2 * t));
+          }
+          return STREETCAR_CRUISE_SPEED;
+        };
+
+        const rawTimes = new Float64Array(N + 1);
+        qs[0] = fromQ;
+        speeds[0] = speedAt(fromQ);
+        rawTimes[0] = 0;
+        const stepQ = (toQ - fromQ) / N;
+        for (let i = 1; i <= N; i++) {
+          const q = fromQ + stepQ * i;
+          qs[i] = q;
+          speeds[i] = speedAt(q);
+          const vAvg = (speeds[i - 1] + speeds[i]) * 0.5;
+          rawTimes[i] = rawTimes[i - 1] + stepQ / vAvg;
         }
-        if (pt.segmentIdx + 1 < segments.length && segments[pt.segmentIdx + 1].type === 'arc') {
-          minCurveDist = Math.min(minCurveDist, seg.qEnd - q);
+        const totalRaw = rawTimes[N];
+        const runDur = Math.max(4.0, totalRaw * 1.24);
+        taus[0] = 0;
+        for (let i = 1; i <= N; i++) {
+          taus[i] = rawTimes[i] / totalRaw;
         }
-        if (minCurveDist < 6.0) {
-          const t = THREE.MathUtils.clamp(minCurveDist / 6.0, 0, 1);
-          return THREE.MathUtils.lerp(STREETCAR_CURVE_SPEED, STREETCAR_CRUISE_SPEED, t * t * (3 - 2 * t));
-        }
-        return STREETCAR_CRUISE_SPEED;
+        return {
+          fromQ,
+          toQ,
+          departT: 0,
+          arriveT: 0,
+          runDur,
+          qs,
+          taus,
+          speeds,
+        };
       };
 
-      const rawTimes = new Float64Array(N + 1);
-      qs[0] = fromQ;
-      speeds[0] = speedAt(fromQ);
-      rawTimes[0] = 0;
-      const stepQ = (toQ - fromQ) / N;
-      for (let i = 1; i <= N; i++) {
-        const q = fromQ + stepQ * i;
-        qs[i] = q;
-        speeds[i] = speedAt(q);
-        const vAvg = (speeds[i - 1] + speeds[i]) * 0.5;
-        rawTimes[i] = rawTimes[i - 1] + stepQ / vAvg;
+      for (let i = 0; i < stops.length - 1; i++) {
+        legTables.push(buildLegTable(stops[i].q, stops[i + 1].q));
       }
-      const totalRaw = rawTimes[N];
-      const runDur = Math.max(4.0, totalRaw * 1.24);
-      taus[0] = 0;
-      for (let i = 1; i <= N; i++) {
-        taus[i] = rawTimes[i] / totalRaw;
+
+      stops[quayStopIdx].departT = 0;
+      stops[quayStopIdx].arriveT = -STREETCAR_DWELL_DUR;
+      for (let i = quayStopIdx; i < stops.length - 1; i++) {
+        const leg = legTables[i];
+        leg.departT = stops[i].departT;
+        leg.arriveT = leg.departT + leg.runDur;
+        stops[i + 1].arriveT = leg.arriveT;
+        stops[i + 1].departT = leg.arriveT + STREETCAR_DWELL_DUR;
       }
+      for (let i = quayStopIdx - 1; i >= 0; i--) {
+        const leg = legTables[i];
+        leg.arriveT = stops[i + 1].arriveT;
+        leg.departT = leg.arriveT - leg.runDur;
+        stops[i].departT = leg.departT;
+        stops[i].arriveT = leg.departT - STREETCAR_DWELL_DUR;
+      }
+
       return {
-        fromQ,
-        toQ,
-        departT: 0,
-        arriveT: 0,
-        runDur,
-        qs,
-        taus,
-        speeds,
+        routeIdx,
+        trackDir,
+        label: rLabel,
+        minQ: segments[0].qStart,
+        maxQ: segments[segments.length - 1].qEnd,
+        segments,
+        stops,
+        legTables,
+        phaseOffset:
+          (trackDir === 0 ? 11.0 : 29.5) + Math.abs(routeIdx) * 14.3,
       };
     };
 
-    for (let i = 0; i < stops.length - 1; i++) {
-      legTables.push(buildLegTable(stops[i].q, stops[i + 1].q));
-    }
-
-    stops[quayStopIdx].departT = 0;
-    stops[quayStopIdx].arriveT = -STREETCAR_DWELL_DUR;
-    for (let i = quayStopIdx; i < stops.length - 1; i++) {
-      const leg = legTables[i];
-      leg.departT = stops[i].departT;
-      leg.arriveT = leg.departT + leg.runDur;
-      stops[i + 1].arriveT = leg.arriveT;
-      stops[i + 1].departT = leg.arriveT + STREETCAR_DWELL_DUR;
-    }
-    for (let i = quayStopIdx - 1; i >= 0; i--) {
-      const leg = legTables[i];
-      leg.arriveT = stops[i + 1].arriveT;
-      leg.departT = leg.arriveT - leg.runDur;
-      stops[i].departT = leg.departT;
-      stops[i].arriveT = leg.departT - STREETCAR_DWELL_DUR;
-    }
+    const track0 = buildDirectionalTrack(centerVertices, 0);
+    const track1 = buildDirectionalTrack(centerVertices, 1);
 
     let minWorldX = Infinity;
     let maxWorldX = -Infinity;
     let minWorldZ = Infinity;
     let maxWorldZ = -Infinity;
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
-      minWorldX = Math.min(minWorldX, seg.x0, seg.x1);
-      maxWorldX = Math.max(maxWorldX, seg.x0, seg.x1);
-      minWorldZ = Math.min(minWorldZ, seg.z0, seg.z1);
-      maxWorldZ = Math.max(maxWorldZ, seg.z0, seg.z1);
-      if (seg.type === 'arc') {
-        minWorldX = Math.min(minWorldX, seg.cx - seg.radius);
-        maxWorldX = Math.max(maxWorldX, seg.cx + seg.radius);
-        minWorldZ = Math.min(minWorldZ, seg.cz - seg.radius);
-        maxWorldZ = Math.max(maxWorldZ, seg.cz + seg.radius);
+    for (const track of [track0, track1]) {
+      for (let i = 0; i < track.segments.length; i++) {
+        const seg = track.segments[i];
+        minWorldX = Math.min(minWorldX, seg.x0, seg.x1);
+        maxWorldX = Math.max(maxWorldX, seg.x0, seg.x1);
+        minWorldZ = Math.min(minWorldZ, seg.z0, seg.z1);
+        maxWorldZ = Math.max(maxWorldZ, seg.z0, seg.z1);
+        if (seg.type === 'arc') {
+          minWorldX = Math.min(minWorldX, seg.cx - seg.radius);
+          maxWorldX = Math.max(maxWorldX, seg.cx + seg.radius);
+          minWorldZ = Math.min(minWorldZ, seg.cz - seg.radius);
+          maxWorldZ = Math.max(maxWorldZ, seg.cz + seg.radius);
+        }
       }
     }
 
@@ -1000,16 +1099,17 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       southHomeSx,
       northHomeSx,
       minSz: anchorSz,
-      minQ: segments[0].qStart,
-      maxQ: segments[segments.length - 1].qEnd,
-      segments,
-      stops,
-      legTables,
+      tracks: [track0, track1],
+      minQ: track0.minQ,
+      maxQ: track0.maxQ,
+      segments: track0.segments,
+      stops: track0.stops,
+      legTables: track0.legTables,
+      phaseOffset: track0.phaseOffset,
       minWorldX,
       maxWorldX,
       minWorldZ,
       maxWorldZ,
-      phaseOffset: 11.0 + Math.abs(routeIdx) * 14.3,
     };
   }
 
@@ -1043,7 +1143,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
   }
 
   function evalTrackPoint(
-    route: StreetcarRouteData,
+    track: StreetcarTrackData | StreetcarRouteData,
     q: number,
     out: StreetcarTrackPoint = {
       x: 0,
@@ -1055,7 +1155,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       segmentIdx: 0,
     }
   ): StreetcarTrackPoint {
-    const segs = route.segments;
+    const segs = track.segments;
     let lo = 0;
     let hi = segs.length - 1;
     while (lo < hi) {
@@ -1081,12 +1181,11 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       const dirSgn = seg.sweepAngle >= 0 ? 1 : -1;
       out.tx = -sinA * dirSgn;
       out.tz = cosA * dirSgn;
-      const sm = u * u * (3 - 2 * u);
       out.y =
         seg.rampElev === 'up'
-          ? STREETCAR_QUAY_ELEV_Y * sm
+          ? STREETCAR_QUAY_ELEV_Y * THREE.MathUtils.smoothstep(u, 0.0, 0.45)
           : seg.rampElev === 'down'
-            ? STREETCAR_QUAY_ELEV_Y * (1 - sm)
+            ? STREETCAR_QUAY_ELEV_Y * (1 - THREE.MathUtils.smoothstep(u, 0.55, 1.0))
             : THREE.MathUtils.lerp(seg.y0, seg.y1, u);
       out.curvature = -dirSgn / seg.radius;
     }
@@ -1192,10 +1291,12 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
 
   function evalStreetcarById(
     route: StreetcarRouteData,
+    trackDir: StreetcarTrackDir,
     carId: number,
     elapsed: number,
     out: StreetcarEvalState = {
       routeIdx: 0,
+      trackDir: 0,
       carId: 0,
       q: 0,
       centerX: 0,
@@ -1225,11 +1326,12 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       frontBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
     }
   ): StreetcarEvalState | null {
-    const stops = route.stops;
-    const legs = route.legTables;
+    const track = route.tracks[trackDir];
+    const stops = track.stops;
+    const legs = track.legTables;
     if (stops.length < 2) return null;
 
-    const tCar = elapsed + route.phaseOffset - carId * STREETCAR_HEADWAY;
+    const tCar = elapsed + track.phaseOffset - carId * STREETCAR_HEADWAY;
     const tFirst = stops[0].arriveT;
     const tLast = stops[stops.length - 1].departT;
     if (tCar < tFirst || tCar > tLast) return null;
@@ -1242,7 +1344,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     let shudderY = 0;
     let shudderPitchRad = 0;
     let shudderRollRad = 0;
-    const phaseSeed = carId * 2.13 + route.routeIdx * 1.37;
+    const phaseSeed = carId * 2.13 + route.routeIdx * 1.37 + trackDir * 3.17;
 
     // Check stop dwell windows via binary search
     let lo = 0;
@@ -1300,12 +1402,12 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       }
     }
 
-    if (q - STREETCAR_BOGIE_HALF_BASE < route.minQ || q + STREETCAR_BOGIE_HALF_BASE > route.maxQ) {
+    if (q - STREETCAR_BOGIE_HALF_BASE < track.minQ || q + STREETCAR_BOGIE_HALF_BASE > track.maxQ) {
       return null;
     }
 
-    evalTrackPoint(route, q - STREETCAR_BOGIE_HALF_BASE, out.rearBogie);
-    evalTrackPoint(route, q + STREETCAR_BOGIE_HALF_BASE, out.frontBogie);
+    evalTrackPoint(track, q - STREETCAR_BOGIE_HALF_BASE, out.rearBogie);
+    evalTrackPoint(track, q + STREETCAR_BOGIE_HALF_BASE, out.frontBogie);
 
     const cx = (out.rearBogie.x + out.frontBogie.x) * 0.5;
     const cy = (out.rearBogie.y + out.frontBogie.y) * 0.5;
@@ -1339,9 +1441,9 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     _turretWorld.y += centerY;
     _turretWorld.z += centerZ;
 
-    let loQ = Math.max(route.minQ, q - 12.5);
-    let hiQ = Math.max(route.minQ, q - STREETCAR_BOGIE_HALF_BASE);
-    evalTrackPoint(route, loQ, _wireSearchPt);
+    let loQ = Math.max(track.minQ, q - 12.5);
+    let hiQ = Math.max(track.minQ, q - STREETCAR_BOGIE_HALF_BASE);
+    evalTrackPoint(track, loQ, _wireSearchPt);
     const distLoSq =
       (_wireSearchPt.x - _turretWorld.x) ** 2 +
       (_wireSearchPt.y + STREETCAR_WIRE_HEIGHT - _turretWorld.y) ** 2 +
@@ -1353,7 +1455,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     if (distLoSq >= POLE_LEN_SQ && hiQ > loQ) {
       for (let iter = 0; iter < 12; iter++) {
         const midQ = (loQ + hiQ) * 0.5;
-        evalTrackPoint(route, midQ, _wireSearchPt);
+        evalTrackPoint(track, midQ, _wireSearchPt);
         const dSq =
           (_wireSearchPt.x - _turretWorld.x) ** 2 +
           (_wireSearchPt.y + STREETCAR_WIRE_HEIGHT - _turretWorld.y) ** 2 +
@@ -1365,7 +1467,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         }
       }
       poleWireQ = (loQ + hiQ) * 0.5;
-      evalTrackPoint(route, poleWireQ, _wireSearchPt);
+      evalTrackPoint(track, poleWireQ, _wireSearchPt);
       _poleLocal
         .set(
           _wireSearchPt.x - _turretWorld.x,
@@ -1383,6 +1485,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     }
 
     out.routeIdx = route.routeIdx;
+    out.trackDir = trackDir;
     out.carId = carId;
     out.q = q;
     out.centerX = centerX;
@@ -1416,18 +1519,20 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           ? 'WATERFRONT · PIER 54'
           : 'HARBOR QUAY'
         : route.routeIdx === 0
-          ? 'UNION EAST · UPTOWN'
+          ? trackDir === 0
+            ? 'UNION EAST · UPTOWN'
+            : 'UNION WEST · UPTOWN'
           : `${route.label} · UPTOWN`;
     return out;
   }
 
   function getFirstCarIdAtTime(
-    route: StreetcarRouteData,
+    track: StreetcarTrackData | StreetcarRouteData,
     elapsed: number,
     qTarget: number
   ): number {
     // Binary search stop schedule for time tQ when a car reaches qTarget, then invert tCar
-    const stops = route.stops;
+    const stops = track.stops;
     let tQ = 0;
     if (qTarget <= stops[0].q) tQ = stops[0].arriveT;
     else if (qTarget >= stops[stops.length - 1].q) tQ = stops[stops.length - 1].departT;
@@ -1440,7 +1545,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         }
       }
     }
-    return Math.round((elapsed + route.phaseOffset - tQ) / STREETCAR_HEADWAY);
+    return Math.round((elapsed + track.phaseOffset - tQ) / STREETCAR_HEADWAY);
   }
 
   function isPointNearTrack(wx: number, wz: number, pad = 2.6): boolean {
@@ -1448,30 +1553,33 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const bz = Math.round(wz / GRID_STEP);
     const nearRoutes = getRoutesNearBlock(bx, bz);
     for (let r = 0; r < nearRoutes.length; r++) {
-      const segs = nearRoutes[r].segments;
-      for (let i = 0; i < segs.length; i++) {
-        const s = segs[i];
-        if (s.type === 'line') {
-          const dx = s.x1 - s.x0;
-          const dz = s.z1 - s.z0;
-          const lSq = dx * dx + dz * dz;
-          const t = lSq > 1e-6 ? THREE.MathUtils.clamp(((wx - s.x0) * dx + (wz - s.z0) * dz) / lSq, 0, 1) : 0;
-          const px = s.x0 + t * dx;
-          const pz = s.z0 + t * dz;
-          if (Math.hypot(wx - px, wz - pz) <= pad) return true;
-        } else {
-          const d = Math.abs(Math.hypot(wx - s.cx, wz - s.cz) - s.radius);
-          if (d <= pad) {
-            const ang = Math.atan2(wz - s.cz, wx - s.cx);
-            let rel = ang - s.startAngle;
-            if (s.sweepAngle >= 0) {
-              while (rel < -0.15) rel += Math.PI * 2;
-              while (rel > Math.PI * 2 - 0.15) rel -= Math.PI * 2;
-              if (rel >= -0.15 && rel <= s.sweepAngle + 0.15) return true;
-            } else {
-              while (rel > 0.15) rel -= Math.PI * 2;
-              while (rel < -Math.PI * 2 + 0.15) rel += Math.PI * 2;
-              if (rel <= 0.15 && rel >= s.sweepAngle - 0.15) return true;
+      const tracks = nearRoutes[r].tracks;
+      for (let tIdx = 0; tIdx < tracks.length; tIdx++) {
+        const segs = tracks[tIdx].segments;
+        for (let i = 0; i < segs.length; i++) {
+          const s = segs[i];
+          if (s.type === 'line') {
+            const dx = s.x1 - s.x0;
+            const dz = s.z1 - s.z0;
+            const lSq = dx * dx + dz * dz;
+            const t = lSq > 1e-6 ? THREE.MathUtils.clamp(((wx - s.x0) * dx + (wz - s.z0) * dz) / lSq, 0, 1) : 0;
+            const px = s.x0 + t * dx;
+            const pz = s.z0 + t * dz;
+            if (Math.hypot(wx - px, wz - pz) <= pad) return true;
+          } else {
+            const d = Math.abs(Math.hypot(wx - s.cx, wz - s.cz) - s.radius);
+            if (d <= pad) {
+              const ang = Math.atan2(wz - s.cz, wx - s.cx);
+              let rel = ang - s.startAngle;
+              if (s.sweepAngle >= 0) {
+                while (rel < -0.15) rel += Math.PI * 2;
+                while (rel > Math.PI * 2 - 0.15) rel -= Math.PI * 2;
+                if (rel >= -0.15 && rel <= s.sweepAngle + 0.15) return true;
+              } else {
+                while (rel > 0.15) rel -= Math.PI * 2;
+                while (rel < -Math.PI * 2 + 0.15) rel += Math.PI * 2;
+                if (rel <= 0.15 && rel >= s.sweepAngle - 0.15) return true;
+              }
             }
           }
         }
@@ -1507,7 +1615,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const boxes: BoxSpec[] = [];
 
     if (kind === 'union') {
-      boxes.push({ minX: -25.5, maxX: 25.5, minZ: -25.5, maxZ: 25.5, minHeight: 16, skipDoorAxis: 'allSides' });
+      boxes.push({ minX: -26.5, maxX: 26.5, minZ: -26.5, maxZ: 26.5, minHeight: 16, skipDoorAxis: 'allSides' });
     } else if (kind === 'hotel') {
       const rotSteps = getHotelRotSteps(seed, bx, bz);
       const hw = rotSteps % 2 === 0 ? 19.0 : 18.0;
@@ -1548,7 +1656,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     for (const box of boxes) {
       if (box.minHeight < 7.2) continue;
       // Ray-AABB slab intersection in XZ for ray (ox, oz) + t * (dirX, dirZ)
-      let tMin = 6.2;
+      const MIN_RAY_DIST = 3.0;
+      let tMin = MIN_RAY_DIST;
       let tMax = 21.5;
       let hitNx = 0;
       let hitNz = 0;
@@ -1585,10 +1694,10 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         continue;
       }
 
-      if (tMin > tMax || tMin < 6.2 || tMin > 21.5 || (hitNx === 0 && hitNz === 0)) continue;
+      if (tMin > tMax || tMin < MIN_RAY_DIST || tMin > 21.5 || (hitNx === 0 && hitNz === 0)) continue;
       const hx = ox + dirX * tMin;
       const hz = oz + dirZ * tMin;
-      if (box.skipDoorAxis === 'allSides' && (Math.abs(hx) < 8.5 || Math.abs(hz) < 8.5)) {
+      if (box.skipDoorAxis === 'allSides' && (Math.abs(hx) < 7.2 || Math.abs(hz) < 7.2)) {
         continue;
       }
       // Keep well inside facade edge and clear of corner pilasters

@@ -16,9 +16,10 @@ import {
 import {
   STREETCAR_POLE_WIRE_Y,
   STREETCAR_QUAY_WORLD_Z,
+  STREETCAR_TRACK_HALF_SEP,
   STREETCAR_WIRE_HEIGHT,
   StreetcarNetwork,
-  StreetcarRouteData,
+  StreetcarTrackData,
   StreetcarTrackSegment,
 } from './streetcarNetwork';
 
@@ -161,9 +162,55 @@ export function createStreetcarTrackGenerator(
     };
 
     const placedPolePositions: Array<{ x: number; z: number }> = [];
+    const emittedLineIntervals = new Map<string, Array<[number, number]>>();
+    const emittedArcKeys = new Set<string>();
+    const emittedSpanKeys = new Set<string>();
+    const emittedStopKeys = new Set<string>();
+
+    const claimUncoveredIntervals = (
+      key: string,
+      aRaw: number,
+      bRaw: number
+    ): Array<[number, number]> => {
+      const a = Math.min(aRaw, bRaw);
+      const b = Math.max(aRaw, bRaw);
+      if (b - a < 0.05) return [];
+      const existing = emittedLineIntervals.get(key) ?? [];
+      let uncovered: Array<[number, number]> = [[a, b]];
+      for (let i = 0; i < existing.length; i++) {
+        const [ea, eb] = existing[i];
+        const next: Array<[number, number]> = [];
+        for (let j = 0; j < uncovered.length; j++) {
+          const [ua, ub] = uncovered[j];
+          if (eb <= ua + 0.02 || ea >= ub - 0.02) {
+            next.push([ua, ub]);
+          } else {
+            if (ea - ua > 0.05) next.push([ua, ea]);
+            if (ub - eb > 0.05) next.push([eb, ub]);
+          }
+        }
+        uncovered = next;
+        if (uncovered.length === 0) break;
+      }
+      if (uncovered.length > 0) {
+        existing.push(...uncovered);
+        emittedLineIntervals.set(key, existing);
+      }
+      return uncovered;
+    };
+
+    const isInsideUnionPlatformFootprint = (wx: number, wz: number): boolean =>
+      Math.abs(wx) >= 26.2 && Math.abs(wx) <= 30.6 && Math.abs(wz) <= 16.8;
+
     const addTractionPole = (wx: number, groundY: number, wz: number): [number, number, number] | null => {
       for (const p of placedPolePositions) {
         if (Math.hypot(p.x - wx, p.z - wz) < 3.5) return null;
+      }
+      if (isInsideUnionPlatformFootprint(wx, wz)) {
+        return null;
+      }
+      if (network.isPointNearTrack(wx, wz, 2.35)) {
+        return null;
       }
       if (hasColliderNear(rec.colliders, wx, wz, 0.45, 0.8)) {
         return null;
@@ -243,6 +290,9 @@ export function createStreetcarTrackGenerator(
       const lx = wx - mbx * GRID_STEP;
       const lz = wz - mbz * GRID_STEP;
       if (mbz === 1) {
+        if (mbx === 0 && wx >= 3.5 && wx <= 22.5 && wz >= 98.0) {
+          return false;
+        }
         return (Math.abs(lx) <= 28.7 && lz >= -28.7 && lz <= 34.4) || (lz >= 29.2 && lz <= 34.4);
       }
       return Math.abs(lx) <= 28.7 && Math.abs(lz) <= 28.7;
@@ -256,7 +306,7 @@ export function createStreetcarTrackGenerator(
       dirZ: number,
       tx: number,
       tz: number,
-      isWaterfrontEdge: boolean
+      curbOff: number
     ) => {
       const probeX = wx + dirX * 16.0;
       const probeZ = wz + dirZ * 16.0;
@@ -281,8 +331,7 @@ export function createStreetcarTrackGenerator(
         return;
       }
 
-      // Otherwise erect a fluted cast-iron traction pole on the sidewalk/quay (skipping intersections & lamps)
-      const curbOff = isWaterfrontEdge ? 3.25 : 6.25;
+      // Otherwise erect a fluted cast-iron traction pole on the sidewalk/quay (skipping intersections, lamps & Union platforms)
       const poleGroundY = 0.14;
       const tryOffsets = [0, 2.8, -2.8, 6.2, -6.2, 9.5, -9.5];
       for (const alongShift of tryOffsets) {
@@ -317,84 +366,266 @@ export function createStreetcarTrackGenerator(
       bakeGroup.add(ear);
     };
 
-    const emitSegmentGeometry = (route: StreetcarRouteData, seg: StreetcarTrackSegment) => {
-      const subCount =
-        seg.type === 'arc'
-          ? 12
-          : Math.max(1, Math.ceil(seg.len / 12.0));
-      const dq = (seg.qEnd - seg.qStart) / subCount;
-      const p0 = network.evalTrackPoint(route, seg.qStart);
-
-      const curvePullEars: Array<{ x: number; y: number; z: number; yaw: number }> = [];
-      let arcMidOwned = false;
-      if (seg.type === 'arc') {
-        const midPt = network.evalTrackPoint(route, (seg.qStart + seg.qEnd) * 0.5);
-        arcMidOwned = ownsPoint(midPt.x, midPt.z);
+    const emitStraightRailsAndWire = (
+      x0: number,
+      y0: number,
+      z0: number,
+      x1: number,
+      y1: number,
+      z1: number,
+      nx: number,
+      nz: number
+    ) => {
+      for (const railSide of [-1, 1] as const) {
+        addLocalRailStrip(
+          x0,
+          y0,
+          z0,
+          x1,
+          y1,
+          z1,
+          nx,
+          nz,
+          railSide * 0.695,
+          0.20,
+          0.018,
+          0.005,
+          mats.streetcarRailGroove
+        );
+        addLocalRailStrip(
+          x0,
+          y0,
+          z0,
+          x1,
+          y1,
+          z1,
+          nx,
+          nz,
+          railSide * 0.755,
+          0.075,
+          0.022,
+          0.017,
+          mats.streetcarRailSteel
+        );
       }
 
-      let prevPt = { ...p0 };
+      addLocalCylinderBetween(
+        x0,
+        y0 + STREETCAR_WIRE_HEIGHT,
+        z0,
+        x1,
+        y1 + STREETCAR_WIRE_HEIGHT,
+        z1,
+        0.022,
+        6,
+        mats.streetcarWire
+      );
+    };
+
+    const emitSegmentGeometry = (track: StreetcarTrackData, seg: StreetcarTrackSegment) => {
+      const halfGrid = GRID_STEP * 0.5;
+      const bMinX = cx - halfGrid;
+      const bMaxX = cx + halfGrid;
+      const bMinZ = cz - halfGrid;
+      const bMaxZ = cz + halfGrid;
+
+      if (seg.type === 'line') {
+        const isAxisNS = Math.abs(seg.tz) > 0.99 && Math.abs(seg.y1 - seg.y0) < 1e-3;
+        const isAxisEW = Math.abs(seg.tx) > 0.99 && Math.abs(seg.y1 - seg.y0) < 1e-3;
+        const nx = -seg.tz;
+        const nz = seg.tx;
+
+        if (isAxisNS) {
+          if (seg.x0 >= bMinX && seg.x0 < bMaxX) {
+            const zLo = Math.max(bMinZ, Math.min(seg.z0, seg.z1));
+            const zHi = Math.min(bMaxZ, Math.max(seg.z0, seg.z1));
+            const key = `ns:${Math.round(seg.x0 * 100)}:${Math.round(seg.y0 * 100)}`;
+            const uncovered = claimUncoveredIntervals(key, zLo, zHi);
+            for (const [za, zb] of uncovered) {
+              emitStraightRailsAndWire(seg.x0, seg.y0, za, seg.x0, seg.y0, zb, nx, nz);
+            }
+          }
+        } else if (isAxisEW) {
+          if (seg.z0 >= bMinZ && seg.z0 < bMaxZ) {
+            const xLo = Math.max(bMinX, Math.min(seg.x0, seg.x1));
+            const xHi = Math.min(bMaxX, Math.max(seg.x0, seg.x1));
+            const key = `ew:${Math.round(seg.z0 * 100)}:${Math.round(seg.y0 * 100)}`;
+            const uncovered = claimUncoveredIntervals(key, xLo, xHi);
+            for (const [xa, xb] of uncovered) {
+              emitStraightRailsAndWire(xa, seg.y0, seg.z0, xb, seg.y0, seg.z0, nx, nz);
+            }
+          }
+        } else {
+          const subCount = Math.max(1, Math.ceil(seg.len / 12.0));
+          const dq = (seg.qEnd - seg.qStart) / subCount;
+          let prevPt = { ...network.evalTrackPoint(track, seg.qStart) };
+          for (let s = 1; s <= subCount; s++) {
+            const nextPt = network.evalTrackPoint(track, seg.qStart + dq * s);
+            const midX = (prevPt.x + nextPt.x) * 0.5;
+            const midZ = (prevPt.z + nextPt.z) * 0.5;
+            if (ownsPoint(midX, midZ)) {
+              const avgTx = (prevPt.tx + nextPt.tx) * 0.5;
+              const avgTz = (prevPt.tz + nextPt.tz) * 0.5;
+              const tLen = Math.max(1e-4, Math.hypot(avgTx, avgTz));
+              emitStraightRailsAndWire(
+                prevPt.x,
+                prevPt.y,
+                prevPt.z,
+                nextPt.x,
+                nextPt.y,
+                nextPt.z,
+                -avgTz / tLen,
+                avgTx / tLen
+              );
+            }
+            prevPt = { ...nextPt };
+          }
+        }
+
+        // Emit deterministic dual-track span wires anchored cleanly per owned block side
+        if (seg.len >= 12.0) {
+          const isWaterfrontStraight =
+            Math.abs(seg.z0 - STREETCAR_QUAY_WORLD_Z) < 4.5 && Math.abs(seg.tx) > 0.5;
+          const margin = 6.5;
+          const rx = -seg.tz;
+          const rz = seg.tx;
+
+          if (Math.abs(seg.tz) > 0.5) {
+            const zA = Math.max(bMinZ, Math.min(seg.z0, seg.z1) + margin);
+            const zB = Math.min(bMaxZ, Math.max(seg.z0, seg.z1) - margin);
+            if (zB > zA) {
+              const isUnionCorridor = Math.abs(cz) < 1 && Math.abs(seg.x0) < 42;
+              const offsets = isUnionCorridor ? [-22.0, -8.5, 8.5, 22.0] : [-22.0, 0.0, 22.0];
+              for (const locZ of offsets) {
+                const wz = cz + locZ;
+                if (wz < zA || wz > zB) continue;
+                const wx = seg.x0;
+                const wy = seg.y0;
+                const tSign = seg.tz;
+                const yaw = Math.atan2(-tSign, 0);
+                const curbOff = 3.35;
+
+                // Anchor outward sidewalk / facade on whichever track belongs to this block
+                if (ownsPoint(wx, wz)) {
+                  const ownKey = `out:${Math.round(wx * 2)}:${Math.round(wz * 2)}`;
+                  if (!emittedSpanKeys.has(ownKey)) {
+                    emittedSpanKeys.add(ownKey);
+                    addWireEarClamp(wx, wy, wz, yaw);
+                    anchorSpanDirection(wx, wy, wz, rx, rz, seg.tx, seg.tz, curbOff);
+                  }
+                }
+
+                // Cross-wire spanning between Track 0 and Track 1 (once per track pair)
+                if (track.trackDir === 0) {
+                  const midX = wx - rx * STREETCAR_TRACK_HALF_SEP;
+                  const sp1x = wx - rx * 2 * STREETCAR_TRACK_HALF_SEP;
+                  if (ownsPoint(midX, wz)) {
+                    const crossKey = `cross:${Math.round(midX * 2)}:${Math.round(wz * 2)}`;
+                    if (!emittedSpanKeys.has(crossKey)) {
+                      emittedSpanKeys.add(crossKey);
+                      addLocalCylinderBetween(
+                        wx,
+                        wy + STREETCAR_WIRE_HEIGHT,
+                        wz,
+                        sp1x,
+                        wy + STREETCAR_WIRE_HEIGHT,
+                        wz,
+                        0.015,
+                        5,
+                        mats.streetcarWire
+                      );
+                    }
+                  }
+                }
+              }
+            }
+          } else if (Math.abs(seg.tx) > 0.5) {
+            const xA = Math.max(bMinX, Math.min(seg.x0, seg.x1) + margin);
+            const xB = Math.min(bMaxX, Math.max(seg.x0, seg.x1) - margin);
+            if (xB > xA) {
+              const offsets = isWaterfrontStraight
+                ? [-18.0, 0.0, 18.0]
+                : rec.kind === 'union'
+                  ? [-22.0, -8.5, 8.5, 22.0]
+                  : [-22.0, 0.0, 22.0];
+              for (const locX of offsets) {
+                const wx = cx + locX;
+                if (wx < xA || wx > xB) continue;
+                const wz = seg.z0;
+                const wy = seg.y0;
+                const yaw = Math.atan2(0, seg.tx);
+                const curbOff = isWaterfrontStraight ? 2.65 : 3.35;
+
+                if (ownsPoint(wx, wz)) {
+                  const ownKey = `out:${Math.round(wx * 2)}:${Math.round(wz * 2)}`;
+                  if (!emittedSpanKeys.has(ownKey)) {
+                    emittedSpanKeys.add(ownKey);
+                    addWireEarClamp(wx, wy, wz, yaw);
+                    anchorSpanDirection(wx, wy, wz, rx, rz, seg.tx, seg.tz, curbOff);
+                  }
+                }
+
+                if (track.trackDir === 0) {
+                  const midZ = wz - rz * STREETCAR_TRACK_HALF_SEP;
+                  const sp1z = wz - rz * 2 * STREETCAR_TRACK_HALF_SEP;
+                  if (ownsPoint(wx, midZ)) {
+                    const crossKey = `cross:${Math.round(wx * 2)}:${Math.round(midZ * 2)}`;
+                    if (!emittedSpanKeys.has(crossKey)) {
+                      emittedSpanKeys.add(crossKey);
+                      addLocalCylinderBetween(
+                        wx,
+                        wy + STREETCAR_WIRE_HEIGHT,
+                        wz,
+                        wx,
+                        wy + STREETCAR_WIRE_HEIGHT,
+                        sp1z,
+                        0.015,
+                        5,
+                        mats.streetcarWire
+                      );
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        return;
+      }
+
+      // Curved arc segment (deduplicate shared corners per sub-segment and pull-off fan)
+      const arcKey = `${Math.round(seg.cx * 5)},${Math.round(seg.cz * 5)},${Math.round(seg.radius * 5)}`;
+
+      const midPt = network.evalTrackPoint(track, (seg.qStart + seg.qEnd) * 0.5);
+      const arcMidOwned = ownsPoint(midPt.x, midPt.z);
+
+      const subCount = 12;
+      const dq = (seg.qEnd - seg.qStart) / subCount;
+      let prevPt = { ...network.evalTrackPoint(track, seg.qStart) };
+      const curvePullEars: Array<{ x: number; y: number; z: number; yaw: number }> = [];
+
       for (let s = 1; s <= subCount; s++) {
-        const qNext = seg.qStart + dq * s;
-        const nextPt = network.evalTrackPoint(route, qNext);
+        const nextPt = network.evalTrackPoint(track, seg.qStart + dq * s);
         const midX = (prevPt.x + nextPt.x) * 0.5;
         const midZ = (prevPt.z + nextPt.z) * 0.5;
-
-        if (ownsPoint(midX, midZ)) {
+        const subKey = `${arcKey}:${s}`;
+        if (ownsPoint(midX, midZ) && !emittedArcKeys.has(subKey)) {
+          emittedArcKeys.add(subKey);
           const avgTx = (prevPt.tx + nextPt.tx) * 0.5;
           const avgTz = (prevPt.tz + nextPt.tz) * 0.5;
           const tLen = Math.max(1e-4, Math.hypot(avgTx, avgTz));
-          const nx = -avgTz / tLen;
-          const nz = avgTx / tLen;
-
-          for (const railSide of [-1, 1] as const) {
-            // Recessed flangeway slot (bottom inside ground, top +0.014) + proud bright steel railhead (top +0.028)
-            addLocalRailStrip(
-              prevPt.x,
-              prevPt.y,
-              prevPt.z,
-              nextPt.x,
-              nextPt.y,
-              nextPt.z,
-              nx,
-              nz,
-              railSide * 0.695,
-              0.20,
-              0.018,
-              0.005,
-              mats.streetcarRailGroove
-            );
-            addLocalRailStrip(
-              prevPt.x,
-              prevPt.y,
-              prevPt.z,
-              nextPt.x,
-              nextPt.y,
-              nextPt.z,
-              nx,
-              nz,
-              railSide * 0.755,
-              0.075,
-              0.022,
-              0.017,
-              mats.streetcarRailSteel
-            );
-          }
-
-          // Overhead bronze trolley contact wire at y = trackY + 5.85m
-          addLocalCylinderBetween(
+          emitStraightRailsAndWire(
             prevPt.x,
-            prevPt.y + STREETCAR_WIRE_HEIGHT,
+            prevPt.y,
             prevPt.z,
             nextPt.x,
-            nextPt.y + STREETCAR_WIRE_HEIGHT,
+            nextPt.y,
             nextPt.z,
-            0.022,
-            6,
-            mats.streetcarWire
+            -avgTz / tLen,
+            avgTx / tLen
           );
         }
-
-        if (seg.type === 'arc' && arcMidOwned && (s === 3 || s === 6 || s === 9)) {
+        if (arcMidOwned && (s === 3 || s === 6 || s === 9)) {
           curvePullEars.push({
             x: prevPt.x,
             y: prevPt.y,
@@ -402,50 +633,40 @@ export function createStreetcarTrackGenerator(
             yaw: Math.atan2(-prevPt.tz, prevPt.tx),
           });
         }
-
         prevPt = { ...nextPt };
       }
 
-      // Transverse span wires along straight segments (placed every ~22m, staying clear of curve tangent points)
-      if (seg.type === 'line' && seg.len >= 12.0) {
-        const usableStart = seg.qStart + 6.5;
-        const usableEnd = seg.qEnd - 6.5;
-        if (usableEnd > usableStart) {
-          const spanCount = Math.max(1, Math.round((usableEnd - usableStart) / 22.0) + 1);
-          for (let i = 0; i < spanCount; i++) {
-            const qSpan =
-              spanCount === 1
-                ? (usableStart + usableEnd) * 0.5
-                : THREE.MathUtils.lerp(usableStart, usableEnd, i / (spanCount - 1));
-            const sp = network.evalTrackPoint(route, qSpan);
-            if (!ownsPoint(sp.x, sp.z)) continue;
-
-            const yaw = Math.atan2(-sp.tz, sp.tx);
-            addWireEarClamp(sp.x, sp.y, sp.z, yaw);
-
-            const isWaterfrontStraight = Math.abs(sp.z - STREETCAR_QUAY_WORLD_Z) < 1.5;
-            const rx = -sp.tz;
-            const rz = sp.tx;
-            anchorSpanDirection(sp.x, sp.y, sp.z, rx, rz, sp.tx, sp.tz, isWaterfrontStraight);
-            anchorSpanDirection(sp.x, sp.y, sp.z, -rx, -rz, sp.tx, sp.tz, false);
-          }
-        }
-      }
-
-      // Curve pull-off span fan from outer corner anchor (building rosette or corner pole) to 3 curve ears
-      if (seg.type === 'arc' && arcMidOwned && curvePullEars.length > 0) {
-        const midPt = network.evalTrackPoint(route, (seg.qStart + seg.qEnd) * 0.5);
+      // Curve pull-off span fan from outer corner anchor (building rosette or corner pole outside BOTH tracks) to 3 curve ears
+      const fanKey = `${arcKey}:fan`;
+      if (arcMidOwned && curvePullEars.length > 0 && !emittedArcKeys.has(fanKey)) {
+        emittedArcKeys.add(fanKey);
         const radDirX = (midPt.x - seg.cx) / seg.radius;
         const radDirZ = (midPt.z - seg.cz) / seg.radius;
         const midYaw = Math.atan2(-midPt.tz, midPt.tx);
 
-        const targetBx = Math.round((midPt.x + radDirX * 14.0) / GRID_STEP);
-        const targetBz = Math.round((midPt.z + radDirZ * 14.0) / GRID_STEP);
+        let outerEdgeX: number;
+        let outerEdgeZ: number;
+        let poleBaseRad: number;
+        if (seg.rampElev === 'none') {
+          const extraOut = seg.radius < 9.5 ? 7.6 : 0;
+          outerEdgeX = midPt.x + radDirX * extraOut;
+          outerEdgeZ = midPt.z + radDirZ * extraOut;
+          poleBaseRad = seg.radius + extraOut;
+        } else {
+          const outerTrackRad =
+            seg.radius < 15.0 ? seg.radius + 2 * STREETCAR_TRACK_HALF_SEP : seg.radius;
+          outerEdgeX = seg.cx + radDirX * outerTrackRad;
+          outerEdgeZ = seg.cz + radDirZ * outerTrackRad;
+          poleBaseRad = outerTrackRad;
+        }
+
+        const targetBx = Math.round((outerEdgeX + radDirX * 14.0) / GRID_STEP);
+        const targetBz = Math.round((outerEdgeZ + radDirZ * 14.0) / GRID_STEP);
         const outerWall = network.getBuildingWallAnchor(
           targetBx,
           targetBz,
-          midPt.x,
-          midPt.z,
+          outerEdgeX,
+          outerEdgeZ,
           radDirX,
           radDirZ
         );
@@ -459,11 +680,13 @@ export function createStreetcarTrackGenerator(
             outerWall.z + outerWall.nz * 0.05,
           ];
         } else {
-          // Outer curb corner sits ~4.8m radially outside the R=14m (or R=11m) arc center offset
-          const curbRad = Math.min(seg.radius + 3.2, seg.radius * Math.SQRT2 - 1.2);
-          const ox = seg.cx + radDirX * curbRad;
-          const oz = seg.cz + radDirZ * curbRad;
-          anchorPos = addTractionPole(ox, 0.14, oz);
+          for (const radStep of [3.2, 4.5, 6.0, 7.8, 9.2]) {
+            const ox = seg.cx + radDirX * (poleBaseRad + radStep);
+            const oz = seg.cz + radDirZ * (poleBaseRad + radStep);
+            if (!isPointOnSidewalkOrQuay(ox, oz)) continue;
+            anchorPos = addTractionPole(ox, 0.14, oz);
+            if (anchorPos) break;
+          }
         }
 
         if (anchorPos) {
@@ -485,9 +708,13 @@ export function createStreetcarTrackGenerator(
       }
     };
 
-    const addStopSignpost = (route: StreetcarRouteData, stopIdx: number) => {
-      const st = route.stops[stopIdx];
+    const addStopSignpost = (track: StreetcarTrackData, stopIdx: number) => {
+      const st = track.stops[stopIdx];
+      if (st.isUnionPlatform) return;
       if (!ownsPoint(st.signX, st.signZ)) return;
+      const stopKey = `${Math.round(st.signX * 0.5)},${Math.round(st.signZ * 0.5)}`;
+      if (emittedStopKeys.has(stopKey)) return;
+      emittedStopKeys.add(stopKey);
 
       const lx = st.signX - cx;
       const lz = st.signZ - cz;
@@ -519,17 +746,15 @@ export function createStreetcarTrackGenerator(
       bladeCase.rotation.y = yaw;
 
       // Double-sided 2:1 (0.96m x 0.48m) illuminated STREETCAR STOP enamel sign facing along approaching line
-      const signMat = mats.createStreetcarStopSignMaterial(`${route.label} · ${st.directionName}`);
+      const signMat = mats.createStreetcarStopSignMaterial(`${track.label} · ${st.directionName}`);
       for (const side of [-1, 1] as const) {
         const faceGeo = regTmp(new THREE.PlaneGeometry(0.96, 0.48));
         const face = new THREE.Mesh(faceGeo, signMat);
-        const dirSideX = Math.cos(-yaw) * side; // Wait: blade normal is along car forward (st.tx, st.tz)!
         const normX = st.tx * side;
         const normZ = st.tz * side;
         face.position.set(lx + normX * 0.106, sy + 2.66, lz + normZ * 0.106);
         face.rotation.y = Math.atan2(normX, normZ);
         bakeGroup.add(face);
-        void dirSideX;
       }
 
       const capRing = new THREE.Mesh(
@@ -551,7 +776,7 @@ export function createStreetcarTrackGenerator(
       const curbDist = Math.abs(
         (st.signX - (st.x + st.tx * 5.75)) * rx + (st.signZ - (st.z + st.tz * 5.75)) * rz
       );
-      const stripOff = st.isWaterfront ? 1.85 : Math.max(1.85, curbDist - 0.90);
+      const stripOff = st.isWaterfront ? 1.95 : Math.max(1.95, curbDist - 1.10);
       const stripLen = 8.9;
       const strip = new THREE.Mesh(
         applyBoxWorldUVs(new THREE.BoxGeometry(0.28, 0.016, stripLen), 0.28, 0.016, stripLen, 4),
@@ -590,11 +815,14 @@ export function createStreetcarTrackGenerator(
 
     for (let rIdx = 0; rIdx < routes.length; rIdx++) {
       const route = routes[rIdx];
-      for (let sIdx = 0; sIdx < route.segments.length; sIdx++) {
-        emitSegmentGeometry(route, route.segments[sIdx]);
-      }
-      for (let stIdx = 0; stIdx < route.stops.length; stIdx++) {
-        addStopSignpost(route, stIdx);
+      for (let tIdx = 0; tIdx < route.tracks.length; tIdx++) {
+        const track = route.tracks[tIdx];
+        for (let sIdx = 0; sIdx < track.segments.length; sIdx++) {
+          emitSegmentGeometry(track, track.segments[sIdx]);
+        }
+        for (let stIdx = 0; stIdx < track.stops.length; stIdx++) {
+          addStopSignpost(track, stIdx);
+        }
       }
     }
 

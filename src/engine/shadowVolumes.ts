@@ -1740,7 +1740,9 @@ export class ShadowVolumeSystem {
   private ensureDynamicConeCapacity = (neededFloats: number): Float32Array => {
     if (neededFloats > this.dynamicConeBuffer.length) {
       const nextCap = Math.max(neededFloats, this.dynamicConeBuffer.length * 2);
-      this.dynamicConeBuffer = new Float32Array(nextCap);
+      const next = new Float32Array(nextCap);
+      next.set(this.dynamicConeBuffer);
+      this.dynamicConeBuffer = next;
       const attr = new THREE.BufferAttribute(this.dynamicConeBuffer, 3);
       attr.setUsage(THREE.DynamicDrawUsage);
       this.dynamicConeGeo.setAttribute('position', attr);

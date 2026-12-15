@@ -169,8 +169,10 @@ export function createUnionStationGenerator(
     addAsphaltStrip(-bHalf, bHalf, -sHalf, -bHalf);
     addAsphaltStrip(-bHalf, bHalf, bHalf, sHalf);
 
-    addSidewalkStrip(-bHalf, -wallOut, -bHalf, bHalf);
-    addSidewalkStrip(wallOut, bHalf, -bHalf, bHalf);
+    addSidewalkStrip(-bHalf, -wallOut, -bHalf, -16.0);
+    addSidewalkStrip(-bHalf, -wallOut, 16.0, bHalf);
+    addSidewalkStrip(wallOut, bHalf, -bHalf, -16.0);
+    addSidewalkStrip(wallOut, bHalf, 16.0, bHalf);
     addSidewalkStrip(-wallOut, wallOut, -bHalf, -wallOut);
     addSidewalkStrip(-wallOut, wallOut, wallOut, bHalf);
 
@@ -686,7 +688,7 @@ export function createUnionStationGenerator(
         pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.7, lz, 0xffd188, 17, 22, 1.5, rng() * Math.PI * 2, false);
       }
     }
-    for (const lz of [-11.5, 11.5]) {
+    for (const lz of [-19.2, 19.2]) {
       for (const lx of [-27.6, 27.6]) {
         const lamp = buildStreetlamp(mats);
         lamp.position.set(lx, 0.14, lz);
@@ -701,7 +703,7 @@ export function createUnionStationGenerator(
       [
         { x: -8.2, z: -28.0, y: 0.14, rotY: 2.95, withLetter: true },
         { x: 8.2, z: -28.2, y: 0.14, rotY: 3.35, withLetter: false },
-        { x: -27.8, z: 8.2, y: 0.14, rotY: -1.45, withLetter: rng() > 0.5 },
+        { x: -28.4, z: 9.2, y: 0.28, rotY: 1.45, withLetter: rng() > 0.5 },
       ],
       bx,
       bz,
@@ -721,6 +723,238 @@ export function createUnionStationGenerator(
     const BALCONY_Y = 6.2;
     const floors: HotelFloorSlab[] = [];
     const stairs: HotelStairFlight[] = [];
+
+    // 3b. Beaux-Arts Covered Streetcar Boarding Platforms alongside East & West Union Station Curbside Tracks
+    {
+      const platGroup = new THREE.Group();
+      const platTmpGeos = new Set<THREE.BufferGeometry>();
+      const addPlatPart = (
+        geo: THREE.BufferGeometry,
+        mat: THREE.Material,
+        px: number,
+        py: number,
+        pz: number,
+        sx = 1,
+        sy = 1,
+        sz = 1,
+        ry = 0
+      ) => {
+        platTmpGeos.add(geo);
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(px, py, pz);
+        m.scale.set(sx, sy, sz);
+        if (ry !== 0) m.rotation.y = ry;
+        platGroup.add(m);
+        return m;
+      };
+
+      const platColPlinthGeo = new THREE.BoxGeometry(0.32, 0.40, 0.32);
+      const platColShaftGeo = new THREE.CylinderGeometry(0.085, 0.115, 3.196, 10);
+      const platColCapGeo = new THREE.CylinderGeometry(0.155, 0.105, 0.176, 10);
+      const platOuterFasciaGeo = applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 0.26, 31.0), 0.14, 0.26, 31.0, 12);
+      const platBayInnerFasciaGeo = applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 0.26, 8.44), 0.14, 0.26, 8.44, 10);
+      const platCenterInnerFasciaGeo = applyBoxWorldUVs(new THREE.BoxGeometry(0.14, 0.26, 14.0), 0.14, 0.26, 14.0, 10);
+      const platBaySoffitGeo = applyBoxWorldUVs(new THREE.BoxGeometry(2.84, 0.04, 8.38), 2.84, 0.04, 8.38, 10);
+      const platCenterSoffitGeo = applyBoxWorldUVs(new THREE.BoxGeometry(1.20, 0.04, 13.94), 1.20, 0.04, 13.94, 10);
+      const platBayTieGeo = new THREE.BoxGeometry(2.84, 0.14, 0.12);
+      const platCenterTieGeo = new THREE.BoxGeometry(1.20, 0.14, 0.12);
+      const platBayVaultGeo = new THREE.CylinderGeometry(1.0, 1.0, 8.42, 14, 1, false, -Math.PI * 0.5, Math.PI);
+      platBayVaultGeo.rotateX(-Math.PI * 0.5);
+      const platCenterVaultGeo = new THREE.CylinderGeometry(1.0, 1.0, 13.98, 14, 1, false, -Math.PI * 0.5, Math.PI);
+      platCenterVaultGeo.rotateX(-Math.PI * 0.5);
+      const platRibGeo = new THREE.CylinderGeometry(1.0, 1.0, 0.12, 14, 1, false, -Math.PI * 0.5, Math.PI);
+      platRibGeo.rotateX(-Math.PI * 0.5);
+      const platLampStemGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.38, 6);
+      const platLampCapGeo = new THREE.CylinderGeometry(0.07, 0.15, 0.09, 8);
+      const platLampGlobeGeo = new THREE.SphereGeometry(0.13, 10, 8);
+
+      for (const xSign of [-1, 1] as const) {
+        // Walkable platform deck (extends to ±30.28 for seamless boarding/alighting onto streetcar step at relLat <= 1.85)
+        floors.push({
+          minX: xSign < 0 ? -30.28 : 26.5,
+          maxX: xSign < 0 ? -26.5 : 30.28,
+          minZ: -15.2,
+          maxZ: 15.2,
+          y: 0.28,
+        });
+        for (const zSign of [-1, 1] as const) {
+          stairs.push({
+            minX: xSign < 0 ? -30.18 : 26.5,
+            maxX: xSign < 0 ? -26.5 : 30.18,
+            minZ: zSign < 0 ? -16.0 : 15.2,
+            maxZ: zSign < 0 ? -15.2 : 16.0,
+            yLow: 0.14,
+            yHigh: 0.28,
+            axis: 'z',
+            dir: zSign < 0 ? 1 : -1,
+          });
+        }
+
+        // Main limestone platform slab (|x| in [26.52, 29.84], y in [-0.04, 0.28], z in [-15.2, +15.2])
+        addPlatPart(
+          applyBoxWorldUVs(new THREE.BoxGeometry(3.32, 0.32, 30.4), 3.32, 0.32, 30.4, 12),
+          mats.limestone,
+          xSign * 28.18,
+          0.12,
+          0
+        );
+        // Brass doorway threshold step sill bridging Union Station portal (0.18 -> 0.28)
+        addPlatPart(
+          new THREE.BoxGeometry(0.14, 0.06, 9.0),
+          mats.agedBrass,
+          xSign * 26.54,
+          0.20,
+          0
+        );
+        // Travertine bullnose curb (|x| in [29.85, 30.15], y in [-0.04, 0.26]) & proud aged-brass safety warning strip (y in [0.262, 0.292])
+        addPlatPart(
+          applyBoxWorldUVs(new THREE.BoxGeometry(0.30, 0.30, 30.36), 0.30, 0.30, 30.36, 12),
+          mats.romanTravertine,
+          xSign * 30.00,
+          0.11,
+          0
+        );
+        addPlatPart(
+          applyBoxWorldUVs(new THREE.BoxGeometry(0.30, 0.03, 30.34), 0.30, 0.03, 30.34, 8),
+          mats.agedBrass,
+          xSign * 29.995,
+          0.277,
+          0
+        );
+
+        // Two-step North & South platform access ramps (bridging 0.28 deck smoothly to 0.14 sidewalk)
+        for (const zSign of [-1, 1] as const) {
+          addPlatPart(
+            applyBoxWorldUVs(new THREE.BoxGeometry(3.62, 0.255, 0.38), 3.62, 0.255, 0.38, 8),
+            mats.limestone,
+            xSign * 28.33,
+            0.0875,
+            zSign * 15.40
+          );
+          addPlatPart(
+            applyBoxWorldUVs(new THREE.BoxGeometry(3.62, 0.192, 0.38), 3.62, 0.192, 0.38, 8),
+            mats.limestone,
+            xSign * 28.33,
+            0.056,
+            zSign * 15.80
+          );
+        }
+
+        // Fluted cast-iron & brass canopy columns (clearing streetcar open doors and Union doorway portals)
+        const outerColZ = [-14.8, -10.8, -7.2, -3.4, 3.4, 7.2, 10.8, 14.8];
+        const innerColZ = [-14.8, -10.8, -7.2, 7.2, 10.8, 14.8];
+        for (const pz of outerColZ) {
+          const px = xSign * 29.62;
+          addPlatPart(platColPlinthGeo, mats.streetcarPoleIron, px, 0.482, pz);
+          addPlatPart(platColShaftGeo, mats.streetcarPoleIron, px, 2.282, pz);
+          addPlatPart(platColCapGeo, mats.agedBrass, px, 3.970, pz);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.16, 0.16, 4.15, 0.2));
+          pushStaticBoxCaster(surfaceCasters, cx, cz, 0, px, 2.18, pz, 0.22, 3.8, 0.22);
+        }
+        for (const pz of innerColZ) {
+          const px = xSign * 27.15;
+          addPlatPart(platColPlinthGeo, mats.streetcarPoleIron, px, 0.482, pz);
+          addPlatPart(platColShaftGeo, mats.streetcarPoleIron, px, 2.282, pz);
+          addPlatPart(platColCapGeo, mats.agedBrass, px, 3.970, pz);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.16, 0.16, 4.15, 0.2));
+          pushStaticBoxCaster(surfaceCasters, cx, cz, 0, px, 2.18, pz, 0.22, 3.8, 0.22);
+          addPlatPart(platBayTieGeo, mats.streetcarPoleIron, xSign * 28.58, 4.18, pz);
+          addPlatPart(platRibGeo, mats.agedBrass, xSign * 28.58, 4.338, pz, 1.65, 0.727, 1.0);
+        }
+        for (const pz of [-3.4, 3.4]) {
+          addPlatPart(platCenterTieGeo, mats.streetcarPoleIron, xSign * 29.38, 4.18, pz);
+          addPlatPart(platRibGeo, mats.agedBrass, xSign * 29.40, 4.338, pz, 0.794, 0.481, 1.0);
+        }
+
+        // Eave fascia beams, underside travertine soffits & vaulted verdigris-copper roofs (<= 5.04m, well under 5.85m wires)
+        addPlatPart(platOuterFasciaGeo, mats.agedBrass, xSign * 30.08, 4.20, 0);
+        addPlatPart(platBayInnerFasciaGeo, mats.agedBrass, xSign * 27.08, 4.20, -11.28);
+        addPlatPart(platBayInnerFasciaGeo, mats.agedBrass, xSign * 27.08, 4.20, 11.28);
+        addPlatPart(platCenterInnerFasciaGeo, mats.agedBrass, xSign * 28.72, 4.20, 0);
+
+        addPlatPart(platBaySoffitGeo, mats.romanTravertine, xSign * 28.58, 4.31, -11.28);
+        addPlatPart(platBaySoffitGeo, mats.romanTravertine, xSign * 28.58, 4.31, 11.28);
+        addPlatPart(platCenterSoffitGeo, mats.romanTravertine, xSign * 29.40, 4.31, 0);
+
+        addPlatPart(platBayVaultGeo, mats.verdigrisCopper, xSign * 28.58, 4.335, -11.28, 1.59, 0.70, 1.0);
+        addPlatPart(platBayVaultGeo, mats.verdigrisCopper, xSign * 28.58, 4.335, 11.28, 1.59, 0.70, 1.0);
+        addPlatPart(platCenterVaultGeo, mats.verdigrisCopper, xSign * 29.40, 4.335, 0, 0.76, 0.46, 1.0);
+
+        pushStaticBoxCaster(surfaceCasters, cx, cz, 0, xSign * 28.58, 4.58, -11.28, 3.16, 0.48, 8.42);
+        pushStaticBoxCaster(surfaceCasters, cx, cz, 0, xSign * 28.58, 4.58, 11.28, 3.16, 0.48, 8.42);
+        pushStaticBoxCaster(surfaceCasters, cx, cz, 0, xSign * 29.40, 4.52, 0, 1.50, 0.36, 13.98);
+
+        // Partial glazed wrought-iron end windbreak screens (leaving outer boarding lane & steps open)
+        for (const zSign of [-1, 1] as const) {
+          const wz = zSign * 14.8;
+          const wx = xSign * 27.915;
+          addPlatPart(new THREE.BoxGeometry(1.17, 0.88, 0.10), mats.streetcarPoleIron, wx, 0.725, wz);
+          addPlatPart(new THREE.BoxGeometry(1.19, 0.06, 0.13), mats.agedBrass, wx, 1.205, wz);
+          addPlatPart(new THREE.BoxGeometry(1.15, 1.60, 0.05), mats.carGlass, wx, 2.04, wz);
+          addPlatPart(new THREE.BoxGeometry(1.19, 0.08, 0.13), mats.agedBrass, wx, 2.89, wz);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, 0.62, 0.12, 3.0, 0.2));
+        }
+
+        // Carved mahogany & brass waiting benches tucked against Union facade in North & South bays
+        for (const bzPos of [-12.8, -9.0, 9.0, 12.8]) {
+          addPlatPart(new THREE.BoxGeometry(0.68, 0.10, 2.30), mats.mahoganyWood, xSign * 27.72, 0.72, bzPos);
+          addPlatPart(new THREE.BoxGeometry(0.10, 0.478, 2.30), mats.mahoganyWood, xSign * 27.435, 1.011, bzPos);
+          addPlatPart(new THREE.BoxGeometry(0.56, 0.385, 0.14), mats.agedBrass, xSign * 27.72, 0.4745, bzPos - 0.92);
+          addPlatPart(new THREE.BoxGeometry(0.56, 0.385, 0.14), mats.agedBrass, xSign * 27.72, 0.4745, bzPos + 0.92);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, xSign * 27.72, bzPos, 0.36, 1.18, 1.35, 0.2));
+          pushStaticBoxCaster(surfaceCasters, cx, cz, 0, xSign * 27.72, 0.65, bzPos, 0.68, 0.70, 2.30);
+        }
+
+        // Illuminated track-facing Beaux-Arts fascia name sign
+        const platSignMat = mats.createUnionSignMaterial(
+          xSign < 0 ? 'UNION STATION · WEST PLATFORM' : 'UNION STATION · EAST PLATFORM',
+          xSign < 0 ? 'LINE A STREETCAR · UPTOWN' : 'LINE A STREETCAR · WATERFRONT'
+        );
+        addPlatPart(new THREE.BoxGeometry(0.08, 0.60, 4.80), mats.agedBrass, xSign * 30.22, 4.20, 0);
+        addPlatPart(
+          new THREE.PlaneGeometry(4.60, 0.54),
+          platSignMat,
+          xSign * 30.268,
+          4.20,
+          0,
+          1,
+          1,
+          1,
+          xSign > 0 ? Math.PI / 2 : -Math.PI / 2
+        );
+
+        // Suspended purple-and-cream enamel STREETCAR STOP blade sign aligned above front boarding door
+        const frontStopZ = xSign * 5.5;
+        const stopBladeMat = mats.createStreetcarStopSignMaterial(
+          xSign < 0 ? 'Line A · Uptown' : 'Line A · Waterfront'
+        );
+        addPlatPart(platLampStemGeo, mats.agedBrass, xSign * 29.40, 4.04, frontStopZ, 1, 1.4, 1);
+        addPlatPart(new THREE.BoxGeometry(0.96, 0.48, 0.18), mats.streetcarPoleIron, xSign * 29.40, 3.55, frontStopZ);
+        addPlatPart(new THREE.PlaneGeometry(0.92, 0.44), stopBladeMat, xSign * 29.40, 3.55, frontStopZ + 0.098, 1, 1, 1, 0);
+        addPlatPart(new THREE.PlaneGeometry(0.92, 0.44), stopBladeMat, xSign * 29.40, 3.55, frontStopZ - 0.098, 1, 1, 1, Math.PI);
+
+        // Warm canopy pendant lanterns & platform lighting anchors
+        for (const lzPos of [-12.8, -5.2, 5.2, 12.8]) {
+          const lxPos = xSign * 29.38;
+          addPlatPart(platLampStemGeo, mats.agedBrass, lxPos, 4.115, lzPos);
+          addPlatPart(platLampCapGeo, mats.agedBrass, lxPos, 3.92, lzPos);
+          addPlatPart(platLampGlobeGeo, mats.windowWarmLit, lxPos, 3.78, lzPos);
+        }
+        for (const az of [-9.8, 9.8]) {
+          pushLightAnchor(lightAnchors, cx, cz, 0, xSign * 29.0, 3.68, az, 0xffd99c, 15, 20, 1.25, rng() * Math.PI * 2, false);
+        }
+      }
+
+      const platBaked = bakeGroupToParts(platGroup, (g) => g);
+      platTmpGeos.forEach((g) => g.dispose());
+      for (let i = 0; i < platBaked.length; i++) {
+        const p = platBaked[i];
+        const m = new THREE.Mesh(p.geo, p.mat);
+        m.castShadow = !isSoftwareGl;
+        m.receiveShadow = true;
+        surfaceGroup.add(m);
+      }
+    }
 
     // Helper for non-overlapping Gallery Marble Floor slabs at y = 0.18 (top 0.18, bottom 0.00)
     const addGalleryFloorRect = (x0: number, x1: number, z0: number, z1: number, yTop = GALLERY_Y, thickness = 0.18) => {

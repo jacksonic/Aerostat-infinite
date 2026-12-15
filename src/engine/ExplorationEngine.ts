@@ -51,6 +51,7 @@ import {
 import {
   STREETCAR_FLOOR_OFFSET_Y,
   StreetcarEvalState,
+  StreetcarTrackDir,
 } from './generators/streetcarNetwork';
 import {
   StreetcarSystem,
@@ -317,6 +318,7 @@ export class ExplorationEngine {
   private lastStreamBz = 9999;
   private ridingStreetcar: {
     routeIdx: number;
+    trackDir: StreetcarTrackDir;
     carId: number;
     relAlong: number;
     relLat: number;
@@ -324,6 +326,7 @@ export class ExplorationEngine {
   } | null = null;
   private ridingStreetcarScratch: StreetcarEvalState = {
     routeIdx: 0,
+    trackDir: 0,
     carId: 0,
     q: 0,
     centerX: 0,
@@ -1305,6 +1308,7 @@ export class ExplorationEngine {
     if (this.ridingStreetcar) {
       const st = this.streetcars.getStreetcarStateById(
         this.ridingStreetcar.routeIdx,
+        this.ridingStreetcar.trackDir,
         this.ridingStreetcar.carId,
         elapsed,
         this.ridingStreetcarScratch
@@ -1434,6 +1438,7 @@ export class ExplorationEngine {
     if (this.ridingStreetcar) {
       const st = this.streetcars.getStreetcarStateById(
         this.ridingStreetcar.routeIdx,
+        this.ridingStreetcar.trackDir,
         this.ridingStreetcar.carId,
         elapsed,
         this.ridingStreetcarScratch
@@ -2201,6 +2206,7 @@ export class ExplorationEngine {
         if (doorCenter !== null && Math.abs(relAlong - doorCenter) <= 0.56) {
           this.ridingStreetcar = {
             routeIdx: boardableSc.routeIdx,
+            trackDir: boardableSc.trackDir,
             carId: boardableSc.carId,
             relAlong: THREE.MathUtils.clamp(relAlong, doorCenter - 0.42, doorCenter + 0.42),
             relLat: Math.min(relLat, 1.25),
@@ -2425,14 +2431,16 @@ export class ExplorationEngine {
     } else if (this.ridingStreetcar) {
       const st = this.streetcars.getStreetcarStateById(
         this.ridingStreetcar.routeIdx,
+        this.ridingStreetcar.trackDir,
         this.ridingStreetcar.carId,
         this.prevElapsed,
         this.ridingStreetcarScratch
       );
       const route = this.city.getStreetcarNetwork().getRoute(this.ridingStreetcar.routeIdx);
+      const track = route.tracks[this.ridingStreetcar.trackDir];
       if (st && st.speedNorm < 0.02) {
         const doorMsg = st.doorOpen > 0.58 ? 'Doors Open' : 'Boarding';
-        const stopName = st.atStopIdx >= 0 ? route.stops[st.atStopIdx]?.label : undefined;
+        const stopName = st.atStopIdx >= 0 ? track.stops[st.atStopIdx]?.label : undefined;
         landmarkLabel = stopName
           ? `${stopName} · ${route.label} (${doorMsg})`
           : `${route.label} · ${st.destLabel} (${doorMsg})`;
@@ -2560,6 +2568,17 @@ export class ExplorationEngine {
         landmarkLabel = 'Union Station · Yellow Line Monorail Platform';
       } else if (this.playerPos.y >= 6.0) {
         landmarkLabel = 'Union Station · Grand Balcony';
+      } else if (
+        this.playerPos.y >= 1.5 &&
+        this.playerPos.y < 3.5 &&
+        Math.abs(this.playerPos.z) <= 16.0 &&
+        Math.abs(this.playerPos.x) >= 26.5 &&
+        Math.abs(this.playerPos.x) <= 30.3
+      ) {
+        landmarkLabel =
+          this.playerPos.x < 0
+            ? 'Union Station · West Streetcar Platform'
+            : 'Union Station · East Streetcar Platform';
       } else if (Math.abs(this.playerPos.x) < 26.8 && Math.abs(this.playerPos.z) < 26.8) {
         landmarkLabel = 'Union Station · Grand Clock Gallery';
       } else {
@@ -2758,6 +2777,7 @@ export class ExplorationEngine {
     if (this.isExploring && this.ridingStreetcar) {
       const st = this.streetcars.getStreetcarStateById(
         this.ridingStreetcar.routeIdx,
+        this.ridingStreetcar.trackDir,
         this.ridingStreetcar.carId,
         elapsed,
         this.ridingStreetcarScratch

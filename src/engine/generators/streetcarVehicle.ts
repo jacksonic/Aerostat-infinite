@@ -31,6 +31,7 @@ import {
   StreetcarEvalState,
   StreetcarNetwork,
   StreetcarRouteData,
+  StreetcarTrackDir,
 } from './streetcarNetwork';
 
 export interface StreetcarAudioStatus {
@@ -66,6 +67,7 @@ export interface StreetcarSystem {
   getInteriorLights: (out: ConeLightData[]) => void;
   getStreetcarStateById: (
     routeIdx: number,
+    trackDir: StreetcarTrackDir,
     carId: number,
     elapsed: number,
     out?: StreetcarEvalState
@@ -112,6 +114,7 @@ interface StreetcarPoolSlot {
   doorPairs: DoorPairSet[];
   destSignMesh: THREE.Mesh;
   activeRouteIdx: number;
+  activeTrackDir: StreetcarTrackDir;
   activeCarId: number;
   lastDoorOpen: number;
   speedMps: number;
@@ -127,7 +130,7 @@ interface StreetcarPoolSlot {
   beamLocalY: number;
 }
 
-const STREETCAR_POOL_SIZE = 10;
+const STREETCAR_POOL_SIZE = 18;
 
 export function createStreetcarSystem(
   mats: MaterialLibrary,
@@ -1082,6 +1085,7 @@ export function createStreetcarSystem(
       doorPairs,
       destSignMesh,
       activeRouteIdx: 0,
+      activeTrackDir: 0,
       activeCarId: 0,
       lastDoorOpen: 0,
       speedMps: 0,
@@ -1507,6 +1511,7 @@ export function createStreetcarSystem(
 
   const _evalScratch: StreetcarEvalState = {
     routeIdx: 0,
+    trackDir: 0,
     carId: 0,
     q: 0,
     centerX: 0,
@@ -1543,6 +1548,7 @@ export function createStreetcarSystem(
 
   interface CandidateCar {
     route: StreetcarRouteData;
+    trackDir: StreetcarTrackDir;
     carId: number;
     distSq: number;
     state: StreetcarEvalState;
@@ -1594,93 +1600,97 @@ export function createStreetcarSystem(
         continue;
       }
 
-      const firstT = route.stops[0]?.arriveT ?? -500;
-      const lastT = route.stops[route.stops.length - 1]?.departT ?? 500;
-      const minCarId = Math.floor((elapsed + route.phaseOffset - lastT) / STREETCAR_HEADWAY) - 1;
-      const maxCarId = Math.ceil((elapsed + route.phaseOffset - firstT) / STREETCAR_HEADWAY) + 1;
+      for (const trackDir of [0, 1] as const) {
+        const track = route.tracks[trackDir];
+        const firstT = track.stops[0]?.arriveT ?? -500;
+        const lastT = track.stops[track.stops.length - 1]?.departT ?? 500;
+        const minCarId = Math.floor((elapsed + track.phaseOffset - lastT) / STREETCAR_HEADWAY) - 1;
+        const maxCarId = Math.ceil((elapsed + track.phaseOffset - firstT) / STREETCAR_HEADWAY) + 1;
 
-      for (let carId = minCarId; carId <= maxCarId; carId++) {
-        if (candIdx >= _candidatePool.length) {
-          _candidatePool.push({
-            routeIdx: 0,
-            carId: 0,
-            q: 0,
-            centerX: 0,
-            centerY: 0,
-            centerZ: 0,
-            fwdX: 0,
-            fwdZ: 1,
-            sideX: -1,
-            sideZ: 0,
-            yaw: 0,
-            pitchRad: 0,
-            rollRad: 0,
-            poleYawOffset: 0,
-            polePitchRad: STREETCAR_POLE_BASE_PITCH,
-            poleWireQ: 0,
-            doorOpen: 0,
-            speedMps: 0,
-            speedNorm: 0,
-            maxCurvature: 0,
-            shudderY: 0,
-            shudderAlong: 0,
-            shudderPitchRad: 0,
-            shudderRollRad: 0,
-            atStopIdx: -1,
-            destLabel: '',
-            rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
-            frontBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
-          });
-        }
-        const st = network.evalStreetcarById(route, carId, elapsed, _candidatePool[candIdx]);
-        if (!st) continue;
+        for (let carId = minCarId; carId <= maxCarId; carId++) {
+          if (candIdx >= _candidatePool.length) {
+            _candidatePool.push({
+              routeIdx: 0,
+              trackDir: 0,
+              carId: 0,
+              q: 0,
+              centerX: 0,
+              centerY: 0,
+              centerZ: 0,
+              fwdX: 0,
+              fwdZ: 1,
+              sideX: -1,
+              sideZ: 0,
+              yaw: 0,
+              pitchRad: 0,
+              rollRad: 0,
+              poleYawOffset: 0,
+              polePitchRad: STREETCAR_POLE_BASE_PITCH,
+              poleWireQ: 0,
+              doorOpen: 0,
+              speedMps: 0,
+              speedNorm: 0,
+              maxCurvature: 0,
+              shudderY: 0,
+              shudderAlong: 0,
+              shudderPitchRad: 0,
+              shudderRollRad: 0,
+              atStopIdx: -1,
+              destLabel: '',
+              rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
+              frontBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
+            });
+          }
+          const st = network.evalStreetcarById(route, trackDir, carId, elapsed, _candidatePool[candIdx]);
+          if (!st) continue;
 
-        const dx = st.centerX - playerPos.x;
-        const dy = st.centerY + 1.8 - playerPos.y;
-        const dz = st.centerZ - playerPos.z;
-        const distSq = dx * dx + dz * dz + dy * dy * 0.4;
-        if (distSq > 260 * 260) continue;
+          const dx = st.centerX - playerPos.x;
+          const dy = st.centerY + 1.8 - playerPos.y;
+          const dz = st.centerZ - playerPos.z;
+          const distSq = dx * dx + dz * dz + dy * dy * 0.4;
+          if (distSq > 260 * 260) continue;
 
-        const dist = Math.sqrt(dx * dx + dz * dz + dy * dy);
-        if (dist < status.nearestDist) {
-          status.nearestDist = dist;
-          const invD = Math.max(1e-4, dist);
-          status.pan = THREE.MathUtils.clamp(
-            (dx * _rightVecScratch.x + dz * _rightVecScratch.z) / invD,
-            -1,
-            1
-          );
-          const prox = THREE.MathUtils.clamp(1 - dist / 85, 0, 1);
-          const sp = THREE.MathUtils.clamp(st.speedNorm, 0, 1);
-          status.rumbleIntensity = prox * prox * (0.28 + 0.72 * sp);
-          status.clackIntensity = prox * sp;
-        }
-
-        if (st.maxCurvature > 0.005 && st.speedNorm > 0.04) {
-          const proxC = THREE.MathUtils.clamp(1 - dist / 95, 0, 1);
-          const curv = THREE.MathUtils.clamp(st.maxCurvature * 14.0, 0, 1);
-          const spC = THREE.MathUtils.clamp(st.speedNorm * 1.1, 0, 1);
-          const sq = proxC * curv * spC * 0.58;
-          const gr = proxC * curv * spC * 0.72;
-          if (sq > status.curveSqueal) {
-            status.curveSqueal = sq;
-            status.curveGrind = gr;
-            status.curvePan = THREE.MathUtils.clamp(
-              (dx * _rightVecScratch.x + dz * _rightVecScratch.z) / Math.max(1, dist),
+          const dist = Math.sqrt(dx * dx + dz * dz + dy * dy);
+          if (dist < status.nearestDist) {
+            status.nearestDist = dist;
+            const invD = Math.max(1e-4, dist);
+            status.pan = THREE.MathUtils.clamp(
+              (dx * _rightVecScratch.x + dz * _rightVecScratch.z) / invD,
               -1,
               1
             );
+            const prox = THREE.MathUtils.clamp(1 - dist / 85, 0, 1);
+            const sp = THREE.MathUtils.clamp(st.speedNorm, 0, 1);
+            status.rumbleIntensity = prox * prox * (0.28 + 0.72 * sp);
+            status.clackIntensity = prox * sp;
           }
-        }
 
-        _sphereScratch.center.set(st.centerX, st.centerY + 2.05, st.centerZ);
-        _sphereScratch.radius = 11.5;
-        if (distSq > 55 * 55 && !frustum.intersectsSphere(_sphereScratch)) {
-          continue;
-        }
+          if (st.maxCurvature > 0.005 && st.speedNorm > 0.04) {
+            const proxC = THREE.MathUtils.clamp(1 - dist / 95, 0, 1);
+            const curv = THREE.MathUtils.clamp(st.maxCurvature * 14.0, 0, 1);
+            const spC = THREE.MathUtils.clamp(st.speedNorm * 1.1, 0, 1);
+            const sq = proxC * curv * spC * 0.58;
+            const gr = proxC * curv * spC * 0.72;
+            if (sq > status.curveSqueal) {
+              status.curveSqueal = sq;
+              status.curveGrind = gr;
+              status.curvePan = THREE.MathUtils.clamp(
+                (dx * _rightVecScratch.x + dz * _rightVecScratch.z) / Math.max(1, dist),
+                -1,
+                1
+              );
+            }
+          }
 
-        candIdx++;
-        candidates.push({ route, carId, distSq, state: st });
+          _sphereScratch.center.set(st.centerX, st.centerY + 2.05, st.centerZ);
+          _sphereScratch.radius = 11.5;
+          if (distSq > 55 * 55 && !frustum.intersectsSphere(_sphereScratch)) {
+            continue;
+          }
+
+          candIdx++;
+          candidates.push({ route, trackDir, carId, distSq, state: st });
+        }
       }
     }
 
@@ -1694,6 +1704,7 @@ export function createStreetcarSystem(
 
       slot.group.visible = true;
       slot.activeRouteIdx = st.routeIdx;
+      slot.activeTrackDir = st.trackDir;
       slot.activeCarId = st.carId;
       slot.lastDoorOpen = st.doorOpen;
       slot.speedMps = st.speedMps;
@@ -1811,12 +1822,13 @@ export function createStreetcarSystem(
 
   function getStreetcarStateById(
     routeIdx: number,
+    trackDir: StreetcarTrackDir,
     carId: number,
     elapsed: number,
     out?: StreetcarEvalState
   ): StreetcarEvalState | null {
     const route = network.getRoute(routeIdx);
-    return network.evalStreetcarById(route, carId, elapsed, out);
+    return network.evalStreetcarById(route, trackDir, carId, elapsed, out);
   }
 
   function isOpenDoorAt(relAlong: number, doorOpen: number): number | null {
@@ -1841,21 +1853,24 @@ export function createStreetcarSystem(
     const requiredMinSz = Math.min(-16, Math.round(pz / GRID_STEP) - 10);
     for (let rk = centerRouteIdx - 1; rk <= centerRouteIdx + 1; rk++) {
       const route = network.getRoute(rk, requiredMinSz);
-      for (let s = 0; s < route.stops.length; s++) {
-        const stop = route.stops[s];
-        const sdx = px - stop.x;
-        const sdz = pz - stop.z;
-        if (sdx * sdx + sdz * sdz > 15.0 * 15.0) continue;
+      for (const trackDir of [0, 1] as const) {
+        const track = route.tracks[trackDir];
+        for (let s = 0; s < track.stops.length; s++) {
+          const stop = track.stops[s];
+          const sdx = px - stop.x;
+          const sdz = pz - stop.z;
+          if (sdx * sdx + sdz * sdz > 15.0 * 15.0) continue;
 
-        const approxCarId = network.getFirstCarIdAtTime(route, elapsed, stop.q);
-        for (let cid = approxCarId - 1; cid <= approxCarId + 1; cid++) {
-          const candidate = network.evalStreetcarById(route, cid, elapsed);
-          if (!candidate || candidate.doorOpen < 0.42) continue;
-          const dSq =
-            (px - candidate.centerX) ** 2 + (pz - candidate.centerZ) ** 2;
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq;
-            best = network.evalStreetcarById(route, cid, elapsed, out);
+          const approxCarId = network.getFirstCarIdAtTime(track, elapsed, stop.q);
+          for (let cid = approxCarId - 1; cid <= approxCarId + 1; cid++) {
+            const candidate = network.evalStreetcarById(route, trackDir, cid, elapsed);
+            if (!candidate || candidate.doorOpen < 0.42) continue;
+            const dSq =
+              (px - candidate.centerX) ** 2 + (pz - candidate.centerZ) ** 2;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              best = network.evalStreetcarById(route, trackDir, cid, elapsed, out);
+            }
           }
         }
       }
