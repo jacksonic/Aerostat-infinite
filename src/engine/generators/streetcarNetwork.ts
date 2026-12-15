@@ -17,14 +17,14 @@ export const STREETCAR_QUAY_RADIUS = 11.0;
 export const STREETCAR_QUAY_LOCAL_Z = 27.4; // z = 97.4 on waterfront bz = 1
 export const STREETCAR_QUAY_WORLD_Z = WATERFRONT_BZ * GRID_STEP + STREETCAR_QUAY_LOCAL_Z; // 97.4
 export const STREETCAR_QUAY_ELEV_Y = 0.14;
-export const STREETCAR_WIRE_HEIGHT = 5.45;
-export const STREETCAR_POLE_WIRE_Y = 6.10;
-export const STREETCAR_FLOOR_OFFSET_Y = 0.54;
-export const STREETCAR_BOGIE_HALF_BASE = 3.45;
-export const STREETCAR_CAR_HALF_LEN = 6.9;
-export const STREETCAR_CAR_HALF_WIDTH = 1.26;
-export const STREETCAR_DOOR_FRONT_X = 4.6;
-export const STREETCAR_DOOR_CENTER_X = -0.05;
+export const STREETCAR_WIRE_HEIGHT = 5.85;
+export const STREETCAR_POLE_WIRE_Y = 6.50;
+export const STREETCAR_FLOOR_OFFSET_Y = 0.64;
+export const STREETCAR_BOGIE_HALF_BASE = 4.14;
+export const STREETCAR_CAR_HALF_LEN = 8.28;
+export const STREETCAR_CAR_HALF_WIDTH = 1.512;
+export const STREETCAR_DOOR_FRONT_X = 5.52;
+export const STREETCAR_DOOR_CENTER_X = -0.06;
 export const STREETCAR_HEADWAY = 38.0;
 export const STREETCAR_DWELL_DUR = 7.5;
 export const STREETCAR_CRUISE_SPEED = 11.5;
@@ -518,7 +518,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
 
     const isBufferCol = (sx: number) =>
       ((sx % STREETCAR_ROUTE_SPACING) + STREETCAR_ROUTE_SPACING) % STREETCAR_ROUTE_SPACING === 2;
-    const BUFFER_LANE_OFFSET = 1.85;
+    const BUFFER_LANE_OFFSET = 1.95;
     const BUFFER_CORNER_RADIUS = 11.5;
 
     const rawVertices: WorldVertex[] = [];
@@ -785,7 +785,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       const rx = -pt.tz;
       const rz = pt.tx;
       const curbOff = isWaterfront ? 3.2 : 6.35;
-      const signFwdOff = 4.8; // Aligned near front boarding door
+      const signFwdOff = 5.75; // Aligned near front boarding door
       const sxNear = Math.round(pt.x / GRID_STEP + 0.5);
       const signX =
         !isWaterfront && Math.abs(pt.tz) > 0.5
@@ -1206,9 +1206,9 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const fwdZ = chordZ / chordHoriz;
     const pitchRad = Math.atan2(out.frontBogie.y - out.rearBogie.y, chordHoriz);
 
-    const wirePt = evalTrackPoint(route, q - 5.2);
-    const turretX = cx - 1.6 * fwdX;
-    const turretZ = cz - 1.6 * fwdZ;
+    const wirePt = evalTrackPoint(route, q - 6.24);
+    const turretX = cx - 1.92 * fwdX;
+    const turretZ = cz - 1.92 * fwdZ;
     const wdx = wirePt.x - turretX;
     const wdz = wirePt.z - turretZ;
     const relX = wdx * fwdX + wdz * fwdZ;
@@ -1439,7 +1439,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         bestT = tMin;
         bestAnchor = {
           x: cx + hx + hitNx * 0.04,
-          y: 6.45,
+          y: 6.80,
           z: cz + hz + hitNz * 0.04,
           nx: hitNx,
           nz: hitNz,

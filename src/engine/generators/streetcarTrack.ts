@@ -179,7 +179,7 @@ export function createStreetcarTrackGenerator(
       );
       baseMesh.position.set(lx, groundY + 0.34, lz);
 
-      const shaftH = 5.75;
+      const shaftH = 6.10;
       const shaftMesh = new THREE.Mesh(
         regTmp(new THREE.CylinderGeometry(0.085, 0.135, shaftH, 8)),
         mats.streetcarPoleIron
@@ -201,7 +201,7 @@ export function createStreetcarTrackGenerator(
       bakeGroup.add(baseMesh, shaftMesh, capMesh, collarMesh);
 
       rec.colliders.push(
-        localBoxToWorldAABB(cx, cz, 0, lx, lz, 0.24, 0.24, groundY + 6.4, groundY - 0.3)
+        localBoxToWorldAABB(cx, cz, 0, lx, lz, 0.24, 0.24, groundY + 6.8, groundY - 0.3)
       );
       pushStaticBoxCaster(
         streetcarCasters,
@@ -209,10 +209,10 @@ export function createStreetcarTrackGenerator(
         cz,
         0,
         lx,
-        groundY + 3.15,
+        groundY + 3.35,
         lz,
         0.24,
-        6.3,
+        6.7,
         0.24
       );
       return [wx, STREETCAR_POLE_WIRE_Y, wz];
@@ -380,7 +380,7 @@ export function createStreetcarTrackGenerator(
             );
           }
 
-          // Overhead bronze trolley contact wire at y = trackY + 5.45m
+          // Overhead bronze trolley contact wire at y = trackY + 5.85m
           addLocalCylinderBetween(
             prevPt.x,
             prevPt.y + STREETCAR_WIRE_HEIGHT,
@@ -549,18 +549,18 @@ export function createStreetcarTrackGenerator(
       const rx = -st.tz;
       const rz = st.tx;
       const curbDist = Math.abs(
-        (st.signX - (st.x + st.tx * 4.8)) * rx + (st.signZ - (st.z + st.tz * 4.8)) * rz
+        (st.signX - (st.x + st.tx * 5.75)) * rx + (st.signZ - (st.z + st.tz * 5.75)) * rz
       );
-      const stripOff = st.isWaterfront ? 1.55 : Math.max(1.55, curbDist - 0.90);
-      const stripLen = 7.4;
+      const stripOff = st.isWaterfront ? 1.85 : Math.max(1.85, curbDist - 0.90);
+      const stripLen = 8.9;
       const strip = new THREE.Mesh(
         applyBoxWorldUVs(new THREE.BoxGeometry(0.28, 0.016, stripLen), 0.28, 0.016, stripLen, 4),
         mats.streetcarPurple
       );
       strip.position.set(
-        st.x + st.tx * 2.25 + rx * stripOff - cx,
+        st.x + st.tx * 2.7 + rx * stripOff - cx,
         st.y + 0.01,
-        st.z + st.tz * 2.25 + rz * stripOff - cz
+        st.z + st.tz * 2.7 + rz * stripOff - cz
       );
       strip.rotation.y = Math.atan2(st.tx, st.tz);
       bakeGroup.add(strip);

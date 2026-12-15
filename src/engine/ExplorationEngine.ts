@@ -1437,14 +1437,14 @@ export class ExplorationEngine {
         const curRelAlong = this.ridingStreetcar.relAlong;
         let curRelLat = this.ridingStreetcar.relLat;
         const openDoor = this.streetcars.isOpenDoorAt(curRelAlong, st.doorOpen);
-        if (curRelLat > 0.68 && openDoor === null) {
-          if (curRelLat > 1.05) {
-            curRelLat = 1.65;
+        if (curRelLat > 0.84 && openDoor === null) {
+          if (curRelLat > 1.28) {
+            curRelLat = 1.92;
             this.playerPos.x = st.centerX + curRelAlong * st.fwdX + curRelLat * st.sideX;
             this.playerPos.z = st.centerZ + curRelAlong * st.fwdZ + curRelLat * st.sideZ;
             this.ridingStreetcar = null;
           } else {
-            curRelLat = 0.62;
+            curRelLat = 0.78;
             this.ridingStreetcar.relLat = curRelLat;
           }
         }
@@ -1458,15 +1458,15 @@ export class ExplorationEngine {
 
           const nextRelAlong = THREE.MathUtils.clamp(
             curRelAlong + velAlong * delta,
-            -5.15,
-            5.10
+            -6.20,
+            6.15
           );
           let finalRelAlong = nextRelAlong;
-          if (curRelLat > 0.66 && openDoor !== null) {
+          if (curRelLat > 0.82 && openDoor !== null) {
             finalRelAlong = THREE.MathUtils.clamp(
               nextRelAlong,
-              openDoor - 0.36,
-              openDoor + 0.36
+              openDoor - 0.44,
+              openDoor + 0.44
             );
             if (finalRelAlong !== nextRelAlong) {
               velAlong = 0;
@@ -1475,11 +1475,11 @@ export class ExplorationEngine {
 
           const alignedOpenDoor = this.streetcars.isOpenDoorAt(finalRelAlong, st.doorOpen);
           const maxRelLat =
-            alignedOpenDoor !== null && Math.abs(finalRelAlong - alignedOpenDoor) <= 0.44
-              ? 2.05
-              : 0.62;
+            alignedOpenDoor !== null && Math.abs(finalRelAlong - alignedOpenDoor) <= 0.54
+              ? 2.35
+              : 0.78;
           const nextRelLat = curRelLat + velLat * delta;
-          const clampedRelLat = THREE.MathUtils.clamp(nextRelLat, -0.62, maxRelLat);
+          const clampedRelLat = THREE.MathUtils.clamp(nextRelLat, -0.78, maxRelLat);
           if (clampedRelLat !== nextRelLat) {
             velLat = 0;
           }
@@ -1492,17 +1492,17 @@ export class ExplorationEngine {
           this.ridingStreetcar.relLat = clampedRelLat;
           this.ridingStreetcar.lastYaw = st.yaw;
 
-          if (clampedRelLat > 1.55) {
+          if (clampedRelLat > 1.85) {
             this.ridingStreetcar = null;
           }
           if (this.ridingStreetcar) {
             const floorY =
               st.centerY +
-              (clampedRelLat > 0.72
+              (clampedRelLat > 0.86
                 ? THREE.MathUtils.lerp(
                     STREETCAR_FLOOR_OFFSET_Y,
-                    0.24,
-                    THREE.MathUtils.clamp((clampedRelLat - 0.72) / 0.55, 0, 1)
+                    0.26,
+                    THREE.MathUtils.clamp((clampedRelLat - 0.86) / 0.65, 0, 1)
                   )
                 : STREETCAR_FLOOR_OFFSET_Y);
             const targetEyeY = floorY + 1.72;
@@ -2173,7 +2173,7 @@ export class ExplorationEngine {
       this.velocity.z = 0;
     }
 
-    if (!this.ridingTrain && !this.ridingStreetcar && footY >= -0.45 && footY <= 1.25) {
+    if (!this.ridingTrain && !this.ridingStreetcar && footY >= -0.45 && footY <= 1.35) {
       const boardableSc = this.streetcars.findBoardableStreetcarNear(
         this.playerPos.x,
         this.playerPos.z,
@@ -2188,15 +2188,15 @@ export class ExplorationEngine {
         const relAlong = dx * boardableSc.fwdX + dz * boardableSc.fwdZ;
         const relLat = dx * boardableSc.sideX + dz * boardableSc.sideZ;
         const doorCenter =
-          relLat >= 0.30 && relLat <= 1.52
+          relLat >= 0.40 && relLat <= 1.82
             ? this.streetcars.isOpenDoorAt(relAlong, boardableSc.doorOpen)
             : null;
-        if (doorCenter !== null && Math.abs(relAlong - doorCenter) <= 0.44) {
+        if (doorCenter !== null && Math.abs(relAlong - doorCenter) <= 0.56) {
           this.ridingStreetcar = {
             routeIdx: boardableSc.routeIdx,
             carId: boardableSc.carId,
-            relAlong: THREE.MathUtils.clamp(relAlong, doorCenter - 0.34, doorCenter + 0.34),
-            relLat: Math.min(relLat, 1.05),
+            relAlong: THREE.MathUtils.clamp(relAlong, doorCenter - 0.42, doorCenter + 0.42),
+            relLat: Math.min(relLat, 1.25),
             lastYaw: boardableSc.yaw,
           };
           boarded = true;

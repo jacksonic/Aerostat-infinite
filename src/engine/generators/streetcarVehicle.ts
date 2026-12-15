@@ -121,6 +121,7 @@ export function createStreetcarSystem(
   const floorWoodMat = regMat(new THREE.MeshLambertMaterial({ color: 0x5c422c }));
   const brassMat = regMat(new THREE.MeshLambertMaterial({ color: 0xc2974e }));
   const domeLampMat = regMat(new THREE.MeshBasicMaterial({ color: 0xfff1cf }));
+  const amberLampMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffb833 }));
   const tailLightMat = regMat(new THREE.MeshBasicMaterial({ color: 0xff2b20 }));
   const wirePoleMat = mats.streetcarWire;
   const glassMat = regMat(
@@ -195,174 +196,450 @@ export function createStreetcarSystem(
     });
   };
 
+  /**
+   * Builds a watertight double-walled curved band centered vertically at `y`, curving around `(x, z)`
+   * along radius `rIn..rOut` from `thetaMin` to `thetaMax` (`theta=0` points along +X when `ry=0`).
+   */
+  const addCurvedArcBand = (
+    rIn: number,
+    rOut: number,
+    h: number,
+    thetaMin: number,
+    thetaMax: number,
+    segs: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+    ry = 0
+  ) => {
+    const shape = new THREE.Shape();
+    for (let i = 0; i <= segs; i++) {
+      const th = thetaMin + (thetaMax - thetaMin) * (i / segs);
+      const sx = rOut * Math.cos(th);
+      const sy = -rOut * Math.sin(th);
+      if (i === 0) shape.moveTo(sx, sy);
+      else shape.lineTo(sx, sy);
+    }
+    for (let i = segs; i >= 0; i--) {
+      const th = thetaMin + (thetaMax - thetaMin) * (i / segs);
+      shape.lineTo(rIn * Math.cos(th), -rIn * Math.sin(th));
+    }
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: h,
+      bevelEnabled: false,
+      curveSegments: 1,
+    });
+    geo.translate(0, 0, -h * 0.5);
+    geo.rotateX(-Math.PI / 2);
+    bodyParts.push({ geo: regGeo(geo), mat, x, y, z, ry });
+  };
+
+  /**
+   * Builds a watertight solid semicircular slab centered vertically at `y` extending from `x` toward +X (`ry=0`) or -X (`ry=Math.PI`).
+   */
+  const addSemiDisc = (
+    radius: number,
+    h: number,
+    segs: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+    ry = 0
+  ) => {
+    const shape = new THREE.Shape();
+    for (let i = 0; i <= segs; i++) {
+      const th = -Math.PI * 0.5 + Math.PI * (i / segs);
+      const sx = radius * Math.cos(th);
+      const sy = -radius * Math.sin(th);
+      if (i === 0) shape.moveTo(sx, sy);
+      else shape.lineTo(sx, sy);
+    }
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: h,
+      bevelEnabled: false,
+      curveSegments: 1,
+    });
+    geo.translate(0, 0, -h * 0.5);
+    geo.rotateX(-Math.PI / 2);
+    bodyParts.push({ geo: regGeo(geo), mat, x, y, z, ry });
+  };
+
+  // Key 20%-enlarged body dimensions (16.56m long x 3.00m wide x 3.88m tall turret)
+  const BODY_HALF_X = 6.78;
+  const PROW_OUTER_R = 1.50;
+  const PROW_INNER_R = 1.38;
+
   // -------------------------------------------------------------------------
-  // 1. Floor Deck & Right-Side Boarding Stepwells (+Z is right/curb side)
+  // 1. Sealed Floor Deck, Semicircular End Floors & Right-Side Stepwells
   // -------------------------------------------------------------------------
-  // Main interior floor (top at y = STREETCAR_FLOOR_OFFSET_Y = 0.54)
-  addBodyBox(12.2, 0.08, 1.66, -0.1, 0.50, -0.35, floorWoodMat);
-  // Extra aisle extension to +Z wall between and outside the two doorways (strictly abutting z = +0.48, offset from jambs/flanks)
+  // Main interior floor (top at y = STREETCAR_FLOOR_OFFSET_Y = 0.64)
+  addBodyBox(13.52, 0.09, 2.04, 0, 0.595, -0.40, floorWoodMat);
+  // Right-side aisle extensions (+Z) strictly abutting z = +0.62, sealing front-right corner behind front door
   for (const [x0, x1] of [
-    [-6.2, STREETCAR_DOOR_CENTER_X - 0.72],
-    [STREETCAR_DOOR_CENTER_X + 0.72, STREETCAR_DOOR_FRONT_X - 0.72],
-    [STREETCAR_DOOR_FRONT_X + 0.72, 6.0],
+    [-6.76, STREETCAR_DOOR_CENTER_X - 0.86],
+    [STREETCAR_DOOR_CENTER_X + 0.86, STREETCAR_DOOR_FRONT_X - 0.86],
+    [STREETCAR_DOOR_FRONT_X + 0.86, 6.76],
   ] as Array<[number, number]>) {
     const len = x1 - x0;
-    addBodyBox(len, 0.08, 0.72, (x0 + x1) * 0.5, 0.50, 0.84, floorWoodMat);
+    addBodyBox(len, 0.09, 0.80, (x0 + x1) * 0.5, 0.595, 1.02, floorWoodMat);
   }
-  // Right-side two-step entry wells at Front Door (+4.60) & Center Door (-0.05) (proud brass nosing, non-coplanar ends)
+  // Semicircular front & rear cabin end floors (overlapping 1cm at x=±6.75, 8mm vertical inset -> 0 coplanars)
+  addSemiDisc(1.42, 0.072, 14, 6.75, 0.594, 0, floorWoodMat, 0);
+  addSemiDisc(1.42, 0.072, 14, -6.75, 0.594, 0, floorWoodMat, Math.PI);
+
+  // Right-side two-step entry wells at Front Door (+5.52) & Center Door (-0.06)
   for (const dxDoor of [STREETCAR_DOOR_FRONT_X, STREETCAR_DOOR_CENTER_X]) {
-    addBodyBox(1.34, 0.06, 0.34, dxDoor, 0.22, 1.04, darkIronMat);
-    addBodyBox(1.30, 0.025, 0.06, dxDoor, 0.258, 1.19, brassMat);
-    addBodyBox(1.34, 0.06, 0.34, dxDoor, 0.38, 0.70, darkIronMat);
-    addBodyBox(1.30, 0.025, 0.06, dxDoor, 0.418, 0.85, brassMat);
+    addBodyBox(1.62, 0.07, 0.40, dxDoor, 0.26, 1.24, darkIronMat);
+    addBodyBox(1.56, 0.03, 0.07, dxDoor, 0.305, 1.42, brassMat);
+    addBodyBox(1.62, 0.07, 0.40, dxDoor, 0.45, 0.84, darkIronMat);
+    addBodyBox(1.56, 0.03, 0.07, dxDoor, 0.495, 1.02, brassMat);
   }
 
   // -------------------------------------------------------------------------
-  // 2. Royal Purple Lower Body, Skirts & Rounded Streamlined Front/Rear Prows
+  // 2. Under-Chassis Equipment & Sealed Purple Lower Body / Curved Prows
   // -------------------------------------------------------------------------
-  // Under-chassis main longitudinal frame rail inside wheelwells
-  addBodyBox(11.6, 0.14, 1.18, 0, 0.38, 0, darkIronMat);
+  addBodyBox(13.80, 0.16, 1.40, 0, 0.44, 0, darkIronMat);
+  // Under-body traction resistor grid housing & twin air-brake reservoirs between bogies
+  addBodyBox(3.40, 0.22, 1.68, 0, 0.31, 0, darkIronMat);
+  for (const side of [-1, 1] as const) {
+    addBodyCyl(0.16, 0.16, 1.80, 10, -2.0, 0.28, side * 0.88, darkIronMat, 0, 0, Math.PI / 2);
+  }
 
-  // Left (-Z) uninterrupted lower purple flank (x in [-5.66..+5.66], y in [0.36..1.46], z in [-1.24..-1.14])
-  addBodyBox(11.32, 1.10, 0.10, 0, 0.91, -1.19, purpleMat);
-  // Right (+Z) lower purple flanks split cleanly around Front & Center doorways (ends inside jambs at ±0.695)
+  // Left (-Z) uninterrupted lower purple flank (3mm inset in thickness vs curved prow -> 0 coplanars at x=±6.78)
+  addBodyBox(13.57, 1.29, 0.114, 0, 1.09, -1.44, purpleMat);
+  // Right (+Z) lower purple flanks split cleanly around Front & Center doorways
   for (const [x0, x1] of [
-    [-5.66, STREETCAR_DOOR_CENTER_X - 0.695],
-    [STREETCAR_DOOR_CENTER_X + 0.695, STREETCAR_DOOR_FRONT_X - 0.695],
-    [STREETCAR_DOOR_FRONT_X + 0.695, 5.66],
+    [-6.785, STREETCAR_DOOR_CENTER_X - 0.835],
+    [STREETCAR_DOOR_CENTER_X + 0.835, STREETCAR_DOOR_FRONT_X - 0.835],
+    [STREETCAR_DOOR_FRONT_X + 0.835, 6.785],
   ] as Array<[number, number]>) {
     const len = x1 - x0;
-    addBodyBox(len, 1.10, 0.10, (x0 + x1) * 0.5, 0.91, 1.19, purpleMat);
+    addBodyBox(len, 1.29, 0.114, (x0 + x1) * 0.5, 1.09, 1.44, purpleMat);
   }
 
-  // Rounded front apron & dash (x = +5.64 .. +6.88, y = 0.37 .. 1.45, semi-cylinder centered at x = +5.64)
-  addBodyCyl(1.22, 1.24, 1.08, 12, 5.64, 0.91, 0, purpleMat, 0, 0, 0, 0, Math.PI);
-  // Rounded rear tail apron (x = -6.88 .. -5.64, y = 0.37 .. 1.45)
-  addBodyCyl(1.22, 1.24, 1.08, 12, -5.64, 0.91, 0, purpleMat, 0, 0, 0, Math.PI, Math.PI);
+  // Watertight double-walled curved Front & Rear Lower Purple Aprons (r = 1.38..1.50, y = 0.44..1.74)
+  addCurvedArcBand(PROW_INNER_R, PROW_OUTER_R, 1.30, -Math.PI * 0.5, Math.PI * 0.5, 14, BODY_HALF_X, 1.09, 0, purpleMat, 0);
+  addCurvedArcBand(PROW_INNER_R, PROW_OUTER_R, 1.30, -Math.PI * 0.5, Math.PI * 0.5, 14, -BODY_HALF_X, 1.09, 0, purpleMat, Math.PI);
 
-  // Front & rear wraparound chrome spring bumpers (y = 0.44, strictly outside +/-6.88)
-  addBodyBox(0.14, 0.12, 1.98, 6.89, 0.44, 0, chromeMat);
-  addBodyBox(0.14, 0.12, 1.98, -6.89, 0.44, 0, chromeMat);
-  // Centered Streamliner Cyclops Headlight Housing & Warm Lens (x = +6.91, y = 1.10, z = 0)
-  addBodyCyl(0.18, 0.21, 0.18, 12, 6.86, 1.10, 0, chromeMat, 0, 0, Math.PI / 2);
-  addBodyCyl(0.14, 0.14, 0.06, 12, 6.95, 1.10, 0, domeLampMat, 0, 0, Math.PI / 2);
-  // Twin ruby tail marker lamps at rear
-  for (const tz of [-0.82, 0.82]) {
-    addBodyBox(0.08, 0.14, 0.16, -6.88, 1.26, tz, tailLightMat);
-  }
-
-  // Chrome beltline speed-stripe & signature White Art Deco Front V-Wing Trim (proud at z=±1.265 / x=+6.86)
-  addBodyBox(11.28, 0.06, 0.03, 0, 1.46, -1.265, chromeMat);
+  // Chrome beltline speed-stripe & wraparound white window-sill collars (angle ±0.494*PI prevents x=±6.78 radial coplanars)
+  addBodyBox(13.52, 0.06, 0.036, 0, 1.74, -1.515, chromeMat);
   for (const [x0, x1] of [
-    [-5.64, STREETCAR_DOOR_CENTER_X - 0.695],
-    [STREETCAR_DOOR_CENTER_X + 0.695, STREETCAR_DOOR_FRONT_X - 0.695],
-    [STREETCAR_DOOR_FRONT_X + 0.695, 5.64],
+    [-6.76, STREETCAR_DOOR_CENTER_X - 0.835],
+    [STREETCAR_DOOR_CENTER_X + 0.835, STREETCAR_DOOR_FRONT_X - 0.835],
+    [STREETCAR_DOOR_FRONT_X + 0.835, 6.76],
   ] as Array<[number, number]>) {
-    addBodyBox(x1 - x0, 0.06, 0.03, (x0 + x1) * 0.5, 1.46, 1.265, chromeMat);
+    addBodyBox(x1 - x0, 0.06, 0.036, (x0 + x1) * 0.5, 1.74, 1.515, chromeMat);
   }
-  // White front anti-climber belt accent & PCC V-wings around headlight
-  addBodyCyl(1.26, 1.26, 0.09, 12, 5.64, 1.45, 0, whiteMat, 0, 0, 0, 0, Math.PI);
+  addCurvedArcBand(1.37, 1.525, 0.070, -Math.PI * 0.492, Math.PI * 0.492, 14, BODY_HALF_X, 1.778, 0, whiteMat, 0);
+  addCurvedArcBand(1.37, 1.52, 0.066, -Math.PI * 0.492, Math.PI * 0.492, 14, -BODY_HALF_X, 1.776, 0, whiteMat, Math.PI);
+
+  // -------------------------------------------------------------------------
+  // 3. Detailed 1930s Art Deco Front Exterior (all flush on R=1.50m nose curve)
+  // -------------------------------------------------------------------------
+  // Curved wraparound chrome spring bumper, backing brackets & twin overriders
+  addCurvedArcBand(1.53, 1.66, 0.16, -0.98, 0.98, 10, BODY_HALF_X, 0.56, 0, chromeMat, 0);
+  addCurvedArcBand(1.51, 1.55, 0.12, -0.96, 0.96, 10, BODY_HALF_X, 0.56, 0, darkIronMat, 0);
   for (const side of [-1, 1] as const) {
-    addBodyBox(0.14, 0.08, 0.72, 6.62, 1.18, side * 0.52, whiteMat, side * 0.34, side * -0.45, 0);
+    const thOv = side * 0.38;
+    addBodyBox(
+      0.11,
+      0.34,
+      0.10,
+      BODY_HALF_X + 1.63 * Math.cos(thOv),
+      0.56,
+      1.63 * Math.sin(thOv),
+      chromeMat,
+      0,
+      -thOv,
+      0
+    );
+    // Mounting struts from frame into bumper
+    addBodyBox(0.18, 0.08, 0.09, BODY_HALF_X + 1.49, 0.56, side * 0.52, darkIronMat);
+  }
+  // Under-nose curved lifeguard pilot / cowcatcher guard
+  addCurvedArcBand(1.28, 1.41, 0.24, -0.85, 0.85, 8, BODY_HALF_X, 0.34, 0, darkIronMat, 0);
+
+  // Louvered lower front ventilation grille (curved recess + 3 chrome horizontal slats)
+  addCurvedArcBand(1.48, 1.53, 0.34, -0.26, 0.26, 6, BODY_HALF_X, 0.88, 0, darkIronMat, 0);
+  for (const gy of [0.77, 0.88, 0.99]) {
+    addCurvedArcBand(1.52, 1.56, 0.04, -0.24, 0.24, 6, BODY_HALF_X, gy, 0, chromeMat, 0);
+  }
+
+  // Deep-bezel Streamliner Cyclops Headlight, warm glowing lens & chrome top visor hood
+  addBodyCyl(0.22, 0.26, 0.24, 14, BODY_HALF_X + 1.49, 1.30, 0, chromeMat, 0, 0, Math.PI / 2);
+  addBodyCyl(0.19, 0.19, 0.07, 14, BODY_HALF_X + 1.61, 1.30, 0, domeLampMat, 0, 0, Math.PI / 2);
+  addBodyBox(0.22, 0.04, 0.46, BODY_HALF_X + 1.57, 1.53, 0, chromeMat);
+  // Winged Art Deco brass emblem above headlight (distinct X planes -> 0 coplanars)
+  addBodyBox(0.08, 0.10, 0.24, BODY_HALF_X + 1.515, 1.60, 0, brassMat);
+  addBodyBox(0.05, 0.04, 0.44, BODY_HALF_X + 1.488, 1.62, 0, chromeMat);
+
+  // Cream-White & Chrome curved Art Deco front V-wings flanking headlight
+  for (const side of [-1, 1] as const) {
+    addBodyBox(0.28, 0.09, 0.98, 7.94, 1.46, side * 0.68, whiteMat, side * 0.28, side * -0.52, 0);
+    addBodyBox(0.24, 0.04, 0.92, 7.97, 1.46, side * 0.68, chromeMat, side * 0.28, side * -0.52, 0);
+  }
+
+  // Vertical brass exterior boarding grab rail right beside front right doorway
+  addBodyCyl(0.022, 0.022, 1.45, 8, STREETCAR_DOOR_FRONT_X + 0.96, 1.62, 1.54, brassMat);
+  for (const gy of [0.95, 2.29]) {
+    addBodyBox(0.05, 0.05, 0.12, STREETCAR_DOOR_FRONT_X + 0.96, gy, 1.49, brassMat);
   }
 
   // -------------------------------------------------------------------------
-  // 3. Cream-White Window Piers, Letterboard & 80%-Transparent Glass
+  // 4. Detailed 1930s Exterior Rear End (all flush on R=1.50m tail curve)
   // -------------------------------------------------------------------------
-  // Upper white letterboard header above windows (y = 2.34 .. 2.72, z in ±[1.125..1.245])
-  addBodyBox(11.34, 0.38, 0.12, 0, 2.53, -1.185, whiteMat);
-  addBodyBox(11.34, 0.38, 0.12, 0, 2.53, 1.185, whiteMat);
+  // Curved wraparound chrome rear spring bumper, overriders & emergency coupler drawbar
+  addCurvedArcBand(1.53, 1.65, 0.15, -0.96, 0.96, 10, -BODY_HALF_X, 0.56, 0, chromeMat, Math.PI);
+  addCurvedArcBand(1.51, 1.54, 0.11, -0.94, 0.94, 10, -BODY_HALF_X, 0.56, 0, darkIronMat, Math.PI);
+  for (const side of [-1, 1] as const) {
+    const thOv = side * 0.38;
+    addBodyBox(
+      0.11,
+      0.32,
+      0.10,
+      -BODY_HALF_X - 1.62 * Math.cos(thOv),
+      0.56,
+      side * 1.62 * Math.sin(0.38),
+      chromeMat,
+      0,
+      thOv,
+      0
+    );
+  }
+  // Emergency coupler pocket & drawbar tongue
+  addBodyBox(0.36, 0.12, 0.24, -BODY_HALF_X - 1.44, 0.36, 0, darkIronMat);
+  addBodyBox(0.26, 0.08, 0.12, -BODY_HALF_X - 1.62, 0.36, 0, darkIronMat);
 
-  // Structural white window piers along Left (-Z) and Right (+Z) sides (recessed z in ±[1.145..1.225] -> 0 coplanars)
-  const pierXs = [-5.48, -4.10, -2.72, -1.34, 0.78, 2.16, 3.54, 5.50];
+  // Rear 4-slat traction cooling louver grille
+  addCurvedArcBand(1.48, 1.53, 0.34, -0.24, 0.24, 6, -BODY_HALF_X, 0.92, 0, darkIronMat, Math.PI);
+  for (const gy of [0.81, 0.92, 1.03]) {
+    addCurvedArcBand(1.52, 1.56, 0.036, -0.22, 0.22, 6, -BODY_HALF_X, gy, 0, chromeMat, Math.PI);
+  }
+
+  // Classic PCC Rear Trolley Rope Retriever Drum + brass spring cap + diagonal retriever cord
+  addBodyCyl(0.16, 0.16, 0.14, 12, -BODY_HALF_X - 1.50, 1.28, 0, darkIronMat, 0, 0, Math.PI / 2);
+  addBodyCyl(0.12, 0.12, 0.05, 12, -BODY_HALF_X - 1.575, 1.28, 0, brassMat, 0, 0, Math.PI / 2);
+  addBodyBox(0.025, 1.92, 0.025, -BODY_HALF_X - 1.40, 2.28, 0, darkIronMat, 0, 0, -0.15);
+
+  // Flush-mounted twin chrome & ruby tail/brake lamps strictly ON the R=1.50 tail curve (theta = ±28 deg)
+  for (const side of [-1, 1] as const) {
+    const thTail = side * 0.49;
+    const tx = -BODY_HALF_X - 1.51 * Math.cos(thTail);
+    const tz = 1.51 * Math.sin(thTail);
+    addBodyBox(0.14, 0.20, 0.22, tx, 1.38, tz, chromeMat, 0, thTail, 0);
+    addBodyBox(
+      0.08,
+      0.14,
+      0.16,
+      -BODY_HALF_X - 1.56 * Math.cos(thTail),
+      1.38,
+      1.56 * Math.sin(thTail),
+      tailLightMat,
+      0,
+      thTail,
+      0
+    );
+  }
+  // Center high-mount stop/brake lamp & Art Deco chrome tail speed-wings (elevated above tail lamp bezel)
+  addBodyBox(0.12, 0.13, 0.30, -BODY_HALF_X - 1.50, 1.62, 0, chromeMat);
+  addBodyBox(0.08, 0.09, 0.24, -BODY_HALF_X - 1.54, 1.62, 0, tailLightMat);
+  addCurvedArcBand(1.48, 1.54, 0.045, -0.58, 0.58, 8, -BODY_HALF_X, 1.54, 0, chromeMat, Math.PI);
+
+  // -------------------------------------------------------------------------
+  // 5. Sealed Cream-White Window Piers, Letterboard, Standee Transoms & Curved Glass
+  // -------------------------------------------------------------------------
+  // Straight Left & Right upper white letterboards (y = 2.82..3.26, 5mm inset from curved brow -> 0 coplanars)
+  addBodyBox(13.58, 0.43, 0.115, 0, 3.04, -1.4325, whiteMat);
+  addBodyBox(13.58, 0.43, 0.115, 0, 3.04, 1.4325, whiteMat);
+
+  // Watertight Curved Front & Rear Upper White Brows + Chrome Drip-Rail Gutters
+  addCurvedArcBand(1.37, 1.495, 0.44, -Math.PI * 0.5, Math.PI * 0.5, 14, BODY_HALF_X, 3.04, 0, whiteMat, 0);
+  addCurvedArcBand(1.37, 1.495, 0.44, -Math.PI * 0.5, Math.PI * 0.5, 14, -BODY_HALF_X, 3.04, 0, whiteMat, Math.PI);
+  addCurvedArcBand(1.498, 1.535, 0.045, -Math.PI * 0.492, Math.PI * 0.492, 14, BODY_HALF_X, 2.83, 0, chromeMat, 0);
+  addCurvedArcBand(1.498, 1.535, 0.045, -Math.PI * 0.492, Math.PI * 0.492, 14, -BODY_HALF_X, 2.83, 0, chromeMat, Math.PI);
+
+  // Twin Front Amber & Rear Red Roof-Corner Clearance Marker Lamps on upper brow (theta = ±38 deg)
+  for (const side of [-1, 1] as const) {
+    const thM = side * 0.66;
+    const fy = 3.16;
+    const fx = BODY_HALF_X + 1.49 * Math.cos(thM);
+    const fz = 1.49 * Math.sin(thM);
+    addBodyBox(0.11, 0.11, 0.16, fx, fy, fz, chromeMat, 0, -thM, 0);
+    addBodyBox(0.07, 0.07, 0.11, BODY_HALF_X + 1.53 * Math.cos(thM), fy, 1.53 * Math.sin(thM), amberLampMat, 0, -thM, 0);
+
+    const rxM = -BODY_HALF_X - 1.49 * Math.cos(thM);
+    addBodyBox(0.11, 0.11, 0.16, rxM, fy, fz, chromeMat, 0, thM, 0);
+    addBodyBox(0.07, 0.07, 0.11, -BODY_HALF_X - 1.53 * Math.cos(thM), fy, 1.53 * Math.sin(thM), tailLightMat, 0, thM, 0);
+  }
+
+  // Rear illuminated number/route badge plate above center rear window
+  addBodyBox(0.14, 0.28, 0.96, -BODY_HALF_X - 1.47, 3.04, 0, darkIronMat);
+  addBodyBox(0.05, 0.21, 0.88, -BODY_HALF_X - 1.525, 3.04, 0, whiteMat);
+
+  // Straight Side Window Piers & Door Jambs
+  const pierXs = [-6.58, -4.92, -3.26, -1.60, 0.94, 2.60, 4.26, 6.60];
   for (const px of pierXs) {
-    addBodyBox(0.24, 0.92, 0.08, px, 1.90, -1.185, whiteMat);
-    // Skip right piers where they cross doorways (-0.75..+0.65 or +3.90..+5.30)
-    const inCenterDoor = px > STREETCAR_DOOR_CENTER_X - 0.78 && px < STREETCAR_DOOR_CENTER_X + 0.78;
-    const inFrontDoor = px > STREETCAR_DOOR_FRONT_X - 0.78 && px < STREETCAR_DOOR_FRONT_X + 0.78;
+    addBodyBox(0.28, 1.12, 0.09, px, 2.28, -1.435, whiteMat);
+    const inCenterDoor = px > STREETCAR_DOOR_CENTER_X - 0.92 && px < STREETCAR_DOOR_CENTER_X + 0.92;
+    const inFrontDoor = px > STREETCAR_DOOR_FRONT_X - 0.92 && px < STREETCAR_DOOR_FRONT_X + 0.92;
     if (!inCenterDoor && !inFrontDoor) {
-      addBodyBox(0.24, 0.92, 0.08, px, 1.90, 1.185, whiteMat);
+      addBodyBox(0.28, 1.12, 0.09, px, 2.28, 1.435, whiteMat);
     }
   }
-  // Door jamb white posts framing both right-side doors cleanly (proud z in [1.115..1.255], y in [0.475..2.355])
   for (const dxDoor of [STREETCAR_DOOR_FRONT_X, STREETCAR_DOOR_CENTER_X]) {
     for (const sgn of [-1, 1] as const) {
-      addBodyBox(0.08, 1.88, 0.14, dxDoor + sgn * 0.72, 1.415, 1.185, whiteMat);
+      addBodyBox(0.10, 2.40, 0.15, dxDoor + sgn * 0.86, 1.635, 1.435, whiteMat);
     }
   }
 
-  // 80% Transparent side window panes between piers (left side + right side outside doors)
-  const leftWindowGeo = regGeo(new THREE.BoxGeometry(10.8, 0.84, 0.02));
-  bodyParts.push({ geo: leftWindowGeo, mat: glassMat, x: 0, y: 1.90, z: -1.185 });
+  // Horizontal PCC Standee Window Transom Bars (side + front/rear curves)
+  addBodyBox(13.34, 0.044, 0.044, 0, 2.54, -1.435, whiteMat);
   for (const [x0, x1] of [
-    [-5.36, -0.80],
-    [0.72, 3.80],
+    [-6.67, -0.90],
+    [0.84, 4.64],
+    [6.41, 6.75],
   ] as Array<[number, number]>) {
-    addBodyBox(x1 - x0, 0.84, 0.02, (x0 + x1) * 0.5, 1.90, 1.185, glassMat);
+    addBodyBox(x1 - x0, 0.044, 0.044, (x0 + x1) * 0.5, 2.54, 1.435, whiteMat);
+  }
+  addCurvedArcBand(1.41, 1.46, 0.05, -Math.PI * 0.5, Math.PI * 0.5, 14, BODY_HALF_X, 2.54, 0, whiteMat, 0);
+  addCurvedArcBand(1.41, 1.46, 0.05, -Math.PI * 0.5, Math.PI * 0.5, 14, -BODY_HALF_X, 2.54, 0, whiteMat, Math.PI);
+
+  // Side 80%-Transparent Glass Panes (covering full left side + ALL 3 right side bays including front-right bay!)
+  const leftWindowGeo = regGeo(new THREE.BoxGeometry(13.32, 1.06, 0.02));
+  bodyParts.push({ geo: leftWindowGeo, mat: glassMat, x: 0, y: 2.28, z: -1.435 });
+  for (const [x0, x1] of [
+    [-6.66, -0.90],
+    [0.84, 4.64],
+    [6.41, 6.76],
+  ] as Array<[number, number]>) {
+    addBodyBox(x1 - x0, 1.06, 0.02, (x0 + x1) * 0.5, 2.28, 1.435, glassMat);
   }
 
-  // Front raked curved V-windshield (center mullion + A-pillars + brow + twin angled 80% transparent glass panes)
-  addBodyBox(0.14, 0.94, 0.12, 6.70, 1.91, 0, whiteMat, 0, 0, 0.20); // Center V-mullion
-  addBodyCyl(1.18, 1.21, 0.36, 12, 5.64, 2.53, 0, whiteMat, 0, 0, 0, 0, Math.PI); // Front brow (max x = 6.85)
+  // Watertight Curved Front Windshield & Quarter Windows + Pillars strictly on R=1.435m curve
+  addCurvedArcBand(1.425, 1.445, 1.12, -Math.PI * 0.5, Math.PI * 0.5, 14, BODY_HALF_X, 2.28, 0, glassMat, 0);
+  addBodyBox(0.08, 1.08, 0.14, BODY_HALF_X + 1.435, 2.295, 0, whiteMat); // Center windshield mullion
   for (const side of [-1, 1] as const) {
-    addBodyBox(0.14, 0.94, 0.12, 6.20, 1.91, side * 1.04, whiteMat, 0, side * -0.46, 0.20); // A-pillars
-    addBodyBox(0.03, 0.94, 1.14, 6.44, 1.91, side * 0.52, glassMat, 0, side * -0.46, 0.20); // Twin raked V glass
+    for (const [angDeg, wPost] of [
+      [44, 0.14],
+      [82, 0.13],
+    ] as Array<[number, number]>) {
+      const thP = side * ((angDeg * Math.PI) / 180);
+      addBodyBox(
+        0.08,
+        1.08,
+        wPost,
+        BODY_HALF_X + 1.435 * Math.cos(thP),
+        2.295,
+        1.435 * Math.sin(thP),
+        whiteMat,
+        0,
+        -thP,
+        0
+      );
+    }
+    // Chrome windshield wipers anchored at lower sill (theta = ±16 deg)
+    const thW = side * 0.28;
+    addBodyBox(
+      0.03,
+      0.66,
+      0.03,
+      BODY_HALF_X + 1.465 * Math.cos(thW),
+      2.13,
+      1.465 * Math.sin(thW),
+      chromeMat,
+      0.16,
+      -thW,
+      0
+    );
+  }
+  // Operator exterior side mirror & stalk outside left A-pillar
+  addBodyBox(0.035, 0.035, 0.22, BODY_HALF_X + 0.98, 2.38, -1.52, chromeMat);
+  addBodyBox(0.10, 0.24, 0.06, BODY_HALF_X + 0.98, 2.40, -1.62, chromeMat, 0, -0.35, 0);
+
+  // Watertight Curved Rear Wraparound Windows + 4 Radially Oriented Mullions strictly on R=1.435m curve
+  addCurvedArcBand(1.425, 1.445, 1.12, -Math.PI * 0.5, Math.PI * 0.5, 14, -BODY_HALF_X, 2.28, 0, glassMat, Math.PI);
+  for (const side of [-1, 1] as const) {
+    for (const angDeg of [28, 78]) {
+      const thR = side * ((angDeg * Math.PI) / 180);
+      addBodyBox(
+        0.08,
+        1.08,
+        0.14,
+        -BODY_HALF_X - 1.435 * Math.cos(thR),
+        2.295,
+        1.435 * Math.sin(thR),
+        whiteMat,
+        0,
+        thR,
+        0
+      );
+    }
   }
 
-  // Rear window frame & glass
-  addBodyCyl(1.18, 1.21, 0.36, 12, -5.64, 2.53, 0, whiteMat, 0, 0, 0, Math.PI, Math.PI);
-  for (const rz of [-1.02, -0.34, 0.34, 1.02]) {
-    addBodyBox(0.12, 0.92, 0.11, -6.48, 1.90, rz, whiteMat);
-  }
-  addBodyBox(0.03, 0.84, 1.88, -6.50, 1.90, 0, glassMat);
-
-  // Illuminated Front Destination Roller Sign Box housing (proud ahead of x=6.85 brow; backlit plane at x=6.925)
-  addBodyBox(0.16, 0.32, 1.18, 6.84, 2.53, 0, darkIronMat);
-  const destSignGeo = regGeo(new THREE.PlaneGeometry(1.12, 0.27));
+  // Protruding Illuminated Front Destination Roller Sign Box housing + visor + backlit plane
+  addBodyBox(0.20, 0.38, 1.42, BODY_HALF_X + 1.50, 3.04, 0, darkIronMat);
+  addBodyBox(0.26, 0.04, 1.48, BODY_HALF_X + 1.53, 3.25, 0, whiteMat);
+  const destSignGeo = regGeo(new THREE.PlaneGeometry(1.34, 0.32));
   destSignGeo.rotateY(Math.PI / 2);
 
   // -------------------------------------------------------------------------
-  // 4. Rounded White Roof + Central Purple Roof Shroud (interlocking tiers, 0 coplanars)
+  // 6. Scaled Multi-Tier Rounded White Roof + Central Purple Monitor Shroud
   // -------------------------------------------------------------------------
-  addBodyBox(11.30, 0.19, 2.38, 0, 2.805, 0, whiteMat);
-  addBodyCyl(1.19, 1.19, 0.18, 12, 5.64, 2.805, 0, whiteMat, 0, 0, 0, 0, Math.PI);
-  addBodyCyl(1.19, 1.19, 0.18, 12, -5.64, 2.805, 0, whiteMat, 0, 0, 0, Math.PI, Math.PI);
+  addBodyBox(13.56, 0.21, 2.88, 0, 3.365, 0, whiteMat);
+  addSemiDisc(1.44, 0.198, 14, BODY_HALF_X - 0.02, 3.365, 0, whiteMat, 0);
+  addSemiDisc(1.44, 0.198, 14, -(BODY_HALF_X - 0.02), 3.365, 0, whiteMat, Math.PI);
 
-  addBodyBox(10.74, 0.15, 1.86, 0, 2.96, 0, whiteMat);
-  addBodyCyl(0.92, 0.92, 0.14, 12, 5.36, 2.96, 0, whiteMat, 0, 0, 0, 0, Math.PI);
-  addBodyCyl(0.92, 0.92, 0.14, 12, -5.36, 2.96, 0, whiteMat, 0, 0, 0, Math.PI, Math.PI);
+  addBodyBox(12.88, 0.17, 2.24, 0, 3.545, 0, whiteMat);
+  addSemiDisc(1.12, 0.158, 14, 6.42, 3.545, 0, whiteMat, 0);
+  addSemiDisc(1.12, 0.158, 14, -6.42, 3.545, 0, whiteMat, Math.PI);
 
-  // Royal Purple center roof rib & monitor louver cowl (y = 3.025 .. 3.165)
-  addBodyBox(9.6, 0.14, 1.24, -0.2, 3.095, 0, purpleMat);
-  addBodyBox(2.2, 0.10, 0.72, -1.6, 3.195, 0, darkIronMat); // Trolley base mount pad
+  // Royal Purple center roof rib & monitor louver cowl (rounded caps at both ends)
+  addBodyBox(11.50, 0.18, 1.50, -0.24, 3.70, 0, purpleMat);
+  addSemiDisc(0.75, 0.168, 10, 5.49, 3.70, 0, purpleMat, 0);
+  addSemiDisc(0.75, 0.168, 10, -5.97, 3.70, 0, purpleMat, Math.PI);
+  addBodyBox(2.60, 0.12, 0.86, -1.92, 3.83, 0, darkIronMat); // Trolley base mount pad
 
   // -------------------------------------------------------------------------
-  // 5. Walkable Detailed 1930s Interior (Purple-White Seats, Stanchions, Lights, Cab)
+  // 7. Scaled Walkable 1930s Interior (Purple-White Seats, Soffit, Lamps, Rear Bench, Cab)
   // -------------------------------------------------------------------------
-  addBodyBox(10.8, 0.05, 1.64, 0, 2.71, 0, whiteMat); // Clean interior ceiling soffit
-  for (let lx = -4.2; lx <= 4.21; lx += 2.1) {
-    addBodyCyl(0.16, 0.18, 0.06, 10, lx, 2.66, 0, domeLampMat);
+  addBodyBox(13.0, 0.06, 2.04, 0, 3.24, 0, whiteMat); // Main ceiling soffit
+  addSemiDisc(1.02, 0.05, 12, 6.48, 3.24, 0, whiteMat, 0);
+  addSemiDisc(1.02, 0.05, 12, -6.48, 3.24, 0, whiteMat, Math.PI);
+  for (let lx = -5.4; lx <= 5.41; lx += 2.16) {
+    addBodyCyl(0.19, 0.21, 0.07, 10, lx, 3.18, 0, domeLampMat);
   }
-  // 7 rows of purple seats with creamy white grab tops (embedded 1cm into floor & 2cm off flank walls)
-  const seatXs = [-4.6, -3.4, -2.2, -1.15, 1.2, 2.35, 3.4];
+  // 8 rows of plush purple seats with cream-white grab tops along both walls (aisle clear [-0.78..+0.78])
+  const seatXs = [-5.5, -4.1, -2.7, -1.45, 1.35, 2.75, 4.15];
   for (const sx of seatXs) {
     for (const side of [-1, 1] as const) {
-      addBodyBox(0.56, 0.35, 0.48, sx, 0.705, side * 0.88, purpleMat);
-      addBodyBox(0.12, 0.48, 0.46, sx - 0.24, 1.10, side * 0.88, purpleMat);
-      addBodyBox(0.10, 0.07, 0.48, sx - 0.24, 1.365, side * 0.88, whiteMat);
+      addBodyBox(0.66, 0.42, 0.56, sx, 0.84, side * 1.08, purpleMat);
+      addBodyBox(0.14, 0.56, 0.54, sx - 0.28, 1.32, side * 1.08, purpleMat);
+      addBodyBox(0.12, 0.08, 0.56, sx - 0.28, 1.63, side * 1.08, whiteMat);
     }
   }
-  // Chrome vertical aisle stanchions (embedded cleanly in floor & ceiling soffit, outside aisle [-0.62..+0.62])
-  for (const stx of [-3.9, -1.5, 0.85, 3.7]) {
+  // Rear curved wraparound lounge bench inside tail window (x = -7.0..-7.6)
+  addCurvedArcBand(0.76, 1.28, 0.42, -0.92, 0.92, 10, -BODY_HALF_X, 0.84, 0, purpleMat, Math.PI);
+  addCurvedArcBand(1.16, 1.29, 0.54, -0.90, 0.90, 10, -BODY_HALF_X, 1.31, 0, purpleMat, Math.PI);
+  addCurvedArcBand(1.15, 1.30, 0.08, -0.91, 0.91, 10, -BODY_HALF_X, 1.61, 0, whiteMat, Math.PI);
+
+  // Chrome vertical aisle stanchions
+  for (const stx of [-4.7, -1.85, 1.05, 4.45]) {
     for (const side of [-1, 1] as const) {
-      addBodyCyl(0.025, 0.025, 2.20, 6, stx, 1.61, side * 0.66, chromeMat);
+      addBodyCyl(0.03, 0.03, 2.64, 6, stx, 1.93, side * 0.80, chromeMat);
     }
   }
-  // Front operator cab control pedestal & brass farebox inside windshield (embedded cleanly in floor)
-  addBodyBox(0.42, 0.90, 0.56, 5.75, 0.97, -0.45, darkIronMat);
-  addBodyCyl(0.06, 0.06, 0.14, 8, 5.72, 1.48, -0.52, brassMat); // Brass controller knob
-  addBodyCyl(0.11, 0.14, 0.86, 8, 5.35, 0.95, 0.48, darkIronMat); // Farebox stand
-  addBodyBox(0.24, 0.26, 0.22, 5.35, 1.44, 0.48, chromeMat);
+  // Front operator cab control pedestal, modesty partition & brass farebox inside curved windshield
+  addBodyBox(0.50, 1.04, 0.68, 6.92, 1.15, -0.54, darkIronMat);
+  addBodyCyl(0.07, 0.07, 0.16, 8, 6.88, 1.74, -0.62, brassMat); // Brass controller knob
+  addBodyBox(0.06, 1.02, 0.72, 6.48, 1.14, -0.56, purpleMat); // Operator modesty shield
+  addBodyCyl(0.13, 0.16, 1.00, 8, 6.44, 1.13, 0.58, darkIronMat); // Farebox stand
+  addBodyBox(0.28, 0.30, 0.26, 6.44, 1.70, 0.58, chromeMat);
 
   // Merge all static body parts per material so each PCC streetcar uses minimal draw calls!
   const bakeGroup = new THREE.Group();
@@ -376,7 +653,6 @@ export function createStreetcarSystem(
   bakeGroup.updateMatrixWorld(true);
 
   const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  const bakePos = new THREE.Vector3();
   const bakeNorm = new THREE.Vector3();
   const normMat = new THREE.Matrix3();
   for (const obj of bakeGroup.children) {
@@ -395,7 +671,6 @@ export function createStreetcarSystem(
     if (list) list.push(g);
     else buckets.set(m.material as THREE.Material, [g]);
   }
-  void bakePos;
 
   interface MergedCarPart {
     geo: THREE.BufferGeometry;
@@ -427,48 +702,51 @@ export function createStreetcarSystem(
     mergedBodyParts.push({ geo: mergedGeo, mat });
   }
 
-  // Dynamic Animated Geometry Templates (Door leaves, Bogie Trucks, Swiveling Trolley Pole)
-  const doorLowerGeo = regGeo(new THREE.BoxGeometry(0.64, 0.72, 0.04));
-  const doorGlassGeo = regGeo(new THREE.BoxGeometry(0.50, 0.88, 0.02));
-  const doorHeaderGeo = regGeo(new THREE.BoxGeometry(0.64, 0.22, 0.04));
-  const bogieFrameGeo = regGeo(new THREE.BoxGeometry(2.1, 0.18, 0.14));
-  const bogieBolsterGeo = regGeo(new THREE.BoxGeometry(0.42, 0.16, 1.56));
-  const wheelGeo = regGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.09, 12));
+  // Dynamic Animated Geometry Templates (Full-height bi-fold doors, scaled Bogie Trucks, Swiveling Trolley Pole)
+  const doorLowerGeo = regGeo(new THREE.BoxGeometry(0.814, 1.29, 0.045)); // y = 0.45..1.74
+  const doorGlassGeo = regGeo(new THREE.BoxGeometry(0.64, 0.80, 0.02)); // y = 1.74..2.54
+  const doorStileGeo = regGeo(new THREE.BoxGeometry(0.088, 0.80, 0.045));
+  const doorHeaderGeo = regGeo(new THREE.BoxGeometry(0.814, 0.27, 0.045)); // y = 2.54..2.81
+  const doorAstragalGeo = regGeo(new THREE.BoxGeometry(0.032, 2.36, 0.056));
+  const bogieFrameGeo = regGeo(new THREE.BoxGeometry(2.52, 0.21, 0.16));
+  const bogieBolsterGeo = regGeo(new THREE.BoxGeometry(0.50, 0.19, 1.76));
+  // Standard-gauge 1.435m wheelsets with larger 0.36m radius wheels
+  const wheelGeo = regGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.10, 12));
   wheelGeo.rotateX(Math.PI / 2);
-  const flangeGeo = regGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.025, 12));
+  const flangeGeo = regGeo(new THREE.CylinderGeometry(0.405, 0.405, 0.028, 12));
   flangeGeo.rotateX(Math.PI / 2);
-  const axleGeo = regGeo(new THREE.CylinderGeometry(0.055, 0.055, 1.52, 8));
+  const axleGeo = regGeo(new THREE.CylinderGeometry(0.065, 0.065, 1.80, 8));
   axleGeo.rotateX(Math.PI / 2);
 
-  // Trolley pole spanning diagonally from turret base (0, 0, 0 at roof y=3.22) up to overhead wire y=5.45 (dy=+2.23)
-  const POLE_DX = -3.6;
-  const POLE_DY = STREETCAR_WIRE_HEIGHT - 3.22; // 2.23m
+  // Trolley pole spanning diagonally from turret base (y=3.88) up to overhead wire y=5.85 (dy=+1.97)
+  const POLE_DX = -4.32;
+  const POLE_DY = STREETCAR_WIRE_HEIGHT - 3.88; // 1.97m
   const poleLen = Math.hypot(POLE_DX, POLE_DY);
-  const poleGeo = regGeo(new THREE.CylinderGeometry(0.018, 0.032, poleLen, 6));
+  const poleGeo = regGeo(new THREE.CylinderGeometry(0.02, 0.036, poleLen, 6));
   poleGeo.rotateZ(Math.atan2(-POLE_DX, POLE_DY));
-  const harpGeo = regGeo(new THREE.BoxGeometry(0.10, 0.08, 0.12));
-  const trolleyWheelGeo = regGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 10));
+  const harpGeo = regGeo(new THREE.BoxGeometry(0.12, 0.09, 0.14));
+  const trolleyWheelGeo = regGeo(new THREE.CylinderGeometry(0.062, 0.062, 0.045, 10));
   trolleyWheelGeo.rotateX(Math.PI / 2);
 
   function buildBogieGroup(): THREE.Group {
     const bg = new THREE.Group();
     const bolster = new THREE.Mesh(bogieBolsterGeo, darkIronMat);
-    bolster.position.set(0, 0.34, 0);
+    bolster.position.set(0, 0.37, 0);
     bg.add(bolster);
     for (const side of [-1, 1] as const) {
       const frame = new THREE.Mesh(bogieFrameGeo, darkIronMat);
-      frame.position.set(0, 0.34, side * 0.84);
+      frame.position.set(0, 0.37, side * 0.94);
       bg.add(frame);
     }
-    for (const wx of [-0.82, 0.82]) {
+    for (const wx of [-0.98, 0.98]) {
       const axle = new THREE.Mesh(axleGeo, darkIronMat);
-      axle.position.set(wx, 0.34, 0);
+      axle.position.set(wx, 0.37, 0);
       bg.add(axle);
       for (const side of [-1, 1] as const) {
         const wheel = new THREE.Mesh(wheelGeo, mats.streetcarRailSteel);
-        wheel.position.set(wx, 0.34, side * 0.755);
+        wheel.position.set(wx, 0.37, side * 0.755);
         const flange = new THREE.Mesh(flangeGeo, mats.streetcarRailSteel);
-        flange.position.set(wx, 0.34, side * 0.695);
+        flange.position.set(wx, 0.37, side * 0.692);
         bg.add(wheel, flange);
       }
     }
@@ -493,20 +771,29 @@ export function createStreetcarSystem(
       destSignGeo,
       mats.createStreetcarDestSignMaterial('WATERFRONT · PIER 54')
     );
-    destSignMesh.position.set(6.925, 2.53, 0);
+    destSignMesh.position.set(BODY_HALF_X + 1.608, 3.04, 0);
     bodyPivot.add(destSignMesh);
 
     const doorPairs: DoorLeafPair[] = [];
     for (const dxDoor of [STREETCAR_DOOR_FRONT_X, STREETCAR_DOOR_CENTER_X]) {
       const buildLeaf = (dir: -1 | 1): THREE.Mesh => {
         const leaf = new THREE.Mesh(doorLowerGeo, purpleMat);
-        leaf.position.set(dxDoor + dir * 0.33, 0.86, 1.21);
+        leaf.position.set(dxDoor + dir * 0.409, 1.095, 1.46);
         const top = new THREE.Mesh(doorHeaderGeo, whiteMat);
-        top.position.set(0, 1.32, 0);
+        top.position.set(0, 1.58, 0);
         const glass = new THREE.Mesh(doorGlassGeo, glassMat);
-        glass.position.set(0, 0.78, 0);
+        glass.position.set(0, 1.045, 0);
         glass.renderOrder = 3;
-        leaf.add(top, glass);
+        const leftStile = new THREE.Mesh(doorStileGeo, whiteMat);
+        leftStile.position.set(-0.363, 1.045, 0);
+        const rightStile = new THREE.Mesh(doorStileGeo, whiteMat);
+        rightStile.position.set(0.363, 1.045, 0);
+        leaf.add(top, glass, leftStile, rightStile);
+        if (dir === 1) {
+          const astragal = new THREE.Mesh(doorAstragalGeo, darkIronMat);
+          astragal.position.set(-0.409, 0.535, 0);
+          leaf.add(astragal);
+        }
         bodyPivot.add(leaf);
         return leaf;
       };
@@ -518,7 +805,7 @@ export function createStreetcarSystem(
     }
 
     const polePivot = new THREE.Group();
-    polePivot.position.set(-1.6, 3.22, 0);
+    polePivot.position.set(-1.92, 3.88, 0);
     const poleRod = new THREE.Mesh(poleGeo, wirePoleMat);
     poleRod.position.set(POLE_DX * 0.5, POLE_DY * 0.5, 0);
     const harp = new THREE.Mesh(harpGeo, brassMat);
@@ -554,8 +841,8 @@ export function createStreetcarSystem(
       sideX: -1,
       sideZ: 0,
       bodyMatrixWorld: new THREE.Matrix4(),
-      beamLocalX: 6.98,
-      beamLocalY: 1.10,
+      beamLocalX: BODY_HALF_X + 1.66,
+      beamLocalY: 1.30,
     };
   }
 
@@ -576,14 +863,13 @@ export function createStreetcarSystem(
       cosInner,
       cosOuter,
       sinOuter,
-      range: 42,
+      range: 46,
       color: 0xfff0c4,
-      intensity: 2.35,
+      intensity: 2.45,
       isUnderground: false,
     });
   }
 
-  // Precomputed empty state scratches
   const _evalScratch: StreetcarEvalState = {
     routeIdx: 0,
     carId: 0,
@@ -705,7 +991,7 @@ export function createStreetcarSystem(
         if (!st) continue;
 
         const dx = st.centerX - playerPos.x;
-        const dy = st.centerY + 1.5 - playerPos.y;
+        const dy = st.centerY + 1.8 - playerPos.y;
         const dz = st.centerZ - playerPos.z;
         const distSq = dx * dx + dz * dz + dy * dy * 0.4;
         if (distSq > 260 * 260) continue;
@@ -742,8 +1028,8 @@ export function createStreetcarSystem(
           }
         }
 
-        _sphereScratch.center.set(st.centerX, st.centerY + 1.6, st.centerZ);
-        _sphereScratch.radius = 9.5;
+        _sphereScratch.center.set(st.centerX, st.centerY + 1.9, st.centerZ);
+        _sphereScratch.radius = 11.5;
         if (distSq > 55 * 55 && !frustum.intersectsSphere(_sphereScratch)) {
           continue;
         }
@@ -783,14 +1069,14 @@ export function createStreetcarSystem(
       slot.frontBogie.position.set(st.frontBogie.x, st.frontBogie.y, st.frontBogie.z);
       slot.frontBogie.rotation.y = Math.atan2(-st.frontBogie.tz, st.frontBogie.tx);
 
-      // Animate right-side bi-fold door leaves sliding clear to +/- 0.58m outside doorway width
-      const slide = st.doorOpen * 0.58;
+      // Animate right-side bi-fold door leaves sliding clear to +/- 0.72m outside doorway width
+      const slide = st.doorOpen * 0.72;
       for (let d = 0; d < slot.doorPairs.length; d++) {
         const dp = slot.doorPairs[d];
-        dp.frontLeaf.position.x = dp.centerX + 0.33 + slide;
-        dp.frontLeaf.position.z = 1.21 + st.doorOpen * 0.05;
-        dp.rearLeaf.position.x = dp.centerX - 0.33 - slide;
-        dp.rearLeaf.position.z = 1.21 + st.doorOpen * 0.05;
+        dp.frontLeaf.position.x = dp.centerX + 0.409 + slide;
+        dp.frontLeaf.position.z = 1.46 + st.doorOpen * 0.06;
+        dp.rearLeaf.position.x = dp.centerX - 0.409 - slide;
+        dp.rearLeaf.position.z = 1.46 + st.doorOpen * 0.06;
       }
 
       const wantDestMat = mats.createStreetcarDestSignMaterial(st.destLabel);
@@ -836,8 +1122,8 @@ export function createStreetcarSystem(
 
   function isOpenDoorAt(relAlong: number, doorOpen: number): number | null {
     if (doorOpen < 0.42) return null;
-    if (Math.abs(relAlong - STREETCAR_DOOR_FRONT_X) <= 0.62) return STREETCAR_DOOR_FRONT_X;
-    if (Math.abs(relAlong - STREETCAR_DOOR_CENTER_X) <= 0.62) return STREETCAR_DOOR_CENTER_X;
+    if (Math.abs(relAlong - STREETCAR_DOOR_FRONT_X) <= 0.75) return STREETCAR_DOOR_FRONT_X;
+    if (Math.abs(relAlong - STREETCAR_DOOR_CENTER_X) <= 0.75) return STREETCAR_DOOR_CENTER_X;
     return null;
   }
 
@@ -848,10 +1134,10 @@ export function createStreetcarSystem(
     elapsed: number,
     out: StreetcarEvalState = _evalScratch
   ): StreetcarEvalState | null {
-    if (footY < -0.45 || footY > 1.25) return null;
+    if (footY < -0.45 || footY > 1.35) return null;
     const centerRouteIdx = Math.round(Math.round(px / GRID_STEP) / STREETCAR_ROUTE_SPACING);
     let best: StreetcarEvalState | null = null;
-    let bestDistSq = 12.0 * 12.0;
+    let bestDistSq = 14.5 * 14.5;
 
     const requiredMinSz = Math.min(-16, Math.round(pz / GRID_STEP) - 10);
     for (let rk = centerRouteIdx - 1; rk <= centerRouteIdx + 1; rk++) {
@@ -860,7 +1146,7 @@ export function createStreetcarSystem(
         const stop = route.stops[s];
         const sdx = px - stop.x;
         const sdz = pz - stop.z;
-        if (sdx * sdx + sdz * sdz > 12.5 * 12.5) continue;
+        if (sdx * sdx + sdz * sdz > 15.0 * 15.0) continue;
 
         const approxCarId = network.getFirstCarIdAtTime(route, elapsed, stop.q);
         for (let cid = approxCarId - 1; cid <= approxCarId + 1; cid++) {
@@ -884,17 +1170,17 @@ export function createStreetcarSystem(
     radius: number,
     footY: number
   ): [number, number] {
-    if (footY < -0.4 || footY > 3.4) return [x, z];
+    if (footY < -0.4 || footY > 4.1) return [x, z];
     let rx = x;
     let rz = z;
     for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
       const slot = pool[i];
       if (!slot.group.visible) continue;
-      if (footY < slot.centerY - 0.5 || footY > slot.centerY + 3.3) continue;
+      if (footY < slot.centerY - 0.5 || footY > slot.centerY + 4.0) continue;
 
       const dx = rx - slot.centerX;
       const dz = rz - slot.centerZ;
-      if (dx * dx + dz * dz > 9.5 * 9.5) continue;
+      if (dx * dx + dz * dz > 11.5 * 11.5) continue;
 
       const relAlong = dx * slot.fwdX + dz * slot.fwdZ;
       const relLat = dx * slot.sideX + dz * slot.sideZ;
@@ -905,8 +1191,8 @@ export function createStreetcarSystem(
       if (Math.abs(relAlong) < halfAlong && Math.abs(relLat) < halfLat) {
         // Allow stepping cleanly into open right-side doorways (+Z) when stopped with doors open
         const openDoorCenter =
-          relLat > 0.35 ? isOpenDoorAt(relAlong, slot.lastDoorOpen) : null;
-        if (openDoorCenter !== null && Math.abs(relAlong - openDoorCenter) <= 0.44) {
+          relLat > 0.45 ? isOpenDoorAt(relAlong, slot.lastDoorOpen) : null;
+        if (openDoorCenter !== null && Math.abs(relAlong - openDoorCenter) <= 0.56) {
           continue;
         }
         const penAlong = halfAlong - Math.abs(relAlong);
@@ -943,16 +1229,16 @@ export function createStreetcarSystem(
       if (
         !sphereIntersectsCone(
           slot.centerX,
-          slot.centerY + 1.75,
+          slot.centerY + 2.1,
           slot.centerZ,
-          8.2,
+          10.2,
           cone
         )
       ) {
         continue;
       }
-      _occScaleMat.makeScale(13.6, 2.75, 2.50);
-      _occScaleMat.setPosition(0, 1.76, 0);
+      _occScaleMat.makeScale(16.4, 3.30, 3.00);
+      _occScaleMat.setPosition(0, 2.12, 0);
       _occWorldMat.multiplyMatrices(slot.bodyMatrixWorld, _occScaleMat);
       const buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
       ptr = extrudePerspectiveIntoBuffer(
@@ -984,8 +1270,8 @@ export function createStreetcarSystem(
       const dz = slot.centerZ - cameraPos.z;
       if (dx * dx + dz * dz > maxDistSq) continue;
 
-      _occScaleMat.makeScale(13.6, 2.75, 2.50);
-      _occScaleMat.setPosition(0, 1.76, 0);
+      _occScaleMat.makeScale(16.4, 3.30, 3.00);
+      _occScaleMat.setPosition(0, 2.12, 0);
       _occWorldMat.multiplyMatrices(slot.bodyMatrixWorld, _occScaleMat);
       const buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
       ptr = extrudeTemplateIntoBuffer(

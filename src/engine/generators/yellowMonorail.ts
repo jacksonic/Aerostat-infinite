@@ -881,7 +881,7 @@ export function createYellowMonorailGenerator(
           if (isRotatedColliderHit(existingColliders, wx, wz, 0.0, 12.0, 0.95)) {
             return 'collider';
           }
-          if (isStreetcarTrackNear && isStreetcarTrackNear(wx, wz, 2.75)) {
+          if (isStreetcarTrackNear && isStreetcarTrackNear(wx, wz, 3.05)) {
             trackHit = true;
           }
         }
