@@ -36,7 +36,6 @@ import {
   MONO_CAR_PITCH,
   MonoCarPose,
   evalMonoCarPoseOnTrack,
-  getMonoCarRockSign,
 } from './generators/monorailTrain';
 import {
   RideableTrainState,
@@ -46,8 +45,9 @@ import {
   SubwayTrainSystem,
   createSubwayTrainSystem,
   evalMonoCarBank,
+  evalMonoCarRockAtLocalX,
   evalRedCarPoseOnTrack,
-  getSubwayCarRockSign,
+  evalSubwayCarRockAtLocalX,
 } from './generators/subwayTrain';
 import {
   STREETCAR_FLOOR_OFFSET_Y,
@@ -521,6 +521,8 @@ export class ExplorationEngine {
     speedNorm: 0,
     rollRad: 0,
     lateralOffset: 0,
+    phaseSeed: 0,
+    brakeRollRad: 0,
     shudderAlong: 0,
     shudderY: 0,
     shudderPitchRad: 0,
@@ -528,6 +530,7 @@ export class ExplorationEngine {
     yaw: 0,
     bankRad: 0,
   };
+  private ridingCarRockScratch = { rollRad: 0, lateralOffset: 0 };
   private monoPoseA: MonoCarPose = {
     carX: 0,
     carZ: 0,
@@ -3394,8 +3397,14 @@ export class ExplorationEngine {
         const relAlong = this.ridingTrain.monoRelAlong ?? 0;
         const relLat = this.ridingTrain.monoRelLat ?? 0;
         const frame = this.evalMonoRiderFrame(st.q ?? 0, relAlong, relLat, st.speedNorm);
-        const carSign = getMonoCarRockSign(relAlong);
-        const totalRoll = frame.bankRad + st.rollRad * carSign;
+        const carRoll = evalMonoCarRockAtLocalX(
+          elapsed,
+          st.speedNorm,
+          st.phaseSeed,
+          st.brakeRollRad,
+          relAlong
+        );
+        const totalRoll = frame.bankRad + carRoll;
         if (Math.abs(totalRoll) > 1e-6) {
           const hPivot = this.camera.position.y - (st.floorY + st.pivotYOffset);
           const cosR = Math.cos(totalRoll);
@@ -3423,9 +3432,16 @@ export class ExplorationEngine {
         const relAlong = this.ridingTrain.redRelAlong ?? 0;
         const relLat = this.ridingTrain.redRelLat ?? 0;
         const frame = this.evalRedRiderFrame(st.q ?? 0, relAlong, relLat);
-        const carSign = getSubwayCarRockSign(relAlong);
-        const carRoll = st.rollRad * carSign;
-        const carLat = st.lateralOffset * carSign;
+        const carRock = evalSubwayCarRockAtLocalX(
+          elapsed,
+          st.speedNorm,
+          st.phaseSeed,
+          st.brakeRollRad,
+          relAlong,
+          this.ridingCarRockScratch
+        );
+        const carRoll = carRock.rollRad;
+        const carLat = carRock.lateralOffset;
         if (Math.abs(carRoll) > 1e-6 || Math.abs(carLat) > 1e-6) {
           const hPivot = this.camera.position.y - (st.floorY + st.pivotYOffset);
           const cosR = Math.cos(carRoll);
@@ -3452,8 +3468,8 @@ export class ExplorationEngine {
           this.camera.quaternion.premultiply(_trainRollQuat);
         }
       } else if (
-        Math.abs(st.rollRad) > 1e-6 ||
-        Math.abs(st.lateralOffset) > 1e-6 ||
+        st.speedNorm > 0.001 ||
+        Math.abs(st.brakeRollRad) > 1e-6 ||
         Math.abs(st.shudderAlong) > 1e-6 ||
         Math.abs(st.shudderY) > 1e-6 ||
         Math.abs(st.shudderPitchRad) > 1e-6
@@ -3462,9 +3478,16 @@ export class ExplorationEngine {
         const relDz = this.camera.position.z - st.worldZ;
         const relAlong = relDx * st.fwdX + relDz * st.fwdZ;
         const relLat = relDx * st.sideX + relDz * st.sideZ;
-        const carSign = getSubwayCarRockSign(relAlong * st.dirSign);
-        const carRoll = st.rollRad * carSign;
-        const carLat = st.lateralOffset * carSign;
+        const carRock = evalSubwayCarRockAtLocalX(
+          elapsed,
+          st.speedNorm,
+          st.phaseSeed,
+          st.brakeRollRad,
+          relAlong * st.dirSign,
+          this.ridingCarRockScratch
+        );
+        const carRoll = carRock.rollRad;
+        const carLat = carRock.lateralOffset;
         if (Math.abs(carRoll) > 1e-6 || Math.abs(carLat) > 1e-6) {
           const hPivot = this.camera.position.y - (st.floorY + st.pivotYOffset);
           const cosR = Math.cos(carRoll);
@@ -3474,9 +3497,11 @@ export class ExplorationEngine {
           this.camera.position.x += dLat * st.sideX;
           this.camera.position.y += dY;
           this.camera.position.z += dLat * st.sideZ;
-          _trainRollAxis.set(st.fwdX, 0, st.fwdZ);
-          _trainRollQuat.setFromAxisAngle(_trainRollAxis, carRoll);
-          this.camera.quaternion.premultiply(_trainRollQuat);
+          if (Math.abs(carRoll) > 1e-6) {
+            _trainRollAxis.set(st.fwdX, 0, st.fwdZ);
+            _trainRollQuat.setFromAxisAngle(_trainRollAxis, carRoll);
+            this.camera.quaternion.premultiply(_trainRollQuat);
+          }
         }
         if (Math.abs(st.shudderAlong) > 1e-6 || Math.abs(st.shudderY) > 1e-6) {
           const alongWorld = st.shudderAlong * st.dirSign;
