@@ -3,13 +3,13 @@ import {
   BLOCK_SIZE,
   CityBlockKind,
   GRID_STEP,
+  STREET_WIDTH,
   WATERFRONT_BZ,
   classifyBlockKind,
   getHotelRotSteps,
   getLowriseRotSteps,
   isGardenBlock,
   isPlazaBlock,
-  isYellowMonorailBlock,
 } from './shared';
 
 export const STREETCAR_ROUTE_SPACING = 3; // Perpendicular N-S routes every 3 blocks (south home = 3k, north home = 3k + 1)
@@ -74,6 +74,38 @@ export function isEWStreetOpen(seed: number, bx: number, sz: number): boolean {
   if (isGardenBlock(seed, bx, sz - 1) && isGardenBlock(seed, bx, sz)) return false;
   if (isPlazaBlock(seed, bx, sz - 1) && isPlazaBlock(seed, bx, sz)) return false;
   return true;
+}
+
+/**
+ * Returns true if world position (wx, wz) lies on an open street roadway (including curbMargin).
+ */
+export function isPointOnOpenRoad(
+  seed: number,
+  wx: number,
+  wz: number,
+  curbMargin = 0
+): boolean {
+  const roadHalf = STREET_WIDTH * 0.5 + curbMargin;
+  const sx = Math.round(wx / GRID_STEP + 0.5);
+  const sz = Math.round(wz / GRID_STEP + 0.5);
+  const sX = (sx - 0.5) * GRID_STEP;
+  const sZ = (sz - 0.5) * GRID_STEP;
+  const onNSBand = Math.abs(wx - sX) < roadHalf;
+  const onEWBand = Math.abs(wz - sZ) < roadHalf;
+  if (!onNSBand && !onEWBand) return false;
+
+  if (onNSBand && onEWBand) {
+    return (
+      isNSStreetOpen(seed, sx, sz - 1) ||
+      isNSStreetOpen(seed, sx, sz) ||
+      isEWStreetOpen(seed, sx - 1, sz) ||
+      isEWStreetOpen(seed, sx, sz)
+    );
+  }
+  if (onNSBand) {
+    return isNSStreetOpen(seed, sx, Math.round(wz / GRID_STEP));
+  }
+  return isEWStreetOpen(seed, Math.round(wx / GRID_STEP), sz);
 }
 
 export interface StreetcarTrackSegment {

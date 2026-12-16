@@ -21,10 +21,6 @@ import {
 } from '../shadowVolumes';
 import {
   CityBuilderContext,
-  MONO_ROT_Y,
-  MONO_TUNNEL_HALF_V,
-  MONO_TUNNEL_MAX_Y,
-  MONO_TUNNEL_MIN_Y,
   WindowBatch,
   addWindowsGrid,
   appendBuildingExteriorDetails,
@@ -32,20 +28,11 @@ import {
   bakeGroupToParts,
   buildInstancedMeshFromMatrices,
   isInsideOppositeUnionPlatform,
-  isYellowMonorailBlock,
   localBoxToWorldAABB,
   localDirToWorld,
-  localRotatedBoxToWorldOBB,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
-import {
-  appendBoxWithMonorailTunnel,
-  appendBuildingTunnelLining,
-  computeTunnelSpanInBox,
-  doesBoxIntersectMonorailTunnel,
-  isPointInMonorailTunnel,
-} from './yellowMonorail';
 import { StreetPropsGenerator } from './streetProps';
 import { SubwayStationGenerator } from './subwayStation';
 
@@ -171,7 +158,6 @@ export function createHotelGenerator(
     const F3 = 10.58;
     const F4 = 15.78;
     const CEIL = 21.8;
-    const hasMonorailTunnel = isYellowMonorailBlock(bx, bz);
 
     const floors: HotelFloorSlab[] = [
       // Ground Lobby
@@ -187,41 +173,20 @@ export function createHotelGenerator(
       { minX: 6.2, maxX: 11.8, minZ: -5.2, maxZ: 15.6, y: F2 },
       { minX: -6.2, maxX: 6.2, minZ: -12.2, maxZ: -9.6, y: F2 },
       { minX: -6.2, maxX: 6.2, minZ: 11.2, maxZ: 15.6, y: F2 },
-      // Floor 3 Ballroom Promenade (leaving wing stairwells & monorail corridor clear)
-      ...(hasMonorailTunnel
-        ? [
-            { minX: -11.8, maxX: -6.2, minZ: -12.2, maxZ: -2.0, y: F3 },
-            { minX: -8.4, maxX: -6.2, minZ: -2.0, maxZ: -0.6, y: F3 },
-            { minX: -6.2, maxX: -0.2, minZ: -12.2, maxZ: -7.2, y: F3 },
-            { minX: -0.2, maxX: 1.6, minZ: -12.2, maxZ: -8.4, y: F3 },
-            { minX: 6.2, maxX: 8.4, minZ: 0.6, maxZ: 8.8, y: F3 },
-            { minX: 6.2, maxX: 11.8, minZ: 8.8, maxZ: 15.6, y: F3 },
-            { minX: -4.2, maxX: 6.2, minZ: 11.2, maxZ: 15.6, y: F3 },
-          ]
-        : [
-            { minX: -11.8, maxX: -6.2, minZ: -12.2, maxZ: -2.0, y: F3 },
-            { minX: -8.4, maxX: -6.2, minZ: -2.0, maxZ: 8.8, y: F3 },
-            { minX: -11.8, maxX: -6.2, minZ: 8.8, maxZ: 15.6, y: F3 },
-            { minX: 6.2, maxX: 11.8, minZ: -12.2, maxZ: -2.0, y: F3 },
-            { minX: 6.2, maxX: 8.4, minZ: -2.0, maxZ: 8.8, y: F3 },
-            { minX: 6.2, maxX: 11.8, minZ: 8.8, maxZ: 15.6, y: F3 },
-            { minX: -6.2, maxX: 6.2, minZ: -12.2, maxZ: -7.2, y: F3 },
-            { minX: -6.2, maxX: 6.2, minZ: 11.2, maxZ: 15.6, y: F3 },
-          ]),
-      // Floor 4 Penthouse Gallery (leaving Rear Stair 3 & monorail corridor clear)
-      ...(hasMonorailTunnel
-        ? [
-            { minX: -11.8, maxX: -5.4, minZ: -12.2, maxZ: -8.0, y: F4 },
-            { minX: -11.8, maxX: -6.2, minZ: -8.0, maxZ: -0.6, y: F4 },
-            { minX: 6.2, maxX: 11.8, minZ: 0.6, maxZ: 15.6, y: F4 },
-            { minX: -4.4, maxX: 6.2, minZ: 11.2, maxZ: 15.6, y: F4 },
-          ]
-        : [
-            { minX: -11.8, maxX: -5.4, minZ: -12.2, maxZ: -8.0, y: F4 },
-            { minX: -11.8, maxX: -6.2, minZ: -8.0, maxZ: 15.6, y: F4 },
-            { minX: 6.2, maxX: 11.8, minZ: -8.0, maxZ: 15.6, y: F4 },
-            { minX: -6.2, maxX: 6.2, minZ: 11.2, maxZ: 15.6, y: F4 },
-          ]),
+      // Floor 3 Ballroom Promenade (leaving wing stairwells open)
+      { minX: -11.8, maxX: -6.2, minZ: -12.2, maxZ: -2.0, y: F3 },
+      { minX: -8.4, maxX: -6.2, minZ: -2.0, maxZ: 8.8, y: F3 },
+      { minX: -11.8, maxX: -6.2, minZ: 8.8, maxZ: 15.6, y: F3 },
+      { minX: 6.2, maxX: 11.8, minZ: -12.2, maxZ: -2.0, y: F3 },
+      { minX: 6.2, maxX: 8.4, minZ: -2.0, maxZ: 8.8, y: F3 },
+      { minX: 6.2, maxX: 11.8, minZ: 8.8, maxZ: 15.6, y: F3 },
+      { minX: -6.2, maxX: 6.2, minZ: -12.2, maxZ: -7.2, y: F3 },
+      { minX: -6.2, maxX: 6.2, minZ: 11.2, maxZ: 15.6, y: F3 },
+      // Floor 4 Penthouse Gallery (leaving Rear Stair 3 clear)
+      { minX: -11.8, maxX: -5.4, minZ: -12.2, maxZ: -8.0, y: F4 },
+      { minX: -11.8, maxX: -6.2, minZ: -8.0, maxZ: 15.6, y: F4 },
+      { minX: 6.2, maxX: 11.8, minZ: -8.0, maxZ: 15.6, y: F4 },
+      { minX: -6.2, maxX: 6.2, minZ: 11.2, maxZ: 15.6, y: F4 },
     ];
 
     const stairs: HotelStairFlight[] = [
@@ -237,7 +202,7 @@ export function createHotelGenerator(
         minZ: -2.0,
         maxZ: 8.8,
         axis: 'z',
-        dir: hasMonorailTunnel ? -1 : 1,
+        dir: 1,
         yLow: F2,
         yHigh: F3,
       },
@@ -245,7 +210,7 @@ export function createHotelGenerator(
       // 3: Grand Rear Penthouse Flight (F3 -> F4)
       {
         minX: -5.4,
-        maxX: hasMonorailTunnel ? 1.6 : 5.4,
+        maxX: 5.4,
         minZ: -11.6,
         maxZ: -8.4,
         axis: 'x',
@@ -486,9 +451,9 @@ export function createHotelGenerator(
         cx,
         cz,
         rotSteps,
-        hasMonorailTunnel ? -1.9 : 0,
+        0,
         -8.28,
-        hasMonorailTunnel ? 3.5 : 5.4,
+        5.4,
         0.14,
         F4 + 1.2,
         F3
@@ -578,58 +543,28 @@ export function createHotelGenerator(
     addBalustrade(6.2, -5.2, 9.0, -5.2, F2);
 
     // Floor 3 Ballroom balustrades
-    if (hasMonorailTunnel) {
-      addBalustrade(-6.2, -7.2, -6.2, -0.6, F3);
-      addBalustrade(-8.4, -0.6, -6.2, -0.6, F3);
-      addBalustrade(-6.2, -7.2, -0.2, -7.2, F3);
-      addBalustrade(6.2, 0.6, 6.2, 11.2, F3);
-      addBalustrade(6.2, 0.6, 8.4, 0.6, F3);
-      addBalustrade(-4.2, 11.2, 6.2, 11.2, F3);
-      addBalustrade(-4.2, 11.2, -4.2, 15.5, F3);
-      // Floor 3 stairwell well-edge guards around Flight 2L/2R
-      addBalustrade(-8.4, -2.0, -8.4, -0.6, F3);
-      addBalustrade(8.4, 0.6, 8.4, 8.8, F3);
-    } else {
-      addBalustrade(-6.2, -7.2, -6.2, 11.2, F3);
-      addBalustrade(6.2, -7.2, 6.2, 11.2, F3);
-      addBalustrade(-6.2, -7.2, 6.2, -7.2, F3);
-      addBalustrade(-6.2, 11.2, 6.2, 11.2, F3);
-      // Floor 3 stairwell well-edge guards around Flight 2L/2R
-      addBalustrade(-8.4, -2.0, -8.4, 8.8, F3);
-      addBalustrade(8.4, -2.0, 8.4, 8.8, F3);
-      addBalustrade(-11.7, -2.0, -8.4, -2.0, F3);
-      addBalustrade(8.4, -2.0, 11.7, -2.0, F3);
-    }
+    addBalustrade(-6.2, -7.2, -6.2, 11.2, F3);
+    addBalustrade(6.2, -7.2, 6.2, 11.2, F3);
+    addBalustrade(-6.2, -7.2, 6.2, -7.2, F3);
+    addBalustrade(-6.2, 11.2, 6.2, 11.2, F3);
+    // Floor 3 stairwell well-edge guards around Flight 2L/2R
+    addBalustrade(-8.4, -2.0, -8.4, 8.8, F3);
+    addBalustrade(8.4, -2.0, 8.4, 8.8, F3);
+    addBalustrade(-11.7, -2.0, -8.4, -2.0, F3);
+    addBalustrade(8.4, -2.0, 11.7, -2.0, F3);
 
     // Floor 4 Penthouse balustrades
-    if (hasMonorailTunnel) {
-      addBalustrade(-6.2, -8.0, -6.2, -0.6, F4);
-      addBalustrade(-11.7, -0.6, -6.2, -0.6, F4);
-      addBalustrade(6.2, 0.6, 6.2, 11.2, F4);
-      addBalustrade(6.2, 0.6, 11.7, 0.6, F4);
-      addBalustrade(-4.4, 11.2, 6.2, 11.2, F4);
-      addBalustrade(-4.4, 11.2, -4.4, 15.5, F4);
-    } else {
-      addBalustrade(-6.2, -8.0, -6.2, 11.2, F4);
-      addBalustrade(6.2, -8.0, 6.2, 11.2, F4);
-      addBalustrade(-6.2, 11.2, 6.2, 11.2, F4);
-    }
+    addBalustrade(-6.2, -8.0, -6.2, 11.2, F4);
+    addBalustrade(6.2, -8.0, 6.2, 11.2, F4);
+    addBalustrade(-6.2, 11.2, 6.2, 11.2, F4);
     //addBalustrade(-5.4, -8.0, 6.2, -8.0, F4);
     //addBalustrade(-5.4, -12.1, -5.4, -8.0, F4);
 
     // 4. Towering 4-Story Atrium Columns & Gilded Art Deco Rings
-    const trimColHeight = MONO_TUNNEL_MIN_Y - 0.12;
     for (const colX of [-6.2, 6.2]) {
       for (const colZ of [-7.4, 1.0, 11.2]) {
-        const colHitsTunnel =
-          hasMonorailTunnel && Math.abs((colX + colZ) * Math.SQRT1_2) <= MONO_TUNNEL_HALF_V + 0.95;
         const shaft = new THREE.Mesh(hotelColShaftGeo, mats.limestone);
-        if (colHitsTunnel) {
-          shaft.scale.y = trimColHeight / CEIL;
-          shaft.position.set(colX, trimColHeight * 0.5, colZ);
-        } else {
-          shaft.position.set(colX, CEIL * 0.5, colZ);
-        }
+        shaft.position.set(colX, CEIL * 0.5, colZ);
         localInteriorGroup.add(shaft);
         colliders.push(
           localBoxToWorldAABB(
@@ -640,12 +575,11 @@ export function createHotelGenerator(
             colZ,
             0.56,
             0.56,
-            colHitsTunnel ? trimColHeight : CEIL,
+            CEIL,
             F1
           )
         );
-        const rings = colHitsTunnel ? [0.38, F2, trimColHeight - 0.18] : [0.38, F2, F3, F4, CEIL - 0.35];
-        for (const ringY of rings) {
+        for (const ringY of [0.38, F2, F3, F4, CEIL - 0.35]) {
           const collar = new THREE.Mesh(hotelColCollarGeo, mats.agedBrass);
           collar.position.set(colX, ringY, colZ);
           localInteriorGroup.add(collar);
@@ -664,32 +598,12 @@ export function createHotelGenerator(
         const rotY = side < 0 ? Math.PI / 2 : -Math.PI / 2;
 
         // Mahogany wainscot band & protruding brass cap rail along wall
-        if (hasMonorailTunnel && fy >= F3 - 0.1) {
-          if (side < 0) {
-            pushBox(mahoganyBoxes, wallX, fy + 0.65, -3.5, 0.14, 1.3, 17.0);
-            pushBox(brassBoxes, wallX, fy + 1.34, -3.5, 0.16, 0.08, 17.0);
-            pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, wallX, fy + 0.65, -3.5, 0.14, 1.3, 17.0);
-            pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, wallX, fy + 1.34, -3.5, 0.18, 0.08, 17.0);
-          } else {
-            pushBox(mahoganyBoxes, wallX, fy + 0.65, 5.1, 0.14, 1.3, 20.2);
-            pushBox(brassBoxes, wallX, fy + 1.34, 5.1, 0.16, 0.08, 20.2);
-            pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, wallX, fy + 0.65, 5.1, 0.14, 1.3, 20.2);
-            pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, wallX, fy + 1.34, 5.1, 0.18, 0.08, 20.2);
-          }
-        } else {
-          pushBox(mahoganyBoxes, wallX, fy + 0.65, 1.6, 0.14, 1.3, 27.2);
-          pushBox(brassBoxes, wallX, fy + 1.34, 1.6, 0.16, 0.08, 27.2);
-          pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, wallX, fy + 0.65, 1.6, 0.14, 1.3, 27.2);
-          pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, wallX, fy + 1.34, 1.6, 0.18, 0.08, 27.2);
-        }
+        pushBox(mahoganyBoxes, wallX, fy + 0.65, 1.6, 0.14, 1.3, 27.2);
+        pushBox(brassBoxes, wallX, fy + 1.34, 1.6, 0.16, 0.08, 27.2);
+        pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, wallX, fy + 0.65, 1.6, 0.14, 1.3, 27.2);
+        pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, wallX, fy + 1.34, 1.6, 0.18, 0.08, 27.2);
 
         for (const dz of [-9.8, -4.0, 2.0, 8.0, 13.4]) {
-          const skipFixture =
-            hasMonorailTunnel &&
-            fy >= F3 - 0.1 &&
-            (isPointInMonorailTunnel(wallX, fy + 1.6, dz, 1.25, 0.8) ||
-              isPointInMonorailTunnel(wallX, fy + 1.6, dz - 1.75, 1.1, 0.8));
-          if (skipFixture) continue;
 
           // Vertical gilded pilaster & glowing Art Deco sconce
           pushBox(giltBoxes, wallX, fy + 2.55, dz - 1.75, 0.18, 4.9, 0.38);
@@ -803,13 +717,6 @@ export function createHotelGenerator(
 
       // Rear wall pilasters & sconces
       for (const rx of [-8.8, -3.4, 3.4, 8.8]) {
-        if (
-          hasMonorailTunnel &&
-          fy >= F3 - 0.1 &&
-          isPointInMonorailTunnel(rx, fy + 1.6, -12.12, 1.1, 0.8)
-        ) {
-          continue;
-        }
         pushBox(giltBoxes, rx, fy + 2.55, -12.12, 0.42, 4.9, 0.18);
         pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, rx, fy + 2.55, -12.12, 0.42, 4.9, 0.18);
         _instDummy.position.set(rx, fy + 2.5, -12.0);
@@ -852,25 +759,14 @@ export function createHotelGenerator(
 
     // 6. Towering 3-Tier Crystal & Brass Central Atrium Chandelier + Foyer Chandeliers
     const mainChandStem = new THREE.Mesh(hotelChandStemGeo, mats.agedBrass);
-    if (hasMonorailTunnel) {
-      mainChandStem.scale.y = 3.6 / 9.6;
-      mainChandStem.position.set(0, CEIL - 1.8, 1.5);
-    } else {
-      mainChandStem.position.set(0, CEIL - 4.8, 1.5);
-    }
+    mainChandStem.position.set(0, CEIL - 4.8, 1.5);
     localInteriorGroup.add(mainChandStem);
 
-    const tiers: Array<{ y: number; r: number; geo: THREE.TorusGeometry; bulbs: number }> = hasMonorailTunnel
-      ? [
-          { y: CEIL - 1.2, r: 3.1, geo: hotelChandRingLargeGeo, bulbs: 16 },
-          { y: CEIL - 2.2, r: 2.05, geo: hotelChandRingMidGeo, bulbs: 12 },
-          { y: CEIL - 3.2, r: 1.05, geo: hotelChandRingSmallGeo, bulbs: 8 },
-        ]
-      : [
-          { y: CEIL - 4.2, r: 3.1, geo: hotelChandRingLargeGeo, bulbs: 16 },
-          { y: CEIL - 6.8, r: 2.05, geo: hotelChandRingMidGeo, bulbs: 12 },
-          { y: CEIL - 9.2, r: 1.05, geo: hotelChandRingSmallGeo, bulbs: 8 },
-        ];
+    const tiers: Array<{ y: number; r: number; geo: THREE.TorusGeometry; bulbs: number }> = [
+      { y: CEIL - 4.2, r: 3.1, geo: hotelChandRingLargeGeo, bulbs: 16 },
+      { y: CEIL - 6.8, r: 2.05, geo: hotelChandRingMidGeo, bulbs: 12 },
+      { y: CEIL - 9.2, r: 1.05, geo: hotelChandRingSmallGeo, bulbs: 8 },
+    ];
     for (const tier of tiers) {
       const rMesh = new THREE.Mesh(tier.geo, mats.agedBrass);
       rMesh.rotation.x = Math.PI / 2;
@@ -967,10 +863,10 @@ export function createHotelGenerator(
     f2Chair.position.set(-9.5, F2, 13.0);
     f2Chair.rotation.y = 0.6;
     const f3Chair = buildArmchair(mats);
-    f3Chair.position.set(9.2, F3, hasMonorailTunnel ? 12.8 : -5.0);
+    f3Chair.position.set(9.2, F3, -5.0);
     f3Chair.rotation.y = -2.2;
     const f4Luggage = buildLuggageStack(mats);
-    f4Luggage.position.set(-8.8, F4, hasMonorailTunnel ? -5.0 : 12.6);
+    f4Luggage.position.set(-8.8, F4, 12.6);
     f4Luggage.rotation.y = 0.4;
     localInteriorGroup.add(f2Chair, f3Chair, f4Luggage);
 
@@ -1022,35 +918,17 @@ export function createHotelGenerator(
     // Atrium Columns + Protruding Gilded Brass Collars
     for (const colX of [-6.2, 6.2]) {
       for (const colZ of [-7.4, 1.0, 11.2]) {
-        const colHitsTunnel =
-          hasMonorailTunnel && Math.abs((colX + colZ) * Math.SQRT1_2) <= MONO_TUNNEL_HALF_V + 0.95;
-        if (colHitsTunnel) {
-          pushStaticBoxCaster(
-            interiorCasters,
-            cx,
-            cz,
-            rotSteps,
-            colX,
-            trimColHeight * 0.5,
-            colZ,
-            0.88,
-            trimColHeight,
-            0.88
-          );
-        } else {
-          pushStaticPrismCaster(
-            interiorCasters,
-            hotelAtriumColOccluder,
-            cx,
-            cz,
-            rotSteps,
-            colX,
-            CEIL * 0.5,
-            colZ
-          );
-        }
-        const rings = colHitsTunnel ? [0.38, F2, trimColHeight - 0.18] : [0.38, F2, F3, F4, CEIL - 0.35];
-        for (const ringY of rings) {
+        pushStaticPrismCaster(
+          interiorCasters,
+          hotelAtriumColOccluder,
+          cx,
+          cz,
+          rotSteps,
+          colX,
+          CEIL * 0.5,
+          colZ
+        );
+        for (const ringY of [0.38, F2, F3, F4, CEIL - 0.35]) {
           pushStaticPrismCaster(
             interiorCasters,
             hotelColCollarOccluder,
@@ -1086,26 +964,8 @@ export function createHotelGenerator(
     }
     // Upper-Floor Lounge Furniture & Penthouse Pedestal
     pushArmchairCasters(interiorCasters, cx, cz, rotSteps, -9.5, F2, 13.0, 0.6);
-    pushArmchairCasters(
-      interiorCasters,
-      cx,
-      cz,
-      rotSteps,
-      9.2,
-      F3,
-      hasMonorailTunnel ? 12.8 : -5.0,
-      -2.2
-    );
-    pushLuggageCasters(
-      interiorCasters,
-      cx,
-      cz,
-      rotSteps,
-      -8.8,
-      F4,
-      hasMonorailTunnel ? -5.0 : 12.6,
-      0.4
-    );
+    pushArmchairCasters(interiorCasters, cx, cz, rotSteps, 9.2, F3, -5.0, -2.2);
+    pushLuggageCasters(interiorCasters, cx, cz, rotSteps, -8.8, F4, 12.6, 0.4);
     if (upperTpl.propType !== 'letter') {
       pushStaticPrismCaster(interiorCasters, pedestalOccluder, cx, cz, rotSteps, 0, F4 + 0.43, 13.4);
     }
@@ -1256,9 +1116,8 @@ export function createHotelGenerator(
     const lightAnchors: LightAnchor[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
 
-    const hasMonorailTunnel = isYellowMonorailBlock(bx, bz);
     const rolledRotSteps = bx === 0 && bz === -1 ? 0 : Math.floor(rng() * 4);
-    const rotSteps = hasMonorailTunnel ? 0 : rolledRotSteps;
+    const rotSteps = rolledRotSteps;
     const localRotGroup = new THREE.Group();
     localRotGroup.rotation.y = rotSteps * (Math.PI / 2);
     surfaceGroup.add(localRotGroup);
@@ -1318,23 +1177,7 @@ export function createHotelGenerator(
       maxY = 26,
       minY = -1
     ) => {
-      if (
-        hasMonorailTunnel &&
-        doesBoxIntersectMonorailTunnel(px, pz, hx * 2, hz * 2, Math.max(0, minY), maxY - Math.max(0, minY))
-      ) {
-        if (minY < MONO_TUNNEL_MIN_Y) {
-          colliders.push(
-            localBoxToWorldAABB(cx, cz, rotSteps, px, pz, hx, hz, MONO_TUNNEL_MIN_Y, minY)
-          );
-        }
-        if (maxY > MONO_TUNNEL_MAX_Y) {
-          colliders.push(
-            localBoxToWorldAABB(cx, cz, rotSteps, px, pz, hx, hz, maxY, MONO_TUNNEL_MAX_Y)
-          );
-        }
-      } else {
-        colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, px, pz, hx, hz, maxY, minY));
-      }
+      colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, px, pz, hx, hz, maxY, minY));
     };
 
     addExtBox(7.2, groundH, 36, -15.4, groundH / 2, 0, facadeMat);
@@ -1487,58 +1330,13 @@ export function createHotelGenerator(
       py: number,
       pz: number
     ) => {
-      if (hasMonorailTunnel) {
-        appendBoxWithMonorailTunnel(
-          hotelExtGroup,
-          hotelExtTmpGeos,
-          px,
-          pz,
-          bw,
-          bd,
-          py - bh * 0.5,
-          bh,
-          facadeMat,
-          20
-        );
-      } else {
-        addExtBox(bw, bh, bd, px, py, pz, facadeMat);
-      }
+      addExtBox(bw, bh, bd, px, py, pz, facadeMat);
     };
     addTier1Wall(6.2, tier1H + 0.8, 34, -14.9, groundH + tier1H / 2, 0);
     addTier1Wall(6.2, tier1H + 0.8, 34, 14.9, groundH + tier1H / 2, 0);
     addTier1Wall(23.6, tier1H + 0.8, 4.8, 0, groundH + tier1H / 2, -14.6);
     addTier1Wall(23.6, tier1H + 0.8, 1.4, 0, groundH + tier1H / 2, 16.3);
     addExtBox(36, 1.0, 34, 0, groundH + tier1H + 0.1, 0, facadeMat);
-
-    if (hasMonorailTunnel) {
-      const hotelSpan = computeTunnelSpanInBox(0, 0, 36, 34);
-      if (hotelSpan) {
-        appendBuildingTunnelLining(
-          hotelExtGroup,
-          hotelExtTmpGeos,
-          hotelSpan.uMin,
-          hotelSpan.uMax,
-          mats,
-          lightAnchors,
-          cx,
-          cz,
-          { enclosedWalls: true, addPortals: true }
-        );
-        colliders.push(
-          localRotatedBoxToWorldOBB(
-            cx,
-            cz,
-            MONO_ROT_Y,
-            (hotelSpan.uMin + hotelSpan.uMax) * 0.5,
-            0,
-            (hotelSpan.uMax - hotelSpan.uMin) * 0.5,
-            MONO_TUNNEL_HALF_V,
-            MONO_TUNNEL_MAX_Y,
-            MONO_TUNNEL_MIN_Y
-          )
-        );
-      }
-    }
 
     appendBuildingExteriorDetails(hotelExtGroup, hotelExtTmpGeos, {
       x: 0,
@@ -1555,14 +1353,6 @@ export function createHotelGenerator(
       includeCornice: true,
       solidCornice: true,
       includeRoof: true,
-      skipYRange: hasMonorailTunnel
-        ? {
-            minY: MONO_TUNNEL_MIN_Y - 0.15,
-            maxY: MONO_TUNNEL_MAX_Y + 0.15,
-            testXZ: (lx, lz) =>
-              isPointInMonorailTunnel(lx, MONO_TUNNEL_MIN_Y + 2, lz, 0.7, 0.5),
-          }
-        : undefined,
     });
     addWindowsGrid(
       windowBatch,
@@ -1573,10 +1363,7 @@ export function createHotelGenerator(
       rng,
       false,
       0,
-      0,
-      hasMonorailTunnel
-        ? (lx, ly, lz) => isPointInMonorailTunnel(lx, ly, lz, 0.7, 0.45)
-        : undefined
+      0
     );
 
     const tier2H = 14 + Math.floor(rng() * 8);
@@ -1982,20 +1769,8 @@ export function createHotelGenerator(
       w: number,
       d: number
     ) => {
-      const yBase = groundH - 0.4;
       const h = tier1H + 0.8;
-      if (hasMonorailTunnel && doesBoxIntersectMonorailTunnel(px, pz, w, d, yBase, h)) {
-        const lowH = MONO_TUNNEL_MIN_Y - yBase;
-        if (lowH > 0.05) {
-          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, px, yBase + lowH * 0.5, pz, w, lowH, d);
-        }
-        const highH = yBase + h - MONO_TUNNEL_MAX_Y;
-        if (highH > 0.05) {
-          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, px, MONO_TUNNEL_MAX_Y + highH * 0.5, pz, w, highH, d);
-        }
-      } else {
-        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, px, groundH + tier1H / 2, pz, w, h, d);
-      }
+      pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, px, groundH + tier1H / 2, pz, w, h, d);
     };
     pushTier1WallCaster(-14.9, 0, 6.2, 34);
     pushTier1WallCaster(14.9, 0, 6.2, 34);

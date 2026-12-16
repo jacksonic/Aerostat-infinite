@@ -9,8 +9,8 @@ import {
 import {
   MONO_BOGIE_HALF_BASE,
   MonoTrackPoint,
-  evalMonoTrackPoint,
 } from './shared';
+import { evalMonoTrackPoint } from './monorailPath';
 import type {
   BakedTrainPart,
   TrainCommonMaterials,
@@ -123,12 +123,13 @@ export function evalMonoCarPoseOnTrack(
     frontBogieZ: 0,
     frontBogieYaw: 0,
     curvature: 0,
-  }
+  },
+  seed?: number
 ): MonoCarPose {
   const qCar = qCenter + carOffsetX;
-  evalMonoTrackPoint(qCar - MONO_BOGIE_HALF_BASE, _rearBogiePt);
-  evalMonoTrackPoint(qCar + MONO_BOGIE_HALF_BASE, _frontBogiePt);
-  evalMonoTrackPoint(qCar, _midBogiePt);
+  evalMonoTrackPoint(qCar - MONO_BOGIE_HALF_BASE, _rearBogiePt, seed);
+  evalMonoTrackPoint(qCar + MONO_BOGIE_HALF_BASE, _frontBogiePt, seed);
+  evalMonoTrackPoint(qCar, _midBogiePt, seed);
 
   const carX = (_rearBogiePt.x + _frontBogiePt.x) * 0.5;
   const carZ = (_rearBogiePt.z + _frontBogiePt.z) * 0.5;

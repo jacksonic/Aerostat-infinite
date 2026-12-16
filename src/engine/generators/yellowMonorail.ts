@@ -18,6 +18,7 @@ import {
   BLOCK_SIZE,
   CityBlockKind,
   CityBuilderContext,
+  GRID_STEP,
   MONO_FLOOR_Y,
   MONO_HALF_SPAN_U,
   MONO_LOOP_ARC2_LEN,
@@ -35,12 +36,25 @@ import {
   MONO_TUNNEL_MIN_Y,
   applyBoxWorldUVs,
   bakeGroupToParts,
-  evalMonoTrackPoint,
   isInsideOppositeUnionPlatform,
   isYellowMonorailStation,
   localRotatedBoxToWorldOBB,
   localRotatedToWorldXZ,
 } from './shared';
+import {
+  DetourLocalPoint,
+  MONO_DETOUR_CORNER_PIER_COORD,
+  MONO_DETOUR_PORTAL_FOOT_LAT,
+  MONO_DETOUR_R2,
+  MONO_DETOUR_STREET_BENT_OFFSETS,
+  MONO_DETOUR_T1,
+  evalHotelDetourAtSegParam,
+  evalMonoTrackPoint,
+  getHotelDetourSide,
+  getStraightMonorailBentUs,
+  isYellowMonorailHotel,
+} from './monorailPath';
+import { isPointOnOpenRoad } from './streetcarNetwork';
 
 export type Pt2 = [number, number];
 
@@ -884,7 +898,7 @@ export function createYellowMonorailGenerator(
         candU: number,
         sgn: -1 | 1,
         footV: number
-      ): 'ok' | 'collider' | 'track' => {
+      ): 'ok' | 'collider' | 'track' | 'road' => {
         const [wx, wz] = localRotatedToWorldXZ(candU, sgn * footV, cx, cz, MONO_ROT_Y);
         if (footV > 8.0 && (Math.abs(wx - cx) > 42.0 || Math.abs(wz - cz) > 42.0)) {
           return 'collider';
@@ -894,6 +908,9 @@ export function createYellowMonorailGenerator(
         }
         if (isRotatedColliderHit(existingColliders, wx, wz, 0.0, 12.0, 0.95)) {
           return 'collider';
+        }
+        if (isPointOnOpenRoad(ctx.seed, wx, wz, 0.72)) {
+          return 'road';
         }
         if (
           (isStreetcarTrackNear && isStreetcarTrackNear(wx, wz, 3.05)) ||
@@ -915,13 +932,20 @@ export function createYellowMonorailGenerator(
       const negBase = checkSingleFoot(uPos, -1, baseFootV);
       const posBase = checkSingleFoot(uPos, 1, baseFootV);
       if (negBase !== 'ok' || posBase !== 'ok') {
-        if (negBase !== 'track' && posBase !== 'track') {
+        if (
+          negBase !== 'track' &&
+          negBase !== 'road' &&
+          posBase !== 'track' &&
+          posBase !== 'road'
+        ) {
           return;
         }
-        const wideCandidates = [10.0, 11.5, 13.0, 14.5, 16.0, 16.5, 17.0, 17.5, 18.0];
+        const wideCandidates = [
+          5.75, 5.2, 7.2, 8.5, 10.0, 11.5, 13.0, 14.5, 16.0, 16.5, 17.0, 17.5, 18.0,
+        ];
         let resolved = false;
 
-        // Priority 1: Symmetric wide straddle portal at rawUPos
+        // Priority 1: Symmetric sidewalk portal at rawUPos
         for (let i = 0; i < wideCandidates.length; i++) {
           const candV = wideCandidates[i];
           if (
@@ -935,7 +959,7 @@ export function createYellowMonorailGenerator(
           }
         }
 
-        // Priority 2: Asymmetric wide straddle portal at rawUPos
+        // Priority 2: Asymmetric sidewalk portal at rawUPos
         if (!resolved) {
           const allCandidates = [baseFootV, ...wideCandidates];
           let foundNeg: number | null = negBase === 'ok' ? baseFootV : null;
@@ -963,12 +987,16 @@ export function createYellowMonorailGenerator(
           }
         }
 
-        // Priority 3: Shift uPos +/- 6.5 (trying standard and wider spans)
+        // Priority 3: Shift uPos inward or outward onto sidewalk clear of roads/tracks
         if (!resolved) {
           const allCandidates = [baseFootV, ...wideCandidates];
-          for (const delta of [6.5, -6.5]) {
+          const shiftDeltas =
+            uPos < 0
+              ? [2.0, -2.0, 4.0, -4.0, 6.5, -6.5, 9.0, -9.0]
+              : [-2.0, 2.0, -4.0, 4.0, -6.5, 6.5, -9.0, 9.0];
+          for (const delta of shiftDeltas) {
             const candU = uPos + delta;
-            if (Math.abs(candU) > 46.0) continue;
+            if (Math.abs(candU) > 44.0) continue;
             for (let i = 0; i < allCandidates.length; i++) {
               const candV = allCandidates[i];
               if (
@@ -1726,23 +1754,556 @@ export function createYellowMonorailGenerator(
     });
   }
 
+  /**
+   * Builds the curved 1930s riveted steel lattice truss guideway & twin overhead running rails
+   * routing around a Grand Hotel overtop of its adjacent perimeter streets.
+   */
+  function addHotelDetourGuideway(
+    targetGroup: THREE.Group,
+    staticCasters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    side: -1 | 1
+  ): void {
+    const rootBakeGroup = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const crossSpan = MONO_TRACK_V * 2 + 0.56;
+
+    const pushTrussBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      lx: number,
+      ly: number,
+      lz: number,
+      mat: THREE.Material,
+      yaw: number,
+      rotX = 0,
+      rotZ = 0,
+      castShadow = false
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 10);
+      tmpGeos.push(geo);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(lx, ly, lz);
+      mesh.rotation.order = 'YXZ';
+      mesh.rotation.set(rotX, yaw, rotZ);
+      rootBakeGroup.add(mesh);
+      if (castShadow) {
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, ly, lz, bw, bh, bd, rotX, yaw, rotZ);
+      }
+    };
+
+    const bayCounts = [6, 9, 12, 9, 6] as const;
+    const p0Scratch: DetourLocalPoint = { lx: 0, lz: 0, tx: 0, tz: 0, curvature: 0 };
+    const p1Scratch: DetourLocalPoint = { lx: 0, lz: 0, tx: 0, tz: 0, curvature: 0 };
+    const c0Scratch: DetourLocalPoint = { lx: 0, lz: 0, tx: 0, tz: 0, curvature: 0 };
+    const c1Scratch: DetourLocalPoint = { lx: 0, lz: 0, tx: 0, tz: 0, curvature: 0 };
+    const c2Scratch: DetourLocalPoint = { lx: 0, lz: 0, tx: 0, tz: 0, curvature: 0 };
+
+    let globalBayIdx = 0;
+    for (let segIdx = 0; segIdx < 5; segIdx++) {
+      const typedSeg = segIdx as 0 | 1 | 2 | 3 | 4;
+      const bays = bayCounts[segIdx];
+      const isStraightSeg = segIdx === 1 || segIdx === 3;
+
+      for (let i = 0; i < bays; i++) {
+        const t0 = i / bays;
+        const t1 = (i + 1) / bays;
+        const diagDir = globalBayIdx % 2 === 0 ? 1 : -1;
+
+        for (const sgn of [-1, 1] as const) {
+          const tv = sgn * MONO_TRACK_V;
+          evalHotelDetourAtSegParam(side, tv, typedSeg, t0, p0Scratch);
+          evalHotelDetourAtSegParam(side, tv, typedSeg, t1, p1Scratch);
+
+          const dx = p1Scratch.lx - p0Scratch.lx;
+          const dz = p1Scratch.lz - p0Scratch.lz;
+          const segLen = Math.hypot(dx, dz) || 0.01;
+          const segYaw = Math.atan2(-dz, dx);
+          const lxMid = (p0Scratch.lx + p1Scratch.lx) * 0.5;
+          const lzMid = (p0Scratch.lz + p1Scratch.lz) * 0.5;
+          const padLen = isStraightSeg ? segLen : segLen + 0.08;
+
+          pushTrussBox(padLen, 0.14, 0.16, lxMid, MONO_RAIL_Y + 0.03, lzMid, mats.rustedIron, segYaw);
+          pushTrussBox(padLen, 0.24, 0.08, lxMid, MONO_RAIL_Y + 0.20, lzMid, mats.monorailSteel, segYaw);
+          pushTrussBox(
+            padLen,
+            0.22,
+            0.48,
+            lxMid,
+            15.88,
+            lzMid,
+            mats.monorailSteel,
+            segYaw,
+            0,
+            0,
+            isStraightSeg
+          );
+          pushTrussBox(
+            padLen,
+            0.22,
+            0.52,
+            lxMid,
+            MONO_TRUSS_TOP_Y - 0.06,
+            lzMid,
+            mats.monorailSteel,
+            segYaw,
+            0,
+            0,
+            isStraightSeg
+          );
+
+          const nX = -dz / segLen;
+          const nZ = dx / segLen;
+          pushTrussBox(
+            padLen,
+            0.06,
+            0.05,
+            lxMid - sgn * 0.14 * nX,
+            MONO_RAIL_Y + 0.16,
+            lzMid - sgn * 0.14 * nZ,
+            mats.agedBrass,
+            segYaw
+          );
+
+          // Vertical stanchion at bay start & diagonal web strut
+          pushTrussBox(0.18, 1.48, 0.34, p0Scratch.lx, 16.60, p0Scratch.lz, mats.monorailSteel, segYaw);
+          const diagLen = Math.hypot(segLen * 0.94, 1.38);
+          const diagAng = Math.atan2(1.38, segLen);
+          pushTrussBox(
+            diagLen,
+            0.12,
+            0.18,
+            lxMid,
+            16.60,
+            lzMid,
+            mats.monorailSteel,
+            segYaw,
+            0,
+            diagDir * diagAng
+          );
+
+          if (!isStraightSeg && i % 2 === 0) {
+            pushStaticBoxCaster(
+              staticCasters,
+              cx,
+              cz,
+              0,
+              lxMid,
+              16.60,
+              lzMid,
+              segLen * 1.95,
+              1.62,
+              0.54,
+              0,
+              segYaw,
+              0
+            );
+          }
+        }
+
+        // Transverse cross-trusses tying Track 0 & Track 1 together every 2 bays
+        if (i % 2 === 0) {
+          evalHotelDetourAtSegParam(side, 0, typedSeg, t0, c0Scratch);
+          const cYaw = Math.atan2(-c0Scratch.tz, c0Scratch.tx);
+          pushTrussBox(
+            0.24,
+            0.22,
+            crossSpan,
+            c0Scratch.lx,
+            16.30,
+            c0Scratch.lz,
+            mats.monorailSteel,
+            cYaw,
+            0,
+            0,
+            true
+          );
+          pushTrussBox(
+            0.26,
+            0.24,
+            crossSpan + 0.2,
+            c0Scratch.lx,
+            MONO_TRUSS_TOP_Y - 0.04,
+            c0Scratch.lz,
+            mats.monorailSteel,
+            cYaw
+          );
+          pushTrussBox(0.14, 1.06, 0.14, c0Scratch.lx, 16.78, c0Scratch.lz, mats.monorailSteel, cYaw);
+
+          if (isStraightSeg && i + 2 <= bays) {
+            evalHotelDetourAtSegParam(side, 0, typedSeg, (i + 1) / bays, c1Scratch);
+            evalHotelDetourAtSegParam(side, 0, typedSeg, (i + 2) / bays, c2Scratch);
+            const windDu = Math.hypot(c2Scratch.lx - c0Scratch.lx, c2Scratch.lz - c0Scratch.lz) * 0.95;
+            const windDv = crossSpan * 0.85;
+            const windLen = Math.hypot(windDu, windDv);
+            const windAngY = Math.atan2(windDu, windDv);
+            pushTrussBox(
+              0.14,
+              0.08,
+              windLen,
+              c1Scratch.lx,
+              MONO_TRUSS_TOP_Y - 0.05,
+              c1Scratch.lz,
+              mats.monorailSteel,
+              cYaw + windAngY
+            );
+            pushTrussBox(
+              0.14,
+              0.08,
+              windLen,
+              c1Scratch.lx,
+              MONO_TRUSS_TOP_Y - 0.05,
+              c1Scratch.lz,
+              mats.monorailSteel,
+              cYaw - windAngY
+            );
+          }
+        }
+
+        globalBayIdx++;
+      }
+    }
+
+    const bakedParts = bakeGroupToParts(rootBakeGroup, (g) => g);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    for (let i = 0; i < bakedParts.length; i++) {
+      const part = bakedParts[i];
+      const mesh = new THREE.Mesh(part.geo, part.mat);
+      mesh.castShadow = !isSoftwareGl;
+      mesh.receiveShadow = true;
+      targetGroup.add(mesh);
+    }
+  }
+
+  /**
+   * Builds a 1930s riveted steel street-straddling portal bent whose legs stand cleanly on
+   * the sidewalks on both sides of a detour street (never inside the open roadway).
+   */
+  function addStreetSidewalkPortalBent(
+    detourBakeGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    colliders: CollisionBox[],
+    existingColliders: CollisionBox[],
+    staticCasters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    bxLocal: number,
+    bzLocal: number,
+    bentYaw: number
+  ): void {
+    const legTopLatFor = (footLat: number): number => Math.max(4.05, footLat - 1.0);
+    const cosB = Math.cos(bentYaw);
+    const sinB = Math.sin(bentYaw);
+
+    const checkSingleFoot = (alongDelta: number, sgn: -1 | 1, footLat: number): boolean => {
+      const bCenterX = bxLocal + alongDelta * cosB;
+      const bCenterZ = bzLocal - alongDelta * sinB;
+      const [wx, wz] = localRotatedToWorldXZ(0, sgn * footLat, cx + bCenterX, cz + bCenterZ, bentYaw);
+      if (isRotatedColliderHit(existingColliders, wx, wz, 0.0, 12.0, 0.85)) {
+        return false;
+      }
+      if (isPointOnOpenRoad(ctx.seed, wx, wz, 0.72)) {
+        return false;
+      }
+      if (
+        (isStreetcarTrackNear && isStreetcarTrackNear(wx, wz, 3.05)) ||
+        ctx.isPointInStreetcarClearance(wx, wz, 0.75)
+      ) {
+        return false;
+      }
+      const topLat = legTopLatFor(footLat);
+      for (const t of [0.22, 0.35]) {
+        const midLat = THREE.MathUtils.lerp(footLat, topLat, t);
+        const [mx, mz] = localRotatedToWorldXZ(0, sgn * midLat, cx + bCenterX, cz + bCenterZ, bentYaw);
+        if (ctx.isPointInStreetcarClearance(mx, mz, 0.75)) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const footLatCands = [MONO_DETOUR_PORTAL_FOOT_LAT, 7.9, 8.5, 6.95];
+    const alongDeltas = [0.0, 2.0, -2.0, 4.0, -4.0];
+    let chosenAlong = 0.0;
+    let legFootLatNeg = MONO_DETOUR_PORTAL_FOOT_LAT;
+    let legFootLatPos = MONO_DETOUR_PORTAL_FOOT_LAT;
+    let resolved = false;
+
+    for (const delta of alongDeltas) {
+      let negFound: number | null = null;
+      let posFound: number | null = null;
+      for (let i = 0; i < footLatCands.length; i++) {
+        if (checkSingleFoot(delta, -1, footLatCands[i])) {
+          negFound = footLatCands[i];
+          break;
+        }
+      }
+      for (let i = 0; i < footLatCands.length; i++) {
+        if (checkSingleFoot(delta, 1, footLatCands[i])) {
+          posFound = footLatCands[i];
+          break;
+        }
+      }
+      if (negFound !== null && posFound !== null) {
+        chosenAlong = delta;
+        legFootLatNeg = negFound;
+        legFootLatPos = posFound;
+        resolved = true;
+        break;
+      }
+    }
+    if (!resolved) return;
+
+    const centerX = bxLocal + chosenAlong * cosB;
+    const centerZ = bzLocal - chosenAlong * sinB;
+    const bentGroup = new THREE.Group();
+    bentGroup.position.set(centerX, 0, centerZ);
+    bentGroup.rotation.y = bentYaw;
+    detourBakeGroup.add(bentGroup);
+
+    const pushBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      lx: number,
+      ly: number,
+      lz: number,
+      mat: THREE.Material,
+      rotX = 0
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 10);
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(lx, ly, lz);
+      if (rotX !== 0) m.rotation.set(rotX, 0, 0);
+      bentGroup.add(m);
+    };
+
+    const footTopY = 0.55;
+    const legTopY = 16.05;
+    const dY = legTopY - footTopY;
+    const legTopLatNeg = legTopLatFor(legFootLatNeg);
+    const legTopLatPos = legTopLatFor(legFootLatPos);
+
+    for (const sgn of [-1, 1] as const) {
+      const legFootLat = sgn < 0 ? legFootLatNeg : legFootLatPos;
+      const legTopLat = sgn < 0 ? legTopLatNeg : legTopLatPos;
+      const dLat = legFootLat - legTopLat;
+      const legLen = Math.hypot(dY, dLat);
+      const tiltX = Math.atan2(dLat, dY);
+      const fv = sgn * legFootLat;
+
+      pushBox(1.15, Math.max(0.8, footTopY + 0.4), 1.15, 0, (footTopY - 0.4) * 0.5, fv, mats.limestone);
+      pushBox(0.95, 0.24, 0.95, 0, footTopY + 0.12, fv, mats.monorailSteel);
+
+      const midLat = sgn * (legFootLat + legTopLat) * 0.5;
+      const midY = (footTopY + legTopY) * 0.5;
+      for (const xOff of [-0.28, 0.28]) {
+        pushBox(0.18, legLen, 0.42, xOff, midY, midLat, mats.monorailSteel, -sgn * tiltX);
+      }
+      const laceSteps = 6;
+      for (let k = 1; k < laceSteps; k++) {
+        const t = k / laceSteps;
+        const lv = sgn * THREE.MathUtils.lerp(legFootLat, legTopLat, t);
+        const ly = THREE.MathUtils.lerp(footTopY, legTopY, t);
+        pushBox(0.64, 0.14, 0.36, 0, ly, lv, mats.monorailSteel, -sgn * tiltX);
+      }
+      pushBox(0.42, 0.30, 2.5, 0, 15.32, sgn * (legTopLat - 0.85), mats.monorailSteel, sgn * 0.62);
+
+      colliders.push(
+        localRotatedBoxToWorldOBB(
+          cx + centerX,
+          cz + centerZ,
+          bentYaw,
+          0,
+          fv,
+          0.62,
+          0.62,
+          footTopY + 4.0,
+          -0.5
+        )
+      );
+      const [midWx, midWz] = localRotatedToWorldXZ(0, midLat, cx + centerX, cz + centerZ, bentYaw);
+      pushStaticBoxCaster(
+        staticCasters,
+        cx,
+        cz,
+        0,
+        midWx - cx,
+        midY,
+        midWz - cz,
+        0.72,
+        legLen,
+        0.55,
+        -sgn * tiltX,
+        bentYaw,
+        0
+      );
+    }
+
+    // Overhead riveted cross-truss portal girder spanning both sidewalks and both tracks
+    const latMinTop = -legTopLatNeg - 0.55;
+    const latMaxTop = legTopLatPos + 0.55;
+    const headSpan = latMaxTop - latMinTop;
+    const headMidLat = (latMinTop + latMaxTop) * 0.5;
+    pushBox(0.68, 0.28, headSpan, 0, 15.94, headMidLat, mats.monorailSteel);
+    pushBox(0.72, 0.30, headSpan + 0.3, 0, 17.42, headMidLat, mats.monorailSteel);
+    for (const pv of [-2.55, 0, 2.55]) {
+      pushBox(0.46, 1.48, 0.24, 0, 16.68, pv, mats.monorailSteel);
+    }
+    for (const sgn of [-1, 1] as const) {
+      const legTopLat = sgn < 0 ? legTopLatNeg : legTopLatPos;
+      const outerLat = legTopLat - 0.15;
+      if (legTopLat <= 4.5) {
+        pushBox(0.46, 1.48, 0.24, 0, 16.68, sgn * outerLat, mats.monorailSteel);
+      } else {
+        const outerBays = Math.max(2, Math.round((outerLat - 2.55) / 2.55));
+        const bayW = (outerLat - 2.55) / outerBays;
+        const diagLen = Math.hypot(bayW * 0.88, 1.18);
+        const diagAng = Math.atan2(1.18, bayW * 0.88);
+        for (let k = 1; k <= outerBays; k++) {
+          const v0 = sgn * (2.55 + (k - 1) * bayW);
+          const v1 = sgn * (2.55 + k * bayW);
+          pushBox(0.46, 1.48, 0.24, 0, 16.68, v1, mats.monorailSteel);
+          const rotX = (k % 2 === 0 ? 1 : -1) * sgn * diagAng;
+          const diagBw = k % 2 === 0 ? 0.26 : 0.30;
+          pushBox(diagBw, 0.16, diagLen, 0, 16.68, (v0 + v1) * 0.5, mats.monorailSteel, rotX);
+        }
+      }
+    }
+    const [wxC, wzC] = localRotatedToWorldXZ(0, headMidLat, cx + centerX, cz + centerZ, bentYaw);
+    pushStaticBoxCaster(staticCasters, cx, cz, 0, wxC - cx, 16.68, wzC - cz, 0.7, 1.6, headSpan, 0, bentYaw, 0);
+  }
+
+  /**
+   * Builds a heavy 1930s riveted steel cantilever pier anchored squarely on the hotel corner
+   * sidewalk at ±(25.49, 25.49), reaching overhead to support both tracks around the 90° curve apex.
+   */
+  function addCornerSidewalkCantileverPier(
+    detourBakeGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    colliders: CollisionBox[],
+    staticCasters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    side: -1 | 1
+  ): void {
+    const pierGroup = new THREE.Group();
+    pierGroup.rotation.y = MONO_ROT_Y;
+    detourBakeGroup.add(pierGroup);
+
+    const pushBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      u: number,
+      y: number,
+      v: number,
+      mat: THREE.Material,
+      rotX = 0
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 10);
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(u, y, v);
+      if (rotX !== 0) m.rotation.set(rotX, 0, 0);
+      pierGroup.add(m);
+    };
+
+    const vPier = side * MONO_DETOUR_CORNER_PIER_COORD * Math.SQRT2;
+    const c2Offset = 35 - MONO_DETOUR_R2;
+    const vCurve = side * (c2Offset + MONO_DETOUR_R2 * Math.SQRT1_2) * Math.SQRT2;
+    const vPierEdge = vPier - side * 0.72;
+    const vOuterTip = vCurve + side * 3.30;
+    const headVMin = Math.min(vPierEdge, vOuterTip);
+    const headVMax = Math.max(vPierEdge, vOuterTip);
+    const headSpan = headVMax - headVMin;
+    const headMidV = (headVMin + headVMax) * 0.5;
+
+    // Stepped limestone & steel sidewalk pier pedestal + double-chord vertical column
+    pushBox(1.45, 0.85, 1.45, 0, 0.425, vPier, mats.limestone);
+    pushBox(1.15, 0.24, 1.15, 0, 0.97, vPier, mats.monorailSteel);
+    for (const uOff of [-0.28, 0.28]) {
+      pushBox(0.22, 14.95, 0.50, uOff, 8.56, vPier, mats.monorailSteel);
+    }
+    for (let k = 0; k < 7; k++) {
+      pushBox(0.76, 0.14, 0.42, 0, 1.9 + k * 2.0, vPier, mats.monorailSteel);
+    }
+
+    // High angled haunch knee brace strictly above car roofs (y = 14.3..15.94)
+    const braceDv = 1.95;
+    const braceDy = 1.64;
+    const braceLen = Math.hypot(braceDv, braceDy);
+    const braceRotX = -side * Math.atan2(braceDy, braceDv);
+    pushBox(0.42, 0.28, braceLen, 0, 15.12, vPier + side * (braceDv * 0.5), mats.monorailSteel, braceRotX);
+
+    // Overhead cantilevered riveted truss head reaching across both curved tracks
+    pushBox(0.68, 0.28, headSpan, 0, 15.94, headMidV, mats.monorailSteel);
+    pushBox(0.72, 0.30, headSpan + 0.3, 0, 17.42, headMidV, mats.monorailSteel);
+
+    const postVs = [
+      vPier,
+      vCurve - side * MONO_TRACK_V,
+      vCurve,
+      vCurve + side * MONO_TRACK_V,
+      vCurve + side * 3.10,
+    ];
+    for (let i = 0; i < postVs.length; i++) {
+      pushBox(0.46, 1.48, 0.24, 0, 16.68, postVs[i], mats.monorailSteel);
+      if (i + 1 < postVs.length) {
+        const va = postVs[i];
+        const vb = postVs[i + 1];
+        const span = Math.abs(vb - va);
+        const diagLen = Math.hypot(span * 0.88, 1.18);
+        const diagAng = Math.atan2(1.18, span * 0.88);
+        const signDir = vb >= va ? 1 : -1;
+        const rotX = (i % 2 === 0 ? 1 : -1) * signDir * diagAng;
+        pushBox(i % 2 === 0 ? 0.26 : 0.30, 0.16, diagLen, 0, 16.68, (va + vb) * 0.5, mats.monorailSteel, rotX);
+      }
+    }
+
+    colliders.push(
+      localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 0, vPier, 0.76, 0.76, 16.2, -0.5)
+    );
+    const [wxCol, wzCol] = localRotatedToWorldXZ(0, vPier, cx, cz, MONO_ROT_Y);
+    pushStaticBoxCaster(staticCasters, cx, cz, 0, wxCol - cx, 8.0, wzCol - cz, 0.80, 15.9, 0.58, 0, MONO_ROT_Y, 0);
+    const [wxHead, wzHead] = localRotatedToWorldXZ(0, headMidV, cx, cz, MONO_ROT_Y);
+    pushStaticBoxCaster(staticCasters, cx, cz, 0, wxHead - cx, 16.68, wzHead - cz, 0.72, 1.65, headSpan, 0, MONO_ROT_Y, 0);
+  }
+
   function attachYellowMonorailViaduct(
     rec: CityBlockRecord,
     kind: CityBlockKind,
     rng: () => number
   ): void {
     rec.hasMonorail = true;
-    const cx = rec.bx * (BLOCK_SIZE + 12);
-    const cz = rec.bz * (BLOCK_SIZE + 12);
+    const cx = rec.bx * GRID_STEP;
+    const cz = rec.bz * GRID_STEP;
     const blockWorldU = (cx - cz) * Math.SQRT1_2;
     const staticCasters: StaticShadowCaster[] = [];
     const existingColliders = [...rec.colliders];
 
     const isOceanStubEnd = kind === 'ocean' && rec.bx === -2 && rec.bz === 2;
-    const uStart = isOceanStubEnd ? MONO_LOOP_JOIN_U - blockWorldU : -MONO_HALF_SPAN_U + 0.01;
-    const uEnd = MONO_HALF_SPAN_U - 0.01;
+    const isHotelBlock = kind === 'hotel' && rec.bx >= 1;
+    const hotelSide = isHotelBlock ? getHotelDetourSide(ctx.seed, rec.bx, rec.bz) : -1;
 
-    addSharedMonorailGuideway(rec.surfaceGroup, staticCasters, cx, cz, uStart, uEnd);
+    if (isHotelBlock) {
+      addHotelDetourGuideway(rec.surfaceGroup, staticCasters, cx, cz, hotelSide);
+    } else {
+      const prevHotel = isYellowMonorailHotel(ctx.seed, rec.bx - 1, rec.bz + 1);
+      const nextHotel = isYellowMonorailHotel(ctx.seed, rec.bx + 1, rec.bz - 1);
+      const uStart = isOceanStubEnd
+        ? MONO_LOOP_JOIN_U - blockWorldU
+        : prevHotel
+          ? -MONO_HALF_SPAN_U + MONO_DETOUR_T1 - 0.02
+          : -MONO_HALF_SPAN_U + 0.01;
+      const uEnd = nextHotel
+        ? MONO_HALF_SPAN_U - MONO_DETOUR_T1 + 0.02
+        : MONO_HALF_SPAN_U - 0.01;
+      addSharedMonorailGuideway(rec.surfaceGroup, staticCasters, cx, cz, uStart, uEnd);
+    }
 
     const rootBakeGroup = new THREE.Group();
     const bakeGroup = new THREE.Group();
@@ -1750,7 +2311,43 @@ export function createYellowMonorailGenerator(
     rootBakeGroup.add(bakeGroup);
     const tmpGeos: THREE.BufferGeometry[] = [];
 
-    if (kind === 'garden') {
+    if (isHotelBlock) {
+      // Sidewalk-footed street portal bents on both street segments + corner cantilever sidewalk pier
+      const streetSpecs =
+        hotelSide < 0
+          ? [
+              ...MONO_DETOUR_STREET_BENT_OFFSETS.map((off) => ({ bx: -35.0, bz: off, yaw: Math.PI / 2 })),
+              ...MONO_DETOUR_STREET_BENT_OFFSETS.map((off) => ({ bx: off, bz: -35.0, yaw: 0.0 })),
+            ]
+          : [
+              ...MONO_DETOUR_STREET_BENT_OFFSETS.map((off) => ({ bx: -off, bz: 35.0, yaw: 0.0 })),
+              ...MONO_DETOUR_STREET_BENT_OFFSETS.map((off) => ({ bx: 35.0, bz: -off, yaw: Math.PI / 2 })),
+            ];
+      for (let i = 0; i < streetSpecs.length; i++) {
+        const sp = streetSpecs[i];
+        addStreetSidewalkPortalBent(
+          rootBakeGroup,
+          tmpGeos,
+          rec.colliders,
+          existingColliders,
+          staticCasters,
+          cx,
+          cz,
+          sp.bx,
+          sp.bz,
+          sp.yaw
+        );
+      }
+      addCornerSidewalkCantileverPier(
+        rootBakeGroup,
+        tmpGeos,
+        rec.colliders,
+        staticCasters,
+        cx,
+        cz,
+        hotelSide
+      );
+    } else if (kind === 'garden') {
       const hasEW = Boolean(rec.romanGarden?.hasSubwayTracks);
       const centerU = hasEW ? 14.42 : 0.0;
       // Monumental classical marble pillar with riveted steel cross-trusses perched on top!
@@ -1767,12 +2364,12 @@ export function createYellowMonorailGenerator(
         0.72,
         true
       );
-      // Flanking rim marble pillars with steel truss brackets near NE & SW garden rim corners
-      for (const rawU of [-40.5, 40.5]) {
+      // Flanking rim marble pillars with steel truss brackets seated strictly inside the garden sidewalk rim
+      for (const rawU of [-37.5, 37.5]) {
         let flankU = rawU;
         const [wx0, wz0] = localRotatedToWorldXZ(flankU, 0, cx, cz, MONO_ROT_Y);
         if (ctx.isPointInStreetcarClearance(wx0, wz0, 1.55)) {
-          for (const candAbs of [38.2, 36.5]) {
+          for (const candAbs of [36.8, 38.2]) {
             const candU = Math.sign(rawU) * candAbs;
             const [cwx, cwz] = localRotatedToWorldXZ(candU, 0, cx, cz, MONO_ROT_Y);
             if (!ctx.isPointInStreetcarClearance(cwx, cwz, 1.55)) {
@@ -1807,18 +2404,12 @@ export function createYellowMonorailGenerator(
       }
     } else if (kind === 'plaza' && isYellowMonorailStation(rec.bx, rec.bz)) {
       rec.monorailStation = attachElevatedPlazaStation(rec, rng, bakeGroup, tmpGeos, staticCasters);
-      // Outer street-approach A-frame bents flanking the plaza arches
-      for (const bu of [-42.0, 42.0]) {
+      // Outer sidewalk A-frame bents flanking the plaza arches
+      for (const bu of getStraightMonorailBentUs(kind, rec.bx, rec.bz)) {
         addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, bu, 0.0, false, false);
       }
     } else {
-      // Streets, district blocks, hotels, storefronts, brownstones, waterfront sheds, and non-station plazas
-      const bentUs =
-        kind === 'plaza'
-          ? [-42.0, -28.0, 28.0, 42.0]
-          : kind === 'storefront' || kind === 'brownstone'
-            ? [-42.0, 0.0, 42.0]
-            : [-42.0, -14.0, 14.0, 42.0];
+      const bentUs = getStraightMonorailBentUs(kind, rec.bx, rec.bz);
       for (let i = 0; i < bentUs.length; i++) {
         addSteelAFrameBent(
           bakeGroup,
@@ -1895,16 +2486,30 @@ export function createYellowMonorailGenerator(
       rec.monorailStation.stationLights = stationLights;
     }
 
-    // Ensure frustum culling & airships stay safely aware of the elevated viaduct / ocean loop
-    const extSpan = isOceanStubEnd ? 50 : 45;
+    // Ensure frustum culling & airships stay safely aware of the elevated viaduct / street detour / ocean loop
+    const extSpan = isOceanStubEnd ? 50 : isHotelBlock ? 48 : 45;
     rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - extSpan);
     rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + extSpan);
     rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - extSpan);
     rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + extSpan);
     rec.boundingBox.max.y = Math.max(rec.boundingBox.max.y, 22);
-    rec.skyObstacles.push(
-      localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 0, 0, MONO_HALF_SPAN_U, 6.2, 20.5, 10.5)
-    );
+    if (isHotelBlock) {
+      if (hotelSide < 0) {
+        rec.skyObstacles.push(
+          { minX: cx - 42, maxX: cx - 28, minZ: cz - 42, maxZ: cz + 42, minY: 10.5, maxY: 20.5 },
+          { minX: cx - 42, maxX: cx + 42, minZ: cz - 42, maxZ: cz - 28, minY: 10.5, maxY: 20.5 }
+        );
+      } else {
+        rec.skyObstacles.push(
+          { minX: cx + 28, maxX: cx + 42, minZ: cz - 42, maxZ: cz + 42, minY: 10.5, maxY: 20.5 },
+          { minX: cx - 42, maxX: cx + 42, minZ: cz + 28, maxZ: cz + 42, minY: 10.5, maxY: 20.5 }
+        );
+      }
+    } else {
+      rec.skyObstacles.push(
+        localRotatedBoxToWorldOBB(cx, cz, MONO_ROT_Y, 0, 0, MONO_HALF_SPAN_U, 6.2, 20.5, 10.5)
+      );
+    }
     if (isOceanStubEnd) {
       rec.skyObstacles.push({
         minX: -182,

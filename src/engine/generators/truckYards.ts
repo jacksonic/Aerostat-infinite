@@ -2,14 +2,14 @@ import {
   GRID_STEP,
   WATERFRONT_BZ,
   classifyBlockKind,
+  getHotelRotSteps,
   getLowriseRotSteps,
   isInsideOppositeUnionPlatform,
-  isYellowMonorailBlock,
-  isYellowMonorailStation,
   localDirToWorld,
   localRotatedToWorldXZ,
   localToWorldXZ,
 } from './shared';
+import { getStraightMonorailBentUs } from './monorailPath';
 import { isEWStreetOpen, isNSStreetOpen } from './streetcarNetwork';
 import { generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
 
@@ -167,17 +167,9 @@ function getMonorailFootLocalXZForBlock(
   bx: number,
   bz: number
 ): Array<[number, number]> {
-  if (!isYellowMonorailBlock(bx, bz)) return [];
   const kind = classifyBlockKind(seed, bx, bz);
-  if (kind === 'union' || kind === 'ocean' || kind === 'garden') return [];
-  let bentUs: number[];
-  if (kind === 'plaza') {
-    bentUs = isYellowMonorailStation(bx, bz) ? [-42.0, 42.0] : [-42.0, -28.0, 28.0, 42.0];
-  } else if (kind === 'storefront' || kind === 'brownstone') {
-    bentUs = [-42.0, 0.0, 42.0];
-  } else {
-    bentUs = [-42.0, -14.0, 14.0, 42.0];
-  }
+  const bentUs = getStraightMonorailBentUs(kind, bx, bz);
+  if (bentUs.length === 0) return [];
   const out: Array<[number, number]> = [];
   const MONO_ROT = Math.PI / 4;
   for (let i = 0; i < bentUs.length; i++) {
@@ -390,9 +382,18 @@ export function getHotelCarBay(
   if (classifyBlockKind(seed, bx, bz) !== 'hotel') return null;
 
   const rng = mulberry32(hashCoords(seed, bx, bz));
+  const isFixedBlock =
+    (bx === 0 && bz === -1) ||
+    (bx === 0 && bz === 0) ||
+    (bx === 1 && bz === 0) ||
+    (bx === 1 && bz === -1) ||
+    (bx === 2 && bz === -1) ||
+    (bx === 2 && bz === 0);
+  if (!isFixedBlock) {
+    rng();
+  }
   const hotelName = generateHotelName(rng);
-  const rolledRotSteps = bx === 0 && bz === -1 ? 0 : Math.floor(rng() * 4);
-  const rotSteps = isYellowMonorailBlock(bx, bz) ? 0 : rolledRotSteps;
+  const rotSteps = getHotelRotSteps(seed, bx, bz);
 
   let streetAxis: 'NS' | 'EW';
   let streetIndex: number;
@@ -482,51 +483,15 @@ export function getHotelCarBaysInRange(
 }
 
 /**
- * Returns monorail steel A-frame footing obstacles along a street segment when that street
- * is not already widened off the roadway for streetcar tracks.
+ * Returns monorail steel A-frame footing obstacles along a street segment.
+ * All monorail support columns now sit on sidewalks outside open roadways.
  */
 export function getMonorailStreetFootingObstacles(
-  seed: number,
-  axis: 'NS' | 'EW',
-  streetIdx: number,
-  blockIdx: number,
-  isNearStreetcarTrack?: (wx: number, wz: number, pad: number) => boolean
+  _seed: number,
+  _axis: 'NS' | 'EW',
+  _streetIdx: number,
+  _blockIdx: number,
+  _isNearStreetcarTrack?: (wx: number, wz: number, pad: number) => boolean
 ): Array<{ along: number; lat: number; radius: number }> {
-  const out: Array<{ along: number; lat: number; radius: number }> = [];
-  const checkBlock = (mbx: number, mbz: number) => {
-    const feet = getMonorailFootLocalXZForBlock(seed, mbx, mbz);
-    if (feet.length === 0) return;
-    const cx = mbx * GRID_STEP;
-    const cz = mbz * GRID_STEP;
-    const scx = (streetIdx - 0.5) * GRID_STEP;
-    for (let i = 0; i < feet.length; i++) {
-      const wx = cx + feet[i][0];
-      const wz = cz + feet[i][1];
-      if (isNearStreetcarTrack && isNearStreetcarTrack(wx, wz, 3.05)) {
-        continue;
-      }
-      if (axis === 'NS') {
-        const lat = wx - scx;
-        const along = wz - blockIdx * GRID_STEP;
-        if (Math.abs(lat) < 3.6 && Math.abs(along) <= 34.0) {
-          out.push({ along, lat, radius: 1.05 });
-        }
-      } else {
-        const lat = wz - scx;
-        const along = wx - blockIdx * GRID_STEP;
-        if (Math.abs(lat) < 3.6 && Math.abs(along) <= 34.0) {
-          out.push({ along, lat, radius: 1.05 });
-        }
-      }
-    }
-  };
-
-  if (axis === 'NS') {
-    checkBlock(streetIdx - 1, blockIdx);
-    checkBlock(streetIdx, blockIdx);
-  } else {
-    checkBlock(blockIdx, streetIdx - 1);
-    checkBlock(blockIdx, streetIdx);
-  }
-  return out;
+  return [];
 }

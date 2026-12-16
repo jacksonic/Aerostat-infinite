@@ -25,7 +25,6 @@ import {
   MONO_PLAT_HALF_U,
   MONO_STATION_SPACING,
   MONO_TRACK_V,
-  MONO_UNION_Q,
   RED_LOOP_CENTER_X,
   RED_LOOP_CENTER_Z,
   RED_LOOP_LEN,
@@ -37,6 +36,10 @@ import {
   MonoCarPose,
   evalMonoCarPoseOnTrack,
 } from './generators/monorailTrain';
+import {
+  findNearestMonoStationByQ,
+  setActiveMonoTrackSeed,
+} from './generators/monorailPath';
 import {
   RideableTrainState,
   SUBWAY_CAR_OFFSETS,
@@ -665,6 +668,7 @@ export class ExplorationEngine {
     }
 
     // Materials, Procedural City & Zeppelin Fleet
+    setActiveMonoTrackSeed(this.seed);
     this.mats = createMaterialLibrary(this.renderer);
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setFountainParticleScale(this.perfMonitor.getFountainParticleScale());
@@ -1268,6 +1272,7 @@ export class ExplorationEngine {
 
   public regenerateCity(newSeed: number): void {
     this.seed = newSeed;
+    setActiveMonoTrackSeed(this.seed);
     this.shadowVolumes.detachStaticCityRoot(this.city.shadowVolumeRoot);
     this.scene.remove(this.city.rootGroup);
     this.city.dispose();
@@ -1942,8 +1947,8 @@ export class ExplorationEngine {
       if (state.lineType === 'mono') {
         const qEff = state.q ?? 0;
         const absQ = Math.abs(qEff);
-        const stIdx = Math.max(0, Math.round((absQ - MONO_UNION_Q) / MONO_STATION_SPACING));
-        const nearestStQ = (qEff >= 0 ? 1 : -1) * (MONO_UNION_Q + stIdx * MONO_STATION_SPACING);
+        const { stationIdx: stIdx, stationQ } = findNearestMonoStationByQ(absQ, this.seed);
+        const nearestStQ = (qEff >= 0 ? 1 : -1) * stationQ;
         const atPlatform = Math.abs(qEff - nearestStQ) < 0.8;
         const curRelAlong = this.ridingTrain.monoRelAlong ?? 0;
         let curRelLat = this.ridingTrain.monoRelLat ?? 0;

@@ -33,13 +33,13 @@ import {
   applyBoxWorldUVs,
   bakeGroupToParts,
   isInsideOppositeUnionPlatform,
-  isYellowMonorailBlock,
   isYellowMonorailStation,
   localBoxToWorldAABB,
   localRotatedBoxToWorldOBB,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
+import { isNearMonorailColumnFoot } from './monorailPath';
 import { StreetPropsGenerator } from './streetProps';
 import {
   MAIN_STAIR_BOT_Z,
@@ -705,33 +705,8 @@ export function createPlazaGenerator(
       return isBlockedBySubwaySurface(sx, sz, uhw, uhd);
     };
 
-    const isClearOfMonorailFeet = (sx: number, sz: number, minDist: number): boolean => {
-      const wx = cx + sx;
-      const wz = cz + sz;
-      const checkBlock = (tbx: number, tbz: number): boolean => {
-        if (!isYellowMonorailBlock(tbx, tbz)) return true;
-        const bcx = tbx * GRID_STEP;
-        const bcz = tbz * GRID_STEP;
-        const dlx = wx - bcx;
-        const dlz = wz - bcz;
-        const lu = (dlx - dlz) * Math.SQRT1_2;
-        const lv = (dlx + dlz) * Math.SQRT1_2;
-        const bentUs = isYellowMonorailStation(tbx, tbz)
-          ? [-42.0, 42.0]
-          : [-42.0, -28.0, 28.0, 42.0];
-        for (let i = 0; i < bentUs.length; i++) {
-          for (const v of [-6.25, 6.25]) {
-            if (Math.hypot(lu - bentUs[i], lv - v) < minDist) return false;
-          }
-        }
-        return true;
-      };
-      if (!checkBlock(bx, bz)) return false;
-      if (neighbors.east && !checkBlock(bx + 1, bz)) return false;
-      if (neighbors.south && !checkBlock(bx, bz + 1)) return false;
-      if (neighbors.se && !checkBlock(bx + 1, bz + 1)) return false;
-      return true;
-    };
+    const isClearOfMonorailFeet = (sx: number, sz: number, minDist: number): boolean =>
+      !isNearMonorailColumnFoot(seed, cx + sx, cz + sz, minDist);
 
     const isSurfacePropClear = (sx: number, sz: number, minDist = 1.6): boolean => {
       const wx = cx + sx;

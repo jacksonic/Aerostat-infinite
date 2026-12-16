@@ -16,6 +16,7 @@ import {
   isInsideOppositeUnionPlatform,
   localToWorldXZ,
 } from './shared';
+import { isNearMonorailColumnFoot } from './monorailPath';
 import { isTruckEWRoadOpen, isTruckNSRoadOpen } from './truckYards';
 
 export interface PersonShadowSpec {
@@ -1670,12 +1671,14 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     const isBlockedForPerson = (wx: number, wz: number): boolean =>
       isPointInStreetcarClearance(wx, wz, 0.85) ||
       isInsideOppositeUnionPlatform(wx, wz, 0.45) ||
-      isPointOnOpenVehicleRoad(wx, wz, 1.15);
+      isPointOnOpenVehicleRoad(wx, wz, 1.15) ||
+      isNearMonorailColumnFoot(seed, wx, wz, 1.35);
 
     const isBlockedForLetter = (wx: number, wz: number): boolean =>
       isPointInStreetcarClearance(wx, wz, 0.75) ||
       isInsideOppositeUnionPlatform(wx, wz, 0.45) ||
-      isPointOnOpenVehicleRoad(wx, wz, 0.85);
+      isPointOnOpenVehicleRoad(wx, wz, 0.85) ||
+      isNearMonorailColumnFoot(seed, wx, wz, 1.35);
 
     spots.forEach((spot, idx) => {
       let sx = spot.x;

@@ -43,6 +43,7 @@ import {
   WATERFRONT_BZ,
   classifyBlockKind as classifyBlockKindShared,
   createCityBuilderContext,
+  getHotelRotSteps,
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
   isGardenBlock as isGardenBlockShared,
@@ -62,7 +63,8 @@ import {
 import { createUnionStationGenerator } from './generators/unionStation';
 import { getUnionVaultGroundHeightAt } from './generators/unionSubwayVault';
 import { createWaterfrontGenerator } from './generators/waterfront';
-import { createYellowMonorailGenerator, isPointInMonorailTunnel, localXZToMonoUV } from './generators/yellowMonorail';
+import { createYellowMonorailGenerator, localXZToMonoUV } from './generators/yellowMonorail';
+import { setActiveMonoTrackSeed } from './generators/monorailPath';
 import { FountainParticlePreset } from './generators/fountainParticles';
 import {
   createRedLineLoopGenerator,
@@ -146,6 +148,7 @@ export function createCityGenerator(
   mats: MaterialLibrary,
   isSoftwareGl: boolean
 ): CityGenerator {
+  setActiveMonoTrackSeed(seed);
   const rootGroup = new THREE.Group();
   const shadowVolumeRoot = new THREE.Group();
 
@@ -679,12 +682,6 @@ export function createCityGenerator(
     const hi = rec.hotelInterior;
     const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
     if (lx < -13.0 || lx > 13.0 || lz < -13.5 || lz > 17.4) return false;
-    if (
-      isYellowMonorailBlock(rec.bx, rec.bz) &&
-      isPointInMonorailTunnel(px - hi.worldX, py, pz - hi.worldZ, 0.0, 0.0)
-    ) {
-      return false;
-    }
     return true;
   };
 
@@ -808,15 +805,9 @@ export function createCityGenerator(
               rec.hotelInterior.worldZ,
               rec.hotelInterior.rotSteps
             );
-            const relX = px - rec.hotelInterior.worldX;
-            const relZ = pz - rec.hotelInterior.worldZ;
-            const inMonorailTunnel =
-              isYellowMonorailBlock(rec.bx, rec.bz) &&
-              isPointInMonorailTunnel(relX, py, relZ, 0.0, 0.0);
-            const insideHotel =
-              !inMonorailTunnel && lx >= -13.0 && lx <= 13.0 && lz >= -13.5 && lz <= 18.2;
+            const insideHotel = lx >= -13.0 && lx <= 13.0 && lz >= -13.5 && lz <= 18.2;
             const approachingDoor = py <= 6.2 && Math.hypot(lx, lz - 17.3) <= 8.8;
-            const doorStillOpen = !inMonorailTunnel && rec.hotelInterior.doorOpenAmount > 0.015;
+            const doorStillOpen = rec.hotelInterior.doorOpenAmount > 0.015;
             showInterior = insideHotel || approachingDoor || doorStillOpen;
           }
           rec.hotelInteriorGroup.visible = showInterior;
@@ -1469,10 +1460,7 @@ export function createCityGenerator(
       const dist = Math.hypot(cx - x, cz - z);
       if (dist < bestDist) {
         bestDist = dist;
-        const rotSteps =
-          (rec.bx === 0 && rec.bz === -1) || isYellowMonorailBlock(rec.bx, rec.bz)
-            ? 0
-            : Math.floor(mulberry32(hashCoords(seed, rec.bx, rec.bz))() * 4);
+        const rotSteps = getHotelRotSteps(seed, rec.bx, rec.bz);
         const angle = rotSteps * (Math.PI / 2);
         const cos = Math.round(Math.cos(angle));
         const sin = Math.round(Math.sin(angle));

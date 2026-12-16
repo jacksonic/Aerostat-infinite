@@ -31,9 +31,13 @@ import {
   RED_LOOP_CENTER_Z,
   RED_LOOP_LEN,
   RED_UNION_Q,
-  evalMonoTrackPoint,
   evalRedTrackPoint,
 } from './shared';
+import {
+  evalMonoTrackPoint,
+  getMonoStationQ,
+  isQNearMonoDetour,
+} from './monorailPath';
 import {
   MONO_CAR_OFFSETS,
   MONO_DOOR_Y_OFFSET,
@@ -397,6 +401,17 @@ const _occWorldMat = new THREE.Matrix4();
 const _occScaleMat = new THREE.Matrix4();
 const _shudderZeroScratch = { along: 0, y: 0, rollRad: 0, pitchRad: 0 };
 const _trackPtScratch: MonoTrackPoint = {
+  x: 0,
+  z: 0,
+  tx: MONO_FWD_X,
+  tz: MONO_FWD_Z,
+  u: 0,
+  v: 0,
+  tu: 1,
+  tv: 0,
+  curvature: 0,
+};
+const _bankTrackPtScratch: MonoTrackPoint = {
   x: 0,
   z: 0,
   tx: MONO_FWD_X,
@@ -1328,37 +1343,60 @@ function evalJerkSmoothStep(u: number): number {
   return u2 * u2 * (35 + u * (-84 + u * (70 - 20 * u)));
 }
 
-function evalMonoSmoothBank(qVal: number, speedMps: number): number {
-  if (
-    speedMps <= 0.1 ||
-    qVal <= -MONO_BANK_HALF_LOOP - MONO_BANK_LEAD ||
-    qVal >= MONO_BANK_HALF_LOOP - MONO_BANK_LEAD + MONO_BANK_TRANSITION_LEN
-  ) {
-    return 0;
+const MONO_DETOUR_BANK_OFFSETS = [-9.0, -6.0, -3.0, 0.0, 3.0, 6.0, 9.0] as const;
+const MONO_DETOUR_BANK_WEIGHTS = [0.06, 0.14, 0.20, 0.20, 0.20, 0.14, 0.06] as const;
+
+function evalMonoSmoothBank(qVal: number, speedMps: number, seed?: number): number {
+  if (speedMps <= 0.1) return 0;
+
+  if (Math.abs(qVal) < MONO_BANK_HALF_LOOP + MONO_BANK_TRANSITION_LEN + MONO_BANK_LEAD) {
+    if (
+      qVal <= -MONO_BANK_HALF_LOOP - MONO_BANK_LEAD ||
+      qVal >= MONO_BANK_HALF_LOOP - MONO_BANK_LEAD + MONO_BANK_TRANSITION_LEN
+    ) {
+      return 0;
+    }
+    const invSpan = 1 / MONO_BANK_TRANSITION_LEN;
+    const s0 = evalJerkSmoothStep((qVal - (-MONO_BANK_HALF_LOOP - MONO_BANK_LEAD)) * invSpan);
+    const s1 = evalJerkSmoothStep((qVal - (-MONO_BANK_HALF_ARC2 - MONO_BANK_LEAD)) * invSpan);
+    const s2 = evalJerkSmoothStep((qVal - (MONO_BANK_HALF_ARC2 - MONO_BANK_LEAD)) * invSpan);
+    const s3 = evalJerkSmoothStep((qVal - (MONO_BANK_HALF_LOOP - MONO_BANK_LEAD)) * invSpan);
+    const kSmooth =
+      MONO_BANK_K_FILLET * s0 +
+      (MONO_BANK_K_LOOP - MONO_BANK_K_FILLET) * s1 +
+      (MONO_BANK_K_FILLET - MONO_BANK_K_LOOP) * s2 -
+      MONO_BANK_K_FILLET * s3;
+    const rawBank = -kSmooth * speedMps * speedMps * MONO_BANK_GAIN;
+    return MONO_BANK_MAX_RAD * Math.tanh(rawBank / MONO_BANK_MAX_RAD);
   }
-  const invSpan = 1 / MONO_BANK_TRANSITION_LEN;
-  const s0 = evalJerkSmoothStep((qVal - (-MONO_BANK_HALF_LOOP - MONO_BANK_LEAD)) * invSpan);
-  const s1 = evalJerkSmoothStep((qVal - (-MONO_BANK_HALF_ARC2 - MONO_BANK_LEAD)) * invSpan);
-  const s2 = evalJerkSmoothStep((qVal - (MONO_BANK_HALF_ARC2 - MONO_BANK_LEAD)) * invSpan);
-  const s3 = evalJerkSmoothStep((qVal - (MONO_BANK_HALF_LOOP - MONO_BANK_LEAD)) * invSpan);
-  const kSmooth =
-    MONO_BANK_K_FILLET * s0 +
-    (MONO_BANK_K_LOOP - MONO_BANK_K_FILLET) * s1 +
-    (MONO_BANK_K_FILLET - MONO_BANK_K_LOOP) * s2 -
-    MONO_BANK_K_FILLET * s3;
-  const rawBank = -kSmooth * speedMps * speedMps * MONO_BANK_GAIN;
-  return MONO_BANK_MAX_RAD * Math.tanh(rawBank / MONO_BANK_MAX_RAD);
+
+  if (isQNearMonoDetour(Math.abs(qVal), 12.0, seed)) {
+    let kSmooth = 0;
+    for (let i = 0; i < MONO_DETOUR_BANK_OFFSETS.length; i++) {
+      const pt = evalMonoTrackPoint(
+        qVal + MONO_DETOUR_BANK_OFFSETS[i],
+        _bankTrackPtScratch,
+        seed
+      );
+      kSmooth += pt.curvature * MONO_DETOUR_BANK_WEIGHTS[i];
+    }
+    const rawBank = -kSmooth * speedMps * speedMps * MONO_BANK_GAIN;
+    return MONO_BANK_MAX_RAD * Math.tanh(rawBank / MONO_BANK_MAX_RAD);
+  }
+
+  return 0;
 }
 
-export function evalMonoCarBank(qVal: number, speedNorm: number): number {
-  return evalMonoSmoothBank(qVal, speedNorm * MONO_MAX_SPEED);
+export function evalMonoCarBank(qVal: number, speedNorm: number, seed?: number): number {
+  return evalMonoSmoothBank(qVal, speedNorm * MONO_MAX_SPEED, seed);
 }
 
 export function evalMonoTrainById(
   _track: 0 | 1,
   trainId: number,
   elapsed: number,
-  out: RideableTrainState = createEmptyTrainState()
+  out: RideableTrainState = createEmptyTrainState(),
+  seed?: number
 ): RideableTrainState {
   const t = elapsed + MONO_PHASE_OFFSET - trainId * MONO_HEADWAY;
   const phaseSeed = getTrainRockPhaseSeed('mono', 0, 0, trainId);
@@ -1374,8 +1412,15 @@ export function evalMonoTrainById(
     const shifted = tau + 0.5 * MONO_RUN_DUR;
     const g = Math.floor(shifted / MONO_RUN_DUR);
     const u = (shifted - g * MONO_RUN_DUR) / MONO_RUN_DUR;
-    const res = evalScheduleAtPhase(u, MONO_HALF_SPAN);
-    q = MONO_UNION_Q + g * MONO_STATION_SPACING + res.s;
+    const stQ = getMonoStationQ(g, seed);
+    const halfSpan =
+      u < 0.5
+        ? g > 0
+          ? 0.5 * (stQ - getMonoStationQ(g - 1, seed))
+          : MONO_HALF_SPAN
+        : 0.5 * (getMonoStationQ(g + 1, seed) - stQ);
+    const res = evalScheduleAtPhase(u, halfSpan);
+    q = stQ + res.s;
     speedNorm = res.speedNorm;
     doorOpen = res.doorOpen;
     accelNorm = evalBrakeStopAccelNorm(u, 0.34, 0.66, MONO_RUN_DUR);
@@ -1386,8 +1431,15 @@ export function evalMonoTrainById(
     const g = Math.floor(shifted / MONO_RUN_DUR);
     const tCenter = -MONO_LOOP_HALF_TIME - g * MONO_RUN_DUR;
     const uFwd = THREE.MathUtils.clamp(0.5 + (t - tCenter) / MONO_RUN_DUR, 0, 1);
-    const res = evalScheduleAtPhase(uFwd, MONO_HALF_SPAN);
-    q = -MONO_UNION_Q - g * MONO_STATION_SPACING + res.s;
+    const stQ = getMonoStationQ(g, seed);
+    const halfSpan =
+      uFwd < 0.5
+        ? 0.5 * (getMonoStationQ(g + 1, seed) - stQ)
+        : g > 0
+          ? 0.5 * (stQ - getMonoStationQ(g - 1, seed))
+          : MONO_HALF_SPAN;
+    const res = evalScheduleAtPhase(uFwd, halfSpan);
+    q = -stQ + res.s;
     speedNorm = res.speedNorm;
     doorOpen = res.doorOpen;
     accelNorm = evalBrakeStopAccelNorm(uFwd, 0.34, 0.66, MONO_RUN_DUR);
@@ -1410,10 +1462,10 @@ export function evalMonoTrainById(
   }
 
   const qEff = q + shudder.along;
-  evalMonoTrackPoint(qEff, _trackPtScratch);
+  evalMonoTrackPoint(qEff, _trackPtScratch, seed);
   const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
   const speedMps = speedNorm * MONO_MAX_SPEED;
-  const bankRad = evalMonoSmoothBank(qEff, speedMps);
+  const bankRad = evalMonoSmoothBank(qEff, speedMps, seed);
 
   out.lineType = 'mono';
   out.lineZ = 0;
@@ -3454,7 +3506,7 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
           recordCurvedTrainAudio(
             qEff,
             MONO_CAR_OFFSETS,
-            MONO_LOOP_LEN * 0.5,
+            Infinity,
             16.0,
             evalMonoTrackPoint,
             0.038,
