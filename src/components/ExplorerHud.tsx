@@ -2,6 +2,7 @@ import React from 'react';
 import {
   BookOpen,
   Building2,
+  Car,
   ChevronDown,
   ChevronUp,
   Flashlight,
@@ -38,6 +39,7 @@ interface ExplorerHudProps {
   onTeleportUnionStation: () => void;
   onTeleportHotel: () => void;
   onToggleAirship: () => void;
+  onToggleVehicleRide: () => void;
   onTeleportSubway: () => void;
   onTeleportShip: () => void;
   onNewSeed: () => void;
@@ -64,6 +66,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onTeleportUnionStation,
   onTeleportHotel,
   onToggleAirship,
+  onToggleVehicleRide,
   onTeleportSubway,
   onTeleportShip,
   onNewSeed,
@@ -396,6 +399,36 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           >
             <Building2 className="w-3.5 h-3.5" />
             <span>Hotel</span>
+          </button>
+
+          {/* Ride Nearest Car / Truck (or Exit Vehicle) */}
+          <button
+            type="button"
+            onClick={onToggleVehicleRide}
+            aria-pressed={!!telemetry.ridingVehicle}
+            title={
+              telemetry.ridingVehicle
+                ? 'Exit the vehicle (E)'
+                : 'Hop into the nearest car or truck'
+            }
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              telemetry.ridingVehicle
+                ? 'bg-[#C89B54] text-[#0B0D12]'
+                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+            }`}
+          >
+            <Car
+              className={`w-3.5 h-3.5 ${
+                telemetry.ridingVehicle ? 'text-[#0B0D12]' : 'text-[#C89B54]'
+              }`}
+            />
+            <span>
+              {telemetry.ridingVehicle
+                ? isTouchDevice
+                  ? 'Exit Vehicle'
+                  : 'Exit Vehicle (E)'
+                : 'Ride Car'}
+            </span>
           </button>
 
           {/* Board / Disembark Low Airship */}

@@ -1117,55 +1117,65 @@ export class ExplorationEngine {
     const pickCar =
       carCand !== null && (truckCand === null || carCand.distance <= truckCand.distance);
 
-    if (pickCar && carCand) {
-      const st = this.drivingCars.getCarRiderStateById(carCand.carId, this.ridingCarScratch);
-      if (st) {
-        const relLat = carCand.seatSide * CAR_REAR_SEAT_LAT;
-        this.ridingCar = {
-          carId: carCand.carId,
-          seatSide: carCand.seatSide,
-          relLat,
-          lastYaw: st.yaw,
-        };
-        this.ridePrompt = `Riding ${st.vehicleLabel} · Press E to Exit`;
-        this.drivingCars.triggerRearDoorOpen(carCand.carId, carCand.seatSide, 1.35);
-        this.drivingCars.computeCarSeatEyeWorld(carCand.carId, relLat, this.playerPos);
-        this.yaw = st.yaw + Math.PI;
-        this.targetYaw = this.yaw;
-        this.pitch = -0.04;
-        this.targetPitch = -0.04;
-        this.velocity.set(0, 0, 0);
-        this.emitTelemetryNow();
-        return true;
-      }
+    if (pickCar && carCand && this.boardCar(carCand.carId, carCand.seatSide)) return true;
+    if (truckCand && this.boardTruck(truckCand.truckId, truckCand.relAlong, truckCand.relLat)) {
+      return true;
     }
-
-    if (truckCand) {
-      const st = this.drivingTrucks.getTruckRiderStateById(
-        truckCand.truckId,
-        this.ridingTruckScratch
-      );
-      if (st) {
-        this.ridingTruck = {
-          truckId: truckCand.truckId,
-          relAlong: truckCand.relAlong,
-          relLat: truckCand.relLat,
-          lastYaw: st.yaw,
-        };
-        this.ridePrompt = 'Riding in Truck Bed · Press E to Step Off';
-        this.drivingTrucks.computeTruckBedEyeWorld(
-          truckCand.truckId,
-          truckCand.relAlong,
-          truckCand.relLat,
-          this.playerPos
-        );
-        this.velocity.set(0, 0, 0);
-        this.emitTelemetryNow();
-        return true;
-      }
-    }
-
     return false;
+  }
+
+  private boardCar(carId: number, seatSide: -1 | 1): boolean {
+    const st = this.drivingCars.getCarRiderStateById(carId, this.ridingCarScratch);
+    if (!st) return false;
+    const relLat = seatSide * CAR_REAR_SEAT_LAT;
+    this.ridingCar = { carId, seatSide, relLat, lastYaw: st.yaw };
+    this.ridePrompt = `Riding ${st.vehicleLabel} · Press E to Exit`;
+    this.drivingCars.triggerRearDoorOpen(carId, seatSide, 1.35);
+    this.drivingCars.computeCarSeatEyeWorld(carId, relLat, this.playerPos);
+    this.yaw = st.yaw + Math.PI;
+    this.targetYaw = this.yaw;
+    this.pitch = -0.04;
+    this.targetPitch = -0.04;
+    this.velocity.set(0, 0, 0);
+    this.emitTelemetryNow();
+    return true;
+  }
+
+  private boardTruck(truckId: number, relAlong: number, relLat: number): boolean {
+    const st = this.drivingTrucks.getTruckRiderStateById(truckId, this.ridingTruckScratch);
+    if (!st) return false;
+    this.ridingTruck = { truckId, relAlong, relLat, lastYaw: st.yaw };
+    this.ridePrompt = 'Riding in Truck Bed · Press E to Step Off';
+    this.drivingTrucks.computeTruckBedEyeWorld(truckId, relAlong, relLat, this.playerPos);
+    this.velocity.set(0, 0, 0);
+    this.emitTelemetryNow();
+    return true;
+  }
+
+  /**
+   * HUD button: exits the current car/truck if riding one, otherwise boards the
+   * nearest car or truck (regardless of whether it is moving or the player is at a door).
+   */
+  public toggleNearestVehicleRide(): boolean {
+    if (this.ridingCar || this.ridingTruck) return this.tryToggleVehicleRide();
+    if (this.ridingAirship || this.ridingTrain || this.ridingStreetcar) return false;
+    const maxDist = 400;
+    const car = this.drivingCars.findNearestCar(this.playerPos.x, this.playerPos.z, maxDist);
+    const truck = this.drivingTrucks.findNearestTruck(this.playerPos.x, this.playerPos.z, maxDist);
+    let boarded = false;
+    if (car && (!truck || car.distance <= truck.distance)) {
+      boarded = this.boardCar(car.carId, car.seatSide);
+    }
+    if (!boarded && truck) {
+      const relAlong = (TRUCK_BED_MIN_ALONG + TRUCK_BED_MAX_ALONG) * 0.5;
+      boarded = this.boardTruck(truck.truckId, relAlong, 0);
+    }
+    if (boarded) {
+      this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+      this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+      this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    }
+    return boarded;
   }
 
   private onKeyUp = (e: KeyboardEvent): void => {

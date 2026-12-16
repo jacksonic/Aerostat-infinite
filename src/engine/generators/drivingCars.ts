@@ -137,6 +137,12 @@ export interface DrivingCarSystem {
     pz: number,
     footY: number
   ) => CarBoardCandidate | null;
+  /** Nearest active car regardless of speed or door proximity (for the HUD ride button). */
+  findNearestCar: (
+    px: number,
+    pz: number,
+    maxDist: number
+  ) => { carId: number; distance: number; seatSide: -1 | 1 } | null;
   getCarRiderStateById: (
     carId: number,
     out?: CarRiderState
@@ -2590,6 +2596,26 @@ export function createDrivingCarSystem(
   const labelForCar = (a: CarActorState): string =>
     a.isTaxi ? '1930s Checker Cab' : '1930s Art Deco Sedan';
 
+  function findNearestCar(
+    px: number,
+    pz: number,
+    maxDist: number
+  ): { carId: number; distance: number; seatSide: -1 | 1 } | null {
+    let best: { carId: number; distance: number; seatSide: -1 | 1 } | null = null;
+    let bestD2 = maxDist * maxDist;
+    for (let i = 0; i < actors.length; i++) {
+      const a = actors[i];
+      const dx = px - a.x;
+      const dz = pz - a.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= bestD2) continue;
+      bestD2 = d2;
+      const relLat = dx * -a.fwdZ + dz * a.fwdX;
+      best = { carId: a.id, distance: Math.sqrt(d2), seatSide: relLat >= 0 ? 1 : -1 };
+    }
+    return best;
+  }
+
   function findBoardableCarNear(
     px: number,
     pz: number,
@@ -3018,6 +3044,7 @@ export function createDrivingCarSystem(
     getHeadlights,
     getActiveVehicleObstacles,
     findBoardableCarNear,
+    findNearestCar,
     getCarRiderStateById,
     computeCarSeatEyeWorld,
     getCarBodyTiltQuaternion,

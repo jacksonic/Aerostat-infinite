@@ -218,6 +218,10 @@ export default function App() {
     engineRef.current?.teleportToNearestHotel();
   };
 
+  const handleToggleVehicleRide = () => {
+    engineRef.current?.toggleNearestVehicleRide();
+  };
+
   const handleToggleAirship = () => {
     engineRef.current?.toggleBoardLowAirship();
   };
@@ -293,6 +297,7 @@ export default function App() {
           onTeleportUnionStation={handleTeleportUnionStation}
           onTeleportHotel={handleTeleportHotel}
           onToggleAirship={handleToggleAirship}
+          onToggleVehicleRide={handleToggleVehicleRide}
           onTeleportSubway={handleTeleportSubway}
           onTeleportShip={handleTeleportShip}
           onNewSeed={handleNewRandomCity}

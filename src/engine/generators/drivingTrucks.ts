@@ -134,6 +134,12 @@ export interface DrivingTruckSystem {
     pz: number,
     footY: number
   ) => TruckBoardCandidate | null;
+  /** Nearest active truck regardless of speed or bed proximity (for the HUD ride button). */
+  findNearestTruck: (
+    px: number,
+    pz: number,
+    maxDist: number
+  ) => { truckId: number; distance: number } | null;
   getTruckRiderStateById: (
     truckId: number,
     out?: TruckRiderState
@@ -2589,6 +2595,25 @@ export function createDrivingTruckSystem(
     return `Storefront Alley (${bay.bx}, ${bay.bz})`;
   };
 
+  function findNearestTruck(
+    px: number,
+    pz: number,
+    maxDist: number
+  ): { truckId: number; distance: number } | null {
+    let best: { truckId: number; distance: number } | null = null;
+    let bestD2 = maxDist * maxDist;
+    for (let i = 0; i < actors.length; i++) {
+      const a = actors[i];
+      const dx = px - a.x;
+      const dz = pz - a.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= bestD2) continue;
+      bestD2 = d2;
+      best = { truckId: a.id, distance: Math.sqrt(d2) };
+    }
+    return best;
+  }
+
   function findBoardableTruckBedNear(
     px: number,
     pz: number,
@@ -2985,6 +3010,7 @@ export function createDrivingTruckSystem(
     getHeadlights,
     getActiveVehicleObstacles,
     findBoardableTruckBedNear,
+    findNearestTruck,
     getTruckRiderStateById,
     computeTruckBedEyeWorld,
     getTruckBodyTiltQuaternion,
