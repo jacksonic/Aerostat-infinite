@@ -70,6 +70,17 @@ import {
   createRedLineLoopGenerator,
   getRedLineLoopGroundHeightAt,
 } from './generators/redLineLoop';
+import { createGreenYardGenerator } from './generators/greenYard';
+import {
+  GREEN_YARD_EAST_PORTAL_X,
+  GREEN_YARD_MAX_X,
+  GREEN_YARD_MIN_X,
+  GREEN_YARD_OFFICE_BOUNDS,
+  GREEN_YARD_WEST_PORTAL_X,
+  getGreenYardGroundHeightAt,
+  isGreenYardBlock,
+} from './generators/greenYardPath';
+import { GreenYardSimulation } from './generators/greenYardSimulation';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -86,6 +97,8 @@ export interface CityGenerator {
   getVisibleHotelInteriorOccluders: () => StaticOccluderRecord[];
   getVisibleHotelInteriorLights: (out: ConeLightData[]) => void;
   getVisibleMonorailStationLights: (out: ConeLightData[]) => void;
+  getVisibleYardLights: (out: ConeLightData[]) => void;
+  updateGreenYardSignals: (sim: GreenYardSimulation) => void;
   getVisibleShoreLights: (
     camPos: THREE.Vector3,
     frustum: THREE.Frustum,
@@ -108,6 +121,7 @@ export interface CityGenerator {
   getOpenAirFactor: (x: number, y: number, z: number) => number;
   isNearSubwayGarden: (x: number, z: number) => boolean;
   isNearMonorail: (x: number, z: number) => boolean;
+  isNearGreenYard: (x: number, z: number) => boolean;
   getActiveSubwayZones: () => SubwayStationZone[];
   getVisibleTunnelLights: () => ConeLightData[];
   getAllArtifacts: () => WorldArtifact[];
@@ -174,6 +188,7 @@ export function createCityGenerator(
     (wx, wz, pad) => streetcarNetwork.isPointNearTrack(wx, wz, pad)
   );
   const redLineLoop = createRedLineLoopGenerator(builderCtx);
+  const greenYard = createGreenYardGenerator(builderCtx, streetProps);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildHotelBlock } = hotel;
@@ -359,7 +374,7 @@ export function createCityGenerator(
     }
 
     if (kind === 'waterfront') {
-      const hasSouthSubwayEntry = bx % 2 === 0;
+      const hasSouthSubwayEntry = bx % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
       const rec = buildWaterfrontTerminalBlock(
         bx,
         bz,
@@ -388,6 +403,12 @@ export function createCityGenerator(
       return rec;
     }
 
+    if (kind === 'green_yard') {
+      const rec = greenYard.buildGreenYardBlock(bx, bz, cx, cz, rng, key);
+      streetcarTrack.attachStreetcarInfrastructure(rec);
+      return rec;
+    }
+
     // Consume first roll on random blocks to keep downstream building RNG sequences consistent
     const isFixedBlock =
       (bx === 0 && bz === -1) ||
@@ -403,7 +424,8 @@ export function createCityGenerator(
     const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
     const isEWTrackBlock = bx % 2 !== 0 && bz % 2 === 0;
     const isNSConnector = bx % 2 === 0 && bz % 2 !== 0;
-    const hasSouthSubwayEntry = bx % 2 === 0 && (bz - 1) % 2 === 0;
+    const hasSouthSubwayEntry =
+      bx % 2 === 0 && (bz - 1) % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
 
     if (kind === 'garden') {
       const north = isGardenBlock(bx, bz - 1);
@@ -556,6 +578,11 @@ export function createCityGenerator(
         record.monorailStation.stationLights[i].staticShadowGeometry?.dispose();
       }
     }
+    if (record.greenYardLights) {
+      for (let i = 0; i < record.greenYardLights.length; i++) {
+        record.greenYardLights[i].staticShadowGeometry?.dispose();
+      }
+    }
     record.group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh || (obj as THREE.Points).isPoints) {
         const renderable = obj as THREE.Mesh | THREE.Points;
@@ -603,7 +630,29 @@ export function createCityGenerator(
   };
 
   const isOpenAirAt = (x: number, y: number, z: number): boolean => {
+    const ob = GREEN_YARD_OFFICE_BOUNDS;
+    if (
+      y < ob.floorY + 3.45 &&
+      x >= ob.minX &&
+      x <= ob.maxX &&
+      z >= ob.minZ &&
+      z <= ob.maxZ
+    ) {
+      return false;
+    }
     if (y >= -0.6) return true;
+    if (x >= GREEN_YARD_MIN_X && x <= GREEN_YARD_MAX_X && Math.abs(z) <= 35.0) {
+      if (
+        y >= -7.5 &&
+        x >= GREEN_YARD_WEST_PORTAL_X &&
+        x <= GREEN_YARD_EAST_PORTAL_X &&
+        z >= 3.5 &&
+        z <= 15.3
+      ) {
+        return true;
+      }
+      return false;
+    }
     const bx = Math.round(x / GRID_STEP);
     const bz = Math.round(z / GRID_STEP);
     const rec = activeBlocks.get(`${bx},${bz}`);
@@ -625,7 +674,33 @@ export function createCityGenerator(
   };
 
   const getOpenAirFactor = (x: number, y: number, z: number): number => {
+    const ob = GREEN_YARD_OFFICE_BOUNDS;
+    if (
+      y < ob.floorY + 3.45 &&
+      x >= ob.minX &&
+      x <= ob.maxX &&
+      z >= ob.minZ &&
+      z <= ob.maxZ
+    ) {
+      return 0.25;
+    }
     if (y >= -0.6) return 1.0;
+    if (
+      x >= GREEN_YARD_MIN_X &&
+      x <= GREEN_YARD_MAX_X &&
+      Math.abs(z) <= 35.0 &&
+      z >= 3.5 &&
+      z <= 15.3 &&
+      y >= -7.5
+    ) {
+      if (x >= GREEN_YARD_WEST_PORTAL_X && x <= GREEN_YARD_EAST_PORTAL_X) {
+        return 1.0;
+      }
+      if (x < GREEN_YARD_WEST_PORTAL_X) {
+        return THREE.MathUtils.clamp((x - (GREEN_YARD_WEST_PORTAL_X - 4.0)) / 4.0, 0, 1);
+      }
+      return THREE.MathUtils.clamp((GREEN_YARD_EAST_PORTAL_X + 4.0 - x) / 4.0, 0, 1);
+    }
     const bx = Math.round(x / GRID_STEP);
     const bz = Math.round(z / GRID_STEP);
     const rec = activeBlocks.get(`${bx},${bz}`);
@@ -672,6 +747,9 @@ export function createCityGenerator(
     const v = (x + z) * Math.SQRT1_2;
     return Math.abs(v) < 165 && u > -360;
   };
+
+  const isNearGreenYard = (x: number, z: number): boolean =>
+    x >= GREEN_YARD_MIN_X - 95 && x <= GREEN_YARD_MAX_X + 95 && Math.abs(z) <= 95;
 
   let lastPlayerInsideHotel = false;
 
@@ -725,6 +803,9 @@ export function createCityGenerator(
 
       let surfaceVisible = playerOpenAir || py >= -2.4;
       if (!surfaceVisible && rec.romanGarden && distSq < 115 * 115) {
+        surfaceVisible = true;
+      }
+      if (!surfaceVisible && rec.kind === 'green_yard' && distSq < 155 * 155) {
         surfaceVisible = true;
       }
       if (!surfaceVisible && rec.subwayStation) {
@@ -862,7 +943,7 @@ export function createCityGenerator(
             ? surfaceVisible || showUg
             : showUg;
         } else if (rec.undergroundGroup) {
-          // N-S transfer corridor, E-W inter-station subway tunnel, 45° diagonal Red Line tunnel & south entrance
+          // N-S transfer corridor, E-W inter-station subway tunnel, 45° diagonal Red Line tunnel, south entrance & yard portals
           const nearSouthEntry =
             rec.southSubwayEntrance !== undefined &&
             Math.hypot(rec.southSubwayEntrance.x - px, rec.southSubwayEntrance.z - pz) < 78;
@@ -871,8 +952,20 @@ export function createCityGenerator(
             Math.hypot(rec.redLoopEntrance.x - px, rec.redLoopEntrance.z - pz) < 78;
           const sameEWSubway = py < 0.15 && Math.abs(dz) < 48 && Math.abs(dx) < 155;
           const sameNSSubway = py < 0.15 && Math.abs(dx) < 52 && Math.abs(dz) < 125;
+          const nearYardPortal =
+            ((rec.bx === 7 || rec.bx === 8) &&
+              Math.abs(px - GREEN_YARD_WEST_PORTAL_X) < 92 &&
+              Math.abs(pz - 9.4) < 55) ||
+            ((rec.bx === 12 || rec.bx === 13) &&
+              Math.abs(px - GREEN_YARD_EAST_PORTAL_X) < 92 &&
+              Math.abs(pz - 9.4) < 55);
           rec.undergroundGroup.visible =
-            nearSouthEntry || nearRedLoopEntry || sameEWSubway || sameNSSubway || sameDiagLine;
+            nearSouthEntry ||
+            nearRedLoopEntry ||
+            sameEWSubway ||
+            sameNSSubway ||
+            sameDiagLine ||
+            nearYardPortal;
         }
       } else {
         if (rec.subwayStation) {
@@ -971,6 +1064,11 @@ export function createCityGenerator(
   };
 
   const getGroundHeightAt = (x: number, z: number, currentFootY: number): number => {
+    const yardY = getGreenYardGroundHeightAt(x, z, currentFootY);
+    if (yardY !== null) {
+      return yardY;
+    }
+
     const bx = Math.round(x / GRID_STEP);
     const bz = Math.round(z / GRID_STEP);
 
@@ -1642,6 +1740,27 @@ export function createCityGenerator(
     }
   };
 
+  const getVisibleYardLights = (out: ConeLightData[]): void => {
+    out.length = 0;
+    if (lastPlayerInsideHotel) return;
+    for (let i = 0; i < cachedBlocks.length; i++) {
+      const rec = cachedBlocks[i];
+      if (!rec.group.visible || !rec.surfaceGroup.visible || !rec.greenYardLights) continue;
+      for (let j = 0; j < rec.greenYardLights.length; j++) {
+        out.push(rec.greenYardLights[j]);
+      }
+    }
+  };
+
+  const updateGreenYardSignals = (sim: GreenYardSimulation): void => {
+    for (let i = 0; i < cachedBlocks.length; i++) {
+      const rec = cachedBlocks[i];
+      if (rec.kind === 'green_yard' && rec.group.visible && rec.surfaceGroup.visible && rec.greenYardSignals) {
+        greenYard.updateGreenYardSignals(rec, sim);
+      }
+    }
+  };
+
   const getVisibleShoreLights = (
     camPos: THREE.Vector3,
     frustum: THREE.Frustum,
@@ -1776,6 +1895,8 @@ export function createCityGenerator(
     getVisibleHotelInteriorOccluders,
     getVisibleHotelInteriorLights,
     getVisibleMonorailStationLights,
+    getVisibleYardLights,
+    updateGreenYardSignals,
     getVisibleShoreLights,
     getVisibleCarHeadlights,
     getNearbyParkedCarObstacles,
@@ -1785,6 +1906,7 @@ export function createCityGenerator(
     getOpenAirFactor,
     isNearSubwayGarden,
     isNearMonorail,
+    isNearGreenYard,
     getActiveSubwayZones,
     getVisibleTunnelLights,
     getAllArtifacts,

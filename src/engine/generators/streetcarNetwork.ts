@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isGreenYardBlock } from './greenYardPath';
 import {
   BLOCK_SIZE,
   CityBlockKind,
@@ -54,11 +55,12 @@ export function streetZ(sz: number): number {
 
 /**
  * Returns true if N-S street corridor `sx` across row `bz` is open to traffic
- * (blocked when two east/west neighboring Roman gardens or two abutting plazas merge over the omitted road).
+ * (blocked when two east/west neighboring Roman gardens, abutting plazas, or green yard blocks merge over the omitted road).
  */
 export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
   if (bz > WATERFRONT_BZ) return false;
   if (bz === WATERFRONT_BZ) return true;
+  if (isGreenYardBlock(sx - 1, bz) && isGreenYardBlock(sx, bz)) return false;
   if (isGardenBlock(seed, sx - 1, bz) && isGardenBlock(seed, sx, bz)) return false;
   if (isPlazaBlock(seed, sx - 1, bz) && isPlazaBlock(seed, sx, bz)) return false;
   return true;
@@ -1687,7 +1689,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     dirZ: number
   ): WallAnchorPoint | null {
     const kind: CityBlockKind = classifyBlockKind(seed, bx, bz);
-    if (kind === 'ocean' || kind === 'garden' || kind === 'plaza') return null;
+    if (kind === 'ocean' || kind === 'garden' || kind === 'plaza' || kind === 'green_yard') return null;
 
     const cx = bx * GRID_STEP;
     const cz = bz * GRID_STEP;

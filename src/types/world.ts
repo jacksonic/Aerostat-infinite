@@ -281,11 +281,41 @@ export interface PlazaSunkenZone {
   stairs: HotelStairFlight[];
 }
 
+export interface GreenYardSignalHeadMeshes {
+  end: 'west' | 'east';
+  slot?: number;
+  track?: 0 | 1;
+  redLens: THREE.Mesh;
+  yellowLens?: THREE.Mesh;
+  greenLens: THREE.Mesh;
+}
+
+export interface GreenYardMimicLampMeshes {
+  slot: number;
+  lamp: THREE.Mesh;
+}
+
+export interface GreenYardSignalRig {
+  gantryHeads: GreenYardSignalHeadMeshes[];
+  portalHeads: GreenYardSignalHeadMeshes[];
+  mimicLamps: GreenYardMimicLampMeshes[];
+}
+
 export interface CityBlockRecord {
   key: string;
   bx: number;
   bz: number;
-  kind: 'hotel' | 'district' | 'plaza' | 'garden' | 'waterfront' | 'ocean' | 'union' | 'storefront' | 'brownstone';
+  kind:
+    | 'hotel'
+    | 'district'
+    | 'plaza'
+    | 'garden'
+    | 'waterfront'
+    | 'ocean'
+    | 'union'
+    | 'storefront'
+    | 'brownstone'
+    | 'green_yard';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;
@@ -330,6 +360,8 @@ export interface CityBlockRecord {
   surfaceOccluders?: StaticOccluderRecord[];
   undergroundOccluders?: StaticOccluderRecord[];
   tunnelLights?: ConeLightData[];
+  greenYardSignals?: GreenYardSignalRig;
+  greenYardLights?: ConeLightData[];
   carHeadlights?: StaticCarHeadlightRig[];
   parkedCar?: TrafficVehicleObstacle;
   lightAnchors: LightAnchor[];

@@ -9,6 +9,7 @@ import {
   localRotatedToWorldXZ,
   localToWorldXZ,
 } from './shared';
+import { isGreenYardBlock } from './greenYardPath';
 import { getStraightMonorailBentUs } from './monorailPath';
 import { isEWStreetOpen, isNSStreetOpen } from './streetcarNetwork';
 import { generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
@@ -195,7 +196,7 @@ export function getDockYardBay(
 
   const cx = bx * GRID_STEP;
   const cz = bz * GRID_STEP;
-  const hasSouthSubwayEntry = bx % 2 === 0;
+  const hasSouthSubwayEntry = bx % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
   const monoFeet = getMonorailFootLocalXZForBlock(seed, bx, bz);
 
   const isBayXClearOfMono = (candX: number): boolean => {

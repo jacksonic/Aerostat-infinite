@@ -14,6 +14,7 @@ import {
   buildStaticShadowVolumeGeometry,
   createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
+import { isGreenYardBlock } from './greenYardPath';
 
 export const WATERFRONT_BZ = 1;
 export const OCEAN_START_BZ = 2;
@@ -210,11 +211,12 @@ export type CityBlockKind =
   | 'garden'
   | 'union'
   | 'storefront'
-  | 'brownstone';
+  | 'brownstone'
+  | 'green_yard';
 
 export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
   const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
-  const hasSouthSubwayEntry = bx % 2 === 0 && (bz - 1) % 2 === 0;
+  const hasSouthSubwayEntry = bx % 2 === 0 && (bz - 1) % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
   if (isSubwayGrid || hasSouthSubwayEntry || isYellowMonorailBlock(bx, bz)) {
     return 0;
   }
@@ -233,6 +235,9 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
     (bx === 2 && bz === 0)
   ) {
     return 'garden';
+  }
+  if (isGreenYardBlock(bx, bz)) {
+    return 'green_yard';
   }
   if (isYellowMonorailStation(bx, bz) && bx > 0) {
     return 'plaza';
