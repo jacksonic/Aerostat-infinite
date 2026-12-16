@@ -46,6 +46,7 @@ import {
   SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y,
   SUBWAY_TRAIN_FLOOR_WORLD_Y,
   SubwayTrainSystem,
+  TrainHitBoardingResult,
   YardRiderFrame,
   createSubwayTrainSystem,
   evalMonoCarBank,
@@ -598,6 +599,18 @@ export class ExplorationEngine {
     rightZ: 1,
     yaw: 0,
     pitch: 0,
+  };
+  private trainHitScratch: TrainHitBoardingResult = {
+    lineType: 'ew',
+    lineZ: 0,
+    track: 0,
+    trainId: 0,
+    worldX: 0,
+    worldY: 0,
+    worldZ: 0,
+    relAlong: 0,
+    relLat: 0,
+    yaw: 0,
   };
   private ridingAirship = false;
   private airshipLocalPos = new THREE.Vector3(0, -11.0, 15.2);
@@ -1645,6 +1658,55 @@ export class ExplorationEngine {
     return this.monoRiderFrame;
   }
 
+  private tryHandoffYardRiderToMainline(elapsed: number): boolean {
+    if (!this.ridingTrain || this.ridingTrain.lineType !== 'yard') return false;
+    const yardSim = this.subwayTrains.getGreenYardSimulation();
+    const uid = this.ridingTrain.trainId;
+    const yt = yardSim.getTrainByUid(uid);
+    let track: 0 | 1;
+    let mainlineTrainId: number;
+    let dirSign: 1 | -1;
+
+    if (!yt) {
+      const handoff = yardSim.getCompletedDepartureHandoff(uid);
+      if (!handoff) {
+        this.ridingTrain = null;
+        return false;
+      }
+      track = handoff.track;
+      mainlineTrainId = handoff.mainlineTrainId;
+      dirSign = handoff.dirSign;
+    } else if (yt.phase === 'departing' && elapsed >= yt.seamTime) {
+      track = yt.route.mainlineTrack;
+      mainlineTrainId = yt.mainlineTrainId;
+      dirSign = yt.facingDir;
+      yt.hasRider = false;
+    } else {
+      return false;
+    }
+
+    const ewState = this.subwayTrains.getLocalTrainStateById(
+      'ew',
+      0,
+      track,
+      mainlineTrainId,
+      elapsed,
+      this.ridingTrainScratch
+    );
+    const relAlong = this.ridingTrain.yardRelAlong ?? 0;
+    const relLat = this.ridingTrain.yardRelLat ?? 0;
+    this.playerPos.x = ewState.worldX + relAlong * dirSign;
+    this.playerPos.z = ewState.worldZ + relLat * dirSign;
+    this.playerPos.y = ewState.floorY + 1.72;
+    this.ridingTrain = {
+      lineType: 'ew',
+      lineZ: 0,
+      track,
+      trainId: mainlineTrainId,
+    };
+    return true;
+  }
+
   private resolveMovement(delta: number, elapsed: number): number {
     // Carry player smoothly with any boarded streetcar, IRT train, or articulated monorail prior to walking displacement
     if (this.ridingStreetcar) {
@@ -1717,27 +1779,29 @@ export class ExplorationEngine {
         this.yaw += deltaYaw;
         this.targetYaw += deltaYaw;
       } else if (this.ridingTrain.lineType === 'yard') {
-        const yt = this.subwayTrains.getGreenYardSimulation().getTrainByUid(this.ridingTrain.trainId);
-        if (!yt) {
-          this.ridingTrain = null;
-        } else {
-          yt.hasRider = true;
-          if (
-            this.subwayTrains.evalYardRiderFrame(
-              yt.uid,
-              this.ridingTrain.yardRelAlong ?? 0,
-              this.ridingTrain.yardRelLat ?? 0,
-              this.yardRiderFrameScratch
-            )
-          ) {
-            const prevYaw = this.ridingTrain.yardLastYaw ?? this.yardRiderFrameScratch.yaw;
-            const deltaYaw = Math.atan2(
-              Math.sin(this.yardRiderFrameScratch.yaw - prevYaw),
-              Math.cos(this.yardRiderFrameScratch.yaw - prevYaw)
-            );
-            this.ridingTrain.yardLastYaw = this.yardRiderFrameScratch.yaw;
-            this.yaw += deltaYaw;
-            this.targetYaw += deltaYaw;
+        if (!this.tryHandoffYardRiderToMainline(elapsed)) {
+          const yt = this.subwayTrains.getGreenYardSimulation().getTrainByUid(this.ridingTrain.trainId);
+          if (!yt) {
+            this.ridingTrain = null;
+          } else {
+            yt.hasRider = true;
+            if (
+              this.subwayTrains.evalYardRiderFrame(
+                yt.uid,
+                this.ridingTrain.yardRelAlong ?? 0,
+                this.ridingTrain.yardRelLat ?? 0,
+                this.yardRiderFrameScratch
+              )
+            ) {
+              const prevYaw = this.ridingTrain.yardLastYaw ?? this.yardRiderFrameScratch.yaw;
+              const deltaYaw = Math.atan2(
+                Math.sin(this.yardRiderFrameScratch.yaw - prevYaw),
+                Math.cos(this.yardRiderFrameScratch.yaw - prevYaw)
+              );
+              this.ridingTrain.yardLastYaw = this.yardRiderFrameScratch.yaw;
+              this.yaw += deltaYaw;
+              this.targetYaw += deltaYaw;
+            }
           }
         }
       } else {
@@ -2164,7 +2228,7 @@ export class ExplorationEngine {
       } else if (state.lineType === 'yard') {
         const yt = this.subwayTrains.getGreenYardSimulation().getTrainByUid(this.ridingTrain.trainId);
         if (!yt) {
-          this.ridingTrain = null;
+          this.tryHandoffYardRiderToMainline(elapsed);
         } else {
           yt.hasRider = true;
           const curRelAlong = this.ridingTrain.yardRelAlong ?? 0;
@@ -2352,10 +2416,15 @@ export class ExplorationEngine {
           this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
           if (
             state.lineZ === 0 &&
-            ((state.dirSign > 0 && state.worldX >= 485 && state.worldX < 540) ||
-              (state.dirSign < 0 && state.worldX <= 915 && state.worldX > 860))
+            ((state.dirSign > 0 && state.worldX >= 490.0 && state.worldX < 525.0) ||
+              (state.dirSign < 0 && state.worldX <= 910.0 && state.worldX > 875.0))
           ) {
-            const adopted = this.subwayTrains.adoptRiderIntoGreenYard(state.dirSign, state.worldX);
+            const yardEnd: 'west' | 'east' = state.dirSign > 0 ? 'west' : 'east';
+            const adopted =
+              this.subwayTrains
+                .getGreenYardSimulation()
+                .claimArrivingTrainForRider(yardEnd, this.ridingTrain.trainId) ??
+              this.subwayTrains.adoptRiderIntoGreenYard(state.dirSign, state.worldX);
             if (adopted) {
               const handoffRelAlong = (this.playerPos.x - state.worldX) * state.dirSign;
               const handoffRelLat = (this.playerPos.z - state.worldZ) * state.dirSign;
@@ -2772,6 +2841,61 @@ export class ExplorationEngine {
       this.velocity.z = 0;
     }
 
+    if (!this.ridingTrain && !this.ridingStreetcar) {
+      const hit = this.subwayTrains.findMovingTrainHittingPlayer(
+        this.playerPos.x,
+        this.playerPos.z,
+        footY,
+        headY,
+        elapsed,
+        this.trainHitScratch
+      );
+      if (hit) {
+        this.playerPos.set(hit.worldX, hit.worldY + 1.72, hit.worldZ);
+        this.velocity.set(0, 0, 0);
+        if (hit.lineType === 'yard') {
+          this.ridingTrain = {
+            lineType: 'yard',
+            lineZ: 0,
+            track: hit.track,
+            trainId: hit.trainId,
+            yardUid: hit.trainId,
+            yardRelAlong: hit.relAlong,
+            yardRelLat: hit.relLat,
+            yardLastYaw: hit.yaw,
+          };
+        } else if (hit.lineType === 'diag') {
+          this.ridingTrain = {
+            lineType: 'diag',
+            lineZ: 0,
+            track: hit.track,
+            trainId: hit.trainId,
+            redRelAlong: hit.relAlong,
+            redRelLat: hit.relLat,
+            redLastYaw: hit.yaw,
+          };
+        } else if (hit.lineType === 'mono') {
+          this.ridingTrain = {
+            lineType: 'mono',
+            lineZ: 0,
+            track: hit.track,
+            trainId: hit.trainId,
+            monoRelAlong: hit.relAlong,
+            monoRelLat: hit.relLat,
+            monoLastYaw: hit.yaw,
+          };
+        } else {
+          this.ridingTrain = {
+            lineType: 'ew',
+            lineZ: hit.lineZ,
+            track: hit.track,
+            trainId: hit.trainId,
+          };
+        }
+        return 0;
+      }
+    }
+
     if (!this.ridingTrain && curBlock?.kind === 'green_yard') {
       const yardTrains = this.subwayTrains.getGreenYardSimulation().getTrains();
       const onYardPlatform =
@@ -2822,26 +2946,38 @@ export class ExplorationEngine {
         }
 
         if (inOpenDoorway) continue;
+        if (Math.abs(yt.speed) > 0.35 && !onYardPlatform) continue;
 
-        const halfA = 22.35 + radius;
-        const halfL = 1.35 + radius;
+        const trainHullPad = Math.min(radius, 0.45);
+        const halfA = 22.35 + trainHullPad;
+        const halfL = 1.35 + trainHullPad;
         const penA = halfA - Math.abs(relAlong);
         const penL = halfL - Math.abs(relLat);
         if (penA > 0 && penL > 0) {
-          if (penL <= penA) {
+          let pushed = false;
+          if (penL <= penA || yt.speed > 0.5) {
             const signL = relLat >= 0 ? 1 : -1;
             const pushX = this.playerPos.x + signL * penL * rX;
             const pushZ = this.playerPos.z + signL * penL * rZ;
             if (!this.collidesXZ(pushX, pushZ, radius, colliders, footY, headY)) {
               this.playerPos.x = pushX;
               this.playerPos.z = pushZ;
+              const velL = this.velocity.x * rX + this.velocity.z * rZ;
+              if (velL * signL < 0) {
+                this.velocity.x -= velL * rX;
+                this.velocity.z -= velL * rZ;
+              }
+              pushed = true;
             }
+          }
+          if (!pushed && penL <= penA) {
             const velL = this.velocity.x * rX + this.velocity.z * rZ;
+            const signL = relLat >= 0 ? 1 : -1;
             if (velL * signL < 0) {
               this.velocity.x -= velL * rX;
               this.velocity.z -= velL * rZ;
             }
-          } else {
+          } else if (!pushed) {
             const signA = relAlong >= 0 ? 1 : -1;
             const pushX = this.playerPos.x + signA * penA * uX;
             const pushZ = this.playerPos.z + signA * penA * uZ;
@@ -3619,6 +3755,7 @@ export class ExplorationEngine {
     }
     const delta = Math.min(rawDelta, 0.08);
     const elapsed = this.clock.getElapsedTime();
+    this.subwayTrains.syncGreenYardSimulation(elapsed);
 
     let speed = 0;
     if (!this.isExploring) {
@@ -3637,7 +3774,6 @@ export class ExplorationEngine {
       this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 18, delta);
       this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 18, delta);
 
-      this.subwayTrains.stepGreenYardSimulation(delta);
       speed = this.resolveMovement(delta, elapsed);
 
       // Subtle head-bob when walking
@@ -3811,8 +3947,8 @@ export class ExplorationEngine {
               relAlong,
               this.ridingCarRockScratch
             );
-            const carRoll = carRock.rollRad;
-            const carLat = carRock.lateralOffset;
+            const carRoll = carRock.rollRad * st.dirSign;
+            const carLat = carRock.lateralOffset * st.dirSign;
             if (Math.abs(carRoll) > 1e-6 || Math.abs(carLat) > 1e-6) {
               const hPivot = this.camera.position.y - (frame.y + st.pivotYOffset);
               const cosR = Math.cos(carRoll);

@@ -805,7 +805,7 @@ export function createCityGenerator(
       if (!surfaceVisible && rec.romanGarden && distSq < 115 * 115) {
         surfaceVisible = true;
       }
-      if (!surfaceVisible && rec.kind === 'green_yard' && distSq < 155 * 155) {
+      if (!surfaceVisible && rec.kind === 'green_yard' && distSq < 215 * 215) {
         surfaceVisible = true;
       }
       if (!surfaceVisible && rec.subwayStation) {
@@ -936,6 +936,21 @@ export function createCityGenerator(
               }
             }
           }
+          if (!showUg && rec.bz === 0) {
+            if (
+              rec.bx === 6 &&
+              Math.abs(px - GREEN_YARD_WEST_PORTAL_X) < 165 &&
+              Math.abs(pz - 9.4) < 70
+            ) {
+              showUg = true;
+            } else if (
+              rec.bx === 14 &&
+              Math.abs(px - GREEN_YARD_EAST_PORTAL_X) < 165 &&
+              Math.abs(pz - 9.4) < 70
+            ) {
+              showUg = true;
+            }
+          }
           if (rec.undergroundGroup) {
             rec.undergroundGroup.visible = showUg;
           }
@@ -954,11 +969,11 @@ export function createCityGenerator(
           const sameNSSubway = py < 0.15 && Math.abs(dx) < 52 && Math.abs(dz) < 125;
           const nearYardPortal =
             ((rec.bx === 7 || rec.bx === 8) &&
-              Math.abs(px - GREEN_YARD_WEST_PORTAL_X) < 92 &&
-              Math.abs(pz - 9.4) < 55) ||
+              Math.abs(px - GREEN_YARD_WEST_PORTAL_X) < 165 &&
+              Math.abs(pz - 9.4) < 70) ||
             ((rec.bx === 12 || rec.bx === 13) &&
-              Math.abs(px - GREEN_YARD_EAST_PORTAL_X) < 92 &&
-              Math.abs(pz - 9.4) < 55);
+              Math.abs(px - GREEN_YARD_EAST_PORTAL_X) < 165 &&
+              Math.abs(pz - 9.4) < 70);
           rec.undergroundGroup.visible =
             nearSouthEntry ||
             nearRedLoopEntry ||
@@ -969,7 +984,15 @@ export function createCityGenerator(
         }
       } else {
         if (rec.subwayStation) {
-          rec.subwayStation.isUndergroundVisible = false;
+          const keepYardSeamStation =
+            rec.bz === 0 &&
+            ((rec.bx === 6 &&
+              Math.abs(px - GREEN_YARD_WEST_PORTAL_X) < 165 &&
+              Math.abs(pz - 9.4) < 70) ||
+              (rec.bx === 14 &&
+                Math.abs(px - GREEN_YARD_EAST_PORTAL_X) < 165 &&
+                Math.abs(pz - 9.4) < 70));
+          rec.subwayStation.isUndergroundVisible = keepYardSeamStation;
         }
         if (rec.undergroundGroup && !rec.subwayStation) {
           rec.undergroundGroup.visible = false;

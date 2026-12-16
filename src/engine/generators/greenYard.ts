@@ -1412,8 +1412,8 @@ export function createGreenYardGenerator(
       addWorldBox(surfaceGroup, 668.0, 732.0, -0.14, 0.14, -26.8, -16.2, mats.sidewalk, 12);
 
       // West & East transverse concrete boardwalks connecting the 11 platform ramps to North apron & South sidewalk
-      addWorldBox(surfaceGroup, 669.5, 672.5, -0.14, 0.14, -17.5, 27.2, mats.sidewalk, 12);
-      addWorldBox(surfaceGroup, 727.5, 730.5, -0.14, 0.14, -17.5, 27.2, mats.sidewalk, 12);
+      addWorldBox(surfaceGroup, 669.5, 672.5, -0.14, 0.14, -17.5, 27.85, mats.sidewalk, 12);
+      addWorldBox(surfaceGroup, 727.5, 730.5, -0.14, 0.14, -17.5, 27.85, mats.sidewalk, 12);
 
       // 10 Parallel Storage Tracks (x = 670..730 across the platforms)
       const trackLen = 60.0;
@@ -1563,21 +1563,6 @@ export function createGreenYardGenerator(
         tDummy.updateMatrix();
         rampInst.setMatrixAt(rmIdx++, tDummy.matrix);
 
-        // Trestle collider underneath platform: blocks walking sideways beneath raised deck when on ballast (-0.14),
-        // while staying well below 1.02 + 0.38 so walkers on deck (1.02) and upper ramps walk freely!
-        colliders.push(
-          localBoxToWorldAABB(
-            cx,
-            cz,
-            0,
-            platMidX - cx,
-            pz - cz,
-            platLen * 0.5 - 0.15,
-            GREEN_YARD_PLAT_WIDTH * 0.5 - 0.06,
-            0.85,
-            -0.5
-          )
-        );
         pushStaticBoxCaster(
           surfaceCasters,
           cx,
@@ -1604,12 +1589,14 @@ export function createGreenYardGenerator(
 
       // North & South fences on bx=10 with open pedestrian entrance gates:
       // North gate: x in [686..694] (leading past Outdoor Streetlight into Yardmaster's Office & West boardwalk)
-      // South gates: x in [669..673.2] and [726.8..731] (leading straight onto W & E boardwalks)
+      // South gates: x in [669..673.2] and [726.8..731] (offset to z=27.85 to clear Platform 10 at z=26.65)
       addFenceSpan(blockMinX, -26.8, 686.0, -26.8, 0.14);
       addFenceSpan(694.0, -26.8, blockMaxX, -26.8, 0.14);
-      addFenceSpan(blockMinX, 26.8, 669.0, 26.8, 0.14);
-      addFenceSpan(673.2, 26.8, 726.8, 26.8, 0.14);
-      addFenceSpan(731.0, 26.8, blockMaxX, 26.8, 0.14);
+      addFenceSpan(blockMinX, 26.8, blockMinX, 27.85, 0.14);
+      addFenceSpan(blockMaxX, 26.8, blockMaxX, 27.85, 0.14);
+      addFenceSpan(blockMinX, 27.85, 669.0, 27.85, 0.14);
+      addFenceSpan(673.2, 27.85, 726.8, 27.85, 0.14);
+      addFenceSpan(731.0, 27.85, blockMaxX, 27.85, 0.14);
 
       // Walkable Yardmaster's Office (x = 694.5..705.5, z = -26.6..-21.2, floorY = 0.24)
       const ob = GREEN_YARD_OFFICE_BOUNDS;

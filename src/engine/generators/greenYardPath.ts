@@ -37,6 +37,13 @@ export const GREEN_YARD_EAST_PORTAL_GANTRY_X = 806.0;
 export const GREEN_YARD_WEST_GANTRY_X = 663.5;
 export const GREEN_YARD_EAST_GANTRY_X = 736.5;
 
+export const GREEN_YARD_WEST_SEAM_X = 490.0;
+export const GREEN_YARD_EAST_SEAM_X = 910.0;
+export const GREEN_YARD_MAINLINE_HEADWAY = 32.0;
+export const GREEN_YARD_MAINLINE_RUN_DUR = 22.0;
+export const GREEN_YARD_NORTH_PHASE = 2.0;
+export const GREEN_YARD_SOUTH_PHASE = 14.5;
+export const GREEN_YARD_SEAM_SPEED = (2.0 * 70.0) / (0.32 * 22.0);
 export const GREEN_YARD_PRE_DEPART_SEC = 10.0;
 
 export const GREEN_YARD_OFFICE_BOUNDS = {
@@ -159,6 +166,7 @@ export interface GreenYardRoute {
   facingDir: 1 | -1;
   segments: PathSegment2D[];
   totalLength: number;
+  seamS: number;
   parkS: number;
   exitTunnelS: number;
   stationStopS: number;
@@ -505,26 +513,29 @@ export function getGreenYardRoute(
 
   const parkS = isArrival ? canonParkS : totalLength - canonParkS;
 
-  // Helper to scan for S at a given worldX along the route
+  // Exact binary search for S at a given worldX along monotonic [0, parkS] or [parkS, totalLength]
   const findSAtX = (targetX: number): number => {
-    const steps = 160;
-    const sLo = isArrival ? 0 : parkS;
-    const sHi = isArrival ? parkS : totalLength;
+    let lo = isArrival ? 0 : parkS;
+    let hi = isArrival ? parkS : totalLength;
+    const tmpLo = createEmptyRouteSample();
+    const tmpHi = createEmptyRouteSample();
+    evalSegmentsAtS(finalSegs, lo, tmpLo);
+    evalSegmentsAtS(finalSegs, hi, tmpHi);
+    const increasing = tmpHi.x >= tmpLo.x;
     const tmp = createEmptyRouteSample();
-    let bestS = 0.5 * (sLo + sHi);
-    let bestErr = Infinity;
-    for (let i = 0; i <= steps; i++) {
-      const s = sLo + ((sHi - sLo) * i) / steps;
-      evalSegmentsAtS(finalSegs, s, tmp);
-      const err = Math.abs(tmp.x - targetX);
-      if (err < bestErr) {
-        bestErr = err;
-        bestS = s;
+    for (let i = 0; i < 36; i++) {
+      const mid = 0.5 * (lo + hi);
+      evalSegmentsAtS(finalSegs, mid, tmp);
+      if ((increasing && tmp.x < targetX) || (!increasing && tmp.x > targetX)) {
+        lo = mid;
+      } else {
+        hi = mid;
       }
     }
-    return bestS;
+    return 0.5 * (lo + hi);
   };
 
+  const seamS = findSAtX(end === 'west' ? GREEN_YARD_WEST_SEAM_X : GREEN_YARD_EAST_SEAM_X);
   const exitTunnelS = isArrival
     ? 0
     : findSAtX(end === 'east' ? 915.0 : 485.0);
@@ -536,7 +547,7 @@ export function getGreenYardRoute(
     : findSAtX(end === 'east' ? GREEN_YARD_EAST_PORTAL_X + 26.0 : GREEN_YARD_WEST_PORTAL_X - 26.0);
   const throatClearS = isArrival
     ? findSAtX(end === 'west' ? 694.0 : 706.0) // rear bogie past gantry/ladder
-    : findSAtX(end === 'east' ? 758.0 : 642.0);
+    : findSAtX(end === 'east' ? 812.0 : 588.0); // rear clear of switch ladder onto ramp
 
   const route: GreenYardRoute = {
     key,
@@ -547,6 +558,7 @@ export function getGreenYardRoute(
     facingDir,
     segments: finalSegs,
     totalLength,
+    seamS,
     parkS,
     exitTunnelS,
     stationStopS,
@@ -919,7 +931,7 @@ export function getGreenYardGroundHeightAt(
   if (
     ((worldX >= 669.5 && worldX <= 672.5) || (worldX >= 727.5 && worldX <= 730.5)) &&
     worldZ >= -17.5 &&
-    worldZ <= 27.2
+    worldZ <= 27.85
   ) {
     return 0.14;
   }
