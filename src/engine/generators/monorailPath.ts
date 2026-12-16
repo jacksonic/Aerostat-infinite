@@ -335,6 +335,36 @@ export function isQNearMonoDetour(
   return absQ >= d.qStart - pad && absQ <= d.qEnd + pad;
 }
 
+export interface MonoDetourInterval {
+  k: number;
+  qStart: number;
+  qEnd: number;
+}
+
+const EMPTY_DETOURS: readonly MonoDetourInterval[] = [];
+
+export function getMonoDetoursInLeg(
+  legIdx: number,
+  seed: number = activeMonoTrackSeed
+): readonly MonoDetourInterval[] {
+  if (legIdx < 0) return EMPTY_DETOURS;
+  const layout = getMonoLayout(seed);
+  const startK = legIdx * 4;
+  const endK = (legIdx + 1) * 4;
+  ensureMonoLayoutToBlock(layout, endK);
+  if (layout.cumHotels[endK] === layout.cumHotels[startK]) {
+    return EMPTY_DETOURS;
+  }
+  const out: MonoDetourInterval[] = [];
+  for (let i = 0; i < layout.detours.length; i++) {
+    const d = layout.detours[i];
+    if (d.k > startK && d.k < endK) {
+      out.push({ k: d.k, qStart: d.qStart, qEnd: d.qEnd });
+    }
+  }
+  return out;
+}
+
 const _detourScratch: DetourLocalPoint = { lx: 0, lz: 0, tx: 0, tz: 0, curvature: 0 };
 
 /**

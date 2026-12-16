@@ -34,7 +34,10 @@ import {
   evalRedTrackPoint,
 } from './shared';
 import {
+  MonoDetourInterval,
   evalMonoTrackPoint,
+  getActiveMonoTrackSeed,
+  getMonoDetoursInLeg,
   getMonoStationQ,
   isQNearMonoDetour,
 } from './monorailPath';
@@ -269,6 +272,13 @@ export const MONO_LOOP_PROFILE = createLoopSpeedProfile({
   dwellHalf: MONO_DWELL_HALF,
 });
 export const MONO_LOOP_HALF_TIME = MONO_LOOP_PROFILE.halfTime;
+const MONO_HOTEL_STRAIGHT_MAX_SPEED = 28.0;
+const MONO_HOTEL_DETOUR_SPEED = 10.5;
+const MONO_HOTEL_CORNER_SPEED = 8.0;
+const MONO_HOTEL_MAX_ACCEL = 2.4;
+const MONO_HOTEL_DETOUR_PAD = 16.0;
+const MONO_HOTEL_CORNER_HALF_SPAN = 34.0;
+const MONO_LEG_SAMPLES = 512;
 const MONO_FWD_X = Math.SQRT1_2;
 const MONO_FWD_Z = -Math.SQRT1_2;
 const MONO_SIDE_X = Math.SQRT1_2;
@@ -1391,6 +1401,211 @@ export function evalMonoCarBank(qVal: number, speedNorm: number, seed?: number):
   return evalMonoSmoothBank(qVal, speedNorm * MONO_MAX_SPEED, seed);
 }
 
+interface MonoLegProfile {
+  qStart: number;
+  qEnd: number;
+  length: number;
+  ds: number;
+  moveDur: number;
+  tArr: Float64Array;
+  vArr: Float64Array;
+}
+
+interface MonoScheduleLayout {
+  seed: number;
+  stationTimes: number[];
+  legs: Array<MonoLegProfile | null>;
+}
+
+const monoScheduleCache = new Map<number, MonoScheduleLayout>();
+const _vSmoothScratch = new Float64Array(MONO_LEG_SAMPLES + 1);
+const _legMotionScratch = { s: 0, v: 0, a: 0 };
+
+function buildHotelLegProfile(
+  qStart: number,
+  qEnd: number,
+  detours: readonly MonoDetourInterval[]
+): MonoLegProfile {
+  const N = MONO_LEG_SAMPLES;
+  const length = qEnd - qStart;
+  const ds = length / N;
+  const vArr = new Float64Array(N + 1);
+  vArr[0] = 0;
+  vArr[N] = 0;
+
+  for (let i = 1; i < N; i++) {
+    const qAbs = qStart + i * ds;
+    let limit = MONO_HOTEL_STRAIGHT_MAX_SPEED;
+    for (let j = 0; j < detours.length; j++) {
+      const d = detours[j];
+      if (
+        qAbs >= d.qStart - MONO_HOTEL_DETOUR_PAD &&
+        qAbs <= d.qEnd + MONO_HOTEL_DETOUR_PAD
+      ) {
+        limit = Math.min(limit, MONO_HOTEL_DETOUR_SPEED);
+      }
+      const dMid = 0.5 * (d.qStart + d.qEnd);
+      if (Math.abs(qAbs - dMid) <= MONO_HOTEL_CORNER_HALF_SPAN) {
+        limit = Math.min(limit, MONO_HOTEL_CORNER_SPEED);
+      }
+    }
+    vArr[i] = limit;
+  }
+
+  const twoADs = 2 * MONO_HOTEL_MAX_ACCEL * ds;
+  for (let i = 1; i < N; i++) {
+    vArr[i] = Math.min(vArr[i], Math.sqrt(vArr[i - 1] * vArr[i - 1] + twoADs));
+  }
+  for (let i = N - 1; i >= 1; i--) {
+    vArr[i] = Math.min(vArr[i], Math.sqrt(vArr[i + 1] * vArr[i + 1] + twoADs));
+  }
+
+  for (let pass = 0; pass < 6; pass++) {
+    _vSmoothScratch.set(vArr);
+    for (let i = 3; i <= N - 3; i++) {
+      _vSmoothScratch[i] = 0.25 * vArr[i - 1] + 0.5 * vArr[i] + 0.25 * vArr[i + 1];
+    }
+    for (let i = 3; i <= N - 3; i++) {
+      vArr[i] = _vSmoothScratch[i];
+    }
+  }
+
+  const tArr = new Float64Array(N + 1);
+  tArr[0] = 0;
+  for (let i = 0; i < N; i++) {
+    const vSum = vArr[i] + vArr[i + 1];
+    tArr[i + 1] = tArr[i] + (vSum > 1e-9 ? (2 * ds) / vSum : 0);
+  }
+
+  return {
+    qStart,
+    qEnd,
+    length,
+    ds,
+    moveDur: tArr[N],
+    tArr,
+    vArr,
+  };
+}
+
+function evalMonoLegProfile(
+  profile: MonoLegProfile,
+  tau: number,
+  out: { s: number; v: number; a: number }
+): { s: number; v: number; a: number } {
+  if (tau <= 0) {
+    out.s = 0;
+    out.v = 0;
+    out.a = 0;
+    return out;
+  }
+  if (tau >= profile.moveDur) {
+    out.s = profile.length;
+    out.v = 0;
+    out.a = 0;
+    return out;
+  }
+
+  const tArr = profile.tArr;
+  const vArr = profile.vArr;
+  const n = MONO_LEG_SAMPLES;
+  let lo = 0;
+  let hi = n - 1;
+  let i = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (tArr[mid] <= tau) {
+      i = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  const dt = tArr[i + 1] - tArr[i];
+  const f = tau - tArr[i];
+  const v0 = vArr[i];
+  const v1 = vArr[i + 1];
+  const a = dt > 1e-9 ? (v1 - v0) / dt : 0;
+  out.s = i * profile.ds + v0 * f + 0.5 * a * f * f;
+  out.v = v0 + a * f;
+  out.a = a;
+  return out;
+}
+
+function getMonoScheduleLayout(seed: number): MonoScheduleLayout {
+  let layout = monoScheduleCache.get(seed);
+  if (!layout) {
+    if (monoScheduleCache.size >= 8) {
+      const oldestKey = monoScheduleCache.keys().next().value;
+      if (oldestKey !== undefined) monoScheduleCache.delete(oldestKey);
+    }
+    layout = {
+      seed,
+      stationTimes: [MONO_LOOP_HALF_TIME],
+      legs: [],
+    };
+    monoScheduleCache.set(seed, layout);
+  }
+  return layout;
+}
+
+function extendMonoScheduleOneLeg(layout: MonoScheduleLayout): void {
+  const g = layout.legs.length;
+  const detours = getMonoDetoursInLeg(g, layout.seed);
+  if (detours.length === 0) {
+    layout.legs.push(null);
+    layout.stationTimes.push(layout.stationTimes[g] + MONO_RUN_DUR);
+  } else {
+    const qStart = getMonoStationQ(g, layout.seed);
+    const qEnd = getMonoStationQ(g + 1, layout.seed);
+    const prof = buildHotelLegProfile(qStart, qEnd, detours);
+    layout.legs.push(prof);
+    layout.stationTimes.push(layout.stationTimes[g] + prof.moveDur + 2 * MONO_DWELL_HALF);
+  }
+}
+
+function ensureMonoScheduleToStation(
+  layout: MonoScheduleLayout,
+  targetStation: number
+): MonoScheduleLayout {
+  const safeTarget = Math.max(0, targetStation);
+  while (layout.stationTimes.length <= safeTarget) {
+    extendMonoScheduleOneLeg(layout);
+  }
+  return layout;
+}
+
+function ensureMonoScheduleToTime(
+  layout: MonoScheduleLayout,
+  targetAbsT: number
+): MonoScheduleLayout {
+  while (layout.stationTimes[layout.stationTimes.length - 1] <= targetAbsT) {
+    extendMonoScheduleOneLeg(layout);
+  }
+  return layout;
+}
+
+export function getMonoStationTime(
+  stationIdx: number,
+  seed: number = getActiveMonoTrackSeed()
+): number {
+  const safeIdx = Math.max(0, stationIdx);
+  const layout = ensureMonoScheduleToStation(getMonoScheduleLayout(seed), safeIdx);
+  return layout.stationTimes[safeIdx];
+}
+
+export function getMonoTimeAtU(
+  uWorld: number,
+  seed: number = getActiveMonoTrackSeed()
+): number {
+  if (uWorld <= 0) return MONO_LOOP_HALF_TIME;
+  const g = Math.floor(uWorld / MONO_STATION_SPACING);
+  const frac = (uWorld - g * MONO_STATION_SPACING) / MONO_STATION_SPACING;
+  const layout = ensureMonoScheduleToStation(getMonoScheduleLayout(seed), g + 1);
+  return THREE.MathUtils.lerp(layout.stationTimes[g], layout.stationTimes[g + 1], frac);
+}
+
 export function evalMonoTrainById(
   _track: 0 | 1,
   trainId: number,
@@ -1407,43 +1622,98 @@ export function evalMonoTrainById(
   let accelNorm = 0;
   let shudder = _shudderZeroScratch;
 
-  if (t >= MONO_LOOP_HALF_TIME) {
-    const tau = t - MONO_LOOP_HALF_TIME;
-    const shifted = tau + 0.5 * MONO_RUN_DUR;
-    const g = Math.floor(shifted / MONO_RUN_DUR);
-    const u = (shifted - g * MONO_RUN_DUR) / MONO_RUN_DUR;
-    const stQ = getMonoStationQ(g, seed);
-    const halfSpan =
-      u < 0.5
-        ? g > 0
-          ? 0.5 * (stQ - getMonoStationQ(g - 1, seed))
-          : MONO_HALF_SPAN
-        : 0.5 * (getMonoStationQ(g + 1, seed) - stQ);
-    const res = evalScheduleAtPhase(u, halfSpan);
-    q = stQ + res.s;
-    speedNorm = res.speedNorm;
-    doorOpen = res.doorOpen;
-    accelNorm = evalBrakeStopAccelNorm(u, 0.34, 0.66, MONO_RUN_DUR);
-    shudder = evalTrainBrakeShudder(u, 0.34, MONO_RUN_DUR, phaseSeed);
-  } else if (t <= -MONO_LOOP_HALF_TIME) {
-    const tau = -MONO_LOOP_HALF_TIME - t;
-    const shifted = tau + 0.5 * MONO_RUN_DUR;
-    const g = Math.floor(shifted / MONO_RUN_DUR);
-    const tCenter = -MONO_LOOP_HALF_TIME - g * MONO_RUN_DUR;
-    const uFwd = THREE.MathUtils.clamp(0.5 + (t - tCenter) / MONO_RUN_DUR, 0, 1);
-    const stQ = getMonoStationQ(g, seed);
-    const halfSpan =
-      uFwd < 0.5
-        ? 0.5 * (getMonoStationQ(g + 1, seed) - stQ)
-        : g > 0
-          ? 0.5 * (stQ - getMonoStationQ(g - 1, seed))
-          : MONO_HALF_SPAN;
-    const res = evalScheduleAtPhase(uFwd, halfSpan);
-    q = -stQ + res.s;
-    speedNorm = res.speedNorm;
-    doorOpen = res.doorOpen;
-    accelNorm = evalBrakeStopAccelNorm(uFwd, 0.34, 0.66, MONO_RUN_DUR);
-    shudder = evalTrainBrakeShudder(uFwd, 0.34, MONO_RUN_DUR, phaseSeed);
+  if (Math.abs(t) >= MONO_LOOP_HALF_TIME) {
+    const isOutbound = t >= 0;
+    const absT = Math.abs(t);
+    const effSeed = seed ?? getActiveMonoTrackSeed();
+    const layout = ensureMonoScheduleToTime(
+      getMonoScheduleLayout(effSeed),
+      absT + MONO_DWELL_HALF
+    );
+    const stTimes = layout.stationTimes;
+    let lo = 0;
+    let hi = stTimes.length - 2;
+    let g = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (stTimes[mid] <= absT) {
+        g = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+
+    const tDepart = stTimes[g] + MONO_DWELL_HALF;
+    const tArrive = stTimes[g + 1] - MONO_DWELL_HALF;
+    if (absT <= tDepart || absT >= tArrive) {
+      const dwellG = absT <= tDepart ? g : g + 1;
+      const tCenter = isOutbound ? stTimes[dwellG] : -stTimes[dwellG];
+      const uDwell = THREE.MathUtils.clamp(0.5 + (t - tCenter) / MONO_RUN_DUR, 0, 1);
+      q = (isOutbound ? 1 : -1) * getMonoStationQ(dwellG, effSeed);
+      speedNorm = 0;
+      doorOpen = evalDoorWithBounce(uDwell, 0.355, 0.393, 0.016, 0.594, 0.640, 0.016);
+      accelNorm = evalBrakeStopAccelNorm(uDwell, 0.34, 0.66, MONO_RUN_DUR);
+      shudder = evalTrainBrakeShudder(uDwell, 0.34, MONO_RUN_DUR, phaseSeed);
+    } else {
+      const tauOut = absT - tDepart;
+      const legProf = layout.legs[g];
+      if (legProf === null) {
+        const moveDur = 0.68 * MONO_RUN_DUR;
+        const halfMove = 0.34 * MONO_RUN_DUR;
+        let u: number;
+        let stQ: number;
+        if (isOutbound) {
+          if (tauOut < halfMove) {
+            u = 0.66 + tauOut / MONO_RUN_DUR;
+            stQ = getMonoStationQ(g, effSeed);
+          } else {
+            u = (tauOut - halfMove) / MONO_RUN_DUR;
+            stQ = getMonoStationQ(g + 1, effSeed);
+          }
+          const res = evalScheduleAtPhase(u, MONO_HALF_SPAN);
+          q = stQ + res.s;
+          speedNorm = res.speedNorm;
+          doorOpen = res.doorOpen;
+        } else {
+          const tauIn = moveDur - tauOut;
+          if (tauIn < halfMove) {
+            u = 0.66 + tauIn / MONO_RUN_DUR;
+            stQ = getMonoStationQ(g + 1, effSeed);
+          } else {
+            u = (tauIn - halfMove) / MONO_RUN_DUR;
+            stQ = getMonoStationQ(g, effSeed);
+          }
+          const res = evalScheduleAtPhase(u, MONO_HALF_SPAN);
+          q = -stQ + res.s;
+          speedNorm = res.speedNorm;
+          doorOpen = res.doorOpen;
+        }
+        accelNorm = evalBrakeStopAccelNorm(u, 0.34, 0.66, MONO_RUN_DUR);
+        shudder = evalTrainBrakeShudder(u, 0.34, MONO_RUN_DUR, phaseSeed);
+      } else {
+        evalMonoLegProfile(legProf, tauOut, _legMotionScratch);
+        q = isOutbound
+          ? legProf.qStart + _legMotionScratch.s
+          : -(legProf.qStart + _legMotionScratch.s);
+        speedNorm = _legMotionScratch.v / MONO_MAX_SPEED;
+        doorOpen = 0;
+        accelNorm = THREE.MathUtils.clamp(
+          (isOutbound ? _legMotionScratch.a : -_legMotionScratch.a) / 2.64,
+          -1,
+          1
+        );
+        const remToStop = isOutbound ? legProf.moveDur - tauOut : tauOut;
+        if (remToStop <= 1.35) {
+          shudder = evalTrainBrakeShudder(
+            0.34 - remToStop / MONO_RUN_DUR,
+            0.34,
+            MONO_RUN_DUR,
+            phaseSeed
+          );
+        }
+      }
+    }
   } else {
     const loopRes = evalLoopMotion(MONO_LOOP_PROFILE, t, MONO_MAX_SPEED);
     q = loopRes.q;
@@ -3471,8 +3741,8 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
     const playerV = playerPos.x * MONO_SIDE_X + playerPos.z * MONO_SIDE_Z;
     if (Math.abs(playerV) <= 280 && playerU >= -340) {
       const uRef = Math.max(0, playerU);
-      const tOutCenter = MONO_LOOP_HALF_TIME + (uRef / MONO_STATION_SPACING) * MONO_RUN_DUR;
-      const tInCenter = -MONO_LOOP_HALF_TIME - (uRef / MONO_STATION_SPACING) * MONO_RUN_DUR;
+      const tOutCenter = getMonoTimeAtU(uRef);
+      const tInCenter = -tOutCenter;
       const winHalfT = 95.0;
       const outMinId = Math.floor(
         (elapsed + MONO_PHASE_OFFSET - (tOutCenter + winHalfT)) / MONO_HEADWAY
@@ -3750,10 +4020,8 @@ export function createSubwayTrainSystem(mats: MaterialLibrary): SubwayTrainSyste
       const stationIdx = Math.round(uWorld / MONO_STATION_SPACING);
       if (stationIdx < 0) return null;
 
-      const tTarget =
-        track === 0
-          ? MONO_LOOP_HALF_TIME + stationIdx * MONO_RUN_DUR
-          : -MONO_LOOP_HALF_TIME - stationIdx * MONO_RUN_DUR;
+      const stTime = getMonoStationTime(stationIdx);
+      const tTarget = track === 0 ? stTime : -stTime;
       const trainId = Math.round((elapsed + MONO_PHASE_OFFSET - tTarget) / MONO_HEADWAY);
 
       const state = evalMonoTrainById(track, trainId, elapsed, out);
