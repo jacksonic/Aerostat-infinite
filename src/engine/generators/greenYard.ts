@@ -47,6 +47,7 @@ import {
   GREEN_YARD_WEST_PORTAL_X,
   GREEN_YARD_WEST_RAMP_END_X,
   GREEN_YARD_WEST_RAMP_START_X,
+  GREEN_YARD_WORKSHOPS,
   YardTrackPolylinePoint,
   evalGreenYardRailY,
   getGreenYardPlatformZ,
@@ -54,6 +55,7 @@ import {
   getGreenYardVisualTrackPolylines,
 } from './greenYardPath';
 import { GreenYardSimulation } from './greenYardSimulation';
+import { GreenYardWorkshopBuildTarget, createGreenYardWorkshopKit } from './greenYardWorkshop';
 
 export interface GreenYardGenerator {
   buildGreenYardBlock: (
@@ -262,6 +264,7 @@ export function createGreenYardGenerator(
     greenSigMat,
   } = ctx;
   const { buildStreetlamp, ledgerBookGeo, ledgerPenGeo } = streetProps;
+  const workshopKit = createGreenYardWorkshopKit(ctx);
 
   // Signal lens materials (bright emissive for lit aspects, dark glass for off lenses)
   const lensOffMat = regMat(
@@ -465,6 +468,20 @@ export function createGreenYardGenerator(
     const mimicLamps: GreenYardMimicLampMeshes[] = [];
 
     const ugCasters: StaticShadowCaster[] = [];
+
+    // Car repair workshop scenery (North corners) & parts storage (South corners) target
+    const workshopTarget: GreenYardWorkshopBuildTarget = {
+      cx,
+      cz,
+      key,
+      rng,
+      surfaceGroup,
+      colliders,
+      skyObstacles,
+      surfaceCasters,
+      lightAnchors,
+      buildStreetlamp,
+    };
 
     const sHalf = GRID_STEP / 2; // 35
     const bHalf = BLOCK_SIZE / 2; // 29
@@ -1222,6 +1239,11 @@ export function createGreenYardGenerator(
         0.14
       );
 
+      // Car repair workshop in the North corner + outdoor parts storage in the South corner
+      const shopLayout = GREEN_YARD_WORKSHOPS[isWest ? 0 : 1];
+      workshopKit.buildWorkshop(workshopTarget, shopLayout);
+      workshopKit.buildPartsYard(workshopTarget, shopLayout);
+
       // Streetlamp near outer yard portal corner
       const lamp = buildStreetlamp(mats);
       const lampX = isWest ? 530.2 : 869.8;
@@ -1267,6 +1289,9 @@ export function createGreenYardGenerator(
           cz
         )
       );
+
+      // Outdoor workshop apron: buffer-stop spurs out of the car shop doorways (North corner)
+      workshopKit.buildWorkshopApron(workshopTarget, GREEN_YARD_WORKSHOPS[isWest ? 0 : 1]);
 
       // North & South yard boundary iron fences along z = ±26.8
       addFenceSpan(blockMinX, -26.8, blockMaxX, -26.8, 0.14);

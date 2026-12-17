@@ -63,6 +63,61 @@ export const GREEN_YARD_STREETLIGHT_POS = {
   z: -20.2,
 } as const;
 
+/**
+ * Car repair workshops filling the otherwise unused North corners of the yard.
+ * Each shed sits on the North apron of a portal block (bx = 8 / bx = 12) with three
+ * service tracks that run out of open doorways into short buffer-stop spurs on the
+ * shop apron of the neighbouring switch-throat block (bx = 9 / bx = 11), well clear
+ * of the ladder tracks (which never reach North of z = -0.5 at the apron ends).
+ */
+export const GREEN_YARD_SHOP_FLOOR_Y = 0.16;
+export const GREEN_YARD_SHOP_RAIL_Y = 0.19;
+export const GREEN_YARD_SHOP_TRACK_ZS = [-20.4, -14.2, -8.0] as const;
+export const GREEN_YARD_SHOP_MIN_Z = -25.8;
+export const GREEN_YARD_SHOP_MAX_Z = -2.6;
+export const GREEN_YARD_SHOP_APRON_MIN_Z = -23.6;
+export const GREEN_YARD_SHOP_APRON_MAX_Z = -4.6;
+
+export interface GreenYardWorkshopLayout {
+  end: 'west' | 'east';
+  /** Outer (closed) gable wall face, x. */
+  closedX: number;
+  /** Doorway wall face toward the yard throat, x. */
+  doorX: number;
+  /** +1 when the doorway end is at larger x than the closed end. */
+  dir: 1 | -1;
+  /** Block boundary between the portal block and the throat block, x. */
+  seamX: number;
+  /** Far end of the outdoor shop apron / buffer stops, x. */
+  apronEndX: number;
+}
+
+export const GREEN_YARD_WORKSHOPS: readonly GreenYardWorkshopLayout[] = [
+  { end: 'west', closedX: 536.5, doorX: 594.0, dir: 1, seamX: 595.0, apronEndX: 626.0 },
+  { end: 'east', closedX: 863.5, doorX: 806.0, dir: -1, seamX: 805.0, apronEndX: 774.0 },
+];
+
+/** True when (x, z) lies on a workshop floor slab or its outdoor apron (walkable at GREEN_YARD_SHOP_FLOOR_Y). */
+export function isOnGreenYardWorkshopFloor(worldX: number, worldZ: number): boolean {
+  if (worldZ < GREEN_YARD_SHOP_MIN_Z || worldZ > GREEN_YARD_SHOP_MAX_Z) return false;
+  for (let i = 0; i < GREEN_YARD_WORKSHOPS.length; i++) {
+    const w = GREEN_YARD_WORKSHOPS[i];
+    const u = (worldX - w.closedX) * w.dir; // 0 at closed wall, increasing toward doors
+    const doorU = (w.doorX - w.closedX) * w.dir;
+    const apronU = (w.apronEndX - w.closedX) * w.dir;
+    if (u >= 0 && u <= doorU + 0.4) return true;
+    if (
+      u > doorU &&
+      u <= apronU &&
+      worldZ >= GREEN_YARD_SHOP_APRON_MIN_Z &&
+      worldZ <= GREEN_YARD_SHOP_APRON_MAX_Z
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isGreenYardBlock(bx: number, bz: number): boolean {
   return bz === GREEN_YARD_BZ && bx >= GREEN_YARD_MIN_BX && bx <= GREEN_YARD_MAX_BX;
 }
@@ -888,6 +943,11 @@ export function getGreenYardGroundHeightAt(
     worldZ <= GREEN_YARD_OFFICE_BOUNDS.maxZ
   ) {
     return GREEN_YARD_OFFICE_BOUNDS.floorY;
+  }
+
+  // Car repair workshop floors & outdoor shop aprons in the North corners (y = 0.16)
+  if (isOnGreenYardWorkshopFloor(worldX, worldZ)) {
+    return GREEN_YARD_SHOP_FLOOR_Y;
   }
 
   // 11 Narrow wooden boarding platforms (x = 676..724, y = 1.02) & 3.5m timber ramps at both ends
