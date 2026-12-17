@@ -42,8 +42,23 @@ export const STREETCAR_DWELL_DUR = 7.5;
 export const STREETCAR_CRUISE_SPEED = 11.5;
 export const STREETCAR_CURVE_SPEED = 6.0;
 export const STREETCAR_INIT_NORTH_SZ = -48; // Initial north horizon; extends north on demand in 48-row chunks
+/** Rigid low-slung tow bar length linking lead rear bogie pivot to trailer front bogie pivot (meters). */
+export const STREETCAR_TOWBAR_LEN = 10.4;
+/** Straight-track center-to-center spacing between lead car and trailer (1.80 m bumper gap). */
+export const STREETCAR_TRAILER_SPACING = STREETCAR_BOGIE_HALF_BASE * 2 + STREETCAR_TOWBAR_LEN;
+/** Height of the low-slung tow bar centerline above rail head (meters, clears axles & cowcatcher). */
+export const STREETCAR_TOWBAR_Y = 0.225;
 
 export type StreetcarTrackDir = 0 | 1;
+
+/** Deterministic 1-in-4 trailer assignment staggered evenly across routes and directions. */
+export function streetcarHasTrailer(
+  routeIdx: number,
+  trackDir: StreetcarTrackDir,
+  carId: number
+): boolean {
+  return (((carId + routeIdx * 3 + trackDir * 2) % 4) + 4) % 4 === 0;
+}
 
 export function streetX(sx: number): number {
   return (sx - 0.5) * GRID_STEP;
@@ -236,6 +251,8 @@ export interface StreetcarEvalState {
   destLabel: string;
   rearBogie: StreetcarTrackPoint;
   frontBogie: StreetcarTrackPoint;
+  hasTrailer?: boolean;
+  isTrailer?: boolean;
 }
 
 export interface WallAnchorPoint {
@@ -262,6 +279,14 @@ export interface StreetcarNetwork {
     carId: number,
     elapsed: number,
     out?: StreetcarEvalState
+  ) => StreetcarEvalState | null;
+  evalStreetcarTrailerById: (
+    route: StreetcarRouteData,
+    trackDir: StreetcarTrackDir,
+    carId: number,
+    elapsed: number,
+    out?: StreetcarEvalState,
+    leadState?: StreetcarEvalState
   ) => StreetcarEvalState | null;
   getFirstCarIdAtTime: (
     track: StreetcarTrackData | StreetcarRouteData,
@@ -1468,6 +1493,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     cz: number;
     fx: number;
     fz: number;
+    hasTrailer: boolean;
+    qTrailer: number;
     dFree: number;
     vLead: number;
     blocker: number;
@@ -1492,6 +1519,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
   let _cycleStamp = 0;
   const _trRear: StreetcarTrackPoint = { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 };
   const _trFront: StreetcarTrackPoint = { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 };
+  const _towProbePt: StreetcarTrackPoint = { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 };
+  const TOWBAR_LEN_SQ = STREETCAR_TOWBAR_LEN * STREETCAR_TOWBAR_LEN;
   const _trBody = { cx: 0, cz: 0, fx: 1, fz: 0 };
   const _trSched: ScheduleSample = {
     q: 0,
@@ -1504,6 +1533,59 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
   };
 
   const gridKey = (ix: number, iz: number): number => (ix + 32768) * 65536 + (iz + 32768);
+
+  /**
+   * Solves trailer center track coordinate `qTrailer` so the exact 3D straight-line distance
+   * from the lead car's rear bogie pivot to the trailer's front bogie pivot equals `STREETCAR_TOWBAR_LEN`.
+   * On straight flat track this exits immediately after 1 track evaluation.
+   */
+  function solveTrailerCenterQ(
+    track: StreetcarTrackData,
+    leadRearX: number,
+    leadRearY: number,
+    leadRearZ: number,
+    qLead: number
+  ): number | null {
+    const qRearBogie = qLead - STREETCAR_BOGIE_HALF_BASE;
+    const straightFrontQ = qRearBogie - STREETCAR_TOWBAR_LEN;
+    const minFrontQ = track.minQ + STREETCAR_BOGIE_HALF_BASE * 2;
+    if (straightFrontQ < minFrontQ) return null;
+
+    evalTrackPoint(track, straightFrontQ, _towProbePt);
+    const d0Sq =
+      (_towProbePt.x - leadRearX) ** 2 +
+      (_towProbePt.y - leadRearY) ** 2 +
+      (_towProbePt.z - leadRearZ) ** 2;
+    if (Math.abs(d0Sq - TOWBAR_LEN_SQ) < 0.0025) {
+      return straightFrontQ - STREETCAR_BOGIE_HALF_BASE;
+    }
+
+    let hiQ = straightFrontQ;
+    let loQ = Math.max(minFrontQ, straightFrontQ - 2.6);
+    evalTrackPoint(track, loQ, _towProbePt);
+    const dLoSq =
+      (_towProbePt.x - leadRearX) ** 2 +
+      (_towProbePt.y - leadRearY) ** 2 +
+      (_towProbePt.z - leadRearZ) ** 2;
+    if (dLoSq < TOWBAR_LEN_SQ) {
+      return loQ - STREETCAR_BOGIE_HALF_BASE;
+    }
+
+    for (let iter = 0; iter < 11; iter++) {
+      const midQ = (loQ + hiQ) * 0.5;
+      evalTrackPoint(track, midQ, _towProbePt);
+      const dSq =
+        (_towProbePt.x - leadRearX) ** 2 +
+        (_towProbePt.y - leadRearY) ** 2 +
+        (_towProbePt.z - leadRearZ) ** 2;
+      if (dSq > TOWBAR_LEN_SQ) {
+        loQ = midQ;
+      } else {
+        hiQ = midQ;
+      }
+    }
+    return (loQ + hiQ) * 0.5 - STREETCAR_BOGIE_HALF_BASE;
+  }
 
   /** Exact car-body footprint (bogie chord) when the car center sits at track coordinate `q`. */
   function bodyAt(track: StreetcarTrackData, q: number): boolean {
@@ -1701,10 +1783,13 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           const bdx = _boxCx[b] - car.cx;
           const bdz = _boxCz[b] - car.cz;
           if (bdx * bdx + bdz * bdz > reachSq) continue;
-          const o = _trafficCars[owner];
-          const along = (o.cx - car.cx) * car.fx + (o.cz - car.cz) * car.fz;
-          // Cars behind us never block our path (they are the ones that must yield)
-          if (along < 0 && o.fx * car.fx + o.fz * car.fz > 0.3) continue;
+          const bx = _boxCx[b];
+          const bz = _boxCz[b];
+          const bfx = _boxFx[b];
+          const bfz = _boxFz[b];
+          const along = (bx - car.cx) * car.fx + (bz - car.cz) * car.fz;
+          // Boxes behind us moving in the same direction never block our path
+          if (along < 0 && bfx * car.fx + bfz * car.fz > 0.3) continue;
           // A body already brushing ours from the side (e.g. we are mid-crossing) is not in front of
           // us: driving on carries us away from it, so only genuine rear-end contacts block
           if (
@@ -1730,9 +1815,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       let bestAhead = Infinity;
       for (let n = 0; n < _scanCand.length; n++) {
         const b = _scanCand[n];
-        const o = _trafficCars[_boxOwner[b]];
-        const along = (o.cx - car.cx) * car.fx + (o.cz - car.cz) * car.fz;
-        // At s = 0 only treat an existing overlap as blocking when the other car is ahead
+        const along = (_boxCx[b] - car.cx) * car.fx + (_boxCz[b] - car.cz) * car.fz;
+        // At s = 0 only treat an existing overlap as blocking when the other body is ahead
         if (s === 0 && (!_boxIsBody[b] || along <= 0)) continue;
         if (!probeHitsBox(px, pz, pfx, pfz, probeHalfLen, b)) continue;
         if (along < bestAhead) {
@@ -1745,7 +1829,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         const o = _trafficCars[owner];
         car.dFree = Math.max(0, s - TRAFFIC_PATH_STEP);
         car.blocker = owner;
-        car.vLead = _boxIsBody[hit] ? Math.max(0, o.vEff * (o.fx * pfx + o.fz * pfz)) : 0;
+        car.vLead = _boxIsBody[hit] ? Math.max(0, o.vEff * (_boxFx[hit] * pfx + _boxFz[hit] * pfz)) : 0;
         return;
       }
     }
@@ -1804,6 +1888,21 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           const dfz = _trBody.cz - trafficFocusZ;
           if (dfx * dfx + dfz * dfz > TRAFFIC_SIM_RADIUS * TRAFFIC_SIM_RADIUS) continue;
 
+          const leadCx = _trBody.cx;
+          const leadCz = _trBody.cz;
+          const leadFx = _trBody.fx;
+          const leadFz = _trBody.fz;
+          let hasTrailer = streetcarHasTrailer(rk, trackDir, carId);
+          let qTrailer = NaN;
+          if (hasTrailer) {
+            const solvedQ = solveTrailerCenterQ(track, _trRear.x, _trRear.y, _trRear.z, _trSched.q);
+            if (solvedQ !== null) {
+              qTrailer = solvedQ;
+            } else {
+              hasTrailer = false;
+            }
+          }
+
           const ci = _trafficCarCount++;
           let car = _trafficCars[ci];
           if (!car) {
@@ -1824,6 +1923,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
               cz: 0,
               fx: 1,
               fz: 0,
+              hasTrailer: false,
+              qTrailer: NaN,
               dFree: Infinity,
               vLead: 0,
               blocker: -1,
@@ -1842,18 +1943,40 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           car.atStopIdx = _trSched.atStopIdx;
           car.dtSinceArr = _trSched.dtSinceArr;
           car.dwellDur = _trSched.dwellDur;
-          car.cx = _trBody.cx;
-          car.cz = _trBody.cz;
-          car.fx = _trBody.fx;
-          car.fz = _trBody.fz;
+          car.cx = leadCx;
+          car.cz = leadCz;
+          car.fx = leadFx;
+          car.fz = leadFz;
+          car.hasTrailer = hasTrailer;
+          car.qTrailer = qTrailer;
         }
       }
     }
 
-    // Obstacle boxes: every body, plus the track space each moving car will sweep before it could stop
+    // Obstacle boxes: every lead body + trailer body (if coupled), plus forward stopping claims
     for (let ci = 0; ci < _trafficCarCount; ci++) {
       const car = _trafficCars[ci];
       pushBox(car.cx, car.cz, car.fx, car.fz, STREETCAR_CAR_HALF_LEN, ci, true);
+      if (car.hasTrailer && bodyAt(car.track, car.qTrailer)) {
+        const trCx = _trBody.cx;
+        const trCz = _trBody.cz;
+        const trFx = _trBody.fx;
+        const trFz = _trBody.fz;
+        pushBox(trCx, trCz, trFx, trFz, STREETCAR_CAR_HALF_LEN, ci, true);
+        // Tow-bar coupling gap box so crossing streetcars never clip between lead car and trailer
+        const gapDx = car.cx - trCx;
+        const gapDz = car.cz - trCz;
+        const gapLen = Math.max(1e-4, Math.hypot(gapDx, gapDz));
+        pushBox(
+          (car.cx + trCx) * 0.5,
+          (car.cz + trCz) * 0.5,
+          gapDx / gapLen,
+          gapDz / gapLen,
+          1.4,
+          ci,
+          true
+        );
+      }
       // Claim at least the service stopping distance so crossing traffic can yield in time
       const claimLen =
         car.vEff > 0.4
@@ -1916,15 +2039,20 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       scanAhead(goer, g.blocker);
     }
 
-    // "Don't block the box": never plan to stop with the body inside a crossing zone — wait at the
-    // zone entry instead, so cross traffic always has a way through.
+    // "Don't block the box": never plan to stop with the body (or coupled trailer) inside a crossing
+    // zone — wait at the zone entry instead, so cross traffic always has a way through.
     for (let ci = 0; ci < _trafficCarCount; ci++) {
       const car = _trafficCars[ci];
       if (car.blocker < 0 || car.atStopIdx >= 0) continue;
-      if (isInJunction(car.track, car.q)) continue; // Already committed: clear the box
+      if (isInJunction(car.track, car.q) || (car.hasTrailer && isInJunction(car.track, car.qTrailer))) {
+        continue; // Already committed: clear the box
+      }
       let qStop = car.q + Math.max(0, car.dFree - TRAFFIC_STOP_GAP);
-      if (!isInJunction(car.track, qStop)) continue;
-      while (qStop > car.q && isInJunction(car.track, qStop)) qStop -= JUNCTION_STEP;
+      const stopInBox = (qCand: number): boolean =>
+        isInJunction(car.track, qCand) ||
+        (car.hasTrailer && isInJunction(car.track, qCand - STREETCAR_TRAILER_SPACING));
+      if (!stopInBox(qStop)) continue;
+      while (qStop > car.q && stopInBox(qStop)) qStop -= JUNCTION_STEP;
       car.dFree = Math.max(0, qStop - car.q) + TRAFFIC_STOP_GAP;
       car.vLead = 0;
     }
@@ -2250,6 +2378,158 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
             ? 'UNION EAST · UPTOWN'
             : 'UNION WEST · UPTOWN'
           : `${route.label} · UPTOWN`;
+    out.hasTrailer = streetcarHasTrailer(route.routeIdx, trackDir, carId);
+    out.isTrailer = false;
+    return out;
+  }
+
+  const _trailerLeadScratch: StreetcarEvalState = {
+    routeIdx: 0,
+    trackDir: 0,
+    carId: 0,
+    q: 0,
+    centerX: 0,
+    centerY: 0,
+    centerZ: 0,
+    fwdX: 0,
+    fwdZ: 1,
+    sideX: -1,
+    sideZ: 0,
+    yaw: 0,
+    pitchRad: 0,
+    rollRad: 0,
+    poleYawOffset: 0,
+    polePitchRad: STREETCAR_POLE_BASE_PITCH,
+    poleWireQ: 0,
+    doorOpen: 0,
+    speedMps: 0,
+    speedNorm: 0,
+    maxCurvature: 0,
+    shudderY: 0,
+    shudderAlong: 0,
+    shudderPitchRad: 0,
+    shudderRollRad: 0,
+    atStopIdx: -1,
+    destLabel: 'WATERFRONT · PIER 54',
+    rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
+    frontBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
+    hasTrailer: false,
+    isTrailer: false,
+  };
+
+  function evalStreetcarTrailerById(
+    route: StreetcarRouteData,
+    trackDir: StreetcarTrackDir,
+    carId: number,
+    elapsed: number,
+    out: StreetcarEvalState = {
+      routeIdx: 0,
+      trackDir: 0,
+      carId: 0,
+      q: 0,
+      centerX: 0,
+      centerY: 0,
+      centerZ: 0,
+      fwdX: 0,
+      fwdZ: 1,
+      sideX: -1,
+      sideZ: 0,
+      yaw: 0,
+      pitchRad: 0,
+      rollRad: 0,
+      poleYawOffset: 0,
+      polePitchRad: STREETCAR_POLE_BASE_PITCH,
+      poleWireQ: 0,
+      doorOpen: 0,
+      speedMps: 0,
+      speedNorm: 0,
+      maxCurvature: 0,
+      shudderY: 0,
+      shudderAlong: 0,
+      shudderPitchRad: 0,
+      shudderRollRad: 0,
+      atStopIdx: -1,
+      destLabel: 'WATERFRONT · PIER 54',
+      rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
+      frontBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
+      hasTrailer: false,
+      isTrailer: true,
+    },
+    leadState?: StreetcarEvalState
+  ): StreetcarEvalState | null {
+    if (!streetcarHasTrailer(route.routeIdx, trackDir, carId)) return null;
+    const lead =
+      leadState ?? evalStreetcarById(route, trackDir, carId, elapsed, _trailerLeadScratch);
+    if (!lead) return null;
+
+    const track = route.tracks[trackDir];
+    const qTrailer = solveTrailerCenterQ(
+      track,
+      lead.rearBogie.x,
+      lead.rearBogie.y,
+      lead.rearBogie.z,
+      lead.q
+    );
+    if (qTrailer === null) return null;
+    if (
+      qTrailer - STREETCAR_BOGIE_HALF_BASE < track.minQ ||
+      qTrailer + STREETCAR_BOGIE_HALF_BASE > track.maxQ
+    ) {
+      return null;
+    }
+
+    evalTrackPoint(track, qTrailer - STREETCAR_BOGIE_HALF_BASE, out.rearBogie);
+    evalTrackPoint(track, qTrailer + STREETCAR_BOGIE_HALF_BASE, out.frontBogie);
+
+    const cx = (out.rearBogie.x + out.frontBogie.x) * 0.5;
+    const cy = (out.rearBogie.y + out.frontBogie.y) * 0.5;
+    const cz = (out.rearBogie.z + out.frontBogie.z) * 0.5;
+    const chordX = out.frontBogie.x - out.rearBogie.x;
+    const chordZ = out.frontBogie.z - out.rearBogie.z;
+    const chordHoriz = Math.max(1e-4, Math.hypot(chordX, chordZ));
+    const fwdX = chordX / chordHoriz;
+    const fwdZ = chordZ / chordHoriz;
+    const yaw = Math.atan2(-fwdZ, fwdX);
+    const pitchRad = Math.atan2(out.frontBogie.y - out.rearBogie.y, chordHoriz);
+
+    const phaseSeed = carId * 2.13 + route.routeIdx * 1.37 + trackDir * 3.17 + 1.45;
+    const sway =
+      lead.speedNorm > 0.02
+        ? Math.sin(elapsed * 2.4 + phaseSeed) * 0.011 * Math.min(1, lead.speedNorm)
+        : 0;
+
+    out.routeIdx = route.routeIdx;
+    out.trackDir = trackDir;
+    out.carId = carId;
+    out.q = qTrailer;
+    out.centerX = cx + fwdX * lead.shudderAlong;
+    out.centerY = cy + lead.shudderY;
+    out.centerZ = cz + fwdZ * lead.shudderAlong;
+    out.fwdX = fwdX;
+    out.fwdZ = fwdZ;
+    out.sideX = -fwdZ;
+    out.sideZ = fwdX;
+    out.yaw = yaw;
+    out.pitchRad = pitchRad + lead.shudderPitchRad;
+    out.rollRad = sway + lead.shudderRollRad;
+    out.poleYawOffset = 0;
+    out.polePitchRad = STREETCAR_POLE_BASE_PITCH;
+    out.poleWireQ = qTrailer;
+    out.doorOpen = lead.doorOpen;
+    out.speedMps = lead.speedMps;
+    out.speedNorm = lead.speedNorm;
+    out.maxCurvature = Math.max(
+      Math.abs(out.rearBogie.curvature),
+      Math.abs(out.frontBogie.curvature)
+    );
+    out.shudderY = lead.shudderY;
+    out.shudderAlong = lead.shudderAlong;
+    out.shudderPitchRad = lead.shudderPitchRad;
+    out.shudderRollRad = lead.shudderRollRad;
+    out.atStopIdx = lead.atStopIdx;
+    out.destLabel = lead.destLabel;
+    out.hasTrailer = false;
+    out.isTrailer = true;
     return out;
   }
 
@@ -2519,6 +2799,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     getRoutesNearBlock,
     evalTrackPoint,
     evalStreetcarById,
+    evalStreetcarTrailerById,
     getFirstCarIdAtTime,
     setTrafficFocus,
     advanceTraffic,

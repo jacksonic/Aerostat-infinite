@@ -358,6 +358,7 @@ export class ExplorationEngine {
     routeIdx: number;
     trackDir: StreetcarTrackDir;
     carId: number;
+    isTrailer?: boolean;
     relAlong: number;
     relLat: number;
     lastYaw: number;
@@ -1721,7 +1722,8 @@ export class ExplorationEngine {
         this.ridingStreetcar.trackDir,
         this.ridingStreetcar.carId,
         elapsed,
-        this.ridingStreetcarScratch
+        this.ridingStreetcarScratch,
+        Boolean(this.ridingStreetcar.isTrailer)
       );
       if (!st) {
         this.ridingStreetcar = null;
@@ -1969,7 +1971,8 @@ export class ExplorationEngine {
         this.ridingStreetcar.trackDir,
         this.ridingStreetcar.carId,
         elapsed,
-        this.ridingStreetcarScratch
+        this.ridingStreetcarScratch,
+        Boolean(this.ridingStreetcar.isTrailer)
       );
       if (!st) {
         this.ridingStreetcar = null;
@@ -3027,6 +3030,7 @@ export class ExplorationEngine {
             routeIdx: boardableSc.routeIdx,
             trackDir: boardableSc.trackDir,
             carId: boardableSc.carId,
+            isTrailer: Boolean(boardableSc.isTrailer),
             relAlong: THREE.MathUtils.clamp(relAlong, doorCenter - 0.42, doorCenter + 0.42),
             relLat: Math.min(relLat, 1.25),
             lastYaw: boardableSc.yaw,
@@ -3421,18 +3425,20 @@ export class ExplorationEngine {
         this.ridingStreetcar.trackDir,
         this.ridingStreetcar.carId,
         this.prevElapsed,
-        this.ridingStreetcarScratch
+        this.ridingStreetcarScratch,
+        Boolean(this.ridingStreetcar.isTrailer)
       );
       const route = this.city.getStreetcarNetwork().getRoute(this.ridingStreetcar.routeIdx);
       const track = route.tracks[this.ridingStreetcar.trackDir];
+      const carTag = this.ridingStreetcar.isTrailer ? `${route.label} Trailer` : route.label;
       if (st && st.speedNorm < 0.02) {
         const doorMsg = st.doorOpen > 0.58 ? 'Doors Open' : 'Boarding';
         const stopName = st.atStopIdx >= 0 ? track.stops[st.atStopIdx]?.label : undefined;
         landmarkLabel = stopName
-          ? `${stopName} · ${route.label} (${doorMsg})`
-          : `${route.label} · ${st.destLabel} (${doorMsg})`;
+          ? `${stopName} · ${carTag} (${doorMsg})`
+          : `${carTag} · ${st.destLabel} (${doorMsg})`;
       } else if (st) {
-        landmarkLabel = `${route.label} · ${st.destLabel}`;
+        landmarkLabel = `${carTag} · ${st.destLabel}`;
       } else {
         landmarkLabel = 'PCC Streetcar';
       }
@@ -3825,7 +3831,8 @@ export class ExplorationEngine {
         this.ridingStreetcar.trackDir,
         this.ridingStreetcar.carId,
         elapsed,
-        this.ridingStreetcarScratch
+        this.ridingStreetcarScratch,
+        Boolean(this.ridingStreetcar.isTrailer)
       );
       if (st) {
         const relLat = this.ridingStreetcar.relLat;

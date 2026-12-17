@@ -26,12 +26,15 @@ import {
   STREETCAR_POLE_BASE_PITCH,
   STREETCAR_POLE_LEN,
   STREETCAR_ROUTE_SPACING,
+  STREETCAR_TOWBAR_LEN,
+  STREETCAR_TOWBAR_Y,
   STREETCAR_TURRET_X,
   STREETCAR_TURRET_Y,
   StreetcarEvalState,
   StreetcarNetwork,
   StreetcarRouteData,
   StreetcarTrackDir,
+  streetcarHasTrailer,
 } from './streetcarNetwork';
 
 export interface StreetcarAudioStatus {
@@ -70,7 +73,8 @@ export interface StreetcarSystem {
     trackDir: StreetcarTrackDir,
     carId: number,
     elapsed: number,
-    out?: StreetcarEvalState
+    out?: StreetcarEvalState,
+    isTrailer?: boolean
   ) => StreetcarEvalState | null;
   getActiveVehicleObstacles: (out: TrafficVehicleObstacle[]) => void;
   findBoardableStreetcarNear: (
@@ -131,7 +135,34 @@ interface StreetcarPoolSlot {
   beamLocalY: number;
 }
 
+interface StreetcarTrailerSlot {
+  group: THREE.Group;
+  bodyPivot: THREE.Group;
+  rearBogie: THREE.Group;
+  frontBogie: THREE.Group;
+  doorPairs: DoorPairSet[];
+  destSignMesh: THREE.Mesh;
+  towBarGroup: THREE.Group;
+  towBarShaft: THREE.Mesh;
+  towBarEndFront: THREE.Group;
+  towBarEndRear: THREE.Group;
+  activeRouteIdx: number;
+  activeTrackDir: StreetcarTrackDir;
+  activeCarId: number;
+  lastDoorOpen: number;
+  speedMps: number;
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  fwdX: number;
+  fwdZ: number;
+  sideX: number;
+  sideZ: number;
+  bodyMatrixWorld: THREE.Matrix4;
+}
+
 const STREETCAR_POOL_SIZE = 18;
+const STREETCAR_TRAILER_POOL_SIZE = 10;
 
 export function createStreetcarSystem(
   mats: MaterialLibrary,
@@ -230,8 +261,14 @@ export function createStreetcarSystem(
     rx?: number;
     ry?: number;
     rz?: number;
+    leadOnly?: boolean;
   }
   const bodyParts: PartSpec[] = [];
+  const markLeadOnly = (count = 1) => {
+    for (let i = Math.max(0, bodyParts.length - count); i < bodyParts.length; i++) {
+      bodyParts[i].leadOnly = true;
+    }
+  };
   const addBodyBox = (
     w: number,
     h: number,
@@ -460,10 +497,11 @@ export function createStreetcarSystem(
     addCurvedArcBand(1.52, 1.56, 0.04, -0.24, 0.24, 6, BODY_HALF_X, gy, 0, chromeMat, 0);
   }
 
-  // Deep-bezel Streamliner Cyclops Headlight, warm glowing lens & chrome top visor hood
+  // Deep-bezel Streamliner Cyclops Headlight, warm glowing lens & chrome top visor hood (lead car only)
   addBodyCyl(0.22, 0.26, 0.24, 14, BODY_HALF_X + 1.49, 1.30 + LIFT, 0, chromeMat, 0, 0, Math.PI / 2);
   addBodyCyl(0.19, 0.19, 0.07, 14, BODY_HALF_X + 1.61, 1.30 + LIFT, 0, domeLampMat, 0, 0, Math.PI / 2);
   addBodyBox(0.22, 0.04, 0.46, BODY_HALF_X + 1.57, 1.53 + LIFT, 0, chromeMat);
+  markLeadOnly(3);
   // Winged Art Deco brass emblem above headlight (distinct X planes -> 0 coplanars)
   addBodyBox(0.08, 0.10, 0.24, BODY_HALF_X + 1.515, 1.60 + LIFT, 0, brassMat);
   addBodyBox(0.05, 0.04, 0.44, BODY_HALF_X + 1.488, 1.62 + LIFT, 0, chromeMat);
@@ -511,10 +549,11 @@ export function createStreetcarSystem(
     addCurvedArcBand(1.52, 1.56, 0.036, -0.22, 0.22, 6, -BODY_HALF_X, gy, 0, chromeMat, Math.PI);
   }
 
-  // Classic PCC Rear Trolley Rope Retriever Drum + brass spring cap + top rope-guide eyelet
+  // Classic PCC Rear Trolley Rope Retriever Drum + brass spring cap + top rope-guide eyelet (lead car only)
   addBodyCyl(0.16, 0.16, 0.16, 12, -BODY_HALF_X - 1.53, 1.28 + LIFT, 0, darkIronMat, 0, 0, Math.PI / 2);
   addBodyCyl(0.12, 0.12, 0.05, 12, -BODY_HALF_X - 1.615, 1.28 + LIFT, 0, brassMat, 0, 0, Math.PI / 2);
   addBodyCyl(0.032, 0.032, 0.06, 8, -BODY_HALF_X - 1.61, 1.43 + LIFT, 0, brassMat);
+  markLeadOnly(3);
 
   // Flush-mounted twin chrome & ruby tail/brake lamps strictly ON the R=1.50 tail curve (theta = ±28 deg)
   for (const side of [-1, 1] as const) {
@@ -692,7 +731,8 @@ export function createStreetcarSystem(
   addBodyBox(11.50, 0.18, 1.50, -0.24, 3.70 + LIFT, 0, purpleMat);
   addSemiDisc(0.75, 0.168, 10, 5.49, 3.70 + LIFT, 0, purpleMat, 0);
   addSemiDisc(0.75, 0.168, 10, -5.97, 3.70 + LIFT, 0, purpleMat, Math.PI);
-  addBodyBox(2.20, 0.12, 0.86, STREETCAR_TURRET_X, 3.83 + LIFT, 0, darkIronMat); // Trolley base mount pad
+  addBodyBox(2.20, 0.12, 0.86, STREETCAR_TURRET_X, 3.83 + LIFT, 0, darkIronMat); // Trolley base mount pad (lead car only)
+  markLeadOnly(1);
 
   // -------------------------------------------------------------------------
   // 7. Richly Decorated 1930s Walkable Interior (Floor top y = 0.88m, Ceiling y = 3.48m)
@@ -844,66 +884,71 @@ export function createStreetcarSystem(
   addBodyCyl(0.11, 0.11, 0.22, 10, 6.46, 2.01, 0.58, glassMat);
   addBodyCyl(0.12, 0.12, 0.05, 10, 6.46, 2.14, 0.58, chromeMat);
 
-  // Merge all static body parts per material so each PCC streetcar uses minimal draw calls!
-  const bakeGroup = new THREE.Group();
-  for (let i = 0; i < bodyParts.length; i++) {
-    const p = bodyParts[i];
-    const m = new THREE.Mesh(p.geo, p.mat);
-    m.position.set(p.x, p.y, p.z);
-    if (p.rx || p.ry || p.rz) m.rotation.set(p.rx ?? 0, p.ry ?? 0, p.rz ?? 0);
-    bakeGroup.add(m);
-  }
-  bakeGroup.updateMatrixWorld(true);
-
-  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  const bakeNorm = new THREE.Vector3();
-  const normMat = new THREE.Matrix3();
-  for (const obj of bakeGroup.children) {
-    const m = obj as THREE.Mesh;
-    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-    g.applyMatrix4(m.matrixWorld);
-    normMat.getNormalMatrix(m.matrixWorld);
-    const nAttr = g.getAttribute('normal');
-    if (nAttr) {
-      for (let k = 0; k < nAttr.count; k++) {
-        bakeNorm.fromBufferAttribute(nAttr, k).applyMatrix3(normMat).normalize();
-        nAttr.setXYZ(k, bakeNorm.x, bakeNorm.y, bakeNorm.z);
-      }
-    }
-    const list = buckets.get(m.material as THREE.Material);
-    if (list) list.push(g);
-    else buckets.set(m.material as THREE.Material, [g]);
-  }
-
+  // Merge static body parts per material for both lead cars and trailers (no headlight or trolley pole hardware)
   interface MergedCarPart {
     geo: THREE.BufferGeometry;
     mat: THREE.Material;
   }
-  const mergedBodyParts: MergedCarPart[] = [];
-  for (const [mat, list] of buckets.entries()) {
-    let totalVerts = 0;
-    for (const g of list) totalVerts += g.getAttribute('position').count;
-    const positions = new Float32Array(totalVerts * 3);
-    const normals = new Float32Array(totalVerts * 3);
-    const uvs = new Float32Array(totalVerts * 2);
-    let offset = 0;
-    for (const g of list) {
-      const pAttr = g.getAttribute('position');
-      const nAttr = g.getAttribute('normal');
-      const uvAttr = g.getAttribute('uv');
-      const count = pAttr.count;
-      positions.set(pAttr.array as Float32Array, offset * 3);
-      normals.set(nAttr.array as Float32Array, offset * 3);
-      if (uvAttr) uvs.set(uvAttr.array as Float32Array, offset * 2);
-      offset += count;
-      g.dispose();
+  const bakeNorm = new THREE.Vector3();
+  const normMat = new THREE.Matrix3();
+  const bakeBodyParts = (parts: PartSpec[]): MergedCarPart[] => {
+    const bakeGroup = new THREE.Group();
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      const m = new THREE.Mesh(p.geo, p.mat);
+      m.position.set(p.x, p.y, p.z);
+      if (p.rx || p.ry || p.rz) m.rotation.set(p.rx ?? 0, p.ry ?? 0, p.rz ?? 0);
+      bakeGroup.add(m);
     }
-    const mergedGeo = regGeo(new THREE.BufferGeometry());
-    mergedGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    mergedGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    mergedGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    mergedBodyParts.push({ geo: mergedGeo, mat });
-  }
+    bakeGroup.updateMatrixWorld(true);
+
+    const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    for (const obj of bakeGroup.children) {
+      const m = obj as THREE.Mesh;
+      const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      g.applyMatrix4(m.matrixWorld);
+      normMat.getNormalMatrix(m.matrixWorld);
+      const nAttr = g.getAttribute('normal');
+      if (nAttr) {
+        for (let k = 0; k < nAttr.count; k++) {
+          bakeNorm.fromBufferAttribute(nAttr, k).applyMatrix3(normMat).normalize();
+          nAttr.setXYZ(k, bakeNorm.x, bakeNorm.y, bakeNorm.z);
+        }
+      }
+      const list = buckets.get(m.material as THREE.Material);
+      if (list) list.push(g);
+      else buckets.set(m.material as THREE.Material, [g]);
+    }
+
+    const merged: MergedCarPart[] = [];
+    for (const [mat, list] of buckets.entries()) {
+      let totalVerts = 0;
+      for (const g of list) totalVerts += g.getAttribute('position').count;
+      const positions = new Float32Array(totalVerts * 3);
+      const normals = new Float32Array(totalVerts * 3);
+      const uvs = new Float32Array(totalVerts * 2);
+      let offset = 0;
+      for (const g of list) {
+        const pAttr = g.getAttribute('position');
+        const nAttr = g.getAttribute('normal');
+        const uvAttr = g.getAttribute('uv');
+        const count = pAttr.count;
+        positions.set(pAttr.array as Float32Array, offset * 3);
+        normals.set(nAttr.array as Float32Array, offset * 3);
+        if (uvAttr) uvs.set(uvAttr.array as Float32Array, offset * 2);
+        offset += count;
+        g.dispose();
+      }
+      const mergedGeo = regGeo(new THREE.BufferGeometry());
+      mergedGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      mergedGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      mergedGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      merged.push({ geo: mergedGeo, mat });
+    }
+    return merged;
+  };
+  const mergedBodyParts = bakeBodyParts(bodyParts);
+  const mergedTrailerBodyParts = bakeBodyParts(bodyParts.filter((p) => !p.leadOnly));
 
   // Dynamic Animated Geometry Templates (Articulated bifold doors, scaled Bogie Trucks, Swiveling Trolley Pole)
   const DOOR_PANEL_W = 0.404;
@@ -925,6 +970,16 @@ export function createStreetcarSystem(
   flangeGeo.rotateX(Math.PI / 2);
   const axleGeo = regGeo(new THREE.CylinderGeometry(0.065, 0.065, 1.80, 8));
   axleGeo.rotateX(Math.PI / 2);
+
+  // Long, low bogie-to-bogie tow bar geometries (horizontal faces spaced >= 9mm from bogie bolsters/axles -> 0 coplanars)
+  const towBarShaftGeo = regGeo(new THREE.BoxGeometry(STREETCAR_TOWBAR_LEN - 0.22, 0.056, 0.092));
+  const towBarDraftTubeGeo = regGeo(new THREE.CylinderGeometry(0.074, 0.074, 0.86, 10));
+  towBarDraftTubeGeo.rotateZ(Math.PI / 2);
+  const towBarCollarGeo = regGeo(new THREE.CylinderGeometry(0.09, 0.09, 0.056, 10));
+  towBarCollarGeo.rotateZ(Math.PI / 2);
+  const towBarClevisGeo = regGeo(new THREE.CylinderGeometry(0.092, 0.092, 0.078, 10));
+  const towBarKingpinGeo = regGeo(new THREE.CylinderGeometry(0.054, 0.054, 0.14, 10));
+  const towBarNutGeo = regGeo(new THREE.CylinderGeometry(0.04, 0.04, 0.046, 8));
 
   // 2-DOF articulated trolley pole spanning from turret (STREETCAR_TURRET_X, 4.12) beyond rear of car to overhead wire
   const poleGeo = regGeo(new THREE.CylinderGeometry(0.02, 0.036, STREETCAR_POLE_LEN, 6));
@@ -966,27 +1021,7 @@ export function createStreetcarSystem(
     return bg;
   }
 
-  function instantiateSlot(idx: number): StreetcarPoolSlot {
-    const g = new THREE.Group();
-    g.name = `streetcar_slot_${idx}`;
-    const bodyPivot = new THREE.Group();
-    g.add(bodyPivot);
-
-    for (let i = 0; i < mergedBodyParts.length; i++) {
-      const m = new THREE.Mesh(mergedBodyParts[i].geo, mergedBodyParts[i].mat);
-      if (mergedBodyParts[i].mat === glassMat) {
-        m.renderOrder = 3;
-      }
-      bodyPivot.add(m);
-    }
-
-    const destSignMesh = new THREE.Mesh(
-      destSignGeo,
-      mats.createStreetcarDestSignMaterial('WATERFRONT · PIER 54')
-    );
-    destSignMesh.position.set(BODY_HALF_X + 1.608, 3.04 + LIFT, 0);
-    bodyPivot.add(destSignMesh);
-
+  function buildDoorPairsForBody(bodyPivot: THREE.Group, prefix: string): DoorPairSet[] {
     const buildBifoldPanel = (dir: -1 | 1, addAstragal: boolean): THREE.Group => {
       const panel = new THREE.Group();
       const cx = -dir * DOOR_PANEL_W * 0.5;
@@ -1020,7 +1055,7 @@ export function createStreetcarSystem(
       const doorTag = dxDoor > 0 ? 'front' : 'center';
       const buildBifoldHalf = (dir: -1 | 1): BifoldDoorHalf => {
         const outerPivot = new THREE.Group();
-        outerPivot.name = `streetcar_door_${doorTag}_${dir > 0 ? 'fwd' : 'aft'}`;
+        outerPivot.name = `${prefix}_door_${doorTag}_${dir > 0 ? 'fwd' : 'aft'}`;
         outerPivot.position.set(dxDoor + dir * (DOOR_PANEL_W * 2), 0, 1.442);
 
         const jambPin = new THREE.Mesh(doorHingePinGeo, darkIronMat);
@@ -1045,6 +1080,43 @@ export function createStreetcarSystem(
         centerX: dxDoor,
       });
     }
+    return doorPairs;
+  }
+
+  function buildTowBarEndCap(name: string): THREE.Group {
+    const end = new THREE.Group();
+    end.name = name;
+    const clevis = new THREE.Mesh(towBarClevisGeo, darkIronMat);
+    const kingpin = new THREE.Mesh(towBarKingpinGeo, darkIronMat);
+    kingpin.position.set(0, 0.072, 0);
+    const nut = new THREE.Mesh(towBarNutGeo, brassMat);
+    nut.position.set(0, -0.042, 0);
+    end.add(clevis, kingpin, nut);
+    return end;
+  }
+
+  function instantiateSlot(idx: number): StreetcarPoolSlot {
+    const g = new THREE.Group();
+    g.name = `streetcar_slot_${idx}`;
+    const bodyPivot = new THREE.Group();
+    g.add(bodyPivot);
+
+    for (let i = 0; i < mergedBodyParts.length; i++) {
+      const m = new THREE.Mesh(mergedBodyParts[i].geo, mergedBodyParts[i].mat);
+      if (mergedBodyParts[i].mat === glassMat) {
+        m.renderOrder = 3;
+      }
+      bodyPivot.add(m);
+    }
+
+    const destSignMesh = new THREE.Mesh(
+      destSignGeo,
+      mats.createStreetcarDestSignMaterial('WATERFRONT · PIER 54')
+    );
+    destSignMesh.position.set(BODY_HALF_X + 1.608, 3.04 + LIFT, 0);
+    bodyPivot.add(destSignMesh);
+
+    const doorPairs = buildDoorPairsForBody(bodyPivot, 'streetcar');
 
     const polePivot = new THREE.Group();
     polePivot.name = 'streetcar_trolley_pole';
@@ -1103,10 +1175,86 @@ export function createStreetcarSystem(
     };
   }
 
+  function instantiateTrailerSlot(idx: number): StreetcarTrailerSlot {
+    const g = new THREE.Group();
+    g.name = `streetcar_trailer_slot_${idx}`;
+    const bodyPivot = new THREE.Group();
+    g.add(bodyPivot);
+
+    for (let i = 0; i < mergedTrailerBodyParts.length; i++) {
+      const m = new THREE.Mesh(mergedTrailerBodyParts[i].geo, mergedTrailerBodyParts[i].mat);
+      if (mergedTrailerBodyParts[i].mat === glassMat) {
+        m.renderOrder = 3;
+      }
+      bodyPivot.add(m);
+    }
+
+    const destSignMesh = new THREE.Mesh(
+      destSignGeo,
+      mats.createStreetcarDestSignMaterial('WATERFRONT · PIER 54')
+    );
+    destSignMesh.position.set(BODY_HALF_X + 1.608, 3.04 + LIFT, 0);
+    bodyPivot.add(destSignMesh);
+
+    const doorPairs = buildDoorPairsForBody(bodyPivot, 'streetcar_trailer');
+
+    const rearBogie = buildBogieGroup();
+    const frontBogie = buildBogieGroup();
+    g.add(rearBogie, frontBogie);
+
+    // Long, low tow bar linking lead rear bogie pivot (+halfLen) to trailer front bogie pivot (-halfLen)
+    const towBarGroup = new THREE.Group();
+    towBarGroup.name = `streetcar_towbar_${idx}`;
+    const towBarShaft = new THREE.Mesh(towBarShaftGeo, darkIronMat);
+    const draftTube = new THREE.Mesh(towBarDraftTubeGeo, darkIronMat);
+    const collarFwd = new THREE.Mesh(towBarCollarGeo, brassMat);
+    collarFwd.position.set(0.43, 0, 0);
+    const collarAft = new THREE.Mesh(towBarCollarGeo, brassMat);
+    collarAft.position.set(-0.43, 0, 0);
+    const towBarEndFront = buildTowBarEndCap('towbar_lead_bogie_pivot');
+    towBarEndFront.position.set(STREETCAR_TOWBAR_LEN * 0.5, 0, 0);
+    const towBarEndRear = buildTowBarEndCap('towbar_trailer_bogie_pivot');
+    towBarEndRear.position.set(-STREETCAR_TOWBAR_LEN * 0.5, 0, 0);
+    towBarGroup.add(towBarShaft, draftTube, collarFwd, collarAft, towBarEndFront, towBarEndRear);
+    g.add(towBarGroup);
+
+    g.visible = false;
+    rootGroup.add(g);
+
+    return {
+      group: g,
+      bodyPivot,
+      rearBogie,
+      frontBogie,
+      doorPairs,
+      destSignMesh,
+      towBarGroup,
+      towBarShaft,
+      towBarEndFront,
+      towBarEndRear,
+      activeRouteIdx: 0,
+      activeTrackDir: 0,
+      activeCarId: 0,
+      lastDoorOpen: 0,
+      speedMps: 0,
+      centerX: 0,
+      centerY: 0,
+      centerZ: 0,
+      fwdX: 0,
+      fwdZ: 1,
+      sideX: -1,
+      sideZ: 0,
+      bodyMatrixWorld: new THREE.Matrix4(),
+    };
+  }
+
   const pool: StreetcarPoolSlot[] = [];
+  const trailerPool: StreetcarTrailerSlot[] = [];
   const headlightPool: ConeLightData[] = [];
   const interiorRearLightPool: ConeLightData[] = [];
   const interiorFrontLightPool: ConeLightData[] = [];
+  const trailerInteriorRearLightPool: ConeLightData[] = [];
+  const trailerInteriorFrontLightPool: ConeLightData[] = [];
   const outerAng = 0.28;
   const innerAng = 0.12;
   const cosOuter = Math.cos(outerAng);
@@ -1510,7 +1658,42 @@ export function createStreetcarSystem(
     });
   }
 
-  const _evalScratch: StreetcarEvalState = {
+  for (let i = 0; i < STREETCAR_TRAILER_POOL_SIZE; i++) {
+    const trSlot = instantiateTrailerSlot(i);
+    trailerPool.push(trSlot);
+    trailerInteriorRearLightPool.push({
+      id: `streetcar_tr_int_rear_${i}`,
+      origin: new THREE.Vector3(),
+      direction: new THREE.Vector3(0, -1, 0),
+      cosInner: INT_LIGHT_COS_INNER,
+      cosOuter: INT_LIGHT_COS_OUTER,
+      sinOuter: INT_LIGHT_SIN_OUTER,
+      range: INT_LIGHT_RANGE,
+      color: INT_LIGHT_COLOR,
+      intensity: INT_LIGHT_INTENSITY,
+      isUnderground: false,
+      includeDynamicStreetcarDoors: true,
+      staticShadowGeometry: rearInteriorShadowGeo,
+      staticShadowMatrix: trSlot.bodyMatrixWorld,
+    });
+    trailerInteriorFrontLightPool.push({
+      id: `streetcar_tr_int_front_${i}`,
+      origin: new THREE.Vector3(),
+      direction: new THREE.Vector3(0, -1, 0),
+      cosInner: INT_LIGHT_COS_INNER,
+      cosOuter: INT_LIGHT_COS_OUTER,
+      sinOuter: INT_LIGHT_SIN_OUTER,
+      range: INT_LIGHT_RANGE,
+      color: INT_LIGHT_COLOR,
+      intensity: INT_LIGHT_INTENSITY,
+      isUnderground: false,
+      includeDynamicStreetcarDoors: true,
+      staticShadowGeometry: frontInteriorShadowGeo,
+      staticShadowMatrix: trSlot.bodyMatrixWorld,
+    });
+  }
+
+  const makeEvalScratch = (): StreetcarEvalState => ({
     routeIdx: 0,
     trackDir: 0,
     carId: 0,
@@ -1540,7 +1723,14 @@ export function createStreetcarSystem(
     destLabel: 'WATERFRONT · PIER 54',
     rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
     frontBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
-  };
+    hasTrailer: false,
+    isTrailer: false,
+  });
+
+  const _evalScratch = makeEvalScratch();
+  const _trailerEvalScratch = makeEvalScratch();
+  const _boardLeadScratch = makeEvalScratch();
+  const _boardTrailerScratch = makeEvalScratch();
   const _sphereScratch = new THREE.Sphere();
   const _forwardVecScratch = new THREE.Vector3();
   const _rightVecScratch = new THREE.Vector3();
@@ -1565,6 +1755,9 @@ export function createStreetcarSystem(
   ): StreetcarAudioStatus {
     for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
       pool[i].group.visible = false;
+    }
+    for (let i = 0; i < STREETCAR_TRAILER_POOL_SIZE; i++) {
+      trailerPool[i].group.visible = false;
     }
 
     const status: StreetcarAudioStatus = {
@@ -1617,37 +1810,7 @@ export function createStreetcarSystem(
 
         for (let carId = minCarId; carId <= maxCarId; carId++) {
           if (candIdx >= _candidatePool.length) {
-            _candidatePool.push({
-              routeIdx: 0,
-              trackDir: 0,
-              carId: 0,
-              q: 0,
-              centerX: 0,
-              centerY: 0,
-              centerZ: 0,
-              fwdX: 0,
-              fwdZ: 1,
-              sideX: -1,
-              sideZ: 0,
-              yaw: 0,
-              pitchRad: 0,
-              rollRad: 0,
-              poleYawOffset: 0,
-              polePitchRad: STREETCAR_POLE_BASE_PITCH,
-              poleWireQ: 0,
-              doorOpen: 0,
-              speedMps: 0,
-              speedNorm: 0,
-              maxCurvature: 0,
-              shudderY: 0,
-              shudderAlong: 0,
-              shudderPitchRad: 0,
-              shudderRollRad: 0,
-              atStopIdx: -1,
-              destLabel: '',
-              rearBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
-              frontBogie: { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 },
-            });
+            _candidatePool.push(makeEvalScratch());
           }
           const st = network.evalStreetcarById(route, trackDir, carId, elapsed, _candidatePool[candIdx]);
           if (!st) continue;
@@ -1655,55 +1818,88 @@ export function createStreetcarSystem(
           const dx = st.centerX - playerPos.x;
           const dy = st.centerY + 1.8 - playerPos.y;
           const dz = st.centerZ - playerPos.z;
-          const distSq = dx * dx + dz * dz + dy * dy * 0.4;
-          if (distSq > 260 * 260) continue;
-
-          const dist = Math.sqrt(dx * dx + dz * dz + dy * dy);
-          if (dist < status.nearestDist) {
-            status.nearestDist = dist;
-            const invD = Math.max(1e-4, dist);
-            status.pan = THREE.MathUtils.clamp(
-              (dx * _rightVecScratch.x + dz * _rightVecScratch.z) / invD,
-              -1,
-              1
+          const leadDistSq = dx * dx + dz * dz + dy * dy * 0.4;
+          let effDistSq = leadDistSq;
+          let trPreview: StreetcarEvalState | null = null;
+          if (st.hasTrailer && leadDistSq <= 285 * 285) {
+            trPreview = network.evalStreetcarTrailerById(
+              route,
+              trackDir,
+              carId,
+              elapsed,
+              _trailerEvalScratch,
+              st
             );
-            const prox = THREE.MathUtils.clamp(1 - dist / 85, 0, 1);
-            const sp = THREE.MathUtils.clamp(st.speedNorm, 0, 1);
-            status.rumbleIntensity = prox * prox * (0.28 + 0.72 * sp);
-            status.clackIntensity = prox * sp;
+            if (trPreview) {
+              const tdx = trPreview.centerX - playerPos.x;
+              const tdy = trPreview.centerY + 1.8 - playerPos.y;
+              const tdz = trPreview.centerZ - playerPos.z;
+              const trDistSq = tdx * tdx + tdz * tdz + tdy * tdy * 0.4;
+              if (trDistSq < effDistSq) effDistSq = trDistSq;
+            }
           }
+          if (effDistSq > 260 * 260) continue;
 
-          if (st.maxCurvature > 0.005 && st.speedNorm > 0.04) {
-            const proxC = THREE.MathUtils.clamp(1 - dist / 95, 0, 1);
-            const curv = THREE.MathUtils.clamp(st.maxCurvature * 14.0, 0, 1);
-            const spC = THREE.MathUtils.clamp(st.speedNorm * 1.1, 0, 1);
-            const sq = proxC * curv * spC * 0.58;
-            const gr = proxC * curv * spC * 0.72;
-            if (sq > status.curveSqueal) {
-              status.curveSqueal = sq;
-              status.curveGrind = gr;
-              status.curvePan = THREE.MathUtils.clamp(
-                (dx * _rightVecScratch.x + dz * _rightVecScratch.z) / Math.max(1, dist),
+          const sampleAudioFor = (carSt: StreetcarEvalState) => {
+            const adx = carSt.centerX - playerPos.x;
+            const ady = carSt.centerY + 1.8 - playerPos.y;
+            const adz = carSt.centerZ - playerPos.z;
+            const dist = Math.sqrt(adx * adx + adz * adz + ady * ady);
+            if (dist < status.nearestDist) {
+              status.nearestDist = dist;
+              const invD = Math.max(1e-4, dist);
+              status.pan = THREE.MathUtils.clamp(
+                (adx * _rightVecScratch.x + adz * _rightVecScratch.z) / invD,
                 -1,
                 1
               );
+              const prox = THREE.MathUtils.clamp(1 - dist / 85, 0, 1);
+              const sp = THREE.MathUtils.clamp(carSt.speedNorm, 0, 1);
+              status.rumbleIntensity = prox * prox * (0.28 + 0.72 * sp);
+              status.clackIntensity = prox * sp;
             }
-          }
+
+            if (carSt.maxCurvature > 0.005 && carSt.speedNorm > 0.04) {
+              const proxC = THREE.MathUtils.clamp(1 - dist / 95, 0, 1);
+              const curv = THREE.MathUtils.clamp(carSt.maxCurvature * 14.0, 0, 1);
+              const spC = THREE.MathUtils.clamp(carSt.speedNorm * 1.1, 0, 1);
+              const sq = proxC * curv * spC * 0.58;
+              const gr = proxC * curv * spC * 0.72;
+              if (sq > status.curveSqueal) {
+                status.curveSqueal = sq;
+                status.curveGrind = gr;
+                status.curvePan = THREE.MathUtils.clamp(
+                  (adx * _rightVecScratch.x + adz * _rightVecScratch.z) / Math.max(1, dist),
+                  -1,
+                  1
+                );
+              }
+            }
+          };
+          sampleAudioFor(st);
+          if (trPreview) sampleAudioFor(trPreview);
 
           _sphereScratch.center.set(st.centerX, st.centerY + 2.05, st.centerZ);
           _sphereScratch.radius = 11.5;
-          if (distSq > 72 * 72 && !frustum.intersectsSphere(_sphereScratch)) {
+          let inFrustum = effDistSq <= 72 * 72 || frustum.intersectsSphere(_sphereScratch);
+          if (!inFrustum && trPreview) {
+            _sphereScratch.center.set(trPreview.centerX, trPreview.centerY + 2.05, trPreview.centerZ);
+            _sphereScratch.radius = 11.5;
+            inFrustum = frustum.intersectsSphere(_sphereScratch);
+          }
+          if (!inFrustum) {
             continue;
           }
 
           candIdx++;
-          candidates.push({ route, trackDir, carId, distSq, state: st });
+          candidates.push({ route, trackDir, carId, distSq: effDistSq, state: st });
         }
       }
     }
 
     candidates.sort((a, b) => a.distSq - b.distSq);
     const activeCount = Math.min(STREETCAR_POOL_SIZE, candidates.length);
+    let trailerPtr = 0;
 
     for (let i = 0; i < activeCount; i++) {
       const c = candidates[i];
@@ -1774,6 +1970,85 @@ export function createStreetcarSystem(
 
       slot.group.updateMatrixWorld(true);
       slot.bodyMatrixWorld.copy(slot.bodyPivot.matrixWorld);
+
+      // Coupled trailer car (1/4 of streetcars): no headlight, no trolley pole, doors synced with lead car,
+      // pulled via long, low tow bar linking lead rear bogie pivot to trailer front bogie pivot.
+      if (st.hasTrailer && trailerPtr < STREETCAR_TRAILER_POOL_SIZE) {
+        const trSt = network.evalStreetcarTrailerById(
+          c.route,
+          c.trackDir,
+          c.carId,
+          elapsed,
+          _trailerEvalScratch,
+          st
+        );
+        if (trSt) {
+          const trSlot = trailerPool[trailerPtr++];
+          trSlot.group.visible = true;
+          trSlot.activeRouteIdx = trSt.routeIdx;
+          trSlot.activeTrackDir = trSt.trackDir;
+          trSlot.activeCarId = trSt.carId;
+          trSlot.lastDoorOpen = trSt.doorOpen;
+          trSlot.speedMps = trSt.speedMps;
+          trSlot.centerX = trSt.centerX;
+          trSlot.centerY = trSt.centerY;
+          trSlot.centerZ = trSt.centerZ;
+          trSlot.fwdX = trSt.fwdX;
+          trSlot.fwdZ = trSt.fwdZ;
+          trSlot.sideX = trSt.sideX;
+          trSlot.sideZ = trSt.sideZ;
+
+          trSlot.bodyPivot.position.set(trSt.centerX, trSt.centerY, trSt.centerZ);
+          trSlot.bodyPivot.rotation.order = 'YXZ';
+          trSlot.bodyPivot.rotation.set(trSt.rollRad, trSt.yaw, trSt.pitchRad);
+
+          trSlot.rearBogie.position.set(trSt.rearBogie.x, trSt.rearBogie.y, trSt.rearBogie.z);
+          trSlot.rearBogie.rotation.y = Math.atan2(-trSt.rearBogie.tz, trSt.rearBogie.tx);
+          trSlot.frontBogie.position.set(trSt.frontBogie.x, trSt.frontBogie.y, trSt.frontBogie.z);
+          trSlot.frontBogie.rotation.y = Math.atan2(-trSt.frontBogie.tz, trSt.frontBogie.tx);
+
+          // Synchronize trailer doors with lead car doors
+          for (let d = 0; d < trSlot.doorPairs.length; d++) {
+            const dp = trSlot.doorPairs[d];
+            dp.frontBifold.outerPivot.rotation.y = foldAngle;
+            dp.frontBifold.innerPivot.rotation.y = -2 * foldAngle;
+            dp.rearBifold.outerPivot.rotation.y = -foldAngle;
+            dp.rearBifold.innerPivot.rotation.y = 2 * foldAngle;
+          }
+
+          if (trSlot.destSignMesh.material !== wantDestMat) {
+            trSlot.destSignMesh.material = wantDestMat;
+          }
+
+          // Align long, low tow bar directly between lead rear bogie pivot and trailer front bogie pivot
+          const tbDx = st.rearBogie.x - trSt.frontBogie.x;
+          const tbDy = st.rearBogie.y - trSt.frontBogie.y;
+          const tbDz = st.rearBogie.z - trSt.frontBogie.z;
+          const tbHoriz = Math.max(1e-4, Math.hypot(tbDx, tbDz));
+          const tbLen = Math.max(0.5, Math.hypot(tbHoriz, tbDy));
+          trSlot.towBarGroup.position.set(
+            (st.rearBogie.x + trSt.frontBogie.x) * 0.5,
+            (st.rearBogie.y + trSt.frontBogie.y) * 0.5 + STREETCAR_TOWBAR_Y,
+            (st.rearBogie.z + trSt.frontBogie.z) * 0.5
+          );
+          trSlot.towBarGroup.rotation.order = 'YXZ';
+          trSlot.towBarGroup.rotation.set(
+            0,
+            Math.atan2(-tbDz, tbDx),
+            Math.atan2(tbDy, tbHoriz)
+          );
+          trSlot.towBarShaft.scale.set(
+            Math.max(0.1, (tbLen - 0.22) / (STREETCAR_TOWBAR_LEN - 0.22)),
+            1,
+            1
+          );
+          trSlot.towBarEndFront.position.x = tbLen * 0.5;
+          trSlot.towBarEndRear.position.x = -tbLen * 0.5;
+
+          trSlot.group.updateMatrixWorld(true);
+          trSlot.bodyMatrixWorld.copy(trSlot.bodyPivot.matrixWorld);
+        }
+      }
     }
 
     return status;
@@ -1803,12 +2078,11 @@ export function createStreetcarSystem(
     const lxRear = REAR_INT_LIGHT_LOCAL.x;
     const lxFront = FRONT_INT_LIGHT_LOCAL.x;
     const ly = REAR_INT_LIGHT_LOCAL.y;
-    for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
-      const slot = pool[i];
-      if (!slot.group.visible) continue;
-      const m = slot.bodyMatrixWorld.elements;
-
-      const rLight = interiorRearLightPool[i];
+    const pushCarInteriorLights = (
+      m: number[],
+      rLight: ConeLightData,
+      fLight: ConeLightData
+    ) => {
       rLight.origin.set(
         m[0] * lxRear + m[4] * ly + m[12],
         m[1] * lxRear + m[5] * ly + m[13],
@@ -1816,7 +2090,6 @@ export function createStreetcarSystem(
       );
       rLight.direction.set(-m[4], -m[5], -m[6]).normalize();
 
-      const fLight = interiorFrontLightPool[i];
       fLight.origin.set(
         m[0] * lxFront + m[4] * ly + m[12],
         m[1] * lxFront + m[5] * ly + m[13],
@@ -1825,6 +2098,25 @@ export function createStreetcarSystem(
       fLight.direction.set(-m[4], -m[5], -m[6]).normalize();
 
       out.push(rLight, fLight);
+    };
+
+    for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
+      const slot = pool[i];
+      if (!slot.group.visible) continue;
+      pushCarInteriorLights(
+        slot.bodyMatrixWorld.elements,
+        interiorRearLightPool[i],
+        interiorFrontLightPool[i]
+      );
+    }
+    for (let i = 0; i < STREETCAR_TRAILER_POOL_SIZE; i++) {
+      const trSlot = trailerPool[i];
+      if (!trSlot.group.visible) continue;
+      pushCarInteriorLights(
+        trSlot.bodyMatrixWorld.elements,
+        trailerInteriorRearLightPool[i],
+        trailerInteriorFrontLightPool[i]
+      );
     }
   }
 
@@ -1833,10 +2125,14 @@ export function createStreetcarSystem(
     trackDir: StreetcarTrackDir,
     carId: number,
     elapsed: number,
-    out?: StreetcarEvalState
+    out?: StreetcarEvalState,
+    isTrailer = false
   ): StreetcarEvalState | null {
     network.advanceTraffic(elapsed);
     const route = network.getRoute(routeIdx);
+    if (isTrailer) {
+      return network.evalStreetcarTrailerById(route, trackDir, carId, elapsed, out);
+    }
     return network.evalStreetcarById(route, trackDir, carId, elapsed, out);
   }
 
@@ -1870,17 +2166,47 @@ export function createStreetcarSystem(
           const stop = track.stops[s];
           const sdx = px - stop.x;
           const sdz = pz - stop.z;
-          if (sdx * sdx + sdz * sdz > 15.0 * 15.0) continue;
+          // Widen stop pre-filter to 34m so players standing beside a coupled trailer's open doors can board
+          if (sdx * sdx + sdz * sdz > 34.0 * 34.0) continue;
 
           const approxCarId = network.getFirstCarIdAtTime(track, elapsed, stop.q);
           for (let cid = approxCarId - 1 - lagCarIds; cid <= approxCarId + 1; cid++) {
-            const candidate = network.evalStreetcarById(route, trackDir, cid, elapsed);
+            const candidate = network.evalStreetcarById(
+              route,
+              trackDir,
+              cid,
+              elapsed,
+              _boardLeadScratch
+            );
             if (!candidate || candidate.doorOpen < 0.42) continue;
-            const dSq =
-              (px - candidate.centerX) ** 2 + (pz - candidate.centerZ) ** 2;
+            const dSq = (px - candidate.centerX) ** 2 + (pz - candidate.centerZ) ** 2;
             if (dSq < bestDistSq) {
               bestDistSq = dSq;
               best = network.evalStreetcarById(route, trackDir, cid, elapsed, out);
+            }
+            if (streetcarHasTrailer(route.routeIdx, trackDir, cid)) {
+              const trCand = network.evalStreetcarTrailerById(
+                route,
+                trackDir,
+                cid,
+                elapsed,
+                _boardTrailerScratch,
+                candidate
+              );
+              if (trCand) {
+                const trDistSq = (px - trCand.centerX) ** 2 + (pz - trCand.centerZ) ** 2;
+                if (trDistSq < bestDistSq) {
+                  bestDistSq = trDistSq;
+                  best = network.evalStreetcarTrailerById(
+                    route,
+                    trackDir,
+                    cid,
+                    elapsed,
+                    out,
+                    candidate
+                  );
+                }
+              }
             }
           }
         }
@@ -1907,14 +2233,24 @@ export function createStreetcarSystem(
     let impulseZ = 0;
     let bounceSide: -1 | 0 | 1 = 0;
 
-    for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
-      const slot = pool[i];
-      if (!slot.group.visible) continue;
-      if (footY < slot.centerY - 0.5 || footY > slot.centerY + 4.25) continue;
+    const testSlotCollision = (slot: {
+      group: THREE.Group;
+      centerX: number;
+      centerY: number;
+      centerZ: number;
+      fwdX: number;
+      fwdZ: number;
+      sideX: number;
+      sideZ: number;
+      lastDoorOpen: number;
+      speedMps: number;
+    }) => {
+      if (!slot.group.visible) return;
+      if (footY < slot.centerY - 0.5 || footY > slot.centerY + 4.25) return;
 
       const dx = rx - slot.centerX;
       const dz = rz - slot.centerZ;
-      if (dx * dx + dz * dz > 11.5 * 11.5) continue;
+      if (dx * dx + dz * dz > 11.5 * 11.5) return;
 
       const relAlong = dx * slot.fwdX + dz * slot.fwdZ;
       const relLat = dx * slot.sideX + dz * slot.sideZ;
@@ -1927,7 +2263,7 @@ export function createStreetcarSystem(
         const openDoorCenter =
           relLat > 0.45 ? isOpenDoorAt(relAlong, slot.lastDoorOpen) : null;
         if (openDoorCenter !== null && Math.abs(relAlong - openDoorCenter) <= 0.56) {
-          continue;
+          return;
         }
         hit = true;
         const penAlong = halfAlong - Math.abs(relAlong);
@@ -1976,6 +2312,13 @@ export function createStreetcarSystem(
           rz += slot.fwdZ * pushAlong;
         }
       }
+    };
+
+    for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
+      testSlotCollision(pool[i]);
+    }
+    for (let i = 0; i < STREETCAR_TRAILER_POOL_SIZE; i++) {
+      testSlotCollision(trailerPool[i]);
     }
     return { x: rx, z: rz, hit, bounced, impulseX, impulseZ, bounceSide };
   }
@@ -1991,7 +2334,7 @@ export function createStreetcarSystem(
     2 * (doorPanelOccFwd.maxOutputTriangles + doorPanelOccAft.maxOutputTriangles) * 9;
 
   const appendDoorPairPanelsPerspective = (
-    slot: StreetcarPoolSlot,
+    slot: { doorPairs: DoorPairSet[] },
     origin: THREE.Vector3,
     extrudeDist: number,
     bias: number,
@@ -2041,7 +2384,7 @@ export function createStreetcarSystem(
   };
 
   const appendDoorPairPanelsDirectional = (
-    slot: StreetcarPoolSlot,
+    slot: { doorPairs: DoorPairSet[] },
     lightDir: THREE.Vector3,
     extrudeDist: number,
     bias: number,
@@ -2098,14 +2441,25 @@ export function createStreetcarSystem(
     ptr
   ) => {
     const detailDistSq = 45 * 45;
-    for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
-      const slot = pool[i];
-      if (!slot.group.visible) continue;
-      if (cone.id === headlightPool[i].id) continue;
-      if (cone.id === interiorRearLightPool[i].id || cone.id === interiorFrontLightPool[i].id) {
+    const appendSlotPerspective = (
+      slot: {
+        group: THREE.Group;
+        centerX: number;
+        centerY: number;
+        centerZ: number;
+        bodyMatrixWorld: THREE.Matrix4;
+        doorPairs: DoorPairSet[];
+      },
+      ownHeadlightId: string | null,
+      ownRearIntId: string,
+      ownFrontIntId: string
+    ) => {
+      if (!slot.group.visible) return;
+      if (ownHeadlightId !== null && cone.id === ownHeadlightId) return;
+      if (cone.id === ownRearIntId || cone.id === ownFrontIntId) {
         const buf = getBuffer(ptr + slot.doorPairs.length * doorPairMaxFloats);
         ptr = appendDoorPairPanelsPerspective(slot, cone.origin, extrudeDist, bias, buf, ptr);
-        continue;
+        return;
       }
       if (
         !sphereIntersectsCone(
@@ -2116,7 +2470,7 @@ export function createStreetcarSystem(
           cone
         )
       ) {
-        continue;
+        return;
       }
       const dx = slot.centerX - cone.origin.x;
       const dz = slot.centerZ - cone.origin.z;
@@ -2150,6 +2504,23 @@ export function createStreetcarSystem(
           ptr
         );
       }
+    };
+
+    for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
+      appendSlotPerspective(
+        pool[i],
+        headlightPool[i].id,
+        interiorRearLightPool[i].id,
+        interiorFrontLightPool[i].id
+      );
+    }
+    for (let i = 0; i < STREETCAR_TRAILER_POOL_SIZE; i++) {
+      appendSlotPerspective(
+        trailerPool[i],
+        null,
+        trailerInteriorRearLightPool[i].id,
+        trailerInteriorFrontLightPool[i].id
+      );
     }
     return ptr;
   };
@@ -2164,13 +2535,18 @@ export function createStreetcarSystem(
   ) => {
     const detailDistSq = 65 * 65;
     const maxDistSq = 115 * 115;
-    for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
-      const slot = pool[i];
-      if (!slot.group.visible) continue;
+    const appendSlotDirectional = (slot: {
+      group: THREE.Group;
+      centerX: number;
+      centerZ: number;
+      bodyMatrixWorld: THREE.Matrix4;
+      doorPairs: DoorPairSet[];
+    }) => {
+      if (!slot.group.visible) return;
       const dx = slot.centerX - cameraPos.x;
       const dz = slot.centerZ - cameraPos.z;
       const dSq = dx * dx + dz * dz;
-      if (dSq > maxDistSq) continue;
+      if (dSq > maxDistSq) return;
 
       if (dSq <= detailDistSq) {
         const buf = getBuffer(
@@ -2202,6 +2578,13 @@ export function createStreetcarSystem(
           ptr
         );
       }
+    };
+
+    for (let i = 0; i < STREETCAR_POOL_SIZE; i++) {
+      appendSlotDirectional(pool[i]);
+    }
+    for (let i = 0; i < STREETCAR_TRAILER_POOL_SIZE; i++) {
+      appendSlotDirectional(trailerPool[i]);
     }
     return ptr;
   };
@@ -2209,7 +2592,7 @@ export function createStreetcarSystem(
   void STREETCAR_FLOOR_OFFSET_Y;
 
   const vehicleObstaclePool: TrafficVehicleObstacle[] = Array.from(
-    { length: STREETCAR_POOL_SIZE },
+    { length: STREETCAR_POOL_SIZE + STREETCAR_TRAILER_POOL_SIZE },
     (_, i) => ({
       id: `sc_pool_${i}`,
       kind: 'streetcar',
@@ -2240,6 +2623,22 @@ export function createStreetcarSystem(
       obs.halfLen = STREETCAR_CAR_HALF_LEN;
       obs.halfWidth = STREETCAR_CAR_HALF_WIDTH;
       obs.speedMps = slot.speedMps;
+      obs.priority = 3;
+      out.push(obs);
+    }
+    for (let i = 0; i < STREETCAR_TRAILER_POOL_SIZE; i++) {
+      const trSlot = trailerPool[i];
+      if (!trSlot.group.visible) continue;
+      const obs = vehicleObstaclePool[ptr++];
+      obs.id = `sc_${trSlot.activeRouteIdx}_${trSlot.activeTrackDir}_${trSlot.activeCarId}_tr`;
+      obs.kind = 'streetcar';
+      obs.x = trSlot.centerX;
+      obs.z = trSlot.centerZ;
+      obs.fwdX = trSlot.fwdX;
+      obs.fwdZ = trSlot.fwdZ;
+      obs.halfLen = STREETCAR_CAR_HALF_LEN;
+      obs.halfWidth = STREETCAR_CAR_HALF_WIDTH;
+      obs.speedMps = trSlot.speedMps;
       obs.priority = 3;
       out.push(obs);
     }
