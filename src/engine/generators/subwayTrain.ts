@@ -3853,7 +3853,13 @@ export function createSubwayTrainSystem(
           .addScaledVector(_stationSide, localZ)
           .addScaledVector(_stationFwd, worldS);
 
-        if (st.worldZ === 0 && _trainPos.x > 490.0 && _trainPos.x < 910.0) continue;
+        if (
+          st.worldZ === 0 &&
+          ((_trainPos.x > 490.0 && _trainPos.x < 910.0) ||
+            greenYardSim.hasActiveMainlineTrain(track as 0 | 1, trainId))
+        ) {
+          continue;
+        }
 
         if (computeAudio) {
           recordTrainAudioAndWind(
@@ -4691,7 +4697,9 @@ export function createSubwayTrainSystem(
       const cyclePos = rawPhase - trainId * LOCAL_HEADWAY;
       if (cyclePos >= LOCAL_RUN_DUR) continue;
 
+      if (st.worldZ === 0 && greenYardSim.hasActiveMainlineTrain(track, trainId)) continue;
       const state = evalLocalTrainById(st.worldZ, track, trainId, elapsed, out);
+      if (st.worldZ === 0 && state.worldX > 490.0 && state.worldX < 910.0) continue;
       if (Math.abs(px - state.worldX) <= 22.6) {
         return state;
       }
@@ -4802,7 +4810,13 @@ export function createSubwayTrainSystem(
 
           const st = evalLocalTrainById(lineZ, track, trainId, elapsed, _hitStateScratch);
           if (st.speedNorm <= 0.03) continue;
-          if (lineZ === 0 && st.worldX > 490.0 && st.worldX < 910.0) continue;
+          if (
+            lineZ === 0 &&
+            ((st.worldX > 490.0 && st.worldX < 910.0) ||
+              greenYardSim.hasActiveMainlineTrain(track, trainId))
+          ) {
+            continue;
+          }
           if (Math.abs(px - st.worldX) <= 22.53 && Math.abs(pz - st.worldZ) <= 1.52) {
             const relAlong = THREE.MathUtils.clamp((px - st.worldX) * st.dirSign, -19.6, 19.6);
             const relLat = THREE.MathUtils.clamp((pz - st.worldZ) * st.dirSign, -0.72, 0.72);

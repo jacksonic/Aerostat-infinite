@@ -1676,7 +1676,7 @@ export class ExplorationEngine {
       track = handoff.track;
       mainlineTrainId = handoff.mainlineTrainId;
       dirSign = handoff.dirSign;
-    } else if (yt.phase === 'departing' && elapsed >= yt.seamTime) {
+    } else if (yt.phase === 'departing' && yt.s >= yt.route.seamS - 0.05) {
       track = yt.route.mainlineTrack;
       mainlineTrainId = yt.mainlineTrainId;
       dirSign = yt.facingDir;
