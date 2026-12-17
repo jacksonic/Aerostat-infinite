@@ -903,7 +903,7 @@ export function createCityGenerator(
             // Keep current station and immediate neighboring stations along E-W, N-S, and 45° diagonal lines visible
             const sameEWLine =
               Math.abs(rec.subwayStation.trackWorldCenter.z - pz) < 48 &&
-              Math.abs(rec.subwayStation.worldX - px) < 155;
+              Math.abs(rec.subwayStation.worldX - px) < 185;
             const sameNSLine =
               Math.abs(rec.subwayStation.worldX - px) < 48 &&
               Math.abs(rec.subwayStation.worldZ - pz) < 155;
@@ -965,7 +965,7 @@ export function createCityGenerator(
           const nearRedLoopEntry =
             rec.redLoopEntrance !== undefined &&
             Math.hypot(rec.redLoopEntrance.x - px, rec.redLoopEntrance.z - pz) < 78;
-          const sameEWSubway = py < 0.15 && Math.abs(dz) < 48 && Math.abs(dx) < 155;
+          const sameEWSubway = py < 0.15 && Math.abs(dz) < 48 && Math.abs(dx) < 185;
           const sameNSSubway = py < 0.15 && Math.abs(dx) < 52 && Math.abs(dz) < 125;
           const nearYardPortal =
             ((rec.bx === 7 || rec.bx === 8) &&

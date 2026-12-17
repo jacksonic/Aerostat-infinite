@@ -509,6 +509,25 @@ export function createGreenYardSimulation(
     return empty;
   };
 
+  const pickArrivalSlot = (): number | null => {
+    const emptySlots = getEmptySlots();
+    if (emptySlots.length > 0) {
+      return emptySlots[Math.floor(rng() * emptySlots.length)];
+    }
+    let bestDep: GreenYardTrain | null = null;
+    let bestProgress = -Infinity;
+    for (let i = 0; i < trains.length; i++) {
+      const tr = trains[i];
+      if (tr.phase !== 'departing') continue;
+      const prog = tr.s - tr.route.parkS;
+      if (prog > bestProgress) {
+        bestProgress = prog;
+        bestDep = tr;
+      }
+    }
+    return bestDep ? bestDep.slot : null;
+  };
+
   const _sweepRefCenter = { x: 0, z: 0 };
   const _clearRefCenter = { x: 0, z: 0 };
 
@@ -1118,14 +1137,14 @@ export function createGreenYardSimulation(
         tr.phaseTime = 0;
         tr.yielding = false;
         tr.timingOffsetSec = 0;
-      } else if (tr.phase === 'departing' && tr.s >= tr.route.seamS - 0.02) {
+      } else if (tr.phase === 'departing' && tr.s >= tr.route.seamS - 0.001 && t1 >= tr.seamTime - 1e-7) {
         const dsStep = tr.s - prevS;
         let tCross = t1;
         if (dsStep > 1e-6 && prevS < tr.route.seamS) {
           const frac = clampVal((tr.route.seamS - prevS) / dsStep, 0, 1);
           tCross = t0 + frac * dt;
-        } else if (prevS >= tr.route.seamS - 0.02) {
-          tCross = t1;
+        } else if (prevS >= tr.route.seamS - 0.001) {
+          tCross = Math.max(t1, tr.seamTime);
         }
         if (Math.abs(tCross - tr.seamTime) < 0.03) {
           tCross = tr.seamTime;
@@ -1453,9 +1472,8 @@ export function createGreenYardSimulation(
     while (getWestArrSeamTime(nextWestArrId) <= t + eps) {
       const arrId = nextWestArrId++;
       const arrT = getWestArrSeamTime(arrId);
-      const emptySlots = getEmptySlots();
-      if (emptySlots.length > 0) {
-        const slot = emptySlots[Math.floor(rng() * emptySlots.length)];
+      const slot = pickArrivalSlot();
+      if (slot !== null) {
         const route = getGreenYardRoute('west', 0, slot, true);
         const uid = nextUid++;
         slotOwner[slot] = uid;
@@ -1491,9 +1509,8 @@ export function createGreenYardSimulation(
     while (getEastArrSeamTime(nextEastArrId) <= t + eps) {
       const arrId = nextEastArrId++;
       const arrT = getEastArrSeamTime(arrId);
-      const emptySlots = getEmptySlots();
-      if (emptySlots.length > 0) {
-        const slot = emptySlots[Math.floor(rng() * emptySlots.length)];
+      const slot = pickArrivalSlot();
+      if (slot !== null) {
         const route = getGreenYardRoute('east', 1, slot, true);
         const uid = nextUid++;
         slotOwner[slot] = uid;
@@ -1545,10 +1562,9 @@ export function createGreenYardSimulation(
         } else if (tr.phase === 'departing') {
           const nom = evalNominalState(tr, simTime);
           if (
-            !tr.yielding &&
-            Math.abs(tr.s - nom.sNom) < 0.05 &&
             tr.seamTime > simTime + 1e-9 &&
-            tr.seamTime < nextEventT
+            tr.seamTime < nextEventT &&
+            ((!tr.yielding && Math.abs(tr.s - nom.sNom) < 0.05) || tr.s >= tr.route.seamS - 2.0)
           ) {
             nextEventT = tr.seamTime;
           }

@@ -467,8 +467,6 @@ interface MonorailPoolSlot {
   beamOriginY: number;
 }
 
-const _stationFwd = new THREE.Vector3();
-const _stationSide = new THREE.Vector3();
 const _trainPos = new THREE.Vector3();
 const _closestPt = new THREE.Vector3();
 const _trainSphere = new THREE.Sphere();
@@ -3310,8 +3308,8 @@ export function createSubwayTrainSystem(
   const sharedMats: THREE.Material[] = [];
   const sharedTexs: THREE.Texture[] = [];
 
-  // Pool of 8 E-W green IRT trains + 8 45° articulated Red Line trains + 6 Yellow Line hanging monorails + 16 Yard trains
-  const POOL_SIZE = 8;
+  // Pool of 12 E-W green IRT trains + 8 45° articulated Red Line trains + 6 Yellow Line hanging monorails + 16 Yard trains
+  const POOL_SIZE = 12;
   const DIAG_POOL_SIZE = 8;
   const MONO_POOL_SIZE = 6;
   const GREEN_YARD_POOL_SIZE = 16;
@@ -3448,6 +3446,42 @@ export function createSubwayTrainSystem(
   }
 
   const rankedStations: Array<{ zone: SubwayStationZone; distSq: number }> = [];
+  interface EwTrainCandidate {
+    lineZ: number;
+    track: 0 | 1;
+    dirSign: 1 | -1;
+    trainId: number;
+    trainX: number;
+    trainY: number;
+    trainZ: number;
+    distSq: number;
+    speedNorm: number;
+    doorOpen: number;
+    accelNorm: number;
+    phaseSeed: number;
+    shudderRollRad: number;
+    shudderAlong: number;
+    shudderPitchRad: number;
+  }
+  const activeEwLineZs: number[] = [];
+  const ewCandidatePool: EwTrainCandidate[] = Array.from({ length: 24 }, () => ({
+    lineZ: 0,
+    track: 0,
+    dirSign: 1,
+    trainId: 0,
+    trainX: 0,
+    trainY: -7.02,
+    trainZ: SUBWAY_TRACK_LOCAL_Z,
+    distSq: 0,
+    speedNorm: 0,
+    doorOpen: 0,
+    accelNorm: 0,
+    phaseSeed: 0,
+    shudderRollRad: 0,
+    shudderAlong: 0,
+    shudderPitchRad: 0,
+  }));
+  const ewVisibleCandidates: EwTrainCandidate[] = [];
   const _prevStateScratch: RideableTrainState = createEmptyTrainState();
   const _currStateScratch: RideableTrainState = createEmptyTrainState();
   const _redStateScratch: RideableTrainState = createEmptyTrainState();
@@ -3812,111 +3846,180 @@ export function createSubwayTrainSystem(
       }
     };
 
-    // 1. Existing E-W Green IRT Trains (y = -7.02)
-    for (let sIdx = 0; sIdx < rankedStations.length; sIdx++) {
-      const st = rankedStations[sIdx].zone;
-      const computeAudio = rankedStations[sIdx].distSq <= 185 * 185;
-      if (!computeAudio && (!st.isUndergroundVisible || slotIdx >= POOL_SIZE)) continue;
+    // 1. Continuous per-line E-W Green IRT Trains (y = -7.02)
+    activeEwLineZs.length = 0;
+    for (let i = 0; i < stations.length; i++) {
+      const wz = stations[i].worldZ;
+      if (!activeEwLineZs.includes(wz)) activeEwLineZs.push(wz);
+    }
+    if (playerPos.y < 0.15) {
+      const nearLineZ =
+        (Math.min(0, Math.round(playerPos.z / STATION_SPACING)) * STATION_SPACING) || 0;
+      if (Math.abs(playerPos.z - nearLineZ) < 60 && !activeEwLineZs.includes(nearLineZ)) {
+        activeEwLineZs.push(nearLineZ);
+      }
+    }
+    if (
+      Math.abs(playerPos.z - 9.4) < 85 &&
+      (Math.abs(playerPos.x - 532.5) < 210 || Math.abs(playerPos.x - 867.5) < 210) &&
+      !activeEwLineZs.includes(0)
+    ) {
+      activeEwLineZs.push(0);
+    }
 
-      const angle = st.rotSteps * (Math.PI / 2);
-      const cos = Math.round(Math.cos(angle));
-      const sin = Math.round(Math.sin(angle));
-
-      _stationFwd.set(cos, 0, -sin);
-      _stationSide.set(sin, 0, cos);
-
-      const lineDir = getLineDirection(st.worldZ);
-      const stationSeedPhase = getLineSeedPhase(st.worldZ);
-      const stationGridIdx = Math.round(st.worldX / STATION_SPACING);
+    let ewCandCount = 0;
+    ewVisibleCandidates.length = 0;
+    for (let lIdx = 0; lIdx < activeEwLineZs.length; lIdx++) {
+      const lineZ = activeEwLineZs[lIdx];
+      const lineDir = getLineDirection(lineZ);
+      const stationSeedPhase = getLineSeedPhase(lineZ);
+      const playerUndergroundOnLine =
+        playerPos.y < 0.15 && Math.abs(playerPos.z - lineZ) < 55;
 
       for (let track = 0; track < 2; track++) {
         const isNorthTrack = track === 0;
         const dirSign: 1 | -1 = isNorthTrack ? lineDir : (lineDir === 1 ? -1 : 1);
         const phaseOffset = isNorthTrack ? NORTH_TRACK_PHASE_OFFSET : SOUTH_TRACK_PHASE_OFFSET;
-        const dirStationIdx = dirSign * stationGridIdx;
-        const rawPhase =
-          elapsed + stationSeedPhase + phaseOffset - dirStationIdx * LOCAL_RUN_DUR;
-        const trainId = Math.floor(rawPhase / LOCAL_HEADWAY);
-        const cyclePos = rawPhase - trainId * LOCAL_HEADWAY;
-        if (cyclePos >= LOCAL_RUN_DUR) continue;
-
-        const u = cyclePos / LOCAL_RUN_DUR;
-        const evalRes = evalLocalSAndSpeed(u);
-        const accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
-        const phaseSeed = getTrainRockPhaseSeed('ew', st.worldZ, track as 0 | 1, trainId);
-        const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
-        const worldS = (evalRes.s + shudder.along) * dirSign;
-
         const localZ = isNorthTrack ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z;
-        _trainPos
-          .set(st.worldX, -7.02 + shudder.y, st.worldZ)
-          .addScaledVector(_stationSide, localZ)
-          .addScaledVector(_stationFwd, worldS);
+        const trainZ = lineZ + localZ;
 
-        if (
-          st.worldZ === 0 &&
-          ((_trainPos.x > 490.0 && _trainPos.x < 910.0) ||
-            greenYardSim.hasActiveMainlineTrain(track as 0 | 1, trainId))
-        ) {
-          continue;
+        const gCenter = (playerPos.x * dirSign) / STATION_SPACING;
+        const idCenter =
+          (elapsed + stationSeedPhase + phaseOffset - gCenter * LOCAL_RUN_DUR) / LOCAL_HEADWAY;
+        const minId = Math.floor(idCenter) - 2;
+        const maxId = Math.ceil(idCenter) + 2;
+
+        for (let trainId = minId; trainId <= maxId; trainId++) {
+          const tOrigin = elapsed + stationSeedPhase + phaseOffset - trainId * LOCAL_HEADWAY;
+          const g = Math.floor(tOrigin / LOCAL_RUN_DUR);
+          const u = (tOrigin - g * LOCAL_RUN_DUR) / LOCAL_RUN_DUR;
+          const evalRes = evalLocalSAndSpeed(u);
+          const accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
+          const phaseSeed = getTrainRockPhaseSeed('ew', lineZ, track as 0 | 1, trainId);
+          const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
+          const trainX = (g * STATION_SPACING + evalRes.s + shudder.along) * dirSign;
+          const trainY = -7.02 + shudder.y;
+
+          if (
+            lineZ === 0 &&
+            ((trainX > 490.0 && trainX < 910.0) ||
+              greenYardSim.hasActiveMainlineTrain(track as 0 | 1, trainId))
+          ) {
+            continue;
+          }
+
+          const dxT = trainX - playerPos.x;
+          const dzT = trainZ - playerPos.z;
+          const distSqT = dxT * dxT + dzT * dzT;
+
+          if (distSqT <= 185 * 185) {
+            _trainPos.set(trainX, trainY, trainZ);
+            recordTrainAudioAndWind(
+              evalRes.speedNorm,
+              dirSign,
+              -4.4,
+              1,
+              0
+            );
+          }
+
+          if (distSqT > 290 * 290) continue;
+
+          let canRender =
+            playerUndergroundOnLine ||
+            (lineZ === 0 &&
+              Math.abs(playerPos.z - 9.4) < 85 &&
+              ((Math.abs(trainX - 490.0) < 95 && Math.abs(playerPos.x - 532.5) < 210) ||
+                (Math.abs(trainX - 910.0) < 95 && Math.abs(playerPos.x - 867.5) < 210)));
+
+          if (!canRender) {
+            for (let sIdx = 0; sIdx < stations.length; sIdx++) {
+              const st = stations[sIdx];
+              if (
+                st.worldZ === lineZ &&
+                st.isUndergroundVisible &&
+                Math.abs(st.worldX - trainX) < 135
+              ) {
+                canRender = true;
+                break;
+              }
+            }
+          }
+          if (!canRender) continue;
+
+          _trainSphere.center.set(trainX, -5.4, trainZ);
+          _trainSphere.radius = 52;
+          if (distSqT > 85 * 85 && !frustum.intersectsSphere(_trainSphere)) continue;
+
+          if (ewCandCount >= ewCandidatePool.length) continue;
+          const cand = ewCandidatePool[ewCandCount++];
+          cand.lineZ = lineZ;
+          cand.track = track as 0 | 1;
+          cand.dirSign = dirSign;
+          cand.trainId = trainId;
+          cand.trainX = trainX;
+          cand.trainY = trainY;
+          cand.trainZ = trainZ;
+          cand.distSq = distSqT;
+          cand.speedNorm = evalRes.speedNorm;
+          cand.doorOpen = evalRes.doorOpen;
+          cand.accelNorm = accelNorm;
+          cand.phaseSeed = phaseSeed;
+          cand.shudderRollRad = shudder.rollRad;
+          cand.shudderAlong = shudder.along;
+          cand.shudderPitchRad = shudder.pitchRad;
+          ewVisibleCandidates.push(cand);
         }
-
-        if (computeAudio) {
-          recordTrainAudioAndWind(
-            evalRes.speedNorm,
-            dirSign,
-            -4.4,
-            _stationFwd.x,
-            _stationFwd.z
-          );
-        }
-
-        if (!st.isUndergroundVisible || slotIdx >= POOL_SIZE) continue;
-        _trainSphere.center.set(_trainPos.x, -5.4, _trainPos.z);
-        _trainSphere.radius = 52;
-        if (!frustum.intersectsSphere(_trainSphere)) continue;
-
-        const slot = pool[slotIdx++];
-        slot.group.visible = true;
-        slot.group.position.copy(_trainPos);
-        slot.group.rotation.set(0, angle + (dirSign < 0 ? Math.PI : 0), 0);
-        for (let cIdx = 0; cIdx < 4; cIdx++) {
-          const carRock = evalSubwayCarRock(
-            elapsed,
-            evalRes.speedNorm,
-            phaseSeed,
-            shudder.rollRad,
-            cIdx,
-            _rockScratch
-          );
-          const localRoll = carRock.rollRad * dirSign;
-          const localLat = carRock.lateralOffset * dirSign;
-          const car = slot.cars[cIdx];
-          car.position.set(SUBWAY_CAR_OFFSETS[cIdx], 0, localLat);
-          car.rotation.set(localRoll, 0, 0);
-          // Pivot overhead strap hangers against car sway and longitudinal accel
-          updateCarStrapSet(
-            slot.carStraps[cIdx],
-            elapsed,
-            evalRes.speedNorm,
-            phaseSeed,
-            cIdx,
-            localRoll,
-            localLat,
-            dirSign,
-            shudder.rollRad,
-            shudder.along,
-            shudder.pitchRad,
-            accelNorm,
-            0,
-            1.0
-          );
-        }
-        // Open platform-facing doors: Track 0 faces north platform (-Z), Track 1 faces south platform (+Z)
-        const platformOnPlusZ = isNorthTrack ? dirSign < 0 : dirSign > 0;
-        updateSlotDoors(slot, evalRes.doorOpen, platformOnPlusZ);
-        slot.group.updateMatrixWorld();
       }
+    }
+
+    if (ewVisibleCandidates.length > 1) {
+      ewVisibleCandidates.sort((a, b) => a.distSq - b.distSq);
+    }
+
+    const ewRenderCount = Math.min(POOL_SIZE, ewVisibleCandidates.length);
+    for (let i = 0; i < ewRenderCount; i++) {
+      const c = ewVisibleCandidates[i];
+      const slot = pool[slotIdx++];
+      slot.group.visible = true;
+      slot.group.position.set(c.trainX, c.trainY, c.trainZ);
+      slot.group.rotation.set(0, c.dirSign < 0 ? Math.PI : 0, 0);
+      for (let cIdx = 0; cIdx < 4; cIdx++) {
+        const carRock = evalSubwayCarRock(
+          elapsed,
+          c.speedNorm,
+          c.phaseSeed,
+          c.shudderRollRad,
+          cIdx,
+          _rockScratch
+        );
+        const localRoll = carRock.rollRad * c.dirSign;
+        const localLat = carRock.lateralOffset * c.dirSign;
+        const car = slot.cars[cIdx];
+        car.position.set(SUBWAY_CAR_OFFSETS[cIdx], 0, localLat);
+        car.rotation.set(localRoll, 0, 0);
+        // Pivot overhead strap hangers against car sway and longitudinal accel
+        updateCarStrapSet(
+          slot.carStraps[cIdx],
+          elapsed,
+          c.speedNorm,
+          c.phaseSeed,
+          cIdx,
+          localRoll,
+          localLat,
+          c.dirSign,
+          c.shudderRollRad,
+          c.shudderAlong,
+          c.shudderPitchRad,
+          c.accelNorm,
+          0,
+          1.0
+        );
+      }
+      // Open platform-facing doors: Track 0 faces north platform (-Z), Track 1 faces south platform (+Z)
+      const platformOnPlusZ = c.track === 0 ? c.dirSign < 0 : c.dirSign > 0;
+      updateSlotDoors(slot, c.doorOpen, platformOnPlusZ);
+      slot.group.updateMatrixWorld();
     }
 
     // 2. 45° Diagonal Red Line Trains + Harbourfront Loop Turnaround (rail top = -17.02, floor = -16.00)
