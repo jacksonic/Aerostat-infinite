@@ -1450,6 +1450,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     stepId: number;
     /** Right-of-way granted in a circular conflict stays with this car until this time (hysteresis). */
     rightUntil: number;
+    /** Physical speed (m/s) applied on the prior traffic tick (`0` at stops, `-1` uninitialized). */
+    lastSpeed: number;
   }
   const trafficStates = new Map<number, StreetcarTrafficState>();
   const trafficKey = (routeIdx: number, trackDir: StreetcarTrackDir, carId: number): number =>
@@ -1460,6 +1462,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
   const TRAFFIC_SERVICE_DECEL = 1.8;
   const TRAFFIC_MAX_DECEL = 8.0;
   const TRAFFIC_ACCEL = 1.2;
+  const TRAFFIC_CURVE_DECEL = 1.5; // Gentle curve-approach decel (< TRAFFIC_SERVICE_DECEL so braking always tracks smoothly)
+  const TRAFFIC_CURVE_LOOKAHEAD = 56.0; // Braking lookahead ahead of lead front bogie into upcoming arcs
   const TRAFFIC_STOP_GAP = 1.6; // Bumper clearance kept to the obstacle ahead
   const TRAFFIC_PATH_STEP = 1.5;
   const TRAFFIC_CLAIM_STEP = 4.0;
@@ -1585,6 +1589,50 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       }
     }
     return (loQ + hiQ) * 0.5 - STREETCAR_BOGIE_HALF_BASE;
+  }
+
+  /**
+   * Maximum safe speed (m/s) considering all curved ('arc') track segments overlapping the
+   * streetcar span [qTail, qHead] (including any coupled trailer) or approaching ahead of qHead.
+   */
+  function computeCurveSpeedCap(
+    track: StreetcarTrackData,
+    qHead: number,
+    qTail: number
+  ): number {
+    const segs = track.segments;
+    const n = segs.length;
+    if (n === 0) return Infinity;
+
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (qHead > segs[mid].qEnd) lo = mid + 1;
+      else hi = mid;
+    }
+
+    // 1. Hold curve speed while any part of the streetcar (or coupled trailer) overlaps an arc
+    for (let i = lo; i >= 0 && segs[i].qEnd > qTail; i--) {
+      if (segs[i].type === 'arc' && segs[i].qStart < qHead) {
+        return STREETCAR_CURVE_SPEED;
+      }
+    }
+
+    // 2. Smoothly decelerate before the lead front bogie enters an upcoming arc
+    for (let i = lo; i < n; i++) {
+      const seg = segs[i];
+      const dist = seg.qStart - qHead;
+      if (dist > TRAFFIC_CURVE_LOOKAHEAD) break;
+      if (seg.type === 'arc' && dist >= 0) {
+        return Math.sqrt(
+          STREETCAR_CURVE_SPEED * STREETCAR_CURVE_SPEED +
+            2 * TRAFFIC_CURVE_DECEL * dist
+        );
+      }
+    }
+
+    return Infinity;
   }
 
   /** Exact car-body footprint (bogie chord) when the car center sits at track coordinate `q`. */
@@ -2031,7 +2079,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       }
       const g = _trafficCars[goer];
       if (!g.state) {
-        g.state = { delay: 0, rate: 1, stuck: 0, stepId: 0, rightUntil: 0 };
+        g.state = { delay: 0, rate: 1, stuck: 0, stepId: 0, rightUntil: 0, lastSpeed: -1 };
         trafficStates.set(g.key, g.state);
       }
       g.state.rightUntil = t + 2.5;
@@ -2053,6 +2101,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         (car.hasTrailer && isInJunction(car.track, qCand - STREETCAR_TRAILER_SPACING));
       if (!stopInBox(qStop)) continue;
       while (qStop > car.q && stopInBox(qStop)) qStop -= JUNCTION_STEP;
+      qStop = Math.max(car.q, qStop - JUNCTION_STEP);
       car.dFree = Math.max(0, qStop - car.q) + TRAFFIC_STOP_GAP;
       car.vLead = 0;
     }
@@ -2063,6 +2112,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       const prevRate = state ? state.rate : 1;
       const delay = state ? state.delay : 0;
       const stuck = state ? state.stuck : 0;
+      const hasLivePrev = state !== undefined && state.stepId === trafficStepId - 1 && state.lastSpeed >= 0;
       // Deadlock fallback only for the priority car of a blocking cycle — never for an ordinary queue
       const blocked =
         car.blocker >= 0 && !(_goerMark[ci] === _cycleStamp && stuck >= TRAFFIC_STUCK_RELEASE);
@@ -2079,6 +2129,13 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           rate = 1 + Math.min(2.0, delay);
         } else rate = 1;
       } else {
+        const qHead = car.q + STREETCAR_BOGIE_HALF_BASE;
+        const qTail =
+          car.hasTrailer && Number.isFinite(car.qTrailer)
+            ? car.qTrailer - STREETCAR_CAR_HALF_LEN
+            : car.q - STREETCAR_BOGIE_HALF_BASE;
+        const vCurveCap = computeCurveSpeedCap(car.track, qHead, qTail);
+
         const vDes = blocked
           ? Math.sqrt(
               car.vLead * car.vLead +
@@ -2086,22 +2143,38 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
             )
           : Infinity;
         const rateMax =
-          !blocked && delay > 0 ? 1 + Math.min(TRAFFIC_MAX_RECOVERY, delay * 0.04) : 1;
-        let target: number;
-        if (car.vSched > 0.3) target = Math.min(rateMax, vDes / car.vSched);
-        else target = blocked && car.dFree < TRAFFIC_STOP_GAP + 1.0 ? 0 : rateMax;
-        target = Math.max(0, target);
+          !blocked && delay > 0 && vCurveCap > STREETCAR_CRUISE_SPEED
+            ? 1 + Math.min(TRAFFIC_MAX_RECOVERY, delay * 0.04)
+            : 1;
 
-        const vNorm = Math.max(car.vSched, 1.5);
-        if (target > rate) {
-          rate = Math.min(target, rate + (TRAFFIC_ACCEL * h) / vNorm);
+        if (car.vSched > 0.3) {
+          const vSchedCap = rateMax * car.vSched;
+          const vCap = Math.min(vDes, vCurveCap);
+          const vTarget = Math.min(vSchedCap, vCap);
+
+          const vPrev = hasLivePrev
+            ? state!.lastSpeed
+            : vCurveCap <= STREETCAR_CURVE_SPEED + 0.01
+              ? Math.min(car.vSched, vCurveCap)
+              : prevRate * car.vSched;
+
+          let vNext: number;
+          if (vCap >= vSchedCap && prevRate >= 0.999) {
+            vNext = Math.min(vTarget, Math.max(car.vSched, vPrev + TRAFFIC_ACCEL * h));
+          } else if (vTarget > vPrev) {
+            vNext = Math.min(vTarget, vPrev + TRAFFIC_ACCEL * h);
+          } else {
+            let aUse = TRAFFIC_SERVICE_DECEL;
+            if (blocked) {
+              const room = Math.max(0.1, car.dFree - TRAFFIC_STOP_GAP * 0.5);
+              const aReq = (vPrev * vPrev) / (2 * room);
+              aUse = THREE.MathUtils.clamp(aReq * 1.15, TRAFFIC_SERVICE_DECEL, TRAFFIC_MAX_DECEL);
+            }
+            vNext = Math.max(vTarget, vPrev - aUse * h);
+          }
+          rate = THREE.MathUtils.clamp(vNext / car.vSched, 0, rateMax);
         } else {
-          // Brake at service rate, escalating toward emergency if the gap is closing too fast
-          const vNow = rate * car.vSched;
-          const room = Math.max(0.1, car.dFree - TRAFFIC_STOP_GAP * 0.5);
-          const aReq = blocked ? (vNow * vNow) / (2 * room) : 0;
-          const aUse = THREE.MathUtils.clamp(aReq * 1.15, TRAFFIC_SERVICE_DECEL, TRAFFIC_MAX_DECEL);
-          rate = Math.max(target, rate - (aUse * h) / vNorm);
+          rate = blocked && car.dFree < TRAFFIC_STOP_GAP + 1.0 ? 0 : rateMax;
         }
         if (blocked && car.dFree <= 0.25 && rate * car.vSched < 1.0) rate = 0;
       }
@@ -2111,6 +2184,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         newDelay = 0;
         rate = Math.min(rate, 1);
       }
+      const nextSpeed = car.atStopIdx >= 0 ? 0 : rate * car.vSched;
       const newStuck = blocked && rate < 0.02 ? stuck + h : rate > 0.2 ? 0 : stuck;
 
       if (
@@ -2123,13 +2197,14 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         continue;
       }
       if (!state) {
-        state = { delay: 0, rate: 1, stuck: 0, stepId: 0, rightUntil: 0 };
+        state = { delay: 0, rate: 1, stuck: 0, stepId: 0, rightUntil: 0, lastSpeed: -1 };
         trafficStates.set(car.key, state);
       }
       state.delay = newDelay;
       state.rate = rate;
       state.stuck = newStuck;
       state.stepId = trafficStepId;
+      state.lastSpeed = nextSpeed;
       if (newDelay > newMaxDelay) newMaxDelay = newDelay;
     }
 
@@ -2164,7 +2239,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       // Long hitch (e.g. background tab): skip uncontrolled time rather than simulate it all
       trafficTime = elapsed - 3.0;
     }
-    while (elapsed - trafficTime >= TRAFFIC_TICK) {
+    while (elapsed - trafficTime >= TRAFFIC_TICK - 1e-6) {
       trafficTime += TRAFFIC_TICK;
       trafficStep(trafficTime, TRAFFIC_TICK);
     }
@@ -2237,8 +2312,12 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
 
     const sched = evalScheduleAt(track, tCar, _schedScratch);
     const q = sched.q;
-    const speedMps = sched.speed * rate;
     const atStopIdx = sched.atStopIdx;
+    const rawSpeedMps = sched.speed * rate;
+    const speedMps =
+      live && traffic.lastSpeed >= 0 && atStopIdx < 0
+        ? Math.min(rawSpeedMps, traffic.lastSpeed + TRAFFIC_ACCEL * sinceStep)
+        : rawSpeedMps;
     if (atStopIdx >= 0) {
       // Dwelling at stop `atStopIdx`
       doorOpen = evalStreetcarDoorWithBounce(sched.dtSinceArr, sched.dwellDur);
