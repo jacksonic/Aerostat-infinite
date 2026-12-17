@@ -13,7 +13,9 @@ import {
   isInsideOppositeUnionPlatform,
   localBoxToWorldAABB,
   pushLightAnchor,
+  worldToLocalXZ,
 } from './shared';
+import { isLocalInRomanGardenBasin } from './romanGarden';
 import {
   STREETCAR_POLE_WIRE_Y,
   STREETCAR_QUAY_WORLD_Z,
@@ -229,20 +231,99 @@ export function createStreetcarTrackGenerator(
       return false;
     };
 
+    const isPointOnSidewalkOrQuay = (wx: number, wz: number): boolean => {
+      const mbx = Math.round(wx / GRID_STEP);
+      const mbz = Math.round(wz / GRID_STEP);
+      if (mbz >= OCEAN_START_BZ) return false;
+      const lx = wx - mbx * GRID_STEP;
+      const lz = wz - mbz * GRID_STEP;
+      if (mbz === 1) {
+        if (mbx === 0 && wx >= 3.5 && wx <= 22.5 && wz >= 98.0) {
+          return false;
+        }
+        return (Math.abs(lx) <= 28.7 && lz >= -28.7 && lz <= 34.4) || (lz >= 29.2 && lz <= 34.4);
+      }
+      return Math.abs(lx) <= 28.7 && Math.abs(lz) <= 28.7;
+    };
+
+    const isPoleGeomClear = (wx: number, wz: number): boolean => {
+      if (!isPointOnSidewalkOrQuay(wx, wz)) {
+        return false;
+      }
+      if (isInsideUnionPlatformFootprint(wx, wz)) {
+        return false;
+      }
+      if (network.isPointNearTrack(wx, wz, 2.35) || network.isPointInStreetcarClearance(wx, wz, 0.75)) {
+        return false;
+      }
+      if (isNearBrownstoneCarBay(wx, wz)) {
+        return false;
+      }
+      return true;
+    };
+
+    const isInsideRecPitOrYard = (wx: number, wz: number): boolean => {
+      if (rec.romanGarden && isLocalInRomanGardenBasin(rec.romanGarden, wx - cx, wz - cz, 0.5)) {
+        return true;
+      }
+      if (rec.plazaSunken) {
+        const [lx, lz] = worldToLocalXZ(
+          wx,
+          wz,
+          rec.plazaSunken.worldX,
+          rec.plazaSunken.worldZ,
+          rec.plazaSunken.rotSteps
+        );
+        if (
+          Math.abs(lx) <= rec.plazaSunken.basinHalf + 0.5 &&
+          Math.abs(lz) <= rec.plazaSunken.basinHalf + 0.5
+        ) {
+          return true;
+        }
+      }
+      if (rec.kind === 'green_yard') {
+        if (
+          Math.abs(wz - cz) < 27.15 &&
+          !(rec.bx === 8 && wx - cx < -27.15) &&
+          !(rec.bx === 12 && wx - cx > 27.15)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const findPlacedPoleNear = (
+      wx: number,
+      wz: number,
+      maxDist: number
+    ): [number, number, number] | null => {
+      let bestDist = maxDist;
+      let bestPole: { x: number; z: number } | null = null;
+      for (const p of placedPolePositions) {
+        const d = Math.hypot(p.x - wx, p.z - wz);
+        if (d <= bestDist) {
+          bestDist = d;
+          bestPole = p;
+        }
+      }
+      return bestPole ? [bestPole.x, STREETCAR_POLE_WIRE_Y, bestPole.z] : null;
+    };
+
     const addTractionPole = (wx: number, groundY: number, wz: number): [number, number, number] | null => {
+      if (!ownsPoint(wx, wz)) {
+        return null;
+      }
       for (const p of placedPolePositions) {
         if (Math.hypot(p.x - wx, p.z - wz) < 3.5) return null;
       }
-      if (isInsideUnionPlatformFootprint(wx, wz)) {
+      if (!isPoleGeomClear(wx, wz)) {
         return null;
       }
-      if (network.isPointNearTrack(wx, wz, 2.35) || network.isPointInStreetcarClearance(wx, wz, 0.75)) {
+      if (isInsideRecPitOrYard(wx, wz)) {
         return null;
       }
       if (hasColliderNear(rec.colliders, wx, wz, 0.45, 0.8)) {
-        return null;
-      }
-      if (isNearBrownstoneCarBay(wx, wz)) {
         return null;
       }
       placedPolePositions.push({ x: wx, z: wz });
@@ -314,20 +395,6 @@ export function createStreetcarTrackGenerator(
       bakeGroup.add(plate, ring);
     };
 
-    const isPointOnSidewalkOrQuay = (wx: number, wz: number): boolean => {
-      const mbx = Math.round(wx / GRID_STEP);
-      const mbz = Math.round(wz / GRID_STEP);
-      const lx = wx - mbx * GRID_STEP;
-      const lz = wz - mbz * GRID_STEP;
-      if (mbz === 1) {
-        if (mbx === 0 && wx >= 3.5 && wx <= 22.5 && wz >= 98.0) {
-          return false;
-        }
-        return (Math.abs(lx) <= 28.7 && lz >= -28.7 && lz <= 34.4) || (lz >= 29.2 && lz <= 34.4);
-      }
-      return Math.abs(lx) <= 28.7 && Math.abs(lz) <= 28.7;
-    };
-
     const anchorSpanDirection = (
       wx: number,
       wy: number,
@@ -363,26 +430,43 @@ export function createStreetcarTrackGenerator(
 
       // Otherwise erect a fluted cast-iron traction pole on the sidewalk/quay (skipping intersections, lamps & Union platforms)
       const poleGroundY = 0.14;
-      const tryOffsets = [0, 2.8, -2.8, 6.2, -6.2, 9.5, -9.5];
-      for (const alongShift of tryOffsets) {
-        const px = wx + tx * alongShift + dirX * curbOff;
-        const pz = wz + tz * alongShift + dirZ * curbOff;
-        if (!isPointOnSidewalkOrQuay(px, pz)) continue;
-        const poleTop = addTractionPole(px, poleGroundY, pz);
-        if (poleTop) {
-          addLocalCylinderBetween(
-            wx,
-            wy + STREETCAR_WIRE_HEIGHT,
-            wz,
-            poleTop[0],
-            poleTop[1],
-            poleTop[2],
-            0.015,
-            5,
-            mats.streetcarWire
-          );
-          return;
+      const curbOffsets = [curbOff, curbOff + 0.35];
+      const tryOffsets = [0, 2.8, -2.8, 6.2, -6.2, 9.5, -9.5, 12.5, -12.5];
+      for (const cOff of curbOffsets) {
+        for (const alongShift of tryOffsets) {
+          const px = wx + tx * alongShift + dirX * cOff;
+          const pz = wz + tz * alongShift + dirZ * cOff;
+          if (!isPointOnSidewalkOrQuay(px, pz)) continue;
+          const poleTop = addTractionPole(px, poleGroundY, pz);
+          if (poleTop) {
+            addLocalCylinderBetween(
+              wx,
+              wy + STREETCAR_WIRE_HEIGHT,
+              wz,
+              poleTop[0],
+              poleTop[1],
+              poleTop[2],
+              0.015,
+              5,
+              mats.streetcarWire
+            );
+            return;
+          }
         }
+      }
+      const fallbackPole = findPlacedPoleNear(wx + dirX * curbOff, wz + dirZ * curbOff, 4.5);
+      if (fallbackPole) {
+        addLocalCylinderBetween(
+          wx,
+          wy + STREETCAR_WIRE_HEIGHT,
+          wz,
+          fallbackPole[0],
+          fallbackPole[1],
+          fallbackPole[2],
+          0.015,
+          5,
+          mats.streetcarWire
+        );
       }
     };
 
@@ -537,7 +621,7 @@ export function createStreetcarTrackGenerator(
                 const wy = seg.y0;
                 const tSign = seg.tz;
                 const yaw = Math.atan2(-tSign, 0);
-                const curbOff = 3.35;
+                const curbOff = 3.55;
 
                 // Anchor outward sidewalk / facade on whichever track belongs to this block
                 if (ownsPoint(wx, wz)) {
@@ -588,7 +672,7 @@ export function createStreetcarTrackGenerator(
                 const wz = seg.z0;
                 const wy = seg.y0;
                 const yaw = Math.atan2(0, seg.tx);
-                const curbOff = isWaterfrontStraight ? 2.65 : 3.35;
+                const curbOff = isWaterfrontStraight ? 2.65 : 3.55;
 
                 if (ownsPoint(wx, wz)) {
                   const ownKey = `out:${Math.round(wx * 2)}:${Math.round(wz * 2)}`;
@@ -629,14 +713,11 @@ export function createStreetcarTrackGenerator(
 
       // Curved arc segment (deduplicate shared corners per sub-segment and pull-off fan)
       const arcKey = `${Math.round(seg.cx * 5)},${Math.round(seg.cz * 5)},${Math.round(seg.radius * 5)}`;
-
       const midPt = network.evalTrackPoint(track, (seg.qStart + seg.qEnd) * 0.5);
-      const arcMidOwned = ownsPoint(midPt.x, midPt.z);
 
       const subCount = 12;
       const dq = (seg.qEnd - seg.qStart) / subCount;
       let prevPt = { ...network.evalTrackPoint(track, seg.qStart) };
-      const curvePullEars: Array<{ x: number; y: number; z: number; yaw: number }> = [];
 
       for (let s = 1; s <= subCount; s++) {
         const nextPt = network.evalTrackPoint(track, seg.qStart + dq * s);
@@ -659,24 +740,18 @@ export function createStreetcarTrackGenerator(
             avgTx / tLen
           );
         }
-        if (arcMidOwned && (s === 3 || s === 6 || s === 9)) {
-          curvePullEars.push({
-            x: prevPt.x,
-            y: prevPt.y,
-            z: prevPt.z,
-            yaw: Math.atan2(-prevPt.tz, prevPt.tx),
-          });
-        }
         prevPt = { ...nextPt };
       }
 
       // Curve pull-off span fan from outer corner anchor (building rosette or corner pole outside BOTH tracks) to 3 curve ears
       const fanKey = `${arcKey}:fan`;
-      if (arcMidOwned && curvePullEars.length > 0 && !emittedArcKeys.has(fanKey)) {
-        emittedArcKeys.add(fanKey);
+      if (
+        Math.abs(midPt.x - cx) <= GRID_STEP * 1.15 &&
+        Math.abs(midPt.z - cz) <= GRID_STEP * 1.15 &&
+        !emittedArcKeys.has(fanKey)
+      ) {
         const radDirX = (midPt.x - seg.cx) / seg.radius;
         const radDirZ = (midPt.z - seg.cz) / seg.radius;
-        const midYaw = Math.atan2(-midPt.tz, midPt.tx);
 
         let outerEdgeX: number;
         let outerEdgeZ: number;
@@ -707,6 +782,9 @@ export function createStreetcarTrackGenerator(
 
         let anchorPos: [number, number, number] | null = null;
         if (outerWall) {
+          const [anchorBx, anchorBz] = blockOwnerAt(outerWall.x, outerWall.z);
+          if (anchorBx !== rec.bx || anchorBz !== rec.bz) return;
+          emittedArcKeys.add(fanKey);
           addWallRosette(outerWall.x, outerWall.y, outerWall.z, outerWall.nx, outerWall.nz);
           anchorPos = [
             outerWall.x + outerWall.nx * 0.05,
@@ -714,17 +792,51 @@ export function createStreetcarTrackGenerator(
             outerWall.z + outerWall.nz * 0.05,
           ];
         } else {
-          for (const radStep of [3.2, 4.5, 6.0, 7.8, 9.2]) {
-            const ox = seg.cx + radDirX * (poleBaseRad + radStep);
-            const oz = seg.cz + radDirZ * (poleBaseRad + radStep);
-            if (!isPointOnSidewalkOrQuay(ox, oz)) continue;
-            anchorPos = addTractionPole(ox, 0.14, oz);
-            if (anchorPos) break;
+          const tanX = -radDirZ;
+          const tanZ = radDirX;
+          const tanShifts = [0, 2.2, -2.2];
+          const radSteps = [3.2, 4.5, 6.0, 7.8, 9.2, 10.6, 12.2, 13.8];
+
+          let firstValid: { x: number; z: number } | null = null;
+          outerSearch: for (const tanShift of tanShifts) {
+            for (const radStep of radSteps) {
+              const ox = seg.cx + radDirX * (poleBaseRad + radStep) + tanX * tanShift;
+              const oz = seg.cz + radDirZ * (poleBaseRad + radStep) + tanZ * tanShift;
+              if (isPoleGeomClear(ox, oz)) {
+                firstValid = { x: ox, z: oz };
+                break outerSearch;
+              }
+            }
+          }
+          if (!firstValid) return;
+
+          const [anchorBx, anchorBz] = blockOwnerAt(firstValid.x, firstValid.z);
+          if (anchorBx !== rec.bx || anchorBz !== rec.bz) return;
+          emittedArcKeys.add(fanKey);
+
+          anchorPos = findPlacedPoleNear(firstValid.x, firstValid.z, 4.2);
+          if (!anchorPos) {
+            outerPlace: for (const tanShift of tanShifts) {
+              for (const radStep of radSteps) {
+                const ox = seg.cx + radDirX * (poleBaseRad + radStep) + tanX * tanShift;
+                const oz = seg.cz + radDirZ * (poleBaseRad + radStep) + tanZ * tanShift;
+                const pole = addTractionPole(ox, 0.14, oz);
+                if (pole) {
+                  anchorPos = pole;
+                  break outerPlace;
+                }
+              }
+            }
+          }
+          if (!anchorPos) {
+            anchorPos = findPlacedPoleNear(firstValid.x, firstValid.z, 6.0);
           }
         }
 
         if (anchorPos) {
-          for (const ear of curvePullEars) {
+          const midYaw = Math.atan2(-midPt.tz, midPt.tx);
+          for (const u of [3 / 12, 6 / 12, 9 / 12]) {
+            const ear = network.evalTrackPoint(track, seg.qStart + (seg.qEnd - seg.qStart) * u);
             addWireEarClamp(ear.x, ear.y, ear.z, midYaw);
             addLocalCylinderBetween(
               ear.x,
@@ -1113,8 +1225,16 @@ export function createStreetcarTrackGenerator(
 
     const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    const partWorldBox = new THREE.Box3();
+    const blockOriginVec = new THREE.Vector3(cx, 0, cz);
     for (let i = 0; i < bakedParts.length; i++) {
       const part = bakedParts[i];
+      part.geo.computeBoundingBox();
+      part.geo.computeBoundingSphere();
+      if (part.geo.boundingBox) {
+        partWorldBox.copy(part.geo.boundingBox).translate(blockOriginVec);
+        rec.boundingBox.union(partWorldBox);
+      }
       const mesh = new THREE.Mesh(part.geo, part.mat);
       mesh.castShadow = !isSoftwareGl;
       mesh.receiveShadow = true;
