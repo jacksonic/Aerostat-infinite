@@ -13,13 +13,16 @@ import {
   CityBuilderContext,
   GRID_STEP,
   STREET_WIDTH,
-  bakeGroupToParts,
   isInsideOppositeUnionPlatform,
   localToWorldXZ,
 } from './shared';
 import { isNearMonorailColumnFoot } from './monorailPath';
 import { isTruckEWRoadOpen, isTruckNSRoadOpen } from './truckYards';
 import {
+  VAN_COLOR_CINDER_LOW,
+  VAN_COLOR_CINDER_MID,
+  VAN_COLOR_IRON,
+  VAN_COLOR_WOOD,
   VAN_FRONT_WHEEL_X,
   VAN_FRONT_WHEEL_Y,
   VAN_FRONT_WHEEL_Z,
@@ -30,9 +33,12 @@ import {
   VAN_REAR_WHEEL_X,
   VAN_REAR_WHEEL_Y,
   VAN_REAR_WHEEL_Z,
+  bakeStreamlinerVanGroup,
+  buildMergedVanWheelGeometry,
   buildStreamlinerVanOccluderSpecs,
   populateStreamlinerVanBody,
-  resolveVanMaterials,
+  paintGeometryVertexColor,
+  resolveVanColors,
 } from './streamlinerVan';
 
 export interface PersonShadowSpec {
@@ -375,12 +381,6 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   truckRearRimGeo.rotateZ(Math.PI / 2);
   const truckHubCapGeo = regGeo(new THREE.CylinderGeometry(0.085 * TS, 0.095 * TS, 0.14 * TS, 10));
   truckHubCapGeo.rotateZ(Math.PI / 2);
-  const vanFrontWhitewallGeo = regGeo(new THREE.TorusGeometry(0.28 * TS, 0.03 * TS, 6, 16));
-  vanFrontWhitewallGeo.rotateY(Math.PI / 2);
-  const vanRearWhitewallGeo = regGeo(new THREE.TorusGeometry(0.32 * TS, 0.034 * TS, 6, 16));
-  vanRearWhitewallGeo.rotateY(Math.PI / 2);
-  const vanDomeCapGeo = regGeo(new THREE.SphereGeometry(0.16 * TS, 12, 8));
-  vanDomeCapGeo.scale(0.45, 1, 1);
   const truckCargoCrateGeo = regGeo(new THREE.BoxGeometry(0.84 * TS, 0.72 * TS, 0.84 * TS));
   const truckCargoBarrelGeo = regGeo(new THREE.CylinderGeometry(0.32 * TS, 0.32 * TS, 0.88 * TS, 12));
   const truckAxleGeo = regGeo(new THREE.CylinderGeometry(0.055 * TS, 0.055 * TS, 1.72 * TS, 8));
@@ -390,6 +390,18 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   const truckCinderBlockLowGeo = regGeo(new THREE.BoxGeometry(0.38 * TS, 0.22 * TS, 0.26 * TS));
   const truckCinderBlockMidGeo = regGeo(new THREE.BoxGeometry(0.34 * TS, 0.2 * TS, 0.23 * TS));
   const truckTimberShimGeo = regGeo(new THREE.BoxGeometry(0.42 * TS, 0.08 * TS, 0.22 * TS));
+  const vanBrakeDrumGeo = regGeo(
+    paintGeometryVertexColor(truckBrakeDrumGeo.clone(), VAN_COLOR_IRON)
+  );
+  const vanCinderLowGeo = regGeo(
+    paintGeometryVertexColor(truckCinderBlockLowGeo.clone(), VAN_COLOR_CINDER_LOW)
+  );
+  const vanCinderMidGeo = regGeo(
+    paintGeometryVertexColor(truckCinderBlockMidGeo.clone(), VAN_COLOR_CINDER_MID)
+  );
+  const vanTimberShimGeo = regGeo(
+    paintGeometryVertexColor(truckTimberShimGeo.clone(), VAN_COLOR_WOOD)
+  );
 
   // Composite Hotel Interior & Street Props
   const chairSeatGeo = regGeo(new THREE.BoxGeometry(1.05, 0.42, 1.0));
@@ -1251,6 +1263,45 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }>
   >();
 
+  const staticVanWheelCache = new Map<string, THREE.BufferGeometry>();
+  const getStaticVanWheelGeo = (
+    matsLib: MaterialLibrary,
+    isFront: boolean,
+    side: -1 | 1,
+    chromeHex: number
+  ): THREE.BufferGeometry => {
+    const key = `${isFront ? 'f' : 'r'}_${side}_${chromeHex}`;
+    let geo = staticVanWheelCache.get(key);
+    if (!geo) {
+      geo = buildMergedVanWheelGeometry(isFront, side, chromeHex, regGeo, matsLib);
+      staticVanWheelCache.set(key, geo);
+    }
+    return geo;
+  };
+  let staticVanLiveWheelsetGeo: THREE.BufferGeometry | null = null;
+  const getStaticVanLiveWheelsetGeo = (matsLib: MaterialLibrary): THREE.BufferGeometry => {
+    if (staticVanLiveWheelsetGeo) return staticVanLiveWheelsetGeo;
+    const tempGroup = new THREE.Group();
+    const specs: Array<{ isFront: boolean; side: -1 | 1; x: number; y: number; z: number }> = [
+      { isFront: true, side: -1, x: -VAN_FRONT_WHEEL_X, y: VAN_FRONT_WHEEL_Y, z: VAN_FRONT_WHEEL_Z },
+      { isFront: true, side: 1, x: VAN_FRONT_WHEEL_X, y: VAN_FRONT_WHEEL_Y, z: VAN_FRONT_WHEEL_Z },
+      { isFront: false, side: -1, x: -VAN_REAR_WHEEL_X, y: VAN_REAR_WHEEL_Y, z: VAN_REAR_WHEEL_Z },
+      { isFront: false, side: 1, x: VAN_REAR_WHEEL_X, y: VAN_REAR_WHEEL_Y, z: VAN_REAR_WHEEL_Z },
+    ];
+    for (let i = 0; i < specs.length; i++) {
+      const s = specs[i];
+      const m = new THREE.Mesh(
+        getStaticVanWheelGeo(matsLib, s.isFront, s.side, 0xd9e1eb),
+        matsLib.vanBodyLambert
+      );
+      m.position.set(s.x, s.y, s.z);
+      tempGroup.add(m);
+    }
+    const baked = bakeStreamlinerVanGroup(tempGroup, [], regGeo);
+    staticVanLiveWheelsetGeo = baked[0].geo;
+    return staticVanLiveWheelsetGeo;
+  };
+
   function build1930sCargoVan(
     matsLib: MaterialLibrary,
     options: TruckBuildOptions = {}
@@ -1262,9 +1313,8 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       wheelMask = isDead ? [false, false, false, false] : [true, true, true, true],
     } = options;
 
-    const paintPool = matsLib.truckPaints.length > 0 ? matsLib.truckPaints : [matsLib.carSedanDark];
-    const normIdx = Math.abs(variantIdx) % paintPool.length;
-    const { bodyMat, chromeMat } = resolveVanMaterials(matsLib, normIdx, isDead);
+    const normIdx = Math.abs(variantIdx) % 8;
+    const { chromeHex } = resolveVanColors(normIdx, isDead);
 
     const cacheKey = `${normIdx}_${withCargo ? 1 : 0}_${isDead ? 1 : 0}`;
     let bakedBody = staticVanBodyCache.get(cacheKey);
@@ -1277,12 +1327,9 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         isDead,
         bodyPivotY: 0,
         includeStaticRearDoors: true,
-        carLampMat,
-        tailLampMat: redSigMat,
+        includeStaticTailLamps: true,
       });
-      const bakedParts = bakeGroupToParts(tempGroup, regGeo);
-      for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
-      bakedBody = bakedParts.map((p) => ({ geo: p.geo, mat: p.mat }));
+      bakedBody = bakeStreamlinerVanGroup(tempGroup, tmpGeos, regGeo);
       staticVanBodyCache.set(cacheKey, bakedBody);
     }
 
@@ -1317,82 +1364,66 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       }
     }
 
-    const wheelSlots: Array<{
-      present: boolean;
-      side: -1 | 1;
-      isFront: boolean;
-      x: number;
-      y: number;
-      z: number;
-    }> = [
-      { present: hasFL, side: -1, isFront: true, x: -VAN_FRONT_WHEEL_X, y: VAN_FRONT_WHEEL_Y, z: VAN_FRONT_WHEEL_Z },
-      { present: hasFR, side: 1, isFront: true, x: VAN_FRONT_WHEEL_X, y: VAN_FRONT_WHEEL_Y, z: VAN_FRONT_WHEEL_Z },
-      { present: hasRL, side: -1, isFront: false, x: -VAN_REAR_WHEEL_X, y: VAN_REAR_WHEEL_Y, z: VAN_REAR_WHEEL_Z },
-      { present: hasRR, side: 1, isFront: false, x: VAN_REAR_WHEEL_X, y: VAN_REAR_WHEEL_Y, z: VAN_REAR_WHEEL_Z },
-    ];
+    if (!isDead && hasFL && hasFR && hasRL && hasRR) {
+      bodyGroup.add(new THREE.Mesh(getStaticVanLiveWheelsetGeo(matsLib), matsLib.vanBodyLambert));
+    } else {
+      const wheelSlots: Array<{
+        present: boolean;
+        side: -1 | 1;
+        isFront: boolean;
+        x: number;
+        y: number;
+        z: number;
+      }> = [
+        { present: hasFL, side: -1, isFront: true, x: -VAN_FRONT_WHEEL_X, y: VAN_FRONT_WHEEL_Y, z: VAN_FRONT_WHEEL_Z },
+        { present: hasFR, side: 1, isFront: true, x: VAN_FRONT_WHEEL_X, y: VAN_FRONT_WHEEL_Y, z: VAN_FRONT_WHEEL_Z },
+        { present: hasRL, side: -1, isFront: false, x: -VAN_REAR_WHEEL_X, y: VAN_REAR_WHEEL_Y, z: VAN_REAR_WHEEL_Z },
+        { present: hasRR, side: 1, isFront: false, x: VAN_REAR_WHEEL_X, y: VAN_REAR_WHEEL_Y, z: VAN_REAR_WHEEL_Z },
+      ];
 
-    for (let i = 0; i < wheelSlots.length; i++) {
-      const slot = wheelSlots[i];
-      if (slot.present) {
-        const tire = new THREE.Mesh(
-          slot.isFront ? truckFrontTireGeo : truckRearTireGeo,
-          matsLib.carTire
-        );
-        tire.position.set(slot.x, slot.y, slot.z);
-        const ww = new THREE.Mesh(
-          slot.isFront ? vanFrontWhitewallGeo : vanRearWhitewallGeo,
-          matsLib.silkIvory
-        );
-        ww.position.set(
-          slot.x + slot.side * (slot.isFront ? 0.072 * TS : 0.088 * TS),
-          slot.y,
-          slot.z
-        );
-        const rim = new THREE.Mesh(
-          slot.isFront ? truckFrontRimGeo : truckRearRimGeo,
-          matsLib.carSedanDark
-        );
-        rim.position.set(slot.x, slot.y, slot.z);
-        const hub = new THREE.Mesh(vanDomeCapGeo, chromeMat);
-        hub.position.set(
-          slot.x + slot.side * (slot.isFront ? 0.08 * TS : 0.105 * TS),
-          slot.y,
-          slot.z
-        );
-        bodyGroup.add(tire, ww, rim, hub);
-      } else {
-        const drum = new THREE.Mesh(truckBrakeDrumGeo, matsLib.rustedIron);
-        drum.position.set(slot.side * 0.78, slot.y, slot.z);
-        bodyGroup.add(drum);
+      for (let i = 0; i < wheelSlots.length; i++) {
+        const slot = wheelSlots[i];
+        if (slot.present) {
+          const wheel = new THREE.Mesh(
+            getStaticVanWheelGeo(matsLib, slot.isFront, slot.side, chromeHex),
+            matsLib.vanBodyLambert
+          );
+          wheel.position.set(slot.x, slot.y, slot.z);
+          bodyGroup.add(wheel);
+        } else {
+          const drum = new THREE.Mesh(vanBrakeDrumGeo, matsLib.vanBodyLambert);
+          drum.position.set(slot.side * 0.78, slot.y, slot.z);
+          bodyGroup.add(drum);
 
-        const blockX = slot.side * 0.56;
-        const blockZ = slot.z + (slot.isFront ? -0.16 * TS : 0.2 * TS);
-        const yawSign = (i % 2 === 0 ? 1 : -1) * slot.side;
+          const blockX = slot.side * 0.56;
+          const blockZ = slot.z + (slot.isFront ? -0.16 * TS : 0.2 * TS);
+          const yawSign = (i % 2 === 0 ? 1 : -1) * slot.side;
 
-        const bLow = new THREE.Mesh(truckCinderBlockLowGeo, matsLib.sootConcrete);
-        bLow.position.set(blockX, 0.11 * TS, blockZ);
-        bLow.rotation.y = yawSign * 0.11;
+          const bLow = new THREE.Mesh(vanCinderLowGeo, matsLib.vanBodyLambert);
+          bLow.position.set(blockX, 0.11 * TS, blockZ);
+          bLow.rotation.y = yawSign * 0.11;
 
-        const bMid = new THREE.Mesh(truckCinderBlockMidGeo, matsLib.rubbleStone);
-        bMid.position.set(blockX + slot.side * 0.015 * TS, 0.305 * TS, blockZ - 0.01 * TS);
-        bMid.rotation.y = -yawSign * 0.09;
+          const bMid = new THREE.Mesh(vanCinderMidGeo, matsLib.vanBodyLambert);
+          bMid.position.set(blockX + slot.side * 0.015 * TS, 0.305 * TS, blockZ - 0.01 * TS);
+          bMid.rotation.y = -yawSign * 0.09;
 
-        const shim = new THREE.Mesh(truckTimberShimGeo, matsLib.weatheredWood);
-        shim.position.set(blockX, 0.432 * TS, blockZ);
-        shim.rotation.y = yawSign * 0.06;
+          const shim = new THREE.Mesh(vanTimberShimGeo, matsLib.vanBodyLambert);
+          shim.position.set(blockX, 0.432 * TS, blockZ);
+          shim.rotation.y = yawSign * 0.06;
 
-        g.add(bLow, bMid, shim);
+          g.add(bLow, bMid, shim);
+        }
       }
-    }
 
-    if (isDead && leftMissing + rightMissing >= 2) {
-      const looseTire = new THREE.Mesh(truckFrontTireGeo, matsLib.carTire);
-      looseTire.rotation.z = Math.PI * 0.5;
-      looseTire.position.set(-1.38 * TS, 0.115 * TS, 0.45 * TS);
-      const looseRim = new THREE.Mesh(truckFrontRimGeo, bodyMat);
-      looseRim.rotation.z = Math.PI * 0.5;
-      looseRim.position.set(-1.38 * TS, 0.115 * TS, 0.45 * TS);
-      g.add(looseTire, looseRim);
+      if (isDead && leftMissing + rightMissing >= 2) {
+        const looseWheel = new THREE.Mesh(
+          getStaticVanWheelGeo(matsLib, true, 1, chromeHex),
+          matsLib.vanBodyLambert
+        );
+        looseWheel.rotation.z = Math.PI * 0.5;
+        looseWheel.position.set(-1.38 * TS, 0.115 * TS, 0.45 * TS);
+        g.add(looseWheel);
+      }
     }
 
     return g;

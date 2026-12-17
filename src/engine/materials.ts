@@ -75,6 +75,9 @@ export interface MaterialLibrary {
   crateWood: THREE.MeshStandardMaterial;
   yardDirt: THREE.MeshStandardMaterial;
   truckPaints: THREE.MeshPhysicalMaterial[];
+  vanBodyLambert: THREE.MeshLambertMaterial;
+  vanGlassLambert: THREE.MeshLambertMaterial;
+  vanLampBasic: THREE.MeshBasicMaterial;
   shipSteelWhite: THREE.MeshStandardMaterial;
   shipHullRed: THREE.MeshStandardMaterial;
   shipHullPaints: THREE.MeshStandardMaterial[];
@@ -5016,6 +5019,27 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     )
   );
 
+  // Simplified lightweight shaders for 1930s streamliner cargo vans (no PBR/clearcoat/sheen/bump/IBL)
+  const vanBodyLambert = regMat(
+    new THREE.MeshLambertMaterial({
+      vertexColors: true,
+    })
+  );
+  const vanGlassLambert = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0x9ec4dc,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  const vanLampBasic = regMat(
+    new THREE.MeshBasicMaterial({
+      vertexColors: true,
+    })
+  );
+
   // Procedural Riveted Marine Steel Plating for Cargo Ships (hull strakes, painted steel superstructure, non-skid steel deck)
   const buildRivetedSteelPlateSet = (
     baseRgb: [number, number, number],
@@ -5787,6 +5811,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     oceanWaterSpecular,
     oceanWaterFlat,
     vehicleWindowGlass,
+    vanBodyLambert,
+    vanGlassLambert,
+    vanLampBasic,
   ]);
   for (let i = 0; i < materials.length; i++) {
     const m = materials[i];
@@ -5868,6 +5895,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     crateWood,
     yardDirt,
     truckPaints,
+    vanBodyLambert,
+    vanGlassLambert,
+    vanLampBasic,
     shipSteelWhite,
     shipHullRed,
     shipHullPaints,

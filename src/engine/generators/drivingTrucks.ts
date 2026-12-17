@@ -39,6 +39,8 @@ import {
   VAN_REAR_WHEEL_Y,
   VAN_REAR_WHEEL_Z,
   VAN_RIDER_EYE_OFFSET_Y,
+  bakeStreamlinerVanGroup,
+  buildMergedVanWheelGeometry,
   buildStreamlinerVanOccluderSpecs,
   populateStreamlinerVanBody,
   populateStreamlinerVanRearDoor,
@@ -973,9 +975,9 @@ export function createDrivingTruckSystem(
       isDead: false,
       bodyPivotY: BODY_PIVOT_Y,
       includeStaticRearDoors: false,
-      carLampMat,
+      includeStaticTailLamps: false,
     });
-    return mergeTempGroup(tempGroup, tmpParts);
+    return bakeStreamlinerVanGroup(tempGroup, tmpParts, regGeo);
   };
 
   const buildMergedVanRearDoor = (
@@ -993,7 +995,7 @@ export function createDrivingTruckSystem(
       BODY_PIVOT_Y,
       false
     );
-    return mergeTempGroup(tempGroup, tmpParts);
+    return bakeStreamlinerVanGroup(tempGroup, tmpParts, regGeo);
   };
 
   // Pre-build 8 paint variants x 2 cargo configurations for trucks and streamliner cargo vans
@@ -1021,20 +1023,18 @@ export function createDrivingTruckSystem(
   // Shared 1.2x wheel & brake-lamp geometries (outside bodyPivot so wheels stay planted!)
   const frontTireGeo = regGeo(new THREE.TorusGeometry(0.32 * TS, 0.11 * TS, 10, 16));
   frontTireGeo.rotateY(Math.PI * 0.5);
-  const frontWhitewallGeo = regGeo(new THREE.TorusGeometry(0.28 * TS, 0.03 * TS, 6, 16));
-  frontWhitewallGeo.rotateY(Math.PI * 0.5);
   const frontRimGeo = regGeo(new THREE.CylinderGeometry(0.27 * TS, 0.27 * TS, 0.16 * TS, 12));
   frontRimGeo.rotateZ(Math.PI * 0.5);
   const rearTireGeo = regGeo(new THREE.TorusGeometry(0.37 * TS, 0.135 * TS, 10, 16));
   rearTireGeo.rotateY(Math.PI * 0.5);
-  const rearWhitewallGeo = regGeo(new THREE.TorusGeometry(0.32 * TS, 0.034 * TS, 6, 16));
-  rearWhitewallGeo.rotateY(Math.PI * 0.5);
   const rearRimGeo = regGeo(new THREE.CylinderGeometry(0.31 * TS, 0.31 * TS, 0.24 * TS, 12));
   rearRimGeo.rotateZ(Math.PI * 0.5);
   const hubCapGeo = regGeo(new THREE.CylinderGeometry(0.085 * TS, 0.095 * TS, 0.14 * TS, 10));
   hubCapGeo.rotateZ(Math.PI * 0.5);
-  const vanDomeCapGeo = regGeo(new THREE.SphereGeometry(0.16 * TS, 12, 8));
-  vanDomeCapGeo.scale(0.45, 1, 1);
+  const vanWheelFLGeo = buildMergedVanWheelGeometry(true, -1, 0xd9e1eb, regGeo, mats);
+  const vanWheelFRGeo = buildMergedVanWheelGeometry(true, 1, 0xd9e1eb, regGeo, mats);
+  const vanWheelRLGeo = buildMergedVanWheelGeometry(false, -1, 0xd9e1eb, regGeo, mats);
+  const vanWheelRRGeo = buildMergedVanWheelGeometry(false, 1, 0xd9e1eb, regGeo, mats);
   const brakeLampGeo = regGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.1, 8));
   brakeLampGeo.rotateX(Math.PI * 0.5);
   const beamGeo = regGeo(new THREE.CylinderGeometry(0.11, 1.9, 11.2, 16, 4, true));
@@ -1053,13 +1053,14 @@ export function createDrivingTruckSystem(
 
   const buildVanWheelGroup = (isFront: boolean, side: -1 | 1): THREE.Group => {
     const wg = new THREE.Group();
-    const tire = new THREE.Mesh(isFront ? frontTireGeo : rearTireGeo, mats.carTire);
-    const ww = new THREE.Mesh(isFront ? frontWhitewallGeo : rearWhitewallGeo, mats.silkIvory);
-    ww.position.set(side * (isFront ? 0.072 * TS : 0.088 * TS), 0, 0);
-    const rim = new THREE.Mesh(isFront ? frontRimGeo : rearRimGeo, mats.carSedanDark);
-    const hub = new THREE.Mesh(vanDomeCapGeo, mats.chromeTrim);
-    hub.position.set(side * (isFront ? 0.08 * TS : 0.105 * TS), 0, 0);
-    wg.add(tire, ww, rim, hub);
+    const wheelGeo = isFront
+      ? side < 0
+        ? vanWheelFLGeo
+        : vanWheelFRGeo
+      : side < 0
+      ? vanWheelRLGeo
+      : vanWheelRRGeo;
+    wg.add(new THREE.Mesh(wheelGeo, mats.vanBodyLambert));
     return wg;
   };
 
