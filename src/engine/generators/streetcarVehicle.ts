@@ -1577,10 +1577,15 @@ export function createStreetcarSystem(
       curvePan: 0,
     };
 
+    // Step streetcar-vs-streetcar collision avoidance before sampling any car this frame
+    network.setTrafficFocus(playerPos.x, playerPos.z);
+    network.advanceTraffic(elapsed);
+
     if (options?.hideForHotel) {
       return status;
     }
 
+    const lagCarIds = Math.ceil(network.getMaxTrafficDelay() / STREETCAR_HEADWAY);
     const playerBx = Math.round(playerPos.x / GRID_STEP);
     const playerBz = Math.round(playerPos.z / GRID_STEP);
     const centerRouteIdx = Math.round(playerBx / STREETCAR_ROUTE_SPACING);
@@ -1605,7 +1610,9 @@ export function createStreetcarSystem(
         const track = route.tracks[trackDir];
         const firstT = track.stops[0]?.arriveT ?? -500;
         const lastT = track.stops[track.stops.length - 1]?.departT ?? 500;
-        const minCarId = Math.floor((elapsed + track.phaseOffset - lastT) / STREETCAR_HEADWAY) - 1;
+        // Braked streetcars lag their timetable, keeping older car ids in service a little longer
+        const minCarId =
+          Math.floor((elapsed + track.phaseOffset - lastT) / STREETCAR_HEADWAY) - 1 - lagCarIds;
         const maxCarId = Math.ceil((elapsed + track.phaseOffset - firstT) / STREETCAR_HEADWAY) + 1;
 
         for (let carId = minCarId; carId <= maxCarId; carId++) {
@@ -1828,6 +1835,7 @@ export function createStreetcarSystem(
     elapsed: number,
     out?: StreetcarEvalState
   ): StreetcarEvalState | null {
+    network.advanceTraffic(elapsed);
     const route = network.getRoute(routeIdx);
     return network.evalStreetcarById(route, trackDir, carId, elapsed, out);
   }
@@ -1847,6 +1855,8 @@ export function createStreetcarSystem(
     out: StreetcarEvalState = _evalScratch
   ): StreetcarEvalState | null {
     if (footY < -0.45 || footY > 1.35) return null;
+    network.advanceTraffic(elapsed);
+    const lagCarIds = Math.ceil(network.getMaxTrafficDelay() / STREETCAR_HEADWAY);
     const centerRouteIdx = Math.round(Math.round(px / GRID_STEP) / STREETCAR_ROUTE_SPACING);
     let best: StreetcarEvalState | null = null;
     let bestDistSq = 14.5 * 14.5;
@@ -1863,7 +1873,7 @@ export function createStreetcarSystem(
           if (sdx * sdx + sdz * sdz > 15.0 * 15.0) continue;
 
           const approxCarId = network.getFirstCarIdAtTime(track, elapsed, stop.q);
-          for (let cid = approxCarId - 1; cid <= approxCarId + 1; cid++) {
+          for (let cid = approxCarId - 1 - lagCarIds; cid <= approxCarId + 1; cid++) {
             const candidate = network.evalStreetcarById(route, trackDir, cid, elapsed);
             if (!candidate || candidate.doorOpen < 0.42) continue;
             const dSq =

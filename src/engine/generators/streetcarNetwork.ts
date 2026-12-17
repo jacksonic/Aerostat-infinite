@@ -268,6 +268,12 @@ export interface StreetcarNetwork {
     elapsed: number,
     qTarget: number
   ) => number;
+  /** Centre the streetcar collision-avoidance simulation on the player. */
+  setTrafficFocus: (x: number, z: number) => void;
+  /** Step streetcar collision avoidance (rear cars brake, crossings yield) up to `elapsed`. */
+  advanceTraffic: (elapsed: number) => void;
+  /** Largest timetable lag (s) any braked streetcar currently carries. */
+  getMaxTrafficDelay: () => number;
   isPointNearTrack: (wx: number, wz: number, pad?: number) => boolean;
   isPointInStreetcarClearance: (wx: number, wz: number, extraPad?: number) => boolean;
   getBuildingWallAnchor: (
@@ -1205,11 +1211,12 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       else hi = mid;
     }
     const seg = segs[lo];
-    const u = THREE.MathUtils.clamp((q - seg.qStart) / seg.len, 0, 1);
+    const uRaw = (q - seg.qStart) / seg.len;
+    const u = uRaw < 0 ? 0 : uRaw > 1 ? 1 : uRaw;
     if (seg.type === 'line') {
-      out.x = THREE.MathUtils.lerp(seg.x0, seg.x1, u);
-      out.y = THREE.MathUtils.lerp(seg.y0, seg.y1, u);
-      out.z = THREE.MathUtils.lerp(seg.z0, seg.z1, u);
+      out.x = seg.x0 + (seg.x1 - seg.x0) * u;
+      out.y = seg.y0 + (seg.y1 - seg.y0) * u;
+      out.z = seg.z0 + (seg.z1 - seg.z0) * u;
       out.tx = seg.tx;
       out.tz = seg.tz;
       out.curvature = 0;
@@ -1330,6 +1337,715 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
   };
   const POLE_LEN_SQ = STREETCAR_POLE_LEN * STREETCAR_POLE_LEN;
 
+  interface ScheduleSample {
+    q: number;
+    speed: number;
+    atStopIdx: number;
+    dtSinceArr: number;
+    dwellDur: number;
+    legRunDur: number;
+    dtToNextStop: number;
+  }
+  const _schedScratch: ScheduleSample = {
+    q: 0,
+    speed: 0,
+    atStopIdx: -1,
+    dtSinceArr: 0,
+    dwellDur: 0,
+    legRunDur: 0,
+    dtToNextStop: 0,
+  };
+
+  /** Timetable position/speed of a car at schedule time `tCar` (dwell windows + warped leg profiles). */
+  function evalScheduleAt(track: StreetcarTrackData, tCar: number, out: ScheduleSample): ScheduleSample {
+    const stops = track.stops;
+    const legs = track.legTables;
+    out.q = stops[0].q;
+    out.speed = 0;
+    out.atStopIdx = -1;
+    out.dtSinceArr = 0;
+    out.dwellDur = 0;
+    out.legRunDur = 0;
+    out.dtToNextStop = -Infinity;
+
+    // Check stop dwell windows via binary search
+    let lo = 0;
+    let hi = stops.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (tCar >= stops[mid].arriveT) lo = mid;
+      else hi = mid - 1;
+    }
+
+    const st = stops[lo];
+    if (tCar <= st.departT) {
+      out.q = st.q;
+      out.atStopIdx = lo;
+      out.dtSinceArr = tCar - st.arriveT;
+      out.dwellDur = Math.max(2.0, st.departT - st.arriveT);
+    } else if (lo < legs.length) {
+      const leg = legs[lo];
+      const uRaw = (tCar - leg.departT) / leg.runDur;
+      const u = uRaw < 0 ? 0 : uRaw > 1 ? 1 : uRaw;
+      const tau = u * u * (3 - 2 * u);
+      const dTauDu = 6 * u * (1 - u);
+
+      const taus = leg.taus;
+      let ti = 0;
+      let thi = taus.length - 1;
+      while (ti < thi - 1) {
+        const tmid = (ti + thi) >> 1;
+        if (tau >= taus[tmid]) ti = tmid;
+        else thi = tmid;
+      }
+      const spanTau = Math.max(1e-7, taus[ti + 1] - taus[ti]);
+      const fracRaw = (tau - taus[ti]) / spanTau;
+      const frac = fracRaw < 0 ? 0 : fracRaw > 1 ? 1 : fracRaw;
+      out.q = leg.qs[ti] + (leg.qs[ti + 1] - leg.qs[ti]) * frac;
+      const localDqDTau = (leg.qs[ti + 1] - leg.qs[ti]) / spanTau;
+      out.speed = Math.max(0, (localDqDTau * dTauDu) / leg.runDur);
+      out.legRunDur = leg.runDur;
+      out.dtToNextStop = tCar - (leg.departT + leg.runDur);
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Streetcar collision avoidance. Routes share lanes and cross at intersections, so each car looks
+  // ahead along its own track for any other car's body (or the space a moving car is about to claim)
+  // and brakes to stop short of it, then proceeds when clear. Braking is applied as a time-warp of
+  // the car's timetable (`rate` < 1 accumulates `delay`), so every consumer of evalStreetcarById —
+  // rendering, riders, boarding — sees the identical braked position. Lag is recovered afterwards by
+  // running slightly fast (max +12%) while the path ahead is clear.
+  // ---------------------------------------------------------------------------------------------
+  interface StreetcarTrafficState {
+    delay: number;
+    rate: number;
+    stuck: number;
+    stepId: number;
+    /** Right-of-way granted in a circular conflict stays with this car until this time (hysteresis). */
+    rightUntil: number;
+  }
+  const trafficStates = new Map<number, StreetcarTrafficState>();
+  const trafficKey = (routeIdx: number, trackDir: StreetcarTrackDir, carId: number): number =>
+    ((routeIdx + 4096) * 2 + trackDir) * 2000003 + (carId + 1000000);
+
+  const TRAFFIC_SIM_RADIUS = 700;
+  const TRAFFIC_ROUTE_REACH = 3;
+  const TRAFFIC_SERVICE_DECEL = 1.8;
+  const TRAFFIC_MAX_DECEL = 8.0;
+  const TRAFFIC_ACCEL = 1.2;
+  const TRAFFIC_STOP_GAP = 1.6; // Bumper clearance kept to the obstacle ahead
+  const TRAFFIC_PATH_STEP = 1.5;
+  const TRAFFIC_CLAIM_STEP = 4.0;
+  const TRAFFIC_CELL = 24;
+  const TRAFFIC_MAX_RECOVERY = 0.12;
+  const TRAFFIC_STUCK_RELEASE = 30.0;
+  const TRAFFIC_TICK = 0.05; // Fixed controller step (20 Hz)
+  const TRAFFIC_WARMUP = 16.0;
+  const TRAFFIC_WARMUP_TICK = 0.4;
+
+  let trafficTime = -Infinity;
+  let trafficStepId = 0;
+  let trafficFocusX = 0;
+  let trafficFocusZ = 0;
+  let maxTrafficDelay = 0;
+
+  interface TrafficCar {
+    route: StreetcarRouteData;
+    track: StreetcarTrackData;
+    trackDir: StreetcarTrackDir;
+    carId: number;
+    key: number;
+    state: StreetcarTrafficState | undefined;
+    q: number;
+    vSched: number;
+    vEff: number;
+    atStopIdx: number;
+    dtSinceArr: number;
+    dwellDur: number;
+    cx: number;
+    cz: number;
+    fx: number;
+    fz: number;
+    dFree: number;
+    vLead: number;
+    blocker: number;
+  }
+  const _trafficCars: TrafficCar[] = [];
+  let _trafficCarCount = 0;
+  // Flat obstacle boxes (bodies + forward claims): center, forward axis, half length, owner car index
+  const _boxCx: number[] = [];
+  const _boxCz: number[] = [];
+  const _boxFx: number[] = [];
+  const _boxFz: number[] = [];
+  const _boxHalfLen: number[] = [];
+  const _boxOwner: number[] = [];
+  const _boxIsBody: boolean[] = [];
+  let _boxCount = 0;
+  const _boxGrid = new Map<number, number[]>();
+  const _gridPoolFree: number[][] = [];
+  const _scanCand: number[] = [];
+  const _cycleMembers: number[] = [];
+  const _cycleMark: number[] = [];
+  const _goerMark: number[] = [];
+  let _cycleStamp = 0;
+  const _trRear: StreetcarTrackPoint = { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 };
+  const _trFront: StreetcarTrackPoint = { x: 0, y: 0, z: 0, tx: 0, tz: 0, curvature: 0, segmentIdx: 0 };
+  const _trBody = { cx: 0, cz: 0, fx: 1, fz: 0 };
+  const _trSched: ScheduleSample = {
+    q: 0,
+    speed: 0,
+    atStopIdx: -1,
+    dtSinceArr: 0,
+    dwellDur: 0,
+    legRunDur: 0,
+    dtToNextStop: 0,
+  };
+
+  const gridKey = (ix: number, iz: number): number => (ix + 32768) * 65536 + (iz + 32768);
+
+  /** Exact car-body footprint (bogie chord) when the car center sits at track coordinate `q`. */
+  function bodyAt(track: StreetcarTrackData, q: number): boolean {
+    if (q - STREETCAR_BOGIE_HALF_BASE < track.minQ || q + STREETCAR_BOGIE_HALF_BASE > track.maxQ) {
+      return false;
+    }
+    evalTrackPoint(track, q - STREETCAR_BOGIE_HALF_BASE, _trRear);
+    evalTrackPoint(track, q + STREETCAR_BOGIE_HALF_BASE, _trFront);
+    const chX = _trFront.x - _trRear.x;
+    const chZ = _trFront.z - _trRear.z;
+    const len = Math.max(1e-4, Math.hypot(chX, chZ));
+    _trBody.cx = (_trRear.x + _trFront.x) * 0.5;
+    _trBody.cz = (_trRear.z + _trFront.z) * 0.5;
+    _trBody.fx = chX / len;
+    _trBody.fz = chZ / len;
+    return true;
+  }
+
+  // Crossing-zone mask per track, computed lazily in 64 m chunks: a sample is "in junction" when the
+  // car body there overlaps another track's swept path at an angle (crossings, merges, diverges, or
+  // a self-crossing of the same track). Parallel shared lanes are not junctions.
+  const JUNCTION_STEP = 2.0;
+  const JUNCTION_CHUNK_SAMPLES = 32;
+  const junctionChunks = new WeakMap<StreetcarTrackData, Map<number, Uint8Array>>();
+  const _jcCx = new Float64Array(JUNCTION_CHUNK_SAMPLES);
+  const _jcCz = new Float64Array(JUNCTION_CHUNK_SAMPLES);
+  const _jcFx = new Float64Array(JUNCTION_CHUNK_SAMPLES);
+  const _jcFz = new Float64Array(JUNCTION_CHUNK_SAMPLES);
+  const _jcValid = new Uint8Array(JUNCTION_CHUNK_SAMPLES);
+
+  function bodiesOverlap(
+    ax: number, az: number, afx: number, afz: number,
+    bx: number, bz: number, bfx: number, bfz: number
+  ): boolean {
+    const L = STREETCAR_CAR_HALF_LEN;
+    const W = STREETCAR_CAR_HALF_WIDTH + 0.12;
+    const dx = bx - ax;
+    const dz = bz - az;
+    if (dx * dx + dz * dz > (2 * L + 2 * W) ** 2) return false;
+    for (let a = 0; a < 4; a++) {
+      const axx = a === 0 ? afx : a === 1 ? -afz : a === 2 ? bfx : -bfz;
+      const axz = a === 0 ? afz : a === 1 ? afx : a === 2 ? bfz : bfx;
+      const ra = L * Math.abs(afx * axx + afz * axz) + W * Math.abs(-afz * axx + afx * axz);
+      const rb = L * Math.abs(bfx * axx + bfz * axz) + W * Math.abs(-bfz * axx + bfx * axz);
+      if (Math.abs(dx * axx + dz * axz) > ra + rb) return false;
+    }
+    return true;
+  }
+
+  function computeJunctionChunk(track: StreetcarTrackData, chunk: number): Uint8Array {
+    const mask = new Uint8Array(JUNCTION_CHUNK_SAMPLES);
+    const q0 = track.minQ + chunk * JUNCTION_CHUNK_SAMPLES * JUNCTION_STEP;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < JUNCTION_CHUNK_SAMPLES; i++) {
+      _jcValid[i] = bodyAt(track, q0 + i * JUNCTION_STEP) ? 1 : 0;
+      if (!_jcValid[i]) continue;
+      _jcCx[i] = _trBody.cx;
+      _jcCz[i] = _trBody.cz;
+      _jcFx[i] = _trBody.fx;
+      _jcFz[i] = _trBody.fz;
+      minX = Math.min(minX, _trBody.cx);
+      maxX = Math.max(maxX, _trBody.cx);
+      minZ = Math.min(minZ, _trBody.cz);
+      maxZ = Math.max(maxZ, _trBody.cz);
+    }
+    if (!Number.isFinite(minX)) return mask;
+    const pad = STREETCAR_CAR_HALF_LEN * 2 + 4;
+    minX -= pad;
+    maxX += pad;
+    minZ -= pad;
+    maxZ += pad;
+
+    for (let rk = track.routeIdx - 2; rk <= track.routeIdx + 2; rk++) {
+      const other = routes.get(rk);
+      if (!other) continue;
+      for (const ot of other.tracks) {
+        const segs = ot.segments;
+        for (let si = 0; si < segs.length; si++) {
+          const seg = segs[si];
+          const sMinX = seg.type === 'arc' ? seg.cx - seg.radius : Math.min(seg.x0, seg.x1);
+          const sMaxX = seg.type === 'arc' ? seg.cx + seg.radius : Math.max(seg.x0, seg.x1);
+          const sMinZ = seg.type === 'arc' ? seg.cz - seg.radius : Math.min(seg.z0, seg.z1);
+          const sMaxZ = seg.type === 'arc' ? seg.cz + seg.radius : Math.max(seg.z0, seg.z1);
+          if (sMaxX < minX || sMinX > maxX || sMaxZ < minZ || sMinZ > maxZ) continue;
+          for (let oq = seg.qStart; oq <= seg.qEnd; oq += JUNCTION_STEP) {
+            if (!bodyAt(ot, oq)) continue;
+            const ox = _trBody.cx;
+            const oz = _trBody.cz;
+            const ofx = _trBody.fx;
+            const ofz = _trBody.fz;
+            for (let i = 0; i < JUNCTION_CHUNK_SAMPLES; i++) {
+              if (!_jcValid[i] || mask[i]) continue;
+              if (ot === track && Math.abs(oq - (q0 + i * JUNCTION_STEP)) < 30) continue;
+              if (Math.abs(ofx * _jcFx[i] + ofz * _jcFz[i]) > 0.87) continue;
+              if (bodiesOverlap(_jcCx[i], _jcCz[i], _jcFx[i], _jcFz[i], ox, oz, ofx, ofz)) {
+                mask[i] = 1;
+              }
+            }
+          }
+        }
+      }
+    }
+    return mask;
+  }
+
+  function isInJunction(track: StreetcarTrackData, q: number): boolean {
+    const idx = Math.round((q - track.minQ) / JUNCTION_STEP);
+    if (idx < 0) return false;
+    const chunk = Math.floor(idx / JUNCTION_CHUNK_SAMPLES);
+    let chunks = junctionChunks.get(track);
+    if (!chunks) {
+      chunks = new Map();
+      junctionChunks.set(track, chunks);
+    }
+    let mask = chunks.get(chunk);
+    if (!mask) {
+      mask = computeJunctionChunk(track, chunk);
+      chunks.set(chunk, mask);
+    }
+    return mask[idx - chunk * JUNCTION_CHUNK_SAMPLES] === 1;
+  }
+
+  function pushBox(cx: number, cz: number, fx: number, fz: number, halfLen: number, owner: number, isBody: boolean): void {
+    const i = _boxCount++;
+    _boxCx[i] = cx;
+    _boxCz[i] = cz;
+    _boxFx[i] = fx;
+    _boxFz[i] = fz;
+    _boxHalfLen[i] = halfLen;
+    _boxOwner[i] = owner;
+    _boxIsBody[i] = isBody;
+    const k = gridKey(Math.floor(cx / TRAFFIC_CELL), Math.floor(cz / TRAFFIC_CELL));
+    let cell = _boxGrid.get(k);
+    if (!cell) {
+      cell = _gridPoolFree.pop() ?? [];
+      _boxGrid.set(k, cell);
+    }
+    cell.push(i);
+  }
+
+  /** OBB overlap between a probe car body (half length `pL`, padded) and obstacle box `b`. */
+  function probeHitsBox(px: number, pz: number, pfx: number, pfz: number, pL: number, b: number): boolean {
+    const W = STREETCAR_CAR_HALF_WIDTH + 0.12;
+    const bL = _boxHalfLen[b];
+    const bfx = _boxFx[b];
+    const bfz = _boxFz[b];
+    const dx = _boxCx[b] - px;
+    const dz = _boxCz[b] - pz;
+    if (dx * dx + dz * dz > (pL + bL + 2 * W) ** 2) return false;
+    // Separating axes: probe fwd/side, box fwd/side
+    for (let a = 0; a < 4; a++) {
+      const ax = a === 0 ? pfx : a === 1 ? -pfz : a === 2 ? bfx : -bfz;
+      const az = a === 0 ? pfz : a === 1 ? pfx : a === 2 ? bfz : bfx;
+      const ra = pL * Math.abs(pfx * ax + pfz * az) + W * Math.abs(-pfz * ax + pfx * az);
+      const rb = bL * Math.abs(bfx * ax + bfz * az) + W * Math.abs(-bfz * ax + bfx * az);
+      if (Math.abs(dx * ax + dz * az) > ra + rb) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Scan car `ci`'s track ahead for the first obstacle box (ignoring the claimed space — never the
+   * body — of car `exclude`).
+   * Fills dFree (clear distance before contact), vLead (obstacle speed along our path) and blocker.
+   */
+  function scanAhead(ci: number, exclude: number): void {
+    const car = _trafficCars[ci];
+    car.dFree = Infinity;
+    car.vLead = 0;
+    car.blocker = -1;
+    const vRef = Math.max(car.vEff, car.vSched, 3.0);
+    const lookahead =
+      vRef * vRef / (2 * TRAFFIC_SERVICE_DECEL) + vRef * 0.8 + TRAFFIC_STOP_GAP + 4.0;
+    const probeHalfLen = STREETCAR_CAR_HALF_LEN + 0.3;
+
+    // Gather nearby candidate boxes once; most cars have nothing within reach and skip probing
+    const reach = lookahead + STREETCAR_CAR_HALF_LEN * 2 + 6;
+    const ix0 = Math.floor((car.cx - reach) / TRAFFIC_CELL);
+    const ix1 = Math.floor((car.cx + reach) / TRAFFIC_CELL);
+    const iz0 = Math.floor((car.cz - reach) / TRAFFIC_CELL);
+    const iz1 = Math.floor((car.cz + reach) / TRAFFIC_CELL);
+    const reachSq = reach * reach;
+    _scanCand.length = 0;
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const cell = _boxGrid.get(gridKey(ix, iz));
+        if (!cell) continue;
+        for (let n = 0; n < cell.length; n++) {
+          const b = cell[n];
+          const owner = _boxOwner[b];
+          if (owner === ci || (owner === exclude && !_boxIsBody[b])) continue;
+          const bdx = _boxCx[b] - car.cx;
+          const bdz = _boxCz[b] - car.cz;
+          if (bdx * bdx + bdz * bdz > reachSq) continue;
+          const o = _trafficCars[owner];
+          const along = (o.cx - car.cx) * car.fx + (o.cz - car.cz) * car.fz;
+          // Cars behind us never block our path (they are the ones that must yield)
+          if (along < 0 && o.fx * car.fx + o.fz * car.fz > 0.3) continue;
+          // A body already brushing ours from the side (e.g. we are mid-crossing) is not in front of
+          // us: driving on carries us away from it, so only genuine rear-end contacts block
+          if (
+            _boxIsBody[b] &&
+            along < STREETCAR_CAR_HALF_LEN * 0.5 &&
+            probeHitsBox(car.cx, car.cz, car.fx, car.fz, STREETCAR_CAR_HALF_LEN, b)
+          ) {
+            continue;
+          }
+          _scanCand.push(b);
+        }
+      }
+    }
+    if (_scanCand.length === 0) return;
+
+    for (let s = 0; s <= lookahead; s += TRAFFIC_PATH_STEP) {
+      if (!bodyAt(car.track, car.q + s)) break;
+      const px = _trBody.cx;
+      const pz = _trBody.cz;
+      const pfx = _trBody.fx;
+      const pfz = _trBody.fz;
+      let hit = -1;
+      let bestAhead = Infinity;
+      for (let n = 0; n < _scanCand.length; n++) {
+        const b = _scanCand[n];
+        const o = _trafficCars[_boxOwner[b]];
+        const along = (o.cx - car.cx) * car.fx + (o.cz - car.cz) * car.fz;
+        // At s = 0 only treat an existing overlap as blocking when the other car is ahead
+        if (s === 0 && (!_boxIsBody[b] || along <= 0)) continue;
+        if (!probeHitsBox(px, pz, pfx, pfz, probeHalfLen, b)) continue;
+        if (along < bestAhead) {
+          bestAhead = along;
+          hit = b;
+        }
+      }
+      if (hit >= 0) {
+        const owner = _boxOwner[hit];
+        const o = _trafficCars[owner];
+        car.dFree = Math.max(0, s - TRAFFIC_PATH_STEP);
+        car.blocker = owner;
+        car.vLead = _boxIsBody[hit] ? Math.max(0, o.vEff * (o.fx * pfx + o.fz * pfz)) : 0;
+        return;
+      }
+    }
+  }
+
+  function trafficStep(t: number, h: number): void {
+    trafficStepId++;
+    // Recycle spatial grid
+    for (const cell of _boxGrid.values()) {
+      cell.length = 0;
+      _gridPoolFree.push(cell);
+    }
+    _boxGrid.clear();
+    _boxCount = 0;
+    _trafficCarCount = 0;
+
+    const focusBx = Math.round(trafficFocusX / GRID_STEP);
+    const focusBz = Math.round(trafficFocusZ / GRID_STEP);
+    const centerRouteIdx = Math.round(focusBx / STREETCAR_ROUTE_SPACING);
+    const reqMinSz = Math.min(-48, focusBz - 8);
+    const extraIds = Math.ceil(maxTrafficDelay / STREETCAR_HEADWAY) + 1;
+    let newMaxDelay = 0;
+
+    for (let rk = centerRouteIdx - TRAFFIC_ROUTE_REACH; rk <= centerRouteIdx + TRAFFIC_ROUTE_REACH; rk++) {
+      const route = getRoute(rk, reqMinSz);
+      if (
+        trafficFocusX < route.minWorldX - TRAFFIC_SIM_RADIUS ||
+        trafficFocusX > route.maxWorldX + TRAFFIC_SIM_RADIUS ||
+        trafficFocusZ > route.maxWorldZ + TRAFFIC_SIM_RADIUS
+      ) {
+        continue;
+      }
+      for (const trackDir of [0, 1] as const) {
+        const track = route.tracks[trackDir];
+        const stops = track.stops;
+        if (stops.length < 2) continue;
+        const tFirst = stops[0].arriveT;
+        const tLast = stops[stops.length - 1].departT;
+        const base = t + track.phaseOffset;
+        // Lagging (braked) cars stay in service longer, so widen the range toward older car ids
+        const minId = Math.floor((base - tLast) / STREETCAR_HEADWAY) - 1 - extraIds;
+        const maxId = Math.ceil((base - tFirst) / STREETCAR_HEADWAY) + 1;
+        for (let carId = minId; carId <= maxId; carId++) {
+          const key = trafficKey(rk, trackDir, carId);
+          const state = trafficStates.get(key);
+          const delay = state ? state.delay : 0;
+          const tCar = base - carId * STREETCAR_HEADWAY - delay;
+          if (tCar > tLast) {
+            if (state) trafficStates.delete(key);
+            continue;
+          }
+          if (tCar < tFirst) continue;
+          evalScheduleAt(track, tCar, _trSched);
+          if (!bodyAt(track, _trSched.q)) continue;
+          const dfx = _trBody.cx - trafficFocusX;
+          const dfz = _trBody.cz - trafficFocusZ;
+          if (dfx * dfx + dfz * dfz > TRAFFIC_SIM_RADIUS * TRAFFIC_SIM_RADIUS) continue;
+
+          const ci = _trafficCarCount++;
+          let car = _trafficCars[ci];
+          if (!car) {
+            car = {
+              route,
+              track,
+              trackDir,
+              carId,
+              key,
+              state,
+              q: 0,
+              vSched: 0,
+              vEff: 0,
+              atStopIdx: -1,
+              dtSinceArr: 0,
+              dwellDur: 0,
+              cx: 0,
+              cz: 0,
+              fx: 1,
+              fz: 0,
+              dFree: Infinity,
+              vLead: 0,
+              blocker: -1,
+            };
+            _trafficCars[ci] = car;
+          }
+          car.route = route;
+          car.track = track;
+          car.trackDir = trackDir;
+          car.carId = carId;
+          car.key = key;
+          car.state = state;
+          car.q = _trSched.q;
+          car.vSched = _trSched.speed;
+          car.vEff = _trSched.speed * (state ? state.rate : 1);
+          car.atStopIdx = _trSched.atStopIdx;
+          car.dtSinceArr = _trSched.dtSinceArr;
+          car.dwellDur = _trSched.dwellDur;
+          car.cx = _trBody.cx;
+          car.cz = _trBody.cz;
+          car.fx = _trBody.fx;
+          car.fz = _trBody.fz;
+        }
+      }
+    }
+
+    // Obstacle boxes: every body, plus the track space each moving car will sweep before it could stop
+    for (let ci = 0; ci < _trafficCarCount; ci++) {
+      const car = _trafficCars[ci];
+      pushBox(car.cx, car.cz, car.fx, car.fz, STREETCAR_CAR_HALF_LEN, ci, true);
+      // Claim at least the service stopping distance so crossing traffic can yield in time
+      const claimLen =
+        car.vEff > 0.4
+          ? (car.vEff * car.vEff) / (2 * TRAFFIC_SERVICE_DECEL) + car.vEff * 1.0 + 3.0
+          : 0;
+      for (let s = TRAFFIC_CLAIM_STEP; s <= claimLen; s += TRAFFIC_CLAIM_STEP) {
+        if (!bodyAt(car.track, car.q + s)) break;
+        pushBox(_trBody.cx, _trBody.cz, _trBody.fx, _trBody.fz, STREETCAR_CAR_HALF_LEN, ci, false);
+      }
+    }
+
+    for (let ci = 0; ci < _trafficCarCount; ci++) scanAhead(ci, -1);
+
+    // Antisymmetric right-of-way for circular conflicts (crossings/merges, including 3-4 way
+    // junction cycles): the car in the cycle closest to its conflict proceeds past the claimed
+    // space (but never into the body) of the car it waits on; the rest yield — so a ring of cars
+    // can never wait on each other forever.
+    _cycleStamp++;
+    for (let ci = 0; ci < _trafficCarCount; ci++) {
+      if (_trafficCars[ci].blocker < 0 || _cycleMark[ci] === _cycleStamp) continue;
+      _cycleMembers.length = 0;
+      let j = ci;
+      let closed = false;
+      for (let hop = 0; hop < 8; hop++) {
+        _cycleMembers.push(j);
+        j = _trafficCars[j].blocker;
+        if (j < 0) break;
+        if (j === ci) {
+          closed = true;
+          break;
+        }
+      }
+      if (!closed) continue;
+      // Sticky priority: whoever already holds right-of-way keeps it, otherwise closest car wins.
+      // (Without hysteresis the yielding car's shrinking gap would flip priority mid-approach.)
+      let goer = -1;
+      let goerRight = false;
+      for (const m of _cycleMembers) {
+        _cycleMark[m] = _cycleStamp;
+        const cm = _trafficCars[m];
+        const right = cm.state !== undefined && cm.state.rightUntil > t;
+        if (
+          goer < 0 ||
+          (right && !goerRight) ||
+          (right === goerRight &&
+            (cm.dFree < _trafficCars[goer].dFree ||
+              (cm.dFree === _trafficCars[goer].dFree && cm.key < _trafficCars[goer].key)))
+        ) {
+          goer = m;
+          goerRight = right;
+        }
+      }
+      const g = _trafficCars[goer];
+      if (!g.state) {
+        g.state = { delay: 0, rate: 1, stuck: 0, stepId: 0, rightUntil: 0 };
+        trafficStates.set(g.key, g.state);
+      }
+      g.state.rightUntil = t + 2.5;
+      _goerMark[goer] = _cycleStamp;
+      scanAhead(goer, g.blocker);
+    }
+
+    // "Don't block the box": never plan to stop with the body inside a crossing zone — wait at the
+    // zone entry instead, so cross traffic always has a way through.
+    for (let ci = 0; ci < _trafficCarCount; ci++) {
+      const car = _trafficCars[ci];
+      if (car.blocker < 0 || car.atStopIdx >= 0) continue;
+      if (isInJunction(car.track, car.q)) continue; // Already committed: clear the box
+      let qStop = car.q + Math.max(0, car.dFree - TRAFFIC_STOP_GAP);
+      if (!isInJunction(car.track, qStop)) continue;
+      while (qStop > car.q && isInJunction(car.track, qStop)) qStop -= JUNCTION_STEP;
+      car.dFree = Math.max(0, qStop - car.q) + TRAFFIC_STOP_GAP;
+      car.vLead = 0;
+    }
+
+    for (let ci = 0; ci < _trafficCarCount; ci++) {
+      const car = _trafficCars[ci];
+      let state = car.state;
+      const prevRate = state ? state.rate : 1;
+      const delay = state ? state.delay : 0;
+      const stuck = state ? state.stuck : 0;
+      // Deadlock fallback only for the priority car of a blocking cycle — never for an ordinary queue
+      const blocked =
+        car.blocker >= 0 && !(_goerMark[ci] === _cycleStamp && stuck >= TRAFFIC_STUCK_RELEASE);
+      let rate = prevRate;
+
+      if (car.atStopIdx >= 0) {
+        // Hold at the platform with doors fully open while the way ahead is occupied
+        const closeStart = Math.max(1.99, car.dwellDur - 1.5);
+        const doorsOpenPlateau = car.dtSinceArr >= 1.6 && car.dtSinceArr < closeStart - 0.05;
+        const hold = blocked && car.dFree < 10.0 && doorsOpenPlateau;
+        if (hold) rate = 0;
+        else if (doorsOpenPlateau && car.dtSinceArr < closeStart - 0.25 && delay > 0.05) {
+          // Running late: shorten the doors-open wait (nothing moves, so the time-skip is invisible)
+          rate = 1 + Math.min(2.0, delay);
+        } else rate = 1;
+      } else {
+        const vDes = blocked
+          ? Math.sqrt(
+              car.vLead * car.vLead +
+                2 * TRAFFIC_SERVICE_DECEL * Math.max(0, car.dFree - TRAFFIC_STOP_GAP)
+            )
+          : Infinity;
+        const rateMax =
+          !blocked && delay > 0 ? 1 + Math.min(TRAFFIC_MAX_RECOVERY, delay * 0.04) : 1;
+        let target: number;
+        if (car.vSched > 0.3) target = Math.min(rateMax, vDes / car.vSched);
+        else target = blocked && car.dFree < TRAFFIC_STOP_GAP + 1.0 ? 0 : rateMax;
+        target = Math.max(0, target);
+
+        const vNorm = Math.max(car.vSched, 1.5);
+        if (target > rate) {
+          rate = Math.min(target, rate + (TRAFFIC_ACCEL * h) / vNorm);
+        } else {
+          // Brake at service rate, escalating toward emergency if the gap is closing too fast
+          const vNow = rate * car.vSched;
+          const room = Math.max(0.1, car.dFree - TRAFFIC_STOP_GAP * 0.5);
+          const aReq = blocked ? (vNow * vNow) / (2 * room) : 0;
+          const aUse = THREE.MathUtils.clamp(aReq * 1.15, TRAFFIC_SERVICE_DECEL, TRAFFIC_MAX_DECEL);
+          rate = Math.max(target, rate - (aUse * h) / vNorm);
+        }
+        if (blocked && car.dFree <= 0.25 && rate * car.vSched < 1.0) rate = 0;
+      }
+
+      let newDelay = delay + (1 - rate) * h;
+      if (newDelay < 0) {
+        newDelay = 0;
+        rate = Math.min(rate, 1);
+      }
+      const newStuck = blocked && rate < 0.02 ? stuck + h : rate > 0.2 ? 0 : stuck;
+
+      if (
+        newDelay < 1e-4 &&
+        Math.abs(rate - 1) < 1e-6 &&
+        newStuck === 0 &&
+        !(state && state.rightUntil > t)
+      ) {
+        if (state) trafficStates.delete(car.key);
+        continue;
+      }
+      if (!state) {
+        state = { delay: 0, rate: 1, stuck: 0, stepId: 0, rightUntil: 0 };
+        trafficStates.set(car.key, state);
+      }
+      state.delay = newDelay;
+      state.rate = rate;
+      state.stuck = newStuck;
+      state.stepId = trafficStepId;
+      if (newDelay > newMaxDelay) newMaxDelay = newDelay;
+    }
+
+    // Keep id-range margins wide enough for lagging cars that are outside the simulated area
+    for (const st of trafficStates.values()) {
+      if (st.delay > newMaxDelay) newMaxDelay = st.delay;
+    }
+    maxTrafficDelay = newMaxDelay;
+  }
+
+  /** Set the area (player position) around which streetcar traffic is simulated. */
+  function setTrafficFocus(x: number, z: number): void {
+    trafficFocusX = x;
+    trafficFocusZ = z;
+  }
+
+  /** Advance streetcar collision avoidance to `elapsed` (idempotent for repeated calls per frame). */
+  function advanceTraffic(elapsed: number): void {
+    if (!Number.isFinite(trafficTime) || elapsed < trafficTime - 1.0) {
+      // Warm up with a coarse pre-roll so cars that the raw timetable would overlap at start-up
+      // have already sorted themselves out by the first rendered frame
+      trafficTime = elapsed - TRAFFIC_WARMUP;
+      while (trafficTime < elapsed - 1e-6) {
+        const h = Math.min(TRAFFIC_WARMUP_TICK, elapsed - trafficTime);
+        trafficTime += h;
+        trafficStep(trafficTime, h);
+      }
+      trafficTime = elapsed;
+      return;
+    }
+    if (elapsed - trafficTime > 3.0) {
+      // Long hitch (e.g. background tab): skip uncontrolled time rather than simulate it all
+      trafficTime = elapsed - 3.0;
+    }
+    while (elapsed - trafficTime >= TRAFFIC_TICK) {
+      trafficTime += TRAFFIC_TICK;
+      trafficStep(trafficTime, TRAFFIC_TICK);
+    }
+  }
+
+  function getMaxTrafficDelay(): number {
+    return maxTrafficDelay;
+  }
+
   function evalStreetcarById(
     route: StreetcarRouteData,
     trackDir: StreetcarTrackDir,
@@ -1369,78 +2085,48 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
   ): StreetcarEvalState | null {
     const track = route.tracks[trackDir];
     const stops = track.stops;
-    const legs = track.legTables;
     if (stops.length < 2) return null;
 
-    const tCar = elapsed + track.phaseOffset - carId * STREETCAR_HEADWAY;
+    // Collision-avoidance braking time-warps each car's schedule: `delay` is the accumulated lag
+    // behind the timetable, `rate` the current fraction of scheduled speed (shared with riders).
+    const traffic = trafficStates.get(trafficKey(route.routeIdx, trackDir, carId));
+    const live = traffic !== undefined && traffic.stepId === trafficStepId;
+    const rate = live ? traffic.rate : 1;
+    // Controller runs at a fixed tick; extrapolate the lag linearly so motion stays continuous
+    const sinceStep = live ? Math.min(TRAFFIC_TICK * 2, Math.max(0, elapsed - trafficTime)) : 0;
+    const delay = traffic ? Math.max(0, traffic.delay + (1 - rate) * sinceStep) : 0;
+    const tCar = elapsed + track.phaseOffset - carId * STREETCAR_HEADWAY - delay;
     const tFirst = stops[0].arriveT;
     const tLast = stops[stops.length - 1].departT;
     if (tCar < tFirst || tCar > tLast) return null;
 
-    let q = stops[0].q;
-    let speedMps = 0;
     let doorOpen = 0;
-    let atStopIdx = -1;
     let shudderAlong = 0;
     let shudderY = 0;
     let shudderPitchRad = 0;
     let shudderRollRad = 0;
     const phaseSeed = carId * 2.13 + route.routeIdx * 1.37 + trackDir * 3.17;
 
-    // Check stop dwell windows via binary search
-    let lo = 0;
-    let hi = stops.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (tCar >= stops[mid].arriveT) lo = mid;
-      else hi = mid - 1;
-    }
-
-    const st = stops[lo];
-    if (tCar <= st.departT) {
-      // Dwelling at stop `lo`
-      q = st.q;
-      speedMps = 0;
-      atStopIdx = lo;
-      const dtSinceArr = tCar - st.arriveT;
-      const dwellDur = Math.max(2.0, st.departT - st.arriveT);
-      doorOpen = evalStreetcarDoorWithBounce(dtSinceArr, dwellDur);
-      if (dtSinceArr <= 0.62) {
-        const sh = evalStreetcarBrakeShudder(dtSinceArr, phaseSeed);
+    const sched = evalScheduleAt(track, tCar, _schedScratch);
+    const q = sched.q;
+    const speedMps = sched.speed * rate;
+    const atStopIdx = sched.atStopIdx;
+    if (atStopIdx >= 0) {
+      // Dwelling at stop `atStopIdx`
+      doorOpen = evalStreetcarDoorWithBounce(sched.dtSinceArr, sched.dwellDur);
+      if (sched.dtSinceArr <= 0.62) {
+        const sh = evalStreetcarBrakeShudder(sched.dtSinceArr, phaseSeed);
         shudderAlong = sh.along;
         shudderY = sh.y;
         shudderPitchRad = sh.pitchRad;
         shudderRollRad = sh.rollRad;
       }
-    } else if (lo < legs.length) {
-      const leg = legs[lo];
-      const u = THREE.MathUtils.clamp((tCar - leg.departT) / leg.runDur, 0, 1);
-      const tau = u * u * (3 - 2 * u);
-      const dTauDu = 6 * u * (1 - u);
-
-      const taus = leg.taus;
-      let ti = 0;
-      let thi = taus.length - 1;
-      while (ti < thi - 1) {
-        const tmid = (ti + thi) >> 1;
-        if (tau >= taus[tmid]) ti = tmid;
-        else thi = tmid;
-      }
-      const spanTau = Math.max(1e-7, taus[ti + 1] - taus[ti]);
-      const frac = THREE.MathUtils.clamp((tau - taus[ti]) / spanTau, 0, 1);
-      q = THREE.MathUtils.lerp(leg.qs[ti], leg.qs[ti + 1], frac);
-      const localDqDTau = (leg.qs[ti + 1] - leg.qs[ti]) / spanTau;
-      speedMps = Math.max(0, (localDqDTau * dTauDu) / leg.runDur);
-      if (leg.runDur > 1.5) {
-        const dtToNextStop = tCar - (leg.departT + leg.runDur);
-        if (dtToNextStop >= -1.35) {
-          const sh = evalStreetcarBrakeShudder(dtToNextStop, phaseSeed);
-          shudderAlong = sh.along;
-          shudderY = sh.y;
-          shudderPitchRad = sh.pitchRad;
-          shudderRollRad = sh.rollRad;
-        }
-      }
+    } else if (sched.legRunDur > 1.5 && sched.dtToNextStop >= -1.35) {
+      const sh = evalStreetcarBrakeShudder(sched.dtToNextStop, phaseSeed);
+      shudderAlong = sh.along;
+      shudderY = sh.y;
+      shudderPitchRad = sh.pitchRad;
+      shudderRollRad = sh.rollRad;
     }
 
     if (q - STREETCAR_BOGIE_HALF_BASE < track.minQ || q + STREETCAR_BOGIE_HALF_BASE > track.maxQ) {
@@ -1834,6 +2520,9 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     evalTrackPoint,
     evalStreetcarById,
     getFirstCarIdAtTime,
+    setTrafficFocus,
+    advanceTraffic,
+    getMaxTrafficDelay,
     isPointNearTrack,
     isPointInStreetcarClearance,
     getBuildingWallAnchor,
