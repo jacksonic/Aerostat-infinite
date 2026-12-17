@@ -25,6 +25,14 @@ import {
   isTruckEWRoadOpen,
   isTruckNSRoadOpen,
 } from './truckYards';
+import {
+  CAR_COLOR_RIM_DARK,
+  CAR_VARIANT_COUNT,
+  bakeVintageCarGroup,
+  buildMergedCarWheelGeometry,
+  populateVintageCarBody,
+  populateVintageCarRearDoor,
+} from './vintageCar';
 
 export const CAR_MIN_HOTEL_DWELL_SEC = 30;
 export const CAR_HALF_LEN = 2.3;
@@ -189,6 +197,8 @@ interface CarPathSegment {
   z0: number;
   x1: number;
   z1: number;
+  y0?: number;
+  y1?: number;
   tx: number;
   tz: number;
   /** For s_curve: right-side unit normal and signed lateral shift from start to end */
@@ -385,7 +395,9 @@ function appendSCurveSegment(
   z1: number,
   fwdX: number,
   fwdZ: number,
-  speedLimit: number
+  speedLimit: number,
+  y0 = 0,
+  y1 = 0
 ): void {
   const dx = x1 - x0;
   const dz = z1 - z0;
@@ -406,6 +418,8 @@ function appendSCurveSegment(
     z0,
     x1,
     z1,
+    y0,
+    y1,
     tx: fwdX,
     tz: fwdZ,
     nx,
@@ -542,14 +556,15 @@ function sampleCarPath(
   if (seg.type === 's_curve') {
     const alongTotal = Math.max(0.5, seg.cx);
     const along = u * alongTotal;
-    const lat = seg.latShift * 0.5 * (1 - Math.cos(Math.PI * u));
+    const ease = 0.5 * (1 - Math.cos(Math.PI * u));
+    const lat = seg.latShift * ease;
     const dLatDAlong =
       (seg.latShift * 0.5 * Math.PI * Math.sin(Math.PI * u)) / alongTotal;
     const d2Lat =
       (seg.latShift * 0.5 * Math.PI * Math.PI * Math.cos(Math.PI * u)) /
       (alongTotal * alongTotal);
     out.x = seg.x0 + seg.tx * along + seg.nx * lat;
-    out.y = 0;
+    out.y = THREE.MathUtils.lerp(seg.y0 ?? 0, seg.y1 ?? 0, ease);
     out.z = seg.z0 + seg.tz * along + seg.nz * lat;
     const rawTx = seg.tx + seg.nx * dLatDAlong;
     const rawTz = seg.tz + seg.nz * dLatDAlong;
@@ -748,283 +763,32 @@ export function createDrivingCarSystem(
   };
 
   // =========================================================================
-  // 1. REFINED 1930s SEDAN & CHECKER TAXI GEOMETRY (HOLLOW CABIN + INTERIOR + ANIMATED REAR DOORS)
+  // 1. REFINED 1930s SEDAN & CHECKER TAXI GEOMETRY (SIMPLIFIED LAMBERT/BASIC SHADERS)
   // =========================================================================
   const BODY_PIVOT_Y = 0.42;
   // 5 visual variants: 0 = Taxi Yellow, 1 = Dark Sedan, 2 = Maroon Sedan, 3 = Navy Sedan, 4 = Forest Sedan
-  const VARIANT_COUNT = 5;
-  const variantPaint = (v: number): THREE.Material => {
-    if (v === 0) return mats.taxiYellow;
-    if (v === 1) return mats.carSedanDark;
-    if (v === 2) return mats.carSedanMaroon;
-    if (v === 3) return mats.carSedanNavy;
-    return mats.carSedanForest;
-  };
-  const variantSeatMat = (v: number): THREE.Material =>
-    v === 0 || v === 4 ? mats.carInteriorLeather : mats.velvetCrimson;
+  const VARIANT_COUNT = CAR_VARIANT_COUNT;
 
-  const carLampMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffefc2 }));
   const brakeOnMat = regMat(new THREE.MeshBasicMaterial({ color: 0xff2818 }));
   const brakeIdleMat = regMat(new THREE.MeshBasicMaterial({ color: 0xa61d14 }));
-
-  // Shared fender extrusion matching streetProps.ts
-  const fenderShape = new THREE.Shape();
-  fenderShape.moveTo(2.08, 0.34);
-  fenderShape.lineTo(1.88, 0.26);
-  fenderShape.absarc(1.42, 0.37, 0.45, -0.16, Math.PI + 0.14, false);
-  fenderShape.lineTo(0.86, 0.25);
-  fenderShape.lineTo(-0.84, 0.25);
-  fenderShape.absarc(-1.38, 0.37, 0.45, -0.14, Math.PI + 0.16, false);
-  fenderShape.lineTo(-1.86, 0.26);
-  fenderShape.lineTo(-2.08, 0.33);
-  fenderShape.lineTo(-2.06, 0.5);
-  fenderShape.bezierCurveTo(-1.84, 1.12, -0.92, 1.12, -0.74, 0.38);
-  fenderShape.lineTo(0.76, 0.38);
-  fenderShape.bezierCurveTo(0.94, 1.12, 1.86, 1.12, 2.08, 0.48);
-  fenderShape.closePath();
-  const fenderBaseGeo = new THREE.ExtrudeGeometry(fenderShape, {
-    depth: 0.2,
-    bevelEnabled: true,
-    bevelThickness: 0.02,
-    bevelSize: 0.02,
-    bevelSegments: 2,
-    curveSegments: 14,
-  });
-  fenderBaseGeo.translate(0, 0, -0.1);
-  fenderBaseGeo.rotateY(-Math.PI / 2);
 
   interface StaticBodyBucket {
     mat: THREE.Material;
     geo: THREE.BufferGeometry;
   }
 
-  const mergeTempGroup = (
-    tempGroup: THREE.Group,
-    tmpParts: THREE.BufferGeometry[]
-  ): StaticBodyBucket[] => {
-    tempGroup.updateMatrixWorld(true);
-    const matMap = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    const normMat = new THREE.Matrix3();
-    const tmpVec = new THREE.Vector3();
-    for (const ch of tempGroup.children) {
-      const m = ch as THREE.Mesh;
-      const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-      g.applyMatrix4(m.matrixWorld);
-      normMat.getNormalMatrix(m.matrixWorld);
-      const nAttr = g.getAttribute('normal');
-      if (nAttr) {
-        for (let k = 0; k < nAttr.count; k++) {
-          tmpVec.fromBufferAttribute(nAttr, k).applyMatrix3(normMat).normalize();
-          nAttr.setXYZ(k, tmpVec.x, tmpVec.y, tmpVec.z);
-        }
-      }
-      const list = matMap.get(m.material as THREE.Material);
-      if (list) list.push(g);
-      else matMap.set(m.material as THREE.Material, [g]);
-    }
-    for (let i = 0; i < tmpParts.length; i++) tmpParts[i].dispose();
-
-    const result: StaticBodyBucket[] = [];
-    for (const [mat, geos] of matMap.entries()) {
-      let totalVerts = 0;
-      for (const g of geos) totalVerts += g.getAttribute('position').count;
-      const positions = new Float32Array(totalVerts * 3);
-      const normals = new Float32Array(totalVerts * 3);
-      const uvs = new Float32Array(totalVerts * 2);
-      let off = 0;
-      for (const g of geos) {
-        const p = g.getAttribute('position');
-        const n = g.getAttribute('normal');
-        const u = g.getAttribute('uv');
-        const c = p.count;
-        positions.set(p.array as Float32Array, off * 3);
-        normals.set(n.array as Float32Array, off * 3);
-        if (u) uvs.set(u.array as Float32Array, off * 2);
-        off += c;
-        g.dispose();
-      }
-      const merged = regGeo(new THREE.BufferGeometry());
-      merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-      merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-      result.push({ mat, geo: merged });
-    }
-    return result;
-  };
-
   const buildMergedCarBody = (variantIdx: number): StaticBodyBucket[] => {
-    const bodyMat = variantPaint(variantIdx);
-    const seatMat = variantSeatMat(variantIdx);
-    const isTaxi = variantIdx === 0;
-
     const tempGroup = new THREE.Group();
     const tmpParts: THREE.BufferGeometry[] = [];
-    const addBox = (
-      w: number,
-      h: number,
-      d: number,
-      x: number,
-      y: number,
-      z: number,
-      mat: THREE.Material,
-      rx = 0,
-      ry = 0,
-      rz = 0
-    ) => {
-      const geo = new THREE.BoxGeometry(w, h, d);
-      tmpParts.push(geo);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y - BODY_PIVOT_Y, z);
-      if (rx || ry || rz) m.rotation.set(rx, ry, rz);
-      tempGroup.add(m);
-    };
-    const addCyl = (
-      rt: number,
-      rb: number,
-      h: number,
-      segs: number,
-      x: number,
-      y: number,
-      z: number,
-      mat: THREE.Material,
-      rx = 0,
-      ry = 0,
-      rz = 0
-    ) => {
-      const geo = new THREE.CylinderGeometry(rt, rb, h, segs);
-      tmpParts.push(geo);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y - BODY_PIVOT_Y, z);
-      if (rx || ry || rz) m.rotation.set(rx, ry, rz);
-      tempGroup.add(m);
-    };
-    const addTorus = (
-      r: number,
-      tube: number,
-      rSegs: number,
-      tSegs: number,
-      x: number,
-      y: number,
-      z: number,
-      mat: THREE.Material,
-      rx = 0,
-      ry = 0,
-      rz = 0
-    ) => {
-      const geo = new THREE.TorusGeometry(r, tube, rSegs, tSegs);
-      tmpParts.push(geo);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y - BODY_PIVOT_Y, z);
-      if (rx || ry || rz) m.rotation.set(rx, ry, rz);
-      tempGroup.add(m);
-    };
-
-    // Underbody pan + sculpted Art Deco engine hood + rear bustle trunk
-    addBox(1.44, 0.05, 2.02, 0, 0.385, -0.28, mats.rustedIron);
-    addBox(1.3, 0.66, 1.36, 0, 0.74, 1.4, bodyMat);
-    addBox(1.18, 0.14, 1.3, 0, 1.12, 1.39, bodyMat);
-    addBox(0.045, 0.075, 0.32, 0, 1.245, 1.92, mats.chromeTrim);
-    addBox(1.42, 0.66, 0.84, 0, 0.74, -1.7, bodyMat);
-    addBox(1.34, 0.16, 0.76, 0, 1.13, -1.66, bodyMat, -0.22, 0, 0);
-    for (const side of [-1, 1] as const) {
-      addBox(0.05, 0.04, 0.72, side * 0.655, 0.9, 1.42, mats.chromeTrim);
-      addBox(0.05, 0.04, 0.72, side * 0.655, 0.8, 1.42, mats.chromeTrim);
-    }
-
-    // Hollow cabin shell (front doors fixed, rear doors live on animated rearDoorL/R pivots!)
-    addBox(1.34, 0.72, 0.09, 0, 0.8, 0.66, bodyMat);
-    addBox(1.34, 0.72, 0.09, 0, 0.8, -1.22, bodyMat);
-    for (const side of [-1, 1] as const) {
-      addBox(0.06, 0.72, 0.82, side * 0.7, 0.8, 0.19, bodyMat);
-      addBox(0.022, 0.6, 0.74, side * 0.648, 0.8, 0.19, seatMat);
-      addBox(0.036, 0.04, 0.84, side * 0.732, 1.09, 0.19, mats.chromeTrim);
-      addBox(0.035, 0.032, 0.15, side * 0.762, 1.01, -0.09, mats.chromeTrim);
-      addBox(0.055, 0.035, 1.48, side * 0.968, 0.34, 0.0, mats.chromeTrim);
-    }
-
-    // Upper greenhouse: A/B/C pillars, roof rails, crowned roof, headliner, dome lamp & fixed glass
-    for (const side of [-1, 1] as const) {
-      addBox(0.036, 0.56, 0.065, side * 0.7, 1.43, 0.55, bodyMat, -0.3, 0, 0);
-      addBox(0.036, 0.5, 0.085, side * 0.7, 1.43, -0.24, bodyMat);
-      addBox(0.036, 0.55, 0.13, side * 0.7, 1.43, -1.14, bodyMat, 0.24, 0, 0);
-      addBox(0.08, 0.08, 1.56, side * 0.695, 1.695, -0.3, bodyMat);
-      addBox(0.018, 0.46, 0.66, side * 0.7, 1.42, 0.16, mats.vehicleWindowGlass);
-    }
-    addBox(1.52, 0.06, 1.62, 0, 1.745, -0.3, bodyMat);
-    addBox(1.26, 0.06, 1.34, 0, 1.795, -0.3, bodyMat);
-    addBox(1.24, 0.022, 1.44, 0, 1.675, -0.3, mats.carInteriorCarpet);
-    addCyl(0.06, 0.06, 0.024, 10, 0, 1.652, -0.3, mats.carDashGlow);
-    addBox(1.28, 0.48, 0.018, 0, 1.43, 0.55, mats.vehicleWindowGlass, -0.3, 0, 0);
-    addBox(0.034, 0.5, 0.036, 0, 1.43, 0.55, mats.chromeTrim, -0.3, 0, 0);
-    addBox(1.24, 0.45, 0.018, 0, 1.43, -1.14, mats.vehicleWindowGlass, 0.24, 0, 0);
-
-    // Detailed 1930s Cabin Interior: carpet, tunnel, walnut dashboard, glowing gauges, steering wheel, seats
-    addBox(1.3, 0.028, 1.84, 0, 0.435, -0.28, mats.carInteriorCarpet);
-    addBox(0.22, 0.11, 1.7, 0, 0.49, -0.28, mats.carInteriorCarpet);
-    addBox(1.24, 0.24, 0.22, 0, 1.07, 0.49, mats.mahoganyWood);
-    addBox(1.2, 0.032, 0.04, 0, 1.08, 0.376, mats.chromeTrim);
-    addCyl(0.046, 0.046, 0.032, 10, 0.36, 1.09, 0.358, mats.carDashGlow, Math.PI * 0.5, 0, 0);
-    addCyl(0.046, 0.046, 0.032, 10, 0.21, 1.09, 0.358, mats.carDashGlow, Math.PI * 0.5, 0, 0);
-    addCyl(0.046, 0.046, 0.032, 10, -0.02, 1.09, 0.358, mats.carDashGlow, Math.PI * 0.5, 0, 0);
-    addCyl(0.024, 0.026, 0.48, 8, 0.36, 0.97, 0.4, mats.chromeTrim, -0.74, 0, 0);
-    addTorus(0.18, 0.02, 6, 14, 0.36, 1.16, 0.19, mats.mahoganyWood, Math.PI * 0.5 - 0.74, 0, 0);
-    addBox(0.32, 0.022, 0.022, 0.36, 1.16, 0.19, mats.chromeTrim, -0.74, 0, 0);
-
-    // Front & rear plush bench seats + passenger grab rail + rear armrests + parcel shelf
-    addBox(1.14, 0.16, 0.36, 0, 0.54, -0.04, mats.mahoganyWood);
-    addBox(1.24, 0.19, 0.45, 0, 0.69, -0.03, seatMat);
-    addBox(1.2, 0.46, 0.12, 0, 0.97, -0.22, seatMat, -0.14, 0, 0);
-    addCyl(0.015, 0.015, 0.92, 8, 0, 1.09, -0.31, mats.chromeTrim, 0, 0, Math.PI * 0.5);
-
-    addBox(1.14, 0.16, 0.36, 0, 0.54, -0.84, mats.mahoganyWood);
-    addBox(1.24, 0.21, 0.48, 0, 0.7, -0.84, seatMat);
-    addBox(1.2, 0.52, 0.13, 0, 1.02, -1.07, seatMat, -0.15, 0, 0);
-    for (const side of [-1, 1] as const) {
-      addBox(0.1, 0.09, 0.38, side * 0.57, 0.87, -0.82, seatMat);
-    }
-    addBox(1.24, 0.04, 0.18, 0, 1.17, -1.11, mats.carInteriorCarpet);
-
-    // Sweeping wheel-arch fenders
-    for (const side of [-1, 1] as const) {
-      const fGeo = fenderBaseGeo.clone();
-      tmpParts.push(fGeo);
-      const fm = new THREE.Mesh(fGeo, bodyMat);
-      fm.position.set(side * 0.86, -BODY_PIVOT_Y, 0);
-      tempGroup.add(fm);
-    }
-
-    // Fluted chrome radiator grille + bumpers + overriders
-    addBox(0.72, 0.7, 0.12, 0, 0.77, 2.13, mats.chromeTrim);
-    for (const gx of [-0.26, -0.13, 0, 0.13, 0.26]) {
-      addBox(0.04, 0.72, 0.05, gx, 0.78, 2.195, mats.chromeTrim);
-    }
-    for (const bz of [2.3, -2.29]) {
-      addBox(1.98, 0.13, 0.1, 0, 0.36, bz, mats.chromeTrim);
-      for (const ox of [-0.46, 0.46]) {
-        addBox(0.07, 0.24, 0.14, ox, 0.38, bz, mats.chromeTrim);
-      }
-    }
-
-    // Bullet chrome headlamps + glowing lenses
-    for (const side of [-1, 1] as const) {
-      addCyl(0.12, 0.06, 0.24, 12, side * 0.66, 0.87, 1.98, mats.chromeTrim, Math.PI * 0.5, 0, 0);
-      const lensGeo = new THREE.SphereGeometry(0.11, 10, 8);
-      tmpParts.push(lensGeo);
-      const lm = new THREE.Mesh(lensGeo, carLampMat);
-      lm.position.set(side * 0.66, 0.87 - BODY_PIVOT_Y, 2.08);
-      tempGroup.add(lm);
-    }
-
-    // Rear Continental spare wheel
-    addTorus(0.25, 0.085, 8, 16, 0, 0.81, -2.17, mats.carTire, -0.18, 0, 0);
-    addCyl(0.23, 0.23, 0.14, 12, 0, 0.81, -2.18, bodyMat, Math.PI * 0.5 - 0.18, 0, 0);
-
-    // Illuminated TAXI roof crest
-    if (isTaxi) {
-      addBox(0.56, 0.18, 0.24, 0, 1.88, 0.2, mats.taxiSignLit);
-    }
-
-    return mergeTempGroup(tempGroup, tmpParts);
+    populateVintageCarBody(tempGroup, tmpParts, mats, {
+      variantIdx,
+      bodyPivotY: BODY_PIVOT_Y,
+      includeStaticRearDoors: false,
+      includeStaticWheels: false,
+      includeStaticTailLamps: false,
+      lightsOn: true,
+    });
+    return bakeVintageCarGroup(tempGroup, tmpParts, regGeo);
   };
 
   // Build hinged rear passenger door geometry relative to hinge at (side * 0.70, 0, -0.26)
@@ -1032,33 +796,10 @@ export function createDrivingCarSystem(
     variantIdx: number,
     side: -1 | 1
   ): StaticBodyBucket[] => {
-    const bodyMat = variantPaint(variantIdx);
-    const seatMat = variantSeatMat(variantIdx);
     const tempGroup = new THREE.Group();
     const tmpParts: THREE.BufferGeometry[] = [];
-    const addBox = (
-      w: number,
-      h: number,
-      d: number,
-      lx: number,
-      yWorld: number,
-      lz: number,
-      mat: THREE.Material
-    ) => {
-      const geo = new THREE.BoxGeometry(w, h, d);
-      tmpParts.push(geo);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(lx, yWorld - BODY_PIVOT_Y, lz);
-      tempGroup.add(m);
-    };
-    // Door spans z ∈ [-0.90..0.0] in hinge-local coords (world z ∈ [-1.16..-0.26])
-    addBox(0.06, 0.72, 0.86, 0, 0.8, -0.45, bodyMat);
-    addBox(0.022, 0.6, 0.78, -side * 0.052, 0.8, -0.45, seatMat);
-    addBox(0.036, 0.04, 0.84, side * 0.032, 1.09, -0.45, mats.chromeTrim);
-    addBox(0.035, 0.032, 0.15, side * 0.062, 1.01, -0.18, mats.chromeTrim);
-    // Transparent rear door glass window
-    addBox(0.018, 0.46, 0.72, 0, 1.42, -0.44, mats.vehicleWindowGlass);
-    return mergeTempGroup(tempGroup, tmpParts);
+    populateVintageCarRearDoor(tempGroup, tmpParts, mats, variantIdx, side, BODY_PIVOT_Y);
+    return bakeVintageCarGroup(tempGroup, tmpParts, regGeo);
   };
 
   const variantBodyBuckets: StaticBodyBucket[][] = [];
@@ -1069,17 +810,10 @@ export function createDrivingCarSystem(
     variantDoorLBuckets.push(buildMergedRearDoor(v, 1));
     variantDoorRBuckets.push(buildMergedRearDoor(v, -1));
   }
-  fenderBaseGeo.dispose();
 
-  // Shared articulated whitewall wheel, brake-lamp & headlight beam geometries
-  const tireGeo = regGeo(new THREE.TorusGeometry(0.275, 0.095, 10, 18));
-  tireGeo.rotateY(Math.PI * 0.5);
-  const whitewallGeo = regGeo(new THREE.TorusGeometry(0.235, 0.026, 6, 16));
-  whitewallGeo.rotateY(Math.PI * 0.5);
-  const rimGeo = regGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.15, 12));
-  rimGeo.rotateZ(Math.PI * 0.5);
-  const hubGeo = regGeo(new THREE.SphereGeometry(0.13, 10, 8));
-  hubGeo.scale(0.45, 1, 1);
+  // Shared merged whitewall wheels (1 Lambert draw call per wheel), brake lamps & headlight beams
+  const carWheelLGeo = buildMergedCarWheelGeometry(-1, CAR_COLOR_RIM_DARK, regGeo, mats);
+  const carWheelRGeo = buildMergedCarWheelGeometry(1, CAR_COLOR_RIM_DARK, regGeo, mats);
   const brakeLampGeo = regGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.09, 8));
   brakeLampGeo.rotateX(Math.PI * 0.5);
   const beamGeo = regGeo(new THREE.CylinderGeometry(0.09, 1.7, 10.5, 16, 4, true));
@@ -1088,13 +822,7 @@ export function createDrivingCarSystem(
 
   const buildWheelGroup = (side: -1 | 1): THREE.Group => {
     const wg = new THREE.Group();
-    const tire = new THREE.Mesh(tireGeo, mats.carTire);
-    const ww = new THREE.Mesh(whitewallGeo, mats.silkIvory);
-    ww.position.x = side * 0.055;
-    const rim = new THREE.Mesh(rimGeo, mats.carSedanDark);
-    const cap = new THREE.Mesh(hubGeo, mats.chromeTrim);
-    cap.position.x = side * 0.085;
-    wg.add(tire, ww, rim, cap);
+    wg.add(new THREE.Mesh(side < 0 ? carWheelLGeo : carWheelRGeo, mats.vanBodyLambert));
     return wg;
   };
 
@@ -1431,7 +1159,7 @@ export function createDrivingCarSystem(
       const R_RIGHT = 5.2;
       const R_LEFT = 7.4;
 
-      // 1) LEAVING_HOTEL: smooth S-curve from hotel curb into hotel-side driving lane
+      // 1) LEAVING_HOTEL: smooth S-curve from hotel curb or brownstone sidewalk into driving lane
       const leaveSegments: CarPathSegment[] = [];
       appendSCurveSegment(
         leaveSegments,
@@ -1441,7 +1169,9 @@ export function createDrivingCarSystem(
         originBay.departZ,
         originBay.parkFwdX,
         originBay.parkFwdZ,
-        4.6
+        4.6,
+        originBay.parkY,
+        0
       );
 
       let curX = originBay.departX;
@@ -1589,7 +1319,7 @@ export function createDrivingCarSystem(
         destBay.travelDirIdx
       );
 
-      // 3) ENTERING_HOTEL: smooth S-curve from hotel-side driving lane to hotel curb
+      // 3) ENTERING_HOTEL: smooth S-curve from driving lane onto hotel curb or brownstone sidewalk
       const enterSegments: CarPathSegment[] = [];
       appendSCurveSegment(
         enterSegments,
@@ -1599,7 +1329,9 @@ export function createDrivingCarSystem(
         destBay.parkZ,
         destBay.parkFwdX,
         destBay.parkFwdZ,
-        4.2
+        4.2,
+        0,
+        destBay.parkY
       );
 
       if (leaveSegments.length === 0 || roadSegments.length === 0 || enterSegments.length === 0) {

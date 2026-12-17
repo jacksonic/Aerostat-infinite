@@ -78,6 +78,7 @@ export interface MaterialLibrary {
   vanBodyLambert: THREE.MeshLambertMaterial;
   vanGlassLambert: THREE.MeshLambertMaterial;
   vanLampBasic: THREE.MeshBasicMaterial;
+  taxiSignLambert: THREE.MeshLambertMaterial;
   shipSteelWhite: THREE.MeshStandardMaterial;
   shipHullRed: THREE.MeshStandardMaterial;
   shipHullPaints: THREE.MeshStandardMaterial[];
@@ -3098,6 +3099,15 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  const taxiSignLambert = regMat(
+    new THREE.MeshLambertMaterial({
+      map: taxiCrestTex.map,
+      emissiveMap: taxiCrestTex.map,
+      emissive: 0xffb84d,
+      emissiveIntensity: 1.45,
+    })
+  );
+
   const zeppelinHull = regMat(
     new THREE.MeshStandardMaterial({
       map: zeppTex.map,
@@ -5814,6 +5824,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     vanBodyLambert,
     vanGlassLambert,
     vanLampBasic,
+    taxiSignLambert,
   ]);
   for (let i = 0; i < materials.length; i++) {
     const m = materials[i];
@@ -5898,6 +5909,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     vanBodyLambert,
     vanGlassLambert,
     vanLampBasic,
+    taxiSignLambert,
     shipSteelWhite,
     shipHullRed,
     shipHullPaints,

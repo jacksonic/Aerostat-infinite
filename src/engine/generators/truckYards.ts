@@ -10,7 +10,7 @@ import {
   localToWorldXZ,
 } from './shared';
 import { isGreenYardBlock } from './greenYardPath';
-import { getStraightMonorailBentUs } from './monorailPath';
+import { getStraightMonorailBentUs, isNearMonorailColumnFoot } from './monorailPath';
 import { isEWStreetOpen, isNSStreetOpen } from './streetcarNetwork';
 import { formatStreetAddress, generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
 
@@ -497,8 +497,9 @@ export function getHotelCarBay(
 }
 
 /**
- * Deterministic curbside parking bays along open streets bordering brownstone residential blocks.
+ * Deterministic sidewalk parking bays along open streets bordering brownstone residential blocks.
  * Each brownstone block has front stoops facing +Z (side 0) and -Z (side 1) in block-local space.
+ * Cars climb the curb onto the sidewalk (|z| = 27.0, y = 0.14) to keep adjacent streetcar tracks clear.
  */
 export function getBrownstoneCarBays(
   seed: number,
@@ -526,9 +527,13 @@ export function getBrownstoneCarBays(
     );
     if (!streetOpen) continue;
 
-    const [parkX, parkZ] = localToWorldXZ(6.0, 30.4, cx, cz, effRot);
-    const [approachX, approachZ] = localToWorldXZ(19.5, laneLocalZ, cx, cz, effRot);
-    const [departX, departZ] = localToWorldXZ(-4.2, laneLocalZ, cx, cz, effRot);
+    // Park fully on the brownstone sidewalk (|z| = 27.0, y = 0.14), well inside the 29.0m curb
+    // and clear of front stoops (|z| <= 21.64), strollers (|z| <= 22.7), and south subway cutout (|z| <= 24.6).
+    const [parkX, parkZ] = localToWorldXZ(6.0, 27.0, cx, cz, effRot);
+    const [approachX, approachZ] = localToWorldXZ(21.5, laneLocalZ, cx, cz, effRot);
+    const [departX, departZ] = localToWorldXZ(-7.5, laneLocalZ, cx, cz, effRot);
+    const [entryCurbX, entryCurbZ] = localToWorldXZ(13.5, 29.0, cx, cz, effRot);
+    const [exitCurbX, exitCurbZ] = localToWorldXZ(-0.5, 29.0, cx, cz, effRot);
 
     if (
       isInsideOppositeUnionPlatform(parkX, parkZ, 2.8) ||
@@ -540,10 +545,20 @@ export function getBrownstoneCarBays(
 
     const fwd = localDirToWorld(-1, 0, 0, effRot);
     if (
+      isNearMonorailColumnFoot(seed, parkX, parkZ, 1.35) ||
+      isNearMonorailColumnFoot(seed, parkX + fwd.x * 2.2, parkZ + fwd.z * 2.2, 1.35) ||
+      isNearMonorailColumnFoot(seed, parkX - fwd.x * 2.2, parkZ - fwd.z * 2.2, 1.35) ||
+      isNearMonorailColumnFoot(seed, entryCurbX, entryCurbZ, 1.35) ||
+      isNearMonorailColumnFoot(seed, exitCurbX, exitCurbZ, 1.35)
+    ) {
+      continue;
+    }
+
+    if (
       isNearStreetcarTrack &&
-      (isNearStreetcarTrack(parkX, parkZ, 1.35) ||
-        isNearStreetcarTrack(parkX + fwd.x * 2.2, parkZ + fwd.z * 2.2, 1.35) ||
-        isNearStreetcarTrack(parkX - fwd.x * 2.2, parkZ - fwd.z * 2.2, 1.35))
+      (isNearStreetcarTrack(parkX, parkZ, 1.1) ||
+        isNearStreetcarTrack(parkX + fwd.x * 2.2, parkZ + fwd.z * 2.2, 1.1) ||
+        isNearStreetcarTrack(parkX - fwd.x * 2.2, parkZ - fwd.z * 2.2, 1.1))
     ) {
       continue;
     }
@@ -556,7 +571,7 @@ export function getBrownstoneCarBays(
       bz,
       rotSteps: effRot,
       parkX,
-      parkY: 0.0,
+      parkY: 0.14,
       parkZ,
       parkFwdX: fwd.x,
       parkFwdZ: fwd.z,

@@ -23,6 +23,7 @@ import {
   StreetcarTrackData,
   StreetcarTrackSegment,
 } from './streetcarNetwork';
+import { CarParkingBay, getBrownstoneCarBays } from './truckYards';
 
 export interface StreetcarTrackGenerator {
   attachStreetcarInfrastructure: (rec: CityBlockRecord) => void;
@@ -38,6 +39,7 @@ export function createStreetcarTrackGenerator(
   network: StreetcarNetwork
 ): StreetcarTrackGenerator {
   const {
+    seed,
     isSoftwareGl,
     mats,
     pushStaticBoxCaster,
@@ -202,6 +204,31 @@ export function createStreetcarTrackGenerator(
       (Math.abs(wx) >= 26.2 && Math.abs(wx) <= 30.6 && Math.abs(wz) <= 16.8) ||
       isInsideOppositeUnionPlatform(wx, wz, 0.35);
 
+    const brownstoneBayCache = new Map<string, CarParkingBay[]>();
+    const isNearBrownstoneCarBay = (wx: number, wz: number): boolean => {
+      const pbx = Math.round(wx / GRID_STEP);
+      const pbz = Math.round(wz / GRID_STEP);
+      const bKey = `${pbx},${pbz}`;
+      let bays = brownstoneBayCache.get(bKey);
+      if (!bays) {
+        bays = getBrownstoneCarBays(seed, pbx, pbz, (tx, tz, pad) =>
+          network.isPointNearTrack(tx, tz, pad)
+        );
+        brownstoneBayCache.set(bKey, bays);
+      }
+      for (let bi = 0; bi < bays.length; bi++) {
+        const bay = bays[bi];
+        const dx = wx - bay.parkX;
+        const dz = wz - bay.parkZ;
+        const along = dx * bay.parkFwdX + dz * bay.parkFwdZ;
+        const lat = -dx * bay.parkFwdZ + dz * bay.parkFwdX;
+        if (along > -13.5 && along < 11.5 && Math.abs(lat) < 2.6) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     const addTractionPole = (wx: number, groundY: number, wz: number): [number, number, number] | null => {
       for (const p of placedPolePositions) {
         if (Math.hypot(p.x - wx, p.z - wz) < 3.5) return null;
@@ -213,6 +240,9 @@ export function createStreetcarTrackGenerator(
         return null;
       }
       if (hasColliderNear(rec.colliders, wx, wz, 0.45, 0.8)) {
+        return null;
+      }
+      if (isNearBrownstoneCarBay(wx, wz)) {
         return null;
       }
       placedPolePositions.push({ x: wx, z: wz });

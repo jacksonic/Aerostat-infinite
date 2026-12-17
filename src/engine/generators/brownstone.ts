@@ -30,6 +30,7 @@ import {
   pushLightAnchor,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
+import { isNearMonorailColumnFoot } from './monorailPath';
 import { isTruckEWRoadOpen, isTruckNSRoadOpen } from './truckYards';
 import {
   MAIN_STAIR_BOT_Z,
@@ -1369,7 +1370,7 @@ export function createBrownstoneGenerator(
 
         const xJitter = (((ch >>> 10) & 0xff) / 255) * 4.0;
         const carX = outZ > 0 ? -15.4 + xJitter : 11.4 + xJitter;
-        const carZ = outZ * 30.4;
+        const carZ = outZ * 27.0;
         const rotJitter = ((((ch >>> 18) & 0xff) / 255) - 0.5) * 0.14;
         const carRotY = (outZ > 0 ? -Math.PI / 2 : Math.PI / 2) + rotJitter;
 
@@ -1384,8 +1385,9 @@ export function createBrownstoneGenerator(
         const carClear = carPts.every(([lx, lz]) => {
           const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
           return (
-            !isPointInStreetcarClearance(wx, wz, 0.75) &&
-            !isInsideOppositeUnionPlatform(wx, wz, 0.45)
+            !isPointInStreetcarClearance(wx, wz, 0.55) &&
+            !isInsideOppositeUnionPlatform(wx, wz, 0.45) &&
+            !isNearMonorailColumnFoot(seed, wx, wz, 1.35)
           );
         });
         if (!carClear) continue;
@@ -1393,13 +1395,13 @@ export function createBrownstoneGenerator(
         const isTaxi = ((ch >>> 7) % 100) < 20;
         const colorSeed = (ch >>> 20) & 0xff;
         const car = buildVintageCar(mats, isTaxi, colorSeed, false);
-        car.position.set(carX, 0, carZ);
+        car.position.set(carX, 0.14, carZ);
         car.rotation.y = carRotY;
         localRotGroup.add(car);
         colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, carX, carZ, 2.25, 1.02, 1.8)
+          localBoxToWorldAABB(cx, cz, rotSteps, carX, carZ, 2.25, 1.02, 1.94, 0.14)
         );
-        pushVintageCarCasters(staticCasters, cx, cz, rotSteps, carX, carZ, carRotY);
+        pushVintageCarCasters(staticCasters, cx, cz, rotSteps, carX, carZ, carRotY, 0.14);
 
         const [carWx, carWz] = localToWorldXZ(carX, carZ, cx, cz, rotSteps);
         const carFwd = localDirToWorld(sinR, 0, cosR, rotSteps);
