@@ -6,6 +6,7 @@ import {
   LightAnchor,
   StaticOccluderRecord,
   SubwayStationZone,
+  TrafficVehicleObstacle,
   WorldArtifact,
 } from '../../types/world';
 import { formatStreetAddress, hashCoords } from '../../utils/prng';
@@ -16,6 +17,7 @@ import {
 } from '../shadowVolumes';
 import {
   CityBuilderContext,
+  WATERFRONT_BZ,
   WindowBatch,
   applyBoxWorldUVs,
   bakeGroupToParts,
@@ -23,10 +25,12 @@ import {
   isInsideOppositeUnionPlatform,
   isYellowMonorailBlock,
   localBoxToWorldAABB,
+  localDirToWorld,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
+import { isTruckEWRoadOpen, isTruckNSRoadOpen } from './truckYards';
 import {
   MAIN_STAIR_BOT_Z,
   MAIN_STAIR_MAX_X,
@@ -70,6 +74,8 @@ export function createBrownstoneGenerator(
   } = ctx;
   const {
     buildStreetlamp,
+    buildVintageCar,
+    pushVintageCarCasters,
     buildArtifactProp,
     placeStreetCrowdAndLetters,
   } = streetProps;
@@ -1341,6 +1347,77 @@ export function createBrownstoneGenerator(
       staticCasters
     );
 
+    const parkedCars: TrafficVehicleObstacle[] = [];
+    if (bz < WATERFRONT_BZ) {
+      for (let rowIdx = 0; rowIdx < rowSpecs.length; rowIdx++) {
+        const outZ = rowSpecs[rowIdx].outZ;
+        const effRot = outZ > 0 ? rotSteps : (rotSteps + 2) % 4;
+        let streetOpen = false;
+        if (effRot === 0) {
+          streetOpen = isTruckEWRoadOpen(seed, bx, bz + 1);
+        } else if (effRot === 1) {
+          streetOpen = isTruckNSRoadOpen(seed, bx + 1, bz);
+        } else if (effRot === 2) {
+          streetOpen = isTruckEWRoadOpen(seed, bx, bz);
+        } else {
+          streetOpen = isTruckNSRoadOpen(seed, bx, bz);
+        }
+        if (!streetOpen) continue;
+
+        const ch = hashCoords(seed, bx, bz, 1733 + rowIdx * 53);
+        if ((ch % 100) >= 65) continue;
+
+        const xJitter = (((ch >>> 10) & 0xff) / 255) * 4.0;
+        const carX = outZ > 0 ? -15.4 + xJitter : 11.4 + xJitter;
+        const carZ = outZ * 30.4;
+        const rotJitter = ((((ch >>> 18) & 0xff) / 255) - 0.5) * 0.14;
+        const carRotY = (outZ > 0 ? -Math.PI / 2 : Math.PI / 2) + rotJitter;
+
+        const sinR = Math.sin(carRotY);
+        const cosR = Math.cos(carRotY);
+        const carPts: Array<[number, number]> = [[carX, carZ]];
+        for (const along of [-2.3, 2.3]) {
+          for (const lat of [-1.05, 1.05]) {
+            carPts.push([carX + sinR * along + cosR * lat, carZ + cosR * along - sinR * lat]);
+          }
+        }
+        const carClear = carPts.every(([lx, lz]) => {
+          const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
+          return (
+            !isPointInStreetcarClearance(wx, wz, 0.75) &&
+            !isInsideOppositeUnionPlatform(wx, wz, 0.45)
+          );
+        });
+        if (!carClear) continue;
+
+        const isTaxi = ((ch >>> 7) % 100) < 20;
+        const colorSeed = (ch >>> 20) & 0xff;
+        const car = buildVintageCar(mats, isTaxi, colorSeed, false);
+        car.position.set(carX, 0, carZ);
+        car.rotation.y = carRotY;
+        localRotGroup.add(car);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, carX, carZ, 2.25, 1.02, 1.8)
+        );
+        pushVintageCarCasters(staticCasters, cx, cz, rotSteps, carX, carZ, carRotY);
+
+        const [carWx, carWz] = localToWorldXZ(carX, carZ, cx, cz, rotSteps);
+        const carFwd = localDirToWorld(sinR, 0, cosR, rotSteps);
+        parkedCars.push({
+          id: `${key}_bs_car_${rowIdx}`,
+          kind: 'car',
+          x: carWx,
+          z: carWz,
+          fwdX: carFwd.x,
+          fwdZ: carFwd.z,
+          halfLen: 2.25,
+          halfWidth: 1.0,
+          speedMps: 0,
+          priority: 0,
+        });
+      }
+    }
+
     if (hasSubway) {
       pushSubwaySurfaceCasters(staticCasters, cx, cz, rotSteps);
     } else if (hasSouthSubwayEntry) {
@@ -1376,6 +1453,7 @@ export function createBrownstoneGenerator(
       shadowVolumeBounds: staticShadow.bounds,
       surfaceOccluders,
       undergroundOccluders,
+      parkedCars: parkedCars.length > 0 ? parkedCars : undefined,
       lightAnchors,
     };
   }

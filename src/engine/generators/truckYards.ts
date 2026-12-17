@@ -12,7 +12,7 @@ import {
 import { isGreenYardBlock } from './greenYardPath';
 import { getStraightMonorailBentUs } from './monorailPath';
 import { isEWStreetOpen, isNSStreetOpen } from './streetcarNetwork';
-import { generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
+import { formatStreetAddress, generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
 
 export type TruckYardKind = 'store_yard' | 'dock_yard';
 export type HarborBackYardKind = 'shabby_fence' | 'truck' | 'crates' | 'empty_dirt';
@@ -344,27 +344,77 @@ export function getYardBaysInRange(
 
 export interface HotelCarBay {
   id: string;
+  bayKind: 'hotel' | 'brownstone';
   hotelName: string;
   bx: number;
   bz: number;
   rotSteps: number;
-  /** World coordinates where the car parks curbside outside the hotel entrance */
+  /** World coordinates where the car parks curbside outside the hotel or brownstone curb */
   parkX: number;
   parkY: number;
   parkZ: number;
-  /** World forward unit vector of the parked car (aligned with right-hand hotel-side lane!) */
+  /** World forward unit vector of the parked car (aligned with right-hand curbside lane!) */
   parkFwdX: number;
   parkFwdZ: number;
   /** Direction index (0:+X, 1:-X, 2:+Z, 3:-Z) along the fronting street */
   travelDirIdx: number;
   streetAxis: 'NS' | 'EW';
   streetIndex: number;
-  /** Entry point in the hotel-side lane before pulling over to the curb */
+  /** Entry point in the curbside lane before pulling over to the curb */
   approachX: number;
   approachZ: number;
-  /** Re-entry point in the hotel-side lane after merging out from the curb */
+  /** Re-entry point in the curbside lane after merging out from the curb */
   departX: number;
   departZ: number;
+}
+
+export type CarParkingBay = HotelCarBay;
+
+function resolveCurbsideStreet(
+  seed: number,
+  bx: number,
+  bz: number,
+  rotSteps: number
+): {
+  streetAxis: 'NS' | 'EW';
+  streetIndex: number;
+  travelDirIdx: number;
+  streetOpen: boolean;
+} {
+  if (rotSteps === 0) {
+    const streetIndex = bz + 1;
+    return {
+      streetAxis: 'EW',
+      streetIndex,
+      travelDirIdx: 1, // -X
+      streetOpen: isTruckEWRoadOpen(seed, bx, streetIndex),
+    };
+  }
+  if (rotSteps === 1) {
+    const streetIndex = bx + 1;
+    return {
+      streetAxis: 'NS',
+      streetIndex,
+      travelDirIdx: 2, // +Z
+      streetOpen: isTruckNSRoadOpen(seed, streetIndex, bz),
+    };
+  }
+  if (rotSteps === 2) {
+    const streetIndex = bz;
+    return {
+      streetAxis: 'EW',
+      streetIndex,
+      travelDirIdx: 0, // +X
+      streetOpen: isTruckEWRoadOpen(seed, bx, streetIndex),
+    };
+  }
+  const streetIndex = bx;
+  return {
+    streetAxis: 'NS',
+    streetIndex,
+    travelDirIdx: 3, // -Z
+    streetOpen: isTruckNSRoadOpen(seed, streetIndex, bz),
+  };
 }
 
 /**
@@ -396,31 +446,12 @@ export function getHotelCarBay(
   const hotelName = generateHotelName(rng);
   const rotSteps = getHotelRotSteps(seed, bx, bz);
 
-  let streetAxis: 'NS' | 'EW';
-  let streetIndex: number;
-  let travelDirIdx: number;
-  let streetOpen = false;
-  if (rotSteps === 0) {
-    streetAxis = 'EW';
-    streetIndex = bz + 1;
-    travelDirIdx = 1; // -X
-    streetOpen = isTruckEWRoadOpen(seed, bx, streetIndex);
-  } else if (rotSteps === 1) {
-    streetAxis = 'NS';
-    streetIndex = bx + 1;
-    travelDirIdx = 2; // +Z
-    streetOpen = isTruckNSRoadOpen(seed, streetIndex, bz);
-  } else if (rotSteps === 2) {
-    streetAxis = 'EW';
-    streetIndex = bz;
-    travelDirIdx = 0; // +X
-    streetOpen = isTruckEWRoadOpen(seed, bx, streetIndex);
-  } else {
-    streetAxis = 'NS';
-    streetIndex = bx;
-    travelDirIdx = 3; // -Z
-    streetOpen = isTruckNSRoadOpen(seed, streetIndex, bz);
-  }
+  const { streetAxis, streetIndex, travelDirIdx, streetOpen } = resolveCurbsideStreet(
+    seed,
+    bx,
+    bz,
+    rotSteps
+  );
   if (!streetOpen) return null;
 
   const cx = bx * GRID_STEP;
@@ -445,6 +476,7 @@ export function getHotelCarBay(
   const fwd = localDirToWorld(-1, 0, 0, rotSteps);
   return {
     id: `hotel:${bx},${bz}`,
+    bayKind: 'hotel',
     hotelName,
     bx,
     bz,
@@ -464,6 +496,83 @@ export function getHotelCarBay(
   };
 }
 
+/**
+ * Deterministic curbside parking bays along open streets bordering brownstone residential blocks.
+ * Each brownstone block has front stoops facing +Z (side 0) and -Z (side 1) in block-local space.
+ */
+export function getBrownstoneCarBays(
+  seed: number,
+  bx: number,
+  bz: number,
+  isNearStreetcarTrack?: (wx: number, wz: number, pad: number) => boolean
+): CarParkingBay[] {
+  if (bz >= WATERFRONT_BZ) return [];
+  if (classifyBlockKind(seed, bx, bz) !== 'brownstone') return [];
+
+  const rotSteps = getLowriseRotSteps(seed, bx, bz);
+  const { intersection } = formatStreetAddress(bx, bz);
+  const cx = bx * GRID_STEP;
+  const cz = bz * GRID_STEP;
+  const laneLocalZ = 35.0 - TRUCK_LANE_OFFSET;
+  const out: CarParkingBay[] = [];
+
+  for (let side = 0; side < 2; side++) {
+    const effRot = (rotSteps + side * 2) % 4;
+    const { streetAxis, streetIndex, travelDirIdx, streetOpen } = resolveCurbsideStreet(
+      seed,
+      bx,
+      bz,
+      effRot
+    );
+    if (!streetOpen) continue;
+
+    const [parkX, parkZ] = localToWorldXZ(6.0, 30.4, cx, cz, effRot);
+    const [approachX, approachZ] = localToWorldXZ(19.5, laneLocalZ, cx, cz, effRot);
+    const [departX, departZ] = localToWorldXZ(-4.2, laneLocalZ, cx, cz, effRot);
+
+    if (
+      isInsideOppositeUnionPlatform(parkX, parkZ, 2.8) ||
+      isInsideOppositeUnionPlatform(approachX, approachZ, 2.2) ||
+      isInsideOppositeUnionPlatform(departX, departZ, 2.2)
+    ) {
+      continue;
+    }
+
+    const fwd = localDirToWorld(-1, 0, 0, effRot);
+    if (
+      isNearStreetcarTrack &&
+      (isNearStreetcarTrack(parkX, parkZ, 1.35) ||
+        isNearStreetcarTrack(parkX + fwd.x * 2.2, parkZ + fwd.z * 2.2, 1.35) ||
+        isNearStreetcarTrack(parkX - fwd.x * 2.2, parkZ - fwd.z * 2.2, 1.35))
+    ) {
+      continue;
+    }
+
+    out.push({
+      id: `brownstone:${bx},${bz}:${side}`,
+      bayKind: 'brownstone',
+      hotelName: `${intersection} Brownstones`,
+      bx,
+      bz,
+      rotSteps: effRot,
+      parkX,
+      parkY: 0.0,
+      parkZ,
+      parkFwdX: fwd.x,
+      parkFwdZ: fwd.z,
+      travelDirIdx,
+      streetAxis,
+      streetIndex,
+      approachX,
+      approachZ,
+      departX,
+      departZ,
+    });
+  }
+
+  return out;
+}
+
 export function getHotelCarBaysInRange(
   seed: number,
   minBx: number,
@@ -478,6 +587,29 @@ export function getHotelCarBaysInRange(
     for (let bz = minBz; bz <= clampedMaxBz; bz++) {
       const bay = getHotelCarBay(seed, bx, bz, isNearStreetcarTrack);
       if (bay) out.push(bay);
+    }
+  }
+  return out;
+}
+
+export function getCarParkingBaysInRange(
+  seed: number,
+  minBx: number,
+  maxBx: number,
+  minBz: number,
+  maxBz: number,
+  isNearStreetcarTrack?: (wx: number, wz: number, pad: number) => boolean
+): CarParkingBay[] {
+  const out: CarParkingBay[] = [];
+  const clampedMaxBz = Math.min(maxBz, WATERFRONT_BZ - 1);
+  for (let bx = minBx; bx <= maxBx; bx++) {
+    for (let bz = minBz; bz <= clampedMaxBz; bz++) {
+      const hotelBay = getHotelCarBay(seed, bx, bz, isNearStreetcarTrack);
+      if (hotelBay) out.push(hotelBay);
+      const brownstoneBays = getBrownstoneCarBays(seed, bx, bz, isNearStreetcarTrack);
+      for (let i = 0; i < brownstoneBays.length; i++) {
+        out.push(brownstoneBays[i]);
+      }
     }
   }
   return out;

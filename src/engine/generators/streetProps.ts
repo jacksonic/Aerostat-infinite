@@ -13,11 +13,27 @@ import {
   CityBuilderContext,
   GRID_STEP,
   STREET_WIDTH,
+  bakeGroupToParts,
   isInsideOppositeUnionPlatform,
   localToWorldXZ,
 } from './shared';
 import { isNearMonorailColumnFoot } from './monorailPath';
 import { isTruckEWRoadOpen, isTruckNSRoadOpen } from './truckYards';
+import {
+  VAN_FRONT_WHEEL_X,
+  VAN_FRONT_WHEEL_Y,
+  VAN_FRONT_WHEEL_Z,
+  VAN_HEADLIGHT_X,
+  VAN_HEADLIGHT_Y,
+  VAN_HEADLIGHT_Z,
+  VAN_REAR_DOOR_HINGE_Z,
+  VAN_REAR_WHEEL_X,
+  VAN_REAR_WHEEL_Y,
+  VAN_REAR_WHEEL_Z,
+  buildStreamlinerVanOccluderSpecs,
+  populateStreamlinerVanBody,
+  resolveVanMaterials,
+} from './streamlinerVan';
 
 export interface PersonShadowSpec {
   parent: THREE.Object3D;
@@ -40,8 +56,17 @@ export interface StreetPropsGenerator {
   ledgerBookGeo: THREE.BoxGeometry;
   ledgerPenGeo: THREE.CylinderGeometry;
   buildStreetlamp: (matsLib: MaterialLibrary) => THREE.Group;
-  buildVintageCar: (matsLib: MaterialLibrary, isTaxi: boolean, variantIdx?: number) => THREE.Group;
+  buildVintageCar: (
+    matsLib: MaterialLibrary,
+    isTaxi: boolean,
+    variantIdx?: number,
+    lightsOn?: boolean
+  ) => THREE.Group;
   build1920sTruck: (
+    matsLib: MaterialLibrary,
+    options?: TruckBuildOptions
+  ) => THREE.Group;
+  build1930sCargoVan: (
     matsLib: MaterialLibrary,
     options?: TruckBuildOptions
   ) => THREE.Group;
@@ -119,6 +144,16 @@ export interface StreetPropsGenerator {
     truckX: number,
     truckZ: number,
     truckRotY: number,
+    baseY?: number
+  ) => void;
+  push1930sCargoVanCasters: (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    rotSteps: number,
+    vanX: number,
+    vanZ: number,
+    vanRotY: number,
     baseY?: number
   ) => void;
 }
@@ -340,6 +375,12 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   truckRearRimGeo.rotateZ(Math.PI / 2);
   const truckHubCapGeo = regGeo(new THREE.CylinderGeometry(0.085 * TS, 0.095 * TS, 0.14 * TS, 10));
   truckHubCapGeo.rotateZ(Math.PI / 2);
+  const vanFrontWhitewallGeo = regGeo(new THREE.TorusGeometry(0.28 * TS, 0.03 * TS, 6, 16));
+  vanFrontWhitewallGeo.rotateY(Math.PI / 2);
+  const vanRearWhitewallGeo = regGeo(new THREE.TorusGeometry(0.32 * TS, 0.034 * TS, 6, 16));
+  vanRearWhitewallGeo.rotateY(Math.PI / 2);
+  const vanDomeCapGeo = regGeo(new THREE.SphereGeometry(0.16 * TS, 12, 8));
+  vanDomeCapGeo.scale(0.45, 1, 1);
   const truckCargoCrateGeo = regGeo(new THREE.BoxGeometry(0.84 * TS, 0.72 * TS, 0.84 * TS));
   const truckCargoBarrelGeo = regGeo(new THREE.CylinderGeometry(0.32 * TS, 0.32 * TS, 0.88 * TS, 12));
   const truckAxleGeo = regGeo(new THREE.CylinderGeometry(0.055 * TS, 0.055 * TS, 1.72 * TS, 8));
@@ -613,6 +654,52 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     pushLocal(0, 1.82, 0.18, 2.18, 1.14, 0.14);
   };
 
+  const vanOccluderSpecs = buildStreamlinerVanOccluderSpecs(0);
+  const push1930sCargoVanCasters = (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    rotSteps: number,
+    vanX: number,
+    vanZ: number,
+    vanRotY: number,
+    baseY = 0.14
+  ) => {
+    const sinR = Math.sin(vanRotY);
+    const cosR = Math.cos(vanRotY);
+    const pushLocal = (
+      lx: number,
+      ly: number,
+      lz: number,
+      w: number,
+      h: number,
+      d: number
+    ) => {
+      pushStaticBoxCaster(
+        casters,
+        cx,
+        cz,
+        rotSteps,
+        vanX + lx * cosR + lz * sinR,
+        baseY + ly,
+        vanZ - lx * sinR + lz * cosR,
+        w,
+        h,
+        d,
+        0,
+        vanRotY,
+        0
+      );
+    };
+    for (let i = 0; i < vanOccluderSpecs.length; i++) {
+      const s = vanOccluderSpecs[i];
+      pushLocal(s.x, s.y, s.z, s.w, s.h, s.d);
+    }
+    for (const side of [-1, 1] as const) {
+      pushLocal(side * 0.49, 1.27, VAN_REAR_DOOR_HINGE_Z, 0.92, 0.98, 0.07);
+    }
+  };
+
   function buildStreetlamp(matsLib: MaterialLibrary): THREE.Group {
     const g = new THREE.Group();
     const base = new THREE.Mesh(lampBaseGeo, matsLib.rustedIron);
@@ -632,7 +719,8 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   function buildVintageCar(
     matsLib: MaterialLibrary,
     isTaxi: boolean,
-    variantIdx = 0
+    variantIdx = 0,
+    lightsOn = true
   ): THREE.Group {
     const g = new THREE.Group();
     const sedanPalette = [
@@ -761,13 +849,27 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     // Bullet chrome headlamp pods, glowing warm lenses & forward headlight cones + ruby taillights
     for (const side of [-1, 1]) {
       addPart(carLampPodGeo, matsLib.chromeTrim, side * 0.66, 0.87, 1.98);
-      addPart(carLampLensGeo, carLampMat, side * 0.66, 0.87, 2.08);
-      const beam = new THREE.Mesh(carHeadlightBeamGeo, matsLib.carHeadlightBeam);
-      beam.position.set(side * 0.66, 0.87, 2.09);
-      beam.rotation.x = 0.055;
-      g.add(beam);
+      addPart(
+        carLampLensGeo,
+        lightsOn ? carLampMat : matsLib.carGlass,
+        side * 0.66,
+        0.87,
+        2.08
+      );
+      if (lightsOn) {
+        const beam = new THREE.Mesh(carHeadlightBeamGeo, matsLib.carHeadlightBeam);
+        beam.position.set(side * 0.66, 0.87, 2.09);
+        beam.rotation.x = 0.055;
+        g.add(beam);
+      }
 
-      addPart(carTailLampGeo, redSigMat, side * 0.68, 0.74, -2.14);
+      addPart(
+        carTailLampGeo,
+        lightsOn ? redSigMat : matsLib.rustedIron,
+        side * 0.68,
+        0.74,
+        -2.14
+      );
     }
 
     // Rear Continental spare wheel mounted on bustle trunk
@@ -1125,6 +1227,158 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
 
         const shim = new THREE.Mesh(truckTimberShimGeo, matsLib.weatheredWood);
         shim.position.set(blockX, 0.464 * TS, blockZ);
+        shim.rotation.y = yawSign * 0.06;
+
+        g.add(bLow, bMid, shim);
+      }
+    }
+
+    if (isDead && leftMissing + rightMissing >= 2) {
+      const looseTire = new THREE.Mesh(truckFrontTireGeo, matsLib.carTire);
+      looseTire.rotation.z = Math.PI * 0.5;
+      looseTire.position.set(-1.38 * TS, 0.115 * TS, 0.45 * TS);
+      const looseRim = new THREE.Mesh(truckFrontRimGeo, bodyMat);
+      looseRim.rotation.z = Math.PI * 0.5;
+      looseRim.position.set(-1.38 * TS, 0.115 * TS, 0.45 * TS);
+      g.add(looseTire, looseRim);
+    }
+
+    return g;
+  }
+
+  const staticVanBodyCache = new Map<
+    string,
+    Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }>
+  >();
+
+  function build1930sCargoVan(
+    matsLib: MaterialLibrary,
+    options: TruckBuildOptions = {}
+  ): THREE.Group {
+    const {
+      variantIdx = 0,
+      withCargo = true,
+      isDead = false,
+      wheelMask = isDead ? [false, false, false, false] : [true, true, true, true],
+    } = options;
+
+    const paintPool = matsLib.truckPaints.length > 0 ? matsLib.truckPaints : [matsLib.carSedanDark];
+    const normIdx = Math.abs(variantIdx) % paintPool.length;
+    const { bodyMat, chromeMat } = resolveVanMaterials(matsLib, normIdx, isDead);
+
+    const cacheKey = `${normIdx}_${withCargo ? 1 : 0}_${isDead ? 1 : 0}`;
+    let bakedBody = staticVanBodyCache.get(cacheKey);
+    if (!bakedBody) {
+      const tempGroup = new THREE.Group();
+      const tmpGeos: THREE.BufferGeometry[] = [];
+      populateStreamlinerVanBody(tempGroup, tmpGeos, matsLib, {
+        variantIdx: normIdx,
+        withCargo,
+        isDead,
+        bodyPivotY: 0,
+        includeStaticRearDoors: true,
+        carLampMat,
+        tailLampMat: redSigMat,
+      });
+      const bakedParts = bakeGroupToParts(tempGroup, regGeo);
+      for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+      bakedBody = bakedParts.map((p) => ({ geo: p.geo, mat: p.mat }));
+      staticVanBodyCache.set(cacheKey, bakedBody);
+    }
+
+    const g = new THREE.Group();
+    const bodyGroup = new THREE.Group();
+    g.add(bodyGroup);
+
+    const [hasFL, hasFR, hasRL, hasRR] = wheelMask;
+    const leftMissing = (hasFL ? 0 : 1) + (hasRL ? 0 : 1);
+    const rightMissing = (hasFR ? 0 : 1) + (hasRR ? 0 : 1);
+    const frontMissing = (hasFL ? 0 : 1) + (hasFR ? 0 : 1);
+    const rearMissing = (hasRL ? 0 : 1) + (hasRR ? 0 : 1);
+    if (isDead) {
+      bodyGroup.rotation.z = (leftMissing - rightMissing) * 0.022;
+      bodyGroup.rotation.x = (frontMissing - rearMissing) * 0.016;
+      if (leftMissing + rightMissing === 4) {
+        bodyGroup.position.y = 0.036;
+      }
+    }
+
+    for (let i = 0; i < bakedBody.length; i++) {
+      const m = new THREE.Mesh(bakedBody[i].geo, bakedBody[i].mat);
+      bodyGroup.add(m);
+    }
+
+    if (!isDead) {
+      for (const side of [-1, 1] as const) {
+        const beam = new THREE.Mesh(carHeadlightBeamGeo, matsLib.carHeadlightBeam);
+        beam.position.set(side * VAN_HEADLIGHT_X, VAN_HEADLIGHT_Y, VAN_HEADLIGHT_Z);
+        beam.rotation.x = 0.065;
+        bodyGroup.add(beam);
+      }
+    }
+
+    const wheelSlots: Array<{
+      present: boolean;
+      side: -1 | 1;
+      isFront: boolean;
+      x: number;
+      y: number;
+      z: number;
+    }> = [
+      { present: hasFL, side: -1, isFront: true, x: -VAN_FRONT_WHEEL_X, y: VAN_FRONT_WHEEL_Y, z: VAN_FRONT_WHEEL_Z },
+      { present: hasFR, side: 1, isFront: true, x: VAN_FRONT_WHEEL_X, y: VAN_FRONT_WHEEL_Y, z: VAN_FRONT_WHEEL_Z },
+      { present: hasRL, side: -1, isFront: false, x: -VAN_REAR_WHEEL_X, y: VAN_REAR_WHEEL_Y, z: VAN_REAR_WHEEL_Z },
+      { present: hasRR, side: 1, isFront: false, x: VAN_REAR_WHEEL_X, y: VAN_REAR_WHEEL_Y, z: VAN_REAR_WHEEL_Z },
+    ];
+
+    for (let i = 0; i < wheelSlots.length; i++) {
+      const slot = wheelSlots[i];
+      if (slot.present) {
+        const tire = new THREE.Mesh(
+          slot.isFront ? truckFrontTireGeo : truckRearTireGeo,
+          matsLib.carTire
+        );
+        tire.position.set(slot.x, slot.y, slot.z);
+        const ww = new THREE.Mesh(
+          slot.isFront ? vanFrontWhitewallGeo : vanRearWhitewallGeo,
+          matsLib.silkIvory
+        );
+        ww.position.set(
+          slot.x + slot.side * (slot.isFront ? 0.072 * TS : 0.088 * TS),
+          slot.y,
+          slot.z
+        );
+        const rim = new THREE.Mesh(
+          slot.isFront ? truckFrontRimGeo : truckRearRimGeo,
+          matsLib.carSedanDark
+        );
+        rim.position.set(slot.x, slot.y, slot.z);
+        const hub = new THREE.Mesh(vanDomeCapGeo, chromeMat);
+        hub.position.set(
+          slot.x + slot.side * (slot.isFront ? 0.08 * TS : 0.105 * TS),
+          slot.y,
+          slot.z
+        );
+        bodyGroup.add(tire, ww, rim, hub);
+      } else {
+        const drum = new THREE.Mesh(truckBrakeDrumGeo, matsLib.rustedIron);
+        drum.position.set(slot.side * 0.78, slot.y, slot.z);
+        bodyGroup.add(drum);
+
+        const blockX = slot.side * 0.56;
+        const blockZ = slot.z + (slot.isFront ? -0.16 * TS : 0.2 * TS);
+        const yawSign = (i % 2 === 0 ? 1 : -1) * slot.side;
+
+        const bLow = new THREE.Mesh(truckCinderBlockLowGeo, matsLib.sootConcrete);
+        bLow.position.set(blockX, 0.11 * TS, blockZ);
+        bLow.rotation.y = yawSign * 0.11;
+
+        const bMid = new THREE.Mesh(truckCinderBlockMidGeo, matsLib.rubbleStone);
+        bMid.position.set(blockX + slot.side * 0.015 * TS, 0.305 * TS, blockZ - 0.01 * TS);
+        bMid.rotation.y = -yawSign * 0.09;
+
+        const shim = new THREE.Mesh(truckTimberShimGeo, matsLib.weatheredWood);
+        shim.position.set(blockX, 0.432 * TS, blockZ);
         shim.rotation.y = yawSign * 0.06;
 
         g.add(bLow, bMid, shim);
@@ -1821,6 +2075,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     buildStreetlamp,
     buildVintageCar,
     build1920sTruck,
+    build1930sCargoVan,
     buildArmchair,
     buildLuggageStack,
     buildGlamorousPerson,
@@ -1830,5 +2085,6 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     pushArmchairCasters,
     pushVintageCarCasters,
     push1920sTruckCasters,
+    push1930sCargoVanCasters,
   };
 }

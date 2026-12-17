@@ -46,6 +46,7 @@ import {
   getHarborPierLayout,
 } from './harborPiers';
 import { StreetPropsGenerator } from './streetProps';
+import { VAN_HEADLIGHT_Y, VAN_HEADLIGHT_Z } from './streamlinerVan';
 import { SubwayStationGenerator } from './subwayStation';
 import { PIER_MAX_X, PIER_MIN_X } from './titanic';
 import {
@@ -72,6 +73,8 @@ interface ParkedTruckHeadlightInfo {
   z: number;
   baseY: number;
   rotY: number;
+  headY: number;
+  headZ: number;
   casterStart: number;
   casterEnd: number;
 }
@@ -117,6 +120,8 @@ export function createWaterfrontGenerator(
     buildStreetlamp,
     build1920sTruck,
     push1920sTruckCasters,
+    build1930sCargoVan,
+    push1930sCargoVanCasters,
     placeStreetCrowdAndLetters,
   } = streetProps;
   const { addGroundWithSubwayCutout, pushSouthSubwaySurfaceCasters } = subway;
@@ -1009,7 +1014,8 @@ export function createWaterfrontGenerator(
           isDead: boolean,
           wheelMask: [boolean, boolean, boolean, boolean],
           withCargo: boolean,
-          idSuffix: string
+          idSuffix: string,
+          isVan = false
         ) => {
           // Clamp rotated truck footprint strictly inside yard bounds regardless of orientation
           const absCos = Math.abs(Math.cos(rotY));
@@ -1035,19 +1041,26 @@ export function createWaterfrontGenerator(
             tx = THREE.MathUtils.clamp(tx, minX + halfSpanX + 0.35, maxX - halfSpanX - 0.35);
           }
 
-          const truck = build1920sTruck(mats, {
+          const vehicleOpts = {
             variantIdx: colorIdx,
             withCargo,
             isDead,
             wheelMask,
-          });
+          };
+          const truck = isVan
+            ? build1930sCargoVan(mats, vehicleOpts)
+            : build1920sTruck(mats, vehicleOpts);
           truck.position.set(tx, YARD_TOP_Y, tz);
           truck.rotation.y = rotY;
           surfaceGroup.add(truck);
           placedTruckCoords.push([tx, tz]);
 
           const casterStart = staticCasters.length;
-          push1920sTruckCasters(staticCasters, cx, cz, 0, tx, tz, rotY, YARD_TOP_Y);
+          if (isVan) {
+            push1930sCargoVanCasters(staticCasters, cx, cz, 0, tx, tz, rotY, YARD_TOP_Y);
+          } else {
+            push1920sTruckCasters(staticCasters, cx, cz, 0, tx, tz, rotY, YARD_TOP_Y);
+          }
           const casterEnd = staticCasters.length;
 
           const fwdX = Math.sin(rotY);
@@ -1060,6 +1073,8 @@ export function createWaterfrontGenerator(
               z: tz,
               baseY: YARD_TOP_Y,
               rotY,
+              headY: isVan ? VAN_HEADLIGHT_Y : 1.3,
+              headZ: isVan ? VAN_HEADLIGHT_Z : 3.06,
               casterStart,
               casterEnd,
             });
@@ -1146,7 +1161,7 @@ export function createWaterfrontGenerator(
         };
 
         if (bx === 0) {
-          // Pier 54 wide yard showcases BOTH a live teal delivery truck w/ headlights AND a dead barn-red truck up on blocks
+          // Pier 54 wide yard showcases BOTH a live streamliner cargo van w/ headlights AND a dead barn-red truck up on blocks
           placeYardTruck(
             ycx + 6.8,
             ycz - 0.8,
@@ -1155,7 +1170,8 @@ export function createWaterfrontGenerator(
             false,
             [true, true, true, true],
             true,
-            'p54_live'
+            'p54_live',
+            true
           );
           placeYardTruck(
             minX + 5.8,
@@ -1165,7 +1181,8 @@ export function createWaterfrontGenerator(
             true,
             [false, false, false, true],
             false,
-            'p54_dead'
+            'p54_dead',
+            false
           );
         } else {
           const th = hashCoords(seed, bx, bz, 919 + variantIdx * 37);
@@ -1223,7 +1240,8 @@ export function createWaterfrontGenerator(
             isDead,
             wheelMask,
             !isDead && rng() > 0.22,
-            `trk_${variantIdx}`
+            `trk_${variantIdx}`,
+            ((th >>> 14) % 3) === 0
           );
         }
 
@@ -1566,10 +1584,10 @@ export function createWaterfrontGenerator(
         -Math.sin(pitchDown),
         Math.cos(info.rotY) * horiz
       ).normalize();
-      const localHeadX = info.x + Math.sin(info.rotY) * 3.06;
-      const localHeadZ = info.z + Math.cos(info.rotY) * 3.06;
+      const localHeadX = info.x + Math.sin(info.rotY) * info.headZ;
+      const localHeadZ = info.z + Math.cos(info.rotY) * info.headZ;
       const [worldOx, worldOz] = localToWorldXZ(localHeadX, localHeadZ, cx, cz, 0);
-      const originVec = new THREE.Vector3(worldOx, info.baseY + 1.3, worldOz);
+      const originVec = new THREE.Vector3(worldOx, info.baseY + info.headY, worldOz);
 
       const outerAng = 0.31;
       const innerAng = 0.14;

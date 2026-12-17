@@ -25,6 +25,24 @@ import {
   isTruckEWRoadOpen,
   isTruckNSRoadOpen,
 } from './truckYards';
+import {
+  VAN_CARGO_FLOOR_Y,
+  VAN_FRONT_WHEEL_X,
+  VAN_FRONT_WHEEL_Y,
+  VAN_FRONT_WHEEL_Z,
+  VAN_HEADLIGHT_X,
+  VAN_HEADLIGHT_Y,
+  VAN_HEADLIGHT_Z,
+  VAN_REAR_DOOR_HINGE_X,
+  VAN_REAR_DOOR_HINGE_Z,
+  VAN_REAR_WHEEL_X,
+  VAN_REAR_WHEEL_Y,
+  VAN_REAR_WHEEL_Z,
+  VAN_RIDER_EYE_OFFSET_Y,
+  buildStreamlinerVanOccluderSpecs,
+  populateStreamlinerVanBody,
+  populateStreamlinerVanRearDoor,
+} from './streamlinerVan';
 
 export const TRUCK_MIN_YARD_DWELL_SEC = 120;
 export const TRUCK_SCALE = 1.2;
@@ -65,6 +83,7 @@ export interface TruckCollisionResult {
 
 export interface TruckBoardCandidate {
   truckId: number;
+  isVan: boolean;
   relAlong: number;
   relLat: number;
   distance: number;
@@ -75,6 +94,7 @@ export interface TruckBoardCandidate {
 
 export interface TruckRiderState {
   truckId: number;
+  isVan: boolean;
   x: number;
   y: number;
   z: number;
@@ -92,6 +112,7 @@ export interface TruckRiderState {
 
 export interface DrivingTruckDebugSnapshot {
   id: number;
+  isVan: boolean;
   phase: TruckPhase;
   originBayId: string;
   destBayId: string;
@@ -134,7 +155,7 @@ export interface DrivingTruckSystem {
     pz: number,
     footY: number
   ) => TruckBoardCandidate | null;
-  /** Nearest active truck regardless of speed or bed proximity (for the HUD ride button). */
+  /** Nearest active truck or cargo van regardless of speed or bed proximity (for the HUD ride button). */
   findNearestTruck: (
     px: number,
     pz: number,
@@ -154,6 +175,7 @@ export interface DrivingTruckSystem {
     truckId: number,
     out: THREE.Quaternion
   ) => boolean;
+  triggerRearDoorOpen: (truckId: number, durationSec?: number) => void;
   resolvePlayerCollision: (
     x: number,
     z: number,
@@ -223,6 +245,7 @@ interface PlannedRouteData {
 
 interface TruckActorState {
   id: number;
+  isVan: boolean;
   variantIdx: number;
   withCargo: boolean;
   phase: TruckPhase;
@@ -285,19 +308,26 @@ interface TruckActorState {
   lastDwellDuration: number;
   hasMoved: boolean;
   completedTrips: number;
+  rearDoorOpen: number;
+  rearDoorHoldTimer: number;
 }
 
 interface TruckVisualSlot {
+  isVan: boolean;
   root: THREE.Group;
   bodyPivot: THREE.Group;
+  rearDoorL: THREE.Group | null;
+  rearDoorR: THREE.Group | null;
   steerFL: THREE.Group;
   steerFR: THREE.Group;
   wheelFL: THREE.Group;
   wheelFR: THREE.Group;
   wheelRL: THREE.Group;
   wheelRR: THREE.Group;
-  brakeLampMesh: THREE.Mesh;
+  brakeLampMeshes: THREE.Mesh[];
   bodyVariantMeshes: Array<{ variant: number; withCargo: boolean; mesh: THREE.Mesh }>;
+  doorLVariantMeshes: Array<{ variant: number; mesh: THREE.Mesh }>;
+  doorRVariantMeshes: Array<{ variant: number; mesh: THREE.Mesh }>;
   bodyMatrixWorld: THREE.Matrix4;
   visible: boolean;
 }
@@ -873,11 +903,19 @@ export function createDrivingTruckSystem(
       tempGroup.add(lensM);
     }
 
+    return mergeTempGroup(tempGroup, tmpParts);
+  };
+
+  const mergeTempGroup = (
+    tempGroup: THREE.Group,
+    tmpParts: THREE.BufferGeometry[]
+  ): StaticBodyBucket[] => {
     tempGroup.updateMatrixWorld(true);
     const matMap = new Map<THREE.Material, THREE.BufferGeometry[]>();
     const normMat = new THREE.Matrix3();
     const tmpVec = new THREE.Vector3();
-    for (const ch of tempGroup.children) {
+    tempGroup.traverse((ch) => {
+      if (!(ch as THREE.Mesh).isMesh) return;
       const m = ch as THREE.Mesh;
       const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
       g.applyMatrix4(m.matrixWorld);
@@ -892,7 +930,7 @@ export function createDrivingTruckSystem(
       const list = matMap.get(m.material as THREE.Material);
       if (list) list.push(g);
       else matMap.set(m.material as THREE.Material, [g]);
-    }
+    });
     for (let i = 0; i < tmpParts.length; i++) tmpParts[i].dispose();
 
     const result: StaticBodyBucket[] = [];
@@ -923,8 +961,46 @@ export function createDrivingTruckSystem(
     return result;
   };
 
-  // Pre-build 8 paint variants x 2 cargo configurations (16 light merged templates)
+  const buildMergedVanBodyParts = (
+    variantIdx: number,
+    withCargo: boolean
+  ): StaticBodyBucket[] => {
+    const tempGroup = new THREE.Group();
+    const tmpParts: THREE.BufferGeometry[] = [];
+    populateStreamlinerVanBody(tempGroup, tmpParts, mats, {
+      variantIdx,
+      withCargo,
+      isDead: false,
+      bodyPivotY: BODY_PIVOT_Y,
+      includeStaticRearDoors: false,
+      carLampMat,
+    });
+    return mergeTempGroup(tempGroup, tmpParts);
+  };
+
+  const buildMergedVanRearDoor = (
+    variantIdx: number,
+    side: -1 | 1
+  ): StaticBodyBucket[] => {
+    const tempGroup = new THREE.Group();
+    const tmpParts: THREE.BufferGeometry[] = [];
+    populateStreamlinerVanRearDoor(
+      tempGroup,
+      tmpParts,
+      mats,
+      variantIdx,
+      side,
+      BODY_PIVOT_Y,
+      false
+    );
+    return mergeTempGroup(tempGroup, tmpParts);
+  };
+
+  // Pre-build 8 paint variants x 2 cargo configurations for trucks and streamliner cargo vans
   const variantMeshesMeta: Array<{ variant: number; withCargo: boolean; buckets: StaticBodyBucket[] }> = [];
+  const vanVariantMeshesMeta: Array<{ variant: number; withCargo: boolean; buckets: StaticBodyBucket[] }> = [];
+  const vanDoorLBuckets: StaticBodyBucket[][] = [];
+  const vanDoorRBuckets: StaticBodyBucket[][] = [];
   for (let v = 0; v < paintPool.length; v++) {
     for (const wc of [false, true]) {
       variantMeshesMeta.push({
@@ -932,20 +1008,33 @@ export function createDrivingTruckSystem(
         withCargo: wc,
         buckets: buildMergedBodyParts(v, wc),
       });
+      vanVariantMeshesMeta.push({
+        variant: v,
+        withCargo: wc,
+        buckets: buildMergedVanBodyParts(v, wc),
+      });
     }
+    vanDoorLBuckets.push(buildMergedVanRearDoor(v, 1));
+    vanDoorRBuckets.push(buildMergedVanRearDoor(v, -1));
   }
 
   // Shared 1.2x wheel & brake-lamp geometries (outside bodyPivot so wheels stay planted!)
   const frontTireGeo = regGeo(new THREE.TorusGeometry(0.32 * TS, 0.11 * TS, 10, 16));
   frontTireGeo.rotateY(Math.PI * 0.5);
+  const frontWhitewallGeo = regGeo(new THREE.TorusGeometry(0.28 * TS, 0.03 * TS, 6, 16));
+  frontWhitewallGeo.rotateY(Math.PI * 0.5);
   const frontRimGeo = regGeo(new THREE.CylinderGeometry(0.27 * TS, 0.27 * TS, 0.16 * TS, 12));
   frontRimGeo.rotateZ(Math.PI * 0.5);
   const rearTireGeo = regGeo(new THREE.TorusGeometry(0.37 * TS, 0.135 * TS, 10, 16));
   rearTireGeo.rotateY(Math.PI * 0.5);
+  const rearWhitewallGeo = regGeo(new THREE.TorusGeometry(0.32 * TS, 0.034 * TS, 6, 16));
+  rearWhitewallGeo.rotateY(Math.PI * 0.5);
   const rearRimGeo = regGeo(new THREE.CylinderGeometry(0.31 * TS, 0.31 * TS, 0.24 * TS, 12));
   rearRimGeo.rotateZ(Math.PI * 0.5);
   const hubCapGeo = regGeo(new THREE.CylinderGeometry(0.085 * TS, 0.095 * TS, 0.14 * TS, 10));
   hubCapGeo.rotateZ(Math.PI * 0.5);
+  const vanDomeCapGeo = regGeo(new THREE.SphereGeometry(0.16 * TS, 12, 8));
+  vanDomeCapGeo.scale(0.45, 1, 1);
   const brakeLampGeo = regGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.1, 8));
   brakeLampGeo.rotateX(Math.PI * 0.5);
   const beamGeo = regGeo(new THREE.CylinderGeometry(0.11, 1.9, 11.2, 16, 4, true));
@@ -962,42 +1051,80 @@ export function createDrivingTruckSystem(
     return wg;
   };
 
+  const buildVanWheelGroup = (isFront: boolean, side: -1 | 1): THREE.Group => {
+    const wg = new THREE.Group();
+    const tire = new THREE.Mesh(isFront ? frontTireGeo : rearTireGeo, mats.carTire);
+    const ww = new THREE.Mesh(isFront ? frontWhitewallGeo : rearWhitewallGeo, mats.silkIvory);
+    ww.position.set(side * (isFront ? 0.072 * TS : 0.088 * TS), 0, 0);
+    const rim = new THREE.Mesh(isFront ? frontRimGeo : rearRimGeo, mats.carSedanDark);
+    const hub = new THREE.Mesh(vanDomeCapGeo, mats.chromeTrim);
+    hub.position.set(side * (isFront ? 0.08 * TS : 0.105 * TS), 0, 0);
+    wg.add(tire, ww, rim, hub);
+    return wg;
+  };
+
   // Prebuild 1.2x hollow-cab & open-bed shadow occluders (leaves cab windows & cargo bed open to moonlight!)
   const nearOccluders: StaticOccluderRecord[] = [];
   const farHullOccluder = UNIT_BOX_OCCLUDER;
   const _occQuat = new THREE.Quaternion();
   const _occPos = new THREE.Vector3();
   const _occScale = new THREE.Vector3();
-  const pushOcc = (w: number, h: number, d: number, x: number, yWorld: number, z: number) => {
+  const pushOcc = (
+    targetList: StaticOccluderRecord[],
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    yWorld: number,
+    z: number
+  ) => {
     const m = new THREE.Matrix4();
     _occPos.set(x, yWorld - BODY_PIVOT_Y, z);
     _occQuat.identity();
     _occScale.set(w, h, d);
     m.compose(_occPos, _occQuat, _occScale);
-    nearOccluders.push(buildStaticOccluderRecord({ template: UNIT_BOX_OCCLUDER, matrix: m }));
+    targetList.push(buildStaticOccluderRecord({ template: UNIT_BOX_OCCLUDER, matrix: m }));
   };
   // Engine hood + front fenders + front & rear 1.2x wheel/axle blocks
-  pushOcc(1.68, 1.28, 1.78, 0, 1.14, 2.02);
-  pushOcc(2.26, 0.96, 1.0, 0, 0.5, 1.76 * TS);
-  pushOcc(2.38, 1.12, 1.16, 0, 0.58, -1.56 * TS);
+  pushOcc(nearOccluders, 1.68, 1.28, 1.78, 0, 1.14, 2.02);
+  pushOcc(nearOccluders, 2.26, 0.96, 1.0, 0, 0.5, 1.76 * TS);
+  pushOcc(nearOccluders, 2.38, 1.12, 1.16, 0, 0.58, -1.56 * TS);
   // Hollow cab: lower beltline box + roof slab + corner posts
-  pushOcc(2.0, 1.0, 1.1, 0, 1.38, 0.864);
-  pushOcc(2.08, 0.14, 1.36, 0, 2.81, 0.912);
+  pushOcc(nearOccluders, 2.0, 1.0, 1.1, 0, 1.38, 0.864);
+  pushOcc(nearOccluders, 2.08, 0.14, 1.36, 0, 2.81, 0.912);
   for (const side of [-1, 1] as const) {
-    pushOcc(0.22, 0.88, 0.14, side * 0.86, 2.31, 0.36);
-    pushOcc(0.12, 0.88, 0.12, side * 0.88, 2.31, 1.34);
+    pushOcc(nearOccluders, 0.22, 0.88, 0.14, side * 0.86, 2.31, 0.36);
+    pushOcc(nearOccluders, 0.12, 0.88, 0.12, side * 0.88, 2.31, 1.34);
   }
   // Open-bed flatbed deck + left/right stake rails + front headboard (hollow center for riders!)
-  pushOcc(2.42, 0.22, 3.5, 0, 1.14, -1.488);
+  pushOcc(nearOccluders, 2.42, 0.22, 3.5, 0, 1.14, -1.488);
   for (const side of [-1, 1] as const) {
-    pushOcc(0.14, 1.14, 3.36, side * 1.15, 1.82, -1.488);
+    pushOcc(nearOccluders, 0.14, 1.14, 3.36, side * 1.15, 1.82, -1.488);
   }
-  pushOcc(2.18, 1.14, 0.14, 0, 1.82, 0.18);
+  pushOcc(nearOccluders, 2.18, 1.14, 0.14, 0, 1.82, 0.18);
+
+  const vanNearOccluders: StaticOccluderRecord[] = [];
+  for (const spec of buildStreamlinerVanOccluderSpecs(0)) {
+    pushOcc(vanNearOccluders, spec.w, spec.h, spec.d, spec.x, spec.y, spec.z);
+  }
+  const vanDoorOccLocalMatL = new THREE.Matrix4().compose(
+    new THREE.Vector3(-0.46, 1.27 - BODY_PIVOT_Y, 0),
+    new THREE.Quaternion(),
+    new THREE.Vector3(0.92, 0.98, 0.07)
+  );
+  const vanDoorOccLocalMatR = new THREE.Matrix4().compose(
+    new THREE.Vector3(0.46, 1.27 - BODY_PIVOT_Y, 0),
+    new THREE.Quaternion(),
+    new THREE.Vector3(0.92, 0.98, 0.07)
+  );
 
   const nearMaxFloats = nearOccluders.reduce(
     (s, r) => s + r.template.maxOutputTriangles * 9,
     0
   );
+  const vanNearMaxFloats =
+    vanNearOccluders.reduce((s, r) => s + r.template.maxOutputTriangles * 9, 0) +
+    UNIT_BOX_OCCLUDER.maxOutputTriangles * 9 * 2;
   const _occFarMat = new THREE.Matrix4();
   const _occFarPos = new THREE.Vector3();
   const _occFarQuat = new THREE.Quaternion();
@@ -1030,11 +1157,12 @@ export function createDrivingTruckSystem(
     });
   }
 
-  // Instantiate visual pool slots
+  // Instantiate visual pool slots (replace 1/3 of fleet — indices 1, 4, 7 — with streamliner cargo vans)
   const visualSlots: TruckVisualSlot[] = [];
   for (let i = 0; i < TRUCK_POOL_SIZE; i++) {
+    const slotIsVan = i % 3 === 1;
     const root = new THREE.Group();
-    root.name = `driving_truck_${i}`;
+    root.name = slotIsVan ? `driving_van_${i}` : `driving_truck_${i}`;
 
     const bodyPivot = new THREE.Group();
     bodyPivot.position.set(0, BODY_PIVOT_Y, 0);
@@ -1042,8 +1170,9 @@ export function createDrivingTruckSystem(
     root.add(bodyPivot);
 
     const bodyVariantMeshes: Array<{ variant: number; withCargo: boolean; mesh: THREE.Mesh }> = [];
-    for (let mi = 0; mi < variantMeshesMeta.length; mi++) {
-      const meta = variantMeshesMeta[mi];
+    const activeMeta = slotIsVan ? vanVariantMeshesMeta : variantMeshesMeta;
+    for (let mi = 0; mi < activeMeta.length; mi++) {
+      const meta = activeMeta[mi];
       for (let bi = 0; bi < meta.buckets.length; bi++) {
         const mesh = new THREE.Mesh(meta.buckets[bi].geo, meta.buckets[bi].mat);
         mesh.visible = false;
@@ -1056,48 +1185,98 @@ export function createDrivingTruckSystem(
       }
     }
 
-    for (const side of [-1, 1] as const) {
-      const beam = new THREE.Mesh(beamGeo, mats.carHeadlightBeam);
-      beam.position.set(side * 0.66 * TS, 1.08 * TS - BODY_PIVOT_Y, 2.52 * TS);
-      beam.rotation.x = 0.065;
-      bodyPivot.add(beam);
+    let rearDoorL: THREE.Group | null = null;
+    let rearDoorR: THREE.Group | null = null;
+    const doorLVariantMeshes: Array<{ variant: number; mesh: THREE.Mesh }> = [];
+    const doorRVariantMeshes: Array<{ variant: number; mesh: THREE.Mesh }> = [];
+    const brakeLampMeshes: THREE.Mesh[] = [];
+
+    if (slotIsVan) {
+      rearDoorL = new THREE.Group();
+      rearDoorL.position.set(VAN_REAR_DOOR_HINGE_X, 0, VAN_REAR_DOOR_HINGE_Z);
+      bodyPivot.add(rearDoorL);
+      rearDoorR = new THREE.Group();
+      rearDoorR.position.set(-VAN_REAR_DOOR_HINGE_X, 0, VAN_REAR_DOOR_HINGE_Z);
+      bodyPivot.add(rearDoorR);
+      for (let v = 0; v < paintPool.length; v++) {
+        for (const b of vanDoorLBuckets[v]) {
+          const m = new THREE.Mesh(b.geo, b.mat);
+          m.visible = false;
+          rearDoorL.add(m);
+          doorLVariantMeshes.push({ variant: v, mesh: m });
+        }
+        for (const b of vanDoorRBuckets[v]) {
+          const m = new THREE.Mesh(b.geo, b.mat);
+          m.visible = false;
+          rearDoorR.add(m);
+          doorRVariantMeshes.push({ variant: v, mesh: m });
+        }
+      }
+
+      for (const side of [-1, 1] as const) {
+        const beam = new THREE.Mesh(beamGeo, mats.carHeadlightBeam);
+        beam.position.set(side * VAN_HEADLIGHT_X, VAN_HEADLIGHT_Y - BODY_PIVOT_Y, VAN_HEADLIGHT_Z);
+        beam.rotation.x = 0.065;
+        bodyPivot.add(beam);
+
+        const brakeLamp = new THREE.Mesh(brakeLampGeo, brakeIdleMat);
+        brakeLamp.position.set(side * 0.98, 0.96 - BODY_PIVOT_Y, -3.02);
+        bodyPivot.add(brakeLamp);
+        brakeLampMeshes.push(brakeLamp);
+      }
+    } else {
+      for (const side of [-1, 1] as const) {
+        const beam = new THREE.Mesh(beamGeo, mats.carHeadlightBeam);
+        beam.position.set(side * 0.66 * TS, 1.08 * TS - BODY_PIVOT_Y, 2.52 * TS);
+        beam.rotation.x = 0.065;
+        bodyPivot.add(beam);
+      }
+      const brakeLampMesh = new THREE.Mesh(brakeLampGeo, brakeIdleMat);
+      brakeLampMesh.position.set(-0.72 * TS, 0.78 * TS - BODY_PIVOT_Y, -2.69 * TS);
+      bodyPivot.add(brakeLampMesh);
+      brakeLampMeshes.push(brakeLampMesh);
     }
 
-    const brakeLampMesh = new THREE.Mesh(brakeLampGeo, brakeIdleMat);
-    brakeLampMesh.position.set(-0.72 * TS, 0.78 * TS - BODY_PIVOT_Y, -2.69 * TS);
-    bodyPivot.add(brakeLampMesh);
+    const mkWheel = slotIsVan ? buildVanWheelGroup : buildWheelGroup;
+    const frontWx = slotIsVan ? VAN_FRONT_WHEEL_X : 0.86 * TS;
+    const rearWx = slotIsVan ? VAN_REAR_WHEEL_X : 0.9 * TS;
 
     const steerFL = new THREE.Group();
-    steerFL.position.set(-0.86 * TS, 0.43 * TS, 1.76 * TS);
-    const wheelFL = buildWheelGroup(true, -1);
+    steerFL.position.set(-frontWx, VAN_FRONT_WHEEL_Y, VAN_FRONT_WHEEL_Z);
+    const wheelFL = mkWheel(true, -1);
     steerFL.add(wheelFL);
 
     const steerFR = new THREE.Group();
-    steerFR.position.set(0.86 * TS, 0.43 * TS, 1.76 * TS);
-    const wheelFR = buildWheelGroup(true, 1);
+    steerFR.position.set(frontWx, VAN_FRONT_WHEEL_Y, VAN_FRONT_WHEEL_Z);
+    const wheelFR = mkWheel(true, 1);
     steerFR.add(wheelFR);
 
-    const wheelRL = buildWheelGroup(false, -1);
-    wheelRL.position.set(-0.9 * TS, 0.5 * TS, -1.56 * TS);
+    const wheelRL = mkWheel(false, -1);
+    wheelRL.position.set(-rearWx, VAN_REAR_WHEEL_Y, VAN_REAR_WHEEL_Z);
 
-    const wheelRR = buildWheelGroup(false, 1);
-    wheelRR.position.set(0.9 * TS, 0.5 * TS, -1.56 * TS);
+    const wheelRR = mkWheel(false, 1);
+    wheelRR.position.set(rearWx, VAN_REAR_WHEEL_Y, VAN_REAR_WHEEL_Z);
 
     root.add(steerFL, steerFR, wheelRL, wheelRR);
     root.visible = false;
     rootGroup.add(root);
 
     visualSlots.push({
+      isVan: slotIsVan,
       root,
       bodyPivot,
+      rearDoorL,
+      rearDoorR,
       steerFL,
       steerFR,
       wheelFL,
       wheelFR,
       wheelRL,
       wheelRR,
-      brakeLampMesh,
+      brakeLampMeshes,
       bodyVariantMeshes,
+      doorLVariantMeshes,
+      doorRVariantMeshes,
       bodyMatrixWorld: new THREE.Matrix4(),
       visible: false,
     });
@@ -1685,6 +1864,7 @@ export function createDrivingTruckSystem(
     const th = hashCoords(seed, bay.bx, bay.bz, 409 + i * 37);
     actors.push({
       id: i,
+      isVan: i % 3 === 1,
       variantIdx: th % paintPool.length,
       withCargo: (th & 3) !== 0,
       phase: 'PARKED_IN_YARD',
@@ -1747,6 +1927,8 @@ export function createDrivingTruckSystem(
       lastDwellDuration: initDwell,
       hasMoved: false,
       completedTrips: 0,
+      rearDoorOpen: 0,
+      rearDoorHoldTimer: 0,
     });
   }
 
@@ -1905,6 +2087,33 @@ export function createDrivingTruckSystem(
 
     for (let i = 0; i < actors.length; i++) {
       const actor = actors[i];
+
+      if (actor.isVan) {
+        if (actor.rearDoorHoldTimer > 0) {
+          actor.rearDoorHoldTimer = Math.max(0, actor.rearDoorHoldTimer - dt);
+        }
+        let wantRearDoors = actor.rearDoorHoldTimer > 0;
+        if (!wantRearDoors && Math.abs(actor.signedSpeed) < 2.2) {
+          const pdx = playerPos.x - actor.x;
+          const pdz = playerPos.z - actor.z;
+          if (pdx * pdx + pdz * pdz < 5.0 * 5.0 && Math.abs(playerPos.y - (actor.y + 1.7)) < 2.0) {
+            const relAlong = pdx * actor.fwdX + pdz * actor.fwdZ;
+            const relLat = pdx * -actor.fwdZ + pdz * actor.fwdX;
+            if (relAlong >= -4.4 && relAlong <= -1.8 && Math.abs(relLat) <= 1.65) {
+              wantRearDoors = true;
+            }
+          }
+        }
+        actor.rearDoorOpen = THREE.MathUtils.damp(
+          actor.rearDoorOpen,
+          wantRearDoors ? 1 : 0,
+          6.2,
+          dt
+        );
+      } else {
+        actor.rearDoorOpen = 0;
+        actor.rearDoorHoldTimer = 0;
+      }
 
       // Reposition off-screen far-away parked/finished trucks when player travels across the city
       const distPlayer = Math.hypot(actor.x - playerPos.x, actor.z - playerPos.z);
@@ -2518,12 +2727,28 @@ export function createDrivingTruckSystem(
       slot.wheelRL.rotation.x = actor.wheelRotRear;
       slot.wheelRR.rotation.x = actor.wheelRotRear;
 
-      slot.brakeLampMesh.material = actor.isBraking ? brakeOnMat : brakeIdleMat;
+      const brakeMat = actor.isBraking ? brakeOnMat : brakeIdleMat;
+      for (let b = 0; b < slot.brakeLampMeshes.length; b++) {
+        slot.brakeLampMeshes[b].material = brakeMat;
+      }
 
       for (let m = 0; m < slot.bodyVariantMeshes.length; m++) {
         const entry = slot.bodyVariantMeshes[m];
         entry.mesh.visible =
           entry.variant === actor.variantIdx && entry.withCargo === actor.withCargo;
+      }
+
+      if (slot.isVan && slot.rearDoorL && slot.rearDoorR) {
+        for (let m = 0; m < slot.doorLVariantMeshes.length; m++) {
+          const entry = slot.doorLVariantMeshes[m];
+          entry.mesh.visible = entry.variant === actor.variantIdx;
+        }
+        for (let m = 0; m < slot.doorRVariantMeshes.length; m++) {
+          const entry = slot.doorRVariantMeshes[m];
+          entry.mesh.visible = entry.variant === actor.variantIdx;
+        }
+        slot.rearDoorL.rotation.y = -actor.rearDoorOpen * 1.55;
+        slot.rearDoorR.rotation.y = actor.rearDoorOpen * 1.55;
       }
 
       slot.root.updateMatrixWorld(true);
@@ -2541,8 +2766,8 @@ export function createDrivingTruckSystem(
       const actor = actors[i];
       const m = slot.bodyMatrixWorld.elements;
       const hl = headlightPool[i];
-      const ly = 1.08 * TS - BODY_PIVOT_Y;
-      const lz = 2.58 * TS;
+      const ly = (actor.isVan ? VAN_HEADLIGHT_Y : 1.08 * TS) - BODY_PIVOT_Y;
+      const lz = actor.isVan ? VAN_HEADLIGHT_Z + 0.04 : 2.58 * TS;
       hl.origin.set(
         m[4] * ly + m[8] * lz + m[12],
         m[5] * ly + m[9] * lz + m[13],
@@ -2666,6 +2891,7 @@ export function createDrivingTruckSystem(
         bestDist = dBed;
         best = {
           truckId: a.id,
+          isVan: a.isVan,
           relAlong: THREE.MathUtils.clamp(
             relAlong,
             TRUCK_BED_MIN_ALONG + 0.12,
@@ -2695,6 +2921,7 @@ export function createDrivingTruckSystem(
       if (a.id !== truckId) continue;
       const target: TruckRiderState = out ?? {
         truckId: a.id,
+        isVan: a.isVan,
         x: 0,
         y: 0,
         z: 0,
@@ -2710,13 +2937,15 @@ export function createDrivingTruckSystem(
         destLabel: '',
       };
       target.truckId = a.id;
+      target.isVan = a.isVan;
       target.x = a.x;
       target.y = a.y;
       target.z = a.z;
       target.fwdX = a.fwdX;
       target.fwdZ = a.fwdZ;
       target.yaw = a.yaw;
-      target.bedFloorY = a.y + TRUCK_BED_FLOOR_Y + a.cabBounceY;
+      target.bedFloorY =
+        a.y + (a.isVan ? VAN_CARGO_FLOOR_Y : TRUCK_BED_FLOOR_Y) + a.cabBounceY;
       target.cabPitchRad = a.cabPitchRad;
       target.cabRollRad = a.cabRollRad;
       target.cabBounceY = a.cabBounceY;
@@ -2749,11 +2978,24 @@ export function createDrivingTruckSystem(
       slot.bodyPivot.position.set(actor.cabLatJiggle, BODY_PIVOT_Y + actor.cabBounceY, 0);
       slot.bodyPivot.rotation.set(actor.cabPitchRad, 0, actor.cabRollRad);
       slot.root.updateMatrixWorld(true);
-      out.set(-relLat, TRUCK_BED_FLOOR_Y + 1.72 - BODY_PIVOT_Y, relAlong);
+      const localEyeY = actor.isVan
+        ? VAN_CARGO_FLOOR_Y + VAN_RIDER_EYE_OFFSET_Y - BODY_PIVOT_Y
+        : TRUCK_BED_FLOOR_Y + 1.72 - BODY_PIVOT_Y;
+      out.set(-relLat, localEyeY, relAlong);
       slot.bodyPivot.localToWorld(out);
       return true;
     }
     return false;
+  }
+
+  function triggerRearDoorOpen(truckId: number, durationSec = 1.4): void {
+    for (let i = 0; i < actors.length; i++) {
+      if (actors[i].id !== truckId) continue;
+      if (actors[i].isVan) {
+        actors[i].rearDoorHoldTimer = Math.max(actors[i].rearDoorHoldTimer, durationSec);
+      }
+      return;
+    }
   }
 
   function getTruckBodyTiltQuaternion(
@@ -2877,10 +3119,12 @@ export function createDrivingTruckSystem(
       if (!sphereIntersectsCone(a.x, a.y + 1.5, a.z, 4.4, cone)) continue;
 
       const slot = visualSlots[i];
+      const occs = a.isVan ? vanNearOccluders : nearOccluders;
+      const maxF = a.isVan ? vanNearMaxFloats : nearMaxFloats;
       const dx = a.x - cone.origin.x;
       const dz = a.z - cone.origin.z;
       if (dx * dx + dz * dz <= detailDistSq) {
-        const buf = getBuffer(ptr + nearMaxFloats);
+        const buf = getBuffer(ptr + maxF);
         let bodyMat: THREE.Matrix4;
         if (slot.visible) {
           bodyMat = slot.bodyMatrixWorld;
@@ -2890,11 +3134,33 @@ export function createDrivingTruckSystem(
           _occBodyMat.compose(_occFarPos, _occFarQuat, _occBodyScale);
           bodyMat = _occBodyMat;
         }
-        for (let k = 0; k < nearOccluders.length; k++) {
-          const rec = nearOccluders[k];
+        for (let k = 0; k < occs.length; k++) {
+          const rec = occs[k];
           _occWorldMat.multiplyMatrices(bodyMat, rec.matrix);
           ptr = extrudePerspectiveIntoBuffer(
             rec.template,
+            _occWorldMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+        if (a.isVan && slot.visible && slot.rearDoorL && slot.rearDoorR) {
+          _occWorldMat.multiplyMatrices(slot.rearDoorL.matrixWorld, vanDoorOccLocalMatL);
+          ptr = extrudePerspectiveIntoBuffer(
+            UNIT_BOX_OCCLUDER,
+            _occWorldMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+          _occWorldMat.multiplyMatrices(slot.rearDoorR.matrixWorld, vanDoorOccLocalMatR);
+          ptr = extrudePerspectiveIntoBuffer(
+            UNIT_BOX_OCCLUDER,
             _occWorldMat,
             cone.origin,
             extrudeDist,
@@ -2943,12 +3209,36 @@ export function createDrivingTruckSystem(
       if (dSq > maxDistSq) continue;
 
       if (dSq <= detailDistSq) {
-        const buf = getBuffer(ptr + nearMaxFloats);
-        for (let k = 0; k < nearOccluders.length; k++) {
-          const rec = nearOccluders[k];
+        const occs = a.isVan ? vanNearOccluders : nearOccluders;
+        const maxF = a.isVan ? vanNearMaxFloats : nearMaxFloats;
+        const buf = getBuffer(ptr + maxF);
+        for (let k = 0; k < occs.length; k++) {
+          const rec = occs[k];
           _occWorldMat.multiplyMatrices(slot.bodyMatrixWorld, rec.matrix);
           ptr = extrudeTemplateIntoBuffer(
             rec.template,
+            _occWorldMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+        if (a.isVan && slot.rearDoorL && slot.rearDoorR) {
+          _occWorldMat.multiplyMatrices(slot.rearDoorL.matrixWorld, vanDoorOccLocalMatL);
+          ptr = extrudeTemplateIntoBuffer(
+            UNIT_BOX_OCCLUDER,
+            _occWorldMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+          _occWorldMat.multiplyMatrices(slot.rearDoorR.matrixWorld, vanDoorOccLocalMatR);
+          ptr = extrudeTemplateIntoBuffer(
+            UNIT_BOX_OCCLUDER,
             _occWorldMat,
             lightDir,
             extrudeDist,
@@ -2979,6 +3269,7 @@ export function createDrivingTruckSystem(
   function getDebugSnapshots(): DrivingTruckDebugSnapshot[] {
     return actors.map((a) => ({
       id: a.id,
+      isVan: a.isVan,
       phase: a.phase,
       originBayId: a.originBay.id,
       destBayId: a.destBay ? a.destBay.id : '',
@@ -3014,6 +3305,7 @@ export function createDrivingTruckSystem(
     getTruckRiderStateById,
     computeTruckBedEyeWorld,
     getTruckBodyTiltQuaternion,
+    triggerRearDoorOpen,
     resolvePlayerCollision,
     appendShadowOccluders,
     appendDirectionalShadowOccluders,

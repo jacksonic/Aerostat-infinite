@@ -304,6 +304,11 @@ export function createCityGenerator(
       if (rec.parkedCar) {
         cachedParkedCars.push(rec.parkedCar);
       }
+      if (rec.parkedCars) {
+        for (let pi = 0; pi < rec.parkedCars.length; pi++) {
+          cachedParkedCars.push(rec.parkedCars[pi]);
+        }
+      }
     }
 
     // Re-bake vehicle headlight shadow volumes against all loaded surface occluders (including adjacent blocks,

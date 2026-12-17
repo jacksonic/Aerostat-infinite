@@ -408,6 +408,7 @@ export class ExplorationEngine {
   private ridePrompt: string | null = null;
   private ridingTruckScratch: TruckRiderState = {
     truckId: 0,
+    isVan: false,
     x: 0,
     y: 0,
     z: 0,
@@ -1103,10 +1104,12 @@ export class ExplorationEngine {
         this.ridingTruckScratch
       );
       const curLat = this.ridingTruck.relLat;
+      const exitedTruckId = this.ridingTruck.truckId;
       this.ridingTruck = null;
       this.ridePrompt = null;
       this.velocity.set(0, 0, 0);
       if (st) {
+        this.drivingTrucks.triggerRearDoorOpen(exitedTruckId, 1.5);
         const sideX = -st.fwdZ;
         const sideZ = st.fwdX;
         const prefSide: -1 | 1 = curLat >= 0 ? 1 : -1;
@@ -1184,7 +1187,10 @@ export class ExplorationEngine {
     const st = this.drivingTrucks.getTruckRiderStateById(truckId, this.ridingTruckScratch);
     if (!st) return false;
     this.ridingTruck = { truckId, relAlong, relLat, lastYaw: st.yaw };
-    this.ridePrompt = 'Riding in Truck Bed · Press E to Step Off';
+    this.ridePrompt = st.isVan
+      ? 'Riding in Cargo Van · Press E to Step Off'
+      : 'Riding in Truck Bed · Press E to Step Off';
+    this.drivingTrucks.triggerRearDoorOpen(truckId, 1.5);
     this.drivingTrucks.computeTruckBedEyeWorld(truckId, relAlong, relLat, this.playerPos);
     this.velocity.set(0, 0, 0);
     this.emitTelemetryNow();
@@ -1922,6 +1928,7 @@ export class ExplorationEngine {
           TRUCK_BED_HALF_LAT
         );
         if (canStepOffTailgate && rawAlong < TRUCK_BED_MIN_ALONG - 0.22) {
+          this.drivingTrucks.triggerRearDoorOpen(this.ridingTruck.truckId, 1.45);
           const exitX = st.x - st.fwdX * (TRUCK_HALF_LEN + 0.78) + sideX * nextLat;
           const exitZ = st.z - st.fwdZ * (TRUCK_HALF_LEN + 0.78) + sideZ * nextLat;
           const gy = this.city.getGroundHeightAt(exitX, exitZ, 0);
@@ -1943,7 +1950,9 @@ export class ExplorationEngine {
           nextLat,
           this.playerPos
         );
-        this.ridePrompt = 'Riding in Truck Bed · Press E to Step Off';
+        this.ridePrompt = st.isVan
+          ? 'Riding in Cargo Van · Press E to Step Off'
+          : 'Riding in Truck Bed · Press E to Step Off';
         return Math.hypot(velAlong, velLat) * 0.5;
       }
       this.ridingTruck = null;
@@ -3087,20 +3096,22 @@ export class ExplorationEngine {
         if (st) {
           const velTowardTruck = this.velocity.x * st.fwdX + this.velocity.z * st.fwdZ;
           if (velTowardTruck > 0.35) {
-            const sideX = -st.fwdZ;
-            const sideZ = st.fwdX;
             this.ridingTruck = {
               truckId: truckCandPre.truckId,
               relAlong: TRUCK_BED_MIN_ALONG + 0.16,
               relLat: truckCandPre.relLat,
               lastYaw: st.yaw,
             };
-            this.playerPos.set(
-              st.x + this.ridingTruck.relAlong * st.fwdX + this.ridingTruck.relLat * sideX,
-              st.bedFloorY + 1.72,
-              st.z + this.ridingTruck.relAlong * st.fwdZ + this.ridingTruck.relLat * sideZ
+            this.drivingTrucks.triggerRearDoorOpen(truckCandPre.truckId, 1.35);
+            this.drivingTrucks.computeTruckBedEyeWorld(
+              truckCandPre.truckId,
+              this.ridingTruck.relAlong,
+              this.ridingTruck.relLat,
+              this.playerPos
             );
-            this.ridePrompt = 'Riding in Truck Bed · Press E to Step Off';
+            this.ridePrompt = st.isVan
+              ? 'Riding in Cargo Van · Press E to Step Off'
+              : 'Riding in Truck Bed · Press E to Step Off';
             return Math.hypot(this.velocity.x, this.velocity.z);
           }
         }
@@ -3207,7 +3218,9 @@ export class ExplorationEngine {
       if (nearCar && (!nearTruck || nearCar.distance <= nearTruck.distance)) {
         this.ridePrompt = `Press E to Ride in ${nearCar.vehicleLabel} Rear Seat`;
       } else if (nearTruck) {
-        this.ridePrompt = 'Press E to Climb into Truck Bed';
+        this.ridePrompt = nearTruck.isVan
+          ? 'Press E to Climb into Cargo Van'
+          : 'Press E to Climb into Truck Bed';
       } else {
         this.ridePrompt = null;
       }
@@ -3396,11 +3409,12 @@ export class ExplorationEngine {
         this.ridingTruck.truckId,
         this.ridingTruckScratch
       );
+      const rigLabel = st?.isVan ? '1930s Streamliner Cargo Van' : '1920s Freight Truck Bed';
       landmarkLabel = st
         ? st.phase === 'PARKED_IN_YARD'
-          ? `1920s Freight Truck Bed · Parked at ${st.destLabel}`
-          : `1920s Freight Truck Bed · Bound for ${st.destLabel}`
-        : '1920s Freight Truck Bed';
+          ? `${rigLabel} · Parked at ${st.destLabel}`
+          : `${rigLabel} · Bound for ${st.destLabel}`
+        : rigLabel;
     } else if (this.ridingStreetcar) {
       const st = this.streetcars.getStreetcarStateById(
         this.ridingStreetcar.routeIdx,

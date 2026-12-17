@@ -364,6 +364,7 @@ export interface CityBlockRecord {
   greenYardLights?: ConeLightData[];
   carHeadlights?: StaticCarHeadlightRig[];
   parkedCar?: TrafficVehicleObstacle;
+  parkedCars?: TrafficVehicleObstacle[];
   lightAnchors: LightAnchor[];
 }
 

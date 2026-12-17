@@ -20,7 +20,7 @@ import { StreetcarNetwork } from './streetcarNetwork';
 import {
   HotelCarBay,
   TRUCK_LANE_OFFSET,
-  getHotelCarBaysInRange,
+  getCarParkingBaysInRange,
   getMonorailStreetFootingObstacles,
   isTruckEWRoadOpen,
   isTruckNSRoadOpen,
@@ -33,7 +33,7 @@ export const CAR_WHEELBASE = 2.8; // Front z=+1.42, Rear z=-1.38
 export const CAR_REAR_SEAT_EYE_Y = 1.44;
 export const CAR_REAR_SEAT_ALONG = -0.56;
 export const CAR_REAR_SEAT_LAT = 0.34;
-export const CAR_POOL_SIZE = 10;
+export const CAR_POOL_SIZE = 20;
 
 export type DrivingCarPhase =
   | 'PARKED_AT_HOTEL'
@@ -95,6 +95,8 @@ export interface DrivingCarDebugSnapshot {
   phase: DrivingCarPhase;
   originBayId: string;
   destBayId: string;
+  originBayKind: 'hotel' | 'brownstone';
+  destBayKind: 'hotel' | 'brownstone' | '';
   originHotelName: string;
   destHotelName: string;
   x: number;
@@ -1308,7 +1310,7 @@ export function createDrivingCarSystem(
       })
       .sort((a, b) => a.score - b.score);
 
-    for (let di = 0; di < Math.min(12, scoredDests.length); di++) {
+    for (let di = 0; di < Math.min(18, scoredDests.length); di++) {
       const destBay = scoredDests[di].bay;
 
       interface SearchNode {
@@ -1640,7 +1642,7 @@ export function createDrivingCarSystem(
     }
     initializedCenterBx = centerBx;
     initializedCenterBz = centerBz;
-    cachedNearbyBays = getHotelCarBaysInRange(
+    cachedNearbyBays = getCarParkingBaysInRange(
       seed,
       centerBx - 9,
       centerBx + 9,
@@ -1738,17 +1740,28 @@ export function createDrivingCarSystem(
     refreshNearbyBays(centerBx, centerBz);
     if (actors.length > 0 || cachedNearbyBays.length === 0) return;
 
-    const sortedBays = [...cachedNearbyBays].sort((a, b) => {
-      const da = Math.hypot(a.parkX - px, a.parkZ - pz);
-      const db = Math.hypot(b.parkX - px, b.parkZ - pz);
-      return da - db;
-    });
+    const hotelBays = cachedNearbyBays
+      .filter((b) => b.bayKind === 'hotel')
+      .sort(
+        (a, b) => Math.hypot(a.parkX - px, a.parkZ - pz) - Math.hypot(b.parkX - px, b.parkZ - pz)
+      );
+    const brownstoneBays = cachedNearbyBays
+      .filter((b) => b.bayKind === 'brownstone')
+      .sort(
+        (a, b) => Math.hypot(a.parkX - px, a.parkZ - pz) - Math.hypot(b.parkX - px, b.parkZ - pz)
+      );
+    const sortedBays: HotelCarBay[] = [];
+    const maxLen = Math.max(hotelBays.length, brownstoneBays.length);
+    for (let k = 0; k < maxLen; k++) {
+      if (k < hotelBays.length) sortedBays.push(hotelBays[k]);
+      if (k < brownstoneBays.length) sortedBays.push(brownstoneBays[k]);
+    }
 
     const targetCount = Math.min(CAR_POOL_SIZE, Math.max(2, sortedBays.length - 1));
     for (let i = 0; i < targetCount; i++) {
       const bay = sortedBays[i];
       // Stagger initial departures within <= 28s so cars only stop up to 30s at a time
-      const initDwell = i < 4 ? 1.5 + i * 2.5 : Math.min(28.0, 10 + (i - 4) * 3.0 + rng() * 2.5);
+      const initDwell = Math.min(28.0, 1.2 + i * 1.35 + rng() * 0.8);
       spawnActorAtBay(i, bay, initDwell);
     }
   };
@@ -3013,6 +3026,8 @@ export function createDrivingCarSystem(
       phase: a.phase,
       originBayId: a.originBay.id,
       destBayId: a.destBay ? a.destBay.id : '',
+      originBayKind: a.originBay.bayKind,
+      destBayKind: a.destBay ? a.destBay.bayKind : '',
       originHotelName: a.originBay.hotelName,
       destHotelName: a.destBay ? a.destBay.hotelName : '',
       x: a.x,

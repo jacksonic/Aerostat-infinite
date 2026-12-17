@@ -39,6 +39,7 @@ import {
   SubwayStationGenerator,
 } from './subwayStation';
 import { getStorefrontYardBay } from './truckYards';
+import { VAN_HEADLIGHT_Y, VAN_HEADLIGHT_Z } from './streamlinerVan';
 
 const STOREFRONT_SHOPS: ReadonlyArray<{ name: string; subtitle: string }> = [
   { name: 'H. Vance & Sons', subtitle: 'Clothiers · Tailors' },
@@ -96,6 +97,8 @@ export function createStorefrontGenerator(
     buildStreetlamp,
     build1920sTruck,
     push1920sTruckCasters,
+    build1930sCargoVan,
+    push1930sCargoVanCasters,
     buildArtifactProp,
     placeStreetCrowdAndLetters,
   } = streetProps;
@@ -657,6 +660,7 @@ export function createStorefrontGenerator(
       halfSpanZ: number;
       colorIdx: number;
       isDead: boolean;
+      isVan: boolean;
       wheelMask: [boolean, boolean, boolean, boolean];
       withCargo: boolean;
       idSuffix: string;
@@ -696,6 +700,7 @@ export function createStorefrontGenerator(
         ? DEAD_WHEEL_MASKS[(th >>> 10) % DEAD_WHEEL_MASKS.length]
         : [true, true, true, true];
       const withCargo = !isDead && ((th >>> 13) % 100) < 86;
+      const isVan = ((th >>> 15) % 3) === 0;
 
       plannedTrucks.push({
         tx,
@@ -705,6 +710,7 @@ export function createStorefrontGenerator(
         halfSpanZ,
         colorIdx,
         isDead,
+        isVan,
         wheelMask,
         withCargo,
         idSuffix: `alley_trk_${slotIdx}`,
@@ -985,23 +991,32 @@ export function createStorefrontGenerator(
       z: number;
       baseY: number;
       rotY: number;
+      headY: number;
+      headZ: number;
       casterStart: number;
       casterEnd: number;
     }> = [];
     for (let ti = 0; ti < plannedTrucks.length; ti++) {
       const pt = plannedTrucks[ti];
-      const truck = build1920sTruck(mats, {
+      const vehicleOpts = {
         variantIdx: pt.colorIdx,
         withCargo: pt.withCargo,
         isDead: pt.isDead,
         wheelMask: pt.wheelMask,
-      });
+      };
+      const truck = pt.isVan
+        ? build1930sCargoVan(mats, vehicleOpts)
+        : build1920sTruck(mats, vehicleOpts);
       truck.position.set(pt.tx, ALLEY_TOP_Y, pt.tz);
       truck.rotation.y = pt.rotY;
       localRotGroup.add(truck);
 
       const casterStart = staticCasters.length;
-      push1920sTruckCasters(staticCasters, cx, cz, rotSteps, pt.tx, pt.tz, pt.rotY, ALLEY_TOP_Y);
+      if (pt.isVan) {
+        push1930sCargoVanCasters(staticCasters, cx, cz, rotSteps, pt.tx, pt.tz, pt.rotY, ALLEY_TOP_Y);
+      } else {
+        push1920sTruckCasters(staticCasters, cx, cz, rotSteps, pt.tx, pt.tz, pt.rotY, ALLEY_TOP_Y);
+      }
       const casterEnd = staticCasters.length;
 
       const fwdX = Math.sin(pt.rotY);
@@ -1028,6 +1043,8 @@ export function createStorefrontGenerator(
           z: pt.tz,
           baseY: ALLEY_TOP_Y,
           rotY: pt.rotY,
+          headY: pt.isVan ? VAN_HEADLIGHT_Y : 1.3,
+          headZ: pt.isVan ? VAN_HEADLIGHT_Z : 3.06,
           casterStart,
           casterEnd,
         });
@@ -1175,10 +1192,10 @@ export function createStorefrontGenerator(
         Math.cos(info.rotY) * horiz,
         rotSteps
       );
-      const localHeadX = info.x + Math.sin(info.rotY) * 3.06;
-      const localHeadZ = info.z + Math.cos(info.rotY) * 3.06;
+      const localHeadX = info.x + Math.sin(info.rotY) * info.headZ;
+      const localHeadZ = info.z + Math.cos(info.rotY) * info.headZ;
       const [worldOx, worldOz] = localToWorldXZ(localHeadX, localHeadZ, cx, cz, rotSteps);
-      const originVec = new THREE.Vector3(worldOx, info.baseY + 1.3, worldOz);
+      const originVec = new THREE.Vector3(worldOx, info.baseY + info.headY, worldOz);
 
       const outerAng = 0.31;
       const innerAng = 0.14;
