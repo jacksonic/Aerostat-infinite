@@ -598,6 +598,22 @@ export function createCityGenerator(
     });
   }
 
+  // Generators assign a nominal footprint box, but many blocks own geometry
+  // that protrudes past it (streetcar wires and poles, monorail viaducts,
+  // lampposts, awnings, piers). Frustum culling tests only this box, so union
+  // the real content bounds in; otherwise such geometry vanishes when the
+  // camera looks slightly away from the block's footprint.
+  const contentBounds = new THREE.Box3();
+  function expandBlockBoundsToContents(rec: CityBlockRecord) {
+    // The group is not parented yet, so its world matrix is its local one.
+    rec.group.updateMatrixWorld(true);
+    contentBounds.makeEmpty();
+    contentBounds.setFromObject(rec.group);
+    if (!contentBounds.isEmpty()) {
+      rec.boundingBox.union(contentBounds.expandByScalar(0.5));
+    }
+  }
+
   const RADIUS = 3; // 7x7 = 49 blocks (490m x 490m active world, streaming beyond 206m fade rim)
 
   const updateAroundPlayer = (playerX: number, playerZ: number) => {
@@ -614,6 +630,7 @@ export function createCityGenerator(
         needed.add(key);
         if (!activeBlocks.has(key)) {
           const rec = createBlock(bx, bz);
+          expandBlockBoundsToContents(rec);
           activeBlocks.set(key, rec);
           rootGroup.add(rec.group);
           changed = true;
