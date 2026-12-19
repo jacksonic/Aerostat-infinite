@@ -7,6 +7,7 @@ import {
   ExplorerTelemetry,
   HighlightsMode,
   LightAnchor,
+  PlayerPose,
   StaticCarHeadlightRig,
   TrafficVehicleObstacle,
   WaterShaderMode,
@@ -1438,6 +1439,42 @@ export class ExplorationEngine {
     this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
     this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    this.emitTelemetryNow();
+  }
+
+  public getSeed(): number {
+    return this.seed;
+  }
+
+  /** Current eye position and view angles, for saving or sharing a location. */
+  public getPlayerPose(): PlayerPose {
+    let y = this.playerPos.y;
+    if (this.ridingAirship) {
+      // The airship drifts away; save the street below instead of mid-air.
+      y = this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, 0) + 1.72;
+    }
+    return { x: this.playerPos.x, y, z: this.playerPos.z, yaw: this.yaw, pitch: this.pitch };
+  }
+
+  /** Teleport to a previously saved pose (dismounting any vehicle). */
+  public setPlayerPose(pose: PlayerPose): void {
+    if (![pose.x, pose.y, pose.z, pose.yaw, pose.pitch].every(Number.isFinite)) return;
+    const pitch = THREE.MathUtils.clamp(pose.pitch, -1.32, 1.38);
+    this.playerPos.set(pose.x, pose.y, pose.z);
+    this.yaw = pose.yaw;
+    this.targetYaw = pose.yaw;
+    this.pitch = pitch;
+    this.targetPitch = pitch;
+    this.velocity.set(0, 0, 0);
+    this.ridingTrain = null;
+    this.ridingStreetcar = null;
+    this.ridingTruck = null;
+    this.ridingCar = null;
+    this.ridingAirship = false;
+    this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+    this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    this.perfMonitor.resetWarmup();
     this.emitTelemetryNow();
   }
 

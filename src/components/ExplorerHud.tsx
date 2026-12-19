@@ -1,13 +1,15 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Building2,
   Car,
+  Check,
   ChevronDown,
   ChevronUp,
   Flashlight,
   Gamepad2,
   Landmark,
+  Link2,
   MousePointerClick,
   Navigation,
   RefreshCw,
@@ -43,6 +45,7 @@ interface ExplorerHudProps {
   onTeleportSubway: () => void;
   onTeleportShip: () => void;
   onNewSeed: () => void;
+  onShareLocation: () => Promise<boolean>;
   onLockPointer: () => void;
   onTouchMove: (x: number, y: number) => void;
   onInspectHovered: () => void;
@@ -70,11 +73,26 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onTeleportSubway,
   onTeleportShip,
   onNewSeed,
+  onShareLocation,
   onLockPointer,
   onTouchMove,
   onInspectHovered,
 }) => {
   const hovered = telemetry.hoveredArtifact;
+  const [shareState, setShareState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const shareResetTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (shareResetTimer.current !== null) window.clearTimeout(shareResetTimer.current);
+    },
+    []
+  );
+  const handleShareClick = async () => {
+    const ok = await onShareLocation();
+    setShareState(ok ? 'copied' : 'failed');
+    if (shareResetTimer.current !== null) window.clearTimeout(shareResetTimer.current);
+    shareResetTimer.current = window.setTimeout(() => setShareState('idle'), 2000);
+  };
   const triLabel =
     telemetry.renderTriangles >= 1000
       ? `${(telemetry.renderTriangles / 1000).toFixed(1)}k tris`
@@ -488,6 +506,27 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>New City</span>
+          </button>
+
+          {/* Share Location Link */}
+          <button
+            type="button"
+            onClick={handleShareClick}
+            title="Save your location and city seed to the URL and copy the link"
+            className="min-h-[40px] inline-flex items-center gap-1.5 bg-[#171B24] px-3 py-1.5 text-xs font-medium text-[#C7BFB0] hover:text-[#F3ECE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {shareState === 'copied' ? (
+              <Check className="w-3.5 h-3.5 text-[#58A67D]" />
+            ) : (
+              <Link2 className="w-3.5 h-3.5 text-[#C89B54]" />
+            )}
+            <span aria-live="polite">
+              {shareState === 'copied'
+                ? 'Link Copied'
+                : shareState === 'failed'
+                  ? 'Link in URL'
+                  : 'Copy Link'}
+            </span>
           </button>
         </div>
       </div>

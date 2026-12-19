@@ -371,6 +371,15 @@ export interface CityBlockRecord {
 export type WaterShaderMode = 'waves' | 'specular' | 'flat';
 export type HighlightsMode = 'off' | 'on' | 'auto';
 
+/** Player eye position (world metres) and view angles (radians). */
+export interface PlayerPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
 export interface ExplorerTelemetry {
   intersection: string;
   districtLabel: string;

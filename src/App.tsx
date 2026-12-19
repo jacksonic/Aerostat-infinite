@@ -10,6 +10,16 @@ import {
   ExplorerTelemetry,
   WorldArtifact,
 } from './types/world';
+import {
+  AUTOSAVE_INTERVAL_MS,
+  SavedLocation,
+  buildLocationUrl,
+  clearLocationFromUrl,
+  copyText,
+  loadAutosave,
+  readLocationFromUrl,
+  writeAutosave,
+} from './utils/savedLocation';
 
 const INITIAL_TELEMETRY: ExplorerTelemetry = {
   intersection: 'Broadway & W. 34th St',
@@ -51,9 +61,14 @@ export default function App() {
     detectTouchDevice()
   );
 
-  const [seed, setSeed] = useState<number>(193408);
+  // A shared location link takes priority over the local auto-save.
+  const [initialLocation] = useState<SavedLocation | null>(
+    () => readLocationFromUrl() ?? loadAutosave()
+  );
+
+  const [seed, setSeed] = useState<number>(initialLocation?.seed ?? 193408);
   const [entered, setEntered] = useState<boolean>(false);
-  const [preset, setPreset] = useState<AtmospherePreset>('dusk');
+  const [preset, setPreset] = useState<AtmospherePreset>(initialLocation?.preset ?? 'dusk');
   const [muted, setMuted] = useState<boolean>(false);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [contextLost, setContextLost] = useState<boolean>(false);
@@ -123,12 +138,40 @@ export default function App() {
     });
     engineRef.current = engine;
 
+    if (initialLocation?.pose) engine.setPlayerPose(initialLocation.pose);
+    if (initialLocation?.preset) engine.setAtmospherePreset(initialLocation.preset);
+    // The link has been consumed; later reloads resume from the auto-save.
+    clearLocationFromUrl();
+
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
     // Initialize WebGL canvas once on mount; seed changes call regenerateCity()
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Silent auto-save of seed, location and atmosphere to localStorage.
+  const presetRef = useRef(preset);
+  useEffect(() => {
+    presetRef.current = preset;
+  }, [preset]);
+  useEffect(() => {
+    const save = () => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      writeAutosave({
+        seed: engine.getSeed(),
+        pose: engine.getPlayerPose(),
+        preset: presetRef.current,
+      });
+    };
+    const timer = window.setInterval(save, AUTOSAVE_INTERVAL_MS);
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', save);
+    };
   }, []);
 
   // Global HUD shortcuts (H to collapse dock, J to toggle archive, Escape to close modals)
@@ -239,6 +282,14 @@ export default function App() {
     handleSeedChange(nextSeed);
   };
 
+  const handleShareLocation = useCallback(async (): Promise<boolean> => {
+    const engine = engineRef.current;
+    if (!engine) return false;
+    const url = buildLocationUrl(engine.getSeed(), engine.getPlayerPose());
+    window.history.replaceState(window.history.state, '', url);
+    return copyText(url);
+  }, []);
+
   const handleTouchMove = useCallback((x: number, y: number) => {
     engineRef.current?.setTouchMove(x, y);
   }, []);
@@ -301,6 +352,7 @@ export default function App() {
           onTeleportSubway={handleTeleportSubway}
           onTeleportShip={handleTeleportShip}
           onNewSeed={handleNewRandomCity}
+          onShareLocation={handleShareLocation}
           onLockPointer={() => engineRef.current?.requestPointerLock()}
           onTouchMove={handleTouchMove}
           onInspectHovered={handleInspectHovered}

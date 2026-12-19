@@ -1,0 +1,124 @@
+import { AtmospherePreset, PlayerPose } from '../types/world';
+
+/**
+ * Persistence helpers for the explorer's location: a silent periodic auto-save
+ * in localStorage, plus shareable `?seed=…&pos=x,y,z&view=yaw,pitch` links.
+ */
+
+export const AUTOSAVE_INTERVAL_MS = 10_000;
+const AUTOSAVE_KEY = 'aerostat-infinite:autosave:v1';
+const MAX_SEED = 999999;
+const ATMOSPHERE_PRESETS: readonly AtmospherePreset[] = ['dusk', 'midnight', 'dawn'];
+
+export interface SavedLocation {
+  seed: number;
+  pose?: PlayerPose;
+  preset?: AtmospherePreset;
+}
+
+function parseSeed(value: unknown): number | null {
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > MAX_SEED) return null;
+  return n;
+}
+
+function parsePose(value: unknown): PlayerPose | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const p = value as Record<string, unknown>;
+  const pose = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch };
+  return Object.values(pose).every((v) => typeof v === 'number' && Number.isFinite(v))
+    ? (pose as PlayerPose)
+    : undefined;
+}
+
+function parsePreset(value: unknown): AtmospherePreset | undefined {
+  return ATMOSPHERE_PRESETS.includes(value as AtmospherePreset)
+    ? (value as AtmospherePreset)
+    : undefined;
+}
+
+function parseNumberList(value: string | null, count: number): number[] | null {
+  if (!value) return null;
+  const parts = value.split(',').map(Number);
+  return parts.length === count && parts.every(Number.isFinite) ? parts : null;
+}
+
+/** Reads a location from the page URL query string, if one is present. */
+export function readLocationFromUrl(): SavedLocation | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const seed = parseSeed(params.get('seed'));
+  if (seed === null) return null;
+  const pos = parseNumberList(params.get('pos'), 3);
+  const view = parseNumberList(params.get('view'), 2) ?? [0, 0.08];
+  const pose = pos
+    ? { x: pos[0], y: pos[1], z: pos[2], yaw: view[0], pitch: view[1] }
+    : undefined;
+  return { seed, pose };
+}
+
+/** Removes location parameters from the address bar without reloading. */
+export function clearLocationFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('seed')) return;
+  for (const key of ['seed', 'pos', 'view']) url.searchParams.delete(key);
+  window.history.replaceState(window.history.state, '', url.toString());
+}
+
+/** Builds a shareable URL for the current page encoding the seed and pose. */
+export function buildLocationUrl(seed: number, pose: PlayerPose): string {
+  const url = new URL(window.location.href);
+  url.searchParams.set('seed', String(seed));
+  url.searchParams.set('pos', [pose.x, pose.y, pose.z].map((v) => v.toFixed(2)).join(','));
+  url.searchParams.set('view', [pose.yaw, pose.pitch].map((v) => v.toFixed(3)).join(','));
+  // Commas are valid in query strings; keep them readable in shared links.
+  return url.toString().replace(/%2C/gi, ',');
+}
+
+export function loadAutosave(): SavedLocation | null {
+  try {
+    const raw = window.localStorage.getItem(AUTOSAVE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as Record<string, unknown>;
+    const seed = parseSeed(data.seed);
+    if (seed === null) return null;
+    return { seed, pose: parsePose(data.pose), preset: parsePreset(data.preset) };
+  } catch {
+    return null;
+  }
+}
+
+export function writeAutosave(state: SavedLocation): void {
+  try {
+    window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(state));
+  } catch {
+    // Storage may be unavailable (private mode, quota); auto-save is best effort.
+  }
+}
+
+/** Copies text to the clipboard, falling back to execCommand on insecure origins. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the legacy path.
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
