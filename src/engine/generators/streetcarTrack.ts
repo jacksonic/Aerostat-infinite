@@ -10,6 +10,8 @@ import {
   OCEAN_START_BZ,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  classifyBlockKind,
+  getLowriseRotSteps,
   isInsideOppositeUnionPlatform,
   localBoxToWorldAABB,
   pushLightAnchor,
@@ -231,6 +233,35 @@ export function createStreetcarTrackGenerator(
       return false;
     };
 
+    // Sidewalk strips in front of alley mouths, in block-local coordinates. Storefront
+    // service alleys and brownstone mews run along local X between the rear walls
+    // (|z| < 5.8); district blocks have narrow cross alleys between their four towers.
+    const ALLEY_MOUTH_PAD = 0.9;
+    const ALLEY_SIDEWALK_MIN = 18.5;
+    const isInFrontOfAlleyMouth = (wx: number, wz: number): boolean => {
+      const abx = Math.round(wx / GRID_STEP);
+      const abz = Math.round(wz / GRID_STEP);
+      const kind = classifyBlockKind(seed, abx, abz);
+      const acx = abx * GRID_STEP;
+      const acz = abz * GRID_STEP;
+      if (kind === 'storefront' || kind === 'brownstone') {
+        const [lx, lz] = worldToLocalXZ(wx, wz, acx, acz, getLowriseRotSteps(seed, abx, abz));
+        return Math.abs(lx) >= ALLEY_SIDEWALK_MIN && Math.abs(lz) < 5.8 + ALLEY_MOUTH_PAD;
+      }
+      if (kind === 'district') {
+        const lx = wx - acx;
+        const lz = wz - acz;
+        const inSpan = (v: number, lo: number, hi: number) =>
+          v > lo - ALLEY_MOUTH_PAD && v < hi + ALLEY_MOUTH_PAD;
+        // North/south mouths of the N-S alley, west/east mouths of the E-W alley
+        if (lz <= -ALLEY_SIDEWALK_MIN && inSpan(lx, -2.0, 2.5)) return true;
+        if (lz >= ALLEY_SIDEWALK_MIN && inSpan(lx, -0.5, 2.5)) return true;
+        if (lx <= -ALLEY_SIDEWALK_MIN && inSpan(lz, -1.0, 3.0)) return true;
+        if (lx >= ALLEY_SIDEWALK_MIN && inSpan(lz, -0.5, 2.5)) return true;
+      }
+      return false;
+    };
+
     const isPointOnSidewalkOrQuay = (wx: number, wz: number): boolean => {
       const mbx = Math.round(wx / GRID_STEP);
       const mbz = Math.round(wz / GRID_STEP);
@@ -257,6 +288,9 @@ export function createStreetcarTrackGenerator(
         return false;
       }
       if (isNearBrownstoneCarBay(wx, wz)) {
+        return false;
+      }
+      if (isInFrontOfAlleyMouth(wx, wz)) {
         return false;
       }
       return true;
