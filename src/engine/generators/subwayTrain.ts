@@ -14,14 +14,18 @@ import {
   sphereIntersectsCone,
 } from '../shadowVolumes';
 import {
+  DIAG_HALF_SPAN_U,
   DIAG_STATION_SPACING,
   DIAG_TRACK_V,
+  GRID_STEP,
   MONO_BOGIE_HALF_BASE,
   MONO_FLOOR_Y,
+  MONO_HALF_SPAN_U,
   MONO_LOOP_ARC2_LEN,
   MONO_LOOP_FILLET_R,
   MONO_LOOP_LEN,
   MONO_LOOP_RADIUS,
+  MONO_NORTH_MAX_STATION_BX,
   MONO_RAIL_Y,
   MONO_STATION_SPACING,
   MONO_TRACK_V,
@@ -31,7 +35,10 @@ import {
   RED_LOOP_CENTER_Z,
   RED_LOOP_LEN,
   RED_UNION_Q,
+  RED_YARD_MIN_B,
+  RED_YARD_RAMP_B,
   evalRedTrackPoint,
+  getGreenLineMaxAbsBx,
 } from './shared';
 import {
   MonoDetourInterval,
@@ -3900,6 +3907,12 @@ export function createSubwayTrainSystem(
           const trainX = (g * STATION_SPACING + evalRes.s + shudder.along) * dirSign;
           const trainY = -7.02 + shudder.y;
 
+          const lineBz = Math.round(lineZ / GRID_STEP);
+          const maxAbsBx = getGreenLineMaxAbsBx(lineBz);
+          if (maxAbsBx < 0 || Math.abs(trainX) > (maxAbsBx + 0.85) * GRID_STEP) {
+            continue;
+          }
+
           if (
             lineZ === 0 &&
             ((trainX > 490.0 && trainX < 910.0) ||
@@ -4064,10 +4077,19 @@ export function createSubwayTrainSystem(
 
       const processRedTrain = (trainId: number) => {
         const rState = evalDiagTrainById(0, trainId, elapsed, _redStateScratch);
+        const uWorld = (rState.worldX + rState.worldZ) * Math.SQRT1_2;
+        const uRampStart = (RED_YARD_RAMP_B + 0.5) * 2 * DIAG_HALF_SPAN_U;
+        const uRampEnd = (RED_YARD_RAMP_B - 0.5) * 2 * DIAG_HALF_SPAN_U;
+        const uYardMin = RED_YARD_MIN_B * 2 * DIAG_HALF_SPAN_U;
+        if (uWorld < uYardMin) return;
+        const rampT =
+          uWorld < uRampStart
+            ? Math.min(1, Math.max(0, (uRampStart - uWorld) / (uRampStart - uRampEnd)))
+            : 0;
+        const effFloorY = SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y * (1 - rampT);
         const dxR = rState.worldX - playerPos.x;
         const dzR = rState.worldZ - playerPos.z;
-        const floorBaseY =
-          SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y + rState.pivotYOffset + rState.shudderY;
+        const floorBaseY = effFloorY + rState.pivotYOffset + rState.shudderY;
         const qEff = rState.q ?? 0;
         if (dxR * dxR + dzR * dzR <= 220 * 220) {
           _trainPos.set(rState.worldX, floorBaseY, rState.worldZ);
@@ -4214,6 +4236,8 @@ export function createSubwayTrainSystem(
 
       const processMonoTrain = (trainId: number) => {
         const mState = evalMonoTrainById(0, trainId, elapsed, _monoStateScratch);
+        const uWorld = (mState.worldX - mState.worldZ) * Math.SQRT1_2;
+        if (uWorld > (MONO_NORTH_MAX_STATION_BX * 2 + 1.0) * MONO_HALF_SPAN_U) return;
         const dxM = mState.worldX - playerPos.x;
         const dzM = mState.worldZ - playerPos.z;
         const qEff = mState.q ?? 0;

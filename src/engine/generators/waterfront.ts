@@ -26,6 +26,7 @@ import {
   appendBuildingExteriorDetails,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  getCityZone,
   isDiagonalRedLineTerminusStub,
   isYellowMonorailBlock,
   localBoxToWorldAABB,
@@ -151,6 +152,115 @@ export function createWaterfrontGenerator(
     const lightAnchors: LightAnchor[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
     const staticCasters: StaticShadowCaster[] = [];
+
+    const zone = getCityZone(bx, bz);
+    if (zone === 'midtown' || zone === 'country') {
+      if (hasSouthSubwayEntry && zone === 'midtown') {
+        addGroundWithSubwayCutout(surfaceGroup, 7.6, 18.6, -24.6, -20.2);
+      } else {
+        const baseMat =
+          zone === 'country'
+            ? ctx.regMat(new THREE.MeshStandardMaterial({ color: 0xc2b086, roughness: 0.96 }))
+            : ctx.regMat(new THREE.MeshStandardMaterial({ color: 0x3f6e38, roughness: 0.94 }));
+        const ground = new THREE.Mesh(streetPlaneGeo, baseMat);
+        ground.receiveShadow = true;
+        surfaceGroup.add(ground);
+      }
+
+      if (zone === 'midtown') {
+        // Midtown shoreline: green parkland + coastal clapboard houses + continuous railing (NO warehouses, NO piers)
+        const esplanade = new THREE.Mesh(
+          applyBoxWorldUVs(new THREE.BoxGeometry(GRID_STEP, 0.14, 5.2), GRID_STEP, 0.14, 5.2, BLOCK_SIZE),
+          mats.sidewalk
+        );
+        esplanade.position.set(0, 0.07, 32.0);
+        const seawall = new THREE.Mesh(
+          applyBoxWorldUVs(new THREE.BoxGeometry(GRID_STEP, 5.2, 1.2), GRID_STEP, 5.2, 1.2, 24),
+          mats.limestone
+        );
+        seawall.position.set(0, -2.55, 34.4);
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(GRID_STEP, 0.92, 0.16), mats.sootConcrete);
+        rail.position.set(0, 0.60, 34.4);
+        surfaceGroup.add(esplanade, seawall, rail);
+
+        // Coastal houses facing the water (skip stair corner when hasSouthSubwayEntry)
+        const houseMat = ctx.regMat(new THREE.MeshStandardMaterial({ color: 0xdfd8c6, roughness: 0.85 }));
+        const roofMat = ctx.regMat(new THREE.MeshStandardMaterial({ color: 0x3c434a, roughness: 0.85 }));
+        for (const lx of [-18, 0, 18]) {
+          if (hasSouthSubwayEntry && lx > 4) continue;
+          const h = new THREE.Mesh(new THREE.BoxGeometry(9.6, 4.8, 8.0), houseMat);
+          h.position.set(lx, 2.54, -8.0);
+          const r = new THREE.Mesh(new THREE.ConeGeometry(7.2, 2.6, 4), roofMat);
+          r.rotation.y = Math.PI / 4;
+          r.position.set(lx, 6.2, -8.0);
+          surfaceGroup.add(h, r);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, lx, -8.0, 4.8, 4.0, 5.5, 0.1));
+        }
+        // Coastal park trees & lamps
+        const barkM = ctx.regMat(new THREE.MeshStandardMaterial({ color: 0x5c422c, roughness: 0.92 }));
+        const leafM = ctx.regMat(new THREE.MeshStandardMaterial({ color: 0x2c6334, roughness: 0.82 }));
+        for (const tx of [-22, -6, 12, 24]) {
+          const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 2.8, 7), barkM);
+          tr.position.set(tx, 1.5, 18.0);
+          const cr = new THREE.Mesh(new THREE.DodecahedronGeometry(2.1, 0), leafM);
+          cr.position.set(tx, 4.1, 18.0);
+          surfaceGroup.add(tr, cr);
+        }
+        const lamp = buildStreetlamp(mats);
+        lamp.position.set(-14, 0.14, 30.5);
+        surfaceGroup.add(lamp);
+        pushLightAnchor(lightAnchors, cx, cz, 0, -14, 5.5, 30.5, 0xffd796, 14, 24, 1.0, rng() * Math.PI * 2, false);
+      } else {
+        // Country shoreline: natural sloping sandy beach + rugged grey coastal boulders ONLY
+        const sandMat = ctx.regMat(new THREE.MeshStandardMaterial({ color: 0xc2b086, roughness: 0.96 }));
+        const rockMat = ctx.regMat(new THREE.MeshStandardMaterial({ color: 0x5d6163, roughness: 0.94 }));
+        const grassMat = ctx.regMat(new THREE.MeshStandardMaterial({ color: 0x4c6e3b, roughness: 0.95 }));
+        const beach = new THREE.Mesh(new THREE.BoxGeometry(GRID_STEP, 0.5, 42.0), sandMat);
+        beach.position.set(0, -0.55, 18.0);
+        beach.rotation.x = 0.045;
+        surfaceGroup.add(beach);
+        for (let ri = 0; ri < 9; ri++) {
+          const rx = -30 + rng() * 60;
+          const rz = 4 + rng() * 28;
+          const rr = 0.9 + rng() * 2.2;
+          const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rr, 0), rockMat);
+          rock.position.set(rx, -0.15 + rr * 0.25, rz);
+          rock.scale.set(1.2, 0.65, 1.0);
+          surfaceGroup.add(rock);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, rz, rr * 0.9, rr * 0.8, 1.5, -1.0));
+        }
+        for (let gi = 0; gi < 6; gi++) {
+          const gx = -28 + rng() * 56;
+          const gz = -22 + rng() * 22;
+          const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.9, 1.1, 5), grassMat);
+          tuft.position.set(gx, 0.55, gz);
+          surfaceGroup.add(tuft);
+        }
+      }
+
+      const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
+        finalizeBlockShadowMesh(staticCasters);
+      const boundingBox = new THREE.Box3(
+        new THREE.Vector3(cx - 38, -10, cz - 38),
+        new THREE.Vector3(cx + 38, 14, cz + 38)
+      );
+      return {
+        key,
+        bx,
+        bz,
+        kind: 'waterfront',
+        name: zone === 'midtown' ? 'Midtown Coastal Park' : 'Natural Rocky Beach',
+        group: blockGroup,
+        surfaceGroup,
+        boundingBox,
+        colliders,
+        skyObstacles,
+        artifacts,
+        lightAnchors,
+        shadowVolumeMesh,
+        shadowVolumeBounds,
+      };
+    }
 
     if (hasSouthSubwayEntry) {
       addGroundWithSubwayCutout(surfaceGroup, 7.6, 18.6, -24.6, -20.2);

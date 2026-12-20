@@ -37,6 +37,7 @@ import {
   applyBoxWorldUVs,
   bakeGroupToParts,
   isInsideOppositeUnionPlatform,
+  isYellowMonorailNorthLoop,
   isYellowMonorailStation,
   localRotatedBoxToWorldOBB,
   localRotatedToWorldXZ,
@@ -2402,7 +2403,32 @@ export function createYellowMonorailGenerator(
           addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, bu, -4.5, true, true);
         }
       }
-    } else if ((kind === 'plaza' || kind === 'botanical') && isYellowMonorailStation(rec.bx, rec.bz)) {
+    } else if (isYellowMonorailNorthLoop(rec.bx, rec.bz)) {
+      // Elevated steel turnaround loop connecting Track 0 (-2.55) back onto Track 1 (+2.55)
+      const loopR = 22.0;
+      const loopSteelMat = mats.monorailSteel;
+      const arcSegs = 16;
+      for (let i = 0; i < arcSegs; i++) {
+        const a0 = -Math.PI / 2 + (i / arcSegs) * Math.PI;
+        const a1 = -Math.PI / 2 + ((i + 1) / arcSegs) * Math.PI;
+        const am = (a0 + a1) * 0.5;
+        const segLen = loopR * (Math.PI / arcSegs) + 0.15;
+        const beam = new THREE.Mesh(
+          new THREE.BoxGeometry(0.85, 1.35, segLen),
+          loopSteelMat
+        );
+        beam.position.set(
+          Math.cos(am) * loopR - 2.0,
+          16.1,
+          Math.sin(am) * loopR
+        );
+        beam.rotation.y = -am;
+        bakeGroup.add(beam);
+        tmpGeos.push(beam.geometry);
+      }
+      addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, -24.0, 0.0, false, false);
+      addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, 14.0, 0.0, false, false);
+    } else if ((kind === 'plaza' || kind === 'botanical' || kind === 'park') && isYellowMonorailStation(rec.bx, rec.bz)) {
       rec.monorailStation = attachElevatedPlazaStation(rec, rng, bakeGroup, tmpGeos, staticCasters);
       // Outer sidewalk A-frame bents flanking the plaza arches
       for (const bu of getStraightMonorailBentUs(kind, rec.bx, rec.bz)) {

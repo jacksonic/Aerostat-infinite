@@ -47,6 +47,8 @@ import {
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
   isGardenBlock as isGardenBlockShared,
+  isGreenLineSubwayBlock,
+  isGreenLineTerminusLoop,
   isPlazaBlock as isPlazaBlockShared,
   isYellowMonorailBlock,
   localToWorldXZ,
@@ -97,6 +99,11 @@ import {
   getLibraryGroundHeightAt,
 } from './generators/library';
 import { createBotanicalGardensGenerator } from './generators/botanicalGardens';
+import { createZoneBlocksGenerator } from './generators/zoneBlocks';
+import {
+  createRedLineYardGenerator,
+  getRedYardGroundHeightAt,
+} from './generators/redLineYard';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -209,11 +216,20 @@ export function createCityGenerator(
   const westRailTrack = createWestRailTrackGenerator(builderCtx, streetProps);
   const library = createLibraryGenerator(builderCtx, streetProps, subway);
   const botanical = createBotanicalGardensGenerator(builderCtx, streetProps, subway);
+  const zoneBlocks = createZoneBlocksGenerator(builderCtx, streetProps, subway);
+  const redLineYard = createRedLineYardGenerator(builderCtx, streetProps);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildWestTerminalBlock } = westTerminal;
   const { buildLibraryBlock } = library;
   const { buildBotanicalBlock } = botanical;
+  const {
+    buildSmallHouseBlock,
+    buildParkBlock,
+    buildVillageBlock,
+    buildFarmBlock,
+  } = zoneBlocks;
+  const { buildRedLineYardBlock } = redLineYard;
   const { buildHotelBlock } = hotel;
   const { buildPlazaBlock } = plaza;
   const { buildRomanGardenBlock } = romanGarden;
@@ -224,6 +240,7 @@ export function createCityGenerator(
   const {
     attachNorthSouthTransferCorridor,
     attachEastWestSubwayTunnel,
+    attachEastWestTerminusLoop,
     attachSouthSubwayEntrance,
     attachDiagonalRedLineTunnel,
   } = subway;
@@ -471,6 +488,12 @@ export function createCityGenerator(
       return rec;
     }
 
+    if (kind === 'red_yard') {
+      const rec = buildRedLineYardBlock(bx, bz, cx, cz, rng, key);
+      streetcarTrack.attachStreetcarInfrastructure(rec);
+      return rec;
+    }
+
     // Consume first roll on random blocks to keep downstream building RNG sequences consistent
     const isFixedBlock =
       (bx === 0 && bz === -1) ||
@@ -484,11 +507,17 @@ export function createCityGenerator(
       rng();
     }
 
-    const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
-    const isEWTrackBlock = bx % 2 !== 0 && bz % 2 === 0;
-    const isNSConnector = bx % 2 === 0 && bz % 2 !== 0;
+    const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
+    const isEWTrackBlock = bx % 2 !== 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
+    const isNSConnector =
+      bx % 2 === 0 &&
+      bz % 2 !== 0 &&
+      (isGreenLineSubwayBlock(bx, bz - 1) || isGreenLineSubwayBlock(bx, bz + 1));
     const hasSouthSubwayEntry =
-      bx % 2 === 0 && (bz - 1) % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
+      bx % 2 === 0 &&
+      (bz - 1) % 2 === 0 &&
+      isGreenLineSubwayBlock(bx, bz - 1) &&
+      !isGreenYardBlock(bx, bz - 1);
 
     if (kind === 'garden') {
       const north = isGardenBlock(bx, bz - 1);
@@ -520,6 +549,9 @@ export function createCityGenerator(
       );
       if (isDiagonalRedLineTunnel(bx, bz)) {
         attachDiagonalRedLineTunnel(rec, rng, false);
+      }
+      if (isGreenLineTerminusLoop(bx, bz)) {
+        attachEastWestTerminusLoop(rec, rng);
       }
       if (isYellowMonorailBlock(bx, bz)) {
         yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
@@ -568,10 +600,21 @@ export function createCityGenerator(
         ? buildStorefrontBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
         : kind === 'brownstone'
         ? buildBrownstoneBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        : kind === 'small_house'
+        ? buildSmallHouseBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        : kind === 'park'
+        ? buildParkBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        : kind === 'village'
+        ? buildVillageBlock(bx, bz, cx, cz, rng, key)
+        : kind === 'farm'
+        ? buildFarmBlock(bx, bz, cx, cz, rng, key)
         : buildDistrictBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry);
 
     if (isEWTrackBlock) {
       attachEastWestSubwayTunnel(rec, rng);
+    }
+    if (isGreenLineTerminusLoop(bx, bz)) {
+      attachEastWestTerminusLoop(rec, rng);
     }
     if (isNSConnector) {
       attachNorthSouthTransferCorridor(rec, rng);
@@ -1192,6 +1235,11 @@ export function createCityGenerator(
     const libY = getLibraryGroundHeightAt(x, z, currentFootY);
     if (libY !== null) {
       return libY;
+    }
+
+    const redYardY = getRedYardGroundHeightAt(x, z);
+    if (redYardY !== null) {
+      return redYardY;
     }
 
     // West Rail E-W road bridges & underpasses (height-aware so rail corridor stays walkable too)
