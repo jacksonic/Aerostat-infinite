@@ -81,6 +81,17 @@ import {
   isGreenYardBlock,
 } from './generators/greenYardPath';
 import { GreenYardSimulation } from './generators/greenYardSimulation';
+import { createWestTerminalGenerator } from './generators/westTerminal';
+import { createWestRailTrackGenerator } from './generators/westRailTrack';
+import {
+  WEST_RAIL_FLOOR_Y,
+  WEST_RAIL_PLATFORM_Y,
+  WEST_RAIL_X,
+  evalWestRailRoadCrossingY,
+  isWestRailCorridorBlock,
+  isWestRailSidingBz,
+  isWestRailViaductAtBz,
+} from './generators/westRailNetwork';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -189,8 +200,11 @@ export function createCityGenerator(
   );
   const redLineLoop = createRedLineLoopGenerator(builderCtx);
   const greenYard = createGreenYardGenerator(builderCtx, streetProps);
+  const westTerminal = createWestTerminalGenerator(builderCtx, streetProps);
+  const westRailTrack = createWestRailTrackGenerator(builderCtx, streetProps);
 
   const { buildUnionStationBlock } = unionStation;
+  const { buildWestTerminalBlock } = westTerminal;
   const { buildHotelBlock } = hotel;
   const { buildPlazaBlock } = plaza;
   const { buildRomanGardenBlock } = romanGarden;
@@ -408,6 +422,14 @@ export function createCityGenerator(
       return rec;
     }
 
+    if (kind === 'west_terminal') {
+      const rec = buildWestTerminalBlock(bx, bz, cx, cz, rng, key);
+      attachEastWestSubwayTunnel(rec, rng);
+      westRailTrack.attachWestRailInfrastructure(rec);
+      streetcarTrack.attachStreetcarInfrastructure(rec);
+      return rec;
+    }
+
     if (kind === 'green_yard') {
       const rec = greenYard.buildGreenYardBlock(bx, bz, cx, cz, rng, key);
       streetcarTrack.attachStreetcarInfrastructure(rec);
@@ -418,6 +440,7 @@ export function createCityGenerator(
     const isFixedBlock =
       (bx === 0 && bz === -1) ||
       (bx === 0 && bz === 0) ||
+      (bx === -1 && bz === 0) ||
       (bx === 1 && bz === 0) ||
       (bx === 1 && bz === -1) ||
       (bx === 2 && bz === -1) ||
@@ -465,6 +488,9 @@ export function createCityGenerator(
       }
       if (isYellowMonorailBlock(bx, bz)) {
         yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
+      }
+      if (isWestRailCorridorBlock(bx, bz)) {
+        westRailTrack.attachWestRailInfrastructure(rec);
       }
       streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
@@ -532,6 +558,9 @@ export function createCityGenerator(
     if (isYellowMonorailBlock(bx, bz)) {
       yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
     }
+    if (isWestRailCorridorBlock(bx, bz)) {
+      westRailTrack.attachWestRailInfrastructure(rec);
+    }
     streetcarTrack.attachStreetcarInfrastructure(rec);
     return rec;
   }
@@ -549,6 +578,10 @@ export function createCityGenerator(
     if (record.streetcarShadowMesh) {
       shadowVolumeRoot.remove(record.streetcarShadowMesh);
       record.streetcarShadowMesh.geometry.dispose();
+    }
+    if (record.westRailShadowMesh) {
+      shadowVolumeRoot.remove(record.westRailShadowMesh);
+      record.westRailShadowMesh.geometry.dispose();
     }
     if (record.cargoShipShadowMesh) {
       shadowVolumeRoot.remove(record.cargoShipShadowMesh);
@@ -868,6 +901,13 @@ export function createCityGenerator(
           (effDistSq < 48 * 48 ||
             (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.streetcarShadowBounds)));
       }
+      if (rec.westRailShadowMesh && rec.westRailShadowBounds) {
+        rec.westRailShadowMesh.visible =
+          !playerInsideHotel &&
+          surfaceVisible &&
+          (effDistSq < 48 * 48 ||
+            (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.westRailShadowBounds)));
+      }
       if (rec.cargoShipShadowMesh && rec.cargoShipShadowBounds) {
         rec.cargoShipShadowMesh.visible =
           cargoShipsVisible &&
@@ -1113,6 +1153,78 @@ export function createCityGenerator(
     if (yardY !== null) {
       return yardY;
     }
+
+    // West Rail E-W road bridges & underpasses (height-aware so rail corridor stays walkable too)
+    if (x >= -138 && x <= -69 && z <= 8) {
+      const crossing = evalWestRailRoadCrossingY(seed, x, z, 2.2);
+      if (crossing) {
+        if (crossing.kind === 'bridge') {
+          if (currentFootY >= crossing.y - 1.75 || Math.abs(x - WEST_RAIL_X) > crossing.flatHalfWest + 0.5) {
+            return crossing.y;
+          }
+        } else {
+          // Underpass: depressed road below, overhead steel rail bridge at y ≈ 0.0
+          if (Math.abs(x - WEST_RAIL_X) <= 3.3 && currentFootY >= -0.9) {
+            return 0.05;
+          }
+          return crossing.y;
+        }
+      }
+    }
+
+    // Union West Terminal platforms, concourse & ramps on block (-1, 0)
+    if (x >= -111.0 && x <= -45.0 && z >= -26.0 && z <= 29.0) {
+      // South cross-platform connecting all 3 platforms behind buffer stops
+      if (x >= -110.5 && x <= -84.0 && z >= 25.0 && z <= 28.5) {
+        if (x <= -106.55) {
+          const t = THREE.MathUtils.clamp((28.5 - z) / 3.5, 0, 1);
+          return THREE.MathUtils.lerp(0.14, WEST_RAIL_PLATFORM_Y, t);
+        }
+        return WEST_RAIL_PLATFORM_Y;
+      }
+      // West platform, Center island platform, East concourse platform
+      if (z >= -21.5 && z <= 25.0) {
+        if (x >= -110.5 && x <= -106.55) return WEST_RAIL_PLATFORM_Y;
+        if (x >= -103.45 && x <= -99.75) return WEST_RAIL_PLATFORM_Y;
+        if (x >= -96.65 && x <= -84.0) return WEST_RAIL_PLATFORM_Y;
+      }
+      // Grand concourse-to-platform ramp (lx ∈ [-14, -8] -> x ∈ [-84, -78])
+      if (x > -84.0 && x <= -78.0 && z >= -18.0 && z <= 22.0) {
+        const t = THREE.MathUtils.clamp((-78.0 - x) / 6.0, 0, 1);
+        return THREE.MathUtils.lerp(0.20, WEST_RAIL_PLATFORM_Y, t);
+      }
+      // Concourse terrazzo floor
+      if (x > -78.0 && x <= -50.0 && z >= -24.5 && z <= 24.5) {
+        return 0.20;
+      }
+    }
+
+    // 20-block West Rail passing siding platforms & end ramps
+    if (x >= -112.8 && x <= -97.2 && z <= -1300) {
+      const sbz = Math.round(z / GRID_STEP);
+      if (isWestRailSidingBz(sbz)) {
+        const scz = sbz * GRID_STEP;
+        const onEastPlat = x >= -101.0 && x <= -97.4;
+        const onWestPlat = x >= -112.6 && x <= -109.0;
+        if (onEastPlat || onWestPlat) {
+          const az = Math.abs(z - scz);
+          if (az <= 22.0) return WEST_RAIL_PLATFORM_Y;
+          if (az <= 26.0) {
+            const t = THREE.MathUtils.clamp((26.0 - az) / 4.0, 0, 1);
+            return THREE.MathUtils.lerp(0.14, WEST_RAIL_PLATFORM_Y, t);
+          }
+        }
+      }
+    }
+
+    // Roman Garden stone viaduct deck (leaves garden floor at y = -6.0 walkable underneath)
+    if (currentFootY > -2.0 && z < -35 && Math.abs(x - WEST_RAIL_X) <= 3.0) {
+      const vbz = Math.round(z / GRID_STEP);
+      if (isWestRailViaductAtBz(seed, vbz)) {
+        return 0.18;
+      }
+    }
+    void WEST_RAIL_FLOOR_Y;
 
     const bx = Math.round(x / GRID_STEP);
     const bz = Math.round(z / GRID_STEP);

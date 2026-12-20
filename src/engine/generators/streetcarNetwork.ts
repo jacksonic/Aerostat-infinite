@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { isGreenYardBlock } from './greenYardPath';
+import { WEST_RAIL_SX } from './westRailNetwork';
 import {
   BLOCK_SIZE,
   CityBlockKind,
@@ -75,6 +76,7 @@ export function streetZ(sz: number): number {
 export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
   if (bz > WATERFRONT_BZ) return false;
   if (bz === WATERFRONT_BZ) return true;
+  if (sx === WEST_RAIL_SX && bz <= 0) return false;
   if (isGreenYardBlock(sx - 1, bz) && isGreenYardBlock(sx, bz)) return false;
   if (isGardenBlock(seed, sx - 1, bz) && isGardenBlock(seed, sx, bz)) return false;
   if (isPlazaBlock(seed, sx - 1, bz) && isPlazaBlock(seed, sx, bz)) return false;
@@ -443,6 +445,7 @@ function solveLegNorthward(
       else passable = isEWStreetOpen(seed, cur.sx - 1, cur.sz);
 
       if (!passable) continue;
+      if (nsx === WEST_RAIL_SX && nsz <= 0) continue;
 
       const ek = edgeKey(cur.sx, cur.sz, nsx, nsz);
       let stepCost = nd === 0 ? 1.0 : nd === 2 ? 2.6 : 1.12;
