@@ -2402,7 +2402,7 @@ export function createYellowMonorailGenerator(
           addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, bu, -4.5, true, true);
         }
       }
-    } else if (kind === 'plaza' && isYellowMonorailStation(rec.bx, rec.bz)) {
+    } else if ((kind === 'plaza' || kind === 'botanical') && isYellowMonorailStation(rec.bx, rec.bz)) {
       rec.monorailStation = attachElevatedPlazaStation(rec, rng, bakeGroup, tmpGeos, staticCasters);
       // Outer sidewalk A-frame bents flanking the plaza arches
       for (const bu of getStraightMonorailBentUs(kind, rec.bx, rec.bz)) {

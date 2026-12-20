@@ -96,6 +96,7 @@ import {
   createLibraryGenerator,
   getLibraryGroundHeightAt,
 } from './generators/library';
+import { createBotanicalGardensGenerator } from './generators/botanicalGardens';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -207,10 +208,12 @@ export function createCityGenerator(
   const westTerminal = createWestTerminalGenerator(builderCtx, streetProps);
   const westRailTrack = createWestRailTrackGenerator(builderCtx, streetProps);
   const library = createLibraryGenerator(builderCtx, streetProps, subway);
+  const botanical = createBotanicalGardensGenerator(builderCtx, streetProps, subway);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildWestTerminalBlock } = westTerminal;
   const { buildLibraryBlock } = library;
+  const { buildBotanicalBlock } = botanical;
   const { buildHotelBlock } = hotel;
   const { buildPlazaBlock } = plaza;
   const { buildRomanGardenBlock } = romanGarden;
@@ -440,6 +443,23 @@ export function createCityGenerator(
       const rec = buildLibraryBlock(bx, bz, cx, cz, rng, key);
       if (bx === 1) {
         attachEastWestSubwayTunnel(rec, rng);
+      }
+      streetcarTrack.attachStreetcarInfrastructure(rec);
+      return rec;
+    }
+
+    if (kind === 'botanical') {
+      const isSubwayGridB = bx % 2 === 0 && bz % 2 === 0;
+      const isEWTrackBlockB = bx % 2 !== 0 && bz % 2 === 0;
+      const isNSConnectorB = bx % 2 === 0 && bz % 2 !== 0;
+      const hasSouthSubwayEntryB =
+        bx % 2 === 0 && (bz - 1) % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
+      const rec = buildBotanicalBlock(bx, bz, cx, cz, rng, key, isSubwayGridB, hasSouthSubwayEntryB);
+      if (isEWTrackBlockB) attachEastWestSubwayTunnel(rec, rng);
+      if (isNSConnectorB) attachNorthSouthTransferCorridor(rec, rng);
+      if (hasSouthSubwayEntryB) attachSouthSubwayEntrance(rec, rng);
+      if (isYellowMonorailBlock(bx, bz)) {
+        yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
       }
       streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;

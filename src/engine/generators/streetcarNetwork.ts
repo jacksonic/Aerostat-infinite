@@ -91,6 +91,7 @@ export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
 export function isEWStreetOpen(seed: number, bx: number, sz: number): boolean {
   if (sz > WATERFRONT_BZ) return false;
   if (sz === WATERFRONT_BZ) return true;
+  if ((bx === 3 || bx === 4) && sz === -3) return false;
   if (isGardenBlock(seed, bx, sz - 1) && isGardenBlock(seed, bx, sz)) return false;
   if (isPlazaBlock(seed, bx, sz - 1) && isPlazaBlock(seed, bx, sz)) return false;
   return true;

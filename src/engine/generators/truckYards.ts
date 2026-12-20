@@ -82,6 +82,7 @@ export function pickHarborBackYardKind(
  */
 export function isTruckNSRoadOpen(seed: number, sx: number, bz: number): boolean {
   if (bz > 0) return false;
+  if (sx === 4 && (bz === -4 || bz === -3)) return false;
   return isNSStreetOpen(seed, sx, bz);
 }
 
