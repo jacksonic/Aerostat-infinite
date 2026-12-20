@@ -1301,8 +1301,8 @@ export class ExplorationEngine {
   private applyHighlightsState(enabled: boolean): void {
     if (enabled !== this.appliedHighlightsEnabled) {
       this.appliedHighlightsEnabled = enabled;
-      this.scene.environment = enabled ? this.pmremTexture : null;
-      this.scene.environmentIntensity = enabled ? 0.20 : 0;
+      this.scene.environment = true /* enabled */ ? this.pmremTexture : null;
+      this.scene.environmentIntensity = true /* enabled */ ? 0.20 : 0;
       this.mats.setHighlightsEnabled(enabled);
       this.city.setSpecularEnabled(enabled);
     }
