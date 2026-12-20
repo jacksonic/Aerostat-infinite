@@ -1,6 +1,5 @@
 Features
 
-2. Add a library east of union that occupies two blocks. A central rotunda is flanked by two rectangular wings. Add a grand interior, offices, and bookshelf stacks.  
 3. Add a grand botanical gardens, in a 2x2 block Crystal Palace. Position it so the monorail runs through the glass building, streetcars run through it, and have a subway stop inside. Trees, flowers and other tropical foliage are inside.
 4. Break the city into three zones based on distance from union station, each zone with a 20 block radius. The downtown zone is the existing city blocks. The midtown zone only includes brownstones, stores, and new small house developments, with plazas replaced by new less grand park blocks, shoreline is parkland and houses with no warehouse or piers. The country zone is farthest out, including only small house villages and various farm field blocks. Shoreline is natural rock and beach only. Subway, monorail, and streetcar lines terminate when they reach country zone, with a loop or loop-around-the-block. Red line subways run to the surface and terminate in a switching yard.  
 5. Add a river to the west of union. The river is two blocks wide. Roads cross over fancy bridges. Subway lines may cross in tunnels for lower lines, and green line may cross a bridge or tunnel. Monorail can use a bridge-track span if it needs to cross.  

@@ -213,7 +213,8 @@ export type CityBlockKind =
   | 'storefront'
   | 'brownstone'
   | 'green_yard'
-  | 'west_terminal';
+  | 'west_terminal'
+  | 'library';
 
 export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
   const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
@@ -230,12 +231,8 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
   if (bx === 0 && bz === -1) return 'hotel';
   if (bx === 0 && bz === 0) return 'union';
   if (bx === -1 && bz === 0) return 'west_terminal';
-  if (
-    (bx === 1 && bz === 0) ||
-    (bx === 1 && bz === -1) ||
-    (bx === 2 && bz === -1) ||
-    (bx === 2 && bz === 0)
-  ) {
+  if ((bx === 1 || bx === 2) && bz === 0) return 'library';
+  if ((bx === 1 && bz === -1) || (bx === 2 && bz === -1)) {
     return 'garden';
   }
   if (isGreenYardBlock(bx, bz)) {

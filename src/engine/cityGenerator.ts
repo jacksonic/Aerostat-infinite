@@ -92,6 +92,10 @@ import {
   isWestRailSidingBz,
   isWestRailViaductAtBz,
 } from './generators/westRailNetwork';
+import {
+  createLibraryGenerator,
+  getLibraryGroundHeightAt,
+} from './generators/library';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -202,9 +206,11 @@ export function createCityGenerator(
   const greenYard = createGreenYardGenerator(builderCtx, streetProps);
   const westTerminal = createWestTerminalGenerator(builderCtx, streetProps);
   const westRailTrack = createWestRailTrackGenerator(builderCtx, streetProps);
+  const library = createLibraryGenerator(builderCtx, streetProps, subway);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildWestTerminalBlock } = westTerminal;
+  const { buildLibraryBlock } = library;
   const { buildHotelBlock } = hotel;
   const { buildPlazaBlock } = plaza;
   const { buildRomanGardenBlock } = romanGarden;
@@ -426,6 +432,15 @@ export function createCityGenerator(
       const rec = buildWestTerminalBlock(bx, bz, cx, cz, rng, key);
       attachEastWestSubwayTunnel(rec, rng);
       westRailTrack.attachWestRailInfrastructure(rec);
+      streetcarTrack.attachStreetcarInfrastructure(rec);
+      return rec;
+    }
+
+    if (kind === 'library') {
+      const rec = buildLibraryBlock(bx, bz, cx, cz, rng, key);
+      if (bx === 1) {
+        attachEastWestSubwayTunnel(rec, rng);
+      }
       streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
     }
@@ -1152,6 +1167,11 @@ export function createCityGenerator(
     const yardY = getGreenYardGroundHeightAt(x, z, currentFootY);
     if (yardY !== null) {
       return yardY;
+    }
+
+    const libY = getLibraryGroundHeightAt(x, z, currentFootY);
+    if (libY !== null) {
+      return libY;
     }
 
     // West Rail E-W road bridges & underpasses (height-aware so rail corridor stays walkable too)
