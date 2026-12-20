@@ -5,6 +5,7 @@ import {
   BLOCK_SIZE,
   CityBlockKind,
   GRID_STEP,
+  RIVER_MID_SX,
   STREET_WIDTH,
   WATERFRONT_BZ,
   classifyBlockKind,
@@ -77,6 +78,7 @@ export function streetZ(sz: number): number {
  */
 export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
   if (bz > WATERFRONT_BZ) return false;
+  if (sx === RIVER_MID_SX && bz <= WATERFRONT_BZ) return false;
   if (bz === WATERFRONT_BZ) return true;
   if (sx === WEST_RAIL_SX && bz <= 0) return false;
   if (sx === 2 && bz === 0) return false;

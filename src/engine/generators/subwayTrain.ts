@@ -1227,6 +1227,31 @@ function createEmptyTrainState(): RideableTrainState {
   };
 }
 
+function evalRiverBypassTrapezoid(
+  w: number,
+  out: { frac: number; speedNorm: number; accelNorm: number }
+): void {
+  const r = 0.2;
+  const invArea = 1 / (1 - r);
+  const wc = THREE.MathUtils.clamp(w, 0, 1);
+  if (wc < r) {
+    out.frac = (0.5 * wc * wc / r) * invArea;
+    out.speedNorm = (wc / r) * 0.65;
+    out.accelNorm = 0.65;
+  } else if (wc <= 1 - r) {
+    out.frac = (wc - 0.5 * r) * invArea;
+    out.speedNorm = 0.65;
+    out.accelNorm = 0;
+  } else {
+    const rem = 1 - wc;
+    out.frac = 1 - (0.5 * rem * rem / r) * invArea;
+    out.speedNorm = (rem / r) * 0.65;
+    out.accelNorm = -0.65;
+  }
+}
+
+const _riverBypassScratch = { frac: 0, speedNorm: 0, accelNorm: 0 };
+
 export function evalLocalTrainById(
   lineZ: number,
   track: 0 | 1,
@@ -1239,12 +1264,33 @@ export function evalLocalTrainById(
   const phaseOffset = track === 0 ? NORTH_TRACK_PHASE_OFFSET : SOUTH_TRACK_PHASE_OFFSET;
   const seedPhase = getLineSeedPhase(lineZ);
   const tOrigin = elapsed + seedPhase + phaseOffset - trainId * LOCAL_HEADWAY;
-  const g = Math.floor(tOrigin / LOCAL_RUN_DUR);
-  const u = (tOrigin - g * LOCAL_RUN_DUR) / LOCAL_RUN_DUR;
-  const { s, speedNorm, doorOpen } = evalLocalSAndSpeed(u);
-  const accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
+  const tCycles = tOrigin / LOCAL_RUN_DUR;
+  const gRiver = -2 * dirSign; // x = -280 (bx = -4) lies under the river with no station
   const phaseSeed = getTrainRockPhaseSeed('ew', lineZ, track, trainId);
-  const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
+
+  let worldX: number;
+  let speedNorm: number;
+  let doorOpen: number;
+  let accelNorm: number;
+  let shudder = _shudderZeroScratch;
+
+  if (tCycles > gRiver - 0.32 && tCycles < gRiver + 1.32) {
+    const w = (tCycles - (gRiver - 0.32)) / 1.64;
+    evalRiverBypassTrapezoid(w, _riverBypassScratch);
+    worldX = (gRiver - 1 + 2 * _riverBypassScratch.frac) * STATION_SPACING * dirSign;
+    speedNorm = _riverBypassScratch.speedNorm;
+    accelNorm = _riverBypassScratch.accelNorm;
+    doorOpen = 0;
+  } else {
+    const g = Math.floor(tCycles);
+    const u = tCycles - g;
+    const res = evalLocalSAndSpeed(u);
+    worldX = (g * STATION_SPACING + res.s) * dirSign;
+    speedNorm = res.speedNorm;
+    doorOpen = res.doorOpen;
+    accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
+    shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
+  }
   const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
 
   out.lineType = 'ew';
@@ -1252,7 +1298,7 @@ export function evalLocalTrainById(
   out.track = track;
   out.dirSign = dirSign;
   out.trainId = trainId;
-  out.worldX = (g * STATION_SPACING + s) * dirSign;
+  out.worldX = worldX;
   out.worldZ = lineZ + (track === 0 ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z);
   out.floorY = SUBWAY_TRAIN_FLOOR_WORLD_Y;
   out.pivotYOffset = -1.02;
@@ -1342,26 +1388,48 @@ export function evalDiagTrainById(
   if (t >= RED_LOOP_HALF_TIME) {
     const tau = t - RED_LOOP_HALF_TIME;
     const shifted = tau + 0.5 * DIAG_RUN_DUR;
-    const g = Math.floor(shifted / DIAG_RUN_DUR);
-    const u = (shifted - g * DIAG_RUN_DUR) / DIAG_RUN_DUR;
-    const res = evalScheduleAtPhase(u, DIAG_HALF_SPAN);
-    q = RED_UNION_Q + g * DIAG_STATION_SPACING + res.s;
-    speedNorm = res.speedNorm;
-    doorOpen = res.doorOpen;
-    accelNorm = evalBrakeStopAccelNorm(u, 0.34, 0.66, DIAG_RUN_DUR);
-    shudder = evalTrainBrakeShudder(u, 0.34, DIAG_RUN_DUR, phaseSeed);
+    const tCycles = shifted / DIAG_RUN_DUR;
+    if (tCycles > 1.66 && tCycles < 3.34) {
+      // Bypass (-4, -4) under the river between (-2, -2) [g=1] and (-6, -6) [g=3]
+      const w = (tCycles - 1.66) / 1.68;
+      evalRiverBypassTrapezoid(w, _riverBypassScratch);
+      q = RED_UNION_Q + (1 + 2 * _riverBypassScratch.frac) * DIAG_STATION_SPACING;
+      speedNorm = _riverBypassScratch.speedNorm;
+      accelNorm = _riverBypassScratch.accelNorm;
+      doorOpen = 0;
+    } else {
+      const g = Math.floor(tCycles);
+      const u = tCycles - g;
+      const res = evalScheduleAtPhase(u, DIAG_HALF_SPAN);
+      q = RED_UNION_Q + g * DIAG_STATION_SPACING + res.s;
+      speedNorm = res.speedNorm;
+      doorOpen = res.doorOpen;
+      accelNorm = evalBrakeStopAccelNorm(u, 0.34, 0.66, DIAG_RUN_DUR);
+      shudder = evalTrainBrakeShudder(u, 0.34, DIAG_RUN_DUR, phaseSeed);
+    }
   } else if (t <= -RED_LOOP_HALF_TIME) {
     const tau = -RED_LOOP_HALF_TIME - t;
     const shifted = tau + 0.5 * DIAG_RUN_DUR;
-    const g = Math.floor(shifted / DIAG_RUN_DUR);
-    const tCenter = -RED_LOOP_HALF_TIME - g * DIAG_RUN_DUR;
-    const uFwd = THREE.MathUtils.clamp(0.5 + (t - tCenter) / DIAG_RUN_DUR, 0, 1);
-    const res = evalScheduleAtPhase(uFwd, DIAG_HALF_SPAN);
-    q = -RED_UNION_Q - g * DIAG_STATION_SPACING + res.s;
-    speedNorm = res.speedNorm;
-    doorOpen = res.doorOpen;
-    accelNorm = evalBrakeStopAccelNorm(uFwd, 0.34, 0.66, DIAG_RUN_DUR);
-    shudder = evalTrainBrakeShudder(uFwd, 0.34, DIAG_RUN_DUR, phaseSeed);
+    const tCycles = shifted / DIAG_RUN_DUR;
+    if (tCycles > 1.66 && tCycles < 3.34) {
+      // SE-bound bypass from (-6, -6) [g=3] to (-2, -2) [g=1] under river block (-4, -4)
+      const w = (3.34 - tCycles) / 1.68;
+      evalRiverBypassTrapezoid(w, _riverBypassScratch);
+      q = -RED_UNION_Q - (3 - 2 * _riverBypassScratch.frac) * DIAG_STATION_SPACING;
+      speedNorm = _riverBypassScratch.speedNorm;
+      accelNorm = _riverBypassScratch.accelNorm;
+      doorOpen = 0;
+    } else {
+      const g = Math.floor(tCycles);
+      const tCenter = -RED_LOOP_HALF_TIME - g * DIAG_RUN_DUR;
+      const uFwd = THREE.MathUtils.clamp(0.5 + (t - tCenter) / DIAG_RUN_DUR, 0, 1);
+      const res = evalScheduleAtPhase(uFwd, DIAG_HALF_SPAN);
+      q = -RED_UNION_Q - g * DIAG_STATION_SPACING + res.s;
+      speedNorm = res.speedNorm;
+      doorOpen = res.doorOpen;
+      accelNorm = evalBrakeStopAccelNorm(uFwd, 0.34, 0.66, DIAG_RUN_DUR);
+      shudder = evalTrainBrakeShudder(uFwd, 0.34, DIAG_RUN_DUR, phaseSeed);
+    }
   } else {
     const loopRes = evalLoopMotion(RED_LOOP_PROFILE, t, RED_MAX_SPEED);
     q = loopRes.q;

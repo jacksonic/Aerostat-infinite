@@ -26,6 +26,7 @@ import {
   isTruckNSRoadOpen,
 } from './truckYards';
 import { evalWestRailRoadCrossingY } from './westRailNetwork';
+import { evalRiverBridgeY } from './river';
 import {
   CAR_COLOR_RIM_DARK,
   CAR_VARIANT_COUNT,
@@ -2259,7 +2260,9 @@ export function createDrivingCarSystem(
       slot.root.visible = inRangeAndFrustum;
       if (!inRangeAndFrustum) continue;
 
-      const crossing = evalWestRailRoadCrossingY(seed, actor.x, actor.z, 1.0);
+      const crossing =
+        evalRiverBridgeY(actor.x, actor.z, 0.5) ??
+        evalWestRailRoadCrossingY(seed, actor.x, actor.z, 1.0);
       slot.root.position.set(actor.x, crossing ? crossing.y : actor.y, actor.z);
       slot.root.rotation.y = actor.yaw;
       slot.root.rotation.x = crossing ? -Math.atan(crossing.slopeX * actor.fwdX) : 0;
@@ -2469,7 +2472,9 @@ export function createDrivingCarSystem(
       if (actors[i].id !== carId) continue;
       const actor = actors[i];
       const slot = visualSlots[i];
-      const crossing = evalWestRailRoadCrossingY(seed, actor.x, actor.z, 1.0);
+      const crossing =
+        evalRiverBridgeY(actor.x, actor.z, 0.5) ??
+        evalWestRailRoadCrossingY(seed, actor.x, actor.z, 1.0);
       slot.root.position.set(actor.x, crossing ? crossing.y : actor.y, actor.z);
       slot.root.rotation.y = actor.yaw;
       slot.root.rotation.x = crossing ? -Math.atan(crossing.slopeX * actor.fwdX) : 0;

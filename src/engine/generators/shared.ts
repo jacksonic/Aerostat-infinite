@@ -48,12 +48,34 @@ export const RED_LINE_NORTH_MAX_STATION = -28; // hypot(-28,-28) = 39.6 <= 40
 export const RED_YARD_RAMP_B = -29;
 export const RED_YARD_MIN_B = -32;
 
+export const RIVER_WEST_BX = -5;
+export const RIVER_EAST_BX = -4;
+export const RIVER_MID_SX = -4;
+export const RIVER_CENTER_X = -315.0;
+export const RIVER_WATER_MIN_X = -376.5;
+export const RIVER_WATER_MAX_X = -253.5;
+
+export function isRiverBlock(bx: number, bz: number): boolean {
+  return (bx === RIVER_WEST_BX || bx === RIVER_EAST_BX) && bz <= WATERFRONT_BZ;
+}
+
 export function isDiagonalRedLineStation(bx: number, bz: number): boolean {
-  return bx === bz && bx % 2 === 0 && bz <= 0 && bz >= RED_LINE_NORTH_MAX_STATION;
+  return (
+    bx === bz &&
+    bx % 2 === 0 &&
+    bz <= 0 &&
+    bz >= RED_LINE_NORTH_MAX_STATION &&
+    !isRiverBlock(bx, bz)
+  );
 }
 
 export function isDiagonalRedLineTunnel(bx: number, bz: number): boolean {
-  return bx === bz && bx % 2 !== 0 && bz < 0 && bz > RED_LINE_NORTH_MAX_STATION;
+  return (
+    bx === bz &&
+    bz < 0 &&
+    bz > RED_LINE_NORTH_MAX_STATION &&
+    (bx % 2 !== 0 || isRiverBlock(bx, bz))
+  );
 }
 
 export function isDiagonalRedLineTerminusStub(bx: number, bz: number): boolean {
@@ -275,7 +297,8 @@ export type CityBlockKind =
   | 'park'
   | 'village'
   | 'farm'
-  | 'red_yard';
+  | 'red_yard'
+  | 'river';
 
 export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
   const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
@@ -288,6 +311,7 @@ export function getLowriseRotSteps(seed: number, bx: number, bz: number): number
 
 export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlockKind {
   if (bz >= OCEAN_START_BZ) return 'ocean';
+  if (isRiverBlock(bx, bz)) return 'river';
   if (bz === WATERFRONT_BZ) return 'waterfront';
   if (bx === 0 && bz === -1) return 'hotel';
   if (bx === 0 && bz === 0) return 'union';

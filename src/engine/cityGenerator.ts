@@ -60,6 +60,7 @@ import { createStreetcarTrackGenerator } from './generators/streetcarTrack';
 import { createSubwayStationGenerator } from './generators/subwayStation';
 import {
   SEAWALL_Z,
+  WATER_LEVEL_Y,
   createTitanicHarborSystem,
 } from './generators/titanic';
 import { createUnionStationGenerator } from './generators/unionStation';
@@ -104,6 +105,11 @@ import {
   createRedLineYardGenerator,
   getRedYardGroundHeightAt,
 } from './generators/redLineYard';
+import {
+  createRiverGenerator,
+  evalRiverBridgeY,
+  isPointInRiverWater,
+} from './generators/river';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -218,6 +224,17 @@ export function createCityGenerator(
   const botanical = createBotanicalGardensGenerator(builderCtx, streetProps, subway);
   const zoneBlocks = createZoneBlocksGenerator(builderCtx, streetProps, subway);
   const redLineYard = createRedLineYardGenerator(builderCtx, streetProps);
+  const river = createRiverGenerator(builderCtx, streetProps);
+
+  let currentWaterShaderMode: WaterShaderMode = 'waves';
+  let currentSpecularEnabled = true;
+  const getRiverWaterMat = (): THREE.Material => {
+    if (currentWaterShaderMode === 'flat') return mats.oceanWaterFlat;
+    if (currentWaterShaderMode === 'specular' && currentSpecularEnabled) {
+      return mats.oceanWaterSpecular;
+    }
+    return mats.oceanWater;
+  };
 
   const { buildUnionStationBlock } = unionStation;
   const { buildWestTerminalBlock } = westTerminal;
@@ -415,6 +432,21 @@ export function createCityGenerator(
       if (isYellowMonorailBlock(bx, bz)) {
         yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
       }
+      return rec;
+    }
+
+    if (kind === 'river') {
+      const rec = river.buildRiverBlock(bx, bz, cx, cz, rng, key);
+      if (rec.riverWaterMesh) {
+        rec.riverWaterMesh.material = getRiverWaterMat();
+      }
+      if (bz <= 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz)) {
+        river.attachRiverGreenLineSubwayTunnel(rec, rng);
+      }
+      if (isDiagonalRedLineTunnel(bx, bz)) {
+        attachDiagonalRedLineTunnel(rec, rng, false);
+      }
+      streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
     }
 
@@ -1240,6 +1272,15 @@ export function createCityGenerator(
     const redYardY = getRedYardGroundHeightAt(x, z);
     if (redYardY !== null) {
       return redYardY;
+    }
+
+    // River bridges & water surface (height-aware so Green/Red subway passengers underneath stay unaffected)
+    if (currentFootY >= -1.8) {
+      const riverBridge = evalRiverBridgeY(x, z, 0.25);
+      if (riverBridge) return riverBridge.y;
+      if (isPointInRiverWater(x, z) && currentFootY > -3.5) {
+        return WATER_LEVEL_Y;
+      }
     }
 
     // West Rail E-W road bridges & underpasses (height-aware so rail corridor stays walkable too)
@@ -2093,11 +2134,25 @@ export function createCityGenerator(
   const areCargoShipsVisible = (): boolean => cargoShipsVisible;
 
   const setWaterShaderMode = (mode: WaterShaderMode): void => {
+    currentWaterShaderMode = mode;
     titanicHarbor.setWaterShaderMode(mode);
+    const mat = getRiverWaterMat();
+    for (const rec of activeBlocks.values()) {
+      if (rec.riverWaterMesh) {
+        rec.riverWaterMesh.material = mat;
+      }
+    }
   };
 
   const setSpecularEnabled = (enabled: boolean): void => {
+    currentSpecularEnabled = enabled;
     titanicHarbor.setSpecularEnabled(enabled);
+    const mat = getRiverWaterMat();
+    for (const rec of activeBlocks.values()) {
+      if (rec.riverWaterMesh) {
+        rec.riverWaterMesh.material = mat;
+      }
+    }
   };
 
   const setFountainParticleScale = (scale: number): void => {

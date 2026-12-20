@@ -323,12 +323,14 @@ export interface CityBlockRecord {
     | 'park'
     | 'village'
     | 'farm'
-    | 'red_yard';
+    | 'red_yard'
+    | 'river';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;
   undergroundGroup?: THREE.Group;
   hotelInteriorGroup?: THREE.Group;
+  riverWaterMesh?: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
   boundingBox: THREE.Box3;
   colliders: CollisionBox[];
   skyObstacles: CollisionBox[];
