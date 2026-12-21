@@ -2506,7 +2506,9 @@ export function createSubwayStationGenerator(
     const stationName =
       bx === 0 && bz === 0
         ? 'Union Station'
-        : SUBWAY_STATIONS[hashCoords(seed, bx, bz, 303) % SUBWAY_STATIONS.length];
+        : bx === 2 && bz === -2
+          ? 'Botanical Gardens'
+          : SUBWAY_STATIONS[hashCoords(seed, bx, bz, 303) % SUBWAY_STATIONS.length];
     const hasLowerDiagLevel = options?.hasLowerDiagLevel ?? isDiagonalRedLineStation(bx, bz);
     const skipSurfaceKiosk = Boolean(options?.skipSurfaceKiosk);
 

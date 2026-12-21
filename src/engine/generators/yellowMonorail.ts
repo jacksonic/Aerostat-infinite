@@ -2591,6 +2591,24 @@ export function createYellowMonorailGenerator(
           false
         );
       }
+    } else if (kind === 'botanical') {
+      // Symmetrical classical marble & brass conservatory columns clear of the SW subway stairs & central streetcar boulevard!
+      const botanicalUs = getStraightMonorailBentUs(kind, rec.bx, rec.bz);
+      for (let i = 0; i < botanicalUs.length; i++) {
+        addRomanGardenMarbleSupport(
+          bakeGroup,
+          tmpGeos,
+          rec.colliders,
+          rec.lightAnchors,
+          staticCasters,
+          cx,
+          cz,
+          botanicalUs[i],
+          0.14,
+          0.54,
+          false
+        );
+      }
     } else if (kind === 'ocean') {
       if (isOceanStubEnd) {
         // Straight twin-track caisson bent on the ocean neck before curving into the 60m harbor loop

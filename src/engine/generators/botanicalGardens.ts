@@ -1,0 +1,2001 @@
+import * as THREE from 'three';
+import {
+  CityBlockRecord,
+  CollisionBox,
+  LightAnchor,
+  StaticOccluderRecord,
+  SubwayStationZone,
+  WorldArtifact,
+} from '../../types/world';
+import {
+  StaticShadowCaster,
+  buildStaticOccluderRecord,
+} from '../shadowVolumes';
+import {
+  BOTANICAL_CENTER_X,
+  BOTANICAL_CENTER_Z,
+  CityBuilderContext,
+  GRID_STEP,
+  applyBoxWorldUVs,
+  bakeGroupToParts,
+  buildInstancedMeshFromMatrices,
+  localBoxToWorldAABB,
+  pushLightAnchor,
+} from './shared';
+import {
+  MAIN_STAIR_BOT_Z,
+  MAIN_STAIR_MAX_X,
+  MAIN_STAIR_MIN_X,
+  MAIN_STAIR_TOP_Z,
+  SubwayStationGenerator,
+} from './subwayStation';
+
+const _instDummy = new THREE.Object3D();
+
+// Crystal Palace Architectural Constants (Palace coords centered at world (175, -175))
+const PALACE_HALF = 54.0; // Outer glass walls at px = ±54, pz = ±54 (108m × 108m)
+const PALACE_CHAMFER = 12.0; // 45° chamfer cutting |px| + |pz| <= 96 (16.97m flat monorail portal face)
+const PALACE_CHAMFER_SUM = PALACE_HALF * 2 - PALACE_CHAMFER; // 96.0
+const WALL_EAVE_Y = 20.0; // Above Yellow Monorail envelope (10.75..17.75m) -> trains glide inside!
+const DOME_RADIUS = 24.5; // Central Glass Dome radius (49m diameter column-free rotunda)
+const DOME_DRUM_TOP_Y = 27.5; // Glazed clerestory drum top
+const DOME_PEAK_Y = DOME_DRUM_TOP_Y + DOME_RADIUS * 0.90; // 49.55m dome crown (57.5m w/ cupola finial)
+const WING_HALF_Z = 18.0; // East & West arched barrel-vault wings span pz ∈ [-18, +18] (36m wide)
+const WING_START_X = 21.0; // Wings spring cleanly outside the central dome drum (px ∈ [±21, ±54])
+const WING_ARCH_RISE = 17.5; // Semicircular barrel vault rises to y = 37.5m
+const NAVE_HALF_X = 6.6; // Central N-S streetcar boulevard colonnade at px = ±6.6 (13.2m wide)
+const NAVE_VAULT_RISE = 6.2; // N-S glazed entrance nave rises to y = 26.2m
+const FLOOR_Y = 0.14; // Matches standard city sidewalk height
+
+export interface BotanicalGardensGenerator {
+  buildBotanicalBlock: (
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string,
+    hasSubway: boolean,
+    hasSouthSubwayEntry: boolean
+  ) => CityBlockRecord;
+}
+
+/**
+ * Generates a crisp procedural Victorian square-glass-pane canvas texture with delicate
+ * white-iron sub-mullions, subtle sky-aqua conservatory glass tint, and beveled pane highlights.
+ */
+function createSquareGlassPaneTextures(): {
+  map: THREE.CanvasTexture;
+  alphaMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const ctx = colorCanvas.getContext('2d');
+
+  const alphaCanvas = document.createElement('canvas');
+  alphaCanvas.width = size;
+  alphaCanvas.height = size;
+  const actx = alphaCanvas.getContext('2d');
+
+  if (ctx && actx) {
+    // 2×2 fine Victorian square sub-panes per 3m structural bay (giving crisp 1.5m×1.5m panes)
+    const cells = 2;
+    const step = size / cells;
+
+    // Luminous sky-aqua conservatory glass base
+    const grad = ctx.createLinearGradient(0, 0, size, size);
+    grad.addColorStop(0, '#dff5fa');
+    grad.addColorStop(0.45, '#c6ebf2');
+    grad.addColorStop(1, '#e8f9fc');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Translucent glass alpha base (bright airy clarity so lush palms & trains read clearly inside)
+    actx.fillStyle = 'rgb(76,76,76)';
+    actx.fillRect(0, 0, size, size);
+
+    // Subtle specular sheen inside each square glass pane
+    for (let gy = 0; gy < cells; gy++) {
+      for (let gx = 0; gx < cells; gx++) {
+        const x0 = gx * step;
+        const y0 = gy * step;
+        const pGrad = ctx.createLinearGradient(x0, y0, x0 + step, y0 + step);
+        pGrad.addColorStop(0, 'rgba(255,255,255,0.42)');
+        pGrad.addColorStop(0.35, 'rgba(215,244,250,0.14)');
+        pGrad.addColorStop(1, 'rgba(180,226,238,0.22)');
+        ctx.fillStyle = pGrad;
+        ctx.fillRect(x0 + 8, y0 + 8, step - 16, step - 16);
+
+        // Soft edge-frosted bevel highlight around each pane
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x0 + 9, y0 + 9, step - 18, step - 18);
+      }
+    }
+
+    // Crisp white painted wrought-iron square pane muntins (opaque in alphaMap!)
+    ctx.fillStyle = '#f6f7f2';
+    actx.fillStyle = 'rgb(245,245,245)';
+    const outerBar = 10;
+    const innerBar = 8;
+    // Perimeter border bars
+    ctx.fillRect(0, 0, size, outerBar);
+    ctx.fillRect(0, size - outerBar, size, outerBar);
+    ctx.fillRect(0, 0, outerBar, size);
+    ctx.fillRect(size - outerBar, 0, outerBar, size);
+    actx.fillRect(0, 0, size, outerBar);
+    actx.fillRect(0, size - outerBar, size, outerBar);
+    actx.fillRect(0, 0, outerBar, size);
+    actx.fillRect(size - outerBar, 0, outerBar, size);
+
+    // Center cross muntins dividing into 4 square glass panes
+    const mid = size * 0.5 - innerBar * 0.5;
+    ctx.fillRect(mid, 0, innerBar, size);
+    ctx.fillRect(0, mid, size, innerBar);
+    actx.fillRect(mid, 0, innerBar, size);
+    actx.fillRect(0, mid, size, innerBar);
+  }
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.needsUpdate = true;
+
+  const alphaMap = new THREE.CanvasTexture(alphaCanvas);
+  alphaMap.wrapS = THREE.RepeatWrapping;
+  alphaMap.wrapT = THREE.RepeatWrapping;
+  alphaMap.needsUpdate = true;
+
+  return { map, alphaMap };
+}
+
+/**
+ * Generates an illuminated emerald-and-ivory Victorian Crystal Palace entrance plaque texture.
+ */
+function createCrystalPalaceSignMaterial(
+  regMat: <T extends THREE.Material>(m: T) => T,
+  regTex: <T extends THREE.Texture>(t: T) => T,
+  title: string,
+  subtitle: string
+): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#153a2a';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = '#efe8d0';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, 496, 112);
+    ctx.strokeStyle = '#d4b46a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 16, 480, 96);
+
+    ctx.fillStyle = '#f8f5ea';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 34px Georgia, serif';
+    ctx.fillText(title, 256, 50);
+    ctx.fillStyle = '#dfca8a';
+    ctx.font = '600 20px Georgia, serif';
+    ctx.fillText(subtitle, 256, 90);
+  }
+  const tex = regTex(new THREE.CanvasTexture(canvas));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return regMat(
+    new THREE.MeshStandardMaterial({
+      map: tex,
+      emissiveMap: tex,
+      emissive: new THREE.Color(0x554c32),
+      emissiveIntensity: 0.45,
+      roughness: 0.45,
+      metalness: 0.15,
+    })
+  );
+}
+
+/**
+ * Builds a single gracefully arching feathered tropical palm frond geometry (used via InstancedMesh).
+ */
+function createPalmFrondGeometry(): THREE.BufferGeometry {
+  const segs = 6;
+  const len = 3.2;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const z = t * len;
+    // Graceful upward arch then tropical droop at tip
+    const y = Math.sin(t * Math.PI * 0.85) * 0.72 - t * t * 0.58;
+    // Leaflets widen smoothly then taper to a fine point
+    const halfW = Math.sin(Math.pow(t, 0.72) * Math.PI) * 0.56;
+    const droopEdge = -halfW * 0.24;
+
+    // 3 vertices per cross-section: left edge, center spine, right edge
+    positions.push(-halfW, y + droopEdge, z);
+    positions.push(0, y + 0.05, z);
+    positions.push(halfW, y + droopEdge, z);
+
+    normals.push(-0.25, 0.94, 0.08);
+    normals.push(0, 1, 0);
+    normals.push(0.25, 0.94, 0.08);
+  }
+
+  for (let i = 0; i < segs; i++) {
+    const r0 = i * 3;
+    const r1 = (i + 1) * 3;
+    // Left half quad
+    indices.push(r0, r1, r0 + 1);
+    indices.push(r0 + 1, r1, r1 + 1);
+    // Right half quad
+    indices.push(r0 + 1, r1 + 1, r0 + 2);
+    indices.push(r0 + 2, r1 + 1, r1 + 2);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a broad tropical banana / bird-of-paradise paddle leaf geometry.
+ */
+function createBroadLeafGeometry(): THREE.BufferGeometry {
+  const segs = 5;
+  const len = 1.9;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const z = t * len;
+    const y = Math.sin(t * Math.PI * 0.78) * 0.88 - t * t * 0.35;
+    const halfW = Math.sin(Math.pow(t, 0.65) * Math.PI) * 0.42;
+    positions.push(-halfW, y - halfW * 0.14, z);
+    positions.push(0, y + 0.04, z);
+    positions.push(halfW, y - halfW * 0.14, z);
+  }
+  for (let i = 0; i < segs; i++) {
+    const r0 = i * 3;
+    const r1 = (i + 1) * 3;
+    indices.push(r0, r1, r0 + 1, r0 + 1, r1, r1 + 1);
+    indices.push(r0 + 1, r1 + 1, r0 + 2, r0 + 2, r1 + 1, r1 + 2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export function createBotanicalGardensGenerator(
+  ctx: CityBuilderContext,
+  subwayGen: SubwayStationGenerator
+): BotanicalGardensGenerator {
+  const {
+    mats,
+    isSoftwareGl,
+    regGeo,
+    regMat,
+    regTex,
+    finalizeBlockShadowMesh,
+    pushStaticBoxCaster,
+    fountainParticles,
+  } = ctx;
+  const { buildSubwayStation, pushSubwaySurfaceCasters, pushSouthSubwaySurfaceCasters } =
+    subwayGen;
+
+  // --- Shared Crystal Palace White-Iron, Glass & Tropical Botanical Materials ---
+  const whiteIronMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf4f5ef,
+      roughness: 0.38,
+      metalness: 0.24,
+    })
+  );
+  const ivoryStoneMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xeae5d8,
+      roughness: 0.78,
+      metalness: 0.04,
+    })
+  );
+  const paverStoneMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd9d4c6,
+      roughness: 0.84,
+      metalness: 0.03,
+    })
+  );
+  const darkSoilMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b2c1f,
+      roughness: 0.96,
+      metalness: 0.0,
+    })
+  );
+  const mossTurfMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2f6a34,
+      roughness: 0.92,
+      metalness: 0.0,
+    })
+  );
+
+  // Translucent conservatory glass with crisp square white-iron glazing bars
+  const glassTex = createSquareGlassPaneTextures();
+  regTex(glassTex.map);
+  regTex(glassTex.alphaMap);
+  const crystalGlassMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: glassTex.map,
+      alphaMap: glassTex.alphaMap,
+      transparent: true,
+      opacity: 0.92,
+      roughness: 0.14,
+      metalness: 0.18,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  // Entrance plaques
+  const mainSignMat = createCrystalPalaceSignMaterial(
+    regMat,
+    regTex,
+    'CRYSTAL PALACE',
+    'GRAND BOTANICAL GARDENS'
+  );
+  const subwaySignMat = createCrystalPalaceSignMaterial(
+    regMat,
+    regTex,
+    'SUBWAY · GREEN LINE',
+    'BOTANICAL GARDENS STATION ↓'
+  );
+
+  // Lush multi-tone tropical foliage & vibrant floral materials
+  const palmBarkMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x6f553c, roughness: 0.92, metalness: 0.0 })
+  );
+  const banyanBarkMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x54402d, roughness: 0.94, metalness: 0.0 })
+  );
+  const palmFrondDeepMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e6b32,
+      roughness: 0.68,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    })
+  );
+  const palmFrondBrightMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3f8f38,
+      roughness: 0.64,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    })
+  );
+  const canopyEmeraldMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x226a30, roughness: 0.82, metalness: 0.0 })
+  );
+  const canopyJadeMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x32813d, roughness: 0.78, metalness: 0.0 })
+  );
+  const canopyLimeMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x569c41, roughness: 0.76, metalness: 0.0 })
+  );
+  const fernLeafMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b8e36,
+      roughness: 0.72,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    })
+  );
+  const hibiscusMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd92b4b,
+      emissive: 0x33060f,
+      emissiveIntensity: 0.25,
+      roughness: 0.58,
+    })
+  );
+  const orchidMagentaMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc93bb8,
+      emissive: 0x2e0829,
+      emissiveIntensity: 0.25,
+      roughness: 0.54,
+    })
+  );
+  const birdOfParadiseMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf49b1a,
+      emissive: 0x3d2202,
+      emissiveIntensity: 0.28,
+      roughness: 0.55,
+    })
+  );
+  const agapanthusBlueMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5168e0,
+      emissive: 0x0f1538,
+      emissiveIntensity: 0.22,
+      roughness: 0.6,
+    })
+  );
+  const lotusPinkMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf59ab8,
+      emissive: 0x361421,
+      emissiveIntensity: 0.22,
+      roughness: 0.5,
+    })
+  );
+  const lilyPadMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x2d7e39, roughness: 0.62, metalness: 0.05 })
+  );
+
+  // Shared instanced botanical geometries
+  const unitTrunkGeo = regGeo(new THREE.CylinderGeometry(0.28, 0.44, 1.0, 8));
+  const foliageBlobGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 1));
+  const flowerClusterGeo = regGeo(new THREE.IcosahedronGeometry(0.45, 0));
+  const palmFrondGeo = regGeo(createPalmFrondGeometry());
+  const broadLeafGeo = regGeo(createBroadLeafGeometry());
+  const lilyPadGeo = regGeo(new THREE.CylinderGeometry(0.65, 0.65, 0.04, 10));
+
+  const pushMatrix = (
+    arr: THREE.Matrix4[],
+    px: number,
+    py: number,
+    pz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ) => {
+    _instDummy.position.set(px, py, pz);
+    _instDummy.rotation.set(rx, ry, rz);
+    _instDummy.scale.set(sx, sy, sz);
+    _instDummy.updateMatrix();
+    arr.push(_instDummy.matrix.clone());
+  };
+
+  /**
+   * Builds a glazed rectangular panel with repeat UVs scaled so every 3.0m × 3.0m bay
+   * renders a crisp 2×2 grid of Victorian square glass panes.
+   */
+  const createGlazedPlaneGeo = (w: number, h: number): THREE.BufferGeometry => {
+    const g = new THREE.PlaneGeometry(w, h);
+    const uv = g.getAttribute('uv');
+    const repX = Math.max(0.5, w / 3.0);
+    const repY = Math.max(0.5, h / 3.0);
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, uv.getX(i) * repX, uv.getY(i) * repY);
+    }
+    uv.needsUpdate = true;
+    return g;
+  };
+
+  /**
+   * Helper: Returns true if Palace point (px, pz) lies inside the chamfered Crystal Palace envelope
+   * (with optional inward margin).
+   */
+  const isInsidePalaceFootprint = (px: number, pz: number, margin = 0): boolean => {
+    const lim = PALACE_HALF - margin;
+    const sumLim = PALACE_CHAMFER_SUM - margin * Math.SQRT2;
+    return Math.abs(px) <= lim && Math.abs(pz) <= lim && Math.abs(px) + Math.abs(pz) <= sumLim;
+  };
+
+  /**
+   * Helper: Returns true if a tall object (topY > 9.6) at (px, pz) would encroach on the
+   * 45° Yellow Monorail envelope (px + pz = 0, |v| <= 4.65m, y ∈ [10.75, 17.75m]).
+   */
+  const isInMonorailClearance = (px: number, pz: number, pad = 1.6): boolean => {
+    const vDist = Math.abs(px + pz) * Math.SQRT1_2;
+    return vDist < 4.65 + pad;
+  };
+
+  function buildBotanicalBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string,
+    hasSubway: boolean,
+    hasSouthSubwayEntry: boolean
+  ): CityBlockRecord {
+    const blockGroup = new THREE.Group();
+    blockGroup.position.set(cx, 0, cz);
+    const surfaceGroup = new THREE.Group();
+    blockGroup.add(surfaceGroup);
+
+    const colliders: CollisionBox[] = [];
+    const skyObstacles: CollisionBox[] = [];
+    const artifacts: WorldArtifact[] = [];
+    const lightAnchors: LightAnchor[] = [];
+    const staticCasters: StaticShadowCaster[] = [];
+    const undergroundOccluders: StaticOccluderRecord[] = [];
+    let undergroundGroup: THREE.Group | undefined;
+    let subwayStation: SubwayStationZone | undefined;
+
+    // Quadrant signs & Palace-to-Block-Local translation
+    // Palace center = (175, -175); block center = (cx, cz)
+    const qX: -1 | 1 = bx === 2 ? -1 : 1;
+    const qZ: -1 | 1 = bz === -3 ? -1 : 1;
+    const offX = BOTANICAL_CENTER_X - cx; // +35 on bx=2, -35 on bx=3
+    const offZ = BOTANICAL_CENTER_Z - cz; // +35 on bz=-3, -35 on bz=-2
+    const toLX = (px: number) => px + offX;
+    const toLZ = (pz: number) => pz + offZ;
+
+    const bakeGroup = new THREE.Group();
+    const glassGroup = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const regTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      tmpGeos.push(g);
+      return g;
+    };
+
+    const addBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 14));
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(toLX(px), py, toLZ(pz));
+      m.rotation.set(rx, ry, rz);
+      bakeGroup.add(m);
+    };
+
+    const addCyl = (
+      rt: number,
+      rb: number,
+      h: number,
+      segs: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g = regTmp(new THREE.CylinderGeometry(rt, rb, h, segs));
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(toLX(px), py, toLZ(pz));
+      m.rotation.set(rx, ry, rz);
+      bakeGroup.add(m);
+    };
+
+    const addGlassPanel = (
+      w: number,
+      h: number,
+      px: number,
+      py: number,
+      pz: number,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g = regTmp(createGlazedPlaneGeo(w, h));
+      const m = new THREE.Mesh(g, crystalGlassMat);
+      m.position.set(toLX(px), py, toLZ(pz));
+      m.rotation.set(rx, ry, rz);
+      glassGroup.add(m);
+    };
+
+    const addPalaceCollider = (
+      px: number,
+      pz: number,
+      hw: number,
+      hd: number,
+      maxY: number,
+      minY = 0
+    ) => {
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, toLX(px), toLZ(pz), hw, hd, maxY, minY));
+    };
+
+    // =========================================================================
+    // 1. GROUND PLANE, STREETCAR BOULEVARD (y=0.000), AND CONSERVATORY FLOOR (y=0.14)
+    // =========================================================================
+    // Base asphalt street plane at y = 0.000 covering outer perimeter streets & streetcar track bed
+    const baseStreetGeo = regTmp(new THREE.PlaneGeometry(GRID_STEP, GRID_STEP));
+    baseStreetGeo.rotateX(-Math.PI / 2);
+    const baseStreetMesh = new THREE.Mesh(baseStreetGeo, mats.asphalt);
+    baseStreetMesh.position.set(0, 0.0, 0);
+    baseStreetMesh.receiveShadow = true;
+    surfaceGroup.add(baseStreetMesh);
+
+    // Pale stone streetcar boulevard paving strictly inside the Crystal Palace at y = 0.002
+    // (1.2cm strictly below streetcar groove top 0.014 and rail top 0.028 -> tracks 100% visible!)
+    {
+      const bMinX = qX < 0 ? -6.0 : 0.0;
+      const bMaxX = qX < 0 ? 0.0 : 6.0;
+      const bMinZ = qZ < 0 ? -PALACE_HALF : 0.0;
+      const bMaxZ = qZ < 0 ? 0.0 : PALACE_HALF;
+      const bw = bMaxX - bMinX;
+      const bd = bMaxZ - bMinZ;
+      const bvGeo = regTmp(new THREE.PlaneGeometry(bw, bd));
+      bvGeo.rotateX(-Math.PI / 2);
+      const bvMesh = new THREE.Mesh(bvGeo, paverStoneMat);
+      bvMesh.position.set(toLX((bMinX + bMaxX) * 0.5), 0.005, toLZ((bMinZ + bMaxZ) * 0.5));
+      bvMesh.receiveShadow = true;
+      surfaceGroup.add(bvMesh);
+    }
+
+    // Raised conservatory floor + outdoor botanical promenade (y = 0.14) from |px| = 6.0..64.0, |pz| = 0.0..64.0
+    // Carve exact clean rectangular cutouts around subway stairwells when present!
+    const fMinX = qX < 0 ? -64.0 : 6.0;
+    const fMaxX = qX < 0 ? -6.0 : 64.0;
+    const fMinZ = qZ < 0 ? -64.0 : 0.0;
+    const fMaxZ = qZ < 0 ? 0.0 : 64.0;
+
+    const addFloorRect = (x0: number, x1: number, z0: number, z1: number) => {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      if (w < 0.05 || d < 0.05) return;
+      addBox(w, FLOOR_Y, d, (x0 + x1) * 0.5, FLOOR_Y * 0.5, (z0 + z1) * 0.5, ivoryStoneMat);
+    };
+
+    const addFloorWithCutout = (cutMinX: number, cutMaxX: number, cutMinZ: number, cutMaxZ: number) => {
+      // North strip
+      addFloorRect(fMinX, fMaxX, fMinZ, cutMinZ);
+      // South strip
+      addFloorRect(fMinX, fMaxX, cutMaxZ, fMaxZ);
+      // West strip beside cutout
+      addFloorRect(fMinX, cutMinX, cutMinZ, cutMaxZ);
+      // East strip beside cutout
+      addFloorRect(cutMaxX, fMaxX, cutMinZ, cutMaxZ);
+    };
+
+    if (hasSubway) {
+      // Main Green Line Subway Station stairwell inside SW Crystal Palace quadrant (2, -2):
+      // block-local [12.2..16.6, -22.425..-11.425] -> Palace [-22.8..-18.4, +12.575..+23.575]
+      const cutMinX = MAIN_STAIR_MIN_X - offX;
+      const cutMaxX = MAIN_STAIR_MAX_X - offX;
+      const cutMinZ = MAIN_STAIR_TOP_Z - offZ;
+      const cutMaxZ = MAIN_STAIR_BOT_Z - offZ;
+      addFloorWithCutout(cutMinX, cutMaxX, cutMinZ, cutMaxZ);
+
+      undergroundGroup = new THREE.Group();
+      blockGroup.add(undergroundGroup);
+      const undergroundRotGroup = new THREE.Group();
+      undergroundGroup.add(undergroundRotGroup);
+      subwayStation = buildSubwayStation(
+        bx,
+        bz,
+        cx,
+        cz,
+        0,
+        surfaceGroup,
+        undergroundRotGroup,
+        rng,
+        key,
+        colliders,
+        artifacts,
+        lightAnchors,
+        undergroundOccluders,
+        { skipSurfaceKiosk: true }
+      );
+      pushSubwaySurfaceCasters(staticCasters, cx, cz, 0);
+
+      // Ornate Victorian White-Iron & Glass Conservatory Subway Entrance Pavilion around the stairwell!
+      const sCx = (cutMinX + cutMaxX) * 0.5;
+      const sCz = (cutMinZ + cutMaxZ) * 0.5;
+      const sW = cutMaxX - cutMinX; // 4.4
+      const sL = cutMaxZ - cutMinZ; // 11.0
+      // Raised white-iron filigree guardrails along West, East, and South edges (North end open for stair entry!)
+      addBox(0.18, 1.12, sL + 0.24, cutMinX - 0.14, FLOOR_Y + 0.56, sCz, whiteIronMat);
+      addBox(0.18, 1.12, sL + 0.24, cutMaxX + 0.14, FLOOR_Y + 0.56, sCz, whiteIronMat);
+      addBox(sW + 0.08, 1.12, 0.18, sCx, FLOOR_Y + 0.56, cutMaxZ + 0.14, whiteIronMat);
+      // Rail caps (South cap neatly inset between West/East caps -> zero corner coplanar!)
+      addBox(0.28, 0.10, sL + 0.34, cutMinX - 0.14, FLOOR_Y + 1.17, sCz, mats.agedBrass);
+      addBox(0.28, 0.10, sL + 0.34, cutMaxX + 0.14, FLOOR_Y + 1.17, sCz, mats.agedBrass);
+      addBox(sW - 0.04, 0.10, 0.28, sCx, FLOOR_Y + 1.17, cutMaxZ + 0.14, mats.agedBrass);
+      // Rail colliders
+      addPalaceCollider(cutMinX - 0.14, sCz, 0.18, sL * 0.5 + 0.14, 1.35);
+      addPalaceCollider(cutMaxX + 0.14, sCz, 0.18, sL * 0.5 + 0.14, 1.35);
+      addPalaceCollider(sCx, cutMaxZ + 0.14, sW * 0.5 + 0.22, 0.18, 1.35);
+
+      // Victorian white-iron open canopy over the stairwell (height 4.4m << monorail 10.75m overhead!)
+      for (const sideX of [cutMinX - 0.14, cutMaxX + 0.14]) {
+        for (const pzPost of [cutMinZ + 0.25, sCz, cutMaxZ - 0.25]) {
+          addCyl(0.12, 0.16, 3.65, 8, sideX, FLOOR_Y + 1.825, pzPost, whiteIronMat);
+        }
+        addBox(0.22, 0.24, sL + 0.5, sideX, FLOOR_Y + 3.74, sCz, whiteIronMat);
+      }
+      // Gently arched glazed canopy roof over subway stairs
+      const canopySpan = sW + 0.7;
+      for (const sgn of [-1, 1] as const) {
+        addBox(
+          canopySpan * 0.54,
+          0.12,
+          sgn > 0 ? sL + 0.60 : sL + 0.56,
+          sCx + sgn * (canopySpan * 0.25),
+          FLOOR_Y + 4.18,
+          sCz,
+          whiteIronMat,
+          0,
+          0,
+          -sgn * 0.28
+        );
+      }
+      addBox(0.24, 0.26, sL + 0.66, sCx, FLOOR_Y + 4.58, sCz, whiteIronMat);
+      // Illuminated Botanical Gardens Subway sign facing North toward the entry steps & Dome!
+      addBox(4.8, 1.18, 0.18, sCx, FLOOR_Y + 3.55, cutMinZ + 0.18, whiteIronMat);
+      addBox(4.4, 1.05, 0.06, sCx, FLOOR_Y + 3.55, cutMinZ + 0.06, subwaySignMat);
+      // Warm twin brass globe lamps flanking the stair entrance
+      for (const lxLamp of [cutMinX - 0.14, cutMaxX + 0.14]) {
+        addCyl(0.22, 0.22, 0.34, 10, lxLamp, FLOOR_Y + 3.92, cutMinZ + 0.25, mats.windowWarmLit);
+        pushLightAnchor(
+          lightAnchors,
+          cx,
+          cz,
+          0,
+          toLX(lxLamp),
+          FLOOR_Y + 3.95,
+          toLZ(cutMinZ + 0.25),
+          0xffd38c,
+          14,
+          26,
+          1.4,
+          0.4,
+          false
+        );
+      }
+    } else if (hasSouthSubwayEntry) {
+      // North outer promenade south-entrance cutout on (2, -3):
+      // block-local [7.6..18.6, -24.6..-20.2] -> Palace [-27.4..-16.4, -59.6..-55.2] (strictly outside north glass wall pz=-54!)
+      addFloorWithCutout(7.6 - offX, 18.6 - offX, -24.6 - offZ, -20.2 - offZ);
+      pushSouthSubwaySurfaceCasters(staticCasters, cx, cz);
+    } else {
+      addFloorRect(fMinX, fMaxX, fMinZ, fMaxZ);
+    }
+
+    // =========================================================================
+    // 2. CRYSTAL PALACE OUTER WHITE-IRON & SQUARE-GLASS-PANE WALLS
+    // =========================================================================
+    // Helper: builds a modular white-iron wall bay with square glass panes, dado plinth, and cornices.
+    const buildGlazedWallRun = (
+      x0: number,
+      z0: number,
+      x1: number,
+      z1: number,
+      minY: number,
+      maxY: number,
+      addCollider = true,
+      skipDoorRange?: { tMin: number; tMax: number; maxDoorY: number },
+      skipStartPost = false
+    ) => {
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.2) return;
+      const rotY = Math.atan2(-dz, dx);
+      const nx = -dz / len;
+      const nz = dx / len;
+      const h = maxY - minY;
+      const cols = Math.max(1, Math.round(len / 3.0));
+      const rows = Math.max(1, Math.round(h / 3.15));
+      const bayH = h / rows;
+
+      // Vertical white-iron structural mullions & pilasters (inset 0.04m from minY/maxY -> zero top/bottom coplanar!)
+      for (let c = 0; c <= cols; c++) {
+        if (skipStartPost && c === 0) continue;
+        const t = c / cols;
+        const wx = x0 + dx * t;
+        const wz = z0 + dz * t;
+        const isMajor = c % 2 === 0 || c === cols;
+        const postW = isMajor ? 0.34 : 0.18;
+        const postD = isMajor ? 0.38 : 0.22;
+        const inDoor =
+          skipDoorRange && t > skipDoorRange.tMin + 0.01 && t < skipDoorRange.tMax - 0.01;
+        const postMinY = inDoor ? skipDoorRange.maxDoorY + 0.18 : minY + (minY < 1.2 ? 0.98 : 0.05);
+        const postMaxY = maxY - 0.22;
+        const postH = postMaxY - postMinY;
+        if (postH > 0.2) {
+          addBox(postW, postH, postD, wx, postMinY + postH * 0.5, wz, whiteIronMat, 0, rotY, 0);
+        }
+      }
+
+      // Horizontal white-iron transoms & cornice bands (skip r=0 when stone dado plinth already sits there!)
+      for (let r = 0; r <= rows; r++) {
+        if (r === 0 && minY < 1.2) continue;
+        const y = minY + r * bayH;
+        const isEave = r === rows;
+        const isBase = r === 0;
+        const barH = isEave ? 0.42 : isBase ? 0.28 : 0.16;
+        const barD = isEave ? 0.46 : isBase ? 0.36 : 0.20;
+        if (skipDoorRange && y < skipDoorRange.maxDoorY - 0.05) {
+          // Split horizontal bar around open doorway (inset 0.02m from doorway piers!)
+          if (skipDoorRange.tMin > 0.01) {
+            const subL = Math.max(0.1, len * skipDoorRange.tMin - 0.04);
+            const mt = skipDoorRange.tMin * 0.5;
+            addBox(subL, barH, barD, x0 + dx * mt, y, z0 + dz * mt, whiteIronMat, 0, rotY, 0);
+          }
+          if (skipDoorRange.tMax < 0.99) {
+            const subL = Math.max(0.1, len * (1 - skipDoorRange.tMax) - 0.04);
+            const mt = (skipDoorRange.tMax + 1) * 0.5;
+            addBox(subL, barH, barD, x0 + dx * mt, y, z0 + dz * mt, whiteIronMat, 0, rotY, 0);
+          }
+        } else {
+          addBox(len - 0.04, barH, barD, (x0 + x1) * 0.5, y, (z0 + z1) * 0.5, whiteIronMat, 0, rotY, 0);
+        }
+      }
+
+      // Translucent square-pane glass sheets per sub-segment (strictly skipping doorways!)
+      if (skipDoorRange) {
+        const doorY = skipDoorRange.maxDoorY;
+        // Left of doorway (full height)
+        if (skipDoorRange.tMin > 0.01) {
+          const subL = Math.max(0.1, len * skipDoorRange.tMin - 0.04);
+          const mt = skipDoorRange.tMin * 0.5;
+          addGlassPanel(subL, h, x0 + dx * mt, minY + h * 0.5, z0 + dz * mt, 0, rotY, 0);
+          // Stone dado plinth below wall (strictly above FLOOR_Y by 0.01m -> zero floor coplanar!)
+          if (minY < 1.2) {
+            addBox(subL, 0.94, 0.46, x0 + dx * mt, FLOOR_Y + 0.48, z0 + dz * mt, ivoryStoneMat, 0, rotY, 0);
+          }
+        }
+        // Right of doorway (full height)
+        if (skipDoorRange.tMax < 0.99) {
+          const subL = Math.max(0.1, len * (1 - skipDoorRange.tMax) - 0.04);
+          const mt = (skipDoorRange.tMax + 1) * 0.5;
+          addGlassPanel(subL, h, x0 + dx * mt, minY + h * 0.5, z0 + dz * mt, 0, rotY, 0);
+          if (minY < 1.2) {
+            addBox(subL, 0.94, 0.46, x0 + dx * mt, FLOOR_Y + 0.48, z0 + dz * mt, ivoryStoneMat, 0, rotY, 0);
+          }
+        }
+        // Glazed transom above doorway
+        const aboveH = maxY - doorY;
+        if (aboveH > 0.3) {
+          const subL = Math.max(0.1, len * (skipDoorRange.tMax - skipDoorRange.tMin) - 0.04);
+          const mt = (skipDoorRange.tMin + skipDoorRange.tMax) * 0.5;
+          addGlassPanel(subL, aboveH, x0 + dx * mt, doorY + aboveH * 0.5, z0 + dz * mt, 0, rotY, 0);
+          // Ornate arched white-iron lintel beam over doorway
+          addBox(subL + 0.02, 0.34, 0.44, x0 + dx * mt, doorY, z0 + dz * mt, whiteIronMat, 0, rotY, 0);
+        }
+      } else {
+        addGlassPanel(len, h, (x0 + x1) * 0.5, minY + h * 0.5, (z0 + z1) * 0.5, 0, rotY, 0);
+        if (minY < 1.2) {
+          addBox(len - 0.04, 0.94, 0.46, (x0 + x1) * 0.5, FLOOR_Y + 0.48, (z0 + z1) * 0.5, ivoryStoneMat, 0, rotY, 0);
+        }
+      }
+
+      // Solid colliders for wall segments (only when ground-touching)
+      if (addCollider && minY < 2.2) {
+        const pushSegCol = (ta: number, tb: number) => {
+          const segL = len * (tb - ta);
+          if (segL < 0.4) return;
+          const tm = (ta + tb) * 0.5;
+          const mx = x0 + dx * tm;
+          const mz = z0 + dz * tm;
+          if (Math.abs(dx) < 0.1 || Math.abs(dz) < 0.1) {
+            const hw = Math.abs(dx) > 0.1 ? segL * 0.5 : 0.35;
+            const hd = Math.abs(dz) > 0.1 ? segL * 0.5 : 0.35;
+            addPalaceCollider(mx, mz, hw, hd, maxY, minY);
+          } else {
+            const steps = Math.max(2, Math.ceil(segL / 2.2));
+            for (let s = 0; s < steps; s++) {
+              const st = ta + ((s + 0.5) / steps) * (tb - ta);
+              addPalaceCollider(x0 + dx * st, z0 + dz * st, 0.95, 0.95, maxY, minY);
+            }
+          }
+        };
+        if (skipDoorRange) {
+          if (skipDoorRange.tMin > 0.01) pushSegCol(0, skipDoorRange.tMin);
+          if (skipDoorRange.tMax < 0.99) pushSegCol(skipDoorRange.tMax, 1);
+        } else {
+          pushSegCol(0, 1);
+        }
+      }
+
+      // Decorative eaves cresting finial spikes along outer cornice
+      const crestCount = Math.max(2, Math.floor(len / 4.5));
+      for (let i = 1; i < crestCount; i++) {
+        const t = i / crestCount;
+        const cxP = x0 + dx * t + nx * 0.0;
+        const czP = z0 + dz * t + nz * 0.0;
+        addCyl(0.04, 0.12, 0.72, 6, cxP, maxY + 0.54, czP, whiteIronMat);
+      }
+
+      if (Math.abs(dx) < 0.1 || Math.abs(dz) < 0.1) {
+        const sw = Math.abs(dx) > 0.1 ? len : 0.45;
+        const sd = Math.abs(dz) > 0.1 ? len : 0.45;
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, toLX((x0 + x1) * 0.5), maxY, toLZ((z0 + z1) * 0.5), sw, 0.5, sd);
+      }
+    };
+
+    // --- 2A. North / South Outer Glass Facade (pz = qZ * 54, px from ±6.6 to ±41.65) ---
+    const nsXStart = qX * NAVE_HALF_X;
+    const nsXEnd = qX * (PALACE_HALF - PALACE_CHAMFER - 0.35);
+    const nsZ = qZ * PALACE_HALF;
+    const doorT0 = (12.5 - NAVE_HALF_X) / (41.65 - NAVE_HALF_X);
+    const doorT1 = (17.5 - NAVE_HALF_X) / (41.65 - NAVE_HALF_X);
+    buildGlazedWallRun(nsXStart, nsZ, nsXEnd, nsZ, FLOOR_Y, WALL_EAVE_Y, true, {
+      tMin: doorT0,
+      tMax: doorT1,
+      maxDoorY: 8.5,
+    });
+
+    // Grand Arched Streetcar Nave Entrance Portal (px ∈ [-6.6, +6.6] at pz = ±54):
+    {
+      addBox(0.95, WALL_EAVE_Y + 0.52, 1.05, qX * NAVE_HALF_X, WALL_EAVE_Y * 0.5 + 0.46, nsZ, whiteIronMat);
+      addBox(1.22, 0.45, 1.32, qX * NAVE_HALF_X, WALL_EAVE_Y + 0.96, nsZ, whiteIronMat);
+      addCyl(0.18, 0.34, 1.45, 8, qX * NAVE_HALF_X, WALL_EAVE_Y + 1.90, nsZ, mats.agedBrass);
+      addPalaceCollider(qX * NAVE_HALF_X, nsZ, 0.55, 0.58, WALL_EAVE_Y);
+
+      const halfSpan = NAVE_HALF_X - 0.50;
+      addBox(halfSpan - 0.04, 0.38, 0.46, qX * (halfSpan * 0.5), 14.2, nsZ, whiteIronMat);
+      addBox(halfSpan - 0.04, 0.42, 0.48, qX * (halfSpan * 0.5), WALL_EAVE_Y, nsZ, whiteIronMat);
+      addGlassPanel(halfSpan, WALL_EAVE_Y - 14.2, qX * (halfSpan * 0.5), (14.2 + WALL_EAVE_Y) * 0.5, nsZ, 0, 0, 0);
+      addBox(0.18, WALL_EAVE_Y - 14.64, 0.22, qX * 3.3, (14.2 + WALL_EAVE_Y) * 0.5, nsZ, whiteIronMat);
+
+      if (qX === -1) {
+        addBox(9.8, 1.95, 0.28, 0, 15.6, nsZ + qZ * 0.36, whiteIronMat);
+        addBox(9.3, 1.72, 0.08, 0, 15.6, nsZ + qZ * 0.55, mainSignMat);
+      }
+
+      // Arched gable fanlight of the N-S Streetcar Nave Vault (y = 20.0..26.2m)
+      const naveSegs = 6;
+      for (let i = 0; i < naveSegs; i++) {
+        const a0 = (i / naveSegs) * (Math.PI * 0.5);
+        const a1 = ((i + 1) / naveSegs) * (Math.PI * 0.5);
+        const am = (a0 + a1) * 0.5;
+        const xA = qX * NAVE_HALF_X * Math.cos(a0);
+        const yA = WALL_EAVE_Y + NAVE_VAULT_RISE * Math.sin(a0);
+        const xB = qX * NAVE_HALF_X * Math.cos(a1);
+        const yB = WALL_EAVE_Y + NAVE_VAULT_RISE * Math.sin(a1);
+        const segLen = Math.hypot(xB - xA, yB - yA);
+        const ang = Math.atan2(yB - yA, xB - xA);
+        // Stagger depth per segment AND across qX crown join -> zero arch face overlap!
+        const archD = i === naveSegs - 1 ? (qX > 0 ? 0.34 : 0.40) : i % 2 === 0 ? 0.44 : 0.38;
+        addBox(segLen + 0.02, 0.34, archD, (xA + xB) * 0.5, (yA + yB) * 0.5, nsZ, whiteIronMat, 0, 0, ang);
+        const mh = (yA + yB) * 0.5 - (WALL_EAVE_Y + 0.24);
+        if (mh > 0.35) {
+          const mx = (xA + xB) * 0.5;
+          addBox(0.14, mh, 0.16, mx, WALL_EAVE_Y + 0.24 + mh * 0.5, nsZ, whiteIronMat);
+          addGlassPanel(Math.abs(xB - xA), mh, mx, WALL_EAVE_Y + 0.24 + mh * 0.5, nsZ, 0, 0, 0);
+        }
+        if (i % 2 === 1) {
+          const spLen = Math.hypot(NAVE_HALF_X * Math.cos(am), NAVE_VAULT_RISE * Math.sin(am)) - 0.5;
+          const spAng = Math.atan2(NAVE_VAULT_RISE * Math.sin(am), qX * NAVE_HALF_X * Math.cos(am));
+          addBox(spLen, 0.10, 0.12, qX * NAVE_HALF_X * 0.5 * Math.cos(am), WALL_EAVE_Y + NAVE_VAULT_RISE * 0.5 * Math.sin(am), nsZ + qZ * 0.14, whiteIronMat, 0, 0, spAng);
+        }
+      }
+    }
+
+    // --- 2B. East / West Outer Glass Facade (px = qX * 54, pz from 0 to qZ * 41.65) ---
+    // Skip start post on qZ === 1 so North & South quadrants don't duplicate the center mullion at pz = 0!
+    const ewX = qX * PALACE_HALF;
+    const ewZEnd = qZ * (PALACE_HALF - PALACE_CHAMFER - 0.35);
+    const ewDoorFrac = 6.0 / 41.65;
+    buildGlazedWallRun(
+      ewX,
+      0,
+      ewX,
+      ewZEnd,
+      FLOOR_Y,
+      WALL_EAVE_Y,
+      true,
+      {
+        tMin: 0.0,
+        tMax: ewDoorFrac,
+        maxDoorY: 11.0,
+      },
+      qZ === 1
+    );
+    // Monumental portal piers flanking the East & West arched wing entrances (bottom at 0.22 > 0.15 dado bottom!)
+    addBox(1.05, WALL_EAVE_Y + 0.36, 0.95, ewX, WALL_EAVE_Y * 0.5 + 0.40, qZ * 6.0, whiteIronMat);
+    addPalaceCollider(ewX, qZ * 6.0, 0.58, 0.55, WALL_EAVE_Y);
+    if (qZ === -1) {
+      addBox(0.28, 1.85, 9.2, ewX + qX * 0.36, 12.6, 0, whiteIronMat);
+      addBox(0.08, 1.62, 8.7, ewX + qX * 0.55, 12.6, 0, mainSignMat);
+    }
+
+    // --- 2C. 45° Chamfered Corner Facades (inset cleanly between corner towers -> zero corner overlap!) ---
+    // Decorative corner pilaster towers sealing the junctions at (±54, ±42) and (±42, ±54)
+    addBox(0.76, WALL_EAVE_Y + 0.50, 0.76, qX * PALACE_HALF, WALL_EAVE_Y * 0.5 + 0.48, qZ * (PALACE_HALF - PALACE_CHAMFER), whiteIronMat);
+    addBox(0.76, WALL_EAVE_Y + 0.50, 0.76, qX * (PALACE_HALF - PALACE_CHAMFER), WALL_EAVE_Y * 0.5 + 0.48, qZ * PALACE_HALF, whiteIronMat);
+
+    const isMonorailCorner = qX * qZ < 0;
+    const chInset = 0.42; // Strictly clear of the corner towers & adjacent orthogonal walls!
+    const chX0 = qX * (PALACE_HALF - chInset);
+    const chZ0 = qZ * (PALACE_HALF - PALACE_CHAMFER + chInset);
+    const chX1 = qX * (PALACE_HALF - PALACE_CHAMFER + chInset);
+    const chZ1 = qZ * (PALACE_HALF - chInset);
+    const chMidX = (chX0 + chX1) * 0.5;
+    const chMidZ = (chZ0 + chZ1) * 0.5;
+    const chLen = Math.hypot(chX1 - chX0, chZ1 - chZ0);
+    const chRotY = Math.atan2(-(chZ1 - chZ0), chX1 - chX0);
+
+    if (isMonorailCorner) {
+      buildGlazedWallRun(chX0, chZ0, chX1, chZ1, FLOOR_Y, 9.95, true, {
+        tMin: 0.36,
+        tMax: 0.64,
+        maxDoorY: 6.2,
+      });
+      const portalHalfFrac = 5.8 / chLen;
+      const leftFrac = Math.max(0.06, 0.5 - portalHalfFrac);
+      const rightFrac = Math.min(0.94, 0.5 + portalHalfFrac);
+      buildGlazedWallRun(
+        chX0,
+        chZ0,
+        chX0 + (chX1 - chX0) * leftFrac,
+        chZ0 + (chZ1 - chZ0) * leftFrac,
+        10.35,
+        18.50,
+        false
+      );
+      buildGlazedWallRun(
+        chX0 + (chX1 - chX0) * rightFrac,
+        chZ0 + (chZ1 - chZ0) * rightFrac,
+        chX1,
+        chZ1,
+        10.35,
+        18.50,
+        false
+      );
+      buildGlazedWallRun(chX0, chZ0, chX1, chZ1, 18.98, WALL_EAVE_Y, false);
+
+      // Heavy sculpted white-iron & brass monorail portal frame piers & lintel!
+      for (const fT of [leftFrac, rightFrac]) {
+        const pxP = chX0 + (chX1 - chX0) * fT;
+        const pzP = chZ0 + (chZ1 - chZ0) * fT;
+        addBox(0.68, 8.2, 0.78, pxP, 14.42, pzP, whiteIronMat, 0, chRotY, 0);
+        addBox(0.84, 0.24, 0.92, pxP, 18.76, pzP, mats.agedBrass, 0, chRotY, 0);
+      }
+      addBox(12.2, 0.42, 0.84, chMidX, 18.72, chMidZ, whiteIronMat, 0, chRotY, 0);
+      addBox(12.2, 0.36, 0.72, chMidX, 10.14, chMidZ, whiteIronMat, 0, chRotY, 0);
+    } else {
+      buildGlazedWallRun(chX0, chZ0, chX1, chZ1, FLOOR_Y, WALL_EAVE_Y, true, {
+        tMin: 0.34,
+        tMax: 0.66,
+        maxDoorY: 7.4,
+      });
+    }
+
+    // =========================================================================
+    // 3. TWO GRAND ARCHED BARREL-VAULT ROOF WINGS (West: px ∈ [-54, -21], East: px ∈ [+21, +54])
+    // =========================================================================
+    {
+      const wingX0 = qX * WING_START_X;
+      const wingX1 = qX * PALACE_HALF;
+      const wingLen = PALACE_HALF - WING_START_X;
+      const wingMidX = (wingX0 + wingX1) * 0.5;
+      const archSegs = 9;
+      const ribPositions = [21.5, 27.0, 32.5, 38.0, 43.5, 49.0, 53.75];
+
+      for (let s = 0; s < archSegs; s++) {
+        const a0 = (s / archSegs) * (Math.PI * 0.5);
+        const a1 = ((s + 1) / archSegs) * (Math.PI * 0.5);
+        const am = (a0 + a1) * 0.5;
+        const z0 = qZ * WING_HALF_Z * Math.cos(a0);
+        const y0 = WALL_EAVE_Y + WING_ARCH_RISE * Math.sin(a0);
+        const z1 = qZ * WING_HALF_Z * Math.cos(a1);
+        const y1 = WALL_EAVE_Y + WING_ARCH_RISE * Math.sin(a1);
+        const chord = Math.hypot(z1 - z0, y1 - y0);
+        const mz = (z0 + z1) * 0.5;
+        const my = (y0 + y1) * 0.5;
+        const planeRotX = qZ > 0 ? -(Math.PI * 0.5 - am) : Math.PI * 0.5 - am;
+        addGlassPanel(wingLen, chord, wingMidX, my, mz, planeRotX, 0, 0);
+
+        if (s > 0) {
+          addBox(wingLen - 0.04, 0.22, 0.24, wingMidX, y0, z0, whiteIronMat, planeRotX, 0, 0);
+        }
+
+        for (let r = 0; r < ribPositions.length; r++) {
+          const rxPos = qX * ribPositions[r];
+          const isEndRib = r === 0 || r === ribPositions.length - 1;
+          const baseRibW = isEndRib ? 0.42 : 0.28;
+          const ribW = s % 2 === 0 ? baseRibW : baseRibW - 0.04;
+          const ribD = isEndRib ? 0.46 : 0.34;
+          addBox(ribW, chord + 0.02, ribD, rxPos, my, mz, whiteIronMat, planeRotX, 0, 0);
+        }
+
+        const lunH = my - (WALL_EAVE_Y + 0.24);
+        const lunW = Math.abs(z1 - z0);
+        if (lunH > 0.3 && lunW > 0.15) {
+          addGlassPanel(lunW, lunH, ewX, WALL_EAVE_Y + 0.24 + lunH * 0.5, mz, 0, Math.PI * 0.5, 0);
+          if (s % 2 === 0 && s > 0) {
+            const vH = y0 - (WALL_EAVE_Y + 0.24);
+            if (vH > 0.3) {
+              addBox(0.16, vH, 0.18, ewX, WALL_EAVE_Y + 0.24 + vH * 0.5, z0, whiteIronMat);
+            }
+          }
+        }
+        const rScale = 0.56;
+        const iz0 = qZ * WING_HALF_Z * rScale * Math.cos(a0);
+        const iy0 = WALL_EAVE_Y + WING_ARCH_RISE * rScale * Math.sin(a0);
+        const iz1 = qZ * WING_HALF_Z * rScale * Math.cos(a1);
+        const iy1 = WALL_EAVE_Y + WING_ARCH_RISE * rScale * Math.sin(a1);
+        const iChord = Math.hypot(iz1 - iz0, iy1 - iy0);
+        addBox(s % 2 === 0 ? 0.22 : 0.18, iChord + 0.02, 0.22, ewX + qX * 0.12, (iy0 + iy1) * 0.5, (iz0 + iz1) * 0.5, whiteIronMat, planeRotX, 0, 0);
+      }
+
+      if (qZ === -1) {
+        const crownY = WALL_EAVE_Y + WING_ARCH_RISE;
+        addBox(wingLen + 0.2, 0.48, 0.48, wingMidX, crownY + 0.16, 0, whiteIronMat);
+        for (let fx = WING_START_X + 2.5; fx <= PALACE_HALF - 1.5; fx += 4.0) {
+          addCyl(0.05, 0.14, 1.15, 6, qX * fx, crownY + 0.98, 0, whiteIronMat);
+        }
+        addCyl(0.16, 0.36, 2.4, 8, ewX, crownY + 1.62, 0, mats.agedBrass);
+      }
+
+      for (const cxCol of [27.0, 38.0, 49.0]) {
+        const colPx = qX * cxCol;
+        const colPz = qZ * WING_HALF_Z;
+        if (!isInMonorailClearance(colPx, colPz, 1.4)) {
+          addCyl(0.26, 0.34, WALL_EAVE_Y - FLOOR_Y - 0.72, 10, colPx, FLOOR_Y + 0.44 + (WALL_EAVE_Y - FLOOR_Y - 0.72) * 0.5, colPz, whiteIronMat);
+          addBox(0.84, 0.42, 0.84, colPx, FLOOR_Y + 0.22, colPz, ivoryStoneMat);
+          addPalaceCollider(colPx, colPz, 0.42, 0.42, 6.0);
+        }
+      }
+
+      // Wing eave longitudinal tie-beam stops cleanly 0.35m inside outer East/West facade -> zero wall eave overlap!
+      const beamLen = wingLen - 0.36;
+      addBox(beamLen, 0.52, 0.52, qX * (WING_START_X + beamLen * 0.5), WALL_EAVE_Y, qZ * WING_HALF_Z, whiteIronMat);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, toLX(wingMidX), WALL_EAVE_Y, toLZ(qZ * WING_HALF_Z), wingLen, 0.6, 0.6);
+    }
+
+    // =========================================================================
+    // 4. NORTH–SOUTH STREETCAR NAVE ARCHED GLASS VAULT (px ∈ [-6.6, +6.6], |pz| ∈ [24.2, 54.0])
+    // =========================================================================
+    {
+      const nZ0 = qZ * 24.2;
+      const nZ1 = qZ * PALACE_HALF;
+      const nLen = Math.abs(nZ1 - nZ0);
+      const nMidZ = (nZ0 + nZ1) * 0.5;
+      const segs = 6;
+      const naveRibZs = [25.0, 31.0, 37.0, 43.0, 49.0];
+
+      for (let s = 0; s < segs; s++) {
+        const a0 = (s / segs) * (Math.PI * 0.5);
+        const a1 = ((s + 1) / segs) * (Math.PI * 0.5);
+        const am = (a0 + a1) * 0.5;
+        const x0 = qX * NAVE_HALF_X * Math.cos(a0);
+        const y0 = WALL_EAVE_Y + NAVE_VAULT_RISE * Math.sin(a0);
+        const x1 = qX * NAVE_HALF_X * Math.cos(a1);
+        const y1 = WALL_EAVE_Y + NAVE_VAULT_RISE * Math.sin(a1);
+        const chord = Math.hypot(x1 - x0, y1 - y0);
+        const mx = (x0 + x1) * 0.5;
+        const my = (y0 + y1) * 0.5;
+        const planeRotZ = qX > 0 ? Math.PI * 0.5 - am : -(Math.PI * 0.5 - am);
+
+        const g = regTmp(createGlazedPlaneGeo(nLen, chord));
+        const m = new THREE.Mesh(g, crystalGlassMat);
+        m.position.set(toLX(mx), my, toLZ(nMidZ));
+        m.rotation.order = 'ZYX';
+        m.rotation.set(0, Math.PI * 0.5, planeRotZ);
+        glassGroup.add(m);
+
+        if (s > 0) {
+          addBox(0.20, 0.20, nLen - 0.16, x0, y0, nMidZ, whiteIronMat, 0, 0, planeRotZ);
+        }
+
+        for (const rzP of naveRibZs) {
+          addBox(0.28, chord + 0.02, s % 2 === 0 ? 0.26 : 0.22, mx, my, qZ * rzP, whiteIronMat, 0, 0, planeRotZ);
+        }
+      }
+
+      if (qX === -1) {
+        addBox(0.36, 0.36, nLen - 0.24, 0, WALL_EAVE_Y + NAVE_VAULT_RISE + 0.16, nMidZ, whiteIronMat);
+      }
+
+      // Graceful White-Iron Nave Colonnade flanking the Streetcar Boulevard (px = ±6.6)
+      for (const czCol of [26.0, 35.0, 44.0]) {
+        const colPx = qX * NAVE_HALF_X;
+        const colPz = qZ * czCol;
+        addBox(0.72, 0.54, 0.72, colPx, FLOOR_Y + 0.28, colPz, ivoryStoneMat);
+        addCyl(0.20, 0.26, WALL_EAVE_Y - FLOOR_Y - 0.85, 10, colPx, FLOOR_Y + 0.56 + (WALL_EAVE_Y - FLOOR_Y - 0.85) * 0.5, colPz, whiteIronMat);
+        addBox(0.56, 0.24, 0.56, colPx, WALL_EAVE_Y - 0.38, colPz, whiteIronMat);
+        addPalaceCollider(colPx, colPz, 0.38, 0.38, 6.0);
+        // Warm Victorian conservatory globe lantern bracketed on each nave column facing the streetcar avenue
+        const lampX = colPx - qX * 0.52;
+        addBox(0.52, 0.08, 0.08, colPx - qX * 0.26, 4.4, colPz, whiteIronMat);
+        addCyl(0.22, 0.18, 0.36, 8, lampX, 4.62, colPz, mats.windowWarmLit);
+        pushLightAnchor(
+          lightAnchors,
+          cx,
+          cz,
+          0,
+          toLX(lampX),
+          4.65,
+          toLZ(colPz),
+          0xffd58e,
+          13,
+          24,
+          1.35,
+          czCol * 0.13,
+          false
+        );
+      }
+      // Longitudinal eaves arcade beam along nave colonnade (px = ±6.6, |pz| ∈ [24.2, 53.4])
+      addBox(0.42, 0.48, nLen - 0.56, qX * NAVE_HALF_X, WALL_EAVE_Y, nMidZ - qZ * 0.28, whiteIronMat);
+      // Low ornate Victorian white-iron balustrade & catenary lamp stanchion at |pz| = 13 (strictly <= 6.2m tall, well below monorail!)
+      {
+        const sPx = qX * NAVE_HALF_X;
+        const sPz = qZ * 13.0;
+        addBox(0.58, 0.44, 0.58, sPx, FLOOR_Y + 0.23, sPz, ivoryStoneMat);
+        addCyl(0.14, 0.19, 5.75, 8, sPx, FLOOR_Y + 0.46 + 2.875, sPz, whiteIronMat);
+        addCyl(0.24, 0.20, 0.38, 8, sPx, FLOOR_Y + 6.40, sPz, mats.windowWarmLit);
+        addPalaceCollider(sPx, sPz, 0.32, 0.32, 6.0);
+      }
+    }
+
+    // =========================================================================
+    // 5. CENTRAL GLASS DOME (R = 24.5m, Drum y=20..27.5m, Dome y=27.5..49.55m, Cupola y=49.55..57.5m)
+    // =========================================================================
+    {
+      const phiStart =
+        qX > 0 && qZ > 0
+          ? 0
+          : qX < 0 && qZ > 0
+            ? Math.PI * 0.5
+            : qX < 0 && qZ < 0
+              ? Math.PI
+              : Math.PI * 1.5;
+      const phiSpan = Math.PI * 0.5;
+      const azSegs = 4;
+      const latSegs = 7;
+
+      // 5A. Lower Drum Support Columns (strictly outside transit!)
+      for (let i = 0; i < azSegs; i++) {
+        const phi = phiStart + ((i + 0.5) / azSegs) * phiSpan;
+        const pxP = DOME_RADIUS * Math.cos(phi);
+        const pzP = DOME_RADIUS * Math.sin(phi);
+        const clearStreetcar = Math.abs(pxP) > NAVE_HALF_X + 1.2;
+        const clearMonorail = !isInMonorailClearance(pxP, pzP, 1.5);
+        const clearWingOpening = Math.abs(pzP) > WING_HALF_Z - 1.0;
+        if (clearStreetcar && clearMonorail && clearWingOpening) {
+          addBox(1.15, 0.70, 1.15, pxP, FLOOR_Y + 0.36, pzP, ivoryStoneMat);
+          addCyl(0.36, 0.44, WALL_EAVE_Y - FLOOR_Y - 0.85, 10, pxP, FLOOR_Y + 0.72 + (WALL_EAVE_Y - FLOOR_Y - 0.85) * 0.5, pzP, whiteIronMat);
+          addPalaceCollider(pxP, pzP, 0.58, 0.58, 6.0);
+        }
+      }
+
+      // 5B. Clerestory Drum Ring (y = 20.0..27.5m) + Ribbed Crystal Glass Dome (y = 27.5..49.55m)
+      const drumH = DOME_DRUM_TOP_Y - WALL_EAVE_Y; // 7.5m
+      for (let i = 0; i < azSegs; i++) {
+        const p0 = phiStart + (i / azSegs) * phiSpan;
+        const p1 = phiStart + ((i + 1) / azSegs) * phiSpan;
+        const pm = (p0 + p1) * 0.5;
+
+        const dx0 = DOME_RADIUS * Math.cos(p0);
+        const dz0 = DOME_RADIUS * Math.sin(p0);
+        const dx1 = DOME_RADIUS * Math.cos(p1);
+        const dz1 = DOME_RADIUS * Math.sin(p1);
+        const facetW = Math.hypot(dx1 - dx0, dz1 - dz0);
+        const facetRotY = Math.atan2(-(dz1 - dz0), dx1 - dx0);
+        const fmx = (dx0 + dx1) * 0.5;
+        const fmz = (dz0 + dz1) * 0.5;
+
+        // Drum base compression ring, mid transom, & upper cornice ring (inset cleanly between corner pilasters -> zero seam overlap!)
+        const ringW = Math.max(0.5, facetW - 0.52);
+        addBox(ringW, 0.64, 0.68, fmx, WALL_EAVE_Y + 0.24, fmz, whiteIronMat, 0, facetRotY, 0);
+        addBox(ringW, 0.22, 0.30, fmx, WALL_EAVE_Y + drumH * 0.5, fmz, whiteIronMat, 0, facetRotY, 0);
+        addBox(ringW, 0.56, 0.82, fmx, DOME_DRUM_TOP_Y, fmz, whiteIronMat, 0, facetRotY, 0);
+
+        // Drum vertical white-iron pilasters (p0 owned exclusively by this facet, plus 2 intermediate mullions!)
+        addBox(0.46, drumH + 0.66, 0.56, dx0, WALL_EAVE_Y + drumH * 0.5 + 0.08, dz0, whiteIronMat, 0, p0 + Math.PI * 0.5, 0);
+        for (const frac of [1 / 3, 2 / 3]) {
+          const mxM = dx0 + (dx1 - dx0) * frac;
+          const mzM = dz0 + (dz1 - dz0) * frac;
+          addBox(0.18, drumH - 0.96, 0.22, mxM, WALL_EAVE_Y + drumH * 0.5 + 0.08, mzM, whiteIronMat, 0, facetRotY, 0);
+        }
+        // Clerestory square-pane glass panel
+        addGlassPanel(facetW, drumH, fmx, WALL_EAVE_Y + drumH * 0.5, fmz, 0, facetRotY, 0);
+        // Cresting finial atop drum pilaster
+        addCyl(0.06, 0.16, 0.95, 6, dx0 * 1.015, DOME_DRUM_TOP_Y + 0.92, dz0 * 1.015, whiteIronMat);
+
+        // Dome hemisphere tiers (from lat = 0 at drum top to latMax = 79° at cupola base r = 4.6m)
+        const latMax = Math.acos(4.6 / DOME_RADIUS);
+        for (let l = 0; l < latSegs; l++) {
+          const th0 = (l / latSegs) * latMax;
+          const th1 = ((l + 1) / latSegs) * latMax;
+          const thM = (th0 + th1) * 0.5;
+          const r0 = DOME_RADIUS * Math.cos(th0);
+          const y0 = DOME_DRUM_TOP_Y + DOME_RADIUS * 0.90 * Math.sin(th0);
+          const r1 = DOME_RADIUS * Math.cos(th1);
+          const y1 = DOME_DRUM_TOP_Y + DOME_RADIUS * 0.90 * Math.sin(th1);
+          const rM = (r0 + r1) * 0.5;
+          const yM = (y0 + y1) * 0.5;
+          const segH = Math.hypot(r0 - r1, y1 - y0);
+
+          // Meridian white-iron curved rib at p0 (staggered width per tier -> zero end-cap overlap!)
+          const ribX = rM * Math.cos(p0);
+          const ribZ = rM * Math.sin(p0);
+          const ribPitch = Math.atan2(r0 - r1, y1 - y0);
+          const ribThick = l % 2 === 0 ? 0.34 : 0.28;
+          const ribObj = new THREE.Mesh(
+            regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(ribThick, segH + 0.04, 0.36), ribThick, segH + 0.04, 0.36, 14)),
+            whiteIronMat
+          );
+          ribObj.position.set(toLX(ribX), yM, toLZ(ribZ));
+          ribObj.rotation.order = 'YXZ';
+          ribObj.rotation.set(ribPitch, Math.PI * 0.5 - p0, 0);
+          bakeGroup.add(ribObj);
+
+          // Horizontal concentric white-iron purlin ring at level th1 (inset between meridian ribs -> zero corner overlap!)
+          const p1x0 = r1 * Math.cos(p0);
+          const p1z0 = r1 * Math.sin(p0);
+          const p1x1 = r1 * Math.cos(p1);
+          const p1z1 = r1 * Math.sin(p1);
+          const purlinW = Math.max(0.4, Math.hypot(p1x1 - p1x0, p1z1 - p1z0) - 0.38);
+          const purlinH = l === latSegs - 1 ? 0.44 : 0.22;
+          addBox(
+            purlinW,
+            purlinH,
+            0.28,
+            (p1x0 + p1x1) * 0.5,
+            y1,
+            (p1z0 + p1z1) * 0.5,
+            whiteIronMat,
+            0,
+            facetRotY,
+            0
+          );
+
+          // Trapezoidal curved square-pane glass panel for this dome facet (exact 4-corner quad!)
+          const v00 = new THREE.Vector3(toLX(r0 * Math.cos(p0)), y0, toLZ(r0 * Math.sin(p0)));
+          const v01 = new THREE.Vector3(toLX(r0 * Math.cos(p1)), y0, toLZ(r0 * Math.sin(p1)));
+          const v10 = new THREE.Vector3(toLX(r1 * Math.cos(p0)), y1, toLZ(r1 * Math.sin(p0)));
+          const v11 = new THREE.Vector3(toLX(r1 * Math.cos(p1)), y1, toLZ(r1 * Math.sin(p1)));
+          const gQuad = regTmp(new THREE.BufferGeometry());
+          gQuad.setAttribute(
+            'position',
+            new THREE.Float32BufferAttribute(
+              [
+                v00.x, v00.y, v00.z,
+                v01.x, v01.y, v01.z,
+                v11.x, v11.y, v11.z,
+                v10.x, v10.y, v10.z,
+              ],
+              3
+            )
+          );
+          const repU = Math.max(1.0, Math.round((rM * (phiSpan / azSegs)) / 3.0));
+          const repV = Math.max(1.0, Math.round(segH / 3.0));
+          gQuad.setAttribute(
+            'uv',
+            new THREE.Float32BufferAttribute([0, 0, repU, 0, repU, repV, 0, repV], 2)
+          );
+          gQuad.setIndex([0, 1, 2, 0, 2, 3]);
+          gQuad.computeVertexNormals();
+          glassGroup.add(new THREE.Mesh(gQuad, crystalGlassMat));
+          void thM;
+          void pm;
+        }
+      }
+
+      // 5C. Crowning White-Iron Glass Cupola Lantern & Gilded Finial Spire (owned exclusively by SW block (2,-2)!)
+      if (qX === -1 && qZ === 1) {
+        const cupBaseY = DOME_PEAK_Y - 0.35;
+        const cupR = 4.65;
+        const cupH = 4.2;
+        addCyl(cupR + 0.35, cupR + 0.45, 0.58, 16, 0, cupBaseY + 0.25, 0, whiteIronMat);
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2;
+          addCyl(0.14, 0.16, cupH - 0.08, 6, cupR * Math.cos(a), cupBaseY + 0.55 + (cupH - 0.08) * 0.5, cupR * Math.sin(a), whiteIronMat);
+        }
+        const cupGlassGeo = regTmp(new THREE.CylinderGeometry(cupR - 0.12, cupR - 0.12, cupH, 16, 1, true));
+        const cupUv = cupGlassGeo.getAttribute('uv');
+        for (let i = 0; i < cupUv.count; i++) cupUv.setXY(i, cupUv.getX(i) * 8, cupUv.getY(i) * 1.5);
+        cupUv.needsUpdate = true;
+        const cupGlassMesh = new THREE.Mesh(cupGlassGeo, crystalGlassMat);
+        cupGlassMesh.position.set(toLX(0), cupBaseY + 0.5 + cupH * 0.5, toLZ(0));
+        glassGroup.add(cupGlassMesh);
+
+        const cupTopY = cupBaseY + 0.5 + cupH;
+        addCyl(cupR + 0.42, cupR + 0.22, 0.44, 16, 0, cupTopY + 0.22, 0, whiteIronMat);
+        const capGeo = regTmp(new THREE.SphereGeometry(cupR, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5));
+        const capMesh = new THREE.Mesh(capGeo, whiteIronMat);
+        capMesh.scale.set(1, 0.62, 1);
+        capMesh.position.set(toLX(0), cupTopY + 0.45, toLZ(0));
+        bakeGroup.add(capMesh);
+        addCyl(0.08, 0.32, 3.6, 8, 0, cupTopY + 4.4, 0, mats.agedBrass);
+        const orbGeo = regTmp(new THREE.SphereGeometry(0.56, 10, 8));
+        const orbMesh = new THREE.Mesh(orbGeo, mats.agedBrass);
+        orbMesh.position.set(toLX(0), cupTopY + 3.2, toLZ(0));
+        bakeGroup.add(orbMesh);
+        addCyl(1.4, 1.4, 2.2, 10, 0, cupBaseY + 2.4, 0, mats.windowWarmLit);
+        pushLightAnchor(lightAnchors, cx, cz, 0, toLX(0), cupBaseY + 2.4, toLZ(0), 0xffe2a3, 24, 52, 1.6, 0, false);
+      }
+    }
+
+    // =========================================================================
+    // 6. LOWER CONSERVATORY GLASS SKYLIGHT ROOF (y = 20.0..21.6m covering the 4 corner halls)
+    // =========================================================================
+    {
+      const step = 6.0;
+      const startX = qX < 0 ? -PALACE_HALF : 0.0;
+      const endX = qX < 0 ? 0.0 : PALACE_HALF;
+      const startZ = qZ < 0 ? -PALACE_HALF : 0.0;
+      const endZ = qZ < 0 ? 0.0 : PALACE_HALF;
+
+      for (let gx = startX; gx < endX - 0.1; gx += step) {
+        for (let gz = startZ; gz < endZ - 0.1; gz += step) {
+          const mx = gx + step * 0.5;
+          const mz = gz + step * 0.5;
+          if (Math.hypot(mx, mz) < DOME_RADIUS - 0.8) continue;
+          if (Math.abs(mx) >= WING_START_X - 0.2 && Math.abs(mz) < WING_HALF_Z - 0.2) continue;
+          if (Math.abs(mx) < NAVE_HALF_X - 0.2) continue;
+          if (!isInsidePalaceFootprint(mx, mz, 0.5)) continue;
+
+          const distToChamfer = PALACE_CHAMFER_SUM - (Math.abs(mx) + Math.abs(mz));
+          const cellW = distToChamfer < 4.2 ? step * 0.72 : step;
+          const cellD = distToChamfer < 4.2 ? step * 0.72 : step;
+
+          const ridgeH = 0.85;
+          const halfSlope = Math.hypot(cellD * 0.5, ridgeH);
+          const slopeAng = Math.atan2(ridgeH, cellD * 0.5);
+          for (const sgn of [-1, 1] as const) {
+            addGlassPanel(
+              cellW,
+              halfSlope,
+              mx,
+              WALL_EAVE_Y + ridgeH * 0.5,
+              mz + sgn * (cellD * 0.25),
+              -Math.PI * 0.5 + sgn * slopeAng,
+              0,
+              0
+            );
+          }
+          // Non-overlapping skylight ridge beam & staggered-height perimeter mullions!
+          addBox(cellW - 0.04, 0.18, 0.18, mx, WALL_EAVE_Y + ridgeH + 0.04, mz, whiteIronMat);
+          addBox(0.20, 0.26, cellD - 0.04, mx - cellW * 0.5, WALL_EAVE_Y + 0.04, mz, whiteIronMat);
+          addBox(cellW - 0.04, 0.22, 0.20, mx, WALL_EAVE_Y + 0.04, mz - cellD * 0.5, whiteIronMat);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 7. INTERIOR FOUNTAINS, KOI & LOTUS REFLECTING POOLS, AND RAISED BOTANICAL BEDS
+    // =========================================================================
+    const trunkMats: THREE.Matrix4[] = [];
+    const banyanTrunkMats: THREE.Matrix4[] = [];
+    const palmFrondDeepMats: THREE.Matrix4[] = [];
+    const palmFrondBrightMats: THREE.Matrix4[] = [];
+    const canopyEmeraldMats: THREE.Matrix4[] = [];
+    const canopyJadeMats: THREE.Matrix4[] = [];
+    const canopyLimeMats: THREE.Matrix4[] = [];
+    const fernMats: THREE.Matrix4[] = [];
+    const hibiscusMats: THREE.Matrix4[] = [];
+    const orchidMats: THREE.Matrix4[] = [];
+    const birdOfParadiseMats: THREE.Matrix4[] = [];
+    const agapanthusMats: THREE.Matrix4[] = [];
+    const lotusMats: THREE.Matrix4[] = [];
+    const lilyPadMats: THREE.Matrix4[] = [];
+
+    // Helper: ornate tiered Victorian conservatory fountain & water-lily pool
+    const addConservatoryFountain = (fx: number, fz: number, radius: number, hasSpray: boolean) => {
+      // Sculpted limestone & white-iron rim basin (bottom at FLOOR_Y + 0.01 -> zero coplanar with floor!)
+      addCyl(radius + 0.42, radius + 0.52, 0.58, 18, fx, FLOOR_Y + 0.30, fz, ivoryStoneMat);
+      addCyl(radius + 0.56, radius + 0.50, 0.14, 18, fx, FLOOR_Y + 0.62, fz, whiteIronMat);
+      // Shimmering turquoise pool water surface (strictly inset inside rim!)
+      addCyl(radius - 0.06, radius - 0.06, 0.06, 18, fx, FLOOR_Y + 0.48, fz, mats.fountainWater);
+      // Tiered Victorian white-iron fountain pedestal & bowls
+      addCyl(0.45, 0.72, 1.75, 12, fx, FLOOR_Y + 1.15, fz, whiteIronMat);
+      addCyl(1.75, 0.65, 0.34, 14, fx, FLOOR_Y + 2.08, fz, whiteIronMat);
+      addCyl(0.28, 0.42, 1.25, 10, fx, FLOOR_Y + 2.82, fz, whiteIronMat);
+      addCyl(0.95, 0.35, 0.26, 12, fx, FLOOR_Y + 3.52, fz, whiteIronMat);
+      addCyl(0.14, 0.22, 0.68, 8, fx, FLOOR_Y + 3.92, fz, mats.agedBrass);
+
+      // Floating emerald lily pads & pink lotus blossoms on the pool water!
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + rng() * 0.4;
+        const r = 1.9 + rng() * (radius - 2.45);
+        const lpx = toLX(fx + Math.cos(a) * r);
+        const lpz = toLZ(fz + Math.sin(a) * r);
+        const sc = 0.65 + rng() * 0.55;
+        pushMatrix(lilyPadMats, lpx, FLOOR_Y + 0.53, lpz, sc, 1, sc, 0, rng() * Math.PI * 2, 0);
+        if (i % 2 === 0) {
+          pushMatrix(lotusMats, lpx, FLOOR_Y + 0.64, lpz, 0.46, 0.36, 0.46, 0, rng() * Math.PI, 0);
+        }
+      }
+
+      if (hasSpray) {
+        const spray = fountainParticles.createFountainPoints('garden');
+        spray.position.set(toLX(fx), FLOOR_Y + 3.55, toLZ(fz));
+        surfaceGroup.add(spray);
+      }
+
+      addPalaceCollider(fx, fz, radius + 0.35, radius + 0.35, 2.2);
+      pushLightAnchor(lightAnchors, cx, cz, 0, toLX(fx), FLOOR_Y + 4.3, toLZ(fz), 0xffe4aa, 14, 24, 1.35, fx * 0.1, false);
+    };
+
+    // Grand tiered fountains centered in the West & East Arched Wings (owned exclusively by qZ === -1!)
+    if (qZ === -1) {
+      addConservatoryFountain(qX * 36.0, 0.0, 4.8, true);
+    }
+    // Tranquil Lotus & Water-Lily Reflecting Ponds in NW (-26, -26) & SE (+26, +26) corners (clear of monorail & subway!)
+    if (qX * qZ > 0) {
+      addConservatoryFountain(qX * 26.0, qZ * 26.0, 3.8, true);
+    }
+
+    // Raised curved/rectangular stone-edged tropical garden planting beds inside this quadrant
+    interface BedSpec {
+      px: number;
+      pz: number;
+      w: number;
+      d: number;
+    }
+    const beds: BedSpec[] = [];
+    // Quadrant-specific beds strictly clear of streetcar boulevard (|px| > 7.4), walkways, fountains, & SW subway stairwell!
+    if (qX === -1 && qZ === -1) {
+      // NW Quadrant
+      beds.push(
+        { px: -17.5, pz: -12.5, w: 13.5, d: 11.5 }, // NW Dome Jungle Grove
+        { px: -42.5, pz: -12.5, w: 14.5, d: 10.5 }, // West Wing North Tropical Bed
+        { px: -17.5, pz: -38.5, w: 14.5, d: 17.5 }, // North-West Rainforest Hall
+        { px: -39.5, pz: -33.5, w: 13.5, d: 12.5 } // Far NW Orchid & Fern Garden
+      );
+    } else if (qX === 1 && qZ === -1) {
+      // NE Quadrant (monorail passes through px + pz = 0 -> lush low palms & orchids right underneath!)
+      beds.push(
+        { px: 17.5, pz: -12.5, w: 13.5, d: 11.5 }, // NE Dome Jungle Grove
+        { px: 42.5, pz: -12.5, w: 14.5, d: 10.5 }, // East Wing North Tropical Bed
+        { px: 17.5, pz: -38.5, w: 14.5, d: 17.5 }, // North-East Palm Hall
+        { px: 34.5, pz: -34.5, w: 14.5, d: 14.5 } // NE Monorail Under-Canopy Orchid & Fern Bed
+      );
+    } else if (qX === -1 && qZ === 1) {
+      // SW Quadrant (contains "Botanical Gardens" Subway Station at px ∈ [-22.8,-18.4], pz ∈ [12.6,23.6]!)
+      beds.push(
+        { px: -12.5, pz: 15.5, w: 6.5, d: 14.0 }, // East of Subway Stairs (flanking streetcar nave!)
+        { px: -38.5, pz: 12.5, w: 19.5, d: 10.5 }, // West Wing South Tropical Bed (west of subway!)
+        { px: -17.5, pz: 38.5, w: 14.5, d: 16.5 }, // South-West Tropical Grove (south of subway!)
+        { px: -36.5, pz: 33.5, w: 15.0, d: 14.5 } // SW Monorail Under-Canopy Tropical Bed
+      );
+    } else {
+      // SE Quadrant
+      beds.push(
+        { px: 17.5, pz: 12.5, w: 13.5, d: 11.5 }, // SE Dome Jungle Grove
+        { px: 42.5, pz: 12.5, w: 14.5, d: 10.5 }, // East Wing South Tropical Bed
+        { px: 17.5, pz: 38.5, w: 14.5, d: 17.5 }, // South-East Rainforest Hall
+        { px: 39.5, pz: 33.5, w: 13.5, d: 12.5 } // Far SE Orchid & Hibiscus Garden
+      );
+    }
+
+    // Also add lush formal outdoor botanical flowerbeds along the exterior promenade (outside palace walls!)
+    const outerBeds: BedSpec[] = [
+      { px: qX * 30.0, pz: qZ * 59.2, w: 18.0, d: 4.2 },
+      { px: qX * 59.2, pz: qZ * 24.0, w: 4.2, d: 24.0 },
+    ];
+
+    const isClearOfSubwayAndWalks = (px: number, pz: number, pad = 0.8): boolean => {
+      if (Math.abs(px) < NAVE_HALF_X + 0.8 + pad) return false;
+      // Clear of SW inside subway stairwell & entry landing
+      if (px > -24.4 - pad && px < -16.8 + pad && pz > 9.6 - pad && pz < 25.0 + pad) return false;
+      // Clear of (2,-3) outer north subway entry
+      if (px > -28.6 - pad && px < -15.2 + pad && pz > -60.8 - pad && pz < -54.2 + pad) return false;
+      // Clear of wing fountains at (±36, 0)
+      if (Math.hypot(Math.abs(px) - 36.0, pz) < 5.8 + pad) return false;
+      // Clear of corner lotus pools at (-26,-26) and (+26,+26)
+      if (qX * qZ > 0 && Math.hypot(px - qX * 26.0, pz - qZ * 26.0) < 4.7 + pad) return false;
+      return true;
+    };
+
+    // Helper: builds a towering lush tropical Palm Tree (ringed curved trunk + 12 arching fronds!)
+    const placePalmTree = (px: number, pz: number, baseY: number, height: number) => {
+      const segs = 4;
+      const leanAngle = rng() * Math.PI * 2;
+      const leanAmt = 0.45 + rng() * 0.85;
+      let curX = px;
+      let curZ = pz;
+      let curY = baseY;
+      const segH = height / segs;
+      for (let s = 0; s < segs; s++) {
+        const t = (s + 0.5) / segs;
+        const stepLean = leanAmt * (t * 0.42);
+        const nextX = curX + Math.cos(leanAngle) * stepLean;
+        const nextZ = curZ + Math.sin(leanAngle) * stepLean;
+        const radScale = 1.0 - t * 0.42;
+        const tilt = Math.atan2(stepLean, segH);
+        pushMatrix(
+          trunkMats,
+          toLX((curX + nextX) * 0.5),
+          curY + segH * 0.5,
+          toLZ((curZ + nextZ) * 0.5),
+          radScale,
+          segH * 1.06,
+          radScale,
+          Math.sin(leanAngle) * tilt,
+          0,
+          -Math.cos(leanAngle) * tilt
+        );
+        curX = nextX;
+        curZ = nextZ;
+        curY += segH;
+      }
+
+      // Crown of 12 radiating two-tier feathery palm fronds
+      const frondCount = 12;
+      const crownScale = 0.85 + Math.min(0.65, height * 0.04);
+      for (let f = 0; f < frondCount; f++) {
+        const tier = f % 2;
+        const yaw = (f / frondCount) * Math.PI * 2 + rng() * 0.25;
+        const pitch = tier === 0 ? -0.28 - rng() * 0.18 : 0.14 + rng() * 0.22;
+        const arr = tier === 0 ? palmFrondBrightMats : palmFrondDeepMats;
+        pushMatrix(
+          arr,
+          toLX(curX),
+          curY - 0.12,
+          toLZ(curZ),
+          crownScale * (0.9 + rng() * 0.25),
+          crownScale,
+          crownScale * (0.92 + rng() * 0.28),
+          pitch,
+          yaw,
+          (rng() - 0.5) * 0.15
+        );
+      }
+    };
+
+    // Helper: builds a dense multi-canopy tropical Rainforest Banyan / Fig Tree
+    const placeTropicalTree = (px: number, pz: number, baseY: number, height: number) => {
+      const trunkH = height * 0.56;
+      const trunkRad = 0.72 + (height / 14.0) * 0.55;
+      pushMatrix(
+        banyanTrunkMats,
+        toLX(px),
+        baseY + trunkH * 0.5,
+        toLZ(pz),
+        trunkRad,
+        trunkH,
+        trunkRad,
+        (rng() - 0.5) * 0.08,
+        rng() * Math.PI * 2,
+        (rng() - 0.5) * 0.08
+      );
+      // 5–7 dense overlapping multi-tone emerald/jade/lime foliage crowns
+      const crownR = 1.9 + height * 0.16;
+      const topY = baseY + trunkH + crownR * 0.45;
+      const clusters = 6;
+      for (let c = 0; c < clusters; c++) {
+        const a = (c / clusters) * Math.PI * 2 + rng() * 0.5;
+        const offR = c === 0 ? 0 : crownR * (0.45 + rng() * 0.35);
+        const cyOff = c === 0 ? crownR * 0.42 : (rng() - 0.25) * crownR * 0.55;
+        const sc = (c === 0 ? 1.15 : 0.72 + rng() * 0.35) * crownR * 0.62;
+        const target =
+          c % 3 === 0 ? canopyEmeraldMats : c % 3 === 1 ? canopyJadeMats : canopyLimeMats;
+        pushMatrix(
+          target,
+          toLX(px + Math.cos(a) * offR),
+          topY + cyOff,
+          toLZ(pz + Math.sin(a) * offR),
+          sc * 1.12,
+          sc * 0.86,
+          sc * 1.08,
+          rng() * 0.5,
+          rng() * Math.PI * 2,
+          rng() * 0.5
+        );
+      }
+    };
+
+    // Helper: lush dense fern & broad-leaf tropical rosette cluster
+    const placeFernCluster = (px: number, pz: number, baseY: number, scale: number) => {
+      const leaves = 6;
+      for (let i = 0; i < leaves; i++) {
+        const yaw = (i / leaves) * Math.PI * 2 + rng() * 0.35;
+        const pitch = 0.08 + rng() * 0.25;
+        pushMatrix(
+          fernMats,
+          toLX(px),
+          baseY + 0.08,
+          toLZ(pz),
+          scale * (0.85 + rng() * 0.35),
+          scale * (0.85 + rng() * 0.3),
+          scale * (0.9 + rng() * 0.35),
+          pitch,
+          yaw,
+          0
+        );
+      }
+    };
+
+    // Helper: vibrant tropical flower bush (hibiscus, orchid, bird-of-paradise, or agapanthus)
+    const placeFlowerPatch = (px: number, pz: number, baseY: number, paletteIdx: number) => {
+      const flowerPools = [hibiscusMats, orchidMats, birdOfParadiseMats, agapanthusMats];
+      const pool = flowerPools[paletteIdx % flowerPools.length];
+      // Green foliage cushion beneath blooms
+      pushMatrix(
+        canopyJadeMats,
+        toLX(px),
+        baseY + 0.32,
+        toLZ(pz),
+        0.72 + rng() * 0.35,
+        0.44 + rng() * 0.2,
+        0.72 + rng() * 0.35,
+        0,
+        rng() * Math.PI * 2,
+        0
+      );
+      // 3–4 colorful blossom clusters crowning the bush
+      for (let b = 0; b < 4; b++) {
+        const ba = (b / 4) * Math.PI * 2 + rng() * 0.6;
+        const br = 0.22 + rng() * 0.38;
+        const bs = 0.52 + rng() * 0.36;
+        pushMatrix(
+          pool,
+          toLX(px + Math.cos(ba) * br),
+          baseY + 0.58 + rng() * 0.32,
+          toLZ(pz + Math.sin(ba) * br),
+          bs,
+          bs * 0.85,
+          bs,
+          rng() * 0.8,
+          rng() * Math.PI * 2,
+          0
+        );
+      }
+    };
+
+    // Populate every interior Crystal Palace botanical bed with DENSE multi-layered tropical jungle!
+    for (let bi = 0; bi < beds.length; bi++) {
+      const bed = beds[bi];
+      const bedH = 0.42;
+      const bedTopY = FLOOR_Y + bedH;
+      // Crisp white-stone border curb + rich dark soil mound (staggered heights -> zero coplanar!)
+      addBox(bed.w + 0.56, bedH, bed.d + 0.56, bed.px, FLOOR_Y + bedH * 0.5 + 0.005, bed.pz, ivoryStoneMat);
+      addBox(bed.w, 0.08, bed.d, bed.px, bedTopY + 0.02, bed.pz, darkSoilMat);
+      addBox(bed.w - 0.5, 0.05, bed.d - 0.5, bed.px, bedTopY + 0.07, bed.pz, mossTurfMat);
+
+      // Determine max safe tree height at any point inside this bed (respects roof & monorail!)
+      const getMaxTreeHeight = (tx: number, tz: number): number => {
+        if (isInMonorailClearance(tx, tz, 1.8)) {
+          // Under the monorail viaduct (bottom at 10.75m): lush lower palms & tropical shrubs up to 6.8m!
+          return 6.8;
+        }
+        if (Math.hypot(tx, tz) < DOME_RADIUS - 3.5) {
+          // Under the soaring 49.5m Central Glass Dome: monumental giant royal palms up to 17.5m!
+          return 17.5;
+        }
+        if (Math.abs(tx) > WING_START_X && Math.abs(tz) < WING_HALF_Z - 3.5) {
+          // Under the 37.5m Arched Barrel-Vault Wings: tall palms & banyans up to 15.5m!
+          return 15.5;
+        }
+        // Under the 20m outer conservatory skylight hall: lush trees up to 12.5m!
+        return 12.5;
+      };
+
+      // Dense grid of trees, palms, ferns & vibrant exotic flowers filling the entire bed!
+      const stepX = 3.8;
+      const stepZ = 3.8;
+      const halfW = bed.w * 0.5 - 1.1;
+      const halfD = bed.d * 0.5 - 1.1;
+      for (let ox = -halfW; ox <= halfW + 0.1; ox += stepX) {
+        for (let oz = -halfD; oz <= halfD + 0.1; oz += stepZ) {
+          const tx = bed.px + ox + (rng() - 0.5) * 1.4;
+          const tz = bed.pz + oz + (rng() - 0.5) * 1.4;
+          if (!isInsidePalaceFootprint(tx, tz, 2.2)) continue;
+          if (!isClearOfSubwayAndWalks(tx, tz, 0.4)) continue;
+
+          const maxH = getMaxTreeHeight(tx, tz);
+          const roll = rng();
+          if (roll < 0.34) {
+            // Towering or medium tropical palm tree
+            const h = Math.min(maxH, 5.4 + rng() * 10.2);
+            placePalmTree(tx, tz, bedTopY + 0.06, h);
+          } else if (roll < 0.62) {
+            // Lush broad-canopy rainforest banyan/fig tree
+            const h = Math.min(maxH, 4.6 + rng() * 7.8);
+            placeTropicalTree(tx, tz, bedTopY + 0.06, h);
+          } else {
+            // Giant tropical banana/fern thicket
+            placeFernCluster(tx, tz, bedTopY + 0.08, 1.05 + rng() * 0.65);
+          }
+        }
+      }
+
+      // Lush dense fern & vibrant tropical flower border framing every bed!
+      const perimStep = 2.15;
+      for (let ox = -bed.w * 0.5 + 0.8; ox <= bed.w * 0.5 - 0.7; ox += perimStep) {
+        for (const szSide of [-1, 1] as const) {
+          const fx = bed.px + ox + (rng() - 0.5) * 0.5;
+          const fz = bed.pz + szSide * (bed.d * 0.5 - 0.75);
+          if (!isInsidePalaceFootprint(fx, fz, 1.6)) continue;
+          if (!isClearOfSubwayAndWalks(fx, fz, 0.2)) continue;
+          placeFernCluster(fx, fz, bedTopY + 0.08, 0.65 + rng() * 0.35);
+          placeFlowerPatch(fx + (rng() - 0.5) * 0.4, fz, bedTopY + 0.06, bi + Math.floor(rng() * 4));
+        }
+      }
+      for (let oz = -bed.d * 0.5 + 1.6; oz <= bed.d * 0.5 - 1.5; oz += perimStep) {
+        for (const sxSide of [-1, 1] as const) {
+          const fx = bed.px + sxSide * (bed.w * 0.5 - 0.75);
+          const fz = bed.pz + oz + (rng() - 0.5) * 0.5;
+          if (!isInsidePalaceFootprint(fx, fz, 1.6)) continue;
+          if (!isClearOfSubwayAndWalks(fx, fz, 0.2)) continue;
+          placeFlowerPatch(fx, fz, bedTopY + 0.06, bi + 2 + Math.floor(rng() * 4));
+        }
+      }
+
+      // Warm garden pathway uplight nestled at bed corner illuminating the tropical palms at night!
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        toLX(bed.px),
+        bedTopY + 3.2,
+        toLZ(bed.pz),
+        0xffdc9a,
+        15,
+        28,
+        1.25,
+        bi * 1.3,
+        false
+      );
+    }
+
+    // Lush outdoor promenade parterre beds flanking the exterior of the Crystal Palace
+    for (let oi = 0; oi < outerBeds.length; oi++) {
+      const ob = outerBeds[oi];
+      if (!isClearOfSubwayAndWalks(ob.px, ob.pz, 0.6)) continue;
+      addBox(ob.w + 0.4, 0.34, ob.d + 0.4, ob.px, FLOOR_Y + 0.175, ob.pz, ivoryStoneMat);
+      addBox(ob.w, 0.06, ob.d, ob.px, FLOOR_Y + 0.36, ob.pz, mossTurfMat);
+      const count = Math.max(4, Math.floor(Math.max(ob.w, ob.d) / 2.6));
+      for (let k = 0; k < count; k++) {
+        const t = (k + 0.5) / count - 0.5;
+        const fx = ob.px + (ob.w > ob.d ? t * (ob.w - 1.4) : (rng() - 0.5) * 1.4);
+        const fz = ob.pz + (ob.d > ob.w ? t * (ob.d - 1.4) : (rng() - 0.5) * 1.4);
+        if (!isClearOfSubwayAndWalks(fx, fz, 0.4)) continue;
+        placeFlowerPatch(fx, fz, FLOOR_Y + 0.38, oi + k);
+        if (k % 3 === 1 && !isInMonorailClearance(fx, fz, 2.2)) {
+          placePalmTree(fx, fz, FLOOR_Y + 0.38, 6.5 + rng() * 3.5);
+        }
+      }
+    }
+
+    // Victorian white-iron conservatory benches & globe lamp posts along the interior dome promenade!
+    for (const [bpx, bpz, bRot] of [
+      [qX * 19.5, qZ * 5.2, 0],
+      [qX * 30.0, qZ * 5.8, 0],
+      [qX * 10.5, qZ * 28.0, Math.PI * 0.5],
+    ] as const) {
+      if (!isClearOfSubwayAndWalks(bpx, bpz, 0.9)) continue;
+      // White-iron & mahogany garden bench
+      addBox(2.2, 0.10, 0.56, bpx, FLOOR_Y + 0.48, bpz, mats.mahoganyWood, 0, bRot, 0);
+      addBox(2.2, 0.46, 0.08, bpx, FLOOR_Y + 0.78, bpz + (bRot === 0 ? -0.24 : 0), mats.mahoganyWood, 0, bRot, 0);
+      addBox(0.10, 0.48, 0.54, bpx - (bRot === 0 ? 0.92 : 0), FLOOR_Y + 0.24, bpz - (bRot === 0 ? 0 : 0.92), whiteIronMat, 0, bRot, 0);
+      addBox(0.10, 0.48, 0.54, bpx + (bRot === 0 ? 0.92 : 0), FLOOR_Y + 0.24, bpz + (bRot === 0 ? 0 : 0.92), whiteIronMat, 0, bRot, 0);
+    }
+
+    // =========================================================================
+    // 8. SKY OBSTACLES (Protects Airship from Dome, Arched Wings, & Conservatory Roof!)
+    // =========================================================================
+    // Outer conservatory glass roof (y <= 22.2m)
+    skyObstacles.push(
+      localBoxToWorldAABB(cx, cz, 0, toLX(qX * 27.0), toLZ(qZ * 27.0), 27.5, 27.5, WALL_EAVE_Y + 2.2, 0)
+    );
+    // East / West Arched Barrel-Vault Wing (y <= 38.5m)
+    skyObstacles.push(
+      localBoxToWorldAABB(
+        cx,
+        cz,
+        0,
+        toLX(qX * ((WING_START_X + PALACE_HALF) * 0.5)),
+        toLZ(qZ * (WING_HALF_Z * 0.5)),
+        (PALACE_HALF - WING_START_X) * 0.5 + 0.5,
+        WING_HALF_Z * 0.5 + 0.5,
+        WALL_EAVE_Y + WING_ARCH_RISE + 1.5,
+        WALL_EAVE_Y
+      )
+    );
+    // Central Glass Dome & Cupola Spire (y <= 58.0m)
+    skyObstacles.push(
+      localBoxToWorldAABB(
+        cx,
+        cz,
+        0,
+        toLX(qX * (DOME_RADIUS * 0.5)),
+        toLZ(qZ * (DOME_RADIUS * 0.5)),
+        DOME_RADIUS * 0.52,
+        DOME_RADIUS * 0.52,
+        58.0,
+        WALL_EAVE_Y
+      )
+    );
+
+    // =========================================================================
+    // 9. BAKE STATIC WHITE-IRON & STONE GEOMETRY + ATTACH GLASS + INSTANCED FLORA
+    // =========================================================================
+    const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+    for (let i = 0; i < bakedParts.length; i++) {
+      const mesh = new THREE.Mesh(bakedParts[i].geo, bakedParts[i].mat);
+      mesh.castShadow = !isSoftwareGl;
+      mesh.receiveShadow = true;
+      surfaceGroup.add(mesh);
+    }
+
+    // Bake all translucent square-pane glass into 1 single draw call per quadrant (depthWrite=false, no solid dark shadow!)
+    const bakedGlass = bakeGroupToParts(glassGroup, (g) => g);
+    for (let i = 0; i < bakedGlass.length; i++) {
+      const gMesh = new THREE.Mesh(bakedGlass[i].geo, bakedGlass[i].mat);
+      gMesh.castShadow = false;
+      gMesh.receiveShadow = false;
+      gMesh.renderOrder = 2;
+      surfaceGroup.add(gMesh);
+    }
+
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+
+    // Attach all lush instanced tropical trees, palms, ferns, & exotic flowers!
+    const attachInst = (geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[]) => {
+      if (list.length === 0) return;
+      const im = buildInstancedMeshFromMatrices(geo, mat, list);
+      im.castShadow = !isSoftwareGl;
+      im.receiveShadow = true;
+      surfaceGroup.add(im);
+    };
+    attachInst(unitTrunkGeo, palmBarkMat, trunkMats);
+    attachInst(unitTrunkGeo, banyanBarkMat, banyanTrunkMats);
+    attachInst(palmFrondGeo, palmFrondDeepMat, palmFrondDeepMats);
+    attachInst(palmFrondGeo, palmFrondBrightMat, palmFrondBrightMats);
+    attachInst(foliageBlobGeo, canopyEmeraldMat, canopyEmeraldMats);
+    attachInst(foliageBlobGeo, canopyJadeMat, canopyJadeMats);
+    attachInst(foliageBlobGeo, canopyLimeMat, canopyLimeMats);
+    attachInst(broadLeafGeo, fernLeafMat, fernMats);
+    attachInst(flowerClusterGeo, hibiscusMat, hibiscusMats);
+    attachInst(flowerClusterGeo, orchidMagentaMat, orchidMats);
+    attachInst(flowerClusterGeo, birdOfParadiseMat, birdOfParadiseMats);
+    attachInst(flowerClusterGeo, agapanthusBlueMat, agapanthusMats);
+    attachInst(flowerClusterGeo, lotusPinkMat, lotusMats);
+    attachInst(lilyPadGeo, lilyPadMat, lilyPadMats);
+
+    const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
+      finalizeBlockShadowMesh(staticCasters);
+    const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
+
+    // Generous culling boundingBox covering dome cupola (58m) and shared fountain/plaque overhangs
+    const boundingBox = new THREE.Box3(
+      new THREE.Vector3(cx - 42, hasSubway || hasSouthSubwayEntry ? -14 : -1, cz - 42),
+      new THREE.Vector3(cx + 42, 60, cz + 42)
+    );
+
+    return {
+      key,
+      bx,
+      bz,
+      kind: 'botanical',
+      name: 'Crystal Palace · Grand Botanical Gardens',
+      group: blockGroup,
+      surfaceGroup,
+      undergroundGroup,
+      boundingBox,
+      colliders,
+      skyObstacles,
+      artifacts,
+      subwayStation,
+      shadowVolumeMesh,
+      shadowVolumeBounds,
+      surfaceOccluders,
+      undergroundOccluders: undergroundOccluders.length > 0 ? undergroundOccluders : undefined,
+      lightAnchors,
+    };
+  }
+
+  return {
+    buildBotanicalBlock,
+  };
+}

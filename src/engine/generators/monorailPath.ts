@@ -615,6 +615,9 @@ export function getStraightMonorailBentUs(
   if (kind === 'union' || kind === 'ocean' || kind === 'garden' || kind === 'hotel') {
     return [];
   }
+  if (kind === 'botanical') {
+    return bx === 2 ? [-36.5, -6.0, 33.5] : [-33.5, 6.0, 36.5];
+  }
   if (kind === 'plaza' || kind === 'park') {
     return isYellowMonorailStation(bx, bz)
       ? [-MONO_STRAIGHT_OUTER_BENT_U, MONO_STRAIGHT_OUTER_BENT_U]

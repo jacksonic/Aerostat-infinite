@@ -5,6 +5,7 @@ import {
   getCityZone,
   getHotelRotSteps,
   getLowriseRotSteps,
+  isBotanicalBlock,
   isInsideOppositeUnionPlatform,
   localDirToWorld,
   localRotatedToWorldXZ,
@@ -83,6 +84,7 @@ export function pickHarborBackYardKind(
  */
 export function isTruckNSRoadOpen(seed: number, sx: number, bz: number): boolean {
   if (bz > 0) return false;
+  if (isBotanicalBlock(sx - 1, bz) && isBotanicalBlock(sx, bz)) return false;
   return isNSStreetOpen(seed, sx, bz);
 }
 

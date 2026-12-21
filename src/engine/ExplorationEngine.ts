@@ -19,6 +19,8 @@ import { CityGenerator, GRID_STEP, createCityGenerator } from './cityGenerator';
 import { MaterialLibrary, createMaterialLibrary } from './materials';
 import { PerformanceMonitor } from './performanceMonitor';
 import {
+  BOTANICAL_CENTER_X,
+  BOTANICAL_CENTER_Z,
   DIAG_STATION_SPACING,
   DIAG_TRACK_V,
   MONO_FLOOR_Y,
@@ -3973,6 +3975,18 @@ export class ExplorationEngine {
       }
     } else if (block?.monorailStation && this.playerPos.y >= 6.0) {
       landmarkLabel = `${block.monorailStation.stationName} · Yellow Line Monorail`;
+    } else if (block?.kind === 'botanical' && this.playerPos.y >= -1.0) {
+      const bpx = this.playerPos.x - BOTANICAL_CENTER_X;
+      const bpz = this.playerPos.z - BOTANICAL_CENTER_Z;
+      if (Math.hypot(bpx, bpz) < 24.5) {
+        landmarkLabel = 'Crystal Palace · Central Glass Dome';
+      } else if (Math.abs(bpz) <= 18.0 && bpx <= -21.0) {
+        landmarkLabel = 'Crystal Palace · West Arched Conservatory';
+      } else if (Math.abs(bpz) <= 18.0 && bpx >= 21.0) {
+        landmarkLabel = 'Crystal Palace · East Arched Conservatory';
+      } else {
+        landmarkLabel = 'Crystal Palace · Grand Botanical Gardens';
+      }
     } else if (block?.kind === 'green_yard') {
       if (
         this.playerPos.x >= GREEN_YARD_OFFICE_BOUNDS.minX &&

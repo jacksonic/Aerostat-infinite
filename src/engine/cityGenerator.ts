@@ -19,6 +19,7 @@ import {
   DynamicHotelDoorState,
   buildStaticPerspectiveShadowVolumeGeometry,
 } from './shadowVolumes';
+import { createBotanicalGardensGenerator } from './generators/botanicalGardens';
 import { createBrownstoneGenerator } from './generators/brownstone';
 import { createDistrictGenerator } from './generators/district';
 import { createHotelGenerator } from './generators/hotel';
@@ -44,6 +45,7 @@ import {
   classifyBlockKind as classifyBlockKindShared,
   createCityBuilderContext,
   getHotelRotSteps,
+  isBotanicalBlock,
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
   isGardenBlock as isGardenBlockShared,
@@ -215,6 +217,7 @@ export function createCityGenerator(
   const greenYard = createGreenYardGenerator(builderCtx, streetProps);
   const zoneBlocks = createZoneBlocksGenerator(builderCtx, streetProps, subway);
   const redLineYard = createRedLineYardGenerator(builderCtx, streetProps);
+  const botanicalGardens = createBotanicalGardensGenerator(builderCtx, subway);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildHotelBlock } = hotel;
@@ -225,6 +228,7 @@ export function createCityGenerator(
   const { buildBrownstoneBlock } = brownstone;
   const { buildSmallHouseBlock, buildParkBlock, buildVillageBlock, buildFarmBlock } = zoneBlocks;
   const { buildRedLineYardBlock } = redLineYard;
+  const { buildBotanicalBlock } = botanicalGardens;
   const { buildWaterfrontTerminalBlock, buildOceanBlock } = waterfront;
   const {
     attachNorthSouthTransferCorridor,
@@ -466,7 +470,8 @@ export function createCityGenerator(
       (bx === 1 && bz === 0) ||
       (bx === 1 && bz === -1) ||
       (bx === 2 && bz === -1) ||
-      (bx === 2 && bz === 0);
+      (bx === 2 && bz === 0) ||
+      isBotanicalBlock(bx, bz);
     if (!isFixedBlock) {
       rng();
     }
@@ -554,7 +559,9 @@ export function createCityGenerator(
     };
 
     const rec =
-      kind === 'hotel'
+      kind === 'botanical'
+        ? buildBotanicalBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        : kind === 'hotel'
         ? buildHotelBlock(bx, bz, cx, cz, rng, key, hasSouthSubwayEntry)
         : kind === 'plaza'
         ? buildPlazaWithNeighbors()

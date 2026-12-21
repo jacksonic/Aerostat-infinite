@@ -440,7 +440,27 @@ export type CityBlockKind =
   | 'park'
   | 'village'
   | 'farm'
-  | 'red_yard';
+  | 'red_yard'
+  | 'botanical';
+
+// Grand Botanical Gardens (2×2 Crystal Palace) at bx ∈ {2, 3}, bz ∈ {-3, -2}:
+// Centered at world (175, -175) so Yellow Monorail (bx === -bz), Streetcar Route 1 (sx = 3),
+// and Green Line Subway Station (2, -2) all run directly through/inside the glass conservatory!
+export const BOTANICAL_MIN_BX = 2;
+export const BOTANICAL_MAX_BX = 3;
+export const BOTANICAL_MIN_BZ = -3;
+export const BOTANICAL_MAX_BZ = -2;
+export const BOTANICAL_CENTER_X = 2.5 * GRID_STEP; // 175.0
+export const BOTANICAL_CENTER_Z = -2.5 * GRID_STEP; // -175.0
+
+export function isBotanicalBlock(bx: number, bz: number): boolean {
+  return (
+    bx >= BOTANICAL_MIN_BX &&
+    bx <= BOTANICAL_MAX_BX &&
+    bz >= BOTANICAL_MIN_BZ &&
+    bz <= BOTANICAL_MAX_BZ
+  );
+}
 
 export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
   const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
@@ -468,6 +488,9 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
     (bx === 2 && bz === 0)
   ) {
     return 'garden';
+  }
+  if (isBotanicalBlock(bx, bz)) {
+    return 'botanical';
   }
   if (isGreenYardBlock(bx, bz)) {
     return 'green_yard';
@@ -549,7 +572,8 @@ export function getHotelRotSteps(seed: number, bx: number, bz: number): number {
     (bx === 1 && bz === 0) ||
     (bx === 1 && bz === -1) ||
     (bx === 2 && bz === -1) ||
-    (bx === 2 && bz === 0);
+    (bx === 2 && bz === 0) ||
+    isBotanicalBlock(bx, bz);
   if (!isFixedBlock) {
     rng();
   }

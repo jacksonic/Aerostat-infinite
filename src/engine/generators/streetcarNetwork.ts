@@ -11,6 +11,7 @@ import {
   getHotelRotSteps,
   getLowriseRotSteps,
   getStreetcarRouteNorthLimitSz,
+  isBotanicalBlock,
   isGardenBlock,
   isPlazaBlock,
   isStreetcarRouteActive,
@@ -92,6 +93,7 @@ export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
 export function isEWStreetOpen(seed: number, bx: number, sz: number): boolean {
   if (sz > WATERFRONT_BZ) return false;
   if (sz === WATERFRONT_BZ) return true;
+  if (isBotanicalBlock(bx, sz - 1) && isBotanicalBlock(bx, sz)) return false;
   if (isGardenBlock(seed, bx, sz - 1) && isGardenBlock(seed, bx, sz)) return false;
   if (isPlazaBlock(seed, bx, sz - 1) && isPlazaBlock(seed, bx, sz)) return false;
   return true;
@@ -2817,6 +2819,12 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
 
     if (kind === 'union') {
       boxes.push({ minX: -26.5, maxX: 26.5, minZ: -26.5, maxZ: 26.5, minHeight: 16, skipDoorAxis: 'allSides' });
+    } else if (kind === 'botanical') {
+      const minX = bx === 2 ? -19.0 : -28.4;
+      const maxX = bx === 2 ? 28.4 : 19.0;
+      const minZ = bz === -3 ? -19.0 : -35.0;
+      const maxZ = bz === -3 ? 35.0 : 19.0;
+      boxes.push({ minX, maxX, minZ, maxZ, minHeight: 16, skipDoorAxis: 'allSides' });
     } else if (kind === 'hotel') {
       const rotSteps = getHotelRotSteps(seed, bx, bz);
       const hw = rotSteps % 2 === 0 ? 19.0 : 18.0;
