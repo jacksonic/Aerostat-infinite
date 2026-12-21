@@ -316,7 +316,12 @@ export interface CityBlockRecord {
     | 'storefront'
     | 'brownstone'
     | 'green_yard'
-    | 'west_terminal';
+    | 'west_terminal'
+    | 'small_house'
+    | 'park'
+    | 'village'
+    | 'farm'
+    | 'red_yard';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;

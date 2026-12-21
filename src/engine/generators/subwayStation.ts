@@ -91,6 +91,7 @@ export interface SubwayStationGenerator {
   ) => SubwayStationZone;
   attachNorthSouthTransferCorridor: (rec: CityBlockRecord, rng: () => number) => void;
   attachEastWestSubwayTunnel: (rec: CityBlockRecord, rng: () => number) => void;
+  attachEastWestTerminusLoop: (rec: CityBlockRecord, rng: () => number) => void;
   attachSouthSubwayEntrance: (rec: CityBlockRecord, rng: () => number) => void;
   attachDiagonalRedLineTunnel: (
     rec: CityBlockRecord,
@@ -4004,11 +4005,145 @@ export function createSubwayStationGenerator(
     rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 44);
   }
 
+  /**
+   * Underground C1-continuous balloon turnaround loop vault at the East/West Country-Zone
+   * boundary of each Green Line subway, curving the north track (z = +6.7) seamlessly
+   * back onto the south track (z = +12.1) inside a tiled/concrete arched tunnel chamber.
+   */
+  function attachEastWestTerminusLoop(rec: CityBlockRecord, _rng: () => number): void {
+    const isEast = rec.bx > 0;
+    const dir = isEast ? 1 : -1;
+    const ug = rec.undergroundGroup ?? new THREE.Group();
+    if (!rec.undergroundGroup) {
+      rec.undergroundGroup = ug;
+      rec.group.add(ug);
+    }
+
+    const bakeGroup = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const addBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      ry = 0
+    ) => {
+      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 10);
+      tmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      m.rotation.y = ry;
+      bakeGroup.add(m);
+    };
+
+    const centerZ = 9.4;
+    const trackHalfSep = 2.7; // north = 6.7, south = 12.1
+    const rFillet = 9.0;
+    const rLoop = 13.0;
+    const alpha = Math.acos((trackHalfSep + rFillet) / (rLoop + rFillet));
+    const joinLocalX = -dir * 20.0; // 15m inside entry edge (±35)
+    const centerLocalX = joinLocalX + dir * (rLoop + rFillet) * Math.sin(alpha);
+
+    // Straight twin-track approach tunnel from entry block edge (-dir * 35) to joinLocalX
+    const apprLen = 15.2;
+    const apprMidX = -dir * 27.5;
+    addBox(apprLen, 0.35, 11.4, apprMidX, -6.18, centerZ, mats.subwayFloor);
+    addBox(apprLen, 0.35, 11.4, apprMidX, -1.65, centerZ, mats.sootConcrete);
+    addBox(apprLen, 4.5, 0.55, apprMidX, -3.9, centerZ - 5.6, mats.subwayTileWall);
+    addBox(apprLen, 4.5, 0.55, apprMidX, -3.9, centerZ + 5.6, mats.subwayTileWall);
+    for (const tz of [6.7, 12.1]) {
+      addBox(apprLen, 0.14, 0.1, apprMidX, -5.93, tz - 0.72, mats.streetcarRailSteel);
+      addBox(apprLen, 0.14, 0.1, apprMidX, -5.93, tz + 0.72, mats.streetcarRailSteel);
+      addBox(apprLen, 0.14, 0.14, apprMidX, -5.88, tz + (tz < centerZ ? 1.18 : -1.18), mats.subwaySafetyYellow);
+    }
+
+    // Evaluate C1-continuous balloon loop centerline in local (x, z)
+    const arc1 = rFillet * alpha;
+    const arc2 = rLoop * (Math.PI + 2 * alpha);
+    const totalLen = 2 * arc1 + arc2;
+    const evalLoopPt = (s: number): { x: number; z: number; tx: number; tz: number } => {
+      if (s < arc1) {
+        const th = s / rFillet;
+        const c = Math.cos(th);
+        const sn = Math.sin(th);
+        return {
+          x: joinLocalX + dir * rFillet * sn,
+          z: centerZ - (trackHalfSep + rFillet) + rFillet * c,
+          tx: dir * c,
+          tz: -sn,
+        };
+      }
+      if (s <= arc1 + arc2) {
+        const phi = -Math.PI * 0.5 - alpha + (s - arc1) / rLoop;
+        const c = Math.cos(phi);
+        const sn = Math.sin(phi);
+        return {
+          x: centerLocalX + dir * rLoop * c,
+          z: centerZ + rLoop * sn,
+          tx: -dir * sn,
+          tz: c,
+        };
+      }
+      const b = (totalLen - s) / rFillet;
+      const c = Math.cos(b);
+      const sn = Math.sin(b);
+      return {
+        x: joinLocalX + dir * rFillet * sn,
+        z: centerZ + (trackHalfSep + rFillet) - rFillet * c,
+        tx: -dir * c,
+        tz: -sn,
+      };
+    };
+
+    const segs = 28;
+    for (let i = 0; i < segs; i++) {
+      const p0 = evalLoopPt((i / segs) * totalLen);
+      const p1 = evalLoopPt(((i + 1) / segs) * totalLen);
+      const dx = p1.x - p0.x;
+      const dz = p1.z - p0.z;
+      const segLen = Math.hypot(dx, dz);
+      const mx = (p0.x + p1.x) * 0.5;
+      const mz = (p0.z + p1.z) * 0.5;
+      const yaw = Math.atan2(-dz, dx);
+      const nx = -dz / segLen;
+      const nz = dx / segLen;
+
+      // Tunnel floor, ceiling, outer & inner curved walls
+      addBox(segLen + 0.45, 0.35, 6.2, mx, -6.18, mz, mats.subwayFloor, yaw);
+      addBox(segLen + 0.45, 0.35, 6.2, mx, -1.65, mz, mats.sootConcrete, yaw);
+      addBox(segLen + 0.35, 4.5, 0.45, mx + nx * 2.95, -3.9, mz + nz * 2.95, mats.subwayTileWall, yaw);
+      addBox(segLen + 0.35, 4.5, 0.45, mx - nx * 2.95, -3.9, mz - nz * 2.95, mats.subwayTileWall, yaw);
+      // Curved running rails, third rail & wooden sleeper
+      addBox(segLen + 0.08, 0.14, 0.1, mx + nx * 0.72, -5.93, mz + nz * 0.72, mats.streetcarRailSteel, yaw);
+      addBox(segLen + 0.08, 0.14, 0.1, mx - nx * 0.72, -5.93, mz - nz * 0.72, mats.streetcarRailSteel, yaw);
+      addBox(segLen + 0.06, 0.14, 0.14, mx + nx * 1.18, -5.88, mz + nz * 1.18, mats.subwaySafetyYellow, yaw);
+      addBox(0.26, 0.12, 2.3, mx, -6.0, mz, mats.weatheredWood, yaw);
+      // Warm tunnel ceiling lamps every 4 bays
+      if (i % 4 === 2) {
+        addBox(0.42, 0.18, 0.42, mx, -1.92, mz, mats.windowWarmLit, yaw);
+      }
+    }
+
+    const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    for (let i = 0; i < bakedParts.length; i++) {
+      const mesh = new THREE.Mesh(bakedParts[i].geo, bakedParts[i].mat);
+      mesh.receiveShadow = true;
+      ug.add(mesh);
+    }
+
+    rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -8.0);
+  }
+
   return {
     addGroundWithSubwayCutout,
     buildSubwayStation,
     attachNorthSouthTransferCorridor,
     attachEastWestSubwayTunnel,
+    attachEastWestTerminusLoop,
     attachSouthSubwayEntrance,
     attachDiagonalRedLineTunnel,
     pushSubwaySurfaceCasters,

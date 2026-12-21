@@ -24,6 +24,10 @@ import {
   MONO_LOOP_ARC2_LEN,
   MONO_LOOP_JOIN_U,
   MONO_LOOP_LEN,
+  MONO_NORTH_LOOP_ARC1_LEN,
+  MONO_NORTH_LOOP_ARC2_LEN,
+  MONO_NORTH_LOOP_JOIN_U,
+  MONO_NORTH_LOOP_LEN,
   MONO_PLAT_HALF_U,
   MONO_PLAT_INNER_V,
   MONO_PLAT_OUTER_V,
@@ -37,6 +41,7 @@ import {
   applyBoxWorldUVs,
   bakeGroupToParts,
   isInsideOppositeUnionPlatform,
+  isYellowMonorailNorthLoop,
   isYellowMonorailStation,
   localRotatedBoxToWorldOBB,
   localRotatedToWorldXZ,
@@ -49,6 +54,7 @@ import {
   MONO_DETOUR_STREET_BENT_OFFSETS,
   MONO_DETOUR_T1,
   evalHotelDetourAtSegParam,
+  evalMonoNorthLoopPoint,
   evalMonoTrackPoint,
   getHotelDetourSide,
   getStraightMonorailBentUs,
@@ -1754,6 +1760,196 @@ export function createYellowMonorailGenerator(
     });
   }
 
+  function addNorthTurnaroundLoop(
+    bakeGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    colliders: CollisionBox[],
+    lightAnchors: LightAnchor[],
+    staticCasters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    blockWorldU: number
+  ): void {
+    const arc1 = MONO_NORTH_LOOP_ARC1_LEN;
+    const arc2 = MONO_NORTH_LOOP_ARC2_LEN;
+    const total = MONO_NORTH_LOOP_LEN;
+    const ss: number[] = [];
+    const pushRange = (s0: number, s1: number, segs: number, skipStart: boolean) => {
+      for (let i = skipStart ? 1 : 0; i <= segs; i++) {
+        ss.push(THREE.MathUtils.lerp(s0, s1, i / segs));
+      }
+    };
+    pushRange(0, arc1, 6, false);
+    pushRange(arc1, arc1 + arc2, 32, true);
+    pushRange(arc1 + arc2, total, 6, true);
+
+    const pushRotatedLoopBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      lu: number,
+      ly: number,
+      lv: number,
+      mat: THREE.Material,
+      yaw: number,
+      rotX = 0,
+      rotZ = 0,
+      uvRef = 10
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(lu, ly, lv);
+      m.rotation.order = 'YXZ';
+      m.rotation.set(rotX, yaw, rotZ);
+      bakeGroup.add(m);
+    };
+
+    const pts = ss.map((s) => evalMonoNorthLoopPoint(s));
+    const bayCount = pts.length - 1;
+
+    for (let i = 0; i < bayCount; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const u0 = p0.u - blockWorldU;
+      const v0 = p0.v;
+      const u1 = p1.u - blockWorldU;
+      const v1 = p1.v;
+      const du = u1 - u0;
+      const dv = v1 - v0;
+      const segLen = Math.hypot(du, dv);
+      const segYaw = Math.atan2(-dv, du);
+      const uMid = (u0 + u1) * 0.5;
+      const vMid = (v0 + v1) * 0.5;
+
+      pushRotatedLoopBox(segLen + 0.08, 0.14, 0.16, uMid, MONO_RAIL_Y + 0.03, vMid, mats.rustedIron, segYaw);
+      pushRotatedLoopBox(segLen + 0.06, 0.24, 0.08, uMid, MONO_RAIL_Y + 0.20, vMid, mats.monorailSteel, segYaw);
+      pushRotatedLoopBox(segLen + 0.08, 0.22, 0.50, uMid, 15.88, vMid, mats.monorailSteel, segYaw);
+      pushRotatedLoopBox(segLen + 0.08, 0.22, 0.56, uMid, MONO_TRUSS_TOP_Y - 0.06, vMid, mats.monorailSteel, segYaw);
+
+      const nU = -dv / segLen;
+      const nV = du / segLen;
+      pushRotatedLoopBox(
+        segLen + 0.06,
+        0.06,
+        0.05,
+        uMid + nU * 0.14,
+        MONO_RAIL_Y + 0.16,
+        vMid + nV * 0.14,
+        mats.agedBrass,
+        segYaw
+      );
+      pushRotatedLoopBox(0.18, 1.48, 0.36, u0, 16.60, v0, mats.monorailSteel, segYaw);
+      const diagLen = Math.hypot(segLen * 0.94, 1.38);
+      const diagAng = Math.atan2(1.38, segLen);
+      const diagDir = i % 2 === 0 ? 1 : -1;
+      pushRotatedLoopBox(diagLen, 0.12, 0.20, uMid, 16.60, vMid, mats.monorailSteel, segYaw, 0, diagDir * diagAng);
+    }
+
+    const bentBays = [4, 10, 16, 22, 28, 34, 40];
+    const legFootPerp = 4.2;
+    const legTopPerp = 2.45;
+    const footTopY = 0.85;
+    const legTopY = 16.05;
+    const dY = legTopY - footTopY;
+    const dPerp = legFootPerp - legTopPerp;
+    const legLen = Math.hypot(dY, dPerp);
+    const tiltAng = Math.atan2(dPerp, dY);
+
+    for (const bay of bentBays) {
+      const p = pts[bay];
+      const lu = p.u - blockWorldU;
+      const lv = p.v;
+      const bentYaw = Math.atan2(-p.tv, p.tu);
+      const cosB = Math.cos(bentYaw);
+      const sinB = Math.sin(bentYaw);
+      const bentQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), bentYaw);
+      const localBentToGroup = (lx: number, ly: number, lz: number, lRotX = 0) => {
+        const pos = new THREE.Vector3(lx, ly, lz).applyQuaternion(bentQuat);
+        pos.x += lu;
+        pos.z += lv;
+        const rot = new THREE.Quaternion()
+          .copy(bentQuat)
+          .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lRotX));
+        return new THREE.Matrix4().compose(pos, rot, new THREE.Vector3(1, 1, 1));
+      };
+      const addBentPart = (
+        bw: number,
+        bh: number,
+        bd: number,
+        lx: number,
+        ly: number,
+        lz: number,
+        mat: THREE.Material,
+        lRotX = 0
+      ) => {
+        const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 10);
+        geo.applyMatrix4(localBentToGroup(lx, ly, lz, lRotX));
+        tmpGeos.push(geo);
+        bakeGroup.add(new THREE.Mesh(geo, mat));
+      };
+
+      for (const sgn of [-1, 1] as const) {
+        const fz = sgn * legFootPerp;
+        addBentPart(1.65, 0.95, 1.65, 0, 0.45, fz, mats.sootConcrete);
+        const midPerp = sgn * (legFootPerp + legTopPerp) * 0.5;
+        const midY = (footTopY + legTopY) * 0.5;
+        addBentPart(0.62, legLen, 0.48, 0, midY, midPerp, mats.monorailSteel, -sgn * tiltAng);
+        addBentPart(0.42, 0.24, 1.65, 0, 15.62, sgn * 1.95, mats.monorailSteel, sgn * 0.48);
+
+        const fLu = lu + sinB * fz;
+        const fLv = lv + cosB * fz;
+        const [wx, wz] = localRotatedToWorldXZ(fLu, fLv, cx, cz, MONO_ROT_Y);
+        colliders.push(
+          localRotatedBoxToWorldOBB(wx, wz, MONO_ROT_Y + bentYaw, 0, 0, 0.9, 0.9, 16.2, -0.5)
+        );
+        const mLu = lu + sinB * midPerp;
+        const mLv = lv + cosB * midPerp;
+        const [wxM, wzM] = localRotatedToWorldXZ(mLu, mLv, cx, cz, MONO_ROT_Y);
+        pushStaticBoxCaster(
+          staticCasters,
+          cx,
+          cz,
+          0,
+          wxM - cx,
+          midY,
+          wzM - cz,
+          0.62,
+          legLen,
+          0.48,
+          -sgn * tiltAng,
+          MONO_ROT_Y + bentYaw,
+          0
+        );
+      }
+
+      const headSpan = legTopPerp * 2 + 1.0;
+      addBentPart(0.64, 0.28, headSpan, 0, 15.94, 0, mats.monorailSteel);
+      addBentPart(0.68, 0.30, headSpan + 0.3, 0, 17.42, 0, mats.monorailSteel);
+      for (const pz of [-2.4, -1.2, 0, 1.2, 2.4]) {
+        addBentPart(0.44, 1.48, 0.22, 0, 16.68, pz, mats.monorailSteel);
+      }
+
+      if (bay === 10 || bay === 22 || bay === 34) {
+        const lampGeo = new THREE.SphereGeometry(0.24, 8, 6);
+        lampGeo.applyMatrix4(localBentToGroup(0, 17.85, 0));
+        tmpGeos.push(lampGeo);
+        bakeGroup.add(new THREE.Mesh(lampGeo, mats.windowWarmLit));
+        const [wxL, wzL] = localRotatedToWorldXZ(lu, lv, cx, cz, MONO_ROT_Y);
+        lightAnchors.push({
+          worldPos: new THREE.Vector3(wxL, 18.0, wzL),
+          color: 0xffd280,
+          baseIntensity: 18,
+          distance: 30,
+          decay: 1.35,
+          phase: bay * 0.4,
+          isUnderground: false,
+          isMonorailLight: true,
+        });
+      }
+    }
+  }
+
   /**
    * Builds the curved 1930s riveted steel lattice truss guideway & twin overhead running rails
    * routing around a Grand Hotel overtop of its adjacent perimeter streets.
@@ -2286,6 +2482,7 @@ export function createYellowMonorailGenerator(
     const existingColliders = [...rec.colliders];
 
     const isOceanStubEnd = kind === 'ocean' && rec.bx === -2 && rec.bz === 2;
+    const isNorthLoopEnd = isYellowMonorailNorthLoop(rec.bx, rec.bz);
     const isHotelBlock = kind === 'hotel' && rec.bx >= 1;
     const hotelSide = isHotelBlock ? getHotelDetourSide(ctx.seed, rec.bx, rec.bz) : -1;
 
@@ -2299,9 +2496,11 @@ export function createYellowMonorailGenerator(
         : prevHotel
           ? -MONO_HALF_SPAN_U + MONO_DETOUR_T1 - 0.02
           : -MONO_HALF_SPAN_U + 0.01;
-      const uEnd = nextHotel
-        ? MONO_HALF_SPAN_U - MONO_DETOUR_T1 + 0.02
-        : MONO_HALF_SPAN_U - 0.01;
+      const uEnd = isNorthLoopEnd
+        ? MONO_NORTH_LOOP_JOIN_U - blockWorldU
+        : nextHotel
+          ? MONO_HALF_SPAN_U - MONO_DETOUR_T1 + 0.02
+          : MONO_HALF_SPAN_U - 0.01;
       addSharedMonorailGuideway(rec.surfaceGroup, staticCasters, cx, cz, uStart, uEnd);
     }
 
@@ -2402,7 +2601,10 @@ export function createYellowMonorailGenerator(
           addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, bu, -4.5, true, true);
         }
       }
-    } else if (kind === 'plaza' && isYellowMonorailStation(rec.bx, rec.bz)) {
+    } else if (isNorthLoopEnd) {
+      addSteelAFrameBent(bakeGroup, tmpGeos, rec.colliders, existingColliders, staticCasters, cx, cz, -40.5, 0.0, false, false);
+      addNorthTurnaroundLoop(bakeGroup, tmpGeos, rec.colliders, rec.lightAnchors, staticCasters, cx, cz, blockWorldU);
+    } else if ((kind === 'plaza' || kind === 'park') && isYellowMonorailStation(rec.bx, rec.bz)) {
       rec.monorailStation = attachElevatedPlazaStation(rec, rng, bakeGroup, tmpGeos, staticCasters);
       // Outer sidewalk A-frame bents flanking the plaza arches
       for (const bu of getStraightMonorailBentUs(kind, rec.bx, rec.bz)) {

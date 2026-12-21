@@ -14,14 +14,18 @@ import {
   sphereIntersectsCone,
 } from '../shadowVolumes';
 import {
+  DIAG_HALF_SPAN_U,
   DIAG_STATION_SPACING,
   DIAG_TRACK_V,
+  GRID_STEP,
   MONO_BOGIE_HALF_BASE,
   MONO_FLOOR_Y,
   MONO_LOOP_ARC2_LEN,
   MONO_LOOP_FILLET_R,
   MONO_LOOP_LEN,
   MONO_LOOP_RADIUS,
+  MONO_NORTH_LOOP_LEN,
+  MONO_NORTH_MAX_STATION_BX,
   MONO_RAIL_Y,
   MONO_STATION_SPACING,
   MONO_TRACK_V,
@@ -31,13 +35,17 @@ import {
   RED_LOOP_CENTER_Z,
   RED_LOOP_LEN,
   RED_UNION_Q,
+  RED_YARD_MIN_B,
+  RED_YARD_RAMP_B,
   evalRedTrackPoint,
+  getGreenLineMaxAbsBx,
 } from './shared';
 import {
   MonoDetourInterval,
   evalMonoTrackPoint,
   getActiveMonoTrackSeed,
   getMonoDetoursInLeg,
+  getMonoNorthLoopStartQ,
   getMonoStationQ,
   isQNearMonoDetour,
 } from './monorailPath';
@@ -1675,6 +1683,21 @@ export function getMonoTimeAtU(
   return THREE.MathUtils.lerp(layout.stationTimes[g], layout.stationTimes[g + 1], frac);
 }
 
+export function getMonoNorthApexTime(seed?: number): number {
+  const effSeed = seed ?? getActiveMonoTrackSeed();
+  const maxStationIdx = MONO_NORTH_MAX_STATION_BX / 4; // 7 at (28, -28)
+  const layout = ensureMonoScheduleToTime(
+    getMonoScheduleLayout(effSeed),
+    MONO_LOOP_HALF_TIME + (maxStationIdx + 2) * MONO_RUN_DUR
+  );
+  const tDepartLast = layout.stationTimes[maxStationIdx] + MONO_DWELL_HALF;
+  const qLast = getMonoStationQ(maxStationIdx, effSeed);
+  const qNorthJoin = getMonoNorthLoopStartQ(effSeed);
+  const halfDist = qNorthJoin + MONO_NORTH_LOOP_LEN * 0.5 - qLast;
+  const halfDur = Math.max(8.0, halfDist / 10.5);
+  return tDepartLast + halfDur;
+}
+
 export function evalMonoTrainById(
   _track: 0 | 1,
   trainId: number,
@@ -1682,6 +1705,8 @@ export function evalMonoTrainById(
   out: RideableTrainState = createEmptyTrainState(),
   seed?: number
 ): RideableTrainState {
+  const effSeed = seed ?? getActiveMonoTrackSeed();
+  const maxStationIdx = MONO_NORTH_MAX_STATION_BX / 4; // 7 at (28, -28)
   const t = elapsed + MONO_PHASE_OFFSET - trainId * MONO_HEADWAY;
   const phaseSeed = getTrainRockPhaseSeed('mono', 0, 0, trainId);
 
@@ -1694,14 +1719,32 @@ export function evalMonoTrainById(
   if (Math.abs(t) >= MONO_LOOP_HALF_TIME) {
     const isOutbound = t >= 0;
     const absT = Math.abs(t);
-    const effSeed = seed ?? getActiveMonoTrackSeed();
     const layout = ensureMonoScheduleToTime(
       getMonoScheduleLayout(effSeed),
-      absT + MONO_DWELL_HALF
+      Math.max(absT + MONO_DWELL_HALF, MONO_LOOP_HALF_TIME + (maxStationIdx + 2) * MONO_RUN_DUR)
     );
     const stTimes = layout.stationTimes;
+    const tDepartLast = stTimes[maxStationIdx] + MONO_DWELL_HALF;
+    if (absT > tDepartLast) {
+      // Traversing the elevated NE country-boundary turnaround loop on block (29, -29)
+      const qLast = getMonoStationQ(maxStationIdx, effSeed);
+      const qNorthJoin = getMonoNorthLoopStartQ(effSeed);
+      const halfDist = qNorthJoin + MONO_NORTH_LOOP_LEN * 0.5 - qLast;
+      const halfDur = Math.max(8.0, halfDist / 10.5);
+      const uRaw = THREE.MathUtils.clamp((absT - tDepartLast) / halfDur, 0, 1);
+      // Smooth acceleration leaving station 7 into steady curve cruise across the north apex
+      const sNorm = uRaw < 0.35 ? (uRaw * uRaw) / (2 * 0.35 * (1 - 0.175)) : (uRaw - 0.175) / (1 - 0.175);
+      const qApex = qNorthJoin + MONO_NORTH_LOOP_LEN * 0.5;
+      q = isOutbound
+        ? THREE.MathUtils.lerp(qLast, qApex, sNorm)
+        : qApex + THREE.MathUtils.lerp(halfDist, 0, sNorm);
+      const vMps = uRaw < 0.35 ? (halfDist / (halfDur * (1 - 0.175))) * (uRaw / 0.35) : halfDist / (halfDur * (1 - 0.175));
+      speedNorm = THREE.MathUtils.clamp(vMps / MONO_MAX_SPEED, 0, 1);
+      doorOpen = 0;
+      accelNorm = 0;
+    } else {
     let lo = 0;
-    let hi = stTimes.length - 2;
+    let hi = Math.min(stTimes.length - 2, maxStationIdx);
     let g = 0;
     while (lo <= hi) {
       const mid = (lo + hi) >>> 1;
@@ -1782,6 +1825,7 @@ export function evalMonoTrainById(
           );
         }
       }
+    }
     }
   } else {
     const loopRes = evalLoopMotion(MONO_LOOP_PROFILE, t, MONO_MAX_SPEED);
@@ -3900,6 +3944,12 @@ export function createSubwayTrainSystem(
           const trainX = (g * STATION_SPACING + evalRes.s + shudder.along) * dirSign;
           const trainY = -7.02 + shudder.y;
 
+          const lineBz = Math.round(lineZ / GRID_STEP);
+          const maxAbsBx = getGreenLineMaxAbsBx(lineBz);
+          if (maxAbsBx < 0 || Math.abs(trainX) > (maxAbsBx + 0.9) * GRID_STEP) {
+            continue;
+          }
+
           if (
             lineZ === 0 &&
             ((trainX > 490.0 && trainX < 910.0) ||
@@ -4039,7 +4089,10 @@ export function createSubwayTrainSystem(
     }
     if (
       !redCanRender &&
-      Math.hypot(playerPos.x - RED_LOOP_CENTER_X, playerPos.z - RED_LOOP_CENTER_Z) < 95
+      (Math.hypot(playerPos.x - RED_LOOP_CENTER_X, playerPos.z - RED_LOOP_CENTER_Z) < 95 ||
+        (playerDiagU < (RED_YARD_RAMP_B + 2.0) * 2 * DIAG_HALF_SPAN_U &&
+          playerDiagU > (RED_YARD_MIN_B - 1.5) * 2 * DIAG_HALF_SPAN_U &&
+          Math.abs(playerDiagV) < 140))
     ) {
       redCanRender = true;
     }
@@ -4062,19 +4115,31 @@ export function createSubwayTrainSystem(
         (elapsed + RED_PHASE_OFFSET - (tInCenter - winHalfT)) / DIAG_HEADWAY
       );
 
+      const uRampStart = (RED_YARD_RAMP_B + 0.5) * 2 * DIAG_HALF_SPAN_U;
+      const uRampEnd = (RED_YARD_RAMP_B - 0.5) * 2 * DIAG_HALF_SPAN_U;
+      const uYardMin = (RED_YARD_RAMP_B - 1.45) * 2 * DIAG_HALF_SPAN_U;
+      const evalRedSurfaceFloorY = (uPos: number): number => {
+        if (uPos >= uRampStart) return SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y;
+        if (uPos <= uRampEnd) return 1.02;
+        const rt = (uRampStart - uPos) / (uRampStart - uRampEnd);
+        return THREE.MathUtils.lerp(SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y, 1.02, rt);
+      };
+
       const processRedTrain = (trainId: number) => {
         const rState = evalDiagTrainById(0, trainId, elapsed, _redStateScratch);
+        const uWorld = (rState.worldX + rState.worldZ) * Math.SQRT1_2;
+        if (uWorld < uYardMin) return;
+        const effCenterFloorY = evalRedSurfaceFloorY(uWorld);
         const dxR = rState.worldX - playerPos.x;
         const dzR = rState.worldZ - playerPos.z;
-        const floorBaseY =
-          SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y + rState.pivotYOffset + rState.shudderY;
+        const floorBaseY = effCenterFloorY + rState.pivotYOffset + rState.shudderY;
         const qEff = rState.q ?? 0;
         if (dxR * dxR + dzR * dzR <= 220 * 220) {
           _trainPos.set(rState.worldX, floorBaseY, rState.worldZ);
           recordTrainAudioAndWind(
             rState.speedNorm,
             1,
-            -14.4,
+            effCenterFloorY + 1.6,
             rState.fwdX,
             rState.fwdZ,
             false
@@ -4093,7 +4158,7 @@ export function createSubwayTrainSystem(
         }
 
         if (!redCanRender || redSlotIdx >= DIAG_POOL_SIZE) return;
-        _trainSphere.center.set(rState.worldX, -15.4, rState.worldZ);
+        _trainSphere.center.set(rState.worldX, effCenterFloorY + 0.6, rState.worldZ);
         _trainSphere.radius = 30;
         if (dxR * dxR + dzR * dzR > 85 * 85 && !frustum.intersectsSphere(_trainSphere)) return;
 
@@ -4114,12 +4179,19 @@ export function createSubwayTrainSystem(
           );
           const localRoll = carRock.rollRad;
           const localLat = carRock.lateralOffset;
+          const uRear = (pose.rearBogieX + pose.rearBogieZ) * Math.SQRT1_2;
+          const uFront = (pose.frontBogieX + pose.frontBogieZ) * Math.SQRT1_2;
+          const rearBaseY = evalRedSurfaceFloorY(uRear) + rState.pivotYOffset + rState.shudderY;
+          const frontBaseY = evalRedSurfaceFloorY(uFront) + rState.pivotYOffset + rState.shudderY;
+          const carBaseY = (rearBaseY + frontBaseY) * 0.5;
+          const carPitch = Math.atan2(frontBaseY - rearBaseY, 10.6);
+
           car.position.set(
             pose.carX + localLat * pose.rightX,
-            floorBaseY,
+            carBaseY,
             pose.carZ + localLat * pose.rightZ
           );
-          car.rotation.set(localRoll, pose.yaw, 0);
+          car.rotation.set(localRoll, pose.yaw, carPitch);
           // Pivot overhead strap hangers against car sway, loop centrifugal force, and longitudinal accel
           const redSpeedMps = rState.speedNorm * RED_MAX_SPEED;
           const redCentrifugalRotX = THREE.MathUtils.clamp(
@@ -4145,12 +4217,12 @@ export function createSubwayTrainSystem(
           );
 
           const rearBogie = slot.bogies[cIdx * 2];
-          rearBogie.position.set(pose.rearBogieX, floorBaseY, pose.rearBogieZ);
-          rearBogie.rotation.set(0, pose.rearBogieYaw, 0);
+          rearBogie.position.set(pose.rearBogieX, rearBaseY, pose.rearBogieZ);
+          rearBogie.rotation.set(0, pose.rearBogieYaw, carPitch);
 
           const frontBogie = slot.bogies[cIdx * 2 + 1];
-          frontBogie.position.set(pose.frontBogieX, floorBaseY, pose.frontBogieZ);
-          frontBogie.rotation.set(0, pose.frontBogieYaw, 0);
+          frontBogie.position.set(pose.frontBogieX, frontBaseY, pose.frontBogieZ);
+          frontBogie.rotation.set(0, pose.frontBogieYaw, carPitch);
 
           _redCarEndX[cIdx] = pose.carX;
           _redCarEndZ[cIdx] = pose.carZ;
@@ -4168,7 +4240,13 @@ export function createSubwayTrainSystem(
           const gdx = bx - ax;
           const gdz = bz - az;
           const gYaw = gdx * gdx + gdz * gdz > 1e-6 ? Math.atan2(-gdz, gdx) : _redCarYaw[gIdx];
-          gang.position.set(0.5 * (ax + bx), floorBaseY, 0.5 * (az + bz));
+          const gMidX = 0.5 * (ax + bx);
+          const gMidZ = 0.5 * (az + bz);
+          const gBaseY =
+            evalRedSurfaceFloorY((gMidX + gMidZ) * Math.SQRT1_2) +
+            rState.pivotYOffset +
+            rState.shudderY;
+          gang.position.set(gMidX, gBaseY, gMidZ);
           gang.rotation.set(0, gYaw, 0);
         }
 
@@ -4191,12 +4269,13 @@ export function createSubwayTrainSystem(
       }
     }
 
-    // 3. Elevated 45° Yellow Line Hanging Monorail Trains + Harbor Turnaround Loop (overhead rail = MONO_RAIL_Y = 15.65, floor = 11.60)
+    // 3. Elevated 45° Yellow Line Hanging Monorail Trains + Harbor & Country Turnaround Loops
     const playerU = playerPos.x * MONO_FWD_X + playerPos.z * MONO_FWD_Z;
     const playerV = playerPos.x * MONO_SIDE_X + playerPos.z * MONO_SIDE_Z;
     if (Math.abs(playerV) <= 280 && playerU >= -340) {
+      const tNorthApex = getMonoNorthApexTime();
       const uRef = Math.max(0, playerU);
-      const tOutCenter = getMonoTimeAtU(uRef);
+      const tOutCenter = Math.min(tNorthApex, getMonoTimeAtU(uRef));
       const tInCenter = -tOutCenter;
       const winHalfT = 95.0;
       const outMinId = Math.floor(
@@ -4213,6 +4292,8 @@ export function createSubwayTrainSystem(
       );
 
       const processMonoTrain = (trainId: number) => {
+        const tMono = elapsed + MONO_PHASE_OFFSET - trainId * MONO_HEADWAY;
+        if (Math.abs(tMono) > tNorthApex + 1.5) return;
         const mState = evalMonoTrainById(0, trainId, elapsed, _monoStateScratch);
         const dxM = mState.worldX - playerPos.x;
         const dzM = mState.worldZ - playerPos.z;

@@ -21,11 +21,14 @@ import {
   GRID_STEP,
   MONO_TUNNEL_MAX_Y,
   MONO_TUNNEL_MIN_Y,
+  WATERFRONT_BZ,
   WindowBatch,
   addWindowsGrid,
   appendBuildingExteriorDetails,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  buildInstancedMeshFromMatrices,
+  getCityZone,
   isDiagonalRedLineTerminusStub,
   isYellowMonorailBlock,
   localBoxToWorldAABB,
@@ -98,6 +101,17 @@ export interface WaterfrontGenerator {
   ) => CityBlockRecord;
 }
 
+export function getCountryBeachGroundHeightAt(x: number, z: number): number | null {
+  const bx = Math.round(x / GRID_STEP);
+  const bz = Math.round(z / GRID_STEP);
+  if (bz !== WATERFRONT_BZ) return null;
+  if (getCityZone(bx, bz) !== 'country') return null;
+  const lz = z - bz * GRID_STEP;
+  if (lz <= -12.0) return 0.0;
+  const t = THREE.MathUtils.clamp((lz + 12.0) / 47.0, 0, 1);
+  return THREE.MathUtils.lerp(0.0, -2.35, t);
+}
+
 export function createWaterfrontGenerator(
   ctx: CityBuilderContext,
   streetProps: StreetPropsGenerator,
@@ -107,6 +121,8 @@ export function createWaterfrontGenerator(
     seed,
     mats,
     isSoftwareGl,
+    regGeo,
+    regMat,
     streetPlaneGeo,
     sidewalkGeo,
     lampPoleOccluder,
@@ -131,6 +147,37 @@ export function createWaterfrontGenerator(
   const quayBollardOccluder = createClosedPrismOccluderTemplate(0.22, 0.26, 0.65, 8);
   const oilDrumOccluder = createClosedPrismOccluderTemplate(0.32, 0.32, 0.92, 8);
 
+  // Shared cached materials & geometries for Midtown coastal parkland/houses & Country rocky beach
+  const coastLawnMat = regMat(new THREE.MeshStandardMaterial({ color: 0x3e6b37, roughness: 0.94 }));
+  const coastBluffGrassMat = regMat(new THREE.MeshStandardMaterial({ color: 0x51733b, roughness: 0.95 }));
+  const coastDrySandMat = regMat(new THREE.MeshStandardMaterial({ color: 0xcab68b, roughness: 0.96 }));
+  const coastWetSandMat = regMat(new THREE.MeshStandardMaterial({ color: 0x8f7c59, roughness: 0.72 }));
+  const coastSurfFoamMat = regMat(new THREE.MeshStandardMaterial({ color: 0xdce4e6, roughness: 0.85 }));
+  const coastGraniteMat = regMat(new THREE.MeshStandardMaterial({ color: 0x626669, roughness: 0.93 }));
+  const coastSlateRockMat = regMat(new THREE.MeshStandardMaterial({ color: 0x4b4f54, roughness: 0.94 }));
+  const coastDriftwoodMat = regMat(new THREE.MeshStandardMaterial({ color: 0x8d8272, roughness: 0.95 }));
+  const coastDuneGrassMat = regMat(new THREE.MeshStandardMaterial({ color: 0x5c7542, roughness: 0.92 }));
+  const coastHouseSidings = [
+    regMat(new THREE.MeshStandardMaterial({ color: 0xe2dac8, roughness: 0.85 })),
+    regMat(new THREE.MeshStandardMaterial({ color: 0xc6d0d6, roughness: 0.85 })),
+    regMat(new THREE.MeshStandardMaterial({ color: 0xd7ccb0, roughness: 0.85 })),
+  ];
+  const coastRoofMat = regMat(new THREE.MeshStandardMaterial({ color: 0x3b444d, roughness: 0.86 }));
+  const coastWhiteTrimMat = regMat(new THREE.MeshStandardMaterial({ color: 0xf0ece0, roughness: 0.8 }));
+  const coastShutterMat = regMat(new THREE.MeshStandardMaterial({ color: 0x2a4a42, roughness: 0.8 }));
+  const coastBarkMat = regMat(new THREE.MeshStandardMaterial({ color: 0x573f2c, roughness: 0.94 }));
+  const coastLeafMat = regMat(new THREE.MeshStandardMaterial({ color: 0x2c6132, roughness: 0.88 }));
+  const coastLeafAltMat = regMat(new THREE.MeshStandardMaterial({ color: 0x43783b, roughness: 0.88 }));
+  const coastFlowerMat = regMat(new THREE.MeshStandardMaterial({ color: 0xc94a4f, roughness: 0.82 }));
+  const coastIronMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x282d32, roughness: 0.55, metalness: 0.62 })
+  );
+  const coastRockGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 0));
+  const coastPebbleGeo = regGeo(new THREE.DodecahedronGeometry(0.45, 0));
+  const coastTuftGeo = regGeo(new THREE.ConeGeometry(0.48, 0.88, 5));
+  const coastTrunkGeo = regGeo(new THREE.CylinderGeometry(0.24, 0.34, 1.0, 7));
+  const _coastDummy = new THREE.Object3D();
+
   function buildWaterfrontTerminalBlock(
     bx: number,
     bz: number,
@@ -151,6 +198,404 @@ export function createWaterfrontGenerator(
     const lightAnchors: LightAnchor[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
     const staticCasters: StaticShadowCaster[] = [];
+
+    const zone = getCityZone(bx, bz);
+    if (zone === 'midtown') {
+      // MIDTOWN SHORELINE: Green coastal parkland + detailed seaside houses + esplanade railing (NO warehouses, NO piers!)
+      if (hasSouthSubwayEntry) {
+        addGroundWithSubwayCutout(surfaceGroup, 7.6, 18.6, -24.6, -20.2);
+        pushSouthSubwaySurfaceCasters(staticCasters, cx, cz);
+      } else {
+        const street = new THREE.Mesh(streetPlaneGeo, mats.asphalt);
+        street.receiveShadow = true;
+        surfaceGroup.add(street);
+      }
+
+      const bakeGroup = new THREE.Group();
+      const tmpGeos: THREE.BufferGeometry[] = [];
+      const addBox = (
+        bw: number,
+        bh: number,
+        bd: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 16);
+        tmpGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(px, py, pz);
+        m.rotation.set(rx, ry, rz);
+        bakeGroup.add(m);
+      };
+
+      // North sidewalk bordering street (z in [-29, -24]) + sweeping coastal park lawn down to esplanade
+      if (!hasSouthSubwayEntry) {
+        addBox(BLOCK_SIZE, 0.14, 5.0, 0, 0.07, -26.5, mats.sidewalk);
+        addBox(GRID_STEP, 0.14, 52.0, 0, 0.07, 2.0, coastLawnMat);
+      } else {
+        addBox(30.0, 0.14, 52.0, -20.0, 0.07, 2.0, coastLawnMat);
+        addBox(40.0, 0.14, 42.0, 15.0, 0.07, 7.0, coastLawnMat);
+      }
+
+      // Continuous Oceanside Esplanade Promenade, Limestone Seawall & Wrought-Iron Coastal Railing
+      addBox(GRID_STEP, 0.16, 7.2, 0, 0.08, 31.4, mats.sidewalk);
+      addBox(GRID_STEP, 5.4, 1.35, 0, -2.55, 34.45, mats.limestone);
+      addBox(GRID_STEP, 0.24, 0.72, 0, 0.28, 34.6, mats.romanTravertine);
+      addBox(GRID_STEP, 0.09, 0.14, 0, 1.04, 34.6, coastIronMat);
+      addBox(GRID_STEP, 0.07, 0.1, 0, 0.56, 34.6, coastIronMat);
+      for (let px = -33.0; px <= 33.0; px += 3.0) {
+        addBox(0.11, 0.84, 0.11, px, 0.66, 34.6, coastIronMat);
+      }
+      // Stone shoreline piers every 17.5m along railing
+      for (const spx of [-33.5, -16.5, 0, 16.5, 33.5]) {
+        addBox(0.68, 1.25, 0.68, spx, 0.72, 34.6, mats.limestone);
+        addBox(0.8, 0.14, 0.8, spx, 1.38, 34.6, mats.romanTravertine);
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, 34.65, GRID_STEP * 0.5, 0.45, 1.4, 0.0));
+
+      // Park gravel winding walk & coastal viewing benches facing the sea
+      addBox(GRID_STEP, 0.05, 2.8, 0, 0.16, 17.5, mats.gravelBallast);
+      for (const bxp of [-20.0, -4.0, 12.0, 26.0]) {
+        addBox(2.0, 0.08, 0.52, bxp, 0.6, 29.2, mats.weatheredWood);
+        addBox(2.0, 0.42, 0.07, bxp, 0.9, 28.94, mats.weatheredWood, 0.18, 0, 0);
+        addBox(0.08, 0.48, 0.52, bxp - 0.84, 0.38, 29.2, coastIronMat);
+        addBox(0.08, 0.48, 0.52, bxp + 0.84, 0.38, 29.2, coastIronMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, bxp, 29.2, 1.0, 0.4, 1.1, 0.1));
+      }
+
+      // Detailed 1930s Coastal Clapboard Cottages facing the Ocean (z = -8.5)
+      for (let hi = 0; hi < 3; hi++) {
+        const lx = -19.5 + hi * 19.5;
+        if (hasSouthSubwayEntry && lx > 0) continue;
+        const siding = coastHouseSidings[(Math.abs(bx) + hi) % coastHouseSidings.length];
+        const hw = 10.2;
+        const hd = 8.2;
+        const hh = 5.2;
+        const hz = -9.5;
+
+        // Foundation + clapboard walls + corner trim + mid belt
+        addBox(hw + 0.24, 0.65, hd + 0.24, lx, 0.46, hz, mats.limestone);
+        addBox(hw, hh, hd, lx, 0.78 + hh * 0.5, hz, siding);
+        addBox(hw + 0.3, 0.14, hd + 0.3, lx, 0.78 + 2.65, hz, coastWhiteTrimMat);
+        addBox(hw + 0.52, 0.16, hd + 0.52, lx, 0.78 + hh + 0.05, hz, coastWhiteTrimMat);
+        // Pitched dual-slope coastal roof + brick chimney + front dormer
+        const roofBaseY = 0.78 + hh;
+        const rH = 2.6;
+        const slopeLen = Math.hypot(hw * 0.5 + 0.45, rH + 0.2);
+        const slopeAng = Math.atan2(rH + 0.2, hw * 0.5 + 0.45);
+        addBox(slopeLen, 0.18, hd + 0.7, lx - (hw * 0.25 + 0.14), roofBaseY + rH * 0.5 + 0.06, hz, coastRoofMat, 0, 0, slopeAng);
+        addBox(slopeLen, 0.18, hd + 0.7, lx + (hw * 0.25 + 0.14), roofBaseY + rH * 0.5 + 0.06, hz, coastRoofMat, 0, 0, -slopeAng);
+        addBox(0.9, 5.2, 0.9, lx + 3.2, roofBaseY + 1.0, hz - 1.2, mats.darkBrick);
+        addBox(1.8, 1.3, 1.8, lx, roofBaseY + 0.95, hz + 2.2, siding);
+        addBox(2.05, 0.14, 2.0, lx, roofBaseY + 1.65, hz + 2.2, coastRoofMat);
+        addBox(0.95, 0.78, 0.12, lx, roofBaseY + 0.95, hz + 3.12, mats.windowWarmLit);
+
+        // Ocean-facing covered front veranda (+Z side) with steps, columns & railings
+        addBox(hw - 0.8, 0.65, 2.4, lx, 0.46, hz + hd * 0.5 + 1.2, mats.weatheredWood);
+        addBox(hw - 0.3, 0.16, 2.8, lx, 3.62, hz + hd * 0.5 + 1.35, coastRoofMat, 0.16, 0, 0);
+        for (const pOff of [-4.2, -1.2, 1.2, 4.2]) {
+          addBox(0.16, 2.65, 0.16, lx + pOff, 2.1, hz + hd * 0.5 + 2.25, coastWhiteTrimMat);
+        }
+        addBox(2.8, 0.09, 0.12, lx - 2.7, 1.62, hz + hd * 0.5 + 2.25, coastWhiteTrimMat);
+        addBox(2.8, 0.09, 0.12, lx + 2.7, 1.62, hz + hd * 0.5 + 2.25, coastWhiteTrimMat);
+        // Front door & framed shuttered windows (lit/dark)
+        addBox(1.1, 2.1, 0.14, lx, 1.84, hz + hd * 0.5 + 0.04, mats.mahoganyWood);
+        for (const wxOff of [-3.2, 3.2]) {
+          for (const wy of [2.1, 4.75]) {
+            const lit = rng() > 0.38;
+            addBox(1.22, 1.42, 0.1, lx + wxOff, wy, hz + hd * 0.5 + 0.02, coastWhiteTrimMat);
+            addBox(0.98, 1.2, 0.13, lx + wxOff, wy, hz + hd * 0.5 + 0.04, lit ? mats.windowWarmLit : mats.windowDark);
+            addBox(0.36, 1.36, 0.08, lx + wxOff - 0.78, wy, hz + hd * 0.5 + 0.03, coastShutterMat);
+            addBox(0.36, 1.36, 0.08, lx + wxOff + 0.78, wy, hz + hd * 0.5 + 0.03, coastShutterMat);
+          }
+        }
+        // Garden walkway to coastal path & front flowerbeds
+        addBox(1.5, 0.06, 12.0, lx, 0.16, hz + hd * 0.5 + 8.4, mats.sidewalk);
+        addBox(2.4, 0.32, 0.65, lx - 3.2, 0.3, hz + hd * 0.5 + 2.9, coastFlowerMat);
+        addBox(2.4, 0.32, 0.65, lx + 3.2, 0.3, hz + hd * 0.5 + 2.9, coastFlowerMat);
+
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, lx, hz + 0.8, hw * 0.5 + 0.2, hd * 0.5 + 1.4, roofBaseY + rH, 0.1));
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 3.4, hz, hw, hh + 0.8, hd);
+        if (hi === 1) {
+          pushLightAnchor(lightAnchors, cx, cz, 0, lx, 3.2, hz + hd * 0.5 + 1.8, 0xffcc7e, 11, 20, 1.6, rng() * 6.28, false);
+        }
+      }
+
+      // Multi-canopy coastal park shade trees along the seaward lawn
+      const trunkMats: THREE.Matrix4[] = [];
+      const leafMatsA: THREE.Matrix4[] = [];
+      const leafMatsB: THREE.Matrix4[] = [];
+      for (const [tx, tz] of [
+        [-27.5, 10.5],
+        [-11.0, 11.5],
+        [8.5, 10.0],
+        [26.0, 11.0],
+        [-25.0, 23.0],
+        [2.0, 22.5],
+        [24.5, 23.0],
+      ] as const) {
+        const th = 2.8 + rng() * 0.8;
+        _coastDummy.position.set(tx, 0.14 + th * 0.5, tz);
+        _coastDummy.rotation.set(0, 0, 0);
+        _coastDummy.scale.set(1, th, 1);
+        _coastDummy.updateMatrix();
+        trunkMats.push(_coastDummy.matrix.clone());
+
+        const cr = 2.0 + rng() * 0.55;
+        _coastDummy.position.set(tx, 0.14 + th + cr * 0.55, tz);
+        _coastDummy.rotation.set(0, rng() * 3.1, 0);
+        _coastDummy.scale.set(cr * 1.1, cr * 0.8, cr);
+        _coastDummy.updateMatrix();
+        leafMatsA.push(_coastDummy.matrix.clone());
+
+        _coastDummy.position.set(tx + 0.7, 0.14 + th + cr * 0.4, tz + 0.5);
+        _coastDummy.rotation.set(0, rng() * 3.1, 0);
+        _coastDummy.scale.set(cr * 0.72, cr * 0.65, cr * 0.72);
+        _coastDummy.updateMatrix();
+        leafMatsB.push(_coastDummy.matrix.clone());
+      }
+
+      // Coastal promenade lamps (skip streetcar quay clearance)
+      for (const lx of [-18.0, 18.0]) {
+        const [wx, wz] = localToWorldXZ(lx, 31.8, cx, cz, 0);
+        if (isPointInStreetcarClearance(wx, wz, 0.75)) continue;
+        const lamp = buildStreetlamp(mats);
+        lamp.position.set(lx, 0.14, 31.8);
+        surfaceGroup.add(lamp);
+        pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, 31.8);
+        pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.64, 31.8, 0xffd796, 15, 26, 1.5, rng() * 6.28, false);
+      }
+
+      const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+      for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+      for (let i = 0; i < bakedParts.length; i++) {
+        const mesh = new THREE.Mesh(bakedParts[i].geo, bakedParts[i].mat);
+        mesh.castShadow = !isSoftwareGl;
+        mesh.receiveShadow = true;
+        surfaceGroup.add(mesh);
+      }
+      if (trunkMats.length > 0)
+        surfaceGroup.add(buildInstancedMeshFromMatrices(coastTrunkGeo, coastBarkMat, trunkMats));
+      if (leafMatsA.length > 0)
+        surfaceGroup.add(buildInstancedMeshFromMatrices(coastRockGeo, coastLeafMat, leafMatsA));
+      if (leafMatsB.length > 0)
+        surfaceGroup.add(buildInstancedMeshFromMatrices(coastRockGeo, coastLeafAltMat, leafMatsB));
+
+      const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
+        finalizeBlockShadowMesh(staticCasters);
+      const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
+      const boundingBox = new THREE.Box3(
+        new THREE.Vector3(cx - 38, -6, cz - 38),
+        new THREE.Vector3(cx + 38, 16, cz + 38)
+      );
+      return {
+        key,
+        bx,
+        bz,
+        kind: 'waterfront',
+        name: 'Midtown Coastal Park & Cottages',
+        group: blockGroup,
+        surfaceGroup,
+        boundingBox,
+        colliders,
+        skyObstacles,
+        artifacts,
+        lightAnchors,
+        shadowVolumeMesh,
+        shadowVolumeBounds,
+        surfaceOccluders,
+      };
+    }
+
+    if (zone === 'country') {
+      // COUNTRY SHORELINE: Detailed natural rock & sloping sandy beach ONLY (zero houses, zero piers, zero seawalls)
+      const bakeGroup = new THREE.Group();
+      const tmpGeos: THREE.BufferGeometry[] = [];
+      const addPart = (
+        geo: THREE.BufferGeometry,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        tmpGeos.push(geo);
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(px, py, pz);
+        m.rotation.set(rx, ry, rz);
+        bakeGroup.add(m);
+      };
+
+      // North grassy coastal bluff shelf (z in [-35, -12], flat at y = 0 to stitch seamlessly with bz = 0 country blocks)
+      addPart(new THREE.BoxGeometry(GRID_STEP, 0.3, 23.4), 0, -0.15, -23.3, coastBluffGrassMat);
+
+      // Sloping beach terrain: dry golden upper sand (z in [-12, +14]) + wet dark tidal sand (z in [+14, +35])
+      const drySpan = 26.2;
+      const dryDrop = (26.0 / 47.0) * 2.35;
+      const beachSlopeAng = Math.atan2(2.35, 47.0);
+      addPart(
+        new THREE.BoxGeometry(GRID_STEP, 0.42, Math.hypot(drySpan, dryDrop) + 0.2),
+        0,
+        -dryDrop * 0.5 - 0.2,
+        1.0,
+        coastDrySandMat,
+        beachSlopeAng
+      );
+      const wetSpan = 21.4;
+      const wetDrop = 2.35 - dryDrop;
+      addPart(
+        new THREE.BoxGeometry(GRID_STEP, 0.42, Math.hypot(wetSpan, wetDrop) + 0.4),
+        0,
+        -(dryDrop + wetDrop * 0.5) - 0.2,
+        24.6,
+        coastWetSandMat,
+        beachSlopeAng
+      );
+      // Submerged sandy seabed extending slightly past z = +35 under ocean surface
+      addPart(new THREE.BoxGeometry(GRID_STEP, 0.35, 6.0), 0, -2.55, 36.0, coastWetSandMat);
+
+      // Frothy undulating white sea-foam surf ribbons near water edge (y = -2.14, z ≈ 31.5)
+      for (let s = 0; s < 5; s++) {
+        const sx = -28.0 + s * 14.0 + (rng() - 0.5) * 2.5;
+        const sz = 31.0 + (rng() - 0.5) * 1.4;
+        addPart(new THREE.BoxGeometry(11.5 + rng() * 3.5, 0.05, 1.3 + rng() * 0.7), sx, -2.14, sz, coastSurfFoamMat, 0, (rng() - 0.5) * 0.14, 0);
+      }
+
+      // Natural stratified granite rock outcrops, boulder clusters, tide-pool cobbles, driftwood & dune grass
+      const graniteMats: THREE.Matrix4[] = [];
+      const slateMats: THREE.Matrix4[] = [];
+      const pebbleMats: THREE.Matrix4[] = [];
+      const tuftMats: THREE.Matrix4[] = [];
+
+      const beachYAt = (lz: number): number => {
+        if (lz <= -12.0) return 0.0;
+        return THREE.MathUtils.lerp(0.0, -2.35, THREE.MathUtils.clamp((lz + 12.0) / 47.0, 0, 1));
+      };
+
+      // 3-4 rugged coastal rock headland clusters with layered granite/slate shelves
+      const clusterCount = 3 + (hashCoords(seed, bx, bz, 521) % 2);
+      for (let ci = 0; ci < clusterCount; ci++) {
+        const clX = -26.0 + ((ci + 0.5) / clusterCount) * 52.0 + (rng() - 0.5) * 6.0;
+        const clZ = -4.0 + rng() * 28.0;
+        const clY = beachYAt(clZ);
+        const mainR = 1.8 + rng() * 1.8;
+
+        _coastDummy.position.set(clX, clY + mainR * 0.35, clZ);
+        _coastDummy.rotation.set((rng() - 0.5) * 0.3, rng() * Math.PI * 2, (rng() - 0.5) * 0.25);
+        _coastDummy.scale.set(mainR * 1.35, mainR * 0.72, mainR * 1.05);
+        _coastDummy.updateMatrix();
+        (ci % 2 === 0 ? graniteMats : slateMats).push(_coastDummy.matrix.clone());
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, clX, clZ, mainR * 1.05, mainR * 0.9, clY + mainR * 0.9, clY - 0.5)
+        );
+
+        // Satellite stacked boulders & ledges around each headland rock
+        for (let sb = 0; sb < 4; sb++) {
+          const ang = (sb / 4) * Math.PI * 2 + rng() * 0.8;
+          const dist = mainR * (0.65 + rng() * 0.7);
+          const rx = THREE.MathUtils.clamp(clX + Math.cos(ang) * dist, -32, 32);
+          const rz = THREE.MathUtils.clamp(clZ + Math.sin(ang) * dist, -10, 32);
+          const ry = beachYAt(rz);
+          const rr = 0.75 + rng() * 1.05;
+          _coastDummy.position.set(rx, ry + rr * 0.28, rz);
+          _coastDummy.rotation.set(rng() * 0.5, rng() * 6.28, rng() * 0.4);
+          _coastDummy.scale.set(rr * 1.25, rr * 0.62, rr * 0.95);
+          _coastDummy.updateMatrix();
+          (sb % 2 === 0 ? slateMats : graniteMats).push(_coastDummy.matrix.clone());
+        }
+      }
+
+      // Scattered smooth tide-pool cobbles & pebbles along the waterline
+      for (let pi = 0; pi < 28; pi++) {
+        const px = -32.0 + rng() * 64.0;
+        const pz = 6.0 + rng() * 26.0;
+        const py = beachYAt(pz);
+        const s = 0.45 + rng() * 0.85;
+        _coastDummy.position.set(px, py + 0.08 * s, pz);
+        _coastDummy.rotation.set(rng(), rng() * 6.28, rng());
+        _coastDummy.scale.set(s * 1.2, s * 0.52, s);
+        _coastDummy.updateMatrix();
+        pebbleMats.push(_coastDummy.matrix.clone());
+      }
+
+      // 2-3 sun-bleached driftwood logs resting along high-tide wrack line
+      for (let di = 0; di < 3; di++) {
+        const dx = -24.0 + di * 22.0 + (rng() - 0.5) * 6.0;
+        const dz = 10.0 + (rng() - 0.5) * 5.0;
+        const dy = beachYAt(dz) + 0.16;
+        const dLen = 2.8 + rng() * 2.4;
+        addPart(
+          new THREE.CylinderGeometry(0.14, 0.2, dLen, 7),
+          dx,
+          dy,
+          dz,
+          coastDriftwoodMat,
+          Math.PI / 2,
+          (rng() - 0.5) * 0.7,
+          Math.PI / 2
+        );
+      }
+
+      // Clumps of marram dune grass & wild coastal scrub crowning the north bluff & upper dunes
+      for (let gi = 0; gi < 34; gi++) {
+        const gx = -32.0 + rng() * 64.0;
+        const gz = -31.0 + rng() * 26.0;
+        const gy = beachYAt(gz);
+        const gs = 0.75 + rng() * 0.9;
+        _coastDummy.position.set(gx, gy + 0.35 * gs, gz);
+        _coastDummy.rotation.set((rng() - 0.5) * 0.18, rng() * 6.28, (rng() - 0.5) * 0.18);
+        _coastDummy.scale.set(gs * 1.15, gs, gs * 1.15);
+        _coastDummy.updateMatrix();
+        tuftMats.push(_coastDummy.matrix.clone());
+      }
+
+      const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+      for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+      for (let i = 0; i < bakedParts.length; i++) {
+        const mesh = new THREE.Mesh(bakedParts[i].geo, bakedParts[i].mat);
+        mesh.castShadow = !isSoftwareGl;
+        mesh.receiveShadow = true;
+        surfaceGroup.add(mesh);
+      }
+      if (graniteMats.length > 0)
+        surfaceGroup.add(buildInstancedMeshFromMatrices(coastRockGeo, coastGraniteMat, graniteMats));
+      if (slateMats.length > 0)
+        surfaceGroup.add(buildInstancedMeshFromMatrices(coastRockGeo, coastSlateRockMat, slateMats));
+      if (pebbleMats.length > 0)
+        surfaceGroup.add(buildInstancedMeshFromMatrices(coastPebbleGeo, coastGraniteMat, pebbleMats));
+      if (tuftMats.length > 0)
+        surfaceGroup.add(buildInstancedMeshFromMatrices(coastTuftGeo, coastDuneGrassMat, tuftMats));
+
+      const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
+        finalizeBlockShadowMesh(staticCasters);
+      const boundingBox = new THREE.Box3(
+        new THREE.Vector3(cx - 38, -5, cz - 38),
+        new THREE.Vector3(cx + 38, 10, cz + 38)
+      );
+      return {
+        key,
+        bx,
+        bz,
+        kind: 'waterfront',
+        name: 'Natural Rocky Coastline & Beach',
+        group: blockGroup,
+        surfaceGroup,
+        boundingBox,
+        colliders,
+        skyObstacles,
+        artifacts,
+        lightAnchors,
+        shadowVolumeMesh,
+        shadowVolumeBounds,
+      };
+    }
 
     if (hasSouthSubwayEntry) {
       addGroundWithSubwayCutout(surfaceGroup, 7.6, 18.6, -24.6, -20.2);

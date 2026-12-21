@@ -47,6 +47,8 @@ import {
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
   isGardenBlock as isGardenBlockShared,
+  isGreenLineSubwayBlock,
+  isGreenLineTerminusLoop,
   isPlazaBlock as isPlazaBlockShared,
   isYellowMonorailBlock,
   localToWorldXZ,
@@ -62,7 +64,10 @@ import {
 } from './generators/titanic';
 import { createUnionStationGenerator } from './generators/unionStation';
 import { getUnionVaultGroundHeightAt } from './generators/unionSubwayVault';
-import { createWaterfrontGenerator } from './generators/waterfront';
+import {
+  createWaterfrontGenerator,
+  getCountryBeachGroundHeightAt,
+} from './generators/waterfront';
 import { createYellowMonorailGenerator, localXZToMonoUV } from './generators/yellowMonorail';
 import { setActiveMonoTrackSeed } from './generators/monorailPath';
 import { FountainParticlePreset } from './generators/fountainParticles';
@@ -92,6 +97,12 @@ import {
   isWestRailSidingBz,
   isWestRailViaductAtBz,
 } from './generators/westRailNetwork';
+import { createZoneBlocksGenerator } from './generators/zoneBlocks';
+import {
+  createRedLineYardGenerator,
+  getRedYardGroundHeightAt,
+  isRedYardRampOpenAirAt,
+} from './generators/redLineYard';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -202,6 +213,8 @@ export function createCityGenerator(
   );
   const redLineLoop = createRedLineLoopGenerator(builderCtx);
   const greenYard = createGreenYardGenerator(builderCtx, streetProps);
+  const zoneBlocks = createZoneBlocksGenerator(builderCtx, streetProps, subway);
+  const redLineYard = createRedLineYardGenerator(builderCtx, streetProps);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildHotelBlock } = hotel;
@@ -210,10 +223,13 @@ export function createCityGenerator(
   const { buildDistrictBlock } = district;
   const { buildStorefrontBlock } = storefront;
   const { buildBrownstoneBlock } = brownstone;
+  const { buildSmallHouseBlock, buildParkBlock, buildVillageBlock, buildFarmBlock } = zoneBlocks;
+  const { buildRedLineYardBlock } = redLineYard;
   const { buildWaterfrontTerminalBlock, buildOceanBlock } = waterfront;
   const {
     attachNorthSouthTransferCorridor,
     attachEastWestSubwayTunnel,
+    attachEastWestTerminusLoop,
     attachSouthSubwayEntrance,
     attachDiagonalRedLineTunnel,
   } = subway;
@@ -392,7 +408,8 @@ export function createCityGenerator(
     }
 
     if (kind === 'waterfront') {
-      const hasSouthSubwayEntry = bx % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
+      const hasSouthSubwayEntry =
+        bx % 2 === 0 && !isGreenYardBlock(bx, bz - 1) && isGreenLineSubwayBlock(bx, bz - 1);
       const rec = buildWaterfrontTerminalBlock(
         bx,
         bz,
@@ -435,6 +452,12 @@ export function createCityGenerator(
       return rec;
     }
 
+    if (kind === 'red_yard') {
+      const rec = buildRedLineYardBlock(bx, bz, cx, cz, rng, key);
+      streetcarTrack.attachStreetcarInfrastructure(rec);
+      return rec;
+    }
+
     // Consume first roll on random blocks to keep downstream building RNG sequences consistent
     const isFixedBlock =
       (bx === 0 && bz === -1) ||
@@ -448,11 +471,18 @@ export function createCityGenerator(
       rng();
     }
 
-    const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
-    const isEWTrackBlock = bx % 2 !== 0 && bz % 2 === 0;
-    const isNSConnector = bx % 2 === 0 && bz % 2 !== 0;
+    const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
+    const isEWTrackBlock = bx % 2 !== 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
+    const isNSConnector =
+      bx % 2 === 0 &&
+      bz % 2 !== 0 &&
+      isGreenLineSubwayBlock(bx, bz - 1) &&
+      isGreenLineSubwayBlock(bx, bz + 1);
     const hasSouthSubwayEntry =
-      bx % 2 === 0 && (bz - 1) % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
+      bx % 2 === 0 &&
+      (bz - 1) % 2 === 0 &&
+      !isGreenYardBlock(bx, bz - 1) &&
+      isGreenLineSubwayBlock(bx, bz - 1);
 
     if (kind === 'garden') {
       const north = isGardenBlock(bx, bz - 1);
@@ -532,10 +562,21 @@ export function createCityGenerator(
         ? buildStorefrontBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
         : kind === 'brownstone'
         ? buildBrownstoneBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        : kind === 'small_house'
+        ? buildSmallHouseBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        : kind === 'park'
+        ? buildParkBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        : kind === 'village'
+        ? buildVillageBlock(bx, bz, cx, cz, rng, key)
+        : kind === 'farm'
+        ? buildFarmBlock(bx, bz, cx, cz, rng, key)
         : buildDistrictBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry);
 
     if (isEWTrackBlock) {
       attachEastWestSubwayTunnel(rec, rng);
+    }
+    if (isGreenLineTerminusLoop(bx, bz)) {
+      attachEastWestTerminusLoop(rec, rng);
     }
     if (isNSConnector) {
       attachNorthSouthTransferCorridor(rec, rng);
@@ -695,6 +736,7 @@ export function createCityGenerator(
       return false;
     }
     if (y >= -0.6) return true;
+    if (isRedYardRampOpenAirAt(x, y, z)) return true;
     if (x >= GREEN_YARD_MIN_X && x <= GREEN_YARD_MAX_X && Math.abs(z) <= 35.0) {
       if (
         y >= -7.5 &&
@@ -739,6 +781,7 @@ export function createCityGenerator(
       return 0.25;
     }
     if (y >= -0.6) return 1.0;
+    if (isRedYardRampOpenAirAt(x, y, z)) return 1.0;
     if (
       x >= GREEN_YARD_MIN_X &&
       x <= GREEN_YARD_MAX_X &&
@@ -1151,6 +1194,14 @@ export function createCityGenerator(
     const yardY = getGreenYardGroundHeightAt(x, z, currentFootY);
     if (yardY !== null) {
       return yardY;
+    }
+    const redYardY = getRedYardGroundHeightAt(x, z);
+    if (redYardY !== null) {
+      return redYardY;
+    }
+    const beachY = getCountryBeachGroundHeightAt(x, z);
+    if (beachY !== null) {
+      return beachY;
     }
 
     // West Rail E-W road bridges & underpasses (strict ±6.0m road width so sidewalks never snap!)

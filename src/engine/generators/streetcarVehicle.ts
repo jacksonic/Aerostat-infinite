@@ -15,7 +15,7 @@ import {
   extrudeTemplateIntoBuffer,
   sphereIntersectsCone,
 } from '../shadowVolumes';
-import { GRID_STEP } from './shared';
+import { GRID_STEP, isStreetcarRouteActive } from './shared';
 import {
   STREETCAR_CAR_HALF_LEN,
   STREETCAR_CAR_HALF_WIDTH,
@@ -1790,11 +1790,13 @@ export function createStreetcarSystem(
     let candIdx = 0;
 
     for (let rk = centerRouteIdx - 2; rk <= centerRouteIdx + 2; rk++) {
+      if (!isStreetcarRouteActive(rk)) continue;
       const route = network.getRoute(rk, Math.min(-48, playerBz - 8));
       if (
         playerPos.x < route.minWorldX - 240 ||
         playerPos.x > route.maxWorldX + 240 ||
-        playerPos.z > route.maxWorldZ + 220
+        playerPos.z > route.maxWorldZ + 220 ||
+        playerPos.z < route.minWorldZ - 220
       ) {
         continue;
       }
@@ -2159,6 +2161,7 @@ export function createStreetcarSystem(
 
     const requiredMinSz = Math.min(-16, Math.round(pz / GRID_STEP) - 10);
     for (let rk = centerRouteIdx - 1; rk <= centerRouteIdx + 1; rk++) {
+      if (!isStreetcarRouteActive(rk)) continue;
       const route = network.getRoute(rk, requiredMinSz);
       for (const trackDir of [0, 1] as const) {
         const track = route.tracks[trackDir];

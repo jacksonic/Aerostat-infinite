@@ -23,6 +23,22 @@ export const BLOCK_SIZE = 58;
 export const STREET_WIDTH = 12;
 export const GRID_STEP = BLOCK_SIZE + STREET_WIDTH; // 70m center-to-center
 
+// Three concentric city zones measured in block distance from Union Station (0, 0), 20-block radius per zone
+export type CityZone = 'downtown' | 'midtown' | 'country';
+export const DOWNTOWN_RADIUS_BLOCKS = 20;
+export const MIDTOWN_RADIUS_BLOCKS = 40;
+
+export function getBlockDistanceFromUnion(bx: number, bz: number): number {
+  return Math.hypot(bx, bz);
+}
+
+export function getCityZone(bx: number, bz: number): CityZone {
+  const dist = Math.hypot(bx, bz);
+  if (dist <= DOWNTOWN_RADIUS_BLOCKS) return 'downtown';
+  if (dist <= MIDTOWN_RADIUS_BLOCKS) return 'midtown';
+  return 'country';
+}
+
 // 45° NW–SE Diagonal Red Line Subway constants (along x = z, bx === bz)
 export const DIAG_ROT_Y = -Math.PI / 4; // +u = (+SQRT1_2, 0, +SQRT1_2), +v = (-SQRT1_2, 0, +SQRT1_2)
 export const DIAG_FLOOR_Y = -16.0;
@@ -33,16 +49,66 @@ export const DIAG_PLAT_HALF_V = 4.25;
 export const DIAG_HALF_SPAN_U = (GRID_STEP / 2) * Math.SQRT2; // 49.497474683m per diagonal block
 export const DIAG_STATION_SPACING = GRID_STEP * 2 * Math.SQRT2; // 197.989898732m station-to-station
 
+// Red Line NW country-zone transition: last underground station at (-28,-28) (dist 39.6 <= 40),
+// open-cut surface ramp at (-29,-29), 3-block surface switching yard at (-30..-32, -30..-32)
+export const RED_LINE_MAX_STATION_B = -28;
+export const RED_YARD_RAMP_B = -29;
+export const RED_YARD_MIN_B = -32;
+
+export function isRedLineSurfaceRampBlock(bx: number, bz: number): boolean {
+  return bx === bz && bx === RED_YARD_RAMP_B;
+}
+
+export function isRedLineSwitchingYardBlock(bx: number, bz: number): boolean {
+  return bx === bz && bx <= RED_YARD_RAMP_B - 1 && bx >= RED_YARD_MIN_B;
+}
+
 export function isDiagonalRedLineStation(bx: number, bz: number): boolean {
-  return bx === bz && bx % 2 === 0 && bz <= 0;
+  return bx === bz && bx % 2 === 0 && bz <= 0 && bx >= RED_LINE_MAX_STATION_B;
 }
 
 export function isDiagonalRedLineTunnel(bx: number, bz: number): boolean {
-  return bx === bz && bx % 2 !== 0 && bz < 0;
+  return bx === bz && bx % 2 !== 0 && bz < 0 && bx > RED_YARD_RAMP_B;
 }
 
 export function isDiagonalRedLineTerminusStub(bx: number, bz: number): boolean {
   return bx === 1 && bz === 1;
+}
+
+// Green Line E-W Subway country-zone termination (terminates in underground balloon loop at country border)
+export function getGreenLineMaxAbsBx(bz: number): number {
+  if (bz > 0 || bz % 2 !== 0) return -1;
+  const rSq = MIDTOWN_RADIUS_BLOCKS * MIDTOWN_RADIUS_BLOCKS - bz * bz;
+  if (rSq < 0) return -1;
+  return Math.floor(Math.sqrt(rSq) / 2) * 2;
+}
+
+export function isGreenLineSubwayBlock(bx: number, bz: number): boolean {
+  const maxAbs = getGreenLineMaxAbsBx(bz);
+  return maxAbs >= 0 && Math.abs(bx) <= maxAbs;
+}
+
+export function isGreenLineTerminusLoop(bx: number, bz: number): boolean {
+  const maxAbs = getGreenLineMaxAbsBx(bz);
+  return maxAbs >= 0 && Math.abs(bx) === maxAbs + 1;
+}
+
+// Streetcar route country-zone boundaries (active routes inside 40-block radius, north loop at country edge)
+export function isStreetcarRouteActive(routeIdx: number): boolean {
+  const southHomeSx = routeIdx * 3;
+  const northHomeSx = southHomeSx + 1;
+  return (
+    Math.abs(southHomeSx) <= MIDTOWN_RADIUS_BLOCKS - 1 &&
+    Math.abs(northHomeSx) <= MIDTOWN_RADIUS_BLOCKS
+  );
+}
+
+export function getStreetcarRouteNorthLimitSz(routeIdx: number): number {
+  const southHomeSx = routeIdx * 3;
+  const northHomeSx = southHomeSx + 1;
+  const worstSx = Math.max(Math.abs(southHomeSx), Math.abs(northHomeSx));
+  const maxN = Math.floor(Math.sqrt(Math.max(0, MIDTOWN_RADIUS_BLOCKS * MIDTOWN_RADIUS_BLOCKS - worstSx * worstSx)));
+  return -Math.max(4, Math.floor(maxN / 2) * 2);
 }
 
 // 45° NW–SE Diagonal Red Line Harbourfront Loop constants centered on block (1, 1)
@@ -95,6 +161,21 @@ export const MONO_LOOP_ARC1_LEN = MONO_LOOP_FILLET_R * MONO_LOOP_ALPHA;
 export const MONO_LOOP_ARC2_LEN = MONO_LOOP_RADIUS * (Math.PI + 2 * MONO_LOOP_ALPHA);
 export const MONO_LOOP_LEN = 2 * MONO_LOOP_ARC1_LEN + MONO_LOOP_ARC2_LEN;
 export const MONO_UNION_Q = Math.abs(MONO_LOOP_JOIN_U) + MONO_LOOP_LEN * 0.5;
+
+// Yellow Monorail NE country-zone turnaround loop on block (29, -29) (last station at (28, -28), dist 39.6 <= 40)
+export const MONO_NORTH_MAX_STATION_BX = 28;
+export const MONO_NORTH_LOOP_BX = 29;
+export const MONO_NORTH_LOOP_FILLET_R = 16.0;
+export const MONO_NORTH_LOOP_RADIUS = 22.0;
+export const MONO_NORTH_LOOP_ALPHA = Math.acos(
+  (MONO_TRACK_V + MONO_NORTH_LOOP_FILLET_R) / (MONO_NORTH_LOOP_RADIUS + MONO_NORTH_LOOP_FILLET_R)
+);
+export const MONO_NORTH_LOOP_JOIN_U = MONO_NORTH_LOOP_BX * 2 * MONO_HALF_SPAN_U - 32.0;
+export const MONO_NORTH_LOOP_CENTER_U =
+  MONO_NORTH_LOOP_JOIN_U + (MONO_NORTH_LOOP_RADIUS + MONO_NORTH_LOOP_FILLET_R) * Math.sin(MONO_NORTH_LOOP_ALPHA);
+export const MONO_NORTH_LOOP_ARC1_LEN = MONO_NORTH_LOOP_FILLET_R * MONO_NORTH_LOOP_ALPHA;
+export const MONO_NORTH_LOOP_ARC2_LEN = MONO_NORTH_LOOP_RADIUS * (Math.PI + 2 * MONO_NORTH_LOOP_ALPHA);
+export const MONO_NORTH_LOOP_LEN = 2 * MONO_NORTH_LOOP_ARC1_LEN + MONO_NORTH_LOOP_ARC2_LEN;
 
 export interface MonoTrackPoint {
   x: number;
@@ -190,12 +271,16 @@ export function evalRedTrackPoint(
   return out;
 }
 
+export function isYellowMonorailNorthLoop(bx: number, bz: number): boolean {
+  return bx === MONO_NORTH_LOOP_BX && bz === -MONO_NORTH_LOOP_BX;
+}
+
 export function isYellowMonorailBlock(bx: number, bz: number): boolean {
-  return bx === -bz && bx >= -2;
+  return bx === -bz && bx >= -2 && bx <= MONO_NORTH_LOOP_BX;
 }
 
 export function isYellowMonorailStation(bx: number, bz: number): boolean {
-  return bx === -bz && bx >= 0 && bx % 4 === 0;
+  return bx === -bz && bx >= 0 && bx <= MONO_NORTH_MAX_STATION_BX && bx % 4 === 0;
 }
 
 export function isYellowMonorailTerminusStub(bx: number, bz: number): boolean {
@@ -213,11 +298,20 @@ export type CityBlockKind =
   | 'storefront'
   | 'brownstone'
   | 'green_yard'
-  | 'west_terminal';
+  | 'west_terminal'
+  | 'small_house'
+  | 'park'
+  | 'village'
+  | 'farm'
+  | 'red_yard';
 
 export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
-  const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
-  const hasSouthSubwayEntry = bx % 2 === 0 && (bz - 1) % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
+  const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
+  const hasSouthSubwayEntry =
+    bx % 2 === 0 &&
+    (bz - 1) % 2 === 0 &&
+    !isGreenYardBlock(bx, bz - 1) &&
+    isGreenLineSubwayBlock(bx, bz - 1);
   if (isSubwayGrid || hasSouthSubwayEntry || isYellowMonorailBlock(bx, bz)) {
     return 0;
   }
@@ -241,11 +335,44 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
   if (isGreenYardBlock(bx, bz)) {
     return 'green_yard';
   }
+  if (isRedLineSurfaceRampBlock(bx, bz) || isRedLineSwitchingYardBlock(bx, bz)) {
+    return 'red_yard';
+  }
+
+  const zone = getCityZone(bx, bz);
+  const kindRng = mulberry32(hashCoords(seed, bx, bz));
+  const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
+
+  if (zone === 'country') {
+    if (isYellowMonorailNorthLoop(bx, bz)) {
+      return 'farm';
+    }
+    const roll = kindRng();
+    return roll < 0.24 ? 'village' : 'farm';
+  }
+
+  if (zone === 'midtown') {
+    if (isYellowMonorailStation(bx, bz) && bx > 0) {
+      return 'park';
+    }
+    if (isSubwayGrid) {
+      const r = kindRng();
+      if (r < 0.24) return 'park';
+      if (r < 0.52) return 'storefront';
+      if (r < 0.78) return 'brownstone';
+      return 'small_house';
+    }
+    const roll = kindRng();
+    if (roll < 0.16) return 'park';
+    if (roll < 0.46) return 'small_house';
+    if (roll < 0.74) return 'brownstone';
+    return 'storefront';
+  }
+
+  // Downtown zone (radius <= 20 blocks): existing city blocks
   if (isYellowMonorailStation(bx, bz) && bx > 0) {
     return 'plaza';
   }
-  const kindRng = mulberry32(hashCoords(seed, bx, bz));
-  const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
   if (isSubwayGrid) {
     const r = kindRng();
     if (!isDiagonalRedLineStation(bx, bz) && r < 0.30) {

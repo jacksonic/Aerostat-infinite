@@ -10,8 +10,10 @@ import {
   classifyBlockKind,
   getHotelRotSteps,
   getLowriseRotSteps,
+  getStreetcarRouteNorthLimitSz,
   isGardenBlock,
   isPlazaBlock,
+  isStreetcarRouteActive,
 } from './shared';
 
 export const STREETCAR_ROUTE_SPACING = 3; // Perpendicular N-S routes every 3 blocks (south home = 3k, north home = 3k + 1)
@@ -542,8 +544,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const southHomeSx = routeIdx * STREETCAR_ROUTE_SPACING;
     const northHomeSx = southHomeSx + 1;
 
-    // Pick northern anchor sz <= minSzTarget where BOTH home streets are open N-S so future chunks stitch smoothly
-    let anchorSz = Math.min(-36, Math.floor(minSzTarget / 2) * 2);
+    // Pick northern anchor sz <= minSzTarget where BOTH home streets are open N-S at the Midtown/Country boundary
+    let anchorSz = Math.min(-4, Math.floor(minSzTarget / 2) * 2);
     while (
       !(
         isNSStreetOpen(seed, southHomeSx, anchorSz) &&
@@ -627,12 +629,20 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       else northLegNorthward.push(...nChunk.slice(1));
     }
 
-    // Build canonical centerline vertices (exact streetX/streetZ grid + waterfront quay centerline, uniform corner radius)
+    // Build canonical centerline vertices (exact streetX/streetZ grid + waterfront quay + north country-boundary loop-around-the-block)
     const simpSouth = simplifyCollinearGrid(southLegNorthward);
     const simpNorth = simplifyCollinearGrid(northLegNorthward);
     const southOutbound = [...simpSouth].reverse();
 
     const rawCenterVertices: WorldVertex[] = [];
+    // Enter from the northern turnaround cross-street (northHomeSx -> southHomeSx along sz = anchorSz)
+    rawCenterVertices.push({
+      x: streetX(northHomeSx),
+      y: 0,
+      z: streetZ(anchorSz),
+      radius: STREETCAR_CORNER_RADIUS,
+      rampElev: 'none',
+    });
     for (let i = 0; i < southOutbound.length; i++) {
       const pt = southOutbound[i];
       rawCenterVertices.push({
@@ -667,6 +677,21 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         rampElev: 'none',
       });
     }
+    // Close northern loop-around-the-block at the Country Zone boundary: west along sz = anchorSz, then south onto southHomeSx
+    rawCenterVertices.push({
+      x: streetX(southHomeSx),
+      y: 0,
+      z: streetZ(anchorSz),
+      radius: STREETCAR_CORNER_RADIUS,
+      rampElev: 'none',
+    });
+    rawCenterVertices.push({
+      x: streetX(southHomeSx),
+      y: 0,
+      z: streetZ(anchorSz + 1),
+      radius: STREETCAR_CORNER_RADIUS,
+      rampElev: 'none',
+    });
 
     // Drop duplicate vertices or collinear triple points
     const centerVertices: WorldVertex[] = [rawCenterVertices[0]];
@@ -1188,13 +1213,12 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     };
   }
 
-  function getRoute(routeIdx: number, requiredMinSz = STREETCAR_INIT_NORTH_SZ): StreetcarRouteData {
+  function getRoute(routeIdx: number, _requiredMinSz = STREETCAR_INIT_NORTH_SZ): StreetcarRouteData {
     const existing = routes.get(routeIdx);
-    if (existing && existing.minSz <= requiredMinSz) {
+    if (existing) {
       return existing;
     }
-    const targetMinSz = existing ? Math.min(requiredMinSz - 24, existing.minSz - 48) : Math.min(STREETCAR_INIT_NORTH_SZ, requiredMinSz - 12);
-    const built = buildRoute(routeIdx, targetMinSz);
+    const built = buildRoute(routeIdx, getStreetcarRouteNorthLimitSz(routeIdx));
     routes.set(routeIdx, built);
     return built;
   }
@@ -1209,6 +1233,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const bMinX = bx * GRID_STEP - GRID_STEP * 0.5 - 24;
     const bMaxX = bx * GRID_STEP + GRID_STEP * 0.5 + 24;
     for (let k = minK; k <= maxK; k++) {
+      if (!isStreetcarRouteActive(k)) continue;
+      if (bz < getStreetcarRouteNorthLimitSz(k) - 2) continue;
       const r = getRoute(k, reqMinSz);
       if (r.maxWorldX >= bMinX && r.minWorldX <= bMaxX) {
         list.push(r);
@@ -1905,6 +1931,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     let newMaxDelay = 0;
 
     for (let rk = centerRouteIdx - TRAFFIC_ROUTE_REACH; rk <= centerRouteIdx + TRAFFIC_ROUTE_REACH; rk++) {
+      if (!isStreetcarRouteActive(rk)) continue;
       const route = getRoute(rk, reqMinSz);
       if (
         trafficFocusX < route.minWorldX - TRAFFIC_SIM_RADIUS ||

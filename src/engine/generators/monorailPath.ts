@@ -8,6 +8,15 @@ import {
   MONO_LOOP_JOIN_U,
   MONO_LOOP_LEN,
   MONO_LOOP_RADIUS,
+  MONO_NORTH_LOOP_ALPHA,
+  MONO_NORTH_LOOP_ARC1_LEN,
+  MONO_NORTH_LOOP_ARC2_LEN,
+  MONO_NORTH_LOOP_BX,
+  MONO_NORTH_LOOP_CENTER_U,
+  MONO_NORTH_LOOP_FILLET_R,
+  MONO_NORTH_LOOP_JOIN_U,
+  MONO_NORTH_LOOP_LEN,
+  MONO_NORTH_LOOP_RADIUS,
   MONO_TRACK_V,
   MONO_UNION_Q,
   MonoTrackPoint,
@@ -368,12 +377,98 @@ export function getMonoDetoursInLeg(
 const _detourScratch: DetourLocalPoint = { lx: 0, lz: 0, tx: 0, tz: 0, curvature: 0 };
 
 /**
+ * Evaluates exact C1-continuous world position, tangent, (u, v) track coordinates,
+ * and signed curvature along the NE country-boundary turnaround loop on block (29, -29).
+ * s = 0 enters from Track 0 (v = -MONO_TRACK_V, tu = +1) at u = MONO_NORTH_LOOP_JOIN_U;
+ * s = MONO_NORTH_LOOP_LEN exits onto Track 1 (v = +MONO_TRACK_V, tu = -1) at u = MONO_NORTH_LOOP_JOIN_U.
+ */
+export function evalMonoNorthLoopPoint(
+  s: number,
+  out: MonoTrackPoint = {
+    x: 0,
+    z: 0,
+    tx: 0,
+    tz: 0,
+    u: 0,
+    v: 0,
+    tu: 0,
+    tv: 0,
+    curvature: 0,
+  }
+): MonoTrackPoint {
+  const arc1 = MONO_NORTH_LOOP_ARC1_LEN;
+  const arc2 = MONO_NORTH_LOOP_ARC2_LEN;
+  const total = MONO_NORTH_LOOP_LEN;
+  const sClamped = Math.max(0, Math.min(total, s));
+
+  let u: number;
+  let v: number;
+  let tu: number;
+  let tv: number;
+  let curvature: number;
+
+  if (sClamped < arc1) {
+    const theta = sClamped / MONO_NORTH_LOOP_FILLET_R;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    u = MONO_NORTH_LOOP_JOIN_U + MONO_NORTH_LOOP_FILLET_R * sinT;
+    v = -(MONO_TRACK_V + MONO_NORTH_LOOP_FILLET_R) + MONO_NORTH_LOOP_FILLET_R * cosT;
+    tu = cosT;
+    tv = -sinT;
+    curvature = -1 / MONO_NORTH_LOOP_FILLET_R;
+  } else if (sClamped <= arc1 + arc2) {
+    const phi = -Math.PI * 0.5 - MONO_NORTH_LOOP_ALPHA + (sClamped - arc1) / MONO_NORTH_LOOP_RADIUS;
+    const cosP = Math.cos(phi);
+    const sinP = Math.sin(phi);
+    u = MONO_NORTH_LOOP_CENTER_U + MONO_NORTH_LOOP_RADIUS * cosP;
+    v = MONO_NORTH_LOOP_RADIUS * sinP;
+    tu = -sinP;
+    tv = cosP;
+    curvature = 1 / MONO_NORTH_LOOP_RADIUS;
+  } else {
+    const beta = (total - sClamped) / MONO_NORTH_LOOP_FILLET_R;
+    const cosB = Math.cos(beta);
+    const sinB = Math.sin(beta);
+    u = MONO_NORTH_LOOP_JOIN_U + MONO_NORTH_LOOP_FILLET_R * sinB;
+    v = MONO_TRACK_V + MONO_NORTH_LOOP_FILLET_R - MONO_NORTH_LOOP_FILLET_R * cosB;
+    tu = -cosB;
+    tv = -sinB;
+    curvature = -1 / MONO_NORTH_LOOP_FILLET_R;
+  }
+
+  out.u = u;
+  out.v = v;
+  out.tu = tu;
+  out.tv = tv;
+  out.curvature = curvature;
+  out.x = (u + v) * Math.SQRT1_2;
+  out.z = (-u + v) * Math.SQRT1_2;
+  out.tx = (tu + tv) * Math.SQRT1_2;
+  out.tz = (-tu + tv) * Math.SQRT1_2;
+  return out;
+}
+
+export function getMonoNorthLoopStartQ(seed: number = activeMonoTrackSeed): number {
+  const layout = getMonoLayout(seed);
+  ensureMonoLayoutToBlock(layout, MONO_NORTH_LOOP_BX);
+  return (
+    MONO_UNION_Q +
+    MONO_NORTH_LOOP_JOIN_U +
+    layout.cumHotels[MONO_NORTH_LOOP_BX] * MONO_DETOUR_EXTRA_LEN
+  );
+}
+
+export function getMonoFullCycleLen(seed: number = activeMonoTrackSeed): number {
+  return 2 * getMonoNorthLoopStartQ(seed) + MONO_NORTH_LOOP_LEN;
+}
+
+/**
  * Evaluates exact C1-continuous world position, tangent, (u,v) track coordinates,
- * and signed curvature along the continuous Yellow Line (Inbound SE -> Ocean Loop -> Outbound NE),
+ * and signed curvature along the continuous Yellow Line (Inbound SE -> Ocean Loop -> Outbound NE -> Country North Loop),
  * smoothly curving around hotel blocks overtop of the surrounding streets.
  */
 export function evalMonoTrackPoint(
-  q: number,
+  qRaw: number,
   out: MonoTrackPoint = {
     x: 0,
     z: 0,
@@ -387,6 +482,17 @@ export function evalMonoTrackPoint(
   },
   seed: number = activeMonoTrackSeed
 ): MonoTrackPoint {
+  const qNorthJoin = getMonoNorthLoopStartQ(seed);
+  const fullCycle = 2 * qNorthJoin + MONO_NORTH_LOOP_LEN;
+  // Wrap q periodically onto [-qNorthJoin, qNorthJoin + MONO_NORTH_LOOP_LEN)
+  let q = qRaw;
+  if (q >= qNorthJoin + MONO_NORTH_LOOP_LEN || q < -qNorthJoin) {
+    q = ((((q + qNorthJoin) % fullCycle) + fullCycle) % fullCycle) - qNorthJoin;
+  }
+  if (q >= qNorthJoin) {
+    return evalMonoNorthLoopPoint(q - qNorthJoin, out);
+  }
+
   const halfLoop = MONO_LOOP_LEN * 0.5;
   const halfArc2 = MONO_LOOP_ARC2_LEN * 0.5;
 
@@ -509,7 +615,7 @@ export function getStraightMonorailBentUs(
   if (kind === 'union' || kind === 'ocean' || kind === 'garden' || kind === 'hotel') {
     return [];
   }
-  if (kind === 'plaza') {
+  if (kind === 'plaza' || kind === 'park') {
     return isYellowMonorailStation(bx, bz)
       ? [-MONO_STRAIGHT_OUTER_BENT_U, MONO_STRAIGHT_OUTER_BENT_U]
       : [-MONO_STRAIGHT_OUTER_BENT_U, -16.5, 16.5, MONO_STRAIGHT_OUTER_BENT_U];

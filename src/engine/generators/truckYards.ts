@@ -2,6 +2,7 @@ import {
   GRID_STEP,
   WATERFRONT_BZ,
   classifyBlockKind,
+  getCityZone,
   getHotelRotSteps,
   getLowriseRotSteps,
   isInsideOppositeUnionPlatform,
@@ -193,6 +194,7 @@ export function getDockYardBay(
   bz: number
 ): TruckYardBay | null {
   if (bz !== WATERFRONT_BZ) return null;
+  if (getCityZone(bx, bz) !== 'downtown') return null;
 
   const cx = bx * GRID_STEP;
   const cz = bz * GRID_STEP;
