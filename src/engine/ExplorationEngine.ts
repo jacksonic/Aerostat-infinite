@@ -5557,8 +5557,8 @@ export class ExplorationEngine {
         const minIntensity =
           a.isUnderground && a.hasConeShadow
             ? Math.min(0.25, a.baseIntensity * 0.06)
-            : a.hotelKey === 'titanic_interior' && a.hasConeShadow
-              ? Math.min(0.4, a.baseIntensity * 0.45)
+            : a.hotelKey && a.hasConeShadow
+              ? Math.min(0.4, a.baseIntensity * 0.25)
               : Math.min(1.2, a.baseIntensity * 0.8);
         targetIntensity = Math.max(
           minIntensity,

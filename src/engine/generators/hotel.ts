@@ -1118,7 +1118,9 @@ export function createHotelGenerator(
     mainStem.position.set(0, ceilY - chandStemLen * 0.5, 3.4);
     localInteriorGroup.add(mainStem);
 
+    const chandYs: number[] = [];
     for (let cy = chandTopY; cy >= F0 + 7.2; cy -= chandSpacing) {
+      chandYs.push(cy);
       const tiers: Array<{ y: number; r: number; geo: THREE.TorusGeometry; bulbs: number }> = [
         { y: cy, r: 2.5, geo: hotelChandRingLargeGeo, bulbs: 12 },
         { y: cy - 1.9, r: 1.65, geo: hotelChandRingMidGeo, bulbs: 8 },
@@ -1232,24 +1234,24 @@ export function createHotelGenerator(
       pushStaticPrismCaster(interiorCasters, pedestalOccluder, cx, cz, rotSteps, 0, FTop + 0.43, 13.6);
     }
 
-    // Warm Atrium Light Anchors distributed up the entire height of the hotel!
-    const anchorStep = Math.max(1, Math.floor(numFloors / 4));
-    for (let k = 0; k < numFloors; k += anchorStep) {
+    // One dim warm light anchor per chandelier (33% of previous brightness)
+    for (let i = 0; i < chandYs.length; i++) {
       pushLightAnchor(
         lightAnchors,
         cx,
         cz,
         rotSteps,
         0,
-        floorYs[k] + 2.9,
-        2.6,
+        chandYs[i] - 1.75,
+        3.4,
         0xffc87a,
-        13,
-        32,
+        4.3,
+        28,
         1.4,
-        k * 0.7,
+        i * 0.7,
         false,
-        key
+        key,
+        true
       );
     }
 
@@ -1591,22 +1593,8 @@ export function createHotelGenerator(
       colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, colX, colZ, 0.48, 0.48, 5.2, 0.0));
     }
 
-    pushLightAnchor(
-      lightAnchors,
-      cx,
-      cz,
-      rotSteps,
-      0,
-      5.0,
-      12,
-      0xffb45c,
-      11,
-      24,
-      1.5,
-      rng() * Math.PI * 2,
-      false,
-      key
-    );
+    // Consume RNG draw previously used for foyer interior light phase to preserve deterministic placement
+    rng();
 
     // Concierge desk nestled cleanly inside the West Lobby Reception Parlor (x = -11.2, clear of corridor!)
     const deskBase = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.15, 6.6), mats.mahoganyWood);
@@ -1977,51 +1965,28 @@ export function createHotelGenerator(
       return cone;
     };
 
-    hotelInterior.interiorLights = [
+    const blockChandSpacing = 14.5;
+    const blockChandYs: number[] = [];
+    for (let cy = ceilY - 3.6; cy >= floorYs[0] + 7.2; cy -= blockChandSpacing) {
+      blockChandYs.push(cy);
+    }
+    hotelInterior.interiorLights = blockChandYs.map((cy, idx) =>
       bakeInteriorLight(
-        'int_atrium',
+        `int_chand_${idx}`,
         0,
-        ceilY - 0.5,
-        3.2,
+        cy - 1.6,
+        3.4,
         0,
         -0.996,
         -0.087,
-        0.52,
-        1.18,
-        Math.max(34, ceilY + 8),
-        0xffcf88,
-        1.05
-      ),
-      bakeInteriorLight(
-        'int_foyer',
-        0,
-        4.93,
-        8.2,
-        0,
-        -0.97,
-        0.24,
-        0.58,
-        1.24,
-        22,
-        0xffbe6b,
-        0.55,
-        true
-      ),
-      bakeInteriorLight(
-        'int_elev',
-        0,
-        Math.min(ceilY - 2.0, floorYs[Math.floor(numFloors * 0.5)] + 3.2),
-        -6.0,
-        0,
-        -0.92,
-        -0.39,
-        0.55,
+        0.54,
         1.22,
-        26,
-        0xffbe6b,
-        0.48
-      ),
-    ];
+        Math.max(24, blockChandSpacing + 10),
+        0xffcf88,
+        0.35,
+        idx === blockChandYs.length - 1
+      )
+    );
 
     const interiorShadow = finalizeBlockShadowMesh(interiorCasters, Math.max(44, ceilY + 12));
     interiorShadow.mesh.visible = false;
