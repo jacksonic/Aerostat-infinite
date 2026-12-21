@@ -2610,9 +2610,9 @@ export function createSubwayStationGenerator(
         blueSign.position.set(stairCenterX, 4.52, stairTopZ - 0.48);
         const blueTrimGeo = new THREE.BoxGeometry(stairW + 0.42, 0.06, 0.26);
         const blueTrimBot = new THREE.Mesh(blueTrimGeo, mats.agedBrass);
-        blueTrimBot.position.set(stairCenterX, 4.24, stairTopZ - 0.48);
+        blueTrimBot.position.set(stairCenterX, 4.21, stairTopZ - 0.48);
         const blueTrimTop = new THREE.Mesh(blueTrimGeo, mats.agedBrass);
-        blueTrimTop.position.set(stairCenterX, 4.82, stairTopZ - 0.48);
+        blueTrimTop.position.set(stairCenterX, 4.83, stairTopZ - 0.48);
         const blueStemGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.22, 8);
         const blueGlobeGeo = new THREE.SphereGeometry(0.19, 10, 8);
         for (const gx of [stairMinX - 0.15, stairMaxX + 0.15]) {

@@ -2631,13 +2631,13 @@ export class ExplorationEngine {
         const canExitPlus =
           openDoor !== null && (state.openDoorSide === 'plus' || state.openDoorSide === 'both');
 
-        // If doors close while stepping across a threshold, pull back inside or finish stepping onto platform
+        // If doors close while stepping across a threshold, pull back inside or finish stepping onto solid platform
         if (!canExitMinus && -curRelLat > 0.84) {
           if (-curRelLat <= 1.45) {
             curRelLat = -0.84;
             this.ridingTrain.blueRelLat = curRelLat;
           } else {
-            const exitFrame = this.evalBlueRiderFrame(state.track, qEff, curRelAlong, -2.15);
+            const exitFrame = this.evalBlueRiderFrame(state.track, qEff, curRelAlong, -2.32);
             this.playerPos.x = exitFrame.x;
             this.playerPos.z = exitFrame.z;
             this.ridingTrain = null;
@@ -2647,7 +2647,7 @@ export class ExplorationEngine {
             curRelLat = 0.84;
             this.ridingTrain.blueRelLat = curRelLat;
           } else {
-            const exitFrame = this.evalBlueRiderFrame(state.track, qEff, curRelAlong, 2.15);
+            const exitFrame = this.evalBlueRiderFrame(state.track, qEff, curRelAlong, 2.32);
             this.playerPos.x = exitFrame.x;
             this.playerPos.z = exitFrame.z;
             this.ridingTrain = null;
@@ -2679,8 +2679,8 @@ export class ExplorationEngine {
 
           const halfLatCur = this.getTrainCorridorHalfWidth(finalRelAlong, false);
           const nextRelLat = curRelLat + velLat * delta;
-          const minRelLat = canExitMinus ? -2.35 : -halfLatCur;
-          const maxRelLat = canExitPlus ? 2.35 : halfLatCur;
+          const minRelLat = canExitMinus ? -2.65 : -halfLatCur;
+          const maxRelLat = canExitPlus ? 2.65 : halfLatCur;
           const clampedRelLat = THREE.MathUtils.clamp(nextRelLat, minRelLat, maxRelLat);
 
           if ((nextRelLat > maxRelLat && !canExitPlus) || (nextRelLat < minRelLat && !canExitMinus)) {
@@ -2697,7 +2697,11 @@ export class ExplorationEngine {
           this.velocity.z = velAlong * frameAfter.fwdZ + velLat * frameAfter.rightZ;
 
           if ((canExitMinus && -clampedRelLat > 1.75) || (canExitPlus && clampedRelLat > 1.75)) {
-            this.ridingTrain = null;
+            // Keep player supported across Union's wider curved platform gap until feet are on solid platform floor
+            const exitGroundY = this.city.getGroundHeightAt(frameAfter.x, frameAfter.z, BLUE_FLOOR_Y);
+            if (exitGroundY >= BLUE_FLOOR_Y - 0.35 || Math.abs(clampedRelLat) >= 2.52) {
+              this.ridingTrain = null;
+            }
           }
         }
 
@@ -3125,7 +3129,7 @@ export class ExplorationEngine {
     }
 
     if (footY < -19.0) {
-      const onBluePlatform = footY >= BLUE_FLOOR_Y - 0.35 && footY <= BLUE_FLOOR_Y + 0.35;
+      const onBluePlatform = footY >= BLUE_FLOOR_Y - 0.55 && footY <= BLUE_FLOOR_Y + 0.45;
       const boardableCand = onBluePlatform
         ? this.subwayTrains.findStopOrBoardingTrainNear(
             this.playerPos.x,
@@ -3159,14 +3163,14 @@ export class ExplorationEngine {
           const dz = tryZ - pose.carZ;
           const locAlong = dx * pose.fwdX + dz * pose.fwdZ;
           const locLat = dx * pose.rightX + dz * pose.rightZ;
-          if (Math.abs(locAlong) <= 5.8 && Math.abs(locLat) < bestAbsLat) {
+          if (Math.abs(locAlong) <= 5.85 && Math.abs(locLat) < bestAbsLat) {
             bestAbsLat = Math.abs(locLat);
             bestAlong = off + locAlong;
             bestLat = locLat;
             bestYaw = pose.yaw;
           }
         }
-        if (bestAbsLat > 2.35) return { allowStep: false };
+        if (bestAbsLat > 2.52) return { allowStep: false };
         const sideAllowed =
           dSide === 'both' ||
           (dSide === 'plus' && bestLat > -0.2) ||
@@ -3177,16 +3181,16 @@ export class ExplorationEngine {
           boardableBlue.doorOpen,
           'blue'
         );
-        if (doorCenter === null || Math.abs(bestAlong - doorCenter) > 0.48) {
+        if (doorCenter === null || Math.abs(bestAlong - doorCenter) > 0.52) {
           return { allowStep: false };
         }
         return {
           allowStep: true,
           boardPose:
-            bestAbsLat <= 1.72
+            bestAbsLat <= 2.28
               ? {
                   relAlong: THREE.MathUtils.clamp(bestAlong, -21.35, 21.35),
-                  relLat: THREE.MathUtils.clamp(bestLat, -1.45, 1.45),
+                  relLat: THREE.MathUtils.clamp(bestLat, -1.42, 1.42),
                   yaw: bestYaw,
                 }
               : undefined,
@@ -3194,6 +3198,7 @@ export class ExplorationEngine {
       };
 
       let boardedBluePose: { relAlong: number; relLat: number; yaw: number } | undefined;
+      let bridgingBlueDoor = false;
       const tryX = this.playerPos.x + this.velocity.x * delta;
       let allowX = !this.collidesXZ(tryX, this.playerPos.z, radius, colliders, footY, headY);
       if (allowX && onBluePlatform) {
@@ -3201,6 +3206,7 @@ export class ExplorationEngine {
         if (gY < BLUE_FLOOR_Y - 0.5) {
           const bCheck = checkBlueDoorBoarding(tryX, this.playerPos.z);
           allowX = bCheck.allowStep;
+          if (bCheck.allowStep) bridgingBlueDoor = true;
           if (bCheck.boardPose) boardedBluePose = bCheck.boardPose;
         }
       }
@@ -3217,6 +3223,7 @@ export class ExplorationEngine {
         if (gY < BLUE_FLOOR_Y - 0.5) {
           const bCheck = checkBlueDoorBoarding(this.playerPos.x, tryZ);
           allowZ = bCheck.allowStep;
+          if (bCheck.allowStep) bridgingBlueDoor = true;
           if (bCheck.boardPose) boardedBluePose = bCheck.boardPose;
         }
       }
@@ -3261,9 +3268,10 @@ export class ExplorationEngine {
         }
       }
 
-      const groundY = this.ridingTrain
-        ? BLUE_FLOOR_Y
-        : this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, footY);
+      const groundY =
+        this.ridingTrain || bridgingBlueDoor
+          ? BLUE_FLOOR_Y
+          : this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, footY);
       const targetEyeY = groundY + 1.72;
       this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
       return Math.hypot(this.velocity.x, this.velocity.z);

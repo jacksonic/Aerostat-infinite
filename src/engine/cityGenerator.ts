@@ -117,6 +117,7 @@ import {
   getBlueStationGroundHeightAt,
 } from './generators/blueLineBuilder';
 import {
+  BLUE_RAIL_Y,
   hasBlueTunnelAtBlock,
   isBlueLineStationBlock,
 } from './generators/blueLinePath';
@@ -1629,7 +1630,13 @@ export function createCityGenerator(
       if (vaultY !== null) {
         return vaultY;
       }
-    } else if (rec.subwayStation && !rec.romanGarden) {
+    }
+
+    if (rec.hasBlueTunnel && currentFootY < -20.5) {
+      return BLUE_RAIL_Y - 0.16;
+    }
+
+    if (rec.kind !== 'union' && rec.subwayStation && !rec.romanGarden) {
       const st = rec.subwayStation;
       const [lx, lz] = worldToLocalXZ(x, z, cx, cz, st.rotSteps);
       const stairTopY = 0.14;
