@@ -25,9 +25,13 @@ import {
   DIAG_PLAT_HALF_V,
   DIAG_ROT_Y,
   DIAG_TRACK_V,
+  GREEN_LOOP_CENTER_Z,
+  GREEN_LOOP_JOIN_LOCAL_X,
+  GREEN_LOOP_LEN,
   GRID_STEP,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  evalGreenTerminusLoopLocal,
   getGreenLineConnectionInfo,
   isDiagonalRedLineStation,
   localBoxToWorldAABB,
@@ -4007,12 +4011,14 @@ export function createSubwayStationGenerator(
 
   /**
    * Underground C1-continuous balloon turnaround loop vault at the East/West Country-Zone
-   * boundary of each Green Line subway, curving the north track (z = +6.7) seamlessly
-   * back onto the south track (z = +12.1) inside a tiled/concrete arched tunnel chamber.
+   * boundary of each Green Line subway, level with `bakedEastWestTunnelParts` (ballast y = -7.40,
+   * railhead y = -7.05, walls y = -7.35..-1.10, ceiling underside y = -1.10), curving the north
+   * track (z = +6.7) seamlessly onto the south track (z = +12.1).
    */
-  function attachEastWestTerminusLoop(rec: CityBlockRecord, _rng: () => number): void {
-    const isEast = rec.bx > 0;
-    const dir = isEast ? 1 : -1;
+  function attachEastWestTerminusLoop(rec: CityBlockRecord, rng: () => number): void {
+    const cx = rec.bx * GRID_STEP;
+    const cz = rec.bz * GRID_STEP;
+    const dir: 1 | -1 = rec.bx > 0 ? 1 : -1;
     const ug = rec.undergroundGroup ?? new THREE.Group();
     if (!rec.undergroundGroup) {
       rec.undergroundGroup = ug;
@@ -4031,7 +4037,7 @@ export function createSubwayStationGenerator(
       mat: THREE.Material,
       ry = 0
     ) => {
-      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 10);
+      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 12);
       tmpGeos.push(g);
       const m = new THREE.Mesh(g, mat);
       m.position.set(px, py, pz);
@@ -4039,91 +4045,122 @@ export function createSubwayStationGenerator(
       bakeGroup.add(m);
     };
 
-    const centerZ = 9.4;
-    const trackHalfSep = 2.7; // north = 6.7, south = 12.1
-    const rFillet = 9.0;
-    const rLoop = 13.0;
-    const alpha = Math.acos((trackHalfSep + rFillet) / (rLoop + rFillet));
-    const joinLocalX = -dir * 20.0; // 15m inside entry edge (±35)
-    const centerLocalX = joinLocalX + dir * (rLoop + rFillet) * Math.sin(alpha);
+    const centerZ = GREEN_LOOP_CENTER_Z;
+    const joinLocalX = -dir * GREEN_LOOP_JOIN_LOCAL_X; // -dir * 25.0 (10m from entry edge -dir * 35.0)
 
-    // Straight twin-track approach tunnel from entry block edge (-dir * 35) to joinLocalX
-    const apprLen = 15.2;
-    const apprMidX = -dir * 27.5;
-    addBox(apprLen, 0.35, 11.4, apprMidX, -6.18, centerZ, mats.subwayFloor);
-    addBox(apprLen, 0.35, 11.4, apprMidX, -1.65, centerZ, mats.sootConcrete);
-    addBox(apprLen, 4.5, 0.55, apprMidX, -3.9, centerZ - 5.6, mats.subwayTileWall);
-    addBox(apprLen, 4.5, 0.55, apprMidX, -3.9, centerZ + 5.6, mats.subwayTileWall);
-    for (const tz of [6.7, 12.1]) {
-      addBox(apprLen, 0.14, 0.1, apprMidX, -5.93, tz - 0.72, mats.streetcarRailSteel);
-      addBox(apprLen, 0.14, 0.1, apprMidX, -5.93, tz + 0.72, mats.streetcarRailSteel);
-      addBox(apprLen, 0.14, 0.14, apprMidX, -5.88, tz + (tz < centerZ ? 1.18 : -1.18), mats.subwaySafetyYellow);
+    // 1. Straight twin-track approach tunnel from entry block edge (-dir * 35) to joinLocalX (-dir * 25)
+    // Exact flush match with bakedEastWestTunnelParts: ballast -7.40, ties -7.20, rails -7.12, walls -4.225 (h=6.25), roof -0.875 (h=0.45)
+    const apprLen = 10.2;
+    const apprMidX = -dir * 30.0;
+    addBox(apprLen, 0.3, 10.65, apprMidX, -7.4, centerZ, mats.gravelBallast);
+    addBox(apprLen, 0.45, 12.8, apprMidX, -0.875, centerZ, mats.sootConcrete);
+    addBox(apprLen, 6.25, 0.45, apprMidX, -4.225, 3.85, mats.sootConcrete);
+    addBox(apprLen, 6.25, 0.45, apprMidX, -4.225, 14.95, mats.sootConcrete);
+    for (const colOff of [32.5, 27.5]) {
+      addBox(0.32, 6.15, 0.32, -dir * colOff, -4.175, centerZ, mats.rustedIron);
+    }
+    for (const rz of [6.0, 7.4, 11.4, 12.8]) {
+      addBox(apprLen, 0.14, 0.12, apprMidX, -7.12, rz, mats.agedBrass);
+    }
+    for (let tx = 34.3; tx >= 25.5; tx -= 1.4) {
+      addBox(0.32, 0.12, 2.35, -dir * tx, -7.2, 6.7, mats.mahoganyWood);
+      addBox(0.32, 0.12, 2.35, -dir * tx, -7.2, 12.1, mats.mahoganyWood);
     }
 
-    // Evaluate C1-continuous balloon loop centerline in local (x, z)
-    const arc1 = rFillet * alpha;
-    const arc2 = rLoop * (Math.PI + 2 * alpha);
-    const totalLen = 2 * arc1 + arc2;
-    const evalLoopPt = (s: number): { x: number; z: number; tx: number; tz: number } => {
-      if (s < arc1) {
-        const th = s / rFillet;
-        const c = Math.cos(th);
-        const sn = Math.sin(th);
-        return {
-          x: joinLocalX + dir * rFillet * sn,
-          z: centerZ - (trackHalfSep + rFillet) + rFillet * c,
-          tx: dir * c,
-          tz: -sn,
-        };
+    // Open throat floor & ceiling fill slab spanning the twin-track flare past joinLocalX
+    addBox(10.6, 0.3, 13.0, joinLocalX + dir * 5.2, -7.4, centerZ, mats.gravelBallast);
+    addBox(10.6, 0.45, 14.6, joinLocalX + dir * 5.2, -0.875, centerZ, mats.sootConcrete);
+
+    // 2. Curved C1-continuous balloon loop chamber
+    const segs = 36;
+    const samples: Array<{ x: number; z: number; tx: number; tz: number }> = [];
+    for (let i = 0; i <= segs; i++) {
+      const pt = evalGreenTerminusLoopLocal(dir, (i / segs) * GREEN_LOOP_LEN, false);
+      samples.push({ x: pt.x, z: pt.z, tx: pt.tx, tz: pt.tz });
+    }
+
+    const isInnerWallClear = (wx: number, wz: number, selfIdx: number): boolean => {
+      // Keep the twin-track approach throat completely unobstructed
+      if ((wx - joinLocalX) * dir < 4.5 && Math.abs(wz - centerZ) < 6.0) return false;
+      for (let j = 0; j < segs; j++) {
+        if (Math.abs(j - selfIdx) <= 3) continue;
+        const sx = (samples[j].x + samples[j + 1].x) * 0.5;
+        const sz = (samples[j].z + samples[j + 1].z) * 0.5;
+        const dSq = (wx - sx) * (wx - sx) + (wz - sz) * (wz - sz);
+        if (dSq < 3.05 * 3.05) return false;
       }
-      if (s <= arc1 + arc2) {
-        const phi = -Math.PI * 0.5 - alpha + (s - arc1) / rLoop;
-        const c = Math.cos(phi);
-        const sn = Math.sin(phi);
-        return {
-          x: centerLocalX + dir * rLoop * c,
-          z: centerZ + rLoop * sn,
-          tx: -dir * sn,
-          tz: c,
-        };
-      }
-      const b = (totalLen - s) / rFillet;
-      const c = Math.cos(b);
-      const sn = Math.sin(b);
-      return {
-        x: joinLocalX + dir * rFillet * sn,
-        z: centerZ + (trackHalfSep + rFillet) - rFillet * c,
-        tx: -dir * c,
-        tz: -sn,
-      };
+      return true;
     };
 
-    const segs = 28;
     for (let i = 0; i < segs; i++) {
-      const p0 = evalLoopPt((i / segs) * totalLen);
-      const p1 = evalLoopPt(((i + 1) / segs) * totalLen);
+      const p0 = samples[i];
+      const p1 = samples[i + 1];
       const dx = p1.x - p0.x;
       const dz = p1.z - p0.z;
       const segLen = Math.hypot(dx, dz);
       const mx = (p0.x + p1.x) * 0.5;
       const mz = (p0.z + p1.z) * 0.5;
+      const tx = dx / segLen;
+      const tz = dz / segLen;
       const yaw = Math.atan2(-dz, dx);
-      const nx = -dz / segLen;
-      const nz = dx / segLen;
+      // Outward normal always points away from the balloon loop interior for both dir = +1 and dir = -1
+      const outX = dir * tz;
+      const outZ = -dir * tx;
 
-      // Tunnel floor, ceiling, outer & inner curved walls
-      addBox(segLen + 0.45, 0.35, 6.2, mx, -6.18, mz, mats.subwayFloor, yaw);
-      addBox(segLen + 0.45, 0.35, 6.2, mx, -1.65, mz, mats.sootConcrete, yaw);
-      addBox(segLen + 0.35, 4.5, 0.45, mx + nx * 2.95, -3.9, mz + nz * 2.95, mats.subwayTileWall, yaw);
-      addBox(segLen + 0.35, 4.5, 0.45, mx - nx * 2.95, -3.9, mz - nz * 2.95, mats.subwayTileWall, yaw);
-      // Curved running rails, third rail & wooden sleeper
-      addBox(segLen + 0.08, 0.14, 0.1, mx + nx * 0.72, -5.93, mz + nz * 0.72, mats.streetcarRailSteel, yaw);
-      addBox(segLen + 0.08, 0.14, 0.1, mx - nx * 0.72, -5.93, mz - nz * 0.72, mats.streetcarRailSteel, yaw);
-      addBox(segLen + 0.06, 0.14, 0.14, mx + nx * 1.18, -5.88, mz + nz * 1.18, mats.subwaySafetyYellow, yaw);
-      addBox(0.26, 0.12, 2.3, mx, -6.0, mz, mats.weatheredWood, yaw);
-      // Warm tunnel ceiling lamps every 4 bays
+      // Ballast bed & concrete tunnel ceiling flush with E-W mainline tunnel
+      addBox(segLen + 0.65, 0.3, 6.4, mx, -7.4, mz, mats.gravelBallast, yaw);
+      addBox(segLen + 0.65, 0.45, 6.8, mx, -0.875, mz, mats.sootConcrete, yaw);
+
+      // Outer curved concrete tunnel wall (always present, inner face 2.725m from track center > 2.42m car sweep)
+      const outerWx = mx + outX * 2.95;
+      const outerWz = mz + outZ * 2.95;
+      addBox(segLen + 0.55, 6.25, 0.45, outerWx, -4.225, outerWz, mats.sootConcrete, yaw);
+      rec.colliders.push(
+        localRotatedBoxToWorldOBB(cx + outerWx, cz + outerWz, yaw, 0, 0, (segLen + 0.4) * 0.5, 0.3, -1.0, -7.6)
+      );
+
+      // Inner island wall only where clear of the opposing track throat
+      const innerWx = mx - outX * 2.95;
+      const innerWz = mz - outZ * 2.95;
+      if (isInnerWallClear(innerWx, innerWz, i)) {
+        addBox(segLen + 0.45, 6.25, 0.45, innerWx, -4.225, innerWz, mats.sootConcrete, yaw);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx + innerWx, cz + innerWz, yaw, 0, 0, (segLen + 0.3) * 0.5, 0.3, -1.0, -7.6)
+        );
+      }
+
+      // Curved running rails (±0.70m gauge, railhead y = -7.05) & wooden sleepers (y = -7.20)
+      addBox(segLen + 0.1, 0.14, 0.12, mx + outX * 0.7, -7.12, mz + outZ * 0.7, mats.agedBrass, yaw);
+      addBox(segLen + 0.1, 0.14, 0.12, mx - outX * 0.7, -7.12, mz - outZ * 0.7, mats.agedBrass, yaw);
+      for (const f of [0.25, 0.75]) {
+        const sx = THREE.MathUtils.lerp(p0.x, p1.x, f);
+        const sz = THREE.MathUtils.lerp(p0.z, p1.z, f);
+        addBox(0.32, 0.12, 2.35, sx, -7.2, sz, mats.mahoganyWood, yaw);
+      }
+
+      // Warm wall sconces matching E-W tunnel sconce height (y = -2.86)
       if (i % 4 === 2) {
-        addBox(0.42, 0.18, 0.42, mx, -1.92, mz, mats.windowWarmLit, yaw);
+        const lx = mx + outX * 2.64;
+        const lz = mz + outZ * 2.64;
+        addBox(0.32, 0.16, 0.22, lx, -2.72, lz, mats.agedBrass, yaw);
+        addBox(0.24, 0.24, 0.24, lx, -2.86, lz, mats.windowWarmLit, yaw);
+        pushLightAnchor(
+          rec.lightAnchors,
+          cx,
+          cz,
+          0,
+          lx,
+          -2.86,
+          lz,
+          0xffb866,
+          9.5,
+          22,
+          1.45,
+          rng() * Math.PI * 2,
+          true,
+          undefined,
+          false
+        );
       }
     }
 
@@ -4135,7 +4172,11 @@ export function createSubwayStationGenerator(
       ug.add(mesh);
     }
 
-    rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -8.0);
+    rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -9.0);
+    rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 38);
+    rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 38);
+    rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 20);
+    rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 38);
   }
 
   return {

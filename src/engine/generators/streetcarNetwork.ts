@@ -189,6 +189,10 @@ export interface StreetcarTrackData {
   label: string;
   minQ: number;
   maxQ: number;
+  loopLen: number;
+  cycleDur: number;
+  carCount: number;
+  headway: number;
   segments: StreetcarTrackSegment[];
   stops: StreetcarStop[];
   legTables: StreetcarLegWarpTable[];
@@ -544,12 +548,13 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const southHomeSx = routeIdx * STREETCAR_ROUTE_SPACING;
     const northHomeSx = southHomeSx + 1;
 
-    // Pick northern anchor sz <= minSzTarget where BOTH home streets are open N-S at the Midtown/Country boundary
+    // Pick northern anchor sz <= minSzTarget where BOTH home streets AND the connecting cross-street are open
     let anchorSz = Math.min(-4, Math.floor(minSzTarget / 2) * 2);
     while (
       !(
         isNSStreetOpen(seed, southHomeSx, anchorSz) &&
-        isNSStreetOpen(seed, northHomeSx, anchorSz)
+        isNSStreetOpen(seed, northHomeSx, anchorSz) &&
+        isEWStreetOpen(seed, southHomeSx, anchorSz)
       )
     ) {
       anchorSz -= 2;
@@ -629,17 +634,19 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       else northLegNorthward.push(...nChunk.slice(1));
     }
 
-    // Build canonical centerline vertices (exact streetX/streetZ grid + waterfront quay + north country-boundary loop-around-the-block)
+    // Build canonical closed-loop centerline vertices cut cleanly at the midpoint of the northern
+    // country-boundary cross-street sz = anchorSz so both tracks are C1-continuous non-overlapping loops.
     const simpSouth = simplifyCollinearGrid(southLegNorthward);
     const simpNorth = simplifyCollinearGrid(northLegNorthward);
     const southOutbound = [...simpSouth].reverse();
+    const northMidX = (streetX(southHomeSx) + streetX(northHomeSx)) * 0.5;
+    const northMidZ = streetZ(anchorSz);
 
     const rawCenterVertices: WorldVertex[] = [];
-    // Enter from the northern turnaround cross-street (northHomeSx -> southHomeSx along sz = anchorSz)
     rawCenterVertices.push({
-      x: streetX(northHomeSx),
+      x: northMidX,
       y: 0,
-      z: streetZ(anchorSz),
+      z: northMidZ,
       radius: STREETCAR_CORNER_RADIUS,
       rampElev: 'none',
     });
@@ -677,18 +684,10 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         rampElev: 'none',
       });
     }
-    // Close northern loop-around-the-block at the Country Zone boundary: west along sz = anchorSz, then south onto southHomeSx
     rawCenterVertices.push({
-      x: streetX(southHomeSx),
+      x: northMidX,
       y: 0,
-      z: streetZ(anchorSz),
-      radius: STREETCAR_CORNER_RADIUS,
-      rampElev: 'none',
-    });
-    rawCenterVertices.push({
-      x: streetX(southHomeSx),
-      y: 0,
-      z: streetZ(anchorSz + 1),
+      z: northMidZ,
       radius: STREETCAR_CORNER_RADIUS,
       rampElev: 'none',
     });
@@ -897,8 +896,16 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         segments[i].qEnd -= qOrigin;
       }
 
+      const minQ = segments[0].qStart;
+      const maxQ = segments[segments.length - 1].qEnd;
+      const loopLen = Math.max(1e-4, maxQ - minQ);
+      const wrapLocalQ = (qRaw: number): number => {
+        if (qRaw >= minQ && qRaw < maxQ) return qRaw;
+        return ((((qRaw - minQ) % loopLen) + loopLen) % loopLen) + minQ;
+      };
+
       const evalLocalTrack = (
-        q: number,
+        qRaw: number,
         out: StreetcarTrackPoint = {
           x: 0,
           y: 0,
@@ -909,6 +916,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           segmentIdx: 0,
         }
       ): StreetcarTrackPoint => {
+        const q = wrapLocalQ(qRaw);
         let lo = 0;
         let hi = segments.length - 1;
         while (lo < hi) {
@@ -1027,7 +1035,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       };
 
       const firstStops: StreetcarStop[] = [];
-      for (let bz = 0; bz >= anchorSz + 2; bz -= 2) {
+      for (let bz = 0; bz >= anchorSz; bz -= 2) {
         const prevQ = firstStops.length > 0 ? firstStops[firstStops.length - 1].q : 0;
         const qVal = pickStopNearZ(true, bz, prevQ);
         if (qVal !== null) {
@@ -1058,7 +1066,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       );
 
       const secondStops: StreetcarStop[] = [];
-      for (let bz = 0; bz >= anchorSz + 2; bz -= 2) {
+      for (let bz = 0; bz >= anchorSz; bz -= 2) {
         const prevQ = secondStops.length > 0 ? secondStops[secondStops.length - 1].q : 0;
         const qVal = pickStopNearZ(false, bz, prevQ);
         if (qVal !== null) {
@@ -1079,7 +1087,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       }
       const quayStopIdx = firstStops.length;
 
-      // Build C1-continuous, strictly monotonic schedule tables anchored at quayStop.departT = 0
+      // Build C1-continuous, strictly monotonic schedule tables anchored at quayStop.departT = 0,
+      // including the closing turnaround leg around the northern Country-Zone block back to stops[0].
       const legTables: StreetcarLegWarpTable[] = [];
       const buildLegTable = (fromQ: number, toQ: number): StreetcarLegWarpTable => {
         const N = 48;
@@ -1087,15 +1096,18 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         const taus = new Float64Array(N + 1);
         const speeds = new Float64Array(N + 1);
 
-        const speedAt = (q: number): number => {
+        const speedAt = (qRaw: number): number => {
+          const q = wrapLocalQ(qRaw);
           const pt = evalLocalTrack(q);
           if (Math.abs(pt.curvature) > 1e-4) return STREETCAR_CURVE_SPEED;
           const seg = segments[pt.segmentIdx];
+          const prevSegIdx = (pt.segmentIdx - 1 + segments.length) % segments.length;
+          const nextSegIdx = (pt.segmentIdx + 1) % segments.length;
           let minCurveDist = 999;
-          if (pt.segmentIdx > 0 && segments[pt.segmentIdx - 1].type === 'arc') {
+          if (segments[prevSegIdx].type === 'arc') {
             minCurveDist = Math.min(minCurveDist, q - seg.qStart);
           }
-          if (pt.segmentIdx + 1 < segments.length && segments[pt.segmentIdx + 1].type === 'arc') {
+          if (segments[nextSegIdx].type === 'arc') {
             minCurveDist = Math.min(minCurveDist, seg.qEnd - q);
           }
           if (minCurveDist < 6.0) {
@@ -1138,6 +1150,9 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       for (let i = 0; i < stops.length - 1; i++) {
         legTables.push(buildLegTable(stops[i].q, stops[i + 1].q));
       }
+      // Closing turnaround leg rounding the northern block from stops[last] back into stops[0]
+      const wrapLeg = buildLegTable(stops[stops.length - 1].q, stops[0].q + loopLen);
+      legTables.push(wrapLeg);
 
       stops[quayStopIdx].departT = 0;
       stops[quayStopIdx].arriveT = -STREETCAR_DWELL_DUR;
@@ -1155,13 +1170,23 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         stops[i].departT = leg.departT;
         stops[i].arriveT = leg.departT - STREETCAR_DWELL_DUR;
       }
+      wrapLeg.departT = stops[stops.length - 1].departT;
+      wrapLeg.arriveT = wrapLeg.departT + wrapLeg.runDur;
+
+      const cycleDur = Math.max(STREETCAR_HEADWAY, wrapLeg.arriveT - stops[0].arriveT);
+      const carCount = Math.max(1, Math.round(cycleDur / STREETCAR_HEADWAY));
+      const headway = cycleDur / carCount;
 
       return {
         routeIdx,
         trackDir,
         label: rLabel,
-        minQ: segments[0].qStart,
-        maxQ: segments[segments.length - 1].qEnd,
+        minQ,
+        maxQ,
+        loopLen,
+        cycleDur,
+        carCount,
+        headway,
         segments,
         stops,
         legTables,
@@ -1234,7 +1259,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const bMaxX = bx * GRID_STEP + GRID_STEP * 0.5 + 24;
     for (let k = minK; k <= maxK; k++) {
       if (!isStreetcarRouteActive(k)) continue;
-      if (bz < getStreetcarRouteNorthLimitSz(k) - 2) continue;
+      if (bz < getStreetcarRouteNorthLimitSz(k) - 4) continue;
       const r = getRoute(k, reqMinSz);
       if (r.maxWorldX >= bMinX && r.minWorldX <= bMaxX) {
         list.push(r);
@@ -1243,9 +1268,17 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     return list;
   }
 
+  function wrapTrackQ(track: StreetcarTrackData | StreetcarRouteData, qRaw: number): number {
+    const minQ = track.minQ;
+    const maxQ = track.maxQ;
+    if (qRaw >= minQ && qRaw < maxQ) return qRaw;
+    const loopLen = Math.max(1e-4, maxQ - minQ);
+    return ((((qRaw - minQ) % loopLen) + loopLen) % loopLen) + minQ;
+  }
+
   function evalTrackPoint(
     track: StreetcarTrackData | StreetcarRouteData,
-    q: number,
+    qRaw: number,
     out: StreetcarTrackPoint = {
       x: 0,
       y: 0,
@@ -1256,6 +1289,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       segmentIdx: 0,
     }
   ): StreetcarTrackPoint {
+    const q = wrapTrackQ(track, qRaw);
     const segs = track.segments;
     let lo = 0;
     let hi = segs.length - 1;
@@ -1410,10 +1444,14 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     dtToNextStop: 0,
   };
 
-  /** Timetable position/speed of a car at schedule time `tCar` (dwell windows + warped leg profiles). */
-  function evalScheduleAt(track: StreetcarTrackData, tCar: number, out: ScheduleSample): ScheduleSample {
+  /** Timetable position/speed of a car at periodic closed-loop schedule time `tCarRaw`. */
+  function evalScheduleAt(track: StreetcarTrackData, tCarRaw: number, out: ScheduleSample): ScheduleSample {
     const stops = track.stops;
     const legs = track.legTables;
+    const t0 = stops[0].arriveT;
+    const cDur = track.cycleDur;
+    const tCar = ((((tCarRaw - t0) % cDur) + cDur) % cDur) + t0;
+
     out.q = stops[0].q;
     out.speed = 0;
     out.atStopIdx = -1;
@@ -1455,7 +1493,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       const spanTau = Math.max(1e-7, taus[ti + 1] - taus[ti]);
       const fracRaw = (tau - taus[ti]) / spanTau;
       const frac = fracRaw < 0 ? 0 : fracRaw > 1 ? 1 : fracRaw;
-      out.q = leg.qs[ti] + (leg.qs[ti + 1] - leg.qs[ti]) * frac;
+      const rawQ = leg.qs[ti] + (leg.qs[ti + 1] - leg.qs[ti]) * frac;
+      out.q = wrapTrackQ(track, rawQ);
       const localDqDTau = (leg.qs[ti + 1] - leg.qs[ti]) / spanTau;
       out.speed = Math.max(0, (localDqDTau * dTauDu) / leg.runDur);
       out.legRunDur = leg.runDur;
@@ -1581,8 +1620,6 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
   ): number | null {
     const qRearBogie = qLead - STREETCAR_BOGIE_HALF_BASE;
     const straightFrontQ = qRearBogie - STREETCAR_TOWBAR_LEN;
-    const minFrontQ = track.minQ + STREETCAR_BOGIE_HALF_BASE * 2;
-    if (straightFrontQ < minFrontQ) return null;
 
     evalTrackPoint(track, straightFrontQ, _towProbePt);
     const d0Sq =
@@ -1590,18 +1627,18 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       (_towProbePt.y - leadRearY) ** 2 +
       (_towProbePt.z - leadRearZ) ** 2;
     if (Math.abs(d0Sq - TOWBAR_LEN_SQ) < 0.0025) {
-      return straightFrontQ - STREETCAR_BOGIE_HALF_BASE;
+      return wrapTrackQ(track, straightFrontQ - STREETCAR_BOGIE_HALF_BASE);
     }
 
     let hiQ = straightFrontQ;
-    let loQ = Math.max(minFrontQ, straightFrontQ - 2.6);
+    let loQ = straightFrontQ - 2.6;
     evalTrackPoint(track, loQ, _towProbePt);
     const dLoSq =
       (_towProbePt.x - leadRearX) ** 2 +
       (_towProbePt.y - leadRearY) ** 2 +
       (_towProbePt.z - leadRearZ) ** 2;
     if (dLoSq < TOWBAR_LEN_SQ) {
-      return loQ - STREETCAR_BOGIE_HALF_BASE;
+      return wrapTrackQ(track, loQ - STREETCAR_BOGIE_HALF_BASE);
     }
 
     for (let iter = 0; iter < 11; iter++) {
@@ -1617,21 +1654,27 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         hiQ = midQ;
       }
     }
-    return (loQ + hiQ) * 0.5 - STREETCAR_BOGIE_HALF_BASE;
+    return wrapTrackQ(track, (loQ + hiQ) * 0.5 - STREETCAR_BOGIE_HALF_BASE);
   }
 
   /**
    * Maximum safe speed (m/s) considering all curved ('arc') track segments overlapping the
-   * streetcar span [qTail, qHead] (including any coupled trailer) or approaching ahead of qHead.
+   * streetcar span [qTail, qHead] (including any coupled trailer) or approaching ahead of qHead,
+   * wrapping cleanly across the closed-loop northern turnaround seam.
    */
   function computeCurveSpeedCap(
     track: StreetcarTrackData,
-    qHead: number,
-    qTail: number
+    qHeadRaw: number,
+    qTailRaw: number
   ): number {
     const segs = track.segments;
     const n = segs.length;
     if (n === 0) return Infinity;
+
+    const qHead = wrapTrackQ(track, qHeadRaw);
+    let span = qHeadRaw - qTailRaw;
+    if (span < 0) span += track.loopLen;
+    span = Math.min(span, track.loopLen);
 
     let lo = 0;
     let hi = n - 1;
@@ -1642,23 +1685,35 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     }
 
     // 1. Hold curve speed while any part of the streetcar (or coupled trailer) overlaps an arc
-    for (let i = lo; i >= 0 && segs[i].qEnd > qTail; i--) {
-      if (segs[i].type === 'arc' && segs[i].qStart < qHead) {
+    let idx = lo;
+    let remBack = span;
+    let steps = 0;
+    while (remBack > 0 && steps < n) {
+      const seg = segs[idx];
+      if (seg.type === 'arc') {
         return STREETCAR_CURVE_SPEED;
       }
+      const distInSeg = steps === 0 ? Math.max(0, qHead - seg.qStart) : seg.len;
+      remBack -= distInSeg;
+      idx = (idx - 1 + n) % n;
+      steps++;
     }
 
     // 2. Smoothly decelerate before the lead front bogie enters an upcoming arc
-    for (let i = lo; i < n; i++) {
-      const seg = segs[i];
-      const dist = seg.qStart - qHead;
-      if (dist > TRAFFIC_CURVE_LOOKAHEAD) break;
-      if (seg.type === 'arc' && dist >= 0) {
+    let distAhead = Math.max(0, segs[lo].qEnd - qHead);
+    idx = (lo + 1) % n;
+    steps = 1;
+    while (distAhead <= TRAFFIC_CURVE_LOOKAHEAD && steps < n) {
+      const seg = segs[idx];
+      if (seg.type === 'arc') {
         return Math.sqrt(
           STREETCAR_CURVE_SPEED * STREETCAR_CURVE_SPEED +
-            2 * TRAFFIC_CURVE_DECEL * dist
+            2 * TRAFFIC_CURVE_DECEL * distAhead
         );
       }
+      distAhead += seg.len;
+      idx = (idx + 1) % n;
+      steps++;
     }
 
     return Infinity;
@@ -1666,9 +1721,6 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
 
   /** Exact car-body footprint (bogie chord) when the car center sits at track coordinate `q`. */
   function bodyAt(track: StreetcarTrackData, q: number): boolean {
-    if (q - STREETCAR_BOGIE_HALF_BASE < track.minQ || q + STREETCAR_BOGIE_HALF_BASE > track.maxQ) {
-      return false;
-    }
     evalTrackPoint(track, q - STREETCAR_BOGIE_HALF_BASE, _trRear);
     evalTrackPoint(track, q + STREETCAR_BOGIE_HALF_BASE, _trFront);
     const chX = _trFront.x - _trRear.x;
@@ -1771,7 +1823,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     return mask;
   }
 
-  function isInJunction(track: StreetcarTrackData, q: number): boolean {
+  function isInJunction(track: StreetcarTrackData, qRaw: number): boolean {
+    const q = wrapTrackQ(track, qRaw);
     const idx = Math.round((q - track.minQ) / JUNCTION_STEP);
     if (idx < 0) return false;
     const chunk = Math.floor(idx / JUNCTION_CHUNK_SAMPLES);
@@ -1927,7 +1980,6 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const focusBz = Math.round(trafficFocusZ / GRID_STEP);
     const centerRouteIdx = Math.round(focusBx / STREETCAR_ROUTE_SPACING);
     const reqMinSz = Math.min(-48, focusBz - 8);
-    const extraIds = Math.ceil(maxTrafficDelay / STREETCAR_HEADWAY) + 1;
     let newMaxDelay = 0;
 
     for (let rk = centerRouteIdx - TRAFFIC_ROUTE_REACH; rk <= centerRouteIdx + TRAFFIC_ROUTE_REACH; rk++) {
@@ -1944,22 +1996,12 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         const track = route.tracks[trackDir];
         const stops = track.stops;
         if (stops.length < 2) continue;
-        const tFirst = stops[0].arriveT;
-        const tLast = stops[stops.length - 1].departT;
         const base = t + track.phaseOffset;
-        // Lagging (braked) cars stay in service longer, so widen the range toward older car ids
-        const minId = Math.floor((base - tLast) / STREETCAR_HEADWAY) - 1 - extraIds;
-        const maxId = Math.ceil((base - tFirst) / STREETCAR_HEADWAY) + 1;
-        for (let carId = minId; carId <= maxId; carId++) {
+        for (let carId = 0; carId < track.carCount; carId++) {
           const key = trafficKey(rk, trackDir, carId);
           const state = trafficStates.get(key);
           const delay = state ? state.delay : 0;
-          const tCar = base - carId * STREETCAR_HEADWAY - delay;
-          if (tCar > tLast) {
-            if (state) trafficStates.delete(key);
-            continue;
-          }
-          if (tCar < tFirst) continue;
+          const tCar = base - carId * track.headway - delay;
           evalScheduleAt(track, tCar, _trSched);
           if (!bodyAt(track, _trSched.q)) continue;
           const dfx = _trBody.cx - trafficFocusX;
@@ -2320,25 +2362,23 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const stops = track.stops;
     if (stops.length < 2) return null;
 
+    const normCarId = ((carId % track.carCount) + track.carCount) % track.carCount;
     // Collision-avoidance braking time-warps each car's schedule: `delay` is the accumulated lag
     // behind the timetable, `rate` the current fraction of scheduled speed (shared with riders).
-    const traffic = trafficStates.get(trafficKey(route.routeIdx, trackDir, carId));
+    const traffic = trafficStates.get(trafficKey(route.routeIdx, trackDir, normCarId));
     const live = traffic !== undefined && traffic.stepId === trafficStepId;
     const rate = live ? traffic.rate : 1;
     // Controller runs at a fixed tick; extrapolate the lag linearly so motion stays continuous
     const sinceStep = live ? Math.min(TRAFFIC_TICK * 2, Math.max(0, elapsed - trafficTime)) : 0;
     const delay = traffic ? Math.max(0, traffic.delay + (1 - rate) * sinceStep) : 0;
-    const tCar = elapsed + track.phaseOffset - carId * STREETCAR_HEADWAY - delay;
-    const tFirst = stops[0].arriveT;
-    const tLast = stops[stops.length - 1].departT;
-    if (tCar < tFirst || tCar > tLast) return null;
+    const tCar = elapsed + track.phaseOffset - normCarId * track.headway - delay;
 
     let doorOpen = 0;
     let shudderAlong = 0;
     let shudderY = 0;
     let shudderPitchRad = 0;
     let shudderRollRad = 0;
-    const phaseSeed = carId * 2.13 + route.routeIdx * 1.37 + trackDir * 3.17;
+    const phaseSeed = normCarId * 2.13 + route.routeIdx * 1.37 + trackDir * 3.17;
 
     const sched = evalScheduleAt(track, tCar, _schedScratch);
     const q = sched.q;
@@ -2364,10 +2404,6 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       shudderY = sh.y;
       shudderPitchRad = sh.pitchRad;
       shudderRollRad = sh.rollRad;
-    }
-
-    if (q - STREETCAR_BOGIE_HALF_BASE < track.minQ || q + STREETCAR_BOGIE_HALF_BASE > track.maxQ) {
-      return null;
     }
 
     evalTrackPoint(track, q - STREETCAR_BOGIE_HALF_BASE, out.rearBogie);
@@ -2405,8 +2441,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     _turretWorld.y += centerY;
     _turretWorld.z += centerZ;
 
-    let loQ = Math.max(track.minQ, q - 12.5);
-    let hiQ = Math.max(track.minQ, q - STREETCAR_BOGIE_HALF_BASE);
+    let loQ = q - 12.5;
+    let hiQ = q - STREETCAR_BOGIE_HALF_BASE;
     evalTrackPoint(track, loQ, _wireSearchPt);
     const distLoSq =
       (_wireSearchPt.x - _turretWorld.x) ** 2 +
@@ -2450,7 +2486,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
 
     out.routeIdx = route.routeIdx;
     out.trackDir = trackDir;
-    out.carId = carId;
+    out.carId = normCarId;
     out.q = q;
     out.centerX = centerX;
     out.centerY = centerY;
@@ -2464,7 +2500,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     out.rollRad = totalRollRad;
     out.poleYawOffset = poleYawOffset;
     out.polePitchRad = polePitchRad;
-    out.poleWireQ = poleWireQ;
+    out.poleWireQ = wrapTrackQ(track, poleWireQ);
     out.doorOpen = doorOpen;
     out.speedMps = speedMps;
     out.speedNorm = speedNorm;
@@ -2487,7 +2523,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
             ? 'UNION EAST · UPTOWN'
             : 'UNION WEST · UPTOWN'
           : `${route.label} · UPTOWN`;
-    out.hasTrailer = streetcarHasTrailer(route.routeIdx, trackDir, carId);
+    out.hasTrailer = streetcarHasTrailer(route.routeIdx, trackDir, normCarId);
     out.isTrailer = false;
     return out;
   }
@@ -2566,12 +2602,13 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     },
     leadState?: StreetcarEvalState
   ): StreetcarEvalState | null {
-    if (!streetcarHasTrailer(route.routeIdx, trackDir, carId)) return null;
+    const track = route.tracks[trackDir];
+    const normCarId = ((carId % track.carCount) + track.carCount) % track.carCount;
+    if (!streetcarHasTrailer(route.routeIdx, trackDir, normCarId)) return null;
     const lead =
-      leadState ?? evalStreetcarById(route, trackDir, carId, elapsed, _trailerLeadScratch);
+      leadState ?? evalStreetcarById(route, trackDir, normCarId, elapsed, _trailerLeadScratch);
     if (!lead) return null;
 
-    const track = route.tracks[trackDir];
     const qTrailer = solveTrailerCenterQ(
       track,
       lead.rearBogie.x,
@@ -2580,12 +2617,6 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       lead.q
     );
     if (qTrailer === null) return null;
-    if (
-      qTrailer - STREETCAR_BOGIE_HALF_BASE < track.minQ ||
-      qTrailer + STREETCAR_BOGIE_HALF_BASE > track.maxQ
-    ) {
-      return null;
-    }
 
     evalTrackPoint(track, qTrailer - STREETCAR_BOGIE_HALF_BASE, out.rearBogie);
     evalTrackPoint(track, qTrailer + STREETCAR_BOGIE_HALF_BASE, out.frontBogie);
@@ -2601,7 +2632,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const yaw = Math.atan2(-fwdZ, fwdX);
     const pitchRad = Math.atan2(out.frontBogie.y - out.rearBogie.y, chordHoriz);
 
-    const phaseSeed = carId * 2.13 + route.routeIdx * 1.37 + trackDir * 3.17 + 1.45;
+    const phaseSeed = normCarId * 2.13 + route.routeIdx * 1.37 + trackDir * 3.17 + 1.45;
     const sway =
       lead.speedNorm > 0.02
         ? Math.sin(elapsed * 2.4 + phaseSeed) * 0.011 * Math.min(1, lead.speedNorm)
@@ -2609,7 +2640,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
 
     out.routeIdx = route.routeIdx;
     out.trackDir = trackDir;
-    out.carId = carId;
+    out.carId = normCarId;
     out.q = qTrailer;
     out.centerX = cx + fwdX * lead.shudderAlong;
     out.centerY = cy + lead.shudderY;
@@ -2661,7 +2692,10 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         }
       }
     }
-    return Math.round((elapsed + track.phaseOffset - tQ) / STREETCAR_HEADWAY);
+    const headway = 'headway' in track ? track.headway : track.tracks[0].headway;
+    const carCount = 'carCount' in track ? track.carCount : track.tracks[0].carCount;
+    const rawId = Math.round((elapsed + track.phaseOffset - tQ) / headway);
+    return ((rawId % carCount) + carCount) % carCount;
   }
 
   function isPointNearTrack(wx: number, wz: number, pad = 2.6): boolean {

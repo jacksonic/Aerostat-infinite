@@ -93,6 +93,143 @@ export function isGreenLineTerminusLoop(bx: number, bz: number): boolean {
   return maxAbs >= 0 && Math.abs(bx) === maxAbs + 1;
 }
 
+export const GREEN_LOOP_CENTER_Z = 9.4;
+export const GREEN_LOOP_TRACK_HALF_SEP = 2.7; // north track = 6.7, south track = 12.1
+export const GREEN_LOOP_JOIN_LOCAL_X = 25.0; // 10m inside entry edge (±35)
+export const GREEN_LOOP_FILLET_R = 12.0;
+export const GREEN_LOOP_RADIUS = 16.0;
+export const GREEN_LOOP_ALPHA = Math.acos(
+  (GREEN_LOOP_TRACK_HALF_SEP + GREEN_LOOP_FILLET_R) / (GREEN_LOOP_RADIUS + GREEN_LOOP_FILLET_R)
+);
+export const GREEN_LOOP_ARC1_LEN = GREEN_LOOP_FILLET_R * GREEN_LOOP_ALPHA;
+export const GREEN_LOOP_ARC2_LEN = GREEN_LOOP_RADIUS * (Math.PI + 2 * GREEN_LOOP_ALPHA);
+export const GREEN_LOOP_LEN = 2 * GREEN_LOOP_ARC1_LEN + GREEN_LOOP_ARC2_LEN;
+export const GREEN_LOOP_APPROACH_LEN = GRID_STEP - GREEN_LOOP_JOIN_LOCAL_X; // 45.0m from last station center to loop join
+export const GREEN_LOOP_TOTAL_LEN = 2 * GREEN_LOOP_APPROACH_LEN + GREEN_LOOP_LEN;
+
+export interface GreenLoopPoint {
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+  curvature: number;
+}
+
+/**
+ * Evaluates exact C1-continuous block-local position, unit tangent, and signed curvature
+ * along the underground Green Line terminus balloon loop on block `bx = dir * (maxAbsBx + 1)`.
+ * - `fromSouthTrack = false`: s = 0 enters on north track (z = 6.7, tx = dir), exits on south track (z = 12.1, tx = -dir).
+ * - `fromSouthTrack = true`:  s = 0 enters on south track (z = 12.1, tx = dir), exits on north track (z = 6.7, tx = -dir).
+ */
+export function evalGreenTerminusLoopLocal(
+  dir: 1 | -1,
+  s: number,
+  fromSouthTrack = false,
+  out: GreenLoopPoint = { x: 0, z: 0, tx: 1, tz: 0, curvature: 0 }
+): GreenLoopPoint {
+  const sClamped = Math.max(0, Math.min(GREEN_LOOP_LEN, s));
+  const sEff = fromSouthTrack ? GREEN_LOOP_LEN - sClamped : sClamped;
+  const joinLocalX = -dir * GREEN_LOOP_JOIN_LOCAL_X;
+  const centerLocalX =
+    joinLocalX + dir * (GREEN_LOOP_RADIUS + GREEN_LOOP_FILLET_R) * Math.sin(GREEN_LOOP_ALPHA);
+
+  let lx: number;
+  let lz: number;
+  let tx: number;
+  let tz: number;
+  let curvature: number;
+
+  if (sEff < GREEN_LOOP_ARC1_LEN) {
+    const th = sEff / GREEN_LOOP_FILLET_R;
+    const c = Math.cos(th);
+    const sn = Math.sin(th);
+    lx = joinLocalX + dir * GREEN_LOOP_FILLET_R * sn;
+    lz = GREEN_LOOP_CENTER_Z - (GREEN_LOOP_TRACK_HALF_SEP + GREEN_LOOP_FILLET_R) + GREEN_LOOP_FILLET_R * c;
+    tx = dir * c;
+    tz = -sn;
+    curvature = -dir / GREEN_LOOP_FILLET_R;
+  } else if (sEff <= GREEN_LOOP_ARC1_LEN + GREEN_LOOP_ARC2_LEN) {
+    const phi =
+      -Math.PI * 0.5 - GREEN_LOOP_ALPHA + (sEff - GREEN_LOOP_ARC1_LEN) / GREEN_LOOP_RADIUS;
+    const c = Math.cos(phi);
+    const sn = Math.sin(phi);
+    lx = centerLocalX + dir * GREEN_LOOP_RADIUS * c;
+    lz = GREEN_LOOP_CENTER_Z + GREEN_LOOP_RADIUS * sn;
+    tx = -dir * sn;
+    tz = c;
+    curvature = dir / GREEN_LOOP_RADIUS;
+  } else {
+    const b = (GREEN_LOOP_LEN - sEff) / GREEN_LOOP_FILLET_R;
+    const c = Math.cos(b);
+    const sn = Math.sin(b);
+    lx = joinLocalX + dir * GREEN_LOOP_FILLET_R * sn;
+    lz = GREEN_LOOP_CENTER_Z + (GREEN_LOOP_TRACK_HALF_SEP + GREEN_LOOP_FILLET_R) - GREEN_LOOP_FILLET_R * c;
+    tx = -dir * c;
+    tz = -sn;
+    curvature = -dir / GREEN_LOOP_FILLET_R;
+  }
+
+  if (fromSouthTrack) {
+    tx = -tx;
+    tz = -tz;
+    curvature = -curvature;
+  }
+
+  out.x = lx;
+  out.z = lz;
+  out.tx = tx;
+  out.tz = tz;
+  out.curvature = curvature;
+  return out;
+}
+
+/**
+ * Evaluates world position, unit tangent, and curvature along the full Green Line terminus
+ * turnaround path from the last station center (`sTotal = 0`) into the balloon loop and back
+ * to the last station center on the opposite track (`sTotal = GREEN_LOOP_TOTAL_LEN`).
+ * Linearly extrapolates along the straight station tracks for bogies overhanging either end.
+ */
+export function evalGreenTerminusLoopWorld(
+  lineZ: number,
+  maxAbsBx: number,
+  dir: 1 | -1,
+  fromSouthTrack: boolean,
+  sTotal: number,
+  out: GreenLoopPoint = { x: 0, z: 0, tx: 1, tz: 0, curvature: 0 }
+): GreenLoopPoint {
+  const stationWorldX = dir * maxAbsBx * GRID_STEP;
+  const loopBlockWorldX = dir * (maxAbsBx + 1) * GRID_STEP;
+  const inLocalZ = fromSouthTrack
+    ? GREEN_LOOP_CENTER_Z + GREEN_LOOP_TRACK_HALF_SEP
+    : GREEN_LOOP_CENTER_Z - GREEN_LOOP_TRACK_HALF_SEP;
+  const outLocalZ = fromSouthTrack
+    ? GREEN_LOOP_CENTER_Z - GREEN_LOOP_TRACK_HALF_SEP
+    : GREEN_LOOP_CENTER_Z + GREEN_LOOP_TRACK_HALF_SEP;
+
+  if (sTotal <= GREEN_LOOP_APPROACH_LEN) {
+    out.x = stationWorldX + dir * sTotal;
+    out.z = lineZ + inLocalZ;
+    out.tx = dir;
+    out.tz = 0;
+    out.curvature = 0;
+    return out;
+  }
+  if (sTotal < GREEN_LOOP_APPROACH_LEN + GREEN_LOOP_LEN) {
+    evalGreenTerminusLoopLocal(dir, sTotal - GREEN_LOOP_APPROACH_LEN, fromSouthTrack, out);
+    out.x += loopBlockWorldX;
+    out.z += lineZ;
+    return out;
+  }
+  const sExit = sTotal - (GREEN_LOOP_APPROACH_LEN + GREEN_LOOP_LEN);
+  const joinWorldX = stationWorldX + dir * GREEN_LOOP_APPROACH_LEN;
+  out.x = joinWorldX - dir * sExit;
+  out.z = lineZ + outLocalZ;
+  out.tx = -dir;
+  out.tz = 0;
+  out.curvature = 0;
+  return out;
+}
+
 // Streetcar route country-zone boundaries (active routes inside 40-block radius, north loop at country edge)
 export function isStreetcarRouteActive(routeIdx: number): boolean {
   const southHomeSx = routeIdx * 3;

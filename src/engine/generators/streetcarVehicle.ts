@@ -1778,7 +1778,6 @@ export function createStreetcarSystem(
       return status;
     }
 
-    const lagCarIds = Math.ceil(network.getMaxTrafficDelay() / STREETCAR_HEADWAY);
     const playerBx = Math.round(playerPos.x / GRID_STEP);
     const playerBz = Math.round(playerPos.z / GRID_STEP);
     const centerRouteIdx = Math.round(playerBx / STREETCAR_ROUTE_SPACING);
@@ -1803,14 +1802,7 @@ export function createStreetcarSystem(
 
       for (const trackDir of [0, 1] as const) {
         const track = route.tracks[trackDir];
-        const firstT = track.stops[0]?.arriveT ?? -500;
-        const lastT = track.stops[track.stops.length - 1]?.departT ?? 500;
-        // Braked streetcars lag their timetable, keeping older car ids in service a little longer
-        const minCarId =
-          Math.floor((elapsed + track.phaseOffset - lastT) / STREETCAR_HEADWAY) - 1 - lagCarIds;
-        const maxCarId = Math.ceil((elapsed + track.phaseOffset - firstT) / STREETCAR_HEADWAY) + 1;
-
-        for (let carId = minCarId; carId <= maxCarId; carId++) {
+        for (let carId = 0; carId < track.carCount; carId++) {
           if (candIdx >= _candidatePool.length) {
             _candidatePool.push(makeEvalScratch());
           }
@@ -2173,7 +2165,8 @@ export function createStreetcarSystem(
           if (sdx * sdx + sdz * sdz > 34.0 * 34.0) continue;
 
           const approxCarId = network.getFirstCarIdAtTime(track, elapsed, stop.q);
-          for (let cid = approxCarId - 1 - lagCarIds; cid <= approxCarId + 1; cid++) {
+          for (let offset = -1 - lagCarIds; offset <= 1; offset++) {
+            const cid = (((approxCarId + offset) % track.carCount) + track.carCount) % track.carCount;
             const candidate = network.evalStreetcarById(
               route,
               trackDir,

@@ -561,6 +561,9 @@ export class ExplorationEngine {
     yardRelAlong?: number;
     yardRelLat?: number;
     yardLastYaw?: number;
+    ewLoopRelAlong?: number;
+    ewLoopRelLat?: number;
+    ewLoopLastYaw?: number;
   } | null = null;
   private trainCarryScratch = new THREE.Vector2();
   private ridingTrainScratch: RideableTrainState = {
@@ -1919,17 +1922,89 @@ export class ExplorationEngine {
           }
         }
       } else {
-        this.subwayTrains.getLocalTrainDelta(
-          this.ridingTrain.lineType,
+        const handoff = this.subwayTrains.getEwLoopHandoff(
           this.ridingTrain.lineZ,
           this.ridingTrain.track,
           this.ridingTrain.trainId,
-          this.prevElapsed,
-          elapsed,
-          this.trainCarryScratch
+          elapsed
         );
-        this.playerPos.x += this.trainCarryScratch.x;
-        this.playerPos.z += this.trainCarryScratch.y;
+        if (handoff) {
+          const relAlong = this.ridingTrain.ewLoopRelAlong ?? 0;
+          const relLat = this.ridingTrain.ewLoopRelLat ?? 0;
+          this.ridingTrain.track = handoff.track;
+          this.ridingTrain.trainId = handoff.trainId;
+          this.ridingTrain.ewLoopRelAlong = undefined;
+          this.ridingTrain.ewLoopRelLat = undefined;
+          this.ridingTrain.ewLoopLastYaw = undefined;
+          const ewState = this.subwayTrains.getLocalTrainStateById(
+            'ew',
+            this.ridingTrain.lineZ,
+            handoff.track,
+            handoff.trainId,
+            elapsed,
+            this.ridingTrainScratch
+          );
+          this.playerPos.x = ewState.worldX + relAlong * handoff.dirSign;
+          this.playerPos.z = ewState.worldZ + relLat * handoff.dirSign;
+        } else {
+          const ewPrev = this.subwayTrains.getLocalTrainStateById(
+            'ew',
+            this.ridingTrain.lineZ,
+            this.ridingTrain.track,
+            this.ridingTrain.trainId,
+            elapsed,
+            this.ridingTrainScratch
+          );
+          if (ewPrev.q !== undefined) {
+            if (this.ridingTrain.ewLoopRelAlong === undefined) {
+              const dx = this.playerPos.x - ewPrev.worldX;
+              const dz = this.playerPos.z - ewPrev.worldZ;
+              this.ridingTrain.ewLoopRelAlong = THREE.MathUtils.clamp(
+                dx * ewPrev.fwdX + dz * ewPrev.fwdZ,
+                -21.35,
+                21.35
+              );
+              this.ridingTrain.ewLoopRelLat = THREE.MathUtils.clamp(
+                dx * ewPrev.sideX + dz * ewPrev.sideZ,
+                -0.84,
+                0.84
+              );
+              this.ridingTrain.ewLoopLastYaw = ewPrev.yaw ?? (ewPrev.dirSign > 0 ? 0 : Math.PI);
+            }
+            if (
+              this.subwayTrains.evalEwLoopRiderFrame(
+                this.ridingTrain.lineZ,
+                this.ridingTrain.track,
+                this.ridingTrain.trainId,
+                elapsed,
+                this.ridingTrain.ewLoopRelAlong,
+                this.ridingTrain.ewLoopRelLat ?? 0,
+                this.yardRiderFrameScratch
+              )
+            ) {
+              const prevYaw = this.ridingTrain.ewLoopLastYaw ?? this.yardRiderFrameScratch.yaw;
+              const deltaYaw = Math.atan2(
+                Math.sin(this.yardRiderFrameScratch.yaw - prevYaw),
+                Math.cos(this.yardRiderFrameScratch.yaw - prevYaw)
+              );
+              this.ridingTrain.ewLoopLastYaw = this.yardRiderFrameScratch.yaw;
+              this.yaw += deltaYaw;
+              this.targetYaw += deltaYaw;
+            }
+          } else {
+            this.subwayTrains.getLocalTrainDelta(
+              this.ridingTrain.lineType,
+              this.ridingTrain.lineZ,
+              this.ridingTrain.track,
+              this.ridingTrain.trainId,
+              this.prevElapsed,
+              elapsed,
+              this.trainCarryScratch
+            );
+            this.playerPos.x += this.trainCarryScratch.x;
+            this.playerPos.z += this.trainCarryScratch.y;
+          }
+        }
       }
     } else if (this.ridingTruck) {
       const st = this.drivingTrucks.getTruckRiderStateById(
@@ -2541,6 +2616,63 @@ export class ExplorationEngine {
               return Math.hypot(this.velocity.x, this.velocity.z);
             }
           }
+        }
+      } else if (state.q !== undefined) {
+        const curRelAlong = this.ridingTrain.ewLoopRelAlong ?? 0;
+        const curRelLat = this.ridingTrain.ewLoopRelLat ?? 0;
+        if (
+          this.subwayTrains.evalEwLoopRiderFrame(
+            this.ridingTrain.lineZ,
+            this.ridingTrain.track,
+            this.ridingTrain.trainId,
+            elapsed,
+            curRelAlong,
+            curRelLat,
+            this.yardRiderFrameScratch
+          )
+        ) {
+          const frameBefore = this.yardRiderFrameScratch;
+          let velAlong = this.velocity.x * frameBefore.fwdX + this.velocity.z * frameBefore.fwdZ;
+          let velLat = this.velocity.x * frameBefore.rightX + this.velocity.z * frameBefore.rightZ;
+          const maxHalfCarAlong = 21.35;
+          const nextRelAlong = THREE.MathUtils.clamp(
+            curRelAlong + velAlong * delta,
+            -maxHalfCarAlong,
+            maxHalfCarAlong
+          );
+          const halfLatNext = this.getTrainCorridorHalfWidth(nextRelAlong, false);
+          let finalRelAlong = curRelAlong;
+          if (Math.abs(curRelLat) <= halfLatNext) {
+            finalRelAlong = nextRelAlong;
+          } else {
+            velAlong = 0;
+          }
+          const halfLatCur = this.getTrainCorridorHalfWidth(finalRelAlong, false);
+          const nextRelLat = curRelLat + velLat * delta;
+          const clampedRelLat = THREE.MathUtils.clamp(nextRelLat, -halfLatCur, halfLatCur);
+          if (nextRelLat > halfLatCur || nextRelLat < -halfLatCur) {
+            velLat = 0;
+          }
+          this.subwayTrains.evalEwLoopRiderFrame(
+            this.ridingTrain.lineZ,
+            this.ridingTrain.track,
+            this.ridingTrain.trainId,
+            elapsed,
+            finalRelAlong,
+            clampedRelLat,
+            this.yardRiderFrameScratch
+          );
+          const frameAfter = this.yardRiderFrameScratch;
+          this.playerPos.x = frameAfter.x;
+          this.playerPos.z = frameAfter.z;
+          this.ridingTrain.ewLoopRelAlong = finalRelAlong;
+          this.ridingTrain.ewLoopRelLat = clampedRelLat;
+          this.ridingTrain.ewLoopLastYaw = frameAfter.yaw;
+          this.velocity.x = velAlong * frameAfter.fwdX + velLat * frameAfter.rightX;
+          this.velocity.z = velAlong * frameAfter.fwdZ + velLat * frameAfter.rightZ;
+          const targetEyeY = frameAfter.y + 1.72;
+          this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+          return Math.hypot(this.velocity.x, this.velocity.z);
         }
       } else {
         const uX = 1;
