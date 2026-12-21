@@ -4988,6 +4988,7 @@ export class ExplorationEngine {
       const nearSubwayGarden = this.city.isNearSubwayGarden(this.playerPos.x, this.playerPos.z);
       const nearMonorail = !insideHotel && this.city.isNearMonorail(this.playerPos.x, this.playerPos.z);
       const nearGreenYard = !insideHotel && this.city.isNearGreenYard(this.playerPos.x, this.playerPos.z);
+      const nearRedYard = !insideHotel && this.city.isNearRedYard(this.playerPos.x, this.playerPos.z);
       if (this.ridingAirship || (playerOpenAirFactor < 0.05 && this.playerPos.y < -2.4)) {
         this.carHeadlightScratch.length = 0;
         this.hotelInteriorLightScratch.length = 0;
@@ -5309,6 +5310,8 @@ export class ExplorationEngine {
         showGardenTrains:
           nearSubwayGarden ||
           nearMonorail ||
+          nearGreenYard ||
+          nearRedYard ||
           hasVisibleStreetcars ||
           hasVisibleTrucks ||
           hasVisibleCars,

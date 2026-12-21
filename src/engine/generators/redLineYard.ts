@@ -35,6 +35,7 @@ import {
   pushLightAnchor,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
+import { createRealRedLineYardKit } from './subwayTrain';
 
 /**
  * Red Line NW Curved Climbing Tunnel & Axis-Aligned Surface Switching Yard.
@@ -44,9 +45,9 @@ import { StreetPropsGenerator } from './streetProps';
  *   double-track concrete tunnel attached beneath it (matching (-28, -28)'s diagonal mouth
  *   at (-1995, -1995) and turning smoothly onto orthogonal row bz = -29, z = -2030.0).
  * - (-30, -29): Axis-aligned Single Tunnel Portal & Open-Cut Ramp (rotY = 0).
- * - (-31, -29): Axis-aligned Switching Yard Throat, Signal Gantry & Control Tower (rotY = 0).
- * - (-32, -29): Axis-aligned Storage Yard, Catwalks & Carhouse Repair Workshop (rotY = 0).
- * - (-33, -29): Axis-aligned 180° Surface Turnaround Balloon Loop (rotY = 0) so Red Line trains
+ * - (-31, -29): Axis-aligned Switching Yard Throat, Smooth Turnouts, Signal Gantry & Control Tower (rotY = 0).
+ * - (-32, -29): Axis-aligned Storage Yard, Inspection Catwalks, Real Red Line Consists & Carhouse Workshop (rotY = 0).
+ * - (-33, -29): Axis-aligned 180° Surface Turnaround Balloon Loop & Traction Substation (rotY = 0) so Red Line trains
  *   only enter and leave the single tunnel portal.
  */
 
@@ -148,7 +149,7 @@ interface SweptSlice {
 }
 
 /**
- * Builds a watertight swept prism BufferGeometry along an array of curve slices.
+ * Builds a watertight swept prism (or trapezoidal ballast prism when topInset > 0) along curve slices.
  * `r0 < r1` are lateral offsets along `(nx, nz)` (+North/NE); `y0Fn`/`y1Fn` give vertical bounds per slice.
  * Basis `(T, U, N)` is right-handed (`T × U = +N`, `N × T = +U`).
  */
@@ -158,7 +159,8 @@ function buildSweptPrismGeometry(
   r1: number,
   y0Fn: (s: SweptSlice) => number,
   y1Fn: (s: SweptSlice) => number,
-  uvScale = 8.0
+  uvScale = 8.0,
+  topInset = 0
 ): THREE.BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -191,7 +193,10 @@ function buildSweptPrismGeometry(
   };
 
   let accumS = 0;
+  const r0Top = r0 + topInset;
+  const r1Top = r1 - topInset;
   const rW = Math.abs(r1 - r0);
+  const rWTop = Math.abs(r1Top - r0Top);
 
   for (let i = 0; i < slices.length - 1; i++) {
     const a = slices[i];
@@ -210,24 +215,33 @@ function buildSweptPrismGeometry(
     const a0z = a.z + a.nz * r0;
     const a1x = a.x + a.nx * r1;
     const a1z = a.z + a.nz * r1;
+    const a0tx = a.x + a.nx * r0Top;
+    const a0tz = a.z + a.nz * r0Top;
+    const a1tx = a.x + a.nx * r1Top;
+    const a1tz = a.z + a.nz * r1Top;
 
     const b0x = b.x + b.nx * r0;
     const b0z = b.z + b.nz * r0;
     const b1x = b.x + b.nx * r1;
     const b1z = b.z + b.nz * r1;
+    const b0tx = b.x + b.nx * r0Top;
+    const b0tz = b.z + b.nz * r0Top;
+    const b1tx = b.x + b.nx * r1Top;
+    const b1tz = b.z + b.nz * r1Top;
 
     const vW = rW / uvScale;
-    const vhA = Math.abs(ay1 - ay0) / uvScale;
-    const vhB = Math.abs(by1 - by0) / uvScale;
+    const vWTop = rWTop / uvScale;
+    const vhA = Math.hypot(ay1 - ay0, topInset) / uvScale;
+    const vhB = Math.hypot(by1 - by0, topInset) / uvScale;
 
-    // Top face (+U): (a0, a1, b1, b0)
-    pushQuad(a0x, ay1, a0z, a1x, ay1, a1z, b1x, by1, b1z, b0x, by1, b0z, u0, 0, u0, vW, u1, vW, u1, 0);
-    // Bottom face (-U): (a0, b0, b1, a1)
+    // Top face (+U)
+    pushQuad(a0tx, ay1, a0tz, a1tx, ay1, a1tz, b1tx, by1, b1tz, b0tx, by1, b0tz, u0, 0, u0, vWTop, u1, vWTop, u1, 0);
+    // Bottom face (-U)
     pushQuad(a0x, ay0, a0z, b0x, by0, b0z, b1x, by0, b1z, a1x, ay0, a1z, u0, 0, u1, 0, u1, vW, u0, vW);
-    // Outer face (+N at r1): (a1_y0, b1_y0, b1_y1, a1_y1)
-    pushQuad(a1x, ay0, a1z, b1x, by0, b1z, b1x, by1, b1z, a1x, ay1, a1z, u0, 0, u1, 0, u1, vhB, u0, vhA);
-    // Inner face (-N at r0): (a0_y0, a0_y1, b0_y1, b0_y0)
-    pushQuad(a0x, ay0, a0z, a0x, ay1, a0z, b0x, by1, b0z, b0x, by0, b0z, u0, 0, u0, vhA, u1, vhB, u1, 0);
+    // Outer face (+N at r1)
+    pushQuad(a1x, ay0, a1z, b1x, by0, b1z, b1tx, by1, b1tz, a1tx, ay1, a1tz, u0, 0, u1, 0, u1, vhB, u0, vhA);
+    // Inner face (-N at r0)
+    pushQuad(a0x, ay0, a0z, a0tx, ay1, a0tz, b0tx, by1, b0tz, b0x, by0, b0z, u0, 0, u0, vhA, u1, vhB, u1, 0);
   }
 
   // Start cap (-T) & End cap (+T)
@@ -238,8 +252,8 @@ function buildSweptPrismGeometry(
     pushQuad(
       first.x + first.nx * r0, fy0, first.z + first.nz * r0,
       first.x + first.nx * r1, fy0, first.z + first.nz * r1,
-      first.x + first.nx * r1, fy1, first.z + first.nz * r1,
-      first.x + first.nx * r0, fy1, first.z + first.nz * r0,
+      first.x + first.nx * r1Top, fy1, first.z + first.nz * r1Top,
+      first.x + first.nx * r0Top, fy1, first.z + first.nz * r0Top,
       0, 0, rW / uvScale, 0, rW / uvScale, Math.abs(fy1 - fy0) / uvScale, 0, Math.abs(fy1 - fy0) / uvScale
     );
     const last = slices[slices.length - 1];
@@ -247,8 +261,8 @@ function buildSweptPrismGeometry(
     const ly1 = y1Fn(last);
     pushQuad(
       last.x + last.nx * r0, ly0, last.z + last.nz * r0,
-      last.x + last.nx * r0, ly1, last.z + last.nz * r0,
-      last.x + last.nx * r1, ly1, last.z + last.nz * r1,
+      last.x + last.nx * r0Top, ly1, last.z + last.nz * r0Top,
+      last.x + last.nx * r1Top, ly1, last.z + last.nz * r1Top,
       last.x + last.nx * r1, ly0, last.z + last.nz * r1,
       0, 0, 0, Math.abs(ly1 - ly0) / uvScale, rW / uvScale, Math.abs(ly1 - ly0) / uvScale, rW / uvScale, 0
     );
@@ -270,20 +284,21 @@ export function createRedLineYardGenerator(
     isSoftwareGl,
     regGeo,
     regMat,
+    regTex,
     pushStaticBoxCaster,
     finalizeBlockShadowMesh,
   } = ctx;
 
+  // Shared real Red Line subway model + hollow windowed shadow caster kit
+  const realRedTrainKit = createRealRedLineYardKit(mats, regGeo, regMat, regTex, isSoftwareGl);
+
   const ct = mats.countryTextures;
-  const ballastMat = regMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x625c53,
-      map: ct.gravelPath.map,
-      bumpMap: ct.gravelPath.bumpMap,
-      bumpScale: 0.06,
-      roughness: 0.96,
-    })
-  );
+  const ballastMat = mats.gravelBallast;
+  const tieMat = mats.mahoganyWood;
+  const railMat = mats.streetcarRailSteel;
+  const railBaseMat = mats.rustedIron;
+  const thirdRailCoverMat = mats.weatheredWood;
+
   const yardGrassMat = regMat(
     new THREE.MeshStandardMaterial({
       color: 0x5c7c40,
@@ -302,30 +317,34 @@ export function createRedLineYardGenerator(
       roughness: 0.96,
     })
   );
-  const redCarMat = regMat(
-    new THREE.MeshStandardMaterial({ color: 0x912523, roughness: 0.44, metalness: 0.34 })
-  );
-  const silverStripeMat = regMat(
-    new THREE.MeshStandardMaterial({ color: 0xbcc4cc, roughness: 0.35, metalness: 0.7 })
-  );
   const steelMat = regMat(
     new THREE.MeshStandardMaterial({ color: 0x2c343d, roughness: 0.48, metalness: 0.68 })
   );
+  const ceramicInsulatorMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.35, metalness: 0.05 })
+  );
+  const drumBlueMat = regMat(new THREE.MeshLambertMaterial({ color: 0x24405e }));
+  const toolRedMat = regMat(new THREE.MeshLambertMaterial({ color: 0x7c2119 }));
+  const pitDarkMat = regMat(new THREE.MeshLambertMaterial({ color: 0x0d0e10 }));
+  const targetWhiteMat = regMat(new THREE.MeshLambertMaterial({ color: 0xe6e1d5 }));
+  const shopSignMat = mats.createSubwaySignMaterial('IRT RED LINE · CAR REPAIR SHOP');
   const sigGreenMat = regMat(new THREE.MeshBasicMaterial({ color: 0x4aff78 }));
   const sigRedMat = regMat(new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
   const sigAmberMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffbe3b }));
-  const railMat = mats.streetcarRailSteel;
 
-  const tieGeo = regGeo(new THREE.BoxGeometry(0.24, 0.12, 2.35));
+  const tieGeo = regGeo(new THREE.BoxGeometry(0.26, 0.09, 2.30));
   const dirtPlaneGeo = regGeo(new THREE.PlaneGeometry(GRID_STEP, GRID_STEP));
   dirtPlaneGeo.rotateX(-Math.PI / 2);
   const centerColGeo = regGeo(new THREE.BoxGeometry(0.42, 5.8, 0.42));
   const sconceShadeGeo = regGeo(new THREE.BoxGeometry(0.32, 0.16, 0.24));
   const sconceBulbGeo = regGeo(new THREE.BoxGeometry(0.18, 0.14, 0.16));
+  const drumGeo = regGeo(new THREE.CylinderGeometry(0.30, 0.30, 0.92, 10));
+  const wheelGeo = regGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.13, 14).rotateX(Math.PI / 2));
+  const axleGeo = regGeo(new THREE.CylinderGeometry(0.075, 0.075, 1.66, 8).rotateX(Math.PI / 2));
 
   /**
    * Builds curved double-track underground tunnel geometry (walls, ceiling, trackbed, rails,
-   * third rails, ties, center columns, and warm wall sconces) over a slice array in block-local space.
+   * covered third rails, creosote ties, center columns, and warm wall sconces) over a slice array.
    */
   function populateCurvedTunnelIntoGroup(
     targetGroup: THREE.Group,
@@ -377,33 +396,51 @@ export function createRedLineYardGenerator(
       targetGroup.add(ceilMesh);
     }
 
-    // Dual track running rails + safety-yellow live third rail (inner side of each track)
+    // Dual track steel running rails + authentic rusted-iron third rail with timber protection coverboard
     for (const trackOffset of [DIAG_TRACK_V, -DIAG_TRACK_V] as const) {
       for (const railHalf of [-0.72, 0.72] as const) {
+        const baseGeo = buildSweptPrismGeometry(
+          slices,
+          trackOffset + railHalf - 0.08,
+          trackOffset + railHalf + 0.08,
+          (s) => s.yRail - 0.115,
+          (s) => s.yRail - 0.085,
+          8
+        );
+        targetGroup.add(new THREE.Mesh(baseGeo, railBaseMat));
         const rGeo = buildSweptPrismGeometry(
           slices,
           trackOffset + railHalf - 0.05,
           trackOffset + railHalf + 0.05,
-          (s) => s.yRail - 0.14,
+          (s) => s.yRail - 0.095,
           (s) => s.yRail,
           8
         );
         targetGroup.add(new THREE.Mesh(rGeo, railMat));
       }
-      // Live third rail on the center-facing side of each track
-      const thirdR = trackOffset + (trackOffset > 0 ? -1.2 : 1.2);
-      const thirdGeo = buildSweptPrismGeometry(
+      // Covered third rail on center-facing side of each track (iron conductor + timber coverboard)
+      const thirdR = trackOffset + (trackOffset > 0 ? -1.18 : 1.18);
+      const thirdRailGeo = buildSweptPrismGeometry(
         slices,
-        thirdR - 0.08,
-        thirdR + 0.08,
-        (s) => s.yRail - 0.14,
-        (s) => s.yRail + 0.05,
+        thirdR - 0.045,
+        thirdR + 0.045,
+        (s) => s.yRail - 0.08,
+        (s) => s.yRail + 0.03,
         8
       );
-      targetGroup.add(new THREE.Mesh(thirdGeo, mats.subwaySafetyYellow));
+      targetGroup.add(new THREE.Mesh(thirdRailGeo, railBaseMat));
+      const coverGeo = buildSweptPrismGeometry(
+        slices,
+        thirdR - 0.09,
+        thirdR + 0.09,
+        (s) => s.yRail + 0.06,
+        (s) => s.yRail + 0.105,
+        8
+      );
+      targetGroup.add(new THREE.Mesh(coverGeo, thirdRailCoverMat));
     }
 
-    // Wooden sleepers, center rusted-iron I-beam columns, and brass wall sconces along the curve
+    // Creosote wooden sleepers, center rusted-iron I-beam columns, and brass wall sconces along the curve
     const tieMats: THREE.Matrix4[] = [];
     const colMats: THREE.Matrix4[] = [];
     const shadeMats: THREE.Matrix4[] = [];
@@ -424,7 +461,7 @@ export function createRedLineYardGenerator(
       const yaw = Math.atan2(-dz, dx);
       const pitch = Math.atan2(dy, segLen);
 
-      const tieStep = 1.45;
+      const tieStep = 0.95;
       let d = tieStep - distSinceTie;
       while (d <= segLen) {
         const f = d / segLen;
@@ -432,7 +469,7 @@ export function createRedLineYardGenerator(
         const mz = THREE.MathUtils.lerp(a.z, b.z, f);
         const mnx = THREE.MathUtils.lerp(a.nx, b.nx, f);
         const mnz = THREE.MathUtils.lerp(a.nz, b.nz, f);
-        const my = THREE.MathUtils.lerp(a.yRail, b.yRail, f) - 0.14;
+        const my = THREE.MathUtils.lerp(a.yRail, b.yRail, f) - 0.135;
         for (const tr of [DIAG_TRACK_V, -DIAG_TRACK_V] as const) {
           _yardDummy.position.set(mx + mnx * tr, my, mz + mnz * tr);
           _yardDummy.rotation.set(0, yaw, pitch);
@@ -507,7 +544,9 @@ export function createRedLineYardGenerator(
     }
 
     if (tieMats.length > 0) {
-      targetGroup.add(buildInstancedMeshFromMatrices(tieGeo, mats.weatheredWood, tieMats));
+      const tieInst = buildInstancedMeshFromMatrices(tieGeo, tieMat, tieMats);
+      tieInst.receiveShadow = true;
+      targetGroup.add(tieInst);
     }
     if (colMats.length > 0) {
       targetGroup.add(buildInstancedMeshFromMatrices(centerColGeo, mats.rustedIron, colMats));
@@ -577,8 +616,8 @@ export function createRedLineYardGenerator(
    * Builds one of the 4 axis-aligned Red Line yard blocks on row bz = -29 (rotY = 0):
    * - (-30, -29): Single Tunnel Portal & Open-Cut Ramp
    * - (-31, -29): Switching Yard Throat & Yardmaster Control Tower
-   * - (-32, -29): Storage Yard & Carhouse Repair Workshop
-   * - (-33, -29): 180° Surface Turnaround Balloon Loop
+   * - (-32, -29): Storage Yard, Real Red Line Consists & Carhouse Repair Workshop
+   * - (-33, -29): 180° Surface Turnaround Balloon Loop & Traction Substation
    */
   function buildRedLineYardBlock(
     bx: number,
@@ -674,40 +713,153 @@ export function createRedLineYardGenerator(
     };
 
     const tieMatrices: THREE.Matrix4[] = [];
-    const pushTie = (lx: number, y: number, lz: number, pitch = 0, yaw = 0) => {
+    const pushTie = (lx: number, y: number, lz: number, pitch = 0, yaw = 0, scaleZ = 1) => {
       _yardDummy.position.set(lx, y, lz);
       _yardDummy.rotation.set(0, yaw, pitch);
-      _yardDummy.scale.set(1, 1, 1);
+      _yardDummy.scale.set(1, 1, scaleZ);
       _yardDummy.updateMatrix();
       tieMatrices.push(_yardDummy.matrix.clone());
     };
 
-    // Detailed 1930s Art Deco crimson Red Line subway car parked on yard storage track (axis-aligned along X)
-    const addParkedRedCar = (lxCenter: number, lzTrack: number, baseY = 0.26, lit = true) => {
-      const carLen = 14.4;
-      addBox(carLen - 0.6, 0.36, 2.55, lxCenter, baseY + 0.56, lzTrack, steelMat, 6, false);
-      for (const bOff of [-4.2, 4.2]) {
-        addBox(2.2, 0.44, 1.95, lxCenter + bOff, baseY + 0.32, lzTrack, mats.rustedIron, 4, false);
+    /** Adds a straight horizontal track run (iron base flanges + steel rail heads + creosote ties). */
+    const addStraightTrack = (
+      xMin: number,
+      xMax: number,
+      tz: number,
+      railY: number,
+      tieStep = 0.88
+    ) => {
+      const len = xMax - xMin;
+      if (len <= 0.05) return;
+      const midX = 0.5 * (xMin + xMax);
+      for (const railOff of [-0.72, 0.72] as const) {
+        // Dark rusted-iron rail base / continuous tie plate flange
+        addBox(len, 0.03, 0.16, midX, railY - 0.10, tz + railOff, railBaseMat, 8, false);
+        // Steel running rail head resting squarely on top of the ties (top at exact railY)
+        addBox(len, 0.095, 0.095, midX, railY - 0.0475, tz + railOff, railMat, 8, false);
       }
-      addBox(carLen, 2.52, 2.86, lxCenter, baseY + 1.96, lzTrack, redCarMat, 8, true);
-      addBox(carLen + 0.04, 0.22, 2.9, lxCenter, baseY + 1.56, lzTrack, silverStripeMat, 8, false);
-      addBox(carLen - 0.3, 0.32, 2.66, lxCenter, baseY + 3.32, lzTrack, steelMat, 8, false);
-      addBox(carLen - 1.8, 0.24, 1.55, lxCenter, baseY + 3.56, lzTrack, mats.sootConcrete, 8, false);
-      for (const wOff of [-4.8, -2.4, 0, 2.4, 4.8]) {
-        addBox(
-          1.5,
-          0.92,
-          2.9,
-          lxCenter + wOff,
-          baseY + 2.32,
-          lzTrack,
-          lit ? mats.windowWarmLit : mats.windowDark,
-          4,
-          false
-        );
+      for (let tx = xMin + tieStep * 0.5; tx <= xMax - tieStep * 0.35; tx += tieStep) {
+        pushTie(tx, railY - 0.135, tz);
       }
-      addBox(carLen + 0.08, 0.34, 0.42, lxCenter, baseY + 1.24, lzTrack, sigAmberMat, 2, false);
-      pushCollider(lxCenter, lzTrack, carLen * 0.5, 1.5, baseY + 3.7, baseY);
+    };
+
+    /**
+     * Adds authentic 1930s IRT/subway covered third rail: rusted-iron conductor rail, porcelain
+     * insulator blocks & iron support brackets, wooden protection coverboard, and optional yellow end-ramps.
+     */
+    const addCoveredThirdRail = (
+      xMin: number,
+      xMax: number,
+      railZ: number,
+      railY: number,
+      rampWest = false,
+      rampEast = false
+    ) => {
+      const len = xMax - xMin;
+      if (len <= 0.4) return;
+      const midX = 0.5 * (xMin + xMax);
+      // Steel/iron live conductor rail
+      addBox(len, 0.10, 0.08, midX, railY - 0.02, railZ, railBaseMat, 8, false);
+      // Elevated weathered timber protection coverboard
+      addBox(len, 0.045, 0.18, midX, railY + 0.085, railZ, thirdRailCoverMat, 8, false);
+      // Periodic insulator pots & coverboard support brackets
+      const bracketStep = 3.6;
+      for (let bxPos = xMin + 1.2; bxPos <= xMax - 1.0; bxPos += bracketStep) {
+        addBox(0.14, 0.09, 0.14, bxPos, railY - 0.105, railZ, ceramicInsulatorMat, 2, false);
+        addBox(0.08, 0.16, 0.06, bxPos, railY + 0.01, railZ + 0.08, railBaseMat, 2, false);
+      }
+      // Small safety-yellow tapered end-ramps ONLY at switch gaps
+      if (rampWest) {
+        addBox(0.48, 0.055, 0.14, xMin - 0.20, railY + 0.04, railZ, mats.subwaySafetyYellow, 2, false, 0, 0.22);
+      }
+      if (rampEast) {
+        addBox(0.48, 0.055, 0.14, xMax + 0.20, railY + 0.04, railZ, mats.subwaySafetyYellow, 2, false, 0, -0.22);
+      }
+    };
+
+    /** Adds a detailed cast-iron harp switch stand with target vane, throw lever, and switch lamp. */
+    const addHarpSwitchStand = (lx: number, lz: number, baseY: number, greenAspect = false) => {
+      addBox(0.44, 0.14, 0.44, lx, baseY + 0.07, lz, mats.sootConcrete, 2, false);
+      addBox(0.28, 0.24, 0.28, lx, baseY + 0.24, lz, steelMat, 2, true);
+      addBox(0.075, 1.08, 0.075, lx, baseY + 0.80, lz, steelMat, 2, true);
+      // Weighted throw lever arm
+      addBox(0.06, 0.48, 0.06, lx + 0.14, baseY + 0.42, lz, mats.rustedIron, 2, false, 0, -0.52);
+      // Painted red/white diamond target vanes
+      addBox(0.04, 0.28, 0.30, lx, baseY + 1.02, lz, toolRedMat, 2, false);
+      addBox(0.28, 0.28, 0.04, lx, baseY + 1.02, lz, targetWhiteMat, 2, false);
+      // Top switch lantern
+      addBox(0.16, 0.18, 0.16, lx, baseY + 1.38, lz, steelMat, 2, false);
+      addBox(0.18, 0.10, 0.10, lx, baseY + 1.38, lz, greenAspect ? sigGreenMat : sigAmberMat, 2, false);
+    };
+
+    /** Adds a hooded double-faced signal head mounted on a mast or gantry. */
+    const addSignalHead = (
+      lx: number,
+      y: number,
+      lz: number,
+      topMat: THREE.Material,
+      botMat: THREE.Material,
+      castShadow = false
+    ) => {
+      addBox(0.44, 1.12, 0.46, lx, y, lz, steelMat, 4, castShadow);
+      addBox(0.48, 0.24, 0.24, lx, y + 0.24, lz, topMat, 2, false);
+      addBox(0.48, 0.24, 0.24, lx, y - 0.24, lz, botMat, 2, false);
+      // Metal hood visors on both east and west faces
+      for (const sgn of [-1, 1] as const) {
+        addBox(0.26, 0.04, 0.30, lx + sgn * 0.32, y + 0.38, lz, steelMat, 2, false);
+        addBox(0.26, 0.04, 0.30, lx + sgn * 0.32, y - 0.10, lz, steelMat, 2, false);
+      }
+    };
+
+    /** Adds a wayside cast-iron electrical relay cabinet with concrete pad & shadow caster. */
+    const addRelayCabinet = (lx: number, lz: number, baseY = 0.10) => {
+      addBox(1.18, 0.16, 0.78, lx, baseY + 0.08, lz, mats.sootConcrete, 4, false);
+      addBox(1.02, 1.56, 0.62, lx, baseY + 0.94, lz, steelMat, 4, true);
+      addBox(1.10, 0.08, 0.70, lx, baseY + 1.74, lz, mats.rustedIron, 4, false);
+      addBox(0.06, 0.42, 0.06, lx, baseY + 0.96, lz + 0.33, mats.agedBrass, 2, false);
+      pushCollider(lx, lz, 0.62, 0.42, baseY + 1.8, baseY);
+    };
+
+    /** Adds a stack of weathered spare railroad ties with shadow caster. */
+    const addTieStack = (lx: number, lz: number, baseY = 0.06, tiers = 4) => {
+      for (let k = 0; k < tiers; k++) {
+        for (let r = 0; r < 3; r++) {
+          addBox(2.35, 0.14, 0.24, lx, baseY + 0.07 + k * 0.145, lz + (r - 1) * 0.29, tieMat, 4, false);
+        }
+      }
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, baseY + tiers * 0.072, lz, 2.35, tiers * 0.145, 0.90);
+      pushCollider(lx, lz, 1.22, 0.48, baseY + tiers * 0.15, baseY);
+    };
+
+    /** Adds an authentic real Red Line subway consist using the exact running Red Line model + windowed shadow casters. */
+    const addRealParkedRedConsist = (
+      lxCenter: number,
+      lzTrack: number,
+      carCount: 1 | 2 | 3 | 4,
+      baseY = RED_YARD_SURFACE_RAIL_Y,
+      lit = true,
+      yaw = 0,
+      openDoorSide: -1 | 0 | 1 = 0
+    ) => {
+      const consist = realRedTrainKit.createParkedConsist(carCount, lit, openDoorSide);
+      consist.position.set(lxCenter, baseY, lzTrack);
+      consist.rotation.y = yaw;
+      surfaceGroup.add(consist);
+
+      realRedTrainKit.pushConsistCasters(
+        staticCasters,
+        cx,
+        cz,
+        lxCenter,
+        baseY,
+        lzTrack,
+        carCount,
+        yaw,
+        openDoorSide
+      );
+
+      const halfLen = realRedTrainKit.getConsistLength(carCount) * 0.5;
+      pushCollider(lxCenter, lzTrack, halfLen, 1.52, baseY + 4.15, baseY);
     };
 
     const isPortal = bx === RED_YARD_PORTAL_BX; // -30
@@ -731,22 +883,17 @@ export function createRedLineYardGenerator(
       addBox(turfW, 0.09, 58.0, turfMidX, 0.0, 0, yardGrassMat, 14, false);
     } else {
       // (-30, -29): Flanking perimeter dirt roads + grass embankments around the open-cut trench
-      // North & South country dirt roads (lz in [-35, -29] and [+29, +35])
       addBox(GRID_STEP, 0.08, 6.0, 0, -0.04, -32.0, dirtRoadMat, 12, false);
       addBox(GRID_STEP, 0.08, 6.0, 0, -0.04, 32.0, dirtRoadMat, 12, false);
-      // East country dirt road (lx in [+29, +35], lz in [-29, +29]) above covered curved tunnel
       addBox(6.0, 0.08, 58.0, 32.0, -0.04, 0, dirtRoadMat, 12, false);
-      // North & South grass embankments flanking the open-cut trench (lz in [-29, -10.2] & [+10.2, +29])
       addBox(64.0, 0.09, 18.8, -3.0, 0.0, -19.6, yardGrassMat, 14, false);
       addBox(64.0, 0.09, 18.8, -3.0, 0.0, 19.6, yardGrassMat, 14, false);
-      // Grass turf roof deck covering the subterranean tunnel east of portal (lx in [portalLocalX, +29])
       const coverW = 29.0 - portalLocalX;
       addBox(coverW, 0.09, 20.4, portalLocalX + coverW * 0.5, 0.0, 0, yardGrassMat, 14, false);
     }
 
     if (isPortal) {
       // 1. Subterranean curved-to-straight tunnel east of the single portal headwall (lx in [+19, +35])
-      // Kept inside surfaceGroup so players approaching from the yard see right into the lit curved tunnel!
       const subSlices = sampleCurvedTunnelSlices(
         RED_NW_CURVE_SEAM_THETA - 0.004,
         Math.PI / 4,
@@ -754,7 +901,6 @@ export function createRedLineYardGenerator(
         cx,
         cz
       );
-      // Append final short straight underground approach from x = RED_NW_CURVE_CX (-2079.5) to portal (-2081.0)
       const portalS = RED_NW_CURVE_CENTER_LEN + (RED_NW_CURVE_CX - RED_YARD_PORTAL_WORLD_X);
       subSlices.push({
         x: portalLocalX,
@@ -771,50 +917,35 @@ export function createRedLineYardGenerator(
       const portalRailY = evalRedRailYAtCenterS(portalS);
       const portalClearH = evalCurvedTunnelClearHeight(portalS);
       const lintelBotY = portalRailY + portalClearH; // ~ -0.44m
-      const headwallTopY = 2.15;
+      const headwallTopY = 2.35;
       const lintelH = headwallTopY - lintelBotY;
       // Overhead lintel spanning full double-track opening (lz in [-10.6, +10.6])
-      addBox(
-        2.2,
-        lintelH,
-        21.2,
-        portalLocalX + 0.6,
-        lintelBotY + lintelH * 0.5,
-        0,
-        mats.sootConcrete,
-        10,
-        true
-      );
-      addBox(2.55, 0.36, 21.8, portalLocalX + 0.6, headwallTopY + 0.18, 0, mats.limestone, 10, false);
-      // Side portal pilasters
+      addBox(2.2, lintelH, 21.4, portalLocalX + 0.6, lintelBotY + lintelH * 0.5, 0, mats.sootConcrete, 10, true);
+      addBox(2.6, 0.36, 22.0, portalLocalX + 0.6, headwallTopY + 0.18, 0, mats.limestone, 10, true);
+      // Stepped Art Deco parapet crown above the center keystone
+      addBox(2.3, 0.72, 9.2, portalLocalX + 0.6, headwallTopY + 0.52, 0, mats.sootConcrete, 8, true);
+      addBox(2.55, 0.24, 9.6, portalLocalX + 0.6, headwallTopY + 0.94, 0, mats.limestone, 8, true);
+      // Side portal pilasters & wing buttresses
       const pilasterH = headwallTopY - (portalRailY - 0.4);
       for (const sgn of [-1, 1] as const) {
-        addBox(
-          2.4,
-          pilasterH,
-          1.4,
-          portalLocalX + 0.6,
-          portalRailY - 0.4 + pilasterH * 0.5,
-          sgn * 9.9,
-          mats.sootConcrete,
-          8,
-          true
-        );
-        addBox(2.6, 0.35, 1.7, portalLocalX + 0.6, headwallTopY + 0.35, sgn * 9.9, mats.limestone, 6, false);
+        addBox(2.5, pilasterH, 1.5, portalLocalX + 0.6, portalRailY - 0.4 + pilasterH * 0.5, sgn * 9.95, mats.sootConcrete, 8, true);
+        addBox(2.75, 0.36, 1.8, portalLocalX + 0.6, headwallTopY + 0.36, sgn * 9.95, mats.limestone, 6, true);
+        // Sloped concrete wing buttress flanking the portal into the grass embankment
+        addBox(3.4, 2.2, 0.85, portalLocalX + 0.8, 1.15, sgn * 11.4, mats.sootConcrete, 8, true);
+        addBox(3.6, 0.22, 1.02, portalLocalX + 0.8, 2.32, sgn * 11.4, mats.limestone, 6, false);
       }
       // Art Deco crimson & brass Red Line portal keystone plaque
-      addBox(0.28, 0.72, 6.4, portalLocalX - 0.58, headwallTopY - 0.65, 0, mats.velvetCrimson, 6, false);
-      addBox(0.32, 0.12, 6.6, portalLocalX - 0.58, headwallTopY - 0.25, 0, mats.agedBrass, 6, false);
-      addBox(0.32, 0.12, 6.6, portalLocalX - 0.58, headwallTopY - 1.05, 0, mats.agedBrass, 6, false);
-      // Portal aspect signals (Green over outbound north track lz=-6, Amber over inbound south track lz=+6)
-      addBox(0.36, 0.95, 0.42, portalLocalX - 0.65, lintelBotY + 0.55, -DIAG_TRACK_V, steelMat, 2, false);
-      addBox(0.4, 0.26, 0.26, portalLocalX - 0.68, lintelBotY + 0.72, -DIAG_TRACK_V, sigGreenMat, 2, false);
-      addBox(0.36, 0.95, 0.42, portalLocalX - 0.65, lintelBotY + 0.55, DIAG_TRACK_V, steelMat, 2, false);
-      addBox(0.4, 0.26, 0.26, portalLocalX - 0.68, lintelBotY + 0.72, DIAG_TRACK_V, sigAmberMat, 2, false);
-      pushLight(portalLocalX - 2.5, lintelBotY + 0.15, 0, 0xffd284, 15, 30);
+      addBox(0.28, 0.78, 6.8, portalLocalX - 0.58, headwallTopY - 0.62, 0, mats.velvetCrimson, 6, false);
+      addBox(0.32, 0.12, 7.0, portalLocalX - 0.58, headwallTopY - 0.20, 0, mats.agedBrass, 6, false);
+      addBox(0.32, 0.12, 7.0, portalLocalX - 0.58, headwallTopY - 1.04, 0, mats.agedBrass, 6, false);
+      // Hooded portal aspect signals over outbound north track (lz = -6) & inbound south track (lz = +6)
+      addSignalHead(portalLocalX - 0.72, lintelBotY + 0.62, -DIAG_TRACK_V, sigGreenMat, sigAmberMat, true);
+      addSignalHead(portalLocalX - 0.72, lintelBotY + 0.62, DIAG_TRACK_V, sigAmberMat, sigRedMat, true);
+      pushLight(portalLocalX - 2.5, lintelBotY + 0.25, 0, 0xffd284, 15, 30);
 
-      // 3. Axis-Aligned Open-Cut Concrete Ramp Trench (lx from +19.0 down to -35.0)
-      const segs = 16;
+      // 3. Smooth 24-Segment Axis-Aligned Open-Cut Concrete Ramp Trench (lx from +19.0 down to -35.0)
+      //    NO horizontal cross-beams across the ramp — open cleanly to the sky!
+      const segs = 24;
       const xStart = portalLocalX; // +19.0
       const xEnd = -35.0;
       const segDx = (xEnd - xStart) / segs; // negative (going West)
@@ -829,264 +960,440 @@ export function createRedLineYardGenerator(
         const yRailA = evalRedRailYAtCenterS(sA);
         const yRailB = evalRedRailYAtCenterS(sB);
         const yRailM = (yRailA + yRailB) * 0.5;
-        // BoxGeometry extends along +X, so moving from xb (west, higher) to xa (east, lower): dy/dx = (yRailA - yRailB) / segLenX
         const pitch = Math.atan2(yRailA - yRailB, segLenX);
         const slopeLen = Math.hypot(segLenX, yRailA - yRailB);
 
-        // Sloped crushed-stone ballast trackbed
-        addBox(slopeLen + 0.14, 0.34, 19.6, xm, yRailM - 0.31, 0, ballastMat, 12, false, 0, pitch);
+        // Sloped crushed-stone railway ballast trackbed
+        addBox(slopeLen + 0.14, 0.34, 19.6, xm, yRailM - 0.33, 0, ballastMat, 12, false, 0, pitch);
 
         // Dual running tracks (lz = -6.0 Outbound West, lz = +6.0 Inbound East)
         for (const tz of [-DIAG_TRACK_V, DIAG_TRACK_V] as const) {
-          addBox(slopeLen + 0.12, 0.14, 0.1, xm, yRailM - 0.07, tz - 0.72, railMat, 8, false, 0, pitch);
-          addBox(slopeLen + 0.12, 0.14, 0.1, xm, yRailM - 0.07, tz + 0.72, railMat, 8, false, 0, pitch);
-          addBox(
-            slopeLen + 0.1,
-            0.16,
-            0.15,
-            xm,
-            yRailM - 0.03,
-            tz + (tz < 0 ? 1.2 : -1.2),
-            mats.subwaySafetyYellow,
-            8,
-            false,
-            0,
-            pitch
-          );
-          for (let s = 0; s < 3; s++) {
-            const frac = (s + 0.5) / 3;
+          for (const railOff of [-0.72, 0.72] as const) {
+            addBox(slopeLen + 0.10, 0.03, 0.16, xm, yRailM - 0.10, tz + railOff, railBaseMat, 8, false, 0, pitch);
+            addBox(slopeLen + 0.10, 0.095, 0.095, xm, yRailM - 0.0475, tz + railOff, railMat, 8, false, 0, pitch);
+          }
+          // Authentic covered third rail (iron conductor rail + weathered wood coverboard)
+          const thirdZ = tz + (tz < 0 ? 1.18 : -1.18);
+          addBox(slopeLen + 0.08, 0.10, 0.08, xm, yRailM - 0.02, thirdZ, railBaseMat, 8, false, 0, pitch);
+          addBox(slopeLen + 0.08, 0.045, 0.18, xm, yRailM + 0.085, thirdZ, thirdRailCoverMat, 8, false, 0, pitch);
+
+          // Dense creosote wooden ties (~0.90m spacing)
+          const subTies = 3;
+          for (let s = 0; s < subTies; s++) {
+            const frac = (s + 0.5) / subTies;
             pushTie(
               THREE.MathUtils.lerp(xa, xb, frac),
-              THREE.MathUtils.lerp(yRailA, yRailB, frac) - 0.14,
+              THREE.MathUtils.lerp(yRailA, yRailB, frac) - 0.135,
               tz,
               pitch
             );
           }
         }
 
-        // Stepped concrete retaining walls & steel railings along trench rim where cut is below ground
+        // Stepped concrete retaining walls & riveted guardrails along trench rim (cast shadows down into the ramp!)
         const minTrackY = Math.min(yRailA, yRailB) - 0.25;
-        if (minTrackY < -0.15) {
-          const wallH = Math.max(0.6, 0.38 - minTrackY);
+        if (minTrackY < -0.05) {
+          const wallH = Math.max(0.55, 0.42 - minTrackY);
+          const castWallShadow = i % 2 === 0;
           for (const sgn of [-1, 1] as const) {
-            addBox(segLenX + 0.12, wallH, 0.72, xm, 0.38 - wallH * 0.5, sgn * 10.0, mats.sootConcrete, 10, false);
-            addBox(segLenX + 0.12, 0.2, 0.94, xm, 0.44, sgn * 10.0, mats.limestone, 10, false);
-            addBox(segLenX + 0.12, 0.09, 0.09, xm, 1.32, sgn * 10.0, steelMat, 6, false);
-            addBox(0.11, 0.85, 0.11, xa, 0.9, sgn * 10.0, steelMat, 4, false);
+            addBox(segLenX + 0.10, wallH, 0.74, xm, 0.42 - wallH * 0.5, sgn * 10.0, mats.sootConcrete, 10, castWallShadow);
+            addBox(segLenX + 0.10, 0.18, 0.96, xm, 0.50, sgn * 10.0, mats.limestone, 10, false);
+            addBox(segLenX + 0.10, 0.075, 0.075, xm, 1.38, sgn * 10.0, steelMat, 6, false);
+            addBox(segLenX + 0.10, 0.06, 0.06, xm, 0.94, sgn * 10.0, steelMat, 6, false);
+            if (i % 2 === 0) {
+              addBox(0.10, 0.88, 0.10, xa, 0.94, sgn * 10.0, steelMat, 4, false);
+            }
           }
         }
-
-        // Overhead riveted steel trench cross-struts where the trench is deep (cleared well above train roofs!)
-        if (i < 6 && i % 2 === 1 && yRailM < -2.8) {
-          addBox(0.5, 0.55, 20.4, xm, 0.12, 0, steelMat, 8, true);
-        }
       }
+
+      // Smooth ballast widening apron where the ramp exits west into the switching yard throat (lx in [-35, -24])
+      addBox(11.2, 0.11, 25.0, -29.4, 0.055, 0, ballastMat, 12, false);
+
+      // Wayside details along ramp embankments: concrete cable trough, relay cabinet, & twin gooseneck yard lamps
+      addBox(46.0, 0.22, 0.42, -5.0, 0.15, -11.4, mats.sootConcrete, 10, false);
+      addRelayCabinet(-10.0, -13.2, 0.04);
+      addTieStack(-22.0, 14.5, 0.04, 3);
+      for (const [lxLamp, lzLamp] of [[-12.0, -11.6], [8.0, 11.6], [-24.0, 11.6]] as const) {
+        addBox(0.20, 5.2, 0.20, lxLamp, 2.6, lzLamp, steelMat, 4, true);
+        addBox(0.14, 0.14, 1.4, lxLamp, 5.15, lzLamp - Math.sign(lzLamp) * 0.65, steelMat, 2, false);
+        addBox(0.42, 0.20, 0.42, lxLamp, 5.02, lzLamp - Math.sign(lzLamp) * 1.25, mats.windowWarmLit, 2, false);
+      }
+      pushLight(-12.0, 4.9, -10.5, 0xffd284, 12, 26);
+      pushLight(8.0, 4.9, 10.5, 0xffd284, 12, 26);
 
       // Retaining wall rim colliders along the deep ramp cut
       pushCollider(-3.0, -10.05, 22.0, 0.45, 2.0, -1.0);
       pushCollider(-3.0, 10.05, 22.0, 0.45, 2.0, -1.0);
-      pushCollider(portalLocalX + 0.6, 0, 1.2, 10.6, headwallTopY + 0.4, lintelBotY);
-      pushLight(-14.0, 4.6, -11.0, 0xffd284, 12, 26);
+      pushCollider(portalLocalX + 0.6, 0, 1.3, 10.6, headwallTopY + 1.1, lintelBotY);
     } else if (isThroat || isStorage) {
       // AXIS-ALIGNED SURFACE SWITCHING YARD (-31, -29) & (-32, -29)
       const railY = RED_YARD_SURFACE_RAIL_Y;
-      // Wide crushed-stone yard ballast bed (continuous across block seams, inside north/south dirt roads)
-      addBox(GRID_STEP, 0.14, 32.4, 0, 0.07, 0, ballastMat, 14, false);
+      // Wide crushed-stone railway ballast bed with gentle outer gravel shoulders
+      addBox(GRID_STEP, 0.11, 32.8, 0, 0.055, 0, ballastMat, 14, false);
+      for (const sgn of [-1, 1] as const) {
+        addBox(GRID_STEP, 0.06, 1.4, 0, 0.03, sgn * 17.0, ballastMat, 10, false);
+      }
 
       // 1. Live Mainline Loop Leads (lz = -6.0 Outbound West, lz = +6.0 Inbound East):
       //    ALWAYS 100% continuous and obstacle-free across the entire yard!
       for (const tz of [-DIAG_TRACK_V, DIAG_TRACK_V] as const) {
-        addBox(GRID_STEP, 0.14, 0.1, 0, railY - 0.07, tz - 0.72, railMat, 10, false);
-        addBox(GRID_STEP, 0.14, 0.1, 0, railY - 0.07, tz + 0.72, railMat, 10, false);
-        addBox(
-          GRID_STEP,
-          0.16,
-          0.15,
-          0,
-          railY - 0.03,
-          tz + (tz < 0 ? 1.2 : -1.2),
-          mats.subwaySafetyYellow,
-          10,
-          false
-        );
-        for (let tx = -34.2; tx <= 34.2; tx += 1.45) {
-          pushTie(tx, railY - 0.14, tz);
-        }
-      }
-
-      // 2. Parallel Storage Sidings (lz = -12.0, 0.0, +12.0)
-      const sidingMinX = isStorage ? -26.5 : -35.0;
-      const sidingMaxX = isThroat ? 12.0 : 35.0;
-      const sidingLen = sidingMaxX - sidingMinX;
-      const sidingMidX = (sidingMinX + sidingMaxX) * 0.5;
-      for (const sz of [-12.0, 0.0, 12.0] as const) {
-        addBox(sidingLen, 0.14, 0.1, sidingMidX, railY - 0.07, sz - 0.72, railMat, 10, false);
-        addBox(sidingLen, 0.14, 0.1, sidingMidX, railY - 0.07, sz + 0.72, railMat, 10, false);
-        addBox(sidingLen, 0.15, 0.14, sidingMidX, railY - 0.03, sz + 1.2, mats.subwaySafetyYellow, 10, false);
-        for (let tx = sidingMinX + 0.7; tx <= sidingMaxX - 0.7; tx += 1.45) {
-          pushTie(tx, railY - 0.14, sz);
+        addStraightTrack(-35.0, 35.0, tz, railY, 0.88);
+        const thirdZ = tz + (tz < 0 ? 1.18 : -1.18);
+        if (isThroat) {
+          // Gap third rail cleanly across the switch turnout ladder (x in [+1.5, +32.5]) so it never clips turnouts!
+          addCoveredThirdRail(-35.0, 1.2, thirdZ, railY, false, true);
+          addCoveredThirdRail(32.8, 35.0, thirdZ, railY, true, false);
+        } else {
+          addCoveredThirdRail(-35.0, 35.0, thirdZ, railY);
         }
       }
 
       if (isThroat) {
-        // Turnout ladder switch leads fanning from live tracks (lz = ±6) into storage sidings (-12, 0, +12)
-        const switchLeads: Array<[number, number, number, number]> = [
-          [32.0, -6.0, 10.0, -12.0],
-          [28.0, -6.0, 6.0, 0.0],
-          [28.0, 6.0, 6.0, 0.0],
-          [32.0, 6.0, 10.0, 12.0],
-        ];
-        for (const [x0, z0, x1, z1] of switchLeads) {
-          const dx = x1 - x0;
-          const dz = z1 - z0;
-          const sLen = Math.hypot(dx, dz);
-          const sYaw = Math.atan2(-dz, dx);
-          const xm = (x0 + x1) * 0.5;
-          const zm = (z0 + z1) * 0.5;
-          const nx = -dz / sLen;
-          const nz = dx / sLen;
-          addBox(sLen, 0.14, 0.1, xm + nx * 0.72, railY - 0.07, zm + nz * 0.72, railMat, 8, false, sYaw);
-          addBox(sLen, 0.14, 0.1, xm - nx * 0.72, railY - 0.07, zm - nz * 0.72, railMat, 8, false, sYaw);
-          // Manual switch throw stand beside turnout frog
-          const standZ = z0 + Math.sign(z1 - z0) * 2.05;
-          addBox(0.32, 0.95, 0.32, x0 - 2.8, 0.56, standZ, steelMat, 2, false);
-          addBox(0.12, 0.34, 0.34, x0 - 2.8, 1.05, standZ, sigAmberMat, 2, false);
-        }
+        // 2. Storage Sidings on Throat Block (-31, -29):
+        //    Each siding starts EXACTLY where its smooth curved turnout joins — ZERO protruding dead stubs!
+        addStraightTrack(-35.0, 6.0, -12.0, railY, 0.88);
+        addCoveredThirdRail(-35.0, 4.4, -12.0 + 1.18, railY, false, true);
 
-        // Riveted Steel Overhead Signal Gantry spanning all 5 tracks at lx = +14.0 (clear height 6.1m)
-        addBox(0.75, 6.9, 0.75, 14.0, 3.45, -16.2, steelMat, 6, true);
-        addBox(0.75, 6.9, 0.75, 14.0, 3.45, 16.2, steelMat, 6, true);
-        addBox(0.85, 0.85, 33.4, 14.0, 6.75, 0, steelMat, 12, true);
+        addStraightTrack(-35.0, 2.0, 0.0, railY, 0.88);
+        addCoveredThirdRail(-35.0, 0.4, 0.0 + 1.18, railY, false, true);
+
+        addStraightTrack(-35.0, 6.0, 12.0, railY, 0.88);
+        addCoveredThirdRail(-35.0, 4.4, 12.0 - 1.18, railY, false, true);
+
+        // 3. Smooth Cosine S-Curve Turnout Switches (with curved steel rails, iron bases, ties, guard rails & harp stands!)
+        const addSmoothTurnout = (
+          xStartT: number,
+          zStartT: number,
+          xEndT: number,
+          zEndT: number,
+          greenStand: boolean
+        ) => {
+          const steps = 16;
+          const pts: Array<{ x: number; z: number }> = [];
+          for (let i = 0; i <= steps; i++) {
+            const t = i / steps;
+            const x = THREE.MathUtils.lerp(xStartT, xEndT, t);
+            const s = 0.5 - 0.5 * Math.cos(Math.PI * t);
+            const z = THREE.MathUtils.lerp(zStartT, zEndT, s);
+            pts.push({ x, z });
+          }
+
+          let tieAccum = 0.45;
+          for (let i = 0; i < steps; i++) {
+            const a = pts[i];
+            const b = pts[i + 1];
+            const dx = b.x - a.x;
+            const dz = b.z - a.z;
+            const segLen = Math.hypot(dx, dz);
+            if (segLen < 0.02) continue;
+            const yaw = Math.atan2(-dz, dx);
+            const nx = -dz / segLen;
+            const nz = dx / segLen;
+            const xm = 0.5 * (a.x + b.x);
+            const zm = 0.5 * (a.z + b.z);
+
+            for (const railOff of [-0.72, 0.72] as const) {
+              addBox(segLen + 0.08, 0.03, 0.16, xm + nx * railOff, railY - 0.10, zm + nz * railOff, railBaseMat, 6, false, yaw);
+              addBox(segLen + 0.08, 0.095, 0.095, xm + nx * railOff, railY - 0.0475, zm + nz * railOff, railMat, 6, false, yaw);
+            }
+
+            // Wooden switch ties along the curve (wider frog ties near start & end!)
+            tieAccum += segLen;
+            while (tieAccum >= 0.90) {
+              tieAccum -= 0.90;
+              const frac = THREE.MathUtils.clamp(1 - tieAccum / segLen, 0, 1);
+              const px = a.x + dx * frac;
+              const pz = a.z + dz * frac;
+              const nearFrog = i < 3 || i > steps - 4;
+              pushTie(px, railY - 0.135, pz, 0, yaw, nearFrog ? 1.18 : 1.0);
+            }
+          }
+
+          // Steel guard rail opposite the switch frog on the mainline side
+          const dirSign = Math.sign(zEndT - zStartT);
+          const guardX = xStartT - 4.2;
+          const guardZ = zStartT - dirSign * 0.56;
+          addBox(3.4, 0.09, 0.065, guardX, railY - 0.045, guardZ, railBaseMat, 4, false);
+
+          // Cast-iron harp switch stand beside the switch points (clear of track gauge!)
+          const standZ = zStartT + dirSign * 2.15;
+          addHarpSwitchStand(xStartT - 1.2, standZ, 0.11, greenStand);
+        };
+
+        addSmoothTurnout(32.0, -6.0, 6.0, -12.0, true);
+        addSmoothTurnout(26.0, -6.0, 2.0, 0.0, false);
+        addSmoothTurnout(26.0, 6.0, 2.0, 0.0, false);
+        addSmoothTurnout(32.0, 6.0, 6.0, 12.0, true);
+
+        // 4. Riveted Steel Lattice Overhead Signal Gantry spanning all 5 tracks at lx = +14.0 (clear height 6.1m)
+        for (const gz of [-16.4, 16.4] as const) {
+          // Concrete footing + twin steel leg columns with diagonal cross-bracing
+          addBox(1.5, 0.65, 1.5, 14.0, 0.325, gz, mats.sootConcrete, 4, true);
+          addBox(0.32, 7.2, 0.32, 13.6, 3.8, gz, steelMat, 6, true);
+          addBox(0.32, 7.2, 0.32, 14.4, 3.8, gz, steelMat, 6, true);
+          for (let hy = 1.4; hy <= 6.2; hy += 1.6) {
+            addBox(0.95, 0.14, 0.18, 14.0, hy, gz, steelMat, 4, false);
+          }
+        }
+        // Overhead box-truss bridge chords, cross-struts & upper maintenance catwalk with railing
+        addBox(1.15, 0.28, 33.8, 14.0, 6.55, 0, steelMat, 12, true);
+        addBox(1.15, 0.24, 33.8, 14.0, 7.55, 0, steelMat, 12, true);
+        addBox(0.95, 0.08, 32.8, 14.0, 6.72, 0, mats.weatheredWood, 12, false);
+        for (let bzPos = -15.0; bzPos <= 15.0; bzPos += 3.0) {
+          addBox(0.18, 1.05, 0.18, 13.52, 7.05, bzPos, steelMat, 4, false);
+          addBox(0.18, 1.05, 0.18, 14.48, 7.05, bzPos, steelMat, 4, false);
+        }
         for (let i = 0; i < RED_YARD_TRACK_ZS.length; i++) {
           const sz = RED_YARD_TRACK_ZS[i];
           const isLive = Math.abs(sz) === DIAG_TRACK_V;
-          addBox(0.45, 1.2, 0.52, 14.45, 5.85, sz, steelMat, 4, false);
-          addBox(0.5, 0.28, 0.28, 14.48, 6.12, sz, isLive ? sigGreenMat : sigRedMat, 2, false);
-          addBox(0.5, 0.24, 0.24, 14.48, 5.66, sz, sigAmberMat, 2, false);
+          addSignalHead(14.0, 5.75, sz, isLive ? sigGreenMat : sigRedMat, sigAmberMat, true);
         }
         pushLight(14.0, 6.3, 0, 0xffd284, 16, 36);
 
-        // Brick & Glass Yardmaster Control Tower overlooking the switch throat (north side, lx=+18, lz=-22)
+        // 5. Detailed 2-Story Brick & Copper Yardmaster Control Tower (north side, lx=+18, lz=-22.5)
         const twX = 18.0;
-        const twZ = -22.0;
-        addBox(6.8, 4.6, 5.4, twX, 2.3, twZ, mats.darkBrick, 8, true);
-        addBox(7.2, 0.28, 5.8, twX, 4.72, twZ, mats.limestone, 8, false);
-        addBox(6.4, 2.5, 5.0, twX, 6.05, twZ, mats.windowWarmLit, 8, false);
-        addBox(6.6, 0.22, 5.2, twX, 5.05, twZ, steelMat, 8, false);
-        addBox(7.6, 0.36, 6.2, twX, 7.45, twZ, mats.verdigrisCopper, 8, true);
-        pushCollider(twX, twZ, 3.6, 2.9, 7.6, 0);
-        pushLight(twX, 6.1, twZ + 3.4, 0xffd07a, 14, 28);
+        const twZ = -22.5;
+        // Concrete foundation & brick lower story with recessed ground windows
+        addBox(7.2, 0.45, 5.8, twX, 0.225, twZ, mats.sootConcrete, 8, true);
+        addBox(6.8, 4.4, 5.4, twX, 2.60, twZ, mats.darkBrick, 8, true);
+        addBox(7.25, 0.30, 5.85, twX, 4.92, twZ, mats.limestone, 8, true);
+        // Ground-floor dark brick pilasters & warm office windows
+        for (const wxOff of [-1.8, 1.8]) {
+          addBox(1.25, 1.65, 5.50, twX + wxOff, 2.65, twZ, mats.windowWarmLit, 4, false);
+          addBox(1.42, 0.16, 5.58, twX + wxOff, 1.76, twZ, mats.limestone, 4, false);
+        }
+        // Upper glazed interlocking bay with corner steel mullions, sill & interior lever-frame silhouette
+        addBox(6.6, 0.28, 5.2, twX, 5.20, twZ, steelMat, 8, true);
+        addBox(6.2, 2.35, 4.8, twX, 6.45, twZ, mats.windowWarmLit, 8, false);
+        // Steel corner & center mullions (casting solid upper-cab shadows!)
+        for (const sx of [-3.18, 0, 3.18]) {
+          for (const sz of [-2.48, 2.48]) {
+            addBox(0.28, 2.48, 0.28, twX + sx, 6.46, twZ + sz, steelMat, 4, true);
+          }
+        }
+        addBox(0.28, 2.48, 0.28, twX - 3.18, 6.46, twZ, steelMat, 4, true);
+        addBox(0.28, 2.48, 0.28, twX + 3.18, 6.46, twZ, steelMat, 4, true);
+        // Interior interlocking lever bank silhouette
+        addBox(3.6, 1.15, 0.72, twX, 5.85, twZ + 0.9, steelMat, 4, false);
+        // Overhanging verdigris copper hipped roof + upper cap + lightning finial
+        addBox(8.2, 0.36, 6.8, twX, 7.82, twZ, mats.verdigrisCopper, 8, true);
+        addBox(6.8, 0.68, 5.4, twX, 8.32, twZ, mats.verdigrisCopper, 8, true);
+        addBox(4.8, 0.56, 3.4, twX, 8.90, twZ, mats.verdigrisCopper, 6, true);
+        addBox(0.14, 1.2, 0.14, twX, 9.65, twZ, mats.agedBrass, 2, false);
+        // Exterior steel staircase & landing on the west side of the control tower (ascending East onto landing)
+        addBox(1.5, 0.18, 2.4, twX - 4.15, 4.85, twZ, steelMat, 4, true);
+        addBox(0.18, 4.8, 0.18, twX - 4.82, 2.4, twZ - 1.1, steelMat, 4, true);
+        addBox(0.18, 4.8, 0.18, twX - 4.82, 2.4, twZ + 1.1, steelMat, 4, true);
+        for (let st = 0; st < 9; st++) {
+          const frac = (st + 0.5) / 9;
+          addBox(0.46, 0.12, 1.12, twX - 7.85 + frac * 3.1, 0.25 + frac * 4.50, twZ + 0.55, steelMat, 2, false);
+        }
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, twX - 6.3, 2.5, twZ + 0.55, 3.6, 0.34, 1.12, 0, 0, 0.96);
+        pushCollider(twX, twZ, 3.8, 3.0, 9.4, 0);
+        pushLight(twX, 6.4, twZ + 3.4, 0xffd07a, 14, 30);
+
+        // 6. Real Parked 2-Car Red Line Consist stabled on west half of south throat siding (lz = +12.0)
+        addRealParkedRedConsist(-18.5, 12.0, 2, railY, false, 0);
+
+        // Wayside relay boxes & tie storage flanking the throat
+        addRelayCabinet(-4.0, -18.8, 0.06);
+        addRelayCabinet(25.0, 18.4, 0.06);
+        addTieStack(-18.0, -21.0, 0.04, 4);
       }
 
       if (isStorage) {
-        // Heavy Steel & Timber Buffer Stops ONLY on dead-end storage sidings (-12, 0, +12) at lx = -26.2
+        // 2. Parallel Dead-End Storage Sidings (-12.0, 0.0, +12.0) running from buffer stops at x=-26.5 to +35.0
         for (const sz of [-12.0, 0.0, 12.0] as const) {
-          addBox(1.1, 1.25, 2.25, -26.2, 0.72, sz, steelMat, 4, true);
-          addBox(0.32, 0.42, 2.4, -25.6, 1.02, sz, mats.weatheredWood, 4, false);
-          addBox(0.26, 0.26, 0.26, -25.5, 1.48, sz, sigRedMat, 2, false);
-          pushCollider(-26.2, sz, 0.8, 1.2, 1.6, 0);
-        }
-
-        // Elevated timber inspection catwalks strictly clear of live tracks (±6.0)
-        for (const pz of [-3.0, 3.0, 9.0] as const) {
-          addBox(40.0, 0.16, 1.12, 0, 0.88, pz, mats.weatheredWood, 12, false);
-          for (let px = -18.0; px <= 18.0; px += 9.0) {
-            addBox(0.22, 0.86, 1.0, px, 0.44, pz, steelMat, 4, false);
+          addStraightTrack(-26.5, 35.0, sz, railY, 0.88);
+          if (sz === -12.0) {
+            // Workshop track: gap third rail cleanly inside the repair shop bay (-23..+11) for crew safety!
+            addCoveredThirdRail(11.6, 35.0, sz + 1.18, railY, true, false);
+          } else {
+            const thirdOff = sz === 12.0 ? -1.18 : 1.18;
+            addCoveredThirdRail(-25.4, 35.0, sz + thirdOff, railY, true, false);
           }
         }
 
-        // Brick & Steel Red Line Carhouse Repair Workshop straddling ONLY north storage track (lz = -12.0)
-        // South outer wall at lz = -8.8 leaves 1.35m clear space from passing trains on live track lz = -6.0!
+        // 3. Heavy Steel & Timber Buffer Stops ONLY on dead-end storage sidings (-12, 0, +12) at lx = -26.2
+        for (const sz of [-12.0, 0.0, 12.0] as const) {
+          addBox(1.2, 1.28, 2.28, -26.2, 0.74, sz, steelMat, 4, true);
+          addBox(1.5, 0.24, 0.24, -26.8, 0.65, sz - 0.82, steelMat, 4, false, 0, 0.62);
+          addBox(1.5, 0.24, 0.24, -26.8, 0.65, sz + 0.82, steelMat, 4, false, 0, 0.62);
+          addBox(0.36, 0.44, 2.45, -25.55, 1.04, sz, tieMat, 4, true);
+          addBox(0.22, 0.30, 0.22, -25.5, 1.50, sz, steelMat, 2, false);
+          addBox(0.26, 0.16, 0.16, -25.48, 1.54, sz, sigRedMat, 2, false);
+          pushCollider(-26.2, sz, 0.85, 1.25, 1.65, 0);
+        }
+
+        // 4. Elevated Timber Inspection Catwalks strictly clear of live tracks (±6.0) + end access stairs + shadows
+        for (const pz of [-3.0, 3.0, 9.0] as const) {
+          addBox(40.0, 0.16, 1.12, 0, 0.87, pz, mats.weatheredWood, 12, true);
+          // Safety-yellow edge stripes along both edges of the catwalk
+          addBox(40.0, 0.03, 0.08, 0, 0.96, pz - 0.50, mats.subwaySafetyYellow, 8, false);
+          addBox(40.0, 0.03, 0.08, 0, 0.96, pz + 0.50, mats.subwaySafetyYellow, 8, false);
+          for (let px = -18.0; px <= 18.0; px += 6.0) {
+            addBox(0.20, 0.82, 0.96, px, 0.44, pz, steelMat, 4, true);
+          }
+          // Timber access steps at west & east ends of each catwalk
+          for (const endSgn of [-1, 1] as const) {
+            for (let st = 0; st < 3; st++) {
+              addBox(0.36, 0.14, 1.08, endSgn * (20.22 + st * 0.34), 0.72 - st * 0.24, pz, mats.weatheredWood, 4, false);
+            }
+          }
+        }
+
+        // 5. Detailed Brick & Steel Red Line Carhouse Repair Workshop straddling north storage track (lz = -12.0)
+        //    South outer wall at lz = -8.8 leaves 1.35m clear space from passing trains on live track lz = -6.0!
         const shopMidX = -6.0;
         const shopLen = 34.0;
         const shopMidZ = -13.0;
         const shopW = 8.4;
         const shopH = 7.4;
-        // Closed West back wall & North/South side walls
+        // Dark concrete inspection pit recessed between the rails inside the workshop
+        addBox(shopLen - 4.0, 0.04, 1.32, shopMidX, 0.12, -12.0, pitDarkMat, 8, false);
+        // Concrete workshop floor aprons flanking the track inside the shed
+        addBox(shopLen - 0.8, 0.12, 2.2, shopMidX, 0.14, shopMidZ - 2.9, mats.sootConcrete, 10, false);
+        addBox(shopLen - 0.8, 0.12, 1.7, shopMidX, 0.14, shopMidZ + 3.05, mats.sootConcrete, 10, false);
+
+        // Closed West back wall & North/South side brick walls with exterior brick pilasters & limestone coping
         addBox(0.85, shopH, shopW, shopMidX - shopLen * 0.5, shopH * 0.5, shopMidZ, mats.darkBrick, 10, true);
         addBox(shopLen, shopH, 0.72, shopMidX, shopH * 0.5, shopMidZ - shopW * 0.5, mats.darkBrick, 12, true);
         addBox(shopLen, shopH, 0.72, shopMidX, shopH * 0.5, shopMidZ + shopW * 0.5, mats.darkBrick, 12, true);
-        // Industrial roof + glowing clerestory skylight monitor
-        addBox(shopLen + 0.6, 0.45, shopW + 0.8, shopMidX, shopH + 0.2, shopMidZ, mats.tarPaperRoof, 14, true);
-        addBox(shopLen - 4.0, 1.35, 3.8, shopMidX, shopH + 1.0, shopMidZ, mats.windowWarmLit, 10, false);
-        addBox(shopLen - 3.6, 0.3, 4.2, shopMidX, shopH + 1.75, shopMidZ, steelMat, 10, false);
-        // Open East doorway lintel over north storage track lz = -12.0
-        addBox(0.85, 2.5, shopW, shopMidX + shopLen * 0.5, shopH - 1.25, shopMidZ, mats.darkBrick, 10, true);
-        // Side industrial window bays
-        for (let wx = -17.0; wx <= 5.0; wx += 7.5) {
-          addBox(4.0, 2.5, 0.84, wx, 4.1, shopMidZ - shopW * 0.5, mats.windowWarmLit, 6, false);
-          addBox(4.0, 2.5, 0.84, wx, 4.1, shopMidZ + shopW * 0.5, mats.windowWarmLit, 6, false);
+        // Limestone parapet coping around roof perimeter
+        addBox(shopLen + 0.4, 0.24, 0.92, shopMidX, shopH + 0.52, shopMidZ - shopW * 0.5, mats.limestone, 10, false);
+        addBox(shopLen + 0.4, 0.24, 0.92, shopMidX, shopH + 0.52, shopMidZ + shopW * 0.5, mats.limestone, 10, false);
+        addBox(1.05, 0.24, shopW + 0.4, shopMidX - shopLen * 0.5, shopH + 0.52, shopMidZ, mats.limestone, 10, false);
+        addBox(1.05, 0.24, shopW + 0.4, shopMidX + shopLen * 0.5, shopH + 0.52, shopMidZ, mats.limestone, 10, false);
+        // Exterior brick buttress pilasters along north & south walls
+        for (let px = shopMidX - 16.5; px <= shopMidX + 16.5; px += 6.6) {
+          addBox(0.68, shopH + 0.25, 0.34, px, shopH * 0.5, shopMidZ - shopW * 0.5 - 0.35, mats.darkBrick, 6, true);
+          addBox(0.68, shopH + 0.25, 0.34, px, shopH * 0.5, shopMidZ + shopW * 0.5 + 0.35, mats.darkBrick, 6, true);
         }
-        // Service car inside workshop + spare bogie & wooden parts crates outside open bay
-        addParkedRedCar(-8.0, -12.0, railY, true);
-        addBox(2.2, 0.55, 1.9, 17.0, 0.44, -12.0, mats.rustedIron, 4, false);
-        addBox(1.4, 1.1, 1.4, 19.5, 0.65, -14.8, mats.crateWood, 4, false);
-        addBox(1.2, 0.9, 1.2, 21.2, 0.55, -14.6, mats.crateWood, 4, false);
-        pushLight(shopMidX + 7.0, 6.2, shopMidZ, 0xffd280, 16, 32);
+        // Industrial roof + glowing clerestory skylight monitor (all casting crisp shadows!)
+        addBox(shopLen + 0.6, 0.45, shopW + 0.8, shopMidX, shopH + 0.2, shopMidZ, mats.tarPaperRoof, 14, true);
+        addBox(shopLen - 4.0, 1.35, 3.8, shopMidX, shopH + 1.0, shopMidZ, mats.windowWarmLit, 10, true);
+        addBox(shopLen - 3.4, 0.34, 4.4, shopMidX, shopH + 1.78, shopMidZ, steelMat, 10, true);
+        // Open East doorway lintel, steel jambs, rolled-up shutter drum & overhead CAR REPAIR SHOP fascia sign
+        addBox(0.85, 2.5, shopW, shopMidX + shopLen * 0.5, shopH - 1.25, shopMidZ, mats.darkBrick, 10, true);
+        addBox(0.95, 0.46, shopW - 0.8, shopMidX + shopLen * 0.5 - 0.25, shopH - 2.35, shopMidZ, steelMat, 8, false);
+        addBox(0.12, 0.98, 6.72, shopMidX + shopLen * 0.5 + 0.46, shopH - 0.95, shopMidZ, steelMat, 4, false);
+        const shopSignPlane = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(6.6, 0.9)), shopSignMat);
+        shopSignPlane.position.set(shopMidX + shopLen * 0.5 + 0.53, shopH - 0.95, shopMidZ);
+        shopSignPlane.rotation.y = Math.PI / 2;
+        surfaceGroup.add(shopSignPlane);
+        // Interior steel overhead roof trusses & hanging pendant lights
+        for (let tx = shopMidX - 12.0; tx <= shopMidX + 8.0; tx += 6.5) {
+          addBox(0.24, 0.42, shopW - 0.8, tx, shopH - 0.32, shopMidZ, steelMat, 6, false);
+          addBox(0.08, 0.72, 0.08, tx, shopH - 0.86, shopMidZ, steelMat, 2, false);
+          addBox(0.55, 0.24, 0.55, tx, shopH - 1.25, shopMidZ, mats.windowWarmLit, 2, false);
+        }
+        // Side industrial multi-pane window bays with limestone sills
+        for (let wx = -18.5; wx <= 6.5; wx += 6.6) {
+          addBox(4.2, 2.55, 0.82, wx, 4.15, shopMidZ - shopW * 0.5, mats.windowWarmLit, 6, false);
+          addBox(4.4, 0.16, 0.96, wx, 2.82, shopMidZ - shopW * 0.5, mats.limestone, 6, false);
+          addBox(4.2, 2.55, 0.82, wx, 4.15, shopMidZ + shopW * 0.5, mats.windowWarmLit, 6, false);
+          addBox(4.4, 0.16, 0.96, wx, 2.82, shopMidZ + shopW * 0.5, mats.limestone, 6, false);
+        }
+
+        // 6. REAL RED LINE SUBWAY CONSISTS (instances of the actual running Red Line model + windowed shadows!)
+        //    - Inside Workshop (lz = -12.0): 2-car powered consist with south-side sliding doors open for inspection!
+        addRealParkedRedConsist(-7.0, -12.0, 2, railY, true, 0, 1);
+        //    - Center storage siding (lz = 0.0): 3-car unpowered dark consist stabled for the night
+        addRealParkedRedConsist(-6.0, 0.0, 3, railY, false, 0);
+        //    - South storage siding (lz = +12.0): 3-car powered consist warming up for service
+        addRealParkedRedConsist(-6.0, 12.0, 3, railY, true, 0);
+
+        // 7. Real Loose Spare Red Line Bogie Truck + Workshop Apron Props (oil drums, wheelsets, workbench, crates!)
+        const spareBogie = realRedTrainKit.createLooseBogie();
+        spareBogie.position.set(17.5, railY, -12.0);
+        surfaceGroup.add(spareBogie);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 17.5, railY + 0.42, -12.0, 2.25, 0.65, 2.35);
+        pushCollider(17.5, -12.0, 1.2, 1.25, railY + 0.95, railY);
+
+        // Spare steel wheelset rack beside workshop apron
+        for (const wx of [15.0, 16.5, 18.0]) {
+          const ax = new THREE.Mesh(axleGeo, railBaseMat);
+          ax.position.set(wx, 0.46, -15.6);
+          surfaceGroup.add(ax);
+          for (const side of [-1, 1] as const) {
+            const wh = new THREE.Mesh(wheelGeo, steelMat);
+            wh.position.set(wx, 0.46, -15.6 + side * 0.76);
+            surfaceGroup.add(wh);
+          }
+        }
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 16.5, 0.46, -15.6, 3.6, 0.72, 1.75);
+
+        // Wooden parts crates, red tool workbench & steel oil drums outside the open workshop bay
+        addBox(1.5, 1.12, 1.4, 20.5, 0.66, -15.2, mats.crateWood, 4, true);
+        addBox(1.2, 0.92, 1.2, 22.2, 0.56, -15.0, mats.crateWood, 4, true);
+        addBox(0.95, 0.85, 0.95, 21.1, 1.60, -15.1, mats.crateWood, 4, true);
+        // Red workshop tool bench & vice beside east doorway
+        addBox(2.4, 0.92, 0.88, 13.5, 0.56, -16.0, toolRedMat, 4, true);
+        addBox(2.5, 0.08, 0.96, 13.5, 1.04, -16.0, mats.weatheredWood, 4, false);
+        // Cluster of oil drums
+        for (const [dx, dz, matDrum] of [
+          [19.2, -16.8, drumBlueMat],
+          [20.0, -17.2, mats.rustedIron],
+          [20.7, -16.6, drumBlueMat],
+        ] as const) {
+          const dm = new THREE.Mesh(drumGeo, matDrum);
+          dm.position.set(dx, 0.56, dz);
+          dm.receiveShadow = true;
+          surfaceGroup.add(dm);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, dx, 0.56, dz, 0.58, 0.92, 0.58);
+        }
+        addRelayCabinet(26.5, -16.5, 0.06);
+        addTieStack(25.5, 18.8, 0.04, 4);
+
+        pushLight(shopMidX + 7.5, 6.2, shopMidZ, 0xffd280, 16, 34);
+        pushLight(shopMidX - 6.0, 6.2, shopMidZ, 0xffd280, 14, 30);
 
         pushCollider(shopMidX - shopLen * 0.5, shopMidZ, 0.5, shopW * 0.5, shopH, 0);
-        pushCollider(shopMidX, shopMidZ - shopW * 0.5, shopLen * 0.5, 0.42, shopH, 0);
-        pushCollider(shopMidX, shopMidZ + shopW * 0.5, shopLen * 0.5, 0.42, shopH, 0);
+        pushCollider(shopMidX, shopMidZ - shopW * 0.5, shopLen * 0.5, 0.45, shopH, 0);
+        pushCollider(shopMidX, shopMidZ + shopW * 0.5, shopLen * 0.5, 0.45, shopH, 0);
 
-        // Parked Red Line consists ONLY on storage tracks lz = 0.0 and lz = +12.0 (never blocking ±6.0!)
-        addParkedRedCar(-12.0, 0.0, railY, false);
-        addParkedRedCar(5.5, 0.0, railY, false);
-        addParkedRedCar(-13.0, 12.0, railY, true);
-        addParkedRedCar(4.5, 12.0, railY, true);
-
-        // Yard floodlight towers flanking storage yard
-        for (const fz of [-21.0, 19.5] as const) {
-          addBox(0.48, 11.5, 0.48, 0, 5.75, fz, steelMat, 8, true);
-          addBox(0.6, 0.65, 2.4, 0, 11.5, fz, mats.windowWarmLit, 4, false);
-          pushLight(0, 11.2, fz * 0.85, 0xffe2a8, 18, 42);
+        // 8. Tall Riveted Yard Floodlight Towers flanking storage yard (with concrete bases, cross-arms & shadow casters)
+        for (const fz of [-21.0, 19.8] as const) {
+          addBox(1.3, 0.55, 1.3, 0, 0.275, fz, mats.sootConcrete, 4, true);
+          addBox(0.52, 11.8, 0.52, 0, 6.1, fz, steelMat, 8, true);
+          addBox(0.45, 0.35, 3.0, 0, 11.95, fz, steelMat, 4, true);
+          addBox(0.58, 0.65, 2.5, 0, 11.7, fz - Math.sign(fz) * 0.22, mats.windowWarmLit, 4, false);
+          pushCollider(0, fz, 0.7, 0.7, 12.0, 0);
+          pushLight(0, 11.4, fz * 0.84, 0xffe2a8, 18, 42);
         }
       }
 
-      // Steel perimeter fencing neatly inside the yard (clear of dirt roads & Control Tower)
+      // Steel perimeter fencing neatly inside the yard (with shadow-casting fence posts!)
       for (const fz of [-18.2, 17.5] as const) {
         if (isThroat && fz < 0) continue;
         if (isStorage && fz < 0) continue;
         addBox(GRID_STEP - 4.0, 0.1, 0.1, 0, 1.85, fz, steelMat, 12, false);
         addBox(GRID_STEP - 4.0, 0.1, 0.1, 0, 0.95, fz, steelMat, 12, false);
         for (let px = -32.0; px <= 32.0; px += 6.4) {
-          addBox(0.14, 2.0, 0.14, px, 1.0, fz, steelMat, 4, false);
+          addBox(0.14, 2.0, 0.14, px, 1.0, fz, steelMat, 4, true);
         }
       }
     } else if (isLoop) {
       // (-33, -29): AXIS-ALIGNED 180° SURFACE TURNAROUND BALLOON LOOP BLOCK
       const railY = RED_YARD_SURFACE_RAIL_Y;
 
-      // 1. Short straight lead-in tracks from east seam (lx = +35) to balloon loop join (lx = +24)
+      // 1. Straight lead-in tracks from east seam (lx = +35) to balloon loop join (lx = +24)
       const leadLen = 35.0 - RED_YARD_LOOP_JOIN_LOCAL_X; // 11.0m
       const leadMidX = RED_YARD_LOOP_JOIN_LOCAL_X + leadLen * 0.5; // +29.5m
-      addBox(leadLen + 0.1, 0.14, 17.2, leadMidX, 0.07, 0, ballastMat, 10, false);
+      addBox(leadLen + 0.1, 0.11, 17.6, leadMidX, 0.055, 0, ballastMat, 10, false);
       for (const tz of [-DIAG_TRACK_V, DIAG_TRACK_V] as const) {
-        addBox(leadLen + 0.08, 0.14, 0.1, leadMidX, railY - 0.07, tz - 0.72, railMat, 8, false);
-        addBox(leadLen + 0.08, 0.14, 0.1, leadMidX, railY - 0.07, tz + 0.72, railMat, 8, false);
-        addBox(
-          leadLen + 0.08,
-          0.16,
-          0.15,
-          leadMidX,
-          railY - 0.03,
-          tz + (tz < 0 ? 1.2 : -1.2),
-          mats.subwaySafetyYellow,
-          8,
-          false
-        );
-        for (let tx = RED_YARD_LOOP_JOIN_LOCAL_X + 0.7; tx <= 34.4; tx += 1.45) {
-          pushTie(tx, railY - 0.14, tz);
-        }
+        addStraightTrack(RED_YARD_LOOP_JOIN_LOCAL_X, 35.0, tz, railY, 0.88);
+        addCoveredThirdRail(RED_YARD_LOOP_JOIN_LOCAL_X, 35.0, tz + (tz < 0 ? 1.18 : -1.18), railY);
       }
 
       // 2. Continuous C1-continuous 180° surface balloon loop swept directly from evalRedTrackPoint!
-      const loopSteps = 64;
+      const loopSteps = 72;
       const loopSlices: SweptSlice[] = [];
       const ptScratch = evalRedTrackPoint(0);
       for (let i = 0; i <= loopSteps; i++) {
         const q = RED_NW_Q3 + (i / loopSteps) * RED_YARD_LOOP_LEN;
         evalRedTrackPoint(q, ptScratch);
-        // Right-hand normal of heading (tx, tz) is (-tz, tx); note T × U = (-tz, tx) = +N!
         loopSlices.push({
           x: ptScratch.x - cx,
           z: ptScratch.z - cz,
@@ -1098,80 +1405,109 @@ export function createRedLineYardGenerator(
         });
       }
 
-      // Curved crushed-stone ballast bed around the 180° loop
+      // Trapezoidal crushed-stone railway ballast prism around the 180° loop (sloped shoulders!)
       const loopBallastGeo = buildSweptPrismGeometry(
         loopSlices,
-        -2.25,
-        2.25,
+        -2.55,
+        2.55,
         () => 0.01,
-        () => 0.14,
-        8
+        () => 0.11,
+        8,
+        0.52
       );
       const loopBallastMesh = new THREE.Mesh(loopBallastGeo, ballastMat);
       loopBallastMesh.receiveShadow = true;
       surfaceGroup.add(loopBallastMesh);
 
-      // Dual curved steel running rails + inner-side safety-yellow live third rail
+      // Dual curved steel running rails + dark iron rail bases
       for (const railOff of [-0.72, 0.72] as const) {
+        const bGeo = buildSweptPrismGeometry(
+          loopSlices,
+          railOff - 0.08,
+          railOff + 0.08,
+          () => railY - 0.115,
+          () => railY - 0.085,
+          8
+        );
+        surfaceGroup.add(new THREE.Mesh(bGeo, railBaseMat));
         const rGeo = buildSweptPrismGeometry(
           loopSlices,
           railOff - 0.05,
           railOff + 0.05,
-          () => railY - 0.14,
+          () => railY - 0.095,
           () => railY,
           8
         );
         surfaceGroup.add(new THREE.Mesh(rGeo, railMat));
       }
-      // Inner side of the balloon loop is always -N (offset -1.20) matching straight leads!
-      const thirdGeo = buildSweptPrismGeometry(
+      // Authentic covered third rail (iron conductor + wooden coverboard) along inner loop radius (-1.18m)
+      const loopThirdRailGeo = buildSweptPrismGeometry(
         loopSlices,
-        -1.28,
-        -1.12,
-        () => railY - 0.14,
-        () => railY + 0.05,
+        -1.22,
+        -1.14,
+        () => railY - 0.07,
+        () => railY + 0.03,
         8
       );
-      surfaceGroup.add(new THREE.Mesh(thirdGeo, mats.subwaySafetyYellow));
+      surfaceGroup.add(new THREE.Mesh(loopThirdRailGeo, railBaseMat));
+      const loopCoverGeo = buildSweptPrismGeometry(
+        loopSlices,
+        -1.27,
+        -1.09,
+        () => railY + 0.06,
+        () => railY + 0.105,
+        8
+      );
+      surfaceGroup.add(new THREE.Mesh(loopCoverGeo, thirdRailCoverMat));
 
-      // Instanced wooden sleepers spaced evenly along the entire 180° balloon loop
-      const tieCount = Math.floor(RED_YARD_LOOP_LEN / 1.35);
+      // Dense instanced creosote sleepers spaced evenly (~0.88m) along the entire 180° balloon loop
+      const tieCount = Math.floor(RED_YARD_LOOP_LEN / 0.88);
       for (let i = 0; i <= tieCount; i++) {
         const q = RED_NW_Q3 + (i / tieCount) * RED_YARD_LOOP_LEN;
         evalRedTrackPoint(q, ptScratch);
         pushTie(
           ptScratch.x - cx,
-          railY - 0.14,
+          railY - 0.135,
           ptScratch.z - cz,
           0,
           Math.atan2(-ptScratch.tz, ptScratch.tx)
         );
       }
 
-      // 3. Loop-center maintenance & relay house inside the grassy loop meadow (well clear of 20m track radius!)
+      // 3. Detailed Brick Traction Substation & Relay House inside the grassy loop meadow
       const loopCenterLocalX = RED_YARD_LOOP_CENTER_WORLD_X - cx; // ~ -3.5m
-      addBox(5.6, 3.2, 4.4, loopCenterLocalX, 1.65, 0, mats.darkBrick, 6, true);
-      addBox(6.1, 0.34, 4.9, loopCenterLocalX, 3.38, 0, mats.verdigrisCopper, 6, true);
-      addBox(5.72, 1.1, 1.6, loopCenterLocalX, 2.0, 0, mats.windowWarmLit, 4, false);
-      addBox(1.8, 1.1, 4.52, loopCenterLocalX, 2.0, 0, mats.windowWarmLit, 4, false);
-      pushCollider(loopCenterLocalX, 0, 3.0, 2.4, 3.6, 0);
+      addBox(6.2, 0.35, 5.0, loopCenterLocalX, 0.175, 0, mats.sootConcrete, 6, true);
+      addBox(5.8, 3.3, 4.6, loopCenterLocalX, 1.95, 0, mats.darkBrick, 6, true);
+      addBox(6.05, 0.22, 4.85, loopCenterLocalX, 3.66, 0, mats.limestone, 6, false);
+      addBox(6.5, 0.38, 5.3, loopCenterLocalX, 3.92, 0, mats.verdigrisCopper, 6, true);
+      addBox(4.8, 0.45, 3.6, loopCenterLocalX, 4.30, 0, mats.verdigrisCopper, 6, true);
+      // Warm glazed substation windows with limestone sills
+      addBox(5.90, 1.15, 1.65, loopCenterLocalX, 2.25, 0, mats.windowWarmLit, 4, false);
+      addBox(1.85, 1.15, 4.70, loopCenterLocalX, 2.25, 0, mats.windowWarmLit, 4, false);
+      // Side traction transformer cabinet + rooftop ceramic high-voltage insulator bushings
+      addBox(1.5, 2.2, 2.4, loopCenterLocalX + 3.65, 1.25, 0, steelMat, 4, true);
+      for (const bzOff of [-0.72, 0, 0.72]) {
+        addBox(0.24, 0.65, 0.24, loopCenterLocalX + 3.65, 2.68, bzOff, ceramicInsulatorMat, 2, false);
+      }
+      pushCollider(loopCenterLocalX + 0.6, 0, 3.9, 2.6, 4.6, 0);
 
-      // Stack of spare timber sleepers & yard signal lamp at loop center
-      for (let k = 0; k < 4; k++) {
-        addBox(2.4, 0.18, 0.24, loopCenterLocalX + 5.2, 0.14 + k * 0.18, -3.5, mats.weatheredWood, 4, false);
-        addBox(2.4, 0.18, 0.24, loopCenterLocalX + 5.2, 0.14 + k * 0.18, -3.15, mats.weatheredWood, 4, false);
-      }
-      // Loop entrance & exit aspect signals beside east leads
+      // Spare sleeper stack, spare rail rack & relay cabinet inside the loop meadow
+      addTieStack(loopCenterLocalX + 6.4, -4.2, 0.04, 4);
+      addRelayCabinet(loopCenterLocalX + 1.2, 5.6, 0.04);
+      // Loop entrance & exit hooded aspect signals on steel masts beside east leads
       for (const sgn of [-1, 1] as const) {
-        const sz = sgn * 9.2;
-        addBox(0.24, 4.2, 0.24, 27.0, 2.1, sz, steelMat, 4, true);
-        addBox(0.42, 0.9, 0.42, 27.0, 4.0, sz, steelMat, 2, false);
-        addBox(0.46, 0.24, 0.24, 27.0, 4.18, sz, sgn < 0 ? sigAmberMat : sigGreenMat, 2, false);
+        const sz = sgn * 9.3;
+        addBox(0.65, 0.35, 0.65, 27.0, 0.175, sz, mats.sootConcrete, 2, true);
+        addBox(0.24, 4.4, 0.24, 27.0, 2.35, sz, steelMat, 4, true);
+        addSignalHead(27.0, 4.25, sz, sgn < 0 ? sigAmberMat : sigGreenMat, sigRedMat, true);
       }
-      // Tall loop floodlight pole in loop center
-      addBox(0.38, 10.5, 0.38, loopCenterLocalX - 5.5, 5.25, 0, steelMat, 8, true);
-      addBox(0.55, 0.55, 1.8, loopCenterLocalX - 5.5, 10.5, 0, mats.windowWarmLit, 4, false);
-      pushLight(loopCenterLocalX, 10.2, 0, 0xffe2a8, 18, 44);
+      // Tall loop floodlight tower with concrete base & cross-arm (casting crisp shadow!)
+      addBox(1.2, 0.48, 1.2, loopCenterLocalX - 5.8, 0.24, 0, mats.sootConcrete, 4, true);
+      addBox(0.42, 10.6, 0.42, loopCenterLocalX - 5.8, 5.5, 0, steelMat, 8, true);
+      addBox(0.42, 0.32, 2.4, loopCenterLocalX - 5.8, 10.75, 0, steelMat, 4, true);
+      addBox(0.55, 0.55, 1.9, loopCenterLocalX - 5.55, 10.55, 0, mats.windowWarmLit, 4, false);
+      pushCollider(loopCenterLocalX - 5.8, 0, 0.65, 0.65, 10.9, 0);
+      pushLight(loopCenterLocalX, 10.4, 0, 0xffe2a8, 18, 44);
     }
 
     const bakedParts = bakeGroupToParts(yardGroup, (g) => g);
@@ -1186,7 +1522,8 @@ export function createRedLineYardGenerator(
     surfaceGroup.add(bakedGroup);
 
     if (tieMatrices.length > 0) {
-      const tieInst = buildInstancedMeshFromMatrices(tieGeo, mats.weatheredWood, tieMatrices);
+      const tieInst = buildInstancedMeshFromMatrices(tieGeo, tieMat, tieMatrices);
+      tieInst.receiveShadow = true;
       surfaceGroup.add(tieInst);
     }
 

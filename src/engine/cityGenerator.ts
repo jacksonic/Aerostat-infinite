@@ -41,6 +41,8 @@ import {
   GRID_STEP,
   OCEAN_START_BZ,
   RED_YARD_CURVE_BX,
+  RED_YARD_LOOP_BX,
+  RED_YARD_PORTAL_BX,
   RED_YARD_PORTAL_WORLD_X,
   RED_YARD_ROW_BZ,
   RED_YARD_ROW_Z,
@@ -151,6 +153,7 @@ export interface CityGenerator {
   isNearSubwayGarden: (x: number, z: number) => boolean;
   isNearMonorail: (x: number, z: number) => boolean;
   isNearGreenYard: (x: number, z: number) => boolean;
+  isNearRedYard: (x: number, z: number) => boolean;
   getActiveSubwayZones: () => SubwayStationZone[];
   getVisibleTunnelLights: () => ConeLightData[];
   getAllArtifacts: () => WorldArtifact[];
@@ -874,6 +877,11 @@ export function createCityGenerator(
 
   const isNearGreenYard = (x: number, z: number): boolean =>
     x >= GREEN_YARD_MIN_X - 95 && x <= GREEN_YARD_MAX_X + 95 && Math.abs(z) <= 95;
+
+  const isNearRedYard = (x: number, z: number): boolean =>
+    x >= (RED_YARD_LOOP_BX - 1.5) * GRID_STEP &&
+    x <= (RED_YARD_PORTAL_BX + 1.5) * GRID_STEP &&
+    Math.abs(z - RED_YARD_ROW_Z) <= 135;
 
   let lastPlayerInsideHotel = false;
 
@@ -2262,6 +2270,7 @@ export function createCityGenerator(
     isNearSubwayGarden,
     isNearMonorail,
     isNearGreenYard,
+    isNearRedYard,
     getActiveSubwayZones,
     getVisibleTunnelLights,
     getAllArtifacts,

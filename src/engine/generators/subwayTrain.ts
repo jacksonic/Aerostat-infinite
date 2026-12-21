@@ -6,6 +6,7 @@ import {
   DynamicTrainDirectionalOccluderAppender,
   DynamicTrainOccluderAppender,
   OccluderTemplate,
+  StaticShadowCaster,
   UNIT_BOX_OCCLUDER,
   appendBoxToRaw,
   buildOccluderTemplate,
@@ -3667,6 +3668,214 @@ function updateSlotDoors(
   }
 }
 
+export interface RealRedLineYardKit {
+  /** Instantiates a real 1..4-car Red Line subway consist centered at local x=0 with wheel treads at y=0. */
+  createParkedConsist: (
+    carCount: 1 | 2 | 3 | 4,
+    lit: boolean,
+    openDoorSide?: -1 | 0 | 1
+  ) => THREE.Group;
+  /** Instantiates a single authentic Red Line bogie truck (wheels, axles, coil springs, bolster, shoe beams) with wheel bottom at y=0. */
+  createLooseBogie: () => THREE.Group;
+  /** Pushes exact hollow-windowed Red Line car, cab, door, and gangway shadow casters for a parked consist. */
+  pushConsistCasters: (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    lxCenter: number,
+    baseY: number,
+    lzTrack: number,
+    carCount: 1 | 2 | 3 | 4,
+    yaw?: number,
+    openDoorSide?: -1 | 0 | 1
+  ) => void;
+  /** Total consist bumper-to-bumper length in meters. */
+  getConsistLength: (carCount: 1 | 2 | 3 | 4) => number;
+}
+
+export function createRealRedLineYardKit(
+  mats: MaterialLibrary,
+  regGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  regMat: <T extends THREE.Material>(m: T) => T,
+  regTex: <T extends THREE.Texture>(t: T) => T,
+  isSoftwareGl = false
+): RealRedLineYardKit {
+  const sharedGeos: THREE.BufferGeometry[] = [];
+  const sharedMats: THREE.Material[] = [];
+  const sharedTexs: THREE.Texture[] = [];
+  const commonMats = createTrainCommonMaterials(sharedMats);
+  const proto = createTrainPrototype(
+    mats,
+    commonMats,
+    sharedGeos,
+    sharedMats,
+    sharedTexs,
+    'red',
+    { articulated: true, toggleableLights: true }
+  );
+  for (let i = 0; i < sharedGeos.length; i++) regGeo(sharedGeos[i]);
+  for (let i = 0; i < sharedMats.length; i++) regMat(sharedMats[i]);
+  for (let i = 0; i < sharedTexs.length; i++) regTex(sharedTexs[i]);
+
+  const occluderTemplates = createTrainOccluderTemplates();
+  const _casterMat = new THREE.Matrix4();
+  const _consistMat = new THREE.Matrix4();
+  const _carLocalMat = new THREE.Matrix4();
+  const _rotQuat = new THREE.Quaternion();
+  const _upAxis = new THREE.Vector3(0, 1, 0);
+  const _unitScale = new THREE.Vector3(1, 1, 1);
+  const _posVec = new THREE.Vector3();
+
+  const getCarOffsets = (carCount: 1 | 2 | 3 | 4): number[] => {
+    const out: number[] = [];
+    const halfSpan = ((carCount - 1) * SUBWAY_CAR_PITCH) * 0.5;
+    for (let c = 0; c < carCount; c++) {
+      out.push(c * SUBWAY_CAR_PITCH - halfSpan);
+    }
+    return out;
+  };
+
+  const getConsistLength = (carCount: 1 | 2 | 3 | 4): number =>
+    carCount * SUBWAY_CAR_LEN + (carCount - 1) * SUBWAY_CAR_GAP;
+
+  const createLooseBogie = (): THREE.Group => {
+    const bogieGroup = new THREE.Group();
+    const parts = proto.bogieSingleParts ?? [];
+    for (let i = 0; i < parts.length; i++) {
+      const m = new THREE.Mesh(parts[i].geo, parts[i].mat);
+      m.castShadow = !isSoftwareGl;
+      m.receiveShadow = true;
+      bogieGroup.add(m);
+    }
+    return bogieGroup;
+  };
+
+  const createParkedConsist = (
+    carCount: 1 | 2 | 3 | 4,
+    lit: boolean,
+    openDoorSide: -1 | 0 | 1 = 0
+  ): THREE.Group => {
+    const group = new THREE.Group();
+    const offsets = getCarOffsets(carCount);
+    const doorLocalXs = proto.carDoorLocalXs;
+    const bogieParts = proto.bogieSingleParts ?? [];
+    const gangParts = proto.gangwaySingleParts ?? [];
+    const nearSlide = openDoorSide === -1 ? 0.54 : 0;
+    const farSlide = openDoorSide === 1 ? 0.54 : 0;
+
+    for (let c = 0; c < carCount; c++) {
+      const carX = offsets[c];
+      const carGroup = new THREE.Group();
+      carGroup.position.set(carX, 0, 0);
+
+      const isTail = c === 0 && carCount > 1;
+      const isLead = c === carCount - 1;
+      const parts = isLead ? proto.carLeadParts : isTail ? proto.carTailParts : proto.carMidParts;
+      for (let i = 0; i < parts.length; i++) {
+        const m = new THREE.Mesh(parts[i].geo, parts[i].mat);
+        m.castShadow = !isSoftwareGl;
+        m.receiveShadow = true;
+        carGroup.add(m);
+      }
+
+      if (lit) {
+        const litParts = isLead
+          ? proto.litCarLeadParts
+          : isTail
+            ? proto.litCarTailParts
+            : proto.litCarMidParts;
+        if (litParts) {
+          for (let i = 0; i < litParts.length; i++) {
+            const lm = new THREE.Mesh(litParts[i].geo, litParts[i].mat);
+            carGroup.add(lm);
+          }
+        }
+      }
+
+      const doors = createTrainDoorSet(proto, doorLocalXs, carGroup, 1.48);
+      updateDoorSetMatrices(doors, nearSlide, farSlide);
+      createCarStrapSet(carGroup, proto);
+
+      for (const bx of [-SUBWAY_BOGIE_HALF_BASE, SUBWAY_BOGIE_HALF_BASE]) {
+        const bogieGroup = new THREE.Group();
+        bogieGroup.position.set(bx, 0, 0);
+        for (let i = 0; i < bogieParts.length; i++) {
+          const bm = new THREE.Mesh(bogieParts[i].geo, bogieParts[i].mat);
+          bm.castShadow = !isSoftwareGl;
+          bm.receiveShadow = true;
+          bogieGroup.add(bm);
+        }
+        carGroup.add(bogieGroup);
+      }
+
+      group.add(carGroup);
+    }
+
+    for (let g = 0; g < carCount - 1; g++) {
+      const gx = (offsets[g] + offsets[g + 1]) * 0.5;
+      const gangGroup = new THREE.Group();
+      gangGroup.position.set(gx, 0, 0);
+      for (let i = 0; i < gangParts.length; i++) {
+        const gm = new THREE.Mesh(gangParts[i].geo, gangParts[i].mat);
+        gm.castShadow = !isSoftwareGl;
+        gm.receiveShadow = true;
+        gangGroup.add(gm);
+      }
+      group.add(gangGroup);
+    }
+
+    return group;
+  };
+
+  const pushConsistCasters = (
+    casters: StaticShadowCaster[],
+    cx: number,
+    cz: number,
+    lxCenter: number,
+    baseY: number,
+    lzTrack: number,
+    carCount: 1 | 2 | 3 | 4,
+    yaw = 0,
+    openDoorSide: -1 | 0 | 1 = 0
+  ): void => {
+    const offsets = getCarOffsets(carCount);
+    _rotQuat.setFromAxisAngle(_upAxis, yaw);
+    _posVec.set(cx + lxCenter, baseY, cz + lzTrack);
+    _consistMat.compose(_posVec, _rotQuat, _unitScale);
+
+    for (let c = 0; c < carCount; c++) {
+      _carLocalMat.makeTranslation(offsets[c], 0, 0);
+      _casterMat.multiplyMatrices(_consistMat, _carLocalMat);
+      const carMat = _casterMat.clone();
+      casters.push({ template: occluderTemplates.carShell, matrix: carMat });
+      if (c === 0 && carCount > 1) {
+        casters.push({ template: occluderTemplates.rearCab, matrix: carMat });
+      }
+      if (c === carCount - 1) {
+        casters.push({ template: occluderTemplates.frontCab, matrix: carMat });
+      }
+      if (openDoorSide !== -1) {
+        casters.push({ template: occluderTemplates.closedDoorsMinusZ, matrix: carMat });
+      }
+      if (openDoorSide !== 1) {
+        casters.push({ template: occluderTemplates.closedDoorsPlusZ, matrix: carMat });
+      }
+    }
+    for (let g = 0; g < carCount - 1; g++) {
+      _carLocalMat.makeTranslation((offsets[g] + offsets[g + 1]) * 0.5, 0, 0);
+      _casterMat.multiplyMatrices(_consistMat, _carLocalMat);
+      casters.push({ template: occluderTemplates.gangway, matrix: _casterMat.clone() });
+    }
+  };
+
+  return {
+    createParkedConsist,
+    createLooseBogie,
+    pushConsistCasters,
+    getConsistLength,
+  };
+}
+
 export function createSubwayTrainSystem(
   mats: MaterialLibrary,
   seed = 193408
@@ -6825,6 +7034,102 @@ export function createSubwayTrainSystem(
         for (let g = 0; g < slot.gangways.length; g++) {
           const gMat = slot.gangways[g].matrixWorld;
           const gm = gMat.elements;
+          const gdx = gm[12] - cameraPos.x;
+          const gdz = gm[14] - cameraPos.z;
+          if (gdx * gdx + gdz * gdz > maxDistSq) continue;
+          const buf = getBuffer(ptr + occluderTemplates.gangway.maxOutputTriangles * 9);
+          ptr = extrudeTemplateIntoBuffer(
+            occluderTemplates.gangway,
+            gMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+      }
+
+      // Surface Red Line trains ascending the open-cut ramp, rolling through the country yard, & rounding the 180° loop
+      for (let rIdx = 0; rIdx < DIAG_POOL_SIZE; rIdx++) {
+        const slot = redPool[rIdx];
+        if (!slot.group.visible) continue;
+
+        const midE = slot.cars[1].matrixWorld.elements;
+        if (midE[13] < -6.2) continue;
+        const tdx = midE[12] - cameraPos.x;
+        const tdz = midE[14] - cameraPos.z;
+        if (tdx * tdx + tdz * tdz > (115 + 28) * (115 + 28)) continue;
+
+        for (let cIdx = 0; cIdx < slot.cars.length; cIdx++) {
+          const carGroupMat = slot.cars[cIdx].matrixWorld;
+          const cm = carGroupMat.elements;
+          if (cm[13] < -6.2) continue;
+          const cdx = cm[12] - cameraPos.x;
+          const cdz = cm[14] - cameraPos.z;
+          if (cdx * cdx + cdz * cdz > maxDistSq) continue;
+
+          let buf = getBuffer(ptr + occluderTemplates.carShell.maxOutputTriangles * 9);
+          ptr = extrudeTemplateIntoBuffer(
+            occluderTemplates.carShell,
+            carGroupMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+
+          if (cIdx === 0) {
+            buf = getBuffer(ptr + occluderTemplates.rearCab.maxOutputTriangles * 9);
+            ptr = extrudeTemplateIntoBuffer(
+              occluderTemplates.rearCab,
+              carGroupMat,
+              lightDir,
+              extrudeDist,
+              bias,
+              buf,
+              ptr
+            );
+          } else if (cIdx === slot.cars.length - 1) {
+            buf = getBuffer(ptr + occluderTemplates.frontCab.maxOutputTriangles * 9);
+            ptr = extrudeTemplateIntoBuffer(
+              occluderTemplates.frontCab,
+              carGroupMat,
+              lightDir,
+              extrudeDist,
+              bias,
+              buf,
+              ptr
+            );
+          }
+
+          buf = getBuffer(ptr + occluderTemplates.closedDoorsMinusZ.maxOutputTriangles * 9);
+          ptr = extrudeTemplateIntoBuffer(
+            occluderTemplates.closedDoorsMinusZ,
+            carGroupMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+          buf = getBuffer(ptr + occluderTemplates.closedDoorsPlusZ.maxOutputTriangles * 9);
+          ptr = extrudeTemplateIntoBuffer(
+            occluderTemplates.closedDoorsPlusZ,
+            carGroupMat,
+            lightDir,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+
+        for (let g = 0; g < slot.gangways.length; g++) {
+          const gMat = slot.gangways[g].matrixWorld;
+          const gm = gMat.elements;
+          if (gm[13] < -6.2) continue;
           const gdx = gm[12] - cameraPos.x;
           const gdz = gm[14] - cameraPos.z;
           if (gdx * gdx + gdz * gdz > maxDistSq) continue;
