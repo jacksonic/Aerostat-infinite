@@ -481,6 +481,9 @@ export function createCityGenerator(
     if (kind === 'west_terminal') {
       const rec = westTerminal.buildWestTerminalBlock(bx, bz, cx, cz, rng, key);
       attachEastWestSubwayTunnel(rec, rng);
+      if (hasBlueTunnelAtBlock(bx, bz)) {
+        blueLineBuilder.attachBlueLineTunnel(rec, rng);
+      }
       westRailTrack.attachWestRailInfrastructure(rec);
       streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
@@ -555,6 +558,9 @@ export function createCityGenerator(
       );
       if (isDiagonalRedLineTunnel(bx, bz)) {
         attachDiagonalRedLineTunnel(rec, rng, false);
+      }
+      if (isBlueLineStationBlock(bx, bz)) {
+        blueLineBuilder.attachBlueLineStation(rec, rng);
       }
       if (hasBlueTunnelAtBlock(bx, bz)) {
         blueLineBuilder.attachBlueLineTunnel(rec, rng);
