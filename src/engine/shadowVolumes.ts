@@ -2026,46 +2026,48 @@ export class ShadowVolumeSystem {
   ): number {
     for (let i = 0; i < hotelDoors.length; i++) {
       const d = hotelDoors[i];
-      if (!d.visible || !d.leftDoorPivot || !d.rightDoorPivot) continue;
+      if (!d.visible) continue;
 
-      d.leftDoorPivot.updateWorldMatrix(true, false);
-      const lm = d.leftDoorPivot.matrixWorld.elements;
-      if (!sphereIntersectsCone(lm[12], lm[13] + 1.85, lm[14], 4.8, cone)) {
+      if (d.leftDoorPivot && d.rightDoorPivot) {
+        d.leftDoorPivot.updateWorldMatrix(true, false);
         d.rightDoorPivot.updateWorldMatrix(true, false);
-        const rm = d.rightDoorPivot.matrixWorld.elements;
-        if (!sphereIntersectsCone(rm[12], rm[13] + 1.85, rm[14], 4.8, cone)) continue;
-      } else {
-        d.rightDoorPivot.updateWorldMatrix(true, false);
+        const lm = d.leftDoorPivot.matrixWorld.elements;
+        let entranceInCone = sphereIntersectsCone(lm[12], lm[13] + 1.85, lm[14], 4.8, cone);
+        if (!entranceInCone) {
+          const rm = d.rightDoorPivot.matrixWorld.elements;
+          entranceInCone = sphereIntersectsCone(rm[12], rm[13] + 1.85, rm[14], 4.8, cone);
+        }
+        if (entranceInCone) {
+          const needed = ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9 * 2;
+          this.ensureDynamicConeCapacity(needed);
+
+          _doorLocalOffset.makeScale(2.9, 3.32, 0.16);
+          _doorLocalOffset.setPosition(1.45, 1.86, 0);
+          _doorLeafMat.multiplyMatrices(d.leftDoorPivot.matrixWorld, _doorLocalOffset);
+          ptr = extrudePerspectiveIntoBuffer(
+            UNIT_BOX_OCCLUDER,
+            _doorLeafMat,
+            cone.origin,
+            extrudeDist,
+            0.04,
+            this.dynamicConeBuffer,
+            ptr
+          );
+
+          _doorLocalOffset.makeScale(2.9, 3.32, 0.16);
+          _doorLocalOffset.setPosition(-1.45, 1.86, 0);
+          _doorLeafMat.multiplyMatrices(d.rightDoorPivot.matrixWorld, _doorLocalOffset);
+          ptr = extrudePerspectiveIntoBuffer(
+            UNIT_BOX_OCCLUDER,
+            _doorLeafMat,
+            cone.origin,
+            extrudeDist,
+            0.04,
+            this.dynamicConeBuffer,
+            ptr
+          );
+        }
       }
-
-      const needed = ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9 * 2;
-      this.ensureDynamicConeCapacity(needed);
-
-      _doorLocalOffset.makeScale(2.9, 3.32, 0.16);
-      _doorLocalOffset.setPosition(1.45, 1.86, 0);
-      _doorLeafMat.multiplyMatrices(d.leftDoorPivot.matrixWorld, _doorLocalOffset);
-      ptr = extrudePerspectiveIntoBuffer(
-        UNIT_BOX_OCCLUDER,
-        _doorLeafMat,
-        cone.origin,
-        extrudeDist,
-        0.04,
-        this.dynamicConeBuffer,
-        ptr
-      );
-
-      _doorLocalOffset.makeScale(2.9, 3.32, 0.16);
-      _doorLocalOffset.setPosition(-1.45, 1.86, 0);
-      _doorLeafMat.multiplyMatrices(d.rightDoorPivot.matrixWorld, _doorLocalOffset);
-      ptr = extrudePerspectiveIntoBuffer(
-        UNIT_BOX_OCCLUDER,
-        _doorLeafMat,
-        cone.origin,
-        extrudeDist,
-        0.04,
-        this.dynamicConeBuffer,
-        ptr
-      );
 
       // Animated bi-parting folding metal lattice elevator doors (every floor + moving cab door)
       if (d.elevatorDoorGroups && d.elevatorDoorGroups.length > 0) {
@@ -2078,7 +2080,7 @@ export class ShadowVolumeSystem {
           if (doorGrp.children.length < 2) continue;
           doorGrp.updateWorldMatrix(true, true);
           const gm = doorGrp.matrixWorld.elements;
-          if (!sphereIntersectsCone(gm[12], gm[13] + 1.38, gm[14], 2.35, cone)) continue;
+          if (!sphereIntersectsCone(gm[12], gm[13] + 1.38, gm[14], 2.45, cone)) continue;
 
           const leftLeaf = doorGrp.children[0];
           const rightLeaf = doorGrp.children[1];

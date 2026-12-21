@@ -1285,10 +1285,16 @@ export function createHotelGenerator(
     // =========================================================================
     // 6. MULTI-TIER ATRIUM CHANDELIERS & STAINED-GLASS SKYLIGHT AT y = ceilY
     // =========================================================================
-    // Suspend a grand chandelier every ~3.5 floors down the shrunken open atrium lightwell (x = 0, z = 3.4)!
-    const chandSpacing = 14.5;
-    const chandTopY = ceilY - 3.6;
-    const chandStemLen = Math.max(4.5, ceilY - Math.max(F0 + 7.2, chandTopY - Math.floor((ceilY - 12) / chandSpacing) * chandSpacing));
+    // Suspend a grand chandelier every 3 floors (12.3m) down the open atrium lightwell (x = 0, z = 3.4),
+    // with the topmost chandelier hanging at ceilY - 0.9 (= FTop + 3.9m) so its light illuminates the top floor & top elevator door!
+    const chandSpacing = 12.3;
+    const chandTopY = ceilY - 0.9;
+    const chandYs: number[] = [];
+    for (let cy = chandTopY; cy >= F0 + 6.8; cy -= chandSpacing) {
+      chandYs.push(cy);
+    }
+    const lowestRingY = chandYs.length > 0 ? chandYs[chandYs.length - 1] - 3.5 : ceilY - 4.4;
+    const chandStemLen = Math.max(4.4, ceilY - lowestRingY);
     const mainStem = new THREE.Mesh(
       new THREE.CylinderGeometry(0.055, 0.07, chandStemLen, 8),
       mats.agedBrass
@@ -1296,9 +1302,8 @@ export function createHotelGenerator(
     mainStem.position.set(0, ceilY - chandStemLen * 0.5, 3.4);
     localInteriorGroup.add(mainStem);
 
-    const chandYs: number[] = [];
-    for (let cy = chandTopY; cy >= F0 + 7.2; cy -= chandSpacing) {
-      chandYs.push(cy);
+    for (let ci = 0; ci < chandYs.length; ci++) {
+      const cy = chandYs[ci];
       const tiers: Array<{ y: number; r: number; geo: THREE.TorusGeometry; bulbs: number }> = [
         { y: cy, r: 2.5, geo: hotelChandRingLargeGeo, bulbs: 12 },
         { y: cy - 1.9, r: 1.65, geo: hotelChandRingMidGeo, bulbs: 8 },
@@ -1322,7 +1327,7 @@ export function createHotelGenerator(
           bulbMats.push(_instDummy.matrix.clone());
         }
       }
-      // Chandelier lower brass ring perimeter shadow casters (well below & radially clear of light origin y = cy - 1.6)
+      // Chandelier lower brass ring perimeter shadow casters (3.15m below light origin y = cy - 0.35)
       const lowRingY = cy - 3.5;
       const lowR = 0.95;
       const barLen = lowR * 1.72;
@@ -1420,7 +1425,7 @@ export function createHotelGenerator(
       pushStaticPrismCaster(interiorCasters, pedestalOccluder, cx, cz, rotSteps, 0, FTop + 0.43, 13.6);
     }
 
-    // One dim warm light anchor per chandelier (subtle unshadowed fill so shadowed chandelier cones cast crisp interior shadows)
+    // One dim warm light anchor per chandelier (subtle unshadowed fill aligned with chandelier cone origin)
     for (let i = 0; i < chandYs.length; i++) {
       pushLightAnchor(
         lightAnchors,
@@ -1428,7 +1433,7 @@ export function createHotelGenerator(
         cz,
         rotSteps,
         0,
-        chandYs[i] - 1.75,
+        chandYs[i] - 0.45,
         3.4,
         0xffc87a,
         2.2,
@@ -2154,23 +2159,23 @@ export function createHotelGenerator(
       return cone;
     };
 
-    const blockChandSpacing = 14.5;
+    const blockChandSpacing = 12.3;
     const blockChandYs: number[] = [];
-    for (let cy = ceilY - 3.6; cy >= floorYs[0] + 7.2; cy -= blockChandSpacing) {
+    for (let cy = ceilY - 0.9; cy >= floorYs[0] + 6.8; cy -= blockChandSpacing) {
       blockChandYs.push(cy);
     }
     hotelInterior.interiorLights = blockChandYs.map((cy, idx) =>
       bakeInteriorLight(
         `int_chand_${idx}`,
         0,
-        cy - 1.6,
+        cy - 0.35,
         3.4,
         0,
-        -0.996,
-        -0.087,
-        0.58,
-        1.38,
-        Math.max(28, blockChandSpacing + 13.5),
+        -0.985,
+        -0.174,
+        0.62,
+        1.48,
+        Math.max(28, blockChandSpacing + 16),
         0xffcf88,
         0.68,
         true

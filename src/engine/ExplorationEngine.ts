@@ -4999,11 +4999,15 @@ export class ExplorationEngine {
           _frustum,
           this.carHeadlightScratch
         );
-        this.city.getVisibleShoreLights(
-          this.camera.position,
-          _frustum,
-          this.shoreLightScratch
-        );
+        if (!insideHotel) {
+          this.city.getVisibleShoreLights(
+            this.camera.position,
+            _frustum,
+            this.shoreLightScratch
+          );
+        } else {
+          this.shoreLightScratch.length = 0;
+        }
         this.city.getVisibleHotelInteriorLights(this.hotelInteriorLightScratch);
         if (!insideHotel) {
           this.city.getVisibleMonorailStationLights(this.monoStationLightScratch);
@@ -5052,9 +5056,10 @@ export class ExplorationEngine {
               const horizSq = dx * dx + dz * dz;
               if (c.range >= 20) {
                 const inVerticalShaft = py <= c.origin.y + 0.5 && py >= c.origin.y - c.range;
+                const dyShaft = c.origin.y - idealCeilY;
                 const shaftPenalty = inVerticalShaft
-                  ? 0
-                  : 2500 + (c.origin.y - idealCeilY) * (c.origin.y - idealCeilY) * 16;
+                  ? dyShaft * dyShaft * 0.6
+                  : 2500 + dyShaft * dyShaft * 16;
                 return horizSq + shaftPenalty;
               }
               const dyCeil = c.origin.y - idealCeilY;
