@@ -27,6 +27,7 @@ import {
   getWestRailGradeCrossingGeom,
   isWestRailCorridorBlock,
   isWestRailSidingBz,
+  isWestRailSidingTrackBz,
   isWestRailViaductAtBz,
 } from './westRailNetwork';
 
@@ -328,14 +329,14 @@ export function createWestRailTrackGenerator(
       const zNorth = cz - 35.0;
 
       addTrackSpan(zSouth, zNorth, -1, 0, false);
-      if (bz === 0 || bz === -1 || bz === -2) {
+      if (bz <= 0 && bz >= -3) {
         const t2South = Math.min(zSouth, WEST_RAIL_TERMINAL_BUMPER_Z);
         const t2North = Math.max(zNorth, -WEST_RAIL_TRACK2_MERGE_Q);
         if (t2North < t2South) {
           addTrackSpan(t2South, t2North, 1, 1, bz !== 0);
         }
       }
-      if (isSiding || isWestRailSidingBz(bz - 1) || isWestRailSidingBz(bz + 1)) {
+      if (isWestRailSidingTrackBz(bz)) {
         addTrackSpan(zSouth, zNorth, 1, 0, true);
         if (isSiding) {
           addWorldBox(
@@ -345,6 +346,32 @@ export function createWestRailTrackGenerator(
             WEST_RAIL_X,
             0.045,
             cz,
+            ballastMat,
+            10,
+            false
+          );
+        } else if (isWestRailSidingBz(bz - 1)) {
+          // Extended straight double-track ballast immediately south of siding block (between E-W streets)
+          addWorldBox(
+            WEST_RAIL_SIDING_HALF_SEP * 2 + 3.2,
+            0.09,
+            36.0,
+            WEST_RAIL_X,
+            0.045,
+            cz - 10.0,
+            ballastMat,
+            10,
+            false
+          );
+        } else if (isWestRailSidingBz(bz + 1)) {
+          // Extended straight double-track ballast immediately north of siding block (between E-W streets)
+          addWorldBox(
+            WEST_RAIL_SIDING_HALF_SEP * 2 + 3.2,
+            0.09,
+            36.0,
+            WEST_RAIL_X,
+            0.045,
+            cz + 10.0,
             ballastMat,
             10,
             false
@@ -368,8 +395,8 @@ export function createWestRailTrackGenerator(
         const curbMinZ = cz - 28.5;
         const curbMaxZ = cz + 28.5;
         const curbLen = curbMaxZ - curbMinZ;
-        // Skip curbs along the Track 2 turnout zone on bz = -1 or siding turnout approaches so they never cross tracks!
-        const nearTurnout = bz === -1 || isWestRailSidingBz(bz - 1) || isWestRailSidingBz(bz + 1);
+        // Skip curbs along the extended Track 2 turnout zone (bz = -1..-3) or extended siding turnouts so they never cross tracks!
+        const nearTurnout = (bz >= -3 && bz <= -1) || isWestRailSidingTrackBz(bz);
         if (!nearTurnout) {
           addWorldBox(0.30, 0.18, curbLen, WEST_RAIL_X - 3.65, 0.09, cz, mats.limestone, 10, false);
           addWorldBox(0.30, 0.18, curbLen, WEST_RAIL_X + 3.65, 0.09, cz, mats.limestone, 10, false);
@@ -391,7 +418,7 @@ export function createWestRailTrackGenerator(
       // Roman Garden stone viaduct trimmed strictly to the sunken garden span (clear of E-W roads & sidewalks!),
       // supported only at block edges and one central pier (lz = 0) with wide high arches clear of E-W subway tracks!
       if (isViaduct) {
-        const wideViaduct = isSiding || isWestRailSidingBz(bz - 1) || isWestRailSidingBz(bz + 1);
+        const wideViaduct = isWestRailSidingTrackBz(bz);
         const deckW = wideViaduct ? 12.6 : 7.8;
         const mergeNorth = isWestRailViaductAtBz(seed, bz - 1);
         const mergeSouth = isWestRailViaductAtBz(seed, bz + 1);

@@ -2259,54 +2259,60 @@ export class ExplorationEngine {
       let nextLat = this.ridingWestRail.relLat + velLat * delta;
       const openDoor = this.westRail.isOpenDoorAt(wr.carIdx, this.ridingWestRail.relAlong, wr.doorOpen);
 
-      // Lateral corridor bounds: +33% enlarged engine-room hallway, panoramic front cab, coach aisle & vestibule, open doors
+      // Lateral corridor bounds: engine-room hallway, panoramic front cab, coach aisles & vestibules, rounded observation stern, open doors
       let maxLat = 0.74;
       if (wr.carIdx === 0) {
-        maxLat = nextAlong > 2.55 ? 1.32 : 0.68;
-      } else if (wr.carIdx === 3) {
-        maxLat = nextAlong < -2.55 ? 1.32 : 0.68;
+        maxLat = nextAlong > 10.90 ? 1.32 : 0.68;
       } else if (openDoor !== null) {
         maxLat = 3.25;
-      } else if (Math.abs(nextAlong) > 6.1) {
+      } else if (wr.carIdx === 3) {
+        if (nextAlong > 14.9) {
+          maxLat = 1.66;
+        } else if (nextAlong < -11.8) {
+          const uTail = Math.max(0, Math.min(0.95, (-11.8 - nextAlong) / 6.0));
+          const tailHalf = 1.15 * Math.pow(Math.max(0.01, 1 - Math.pow(uTail, 2.45)), 1 / 2.45);
+          maxLat = Math.max(0.40, tailHalf);
+        }
+      } else if (Math.abs(nextAlong) > 14.9) {
         maxLat = 1.66;
       }
       nextLat = THREE.MathUtils.clamp(nextLat, -maxLat, maxLat);
 
-      // Seamless inter-car gangway transitions across all 4 cars (North Cab <-> Diner <-> Lounge <-> South Cab)
+      // Seamless inter-car gangway transitions across all 4 double-length cars (Loco <-> Diner <-> Lounge <-> Observation Car)
       const inGangway = Math.abs(nextLat) <= 0.68;
       if (wr.carIdx === 0) {
-        if (inGangway && nextAlong < -9.12) {
+        if (inGangway && nextAlong < -18.32) {
           this.ridingWestRail.carIdx = 1;
-          nextAlong = 8.75;
+          nextAlong = 17.65;
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -9.05, 4.35);
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -18.25, 12.95);
         }
       } else if (wr.carIdx === 1) {
-        if (inGangway && nextAlong > 8.85) {
+        if (inGangway && nextAlong > 17.75) {
           this.ridingWestRail.carIdx = 0;
-          nextAlong = -8.95;
-        } else if (inGangway && nextAlong < -8.85) {
+          nextAlong = -18.15;
+        } else if (inGangway && nextAlong < -17.75) {
           this.ridingWestRail.carIdx = 2;
-          nextAlong = 8.75;
+          nextAlong = 17.65;
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -8.75, 8.75);
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -17.65, 17.65);
         }
       } else if (wr.carIdx === 2) {
-        if (inGangway && nextAlong > 8.85) {
+        if (inGangway && nextAlong > 17.75) {
           this.ridingWestRail.carIdx = 1;
-          nextAlong = -8.75;
-        } else if (inGangway && nextAlong < -8.85) {
+          nextAlong = -17.65;
+        } else if (inGangway && nextAlong < -17.75) {
           this.ridingWestRail.carIdx = 3;
-          nextAlong = 8.95;
+          nextAlong = 17.65;
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -8.75, 8.75);
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -17.65, 17.65);
         }
       } else {
-        if (inGangway && nextAlong > 9.12) {
+        if (inGangway && nextAlong > 17.75) {
           this.ridingWestRail.carIdx = 2;
-          nextAlong = -8.75;
+          nextAlong = -17.65;
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -4.35, 9.05);
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -16.55, 17.65);
         }
       }
 
@@ -2322,13 +2328,13 @@ export class ExplorationEngine {
       this.ridingWestRail.relLat = nextLat;
       this.ridingWestRail.lastYaw = wrCur.yaw;
 
-      if ((wrCur.carIdx === 1 || wrCur.carIdx === 2) && Math.abs(nextLat) > 2.68) {
+      if ((wrCur.carIdx === 1 || wrCur.carIdx === 2 || wrCur.carIdx === 3) && Math.abs(nextLat) > 2.68) {
         this.ridingWestRail = null;
       } else {
-        const cabAlong = wrCur.carIdx === 0 ? nextAlong : wrCur.carIdx === 3 ? -nextAlong : -10;
+        const cabAlong = wrCur.carIdx === 0 ? nextAlong : -10;
         const cabStep =
-          cabAlong > 2.25
-            ? WEST_RAIL_CAB_FLOOR_STEP * THREE.MathUtils.smoothstep(cabAlong, 2.25, 2.85)
+          cabAlong > 10.60
+            ? WEST_RAIL_CAB_FLOOR_STEP * THREE.MathUtils.smoothstep(cabAlong, 10.60, 11.20)
             : 0;
         this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, WEST_RAIL_FLOOR_Y + cabStep + 1.72, 18, delta);
         return Math.hypot(this.velocity.x, this.velocity.z);
@@ -3700,7 +3706,7 @@ export class ExplorationEngine {
           this.ridingWestRail = {
             trainId: boardableWr.trainId,
             carIdx: boardableWr.carIdx,
-            relAlong: THREE.MathUtils.clamp(relAlong, -7.8, 7.8),
+            relAlong: THREE.MathUtils.clamp(relAlong, -16.8, 16.8),
             relLat: THREE.MathUtils.clamp(relLat, -1.45, 1.45),
             lastYaw: boardableWr.yaw,
           };

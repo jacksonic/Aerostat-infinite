@@ -29,14 +29,14 @@ export const WEST_RAIL_GAUGE = 1.435;
 export const WEST_RAIL_TERMINAL_BX = -1;
 export const WEST_RAIL_TERMINAL_BZ = 0;
 export const WEST_RAIL_TERMINAL_BUMPER_Z = 27.6;
-export const WEST_RAIL_TERMINAL_CENTER_Q = 10.6; // South loco nose at z=+26.05 (< 27.6), all 4 coach doors along Union West platforms
-export const WEST_RAIL_TRACK2_STRAIGHT_Q = 50.0; // z = -50.0 (straight through Union West & sz = 0 crossing)
-export const WEST_RAIL_TRACK2_MERGE_Q = 100.0; // z = -100.0 (50m smooth cosine S-curve onto mainline)
+export const WEST_RAIL_TERMINAL_CENTER_Q = 46.5; // South end at z=+25.75 (< 27.6 bumper), short Union West platforms align with open coach doors
+export const WEST_RAIL_TRACK2_STRAIGHT_Q = 128.0; // z = -128.0 (straight beyond full 144.5m parked consist at Union West)
+export const WEST_RAIL_TRACK2_MERGE_Q = 186.0; // z = -186.0 (58m smooth cosine S-curve onto mainline in bz = -3)
 
 export const WEST_RAIL_SIDING_INTERVAL_BLOCKS = 20;
 export const WEST_RAIL_SIDING_SPACING = WEST_RAIL_SIDING_INTERVAL_BLOCKS * GRID_STEP; // 1400.0m
-export const WEST_RAIL_SIDING_FLAT_HALF = 40.0; // 80.0m straight double-track clears the 73.3m +33% 4-car consist
-export const WEST_RAIL_SIDING_TAPER_END = 68.0; // 28.0m cosine S-curve turnout
+export const WEST_RAIL_SIDING_FLAT_HALF = 78.0; // 156.0m straight double-track clears the 144.5m 4-car double-length consist
+export const WEST_RAIL_SIDING_TAPER_END = 114.0; // 36.0m cosine S-curve turnout (spans bz_s ± 2; platforms remain short 54m on bz_s)
 
 export const WEST_RAIL_HEAD_Y = 0.32;
 export const WEST_RAIL_FLOOR_Y = 1.62; // 1.30m above railhead -> clears 1.12m wheels & 1.18m flanges cleanly
@@ -47,8 +47,7 @@ export const WEST_RAIL_CROSSING_RAMP_W = 2.40; // Gentle approach ramp (0.00 -> 
 
 // Timetable: unhurried mainline express (max speed 17.5 m/s, 48s dwell at terminal & every 20-block siding).
 // Each leg (1400m): 12s raised-cosine accel + 68s cruise + 12s decel = 92s exact.
-// Exact 48.0s simultaneous passing-siding meets at every siding k >= 1, zero single-track conflicts,
-// and Union West clears the sz = 0 crossing for 232s out of every 280s cycle.
+// Exact 48.0s simultaneous passing-siding meets at every siding k >= 1, zero single-track conflicts.
 export const WEST_RAIL_MAX_SPEED = 17.5;
 export const WEST_RAIL_ACCEL_DUR = 12.0;
 export const WEST_RAIL_CRUISE_DUR = 68.0;
@@ -59,15 +58,19 @@ export const WEST_RAIL_HEADWAY = 280.0;
 export const WEST_RAIL_TERMINAL_HALF_LAYOVER = 24.0; // 48.0s total terminal layover
 export const WEST_RAIL_PHASE_OFFSET = -16.0; // At t=0: Train 0 is waiting & boarding at Union West Track 1 for 40s
 
-// +33% enlarged mainline-scale 4-car luxury silver streamliner consist (73.3m total, 4.48m wide, walkable end-to-end)
+// Double-length mainline-scale 4-car luxury silver streamliner consist (144.5m total, 4.48m wide, walkable end-to-end):
+//   Car 0: 36.8m EMD E-unit bulldog-nose diesel locomotive (single locomotive, push-pull at either end)
+//   Car 1: 35.6m fluted-silver Dining Car
+//   Car 2: 35.6m fluted-silver Parlor Lounge Car
+//   Car 3: 35.6m fluted-silver Rounded-End Streamliner Observation Car
 export const WEST_RAIL_CAR_SPECS = [
-  { role: 'loco_n', sOffset: 27.45, length: 18.4, bogieHalf: 6.0, halfWidth: 2.24 },
-  { role: 'diner', sOffset: 9.05, length: 17.8, bogieHalf: 5.85, halfWidth: 2.21 },
-  { role: 'lounge', sOffset: -9.05, length: 17.8, bogieHalf: 5.85, halfWidth: 2.21 },
-  { role: 'loco_s', sOffset: -27.45, length: 18.4, bogieHalf: 6.0, halfWidth: 2.24 },
+  { role: 'loco', sOffset: 53.85, length: 36.8, bogieHalf: 11.8, halfWidth: 2.24 },
+  { role: 'diner', sOffset: 17.35, length: 35.6, bogieHalf: 11.5, halfWidth: 2.21 },
+  { role: 'lounge', sOffset: -18.55, length: 35.6, bogieHalf: 11.5, halfWidth: 2.21 },
+  { role: 'observation', sOffset: -54.45, length: 35.6, bogieHalf: 11.5, halfWidth: 2.21 },
 ] as const;
 
-export const WEST_RAIL_CONSIST_HALF_LEN = 36.65;
+export const WEST_RAIL_CONSIST_HALF_LEN = 72.25;
 
 export type WestRailCrossingKind = 'grade' | 'none';
 
@@ -113,6 +116,8 @@ export interface WestRailTrainState {
   z: number;
   x: number;
   dir: 1 | -1; // +1 = northbound (-Z), -1 = southbound (+Z)
+  /** True when the single locomotive sits at the South end (-q) and observation car at North (+q); trains run push-pull without turning around. */
+  locoAtSouth: boolean;
   terminalTrack: 0 | 1; // 0 = Track 1 West (-105.0), 1 = Track 2 East (-97.0)
   speedMps: number;
   speedNorm: number;
@@ -132,6 +137,17 @@ export function isWestRailCorridorBlock(bx: number, bz: number): boolean {
 
 export function isWestRailSidingBz(bz: number): boolean {
   return bz < 0 && bz % WEST_RAIL_SIDING_INTERVAL_BLOCKS === 0;
+}
+
+/** True for any block touched by the extended 20-block passing siding double-track or turnout (±114m -> bz_s ± 2). */
+export function isWestRailSidingTrackBz(bz: number): boolean {
+  return (
+    isWestRailSidingBz(bz) ||
+    isWestRailSidingBz(bz - 1) ||
+    isWestRailSidingBz(bz + 1) ||
+    isWestRailSidingBz(bz - 2) ||
+    isWestRailSidingBz(bz + 2)
+  );
 }
 
 export function isWestRailViaductAtBz(seed: number, bz: number): boolean {
@@ -446,6 +462,7 @@ export function evalWestRailTrainById(
     z: -WEST_RAIL_TERMINAL_CENTER_Q,
     x: WEST_RAIL_X,
     dir: 1,
+    locoAtSouth: false,
     terminalTrack: 0,
     speedMps: 0,
     speedNorm: 0,
@@ -457,6 +474,8 @@ export function evalWestRailTrainById(
 ): WestRailTrainState {
   const t = elapsed + WEST_RAIL_PHASE_OFFSET - trainId * WEST_RAIL_HEADWAY;
   const terminalTrack: 0 | 1 = ((trainId % 2) + 2) % 2 === 0 ? 0 : 1;
+  // Alternate locomotive end per train (North on Track 1, South on Track 2); trains run push-pull without turning around
+  const locoAtSouth = terminalTrack === 1;
   const leg0Scale = (WEST_RAIL_SIDING_SPACING - WEST_RAIL_TERMINAL_CENTER_Q) / WEST_RAIL_SIDING_SPACING;
 
   let q = WEST_RAIL_TERMINAL_CENTER_Q;
@@ -524,6 +543,7 @@ export function evalWestRailTrainById(
   out.z = -q;
   out.x = posX.x;
   out.dir = dir;
+  out.locoAtSouth = locoAtSouth;
   out.terminalTrack = terminalTrack;
   out.speedMps = speedMps;
   out.speedNorm = speedMps / WEST_RAIL_MAX_SPEED;
@@ -541,7 +561,7 @@ export function evalWestRailTrainById(
 export function findActiveWestRailTrainIds(
   elapsed: number,
   focusQ: number,
-  halfWindowM = 280.0
+  halfWindowM = 320.0
 ): number[] {
   const minQ = Math.max(0, focusQ - halfWindowM);
   const maxQ = Math.max(0, focusQ + halfWindowM);
@@ -554,7 +574,7 @@ export function findActiveWestRailTrainIds(
     for (let id = idLo; id <= idHi; id++) ids.add(id);
   };
 
-  if (minQ <= 80) {
+  if (minQ <= 160) {
     pushRange(-WEST_RAIL_TERMINAL_HALF_LAYOVER, WEST_RAIL_TERMINAL_HALF_LAYOVER);
   }
   const tLegMin = Math.floor(minQ / WEST_RAIL_SIDING_SPACING) * WEST_RAIL_LEG_DUR;
@@ -580,7 +600,7 @@ export function evalWestRailGradeCrossingState(
   if (!geom) return null;
 
   const qCross = -geom.worldZ;
-  const ids = findActiveWestRailTrainIds(elapsed, qCross, 230.0);
+  const ids = findActiveWestRailTrainIds(elapsed, qCross, 290.0);
   let gateProgress = 0;
 
   for (let i = 0; i < ids.length; i++) {
