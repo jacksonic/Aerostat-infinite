@@ -324,7 +324,8 @@ export interface CityBlockRecord {
     | 'village'
     | 'farm'
     | 'red_yard'
-    | 'river';
+    | 'river'
+    | 'mono_yard';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;

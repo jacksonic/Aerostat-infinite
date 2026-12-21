@@ -52,6 +52,8 @@ import {
   isPlazaBlock as isPlazaBlockShared,
   isYellowMonorailBlock,
   localToWorldXZ,
+  MONO_WEST_BZ,
+  MONO_WEST_TERMINUS_BX,
   worldToLocalXZ,
 } from './generators/shared';
 import { createStreetPropsGenerator } from './generators/streetProps';
@@ -118,6 +120,11 @@ import {
   getBlueLineSpansForBlock,
   getBlueStationAtBlock,
 } from './generators/blueLinePath';
+import {
+  createMonoYardGenerator,
+  getMonoYardGroundHeightAt,
+  getRedMonoTerminusGroundHeightAt,
+} from './generators/monoYard';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -234,6 +241,7 @@ export function createCityGenerator(
   const redLineYard = createRedLineYardGenerator(builderCtx, streetProps);
   const river = createRiverGenerator(builderCtx, streetProps);
   const blueLine = createBlueLineGenerator(builderCtx);
+  const monoYard = createMonoYardGenerator(builderCtx, streetProps);
 
   let currentWaterShaderMode: WaterShaderMode = 'waves';
   let currentSpecularEnabled = true;
@@ -477,6 +485,15 @@ export function createCityGenerator(
       if (isDiagonalRedLineTunnel(bx, bz)) {
         attachDiagonalRedLineTunnel(rec, rng, false);
       }
+      if (isYellowMonorailBlock(bx, bz)) {
+        yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
+      }
+      streetcarTrack.attachStreetcarInfrastructure(rec);
+      return rec;
+    }
+
+    if (kind === 'mono_yard') {
+      const rec = monoYard.buildMonoYardBlock(bx, bz, cx, cz, rng, key);
       streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
     }
@@ -687,6 +704,9 @@ export function createCityGenerator(
     }
     if (isDiagonalRedLineTunnel(bx, bz)) {
       attachDiagonalRedLineTunnel(rec, rng, false);
+    }
+    if (bx === MONO_WEST_TERMINUS_BX && bz === MONO_WEST_BZ) {
+      monoYard.attachStandaloneRedLineTerminus(rec, rng);
     }
     if (rec.subwayStation?.hasDiagonalLowerLevel) {
       rec.hasDiagonalTunnel = true;
@@ -1314,6 +1334,16 @@ export function createCityGenerator(
       return redYardY;
     }
 
+    const monoYardY = getMonoYardGroundHeightAt(x, z, currentFootY);
+    if (monoYardY !== null) {
+      return monoYardY;
+    }
+
+    const redMonoTermY = getRedMonoTerminusGroundHeightAt(x, z, currentFootY);
+    if (redMonoTermY !== null) {
+      return redMonoTermY;
+    }
+
     // River bridges & water surface (height-aware so Green/Red subway passengers underneath stay unaffected)
     if (currentFootY >= -1.8) {
       const riverBridge = evalRiverBridgeY(x, z, 0.25);
@@ -1727,7 +1757,13 @@ export function createCityGenerator(
 
     if (rec.monorailStation) {
       const ms = rec.monorailStation;
-      const [lu, lv] = localXZToMonoUV(x - cx, z - cz);
+      const dxM = x - cx;
+      const dzM = z - cz;
+      const cosR = Math.cos(ms.rotY);
+      const sinR = Math.sin(ms.rotY);
+      const lu = dxM * cosR - dzM * sinR;
+      const lv = dxM * sinR + dzM * cosR;
+      void localXZToMonoUV;
 
       let stairY: number | null = null;
       let stairDiff = Infinity;

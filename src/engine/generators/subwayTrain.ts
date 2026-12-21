@@ -41,11 +41,15 @@ import {
   getGreenLineMaxAbsBx,
 } from './shared';
 import {
+  MONO_WEST_TURN_CX,
+  MONO_WEST_Z,
   MonoDetourInterval,
   evalMonoTrackPoint,
   getActiveMonoTrackSeed,
   getMonoDetoursInLeg,
   getMonoStationQ,
+  getMonoWestTerminusQ,
+  getMonoWestTurnEndQ,
   isQNearMonoDetour,
 } from './monorailPath';
 import {
@@ -4281,12 +4285,41 @@ export function createSubwayTrainSystem(
       }
     }
 
-    // 3. Elevated 45° Yellow Line Hanging Monorail Trains + Harbor Turnaround Loop (overhead rail = MONO_RAIL_Y = 15.65, floor = 11.60)
+    // 3. Elevated 45° Yellow Line Hanging Monorail Trains + Westward bz = -28 Leg + Harbor Turnaround Loop
     const playerU = playerPos.x * MONO_FWD_X + playerPos.z * MONO_FWD_Z;
     const playerV = playerPos.x * MONO_SIDE_X + playerPos.z * MONO_SIDE_Z;
-    if (Math.abs(playerV) <= 280 && playerU >= -340) {
-      const uRef = Math.max(0, playerU);
-      const tOutCenter = getMonoTimeAtU(uRef);
+    const onDiagNear = Math.abs(playerV) <= 280 && playerU >= -340;
+    const onWestNear =
+      Math.abs(playerPos.z - MONO_WEST_Z) <= 280 &&
+      playerPos.x >= -2250 &&
+      playerPos.x <= 2150;
+    if (onDiagNear || onWestNear) {
+      const mSeed = getActiveMonoTrackSeed();
+      let tOutCenter: number;
+      if (onWestNear && (!onDiagNear || playerPos.x < MONO_WEST_TURN_CX)) {
+        const qRef =
+          getMonoWestTurnEndQ(mSeed) + Math.max(0, MONO_WEST_TURN_CX - playerPos.x);
+        const layout = getMonoScheduleLayout(mSeed);
+        let gBest = 6;
+        for (let g = 6; g < 14; g++) {
+          const qG = getMonoStationQ(g, mSeed);
+          const qN = getMonoStationQ(g + 1, mSeed);
+          if (qRef >= qG && qRef <= qN) {
+            gBest = g;
+            break;
+          }
+          if (qRef > qN) gBest = g + 1;
+        }
+        const gLo = Math.min(gBest, 13);
+        ensureMonoScheduleToStation(layout, gLo + 1);
+        const q0 = getMonoStationQ(gLo, mSeed);
+        const q1 = getMonoStationQ(gLo + 1, mSeed);
+        const frac = THREE.MathUtils.clamp((qRef - q0) / Math.max(1, q1 - q0), 0, 1);
+        tOutCenter = THREE.MathUtils.lerp(layout.stationTimes[gLo], layout.stationTimes[gLo + 1], frac);
+      } else {
+        const uRef = Math.max(0, playerU);
+        tOutCenter = getMonoTimeAtU(uRef);
+      }
       const tInCenter = -tOutCenter;
       const winHalfT = 95.0;
       const outMinId = Math.floor(
@@ -4302,13 +4335,15 @@ export function createSubwayTrainSystem(
         (elapsed + MONO_PHASE_OFFSET - (tInCenter - winHalfT)) / MONO_HEADWAY
       );
 
+      const westTerminusQ = getMonoWestTerminusQ(mSeed);
       const processMonoTrain = (trainId: number) => {
         const mState = evalMonoTrainById(0, trainId, elapsed, _monoStateScratch);
-        const uWorld = (mState.worldX - mState.worldZ) * Math.SQRT1_2;
-        if (uWorld > (MONO_NORTH_MAX_STATION_BX * 2 + 1.0) * MONO_HALF_SPAN_U) return;
+        const qEffCheck = mState.q ?? 0;
+        if (Math.abs(qEffCheck) > westTerminusQ + 55) return;
+        void MONO_NORTH_MAX_STATION_BX;
         const dxM = mState.worldX - playerPos.x;
         const dzM = mState.worldZ - playerPos.z;
-        const qEff = mState.q ?? 0;
+        const qEff = qEffCheck;
         const railY = MONO_RAIL_Y + mState.shudderY;
         if (dxM * dxM + dzM * dzM <= 320 * 320) {
           _trainPos.set(mState.worldX, railY, mState.worldZ);

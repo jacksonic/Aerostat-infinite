@@ -2727,11 +2727,18 @@ export class ExplorationEngine {
 
     if (curBlock?.monorailStation && footY >= 10.6 && footY <= 12.8) {
       const ms = curBlock.monorailStation;
-      const diagS = Math.SQRT1_2;
-      const curU = (this.playerPos.x - this.playerPos.z) * diagS;
-      const curV = (this.playerPos.x + this.playerPos.z) * diagS;
-      const stU = (ms.worldX - ms.worldZ) * diagS;
-      const localStU = curU - stU;
+      const cosR = Math.cos(ms.rotY);
+      const sinR = Math.sin(ms.rotY);
+      const toLocalU = (wx: number, wz: number) =>
+        (wx - ms.worldX) * cosR - (wz - ms.worldZ) * sinR;
+      const toLocalV = (wx: number, wz: number) =>
+        (wx - ms.worldX) * sinR + (wz - ms.worldZ) * cosR;
+      const toWorldX = (lu: number, lv: number) => ms.worldX + lu * cosR + lv * sinR;
+      const toWorldZ = (lu: number, lv: number) => ms.worldZ - lu * sinR + lv * cosR;
+
+      const curU = toLocalU(this.playerPos.x, this.playerPos.z);
+      const curV = toLocalV(this.playerPos.x, this.playerPos.z);
+      const localStU = curU;
       const onMonoPlatU = Math.abs(localStU) <= MONO_PLAT_HALF_U + 0.35;
       const onMonoTrack0Edge = onMonoPlatU && curV > -5.6 && curV < -3.3;
       const onMonoTrack1Edge = onMonoPlatU && curV > 3.3 && curV < 5.6;
@@ -2749,14 +2756,14 @@ export class ExplorationEngine {
         const boardableTrain =
           boardableMono && boardableMono.lineType === 'mono' ? boardableMono : null;
         const boardU = boardableTrain
-          ? (boardableTrain.worldX - boardableTrain.worldZ) * diagS
+          ? toLocalU(boardableTrain.worldX, boardableTrain.worldZ)
           : 0;
 
-        let velU = this.velocity.x * diagS - this.velocity.z * diagS;
-        let velV = this.velocity.x * diagS + this.velocity.z * diagS;
+        let velU = this.velocity.x * cosR - this.velocity.z * sinR;
+        let velV = this.velocity.x * sinR + this.velocity.z * cosR;
         const nextU = curU + velU * delta;
-        const tryUX = (nextU + curV) * diagS;
-        const tryUZ = (-nextU + curV) * diagS;
+        const tryUX = toWorldX(nextU, curV);
+        const tryUZ = toWorldZ(nextU, curV);
         let allowU = !this.collidesXZ(tryUX, tryUZ, radius, colliders, footY, headY);
         if (allowU && ((onMonoTrack0Edge && curV > -4.35) || (onMonoTrack1Edge && curV < 4.35))) {
           const doorCenter =
@@ -2778,8 +2785,8 @@ export class ExplorationEngine {
             const track0V = -MONO_TRACK_V;
             nextV = Math.min(nextV, track0V + 0.84);
             if (nextV >= track0V - 1.55) {
-              const initX = (finalU + nextV) * diagS;
-              const initZ = (-finalU + nextV) * diagS;
+              const initX = toWorldX(finalU, nextV);
+              const initZ = toWorldZ(finalU, nextV);
               const relDx = initX - boardableTrain!.worldX;
               const relDz = initZ - boardableTrain!.worldZ;
               const monoRelAlong = THREE.MathUtils.clamp(
@@ -2814,8 +2821,8 @@ export class ExplorationEngine {
             const track1V = MONO_TRACK_V;
             nextV = Math.max(nextV, track1V - 0.84);
             if (nextV <= track1V + 1.55) {
-              const initX = (finalU + nextV) * diagS;
-              const initZ = (-finalU + nextV) * diagS;
+              const initX = toWorldX(finalU, nextV);
+              const initZ = toWorldZ(finalU, nextV);
               const relDx = initX - boardableTrain!.worldX;
               const relDz = initZ - boardableTrain!.worldZ;
               const monoRelAlong = THREE.MathUtils.clamp(
@@ -2843,18 +2850,18 @@ export class ExplorationEngine {
           }
         }
 
-        const tryVX = (finalU + nextV) * diagS;
-        const tryVZ = (-finalU + nextV) * diagS;
+        const tryVX = toWorldX(finalU, nextV);
+        const tryVZ = toWorldZ(finalU, nextV);
         if (!this.collidesXZ(tryVX, tryVZ, radius, colliders, footY, headY)) {
           this.playerPos.x = tryVX;
           this.playerPos.z = tryVZ;
         } else {
-          this.playerPos.x = (finalU + curV) * diagS;
-          this.playerPos.z = (-finalU + curV) * diagS;
+          this.playerPos.x = toWorldX(finalU, curV);
+          this.playerPos.z = toWorldZ(finalU, curV);
           velV = 0;
         }
-        this.velocity.x = (velU + velV) * diagS;
-        this.velocity.z = (-velU + velV) * diagS;
+        this.velocity.x = velU * cosR + velV * sinR;
+        this.velocity.z = -velU * sinR + velV * cosR;
 
         const targetEyeY = MONO_FLOOR_Y + 1.72;
         this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);

@@ -34,11 +34,17 @@ import {
   MONO_TUNNEL_HALF_V,
   MONO_TUNNEL_MAX_Y,
   MONO_TUNNEL_MIN_Y,
+  MONO_WEST_TERMINUS_BX,
+  RIVER_WEST_BX,
   applyBoxWorldUVs,
   bakeGroupToParts,
   isInsideOppositeUnionPlatform,
+  isRiverBlock,
   isYellowMonorailNorthLoop,
   isYellowMonorailStation,
+  isYellowMonorailTurnCorner,
+  isYellowMonorailWestLeg,
+  isYellowMonorailWestStation,
   localRotatedBoxToWorldOBB,
   localRotatedToWorldXZ,
 } from './shared';
@@ -49,6 +55,10 @@ import {
   MONO_DETOUR_R2,
   MONO_DETOUR_STREET_BENT_OFFSETS,
   MONO_DETOUR_T1,
+  MONO_WEST_TURN_CX,
+  MONO_WEST_TURN_CZ,
+  MONO_WEST_TURN_D,
+  MONO_WEST_TURN_R,
   evalHotelDetourAtSegParam,
   evalMonoTrackPoint,
   getHotelDetourSide,
@@ -2274,12 +2284,251 @@ export function createYellowMonorailGenerator(
     pushStaticBoxCaster(staticCasters, cx, cz, 0, wxHead - cx, 16.68, wzHead - cz, 0.72, 1.65, headSpan, 0, MONO_ROT_Y, 0);
   }
 
+  function attachWestOrTurnMonorailViaduct(
+    rec: CityBlockRecord,
+    kind: CityBlockKind,
+    rng: () => number
+  ): void {
+    const cx = rec.bx * GRID_STEP;
+    const cz = rec.bz * GRID_STEP;
+    const rootBake = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const steelMat = mats.monorailSteel;
+    const darkMat = mats.rustedIron;
+    const brassMat = mats.agedBrass;
+
+    const addBox = (
+      target: THREE.Group,
+      mat: THREE.Material,
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      ry = 0,
+      rz = 0
+    ) => {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      if (ry !== 0) m.rotation.y = ry;
+      if (rz !== 0) m.rotation.z = rz;
+      target.add(m);
+    };
+
+    const addPortalBentX = (lx: number, halfZ = 5.4) => {
+      for (const sgn of [-1, 1] as const) {
+        addBox(rootBake, darkMat, 0.72, MONO_TRUSS_TOP_Y + 0.2, 0.72, lx, (MONO_TRUSS_TOP_Y + 0.2) * 0.5, sgn * halfZ);
+        addBox(rootBake, mats.sootConcrete, 1.35, 1.0, 1.35, lx, 0.5, sgn * halfZ);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, 0, lx, sgn * halfZ, 0.65, 0.65, 16.5, -0.5)
+        );
+      }
+      addBox(rootBake, steelMat, 0.85, 1.15, halfZ * 2 + 1.1, lx, MONO_TRUSS_TOP_Y - 0.55, 0);
+    };
+
+    if (isYellowMonorailTurnCorner(rec.bx, rec.bz)) {
+      // 135° left turn around (MONO_WEST_TURN_CX, MONO_WEST_TURN_CZ) inside (28, -28)
+      const cLx = MONO_WEST_TURN_CX - cx;
+      const cLz = MONO_WEST_TURN_CZ - cz;
+      const segs = 16;
+      const phiStart = Math.PI * 0.25;
+      const phiEnd = -Math.PI * 0.5;
+      for (let i = 0; i < segs; i++) {
+        const p0 = phiStart + (i / segs) * (phiEnd - phiStart);
+        const p1 = phiStart + ((i + 1) / segs) * (phiEnd - phiStart);
+        for (const vTrack of [-MONO_TRACK_V, MONO_TRACK_V]) {
+          const r = MONO_WEST_TURN_R + vTrack;
+          const x0 = cLx + r * Math.cos(p0);
+          const z0 = cLz + r * Math.sin(p0);
+          const x1 = cLx + r * Math.cos(p1);
+          const z1 = cLz + r * Math.sin(p1);
+          const segLen = Math.hypot(x1 - x0, z1 - z0) + 0.16;
+          const ry = Math.atan2(-(z1 - z0), x1 - x0);
+          addBox(rootBake, steelMat, segLen, 1.25, 0.58, (x0 + x1) * 0.5, MONO_TRUSS_TOP_Y - 0.55, (z0 + z1) * 0.5, ry);
+          addBox(rootBake, darkMat, segLen, 0.24, 0.28, (x0 + x1) * 0.5, MONO_RAIL_Y, (z0 + z1) * 0.5, ry);
+        }
+        if (i % 4 === 2) {
+          const pm = (p0 + p1) * 0.5;
+          const rx = cLx + MONO_WEST_TURN_R * Math.cos(pm);
+          const rz = cLz + MONO_WEST_TURN_R * Math.sin(pm);
+          const ry = Math.atan2(-Math.cos(pm), Math.sin(pm));
+          addBox(rootBake, steelMat, 0.72, 1.1, 7.6, rx, MONO_TRUSS_TOP_Y - 0.55, rz, ry);
+          addBox(rootBake, darkMat, 0.75, MONO_TRUSS_TOP_Y, 0.75, rx, MONO_TRUSS_TOP_Y * 0.5, rz);
+          rec.colliders.push(localRotatedBoxToWorldOBB(cx, cz, 0, rx, rz, 0.55, 0.55, 16.5, -0.5));
+        }
+      }
+      // Straight SW diagonal entry tail from block SW edge (-49.5) to turn start (-MONO_WEST_TURN_D)
+      const diagLen = MONO_HALF_SPAN_U - MONO_WEST_TURN_D + 0.25;
+      const diagMidU = (-MONO_HALF_SPAN_U + -MONO_WEST_TURN_D) * 0.5;
+      const diagGroup = new THREE.Group();
+      diagGroup.rotation.y = MONO_ROT_Y;
+      for (const vTrack of [-MONO_TRACK_V, MONO_TRACK_V]) {
+        addBox(diagGroup, steelMat, diagLen, 1.25, 0.58, diagMidU, MONO_TRUSS_TOP_Y - 0.55, vTrack);
+        addBox(diagGroup, darkMat, diagLen, 0.24, 0.28, diagMidU, MONO_RAIL_Y, vTrack);
+      }
+      rootBake.add(diagGroup);
+      // West straight exit stub connecting to (27, -28)
+      const stubLen = Math.max(0.4, cLx + 35.0 + 0.2);
+      const stubMidX = (-35.0 + cLx) * 0.5;
+      for (const lz of [-MONO_TRACK_V, MONO_TRACK_V]) {
+        addBox(rootBake, steelMat, stubLen, 1.25, 0.58, stubMidX, MONO_TRUSS_TOP_Y - 0.55, lz);
+        addBox(rootBake, darkMat, stubLen, 0.24, 0.28, stubMidX, MONO_RAIL_Y, lz);
+      }
+    } else {
+      // Straight E-W Westward Leg along bz = -28 (Track 0 south at +2.55, Track 1 north at -2.55)
+      for (const lz of [-MONO_TRACK_V, MONO_TRACK_V]) {
+        addBox(rootBake, steelMat, 70.06, 1.25, 0.58, 0, MONO_TRUSS_TOP_Y - 0.55, lz);
+        addBox(rootBake, darkMat, 70.06, 0.24, 0.28, 0, MONO_RAIL_Y, lz);
+      }
+      // Cross ties every 10m
+      for (let lx = -30; lx <= 30; lx += 10) {
+        addBox(rootBake, steelMat, 0.45, 0.9, 5.8, lx, MONO_TRUSS_TOP_Y - 0.55, 0);
+      }
+
+      if (kind === 'river' || isRiverBlock(rec.bx, rec.bz)) {
+        // Elevated Monorail River Bridge-Track Span: ZERO mid-channel piers, single heavy riverbank pier
+        const isWest = rec.bx === RIVER_WEST_BX;
+        const bankX = isWest ? -27.5 : 27.5;
+        addBox(rootBake, mats.limestone, 3.6, 17.5, 9.6, bankX, 8.0, 0);
+        addBox(rootBake, steelMat, 3.2, 2.0, 10.0, bankX, MONO_TRUSS_TOP_Y - 0.5, 0);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, 0, bankX, 0, 1.8, 4.8, 17.5, -1.0)
+        );
+        // Soaring steel overhead arch/truss chord spanning clear over the river
+        const archSegs = 8;
+        for (let i = 0; i < archSegs; i++) {
+          const x0 = -35 + (i / archSegs) * 70;
+          const x1 = -35 + ((i + 1) / archSegs) * 70;
+          const u0 = isWest ? (x0 + 31) / 66 : (x0 - 31) / 66;
+          const u1 = isWest ? (x1 + 31) / 66 : (x1 - 31) / 66;
+          const y0 = MONO_TRUSS_TOP_Y + 0.6 + 6.2 * Math.max(0, 1 - u0 * u0);
+          const y1 = MONO_TRUSS_TOP_Y + 0.6 + 6.2 * Math.max(0, 1 - u1 * u1);
+          const len = Math.hypot(x1 - x0, y1 - y0) + 0.15;
+          const rz = Math.atan2(y1 - y0, x1 - x0);
+          for (const side of [-1, 1] as const) {
+            addBox(rootBake, steelMat, len, 0.72, 0.58, (x0 + x1) * 0.5, (y0 + y1) * 0.5, side * 4.4, 0, rz);
+            const ym = (y0 + y1) * 0.5;
+            const hVert = Math.max(0.4, ym - MONO_TRUSS_TOP_Y);
+            addBox(rootBake, darkMat, 0.22, hVert, 0.22, (x0 + x1) * 0.5, MONO_TRUSS_TOP_Y + hVert * 0.5, side * 4.4);
+          }
+          addBox(rootBake, steelMat, 0.42, 0.42, 8.8, (x0 + x1) * 0.5, (y0 + y1) * 0.5, 0);
+        }
+      } else if (isYellowMonorailWestStation(rec.bx, rec.bz)) {
+        // Elevated E-W Dual-Platform Station (rotY = Math.PI => local +u = West, +v = North)
+        const isTerminus = rec.bx === MONO_WEST_TERMINUS_BX;
+        const stName = isTerminus
+          ? 'Red Line Terminus · West End'
+          : rec.bx === 0
+          ? 'North Midtown Central'
+          : `Westline ${rec.bx >= 0 ? `E${rec.bx}` : `W${Math.abs(rec.bx)}`}`;
+        const platLen = MONO_PLAT_HALF_U * 2; // 35m
+        const platW = MONO_PLAT_OUTER_V - MONO_PLAT_INNER_V; // 3.48m
+        const platMidV = (MONO_PLAT_INNER_V + MONO_PLAT_OUTER_V) * 0.5; // 5.76m
+        const stGroup = new THREE.Group();
+        stGroup.rotation.y = Math.PI;
+        const signMat = mats.createYellowLineSignMaterial(
+          isTerminus ? 'WEST END · RED LINE' : stName.toUpperCase()
+        );
+        for (const sgn of [-1, 1] as const) {
+          const pz = sgn * platMidV;
+          addBox(stGroup, mats.sootConcrete, platLen, 0.42, platW, 0, MONO_FLOOR_Y - 0.21, pz);
+          addBox(stGroup, brassMat, platLen, 0.06, 0.24, 0, MONO_FLOOR_Y + 0.03, sgn * (MONO_PLAT_INNER_V + 0.16));
+          addBox(stGroup, darkMat, platLen, 1.05, 0.14, 0, MONO_FLOOR_Y + 0.52, sgn * MONO_PLAT_OUTER_V);
+          // Canopy roof & ribs
+          addBox(stGroup, steelMat, platLen + 0.6, 0.28, platW + 0.4, 0, MONO_FLOOR_Y + 3.85, pz);
+          for (const ru of [-12, 0, 12]) {
+            addBox(stGroup, darkMat, 0.26, 3.85, 0.26, ru, MONO_FLOOR_Y + 1.92, sgn * (MONO_PLAT_OUTER_V - 0.2));
+          }
+          // Glowing station sign
+          const sign = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.78, 0.18), signMat);
+          sign.position.set(0, MONO_FLOOR_Y + 3.25, sgn * (MONO_PLAT_OUTER_V - 0.18));
+          stGroup.add(sign);
+          // Street access staircase from lu = 17.5 -> 29.0 down to street (y = 0.14)
+          const steps = 22;
+          for (let i = 0; i < steps; i++) {
+            const t = (i + 0.5) / steps;
+            const su = MONO_PLAT_HALF_U + t * 11.5;
+            const sy = THREE.MathUtils.lerp(MONO_FLOOR_Y, 0.14, t);
+            addBox(stGroup, mats.limestone, 11.5 / steps + 0.06, 0.28, 2.6, su, sy - 0.14, pz);
+          }
+          rec.lightAnchors.push({
+            worldPos: new THREE.Vector3(cx, MONO_FLOOR_Y + 3.4, cz - pz),
+            color: 0xffd584,
+            baseIntensity: 14,
+            distance: 26,
+            decay: 1.0,
+            phase: rng() * Math.PI * 2,
+            isUnderground: false,
+            isMonorailLight: true,
+          });
+        }
+        rootBake.add(stGroup);
+        addPortalBentX(-26.0, 7.6);
+        addPortalBentX(26.0, 7.6);
+
+        const floors: RotatedFloorSlab[] = [
+          { minU: -MONO_PLAT_HALF_U, maxU: MONO_PLAT_HALF_U, minV: -MONO_PLAT_OUTER_V, maxV: -MONO_PLAT_INNER_V, y: MONO_FLOOR_Y },
+          { minU: -MONO_PLAT_HALF_U, maxU: MONO_PLAT_HALF_U, minV: MONO_PLAT_INNER_V, maxV: MONO_PLAT_OUTER_V, y: MONO_FLOOR_Y },
+        ];
+        const stairs: RotatedStairFlight[] = [
+          { minU: MONO_PLAT_HALF_U, maxU: MONO_PLAT_HALF_U + 11.5, minV: -MONO_PLAT_OUTER_V, maxV: -MONO_PLAT_INNER_V, axis: 'u', dir: -1, yLow: 0.14, yHigh: MONO_FLOOR_Y },
+          { minU: MONO_PLAT_HALF_U, maxU: MONO_PLAT_HALF_U + 11.5, minV: MONO_PLAT_INNER_V, maxV: MONO_PLAT_OUTER_V, axis: 'u', dir: -1, yLow: 0.14, yHigh: MONO_FLOOR_Y },
+        ];
+        rec.monorailStation = {
+          worldX: cx,
+          worldZ: cz,
+          stationName: stName,
+          stationIdx: isTerminus ? 14 : 7,
+          rotY: Math.PI,
+          platMinU: -MONO_PLAT_HALF_U,
+          platMaxU: MONO_PLAT_HALF_U,
+          nwPlatMinV: -MONO_PLAT_OUTER_V,
+          nwPlatMaxV: -MONO_PLAT_INNER_V,
+          sePlatMinV: MONO_PLAT_INNER_V,
+          sePlatMaxV: MONO_PLAT_OUTER_V,
+          floorY: MONO_FLOOR_Y,
+          floors,
+          stairs,
+        };
+      } else {
+        addPortalBentX(-29.0);
+        addPortalBentX(29.0);
+      }
+    }
+
+    const monorailGroup = new THREE.Group();
+    monorailGroup.name = 'yellow_monorail_west_group';
+    const bakedParts = bakeGroupToParts(rootBake, (g) => g);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    for (let i = 0; i < bakedParts.length; i++) {
+      const part = bakedParts[i];
+      const mesh = new THREE.Mesh(part.geo, part.mat);
+      mesh.castShadow = !isSoftwareGl;
+      mesh.receiveShadow = true;
+      monorailGroup.add(mesh);
+    }
+    rec.monorailGroup = monorailGroup;
+    rec.surfaceGroup.add(monorailGroup);
+    rec.boundingBox.max.y = Math.max(rec.boundingBox.max.y, 26);
+    rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 40);
+    rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 40);
+    rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 14);
+    rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 14);
+  }
+
   function attachYellowMonorailViaduct(
     rec: CityBlockRecord,
     kind: CityBlockKind,
     rng: () => number
   ): void {
     rec.hasMonorail = true;
+    if (isYellowMonorailTurnCorner(rec.bx, rec.bz) || isYellowMonorailWestLeg(rec.bx, rec.bz)) {
+      attachWestOrTurnMonorailViaduct(rec, kind, rng);
+      return;
+    }
     const cx = rec.bx * GRID_STEP;
     const cz = rec.bz * GRID_STEP;
     const blockWorldU = (cx - cz) * Math.SQRT1_2;

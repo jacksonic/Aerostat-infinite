@@ -90,7 +90,15 @@ export function isRedLineSwitchingYardBlock(bx: number, bz: number): boolean {
   return bx === bz && bx <= -30 && bx >= RED_YARD_MIN_B;
 }
 
+export const MONO_WEST_BZ = -28;
+export const MONO_WEST_TURN_BX = 28;
+export const MONO_WEST_TERMINUS_BX = -28;
+export const MONO_YARD_EAST_BX = -29;
+export const MONO_YARD_WEST_BX = -31;
+export const MONO_WEST_STATION_BXS = [24, 16, 8, 0, -8, -16, -24, -28] as const;
+
 export function getGreenLineMaxAbsBx(bz: number): number {
+  if (bz === MONO_WEST_BZ) return -1;
   if (bz > 0 || bz < -38 || bz % 2 !== 0) return -1;
   return Math.floor(Math.sqrt(Math.max(0, MIDTOWN_RADIUS_BLOCKS * MIDTOWN_RADIUS_BLOCKS - bz * bz)) / 2) * 2;
 }
@@ -263,16 +271,41 @@ export function evalRedTrackPoint(
 export const MONO_NORTH_MAX_STATION_BX = 28; // hypot(28, -28) = 39.6 <= 40
 export const MONO_NORTH_LOOP_BX = 29;
 
-export function isYellowMonorailNorthLoop(bx: number, bz: number): boolean {
-  return bx === MONO_NORTH_LOOP_BX && bz === -MONO_NORTH_LOOP_BX;
+export function isYellowMonorailNorthLoop(_bx: number, _bz: number): boolean {
+  return false;
+}
+
+export function isYellowMonorailTurnCorner(bx: number, bz: number): boolean {
+  return bx === MONO_WEST_TURN_BX && bz === MONO_WEST_BZ;
+}
+
+export function isYellowMonorailWestLeg(bx: number, bz: number): boolean {
+  return bz === MONO_WEST_BZ && bx >= MONO_WEST_TERMINUS_BX && bx < MONO_WEST_TURN_BX;
+}
+
+export function isYellowMonorailWestStation(bx: number, bz: number): boolean {
+  return (
+    bz === MONO_WEST_BZ &&
+    (MONO_WEST_STATION_BXS as readonly number[]).includes(bx)
+  );
+}
+
+export function isYellowMonorailYardBlock(bx: number, bz: number): boolean {
+  return bz === MONO_WEST_BZ && bx <= MONO_YARD_EAST_BX && bx >= MONO_YARD_WEST_BX;
 }
 
 export function isYellowMonorailBlock(bx: number, bz: number): boolean {
-  return bx === -bz && bx >= -2 && bx <= MONO_NORTH_LOOP_BX;
+  return (
+    (bx === -bz && bx >= -2 && bx <= MONO_WEST_TURN_BX) ||
+    isYellowMonorailWestLeg(bx, bz)
+  );
 }
 
 export function isYellowMonorailStation(bx: number, bz: number): boolean {
-  return bx === -bz && bx >= 0 && bx <= MONO_NORTH_MAX_STATION_BX && bx % 4 === 0;
+  return (
+    (bx === -bz && bx >= 0 && bx < MONO_WEST_TURN_BX && bx % 4 === 0) ||
+    isYellowMonorailWestStation(bx, bz)
+  );
 }
 
 export function isYellowMonorailTerminusStub(bx: number, bz: number): boolean {
@@ -298,7 +331,8 @@ export type CityBlockKind =
   | 'village'
   | 'farm'
   | 'red_yard'
-  | 'river';
+  | 'river'
+  | 'mono_yard';
 
 export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
   const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
@@ -327,6 +361,9 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
   if (isRedLineSurfaceRampBlock(bx, bz) || isRedLineSwitchingYardBlock(bx, bz)) {
     return 'red_yard';
   }
+  if (isYellowMonorailYardBlock(bx, bz)) {
+    return 'mono_yard';
+  }
 
   const zone = getCityZone(bx, bz);
   const kindRng = mulberry32(hashCoords(seed, bx, bz));
@@ -338,7 +375,11 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
   }
 
   if (zone === 'midtown') {
-    if (isYellowMonorailStation(bx, bz) && bx > 0) {
+    if (
+      isYellowMonorailTurnCorner(bx, bz) ||
+      isYellowMonorailWestStation(bx, bz) ||
+      (isYellowMonorailStation(bx, bz) && bx > 0)
+    ) {
       return 'park';
     }
     if (isSubwayGrid) {
