@@ -1150,7 +1150,7 @@ export function createUnionSubwayVaultGenerator(
     }
     protoGroup.add(gTieInst);
 
-    // 11 Viaduct Support Piers + East Wall Corbel Bracket (strictly clear of Red tracks, Lower 45° Stair, & West Promenade)
+    // 10 Viaduct Support Piers + East Wall Corbel Bracket (strictly clear of Red tracks, Lower 45° Stair, Blue Line Transfer Stair, & West Promenade)
     const viaductPiers: Array<[number, number]> = [
       [-18.0, 5.15],
       [-18.0, 9.40],
@@ -1158,7 +1158,6 @@ export function createUnionSubwayVaultGenerator(
       [-8.5, 5.15],
       [-9.4, 9.40],
       [-8.5, 13.65],
-      [5.15, 5.15],
       [9.40, 9.40],
       [13.65, 13.65],
       [18.5, 5.15],
