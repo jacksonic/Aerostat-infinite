@@ -30,6 +30,7 @@ export interface DynamicHotelDoorState {
   doorOpenAmount: number;
   leftDoorPivot?: THREE.Group;
   rightDoorPivot?: THREE.Group;
+  elevatorDoorGroups?: THREE.Group[];
 }
 
 export type ShadowBufferAllocator = (neededFloats: number) => Float32Array;
@@ -502,6 +503,67 @@ export function createPlayerOccluderTemplate(): OccluderTemplate {
 }
 
 export const UNIT_BOX_OCCLUDER = createUnitBoxOccluderTemplate();
+
+function createElevatorLatticeLeafOccluderTemplate(dirSign: 1 | -1): OccluderTemplate {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const w = 1.30;
+  const h = 2.66;
+  const addBar = (
+    bw: number,
+    bh: number,
+    bd: number,
+    px: number,
+    py: number,
+    pz: number,
+    rz = 0
+  ) => {
+    appendBoxToRaw(pos, idx, bw, bh, bd, dirSign * px, py, pz, 0, dirSign * rz);
+  };
+
+  // Outer jamb stile, center meeting stile, top/bottom guide rails, and mid tie-bar
+  addBar(0.085, h, 0.068, 0.0425, h * 0.5, 0);
+  addBar(0.095, h, 0.072, w - 0.0475, h * 0.5, 0);
+  addBar(w, 0.085, 0.068, w * 0.5, 0.0425, 0);
+  addBar(w, 0.09, 0.068, w * 0.5, h - 0.045, 0);
+
+  const innerMinX = 0.09;
+  const innerMaxX = w - 0.10;
+  const innerSpan = innerMaxX - innerMinX;
+  const innerBot = 0.08;
+  const innerTop = h - 0.09;
+  const innerH = innerTop - innerBot;
+  const innerMidY = (innerBot + innerTop) * 0.5;
+
+  // 3 inner vertical folding pickets + horizontal mid tie-bar
+  const bays = 4;
+  for (let i = 1; i < bays; i++) {
+    const px = innerMinX + (i / bays) * innerSpan;
+    addBar(0.048, innerH, 0.052, px, innerMidY, 0);
+  }
+  addBar(innerSpan, 0.055, 0.058, (innerMinX + innerMaxX) * 0.5, innerMidY, 0);
+
+  // Repeating bold diamond X-scissor lattice diagonals (2×2 full-leaf X bays for crisp readable lattice shadows)
+  const xCols = 2;
+  const xRows = 2;
+  const cellW = innerSpan / xCols;
+  const cellH = innerH / xRows;
+  const diagLen = Math.hypot(cellW, cellH * 0.92);
+  const diagAng = Math.atan2(cellH * 0.92, cellW);
+  for (let ty = 0; ty < xRows; ty++) {
+    const cyBar = innerBot + (ty + 0.5) * cellH;
+    for (let tx = 0; tx < xCols; tx++) {
+      const cxBar = innerMinX + (tx + 0.5) * cellW;
+      addBar(diagLen, 0.044, 0.032, cxBar, cyBar, 0.018, diagAng);
+      addBar(diagLen, 0.044, 0.032, cxBar, cyBar, -0.018, -diagAng);
+    }
+  }
+
+  return buildOccluderTemplate(pos, idx);
+}
+
+const ELEVATOR_LATTICE_LEFT_OCCLUDER = createElevatorLatticeLeafOccluderTemplate(1);
+const ELEVATOR_LATTICE_RIGHT_OCCLUDER = createElevatorLatticeLeafOccluderTemplate(-1);
 
 export function buildStaticOccluderRecord(
   caster: StaticShadowCaster
@@ -2004,6 +2066,44 @@ export class ShadowVolumeSystem {
         this.dynamicConeBuffer,
         ptr
       );
+
+      // Animated bi-parting folding metal lattice elevator doors (every floor + moving cab door)
+      if (d.elevatorDoorGroups && d.elevatorDoorGroups.length > 0) {
+        const leafFloats =
+          (ELEVATOR_LATTICE_LEFT_OCCLUDER.maxOutputTriangles +
+            ELEVATOR_LATTICE_RIGHT_OCCLUDER.maxOutputTriangles) *
+          9;
+        for (let eIdx = 0; eIdx < d.elevatorDoorGroups.length; eIdx++) {
+          const doorGrp = d.elevatorDoorGroups[eIdx];
+          if (doorGrp.children.length < 2) continue;
+          doorGrp.updateWorldMatrix(true, true);
+          const gm = doorGrp.matrixWorld.elements;
+          if (!sphereIntersectsCone(gm[12], gm[13] + 1.38, gm[14], 2.35, cone)) continue;
+
+          const leftLeaf = doorGrp.children[0];
+          const rightLeaf = doorGrp.children[1];
+          this.ensureDynamicConeCapacity(ptr + leafFloats);
+
+          ptr = extrudePerspectiveIntoBuffer(
+            ELEVATOR_LATTICE_LEFT_OCCLUDER,
+            leftLeaf.matrixWorld,
+            cone.origin,
+            extrudeDist,
+            0.025,
+            this.dynamicConeBuffer,
+            ptr
+          );
+          ptr = extrudePerspectiveIntoBuffer(
+            ELEVATOR_LATTICE_RIGHT_OCCLUDER,
+            rightLeaf.matrixWorld,
+            cone.origin,
+            extrudeDist,
+            0.025,
+            this.dynamicConeBuffer,
+            ptr
+          );
+        }
+      }
     }
     return ptr;
   }

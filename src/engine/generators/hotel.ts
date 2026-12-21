@@ -262,6 +262,13 @@ export function createHotelGenerator(
       metalness: 0.72,
     })
   );
+  const elevPitMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x101216,
+      roughness: 0.78,
+      metalness: 0.38,
+    })
+  );
 
   // Ornate Multi-Floor Hotel Interior Shared Geometries (instanced across up to 16 floors & 120 rooms!)
   const hotelUnitBoxGeo = regGeo(new THREE.BoxGeometry(1, 1, 1));
@@ -290,7 +297,7 @@ export function createHotelGenerator(
     const tmp = new THREE.Group();
     const parts: THREE.BufferGeometry[] = [];
     const w = 1.30;
-    const h = isCabinDoor ? 2.74 : 2.78;
+    const h = isCabinDoor ? 2.66 : 2.78;
     const addPart = (
       bw: number,
       bh: number,
@@ -746,6 +753,15 @@ export function createHotelGenerator(
     }
 
     // 4A. Open Wrought-Iron Skeletal Guide Shaft Tower rising F0 .. ceilY
+    // Dark cast-iron shaft bottom plate sitting cleanly above lobbyFloor top (0.210) and strictly below cabFloor bottom (0.2455)
+    const shaftPitOuter = new THREE.Mesh(new THREE.BoxGeometry(3.30, 0.018, 3.20), darkIronMat);
+    shaftPitOuter.position.set(0, F0 + 0.041, elevCenterZ); // spans [0.212, 0.230]
+    shaftPitOuter.receiveShadow = true;
+    const shaftPitInner = new THREE.Mesh(new THREE.BoxGeometry(2.96, 0.008, 2.86), elevPitMat);
+    shaftPitInner.position.set(0, F0 + 0.051, elevCenterZ); // spans [0.227, 0.235]
+    shaftPitInner.receiveShadow = true;
+    localInteriorGroup.add(shaftPitOuter, shaftPitInner);
+
     for (const sx of [HOTEL_ELEV_MIN_X, HOTEL_ELEV_MAX_X]) {
       for (const sz of [ELEV_BACK_Z, ELEV_FRONT_Z]) {
         pushBox(darkIronBoxes, sx, F0 + elevH * 0.5, sz, 0.16, elevH, 0.16);
@@ -813,14 +829,14 @@ export function createHotelGenerator(
       localBoxToWorldAABB(cx, cz, rotSteps, 0, ELEV_BACK_Z - 0.06, 1.72, 0.14, ceilY, F0)
     );
 
-    // 4B. Visible Bi-Parting Floor Landing Art Deco Elevator Doors & Dynamic Safety Gate Colliders
+    // 4B. Visible Bi-Parting Floor Landing Folding Metal Lattice Elevator Gates & Dynamic Safety Gate Colliders
     const floorDoorGroups: THREE.Group[] = [];
     const floorGateColliders: CollisionBox[] = [];
     for (let k = 0; k < numFloors; k++) {
       const fy = floorYs[k];
       const doorGrp = createBiPartingElevatorDoorGroup(false);
       // Centered in the grand brass elevator archway at z = ELEV_FRONT_Z + 0.04
-      doorGrp.position.set(0, fy + 0.02, ELEV_FRONT_Z + 0.04);
+      doorGrp.position.set(0, fy + 0.04, ELEV_FRONT_Z + 0.04);
       localInteriorGroup.add(doorGrp);
       floorDoorGroups.push(doorGrp);
 
@@ -840,25 +856,27 @@ export function createHotelGenerator(
       floorGateColliders.push(gateCol);
     }
 
-    // 4C. Animated Open Birdcage Elevator Cab (with visible bi-parting Art Deco brass lattice cabin door, lamp, & floor)
+    // 4C. Animated Open Birdcage Elevator Cab (with folding metal lattice cabin door, lamp, & elevated floor clear of pit plate)
     const cabGroup = new THREE.Group();
     cabGroup.position.set(0, F0, elevCenterZ);
 
-    // Polished mahogany & brass cab floor deck (top flush at cabY + 0.02)
-    const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.18, 2.98), mats.mahoganyWood);
-    cabFloor.position.set(0, -0.07, 0);
-    const cabRug = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.03, 2.36), mats.hotelCarpet);
-    cabRug.position.set(0, 0.025, 0);
+    // Polished mahogany & brass cab floor deck (at F0=0.18, spans [0.2455, 0.3105] — 10.5mm clear above dark shaft bottom plate 0.235!)
+    const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.065, 2.98), mats.mahoganyWood);
+    cabFloor.position.set(0, 0.098, 0);
+    cabFloor.receiveShadow = true;
+    const cabRug = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.018, 2.36), mats.hotelCarpet);
+    cabRug.position.set(0, 0.140, 0);
+    cabRug.receiveShadow = true;
     // Open birdcage cab canopy roof & glowing Art Deco frosted dome lamp
     const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(3.08, 0.16, 3.02), darkIronMat);
-    cabRoof.position.set(0, 2.96, 0);
+    cabRoof.position.set(0, 2.98, 0);
     const cabRoofTrim = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.08, 3.10), mats.agedBrass);
-    cabRoofTrim.position.set(0, 2.88, 0);
+    cabRoofTrim.position.set(0, 2.90, 0);
     const cabDomeLamp = new THREE.Mesh(
       new THREE.CylinderGeometry(0.42, 0.56, 0.24, 12),
       mats.chandelierCrystal
     );
-    cabDomeLamp.position.set(0, 2.76, 0);
+    cabDomeLamp.position.set(0, 2.78, 0);
     cabGroup.add(cabFloor, cabRug, cabRoof, cabRoofTrim, cabDomeLamp);
 
     // Open birdcage wrought-iron + brass wainscoting & open vertical grille bars on West, East, and Rear of cab
@@ -881,43 +899,45 @@ export function createHotelGenerator(
       m.position.set(px, py, pz);
       cabBuildTmp.add(m);
     };
-    // 4 ornate corner posts
+    // 4 ornate corner posts (resting cleanly on cab floor top y=0.13 up to canopy y=2.98)
     for (const cxP of [-cabW * 0.48, cabW * 0.48]) {
       for (const czP of [-cabD * 0.48, cabD * 0.48]) {
-        addCabBox(0.11, 2.92, 0.11, cxP, 1.46, czP, mats.agedBrass);
+        addCabBox(0.11, 2.85, 0.11, cxP, 1.555, czP, mats.agedBrass);
       }
     }
     // Overhead brass sliding door track rail & side jamb pockets across cab front
-    addCabBox(cabW - 0.10, 0.11, 0.12, 0, 2.81, cabD * 0.48, mats.agedBrass);
-    addCabBox(0.14, 2.84, 0.12, -1.36, 1.44, cabD * 0.48, mats.agedBrass);
-    addCabBox(0.14, 2.84, 0.12, 1.36, 1.44, cabD * 0.48, mats.agedBrass);
+    addCabBox(cabW - 0.10, 0.10, 0.12, 0, 2.84, cabD * 0.48, mats.agedBrass);
+    addCabBox(0.14, 2.72, 0.12, -1.36, 1.49, cabD * 0.48, mats.agedBrass);
+    addCabBox(0.14, 2.72, 0.12, 1.36, 1.49, cabD * 0.48, mats.agedBrass);
     // Lower waist-high mahogany paneling + brass handrail around Left, Right, and Back of cab
-    addCabBox(0.08, 0.96, cabD - 0.12, -cabW * 0.48, 0.50, 0, mats.mahoganyWood);
-    addCabBox(0.08, 0.96, cabD - 0.12, cabW * 0.48, 0.50, 0, mats.mahoganyWood);
-    addCabBox(cabW - 0.12, 0.96, 0.08, 0, 0.50, -cabD * 0.48, mats.mahoganyWood);
-    addCabBox(0.12, 0.07, cabD - 0.08, -cabW * 0.46, 1.02, 0, mats.agedBrass);
-    addCabBox(0.12, 0.07, cabD - 0.08, cabW * 0.46, 1.02, 0, mats.agedBrass);
-    addCabBox(cabW - 0.08, 0.07, 0.12, 0, 1.02, -cabD * 0.46, mats.agedBrass);
-    // Open upper metal lattice bars (y = 1.05..2.85) so rider sees straight out through the cage!
+    addCabBox(0.08, 0.92, cabD - 0.12, -cabW * 0.48, 0.59, 0, mats.mahoganyWood);
+    addCabBox(0.08, 0.92, cabD - 0.12, cabW * 0.48, 0.59, 0, mats.mahoganyWood);
+    addCabBox(cabW - 0.12, 0.92, 0.08, 0, 0.59, -cabD * 0.48, mats.mahoganyWood);
+    addCabBox(0.12, 0.07, cabD - 0.08, -cabW * 0.46, 1.07, 0, mats.agedBrass);
+    addCabBox(0.12, 0.07, cabD - 0.08, cabW * 0.46, 1.07, 0, mats.agedBrass);
+    addCabBox(cabW - 0.08, 0.07, 0.12, 0, 1.07, -cabD * 0.46, mats.agedBrass);
+    // Open upper metal lattice bars (y = 1.10..2.88) so rider sees straight out through the cage!
     for (let zBar = -1.1; zBar <= 1.15; zBar += 0.36) {
-      addCabBox(0.032, 1.82, 0.032, -cabW * 0.48, 1.96, zBar, darkIronMat);
-      addCabBox(0.032, 1.82, 0.032, cabW * 0.48, 1.96, zBar, darkIronMat);
+      addCabBox(0.032, 1.78, 0.032, -cabW * 0.48, 1.99, zBar, darkIronMat);
+      addCabBox(0.032, 1.78, 0.032, cabW * 0.48, 1.99, zBar, darkIronMat);
     }
     for (let xBar = -1.1; xBar <= 1.15; xBar += 0.36) {
-      addCabBox(0.032, 1.82, 0.032, xBar, 1.96, -cabD * 0.48, darkIronMat);
+      addCabBox(0.032, 1.78, 0.032, xBar, 1.99, -cabD * 0.48, darkIronMat);
     }
     // Brass operator control box & throttle lever on front-left interior corner
-    addCabBox(0.18, 0.48, 0.24, -1.26, 1.24, 1.05, mats.agedBrass);
+    addCabBox(0.18, 0.48, 0.24, -1.26, 1.28, 1.05, mats.agedBrass);
 
     const bakedCab = bakeGroupToParts(cabBuildTmp, (g) => g);
     for (let i = 0; i < cabTmpGeos.length; i++) cabTmpGeos[i].dispose();
     for (let i = 0; i < bakedCab.length; i++) {
-      cabGroup.add(new THREE.Mesh(bakedCab[i].geo, bakedCab[i].mat));
+      const m = new THREE.Mesh(bakedCab[i].geo, bakedCab[i].mat);
+      m.receiveShadow = true;
+      cabGroup.add(m);
     }
 
-    // Cab's own visible bi-parting Art Deco brass & mahogany folding lattice door (at cab front z = +1.41)
+    // Cab's own open folding metal lattice door resting cleanly on cabFloor (y = 0.131, height = 2.66)
     const cabDoorGroup = createBiPartingElevatorDoorGroup(true);
-    cabDoorGroup.position.set(0, 0.03, cabD * 0.48);
+    cabDoorGroup.position.set(0, 0.131, cabD * 0.48);
     cabGroup.add(cabDoorGroup);
     localInteriorGroup.add(cabGroup);
 
@@ -2153,7 +2173,7 @@ export function createHotelGenerator(
         Math.max(28, blockChandSpacing + 13.5),
         0xffcf88,
         0.68,
-        idx === blockChandYs.length - 1
+        true
       )
     );
 

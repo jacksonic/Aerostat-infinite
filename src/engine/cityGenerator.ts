@@ -1805,7 +1805,7 @@ export function createCityGenerator(
           lz <= el.maxZ + 0.12 &&
           Math.abs(el.currentY - currentFootY) <= 2.1
         ) {
-          return el.currentY;
+          return el.currentY + 0.135;
         }
       }
 
@@ -2006,21 +2006,35 @@ export function createCityGenerator(
       const hi = rec.hotelInterior;
       if (!hi || !hi.leftDoorPivot || !hi.rightDoorPivot) continue;
       const visible = Boolean(rec.group.visible && rec.surfaceGroup.visible);
+      let entry: DynamicHotelDoorState;
       if (idx < cachedDoorStates.length) {
-        const entry = cachedDoorStates[idx];
+        entry = cachedDoorStates[idx];
         entry.key = rec.key;
         entry.visible = visible;
         entry.doorOpenAmount = hi.doorOpenAmount;
         entry.leftDoorPivot = hi.leftDoorPivot;
         entry.rightDoorPivot = hi.rightDoorPivot;
       } else {
-        cachedDoorStates.push({
+        entry = {
           key: rec.key,
           visible,
           doorOpenAmount: hi.doorOpenAmount,
           leftDoorPivot: hi.leftDoorPivot,
           rightDoorPivot: hi.rightDoorPivot,
-        });
+          elevatorDoorGroups: [],
+        };
+        cachedDoorStates.push(entry);
+      }
+
+      if (!entry.elevatorDoorGroups) {
+        entry.elevatorDoorGroups = [];
+      }
+      entry.elevatorDoorGroups.length = 0;
+      if (visible && hi.isVisible && hi.elevator) {
+        entry.elevatorDoorGroups.push(hi.elevator.cabDoorGroup);
+        for (let f = 0; f < hi.elevator.floorDoorGroups.length; f++) {
+          entry.elevatorDoorGroups.push(hi.elevator.floorDoorGroups[f]);
+        }
       }
       idx++;
     }
