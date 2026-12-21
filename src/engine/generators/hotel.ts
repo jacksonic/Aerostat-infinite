@@ -58,25 +58,117 @@ export interface HotelElevatorEval {
   doorOpen: number;
   stoppedFloor: number;
   direction: 1 | -1 | 0;
+  cabShudderX: number;
+  cabShudderRoll: number;
+  doorShudderZ: number;
 }
 
-const ELEV_LOBBY_DWELL = 4.0;
-const ELEV_FLOOR_DWELL = 2.6;
-const ELEV_DOOR_ANIM = 0.65;
+const ELEV_LOBBY_DWELL = 4.2;
+const ELEV_FLOOR_DWELL = 2.8;
+const ELEV_DOOR_OPEN_DELAY = 0.18; // Brief mechanical brake-settle beat before lattice gates unlatch
+const ELEV_DOOR_CLOSE_LEAD = 0.22; // Brief safety-interlock latch beat before motor engages
+const ELEV_DOOR_ANIM = 0.62;
 const ELEV_UP_SPEED = 4.6; // Express climb speed (m/s)
 const ELEV_DOWN_STEP_DUR = 1.65; // Smooth floor-to-floor descent time (s)
 
-function smoothDoorEnvelope(tLocal: number, dwellDur: number): number {
-  if (tLocal <= 0 || tLocal >= dwellDur) return 0;
-  if (tLocal < ELEV_DOOR_ANIM) {
-    const u = tLocal / ELEV_DOOR_ANIM;
-    return u * u * (3 - 2 * u);
+interface DoorAnimEval {
+  open: number;
+  shudderZ: number;
+}
+
+function evalElevatorDoorAnim(tLocal: number, dwellDur: number): DoorAnimEval {
+  const openStart = ELEV_DOOR_OPEN_DELAY;
+  const openEnd = openStart + ELEV_DOOR_ANIM;
+  const closeEnd = dwellDur - ELEV_DOOR_CLOSE_LEAD;
+  const closeStart = closeEnd - ELEV_DOOR_ANIM;
+
+  if (tLocal <= openStart) {
+    return { open: 0, shudderZ: 0 };
   }
-  if (tLocal > dwellDur - ELEV_DOOR_ANIM) {
-    const u = (dwellDur - tLocal) / ELEV_DOOR_ANIM;
-    return u * u * (3 - 2 * u);
+
+  // Opening travel with subtle scissor-lattice track rattle
+  if (tLocal < openEnd) {
+    const dt = tLocal - openStart;
+    const u = dt / ELEV_DOOR_ANIM;
+    const base = u * u * (3 - 2 * u);
+    const travelEnv = Math.sin(Math.PI * u);
+    const openRipple = 0.015 * travelEnv * Math.sin(46 * dt);
+    const shudderZ = 0.0085 * travelEnv * Math.sin(54 * dt);
+    return {
+      open: Math.max(0, Math.min(1, base + openRipple)),
+      shudderZ,
+    };
   }
-  return 1;
+
+  // Open jamb bumper recoil shudder right after leaves fold into jambs
+  if (tLocal < closeStart) {
+    const dt = tLocal - openEnd;
+    if (dt < 0.34) {
+      const decay = Math.exp(-11.5 * dt);
+      const recoil = -0.042 * decay * Math.sin(36 * dt);
+      const shudderZ = 0.010 * decay * Math.sin(48 * dt);
+      return {
+        open: Math.max(0, Math.min(1, 1 + recoil)),
+        shudderZ,
+      };
+    }
+    return { open: 1, shudderZ: 0 };
+  }
+
+  // Closing travel with subtle scissor-lattice track rattle
+  if (tLocal < closeEnd) {
+    const dt = tLocal - closeStart;
+    const u = (closeEnd - tLocal) / ELEV_DOOR_ANIM;
+    const base = u * u * (3 - 2 * u);
+    const travelEnv = Math.sin(Math.PI * u);
+    const closeRipple = 0.016 * travelEnv * Math.sin(48 * dt);
+    const shudderZ = 0.009 * travelEnv * Math.sin(56 * dt);
+    return {
+      open: Math.max(0, Math.min(1, base + closeRipple)),
+      shudderZ,
+    };
+  }
+
+  // Center latch clunk & damped shudder as the two folding metal gates meet
+  const dt = tLocal - closeEnd;
+  if (dt < 0.28) {
+    const decay = Math.exp(-13.5 * dt);
+    const latchBounce = 0.026 * decay * Math.abs(Math.sin(40 * dt));
+    const shudderZ = 0.012 * decay * Math.sin(52 * dt);
+    return {
+      open: Math.max(0, Math.min(1, latchBounce)),
+      shudderZ,
+    };
+  }
+  return { open: 0, shudderZ: 0 };
+}
+
+function evalCabStartShudder(
+  dt: number,
+  moveDir: 1 | -1
+): { dy: number; dx: number; roll: number } {
+  if (dt <= 0 || dt >= 0.48) return { dy: 0, dx: 0, roll: 0 };
+  const decay = Math.exp(-8.5 * dt);
+  return {
+    dy: -moveDir * 0.022 * decay * Math.sin(34 * dt),
+    dx: 0.0075 * decay * Math.sin(44 * dt),
+    roll: 0.0042 * decay * Math.sin(38 * dt),
+  };
+}
+
+function evalCabStopShudder(
+  dt: number,
+  arrivingDir: 1 | -1,
+  minDy = -0.05
+): { dy: number; dx: number; roll: number } {
+  if (dt <= 0 || dt >= 0.62) return { dy: 0, dx: 0, roll: 0 };
+  const decay = Math.exp(-6.6 * dt);
+  const rawDy = arrivingDir * 0.030 * decay * Math.sin(24 * dt);
+  return {
+    dy: Math.max(minDy, rawDy),
+    dx: 0.0095 * decay * Math.sin(40 * dt),
+    roll: 0.0058 * decay * Math.sin(34 * dt),
+  };
 }
 
 function smoothStep(u: number): number {
@@ -98,7 +190,15 @@ export function evalHotelElevatorState(
 ): HotelElevatorEval {
   const n = floorYs.length;
   if (n <= 1) {
-    return { y: floorYs[0] ?? HOTEL_LOBBY_Y, doorOpen: 1, stoppedFloor: 0, direction: 0 };
+    return {
+      y: floorYs[0] ?? HOTEL_LOBBY_Y,
+      doorOpen: 1,
+      stoppedFloor: 0,
+      direction: 0,
+      cabShudderX: 0,
+      cabShudderRoll: 0,
+      doorShudderZ: 0,
+    };
   }
   const f0 = floorYs[0];
   const fTop = floorYs[n - 1];
@@ -114,13 +214,18 @@ export function evalHotelElevatorState(
   const rawT = (elapsed + phaseOffset) % cycleDur;
   let t = rawT < 0 ? rawT + cycleDur : rawT;
 
-  // 1. Lobby stop (floor 0)
+  // 1. Lobby stop (floor 0 — arriving from floor 1 downward; clamp minDy to stay strictly above dark shaft bottom plate)
   if (t < ELEV_LOBBY_DWELL) {
+    const stop = evalCabStopShudder(t, -1, -0.006);
+    const door = evalElevatorDoorAnim(t, ELEV_LOBBY_DWELL);
     return {
-      y: f0,
-      doorOpen: smoothDoorEnvelope(t, ELEV_LOBBY_DWELL),
+      y: f0 + stop.dy,
+      doorOpen: door.open,
       stoppedFloor: 0,
       direction: 0,
+      cabShudderX: stop.dx,
+      cabShudderRoll: stop.roll,
+      doorShudderZ: door.shudderZ,
     };
   }
   t -= ELEV_LOBBY_DWELL;
@@ -144,22 +249,32 @@ export function evalHotelElevatorState(
         frac = 1 - (0.5 * (rem * rem) / accelT) / effTotal;
       }
     }
+    const start = evalCabStartShudder(t, 1);
+    const baseY = f0 + (fTop - f0) * frac;
     return {
-      y: f0 + (fTop - f0) * frac,
+      y: Math.max(f0 - 0.006, baseY + start.dy),
       doorOpen: 0,
       stoppedFloor: -1,
       direction: 1,
+      cabShudderX: start.dx,
+      cabShudderRoll: start.roll,
+      doorShudderZ: 0,
     };
   }
   t -= upDur;
 
-  // 3. Top Floor stop (floor n - 1)
+  // 3. Top Floor stop (floor n - 1 — arriving from express ascent upward)
   if (t < ELEV_FLOOR_DWELL) {
+    const stop = evalCabStopShudder(t, 1);
+    const door = evalElevatorDoorAnim(t, ELEV_FLOOR_DWELL);
     return {
-      y: fTop,
-      doorOpen: smoothDoorEnvelope(t, ELEV_FLOOR_DWELL),
+      y: fTop + stop.dy,
+      doorOpen: door.open,
       stoppedFloor: n - 1,
       direction: 0,
+      cabShudderX: stop.dx,
+      cabShudderRoll: stop.roll,
+      doorShudderZ: door.shudderZ,
     };
   }
   t -= ELEV_FLOOR_DWELL;
@@ -169,29 +284,47 @@ export function evalHotelElevatorState(
     const lo = hi - 1;
     if (t < ELEV_DOWN_STEP_DUR) {
       const frac = smoothStep(t / ELEV_DOWN_STEP_DUR);
+      const start = evalCabStartShudder(t, -1);
+      const baseY = floorYs[hi] + (floorYs[lo] - floorYs[hi]) * frac;
       return {
-        y: floorYs[hi] + (floorYs[lo] - floorYs[hi]) * frac,
+        y: Math.max(f0 - 0.006, baseY + start.dy),
         doorOpen: 0,
         stoppedFloor: -1,
         direction: -1,
+        cabShudderX: start.dx,
+        cabShudderRoll: start.roll,
+        doorShudderZ: 0,
       };
     }
     t -= ELEV_DOWN_STEP_DUR;
 
     if (lo > 0) {
       if (t < ELEV_FLOOR_DWELL) {
+        const stop = evalCabStopShudder(t, -1);
+        const door = evalElevatorDoorAnim(t, ELEV_FLOOR_DWELL);
         return {
-          y: floorYs[lo],
-          doorOpen: smoothDoorEnvelope(t, ELEV_FLOOR_DWELL),
+          y: floorYs[lo] + stop.dy,
+          doorOpen: door.open,
           stoppedFloor: lo,
           direction: 0,
+          cabShudderX: stop.dx,
+          cabShudderRoll: stop.roll,
+          doorShudderZ: door.shudderZ,
         };
       }
       t -= ELEV_FLOOR_DWELL;
     }
   }
 
-  return { y: f0, doorOpen: 0, stoppedFloor: 0, direction: 0 };
+  return {
+    y: f0,
+    doorOpen: 0,
+    stoppedFloor: 0,
+    direction: 0,
+    cabShudderX: 0,
+    cabShudderRoll: 0,
+    doorShudderZ: 0,
+  };
 }
 
 export interface HotelGenerator {

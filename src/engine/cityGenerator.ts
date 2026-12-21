@@ -1275,15 +1275,28 @@ export function createCityGenerator(
         el.doorOpen = st.doorOpen;
         el.stoppedFloor = st.stoppedFloor;
         el.cabGroup.position.y = st.y;
+        el.cabGroup.position.x = st.cabShudderX;
+        el.cabGroup.rotation.z = st.cabShudderRoll;
+        if (el.cabDoorGroup.userData.baseZ === undefined) {
+          el.cabDoorGroup.userData.baseZ = el.cabDoorGroup.position.z;
+        }
+        el.cabDoorGroup.position.z =
+          (el.cabDoorGroup.userData.baseZ as number) + st.doorShudderZ;
         const cabLeafScaleX = THREE.MathUtils.lerp(1.0, 0.14, st.doorOpen);
         for (let c = 0; c < el.cabDoorGroup.children.length; c++) {
           el.cabDoorGroup.children[c].scale.x = cabLeafScaleX;
         }
 
         for (let f = 0; f < el.floorDoorGroups.length; f++) {
-          const fOpen = st.stoppedFloor === f ? st.doorOpen : 0;
+          const isActiveFloor = st.stoppedFloor === f;
+          const fOpen = isActiveFloor ? st.doorOpen : 0;
           const floorLeafScaleX = THREE.MathUtils.lerp(1.0, 0.14, fOpen);
           const fGrp = el.floorDoorGroups[f];
+          if (fGrp.userData.baseZ === undefined) {
+            fGrp.userData.baseZ = fGrp.position.z;
+          }
+          fGrp.position.z =
+            (fGrp.userData.baseZ as number) + (isActiveFloor ? st.doorShudderZ : 0);
           for (let c = 0; c < fGrp.children.length; c++) {
             fGrp.children[c].scale.x = floorLeafScaleX;
           }
