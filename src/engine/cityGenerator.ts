@@ -112,6 +112,14 @@ import {
   getRedYardGroundHeightAt,
   isRedYardRampOpenAirAt,
 } from './generators/redLineYard';
+import {
+  createBlueLineBuilder,
+  getBlueStationGroundHeightAt,
+} from './generators/blueLineBuilder';
+import {
+  hasBlueTunnelAtBlock,
+  isBlueLineStationBlock,
+} from './generators/blueLinePath';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -221,7 +229,8 @@ export function createCityGenerator(
   const westTerminal = createWestTerminalGenerator(builderCtx, streetProps);
   const westRailTrack = createWestRailTrackGenerator(builderCtx, streetProps);
   const subway = createSubwayStationGenerator(builderCtx, streetProps);
-  const unionStation = createUnionStationGenerator(builderCtx, streetProps, subway);
+  const blueLineBuilder = createBlueLineBuilder(builderCtx);
+  const unionStation = createUnionStationGenerator(builderCtx, streetProps, subway, blueLineBuilder);
   const hotel = createHotelGenerator(builderCtx, streetProps, subway);
   const plaza = createPlazaGenerator(builderCtx, streetProps, subway);
   const romanGarden = createRomanGardenGenerator(builderCtx, streetProps);
@@ -458,6 +467,11 @@ export function createCityGenerator(
 
     if (kind === 'union') {
       const rec = buildUnionStationBlock(bx, bz, cx, cz, rng, key);
+      if (hasBlueTunnelAtBlock(bx, bz)) {
+        blueLineBuilder.attachBlueLineTunnel(rec, rng);
+      }
+      rec.hasBlueTunnel = true;
+      rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -27);
       streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
     }
@@ -539,6 +553,9 @@ export function createCityGenerator(
       );
       if (isDiagonalRedLineTunnel(bx, bz)) {
         attachDiagonalRedLineTunnel(rec, rng, false);
+      }
+      if (hasBlueTunnelAtBlock(bx, bz)) {
+        blueLineBuilder.attachBlueLineTunnel(rec, rng);
       }
       if (isYellowMonorailBlock(bx, bz)) {
         yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
@@ -625,6 +642,12 @@ export function createCityGenerator(
       rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 44);
       rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 44);
     }
+    if (isBlueLineStationBlock(bx, bz)) {
+      blueLineBuilder.attachBlueLineStation(rec, rng);
+    }
+    if (hasBlueTunnelAtBlock(bx, bz)) {
+      blueLineBuilder.attachBlueLineTunnel(rec, rng);
+    }
     if (isYellowMonorailBlock(bx, bz)) {
       yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
     }
@@ -674,6 +697,11 @@ export function createCityGenerator(
     if (record.subwayStation?.undergroundLights) {
       for (let i = 0; i < record.subwayStation.undergroundLights.length; i++) {
         record.subwayStation.undergroundLights[i].staticShadowGeometry?.dispose();
+      }
+    }
+    if (record.blueStation?.undergroundLights) {
+      for (let i = 0; i < record.blueStation.undergroundLights.length; i++) {
+        record.blueStation.undergroundLights[i].staticShadowGeometry?.dispose();
       }
     }
     if (record.tunnelLights) {
@@ -983,6 +1011,10 @@ export function createCityGenerator(
       const isDiagBlock = Boolean(
         rec.hasDiagonalTunnel || rec.subwayStation?.hasDiagonalLowerLevel
       );
+      const isBlueBlock = Boolean(
+        rec.hasBlueTunnel || rec.blueStation || rec.subwayStation?.hasBlueLowerLevel
+      );
+      const nearBlueLine = isBlueBlock && py < -13.5 && distSq < 250 * 250;
       const nearRedYardPortal =
         ((rec.bx === RED_YARD_CURVE_BX && rec.bz === RED_YARD_ROW_BZ) ||
           (rec.bx === RED_YARD_CURVE_BX + 1 && rec.bz === RED_YARD_ROW_BZ + 1)) &&
@@ -998,6 +1030,7 @@ export function createCityGenerator(
         effDistSq < 42 * 42 ||
         (py < 0.15 && distSq < 88 * 88) ||
         sameDiagLine ||
+        nearBlueLine ||
         nearRedYardPortal ||
         (effDistSq <= maxDistSq && frustum.intersectsBox(rec.boundingBox));
       rec.group.visible = inView;
@@ -1112,14 +1145,14 @@ export function createCityGenerator(
         if (rec.subwayStation) {
           let showUg = false;
           if (py < 0.15) {
-            // Keep current station and immediate neighboring stations along E-W, N-S, and 45° diagonal lines visible
+            // Keep current station and immediate neighboring stations along E-W, N-S, 45° diagonal, and Blue Line visible
             const sameEWLine =
               Math.abs(rec.subwayStation.trackWorldCenter.z - pz) < 48 &&
               Math.abs(rec.subwayStation.worldX - px) < 185;
             const sameNSLine =
               Math.abs(rec.subwayStation.worldX - px) < 48 &&
               Math.abs(rec.subwayStation.worldZ - pz) < 155;
-            showUg = sameEWLine || sameNSLine || sameDiagLine || distSq < 68 * 68;
+            showUg = sameEWLine || sameNSLine || sameDiagLine || nearBlueLine || distSq < 68 * 68;
           } else {
             const sdx = rec.subwayStation.stairWorldEntrance.x - px;
             const sdz = rec.subwayStation.stairWorldEntrance.z - pz;
@@ -1172,8 +1205,11 @@ export function createCityGenerator(
           rec.subwayStation.isUndergroundVisible = rec.romanGarden
             ? surfaceVisible || showUg
             : showUg;
+          if (rec.blueStation) {
+            rec.blueStation.isUndergroundVisible = showUg;
+          }
         } else if (rec.undergroundGroup) {
-          // N-S transfer corridor, E-W inter-station subway tunnel, 45° diagonal Red Line tunnel, south entrance & yard portals
+          // N-S transfer corridor, E-W inter-station subway tunnel, 45° diagonal Red Line tunnel, Blue Line tunnel, south entrance & yard portals
           const nearSouthEntry =
             rec.southSubwayEntrance !== undefined &&
             Math.hypot(rec.southSubwayEntrance.x - px, rec.southSubwayEntrance.z - pz) < 78;
@@ -1195,8 +1231,12 @@ export function createCityGenerator(
             sameEWSubway ||
             sameNSSubway ||
             sameDiagLine ||
+            nearBlueLine ||
             nearYardPortal ||
             nearRedYardPortal;
+          if (rec.blueStation) {
+            rec.blueStation.isUndergroundVisible = rec.undergroundGroup.visible;
+          }
         }
       } else {
         if (rec.subwayStation) {
@@ -1210,6 +1250,9 @@ export function createCityGenerator(
                   Math.abs(px - GREEN_YARD_EAST_PORTAL_X) < 165 &&
                   Math.abs(pz - 9.4) < 70)));
           rec.subwayStation.isUndergroundVisible = keepYardSeamStation;
+        }
+        if (rec.blueStation) {
+          rec.blueStation.isUndergroundVisible = false;
         }
         if (rec.undergroundGroup && !rec.subwayStation) {
           rec.undergroundGroup.visible = false;
@@ -1571,6 +1614,13 @@ export function createCityGenerator(
       const vaultY = getUnionVaultGroundHeightAt(x, z, currentFootY);
       if (vaultY !== null) {
         return vaultY;
+      }
+    }
+
+    if (rec.blueStation && currentFootY < -4.8) {
+      const blueY = getBlueStationGroundHeightAt(rec.blueStation, x, z, currentFootY);
+      if (blueY !== null) {
+        return blueY;
       }
     }
 
@@ -2085,10 +2135,18 @@ export function createCityGenerator(
     cachedVisibleTunnelLights.length = 0;
     for (let i = 0; i < cachedBlocks.length; i++) {
       const rec = cachedBlocks[i];
-      if (!rec.undergroundGroup?.visible || !rec.tunnelLights) continue;
-      const lights = rec.tunnelLights;
-      for (let j = 0; j < lights.length; j++) {
-        cachedVisibleTunnelLights.push(lights[j]);
+      if (!rec.undergroundGroup?.visible) continue;
+      if (rec.tunnelLights) {
+        const lights = rec.tunnelLights;
+        for (let j = 0; j < lights.length; j++) {
+          cachedVisibleTunnelLights.push(lights[j]);
+        }
+      }
+      if (rec.blueStation?.undergroundLights) {
+        const bLights = rec.blueStation.undergroundLights;
+        for (let j = 0; j < bLights.length; j++) {
+          cachedVisibleTunnelLights.push(bLights[j]);
+        }
       }
     }
     return cachedVisibleTunnelLights;

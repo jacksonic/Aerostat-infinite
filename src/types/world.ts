@@ -155,7 +155,23 @@ export interface SubwayStationZone {
   runsAlongX: boolean;
   isUndergroundVisible: boolean;
   hasDiagonalLowerLevel?: boolean;
+  hasBlueLowerLevel?: boolean;
   undergroundLights?: ConeLightData[];
+}
+
+export interface BlueStationZone {
+  worldX: number;
+  worldZ: number;
+  stationIdx: number;
+  stationName: string;
+  platformStyle: 'island' | 'side';
+  trackYaw: number;
+  floors: RotatedFloorSlab[];
+  stairs: RotatedStairFlight[];
+  transferFloors: HotelFloorSlab[];
+  transferStairs: HotelStairFlight[];
+  undergroundLights?: ConeLightData[];
+  isUndergroundVisible: boolean;
 }
 
 export interface ConeLightData {
@@ -383,6 +399,8 @@ export interface CityBlockRecord {
     maxEmissive: number;
   };
   hasDiagonalTunnel?: boolean;
+  hasBlueTunnel?: boolean;
+  blueStation?: BlueStationZone;
   cargoShipGroup?: THREE.Group;
   cargoShipShadowMesh?: THREE.Mesh;
   cargoShipShadowBounds?: THREE.Box3;

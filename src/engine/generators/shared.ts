@@ -15,6 +15,7 @@ import {
   createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
 import { isGreenYardBlock } from './greenYardPath';
+import { isBlueLineStationBlock } from './blueLinePath';
 
 export const WATERFRONT_BZ = 1;
 export const OCEAN_START_BZ = 2;
@@ -752,7 +753,7 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
   }
   if (isSubwayGrid) {
     const r = kindRng();
-    if (!isDiagonalRedLineStation(bx, bz) && r < 0.30) {
+    if (!isDiagonalRedLineStation(bx, bz) && !isBlueLineStationBlock(bx, bz) && r < 0.30) {
       return 'garden';
     }
     if (r < 0.56) return 'plaza';
@@ -1433,6 +1434,7 @@ export interface CityBuilderContext {
   windowPaneGeo: THREE.PlaneGeometry;
   redSigMat: THREE.MeshBasicMaterial;
   greenSigMat: THREE.MeshBasicMaterial;
+  blueSigMat: THREE.MeshBasicMaterial;
   carLampMat: THREE.MeshBasicMaterial;
   lampPoleOccluder: OccluderTemplate;
   pedestalOccluder: OccluderTemplate;
@@ -1527,6 +1529,7 @@ export function createCityBuilderContext(
 
   const redSigMat = regMat(new THREE.MeshBasicMaterial({ color: 0xd93829 }));
   const greenSigMat = regMat(new THREE.MeshBasicMaterial({ color: 0x3ea86b }));
+  const blueSigMat = regMat(new THREE.MeshBasicMaterial({ color: 0x2b7fff }));
   const carLampMat = regMat(
     mats.applyDistanceFade(new THREE.MeshBasicMaterial({ color: 0xfff0c2 }))
   );
@@ -1624,6 +1627,7 @@ export function createCityBuilderContext(
     windowPaneGeo,
     redSigMat,
     greenSigMat,
+    blueSigMat,
     carLampMat,
     lampPoleOccluder,
     pedestalOccluder,

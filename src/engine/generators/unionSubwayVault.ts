@@ -34,6 +34,13 @@ import {
   pushLightAnchor,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
+import {
+  BlueLineBuilder,
+  UNION_BLUE_PIT_HALF_V,
+  UNION_BLUE_PIT_U_MAX,
+  UNION_BLUE_PIT_U_MIN,
+  getUnionBlueVaultGroundHeightAt,
+} from './blueLineBuilder';
 
 export const UNION_VAULT_HALF = 24.5;
 export const UNION_GALLERY_Y = 0.18;
@@ -274,7 +281,11 @@ export function getUnionVaultGroundHeightAt(
   }
 
   // 4. Lower Level (-16.0): 45° Diagonal Red Island + Travertine Sub-Vault Chamber Courts
-  if (Math.abs(u) <= DIAG_HALF_SPAN_U + 0.5 && Math.abs(v) <= DIAG_PLAT_HALF_V + 0.08) {
+  const inBlueTransferPit =
+    u > UNION_BLUE_PIT_U_MIN + 0.05 &&
+    u < UNION_BLUE_PIT_U_MAX - 0.05 &&
+    Math.abs(v) < UNION_BLUE_PIT_HALF_V - 0.05;
+  if (!inBlueTransferPit && Math.abs(u) <= DIAG_HALF_SPAN_U + 0.5 && Math.abs(v) <= DIAG_PLAT_HALF_V + 0.08) {
     consider(UNION_RED_Y);
   }
   if (
@@ -292,6 +303,12 @@ export function getUnionVaultGroundHeightAt(
     Math.abs(v) <= 8.95
   ) {
     consider(-17.25);
+  }
+
+  // 5. Deep Curved Blue Line Vault (-24.0) and Red->Blue two-flight transfer staircase
+  const blueVaultY = getUnionBlueVaultGroundHeightAt(x, z, currentFootY);
+  if (blueVaultY !== null) {
+    consider(blueVaultY);
   }
 
   return bestY;
@@ -315,7 +332,8 @@ export interface UnionSubwayVaultGenerator {
 
 export function createUnionSubwayVaultGenerator(
   ctx: CityBuilderContext,
-  streetProps: StreetPropsGenerator
+  streetProps: StreetPropsGenerator,
+  blueLineBuilder?: BlueLineBuilder
 ): UnionSubwayVaultGenerator {
   const {
     seed,
@@ -1715,10 +1733,32 @@ export function createUnionSubwayVaultGenerator(
     // =========================================================================
     // 8. LOWER LEVEL (-16.0): 45° RED LINE ISLAND, TRACKS, TUNNELS & COURTS
     // =========================================================================
-    // Continuous 45° Red Island Platform across u in [-DIAG_HALF_SPAN_U, +DIAG_HALF_SPAN_U], |v| <= 3.99 (yellow curbs complete ±4.25)
-    addBox(diagGroup, mats.subwayFloor, DIAG_HALF_SPAN_U * 2, VAULT_FLOOR_THICK, (DIAG_PLAT_HALF_V - 0.26) * 2, 0, UNION_RED_Y - VAULT_FLOOR_THICK * 0.5, 0, 48.4, 15.4);
-    // Solid concrete plinth sealing under the Red Island platform down to track sub-bed level (-16.242 .. -17.562)
-    addBox(diagGroup, mats.sootConcrete, DIAG_HALF_SPAN_U * 2, 1.32, (DIAG_PLAT_HALF_V - 0.01) * 2, 0, UNION_RED_Y - VAULT_FLOOR_THICK - 0.66 - 0.002, 0, 48, 8);
+    // Continuous 45° Red Island Platform cut around the Blue Line transfer pit (u in [3.2, 10.4], |v| <= 1.78)
+    const redFloorHalfV = DIAG_PLAT_HALF_V - 0.26; // 3.99
+    const redPlinthHalfV = DIAG_PLAT_HALF_V - 0.01; // 4.24
+    const redFloorY = UNION_RED_Y - VAULT_FLOOR_THICK * 0.5;
+    const redPlinthY = UNION_RED_Y - VAULT_FLOOR_THICK - 0.66 - 0.002;
+    const pitLenU = UNION_BLUE_PIT_U_MAX - UNION_BLUE_PIT_U_MIN;
+    const pitMidU = (UNION_BLUE_PIT_U_MIN + UNION_BLUE_PIT_U_MAX) * 0.5;
+    // NW segment: u in [-DIAG_HALF_SPAN_U, UNION_BLUE_PIT_U_MIN]
+    const nwLenU = UNION_BLUE_PIT_U_MIN + DIAG_HALF_SPAN_U;
+    const nwMidU = (-DIAG_HALF_SPAN_U + UNION_BLUE_PIT_U_MIN) * 0.5;
+    addBox(diagGroup, mats.subwayFloor, nwLenU, VAULT_FLOOR_THICK, redFloorHalfV * 2, nwMidU, redFloorY, 0, 48.4, 15.4);
+    addBox(diagGroup, mats.sootConcrete, nwLenU, 1.32, redPlinthHalfV * 2, nwMidU, redPlinthY, 0, 48, 8);
+    // SE segment: u in [UNION_BLUE_PIT_U_MAX, +DIAG_HALF_SPAN_U]
+    const seLenU = DIAG_HALF_SPAN_U - UNION_BLUE_PIT_U_MAX;
+    const seMidU = (UNION_BLUE_PIT_U_MAX + DIAG_HALF_SPAN_U) * 0.5;
+    addBox(diagGroup, mats.subwayFloor, seLenU, VAULT_FLOOR_THICK, redFloorHalfV * 2, seMidU, redFloorY, 0, 48.4, 15.4);
+    addBox(diagGroup, mats.sootConcrete, seLenU, 1.32, redPlinthHalfV * 2, seMidU, redPlinthY, 0, 48, 8);
+    // Flanking walkway strips beside pit: u in [UNION_BLUE_PIT_U_MIN, UNION_BLUE_PIT_U_MAX], |v| from UNION_BLUE_PIT_HALF_V to outer edge
+    const flankFloorW = redFloorHalfV - UNION_BLUE_PIT_HALF_V;
+    const flankFloorMidV = (UNION_BLUE_PIT_HALF_V + redFloorHalfV) * 0.5;
+    const flankPlinthW = redPlinthHalfV - UNION_BLUE_PIT_HALF_V;
+    const flankPlinthMidV = (UNION_BLUE_PIT_HALF_V + redPlinthHalfV) * 0.5;
+    for (const sgn of [-1, 1]) {
+      addBox(diagGroup, mats.subwayFloor, pitLenU, VAULT_FLOOR_THICK, flankFloorW, pitMidU, redFloorY, sgn * flankFloorMidV, 48.4, 15.4);
+      addBox(diagGroup, mats.sootConcrete, pitLenU, 1.32, flankPlinthW, pitMidU, redPlinthY, sgn * flankPlinthMidV, 48, 8);
+    }
     // Yellow Safety Curb Slabs (|v| = 3.99..4.25) + External Brass Bullnose Coping (|v| = 4.25..4.37, zero coplanar overlap!)
     for (const sgn of [-1, 1]) {
       addBox(diagGroup, mats.subwaySafetyYellow, DIAG_HALF_SPAN_U * 2, VAULT_FLOOR_THICK, 0.26, 0, UNION_RED_Y - VAULT_FLOOR_THICK * 0.5, sgn * 4.12, 8, 2);
@@ -2181,8 +2221,9 @@ export function createUnionSubwayVaultGenerator(
       }
     }
 
-    // Red Line Island Benches centered clear of boarding lanes
-    for (const bu of [-21.0, 4.5, 16.5]) {
+    // Red Line Island Benches centered clear of boarding lanes & Blue Line transfer pit
+    const redBenchUs = [-21.0, 19.5];
+    for (const bu of redBenchUs) {
       const bSeat = new THREE.Mesh(gBenchSeat, mats.mahoganyWood);
       bSeat.position.set(bu, -15.55, 0);
       const bBack = new THREE.Mesh(gBenchBack, mats.mahoganyWood);
@@ -2217,9 +2258,9 @@ export function createUnionSubwayVaultGenerator(
       undergroundRotGroup.add(vaultSpray);
     }
 
-    // Historical Story Artifact on Lower Red Line Central Plaza (u = +11.0, v = 0, y = -16.0)
+    // Historical Story Artifact on Lower Red Line Central Plaza (u = +14.5, v = 0, y = -16.0, clear of Blue stair entry)
     const artIdx = hashCoords(bx, bz, seed + 77) % HISTORICAL_ARTIFACTS.length;
-    const [alx, alz] = localRotatedToWorldXZ(11.0, 0, 0, 0, DIAG_ROT_Y);
+    const [alx, alz] = localRotatedToWorldXZ(14.5, 0, 0, 0, DIAG_ROT_Y);
     const [ax, az] = [cx + alx, cz + alz];
     const artProp = buildArtifactProp(
       HISTORICAL_ARTIFACTS[artIdx],
@@ -2234,7 +2275,7 @@ export function createUnionSubwayVaultGenerator(
     artProp.group.position.set(alx, UNION_RED_Y, alz);
     undergroundRotGroup.add(artProp.group);
     artifacts.push(artProp.artifact);
-    colliders.push(localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, 11.0, 0, 0.55, 0.55, -14.4, -16.1));
+    colliders.push(localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, 14.5, 0, 0.55, 0.55, -14.4, -16.1));
     pushStaticPrismCaster(undergroundCasters, pedestalOccluder, ax, az, 0, 0, -15.57, 0);
 
     // Additional Static Occluders for Dramatic Dual-Tier Vault Shadows
@@ -2243,7 +2284,7 @@ export function createUnionSubwayVaultGenerator(
     for (const [bxp, bzp] of gBenches) {
       pushStaticBoxCaster(undergroundCasters, cx, cz, rotSteps, bxp, -5.5, bzp, 3.4, 0.85, 1.0);
     }
-    for (const bu of [-21.0, 4.5, 16.5]) {
+    for (const bu of redBenchUs) {
       const [bwx, bwz] = localRotatedToWorldXZ(bu, 0, cx, cz, DIAG_ROT_Y);
       pushStaticBoxCaster(undergroundCasters, bwx, bwz, 0, 0, -15.5, 0, 3.4, 0.85, 1.0, 0, DIAG_ROT_Y, 0);
     }
@@ -2439,6 +2480,18 @@ export function createUnionSubwayVaultGenerator(
       }
     }
 
+    // Deep Curved Blue Line Vault (-24.0) + Red->Blue Transfer Staircase
+    if (blueLineBuilder) {
+      blueLineBuilder.buildUnionBlueVault(
+        cx,
+        cz,
+        undergroundRotGroup,
+        colliders,
+        lightAnchors,
+        undergroundLights
+      );
+    }
+
     return {
       worldX: cx,
       worldZ: cz,
@@ -2460,6 +2513,7 @@ export function createUnionSubwayVaultGenerator(
       runsAlongX: true,
       isUndergroundVisible: false,
       hasDiagonalLowerLevel: true,
+      hasBlueLowerLevel: true,
       undergroundLights,
     };
   }

@@ -87,6 +87,16 @@ import {
   GreenYardTrain,
   createGreenYardSimulation,
 } from './greenYardSimulation';
+import {
+  BLUE_CRUISE_SPEED,
+  BLUE_FLOOR_Y,
+  BLUE_LINE_STATIONS,
+  BLUE_TRAINS_PER_TRACK,
+  BlueTrackPoint,
+  BlueTrainEvalState,
+  evalBlueTrackPoint,
+  evalBlueTrainById,
+} from './blueLinePath';
 
 export interface SubwayAudioStatus {
   nearestTrainDist: number;
@@ -102,7 +112,7 @@ export interface SubwayAudioStatus {
 }
 
 export interface RideableTrainState {
-  lineType: 'ew' | 'diag' | 'mono' | 'yard';
+  lineType: 'ew' | 'diag' | 'mono' | 'yard' | 'blue';
   lineZ: number;
   track: 0 | 1;
   dirSign: 1 | -1;
@@ -133,6 +143,8 @@ export interface RideableTrainState {
   yardUid?: number;
   pitch?: number;
   platformOnlyDoors?: boolean;
+  openDoorSide?: 'minus' | 'plus' | 'both';
+  atStationIdx?: number;
 }
 
 export interface SubwayTrainWind {
@@ -157,7 +169,7 @@ export interface YardRiderFrame {
 }
 
 export interface TrainHitBoardingResult {
-  lineType: 'ew' | 'diag' | 'mono' | 'yard';
+  lineType: 'ew' | 'diag' | 'mono' | 'yard' | 'blue';
   lineZ: number;
   track: 0 | 1;
   trainId: number;
@@ -207,7 +219,7 @@ export interface SubwayTrainSystem {
   getActiveTrainWinds: () => readonly SubwayTrainWind[];
   getHeadlights: (out: ConeLightData[]) => void;
   getLocalTrainStateById: (
-    lineType: 'ew' | 'diag' | 'mono' | 'yard',
+    lineType: 'ew' | 'diag' | 'mono' | 'yard' | 'blue',
     lineZ: number,
     track: 0 | 1,
     trainId: number,
@@ -215,7 +227,7 @@ export interface SubwayTrainSystem {
     out?: RideableTrainState
   ) => RideableTrainState;
   getLocalTrainDelta: (
-    lineType: 'ew' | 'diag' | 'mono' | 'yard',
+    lineType: 'ew' | 'diag' | 'mono' | 'yard' | 'blue',
     lineZ: number,
     track: 0 | 1,
     trainId: number,
@@ -242,7 +254,7 @@ export interface SubwayTrainSystem {
   isTrainOpenDoorAt: (
     trainRelX: number,
     doorOpen: number,
-    lineType?: 'ew' | 'diag' | 'mono' | 'yard'
+    lineType?: 'ew' | 'diag' | 'mono' | 'yard' | 'blue'
   ) => number | null;
   appendShadowOccluders: DynamicTrainOccluderAppender;
   appendDirectionalShadowOccluders: DynamicTrainDirectionalOccluderAppender;
@@ -814,7 +826,7 @@ const MAX_BRAKE_PITCH_RAD = THREE.MathUtils.degToRad(0.24);
 const MAX_BRAKE_ROLL_RAD = THREE.MathUtils.degToRad(0.28);
 
 function getTrainRockPhaseSeed(
-  lineType: 'ew' | 'diag' | 'mono',
+  lineType: 'ew' | 'diag' | 'mono' | 'blue',
   lineZ: number,
   track: 0 | 1,
   trainId: number
@@ -822,7 +834,13 @@ function getTrainRockPhaseSeed(
   return (
     trainId * 1.73 +
     track * 2.41 +
-    (lineType === 'mono' ? 8.37 : lineType === 'diag' ? 5.19 : lineZ * 0.037)
+    (lineType === 'mono'
+      ? 8.37
+      : lineType === 'diag'
+        ? 5.19
+        : lineType === 'blue'
+          ? 11.63
+          : lineZ * 0.037)
   );
 }
 
@@ -1697,6 +1715,123 @@ export function evalDiagTrainById(
   return out;
 }
 
+const _blueRearBogiePt: BlueTrackPoint = { x: 0, z: 0, tx: -1, tz: 0, nx: 0, nz: -1, curvature: 0 };
+const _blueFrontBogiePt: BlueTrackPoint = { x: 0, z: 0, tx: -1, tz: 0, nx: 0, nz: -1, curvature: 0 };
+const _blueMidBogiePt: BlueTrackPoint = { x: 0, z: 0, tx: -1, tz: 0, nx: 0, nz: -1, curvature: 0 };
+const _blueTrackPtScratch: BlueTrackPoint = { x: 0, z: 0, tx: -1, tz: 0, nx: 0, nz: -1, curvature: 0 };
+const _blueEvalScratch: BlueTrainEvalState = {
+  track: 0,
+  trainId: 0,
+  q: 0,
+  speedMps: 0,
+  speedNorm: 0,
+  doorOpen: 0,
+  atStationIdx: -1,
+  atUnion: false,
+  nextStationName: 'Union Station',
+};
+
+export function evalBlueCarPoseOnTrack(
+  track: 0 | 1,
+  qCenter: number,
+  carOffsetX: number,
+  out: MonoCarPose = {
+    carX: 0,
+    carZ: 0,
+    fwdX: 1,
+    fwdZ: 0,
+    rightX: 0,
+    rightZ: 1,
+    yaw: 0,
+    rearBogieX: 0,
+    rearBogieZ: 0,
+    rearBogieYaw: 0,
+    frontBogieX: 0,
+    frontBogieZ: 0,
+    frontBogieYaw: 0,
+    curvature: 0,
+  }
+): MonoCarPose {
+  const qCar = qCenter + carOffsetX;
+  evalBlueTrackPoint(track, qCar - SUBWAY_BOGIE_HALF_BASE, _blueRearBogiePt);
+  evalBlueTrackPoint(track, qCar + SUBWAY_BOGIE_HALF_BASE, _blueFrontBogiePt);
+  evalBlueTrackPoint(track, qCar, _blueMidBogiePt);
+
+  const carX = (_blueRearBogiePt.x + _blueFrontBogiePt.x) * 0.5;
+  const carZ = (_blueRearBogiePt.z + _blueFrontBogiePt.z) * 0.5;
+  const dx = _blueFrontBogiePt.x - _blueRearBogiePt.x;
+  const dz = _blueFrontBogiePt.z - _blueRearBogiePt.z;
+  const chordLen = Math.hypot(dx, dz) || 1;
+  const fwdX = dx / chordLen;
+  const fwdZ = dz / chordLen;
+
+  out.carX = carX;
+  out.carZ = carZ;
+  out.fwdX = fwdX;
+  out.fwdZ = fwdZ;
+  out.rightX = -fwdZ;
+  out.rightZ = fwdX;
+  out.yaw = Math.atan2(-fwdZ, fwdX);
+  out.rearBogieX = _blueRearBogiePt.x;
+  out.rearBogieZ = _blueRearBogiePt.z;
+  out.rearBogieYaw = Math.atan2(-_blueRearBogiePt.tz, _blueRearBogiePt.tx);
+  out.frontBogieX = _blueFrontBogiePt.x;
+  out.frontBogieZ = _blueFrontBogiePt.z;
+  out.frontBogieYaw = Math.atan2(-_blueFrontBogiePt.tz, _blueFrontBogiePt.tx);
+  out.curvature = _blueMidBogiePt.curvature;
+  return out;
+}
+
+export function evalBlueRideableTrainById(
+  track: 0 | 1,
+  trainId: number,
+  elapsed: number,
+  out: RideableTrainState = createEmptyTrainState()
+): RideableTrainState {
+  const normId = ((trainId % BLUE_TRAINS_PER_TRACK) + BLUE_TRAINS_PER_TRACK) % BLUE_TRAINS_PER_TRACK;
+  const ev = evalBlueTrainById(track, normId, elapsed, _blueEvalScratch);
+  evalBlueTrackPoint(track, ev.q, _blueTrackPtScratch);
+  const phaseSeed = getTrainRockPhaseSeed('blue', 0, track, normId);
+  const rock = evalTrainRocking(elapsed, ev.speedNorm, phaseSeed, 0);
+
+  let openDoorSide: 'minus' | 'plus' | 'both' | undefined = undefined;
+  if (ev.atStationIdx >= 0 && ev.atStationIdx < BLUE_LINE_STATIONS.length) {
+    const stStyle = BLUE_LINE_STATIONS[ev.atStationIdx].platformStyle;
+    openDoorSide = stStyle === 'curved_vault' ? 'both' : stStyle === 'island' ? 'plus' : 'minus';
+  }
+
+  out.lineType = 'blue';
+  out.lineZ = 0;
+  out.track = track;
+  out.dirSign = 1;
+  out.trainId = normId;
+  out.worldX = _blueTrackPtScratch.x;
+  out.worldZ = _blueTrackPtScratch.z;
+  out.floorY = BLUE_FLOOR_Y;
+  out.pivotYOffset = -1.02;
+  out.fwdX = _blueTrackPtScratch.tx;
+  out.fwdZ = _blueTrackPtScratch.tz;
+  out.sideX = -_blueTrackPtScratch.tz;
+  out.sideZ = _blueTrackPtScratch.tx;
+  out.stationSpacing = 450;
+  out.doorOpen = ev.doorOpen;
+  out.speedNorm = ev.speedNorm;
+  out.accelNorm = 0;
+  out.rollRad = rock.rollRad;
+  out.lateralOffset = rock.lateralOffset;
+  out.phaseSeed = phaseSeed;
+  out.brakeRollRad = 0;
+  out.shudderAlong = 0;
+  out.shudderY = 0;
+  out.shudderPitchRad = 0;
+  out.q = ev.q;
+  out.yaw = Math.atan2(-_blueTrackPtScratch.tz, _blueTrackPtScratch.tx);
+  out.bankRad = 0;
+  out.openDoorSide = openDoorSide;
+  out.atStationIdx = ev.atStationIdx;
+  return out;
+}
+
 const MONO_BANK_HALF_LOOP = MONO_LOOP_LEN * 0.5;
 const MONO_BANK_HALF_ARC2 = MONO_LOOP_ARC2_LEN * 0.5;
 const MONO_BANK_K_FILLET = 1 / MONO_LOOP_FILLET_R;
@@ -2205,7 +2340,7 @@ export function evalMonoTrainById(
   return out;
 }
 
-function createRouteSignMaterial(variant: 'green' | 'red'): {
+function createRouteSignMaterial(variant: 'green' | 'red' | 'blue'): {
   mat: THREE.MeshLambertMaterial;
   tex: THREE.CanvasTexture;
 } {
@@ -2213,14 +2348,14 @@ function createRouteSignMaterial(variant: 'green' | 'red'): {
   c.width = 256;
   c.height = 64;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = variant === 'red' ? '#24090d' : '#090b0e';
+  ctx.fillStyle = variant === 'red' ? '#24090d' : variant === 'blue' ? '#081529' : '#090b0e';
   ctx.fillRect(0, 0, 256, 64);
 
-  ctx.strokeStyle = variant === 'red' ? '#d4a254' : '#9e7d3b';
+  ctx.strokeStyle = variant === 'red' || variant === 'blue' ? '#d4a254' : '#9e7d3b';
   ctx.lineWidth = 4;
   ctx.strokeRect(3, 3, 250, 58);
 
-  ctx.fillStyle = variant === 'red' ? '#a6212c' : '#1f7a4c';
+  ctx.fillStyle = variant === 'red' ? '#a6212c' : variant === 'blue' ? '#1a5fd0' : '#1f7a4c';
   ctx.beginPath();
   ctx.arc(38, 32, 18, 0, Math.PI * 2);
   ctx.fill();
@@ -2228,18 +2363,24 @@ function createRouteSignMaterial(variant: 'green' | 'red'): {
   ctx.font = '700 22px Georgia, serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(variant === 'red' ? '1' : '7', 38, 33);
+  ctx.fillText(variant === 'red' ? '1' : variant === 'blue' ? 'B' : '7', 38, 33);
 
-  ctx.fillStyle = variant === 'red' ? '#ffe5b4' : '#ffdf9a';
-  ctx.font = '700 20px Georgia, serif';
-  ctx.fillText(variant === 'red' ? '45° RED EXPRESS' : 'IRT · LOCAL', 152, 33);
+  ctx.fillStyle = variant === 'red' ? '#ffe5b4' : variant === 'blue' ? '#dceeff' : '#ffdf9a';
+  ctx.font = '700 19px Georgia, serif';
+  ctx.fillText(
+    variant === 'red' ? '45° RED EXPRESS' : variant === 'blue' ? 'BLUE LOOP EXPRESS' : 'IRT · LOCAL',
+    152,
+    33
+  );
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.MeshLambertMaterial({
     map: tex,
     emissiveMap: tex,
-    emissive: new THREE.Color(variant === 'red' ? 0xffc6a0 : 0xffdfa3),
+    emissive: new THREE.Color(
+      variant === 'red' ? 0xffc6a0 : variant === 'blue' ? 0x9ecaff : 0xffdfa3
+    ),
     emissiveIntensity: 1.5,
   });
   return { mat, tex };
@@ -2410,16 +2551,21 @@ function createTrainPrototype(
   sharedGeos: THREE.BufferGeometry[],
   sharedMats: THREE.Material[],
   sharedTexs: THREE.Texture[],
-  variant: 'green' | 'red',
+  variant: 'green' | 'red' | 'blue',
   options?: { articulated?: boolean; toggleableLights?: boolean }
 ): TrainPrototype {
   const toggleableLights = Boolean(options?.toggleableLights);
-  const articulated = Boolean(options?.articulated) || variant === 'red';
+  const articulated = Boolean(options?.articulated) || variant === 'red' || variant === 'blue';
   const carLen = SUBWAY_CAR_LEN;
   const carGap = SUBWAY_CAR_GAP;
   const carOffsets = SUBWAY_CAR_OFFSETS;
   const carCount = carOffsets.length;
-  const bodyMat = variant === 'red' ? mats.subwayTrainBodyRed : mats.subwayTrainBody;
+  const bodyMat =
+    variant === 'red'
+      ? mats.subwayTrainBodyRed
+      : variant === 'blue'
+        ? mats.subwayTrainBodyBlue
+        : mats.subwayTrainBody;
 
   const reg = <T extends THREE.BufferGeometry>(g: T): T => {
     sharedGeos.push(g);
@@ -2445,7 +2591,7 @@ function createTrainPrototype(
   } = commonMats;
 
   const doorMat = new THREE.MeshLambertMaterial({
-    color: variant === 'red' ? 0x6b171f : 0x202731,
+    color: variant === 'red' ? 0x6b171f : variant === 'blue' ? 0x163663 : 0x202731,
   });
   const { mat: routeSignMat, tex: routeSignTex } = createRouteSignMaterial(variant);
   sharedMats.push(doorMat, routeSignMat);
@@ -3888,14 +4034,17 @@ export function createSubwayTrainSystem(
   // Pool of 12 E-W green IRT trains + 8 45° articulated Red Line trains + 6 Yellow Line hanging monorails + 16 Yard trains
   const POOL_SIZE = 12;
   const DIAG_POOL_SIZE = 8;
+  const BLUE_POOL_SIZE = 8;
   const MONO_POOL_SIZE = 6;
   const GREEN_YARD_POOL_SIZE = 16;
   const pool: TrainPoolSlot[] = [];
   const redPool: ArticulatedSubwayPoolSlot[] = [];
+  const bluePool: ArticulatedSubwayPoolSlot[] = [];
   const monoPool: MonorailPoolSlot[] = [];
   const yardPool: ArticulatedSubwayPoolSlot[] = [];
   const headlightPool: ConeLightData[] = [];
   const redHeadlightPool: ConeLightData[] = [];
+  const blueHeadlightPool: ConeLightData[] = [];
   const monoHeadlightPool: ConeLightData[] = [];
   const yardHeadlightPool: ConeLightData[] = [];
   const occluderTemplates = createTrainOccluderTemplates();
@@ -3918,6 +4067,7 @@ export function createSubwayTrainSystem(
     { articulated: true, toggleableLights: true }
   );
   const redProto = createTrainPrototype(mats, commonMats, sharedGeos, sharedMats, sharedTexs, 'red');
+  const blueProto = createTrainPrototype(mats, commonMats, sharedGeos, sharedMats, sharedTexs, 'blue');
   const monoProto = createMonorailTrainPrototype(mats, commonMats, sharedGeos, sharedMats, sharedTexs);
 
   const greenYardSim = createGreenYardSimulation(seed);
@@ -3998,6 +4148,25 @@ export function createSubwayTrainSystem(
       sinOuter,
       range: 38,
       color: 0xffdc9a,
+      intensity: 2.65,
+      isUnderground: true,
+    });
+  }
+
+  for (let i = 0; i < BLUE_POOL_SIZE; i++) {
+    const slot = instantiateArticulatedSubwaySlot(blueProto);
+    slot.group.visible = false;
+    rootGroup.add(slot.group);
+    bluePool.push(slot);
+    blueHeadlightPool.push({
+      id: `sub_blue_hl_${i}`,
+      origin: new THREE.Vector3(),
+      direction: new THREE.Vector3(1, 0, 0),
+      cosInner,
+      cosOuter,
+      sinOuter,
+      range: 38,
+      color: 0xffe6ba,
       intensity: 2.65,
       isUnderground: true,
     });
@@ -4395,6 +4564,9 @@ export function createSubwayTrainSystem(
     for (let i = 0; i < DIAG_POOL_SIZE; i++) {
       redPool[i].group.visible = false;
     }
+    for (let i = 0; i < BLUE_POOL_SIZE; i++) {
+      bluePool[i].group.visible = false;
+    }
     for (let i = 0; i < MONO_POOL_SIZE; i++) {
       monoPool[i].group.visible = false;
     }
@@ -4411,6 +4583,7 @@ export function createSubwayTrainSystem(
     let slotIdx = 0;
     let yardSlotIdx = 0;
     let redSlotIdx = 0;
+    let blueSlotIdx = 0;
     let monoSlotIdx = 0;
     let nearestTrainDist = 999;
     let nearestIntensity = 0;
@@ -4909,6 +5082,164 @@ export function createSubwayTrainSystem(
 
       for (let id = 0; id < RED_TRAIN_COUNT; id++) {
         processRedTrain(id);
+      }
+    }
+
+    // 2b. Deep Grand Loop Blue Line Articulated Trains (y = -24.0, curved Union vault + alternating island/side stations)
+    if (playerPos.y < -12.0) {
+      const _blueStateScratch = _redStateScratch;
+      const _blueAudioPtScratch: BlueTrackPoint = { x: 0, z: 0, tx: -1, tz: 0, nx: 0, nz: -1, curvature: 0 };
+      const evalBlueAudioTrack = (track: 0 | 1) => (q: number, out?: MonoTrackPoint): MonoTrackPoint => {
+        const res = out ?? _audioCurvePt;
+        evalBlueTrackPoint(track, q, _blueAudioPtScratch);
+        res.x = _blueAudioPtScratch.x;
+        res.z = _blueAudioPtScratch.z;
+        res.tx = _blueAudioPtScratch.tx;
+        res.tz = _blueAudioPtScratch.tz;
+        res.u = 0;
+        res.v = 0;
+        res.tu = 1;
+        res.tv = 0;
+        res.curvature = _blueAudioPtScratch.curvature;
+        return res;
+      };
+      const evalBlueAudio0 = evalBlueAudioTrack(0);
+      const evalBlueAudio1 = evalBlueAudioTrack(1);
+
+      for (let trk = 0; trk < 2; trk++) {
+        const track = trk as 0 | 1;
+        const audioEval = track === 0 ? evalBlueAudio0 : evalBlueAudio1;
+        for (let id = 0; id < BLUE_TRAINS_PER_TRACK; id++) {
+          const bState = evalBlueRideableTrainById(track, id, elapsed, _blueStateScratch);
+          const dxB = bState.worldX - playerPos.x;
+          const dzB = bState.worldZ - playerPos.z;
+          const distSqB = dxB * dxB + dzB * dzB;
+          if (distSqB > 360 * 360) continue;
+
+          const qEff = bState.q ?? 0;
+          const baseY = BLUE_FLOOR_Y + bState.pivotYOffset;
+          if (distSqB <= 220 * 220) {
+            _trainPos.set(bState.worldX, baseY, bState.worldZ);
+            recordTrainAudioAndWind(
+              bState.speedNorm,
+              1,
+              BLUE_FLOOR_Y + 1.6,
+              bState.fwdX,
+              bState.fwdZ,
+              false
+            );
+            recordCurvedTrainAudio(
+              qEff,
+              SUBWAY_CAR_OFFSETS,
+              Infinity,
+              21.0,
+              audioEval,
+              0.045,
+              baseY,
+              bState.speedNorm,
+              false
+            );
+          }
+
+          if (blueSlotIdx >= BLUE_POOL_SIZE) continue;
+          _trainSphere.center.set(bState.worldX, BLUE_FLOOR_Y + 0.6, bState.worldZ);
+          _trainSphere.radius = 32;
+          if (distSqB > 85 * 85 && !frustum.intersectsSphere(_trainSphere)) continue;
+
+          const slot = bluePool[blueSlotIdx++];
+          slot.group.visible = true;
+
+          for (let cIdx = 0; cIdx < 4; cIdx++) {
+            const offset = SUBWAY_CAR_OFFSETS[cIdx];
+            const pose = evalBlueCarPoseOnTrack(track, qEff, offset, _redCarPoseScratch);
+            const car = slot.cars[cIdx];
+            const carRock = evalSubwayCarRock(
+              elapsed,
+              bState.speedNorm,
+              bState.phaseSeed,
+              0,
+              cIdx,
+              _rockScratch
+            );
+            const localRoll = carRock.rollRad;
+            const localLat = carRock.lateralOffset;
+
+            car.position.set(
+              pose.carX + localLat * pose.rightX,
+              baseY,
+              pose.carZ + localLat * pose.rightZ
+            );
+            car.rotation.set(localRoll, pose.yaw, 0);
+
+            const blueSpeedMps = bState.speedNorm * BLUE_CRUISE_SPEED;
+            const blueCentrifugalRotX = THREE.MathUtils.clamp(
+              (pose.curvature * blueSpeedMps * blueSpeedMps) / 9.81,
+              -0.14,
+              0.14
+            );
+            updateCarStrapSet(
+              slot.carStraps[cIdx],
+              elapsed,
+              bState.speedNorm,
+              bState.phaseSeed,
+              cIdx,
+              localRoll,
+              localLat,
+              1,
+              0,
+              0,
+              0,
+              0,
+              blueCentrifugalRotX,
+              1.0
+            );
+
+            const rearBogie = slot.bogies[cIdx * 2];
+            rearBogie.position.set(pose.rearBogieX, baseY, pose.rearBogieZ);
+            rearBogie.rotation.set(0, pose.rearBogieYaw, 0);
+
+            const frontBogie = slot.bogies[cIdx * 2 + 1];
+            frontBogie.position.set(pose.frontBogieX, baseY, pose.frontBogieZ);
+            frontBogie.rotation.set(0, pose.frontBogieYaw, 0);
+
+            _redCarEndX[cIdx] = pose.carX;
+            _redCarEndZ[cIdx] = pose.carZ;
+            _redCarFwdX[cIdx] = pose.fwdX;
+            _redCarFwdZ[cIdx] = pose.fwdZ;
+            _redCarYaw[cIdx] = pose.yaw;
+          }
+
+          for (let gIdx = 0; gIdx < 3; gIdx++) {
+            const gang = slot.gangways[gIdx];
+            const ax = _redCarEndX[gIdx] + _redCarFwdX[gIdx] * 5.25;
+            const az = _redCarEndZ[gIdx] + _redCarFwdZ[gIdx] * 5.25;
+            const bx = _redCarEndX[gIdx + 1] - _redCarFwdX[gIdx + 1] * 5.25;
+            const bz = _redCarEndZ[gIdx + 1] - _redCarFwdZ[gIdx + 1] * 5.25;
+            const gdx = bx - ax;
+            const gdz = bz - az;
+            const gYaw = gdx * gdx + gdz * gdz > 1e-6 ? Math.atan2(-gdz, gdx) : _redCarYaw[gIdx];
+            gang.position.set(0.5 * (ax + bx), baseY, 0.5 * (az + bz));
+            gang.rotation.set(0, gYaw, 0);
+          }
+
+          const dSide = bState.openDoorSide;
+          const nearOpen = dSide === 'minus' || dSide === 'both' ? bState.doorOpen : 0;
+          const farOpen = dSide === 'plus' || dSide === 'both' ? bState.doorOpen : 0;
+          if (
+            Math.abs((slot.lastDoorNear ?? -1) - nearOpen) >= 0.0005 ||
+            Math.abs((slot.lastDoorFar ?? -1) - farOpen) >= 0.0005
+          ) {
+            slot.lastDoorNear = nearOpen;
+            slot.lastDoorFar = farOpen;
+            slot.lastDoorOpen = Math.max(nearOpen, farOpen);
+            const nearSlide = nearOpen * 0.64;
+            const farSlide = farOpen * 0.64;
+            for (let cIdx = 0; cIdx < 4; cIdx++) {
+              updateDoorSetMatrices(slot.carDoors[cIdx], nearSlide, farSlide);
+            }
+          }
+          slot.group.updateMatrixWorld();
+        }
       }
     }
 
@@ -5502,6 +5833,25 @@ export function createSubwayTrainSystem(
     }
   };
 
+  const pushArticulatedBlueHeadlights = (out: ConeLightData[]) => {
+    for (let i = 0; i < bluePool.length; i++) {
+      const slot = bluePool[i];
+      if (!slot.group.visible) continue;
+      const cabGroup = slot.cars[3];
+      const m = cabGroup.matrixWorld.elements;
+      const bx = slot.beamOriginLocalX;
+      const by = slot.beamOriginY;
+      const hl = blueHeadlightPool[i];
+      hl.origin.set(
+        m[0] * bx + m[4] * by + m[12],
+        m[1] * bx + m[5] * by + m[13],
+        m[2] * bx + m[6] * by + m[14]
+      );
+      hl.direction.set(m[0], m[1], m[2]).normalize();
+      out.push(hl);
+    }
+  };
+
   const pushMonoHeadlights = (out: ConeLightData[]) => {
     for (let i = 0; i < monoPool.length; i++) {
       const slot = monoPool[i];
@@ -5530,17 +5880,21 @@ export function createSubwayTrainSystem(
       }
     }
     pushArticulatedRedHeadlights(out);
+    pushArticulatedBlueHeadlights(out);
     pushMonoHeadlights(out);
   };
 
   const getLocalTrainStateById = (
-    lineType: 'ew' | 'diag' | 'mono' | 'yard',
+    lineType: 'ew' | 'diag' | 'mono' | 'yard' | 'blue',
     lineZ: number,
     track: 0 | 1,
     trainId: number,
     elapsed: number,
     out?: RideableTrainState
   ): RideableTrainState => {
+    if (lineType === 'blue') {
+      return evalBlueRideableTrainById(track, trainId, elapsed, out);
+    }
     if (lineType === 'yard') {
       const s = out ?? createEmptyTrainState();
       const yt = greenYardSim.getTrainByUid(trainId);
@@ -5598,7 +5952,7 @@ export function createSubwayTrainSystem(
   };
 
   const getLocalTrainDelta = (
-    lineType: 'ew' | 'diag' | 'mono' | 'yard',
+    lineType: 'ew' | 'diag' | 'mono' | 'yard' | 'blue',
     lineZ: number,
     track: 0 | 1,
     trainId: number,
@@ -5609,7 +5963,10 @@ export function createSubwayTrainSystem(
     if (lineType === 'yard') {
       return out.set(0, 0);
     }
-    if (lineType === 'mono') {
+    if (lineType === 'blue') {
+      evalBlueRideableTrainById(track, trainId, prevElapsed, _prevStateScratch);
+      evalBlueRideableTrainById(track, trainId, currElapsed, _currStateScratch);
+    } else if (lineType === 'mono') {
       evalMonoTrainById(track, trainId, prevElapsed, _prevStateScratch);
       evalMonoTrainById(track, trainId, currElapsed, _currStateScratch);
     } else if (lineType === 'diag') {
@@ -5633,6 +5990,38 @@ export function createSubwayTrainSystem(
     stations: SubwayStationZone[],
     out?: RideableTrainState
   ): RideableTrainState | null => {
+    // Deep Blue Line Grand Loop platforms (y = -24.0)
+    if (footY < -20.5) {
+      let bestTrack: 0 | 1 = 0;
+      let bestId = -1;
+      let bestLat = Infinity;
+      for (let trk = 0; trk < 2; trk++) {
+        const track = trk as 0 | 1;
+        for (let id = 0; id < BLUE_TRAINS_PER_TRACK; id++) {
+          const st = evalBlueRideableTrainById(track, id, elapsed, _redStateScratch);
+          const dx = px - st.worldX;
+          const dz = pz - st.worldZ;
+          if (dx * dx + dz * dz > 34 * 34) continue;
+          const qEff = st.q ?? 0;
+          for (let cIdx = 0; cIdx < 4; cIdx++) {
+            const pose = evalBlueCarPoseOnTrack(track, qEff, SUBWAY_CAR_OFFSETS[cIdx], _redCarPoseScratch);
+            const cdx = px - pose.carX;
+            const cdz = pz - pose.carZ;
+            const locAlong = cdx * pose.fwdX + cdz * pose.fwdZ;
+            const locLat = Math.abs(cdx * pose.rightX + cdz * pose.rightZ);
+            if (Math.abs(locAlong) <= 6.2 && locLat <= 3.2 && locLat < bestLat) {
+              bestLat = locLat;
+              bestTrack = track;
+              bestId = id;
+            }
+          }
+        }
+      }
+      if (bestId >= 0) {
+        return evalBlueRideableTrainById(bestTrack, bestId, elapsed, out);
+      }
+      return null;
+    }
     const inYardPlatforms =
       footY >= -0.4 &&
       footY <= 2.2 &&
@@ -5981,13 +6370,50 @@ export function createSubwayTrainSystem(
       }
     }
 
+    // E. Deep Grand Loop Blue Line trains ('blue')
+    if (headY > BLUE_FLOOR_Y - 0.9 && footY < BLUE_FLOOR_Y + 2.75) {
+      for (let trk = 0; trk < 2; trk++) {
+        const track = trk as 0 | 1;
+        for (let id = 0; id < BLUE_TRAINS_PER_TRACK; id++) {
+          const bState = evalBlueRideableTrainById(track, id, elapsed, _redStateScratch);
+          if (bState.speedNorm <= 0.03) continue;
+          if (Math.hypot(px - bState.worldX, pz - bState.worldZ) > 32) continue;
+          const qEff = bState.q ?? 0;
+          for (let cIdx = 0; cIdx < 4; cIdx++) {
+            const offset = SUBWAY_CAR_OFFSETS[cIdx];
+            const pose = evalBlueCarPoseOnTrack(track, qEff, offset, _redCarPoseScratch);
+            const dx = px - pose.carX;
+            const dz = pz - pose.carZ;
+            const localAlong = dx * pose.fwdX + dz * pose.fwdZ;
+            const localLat = dx * pose.rightX + dz * pose.rightZ;
+            if (Math.abs(localAlong) <= 5.85 && Math.abs(localLat) <= 1.52) {
+              const relAlong = THREE.MathUtils.clamp(offset + localAlong, -19.6, 19.6);
+              const relLat = THREE.MathUtils.clamp(localLat, -0.72, 0.72);
+              const loc = relAlong - offset;
+              res.lineType = 'blue';
+              res.lineZ = 0;
+              res.track = track;
+              res.trainId = bState.trainId;
+              res.worldX = pose.carX + loc * pose.fwdX + relLat * pose.rightX;
+              res.worldY = BLUE_FLOOR_Y;
+              res.worldZ = pose.carZ + loc * pose.fwdZ + relLat * pose.rightZ;
+              res.relAlong = relAlong;
+              res.relLat = relLat;
+              res.yaw = pose.yaw;
+              return res;
+            }
+          }
+        }
+      }
+    }
+
     return null;
   };
 
   const isTrainOpenDoorAt = (
     trainRelX: number,
     doorOpen: number,
-    lineType: 'ew' | 'diag' | 'mono' | 'yard' = 'ew'
+    lineType: 'ew' | 'diag' | 'mono' | 'yard' | 'blue' = 'ew'
   ): number | null => {
     if (doorOpen < 0.58) return null;
     const carOffsets = lineType === 'mono' ? MONO_CAR_OFFSETS : SUBWAY_CAR_OFFSETS;
@@ -6334,6 +6760,99 @@ export function createSubwayTrainSystem(
                 );
               }
             }
+          }
+        }
+
+        for (let g = 0; g < slot.gangways.length; g++) {
+          const gMat = slot.gangways[g].matrixWorld;
+          const gm = gMat.elements;
+          if (!sphereIntersectsCone(gm[12], gm[13] + 2.1, gm[14], 2.2, cone)) {
+            continue;
+          }
+          const buf = getBuffer(ptr + occluderTemplates.gangway.maxOutputTriangles * 9);
+          ptr = extrudePerspectiveIntoBuffer(
+            occluderTemplates.gangway,
+            gMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+        }
+      }
+      for (let bIdx = 0; bIdx < BLUE_POOL_SIZE; bIdx++) {
+        const slot = bluePool[bIdx];
+        if (!slot.group.visible || cone.id === `sub_blue_hl_${bIdx}`) continue;
+
+        const midM = slot.cars[1].matrixWorld.elements;
+        if (!sphereIntersectsCone(midM[12], midM[13] + 2.2, midM[14], 26.0, cone)) continue;
+
+        const nearOpen = slot.lastDoorNear ?? 0;
+        const farOpen = slot.lastDoorFar ?? 0;
+        for (let cIdx = 0; cIdx < slot.cars.length; cIdx++) {
+          const carGroupMat = slot.cars[cIdx].matrixWorld;
+          const cm = carGroupMat.elements;
+          if (!sphereIntersectsCone(cm[12], cm[13] + 2.2, cm[14], 6.8, cone)) continue;
+
+          let buf = getBuffer(ptr + occluderTemplates.carShell.maxOutputTriangles * 9);
+          ptr = extrudePerspectiveIntoBuffer(
+            occluderTemplates.carShell,
+            carGroupMat,
+            cone.origin,
+            extrudeDist,
+            bias,
+            buf,
+            ptr
+          );
+
+          if (cIdx === 0) {
+            buf = getBuffer(ptr + occluderTemplates.rearCab.maxOutputTriangles * 9);
+            ptr = extrudePerspectiveIntoBuffer(
+              occluderTemplates.rearCab,
+              carGroupMat,
+              cone.origin,
+              extrudeDist,
+              bias,
+              buf,
+              ptr
+            );
+          } else if (cIdx === slot.cars.length - 1) {
+            buf = getBuffer(ptr + occluderTemplates.frontCab.maxOutputTriangles * 9);
+            ptr = extrudePerspectiveIntoBuffer(
+              occluderTemplates.frontCab,
+              carGroupMat,
+              cone.origin,
+              extrudeDist,
+              bias,
+              buf,
+              ptr
+            );
+          }
+
+          if (nearOpen <= 0.02) {
+            buf = getBuffer(ptr + occluderTemplates.closedDoorsMinusZ.maxOutputTriangles * 9);
+            ptr = extrudePerspectiveIntoBuffer(
+              occluderTemplates.closedDoorsMinusZ,
+              carGroupMat,
+              cone.origin,
+              extrudeDist,
+              bias,
+              buf,
+              ptr
+            );
+          }
+          if (farOpen <= 0.02) {
+            buf = getBuffer(ptr + occluderTemplates.closedDoorsPlusZ.maxOutputTriangles * 9);
+            ptr = extrudePerspectiveIntoBuffer(
+              occluderTemplates.closedDoorsPlusZ,
+              carGroupMat,
+              cone.origin,
+              extrudeDist,
+              bias,
+              buf,
+              ptr
+            );
           }
         }
 
@@ -7340,6 +7859,12 @@ export function createSubwayTrainSystem(
         }
       }
       for (const s of redPool) {
+        for (const cs of s.carStraps) {
+          cs.dropInst.dispose();
+          cs.handleInst.dispose();
+        }
+      }
+      for (const s of bluePool) {
         for (const cs of s.carStraps) {
           cs.dropInst.dispose();
           cs.handleInst.dispose();

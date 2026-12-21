@@ -43,6 +43,7 @@ import {
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import { SubwayStationGenerator } from './subwayStation';
+import { BlueLineBuilder } from './blueLineBuilder';
 import {
   UNION_NE_STAIR,
   UNION_NW_STAIR,
@@ -70,7 +71,8 @@ export interface UnionStationGenerator {
 export function createUnionStationGenerator(
   ctx: CityBuilderContext,
   streetProps: StreetPropsGenerator,
-  _subway?: SubwayStationGenerator
+  _subway?: SubwayStationGenerator,
+  blueLineBuilder?: BlueLineBuilder
 ): UnionStationGenerator {
   const {
     seed,
@@ -86,7 +88,7 @@ export function createUnionStationGenerator(
     isPointInStreetcarClearance,
   } = ctx;
   const { buildStreetlamp, buildArtifactProp, placeStreetCrowdAndLetters } = streetProps;
-  const { buildUnionVaultSubway } = createUnionSubwayVaultGenerator(ctx, streetProps);
+  const { buildUnionVaultSubway } = createUnionSubwayVaultGenerator(ctx, streetProps, blueLineBuilder);
   const { addSharedMonorailGuideway } = createYellowMonorailGenerator(ctx);
 
   // Shared decorative geometries for Union Station central clock & chandeliers

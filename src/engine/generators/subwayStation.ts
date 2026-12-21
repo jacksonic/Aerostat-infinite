@@ -43,6 +43,7 @@ import {
   pushLightAnchor,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
+import { getBlueLineStationAtBlock, isBlueLineStationBlock } from './blueLinePath';
 
 const SUBWAY_STATIONS = [
   '34th St · Penn Terminal',
@@ -128,6 +129,7 @@ export function createSubwayStationGenerator(
     regTex,
     redSigMat,
     greenSigMat,
+    blueSigMat,
     pedestalOccluder,
     pushStaticBoxCaster,
     pushStaticPrismCaster,
@@ -2503,13 +2505,17 @@ export function createSubwayStationGenerator(
     undergroundOccluders: StaticOccluderRecord[],
     options?: { skipSurfaceKiosk?: boolean; hasLowerDiagLevel?: boolean }
   ): SubwayStationZone {
+    const blueSpec = getBlueLineStationAtBlock(bx, bz);
     const stationName =
       bx === 0 && bz === 0
         ? 'Union Station'
         : bx === 2 && bz === -2
           ? 'Botanical Gardens'
-          : SUBWAY_STATIONS[hashCoords(seed, bx, bz, 303) % SUBWAY_STATIONS.length];
+          : blueSpec
+            ? blueSpec.name
+            : SUBWAY_STATIONS[hashCoords(seed, bx, bz, 303) % SUBWAY_STATIONS.length];
     const hasLowerDiagLevel = options?.hasLowerDiagLevel ?? isDiagonalRedLineStation(bx, bz);
+    const hasBlueLowerLevel = isBlueLineStationBlock(bx, bz);
     const skipSurfaceKiosk = Boolean(options?.skipSurfaceKiosk);
 
     const stairMinX = MAIN_STAIR_MIN_X;
@@ -2595,6 +2601,30 @@ export function createSubwayStationGenerator(
         surfaceRotGroup.add(redSign, redTrimBot, redTrimTop);
       }
 
+      if (hasBlueLowerLevel) {
+        const blueSurfaceMat = mats.createBlueLineSignMaterial('BLUE LINE EXPRESS');
+        const blueSign = new THREE.Mesh(
+          new THREE.BoxGeometry(stairW + 0.3, 0.56, 0.22),
+          blueSurfaceMat
+        );
+        blueSign.position.set(stairCenterX, 4.52, stairTopZ - 0.48);
+        const blueTrimGeo = new THREE.BoxGeometry(stairW + 0.42, 0.06, 0.26);
+        const blueTrimBot = new THREE.Mesh(blueTrimGeo, mats.agedBrass);
+        blueTrimBot.position.set(stairCenterX, 4.24, stairTopZ - 0.48);
+        const blueTrimTop = new THREE.Mesh(blueTrimGeo, mats.agedBrass);
+        blueTrimTop.position.set(stairCenterX, 4.82, stairTopZ - 0.48);
+        const blueStemGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.22, 8);
+        const blueGlobeGeo = new THREE.SphereGeometry(0.19, 10, 8);
+        for (const gx of [stairMinX - 0.15, stairMaxX + 0.15]) {
+          const stem = new THREE.Mesh(blueStemGeo, mats.agedBrass);
+          stem.position.set(gx, 4.32, stairTopZ - 0.48);
+          const globe = new THREE.Mesh(blueGlobeGeo, blueSigMat);
+          globe.position.set(gx, 4.54, stairTopZ - 0.48);
+          surfaceRotGroup.add(stem, globe);
+        }
+        surfaceRotGroup.add(blueSign, blueTrimBot, blueTrimTop);
+      }
+
       pushLightAnchor(
         lightAnchors,
         cx,
@@ -2621,8 +2651,8 @@ export function createSubwayStationGenerator(
       undergroundRotGroup.add(m);
     }
 
-    // Upper North Platform Back Floor Slab (solid on standard stations; cut around Flight 1 pit on diagonal stations)
-    if (!hasLowerDiagLevel) {
+    // Upper North Platform Back Floor Slab (solid on standard stations; cut around Flight 1 pit on diagonal/Blue stations)
+    if (!hasLowerDiagLevel && !hasBlueLowerLevel) {
       const nBackMesh = new THREE.Mesh(subNorthPlatFullGeo, mats.subwayFloor);
       nBackMesh.position.set(0, -6.12, -7.0875);
       nBackMesh.receiveShadow = true;
@@ -3569,6 +3599,7 @@ export function createSubwayStationGenerator(
       runsAlongX: rotSteps % 2 === 0,
       isUndergroundVisible: false,
       hasDiagonalLowerLevel: hasLowerDiagLevel,
+      hasBlueLowerLevel,
       undergroundLights,
     };
   }
@@ -3643,10 +3674,13 @@ export function createSubwayStationGenerator(
     const cx = rec.bx * GRID_STEP;
     const cz = rec.bz * GRID_STEP;
     const stationBz = rec.bz - 1;
+    const blueSpecSouth = getBlueLineStationAtBlock(rec.bx, stationBz);
     const stationName =
       rec.bx === 0 && stationBz === 0
         ? 'Union Station'
-        : SUBWAY_STATIONS[hashCoords(seed, rec.bx, stationBz, 303) % SUBWAY_STATIONS.length];
+        : blueSpecSouth
+          ? blueSpecSouth.name
+          : SUBWAY_STATIONS[hashCoords(seed, rec.bx, stationBz, 303) % SUBWAY_STATIONS.length];
 
     if (!rec.undergroundGroup) {
       const ug = new THREE.Group();
@@ -3716,7 +3750,8 @@ export function createSubwayStationGenerator(
       kioskGlobe
     );
 
-    if (isDiagonalRedLineStation(rec.bx, stationBz)) {
+    const hasRedSouth = isDiagonalRedLineStation(rec.bx, stationBz);
+    if (hasRedSouth) {
       const redSurfaceMat = mats.createRedLineSignMaterial('RED LINE EXPRESS');
       const redSignEast = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.56, 4.6), redSurfaceMat);
       redSignEast.position.set(19.05, 4.52, -22.4);
@@ -3750,6 +3785,44 @@ export function createSubwayStationGenerator(
         redSignStreet,
         redStreetBot,
         redStreetTop
+      );
+    }
+
+    if (blueSpecSouth) {
+      const yOff = hasRedSouth ? 0.62 : 0.0;
+      const blueSurfaceMat = mats.createBlueLineSignMaterial('BLUE LINE EXPRESS');
+      const blueSignEast = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.56, 4.6), blueSurfaceMat);
+      blueSignEast.position.set(19.05, 4.52 + yOff, -22.4);
+      const blueEastTrimGeo = new THREE.BoxGeometry(0.26, 0.06, 4.72);
+      const blueEastBot = new THREE.Mesh(blueEastTrimGeo, mats.agedBrass);
+      blueEastBot.position.set(19.05, 4.24 + yOff, -22.4);
+      const blueEastTop = new THREE.Mesh(blueEastTrimGeo, mats.agedBrass);
+      blueEastTop.position.set(19.05, 4.82 + yOff, -22.4);
+
+      const blueSignStreet = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.52, 0.2), blueSurfaceMat);
+      blueSignStreet.position.set(17.6, 4.5 + yOff, -25.12);
+      const blueStreetTrimGeo = new THREE.BoxGeometry(2.72, 0.06, 0.24);
+      const blueStreetBot = new THREE.Mesh(blueStreetTrimGeo, mats.agedBrass);
+      blueStreetBot.position.set(17.6, 4.24 + yOff, -25.12);
+      const blueStreetTop = new THREE.Mesh(blueStreetTrimGeo, mats.agedBrass);
+      blueStreetTop.position.set(17.6, 4.78 + yOff, -25.12);
+
+      const blueStemGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.22, 8);
+      const blueGlobeGeo = new THREE.SphereGeometry(0.19, 10, 8);
+      for (const gz of [-24.85, -19.95]) {
+        const stem = new THREE.Mesh(blueStemGeo, mats.agedBrass);
+        stem.position.set(19.05, 4.32 + yOff, gz);
+        const globe = new THREE.Mesh(blueGlobeGeo, blueSigMat);
+        globe.position.set(19.05, 4.54 + yOff, gz);
+        rec.surfaceGroup.add(stem, globe);
+      }
+      rec.surfaceGroup.add(
+        blueSignEast,
+        blueEastBot,
+        blueEastTop,
+        blueSignStreet,
+        blueStreetBot,
+        blueStreetTop
       );
     }
 

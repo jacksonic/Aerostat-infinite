@@ -46,6 +46,7 @@ export interface MaterialLibrary {
   subwaySafetyYellow: THREE.MeshStandardMaterial;
   subwayTrainBody: THREE.MeshLambertMaterial;
   subwayTrainBodyRed: THREE.MeshLambertMaterial;
+  subwayTrainBodyBlue: THREE.MeshLambertMaterial;
   subwayTrainBodyYellow: THREE.MeshLambertMaterial;
   monorailSteel: THREE.MeshStandardMaterial;
   subwayWindowLit: THREE.MeshStandardMaterial;
@@ -117,6 +118,7 @@ export interface MaterialLibrary {
   createEvacuationWallSignMaterial: (code: string) => THREE.MeshStandardMaterial;
   createSubwaySignMaterial: (stationName: string) => THREE.MeshStandardMaterial;
   createRedLineSignMaterial: (label: string, subtitle?: string) => THREE.MeshStandardMaterial;
+  createBlueLineSignMaterial: (label: string, subtitle?: string) => THREE.MeshStandardMaterial;
   createYellowLineSignMaterial: (label: string) => THREE.MeshStandardMaterial;
   createUnionSignMaterial: (title: string, subtitle?: string) => THREE.MeshStandardMaterial;
   createGreenTransferSignMaterial: (
@@ -2707,6 +2709,15 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   regTex(trainBodyRedTex.map);
   regTex(trainBodyRedTex.bumpMap);
 
+  const trainBodyBlueTex = buildTrainBodyTexture(maxAniso, {
+    upper: '#1b4d91',
+    lower: '#0e2854',
+    gold: '#d8b062',
+    cream: '#edf3fa',
+  });
+  regTex(trainBodyBlueTex.map);
+  regTex(trainBodyBlueTex.bumpMap);
+
   const trainBodyYellowTex = regTex(buildStreamlinerTrainTexture(maxAniso));
 
   const unionClockTex = buildUnionClockFaceTexture(maxAniso);
@@ -3323,6 +3334,12 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  const subwayTrainBodyBlue = regMat(
+    new THREE.MeshLambertMaterial({
+      map: trainBodyBlueTex.map,
+    })
+  );
+
   const subwayTrainBodyYellow = regMat(
     new THREE.MeshLambertMaterial({
       map: trainBodyYellowTex,
@@ -3846,6 +3863,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const signCache = new Map<string, THREE.MeshStandardMaterial>();
   const subwaySignCache = new Map<string, THREE.MeshStandardMaterial>();
   const redLineSignCache = new Map<string, THREE.MeshStandardMaterial>();
+  const blueLineSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const yellowLineSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const unionSignCache = new Map<string, THREE.MeshStandardMaterial>();
   const greenTransferSignCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -4124,6 +4142,95 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       )
     );
     redLineSignCache.set(cacheKey, mat);
+    return mat;
+  };
+
+  const createBlueLineSignMaterial = (
+    label: string,
+    subtitle?: string
+  ): THREE.MeshStandardMaterial => {
+    const cacheKey = `${label}||${subtitle ?? ''}`;
+    if (blueLineSignCache.has(cacheKey)) return blueLineSignCache.get(cacheKey)!;
+    const [canvas, ctx] = makeCanvas(512, 128);
+    const [bCanvas, bCtx] = makeCanvas(512, 128);
+
+    // Royal sapphire-blue & gold Blue Line Loop vitreous enamel mosaic plaque
+    ctx.fillStyle = '#0c2347';
+    ctx.fillRect(0, 0, 512, 128);
+    bCtx.fillStyle = '#484848';
+    bCtx.fillRect(0, 0, 512, 128);
+
+    ctx.strokeStyle = '#d8b062';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(8, 8, 496, 112);
+
+    ctx.strokeStyle = '#e6eef8';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 16, 480, 96);
+
+    bCtx.strokeStyle = '#f2f2f2';
+    bCtx.lineWidth = 7;
+    bCtx.strokeRect(8, 8, 496, 112);
+
+    ctx.fillStyle = '#1957b0';
+    ctx.fillRect(22, 22, 46, 84);
+    ctx.fillRect(444, 22, 46, 84);
+    bCtx.fillStyle = '#bcbcbc';
+    bCtx.fillRect(22, 22, 46, 84);
+    bCtx.fillRect(444, 22, 46, 84);
+
+    if (subtitle) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f2f6fc';
+      ctx.font = 'bold 23px "Playfair Display", Georgia, serif';
+      ctx.fillText(label.toUpperCase(), 256, 46, 368);
+      ctx.fillStyle = '#f0cc84';
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText(subtitle.toUpperCase(), 256, 88, 368);
+
+      bCtx.textAlign = 'center';
+      bCtx.textBaseline = 'middle';
+      bCtx.fillStyle = '#e2e2e2';
+      bCtx.font = 'bold 23px "Playfair Display", Georgia, serif';
+      bCtx.fillText(label.toUpperCase(), 256, 46, 368);
+      bCtx.font = 'bold 18px monospace';
+      bCtx.fillText(subtitle.toUpperCase(), 256, 88, 368);
+    } else {
+      ctx.fillStyle = '#f0cc84';
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('IRT · BLUE LINE LOOP', 256, 36);
+
+      ctx.fillStyle = '#f2f6fc';
+      ctx.font = 'bold 28px "Playfair Display", Georgia, serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label.toUpperCase(), 256, 76, 360);
+
+      bCtx.fillStyle = '#e2e2e2';
+      bCtx.font = 'bold 28px "Playfair Display", Georgia, serif';
+      bCtx.textAlign = 'center';
+      bCtx.textBaseline = 'middle';
+      bCtx.fillText(label.toUpperCase(), 256, 76, 360);
+    }
+
+    const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));
+    const bump = regTex(configureDataTexture(bCanvas, maxAniso, 1, 1));
+    const mat = regMat(
+      applyDistanceFade(
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 1.5,
+          emissiveMap: tex,
+          emissive: new THREE.Color(0x3a6eb8),
+          emissiveIntensity: 0.68,
+          roughness: 0.4,
+          metalness: 0.25,
+        })
+      )
+    );
+    blueLineSignCache.set(cacheKey, mat);
     return mat;
   };
 
@@ -5815,6 +5922,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     subwaySafetyYellow,
     subwayTrainBody,
     subwayTrainBodyRed,
+    subwayTrainBodyBlue,
     subwayTrainBodyYellow,
     streetcarPurple,
     streetcarWhite,
@@ -5879,6 +5987,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     subwaySafetyYellow,
     subwayTrainBody,
     subwayTrainBodyRed,
+    subwayTrainBodyBlue,
     subwayTrainBodyYellow,
     monorailSteel,
     subwayWindowLit,
@@ -5950,6 +6059,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     createEvacuationWallSignMaterial,
     createSubwaySignMaterial,
     createRedLineSignMaterial,
+    createBlueLineSignMaterial,
     createYellowLineSignMaterial,
     createUnionSignMaterial,
     createGreenTransferSignMaterial,
