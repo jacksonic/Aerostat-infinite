@@ -313,10 +313,10 @@ export function createRedLineYardGenerator(
       const isStorage = bx === RED_YARD_RAMP_B - 2; // -31
       const isEndShop = bx === RED_YARD_MIN_B; // -32
 
-      const yardHalfU = isEndShop ? 34.0 : 49.6;
+      const yardHalfU = isEndShop ? 34.0 : 49.48;
       const yardCenterU = isEndShop ? 15.6 : 0.0;
       const yardSpanU = yardHalfU * 2;
-      // Wide crushed-stone yard ballast apron
+      // Wide crushed-stone yard ballast apron (strictly bounded within diagonal block seam!)
       addDiagBox(yardSpanU, 0.14, 32.0, yardCenterU, 0.07, 0, ballastMat, 16, false);
 
       // Parallel storage tracks (5 tracks on -31 & -32; fanning switch leads on -30)

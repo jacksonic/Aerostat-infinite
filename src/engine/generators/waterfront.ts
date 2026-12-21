@@ -434,38 +434,49 @@ export function createWaterfrontGenerator(
       };
 
       // North grassy coastal bluff shelf (z in [-35, -12], flat at y = 0 to stitch seamlessly with bz = 0 country blocks)
-      addPart(new THREE.BoxGeometry(GRID_STEP, 0.3, 23.4), 0, -0.15, -23.3, coastBluffGrassMat);
+      addPart(new THREE.BoxGeometry(GRID_STEP, 0.3, 23.0), 0, -0.15, -23.5, coastBluffGrassMat);
 
-      // Sloping beach terrain: dry golden upper sand (z in [-12, +14]) + wet dark tidal sand (z in [+14, +35])
-      const drySpan = 26.2;
-      const dryDrop = (26.0 / 47.0) * 2.35;
+      // Sloping beach terrain: dry golden upper sand (z in [-12, +14]) + wet dark tidal sand (z in [+14, +35.4])
+      // Strictly non-overlapping along z = 14.0 so the two coplanar-angle sand slabs never z-fight!
+      const drySpan = 26.0;
+      const dryDrop = (drySpan / 47.0) * 2.35;
       const beachSlopeAng = Math.atan2(2.35, 47.0);
       addPart(
-        new THREE.BoxGeometry(GRID_STEP, 0.42, Math.hypot(drySpan, dryDrop) + 0.2),
+        new THREE.BoxGeometry(GRID_STEP, 0.42, Math.hypot(drySpan, dryDrop)),
         0,
-        -dryDrop * 0.5 - 0.2,
+        -dryDrop * 0.5 - 0.21,
         1.0,
         coastDrySandMat,
         beachSlopeAng
       );
       const wetSpan = 21.4;
-      const wetDrop = 2.35 - dryDrop;
+      const wetDrop = (wetSpan / 47.0) * 2.35;
       addPart(
-        new THREE.BoxGeometry(GRID_STEP, 0.42, Math.hypot(wetSpan, wetDrop) + 0.4),
+        new THREE.BoxGeometry(GRID_STEP, 0.42, Math.hypot(wetSpan, wetDrop)),
         0,
-        -(dryDrop + wetDrop * 0.5) - 0.2,
-        24.6,
+        -(dryDrop + wetDrop * 0.5) - 0.21,
+        14.0 + wetSpan * 0.5,
         coastWetSandMat,
         beachSlopeAng
       );
-      // Submerged sandy seabed extending slightly past z = +35 under ocean surface
-      addPart(new THREE.BoxGeometry(GRID_STEP, 0.35, 6.0), 0, -2.55, 36.0, coastWetSandMat);
+      // Submerged sandy seabed starting strictly past wet sand (z in [35.4, 41.4] -> zero side-face coplanar!)
+      addPart(new THREE.BoxGeometry(GRID_STEP, 0.35, 6.0), 0, -2.58, 38.4, coastWetSandMat);
 
-      // Frothy undulating white sea-foam surf ribbons near water edge (y = -2.14, z ≈ 31.5)
+      // Frothy undulating white sea-foam surf ribbons near water edge (strictly inside ±34.5 & staggered Y -> zero coplanars!)
       for (let s = 0; s < 5; s++) {
-        const sx = -28.0 + s * 14.0 + (rng() - 0.5) * 2.5;
+        const sx = -26.5 + s * 13.25 + (rng() - 0.5) * 1.4;
         const sz = 31.0 + (rng() - 0.5) * 1.4;
-        addPart(new THREE.BoxGeometry(11.5 + rng() * 3.5, 0.05, 1.3 + rng() * 0.7), sx, -2.14, sz, coastSurfFoamMat, 0, (rng() - 0.5) * 0.14, 0);
+        const w = 8.4 + rng() * 2.4;
+        addPart(
+          new THREE.BoxGeometry(w, 0.04, 1.3 + rng() * 0.6),
+          sx,
+          -2.16 + s * 0.008,
+          sz,
+          coastSurfFoamMat,
+          0,
+          (rng() - 0.5) * 0.12,
+          0
+        );
       }
 
       // Natural stratified granite rock outcrops, boulder clusters, tide-pool cobbles, driftwood & dune grass

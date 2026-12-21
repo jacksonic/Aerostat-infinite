@@ -385,12 +385,13 @@ export function createZoneBlocksGenerator(
     addPart(width, wallH, depth, 0, foundH + wallH * 0.5, 0, sidingMat);
     for (const sx of [-1, 1] as const) {
       for (const sz of [-1, 1] as const) {
-        addPart(0.24, wallH, 0.24, sx * (width * 0.5 - 0.04), foundH + wallH * 0.5, sz * (depth * 0.5 - 0.04), whiteTrimMat);
+        // Inset pilaster height by 0.04 so top/bottom never coplanar with main wall inside cornice/ledge
+        addPart(0.24, wallH - 0.04, 0.24, sx * (width * 0.5 - 0.04), foundH + wallH * 0.5, sz * (depth * 0.5 - 0.04), whiteTrimMat);
       }
     }
     if (stories === 2) {
-      // Mid-story belt course trim
-      addPart(width + 0.16, 0.14, depth + 0.16, 0, foundH + 2.85, 0, whiteTrimMat);
+      // Mid-story belt course trim (projects cleanly proud of corner pilasters at +0.08 -> zero coplanar!)
+      addPart(width + 0.22, 0.14, depth + 0.22, 0, foundH + 2.85, 0, whiteTrimMat);
     }
     // Roof cornice fascia
     addPart(width + 0.55, 0.16, depth + 0.55, 0, roofBaseY + 0.05, 0, whiteTrimMat);
@@ -408,7 +409,7 @@ export function createZoneBlocksGenerator(
       addPart(
         slopeLen,
         0.18,
-        depth + 0.72,
+        side > 0 ? depth + 0.72 : depth + 0.70,
         side * (width * 0.25 + 0.16),
         roofBaseY + roofH * 0.5 + 0.08,
         0,
@@ -428,52 +429,64 @@ export function createZoneBlocksGenerator(
       const dmZ = depth * 0.28;
       addPart(1.85, 1.35, 1.9, dmX, dmY, dmZ, sidingMat);
       addPart(2.15, 0.14, 2.2, dmX, dmY + 0.72, dmZ + 0.05, roofMat);
-      addPart(1.1, 0.92, 0.12, dmX, dmY + 0.02, dmZ + 0.96, whiteTrimMat);
-      addPart(0.92, 0.76, 0.14, dmX, dmY + 0.02, dmZ + 0.97, mats.windowWarmLit);
+      addPart(1.1, 0.92, 0.08, dmX, dmY + 0.02, dmZ + 0.97, whiteTrimMat);
+      addPart(0.92, 0.76, 0.06, dmX, dmY + 0.02, dmZ + 1.02, mats.windowWarmLit);
     }
 
     // 5. Brick chimney with corbeled cap & terracotta flue pots
     const chimX = (rng() > 0.5 ? 1 : -1) * (width * 0.32);
     const chimZ = -depth * 0.15;
     const chimTopY = roofBaseY + roofH + 1.05;
-    const chimH = chimTopY - foundH;
-    addPart(0.92, chimH, 0.92, chimX, foundH + chimH * 0.5, chimZ, brickChimneyMat);
+    const chimBaseY = foundH + 0.15;
+    const chimH = chimTopY - chimBaseY;
+    addPart(0.92, chimH, 0.92, chimX, chimBaseY + chimH * 0.5, chimZ, brickChimneyMat);
     addPart(1.12, 0.2, 1.12, chimX, chimTopY + 0.08, chimZ, mats.limestone);
     addPart(0.28, 0.38, 0.28, chimX - 0.18, chimTopY + 0.32, chimZ, mats.terracotta);
     addPart(0.28, 0.38, 0.28, chimX + 0.18, chimTopY + 0.32, chimZ, mats.terracotta);
 
     // 6. Covered Front Porch (+Z side) with steps, columns, railings, sloped roof & front door
     const porchW = Math.min(width - 0.8, 5.4);
-    const porchD = 2.15;
-    const porchZ = depth * 0.5 + porchD * 0.5;
+    const porchD = 2.02;
+    const porchStartZ = depth * 0.5 + 0.14; // strictly outside stone foundation (depth*0.5 + 0.12) -> zero coplanar overlap!
+    const porchZ = porchStartZ + porchD * 0.5;
+    const porchFrontZ = porchStartZ + porchD;
     // Porch deck & base skirt
     addPart(porchW, foundH, porchD, 0, foundH * 0.5, porchZ, mats.weatheredWood);
-    addPart(porchW + 0.16, 0.1, porchD + 0.14, 0, foundH + 0.04, porchZ, whiteTrimMat);
-    // Front entry steps
+    addPart(porchW + 0.16, 0.1, porchD + 0.10, 0, foundH + 0.04, porchZ + 0.02, whiteTrimMat);
+    // Front entry steps (non-overlapping depth & subtly stepped width -> zero side/back coplanars!)
     for (let st = 0; st < 3; st++) {
       const stepH = (foundH / 3) * (3 - st);
-      addPart(1.85, stepH, 0.38, 0, stepH * 0.5, depth * 0.5 + porchD + 0.19 + st * 0.36, mats.limestone);
+      addPart(
+        1.86 - st * 0.02,
+        stepH,
+        0.35,
+        0,
+        stepH * 0.5 + 0.002 * st,
+        porchFrontZ + 0.20 + st * 0.36,
+        mats.limestone
+      );
     }
     // Porch posts & railings (leaving central 1.85m gap for steps)
     const postH = 2.45;
     for (const px of [-porchW * 0.46, -0.98, 0.98, porchW * 0.46]) {
-      addPart(0.16, postH, 0.16, px, foundH + postH * 0.5, depth * 0.5 + porchD - 0.14, whiteTrimMat);
+      addPart(0.16, postH, 0.16, px, foundH + postH * 0.5 + 0.01, porchFrontZ - 0.14, whiteTrimMat);
     }
     const sideRailLen = Math.max(0.4, porchW * 0.46 - 1.02);
     for (const sgn of [-1, 1] as const) {
       const rx = sgn * (1.0 + sideRailLen * 0.5);
-      addPart(sideRailLen, 0.09, 0.12, rx, foundH + 0.82, depth * 0.5 + porchD - 0.14, whiteTrimMat);
-      addPart(sideRailLen, 0.08, 0.1, rx, foundH + 0.2, depth * 0.5 + porchD - 0.14, whiteTrimMat);
-      addPart(0.12, 0.09, porchD - 0.2, sgn * (porchW * 0.46), foundH + 0.82, porchZ, whiteTrimMat);
+      addPart(sideRailLen, 0.09, 0.12, rx, foundH + 0.82, porchFrontZ - 0.14, whiteTrimMat);
+      addPart(sideRailLen, 0.08, 0.1, rx, foundH + 0.2, porchFrontZ - 0.14, whiteTrimMat);
+      // Side rail stops cleanly before front post (no corner coplanar with front rail!)
+      addPart(0.12, 0.09, porchD - 0.34, sgn * (porchW * 0.46), foundH + 0.81, porchZ - 0.09, whiteTrimMat);
     }
     // Sloped porch roof
-    addPart(porchW + 0.46, 0.16, porchD + 0.45, 0, foundH + postH + 0.18, porchZ + 0.05, roofMat, 0.18, 0, 0);
-    addPart(porchW + 0.3, 0.16, 0.14, 0, foundH + postH + 0.04, depth * 0.5 + porchD - 0.06, whiteTrimMat);
+    addPart(porchW + 0.46, 0.16, porchD + 0.52, 0, foundH + postH + 0.18, porchZ, roofMat, 0.18, 0, 0);
+    addPart(porchW + 0.3, 0.16, 0.14, 0, foundH + postH + 0.04, porchFrontZ - 0.06, whiteTrimMat);
 
-    // Paneled front door + trim + warm transom + glowing porch lamp
-    addPart(1.28, 2.24, 0.12, 0, foundH + 1.12, depth * 0.5 + 0.03, whiteTrimMat);
-    addPart(1.04, 2.08, 0.15, 0, foundH + 1.08, depth * 0.5 + 0.05, mats.mahoganyWood);
-    addPart(0.96, 0.32, 0.14, 0, foundH + 2.38, depth * 0.5 + 0.05, mats.windowWarmLit);
+    // Paneled front door + trim + warm transom + glowing porch lamp (strictly stacked Z depths!)
+    addPart(1.28, 2.24, 0.08, 0, foundH + 1.13, depth * 0.5 + 0.045, whiteTrimMat);
+    addPart(1.04, 2.08, 0.06, 0, foundH + 1.09, depth * 0.5 + 0.09, mats.mahoganyWood);
+    addPart(0.96, 0.32, 0.06, 0, foundH + 2.38, depth * 0.5 + 0.09, mats.windowWarmLit);
     // Brass porch lantern
     addPart(0.16, 0.26, 0.16, 0.88, foundH + 1.95, depth * 0.5 + 0.16, mats.windowWarmLit);
     if (addPorchLight) {
@@ -499,6 +512,7 @@ export function createZoneBlocksGenerator(
     }
 
     // 7. Framed multi-pane windows with shutters, sills & mullions on all 4 facades
+    // Strictly stacked outward in +Z so zero front OR back planes are coplanar!
     const addWindow = (wx: number, wy: number, wz: number, wRotY: number, isLit: boolean) => {
       const gWin = new THREE.Group();
       gWin.position.set(wx, wy, wz);
@@ -510,16 +524,16 @@ export function createZoneBlocksGenerator(
         m.position.set(px, py, pz);
         gWin.add(m);
       };
-      // Outer white frame & sill
-      pushW(1.18, 1.44, 0.1, 0, 0, 0.02, whiteTrimMat);
-      pushW(1.32, 0.12, 0.18, 0, -0.74, 0.05, mats.limestone);
-      // Glass pane + cross mullions
-      pushW(0.96, 1.22, 0.12, 0, 0, 0.03, isLit ? mats.windowWarmLit : mats.windowDark);
-      pushW(0.06, 1.22, 0.14, 0, 0, 0.04, whiteTrimMat);
-      pushW(0.96, 0.06, 0.14, 0, 0.05, 0.04, whiteTrimMat);
+      // Outer white frame & sill (strictly proud of wall face at z=0, sill seated cleanly beneath frame)
+      pushW(1.18, 1.44, 0.06, 0, 0, 0.032, whiteTrimMat);
+      pushW(1.32, 0.12, 0.16, 0, -0.785, 0.092, mats.limestone);
+      // Glass pane + offset cross mullions (non-overlapping back & front planes!)
+      pushW(0.96, 1.22, 0.04, 0, 0, 0.064, isLit ? mats.windowWarmLit : mats.windowDark);
+      pushW(0.06, 1.22, 0.03, 0, 0, 0.088, whiteTrimMat);
+      pushW(0.96, 0.06, 0.03, 0, 0.05, 0.104, whiteTrimMat);
       // Decorative louvered shutters flanking window
-      pushW(0.36, 1.38, 0.08, -0.78, 0, 0.03, shutterMat);
-      pushW(0.36, 1.38, 0.08, 0.78, 0, 0.03, shutterMat);
+      pushW(0.36, 1.38, 0.06, -0.78, 0, 0.035, shutterMat);
+      pushW(0.36, 1.38, 0.06, 0.78, 0, 0.035, shutterMat);
       hGroup.add(gWin);
     };
 
@@ -542,15 +556,17 @@ export function createZoneBlocksGenerator(
       addWindow(width * 0.5, foundH + 4.2, 0, Math.PI / 2, rng() > 0.5);
     }
 
-    // 8. Front flowerbed boxes + front walk + optional white picket fence
+    // 8. Front flowerbed boxes (strictly in front of porch flanking entry steps -> zero porch/step overlap!)
+    const flowerX = Math.max(1.85, porchW * 0.5 - 0.55);
+    const flowerZ = porchFrontZ + 0.36;
     for (const sgn of [-1, 1] as const) {
-      addPart(1.5, 0.3, 0.52, sgn * frontWinX, 0.16, depth * 0.5 + 0.32, brickChimneyMat);
-      addPart(1.36, 0.24, 0.38, sgn * frontWinX, 0.38, depth * 0.5 + 0.32, hedgeMat);
-      addPart(0.32, 0.16, 0.28, sgn * frontWinX - 0.3, 0.52, depth * 0.5 + 0.32, flowerRedMat);
-      addPart(0.32, 0.16, 0.28, sgn * frontWinX + 0.3, 0.52, depth * 0.5 + 0.32, flowerGoldMat);
+      addPart(1.4, 0.3, 0.48, sgn * flowerX, 0.16, flowerZ, brickChimneyMat);
+      addPart(1.26, 0.24, 0.34, sgn * flowerX, 0.38, flowerZ, hedgeMat);
+      addPart(0.32, 0.16, 0.26, sgn * flowerX - 0.28, 0.52, flowerZ, flowerRedMat);
+      addPart(0.32, 0.16, 0.26, sgn * flowerX + 0.28, 0.52, flowerZ, flowerGoldMat);
     }
-    // Front walkway slab out toward street
-    addPart(1.45, 0.06, 4.6, 0, 0.04, depth * 0.5 + porchD + 2.8, mats.sidewalk);
+    // Front walkway slab starting strictly past the bottom front porch step (zero overlap!)
+    addPart(1.45, 0.04, 3.8, 0, 0.025, porchFrontZ + 1.12 + 1.9, mats.sidewalk);
 
     if (addFence) {
       const fz = depth * 0.5 + porchD + 4.4;
@@ -1255,9 +1271,12 @@ export function createZoneBlocksGenerator(
     const lightAnchors: LightAnchor[] = [];
     const staticCasters: StaticShadowCaster[] = [];
 
-    const ground = new THREE.Mesh(countryGroundPlaneGeo, meadowMat);
-    ground.receiveShadow = true;
-    surfaceGroup.add(ground);
+    // Country gravel perimeter road base strictly inside [-35, +35] at y = 0.000:
+    // keeps streetcar grooves (0.014) & steel rails (0.028) 100% visible, with ZERO inter-block
+    // or 4-way corner coplanar overlap!
+    const roadBase = new THREE.Mesh(countryGroundPlaneGeo, gravelPathMat);
+    roadBase.receiveShadow = true;
+    surfaceGroup.add(roadBase);
 
     const bakeGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
@@ -1295,14 +1314,16 @@ export function createZoneBlocksGenerator(
       bakeGroup.add(m);
     };
 
-    // Gravel country perimeter lanes & village cross-lane (soft grass verges, no heavy urban curbs)
-    addBox(GRID_STEP, 0.06, 9.6, 0, 0.03, -35.0, gravelPathMat);
-    addBox(GRID_STEP, 0.06, 9.6, 0, 0.03, 35.0, gravelPathMat);
-    addBox(9.6, 0.06, GRID_STEP, -35.0, 0.03, 0, gravelPathMat);
-    addBox(9.6, 0.06, GRID_STEP, 35.0, 0.03, 0, gravelPathMat);
-    addBox(58.0, 0.06, 4.6, 0, 0.04, 0, gravelPathMat);
-    addBox(4.6, 0.06, 58.0, 0, 0.04, 0, gravelPathMat);
-    addCyl(7.2, 7.2, 0.06, 18, 0, 0.045, 0, gravelPathMat);
+    // Soft interior meadow turf strictly inside [-29, +29] (top at y = 0.045, clears streetcar turnaround curves!)
+    addBox(BLOCK_SIZE, 0.06, BLOCK_SIZE, 0, 0.015, 0, meadowMat);
+
+    // Non-overlapping interior village cross-lane arms meeting the central circular green (zero coplanar edges!)
+    // Bottom at y = 0.046 (strictly above meadow 0.045), inset 0.02m from ±29.0 meadow edge, top at 0.070; circle top 0.078
+    addBox(22.36, 0.024, 4.6, -17.80, 0.058, 0, gravelPathMat);
+    addBox(22.36, 0.024, 4.6, 17.80, 0.058, 0, gravelPathMat);
+    addBox(4.6, 0.024, 22.36, 0, 0.058, -17.80, gravelPathMat);
+    addBox(4.6, 0.024, 22.36, 0, 0.058, 17.80, gravelPathMat);
+    addCyl(7.2, 7.2, 0.032, 18, 0, 0.062, 0, gravelPathMat);
 
     // Village Centerpiece (Chapel, General Store, or Stone Wishing Well Green)
     const centerVariant = hashCoords(seed, bx, bz, 743) % 3;
@@ -1310,68 +1331,68 @@ export function createZoneBlocksGenerator(
       // White Clapboard Country Chapel with belfry & copper steeple at (-14, -14)
       const cxp = -14.5;
       const czp = -14.5;
-      addBox(8.2, 0.6, 12.6, cxp, 0.3, czp, stoneWallMat);
-      addBox(7.8, 4.4, 12.0, cxp, 2.8, czp, whiteTrimMat);
+      addBox(8.2, 0.6, 12.6, cxp, 0.34, czp, stoneWallMat);
+      addBox(7.8, 4.4, 12.0, cxp, 2.84, czp, whiteTrimMat);
       const chapGable = createGablePrismGeometry(8.2, 3.0, 12.6);
       tmpGeos.push(chapGable);
       const cgMesh = new THREE.Mesh(chapGable, roofShingles[0]);
-      cgMesh.position.set(cxp, 5.0, czp);
+      cgMesh.position.set(cxp, 5.04, czp);
       bakeGroup.add(cgMesh);
       // Square bell tower & slender spire at front (+Z)
-      addBox(2.5, 4.8, 2.5, cxp, 8.2, czp + 4.0, whiteTrimMat);
-      addBox(1.8, 1.4, 1.8, cxp, 11.2, czp + 4.0, mats.agedBrass);
+      addBox(2.5, 4.8, 2.5, cxp, 8.24, czp + 4.0, whiteTrimMat);
+      addBox(1.8, 1.4, 1.8, cxp, 11.24, czp + 4.0, mats.agedBrass);
       const spireGeo = new THREE.ConeGeometry(1.55, 5.2, 4);
       tmpGeos.push(spireGeo);
       const spire = new THREE.Mesh(spireGeo, mats.verdigrisCopper);
       spire.rotation.y = Math.PI / 4;
-      spire.position.set(cxp, 14.4, czp + 4.0);
+      spire.position.set(cxp, 14.44, czp + 4.0);
       bakeGroup.add(spire);
       // Red double church doors + glowing stained glass windows
-      addBox(1.9, 2.5, 0.16, cxp, 1.85, czp + 6.04, barnRedMat);
+      addBox(1.9, 2.5, 0.16, cxp, 1.89, czp + 6.04, barnRedMat);
       for (const wz of [-3.4, 0, 3.4]) {
-        addBox(0.14, 2.2, 1.05, cxp - 3.92, 2.9, czp + wz, mats.windowWarmLit);
-        addBox(0.14, 2.2, 1.05, cxp + 3.92, 2.9, czp + wz, mats.windowWarmLit);
+        addBox(0.14, 2.2, 1.05, cxp - 3.92, 2.94, czp + wz, mats.windowWarmLit);
+        addBox(0.14, 2.2, 1.05, cxp + 3.92, 2.94, czp + wz, mats.windowWarmLit);
       }
-      pushLightAnchor(lightAnchors, cx, cz, 0, cxp, 3.8, czp + 6.8, 0xffd284, 12, 22, 1.6, rng() * 6.28, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, cxp, 3.84, czp + 6.8, 0xffd284, 12, 22, 1.6, rng() * 6.28, false);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp, czp, 4.2, 6.4, 16.0, 0));
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, 3.2, czp, 8.0, 6.4, 12.2);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, 3.24, czp, 8.0, 6.4, 12.2);
     } else if (centerVariant === 1) {
       // 1930s Country General Store & Post Office with false front & striped awning at (-14, -14)
       const sxp = -14.5;
       const szp = -14.5;
-      addBox(10.8, 4.4, 8.4, sxp, 2.2, szp, mats.weatheredWood);
+      addBox(10.8, 4.4, 8.4, sxp, 2.24, szp, mats.weatheredWood);
       // False-front parapet facade
-      addBox(11.0, 1.7, 0.42, sxp, 5.15, szp + 4.1, houseSidings[0]);
-      addBox(11.3, 0.24, 0.62, sxp, 6.08, szp + 4.1, mats.mahoganyWood);
-      // Wooden front porch, awning & warm display windows
-      addBox(10.8, 0.45, 2.4, sxp, 0.24, szp + 5.3, mats.crateWood);
-      addBox(10.8, 0.18, 2.6, sxp, 3.35, szp + 5.3, mats.awningStripedBurgundy);
+      addBox(11.0, 1.7, 0.42, sxp, 5.19, szp + 4.1, houseSidings[0]);
+      addBox(11.3, 0.24, 0.62, sxp, 6.12, szp + 4.1, mats.mahoganyWood);
+      // Wooden front porch, awning & warm display windows (start strictly at z = szp + 4.22 -> zero coplanar side faces!)
+      addBox(10.86, 0.45, 2.28, sxp, 0.26, szp + 5.36, mats.crateWood);
+      addBox(10.92, 0.18, 2.48, sxp, 3.39, szp + 5.46, mats.awningStripedBurgundy);
       for (const px of [-4.8, -1.6, 1.6, 4.8]) {
-        addBox(0.16, 2.9, 0.16, sxp + px, 1.9, szp + 6.35, whiteTrimMat);
+        addBox(0.16, 2.9, 0.16, sxp + px, 1.94, szp + 6.35, whiteTrimMat);
       }
-      addBox(2.6, 1.75, 0.16, sxp - 3.0, 1.9, szp + 4.22, mats.windowWarmLit);
-      addBox(2.6, 1.75, 0.16, sxp + 3.0, 1.9, szp + 4.22, mats.windowWarmLit);
-      addBox(1.4, 2.25, 0.16, sxp, 1.6, szp + 4.22, mats.mahoganyWood);
+      addBox(2.6, 1.75, 0.16, sxp - 3.0, 1.94, szp + 4.24, mats.windowWarmLit);
+      addBox(2.6, 1.75, 0.16, sxp + 3.0, 1.94, szp + 4.24, mats.windowWarmLit);
+      addBox(1.4, 2.25, 0.16, sxp, 1.64, szp + 4.24, mats.mahoganyWood);
       // Wooden crates on porch + parked vintage delivery truck nearby
-      addBox(0.75, 0.72, 0.75, sxp - 4.0, 0.82, szp + 5.3, mats.crateWood);
-      addBox(0.68, 0.65, 0.68, sxp + 4.1, 0.78, szp + 5.4, mats.crateWood);
+      addBox(0.75, 0.72, 0.75, sxp - 4.0, 0.85, szp + 5.3, mats.crateWood);
+      addBox(0.68, 0.65, 0.68, sxp + 4.1, 0.81, szp + 5.4, mats.crateWood);
       const truck = build1920sTruck(mats, { variantIdx: Math.abs(bx + bz), withCargo: true });
-      truck.position.set(sxp + 7.4, 0.04, szp + 6.4);
+      truck.position.set(sxp + 7.4, 0.045, szp + 6.4);
       truck.rotation.y = 0.25;
       surfaceGroup.add(truck);
       push1920sTruckCasters(staticCasters, cx, cz, 0, sxp + 7.4, szp + 6.4, 0.25);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp + 7.4, szp + 6.4, 1.5, 3.4, 2.6, 0));
       colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp, szp + 0.8, 5.6, 5.4, 6.2, 0));
-      pushLightAnchor(lightAnchors, cx, cz, 0, sxp, 3.1, szp + 5.6, 0xffc670, 13, 24, 1.6, rng() * 6.28, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, sxp, 3.14, szp + 5.6, 0xffc670, 13, 24, 1.6, rng() * 6.28, false);
     } else {
       // Stone Village Wishing Well & Signpost Green at (0, 0)
-      addCyl(1.45, 1.6, 1.05, 10, 0, 0.52, 0, stoneWallMat);
-      addBox(0.16, 1.9, 0.16, -1.2, 1.85, 0, mats.weatheredWood);
-      addBox(0.16, 1.9, 0.16, 1.2, 1.85, 0, mats.weatheredWood);
+      addCyl(1.45, 1.6, 1.05, 10, 0, 0.56, 0, stoneWallMat);
+      addBox(0.16, 1.9, 0.16, -1.2, 1.89, 0, mats.weatheredWood);
+      addBox(0.16, 1.9, 0.16, 1.2, 1.89, 0, mats.weatheredWood);
       const wellRoof = createGablePrismGeometry(2.9, 1.15, 2.2);
       tmpGeos.push(wellRoof);
       const wrMesh = new THREE.Mesh(wellRoof, roofShingles[1]);
-      wrMesh.position.set(0, 2.75, 0);
+      wrMesh.position.set(0, 2.79, 0);
       bakeGroup.add(wrMesh);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, 0, 1.65, 1.65, 3.8, 0));
     }
@@ -1408,7 +1429,7 @@ export function createZoneBlocksGenerator(
         lot.x,
         lot.z,
         lot.yaw,
-        0.04,
+        0.045,
         {
           width: 7.4 + rng() * 2.0,
           depth: 6.6 + rng() * 1.4,
@@ -1557,9 +1578,12 @@ export function createZoneBlocksGenerator(
     const isMonoLoopBlock = isYellowMonorailNorthLoop(bx, bz);
     const farmType = isMonoLoopBlock ? 3 : hashCoords(seed, bx, bz, 331) % 4;
 
-    const ground = new THREE.Mesh(countryGroundPlaneGeo, meadowMat);
-    ground.receiveShadow = true;
-    surfaceGroup.add(ground);
+    // Country dirt perimeter road base strictly inside [-35, +35] at y = 0.000:
+    // keeps streetcar grooves (0.014) & steel rails (0.028) 100% visible, with ZERO inter-block
+    // or 4-way corner coplanar overlap!
+    const roadBase = new THREE.Mesh(countryGroundPlaneGeo, dirtRoadMat);
+    roadBase.receiveShadow = true;
+    surfaceGroup.add(roadBase);
 
     const bakeGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
@@ -1599,11 +1623,8 @@ export function createZoneBlocksGenerator(
       bakeGroup.add(m);
     };
 
-    // Dirt/gravel country roads along block perimeter
-    addBox(GRID_STEP, 0.05, 8.8, 0, 0.025, -35.0, dirtRoadMat);
-    addBox(GRID_STEP, 0.05, 8.8, 0, 0.025, 35.0, dirtRoadMat);
-    addBox(8.8, 0.05, GRID_STEP, -35.0, 0.025, 0, dirtRoadMat);
-    addBox(8.8, 0.05, GRID_STEP, 35.0, 0.025, 0, dirtRoadMat);
+    // Soft interior meadow turf strictly inside [-29, +29] (top at y = 0.045, clears streetcar turnaround curves!)
+    addBox(BLOCK_SIZE, 0.06, BLOCK_SIZE, 0, 0.015, 0, meadowMat);
 
     // Instanced detail arrays
     const trunkMats: THREE.Matrix4[] = [];
@@ -1666,38 +1687,49 @@ export function createZoneBlocksGenerator(
       // Classic red timber gambrel-roof barn at (-16, -15)
       const bxp = -16.0;
       const bzp = -15.5;
-      addBox(12.4, 0.55, 16.4, bxp, 0.28, bzp, stoneWallMat);
-      addBox(12.0, 5.2, 16.0, bxp, 3.15, bzp, barnRedMat);
+      addBox(12.4, 0.55, 16.4, bxp, 0.31, bzp, stoneWallMat);
+      addBox(12.0, 5.2, 16.0, bxp, 3.18, bzp, barnRedMat);
       // Lower & upper gambrel roof tiers
       const lowerSlopeW = 3.6;
       const upperSlopeW = 4.2;
       for (const sgn of [-1, 1] as const) {
-        addBox(lowerSlopeW, 0.2, 16.8, bxp + sgn * 4.85, 7.1, bzp, roofShingles[0], 0, 0, -sgn * 0.95);
-        addBox(upperSlopeW, 0.2, 16.8, bxp + sgn * 2.0, 9.25, bzp, roofShingles[0], 0, 0, -sgn * 0.36);
+        addBox(lowerSlopeW, 0.2, 16.76, bxp + sgn * 4.85, 7.13, bzp, roofShingles[0], 0, 0, -sgn * 0.95);
+        addBox(
+          upperSlopeW,
+          0.2,
+          sgn > 0 ? 16.86 : 16.82,
+          bxp + sgn * 2.0,
+          9.28,
+          bzp,
+          roofShingles[0],
+          0,
+          0,
+          -sgn * 0.36
+        );
       }
       const barnGable = createGablePrismGeometry(11.8, 4.2, 15.8);
       tmpGeos.push(barnGable);
       const bgm = new THREE.Mesh(barnGable, barnRedMat);
-      bgm.position.set(bxp, 5.7, bzp);
+      bgm.position.set(bxp, 5.73, bzp);
       bakeGroup.add(bgm);
-      // White X-braced sliding barn doors + hayloft overhang beam + rooftop cupola
-      addBox(3.8, 3.6, 0.18, bxp, 2.35, bzp + 8.05, barnRedMat);
-      addBox(4.0, 0.16, 0.22, bxp, 4.18, bzp + 8.08, whiteTrimMat);
-      addBox(0.16, 3.6, 0.22, bxp - 1.92, 2.35, bzp + 8.08, whiteTrimMat);
-      addBox(0.16, 3.6, 0.22, bxp + 1.92, 2.35, bzp + 8.08, whiteTrimMat);
-      addBox(0.14, 3.6, 0.22, bxp, 2.35, bzp + 8.08, whiteTrimMat);
-      addBox(4.4, 0.14, 0.22, bxp, 2.35, bzp + 8.1, whiteTrimMat, 0, 0, 0.72);
-      addBox(4.4, 0.14, 0.22, bxp, 2.35, bzp + 8.1, whiteTrimMat, 0, 0, -0.72);
+      // White X-braced sliding barn doors (stepped Z depths & heights -> zero coplanar trim faces!)
+      addBox(3.8, 3.54, 0.10, bxp, 2.38, bzp + 8.055, barnRedMat);
+      addBox(4.0, 0.16, 0.16, bxp, 4.22, bzp + 8.10, whiteTrimMat);
+      addBox(0.16, 3.58, 0.12, bxp - 1.92, 2.38, bzp + 8.08, whiteTrimMat);
+      addBox(0.16, 3.58, 0.12, bxp + 1.92, 2.38, bzp + 8.08, whiteTrimMat);
+      addBox(0.14, 3.56, 0.12, bxp, 2.38, bzp + 8.085, whiteTrimMat);
+      addBox(4.4, 0.14, 0.08, bxp, 2.38, bzp + 8.145, whiteTrimMat, 0, 0, 0.72);
+      addBox(4.4, 0.14, 0.08, bxp, 2.38, bzp + 8.165, whiteTrimMat, 0, 0, -0.72);
       // Hayloft door & projecting hoist beam
-      addBox(2.0, 2.1, 0.16, bxp, 6.9, bzp + 8.02, whiteTrimMat);
-      addBox(0.22, 0.22, 2.4, bxp, 9.4, bzp + 8.8, mats.weatheredWood);
+      addBox(2.0, 2.1, 0.16, bxp, 6.93, bzp + 8.02, whiteTrimMat);
+      addBox(0.22, 0.22, 2.4, bxp, 9.43, bzp + 8.8, mats.weatheredWood);
       // Roof ventilation cupola
-      addBox(1.8, 1.5, 1.8, bxp, 10.6, bzp, whiteTrimMat);
+      addBox(1.8, 1.5, 1.8, bxp, 10.63, bzp, whiteTrimMat);
       const cupRoof = new THREE.ConeGeometry(1.5, 1.15, 4);
       tmpGeos.push(cupRoof);
       const crm = new THREE.Mesh(cupRoof, roofShingles[0]);
       crm.rotation.y = Math.PI / 4;
-      crm.position.set(bxp, 11.9, bzp);
+      crm.position.set(bxp, 11.93, bzp);
       bakeGroup.add(crm);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, bxp, bzp, 6.2, 8.2, 11.0, 0));
       pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, 4.5, bzp, 12.0, 9.0, 16.0);
@@ -1706,13 +1738,13 @@ export function createZoneBlocksGenerator(
       // Tall cylindrical grain silo with metal dome cap beside barn
       const silX = bxp + 8.4;
       const silZ = bzp - 2.4;
-      addCyl(2.45, 2.55, 12.6, 14, silX, 6.3, silZ, mats.limestone);
+      addCyl(2.45, 2.55, 12.6, 14, silX, 6.32, silZ, mats.limestone);
       const domeGeo = new THREE.SphereGeometry(2.48, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
       tmpGeos.push(domeGeo);
       const dome = new THREE.Mesh(domeGeo, galvMetalMat);
-      dome.position.set(silX, 12.55, silZ);
+      dome.position.set(silX, 12.57, silZ);
       bakeGroup.add(dome);
-      addBox(0.95, 11.4, 0.85, silX - 2.35, 5.7, silZ, galvMetalMat);
+      addBox(0.95, 11.4, 0.85, silX - 2.35, 5.72, silZ, galvMetalMat);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, silX, silZ, 2.6, 2.6, 15.0, 0));
 
       // Tall steel farm windmill water tower
@@ -1724,20 +1756,20 @@ export function createZoneBlocksGenerator(
         [-1, 1],
         [1, 1],
       ] as const) {
-        addBox(0.14, 11.4, 0.14, wmX + sx * 0.72, 5.7, wmZ + sz * 0.72, galvMetalMat, 0, sz * 0.08, -sx * 0.08);
+        addBox(0.14, 11.4, 0.14, wmX + sx * 0.72, 5.72, wmZ + sz * 0.72, galvMetalMat, 0, sz * 0.08, -sx * 0.08);
       }
-      addCyl(1.9, 1.9, 0.18, 12, wmX, 11.5, wmZ + 0.4, galvMetalMat);
-      addBox(0.12, 0.8, 2.2, wmX, 11.5, wmZ - 1.2, barnRedMat);
+      addCyl(1.9, 1.9, 0.18, 12, wmX, 11.52, wmZ + 0.4, galvMetalMat);
+      addBox(0.12, 0.8, 2.2, wmX, 11.52, wmZ - 1.2, barnRedMat);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, wmX, wmZ, 1.4, 1.4, 12.0, 0));
 
-      // Dense golden wheat field covering East & South-East half of block
-      addBox(30.0, 0.06, 48.0, 12.0, 0.04, 1.0, plowedSoilMat);
+      // Dense golden wheat field covering East & South-East half of block (top at 0.080 > meadow 0.045)
+      addBox(30.0, 0.032, 48.0, 12.0, 0.064, 1.0, plowedSoilMat);
       for (let gx = -2.0; gx <= 26.0; gx += 2.35) {
         for (let gz = -22.0; gz <= 24.0; gz += 2.35) {
           const jx = gx + (rng() - 0.5) * 0.45;
           const jz = gz + (rng() - 0.5) * 0.45;
           const h = 1.05 + rng() * 0.35;
-          pushMatrix(wheatMats, jx, h * 0.5 + 0.04, jz, 1.85, h, 1.85, 0, rng() * 0.4, 0);
+          pushMatrix(wheatMats, jx, h * 0.5 + 0.06, jz, 1.85, h, 1.85, 0, rng() * 0.4, 0);
         }
       }
       // Stacked golden hay bales near barn yard
@@ -1748,69 +1780,69 @@ export function createZoneBlocksGenerator(
         [-12.5, 14.0, 0.35],
         [-10.2, 14.4, -0.15],
       ] as const) {
-        const hy = hx === -16.9 ? 1.55 : 0.56;
+        const hy = hx === -16.9 ? 1.58 : 0.58;
         pushMatrix(hayMats, hx, hy, hz, 1.85, 1.05, 1.15, 0, ry, 0);
       }
-      // Dirt farm track from south gate to barn yard
-      addBox(5.2, 0.06, 26.0, -14.0, 0.04, 14.0, dirtRoadMat);
+      // Dirt farm track from south meadow edge (+28.98) to barn yard (strictly above meadow 0.045 -> zero edge coplanar!)
+      addBox(5.2, 0.024, 27.96, -14.0, 0.058, 15.0, dirtRoadMat);
     } else if (farmType === 1) {
       // ARCHETYPE 1: Tilled Row-Crop Corn & Vegetable Farm + Tool Shed + Farm Truck
       blockLabel = 'Row-Crop Corn & Vegetable Farm';
-      addBox(48.0, 0.06, 48.0, 0, 0.035, 0, plowedSoilMat);
+      addBox(48.0, 0.032, 48.0, 0, 0.064, 0, plowedSoilMat);
       // North-West & North-East tall green cornstalk rows
       for (let rx = -24.0; rx <= 24.0; rx += 2.2) {
-        addBox(0.95, 0.16, 26.0, rx, 0.1, -11.5, plowedSoilMat);
+        addBox(0.95, 0.12, 26.0, rx, 0.142, -11.5, plowedSoilMat);
         for (let rz = -23.5; rz <= 0.5; rz += 2.1) {
           const ch = 1.75 + rng() * 0.55;
-          pushMatrix(cornMats, rx + (rng() - 0.5) * 0.2, ch * 0.5 + 0.12, rz, 0.85, ch, 0.85, 0, rng() * 1.5, 0);
+          pushMatrix(cornMats, rx + (rng() - 0.5) * 0.2, ch * 0.5 + 0.14, rz, 0.85, ch, 0.85, 0, rng() * 1.5, 0);
         }
       }
       // South-West vegetable & orange pumpkin patch
       for (let px = -23.0; px <= -4.0; px += 2.6) {
-        addBox(1.1, 0.15, 18.0, px, 0.1, 14.5, plowedSoilMat);
+        addBox(1.1, 0.12, 18.0, px, 0.142, 14.5, plowedSoilMat);
         for (let pz = 6.5; pz <= 22.5; pz += 2.4) {
-          pushMatrix(cornMats, px, 0.28, pz, 1.15, 0.36, 1.15, 0, rng() * 3.1, 0);
+          pushMatrix(cornMats, px, 0.30, pz, 1.15, 0.36, 1.15, 0, rng() * 3.1, 0);
           if (rng() > 0.32) {
-            pushMatrix(pumpkinMats, px + (rng() - 0.5) * 0.5, 0.36, pz + (rng() - 0.5) * 0.5, 0.42, 0.34, 0.42);
+            pushMatrix(pumpkinMats, px + (rng() - 0.5) * 0.5, 0.38, pz + (rng() - 0.5) * 0.5, 0.42, 0.34, 0.42);
           }
         }
       }
       // Wooden scarecrow standing guard in the patch
-      addBox(0.14, 2.2, 0.14, -13.0, 1.1, 14.0, mats.weatheredWood);
-      addBox(1.5, 0.12, 0.12, -13.0, 1.75, 14.0, mats.weatheredWood);
-      addBox(0.45, 0.45, 0.45, -13.0, 2.25, 14.0, hayBaleMat);
-      addBox(0.9, 0.08, 0.9, -13.0, 2.52, 14.0, roofShingles[1]);
+      addBox(0.14, 2.2, 0.14, -13.0, 1.12, 14.0, mats.weatheredWood);
+      addBox(1.5, 0.12, 0.12, -13.0, 1.77, 14.0, mats.weatheredWood);
+      addBox(0.45, 0.45, 0.45, -13.0, 2.27, 14.0, hayBaleMat);
+      addBox(0.9, 0.08, 0.9, -13.0, 2.54, 14.0, roofShingles[1]);
 
       // South-East timber packing shed, elevated water tank, harvest crates & vintage flatbed truck
       const shX = 16.5;
       const shZ = 14.5;
-      addBox(8.6, 3.4, 6.2, shX, 1.72, shZ, mats.weatheredWood);
+      addBox(8.6, 3.4, 6.2, shX, 1.74, shZ, mats.weatheredWood);
       const shedRoof = createGablePrismGeometry(9.0, 2.0, 6.6);
       tmpGeos.push(shedRoof);
       const srm = new THREE.Mesh(shedRoof, roofShingles[1]);
-      srm.position.set(shX, 3.4, shZ);
+      srm.position.set(shX, 3.44, shZ);
       bakeGroup.add(srm);
-      addBox(2.2, 2.4, 0.16, shX - 1.5, 1.24, shZ + 3.12, mats.mahoganyWood);
-      addBox(1.2, 1.0, 0.16, shX + 2.0, 1.9, shZ + 3.12, mats.windowWarmLit);
-      // Elevated wooden water tank & irrigation trough
-      addCyl(1.45, 1.45, 2.2, 12, shX - 6.8, 4.1, shZ - 1.5, mats.crateWood);
+      addBox(2.2, 2.4, 0.16, shX - 1.5, 1.26, shZ + 3.12, mats.mahoganyWood);
+      addBox(1.2, 1.0, 0.16, shX + 2.0, 1.92, shZ + 3.12, mats.windowWarmLit);
+      // Elevated wooden water tank & irrigation trough (water sits cleanly proud of trough!)
+      addCyl(1.45, 1.45, 2.2, 12, shX - 6.8, 4.12, shZ - 1.5, mats.crateWood);
       for (const [tx, tz] of [
         [-0.9, -0.9],
         [0.9, -0.9],
         [-0.9, 0.9],
         [0.9, 0.9],
       ] as const) {
-        addBox(0.18, 3.1, 0.18, shX - 6.8 + tx, 1.55, shZ - 1.5 + tz, mats.weatheredWood);
+        addBox(0.18, 3.1, 0.18, shX - 6.8 + tx, 1.57, shZ - 1.5 + tz, mats.weatheredWood);
       }
-      addBox(3.4, 0.55, 0.95, shX - 6.8, 0.3, shZ + 1.8, mats.weatheredWood);
-      addBox(3.1, 0.08, 0.72, shX - 6.8, 0.54, shZ + 1.8, mats.fountainWater);
+      addBox(3.4, 0.55, 0.95, shX - 6.8, 0.32, shZ + 1.8, mats.weatheredWood);
+      addBox(3.1, 0.08, 0.72, shX - 6.8, 0.60, shZ + 1.8, mats.fountainWater);
       // Harvest crates
       for (let c = 0; c < 4; c++) {
-        addBox(0.85, 0.72, 0.85, shX - 3.0 + c * 0.95, 0.38, shZ + 4.1, mats.crateWood);
+        addBox(0.85, 0.72, 0.85, shX - 3.0 + c * 0.95, 0.42, shZ + 4.1, mats.crateWood);
       }
-      // Vintage farm flatbed truck parked on dirt yard
+      // Vintage farm flatbed truck parked on plowed yard
       const fTruck = build1920sTruck(mats, { variantIdx: Math.abs(bx * 5 + bz), withCargo: true });
-      fTruck.position.set(4.5, 0.04, 17.5);
+      fTruck.position.set(4.5, 0.08, 17.5);
       fTruck.rotation.y = 0.12;
       surfaceGroup.add(fTruck);
       push1920sTruckCasters(staticCasters, cx, cz, 0, 4.5, 17.5, 0.12);
@@ -1827,18 +1859,18 @@ export function createZoneBlocksGenerator(
         while (xMin < xMax - 1.0 && isPointInWestRailClearance(cx + xMin, cz + 27.6, 0.6)) xMin += 1.0;
         while (xMax > xMin + 1.0 && isPointInWestRailClearance(cx + xMax, cz + 27.6, 0.6)) xMax -= 1.0;
         if (xMax - xMin >= 2.0) {
-          addBox(xMax - xMin, 0.88, 0.65, (xMin + xMax) * 0.5, 0.44, 27.6, stoneWallMat);
+          addBox(xMax - xMin, 0.88, 0.65, (xMin + xMax) * 0.5, 0.46, 27.6, stoneWallMat);
         }
       }
-      // Dirt orchard cart track up center
-      addBox(4.4, 0.05, 56.0, 0, 0.035, 0, dirtRoadMat);
+      // Dirt orchard cart track up center (strictly above meadow 0.045, inset 0.02 from ±29 -> zero edge coplanar!)
+      addBox(4.4, 0.024, 57.96, 0, 0.058, 0, dirtRoadMat);
       // Ordered grid of fruiting apple trees with red apple speckles & wooden crates
       const orchCols = [-22.0, -14.5, -7.0, 7.0, 14.5, 22.0];
       const orchRows = [-22.0, -13.5, -5.0, 3.5, 12.0, 20.5];
       for (const ox of orchCols) {
         for (const oz of orchRows) {
           if (ox > 5 && oz < -8) continue; // Space for stone cider barn
-          pushDetailedTree(trunkMats, leafPrimary, leafAccent, ox, oz, 0.04, 0.86 + rng() * 0.16, rng, 'orchard');
+          pushDetailedTree(trunkMats, leafPrimary, leafAccent, ox, oz, 0.045, 0.86 + rng() * 0.16, rng, 'orchard');
           // Speckled red apples in crown
           for (let a = 0; a < 4; a++) {
             const ang = (a / 4) * Math.PI * 2 + rng();
@@ -1853,25 +1885,25 @@ export function createZoneBlocksGenerator(
             );
           }
           if (rng() > 0.72) {
-            addBox(0.76, 0.62, 0.76, ox + 1.1, 0.34, oz + 0.8, mats.crateWood);
+            addBox(0.76, 0.62, 0.76, ox + 1.1, 0.35, oz + 0.8, mats.crateWood);
           }
         }
       }
       // Stone & Timber Cider Press Barn at NE corner (16, -16)
       const cbx = 16.5;
       const cbz = -16.5;
-      addBox(11.4, 3.8, 9.2, cbx, 1.92, cbz, stoneWallMat);
+      addBox(11.4, 3.8, 9.2, cbx, 1.94, cbz, stoneWallMat);
       const ciderRoof = createGablePrismGeometry(12.0, 2.8, 9.8);
       tmpGeos.push(ciderRoof);
       const crMesh = new THREE.Mesh(ciderRoof, roofShingles[1]);
-      crMesh.position.set(cbx, 3.8, cbz);
+      crMesh.position.set(cbx, 3.84, cbz);
       bakeGroup.add(crMesh);
-      addBox(2.6, 2.8, 0.18, cbx, 1.42, cbz + 4.64, mats.mahoganyWood);
-      addBox(1.2, 1.1, 0.18, cbx - 3.4, 2.0, cbz + 4.64, mats.windowWarmLit);
-      addBox(1.2, 1.1, 0.18, cbx + 3.4, 2.0, cbz + 4.64, mats.windowWarmLit);
+      addBox(2.6, 2.8, 0.18, cbx, 1.44, cbz + 4.64, mats.mahoganyWood);
+      addBox(1.2, 1.1, 0.18, cbx - 3.4, 2.02, cbz + 4.64, mats.windowWarmLit);
+      addBox(1.2, 1.1, 0.18, cbx + 3.4, 2.02, cbz + 4.64, mats.windowWarmLit);
       // Stacked apple crates & cider barrels outside barn
       for (let i = 0; i < 3; i++) {
-        addCyl(0.38, 0.42, 0.95, 10, cbx - 4.2 + i * 0.95, 0.5, cbz + 5.5, mats.mahoganyWood);
+        addCyl(0.38, 0.42, 0.95, 10, cbx - 4.2 + i * 0.95, 0.52, cbz + 5.5, mats.mahoganyWood);
       }
       colliders.push(localBoxToWorldAABB(cx, cz, 0, cbx, cbz, 5.9, 4.8, 6.8, 0));
       pushStaticBoxCaster(staticCasters, cx, cz, 0, cbx, 2.8, cbz, 11.4, 5.6, 9.2);
@@ -1882,24 +1914,24 @@ export function createZoneBlocksGenerator(
       blockLabel = isMonoLoopBlock ? 'Monorail Terminus Meadow' : 'Country Meadow Pasture';
       if (!isMonoLoopBlock) {
         // Interior dry-stone cross paddock wall
-        addBox(0.65, 0.9, 46.0, 0, 0.46, -2.0, stoneWallMat);
+        addBox(0.65, 0.9, 46.0, 0, 0.48, -2.0, stoneWallMat);
         // Timber horse stable & hay shelter at (-17, -17)
         const stx = -17.5;
         const stz = -17.5;
-        addBox(11.6, 3.5, 7.8, stx, 1.76, stz, mats.weatheredWood);
+        addBox(11.6, 3.5, 7.8, stx, 1.78, stz, mats.weatheredWood);
         const stabRoof = createGablePrismGeometry(12.2, 2.4, 8.4);
         tmpGeos.push(stabRoof);
         const sbm = new THREE.Mesh(stabRoof, roofShingles[2]);
-        sbm.position.set(stx, 3.5, stz);
+        sbm.position.set(stx, 3.53, stz);
         bakeGroup.add(sbm);
-        // 3 open dark stall bays with Dutch half-doors
+        // 3 open dark stall bays with proud Dutch half-doors (2.26 > 2.20 -> zero side-face coplanars!)
         for (const ox of [-3.4, 0, 3.4]) {
-          addBox(2.2, 2.6, 0.16, stx + ox, 1.4, stz + 3.92, mats.windowDark);
-          addBox(2.2, 1.25, 0.22, stx + ox, 0.68, stz + 3.96, barnRedMat);
+          addBox(2.20, 2.6, 0.08, stx + ox, 1.42, stz + 3.94, mats.windowDark);
+          addBox(2.26, 1.25, 0.10, stx + ox, 0.70, stz + 4.02, barnRedMat);
         }
-        // Wooden watering trough
-        addBox(3.4, 0.62, 1.0, stx + 8.5, 0.32, stz + 2.5, mats.weatheredWood);
-        addBox(3.1, 0.08, 0.78, stx + 8.5, 0.6, stz + 2.5, mats.fountainWater);
+        // Wooden watering trough (water sits cleanly proud of trough!)
+        addBox(3.4, 0.62, 1.0, stx + 8.5, 0.34, stz + 2.5, mats.weatheredWood);
+        addBox(3.1, 0.08, 0.78, stx + 8.5, 0.66, stz + 2.5, mats.fountainWater);
         colliders.push(localBoxToWorldAABB(cx, cz, 0, stx, stz, 6.0, 4.1, 6.2, 0));
         pushLightAnchor(lightAnchors, cx, cz, 0, stx, 3.4, stz + 4.8, 0xffc66e, 12, 22, 1.55, rng() * 6.28, false);
 
@@ -1910,7 +1942,7 @@ export function createZoneBlocksGenerator(
           [10.5, 14.5, 2.5],
           [-14.5, 11.5, 2.1],
         ] as const) {
-          addCyl(hr * 0.45, hr, 2.5, 10, hx, 1.26, hz, hayBaleMat);
+          addCyl(hr * 0.45, hr, 2.5, 10, hx, 1.28, hz, hayBaleMat);
           colliders.push(localBoxToWorldAABB(cx, cz, 0, hx, hz, hr * 0.85, hr * 0.85, 2.6, 0));
         }
       } else {
@@ -1920,7 +1952,7 @@ export function createZoneBlocksGenerator(
           [-21.5, -23.5],
           [23.5, 23.5],
         ] as const) {
-          pushMatrix(hayMats, hx, 0.56, hz, 1.9, 1.05, 1.15, 0, 0.2, 0);
+          pushMatrix(hayMats, hx, 0.58, hz, 1.9, 1.05, 1.15, 0, 0.2, 0);
         }
       }
       // Spreading pasture shade oaks around field corners
@@ -1930,21 +1962,22 @@ export function createZoneBlocksGenerator(
         [24.5, 23.5],
         [-24.5, -4.0],
       ] as const) {
-        pushDetailedTree(trunkMats, leafPrimary, leafAccent, tx, tz, 0.04, 1.18 + rng() * 0.25, rng, 'oak');
+        pushDetailedTree(trunkMats, leafPrimary, leafAccent, tx, tz, 0.045, 1.18 + rng() * 0.25, rng, 'oak');
       }
     }
 
-    // Perimeter windbreak trees along north/west edges for every farm
+    // Perimeter windbreak trees along north meadow edge (strictly inside |z| <= 29.0, clear of country road & tracks!)
     for (let i = 0; i < 4; i++) {
-      const tx = -26.0 + i * 17.0 + (rng() - 0.5) * 3.0;
+      const tx = -24.0 + i * 16.0 + (rng() - 0.5) * 2.5;
       if (isMonoLoopBlock && Math.abs(tx) < 16) continue;
+      if (isPointInWestRailClearance(cx + tx, cz - 26.8, 1.2)) continue;
       pushDetailedTree(
         trunkMats,
         leafPrimary,
         leafAccent,
         tx,
-        -29.8,
-        0.04,
+        -26.8,
+        0.045,
         0.95 + rng() * 0.3,
         rng,
         rng() > 0.5 ? 'oak' : 'cypress'
