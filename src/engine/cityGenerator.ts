@@ -1426,11 +1426,16 @@ export function createCityGenerator(
       }
     }
 
-    // Roman Garden stone viaduct deck (leaves garden floor at y = -6.0 walkable underneath)
+    // Roman Garden stone viaduct deck (leaves garden floor at y = -6.0 walkable underneath; trimmed to garden span)
     if (currentFootY > -2.0 && z < -35 && Math.abs(x - WEST_RAIL_X) <= 3.7) {
       const vbz = Math.round(z / GRID_STEP);
       if (isWestRailViaductAtBz(seed, vbz)) {
-        return 0.18;
+        const vlz = z - vbz * GRID_STEP;
+        const vMinZ = isWestRailViaductAtBz(seed, vbz - 1) ? -35.0 : -24.5;
+        const vMaxZ = isWestRailViaductAtBz(seed, vbz + 1) ? 35.0 : 24.5;
+        if (vlz >= vMinZ && vlz <= vMaxZ) {
+          return 0.18;
+        }
       }
     }
     void WEST_RAIL_FLOOR_Y;

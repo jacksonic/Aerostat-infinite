@@ -31,33 +31,35 @@ import {
 } from './westRailNetwork';
 
 /**
- * Creates a stone spandrel wall with a true semicircular arch cutout for
- * the Roman Garden West Rail viaduct. Lies in the YZ plane (span along Z, height along Y, extruded along X).
+ * Creates a wide shallow segmental stone arch spandrel for the Roman Garden West Rail viaduct.
+ * Lies in the YZ plane (span along Z, height along Y, extruded along X).
+ * Springing height stays strictly above E-W subway clearance (BRIDGE_SOFFIT_Y = -2.27).
  */
 function createViaductArchWallGeo(
   spanZ: number,
-  wallBotY: number,
   wallTopY: number,
-  archRadius: number,
+  crownY: number,
   springY: number,
   thicknessX: number
 ): THREE.ExtrudeGeometry {
   const hz = spanZ * 0.5;
+  const rise = Math.max(0.08, crownY - springY);
+  const archR = (hz * hz + rise * rise) / (2 * rise);
+  const centerY = crownY - archR;
+  const aStart = Math.atan2(springY - centerY, -hz);
+  const aEnd = Math.atan2(springY - centerY, hz);
+
   const shape = new THREE.Shape();
-  shape.moveTo(-hz, wallBotY);
-  shape.lineTo(-archRadius, wallBotY);
-  shape.lineTo(-archRadius, springY);
-  shape.absarc(0, springY, archRadius, Math.PI, 0, true);
-  shape.lineTo(archRadius, wallBotY);
-  shape.lineTo(hz, wallBotY);
+  shape.moveTo(-hz, wallTopY);
+  shape.lineTo(-hz, springY);
+  shape.absarc(0, centerY, archR, aStart, aEnd, true);
   shape.lineTo(hz, wallTopY);
-  shape.lineTo(-hz, wallTopY);
   shape.closePath();
 
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: thicknessX,
     bevelEnabled: false,
-    curveSegments: 14,
+    curveSegments: 20,
   });
   geo.translate(0, 0, -thicknessX * 0.5);
   geo.rotateY(Math.PI / 2);
@@ -278,7 +280,7 @@ export function createWestRailTrackGenerator(
       }
 
       if (rec.kind === 'garden') {
-        for (const pzOff of [-18, 0, 18]) {
+        for (const pzOff of [-23.5, 0, 23.5]) {
           addWorldBox(2.0, 6.4, 1.4, pX, -3.15, cz + pzOff, viaductStoneMat, 8, true);
           rec.colliders.push(localBoxToWorldAABB(cx, cz, 0, pX - cx, pzOff, 1.0, 0.7, 0.1, -6.4));
         }
@@ -386,32 +388,89 @@ export function createWestRailTrackGenerator(
         bakeGroup.add(lamp);
       }
 
-      // True-arch Roman Garden stone viaduct spanning bz ∈ [-35, +35], widened for passing sidings & turnouts!
+      // Roman Garden stone viaduct trimmed strictly to the sunken garden span (clear of E-W roads & sidewalks!),
+      // supported only at block edges and one central pier (lz = 0) with wide high arches clear of E-W subway tracks!
       if (isViaduct) {
         const wideViaduct = isSiding || isWestRailSidingBz(bz - 1) || isWestRailSidingBz(bz + 1);
         const deckW = wideViaduct ? 12.6 : 7.8;
-        addWorldBox(deckW, 0.72, GRID_STEP, WEST_RAIL_X, -0.36, cz, viaductStoneMat, 12, true);
+        const mergeNorth = isWestRailViaductAtBz(seed, bz - 1);
+        const mergeSouth = isWestRailViaductAtBz(seed, bz + 1);
+
+        // Deck slab butts flush against the inner retaining wall face (±24.50) or spans ±35.0 on merged quads
+        const deckMinZ = mergeNorth ? -35.0 : -24.5;
+        const deckMaxZ = mergeSouth ? 35.0 : 24.5;
+        const deckLen = deckMaxZ - deckMinZ;
+        const deckMidZ = (deckMinZ + deckMaxZ) * 0.5;
+        addWorldBox(deckW, 0.72, deckLen, WEST_RAIL_X, -0.36, cz + deckMidZ, viaductStoneMat, 12, true);
+
+        // Parapet walls & brass rails terminate cleanly at the Roman Garden rim balustrade (±24.86), never entering the road!
+        const wallMinZ = mergeNorth ? -35.0 : -24.86;
+        const wallMaxZ = mergeSouth ? 35.0 : 24.86;
+        const wallLen = wallMaxZ - wallMinZ;
+        const wallMidZ = (wallMinZ + wallMaxZ) * 0.5;
         for (const sgn of [-1, 1] as const) {
           const px = WEST_RAIL_X + sgn * (deckW * 0.5 - 0.22);
-          addWorldBox(0.38, 0.96, GRID_STEP, px, 0.48, cz, viaductStoneMat, 10, true);
-          addWorldBox(0.14, 0.10, GRID_STEP, px, 1.02, cz, mats.agedBrass, 8, false);
+          addWorldBox(0.38, 0.96, wallLen, px, 0.48, cz + wallMidZ, viaductStoneMat, 10, true);
+          addWorldBox(0.14, 0.10, wallLen, px, 1.02, cz + wallMidZ, mats.agedBrass, 8, false);
+          if (!mergeNorth) {
+            addWorldBox(0.56, 1.12, 0.56, px, 0.56, cz - 24.77, viaductStoneMat, 8, true);
+            addWorldBox(0.62, 0.08, 0.62, px, 1.16, cz - 24.77, mats.agedBrass, 6, false);
+          }
+          if (!mergeSouth) {
+            addWorldBox(0.56, 1.12, 0.56, px, 0.56, cz + 24.77, viaductStoneMat, 8, true);
+            addWorldBox(0.62, 0.08, 0.62, px, 1.16, cz + 24.77, mats.agedBrass, 6, false);
+          }
         }
-        const bayArchGeo = regTmp(
-          createViaductArchWallGeo(14.0, -6.3, -0.72, 5.2, -5.0, deckW - 0.6)
-        );
-        for (let iz = -28; iz <= 28; iz += 14) {
-          const archMesh = new THREE.Mesh(bayArchGeo, viaductStoneMat);
-          archMesh.position.set(WEST_RAIL_X - cx, 0, iz);
+
+        // Pillars strictly limited to block edges and one central support (lz = 0), well clear of E-W subway [4.5..14.3]
+        const pierW = deckW - 0.6;
+        const pillars: Array<{ pz: number; d: number; trimOutDir: -1 | 0 | 1 }> = [];
+        if (mergeNorth) {
+          // Shared seam edge pier at lz = -35.0 (owned exclusively by the south block of the pair)
+          pillars.push({ pz: -35.0, d: 2.6, trimOutDir: 0 });
+        } else {
+          // North abutment pier flush against north retaining wall (lz ∈ [-24.5, -22.5])
+          pillars.push({ pz: -23.5, d: 2.0, trimOutDir: -1 });
+        }
+        // Single central support per block at lz = 0 (lz ∈ [-1.3, +1.3], 3.2m north of subway trench!)
+        pillars.push({ pz: 0.0, d: 2.6, trimOutDir: 0 });
+        if (!mergeSouth) {
+          // South abutment pier flush against south retaining wall (lz ∈ [+22.5, +24.5], 8.2m south of subway!)
+          pillars.push({ pz: 23.5, d: 2.0, trimOutDir: 1 });
+        }
+
+        for (const p of pillars) {
+          addWorldBox(pierW, 5.58, p.d, WEST_RAIL_X, -3.51, cz + p.pz, viaductStoneMat, 10, true);
+          // Molded plinth & capital collar (trimmed flush at ±24.5 on non-merged abutments to avoid retaining-wall overlap)
+          const baseD = p.trimOutDir === 0 ? p.d + 0.6 : p.d + 0.35;
+          const baseZ = p.pz - p.trimOutDir * 0.175;
+          const capD = p.trimOutDir === 0 ? p.d + 0.7 : p.d + 0.4;
+          const capZ = p.pz - p.trimOutDir * 0.2;
+          addWorldBox(deckW - 0.1, 0.46, baseD, WEST_RAIL_X, -6.07, cz + baseZ, viaductStoneMat, 8, false);
+          addWorldBox(deckW - 0.1, 0.42, capD, WEST_RAIL_X, -0.93, cz + capZ, viaductStoneMat, 8, false);
+          rec.colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, WEST_RAIL_X - cx, p.pz, pierW * 0.5, p.d * 0.5 + 0.15, -0.6, -6.4)
+          );
+          pushLightAnchor(anchors, cx, cz, 0, WEST_RAIL_X - cx, 1.35, p.pz, 0xffdba0, 10, 16, 0.9, 0, false);
+        }
+
+        // Two wide shallow segmental arches spanning edge->center and center->edge (springY = -2.18 > -2.27 subway clearance!)
+        const northSpanStart = mergeNorth ? -33.7 : -22.5;
+        const southSpanEnd = mergeSouth ? 33.7 : 22.5;
+        const archSpans: Array<[number, number]> = [
+          [northSpanStart, -1.3],
+          [1.3, southSpanEnd],
+        ];
+        for (const [z0, z1] of archSpans) {
+          const spanLen = z1 - z0;
+          if (spanLen <= 0.5) continue;
+          const spanGeo = regTmp(
+            createViaductArchWallGeo(spanLen, -0.72, -1.14, -2.18, pierW)
+          );
+          const archMesh = new THREE.Mesh(spanGeo, viaductStoneMat);
+          archMesh.position.set(WEST_RAIL_X - cx, 0, (z0 + z1) * 0.5);
           archMesh.receiveShadow = true;
           bakeGroup.add(archMesh);
-        }
-        for (const pzOff of [-21, -7, 7, 21]) {
-          addWorldBox(deckW - 0.1, 0.46, 3.9, WEST_RAIL_X, -6.07, cz + pzOff, viaductStoneMat, 8, false);
-          addWorldBox(deckW - 0.1, 0.36, 4.1, WEST_RAIL_X, -0.90, cz + pzOff, viaductStoneMat, 8, false);
-          rec.colliders.push(
-            localBoxToWorldAABB(cx, cz, 0, WEST_RAIL_X - cx, pzOff, (deckW - 0.6) * 0.5, 1.8, -0.6, -6.4)
-          );
-          pushLightAnchor(anchors, cx, cz, 0, WEST_RAIL_X - cx, 1.35, pzOff, 0xffdba0, 10, 16, 0.9, 0, false);
         }
       }
 
