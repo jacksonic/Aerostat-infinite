@@ -43,12 +43,12 @@ export function createWestTerminalGenerator(
   } = ctx;
   const { buildStreetlamp } = streetProps;
 
-  // Terminal deck/platform local X bounds relative to cx = -70.0
-  //   West Platform:       wx ∈ [-110.35, -106.78] -> lx ∈ [-40.35, -36.78]
+  // Terminal deck/platform local X bounds relative to cx = -70.0 (sized for +33% 4.48m Silver Zephyr)
+  //   West Platform:       wx ∈ [-111.00, -107.35] -> lx ∈ [-41.00, -37.35]
   //   Track 1:             wx = -105.0             -> lx = -35.0
-  //   Center Island Plat:  wx ∈ [-103.22, -99.98]  -> lx ∈ [-33.22, -29.98]
-  //   Track 2:             wx = -98.2              -> lx = -28.2
-  //   East Concourse Plat: wx ∈ [-96.42, -84.0]    -> lx ∈ [-26.42, -14.0]
+  //   Center Island Plat:  wx ∈ [-102.65, -99.35]  -> lx ∈ [-32.65, -29.35]
+  //   Track 2:             wx = -97.0              -> lx = -27.0
+  //   East Concourse Plat: wx ∈ [-94.65, -84.0]    -> lx ∈ [-24.65, -14.0]
   //   Concourse Ramp:      wx ∈ [-84.0, -78.0]     -> lx ∈ [-14.0, -8.0] (0.20 → 1.15)
   //   Victorian Station:   wx ∈ [-60.0, -46.0]     -> lx ∈ [10.0, 24.0]
   //   Streetcar strip:     wx ∈ [-44.5, -41.0]     -> lx ∈ [25.5, 29.0] (UNTOUCHED y = 0.14)
@@ -94,7 +94,7 @@ export function createWestTerminalGenerator(
     'SECTOR 20 · 40 · 60 NORTH'
   );
 
-  const ironColumnGeo = regGeo(new THREE.CylinderGeometry(0.13, 0.17, 4.15, 10));
+  const ironColumnGeo = regGeo(new THREE.CylinderGeometry(0.14, 0.18, 5.30, 10));
   const ironColBaseGeo = regGeo(new THREE.CylinderGeometry(0.24, 0.28, 0.55, 8));
   const lanternGlobeGeo = regGeo(new THREE.SphereGeometry(0.20, 10, 8));
   const benchSeatGeo = regGeo(new THREE.BoxGeometry(2.4, 0.12, 0.56));
@@ -189,29 +189,29 @@ export function createWestTerminalGenerator(
     // Main concourse flagstone/brick courtyard floor (lx ∈ [-8.0, 24.5], lz ∈ [-27.6, 27.6])
     addBox(32.5, 0.20, platLen, 8.25, 0.10, platCenterZ, mats.sidewalk, 16, false);
 
-    // West Platform (lx ∈ [-40.35, -36.78], brick apron wall + limestone coping top)
-    addBox(3.57, WEST_RAIL_PLATFORM_Y - 0.16, platLen, -38.565, (WEST_RAIL_PLATFORM_Y - 0.16) * 0.5, platCenterZ, mats.darkBrick, 10, true);
-    addBox(3.62, 0.16, platLen, -38.565, WEST_RAIL_PLATFORM_Y - 0.08, platCenterZ, mats.limestone, 12, false);
-    addBox(0.22, 0.03, platLen - 0.6, -36.94, WEST_RAIL_PLATFORM_Y + 0.015, platCenterZ, safetyStripMat, 8, false);
+    // West Platform (lx ∈ [-41.00, -37.35], brick apron wall + limestone coping top)
+    addBox(3.65, WEST_RAIL_PLATFORM_Y - 0.16, platLen, -39.175, (WEST_RAIL_PLATFORM_Y - 0.16) * 0.5, platCenterZ, mats.darkBrick, 10, true);
+    addBox(3.70, 0.16, platLen, -39.175, WEST_RAIL_PLATFORM_Y - 0.08, platCenterZ, mats.limestone, 12, false);
+    addBox(0.22, 0.03, platLen - 0.6, -37.51, WEST_RAIL_PLATFORM_Y + 0.015, platCenterZ, safetyStripMat, 8, false);
 
-    // Center Island Platform (lx ∈ [-33.22, -29.98])
-    addBox(3.24, WEST_RAIL_PLATFORM_Y - 0.16, platLen, -31.6, (WEST_RAIL_PLATFORM_Y - 0.16) * 0.5, platCenterZ, mats.darkBrick, 10, true);
-    addBox(3.28, 0.16, platLen, -31.6, WEST_RAIL_PLATFORM_Y - 0.08, platCenterZ, mats.limestone, 12, false);
-    addBox(0.22, 0.03, platLen - 0.6, -33.06, WEST_RAIL_PLATFORM_Y + 0.015, platCenterZ, safetyStripMat, 8, false);
-    addBox(0.22, 0.03, platLen - 0.6, -30.14, WEST_RAIL_PLATFORM_Y + 0.015, platCenterZ, safetyStripMat, 8, false);
+    // Center Island Platform (lx ∈ [-32.65, -29.35])
+    addBox(3.30, WEST_RAIL_PLATFORM_Y - 0.16, platLen, -31.0, (WEST_RAIL_PLATFORM_Y - 0.16) * 0.5, platCenterZ, mats.darkBrick, 10, true);
+    addBox(3.34, 0.16, platLen, -31.0, WEST_RAIL_PLATFORM_Y - 0.08, platCenterZ, mats.limestone, 12, false);
+    addBox(0.22, 0.03, platLen - 0.6, -32.49, WEST_RAIL_PLATFORM_Y + 0.015, platCenterZ, safetyStripMat, 8, false);
+    addBox(0.22, 0.03, platLen - 0.6, -29.51, WEST_RAIL_PLATFORM_Y + 0.015, platCenterZ, safetyStripMat, 8, false);
 
-    // East Concourse Platform (lx ∈ [-26.42, -14.0])
-    addBox(12.42, WEST_RAIL_PLATFORM_Y - 0.16, platLen, -20.21, (WEST_RAIL_PLATFORM_Y - 0.16) * 0.5, platCenterZ, mats.darkBrick, 12, true);
-    addBox(12.46, 0.16, platLen, -20.21, WEST_RAIL_PLATFORM_Y - 0.08, platCenterZ, mats.limestone, 14, false);
-    addBox(0.22, 0.03, platLen - 0.6, -26.26, WEST_RAIL_PLATFORM_Y + 0.015, platCenterZ, safetyStripMat, 8, false);
+    // East Concourse Platform (lx ∈ [-24.65, -14.0])
+    addBox(10.65, WEST_RAIL_PLATFORM_Y - 0.16, platLen, -19.325, (WEST_RAIL_PLATFORM_Y - 0.16) * 0.5, platCenterZ, mats.darkBrick, 12, true);
+    addBox(10.69, 0.16, platLen, -19.325, WEST_RAIL_PLATFORM_Y - 0.08, platCenterZ, mats.limestone, 14, false);
+    addBox(0.22, 0.03, platLen - 0.6, -24.49, WEST_RAIL_PLATFORM_Y + 0.015, platCenterZ, safetyStripMat, 8, false);
 
     // South cross-platform behind buffer stops (lz ∈ [27.6, 29.3], connecting all 3 platforms)
     const crossZMin = platZMax;
     const crossZMax = 29.3;
     const crossLen = crossZMax - crossZMin; // 1.7m
     const crossCenterZ = (crossZMin + crossZMax) * 0.5;
-    addBox(22.78, WEST_RAIL_PLATFORM_Y - 0.16, crossLen, -25.39, (WEST_RAIL_PLATFORM_Y - 0.16) * 0.5, crossCenterZ, mats.darkBrick, 10, true);
-    addBox(22.82, 0.16, crossLen, -25.39, WEST_RAIL_PLATFORM_Y - 0.08, crossCenterZ, mats.limestone, 12, false);
+    addBox(23.35, WEST_RAIL_PLATFORM_Y - 0.16, crossLen, -25.675, (WEST_RAIL_PLATFORM_Y - 0.16) * 0.5, crossCenterZ, mats.darkBrick, 10, true);
+    addBox(23.39, 0.16, crossLen, -25.675, WEST_RAIL_PLATFORM_Y - 0.08, crossCenterZ, mats.limestone, 12, false);
 
     // Grand concourse ramp descending smoothly eastwards (lx ∈ [-14.0, -8.0], y: 1.15 ↔ 0.20)
     const rampX0 = -14.0;
@@ -232,12 +232,12 @@ export function createWestTerminalGenerator(
     colliders.push(localBoxToWorldAABB(cx, cz, 0, -11.0, -21.25, 3.0, 0.28, 1.45, 0.1));
     colliders.push(localBoxToWorldAABB(cx, cz, 0, -11.0, 21.25, 3.0, 0.28, 1.45, 0.1));
 
-    // West Platform South Ramp down to sidewalk (lx ∈ [-40.35, -36.78], lz ∈ [27.6, 29.3])
+    // West Platform South Ramp down to sidewalk (lx ∈ [-41.00, -37.35], lz ∈ [27.6, 29.3])
     const wpRampLen = Math.hypot(crossLen, WEST_RAIL_PLATFORM_Y - 0.14);
     const wpRampAng = Math.atan2(WEST_RAIL_PLATFORM_Y - 0.14, crossLen);
-    const wpRampGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(3.57, 0.20, wpRampLen), 3.57, 0.20, wpRampLen, 8));
+    const wpRampGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(3.65, 0.20, wpRampLen), 3.65, 0.20, wpRampLen, 8));
     const wpRampMesh = new THREE.Mesh(wpRampGeo, mats.limestone);
-    wpRampMesh.position.set(-38.565, (WEST_RAIL_PLATFORM_Y + 0.14) * 0.5 - 0.10, crossCenterZ);
+    wpRampMesh.position.set(-39.175, (WEST_RAIL_PLATFORM_Y + 0.14) * 0.5 - 0.10, crossCenterZ);
     wpRampMesh.rotation.x = wpRampAng;
     wpRampMesh.receiveShadow = true;
     bakeGroup.add(wpRampMesh);
@@ -326,7 +326,7 @@ export function createWestTerminalGenerator(
     const buildVictorianCanopy = (centerX: number, canopyW: number, zMin: number, zMax: number) => {
       const cLen = zMax - zMin;
       const cMidZ = (zMin + zMax) * 0.5;
-      const eaveY = WEST_RAIL_PLATFORM_Y + 4.15; // 5.30m (clears 4.50m train roof by +0.80m!)
+      const eaveY = WEST_RAIL_PLATFORM_Y + 5.30; // 6.45m (clears +33% enlarged 5.75m Silver Zephyr roof by +0.70m!)
       const halfW = canopyW * 0.5;
       const slopeAng = 0.24;
       const panelW = halfW / Math.cos(slopeAng) + 0.12;
@@ -346,11 +346,11 @@ export function createWestTerminalGenerator(
       const colStep = 9.0;
       for (let z = zMin + 3.0; z <= zMax - 2.5; z += colStep) {
         const col = new THREE.Mesh(ironColumnGeo, castIronMat);
-        col.position.set(centerX, WEST_RAIL_PLATFORM_Y + 2.075, z);
+        col.position.set(centerX, WEST_RAIL_PLATFORM_Y + 2.65, z);
         const base = new THREE.Mesh(ironColBaseGeo, castIronMat);
         base.position.set(centerX, WEST_RAIL_PLATFORM_Y + 0.275, z);
         bakeGroup.add(col, base);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, centerX, WEST_RAIL_PLATFORM_Y + 2.075, z, 0.34, 4.15, 0.34);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, centerX, WEST_RAIL_PLATFORM_Y + 2.65, z, 0.36, 5.30, 0.36);
         colliders.push(
           localBoxToWorldAABB(cx, cz, 0, centerX, z, 0.24, 0.24, eaveY, WEST_RAIL_PLATFORM_Y)
         );
@@ -370,13 +370,13 @@ export function createWestTerminalGenerator(
     };
 
     // Individual Victorian canopies over all 3 platforms (open sky above Track 1 & Track 2!)
-    buildVictorianCanopy(-38.565, 3.25, -24.0, 24.0);
-    buildVictorianCanopy(-31.6, 3.05, -24.0, 24.0);
-    buildVictorianCanopy(-20.2, 6.8, -24.0, 24.0);
+    buildVictorianCanopy(-39.175, 3.25, -24.0, 24.0);
+    buildVictorianCanopy(-31.0, 3.00, -24.0, 24.0);
+    buildVictorianCanopy(-19.325, 6.2, -24.0, 24.0);
 
-    // Victorian brick perimeter low wall & wrought-iron fence along west outer edge (lx = -40.35)
-    addSolidBox(0.38, 1.15, 48.0, -40.25, WEST_RAIL_PLATFORM_Y + 0.575, 0.0, mats.darkBrick, 8);
-    addBox(0.46, 0.14, 48.2, -40.25, WEST_RAIL_PLATFORM_Y + 1.22, 0.0, mats.limestone, 8, false);
+    // Victorian brick perimeter low wall & coping along west outer edge (lx = -40.90)
+    addSolidBox(0.38, 1.15, 48.0, -40.88, WEST_RAIL_PLATFORM_Y + 0.575, 0.0, mats.darkBrick, 8);
+    addBox(0.46, 0.14, 48.2, -40.88, WEST_RAIL_PLATFORM_Y + 1.22, 0.0, mats.limestone, 8, false);
 
     // -------------------------------------------------------------------------
     // 4. Platform Furniture, Victorian Track Signs & Warm Lighting
@@ -398,8 +398,8 @@ export function createWestTerminalGenerator(
     };
 
     for (const bzOff of [-16.0, -6.0, 6.0, 16.0]) {
-      addBench(-18.5, WEST_RAIL_PLATFORM_Y, bzOff, Math.PI / 2);
-      addBench(-31.6, WEST_RAIL_PLATFORM_Y, bzOff, 0);
+      addBench(-18.2, WEST_RAIL_PLATFORM_Y, bzOff, Math.PI / 2);
+      addBench(-31.0, WEST_RAIL_PLATFORM_Y, bzOff, 0);
     }
     addBench(2.0, 0.20, -14.0, Math.PI / 2);
     addBench(2.0, 0.20, -4.5, Math.PI / 2);
@@ -408,28 +408,28 @@ export function createWestTerminalGenerator(
     // Platform blade signs mounted neatly on the canopies (clear of trains)
     const addPlatformSign = (lx: number, lz: number, mat: THREE.Material) => {
       const faceF = new THREE.Mesh(regTmp(new THREE.PlaneGeometry(3.2, 0.85)), mat);
-      faceF.position.set(lx, WEST_RAIL_PLATFORM_Y + 3.55, lz + 0.08);
+      faceF.position.set(lx, WEST_RAIL_PLATFORM_Y + 4.45, lz + 0.08);
       const faceB = new THREE.Mesh(regTmp(new THREE.PlaneGeometry(3.2, 0.85)), mat);
-      faceB.position.set(lx, WEST_RAIL_PLATFORM_Y + 3.55, lz - 0.08);
+      faceB.position.set(lx, WEST_RAIL_PLATFORM_Y + 4.45, lz - 0.08);
       faceB.rotation.y = Math.PI;
       bakeGroup.add(faceF, faceB);
     };
-    addPlatformSign(-31.6, -18.5, trackSign1Mat);
-    addPlatformSign(-22.2, -18.5, trackSign2Mat);
+    addPlatformSign(-31.0, -18.5, trackSign1Mat);
+    addPlatformSign(-20.8, -18.5, trackSign2Mat);
 
     // Warm Victorian platform & concourse light anchors
     for (const lz of [-18.0, -6.0, 6.0, 18.0]) {
-      pushLightAnchor(lightAnchors, cx, cz, 0, -20.2, 5.2, lz, 0xffd796, 14, 24, 1.25, rng() * Math.PI * 2, false);
-      pushLightAnchor(lightAnchors, cx, cz, 0, -31.6, 5.0, lz, 0xffd796, 13, 22, 1.15, rng() * Math.PI * 2, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, -19.3, 6.1, lz, 0xffd796, 14, 24, 1.25, rng() * Math.PI * 2, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, -31.0, 5.9, lz, 0xffd796, 13, 22, 1.15, rng() * Math.PI * 2, false);
     }
     pushLightAnchor(lightAnchors, cx, cz, 0, 17.0, 8.6, -8.0, 0xffe0ad, 18, 28, 1.4, rng() * Math.PI * 2, false);
     pushLightAnchor(lightAnchors, cx, cz, 0, 17.0, 8.6, 8.0, 0xffe0ad, 18, 28, 1.4, rng() * Math.PI * 2, false);
 
-    // Decorative corner streetlamps on the untouched outer sidewalks
+    // Decorative corner streetlamps on the untouched outer sidewalks (keep clear of Track 2 at lx = -27!)
     for (const [lx, lz] of [
       [26.5, -26.5],
       [26.5, 26.5],
-      [-26.5, -26.5],
+      [-21.5, -26.5],
     ] as const) {
       const lamp = buildStreetlamp(mats);
       lamp.position.set(lx, 0.14, lz);

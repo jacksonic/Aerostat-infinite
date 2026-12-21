@@ -773,7 +773,7 @@ export class ExplorationEngine {
     this.streetcars = createStreetcarSystem(this.mats, this.city.getStreetcarNetwork());
     this.scene.add(this.streetcars.group);
 
-    this.westRail = createWestRailSystem(this.mats);
+    this.westRail = createWestRailSystem(this.mats, this.seed);
     this.scene.add(this.westRail.group);
 
     this.drivingTrucks = createDrivingTruckSystem(
@@ -2163,54 +2163,54 @@ export class ExplorationEngine {
       let nextLat = this.ridingWestRail.relLat + velLat * delta;
       const openDoor = this.westRail.isOpenDoorAt(wr.carIdx, this.ridingWestRail.relAlong, wr.doorOpen);
 
-      // Lateral corridor bounds: narrow engine-room hallway, wider front cab, coach aisle & vestibule, open doors
-      let maxLat = 0.56;
+      // Lateral corridor bounds: +33% enlarged engine-room hallway, panoramic front cab, coach aisle & vestibule, open doors
+      let maxLat = 0.74;
       if (wr.carIdx === 0) {
-        maxLat = nextAlong > 1.95 ? 0.95 : 0.46;
+        maxLat = nextAlong > 2.55 ? 1.32 : 0.68;
       } else if (wr.carIdx === 3) {
-        maxLat = nextAlong < -1.95 ? 0.95 : 0.46;
+        maxLat = nextAlong < -2.55 ? 1.32 : 0.68;
       } else if (openDoor !== null) {
-        maxLat = 2.65;
-      } else if (Math.abs(nextAlong) > 4.6) {
-        maxLat = 1.24;
+        maxLat = 3.25;
+      } else if (Math.abs(nextAlong) > 6.1) {
+        maxLat = 1.66;
       }
       nextLat = THREE.MathUtils.clamp(nextLat, -maxLat, maxLat);
 
       // Seamless inter-car gangway transitions across all 4 cars (North Cab <-> Diner <-> Lounge <-> South Cab)
-      const inGangway = Math.abs(nextLat) <= 0.52;
+      const inGangway = Math.abs(nextLat) <= 0.68;
       if (wr.carIdx === 0) {
-        if (inGangway && nextAlong < -6.85) {
+        if (inGangway && nextAlong < -9.12) {
           this.ridingWestRail.carIdx = 1;
-          nextAlong = 6.55;
+          nextAlong = 8.75;
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -6.8, 3.35);
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -9.05, 4.35);
         }
       } else if (wr.carIdx === 1) {
-        if (inGangway && nextAlong > 6.65) {
+        if (inGangway && nextAlong > 8.85) {
           this.ridingWestRail.carIdx = 0;
-          nextAlong = -6.7;
-        } else if (inGangway && nextAlong < -6.65) {
+          nextAlong = -8.95;
+        } else if (inGangway && nextAlong < -8.85) {
           this.ridingWestRail.carIdx = 2;
-          nextAlong = 6.55;
+          nextAlong = 8.75;
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -6.55, 6.55);
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -8.75, 8.75);
         }
       } else if (wr.carIdx === 2) {
-        if (inGangway && nextAlong > 6.65) {
+        if (inGangway && nextAlong > 8.85) {
           this.ridingWestRail.carIdx = 1;
-          nextAlong = -6.55;
-        } else if (inGangway && nextAlong < -6.65) {
+          nextAlong = -8.75;
+        } else if (inGangway && nextAlong < -8.85) {
           this.ridingWestRail.carIdx = 3;
-          nextAlong = 6.7;
+          nextAlong = 8.95;
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -6.55, 6.55);
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -8.75, 8.75);
         }
       } else {
-        if (inGangway && nextAlong > 6.85) {
+        if (inGangway && nextAlong > 9.12) {
           this.ridingWestRail.carIdx = 2;
-          nextAlong = -6.55;
+          nextAlong = -8.75;
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -3.35, 6.8);
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -4.35, 9.05);
         }
       }
 
@@ -2226,7 +2226,7 @@ export class ExplorationEngine {
       this.ridingWestRail.relLat = nextLat;
       this.ridingWestRail.lastYaw = wrCur.yaw;
 
-      if ((wrCur.carIdx === 1 || wrCur.carIdx === 2) && Math.abs(nextLat) > 2.08) {
+      if ((wrCur.carIdx === 1 || wrCur.carIdx === 2) && Math.abs(nextLat) > 2.68) {
         this.ridingWestRail = null;
       } else {
         this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, WEST_RAIL_FLOOR_Y + 1.72, 18, delta);

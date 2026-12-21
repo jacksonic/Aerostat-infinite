@@ -33,7 +33,13 @@ import {
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import { createTardisGenerator } from './tardis';
-import { isWestRailRomanStatueDisplaced, isWestRailViaductAtBz } from './westRailNetwork';
+import {
+  getWestRailClearanceXBounds,
+  isPointInWestRailClearance,
+  isWestRailRomanStatueDisplaced,
+  isWestRailSidingBz,
+  isWestRailViaductAtBz,
+} from './westRailNetwork';
 
 export const GARDEN_BASIN_HALF = 24.5;
 export const GARDEN_FLOOR_Y = -6.0;
@@ -1739,6 +1745,16 @@ export function createRomanGardenGenerator(
     if (!neighbors.east) eastBalSpans.push([-RIM_BAL_COORD, RIM_BAL_COORD]);
     if (neighbors.south && !neighbors.se) eastBalSpans.push([RIM_BAL_COORD, H]);
 
+    // Ensure rim balustrades (stone fences) NEVER cross West Rail tracks, Track 2 turnout, or siding decks!
+    const wrNorth = getWestRailClearanceXBounds(cz - RIM_BAL_COORD, 0.35);
+    if (wrNorth) {
+      rimOpenings.north.push([wrNorth.minX - cx, wrNorth.maxX - cx]);
+    }
+    const wrSouth = getWestRailClearanceXBounds(cz + RIM_BAL_COORD, 0.35);
+    if (wrSouth) {
+      rimOpenings.south.push([wrSouth.minX - cx, wrSouth.maxX - cx]);
+    }
+
     buildRimBalustradeSpans('x', -RIM_BAL_COORD, northBalSpans, rimOpenings.north);
     buildRimBalustradeSpans('x', RIM_BAL_COORD, southBalSpans, rimOpenings.south);
     buildRimBalustradeSpans('z', -RIM_BAL_COORD, westBalSpans, rimOpenings.west);
@@ -2285,26 +2301,36 @@ export function createRomanGardenGenerator(
     const seamSouthBedZMax = hasSubwayTracks ? 22.0 : 21.2;
     const seamSouthBenchZ = hasSubwayTracks ? 14.9 : 9.8;
     const seamEastStatueZ = hasSubwayTracks ? -2.8 : 0;
+    const isWrViaduct = isWestRailViaductAtBz(seed, bz);
+    const isWrSiding = isWestRailSidingBz(bz);
     if (neighbors.east) {
-      const eastBedMaxX = isWestRailViaductAtBz(seed, bz) && bx === -2 ? 31.6 : 34.2;
-      addParterreBed(25.2, eastBedMaxX, -21.2, -11.6, true);
-      addParterreBed(25.2, eastBedMaxX, seamSouthBedZMin, seamSouthBedZMax, true);
-      addRomanBench(29.8, GARDEN_FLOOR_Y, -9.8, 0);
+      const wrEast = isWrViaduct && bx === -2;
+      const eastBedMinX = wrEast ? (isWrSiding ? 19.6 : 23.2) : 25.2;
+      const eastBedMaxX = wrEast ? (isWrSiding ? 24.4 : 29.5) : 34.2;
+      const eastBenchX = wrEast ? (isWrSiding ? 22.2 : 26.4) : 29.8;
+      addParterreBed(eastBedMinX, eastBedMaxX, -21.2, -11.6, true);
+      addParterreBed(eastBedMinX, eastBedMaxX, seamSouthBedZMin, seamSouthBedZMax, true);
+      addRomanBench(eastBenchX, GARDEN_FLOOR_Y, -9.8, 0);
       if (!isSubwayStation) {
-        addRomanBench(29.8, GARDEN_FLOOR_Y, seamSouthBenchZ, 0);
+        addRomanBench(eastBenchX, GARDEN_FLOOR_Y, seamSouthBenchZ, 0);
       }
-      // West block owns the colossal statue right on the omitted East road midpoint (shifted north of track trench if E-W tracks pass through, or west of West Rail viaduct)
+      // West block owns the colossal statue right on the omitted East road midpoint (shifted sideways west of West Rail viaduct)
       const statVar = hashCoords(seed, bx, bz, 401);
-      const seamEastStatueX = isWestRailRomanStatueDisplaced(seed, bx, bz) ? H - 9.5 : H;
+      const seamEastStatueX = isWestRailRomanStatueDisplaced(seed, bx, bz)
+        ? H - (isWrSiding ? 13.5 : 10.2)
+        : H;
       addMonumentalRomanStatue(seamEastStatueX, seamEastStatueZ, statVar, Math.PI / 2);
     }
     if (neighbors.west) {
-      const westBedMinX = isWestRailViaductAtBz(seed, bz) && bx === -1 ? -31.6 : -34.2;
-      addParterreBed(westBedMinX, -25.2, -21.2, -11.6, true);
-      addParterreBed(westBedMinX, -25.2, seamSouthBedZMin, seamSouthBedZMax, true);
-      addRomanBench(-29.8, GARDEN_FLOOR_Y, -9.8, 0);
+      const wrWest = isWrViaduct && bx === -1;
+      const westBedMinX = wrWest ? (isWrSiding ? -24.4 : -29.5) : -34.2;
+      const westBedMaxX = wrWest ? (isWrSiding ? -19.6 : -23.2) : -25.2;
+      const westBenchX = wrWest ? (isWrSiding ? -22.2 : -26.4) : -29.8;
+      addParterreBed(westBedMinX, westBedMaxX, -21.2, -11.6, true);
+      addParterreBed(westBedMinX, westBedMaxX, seamSouthBedZMin, seamSouthBedZMax, true);
+      addRomanBench(westBenchX, GARDEN_FLOOR_Y, -9.8, 0);
       if (!isSubwayStation) {
-        addRomanBench(-29.8, GARDEN_FLOOR_Y, seamSouthBenchZ, 0);
+        addRomanBench(westBenchX, GARDEN_FLOOR_Y, seamSouthBenchZ, 0);
       }
     }
     if (neighbors.south) {
@@ -2322,11 +2348,29 @@ export function createRomanGardenGenerator(
       addRomanBench(-9.8, GARDEN_FLOOR_Y, -29.8, Math.PI / 2);
       addRomanBench(9.8, GARDEN_FLOOR_Y, -29.8, Math.PI / 2);
     }
-    // 2x2 quad sunken corner groves
-    if (neighbors.nw) addParterreBed(-33.5, -26.0, -33.5, -26.0, true);
-    if (neighbors.ne) addParterreBed(26.0, 33.5, -33.5, -26.0, true);
-    if (neighbors.sw) addParterreBed(-33.5, -26.0, 26.0, 33.5, true);
-    if (neighbors.se) addParterreBed(26.0, 33.5, 26.0, 33.5, true);
+    // 2x2 quad sunken corner groves (shifted sideways clear of West Rail viaduct on bx = -2 east / bx = -1 west!)
+    const wrQuadWestShift = bx === -1 && bz <= 0;
+    const wrQuadEastShift = bx === -2 && bz <= 0;
+    if (neighbors.nw) {
+      const x0 = wrQuadWestShift ? (isWrSiding ? -24.4 : -29.2) : -33.5;
+      const x1 = wrQuadWestShift ? x0 + 5.4 : -26.0;
+      addParterreBed(x0, x1, -33.5, -26.0, true);
+    }
+    if (neighbors.ne) {
+      const x1 = wrQuadEastShift ? (isWrSiding ? 24.4 : 29.2) : 33.5;
+      const x0 = wrQuadEastShift ? x1 - 5.4 : 26.0;
+      addParterreBed(x0, x1, -33.5, -26.0, true);
+    }
+    if (neighbors.sw) {
+      const x0 = wrQuadWestShift ? (isWrSiding ? -24.4 : -29.2) : -33.5;
+      const x1 = wrQuadWestShift ? x0 + 5.4 : -26.0;
+      addParterreBed(x0, x1, 26.0, 33.5, true);
+    }
+    if (neighbors.se) {
+      const x1 = wrQuadEastShift ? (isWrSiding ? 24.4 : 29.2) : 33.5;
+      const x0 = wrQuadEastShift ? x1 - 5.4 : 26.0;
+      addParterreBed(x0, x1, 26.0, 33.5, true);
+    }
 
     // Bake all static travertine walls, stairs, arches, pools, curbs, pedestals & colonnades into minimal draw calls
     const bakedParts = bakeGroupToParts(stoneBakeGroup, (g) => g);
@@ -2355,10 +2399,14 @@ export function createRomanGardenGenerator(
       let lx = cl.lx;
       let lz = cl.lz;
       const lampPhase = idx % 2 === 0 ? rng() * Math.PI * 2 : 0;
-      if (isPointInStreetcarClearance(cx + lx, cz + lz, 0.65) || isInsideOppositeUnionPlatform(cx + lx, cz + lz, 0.35)) {
-        const inX = Math.sign(lx) * 25.6;
+      const isLampBlocked = (tx: number, tz: number) =>
+        isPointInStreetcarClearance(cx + tx, cz + tz, 0.65) ||
+        isPointInWestRailClearance(cx + tx, cz + tz, 0.85) ||
+        isInsideOppositeUnionPlatform(cx + tx, cz + tz, 0.35);
+      if (isLampBlocked(lx, lz)) {
+        const inX = Math.sign(lx) * 23.8;
         const inZ = Math.sign(lz) * 25.6;
-        if (isPointInStreetcarClearance(cx + inX, cz + inZ, 0.65) || isInsideOppositeUnionPlatform(cx + inX, cz + inZ, 0.35)) return;
+        if (isLampBlocked(inX, inZ)) return;
         lx = inX;
         lz = inZ;
       }

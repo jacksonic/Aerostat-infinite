@@ -41,6 +41,7 @@ import {
 } from './shared';
 import { isNearMonorailColumnFoot } from './monorailPath';
 import { StreetPropsGenerator } from './streetProps';
+import { isPointInWestRailClearance, isWestRailSidingBz } from './westRailNetwork';
 import {
   MAIN_STAIR_BOT_Z,
   MAIN_STAIR_MAX_X,
@@ -609,13 +610,17 @@ export function createPlazaGenerator(
     }
 
     const cornerCoord = plazaVariant.hasLowWalls ? 19.6 : 21.0;
-    const corners: [number, number][] = [
+    const corners: [number, number][] = [];
+    const rawCorners: [number, number][] = [
       [-cornerCoord, -cornerCoord],
       [cornerCoord, -cornerCoord],
       [-cornerCoord, cornerCoord],
       [cornerCoord, cornerCoord],
     ];
-    corners.forEach(([lx, lz], idx) => {
+    rawCorners.forEach(([lx, lz], idx) => {
+      const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
+      if (isPointInWestRailClearance(wx, wz, 1.0)) return;
+      corners.push([lx, lz]);
       const lamp = buildStreetlamp(mats);
       lamp.position.set(lx, 0.14, lz);
       localRotGroup.add(lamp);
@@ -712,9 +717,15 @@ export function createPlazaGenerator(
       const wx = cx + sx;
       const wz = cz + sz;
       if (isPointInStreetcarClearance(wx, wz, minDist)) return false;
+      if (isPointInWestRailClearance(wx, wz, minDist)) return false;
       if (isInsideOppositeUnionPlatform(wx, wz, 0.5)) return false;
       if (!isClearOfMonorailFeet(sx, sz, minDist + 1.4)) return false;
       return true;
+    };
+
+    const isLocalPropInWestRail = (lx: number, lz: number, pad = 0.8): boolean => {
+      const [sx, sz] = toSurfaceXZ(lx, lz);
+      return isPointInWestRailClearance(cx + sx, cz + sz, pad);
     };
 
     const mixedSideStyle: CommonsArchStyle =
@@ -730,7 +741,7 @@ export function createPlazaGenerator(
           ? mixedSideStyle
           : 'italianate';
 
-    // Omit perimeter arches along any edge abutting another plaza!
+    // Omit perimeter arches along any edge abutting another plaza or crossing West Rail tracks!
     const plazaArches: Array<{
       style: CommonsArchStyle;
       x: number;
@@ -741,7 +752,7 @@ export function createPlazaGenerator(
       { style: nsStyle, x: 0, z: 21.4, rotY: Math.PI },
       { style: ewStyle, x: 21.4, z: 0, rotY: -Math.PI / 2 },
       { style: ewStyle, x: -21.4, z: 0, rotY: Math.PI / 2 },
-    ].filter((a) => !isLocalSideMerged(a.x, a.z));
+    ].filter((a) => !isLocalSideMerged(a.x, a.z) && !isLocalPropInWestRail(a.x, a.z, 2.2));
 
     for (let i = 0; i < plazaArches.length; i++) {
       const a = plazaArches[i];
@@ -810,6 +821,13 @@ export function createPlazaGenerator(
       for (const w of wingSpecs) {
         if (isLocalSideMerged(w.edgeX, w.edgeZ)) continue;
         if (isBlockedBySubway(w.x, w.z, w.hw, w.hd)) continue;
+        if (
+          isLocalPropInWestRail(w.x, w.z, 1.0) ||
+          isLocalPropInWestRail(w.x - w.hw, w.z - w.hd, 0.5) ||
+          isLocalPropInWestRail(w.x + w.hw, w.z + w.hd, 0.5)
+        ) {
+          continue;
+        }
         const wallGroup = commonsArches.instantiateLowWall(
           wallStyle,
           w.wingType,
@@ -854,6 +872,7 @@ export function createPlazaGenerator(
           const mergedZ = wsz > 0 ? neighbors.south : neighbors.north;
           if (mergedX && mergedZ) continue;
           if (isBlockedBySubway(px, pz, 0.72, 0.72)) continue;
+          if (isLocalPropInWestRail(px, pz, 0.9)) continue;
           const pierGroup = commonsArches.instantiateCornerPier(
             wallStyle,
             mats,
@@ -1010,9 +1029,14 @@ export function createPlazaGenerator(
         const nookA = nookStyles[hashCoords(seed, bx, bz, seamTag + 13) % nookStyles.length];
         const nookB = nookStyles[hashCoords(seed, bx, bz, seamTag + 29) % nookStyles.length];
 
+        // When West Rail tracks run down the merged East seam (bx === -2, bz <= 0), shift promenade items
+        // sideways onto the spacious merged terrace so tracks remain 100% clear!
+        const isWrEastSeam = isEast && bx === -2 && bz <= 0;
+        const wrSideShift = isWrEastSeam ? (isWestRailSidingBz(bz) ? -14.2 : -10.5) : 0;
+
         // Map seam-local (alongSeam u, acrossSeam v) to block surface (sx, sz)
         const toSeamXZ = (u: number, v: number): [number, number] =>
-          isEast ? [35.0 + v, u] : [u, 35.0 + v];
+          isEast ? [35.0 + wrSideShift + v, u] : [u, 35.0 + v];
 
         // Orient centerpiece conversation area thoughtfully along/across the promenade
         const convRotY =
@@ -1083,7 +1107,7 @@ export function createPlazaGenerator(
             addSurfaceLamp(lbX, lbZ, false, seamTag + 7);
           }
 
-          // 3 pedestrians conversing naturally around the conversation area (well clear of benches/tables)
+          // 3 pedestrians conversing naturally around the conversation area (well clear of tracks & benches)
           const chatOffsets: Array<[number, number, number]> =
             convStyle === 'bistro'
               ? [
@@ -1108,6 +1132,7 @@ export function createPlazaGenerator(
             const [ox, oz, oRot] = chatOffsets[ci];
             const px = cxSeam + ox * cosC + oz * sinC;
             const pz = czSeam - ox * sinC + oz * cosC;
+            if (!isSurfacePropClear(px, pz, 0.8)) continue;
             seamConversationCrowd.push({
               x: px,
               z: pz,
@@ -1119,51 +1144,63 @@ export function createPlazaGenerator(
         }
 
         // Flanking extra bench nooks at u = -16.5 and u = +16.5
-        const flankingSpecs: Array<{ u: number; style: ParkBenchStyle; flip: number; tag: number }> = [
-          { u: -16.5, style: nookA, flip: 0, tag: seamTag + 41 },
-          { u: 16.5, style: nookB, flip: Math.PI, tag: seamTag + 59 },
+        // On West Rail seams, place one flanking nook west and one east of the tracks to frame both sides!
+        const flankingSpecs: Array<{ u: number; vOff: number; style: ParkBenchStyle; flip: number; tag: number }> = [
+          { u: -16.5, vOff: 0, style: nookA, flip: 0, tag: seamTag + 41 },
+          {
+            u: 16.5,
+            vOff: isWrEastSeam ? -wrSideShift * 2 : 0,
+            style: nookB,
+            flip: Math.PI,
+            tag: seamTag + 59,
+          },
         ];
         for (const fk of flankingSpecs) {
-          const [nx, nz] = toSeamXZ(fk.u, 0);
+          const [nx, nz] = toSeamXZ(fk.u, fk.vOff);
           const nRotY = (isEast ? Math.PI / 2 : 0) + fk.flip;
           addSurfaceBench(fk.style, nx, nz, nRotY);
-          const [lxLamp, lzLamp] = toSeamXZ(fk.u + (fk.u < 0 ? -3.8 : 3.8), fk.u < 0 ? 3.2 : -3.2);
+          const [lxLamp, lzLamp] = toSeamXZ(fk.u + (fk.u < 0 ? -3.8 : 3.8), fk.vOff + (fk.u < 0 ? 3.2 : -3.2));
           addSurfaceLamp(lxLamp, lzLamp, fk.u < 0, fk.tag);
           // Add an extra chatting pedestrian beside each bench nook
-          const [px, pz] = toSeamXZ(fk.u + (fk.u < 0 ? 3.2 : -3.2), fk.u < 0 ? -2.2 : 2.2);
-          seamConversationCrowd.push({
-            x: px,
-            z: pz,
-            y: 0.14,
-            rotY: Math.atan2(nx - px, nz - pz),
-            withLetter: false,
-          });
+          const [px, pz] = toSeamXZ(fk.u + (fk.u < 0 ? 3.2 : -3.2), fk.vOff + (fk.u < 0 ? -2.2 : 2.2));
+          if (isSurfacePropClear(px, pz, 0.8)) {
+            seamConversationCrowd.push({
+              x: px,
+              z: pz,
+              y: 0.14,
+              rotY: Math.atan2(nx - px, nz - pz),
+              withLetter: false,
+            });
+          }
         }
       };
 
       if (neighbors.east) buildOmittedRoadPromenade('east');
       if (neighbors.south) buildOmittedRoadPromenade('south');
 
-      // 3. 2x2 Quad Plaza Center Rotunda Pavilion at omitted intersection (35, 35)
-      if (neighbors.se && isSurfacePropClear(35.0, 35.0, 2.5)) {
+      // 3. 2x2 Quad Plaza Center Rotunda Pavilion at omitted intersection (shifted sideways off West Rail tracks!)
+      const isWrQuadSeam = bx === -2 && bz <= 0;
+      const pavX = isWrQuadSeam ? (isWestRailSidingBz(bz) ? 20.5 : 23.5) : 35.0;
+      const pavZ = 35.0;
+      if (neighbors.se && isSurfacePropClear(pavX, pavZ, 2.5)) {
         const pav = commonsArches.instantiateQuadPavilion(mats, !isSoftwareGl);
-        pav.position.set(35.0, 0.14, 35.0);
+        pav.position.set(pavX, 0.14, pavZ);
         surfaceGroup.add(pav);
         commonsArches.pushQuadPavilionColliders(
           colliders,
           cx,
           cz,
-          35.0,
-          35.0,
+          pavX,
+          pavZ,
           localBoxToWorldAABB
         );
         commonsArches.pushQuadPavilionShadowCasters(
           staticCasters,
           cx,
           cz,
-          35.0,
+          pavX,
           0.14,
-          35.0,
+          pavZ,
           pushStaticBoxCaster,
           pushStaticPrismCaster
         );
@@ -1172,9 +1209,9 @@ export function createPlazaGenerator(
           cx,
           cz,
           0,
-          35.0,
+          pavX,
           0.14 + 3.45,
-          35.0,
+          pavZ,
           0xffca78,
           18,
           24,
@@ -1182,17 +1219,28 @@ export function createPlazaGenerator(
           (hashCoords(seed, bx, bz, 991) % 628) / 100,
           false
         );
-        seamConversationCrowd.push(
-          { x: 35.0 - 1.9, z: 35.0, y: 0.14 + 0.088, rotY: Math.PI / 2, withLetter: true },
-          { x: 35.0 + 1.9, z: 35.0 + 0.4, y: 0.14 + 0.088, rotY: -Math.PI / 2 - 0.15, withLetter: false },
-          { x: 35.0, z: 35.0 - 2.1, y: 0.14 + 0.088, rotY: 0.1, withLetter: false }
-        );
+        for (const [dxp, dzp, rotp, wl] of [
+          [-1.9, 0, Math.PI / 2, true],
+          [1.9, 0.4, -Math.PI / 2 - 0.15, false],
+          [0, -2.1, 0.1, false],
+        ] as const) {
+          if (isSurfacePropClear(pavX + dxp, pavZ + dzp, 0.8)) {
+            seamConversationCrowd.push({
+              x: pavX + dxp,
+              z: pavZ + dzp,
+              y: 0.14 + 0.088,
+              rotY: rotp,
+              withLetter: wl,
+            });
+          }
+        }
       }
     }
 
     const [crowdEdgeX, crowdEdgeZ] = toSurfaceXZ(4.6, 31.8);
     const crowdEdgeY = getPlazaSurfaceY(neighbors, crowdEdgeX, crowdEdgeZ);
-    const isCrowdEdgeMerged = crowdEdgeY >= 0.14;
+    const isCrowdEdgeMerged =
+      crowdEdgeY >= 0.14 && !isPointInWestRailClearance(cx + crowdEdgeX, cz + crowdEdgeZ, 1.0);
     const plazaCrowd = [
       { x: -12.8, z: -13.4, y: 0.14, rotY: 0.7 + rng() * 0.7, withLetter: true },
       { x: 11.6, z: 14.2, y: 0.14, rotY: -0.9 + rng() * 0.6, withLetter: false },

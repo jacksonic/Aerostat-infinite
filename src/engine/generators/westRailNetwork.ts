@@ -15,63 +15,86 @@ import { isGreenYardBlock } from './greenYardPath';
  *
  * Single-track mainline between 20-block double-track passing sidings
  * (bz = -20, -40, -60, ..., spacing 1400m). Two terminal tracks at Union West
- * (Track 1 at x = -105.0, Track 2 at x = -98.2).
+ * (Track 1 at x = -105.0, Track 2 at x = -97.0).
+ * All open E-W street crossings are level grade crossings with animated
+ * crossing arms and alternating flashing red lights.
  */
 
 export const WEST_RAIL_SX = -1;
 export const WEST_RAIL_X = (WEST_RAIL_SX - 0.5) * GRID_STEP; // -105.0
-export const WEST_RAIL_TRACK2_X = -98.2; // Union West Terminal East track
-export const WEST_RAIL_SIDING_HALF_SEP = 2.55; // East NB -102.45, West SB -107.55 (5.10m c-t-c clears 3.36m trains)
+export const WEST_RAIL_TRACK2_X = -97.0; // Union West Terminal East track (8.0m c-t-c clears +33% 4.48m trains + island platform)
+export const WEST_RAIL_SIDING_HALF_SEP = 3.15; // East NB -101.85, West SB -108.15 (6.30m c-t-c clears 4.48m trains)
 export const WEST_RAIL_GAUGE = 1.435;
 
 export const WEST_RAIL_TERMINAL_BX = -1;
 export const WEST_RAIL_TERMINAL_BZ = 0;
 export const WEST_RAIL_TERMINAL_BUMPER_Z = 27.6;
-export const WEST_RAIL_TRACK2_STRAIGHT_Q = 28.0; // z = -28.0
-export const WEST_RAIL_TRACK2_MERGE_Q = 78.0; // z = -78.0 (50m smooth cosine S-curve)
+export const WEST_RAIL_TERMINAL_CENTER_Q = 10.6; // South loco nose at z=+26.05 (< 27.6), all 4 coach doors along Union West platforms
+export const WEST_RAIL_TRACK2_STRAIGHT_Q = 50.0; // z = -50.0 (straight through Union West & sz = 0 crossing)
+export const WEST_RAIL_TRACK2_MERGE_Q = 100.0; // z = -100.0 (50m smooth cosine S-curve onto mainline)
 
 export const WEST_RAIL_SIDING_INTERVAL_BLOCKS = 20;
 export const WEST_RAIL_SIDING_SPACING = WEST_RAIL_SIDING_INTERVAL_BLOCKS * GRID_STEP; // 1400.0m
-export const WEST_RAIL_SIDING_FLAT_HALF = 28.5; // 57.0m straight deck clears the 54.8m 4-car consist
-export const WEST_RAIL_SIDING_TAPER_END = 54.0; // 25.5m cosine S-curve turnout
+export const WEST_RAIL_SIDING_FLAT_HALF = 40.0; // 80.0m straight double-track clears the 73.3m +33% 4-car consist
+export const WEST_RAIL_SIDING_TAPER_END = 68.0; // 28.0m cosine S-curve turnout
 
 export const WEST_RAIL_HEAD_Y = 0.32;
 export const WEST_RAIL_FLOOR_Y = 1.15;
 export const WEST_RAIL_PLATFORM_Y = 1.15;
-export const WEST_RAIL_BRIDGE_DECK_Y = 6.40; // girders underside >= 5.65 -> +1.15m clear over 4.50m train roof
-export const WEST_RAIL_UNDERPASS_FLOOR_Y = -4.65; // rail bridge underside -0.52 -> 4.13m clear headroom
 
-// Timetable: intentionally much slower than subways (headway 240s vs 32–48s, max speed 17.5 m/s vs ~23–32 m/s).
-// Each leg (1400m): 12s raised-cosine accel (105m) + 68s cruise at 17.5 m/s (1190m) + 12s decel (105m) = 92s exact.
+// Timetable: unhurried mainline express (max speed 17.5 m/s, 48s dwell at terminal & every 20-block siding).
+// Each leg (1400m): 12s raised-cosine accel + 68s cruise + 12s decel = 92s exact.
+// Exact 48.0s simultaneous passing-siding meets at every siding k >= 1, zero single-track conflicts,
+// and Union West clears the sz = 0 crossing for 232s out of every 280s cycle.
 export const WEST_RAIL_MAX_SPEED = 17.5;
 export const WEST_RAIL_ACCEL_DUR = 12.0;
 export const WEST_RAIL_CRUISE_DUR = 68.0;
 export const WEST_RAIL_LEG_RUN_DUR = WEST_RAIL_ACCEL_DUR * 2 + WEST_RAIL_CRUISE_DUR; // 92.0s
-export const WEST_RAIL_SIDING_DWELL = 28.0;
-export const WEST_RAIL_LEG_DUR = WEST_RAIL_LEG_RUN_DUR + WEST_RAIL_SIDING_DWELL; // 120.0s
-export const WEST_RAIL_HEADWAY = 240.0;
-export const WEST_RAIL_TERMINAL_HALF_LAYOVER = 134.0; // 268s total terminal layover -> exact 28s meets at every siding
-export const WEST_RAIL_PHASE_OFFSET = 112.0; // At t=0: Train 0 waits ready to board on Track 1, Train 1 glides into Track 2
+export const WEST_RAIL_SIDING_DWELL = 48.0;
+export const WEST_RAIL_LEG_DUR = WEST_RAIL_LEG_RUN_DUR + WEST_RAIL_SIDING_DWELL; // 140.0s
+export const WEST_RAIL_HEADWAY = 280.0;
+export const WEST_RAIL_TERMINAL_HALF_LAYOVER = 24.0; // 48.0s total terminal layover
+export const WEST_RAIL_PHASE_OFFSET = -16.0; // At t=0: Train 0 is waiting & boarding at Union West Track 1 for 40s
 
-// Larger main-line scale 4-car luxury silver consist (54.8m total, 3.36m wide, walkable end-to-end)
+// +33% enlarged mainline-scale 4-car luxury silver streamliner consist (73.3m total, 4.48m wide, walkable end-to-end)
 export const WEST_RAIL_CAR_SPECS = [
-  { role: 'loco_n', sOffset: 20.5, length: 13.8, bogieHalf: 4.5, halfWidth: 1.68 },
-  { role: 'diner', sOffset: 6.8, length: 13.4, bogieHalf: 4.4, halfWidth: 1.66 },
-  { role: 'lounge', sOffset: -6.8, length: 13.4, bogieHalf: 4.4, halfWidth: 1.66 },
-  { role: 'loco_s', sOffset: -20.5, length: 13.8, bogieHalf: 4.5, halfWidth: 1.68 },
+  { role: 'loco_n', sOffset: 27.45, length: 18.4, bogieHalf: 6.0, halfWidth: 2.24 },
+  { role: 'diner', sOffset: 9.05, length: 17.8, bogieHalf: 5.85, halfWidth: 2.21 },
+  { role: 'lounge', sOffset: -9.05, length: 17.8, bogieHalf: 5.85, halfWidth: 2.21 },
+  { role: 'loco_s', sOffset: -27.45, length: 18.4, bogieHalf: 6.0, halfWidth: 2.24 },
 ] as const;
 
-export type WestRailCrossingKind = 'bridge' | 'underpass' | 'none';
+export const WEST_RAIL_CONSIST_HALF_LEN = 36.65;
+
+export type WestRailCrossingKind = 'grade' | 'none';
 
 export interface WestRailRoadCrossingEval {
   y: number;
   slopeX: number;
-  kind: 'bridge' | 'underpass';
+  kind: 'grade';
   sz: number;
   flatMinX: number;
   flatMaxX: number;
   flatHalfWest: number;
   flatHalfEast: number;
+}
+
+export interface WestRailGradeCrossingGeom {
+  sz: number;
+  worldZ: number;
+  deckMinX: number;
+  deckMaxX: number;
+  westGateX: number;
+  eastGateX: number;
+  trackXs: number[];
+}
+
+export interface WestRailGradeCrossingState {
+  active: boolean;
+  gateProgress: number; // 0 = vertical raised, 1 = horizontal lowered
+  flashing: boolean;
+  flashSide: 0 | 1;
+  geom: WestRailGradeCrossingGeom;
 }
 
 export interface WestRailCutoutRect {
@@ -87,7 +110,7 @@ export interface WestRailTrainState {
   z: number;
   x: number;
   dir: 1 | -1; // +1 = northbound (-Z), -1 = southbound (+Z)
-  terminalTrack: 0 | 1; // 0 = Track 1 West (-105.0), 1 = Track 2 East (-98.2)
+  terminalTrack: 0 | 1; // 0 = Track 1 West (-105.0), 1 = Track 2 East (-97.0)
   speedMps: number;
   speedNorm: number;
   doorOpen: number;
@@ -121,6 +144,67 @@ export function isWestRailRomanStatueDisplaced(seed: number, bx: number, bz: num
   return bx === -2 && isWestRailViaductAtBz(seed, bz);
 }
 
+/**
+ * Returns the world-X clearance envelope occupied by West Rail tracks, viaduct decks,
+ * and siding platforms at world Z `wz` (or null south of Union West Terminal).
+ */
+export function getWestRailClearanceXBounds(
+  wz: number,
+  extraPad = 0
+): { minX: number; maxX: number } | null {
+  if (wz > WEST_RAIL_TERMINAL_BUMPER_Z + 3.0) return null;
+  const q = Math.max(0, -wz);
+
+  // Union West Terminal + Track 2 turnout zone
+  if (q <= WEST_RAIL_TRACK2_MERGE_Q + 4.0) {
+    const t2x = evalWestRailTrackX(q, 1, 1).x;
+    const minTrackX = Math.min(WEST_RAIL_X, t2x);
+    const maxTrackX = Math.max(WEST_RAIL_X, t2x);
+    return {
+      minX: minTrackX - 4.4 - extraPad,
+      maxX: maxTrackX + 4.4 + extraPad,
+    };
+  }
+
+  // 20-block passing sidings & siding platforms
+  const k = Math.round(q / WEST_RAIL_SIDING_SPACING);
+  if (k >= 1) {
+    const ad = Math.abs(q - k * WEST_RAIL_SIDING_SPACING);
+    if (ad <= 30.5) {
+      // Covers both parallel tracks (-108.15, -101.85) AND both 3.4m siding platforms (-112.15, -97.85)
+      return {
+        minX: WEST_RAIL_X - 9.6 - extraPad,
+        maxX: WEST_RAIL_X + 9.6 + extraPad,
+      };
+    }
+    if (ad < WEST_RAIL_SIDING_TAPER_END + 4.0) {
+      const nbX = evalWestRailTrackX(q, 1, 0).x;
+      const sbX = evalWestRailTrackX(q, -1, 0).x;
+      return {
+        minX: Math.min(nbX, sbX) - 4.4 - extraPad,
+        maxX: Math.max(nbX, sbX) + 4.4 + extraPad,
+      };
+    }
+  }
+
+  // Single-track mainline (+33% 4.48m train + viaduct/ballast clearance)
+  return {
+    minX: WEST_RAIL_X - 4.4 - extraPad,
+    maxX: WEST_RAIL_X + 4.4 + extraPad,
+  };
+}
+
+/**
+ * Returns true if world position (wx, wz) falls inside the West Rail track/platform
+ * clearance envelope (used to keep fences, balustrades, statues, benches, trees, and
+ * plaza/garden props safely off the tracks).
+ */
+export function isPointInWestRailClearance(wx: number, wz: number, extraPad = 0): boolean {
+  const b = getWestRailClearanceXBounds(wz, extraPad);
+  if (!b) return false;
+  return wx >= b.minX && wx <= b.maxX;
+}
+
 // Local copy of E-W street openness (matches streetcarNetwork.isEWStreetOpen without circular imports)
 function isCorridorEWStreetOpen(seed: number, bx: number, sz: number): boolean {
   if (sz > 1) return false;
@@ -145,134 +229,68 @@ export function getWestRailCrossingKind(seed: number, sz: number): WestRailCross
   if (gNW && gNE && gSW && gSE) {
     return 'none';
   }
-  if (sz === 0 || gNW || gNE || gSW || gSE || Math.abs(sz) % 2 === 0) {
-    return 'bridge';
-  }
-  return 'underpass';
+  return 'grade';
 }
 
-export function getWestRailCrossingBounds(
+export function getWestRailGradeCrossingGeom(
   seed: number,
   sz: number
-): {
-  kind: 'bridge' | 'underpass';
-  flatMinX: number;
-  flatMaxX: number;
-  rampWestMinX: number;
-  rampEastMaxX: number;
-} | null {
-  const kind = getWestRailCrossingKind(seed, sz);
-  if (kind === 'none') return null;
-  if (kind === 'bridge') {
-    if (sz === 0) {
-      return {
-        kind,
-        flatMinX: -110.5,
-        flatMaxX: -94.0,
-        rampWestMinX: -134.0,
-        rampEastMaxX: -74.0,
-      };
-    }
-    const nearSiding = isWestRailSidingBz(sz) || isWestRailSidingBz(sz - 1);
-    const flatHalf = nearSiding ? 8.5 : 7.5;
-    return {
-      kind,
-      flatMinX: WEST_RAIL_X - flatHalf,
-      flatMaxX: WEST_RAIL_X + flatHalf,
-      rampWestMinX: -134.0,
-      rampEastMaxX: -76.0,
-    };
+): WestRailGradeCrossingGeom | null {
+  if (getWestRailCrossingKind(seed, sz) !== 'grade') return null;
+  const worldZ = (sz - 0.5) * GRID_STEP;
+  const q = -worldZ;
+
+  // Determine active track centerlines at this E-W street
+  const trackXs: number[] = [];
+  const xMain = evalWestRailTrackX(q, -1, 0).x;
+  trackXs.push(xMain);
+  if (q < WEST_RAIL_TRACK2_MERGE_Q) {
+    const xT2 = evalWestRailTrackX(q, 1, 1).x;
+    if (Math.abs(xT2 - xMain) > 0.25) trackXs.push(xT2);
+  } else {
+    const xNb = evalWestRailTrackX(q, 1, 0).x;
+    if (Math.abs(xNb - xMain) > 0.25) trackXs.push(xNb);
   }
-  const flatHalf = 7.0;
+  trackXs.sort((a, b) => a - b);
+
+  const minTx = trackXs[0];
+  const maxTx = trackXs[trackXs.length - 1];
+  const deckMinX = minTx - 3.35;
+  const deckMaxX = maxTx + 3.35;
   return {
-    kind,
-    flatMinX: WEST_RAIL_X - flatHalf,
-    flatMaxX: WEST_RAIL_X + flatHalf,
-    rampWestMinX: -134.0,
-    rampEastMaxX: -76.0,
+    sz,
+    worldZ,
+    deckMinX,
+    deckMaxX,
+    westGateX: deckMinX - 0.85,
+    eastGateX: deckMaxX + 0.85,
+    trackXs,
   };
 }
 
 /**
- * Evaluates road surface height and longitudinal X-slope for E-W road bridges
- * and underpasses crossing the West Rail corridor. Returns null outside the ramps.
+ * Road bridges and underpasses have been removed in favor of level grade crossings.
+ * Kept as a null-returning compatibility export so callers stay flat at y = 0.
  */
 export function evalWestRailRoadCrossingY(
-  seed: number,
-  wx: number,
-  wz: number,
-  roadHalfPad = 0.2
+  _seed: number,
+  _wx: number,
+  _wz: number,
+  _roadHalfPad = 0.2
 ): WestRailRoadCrossingEval | null {
-  const sz = Math.round(wz / GRID_STEP + 0.5);
-  if (sz > 0) return null;
-  const szZ = (sz - 0.5) * GRID_STEP;
-  if (Math.abs(wz - szZ) > STREET_WIDTH * 0.5 + roadHalfPad) return null;
-
-  const bounds = getWestRailCrossingBounds(seed, sz);
-  if (!bounds) return null;
-  if (wx < bounds.rampWestMinX || wx > bounds.rampEastMaxX) return null;
-
-  const peakY = bounds.kind === 'bridge' ? WEST_RAIL_BRIDGE_DECK_Y : WEST_RAIL_UNDERPASS_FLOOR_Y;
-  const flatMinX = bounds.flatMinX;
-  const flatMaxX = bounds.flatMaxX;
-  const flatHalfWest = WEST_RAIL_X - flatMinX;
-  const flatHalfEast = flatMaxX - WEST_RAIL_X;
-
-  if (wx >= flatMinX && wx <= flatMaxX) {
-    return { y: peakY, slopeX: 0, kind: bounds.kind, sz, flatMinX, flatMaxX, flatHalfWest, flatHalfEast };
-  }
-  if (wx < flatMinX) {
-    const span = flatMinX - bounds.rampWestMinX;
-    const t = Math.max(0, Math.min(1, (wx - bounds.rampWestMinX) / span));
-    const h = 0.5 * (1 - Math.cos(Math.PI * t));
-    const dhDt = 0.5 * Math.PI * Math.sin(Math.PI * t);
-    return {
-      y: peakY * h,
-      slopeX: (peakY * dhDt) / span,
-      kind: bounds.kind,
-      sz,
-      flatMinX,
-      flatMaxX,
-      flatHalfWest,
-      flatHalfEast,
-    };
-  }
-  const span = bounds.rampEastMaxX - flatMaxX;
-  const t = Math.max(0, Math.min(1, (wx - flatMaxX) / span));
-  const h = 0.5 * (1 + Math.cos(Math.PI * t));
-  const dhDt = -0.5 * Math.PI * Math.sin(Math.PI * t);
-  return {
-    y: peakY * h,
-    slopeX: (peakY * dhDt) / span,
-    kind: bounds.kind,
-    sz,
-    flatMinX,
-    flatMaxX,
-    flatHalfWest,
-    flatHalfEast,
-  };
+  void STREET_WIDTH;
+  return null;
 }
 
 /**
- * Block-local asphalt cutout rectangles for depressed underpass roadways so
- * flat y=0 asphalt planes never cover the sunken road opening.
+ * Underpasses have been removed; returns an empty cutout list.
  */
 export function getWestRailUnderpassCutoutsForBlock(
-  seed: number,
-  bx: number,
-  bz: number
+  _seed: number,
+  _bx: number,
+  _bz: number
 ): WestRailCutoutRect[] {
-  if (!isWestRailCorridorBlock(bx, bz)) return [];
-  const out: WestRailCutoutRect[] = [];
-  const xMin = bx === -2 ? 6.0 : -35.0;
-  const xMax = bx === -2 ? 35.0 : -6.0;
-  if (getWestRailCrossingKind(seed, bz) === 'underpass') {
-    out.push({ minX: xMin, maxX: xMax, minZ: -35.0, maxZ: -29.0 });
-  }
-  if (getWestRailCrossingKind(seed, bz + 1) === 'underpass') {
-    out.push({ minX: xMin, maxX: xMax, minZ: 29.0, maxZ: 35.0 });
-  }
-  return out;
+  return [];
 }
 
 /**
@@ -286,7 +304,7 @@ export function evalWestRailTrackX(
 ): { x: number; dxDq: number } {
   // Union West Terminal Track 2 turnout (east platform track merging onto mainline x = -105)
   if (terminalTrack === 1 && q < WEST_RAIL_TRACK2_MERGE_Q) {
-    const dxTotal = WEST_RAIL_TRACK2_X - WEST_RAIL_X; // +6.8m
+    const dxTotal = WEST_RAIL_TRACK2_X - WEST_RAIL_X; // +8.0m
     if (q <= WEST_RAIL_TRACK2_STRAIGHT_Q) {
       return { x: WEST_RAIL_TRACK2_X, dxDq: 0 };
     }
@@ -297,7 +315,7 @@ export function evalWestRailTrackX(
     return { x: WEST_RAIL_X + dxTotal * blend, dxDq: dxTotal * dBlendDq };
   }
 
-  // 20-block passing sidings: NB (dir = +1) takes East track (-102.65), SB (dir = -1) takes West track (-107.35)
+  // 20-block passing sidings: NB (dir = +1) takes East track (-101.85), SB (dir = -1) takes West track (-108.15)
   const k = Math.round(q / WEST_RAIL_SIDING_SPACING);
   if (k >= 1) {
     const centerQ = k * WEST_RAIL_SIDING_SPACING;
@@ -369,23 +387,23 @@ function evalDoorCurve(dwellElapsed: number, dwellTotal: number): number {
  * terminal track assignment at simulation time `elapsed`.
  *
  * Each trainId runs:
- *   SB arrival:       t ∈ [-∞ .. -TERMINAL_HALF_LAYOVER] (q decreasing to 0)
- *   Terminal layover: t ∈ [-TERMINAL_HALF_LAYOVER .. +TERMINAL_HALF_LAYOVER] (q = 0, doors open)
- *   NB departure:     t ∈ [+TERMINAL_HALF_LAYOVER .. +∞] (q increasing from 0)
+ *   SB arrival:       t ∈ [-∞ .. -TERMINAL_HALF_LAYOVER] (q decreasing to TERMINAL_CENTER_Q)
+ *   Terminal layover: t ∈ [-TERMINAL_HALF_LAYOVER .. +TERMINAL_HALF_LAYOVER] (q = TERMINAL_CENTER_Q, doors open)
+ *   NB departure:     t ∈ [+TERMINAL_HALF_LAYOVER .. +∞] (q increasing from TERMINAL_CENTER_Q)
  *
- * Algebraic meet check (T = 134, L = 120, H = 240, run = 92, dwell = 28):
- *   NB train n dwells at siding k ∈ [134 + 120k - 28, 134 + 120k] = [106 + 120k, 134 + 120k]
- *   SB train n + k + 1 has t_sb = t - 240(k + 1) -> dwells at siding k when
- *     -t_sb ∈ [134 + 120(k-1) + 92, 134 + 120k] = [106 + 120k, 134 + 120k]
- *   EXACT 28.0s simultaneous meet at every siding k >= 1!
+ * Algebraic meet check (T = 24, L = 140, H = 280, run = 92, dwell = 48):
+ *   NB train n dwells at siding k ∈ [140k - 24, 140k + 24]
+ *   SB train n + k has t_sb = t - 280k -> dwells at siding k when
+ *     280k - t ∈ [140k - 24, 140k + 24] -> t ∈ [140k - 24, 140k + 24]
+ *   EXACT 48.0s simultaneous meet at every siding k >= 1, zero single-track conflicts!
  */
 export function evalWestRailTrainById(
   trainId: number,
   elapsed: number,
   out: WestRailTrainState = {
     trainId: 0,
-    q: 0,
-    z: 0,
+    q: WEST_RAIL_TERMINAL_CENTER_Q,
+    z: -WEST_RAIL_TERMINAL_CENTER_Q,
     x: WEST_RAIL_X,
     dir: 1,
     terminalTrack: 0,
@@ -399,8 +417,9 @@ export function evalWestRailTrainById(
 ): WestRailTrainState {
   const t = elapsed + WEST_RAIL_PHASE_OFFSET - trainId * WEST_RAIL_HEADWAY;
   const terminalTrack: 0 | 1 = ((trainId % 2) + 2) % 2 === 0 ? 0 : 1;
+  const leg0Scale = (WEST_RAIL_SIDING_SPACING - WEST_RAIL_TERMINAL_CENTER_Q) / WEST_RAIL_SIDING_SPACING;
 
-  let q = 0;
+  let q = WEST_RAIL_TERMINAL_CENTER_Q;
   let dir: 1 | -1 = 1;
   let speedMps = 0;
   let doorOpen = 0;
@@ -409,7 +428,7 @@ export function evalWestRailTrainById(
   let statusLabel = 'SILVER ZEPHYR';
 
   if (Math.abs(t) <= WEST_RAIL_TERMINAL_HALF_LAYOVER) {
-    q = 0;
+    q = WEST_RAIL_TERMINAL_CENTER_Q;
     dir = t >= 0 ? 1 : -1;
     atStationIdx = 0;
     atTerminal = true;
@@ -422,8 +441,13 @@ export function evalWestRailTrainById(
     const lt = tOut - legIdx * WEST_RAIL_LEG_DUR;
     if (lt < WEST_RAIL_LEG_RUN_DUR) {
       const m = evalWestRailLegMotion(lt);
-      q = legIdx * WEST_RAIL_SIDING_SPACING + m.dist;
-      speedMps = m.speed;
+      if (legIdx === 0) {
+        q = WEST_RAIL_TERMINAL_CENTER_Q + m.dist * leg0Scale;
+        speedMps = m.speed * leg0Scale;
+      } else {
+        q = legIdx * WEST_RAIL_SIDING_SPACING + m.dist;
+        speedMps = m.speed;
+      }
       statusLabel = `NORTHBOUND · TO SECTOR ${(legIdx + 1) * WEST_RAIL_SIDING_INTERVAL_BLOCKS}`;
     } else {
       q = (legIdx + 1) * WEST_RAIL_SIDING_SPACING;
@@ -438,8 +462,13 @@ export function evalWestRailTrainById(
     const lt = tIn - legIdx * WEST_RAIL_LEG_DUR;
     if (lt < WEST_RAIL_LEG_RUN_DUR) {
       const m = evalWestRailLegMotion(lt);
-      q = legIdx * WEST_RAIL_SIDING_SPACING + m.dist;
-      speedMps = m.speed;
+      if (legIdx === 0) {
+        q = WEST_RAIL_TERMINAL_CENTER_Q + m.dist * leg0Scale;
+        speedMps = m.speed * leg0Scale;
+      } else {
+        q = legIdx * WEST_RAIL_SIDING_SPACING + m.dist;
+        speedMps = m.speed;
+      }
       statusLabel = legIdx === 0 ? 'SOUTHBOUND · UNION WEST' : `SOUTHBOUND · TO SECTOR ${legIdx * WEST_RAIL_SIDING_INTERVAL_BLOCKS}`;
     } else {
       q = (legIdx + 1) * WEST_RAIL_SIDING_SPACING;
@@ -485,7 +514,7 @@ export function findActiveWestRailTrainIds(
     for (let id = idLo; id <= idHi; id++) ids.add(id);
   };
 
-  if (minQ <= 60) {
+  if (minQ <= 80) {
     pushRange(-WEST_RAIL_TERMINAL_HALF_LAYOVER, WEST_RAIL_TERMINAL_HALF_LAYOVER);
   }
   const tLegMin = Math.floor(minQ / WEST_RAIL_SIDING_SPACING) * WEST_RAIL_LEG_DUR;
@@ -495,3 +524,97 @@ export function findActiveWestRailTrainIds(
 
   return Array.from(ids);
 }
+
+const _crossingTrainScratch = evalWestRailTrainById(0, 0);
+
+/**
+ * Evaluates live grade-crossing gate arm angle progress [0=up .. 1=down] and
+ * alternating flashing red light state for E-W street `sz` at simulation time `elapsed`.
+ */
+export function evalWestRailGradeCrossingState(
+  seed: number,
+  sz: number,
+  elapsed: number
+): WestRailGradeCrossingState | null {
+  const geom = getWestRailGradeCrossingGeom(seed, sz);
+  if (!geom) return null;
+
+  const qCross = -geom.worldZ;
+  const ids = findActiveWestRailTrainIds(elapsed, qCross, 230.0);
+  let gateProgress = 0;
+
+  for (let i = 0; i < ids.length; i++) {
+    evalWestRailTrainById(ids[i], elapsed, _crossingTrainScratch);
+    const qMin = _crossingTrainScratch.q - WEST_RAIL_CONSIST_HALF_LEN - 1.5;
+    const qMax = _crossingTrainScratch.q + WEST_RAIL_CONSIST_HALF_LEN + 1.5;
+
+    let demand = 0;
+    if (qMin <= qCross + 10.0 && qMax >= qCross - 10.0) {
+      demand = 1.0;
+    } else if (
+      (_crossingTrainScratch.dir === 1 && qMax < qCross) ||
+      (_crossingTrainScratch.dir === -1 && qMin > qCross)
+    ) {
+      // Approaching crossing: lower smoothly from 155m out to fully closed at 95m out
+      const gap = _crossingTrainScratch.dir === 1 ? qCross - qMax : qMin - qCross;
+      if (gap < 155.0) {
+        const u = Math.max(0, Math.min(1, (155.0 - gap) / 60.0));
+        demand = 0.5 * (1 - Math.cos(Math.PI * u));
+      }
+    } else {
+      // Departing crossing: stay closed until 14m clear, then raise smoothly over 34m
+      const gap = _crossingTrainScratch.dir === 1 ? qMin - qCross : qCross - qMax;
+      if (gap < 48.0) {
+        const u = Math.max(0, Math.min(1, (48.0 - gap) / 34.0));
+        demand = 0.5 * (1 - Math.cos(Math.PI * u));
+      }
+    }
+    if (demand > gateProgress) gateProgress = demand;
+  }
+
+  const flashing = gateProgress > 0.03;
+  const flashSide: 0 | 1 = ((Math.floor(elapsed * 3.2) % 2) + 2) % 2 === 0 ? 0 : 1;
+  return {
+    active: flashing,
+    gateProgress,
+    flashing,
+    flashSide,
+    geom,
+  };
+}
+
+/**
+ * Computes a speed cap for an E-W road vehicle approaching an active West Rail level
+ * grade crossing so cars and trucks stop cleanly behind lowered crossing arms.
+ * Returns null if no crossing stop is needed.
+ */
+export function evalWestRailCrossingVehicleCap(
+  seed: number,
+  x: number,
+  z: number,
+  fwdX: number,
+  elapsed: number,
+  vehicleHalfLen: number
+): { maxSpeed: number; urgentStop: boolean } | null {
+  if (Math.abs(fwdX) < 0.65 || z > 10.0) return null;
+  if (x < WEST_RAIL_X - 42.0 || x > WEST_RAIL_X + 46.0) return null;
+  const sz = Math.round(z / GRID_STEP + 0.5);
+  if (sz > 0) return null;
+  const szZ = (sz - 0.5) * GRID_STEP;
+  if (Math.abs(z - szZ) > 6.5) return null;
+
+  const state = evalWestRailGradeCrossingState(seed, sz, elapsed);
+  if (!state || state.gateProgress <= 0.10) return null;
+
+  // Distance from front bumper to the approach stop line just outside the crossing gate arm
+  const stopX = fwdX > 0 ? state.geom.westGateX - 1.55 : state.geom.eastGateX + 1.55;
+  const distToStop = fwdX > 0 ? stopX - (x + vehicleHalfLen) : (x - vehicleHalfLen) - stopX;
+  if (distToStop < -0.5 || distToStop > 24.0) return null;
+  if (distToStop <= 0.6) {
+    return { maxSpeed: 0, urgentStop: true };
+  }
+  const brakeSpeed = Math.sqrt(2.0 * 3.2 * Math.max(0, distToStop - 0.4));
+  return { maxSpeed: brakeSpeed, urgentStop: distToStop < 2.2 };
+}
+
+

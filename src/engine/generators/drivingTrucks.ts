@@ -25,7 +25,7 @@ import {
   isTruckEWRoadOpen,
   isTruckNSRoadOpen,
 } from './truckYards';
-import { evalWestRailRoadCrossingY } from './westRailNetwork';
+import { evalWestRailCrossingVehicleCap } from './westRailNetwork';
 import {
   VAN_CARGO_FLOOR_Y,
   VAN_FRONT_WHEEL_X,
@@ -2067,6 +2067,7 @@ export function createDrivingTruckSystem(
 
   function stepPhysics(
     delta: number,
+    elapsed: number,
     playerPos: THREE.Vector3,
     externalObstacles: readonly TrafficVehicleObstacle[]
   ): void {
@@ -2224,12 +2225,20 @@ export function createDrivingTruckSystem(
         }
       }
 
+      const railGateCap = !isRevPhase
+        ? evalWestRailCrossingVehicleCap(seed, actor.x, actor.z, actor.fwdX, elapsed, TRUCK_HALF_LEN)
+        : null;
+      if (railGateCap) {
+        actor.yielding = true;
+      }
+
       let desiredSpeedMag = Math.min(
         lookaheadLimit,
         endStopCap,
-        yieldDecision.targetMaxSpeed
+        yieldDecision.targetMaxSpeed,
+        railGateCap ? railGateCap.maxSpeed : 99
       );
-      if (yieldDecision.urgentStop) desiredSpeedMag = 0;
+      if (yieldDecision.urgentStop || railGateCap?.urgentStop) desiredSpeedMag = 0;
 
       const curSpeedMag = Math.abs(actor.signedSpeed);
       let accelMag = 0;
@@ -2632,14 +2641,14 @@ export function createDrivingTruckSystem(
 
   function update(
     delta: number,
-    _elapsed: number,
+    elapsed: number,
     playerPos: THREE.Vector3,
     playerYaw: number,
     frustum: THREE.Frustum,
     externalObstacles: readonly TrafficVehicleObstacle[],
     options?: { hideForHotel?: boolean }
   ): DrivingTruckAudioStatus {
-    stepPhysics(delta, playerPos, externalObstacles);
+    stepPhysics(delta, elapsed, playerPos, externalObstacles);
 
     const hideForHotel = Boolean(options?.hideForHotel);
     lastHideForHotel = hideForHotel;
@@ -2717,10 +2726,9 @@ export function createDrivingTruckSystem(
       slot.root.visible = inRangeAndFrustum;
       if (!inRangeAndFrustum) continue;
 
-      const crossing = evalWestRailRoadCrossingY(seed, actor.x, actor.z, 1.0);
-      slot.root.position.set(actor.x, crossing ? crossing.y : actor.y, actor.z);
+      slot.root.position.set(actor.x, actor.y, actor.z);
       slot.root.rotation.y = actor.yaw;
-      slot.root.rotation.x = crossing ? -Math.atan(crossing.slopeX * actor.fwdX) : 0;
+      slot.root.rotation.x = 0;
 
       slot.bodyPivot.position.set(actor.cabLatJiggle, BODY_PIVOT_Y + actor.cabBounceY, 0);
       slot.bodyPivot.rotation.set(actor.cabPitchRad, 0, actor.cabRollRad);
@@ -2978,10 +2986,9 @@ export function createDrivingTruckSystem(
       if (actors[i].id !== truckId) continue;
       const actor = actors[i];
       const slot = visualSlots[i];
-      const crossing = evalWestRailRoadCrossingY(seed, actor.x, actor.z, 1.0);
-      slot.root.position.set(actor.x, crossing ? crossing.y : actor.y, actor.z);
+      slot.root.position.set(actor.x, actor.y, actor.z);
       slot.root.rotation.y = actor.yaw;
-      slot.root.rotation.x = crossing ? -Math.atan(crossing.slopeX * actor.fwdX) : 0;
+      slot.root.rotation.x = 0;
       slot.bodyPivot.position.set(actor.cabLatJiggle, BODY_PIVOT_Y + actor.cabBounceY, 0);
       slot.bodyPivot.rotation.set(actor.cabPitchRad, 0, actor.cabRollRad);
       slot.root.updateMatrixWorld(true);

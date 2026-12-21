@@ -39,6 +39,7 @@ import {
   MAIN_STAIR_TOP_Z,
   SubwayStationGenerator,
 } from './subwayStation';
+import { isPointInWestRailClearance } from './westRailNetwork';
 
 const _instDummy = new THREE.Object3D();
 
@@ -554,9 +555,22 @@ export function createZoneBlocksGenerator(
     if (addFence) {
       const fz = depth * 0.5 + porchD + 4.4;
       const halfSpan = width * 0.5 + 1.4;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const isFencePtClear = (fxLocal: number, fzLocal: number): boolean => {
+        const blkX = lx + fxLocal * cosY + fzLocal * sinY;
+        const blkZ = lz - fxLocal * sinY + fzLocal * cosY;
+        const [wx, wz] = localToWorldXZ(blkX, blkZ, cx, cz, rotSteps);
+        return !isPointInWestRailClearance(wx, wz, 0.45);
+      };
       for (const sgn of [-1, 1] as const) {
         const segLen = Math.max(1.2, halfSpan - 1.0);
         const mx = sgn * (1.0 + segLen * 0.5);
+        const endA = sgn * 1.0;
+        const endB = sgn * (1.0 + segLen);
+        if (!isFencePtClear(mx, fz) || !isFencePtClear(endA, fz) || !isFencePtClear(endB, fz)) {
+          continue;
+        }
         addPart(segLen, 0.08, 0.07, mx, 0.72, fz, whiteTrimMat);
         addPart(segLen, 0.08, 0.07, mx, 0.28, fz, whiteTrimMat);
         const pickets = Math.max(4, Math.floor(segLen / 0.38));
@@ -1419,10 +1433,17 @@ export function createZoneBlocksGenerator(
       }
     }
 
-    // Dry-stone walls & wooden split-rail fences bordering village lanes
+    // Dry-stone walls bordering village lanes (trimmed cleanly clear of West Rail tracks & sidings!)
     for (const sgn of [-1, 1] as const) {
-      addBox(18.0, 0.85, 0.55, sgn * 16.0, 0.44, 28.5, stoneWallMat);
-      addBox(18.0, 0.85, 0.55, sgn * 16.0, 0.44, -28.5, stoneWallMat);
+      for (const wzOff of [-28.5, 28.5] as const) {
+        let xMin = sgn < 0 ? -25.0 : 7.0;
+        let xMax = sgn < 0 ? -7.0 : 25.0;
+        while (xMin < xMax - 1.0 && isPointInWestRailClearance(cx + xMin, cz + wzOff, 0.5)) xMin += 1.0;
+        while (xMax > xMin + 1.0 && isPointInWestRailClearance(cx + xMax, cz + wzOff, 0.5)) xMax -= 1.0;
+        if (xMax - xMin >= 2.0) {
+          addBox(xMax - xMin, 0.85, 0.55, (xMin + xMax) * 0.5, 0.44, wzOff, stoneWallMat);
+        }
+      }
     }
 
     // Rustic village lantern posts
@@ -1595,19 +1616,35 @@ export function createZoneBlocksGenerator(
     const pumpkinMats: THREE.Matrix4[] = [];
     const hayMats: THREE.Matrix4[] = [];
 
-    // Helper: split-rail wooden fence segment
+    // Helper: split-rail wooden fence segment (clips cleanly around West Rail tracks & siding platforms!)
     const pushSplitRailFence = (x0: number, z0: number, x1: number, z1: number) => {
       const len = Math.hypot(x1 - x0, z1 - z0);
       const spans = Math.max(1, Math.round(len / 3.4));
       const ang = Math.atan2(x1 - x0, z1 - z0);
       for (let i = 0; i <= spans; i++) {
         const t = i / spans;
-        pushMatrix(woodFenceMats, THREE.MathUtils.lerp(x0, x1, t), 0.62, THREE.MathUtils.lerp(z0, z1, t), 0.14, 1.24, 0.14);
+        const px = THREE.MathUtils.lerp(x0, x1, t);
+        const pz = THREE.MathUtils.lerp(z0, z1, t);
+        if (isPointInWestRailClearance(cx + px, cz + pz, 0.45)) continue;
+        pushMatrix(woodFenceMats, px, 0.62, pz, 0.14, 1.24, 0.14);
       }
       for (let i = 0; i < spans; i++) {
+        const t0 = i / spans;
+        const t1 = (i + 1) / spans;
         const tm = (i + 0.5) / spans;
+        const xa = THREE.MathUtils.lerp(x0, x1, t0);
+        const za = THREE.MathUtils.lerp(z0, z1, t0);
+        const xb = THREE.MathUtils.lerp(x0, x1, t1);
+        const zb = THREE.MathUtils.lerp(z0, z1, t1);
         const mx = THREE.MathUtils.lerp(x0, x1, tm);
         const mz = THREE.MathUtils.lerp(z0, z1, tm);
+        if (
+          isPointInWestRailClearance(cx + mx, cz + mz, 0.45) ||
+          isPointInWestRailClearance(cx + xa, cz + za, 0.35) ||
+          isPointInWestRailClearance(cx + xb, cz + zb, 0.35)
+        ) {
+          continue;
+        }
         const sl = len / spans + 0.12;
         pushMatrix(woodFenceMats, mx, 0.96, mz, 0.09, 0.11, sl, 0, ang, 0);
         pushMatrix(woodFenceMats, mx, 0.5, mz, 0.09, 0.11, sl, 0, ang, 0);
@@ -1783,9 +1820,16 @@ export function createZoneBlocksGenerator(
     } else if (farmType === 2) {
       // ARCHETYPE 2: Geometric Apple / Fruit Orchard & Stone Cider Press Barn
       blockLabel = 'Country Apple Orchard';
-      // Low dry-stone orchard wall along south & west
-      addBox(22.0, 0.88, 0.65, -16.5, 0.44, 27.6, stoneWallMat);
-      addBox(22.0, 0.88, 0.65, 16.5, 0.44, 27.6, stoneWallMat);
+      // Low dry-stone orchard wall along south (trimmed cleanly clear of West Rail tracks/sidings!)
+      for (const sgn of [-1, 1] as const) {
+        let xMin = sgn < 0 ? -27.5 : 5.5;
+        let xMax = sgn < 0 ? -5.5 : 27.5;
+        while (xMin < xMax - 1.0 && isPointInWestRailClearance(cx + xMin, cz + 27.6, 0.6)) xMin += 1.0;
+        while (xMax > xMin + 1.0 && isPointInWestRailClearance(cx + xMax, cz + 27.6, 0.6)) xMax -= 1.0;
+        if (xMax - xMin >= 2.0) {
+          addBox(xMax - xMin, 0.88, 0.65, (xMin + xMax) * 0.5, 0.44, 27.6, stoneWallMat);
+        }
+      }
       // Dirt orchard cart track up center
       addBox(4.4, 0.05, 56.0, 0, 0.035, 0, dirtRoadMat);
       // Ordered grid of fruiting apple trees with red apple speckles & wooden crates

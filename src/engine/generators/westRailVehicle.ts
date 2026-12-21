@@ -9,25 +9,35 @@ import {
   extrudeTemplateIntoBuffer,
   sphereIntersectsCone,
 } from '../shadowVolumes';
+import { GRID_STEP } from './shared';
 import {
   WEST_RAIL_CAR_SPECS,
   WEST_RAIL_FLOOR_Y,
   WEST_RAIL_HEAD_Y,
+  WEST_RAIL_X,
   WestRailTrainState,
+  evalWestRailGradeCrossingState,
   evalWestRailTrackX,
   evalWestRailTrainById,
   findActiveWestRailTrainIds,
 } from './westRailNetwork';
 
 /**
- * Luxury 1930s Silver Streamliner Diesel Train System ("Silver Zephyr · West Express").
+ * Refined +33% Enlarged Luxury 1930s Silver Streamliner Diesel Train System
+ * ("Silver Zephyr · West Express") + Animated Level Grade Crossing Gates & Lights.
  *
- * Larger main-line scale (3.36m wide, 4.50m tall, 54.8m 4-car articulated consist),
- * fully walkable from North EMD Cab ↔ Engine Hallway ↔ Dining Coach ↔ Parlor Lounge ↔ Engine Hallway ↔ South EMD Cab:
- *   Car 0 (North): 1930s EMD E-unit bulldog slant-nose diesel locomotive (walkable engine hallway + panoramic front cab)
- *   Car 1:         Luxury fluted-silver Dining Coach (true pierced windows, real openable vestibule doors, linen booths)
- *   Car 2:         Luxury fluted-silver Parlor-Observation Lounge (pierced windows, swivel club chairs, brass lamps)
- *   Car 3 (South): 1930s EMD E-unit bulldog slant-nose diesel locomotive (reversed, walkable engine hallway + front cab)
+ * Full mainline scale (4.48m wide, ~5.82m tall, 73.3m 4-car articulated consist),
+ * with smooth curved turtle-back aerodynamic roofs (zero cylinder roofs), sealed hull
+ * joints, sculpted 3D rounded bulldog locomotive noses, rich Art Deco exterior & interior
+ * details, and walkable end-to-end interiors:
+ *   Car 0 (North): 1930s EMD E-unit rounded bulldog-nose diesel locomotive (engine hallway + panoramic cab)
+ *   Car 1:         Luxury fluted-silver Dining Coach (pierced windows, openable vestibule doors, linen booths)
+ *   Car 2:         Luxury fluted-silver Parlor-Observation Lounge (club chairs, cocktail bar, brass lamps)
+ *   Car 3 (South): 1930s EMD E-unit rounded bulldog-nose diesel locomotive (reversed)
+ *
+ * Also manages pooled animated level grade-crossing assemblies (black-and-white striped
+ * lowering crossing arms, "RAILROAD CROSSING" crossbucks, and alternating flashing red lights)
+ * at all open E-W street crossings along the West Rail corridor.
  */
 
 export interface WestRailCarPose {
@@ -87,11 +97,11 @@ function makeFlutedSilverTexture(): THREE.CanvasTexture | null {
   ctx.fillStyle = '#dde3eb';
   ctx.fillRect(0, 0, 256, 256);
   for (let y = 0; y < 256; y += 8) {
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = '#fafcff';
     ctx.fillRect(0, y, 256, 2);
     ctx.fillStyle = '#d1d9e4';
     ctx.fillRect(0, y + 2, 256, 2);
-    ctx.fillStyle = '#8b96a6';
+    ctx.fillStyle = '#8793a4';
     ctx.fillRect(0, y + 4, 256, 2);
     ctx.fillStyle = '#bfc8d4';
     ctx.fillRect(0, y + 6, 256, 2);
@@ -99,7 +109,7 @@ function makeFlutedSilverTexture(): THREE.CanvasTexture | null {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 1);
+  tex.repeat.set(5, 1);
   return tex;
 }
 
@@ -110,10 +120,10 @@ function makeLouverGrilleTexture(): THREE.CanvasTexture | null {
   c.height = 64;
   const ctx = c.getContext('2d');
   if (!ctx) return null;
-  ctx.fillStyle = '#252b32';
+  ctx.fillStyle = '#232930';
   ctx.fillRect(0, 0, 128, 64);
   for (let y = 4; y < 60; y += 6) {
-    ctx.fillStyle = '#cdd6e0';
+    ctx.fillStyle = '#cfd8e2';
     ctx.fillRect(4, y, 120, 2);
   }
   const tex = new THREE.CanvasTexture(c);
@@ -122,41 +132,355 @@ function makeLouverGrilleTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+function makeGateArmStripeTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#f4f2eb';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.fillStyle = '#181a1d';
+  for (let x = -64; x < 320; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 16, 0);
+    ctx.lineTo(x + 36, 64);
+    ctx.lineTo(x + 20, 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(2, 1);
+  return tex;
+}
+
+function makeCrossbuckTexture(label: string): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#f5f3ec';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.strokeStyle = '#15171a';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(3, 3, 250, 58);
+  ctx.fillStyle = '#15171a';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 128, 34);
+  return new THREE.CanvasTexture(c);
+}
+
+function makeNumberboardTexture(text: string): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#161a20';
+  ctx.fillRect(0, 0, 128, 64);
+  ctx.strokeStyle = '#d4dce6';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 120, 56);
+  ctx.fillStyle = '#fff3cf';
+  ctx.font = 'bold 36px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 64, 34);
+  return new THREE.CanvasTexture(c);
+}
+
 /**
- * Smooth sculpted lower bulldog nose prow for 1930s EMD E-unit.
- * Stays cleanly below the cab windshield sill (y <= 1.98 above railhead) so the
- * panoramic split-vee cab windshield above it is 100% open and see-through!
+ * Evaluates a smooth aerodynamic 1930s streamliner turtle-back roof arch height
+ * y(u) for normalized lateral coordinate u ∈ [-1, 1].
+ * Curves gently across the crown and rolls smoothly down into rounded eaves
+ * that tuck cleanly over the upper side walls with zero sharp corners or gaps.
  */
-function createEmdLowerNoseGeo(width: number, noseLen: number): THREE.ExtrudeGeometry {
+function evalStreamlinerRoofArchY(u: number, rise: number, eaveDrop: number): number {
+  const au = Math.min(1, Math.abs(u));
+  // Smooth superelliptical turtle-back arch: flat broad crown + rounded eave shoulder
+  const arch = Math.pow(Math.max(0, 1 - Math.pow(au, 2.55)), 0.56);
+  return arch * rise - eaveDrop * Math.pow(au, 4.0);
+}
+
+/**
+ * Extruded smooth curved streamliner roof shell with solid closed end-cap crowns
+ * (replaces the old faceted CylinderGeometry roof). Centered on Z ∈ [-length/2, +length/2],
+ * baseline y = 0 sits at the top of the side walls (eaves tuck down by eaveDrop to seal!).
+ */
+function createStreamlinerRoofGeo(
+  halfW: number,
+  rise: number,
+  length: number,
+  eaveDrop = 0.14
+): THREE.ExtrudeGeometry {
+  const segs = 28;
   const shape = new THREE.Shape();
-  // 2D shape in (zForward, yAboveRail) -> rotated so +X becomes +Z
-  shape.moveTo(0, 0.72);
-  shape.lineTo(noseLen * 0.76, 0.72);
-  shape.quadraticCurveTo(noseLen * 1.04, 0.78, noseLen, 1.48);
-  shape.quadraticCurveTo(noseLen * 0.96, 1.98, noseLen * 0.56, 2.02);
-  shape.lineTo(0, 2.02);
+  const outerHalfW = halfW + 0.035;
+  shape.moveTo(-outerHalfW, -eaveDrop);
+  for (let i = 0; i <= segs; i++) {
+    const u = -1 + (2 * i) / segs;
+    const x = u * outerHalfW;
+    const y = evalStreamlinerRoofArchY(u, rise, eaveDrop);
+    shape.lineTo(x, y);
+  }
+  shape.lineTo(outerHalfW, -eaveDrop);
+  // Subtle concave inner ceiling vault (solidly closes the cross-section while leaving interior headroom!)
+  const innerHalfW = halfW - 0.22;
+  const innerRise = rise * 0.52;
+  for (let i = segs; i >= 0; i--) {
+    const u = -1 + (2 * i) / segs;
+    const x = u * innerHalfW;
+    const y = Math.max(-0.04, evalStreamlinerRoofArchY(u, innerRise, 0.04));
+    shape.lineTo(x, y);
+  }
   shape.closePath();
 
   const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: width,
-    bevelEnabled: true,
-    bevelThickness: 0.14,
-    bevelSize: 0.08,
-    bevelSegments: 2,
-    curveSegments: 12,
+    depth: length,
+    bevelEnabled: false,
+    curveSegments: 1,
   });
-  geo.translate(0, 0, -width * 0.5);
-  geo.rotateY(-Math.PI / 2);
+  geo.translate(0, 0, -length * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Solid end-cap arch bulkhead closing the roof cavity above the vertical end walls
+ * so zero interior gaps are ever visible from outside or inside.
+ */
+function createRoofEndCapGeo(halfW: number, rise: number, thickness = 0.18): THREE.ExtrudeGeometry {
+  const segs = 24;
+  const shape = new THREE.Shape();
+  shape.moveTo(-halfW, -0.08);
+  for (let i = 0; i <= segs; i++) {
+    const u = -1 + (2 * i) / segs;
+    shape.lineTo(u * halfW, evalStreamlinerRoofArchY(u, rise - 0.02, 0.08));
+  }
+  shape.lineTo(halfW, -0.08);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: false,
+  });
+  geo.translate(0, 0, -thickness * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Sculpted 3D rounded aerodynamic 1930s EMD E-unit / Burlington Zephyr bulldog nose.
+ * Smoothly lofts multi-station rounded cross-sections in BOTH width (plan-view bullet taper)
+ * AND height (sloped hood crown curving down into a rounded Art Deco prow and lower skirt),
+ * with sealed rear bulkhead, sealed underside belly, and sealed rounded front cap (ZERO holes!).
+ *
+ * Local coordinates:
+ *   z = 0 sits at the cab front bulkhead (z = +5.20 in locomotive space)
+ *   z = +noseLen reaches the rounded nose prow (z = +9.20 in locomotive space)
+ *   y is height above railhead (y ∈ [0.46 .. 2.58], cleanly meeting the split-vee windshield sill!)
+ */
+function createRoundedBulldogNoseGeo(
+  halfW: number,
+  noseLen: number,
+  sillY: number,
+  skirtY: number
+): THREE.BufferGeometry {
+  const zStations = 18;
+  const radialSegs = 24;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const ringCount = radialSegs + 1;
+  // Evaluate a closed rounded-rect / elliptical cross-section at longitudinal station u ∈ [0..1]
+  // Theta sweeps from -PI/2 (bottom center) -> 0 (right side) -> +PI/2 (top center) -> PI (left side) -> 3PI/2 (bottom)
+  const evalStationPoint = (u: number, theta: number): [number, number, number] => {
+    // Plan-view rounded bullet nose taper: stays full width near cab, curves roundly into prow
+    const wFactor = Math.pow(Math.max(0.0001, 1 - Math.pow(u, 2.35)), 0.44);
+    const curHalfW = halfW * wFactor;
+
+    // Longitudinal hood crown curve: starts flush at sillY, slopes gently forward, curves smoothly down at prow
+    const crownDrop = 0.28 * u + 0.58 * Math.pow(u, 2.6);
+    const curTopY = sillY - crownDrop;
+    // Lower skirt sweeps slightly upward right at the rounded nose tip (sleek streamliner chin)
+    const curBotY = skirtY + 0.28 * Math.pow(u, 3.2);
+    const midY = (curTopY + curBotY) * 0.5;
+    const halfH = Math.max(0.06, (curTopY - curBotY) * 0.5);
+
+    const c = Math.cos(theta);
+    const s = Math.sin(theta);
+    // Superellipse exponent transitions from fuller squared-round body at cab (p=2.8) to rounder bullet at tip (p=2.0)
+    const p = 2.8 - 0.8 * u;
+    const sx = Math.sign(c) * Math.pow(Math.abs(c), 2 / p);
+    const sy = Math.sign(s) * Math.pow(Math.abs(s), 2 / p);
+
+    // Slight forward bulge along centerline for classic 3D rounded locomotive prow curvature
+    const prowBulge = 0.26 * (1 - Math.abs(sx)) * Math.sin(Math.PI * Math.min(1, u * 0.95));
+    const x = curHalfW * sx;
+    const y = midY + halfH * sy;
+    const z = u * noseLen + prowBulge * (0.25 + 0.75 * u);
+    return [x, y, z];
+  };
+
+  // Build lofted surface rings from u = 0 to u = 0.985
+  for (let iz = 0; iz <= zStations; iz++) {
+    const u = (iz / zStations) * 0.985;
+    for (let ir = 0; ir <= radialSegs; ir++) {
+      const frac = ir / radialSegs;
+      const theta = -Math.PI * 0.5 + frac * Math.PI * 2;
+      const [x, y, z] = evalStationPoint(u, theta);
+      positions.push(x, y, z);
+      uvs.push(u * 2.0, frac * 2.0);
+    }
+  }
+
+  for (let iz = 0; iz < zStations; iz++) {
+    for (let ir = 0; ir < radialSegs; ir++) {
+      const a = iz * ringCount + ir;
+      const b = (iz + 1) * ringCount + ir;
+      const c = (iz + 1) * ringCount + (ir + 1);
+      const d = iz * ringCount + (ir + 1);
+      indices.push(a, d, b);
+      indices.push(b, d, c);
+    }
+  }
+
+  // Seal rounded front apex cap (u = 1.0)
+  const frontApexIdx = positions.length / 3;
+  const frontMidY = (sillY - 0.86 + skirtY + 0.28) * 0.5;
+  positions.push(0, frontMidY, noseLen + 0.22);
+  uvs.push(2.0, 1.0);
+  const lastRingStart = zStations * ringCount;
+  for (let ir = 0; ir < radialSegs; ir++) {
+    indices.push(lastRingStart + ir, lastRingStart + ir + 1, frontApexIdx);
+  }
+
+  // Seal rear bulkhead cap (u = 0.0) so nose is 100% solid watertight
+  const rearCenterIdx = positions.length / 3;
+  positions.push(0, (sillY + skirtY) * 0.5, 0);
+  uvs.push(0, 1.0);
+  for (let ir = 0; ir < radialSegs; ir++) {
+    indices.push(ir + 1, ir, rearCenterIdx);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Smoothly curved wraparound cab turret brow fairing that continues the exact
+ * streamliner roof curve forward over the raked split-vee windshield and tapers
+ * gracefully into the rounded front brow with ZERO gaps!
+ */
+function createRoundedCabBrowGeo(
+  halfW: number,
+  roofBaseY: number,
+  roofRise: number,
+  browLen: number,
+  headerY: number
+): THREE.BufferGeometry {
+  const zStations = 10;
+  const xSegs = 24;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const ringCount = xSegs + 1;
+
+  // Top curved skin + underside soffit forming a solid closed brow fairing
+  // Sweep outer arch left->right, then underside right->left (closed loop of 2*xSegs segments)
+  const loopSegs = xSegs * 2;
+  const loopCount = loopSegs + 1;
+
+  const evalLoopPt = (u: number, k: number): [number, number, number] => {
+    const wScale = 1 - 0.14 * Math.pow(u, 1.8);
+    const curHalfW = (halfW + 0.03) * wScale;
+    const isTop = k <= xSegs;
+    const t = isTop ? -1 + (2 * k) / xSegs : 1 - (2 * (k - xSegs)) / xSegs;
+    const x = t * curHalfW;
+
+    // Center forward sweep creates the iconic V-shaped cab brow matching the split-vee windshield!
+    const vSweep = 0.34 * (1 - Math.abs(t)) * u;
+    const z = u * browLen + vSweep;
+
+    const backTopY = roofBaseY + evalStreamlinerRoofArchY(t, roofRise, 0.14);
+    const frontTopY = headerY + 0.24 * Math.pow(Math.max(0, 1 - t * t), 0.7);
+    const topY = THREE.MathUtils.lerp(backTopY, frontTopY, Math.pow(u, 1.35));
+
+    const backBotY = roofBaseY - 0.08 + evalStreamlinerRoofArchY(t, roofRise * 0.45, 0.04);
+    const frontBotY = headerY - 0.06;
+    const botY = THREE.MathUtils.lerp(backBotY, frontBotY, u);
+
+    return [x, isTop ? topY : Math.min(topY - 0.04, botY), z];
+  };
+
+  for (let iz = 0; iz <= zStations; iz++) {
+    const u = iz / zStations;
+    for (let k = 0; k <= loopSegs; k++) {
+      const [x, y, z] = evalLoopPt(u, k);
+      positions.push(x, y, z);
+      uvs.push(u, k / loopSegs);
+    }
+  }
+  for (let iz = 0; iz < zStations; iz++) {
+    for (let k = 0; k < loopSegs; k++) {
+      const a = iz * loopCount + k;
+      const b = (iz + 1) * loopCount + k;
+      const c = (iz + 1) * loopCount + (k + 1);
+      const d = iz * loopCount + (k + 1);
+      indices.push(a, b, d);
+      indices.push(b, c, d);
+    }
+  }
+  // Seal front visor face (iz = zStations)
+  const fStart = zStations * loopCount;
+  for (let i = 0; i < xSegs; i++) {
+    const t0 = fStart + i;
+    const t1 = fStart + i + 1;
+    const b1 = fStart + loopSegs - (i + 1);
+    const b0 = fStart + loopSegs - i;
+    indices.push(t0, b0, t1);
+    indices.push(t1, b0, b1);
+  }
+  // Seal rear joint face (iz = 0)
+  for (let i = 0; i < xSegs; i++) {
+    const t0 = i;
+    const t1 = i + 1;
+    const b1 = loopSegs - (i + 1);
+    const b0 = loopSegs - i;
+    indices.push(t0, t1, b0);
+    indices.push(t1, b1, b0);
+  }
+  void ringCount;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
   return geo;
 }
 
 // Vestibule door longitudinal offsets in car-local coordinates (+Z = north / front of car)
 export function getWestRailDoorOffsets(carIdx: number): readonly number[] {
-  if (carIdx === 1 || carIdx === 2) return [-5.45, 5.45];
+  if (carIdx === 1 || carIdx === 2) return [-7.25, 7.25];
   return [];
 }
 
-export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
+export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRailSystem {
   const group = new THREE.Group();
   const ownedGeos: THREE.BufferGeometry[] = [];
   const ownedMats: THREE.Material[] = [];
@@ -174,34 +498,49 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
   if (flutedTex) ownedTexs.push(flutedTex);
   const louverTex = makeLouverGrilleTexture();
   if (louverTex) ownedTexs.push(louverTex);
+  const gateStripeTex = makeGateArmStripeTexture();
+  if (gateStripeTex) ownedTexs.push(gateStripeTex);
+  const crossRailTex = makeCrossbuckTexture('RAILROAD');
+  if (crossRailTex) ownedTexs.push(crossRailTex);
+  const crossCrossTex = makeCrossbuckTexture('CROSSING');
+  if (crossCrossTex) ownedTexs.push(crossCrossTex);
+  const numBoardTex = makeNumberboardTexture('9900');
+  if (numBoardTex) ownedTexs.push(numBoardTex);
 
   const flutedSilverMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xe6ecf3,
+      color: 0xe9eef4,
       map: flutedTex ?? undefined,
-      metalness: 0.76,
-      roughness: 0.24,
-    })
-  );
-  const smoothSilverMat = regMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
       metalness: 0.78,
       roughness: 0.22,
     })
   );
+  const smoothSilverMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe4eaf1,
+      metalness: 0.80,
+      roughness: 0.20,
+    })
+  );
+  const roofSilverMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdce3ec,
+      metalness: 0.74,
+      roughness: 0.26,
+    })
+  );
   const chromeTrimMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf4f7fb,
-      metalness: 0.90,
-      roughness: 0.14,
+      color: 0xf6f9fc,
+      metalness: 0.92,
+      roughness: 0.12,
     })
   );
   const crimsonStripeMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x8f1e21,
+      color: 0x911d21,
       metalness: 0.26,
-      roughness: 0.34,
+      roughness: 0.32,
     })
   );
   const upholsteryMat = regMat(
@@ -213,16 +552,15 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
   );
   const louverMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xb2bcc8,
+      color: 0xb6c0cc,
       map: louverTex ?? undefined,
-      metalness: 0.62,
-      roughness: 0.36,
+      metalness: 0.64,
+      roughness: 0.34,
     })
   );
-  // Crisp see-through tinted train glass (visible from inside & outside!)
   const clearGlassMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd8eaf6,
+      color: 0xd8ecf8,
       transparent: true,
       opacity: 0.22,
       roughness: 0.08,
@@ -233,15 +571,15 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
   );
   const bogieMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x24292e,
-      roughness: 0.72,
-      metalness: 0.62,
+      color: 0x22272c,
+      roughness: 0.70,
+      metalness: 0.64,
     })
   );
   const engineBlockMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x35424a,
-      roughness: 0.56,
+      color: 0x34424a,
+      roughness: 0.54,
       metalness: 0.58,
     })
   );
@@ -261,7 +599,7 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
   );
   const interiorCreamMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xede5d4,
+      color: 0xefe7d6,
       roughness: 0.62,
       metalness: 0.04,
     })
@@ -273,84 +611,188 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
   const safetyYellowMat = regMat(new THREE.MeshStandardMaterial({ color: 0xd9a834, roughness: 0.52 }));
   const lampGlowMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffe4aa }));
   const gaugeGlowMat = regMat(new THREE.MeshBasicMaterial({ color: 0xfff0c2 }));
+  const numberboardMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: numBoardTex ?? undefined,
+    })
+  );
   const headlightOnMat = regMat(new THREE.MeshBasicMaterial({ color: 0xfff6dc }));
   const headlightDimMat = regMat(new THREE.MeshBasicMaterial({ color: 0x5c584c }));
   const markerRedMat = regMat(new THREE.MeshBasicMaterial({ color: 0xff3b2f }));
 
+  // Grade crossing materials
+  const gateMastMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x262b30, roughness: 0.52, metalness: 0.68 })
+  );
+  const gateHousingMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x3b424a, roughness: 0.48, metalness: 0.62 })
+  );
+  const gateArmMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: gateStripeTex ?? undefined,
+      roughness: 0.60,
+      metalness: 0.08,
+    })
+  );
+  const gateCounterweightMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x9b2226, roughness: 0.55, metalness: 0.25 })
+  );
+  const crossRailMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: crossRailTex ?? undefined,
+      roughness: 0.55,
+      metalness: 0.08,
+    })
+  );
+  const crossCrossMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: crossCrossTex ?? undefined,
+      roughness: 0.55,
+      metalness: 0.08,
+    })
+  );
+  const crossBackMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0xe6e3da, roughness: 0.65, metalness: 0.06 })
+  );
+  const flashHoodMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.55, metalness: 0.35 })
+  );
+  const flashRedOnMat = regMat(new THREE.MeshBasicMaterial({ color: 0xff241c }));
+  const flashRedOffMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x4a1111, roughness: 0.40, metalness: 0.15 })
+  );
+
   const floorRelY = WEST_RAIL_FLOOR_Y - WEST_RAIL_HEAD_Y; // 0.83m above railhead
 
-  const wheelGeo = regGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.20, 14));
+  // +33% enlarged shared bogie & aerodynamic shell geometries
+  const wheelGeo = regGeo(new THREE.CylinderGeometry(0.56, 0.56, 0.24, 16));
   wheelGeo.rotateZ(Math.PI / 2);
-  const bogieSideGeo = regGeo(new THREE.BoxGeometry(0.18, 0.44, 3.85));
-  const bogieCrossGeo = regGeo(new THREE.BoxGeometry(1.96, 0.30, 0.65));
-  const springGeo = regGeo(new THREE.CylinderGeometry(0.12, 0.12, 0.34, 8));
-  const emdLowerNoseGeo = regGeo(createEmdLowerNoseGeo(3.06, 2.75));
-  const portholeRingGeo = regGeo(new THREE.TorusGeometry(0.30, 0.05, 6, 16));
+  const wheelFlangeGeo = regGeo(new THREE.CylinderGeometry(0.62, 0.62, 0.05, 16));
+  wheelFlangeGeo.rotateZ(Math.PI / 2);
+  const bogieSideGeo = regGeo(new THREE.BoxGeometry(0.24, 0.56, 5.15));
+  const bogieCrossGeo = regGeo(new THREE.BoxGeometry(2.55, 0.38, 0.84));
+  const springGeo = regGeo(new THREE.CylinderGeometry(0.15, 0.15, 0.44, 10));
+  const journalBoxGeo = regGeo(new THREE.BoxGeometry(0.32, 0.32, 0.34));
+  const portholeRingGeo = regGeo(new THREE.TorusGeometry(0.40, 0.065, 8, 18));
   portholeRingGeo.rotateY(Math.PI / 2);
-  const portholeGlassGeo = regGeo(new THREE.CircleGeometry(0.27, 14));
+  const portholeGlassGeo = regGeo(new THREE.CircleGeometry(0.36, 16));
+
+  // Curved aerodynamic roofs, end-caps, rounded bulldog nose & cab brow (ZERO CylinderGeometry roofs!)
+  const LOCO_LEN = 18.4; // z ∈ [-9.2, +9.2]
+  const LOCO_W = 4.48;
+  const LOCO_HALF_W = LOCO_W * 0.5; // 2.24
+  const LOCO_WALL_H = 3.62; // floorRelY (0.83) .. 4.45
+  const LOCO_ROOF_RISE = 0.96; // peak at 5.41 above railhead (5.73m world)
+  const LOCO_BODY_LEN = 14.2; // z ∈ [-9.2, +5.0]
+  const LOCO_NOSE_START_Z = 5.0; // nose spans z ∈ [5.0, 9.0] (+0.22 rounded prow -> 9.22)
+  const LOCO_NOSE_LEN = 4.0;
+  const LOCO_SILL_Y = floorRelY + 1.82; // 2.65 above railhead (bottom of panoramic split-vee windshield)
+
+  const COACH_LEN = 17.8; // z ∈ [-8.9, +8.9]
+  const COACH_W = 4.42;
+  const COACH_HALF_W = COACH_W * 0.5; // 2.21
+  const COACH_WALL_H = 3.58; // floorRelY (0.83) .. 4.41
+  const COACH_ROOF_RISE = 0.94; // peak at 5.35 above railhead (5.67m world)
+
+  const locoRoofGeo = regGeo(createStreamlinerRoofGeo(LOCO_HALF_W, LOCO_ROOF_RISE, LOCO_BODY_LEN, 0.16));
+  const locoRoofEndCapGeo = regGeo(createRoofEndCapGeo(LOCO_HALF_W, LOCO_ROOF_RISE, 0.20));
+  const locoNoseGeo = regGeo(createRoundedBulldogNoseGeo(LOCO_HALF_W, LOCO_NOSE_LEN, LOCO_SILL_Y, 0.44));
+  const locoCabBrowGeo = regGeo(
+    createRoundedCabBrowGeo(
+      LOCO_HALF_W,
+      floorRelY + LOCO_WALL_H,
+      LOCO_ROOF_RISE,
+      1.18,
+      floorRelY + 3.06
+    )
+  );
+  const coachRoofGeo = regGeo(createStreamlinerRoofGeo(COACH_HALF_W, COACH_ROOF_RISE, COACH_LEN, 0.16));
+  const coachRoofEndCapGeo = regGeo(createRoofEndCapGeo(COACH_HALF_W, COACH_ROOF_RISE, 0.20));
 
   const addBogie = (parent: THREE.Group, localZ: number, threeAxle: boolean) => {
     const bg = new THREE.Group();
-    bg.position.set(0, 0.46, localZ);
-    const axles = threeAxle ? [-1.42, 0, 1.42] : [-1.15, 1.15];
+    bg.position.set(0, 0.56, localZ);
+    const axles = threeAxle ? [-1.88, 0, 1.88] : [-1.52, 1.52];
     for (const sgn of [-1, 1] as const) {
       const side = new THREE.Mesh(bogieSideGeo, bogieMat);
-      side.position.set(sgn * 0.96, 0.06, 0);
+      side.position.set(sgn * 1.24, 0.08, 0);
       side.scale.z = threeAxle ? 1.0 : 0.82;
       bg.add(side);
-      for (const spz of [-0.55, 0.55]) {
+      for (const spz of [-0.74, 0.74]) {
         const sp = new THREE.Mesh(springGeo, bogieMat);
-        sp.position.set(sgn * 0.96, -0.02, spz);
+        sp.position.set(sgn * 1.24, -0.02, spz);
         bg.add(sp);
+      }
+      for (const az of axles) {
+        const jb = new THREE.Mesh(journalBoxGeo, bogieMat);
+        jb.position.set(sgn * 1.32, 0.0, az);
+        bg.add(jb);
       }
     }
     const cross = new THREE.Mesh(bogieCrossGeo, bogieMat);
-    cross.position.y = 0.08;
+    cross.position.y = 0.10;
     bg.add(cross);
     for (const az of axles) {
       for (const sgn of [-1, 1] as const) {
         const w = new THREE.Mesh(wheelGeo, bogieMat);
-        w.position.set(sgn * 0.74, 0, az);
-        bg.add(w);
+        w.position.set(sgn * 0.78, 0, az);
+        const fl = new THREE.Mesh(wheelFlangeGeo, chromeTrimMat);
+        fl.position.set(sgn * 0.67, 0, az);
+        bg.add(w, fl);
       }
     }
     parent.add(bg);
   };
 
-  // Helper: hollow walkable inter-car gangway bellows + threshold plate (open 1.2m × 2.2m pass-through!)
+  // Hollow walkable inter-car gangway bellows + threshold plate (sealed full-width diaphragm!)
   const addWalkableGangway = (parent: THREE.Group, zPos: number) => {
-    const gW = 1.42;
-    const gH = 2.24;
-    const gD = 0.44;
-    const floorPlate = new THREE.Mesh(regGeo(new THREE.BoxGeometry(gW, 0.08, gD + 0.14)), steelGrateMat);
+    const gW = 1.76;
+    const gH = 2.78;
+    const gD = 0.54;
+    const floorPlate = new THREE.Mesh(regGeo(new THREE.BoxGeometry(gW, 0.10, gD + 0.16)), steelGrateMat);
     floorPlate.position.set(0, floorRelY - 0.03, zPos);
-    const roofBellow = new THREE.Mesh(regGeo(new THREE.BoxGeometry(gW + 0.24, 0.18, gD)), bellowsMat);
-    roofBellow.position.set(0, floorRelY + gH + 0.06, zPos);
+    const roofBellow = new THREE.Mesh(regGeo(new THREE.BoxGeometry(gW + 0.36, 0.24, gD)), bellowsMat);
+    roofBellow.position.set(0, floorRelY + gH + 0.10, zPos);
     parent.add(floorPlate, roofBellow);
     for (const sgn of [-1, 1] as const) {
-      const wallBellow = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.14, gH, gD)), bellowsMat);
-      wallBellow.position.set(sgn * (gW * 0.5 + 0.05), floorRelY + gH * 0.5, zPos);
+      const wallBellow = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.20, gH + 0.08, gD)), bellowsMat);
+      wallBellow.position.set(sgn * (gW * 0.5 + 0.08), floorRelY + gH * 0.5, zPos);
       parent.add(wallBellow);
     }
   };
 
-  // Helper: end bulkhead wall with a REAL open 1.24m × 2.18m center doorway
-  const addEndBulkheadWithDoorway = (parent: THREE.Group, zPos: number, carW: number, wallH: number) => {
-    const doorHalfW = 0.62;
-    const doorH = 2.18;
+  // End bulkhead wall with a REAL open 1.56m × 2.72m center doorway + sealed roof arch cap above
+  const addEndBulkheadWithDoorway = (
+    parent: THREE.Group,
+    zPos: number,
+    carW: number,
+    wallH: number,
+    roofCapGeo?: THREE.BufferGeometry
+  ) => {
+    const doorHalfW = 0.78;
+    const doorH = 2.72;
     const sideW = carW * 0.5 - doorHalfW;
     for (const sgn of [-1, 1] as const) {
-      const panel = new THREE.Mesh(regGeo(new THREE.BoxGeometry(sideW, wallH, 0.14)), smoothSilverMat);
+      const panel = new THREE.Mesh(regGeo(new THREE.BoxGeometry(sideW, wallH + 0.08, 0.18)), smoothSilverMat);
       panel.position.set(sgn * (doorHalfW + sideW * 0.5), floorRelY + wallH * 0.5, zPos);
-      const jamb = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.08, doorH, 0.18)), chromeTrimMat);
+      const jamb = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.10, doorH, 0.22)), chromeTrimMat);
       jamb.position.set(sgn * doorHalfW, floorRelY + doorH * 0.5, zPos);
       parent.add(panel, jamb);
     }
-    const headerH = wallH - doorH;
+    const headerH = wallH - doorH + 0.12;
     if (headerH > 0.05) {
-      const header = new THREE.Mesh(regGeo(new THREE.BoxGeometry(doorHalfW * 2, headerH, 0.14)), smoothSilverMat);
+      const header = new THREE.Mesh(regGeo(new THREE.BoxGeometry(doorHalfW * 2 + 0.06, headerH, 0.18)), smoothSilverMat);
       header.position.set(0, floorRelY + doorH + headerH * 0.5, zPos);
       parent.add(header);
+    }
+    if (roofCapGeo) {
+      const cap = new THREE.Mesh(roofCapGeo, roofSilverMat);
+      cap.position.set(0, floorRelY + wallH, zPos);
+      parent.add(cap);
     }
   };
 
@@ -367,358 +809,438 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
   }
 
   /**
-   * Larger-scale 1930s EMD E-unit bulldog slant-nose diesel locomotive (+Z = nose forward).
-   * Features a full-length walkable central hallway from the rear gangway past twin V12 diesel
-   * engine blocks & real pierced portholes straight into the panoramic split-vee front cab!
+   * +33% Enlarged 1930s EMD E-unit Rounded Bulldog-Nose Diesel Locomotive (+Z = nose forward).
+   * Features smooth extruded curved turtle-back roof, sculpted 3D rounded aerodynamic prow,
+   * sealed split-vee panoramic cab windshield, Art Deco illuminated numberboards, twin V12
+   * engine room corridor with 4 pierced chrome portholes per side, and detailed cab interior.
    */
   function buildEmdLocomotive(): BuiltLoco {
     const root = new THREE.Group();
-    const len = 13.8; // z ∈ [-6.9, +6.9]
-    const w = 3.36;
-    const halfW = w * 0.5;
-    const wallH = 2.74; // floorRelY (0.83) .. 3.57
+    const len = LOCO_LEN;
+    const w = LOCO_W;
+    const halfW = LOCO_HALF_W;
+    const wallH = LOCO_WALL_H;
 
-    // 1. Underframe & walkable floor deck (rear gangway z=-6.9 to front cab z=+4.6)
-    const underframe = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.12, 0.24, 11.8)), bogieMat);
-    underframe.position.set(0, floorRelY - 0.16, -0.9);
-    const hallwayFloor = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.20, 0.06, 11.4)), steelGrateMat);
-    hallwayFloor.position.set(0, floorRelY - 0.02, -1.1);
-    const cabFloor = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.24, 0.06, 2.8)), interiorWoodMat);
-    cabFloor.position.set(0, floorRelY + 0.01, 3.15);
-    root.add(underframe, hallwayFloor, cabFloor);
+    // 1. Heavy steel underframe, sealed lower belly skirt, fuel tank & walkable deck
+    const underframe = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.14, 0.32, 15.2)), bogieMat);
+    underframe.position.set(0, floorRelY - 0.18, -1.4);
+    const fuelTank = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.72, 0.46, 5.8)), bogieMat);
+    fuelTank.position.set(0, 0.46, -0.3);
+    const hallwayFloor = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.24, 0.08, 14.8)), steelGrateMat);
+    hallwayFloor.position.set(0, floorRelY - 0.02, -1.5);
+    const cabFloor = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.28, 0.08, 3.6)), interiorWoodMat);
+    cabFloor.position.set(0, floorRelY + 0.015, 3.9);
+    root.add(underframe, fuelTank, hallwayFloor, cabFloor);
 
-    // 2. Curved streamlined roof spanning engine room & cab turret (z ∈ [-6.9, +3.8])
-    const roof = new THREE.Mesh(
-      regGeo(new THREE.CylinderGeometry(halfW, halfW, 10.7, 16, 1, false, 0, Math.PI)),
-      smoothSilverMat
-    );
-    roof.rotation.z = Math.PI / 2;
-    roof.rotation.y = Math.PI / 2;
-    roof.scale.set(1, 0.38, 1);
-    roof.position.set(0, floorRelY + wallH - 0.02, -1.55);
-    // Warm interior ceiling light strip along engine hallway & cab
-    const hallLight = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.44, 0.05, 9.6)), lampGlowMat);
-    hallLight.position.set(0, floorRelY + wallH + 0.24, -1.2);
+    // 2. Smooth curved aerodynamic turtle-back roof (ZERO cylinder roof!) spanning z ∈ [-9.2, +5.0]
+    const roof = new THREE.Mesh(locoRoofGeo, roofSilverMat);
+    roof.position.set(0, floorRelY + wallH, -2.1);
+    const hallLight = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.56, 0.06, 12.6)), lampGlowMat);
+    hallLight.position.set(0, floorRelY + wallH + 0.34, -1.9);
     root.add(roof, hallLight);
 
-    // 3. Pierced Side Walls (engine room with 3 real portholes + open side cab window!)
-    // Engine room z ∈ [-6.9, +2.0], Cab z ∈ [+2.0, +4.2]
-    const portholeZs = [-4.8, -2.2, 0.4];
+    // 3. Pierced Side Walls (engine room with 4 real portholes + open side cab window + sealed skirts!)
+    // Engine room z ∈ [-9.2, +2.4], Cab z ∈ [+2.4, +5.2]
+    const portholeZs = [-7.1, -4.4, -1.7, 1.0];
     for (const sgn of [-1, 1] as const) {
-      const sx = sgn * (halfW - 0.06);
-      // Lower fluted stainless skirt (full engine + cab length z ∈ [-6.9, +4.3])
-      const lowerSkirt = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, 1.38, 11.2)), flutedSilverMat);
-      lowerSkirt.position.set(sx, floorRelY + 0.69, -1.3);
-      // Upper fluted shoulder above portholes & cab window (y = floorRelY + 2.10 .. +2.74)
-      const upperBand = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, 0.64, 11.2)), smoothSilverMat);
-      upperBand.position.set(sx, floorRelY + 2.42, -1.3);
+      const sx = sgn * (halfW - 0.08);
+      // Lower fluted stainless body wall (z ∈ [-9.2, +5.25], overlaps nose seam cleanly!)
+      const lowerWall = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.16, 1.84, 14.45)), flutedSilverMat);
+      lowerWall.position.set(sx, floorRelY + 0.92, -1.975);
+      // Lower side skirt apron concealing underframe between bogies
+      const sideSkirt = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, 0.46, 7.6)), smoothSilverMat);
+      sideSkirt.position.set(sx + sgn * 0.02, floorRelY - 0.20, -0.3);
+      // Upper smooth shoulder letterboard above portholes & cab window (y = floorRelY + 2.74 .. +3.62)
+      const upperBand = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.16, 0.90, 14.45)), smoothSilverMat);
+      upperBand.position.set(sx, floorRelY + 3.19, -1.975);
+      // Chrome drip rail sealing the roof-to-wall eave seam
+      const dripRail = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.08, 0.08, 14.5)), chromeTrimMat);
+      dripRail.position.set(sx + sgn * 0.08, floorRelY + wallH - 0.06, -1.975);
       // Stainless intake louver strip along upper engine room
-      const louver = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.05, 0.44, 8.2)), louverMat);
-      louver.position.set(sx + sgn * 0.06, floorRelY + 2.42, -2.5);
-      // Crimson Art Deco speed stripe & chrome trim rails
-      const stripe = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.05, 0.28, 11.2)), crimsonStripeMat);
-      stripe.position.set(sx + sgn * 0.06, floorRelY + 1.06, -1.3);
-      const chromeHi = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.06, 0.07, 11.3)), chromeTrimMat);
-      chromeHi.position.set(sx + sgn * 0.07, floorRelY + 1.24, -1.25);
-      const chromeLo = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.06, 0.06, 11.3)), chromeTrimMat);
-      chromeLo.position.set(sx + sgn * 0.07, floorRelY + 0.88, -1.25);
-      root.add(lowerSkirt, upperBand, louver, stripe, chromeHi, chromeLo);
+      const louver = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.06, 0.56, 10.6)), louverMat);
+      louver.position.set(sx + sgn * 0.08, floorRelY + 3.18, -3.5);
+      // Crimson Art Deco speed stripe & twin chrome trim rails
+      const stripe = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.06, 0.38, 14.48)), crimsonStripeMat);
+      stripe.position.set(sx + sgn * 0.08, floorRelY + 1.40, -1.975);
+      const chromeHi = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.07, 0.09, 14.55)), chromeTrimMat);
+      chromeHi.position.set(sx + sgn * 0.09, floorRelY + 1.64, -1.95);
+      const chromeLo = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.07, 0.08, 14.55)), chromeTrimMat);
+      chromeLo.position.set(sx + sgn * 0.09, floorRelY + 1.16, -1.95);
+      const chromeBelt = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.06, 0.07, 14.45)), chromeTrimMat);
+      chromeBelt.position.set(sx + sgn * 0.08, floorRelY + 0.14, -1.975);
+      root.add(lowerWall, sideSkirt, upperBand, dripRail, louver, stripe, chromeHi, chromeLo, chromeBelt);
 
-      // Middle band (y = floorRelY + 1.38 .. +2.10, height 0.72m) with pierced portholes & cab window
+      // Middle band (y = floorRelY + 1.84 .. +2.74, height 0.90m) with pierced portholes & cab window
       const midSegs: Array<[number, number]> = [
-        [-6.9, -5.12],
-        [-4.48, -2.52],
-        [-1.88, 0.08],
-        [0.72, 2.20],
-        [3.85, 4.30],
+        [-9.2, -7.52],
+        [-6.68, -4.82],
+        [-3.98, -2.12],
+        [-1.28, 0.58],
+        [1.42, 2.86],
+        [4.92, 5.25],
       ];
       for (const [z0, z1] of midSegs) {
-        const seg = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, 0.72, z1 - z0)), flutedSilverMat);
-        seg.position.set(sx, floorRelY + 1.74, (z0 + z1) * 0.5);
+        const seg = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.16, 0.92, z1 - z0)), flutedSilverMat);
+        seg.position.set(sx, floorRelY + 2.29, (z0 + z1) * 0.5);
         root.add(seg);
       }
-      // 3 real see-through chrome-bezeled porthole windows
+      // 4 real see-through chrome-bezeled porthole windows per side
       for (const pz of portholeZs) {
         const ring = new THREE.Mesh(portholeRingGeo, chromeTrimMat);
-        ring.position.set(sx + sgn * 0.06, floorRelY + 1.74, pz);
+        ring.position.set(sx + sgn * 0.08, floorRelY + 2.29, pz);
         const glass = new THREE.Mesh(portholeGlassGeo, clearGlassMat);
         glass.rotation.y = sgn * (Math.PI / 2);
-        glass.position.set(sx, floorRelY + 1.74, pz);
+        glass.position.set(sx, floorRelY + 2.29, pz);
         root.add(ring, glass);
       }
-      // See-through cab side window (z ∈ [2.20, 3.85])
-      const cabSideGlass = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.04, 0.70, 1.64)), clearGlassMat);
-      cabSideGlass.position.set(sx, floorRelY + 1.74, 3.025);
-      const cabFrameTop = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.15, 0.06, 1.68)), chromeTrimMat);
-      cabFrameTop.position.set(sx, floorRelY + 2.09, 3.025);
-      const cabFrameBot = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.15, 0.06, 1.68)), chromeTrimMat);
-      cabFrameBot.position.set(sx, floorRelY + 1.39, 3.025);
+      // See-through cab side window (z ∈ [2.86, 4.92])
+      const cabSideGlass = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.05, 0.88, 2.04)), clearGlassMat);
+      cabSideGlass.position.set(sx, floorRelY + 2.29, 3.89);
+      const cabFrameTop = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.19, 0.08, 2.10)), chromeTrimMat);
+      cabFrameTop.position.set(sx, floorRelY + 2.74, 3.89);
+      const cabFrameBot = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.19, 0.08, 2.10)), chromeTrimMat);
+      cabFrameBot.position.set(sx, floorRelY + 1.84, 3.89);
+      // Crew side-door grab rails behind cab
+      for (const gOff of [2.20, 2.76]) {
+        const grab = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.025, 0.025, 1.95, 6)), chromeTrimMat);
+        grab.position.set(sx + sgn * 0.11, floorRelY + 1.25, gOff);
+        root.add(grab);
+      }
       root.add(cabSideGlass, cabFrameTop, cabFrameBot);
     }
 
-    // 4. Sculpted Bulldog Slant-Nose Prow (below windshield!) + Open See-Through Split-Vee Windshield
-    const nose = new THREE.Mesh(emdLowerNoseGeo, smoothSilverMat);
-    nose.position.set(0, 0, 4.15); // extends cleanly to z = +6.90, top at y = 2.02 (0.19m below windshield sill!)
+    // 4. Sculpted 3D Rounded Bulldog Nose Prow + Sealed Curved Cab Brow + Split-Vee Windshield
+    const nose = new THREE.Mesh(locoNoseGeo, smoothSilverMat);
+    nose.position.set(0, 0, LOCO_NOSE_START_Z);
     root.add(nose);
 
-    // Swept crimson & chrome winged nose stripes wrapping around the bulldog prow
+    // Swept crimson & chrome winged Art Deco nose chevrons conforming to the rounded prow
     for (const sgn of [-1, 1] as const) {
-      const wing = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.06, 0.24, 2.55)), crimsonStripeMat);
-      wing.position.set(sgn * 1.60, 1.66, 5.45);
-      wing.rotation.y = -sgn * 0.14;
-      wing.rotation.x = 0.12;
-      root.add(wing);
+      const wingBack = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.07, 0.34, 2.15)), crimsonStripeMat);
+      wingBack.position.set(sgn * 2.12, 2.02, 6.20);
+      wingBack.rotation.y = -sgn * 0.14;
+      wingBack.rotation.x = 0.09;
+      const wingFwd = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.07, 0.28, 1.65)), crimsonStripeMat);
+      wingFwd.position.set(sgn * 1.64, 1.84, 7.82);
+      wingFwd.rotation.y = -sgn * 0.44;
+      wingFwd.rotation.x = 0.14;
+      const wingChrome = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.08, 0.08, 2.15)), chromeTrimMat);
+      wingChrome.position.set(sgn * 2.14, 2.22, 6.20);
+      wingChrome.rotation.y = -sgn * 0.14;
+      wingChrome.rotation.x = 0.09;
+      root.add(wingBack, wingFwd, wingChrome);
     }
-    // Chrome nose V-grille slats & winged Art Deco emblem
-    for (let i = 0; i < 4; i++) {
-      const slat = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.72 - i * 0.16, 0.07, 0.18)), chromeTrimMat);
-      slat.position.set(0, 0.96 + i * 0.24, 6.90 - i * 0.05);
+
+    // Curved Art Deco chrome nose grille bars & winged Zephyr medallion
+    for (let i = 0; i < 5; i++) {
+      const gw = 2.05 - i * 0.18;
+      const slat = new THREE.Mesh(regGeo(new THREE.BoxGeometry(gw, 0.075, 0.22)), chromeTrimMat);
+      slat.position.set(0, 1.00 + i * 0.22, 9.10 - i * 0.08);
       root.add(slat);
     }
-    const emblem = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.34, 0.34, 0.09, 14)), crimsonStripeMat);
+    const emblem = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.11, 16)), crimsonStripeMat);
     emblem.rotation.x = Math.PI / 2;
-    emblem.position.set(0, 1.80, 6.82);
-    const emblemRing = new THREE.Mesh(regGeo(new THREE.TorusGeometry(0.35, 0.048, 6, 14)), chromeTrimMat);
-    emblemRing.position.set(0, 1.80, 6.84);
+    emblem.position.set(0, 2.06, 8.78);
+    const emblemRing = new THREE.Mesh(regGeo(new THREE.TorusGeometry(0.44, 0.06, 8, 16)), chromeTrimMat);
+    emblemRing.position.set(0, 2.06, 8.81);
     root.add(emblem, emblemRing);
 
-    // Streamlined sloped pilot / cowcatcher & coupler pocket
-    const pilot = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.18, 0.58, 0.92)), bogieMat);
-    pilot.position.set(0, 0.50, 6.68);
-    pilot.rotation.x = 0.24;
-    const coupler = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.38, 0.28, 0.65)), bogieMat);
-    coupler.position.set(0, 0.60, 7.12);
+    // Streamlined sloped pilot / cowcatcher & heavy knuckle coupler
+    const pilot = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w * 0.72, 0.56, 1.05)), bogieMat);
+    pilot.position.set(0, 0.46, 8.78);
+    pilot.rotation.x = 0.26;
+    const coupler = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.44, 0.32, 0.78)), bogieMat);
+    coupler.position.set(0, 0.58, 9.32);
     root.add(pilot, coupler);
 
-    // Panoramic Split-Vee Front Cab Windshield (see-through from inside the cab!)
-    const wsY = floorRelY + 1.86; // 2.69m above railhead (eye height inside cab is ~2.55m -> perfect view!)
+    // Sealed Curved Wraparound Cab Brow Fairing continuing the curved roof smoothly over the windshield!
+    const cabBrow = new THREE.Mesh(locoCabBrowGeo, roofSilverMat);
+    cabBrow.position.set(0, 0, LOCO_NOSE_START_Z - 0.08);
+    root.add(cabBrow);
+
+    // Sealed Panoramic Split-Vee Front Cab Windshield (zero corner gaps, 100% see-through!)
+    const wsBotY = LOCO_SILL_Y - 0.04; // 2.61 above railhead
+    const wsTopY = floorRelY + 3.06; // 3.89 above railhead
+    const wsMidY = (wsBotY + wsTopY) * 0.5; // 3.25 (eye height inside cab is ~2.55 + platform -> great forward view!)
+    const wsH = wsTopY - wsBotY; // 1.28m tall glass
+    const wsCenterZ = LOCO_NOSE_START_Z + 0.80; // 5.80 at center mullion
+    const wsEdgeZ = LOCO_NOSE_START_Z + 0.26; // 5.26 at side walls
+
+    // Solid interior sill ledge sealing bottom of windshield directly onto the rounded nose top
+    const sillDeck = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.22, 0.22, 1.05)), smoothSilverMat);
+    sillDeck.position.set(0, wsBotY - 0.08, LOCO_NOSE_START_Z + 0.36);
+    root.add(sillDeck);
+
     for (const sgn of [-1, 1] as const) {
-      const pane = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.42, 0.92, 0.05)), clearGlassMat);
-      pane.position.set(sgn * 0.76, wsY, 4.22);
-      pane.rotation.y = -sgn * 0.22;
-      pane.rotation.x = -0.24;
-      const frameT = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.46, 0.09, 0.12)), chromeTrimMat);
-      frameT.position.set(sgn * 0.76, wsY + 0.45, 4.10);
-      frameT.rotation.y = -sgn * 0.22;
-      const frameB = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.46, 0.09, 0.12)), chromeTrimMat);
-      frameB.position.set(sgn * 0.76, wsY - 0.45, 4.34);
-      frameB.rotation.y = -sgn * 0.22;
-      const sidePost = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, 0.96, 0.14)), smoothSilverMat);
-      sidePost.position.set(sgn * 1.56, wsY, 4.02);
-      sidePost.rotation.x = -0.24;
-      root.add(pane, frameT, frameB, sidePost);
+      const halfSpanX = halfW - 0.14;
+      const dx = halfSpanX;
+      const dz = wsCenterZ - wsEdgeZ;
+      const paneW = Math.hypot(dx, dz) + 0.08;
+      const yawV = -sgn * Math.atan2(dz, dx);
+      const midX = sgn * (halfSpanX * 0.5);
+      const midZ = (wsCenterZ + wsEdgeZ) * 0.5;
+
+      const pane = new THREE.Mesh(regGeo(new THREE.BoxGeometry(paneW, wsH, 0.05)), clearGlassMat);
+      pane.position.set(midX, wsMidY, midZ);
+      pane.rotation.y = yawV;
+      pane.rotation.x = -0.18;
+
+      const frameT = new THREE.Mesh(regGeo(new THREE.BoxGeometry(paneW + 0.08, 0.14, 0.22)), chromeTrimMat);
+      frameT.position.set(midX, wsTopY + 0.02, midZ - 0.12);
+      frameT.rotation.y = yawV;
+
+      const frameB = new THREE.Mesh(regGeo(new THREE.BoxGeometry(paneW + 0.08, 0.16, 0.26)), chromeTrimMat);
+      frameB.position.set(midX, wsBotY - 0.02, midZ + 0.12);
+      frameB.rotation.y = yawV;
+
+      // Solid sealed A-pillar corner cheek sealing the side wall to the windshield frame
+      const cornerCheek = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.28, wsH + 0.28, 0.56)), smoothSilverMat);
+      cornerCheek.position.set(sgn * (halfW - 0.14), wsMidY + 0.04, LOCO_NOSE_START_Z + 0.12);
+      cornerCheek.rotation.x = -0.16;
+
+      // Illuminated Art Deco angled numberboards flanking the curved cab brow
+      const numHousing = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.76, 0.36, 0.18)), chromeTrimMat);
+      numHousing.position.set(sgn * 1.32, wsTopY + 0.32, LOCO_NOSE_START_Z + 0.44);
+      numHousing.rotation.y = -sgn * 0.34;
+      numHousing.rotation.x = -0.22;
+      const numFace = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(0.68, 0.28)), numberboardMat);
+      numFace.position.set(sgn * 1.35, wsTopY + 0.32, LOCO_NOSE_START_Z + 0.54);
+      numFace.rotation.y = -sgn * 0.34;
+      numFace.rotation.x = -0.22;
+
+      root.add(pane, frameT, frameB, cornerCheek, numHousing, numFace);
     }
-    const centerMullion = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.10, 0.98, 0.14)), chromeTrimMat);
-    centerMullion.position.set(0, wsY, 4.38);
-    centerMullion.rotation.x = -0.24;
-    // Raked turret cab brow fairing above windshield
-    const cabBrow = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.16, 0.52, 0.96)), smoothSilverMat);
-    cabBrow.position.set(0, floorRelY + wallH - 0.12, 3.85);
-    cabBrow.rotation.x = 0.26;
-    root.add(centerMullion, cabBrow);
 
-    // Upper Mars warning light (on cab brow) + lower main twin-beam headlight (on nose)
-    const marsHousing = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.24, 0.28, 0.54, 10)), chromeTrimMat);
+    const centerMullion = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.14, wsH + 0.20, 0.22)), chromeTrimMat);
+    centerMullion.position.set(0, wsMidY, wsCenterZ);
+    centerMullion.rotation.x = -0.18;
+    root.add(centerMullion);
+
+    // Upper Mars warning light integrated in curved brow + recessed twin-beam main headlight on nose crown
+    const marsHousing = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.30, 0.36, 0.72, 14)), chromeTrimMat);
     marsHousing.rotation.x = Math.PI / 2;
-    marsHousing.position.set(0, floorRelY + wallH - 0.06, 4.18);
-    const marsLens = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.19, 8, 6)), headlightOnMat);
-    marsLens.position.set(0, floorRelY + wallH - 0.06, 4.44);
+    marsHousing.position.set(0, wsTopY + 0.36, LOCO_NOSE_START_Z + 0.92);
+    const marsLens = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.24, 10, 8)), headlightOnMat);
+    marsLens.position.set(0, wsTopY + 0.36, LOCO_NOSE_START_Z + 1.26);
 
-    const hlHousing = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.72, 10)), chromeTrimMat);
+    const hlHousing = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.36, 0.44, 0.92, 14)), chromeTrimMat);
     hlHousing.rotation.x = Math.PI / 2;
-    hlHousing.position.set(0, 2.02, 5.82);
-    const headlightLens = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.23, 8, 6)), headlightOnMat);
-    headlightLens.position.set(0, 2.02, 6.16);
+    hlHousing.position.set(0, 2.38, LOCO_NOSE_START_Z + 2.55);
+    const headlightLens = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.30, 10, 8)), headlightOnMat);
+    headlightLens.position.set(0, 2.38, LOCO_NOSE_START_Z + 2.98);
     root.add(marsHousing, marsLens, hlHousing, headlightLens);
 
     const markerMeshes: THREE.Mesh[] = [];
     for (const sgn of [-1, 1] as const) {
-      const mMesh = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.11, 8, 6)), markerRedMat);
-      mMesh.position.set(sgn * 1.24, 2.04, 6.08);
-      root.add(mMesh);
+      const mRing = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.15, 0.16, 0.24, 10)), chromeTrimMat);
+      mRing.rotation.x = Math.PI / 2;
+      mRing.position.set(sgn * 1.44, 2.34, LOCO_NOSE_START_Z + 2.45);
+      const mMesh = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.13, 8, 6)), markerRedMat);
+      mMesh.position.set(sgn * 1.44, 2.34, LOCO_NOSE_START_Z + 2.57);
+      root.add(mRing, mMesh);
       markerMeshes.push(mMesh);
     }
 
-    // 5. Interior Engine Room Hallway (twin V12 diesel engines flanking walkable center aisle)
+    // 5. Interior Engine Room Hallway (twin V12 diesel prime movers flanking wide walkable center aisle)
     for (const sgn of [-1, 1] as const) {
-      // Main V12 diesel engine housing tucked cleanly at |x| ∈ [0.68, 1.50] (leaves 1.36m center hallway!)
-      const engineBase = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.76, 1.32, 6.8)), engineBlockMat);
-      engineBase.position.set(sgn * 1.12, floorRelY + 0.66, -2.3);
-      const cylBank = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.56, 0.42, 6.2)), steelGrateMat);
-      cylBank.position.set(sgn * 1.06, floorRelY + 1.46, -2.3);
-      const fuelPipe = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.04, 0.04, 6.4, 8)), brassMat);
+      // Leaves 1.80m wide central corridor (|x| <= 0.90)
+      const engineBase = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.04, 1.72, 9.2)), engineBlockMat);
+      engineBase.position.set(sgn * 1.48, floorRelY + 0.86, -3.1);
+      const cylBank = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.76, 0.56, 8.4)), steelGrateMat);
+      cylBank.position.set(sgn * 1.42, floorRelY + 1.92, -3.1);
+      const fuelPipe = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.055, 0.055, 8.6, 8)), brassMat);
       fuelPipe.rotation.x = Math.PI / 2;
-      fuelPipe.position.set(sgn * 0.74, floorRelY + 1.32, -2.3);
-      const handrail = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.03, 0.03, 7.6, 8)), safetyYellowMat);
+      fuelPipe.position.set(sgn * 0.98, floorRelY + 1.74, -3.1);
+      const handrail = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.036, 0.036, 10.2, 8)), safetyYellowMat);
       handrail.rotation.x = Math.PI / 2;
-      handrail.position.set(sgn * 0.66, floorRelY + 0.96, -2.3);
+      handrail.position.set(sgn * 0.88, floorRelY + 1.18, -3.1);
       root.add(engineBase, cylBank, fuelPipe, handrail);
     }
 
-    // 6. Front Cab Interior: Open Cab Bulkhead, Control Stand, Glowing Gauges, Levers & Crew Seats
-    addEndBulkheadWithDoorway(root, 1.85, w - 0.16, wallH);
-    const desk = new THREE.Mesh(regGeo(new THREE.BoxGeometry(2.72, 1.02, 0.72)), bogieMat);
-    desk.position.set(0, floorRelY + 0.51, 3.85);
-    const gaugePanel = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.15, 0.34, 0.10)), gaugeGlowMat);
-    gaugePanel.position.set(0.68, floorRelY + 1.12, 3.92);
+    // 6. Front Cab Interior: Open Bulkhead, Control Stand, Glowing Brass Gauges, Levers & Crew Seats
+    addEndBulkheadWithDoorway(root, 2.45, w - 0.24, wallH);
+    const desk = new THREE.Mesh(regGeo(new THREE.BoxGeometry(3.64, 1.24, 0.96)), bogieMat);
+    desk.position.set(0, floorRelY + 0.62, 4.95);
+    const gaugePanel = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.52, 0.44, 0.12)), gaugeGlowMat);
+    gaugePanel.position.set(0.88, floorRelY + 1.38, 5.04);
     gaugePanel.rotation.x = -0.35;
-    const throttle = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.025, 0.03, 0.36, 8)), brassMat);
-    throttle.position.set(0.45, floorRelY + 1.18, 3.68);
+    const throttle = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.03, 0.038, 0.46, 8)), brassMat);
+    throttle.position.set(0.58, floorRelY + 1.44, 4.74);
     throttle.rotation.x = -0.35;
-    const brakeLever = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.025, 0.03, 0.32, 8)), crimsonStripeMat);
-    brakeLever.position.set(0.92, floorRelY + 1.16, 3.68);
+    const brakeLever = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.03, 0.038, 0.42, 8)), crimsonStripeMat);
+    brakeLever.position.set(1.18, floorRelY + 1.42, 4.74);
     brakeLever.rotation.x = 0.25;
     root.add(desk, gaugePanel, throttle, brakeLever);
 
-    // Engineer (right) & Fireman (left) leather swivel seats
     for (const sgn of [-1, 1] as const) {
-      const ped = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.06, 0.12, 0.54, 8)), bogieMat);
-      ped.position.set(sgn * 1.04, floorRelY + 0.27, 2.88);
-      const seat = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.54, 0.14, 0.52)), upholsteryMat);
-      seat.position.set(sgn * 1.04, floorRelY + 0.58, 2.88);
-      const back = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.54, 0.62, 0.12)), upholsteryMat);
-      back.position.set(sgn * 1.04, floorRelY + 0.90, 2.64);
+      const ped = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.08, 0.16, 0.64, 8)), bogieMat);
+      ped.position.set(sgn * 1.36, floorRelY + 0.32, 3.75);
+      const seat = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.72, 0.18, 0.68)), upholsteryMat);
+      seat.position.set(sgn * 1.36, floorRelY + 0.70, 3.75);
+      const back = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.72, 0.82, 0.16)), upholsteryMat);
+      back.position.set(sgn * 1.36, floorRelY + 1.12, 3.44);
       root.add(ped, seat, back);
     }
 
-    // 7. Rear Bulkhead Doorway & Walkable Gangway Bellows connecting to Coach
-    addEndBulkheadWithDoorway(root, -len * 0.5 + 0.08, w - 0.16, wallH);
-    addWalkableGangway(root, -len * 0.5 - 0.05);
+    // 7. Rear Bulkhead Doorway + Sealed Roof End-Cap + Walkable Gangway Bellows
+    addEndBulkheadWithDoorway(root, -len * 0.5 + 0.10, w - 0.22, wallH, locoRoofEndCapGeo);
+    addWalkableGangway(root, -len * 0.5 - 0.06);
 
-    // 8. Roofline diesel details: radiator fan housings, twin exhaust stacks & brass air horns
-    for (const fz of [-5.0, -2.5, 0.0]) {
-      const fan = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.68, 0.74, 0.18, 12)), bogieMat);
-      fan.position.set(0, floorRelY + wallH + 0.62, fz);
-      root.add(fan);
+    // 8. Streamlined Roofline Details: radiator fan shrouds, twin aerodynamic exhaust stacks & 3-chime brass horns
+    const roofPeakY = floorRelY + wallH + LOCO_ROOF_RISE;
+    for (const fz of [-6.8, -3.4, 0.0]) {
+      const fanRing = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.92, 1.02, 0.20, 16)), roofSilverMat);
+      fanRing.position.set(0, roofPeakY + 0.02, fz);
+      const fanWell = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.78, 0.78, 0.22, 14)), bogieMat);
+      fanWell.position.set(0, roofPeakY + 0.04, fz);
+      root.add(fanRing, fanWell);
     }
-    for (const ez of [-3.7, -1.2]) {
-      const stack = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.20, 0.23, 0.34, 8)), bogieMat);
-      stack.position.set(0, floorRelY + wallH + 0.72, ez);
+    for (const ez of [-5.1, -1.7]) {
+      const stack = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.24, 0.30, 0.40, 10)), bogieMat);
+      stack.position.set(0, roofPeakY + 0.12, ez);
       root.add(stack);
     }
-    for (const sgn of [-1, 1] as const) {
-      const horn = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.05, 0.11, 0.62, 8)), brassMat);
+    for (const [hx, hLen] of [
+      [-0.54, 0.82],
+      [0.0, 0.96],
+      [0.54, 0.70],
+    ] as const) {
+      const horn = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.06, 0.14, hLen, 10)), brassMat);
       horn.rotation.x = Math.PI / 2;
-      horn.position.set(sgn * 0.44, floorRelY + wallH + 0.62, 2.55);
+      horn.position.set(hx, roofPeakY + 0.04, 3.45);
       root.add(horn);
     }
 
     // Heavy 3-axle A1A-A1A Blomberg diesel trucks
-    addBogie(root, 4.35, true);
-    addBogie(root, -4.55, true);
+    addBogie(root, 5.85, true);
+    addBogie(root, -6.05, true);
 
     return { root, headlightLens, marsLens, markerMeshes };
   }
 
   /**
-   * Larger-scale walkable luxury fluted-silver coach (Car 1 = Dining Car, Car 2 = Parlor Lounge).
-   * Built with TRUE pierced window bays, REAL openable vestibule doorways, luxury seating,
-   * overhead luggage racks, and walkable inter-car gangways at both ends.
+   * +33% Enlarged Walkable Luxury Fluted-Silver Coach (Car 1 = Dining Car, Car 2 = Parlor Lounge).
+   * Features smooth extruded curved turtle-back roof with sealed arch end-caps, vaulted ceiling,
+   * true pierced panoramic window bays, openable vestibule doors, luxury Art Deco furnishings,
+   * and sealed walkable inter-car gangways at both ends.
    */
   function buildCoach(isLounge: boolean): BuiltCoach {
     const root = new THREE.Group();
-    const len = 13.4; // z ∈ [-6.7, +6.7]
-    const w = 3.32;
-    const halfW = w * 0.5;
-    const wallH = 2.70; // floorRelY (0.83) .. 3.53
+    const len = COACH_LEN;
+    const w = COACH_W;
+    const halfW = COACH_HALF_W;
+    const wallH = COACH_WALL_H;
     const doors: BuiltCoach['doors'] = [];
 
-    // 1. Underframe, walkable floor & burgundy velvet aisle runner
-    const underframe = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.12, 0.24, len)), bogieMat);
-    underframe.position.set(0, floorRelY - 0.16, 0);
-    const floor = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.16, 0.08, len)), interiorWoodMat);
+    // 1. Underframe, sealed side skirts, walkable mahogany floor & burgundy velvet aisle runner
+    const underframe = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.16, 0.32, len)), bogieMat);
+    underframe.position.set(0, floorRelY - 0.18, 0);
+    const batteryBox = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.85, 0.42, 6.2)), bogieMat);
+    batteryBox.position.set(0, 0.46, 0);
+    const floor = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.22, 0.09, len)), interiorWoodMat);
     floor.position.set(0, floorRelY - 0.02, 0);
-    const carpet = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.16, 0.025, len - 0.2)), carpetMat);
-    carpet.position.set(0, floorRelY + 0.025, 0);
-    root.add(underframe, floor, carpet);
+    const carpet = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.52, 0.03, len - 0.24)), carpetMat);
+    carpet.position.set(0, floorRelY + 0.03, 0);
+    root.add(underframe, batteryBox, floor, carpet);
 
-    // 2. Arched stainless roof + warm cream interior ceiling + glowing cove light
-    const roof = new THREE.Mesh(
-      regGeo(new THREE.CylinderGeometry(halfW, halfW, len, 16, 1, false, 0, Math.PI)),
-      smoothSilverMat
-    );
-    roof.rotation.z = Math.PI / 2;
-    roof.rotation.y = Math.PI / 2;
-    roof.scale.set(1, 0.38, 1);
-    roof.position.set(0, floorRelY + wallH - 0.02, 0);
-    const ceiling = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.36, 0.06, len - 0.3)), interiorCreamMat);
-    ceiling.position.set(0, floorRelY + wallH - 0.02, 0);
-    const coveLight = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.56, 0.05, len - 1.2)), lampGlowMat);
-    coveLight.position.set(0, floorRelY + wallH - 0.07, 0);
+    // 2. Smooth extruded curved roof + vaulted cream ceiling + Art Deco cove lighting
+    const roof = new THREE.Mesh(coachRoofGeo, roofSilverMat);
+    roof.position.set(0, floorRelY + wallH, 0);
+    const ceiling = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w - 0.48, 0.08, len - 0.36)), interiorCreamMat);
+    ceiling.position.set(0, floorRelY + wallH + 0.28, 0);
+    const coveLight = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.72, 0.06, len - 1.6)), lampGlowMat);
+    coveLight.position.set(0, floorRelY + wallH + 0.22, 0);
     root.add(roof, ceiling, coveLight);
 
-    // 3. True Pierced Side Walls & Real Openable Vestibule Doorways (z = ±5.45, width 1.40m)
-    // Door openings: z ∈ [-6.15, -4.75] and [+4.75, +6.15] -> ZERO solid wall behind doors!
-    // 5 Panoramic Window Bays: centers at z = -3.6, -1.8, 0.0, +1.8, +3.6 (each 1.36m wide × 1.08m tall)
-    const winCenters = [-3.6, -1.8, 0.0, 1.8, 3.6];
+    // 3. True Pierced Side Walls & Real Openable Vestibule Doorways (z = ±7.25, opening width 1.80m)
+    // Door openings: z ∈ [-8.15, -6.35] and [+6.35, +8.15] -> ZERO solid wall behind doors!
+    // 5 Wide Panoramic Window Bays: centers at z = -4.8, -2.4, 0.0, +2.4, +4.8 (each 1.82m wide × 1.44m tall)
+    const winCenters = [-4.8, -2.4, 0.0, 2.4, 4.8];
     const pierRanges: Array<[number, number]> = [
-      [-4.75, -4.28],
-      [-2.92, -2.48],
-      [-1.12, -0.68],
-      [0.68, 1.12],
-      [2.48, 2.92],
-      [4.28, 4.75],
+      [-6.35, -5.71],
+      [-3.89, -3.31],
+      [-1.49, -0.91],
+      [0.91, 1.49],
+      [3.31, 3.89],
+      [5.71, 6.35],
     ];
     const doorOffsets = getWestRailDoorOffsets(isLounge ? 2 : 1);
 
     for (const sgn of [-1, 1] as const) {
-      const sx = sgn * (halfW - 0.06);
-      // Center body lower skirt between the two vestibule doors (z ∈ [-4.75, +4.75])
-      const midLower = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, 0.96, 9.50)), flutedSilverMat);
-      midLower.position.set(sx, floorRelY + 0.48, 0);
-      const midStripe = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.05, 0.22, 9.52)), crimsonStripeMat);
-      midStripe.position.set(sx + sgn * 0.06, floorRelY + 0.78, 0);
-      // Short end corner panels outside the vestibule doors (z ∈ ±[6.15, 6.70])
+      const sx = sgn * (halfW - 0.08);
+      // Center body lower fluted wall between the two vestibule doors (z ∈ [-6.35, +6.35])
+      const midLower = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.16, 1.24, 12.70)), flutedSilverMat);
+      midLower.position.set(sx, floorRelY + 0.62, 0);
+      const sideSkirt = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, 0.42, 7.6)), smoothSilverMat);
+      sideSkirt.position.set(sx + sgn * 0.02, floorRelY - 0.20, 0);
+      const midStripe = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.06, 0.30, 12.74)), crimsonStripeMat);
+      midStripe.position.set(sx + sgn * 0.08, floorRelY + 0.98, 0);
+      const midChromeHi = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.07, 0.07, 12.74)), chromeTrimMat);
+      midChromeHi.position.set(sx + sgn * 0.09, floorRelY + 1.18, 0);
+      const midChromeLo = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.07, 0.07, 12.74)), chromeTrimMat);
+      midChromeLo.position.set(sx + sgn * 0.09, floorRelY + 0.78, 0);
+
+      // End corner panels outside the vestibule doors (z ∈ ±[8.15, 8.90])
       for (const zSgn of [-1, 1] as const) {
-        const corner = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, wallH, 0.55)), flutedSilverMat);
-        corner.position.set(sx, floorRelY + wallH * 0.5, zSgn * 6.425);
+        const corner = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.16, wallH, 0.75)), flutedSilverMat);
+        corner.position.set(sx, floorRelY + wallH * 0.5, zSgn * 8.525);
         root.add(corner);
       }
-      // Full-length upper letterboard above windows & doors (y = floorRelY + 2.04 .. +2.70)
-      const upperBand = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, 0.66, len)), smoothSilverMat);
-      upperBand.position.set(sx, floorRelY + 2.37, 0);
-      const chromeEave = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.06, 0.07, len)), chromeTrimMat);
-      chromeEave.position.set(sx + sgn * 0.06, floorRelY + 2.06, 0);
-      // Overhead luggage rack inside coach
-      const rack = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.46, 0.04, 9.2)), chromeTrimMat);
-      rack.position.set(sgn * (halfW - 0.36), floorRelY + 2.12, 0);
-      root.add(midLower, midStripe, upperBand, chromeEave, rack);
 
-      // Vertical fluted window piers
+      // Full-length upper letterboard above windows & doors (y = floorRelY + 2.68 .. +3.58)
+      const upperBand = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.16, 0.92, len)), smoothSilverMat);
+      upperBand.position.set(sx, floorRelY + 3.13, 0);
+      const chromeEave = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.07, 0.09, len)), chromeTrimMat);
+      chromeEave.position.set(sx + sgn * 0.08, floorRelY + 2.71, 0);
+      const dripRail = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.08, 0.08, len)), chromeTrimMat);
+      dripRail.position.set(sx + sgn * 0.08, floorRelY + wallH - 0.06, 0);
+
+      // Overhead chrome luggage rack & mahogany wainscoting inside coach
+      const rack = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.58, 0.05, 12.2)), chromeTrimMat);
+      rack.position.set(sgn * (halfW - 0.46), floorRelY + 2.78, 0);
+      const wainscot = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.05, 1.18, 12.4)), interiorWoodMat);
+      wainscot.position.set(sgn * (halfW - 0.18), floorRelY + 0.59, 0);
+      root.add(midLower, sideSkirt, midStripe, midChromeHi, midChromeLo, upperBand, chromeEave, dripRail, rack, wainscot);
+
+      // Vertical fluted window piers + interior Art Deco brass wall sconces
       for (const [z0, z1] of pierRanges) {
-        const pier = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, 1.08, z1 - z0)), flutedSilverMat);
-        pier.position.set(sx, floorRelY + 1.50, (z0 + z1) * 0.5);
-        root.add(pier);
-      }
-      // 5 real transparent window panes with chrome frames
-      for (const wz of winCenters) {
-        const pane = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.04, 1.06, 1.36)), clearGlassMat);
-        pane.position.set(sx, floorRelY + 1.50, wz);
-        const sill = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.16, 0.06, 1.40)), chromeTrimMat);
-        sill.position.set(sx, floorRelY + 0.97, wz);
-        root.add(pane, sill);
+        const pmz = (z0 + z1) * 0.5;
+        const pier = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.16, 1.46, z1 - z0)), flutedSilverMat);
+        pier.position.set(sx, floorRelY + 1.96, pmz);
+        const sconce = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.06, 0.28, 0.10)), lampGlowMat);
+        sconce.position.set(sgn * (halfW - 0.19), floorRelY + 2.15, pmz);
+        root.add(pier, sconce);
       }
 
-      // Real openable vestibule doors (slide cleanly into wall pockets!) + brass grab rails
+      // 5 wide transparent panoramic window panes with chrome frames
+      for (const wz of winCenters) {
+        const pane = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.05, 1.42, 1.82)), clearGlassMat);
+        pane.position.set(sx, floorRelY + 1.96, wz);
+        const sill = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.20, 0.08, 1.88)), chromeTrimMat);
+        sill.position.set(sx, floorRelY + 1.25, wz);
+        const lintel = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.20, 0.07, 1.88)), chromeTrimMat);
+        lintel.position.set(sx, floorRelY + 2.66, wz);
+        root.add(pane, sill, lintel);
+      }
+
+      // Real openable vestibule doors (slide smoothly into wall pockets!) + brass grab rails
       for (const dz of doorOffsets) {
-        // Vertical brass grab rails flanking doorway
-        for (const gOff of [-0.74, 0.74]) {
-          const grab = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.022, 0.022, 1.55, 6)), brassMat);
-          grab.position.set(sx + sgn * 0.09, floorRelY + 1.05, dz + gOff);
+        for (const gOff of [-0.94, 0.94]) {
+          const grab = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.028, 0.028, 2.05, 6)), brassMat);
+          grab.position.set(sx + sgn * 0.11, floorRelY + 1.32, dz + gOff);
           root.add(grab);
         }
-        // Animated door assembly (lower stainless leaf + transparent upper window pane + chrome frame)
         const doorGrp = new THREE.Group();
         doorGrp.position.set(sx + sgn * 0.01, floorRelY, dz);
-        const dLower = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.09, 1.02, 1.38)), smoothSilverMat);
-        dLower.position.y = 0.51;
-        const dGlass = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.04, 0.88, 1.02)), clearGlassMat);
-        dGlass.position.y = 1.48;
-        const dTop = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.09, 0.14, 1.38)), chromeTrimMat);
-        dTop.position.y = 1.98;
+        const dLower = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.11, 1.32, 1.78)), smoothSilverMat);
+        dLower.position.y = 0.66;
+        const dGlass = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.05, 1.18, 1.32)), clearGlassMat);
+        dGlass.position.y = 1.94;
+        const dTop = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.11, 0.18, 1.78)), chromeTrimMat);
+        dTop.position.y = 2.60;
         for (const sSide of [-1, 1] as const) {
-          const dStile = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.09, 0.90, 0.18)), chromeTrimMat);
-          dStile.position.set(0, 1.48, sSide * 0.60);
+          const dStile = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.11, 1.22, 0.23)), chromeTrimMat);
+          dStile.position.set(0, 1.94, sSide * 0.77);
           doorGrp.add(dStile);
         }
         doorGrp.add(dLower, dGlass, dTop);
@@ -727,79 +1249,215 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
       }
     }
 
-    // 4. Luxury Coach Seating & Tables (aligned cleanly with window bays, clear 1.16m center aisle!)
-    const seatZs = [-3.6, -1.8, 0.0, 1.8, 3.6];
-    for (let i = 0; i < seatZs.length; i++) {
-      const sz = seatZs[i];
+    // 4. Luxury Coach Seating & Art Deco Tables (aligned with window bays, wide 1.52m walkable aisle!)
+    for (let i = 0; i < winCenters.length; i++) {
+      const wz = winCenters[i];
       for (const sgn of [-1, 1] as const) {
         if (!isLounge) {
-          // Dining Coach: opposing plush crimson booths + white-linen dining table & brass lamp
-          const tableX = sgn * 1.10;
-          const ped = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.05, 0.09, 0.72, 8)), chromeTrimMat);
-          ped.position.set(tableX, floorRelY + 0.36, sz);
-          const top = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.78, 0.06, 0.66)), linenMat);
-          top.position.set(tableX, floorRelY + 0.74, sz);
-          const lampBase = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.04, 0.07, 0.22, 8)), brassMat);
-          lampBase.position.set(sgn * 1.34, floorRelY + 0.88, sz);
-          const lampShade = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.08, 0.14, 0.14, 8)), lampGlowMat);
-          lampShade.position.set(sgn * 1.34, floorRelY + 1.04, sz);
+          // Dining Coach: opposing plush crimson booths + white-linen dining table & brass Art Deco lamp
+          const tableX = sgn * 1.46;
+          const ped = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.06, 0.12, 0.84, 8)), chromeTrimMat);
+          ped.position.set(tableX, floorRelY + 0.42, wz);
+          const top = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.04, 0.07, 0.88)), linenMat);
+          top.position.set(tableX, floorRelY + 0.86, wz);
+          const lampBase = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.05, 0.09, 0.26, 8)), brassMat);
+          lampBase.position.set(sgn * 1.78, floorRelY + 1.02, wz);
+          const lampShade = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.10, 0.17, 0.17, 10)), lampGlowMat);
+          lampShade.position.set(sgn * 1.78, floorRelY + 1.20, wz);
           root.add(ped, top, lampBase, lampShade);
 
           for (const bDir of [-1, 1] as const) {
-            const bz = sz + bDir * 0.56;
-            const cushion = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.84, 0.16, 0.44)), upholsteryMat);
-            cushion.position.set(tableX, floorRelY + 0.44, bz);
-            const base = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.80, 0.36, 0.40)), interiorWoodMat);
-            base.position.set(tableX, floorRelY + 0.18, bz);
-            const back = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.84, 0.68, 0.12)), upholsteryMat);
-            back.position.set(tableX, floorRelY + 0.80, bz + bDir * 0.19);
+            const bz = wz + bDir * 0.74;
+            const cushion = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.12, 0.20, 0.56)), upholsteryMat);
+            cushion.position.set(tableX, floorRelY + 0.50, bz);
+            const base = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.06, 0.42, 0.50)), interiorWoodMat);
+            base.position.set(tableX, floorRelY + 0.21, bz);
+            const back = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.12, 0.86, 0.15)), upholsteryMat);
+            back.position.set(tableX, floorRelY + 0.94, bz + bDir * 0.24);
             root.add(cushion, base, back);
           }
         } else {
-          // Parlor-Observation Lounge: plush crimson swivel club armchair + brass cocktail side table
-          const chairX = sgn * 1.06;
+          // Parlor-Observation Lounge: plush crimson swivel club armchairs + cocktail tables
+          const chairX = sgn * 1.42;
           const chairGrp = new THREE.Group();
-          chairGrp.position.set(chairX, floorRelY, sz);
-          chairGrp.rotation.y = -sgn * 0.48; // gracefully angled toward aisle & panoramic window
-          const ped = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.08, 0.16, 0.34, 8)), brassMat);
-          ped.position.y = 0.17;
-          const cushion = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.68, 0.16, 0.62)), upholsteryMat);
-          cushion.position.y = 0.42;
-          const back = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.66, 0.72, 0.14)), upholsteryMat);
-          back.position.set(0, 0.80, -0.26);
+          chairGrp.position.set(chairX, floorRelY, wz);
+          chairGrp.rotation.y = -sgn * 0.48;
+          const ped = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.10, 0.20, 0.40, 8)), brassMat);
+          ped.position.y = 0.20;
+          const cushion = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.88, 0.20, 0.80)), upholsteryMat);
+          cushion.position.y = 0.48;
+          const back = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.86, 0.92, 0.18)), upholsteryMat);
+          back.position.set(0, 0.96, -0.32);
           back.rotation.x = -0.14;
           for (const armS of [-1, 1] as const) {
-            const arm = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.11, 0.24, 0.56)), interiorWoodMat);
-            arm.position.set(armS * 0.32, 0.60, -0.02);
+            const arm = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.14, 0.30, 0.72)), interiorWoodMat);
+            arm.position.set(armS * 0.42, 0.72, -0.02);
             chairGrp.add(arm);
           }
           chairGrp.add(ped, cushion, back);
           root.add(chairGrp);
 
           if (i % 2 === 0) {
-            const tblX = sgn * 1.24;
-            const tblZ = sz + 0.88;
-            const tPed = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.035, 0.08, 0.54, 8)), brassMat);
-            tPed.position.set(tblX, floorRelY + 0.27, tblZ);
-            const tTop = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.05, 12)), interiorWoodMat);
-            tTop.position.set(tblX, floorRelY + 0.56, tblZ);
-            const tLamp = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.07, 0.11, 0.15, 8)), lampGlowMat);
-            tLamp.position.set(tblX, floorRelY + 0.72, tblZ);
+            const tblX = sgn * 1.66;
+            const tblZ = wz + 1.18;
+            const tPed = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.045, 0.10, 0.66, 8)), brassMat);
+            tPed.position.set(tblX, floorRelY + 0.33, tblZ);
+            const tTop = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.30, 0.30, 0.06, 12)), interiorWoodMat);
+            tTop.position.set(tblX, floorRelY + 0.68, tblZ);
+            const tLamp = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.09, 0.14, 0.18, 10)), lampGlowMat);
+            tLamp.position.set(tblX, floorRelY + 0.86, tblZ);
             root.add(tPed, tTop, tLamp);
           }
         }
       }
     }
 
-    // 5. Open Pass-Through End Bulkheads & Walkable Inter-Car Gangway Bellows at BOTH ends
-    addEndBulkheadWithDoorway(root, len * 0.5 - 0.08, w - 0.16, wallH);
-    addEndBulkheadWithDoorway(root, -len * 0.5 + 0.08, w - 0.16, wallH);
-    addWalkableGangway(root, len * 0.5 + 0.05);
-    addWalkableGangway(root, -len * 0.5 - 0.05);
+    // 5. Open Pass-Through End Bulkheads + Sealed Roof Arch End-Caps + Walkable Gangways at BOTH ends
+    addEndBulkheadWithDoorway(root, len * 0.5 - 0.10, w - 0.22, wallH, coachRoofEndCapGeo);
+    addEndBulkheadWithDoorway(root, -len * 0.5 + 0.10, w - 0.22, wallH, coachRoofEndCapGeo);
+    addWalkableGangway(root, len * 0.5 + 0.06);
+    addWalkableGangway(root, -len * 0.5 - 0.06);
 
-    addBogie(root, 4.4, false);
-    addBogie(root, -4.4, false);
+    addBogie(root, 5.85, false);
+    addBogie(root, -5.85, false);
     return { root, doors };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Animated Level Grade Crossing Gate & Alternating Flashing Red Light Pool
+  // ---------------------------------------------------------------------------
+  const mastBaseGeo = regGeo(new THREE.CylinderGeometry(0.24, 0.32, 0.52, 8));
+  const mastPoleGeo = regGeo(new THREE.CylinderGeometry(0.085, 0.10, 4.25, 10));
+  const mastCapGeo = regGeo(new THREE.SphereGeometry(0.11, 8, 6));
+  const crossArmBarGeo = regGeo(new THREE.BoxGeometry(0.10, 0.10, 1.32));
+  const flashHoodGeo = regGeo(new THREE.CylinderGeometry(0.26, 0.26, 0.14, 14));
+  flashHoodGeo.rotateZ(Math.PI / 2);
+  const flashVisorGeo = regGeo(new THREE.CylinderGeometry(0.19, 0.19, 0.24, 12, 1, true, -Math.PI * 0.45, Math.PI * 0.9));
+  flashVisorGeo.rotateZ(Math.PI / 2);
+  const flashLensGeo = regGeo(new THREE.CircleGeometry(0.155, 12));
+  const crossBladeGeo = regGeo(new THREE.BoxGeometry(0.05, 0.26, 1.56));
+  const gateGearBoxGeo = regGeo(new THREE.BoxGeometry(0.34, 0.46, 0.36));
+  const gateArmLen = 5.45;
+  const gateArmGeo = regGeo(new THREE.BoxGeometry(0.08, 0.15, gateArmLen));
+  const gateTailGeo = regGeo(new THREE.BoxGeometry(0.14, 0.22, 1.15));
+  const armLightGeo = regGeo(new THREE.SphereGeometry(0.075, 8, 6));
+
+  interface CrossingGatePost {
+    root: THREE.Group;
+    armPivot?: THREE.Group;
+    leftLenses: THREE.Mesh[];
+    rightLenses: THREE.Mesh[];
+    armLights: THREE.Mesh[];
+  }
+
+  interface CrossingAssemblySlot {
+    root: THREE.Group;
+    westPrimary: CrossingGatePost; // West approach right-hand side (z = +5.65), arm reaches north (-Z) across eastbound lane
+    eastPrimary: CrossingGatePost; // East approach right-hand side (z = -5.65), arm reaches south (+Z) across westbound lane
+    westAux: CrossingGatePost;     // West approach left-hand flashing crossbuck (z = -5.65)
+    eastAux: CrossingGatePost;     // East approach left-hand flashing crossbuck (z = +5.65)
+  }
+
+  function buildCrossingGatePost(hasGateArm: boolean, armExtendDirZ: 1 | -1): CrossingGatePost {
+    const root = new THREE.Group();
+    const leftLenses: THREE.Mesh[] = [];
+    const rightLenses: THREE.Mesh[] = [];
+    const armLights: THREE.Mesh[] = [];
+
+    const base = new THREE.Mesh(mastBaseGeo, gateMastMat);
+    base.position.y = 0.26;
+    const pole = new THREE.Mesh(mastPoleGeo, gateMastMat);
+    pole.position.y = 2.28;
+    const cap = new THREE.Mesh(mastCapGeo, chromeTrimMat);
+    cap.position.y = 4.42;
+    root.add(base, pole, cap);
+
+    // Classic white "RAILROAD CROSSING" X-crossbuck blades at y = 3.55m (visible from both E & W!)
+    const bladeA = new THREE.Mesh(crossBladeGeo, [
+      crossRailMat,
+      crossRailMat,
+      crossBackMat,
+      crossBackMat,
+      crossBackMat,
+      crossBackMat,
+    ]);
+    bladeA.position.y = 3.58;
+    bladeA.rotation.x = 0.52;
+    const bladeB = new THREE.Mesh(crossBladeGeo, [
+      crossCrossMat,
+      crossCrossMat,
+      crossBackMat,
+      crossBackMat,
+      crossBackMat,
+      crossBackMat,
+    ]);
+    bladeB.position.y = 3.58;
+    bladeB.rotation.x = -0.52;
+    root.add(bladeA, bladeB);
+
+    // Twin alternating flashing red lights on horizontal bar at y = 2.68m (facing BOTH -X and +X approaches!)
+    const bar = new THREE.Mesh(crossArmBarGeo, gateMastMat);
+    bar.position.y = 2.68;
+    root.add(bar);
+
+    for (const sideIdx of [0, 1] as const) {
+      const lz = sideIdx === 0 ? -0.56 : 0.56;
+      const hood = new THREE.Mesh(flashHoodGeo, flashHoodMat);
+      hood.position.set(0, 2.68, lz);
+      root.add(hood);
+
+      for (const faceSign of [-1, 1] as const) {
+        const lens = new THREE.Mesh(flashLensGeo, flashRedOffMat);
+        lens.rotation.y = faceSign * (Math.PI / 2);
+        lens.position.set(faceSign * 0.082, 2.68, lz);
+        const visor = new THREE.Mesh(flashVisorGeo, flashHoodMat);
+        visor.position.set(faceSign * 0.14, 2.74, lz);
+        root.add(lens, visor);
+        if (sideIdx === 0) leftLenses.push(lens);
+        else rightLenses.push(lens);
+      }
+    }
+
+    let armPivot: THREE.Group | undefined;
+    if (hasGateArm) {
+      const gearBox = new THREE.Mesh(gateGearBoxGeo, gateHousingMat);
+      gearBox.position.set(0, 1.18, 0);
+      root.add(gearBox);
+
+      armPivot = new THREE.Group();
+      armPivot.position.set(0, 1.18, 0);
+      // Striped wooden crossing gate arm extending along armExtendDirZ across traffic lane
+      const arm = new THREE.Mesh(gateArmGeo, gateArmMat);
+      arm.position.set(0.18, 0, armExtendDirZ * (gateArmLen * 0.5));
+      const tail = new THREE.Mesh(gateTailGeo, gateCounterweightMat);
+      tail.position.set(0.18, 0, -armExtendDirZ * 0.56);
+      armPivot.add(arm, tail);
+
+      // 3 red arm warning lamps along the striped gate arm
+      for (const d of [1.65, 3.35, 5.05]) {
+        const lamp = new THREE.Mesh(armLightGeo, flashRedOffMat);
+        lamp.position.set(0.18, 0.14, armExtendDirZ * d);
+        armPivot.add(lamp);
+        armLights.push(lamp);
+      }
+      root.add(armPivot);
+    }
+
+    return { root, armPivot, leftLenses, rightLenses, armLights };
+  }
+
+  const CROSSING_POOL_SIZE = 10;
+  const crossingSlots: CrossingAssemblySlot[] = [];
+  for (let i = 0; i < CROSSING_POOL_SIZE; i++) {
+    const cRoot = new THREE.Group();
+    cRoot.visible = false;
+    const westPrimary = buildCrossingGatePost(true, -1); // sits on south side (+5.65), arm lowers northward (-Z)
+    const eastPrimary = buildCrossingGatePost(true, 1);  // sits on north side (-5.65), arm lowers southward (+Z)
+    const westAux = buildCrossingGatePost(false, 1);
+    const eastAux = buildCrossingGatePost(false, -1);
+    cRoot.add(westPrimary.root, eastPrimary.root, westAux.root, eastAux.root);
+    group.add(cRoot);
+    crossingSlots.push({ root: cRoot, westPrimary, eastPrimary, westAux, eastAux });
   }
 
   // Reusable pool of 4 articulated 4-car silver streamliner consists
@@ -914,8 +1572,8 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
     sideX: 1,
     sideZ: 0,
     yaw: Math.PI,
-    length: 13.8,
-    halfWidth: 1.68,
+    length: WEST_RAIL_CAR_SPECS[0].length,
+    halfWidth: WEST_RAIL_CAR_SPECS[0].halfWidth,
     doorOpen: 0,
     dir: 1,
     terminalTrack: 0,
@@ -923,9 +1581,34 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
     statusLabel: 'SILVER ZEPHYR',
   };
 
+  const applyCrossingPostVisuals = (
+    post: CrossingGatePost,
+    gateProgress: number,
+    flashing: boolean,
+    flashSide: 0 | 1,
+    armExtendDirZ: 1 | -1
+  ) => {
+    const leftMat = flashing && flashSide === 0 ? flashRedOnMat : flashRedOffMat;
+    const rightMat = flashing && flashSide === 1 ? flashRedOnMat : flashRedOffMat;
+    for (let i = 0; i < post.leftLenses.length; i++) post.leftLenses[i].material = leftMat;
+    for (let i = 0; i < post.rightLenses.length; i++) post.rightLenses[i].material = rightMat;
+
+    if (post.armPivot) {
+      // Smoothly rotate arm from vertical raised (~82 deg) to horizontal lowered (0 deg)
+      const raiseRad = (1 - gateProgress) * 1.43;
+      // Rotate around X so arm extending along +Z lifts to +Y (rotX = -raiseRad) and arm extending along -Z lifts to +Y (rotX = +raiseRad)
+      post.armPivot.rotation.x = armExtendDirZ === 1 ? -raiseRad : raiseRad;
+      for (let i = 0; i < post.armLights.length; i++) {
+        // Tip light steady red while active, inner two alternate with crossing flashers
+        const lit = flashing && (i === post.armLights.length - 1 || i % 2 === flashSide);
+        post.armLights[i].material = lit ? flashRedOnMat : flashRedOffMat;
+      }
+    }
+  };
+
   function update(elapsed: number, focusPos: THREE.Vector3, _frustum?: THREE.Frustum) {
     const focusQ = Math.max(0, -focusPos.z);
-    const activeIds = findActiveWestRailTrainIds(elapsed, focusQ, 320.0);
+    const activeIds = findActiveWestRailTrainIds(elapsed, focusQ, 360.0);
     activeHeadlights.length = 0;
 
     for (let p = 0; p < POOL_SIZE; p++) {
@@ -945,7 +1628,7 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
 
           for (let di = 0; di < car.doors.length; di++) {
             const d = car.doors[di];
-            d.group.position.z = d.baseZ + d.dir * slot.state.doorOpen * 1.28;
+            d.group.position.z = d.baseZ + d.dir * slot.state.doorOpen * 1.66;
           }
 
           if (car.loco) {
@@ -961,18 +1644,18 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
         const leadIdx = slot.state.dir === 1 ? 0 : 3;
         const leadPose = slot.cars[leadIdx].pose;
         const dirSign = slot.state.dir;
-        const hx = leadPose.centerX + leadPose.fwdX * dirSign * 6.5;
-        const hz = leadPose.centerZ + leadPose.fwdZ * dirSign * 6.5;
+        const hx = leadPose.centerX + leadPose.fwdX * dirSign * 8.6;
+        const hz = leadPose.centerZ + leadPose.fwdZ * dirSign * 8.6;
         activeHeadlights.push({
           id: `west_rail_hl_${id}`,
-          origin: new THREE.Vector3(hx, WEST_RAIL_HEAD_Y + 2.04, hz),
+          origin: new THREE.Vector3(hx, WEST_RAIL_HEAD_Y + 2.40, hz),
           direction: new THREE.Vector3(leadPose.fwdX * dirSign, -0.055, leadPose.fwdZ * dirSign).normalize(),
           cosInner: Math.cos(0.14),
           cosOuter: Math.cos(0.32),
           sinOuter: Math.sin(0.32),
-          range: 48,
+          range: 56,
           color: 0xfff0cc,
-          intensity: 3.4,
+          intensity: 3.6,
           isUnderground: false,
         });
       } else {
@@ -982,13 +1665,42 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
         }
       }
     }
+
+    // Update nearby level grade crossing gates & alternating flashing red lights
+    let usedCrossings = 0;
+    if (Math.abs(focusPos.x - WEST_RAIL_X) < 340.0) {
+      const centerSz = Math.min(0, Math.round(focusPos.z / GRID_STEP + 0.5));
+      const minSz = centerSz - 4;
+      const maxSz = Math.min(0, centerSz + 4);
+      for (let sz = maxSz; sz >= minSz && usedCrossings < CROSSING_POOL_SIZE; sz--) {
+        const cState = evalWestRailGradeCrossingState(seed, sz, elapsed);
+        if (!cState) continue;
+        const cSlot = crossingSlots[usedCrossings++];
+        cSlot.root.visible = true;
+        const { worldZ, westGateX, eastGateX } = cState.geom;
+
+        // Place posts cleanly on the curb edge (±5.65m from street centerline)
+        cSlot.westPrimary.root.position.set(westGateX, 0.14, worldZ + 5.65);
+        cSlot.eastPrimary.root.position.set(eastGateX, 0.14, worldZ - 5.65);
+        cSlot.westAux.root.position.set(westGateX, 0.14, worldZ - 5.65);
+        cSlot.eastAux.root.position.set(eastGateX, 0.14, worldZ + 5.65);
+
+        applyCrossingPostVisuals(cSlot.westPrimary, cState.gateProgress, cState.flashing, cState.flashSide, -1);
+        applyCrossingPostVisuals(cSlot.eastPrimary, cState.gateProgress, cState.flashing, cState.flashSide, 1);
+        applyCrossingPostVisuals(cSlot.westAux, cState.gateProgress, cState.flashing, cState.flashSide, 1);
+        applyCrossingPostVisuals(cSlot.eastAux, cState.gateProgress, cState.flashing, cState.flashSide, -1);
+      }
+    }
+    for (let i = usedCrossings; i < CROSSING_POOL_SIZE; i++) {
+      crossingSlots[i].root.visible = false;
+    }
   }
 
   function isOpenDoorAt(carIdx: number, relAlong: number, doorOpen: number): number | null {
     if (doorOpen < 0.45) return null;
     const offsets = getWestRailDoorOffsets(carIdx);
     for (let i = 0; i < offsets.length; i++) {
-      if (Math.abs(relAlong - offsets[i]) <= 0.85) return offsets[i];
+      if (Math.abs(relAlong - offsets[i]) <= 1.12) return offsets[i];
     }
     return null;
   }
@@ -998,11 +1710,11 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
     wy: number,
     wz: number,
     elapsed: number,
-    maxDist = 2.4
+    maxDist = 2.6
   ): WestRailCarPose | null {
-    if (wy < -0.5 || wy > 2.4) return null;
+    if (wy < -0.5 || wy > 2.6) return null;
     const focusQ = Math.max(0, -wz);
-    const ids = findActiveWestRailTrainIds(elapsed, focusQ, 90.0);
+    const ids = findActiveWestRailTrainIds(elapsed, focusQ, 110.0);
     for (const id of ids) {
       evalWestRailTrainById(id, elapsed, tmpState);
       if (tmpState.doorOpen < 0.45) continue;
@@ -1027,9 +1739,9 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
     playerRadius: number,
     elapsed: number
   ): { x: number; z: number } | null {
-    if (wy > 4.8 || wy < -0.6) return null;
+    if (wy > 6.1 || wy < -0.6) return null;
     const focusQ = Math.max(0, -wz);
-    const ids = findActiveWestRailTrainIds(elapsed, focusQ, 90.0);
+    const ids = findActiveWestRailTrainIds(elapsed, focusQ, 110.0);
     let outX = wx;
     let outZ = wz;
     let hit = false;
@@ -1067,11 +1779,11 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
       if (!slot.active) continue;
       for (let ci = 0; ci < 4; ci++) {
         const pose = slot.cars[ci].pose;
-        if (!sphereIntersectsCone(pose.centerX, WEST_RAIL_HEAD_Y + 2.2, pose.centerZ, 8.2, cone)) continue;
+        if (!sphereIntersectsCone(pose.centerX, WEST_RAIL_HEAD_Y + 2.8, pose.centerZ, 10.8, cone)) continue;
         const buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
-        _occPos.set(pose.centerX, WEST_RAIL_HEAD_Y + 2.2, pose.centerZ);
+        _occPos.set(pose.centerX, WEST_RAIL_HEAD_Y + 2.8, pose.centerZ);
         _occQuat.setFromAxisAngle(_yAxis, pose.yaw);
-        _occScale.set(pose.halfWidth * 2, 4.0, pose.length);
+        _occScale.set(pose.halfWidth * 2, 5.2, pose.length);
         _occMat.compose(_occPos, _occQuat, _occScale);
         ptr = extrudePerspectiveIntoBuffer(UNIT_BOX_OCCLUDER, _occMat, cone.origin, extrudeDist, bias, buf, ptr);
       }
@@ -1094,11 +1806,11 @@ export function createWestRailSystem(mats: MaterialLibrary): WestRailSystem {
         const pose = slot.cars[ci].pose;
         const dx = pose.centerX - cameraPos.x;
         const dz = pose.centerZ - cameraPos.z;
-        if (dx * dx + dz * dz > 185 * 185) continue;
+        if (dx * dx + dz * dz > 200 * 200) continue;
         const buf = getBuffer(ptr + UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
-        _occPos.set(pose.centerX, WEST_RAIL_HEAD_Y + 2.2, pose.centerZ);
+        _occPos.set(pose.centerX, WEST_RAIL_HEAD_Y + 2.8, pose.centerZ);
         _occQuat.setFromAxisAngle(_yAxis, pose.yaw);
-        _occScale.set(pose.halfWidth * 2, 4.0, pose.length);
+        _occScale.set(pose.halfWidth * 2, 5.2, pose.length);
         _occMat.compose(_occPos, _occQuat, _occScale);
         ptr = extrudeTemplateIntoBuffer(UNIT_BOX_OCCLUDER, _occMat, lightDir, extrudeDist, bias, buf, ptr);
       }
