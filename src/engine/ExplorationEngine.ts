@@ -3598,14 +3598,21 @@ export class ExplorationEngine {
       this.ridePrompt = null;
     }
 
-    // Smooth elevation tracking for sidewalks, lobby floors, subway stairs, and station platforms
+    // Smooth elevation tracking for sidewalks, lobby floors, subway stairs, station platforms, and hotel elevators
+    const hotelInfo = this.city.getHotelLocationInfo(
+      this.playerPos.x,
+      this.playerPos.y,
+      this.playerPos.z
+    );
     const groundY = this.ridingStreetcar
       ? this.ridingStreetcarScratch.centerY + STREETCAR_FLOOR_OFFSET_Y
       : this.ridingTrain || onPlatformEdge
         ? SUBWAY_TRAIN_FLOOR_WORLD_Y
         : this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, footY);
     const targetEyeY = groundY + 1.72;
-    this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+    this.playerPos.y = hotelInfo?.inElevator
+      ? targetEyeY
+      : THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
 
     return Math.hypot(this.velocity.x, this.velocity.z);
   }
@@ -3986,6 +3993,25 @@ export class ExplorationEngine {
         landmarkLabel = 'Crystal Palace · East Arched Conservatory';
       } else {
         landmarkLabel = 'Crystal Palace · Grand Botanical Gardens';
+      }
+    } else if (block?.kind === 'hotel' && this.playerPos.y >= -1.0) {
+      const hInfo = this.city.getHotelLocationInfo(
+        this.playerPos.x,
+        this.playerPos.y,
+        this.playerPos.z
+      );
+      if (hInfo) {
+        const flStr =
+          hInfo.floorNum === 1
+            ? `Lobby (1/${hInfo.numFloors})`
+            : hInfo.floorNum === hInfo.numFloors
+              ? `Floor ${hInfo.floorNum}/${hInfo.numFloors} · Penthouse`
+              : `Floor ${hInfo.floorNum}/${hInfo.numFloors}`;
+        landmarkLabel = hInfo.inElevator
+          ? `${hInfo.hotelName} · Open Elevator · ${flStr}`
+          : hInfo.inGuestRoom
+            ? `${hInfo.hotelName} · ${flStr} · Guest Suite`
+            : `${hInfo.hotelName} · ${flStr}`;
       }
     } else if (block?.kind === 'green_yard') {
       if (
@@ -4440,7 +4466,8 @@ export class ExplorationEngine {
     _frustum.setFromProjectionMatrix(_projScreenMatrix);
     this.city.updateHotelDoors(
       this.isExploring ? this.playerPos : this.camera.position,
-      delta
+      delta,
+      elapsed
     );
     this.city.cullBlocks(_frustum, this.playerPos, elapsed);
     this.city.updateGreenYardSignals(this.subwayTrains.getGreenYardSimulation());

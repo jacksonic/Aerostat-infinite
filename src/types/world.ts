@@ -86,12 +86,41 @@ export interface HotelStairFlight {
   yHigh: number;
 }
 
+export interface HotelElevatorZone {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  floorYs: number[];
+  phaseOffset: number;
+  currentY: number;
+  doorOpen: number;
+  stoppedFloor: number; // -1 while moving, 0..floorYs.length-1 while stopped at floor
+  cabGroup: THREE.Group;
+  cabDoorGroup: THREE.Group;
+  floorDoorGroups: THREE.Group[];
+  floorGateColliders: CollisionBox[];
+  cabFrontCollider: CollisionBox;
+  cableMesh?: THREE.Mesh;
+  counterweightMesh?: THREE.Mesh;
+  ceilY: number;
+}
+
 export interface HotelInteriorZone {
   worldX: number;
   worldZ: number;
   rotSteps: number;
+  hotelName?: string;
+  numFloors?: number;
+  floorYs?: number[];
+  ceilY?: number;
+  minX?: number;
+  maxX?: number;
+  minZ?: number;
+  maxZ?: number;
   floors: HotelFloorSlab[];
   stairs: HotelStairFlight[];
+  elevator?: HotelElevatorZone;
   isVisible: boolean;
   leftDoorPivot?: THREE.Group;
   rightDoorPivot?: THREE.Group;

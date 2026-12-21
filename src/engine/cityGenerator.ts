@@ -22,7 +22,7 @@ import {
 import { createBotanicalGardensGenerator } from './generators/botanicalGardens';
 import { createBrownstoneGenerator } from './generators/brownstone';
 import { createDistrictGenerator } from './generators/district';
-import { createHotelGenerator } from './generators/hotel';
+import { createHotelGenerator, evalHotelElevatorState } from './generators/hotel';
 import { createPlazaGenerator, getPlazaSurfaceY } from './generators/plaza';
 import { createStorefrontGenerator } from './generators/storefront';
 import {
@@ -114,7 +114,7 @@ export interface CityGenerator {
   activeBlocks: Map<string, CityBlockRecord>;
   updateAroundPlayer: (playerX: number, playerZ: number) => void;
   cullBlocks: (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed?: number) => void;
-  updateHotelDoors: (playerPos: THREE.Vector3, delta: number) => void;
+  updateHotelDoors: (playerPos: THREE.Vector3, delta: number, elapsed?: number) => void;
   getVisibleHotelDoors: () => DynamicHotelDoorState[];
   getSurfaceOccluders: () => StaticOccluderRecord[];
   getUndergroundOccluders: () => StaticOccluderRecord[];
@@ -151,9 +151,21 @@ export interface CityGenerator {
   getAllArtifacts: () => WorldArtifact[];
   getAllLightAnchors: () => LightAnchor[];
   getSkyObstacles: () => CollisionBox[];
-  getOpenPlazas: () => Array<{ x: number; z: number }>;
+  getOpenPlazas: () => Array<{ x: number, z: number }>;
   isHotelInteriorVisible: (hotelKey: string) => boolean;
   isInsideHotelAt: (x: number, y: number, z: number) => boolean;
+  getHotelLocationInfo: (
+    x: number,
+    y: number,
+    z: number
+  ) => {
+    hotelName: string;
+    floorNum: number;
+    numFloors: number;
+    inElevator: boolean;
+    inGuestRoom: boolean;
+    cabY: number;
+  } | null;
   getStreetcarNetwork: () => StreetcarNetwork;
   getBlockAt: (x: number, z: number) => CityBlockRecord | undefined;
   findNearestHotelEntrance: (x: number, z: number) => THREE.Vector3 | null;
@@ -858,13 +870,76 @@ export function createCityGenerator(
   let lastPlayerInsideHotel = false;
 
   const isInsideHotelAt = (px: number, py: number, pz: number): boolean => {
-    if (py < -1.5 || py > 22.5) return false;
+    if (py < -1.5) return false;
     const rec = getBlockAt(px, pz);
     if (!rec || rec.kind !== 'hotel' || !rec.hotelInterior) return false;
     const hi = rec.hotelInterior;
+    const maxY = (hi.ceilY ?? 22.5) + 1.0;
+    if (py > maxY) return false;
     const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
-    if (lx < -13.0 || lx > 13.0 || lz < -13.5 || lz > 17.4) return false;
+    const minX = (hi.minX ?? -13.0) - 0.6;
+    const maxX = (hi.maxX ?? 13.0) + 0.6;
+    const minZ = (hi.minZ ?? -13.5) - 0.6;
+    const maxZ = (hi.maxZ ?? 17.4) + 0.4;
+    if (lx < minX || lx > maxX || lz < minZ || lz > maxZ) return false;
     return true;
+  };
+
+  const getHotelLocationInfo = (
+    px: number,
+    py: number,
+    pz: number
+  ): {
+    hotelName: string;
+    floorNum: number;
+    numFloors: number;
+    inElevator: boolean;
+    inGuestRoom: boolean;
+    cabY: number;
+  } | null => {
+    if (py < -1.2) return null;
+    const rec = getBlockAt(px, pz);
+    if (!rec || rec.kind !== 'hotel' || !rec.hotelInterior) return null;
+    const hi = rec.hotelInterior;
+    const maxY = (hi.ceilY ?? 22.5) + 1.0;
+    if (py > maxY) return null;
+    const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
+    const minX = (hi.minX ?? -13.0) - 0.5;
+    const maxX = (hi.maxX ?? 13.0) + 0.5;
+    const minZ = (hi.minZ ?? -13.5) - 0.5;
+    const maxZ = (hi.maxZ ?? 17.4) + 0.2;
+    if (lx < minX || lx > maxX || lz < minZ || lz > maxZ) return null;
+
+    const footY = py - 1.72;
+    const floorYs = hi.floorYs ?? [0.18];
+    const numFloors = hi.numFloors ?? floorYs.length;
+    let nearestFloor = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < floorYs.length; i++) {
+      const d = Math.abs(floorYs[i] - footY);
+      if (d < bestDiff) {
+        bestDiff = d;
+        nearestFloor = i;
+      }
+    }
+    const el = hi.elevator;
+    const inElevator = Boolean(
+      el &&
+        lx >= el.minX - 0.08 &&
+        lx <= el.maxX + 0.08 &&
+        lz >= el.minZ - 0.08 &&
+        lz <= el.maxZ + 0.08 &&
+        Math.abs(el.currentY - footY) <= 2.2
+    );
+    const inGuestRoom = nearestFloor >= 1 && Math.abs(lx) > 7.45;
+    return {
+      hotelName: hi.hotelName ?? rec.name,
+      floorNum: nearestFloor + 1,
+      numFloors,
+      inElevator,
+      inGuestRoom,
+      cabY: el ? el.currentY : floorYs[nearestFloor],
+    };
   };
 
   const cullBlocks = (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed = 0) => {
@@ -986,24 +1061,24 @@ export function createCityGenerator(
             tb.minEmissive + (tb.maxEmissive - tb.minEmissive) * pulse01;
         }
         if (rec.hotelInteriorGroup && rec.hotelInterior) {
+          const hi = rec.hotelInterior;
+          const hiMaxY = (hi.ceilY ?? 22.5) + 1.0;
           let showInterior = false;
           if (rec.kind === 'union') {
             showInterior = py >= -12.5 && distSq < 130 * 130;
-          } else if (py >= -1.5 && py <= 22.5 && distSq < 46 * 46) {
-            const [lx, lz] = worldToLocalXZ(
-              px,
-              pz,
-              rec.hotelInterior.worldX,
-              rec.hotelInterior.worldZ,
-              rec.hotelInterior.rotSteps
-            );
-            const insideHotel = lx >= -13.0 && lx <= 13.0 && lz >= -13.5 && lz <= 18.2;
+          } else if (py >= -1.5 && py <= hiMaxY && distSq < 52 * 52) {
+            const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
+            const hMinX = (hi.minX ?? -13.0) - 0.6;
+            const hMaxX = (hi.maxX ?? 13.0) + 0.6;
+            const hMinZ = (hi.minZ ?? -13.5) - 0.6;
+            const hMaxZ = (hi.maxZ ?? 18.2) + 0.8;
+            const insideHotel = lx >= hMinX && lx <= hMaxX && lz >= hMinZ && lz <= hMaxZ;
             const approachingDoor = py <= 6.2 && Math.hypot(lx, lz - 17.3) <= 8.8;
-            const doorStillOpen = rec.hotelInterior.doorOpenAmount > 0.015;
+            const doorStillOpen = hi.doorOpenAmount > 0.015;
             showInterior = insideHotel || approachingDoor || doorStillOpen;
           }
           rec.hotelInteriorGroup.visible = showInterior;
-          rec.hotelInterior.isVisible = showInterior;
+          hi.isVisible = showInterior;
           if (rec.hotelInteriorShadowMesh) {
             rec.hotelInteriorShadowMesh.visible = showInterior;
           }
@@ -1119,7 +1194,7 @@ export function createCityGenerator(
     }
   };
 
-  const updateHotelDoors = (playerPos: THREE.Vector3, delta: number) => {
+  const updateHotelDoors = (playerPos: THREE.Vector3, delta: number, elapsed = 0) => {
     const px = playerPos.x;
     const py = playerPos.y;
     const pz = playerPos.z;
@@ -1128,35 +1203,69 @@ export function createCityGenerator(
     for (let i = 0; i < cachedBlocks.length; i++) {
       const rec = cachedBlocks[i];
       const hi = rec.hotelInterior;
-      if (!hi || !hi.leftDoorPivot || !hi.rightDoorPivot) continue;
+      if (!hi) continue;
 
       const dx = hi.worldX - px;
       const dz = hi.worldZ - pz;
       const distSq = dx * dx + dz * dz;
 
-      let targetOpen = 0;
-      if (onLobbyLevel && distSq < 44 * 44) {
-        const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
-        if (Math.hypot(lx, lz - 17.3) <= 8.2) {
-          targetOpen = 1;
+      if (hi.leftDoorPivot && hi.rightDoorPivot) {
+        let targetOpen = 0;
+        if (onLobbyLevel && distSq < 44 * 44) {
+          const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
+          if (Math.hypot(lx, lz - 17.3) <= 8.2) {
+            targetOpen = 1;
+          }
         }
-      }
 
-      if (distSq >= 46 * 46) {
-        hi.doorOpenAmount = 0;
-      } else {
-        hi.doorOpenAmount = THREE.MathUtils.damp(hi.doorOpenAmount, targetOpen, 8.2, delta);
-        if (targetOpen === 0 && hi.doorOpenAmount < 0.004) {
+        if (distSq >= 46 * 46) {
           hi.doorOpenAmount = 0;
+        } else {
+          hi.doorOpenAmount = THREE.MathUtils.damp(hi.doorOpenAmount, targetOpen, 8.2, delta);
+          if (targetOpen === 0 && hi.doorOpenAmount < 0.004) {
+            hi.doorOpenAmount = 0;
+          }
+        }
+
+        const swingAngle = hi.doorOpenAmount * 1.48;
+        hi.leftDoorPivot.rotation.y = swingAngle;
+        hi.rightDoorPivot.rotation.y = -swingAngle;
+
+        if (hi.doorCollider) {
+          hi.doorCollider.maxY = hi.doorOpenAmount < 0.48 ? 5.0 : -10;
         }
       }
 
-      const swingAngle = hi.doorOpenAmount * 1.48;
-      hi.leftDoorPivot.rotation.y = swingAngle;
-      hi.rightDoorPivot.rotation.y = -swingAngle;
+      // Animate central open birdcage elevator & sliding metal lattice doors for nearby/visible hotels
+      if (hi.elevator && (hi.isVisible || distSq < 58 * 58)) {
+        const el = hi.elevator;
+        const st = evalHotelElevatorState(el.floorYs, elapsed, el.phaseOffset);
+        el.currentY = st.y;
+        el.doorOpen = st.doorOpen;
+        el.stoppedFloor = st.stoppedFloor;
+        el.cabGroup.position.y = st.y;
+        el.cabDoorGroup.scale.x = THREE.MathUtils.lerp(1.0, 0.16, st.doorOpen);
 
-      if (hi.doorCollider) {
-        hi.doorCollider.maxY = hi.doorOpenAmount < 0.48 ? 5.0 : -10;
+        for (let f = 0; f < el.floorDoorGroups.length; f++) {
+          const fOpen = st.stoppedFloor === f ? st.doorOpen : 0;
+          el.floorDoorGroups[f].scale.x = THREE.MathUtils.lerp(1.0, 0.16, fOpen);
+          const gateCol = el.floorGateColliders[f];
+          gateCol.maxY = fOpen >= 0.45 ? -10 : el.floorYs[f] + 2.85;
+        }
+
+        el.cabFrontCollider.minY = st.y;
+        el.cabFrontCollider.maxY = st.doorOpen >= 0.45 ? -10 : st.y + 2.85;
+
+        if (el.cableMesh) {
+          const cableTop = el.ceilY - 0.55;
+          const cableBot = st.y + 3.04;
+          const cableH = Math.max(0.1, cableTop - cableBot);
+          el.cableMesh.scale.y = cableH;
+          el.cableMesh.position.y = cableBot + cableH * 0.5;
+        }
+        if (el.counterweightMesh) {
+          el.counterweightMesh.position.y = el.ceilY - 2.6 - (st.y - el.floorYs[0]);
+        }
       }
     }
   };
@@ -1645,6 +1754,20 @@ export function createCityGenerator(
       const hi = rec.hotelInterior;
       const [lx, lz] = worldToLocalXZ(x, z, cx, cz, hi.rotSteps);
 
+      // Moving central open elevator cab floor (smooth vertical riding from lobby to top floor and back!)
+      if (hi.elevator) {
+        const el = hi.elevator;
+        if (
+          lx >= el.minX - 0.12 &&
+          lx <= el.maxX + 0.12 &&
+          lz >= el.minZ - 0.12 &&
+          lz <= el.maxZ + 0.12 &&
+          Math.abs(el.currentY - currentFootY) <= 2.1
+        ) {
+          return el.currentY;
+        }
+      }
+
       // Prefer any stair ramp whose elevation smoothly matches player's current foot height
       let stairY: number | null = null;
       let stairDiff = Infinity;
@@ -2114,6 +2237,7 @@ export function createCityGenerator(
     getOpenPlazas,
     isHotelInteriorVisible,
     isInsideHotelAt,
+    getHotelLocationInfo,
     getStreetcarNetwork: () => streetcarNetwork,
     getBlockAt,
     findNearestHotelEntrance,
