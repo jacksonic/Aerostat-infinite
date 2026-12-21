@@ -33,6 +33,7 @@ import {
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import { createTardisGenerator } from './tardis';
+import { isWestRailRomanStatueDisplaced, isWestRailViaductAtBz } from './westRailNetwork';
 
 export const GARDEN_BASIN_HALF = 24.5;
 export const GARDEN_FLOOR_Y = -6.0;
@@ -2285,19 +2286,22 @@ export function createRomanGardenGenerator(
     const seamSouthBenchZ = hasSubwayTracks ? 14.9 : 9.8;
     const seamEastStatueZ = hasSubwayTracks ? -2.8 : 0;
     if (neighbors.east) {
-      addParterreBed(25.2, 34.2, -21.2, -11.6, true);
-      addParterreBed(25.2, 34.2, seamSouthBedZMin, seamSouthBedZMax, true);
+      const eastBedMaxX = isWestRailViaductAtBz(seed, bz) && bx === -2 ? 31.6 : 34.2;
+      addParterreBed(25.2, eastBedMaxX, -21.2, -11.6, true);
+      addParterreBed(25.2, eastBedMaxX, seamSouthBedZMin, seamSouthBedZMax, true);
       addRomanBench(29.8, GARDEN_FLOOR_Y, -9.8, 0);
       if (!isSubwayStation) {
         addRomanBench(29.8, GARDEN_FLOOR_Y, seamSouthBenchZ, 0);
       }
-      // West block owns the colossal statue right on the omitted East road midpoint (shifted north of track trench if E-W tracks pass through)
+      // West block owns the colossal statue right on the omitted East road midpoint (shifted north of track trench if E-W tracks pass through, or west of West Rail viaduct)
       const statVar = hashCoords(seed, bx, bz, 401);
-      addMonumentalRomanStatue(H, seamEastStatueZ, statVar, Math.PI / 2);
+      const seamEastStatueX = isWestRailRomanStatueDisplaced(seed, bx, bz) ? H - 9.5 : H;
+      addMonumentalRomanStatue(seamEastStatueX, seamEastStatueZ, statVar, Math.PI / 2);
     }
     if (neighbors.west) {
-      addParterreBed(-34.2, -25.2, -21.2, -11.6, true);
-      addParterreBed(-34.2, -25.2, seamSouthBedZMin, seamSouthBedZMax, true);
+      const westBedMinX = isWestRailViaductAtBz(seed, bz) && bx === -1 ? -31.6 : -34.2;
+      addParterreBed(westBedMinX, -25.2, -21.2, -11.6, true);
+      addParterreBed(westBedMinX, -25.2, seamSouthBedZMin, seamSouthBedZMax, true);
       addRomanBench(-29.8, GARDEN_FLOOR_Y, -9.8, 0);
       if (!isSubwayStation) {
         addRomanBench(-29.8, GARDEN_FLOOR_Y, seamSouthBenchZ, 0);

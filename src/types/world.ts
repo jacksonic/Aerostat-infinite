@@ -315,7 +315,8 @@ export interface CityBlockRecord {
     | 'union'
     | 'storefront'
     | 'brownstone'
-    | 'green_yard';
+    | 'green_yard'
+    | 'west_terminal';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;
@@ -354,6 +355,8 @@ export interface CityBlockRecord {
   monorailShadowBounds?: THREE.Box3;
   streetcarShadowMesh?: THREE.Mesh;
   streetcarShadowBounds?: THREE.Box3;
+  westRailShadowMesh?: THREE.Mesh;
+  westRailShadowBounds?: THREE.Box3;
   shadowVolumeMesh?: THREE.Mesh;
   shadowVolumeBounds?: THREE.Box3;
   hotelInteriorShadowMesh?: THREE.Mesh;

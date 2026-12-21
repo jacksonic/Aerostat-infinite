@@ -25,6 +25,7 @@ import {
   isTruckEWRoadOpen,
   isTruckNSRoadOpen,
 } from './truckYards';
+import { evalWestRailRoadCrossingY } from './westRailNetwork';
 import {
   VAN_CARGO_FLOOR_Y,
   VAN_FRONT_WHEEL_X,
@@ -1163,6 +1164,7 @@ export function createDrivingTruckSystem(
   for (let i = 0; i < TRUCK_POOL_SIZE; i++) {
     const slotIsVan = i % 3 === 1;
     const root = new THREE.Group();
+    root.rotation.order = 'YXZ';
     root.name = slotIsVan ? `driving_van_${i}` : `driving_truck_${i}`;
 
     const bodyPivot = new THREE.Group();
@@ -2715,8 +2717,10 @@ export function createDrivingTruckSystem(
       slot.root.visible = inRangeAndFrustum;
       if (!inRangeAndFrustum) continue;
 
-      slot.root.position.set(actor.x, actor.y, actor.z);
+      const crossing = evalWestRailRoadCrossingY(seed, actor.x, actor.z, 1.0);
+      slot.root.position.set(actor.x, crossing ? crossing.y : actor.y, actor.z);
       slot.root.rotation.y = actor.yaw;
+      slot.root.rotation.x = crossing ? -Math.atan(crossing.slopeX * actor.fwdX) : 0;
 
       slot.bodyPivot.position.set(actor.cabLatJiggle, BODY_PIVOT_Y + actor.cabBounceY, 0);
       slot.bodyPivot.rotation.set(actor.cabPitchRad, 0, actor.cabRollRad);
@@ -2974,8 +2978,10 @@ export function createDrivingTruckSystem(
       if (actors[i].id !== truckId) continue;
       const actor = actors[i];
       const slot = visualSlots[i];
-      slot.root.position.set(actor.x, actor.y, actor.z);
+      const crossing = evalWestRailRoadCrossingY(seed, actor.x, actor.z, 1.0);
+      slot.root.position.set(actor.x, crossing ? crossing.y : actor.y, actor.z);
       slot.root.rotation.y = actor.yaw;
+      slot.root.rotation.x = crossing ? -Math.atan(crossing.slopeX * actor.fwdX) : 0;
       slot.bodyPivot.position.set(actor.cabLatJiggle, BODY_PIVOT_Y + actor.cabBounceY, 0);
       slot.bodyPivot.rotation.set(actor.cabPitchRad, 0, actor.cabRollRad);
       slot.root.updateMatrixWorld(true);
