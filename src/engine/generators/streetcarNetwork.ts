@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { isGreenYardBlock } from './greenYardPath';
-import { WEST_RAIL_SX } from './westRailNetwork';
+import {
+  WEST_RAIL_SX,
+  WEST_RAIL_X,
+  evalWestRailCrossingVehicleCap,
+  evalWestRailTrainCollision,
+} from './westRailNetwork';
 import {
   BLOCK_SIZE,
   CityBlockKind,
@@ -1522,6 +1527,14 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     rightUntil: number;
     /** Physical speed (m/s) applied on the prior traffic tick (`0` at stops, `-1` uninitialized). */
     lastSpeed: number;
+    /** Signed track-space bounce displacement (m) after hitting a Silver Zephyr train. */
+    bounceOffset: number;
+    /** Signed track-space bounce recoil velocity (m/s). */
+    bounceVel: number;
+    /** Remaining seconds stunned/halted after a train collision before resuming forward motion. */
+    bounceStun: number;
+    /** Damped body pitch recoil (rad) on train impact. */
+    bouncePitch: number;
   }
   const trafficStates = new Map<number, StreetcarTrafficState>();
   const trafficKey = (routeIdx: number, trackDir: StreetcarTrackDir, carId: number): number =>
@@ -2003,9 +2016,11 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           const key = trafficKey(rk, trackDir, carId);
           const state = trafficStates.get(key);
           const delay = state ? state.delay : 0;
+          const bounceOff = state ? state.bounceOffset : 0;
           const tCar = base - carId * track.headway - delay;
           evalScheduleAt(track, tCar, _trSched);
-          if (!bodyAt(track, _trSched.q)) continue;
+          const qEff = _trSched.q + bounceOff;
+          if (!bodyAt(track, qEff)) continue;
           const dfx = _trBody.cx - trafficFocusX;
           const dfz = _trBody.cz - trafficFocusZ;
           if (dfx * dfx + dfz * dfz > TRAFFIC_SIM_RADIUS * TRAFFIC_SIM_RADIUS) continue;
@@ -2017,7 +2032,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           let hasTrailer = streetcarHasTrailer(rk, trackDir, carId);
           let qTrailer = NaN;
           if (hasTrailer) {
-            const solvedQ = solveTrailerCenterQ(track, _trRear.x, _trRear.y, _trRear.z, _trSched.q);
+            const solvedQ = solveTrailerCenterQ(track, _trRear.x, _trRear.y, _trRear.z, qEff);
             if (solvedQ !== null) {
               qTrailer = solvedQ;
             } else {
@@ -2059,7 +2074,7 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           car.carId = carId;
           car.key = key;
           car.state = state;
-          car.q = _trSched.q;
+          car.q = qEff;
           car.vSched = _trSched.speed;
           car.vEff = _trSched.speed * (state ? state.rate : 1);
           car.atStopIdx = _trSched.atStopIdx;
@@ -2153,7 +2168,18 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       }
       const g = _trafficCars[goer];
       if (!g.state) {
-        g.state = { delay: 0, rate: 1, stuck: 0, stepId: 0, rightUntil: 0, lastSpeed: -1 };
+        g.state = {
+          delay: 0,
+          rate: 1,
+          stuck: 0,
+          stepId: 0,
+          rightUntil: 0,
+          lastSpeed: -1,
+          bounceOffset: 0,
+          bounceVel: 0,
+          bounceStun: 0,
+          bouncePitch: 0,
+        };
         trafficStates.set(g.key, g.state);
       }
       g.state.rightUntil = t + 2.5;
@@ -2186,17 +2212,99 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       const prevRate = state ? state.rate : 1;
       const delay = state ? state.delay : 0;
       const stuck = state ? state.stuck : 0;
+      let bounceOffset = state ? state.bounceOffset : 0;
+      let bounceVel = state ? state.bounceVel : 0;
+      let bounceStun = state ? state.bounceStun : 0;
+      let bouncePitch = state ? state.bouncePitch : 0;
       const hasLivePrev = state !== undefined && state.stepId === trafficStepId - 1 && state.lastSpeed >= 0;
-      // Deadlock fallback only for the priority car of a blocking cycle — never for an ordinary queue
-      const blocked =
+
+      // West Rail level-crossing gate enforcement (cars, trucks, and streetcars must stop for lowered arms)
+      let railGateCap = evalWestRailCrossingVehicleCap(
+        seed,
+        car.cx,
+        car.cz,
+        car.fx,
+        t,
+        STREETCAR_CAR_HALF_LEN
+      );
+      if (
+        !railGateCap &&
+        Math.abs(car.cx - WEST_RAIL_X) < 52.0 &&
+        car.cz <= 12.0 &&
+        bodyAt(car.track, car.q + 8.0)
+      ) {
+        const aheadCap = evalWestRailCrossingVehicleCap(
+          seed,
+          _trBody.cx,
+          _trBody.cz,
+          _trBody.fx,
+          t,
+          STREETCAR_CAR_HALF_LEN
+        );
+        if (aheadCap) {
+          const dist = aheadCap.distToStop + 8.0;
+          railGateCap = {
+            maxSpeed: Math.sqrt(2.0 * 1.95 * Math.max(0, dist - 0.5)),
+            urgentStop: dist < 2.6,
+            distToStop: dist,
+          };
+        }
+      }
+      const railBlocked = railGateCap !== null;
+
+      // Silver Zephyr train physical collision check (lead car and coupled trailer)
+      let trainHit = evalWestRailTrainCollision(
+        car.cx,
+        car.cz,
+        car.fx,
+        car.fz,
+        STREETCAR_CAR_HALF_LEN,
+        STREETCAR_CAR_HALF_WIDTH,
+        t
+      );
+      let hitFx = car.fx;
+      if (!trainHit && car.hasTrailer && Number.isFinite(car.qTrailer) && bodyAt(car.track, car.qTrailer)) {
+        trainHit = evalWestRailTrainCollision(
+          _trBody.cx,
+          _trBody.cz,
+          _trBody.fx,
+          _trBody.fz,
+          STREETCAR_CAR_HALF_LEN,
+          STREETCAR_CAR_HALF_WIDTH,
+          t
+        );
+        hitFx = _trBody.fx;
+      }
+      if (trainHit) {
+        // Immediately stop and bounce backward along the rails away from the train
+        const alongPush = hitFx * trainHit.pushDirX >= 0 ? 1 : -1;
+        bounceOffset = THREE.MathUtils.clamp(
+          bounceOffset + alongPush * (trainHit.overlapX + 0.45),
+          -7.5,
+          7.5
+        );
+        bounceVel = alongPush * THREE.MathUtils.clamp(4.0 + trainHit.trainSpeed * 0.25, 4.0, 7.5);
+        bounceStun = 1.35;
+        bouncePitch = alongPush < 0 ? -0.055 : 0.045;
+      }
+
+      // Deadlock fallback only for the priority car of a blocking cycle — never for a lowered rail gate
+      const streetcarBlocked =
         car.blocker >= 0 && !(_goerMark[ci] === _cycleStamp && stuck >= TRAFFIC_STUCK_RELEASE);
+      const blocked = streetcarBlocked || railBlocked;
       let rate = prevRate;
 
-      if (car.atStopIdx >= 0) {
-        // Hold at the platform with doors fully open while the way ahead is occupied
+      if (bounceStun > 0) {
+        bounceStun = Math.max(0, bounceStun - h);
+        rate = 0;
+      } else if (car.atStopIdx >= 0) {
+        // Hold at the platform with doors fully open while the way ahead is occupied or gate is down
         const closeStart = Math.max(1.99, car.dwellDur - 1.5);
         const doorsOpenPlateau = car.dtSinceArr >= 1.6 && car.dtSinceArr < closeStart - 0.05;
-        const hold = blocked && car.dFree < 10.0 && doorsOpenPlateau;
+        const hold =
+          doorsOpenPlateau &&
+          ((streetcarBlocked && car.dFree < 10.0) ||
+            (railBlocked && railGateCap!.distToStop < 12.0));
         if (hold) rate = 0;
         else if (doorsOpenPlateau && car.dtSinceArr < closeStart - 0.25 && delay > 0.05) {
           // Running late: shorten the doors-open wait (nothing moves, so the time-skip is invisible)
@@ -2210,12 +2318,15 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
             : car.q - STREETCAR_BOGIE_HALF_BASE;
         const vCurveCap = computeCurveSpeedCap(car.track, qHead, qTail);
 
-        const vDes = blocked
+        let vDes = streetcarBlocked
           ? Math.sqrt(
               car.vLead * car.vLead +
                 2 * TRAFFIC_SERVICE_DECEL * Math.max(0, car.dFree - TRAFFIC_STOP_GAP)
             )
           : Infinity;
+        if (railBlocked) {
+          vDes = Math.min(vDes, railGateCap!.urgentStop ? 0 : railGateCap!.maxSpeed);
+        }
         const rateMax =
           !blocked && delay > 0 && vCurveCap > STREETCAR_CRUISE_SPEED
             ? 1 + Math.min(TRAFFIC_MAX_RECOVERY, delay * 0.04)
@@ -2240,17 +2351,41 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
           } else {
             let aUse = TRAFFIC_SERVICE_DECEL;
             if (blocked) {
-              const room = Math.max(0.1, car.dFree - TRAFFIC_STOP_GAP * 0.5);
+              const scRoom = streetcarBlocked ? Math.max(0.1, car.dFree - TRAFFIC_STOP_GAP * 0.5) : Infinity;
+              const railRoom = railBlocked ? Math.max(0.1, railGateCap!.distToStop) : Infinity;
+              const room = Math.min(scRoom, railRoom);
               const aReq = (vPrev * vPrev) / (2 * room);
-              aUse = THREE.MathUtils.clamp(aReq * 1.15, TRAFFIC_SERVICE_DECEL, TRAFFIC_MAX_DECEL);
+              const maxDecel = railBlocked && railGateCap!.urgentStop ? TRAFFIC_MAX_DECEL * 1.4 : TRAFFIC_MAX_DECEL;
+              aUse = THREE.MathUtils.clamp(aReq * 1.2, TRAFFIC_SERVICE_DECEL, maxDecel);
+              if (railBlocked && railGateCap!.urgentStop) {
+                aUse = Math.max(aUse, 6.5);
+              }
             }
             vNext = Math.max(vTarget, vPrev - aUse * h);
           }
+          if (railBlocked && railGateCap!.urgentStop && (vNext < 0.45 || railGateCap!.distToStop <= 0.1)) {
+            vNext = 0;
+          }
           rate = THREE.MathUtils.clamp(vNext / car.vSched, 0, rateMax);
         } else {
-          rate = blocked && car.dFree < TRAFFIC_STOP_GAP + 1.0 ? 0 : rateMax;
+          const nearBlocker =
+            (streetcarBlocked && car.dFree < TRAFFIC_STOP_GAP + 1.0) ||
+            (railBlocked && railGateCap!.distToStop < 4.5);
+          rate = nearBlocker ? 0 : rateMax;
         }
-        if (blocked && car.dFree <= 0.25 && rate * car.vSched < 1.0) rate = 0;
+        if (streetcarBlocked && car.dFree <= 0.25 && rate * car.vSched < 1.0) rate = 0;
+        if (railBlocked && railGateCap!.distToStop <= 0.65 && rate * car.vSched < 1.2) rate = 0;
+      }
+
+      // Integrate & damp track-space bounce recoil
+      if (Math.abs(bounceVel) > 1e-4) {
+        bounceOffset = THREE.MathUtils.clamp(bounceOffset + bounceVel * h, -7.5, 7.5);
+        bounceVel *= Math.exp(-4.5 * h);
+        if (Math.abs(bounceVel) < 0.02) bounceVel = 0;
+      }
+      if (Math.abs(bouncePitch) > 1e-4) {
+        bouncePitch *= Math.exp(-5.0 * h);
+        if (Math.abs(bouncePitch) < 1e-4) bouncePitch = 0;
       }
 
       let newDelay = delay + (1 - rate) * h;
@@ -2258,20 +2393,66 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         newDelay = 0;
         rate = Math.min(rate, 1);
       }
-      const nextSpeed = car.atStopIdx >= 0 ? 0 : rate * car.vSched;
-      const newStuck = blocked && rate < 0.02 ? stuck + h : rate > 0.2 ? 0 : stuck;
+      const nextSpeed = car.atStopIdx >= 0 || bounceStun > 0 ? 0 : rate * car.vSched;
+
+      // Once clear and rolling forward again, seamlessly absorb bounceOffset into timetable delay
+      // with exact zero position discontinuity (Δ(sched.q + bounceOffset) === nextSpeed * h).
+      if (
+        bounceStun <= 0 &&
+        Math.abs(bounceVel) < 0.02 &&
+        Math.abs(bounceOffset) > 1e-4 &&
+        car.atStopIdx < 0 &&
+        car.vSched > 0.3 &&
+        nextSpeed > 0.05
+      ) {
+        if (bounceOffset < 0) {
+          const payDist = Math.min(-bounceOffset, nextSpeed * h);
+          bounceOffset += payDist;
+          newDelay += payDist / car.vSched;
+        } else {
+          const payDist = Math.min(bounceOffset, nextSpeed * 0.25 * h);
+          const payT = payDist / car.vSched;
+          if (newDelay >= payT) {
+            bounceOffset -= payDist;
+            newDelay -= payT;
+          } else {
+            bounceOffset = Math.max(0, bounceOffset - Math.min(bounceOffset, 0.3 * h));
+          }
+        }
+        if (Math.abs(bounceOffset) < 1e-4) bounceOffset = 0;
+      }
+
+      const newStuck =
+        streetcarBlocked && !railBlocked && rate < 0.02 ? stuck + h : rate > 0.2 ? 0 : stuck;
+      const bounceActive =
+        Math.abs(bounceOffset) > 1e-4 ||
+        Math.abs(bounceVel) > 1e-4 ||
+        bounceStun > 0 ||
+        Math.abs(bouncePitch) > 1e-4;
 
       if (
         newDelay < 1e-4 &&
         Math.abs(rate - 1) < 1e-6 &&
         newStuck === 0 &&
+        !bounceActive &&
         !(state && state.rightUntil > t)
       ) {
         if (state) trafficStates.delete(car.key);
         continue;
       }
       if (!state) {
-        state = { delay: 0, rate: 1, stuck: 0, stepId: 0, rightUntil: 0, lastSpeed: -1 };
+        state = {
+          delay: 0,
+          rate: 1,
+          stuck: 0,
+          stepId: 0,
+          rightUntil: 0,
+          lastSpeed: -1,
+          bounceOffset: 0,
+          bounceVel: 0,
+          bounceStun: 0,
+          bouncePitch: 0,
+        };
         trafficStates.set(car.key, state);
       }
       state.delay = newDelay;
@@ -2279,6 +2460,10 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       state.stuck = newStuck;
       state.stepId = trafficStepId;
       state.lastSpeed = nextSpeed;
+      state.bounceOffset = bounceOffset;
+      state.bounceVel = bounceVel;
+      state.bounceStun = bounceStun;
+      state.bouncePitch = bouncePitch;
       if (newDelay > newMaxDelay) newMaxDelay = newDelay;
     }
 
@@ -2383,9 +2568,12 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const phaseSeed = normCarId * 2.13 + route.routeIdx * 1.37 + trackDir * 3.17;
 
     const sched = evalScheduleAt(track, tCar, _schedScratch);
-    const q = sched.q;
+    const bounceOffset = traffic
+      ? THREE.MathUtils.clamp(traffic.bounceOffset + traffic.bounceVel * sinceStep, -7.5, 7.5)
+      : 0;
+    const q = sched.q + bounceOffset;
     const atStopIdx = sched.atStopIdx;
-    const rawSpeedMps = sched.speed * rate;
+    const rawSpeedMps = live && traffic.bounceStun > 0 ? 0 : sched.speed * rate;
     const speedMps =
       live && traffic.lastSpeed >= 0 && atStopIdx < 0
         ? Math.min(rawSpeedMps, traffic.lastSpeed + TRAFFIC_ACCEL * sinceStep)
@@ -2406,6 +2594,9 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       shudderY = sh.y;
       shudderPitchRad = sh.pitchRad;
       shudderRollRad = sh.rollRad;
+    }
+    if (traffic && Math.abs(traffic.bouncePitch) > 1e-4) {
+      shudderPitchRad += traffic.bouncePitch;
     }
 
     evalTrackPoint(track, q - STREETCAR_BOGIE_HALF_BASE, out.rearBogie);

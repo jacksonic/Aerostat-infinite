@@ -25,7 +25,11 @@ import {
   isTruckEWRoadOpen,
   isTruckNSRoadOpen,
 } from './truckYards';
-import { evalWestRailCrossingVehicleCap, evalWestRailRoadCrossingY } from './westRailNetwork';
+import {
+  evalWestRailCrossingVehicleCap,
+  evalWestRailRoadCrossingY,
+  evalWestRailTrainCollision,
+} from './westRailNetwork';
 import {
   CAR_COLOR_RIM_DARK,
   CAR_VARIANT_COUNT,
@@ -1762,6 +1766,12 @@ export function createDrivingCarSystem(
         CAR_HALF_LEN
       );
       if (railGateCap) {
+        // Never evade/steer around a lowered railroad crossing gate arm
+        if (actor.evadeStage !== 'none') {
+          actor.evadeStage = 'none';
+          actor.evadeTimer = 0;
+          actor.evadeCooldown = Math.max(actor.evadeCooldown, 2.5);
+        }
         yieldDecision.mustYield = true;
         yieldDecision.targetMaxSpeed = Math.min(yieldDecision.targetMaxSpeed, railGateCap.maxSpeed);
         if (railGateCap.urgentStop) yieldDecision.urgentStop = true;
@@ -1775,6 +1785,7 @@ export function createDrivingCarSystem(
         actor.evadeStage === 'none' &&
         actor.evadeCooldown <= 0 &&
         actor.bumpStunTimer <= 0 &&
+        !railGateCap &&
         remDist > 6.5 &&
         actor.pathS > 1.2 &&
         Math.abs(_sampleScratch.curvature) < 0.02 &&
@@ -1819,12 +1830,14 @@ export function createDrivingCarSystem(
       let steerOverride: number | null = null;
 
       if (actor.bumpStunTimer > 0) {
-        // Briefly stunned while rocking on springs after a streetcar bump
+        // Briefly stunned while bouncing back / rocking on springs after a train or streetcar impact
         brakingNow = true;
-        nextSignedSpeed = THREE.MathUtils.damp(actor.signedSpeed, 0, 5.5, dt);
+        const dampLambda = actor.signedSpeed < 0 ? 4.2 : 5.5;
+        nextSignedSpeed = THREE.MathUtils.damp(actor.signedSpeed, 0, dampLambda, dt);
+        if (Math.abs(nextSignedSpeed) < 0.03) nextSignedSpeed = 0;
         actor.curAccel = 0;
-        pitchTarget = 0.022;
-        targetSqueal = Math.abs(nextSignedSpeed) > 0.3 ? 0.65 : 0.25;
+        pitchTarget = actor.signedSpeed < -0.2 ? -0.024 : 0.022;
+        targetSqueal = Math.abs(nextSignedSpeed) > 0.3 ? 0.72 : 0.25;
       } else if (actor.evadeStage === 'backup') {
         // Stage 1: Smoothly back up ~2.2-2.6m while cutting front wheels opposite to swing nose around blocker
         actor.evadeTimer = Math.max(0, actor.evadeTimer - dt);
@@ -1905,12 +1918,15 @@ export function createDrivingCarSystem(
         }
 
         const spdError = effectiveTargetSpeed - curSpeedMag;
+        const railUrgent = Boolean(railGateCap?.urgentStop);
         let targetAccel: number;
         if (yieldDecision.urgentStop && actor.yielding) {
           brakingNow = true;
-          targetAccel = -THREE.MathUtils.clamp(1.6 + curSpeedMag * 1.15, 1.6, 6.8);
+          targetAccel = railUrgent
+            ? -THREE.MathUtils.clamp(3.6 + curSpeedMag * 1.45, 3.6, 9.0)
+            : -THREE.MathUtils.clamp(1.6 + curSpeedMag * 1.15, 1.6, 6.8);
           targetSqueal =
-            curSpeedMag > 0.65 ? THREE.MathUtils.clamp((curSpeedMag / 7.0) * 0.55, 0, 0.6) : 0;
+            curSpeedMag > 0.55 ? THREE.MathUtils.clamp((curSpeedMag / 6.5) * 0.65, 0, 0.7) : 0;
         } else if (spdError < -0.06) {
           brakingNow = spdError < -0.22 || actor.yielding;
           const excess = -spdError;
@@ -1925,14 +1941,15 @@ export function createDrivingCarSystem(
           targetAccel = 0;
         }
 
-        // Gently ease braking pressure right as the car comes to a complete halt (no nose-lock jerk)
-        if (targetAccel < 0 && effectiveTargetSpeed <= 0.05 && curSpeedMag < 0.7) {
+        // Gently ease braking pressure right as the car comes to a complete halt (skip for urgent rail gates)
+        if (!railUrgent && targetAccel < 0 && effectiveTargetSpeed <= 0.05 && curSpeedMag < 0.7) {
           targetAccel = Math.max(targetAccel, -(0.6 + curSpeedMag * 2.8));
         }
 
         // Jerk-limit acceleration so transitions between cruise, braking, and launch are silky smooth
-        const maxJerk =
-          yieldDecision.urgentStop && actor.yielding
+        const maxJerk = railUrgent
+          ? 36.0
+          : yieldDecision.urgentStop && actor.yielding
             ? 12.0
             : targetAccel < actor.curAccel
               ? 7.0
@@ -1944,9 +1961,15 @@ export function createDrivingCarSystem(
           maxDeltaAccel
         );
         actor.curAccel += dAccel;
+        if (railUrgent && curSpeedMag > 0.05) {
+          actor.curAccel = Math.min(actor.curAccel, -3.5);
+        }
 
         let nextSpeedMag = THREE.MathUtils.clamp(curSpeedMag + actor.curAccel * dt, 0, 10.8);
-        if (effectiveTargetSpeed <= 0.05 && nextSpeedMag < 0.04) {
+        if (
+          (effectiveTargetSpeed <= 0.05 && nextSpeedMag < 0.04) ||
+          (railUrgent && railGateCap!.distToStop <= 0.65 && curSpeedMag < 0.4)
+        ) {
           nextSpeedMag = 0;
           actor.curAccel = 0;
         }
@@ -1985,9 +2008,47 @@ export function createDrivingCarSystem(
       actor.pathS = Math.max(minPathS, actor.pathS + nextSignedSpeed * dt);
       actor.wheelRot += (nextSignedSpeed * dt) / 0.37;
 
-      // Streetcar physical collision bump check (moving streetcars knock cars out of the way!)
+      // Streetcar & Silver Zephyr train physical collision check
       let bumpedThisStep = false;
-      for (let oi = 0; oi < _allObstaclesScratch.length; oi++) {
+      const trainHit = evalWestRailTrainCollision(
+        actor.x,
+        actor.z,
+        actor.fwdX,
+        actor.fwdZ,
+        CAR_HALF_LEN,
+        CAR_HALF_WIDTH,
+        elapsed
+      );
+      if (trainHit) {
+        bumpedThisStep = true;
+        actor.evadeStage = 'none';
+        actor.evadeTimer = 0;
+        const alongPush = actor.fwdX * trainHit.pushDirX;
+        if (alongPush < 0) {
+          // Head-on / angled hit into the Silver Zephyr: stop immediately and bounce backward!
+          actor.pathS = Math.max(0, actor.pathS - (trainHit.overlapX + 0.45));
+          actor.signedSpeed = -THREE.MathUtils.clamp(3.2 + trainHit.trainSpeed * 0.22, 3.2, 5.6);
+          actor.bumpOffsetX += trainHit.pushDirX * 0.16;
+          actor.bumpVelX = trainHit.pushDirX * THREE.MathUtils.clamp(2.4 + trainHit.trainSpeed * 0.2, 2.4, 5.0);
+          actor.bumpVelZ = -trainHit.trainDir * Math.min(2.6, trainHit.trainSpeed * 0.14);
+          actor.bumpPitchImpulse = -0.105;
+        } else {
+          // Clipped while clearing the tracks: shove clear off the rails and stop!
+          actor.bumpOffsetX += trainHit.pushDirX * (trainHit.overlapX + 0.48);
+          actor.bumpVelX = trainHit.pushDirX * THREE.MathUtils.clamp(4.8 + trainHit.trainSpeed * 0.3, 4.8, 9.2);
+          actor.bumpVelZ = -trainHit.trainDir * Math.min(3.0, trainHit.trainSpeed * 0.16);
+          actor.signedSpeed = 0;
+          actor.bumpPitchImpulse = 0.065;
+        }
+        actor.bumpRollImpulse = trainHit.pushDirX * 0.18;
+        actor.bumpYawVel = trainHit.trainDir * trainHit.pushDirX * 1.45;
+        actor.bumpStunTimer = 1.25;
+        actor.curAccel = 0;
+        actor.brakeSqueal = 1.0;
+        actor.bumpCount++;
+      }
+
+      for (let oi = 0; !bumpedThisStep && oi < _allObstaclesScratch.length; oi++) {
         const obs = _allObstaclesScratch[oi];
         if (obs.kind !== 'streetcar' || obs.speedMps <= 0.25) continue;
         const dx = actor.x - obs.x;

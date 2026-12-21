@@ -25,7 +25,11 @@ import {
   isTruckEWRoadOpen,
   isTruckNSRoadOpen,
 } from './truckYards';
-import { evalWestRailCrossingVehicleCap, evalWestRailRoadCrossingY } from './westRailNetwork';
+import {
+  evalWestRailCrossingVehicleCap,
+  evalWestRailRoadCrossingY,
+  evalWestRailTrainCollision,
+} from './westRailNetwork';
 import {
   VAN_CARGO_FLOOR_Y,
   VAN_FRONT_WHEEL_X,
@@ -2318,7 +2322,7 @@ export function createDrivingTruckSystem(
             1.0 +
             0.34 * Math.sin(actor.brakePhase * 15.0) +
             0.22 * Math.sin(actor.brakePhase * 27.0);
-          const yieldMod = actor.yielding
+          const rawYieldMod = actor.yielding
             ? THREE.MathUtils.clamp(
                 0.55 +
                   0.55 * Math.sin(actor.yieldPhase * 11.5) +
@@ -2327,10 +2331,18 @@ export function createDrivingTruckSystem(
                 1.38
               )
             : 1.0;
+          // At an active railroad crossing gate, hold steady firm brake pressure without low-pressure dips
+          const yieldMod = railGateCap ? Math.max(0.92, rawYieldMod) : rawYieldMod;
           jerkyPulse = actor.yielding ? yieldMod : 0;
-          const decelStrength =
-            yieldDecision.urgentStop || remS < 4.5 ? baseBrakeDecel * 1.15 : baseBrakeDecel;
-          accelMag = -decelStrength * grabWave * yieldMod;
+          if (railGateCap?.urgentStop) {
+            accelMag = -Math.max(baseBrakeDecel * 2.5, 8.2);
+          } else {
+            const decelStrength =
+              yieldDecision.urgentStop || railGateCap || remS < 4.5
+                ? baseBrakeDecel * 1.35
+                : baseBrakeDecel;
+            accelMag = -decelStrength * grabWave * yieldMod;
+          }
           // Nose-down pitch dive during rough braking (negative rotation.x tilts +Z hood DOWN)
           pitchTarget = (0.036 + (actor.yielding ? 0.012 : 0)) * (0.65 + 0.45 * Math.sin(actor.brakePhase * 16));
           rollTarget = 0.008 * Math.sin(actor.brakePhase * 21);
@@ -2401,13 +2413,28 @@ export function createDrivingTruckSystem(
         Math.min(1, dt * 14)
       );
 
-      // Integrate speed & position along path
-      let nextSpeedMag =
-        actor.bumpStunTimer > 0
-          ? THREE.MathUtils.lerp(curSpeedMag, 0, Math.min(1, dt * 5.5))
-          : THREE.MathUtils.clamp(curSpeedMag + accelMag * dt, 0, 9.2);
-      if (yieldDecision.urgentStop && nextSpeedMag < 0.35 && curSpeedMag < 0.35) {
-        nextSpeedMag = 0;
+      // Integrate speed & position along path (preserve reverse bounce-back velocity while stunned!)
+      const bouncingBack = actor.bumpStunTimer > 0 && !isRevPhase && actor.signedSpeed < 0;
+      let nextSpeedMag: number;
+      if (bouncingBack) {
+        const nextSigned = THREE.MathUtils.damp(actor.signedSpeed, 0, 4.2, dt);
+        actor.signedSpeed = Math.abs(nextSigned) < 0.03 ? 0 : nextSigned;
+        nextSpeedMag = Math.abs(actor.signedSpeed);
+        actor.pathS = Math.max(0, actor.pathS + actor.signedSpeed * dt);
+      } else {
+        nextSpeedMag =
+          actor.bumpStunTimer > 0
+            ? THREE.MathUtils.lerp(curSpeedMag, 0, Math.min(1, dt * 5.5))
+            : THREE.MathUtils.clamp(curSpeedMag + accelMag * dt, 0, 9.2);
+        if (
+          (yieldDecision.urgentStop || railGateCap?.urgentStop) &&
+          nextSpeedMag < 0.45 &&
+          curSpeedMag < 0.45
+        ) {
+          nextSpeedMag = 0;
+        }
+        actor.signedSpeed = isRevPhase ? -nextSpeedMag : nextSpeedMag;
+        actor.pathS += nextSpeedMag * dt;
       }
 
       actor.swayPhase += dt * (1.55 + nextSpeedMag * 0.34);
@@ -2425,17 +2452,54 @@ export function createDrivingTruckSystem(
         actor.engineRpm = THREE.MathUtils.lerp(actor.engineRpm, rpmNorm, Math.min(1, dt * 7));
       }
 
-      actor.signedSpeed = isRevPhase ? -nextSpeedMag : nextSpeedMag;
-      actor.pathS += nextSpeedMag * dt;
-
       // Wheel roll rotation (1.2x tire radii: 0.516m front, 0.60m rear)
       const signedDist = actor.signedSpeed * dt;
       actor.wheelRotFront += signedDist / (0.43 * TS);
       actor.wheelRotRear += signedDist / (0.5 * TS);
 
-      // Streetcar physical collision bump check (streetcars shove trucks out of the way!)
+      // Silver Zephyr train & streetcar physical collision bump check
       let bumpedThisStep = false;
-      for (let oi = 0; oi < _combinedObstacles.length; oi++) {
+      const trainHit = evalWestRailTrainCollision(
+        actor.x,
+        actor.z,
+        actor.fwdX,
+        actor.fwdZ,
+        TRUCK_HALF_LEN,
+        TRUCK_HALF_WIDTH,
+        elapsed
+      );
+      if (trainHit) {
+        bumpedThisStep = true;
+        const alongPush = actor.fwdX * trainHit.pushDirX;
+        if (!isRevPhase && alongPush < 0) {
+          // Front hit into the Silver Zephyr: halt immediately and bounce backward!
+          actor.pathS = Math.max(0, actor.pathS - (trainHit.overlapX + 0.48));
+          actor.signedSpeed = -THREE.MathUtils.clamp(2.8 + trainHit.trainSpeed * 0.2, 2.8, 4.8);
+          actor.bumpOffsetX += trainHit.pushDirX * 0.18;
+          actor.bumpVelX =
+            trainHit.pushDirX * THREE.MathUtils.clamp(2.2 + trainHit.trainSpeed * 0.18, 2.2, 4.6);
+          actor.bumpVelZ = -trainHit.trainDir * Math.min(2.4, trainHit.trainSpeed * 0.14);
+          actor.bumpPitchImpulse = -0.095;
+        } else {
+          // Clipped while clearing or reversing: shove clear off the tracks and halt!
+          actor.bumpOffsetX += trainHit.pushDirX * (trainHit.overlapX + 0.5);
+          actor.bumpVelX =
+            trainHit.pushDirX * THREE.MathUtils.clamp(4.6 + trainHit.trainSpeed * 0.28, 4.6, 8.8);
+          actor.bumpVelZ = -trainHit.trainDir * Math.min(2.8, trainHit.trainSpeed * 0.16);
+          actor.signedSpeed = 0;
+          actor.bumpPitchImpulse = 0.06;
+        }
+        actor.bumpRollImpulse = trainHit.pushDirX * 0.16;
+        actor.bumpYawVel = trainHit.trainDir * trainHit.pushDirX * 1.25;
+        actor.bumpStunTimer = 1.25;
+        actor.shifting = false;
+        actor.clutchPauseTimer = 0;
+        actor.shiftEngageTimer = 0;
+        actor.brakeSqueal = 1.0;
+        actor.bumpCount++;
+      }
+
+      for (let oi = 0; !bumpedThisStep && oi < _combinedObstacles.length; oi++) {
         const obs = _combinedObstacles[oi];
         if (obs.kind !== 'streetcar' || obs.speedMps <= 0.25) continue;
         const dx = actor.x - obs.x;

@@ -623,10 +623,16 @@ export function evalWestRailGradeCrossingState(
   };
 }
 
+export interface WestRailCrossingVehicleCap {
+  maxSpeed: number;
+  urgentStop: boolean;
+  distToStop: number;
+}
+
 /**
- * Computes a speed cap for an E-W road vehicle approaching an active West Rail level
- * grade crossing so cars and trucks stop cleanly behind lowered crossing arms.
- * Returns null if no crossing stop is needed.
+ * Computes a speed cap for an E-W vehicle (car, truck/van, or streetcar) approaching an active
+ * West Rail level grade crossing so it brakes early and holds behind lowered crossing arms.
+ * Returns null if no crossing stop is needed (or if the vehicle is already committed past the arm).
  */
 export function evalWestRailCrossingVehicleCap(
   seed: number,
@@ -635,26 +641,102 @@ export function evalWestRailCrossingVehicleCap(
   fwdX: number,
   elapsed: number,
   vehicleHalfLen: number
-): { maxSpeed: number; urgentStop: boolean } | null {
-  if (Math.abs(fwdX) < 0.65 || z > 10.0) return null;
-  if (x < WEST_RAIL_X - 42.0 || x > WEST_RAIL_X + 46.0) return null;
+): WestRailCrossingVehicleCap | null {
+  if (Math.abs(fwdX) < 0.45 || z > 10.0) return null;
+  if (x < WEST_RAIL_X - 56.0 || x > WEST_RAIL_X + 60.0) return null;
   const sz = Math.round(z / GRID_STEP + 0.5);
   if (sz > 0) return null;
   const szZ = (sz - 0.5) * GRID_STEP;
   if (Math.abs(z - szZ) > 6.5) return null;
 
   const state = evalWestRailGradeCrossingState(seed, sz, elapsed);
-  if (!state || state.gateProgress <= 0.10) return null;
+  if (!state || state.gateProgress <= 0.04) return null;
 
   // Distance from front bumper to the approach stop line just outside the crossing gate arm
-  const stopX = fwdX > 0 ? state.geom.westGateX - 1.55 : state.geom.eastGateX + 1.55;
+  const stopX = fwdX > 0 ? state.geom.westGateX - 1.45 : state.geom.eastGateX + 1.45;
   const distToStop = fwdX > 0 ? stopX - (x + vehicleHalfLen) : (x - vehicleHalfLen) - stopX;
-  if (distToStop < -0.5 || distToStop > 24.0) return null;
-  if (distToStop <= 0.6) {
-    return { maxSpeed: 0, urgentStop: true };
+  // Once more than 2.25m past the stop line (front bumper > 0.8m past the lowered gate arm),
+  // the vehicle is already committed onto the tracks — let it clear (train collision handles impact).
+  if (distToStop < -2.25 || distToStop > 38.0) return null;
+  if (distToStop <= 0.65) {
+    return { maxSpeed: 0, urgentStop: true, distToStop };
   }
-  const brakeSpeed = Math.sqrt(2.0 * 3.2 * Math.max(0, distToStop - 0.4));
-  return { maxSpeed: brakeSpeed, urgentStop: distToStop < 2.2 };
+  const brakeSpeed = Math.sqrt(2.0 * 1.95 * Math.max(0, distToStop - 0.5));
+  return { maxSpeed: brakeSpeed, urgentStop: distToStop < 2.6, distToStop };
 }
+
+export interface WestRailTrainCollisionHit {
+  trainId: number;
+  trainX: number;
+  trainDir: 1 | -1;
+  trainSpeed: number;
+  /** World X unit direction pushing the vehicle back away from the train (+1 east, -1 west). */
+  pushDirX: 1 | -1;
+  overlapX: number;
+}
+
+const _collisionTrainScratch = evalWestRailTrainById(0, 0);
+const WEST_RAIL_TRAIN_HALF_W = 2.24;
+
+/**
+ * Checks whether a road or rail vehicle OBB centered at (x, z) with unit forward (fwdX, fwdZ)
+ * overlaps any active Silver Zephyr train consist at simulation time `elapsed`.
+ */
+export function evalWestRailTrainCollision(
+  x: number,
+  z: number,
+  fwdX: number,
+  fwdZ: number,
+  halfLen: number,
+  halfWidth: number,
+  elapsed: number
+): WestRailTrainCollisionHit | null {
+  if (x < WEST_RAIL_X - 24.0 || x > WEST_RAIL_X + 26.0 || z > 34.0) return null;
+  const absFx = Math.abs(fwdX);
+  const absFz = Math.abs(fwdZ);
+  const vehHalfX = halfLen * absFx + halfWidth * absFz;
+  const vehHalfZ = halfLen * absFz + halfWidth * absFx;
+  const vehQ = -z;
+
+  const ids = findActiveWestRailTrainIds(
+    elapsed,
+    Math.max(0, vehQ),
+    WEST_RAIL_CONSIST_HALF_LEN + vehHalfZ + 8.0
+  );
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    evalWestRailTrainById(id, elapsed, _collisionTrainScratch);
+    const qMin = _collisionTrainScratch.q - WEST_RAIL_CONSIST_HALF_LEN;
+    const qMax = _collisionTrainScratch.q + WEST_RAIL_CONSIST_HALF_LEN;
+    if (vehQ + vehHalfZ < qMin - 0.15 || vehQ - vehHalfZ > qMax + 0.15) continue;
+
+    const sampleQ = Math.max(qMin, Math.min(qMax, vehQ));
+    const trX = evalWestRailTrackX(
+      sampleQ,
+      _collisionTrainScratch.dir,
+      _collisionTrainScratch.terminalTrack
+    ).x;
+    const dx = x - trX;
+    const overlapX = WEST_RAIL_TRAIN_HALF_W + vehHalfX + 0.18 - Math.abs(dx);
+    if (overlapX > 0) {
+      let pushDirX: 1 | -1;
+      if (Math.abs(dx) < 0.35 && Math.abs(fwdX) > 0.25) {
+        pushDirX = fwdX > 0 ? -1 : 1;
+      } else {
+        pushDirX = dx >= 0 ? 1 : -1;
+      }
+      return {
+        trainId: id,
+        trainX: trX,
+        trainDir: _collisionTrainScratch.dir,
+        trainSpeed: _collisionTrainScratch.speedMps,
+        pushDirX,
+        overlapX,
+      };
+    }
+  }
+  return null;
+}
+
 
 
