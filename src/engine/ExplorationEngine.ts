@@ -28,10 +28,12 @@ import {
   MONO_PLAT_HALF_U,
   MONO_STATION_SPACING,
   MONO_TRACK_V,
+  RED_LINE_MAX_STATION_IDX,
   RED_LOOP_CENTER_X,
   RED_LOOP_CENTER_Z,
   RED_LOOP_LEN,
   RED_UNION_Q,
+  evalRedTrackFloorY,
 } from './generators/shared';
 import {
   MONO_CAR_OFFSETS,
@@ -2435,7 +2437,11 @@ export class ExplorationEngine {
       } else if (state.lineType === 'diag') {
         const qEff = state.q ?? 0;
         const absQ = Math.abs(qEff);
-        const stIdx = Math.max(0, Math.round((absQ - RED_UNION_Q) / DIAG_STATION_SPACING));
+        const stIdx = THREE.MathUtils.clamp(
+          Math.round((absQ - RED_UNION_Q) / DIAG_STATION_SPACING),
+          0,
+          RED_LINE_MAX_STATION_IDX
+        );
         const nearestStQ = (qEff >= 0 ? 1 : -1) * (RED_UNION_Q + stIdx * DIAG_STATION_SPACING);
         const atPlatform = Math.abs(qEff - nearestStQ) < 0.8;
         const curRelAlong = this.ridingTrain.redRelAlong ?? 0;
@@ -2509,7 +2515,8 @@ export class ExplorationEngine {
         }
 
         if (this.ridingTrain) {
-          const targetEyeY = state.floorY + 1.72;
+          const riderFloorY = evalRedTrackFloorY(qEff + (this.ridingTrain.redRelAlong ?? 0));
+          const targetEyeY = riderFloorY + 1.72;
           this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
           return Math.hypot(this.velocity.x, this.velocity.z);
         }
@@ -4326,7 +4333,8 @@ export class ExplorationEngine {
         const carRoll = carRock.rollRad;
         const carLat = carRock.lateralOffset;
         if (Math.abs(carRoll) > 1e-6 || Math.abs(carLat) > 1e-6) {
-          const hPivot = this.camera.position.y - (st.floorY + st.pivotYOffset);
+          const riderFloorY = evalRedTrackFloorY((st.q ?? 0) + relAlong);
+          const hPivot = this.camera.position.y - (riderFloorY + st.pivotYOffset);
           const cosR = Math.cos(carRoll);
           const sinR = Math.sin(carRoll);
           const dLat = relLat * (cosR - 1) + hPivot * sinR + carLat;

@@ -40,6 +40,10 @@ import {
   DIAG_STATION_SPACING,
   GRID_STEP,
   OCEAN_START_BZ,
+  RED_YARD_CURVE_BX,
+  RED_YARD_PORTAL_WORLD_X,
+  RED_YARD_ROW_BZ,
+  RED_YARD_ROW_Z,
   STREET_WIDTH,
   WATERFRONT_BZ,
   classifyBlockKind as classifyBlockKindShared,
@@ -52,6 +56,7 @@ import {
   isGreenLineSubwayBlock,
   isGreenLineTerminusLoop,
   isPlazaBlock as isPlazaBlockShared,
+  isRedLineCurvedTunnelBlock,
   isYellowMonorailBlock,
   localToWorldXZ,
   worldToLocalXZ,
@@ -239,7 +244,7 @@ export function createCityGenerator(
   const { buildStorefrontBlock } = storefront;
   const { buildBrownstoneBlock } = brownstone;
   const { buildSmallHouseBlock, buildParkBlock, buildVillageBlock, buildFarmBlock } = zoneBlocks;
-  const { buildRedLineYardBlock } = redLineYard;
+  const { attachRedLineCurvedTunnel, buildRedLineYardBlock } = redLineYard;
   const { buildBotanicalBlock } = botanicalGardens;
   const { buildWaterfrontTerminalBlock, buildOceanBlock } = waterfront;
   const {
@@ -606,6 +611,9 @@ export function createCityGenerator(
     if (isDiagonalRedLineTunnel(bx, bz)) {
       attachDiagonalRedLineTunnel(rec, rng, false);
     }
+    if (isRedLineCurvedTunnelBlock(bx, bz)) {
+      attachRedLineCurvedTunnel(rec, rng);
+    }
     if (rec.subwayStation?.hasDiagonalLowerLevel) {
       rec.hasDiagonalTunnel = true;
       rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -20);
@@ -967,6 +975,11 @@ export function createCityGenerator(
       const isDiagBlock = Boolean(
         rec.hasDiagonalTunnel || rec.subwayStation?.hasDiagonalLowerLevel
       );
+      const nearRedYardPortal =
+        ((rec.bx === RED_YARD_CURVE_BX && rec.bz === RED_YARD_ROW_BZ) ||
+          (rec.bx === RED_YARD_CURVE_BX + 1 && rec.bz === RED_YARD_ROW_BZ + 1)) &&
+        Math.abs(px - RED_YARD_PORTAL_WORLD_X) < 185 &&
+        Math.abs(pz - RED_YARD_ROW_Z) < 120;
       const sameDiagLine =
         isDiagBlock &&
         py < -4.5 &&
@@ -977,6 +990,7 @@ export function createCityGenerator(
         effDistSq < 42 * 42 ||
         (py < 0.15 && distSq < 88 * 88) ||
         sameDiagLine ||
+        nearRedYardPortal ||
         (effDistSq <= maxDistSq && frustum.intersectsBox(rec.boundingBox));
       rec.group.visible = inView;
 
@@ -984,7 +998,11 @@ export function createCityGenerator(
       if (!surfaceVisible && rec.romanGarden && distSq < 115 * 115) {
         surfaceVisible = true;
       }
-      if (!surfaceVisible && rec.kind === 'green_yard' && distSq < 215 * 215) {
+      if (
+        !surfaceVisible &&
+        (rec.kind === 'green_yard' || rec.kind === 'red_yard') &&
+        distSq < 215 * 215
+      ) {
         surfaceVisible = true;
       }
       if (!surfaceVisible && rec.subwayStation) {
@@ -1137,6 +1155,9 @@ export function createCityGenerator(
               showUg = true;
             }
           }
+          if (!showUg && nearRedYardPortal) {
+            showUg = true;
+          }
           if (rec.undergroundGroup) {
             rec.undergroundGroup.visible = showUg;
           }
@@ -1166,18 +1187,20 @@ export function createCityGenerator(
             sameEWSubway ||
             sameNSSubway ||
             sameDiagLine ||
-            nearYardPortal;
+            nearYardPortal ||
+            nearRedYardPortal;
         }
       } else {
         if (rec.subwayStation) {
           const keepYardSeamStation =
-            rec.bz === 0 &&
-            ((rec.bx === 6 &&
-              Math.abs(px - GREEN_YARD_WEST_PORTAL_X) < 165 &&
-              Math.abs(pz - 9.4) < 70) ||
-              (rec.bx === 14 &&
-                Math.abs(px - GREEN_YARD_EAST_PORTAL_X) < 165 &&
-                Math.abs(pz - 9.4) < 70));
+            nearRedYardPortal ||
+            (rec.bz === 0 &&
+              ((rec.bx === 6 &&
+                Math.abs(px - GREEN_YARD_WEST_PORTAL_X) < 165 &&
+                Math.abs(pz - 9.4) < 70) ||
+                (rec.bx === 14 &&
+                  Math.abs(px - GREEN_YARD_EAST_PORTAL_X) < 165 &&
+                  Math.abs(pz - 9.4) < 70)));
           rec.subwayStation.isUndergroundVisible = keepYardSeamStation;
         }
         if (rec.undergroundGroup && !rec.subwayStation) {
@@ -1311,7 +1334,7 @@ export function createCityGenerator(
     if (yardY !== null) {
       return yardY;
     }
-    const redYardY = getRedYardGroundHeightAt(x, z);
+    const redYardY = getRedYardGroundHeightAt(x, z, currentFootY);
     if (redYardY !== null) {
       return redYardY;
     }

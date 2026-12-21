@@ -49,18 +49,35 @@ export const DIAG_PLAT_HALF_V = 4.25;
 export const DIAG_HALF_SPAN_U = (GRID_STEP / 2) * Math.SQRT2; // 49.497474683m per diagonal block
 export const DIAG_STATION_SPACING = GRID_STEP * 2 * Math.SQRT2; // 197.989898732m station-to-station
 
-// Red Line NW country-zone transition: last underground station at (-28,-28) (dist 39.6 <= 40),
-// open-cut surface ramp at (-29,-29), 3-block surface switching yard at (-30..-32, -30..-32)
+// Red Line NW country-zone transition:
+// - Last underground station at (-28, -28) (dist 39.6 <= 40)
+// - Curved climbing underground tunnel beneath normal country block (-29, -29)
+// - Axis-aligned row bz = -29 (rotY = 0):
+//   - (-30, -29): Single tunnel portal & open-cut surface ramp
+//   - (-31, -29): Switching yard throat & Yardmaster Control Tower
+//   - (-32, -29): Storage yard & Carhouse Repair Workshop
+//   - (-33, -29): 180° surface turnaround balloon loop
 export const RED_LINE_MAX_STATION_B = -28;
-export const RED_YARD_RAMP_B = -29;
-export const RED_YARD_MIN_B = -32;
+export const RED_LINE_MAX_STATION_IDX = Math.abs(RED_LINE_MAX_STATION_B) / 2; // 14
+export const RED_YARD_ROW_BZ = -29;
+export const RED_YARD_ROW_Z = RED_YARD_ROW_BZ * GRID_STEP; // -2030.0
+export const RED_YARD_CURVE_BX = -29;
+export const RED_YARD_PORTAL_BX = -30;
+export const RED_YARD_THROAT_BX = -31;
+export const RED_YARD_STORAGE_BX = -32;
+export const RED_YARD_LOOP_BX = -33;
+export const RED_YARD_MIN_BX = RED_YARD_LOOP_BX;
+
+export function isRedLineCurvedTunnelBlock(bx: number, bz: number): boolean {
+  return bx === RED_YARD_CURVE_BX && bz === RED_YARD_ROW_BZ;
+}
 
 export function isRedLineSurfaceRampBlock(bx: number, bz: number): boolean {
-  return bx === bz && bx === RED_YARD_RAMP_B;
+  return bz === RED_YARD_ROW_BZ && bx === RED_YARD_PORTAL_BX;
 }
 
 export function isRedLineSwitchingYardBlock(bx: number, bz: number): boolean {
-  return bx === bz && bx <= RED_YARD_RAMP_B - 1 && bx >= RED_YARD_MIN_B;
+  return bz === RED_YARD_ROW_BZ && bx <= RED_YARD_THROAT_BX && bx >= RED_YARD_MIN_BX;
 }
 
 export function isDiagonalRedLineStation(bx: number, bz: number): boolean {
@@ -68,7 +85,7 @@ export function isDiagonalRedLineStation(bx: number, bz: number): boolean {
 }
 
 export function isDiagonalRedLineTunnel(bx: number, bz: number): boolean {
-  return bx === bz && bx % 2 !== 0 && bz < 0 && bx > RED_YARD_RAMP_B;
+  return bx === bz && bx % 2 !== 0 && bz < 0 && bx > RED_LINE_MAX_STATION_B;
 }
 
 export function isDiagonalRedLineTerminusStub(bx: number, bz: number): boolean {
@@ -326,10 +343,121 @@ export interface MonoTrackPoint {
   curvature: number;
 }
 
+// Red Line NW 45° curved climbing tunnel (NW corner of (-28,-28) -> axis-aligned row bz = -29),
+// open-cut ramp on (-30,-29), yard leads across (-31..-32,-29), and 180° surface balloon loop on (-33,-29)
+export const RED_NW_CURVE_JOIN_X = (RED_LINE_MAX_STATION_B - 0.5) * GRID_STEP; // -1995.0
+export const RED_NW_CURVE_JOIN_Z = (RED_LINE_MAX_STATION_B - 0.5) * GRID_STEP; // -1995.0
+export const RED_NW_CURVE_JOIN_U = (RED_NW_CURVE_JOIN_X + RED_NW_CURVE_JOIN_Z) * Math.SQRT1_2;
+export const RED_NW_CURVE_RADIUS = (RED_NW_CURVE_JOIN_Z - RED_YARD_ROW_Z) / (1 - Math.SQRT1_2); // 119.4975m
+export const RED_NW_CURVE_CX = RED_NW_CURVE_JOIN_X - RED_NW_CURVE_RADIUS * Math.SQRT1_2; // -2079.4975m
+export const RED_NW_CURVE_CZ = RED_NW_CURVE_JOIN_Z + RED_NW_CURVE_RADIUS * Math.SQRT1_2; // -1910.5025m
+export const RED_NW_CURVE_CENTER_LEN = RED_NW_CURVE_RADIUS * (Math.PI / 4); // 93.8531m
+export const RED_NW_CURVE_OUT_R = RED_NW_CURVE_RADIUS + DIAG_TRACK_V; // 125.4975m (outbound north track)
+export const RED_NW_CURVE_IN_R = RED_NW_CURVE_RADIUS - DIAG_TRACK_V; // 113.4975m (inbound south track)
+export const RED_NW_CURVE_OUT_LEN = RED_NW_CURVE_OUT_R * (Math.PI / 4); // 98.5655m
+export const RED_NW_CURVE_IN_LEN = RED_NW_CURVE_IN_R * (Math.PI / 4); // 89.1407m
+export const RED_NW_CURVE_SEAM_X = (RED_YARD_CURVE_BX - 0.5) * GRID_STEP; // -2065.0
+export const RED_NW_CURVE_SEAM_THETA =
+  Math.acos((RED_NW_CURVE_SEAM_X - RED_NW_CURVE_CX) / RED_NW_CURVE_RADIUS) - Math.PI / 4;
+
+export const RED_YARD_PORTAL_WORLD_X = RED_YARD_PORTAL_BX * GRID_STEP + 19.0; // -2081.0
+export const RED_YARD_RAMP_TOP_WORLD_X = RED_YARD_PORTAL_BX * GRID_STEP - 32.0; // -2132.0
+export const RED_YARD_RAMP_TOTAL_S =
+  RED_NW_CURVE_CENTER_LEN + (RED_NW_CURVE_CX - RED_YARD_RAMP_TOP_WORLD_X); // 146.3556m
+export const RED_UNDERGROUND_RAIL_Y = DIAG_FLOOR_Y - 1.02; // -17.02
+export const RED_YARD_SURFACE_RAIL_Y = 0.26;
+export const RED_YARD_SURFACE_FLOOR_Y = RED_YARD_SURFACE_RAIL_Y + 1.02; // 1.28
+
+export const RED_YARD_LOOP_JOIN_LOCAL_X = 24.0;
+export const RED_YARD_LOOP_JOIN_WORLD_X =
+  RED_YARD_LOOP_BX * GRID_STEP + RED_YARD_LOOP_JOIN_LOCAL_X; // -2286.0
+export const RED_YARD_LOOP_FILLET_R = 14.0;
+export const RED_YARD_LOOP_RADIUS = 20.0;
+export const RED_YARD_LOOP_ALPHA = Math.acos(
+  (DIAG_TRACK_V + RED_YARD_LOOP_FILLET_R) / (RED_YARD_LOOP_RADIUS + RED_YARD_LOOP_FILLET_R)
+);
+export const RED_YARD_LOOP_CENTER_WORLD_X =
+  RED_YARD_LOOP_JOIN_WORLD_X -
+  (RED_YARD_LOOP_RADIUS + RED_YARD_LOOP_FILLET_R) * Math.sin(RED_YARD_LOOP_ALPHA);
+export const RED_YARD_LOOP_ARC1_LEN = RED_YARD_LOOP_FILLET_R * RED_YARD_LOOP_ALPHA;
+export const RED_YARD_LOOP_ARC2_LEN =
+  RED_YARD_LOOP_RADIUS * (Math.PI + 2 * RED_YARD_LOOP_ALPHA);
+export const RED_YARD_LOOP_LEN = 2 * RED_YARD_LOOP_ARC1_LEN + RED_YARD_LOOP_ARC2_LEN;
+export const RED_YARD_STRAIGHT_LEN = RED_NW_CURVE_CX - RED_YARD_LOOP_JOIN_WORLD_X; // 206.5025m
+
+// Cumulative q milestones around the closed Red Line loop (q = 0 at SE Harbourfront apex)
+export const RED_NW_Q1 = RED_LOOP_LEN * 0.5 + (RED_LOOP_JOIN_U - RED_NW_CURVE_JOIN_U);
+export const RED_NW_Q2 = RED_NW_Q1 + RED_NW_CURVE_OUT_LEN;
+export const RED_NW_Q3 = RED_NW_Q2 + RED_YARD_STRAIGHT_LEN;
+export const RED_NW_Q4 = RED_NW_Q3 + RED_YARD_LOOP_LEN;
+export const RED_NW_Q5 = RED_NW_Q4 + RED_YARD_STRAIGHT_LEN;
+export const RED_NW_Q6 = RED_NW_Q5 + RED_NW_CURVE_IN_LEN;
+export const RED_FULL_CYCLE_Q = RED_NW_Q6 + RED_NW_Q1;
+export const RED_LAST_STATION_Q = RED_UNION_Q + RED_LINE_MAX_STATION_IDX * DIAG_STATION_SPACING;
+export const RED_YARD_ROUNDTRIP_DIST = RED_FULL_CYCLE_Q - 2 * RED_LAST_STATION_Q;
+
+const RED_RAMP_EASE_START = 18.0;
+const RED_RAMP_EASE_END = 18.0;
+
+/** Smooth C1 ramp fraction in [0, 1] as a function of centerline climb distance sCenter from P0 (-1995,-1995). */
+export function evalRedRampFracAtCenterS(sCenter: number): number {
+  if (sCenter <= 0) return 0;
+  if (sCenter >= RED_YARD_RAMP_TOTAL_S) return 1;
+  const d0 = RED_RAMP_EASE_START;
+  const d1 = RED_RAMP_EASE_END;
+  const L = RED_YARD_RAMP_TOTAL_S;
+  const effSpan = L - 0.5 * (d0 + d1);
+  if (sCenter < d0) {
+    return (0.5 * sCenter * sCenter) / (d0 * effSpan);
+  }
+  if (sCenter > L - d1) {
+    const rem = L - sCenter;
+    return 1 - (0.5 * rem * rem) / (d1 * effSpan);
+  }
+  return (sCenter - 0.5 * d0) / effSpan;
+}
+
+/** Rail-top world Y at centerline climb distance sCenter from P0 (-1995,-1995). */
+export function evalRedRailYAtCenterS(sCenter: number): number {
+  const f = evalRedRampFracAtCenterS(sCenter);
+  return RED_UNDERGROUND_RAIL_Y + (RED_YARD_SURFACE_RAIL_Y - RED_UNDERGROUND_RAIL_Y) * f;
+}
+
+/** Normalizes any Red Line arc-length coordinate q onto the single closed loop [-RED_NW_Q1, RED_NW_Q6). */
+export function wrapRedTrackQ(q: number): number {
+  if (q >= -RED_NW_Q1 && q < RED_NW_Q6) return q;
+  return ((((q + RED_NW_Q1) % RED_FULL_CYCLE_Q) + RED_FULL_CYCLE_Q) % RED_FULL_CYCLE_Q) - RED_NW_Q1;
+}
+
+/** Exact C1-continuous Red Line train floor world Y at closed-loop coordinate q. */
+export function evalRedTrackFloorY(q: number): number {
+  const qw = wrapRedTrackQ(q);
+  if (qw <= RED_NW_Q1) return DIAG_FLOOR_Y;
+  let sCenter: number;
+  if (qw <= RED_NW_Q2) {
+    const theta = (qw - RED_NW_Q1) / RED_NW_CURVE_OUT_R;
+    sCenter = RED_NW_CURVE_RADIUS * theta;
+  } else if (qw <= RED_NW_Q3) {
+    sCenter = RED_NW_CURVE_CENTER_LEN + (qw - RED_NW_Q2);
+  } else if (qw <= RED_NW_Q4) {
+    return RED_YARD_SURFACE_FLOOR_Y;
+  } else if (qw <= RED_NW_Q5) {
+    sCenter = RED_NW_CURVE_CENTER_LEN + (RED_NW_Q5 - qw);
+  } else {
+    const theta = Math.PI / 4 - (qw - RED_NW_Q5) / RED_NW_CURVE_IN_R;
+    sCenter = RED_NW_CURVE_RADIUS * theta;
+  }
+  return evalRedRailYAtCenterS(sCenter) + 1.02;
+}
+
 /**
  * Evaluates exact C1-continuous world position, tangent, (u,v) track coordinates,
- * and signed curvature along the 45° Diagonal Red Line Harbourfront Loop on block (1, 1).
- * q = 0 sits at the SE loop apex; q = -RED_UNION_Q at Union SE (Track 1); q = +RED_UNION_Q at Union NW (Track 0).
+ * and signed curvature along the complete closed Red Line loop:
+ * - Harbourfront SE Loop on (1, 1) (q = 0 at SE apex)
+ * - Diagonal underground mainline (0, 0) .. (-28, -28)
+ * - 45° curved climbing tunnel beneath (-29, -29) -> single portal on (-30, -29)
+ * - Axis-aligned switching yard leads across (-31..-32, -29)
+ * - 180° surface turnaround balloon loop on (-33, -29)
  */
 export function evalRedTrackPoint(
   q: number,
@@ -345,8 +473,97 @@ export function evalRedTrackPoint(
     curvature: 0,
   }
 ): MonoTrackPoint {
+  const qw = wrapRedTrackQ(q);
   const halfLoop = RED_LOOP_LEN * 0.5;
   const halfArc2 = RED_LOOP_ARC2_LEN * 0.5;
+
+  if (qw > RED_NW_Q1) {
+    let x: number;
+    let z: number;
+    let tx: number;
+    let tz: number;
+    let curvature: number;
+
+    if (qw <= RED_NW_Q2) {
+      // Outbound 45° curved tunnel (radius R + 6, turning left from NW to due West)
+      const theta = (qw - RED_NW_Q1) / RED_NW_CURVE_OUT_R;
+      const phi = Math.PI / 4 + theta;
+      x = RED_NW_CURVE_CX + RED_NW_CURVE_OUT_R * Math.cos(phi);
+      z = RED_NW_CURVE_CZ - RED_NW_CURVE_OUT_R * Math.sin(phi);
+      tx = -Math.sin(phi);
+      tz = -Math.cos(phi);
+      curvature = -1 / RED_NW_CURVE_OUT_R;
+    } else if (qw <= RED_NW_Q3) {
+      // Outbound straight West ramp + yard north lead (z = -2036.0)
+      const s = qw - RED_NW_Q2;
+      x = RED_NW_CURVE_CX - s;
+      z = RED_YARD_ROW_Z - DIAG_TRACK_V;
+      tx = -1;
+      tz = 0;
+      curvature = 0;
+    } else if (qw <= RED_NW_Q4) {
+      // 180° surface turnaround balloon loop on (-33, -29)
+      const s = qw - RED_NW_Q3;
+      const arc1End = RED_YARD_LOOP_ARC1_LEN;
+      const arc2End = arc1End + RED_YARD_LOOP_ARC2_LEN;
+      if (s < arc1End) {
+        const gamma = s / RED_YARD_LOOP_FILLET_R;
+        x = RED_YARD_LOOP_JOIN_WORLD_X - RED_YARD_LOOP_FILLET_R * Math.sin(gamma);
+        z =
+          RED_YARD_ROW_Z -
+          (DIAG_TRACK_V + RED_YARD_LOOP_FILLET_R) +
+          RED_YARD_LOOP_FILLET_R * Math.cos(gamma);
+        tx = -Math.cos(gamma);
+        tz = -Math.sin(gamma);
+        curvature = 1 / RED_YARD_LOOP_FILLET_R;
+      } else if (s <= arc2End) {
+        const phi = Math.PI / 2 - RED_YARD_LOOP_ALPHA + (s - arc1End) / RED_YARD_LOOP_RADIUS;
+        x = RED_YARD_LOOP_CENTER_WORLD_X + RED_YARD_LOOP_RADIUS * Math.cos(phi);
+        z = RED_YARD_ROW_Z - RED_YARD_LOOP_RADIUS * Math.sin(phi);
+        tx = -Math.sin(phi);
+        tz = -Math.cos(phi);
+        curvature = -1 / RED_YARD_LOOP_RADIUS;
+      } else {
+        const gamma = (RED_YARD_LOOP_LEN - s) / RED_YARD_LOOP_FILLET_R;
+        x = RED_YARD_LOOP_JOIN_WORLD_X - RED_YARD_LOOP_FILLET_R * Math.sin(gamma);
+        z =
+          RED_YARD_ROW_Z +
+          (DIAG_TRACK_V + RED_YARD_LOOP_FILLET_R) -
+          RED_YARD_LOOP_FILLET_R * Math.cos(gamma);
+        tx = Math.cos(gamma);
+        tz = -Math.sin(gamma);
+        curvature = 1 / RED_YARD_LOOP_FILLET_R;
+      }
+    } else if (qw <= RED_NW_Q5) {
+      // Inbound straight East yard south lead + ramp (z = -2024.0)
+      const s = qw - RED_NW_Q4;
+      x = RED_YARD_LOOP_JOIN_WORLD_X + s;
+      z = RED_YARD_ROW_Z + DIAG_TRACK_V;
+      tx = 1;
+      tz = 0;
+      curvature = 0;
+    } else {
+      // Inbound 45° curved tunnel (radius R - 6, turning right from due East to SE)
+      const theta = Math.PI / 4 - (qw - RED_NW_Q5) / RED_NW_CURVE_IN_R;
+      const phi = Math.PI / 4 + theta;
+      x = RED_NW_CURVE_CX + RED_NW_CURVE_IN_R * Math.cos(phi);
+      z = RED_NW_CURVE_CZ - RED_NW_CURVE_IN_R * Math.sin(phi);
+      tx = Math.sin(phi);
+      tz = Math.cos(phi);
+      curvature = 1 / RED_NW_CURVE_IN_R;
+    }
+
+    out.x = x;
+    out.z = z;
+    out.tx = tx;
+    out.tz = tz;
+    out.u = (x + z) * Math.SQRT1_2;
+    out.v = (-x + z) * Math.SQRT1_2;
+    out.tu = (tx + tz) * Math.SQRT1_2;
+    out.tv = (-tx + tz) * Math.SQRT1_2;
+    out.curvature = curvature;
+    return out;
+  }
 
   let u: number;
   let v: number;
@@ -354,14 +571,14 @@ export function evalRedTrackPoint(
   let tv: number;
   let curvature: number;
 
-  if (q <= -halfLoop) {
-    u = RED_LOOP_JOIN_U - (-halfLoop - q);
+  if (qw <= -halfLoop) {
+    u = RED_LOOP_JOIN_U - (-halfLoop - qw);
     v = DIAG_TRACK_V;
     tu = 1;
     tv = 0;
     curvature = 0;
-  } else if (q < -halfArc2) {
-    const s = q + halfLoop;
+  } else if (qw < -halfArc2) {
+    const s = qw + halfLoop;
     const theta = s / RED_LOOP_FILLET_R;
     const cosT = Math.cos(theta);
     const sinT = Math.sin(theta);
@@ -370,8 +587,8 @@ export function evalRedTrackPoint(
     tu = cosT;
     tv = sinT;
     curvature = 1 / RED_LOOP_FILLET_R;
-  } else if (q <= halfArc2) {
-    const phi = -q / RED_LOOP_RADIUS;
+  } else if (qw <= halfArc2) {
+    const phi = -qw / RED_LOOP_RADIUS;
     const cosP = Math.cos(phi);
     const sinP = Math.sin(phi);
     u = RED_LOOP_CENTER_U + RED_LOOP_RADIUS * cosP;
@@ -379,8 +596,8 @@ export function evalRedTrackPoint(
     tu = sinP;
     tv = -cosP;
     curvature = -1 / RED_LOOP_RADIUS;
-  } else if (q < halfLoop) {
-    const beta = (halfLoop - q) / RED_LOOP_FILLET_R;
+  } else if (qw < halfLoop) {
+    const beta = (halfLoop - qw) / RED_LOOP_FILLET_R;
     const cosB = Math.cos(beta);
     const sinB = Math.sin(beta);
     u = RED_LOOP_JOIN_U + RED_LOOP_FILLET_R * sinB;
@@ -389,7 +606,7 @@ export function evalRedTrackPoint(
     tv = sinB;
     curvature = 1 / RED_LOOP_FILLET_R;
   } else {
-    u = RED_LOOP_JOIN_U - (q - halfLoop);
+    u = RED_LOOP_JOIN_U - (qw - halfLoop);
     v = -DIAG_TRACK_V;
     tu = -1;
     tv = 0;
