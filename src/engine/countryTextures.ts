@@ -1,0 +1,780 @@
+import * as THREE from 'three';
+
+export interface TexturedPair {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+}
+
+export interface CountryTextureSet {
+  dirtRoad: TexturedPair;
+  gravelPath: TexturedPair;
+  houseSiding: TexturedPair;
+  barnSiding: TexturedPair;
+  roofShingle: TexturedPair;
+  grassTurf: TexturedPair;
+  plowedSoil: TexturedPair;
+  wheatCrop: TexturedPair;
+  cornCrop: TexturedPair;
+  hayStraw: TexturedPair;
+  pumpkinSkin: TexturedPair;
+  treeBark: TexturedPair;
+  treeFoliage: TexturedPair;
+  fieldStone: TexturedPair;
+  dispose: () => void;
+}
+
+function makeRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  return [canvas, ctx];
+}
+
+function toColorTex(
+  canvas: HTMLCanvasElement,
+  maxAniso: number,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = maxAniso;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function toBumpTex(
+  canvas: HTMLCanvasElement,
+  maxAniso: number,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = maxAniso;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Draws a tile-wrapped rectangle across periodic canvas bounds [0..w, 0..h]
+ * so every procedural pattern tiles seamlessly with zero visible seams.
+ */
+function fillWrappedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rw: number,
+  rh: number,
+  cw: number,
+  ch: number
+) {
+  for (const ox of [-cw, 0, cw]) {
+    const px = x + ox;
+    if (px + rw < 0 || px > cw) continue;
+    for (const oy of [-ch, 0, ch]) {
+      const py = y + oy;
+      if (py + rh < 0 || py > ch) continue;
+      ctx.fillRect(px, py, rw, rh);
+    }
+  }
+}
+
+function fillWrappedEllipse(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  rot: number,
+  cw: number,
+  ch: number
+) {
+  const bound = Math.max(rx, ry) + 2;
+  for (const ox of [-cw, 0, cw]) {
+    const px = cx + ox;
+    if (px + bound < 0 || px - bound > cw) continue;
+    for (const oy of [-ch, 0, ch]) {
+      const py = cy + oy;
+      if (py + bound < 0 || py - bound > ch) continue;
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/**
+ * Generates shared procedural color + bump textures for country & midtown roads,
+ * clapboard house siding, barn boards, roof shingles, meadow/lawn grass, plowed
+ * soil, wheat & corn crops, hay bales, pumpkins, tree bark, foliage canopies,
+ * and dry-stacked fieldstone walls.
+ */
+export function createCountryTextures(maxAniso: number): CountryTextureSet {
+  const allTexs: THREE.CanvasTexture[] = [];
+  const regPair = (
+    cCanvas: HTMLCanvasElement,
+    bCanvas: HTMLCanvasElement,
+    rx = 1,
+    ry = 1
+  ): TexturedPair => {
+    const map = toColorTex(cCanvas, maxAniso, rx, ry);
+    const bumpMap = toBumpTex(bCanvas, maxAniso, rx, ry);
+    allTexs.push(map, bumpMap);
+    return { map, bumpMap };
+  };
+
+  // 1. Country Packed Dirt Road (warm earthy clay/loam, subtle dusty ruts, pebbles & dry grass flecks)
+  const buildDirtRoad = (): TexturedPair => {
+    const S = 512;
+    const rng = makeRng(1041);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#9b8362';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#808080';
+    btx.fillRect(0, 0, S, S);
+
+    // Broad mottled earth patches (damp clay vs sun-baked dusty silt)
+    for (let i = 0; i < 95; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const r = 24 + rng() * 56;
+      const light = rng() > 0.48;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      g.addColorStop(0, light ? 'rgba(182,158,120,0.28)' : 'rgba(98,76,52,0.28)');
+      g.addColorStop(1, 'rgba(155,131,98,0)');
+      ctx.fillStyle = g;
+      fillWrappedRect(ctx, x - r, y - r, r * 2, r * 2, S, S);
+
+      const bg = btx.createRadialGradient(x, y, 2, x, y, r);
+      bg.addColorStop(0, light ? 'rgba(155,155,155,0.25)' : 'rgba(95,95,95,0.25)');
+      bg.addColorStop(1, 'rgba(128,128,128,0)');
+      btx.fillStyle = bg;
+      fillWrappedRect(btx, x - r, y - r, r * 2, r * 2, S, S);
+    }
+
+    // Subtle wagon/car wheel track streaks & compacted dust bands
+    for (let i = 0; i < 48; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const w = 4 + rng() * 14;
+      const h = 40 + rng() * 120;
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(116,94,68,0.16)' : 'rgba(196,174,136,0.14)';
+      fillWrappedRect(ctx, x, y, w, h, S, S);
+      btx.fillStyle = rng() > 0.5 ? 'rgba(102,102,102,0.18)' : 'rgba(154,154,154,0.15)';
+      fillWrappedRect(btx, x, y, w, h, S, S);
+    }
+
+    // Fine grit, gravel pebbles & occasional dry grass wisps
+    for (let i = 0; i < 2400; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const sz = 1.2 + rng() * 3.4;
+      const pick = rng();
+      if (pick < 0.34) ctx.fillStyle = 'rgba(72,56,40,0.42)';
+      else if (pick < 0.68) ctx.fillStyle = 'rgba(204,186,154,0.40)';
+      else if (pick < 0.90) ctx.fillStyle = 'rgba(136,124,104,0.38)';
+      else ctx.fillStyle = 'rgba(128,136,78,0.35)'; // dry grass fleck
+      ctx.fillRect(x, y, sz, sz * (0.7 + rng() * 0.6));
+      btx.fillStyle = pick < 0.5 ? 'rgba(210,210,210,0.48)' : 'rgba(46,46,46,0.42)';
+      btx.fillRect(x, y, sz, sz);
+    }
+    return regPair(cc, bc, 3, 3);
+  };
+
+  // 2. Country Village Gravel Road & Park Paths (crushed limestone aggregate & warm sandy binder)
+  const buildGravelPath = (): TexturedPair => {
+    const S = 512;
+    const rng = makeRng(2083);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#bfb096';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#7c7c7c';
+    btx.fillRect(0, 0, S, S);
+
+    for (let i = 0; i < 70; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const r = 20 + rng() * 52;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      g.addColorStop(0, rng() > 0.5 ? 'rgba(218,208,186,0.28)' : 'rgba(148,134,110,0.24)');
+      g.addColorStop(1, 'rgba(191,176,150,0)');
+      ctx.fillStyle = g;
+      fillWrappedRect(ctx, x - r, y - r, r * 2, r * 2, S, S);
+    }
+
+    // Crisp crushed gravel pebbles
+    for (let i = 0; i < 3200; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const rx = 1.4 + rng() * 3.0;
+      const ry = 1.1 + rng() * 2.4;
+      const shade = rng();
+      if (shade < 0.28) ctx.fillStyle = 'rgba(232,226,214,0.58)';
+      else if (shade < 0.58) ctx.fillStyle = 'rgba(162,152,136,0.55)';
+      else if (shade < 0.85) ctx.fillStyle = 'rgba(118,108,92,0.52)';
+      else ctx.fillStyle = 'rgba(202,188,162,0.50)';
+      ctx.fillRect(x, y, rx, ry);
+      btx.fillStyle = shade < 0.5 ? 'rgba(222,222,222,0.58)' : 'rgba(54,54,54,0.50)';
+      btx.fillRect(x, y, rx, ry);
+    }
+    return regPair(cc, bc, 3, 3);
+  };
+
+  // 3. Painted Wooden Horizontal Clapboard Siding (neutral bright so material.color tints cleanly!)
+  //    16 clapboard courses per 4m UV tile -> authentic 25cm (10-inch) overlapping wood clapboards
+  const buildHouseSiding = (): TexturedPair => {
+    const S = 512;
+    const rng = makeRng(3119);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    const planks = 16;
+    const plankH = S / planks;
+
+    for (let p = 0; p < planks; p++) {
+      const y0 = p * plankH;
+      // Subtle per-board paint tone variation
+      const base = 236 + Math.floor((rng() - 0.5) * 16);
+      // Beveled clapboard shading: sunlit upper face fading gently to deeper shadow at lower lap edge
+      const grad = ctx.createLinearGradient(0, y0, 0, y0 + plankH);
+      grad.addColorStop(0, `rgb(${Math.min(255, base + 12)},${Math.min(255, base + 11)},${Math.min(255, base + 9)})`);
+      grad.addColorStop(0.76, `rgb(${base - 6},${base - 7},${base - 9})`);
+      grad.addColorStop(0.90, `rgb(${base - 24},${base - 25},${base - 27})`);
+      grad.addColorStop(1.0, `rgb(${base - 68},${base - 69},${base - 71})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, y0, S, plankH);
+
+      // Bump gradient: lower thick butt edge proud (bright), recessed lap shadow just below (dark)
+      const bGrad = btx.createLinearGradient(0, y0, 0, y0 + plankH);
+      bGrad.addColorStop(0.0, '#444444');
+      bGrad.addColorStop(0.10, '#a6a6a6');
+      bGrad.addColorStop(0.88, '#e8e8e8');
+      bGrad.addColorStop(0.96, '#282828');
+      bGrad.addColorStop(1.0, '#202020');
+      btx.fillStyle = bGrad;
+      btx.fillRect(0, y0, S, plankH);
+
+      // Fine horizontal wood grain streaks across each clapboard
+      for (let g = 0; g < 16; g++) {
+        const gy = y0 + 2 + rng() * (plankH - 6);
+        const gx = rng() * S;
+        const gw = 40 + rng() * 140;
+        ctx.fillStyle = rng() > 0.5 ? 'rgba(130,122,110,0.10)' : 'rgba(255,255,250,0.11)';
+        fillWrappedRect(ctx, gx, gy, gw, 1.2, S, S);
+        btx.fillStyle = rng() > 0.5 ? 'rgba(180,180,180,0.16)' : 'rgba(90,90,90,0.16)';
+        fillWrappedRect(btx, gx, gy, gw, 1.1, S, S);
+      }
+
+      // Occasional staggered vertical butt joint between boards
+      const jointX = Math.floor(((p * 173 + 61) % S) + (rng() - 0.5) * 18);
+      ctx.fillStyle = 'rgba(70,66,60,0.34)';
+      ctx.fillRect((jointX + S) % S, y0 + 1, 2, plankH - 3);
+      btx.fillStyle = '#383838';
+      btx.fillRect((jointX + S) % S, y0 + 1, 2, plankH - 3);
+    }
+    return regPair(cc, bc, 1, 1);
+  };
+
+  // 4. Vertical Board-and-Batten Barn Siding (neutral wood base tinted by barnRedMat)
+  const buildBarnSiding = (): TexturedPair => {
+    const S = 512;
+    const rng = makeRng(4211);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    const boards = 12;
+    const bw = S / boards;
+
+    for (let i = 0; i < boards; i++) {
+      const x0 = i * bw;
+      const base = 228 + Math.floor((rng() - 0.5) * 26);
+      ctx.fillStyle = `rgb(${base},${base - 3},${base - 6})`;
+      ctx.fillRect(x0, 0, bw, S);
+      btx.fillStyle = '#a8a8a8';
+      btx.fillRect(x0, 0, bw, S);
+
+      // Vertical wood grain streaks
+      for (let g = 0; g < 22; g++) {
+        const gx = x0 + 3 + rng() * (bw - 6);
+        const gy = rng() * S;
+        const gh = 50 + rng() * 160;
+        ctx.fillStyle = rng() > 0.5 ? 'rgba(60,40,35,0.14)' : 'rgba(255,248,240,0.10)';
+        fillWrappedRect(ctx, gx, gy, 1.5, gh, S, S);
+        btx.fillStyle = rng() > 0.5 ? 'rgba(70,70,70,0.22)' : 'rgba(155,155,155,0.20)';
+        fillWrappedRect(btx, gx, gy, 1.5, gh, S, S);
+      }
+
+      // Raised vertical batten strip & drop shadow at seam
+      ctx.fillStyle = 'rgba(42,28,24,0.44)';
+      ctx.fillRect(x0, 0, 3, S);
+      ctx.fillStyle = `rgb(${Math.min(255, base + 14)},${Math.min(255, base + 10)},${Math.min(255, base + 7)})`;
+      ctx.fillRect(x0 + 3, 0, 5, S);
+      ctx.fillStyle = 'rgba(42,28,24,0.36)';
+      ctx.fillRect(x0 + 8, 0, 2, S);
+
+      btx.fillStyle = '#303030';
+      btx.fillRect(x0, 0, 3, S);
+      btx.fillStyle = '#efefef';
+      btx.fillRect(x0 + 3, 0, 5, S);
+      btx.fillStyle = '#383838';
+      btx.fillRect(x0 + 8, 0, 2, S);
+    }
+    return regPair(cc, bc, 1, 1);
+  };
+
+  // 5. Overlapping Slate / Cedar Roof Shingles (neutral bright so each roofShingle color tints cleanly)
+  const buildRoofShingle = (): TexturedPair => {
+    const S = 512;
+    const rng = makeRng(5323);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    const rows = 16;
+    const cols = 12;
+    const rh = S / rows;
+    const cw = S / cols;
+
+    for (let r = 0; r < rows; r++) {
+      const y0 = r * rh;
+      const offset = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const x0 = c * cw + offset;
+        const v = 216 + Math.floor((rng() - 0.5) * 34);
+        const g = ctx.createLinearGradient(0, y0, 0, y0 + rh);
+        g.addColorStop(0, `rgb(${v + 8},${v + 8},${v + 8})`);
+        g.addColorStop(0.84, `rgb(${v - 8},${v - 8},${v - 8})`);
+        g.addColorStop(1, `rgb(${v - 48},${v - 48},${v - 48})`);
+        ctx.fillStyle = g;
+        ctx.fillRect(x0 + 1, y0, cw - 2, rh - 1);
+        // Side seam shadow
+        ctx.fillStyle = 'rgba(30,30,30,0.45)';
+        ctx.fillRect(x0, y0, 1.5, rh);
+
+        const bg = btx.createLinearGradient(0, y0, 0, y0 + rh);
+        bg.addColorStop(0, '#666666');
+        bg.addColorStop(0.86, '#dddddd');
+        bg.addColorStop(1, '#222222');
+        btx.fillStyle = bg;
+        btx.fillRect(x0 + 1, y0, cw - 2, rh - 1);
+        btx.fillStyle = '#282828';
+        btx.fillRect(x0, y0, 1.5, rh);
+      }
+    }
+    return regPair(cc, bc, 1, 1);
+  };
+
+  // 6. Lush Organic Meadow & Lawn Grass Turf (neutral bright green-friendly base + blade bump)
+  const buildGrassTurf = (): TexturedPair => {
+    const S = 512;
+    const rng = makeRng(6449);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#d4dfc8';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#787878';
+    btx.fillRect(0, 0, S, S);
+
+    // Broad organic meadow turf mottling (clover patches, sunlit grass, shaded soil under-layer)
+    for (let i = 0; i < 85; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const r = 22 + rng() * 56;
+      const kind = rng();
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      if (kind < 0.42) g.addColorStop(0, 'rgba(248,255,222,0.34)');
+      else if (kind < 0.80) g.addColorStop(0, 'rgba(136,162,118,0.34)');
+      else g.addColorStop(0, 'rgba(184,178,128,0.24)'); // warm dry meadow patch
+      g.addColorStop(1, 'rgba(212,223,200,0)');
+      ctx.fillStyle = g;
+      fillWrappedRect(ctx, x - r, y - r, r * 2, r * 2, S, S);
+    }
+
+    // Thousands of fine grass blades & tufts
+    for (let i = 0; i < 5400; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const len = 4 + rng() * 9;
+      const thick = 1.0 + rng() * 1.4;
+      const pick = rng();
+      if (pick < 0.34) ctx.fillStyle = 'rgba(246,255,216,0.46)';
+      else if (pick < 0.68) ctx.fillStyle = 'rgba(126,154,108,0.46)';
+      else if (pick < 0.92) ctx.fillStyle = 'rgba(182,196,144,0.42)';
+      else ctx.fillStyle = 'rgba(222,208,148,0.36)'; // dry straw wisp
+      const horiz = rng() > 0.5;
+      ctx.fillRect(x, y, horiz ? len : thick, horiz ? thick : len);
+      btx.fillStyle = pick < 0.5 ? 'rgba(212,212,212,0.46)' : 'rgba(56,56,56,0.44)';
+      btx.fillRect(x, y, horiz ? len : thick, horiz ? thick : len);
+    }
+    return regPair(cc, bc, 4, 4);
+  };
+
+  // 7. Plowed Farm Soil (parallel tilled furrows, cloddy loam & moist dark earth troughs)
+  const buildPlowedSoil = (): TexturedPair => {
+    const S = 512;
+    const rng = makeRng(7573);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    const furrows = 16;
+    const fw = S / furrows;
+
+    for (let f = 0; f < furrows; f++) {
+      const x0 = f * fw;
+      const g = ctx.createLinearGradient(x0, 0, x0 + fw, 0);
+      g.addColorStop(0.0, '#3a2b1e');
+      g.addColorStop(0.28, '#5a4431');
+      g.addColorStop(0.50, '#6a523b');
+      g.addColorStop(0.75, '#4b3827');
+      g.addColorStop(1.0, '#36271a');
+      ctx.fillStyle = g;
+      ctx.fillRect(x0, 0, fw, S);
+
+      const bg = btx.createLinearGradient(x0, 0, x0 + fw, 0);
+      bg.addColorStop(0.0, '#2a2a2a');
+      bg.addColorStop(0.45, '#e2e2e2');
+      bg.addColorStop(1.0, '#2a2a2a');
+      btx.fillStyle = bg;
+      btx.fillRect(x0, 0, fw, S);
+    }
+
+    // Soil clods, pebbles & organic mulch bits
+    for (let i = 0; i < 2800; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const sz = 1.5 + rng() * 4.0;
+      const pick = rng();
+      if (pick < 0.45) ctx.fillStyle = 'rgba(42,30,20,0.52)';
+      else if (pick < 0.85) ctx.fillStyle = 'rgba(116,90,64,0.44)';
+      else ctx.fillStyle = 'rgba(156,136,102,0.36)';
+      ctx.fillRect(x, y, sz, sz * (0.7 + rng() * 0.6));
+      btx.fillStyle = pick < 0.5 ? 'rgba(215,215,215,0.48)' : 'rgba(35,35,35,0.48)';
+      btx.fillRect(x, y, sz, sz);
+    }
+    return regPair(cc, bc, 4, 4);
+  };
+
+  // 8. Golden Wheat Crop Stalks & Grain Heads (dense vertical golden stalks + rich grain ears)
+  const buildWheatCrop = (): TexturedPair => {
+    const S = 256;
+    const rng = makeRng(8689);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#9c7c30';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#585858';
+    btx.fillRect(0, 0, S, S);
+
+    // Dense vertical golden wheat stalks from base to crown
+    for (let i = 0; i < 900; i++) {
+      const x = rng() * S;
+      const lean = (rng() - 0.5) * 8;
+      const w = 1.2 + rng() * 2.2;
+      const pick = rng();
+      ctx.strokeStyle =
+        pick < 0.32
+          ? 'rgba(242,208,108,0.72)'
+          : pick < 0.68
+            ? 'rgba(202,162,64,0.68)'
+            : 'rgba(122,94,32,0.62)';
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(x, S);
+      ctx.lineTo(x + lean, rng() * 34);
+      ctx.stroke();
+
+      btx.strokeStyle = pick < 0.5 ? 'rgba(214,214,214,0.65)' : 'rgba(54,54,54,0.55)';
+      btx.lineWidth = w;
+      btx.beginPath();
+      btx.moveTo(x, S);
+      btx.lineTo(x + lean, rng() * 34);
+      btx.stroke();
+    }
+
+    // Sunlit golden wheat grain heads / ears clustered near top & mid canopy
+    for (let i = 0; i < 420; i++) {
+      const x = rng() * S;
+      const y = 6 + rng() * (S * 0.65);
+      const rx = 2.0 + rng() * 2.6;
+      const ry = 5.0 + rng() * 7.0;
+      ctx.fillStyle = rng() > 0.35 ? 'rgba(252,226,136,0.78)' : 'rgba(186,144,54,0.72)';
+      fillWrappedEllipse(ctx, x, y, rx, ry, (rng() - 0.5) * 0.35, S, S);
+      btx.fillStyle = 'rgba(240,240,240,0.68)';
+      fillWrappedEllipse(btx, x, y, rx, ry, (rng() - 0.5) * 0.35, S, S);
+    }
+    return regPair(cc, bc, 2, 1);
+  };
+
+  // 9. Tall Green Cornstalks & Vegetable Leaves (layered stalks, broad arched leaves, golden tassels)
+  const buildCornCrop = (): TexturedPair => {
+    const S = 256;
+    const rng = makeRng(9791);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#254a1b';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#505050';
+    btx.fillRect(0, 0, S, S);
+
+    // Vertical cornstalk canes
+    for (let i = 0; i < 120; i++) {
+      const x = rng() * S;
+      const w = 2.5 + rng() * 3.5;
+      ctx.fillStyle = rng() > 0.45 ? 'rgba(72,124,44,0.78)' : 'rgba(42,84,28,0.78)';
+      ctx.fillRect(x, 0, w, S);
+      btx.fillStyle = 'rgba(190,190,190,0.60)';
+      btx.fillRect(x, 0, w, S);
+    }
+
+    // Broad overlapping arched corn leaves
+    for (let i = 0; i < 360; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const rx = 10 + rng() * 18;
+      const ry = 2.6 + rng() * 4.0;
+      const rot = (rng() > 0.5 ? 1 : -1) * (0.25 + rng() * 0.55);
+      const pick = rng();
+      ctx.fillStyle =
+        pick < 0.35
+          ? 'rgba(116,174,66,0.72)'
+          : pick < 0.72
+            ? 'rgba(66,118,40,0.74)'
+            : 'rgba(32,68,22,0.76)';
+      fillWrappedEllipse(ctx, x, y, rx, ry, rot, S, S);
+      btx.fillStyle = pick < 0.5 ? 'rgba(225,225,225,0.62)' : 'rgba(64,64,64,0.52)';
+      fillWrappedEllipse(btx, x, y, rx, ry, rot, S, S);
+    }
+
+    // Subtle golden corn ears & top tassels
+    for (let i = 0; i < 48; i++) {
+      const x = rng() * S;
+      const y = 4 + rng() * 44;
+      ctx.fillStyle = 'rgba(222,196,104,0.66)';
+      fillWrappedEllipse(ctx, x, y, 2.2, 5.5, (rng() - 0.5) * 0.4, S, S);
+    }
+    return regPair(cc, bc, 1, 1);
+  };
+
+  // 10. Woven Golden Hay Bale Straw & Twine
+  const buildHayStraw = (): TexturedPair => {
+    const S = 256;
+    const rng = makeRng(10903);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#b49440';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#707070';
+    btx.fillRect(0, 0, S, S);
+
+    for (let i = 0; i < 1600; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const len = 10 + rng() * 26;
+      const ang = (rng() - 0.5) * 0.45;
+      const pick = rng();
+      ctx.strokeStyle =
+        pick < 0.35
+          ? 'rgba(238,210,118,0.68)'
+          : pick < 0.72
+            ? 'rgba(184,148,60,0.66)'
+            : 'rgba(118,88,32,0.62)';
+      ctx.lineWidth = 1.2 + rng() * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+
+      btx.strokeStyle = pick < 0.5 ? 'rgba(220,220,220,0.58)' : 'rgba(48,48,48,0.55)';
+      btx.lineWidth = 1.4;
+      btx.beginPath();
+      btx.moveTo(x, y);
+      btx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      btx.stroke();
+    }
+
+    // Twin baling twine bindings
+    for (const tx of [S * 0.28, S * 0.72]) {
+      ctx.fillStyle = 'rgba(92,68,36,0.75)';
+      ctx.fillRect(tx - 2, 0, 4, S);
+      btx.fillStyle = '#242424';
+      btx.fillRect(tx - 2, 0, 4, S);
+    }
+    return regPair(cc, bc, 1, 1);
+  };
+
+  // 11. Ribbed Pumpkin Gourd Skin
+  const buildPumpkinSkin = (): TexturedPair => {
+    const S = 128;
+    const rng = makeRng(11939);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    const ribs = 10;
+    const rw = S / ribs;
+    for (let i = 0; i < ribs; i++) {
+      const x0 = i * rw;
+      const g = ctx.createLinearGradient(x0, 0, x0 + rw, 0);
+      g.addColorStop(0.0, '#964714');
+      g.addColorStop(0.25, '#d67424');
+      g.addColorStop(0.55, '#e88a32');
+      g.addColorStop(0.85, '#c6641d');
+      g.addColorStop(1.0, '#904212');
+      ctx.fillStyle = g;
+      ctx.fillRect(x0, 0, rw, S);
+
+      const bg = btx.createLinearGradient(x0, 0, x0 + rw, 0);
+      bg.addColorStop(0.0, '#323232');
+      bg.addColorStop(0.5, '#e6e6e6');
+      bg.addColorStop(1.0, '#323232');
+      btx.fillStyle = bg;
+      btx.fillRect(x0, 0, rw, S);
+    }
+    for (let i = 0; i < 180; i++) {
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(255,180,96,0.20)' : 'rgba(110,50,12,0.20)';
+      ctx.fillRect(rng() * S, rng() * S, 2, 3);
+    }
+    return regPair(cc, bc, 1, 1);
+  };
+
+  // 12. Rugged Furrowed Tree Bark (deep vertical bark fissures, warm oak brown & lichen flecks)
+  const buildTreeBark = (): TexturedPair => {
+    const S = 256;
+    const rng = makeRng(13007);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#5c4430';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#707070';
+    btx.fillRect(0, 0, S, S);
+
+    // Vertical bark plates & deep fissures
+    for (let i = 0; i < 180; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const w = 2.5 + rng() * 8.5;
+      const h = 36 + rng() * 110;
+      const pick = rng();
+      if (pick < 0.36) {
+        ctx.fillStyle = 'rgba(42,29,19,0.68)'; // deep bark fissure
+        btx.fillStyle = 'rgba(26,26,26,0.78)';
+      } else if (pick < 0.78) {
+        ctx.fillStyle = 'rgba(118,90,64,0.58)'; // raised bark ridge
+        btx.fillStyle = 'rgba(224,224,224,0.72)';
+      } else {
+        ctx.fillStyle = 'rgba(138,128,104,0.40)'; // weathered bark / pale lichen
+        btx.fillStyle = 'rgba(176,176,176,0.55)';
+      }
+      fillWrappedRect(ctx, x, y, w, h, S, S);
+      fillWrappedRect(btx, x, y, w, h, S, S);
+    }
+
+    // Fine vertical bark grain & knots
+    for (let i = 0; i < 700; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(34,22,14,0.45)' : 'rgba(148,118,86,0.34)';
+      ctx.fillRect(x, y, 1.4, 8 + rng() * 18);
+    }
+    return regPair(cc, bc, 2, 2);
+  };
+
+  // 13. Lush Overlapping Tree Foliage Leaf Clusters (neutral bright so oak/light/autumn/hedge tint cleanly!)
+  const buildTreeFoliage = (): TexturedPair => {
+    const S = 256;
+    const rng = makeRng(14107);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    // Deep shadowed canopy interior background
+    ctx.fillStyle = '#5e6b58';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#282828';
+    btx.fillRect(0, 0, S, S);
+
+    // 3 depth layers of overlapping individual oval leaves (shadow -> mid -> sunlit tips)
+    const layers = [
+      { count: 520, minR: 7, maxR: 13, color: 'rgba(112,126,104,0.84)', bump: 'rgba(96,96,96,0.80)' },
+      { count: 680, minR: 6, maxR: 11, color: 'rgba(178,194,166,0.84)', bump: 'rgba(168,168,168,0.82)' },
+      { count: 580, minR: 4.5, maxR: 9.0, color: 'rgba(240,250,224,0.86)', bump: 'rgba(238,238,238,0.86)' },
+    ];
+    for (const layer of layers) {
+      for (let i = 0; i < layer.count; i++) {
+        const x = rng() * S;
+        const y = rng() * S;
+        const rx = layer.minR + rng() * (layer.maxR - layer.minR);
+        const ry = rx * (0.48 + rng() * 0.24);
+        const rot = rng() * Math.PI;
+        ctx.fillStyle = layer.color;
+        fillWrappedEllipse(ctx, x, y, rx, ry, rot, S, S);
+        btx.fillStyle = layer.bump;
+        fillWrappedEllipse(btx, x, y, rx, ry, rot, S, S);
+      }
+    }
+    return regPair(cc, bc, 2, 2);
+  };
+
+  // 14. Dry-Stacked New England Fieldstone Wall
+  const buildFieldStone = (): TexturedPair => {
+    const S = 256;
+    const rng = makeRng(15217);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#3d3c37';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#222222';
+    btx.fillRect(0, 0, S, S);
+
+    const rows = 8;
+    const rh = S / rows;
+    for (let r = 0; r < rows; r++) {
+      let x = (r % 2) * -18;
+      while (x < S + 24) {
+        const sw = 24 + rng() * 34;
+        const sh = rh * (0.76 + rng() * 0.20);
+        const sy = r * rh + (rh - sh) * 0.5;
+        const v = 128 + Math.floor((rng() - 0.5) * 48);
+        const warm = Math.floor((rng() - 0.5) * 14);
+        ctx.fillStyle = `rgb(${v + warm},${v},${v - Math.floor(warm * 0.6)})`;
+        fillWrappedEllipse(ctx, x + sw * 0.5, sy + sh * 0.5, sw * 0.46, sh * 0.46, (rng() - 0.5) * 0.14, S, S);
+        btx.fillStyle = `rgb(${165 + Math.floor(rng() * 65)},${165 + Math.floor(rng() * 65)},${165 + Math.floor(rng() * 65)})`;
+        fillWrappedEllipse(btx, x + sw * 0.5, sy + sh * 0.5, sw * 0.44, sh * 0.44, (rng() - 0.5) * 0.14, S, S);
+        x += sw;
+      }
+    }
+    return regPair(cc, bc, 2, 2);
+  };
+
+  return {
+    dirtRoad: buildDirtRoad(),
+    gravelPath: buildGravelPath(),
+    houseSiding: buildHouseSiding(),
+    barnSiding: buildBarnSiding(),
+    roofShingle: buildRoofShingle(),
+    grassTurf: buildGrassTurf(),
+    plowedSoil: buildPlowedSoil(),
+    wheatCrop: buildWheatCrop(),
+    cornCrop: buildCornCrop(),
+    hayStraw: buildHayStraw(),
+    pumpkinSkin: buildPumpkinSkin(),
+    treeBark: buildTreeBark(),
+    treeFoliage: buildTreeFoliage(),
+    fieldStone: buildFieldStone(),
+    dispose: () => {
+      for (let i = 0; i < allTexs.length; i++) {
+        allTexs[i].dispose();
+      }
+    },
+  };
+}

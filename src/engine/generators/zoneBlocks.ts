@@ -169,20 +169,101 @@ export function createZoneBlocksGenerator(
     pushSouthSubwaySurfaceCasters,
   } = subway;
 
-  // Shared cached materials (created ONCE for all midtown & country blocks)
+  // Shared cached textured materials (created ONCE for all midtown & country blocks)
+  const ct = mats.countryTextures;
   const houseSidings = [
-    regMat(new THREE.MeshStandardMaterial({ color: 0xe3dcc8, roughness: 0.86 })), // warm cream clapboard
-    regMat(new THREE.MeshStandardMaterial({ color: 0xc5cfb8, roughness: 0.86 })), // heritage sage
-    regMat(new THREE.MeshStandardMaterial({ color: 0xbfc8cf, roughness: 0.86 })), // colonial slate blue
-    regMat(new THREE.MeshStandardMaterial({ color: 0xdec89c, roughness: 0.86 })), // butter ochre
-    regMat(new THREE.MeshStandardMaterial({ color: 0xcfa995, roughness: 0.88 })), // muted clay stucco
-    regMat(new THREE.MeshStandardMaterial({ color: 0xd9d2c5, roughness: 0.84 })), // whitewash cottage
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xede6d4,
+        map: ct.houseSiding.map,
+        bumpMap: ct.houseSiding.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.86,
+      })
+    ), // warm cream clapboard
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xcfd9c2,
+        map: ct.houseSiding.map,
+        bumpMap: ct.houseSiding.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.86,
+      })
+    ), // heritage sage clapboard
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xc8d2da,
+        map: ct.houseSiding.map,
+        bumpMap: ct.houseSiding.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.86,
+      })
+    ), // colonial slate blue clapboard
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe8d2a6,
+        map: ct.houseSiding.map,
+        bumpMap: ct.houseSiding.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.86,
+      })
+    ), // butter ochre clapboard
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xdab4a0,
+        map: ct.houseSiding.map,
+        bumpMap: ct.houseSiding.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.88,
+      })
+    ), // muted clay clapboard
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe6dfd2,
+        map: ct.houseSiding.map,
+        bumpMap: ct.houseSiding.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.84,
+      })
+    ), // whitewash cottage clapboard
   ];
   const roofShingles = [
-    regMat(new THREE.MeshStandardMaterial({ color: 0x3b4047, roughness: 0.88 })), // slate grey
-    regMat(new THREE.MeshStandardMaterial({ color: 0x5c382c, roughness: 0.88 })), // cedar brown
-    regMat(new THREE.MeshStandardMaterial({ color: 0x2f4338, roughness: 0.86 })), // dark forest shingle
-    regMat(new THREE.MeshStandardMaterial({ color: 0x63332e, roughness: 0.88 })), // muted barn-red slate
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x4b515a,
+        map: ct.roofShingle.map,
+        bumpMap: ct.roofShingle.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.88,
+      })
+    ), // slate grey shingles
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x704637,
+        map: ct.roofShingle.map,
+        bumpMap: ct.roofShingle.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.88,
+      })
+    ), // cedar brown shingles
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b5446,
+        map: ct.roofShingle.map,
+        bumpMap: ct.roofShingle.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.86,
+      })
+    ), // dark forest shingles
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x7a403a,
+        map: ct.roofShingle.map,
+        bumpMap: ct.roofShingle.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.88,
+      })
+    ), // muted barn-red slate shingles
   ];
   const shutterMats = [
     regMat(new THREE.MeshStandardMaterial({ color: 0x264433, roughness: 0.78 })), // forest shutter
@@ -190,27 +271,163 @@ export function createZoneBlocksGenerator(
     regMat(new THREE.MeshStandardMaterial({ color: 0x2b3c4f, roughness: 0.78 })), // navy shutter
   ];
   const whiteTrimMat = regMat(new THREE.MeshStandardMaterial({ color: 0xeee9dd, roughness: 0.8 }));
-  const brickChimneyMat = regMat(new THREE.MeshStandardMaterial({ color: 0x7b3e30, roughness: 0.9 }));
-  const stoneWallMat = regMat(new THREE.MeshStandardMaterial({ color: 0x7f7d75, roughness: 0.94 }));
-  const lawnMat = regMat(new THREE.MeshStandardMaterial({ color: 0x456e39, roughness: 0.94 }));
-  const meadowMat = regMat(new THREE.MeshStandardMaterial({ color: 0x567a3c, roughness: 0.95 }));
-  const gravelPathMat = regMat(new THREE.MeshStandardMaterial({ color: 0xb5a68a, roughness: 0.95 }));
-  const dirtRoadMat = regMat(new THREE.MeshStandardMaterial({ color: 0x8b7556, roughness: 0.96 }));
-  const plowedSoilMat = regMat(new THREE.MeshStandardMaterial({ color: 0x4b3828, roughness: 0.97 }));
-  const barkMat = regMat(new THREE.MeshStandardMaterial({ color: 0x573f2c, roughness: 0.94 }));
-  const foliageOakMat = regMat(new THREE.MeshStandardMaterial({ color: 0x2e5e2e, roughness: 0.88 }));
-  const foliageLightMat = regMat(new THREE.MeshStandardMaterial({ color: 0x447536, roughness: 0.88 }));
-  const foliageAutumnMat = regMat(new THREE.MeshStandardMaterial({ color: 0x7b6a2d, roughness: 0.88 }));
-  const hedgeMat = regMat(new THREE.MeshStandardMaterial({ color: 0x264f28, roughness: 0.9 }));
+  const brickChimneyMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb46250,
+      map: mats.darkBrick.map,
+      bumpMap: mats.darkBrick.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.9,
+    })
+  );
+  const stoneWallMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd4d1c8,
+      map: ct.fieldStone.map,
+      bumpMap: ct.fieldStone.bumpMap,
+      bumpScale: 0.06,
+      roughness: 0.94,
+    })
+  );
+  const lawnMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x628c4d,
+      map: ct.grassTurf.map,
+      bumpMap: ct.grassTurf.bumpMap,
+      bumpScale: 0.045,
+      roughness: 0.94,
+    })
+  );
+  const meadowMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x749850,
+      map: ct.grassTurf.map,
+      bumpMap: ct.grassTurf.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.95,
+    })
+  );
+  const gravelPathMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.gravelPath.map,
+      bumpMap: ct.gravelPath.bumpMap,
+      bumpScale: 0.055,
+      roughness: 0.95,
+    })
+  );
+  const dirtRoadMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.dirtRoad.map,
+      bumpMap: ct.dirtRoad.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.96,
+    })
+  );
+  const plowedSoilMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.plowedSoil.map,
+      bumpMap: ct.plowedSoil.bumpMap,
+      bumpScale: 0.085,
+      roughness: 0.97,
+    })
+  );
+  const barkMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.treeBark.map,
+      bumpMap: ct.treeBark.bumpMap,
+      bumpScale: 0.075,
+      roughness: 0.94,
+    })
+  );
+  const foliageOakMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x457c41,
+      map: ct.treeFoliage.map,
+      bumpMap: ct.treeFoliage.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.88,
+    })
+  );
+  const foliageLightMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x62994b,
+      map: ct.treeFoliage.map,
+      bumpMap: ct.treeFoliage.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.88,
+    })
+  );
+  const foliageAutumnMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xa68e3d,
+      map: ct.treeFoliage.map,
+      bumpMap: ct.treeFoliage.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.88,
+    })
+  );
+  const hedgeMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3a6c39,
+      map: ct.treeFoliage.map,
+      bumpMap: ct.treeFoliage.bumpMap,
+      bumpScale: 0.06,
+      roughness: 0.9,
+    })
+  );
   const flowerRedMat = regMat(new THREE.MeshStandardMaterial({ color: 0xb63b42, roughness: 0.82 }));
   const flowerGoldMat = regMat(new THREE.MeshStandardMaterial({ color: 0xd69f2d, roughness: 0.82 }));
   const flowerLavMat = regMat(new THREE.MeshStandardMaterial({ color: 0x7b5e99, roughness: 0.82 }));
-  const barnRedMat = regMat(new THREE.MeshStandardMaterial({ color: 0x8c2824, roughness: 0.86 }));
-  const wheatGoldMat = regMat(new THREE.MeshStandardMaterial({ color: 0xc9a342, roughness: 0.92 }));
-  const cornGreenMat = regMat(new THREE.MeshStandardMaterial({ color: 0x3b6e28, roughness: 0.88 }));
-  const pumpkinMat = regMat(new THREE.MeshStandardMaterial({ color: 0xc96c24, roughness: 0.85 }));
+  const barnRedMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xa6342e,
+      map: ct.barnSiding.map,
+      bumpMap: ct.barnSiding.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.86,
+    })
+  );
+  const wheatGoldMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.wheatCrop.map,
+      bumpMap: ct.wheatCrop.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.92,
+    })
+  );
+  const cornGreenMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.cornCrop.map,
+      bumpMap: ct.cornCrop.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.88,
+    })
+  );
+  const pumpkinMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.pumpkinSkin.map,
+      bumpMap: ct.pumpkinSkin.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.85,
+    })
+  );
   const appleRedMat = regMat(new THREE.MeshStandardMaterial({ color: 0xb82924, roughness: 0.72 }));
-  const hayBaleMat = regMat(new THREE.MeshStandardMaterial({ color: 0xbfa04c, roughness: 0.95 }));
+  const hayBaleMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.hayStraw.map,
+      bumpMap: ct.hayStraw.bumpMap,
+      bumpScale: 0.06,
+      roughness: 0.95,
+    })
+  );
   const galvMetalMat = regMat(
     new THREE.MeshStandardMaterial({ color: 0x8d959b, roughness: 0.45, metalness: 0.55 })
   );
@@ -224,6 +441,13 @@ export function createZoneBlocksGenerator(
   const foliageBlobGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 0));
   const countryGroundPlaneGeo = regGeo(new THREE.PlaneGeometry(GRID_STEP, GRID_STEP));
   countryGroundPlaneGeo.rotateX(-Math.PI / 2);
+  // Scale perimeter road UVs to match addBox(..., 14) so dirt/gravel tiles seamlessly at ~4.67m scale
+  const groundUv = countryGroundPlaneGeo.attributes.uv;
+  const groundUvScale = GRID_STEP / 14;
+  for (let i = 0; i < groundUv.count; i++) {
+    groundUv.setXY(i, groundUv.getX(i) * groundUvScale, groundUv.getY(i) * groundUvScale);
+  }
+  groundUv.needsUpdate = true;
   const treeOccluder = createClosedPrismOccluderTemplate(0.45, 0.65, 3.2, 6);
 
   const pushMatrix = (
@@ -378,11 +602,11 @@ export function createZoneBlocksGenerator(
     const roofBaseY = foundH + wallH;
 
     // 1. Stone foundation plinth + water-table ledge
-    addPart(width + 0.24, foundH, depth + 0.24, 0, foundH * 0.5, 0, stoneWallMat);
+    addPart(width + 0.24, foundH, depth + 0.24, 0, foundH * 0.5, 0, stoneWallMat, 0, 0, 0, 4);
     addPart(width + 0.34, 0.12, depth + 0.34, 0, foundH + 0.04, 0, mats.limestone);
 
-    // 2. Main house body + corner pilasters & eaves fascia
-    addPart(width, wallH, depth, 0, foundH + wallH * 0.5, 0, sidingMat);
+    // 2. Main house body + corner pilasters & eaves fascia (uvRef=4 matches createGablePrismGeometry clapboard scale!)
+    addPart(width, wallH, depth, 0, foundH + wallH * 0.5, 0, sidingMat, 0, 0, 0, 4);
     for (const sx of [-1, 1] as const) {
       for (const sz of [-1, 1] as const) {
         // Inset pilaster height by 0.04 so top/bottom never coplanar with main wall inside cornice/ledge
@@ -416,7 +640,8 @@ export function createZoneBlocksGenerator(
         roofMat,
         0,
         0,
-        -side * slopeAng
+        -side * slopeAng,
+        4
       );
     }
     // Roof ridge beam
@@ -427,8 +652,8 @@ export function createZoneBlocksGenerator(
       const dmX = rng() > 0.5 ? -width * 0.18 : width * 0.18;
       const dmY = roofBaseY + roofH * 0.36;
       const dmZ = depth * 0.28;
-      addPart(1.85, 1.35, 1.9, dmX, dmY, dmZ, sidingMat);
-      addPart(2.15, 0.14, 2.2, dmX, dmY + 0.72, dmZ + 0.05, roofMat);
+      addPart(1.85, 1.35, 1.9, dmX, dmY, dmZ, sidingMat, 0, 0, 0, 4);
+      addPart(2.15, 0.14, 2.2, dmX, dmY + 0.72, dmZ + 0.05, roofMat, 0, 0, 0, 4);
       addPart(1.1, 0.92, 0.08, dmX, dmY + 0.02, dmZ + 0.97, whiteTrimMat);
       addPart(0.92, 0.76, 0.06, dmX, dmY + 0.02, dmZ + 1.02, mats.windowWarmLit);
     }
@@ -1602,9 +1827,10 @@ export function createZoneBlocksGenerator(
       mat: THREE.Material,
       ry = 0,
       rx = 0,
-      rz = 0
+      rz = 0,
+      uvRef = 14
     ) => {
-      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 14);
+      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
       tmpGeos.push(g);
       const m = new THREE.Mesh(g, mat);
       m.position.set(px, py, pz);
@@ -1692,13 +1918,13 @@ export function createZoneBlocksGenerator(
       // Classic red timber gambrel-roof barn at (-16, -15)
       const bxp = -16.0;
       const bzp = -15.5;
-      addBox(12.4, 0.55, 16.4, bxp, 0.31, bzp, stoneWallMat);
-      addBox(12.0, 5.2, 16.0, bxp, 3.18, bzp, barnRedMat);
+      addBox(12.4, 0.55, 16.4, bxp, 0.31, bzp, stoneWallMat, 0, 0, 0, 4);
+      addBox(12.0, 5.2, 16.0, bxp, 3.18, bzp, barnRedMat, 0, 0, 0, 4);
       // Lower & upper gambrel roof tiers
       const lowerSlopeW = 3.6;
       const upperSlopeW = 4.2;
       for (const sgn of [-1, 1] as const) {
-        addBox(lowerSlopeW, 0.2, 16.76, bxp + sgn * 4.85, 7.13, bzp, roofShingles[0], 0, 0, -sgn * 0.95);
+        addBox(lowerSlopeW, 0.2, 16.76, bxp + sgn * 4.85, 7.13, bzp, roofShingles[0], 0, 0, -sgn * 0.95, 4);
         addBox(
           upperSlopeW,
           0.2,
@@ -1709,7 +1935,8 @@ export function createZoneBlocksGenerator(
           roofShingles[0],
           0,
           0,
-          -sgn * 0.36
+          -sgn * 0.36,
+          4
         );
       }
       const barnGable = createGablePrismGeometry(11.8, 4.2, 15.8);
@@ -1718,7 +1945,7 @@ export function createZoneBlocksGenerator(
       bgm.position.set(bxp, 5.73, bzp);
       bakeGroup.add(bgm);
       // White X-braced sliding barn doors (stepped Z depths & heights -> zero coplanar trim faces!)
-      addBox(3.8, 3.54, 0.10, bxp, 2.38, bzp + 8.055, barnRedMat);
+      addBox(3.8, 3.54, 0.10, bxp, 2.38, bzp + 8.055, barnRedMat, 0, 0, 0, 4);
       addBox(4.0, 0.16, 0.16, bxp, 4.22, bzp + 8.10, whiteTrimMat);
       addBox(0.16, 3.58, 0.12, bxp - 1.92, 2.38, bzp + 8.08, whiteTrimMat);
       addBox(0.16, 3.58, 0.12, bxp + 1.92, 2.38, bzp + 8.08, whiteTrimMat);

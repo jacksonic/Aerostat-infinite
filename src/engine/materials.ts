@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WaterShaderMode } from '../types/world';
 import { mulberry32 } from '../utils/prng';
+import { CountryTextureSet, createCountryTextures } from './countryTextures';
 
 export interface MaterialLibrary {
   limestone: THREE.MeshStandardMaterial;
@@ -127,6 +128,7 @@ export interface MaterialLibrary {
   createStreetcarDestSignMaterial: (label: string) => THREE.MeshLambertMaterial;
   createSubwayPosterMaterial: (variant: number) => THREE.MeshStandardMaterial;
   createStorefrontSignMaterial: (shopName: string, subtitle: string) => THREE.MeshStandardMaterial;
+  countryTextures: CountryTextureSet;
   dispose: () => void;
 }
 
@@ -2438,6 +2440,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const textures: THREE.Texture[] = [];
   const materials: THREE.Material[] = [];
+  const countryTextures = createCountryTextures(maxAniso);
 
   const cityFadeUniform = { value: new THREE.Vector4(0, -32, 118, 206) };
 
@@ -5954,7 +5957,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     createStreetcarDestSignMaterial,
     createSubwayPosterMaterial,
     createStorefrontSignMaterial,
+    countryTextures,
     dispose: () => {
+      countryTextures.dispose();
       textures.forEach((t) => t.dispose());
       materials.forEach((m) => m.dispose());
     },

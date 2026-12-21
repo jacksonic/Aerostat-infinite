@@ -148,26 +148,115 @@ export function createWaterfrontGenerator(
   const oilDrumOccluder = createClosedPrismOccluderTemplate(0.32, 0.32, 0.92, 8);
 
   // Shared cached materials & geometries for Midtown coastal parkland/houses & Country rocky beach
-  const coastLawnMat = regMat(new THREE.MeshStandardMaterial({ color: 0x3e6b37, roughness: 0.94 }));
-  const coastBluffGrassMat = regMat(new THREE.MeshStandardMaterial({ color: 0x51733b, roughness: 0.95 }));
+  const ct = mats.countryTextures;
+  const coastLawnMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c8b4a,
+      map: ct.grassTurf.map,
+      bumpMap: ct.grassTurf.bumpMap,
+      bumpScale: 0.045,
+      roughness: 0.94,
+    })
+  );
+  const coastBluffGrassMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6f924f,
+      map: ct.grassTurf.map,
+      bumpMap: ct.grassTurf.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.95,
+    })
+  );
   const coastDrySandMat = regMat(new THREE.MeshStandardMaterial({ color: 0xcab68b, roughness: 0.96 }));
   const coastWetSandMat = regMat(new THREE.MeshStandardMaterial({ color: 0x8f7c59, roughness: 0.72 }));
   const coastSurfFoamMat = regMat(new THREE.MeshStandardMaterial({ color: 0xdce4e6, roughness: 0.85 }));
   const coastGraniteMat = regMat(new THREE.MeshStandardMaterial({ color: 0x626669, roughness: 0.93 }));
   const coastSlateRockMat = regMat(new THREE.MeshStandardMaterial({ color: 0x4b4f54, roughness: 0.94 }));
-  const coastDriftwoodMat = regMat(new THREE.MeshStandardMaterial({ color: 0x8d8272, roughness: 0.95 }));
-  const coastDuneGrassMat = regMat(new THREE.MeshStandardMaterial({ color: 0x5c7542, roughness: 0.92 }));
+  const coastDriftwoodMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb9aa96,
+      map: ct.treeBark.map,
+      bumpMap: ct.treeBark.bumpMap,
+      bumpScale: 0.06,
+      roughness: 0.95,
+    })
+  );
+  const coastDuneGrassMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7e9959,
+      map: ct.grassTurf.map,
+      bumpMap: ct.grassTurf.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.92,
+    })
+  );
   const coastHouseSidings = [
-    regMat(new THREE.MeshStandardMaterial({ color: 0xe2dac8, roughness: 0.85 })),
-    regMat(new THREE.MeshStandardMaterial({ color: 0xc6d0d6, roughness: 0.85 })),
-    regMat(new THREE.MeshStandardMaterial({ color: 0xd7ccb0, roughness: 0.85 })),
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xede5d4,
+        map: ct.houseSiding.map,
+        bumpMap: ct.houseSiding.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.85,
+      })
+    ),
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd0dbe2,
+        map: ct.houseSiding.map,
+        bumpMap: ct.houseSiding.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.85,
+      })
+    ),
+    regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe3d7bc,
+        map: ct.houseSiding.map,
+        bumpMap: ct.houseSiding.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.85,
+      })
+    ),
   ];
-  const coastRoofMat = regMat(new THREE.MeshStandardMaterial({ color: 0x3b444d, roughness: 0.86 }));
+  const coastRoofMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x4b5662,
+      map: ct.roofShingle.map,
+      bumpMap: ct.roofShingle.bumpMap,
+      bumpScale: 0.045,
+      roughness: 0.86,
+    })
+  );
   const coastWhiteTrimMat = regMat(new THREE.MeshStandardMaterial({ color: 0xf0ece0, roughness: 0.8 }));
   const coastShutterMat = regMat(new THREE.MeshStandardMaterial({ color: 0x2a4a42, roughness: 0.8 }));
-  const coastBarkMat = regMat(new THREE.MeshStandardMaterial({ color: 0x573f2c, roughness: 0.94 }));
-  const coastLeafMat = regMat(new THREE.MeshStandardMaterial({ color: 0x2c6132, roughness: 0.88 }));
-  const coastLeafAltMat = regMat(new THREE.MeshStandardMaterial({ color: 0x43783b, roughness: 0.88 }));
+  const coastBarkMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.treeBark.map,
+      bumpMap: ct.treeBark.bumpMap,
+      bumpScale: 0.075,
+      roughness: 0.94,
+    })
+  );
+  const coastLeafMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x428249,
+      map: ct.treeFoliage.map,
+      bumpMap: ct.treeFoliage.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.88,
+    })
+  );
+  const coastLeafAltMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x609b52,
+      map: ct.treeFoliage.map,
+      bumpMap: ct.treeFoliage.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.88,
+    })
+  );
   const coastFlowerMat = regMat(new THREE.MeshStandardMaterial({ color: 0xc94a4f, roughness: 0.82 }));
   const coastIronMat = regMat(
     new THREE.MeshStandardMaterial({ color: 0x282d32, roughness: 0.55, metalness: 0.62 })
@@ -223,9 +312,10 @@ export function createWaterfrontGenerator(
         mat: THREE.Material,
         rx = 0,
         ry = 0,
-        rz = 0
+        rz = 0,
+        uvRef = 16
       ) => {
-        const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 16);
+        const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
         tmpGeos.push(g);
         const m = new THREE.Mesh(g, mat);
         m.position.set(px, py, pz);
@@ -280,7 +370,7 @@ export function createWaterfrontGenerator(
 
         // Foundation + clapboard walls + corner trim + mid belt
         addBox(hw + 0.24, 0.65, hd + 0.24, lx, 0.46, hz, mats.limestone);
-        addBox(hw, hh, hd, lx, 0.78 + hh * 0.5, hz, siding);
+        addBox(hw, hh, hd, lx, 0.78 + hh * 0.5, hz, siding, 0, 0, 0, 4);
         addBox(hw + 0.3, 0.14, hd + 0.3, lx, 0.78 + 2.65, hz, coastWhiteTrimMat);
         addBox(hw + 0.52, 0.16, hd + 0.52, lx, 0.78 + hh + 0.05, hz, coastWhiteTrimMat);
         // Pitched dual-slope coastal roof + brick chimney + front dormer
@@ -288,16 +378,16 @@ export function createWaterfrontGenerator(
         const rH = 2.6;
         const slopeLen = Math.hypot(hw * 0.5 + 0.45, rH + 0.2);
         const slopeAng = Math.atan2(rH + 0.2, hw * 0.5 + 0.45);
-        addBox(slopeLen, 0.18, hd + 0.7, lx - (hw * 0.25 + 0.14), roofBaseY + rH * 0.5 + 0.06, hz, coastRoofMat, 0, 0, slopeAng);
-        addBox(slopeLen, 0.18, hd + 0.7, lx + (hw * 0.25 + 0.14), roofBaseY + rH * 0.5 + 0.06, hz, coastRoofMat, 0, 0, -slopeAng);
+        addBox(slopeLen, 0.18, hd + 0.7, lx - (hw * 0.25 + 0.14), roofBaseY + rH * 0.5 + 0.06, hz, coastRoofMat, 0, 0, slopeAng, 4);
+        addBox(slopeLen, 0.18, hd + 0.7, lx + (hw * 0.25 + 0.14), roofBaseY + rH * 0.5 + 0.06, hz, coastRoofMat, 0, 0, -slopeAng, 4);
         addBox(0.9, 5.2, 0.9, lx + 3.2, roofBaseY + 1.0, hz - 1.2, mats.darkBrick);
-        addBox(1.8, 1.3, 1.8, lx, roofBaseY + 0.95, hz + 2.2, siding);
-        addBox(2.05, 0.14, 2.0, lx, roofBaseY + 1.65, hz + 2.2, coastRoofMat);
+        addBox(1.8, 1.3, 1.8, lx, roofBaseY + 0.95, hz + 2.2, siding, 0, 0, 0, 4);
+        addBox(2.05, 0.14, 2.0, lx, roofBaseY + 1.65, hz + 2.2, coastRoofMat, 0, 0, 0, 4);
         addBox(0.95, 0.78, 0.12, lx, roofBaseY + 0.95, hz + 3.12, mats.windowWarmLit);
 
         // Ocean-facing covered front veranda (+Z side) with steps, columns & railings
         addBox(hw - 0.8, 0.65, 2.4, lx, 0.46, hz + hd * 0.5 + 1.2, mats.weatheredWood);
-        addBox(hw - 0.3, 0.16, 2.8, lx, 3.62, hz + hd * 0.5 + 1.35, coastRoofMat, 0.16, 0, 0);
+        addBox(hw - 0.3, 0.16, 2.8, lx, 3.62, hz + hd * 0.5 + 1.35, coastRoofMat, 0.16, 0, 0, 4);
         for (const pOff of [-4.2, -1.2, 1.2, 4.2]) {
           addBox(0.16, 2.65, 0.16, lx + pOff, 2.1, hz + hd * 0.5 + 2.25, coastWhiteTrimMat);
         }
