@@ -5039,7 +5039,12 @@ export class ExplorationEngine {
           for (let i = this.hotelInteriorLightScratch.length - 1; i >= 0; i--) {
             const c = this.hotelInteriorLightScratch[i];
             // Downward single-deck ceiling chandeliers located below the player's floor cannot illuminate this deck
-            if (c.range < 20 && c.direction.y < -0.45 && c.origin.y < py - 1.65) {
+            if (
+              !c.id.endsWith('_elev_cab') &&
+              c.range < 20 &&
+              c.direction.y < -0.45 &&
+              c.origin.y < py - 1.65
+            ) {
               this.hotelInteriorLightScratch.splice(i, 1);
               continue;
             }
@@ -5054,6 +5059,10 @@ export class ExplorationEngine {
               const dx = c.origin.x - px;
               const dz = c.origin.z - pz;
               const horizSq = dx * dx + dz * dz;
+              if (c.id.endsWith('_elev_cab')) {
+                const dy = c.origin.y - (py + 1.2);
+                return horizSq + dy * dy * 1.4;
+              }
               if (c.range >= 20) {
                 const inVerticalShaft = py <= c.origin.y + 0.5 && py >= c.origin.y - c.range;
                 const dyShaft = c.origin.y - idealCeilY;

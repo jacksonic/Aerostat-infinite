@@ -1317,6 +1317,10 @@ export function createCityGenerator(
         if (el.counterweightMesh) {
           el.counterweightMesh.position.y = el.ceilY - 2.6 - (st.y - el.floorYs[0]);
         }
+        if (el.cabLight) {
+          el.cabGroup.updateWorldMatrix(true, false);
+          el.cabLight.origin.set(0, 2.46, 0.10).applyMatrix4(el.cabGroup.matrixWorld);
+        }
       }
     }
   };
@@ -2044,10 +2048,13 @@ export function createCityGenerator(
       }
       entry.elevatorDoorGroups.length = 0;
       if (visible && hi.isVisible && hi.elevator) {
+        entry.elevatorCabGroup = hi.elevator.cabGroup;
         entry.elevatorDoorGroups.push(hi.elevator.cabDoorGroup);
         for (let f = 0; f < hi.elevator.floorDoorGroups.length; f++) {
           entry.elevatorDoorGroups.push(hi.elevator.floorDoorGroups[f]);
         }
+      } else {
+        entry.elevatorCabGroup = undefined;
       }
       idx++;
     }

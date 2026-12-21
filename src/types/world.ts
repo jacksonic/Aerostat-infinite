@@ -103,6 +103,7 @@ export interface HotelElevatorZone {
   cabFrontCollider: CollisionBox;
   cableMesh?: THREE.Mesh;
   counterweightMesh?: THREE.Mesh;
+  cabLight?: ConeLightData;
   ceilY: number;
 }
 

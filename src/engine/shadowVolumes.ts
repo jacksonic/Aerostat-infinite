@@ -31,6 +31,7 @@ export interface DynamicHotelDoorState {
   leftDoorPivot?: THREE.Group;
   rightDoorPivot?: THREE.Group;
   elevatorDoorGroups?: THREE.Group[];
+  elevatorCabGroup?: THREE.Group;
 }
 
 export type ShadowBufferAllocator = (neededFloats: number) => Float32Array;
@@ -564,6 +565,47 @@ function createElevatorLatticeLeafOccluderTemplate(dirSign: 1 | -1): OccluderTem
 
 const ELEVATOR_LATTICE_LEFT_OCCLUDER = createElevatorLatticeLeafOccluderTemplate(1);
 const ELEVATOR_LATTICE_RIGHT_OCCLUDER = createElevatorLatticeLeafOccluderTemplate(-1);
+
+function createElevatorCabCageOccluderTemplate(): OccluderTemplate {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const cabW = 3.0;
+  const cabD = 2.94;
+  const hx = cabW * 0.48;
+  const hz = cabD * 0.48;
+
+  // Cab canopy roof & floor deck
+  appendBoxToRaw(pos, idx, 3.08, 0.16, 3.02, 0, 2.98, 0);
+  appendBoxToRaw(pos, idx, 3.04, 0.065, 2.98, 0, 0.098, 0);
+
+  // 4 corner brass posts + front jamb pockets
+  for (const cxP of [-hx, hx]) {
+    for (const czP of [-hz, hz]) {
+      appendBoxToRaw(pos, idx, 0.11, 2.85, 0.11, cxP, 1.555, czP);
+    }
+  }
+  appendBoxToRaw(pos, idx, 0.14, 2.72, 0.12, -1.36, 1.49, hz);
+  appendBoxToRaw(pos, idx, 0.14, 2.72, 0.12, 1.36, 1.49, hz);
+  appendBoxToRaw(pos, idx, cabW - 0.10, 0.10, 0.12, 0, 2.84, hz);
+
+  // Lower waist-high solid wainscoting panels around Left, Right, and Rear of cab
+  appendBoxToRaw(pos, idx, 0.08, 0.92, cabD - 0.12, -hx, 0.59, 0);
+  appendBoxToRaw(pos, idx, 0.08, 0.92, cabD - 0.12, hx, 0.59, 0);
+  appendBoxToRaw(pos, idx, cabW - 0.12, 0.92, 0.08, 0, 0.59, -hz);
+
+  // Open vertical birdcage iron grille bars along Left, Right, and Rear (casting radial bar shadows outward!)
+  for (const zBar of [-1.08, -0.54, 0, 0.54, 1.08]) {
+    appendBoxToRaw(pos, idx, 0.038, 1.78, 0.038, -hx, 1.99, zBar);
+    appendBoxToRaw(pos, idx, 0.038, 1.78, 0.038, hx, 1.99, zBar);
+  }
+  for (const xBar of [-1.08, -0.54, 0, 0.54, 1.08]) {
+    appendBoxToRaw(pos, idx, 0.038, 1.78, 0.038, xBar, 1.99, -hz);
+  }
+
+  return buildOccluderTemplate(pos, idx);
+}
+
+const ELEVATOR_CAB_CAGE_OCCLUDER = createElevatorCabCageOccluderTemplate();
 
 export function buildStaticOccluderRecord(
   caster: StaticShadowCaster
@@ -1925,20 +1967,25 @@ export class ShadowVolumeSystem {
   ): number {
     let ptr = 0;
     const useAirshipOccluders = cone.isAirshipLight || onlyAirshipInterior;
+    const isHotelElevatorLight = cone.id.endsWith('_elev_cab');
     const isVehicleHeadlight =
       cone.id.startsWith('driving_car_hl_') ||
       cone.id.startsWith('driving_truck_hl_') ||
       cone.id.startsWith('streetcar_hl_');
     const extrudeDist = useAirshipOccluders
       ? Math.min(48, cone.range + 6)
-      : Math.min(200, cone.range + 14);
+      : isHotelElevatorLight
+        ? Math.min(32, cone.range + 8)
+        : Math.min(200, cone.range + 14);
     const bias = useAirshipOccluders
       ? 0.015
-      : isVehicleHeadlight
-        ? 0.028
-        : cone.isUnderground
-          ? 0.036
-          : 0.065;
+      : isHotelElevatorLight
+        ? 0.025
+        : isVehicleHeadlight
+          ? 0.028
+          : cone.isUnderground
+            ? 0.036
+            : 0.065;
 
     if (useAirshipOccluders) {
       if (appendAirshipGondolaOccluders) {
@@ -1994,7 +2041,7 @@ export class ShadowVolumeSystem {
           );
         }
       }
-      if (appendDynamicTrainOccluders) {
+      if (appendDynamicTrainOccluders && !isHotelElevatorLight) {
         ptr = appendDynamicTrainOccluders(
           cone,
           extrudeDist,
@@ -2063,6 +2110,24 @@ export class ShadowVolumeSystem {
             cone.origin,
             extrudeDist,
             0.04,
+            this.dynamicConeBuffer,
+            ptr
+          );
+        }
+      }
+
+      // Moving open birdcage elevator cab (canopy, floor, corner posts, waist paneling & vertical grille bars)
+      if (d.elevatorCabGroup) {
+        d.elevatorCabGroup.updateWorldMatrix(true, false);
+        const cm = d.elevatorCabGroup.matrixWorld.elements;
+        if (sphereIntersectsCone(cm[12], cm[13] + 1.5, cm[14], 2.7, cone)) {
+          this.ensureDynamicConeCapacity(ptr + ELEVATOR_CAB_CAGE_OCCLUDER.maxOutputTriangles * 9);
+          ptr = extrudePerspectiveIntoBuffer(
+            ELEVATOR_CAB_CAGE_OCCLUDER,
+            d.elevatorCabGroup.matrixWorld,
+            cone.origin,
+            extrudeDist,
+            0.025,
             this.dynamicConeBuffer,
             ptr
           );
@@ -2511,13 +2576,16 @@ export class ShadowVolumeSystem {
         } else {
           // Dynamic perspective shadow volume for moving searchlight / train headlight / vehicle headlight / flashlight / player
           const insideAirshipFlashlight = Boolean(isFlashlight && params.playerInsideAirship);
+          const isHotelElevatorLight = cone.id.endsWith('_elev_cab');
           const isVehicleHeadlight =
             cone.id.startsWith('driving_car_hl_') ||
             cone.id.startsWith('driving_truck_hl_') ||
             cone.id.startsWith('streetcar_hl_');
-          const occPool = cone.isUnderground
-            ? params.undergroundOccluders
-            : params.surfaceOccluders;
+          const occPool = isHotelElevatorLight
+            ? (params.interiorOccluders ?? params.surfaceOccluders)
+            : cone.isUnderground
+              ? params.undergroundOccluders
+              : params.surfaceOccluders;
           const extra1 =
             (isFlashlight || isVehicleHeadlight || cone.id.startsWith('mono_hl_')) &&
             !cone.isUnderground

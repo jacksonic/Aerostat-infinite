@@ -2315,6 +2315,29 @@ export function createHotelGenerator(
       )
     );
 
+    // Dim warm moving light inside the open birdcage elevator cab casting cage-bar & lattice-door shadows around it
+    if (hotelInterior.elevator) {
+      const elevCenterZ = (HOTEL_ELEV_MIN_Z + HOTEL_ELEV_MAX_Z) * 0.5;
+      const [elevWx, elevWz] = localToWorldXZ(0, elevCenterZ + 0.10, cx, cz, rotSteps);
+      const cabInnerAng = 0.65;
+      const cabOuterAng = 2.20;
+      const cabLight: ConeLightData = {
+        id: `${key}_elev_cab`,
+        origin: new THREE.Vector3(elevWx, floorYs[0] + 2.46, elevWz),
+        direction: localDirToWorld(0, -0.76, 0.65, rotSteps),
+        cosInner: Math.cos(cabInnerAng),
+        cosOuter: Math.cos(cabOuterAng),
+        sinOuter: Math.sin(cabOuterAng),
+        range: 15.0,
+        color: 0xffca78,
+        intensity: 0.34,
+        isUnderground: false,
+        includeDynamicDoors: true,
+      };
+      hotelInterior.elevator.cabLight = cabLight;
+      hotelInterior.interiorLights.push(cabLight);
+    }
+
     const interiorShadow = finalizeBlockShadowMesh(interiorCasters, Math.max(44, ceilY + 12));
     interiorShadow.mesh.visible = false;
 
