@@ -60,8 +60,8 @@ export const UNION_BLUE_PIT_HALF_V = 1.78;
 const UNION_BLUE_F1_U_TOP = 10.2;
 const UNION_BLUE_F1_U_BOT = 3.4;
 const UNION_BLUE_MID_Y = -20.0;
-const UNION_BLUE_LANDING = { minX: -1.4, maxX: 3.4, minZ: 1.7, maxZ: 5.0 } as const;
-const UNION_BLUE_F2 = { minX: -7.8, maxX: -1.4, minZ: 2.0, maxZ: 4.8 } as const;
+const UNION_BLUE_LANDING = { minX: -1.4, maxX: 4.0, minZ: 1.0, maxZ: 4.8 } as const;
+const UNION_BLUE_F2 = { minX: -7.8, maxX: -1.4, minZ: 1.8, maxZ: 4.8 } as const;
 
 /**
  * Resolves exact walkable elevation inside Union Station's Curved Blue Line Vault (-24.0)
@@ -76,19 +76,20 @@ export function getUnionBlueVaultGroundHeightAt(
 
   const u = (x + z) * Math.SQRT1_2;
   const v = (-x + z) * Math.SQRT1_2;
+  const minY = currentFootY - 3.2;
   const cutoff = currentFootY + 0.95;
   let bestY: number | null = null;
   const consider = (y: number) => {
-    if (y <= cutoff && (bestY === null || y > bestY)) {
+    if (y >= minY && y <= cutoff && (bestY === null || y > bestY)) {
       bestY = y;
     }
   };
 
   // 1. Flight 1 (45° Red Island u = 10.2 -> 3.4, -16.0 -> -20.0)
   if (
-    Math.abs(v) <= UNION_BLUE_PIT_HALF_V + 0.08 &&
-    u >= UNION_BLUE_F1_U_BOT - 0.12 &&
-    u <= UNION_BLUE_F1_U_TOP + 0.12
+    Math.abs(v) <= UNION_BLUE_PIT_HALF_V + 0.12 &&
+    u >= UNION_BLUE_F1_U_BOT - 0.18 &&
+    u <= UNION_BLUE_F1_U_TOP + 0.18
   ) {
     const t = THREE.MathUtils.clamp(
       (u - UNION_BLUE_F1_U_BOT) / (UNION_BLUE_F1_U_TOP - UNION_BLUE_F1_U_BOT),
@@ -98,22 +99,22 @@ export function getUnionBlueVaultGroundHeightAt(
     consider(THREE.MathUtils.lerp(UNION_BLUE_MID_Y, DIAG_FLOOR_Y, t));
   }
 
-  // 2. Mid-Landing at y = -20.0
+  // 2. Mid-Landing at y = -20.0 (encompasses full bottom width of Flight 1 and top of Flight 2)
   if (
-    x >= UNION_BLUE_LANDING.minX - 0.12 &&
-    x <= UNION_BLUE_LANDING.maxX + 0.12 &&
-    z >= UNION_BLUE_LANDING.minZ - 0.12 &&
-    z <= UNION_BLUE_LANDING.maxZ + 0.12
+    x >= UNION_BLUE_LANDING.minX - 0.18 &&
+    x <= UNION_BLUE_LANDING.maxX + 0.18 &&
+    z >= UNION_BLUE_LANDING.minZ - 0.18 &&
+    z <= UNION_BLUE_LANDING.maxZ + 0.18
   ) {
     consider(UNION_BLUE_MID_Y);
   }
 
   // 3. Flight 2 (due West x = -1.4 -> -7.8, -20.0 -> -24.0)
   if (
-    x >= UNION_BLUE_F2.minX - 0.12 &&
-    x <= UNION_BLUE_F2.maxX + 0.12 &&
-    z >= UNION_BLUE_F2.minZ - 0.12 &&
-    z <= UNION_BLUE_F2.maxZ + 0.12
+    x >= UNION_BLUE_F2.minX - 0.18 &&
+    x <= UNION_BLUE_F2.maxX + 0.18 &&
+    z >= UNION_BLUE_F2.minZ - 0.18 &&
+    z <= UNION_BLUE_F2.maxZ + 0.18
   ) {
     const t = THREE.MathUtils.clamp(
       (x - UNION_BLUE_F2.minX) / (UNION_BLUE_F2.maxX - UNION_BLUE_F2.minX),
@@ -147,6 +148,8 @@ export function getUnionBlueVaultGroundHeightAt(
 /**
  * Resolves exact walkable elevation inside any intermediate Blue Line station (-24.0)
  * and its transfer stairwell connecting the Green Line north platform (-6.0).
+ * Uses a strict vertical proximity band so lower Blue Line levels NEVER create holes
+ * in the Green Line platform above (-6.0).
  */
 export function getBlueStationGroundHeightAt(
   bs: BlueStationZone,
@@ -159,22 +162,42 @@ export function getBlueStationGroundHeightAt(
   const lz = z - bs.worldZ;
   if (Math.abs(lx) > 36 || Math.abs(lz) > 36) return null;
 
+  const minY = currentFootY - 3.2;
   const cutoff = currentFootY + 0.95;
   let bestY: number | null = null;
   const consider = (y: number) => {
-    if (y <= cutoff && (bestY === null || y > bestY)) {
+    if (y >= minY && y <= cutoff && (bestY === null || y > bestY)) {
       bestY = y;
     }
   };
 
-  // Block-local transfer stairs & central mezzanine (-6.0 -> -10.5 -> -15.0)
+  // On Green Line platform level (-6.0), ONLY Flight 1 pit (lx ∈ [-16.6, -9.6], lz ∈ [-10.5, -7.1])
+  // should engage; everywhere else returns null so Green Line floor stays 100% solid.
+  if (currentFootY >= -7.8) {
+    const f1 = bs.transferStairs[0];
+    if (
+      f1 &&
+      lx >= f1.minX - 0.15 &&
+      lx <= f1.maxX + 0.15 &&
+      lz >= f1.minZ - 0.15 &&
+      lz <= f1.maxZ + 0.15
+    ) {
+      const span = f1.maxX - f1.minX;
+      const rawT = THREE.MathUtils.clamp((lx - f1.minX) / span, 0, 1);
+      const t = f1.dir === 1 ? rawT : 1 - rawT;
+      consider(THREE.MathUtils.lerp(f1.yLow, f1.yHigh, t));
+    }
+    return bestY;
+  }
+
+  // Block-local transfer stairs & Landing 1 (-6.0 -> -10.5 -> -15.0)
   for (let i = 0; i < bs.transferStairs.length; i++) {
     const st = bs.transferStairs[i];
     if (
-      lx >= st.minX - 0.15 &&
-      lx <= st.maxX + 0.15 &&
-      lz >= st.minZ - 0.15 &&
-      lz <= st.maxZ + 0.15
+      lx >= st.minX - 0.18 &&
+      lx <= st.maxX + 0.18 &&
+      lz >= st.minZ - 0.18 &&
+      lz <= st.maxZ + 0.18
     ) {
       const span = st.axis === 'x' ? st.maxX - st.minX : st.maxZ - st.minZ;
       const coord = st.axis === 'x' ? lx - st.minX : lz - st.minZ;
@@ -186,10 +209,10 @@ export function getBlueStationGroundHeightAt(
   for (let i = 0; i < bs.transferFloors.length; i++) {
     const fl = bs.transferFloors[i];
     if (
-      lx >= fl.minX - 0.15 &&
-      lx <= fl.maxX + 0.15 &&
-      lz >= fl.minZ - 0.15 &&
-      lz <= fl.maxZ + 0.15
+      lx >= fl.minX - 0.18 &&
+      lx <= fl.maxX + 0.18 &&
+      lz >= fl.minZ - 0.18 &&
+      lz <= fl.maxZ + 0.18
     ) {
       consider(fl.y);
     }
@@ -204,10 +227,10 @@ export function getBlueStationGroundHeightAt(
   for (let i = 0; i < bs.stairs.length; i++) {
     const st = bs.stairs[i];
     if (
-      u >= st.minU - 0.15 &&
-      u <= st.maxU + 0.15 &&
-      v >= st.minV - 0.15 &&
-      v <= st.maxV + 0.15
+      u >= st.minU - 0.18 &&
+      u <= st.maxU + 0.18 &&
+      v >= st.minV - 0.18 &&
+      v <= st.maxV + 0.18
     ) {
       const span = st.axis === 'u' ? st.maxU - st.minU : st.maxV - st.minV;
       const coord = st.axis === 'u' ? u - st.minU : v - st.minV;
@@ -219,17 +242,21 @@ export function getBlueStationGroundHeightAt(
   for (let i = 0; i < bs.floors.length; i++) {
     const fl = bs.floors[i];
     if (
-      u >= fl.minU - 0.15 &&
-      u <= fl.maxU + 0.15 &&
-      v >= fl.minV - 0.15 &&
-      v <= fl.maxV + 0.15
+      u >= fl.minU - 0.18 &&
+      u <= fl.maxU + 0.18 &&
+      v >= fl.minV - 0.18 &&
+      v <= fl.maxV + 0.18
     ) {
       consider(fl.y);
     }
   }
 
-  // Trackbed fallback inside station hall (-25.18)
-  if (Math.abs(u) <= BLUE_PLAT_HALF_U + 0.5 && Math.abs(v) <= BLUE_SIDE_PLAT_OUTER_V) {
+  // Trackbed fallback inside station hall (-25.18) — only when near platform/trackbed level
+  if (
+    currentFootY < -21.5 &&
+    Math.abs(u) <= BLUE_PLAT_HALF_U + 0.5 &&
+    Math.abs(v) <= BLUE_SIDE_PLAT_OUTER_V
+  ) {
     consider(BLUE_RAIL_Y - 0.16);
   }
 
@@ -435,11 +462,13 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
             0,
             BLUE_FLOOR_Y + 3.2,
             0,
-            0xd4e6ff,
-            1.4,
-            24,
-            1.4,
+            0xffe2be,
+            0.45,
+            16,
+            1.6,
             rng() * Math.PI * 2,
+            true,
+            undefined,
             true
           );
           rec.tunnelLights.push(
@@ -451,11 +480,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
               0,
               -1,
               0,
-              0.7,
-              1.38,
-              22.0,
-              0xcfe2ff,
-              0.72
+              0.68,
+              1.32,
+              16.0,
+              0xffe0ba,
+              0.16
             )
           );
         }
@@ -581,12 +610,12 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
 
     rec.colliders.push(
       localBoxToWorldAABB(cx, cz, 0, -13.1, -10.56, 3.6, 0.18, -4.2, -11.0),
-      localBoxToWorldAABB(cx, cz, 0, -13.1, -7.04, 3.6, 0.18, -4.2, -11.0),
-      localBoxToWorldAABB(cx, cz, 0, -9.55, -8.8, 0.2, 1.85, -4.2, -6.2)
+      localBoxToWorldAABB(cx, cz, 0, -13.15, -7.04, 3.45, 0.18, -4.2, -11.0),
+      localBoxToWorldAABB(cx, cz, 0, -9.55, -8.8, 0.18, 1.82, -4.2, -6.25)
     );
 
     // Flight 1 (-6.0 -> -10.5 along +X, x = -16.6 -> -9.6, z ∈ [-10.5, -7.1])
-    addStairSteps(bakeGroup, -16.6, -8.8, -6.0, -9.6, -8.8, -10.5, 3.3, 18, 'x');
+    addStairSteps(bakeGroup, -16.6, -8.8, -6.0, -9.6, -8.8, -10.5, 3.25, 18, 'x');
     transferStairs.push({
       minX: -16.6,
       maxX: -9.6,
@@ -597,11 +626,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       yLow: -10.5,
       yHigh: -6.0,
     });
-    // Shaft walls enclosing Flight 1 & Landing 1
+    // Shaft walls enclosing Flight 1 & Landing 1 — ceiling ONLY covers Landing 1 (x ∈ [-9.6, -5.8]), leaving Flight 1 open!
     addLocalBox(bakeGroup, mats.subwayTileWall, 10.9, 5.2, 0.36, -11.2, -8.4, -10.68, 10);
-    addLocalBox(bakeGroup, mats.subwayTileWall, 7.2, 5.2, 0.36, -13.1, -8.4, -6.92, 10);
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 9.6, 10.9, -5.82, -11.1, -5.4, 10);
-    addLocalBox(bakeGroup, mats.sootConcrete, 10.9, 0.32, 3.9, -11.2, -6.0, -8.8, 10);
+    addLocalBox(bakeGroup, mats.subwayTileWall, 7.0, 5.2, 0.36, -13.15, -8.4, -6.92, 10);
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 9.6, 10.7, -5.82, -11.1, -5.45, 10);
+    addLocalBox(bakeGroup, mats.sootConcrete, 3.9, 0.32, 3.9, -7.75, -6.28, -8.8, 10);
 
     // Landing 1 (x ∈ [-9.6, -6.0], z ∈ [-10.5, -7.1], y = -10.5)
     addLocalBox(bakeGroup, mats.subwayFloor, 3.7, 0.28, 3.5, -7.8, -10.64, -8.8, 8);
@@ -619,43 +648,47 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       yLow: BLUE_MEZZ_Y,
       yHigh: -10.5,
     });
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 7.2, 7.4, -9.78, -12.1, -3.55, 10);
-    addLocalBox(bakeGroup, mats.sootConcrete, 4.0, 0.36, 7.6, -7.8, -8.2, -3.55, 10);
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 7.2, 7.2, -9.78, -12.1, -3.65, 10);
+    addLocalBox(bakeGroup, mats.sootConcrete, 4.0, 0.36, 7.4, -7.8, -8.2, -3.65, 10);
 
-    // Central Sapphire Transfer Mezzanine (y = -15.0, x ∈ [-9.8, 5.6], z ∈ [-5.6, 5.6])
-    // Note: Keep a clean floor opening only where the lower station stair descends;
-    // to keep mezzanine universal across any yaw, we build the mezzanine ceiling & walls around [-9.8..5.6] x [-5.6..5.6],
-    // and place the mezzanine floor slab in the station-rotated frame with an exact cutout for the lower stair!
-    addLocalBox(bakeGroup, mats.sootConcrete, 15.8, 0.36, 11.6, -2.1, BLUE_MEZZ_Y + 3.65, 0, 12);
-    // Mezzanine perimeter walls
-    addLocalBox(bakeGroup, mats.subwayTileWall, 15.8, 3.7, 0.36, -2.1, BLUE_MEZZ_Y + 1.85, 5.75, 12);
-    addLocalBox(bakeGroup, mats.subwayTileWall, 11.6, 3.7, 0.36, -0.0, BLUE_MEZZ_Y + 1.85, -5.75, 12);
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 3.7, 11.6, 5.75, BLUE_MEZZ_Y + 1.85, 0, 12);
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 3.7, 5.8, -9.95, BLUE_MEZZ_Y + 1.85, 2.85, 12);
-    addLocalBox(bakeGroup, blueMosaicMat, 15.4, 0.38, 0.08, -2.1, BLUE_MEZZ_Y + 2.35, 5.53, 10);
-    addLocalBox(bakeGroup, blueMosaicMat, 0.08, 0.38, 11.2, 5.53, BLUE_MEZZ_Y + 2.35, 0, 10);
+    // Central Sapphire Transfer Mezzanine (y = -15.0, spacious x ∈ [-11.2, +11.2], z ∈ [-11.2, +11.2])
+    // Ceiling at y = -11.35 split cleanly into 4 non-overlapping slabs around Flight 2 (x ∈ [-9.6, -6.0], z ∈ [-7.2, 0.0])!
+    const mezzHalf = 11.2;
+    const mezzCeilY = BLUE_MEZZ_Y + 3.65; // -11.35
+    addLocalBox(bakeGroup, mats.sootConcrete, 1.6, 0.34, mezzHalf * 2, -10.4, mezzCeilY, 0, 10); // West of F2: [-11.2, -9.6]
+    addLocalBox(bakeGroup, mats.sootConcrete, 17.2, 0.34, mezzHalf * 2, 2.6, mezzCeilY, 0, 12); // East of F2: [-6.0, +11.2]
+    addLocalBox(bakeGroup, mats.sootConcrete, 3.6, 0.34, 4.0, -7.8, mezzCeilY, -9.2, 8); // North of F2: z ∈ [-11.2, -7.2]
+    addLocalBox(bakeGroup, mats.sootConcrete, 3.6, 0.34, 11.2, -7.8, mezzCeilY, 5.6, 10); // South of F2: z ∈ [0.0, +11.2]
 
-    // Mezzanine wall colliders (only active between y = -15.4 and -11.2 so they never block the -24.0 hall!)
+    // Mezzanine perimeter walls at x = ±11.2, z = ±11.2 (y = -15.0 .. -11.3)
+    const mezzWallH = 3.7;
+    const mezzWallMidY = BLUE_MEZZ_Y + mezzWallH * 0.5;
+    addLocalBox(bakeGroup, mats.subwayTileWall, mezzHalf * 2 + 0.4, mezzWallH, 0.36, 0, mezzWallMidY, mezzHalf, 12);
+    addLocalBox(bakeGroup, mats.subwayTileWall, mezzHalf * 2 + 0.4, mezzWallH, 0.36, 0, mezzWallMidY, -mezzHalf, 12);
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, mezzWallH, mezzHalf * 2 + 0.4, mezzHalf, mezzWallMidY, 0, 12);
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, mezzWallH, mezzHalf * 2 + 0.4, -mezzHalf, mezzWallMidY, 0, 12);
+    addLocalBox(bakeGroup, blueMosaicMat, mezzHalf * 2 - 0.4, 0.38, 0.08, 0, BLUE_MEZZ_Y + 2.35, mezzHalf - 0.22, 10);
+    addLocalBox(bakeGroup, blueMosaicMat, 0.08, 0.38, mezzHalf * 2 - 0.4, mezzHalf - 0.22, BLUE_MEZZ_Y + 2.35, 0, 10);
+
+    // Mezzanine & Flight 2 wall colliders (strictly between y = -15.3 and -11.3 so lower -24.0 hall is completely clear!)
     rec.colliders.push(
-      localBoxToWorldAABB(cx, cz, 0, -2.1, 5.75, 7.9, 0.25, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
-      localBoxToWorldAABB(cx, cz, 0, 0.0, -5.75, 5.8, 0.25, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
-      localBoxToWorldAABB(cx, cz, 0, 5.75, 0.0, 0.25, 5.8, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
-      localBoxToWorldAABB(cx, cz, 0, -9.95, 2.85, 0.25, 2.9, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
-      localBoxToWorldAABB(cx, cz, 0, -9.78, -3.55, 0.25, 3.7, -9.2, BLUE_MEZZ_Y - 0.3),
-      localBoxToWorldAABB(cx, cz, 0, -5.82, -5.4, 0.25, 5.4, -7.2, BLUE_MEZZ_Y + 0.2)
+      localBoxToWorldAABB(cx, cz, 0, 0, mezzHalf, mezzHalf + 0.2, 0.25, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
+      localBoxToWorldAABB(cx, cz, 0, 0, -mezzHalf, mezzHalf + 0.2, 0.25, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
+      localBoxToWorldAABB(cx, cz, 0, mezzHalf, 0, 0.25, mezzHalf + 0.2, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
+      localBoxToWorldAABB(cx, cz, 0, -mezzHalf, 0, 0.25, mezzHalf + 0.2, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
+      // Flight 2 side walls (stopping cleanly at z = -0.1 so bottom opens wide into the Mezzanine!)
+      localBoxToWorldAABB(cx, cz, 0, -9.78, -3.65, 0.22, 3.55, -8.5, BLUE_MEZZ_Y - 0.2),
+      localBoxToWorldAABB(cx, cz, 0, -5.82, -5.45, 0.22, 5.25, -6.2, BLUE_MEZZ_Y - 0.2)
     );
-    // West approach strip of mezzanine (always solid under Flight 2 landing: x ∈ [-9.8, -5.2], z ∈ [-5.6, 5.6])
-    addLocalBox(bakeGroup, mats.subwayFloor, 4.8, 0.28, 11.4, -7.5, BLUE_MEZZ_Y - 0.14, 0, 10);
-    transferFloors.push({ minX: -9.8, maxX: -4.2, minZ: -5.6, maxZ: 5.6, y: BLUE_MEZZ_Y });
-    // South & North mezzanine strips outside the central stair zone
-    transferFloors.push({ minX: -5.5, maxX: 5.5, minZ: -5.5, maxZ: 5.5, y: BLUE_MEZZ_Y });
 
-    // Mezzanine ceiling Edison lamp
-    addLocalBox(bakeGroup, mats.agedBrass, 0.4, 0.14, 0.4, -2.0, BLUE_MEZZ_Y + 3.42, 0, 4);
-    const mezzBulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.22, 8, 8)), mats.windowWarmLit);
-    mezzBulb.position.set(-2.0, BLUE_MEZZ_Y + 3.16, 0);
-    bakeGroup.add(mezzBulb);
-    pushLightAnchor(rec.lightAnchors, cx, cz, 0, -2.0, BLUE_MEZZ_Y + 2.9, 0, 0xd8e8ff, 1.8, 22, 1.3, 0, true);
+    // Dim Mezzanine ceiling Edison lamps (west landing & center)
+    for (const [mxL, mzL] of [[-7.8, 1.8], [0.0, 0.0]] as Array<[number, number]>) {
+      addLocalBox(bakeGroup, mats.agedBrass, 0.34, 0.12, 0.34, mxL, BLUE_MEZZ_Y + 3.42, mzL, 4);
+      const mezzBulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.18, 8, 8)), mats.windowWarmLit);
+      mezzBulb.position.set(mxL, BLUE_MEZZ_Y + 3.18, mzL);
+      bakeGroup.add(mezzBulb);
+      pushLightAnchor(rec.lightAnchors, cx, cz, 0, mxL, BLUE_MEZZ_Y + 2.85, mzL, 0xffe4c2, 0.55, 16, 1.6, 0, true);
+    }
 
     // -------------------------------------------------------------------------
     // B. Station-Rotated Lower Hall at y = -24.0 (aligned cleanly to spec.yaw!)
@@ -715,13 +748,23 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       addLocalBox(stGrp, mats.agedBrass, 0.54, 0.22, BLUE_TUNNEL_HALF_V * 2, eu, BLUE_CEIL_Y - 0.06, 0, 10);
     }
 
+    // Helper: add a rotated Mezzanine floor slab piece (visual + walkable rotFloors at y = BLUE_MEZZ_Y)
+    const addMezzSlabUV = (u0: number, u1: number, v0: number, v1: number) => {
+      const w = u1 - u0;
+      const d = v1 - v0;
+      addLocalBox(stGrp, mats.subwayFloor, w, 0.28, d, (u0 + u1) * 0.5, BLUE_MEZZ_Y - 0.14, (v0 + v1) * 0.5, 12);
+      rotFloors.push({ minU: u0, maxU: u1, minV: v0, maxV: v1, y: BLUE_MEZZ_Y });
+    };
+
     // Station signage materials
     const blueStationPlaqueMat = mats.createBlueLineSignMaterial(spec.name);
     const blueTrack0DirMat = mats.createBlueLineSignMaterial('BLUE LOOP · NW / OUTER →');
     const blueTrack1DirMat = mats.createBlueLineSignMaterial('← BLUE LOOP · NE / UNION');
     const blueExitUpMat = mats.createBlueLineSignMaterial('↑ GREEN LINE & STREET');
+    const blueDownPlatMat = mats.createBlueLineSignMaterial('BLUE LINE PLATFORMS ↓');
     const plaqueGeo = regTmp(new THREE.PlaneGeometry(4.2, 1.05));
     const dirGeo = regTmp(new THREE.PlaneGeometry(4.0, 0.68));
+    const mezzSpan = 16.6; // Covers full rotated ±11.2 mezzanine square at any yaw!
 
     if (isIsland) {
       // =======================================================================
@@ -742,25 +785,35 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         y: BLUE_FLOOR_Y,
       });
 
-      // Station ceiling at BLUE_CEIL_Y with clean open stairwell atrium for u ∈ [1.2, 12.2], v ∈ [-2.0, +2.0]
+      // Rotated Mezzanine floor cut cleanly around the Grand Center Staircase opening (u ∈ [+1.5, +12.5], v ∈ [-1.85, +1.85])!
+      addMezzSlabUV(-mezzSpan, 1.5, -mezzSpan, mezzSpan);
+      addMezzSlabUV(12.5, mezzSpan, -mezzSpan, mezzSpan);
+      addMezzSlabUV(1.5, 12.5, -mezzSpan, -1.85);
+      addMezzSlabUV(1.5, 12.5, 1.85, mezzSpan);
+
+      // Station ceiling at BLUE_CEIL_Y with clean open stairwell atrium for u ∈ [1.2, 13.0], v ∈ [-2.0, +2.0]
       addLocalBox(stGrp, mats.sootConcrete, 25.8, 0.42, hallHalfV * 2 + 0.6, -11.7, ceilY + 0.21, 0, 12);
-      addLocalBox(stGrp, mats.sootConcrete, 12.6, 0.42, hallHalfV * 2 + 0.6, 18.5, ceilY + 0.21, 0, 12);
+      addLocalBox(stGrp, mats.sootConcrete, 11.8, 0.42, hallHalfV * 2 + 0.6, 18.9, ceilY + 0.21, 0, 12);
       for (const side of [-1, 1] as const) {
-        addLocalBox(stGrp, mats.sootConcrete, 11.4, 0.42, hallHalfV - 1.9, 6.7, ceilY + 0.21, side * ((hallHalfV + 1.9) * 0.5), 12);
+        addLocalBox(stGrp, mats.sootConcrete, 12.0, 0.42, hallHalfV - 1.9, 7.1, ceilY + 0.21, side * ((hallHalfV + 1.9) * 0.5), 12);
       }
 
       // Grand Center Staircase descending from Mezzanine (-15.0) onto Island Platform (-24.0)
       // u = +1.5 -> +15.0 (13.5m run, 9.0m drop), v ∈ [-1.72, +1.72]
       addStairSteps(stGrp, 1.5, 0, BLUE_MEZZ_Y, 15.0, 0, BLUE_FLOOR_Y, 3.4, 34, 'x');
-      // Brass railings flanking the central grand staircase
+      // Brass railings flanking the pit on Mezzanine & descending staircase (open at u = +1.5!)
       for (const side of [-1, 1] as const) {
+        addLocalBox(stGrp, blueMosaicMat, 11.0, 0.96, 0.14, 7.0, BLUE_MEZZ_Y + 0.48, side * 1.85, 8);
+        addLocalBox(stGrp, mats.agedBrass, 11.1, 0.10, 0.20, 7.0, BLUE_MEZZ_Y + 1.00, side * 1.85, 6);
         addLocalBox(stGrp, blueDarkTrimMat, 13.8, 0.28, 0.18, 8.25, (BLUE_MEZZ_Y + BLUE_FLOOR_Y) * 0.5 + 0.6, side * 1.80, 6);
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(cx, cz, yaw, 8.25, side * 1.82, 6.9, 0.16, BLUE_MEZZ_Y + 0.5, BLUE_FLOOR_Y + 0.1)
+          localRotatedBoxToWorldOBB(cx, cz, yaw, 7.0, side * 1.86, 5.5, 0.16, BLUE_MEZZ_Y + 1.15, BLUE_FLOOR_Y + 0.1)
         );
       }
-      // Solid mezzanine floor deck pieces in rotated frame flanking the stair pit (leaving u ∈ [1.5, 5.5], v ∈ [-1.8, 1.8] open)
-      addLocalBox(stGrp, mats.subwayFloor, 7.2, 0.26, 10.6, -2.2, BLUE_MEZZ_Y - 0.13, 0, 8);
+      // Glowing sapphire portal sign right at the Mezzanine head of the stairs (u = +1.5)
+      const mezzPortalSign = new THREE.Mesh(regTmp(new THREE.BoxGeometry(0.18, 0.68, 3.7)), blueDownPlatMat);
+      mezzPortalSign.position.set(1.5, BLUE_MEZZ_Y + 2.85, 0);
+      signGrp.add(mezzPortalSign);
       rotStairs.push({
         minU: 1.5,
         maxU: 15.0,
@@ -809,16 +862,15 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       dUp.rotation.y = Math.PI / 2;
       signGrp.add(d0, d1, dUp);
 
-      // Overhead pendant lamps & cone lights
-      for (const lu of [-18, -9, 0, 9, 18]) {
-        if (lu >= 2 && lu <= 12) continue;
-        addLocalBox(stGrp, mats.agedBrass, 0.26, 0.14, 0.26, lu, ceilY - 0.08, 0, 4);
-        const bulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.22, 8, 8)), mats.windowWarmLit);
-        bulb.position.set(lu, ceilY - 0.34, 0);
+      // Dim overhead pendant lamps & shadow cones (matching Union/Red Line mood)
+      for (const lu of [-18, -9, 0, 18]) {
+        addLocalBox(stGrp, mats.agedBrass, 0.24, 0.12, 0.24, lu, ceilY - 0.08, 0, 4);
+        const bulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.18, 8, 8)), mats.windowWarmLit);
+        bulb.position.set(lu, ceilY - 0.30, 0);
         stGrp.add(bulb);
         const [wxL, wzL] = localRotatedToWorldXZ(lu, 0, cx, cz, yaw);
-        pushLightAnchor(rec.lightAnchors, wxL, wzL, 0, 0, ceilY - 0.55, 0, 0xd8e8ff, 2.1, 24, 1.35, rng() * 6, true);
-        ugLights.push(makeBlueConeLight(`blue_st_${rec.key}_${lu}`, wxL, ceilY - 0.35, wzL, 0, -1, 0, 0.72, 1.38, 22, 0xd8e9ff, 0.88));
+        pushLightAnchor(rec.lightAnchors, wxL, wzL, 0, 0, ceilY - 0.55, 0, 0xffe2be, 0.65, 18, 1.6, rng() * 6, true, undefined, true);
+        ugLights.push(makeBlueConeLight(`blue_st_${rec.key}_${lu}`, wxL, ceilY - 0.35, wzL, 0, -1, 0, 0.68, 1.32, 18, 0xffe2be, 0.20));
       }
     } else {
       // =======================================================================
@@ -854,11 +906,33 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         }
       }
 
-      // High vaulted station ceiling at ceilY = -15.3 with clean opening for Mezzanine Bridge stair (u ∈ [-6.8, -1.8], v ∈ [-2.0, +2.0])
-      addLocalBox(stGrp, mats.sootConcrete, hallLen + 0.6, 0.42, hallHalfV - 2.0, 0, ceilY + 0.21, -((hallHalfV + 2.0) * 0.5), 14);
-      addLocalBox(stGrp, mats.sootConcrete, hallLen + 0.6, 0.42, hallHalfV - 2.0, 0, ceilY + 0.21, (hallHalfV + 2.0) * 0.5, 14);
-      addLocalBox(stGrp, mats.sootConcrete, 17.8, 0.42, 4.2, -15.9, ceilY + 0.21, 0, 12);
-      addLocalBox(stGrp, mats.sootConcrete, 26.8, 0.42, 4.2, 11.4, ceilY + 0.21, 0, 12);
+      // Rotated Mezzanine floor at y = -15.0 (which doubles as the station vault ceiling!)
+      // Cut cleanly around the Upper-Bridge Stair pit (u ∈ [+1.2, +6.5], v ∈ [-1.85, +1.85])!
+      addMezzSlabUV(-mezzSpan, 1.2, -mezzSpan, mezzSpan);
+      addMezzSlabUV(6.5, mezzSpan, -mezzSpan, mezzSpan);
+      addMezzSlabUV(1.2, 6.5, -mezzSpan, -1.85);
+      addMezzSlabUV(1.2, 6.5, 1.85, mezzSpan);
+      // Outer ceiling bands extending from ±mezzSpan (±16.6) out to ±hallHalfU (±24.8)
+      addLocalBox(stGrp, mats.sootConcrete, 8.2, 0.28, hallHalfV * 2 + 0.6, -20.7, BLUE_MEZZ_Y - 0.14, 0, 12);
+      addLocalBox(stGrp, mats.sootConcrete, 8.2, 0.28, hallHalfV * 2 + 0.6, 20.7, BLUE_MEZZ_Y - 0.14, 0, 12);
+
+      // Mezzanine guardrails around the Upper-Bridge Stair pit (open at u = +1.2!)
+      for (const side of [-1, 1] as const) {
+        addLocalBox(stGrp, blueMosaicMat, 5.4, 0.96, 0.14, 3.85, BLUE_MEZZ_Y + 0.48, side * 1.85, 6);
+        addLocalBox(stGrp, mats.agedBrass, 5.5, 0.10, 0.20, 3.85, BLUE_MEZZ_Y + 1.00, side * 1.85, 6);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, yaw, 3.85, side * 1.86, 2.7, 0.16, BLUE_MEZZ_Y + 1.15, BLUE_SIDE_BRIDGE_Y + 0.1)
+        );
+      }
+      // Closed far end balustrade at u = +6.5 on Mezzanine (only above -15.2 so bridge walkers below pass under!)
+      addLocalBox(stGrp, blueMosaicMat, 0.14, 0.96, 3.8, 6.55, BLUE_MEZZ_Y + 0.48, 0, 6);
+      addLocalBox(stGrp, mats.agedBrass, 0.20, 0.10, 3.9, 6.55, BLUE_MEZZ_Y + 1.00, 0, 6);
+      rec.colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, yaw, 6.55, 0, 0.16, 1.9, BLUE_MEZZ_Y + 1.15, BLUE_MEZZ_Y - 0.2)
+      );
+      const mezzPortalSign = new THREE.Mesh(regTmp(new THREE.BoxGeometry(0.18, 0.68, 3.7)), blueDownPlatMat);
+      mezzPortalSign.position.set(1.2, BLUE_MEZZ_Y + 2.85, 0);
+      signGrp.add(mezzPortalSign);
 
       // Ornate Central Riveted Iron & Sapphire-Trimmed Track Divider Colonnade (v = 0, every 6m!)
       addLocalBox(stGrp, blueDarkTrimMat, hallLen, 0.52, 0.42, 0, BLUE_CEIL_Y - 0.2, 0, 12);
@@ -867,55 +941,55 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         addLocalBox(stGrp, mats.agedBrass, 0.46, 0.20, 0.46, cu, BLUE_CEIL_Y - 0.56, 0, 4);
       }
 
-      // Short Upper-Bridge Stair (-15.0 -> -18.2 along -u, u = -1.8 -> -6.8, v ∈ [-1.75, +1.75])
-      addStairSteps(stGrp, -1.8, 0, BLUE_MEZZ_Y, -6.8, 0, BLUE_SIDE_BRIDGE_Y, 3.4, 12, 'x');
+      // Short Upper-Bridge Stair (-15.0 -> -18.2 along +u, u = +1.2 -> +6.2, v ∈ [-1.75, +1.75])
+      addStairSteps(stGrp, 1.2, 0, BLUE_MEZZ_Y, 6.2, 0, BLUE_SIDE_BRIDGE_Y, 3.4, 12, 'x');
       rotStairs.push({
-        minU: -6.8,
-        maxU: -1.8,
+        minU: 1.2,
+        maxU: 6.2,
         minV: -1.75,
         maxV: 1.75,
         axis: 'u',
-        dir: 1,
+        dir: -1,
         yLow: BLUE_SIDE_BRIDGE_Y,
         yHigh: BLUE_MEZZ_Y,
       });
 
-      // Over-Track Crosswalk Bridge Deck (u ∈ [-10.2, -6.8], v ∈ [-10.55, +10.55], y = -18.2 — 2.1m clear above Blue trains!)
-      addLocalBox(stGrp, mats.romanTravertine, 3.5, 0.34, 21.3, -8.5, BLUE_SIDE_BRIDGE_Y - 0.17, 0, 12);
-      addLocalBox(stGrp, blueMosaicMat, 0.16, 1.05, 21.2, -10.22, BLUE_SIDE_BRIDGE_Y + 0.52, 0, 10);
-      addLocalBox(stGrp, mats.agedBrass, 0.22, 0.10, 21.3, -10.22, BLUE_SIDE_BRIDGE_Y + 1.08, 0, 10);
-      // East bridge railing between the two side stair openings (v ∈ [-7.25, +7.25], leaving v ∈ [-1.75,+1.75] open for upper stair!)
+      // Over-Track Crosswalk Bridge Deck (u ∈ [+6.2, +9.6], v ∈ [-10.55, +10.55], y = -18.2 — 2.1m clear above Blue trains!)
+      addLocalBox(stGrp, mats.romanTravertine, 3.5, 0.34, 21.3, 7.9, BLUE_SIDE_BRIDGE_Y - 0.17, 0, 12);
+      addLocalBox(stGrp, blueMosaicMat, 0.16, 1.05, 21.2, 9.62, BLUE_SIDE_BRIDGE_Y + 0.52, 0, 10);
+      addLocalBox(stGrp, mats.agedBrass, 0.22, 0.10, 21.3, 9.62, BLUE_SIDE_BRIDGE_Y + 1.08, 0, 10);
+      // Inner bridge railing between the two side stair openings (v ∈ [-7.25, +7.25], leaving v ∈ [-1.75,+1.75] open for upper stair!)
       for (const side of [-1, 1] as const) {
-        addLocalBox(stGrp, blueMosaicMat, 0.16, 1.05, 5.5, -6.78, BLUE_SIDE_BRIDGE_Y + 0.52, side * 4.5, 8);
-        addLocalBox(stGrp, mats.agedBrass, 0.22, 0.10, 5.6, -6.78, BLUE_SIDE_BRIDGE_Y + 1.08, side * 4.5, 8);
+        addLocalBox(stGrp, blueMosaicMat, 0.16, 1.05, 5.5, 6.18, BLUE_SIDE_BRIDGE_Y + 0.52, side * 4.5, 8);
+        addLocalBox(stGrp, mats.agedBrass, 0.22, 0.10, 5.6, 6.18, BLUE_SIDE_BRIDGE_Y + 1.08, side * 4.5, 8);
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(cx, cz, yaw, -6.78, side * 4.5, 0.18, 2.75, BLUE_SIDE_BRIDGE_Y + 1.2, BLUE_SIDE_BRIDGE_Y - 0.2)
+          localRotatedBoxToWorldOBB(cx, cz, yaw, 6.18, side * 4.5, 0.18, 2.75, BLUE_SIDE_BRIDGE_Y + 1.2, BLUE_SIDE_BRIDGE_Y - 0.2)
         );
       }
       rec.colliders.push(
-        localRotatedBoxToWorldOBB(cx, cz, yaw, -10.22, 0, 0.18, 10.6, BLUE_SIDE_BRIDGE_Y + 1.2, BLUE_SIDE_BRIDGE_Y - 0.2)
+        localRotatedBoxToWorldOBB(cx, cz, yaw, 9.62, 0, 0.18, 10.6, BLUE_SIDE_BRIDGE_Y + 1.2, BLUE_SIDE_BRIDGE_Y - 0.2)
       );
       rotFloors.push({
-        minU: -10.2,
-        maxU: -6.8,
+        minU: 6.2,
+        maxU: 9.6,
         minV: -10.55,
         maxV: 10.55,
         y: BLUE_SIDE_BRIDGE_Y,
       });
 
-      // Twin Symmetric Side Platform Staircases descending from Crosswalk Bridge (-18.2 -> -24.0 along +u, u = -6.8 -> +2.2)
+      // Twin Symmetric Side Platform Staircases descending from Crosswalk Bridge (-18.2 -> -24.0 along -u, u = +6.2 -> -2.8)
       for (const side of [-1, 1] as const) {
         const svMid = side * 8.9;
-        addStairSteps(stGrp, -6.8, svMid, BLUE_SIDE_BRIDGE_Y, 2.2, svMid, BLUE_FLOOR_Y, 3.2, 22, 'x');
+        addStairSteps(stGrp, 6.2, svMid, BLUE_SIDE_BRIDGE_Y, -2.8, svMid, BLUE_FLOOR_Y, 3.2, 22, 'x');
         // Inner trackside brass guardrail along descending stair
-        addLocalBox(stGrp, blueDarkTrimMat, 9.2, 0.26, 0.16, -2.3, (BLUE_SIDE_BRIDGE_Y + BLUE_FLOOR_Y) * 0.5 + 0.65, side * 7.22, 8);
+        addLocalBox(stGrp, blueDarkTrimMat, 9.2, 0.26, 0.16, 1.7, (BLUE_SIDE_BRIDGE_Y + BLUE_FLOOR_Y) * 0.5 + 0.65, side * 7.22, 8);
         rotStairs.push({
-          minU: -6.8,
-          maxU: 2.2,
+          minU: -2.8,
+          maxU: 6.2,
           minV: side < 0 ? -10.55 : 7.25,
           maxV: side < 0 ? -7.25 : 10.55,
           axis: 'u',
-          dir: -1,
+          dir: 1,
           yLow: BLUE_FLOOR_Y,
           yHigh: BLUE_SIDE_BRIDGE_Y,
         });
@@ -923,28 +997,28 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
 
       // Directional track signs hanging from Crosswalk Bridge & side platforms
       const d0 = new THREE.Mesh(dirGeo, blueTrack0DirMat);
-      d0.position.set(-8.5, BLUE_SIDE_BRIDGE_Y + 2.55, -8.8);
-      d0.rotation.y = Math.PI / 2;
+      d0.position.set(7.9, BLUE_SIDE_BRIDGE_Y + 2.45, -8.8);
+      d0.rotation.y = -Math.PI / 2;
       const d1 = new THREE.Mesh(dirGeo, blueTrack1DirMat);
-      d1.position.set(-8.5, BLUE_SIDE_BRIDGE_Y + 2.55, 8.8);
-      d1.rotation.y = Math.PI / 2;
+      d1.position.set(7.9, BLUE_SIDE_BRIDGE_Y + 2.45, 8.8);
+      d1.rotation.y = -Math.PI / 2;
       const dUp = new THREE.Mesh(dirGeo, blueExitUpMat);
-      dUp.position.set(-6.9, BLUE_SIDE_BRIDGE_Y + 2.55, 0);
-      dUp.rotation.y = -Math.PI / 2;
+      dUp.position.set(6.3, BLUE_SIDE_BRIDGE_Y + 2.45, 0);
+      dUp.rotation.y = Math.PI / 2;
       signGrp.add(d0, d1, dUp);
 
-      // Platform & bridge pendant lights
-      for (const lu of [-17, -8, 4, 15]) {
+      // Dim platform & bridge pendant lights
+      for (const lu of [-17, -6, 6, 16]) {
         for (const side of [-1, 1] as const) {
           const lv = side * 8.6;
-          addLocalBox(stGrp, mats.agedBrass, 0.24, 0.14, 0.24, lu, ceilY - 0.08, lv, 4);
-          const bulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.20, 8, 8)), mats.windowWarmLit);
-          bulb.position.set(lu, ceilY - 0.34, lv);
+          addLocalBox(stGrp, mats.agedBrass, 0.22, 0.12, 0.22, lu, ceilY - 0.08, lv, 4);
+          const bulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.17, 8, 8)), mats.windowWarmLit);
+          bulb.position.set(lu, ceilY - 0.30, lv);
           stGrp.add(bulb);
           const [wxL, wzL] = localRotatedToWorldXZ(lu, lv, cx, cz, yaw);
-          pushLightAnchor(rec.lightAnchors, wxL, wzL, 0, 0, ceilY - 0.65, 0, 0xd8e8ff, 1.9, 24, 1.35, rng() * 6, true);
-          if (lu === -8 || lu === 15) {
-            ugLights.push(makeBlueConeLight(`blue_sst_${rec.key}_${lu}_${side}`, wxL, ceilY - 0.4, wzL, 0, -1, 0, 0.75, 1.4, 24, 0xd8e9ff, 0.85));
+          pushLightAnchor(rec.lightAnchors, wxL, wzL, 0, 0, ceilY - 0.65, 0, 0xffe2be, 0.55, 18, 1.6, rng() * 6, true, undefined, true);
+          if (lu === -6 || lu === 16) {
+            ugLights.push(makeBlueConeLight(`blue_sst_${rec.key}_${lu}_${side}`, wxL, ceilY - 0.4, wzL, 0, -1, 0, 0.72, 1.35, 18, 0xffe2be, 0.18));
           }
         }
       }
@@ -1106,7 +1180,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       vaultCeilY,
       vaultCeilY + 0.42,
       -vaultHalfA,
-      -0.25,
+      -0.32,
       12,
       mats.sootConcrete
     );
@@ -1115,7 +1189,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       BLUE_UNION_ISLAND_R_MAX - 0.3,
       vaultCeilY,
       vaultCeilY + 0.42,
-      0.16,
+      0.22,
       vaultHalfA,
       12,
       mats.sootConcrete
@@ -1214,7 +1288,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       bakeGroup.add(rGrp);
 
       // Overhead radial coffered sapphire & brass ceiling arch rib spanning full curved vault width!
-      const isStairGap = a > -0.26 && a < 0.16;
+      const isStairGap = a > -0.32 && a < 0.22;
       if (!isStairGap) {
         addBox(rGrp, blueDarkTrimMat, 0.42, 0.36, 20.8, 0, vaultCeilY - 0.18, BLUE_UNION_ARC_R, 10);
         addBox(rGrp, mats.agedBrass, 0.18, 0.08, 20.6, 0, vaultCeilY - 0.38, BLUE_UNION_ARC_R, 8);
@@ -1235,18 +1309,18 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
           addBox(rGrp, mats.mahoganyWood, 2.6, 0.12, 0.68, 0, BLUE_FLOOR_Y + 0.48, BLUE_UNION_ARC_R, 4);
           addBox(rGrp, mats.mahoganyWood, 2.6, 0.50, 0.10, 0, BLUE_FLOOR_Y + 0.76, BLUE_UNION_ARC_R, 4);
         }
-        // Glowing Art Deco pendant lantern on every rib
-        addBox(rGrp, mats.agedBrass, 0.32, 0.16, 0.32, 0, vaultCeilY - 0.46, BLUE_UNION_ARC_R, 4);
-        const globe = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.24, 8, 8)), mats.windowWarmLit);
-        globe.position.set(0, vaultCeilY - 0.74, BLUE_UNION_ARC_R);
+        // Dim Art Deco pendant lantern on every rib
+        addBox(rGrp, mats.agedBrass, 0.28, 0.14, 0.28, 0, vaultCeilY - 0.46, BLUE_UNION_ARC_R, 4);
+        const globe = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.20, 8, 8)), mats.windowWarmLit);
+        globe.position.set(0, vaultCeilY - 0.70, BLUE_UNION_ARC_R);
         rGrp.add(globe);
 
         const lxW = cx + BLUE_UNION_ARC_CX + BLUE_UNION_ARC_R * Math.sin(a);
         const lzW = cz + BLUE_UNION_ARC_CZ + BLUE_UNION_ARC_R * Math.cos(a);
-        pushLightAnchor(lightAnchors, lxW, lzW, 0, 0, vaultCeilY - 0.9, 0, 0xd4e6ff, 2.4, 26, 1.3, i * 0.7, true);
+        pushLightAnchor(lightAnchors, lxW, lzW, 0, 0, vaultCeilY - 0.9, 0, 0xffe2be, 0.75, 20, 1.55, i * 0.7, true, undefined, true);
         if (i % 2 === 0) {
           undergroundLights.push(
-            makeBlueConeLight(`union_blue_vault_${i}`, lxW, vaultCeilY - 0.6, lzW, 0, -1, 0, 0.78, 1.42, 24, 0xd6e8ff, 0.95)
+            makeBlueConeLight(`union_blue_vault_${i}`, lxW, vaultCeilY - 0.6, lzW, 0, -1, 0, 0.72, 1.36, 20, 0xffe2be, 0.20)
           );
         }
       }
@@ -1307,18 +1381,19 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       addBox(diagF1Grp, mats.agedBrass, 0.09, 0.04, 3.30, su, sy + f1Rise * 0.5 + 0.13, 0, 4);
     }
     // Red Island pit surround balustrades & glowing sapphire `BLUE LINE · CURVED VAULT ↓` portal gantry!
+    // Side colliders stop at u = 3.8 so the bottom opens cleanly onto the Mid-Landing turn!
     for (const side of [-1, 1] as const) {
-      addBox(diagF1Grp, blueMosaicMat, f1Run + 0.6, 0.96, 0.14, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 0.48, side * 1.82, 8);
-      addBox(diagF1Grp, mats.agedBrass, f1Run + 0.7, 0.10, 0.20, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 1.00, side * 1.82, 6);
+      addBox(diagF1Grp, blueMosaicMat, f1Run + 0.4, 0.96, 0.14, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 0.48, side * 1.82, 8);
+      addBox(diagF1Grp, mats.agedBrass, f1Run + 0.5, 0.10, 0.20, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 1.00, side * 1.82, 6);
       colliders.push(
-        localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, side * 1.84, f1Run * 0.5 + 0.3, 0.18, DIAG_FLOOR_Y + 1.15, UNION_BLUE_MID_Y + 0.4)
+        localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, 7.1, side * 1.86, 3.3, 0.16, DIAG_FLOOR_Y + 1.15, UNION_BLUE_MID_Y + 0.6)
       );
     }
-    // Closed NW pit end balustrade at u = 3.2 (open at SE u = 10.4 for walking down!)
+    // Closed NW pit end balustrade at u = 3.2 (ONLY above Red Island -16.25 so Flight 1 walkers pass freely beneath!)
     addBox(diagF1Grp, blueMosaicMat, 0.14, 0.96, 3.76, UNION_BLUE_PIT_U_MIN - 0.04, DIAG_FLOOR_Y + 0.48, 0, 6);
     addBox(diagF1Grp, mats.agedBrass, 0.20, 0.10, 3.84, UNION_BLUE_PIT_U_MIN - 0.04, DIAG_FLOOR_Y + 1.00, 0, 6);
     colliders.push(
-      localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, UNION_BLUE_PIT_U_MIN - 0.04, 0, 0.18, 1.92, DIAG_FLOOR_Y + 1.15, DIAG_FLOOR_Y - 0.3)
+      localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, UNION_BLUE_PIT_U_MIN - 0.04, 0, 0.18, 1.92, DIAG_FLOOR_Y + 1.15, DIAG_FLOOR_Y - 0.25)
     );
     // Twin brass gantry posts & glowing sapphire-blue arch marquee on Red Island welcoming passengers down to Blue Line!
     for (const side of [-1, 1] as const) {
@@ -1332,28 +1407,33 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       mats.createBlueLineSignMaterial('BLUE LINE · CURVED VAULT', 'DOWN TO PLATFORMS ↓')
     );
     unionRedToBlueSign.position.set(UNION_BLUE_PIT_U_MAX + 0.1, DIAG_FLOOR_Y + 3.1, 0);
+    const unionRedNwGuide = new THREE.Mesh(
+      regTmp(new THREE.BoxGeometry(0.18, 0.62, 3.4)),
+      mats.createBlueLineSignMaterial('BLUE LINE ENTRANCE', 'WALK AROUND TO STAIRS →')
+    );
+    unionRedNwGuide.position.set(UNION_BLUE_PIT_U_MIN - 0.06, DIAG_FLOOR_Y + 1.55, 0);
     const diagSignHolder = new THREE.Group();
     diagSignHolder.rotation.y = DIAG_ROT_Y;
-    diagSignHolder.add(unionRedToBlueSign);
+    diagSignHolder.add(unionRedToBlueSign, unionRedNwGuide);
     undergroundGroup.add(diagSignHolder);
 
-    // Mid-Landing at y = -20.0 (x ∈ [-1.4, 3.4], z ∈ [1.7, 5.0])
+    // Mid-Landing at y = -20.0 (x ∈ [-1.4, 4.0], z ∈ [1.0, 4.8]) — completely open on SE for Flight 1 arrival & West for Flight 2!
     const landW = UNION_BLUE_LANDING.maxX - UNION_BLUE_LANDING.minX;
     const landD = UNION_BLUE_LANDING.maxZ - UNION_BLUE_LANDING.minZ;
     const landCx = (UNION_BLUE_LANDING.minX + UNION_BLUE_LANDING.maxX) * 0.5;
     const landCz = (UNION_BLUE_LANDING.minZ + UNION_BLUE_LANDING.maxZ) * 0.5;
     addBox(bakeGroup, mats.romanTravertine, landW, 0.30, landD, landCx, UNION_BLUE_MID_Y - 0.15, landCz, 8);
-    // Guardrails on South & East edges of Mid-Landing
-    addBox(bakeGroup, blueMosaicMat, landW, 0.96, 0.14, landCx, UNION_BLUE_MID_Y + 0.48, UNION_BLUE_LANDING.maxZ - 0.06, 6);
-    addBox(bakeGroup, mats.agedBrass, landW + 0.1, 0.10, 0.20, landCx, UNION_BLUE_MID_Y + 1.00, UNION_BLUE_LANDING.maxZ - 0.06, 6);
-    addBox(bakeGroup, blueMosaicMat, 0.14, 0.96, landD, UNION_BLUE_LANDING.maxX - 0.06, UNION_BLUE_MID_Y + 0.48, landCz, 6);
-    addBox(bakeGroup, mats.agedBrass, 0.20, 0.10, landD + 0.1, UNION_BLUE_LANDING.maxX - 0.06, UNION_BLUE_MID_Y + 1.00, landCz, 6);
+    // North guardrail along z = 1.0 (clear of Flight 1 bottom corners at z >= 1.19!) & SW corner guardrail x ∈ [-1.4, 1.4], z = 4.8
+    addBox(bakeGroup, blueMosaicMat, landW, 0.96, 0.14, landCx, UNION_BLUE_MID_Y + 0.48, UNION_BLUE_LANDING.minZ + 0.04, 6);
+    addBox(bakeGroup, mats.agedBrass, landW + 0.1, 0.10, 0.20, landCx, UNION_BLUE_MID_Y + 1.00, UNION_BLUE_LANDING.minZ + 0.04, 6);
+    addBox(bakeGroup, blueMosaicMat, 2.8, 0.96, 0.14, 0.0, UNION_BLUE_MID_Y + 0.48, UNION_BLUE_LANDING.maxZ - 0.04, 6);
+    addBox(bakeGroup, mats.agedBrass, 2.9, 0.10, 0.20, 0.0, UNION_BLUE_MID_Y + 1.00, UNION_BLUE_LANDING.maxZ - 0.04, 6);
     colliders.push(
-      localBoxToWorldAABB(cx, cz, 0, landCx, UNION_BLUE_LANDING.maxZ - 0.06, landW * 0.5, 0.16, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2),
-      localBoxToWorldAABB(cx, cz, 0, UNION_BLUE_LANDING.maxX - 0.06, landCz, 0.16, landD * 0.5, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2)
+      localBoxToWorldAABB(cx, cz, 0, landCx, UNION_BLUE_LANDING.minZ + 0.04, landW * 0.5, 0.14, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2),
+      localBoxToWorldAABB(cx, cz, 0, 0.0, UNION_BLUE_LANDING.maxZ - 0.04, 1.4, 0.14, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2)
     );
 
-    // Flight 2 (due West -X along curved island tangent: x = -1.4 -> -7.8, z ∈ [2.0, 4.8], -20.0 -> -24.0)
+    // Flight 2 (due West -X along curved island tangent: x = -1.4 -> -7.8, z ∈ [1.8, 4.8], -20.0 -> -24.0)
     const f2Steps = 16;
     const f2Run = UNION_BLUE_F2.maxX - UNION_BLUE_F2.minX;
     const f2StepX = f2Run / f2Steps;
@@ -1381,11 +1461,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       undergroundGroup.add(m);
     }
 
-    // Extra warm glow right over the Union Blue Vault transfer staircase
+    // Subtle warm glow over the Union Blue Vault transfer staircase
     const [stWx, stWz] = localRotatedToWorldXZ(7.0, 0, cx, cz, DIAG_ROT_Y);
     const stDir = localRotatedDirToWorld(0, -1, 0, DIAG_ROT_Y);
     undergroundLights.push(
-      makeBlueConeLight('union_blue_stair', stWx, DIAG_FLOOR_Y + 2.8, stWz, stDir.x, stDir.y, stDir.z, 0.7, 1.35, 18, 0xd4e6ff, 0.9)
+      makeBlueConeLight('union_blue_stair', stWx, DIAG_FLOOR_Y + 2.8, stWz, stDir.x, stDir.y, stDir.z, 0.65, 1.3, 14, 0xffe2be, 0.18)
     );
   }
 

@@ -3265,6 +3265,7 @@ export class ExplorationEngine {
 
     if (
       footY < -10.55 &&
+      !curBlock?.blueStation &&
       !(curBlock?.kind === 'union' && this.playerPos.x < -19.0 && footY > -12.5)
     ) {
       const diagS = Math.SQRT1_2;
