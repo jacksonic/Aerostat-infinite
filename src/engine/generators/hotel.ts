@@ -243,6 +243,7 @@ export function createHotelGenerator(
   const rubbleOccluder = createClosedPrismOccluderTemplate(0.45, 0.62, 0.92, 6);
   const hotelSpireOccluder = createClosedPrismOccluderTemplate(1.8, 3.2, 4.5, 8);
   const hotelColCollarOccluder = createClosedPrismOccluderTemplate(0.54, 0.54, 0.32, 10);
+  const hotelColShaftOccluder = createClosedPrismOccluderTemplate(0.38, 0.42, 1.0, 8);
 
   const rubbleBlockGeo = regGeo(new THREE.DodecahedronGeometry(0.75, 0));
 
@@ -279,55 +280,123 @@ export function createHotelGenerator(
   const hotelChandRingSmallGeo = regGeo(new THREE.TorusGeometry(0.95, 0.075, 8, 16));
   const hotelChandBulbGeo = regGeo(new THREE.SphereGeometry(0.12, 8, 6));
 
-  // Shared Accordion Scissor Metal Lattice Door Geometry (pivots on right jamb x = 0, spans x ∈ [-2.56, 0], y ∈ [0, 2.72])
-  // Scaling doorGroup.scale.x from 1.0 -> 0.16 smoothly collapses the wrought-iron lattice accordion-style!
-  const latticeDoorIronGeo = regGeo(
-    (() => {
-      const tmp = new THREE.Group();
-      const parts: THREE.BufferGeometry[] = [];
-      const w = 2.56;
-      const h = 2.72;
-      const addPart = (
-        bw: number,
-        bh: number,
-        bd: number,
-        px: number,
-        py: number,
-        pz: number,
-        rz = 0
-      ) => {
-        const g = new THREE.BoxGeometry(bw, bh, bd);
-        parts.push(g);
-        const m = new THREE.Mesh(g);
-        m.position.set(px, py, pz);
-        m.rotation.z = rz;
-        tmp.add(m);
-      };
-      // Top & bottom horizontal lattice tracks
-      addPart(w, 0.06, 0.06, -w * 0.5, 0.04, 0);
-      addPart(w, 0.06, 0.06, -w * 0.5, h - 0.04, 0);
-      // 9 vertical wrought-iron pickets
-      const pickets = 8;
-      for (let i = 0; i <= pickets; i++) {
-        const px = -(i / pickets) * w;
-        addPart(0.045, h - 0.04, 0.045, px, h * 0.5, 0);
+  // Helper: Builds a bold, unmistakable 1930s Art Deco bi-parting elevator door leaf
+  // pivoted at its outer jamb x = 0, extending along `dirSign` (+1 for left leaf, -1 for right leaf)
+  // over width 1.30m (two leaves meet flush at x = 0 in the 2.60m doorway!).
+  const buildElevatorDoorLeafParts = (
+    dirSign: 1 | -1,
+    isCabinDoor: boolean
+  ) => {
+    const tmp = new THREE.Group();
+    const parts: THREE.BufferGeometry[] = [];
+    const w = 1.30;
+    const h = isCabinDoor ? 2.74 : 2.78;
+    const kickH = isCabinDoor ? 0.90 : 1.06;
+    const addPart = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rz = 0
+    ) => {
+      const g = new THREE.BoxGeometry(bw, bh, bd);
+      parts.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(dirSign * px, py, pz);
+      m.rotation.z = dirSign * rz;
+      tmp.add(m);
+    };
+
+    const frameMat = mats.agedBrass;
+    const panelMat = mats.mahoganyWood;
+    const barMat = isCabinDoor ? mats.agedBrass : darkIronMat;
+
+    // 1. Heavy Bright Brass Outer Stiles, Meeting Astragal, & Horizontal Rails
+    addPart(0.10, h, 0.09, 0.05, h * 0.5, 0, frameMat); // Outer jamb stile
+    addPart(0.11, h, 0.10, w - 0.055, h * 0.5, 0, frameMat); // Center meeting stile
+    addPart(w, 0.11, 0.095, w * 0.5, 0.055, 0, frameMat); // Bottom kick rail
+    addPart(w, 0.10, 0.095, w * 0.5, kickH, 0, frameMat); // Mid transom rail
+    addPart(w, 0.11, 0.095, w * 0.5, h - 0.055, 0, frameMat); // Top header rail
+
+    // 2. Solid Opaque Mahogany & Brass-Inlaid Lower Wainscot Kick-Panel (immediately readable!)
+    addPart(w - 0.18, kickH - 0.10, 0.065, w * 0.5, kickH * 0.5, 0, panelMat);
+    // Embossed Art Deco brass diamond medallion on both front & back of lower kick-panel
+    const diaLen = 0.56;
+    addPart(diaLen, 0.055, 0.088, w * 0.5, kickH * 0.52, 0, frameMat, Math.PI * 0.25);
+    addPart(diaLen, 0.055, 0.088, w * 0.5, kickH * 0.52, 0, frameMat, -Math.PI * 0.25);
+
+    // 3. Upper Window / Open Metal Lattice Section (y ∈ [kickH + 0.05, h - 0.11])
+    const upperBot = kickH + 0.04;
+    const upperTop = h - 0.10;
+    const upperH = upperTop - upperBot;
+    const upperMidY = (upperBot + upperTop) * 0.5;
+
+    // Floor landing doors include translucent frosted vision glass so the closed door reads solidly
+    // while still revealing the glowing brass birdcage elevator cab behind it!
+    if (!isCabinDoor) {
+      addPart(w - 0.18, upperH, 0.026, w * 0.5, upperMidY, 0, mats.hotelDoorFrostedGlass);
+    }
+
+    // Bold vertical metal pickets & diamond X-scissor lattice bars across the upper opening
+    const innerMinX = 0.12;
+    const innerMaxX = w - 0.12;
+    const innerSpan = innerMaxX - innerMinX;
+    const pickets = 4;
+    for (let i = 1; i < pickets; i++) {
+      const px = innerMinX + (i / pickets) * innerSpan;
+      addPart(0.052, upperH, 0.058, px, upperMidY, 0, barMat);
+    }
+    const cellW = innerSpan / 2;
+    const tierH = upperH / 2;
+    const diagLen = Math.hypot(cellW, tierH * 0.86);
+    const diagAng = Math.atan2(tierH * 0.86, cellW);
+    for (let ty = 0; ty < 2; ty++) {
+      const cyBar = upperBot + (ty + 0.5) * tierH;
+      for (let tx = 0; tx < 2; tx++) {
+        const cxBar = innerMinX + (tx + 0.5) * cellW;
+        addPart(diagLen, 0.048, 0.036, cxBar, cyBar, 0.024, frameMat, diagAng);
+        addPart(diagLen, 0.048, 0.036, cxBar, cyBar, -0.024, frameMat, -diagAng);
       }
-      // Diamond X-scissor lattice bars across 3 vertical tiers
-      const cellW = w / pickets;
-      const diagLen = Math.hypot(cellW * 2, 0.62);
-      const diagAng = Math.atan2(0.62, cellW * 2);
-      for (const tierY of [0.58, 1.36, 2.14]) {
-        for (let i = 0; i < pickets; i += 2) {
-          const cxBar = -((i + 1) / pickets) * w;
-          addPart(diagLen, 0.028, 0.024, cxBar, tierY, 0.014, diagAng);
-          addPart(diagLen, 0.028, 0.024, cxBar, tierY, -0.014, -diagAng);
-        }
-      }
-      const baked = bakeGroupToParts(tmp, (g) => g);
-      for (let i = 0; i < parts.length; i++) parts[i].dispose();
-      return baked[0].geo;
-    })()
-  );
+    }
+
+    // 4. Prominent Art Deco Brass Door Pull Handles on BOTH sides near the center meeting seam
+    addPart(0.055, 0.52, 0.055, w - 0.16, 1.32, 0.085, frameMat);
+    addPart(0.055, 0.52, 0.055, w - 0.16, 1.32, -0.085, frameMat);
+    addPart(0.045, 0.05, 0.18, w - 0.16, 1.54, 0, frameMat);
+    addPart(0.045, 0.05, 0.18, w - 0.16, 1.10, 0, frameMat);
+
+    const baked = bakeGroupToParts(tmp, regGeo);
+    for (let i = 0; i < parts.length; i++) parts[i].dispose();
+    return baked;
+  };
+
+  const floorDoorLeftParts = buildElevatorDoorLeafParts(1, false);
+  const floorDoorRightParts = buildElevatorDoorLeafParts(-1, false);
+  const cabDoorLeftParts = buildElevatorDoorLeafParts(1, true);
+  const cabDoorRightParts = buildElevatorDoorLeafParts(-1, true);
+
+  const createBiPartingElevatorDoorGroup = (isCabinDoor: boolean): THREE.Group => {
+    const grp = new THREE.Group();
+    const leftLeaf = new THREE.Group();
+    leftLeaf.position.set(-1.30, 0, 0);
+    const leftParts = isCabinDoor ? cabDoorLeftParts : floorDoorLeftParts;
+    for (let i = 0; i < leftParts.length; i++) {
+      leftLeaf.add(new THREE.Mesh(leftParts[i].geo, leftParts[i].mat));
+    }
+
+    const rightLeaf = new THREE.Group();
+    rightLeaf.position.set(1.30, 0, 0);
+    const rightParts = isCabinDoor ? cabDoorRightParts : floorDoorRightParts;
+    for (let i = 0; i < rightParts.length; i++) {
+      rightLeaf.add(new THREE.Mesh(rightParts[i].geo, rightParts[i].mat));
+    }
+
+    grp.add(leftLeaf, rightLeaf);
+    return grp;
+  };
 
   // Ornate Art Deco Swinging Hotel Entrance Door Shared Geometries
   const hotelEntSillGeo = regGeo(new THREE.BoxGeometry(6.1, 0.1, 1.55));
@@ -493,10 +562,8 @@ export function createHotelGenerator(
       pushBox(marbleBoxes, fx, fl.y - 0.10, fz, w, 0.20, d);
       pushBox(giltBoxes, fx, fl.y - 0.28, fz, w, 0.16, d);
 
-      // Push shadow caster only for atrium-facing balcony slabs (keeps shadow-volume build fast on 16-story hotels!)
-      if (Math.abs(fx) < 7.0) {
-        pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, fx, fl.y - 0.18, fz, w, 0.34, d);
-      }
+      // Cast shadows for every floor/balcony/corridor/room slab so chandelier light & flashlight never bleed vertically!
+      pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, fx, fl.y - 0.18, fz, w, 0.34, d);
     }
 
     // Lobby Grand Crimson-Gold Carpet Runner from brass entrance doors straight to the Central Open Elevator!
@@ -541,6 +608,28 @@ export function createHotelGenerator(
       const czMid = (st.minZ + st.maxZ) * 0.5;
       const railRotX = st.dir === 1 ? -slopeAngle : slopeAngle;
       const postCount = 6;
+
+      // Stepped solid stair carriage shadow casters (axis-aligned in local space so all rotSteps align cleanly)
+      const casterSteps = 4;
+      const casterStepD = dZ / casterSteps + 0.08;
+      const casterStepH = (st.yHigh - st.yLow) / casterSteps + 0.24;
+      for (let cs = 0; cs < casterSteps; cs++) {
+        const ct = (cs + 0.5) / casterSteps;
+        const csZ = st.dir === 1 ? st.minZ + ct * dZ : st.maxZ - ct * dZ;
+        const csY = st.yLow + ct * (st.yHigh - st.yLow) - 0.16;
+        pushStaticBoxCaster(
+          interiorCasters,
+          cx,
+          cz,
+          rotSteps,
+          cxStep,
+          csY,
+          csZ,
+          wX - 0.08,
+          casterStepH,
+          casterStepD
+        );
+      }
 
       for (const side of [-1, 1] as const) {
         const rx = side < 0 ? st.minX + 0.08 : st.maxX - 0.08;
@@ -594,6 +683,19 @@ export function createHotelGenerator(
         0.09,
         alongX ? 0.18 : len + 0.06
       );
+      // Cast crisp atrium balustrade handrail shadows onto balconies & lobby floor below
+      pushStaticBoxCaster(
+        interiorCasters,
+        cx,
+        cz,
+        rotSteps,
+        midX,
+        floorY + 1.04,
+        midZ,
+        alongX ? len + 0.04 : 0.18,
+        0.10,
+        alongX ? 0.18 : len + 0.04
+      );
 
       const count = Math.max(2, Math.floor(len / 1.15));
       for (let b = 0; b <= count; b++) {
@@ -646,7 +748,7 @@ export function createHotelGenerator(
     }
 
     // =========================================================================
-    // 4. CENTRAL OPEN BIRDCAGE ELEVATOR WITH SLIDING METAL LATTICE DOORS
+    // 4. CENTRAL OPEN BIRDCAGE ELEVATOR WITH VISIBLE BI-PARTING ART DECO DOORS
     // =========================================================================
     const elevH = ceilY - F0;
     const elevCenterZ = (ELEV_MIN_Z_CONST() + ELEV_FRONT_Z) * 0.5; // -9.4
@@ -673,6 +775,7 @@ export function createHotelGenerator(
       pushBox(darkIronBoxes, 0, fy + 2.86, ELEV_BACK_Z, 3.42, 0.14, 0.16);
       pushBox(darkIronBoxes, HOTEL_ELEV_MIN_X, fy + 2.86, elevCenterZ, 0.16, 0.14, 3.24);
       pushBox(darkIronBoxes, HOTEL_ELEV_MAX_X, fy + 2.86, elevCenterZ, 0.16, 0.14, 3.24);
+      pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, 0, fy + 2.86, ELEV_FRONT_Z, 3.42, 0.18, 0.18);
 
       // Open metal lattice safety grille bars enclosing Left, Right, and Back shaft walls at every story
       for (const sideX of [HOTEL_ELEV_MIN_X, HOTEL_ELEV_MAX_X]) {
@@ -690,6 +793,8 @@ export function createHotelGenerator(
       pushBox(brassBoxes, -1.42, fy + 1.46, ELEV_FRONT_Z + 0.06, 0.24, 2.92, 0.14);
       pushBox(brassBoxes, 1.42, fy + 1.46, ELEV_FRONT_Z + 0.06, 0.24, 2.92, 0.14);
       pushBox(brassBoxes, 0, fy + 2.92, ELEV_FRONT_Z + 0.06, 3.10, 0.20, 0.16);
+      pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, -1.42, fy + 1.46, ELEV_FRONT_Z + 0.06, 0.24, 2.92, 0.14);
+      pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, 1.42, fy + 1.46, ELEV_FRONT_Z + 0.06, 0.24, 2.92, 0.14);
       _instDummy.position.set(0, fy + 3.28, ELEV_FRONT_Z + 0.08);
       _instDummy.rotation.set(0, 0, 0);
       _instDummy.scale.set(1, 1, 1);
@@ -706,6 +811,7 @@ export function createHotelGenerator(
     sheaveMesh.position.set(0, ceilY - 0.75, elevCenterZ);
     localInteriorGroup.add(sheaveMesh);
     pushBox(darkIronBoxes, 0, ceilY - 0.22, elevCenterZ, 3.5, 0.24, 3.4);
+    pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, 0, ceilY - 0.22, elevCenterZ, 3.5, 0.24, 3.4);
 
     // Permanent 3-sided shaft wall colliders (Left, Right, Back) spanning full height F0..ceilY
     colliders.push(
@@ -718,31 +824,24 @@ export function createHotelGenerator(
       localBoxToWorldAABB(cx, cz, rotSteps, 0, ELEV_BACK_Z - 0.06, 1.72, 0.14, ceilY, F0)
     );
 
-    // 4B. Animated Floor Landing Accordion Metal Lattice Doors & Dynamic Safety Gate Colliders
+    // 4B. Visible Bi-Parting Floor Landing Art Deco Elevator Doors & Dynamic Safety Gate Colliders
     const floorDoorGroups: THREE.Group[] = [];
     const floorGateColliders: CollisionBox[] = [];
     for (let k = 0; k < numFloors; k++) {
       const fy = floorYs[k];
-      const doorGrp = new THREE.Group();
-      // Right jamb pivot at x = +1.28, z = ELEV_FRONT_Z + 0.02
-      doorGrp.position.set(1.28, fy + 0.02, ELEV_FRONT_Z + 0.02);
-      const gateMesh = new THREE.Mesh(latticeDoorIronGeo, darkIronMat);
-      const handleMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, 0.56, 0.12),
-        mats.agedBrass
-      );
-      handleMesh.position.set(-2.46, 1.28, 0.04);
-      doorGrp.add(gateMesh, handleMesh);
+      const doorGrp = createBiPartingElevatorDoorGroup(false);
+      // Centered in the grand brass elevator archway at z = ELEV_FRONT_Z + 0.04
+      doorGrp.position.set(0, fy + 0.02, ELEV_FRONT_Z + 0.04);
       localInteriorGroup.add(doorGrp);
       floorDoorGroups.push(doorGrp);
 
-      // Dynamic gate collider (drops maxY to -10 ONLY when elevator stops at floor k and opens its lattice door!)
+      // Dynamic gate collider (drops maxY to -10 ONLY when elevator stops at floor k and opens its door!)
       const gateCol = localBoxToWorldAABB(
         cx,
         cz,
         rotSteps,
         0,
-        ELEV_FRONT_Z + 0.02,
+        ELEV_FRONT_Z + 0.04,
         1.48,
         0.14,
         fy + 2.85,
@@ -752,7 +851,7 @@ export function createHotelGenerator(
       floorGateColliders.push(gateCol);
     }
 
-    // 4C. Animated Open Birdcage Elevator Cab (with sliding interior metal lattice door, lamp, & floor)
+    // 4C. Animated Open Birdcage Elevator Cab (with visible bi-parting Art Deco brass lattice cabin door, lamp, & floor)
     const cabGroup = new THREE.Group();
     cabGroup.position.set(0, F0, elevCenterZ);
 
@@ -799,6 +898,10 @@ export function createHotelGenerator(
         addCabBox(0.11, 2.92, 0.11, cxP, 1.46, czP, mats.agedBrass);
       }
     }
+    // Overhead brass sliding door track rail & side jamb pockets across cab front
+    addCabBox(cabW - 0.10, 0.11, 0.12, 0, 2.81, cabD * 0.48, mats.agedBrass);
+    addCabBox(0.14, 2.84, 0.12, -1.36, 1.44, cabD * 0.48, mats.agedBrass);
+    addCabBox(0.14, 2.84, 0.12, 1.36, 1.44, cabD * 0.48, mats.agedBrass);
     // Lower waist-high mahogany paneling + brass handrail around Left, Right, and Back of cab
     addCabBox(0.08, 0.96, cabD - 0.12, -cabW * 0.48, 0.50, 0, mats.mahoganyWood);
     addCabBox(0.08, 0.96, cabD - 0.12, cabW * 0.48, 0.50, 0, mats.mahoganyWood);
@@ -823,11 +926,9 @@ export function createHotelGenerator(
       cabGroup.add(new THREE.Mesh(bakedCab[i].geo, bakedCab[i].mat));
     }
 
-    // Cab's own sliding interior accordion metal lattice door (pivoted on right side x = +1.28, z = +1.42)
-    const cabDoorGroup = new THREE.Group();
-    cabDoorGroup.position.set(1.28, 0.04, cabD * 0.48);
-    const cabGateMesh = new THREE.Mesh(latticeDoorIronGeo, mats.agedBrass);
-    cabDoorGroup.add(cabGateMesh);
+    // Cab's own visible bi-parting Art Deco brass & mahogany folding lattice door (at cab front z = +1.41)
+    const cabDoorGroup = createBiPartingElevatorDoorGroup(true);
+    cabDoorGroup.position.set(0, 0.03, cabD * 0.48);
     cabGroup.add(cabDoorGroup);
     localInteriorGroup.add(cabGroup);
 
@@ -866,6 +967,19 @@ export function createHotelGenerator(
         const shaft = new THREE.Mesh(hotelColShaftGeo, mats.limestone);
         shaft.position.set(colX, F0 + colH * 0.5, colZ);
         localInteriorGroup.add(shaft);
+        pushStaticPrismCaster(
+          interiorCasters,
+          hotelColShaftOccluder,
+          cx,
+          cz,
+          rotSteps,
+          colX,
+          F0 + colH * 0.5,
+          colZ,
+          1,
+          colH,
+          1
+        );
         colliders.push(
           localBoxToWorldAABB(cx, cz, rotSteps, colX, colZ, 0.48, 0.48, ceilY, F0)
         );
@@ -889,9 +1003,11 @@ export function createHotelGenerator(
       }
     }
 
-    // Continuous Vertical Room-Partition & Corridor Wall Colliders covering ALL Upper Floors (F1 .. ceilY)
-    // Only 16 colliders total for ALL 8*(N-1) rooms across up to 16 floors!
+    // Continuous Vertical Room-Partition & Corridor Wall Colliders + Shadow Casters covering ALL Upper Floors (F1 .. ceilY)
+    // Only 16 colliders & 16 shadow casters total for ALL 8*(N-1) rooms across up to 16 floors!
     const upperWallMinY = floorYs[1];
+    const upperWallSpanH = ceilY - upperWallMinY;
+    const upperWallMidY = (upperWallMinY + ceilY) * 0.5;
     for (const side of [-1, 1] as const) {
       const cwX = side * CX_WALL;
       // Corridor wall segments between the 4 open room doorways (1.84m wide doorways left completely clear!)
@@ -903,18 +1019,32 @@ export function createHotelGenerator(
         [ROOM_DOOR_ZS[3] + DOOR_HALF_W, RZ_MAX],
       ];
       for (const [z0, z1] of segs) {
+        const segMidZ = (z0 + z1) * 0.5;
+        const segLen = z1 - z0;
         colliders.push(
           localBoxToWorldAABB(
             cx,
             cz,
             rotSteps,
             cwX,
-            (z0 + z1) * 0.5,
+            segMidZ,
             0.14,
-            (z1 - z0) * 0.5,
+            segLen * 0.5,
             ceilY,
             upperWallMinY
           )
+        );
+        pushStaticBoxCaster(
+          interiorCasters,
+          cx,
+          cz,
+          rotSteps,
+          cwX,
+          upperWallMidY,
+          segMidZ,
+          0.24,
+          upperWallSpanH,
+          segLen
         );
       }
       // 3 room-to-room cross-partition walls per side (z = -7.8, 0.0, +7.8, spanning |x| ∈ [7.4, 16.8])
@@ -933,6 +1063,18 @@ export function createHotelGenerator(
             ceilY,
             upperWallMinY
           )
+        );
+        pushStaticBoxCaster(
+          interiorCasters,
+          cx,
+          cz,
+          rotSteps,
+          midRoomX,
+          upperWallMidY,
+          divZ,
+          RX_MAX - CX_WALL - 0.16,
+          upperWallSpanH,
+          0.24
         );
       }
     }
@@ -963,6 +1105,18 @@ export function createHotelGenerator(
             pushBox(marbleBoxes, cwX, fy + storyH * 0.5, pz, 0.56, storyH - 0.1, 0.56);
             pushBox(brassBoxes, cwX, fy + 0.32, pz, 0.64, 0.22, 0.64);
             pushBox(brassBoxes, cwX, fy + storyH - 0.28, pz, 0.64, 0.22, 0.64);
+            pushStaticBoxCaster(
+              interiorCasters,
+              cx,
+              cz,
+              rotSteps,
+              cwX,
+              fy + storyH * 0.5,
+              pz,
+              0.58,
+              storyH - 0.1,
+              0.58
+            );
           }
           // Warm Lobby parlor wainscoting along outer West & East walls (x = ±16.7)
           pushBox(mahoganyBoxes, side * (RX_MAX - 0.08), fy + 0.72, 0, 0.14, 1.44, 30.8);
@@ -1005,6 +1159,18 @@ export function createHotelGenerator(
           const headerH = wallH - 2.74;
           if (headerH > 0.15) {
             pushBox(giltBoxes, cwX, fy + 2.74 + headerH * 0.5, doorZ, 0.22, headerH, DOOR_HALF_W * 2);
+            pushStaticBoxCaster(
+              interiorCasters,
+              cx,
+              cz,
+              rotSteps,
+              cwX,
+              fy + 2.74 + headerH * 0.5,
+              doorZ,
+              0.24,
+              headerH,
+              DOOR_HALF_W * 2
+            );
           }
           pushBox(brassBoxes, cwX, fy + 1.38, doorZ - DOOR_HALF_W + 0.06, 0.26, 2.76, 0.10);
           pushBox(brassBoxes, cwX, fy + 1.38, doorZ + DOOR_HALF_W - 0.06, 0.26, 2.76, 0.10);
@@ -1059,6 +1225,8 @@ export function createHotelGenerator(
           const pilZ = bedHeadZ + (ri % 2 === 0 ? -0.42 : 0.42);
           pushBox(linenBoxes, bedX - 0.50, fy + 0.72, pilZ, 0.76, 0.14, 0.48);
           pushBox(linenBoxes, bedX + 0.50, fy + 0.72, pilZ, 0.76, 0.14, 0.48);
+          pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, bedX, fy + 0.36, bedSideZ, 2.12, 0.64, 2.50);
+          pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, bedX, fy + 0.88, bedHeadZ, 2.24, 1.48, 0.16);
 
           // Nightstand + glowing Art Deco brass table lamp flanking the bed
           const nsX = bedX - side * 1.52;
@@ -1073,6 +1241,7 @@ export function createHotelGenerator(
           pushBox(mahoganyBoxes, deskX, fy + 0.74, deskZ, 0.84, 0.08, 1.95);
           pushBox(mahoganyBoxes, deskX, fy + 0.36, deskZ - 0.78, 0.76, 0.70, 0.26);
           pushBox(mahoganyBoxes, deskX, fy + 0.36, deskZ + 0.78, 0.76, 0.70, 0.26);
+          pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, deskX, fy + 0.39, deskZ, 0.84, 0.78, 1.95);
           // Writing chair tucked in front of desk
           pushBox(mahoganyBoxes, deskX - side * 0.72, fy + 0.44, deskZ, 0.52, 0.08, 0.52);
           pushBox(mahoganyBoxes, deskX - side * 0.94, fy + 0.72, deskZ, 0.08, 0.62, 0.52);
@@ -1144,6 +1313,14 @@ export function createHotelGenerator(
           bulbMats.push(_instDummy.matrix.clone());
         }
       }
+      // Chandelier lower brass ring perimeter shadow casters (well below & radially clear of light origin y = cy - 1.6)
+      const lowRingY = cy - 3.5;
+      const lowR = 0.95;
+      const barLen = lowR * 1.72;
+      pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, 0, lowRingY, 3.4 - lowR, barLen, 0.14, 0.14);
+      pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, 0, lowRingY, 3.4 + lowR, barLen, 0.14, 0.14);
+      pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, -lowR, lowRingY, 3.4, 0.14, 0.14, barLen);
+      pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, lowR, lowRingY, 3.4, 0.14, 0.14, barLen);
     }
 
     // Coffered Atrium Ceiling & Illuminated Stained-Glass Skylight at y = ceilY
@@ -1234,7 +1411,7 @@ export function createHotelGenerator(
       pushStaticPrismCaster(interiorCasters, pedestalOccluder, cx, cz, rotSteps, 0, FTop + 0.43, 13.6);
     }
 
-    // One dim warm light anchor per chandelier (33% of previous brightness)
+    // One dim warm light anchor per chandelier (subtle unshadowed fill so shadowed chandelier cones cast crisp interior shadows)
     for (let i = 0; i < chandYs.length; i++) {
       pushLightAnchor(
         lightAnchors,
@@ -1245,7 +1422,7 @@ export function createHotelGenerator(
         chandYs[i] - 1.75,
         3.4,
         0xffc87a,
-        4.3,
+        2.2,
         28,
         1.4,
         i * 0.7,
@@ -1891,7 +2068,7 @@ export function createHotelGenerator(
     hotelInterior.rightDoorPivot = doors.rightDoorPivot;
     hotelInterior.doorCollider = doorCollider;
 
-    // Lobby interior furniture, desk, luggage, rubble & entrance jamb shadow casters
+    // Lobby interior furniture, desk, luggage, rubble, entrance jamb & outer shell wall shadow casters
     pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, -11.2, 0.72, 5.2, 1.3, 1.15, 6.6);
     pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, -11.2, 1.34, 5.2, 1.55, 0.14, 6.9);
     pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, -10.0, groundH / 2, 17.3, 13.8, groundH, 1.4);
@@ -1901,6 +2078,9 @@ export function createHotelGenerator(
     pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, 0, 4.44, 17.3, 6.05, 1.88, 0.34);
     pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, 0, 5.8, 17.3, 6.6, 1.2, 1.5);
     pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, 0, 0.19, 17.3, 6.1, 0.1, 1.55);
+    pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, -17.4, ceilY * 0.5, 0, 1.2, ceilY, 34);
+    pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, 17.4, ceilY * 0.5, 0, 1.2, ceilY, 34);
+    pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, 0, ceilY * 0.5, -16.4, 34.4, ceilY, 1.2);
     pushLuggageCasters(interiorCasters, cx, cz, rotSteps, 5.4, 0.21, 13.8, -0.45);
     for (let r = 0; r < lobbyRubbleInfos.length; r++) {
       const rb = lobbyRubbleInfos[r];
@@ -1979,11 +2159,11 @@ export function createHotelGenerator(
         0,
         -0.996,
         -0.087,
-        0.54,
-        1.22,
-        Math.max(24, blockChandSpacing + 10),
+        0.58,
+        1.38,
+        Math.max(28, blockChandSpacing + 13.5),
         0xffcf88,
-        0.35,
+        0.68,
         idx === blockChandYs.length - 1
       )
     );

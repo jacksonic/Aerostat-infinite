@@ -1267,11 +1267,18 @@ export function createCityGenerator(
         el.doorOpen = st.doorOpen;
         el.stoppedFloor = st.stoppedFloor;
         el.cabGroup.position.y = st.y;
-        el.cabDoorGroup.scale.x = THREE.MathUtils.lerp(1.0, 0.16, st.doorOpen);
+        const cabLeafScaleX = THREE.MathUtils.lerp(1.0, 0.14, st.doorOpen);
+        for (let c = 0; c < el.cabDoorGroup.children.length; c++) {
+          el.cabDoorGroup.children[c].scale.x = cabLeafScaleX;
+        }
 
         for (let f = 0; f < el.floorDoorGroups.length; f++) {
           const fOpen = st.stoppedFloor === f ? st.doorOpen : 0;
-          el.floorDoorGroups[f].scale.x = THREE.MathUtils.lerp(1.0, 0.16, fOpen);
+          const floorLeafScaleX = THREE.MathUtils.lerp(1.0, 0.14, fOpen);
+          const fGrp = el.floorDoorGroups[f];
+          for (let c = 0; c < fGrp.children.length; c++) {
+            fGrp.children[c].scale.x = floorLeafScaleX;
+          }
           const gateCol = el.floorGateColliders[f];
           gateCol.maxY = fOpen >= 0.45 ? -10 : el.floorYs[f] + 2.85;
         }
