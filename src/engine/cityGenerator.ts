@@ -119,6 +119,7 @@ import {
 import {
   BLUE_RAIL_Y,
   hasBlueTunnelAtBlock,
+  hasBlueTunnelFootprintAtBlock,
   isBlueLineStationBlock,
 } from './generators/blueLinePath';
 
@@ -1632,7 +1633,7 @@ export function createCityGenerator(
       }
     }
 
-    if (rec.hasBlueTunnel && currentFootY < -20.5) {
+    if ((rec.hasBlueTunnel || hasBlueTunnelFootprintAtBlock(bx, bz)) && currentFootY < -20.5) {
       return BLUE_RAIL_Y - 0.16;
     }
 

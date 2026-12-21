@@ -12,6 +12,7 @@ import {
 } from '../../types/world';
 import {
   BLUE_CEIL_Y,
+  BLUE_CENTER_SEG_BREAKS,
   BLUE_FLOOR_Y,
   BLUE_ISLAND_HALF_V,
   BLUE_MEZZ_Y,
@@ -131,27 +132,28 @@ export function getUnionBlueVaultGroundHeightAt(
   const r = Math.hypot(dx, dz);
   const ang = Math.atan2(dx, dz); // 0 at south apex (0, +4.5), + east, - west
   const absAng = Math.abs(ang);
-  if (absAng <= BLUE_UNION_VAULT_HALF_ANG + 0.14) {
+  if (absAng <= 1.08) {
     const inInnerGallery =
       r >= BLUE_UNION_INNER_GALLERY_R_MIN - 0.16 && r <= BLUE_UNION_INNER_GALLERY_R_MAX + 0.16;
     const inOuterGallery =
       r >= BLUE_UNION_OUTER_GALLERY_R_MIN - 0.16 && r <= BLUE_UNION_OUTER_GALLERY_R_MAX + 0.16;
     if (
-      absAng <= BLUE_UNION_PLAT_HALF_ANG + 0.04 &&
+      absAng <= BLUE_UNION_PLAT_HALF_ANG + 0.005 &&
       ((r >= BLUE_UNION_ISLAND_R_MIN - 0.16 && r <= BLUE_UNION_ISLAND_R_MAX + 0.16) ||
         inInnerGallery ||
         inOuterGallery)
     ) {
       consider(BLUE_FLOOR_Y);
     } else if (
-      absAng > BLUE_UNION_PLAT_HALF_ANG &&
-      absAng <= BLUE_UNION_VAULT_HALF_ANG + 0.02 &&
+      absAng > BLUE_UNION_PLAT_HALF_ANG + 0.005 &&
+      absAng <= BLUE_UNION_VAULT_HALF_ANG + 0.01 &&
       ((r >= 25.25 && r <= BLUE_UNION_INNER_GALLERY_R_MAX + 0.12) ||
         (r >= BLUE_UNION_OUTER_GALLERY_R_MIN - 0.12 && r <= 42.75))
     ) {
       // Smooth 3-step tunnel service stairs stepping down from outside gallery platforms into NE/NW tunnels
+      const stairEndAng = BLUE_UNION_PLAT_HALF_ANG + (BLUE_UNION_VAULT_HALF_ANG - BLUE_UNION_PLAT_HALF_ANG) * 0.80;
       const tStep = THREE.MathUtils.clamp(
-        (absAng - BLUE_UNION_PLAT_HALF_ANG) / (BLUE_UNION_VAULT_HALF_ANG - BLUE_UNION_PLAT_HALF_ANG),
+        (absAng - BLUE_UNION_PLAT_HALF_ANG) / (stairEndAng - BLUE_UNION_PLAT_HALF_ANG),
         0,
         1
       );
@@ -458,10 +460,95 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
   });
 
   // ===========================================================================
-  // 1. CURVED / STRAIGHT BLUE LINE SUBTERRANEAN TUNNELS (any block on the loop)
+  // 1. CURVED / STRAIGHT BLUE LINE SUBTERRANEAN TUNNELS (watertight swept prisms!)
   // ===========================================================================
   const _pt0: BlueTrackPoint = { x: 0, z: 0, tx: 0, tz: 0, nx: 0, nz: 0, curvature: 0 };
-  const _pt1: BlueTrackPoint = { x: 0, z: 0, tx: 0, tz: 0, nx: 0, nz: 0, curvature: 0 };
+
+  interface BlueSweptRing {
+    x: number; // block-local X (pt.x - cx)
+    z: number; // block-local Z (pt.z - cz)
+    nx: number;
+    nz: number;
+    s: number; // world arc length for seamless cross-block UVs
+  }
+
+  /**
+   * Builds a smooth watertight swept prism along Blue Line centerline rings.
+   * Basis (T, U, N) is right-handed (T x U = +N, N x T = +U), so every quad has exact outward CCW normals.
+   * Internal start/end caps are omitted so adjacent tunnel blocks meet edge-to-edge with zero seams or z-fighting.
+   */
+  const buildBlueSweptPrism = (
+    rings: readonly BlueSweptRing[],
+    v0: number,
+    v1: number,
+    y0: number,
+    y1: number,
+    uvScale = 10
+  ): THREE.BufferGeometry => {
+    const segCount = rings.length - 1;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const vW = Math.abs(v1 - v0) / uvScale;
+    const vH = Math.abs(y1 - y0) / uvScale;
+
+    const pushQuad = (
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      cxQ: number,
+      cyQ: number,
+      czQ: number,
+      dx: number,
+      dy: number,
+      dz: number,
+      ua: number,
+      va: number,
+      ub: number,
+      vb: number,
+      uc: number,
+      vc: number,
+      ud: number,
+      vd: number
+    ) => {
+      positions.push(ax, ay, az, bx, by, bz, cxQ, cyQ, czQ);
+      positions.push(ax, ay, az, cxQ, cyQ, czQ, dx, dy, dz);
+      uvs.push(ua, va, ub, vb, uc, vc, ua, va, uc, vc, ud, vd);
+    };
+
+    for (let i = 0; i < segCount; i++) {
+      const a = rings[i];
+      const b = rings[i + 1];
+      const u0 = a.s / uvScale;
+      const u1 = b.s / uvScale;
+
+      const a0x = a.x + a.nx * v0;
+      const a0z = a.z + a.nz * v0;
+      const a1x = a.x + a.nx * v1;
+      const a1z = a.z + a.nz * v1;
+      const b0x = b.x + b.nx * v0;
+      const b0z = b.z + b.nz * v0;
+      const b1x = b.x + b.nx * v1;
+      const b1z = b.z + b.nz * v1;
+
+      // Top face (+Y)
+      pushQuad(a0x, y1, a0z, a1x, y1, a1z, b1x, y1, b1z, b0x, y1, b0z, u0, 0, u0, vW, u1, vW, u1, 0);
+      // Bottom face (-Y)
+      pushQuad(a0x, y0, a0z, b0x, y0, b0z, b1x, y0, b1z, a1x, y0, a1z, u0, 0, u1, 0, u1, vW, u0, vW);
+      // Outer face (+N at v1)
+      pushQuad(a1x, y0, a1z, b1x, y0, b1z, b1x, y1, b1z, a1x, y1, a1z, u0, 0, u1, 0, u1, vH, u0, vH);
+      // Inner face (-N at v0)
+      pushQuad(a0x, y0, a0z, a0x, y1, a0z, b0x, y1, b0z, b0x, y0, b0z, u0, 0, u0, vH, u1, vH, u1, 0);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.computeVertexNormals();
+    return geo;
+  };
 
   function attachBlueLineTunnel(rec: CityBlockRecord, rng: () => number): void {
     const slices = getBlueTunnelSlicesForBlock(rec.bx, rec.bz);
@@ -478,7 +565,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       return g;
     };
 
-    const addChordBox = (
+    const addLocalBox = (
       parent: THREE.Object3D,
       mat: THREE.Material,
       w: number,
@@ -496,94 +583,153 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       parent.add(m);
     };
 
+    const addSweptMesh = (
+      rings: readonly BlueSweptRing[],
+      mat: THREE.Material,
+      v0: number,
+      v1: number,
+      y0: number,
+      y1: number,
+      uvScale = 10
+    ) => {
+      const geo = regTmp(buildBlueSweptPrism(rings, v0, v1, y0, y1, uvScale));
+      const m = new THREE.Mesh(geo, mat);
+      m.receiveShadow = true;
+      bakeGroup.add(m);
+    };
+
     if (!rec.tunnelLights) rec.tunnelLights = [];
-    const wallH = BLUE_CEIL_Y - (BLUE_RAIL_Y - 0.3); // ~6.47m
-    const wallMidY = (BLUE_CEIL_Y + (BLUE_RAIL_Y - 0.3)) * 0.5;
-    let sconceAccum = 0;
+    const wallH = BLUE_CEIL_Y - (BLUE_RAIL_Y - 0.30); // ~6.47m
+    const wallMidY = (BLUE_CEIL_Y + (BLUE_RAIL_Y - 0.30)) * 0.5;
+    const slabHalfV = BLUE_TUNNEL_HALF_V + 0.40;
 
     for (let si = 0; si < slices.length; si++) {
       const { s0, s1 } = slices[si];
-      const totalSpan = s1 - s0;
-      evalBlueCenterlinePoint((s0 + s1) * 0.5, _pt0);
-      const isCurved = Math.abs(_pt0.curvature) > 1e-4;
-      const stepLen = isCurved ? 5.2 : 12.0;
-      const numChords = Math.max(1, Math.ceil(totalSpan / stepLen));
-      const ds = totalSpan / numChords;
+      if (s1 <= s0 + 0.01) continue;
 
-      for (let ci = 0; ci < numChords; ci++) {
-        const sa = s0 + ci * ds;
-        const sb = sa + ds;
-        evalBlueCenterlinePoint(sa, _pt0);
-        evalBlueCenterlinePoint(sb, _pt1);
+      // 1. Build exact adaptive sample stations along [s0, s1], pinning every curve<->line tangent break!
+      const breaks: number[] = [s0];
+      for (let bi = 0; bi < BLUE_CENTER_SEG_BREAKS.length; bi++) {
+        const sb = BLUE_CENTER_SEG_BREAKS[bi];
+        if (sb > s0 + 0.05 && sb < s1 - 0.05) {
+          breaks.push(sb);
+        }
+      }
+      breaks.push(s1);
 
-        const mx = (_pt0.x + _pt1.x) * 0.5;
-        const mz = (_pt0.z + _pt1.z) * 0.5;
-        const dx = _pt1.x - _pt0.x;
-        const dz = _pt1.z - _pt0.z;
-        const chordLen = Math.max(0.5, Math.hypot(dx, dz));
-        const tx = dx / chordLen;
-        const tz = dz / chordLen;
-        const yaw = Math.atan2(-tz, tx);
-        const padLen = chordLen + (isCurved ? 0.85 : 0.25);
+      const rings: BlueSweptRing[] = [];
+      for (let bi = 0; bi < breaks.length - 1; bi++) {
+        const sub0 = breaks[bi];
+        const sub1 = breaks[bi + 1];
+        const span = sub1 - sub0;
+        if (span <= 0.005) continue;
+        evalBlueCenterlinePoint((sub0 + sub1) * 0.5, _pt0);
+        const absK = Math.abs(_pt0.curvature);
+        // Dense smooth rings on Union's R=34m curves (~1.8m), medium curves (~3.5m), clean spans on straights (~14m)
+        const maxStep = absK > 0.015 ? 1.8 : absK > 1e-4 ? 3.5 : 14.0;
+        const nSteps = Math.max(1, Math.ceil(span / maxStep));
+        const startIdx = rings.length === 0 ? 0 : 1;
+        for (let k = startIdx; k <= nSteps; k++) {
+          const sk = sub0 + (span * k) / nSteps;
+          evalBlueCenterlinePoint(sk, _pt0);
+          rings.push({
+            x: _pt0.x - cx,
+            z: _pt0.z - cz,
+            nx: _pt0.nx,
+            nz: _pt0.nz,
+            s: sk,
+          });
+        }
+      }
+      if (rings.length < 2) continue;
 
-        const segGrp = new THREE.Group();
-        segGrp.position.set(mx - cx, 0, mz - cz);
-        segGrp.rotation.y = yaw;
-        bakeGroup.add(segGrp);
+      // 2. Smooth watertight swept floor, ceiling, walls, unified royal-blue mosaic stripes, ballast & steel rails!
+      // All vertical elevations match Union Curved Vault & Intermediate Stations to the exact millimeter (ZERO vertical offsets!)
+      addSweptMesh(rings, mats.sootConcrete, -slabHalfV, slabHalfV, BLUE_RAIL_Y - 0.52, BLUE_RAIL_Y - 0.16, 12);
+      addSweptMesh(rings, mats.sootConcrete, -slabHalfV, slabHalfV, BLUE_CEIL_Y, BLUE_CEIL_Y + 0.45, 12);
 
-        // Floor slab, ceiling slab, outer subway tile walls + royal-blue stripe band
-        addChordBox(segGrp, mats.sootConcrete, padLen, 0.36, BLUE_TUNNEL_HALF_V * 2 + 0.8, 0, BLUE_RAIL_Y - 0.34, 0, 12);
-        addChordBox(segGrp, mats.sootConcrete, padLen, 0.45, BLUE_TUNNEL_HALF_V * 2 + 0.8, 0, BLUE_CEIL_Y + 0.225, 0, 12);
-
-        for (const side of [-1, 1] as const) {
-          addChordBox(segGrp, mats.subwayTileWall, padLen, wallH, 0.44, 0, wallMidY, side * BLUE_TUNNEL_HALF_V, 14);
-          addChordBox(segGrp, blueMosaicMat, padLen, 0.42, 0.08, 0, BLUE_FLOOR_Y + 2.35, side * (BLUE_TUNNEL_HALF_V - 0.24), 10);
-
-          // Ballast bed, steel rails & cross-ties on Track 0 (v=-5.2) & Track 1 (v=+5.2)
-          const tv = side * BLUE_TRACK_HALF_SEP;
-          addChordBox(segGrp, mats.gravelBallast, padLen, 0.24, 3.8, 0, BLUE_RAIL_Y - 0.14, tv, 8);
-          addChordBox(segGrp, mats.streetcarRailSteel, padLen, 0.14, 0.11, 0, BLUE_RAIL_Y - 0.02, tv - 0.72, 4);
-          addChordBox(segGrp, mats.streetcarRailSteel, padLen, 0.14, 0.11, 0, BLUE_RAIL_Y - 0.02, tv + 0.72, 4);
-
-          const tieCount = Math.max(2, Math.round(chordLen / 1.55));
-          for (let ti = 0; ti < tieCount; ti++) {
-            const tu = -chordLen * 0.5 + ((ti + 0.5) / tieCount) * chordLen;
-            addChordBox(segGrp, mats.weatheredWood, 0.24, 0.10, 2.45, tu, BLUE_RAIL_Y - 0.08, tv, 4);
-          }
-
-          // Tunnel wall OBB colliders
-          const [wxW, wzW] = localRotatedToWorldXZ(0, side * BLUE_TUNNEL_HALF_V, mx, mz, yaw);
-          rec.colliders.push(
-            localRotatedBoxToWorldOBB(wxW, wzW, yaw, 0, 0, padLen * 0.5, 0.34, BLUE_CEIL_Y, BLUE_RAIL_Y - 0.5)
-          );
+      for (const side of [-1, 1] as const) {
+        const wInner = BLUE_TUNNEL_HALF_V - 0.22;
+        const wOuter = BLUE_TUNNEL_HALF_V + 0.22;
+        if (side < 0) {
+          addSweptMesh(rings, mats.subwayTileWall, -wOuter, -wInner, BLUE_RAIL_Y - 0.30, BLUE_CEIL_Y, 14);
+          addSweptMesh(rings, blueMosaicMat, -wInner + 0.01, -wInner + 0.07, BLUE_FLOOR_Y + 2.35, BLUE_FLOOR_Y + 2.85, 10);
+        } else {
+          addSweptMesh(rings, mats.subwayTileWall, wInner, wOuter, BLUE_RAIL_Y - 0.30, BLUE_CEIL_Y, 14);
+          addSweptMesh(rings, blueMosaicMat, wInner - 0.07, wInner - 0.01, BLUE_FLOOR_Y + 2.35, BLUE_FLOOR_Y + 2.85, 10);
         }
 
-        // Central riveted steel support columns between tracks (v = 0)
-        addChordBox(segGrp, mats.rustedIron, 0.36, wallH - 0.2, 0.36, 0, wallMidY, 0, 6);
+        // Track 0 (v=-5.2) & Track 1 (v=+5.2) continuous swept ballast bed & twin steel rails
+        const tv = side * BLUE_TRACK_HALF_SEP;
+        addSweptMesh(rings, mats.gravelBallast, tv - 1.75, tv + 1.75, BLUE_RAIL_Y - 0.24, BLUE_RAIL_Y - 0.04, 8);
+        addSweptMesh(rings, mats.streetcarRailSteel, tv - 0.77, tv - 0.66, BLUE_RAIL_Y - 0.08, BLUE_RAIL_Y + 0.04, 4);
+        addSweptMesh(rings, mats.streetcarRailSteel, tv + 0.66, tv + 0.77, BLUE_RAIL_Y - 0.08, BLUE_RAIL_Y + 0.04, 4);
+      }
+
+      // 3. Tight OBB colliders following every swept tunnel wall segment
+      for (let ri = 0; ri < rings.length - 1; ri++) {
+        const a = rings[ri];
+        const b = rings[ri + 1];
+        const mxW = cx + (a.x + b.x) * 0.5;
+        const mzW = cz + (a.z + b.z) * 0.5;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const segLen = Math.max(0.25, Math.hypot(dx, dz));
+        const yaw = Math.atan2(-dz, dx);
+        for (const side of [-1, 1] as const) {
+          const [wxW, wzW] = localRotatedToWorldXZ(0, side * BLUE_TUNNEL_HALF_V, mxW, mzW, yaw);
+          rec.colliders.push(
+            localRotatedBoxToWorldOBB(wxW, wzW, yaw, 0, 0, segLen * 0.5 + 0.12, 0.34, BLUE_CEIL_Y, BLUE_RAIL_Y - 0.5)
+          );
+        }
+      }
+
+      // 4. World-phase-aligned wooden cross-ties along both tracks (seamless spacing across block boundaries!)
+      const tieSpacing = 1.5;
+      const firstTieS = Math.ceil(s0 / tieSpacing) * tieSpacing;
+      for (let ts = firstTieS; ts < s1 - 0.15; ts += tieSpacing) {
+        evalBlueCenterlinePoint(ts, _pt0);
+        const yaw = Math.atan2(-_pt0.tz, _pt0.tx);
+        const tGrp = new THREE.Group();
+        tGrp.position.set(_pt0.x - cx, BLUE_RAIL_Y - 0.08, _pt0.z - cz);
+        tGrp.rotation.y = yaw;
+        addLocalBox(tGrp, mats.weatheredWood, 0.24, 0.10, 2.45, 0, 0, -BLUE_TRACK_HALF_SEP, 4);
+        addLocalBox(tGrp, mats.weatheredWood, 0.24, 0.10, 2.45, 0, 0, BLUE_TRACK_HALF_SEP, 4);
+        bakeGroup.add(tGrp);
+      }
+
+      // 5. World-phase-aligned central support columns, warm wall sconces & cone lights
+      const colSpacing = 12.0;
+      const firstColS = Math.ceil((s0 + 1.5) / colSpacing) * colSpacing;
+      let colIdx = 0;
+      for (let cs = firstColS; cs < s1 - 1.5; cs += colSpacing) {
+        evalBlueCenterlinePoint(cs, _pt0);
+        const yaw = Math.atan2(-_pt0.tz, _pt0.tx);
+        const cGrp = new THREE.Group();
+        cGrp.position.set(_pt0.x - cx, 0, _pt0.z - cz);
+        cGrp.rotation.y = yaw;
+        addLocalBox(cGrp, mats.rustedIron, 0.36, wallH - 0.16, 0.36, 0, wallMidY, 0, 6);
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(mx, mz, yaw, 0, 0, 0.24, 0.24, BLUE_CEIL_Y, BLUE_RAIL_Y - 0.4)
+          localRotatedBoxToWorldOBB(_pt0.x, _pt0.z, yaw, 0, 0, 0.24, 0.24, BLUE_CEIL_Y, BLUE_RAIL_Y - 0.4)
         );
 
-        // Periodic warm/sapphire tunnel wall sconces & cone lights
-        sconceAccum += chordLen;
-        if (sconceAccum >= 16.0 || ci === 0) {
-          sconceAccum = 0;
+        // Warm wall sconces & subtle sapphire beacon on every second column (~24m spacing)
+        if (Math.round(cs / colSpacing) % 2 === 0) {
           for (const side of [-1, 1] as const) {
             const sv = side * (BLUE_TUNNEL_HALF_V - 0.38);
-            addChordBox(segGrp, mats.agedBrass, 0.32, 0.16, 0.22, 0, BLUE_FLOOR_Y + 3.25, sv, 4);
+            addLocalBox(cGrp, mats.agedBrass, 0.32, 0.16, 0.22, 0, BLUE_FLOOR_Y + 3.25, sv, 4);
             const bulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.14, 7, 6)), mats.windowWarmLit);
             bulb.position.set(0, BLUE_FLOOR_Y + 3.10, sv);
-            segGrp.add(bulb);
+            cGrp.add(bulb);
           }
-          // Subtle glowing blue tunnel marker beacon on central column
           const beacon = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.10, 6, 6)), blueSigMat);
           beacon.position.set(0, BLUE_FLOOR_Y + 2.6, 0.24);
-          segGrp.add(beacon);
+          cGrp.add(beacon);
 
           pushLightAnchor(
             rec.lightAnchors,
-            mx,
-            mz,
+            _pt0.x,
+            _pt0.z,
             0,
             0,
             BLUE_FLOOR_Y + 3.2,
@@ -599,10 +745,10 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
           );
           rec.tunnelLights.push(
             makeBlueConeLight(
-              `blue_tun_${rec.key}_${si}_${ci}`,
-              mx,
+              `blue_tun_${rec.key}_${si}_${colIdx}`,
+              _pt0.x,
               BLUE_FLOOR_Y + 4.4,
-              mz,
+              _pt0.z,
               0,
               -1,
               0,
@@ -614,6 +760,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
             )
           );
         }
+        bakeGroup.add(cGrp);
+        colIdx++;
       }
     }
 
@@ -627,10 +775,10 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
 
     rec.hasBlueTunnel = true;
     rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, BLUE_RAIL_Y - 2.0);
-    rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 44);
-    rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 44);
-    rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 44);
-    rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 44);
+    rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 46);
+    rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 46);
+    rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 46);
+    rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 46);
   }
 
   // ===========================================================================
@@ -853,21 +1001,21 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     // Choose stair direction so the lower stairwell pit always opens away from Flight 2 in the NW quadrant (-X, -Z)
     const stairDir: 1 | -1 = spec.tx < -0.15 && spec.tz < -0.15 ? -1 : 1;
 
-    // Concrete sub-floor across full station footprint + Track 0 & Track 1 ballast, sleepers, steel rails
-    addLocalBox(stGrp, mats.sootConcrete, hallLen + 0.6, 0.36, hallHalfV * 2 + 0.8, 0, BLUE_RAIL_Y - 0.34, 0, 14);
+    // Concrete sub-floor across full station footprint + Track 0 & Track 1 ballast, sleepers, steel rails (flush with swept tunnels!)
+    addLocalBox(stGrp, mats.sootConcrete, hallLen, 0.36, hallHalfV * 2 + 0.8, 0, BLUE_RAIL_Y - 0.34, 0, 14);
     for (const side of [-1, 1] as const) {
       const tv = side * BLUE_TRACK_HALF_SEP;
-      addLocalBox(stGrp, mats.gravelBallast, hallLen + 0.6, 0.24, 3.6, 0, BLUE_RAIL_Y - 0.14, tv, 12);
-      addLocalBox(stGrp, mats.streetcarRailSteel, hallLen + 0.6, 0.14, 0.11, 0, BLUE_RAIL_Y - 0.02, tv - 0.72, 6);
-      addLocalBox(stGrp, mats.streetcarRailSteel, hallLen + 0.6, 0.14, 0.11, 0, BLUE_RAIL_Y - 0.02, tv + 0.72, 6);
+      addLocalBox(stGrp, mats.gravelBallast, hallLen, 0.20, 3.5, 0, BLUE_RAIL_Y - 0.14, tv, 12);
+      addLocalBox(stGrp, mats.streetcarRailSteel, hallLen, 0.12, 0.11, 0, BLUE_RAIL_Y - 0.02, tv - 0.715, 6);
+      addLocalBox(stGrp, mats.streetcarRailSteel, hallLen, 0.12, 0.11, 0, BLUE_RAIL_Y - 0.02, tv + 0.715, 6);
       for (let tu = -hallHalfU + 0.75; tu <= hallHalfU - 0.5; tu += 1.5) {
         addLocalBox(stGrp, mats.weatheredWood, 0.24, 0.10, 2.45, tu, BLUE_RAIL_Y - 0.08, tv, 4);
       }
 
-      // Outer tiled station walls + Royal Sapphire Mosaic band & dark navy dado
-      addLocalBox(stGrp, mats.subwayTileWall, hallLen + 0.6, wallH, 0.45, 0, wallMidY, side * hallHalfV, 16);
-      addLocalBox(stGrp, blueMosaicMat, hallLen + 0.2, 0.52, 0.08, 0, BLUE_FLOOR_Y + 2.55, side * (hallHalfV - 0.25), 12);
-      addLocalBox(stGrp, blueDarkTrimMat, hallLen + 0.2, 0.95, 0.08, 0, BLUE_FLOOR_Y + 0.48, side * (hallHalfV - 0.25), 10);
+      // Outer tiled station walls + Royal Sapphire Mosaic band & dark navy dado (exact vertical match with tunnels!)
+      addLocalBox(stGrp, mats.subwayTileWall, hallLen, wallH, 0.45, 0, wallMidY, side * hallHalfV, 16);
+      addLocalBox(stGrp, blueMosaicMat, hallLen, 0.50, 0.08, 0, BLUE_FLOOR_Y + 2.60, side * (hallHalfV - 0.25), 12);
+      addLocalBox(stGrp, blueDarkTrimMat, hallLen, 0.95, 0.08, 0, BLUE_FLOOR_Y + 0.48, side * (hallHalfV - 0.25), 10);
 
       // Outer station wall OBB colliders
       rec.colliders.push(
@@ -1498,9 +1646,9 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     // 4. Curved Vault Outer Walls (R = 23.35 & R = 44.65) with Offset Royal Sapphire Mosaic Bands & Wall Colliders
     addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN - 0.45, BLUE_UNION_INNER_GALLERY_R_MIN, BLUE_RAIL_Y - 0.35, vaultCeilY, -vaultHalfA, vaultHalfA, 28, mats.subwayTileWall);
     addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX, BLUE_UNION_OUTER_GALLERY_R_MAX + 0.45, BLUE_RAIL_Y - 0.35, vaultCeilY, -vaultHalfA, vaultHalfA, 28, mats.subwayTileWall);
-    // Offset 0.01m proud of curved wall faces to prevent back-face coplanarity
-    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.09, BLUE_FLOOR_Y + 2.35, BLUE_FLOOR_Y + 2.90, -vaultHalfA, vaultHalfA, 28, blueMosaicMat);
-    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.09, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, BLUE_FLOOR_Y + 2.35, BLUE_FLOOR_Y + 2.90, -vaultHalfA, vaultHalfA, 28, blueMosaicMat);
+    // Offset 0.01m proud of curved wall faces to prevent back-face coplanarity (exact vertical match with tunnels!)
+    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.09, BLUE_FLOOR_Y + 2.35, BLUE_FLOOR_Y + 2.85, -vaultHalfA, vaultHalfA, 28, blueMosaicMat);
+    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.09, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, BLUE_FLOOR_Y + 2.35, BLUE_FLOOR_Y + 2.85, -vaultHalfA, vaultHalfA, 28, blueMosaicMat);
 
     // Segmented OBB colliders along curved vault walls
     const wallColSegs = 12;
@@ -1521,13 +1669,13 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
 
     // 5. Curved Twin Steel Tracks (R_inner = 28.8m Track 1 & R_outer = 39.2m Track 0) + Radial Wooden Sleepers
     for (const rTrack of [BLUE_UNION_ARC_R - BLUE_TRACK_HALF_SEP, BLUE_UNION_ARC_R + BLUE_TRACK_HALF_SEP]) {
-      addCurvedArcSlab(rTrack - 1.75, rTrack + 1.75, BLUE_RAIL_Y - 0.24, BLUE_RAIL_Y - 0.04, -vaultHalfA - 0.05, vaultHalfA + 0.05, 32, mats.gravelBallast);
-      addCurvedArcSlab(rTrack - 0.77, rTrack - 0.66, BLUE_RAIL_Y - 0.08, BLUE_RAIL_Y + 0.04, -vaultHalfA - 0.05, vaultHalfA + 0.05, 36, mats.streetcarRailSteel);
-      addCurvedArcSlab(rTrack + 0.66, rTrack + 0.77, BLUE_RAIL_Y - 0.08, BLUE_RAIL_Y + 0.04, -vaultHalfA - 0.05, vaultHalfA + 0.05, 36, mats.streetcarRailSteel);
+      addCurvedArcSlab(rTrack - 1.75, rTrack + 1.75, BLUE_RAIL_Y - 0.24, BLUE_RAIL_Y - 0.04, -vaultHalfA, vaultHalfA, 32, mats.gravelBallast);
+      addCurvedArcSlab(rTrack - 0.77, rTrack - 0.66, BLUE_RAIL_Y - 0.08, BLUE_RAIL_Y + 0.04, -vaultHalfA, vaultHalfA, 36, mats.streetcarRailSteel);
+      addCurvedArcSlab(rTrack + 0.66, rTrack + 0.77, BLUE_RAIL_Y - 0.08, BLUE_RAIL_Y + 0.04, -vaultHalfA, vaultHalfA, 36, mats.streetcarRailSteel);
 
-      const tieCount = Math.round((rTrack * (vaultHalfA * 2 + 0.1)) / 1.45);
+      const tieCount = Math.round((rTrack * (vaultHalfA * 2)) / 1.45);
       for (let i = 0; i < tieCount; i++) {
-        const a = -vaultHalfA - 0.04 + ((vaultHalfA * 2 + 0.08) * (i + 0.5)) / tieCount;
+        const a = -vaultHalfA + ((vaultHalfA * 2) * (i + 0.5)) / tieCount;
         const tGrp = new THREE.Group();
         tGrp.position.set(BLUE_UNION_ARC_CX + rTrack * Math.sin(a), BLUE_RAIL_Y - 0.08, BLUE_UNION_ARC_CZ + rTrack * Math.cos(a));
         tGrp.rotation.y = a;
@@ -1614,10 +1762,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       const pGrp = new THREE.Group();
       pGrp.position.set(BLUE_UNION_ARC_CX, 0, BLUE_UNION_ARC_CZ);
       pGrp.rotation.y = a;
-      // Seal outer gallery ends beyond ±8.75m track envelope so tunnel mouths frame cleanly
+      // Seal outer gallery ends beyond ±8.75m track envelope + ceiling step spandrel (-18.85..-18.55) so tunnel mouths frame cleanly
       addBox(pGrp, mats.subwayTileWall, 0.48, wallH, 1.75, 0, (vaultCeilY + BLUE_RAIL_Y - 0.3) * 0.5, BLUE_UNION_INNER_GALLERY_R_MIN + 0.85, 8);
       addBox(pGrp, mats.subwayTileWall, 0.48, wallH, 1.75, 0, (vaultCeilY + BLUE_RAIL_Y - 0.3) * 0.5, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.85, 8);
-      addBox(pGrp, mats.agedBrass, 0.54, 0.24, 17.6, 0, vaultCeilY - 0.12, BLUE_UNION_ARC_R, 10);
+      addBox(pGrp, mats.limestone, 0.48, vaultCeilY - BLUE_CEIL_Y + 0.10, 17.8, 0, (vaultCeilY + BLUE_CEIL_Y) * 0.5, BLUE_UNION_ARC_R, 10);
+      addBox(pGrp, mats.agedBrass, 0.56, 0.22, 17.6, 0, BLUE_CEIL_Y - 0.06, BLUE_UNION_ARC_R, 10);
       bakeGroup.add(pGrp);
 
       // Walkable Steel-Framed Tunnel Service Doors at the ends (a = ±platHalfA) of BOTH curved outside gallery platforms!
@@ -1633,11 +1782,46 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       dSignGrp.rotation.y = doorAng;
       undergroundGroup.add(dSignGrp);
 
-      const galleryDoors: Array<{ rCenter: number; rTrackEdge: number; rWallEdge: number }> = [
-        { rCenter: 25.95, rTrackEdge: 26.55, rWallEdge: 25.35 }, // Inner gallery tunnel-aligned opening
-        { rCenter: 42.05, rTrackEdge: 41.45, rWallEdge: 42.65 }, // Outer gallery tunnel-aligned opening
+      const galleryDoors: Array<{
+        rCenter: number;
+        rTrackEdge: number;
+        rWallEdge: number;
+        cheekMidR: number;
+        cheekW: number;
+        edgeBarR: number;
+        edgeBarW: number;
+      }> = [
+        {
+          rCenter: 25.95,
+          rTrackEdge: 26.55,
+          rWallEdge: 25.35,
+          cheekMidR: 24.475,
+          cheekW: 1.75,
+          edgeBarR: 26.70,
+          edgeBarW: 0.30,
+        }, // Inner gallery tunnel-aligned opening
+        {
+          rCenter: 42.05,
+          rTrackEdge: 41.45,
+          rWallEdge: 42.65,
+          cheekMidR: 43.525,
+          cheekW: 1.75,
+          edgeBarR: 41.30,
+          edgeBarW: 0.30,
+        }, // Outer gallery tunnel-aligned opening
       ];
       for (const gd of galleryDoors) {
+        // Side bulkhead cheek & track-edge safety barrier framing the service door cleanly onto the 3 curved steps
+        const cheekH = vaultCeilY - BLUE_FLOOR_Y;
+        addBox(dPortalGrp, mats.subwayTileWall, 0.26, cheekH, gd.cheekW, 0, BLUE_FLOOR_Y + cheekH * 0.5, gd.cheekMidR, 8);
+        addBox(dPortalGrp, blueDarkTrimMat, 0.14, 1.05, gd.edgeBarW, 0, BLUE_FLOOR_Y + 0.525, gd.edgeBarR, 4);
+        addBox(dPortalGrp, mats.agedBrass, 0.18, 0.08, gd.edgeBarW + 0.04, 0, BLUE_FLOOR_Y + 1.07, gd.edgeBarR, 4);
+        const cheekWx = cx + BLUE_UNION_ARC_CX + gd.cheekMidR * Math.sin(doorAng);
+        const cheekWz = cz + BLUE_UNION_ARC_CZ + gd.cheekMidR * Math.cos(doorAng);
+        colliders.push(
+          localRotatedBoxToWorldOBB(cheekWx, cheekWz, doorAng, 0, 0, 0.18, gd.cheekW * 0.5, vaultCeilY, BLUE_FLOOR_Y - 0.2)
+        );
+
         // Steel jambs & lintel
         addBox(dPortalGrp, mats.rustedIron, 0.20, doorH, 0.14, 0, BLUE_FLOOR_Y + doorH * 0.5, gd.rTrackEdge, 4);
         addBox(dPortalGrp, mats.rustedIron, 0.20, doorH, 0.14, 0, BLUE_FLOOR_Y + doorH * 0.5, gd.rWallEdge, 4);
@@ -1657,14 +1841,14 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         uSvcSign.position.set(-sgn * 0.16, BLUE_FLOOR_Y + doorH + 0.12, gd.rCenter);
         dSignGrp.add(uSvcSign);
 
-        // 3 curved service steps descending from platHalfA (BLUE_FLOOR_Y) down to vaultHalfA (BLUE_RAIL_Y - 0.16)
-        const stepCount = 4;
-        const aSpan = vaultHalfA - platHalfA;
+        // 3 solid curved service steps descending from platHalfA (BLUE_FLOOR_Y) smoothly onto tunnel sub-floor (BLUE_RAIL_Y - 0.16)
+        const stepCount = 3;
+        const aSpan = (vaultHalfA - platHalfA) * 0.80;
         const yDrop = BLUE_FLOOR_Y - (BLUE_RAIL_Y - 0.16);
         for (let si = 0; si < stepCount; si++) {
           const sa0 = sgn * (platHalfA + (aSpan * si) / stepCount);
           const sa1 = sgn * (platHalfA + (aSpan * (si + 1)) / stepCount);
-          const syTop = BLUE_FLOOR_Y - (yDrop * (si + 1)) / stepCount;
+          const syTop = BLUE_FLOOR_Y - (yDrop * (si + 1)) / (stepCount + 1);
           addCurvedArcSlab(
             Math.min(gd.rTrackEdge, gd.rWallEdge),
             Math.max(gd.rTrackEdge, gd.rWallEdge),

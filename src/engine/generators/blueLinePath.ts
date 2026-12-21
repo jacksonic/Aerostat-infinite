@@ -733,63 +733,106 @@ export function evalBlueTrackPoint(
   );
 }
 
+// Exact arc-length transition points (line <-> arc boundaries) for smooth swept tunnel tessellation
+export const BLUE_CENTER_SEG_BREAKS: readonly number[] = _built.centerSegs.map((seg) => seg.sStart);
+
 // =============================================================================
 // Per-Block Tunnel Spatial Index (precomputed once for O(1) lookup per block!)
 // =============================================================================
 const _tunnelSlicesByBlock = new Map<string, BlueTunnelSlice[]>();
+// Expanded footprint including any neighboring block overlapped by the ±8.75m tunnel envelope
+const _tunnelFootprintBlocks = new Set<string>();
 
 function buildTunnelBlockIndex(): void {
-  const step = 2.0;
   const pt: BlueTrackPoint = { x: 0, z: 0, tx: 0, tz: 0, nx: 0, nz: 0, curvature: 0 };
-  const unionSkipHalfS = BLUE_UNION_ARC_R * BLUE_UNION_VAULT_HALF_ANG; // ~27.2m from Union apex
+  const unionSkipHalfS = BLUE_UNION_ARC_R * BLUE_UNION_VAULT_HALF_ANG; // exact Union Vault portal arc length (~27.2m)
 
-  const isInsideStationHall = (s: number): boolean => {
-    // Union curved vault spans [-unionSkipHalfS, +unionSkipHalfS] around s = 0
-    if (s < unionSkipHalfS || s > BLUE_CENTERLINE_LEN - unionSkipHalfS) return true;
-    for (let i = 1; i < BLUE_LINE_STATIONS.length; i++) {
-      if (Math.abs(s - BLUE_LINE_STATIONS[i].sCenter) < BLUE_PLAT_HALF_U) return true;
-    }
-    return false;
-  };
-
-  let curKey = '';
-  let curStart = -1;
-  let lastS = -1;
-
-  const flush = () => {
-    if (curKey && curStart >= 0 && lastS > curStart + 0.25) {
-      let arr = _tunnelSlicesByBlock.get(curKey);
-      if (!arr) {
-        arr = [];
-        _tunnelSlicesByBlock.set(curKey, arr);
-      }
-      // Small 0.55m seam overlap so curved block-boundary tunnel chords join watertight
-      arr.push({ s0: Math.max(0, curStart - 0.55), s1: Math.min(BLUE_CENTERLINE_LEN, lastS + 0.55) });
-    }
-    curKey = '';
-    curStart = -1;
-    lastS = -1;
-  };
-
-  const numSteps = Math.ceil(BLUE_CENTERLINE_LEN / step);
-  for (let i = 0; i <= numSteps; i++) {
-    const s = Math.min(BLUE_CENTERLINE_LEN, i * step);
-    if (isInsideStationHall(s)) {
-      flush();
-      continue;
-    }
-    evalBlueCenterlinePoint(s, pt);
-    const bx = Math.round(pt.x / GRID_STEP);
-    const bz = Math.round(pt.z / GRID_STEP);
-    const key = `${bx},${bz}`;
-    if (key !== curKey) {
-      flush();
-      curKey = key;
-      curStart = s;
-    }
-    lastS = s;
+  // 1. Build exact ordered station exclusion intervals [start, end] within [0, BLUE_CENTERLINE_LEN]
+  const halls: Array<{ s0: number; s1: number }> = [
+    { s0: 0, s1: unionSkipHalfS },
+    { s0: BLUE_CENTERLINE_LEN - unionSkipHalfS, s1: BLUE_CENTERLINE_LEN },
+  ];
+  for (let i = 1; i < BLUE_LINE_STATIONS.length; i++) {
+    const sc = BLUE_LINE_STATIONS[i].sCenter;
+    halls.push({
+      s0: Math.max(0, sc - BLUE_PLAT_HALF_U),
+      s1: Math.min(BLUE_CENTERLINE_LEN, sc + BLUE_PLAT_HALF_U),
+    });
   }
-  flush();
+  halls.sort((a, b) => a.s0 - b.s0);
+
+  // Merge overlapping/touching halls and collect open tunnel intervals between them
+  const openIntervals: Array<{ s0: number; s1: number }> = [];
+  let cursor = 0;
+  for (let i = 0; i < halls.length; i++) {
+    if (halls[i].s0 > cursor + 0.05) {
+      openIntervals.push({ s0: cursor, s1: halls[i].s0 });
+    }
+    if (halls[i].s1 > cursor) {
+      cursor = halls[i].s1;
+    }
+  }
+  if (cursor < BLUE_CENTERLINE_LEN - 0.05) {
+    openIntervals.push({ s0: cursor, s1: BLUE_CENTERLINE_LEN });
+  }
+
+  const blockKeyAtS = (s: number): string => {
+    evalBlueCenterlinePoint(s, pt);
+    return `${Math.round(pt.x / GRID_STEP)},${Math.round(pt.z / GRID_STEP)}`;
+  };
+
+  const pushSlice = (key: string, s0: number, s1: number) => {
+    if (s1 <= s0 + 0.01) return;
+    let arr = _tunnelSlicesByBlock.get(key);
+    if (!arr) {
+      arr = [];
+      _tunnelSlicesByBlock.set(key, arr);
+    }
+    arr.push({ s0, s1 });
+  };
+
+  // 2. Partition each open tunnel interval across blocks with exact binary-searched seam crossings (ZERO gaps!)
+  const probeStep = 0.5;
+  for (let ii = 0; ii < openIntervals.length; ii++) {
+    const { s0: intStart, s1: intEnd } = openIntervals[ii];
+    let segStart = intStart;
+    let curKey = blockKeyAtS(intStart + 1e-4);
+    let prevS = intStart;
+
+    for (let s = intStart + probeStep; s < intEnd + probeStep; s += probeStep) {
+      const clampedS = Math.min(intEnd, s);
+      const nextKey = blockKeyAtS(clampedS - (clampedS >= intEnd ? 1e-4 : 0));
+      if (nextKey !== curKey) {
+        // Binary search exact block-boundary crossing sCross in [prevS, clampedS]
+        let lo = prevS;
+        let hi = clampedS;
+        for (let iter = 0; iter < 12; iter++) {
+          const mid = (lo + hi) * 0.5;
+          if (blockKeyAtS(mid) === curKey) lo = mid;
+          else hi = mid;
+        }
+        const sCross = (lo + hi) * 0.5;
+        pushSlice(curKey, segStart, sCross);
+        segStart = sCross;
+        curKey = nextKey;
+      }
+      prevS = clampedS;
+      if (clampedS >= intEnd) break;
+    }
+    pushSlice(curKey, segStart, intEnd);
+  }
+
+  // 3. Record EVERY block touched by the full ±(BLUE_TUNNEL_HALF_V + 1.5m) tunnel envelope so floor ground lookups never fail near block borders!
+  const lateralOffsets = [-BLUE_TUNNEL_HALF_V - 1.5, -BLUE_TUNNEL_HALF_V * 0.5, 0, BLUE_TUNNEL_HALF_V * 0.5, BLUE_TUNNEL_HALF_V + 1.5];
+  for (let s = 0; s <= BLUE_CENTERLINE_LEN; s += 1.5) {
+    evalBlueCenterlinePoint(s, pt);
+    for (let li = 0; li < lateralOffsets.length; li++) {
+      const v = lateralOffsets[li];
+      const wx = pt.x + pt.nx * v;
+      const wz = pt.z + pt.nz * v;
+      _tunnelFootprintBlocks.add(`${Math.round(wx / GRID_STEP)},${Math.round(wz / GRID_STEP)}`);
+    }
+  }
 }
 buildTunnelBlockIndex();
 
@@ -799,6 +842,10 @@ export function getBlueTunnelSlicesForBlock(bx: number, bz: number): readonly Bl
 
 export function hasBlueTunnelAtBlock(bx: number, bz: number): boolean {
   return _tunnelSlicesByBlock.has(`${bx},${bz}`);
+}
+
+export function hasBlueTunnelFootprintAtBlock(bx: number, bz: number): boolean {
+  return _tunnelFootprintBlocks.has(`${bx},${bz}`);
 }
 
 // =============================================================================
