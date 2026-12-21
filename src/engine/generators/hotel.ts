@@ -280,9 +280,9 @@ export function createHotelGenerator(
   const hotelChandRingSmallGeo = regGeo(new THREE.TorusGeometry(0.95, 0.075, 8, 16));
   const hotelChandBulbGeo = regGeo(new THREE.SphereGeometry(0.12, 8, 6));
 
-  // Helper: Builds a bold, unmistakable 1930s Art Deco bi-parting elevator door leaf
-  // pivoted at its outer jamb x = 0, extending along `dirSign` (+1 for left leaf, -1 for right leaf)
-  // over width 1.30m (two leaves meet flush at x = 0 in the 2.60m doorway!).
+  // Helper: Builds a bold, clearly visible 1930s open folding metal scissor-lattice elevator gate leaf
+  // (no glass or solid wood panels), pivoted at its outer jamb x = 0 and extending along `dirSign`
+  // (+1 for left leaf, -1 for right leaf) over width 1.30m (two leaves meet flush at x = 0).
   const buildElevatorDoorLeafParts = (
     dirSign: 1 | -1,
     isCabinDoor: boolean
@@ -291,7 +291,6 @@ export function createHotelGenerator(
     const parts: THREE.BufferGeometry[] = [];
     const w = 1.30;
     const h = isCabinDoor ? 2.74 : 2.78;
-    const kickH = isCabinDoor ? 0.90 : 1.06;
     const addPart = (
       bw: number,
       bh: number,
@@ -310,63 +309,53 @@ export function createHotelGenerator(
       tmp.add(m);
     };
 
-    const frameMat = mats.agedBrass;
-    const panelMat = mats.mahoganyWood;
-    const barMat = isCabinDoor ? mats.agedBrass : darkIronMat;
+    const accentMat = mats.agedBrass;
+    const picketMat = isCabinDoor ? mats.agedBrass : darkIronMat;
+    const scissorMat = isCabinDoor ? darkIronMat : mats.agedBrass;
 
-    // 1. Heavy Bright Brass Outer Stiles, Meeting Astragal, & Horizontal Rails
-    addPart(0.10, h, 0.09, 0.05, h * 0.5, 0, frameMat); // Outer jamb stile
-    addPart(0.11, h, 0.10, w - 0.055, h * 0.5, 0, frameMat); // Center meeting stile
-    addPart(w, 0.11, 0.095, w * 0.5, 0.055, 0, frameMat); // Bottom kick rail
-    addPart(w, 0.10, 0.095, w * 0.5, kickH, 0, frameMat); // Mid transom rail
-    addPart(w, 0.11, 0.095, w * 0.5, h - 0.055, 0, frameMat); // Top header rail
+    // 1. Top & Bottom Folding Gate Guide Channels + Outer Jamb & Center Meeting Stiles
+    addPart(0.085, h, 0.078, 0.0425, h * 0.5, 0, accentMat); // Outer jamb stile
+    addPart(0.095, h, 0.088, w - 0.0475, h * 0.5, 0, accentMat); // Center meeting stile
+    addPart(w, 0.085, 0.082, w * 0.5, 0.0425, 0, accentMat); // Bottom guide channel
+    addPart(w, 0.09, 0.082, w * 0.5, h - 0.045, 0, accentMat); // Top hanging track bar
 
-    // 2. Solid Opaque Mahogany & Brass-Inlaid Lower Wainscot Kick-Panel (immediately readable!)
-    addPart(w - 0.18, kickH - 0.10, 0.065, w * 0.5, kickH * 0.5, 0, panelMat);
-    // Embossed Art Deco brass diamond medallion on both front & back of lower kick-panel
-    const diaLen = 0.56;
-    addPart(diaLen, 0.055, 0.088, w * 0.5, kickH * 0.52, 0, frameMat, Math.PI * 0.25);
-    addPart(diaLen, 0.055, 0.088, w * 0.5, kickH * 0.52, 0, frameMat, -Math.PI * 0.25);
-
-    // 3. Upper Window / Open Metal Lattice Section (y ∈ [kickH + 0.05, h - 0.11])
-    const upperBot = kickH + 0.04;
-    const upperTop = h - 0.10;
-    const upperH = upperTop - upperBot;
-    const upperMidY = (upperBot + upperTop) * 0.5;
-
-    // Floor landing doors include translucent frosted vision glass so the closed door reads solidly
-    // while still revealing the glowing brass birdcage elevator cab behind it!
-    if (!isCabinDoor) {
-      addPart(w - 0.18, upperH, 0.026, w * 0.5, upperMidY, 0, mats.hotelDoorFrostedGlass);
-    }
-
-    // Bold vertical metal pickets & diamond X-scissor lattice bars across the upper opening
-    const innerMinX = 0.12;
-    const innerMaxX = w - 0.12;
+    // 2. Full-Height Vertical Folding Metal Pickets & Repeating Scissor-Lattice Diamond X-Bars
+    const innerMinX = 0.09;
+    const innerMaxX = w - 0.10;
     const innerSpan = innerMaxX - innerMinX;
-    const pickets = 4;
-    for (let i = 1; i < pickets; i++) {
-      const px = innerMinX + (i / pickets) * innerSpan;
-      addPart(0.052, upperH, 0.058, px, upperMidY, 0, barMat);
+    const innerBot = 0.08;
+    const innerTop = h - 0.09;
+    const innerH = innerTop - innerBot;
+    const innerMidY = (innerBot + innerTop) * 0.5;
+
+    const bays = 4;
+    for (let i = 1; i < bays; i++) {
+      const px = innerMinX + (i / bays) * innerSpan;
+      addPart(0.046, innerH, 0.052, px, innerMidY, 0, picketMat);
     }
-    const cellW = innerSpan / 2;
-    const tierH = upperH / 2;
-    const diagLen = Math.hypot(cellW, tierH * 0.86);
-    const diagAng = Math.atan2(tierH * 0.86, cellW);
-    for (let ty = 0; ty < 2; ty++) {
-      const cyBar = upperBot + (ty + 0.5) * tierH;
-      for (let tx = 0; tx < 2; tx++) {
+
+    const tiers = 4;
+    const cellW = innerSpan / bays;
+    const tierH = innerH / tiers;
+    const diagLen = Math.hypot(cellW, tierH * 0.90);
+    const diagAng = Math.atan2(tierH * 0.90, cellW);
+    for (let ty = 0; ty < tiers; ty++) {
+      const cyBar = innerBot + (ty + 0.5) * tierH;
+      for (let tx = 0; tx < bays; tx++) {
         const cxBar = innerMinX + (tx + 0.5) * cellW;
-        addPart(diagLen, 0.048, 0.036, cxBar, cyBar, 0.024, frameMat, diagAng);
-        addPart(diagLen, 0.048, 0.036, cxBar, cyBar, -0.024, frameMat, -diagAng);
+        addPart(diagLen, 0.042, 0.028, cxBar, cyBar, 0.022, scissorMat, diagAng);
+        addPart(diagLen, 0.042, 0.028, cxBar, cyBar, -0.022, scissorMat, -diagAng);
       }
     }
 
-    // 4. Prominent Art Deco Brass Door Pull Handles on BOTH sides near the center meeting seam
-    addPart(0.055, 0.52, 0.055, w - 0.16, 1.32, 0.085, frameMat);
-    addPart(0.055, 0.52, 0.055, w - 0.16, 1.32, -0.085, frameMat);
-    addPart(0.045, 0.05, 0.18, w - 0.16, 1.54, 0, frameMat);
-    addPart(0.045, 0.05, 0.18, w - 0.16, 1.10, 0, frameMat);
+    // Horizontal mid-height scissor tie-bar for extra silhouette readability in dim atrium light
+    addPart(innerSpan, 0.055, 0.064, (innerMinX + innerMaxX) * 0.5, innerMidY, 0, accentMat);
+
+    // 3. Prominent Dual-Sided Brass Gate Pull Handles near the center meeting stile
+    addPart(0.052, 0.50, 0.052, w - 0.15, 1.32, 0.08, accentMat);
+    addPart(0.052, 0.50, 0.052, w - 0.15, 1.32, -0.08, accentMat);
+    addPart(0.042, 0.048, 0.17, w - 0.15, 1.53, 0, accentMat);
+    addPart(0.042, 0.048, 0.17, w - 0.15, 1.11, 0, accentMat);
 
     const baked = bakeGroupToParts(tmp, regGeo);
     for (let i = 0; i < parts.length; i++) parts[i].dispose();
