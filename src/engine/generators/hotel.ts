@@ -2330,7 +2330,7 @@ export function createHotelGenerator(
         sinOuter: Math.sin(cabOuterAng),
         range: 15.0,
         color: 0xffca78,
-        intensity: 0.34,
+        intensity: 0.11,
         isUnderground: false,
         includeDynamicDoors: true,
       };

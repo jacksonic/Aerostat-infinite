@@ -445,7 +445,12 @@ export function createBotanicalGardensGenerator(
     })
   );
   const lilyPadMat = regMat(
-    new THREE.MeshStandardMaterial({ color: 0x2d7e39, roughness: 0.62, metalness: 0.05 })
+    new THREE.MeshStandardMaterial({
+      color: 0x2d7e39,
+      roughness: 0.58,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    })
   );
 
   // Shared instanced botanical geometries
@@ -454,7 +459,8 @@ export function createBotanicalGardensGenerator(
   const flowerClusterGeo = regGeo(new THREE.IcosahedronGeometry(0.45, 0));
   const palmFrondGeo = regGeo(createPalmFrondGeometry());
   const broadLeafGeo = regGeo(createBroadLeafGeometry());
-  const lilyPadGeo = regGeo(new THREE.CylinderGeometry(0.65, 0.65, 0.04, 10));
+  const lilyPadGeo = regGeo(new THREE.CircleGeometry(0.62, 16, 0.22, Math.PI * 2 - 0.44));
+  lilyPadGeo.rotateX(-Math.PI / 2);
 
   // Closed-manifold stencil shadow occluder templates for structure columns, cupola, and tropical flora
   const unitCylOccluder = createClosedPrismOccluderTemplate(0.5, 0.5, 1.0, 6);
@@ -1669,46 +1675,388 @@ export function createBotanicalGardensGenerator(
     const lotusMats: THREE.Matrix4[] = [];
     const lilyPadMats: THREE.Matrix4[] = [];
 
-    // Helper: ornate tiered Victorian conservatory fountain & water-lily pool
+    // Helper: ornate sculpted multi-tier Victorian conservatory fountain, lotus pool & animated water cascades
     const addConservatoryFountain = (fx: number, fz: number, radius: number, hasSpray: boolean) => {
-      // Sculpted limestone & white-iron rim basin (bottom at FLOOR_Y + 0.01 -> zero coplanar with floor!)
-      addCyl(radius + 0.42, radius + 0.52, 0.58, 18, fx, FLOOR_Y + 0.30, fz, ivoryStoneMat);
-      addCyl(radius + 0.56, radius + 0.50, 0.14, 18, fx, FLOOR_Y + 0.62, fz, whiteIronMat);
-      // Shimmering turquoise pool water surface (strictly inset inside rim!)
-      addCyl(radius - 0.06, radius - 0.06, 0.06, 18, fx, FLOOR_Y + 0.48, fz, mats.fountainWater);
-      // Tiered Victorian white-iron fountain pedestal & bowls
-      addCyl(0.45, 0.72, 1.75, 12, fx, FLOOR_Y + 1.15, fz, whiteIronMat);
-      addCyl(1.75, 0.65, 0.34, 14, fx, FLOOR_Y + 2.08, fz, whiteIronMat);
-      addCyl(0.28, 0.42, 1.25, 10, fx, FLOOR_Y + 2.82, fz, whiteIronMat);
-      addCyl(0.95, 0.35, 0.26, 12, fx, FLOOR_Y + 3.52, fz, whiteIronMat);
-      addCyl(0.14, 0.22, 0.68, 8, fx, FLOOR_Y + 3.92, fz, mats.agedBrass);
+      const isWing = radius >= 4.4;
+      const rBowl1 = isWing ? 2.15 : 1.78;
+      const rBowl2 = isWing ? 1.24 : 1.02;
+      const yCrown = isWing ? 4.18 : 3.92;
 
-      // Floating emerald lily pads & pink lotus blossoms on the pool water!
-      for (let i = 0; i < 9; i++) {
-        const a = (i / 9) * Math.PI * 2 + rng() * 0.4;
-        const r = 1.9 + rng() * (radius - 2.45);
+      const addGeo = (
+        geo: THREE.BufferGeometry,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0,
+        sx = 1,
+        sy = 1,
+        sz = 1
+      ) => {
+        regTmp(geo);
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(toLX(px), py, toLZ(pz));
+        m.rotation.set(rx, ry, rz);
+        m.scale.set(sx, sy, sz);
+        bakeGroup.add(m);
+      };
+
+      // 1. Stepped stone promenade plinth (bottom at FLOOR_Y + 0.01 -> zero coplanar with conservatory floor)
+      addCyl(radius + 0.58, radius + 0.68, 0.15, 32, fx, FLOOR_Y + 0.085, fz, paverStoneMat);
+
+      // 2. True hollow sculpted limestone basin wall & recessed pool bed (water genuinely sits inside the rim!)
+      const basinPts = [
+        new THREE.Vector2(radius + 0.02, 0.16),
+        new THREE.Vector2(radius + 0.48, 0.16),
+        new THREE.Vector2(radius + 0.40, 0.30),
+        new THREE.Vector2(radius + 0.42, 0.54),
+        new THREE.Vector2(radius + 0.56, 0.62),
+        new THREE.Vector2(radius + 0.56, 0.72),
+        new THREE.Vector2(radius - 0.03, 0.72),
+        new THREE.Vector2(radius - 0.03, 0.64),
+        new THREE.Vector2(radius + 0.02, 0.58),
+        new THREE.Vector2(radius + 0.02, 0.22),
+        new THREE.Vector2(0.0, 0.22),
+      ];
+      addGeo(new THREE.LatheGeometry(basinPts, 32), fx, FLOOR_Y, fz, ivoryStoneMat);
+
+      // Molded white-iron torus coping crown & gilded brass inner waterline bead
+      const copingGeo = new THREE.TorusGeometry(radius + 0.27, 0.11, 10, 36);
+      copingGeo.rotateX(Math.PI / 2);
+      addGeo(copingGeo, fx, FLOOR_Y + 0.74, fz, whiteIronMat, 0, 0, 0, 1, 0.54, 1);
+      const innerBeadGeo = new THREE.TorusGeometry(radius - 0.02, 0.028, 8, 32);
+      innerBeadGeo.rotateX(Math.PI / 2);
+      addGeo(innerBeadGeo, fx, FLOOR_Y + 0.66, fz, mats.agedBrass);
+
+      // Submerged dark slate pool floor & main shimmering animated water surface (CircleGeometry -> radial UV ripples!)
+      const poolBedGeo = new THREE.CircleGeometry(radius + 0.01, 32);
+      poolBedGeo.rotateX(-Math.PI / 2);
+      addGeo(poolBedGeo, fx, FLOOR_Y + 0.24, fz, mats.sootConcrete);
+
+      const mainWaterGeo = new THREE.CircleGeometry(radius - 0.01, 36);
+      mainWaterGeo.rotateX(-Math.PI / 2);
+      addGeo(mainWaterGeo, fx, FLOOR_Y + 0.58, fz, mats.fountainWater);
+
+      // 3. Eight sculpted perimeter rim pier buttresses, verdigris lotus urns, brass finials & inward spout nozzles
+      const urnPts = [
+        new THREE.Vector2(0.0, 0.0),
+        new THREE.Vector2(0.16, 0.0),
+        new THREE.Vector2(0.09, 0.10),
+        new THREE.Vector2(0.08, 0.20),
+        new THREE.Vector2(0.22, 0.36),
+        new THREE.Vector2(0.23, 0.48),
+        new THREE.Vector2(0.14, 0.56),
+        new THREE.Vector2(0.20, 0.63),
+        new THREE.Vector2(0.13, 0.63),
+      ];
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const sinA = Math.sin(ang);
+        const cosA = Math.cos(ang);
+        const pr = radius + 0.27;
+        const px = fx + sinA * pr;
+        const pz = fz + cosA * pr;
+
+        // Carved stone pier straddling basin rim + white-iron cap
+        addBox(0.52, 0.60, 0.52, px, FLOOR_Y + 0.46, pz, ivoryStoneMat, 0, ang, 0);
+        addBox(0.60, 0.09, 0.60, px, FLOOR_Y + 0.80, pz, whiteIronMat, 0, ang, 0);
+
+        if (i % 2 === 0) {
+          // Even piers: sculpted verdigris-copper Victorian lotus amphora urns
+          addGeo(new THREE.LatheGeometry(urnPts, 12), px, FLOOR_Y + 0.84, pz, mats.verdigrisCopper);
+        } else {
+          // Odd piers: white-iron collar plinth & gilded brass ball finials
+          addCyl(0.12, 0.18, 0.12, 10, px, FLOOR_Y + 0.90, pz, whiteIronMat);
+          addGeo(new THREE.SphereGeometry(0.16, 12, 10), px, FLOOR_Y + 1.08, pz, mats.agedBrass);
+        }
+
+        // Inward-facing aged-brass floral spout rosette & angled jet nozzle at r = radius - 0.12, y = 0.68
+        const rxS = fx + sinA * (radius - 0.03);
+        const rzS = fz + cosA * (radius - 0.03);
+        addGeo(
+          new THREE.CylinderGeometry(0.14, 0.14, 0.06, 10),
+          rxS,
+          FLOOR_Y + 0.68,
+          rzS,
+          mats.agedBrass,
+          Math.PI / 2,
+          ang,
+          0
+        );
+        const nozGeo = new THREE.CylinderGeometry(0.042, 0.068, 0.24, 8);
+        nozGeo.rotateX(Math.PI / 2);
+        addGeo(
+          nozGeo,
+          fx + sinA * (radius - 0.12),
+          FLOOR_Y + 0.69,
+          fz + cosA * (radius - 0.12),
+          mats.agedBrass,
+          -0.32,
+          ang,
+          0
+        );
+      }
+
+      // 4. Submerged octagonal plinth & fluted Victorian white-iron pedestal with scroll brackets & brass medallions
+      addCyl(0.96, 1.18, 0.54, 8, fx, FLOOR_Y + 0.49, fz, ivoryStoneMat);
+      addCyl(0.84, 0.98, 0.14, 12, fx, FLOOR_Y + 0.83, fz, whiteIronMat);
+      const pedPts = [
+        new THREE.Vector2(0.0, 0.88),
+        new THREE.Vector2(0.76, 0.88),
+        new THREE.Vector2(0.66, 1.02),
+        new THREE.Vector2(0.50, 1.24),
+        new THREE.Vector2(0.46, 1.56),
+        new THREE.Vector2(0.58, 1.72),
+        new THREE.Vector2(0.74, 1.88),
+        new THREE.Vector2(0.0, 1.88),
+      ];
+      addGeo(new THREE.LatheGeometry(pedPts, 18), fx, FLOOR_Y, fz, whiteIronMat);
+      const pedRingBot = new THREE.TorusGeometry(0.64, 0.045, 8, 20);
+      pedRingBot.rotateX(Math.PI / 2);
+      addGeo(pedRingBot, fx, FLOOR_Y + 1.02, fz, mats.agedBrass);
+      const pedRingTop = new THREE.TorusGeometry(0.58, 0.042, 8, 20);
+      pedRingTop.rotateX(Math.PI / 2);
+      addGeo(pedRingTop, fx, FLOOR_Y + 1.72, fz, mats.agedBrass);
+
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        const bx = fx + Math.sin(a) * 0.66;
+        const bz = fz + Math.cos(a) * 0.66;
+        // Radial scroll-rib support struts under lower bowl
+        addBox(0.14, 0.86, 0.28, bx, FLOOR_Y + 1.48, bz, whiteIronMat, 0.36, a, 0);
+        // Aged-brass botanical medallion on intermediate faces
+        const ma = a + Math.PI / 4;
+        addGeo(
+          new THREE.CylinderGeometry(0.14, 0.14, 0.06, 10),
+          fx + Math.sin(ma) * 0.50,
+          FLOOR_Y + 1.40,
+          fz + Math.cos(ma) * 0.50,
+          mats.agedBrass,
+          Math.PI / 2,
+          ma,
+          0
+        );
+      }
+
+      // 5. Lower sculpted Victorian tazza bowl with recessed animated water disc & 12 brass spillover lips
+      const lowerBowlPts = [
+        new THREE.Vector2(0.0, 1.76),
+        new THREE.Vector2(0.62, 1.76),
+        new THREE.Vector2(rBowl1 * 0.56, 1.84),
+        new THREE.Vector2(rBowl1 * 0.84, 1.98),
+        new THREE.Vector2(rBowl1, 2.16),
+        new THREE.Vector2(rBowl1 + 0.04, 2.23),
+        new THREE.Vector2(rBowl1 - 0.08, 2.24),
+        new THREE.Vector2(rBowl1 - 0.12, 2.12),
+        new THREE.Vector2(rBowl1 * 0.55, 2.00),
+        new THREE.Vector2(0.0, 1.98),
+      ];
+      addGeo(new THREE.LatheGeometry(lowerBowlPts, 28), fx, FLOOR_Y, fz, whiteIronMat);
+      const lowerLipTorus = new THREE.TorusGeometry(rBowl1, 0.062, 8, 28);
+      lowerLipTorus.rotateX(Math.PI / 2);
+      addGeo(lowerLipTorus, fx, FLOOR_Y + 2.22, fz, whiteIronMat);
+      const lowerBrassBead = new THREE.TorusGeometry(rBowl1 - 0.05, 0.025, 8, 28);
+      lowerBrassBead.rotateX(Math.PI / 2);
+      addGeo(lowerBrassBead, fx, FLOOR_Y + 2.25, fz, mats.agedBrass);
+
+      const lowerWaterGeo = new THREE.CircleGeometry(rBowl1 - 0.08, 28);
+      lowerWaterGeo.rotateX(-Math.PI / 2);
+      addGeo(lowerWaterGeo, fx, FLOOR_Y + 2.16, fz, mats.fountainWater);
+
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + 0.09;
+        addBox(
+          0.09,
+          0.05,
+          0.18,
+          fx + Math.sin(a) * (rBowl1 + 0.02),
+          FLOOR_Y + 2.21,
+          fz + Math.cos(a) * (rBowl1 + 0.02),
+          mats.agedBrass,
+          0.14,
+          a,
+          0
+        );
+      }
+
+      // 6. Mid fluted stem, brass astragal rings & 4 leaf support brackets
+      const stemPts = [
+        new THREE.Vector2(0.0, 2.02),
+        new THREE.Vector2(0.46, 2.02),
+        new THREE.Vector2(0.38, 2.26),
+        new THREE.Vector2(0.30, 2.60),
+        new THREE.Vector2(0.34, 2.94),
+        new THREE.Vector2(0.48, 3.12),
+        new THREE.Vector2(0.0, 3.12),
+      ];
+      addGeo(new THREE.LatheGeometry(stemPts, 16), fx, FLOOR_Y, fz, whiteIronMat);
+      const stemRingA = new THREE.TorusGeometry(0.37, 0.036, 8, 18);
+      stemRingA.rotateX(Math.PI / 2);
+      addGeo(stemRingA, fx, FLOOR_Y + 2.38, fz, mats.agedBrass);
+      const stemRingB = new THREE.TorusGeometry(0.35, 0.034, 8, 18);
+      stemRingB.rotateX(Math.PI / 2);
+      addGeo(stemRingB, fx, FLOOR_Y + 2.94, fz, mats.agedBrass);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        addBox(
+          0.09,
+          0.56,
+          0.18,
+          fx + Math.sin(a) * 0.44,
+          FLOOR_Y + 2.86,
+          fz + Math.cos(a) * 0.44,
+          whiteIronMat,
+          0.38,
+          a,
+          0
+        );
+      }
+
+      // 7. Upper sculpted tazza bowl with animated water disc & 8 brass spillover lips
+      const upperBowlPts = [
+        new THREE.Vector2(0.0, 3.04),
+        new THREE.Vector2(0.40, 3.04),
+        new THREE.Vector2(rBowl2 * 0.62, 3.12),
+        new THREE.Vector2(rBowl2 * 0.88, 3.26),
+        new THREE.Vector2(rBowl2, 3.41),
+        new THREE.Vector2(rBowl2 + 0.03, 3.46),
+        new THREE.Vector2(rBowl2 - 0.07, 3.46),
+        new THREE.Vector2(rBowl2 - 0.10, 3.36),
+        new THREE.Vector2(rBowl2 * 0.52, 3.26),
+        new THREE.Vector2(0.0, 3.24),
+      ];
+      addGeo(new THREE.LatheGeometry(upperBowlPts, 24), fx, FLOOR_Y, fz, whiteIronMat);
+      const upperLipTorus = new THREE.TorusGeometry(rBowl2, 0.048, 8, 24);
+      upperLipTorus.rotateX(Math.PI / 2);
+      addGeo(upperLipTorus, fx, FLOOR_Y + 3.44, fz, whiteIronMat);
+      const upperBrassBead = new THREE.TorusGeometry(rBowl2 - 0.04, 0.02, 8, 24);
+      upperBrassBead.rotateX(Math.PI / 2);
+      addGeo(upperBrassBead, fx, FLOOR_Y + 3.47, fz, mats.agedBrass);
+
+      const upperWaterGeo = new THREE.CircleGeometry(rBowl2 - 0.07, 24);
+      upperWaterGeo.rotateX(-Math.PI / 2);
+      addGeo(upperWaterGeo, fx, FLOOR_Y + 3.40, fz, mats.fountainWater);
+
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + 0.18;
+        addBox(
+          0.07,
+          0.04,
+          0.14,
+          fx + Math.sin(a) * (rBowl2 + 0.01),
+          FLOOR_Y + 3.43,
+          fz + Math.cos(a) * (rBowl2 + 0.01),
+          mats.agedBrass,
+          0.14,
+          a,
+          0
+        );
+      }
+
+      // 8. Victorian acanthus crown finial & multi-nozzle aged-brass jet spire
+      const crownBaseY = 3.32;
+      const crownH = yCrown - crownBaseY;
+      const finialPts = [
+        new THREE.Vector2(0.0, crownBaseY),
+        new THREE.Vector2(0.28, crownBaseY),
+        new THREE.Vector2(0.20, crownBaseY + crownH * 0.25),
+        new THREE.Vector2(0.26, crownBaseY + crownH * 0.48),
+        new THREE.Vector2(0.14, crownBaseY + crownH * 0.72),
+        new THREE.Vector2(0.18, crownBaseY + crownH * 0.84),
+        new THREE.Vector2(0.07, yCrown),
+        new THREE.Vector2(0.0, yCrown),
+      ];
+      addGeo(new THREE.LatheGeometry(finialPts, 14), fx, FLOOR_Y, fz, mats.verdigrisCopper);
+      addCyl(0.06, 0.13, 0.22, 10, fx, FLOOR_Y + yCrown - 0.08, fz, mats.agedBrass);
+      const collarRing = new THREE.TorusGeometry(0.19, 0.028, 8, 16);
+      collarRing.rotateX(Math.PI / 2);
+      addGeo(collarRing, fx, FLOOR_Y + yCrown - 0.24, fz, mats.agedBrass);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        addCyl(
+          0.022,
+          0.032,
+          0.14,
+          6,
+          fx + Math.sin(a) * 0.20,
+          FLOOR_Y + yCrown - 0.24,
+          fz + Math.cos(a) * 0.20,
+          mats.agedBrass,
+          0.52,
+          a,
+          0
+        );
+      }
+
+      // 9. Floating V-notched emerald lily pads & multi-petal pink lotus blossoms on the visible reflecting pool!
+      const lilyCount = isWing ? 13 : 10;
+      const rPadMin = rBowl1 + 0.68;
+      const rPadMax = radius - 0.68;
+      for (let i = 0; i < lilyCount; i++) {
+        const a = (i / lilyCount) * Math.PI * 2 + rng() * 0.32;
+        const r = rPadMin + rng() * Math.max(0.35, rPadMax - rPadMin);
         const lpx = toLX(fx + Math.cos(a) * r);
         const lpz = toLZ(fz + Math.sin(a) * r);
-        const sc = 0.65 + rng() * 0.55;
-        pushMatrix(lilyPadMats, lpx, FLOOR_Y + 0.53, lpz, sc, 1, sc, 0, rng() * Math.PI * 2, 0);
+        const sc = 0.62 + rng() * 0.52;
+        pushMatrix(lilyPadMats, lpx, FLOOR_Y + 0.605, lpz, sc, 1, sc, 0, rng() * Math.PI * 2, 0);
         if (i % 2 === 0) {
-          pushMatrix(lotusMats, lpx, FLOOR_Y + 0.64, lpz, 0.46, 0.36, 0.46, 0, rng() * Math.PI, 0);
+          const rotL = rng() * Math.PI;
+          pushMatrix(lotusMats, lpx, FLOOR_Y + 0.655, lpz, 0.44, 0.30, 0.44, 0, rotL, 0);
+          pushMatrix(lotusMats, lpx, FLOOR_Y + 0.695, lpz, 0.26, 0.28, 0.26, 0, rotL + 0.78, 0);
         }
       }
 
+      // 10. Calibrated multi-tier water spray particles + animated parabolic waterfall veils & splash ripples!
       if (hasSpray) {
-        const spray = fountainParticles.createFountainPoints('garden');
-        spray.position.set(toLX(fx), FLOOR_Y + 3.55, toLZ(fz));
-        surfaceGroup.add(spray);
+        const spray = fountainParticles.createFountainPoints(
+          isWing ? 'botanical_wing' : 'botanical_pond'
+        );
+        spray.position.set(toLX(fx), FLOOR_Y, toLZ(fz));
+        const waterFx = fountainParticles.createBotanicalWaterEffects(isWing ? 'wing' : 'pond');
+        waterFx.position.set(toLX(fx), FLOOR_Y, toLZ(fz));
+        surfaceGroup.add(spray, waterFx);
       }
 
-      // Fountain rim & tiered bowls shadow casters
-      pushPalacePrismCaster(unitCylOccluder, fx, FLOOR_Y + 0.30, fz, (radius + 0.48) * 2, 0.58, (radius + 0.48) * 2);
-      pushPalacePrismCaster(unitCylOccluder, fx, FLOOR_Y + 2.08, fz, 3.4, 0.44, 3.4);
-      pushPalacePrismCaster(unitCylOccluder, fx, FLOOR_Y + 2.4, fz, 1.1, 3.1, 1.1);
+      // 11. Fountain basin, tiered bowls & finial shadow casters
+      pushPalacePrismCaster(
+        unitCylOccluder,
+        fx,
+        FLOOR_Y + 0.36,
+        fz,
+        (radius + 0.52) * 2,
+        0.72,
+        (radius + 0.52) * 2
+      );
+      pushPalacePrismCaster(unitCylOccluder, fx, FLOOR_Y + 2.02, fz, rBowl1 * 2, 0.48, rBowl1 * 2);
+      pushPalacePrismCaster(unitCylOccluder, fx, FLOOR_Y + 3.25, fz, rBowl2 * 2, 0.42, rBowl2 * 2);
+      pushPalacePrismCaster(
+        unitCylOccluder,
+        fx,
+        FLOOR_Y + (yCrown + 0.4) * 0.5,
+        fz,
+        1.1,
+        yCrown - 0.4,
+        1.1
+      );
 
-      addPalaceCollider(fx, fz, radius + 0.35, radius + 0.35, 2.2);
-      pushLightAnchor(lightAnchors, cx, cz, 0, toLX(fx), FLOOR_Y + 4.3, toLZ(fz), 0xffe4aa, 14, 24, 1.35, fx * 0.1, false);
+      addPalaceCollider(fx, fz, radius + 0.42, radius + 0.42, 2.2);
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        toLX(fx),
+        FLOOR_Y + yCrown + 0.65,
+        toLZ(fz),
+        0xffe4aa,
+        14,
+        24,
+        1.35,
+        fx * 0.1,
+        false
+      );
     };
 
     // Grand tiered fountains centered in the West & East Arched Wings (owned exclusively by qZ === -1!)
@@ -2198,7 +2546,7 @@ export function createBotanicalGardensGenerator(
     const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
     for (let i = 0; i < bakedParts.length; i++) {
       const mesh = new THREE.Mesh(bakedParts[i].geo, bakedParts[i].mat);
-      mesh.castShadow = !isSoftwareGl;
+      mesh.castShadow = !isSoftwareGl && bakedParts[i].mat !== mats.fountainWater;
       mesh.receiveShadow = true;
       surfaceGroup.add(mesh);
     }
