@@ -1113,7 +1113,7 @@ function buildAtlanticChartTexture(): THREE.CanvasTexture {
   ctx.closePath();
   ctx.fill();
 
-  // Great-circle steamship lane from Southampton/Queenstown to New York
+  // Great-circle steamship lane from Southampton/Queenstown to Metropolis
   ctx.strokeStyle = '#9b241d';
   ctx.lineWidth = 3;
   ctx.setLineDash([8, 6]);

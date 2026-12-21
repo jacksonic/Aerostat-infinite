@@ -304,7 +304,7 @@ export default function App() {
       <div
         ref={canvasMountRef}
         className="fixed inset-0 w-full h-full touch-none-viewport"
-        aria-label="3D Procedural New York City Exploration Viewport"
+        aria-label="3D Procedural Metropolis Exploration Viewport"
       />
 
       {contextLost && (

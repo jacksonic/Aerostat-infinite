@@ -4929,7 +4929,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   crateCtx.textAlign = 'center';
   crateCtx.fillText('PIER FREIGHT', 256, 138);
   crateCtx.font = 'bold 24px monospace';
-  crateCtx.fillText('N.Y. HARBOR', 256, 392);
+  crateCtx.fillText('METROPOLIS HARBOR', 256, 392);
   for (const nx of [22, 490]) {
     for (const ny of [22, 490]) {
       crateCtx.fillStyle = '#25211e';

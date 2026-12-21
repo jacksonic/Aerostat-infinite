@@ -391,7 +391,7 @@ function buildSkyRouteMapTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#e8c980';
   ctx.font = 'bold 17px Georgia, serif';
   ctx.textAlign = 'center';
-  ctx.fillText('EASTERN AEROSTAT LINES · NEW YORK 1934', 256, 32);
+  ctx.fillText('EASTERN AEROSTAT LINES · METROPOLIS 1934', 256, 32);
   ctx.font = '11px Georgia, serif';
   ctx.fillStyle = '#9fd8cd';
   ctx.fillText('MIDTOWN SKYWAY PATROL CIRCUIT', 256, 238);

@@ -31,7 +31,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </div>
 
         <h1 className="font-display mt-3 sm:mt-4 text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-[#F3ECE0] [text-wrap:balance]">
-          Aerostat: New York 1934
+          Aerostat: Metropolis 1934
         </h1>
 
         <p className="mt-3 sm:mt-4 text-sm sm:text-[15px] leading-relaxed text-[#C7BFB0] max-w-prose">
