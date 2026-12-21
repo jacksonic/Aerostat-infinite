@@ -47,13 +47,9 @@ import {
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
   isGardenBlock as isGardenBlockShared,
-  isGreenLineSubwayBlock,
-  isGreenLineTerminusLoop,
   isPlazaBlock as isPlazaBlockShared,
   isYellowMonorailBlock,
   localToWorldXZ,
-  MONO_WEST_BZ,
-  MONO_WEST_TERMINUS_BX,
   worldToLocalXZ,
 } from './generators/shared';
 import { createStreetPropsGenerator } from './generators/streetProps';
@@ -62,7 +58,6 @@ import { createStreetcarTrackGenerator } from './generators/streetcarTrack';
 import { createSubwayStationGenerator } from './generators/subwayStation';
 import {
   SEAWALL_Z,
-  WATER_LEVEL_Y,
   createTitanicHarborSystem,
 } from './generators/titanic';
 import { createUnionStationGenerator } from './generators/unionStation';
@@ -86,45 +81,6 @@ import {
   isGreenYardBlock,
 } from './generators/greenYardPath';
 import { GreenYardSimulation } from './generators/greenYardSimulation';
-import { createWestTerminalGenerator } from './generators/westTerminal';
-import { createWestRailTrackGenerator } from './generators/westRailTrack';
-import {
-  WEST_RAIL_FLOOR_Y,
-  WEST_RAIL_PLATFORM_Y,
-  WEST_RAIL_X,
-  evalWestRailRoadCrossingY,
-  isWestRailCorridorBlock,
-  isWestRailSidingBz,
-  isWestRailViaductAtBz,
-} from './generators/westRailNetwork';
-import {
-  createLibraryGenerator,
-  getLibraryGroundHeightAt,
-} from './generators/library';
-import { createBotanicalGardensGenerator } from './generators/botanicalGardens';
-import { createZoneBlocksGenerator } from './generators/zoneBlocks';
-import {
-  createRedLineYardGenerator,
-  getRedYardGroundHeightAt,
-} from './generators/redLineYard';
-import {
-  createRiverGenerator,
-  evalRiverBridgeY,
-  isPointInRiverWater,
-} from './generators/river';
-import {
-  createBlueLineGenerator,
-  getBlueLineGroundHeightAt,
-} from './generators/blueLine';
-import {
-  getBlueLineSpansForBlock,
-  getBlueStationAtBlock,
-} from './generators/blueLinePath';
-import {
-  createMonoYardGenerator,
-  getMonoYardGroundHeightAt,
-  getRedMonoTerminusGroundHeightAt,
-} from './generators/monoYard';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -233,37 +189,8 @@ export function createCityGenerator(
   );
   const redLineLoop = createRedLineLoopGenerator(builderCtx);
   const greenYard = createGreenYardGenerator(builderCtx, streetProps);
-  const westTerminal = createWestTerminalGenerator(builderCtx, streetProps);
-  const westRailTrack = createWestRailTrackGenerator(builderCtx, streetProps);
-  const library = createLibraryGenerator(builderCtx, streetProps, subway);
-  const botanical = createBotanicalGardensGenerator(builderCtx, streetProps, subway);
-  const zoneBlocks = createZoneBlocksGenerator(builderCtx, streetProps, subway);
-  const redLineYard = createRedLineYardGenerator(builderCtx, streetProps);
-  const river = createRiverGenerator(builderCtx, streetProps);
-  const blueLine = createBlueLineGenerator(builderCtx);
-  const monoYard = createMonoYardGenerator(builderCtx, streetProps);
-
-  let currentWaterShaderMode: WaterShaderMode = 'waves';
-  let currentSpecularEnabled = true;
-  const getRiverWaterMat = (): THREE.Material => {
-    if (currentWaterShaderMode === 'flat') return mats.oceanWaterFlat;
-    if (currentWaterShaderMode === 'specular' && currentSpecularEnabled) {
-      return mats.oceanWaterSpecular;
-    }
-    return mats.oceanWater;
-  };
 
   const { buildUnionStationBlock } = unionStation;
-  const { buildWestTerminalBlock } = westTerminal;
-  const { buildLibraryBlock } = library;
-  const { buildBotanicalBlock } = botanical;
-  const {
-    buildSmallHouseBlock,
-    buildParkBlock,
-    buildVillageBlock,
-    buildFarmBlock,
-  } = zoneBlocks;
-  const { buildRedLineYardBlock } = redLineYard;
   const { buildHotelBlock } = hotel;
   const { buildPlazaBlock } = plaza;
   const { buildRomanGardenBlock } = romanGarden;
@@ -274,7 +201,6 @@ export function createCityGenerator(
   const {
     attachNorthSouthTransferCorridor,
     attachEastWestSubwayTunnel,
-    attachEastWestTerminusLoop,
     attachSouthSubwayEntrance,
     attachDiagonalRedLineTunnel,
   } = subway;
@@ -437,31 +363,9 @@ export function createCityGenerator(
     return isPlazaBlockShared(seed, bx, bz);
   }
 
-  function finalizeBlueLineOnBlock(rec: CityBlockRecord, rng: () => number): CityBlockRecord {
-    if (rec.bz > 0) return rec;
-    if (rec.kind === 'union') {
-      blueLine.attachUnionBlueLineVault(rec, rng);
-      blueLine.attachBlueLineTunnel(rec, rng);
-      return rec;
-    }
-    const blueSt = getBlueStationAtBlock(rec.bx, rec.bz);
-    if (blueSt && blueSt.style !== 'union_curved') {
-      blueLine.attachBlueLineStation(rec, blueSt, rng);
-    }
-    if (getBlueLineSpansForBlock(rec.bx, rec.bz).length > 0) {
-      blueLine.attachBlueLineTunnel(rec, rng);
-    }
-    return rec;
-  }
-
   function createBlock(bx: number, bz: number): CityBlockRecord {
-    const rng = mulberry32(hashCoords(seed, bx, bz));
-    const rec = createBlockInner(bx, bz, rng);
-    return finalizeBlueLineOnBlock(rec, rng);
-  }
-
-  function createBlockInner(bx: number, bz: number, rng: () => number): CityBlockRecord {
     const key = `${bx},${bz}`;
+    const rng = mulberry32(hashCoords(seed, bx, bz));
     const cx = bx * GRID_STEP;
     const cz = bz * GRID_STEP;
 
@@ -471,30 +375,6 @@ export function createCityGenerator(
       if (isYellowMonorailBlock(bx, bz)) {
         yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
       }
-      return rec;
-    }
-
-    if (kind === 'river') {
-      const rec = river.buildRiverBlock(bx, bz, cx, cz, rng, key);
-      if (rec.riverWaterMesh) {
-        rec.riverWaterMesh.material = getRiverWaterMat();
-      }
-      if (bz <= 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz)) {
-        river.attachRiverGreenLineSubwayTunnel(rec, rng);
-      }
-      if (isDiagonalRedLineTunnel(bx, bz)) {
-        attachDiagonalRedLineTunnel(rec, rng, false);
-      }
-      if (isYellowMonorailBlock(bx, bz)) {
-        yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
-      }
-      streetcarTrack.attachStreetcarInfrastructure(rec);
-      return rec;
-    }
-
-    if (kind === 'mono_yard') {
-      const rec = monoYard.buildMonoYardBlock(bx, bz, cx, cz, rng, key);
-      streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
     }
 
@@ -528,48 +408,8 @@ export function createCityGenerator(
       return rec;
     }
 
-    if (kind === 'west_terminal') {
-      const rec = buildWestTerminalBlock(bx, bz, cx, cz, rng, key);
-      attachEastWestSubwayTunnel(rec, rng);
-      westRailTrack.attachWestRailInfrastructure(rec);
-      streetcarTrack.attachStreetcarInfrastructure(rec);
-      return rec;
-    }
-
-    if (kind === 'library') {
-      const rec = buildLibraryBlock(bx, bz, cx, cz, rng, key);
-      if (bx === 1) {
-        attachEastWestSubwayTunnel(rec, rng);
-      }
-      streetcarTrack.attachStreetcarInfrastructure(rec);
-      return rec;
-    }
-
-    if (kind === 'botanical') {
-      const isSubwayGridB = bx % 2 === 0 && bz % 2 === 0;
-      const isEWTrackBlockB = bx % 2 !== 0 && bz % 2 === 0;
-      const isNSConnectorB = bx % 2 === 0 && bz % 2 !== 0;
-      const hasSouthSubwayEntryB =
-        bx % 2 === 0 && (bz - 1) % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
-      const rec = buildBotanicalBlock(bx, bz, cx, cz, rng, key, isSubwayGridB, hasSouthSubwayEntryB);
-      if (isEWTrackBlockB) attachEastWestSubwayTunnel(rec, rng);
-      if (isNSConnectorB) attachNorthSouthTransferCorridor(rec, rng);
-      if (hasSouthSubwayEntryB) attachSouthSubwayEntrance(rec, rng);
-      if (isYellowMonorailBlock(bx, bz)) {
-        yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
-      }
-      streetcarTrack.attachStreetcarInfrastructure(rec);
-      return rec;
-    }
-
     if (kind === 'green_yard') {
       const rec = greenYard.buildGreenYardBlock(bx, bz, cx, cz, rng, key);
-      streetcarTrack.attachStreetcarInfrastructure(rec);
-      return rec;
-    }
-
-    if (kind === 'red_yard') {
-      const rec = buildRedLineYardBlock(bx, bz, cx, cz, rng, key);
       streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
     }
@@ -578,7 +418,6 @@ export function createCityGenerator(
     const isFixedBlock =
       (bx === 0 && bz === -1) ||
       (bx === 0 && bz === 0) ||
-      (bx === -1 && bz === 0) ||
       (bx === 1 && bz === 0) ||
       (bx === 1 && bz === -1) ||
       (bx === 2 && bz === -1) ||
@@ -587,17 +426,11 @@ export function createCityGenerator(
       rng();
     }
 
-    const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
-    const isEWTrackBlock = bx % 2 !== 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
-    const isNSConnector =
-      bx % 2 === 0 &&
-      bz % 2 !== 0 &&
-      (isGreenLineSubwayBlock(bx, bz - 1) || isGreenLineSubwayBlock(bx, bz + 1));
+    const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
+    const isEWTrackBlock = bx % 2 !== 0 && bz % 2 === 0;
+    const isNSConnector = bx % 2 === 0 && bz % 2 !== 0;
     const hasSouthSubwayEntry =
-      bx % 2 === 0 &&
-      (bz - 1) % 2 === 0 &&
-      isGreenLineSubwayBlock(bx, bz - 1) &&
-      !isGreenYardBlock(bx, bz - 1);
+      bx % 2 === 0 && (bz - 1) % 2 === 0 && !isGreenYardBlock(bx, bz - 1);
 
     if (kind === 'garden') {
       const north = isGardenBlock(bx, bz - 1);
@@ -630,14 +463,8 @@ export function createCityGenerator(
       if (isDiagonalRedLineTunnel(bx, bz)) {
         attachDiagonalRedLineTunnel(rec, rng, false);
       }
-      if (isGreenLineTerminusLoop(bx, bz)) {
-        attachEastWestTerminusLoop(rec, rng);
-      }
       if (isYellowMonorailBlock(bx, bz)) {
         yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
-      }
-      if (isWestRailCorridorBlock(bx, bz)) {
-        westRailTrack.attachWestRailInfrastructure(rec);
       }
       streetcarTrack.attachStreetcarInfrastructure(rec);
       return rec;
@@ -680,21 +507,10 @@ export function createCityGenerator(
         ? buildStorefrontBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
         : kind === 'brownstone'
         ? buildBrownstoneBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
-        : kind === 'small_house'
-        ? buildSmallHouseBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
-        : kind === 'park'
-        ? buildParkBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
-        : kind === 'village'
-        ? buildVillageBlock(bx, bz, cx, cz, rng, key)
-        : kind === 'farm'
-        ? buildFarmBlock(bx, bz, cx, cz, rng, key)
         : buildDistrictBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry);
 
     if (isEWTrackBlock) {
       attachEastWestSubwayTunnel(rec, rng);
-    }
-    if (isGreenLineTerminusLoop(bx, bz)) {
-      attachEastWestTerminusLoop(rec, rng);
     }
     if (isNSConnector) {
       attachNorthSouthTransferCorridor(rec, rng);
@@ -704,9 +520,6 @@ export function createCityGenerator(
     }
     if (isDiagonalRedLineTunnel(bx, bz)) {
       attachDiagonalRedLineTunnel(rec, rng, false);
-    }
-    if (bx === MONO_WEST_TERMINUS_BX && bz === MONO_WEST_BZ) {
-      monoYard.attachStandaloneRedLineTerminus(rec, rng);
     }
     if (rec.subwayStation?.hasDiagonalLowerLevel) {
       rec.hasDiagonalTunnel = true;
@@ -718,9 +531,6 @@ export function createCityGenerator(
     }
     if (isYellowMonorailBlock(bx, bz)) {
       yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
-    }
-    if (isWestRailCorridorBlock(bx, bz)) {
-      westRailTrack.attachWestRailInfrastructure(rec);
     }
     streetcarTrack.attachStreetcarInfrastructure(rec);
     return rec;
@@ -739,10 +549,6 @@ export function createCityGenerator(
     if (record.streetcarShadowMesh) {
       shadowVolumeRoot.remove(record.streetcarShadowMesh);
       record.streetcarShadowMesh.geometry.dispose();
-    }
-    if (record.westRailShadowMesh) {
-      shadowVolumeRoot.remove(record.westRailShadowMesh);
-      record.westRailShadowMesh.geometry.dispose();
     }
     if (record.cargoShipShadowMesh) {
       shadowVolumeRoot.remove(record.cargoShipShadowMesh);
@@ -1062,13 +868,6 @@ export function createCityGenerator(
           (effDistSq < 48 * 48 ||
             (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.streetcarShadowBounds)));
       }
-      if (rec.westRailShadowMesh && rec.westRailShadowBounds) {
-        rec.westRailShadowMesh.visible =
-          !playerInsideHotel &&
-          surfaceVisible &&
-          (effDistSq < 48 * 48 ||
-            (effDistSq <= shadowMaxDistSq && frustum.intersectsBox(rec.westRailShadowBounds)));
-      }
       if (rec.cargoShipShadowMesh && rec.cargoShipShadowBounds) {
         rec.cargoShipShadowMesh.visible =
           cargoShipsVisible &&
@@ -1174,12 +973,6 @@ export function createCityGenerator(
               showUg = true;
             }
           }
-          if (rec.hasBlueTunnel && py < -15.0 && Math.hypot(dx, dz) < 260) {
-            showUg = true;
-          }
-          if (rec.hasBlueStation && py < -3.0 && Math.hypot(dx, dz) < 160) {
-            showUg = true;
-          }
           if (rec.undergroundGroup) {
             rec.undergroundGroup.visible = showUg;
           }
@@ -1187,7 +980,7 @@ export function createCityGenerator(
             ? surfaceVisible || showUg
             : showUg;
         } else if (rec.undergroundGroup) {
-          // N-S transfer corridor, E-W inter-station subway tunnel, 45° diagonal Red Line tunnel, curved Blue Line tunnel, south entrance & yard portals
+          // N-S transfer corridor, E-W inter-station subway tunnel, 45° diagonal Red Line tunnel, south entrance & yard portals
           const nearSouthEntry =
             rec.southSubwayEntrance !== undefined &&
             Math.hypot(rec.southSubwayEntrance.x - px, rec.southSubwayEntrance.z - pz) < 78;
@@ -1196,8 +989,6 @@ export function createCityGenerator(
             Math.hypot(rec.redLoopEntrance.x - px, rec.redLoopEntrance.z - pz) < 78;
           const sameEWSubway = py < 0.15 && Math.abs(dz) < 48 && Math.abs(dx) < 185;
           const sameNSSubway = py < 0.15 && Math.abs(dx) < 52 && Math.abs(dz) < 125;
-          const nearBlueTunnel =
-            !!rec.hasBlueTunnel && py < -15.0 && Math.hypot(dx, dz) < 260;
           const nearYardPortal =
             ((rec.bx === 7 || rec.bx === 8) &&
               Math.abs(px - GREEN_YARD_WEST_PORTAL_X) < 165 &&
@@ -1211,7 +1002,6 @@ export function createCityGenerator(
             sameEWSubway ||
             sameNSSubway ||
             sameDiagLine ||
-            nearBlueTunnel ||
             nearYardPortal;
         }
       } else {
@@ -1323,107 +1113,6 @@ export function createCityGenerator(
     if (yardY !== null) {
       return yardY;
     }
-
-    const libY = getLibraryGroundHeightAt(x, z, currentFootY);
-    if (libY !== null) {
-      return libY;
-    }
-
-    const redYardY = getRedYardGroundHeightAt(x, z);
-    if (redYardY !== null) {
-      return redYardY;
-    }
-
-    const monoYardY = getMonoYardGroundHeightAt(x, z, currentFootY);
-    if (monoYardY !== null) {
-      return monoYardY;
-    }
-
-    const redMonoTermY = getRedMonoTerminusGroundHeightAt(x, z, currentFootY);
-    if (redMonoTermY !== null) {
-      return redMonoTermY;
-    }
-
-    // River bridges & water surface (height-aware so Green/Red subway passengers underneath stay unaffected)
-    if (currentFootY >= -1.8) {
-      const riverBridge = evalRiverBridgeY(x, z, 0.25);
-      if (riverBridge) return riverBridge.y;
-      if (isPointInRiverWater(x, z) && currentFootY > -3.5) {
-        return WATER_LEVEL_Y;
-      }
-    }
-
-    // West Rail E-W road bridges & underpasses (height-aware so rail corridor stays walkable too)
-    if (x >= -138 && x <= -69 && z <= 8) {
-      const crossing = evalWestRailRoadCrossingY(seed, x, z, 2.2);
-      if (crossing) {
-        if (crossing.kind === 'bridge') {
-          if (currentFootY >= crossing.y - 1.75 || Math.abs(x - WEST_RAIL_X) > crossing.flatHalfWest + 0.5) {
-            return crossing.y;
-          }
-        } else {
-          // Underpass: depressed road below, overhead steel rail bridge at y ≈ 0.0
-          if (Math.abs(x - WEST_RAIL_X) <= 3.3 && currentFootY >= -0.9) {
-            return 0.05;
-          }
-          return crossing.y;
-        }
-      }
-    }
-
-    // Union West Terminal platforms, concourse & ramps on block (-1, 0)
-    if (x >= -111.0 && x <= -45.0 && z >= -26.0 && z <= 29.0) {
-      // South cross-platform connecting all 3 platforms behind buffer stops
-      if (x >= -110.5 && x <= -84.0 && z >= 25.0 && z <= 28.5) {
-        if (x <= -106.55) {
-          const t = THREE.MathUtils.clamp((28.5 - z) / 3.5, 0, 1);
-          return THREE.MathUtils.lerp(0.14, WEST_RAIL_PLATFORM_Y, t);
-        }
-        return WEST_RAIL_PLATFORM_Y;
-      }
-      // West platform, Center island platform, East concourse platform
-      if (z >= -21.5 && z <= 25.0) {
-        if (x >= -110.5 && x <= -106.55) return WEST_RAIL_PLATFORM_Y;
-        if (x >= -103.45 && x <= -99.75) return WEST_RAIL_PLATFORM_Y;
-        if (x >= -96.65 && x <= -84.0) return WEST_RAIL_PLATFORM_Y;
-      }
-      // Grand concourse-to-platform ramp (lx ∈ [-14, -8] -> x ∈ [-84, -78])
-      if (x > -84.0 && x <= -78.0 && z >= -18.0 && z <= 22.0) {
-        const t = THREE.MathUtils.clamp((-78.0 - x) / 6.0, 0, 1);
-        return THREE.MathUtils.lerp(0.20, WEST_RAIL_PLATFORM_Y, t);
-      }
-      // Concourse terrazzo floor
-      if (x > -78.0 && x <= -50.0 && z >= -24.5 && z <= 24.5) {
-        return 0.20;
-      }
-    }
-
-    // 20-block West Rail passing siding platforms & end ramps
-    if (x >= -112.8 && x <= -97.2 && z <= -1300) {
-      const sbz = Math.round(z / GRID_STEP);
-      if (isWestRailSidingBz(sbz)) {
-        const scz = sbz * GRID_STEP;
-        const onEastPlat = x >= -101.0 && x <= -97.4;
-        const onWestPlat = x >= -112.6 && x <= -109.0;
-        if (onEastPlat || onWestPlat) {
-          const az = Math.abs(z - scz);
-          if (az <= 22.0) return WEST_RAIL_PLATFORM_Y;
-          if (az <= 26.0) {
-            const t = THREE.MathUtils.clamp((26.0 - az) / 4.0, 0, 1);
-            return THREE.MathUtils.lerp(0.14, WEST_RAIL_PLATFORM_Y, t);
-          }
-        }
-      }
-    }
-
-    // Roman Garden stone viaduct deck (leaves garden floor at y = -6.0 walkable underneath)
-    if (currentFootY > -2.0 && z < -35 && Math.abs(x - WEST_RAIL_X) <= 3.0) {
-      const vbz = Math.round(z / GRID_STEP);
-      if (isWestRailViaductAtBz(seed, vbz)) {
-        return 0.18;
-      }
-    }
-    void WEST_RAIL_FLOOR_Y;
 
     const bx = Math.round(x / GRID_STEP);
     const bz = Math.round(z / GRID_STEP);
@@ -1544,11 +1233,6 @@ export function createCityGenerator(
     const loopY = getRedLineLoopGroundHeightAt(x, z, currentFootY);
     if (loopY !== null) {
       return loopY;
-    }
-
-    const blueY = getBlueLineGroundHeightAt(x, z, currentFootY);
-    if (blueY !== null) {
-      return blueY;
     }
 
     // World-space lookup for Union Station's 45° Red Line diagonal corners extending past ±35m into adjacent blocks
@@ -1757,13 +1441,7 @@ export function createCityGenerator(
 
     if (rec.monorailStation) {
       const ms = rec.monorailStation;
-      const dxM = x - cx;
-      const dzM = z - cz;
-      const cosR = Math.cos(ms.rotY);
-      const sinR = Math.sin(ms.rotY);
-      const lu = dxM * cosR - dzM * sinR;
-      const lv = dxM * sinR + dzM * cosR;
-      void localXZToMonoUV;
+      const [lu, lv] = localXZToMonoUV(x - cx, z - cz);
 
       let stairY: number | null = null;
       let stairDiff = Infinity;
@@ -2215,25 +1893,11 @@ export function createCityGenerator(
   const areCargoShipsVisible = (): boolean => cargoShipsVisible;
 
   const setWaterShaderMode = (mode: WaterShaderMode): void => {
-    currentWaterShaderMode = mode;
     titanicHarbor.setWaterShaderMode(mode);
-    const mat = getRiverWaterMat();
-    for (const rec of activeBlocks.values()) {
-      if (rec.riverWaterMesh) {
-        rec.riverWaterMesh.material = mat;
-      }
-    }
   };
 
   const setSpecularEnabled = (enabled: boolean): void => {
-    currentSpecularEnabled = enabled;
     titanicHarbor.setSpecularEnabled(enabled);
-    const mat = getRiverWaterMat();
-    for (const rec of activeBlocks.values()) {
-      if (rec.riverWaterMesh) {
-        rec.riverWaterMesh.material = mat;
-      }
-    }
   };
 
   const setFountainParticleScale = (scale: number): void => {

@@ -1,20 +1,16 @@
 import * as THREE from 'three';
 import { isGreenYardBlock } from './greenYardPath';
-import { WEST_RAIL_SX } from './westRailNetwork';
 import {
   BLOCK_SIZE,
   CityBlockKind,
   GRID_STEP,
-  RIVER_MID_SX,
   STREET_WIDTH,
   WATERFRONT_BZ,
   classifyBlockKind,
   getHotelRotSteps,
   getLowriseRotSteps,
-  getStreetcarRouteNorthLimitSz,
   isGardenBlock,
   isPlazaBlock,
-  isStreetcarRouteActive,
 } from './shared';
 
 export const STREETCAR_ROUTE_SPACING = 3; // Perpendicular N-S routes every 3 blocks (south home = 3k, north home = 3k + 1)
@@ -78,10 +74,7 @@ export function streetZ(sz: number): number {
  */
 export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
   if (bz > WATERFRONT_BZ) return false;
-  if (sx === RIVER_MID_SX && bz <= WATERFRONT_BZ) return false;
   if (bz === WATERFRONT_BZ) return true;
-  if (sx === WEST_RAIL_SX && bz <= 0) return false;
-  if (sx === 2 && bz === 0) return false;
   if (isGreenYardBlock(sx - 1, bz) && isGreenYardBlock(sx, bz)) return false;
   if (isGardenBlock(seed, sx - 1, bz) && isGardenBlock(seed, sx, bz)) return false;
   if (isPlazaBlock(seed, sx - 1, bz) && isPlazaBlock(seed, sx, bz)) return false;
@@ -95,7 +88,6 @@ export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
 export function isEWStreetOpen(seed: number, bx: number, sz: number): boolean {
   if (sz > WATERFRONT_BZ) return false;
   if (sz === WATERFRONT_BZ) return true;
-  if ((bx === 3 || bx === 4) && sz === -3) return false;
   if (isGardenBlock(seed, bx, sz - 1) && isGardenBlock(seed, bx, sz)) return false;
   if (isPlazaBlock(seed, bx, sz - 1) && isPlazaBlock(seed, bx, sz)) return false;
   return true;
@@ -451,7 +443,6 @@ function solveLegNorthward(
       else passable = isEWStreetOpen(seed, cur.sx - 1, cur.sz);
 
       if (!passable) continue;
-      if (nsx === WEST_RAIL_SX && nsz <= 0) continue;
 
       const ek = edgeKey(cur.sx, cur.sz, nsx, nsz);
       let stepCost = nd === 0 ? 1.0 : nd === 2 ? 2.6 : 1.12;
@@ -548,18 +539,15 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const southHomeSx = routeIdx * STREETCAR_ROUTE_SPACING;
     const northHomeSx = southHomeSx + 1;
 
-    // Terminate at Midtown-Country zone boundary with a northern loop-around-the-block
-    const northLimitSz = getStreetcarRouteNorthLimitSz(routeIdx);
-    void minSzTarget;
-    let anchorSz = northLimitSz;
+    // Pick northern anchor sz <= minSzTarget where BOTH home streets are open N-S so future chunks stitch smoothly
+    let anchorSz = Math.min(-36, Math.floor(minSzTarget / 2) * 2);
     while (
-      anchorSz < -4 &&
       !(
         isNSStreetOpen(seed, southHomeSx, anchorSz) &&
         isNSStreetOpen(seed, northHomeSx, anchorSz)
       )
     ) {
-      anchorSz += 2;
+      anchorSz -= 2;
     }
 
     // Solve in 48-row deterministic chunks northward from waterfront sz = 1 so extending north preserves all south segments
@@ -675,20 +663,6 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
         radius: STREETCAR_CORNER_RADIUS,
         rampElev: 'none',
       });
-    }
-    // Close northern end with a loop-around-the-block turnaround back onto southHomeSx
-    if (simpNorth.length > 0 && simpSouth.length > 0) {
-      const nTop = simpNorth[simpNorth.length - 1];
-      const sTop = simpSouth[simpSouth.length - 1];
-      if (nTop.sx !== sTop.sx || nTop.sz !== sTop.sz) {
-        rawCenterVertices.push({
-          x: streetX(sTop.sx),
-          y: 0,
-          z: streetZ(nTop.sz),
-          radius: STREETCAR_CORNER_RADIUS,
-          rampElev: 'none',
-        });
-      }
     }
 
     // Drop duplicate vertices or collinear triple points
@@ -1211,12 +1185,13 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     };
   }
 
-  function getRoute(routeIdx: number, _requiredMinSz = STREETCAR_INIT_NORTH_SZ): StreetcarRouteData {
+  function getRoute(routeIdx: number, requiredMinSz = STREETCAR_INIT_NORTH_SZ): StreetcarRouteData {
     const existing = routes.get(routeIdx);
-    if (existing) {
+    if (existing && existing.minSz <= requiredMinSz) {
       return existing;
     }
-    const built = buildRoute(routeIdx, getStreetcarRouteNorthLimitSz(routeIdx));
+    const targetMinSz = existing ? Math.min(requiredMinSz - 24, existing.minSz - 48) : Math.min(STREETCAR_INIT_NORTH_SZ, requiredMinSz - 12);
+    const built = buildRoute(routeIdx, targetMinSz);
     routes.set(routeIdx, built);
     return built;
   }
@@ -1231,8 +1206,6 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     const bMinX = bx * GRID_STEP - GRID_STEP * 0.5 - 24;
     const bMaxX = bx * GRID_STEP + GRID_STEP * 0.5 + 24;
     for (let k = minK; k <= maxK; k++) {
-      if (!isStreetcarRouteActive(k)) continue;
-      if (bz < getStreetcarRouteNorthLimitSz(k) - 2) continue;
       const r = getRoute(k, reqMinSz);
       if (r.maxWorldX >= bMinX && r.minWorldX <= bMaxX) {
         list.push(r);

@@ -10,10 +10,6 @@ import {
   MONO_LOOP_RADIUS,
   MONO_TRACK_V,
   MONO_UNION_Q,
-  MONO_WEST_BZ,
-  MONO_WEST_STATION_BXS,
-  MONO_WEST_TERMINUS_BX,
-  MONO_WEST_TURN_BX,
   MonoTrackPoint,
   classifyBlockKind,
   getHotelRotSteps,
@@ -76,7 +72,7 @@ export function getActiveMonoTrackSeed(): number {
 }
 
 export function isYellowMonorailHotel(seed: number, bx: number, bz: number): boolean {
-  return bx === -bz && bx >= 1 && bx < MONO_WEST_TURN_BX && classifyBlockKind(seed, bx, bz) === 'hotel';
+  return bx === -bz && bx >= 1 && classifyBlockKind(seed, bx, bz) === 'hotel';
 }
 
 export function getHotelDetourSide(seed: number, bx: number, bz: number): -1 | 1 {
@@ -254,52 +250,19 @@ function ensureMonoLayoutToBlock(layout: MonoTrackLayout, targetMaxK: number): v
   }
 }
 
-export const MONO_WEST_TURN_R = 14.0;
-export const MONO_WEST_TURN_D = MONO_WEST_TURN_R * (Math.SQRT2 + 1); // 33.798989873m
-export const MONO_WEST_TURN_ARC_LEN = MONO_WEST_TURN_R * (0.75 * Math.PI); // 32.986722863m
-export const MONO_WEST_Z = MONO_WEST_BZ * GRID_STEP; // -1960.0
-export const MONO_WEST_TURN_CX = MONO_WEST_TURN_BX * GRID_STEP - MONO_WEST_TURN_D; // 1926.201m
-export const MONO_WEST_TURN_CZ = MONO_WEST_Z + MONO_WEST_TURN_R; // -1946.0
-export const MONO_TOTAL_STATIONS = 7 + MONO_WEST_STATION_BXS.length; // 15 (0..6 diag, 7..14 west)
-
-export function getMonoWestTurnStartQ(seed: number = activeMonoTrackSeed): number {
-  const layout = getMonoLayout(seed);
-  ensureMonoLayoutToBlock(layout, MONO_WEST_TURN_BX);
-  return (
-    MONO_UNION_Q +
-    (MONO_WEST_TURN_BX * 2 * MONO_HALF_SPAN_U - MONO_WEST_TURN_D) +
-    layout.cumHotels[MONO_WEST_TURN_BX] * MONO_DETOUR_EXTRA_LEN
-  );
-}
-
-export function getMonoWestTurnEndQ(seed: number = activeMonoTrackSeed): number {
-  return getMonoWestTurnStartQ(seed) + MONO_WEST_TURN_ARC_LEN;
-}
-
-export function getMonoWestTerminusQ(seed: number = activeMonoTrackSeed): number {
-  return getMonoWestTurnEndQ(seed) + (MONO_WEST_TURN_CX - MONO_WEST_TERMINUS_BX * GRID_STEP);
-}
-
 export function getMonoStationQ(
   stationIdx: number,
   seed: number = activeMonoTrackSeed
 ): number {
   if (stationIdx <= 0) return MONO_UNION_Q;
-  if (stationIdx <= 6) {
-    const layout = getMonoLayout(seed);
-    const blockK = stationIdx * 4;
-    ensureMonoLayoutToBlock(layout, blockK);
-    return (
-      MONO_UNION_Q +
-      stationIdx * (MONO_HALF_SPAN_U * 8) +
-      layout.cumHotels[blockK] * MONO_DETOUR_EXTRA_LEN
-    );
-  }
-  const wIdx = stationIdx - 7;
-  if (wIdx < MONO_WEST_STATION_BXS.length) {
-    return getMonoWestTurnEndQ(seed) + (MONO_WEST_TURN_CX - MONO_WEST_STATION_BXS[wIdx] * GRID_STEP);
-  }
-  return getMonoWestTerminusQ(seed) + (wIdx - (MONO_WEST_STATION_BXS.length - 1)) * 560;
+  const layout = getMonoLayout(seed);
+  const blockK = stationIdx * 4;
+  ensureMonoLayoutToBlock(layout, blockK);
+  return (
+    MONO_UNION_Q +
+    stationIdx * (MONO_HALF_SPAN_U * 8) +
+    layout.cumHotels[blockK] * MONO_DETOUR_EXTRA_LEN
+  );
 }
 
 export function findNearestMonoStationByQ(
@@ -495,46 +458,6 @@ export function evalMonoTrackPoint(
     return out;
   }
 
-  const qTurnStart = getMonoWestTurnStartQ(seed);
-  const qTurnEnd = qTurnStart + MONO_WEST_TURN_ARC_LEN;
-  if (absQ >= qTurnStart && absQ <= qTurnEnd) {
-    const t = (absQ - qTurnStart) / MONO_WEST_TURN_ARC_LEN;
-    const phi = Math.PI * 0.25 - t * (0.75 * Math.PI); // +45° -> -90°
-    const r = MONO_WEST_TURN_R + vTrack;
-    const x = MONO_WEST_TURN_CX + r * Math.cos(phi);
-    const z = MONO_WEST_TURN_CZ + r * Math.sin(phi);
-    const dir = isOutbound ? 1 : -1;
-    const tx = Math.sin(phi) * dir;
-    const tz = -Math.cos(phi) * dir;
-    out.x = x;
-    out.z = z;
-    out.tx = tx;
-    out.tz = tz;
-    out.u = (x - z) * Math.SQRT1_2;
-    out.v = (x + z) * Math.SQRT1_2;
-    out.tu = (tx - tz) * Math.SQRT1_2;
-    out.tv = (tx + tz) * Math.SQRT1_2;
-    out.curvature = (1 / r) * dir;
-    return out;
-  }
-  if (absQ > qTurnEnd) {
-    const distWest = absQ - qTurnEnd;
-    const x = MONO_WEST_TURN_CX - distWest;
-    const z = MONO_WEST_Z - vTrack;
-    const tx = isOutbound ? -1 : 1;
-    const tz = 0;
-    out.x = x;
-    out.z = z;
-    out.tx = tx;
-    out.tz = tz;
-    out.u = (x - z) * Math.SQRT1_2;
-    out.v = (x + z) * Math.SQRT1_2;
-    out.tu = tx * Math.SQRT1_2;
-    out.tv = tx * Math.SQRT1_2;
-    out.curvature = 0;
-    return out;
-  }
-
   const layout = getMonoLayout(seed);
   const estK = Math.max(0, Math.ceil((absQ - MONO_UNION_Q) / (2 * MONO_HALF_SPAN_U)) + 4);
   ensureMonoLayoutToBlock(layout, estK);
@@ -586,7 +509,7 @@ export function getStraightMonorailBentUs(
   if (kind === 'union' || kind === 'ocean' || kind === 'garden' || kind === 'hotel') {
     return [];
   }
-  if (kind === 'plaza' || kind === 'botanical' || kind === 'park') {
+  if (kind === 'plaza') {
     return isYellowMonorailStation(bx, bz)
       ? [-MONO_STRAIGHT_OUTER_BENT_U, MONO_STRAIGHT_OUTER_BENT_U]
       : [-MONO_STRAIGHT_OUTER_BENT_U, -16.5, 16.5, MONO_STRAIGHT_OUTER_BENT_U];

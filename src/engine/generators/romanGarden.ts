@@ -33,7 +33,6 @@ import {
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import { createTardisGenerator } from './tardis';
-import { isWestRailRomanStatueDisplaced } from './westRailNetwork';
 
 export const GARDEN_BASIN_HALF = 24.5;
 export const GARDEN_FLOOR_Y = -6.0;
@@ -2292,10 +2291,9 @@ export function createRomanGardenGenerator(
       if (!isSubwayStation) {
         addRomanBench(29.8, GARDEN_FLOOR_Y, seamSouthBenchZ, 0);
       }
-      // West block owns the colossal statue right on the omitted East road midpoint (shifted north of track trench if E-W tracks pass through, or west of West Rail viaduct)
+      // West block owns the colossal statue right on the omitted East road midpoint (shifted north of track trench if E-W tracks pass through)
       const statVar = hashCoords(seed, bx, bz, 401);
-      const seamEastStatueX = isWestRailRomanStatueDisplaced(seed, bx, bz) ? H - 9.5 : H;
-      addMonumentalRomanStatue(seamEastStatueX, seamEastStatueZ, statVar, Math.PI / 2);
+      addMonumentalRomanStatue(H, seamEastStatueZ, statVar, Math.PI / 2);
     }
     if (neighbors.west) {
       addParterreBed(-34.2, -25.2, -21.2, -11.6, true);

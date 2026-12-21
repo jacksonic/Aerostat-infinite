@@ -39,7 +39,6 @@ import {
   pushLightAnchor,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
-import { isBlueLineStation } from './blueLinePath';
 
 const SUBWAY_STATIONS = [
   '34th St · Penn Terminal',
@@ -92,7 +91,6 @@ export interface SubwayStationGenerator {
   ) => SubwayStationZone;
   attachNorthSouthTransferCorridor: (rec: CityBlockRecord, rng: () => number) => void;
   attachEastWestSubwayTunnel: (rec: CityBlockRecord, rng: () => number) => void;
-  attachEastWestTerminusLoop: (rec: CityBlockRecord, rng: () => number) => void;
   attachSouthSubwayEntrance: (rec: CityBlockRecord, rng: () => number) => void;
   attachDiagonalRedLineTunnel: (
     rec: CityBlockRecord,
@@ -2589,30 +2587,6 @@ export function createSubwayStationGenerator(
         }
         surfaceRotGroup.add(redSign, redTrimBot, redTrimTop);
       }
-      if (isBlueLineStation(bx, bz)) {
-        const blueSurfaceMat = mats.createBlueLineSignMaterial('BLUE LINE EXPRESS');
-        const blueGlobeMat = ctx.regMat(new THREE.MeshBasicMaterial({ color: 0x3b8bff }));
-        const blueSign = new THREE.Mesh(
-          new THREE.BoxGeometry(stairW + 0.3, 0.56, 0.22),
-          blueSurfaceMat
-        );
-        blueSign.position.set(stairCenterX, 4.52, stairTopZ - 0.48);
-        const blueTrimGeo = new THREE.BoxGeometry(stairW + 0.42, 0.06, 0.26);
-        const blueTrimBot = new THREE.Mesh(blueTrimGeo, mats.agedBrass);
-        blueTrimBot.position.set(stairCenterX, 4.24, stairTopZ - 0.48);
-        const blueTrimTop = new THREE.Mesh(blueTrimGeo, mats.agedBrass);
-        blueTrimTop.position.set(stairCenterX, 4.82, stairTopZ - 0.48);
-        const blueStemGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.22, 8);
-        const blueGlobeGeo = new THREE.SphereGeometry(0.19, 10, 8);
-        for (const gx of [stairMinX - 0.15, stairMaxX + 0.15]) {
-          const stem = new THREE.Mesh(blueStemGeo, mats.agedBrass);
-          stem.position.set(gx, 4.32, stairTopZ - 0.48);
-          const globe = new THREE.Mesh(blueGlobeGeo, blueGlobeMat);
-          globe.position.set(gx, 4.54, stairTopZ - 0.48);
-          surfaceRotGroup.add(stem, globe);
-        }
-        surfaceRotGroup.add(blueSign, blueTrimBot, blueTrimTop);
-      }
 
       pushLightAnchor(
         lightAnchors,
@@ -3770,42 +3744,6 @@ export function createSubwayStationGenerator(
         redStreetBot,
         redStreetTop
       );
-    } else if (isBlueLineStation(rec.bx, stationBz)) {
-      const blueSurfaceMat = mats.createBlueLineSignMaterial('BLUE LINE EXPRESS');
-      const blueGlobeMat = ctx.regMat(new THREE.MeshBasicMaterial({ color: 0x3b8bff }));
-      const blueSignEast = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.56, 4.6), blueSurfaceMat);
-      blueSignEast.position.set(19.05, 4.52, -22.4);
-      const blueEastTrimGeo = new THREE.BoxGeometry(0.26, 0.06, 4.72);
-      const blueEastBot = new THREE.Mesh(blueEastTrimGeo, mats.agedBrass);
-      blueEastBot.position.set(19.05, 4.24, -22.4);
-      const blueEastTop = new THREE.Mesh(blueEastTrimGeo, mats.agedBrass);
-      blueEastTop.position.set(19.05, 4.82, -22.4);
-
-      const blueSignStreet = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.52, 0.2), blueSurfaceMat);
-      blueSignStreet.position.set(17.6, 4.5, -25.12);
-      const blueStreetTrimGeo = new THREE.BoxGeometry(2.72, 0.06, 0.24);
-      const blueStreetBot = new THREE.Mesh(blueStreetTrimGeo, mats.agedBrass);
-      blueStreetBot.position.set(17.6, 4.24, -25.12);
-      const blueStreetTop = new THREE.Mesh(blueStreetTrimGeo, mats.agedBrass);
-      blueStreetTop.position.set(17.6, 4.78, -25.12);
-
-      const blueStemGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.22, 8);
-      const blueGlobeGeo = new THREE.SphereGeometry(0.19, 10, 8);
-      for (const gz of [-24.85, -19.95]) {
-        const stem = new THREE.Mesh(blueStemGeo, mats.agedBrass);
-        stem.position.set(19.05, 4.32, gz);
-        const globe = new THREE.Mesh(blueGlobeGeo, blueGlobeMat);
-        globe.position.set(19.05, 4.54, gz);
-        rec.surfaceGroup.add(stem, globe);
-      }
-      rec.surfaceGroup.add(
-        blueSignEast,
-        blueEastBot,
-        blueEastTop,
-        blueSignStreet,
-        blueStreetBot,
-        blueStreetTop
-      );
     }
 
     pushLightAnchor(
@@ -4066,88 +4004,11 @@ export function createSubwayStationGenerator(
     rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, cz + 44);
   }
 
-  /**
-   * Underground turnaround loop vault at the East/West end of each Green Line subway,
-   * curving the north track (z = +6.7) seamlessly back onto the south track (z = +12.1).
-   */
-  function attachEastWestTerminusLoop(rec: CityBlockRecord, _rng: () => number): void {
-    const isEast = rec.bx > 0;
-    const ug = rec.undergroundGroup ?? new THREE.Group();
-    if (!rec.undergroundGroup) {
-      rec.undergroundGroup = ug;
-      rec.group.add(ug);
-    }
-    const loopGroup = new THREE.Group();
-    const dir = isEast ? 1 : -1;
-    const vaultMat = mats.sootConcrete;
-    const railMat = mats.streetcarRailSteel;
-
-    // Curved concrete loop chamber centered at local z = +9.4 (midpoint of 6.7 and 12.1)
-    const centerZ = 9.4;
-    const outerR = 14.5;
-    const floor = new THREE.Mesh(
-      new THREE.CylinderGeometry(outerR, outerR, 0.35, 20, 1, false, isEast ? 0 : Math.PI, Math.PI),
-      vaultMat
-    );
-    floor.position.set(dir * -12.0, -6.18, centerZ);
-    const roof = new THREE.Mesh(
-      new THREE.CylinderGeometry(outerR, outerR, 0.35, 20, 1, false, isEast ? 0 : Math.PI, Math.PI),
-      vaultMat
-    );
-    roof.position.set(dir * -12.0, -1.65, centerZ);
-    const shell = new THREE.Mesh(
-      new THREE.CylinderGeometry(outerR, outerR, 4.5, 20, 1, true, isEast ? 0 : Math.PI, Math.PI),
-      vaultMat
-    );
-    shell.position.set(dir * -12.0, -3.9, centerZ);
-    loopGroup.add(floor, roof, shell);
-
-    // Curved loop steel rails connecting north (6.7) and south (12.1) tracks
-    const loopTrackR = 2.7;
-    const arcSegs = 12;
-    for (let i = 0; i < arcSegs; i++) {
-      const a0 = -Math.PI / 2 + (i / arcSegs) * Math.PI;
-      const a1 = -Math.PI / 2 + ((i + 1) / arcSegs) * Math.PI;
-      const am = (a0 + a1) * 0.5;
-      for (const rOff of [-0.72, 0.72]) {
-        const rr = loopTrackR + rOff;
-        const segLen = rr * (Math.PI / arcSegs) + 0.04;
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, segLen), railMat);
-        rail.position.set(
-          dir * (-24.0 + Math.cos(am) * rr),
-          -5.93,
-          centerZ + Math.sin(am) * rr
-        );
-        rail.rotation.y = isEast ? -am : am;
-        loopGroup.add(rail);
-      }
-    }
-
-    // Approach tracks connecting block edge to turnaround arc
-    for (const tz of [6.7, 12.1]) {
-      for (const rOff of [-0.72, 0.72]) {
-        const appr = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.14, 0.1), railMat);
-        appr.position.set(dir * -28.0, -5.93, tz + rOff);
-        loopGroup.add(appr);
-      }
-    }
-
-    // Warm tunnel sconces inside loop chamber
-    const sconceMat = new THREE.MeshBasicMaterial({ color: 0xffd796 });
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), sconceMat);
-    lamp.position.set(dir * -12.0, -2.1, centerZ);
-    loopGroup.add(lamp);
-
-    ug.add(loopGroup);
-    rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -8.0);
-  }
-
   return {
     addGroundWithSubwayCutout,
     buildSubwayStation,
     attachNorthSouthTransferCorridor,
     attachEastWestSubwayTunnel,
-    attachEastWestTerminusLoop,
     attachSouthSubwayEntrance,
     attachDiagonalRedLineTunnel,
     pushSubwaySurfaceCasters,

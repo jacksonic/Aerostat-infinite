@@ -107,18 +107,6 @@ import {
   TITANIC_SHIP_BOARDING_POS,
 } from './generators/titanic';
 import { ZeppelinFleet, createZeppelinFleet } from './generators/airship';
-import { WEST_RAIL_FLOOR_Y } from './generators/westRailNetwork';
-import {
-  WestRailCarPose,
-  WestRailSystem,
-  createWestRailSystem,
-} from './generators/westRailVehicle';
-import { BLUE_FLOOR_Y } from './generators/blueLinePath';
-import {
-  BlueCarPose,
-  BlueLineTrainSystem,
-  createBlueLineTrainSystem,
-} from './generators/blueLineTrain';
 
 interface PresetConfig {
   skyHex: number;
@@ -248,8 +236,6 @@ export class ExplorationEngine {
   private zeppelins: ZeppelinFleet;
   private subwayTrains: SubwayTrainSystem;
   private streetcars: StreetcarSystem;
-  private westRail: WestRailSystem;
-  private blueLineTrains: BlueLineTrainSystem;
   private drivingTrucks: DrivingTruckSystem;
   private drivingCars: DrivingCarSystem;
 
@@ -266,7 +252,6 @@ export class ExplorationEngine {
   private trainHeadlightScratch: ConeLightData[] = [];
   private streetcarHeadlightScratch: ConeLightData[] = [];
   private streetcarInteriorLightScratch: ConeLightData[] = [];
-  private westRailHeadlightScratch: ConeLightData[] = [];
   private truckHeadlightScratch: ConeLightData[] = [];
   private carHeadlightDynamicScratch: ConeLightData[] = [];
   private trkCandidateScratch: ConeLightData[] = [];
@@ -379,57 +364,6 @@ export class ExplorationEngine {
     relLat: number;
     lastYaw: number;
   } | null = null;
-  private ridingWestRail: {
-    trainId: number;
-    carIdx: number;
-    relAlong: number;
-    relLat: number;
-    lastYaw: number;
-  } | null = null;
-  private ridingWestRailScratch: WestRailCarPose = {
-    trainId: 0,
-    carIdx: 1,
-    centerX: 0,
-    centerY: 0,
-    centerZ: 0,
-    fwdX: 0,
-    fwdZ: -1,
-    sideX: 1,
-    sideZ: 0,
-    yaw: 0,
-    length: 11.6,
-    halfWidth: 1.52,
-    doorOpen: 0,
-    dir: 1,
-    terminalTrack: 0,
-    atStationIdx: -1,
-    statusLabel: 'SILVER ZEPHYR',
-  };
-  private ridingBlueTrain: {
-    trainId: number;
-    carIdx: number;
-    relAlong: number;
-    relLat: number;
-    lastYaw: number;
-  } | null = null;
-  private ridingBlueTrainScratch: BlueCarPose = {
-    trainId: 0,
-    track: 0,
-    carIdx: 0,
-    centerX: 0,
-    centerY: BLUE_FLOOR_Y,
-    centerZ: 0,
-    fwdX: -1,
-    fwdZ: 0,
-    sideX: 0,
-    sideZ: -1,
-    yaw: 0,
-    length: 12.6,
-    halfWidth: 1.38,
-    doorOpenL: 0,
-    doorOpenR: 0,
-    speedNorm: 0,
-  };
   private ridingStreetcarScratch: StreetcarEvalState = {
     routeIdx: 0,
     trackDir: 0,
@@ -520,7 +454,6 @@ export class ExplorationEngine {
     }
     if (!cone.isUnderground) {
       ptr = this.streetcars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
-      ptr = this.westRail.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
       if (!cone.includeDynamicStreetcarDoors) {
         ptr = this.drivingTrucks.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
         ptr = this.drivingCars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
@@ -545,14 +478,6 @@ export class ExplorationEngine {
       ptr
     );
     ptr = this.streetcars.appendDirectionalShadowOccluders(
-      lightDir,
-      extrudeDist,
-      bias,
-      cameraPos,
-      getBuffer,
-      ptr
-    );
-    ptr = this.westRail.appendDirectionalShadowOccluders(
       lightDir,
       extrudeDist,
       bias,
@@ -801,12 +726,6 @@ export class ExplorationEngine {
 
     this.streetcars = createStreetcarSystem(this.mats, this.city.getStreetcarNetwork());
     this.scene.add(this.streetcars.group);
-
-    this.westRail = createWestRailSystem(this.mats);
-    this.scene.add(this.westRail.group);
-
-    this.blueLineTrains = createBlueLineTrainSystem(this.mats);
-    this.scene.add(this.blueLineTrains.group);
 
     this.drivingTrucks = createDrivingTruckSystem(
       this.seed,
@@ -1432,8 +1351,6 @@ export class ExplorationEngine {
     this.velocity.set(0, 0, 0);
     this.ridingTrain = null;
     this.ridingStreetcar = null;
-    this.ridingWestRail = null;
-    this.ridingBlueTrain = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1459,8 +1376,6 @@ export class ExplorationEngine {
     this.velocity.set(0, 0, 0);
     this.ridingTrain = null;
     this.ridingStreetcar = null;
-    this.ridingWestRail = null;
-    this.ridingBlueTrain = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1478,8 +1393,6 @@ export class ExplorationEngine {
       this.velocity.set(0, 0, 0);
       this.ridingTrain = null;
       this.ridingStreetcar = null;
-    this.ridingWestRail = null;
-    this.ridingBlueTrain = null;
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingAirship = false;
@@ -1499,8 +1412,6 @@ export class ExplorationEngine {
       this.velocity.set(0, 0, 0);
       this.ridingTrain = null;
       this.ridingStreetcar = null;
-    this.ridingWestRail = null;
-    this.ridingBlueTrain = null;
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingAirship = false;
@@ -1522,8 +1433,6 @@ export class ExplorationEngine {
     this.velocity.set(0, 0, 0);
     this.ridingTrain = null;
     this.ridingStreetcar = null;
-    this.ridingWestRail = null;
-    this.ridingBlueTrain = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1559,8 +1468,6 @@ export class ExplorationEngine {
     this.velocity.set(0, 0, 0);
     this.ridingTrain = null;
     this.ridingStreetcar = null;
-    this.ridingWestRail = null;
-    this.ridingBlueTrain = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1618,8 +1525,6 @@ export class ExplorationEngine {
 
     this.ridingTrain = null;
     this.ridingStreetcar = null;
-    this.ridingWestRail = null;
-    this.ridingBlueTrain = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = true;
@@ -1848,39 +1753,7 @@ export class ExplorationEngine {
 
   private resolveMovement(delta: number, elapsed: number): number {
     // Carry player smoothly with any boarded streetcar, IRT train, or articulated monorail prior to walking displacement
-    if (this.ridingWestRail) {
-      const wr = this.westRail.getCarPoseById(
-        this.ridingWestRail.trainId,
-        this.ridingWestRail.carIdx,
-        elapsed,
-        this.ridingWestRailScratch
-      );
-      this.playerPos.x = wr.centerX + this.ridingWestRail.relAlong * wr.fwdX + this.ridingWestRail.relLat * wr.sideX;
-      this.playerPos.z = wr.centerZ + this.ridingWestRail.relAlong * wr.fwdZ + this.ridingWestRail.relLat * wr.sideZ;
-      const deltaYaw = Math.atan2(
-        Math.sin(wr.yaw - this.ridingWestRail.lastYaw),
-        Math.cos(wr.yaw - this.ridingWestRail.lastYaw)
-      );
-      this.ridingWestRail.lastYaw = wr.yaw;
-      this.yaw += deltaYaw;
-      this.targetYaw += deltaYaw;
-    } else if (this.ridingBlueTrain) {
-      const bt = this.blueLineTrains.getCarPoseById(
-        this.ridingBlueTrain.trainId,
-        this.ridingBlueTrain.carIdx,
-        elapsed,
-        this.ridingBlueTrainScratch
-      );
-      this.playerPos.x = bt.centerX + this.ridingBlueTrain.relAlong * bt.fwdX + this.ridingBlueTrain.relLat * bt.sideX;
-      this.playerPos.z = bt.centerZ + this.ridingBlueTrain.relAlong * bt.fwdZ + this.ridingBlueTrain.relLat * bt.sideZ;
-      const deltaYaw = Math.atan2(
-        Math.sin(bt.yaw - this.ridingBlueTrain.lastYaw),
-        Math.cos(bt.yaw - this.ridingBlueTrain.lastYaw)
-      );
-      this.ridingBlueTrain.lastYaw = bt.yaw;
-      this.yaw += deltaYaw;
-      this.targetYaw += deltaYaw;
-    } else if (this.ridingStreetcar) {
+    if (this.ridingStreetcar) {
       const st = this.streetcars.getStreetcarStateById(
         this.ridingStreetcar.routeIdx,
         this.ridingStreetcar.trackDir,
@@ -2128,106 +2001,6 @@ export class ExplorationEngine {
     const radius = 0.55;
     const footY = this.playerPos.y - 1.72;
     const headY = this.playerPos.y + 0.12;
-
-    if (this.ridingWestRail) {
-      const wr = this.westRail.getCarPoseById(
-        this.ridingWestRail.trainId,
-        this.ridingWestRail.carIdx,
-        elapsed,
-        this.ridingWestRailScratch
-      );
-      const uX = wr.fwdX;
-      const uZ = wr.fwdZ;
-      const vX = wr.sideX;
-      const vZ = wr.sideZ;
-      const velAlong = this.velocity.x * uX + this.velocity.z * uZ;
-      const velLat = this.velocity.x * vX + this.velocity.z * vZ;
-      let nextAlong = this.ridingWestRail.relAlong + velAlong * delta;
-      let nextLat = this.ridingWestRail.relLat + velLat * delta;
-      const openDoor = this.westRail.isOpenDoorAt(wr.carIdx, this.ridingWestRail.relAlong, wr.doorOpen);
-      const maxLat = openDoor !== null ? 2.45 : 1.15;
-      nextLat = THREE.MathUtils.clamp(nextLat, -maxLat, maxLat);
-
-      if (wr.carIdx === 1 && nextAlong < -5.8) {
-        this.ridingWestRail.carIdx = 2;
-        nextAlong = 5.6;
-      } else if (wr.carIdx === 2 && nextAlong > 5.8) {
-        this.ridingWestRail.carIdx = 1;
-        nextAlong = -5.6;
-      } else {
-        nextAlong = THREE.MathUtils.clamp(nextAlong, -5.2, 5.2);
-      }
-
-      const wrCur = this.westRail.getCarPoseById(
-        this.ridingWestRail.trainId,
-        this.ridingWestRail.carIdx,
-        elapsed,
-        this.ridingWestRailScratch
-      );
-      this.playerPos.x = wrCur.centerX + nextAlong * wrCur.fwdX + nextLat * wrCur.sideX;
-      this.playerPos.z = wrCur.centerZ + nextAlong * wrCur.fwdZ + nextLat * wrCur.sideZ;
-      this.ridingWestRail.relAlong = nextAlong;
-      this.ridingWestRail.relLat = nextLat;
-      this.ridingWestRail.lastYaw = wrCur.yaw;
-
-      if (Math.abs(nextLat) > 1.92) {
-        this.ridingWestRail = null;
-      } else {
-        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, WEST_RAIL_FLOOR_Y + 1.72, 18, delta);
-        return Math.hypot(this.velocity.x, this.velocity.z);
-      }
-    }
-
-    if (this.ridingBlueTrain) {
-      const bt = this.blueLineTrains.getCarPoseById(
-        this.ridingBlueTrain.trainId,
-        this.ridingBlueTrain.carIdx,
-        elapsed,
-        this.ridingBlueTrainScratch
-      );
-      const velAlong = this.velocity.x * bt.fwdX + this.velocity.z * bt.fwdZ;
-      const velLat = this.velocity.x * bt.sideX + this.velocity.z * bt.sideZ;
-      let nextAlong = this.ridingBlueTrain.relAlong + velAlong * delta;
-      let nextLat = this.ridingBlueTrain.relLat + velLat * delta;
-      const openSide = this.blueLineTrains.isOpenDoorAt(
-        this.ridingBlueTrain.relAlong,
-        bt.doorOpenL,
-        bt.doorOpenR
-      );
-      const minLat = openSide === -1 ? -2.45 : -1.05;
-      const maxLat = openSide === 1 ? 2.45 : 1.05;
-      nextLat = THREE.MathUtils.clamp(nextLat, minLat, maxLat);
-
-      // Walk freely between the 3 cars
-      if (nextAlong > 6.2 && bt.carIdx > 0) {
-        this.ridingBlueTrain.carIdx = bt.carIdx - 1;
-        nextAlong = -5.8;
-      } else if (nextAlong < -6.2 && bt.carIdx < 2) {
-        this.ridingBlueTrain.carIdx = bt.carIdx + 1;
-        nextAlong = 5.8;
-      } else {
-        nextAlong = THREE.MathUtils.clamp(nextAlong, -5.8, 5.8);
-      }
-
-      const btCur = this.blueLineTrains.getCarPoseById(
-        this.ridingBlueTrain.trainId,
-        this.ridingBlueTrain.carIdx,
-        elapsed,
-        this.ridingBlueTrainScratch
-      );
-      this.playerPos.x = btCur.centerX + nextAlong * btCur.fwdX + nextLat * btCur.sideX;
-      this.playerPos.z = btCur.centerZ + nextAlong * btCur.fwdZ + nextLat * btCur.sideZ;
-      this.ridingBlueTrain.relAlong = nextAlong;
-      this.ridingBlueTrain.relLat = nextLat;
-      this.ridingBlueTrain.lastYaw = btCur.yaw;
-
-      if (Math.abs(nextLat) > 1.85) {
-        this.ridingBlueTrain = null;
-      } else {
-        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, BLUE_FLOOR_Y + 1.72, 18, delta);
-        return Math.hypot(this.velocity.x, this.velocity.z);
-      }
-    }
 
     if (this.ridingStreetcar) {
       const st = this.streetcars.getStreetcarStateById(
@@ -2727,18 +2500,11 @@ export class ExplorationEngine {
 
     if (curBlock?.monorailStation && footY >= 10.6 && footY <= 12.8) {
       const ms = curBlock.monorailStation;
-      const cosR = Math.cos(ms.rotY);
-      const sinR = Math.sin(ms.rotY);
-      const toLocalU = (wx: number, wz: number) =>
-        (wx - ms.worldX) * cosR - (wz - ms.worldZ) * sinR;
-      const toLocalV = (wx: number, wz: number) =>
-        (wx - ms.worldX) * sinR + (wz - ms.worldZ) * cosR;
-      const toWorldX = (lu: number, lv: number) => ms.worldX + lu * cosR + lv * sinR;
-      const toWorldZ = (lu: number, lv: number) => ms.worldZ - lu * sinR + lv * cosR;
-
-      const curU = toLocalU(this.playerPos.x, this.playerPos.z);
-      const curV = toLocalV(this.playerPos.x, this.playerPos.z);
-      const localStU = curU;
+      const diagS = Math.SQRT1_2;
+      const curU = (this.playerPos.x - this.playerPos.z) * diagS;
+      const curV = (this.playerPos.x + this.playerPos.z) * diagS;
+      const stU = (ms.worldX - ms.worldZ) * diagS;
+      const localStU = curU - stU;
       const onMonoPlatU = Math.abs(localStU) <= MONO_PLAT_HALF_U + 0.35;
       const onMonoTrack0Edge = onMonoPlatU && curV > -5.6 && curV < -3.3;
       const onMonoTrack1Edge = onMonoPlatU && curV > 3.3 && curV < 5.6;
@@ -2756,14 +2522,14 @@ export class ExplorationEngine {
         const boardableTrain =
           boardableMono && boardableMono.lineType === 'mono' ? boardableMono : null;
         const boardU = boardableTrain
-          ? toLocalU(boardableTrain.worldX, boardableTrain.worldZ)
+          ? (boardableTrain.worldX - boardableTrain.worldZ) * diagS
           : 0;
 
-        let velU = this.velocity.x * cosR - this.velocity.z * sinR;
-        let velV = this.velocity.x * sinR + this.velocity.z * cosR;
+        let velU = this.velocity.x * diagS - this.velocity.z * diagS;
+        let velV = this.velocity.x * diagS + this.velocity.z * diagS;
         const nextU = curU + velU * delta;
-        const tryUX = toWorldX(nextU, curV);
-        const tryUZ = toWorldZ(nextU, curV);
+        const tryUX = (nextU + curV) * diagS;
+        const tryUZ = (-nextU + curV) * diagS;
         let allowU = !this.collidesXZ(tryUX, tryUZ, radius, colliders, footY, headY);
         if (allowU && ((onMonoTrack0Edge && curV > -4.35) || (onMonoTrack1Edge && curV < 4.35))) {
           const doorCenter =
@@ -2785,8 +2551,8 @@ export class ExplorationEngine {
             const track0V = -MONO_TRACK_V;
             nextV = Math.min(nextV, track0V + 0.84);
             if (nextV >= track0V - 1.55) {
-              const initX = toWorldX(finalU, nextV);
-              const initZ = toWorldZ(finalU, nextV);
+              const initX = (finalU + nextV) * diagS;
+              const initZ = (-finalU + nextV) * diagS;
               const relDx = initX - boardableTrain!.worldX;
               const relDz = initZ - boardableTrain!.worldZ;
               const monoRelAlong = THREE.MathUtils.clamp(
@@ -2821,8 +2587,8 @@ export class ExplorationEngine {
             const track1V = MONO_TRACK_V;
             nextV = Math.max(nextV, track1V - 0.84);
             if (nextV <= track1V + 1.55) {
-              const initX = toWorldX(finalU, nextV);
-              const initZ = toWorldZ(finalU, nextV);
+              const initX = (finalU + nextV) * diagS;
+              const initZ = (-finalU + nextV) * diagS;
               const relDx = initX - boardableTrain!.worldX;
               const relDz = initZ - boardableTrain!.worldZ;
               const monoRelAlong = THREE.MathUtils.clamp(
@@ -2850,18 +2616,18 @@ export class ExplorationEngine {
           }
         }
 
-        const tryVX = toWorldX(finalU, nextV);
-        const tryVZ = toWorldZ(finalU, nextV);
+        const tryVX = (finalU + nextV) * diagS;
+        const tryVZ = (-finalU + nextV) * diagS;
         if (!this.collidesXZ(tryVX, tryVZ, radius, colliders, footY, headY)) {
           this.playerPos.x = tryVX;
           this.playerPos.z = tryVZ;
         } else {
-          this.playerPos.x = toWorldX(finalU, curV);
-          this.playerPos.z = toWorldZ(finalU, curV);
+          this.playerPos.x = (finalU + curV) * diagS;
+          this.playerPos.z = (-finalU + curV) * diagS;
           velV = 0;
         }
-        this.velocity.x = velU * cosR + velV * sinR;
-        this.velocity.z = -velU * sinR + velV * cosR;
+        this.velocity.x = (velU + velV) * diagS;
+        this.velocity.z = (-velU + velV) * diagS;
 
         const targetEyeY = MONO_FLOOR_Y + 1.72;
         this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
@@ -3278,90 +3044,7 @@ export class ExplorationEngine {
       }
     }
 
-    if (!this.ridingTrain && !this.ridingStreetcar && !this.ridingWestRail && footY >= -0.45 && footY <= 1.85) {
-      const boardableWr = this.westRail.findBoardableCarNear(
-        this.playerPos.x,
-        footY,
-        this.playerPos.z,
-        elapsed,
-        2.2
-      );
-      if (boardableWr) {
-        const dx = this.playerPos.x - boardableWr.centerX;
-        const dz = this.playerPos.z - boardableWr.centerZ;
-        const relAlong = dx * boardableWr.fwdX + dz * boardableWr.fwdZ;
-        const relLat = dx * boardableWr.sideX + dz * boardableWr.sideZ;
-        if (Math.abs(relLat) <= boardableWr.halfWidth + 0.55) {
-          this.ridingWestRail = {
-            trainId: boardableWr.trainId,
-            carIdx: boardableWr.carIdx,
-            relAlong: THREE.MathUtils.clamp(relAlong, -5.0, 5.0),
-            relLat: THREE.MathUtils.clamp(relLat, -1.1, 1.1),
-            lastYaw: boardableWr.yaw,
-          };
-        }
-      }
-      if (!this.ridingWestRail) {
-        const wrCol = this.westRail.resolveExteriorCollision(
-          this.playerPos.x,
-          footY,
-          this.playerPos.z,
-          radius,
-          elapsed
-        );
-        if (wrCol && !this.collidesXZ(wrCol.x, wrCol.z, radius, colliders, footY, headY)) {
-          this.playerPos.x = wrCol.x;
-          this.playerPos.z = wrCol.z;
-        }
-      }
-    }
-
-    if (
-      !this.ridingTrain &&
-      !this.ridingStreetcar &&
-      !this.ridingWestRail &&
-      !this.ridingBlueTrain &&
-      footY >= BLUE_FLOOR_Y - 1.2 &&
-      footY <= BLUE_FLOOR_Y + 2.0
-    ) {
-      const boardableBt = this.blueLineTrains.findBoardableCarNear(
-        this.playerPos.x,
-        footY,
-        this.playerPos.z,
-        elapsed,
-        2.0
-      );
-      if (boardableBt) {
-        const dx = this.playerPos.x - boardableBt.centerX;
-        const dz = this.playerPos.z - boardableBt.centerZ;
-        const relAlong = dx * boardableBt.fwdX + dz * boardableBt.fwdZ;
-        const relLat = dx * boardableBt.sideX + dz * boardableBt.sideZ;
-        if (Math.abs(relLat) <= boardableBt.halfWidth + 0.55) {
-          this.ridingBlueTrain = {
-            trainId: boardableBt.trainId,
-            carIdx: boardableBt.carIdx,
-            relAlong: THREE.MathUtils.clamp(relAlong, -5.6, 5.6),
-            relLat: THREE.MathUtils.clamp(relLat, -1.0, 1.0),
-            lastYaw: boardableBt.yaw,
-          };
-        }
-      }
-      if (!this.ridingBlueTrain) {
-        const btCol = this.blueLineTrains.resolveExteriorCollision(
-          this.playerPos.x,
-          footY,
-          this.playerPos.z,
-          radius,
-          elapsed
-        );
-        if (btCol && !this.collidesXZ(btCol.x, btCol.z, radius, colliders, footY, headY)) {
-          this.playerPos.x = btCol.x;
-          this.playerPos.z = btCol.z;
-        }
-      }
-    }
-
-    if (!this.ridingTrain && !this.ridingStreetcar && !this.ridingWestRail && footY >= -0.45 && footY <= 1.35) {
+    if (!this.ridingTrain && !this.ridingStreetcar && footY >= -0.45 && footY <= 1.35) {
       const boardableSc = this.streetcars.findBoardableStreetcarNear(
         this.playerPos.x,
         this.playerPos.z,
@@ -4554,11 +4237,6 @@ export class ExplorationEngine {
       _frustum,
       { hideForHotel: insideHotel }
     );
-    this.westRail.group.visible = !insideHotel;
-    if (!insideHotel) {
-      this.westRail.update(elapsed, this.playerPos, _frustum);
-    }
-    this.blueLineTrains.update(elapsed, this.playerPos, _frustum);
     this.streetcars.getActiveVehicleObstacles(this.vehicleObstacleScratch);
     this.city.getNearbyParkedCarObstacles(
       this.playerPos.x,
@@ -5020,18 +4698,15 @@ export class ExplorationEngine {
       if (!insideHotel) {
         this.streetcars.getHeadlights(this.streetcarHeadlightScratch);
         this.streetcars.getInteriorLights(this.streetcarInteriorLightScratch);
-        this.westRail.getHeadlights(this.westRailHeadlightScratch);
         this.drivingTrucks.getHeadlights(this.truckHeadlightScratch);
         this.drivingCars.getHeadlights(this.carHeadlightDynamicScratch);
       } else {
         this.streetcarHeadlightScratch.length = 0;
         this.streetcarInteriorLightScratch.length = 0;
-        this.westRailHeadlightScratch.length = 0;
         this.truckHeadlightScratch.length = 0;
         this.carHeadlightDynamicScratch.length = 0;
       }
       const hasVisibleStreetcars = this.streetcarHeadlightScratch.length > 0;
-      const hasVisibleWestRail = this.westRailHeadlightScratch.length > 0;
       const hasVisibleTrucks = this.truckHeadlightScratch.length > 0;
       const hasVisibleCars = this.carHeadlightDynamicScratch.length > 0;
       if (this.playerPos.y < -1.5 || nearSubwayGarden || nearMonorail || nearGreenYard) {
@@ -5173,15 +4848,6 @@ export class ExplorationEngine {
         }
       } else {
         this.streetcarInteriorLightScratch.length = 0;
-      }
-
-      if (!insideHotel && this.playerPos.y >= -2.5 && hasVisibleWestRail) {
-        const camPos = this.camera.position;
-        for (let i = 0; i < this.westRailHeadlightScratch.length; i++) {
-          const hl = this.westRailHeadlightScratch[i];
-          if (hl.origin.distanceToSquared(camPos) > 140 * 140) continue;
-          this.trainHeadlightScratch.push(hl);
-        }
       }
 
       if (!insideHotel && this.playerPos.y >= -2.5 && (hasVisibleTrucks || hasVisibleCars)) {
@@ -5590,8 +5256,6 @@ export class ExplorationEngine {
     this.zeppelins.dispose();
     this.subwayTrains.dispose();
     this.streetcars.dispose();
-    this.westRail.dispose();
-    this.blueLineTrains.dispose();
     this.drivingTrucks.dispose();
     this.drivingCars.dispose();
     this.mats.dispose();

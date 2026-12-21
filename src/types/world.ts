@@ -315,23 +315,12 @@ export interface CityBlockRecord {
     | 'union'
     | 'storefront'
     | 'brownstone'
-    | 'green_yard'
-    | 'west_terminal'
-    | 'library'
-    | 'botanical'
-    | 'small_house'
-    | 'park'
-    | 'village'
-    | 'farm'
-    | 'red_yard'
-    | 'river'
-    | 'mono_yard';
+    | 'green_yard';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;
   undergroundGroup?: THREE.Group;
   hotelInteriorGroup?: THREE.Group;
-  riverWaterMesh?: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
   boundingBox: THREE.Box3;
   colliders: CollisionBox[];
   skyObstacles: CollisionBox[];
@@ -357,8 +346,6 @@ export interface CityBlockRecord {
     maxEmissive: number;
   };
   hasDiagonalTunnel?: boolean;
-  hasBlueTunnel?: boolean;
-  hasBlueStation?: boolean;
   cargoShipGroup?: THREE.Group;
   cargoShipShadowMesh?: THREE.Mesh;
   cargoShipShadowBounds?: THREE.Box3;
@@ -367,8 +354,6 @@ export interface CityBlockRecord {
   monorailShadowBounds?: THREE.Box3;
   streetcarShadowMesh?: THREE.Mesh;
   streetcarShadowBounds?: THREE.Box3;
-  westRailShadowMesh?: THREE.Mesh;
-  westRailShadowBounds?: THREE.Box3;
   shadowVolumeMesh?: THREE.Mesh;
   shadowVolumeBounds?: THREE.Box3;
   hotelInteriorShadowMesh?: THREE.Mesh;

@@ -14,18 +14,14 @@ import {
   sphereIntersectsCone,
 } from '../shadowVolumes';
 import {
-  DIAG_HALF_SPAN_U,
   DIAG_STATION_SPACING,
   DIAG_TRACK_V,
-  GRID_STEP,
   MONO_BOGIE_HALF_BASE,
   MONO_FLOOR_Y,
-  MONO_HALF_SPAN_U,
   MONO_LOOP_ARC2_LEN,
   MONO_LOOP_FILLET_R,
   MONO_LOOP_LEN,
   MONO_LOOP_RADIUS,
-  MONO_NORTH_MAX_STATION_BX,
   MONO_RAIL_Y,
   MONO_STATION_SPACING,
   MONO_TRACK_V,
@@ -35,21 +31,14 @@ import {
   RED_LOOP_CENTER_Z,
   RED_LOOP_LEN,
   RED_UNION_Q,
-  RED_YARD_MIN_B,
-  RED_YARD_RAMP_B,
   evalRedTrackPoint,
-  getGreenLineMaxAbsBx,
 } from './shared';
 import {
-  MONO_WEST_TURN_CX,
-  MONO_WEST_Z,
   MonoDetourInterval,
   evalMonoTrackPoint,
   getActiveMonoTrackSeed,
   getMonoDetoursInLeg,
   getMonoStationQ,
-  getMonoWestTerminusQ,
-  getMonoWestTurnEndQ,
   isQNearMonoDetour,
 } from './monorailPath';
 import {
@@ -1231,31 +1220,6 @@ function createEmptyTrainState(): RideableTrainState {
   };
 }
 
-function evalRiverBypassTrapezoid(
-  w: number,
-  out: { frac: number; speedNorm: number; accelNorm: number }
-): void {
-  const r = 0.2;
-  const invArea = 1 / (1 - r);
-  const wc = THREE.MathUtils.clamp(w, 0, 1);
-  if (wc < r) {
-    out.frac = (0.5 * wc * wc / r) * invArea;
-    out.speedNorm = (wc / r) * 0.65;
-    out.accelNorm = 0.65;
-  } else if (wc <= 1 - r) {
-    out.frac = (wc - 0.5 * r) * invArea;
-    out.speedNorm = 0.65;
-    out.accelNorm = 0;
-  } else {
-    const rem = 1 - wc;
-    out.frac = 1 - (0.5 * rem * rem / r) * invArea;
-    out.speedNorm = (rem / r) * 0.65;
-    out.accelNorm = -0.65;
-  }
-}
-
-const _riverBypassScratch = { frac: 0, speedNorm: 0, accelNorm: 0 };
-
 export function evalLocalTrainById(
   lineZ: number,
   track: 0 | 1,
@@ -1268,33 +1232,12 @@ export function evalLocalTrainById(
   const phaseOffset = track === 0 ? NORTH_TRACK_PHASE_OFFSET : SOUTH_TRACK_PHASE_OFFSET;
   const seedPhase = getLineSeedPhase(lineZ);
   const tOrigin = elapsed + seedPhase + phaseOffset - trainId * LOCAL_HEADWAY;
-  const tCycles = tOrigin / LOCAL_RUN_DUR;
-  const gRiver = -2 * dirSign; // x = -280 (bx = -4) lies under the river with no station
+  const g = Math.floor(tOrigin / LOCAL_RUN_DUR);
+  const u = (tOrigin - g * LOCAL_RUN_DUR) / LOCAL_RUN_DUR;
+  const { s, speedNorm, doorOpen } = evalLocalSAndSpeed(u);
+  const accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
   const phaseSeed = getTrainRockPhaseSeed('ew', lineZ, track, trainId);
-
-  let worldX: number;
-  let speedNorm: number;
-  let doorOpen: number;
-  let accelNorm: number;
-  let shudder = _shudderZeroScratch;
-
-  if (tCycles > gRiver - 0.32 && tCycles < gRiver + 1.32) {
-    const w = (tCycles - (gRiver - 0.32)) / 1.64;
-    evalRiverBypassTrapezoid(w, _riverBypassScratch);
-    worldX = (gRiver - 1 + 2 * _riverBypassScratch.frac) * STATION_SPACING * dirSign;
-    speedNorm = _riverBypassScratch.speedNorm;
-    accelNorm = _riverBypassScratch.accelNorm;
-    doorOpen = 0;
-  } else {
-    const g = Math.floor(tCycles);
-    const u = tCycles - g;
-    const res = evalLocalSAndSpeed(u);
-    worldX = (g * STATION_SPACING + res.s) * dirSign;
-    speedNorm = res.speedNorm;
-    doorOpen = res.doorOpen;
-    accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
-    shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
-  }
+  const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
   const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
 
   out.lineType = 'ew';
@@ -1302,7 +1245,7 @@ export function evalLocalTrainById(
   out.track = track;
   out.dirSign = dirSign;
   out.trainId = trainId;
-  out.worldX = worldX;
+  out.worldX = (g * STATION_SPACING + s) * dirSign;
   out.worldZ = lineZ + (track === 0 ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z);
   out.floorY = SUBWAY_TRAIN_FLOOR_WORLD_Y;
   out.pivotYOffset = -1.02;
@@ -1392,48 +1335,26 @@ export function evalDiagTrainById(
   if (t >= RED_LOOP_HALF_TIME) {
     const tau = t - RED_LOOP_HALF_TIME;
     const shifted = tau + 0.5 * DIAG_RUN_DUR;
-    const tCycles = shifted / DIAG_RUN_DUR;
-    if (tCycles > 1.66 && tCycles < 3.34) {
-      // Bypass (-4, -4) under the river between (-2, -2) [g=1] and (-6, -6) [g=3]
-      const w = (tCycles - 1.66) / 1.68;
-      evalRiverBypassTrapezoid(w, _riverBypassScratch);
-      q = RED_UNION_Q + (1 + 2 * _riverBypassScratch.frac) * DIAG_STATION_SPACING;
-      speedNorm = _riverBypassScratch.speedNorm;
-      accelNorm = _riverBypassScratch.accelNorm;
-      doorOpen = 0;
-    } else {
-      const g = Math.floor(tCycles);
-      const u = tCycles - g;
-      const res = evalScheduleAtPhase(u, DIAG_HALF_SPAN);
-      q = RED_UNION_Q + g * DIAG_STATION_SPACING + res.s;
-      speedNorm = res.speedNorm;
-      doorOpen = res.doorOpen;
-      accelNorm = evalBrakeStopAccelNorm(u, 0.34, 0.66, DIAG_RUN_DUR);
-      shudder = evalTrainBrakeShudder(u, 0.34, DIAG_RUN_DUR, phaseSeed);
-    }
+    const g = Math.floor(shifted / DIAG_RUN_DUR);
+    const u = (shifted - g * DIAG_RUN_DUR) / DIAG_RUN_DUR;
+    const res = evalScheduleAtPhase(u, DIAG_HALF_SPAN);
+    q = RED_UNION_Q + g * DIAG_STATION_SPACING + res.s;
+    speedNorm = res.speedNorm;
+    doorOpen = res.doorOpen;
+    accelNorm = evalBrakeStopAccelNorm(u, 0.34, 0.66, DIAG_RUN_DUR);
+    shudder = evalTrainBrakeShudder(u, 0.34, DIAG_RUN_DUR, phaseSeed);
   } else if (t <= -RED_LOOP_HALF_TIME) {
     const tau = -RED_LOOP_HALF_TIME - t;
     const shifted = tau + 0.5 * DIAG_RUN_DUR;
-    const tCycles = shifted / DIAG_RUN_DUR;
-    if (tCycles > 1.66 && tCycles < 3.34) {
-      // SE-bound bypass from (-6, -6) [g=3] to (-2, -2) [g=1] under river block (-4, -4)
-      const w = (3.34 - tCycles) / 1.68;
-      evalRiverBypassTrapezoid(w, _riverBypassScratch);
-      q = -RED_UNION_Q - (3 - 2 * _riverBypassScratch.frac) * DIAG_STATION_SPACING;
-      speedNorm = _riverBypassScratch.speedNorm;
-      accelNorm = _riverBypassScratch.accelNorm;
-      doorOpen = 0;
-    } else {
-      const g = Math.floor(tCycles);
-      const tCenter = -RED_LOOP_HALF_TIME - g * DIAG_RUN_DUR;
-      const uFwd = THREE.MathUtils.clamp(0.5 + (t - tCenter) / DIAG_RUN_DUR, 0, 1);
-      const res = evalScheduleAtPhase(uFwd, DIAG_HALF_SPAN);
-      q = -RED_UNION_Q - g * DIAG_STATION_SPACING + res.s;
-      speedNorm = res.speedNorm;
-      doorOpen = res.doorOpen;
-      accelNorm = evalBrakeStopAccelNorm(uFwd, 0.34, 0.66, DIAG_RUN_DUR);
-      shudder = evalTrainBrakeShudder(uFwd, 0.34, DIAG_RUN_DUR, phaseSeed);
-    }
+    const g = Math.floor(shifted / DIAG_RUN_DUR);
+    const tCenter = -RED_LOOP_HALF_TIME - g * DIAG_RUN_DUR;
+    const uFwd = THREE.MathUtils.clamp(0.5 + (t - tCenter) / DIAG_RUN_DUR, 0, 1);
+    const res = evalScheduleAtPhase(uFwd, DIAG_HALF_SPAN);
+    q = -RED_UNION_Q - g * DIAG_STATION_SPACING + res.s;
+    speedNorm = res.speedNorm;
+    doorOpen = res.doorOpen;
+    accelNorm = evalBrakeStopAccelNorm(uFwd, 0.34, 0.66, DIAG_RUN_DUR);
+    shudder = evalTrainBrakeShudder(uFwd, 0.34, DIAG_RUN_DUR, phaseSeed);
   } else {
     const loopRes = evalLoopMotion(RED_LOOP_PROFILE, t, RED_MAX_SPEED);
     q = loopRes.q;
@@ -3979,12 +3900,6 @@ export function createSubwayTrainSystem(
           const trainX = (g * STATION_SPACING + evalRes.s + shudder.along) * dirSign;
           const trainY = -7.02 + shudder.y;
 
-          const lineBz = Math.round(lineZ / GRID_STEP);
-          const maxAbsBx = getGreenLineMaxAbsBx(lineBz);
-          if (maxAbsBx < 0 || Math.abs(trainX) > (maxAbsBx + 0.85) * GRID_STEP) {
-            continue;
-          }
-
           if (
             lineZ === 0 &&
             ((trainX > 490.0 && trainX < 910.0) ||
@@ -4149,19 +4064,10 @@ export function createSubwayTrainSystem(
 
       const processRedTrain = (trainId: number) => {
         const rState = evalDiagTrainById(0, trainId, elapsed, _redStateScratch);
-        const uWorld = (rState.worldX + rState.worldZ) * Math.SQRT1_2;
-        const uRampStart = (RED_YARD_RAMP_B + 0.5) * 2 * DIAG_HALF_SPAN_U;
-        const uRampEnd = (RED_YARD_RAMP_B - 0.5) * 2 * DIAG_HALF_SPAN_U;
-        const uYardMin = RED_YARD_MIN_B * 2 * DIAG_HALF_SPAN_U;
-        if (uWorld < uYardMin) return;
-        const rampT =
-          uWorld < uRampStart
-            ? Math.min(1, Math.max(0, (uRampStart - uWorld) / (uRampStart - uRampEnd)))
-            : 0;
-        const effFloorY = SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y * (1 - rampT);
         const dxR = rState.worldX - playerPos.x;
         const dzR = rState.worldZ - playerPos.z;
-        const floorBaseY = effFloorY + rState.pivotYOffset + rState.shudderY;
+        const floorBaseY =
+          SUBWAY_DIAG_TRAIN_FLOOR_WORLD_Y + rState.pivotYOffset + rState.shudderY;
         const qEff = rState.q ?? 0;
         if (dxR * dxR + dzR * dzR <= 220 * 220) {
           _trainPos.set(rState.worldX, floorBaseY, rState.worldZ);
@@ -4285,41 +4191,12 @@ export function createSubwayTrainSystem(
       }
     }
 
-    // 3. Elevated 45° Yellow Line Hanging Monorail Trains + Westward bz = -28 Leg + Harbor Turnaround Loop
+    // 3. Elevated 45° Yellow Line Hanging Monorail Trains + Harbor Turnaround Loop (overhead rail = MONO_RAIL_Y = 15.65, floor = 11.60)
     const playerU = playerPos.x * MONO_FWD_X + playerPos.z * MONO_FWD_Z;
     const playerV = playerPos.x * MONO_SIDE_X + playerPos.z * MONO_SIDE_Z;
-    const onDiagNear = Math.abs(playerV) <= 280 && playerU >= -340;
-    const onWestNear =
-      Math.abs(playerPos.z - MONO_WEST_Z) <= 280 &&
-      playerPos.x >= -2250 &&
-      playerPos.x <= 2150;
-    if (onDiagNear || onWestNear) {
-      const mSeed = getActiveMonoTrackSeed();
-      let tOutCenter: number;
-      if (onWestNear && (!onDiagNear || playerPos.x < MONO_WEST_TURN_CX)) {
-        const qRef =
-          getMonoWestTurnEndQ(mSeed) + Math.max(0, MONO_WEST_TURN_CX - playerPos.x);
-        const layout = getMonoScheduleLayout(mSeed);
-        let gBest = 6;
-        for (let g = 6; g < 14; g++) {
-          const qG = getMonoStationQ(g, mSeed);
-          const qN = getMonoStationQ(g + 1, mSeed);
-          if (qRef >= qG && qRef <= qN) {
-            gBest = g;
-            break;
-          }
-          if (qRef > qN) gBest = g + 1;
-        }
-        const gLo = Math.min(gBest, 13);
-        ensureMonoScheduleToStation(layout, gLo + 1);
-        const q0 = getMonoStationQ(gLo, mSeed);
-        const q1 = getMonoStationQ(gLo + 1, mSeed);
-        const frac = THREE.MathUtils.clamp((qRef - q0) / Math.max(1, q1 - q0), 0, 1);
-        tOutCenter = THREE.MathUtils.lerp(layout.stationTimes[gLo], layout.stationTimes[gLo + 1], frac);
-      } else {
-        const uRef = Math.max(0, playerU);
-        tOutCenter = getMonoTimeAtU(uRef);
-      }
+    if (Math.abs(playerV) <= 280 && playerU >= -340) {
+      const uRef = Math.max(0, playerU);
+      const tOutCenter = getMonoTimeAtU(uRef);
       const tInCenter = -tOutCenter;
       const winHalfT = 95.0;
       const outMinId = Math.floor(
@@ -4335,15 +4212,11 @@ export function createSubwayTrainSystem(
         (elapsed + MONO_PHASE_OFFSET - (tInCenter - winHalfT)) / MONO_HEADWAY
       );
 
-      const westTerminusQ = getMonoWestTerminusQ(mSeed);
       const processMonoTrain = (trainId: number) => {
         const mState = evalMonoTrainById(0, trainId, elapsed, _monoStateScratch);
-        const qEffCheck = mState.q ?? 0;
-        if (Math.abs(qEffCheck) > westTerminusQ + 55) return;
-        void MONO_NORTH_MAX_STATION_BX;
         const dxM = mState.worldX - playerPos.x;
         const dzM = mState.worldZ - playerPos.z;
-        const qEff = qEffCheck;
+        const qEff = mState.q ?? 0;
         const railY = MONO_RAIL_Y + mState.shudderY;
         if (dxM * dxM + dzM * dzM <= 320 * 320) {
           _trainPos.set(mState.worldX, railY, mState.worldZ);

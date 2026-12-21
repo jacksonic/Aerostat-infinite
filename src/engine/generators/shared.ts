@@ -33,94 +33,16 @@ export const DIAG_PLAT_HALF_V = 4.25;
 export const DIAG_HALF_SPAN_U = (GRID_STEP / 2) * Math.SQRT2; // 49.497474683m per diagonal block
 export const DIAG_STATION_SPACING = GRID_STEP * 2 * Math.SQRT2; // 197.989898732m station-to-station
 
-export const DOWNTOWN_RADIUS_BLOCKS = 20;
-export const MIDTOWN_RADIUS_BLOCKS = 40;
-export type CityZone = 'downtown' | 'midtown' | 'country';
-
-export function getCityZone(bx: number, bz: number): CityZone {
-  const d = Math.hypot(bx, bz);
-  if (d <= DOWNTOWN_RADIUS_BLOCKS) return 'downtown';
-  if (d <= MIDTOWN_RADIUS_BLOCKS) return 'midtown';
-  return 'country';
-}
-
-export const RED_LINE_NORTH_MAX_STATION = -28; // hypot(-28,-28) = 39.6 <= 40
-export const RED_YARD_RAMP_B = -29;
-export const RED_YARD_MIN_B = -32;
-
-export const RIVER_WEST_BX = -5;
-export const RIVER_EAST_BX = -4;
-export const RIVER_MID_SX = -4;
-export const RIVER_CENTER_X = -315.0;
-export const RIVER_WATER_MIN_X = -376.5;
-export const RIVER_WATER_MAX_X = -253.5;
-
-export function isRiverBlock(bx: number, bz: number): boolean {
-  return (bx === RIVER_WEST_BX || bx === RIVER_EAST_BX) && bz <= WATERFRONT_BZ;
-}
-
 export function isDiagonalRedLineStation(bx: number, bz: number): boolean {
-  return (
-    bx === bz &&
-    bx % 2 === 0 &&
-    bz <= 0 &&
-    bz >= RED_LINE_NORTH_MAX_STATION &&
-    !isRiverBlock(bx, bz)
-  );
+  return bx === bz && bx % 2 === 0 && bz <= 0;
 }
 
 export function isDiagonalRedLineTunnel(bx: number, bz: number): boolean {
-  return (
-    bx === bz &&
-    bz < 0 &&
-    bz > RED_LINE_NORTH_MAX_STATION &&
-    (bx % 2 !== 0 || isRiverBlock(bx, bz))
-  );
+  return bx === bz && bx % 2 !== 0 && bz < 0;
 }
 
 export function isDiagonalRedLineTerminusStub(bx: number, bz: number): boolean {
   return bx === 1 && bz === 1;
-}
-
-export function isRedLineSurfaceRampBlock(bx: number, bz: number): boolean {
-  return bx === bz && bx === RED_YARD_RAMP_B;
-}
-
-export function isRedLineSwitchingYardBlock(bx: number, bz: number): boolean {
-  return bx === bz && bx <= -30 && bx >= RED_YARD_MIN_B;
-}
-
-export const MONO_WEST_BZ = -28;
-export const MONO_WEST_TURN_BX = 28;
-export const MONO_WEST_TERMINUS_BX = -28;
-export const MONO_YARD_EAST_BX = -29;
-export const MONO_YARD_WEST_BX = -31;
-export const MONO_WEST_STATION_BXS = [24, 16, 8, 0, -8, -16, -24, -28] as const;
-
-export function getGreenLineMaxAbsBx(bz: number): number {
-  if (bz === MONO_WEST_BZ) return -1;
-  if (bz > 0 || bz < -38 || bz % 2 !== 0) return -1;
-  return Math.floor(Math.sqrt(Math.max(0, MIDTOWN_RADIUS_BLOCKS * MIDTOWN_RADIUS_BLOCKS - bz * bz)) / 2) * 2;
-}
-
-export function isGreenLineSubwayBlock(bx: number, bz: number): boolean {
-  const maxBx = getGreenLineMaxAbsBx(bz);
-  return maxBx >= 0 && Math.abs(bx) <= maxBx;
-}
-
-export function isGreenLineTerminusLoop(bx: number, bz: number): boolean {
-  const maxBx = getGreenLineMaxAbsBx(bz);
-  return maxBx >= 0 && Math.abs(bx) === maxBx + 1;
-}
-
-export function isStreetcarRouteActive(routeIdx: number): boolean {
-  return Math.abs(routeIdx * 3) <= MIDTOWN_RADIUS_BLOCKS;
-}
-
-export function getStreetcarRouteNorthLimitSz(routeIdx: number): number {
-  const sx = routeIdx * 3;
-  const maxN = Math.floor(Math.sqrt(Math.max(0, MIDTOWN_RADIUS_BLOCKS * MIDTOWN_RADIUS_BLOCKS - sx * sx)));
-  return -Math.max(4, Math.floor(maxN / 2) * 2);
 }
 
 // 45° NW–SE Diagonal Red Line Harbourfront Loop constants centered on block (1, 1)
@@ -268,44 +190,12 @@ export function evalRedTrackPoint(
   return out;
 }
 
-export const MONO_NORTH_MAX_STATION_BX = 28; // hypot(28, -28) = 39.6 <= 40
-export const MONO_NORTH_LOOP_BX = 29;
-
-export function isYellowMonorailNorthLoop(_bx: number, _bz: number): boolean {
-  return false;
-}
-
-export function isYellowMonorailTurnCorner(bx: number, bz: number): boolean {
-  return bx === MONO_WEST_TURN_BX && bz === MONO_WEST_BZ;
-}
-
-export function isYellowMonorailWestLeg(bx: number, bz: number): boolean {
-  return bz === MONO_WEST_BZ && bx >= MONO_WEST_TERMINUS_BX && bx < MONO_WEST_TURN_BX;
-}
-
-export function isYellowMonorailWestStation(bx: number, bz: number): boolean {
-  return (
-    bz === MONO_WEST_BZ &&
-    (MONO_WEST_STATION_BXS as readonly number[]).includes(bx)
-  );
-}
-
-export function isYellowMonorailYardBlock(bx: number, bz: number): boolean {
-  return bz === MONO_WEST_BZ && bx <= MONO_YARD_EAST_BX && bx >= MONO_YARD_WEST_BX;
-}
-
 export function isYellowMonorailBlock(bx: number, bz: number): boolean {
-  return (
-    (bx === -bz && bx >= -2 && bx <= MONO_WEST_TURN_BX) ||
-    isYellowMonorailWestLeg(bx, bz)
-  );
+  return bx === -bz && bx >= -2;
 }
 
 export function isYellowMonorailStation(bx: number, bz: number): boolean {
-  return (
-    (bx === -bz && bx >= 0 && bx < MONO_WEST_TURN_BX && bx % 4 === 0) ||
-    isYellowMonorailWestStation(bx, bz)
-  );
+  return bx === -bz && bx >= 0 && bx % 4 === 0;
 }
 
 export function isYellowMonorailTerminusStub(bx: number, bz: number): boolean {
@@ -322,17 +212,7 @@ export type CityBlockKind =
   | 'union'
   | 'storefront'
   | 'brownstone'
-  | 'green_yard'
-  | 'west_terminal'
-  | 'library'
-  | 'botanical'
-  | 'small_house'
-  | 'park'
-  | 'village'
-  | 'farm'
-  | 'red_yard'
-  | 'river'
-  | 'mono_yard';
+  | 'green_yard';
 
 export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
   const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
@@ -345,61 +225,25 @@ export function getLowriseRotSteps(seed: number, bx: number, bz: number): number
 
 export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlockKind {
   if (bz >= OCEAN_START_BZ) return 'ocean';
-  if (isRiverBlock(bx, bz)) return 'river';
   if (bz === WATERFRONT_BZ) return 'waterfront';
   if (bx === 0 && bz === -1) return 'hotel';
   if (bx === 0 && bz === 0) return 'union';
-  if (bx === -1 && bz === 0) return 'west_terminal';
-  if ((bx === 1 || bx === 2) && bz === 0) return 'library';
-  if ((bx === 3 || bx === 4) && (bz === -4 || bz === -3)) return 'botanical';
-  if ((bx === 1 && bz === -1) || (bx === 2 && bz === -1)) {
+  if (
+    (bx === 1 && bz === 0) ||
+    (bx === 1 && bz === -1) ||
+    (bx === 2 && bz === -1) ||
+    (bx === 2 && bz === 0)
+  ) {
     return 'garden';
   }
   if (isGreenYardBlock(bx, bz)) {
     return 'green_yard';
   }
-  if (isRedLineSurfaceRampBlock(bx, bz) || isRedLineSwitchingYardBlock(bx, bz)) {
-    return 'red_yard';
-  }
-  if (isYellowMonorailYardBlock(bx, bz)) {
-    return 'mono_yard';
-  }
-
-  const zone = getCityZone(bx, bz);
-  const kindRng = mulberry32(hashCoords(seed, bx, bz));
-  const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
-
-  if (zone === 'country') {
-    const roll = kindRng();
-    return roll < 0.24 ? 'village' : 'farm';
-  }
-
-  if (zone === 'midtown') {
-    if (
-      isYellowMonorailTurnCorner(bx, bz) ||
-      isYellowMonorailWestStation(bx, bz) ||
-      (isYellowMonorailStation(bx, bz) && bx > 0)
-    ) {
-      return 'park';
-    }
-    if (isSubwayGrid) {
-      const r = kindRng();
-      if (r < 0.22) return 'park';
-      if (r < 0.50) return 'storefront';
-      if (r < 0.76) return 'brownstone';
-      return 'small_house';
-    }
-    const roll = kindRng();
-    if (roll < 0.16) return 'park';
-    if (roll < 0.42) return 'small_house';
-    if (roll < 0.72) return 'brownstone';
-    return 'storefront';
-  }
-
-  // Downtown zone: existing city blocks & landmarks
   if (isYellowMonorailStation(bx, bz) && bx > 0) {
     return 'plaza';
   }
+  const kindRng = mulberry32(hashCoords(seed, bx, bz));
+  const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0;
   if (isSubwayGrid) {
     const r = kindRng();
     if (!isDiagonalRedLineStation(bx, bz) && r < 0.30) {
@@ -436,12 +280,10 @@ export function getHotelRotSteps(seed: number, bx: number, bz: number): number {
   const isFixedBlock =
     (bx === 0 && bz === -1) ||
     (bx === 0 && bz === 0) ||
-    (bx === -1 && bz === 0) ||
     (bx === 1 && bz === 0) ||
     (bx === 1 && bz === -1) ||
     (bx === 2 && bz === -1) ||
-    (bx === 2 && bz === 0) ||
-    ((bx === 3 || bx === 4) && (bz === -4 || bz === -3));
+    (bx === 2 && bz === 0);
   if (!isFixedBlock) {
     rng();
   }

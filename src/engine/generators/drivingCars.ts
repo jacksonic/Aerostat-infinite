@@ -25,8 +25,6 @@ import {
   isTruckEWRoadOpen,
   isTruckNSRoadOpen,
 } from './truckYards';
-import { evalWestRailRoadCrossingY } from './westRailNetwork';
-import { evalRiverBridgeY } from './river';
 import {
   CAR_COLOR_RIM_DARK,
   CAR_VARIANT_COUNT,
@@ -895,7 +893,6 @@ export function createDrivingCarSystem(
   const visualSlots: CarVisualSlot[] = [];
   for (let i = 0; i < CAR_POOL_SIZE; i++) {
     const root = new THREE.Group();
-    root.rotation.order = 'YXZ';
     root.name = `driving_car_${i}`;
 
     const bodyPivot = new THREE.Group();
@@ -2260,12 +2257,8 @@ export function createDrivingCarSystem(
       slot.root.visible = inRangeAndFrustum;
       if (!inRangeAndFrustum) continue;
 
-      const crossing =
-        evalRiverBridgeY(actor.x, actor.z, 0.5) ??
-        evalWestRailRoadCrossingY(seed, actor.x, actor.z, 1.0);
-      slot.root.position.set(actor.x, crossing ? crossing.y : actor.y, actor.z);
+      slot.root.position.set(actor.x, actor.y, actor.z);
       slot.root.rotation.y = actor.yaw;
-      slot.root.rotation.x = crossing ? -Math.atan(crossing.slopeX * actor.fwdX) : 0;
 
       slot.bodyPivot.position.set(actor.bodyLatJiggle, BODY_PIVOT_Y + actor.bodyBounceY, 0);
       slot.bodyPivot.rotation.set(actor.bodyPitchRad, 0, actor.bodyRollRad);
@@ -2472,12 +2465,8 @@ export function createDrivingCarSystem(
       if (actors[i].id !== carId) continue;
       const actor = actors[i];
       const slot = visualSlots[i];
-      const crossing =
-        evalRiverBridgeY(actor.x, actor.z, 0.5) ??
-        evalWestRailRoadCrossingY(seed, actor.x, actor.z, 1.0);
-      slot.root.position.set(actor.x, crossing ? crossing.y : actor.y, actor.z);
+      slot.root.position.set(actor.x, actor.y, actor.z);
       slot.root.rotation.y = actor.yaw;
-      slot.root.rotation.x = crossing ? -Math.atan(crossing.slopeX * actor.fwdX) : 0;
       slot.bodyPivot.position.set(actor.bodyLatJiggle, BODY_PIVOT_Y + actor.bodyBounceY, 0);
       slot.bodyPivot.rotation.set(actor.bodyPitchRad, 0, actor.bodyRollRad);
       slot.root.updateMatrixWorld(true);
