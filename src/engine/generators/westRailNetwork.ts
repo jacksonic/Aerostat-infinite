@@ -21,24 +21,24 @@ import { isGreenYardBlock } from './greenYardPath';
 export const WEST_RAIL_SX = -1;
 export const WEST_RAIL_X = (WEST_RAIL_SX - 0.5) * GRID_STEP; // -105.0
 export const WEST_RAIL_TRACK2_X = -98.2; // Union West Terminal East track
-export const WEST_RAIL_SIDING_HALF_SEP = 2.35; // East NB -102.65, West SB -107.35
+export const WEST_RAIL_SIDING_HALF_SEP = 2.55; // East NB -102.45, West SB -107.55 (5.10m c-t-c clears 3.36m trains)
 export const WEST_RAIL_GAUGE = 1.435;
 
 export const WEST_RAIL_TERMINAL_BX = -1;
 export const WEST_RAIL_TERMINAL_BZ = 0;
-export const WEST_RAIL_TERMINAL_BUMPER_Z = 26.2;
-export const WEST_RAIL_TRACK2_STRAIGHT_Q = 26.0; // z = -26.0
-export const WEST_RAIL_TRACK2_MERGE_Q = 74.0; // z = -74.0 (48m smooth cosine S-curve)
+export const WEST_RAIL_TERMINAL_BUMPER_Z = 27.6;
+export const WEST_RAIL_TRACK2_STRAIGHT_Q = 28.0; // z = -28.0
+export const WEST_RAIL_TRACK2_MERGE_Q = 78.0; // z = -78.0 (50m smooth cosine S-curve)
 
 export const WEST_RAIL_SIDING_INTERVAL_BLOCKS = 20;
 export const WEST_RAIL_SIDING_SPACING = WEST_RAIL_SIDING_INTERVAL_BLOCKS * GRID_STEP; // 1400.0m
-export const WEST_RAIL_SIDING_FLAT_HALF = 26.5; // 53.0m straight deck clears the 49.8m 4-car consist
-export const WEST_RAIL_SIDING_TAPER_END = 52.0; // 25.5m cosine S-curve turnout
+export const WEST_RAIL_SIDING_FLAT_HALF = 28.5; // 57.0m straight deck clears the 54.8m 4-car consist
+export const WEST_RAIL_SIDING_TAPER_END = 54.0; // 25.5m cosine S-curve turnout
 
 export const WEST_RAIL_HEAD_Y = 0.32;
-export const WEST_RAIL_FLOOR_Y = 1.05;
-export const WEST_RAIL_PLATFORM_Y = 1.05;
-export const WEST_RAIL_BRIDGE_DECK_Y = 6.20; // girders underside >= 5.35 -> 5.03m clear over railhead
+export const WEST_RAIL_FLOOR_Y = 1.15;
+export const WEST_RAIL_PLATFORM_Y = 1.15;
+export const WEST_RAIL_BRIDGE_DECK_Y = 6.40; // girders underside >= 5.65 -> +1.15m clear over 4.50m train roof
 export const WEST_RAIL_UNDERPASS_FLOOR_Y = -4.65; // rail bridge underside -0.52 -> 4.13m clear headroom
 
 // Timetable: intentionally much slower than subways (headway 240s vs 32–48s, max speed 17.5 m/s vs ~23–32 m/s).
@@ -53,12 +53,12 @@ export const WEST_RAIL_HEADWAY = 240.0;
 export const WEST_RAIL_TERMINAL_HALF_LAYOVER = 134.0; // 268s total terminal layover -> exact 28s meets at every siding
 export const WEST_RAIL_PHASE_OFFSET = 112.0; // At t=0: Train 0 waits ready to board on Track 1, Train 1 glides into Track 2
 
-// 4-car luxury silver consist geometry (longitudinal offset s relative to train center q; +s = north / -Z)
+// Larger main-line scale 4-car luxury silver consist (54.8m total, 3.36m wide, walkable end-to-end)
 export const WEST_RAIL_CAR_SPECS = [
-  { role: 'loco_n', sOffset: 18.6, length: 12.6, bogieHalf: 4.1, halfWidth: 1.54 },
-  { role: 'diner', sOffset: 6.1, length: 11.8, bogieHalf: 3.9, halfWidth: 1.52 },
-  { role: 'lounge', sOffset: -6.1, length: 11.8, bogieHalf: 3.9, halfWidth: 1.52 },
-  { role: 'loco_s', sOffset: -18.6, length: 12.6, bogieHalf: 4.1, halfWidth: 1.54 },
+  { role: 'loco_n', sOffset: 20.5, length: 13.8, bogieHalf: 4.5, halfWidth: 1.68 },
+  { role: 'diner', sOffset: 6.8, length: 13.4, bogieHalf: 4.4, halfWidth: 1.66 },
+  { role: 'lounge', sOffset: -6.8, length: 13.4, bogieHalf: 4.4, halfWidth: 1.66 },
+  { role: 'loco_s', sOffset: -20.5, length: 13.8, bogieHalf: 4.5, halfWidth: 1.68 },
 ] as const;
 
 export type WestRailCrossingKind = 'bridge' | 'underpass' | 'none';
@@ -68,6 +68,8 @@ export interface WestRailRoadCrossingEval {
   slopeX: number;
   kind: 'bridge' | 'underpass';
   sz: number;
+  flatMinX: number;
+  flatMaxX: number;
   flatHalfWest: number;
   flatHalfEast: number;
 }
@@ -211,14 +213,16 @@ export function evalWestRailRoadCrossingY(
   if (wx < bounds.rampWestMinX || wx > bounds.rampEastMaxX) return null;
 
   const peakY = bounds.kind === 'bridge' ? WEST_RAIL_BRIDGE_DECK_Y : WEST_RAIL_UNDERPASS_FLOOR_Y;
-  const flatHalfWest = WEST_RAIL_X - bounds.flatMinX;
-  const flatHalfEast = bounds.flatMaxX - WEST_RAIL_X;
+  const flatMinX = bounds.flatMinX;
+  const flatMaxX = bounds.flatMaxX;
+  const flatHalfWest = WEST_RAIL_X - flatMinX;
+  const flatHalfEast = flatMaxX - WEST_RAIL_X;
 
-  if (wx >= bounds.flatMinX && wx <= bounds.flatMaxX) {
-    return { y: peakY, slopeX: 0, kind: bounds.kind, sz, flatHalfWest, flatHalfEast };
+  if (wx >= flatMinX && wx <= flatMaxX) {
+    return { y: peakY, slopeX: 0, kind: bounds.kind, sz, flatMinX, flatMaxX, flatHalfWest, flatHalfEast };
   }
-  if (wx < bounds.flatMinX) {
-    const span = bounds.flatMinX - bounds.rampWestMinX;
+  if (wx < flatMinX) {
+    const span = flatMinX - bounds.rampWestMinX;
     const t = Math.max(0, Math.min(1, (wx - bounds.rampWestMinX) / span));
     const h = 0.5 * (1 - Math.cos(Math.PI * t));
     const dhDt = 0.5 * Math.PI * Math.sin(Math.PI * t);
@@ -227,12 +231,14 @@ export function evalWestRailRoadCrossingY(
       slopeX: (peakY * dhDt) / span,
       kind: bounds.kind,
       sz,
+      flatMinX,
+      flatMaxX,
       flatHalfWest,
       flatHalfEast,
     };
   }
-  const span = bounds.rampEastMaxX - bounds.flatMaxX;
-  const t = Math.max(0, Math.min(1, (wx - bounds.flatMaxX) / span));
+  const span = bounds.rampEastMaxX - flatMaxX;
+  const t = Math.max(0, Math.min(1, (wx - flatMaxX) / span));
   const h = 0.5 * (1 + Math.cos(Math.PI * t));
   const dhDt = -0.5 * Math.PI * Math.sin(Math.PI * t);
   return {
@@ -240,6 +246,8 @@ export function evalWestRailRoadCrossingY(
     slopeX: (peakY * dhDt) / span,
     kind: bounds.kind,
     sz,
+    flatMinX,
+    flatMaxX,
     flatHalfWest,
     flatHalfEast,
   };
@@ -259,10 +267,10 @@ export function getWestRailUnderpassCutoutsForBlock(
   const xMin = bx === -2 ? 6.0 : -35.0;
   const xMax = bx === -2 ? 35.0 : -6.0;
   if (getWestRailCrossingKind(seed, bz) === 'underpass') {
-    out.push({ minX: xMin, maxX: xMax, minZ: -35.0, maxZ: -29.02 });
+    out.push({ minX: xMin, maxX: xMax, minZ: -35.0, maxZ: -29.0 });
   }
   if (getWestRailCrossingKind(seed, bz + 1) === 'underpass') {
-    out.push({ minX: xMin, maxX: xMax, minZ: 29.02, maxZ: 35.0 });
+    out.push({ minX: xMin, maxX: xMax, minZ: 29.0, maxZ: 35.0 });
   }
   return out;
 }

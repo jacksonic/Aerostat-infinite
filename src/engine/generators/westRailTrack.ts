@@ -60,23 +60,229 @@ function createViaductArchWallGeo(
     bevelEnabled: false,
     curveSegments: 14,
   });
-  // Extrusion is in XY with depth +Z -> translate Z center, then rotate Y so span runs along Z and depth along X
   geo.translate(0, 0, -thicknessX * 0.5);
   geo.rotateY(Math.PI / 2);
   return geo;
 }
 
 /**
+ * Clean weathered asphalt texture with longitudinal double-yellow center line
+ * for continuous smooth bridge & underpass road ribbons.
+ */
+function createCrossingRoadTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#33363b';
+  ctx.fillRect(0, 0, 256, 256);
+  // Subtle asphalt aggregate grain
+  for (let i = 0; i < 1200; i++) {
+    const x = (i * 73) % 256;
+    const y = (i * 137) % 256;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.07)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+  // Crisp longitudinal double-yellow centerline (V = 0.5) & faint curb edge lines
+  ctx.fillStyle = '#c8a642';
+  ctx.fillRect(0, 122, 256, 4);
+  ctx.fillRect(0, 130, 256, 4);
+  ctx.fillStyle = 'rgba(220,224,230,0.32)';
+  ctx.fillRect(0, 16, 256, 3);
+  ctx.fillRect(0, 237, 256, 3);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/**
+ * Builds a continuous, gap-free smooth 3D road ribbon along X from xStart to xEnd,
+ * following exact surface heights yFn(x), with top deck + side skirts + underside.
+ */
+function buildSmoothRoadRibbonGeo(
+  xStart: number,
+  xEnd: number,
+  slices: number,
+  halfWidthZ: number,
+  thicknessY: number,
+  yFn: (wx: number) => number,
+  cx: number,
+  szZLocal: number,
+  uvRepeatMeters = 8.0
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+
+  const pushTri = (
+    ax: number, ay: number, az: number, au: number, av: number,
+    bx: number, by: number, bz: number, bu: number, bv: number,
+    cxp: number, cyp: number, czp: number, cu: number, cv: number
+  ) => {
+    positions.push(ax, ay, az, bx, by, bz, cxp, cyp, czp);
+    uvs.push(au, av, bu, bv, cu, cv);
+  };
+
+  const pushQuad = (
+    p0: [number, number, number, number, number],
+    p1: [number, number, number, number, number],
+    p2: [number, number, number, number, number],
+    p3: [number, number, number, number, number]
+  ) => {
+    pushTri(p0[0], p0[1], p0[2], p0[3], p0[4], p1[0], p1[1], p1[2], p1[3], p1[4], p2[0], p2[1], p2[2], p2[3], p2[4]);
+    pushTri(p0[0], p0[1], p0[2], p0[3], p0[4], p2[0], p2[1], p2[2], p2[3], p2[4], p3[0], p3[1], p3[2], p3[3], p3[4]);
+  };
+
+  const zN = szZLocal - halfWidthZ;
+  const zS = szZLocal + halfWidthZ;
+
+  for (let i = 0; i < slices; i++) {
+    const t0 = i / slices;
+    const t1 = (i + 1) / slices;
+    const wx0 = THREE.MathUtils.lerp(xStart, xEnd, t0);
+    const wx1 = THREE.MathUtils.lerp(xStart, xEnd, t1);
+    const lx0 = wx0 - cx;
+    const lx1 = wx1 - cx;
+    const y0 = yFn(wx0);
+    const y1 = yFn(wx1);
+    const u0 = (wx0 - xStart) / uvRepeatMeters;
+    const u1 = (wx1 - xStart) / uvRepeatMeters;
+
+    // Top road surface (+Y normal)
+    pushQuad(
+      [lx0, y0, zN, u0, 0],
+      [lx0, y0, zS, u0, 1],
+      [lx1, y1, zS, u1, 1],
+      [lx1, y1, zN, u1, 0]
+    );
+    // Underside (-Y normal)
+    pushQuad(
+      [lx0, y0 - thicknessY, zS, u0, 1],
+      [lx0, y0 - thicknessY, zN, u0, 0],
+      [lx1, y1 - thicknessY, zN, u1, 0],
+      [lx1, y1 - thicknessY, zS, u1, 1]
+    );
+    // North & South vertical edges
+    pushQuad(
+      [lx0, y0, zN, u0, 1],
+      [lx1, y1, zN, u1, 1],
+      [lx1, y1 - thicknessY, zN, u1, 0],
+      [lx0, y0 - thicknessY, zN, u0, 0]
+    );
+    pushQuad(
+      [lx1, y1, zS, u1, 1],
+      [lx0, y0, zS, u0, 1],
+      [lx0, y0 - thicknessY, zS, u0, 0],
+      [lx1, y1 - thicknessY, zS, u1, 0]
+    );
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a solid filled-in masonry embankment wall directly beneath a sloped
+ * bridge approach ramp from y = baseY up to yFn(x) - topInset.
+ */
+function buildBridgeEmbankmentGeo(
+  xStart: number,
+  xEnd: number,
+  slices: number,
+  halfWidthZ: number,
+  baseY: number,
+  topInset: number,
+  yFn: (wx: number) => number,
+  cx: number,
+  szZLocal: number,
+  uvScale = 6.0
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+
+  const pushQuad = (
+    p0: [number, number, number, number, number],
+    p1: [number, number, number, number, number],
+    p2: [number, number, number, number, number],
+    p3: [number, number, number, number, number]
+  ) => {
+    positions.push(
+      p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2],
+      p0[0], p0[1], p0[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2]
+    );
+    uvs.push(p0[3], p0[4], p1[3], p1[4], p2[3], p2[4], p0[3], p0[4], p2[3], p2[4], p3[3], p3[4]);
+  };
+
+  const zN = szZLocal - halfWidthZ;
+  const zS = szZLocal + halfWidthZ;
+
+  for (let i = 0; i < slices; i++) {
+    const wx0 = THREE.MathUtils.lerp(xStart, xEnd, i / slices);
+    const wx1 = THREE.MathUtils.lerp(xStart, xEnd, (i + 1) / slices);
+    const lx0 = wx0 - cx;
+    const lx1 = wx1 - cx;
+    const yTop0 = Math.max(baseY + 0.05, yFn(wx0) - topInset);
+    const yTop1 = Math.max(baseY + 0.05, yFn(wx1) - topInset);
+    const u0 = wx0 / uvScale;
+    const u1 = wx1 / uvScale;
+    const v0 = (yTop0 - baseY) / uvScale;
+    const v1 = (yTop1 - baseY) / uvScale;
+
+    // North face (-Z normal)
+    pushQuad(
+      [lx0, yTop0, zN, u0, v0],
+      [lx1, yTop1, zN, u1, v1],
+      [lx1, baseY, zN, u1, 0],
+      [lx0, baseY, zN, u0, 0]
+    );
+    // South face (+Z normal)
+    pushQuad(
+      [lx1, yTop1, zS, u1, v1],
+      [lx0, yTop0, zS, u0, v0],
+      [lx0, baseY, zS, u0, 0],
+      [lx1, baseY, zS, u1, 0]
+    );
+  }
+
+  // End caps sealing the embankment at xStart (-X normal) and xEnd (+X normal)
+  const capStartY = Math.max(baseY + 0.05, yFn(xStart) - topInset);
+  const capEndY = Math.max(baseY + 0.05, yFn(xEnd) - topInset);
+  pushQuad(
+    [xStart - cx, capStartY, zS, 0, (capStartY - baseY) / uvScale],
+    [xStart - cx, capStartY, zN, (halfWidthZ * 2) / uvScale, (capStartY - baseY) / uvScale],
+    [xStart - cx, baseY, zN, (halfWidthZ * 2) / uvScale, 0],
+    [xStart - cx, baseY, zS, 0, 0]
+  );
+  pushQuad(
+    [xEnd - cx, capEndY, zN, 0, (capEndY - baseY) / uvScale],
+    [xEnd - cx, capEndY, zS, (halfWidthZ * 2) / uvScale, (capEndY - baseY) / uvScale],
+    [xEnd - cx, baseY, zS, (halfWidthZ * 2) / uvScale, 0],
+    [xEnd - cx, baseY, zN, 0, 0]
+  );
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
  * Attaches West Rail tracks, sleepers, buffer stops, wayside signals,
- * true-arch Roman Garden stone viaducts, split E-W road bridges & carved
- * underpasses (contained cleanly inside the 12m road right-of-way), and
- * 52m 20-block passing-siding stations.
+ * true-arch Roman Garden stone viaducts, solid-embankment E-W road bridges,
+ * gap-free textured underpasses with rock-solid collision, and 54m 20-block siding stations.
  */
 export function createWestRailTrackGenerator(
   ctx: CityBuilderContext,
   streetProps: StreetPropsGenerator
 ) {
-  const { seed, mats, isSoftwareGl, pushStaticBoxCaster, finalizeBlockShadowMesh } = ctx;
+  const { seed, mats, isSoftwareGl, regGeo, pushStaticBoxCaster, finalizeBlockShadowMesh } = ctx;
   const { buildStreetlamp } = streetProps;
 
   const railSteelMat = mats.streetcarRailSteel;
@@ -88,8 +294,14 @@ export function createWestRailTrackGenerator(
   const parapetSteelMat = ctx.regMat(
     new THREE.MeshStandardMaterial({ color: 0x2c343d, roughness: 0.45, metalness: 0.72 })
   );
-  const tileWallMat = ctx.regMat(
-    new THREE.MeshStandardMaterial({ color: 0xc2b9a7, roughness: 0.58, metalness: 0.04 })
+  const crossingRoadTex = createCrossingRoadTexture();
+  const crossingRoadMat = ctx.regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: crossingRoadTex ?? undefined,
+      roughness: 0.88,
+      metalness: 0.04,
+    })
   );
   const safetyStripMat = ctx.regMat(
     new THREE.MeshStandardMaterial({ color: 0xd9a834, roughness: 0.65, metalness: 0.05 })
@@ -162,7 +374,7 @@ export function createWestRailTrackGenerator(
         const w = r.x1 - r.x0;
         const d = r.z1 - r.z0;
         if (w < 0.02 || d < 0.02) continue;
-        const geo = new THREE.PlaneGeometry(w, d);
+        const geo = regGeo(new THREE.PlaneGeometry(w, d));
         geo.rotateX(-Math.PI / 2);
         const uv = geo.attributes.uv;
         for (let i = 0; i < uv.count; i++) {
@@ -247,7 +459,7 @@ export function createWestRailTrackGenerator(
         const nx = dz / segLen;
         const nz = -dx / segLen;
 
-        addWorldBox(2.85, 0.08, segLen + 0.14, mx, 0.04, mz, ballastMat, 6, false, yaw);
+        addWorldBox(2.95, 0.08, segLen + 0.14, mx, 0.04, mz, ballastMat, 6, false, yaw);
         addWorldBox(0.11, 0.16, segLen + 0.06, mx + nx * halfGauge, WEST_RAIL_HEAD_Y - 0.08, mz + nz * halfGauge, railSteelMat, 4, false, yaw);
         addWorldBox(0.11, 0.16, segLen + 0.06, mx - nx * halfGauge, WEST_RAIL_HEAD_Y - 0.08, mz - nz * halfGauge, railSteelMat, 4, false, yaw);
 
@@ -271,19 +483,20 @@ export function createWestRailTrackGenerator(
     const isSiding = isWestRailSidingBz(bz);
     const isViaduct = isWestRailViaductAtBz(seed, bz);
 
-    // Helper: build a 52m 20-block siding high-level platform cleanly inside |lz| <= 28.8
+    // Helper: build a 54m 20-block Victorian brick siding high-level platform cleanly inside |lz| <= 29.0
     const buildSidingPlatform = (side: 'east' | 'west') => {
-      const pX = side === 'east' ? -99.35 : -110.65;
+      const pX = side === 'east' ? -98.97 : -111.03;
       const pW = 3.4;
       const edgeX = side === 'east' ? pX - pW * 0.5 + 0.16 : pX + pW * 0.5 - 0.16;
-      const pLen = 50.0;
+      const pLen = 54.0;
       const topY = WEST_RAIL_PLATFORM_Y;
-      addWorldBox(pW, topY, pLen, pX, topY * 0.5, cz, mats.limestone, 10, true);
+      addWorldBox(pW, topY - 0.16, pLen, pX, (topY - 0.16) * 0.5, cz, mats.darkBrick, 10, true);
+      addWorldBox(pW + 0.04, 0.16, pLen, pX, topY - 0.08, cz, mats.limestone, 10, false);
       addWorldBox(0.22, 0.03, pLen - 0.6, edgeX, topY + 0.015, cz, safetyStripMat, 6, false);
 
-      // Sloped end ramps down to y = 0.14 (z ∈ ±[25.0, 28.8])
+      // Sloped end ramps down to y = 0.14 (z ∈ ±[27.0, 29.0])
       for (const sgn of [-1, 1] as const) {
-        const rampSpan = 3.8;
+        const rampSpan = 2.0;
         const rLen = Math.hypot(rampSpan, topY - 0.14);
         const rAng = Math.atan2(topY - 0.14, rampSpan);
         const geo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(pW, 0.18, rLen), pW, 0.18, rLen, 8));
@@ -301,10 +514,10 @@ export function createWestRailTrackGenerator(
         }
       }
 
-      // Art Deco canopy & columns
-      const canopyH = 3.4;
-      addWorldBox(pW + 0.4, 0.22, 38.0, pX, topY + canopyH, cz, parapetSteelMat, 10, true);
-      for (const lz of [-17, -6, 6, 17]) {
+      // Victorian canopy & columns
+      const canopyH = 3.85;
+      addWorldBox(pW + 0.35, 0.20, 40.0, pX, topY + canopyH, cz, parapetSteelMat, 10, true);
+      for (const lz of [-18, -6, 6, 18]) {
         const colX = pX + (side === 'east' ? 0.92 : -0.92);
         addWorldBox(0.24, canopyH, 0.24, colX, topY + canopyH * 0.5, cz + lz, parapetSteelMat, 4, true);
         rec.colliders.push(
@@ -318,19 +531,19 @@ export function createWestRailTrackGenerator(
         side === 'east' ? 'NORTHBOUND · SILVER ZEPHYR' : 'SOUTHBOUND · UNION WEST'
       );
       const signPlane = new THREE.Mesh(regTmp(new THREE.PlaneGeometry(4.2, 0.9)), signMat);
-      signPlane.position.set(pX - cx + (side === 'east' ? -0.35 : 0.35), topY + 2.65, 0);
+      signPlane.position.set(pX - cx + (side === 'east' ? -0.35 : 0.35), topY + 3.05, 0);
       signPlane.rotation.y = side === 'east' ? -Math.PI / 2 : Math.PI / 2;
       bakeGroup.add(signPlane);
 
       for (const lz of [-12, 0, 12]) {
         pushLightAnchor(anchors, cx, cz, 0, pX - cx, topY + canopyH - 0.35, lz, 0xffdba0, 12, 20, 1.2, 0, false);
       }
-      addWorldBox(0.18, 2.8, 0.18, edgeX, topY + 1.4, cz + 23.8, parapetSteelMat, 4, false);
+      addWorldBox(0.18, 2.8, 0.18, edgeX, topY + 1.4, cz + 25.5, parapetSteelMat, 4, false);
       const sigLamp = new THREE.Mesh(
         regTmp(new THREE.SphereGeometry(0.14, 8, 6)),
         side === 'east' ? signalGreenMat : signalAmberMat
       );
-      sigLamp.position.set(edgeX - cx, topY + 2.9, 23.8);
+      sigLamp.position.set(edgeX - cx, topY + 2.9, 25.5);
       bakeGroup.add(sigLamp);
     };
 
@@ -340,127 +553,194 @@ export function createWestRailTrackGenerator(
       const crossing = getWestRailCrossingBounds(seed, sz);
       if (!crossing) return;
       const szZ = (sz - 0.5) * GRID_STEP;
+      const szZLocal = szZ - cz;
       const xStart = side === 'west' ? crossing.rampWestMinX : WEST_RAIL_X;
       const xEnd = side === 'west' ? WEST_RAIL_X : crossing.rampEastMaxX;
-      const segCount = 14;
-      const segW = (xEnd - xStart) / segCount;
-
-      const roadHalf = 4.4; // 8.8m 2-lane asphalt roadway
-      const swCenterOff = roadHalf + 0.725; // 1.45m elevated sidewalk on each side
-      const parOff = 5.85; // thin 0.30m parapet strictly inside ±6.0m road right-of-way
+      const slices = 20;
+      const yFn = (wx: number) => evalWestRailRoadCrossingY(seed, wx, szZ, 1.0)?.y ?? 0;
 
       if (crossing.kind === 'bridge') {
-        const deckThick = 0.52;
-        for (let i = 0; i < segCount; i++) {
-          const xa = xStart + i * segW;
-          const xb = xa + segW;
+        const roadHalf = 4.4; // 8.8m 2-lane asphalt roadway
+        const swCenterOff = 5.125; // 1.45m elevated sidewalk on each side (4.40..5.85)
+        const parOff = 5.88; // 0.24m parapet strictly inside ±6.0m road right-of-way
+
+        // 1. Continuous smooth road ribbon (zero segment seams!)
+        const roadGeo = regTmp(
+          buildSmoothRoadRibbonGeo(xStart, xEnd, slices, roadHalf, 0.48, yFn, cx, szZLocal, 8.0)
+        );
+        const roadMesh = new THREE.Mesh(roadGeo, crossingRoadMat);
+        roadMesh.receiveShadow = true;
+        bakeGroup.add(roadMesh);
+
+        // 2. Continuous smooth raised limestone sidewalks & parapets on north & south edges
+        for (const sgn of [-1, 1] as const) {
+          const swGeo = regTmp(
+            buildSmoothRoadRibbonGeo(
+              xStart,
+              xEnd,
+              slices,
+              0.74,
+              0.24,
+              (wx) => yFn(wx) + 0.10,
+              cx,
+              szZLocal + sgn * swCenterOff,
+              8.0
+            )
+          );
+          const swMesh = new THREE.Mesh(swGeo, mats.limestone);
+          swMesh.receiveShadow = true;
+          bakeGroup.add(swMesh);
+
+          const parGeo = regTmp(
+            buildSmoothRoadRibbonGeo(
+              xStart,
+              xEnd,
+              slices,
+              0.14,
+              1.02,
+              (wx) => yFn(wx) + 1.04,
+              cx,
+              szZLocal + sgn * parOff,
+              8.0
+            )
+          );
+          const parMesh = new THREE.Mesh(parGeo, mats.limestone);
+          parMesh.receiveShadow = true;
+          bakeGroup.add(parMesh);
+        }
+
+        // 3. Solid filled-in brick embankment below the approach ramp — leaves ONLY the track portal open!
+        const embX0 = side === 'west' ? crossing.rampWestMinX : crossing.flatMaxX;
+        const embX1 = side === 'west' ? crossing.flatMinX : crossing.rampEastMaxX;
+        if (embX1 > embX0 + 0.2) {
+          const embGeo = regTmp(
+            buildBridgeEmbankmentGeo(embX0, embX1, 14, 5.96, -0.35, 0.35, yFn, cx, szZLocal, 6.0)
+          );
+          const embMesh = new THREE.Mesh(embGeo, mats.darkBrick);
+          embMesh.receiveShadow = true;
+          bakeGroup.add(embMesh);
+
+          // Solid gap-free embankment colliders: block ground pedestrians, never snag ramp walkers
+          const embCols = 10;
+          const ew = (embX1 - embX0) / embCols;
+          for (let i = 0; i < embCols; i++) {
+            const xa = embX0 + i * ew;
+            const xb = xa + ew;
+            const xm = (xa + xb) * 0.5;
+            const minDeckY = Math.min(yFn(xa), yFn(xb));
+            if (minDeckY > 0.55) {
+              rec.colliders.push(
+                localBoxToWorldAABB(cx, cz, 0, xm - cx, szZLocal, ew * 0.5 + 0.04, 5.95, minDeckY - 0.18, -0.5)
+              );
+              pushStaticBoxCaster(casters, cx, cz, 0, xm - cx, (minDeckY - 0.35) * 0.5, szZLocal, ew, minDeckY - 0.35, 11.8);
+            }
+          }
+        }
+
+        // 4. Bridge side-parapet colliders (keeps bridge walkers safely inside, never blocks track portal below)
+        const parSegs = 12;
+        const pw = (xEnd - xStart) / parSegs;
+        for (let i = 0; i < parSegs; i++) {
+          const xa = xStart + i * pw;
+          const xb = xa + pw;
           const xm = (xa + xb) * 0.5;
-          const ya = evalWestRailRoadCrossingY(seed, xa, szZ, 1.0)?.y ?? 0;
-          const yb = evalWestRailRoadCrossingY(seed, xb, szZ, 1.0)?.y ?? 0;
-          const ym = (ya + yb) * 0.5;
-          const slopeLen = Math.hypot(segW, yb - ya);
-          const pitchZ = Math.atan2(yb - ya, segW);
-
-          const rGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(slopeLen + 0.08, deckThick, roadHalf * 2), slopeLen, deckThick, roadHalf * 2, 14));
-          const rMesh = new THREE.Mesh(rGeo, mats.asphalt);
-          rMesh.position.set(xm - cx, ym - deckThick * 0.5, szZ - cz);
-          rMesh.rotation.z = pitchZ;
-          rMesh.receiveShadow = true;
-          bakeGroup.add(rMesh);
-
-          const overTracks = xm >= crossing.flatMinX - 0.5 && xm <= crossing.flatMaxX + 0.5;
-          for (const sgn of [-1, 1] as const) {
-            const swGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(slopeLen + 0.08, 0.22, 1.45), slopeLen, 0.22, 1.45, 8));
-            const swMesh = new THREE.Mesh(swGeo, mats.limestone);
-            swMesh.position.set(xm - cx, ym + 0.02, szZ - cz + sgn * swCenterOff);
-            swMesh.rotation.z = pitchZ;
-            swMesh.receiveShadow = true;
-            bakeGroup.add(swMesh);
-
-            const pGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(slopeLen + 0.08, 1.0, 0.30), slopeLen, 1.0, 0.30, 8));
-            const pMesh = new THREE.Mesh(pGeo, overTracks ? parapetSteelMat : mats.limestone);
-            pMesh.position.set(xm - cx, ym + 0.62, szZ - cz + sgn * parOff);
-            pMesh.rotation.z = pitchZ;
-            bakeGroup.add(pMesh);
-
-            if (ym > 0.4) {
+          const yLow = Math.min(yFn(xa), yFn(xb));
+          const yHigh = Math.max(yFn(xa), yFn(xb));
+          if (yHigh > 0.35) {
+            for (const sgn of [-1, 1] as const) {
               rec.colliders.push(
                 localBoxToWorldAABB(
                   cx,
                   cz,
                   0,
                   xm - cx,
-                  szZ - cz + sgn * parOff,
-                  segW * 0.5 + 0.04,
-                  0.18,
-                  ym + 1.15,
-                  ym - 0.2
+                  szZLocal + sgn * parOff,
+                  pw * 0.5 + 0.05,
+                  0.22,
+                  yHigh + 1.25,
+                  Math.max(0.25, yLow + 0.15)
                 )
               );
             }
           }
         }
 
-        // Steel deck girders & limestone abutment on this side (bottom at y = 5.35 -> 5.03m over railhead)
+        // 5. Steel deck girders across the open track portal + limestone portal piers
         const spanHalfX = side === 'west' ? WEST_RAIL_X - crossing.flatMinX : crossing.flatMaxX - WEST_RAIL_X;
         const gMidX = side === 'west' ? WEST_RAIL_X - spanHalfX * 0.5 : WEST_RAIL_X + spanHalfX * 0.5;
         for (const gOff of [-4.2, 0, 4.2]) {
-          addWorldBox(spanHalfX + 1.4, 0.68, 0.40, gMidX, WEST_RAIL_BRIDGE_DECK_Y - 0.51, szZ + gOff, parapetSteelMat, 8, true);
+          addWorldBox(spanHalfX + 1.2, 0.56, 0.42, gMidX, WEST_RAIL_BRIDGE_DECK_Y - 0.47, szZ + gOff, parapetSteelMat, 8, true);
         }
-        const abutX = side === 'west' ? crossing.flatMinX - 1.15 : crossing.flatMaxX + 1.15;
-        addWorldBox(2.3, WEST_RAIL_BRIDGE_DECK_Y, 12.0, abutX, WEST_RAIL_BRIDGE_DECK_Y * 0.5, szZ, mats.limestone, 12, true);
+        // Limestone portal abutment framing the open track portal
+        const abutX = side === 'west' ? crossing.flatMinX - 0.85 : crossing.flatMaxX + 0.85;
+        addWorldBox(1.7, WEST_RAIL_BRIDGE_DECK_Y - 0.1, 12.0, abutX, (WEST_RAIL_BRIDGE_DECK_Y - 0.1) * 0.5, szZ, mats.limestone, 10, true);
         rec.colliders.push(
-          localBoxToWorldAABB(cx, cz, 0, abutX - cx, szZ - cz, 1.15, 6.0, WEST_RAIL_BRIDGE_DECK_Y - 0.2, -0.2)
+          localBoxToWorldAABB(cx, cz, 0, abutX - cx, szZLocal, 0.88, 6.0, WEST_RAIL_BRIDGE_DECK_Y - 0.2, -0.5)
         );
         // 2 bridge lampposts on this half
-        const lampX = side === 'west' ? crossing.flatMinX - 0.5 : crossing.flatMaxX + 0.5;
+        const lampX = side === 'west' ? crossing.flatMinX - 0.4 : crossing.flatMaxX + 0.4;
         for (const sgn of [-1, 1] as const) {
           const lamp = buildStreetlamp(mats);
-          lamp.position.set(lampX - cx, WEST_RAIL_BRIDGE_DECK_Y + 0.12, szZ - cz + sgn * 5.25);
+          lamp.position.set(lampX - cx, WEST_RAIL_BRIDGE_DECK_Y + 0.12, szZLocal + sgn * 5.2);
           rec.surfaceGroup.add(lamp);
         }
       } else {
-        // Underpass half: depressed road + tiled retaining walls + wrought-iron guardrails + colliders
-        const fullRoadHalf = 5.65;
-        for (let i = 0; i < segCount; i++) {
+        // Underpass half: continuous smooth depressed road ribbon + textured subwayTileWall retaining walls + zero holes!
+        const roadHalf = 5.88; // overlaps retaining wall inner face at ±5.72 -> ZERO edge holes!
+        const roadGeo = regTmp(
+          buildSmoothRoadRibbonGeo(xStart, xEnd, slices, roadHalf, 0.35, yFn, cx, szZLocal, 8.0)
+        );
+        const roadMesh = new THREE.Mesh(roadGeo, crossingRoadMat);
+        roadMesh.receiveShadow = true;
+        bakeGroup.add(roadMesh);
+
+        // Textured tiled retaining walls (mats.subwayTileWall) + limestone coping + wrought-iron guardrails
+        const wallSegs = 14;
+        const segW = (xEnd - xStart) / wallSegs;
+        for (let i = 0; i < wallSegs; i++) {
           const xa = xStart + i * segW;
           const xb = xa + segW;
           const xm = (xa + xb) * 0.5;
-          const ya = evalWestRailRoadCrossingY(seed, xa, szZ, 1.0)?.y ?? 0;
-          const yb = evalWestRailRoadCrossingY(seed, xb, szZ, 1.0)?.y ?? 0;
-          const ym = (ya + yb) * 0.5;
-          const slopeLen = Math.hypot(segW, yb - ya);
-          const pitchZ = Math.atan2(yb - ya, segW);
-
-          const rGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(slopeLen + 0.08, 0.22, fullRoadHalf * 2), slopeLen, 0.22, fullRoadHalf * 2, 14));
-          const rMesh = new THREE.Mesh(rGeo, mats.asphalt);
-          rMesh.position.set(xm - cx, ym - 0.11, szZ - cz);
-          rMesh.rotation.z = pitchZ;
-          rMesh.receiveShadow = true;
-          bakeGroup.add(rMesh);
-
-          const wallTop = 0.28;
-          const wallBot = Math.min(ya, yb) - 0.18;
+          const ya = yFn(xa);
+          const yb = yFn(xb);
+          const wallTop = 0.24;
+          const wallBot = Math.min(ya, yb) - 0.42;
           const wallH = wallTop - wallBot;
+          const underRailBridge = Math.abs(xm - WEST_RAIL_X) <= 3.35;
+
           if (wallH > 0.2) {
             for (const sgn of [-1, 1] as const) {
-              const wz = szZ + sgn * 5.82;
-              addWorldBox(segW + 0.06, wallH, 0.36, xm, (wallTop + wallBot) * 0.5, wz, tileWallMat, 8, false);
-              addWorldBox(segW + 0.06, 0.90, 0.14, xm, 0.59, wz, parapetSteelMat, 6, false);
-              // Keep surface pedestrians from falling into the sunken road trench
-              rec.colliders.push(
-                localBoxToWorldAABB(cx, cz, 0, xm - cx, wz - cz, segW * 0.5 + 0.04, 0.22, 1.05, Math.min(ya, yb))
-              );
+              const wz = szZ + sgn * 5.92; // inner face 5.72, outer face 6.12 (overlaps ±6.00 curb -> ZERO seam holes!)
+              addWorldBox(segW + 0.10, wallH, 0.40, xm, (wallTop + wallBot) * 0.5, wz, mats.subwayTileWall, 6, false);
+              if (!underRailBridge) {
+                addWorldBox(segW + 0.10, 0.16, 0.48, xm, 0.32, wz, mats.limestone, 6, false);
+                addWorldBox(segW + 0.10, 0.82, 0.14, xm, 0.80, wz, parapetSteelMat, 6, false);
+                // Full-height collider: prevents sidewalk pedestrians falling in AND keeps underpass walkers inside
+                rec.colliders.push(
+                  localBoxToWorldAABB(cx, cz, 0, xm - cx, wz - cz, segW * 0.5 + 0.05, 0.24, 1.22, wallBot)
+                );
+              } else {
+                // Under the overhead rail bridge: collider stops at -0.52 so track walkers pass freely at y=0!
+                rec.colliders.push(
+                  localBoxToWorldAABB(cx, cz, 0, xm - cx, wz - cz, segW * 0.5 + 0.05, 0.24, -0.52, wallBot)
+                );
+              }
             }
           }
         }
-        // Overhead rail bridge slab owned by east half (-1, bz)
+
+        // Overhead rail bridge slab, side girders & abutment cheeks owned by east half (-1, bz)
         if (side === 'east') {
-          addWorldBox(6.8, 0.52, 12.0, WEST_RAIL_X, -0.26, szZ, parapetSteelMat, 10, true);
+          addWorldBox(6.8, 0.52, 12.24, WEST_RAIL_X, -0.26, szZ, parapetSteelMat, 10, true);
           for (const sgn of [-1, 1] as const) {
-            addWorldBox(0.30, 1.38, 12.0, WEST_RAIL_X + sgn * 3.25, 0.42, szZ, parapetSteelMat, 8, true);
+            const gx = WEST_RAIL_X + sgn * 3.30;
+            addWorldBox(0.32, 1.55, 12.24, gx, 0.46, szZ, parapetSteelMat, 8, true);
+            // Side-girder collider keeps track walkers safely on the overhead rail bridge
+            rec.colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, gx - cx, szZLocal, 0.20, 6.0, 1.30, -0.10)
+            );
           }
-          pushLightAnchor(anchors, cx, cz, 0, WEST_RAIL_X - cx, -0.68, szZ - cz, 0xffe2ad, 14, 20, 1.35, 0, false);
+          pushLightAnchor(anchors, cx, cz, 0, WEST_RAIL_X - cx, -0.72, szZLocal, 0xffe2ad, 14, 20, 1.35, 0, false);
         }
       }
     };
@@ -484,7 +764,7 @@ export function createWestRailTrackGenerator(
         addTrackSpan(zSouth, zNorth, 1, 0, true);
         if (isSiding) {
           addWorldBox(
-            WEST_RAIL_SIDING_HALF_SEP * 2 + 2.8,
+            WEST_RAIL_SIDING_HALF_SEP * 2 + 2.9,
             0.09,
             WEST_RAIL_SIDING_FLAT_HALF * 2,
             WEST_RAIL_X,
@@ -499,10 +779,10 @@ export function createWestRailTrackGenerator(
 
       if (bz === 0) {
         for (const bxW of [WEST_RAIL_X, -98.2]) {
-          addWorldBox(2.2, 1.05, 0.72, bxW, 0.56, WEST_RAIL_TERMINAL_BUMPER_Z + 0.36, parapetSteelMat, 4, true);
-          addWorldBox(2.35, 0.24, 0.24, bxW, 0.92, WEST_RAIL_TERMINAL_BUMPER_Z + 0.04, safetyStripMat, 4, false);
+          addWorldBox(2.3, 1.15, 0.72, bxW, 0.58, WEST_RAIL_TERMINAL_BUMPER_Z + 0.36, parapetSteelMat, 4, true);
+          addWorldBox(2.45, 0.24, 0.24, bxW, 0.98, WEST_RAIL_TERMINAL_BUMPER_Z + 0.04, safetyStripMat, 4, false);
           rec.colliders.push(
-            localBoxToWorldAABB(cx, cz, 0, bxW - cx, WEST_RAIL_TERMINAL_BUMPER_Z + 0.36, 1.15, 0.42, 1.3, 0.1)
+            localBoxToWorldAABB(cx, cz, 0, bxW - cx, WEST_RAIL_TERMINAL_BUMPER_Z + 0.36, 1.2, 0.42, 1.4, 0.1)
           );
         }
       }
@@ -526,15 +806,13 @@ export function createWestRailTrackGenerator(
 
       // True-arch Roman Garden stone viaduct spanning bz ∈ [-35, +35]
       if (isViaduct) {
-        const deckW = isSiding ? 9.6 : 6.0;
+        const deckW = isSiding ? 10.0 : 6.2;
         addWorldBox(deckW, 0.72, GRID_STEP, WEST_RAIL_X, -0.36, cz, viaductStoneMat, 12, true);
-        // Stone parapets & brass handrails flanking viaduct
         for (const sgn of [-1, 1] as const) {
           const px = WEST_RAIL_X + sgn * (deckW * 0.5 - 0.22);
           addWorldBox(0.38, 0.96, GRID_STEP, px, 0.48, cz, viaductStoneMat, 10, true);
           addWorldBox(0.14, 0.10, GRID_STEP, px, 1.02, cz, mats.agedBrass, 8, false);
         }
-        // 5 semicircular stone arch bays across the 70m block (14m center-to-center piers)
         const bayArchGeo = regTmp(
           createViaductArchWallGeo(14.0, -6.3, -0.72, 5.2, -5.0, deckW - 0.6)
         );
@@ -544,7 +822,6 @@ export function createWestRailTrackGenerator(
           archMesh.receiveShadow = true;
           bakeGroup.add(archMesh);
         }
-        // Flared travertine pier plinths, capitals & colliders at bay edges
         for (const pzOff of [-21, -7, 7, 21]) {
           addWorldBox(deckW - 0.1, 0.46, 3.9, WEST_RAIL_X, -6.07, cz + pzOff, viaductStoneMat, 8, false);
           addWorldBox(deckW - 0.1, 0.36, 4.1, WEST_RAIL_X, -0.90, cz + pzOff, viaductStoneMat, 8, false);
@@ -587,7 +864,6 @@ export function createWestRailTrackGenerator(
       }
     }
 
-    // Ensure bridge streetlamps & viaducts are covered by boundingBox
     rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 38);
     rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 38);
     rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, cz - 42);

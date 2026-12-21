@@ -2087,17 +2087,56 @@ export class ExplorationEngine {
       let nextAlong = this.ridingWestRail.relAlong + velAlong * delta;
       let nextLat = this.ridingWestRail.relLat + velLat * delta;
       const openDoor = this.westRail.isOpenDoorAt(wr.carIdx, this.ridingWestRail.relAlong, wr.doorOpen);
-      const maxLat = openDoor !== null ? 2.45 : 1.15;
+
+      // Lateral corridor bounds: narrow engine-room hallway, wider front cab, coach aisle & vestibule, open doors
+      let maxLat = 0.56;
+      if (wr.carIdx === 0) {
+        maxLat = nextAlong > 1.95 ? 0.95 : 0.46;
+      } else if (wr.carIdx === 3) {
+        maxLat = nextAlong < -1.95 ? 0.95 : 0.46;
+      } else if (openDoor !== null) {
+        maxLat = 2.65;
+      } else if (Math.abs(nextAlong) > 4.6) {
+        maxLat = 1.24;
+      }
       nextLat = THREE.MathUtils.clamp(nextLat, -maxLat, maxLat);
 
-      if (wr.carIdx === 1 && nextAlong < -5.8) {
-        this.ridingWestRail.carIdx = 2;
-        nextAlong = 5.6;
-      } else if (wr.carIdx === 2 && nextAlong > 5.8) {
-        this.ridingWestRail.carIdx = 1;
-        nextAlong = -5.6;
+      // Seamless inter-car gangway transitions across all 4 cars (North Cab <-> Diner <-> Lounge <-> South Cab)
+      const inGangway = Math.abs(nextLat) <= 0.52;
+      if (wr.carIdx === 0) {
+        if (inGangway && nextAlong < -6.85) {
+          this.ridingWestRail.carIdx = 1;
+          nextAlong = 6.55;
+        } else {
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -6.8, 3.35);
+        }
+      } else if (wr.carIdx === 1) {
+        if (inGangway && nextAlong > 6.65) {
+          this.ridingWestRail.carIdx = 0;
+          nextAlong = -6.7;
+        } else if (inGangway && nextAlong < -6.65) {
+          this.ridingWestRail.carIdx = 2;
+          nextAlong = 6.55;
+        } else {
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -6.55, 6.55);
+        }
+      } else if (wr.carIdx === 2) {
+        if (inGangway && nextAlong > 6.65) {
+          this.ridingWestRail.carIdx = 1;
+          nextAlong = -6.55;
+        } else if (inGangway && nextAlong < -6.65) {
+          this.ridingWestRail.carIdx = 3;
+          nextAlong = 6.7;
+        } else {
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -6.55, 6.55);
+        }
       } else {
-        nextAlong = THREE.MathUtils.clamp(nextAlong, -5.3, 5.3);
+        if (inGangway && nextAlong > 6.85) {
+          this.ridingWestRail.carIdx = 2;
+          nextAlong = -6.55;
+        } else {
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -3.35, 6.8);
+        }
       }
 
       const wrCur = this.westRail.getCarPoseById(
@@ -2112,7 +2151,7 @@ export class ExplorationEngine {
       this.ridingWestRail.relLat = nextLat;
       this.ridingWestRail.lastYaw = wrCur.yaw;
 
-      if (Math.abs(nextLat) > 1.92) {
+      if ((wrCur.carIdx === 1 || wrCur.carIdx === 2) && Math.abs(nextLat) > 2.08) {
         this.ridingWestRail = null;
       } else {
         this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, WEST_RAIL_FLOOR_Y + 1.72, 18, delta);

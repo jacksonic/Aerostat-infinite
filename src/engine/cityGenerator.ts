@@ -1153,16 +1153,17 @@ export function createCityGenerator(
       return yardY;
     }
 
-    // West Rail E-W road bridges & underpasses (height-aware so rail corridor stays walkable too)
-    if (x >= -136 && x <= -72 && z <= 8) {
-      const crossing = evalWestRailRoadCrossingY(seed, x, z, 2.2);
+    // West Rail E-W road bridges & underpasses (strict ±6.0m road width so sidewalks never snap!)
+    if (x >= -135 && x <= -73 && z <= 8) {
+      const crossing = evalWestRailRoadCrossingY(seed, x, z, 0.0);
       if (crossing) {
         if (crossing.kind === 'bridge') {
-          if (currentFootY >= crossing.y - 1.85 || Math.abs(x - WEST_RAIL_X) > crossing.flatHalfWest + 0.5) {
+          const inTrackPortal = x >= crossing.flatMinX - 0.25 && x <= crossing.flatMaxX + 0.25;
+          if (!inTrackPortal || currentFootY >= crossing.y - 2.2) {
             return crossing.y;
           }
         } else {
-          // Underpass: depressed road below, overhead steel rail bridge at y ≈ 0.0
+          // Underpass: depressed road below, overhead steel rail bridge at y ≈ 0.05
           if (Math.abs(x - WEST_RAIL_X) <= 3.3 && currentFootY >= -0.9) {
             return 0.05;
           }
@@ -1171,45 +1172,45 @@ export function createCityGenerator(
       }
     }
 
-    // Union West Terminal platforms, concourse & ramps on block (-1, 0)
-    if (x >= -111.0 && x <= -45.0 && z >= -26.0 && z <= 29.0) {
+    // Union West Victorian Station platforms, concourse & ramps on block (-1, 0)
+    if (x >= -111.0 && x <= -45.0 && z >= -28.0 && z <= 29.6) {
       // South cross-platform connecting all 3 platforms behind buffer stops
-      if (x >= -110.2 && x <= -84.0 && z >= 26.2 && z <= 28.8) {
-        if (x <= -106.6) {
-          const t = THREE.MathUtils.clamp((28.8 - z) / 2.6, 0, 1);
+      if (x >= -110.35 && x <= -84.0 && z >= 27.6 && z <= 29.3) {
+        if (x <= -106.78) {
+          const t = THREE.MathUtils.clamp((29.3 - z) / 1.7, 0, 1);
           return THREE.MathUtils.lerp(0.14, WEST_RAIL_PLATFORM_Y, t);
         }
         return WEST_RAIL_PLATFORM_Y;
       }
       // West platform, Center island platform, East concourse platform
-      if (z >= -25.5 && z <= 26.2) {
-        if (x >= -110.2 && x <= -106.6) return WEST_RAIL_PLATFORM_Y;
-        if (x >= -103.4 && x <= -99.8) return WEST_RAIL_PLATFORM_Y;
-        if (x >= -96.6 && x <= -84.0) return WEST_RAIL_PLATFORM_Y;
+      if (z >= -27.6 && z <= 27.6) {
+        if (x >= -110.35 && x <= -106.78) return WEST_RAIL_PLATFORM_Y;
+        if (x >= -103.22 && x <= -99.98) return WEST_RAIL_PLATFORM_Y;
+        if (x >= -96.42 && x <= -84.0) return WEST_RAIL_PLATFORM_Y;
       }
       // Grand concourse-to-platform ramp (lx ∈ [-14, -8] -> x ∈ [-84, -78])
-      if (x > -84.0 && x <= -78.0 && z >= -20.5 && z <= 21.5) {
+      if (x > -84.0 && x <= -78.0 && z >= -21.0 && z <= 21.0) {
         const t = THREE.MathUtils.clamp((-78.0 - x) / 6.0, 0, 1);
         return THREE.MathUtils.lerp(0.20, WEST_RAIL_PLATFORM_Y, t);
       }
-      // Concourse terrazzo floor
-      if (x > -78.0 && x <= -45.5 && z >= -25.5 && z <= 26.2) {
+      // Concourse flagstone floor
+      if (x > -78.0 && x <= -45.5 && z >= -27.6 && z <= 27.6) {
         return 0.20;
       }
     }
 
     // 20-block West Rail passing siding platforms & end ramps
-    if (x >= -112.5 && x <= -97.5 && z <= -1300) {
+    if (x >= -113.0 && x <= -97.0 && z <= -1300) {
       const sbz = Math.round(z / GRID_STEP);
       if (isWestRailSidingBz(sbz)) {
         const scz = sbz * GRID_STEP;
-        const onEastPlat = x >= -101.05 && x <= -97.65;
-        const onWestPlat = x >= -112.35 && x <= -108.95;
+        const onEastPlat = x >= -100.67 && x <= -97.27;
+        const onWestPlat = x >= -112.73 && x <= -109.33;
         if (onEastPlat || onWestPlat) {
           const az = Math.abs(z - scz);
-          if (az <= 25.0) return WEST_RAIL_PLATFORM_Y;
-          if (az <= 28.8) {
-            const t = THREE.MathUtils.clamp((28.8 - az) / 3.8, 0, 1);
+          if (az <= 27.0) return WEST_RAIL_PLATFORM_Y;
+          if (az <= 29.0) {
+            const t = THREE.MathUtils.clamp((29.0 - az) / 2.0, 0, 1);
             return THREE.MathUtils.lerp(0.14, WEST_RAIL_PLATFORM_Y, t);
           }
         }
@@ -1217,7 +1218,7 @@ export function createCityGenerator(
     }
 
     // Roman Garden stone viaduct deck (leaves garden floor at y = -6.0 walkable underneath)
-    if (currentFootY > -2.0 && z < -35 && Math.abs(x - WEST_RAIL_X) <= 3.0) {
+    if (currentFootY > -2.0 && z < -35 && Math.abs(x - WEST_RAIL_X) <= 3.1) {
       const vbz = Math.round(z / GRID_STEP);
       if (isWestRailViaductAtBz(seed, vbz)) {
         return 0.18;
