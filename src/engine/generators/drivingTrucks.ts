@@ -25,7 +25,7 @@ import {
   isTruckEWRoadOpen,
   isTruckNSRoadOpen,
 } from './truckYards';
-import { evalWestRailCrossingVehicleCap } from './westRailNetwork';
+import { evalWestRailCrossingVehicleCap, evalWestRailRoadCrossingY } from './westRailNetwork';
 import {
   VAN_CARGO_FLOOR_Y,
   VAN_FRONT_WHEEL_X,
@@ -2624,7 +2624,8 @@ export function createDrivingTruckSystem(
         }
       }
       actor.x = nextX;
-      actor.y = _sampleScratch.y;
+      const wrCross = evalWestRailRoadCrossingY(seed, nextX, nextZ, 0.3);
+      actor.y = wrCross ? Math.max(_sampleScratch.y, wrCross.y) : _sampleScratch.y;
       actor.z = nextZ;
       const baseYaw = Math.atan2(_sampleScratch.fwdX, _sampleScratch.fwdZ);
       actor.yaw = baseYaw + actor.bumpYawOffset;

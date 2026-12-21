@@ -30,6 +30,7 @@ import {
   pushLightAnchor,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
+import { isPointInWestRailClearance } from './westRailNetwork';
 import { isNearMonorailColumnFoot } from './monorailPath';
 import { isTruckEWRoadOpen, isTruckNSRoadOpen } from './truckYards';
 import {
@@ -1243,9 +1244,21 @@ export function createBrownstoneGenerator(
 
     const pickClearLocal = (x0: number, z0: number, xAlt: number, zAlt: number): [number, number] | null => {
       const [wx0, wz0] = localToWorldXZ(x0, z0, cx, cz, rotSteps);
-      if (!isPointInStreetcarClearance(wx0, wz0, 0.65) && !isInsideOppositeUnionPlatform(wx0, wz0, 0.35)) return [x0, z0];
+      if (
+        !isPointInStreetcarClearance(wx0, wz0, 0.65) &&
+        !isPointInWestRailClearance(wx0, wz0, 0.85) &&
+        !isInsideOppositeUnionPlatform(wx0, wz0, 0.35)
+      ) {
+        return [x0, z0];
+      }
       const [wx1, wz1] = localToWorldXZ(xAlt, zAlt, cx, cz, rotSteps);
-      if (!isPointInStreetcarClearance(wx1, wz1, 0.65) && !isInsideOppositeUnionPlatform(wx1, wz1, 0.35)) return [xAlt, zAlt];
+      if (
+        !isPointInStreetcarClearance(wx1, wz1, 0.65) &&
+        !isPointInWestRailClearance(wx1, wz1, 0.85) &&
+        !isInsideOppositeUnionPlatform(wx1, wz1, 0.35)
+      ) {
+        return [xAlt, zAlt];
+      }
       return null;
     };
 
@@ -1386,6 +1399,7 @@ export function createBrownstoneGenerator(
           const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
           return (
             !isPointInStreetcarClearance(wx, wz, 0.55) &&
+            !isPointInWestRailClearance(wx, wz, 0.85) &&
             !isInsideOppositeUnionPlatform(wx, wz, 0.45) &&
             !isNearMonorailColumnFoot(seed, wx, wz, 1.35)
           );

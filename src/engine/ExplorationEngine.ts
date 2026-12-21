@@ -109,7 +109,7 @@ import {
   TITANIC_SHIP_BOARDING_POS,
 } from './generators/titanic';
 import { ZeppelinFleet, createZeppelinFleet } from './generators/airship';
-import { WEST_RAIL_FLOOR_Y } from './generators/westRailNetwork';
+import { WEST_RAIL_CAB_FLOOR_STEP, WEST_RAIL_FLOOR_Y } from './generators/westRailNetwork';
 import {
   WestRailCarPose,
   WestRailSystem,
@@ -2231,7 +2231,12 @@ export class ExplorationEngine {
       if ((wrCur.carIdx === 1 || wrCur.carIdx === 2) && Math.abs(nextLat) > 2.68) {
         this.ridingWestRail = null;
       } else {
-        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, WEST_RAIL_FLOOR_Y + 1.72, 18, delta);
+        const cabAlong = wrCur.carIdx === 0 ? nextAlong : wrCur.carIdx === 3 ? -nextAlong : -10;
+        const cabStep =
+          cabAlong > 2.25
+            ? WEST_RAIL_CAB_FLOOR_STEP * THREE.MathUtils.smoothstep(cabAlong, 2.25, 2.85)
+            : 0;
+        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, WEST_RAIL_FLOOR_Y + cabStep + 1.72, 18, delta);
         return Math.hypot(this.velocity.x, this.velocity.z);
       }
     }
@@ -3335,7 +3340,7 @@ export class ExplorationEngine {
       }
     }
 
-    if (!this.ridingTrain && !this.ridingStreetcar && !this.ridingWestRail && footY >= -0.45 && footY <= 1.85) {
+    if (!this.ridingTrain && !this.ridingStreetcar && !this.ridingWestRail && footY >= -0.45 && footY <= WEST_RAIL_FLOOR_Y + 0.75) {
       const boardableWr = this.westRail.findBoardableCarNear(
         this.playerPos.x,
         footY,
@@ -3352,8 +3357,8 @@ export class ExplorationEngine {
           this.ridingWestRail = {
             trainId: boardableWr.trainId,
             carIdx: boardableWr.carIdx,
-            relAlong: THREE.MathUtils.clamp(relAlong, -5.0, 5.0),
-            relLat: THREE.MathUtils.clamp(relLat, -1.1, 1.1),
+            relAlong: THREE.MathUtils.clamp(relAlong, -7.8, 7.8),
+            relLat: THREE.MathUtils.clamp(relLat, -1.45, 1.45),
             lastYaw: boardableWr.yaw,
           };
         }

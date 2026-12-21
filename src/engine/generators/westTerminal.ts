@@ -225,12 +225,13 @@ export function createWestTerminalGenerator(
     rampMesh.receiveShadow = true;
     bakeGroup.add(rampMesh);
     // Victorian brick cheek walls with limestone coping flanking the concourse ramp
-    addBox(6.0, 0.95, 0.48, -11.0, 0.675, -21.25, mats.darkBrick, 8, true);
-    addBox(6.1, 0.14, 0.56, -11.0, 1.22, -21.25, mats.limestone, 8, false);
-    addBox(6.0, 0.95, 0.48, -11.0, 0.675, 21.25, mats.darkBrick, 8, true);
-    addBox(6.1, 0.14, 0.56, -11.0, 1.22, 21.25, mats.limestone, 8, false);
-    colliders.push(localBoxToWorldAABB(cx, cz, 0, -11.0, -21.25, 3.0, 0.28, 1.45, 0.1));
-    colliders.push(localBoxToWorldAABB(cx, cz, 0, -11.0, 21.25, 3.0, 0.28, 1.45, 0.1));
+    const cheekH = WEST_RAIL_PLATFORM_Y - 0.20;
+    addBox(6.0, cheekH, 0.48, -11.0, 0.20 + cheekH * 0.5, -21.25, mats.darkBrick, 8, true);
+    addBox(6.1, 0.14, 0.56, -11.0, WEST_RAIL_PLATFORM_Y + 0.07, -21.25, mats.limestone, 8, false);
+    addBox(6.0, cheekH, 0.48, -11.0, 0.20 + cheekH * 0.5, 21.25, mats.darkBrick, 8, true);
+    addBox(6.1, 0.14, 0.56, -11.0, WEST_RAIL_PLATFORM_Y + 0.07, 21.25, mats.limestone, 8, false);
+    colliders.push(localBoxToWorldAABB(cx, cz, 0, -11.0, -21.25, 3.0, 0.28, WEST_RAIL_PLATFORM_Y + 0.3, 0.1));
+    colliders.push(localBoxToWorldAABB(cx, cz, 0, -11.0, 21.25, 3.0, 0.28, WEST_RAIL_PLATFORM_Y + 0.3, 0.1));
 
     // West Platform South Ramp down to sidewalk (lx ∈ [-41.00, -37.35], lz ∈ [27.6, 29.3])
     const wpRampLen = Math.hypot(crossLen, WEST_RAIL_PLATFORM_Y - 0.14);
@@ -399,7 +400,7 @@ export function createWestTerminalGenerator(
 
     for (const bzOff of [-16.0, -6.0, 6.0, 16.0]) {
       addBench(-18.2, WEST_RAIL_PLATFORM_Y, bzOff, Math.PI / 2);
-      addBench(-31.0, WEST_RAIL_PLATFORM_Y, bzOff, 0);
+      addBench(-31.0, WEST_RAIL_PLATFORM_Y, bzOff, Math.PI / 2);
     }
     addBench(2.0, 0.20, -14.0, Math.PI / 2);
     addBench(2.0, 0.20, -4.5, Math.PI / 2);
@@ -407,9 +408,9 @@ export function createWestTerminalGenerator(
 
     // Platform blade signs mounted neatly on the canopies (clear of trains)
     const addPlatformSign = (lx: number, lz: number, mat: THREE.Material) => {
-      const faceF = new THREE.Mesh(regTmp(new THREE.PlaneGeometry(3.2, 0.85)), mat);
+      const faceF = new THREE.Mesh(regTmp(new THREE.PlaneGeometry(2.7, 0.80)), mat);
       faceF.position.set(lx, WEST_RAIL_PLATFORM_Y + 4.45, lz + 0.08);
-      const faceB = new THREE.Mesh(regTmp(new THREE.PlaneGeometry(3.2, 0.85)), mat);
+      const faceB = new THREE.Mesh(regTmp(new THREE.PlaneGeometry(2.7, 0.80)), mat);
       faceB.position.set(lx, WEST_RAIL_PLATFORM_Y + 4.45, lz - 0.08);
       faceB.rotation.y = Math.PI;
       bakeGroup.add(faceF, faceB);
@@ -425,16 +426,16 @@ export function createWestTerminalGenerator(
     pushLightAnchor(lightAnchors, cx, cz, 0, 17.0, 8.6, -8.0, 0xffe0ad, 18, 28, 1.4, rng() * Math.PI * 2, false);
     pushLightAnchor(lightAnchors, cx, cz, 0, 17.0, 8.6, 8.0, 0xffe0ad, 18, 28, 1.4, rng() * Math.PI * 2, false);
 
-    // Decorative corner streetlamps on the untouched outer sidewalks (keep clear of Track 2 at lx = -27!)
-    for (const [lx, lz] of [
-      [26.5, -26.5],
-      [26.5, 26.5],
-      [-21.5, -26.5],
+    // Decorative corner streetlamps on the untouched outer sidewalks & concourse courtyard (clear of tracks & platforms!)
+    for (const [lx, ly, lz] of [
+      [26.5, 0.14, -26.5],
+      [26.5, 0.14, 26.5],
+      [-5.5, 0.20, -26.5],
     ] as const) {
       const lamp = buildStreetlamp(mats);
-      lamp.position.set(lx, 0.14, lz);
+      lamp.position.set(lx, ly, lz);
       surfaceGroup.add(lamp);
-      pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.5, lz, 0xffd796, 14, 24, 1.0, rng() * Math.PI * 2, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, lx, ly + 5.36, lz, 0xffd796, 14, 24, 1.0, rng() * Math.PI * 2, false);
     }
 
     const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);

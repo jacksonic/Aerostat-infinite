@@ -1320,8 +1320,11 @@ export function createCityGenerator(
       return beachY;
     }
 
-    // Level grade crossings keep E-W roads flat at y = 0 (no bridges or underpasses)
-    void evalWestRailRoadCrossingY;
+    // Level grade crossings rise smoothly via gentle approach ramps to flush railhead height (0.296m)
+    const wrCross = evalWestRailRoadCrossingY(seed, x, z, 0.25);
+    if (wrCross && currentFootY > -1.0) {
+      return wrCross.y;
+    }
 
     // Union West Victorian Station platforms, concourse & ramps on block (-1, 0)
     if (x >= -111.5 && x <= -45.0 && z >= -28.0 && z <= 29.6) {

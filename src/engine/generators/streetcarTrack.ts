@@ -28,6 +28,7 @@ import {
   StreetcarTrackSegment,
 } from './streetcarNetwork';
 import { CarParkingBay, getBrownstoneCarBays } from './truckYards';
+import { isPointInWestRailClearance } from './westRailNetwork';
 
 export interface StreetcarTrackGenerator {
   attachStreetcarInfrastructure: (rec: CityBlockRecord) => void;
@@ -284,7 +285,11 @@ export function createStreetcarTrackGenerator(
       if (isInsideUnionPlatformFootprint(wx, wz)) {
         return false;
       }
-      if (network.isPointNearTrack(wx, wz, 2.35) || network.isPointInStreetcarClearance(wx, wz, 0.75)) {
+      if (
+        network.isPointNearTrack(wx, wz, 2.35) ||
+        network.isPointInStreetcarClearance(wx, wz, 0.75) ||
+        isPointInWestRailClearance(wx, wz, 0.85)
+      ) {
         return false;
       }
       if (isNearBrownstoneCarBay(wx, wz)) {

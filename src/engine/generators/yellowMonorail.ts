@@ -9,6 +9,7 @@ import {
   RotatedStairFlight,
 } from '../../types/world';
 import { MaterialLibrary } from '../materials';
+import { isPointInWestRailClearance } from './westRailNetwork';
 import {
   StaticShadowCaster,
   buildStaticOccluderRecord,
@@ -920,7 +921,8 @@ export function createYellowMonorailGenerator(
         }
         if (
           (isStreetcarTrackNear && isStreetcarTrackNear(wx, wz, 3.05)) ||
-          ctx.isPointInStreetcarClearance(wx, wz, 1.05)
+          ctx.isPointInStreetcarClearance(wx, wz, 1.05) ||
+          isPointInWestRailClearance(wx, wz, 1.05)
         ) {
           return 'track';
         }
@@ -928,7 +930,7 @@ export function createYellowMonorailGenerator(
         for (const t of [0.22, 0.35]) {
           const midV = THREE.MathUtils.lerp(footV, topV, t);
           const [mx, mz] = localRotatedToWorldXZ(candU, sgn * midV, cx, cz, MONO_ROT_Y);
-          if (ctx.isPointInStreetcarClearance(mx, mz, 0.75)) {
+          if (ctx.isPointInStreetcarClearance(mx, mz, 0.75) || isPointInWestRailClearance(mx, mz, 0.85)) {
             return 'track';
           }
         }

@@ -18,6 +18,7 @@ import {
 } from './shared';
 import { isNearMonorailColumnFoot } from './monorailPath';
 import { isTruckEWRoadOpen, isTruckNSRoadOpen } from './truckYards';
+import { isPointInWestRailClearance } from './westRailNetwork';
 import {
   VAN_COLOR_CINDER_LOW,
   VAN_COLOR_CINDER_MID,
@@ -1724,12 +1725,14 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   ): void {
     const isBlockedForPerson = (wx: number, wz: number): boolean =>
       isPointInStreetcarClearance(wx, wz, 0.85) ||
+      isPointInWestRailClearance(wx, wz, 0.85) ||
       isInsideOppositeUnionPlatform(wx, wz, 0.45) ||
       isPointOnOpenVehicleRoad(wx, wz, 1.15) ||
       isNearMonorailColumnFoot(seed, wx, wz, 1.35);
 
     const isBlockedForLetter = (wx: number, wz: number): boolean =>
       isPointInStreetcarClearance(wx, wz, 0.75) ||
+      isPointInWestRailClearance(wx, wz, 0.85) ||
       isInsideOppositeUnionPlatform(wx, wz, 0.45) ||
       isPointOnOpenVehicleRoad(wx, wz, 0.85) ||
       isNearMonorailColumnFoot(seed, wx, wz, 1.35);

@@ -11,6 +11,8 @@ import {
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import {
+  WEST_RAIL_CROSSING_DECK_Y,
+  WEST_RAIL_CROSSING_RAMP_W,
   WEST_RAIL_GAUGE,
   WEST_RAIL_HEAD_Y,
   WEST_RAIL_PLATFORM_Y,
@@ -174,9 +176,9 @@ export function createWestRailTrackGenerator(
         if (!inCrossing) {
           addWorldBox(3.15, 0.08, segLen + 0.14, mx, 0.04, mz, ballastMat, 6, false, yaw);
         }
-        // Embedded flush rails inside level grade crossings vs raised ballast rails on open corridor
-        const railTopY = inCrossing ? 0.09 : WEST_RAIL_HEAD_Y;
-        const railH = inCrossing ? 0.08 : 0.16;
+        // Keep steel rails 100% continuous & vertically level at WEST_RAIL_HEAD_Y through crossings!
+        const railTopY = WEST_RAIL_HEAD_Y;
+        const railH = 0.16;
         addWorldBox(0.11, railH, segLen + 0.06, mx + nx * halfGauge, railTopY - railH * 0.5, mz + nz * halfGauge, railSteelMat, 4, false, yaw);
         addWorldBox(0.11, railH, segLen + 0.06, mx - nx * halfGauge, railTopY - railH * 0.5, mz - nz * halfGauge, railSteelMat, 4, false, yaw);
 
@@ -202,26 +204,46 @@ export function createWestRailTrackGenerator(
     const isSiding = isWestRailSidingBz(bz);
     const isViaduct = isWestRailViaductAtBz(seed, bz);
 
-    // Helper: build a flush timber & concrete level grade-crossing deck across the roadway
-    // (animated striped crossing arms, crossbucks & flashing red lights live in westRailVehicle.ts!)
+    // Helper: build a raised timber & concrete level grade-crossing deck flush with WEST_RAIL_HEAD_Y
+    // flanked by gentle sloped approach ramps (0.00 -> 0.296m) on both sides!
     const buildLevelGradeCrossingDeck = (sz: number) => {
       const geom = getWestRailGradeCrossingGeom(seed, sz);
       if (!geom) return;
       const szZ = geom.worldZ;
       const deckW = geom.deckMaxX - geom.deckMinX;
       const deckMidX = (geom.deckMinX + geom.deckMaxX) * 0.5;
+      const deckY = WEST_RAIL_CROSSING_DECK_Y; // 0.296m (flush under 0.310m planks & 0.320m railheads)
+      const rampW = WEST_RAIL_CROSSING_RAMP_W; // 2.40m
 
-      // Smooth concrete approach apron spanning road width (±5.8m)
-      addWorldBox(deckW + 1.2, 0.06, 11.6, deckMidX, 0.03, szZ, crossingApronMat, 8, false);
+      // Raised concrete crossing deck spanning road width (±5.8m) up to deckY = 0.296m
+      addWorldBox(deckW, deckY, 11.6, deckMidX, deckY * 0.5, szZ, crossingApronMat, 8, false);
 
-      // Heavy timber flangeway crossing planks flush with the rails along each track
+      // Gentle sloped concrete approach ramps on West & East sides (0.00m <-> 0.296m)
+      const rampThick = 0.08;
+      const rLen = Math.hypot(rampW, deckY);
+      const rAng = Math.atan2(deckY, rampW);
+      const rCenterY = deckY * 0.5 - rampThick * 0.5 * Math.cos(rAng);
+      for (const sgn of [-1, 1] as const) {
+        const rx = sgn === -1 ? geom.deckMinX - rampW * 0.5 : geom.deckMaxX + rampW * 0.5;
+        const rGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(rLen, rampThick, 11.6), rLen, rampThick, 11.6, 8));
+        const rMesh = new THREE.Mesh(rGeo, crossingApronMat);
+        rMesh.position.set(rx - cx, rCenterY, szZ - cz);
+        rMesh.rotation.z = -sgn * rAng;
+        rMesh.receiveShadow = true;
+        bakeGroup.add(rMesh);
+      }
+
+      // Heavy timber flangeway crossing planks flush with the 0.320m railheads (plank top = 0.310m)
+      const plankH = 0.024;
+      const plankTopY = WEST_RAIL_HEAD_Y - 0.010; // 0.310m (10mm below shiny steel railheads!)
+      const plankCy = plankTopY - plankH * 0.5;
       const halfGauge = WEST_RAIL_GAUGE * 0.5;
       for (const tx of geom.trackXs) {
         // Center timber plank between rails
-        addWorldBox(WEST_RAIL_GAUGE - 0.18, 0.085, 11.8, tx, 0.0425, szZ, crossingPlankMat, 6, false);
+        addWorldBox(WEST_RAIL_GAUGE - 0.18, plankH, 11.8, tx, plankCy, szZ, crossingPlankMat, 6, false);
         // Outer timber planks flanking each rail
         for (const sgn of [-1, 1] as const) {
-          addWorldBox(0.68, 0.085, 11.8, tx + sgn * (halfGauge + 0.42), 0.0425, szZ, crossingPlankMat, 6, false);
+          addWorldBox(0.68, plankH, 11.8, tx + sgn * (halfGauge + 0.42), plankCy, szZ, crossingPlankMat, 6, false);
         }
       }
 
@@ -265,11 +287,11 @@ export function createWestRailTrackGenerator(
         }
       }
 
-      // Tall Victorian canopy & columns (clears +33% enlarged 5.75m roof cleanly!)
-      const canopyH = 5.15; // topY (1.15) + 5.15 = 6.30m
-      addWorldBox(pW + 0.35, 0.22, 40.0, pX, topY + canopyH, cz, parapetSteelMat, 10, true);
+      // Tall Victorian canopy & columns (clears raised 5.72m Silver Zephyr roof cleanly!)
+      const canopyH = 5.15; // topY (1.62) + 5.15 = 6.77m
+      const colX = pX + (side === 'east' ? 0.96 : -0.96);
+      addWorldBox(pW + 0.15, 0.22, 40.0, pX, topY + canopyH, cz, parapetSteelMat, 10, true);
       for (const lz of [-18, -6, 6, 18]) {
-        const colX = pX + (side === 'east' ? 0.96 : -0.96);
         addWorldBox(0.24, canopyH, 0.24, colX, topY + canopyH * 0.5, cz + lz, parapetSteelMat, 4, true);
         rec.colliders.push(
           localBoxToWorldAABB(cx, cz, 0, colX - cx, lz, 0.18, 0.18, topY + canopyH, topY)
@@ -289,12 +311,13 @@ export function createWestRailTrackGenerator(
       for (const lz of [-12, 0, 12]) {
         pushLightAnchor(anchors, cx, cz, 0, pX - cx, topY + canopyH - 0.35, lz, 0xffdba0, 12, 20, 1.2, 0, false);
       }
-      addWorldBox(0.18, 3.2, 0.18, edgeX, topY + 1.6, cz + 25.5, parapetSteelMat, 4, false);
+      // Set signal post cleanly back along the outer column line so the boarding edge stays obstacle-free
+      addWorldBox(0.18, 3.2, 0.18, colX, topY + 1.6, cz + 25.5, parapetSteelMat, 4, false);
       const sigLamp = new THREE.Mesh(
         regTmp(new THREE.SphereGeometry(0.14, 8, 6)),
         side === 'east' ? signalGreenMat : signalAmberMat
       );
-      sigLamp.position.set(edgeX - cx, topY + 3.3, 25.5);
+      sigLamp.position.set(colX - cx, topY + 3.3, 25.5);
       bakeGroup.add(sigLamp);
     };
 
@@ -346,10 +369,10 @@ export function createWestRailTrackGenerator(
         const curbMinZ = cz - 28.5;
         const curbMaxZ = cz + 28.5;
         const curbLen = curbMaxZ - curbMinZ;
-        // Skip curbs along the Track 2 turnout zone on bz = -1 so they never cross Track 2!
-        const skipEastCurb = bz === -1;
-        addWorldBox(0.30, 0.18, curbLen, WEST_RAIL_X - 3.65, 0.09, cz, mats.limestone, 10, false);
-        if (!skipEastCurb) {
+        // Skip curbs along the Track 2 turnout zone on bz = -1 or siding turnout approaches so they never cross tracks!
+        const nearTurnout = bz === -1 || isWestRailSidingBz(bz - 1) || isWestRailSidingBz(bz + 1);
+        if (!nearTurnout) {
+          addWorldBox(0.30, 0.18, curbLen, WEST_RAIL_X - 3.65, 0.09, cz, mats.limestone, 10, false);
           addWorldBox(0.30, 0.18, curbLen, WEST_RAIL_X + 3.65, 0.09, cz, mats.limestone, 10, false);
         }
       }
@@ -366,9 +389,10 @@ export function createWestRailTrackGenerator(
         bakeGroup.add(lamp);
       }
 
-      // True-arch Roman Garden stone viaduct spanning bz ∈ [-35, +35], widened for +33% Silver Zephyr!
+      // True-arch Roman Garden stone viaduct spanning bz ∈ [-35, +35], widened for passing sidings & turnouts!
       if (isViaduct) {
-        const deckW = isSiding ? 11.8 : 7.4;
+        const wideViaduct = isSiding || isWestRailSidingBz(bz - 1) || isWestRailSidingBz(bz + 1);
+        const deckW = wideViaduct ? 12.6 : 7.8;
         addWorldBox(deckW, 0.72, GRID_STEP, WEST_RAIL_X, -0.36, cz, viaductStoneMat, 12, true);
         for (const sgn of [-1, 1] as const) {
           const px = WEST_RAIL_X + sgn * (deckW * 0.5 - 0.22);

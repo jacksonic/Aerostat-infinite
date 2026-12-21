@@ -805,10 +805,13 @@ export function createZoneBlocksGenerator(
       }
     }
 
-    // Side-yard boundary hedges & trees
+    // Side-yard boundary hedges & trees (keep foliage canopies clear of West Rail tracks & siding platforms)
     for (const tz of [-7.0, 7.0]) {
-      pushDetailedTree(trunkMats, leafPrimary, leafAccent, -23.2, tz, 0.18, 0.92, rng, 'oak');
-      pushDetailedTree(trunkMats, leafPrimary, leafAccent, 23.2, tz, 0.18, 0.92, rng, 'oak');
+      for (const tx of [-23.2, 23.2]) {
+        const [wx, wz] = localToWorldXZ(tx, tz, cx, cz, rotSteps);
+        if (isPointInWestRailClearance(wx, wz, 3.6)) continue;
+        pushDetailedTree(trunkMats, leafPrimary, leafAccent, tx, tz, 0.18, 0.92, rng, 'oak');
+      }
     }
 
     // Streetlamps & curbside parked vintage cars
@@ -820,7 +823,7 @@ export function createZoneBlocksGenerator(
     ] as const) {
       if ((hasSubway || hasSouthSubwayEntry) && lx > 4 && lz < -18) continue;
       const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
-      if (isPointInStreetcarClearance(wx, wz, 0.7)) continue;
+      if (isPointInStreetcarClearance(wx, wz, 0.7) || isPointInWestRailClearance(wx, wz, 0.85)) continue;
       const lamp = buildStreetlamp(mats);
       lamp.position.set(lx, 0.14, lz);
       localRotGroup.add(lamp);
@@ -830,7 +833,7 @@ export function createZoneBlocksGenerator(
       }
     }
 
-    // Park 1-2 vintage cars on sidewalk bays clear of streetcars
+    // Park 1-2 vintage cars on sidewalk bays clear of streetcars & West Rail
     for (const [carX, carZ, carRotY] of [
       [-9.5, 27.4, Math.PI / 2],
       [8.5, -27.4, -Math.PI / 2],
@@ -838,7 +841,7 @@ export function createZoneBlocksGenerator(
       if ((hasSubway || hasSouthSubwayEntry) && carZ < -18 && carX > 4) continue;
       if (rng() > 0.65) continue;
       const [wx, wz] = localToWorldXZ(carX, carZ, cx, cz, rotSteps);
-      if (isPointInStreetcarClearance(wx, wz, 1.5)) continue;
+      if (isPointInStreetcarClearance(wx, wz, 1.5) || isPointInWestRailClearance(wx, wz, 1.8)) continue;
       const car = buildVintageCar(mats, false, Math.abs(bx * 3 + bz));
       car.position.set(carX, 0.14, carZ);
       car.rotation.y = carRotY;
@@ -1176,8 +1179,9 @@ export function createZoneBlocksGenerator(
 
     for (const [tx, tz, tv] of treeSpots) {
       if ((hasSubway || hasSouthSubwayEntry) && tx > 4 && tz < -4) continue;
+      const [wx, wz] = localToWorldXZ(tx, tz, cx, cz, rotSteps);
+      if (isPointInWestRailClearance(wx, wz, 3.6)) continue;
       if (hasMono) {
-        const [wx, wz] = localToWorldXZ(tx, tz, cx, cz, rotSteps);
         if (isNearMonorailColumnFoot(seed, wx, wz, 5.5)) continue;
         // Keep away from overhead monorail station deck
         const mv = Math.abs((tx + tz) * Math.SQRT1_2);
@@ -1494,6 +1498,7 @@ export function createZoneBlocksGenerator(
       [-6.5, -26.0],
       [7.0, 26.0],
     ] as const) {
+      if (isPointInWestRailClearance(cx + tx, cz + tz, 3.6)) continue;
       pushDetailedTree(
         trunkMats,
         leafPrimary,
@@ -1870,6 +1875,7 @@ export function createZoneBlocksGenerator(
       for (const ox of orchCols) {
         for (const oz of orchRows) {
           if (ox > 5 && oz < -8) continue; // Space for stone cider barn
+          if (isPointInWestRailClearance(cx + ox, cz + oz, 3.6)) continue;
           pushDetailedTree(trunkMats, leafPrimary, leafAccent, ox, oz, 0.045, 0.86 + rng() * 0.16, rng, 'orchard');
           // Speckled red apples in crown
           for (let a = 0; a < 4; a++) {
@@ -1962,6 +1968,7 @@ export function createZoneBlocksGenerator(
         [24.5, 23.5],
         [-24.5, -4.0],
       ] as const) {
+        if (isPointInWestRailClearance(cx + tx, cz + tz, 3.6)) continue;
         pushDetailedTree(trunkMats, leafPrimary, leafAccent, tx, tz, 0.045, 1.18 + rng() * 0.25, rng, 'oak');
       }
     }
@@ -1970,7 +1977,7 @@ export function createZoneBlocksGenerator(
     for (let i = 0; i < 4; i++) {
       const tx = -24.0 + i * 16.0 + (rng() - 0.5) * 2.5;
       if (isMonoLoopBlock && Math.abs(tx) < 16) continue;
-      if (isPointInWestRailClearance(cx + tx, cz - 26.8, 1.2)) continue;
+      if (isPointInWestRailClearance(cx + tx, cz - 26.8, 3.6)) continue;
       pushDetailedTree(
         trunkMats,
         leafPrimary,

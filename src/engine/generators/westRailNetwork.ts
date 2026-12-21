@@ -39,8 +39,11 @@ export const WEST_RAIL_SIDING_FLAT_HALF = 40.0; // 80.0m straight double-track c
 export const WEST_RAIL_SIDING_TAPER_END = 68.0; // 28.0m cosine S-curve turnout
 
 export const WEST_RAIL_HEAD_Y = 0.32;
-export const WEST_RAIL_FLOOR_Y = 1.15;
-export const WEST_RAIL_PLATFORM_Y = 1.15;
+export const WEST_RAIL_FLOOR_Y = 1.62; // 1.30m above railhead -> clears 1.12m wheels & 1.18m flanges cleanly
+export const WEST_RAIL_PLATFORM_Y = 1.62;
+export const WEST_RAIL_CAB_FLOOR_STEP = 0.50; // Elevated EMD engineer's cab deck above engine hallway
+export const WEST_RAIL_CROSSING_DECK_Y = WEST_RAIL_HEAD_Y - 0.024; // 0.296m concrete apron flush under 0.310m planks & 0.320m railheads
+export const WEST_RAIL_CROSSING_RAMP_W = 2.40; // Gentle approach ramp (0.00 -> 0.296m) on both sides of level crossing
 
 // Timetable: unhurried mainline express (max speed 17.5 m/s, 48s dwell at terminal & every 20-block siding).
 // Each leg (1400m): 12s raised-cosine accel + 68s cruise + 12s decel = 92s exact.
@@ -255,31 +258,68 @@ export function getWestRailGradeCrossingGeom(
 
   const minTx = trackXs[0];
   const maxTx = trackXs[trackXs.length - 1];
-  const deckMinX = minTx - 3.35;
-  const deckMaxX = maxTx + 3.35;
+  const deckMinX = minTx - 2.45;
+  const deckMaxX = maxTx + 2.45;
   return {
     sz,
     worldZ,
     deckMinX,
     deckMaxX,
-    westGateX: deckMinX - 0.85,
-    eastGateX: deckMaxX + 0.85,
+    westGateX: deckMinX - WEST_RAIL_CROSSING_RAMP_W - 0.35,
+    eastGateX: deckMaxX + WEST_RAIL_CROSSING_RAMP_W + 0.35,
     trackXs,
   };
 }
 
 /**
- * Road bridges and underpasses have been removed in favor of level grade crossings.
- * Kept as a null-returning compatibility export so callers stay flat at y = 0.
+ * Evaluates the smooth level grade-crossing deck & approach ramp elevation
+ * (aligned flush with WEST_RAIL_HEAD_Y = 0.32m rails) so pedestrians and road
+ * vehicles ride smoothly up and over the tracks.
  */
 export function evalWestRailRoadCrossingY(
-  _seed: number,
-  _wx: number,
-  _wz: number,
-  _roadHalfPad = 0.2
+  seed: number,
+  wx: number,
+  wz: number,
+  roadHalfPad = 0.2
 ): WestRailRoadCrossingEval | null {
-  void STREET_WIDTH;
-  return null;
+  if (wz > 10.0) return null;
+  if (wx < WEST_RAIL_X - 24.0 || wx > WEST_RAIL_X + 26.0) return null;
+  const sz = Math.round(wz / GRID_STEP + 0.5);
+  if (sz > 0) return null;
+  const szZ = (sz - 0.5) * GRID_STEP;
+  if (Math.abs(wz - szZ) > STREET_WIDTH * 0.5 + roadHalfPad) return null;
+
+  const geom = getWestRailGradeCrossingGeom(seed, sz);
+  if (!geom) return null;
+
+  const rampW = WEST_RAIL_CROSSING_RAMP_W;
+  const deckY = WEST_RAIL_CROSSING_DECK_Y;
+  const outerMinX = geom.deckMinX - rampW;
+  const outerMaxX = geom.deckMaxX + rampW;
+  if (wx < outerMinX || wx > outerMaxX) return null;
+
+  let y = deckY;
+  let slopeX = 0;
+  if (wx < geom.deckMinX) {
+    const u = (wx - outerMinX) / rampW;
+    y = u * deckY;
+    slopeX = deckY / rampW;
+  } else if (wx > geom.deckMaxX) {
+    const u = (outerMaxX - wx) / rampW;
+    y = u * deckY;
+    slopeX = -deckY / rampW;
+  }
+
+  return {
+    y,
+    slopeX,
+    kind: 'grade',
+    sz,
+    flatMinX: geom.deckMinX,
+    flatMaxX: geom.deckMaxX,
+    flatHalfWest: WEST_RAIL_X - geom.deckMinX,
+    flatHalfEast: geom.deckMaxX - WEST_RAIL_X,
+  };
 }
 
 /**
