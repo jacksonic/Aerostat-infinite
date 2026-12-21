@@ -250,9 +250,6 @@ export function createWestRailTrackGenerator(
       // Crisp yellow/white painted stop bars on both approaches ahead of the crossing arms
       addWorldBox(0.45, 0.02, 5.2, geom.westGateX - 1.65, 0.015, szZ + 2.8, safetyStripMat, 4, false);
       addWorldBox(0.45, 0.02, 5.2, geom.eastGateX + 1.65, 0.015, szZ - 2.8, safetyStripMat, 4, false);
-
-      // Subtle warm crossing illumination anchor
-      pushLightAnchor(anchors, cx, cz, 0, deckMidX - cx, 5.4, szZ - cz, 0xffd9a0, 12, 20, 0.9, 0, false);
     };
 
     // Helper: build a 54m 20-block Victorian brick siding high-level platform cleanly inside |lz| <= 29.0
