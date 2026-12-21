@@ -274,7 +274,12 @@ export function getUnionVaultGroundHeightAt(
   }
 
   // 4. Lower Level (-16.0): 45° Diagonal Red Island + Travertine Sub-Vault Chamber Courts
-  if (Math.abs(u) <= DIAG_HALF_SPAN_U + 0.5 && Math.abs(v) <= DIAG_PLAT_HALF_V + 0.08) {
+  const inBlueStairCutout = u >= 1.8 && u <= 8.4 && Math.abs(v) <= 1.45;
+  if (
+    Math.abs(u) <= DIAG_HALF_SPAN_U + 0.5 &&
+    Math.abs(v) <= DIAG_PLAT_HALF_V + 0.08 &&
+    !inBlueStairCutout
+  ) {
     consider(UNION_RED_Y);
   }
   if (
@@ -2181,8 +2186,8 @@ export function createUnionSubwayVaultGenerator(
       }
     }
 
-    // Red Line Island Benches centered clear of boarding lanes
-    for (const bu of [-21.0, 4.5, 16.5]) {
+    // Red Line Island Benches centered clear of boarding lanes (u=4.5 cleared for Blue Line stair)
+    for (const bu of [-21.0, 16.5]) {
       const bSeat = new THREE.Mesh(gBenchSeat, mats.mahoganyWood);
       bSeat.position.set(bu, -15.55, 0);
       const bBack = new THREE.Mesh(gBenchBack, mats.mahoganyWood);

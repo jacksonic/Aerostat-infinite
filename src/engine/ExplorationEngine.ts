@@ -113,6 +113,12 @@ import {
   WestRailSystem,
   createWestRailSystem,
 } from './generators/westRailVehicle';
+import { BLUE_FLOOR_Y } from './generators/blueLinePath';
+import {
+  BlueCarPose,
+  BlueLineTrainSystem,
+  createBlueLineTrainSystem,
+} from './generators/blueLineTrain';
 
 interface PresetConfig {
   skyHex: number;
@@ -243,6 +249,7 @@ export class ExplorationEngine {
   private subwayTrains: SubwayTrainSystem;
   private streetcars: StreetcarSystem;
   private westRail: WestRailSystem;
+  private blueLineTrains: BlueLineTrainSystem;
   private drivingTrucks: DrivingTruckSystem;
   private drivingCars: DrivingCarSystem;
 
@@ -397,6 +404,31 @@ export class ExplorationEngine {
     terminalTrack: 0,
     atStationIdx: -1,
     statusLabel: 'SILVER ZEPHYR',
+  };
+  private ridingBlueTrain: {
+    trainId: number;
+    carIdx: number;
+    relAlong: number;
+    relLat: number;
+    lastYaw: number;
+  } | null = null;
+  private ridingBlueTrainScratch: BlueCarPose = {
+    trainId: 0,
+    track: 0,
+    carIdx: 0,
+    centerX: 0,
+    centerY: BLUE_FLOOR_Y,
+    centerZ: 0,
+    fwdX: -1,
+    fwdZ: 0,
+    sideX: 0,
+    sideZ: -1,
+    yaw: 0,
+    length: 12.6,
+    halfWidth: 1.38,
+    doorOpenL: 0,
+    doorOpenR: 0,
+    speedNorm: 0,
   };
   private ridingStreetcarScratch: StreetcarEvalState = {
     routeIdx: 0,
@@ -772,6 +804,9 @@ export class ExplorationEngine {
 
     this.westRail = createWestRailSystem(this.mats);
     this.scene.add(this.westRail.group);
+
+    this.blueLineTrains = createBlueLineTrainSystem(this.mats);
+    this.scene.add(this.blueLineTrains.group);
 
     this.drivingTrucks = createDrivingTruckSystem(
       this.seed,
@@ -1398,6 +1433,7 @@ export class ExplorationEngine {
     this.ridingTrain = null;
     this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingBlueTrain = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1424,6 +1460,7 @@ export class ExplorationEngine {
     this.ridingTrain = null;
     this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingBlueTrain = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1442,6 +1479,7 @@ export class ExplorationEngine {
       this.ridingTrain = null;
       this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingBlueTrain = null;
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingAirship = false;
@@ -1462,6 +1500,7 @@ export class ExplorationEngine {
       this.ridingTrain = null;
       this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingBlueTrain = null;
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingAirship = false;
@@ -1484,6 +1523,7 @@ export class ExplorationEngine {
     this.ridingTrain = null;
     this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingBlueTrain = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1520,6 +1560,7 @@ export class ExplorationEngine {
     this.ridingTrain = null;
     this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingBlueTrain = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1578,6 +1619,7 @@ export class ExplorationEngine {
     this.ridingTrain = null;
     this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingBlueTrain = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = true;
@@ -1820,6 +1862,22 @@ export class ExplorationEngine {
         Math.cos(wr.yaw - this.ridingWestRail.lastYaw)
       );
       this.ridingWestRail.lastYaw = wr.yaw;
+      this.yaw += deltaYaw;
+      this.targetYaw += deltaYaw;
+    } else if (this.ridingBlueTrain) {
+      const bt = this.blueLineTrains.getCarPoseById(
+        this.ridingBlueTrain.trainId,
+        this.ridingBlueTrain.carIdx,
+        elapsed,
+        this.ridingBlueTrainScratch
+      );
+      this.playerPos.x = bt.centerX + this.ridingBlueTrain.relAlong * bt.fwdX + this.ridingBlueTrain.relLat * bt.sideX;
+      this.playerPos.z = bt.centerZ + this.ridingBlueTrain.relAlong * bt.fwdZ + this.ridingBlueTrain.relLat * bt.sideZ;
+      const deltaYaw = Math.atan2(
+        Math.sin(bt.yaw - this.ridingBlueTrain.lastYaw),
+        Math.cos(bt.yaw - this.ridingBlueTrain.lastYaw)
+      );
+      this.ridingBlueTrain.lastYaw = bt.yaw;
       this.yaw += deltaYaw;
       this.targetYaw += deltaYaw;
     } else if (this.ridingStreetcar) {
@@ -2116,6 +2174,57 @@ export class ExplorationEngine {
         this.ridingWestRail = null;
       } else {
         this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, WEST_RAIL_FLOOR_Y + 1.72, 18, delta);
+        return Math.hypot(this.velocity.x, this.velocity.z);
+      }
+    }
+
+    if (this.ridingBlueTrain) {
+      const bt = this.blueLineTrains.getCarPoseById(
+        this.ridingBlueTrain.trainId,
+        this.ridingBlueTrain.carIdx,
+        elapsed,
+        this.ridingBlueTrainScratch
+      );
+      const velAlong = this.velocity.x * bt.fwdX + this.velocity.z * bt.fwdZ;
+      const velLat = this.velocity.x * bt.sideX + this.velocity.z * bt.sideZ;
+      let nextAlong = this.ridingBlueTrain.relAlong + velAlong * delta;
+      let nextLat = this.ridingBlueTrain.relLat + velLat * delta;
+      const openSide = this.blueLineTrains.isOpenDoorAt(
+        this.ridingBlueTrain.relAlong,
+        bt.doorOpenL,
+        bt.doorOpenR
+      );
+      const minLat = openSide === -1 ? -2.45 : -1.05;
+      const maxLat = openSide === 1 ? 2.45 : 1.05;
+      nextLat = THREE.MathUtils.clamp(nextLat, minLat, maxLat);
+
+      // Walk freely between the 3 cars
+      if (nextAlong > 6.2 && bt.carIdx > 0) {
+        this.ridingBlueTrain.carIdx = bt.carIdx - 1;
+        nextAlong = -5.8;
+      } else if (nextAlong < -6.2 && bt.carIdx < 2) {
+        this.ridingBlueTrain.carIdx = bt.carIdx + 1;
+        nextAlong = 5.8;
+      } else {
+        nextAlong = THREE.MathUtils.clamp(nextAlong, -5.8, 5.8);
+      }
+
+      const btCur = this.blueLineTrains.getCarPoseById(
+        this.ridingBlueTrain.trainId,
+        this.ridingBlueTrain.carIdx,
+        elapsed,
+        this.ridingBlueTrainScratch
+      );
+      this.playerPos.x = btCur.centerX + nextAlong * btCur.fwdX + nextLat * btCur.sideX;
+      this.playerPos.z = btCur.centerZ + nextAlong * btCur.fwdZ + nextLat * btCur.sideZ;
+      this.ridingBlueTrain.relAlong = nextAlong;
+      this.ridingBlueTrain.relLat = nextLat;
+      this.ridingBlueTrain.lastYaw = btCur.yaw;
+
+      if (Math.abs(nextLat) > 1.85) {
+        this.ridingBlueTrain = null;
+      } else {
+        this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, BLUE_FLOOR_Y + 1.72, 18, delta);
         return Math.hypot(this.velocity.x, this.velocity.z);
       }
     }
@@ -3196,6 +3305,51 @@ export class ExplorationEngine {
         if (wrCol && !this.collidesXZ(wrCol.x, wrCol.z, radius, colliders, footY, headY)) {
           this.playerPos.x = wrCol.x;
           this.playerPos.z = wrCol.z;
+        }
+      }
+    }
+
+    if (
+      !this.ridingTrain &&
+      !this.ridingStreetcar &&
+      !this.ridingWestRail &&
+      !this.ridingBlueTrain &&
+      footY >= BLUE_FLOOR_Y - 1.2 &&
+      footY <= BLUE_FLOOR_Y + 2.0
+    ) {
+      const boardableBt = this.blueLineTrains.findBoardableCarNear(
+        this.playerPos.x,
+        footY,
+        this.playerPos.z,
+        elapsed,
+        2.0
+      );
+      if (boardableBt) {
+        const dx = this.playerPos.x - boardableBt.centerX;
+        const dz = this.playerPos.z - boardableBt.centerZ;
+        const relAlong = dx * boardableBt.fwdX + dz * boardableBt.fwdZ;
+        const relLat = dx * boardableBt.sideX + dz * boardableBt.sideZ;
+        if (Math.abs(relLat) <= boardableBt.halfWidth + 0.55) {
+          this.ridingBlueTrain = {
+            trainId: boardableBt.trainId,
+            carIdx: boardableBt.carIdx,
+            relAlong: THREE.MathUtils.clamp(relAlong, -5.6, 5.6),
+            relLat: THREE.MathUtils.clamp(relLat, -1.0, 1.0),
+            lastYaw: boardableBt.yaw,
+          };
+        }
+      }
+      if (!this.ridingBlueTrain) {
+        const btCol = this.blueLineTrains.resolveExteriorCollision(
+          this.playerPos.x,
+          footY,
+          this.playerPos.z,
+          radius,
+          elapsed
+        );
+        if (btCol && !this.collidesXZ(btCol.x, btCol.z, radius, colliders, footY, headY)) {
+          this.playerPos.x = btCol.x;
+          this.playerPos.z = btCol.z;
         }
       }
     }
@@ -4397,6 +4551,7 @@ export class ExplorationEngine {
     if (!insideHotel) {
       this.westRail.update(elapsed, this.playerPos, _frustum);
     }
+    this.blueLineTrains.update(elapsed, this.playerPos, _frustum);
     this.streetcars.getActiveVehicleObstacles(this.vehicleObstacleScratch);
     this.city.getNearbyParkedCarObstacles(
       this.playerPos.x,
@@ -5429,6 +5584,7 @@ export class ExplorationEngine {
     this.subwayTrains.dispose();
     this.streetcars.dispose();
     this.westRail.dispose();
+    this.blueLineTrains.dispose();
     this.drivingTrucks.dispose();
     this.drivingCars.dispose();
     this.mats.dispose();

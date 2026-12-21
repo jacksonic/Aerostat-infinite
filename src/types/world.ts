@@ -356,6 +356,8 @@ export interface CityBlockRecord {
     maxEmissive: number;
   };
   hasDiagonalTunnel?: boolean;
+  hasBlueTunnel?: boolean;
+  hasBlueStation?: boolean;
   cargoShipGroup?: THREE.Group;
   cargoShipShadowMesh?: THREE.Mesh;
   cargoShipShadowBounds?: THREE.Box3;

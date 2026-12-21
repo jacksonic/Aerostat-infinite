@@ -110,6 +110,14 @@ import {
   evalRiverBridgeY,
   isPointInRiverWater,
 } from './generators/river';
+import {
+  createBlueLineGenerator,
+  getBlueLineGroundHeightAt,
+} from './generators/blueLine';
+import {
+  getBlueLineSpansForBlock,
+  getBlueStationAtBlock,
+} from './generators/blueLinePath';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -225,6 +233,7 @@ export function createCityGenerator(
   const zoneBlocks = createZoneBlocksGenerator(builderCtx, streetProps, subway);
   const redLineYard = createRedLineYardGenerator(builderCtx, streetProps);
   const river = createRiverGenerator(builderCtx, streetProps);
+  const blueLine = createBlueLineGenerator(builderCtx);
 
   let currentWaterShaderMode: WaterShaderMode = 'waves';
   let currentSpecularEnabled = true;
@@ -420,9 +429,31 @@ export function createCityGenerator(
     return isPlazaBlockShared(seed, bx, bz);
   }
 
+  function finalizeBlueLineOnBlock(rec: CityBlockRecord, rng: () => number): CityBlockRecord {
+    if (rec.bz > 0) return rec;
+    if (rec.kind === 'union') {
+      blueLine.attachUnionBlueLineVault(rec, rng);
+      blueLine.attachBlueLineTunnel(rec, rng);
+      return rec;
+    }
+    const blueSt = getBlueStationAtBlock(rec.bx, rec.bz);
+    if (blueSt && blueSt.style !== 'union_curved') {
+      blueLine.attachBlueLineStation(rec, blueSt, rng);
+    }
+    if (getBlueLineSpansForBlock(rec.bx, rec.bz).length > 0) {
+      blueLine.attachBlueLineTunnel(rec, rng);
+    }
+    return rec;
+  }
+
   function createBlock(bx: number, bz: number): CityBlockRecord {
-    const key = `${bx},${bz}`;
     const rng = mulberry32(hashCoords(seed, bx, bz));
+    const rec = createBlockInner(bx, bz, rng);
+    return finalizeBlueLineOnBlock(rec, rng);
+  }
+
+  function createBlockInner(bx: number, bz: number, rng: () => number): CityBlockRecord {
+    const key = `${bx},${bz}`;
     const cx = bx * GRID_STEP;
     const cz = bz * GRID_STEP;
 
@@ -1123,6 +1154,12 @@ export function createCityGenerator(
               showUg = true;
             }
           }
+          if (rec.hasBlueTunnel && py < -15.0 && Math.hypot(dx, dz) < 260) {
+            showUg = true;
+          }
+          if (rec.hasBlueStation && py < -3.0 && Math.hypot(dx, dz) < 160) {
+            showUg = true;
+          }
           if (rec.undergroundGroup) {
             rec.undergroundGroup.visible = showUg;
           }
@@ -1130,7 +1167,7 @@ export function createCityGenerator(
             ? surfaceVisible || showUg
             : showUg;
         } else if (rec.undergroundGroup) {
-          // N-S transfer corridor, E-W inter-station subway tunnel, 45° diagonal Red Line tunnel, south entrance & yard portals
+          // N-S transfer corridor, E-W inter-station subway tunnel, 45° diagonal Red Line tunnel, curved Blue Line tunnel, south entrance & yard portals
           const nearSouthEntry =
             rec.southSubwayEntrance !== undefined &&
             Math.hypot(rec.southSubwayEntrance.x - px, rec.southSubwayEntrance.z - pz) < 78;
@@ -1139,6 +1176,8 @@ export function createCityGenerator(
             Math.hypot(rec.redLoopEntrance.x - px, rec.redLoopEntrance.z - pz) < 78;
           const sameEWSubway = py < 0.15 && Math.abs(dz) < 48 && Math.abs(dx) < 185;
           const sameNSSubway = py < 0.15 && Math.abs(dx) < 52 && Math.abs(dz) < 125;
+          const nearBlueTunnel =
+            !!rec.hasBlueTunnel && py < -15.0 && Math.hypot(dx, dz) < 260;
           const nearYardPortal =
             ((rec.bx === 7 || rec.bx === 8) &&
               Math.abs(px - GREEN_YARD_WEST_PORTAL_X) < 165 &&
@@ -1152,6 +1191,7 @@ export function createCityGenerator(
             sameEWSubway ||
             sameNSSubway ||
             sameDiagLine ||
+            nearBlueTunnel ||
             nearYardPortal;
         }
       } else {
@@ -1474,6 +1514,11 @@ export function createCityGenerator(
     const loopY = getRedLineLoopGroundHeightAt(x, z, currentFootY);
     if (loopY !== null) {
       return loopY;
+    }
+
+    const blueY = getBlueLineGroundHeightAt(x, z, currentFootY);
+    if (blueY !== null) {
+      return blueY;
     }
 
     // World-space lookup for Union Station's 45° Red Line diagonal corners extending past ±35m into adjacent blocks
