@@ -8,8 +8,11 @@ import {
   WorldArtifact,
 } from '../../types/world';
 import {
+  OccluderTemplate,
   StaticShadowCaster,
+  UNIT_BOX_OCCLUDER,
   buildStaticOccluderRecord,
+  createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
 import {
   BOTANICAL_CENTER_X,
@@ -288,7 +291,6 @@ export function createBotanicalGardensGenerator(
     regMat,
     regTex,
     finalizeBlockShadowMesh,
-    pushStaticBoxCaster,
     fountainParticles,
   } = ctx;
   const { buildSubwayStation, pushSubwaySurfaceCasters, pushSouthSubwaySurfaceCasters } =
@@ -454,6 +456,13 @@ export function createBotanicalGardensGenerator(
   const broadLeafGeo = regGeo(createBroadLeafGeometry());
   const lilyPadGeo = regGeo(new THREE.CylinderGeometry(0.65, 0.65, 0.04, 10));
 
+  // Closed-manifold stencil shadow occluder templates for structure columns, cupola, and tropical flora
+  const unitCylOccluder = createClosedPrismOccluderTemplate(0.5, 0.5, 1.0, 6);
+  const trunkOccluder = createClosedPrismOccluderTemplate(0.28, 0.44, 1.0, 6);
+  const canopyOccluder = createClosedPrismOccluderTemplate(0.68, 0.86, 1.0, 6);
+  const fernOccluder = createClosedPrismOccluderTemplate(0.88, 0.24, 0.56, 6);
+  const _shadowDummy = new THREE.Object3D();
+
   const pushMatrix = (
     arr: THREE.Matrix4[],
     px: number,
@@ -464,9 +473,11 @@ export function createBotanicalGardensGenerator(
     sz: number,
     rx = 0,
     ry = 0,
-    rz = 0
+    rz = 0,
+    rotOrder: THREE.EulerOrder = 'XYZ'
   ) => {
     _instDummy.position.set(px, py, pz);
+    _instDummy.rotation.order = rotOrder;
     _instDummy.rotation.set(rx, ry, rz);
     _instDummy.scale.set(sx, sy, sz);
     _instDummy.updateMatrix();
@@ -616,6 +627,47 @@ export function createBotanicalGardensGenerator(
       colliders.push(localBoxToWorldAABB(cx, cz, 0, toLX(px), toLZ(pz), hw, hd, maxY, minY));
     };
 
+    const pushPalaceBoxCaster = (
+      w: number,
+      h: number,
+      d: number,
+      px: number,
+      py: number,
+      pz: number,
+      rx = 0,
+      ry = 0,
+      rz = 0,
+      rotOrder: THREE.EulerOrder = 'XYZ'
+    ) => {
+      _shadowDummy.position.set(cx + toLX(px), py, cz + toLZ(pz));
+      _shadowDummy.rotation.order = rotOrder;
+      _shadowDummy.rotation.set(rx, ry, rz);
+      _shadowDummy.scale.set(w, h, d);
+      _shadowDummy.updateMatrix();
+      staticCasters.push({ template: UNIT_BOX_OCCLUDER, matrix: _shadowDummy.matrix.clone() });
+    };
+
+    const pushPalacePrismCaster = (
+      template: OccluderTemplate,
+      px: number,
+      py: number,
+      pz: number,
+      sx: number,
+      sy: number,
+      sz: number,
+      rx = 0,
+      ry = 0,
+      rz = 0,
+      rotOrder: THREE.EulerOrder = 'XYZ'
+    ) => {
+      _shadowDummy.position.set(cx + toLX(px), py, cz + toLZ(pz));
+      _shadowDummy.rotation.order = rotOrder;
+      _shadowDummy.rotation.set(rx, ry, rz);
+      _shadowDummy.scale.set(sx, sy, sz);
+      _shadowDummy.updateMatrix();
+      staticCasters.push({ template, matrix: _shadowDummy.matrix.clone() });
+    };
+
     // =========================================================================
     // 1. GROUND PLANE, STREETCAR BOULEVARD (y=0.000), AND CONSERVATORY FLOOR (y=0.14)
     // =========================================================================
@@ -722,8 +774,10 @@ export function createBotanicalGardensGenerator(
       for (const sideX of [cutMinX - 0.14, cutMaxX + 0.14]) {
         for (const pzPost of [cutMinZ + 0.25, sCz, cutMaxZ - 0.25]) {
           addCyl(0.12, 0.16, 3.65, 8, sideX, FLOOR_Y + 1.825, pzPost, whiteIronMat);
+          pushPalacePrismCaster(unitCylOccluder, sideX, FLOOR_Y + 1.825, pzPost, 0.28, 3.65, 0.28);
         }
         addBox(0.22, 0.24, sL + 0.5, sideX, FLOOR_Y + 3.74, sCz, whiteIronMat);
+        pushPalaceBoxCaster(0.22, 0.24, sL + 0.5, sideX, FLOOR_Y + 3.74, sCz);
       }
       // Gently arched glazed canopy roof over subway stairs
       const canopySpan = sW + 0.7;
@@ -740,11 +794,23 @@ export function createBotanicalGardensGenerator(
           0,
           -sgn * 0.28
         );
+        pushPalaceBoxCaster(
+          canopySpan * 0.54,
+          0.12,
+          sL + 0.58,
+          sCx + sgn * (canopySpan * 0.25),
+          FLOOR_Y + 4.18,
+          sCz,
+          0,
+          0,
+          -sgn * 0.28
+        );
       }
       addBox(0.24, 0.26, sL + 0.66, sCx, FLOOR_Y + 4.58, sCz, whiteIronMat);
       // Illuminated Botanical Gardens Subway sign facing North toward the entry steps & Dome!
       addBox(4.8, 1.18, 0.18, sCx, FLOOR_Y + 3.55, cutMinZ + 0.18, whiteIronMat);
       addBox(4.4, 1.05, 0.06, sCx, FLOOR_Y + 3.55, cutMinZ + 0.06, subwaySignMat);
+      pushPalaceBoxCaster(4.8, 1.18, 0.22, sCx, FLOOR_Y + 3.55, cutMinZ + 0.16);
       // Warm twin brass globe lamps flanking the stair entrance
       for (const lxLamp of [cutMinX - 0.14, cutMaxX + 0.14]) {
         addCyl(0.22, 0.22, 0.34, 10, lxLamp, FLOOR_Y + 3.92, cutMinZ + 0.25, mats.windowWarmLit);
@@ -785,7 +851,7 @@ export function createBotanicalGardensGenerator(
       minY: number,
       maxY: number,
       addCollider = true,
-      skipDoorRange?: { tMin: number; tMax: number; maxDoorY: number },
+      skipDoorRange?: { tMin: number; tMax: number; maxDoorY: number; skipJambMax?: boolean },
       skipStartPost = false
     ) => {
       const dx = x1 - x0;
@@ -796,11 +862,15 @@ export function createBotanicalGardensGenerator(
       const nx = -dz / len;
       const nz = dx / len;
       const h = maxY - minY;
+      const isGroundLevel = minY < 1.2;
+      const dadoTopY = 1.12;
+      const glassMinY = isGroundLevel ? dadoTopY - 0.04 : minY;
+      const glassH = maxY - glassMinY;
       const cols = Math.max(1, Math.round(len / 3.0));
       const rows = Math.max(1, Math.round(h / 3.15));
       const bayH = h / rows;
 
-      // Vertical white-iron structural mullions & pilasters (inset 0.04m from minY/maxY -> zero top/bottom coplanar!)
+      // Vertical white-iron structural mullions & pilasters (anchored all the way down to y = 0.0!)
       for (let c = 0; c <= cols; c++) {
         if (skipStartPost && c === 0) continue;
         const t = c / cols;
@@ -811,59 +881,103 @@ export function createBotanicalGardensGenerator(
         const postD = isMajor ? 0.38 : 0.22;
         const inDoor =
           skipDoorRange && t > skipDoorRange.tMin + 0.01 && t < skipDoorRange.tMax - 0.01;
-        const postMinY = inDoor ? skipDoorRange.maxDoorY + 0.18 : minY + (minY < 1.2 ? 0.98 : 0.05);
+        const postMinY = inDoor ? skipDoorRange.maxDoorY : isGroundLevel ? 0.0 : minY;
         const postMaxY = maxY - 0.22;
         const postH = postMaxY - postMinY;
         if (postH > 0.2) {
           addBox(postW, postH, postD, wx, postMinY + postH * 0.5, wz, whiteIronMat, 0, rotY, 0);
+          if (isMajor) {
+            pushPalaceBoxCaster(postW, postH, postD, wx, postMinY + postH * 0.5, wz, 0, rotY, 0);
+          }
+        }
+      }
+
+      // Dedicated full-height ground-touching white-iron doorway jamb piers framing skipDoorRange!
+      if (skipDoorRange) {
+        const jambMinY = isGroundLevel ? 0.0 : minY;
+        const jambMaxY = maxY - 0.22;
+        const jambH = jambMaxY - jambMinY;
+        const jambTargets: number[] = [];
+        if (skipDoorRange.tMin > 0.01) jambTargets.push(skipDoorRange.tMin);
+        if (skipDoorRange.tMax < 0.99 && !skipDoorRange.skipJambMax) {
+          jambTargets.push(skipDoorRange.tMax);
+        }
+        for (let ji = 0; ji < jambTargets.length; ji++) {
+          const jt = jambTargets[ji];
+          const jx = x0 + dx * jt;
+          const jz = z0 + dz * jt;
+          addBox(0.38, jambH, 0.44, jx, jambMinY + jambH * 0.5, jz, whiteIronMat, 0, rotY, 0);
+          pushPalaceBoxCaster(0.38, jambH, 0.44, jx, jambMinY + jambH * 0.5, jz, 0, rotY, 0);
         }
       }
 
       // Horizontal white-iron transoms & cornice bands (skip r=0 when stone dado plinth already sits there!)
       for (let r = 0; r <= rows; r++) {
-        if (r === 0 && minY < 1.2) continue;
+        if (r === 0 && isGroundLevel) continue;
         const y = minY + r * bayH;
         const isEave = r === rows;
         const isBase = r === 0;
         const barH = isEave ? 0.42 : isBase ? 0.28 : 0.16;
         const barD = isEave ? 0.46 : isBase ? 0.36 : 0.20;
+        const castBarShadow = isEave || isBase || r % 2 === 0;
         if (skipDoorRange && y < skipDoorRange.maxDoorY - 0.05) {
           // Split horizontal bar around open doorway (inset 0.02m from doorway piers!)
           if (skipDoorRange.tMin > 0.01) {
             const subL = Math.max(0.1, len * skipDoorRange.tMin - 0.04);
             const mt = skipDoorRange.tMin * 0.5;
             addBox(subL, barH, barD, x0 + dx * mt, y, z0 + dz * mt, whiteIronMat, 0, rotY, 0);
+            if (castBarShadow) {
+              pushPalaceBoxCaster(subL, barH, barD, x0 + dx * mt, y, z0 + dz * mt, 0, rotY, 0);
+            }
           }
           if (skipDoorRange.tMax < 0.99) {
             const subL = Math.max(0.1, len * (1 - skipDoorRange.tMax) - 0.04);
             const mt = (skipDoorRange.tMax + 1) * 0.5;
             addBox(subL, barH, barD, x0 + dx * mt, y, z0 + dz * mt, whiteIronMat, 0, rotY, 0);
+            if (castBarShadow) {
+              pushPalaceBoxCaster(subL, barH, barD, x0 + dx * mt, y, z0 + dz * mt, 0, rotY, 0);
+            }
           }
         } else {
           addBox(len - 0.04, barH, barD, (x0 + x1) * 0.5, y, (z0 + z1) * 0.5, whiteIronMat, 0, rotY, 0);
+          if (castBarShadow) {
+            pushPalaceBoxCaster(
+              len - 0.04,
+              barH,
+              barD,
+              (x0 + x1) * 0.5,
+              y,
+              (z0 + z1) * 0.5,
+              0,
+              rotY,
+              0
+            );
+          }
         }
       }
 
-      // Translucent square-pane glass sheets per sub-segment (strictly skipping doorways!)
+      // Translucent square-pane glass sheets & ground-touching stone dado plinth (strictly skipping doorways!)
       if (skipDoorRange) {
         const doorY = skipDoorRange.maxDoorY;
-        // Left of doorway (full height)
+        // Left of doorway (full height above stone dado)
         if (skipDoorRange.tMin > 0.01) {
           const subL = Math.max(0.1, len * skipDoorRange.tMin - 0.04);
           const mt = skipDoorRange.tMin * 0.5;
-          addGlassPanel(subL, h, x0 + dx * mt, minY + h * 0.5, z0 + dz * mt, 0, rotY, 0);
-          // Stone dado plinth below wall (strictly above FLOOR_Y by 0.01m -> zero floor coplanar!)
-          if (minY < 1.2) {
-            addBox(subL, 0.94, 0.46, x0 + dx * mt, FLOOR_Y + 0.48, z0 + dz * mt, ivoryStoneMat, 0, rotY, 0);
+          addGlassPanel(subL, glassH, x0 + dx * mt, glassMinY + glassH * 0.5, z0 + dz * mt, 0, rotY, 0);
+          // Stone dado plinth rooted solidly down to y = 0.0!
+          if (isGroundLevel) {
+            addBox(subL, dadoTopY, 0.46, x0 + dx * mt, dadoTopY * 0.5, z0 + dz * mt, ivoryStoneMat, 0, rotY, 0);
+            pushPalaceBoxCaster(subL, dadoTopY, 0.46, x0 + dx * mt, dadoTopY * 0.5, z0 + dz * mt, 0, rotY, 0);
           }
         }
-        // Right of doorway (full height)
+        // Right of doorway (full height above stone dado)
         if (skipDoorRange.tMax < 0.99) {
           const subL = Math.max(0.1, len * (1 - skipDoorRange.tMax) - 0.04);
           const mt = (skipDoorRange.tMax + 1) * 0.5;
-          addGlassPanel(subL, h, x0 + dx * mt, minY + h * 0.5, z0 + dz * mt, 0, rotY, 0);
-          if (minY < 1.2) {
-            addBox(subL, 0.94, 0.46, x0 + dx * mt, FLOOR_Y + 0.48, z0 + dz * mt, ivoryStoneMat, 0, rotY, 0);
+          addGlassPanel(subL, glassH, x0 + dx * mt, glassMinY + glassH * 0.5, z0 + dz * mt, 0, rotY, 0);
+          if (isGroundLevel) {
+            addBox(subL, dadoTopY, 0.46, x0 + dx * mt, dadoTopY * 0.5, z0 + dz * mt, ivoryStoneMat, 0, rotY, 0);
+            pushPalaceBoxCaster(subL, dadoTopY, 0.46, x0 + dx * mt, dadoTopY * 0.5, z0 + dz * mt, 0, rotY, 0);
           }
         }
         // Glazed transom above doorway
@@ -872,13 +986,15 @@ export function createBotanicalGardensGenerator(
           const subL = Math.max(0.1, len * (skipDoorRange.tMax - skipDoorRange.tMin) - 0.04);
           const mt = (skipDoorRange.tMin + skipDoorRange.tMax) * 0.5;
           addGlassPanel(subL, aboveH, x0 + dx * mt, doorY + aboveH * 0.5, z0 + dz * mt, 0, rotY, 0);
-          // Ornate arched white-iron lintel beam over doorway
+          // Ornate white-iron lintel beam over doorway
           addBox(subL + 0.02, 0.34, 0.44, x0 + dx * mt, doorY, z0 + dz * mt, whiteIronMat, 0, rotY, 0);
+          pushPalaceBoxCaster(subL + 0.02, 0.34, 0.44, x0 + dx * mt, doorY, z0 + dz * mt, 0, rotY, 0);
         }
       } else {
-        addGlassPanel(len, h, (x0 + x1) * 0.5, minY + h * 0.5, (z0 + z1) * 0.5, 0, rotY, 0);
-        if (minY < 1.2) {
-          addBox(len - 0.04, 0.94, 0.46, (x0 + x1) * 0.5, FLOOR_Y + 0.48, (z0 + z1) * 0.5, ivoryStoneMat, 0, rotY, 0);
+        addGlassPanel(len, glassH, (x0 + x1) * 0.5, glassMinY + glassH * 0.5, (z0 + z1) * 0.5, 0, rotY, 0);
+        if (isGroundLevel) {
+          addBox(len - 0.04, dadoTopY, 0.46, (x0 + x1) * 0.5, dadoTopY * 0.5, (z0 + z1) * 0.5, ivoryStoneMat, 0, rotY, 0);
+          pushPalaceBoxCaster(len - 0.04, dadoTopY, 0.46, (x0 + x1) * 0.5, dadoTopY * 0.5, (z0 + z1) * 0.5, 0, rotY, 0);
         }
       }
 
@@ -918,12 +1034,6 @@ export function createBotanicalGardensGenerator(
         const czP = z0 + dz * t + nz * 0.0;
         addCyl(0.04, 0.12, 0.72, 6, cxP, maxY + 0.54, czP, whiteIronMat);
       }
-
-      if (Math.abs(dx) < 0.1 || Math.abs(dz) < 0.1) {
-        const sw = Math.abs(dx) > 0.1 ? len : 0.45;
-        const sd = Math.abs(dz) > 0.1 ? len : 0.45;
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, toLX((x0 + x1) * 0.5), maxY, toLZ((z0 + z1) * 0.5), sw, 0.5, sd);
-      }
     };
 
     // --- 2A. North / South Outer Glass Facade (pz = qZ * 54, px from ±6.6 to ±41.65) ---
@@ -940,20 +1050,25 @@ export function createBotanicalGardensGenerator(
 
     // Grand Arched Streetcar Nave Entrance Portal (px ∈ [-6.6, +6.6] at pz = ±54):
     {
-      addBox(0.95, WALL_EAVE_Y + 0.52, 1.05, qX * NAVE_HALF_X, WALL_EAVE_Y * 0.5 + 0.46, nsZ, whiteIronMat);
+      const navePierH = WALL_EAVE_Y + 0.72;
+      addBox(0.95, navePierH, 1.05, qX * NAVE_HALF_X, navePierH * 0.5, nsZ, whiteIronMat);
+      pushPalaceBoxCaster(0.95, navePierH, 1.05, qX * NAVE_HALF_X, navePierH * 0.5, nsZ);
       addBox(1.22, 0.45, 1.32, qX * NAVE_HALF_X, WALL_EAVE_Y + 0.96, nsZ, whiteIronMat);
       addCyl(0.18, 0.34, 1.45, 8, qX * NAVE_HALF_X, WALL_EAVE_Y + 1.90, nsZ, mats.agedBrass);
       addPalaceCollider(qX * NAVE_HALF_X, nsZ, 0.55, 0.58, WALL_EAVE_Y);
 
       const halfSpan = NAVE_HALF_X - 0.50;
       addBox(halfSpan - 0.04, 0.38, 0.46, qX * (halfSpan * 0.5), 14.2, nsZ, whiteIronMat);
+      pushPalaceBoxCaster(halfSpan - 0.04, 0.38, 0.46, qX * (halfSpan * 0.5), 14.2, nsZ);
       addBox(halfSpan - 0.04, 0.42, 0.48, qX * (halfSpan * 0.5), WALL_EAVE_Y, nsZ, whiteIronMat);
+      pushPalaceBoxCaster(halfSpan - 0.04, 0.42, 0.48, qX * (halfSpan * 0.5), WALL_EAVE_Y, nsZ);
       addGlassPanel(halfSpan, WALL_EAVE_Y - 14.2, qX * (halfSpan * 0.5), (14.2 + WALL_EAVE_Y) * 0.5, nsZ, 0, 0, 0);
       addBox(0.18, WALL_EAVE_Y - 14.64, 0.22, qX * 3.3, (14.2 + WALL_EAVE_Y) * 0.5, nsZ, whiteIronMat);
 
       if (qX === -1) {
         addBox(9.8, 1.95, 0.28, 0, 15.6, nsZ + qZ * 0.36, whiteIronMat);
         addBox(9.3, 1.72, 0.08, 0, 15.6, nsZ + qZ * 0.55, mainSignMat);
+        pushPalaceBoxCaster(9.8, 1.95, 0.32, 0, 15.6, nsZ + qZ * 0.38);
       }
 
       // Arched gable fanlight of the N-S Streetcar Nave Vault (y = 20.0..26.2m)
@@ -971,6 +1086,7 @@ export function createBotanicalGardensGenerator(
         // Stagger depth per segment AND across qX crown join -> zero arch face overlap!
         const archD = i === naveSegs - 1 ? (qX > 0 ? 0.34 : 0.40) : i % 2 === 0 ? 0.44 : 0.38;
         addBox(segLen + 0.02, 0.34, archD, (xA + xB) * 0.5, (yA + yB) * 0.5, nsZ, whiteIronMat, 0, 0, ang);
+        pushPalaceBoxCaster(segLen + 0.02, 0.34, archD, (xA + xB) * 0.5, (yA + yB) * 0.5, nsZ, 0, 0, ang);
         const mh = (yA + yB) * 0.5 - (WALL_EAVE_Y + 0.24);
         if (mh > 0.35) {
           const mx = (xA + xB) * 0.5;
@@ -986,7 +1102,7 @@ export function createBotanicalGardensGenerator(
     }
 
     // --- 2B. East / West Outer Glass Facade (px = qX * 54, pz from 0 to qZ * 41.65) ---
-    // Skip start post on qZ === 1 so North & South quadrants don't duplicate the center mullion at pz = 0!
+    // Skip start post on qZ === 1 so North & South quadrants don't duplicate the center door divider at pz = 0!
     const ewX = qX * PALACE_HALF;
     const ewZEnd = qZ * (PALACE_HALF - PALACE_CHAMFER - 0.35);
     const ewDoorFrac = 6.0 / 41.65;
@@ -1002,21 +1118,34 @@ export function createBotanicalGardensGenerator(
         tMin: 0.0,
         tMax: ewDoorFrac,
         maxDoorY: 11.0,
+        skipJambMax: true,
       },
       qZ === 1
     );
-    // Monumental portal piers flanking the East & West arched wing entrances (bottom at 0.22 > 0.15 dado bottom!)
-    addBox(1.05, WALL_EAVE_Y + 0.36, 0.95, ewX, WALL_EAVE_Y * 0.5 + 0.40, qZ * 6.0, whiteIronMat);
+    // Ground-touching stone plinth + collider on the East/West grand entrance center door divider at pz = 0
+    if (qZ === -1) {
+      addBox(0.56, 1.12, 0.56, ewX, 0.56, 0, ivoryStoneMat);
+      pushPalaceBoxCaster(0.56, 1.12, 0.56, ewX, 0.56, 0);
+      addPalaceCollider(ewX, 0, 0.32, 0.32, WALL_EAVE_Y);
+    }
+    // Monumental portal piers flanking the East & West arched wing entrances (grounded all the way to y = 0.0!)
+    const ewPierH = WALL_EAVE_Y + 0.58;
+    addBox(1.05, ewPierH, 0.95, ewX, ewPierH * 0.5, qZ * 6.0, whiteIronMat);
+    pushPalaceBoxCaster(1.05, ewPierH, 0.95, ewX, ewPierH * 0.5, qZ * 6.0);
     addPalaceCollider(ewX, qZ * 6.0, 0.58, 0.55, WALL_EAVE_Y);
     if (qZ === -1) {
       addBox(0.28, 1.85, 9.2, ewX + qX * 0.36, 12.6, 0, whiteIronMat);
       addBox(0.08, 1.62, 8.7, ewX + qX * 0.55, 12.6, 0, mainSignMat);
+      pushPalaceBoxCaster(0.32, 1.85, 9.2, ewX + qX * 0.38, 12.6, 0);
     }
 
     // --- 2C. 45° Chamfered Corner Facades (inset cleanly between corner towers -> zero corner overlap!) ---
-    // Decorative corner pilaster towers sealing the junctions at (±54, ±42) and (±42, ±54)
-    addBox(0.76, WALL_EAVE_Y + 0.50, 0.76, qX * PALACE_HALF, WALL_EAVE_Y * 0.5 + 0.48, qZ * (PALACE_HALF - PALACE_CHAMFER), whiteIronMat);
-    addBox(0.76, WALL_EAVE_Y + 0.50, 0.76, qX * (PALACE_HALF - PALACE_CHAMFER), WALL_EAVE_Y * 0.5 + 0.48, qZ * PALACE_HALF, whiteIronMat);
+    // Decorative corner pilaster towers sealing the junctions at (±54, ±42) and (±42, ±54), grounded to y = 0.0!
+    const towerH = WALL_EAVE_Y + 0.73;
+    addBox(0.76, towerH, 0.76, qX * PALACE_HALF, towerH * 0.5, qZ * (PALACE_HALF - PALACE_CHAMFER), whiteIronMat);
+    pushPalaceBoxCaster(0.76, towerH, 0.76, qX * PALACE_HALF, towerH * 0.5, qZ * (PALACE_HALF - PALACE_CHAMFER));
+    addBox(0.76, towerH, 0.76, qX * (PALACE_HALF - PALACE_CHAMFER), towerH * 0.5, qZ * PALACE_HALF, whiteIronMat);
+    pushPalaceBoxCaster(0.76, towerH, 0.76, qX * (PALACE_HALF - PALACE_CHAMFER), towerH * 0.5, qZ * PALACE_HALF);
 
     const isMonorailCorner = qX * qZ < 0;
     const chInset = 0.42; // Strictly clear of the corner towers & adjacent orthogonal walls!
@@ -1058,15 +1187,18 @@ export function createBotanicalGardensGenerator(
       );
       buildGlazedWallRun(chX0, chZ0, chX1, chZ1, 18.98, WALL_EAVE_Y, false);
 
-      // Heavy sculpted white-iron & brass monorail portal frame piers & lintel!
+      // Heavy sculpted white-iron & brass monorail portal frame piers & lintels (seated flush 10.14..18.76)!
       for (const fT of [leftFrac, rightFrac]) {
         const pxP = chX0 + (chX1 - chX0) * fT;
         const pzP = chZ0 + (chZ1 - chZ0) * fT;
-        addBox(0.68, 8.2, 0.78, pxP, 14.42, pzP, whiteIronMat, 0, chRotY, 0);
+        addBox(0.68, 8.62, 0.78, pxP, 14.45, pzP, whiteIronMat, 0, chRotY, 0);
+        pushPalaceBoxCaster(0.68, 8.62, 0.78, pxP, 14.45, pzP, 0, chRotY, 0);
         addBox(0.84, 0.24, 0.92, pxP, 18.76, pzP, mats.agedBrass, 0, chRotY, 0);
       }
       addBox(12.2, 0.42, 0.84, chMidX, 18.72, chMidZ, whiteIronMat, 0, chRotY, 0);
+      pushPalaceBoxCaster(12.2, 0.42, 0.84, chMidX, 18.72, chMidZ, 0, chRotY, 0);
       addBox(12.2, 0.36, 0.72, chMidX, 10.14, chMidZ, whiteIronMat, 0, chRotY, 0);
+      pushPalaceBoxCaster(12.2, 0.36, 0.72, chMidX, 10.14, chMidZ, 0, chRotY, 0);
     } else {
       buildGlazedWallRun(chX0, chZ0, chX1, chZ1, FLOOR_Y, WALL_EAVE_Y, true, {
         tMin: 0.34,
@@ -1089,7 +1221,6 @@ export function createBotanicalGardensGenerator(
       for (let s = 0; s < archSegs; s++) {
         const a0 = (s / archSegs) * (Math.PI * 0.5);
         const a1 = ((s + 1) / archSegs) * (Math.PI * 0.5);
-        const am = (a0 + a1) * 0.5;
         const z0 = qZ * WING_HALF_Z * Math.cos(a0);
         const y0 = WALL_EAVE_Y + WING_ARCH_RISE * Math.sin(a0);
         const z1 = qZ * WING_HALF_Z * Math.cos(a1);
@@ -1097,11 +1228,16 @@ export function createBotanicalGardensGenerator(
         const chord = Math.hypot(z1 - z0, y1 - y0);
         const mz = (z0 + z1) * 0.5;
         const my = (y0 + y1) * 0.5;
-        const planeRotX = qZ > 0 ? -(Math.PI * 0.5 - am) : Math.PI * 0.5 - am;
-        addGlassPanel(wingLen, chord, wingMidX, my, mz, planeRotX, 0, 0);
+        // R_x(rx) maps local +Y (chord) -> (0, cos(rx), sin(rx)) = (0, (y1-y0)/chord, (z1-z0)/chord)
+        const archRotX = Math.atan2(z1 - z0, y1 - y0);
+        const purlinRotX = Math.atan2(-qZ * WING_HALF_Z * Math.sin(a0), WING_ARCH_RISE * Math.cos(a0));
+        addGlassPanel(wingLen, chord, wingMidX, my, mz, archRotX, 0, 0);
 
         if (s > 0) {
-          addBox(wingLen - 0.04, 0.22, 0.24, wingMidX, y0, z0, whiteIronMat, planeRotX, 0, 0);
+          addBox(wingLen - 0.04, 0.22, 0.24, wingMidX, y0, z0, whiteIronMat, purlinRotX, 0, 0);
+          if (s % 2 === 0) {
+            pushPalaceBoxCaster(wingLen - 0.04, 0.22, 0.24, wingMidX, y0, z0, purlinRotX, 0, 0);
+          }
         }
 
         for (let r = 0; r < ribPositions.length; r++) {
@@ -1110,7 +1246,8 @@ export function createBotanicalGardensGenerator(
           const baseRibW = isEndRib ? 0.42 : 0.28;
           const ribW = s % 2 === 0 ? baseRibW : baseRibW - 0.04;
           const ribD = isEndRib ? 0.46 : 0.34;
-          addBox(ribW, chord + 0.02, ribD, rxPos, my, mz, whiteIronMat, planeRotX, 0, 0);
+          addBox(ribW, chord + 0.02, ribD, rxPos, my, mz, whiteIronMat, archRotX, 0, 0);
+          pushPalaceBoxCaster(ribW, chord + 0.02, ribD, rxPos, my, mz, archRotX, 0, 0);
         }
 
         const lunH = my - (WALL_EAVE_Y + 0.24);
@@ -1130,12 +1267,14 @@ export function createBotanicalGardensGenerator(
         const iz1 = qZ * WING_HALF_Z * rScale * Math.cos(a1);
         const iy1 = WALL_EAVE_Y + WING_ARCH_RISE * rScale * Math.sin(a1);
         const iChord = Math.hypot(iz1 - iz0, iy1 - iy0);
-        addBox(s % 2 === 0 ? 0.22 : 0.18, iChord + 0.02, 0.22, ewX + qX * 0.12, (iy0 + iy1) * 0.5, (iz0 + iz1) * 0.5, whiteIronMat, planeRotX, 0, 0);
+        const iArchRotX = Math.atan2(iz1 - iz0, iy1 - iy0);
+        addBox(s % 2 === 0 ? 0.22 : 0.18, iChord + 0.02, 0.22, ewX + qX * 0.12, (iy0 + iy1) * 0.5, (iz0 + iz1) * 0.5, whiteIronMat, iArchRotX, 0, 0);
       }
 
       if (qZ === -1) {
         const crownY = WALL_EAVE_Y + WING_ARCH_RISE;
         addBox(wingLen + 0.2, 0.48, 0.48, wingMidX, crownY + 0.16, 0, whiteIronMat);
+        pushPalaceBoxCaster(wingLen + 0.2, 0.48, 0.48, wingMidX, crownY + 0.16, 0);
         for (let fx = WING_START_X + 2.5; fx <= PALACE_HALF - 1.5; fx += 4.0) {
           addCyl(0.05, 0.14, 1.15, 6, qX * fx, crownY + 0.98, 0, whiteIronMat);
         }
@@ -1146,8 +1285,11 @@ export function createBotanicalGardensGenerator(
         const colPx = qX * cxCol;
         const colPz = qZ * WING_HALF_Z;
         if (!isInMonorailClearance(colPx, colPz, 1.4)) {
-          addCyl(0.26, 0.34, WALL_EAVE_Y - FLOOR_Y - 0.72, 10, colPx, FLOOR_Y + 0.44 + (WALL_EAVE_Y - FLOOR_Y - 0.72) * 0.5, colPz, whiteIronMat);
-          addBox(0.84, 0.42, 0.84, colPx, FLOOR_Y + 0.22, colPz, ivoryStoneMat);
+          const plinthTop = FLOOR_Y + 0.44;
+          const shaftH = WALL_EAVE_Y - plinthTop - 0.26;
+          addBox(0.84, plinthTop, 0.84, colPx, plinthTop * 0.5, colPz, ivoryStoneMat);
+          addCyl(0.26, 0.34, shaftH, 10, colPx, plinthTop + shaftH * 0.5, colPz, whiteIronMat);
+          pushPalacePrismCaster(unitCylOccluder, colPx, WALL_EAVE_Y * 0.5, colPz, 0.62, WALL_EAVE_Y, 0.62);
           addPalaceCollider(colPx, colPz, 0.42, 0.42, 6.0);
         }
       }
@@ -1155,7 +1297,7 @@ export function createBotanicalGardensGenerator(
       // Wing eave longitudinal tie-beam stops cleanly 0.35m inside outer East/West facade -> zero wall eave overlap!
       const beamLen = wingLen - 0.36;
       addBox(beamLen, 0.52, 0.52, qX * (WING_START_X + beamLen * 0.5), WALL_EAVE_Y, qZ * WING_HALF_Z, whiteIronMat);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, toLX(wingMidX), WALL_EAVE_Y, toLZ(qZ * WING_HALF_Z), wingLen, 0.6, 0.6);
+      pushPalaceBoxCaster(wingLen, 0.56, 0.56, wingMidX, WALL_EAVE_Y, qZ * WING_HALF_Z);
     }
 
     // =========================================================================
@@ -1172,7 +1314,6 @@ export function createBotanicalGardensGenerator(
       for (let s = 0; s < segs; s++) {
         const a0 = (s / segs) * (Math.PI * 0.5);
         const a1 = ((s + 1) / segs) * (Math.PI * 0.5);
-        const am = (a0 + a1) * 0.5;
         const x0 = qX * NAVE_HALF_X * Math.cos(a0);
         const y0 = WALL_EAVE_Y + NAVE_VAULT_RISE * Math.sin(a0);
         const x1 = qX * NAVE_HALF_X * Math.cos(a1);
@@ -1180,35 +1321,46 @@ export function createBotanicalGardensGenerator(
         const chord = Math.hypot(x1 - x0, y1 - y0);
         const mx = (x0 + x1) * 0.5;
         const my = (y0 + y1) * 0.5;
-        const planeRotZ = qX > 0 ? Math.PI * 0.5 - am : -(Math.PI * 0.5 - am);
+        // R_z(rz) maps local +Y (chord) -> (-sin(rz), cos(rz), 0) = ((x1-x0)/chord, (y1-y0)/chord, 0)
+        const naveArchRotZ = Math.atan2(-(x1 - x0), y1 - y0);
+        const navePurlinRotZ = Math.atan2(qX * NAVE_HALF_X * Math.sin(a0), NAVE_VAULT_RISE * Math.cos(a0));
 
         const g = regTmp(createGlazedPlaneGeo(nLen, chord));
         const m = new THREE.Mesh(g, crystalGlassMat);
         m.position.set(toLX(mx), my, toLZ(nMidZ));
         m.rotation.order = 'ZYX';
-        m.rotation.set(0, Math.PI * 0.5, planeRotZ);
+        m.rotation.set(0, Math.PI * 0.5, naveArchRotZ);
         glassGroup.add(m);
 
         if (s > 0) {
-          addBox(0.20, 0.20, nLen - 0.16, x0, y0, nMidZ, whiteIronMat, 0, 0, planeRotZ);
+          addBox(0.20, 0.20, nLen - 0.16, x0, y0, nMidZ, whiteIronMat, 0, 0, navePurlinRotZ);
+          if (s % 2 === 0) {
+            pushPalaceBoxCaster(0.20, 0.20, nLen - 0.16, x0, y0, nMidZ, 0, 0, navePurlinRotZ);
+          }
         }
 
         for (const rzP of naveRibZs) {
-          addBox(0.28, chord + 0.02, s % 2 === 0 ? 0.26 : 0.22, mx, my, qZ * rzP, whiteIronMat, 0, 0, planeRotZ);
+          const ribD = s % 2 === 0 ? 0.26 : 0.22;
+          addBox(0.28, chord + 0.02, ribD, mx, my, qZ * rzP, whiteIronMat, 0, 0, naveArchRotZ);
+          pushPalaceBoxCaster(0.28, chord + 0.02, ribD, mx, my, qZ * rzP, 0, 0, naveArchRotZ);
         }
       }
 
       if (qX === -1) {
         addBox(0.36, 0.36, nLen - 0.24, 0, WALL_EAVE_Y + NAVE_VAULT_RISE + 0.16, nMidZ, whiteIronMat);
+        pushPalaceBoxCaster(0.36, 0.36, nLen - 0.24, 0, WALL_EAVE_Y + NAVE_VAULT_RISE + 0.16, nMidZ);
       }
 
-      // Graceful White-Iron Nave Colonnade flanking the Streetcar Boulevard (px = ±6.6)
+      // Graceful White-Iron Nave Colonnade flanking the Streetcar Boulevard (px = ±6.6), grounded to y = 0.0
       for (const czCol of [26.0, 35.0, 44.0]) {
         const colPx = qX * NAVE_HALF_X;
         const colPz = qZ * czCol;
-        addBox(0.72, 0.54, 0.72, colPx, FLOOR_Y + 0.28, colPz, ivoryStoneMat);
-        addCyl(0.20, 0.26, WALL_EAVE_Y - FLOOR_Y - 0.85, 10, colPx, FLOOR_Y + 0.56 + (WALL_EAVE_Y - FLOOR_Y - 0.85) * 0.5, colPz, whiteIronMat);
+        const plinthTop = FLOOR_Y + 0.56;
+        const shaftH = WALL_EAVE_Y - plinthTop - 0.28;
+        addBox(0.72, plinthTop, 0.72, colPx, plinthTop * 0.5, colPz, ivoryStoneMat);
+        addCyl(0.20, 0.26, shaftH, 10, colPx, plinthTop + shaftH * 0.5, colPz, whiteIronMat);
         addBox(0.56, 0.24, 0.56, colPx, WALL_EAVE_Y - 0.38, colPz, whiteIronMat);
+        pushPalacePrismCaster(unitCylOccluder, colPx, WALL_EAVE_Y * 0.5, colPz, 0.50, WALL_EAVE_Y, 0.50);
         addPalaceCollider(colPx, colPz, 0.38, 0.38, 6.0);
         // Warm Victorian conservatory globe lantern bracketed on each nave column facing the streetcar avenue
         const lampX = colPx - qX * 0.52;
@@ -1232,13 +1384,16 @@ export function createBotanicalGardensGenerator(
       }
       // Longitudinal eaves arcade beam along nave colonnade (px = ±6.6, |pz| ∈ [24.2, 53.4])
       addBox(0.42, 0.48, nLen - 0.56, qX * NAVE_HALF_X, WALL_EAVE_Y, nMidZ - qZ * 0.28, whiteIronMat);
-      // Low ornate Victorian white-iron balustrade & catenary lamp stanchion at |pz| = 13 (strictly <= 6.2m tall, well below monorail!)
+      pushPalaceBoxCaster(0.42, 0.48, nLen - 0.56, qX * NAVE_HALF_X, WALL_EAVE_Y, nMidZ - qZ * 0.28);
+      // Low ornate Victorian white-iron balustrade & catenary lamp stanchion at |pz| = 13 (grounded to y = 0.0!)
       {
         const sPx = qX * NAVE_HALF_X;
         const sPz = qZ * 13.0;
-        addBox(0.58, 0.44, 0.58, sPx, FLOOR_Y + 0.23, sPz, ivoryStoneMat);
-        addCyl(0.14, 0.19, 5.75, 8, sPx, FLOOR_Y + 0.46 + 2.875, sPz, whiteIronMat);
+        const sPlinthTop = FLOOR_Y + 0.46;
+        addBox(0.58, sPlinthTop, 0.58, sPx, sPlinthTop * 0.5, sPz, ivoryStoneMat);
+        addCyl(0.14, 0.19, 5.75, 8, sPx, sPlinthTop + 2.875, sPz, whiteIronMat);
         addCyl(0.24, 0.20, 0.38, 8, sPx, FLOOR_Y + 6.40, sPz, mats.windowWarmLit);
+        pushPalacePrismCaster(unitCylOccluder, sPx, 3.2, sPz, 0.36, 6.4, 0.36);
         addPalaceCollider(sPx, sPz, 0.32, 0.32, 6.0);
       }
     }
@@ -1259,7 +1414,7 @@ export function createBotanicalGardensGenerator(
       const azSegs = 4;
       const latSegs = 7;
 
-      // 5A. Lower Drum Support Columns (strictly outside transit!)
+      // 5A. Lower Drum Support Columns (strictly outside transit, grounded cleanly to y = 0.0!)
       for (let i = 0; i < azSegs; i++) {
         const phi = phiStart + ((i + 0.5) / azSegs) * phiSpan;
         const pxP = DOME_RADIUS * Math.cos(phi);
@@ -1268,8 +1423,11 @@ export function createBotanicalGardensGenerator(
         const clearMonorail = !isInMonorailClearance(pxP, pzP, 1.5);
         const clearWingOpening = Math.abs(pzP) > WING_HALF_Z - 1.0;
         if (clearStreetcar && clearMonorail && clearWingOpening) {
-          addBox(1.15, 0.70, 1.15, pxP, FLOOR_Y + 0.36, pzP, ivoryStoneMat);
-          addCyl(0.36, 0.44, WALL_EAVE_Y - FLOOR_Y - 0.85, 10, pxP, FLOOR_Y + 0.72 + (WALL_EAVE_Y - FLOOR_Y - 0.85) * 0.5, pzP, whiteIronMat);
+          const plinthTop = FLOOR_Y + 0.72;
+          const shaftH = WALL_EAVE_Y - plinthTop - 0.12;
+          addBox(1.15, plinthTop, 1.15, pxP, plinthTop * 0.5, pzP, ivoryStoneMat);
+          addCyl(0.36, 0.44, shaftH, 10, pxP, plinthTop + shaftH * 0.5, pzP, whiteIronMat);
+          pushPalacePrismCaster(unitCylOccluder, pxP, WALL_EAVE_Y * 0.5, pzP, 0.84, WALL_EAVE_Y, 0.84);
           addPalaceCollider(pxP, pzP, 0.58, 0.58, 6.0);
         }
       }
@@ -1293,11 +1451,15 @@ export function createBotanicalGardensGenerator(
         // Drum base compression ring, mid transom, & upper cornice ring (inset cleanly between corner pilasters -> zero seam overlap!)
         const ringW = Math.max(0.5, facetW - 0.52);
         addBox(ringW, 0.64, 0.68, fmx, WALL_EAVE_Y + 0.24, fmz, whiteIronMat, 0, facetRotY, 0);
+        pushPalaceBoxCaster(ringW, 0.64, 0.68, fmx, WALL_EAVE_Y + 0.24, fmz, 0, facetRotY, 0);
         addBox(ringW, 0.22, 0.30, fmx, WALL_EAVE_Y + drumH * 0.5, fmz, whiteIronMat, 0, facetRotY, 0);
         addBox(ringW, 0.56, 0.82, fmx, DOME_DRUM_TOP_Y, fmz, whiteIronMat, 0, facetRotY, 0);
+        pushPalaceBoxCaster(ringW, 0.56, 0.82, fmx, DOME_DRUM_TOP_Y, fmz, 0, facetRotY, 0);
 
-        // Drum vertical white-iron pilasters (p0 owned exclusively by this facet, plus 2 intermediate mullions!)
-        addBox(0.46, drumH + 0.66, 0.56, dx0, WALL_EAVE_Y + drumH * 0.5 + 0.08, dz0, whiteIronMat, 0, p0 + Math.PI * 0.5, 0);
+        // Drum vertical white-iron pilasters aligned radially along (+cos p0, +sin p0): ry = π/2 - p0!
+        const radialRotY = Math.PI * 0.5 - p0;
+        addBox(0.46, drumH + 0.66, 0.56, dx0, WALL_EAVE_Y + drumH * 0.5 + 0.08, dz0, whiteIronMat, 0, radialRotY, 0);
+        pushPalaceBoxCaster(0.46, drumH + 0.66, 0.56, dx0, WALL_EAVE_Y + drumH * 0.5 + 0.08, dz0, 0, radialRotY, 0);
         for (const frac of [1 / 3, 2 / 3]) {
           const mxM = dx0 + (dx1 - dx0) * frac;
           const mzM = dz0 + (dz1 - dz0) * frac;
@@ -1322,7 +1484,8 @@ export function createBotanicalGardensGenerator(
           const yM = (y0 + y1) * 0.5;
           const segH = Math.hypot(r0 - r1, y1 - y0);
 
-          // Meridian white-iron curved rib at p0 (staggered width per tier -> zero end-cap overlap!)
+          // Meridian white-iron curved rib at p0 curving INWARD toward the cupola crown!
+          // With YXZ order: R_y(π/2 - p0) * R_x(-ribPitch) * (0,1,0) = (-sin(ribPitch)*cos(p0), cos(ribPitch), -sin(ribPitch)*sin(p0))
           const ribX = rM * Math.cos(p0);
           const ribZ = rM * Math.sin(p0);
           const ribPitch = Math.atan2(r0 - r1, y1 - y0);
@@ -1333,8 +1496,9 @@ export function createBotanicalGardensGenerator(
           );
           ribObj.position.set(toLX(ribX), yM, toLZ(ribZ));
           ribObj.rotation.order = 'YXZ';
-          ribObj.rotation.set(ribPitch, Math.PI * 0.5 - p0, 0);
+          ribObj.rotation.set(-ribPitch, radialRotY, 0);
           bakeGroup.add(ribObj);
+          pushPalaceBoxCaster(ribThick, segH + 0.04, 0.36, ribX, yM, ribZ, -ribPitch, radialRotY, 0, 'YXZ');
 
           // Horizontal concentric white-iron purlin ring at level th1 (inset between meridian ribs -> zero corner overlap!)
           const p1x0 = r1 * Math.cos(p0);
@@ -1355,6 +1519,19 @@ export function createBotanicalGardensGenerator(
             facetRotY,
             0
           );
+          if (l % 2 === 1 || l === latSegs - 1) {
+            pushPalaceBoxCaster(
+              purlinW,
+              purlinH,
+              0.28,
+              (p1x0 + p1x1) * 0.5,
+              y1,
+              (p1z0 + p1z1) * 0.5,
+              0,
+              facetRotY,
+              0
+            );
+          }
 
           // Trapezoidal curved square-pane glass panel for this dome facet (exact 4-corner quad!)
           const v00 = new THREE.Vector3(toLX(r0 * Math.cos(p0)), y0, toLZ(r0 * Math.sin(p0)));
@@ -1394,6 +1571,7 @@ export function createBotanicalGardensGenerator(
         const cupR = 4.65;
         const cupH = 4.2;
         addCyl(cupR + 0.35, cupR + 0.45, 0.58, 16, 0, cupBaseY + 0.25, 0, whiteIronMat);
+        pushPalacePrismCaster(unitCylOccluder, 0, cupBaseY + 0.25, 0, (cupR + 0.4) * 2, 0.58, (cupR + 0.4) * 2);
         for (let k = 0; k < 12; k++) {
           const a = (k / 12) * Math.PI * 2;
           addCyl(0.14, 0.16, cupH - 0.08, 6, cupR * Math.cos(a), cupBaseY + 0.55 + (cupH - 0.08) * 0.5, cupR * Math.sin(a), whiteIronMat);
@@ -1413,7 +1591,9 @@ export function createBotanicalGardensGenerator(
         capMesh.scale.set(1, 0.62, 1);
         capMesh.position.set(toLX(0), cupTopY + 0.45, toLZ(0));
         bakeGroup.add(capMesh);
+        pushPalacePrismCaster(unitCylOccluder, 0, cupTopY + 1.55, 0, cupR * 1.85, 2.5, cupR * 1.85);
         addCyl(0.08, 0.32, 3.6, 8, 0, cupTopY + 4.4, 0, mats.agedBrass);
+        pushPalacePrismCaster(unitCylOccluder, 0, cupTopY + 4.4, 0, 0.48, 3.6, 0.48);
         const orbGeo = regTmp(new THREE.SphereGeometry(0.56, 10, 8));
         const orbMesh = new THREE.Mesh(orbGeo, mats.agedBrass);
         orbMesh.position.set(toLX(0), cupTopY + 3.2, toLZ(0));
@@ -1465,6 +1645,8 @@ export function createBotanicalGardensGenerator(
           addBox(cellW - 0.04, 0.18, 0.18, mx, WALL_EAVE_Y + ridgeH + 0.04, mz, whiteIronMat);
           addBox(0.20, 0.26, cellD - 0.04, mx - cellW * 0.5, WALL_EAVE_Y + 0.04, mz, whiteIronMat);
           addBox(cellW - 0.04, 0.22, 0.20, mx, WALL_EAVE_Y + 0.04, mz - cellD * 0.5, whiteIronMat);
+          pushPalaceBoxCaster(0.20, 0.26, cellD - 0.04, mx - cellW * 0.5, WALL_EAVE_Y + 0.04, mz);
+          pushPalaceBoxCaster(cellW - 0.04, 0.22, 0.20, mx, WALL_EAVE_Y + 0.04, mz - cellD * 0.5);
         }
       }
     }
@@ -1519,6 +1701,11 @@ export function createBotanicalGardensGenerator(
         spray.position.set(toLX(fx), FLOOR_Y + 3.55, toLZ(fz));
         surfaceGroup.add(spray);
       }
+
+      // Fountain rim & tiered bowls shadow casters
+      pushPalacePrismCaster(unitCylOccluder, fx, FLOOR_Y + 0.30, fz, (radius + 0.48) * 2, 0.58, (radius + 0.48) * 2);
+      pushPalacePrismCaster(unitCylOccluder, fx, FLOOR_Y + 2.08, fz, 3.4, 0.44, 3.4);
+      pushPalacePrismCaster(unitCylOccluder, fx, FLOOR_Y + 2.4, fz, 1.1, 3.1, 1.1);
 
       addPalaceCollider(fx, fz, radius + 0.35, radius + 0.35, 2.2);
       pushLightAnchor(lightAnchors, cx, cz, 0, toLX(fx), FLOOR_Y + 4.3, toLZ(fz), 0xffe4aa, 14, 24, 1.35, fx * 0.1, false);
@@ -1595,7 +1782,7 @@ export function createBotanicalGardensGenerator(
       return true;
     };
 
-    // Helper: builds a towering lush tropical Palm Tree (ringed curved trunk + 12 arching fronds!)
+    // Helper: builds a towering lush tropical Palm Tree (ringed curved trunk + 12 arching fronds + shadows!)
     const placePalmTree = (px: number, pz: number, baseY: number, height: number) => {
       const segs = 4;
       const leanAngle = rng() * Math.PI * 2;
@@ -1611,24 +1798,44 @@ export function createBotanicalGardensGenerator(
         const nextZ = curZ + Math.sin(leanAngle) * stepLean;
         const radScale = 1.0 - t * 0.42;
         const tilt = Math.atan2(stepLean, segH);
+        const midX = (curX + nextX) * 0.5;
+        const midY = curY + segH * 0.5;
+        const midZ = (curZ + nextZ) * 0.5;
+        const rx = Math.sin(leanAngle) * tilt;
+        const rz = -Math.cos(leanAngle) * tilt;
         pushMatrix(
           trunkMats,
-          toLX((curX + nextX) * 0.5),
-          curY + segH * 0.5,
-          toLZ((curZ + nextZ) * 0.5),
+          toLX(midX),
+          midY,
+          toLZ(midZ),
           radScale,
           segH * 1.06,
           radScale,
-          Math.sin(leanAngle) * tilt,
+          rx,
           0,
-          -Math.cos(leanAngle) * tilt
+          rz
         );
+        // Cast crisp curved trunk shadows on alternating pairs (covers full trunk height smoothly!)
+        if (s % 2 === 0) {
+          pushPalacePrismCaster(
+            trunkOccluder,
+            midX,
+            curY + segH,
+            midZ,
+            radScale * 0.95,
+            segH * 2.05,
+            radScale * 0.95,
+            rx,
+            0,
+            rz
+          );
+        }
         curX = nextX;
         curZ = nextZ;
         curY += segH;
       }
 
-      // Crown of 12 radiating two-tier feathery palm fronds
+      // Crown of 12 radiating two-tier feathery palm fronds (YXZ order -> symmetrical radial pitch!)
       const frondCount = 12;
       const crownScale = 0.85 + Math.min(0.65, height * 0.04);
       for (let f = 0; f < frondCount; f++) {
@@ -1646,12 +1853,21 @@ export function createBotanicalGardensGenerator(
           crownScale * (0.92 + rng() * 0.28),
           pitch,
           yaw,
-          (rng() - 0.5) * 0.15
+          (rng() - 0.5) * 0.15,
+          'YXZ'
         );
+      }
+
+      // Radiating starburst palm-frond shadow crown (4 crossed arched frond blades!)
+      const frondSpan = 5.4 * crownScale;
+      const frondW = 0.85 * crownScale;
+      for (let b = 0; b < 4; b++) {
+        const bYaw = (b / 4) * Math.PI + leanAngle * 0.5;
+        pushPalaceBoxCaster(frondW, 0.22, frondSpan, curX, curY + 0.18, curZ, 0, bYaw, 0);
       }
     };
 
-    // Helper: builds a dense multi-canopy tropical Rainforest Banyan / Fig Tree
+    // Helper: builds a dense multi-canopy tropical Rainforest Banyan / Fig Tree with lush canopy shadows
     const placeTropicalTree = (px: number, pz: number, baseY: number, height: number) => {
       const trunkH = height * 0.56;
       const trunkRad = 0.72 + (height / 14.0) * 0.55;
@@ -1667,6 +1883,8 @@ export function createBotanicalGardensGenerator(
         rng() * Math.PI * 2,
         (rng() - 0.5) * 0.08
       );
+      pushPalacePrismCaster(trunkOccluder, px, baseY + trunkH * 0.5, pz, trunkRad, trunkH, trunkRad);
+
       // 5–7 dense overlapping multi-tone emerald/jade/lime foliage crowns
       const crownR = 1.9 + height * 0.16;
       const topY = baseY + trunkH + crownR * 0.45;
@@ -1676,13 +1894,16 @@ export function createBotanicalGardensGenerator(
         const offR = c === 0 ? 0 : crownR * (0.45 + rng() * 0.35);
         const cyOff = c === 0 ? crownR * 0.42 : (rng() - 0.25) * crownR * 0.55;
         const sc = (c === 0 ? 1.15 : 0.72 + rng() * 0.35) * crownR * 0.62;
+        const cpx = px + Math.cos(a) * offR;
+        const cpy = topY + cyOff;
+        const cpz = pz + Math.sin(a) * offR;
         const target =
           c % 3 === 0 ? canopyEmeraldMats : c % 3 === 1 ? canopyJadeMats : canopyLimeMats;
         pushMatrix(
           target,
-          toLX(px + Math.cos(a) * offR),
-          topY + cyOff,
-          toLZ(pz + Math.sin(a) * offR),
+          toLX(cpx),
+          cpy,
+          toLZ(cpz),
           sc * 1.12,
           sc * 0.86,
           sc * 1.08,
@@ -1690,10 +1911,14 @@ export function createBotanicalGardensGenerator(
           rng() * Math.PI * 2,
           rng() * 0.5
         );
+        // Cast lobed tree canopy shadow for central crown + 2 outer lobes
+        if (c === 0 || c === 2 || c === 4) {
+          pushPalacePrismCaster(canopyOccluder, cpx, cpy, cpz, sc * 1.18, sc * 1.35, sc * 1.18);
+        }
       }
     };
 
-    // Helper: lush dense fern & broad-leaf tropical rosette cluster
+    // Helper: lush dense fern & broad-leaf tropical rosette cluster (YXZ radial pitch + shadow!)
     const placeFernCluster = (px: number, pz: number, baseY: number, scale: number) => {
       const leaves = 6;
       for (let i = 0; i < leaves; i++) {
@@ -1709,28 +1934,51 @@ export function createBotanicalGardensGenerator(
           scale * (0.9 + rng() * 0.35),
           pitch,
           yaw,
-          0
+          0,
+          'YXZ'
+        );
+      }
+      if (scale >= 0.78) {
+        pushPalacePrismCaster(
+          fernOccluder,
+          px,
+          baseY + 0.55 * scale,
+          pz,
+          scale * 1.45,
+          scale * 1.35,
+          scale * 1.45
         );
       }
     };
 
     // Helper: vibrant tropical flower bush (hibiscus, orchid, bird-of-paradise, or agapanthus)
-    const placeFlowerPatch = (px: number, pz: number, baseY: number, paletteIdx: number) => {
+    const placeFlowerPatch = (
+      px: number,
+      pz: number,
+      baseY: number,
+      paletteIdx: number,
+      castBushShadow = false
+    ) => {
       const flowerPools = [hibiscusMats, orchidMats, birdOfParadiseMats, agapanthusMats];
       const pool = flowerPools[paletteIdx % flowerPools.length];
       // Green foliage cushion beneath blooms
+      const bushRad = 0.72 + rng() * 0.35;
+      const bushH = 0.44 + rng() * 0.2;
       pushMatrix(
         canopyJadeMats,
         toLX(px),
         baseY + 0.32,
         toLZ(pz),
-        0.72 + rng() * 0.35,
-        0.44 + rng() * 0.2,
-        0.72 + rng() * 0.35,
+        bushRad,
+        bushH,
+        bushRad,
         0,
         rng() * Math.PI * 2,
         0
       );
+      if (castBushShadow) {
+        pushPalacePrismCaster(canopyOccluder, px, baseY + 0.38, pz, bushRad * 0.92, bushH * 1.35, bushRad * 0.92);
+      }
       // 3–4 colorful blossom clusters crowning the bush
       for (let b = 0; b < 4; b++) {
         const ba = (b / 4) * Math.PI * 2 + rng() * 0.6;
@@ -1756,8 +2004,9 @@ export function createBotanicalGardensGenerator(
       const bed = beds[bi];
       const bedH = 0.42;
       const bedTopY = FLOOR_Y + bedH;
-      // Crisp white-stone border curb + rich dark soil mound (staggered heights -> zero coplanar!)
-      addBox(bed.w + 0.56, bedH, bed.d + 0.56, bed.px, FLOOR_Y + bedH * 0.5 + 0.005, bed.pz, ivoryStoneMat);
+      // Crisp white-stone border curb + rich dark soil mound (grounded cleanly to FLOOR_Y!)
+      addBox(bed.w + 0.56, bedH, bed.d + 0.56, bed.px, FLOOR_Y + bedH * 0.5, bed.pz, ivoryStoneMat);
+      pushPalaceBoxCaster(bed.w + 0.56, bedH, bed.d + 0.56, bed.px, FLOOR_Y + bedH * 0.5, bed.pz);
       addBox(bed.w, 0.08, bed.d, bed.px, bedTopY + 0.02, bed.pz, darkSoilMat);
       addBox(bed.w - 0.5, 0.05, bed.d - 0.5, bed.px, bedTopY + 0.07, bed.pz, mossTurfMat);
 
@@ -1810,6 +2059,7 @@ export function createBotanicalGardensGenerator(
 
       // Lush dense fern & vibrant tropical flower border framing every bed!
       const perimStep = 2.15;
+      let patchIdx = 0;
       for (let ox = -bed.w * 0.5 + 0.8; ox <= bed.w * 0.5 - 0.7; ox += perimStep) {
         for (const szSide of [-1, 1] as const) {
           const fx = bed.px + ox + (rng() - 0.5) * 0.5;
@@ -1817,7 +2067,13 @@ export function createBotanicalGardensGenerator(
           if (!isInsidePalaceFootprint(fx, fz, 1.6)) continue;
           if (!isClearOfSubwayAndWalks(fx, fz, 0.2)) continue;
           placeFernCluster(fx, fz, bedTopY + 0.08, 0.65 + rng() * 0.35);
-          placeFlowerPatch(fx + (rng() - 0.5) * 0.4, fz, bedTopY + 0.06, bi + Math.floor(rng() * 4));
+          placeFlowerPatch(
+            fx + (rng() - 0.5) * 0.4,
+            fz,
+            bedTopY + 0.06,
+            bi + Math.floor(rng() * 4),
+            patchIdx++ % 3 === 0
+          );
         }
       }
       for (let oz = -bed.d * 0.5 + 1.6; oz <= bed.d * 0.5 - 1.5; oz += perimStep) {
@@ -1826,7 +2082,13 @@ export function createBotanicalGardensGenerator(
           const fz = bed.pz + oz + (rng() - 0.5) * 0.5;
           if (!isInsidePalaceFootprint(fx, fz, 1.6)) continue;
           if (!isClearOfSubwayAndWalks(fx, fz, 0.2)) continue;
-          placeFlowerPatch(fx, fz, bedTopY + 0.06, bi + 2 + Math.floor(rng() * 4));
+          placeFlowerPatch(
+            fx,
+            fz,
+            bedTopY + 0.06,
+            bi + 2 + Math.floor(rng() * 4),
+            patchIdx++ % 3 === 0
+          );
         }
       }
 
@@ -1852,7 +2114,8 @@ export function createBotanicalGardensGenerator(
     for (let oi = 0; oi < outerBeds.length; oi++) {
       const ob = outerBeds[oi];
       if (!isClearOfSubwayAndWalks(ob.px, ob.pz, 0.6)) continue;
-      addBox(ob.w + 0.4, 0.34, ob.d + 0.4, ob.px, FLOOR_Y + 0.175, ob.pz, ivoryStoneMat);
+      addBox(ob.w + 0.4, 0.34, ob.d + 0.4, ob.px, FLOOR_Y + 0.17, ob.pz, ivoryStoneMat);
+      pushPalaceBoxCaster(ob.w + 0.4, 0.34, ob.d + 0.4, ob.px, FLOOR_Y + 0.17, ob.pz);
       addBox(ob.w, 0.06, ob.d, ob.px, FLOOR_Y + 0.36, ob.pz, mossTurfMat);
       const count = Math.max(4, Math.floor(Math.max(ob.w, ob.d) / 2.6));
       for (let k = 0; k < count; k++) {
@@ -1860,25 +2123,37 @@ export function createBotanicalGardensGenerator(
         const fx = ob.px + (ob.w > ob.d ? t * (ob.w - 1.4) : (rng() - 0.5) * 1.4);
         const fz = ob.pz + (ob.d > ob.w ? t * (ob.d - 1.4) : (rng() - 0.5) * 1.4);
         if (!isClearOfSubwayAndWalks(fx, fz, 0.4)) continue;
-        placeFlowerPatch(fx, fz, FLOOR_Y + 0.38, oi + k);
+        placeFlowerPatch(fx, fz, FLOOR_Y + 0.38, oi + k, k % 2 === 0);
         if (k % 3 === 1 && !isInMonorailClearance(fx, fz, 2.2)) {
           placePalmTree(fx, fz, FLOOR_Y + 0.38, 6.5 + rng() * 3.5);
         }
       }
     }
 
-    // Victorian white-iron conservatory benches & globe lamp posts along the interior dome promenade!
+    // Victorian white-iron conservatory benches along the interior dome promenade!
     for (const [bpx, bpz, bRot] of [
       [qX * 19.5, qZ * 5.2, 0],
       [qX * 30.0, qZ * 5.8, 0],
       [qX * 10.5, qZ * 28.0, Math.PI * 0.5],
     ] as const) {
       if (!isClearOfSubwayAndWalks(bpx, bpz, 0.9)) continue;
-      // White-iron & mahogany garden bench
+      // White-iron & mahogany garden bench (proper local-to-world backrest & leg offsets!)
       addBox(2.2, 0.10, 0.56, bpx, FLOOR_Y + 0.48, bpz, mats.mahoganyWood, 0, bRot, 0);
-      addBox(2.2, 0.46, 0.08, bpx, FLOOR_Y + 0.78, bpz + (bRot === 0 ? -0.24 : 0), mats.mahoganyWood, 0, bRot, 0);
+      addBox(
+        2.2,
+        0.46,
+        0.08,
+        bpx + (bRot === 0 ? 0 : -0.24),
+        FLOOR_Y + 0.78,
+        bpz + (bRot === 0 ? -0.24 : 0),
+        mats.mahoganyWood,
+        0,
+        bRot,
+        0
+      );
       addBox(0.10, 0.48, 0.54, bpx - (bRot === 0 ? 0.92 : 0), FLOOR_Y + 0.24, bpz - (bRot === 0 ? 0 : 0.92), whiteIronMat, 0, bRot, 0);
       addBox(0.10, 0.48, 0.54, bpx + (bRot === 0 ? 0.92 : 0), FLOOR_Y + 0.24, bpz + (bRot === 0 ? 0 : 0.92), whiteIronMat, 0, bRot, 0);
+      pushPalaceBoxCaster(2.2, 0.78, 0.58, bpx, FLOOR_Y + 0.39, bpz, 0, bRot, 0);
     }
 
     // =========================================================================
