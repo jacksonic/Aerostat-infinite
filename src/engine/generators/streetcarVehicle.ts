@@ -506,12 +506,6 @@ export function createStreetcarSystem(
   addBodyBox(0.08, 0.10, 0.24, BODY_HALF_X + 1.515, 1.60 + LIFT, 0, brassMat);
   addBodyBox(0.05, 0.04, 0.44, BODY_HALF_X + 1.488, 1.62 + LIFT, 0, chromeMat);
 
-  // Cream-White & Chrome curved Art Deco front V-wings flanking headlight
-  for (const side of [-1, 1] as const) {
-    addBodyBox(0.28, 0.09, 0.98, 7.94, 1.46 + LIFT, side * 0.68, whiteMat, side * 0.28, side * -0.52, 0);
-    addBodyBox(0.24, 0.04, 0.92, 7.97, 1.46 + LIFT, side * 0.68, chromeMat, side * 0.28, side * -0.52, 0);
-  }
-
   // Vertical brass exterior boarding grab rail right beside front right doorway
   addBodyCyl(0.022, 0.022, 1.45, 8, STREETCAR_DOOR_FRONT_X + 0.96, 1.62 + LIFT, 1.54, brassMat);
   for (const gy of [0.95 + LIFT, 2.29 + LIFT]) {
