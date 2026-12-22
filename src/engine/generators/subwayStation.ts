@@ -2552,9 +2552,9 @@ export function createSubwayStationGenerator(
       surfaceRotGroup.add(railL, railR, railBack, topL, topR, topBack);
 
       colliders.push(
-        localBoxToWorldAABB(cx, cz, rotSteps, stairMinX - 0.12, stairMidZ, 0.28, 5.7, 2.0, -0.2),
-        localBoxToWorldAABB(cx, cz, rotSteps, stairMaxX + 0.12, stairMidZ, 0.28, 5.7, 2.0, -0.2),
-        localBoxToWorldAABB(cx, cz, rotSteps, stairCenterX, stairBotZ + 0.15, 2.5, 0.28, 2.0, -0.2)
+        localBoxToWorldAABB(cx, cz, rotSteps, stairMinX - 0.16, stairMidZ, 0.16, 5.5, 2.0, -0.2),
+        localBoxToWorldAABB(cx, cz, rotSteps, stairMaxX + 0.16, stairMidZ, 0.16, 5.5, 2.0, -0.2),
+        localBoxToWorldAABB(cx, cz, rotSteps, stairCenterX, stairBotZ + 0.22, 2.4, 0.16, 2.0, -0.2)
       );
 
       const pillarGeo = new THREE.BoxGeometry(0.42, 3.65, 0.42);
@@ -2690,8 +2690,8 @@ export function createSubwayStationGenerator(
     }
 
     colliders.push(
-      localBoxToWorldAABB(cx, cz, rotSteps, stairMinX - 0.2, stairMidZ, 0.25, 5.6, -0.2, -6.8),
-      localBoxToWorldAABB(cx, cz, rotSteps, stairMaxX + 0.2, stairMidZ, 0.25, 5.6, -0.2, -6.8),
+      localBoxToWorldAABB(cx, cz, rotSteps, stairMinX - 0.20, stairMidZ, 0.20, 5.5, -0.2, -6.8),
+      localBoxToWorldAABB(cx, cz, rotSteps, stairMaxX + 0.20, stairMidZ, 0.20, 5.5, -0.2, -6.8),
       localBoxToWorldAABB(cx, cz, rotSteps, -23.5, -11.2, 0.7, 0.35, -0.8, -7.5),
       localBoxToWorldAABB(cx, cz, rotSteps, -3.5, -11.2, 15.7, 0.35, -0.8, -7.5),
       localBoxToWorldAABB(cx, cz, rotSteps, 20.5, -11.2, 3.9, 0.35, -0.8, -7.5),
@@ -3860,13 +3860,13 @@ export function createSubwayStationGenerator(
     }
 
     rec.colliders.push(
-      // Surface stair railings
-      localBoxToWorldAABB(cx, cz, 0, 13.1, -24.7, 5.7, 0.28, 2.0, -0.2),
-      localBoxToWorldAABB(cx, cz, 0, 13.1, -20.1, 5.7, 0.28, 2.0, -0.2),
-      localBoxToWorldAABB(cx, cz, 0, 7.48, -22.4, 0.28, 2.5, 2.0, -0.2),
+      // Surface stair railings (inner faces flush with underground stairwell walls at z = -24.6 / -20.2)
+      localBoxToWorldAABB(cx, cz, 0, 13.1, -24.76, 5.5, 0.16, 2.0, -0.2),
+      localBoxToWorldAABB(cx, cz, 0, 13.1, -20.04, 5.5, 0.16, 2.0, -0.2),
+      localBoxToWorldAABB(cx, cz, 0, 7.38, -22.4, 0.16, 2.4, 2.0, -0.2),
       // Underground stairwell & under-street entry walls
-      localBoxToWorldAABB(cx, cz, 0, 13.1, -24.76, 5.6, 0.25, -0.2, -6.8),
-      localBoxToWorldAABB(cx, cz, 0, 13.1, -20.04, 5.6, 0.25, -0.2, -6.8),
+      localBoxToWorldAABB(cx, cz, 0, 13.1, -24.80, 5.5, 0.20, -0.2, -6.8),
+      localBoxToWorldAABB(cx, cz, 0, 13.1, -20.00, 5.5, 0.20, -0.2, -6.8),
       localBoxToWorldAABB(cx, cz, 0, 3.0, -27.6, 0.25, 7.4, -1.5, -7.5),
       localBoxToWorldAABB(cx, cz, 0, 7.8, -29.8, 0.25, 5.2, -1.5, -7.5),
       localBoxToWorldAABB(cx, cz, 0, 5.4, -20.0, 2.5, 0.25, -1.5, -7.5)
