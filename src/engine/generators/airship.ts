@@ -2840,15 +2840,15 @@ function buildDistantOceanColossus(
   gondola.position.set(0, -colossusMaxR - 4, 38);
   root.add(gondola);
 
-  // Glowing amber window strips along port & starboard sides of the ventral gondola
-  const winStripGeo = new THREE.BoxGeometry(21.2, 3.6, 175);
+  // Fine glowing amber window strips along port & starboard sides of the ventral gondola
+  const winStripGeo = new THREE.BoxGeometry(20.4, 1.4, 168);
   sharedGeos.push(winStripGeo);
   const winStrip = registerMesh(new THREE.Mesh(winStripGeo, windowGlowMat));
   winStrip.position.set(0, -colossusMaxR - 3.5, 42);
   root.add(winStrip);
 
   // Secondary aft keel lights
-  const aftKeelWinGeo = new THREE.BoxGeometry(10, 2.8, 70);
+  const aftKeelWinGeo = new THREE.BoxGeometry(6.5, 1.1, 52);
   sharedGeos.push(aftKeelWinGeo);
   const aftKeelWin = registerMesh(new THREE.Mesh(aftKeelWinGeo, windowGlowMat));
   aftKeelWin.position.set(0, -colossusMaxR * 0.92, -145);
@@ -2871,19 +2871,19 @@ function buildDistantOceanColossus(
     root.add(nac);
   }
 
-  // Navigation beacons (port red, starboard green, nose & blinking dorsal/stern beacons)
-  const beaconGeo = new THREE.SphereGeometry(3.2, 6, 6);
+  // Fine navigation beacons (port red, starboard green, nose & blinking dorsal/stern beacons)
+  const beaconGeo = new THREE.SphereGeometry(1.35, 6, 6);
   sharedGeos.push(beaconGeo);
   const portBeacon = registerMesh(new THREE.Mesh(beaconGeo, redBeaconMat));
-  portBeacon.position.set(-colossusMaxR - 3, 0, 120);
+  portBeacon.position.set(-colossusMaxR - 1.5, 0, 120);
   const stbdBeacon = registerMesh(new THREE.Mesh(beaconGeo, greenBeaconMat));
-  stbdBeacon.position.set(colossusMaxR + 3, 0, 120);
+  stbdBeacon.position.set(colossusMaxR + 1.5, 0, 120);
   const noseBeacon = registerMesh(new THREE.Mesh(beaconGeo, whiteBeaconMat));
-  noseBeacon.position.set(0, 0, colossusHalfLen + 11);
+  noseBeacon.position.set(0, 0, colossusHalfLen + 9.5);
   const dorsalBeacon = registerMesh(new THREE.Mesh(beaconGeo, redBeaconMat));
-  dorsalBeacon.position.set(0, colossusMaxR + 4, 20);
+  dorsalBeacon.position.set(0, colossusMaxR + 2.2, 20);
   const sternBeacon = registerMesh(new THREE.Mesh(beaconGeo, whiteBeaconMat));
-  sternBeacon.position.set(0, 4, -colossusHalfLen - 4);
+  sternBeacon.position.set(0, 3, -colossusHalfLen - 2.5);
   root.add(portBeacon, stbdBeacon, noseBeacon, dorsalBeacon, sternBeacon);
 
   const blinkingBeacons: THREE.Mesh[] = [dorsalBeacon, sternBeacon];
@@ -2906,8 +2906,8 @@ function buildDistantOceanColossus(
   escortHullGeo.rotateX(Math.PI / 2);
   const escortFinGeo = new THREE.BoxGeometry(0.8, 8.5, 13);
   const escortGondolaGeo = new THREE.BoxGeometry(3.4, 3.0, 19);
-  const escortWinGeo = new THREE.BoxGeometry(3.8, 1.0, 15);
-  const escortBeaconGeo = new THREE.SphereGeometry(1.1, 6, 6);
+  const escortWinGeo = new THREE.BoxGeometry(3.55, 0.42, 13);
+  const escortBeaconGeo = new THREE.SphereGeometry(0.5, 6, 6);
   sharedGeos.push(escortHullGeo, escortFinGeo, escortGondolaGeo, escortWinGeo, escortBeaconGeo);
 
   const escortSpecs = [
@@ -3837,8 +3837,8 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       const cy = 240 + Math.sin(elapsed * 0.14) * 3.5;
       oceanColossus.group.position.set(cx, cy, cz);
 
-      // Pointing toward the city (-Z = Math.PI) and turning slowly from +45 deg to -45 deg over 3 minutes (180s)
-      const turnOffset = (Math.PI / 4) * Math.cos((elapsed / 180) * Math.PI);
+      // Pointing toward the city (-Z = Math.PI) and turning slowly from +25 deg to -25 deg over 3 minutes (180s)
+      const turnOffset = ((25 * Math.PI) / 180) * Math.cos((elapsed / 180) * Math.PI);
       oceanColossus.group.rotation.set(
         Math.sin(elapsed * 0.09) * 0.008,
         Math.PI + turnOffset,
