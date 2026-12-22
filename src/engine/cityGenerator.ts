@@ -1470,7 +1470,7 @@ export function createCityGenerator(
     if (redYardY !== null) {
       return redYardY;
     }
-    const beachY = getCountryBeachGroundHeightAt(x, z);
+    const beachY = getCountryBeachGroundHeightAt(x, z, currentFootY);
     if (beachY !== null) {
       return beachY;
     }

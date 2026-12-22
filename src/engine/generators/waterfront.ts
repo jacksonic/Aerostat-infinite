@@ -30,11 +30,13 @@ import {
   buildInstancedMeshFromMatrices,
   getCityZone,
   isDiagonalRedLineTerminusStub,
+  isGreenLineSubwayBlock,
   isYellowMonorailBlock,
   localBoxToWorldAABB,
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
+import { isGreenYardBlock } from './greenYardPath';
 import { pushRedLoopSurfaceCasters } from './redLineLoop';
 import {
   appendBoxWithMonorailTunnel,
@@ -155,13 +157,24 @@ function evalCountryBeachY(wx: number, lz: number, bx: number, bz: number): numb
   return THREE.MathUtils.lerp(COUNTRY_BEACH_WATER_Y, COUNTRY_BEACH_SEA_Y, tSea);
 }
 
-export function getCountryBeachGroundHeightAt(x: number, z: number): number | null {
+export function getCountryBeachGroundHeightAt(
+  x: number,
+  z: number,
+  currentFootY = 0
+): number | null {
   const bx = Math.round(x / GRID_STEP);
   const bz = Math.round(z / GRID_STEP);
   if (bz !== WATERFRONT_BZ) return null;
   if (getCityZone(bx, bz) !== 'country') return null;
   const lx = x - bx * GRID_STEP;
   const lz = z - bz * GRID_STEP;
+  const hasSubwayEntry =
+    bx % 2 === 0 && !isGreenYardBlock(bx, bz - 1) && isGreenLineSubwayBlock(bx, bz - 1);
+  if (hasSubwayEntry) {
+    // Keep the subway entrance stairwell & underground connecting passage walkable without beach-height clamping
+    if (lx >= 7.2 && lx <= 19.0 && lz >= -25.2 && lz <= -19.8) return null;
+    if (currentFootY < -0.25 && lz < -14.0) return null;
+  }
   const westIsMidtown = getCityZone(bx - 1, bz) === 'midtown';
   const eastIsMidtown = getCityZone(bx + 1, bz) === 'midtown';
   if ((westIsMidtown && lx <= -28.0) || (eastIsMidtown && lx >= 28.0)) {
@@ -752,14 +765,17 @@ export function createWaterfrontGenerator(
       const buildBeachStripGeo = (
         zNearFn: (wx: number) => number,
         zFarFn: (wx: number) => number,
-        zMidFn?: (wx: number) => number
+        zMidFn?: (wx: number) => number,
+        x0 = beachStartX,
+        x1 = beachEndX
       ): THREE.BufferGeometry => {
         const positions: number[] = [];
         const uvs: number[] = [];
         const indices: number[] = [];
         const rows = zMidFn ? 3 : 2;
-        for (let i = 0; i <= beachSegs; i++) {
-          const lx = THREE.MathUtils.lerp(beachStartX, beachEndX, i / beachSegs);
+        const segs = Math.max(4, Math.round(((x1 - x0) / Math.max(1, beachW)) * beachSegs));
+        for (let i = 0; i <= segs; i++) {
+          const lx = THREE.MathUtils.lerp(x0, x1, i / segs);
           const wx = cx + lx;
           const zs = zMidFn ? [zNearFn(wx), zMidFn(wx), zFarFn(wx)] : [zNearFn(wx), zFarFn(wx)];
           for (let r = 0; r < rows; r++) {
@@ -769,7 +785,7 @@ export function createWaterfrontGenerator(
             uvs.push(wx / 10.0, (cz + lz) / 10.0);
           }
         }
-        for (let i = 0; i < beachSegs; i++) {
+        for (let i = 0; i < segs; i++) {
           for (let r = 0; r < rows - 1; r++) {
             const a = i * rows + r;
             const b = i * rows + r + 1;
@@ -786,12 +802,36 @@ export function createWaterfrontGenerator(
         return geo;
       };
 
-      const bluffGeo = buildBeachStripGeo(
-        () => -35.0,
-        (wx) => getCountryBeachProfile(wx, bx, bz).zBluff
-      );
-      tmpGeos.push(bluffGeo);
-      bakeGroup.add(new THREE.Mesh(bluffGeo, coastBluffGrassMat));
+      if (hasSouthSubwayEntry) {
+        // Cut out the south subway entrance stairwell (x ∈ [7.6, 18.6], z ∈ [-24.6, -20.2]) cleanly from the bluff grass
+        const hMinX = 7.6;
+        const hMaxX = 18.6;
+        const hMinZ = -24.6;
+        const hMaxZ = -20.2;
+        const addBluffPiece = (
+          x0: number,
+          x1: number,
+          zNear: (wx: number) => number,
+          zFar: (wx: number) => number
+        ) => {
+          if (x1 - x0 <= 0.05) return;
+          const g = buildBeachStripGeo(zNear, zFar, undefined, x0, x1);
+          tmpGeos.push(g);
+          bakeGroup.add(new THREE.Mesh(g, coastBluffGrassMat));
+        };
+        addBluffPiece(beachStartX, hMinX, () => -35.0, (wx) => getCountryBeachProfile(wx, bx, bz).zBluff);
+        addBluffPiece(hMaxX, beachEndX, () => -35.0, (wx) => getCountryBeachProfile(wx, bx, bz).zBluff);
+        addBluffPiece(hMinX, hMaxX, () => -35.0, () => hMinZ);
+        addBluffPiece(hMinX, hMaxX, () => hMaxZ, (wx) => getCountryBeachProfile(wx, bx, bz).zBluff);
+        pushSouthSubwaySurfaceCasters(staticCasters, cx, cz);
+      } else {
+        const bluffGeo = buildBeachStripGeo(
+          () => -35.0,
+          (wx) => getCountryBeachProfile(wx, bx, bz).zBluff
+        );
+        tmpGeos.push(bluffGeo);
+        bakeGroup.add(new THREE.Mesh(bluffGeo, coastBluffGrassMat));
+      }
 
       // Continuous Textured Beach Sand (smoothly blends dry golden sand -> damp shore -> wet tidal sand -> dark seabed into water!)
       const sandPositions: number[] = [];
@@ -1066,8 +1106,12 @@ export function createWaterfrontGenerator(
         const gz = -31.0 + rng() * Math.max(12.0, gProf.zBluff + 35.0);
         const gy = beachYAt(gx, gz);
         const gs = 0.75 + rng() * 0.9;
+        const rotX = (rng() - 0.5) * 0.18;
+        const rotY = rng() * 6.28;
+        const rotZ = (rng() - 0.5) * 0.18;
+        if (hasSouthSubwayEntry && gx >= 5.5 && gx <= 21.0 && gz >= -27.5 && gz <= -18.0) continue;
         _coastDummy.position.set(gx, gy + 0.35 * gs, gz);
-        _coastDummy.rotation.set((rng() - 0.5) * 0.18, rng() * 6.28, (rng() - 0.5) * 0.18);
+        _coastDummy.rotation.set(rotX, rotY, rotZ);
         _coastDummy.scale.set(gs * 1.15, gs, gs * 1.15);
         _coastDummy.updateMatrix();
         tuftMats.push(_coastDummy.matrix.clone());
