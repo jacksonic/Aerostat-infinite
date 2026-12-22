@@ -300,6 +300,14 @@ export function createCityGenerator(
   const cachedOpenPlazas: Array<{ x: number; z: number }> = [];
   const cachedDoorStates: DynamicHotelDoorState[] = [];
   let cargoShipsVisible = true;
+  let currentWaterMode: WaterShaderMode = 'waves';
+  let specularLightingEnabled = true;
+  const getActiveOceanMaterial = (): THREE.Material => {
+    if (currentWaterMode === 'flat') return mats.oceanWaterFlat;
+    return currentWaterMode === 'specular' && specularLightingEnabled
+      ? mats.oceanWaterSpecular
+      : mats.oceanWater;
+  };
   const cachedSurfaceOccluders: StaticOccluderRecord[] = [];
   const cachedUndergroundOccluders: StaticOccluderRecord[] = [];
   const cachedVisibleUgOccluders: StaticOccluderRecord[] = [];
@@ -468,6 +476,9 @@ export function createCityGenerator(
         key,
         hasSouthSubwayEntry
       );
+      if (rec.beachWaterMesh) {
+        rec.beachWaterMesh.material = getActiveOceanMaterial();
+      }
       if (hasSouthSubwayEntry) {
         attachSouthSubwayEntrance(rec, rng);
       }
@@ -2366,12 +2377,24 @@ export function createCityGenerator(
 
   const areCargoShipsVisible = (): boolean => cargoShipsVisible;
 
+  const syncBeachWaterMaterials = (): void => {
+    const oceanMat = getActiveOceanMaterial();
+    for (let i = 0; i < cachedBlocks.length; i++) {
+      const bw = cachedBlocks[i].beachWaterMesh;
+      if (bw) bw.material = oceanMat;
+    }
+  };
+
   const setWaterShaderMode = (mode: WaterShaderMode): void => {
+    currentWaterMode = mode;
     titanicHarbor.setWaterShaderMode(mode);
+    syncBeachWaterMaterials();
   };
 
   const setSpecularEnabled = (enabled: boolean): void => {
+    specularLightingEnabled = enabled;
     titanicHarbor.setSpecularEnabled(enabled);
+    syncBeachWaterMaterials();
   };
 
   const setFountainParticleScale = (scale: number): void => {

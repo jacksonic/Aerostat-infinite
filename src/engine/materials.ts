@@ -3690,6 +3690,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
         vec3 wp0 = (modelMatrix * vec4(position, 1.0)).xyz;
+        #ifdef USE_BUMPMAP
+          vBumpMapUv = ( bumpMapTransform * vec3( wp0.x / 1750.0, -wp0.z / 960.0, 1.0 ) ).xy;
+        #endif
         float wallCalmN = smoothstep(104.5, 114.0, wp0.z);
         float p1 = wp0.x * 0.14 + wp0.z * 0.21 - uOceanTime * 0.92;
         float p2 = -wp0.x * 0.23 + wp0.z * 0.18 - uOceanTime * 1.18;
@@ -3724,7 +3727,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         // Soft seafoam wash right along downtown/midtown seawall edge (z ~ 105), masked off in country beaches
-        float hasSeawall = 1.0 - smoothstep(2838.0, 2846.0, abs(vOceanWorldPos.x));
+        float hasSeawall = 1.0 - smoothstep(2768.0, 2774.0, abs(vOceanWorldPos.x));
         float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0)) * hasSeawall;
         float foamPulse = 0.65 + 0.35 * sin(vOceanWorldPos.x * 0.32 - uOceanTime * 1.9);
         float foam = seawallBand * foamPulse * 0.28;
@@ -3763,6 +3766,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
         vec3 wp0 = (modelMatrix * vec4(position, 1.0)).xyz;
+        #ifdef USE_BUMPMAP
+          vBumpMapUv = ( bumpMapTransform * vec3( wp0.x / 1750.0, -wp0.z / 960.0, 1.0 ) ).xy;
+        #endif
         float wallCalmN = smoothstep(104.5, 114.0, wp0.z);
         float p1 = wp0.x * 0.14 + wp0.z * 0.21 - uOceanTime * 0.92;
         float p2 = -wp0.x * 0.23 + wp0.z * 0.18 - uOceanTime * 1.18;
@@ -3804,7 +3810,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         vec3 halfV = normalize(moonDirW + viewDirW);
         float moonGlint = pow(max(dot(microN, halfV), 0.0), 42.0) * 0.42;
         float glintSparkle = smoothstep(0.62, 0.98, facet) * pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 10.0) * 0.24;
-        float hasSeawall = 1.0 - smoothstep(2838.0, 2846.0, abs(vOceanWorldPos.x));
+        float hasSeawall = 1.0 - smoothstep(2768.0, 2774.0, abs(vOceanWorldPos.x));
         float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0)) * hasSeawall;
         float foamPulse = 0.65 + 0.35 * sin(vOceanWorldPos.x * 0.32 - uOceanTime * 1.9);
         float foam = seawallBand * foamPulse * 0.28;
@@ -3828,6 +3834,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   };
 
   let waterShaderMode: WaterShaderMode = 'waves';
+  const oceanSpecularUniform = { value: 0.0 };
 
   const beachSurf = regMat(
     new THREE.ShaderMaterial({
@@ -3839,23 +3846,27 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         THREE.UniformsLib.fog,
         {
           uOceanTime: { value: 0 },
+          uWaterFxEnabled: { value: 1.0 },
+          uOceanSpecular: { value: 0.0 },
         },
       ]),
       vertexShader: `
         #include <common>
         #include <fog_pars_vertex>
         uniform float uOceanTime;
+        uniform float uWaterFxEnabled;
         varying vec2 vSurfUv;
         varying vec3 vSurfWorldPos;
         void main() {
           vSurfUv = uv;
           vec3 pos = position;
           vec4 wp = modelMatrix * vec4(pos, 1.0);
-          float seaWeight = smoothstep(0.38, 0.85, uv.y);
-          float swell =
-            sin(wp.x * 0.14 + wp.z * 0.21 - uOceanTime * 1.15) * 0.08 +
-            sin(-wp.x * 0.23 + wp.z * 0.18 - uOceanTime * 1.45) * 0.05;
-          pos.y += swell * seaWeight;
+          // Match oceanWater vertex swell exactly so surf never dips under beachWaterMesh or disagrees with oceanMesh
+          float wallCalmV = smoothstep(104.5, 114.0, wp.z);
+          float w1 = sin(wp.x * 0.14 + wp.z * 0.21 - uOceanTime * 0.92) * 0.095;
+          float w2 = sin(-wp.x * 0.23 + wp.z * 0.18 - uOceanTime * 1.18) * 0.065;
+          float w3 = sin(wp.x * 0.37 + wp.z * 0.34 - uOceanTime * 1.55) * 0.032;
+          pos.y += (w1 + w2 + w3) * wallCalmV * uWaterFxEnabled;
           vec4 wp2 = modelMatrix * vec4(pos, 1.0);
           vSurfWorldPos = wp2.xyz;
           vec4 mvPosition = viewMatrix * wp2;
@@ -3867,6 +3878,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         #include <common>
         #include <fog_pars_fragment>
         uniform float uOceanTime;
+        uniform float uWaterFxEnabled;
+        uniform float uOceanSpecular;
         varying vec2 vSurfUv;
         varying vec3 vSurfWorldPos;
 
@@ -3887,7 +3900,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
 
         void main() {
           float wx = vSurfUv.x;
-          float t = vSurfUv.y; // 0 = upper swash reach, 0.5 = waterline, 1.0 = deep ocean seam
+          float t = vSurfUv.y; // 0 = upper swash reach, 0.5 = waterline, 1.0 = outer surf fade
 
           // Rhythmic lapping swash rolling diagonally up & down the wiggling sandy beach
           float phaseA = uOceanTime * 1.35 + wx * 0.065 + sin(wx * 0.16) * 0.9;
@@ -3915,12 +3928,13 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
           float ripple2 = exp(-pow((t - wave2Pos) / 0.042, 2.0)) *
             smoothstep(0.32, 0.80, surfNoise(vec2(wx * 1.25, t * 11.0 + uOceanTime * 0.75))) * 0.68;
 
-          // Moonlit shallow-to-deep coastal teal water + silvery moonlight ripple glint
-          vec3 shallowCol = vec3(0.12, 0.28, 0.37);
-          vec3 deepCol = vec3(0.05, 0.13, 0.20);
+          // Moonlit shallow-to-deep coastal teal water matching oceanWater tone + mode-matched glint
+          vec3 shallowCol = vec3(0.11, 0.25, 0.34);
+          vec3 deepCol = vec3(0.035, 0.10, 0.16);
           vec3 waterCol = mix(shallowCol, deepCol, deepDepth);
 
-          float glint = pow(max(0.0, sin(wx * 0.85 + vSurfWorldPos.z * 1.15 - uOceanTime * 2.0)), 5.0) * 0.22 * waterMask;
+          float glint = pow(max(0.0, sin(wx * 0.85 + vSurfWorldPos.z * 1.15 - uOceanTime * 2.0)), 5.0) *
+            0.22 * waterMask * uWaterFxEnabled * (0.25 + 0.75 * uOceanSpecular);
           vec3 foamCol = vec3(0.84, 0.92, 0.98);
 
           float totalFoam = clamp(foamLace * (0.68 + 0.32 * incomingA) + ripple2, 0.0, 0.96);
@@ -3938,14 +3952,22 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       `,
     })
   );
-  // Share the live oceanTimeUniform object directly (UniformsUtils.merge deep-clones uniform wrappers!)
+  // Share live uniform wrappers directly (UniformsUtils.merge deep-clones uniform objects!)
   beachSurf.uniforms.uOceanTime = oceanTimeUniform;
+  beachSurf.uniforms.uWaterFxEnabled = waterFxEnabledUniform;
+  beachSurf.uniforms.uOceanSpecular = oceanSpecularUniform;
+
+  const syncOceanSpecularUniform = (): void => {
+    oceanSpecularUniform.value =
+      waterShaderMode === 'specular' && highlightsEnabled ? 1.0 : 0.0;
+  };
 
   const setWaterShaderMode = (mode: WaterShaderMode): void => {
     waterShaderMode = mode;
     const animated = mode !== 'flat';
     waterFxEnabledUniform.value = animated ? 1.0 : 0.0;
     fountainWater.bumpScale = animated ? 1.45 : 0;
+    syncOceanSpecularUniform();
   };
 
   const setHighlightsEnabled = (enabled: boolean): void => {
@@ -3954,6 +3976,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     for (let i = 0; i < materials.length; i++) {
       applyHighlightStateToMaterial(materials[i], enabled);
     }
+    syncOceanSpecularUniform();
   };
 
   const updateFountainWater = (elapsed: number): void => {
@@ -6046,6 +6069,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     oceanWater,
     oceanWaterSpecular,
     oceanWaterFlat,
+    beachSurf,
     vehicleWindowGlass,
     vanBodyLambert,
     vanGlassLambert,

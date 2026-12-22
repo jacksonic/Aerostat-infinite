@@ -404,6 +404,7 @@ export interface CityBlockRecord {
   hasDiagonalTunnel?: boolean;
   hasBlueTunnel?: boolean;
   blueStation?: BlueStationZone;
+  beachWaterMesh?: THREE.Mesh;
   cargoShipGroup?: THREE.Group;
   cargoShipShadowMesh?: THREE.Mesh;
   cargoShipShadowBounds?: THREE.Box3;

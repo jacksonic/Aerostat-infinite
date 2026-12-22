@@ -752,7 +752,7 @@ export function createWaterfrontGenerator(
       // Continuous Inshore Ocean Water Surface (extends real oceanWater north into the sloping beach sand
       // so the waterline physically intersects through every wiggling cove and curve at y = -2.2!)
       const zWaterNorth = 10.0;
-      const zWaterSouth = 33.02;
+      const zWaterSouth = 33.0;
       const waterSegsX = Math.max(8, Math.round(beachW / 8.0));
       const waterSegsZ = 4;
       const waterPositions: number[] = [];
@@ -1002,6 +1002,7 @@ export function createWaterfrontGenerator(
         skyObstacles,
         artifacts,
         lightAnchors,
+        beachWaterMesh,
         shadowVolumeMesh,
         shadowVolumeBounds,
         surfaceOccluders,
