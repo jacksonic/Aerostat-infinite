@@ -779,6 +779,152 @@ export function isPlazaBlock(seed: number, bx: number, bz: number): boolean {
   return classifyBlockKind(seed, bx, bz) === 'plaza';
 }
 
+function isCountryElevatedBlock(seed: number, bx: number, bz: number): boolean {
+  // Keep beach-adjacent row (bz >= 0) and Silver Zephyr West Rail corridor (bx === -2 | -1) flat at y = 0
+  if (bz >= WATERFRONT_BZ - 1) return false;
+  if (bx === -2 || bx === -1) return false;
+  const kind = classifyBlockKind(seed, bx, bz);
+  return kind === 'farm' || kind === 'village';
+}
+
+/**
+ * Deterministic elevation offset [0.0, 2.0] meters for country blocks (farm & village).
+ * Returns 0 for downtown, midtown, waterfront, beach-adjacent blocks, and West Rail corridor.
+ */
+export function getCountryBlockElevation(seed: number, bx: number, bz: number): number {
+  if (!isCountryElevatedBlock(seed, bx, bz)) return 0;
+  // Blend broad rolling-hill waves with per-block hash variance for natural 0..2m countryside relief
+  const seedPhaseA = ((seed & 0xfff) / 4095) * Math.PI * 2;
+  const seedPhaseB = (((seed >>> 12) & 0xfff) / 4095) * Math.PI * 2;
+  const wave =
+    0.5 +
+    0.32 * Math.sin(bx * 0.42 + bz * 0.31 + seedPhaseA) +
+    0.18 * Math.cos(bx * 0.23 - bz * 0.49 + seedPhaseB);
+  const hashN = (hashCoords(seed, bx, bz, 8821) & 0xffff) / 65535;
+  const h = THREE.MathUtils.clamp(wave * 0.58 + hashN * 0.42, 0, 1) * 2.0;
+  // Keep gentle ramp-in right at the midtown-country boundary so roads never jump abruptly
+  return Math.round(h * 100) / 100;
+}
+
+/**
+ * Flat road elevation along the shared edge between two adjoining blocks:
+ * equals the exact average of the two blocks' elevations when both are country blocks,
+ * or 0 when bordering a non-country (flat asphalt/waterfront) block.
+ */
+export function getCountryEdgeRoadHeight(
+  seed: number,
+  axis: 'NS' | 'EW',
+  edgeIdx: number,
+  blockIdx: number
+): number {
+  if (axis === 'NS') {
+    const aCountry = isCountryElevatedBlock(seed, edgeIdx - 1, blockIdx);
+    const bCountry = isCountryElevatedBlock(seed, edgeIdx, blockIdx);
+    if (!aCountry || !bCountry) return 0;
+    return 0.5 * (
+      getCountryBlockElevation(seed, edgeIdx - 1, blockIdx) +
+      getCountryBlockElevation(seed, edgeIdx, blockIdx)
+    );
+  }
+  const aCountry = isCountryElevatedBlock(seed, blockIdx, edgeIdx - 1);
+  const bCountry = isCountryElevatedBlock(seed, blockIdx, edgeIdx);
+  if (!aCountry || !bCountry) return 0;
+  return 0.5 * (
+    getCountryBlockElevation(seed, blockIdx, edgeIdx - 1) +
+    getCountryBlockElevation(seed, blockIdx, edgeIdx)
+  );
+}
+
+/**
+ * Gentle intersection elevation at grid corner (ix, iz) shared by 4 adjoining blocks:
+ * equals the average of all 4 blocks when all 4 are country blocks, or 0 if any is non-country.
+ */
+export function getCountryCornerHeight(seed: number, ix: number, iz: number): number {
+  if (
+    !isCountryElevatedBlock(seed, ix - 1, iz - 1) ||
+    !isCountryElevatedBlock(seed, ix, iz - 1) ||
+    !isCountryElevatedBlock(seed, ix - 1, iz) ||
+    !isCountryElevatedBlock(seed, ix, iz)
+  ) {
+    return 0;
+  }
+  return 0.25 * (
+    getCountryBlockElevation(seed, ix - 1, iz - 1) +
+    getCountryBlockElevation(seed, ix, iz - 1) +
+    getCountryBlockElevation(seed, ix - 1, iz) +
+    getCountryBlockElevation(seed, ix, iz)
+  );
+}
+
+function smoothstep01(t: number): number {
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Continuous C1 country terrain height at any world (wx, wz):
+ * - Flat plateau at blockY inside [-29, +29]
+ * - Smooth embankment hill across [29.0 .. 31.8] evening out blockY to the road height
+ * - Flat road carriageway across [31.8 .. 35.0+] at the exact average of adjoining blocks
+ * - Gentle 9m smoothstep hill across [26.0 .. 35.0] approaching 4-way intersections
+ * Guaranteed bit-for-bit continuous across ±35 wobbly country block edges!
+ */
+export function getCountryTerrainHeightAt(seed: number, wx: number, wz: number): number {
+  const bx = Math.round(wx / GRID_STEP);
+  const bz = Math.round(wz / GRID_STEP);
+  const hBlock = getCountryBlockElevation(seed, bx, bz);
+  const hW = getCountryEdgeRoadHeight(seed, 'NS', bx, bz);
+  const hE = getCountryEdgeRoadHeight(seed, 'NS', bx + 1, bz);
+  const hN = getCountryEdgeRoadHeight(seed, 'EW', bz, bx);
+  const hS = getCountryEdgeRoadHeight(seed, 'EW', bz + 1, bx);
+  const hNW = getCountryCornerHeight(seed, bx, bz);
+  const hNE = getCountryCornerHeight(seed, bx + 1, bz);
+  const hSW = getCountryCornerHeight(seed, bx, bz + 1);
+  const hSE = getCountryCornerHeight(seed, bx + 1, bz + 1);
+
+  if (
+    hBlock === 0 &&
+    hW === 0 &&
+    hE === 0 &&
+    hN === 0 &&
+    hS === 0 &&
+    hNW === 0 &&
+    hNE === 0 &&
+    hSW === 0 &&
+    hSE === 0
+  ) {
+    return 0;
+  }
+
+  const lx = wx - bx * GRID_STEP;
+  const lz = wz - bz * GRID_STEP;
+  const ax = Math.abs(lx);
+  const az = Math.abs(lz);
+
+  if (ax <= 29.0 && az <= 29.0) {
+    return hBlock;
+  }
+
+  const hRoadX = lx < 0 ? hW : hE;
+  const hRoadZ = lz < 0 ? hN : hS;
+  const hCorner = lx < 0 ? (lz < 0 ? hNW : hSW) : (lz < 0 ? hNE : hSE);
+
+  const tx = smoothstep01((ax - 29.0) / 2.8);
+  const tz = smoothstep01((az - 29.0) / 2.8);
+  const ixT = smoothstep01((ax - 26.0) / 9.0);
+  const izT = smoothstep01((az - 26.0) / 9.0);
+
+  const hEdgeX = hRoadX + (hCorner - hRoadX) * izT;
+  const hEdgeZ = hRoadZ + (hCorner - hRoadZ) * ixT;
+
+  return (
+    (1 - tx) * (1 - tz) * hBlock +
+    tx * (1 - tz) * hEdgeX +
+    (1 - tx) * tz * hEdgeZ +
+    tx * tz * hCorner
+  );
+}
+
 /**
  * Deterministic hotel entrance rotation steps (0..3) matching buildHotelBlock in hotel.ts.
  */

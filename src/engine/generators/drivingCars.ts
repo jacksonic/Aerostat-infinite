@@ -15,7 +15,7 @@ import {
   extrudeTemplateIntoBuffer,
   sphereIntersectsCone,
 } from '../shadowVolumes';
-import { GRID_STEP, WATERFRONT_BZ } from './shared';
+import { GRID_STEP, WATERFRONT_BZ, getCountryTerrainHeightAt } from './shared';
 import { StreetcarNetwork } from './streetcarNetwork';
 import {
   HotelCarBay,
@@ -1412,7 +1412,7 @@ export function createDrivingCarSystem(
       turnIntervals: [],
       pathS: 0,
       x: bay.parkX,
-      y: bay.parkY,
+      y: bay.parkY + getCountryTerrainHeightAt(seed, bay.parkX, bay.parkZ),
       z: bay.parkZ,
       fwdX: bay.parkFwdX,
       fwdZ: bay.parkFwdZ,
@@ -1625,7 +1625,7 @@ export function createDrivingCarSystem(
             occupiedBayIds.add(pick.id);
             actor.originBay = pick;
             actor.x = pick.parkX;
-            actor.y = pick.parkY;
+            actor.y = pick.parkY + getCountryTerrainHeightAt(seed, pick.parkX, pick.parkZ);
             actor.z = pick.parkZ;
             actor.fwdX = pick.parkFwdX;
             actor.fwdZ = pick.parkFwdZ;
@@ -2184,7 +2184,7 @@ export function createDrivingCarSystem(
           actor.phase = 'PARKED_AT_HOTEL';
           actor.pathS = 0;
           actor.x = arrivedBay.parkX;
-          actor.y = arrivedBay.parkY;
+          actor.y = arrivedBay.parkY + getCountryTerrainHeightAt(seed, arrivedBay.parkX, arrivedBay.parkZ);
           actor.z = arrivedBay.parkZ;
           actor.fwdX = arrivedBay.parkFwdX;
           actor.fwdZ = arrivedBay.parkFwdZ;
@@ -2241,7 +2241,9 @@ export function createDrivingCarSystem(
       }
       actor.x = nextX;
       const wrCross = evalWestRailRoadCrossingY(seed, nextX, nextZ, 0.3);
-      actor.y = wrCross ? Math.max(_sampleScratch.y, wrCross.y) : _sampleScratch.y;
+      actor.y =
+        (wrCross ? Math.max(_sampleScratch.y, wrCross.y) : _sampleScratch.y) +
+        getCountryTerrainHeightAt(seed, nextX, nextZ);
       actor.z = nextZ;
       const baseYaw = Math.atan2(_sampleScratch.fwdX, _sampleScratch.fwdZ);
       const targetYaw = baseYaw + actor.evadeYawOffset + actor.bumpYawOffset;

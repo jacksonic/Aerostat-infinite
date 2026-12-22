@@ -50,6 +50,7 @@ import {
   WATERFRONT_BZ,
   classifyBlockKind as classifyBlockKindShared,
   createCityBuilderContext,
+  getCountryTerrainHeightAt,
   getHotelRotSteps,
   isBotanicalBlock,
   isDiagonalRedLineTerminusStub,
@@ -2008,6 +2009,13 @@ export function createCityGenerator(
     const localDz = z - cz;
     if (bz === WATERFRONT_BZ && localDx <= GRID_STEP / 2 && localDz >= 29 && localDz <= 35.05) {
       return 0.14;
+    }
+    if (rec.kind === 'farm' || rec.kind === 'village') {
+      const terrainY = getCountryTerrainHeightAt(seed, x, z);
+      if (localDx <= BLOCK_SIZE / 2 + 0.4 && Math.abs(localDz) <= BLOCK_SIZE / 2 + 0.4) {
+        return terrainY + 0.045;
+      }
+      return terrainY;
     }
     if (localDx <= BLOCK_SIZE / 2 && Math.abs(localDz) <= BLOCK_SIZE / 2) {
       return rec.kind === 'hotel' || rec.kind === 'union' ? 0.18 : 0.14;

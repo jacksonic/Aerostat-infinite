@@ -28,6 +28,8 @@ import {
   bakeGroupToParts,
   buildInstancedMeshFromMatrices,
   classifyBlockKind,
+  getCountryBlockElevation,
+  getCountryTerrainHeightAt,
   getLowriseRotSteps,
   isYellowMonorailBlock,
   isYellowMonorailNorthLoop,
@@ -552,9 +554,23 @@ export function createZoneBlocksGenerator(
     return THREE.MathUtils.clamp((smoothRand * 0.65 + wave) * 0.92 * taper, -0.88, 0.88);
   };
 
+  const sampleCountryTerrainNormal = (wx: number, wz: number): [number, number, number] => {
+    const eps = 0.25;
+    const dYdX =
+      (getCountryTerrainHeightAt(seed, wx + eps, wz) - getCountryTerrainHeightAt(seed, wx - eps, wz)) /
+      (2 * eps);
+    const dYdZ =
+      (getCountryTerrainHeightAt(seed, wx, wz + eps) - getCountryTerrainHeightAt(seed, wx, wz - eps)) /
+      (2 * eps);
+    const len = Math.hypot(dYdX, 1, dYdZ);
+    return [-dYdX / len, 1 / len, -dYdZ / len];
+  };
+
   /**
-   * Builds a 2m-segmented wobbly outer dirt/gravel road mesh at y = 0.000 that extends past
-   * the ±35 block edge and interlocks seamlessly with adjacent country blocks without coplanars.
+   * Builds a 2m-segmented wobbly outer dirt/gravel road mesh that follows the country terrain
+   * heightfield (flat roads at average height of adjoining blocks, smooth 2.8m embankment hills
+   * to each block's plateau, and gentle 9m hills on 4-way intersections) and interlocks seamlessly
+   * across ±35 wobbly edges with ZERO gaps and ZERO coplanars!
    */
   const buildWobblyCountryRoadGeo = (
     bx: number,
@@ -563,77 +579,101 @@ export function createZoneBlocksGenerator(
     cz: number
   ): THREE.BufferGeometry => {
     const half = GRID_STEP * 0.5; // 35.0
-    const innerHalf = 26.5;
     const segs = Math.round(GRID_STEP / 2); // 35 segments of 2.0m per side
-    const outerPts: Array<[number, number]> = [];
-    const innerPts: Array<[number, number]> = [];
+    // 5 radial rings: plateau inner (26.5) -> plateau edge (29.0) -> mid-hill (30.4) -> road shoulder (31.8) -> wobbly seam (35.0+w)
+    const fixedRingHalves = [26.5, 29.0, 30.4, 31.8];
+    const rings: Array<Array<[number, number]>> = fixedRingHalves.map(() => []);
+    const outerRing: Array<[number, number]> = [];
 
-    // Walk CCW viewed from +Y: West (-35,-35 -> -35,+35), South (-35,+35 -> +35,+35),
-    // East (+35,+35 -> +35,-35), North (+35,-35 -> -35,-35)
+    // Walk CCW viewed from +Y: West, South, East, North
     for (let i = 0; i < segs; i++) {
       const t = i / segs;
       const z = -half + i * 2.0;
       const w = getSharedCountryRoadEdgeWobble('NS', bx, bz, i, segs);
-      outerPts.push([-half + w, z]);
-      innerPts.push([-innerHalf, -innerHalf + t * innerHalf * 2]);
+      outerRing.push([-half + w, z]);
+      for (let ri = 0; ri < fixedRingHalves.length; ri++) {
+        const h = fixedRingHalves[ri];
+        rings[ri].push([-h, -h + t * h * 2]);
+      }
     }
     for (let i = 0; i < segs; i++) {
       const t = i / segs;
       const x = -half + i * 2.0;
       const w = getSharedCountryRoadEdgeWobble('EW', bz + 1, bx, i, segs);
-      outerPts.push([x, half + w]);
-      innerPts.push([-innerHalf + t * innerHalf * 2, innerHalf]);
+      outerRing.push([x, half + w]);
+      for (let ri = 0; ri < fixedRingHalves.length; ri++) {
+        const h = fixedRingHalves[ri];
+        rings[ri].push([-h + t * h * 2, h]);
+      }
     }
     for (let i = 0; i < segs; i++) {
       const t = i / segs;
-      const stepFromNorth = segs - i; // z goes +35 -> -35, so stepIdx along -35..+35 is segs - i
+      const stepFromNorth = segs - i;
       const z = half - i * 2.0;
       const w = getSharedCountryRoadEdgeWobble('NS', bx + 1, bz, stepFromNorth, segs);
-      outerPts.push([half + w, z]);
-      innerPts.push([innerHalf, innerHalf - t * innerHalf * 2]);
+      outerRing.push([half + w, z]);
+      for (let ri = 0; ri < fixedRingHalves.length; ri++) {
+        const h = fixedRingHalves[ri];
+        rings[ri].push([h, h - t * h * 2]);
+      }
     }
     for (let i = 0; i < segs; i++) {
       const t = i / segs;
-      const stepFromWest = segs - i; // x goes +35 -> -35, so stepIdx along -35..+35 is segs - i
+      const stepFromWest = segs - i;
       const x = half - i * 2.0;
       const w = getSharedCountryRoadEdgeWobble('EW', bz, bx, stepFromWest, segs);
-      outerPts.push([x, -half + w]);
-      innerPts.push([innerHalf - t * innerHalf * 2, -innerHalf]);
+      outerRing.push([x, -half + w]);
+      for (let ri = 0; ri < fixedRingHalves.length; ri++) {
+        const h = fixedRingHalves[ri];
+        rings[ri].push([h - t * h * 2, -h]);
+      }
     }
+    rings.push(outerRing);
 
-    const totalRing = outerPts.length;
+    const totalRing = outerRing.length;
     const positions: number[] = [];
     const normals: number[] = [];
     const uvs: number[] = [];
     const uvDiv = 14.0;
+
+    const pushVert = (lx: number, lz: number) => {
+      const wx = cx + lx;
+      const wz = cz + lz;
+      const y = getCountryTerrainHeightAt(seed, wx, wz);
+      const [nx, ny, nz] = sampleCountryTerrainNormal(wx, wz);
+      positions.push(lx, y, lz);
+      normals.push(nx, ny, nz);
+      uvs.push(wx / uvDiv, wz / uvDiv);
+    };
 
     const pushTri = (
       ax: number, az: number,
       bxp: number, bzp: number,
       cxp: number, czp: number
     ) => {
-      positions.push(ax, 0, az, bxp, 0, bzp, cxp, 0, czp);
-      normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
-      uvs.push(
-        (cx + ax) / uvDiv, (cz + az) / uvDiv,
-        (cx + bxp) / uvDiv, (cz + bzp) / uvDiv,
-        (cx + cxp) / uvDiv, (cz + czp) / uvDiv
-      );
+      pushVert(ax, az);
+      pushVert(bxp, bzp);
+      pushVert(cxp, czp);
     };
 
-    for (let i = 0; i < totalRing; i++) {
-      const j = (i + 1) % totalRing;
-      const [oax, oaz] = outerPts[i];
-      const [obx, obz] = outerPts[j];
-      const [iax, iaz] = innerPts[i];
-      const [ibx, ibz] = innerPts[j];
-      pushTri(oax, oaz, obx, obz, ibx, ibz);
-      pushTri(oax, oaz, ibx, ibz, iax, iaz);
+    for (let ri = 0; ri < rings.length - 1; ri++) {
+      const innerR = rings[ri];
+      const outerR = rings[ri + 1];
+      for (let i = 0; i < totalRing; i++) {
+        const j = (i + 1) % totalRing;
+        const [oax, oaz] = outerR[i];
+        const [obx, obz] = outerR[j];
+        const [iax, iaz] = innerR[i];
+        const [ibx, ibz] = innerR[j];
+        pushTri(oax, oaz, obx, obz, ibx, ibz);
+        pushTri(oax, oaz, ibx, ibz, iax, iaz);
+      }
     }
 
-    // Center inner quad [-26.5, +26.5]
-    pushTri(-innerHalf, -innerHalf, -innerHalf, innerHalf, innerHalf, innerHalf);
-    pushTri(-innerHalf, -innerHalf, innerHalf, innerHalf, innerHalf, -innerHalf);
+    // Center inner quad [-26.5, +26.5] at flat block elevation
+    const ih = fixedRingHalves[0];
+    pushTri(-ih, -ih, -ih, ih, ih, ih);
+    pushTri(-ih, -ih, ih, ih, ih, -ih);
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -643,9 +683,9 @@ export function createZoneBlocksGenerator(
   };
 
   /**
-   * Builds a 2m-segmented wobbly meadow turf slab (top at y = 0.045, beveled grass skirt down
-   * to y = 0.002 above the y = 0.000 dirt road) extending organically onto the dirt road shoulder
-   * while staying clear of fences (±28.5), parked cars (±30.8), and streetcar curves.
+   * Builds a 2m-segmented wobbly meadow turf slab draped over the country terrain heightfield
+   * (+0.045m above terrain top, beveled grass skirt down to +0.002m above the dirt road)
+   * extending organically onto the dirt road embankment while clearing fences (±28.5) and cars.
    */
   const buildWobblyCountryMeadowGeo = (
     bx: number,
@@ -656,9 +696,9 @@ export function createZoneBlocksGenerator(
     const half = BLOCK_SIZE * 0.5; // 29.0
     const innerHalf = 25.0;
     const segs = Math.round(BLOCK_SIZE / 2); // 29 segments of 2.0m per side
-    const topY = 0.045;
-    const skirtY = 0.002;
-    const skirtOut = 0.20;
+    const topOff = 0.045;
+    const skirtOff = 0.002;
+    const skirtOut = 0.22;
 
     const getShoulderWobble = (side: number, i: number): number => {
       if (i <= 0 || i >= segs) return 0;
@@ -670,7 +710,6 @@ export function createZoneBlocksGenerator(
       const hNext = ((hashCoords(seed, bx, bz, salt + (i + 1) * 29) & 0xffff) / 65535) * 2 - 1;
       const smooth = h0 * 0.54 + (hPrev + hNext) * 0.23;
       const wave = Math.sin(i * 0.62 + phase) * 0.36;
-      // Biased outward (+0.26m average, range [-0.28m, +0.88m]) so grass creeps organically onto the dirt road
       return THREE.MathUtils.clamp((0.28 + smooth * 0.55 + wave) * taper, -0.28, 0.88);
     };
 
@@ -678,7 +717,6 @@ export function createZoneBlocksGenerator(
     const skirtPts: Array<[number, number]> = [];
     const innerPts: Array<[number, number]> = [];
 
-    // West (-29, -29..+29)
     for (let i = 0; i < segs; i++) {
       const t = i / segs;
       const z = -half + i * 2.0;
@@ -687,7 +725,6 @@ export function createZoneBlocksGenerator(
       skirtPts.push([-(half + w + skirtOut), z]);
       innerPts.push([-innerHalf, -innerHalf + t * innerHalf * 2]);
     }
-    // South (-29..+29, +29)
     for (let i = 0; i < segs; i++) {
       const t = i / segs;
       const x = -half + i * 2.0;
@@ -696,7 +733,6 @@ export function createZoneBlocksGenerator(
       skirtPts.push([x, half + w + skirtOut]);
       innerPts.push([-innerHalf + t * innerHalf * 2, innerHalf]);
     }
-    // East (+29, +29..-29)
     for (let i = 0; i < segs; i++) {
       const t = i / segs;
       const z = half - i * 2.0;
@@ -705,7 +741,6 @@ export function createZoneBlocksGenerator(
       skirtPts.push([half + w + skirtOut, z]);
       innerPts.push([innerHalf, innerHalf - t * innerHalf * 2]);
     }
-    // North (+29..-29, -29)
     for (let i = 0; i < segs; i++) {
       const t = i / segs;
       const x = half - i * 2.0;
@@ -721,19 +756,24 @@ export function createZoneBlocksGenerator(
     const uvs: number[] = [];
     const uvDiv = 14.0;
 
+    const pushVert = (lx: number, lz: number, yOff: number) => {
+      const wx = cx + lx;
+      const wz = cz + lz;
+      const y = getCountryTerrainHeightAt(seed, wx, wz) + yOff;
+      const [nx, ny, nz] = sampleCountryTerrainNormal(wx, wz);
+      positions.push(lx, y, lz);
+      normals.push(nx, ny, nz);
+      uvs.push(wx / uvDiv, wz / uvDiv);
+    };
+
     const pushTri = (
-      ax: number, ay: number, az: number,
-      bxp: number, byp: number, bzp: number,
-      cxp: number, cyp: number, czp: number,
-      nx = 0, ny = 1, nz = 0
+      ax: number, az: number, ayOff: number,
+      bxp: number, bzp: number, byOff: number,
+      cxp: number, czp: number, cyOff: number
     ) => {
-      positions.push(ax, ay, az, bxp, byp, bzp, cxp, cyp, czp);
-      normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-      uvs.push(
-        (cx + ax) / uvDiv, (cz + az) / uvDiv,
-        (cx + bxp) / uvDiv, (cz + bzp) / uvDiv,
-        (cx + cxp) / uvDiv, (cz + czp) / uvDiv
-      );
+      pushVert(ax, az, ayOff);
+      pushVert(bxp, bzp, byOff);
+      pushVert(cxp, czp, cyOff);
     };
 
     for (let i = 0; i < totalRing; i++) {
@@ -745,18 +785,18 @@ export function createZoneBlocksGenerator(
       const [iax, iaz] = innerPts[i];
       const [ibx, ibz] = innerPts[j];
 
-      // Flat meadow top ring at y = 0.045
-      pushTri(oax, topY, oaz, obx, topY, obz, ibx, topY, ibz);
-      pushTri(oax, topY, oaz, ibx, topY, ibz, iax, topY, iaz);
+      // Flat/draped meadow top ring at terrain + 0.045
+      pushTri(oax, oaz, topOff, obx, obz, topOff, ibx, ibz, topOff);
+      pushTri(oax, oaz, topOff, ibx, ibz, topOff, iax, iaz, topOff);
 
-      // Gentle sloped grass lip down to y = 0.002 above the dirt road (zero coplanar with y = 0.000)
-      pushTri(sax, skirtY, saz, sbx, skirtY, sbz, obx, topY, obz, 0, 0.96, 0);
-      pushTri(sax, skirtY, saz, obx, topY, obz, oax, topY, oaz, 0, 0.96, 0);
+      // Gentle sloped grass lip down to terrain + 0.002 above the dirt road
+      pushTri(sax, saz, skirtOff, sbx, sbz, skirtOff, obx, obz, topOff);
+      pushTri(sax, saz, skirtOff, obx, obz, topOff, oax, oaz, topOff);
     }
 
-    // Center meadow quad [-25, +25] at y = 0.045
-    pushTri(-innerHalf, topY, -innerHalf, -innerHalf, topY, innerHalf, innerHalf, topY, innerHalf);
-    pushTri(-innerHalf, topY, -innerHalf, innerHalf, topY, innerHalf, innerHalf, topY, -innerHalf);
+    // Center meadow quad [-25, +25] at plateau + 0.045
+    pushTri(-innerHalf, -innerHalf, topOff, -innerHalf, innerHalf, topOff, innerHalf, innerHalf, topOff);
+    pushTri(-innerHalf, -innerHalf, topOff, innerHalf, innerHalf, topOff, innerHalf, -innerHalf, topOff);
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -1926,14 +1966,17 @@ export function createZoneBlocksGenerator(
     const lightAnchors: LightAnchor[] = [];
     const staticCasters: StaticShadowCaster[] = [];
 
+    const blockY = getCountryBlockElevation(seed, bx, bz);
+    const rootBakeGroup = new THREE.Group();
     const bakeGroup = new THREE.Group();
+    bakeGroup.position.y = blockY;
+    rootBakeGroup.add(bakeGroup);
     const tmpGeos: THREE.BufferGeometry[] = [];
 
-    // Interlocking 2m-segmented wobbly gravel perimeter road at y = 0.000 (zero coplanars with neighbors,
-    // keeps streetcar grooves 0.014 & steel rails 0.028 100% visible!)
+    // Interlocking 2m-segmented wobbly gravel perimeter road following country terrain heightfield
     const roadGeo = buildWobblyCountryRoadGeo(bx, bz, cx, cz);
     tmpGeos.push(roadGeo);
-    bakeGroup.add(new THREE.Mesh(roadGeo, gravelPathMat));
+    rootBakeGroup.add(new THREE.Mesh(roadGeo, gravelPathMat));
 
     const addBox = (
       bw: number,
@@ -1969,10 +2012,10 @@ export function createZoneBlocksGenerator(
       bakeGroup.add(m);
     };
 
-    // Soft interior meadow turf with 2m-segmented wobbly road shoulder (top at y = 0.045, skirt down to 0.002)
+    // Soft interior meadow turf draped over country terrain heightfield (+0.045m top, skirt +0.002m)
     const meadowGeo = buildWobblyCountryMeadowGeo(bx, bz, cx, cz);
     tmpGeos.push(meadowGeo);
-    bakeGroup.add(new THREE.Mesh(meadowGeo, meadowMat));
+    rootBakeGroup.add(new THREE.Mesh(meadowGeo, meadowMat));
 
     // Non-overlapping interior village cross-lane arms meeting the central circular green (zero coplanar edges!)
     // Bottom at y = 0.046 (strictly above meadow 0.045), inset 0.02m from ±29.0 meadow edge, top at 0.070; circle top 0.078
@@ -2688,6 +2731,11 @@ export function createZoneBlocksGenerator(
 
       // Bake Low-Level Shadowed Interior Cone Lights (3 dim chandelier downlights + 1 dim altar sanctuary light)
       // Keeps interior light level low & atmospheric while casting crisp perspective shadows off pews, altar, pulpit, organ & walls!
+      if (blockY !== 0) {
+        for (let i = 0; i < churchInteriorCasters.length; i++) {
+          churchInteriorCasters[i].matrix.elements[13] += blockY;
+        }
+      }
       const churchInteriorOccs = churchInteriorCasters.map(buildStaticOccluderRecord);
       const bakeChurchLight = (
         suffix: string,
@@ -2706,7 +2754,7 @@ export function createZoneBlocksGenerator(
         const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, 0);
         const cone: ConeLightData = {
           id: `${key}_church_${suffix}`,
-          origin: new THREE.Vector3(wx, ly, wz),
+          origin: new THREE.Vector3(wx, ly + blockY, wz),
           direction: localDirToWorld(dlx, dly, dlz, 0),
           cosInner: Math.cos(innerAng),
           cosOuter: Math.cos(outerAng),
@@ -2768,14 +2816,14 @@ export function createZoneBlocksGenerator(
           maxX: cxp + halfW - 0.3,
           minZ: czp - 5.15,
           maxZ: czp + halfL + 0.2,
-          y: floorY,
+          y: floorY + blockY,
         },
         {
           minX: cxp - halfW + 0.3,
           maxX: cxp + halfW - 0.3,
           minZ: czp - halfL + 0.3,
           maxZ: czp - 5.15,
-          y: chancelY,
+          y: chancelY + blockY,
         },
       ];
       const churchStairs: HotelStairFlight[] = [
@@ -2785,8 +2833,8 @@ export function createZoneBlocksGenerator(
           maxX: cxp + 2.35,
           minZ: czp + halfL,
           maxZ: czp + halfL + 2.15,
-          yLow: 0.045,
-          yHigh: floorY,
+          yLow: 0.045 + blockY,
+          yHigh: floorY + blockY,
           axis: 'z',
           dir: -1,
         },
@@ -2796,8 +2844,8 @@ export function createZoneBlocksGenerator(
           maxX: cxp + 2.45,
           minZ: czp - 5.15,
           maxZ: czp - 3.95,
-          yLow: floorY,
-          yHigh: chancelY,
+          yLow: floorY + blockY,
+          yHigh: chancelY + blockY,
           axis: 'z',
           dir: -1,
         },
@@ -2810,7 +2858,7 @@ export function createZoneBlocksGenerator(
         maxX: cxp + halfW,
         minZ: czp - halfL,
         maxZ: czp + halfL,
-        ceilY: eaveY + roofRise,
+        ceilY: eaveY + roofRise + blockY,
         floors: churchFloors,
         stairs: churchStairs,
         isVisible: false,
@@ -2819,7 +2867,7 @@ export function createZoneBlocksGenerator(
         interiorLights: churchLights,
         interiorLightBaseIntensities: churchLights.map((l) => l.intensity),
         interiorLightBulbMat: churchCandleMat,
-        organWorldPos: new THREE.Vector3(cx + orgX, chancelY + 2.4, cz + orgZ),
+        organWorldPos: new THREE.Vector3(cx + orgX, chancelY + 2.4 + blockY, cz + orgZ),
       };
     } else if (centerVariant === 1) {
       // 1930s Country General Store & Post Office with false front & striped awning at (-14, -14)
@@ -2987,7 +3035,20 @@ export function createZoneBlocksGenerator(
       );
     }
 
-    const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+    if (blockY !== 0) {
+      for (let i = 0; i < colliders.length; i++) {
+        colliders[i].minY = (colliders[i].minY ?? 0) + blockY;
+        colliders[i].maxY += blockY;
+      }
+      for (let i = 0; i < staticCasters.length; i++) {
+        staticCasters[i].matrix.elements[13] += blockY;
+      }
+      for (let i = 0; i < lightAnchors.length; i++) {
+        lightAnchors[i].worldPos.y += blockY;
+      }
+    }
+
+    const bakedParts = bakeGroupToParts(rootBakeGroup, (g) => g);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
     for (let i = 0; i < bakedParts.length; i++) {
       const mat = bakedParts[i].mat;
@@ -2998,12 +3059,13 @@ export function createZoneBlocksGenerator(
       surfaceGroup.add(mesh);
     }
 
-    if (trunkMats.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(unitCylGeo, barkMat, trunkMats));
-    if (leafPrimary.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageOakMat, leafPrimary));
-    if (leafAccent.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageAutumnMat, leafAccent));
+    const addInst = (mesh: THREE.InstancedMesh) => {
+      mesh.position.y = blockY;
+      surfaceGroup.add(mesh);
+    };
+    if (trunkMats.length > 0) addInst(buildInstancedMeshFromMatrices(unitCylGeo, barkMat, trunkMats));
+    if (leafPrimary.length > 0) addInst(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageOakMat, leafPrimary));
+    if (leafAccent.length > 0) addInst(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageAutumnMat, leafAccent));
 
     const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
       finalizeBlockShadowMesh(staticCasters);
@@ -3011,7 +3073,7 @@ export function createZoneBlocksGenerator(
 
     const boundingBox = new THREE.Box3(
       new THREE.Vector3(cx - 38, -1, cz - 38),
-      new THREE.Vector3(cx + 38, 30, cz + 38)
+      new THREE.Vector3(cx + 38, 30 + blockY, cz + 38)
     );
 
     return {
@@ -3061,14 +3123,17 @@ export function createZoneBlocksGenerator(
     const isMonoLoopBlock = isYellowMonorailNorthLoop(bx, bz);
     const farmType = isMonoLoopBlock ? 3 : hashCoords(seed, bx, bz, 331) % 4;
 
+    const blockY = getCountryBlockElevation(seed, bx, bz);
+    const rootBakeGroup = new THREE.Group();
     const bakeGroup = new THREE.Group();
+    bakeGroup.position.y = blockY;
+    rootBakeGroup.add(bakeGroup);
     const tmpGeos: THREE.BufferGeometry[] = [];
 
-    // Interlocking 2m-segmented wobbly dirt perimeter road at y = 0.000 (zero coplanars with neighbors,
-    // keeps streetcar grooves 0.014 & steel rails 0.028 100% visible!)
+    // Interlocking 2m-segmented wobbly dirt perimeter road following country terrain heightfield
     const roadGeo = buildWobblyCountryRoadGeo(bx, bz, cx, cz);
     tmpGeos.push(roadGeo);
-    bakeGroup.add(new THREE.Mesh(roadGeo, dirtRoadMat));
+    rootBakeGroup.add(new THREE.Mesh(roadGeo, dirtRoadMat));
 
     const addBox = (
       bw: number,
@@ -3107,10 +3172,10 @@ export function createZoneBlocksGenerator(
       bakeGroup.add(m);
     };
 
-    // Soft interior meadow turf with 2m-segmented wobbly road shoulder (top at y = 0.045, skirt down to 0.002)
+    // Soft interior meadow turf draped over country terrain heightfield (+0.045m top, skirt +0.002m)
     const meadowGeo = buildWobblyCountryMeadowGeo(bx, bz, cx, cz);
     tmpGeos.push(meadowGeo);
-    bakeGroup.add(new THREE.Mesh(meadowGeo, meadowMat));
+    rootBakeGroup.add(new THREE.Mesh(meadowGeo, meadowMat));
 
     // Instanced detail arrays
     const trunkMats: THREE.Matrix4[] = [];
@@ -3358,7 +3423,7 @@ export function createZoneBlocksGenerator(
       }
       // Vintage farm flatbed truck parked on plowed yard
       const fTruck = build1920sTruck(mats, { variantIdx: Math.abs(bx * 5 + bz), withCargo: true });
-      fTruck.position.set(4.5, 0.08, 17.5);
+      fTruck.position.set(4.5, 0.08 + blockY, 17.5);
       fTruck.rotation.y = 0.12;
       surfaceGroup.add(fTruck);
       push1920sTruckCasters(staticCasters, cx, cz, 0, 4.5, 17.5, 0.12);
@@ -3522,7 +3587,20 @@ export function createZoneBlocksGenerator(
       );
     }
 
-    const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+    if (blockY !== 0) {
+      for (let i = 0; i < colliders.length; i++) {
+        colliders[i].minY = (colliders[i].minY ?? 0) + blockY;
+        colliders[i].maxY += blockY;
+      }
+      for (let i = 0; i < staticCasters.length; i++) {
+        staticCasters[i].matrix.elements[13] += blockY;
+      }
+      for (let i = 0; i < lightAnchors.length; i++) {
+        lightAnchors[i].worldPos.y += blockY;
+      }
+    }
+
+    const bakedParts = bakeGroupToParts(rootBakeGroup, (g) => g);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
     for (let i = 0; i < bakedParts.length; i++) {
       const mesh = new THREE.Mesh(bakedParts[i].geo, bakedParts[i].mat);
@@ -3531,24 +3609,19 @@ export function createZoneBlocksGenerator(
       surfaceGroup.add(mesh);
     }
 
-    if (woodFenceMats.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(unitBoxGeo, mats.weatheredWood, woodFenceMats));
-    if (wheatMats.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(unitBoxGeo, wheatGoldMat, wheatMats));
-    if (cornMats.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(unitBoxGeo, cornGreenMat, cornMats));
-    if (appleMats.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, appleRedMat, appleMats));
-    if (pumpkinMats.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, pumpkinMat, pumpkinMats));
-    if (hayMats.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(unitBoxGeo, hayBaleMat, hayMats));
-    if (trunkMats.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(unitCylGeo, barkMat, trunkMats));
-    if (leafPrimary.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageOakMat, leafPrimary));
-    if (leafAccent.length > 0)
-      surfaceGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageLightMat, leafAccent));
+    const addInst = (mesh: THREE.InstancedMesh) => {
+      mesh.position.y = blockY;
+      surfaceGroup.add(mesh);
+    };
+    if (woodFenceMats.length > 0) addInst(buildInstancedMeshFromMatrices(unitBoxGeo, mats.weatheredWood, woodFenceMats));
+    if (wheatMats.length > 0) addInst(buildInstancedMeshFromMatrices(unitBoxGeo, wheatGoldMat, wheatMats));
+    if (cornMats.length > 0) addInst(buildInstancedMeshFromMatrices(unitBoxGeo, cornGreenMat, cornMats));
+    if (appleMats.length > 0) addInst(buildInstancedMeshFromMatrices(foliageBlobGeo, appleRedMat, appleMats));
+    if (pumpkinMats.length > 0) addInst(buildInstancedMeshFromMatrices(foliageBlobGeo, pumpkinMat, pumpkinMats));
+    if (hayMats.length > 0) addInst(buildInstancedMeshFromMatrices(unitBoxGeo, hayBaleMat, hayMats));
+    if (trunkMats.length > 0) addInst(buildInstancedMeshFromMatrices(unitCylGeo, barkMat, trunkMats));
+    if (leafPrimary.length > 0) addInst(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageOakMat, leafPrimary));
+    if (leafAccent.length > 0) addInst(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageLightMat, leafAccent));
 
     const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
       finalizeBlockShadowMesh(staticCasters);
@@ -3556,7 +3629,7 @@ export function createZoneBlocksGenerator(
 
     const boundingBox = new THREE.Box3(
       new THREE.Vector3(cx - 38, -1, cz - 38),
-      new THREE.Vector3(cx + 38, 20, cz + 38)
+      new THREE.Vector3(cx + 38, 20 + blockY, cz + 38)
     );
 
     return {

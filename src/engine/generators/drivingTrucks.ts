@@ -15,7 +15,7 @@ import {
   extrudeTemplateIntoBuffer,
   sphereIntersectsCone,
 } from '../shadowVolumes';
-import { GRID_STEP, WATERFRONT_BZ } from './shared';
+import { GRID_STEP, WATERFRONT_BZ, getCountryTerrainHeightAt } from './shared';
 import { StreetcarNetwork } from './streetcarNetwork';
 import {
   TRUCK_LANE_OFFSET,
@@ -1889,7 +1889,7 @@ export function createDrivingTruckSystem(
       turnIntervals: [],
       pathS: 0,
       x: bay.parkX,
-      y: bay.parkY,
+      y: bay.parkY + getCountryTerrainHeightAt(seed, bay.parkX, bay.parkZ),
       z: bay.parkZ,
       fwdX: bay.parkFwdX,
       fwdZ: bay.parkFwdZ,
@@ -2056,7 +2056,7 @@ export function createDrivingTruckSystem(
     actor.phase = 'PARKED_IN_YARD';
     actor.pathS = 0;
     actor.x = bestBay.parkX;
-    actor.y = bestBay.parkY;
+    actor.y = bestBay.parkY + getCountryTerrainHeightAt(seed, bestBay.parkX, bestBay.parkZ);
     actor.z = bestBay.parkZ;
     actor.fwdX = bestBay.parkFwdX;
     actor.fwdZ = bestBay.parkFwdZ;
@@ -2648,7 +2648,7 @@ export function createDrivingTruckSystem(
           actor.phase = 'PARKED_IN_YARD';
           actor.pathS = 0;
           actor.x = arrivedBay.parkX;
-          actor.y = arrivedBay.parkY;
+          actor.y = arrivedBay.parkY + getCountryTerrainHeightAt(seed, arrivedBay.parkX, arrivedBay.parkZ);
           actor.z = arrivedBay.parkZ;
           actor.fwdX = arrivedBay.parkFwdX;
           actor.fwdZ = arrivedBay.parkFwdZ;
@@ -2699,7 +2699,9 @@ export function createDrivingTruckSystem(
       }
       actor.x = nextX;
       const wrCross = evalWestRailRoadCrossingY(seed, nextX, nextZ, 0.3);
-      actor.y = wrCross ? Math.max(_sampleScratch.y, wrCross.y) : _sampleScratch.y;
+      actor.y =
+        (wrCross ? Math.max(_sampleScratch.y, wrCross.y) : _sampleScratch.y) +
+        getCountryTerrainHeightAt(seed, nextX, nextZ);
       actor.z = nextZ;
       const baseYaw = Math.atan2(_sampleScratch.fwdX, _sampleScratch.fwdZ);
       actor.yaw = baseYaw + actor.bumpYawOffset;
