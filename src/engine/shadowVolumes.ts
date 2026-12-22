@@ -1726,13 +1726,17 @@ export class ShadowVolumeSystem {
   public updateMovingObjects(
     airshipGroups: THREE.Group[],
     hotelDoors: DynamicHotelDoorState[],
-    playerInsideAirship = false
+    playerInsideAirship = false,
+    isSurfaceExposed = true
   ): void {
+    const airshipExtrudeDist = Math.max(SHADOW_EXTRUDE_DIST, 280);
     for (let i = 0; i < this.airshipMeshes.length; i++) {
       const mesh = this.airshipMeshes[i];
       const actorGroup = airshipGroups[i];
       const actorFade = (actorGroup?.userData?.fleetOpacity as number | undefined) ?? 1;
-      if (!actorGroup || !actorGroup.visible || actorFade < 0.25) {
+      const actorEnabled = (actorGroup?.userData?.airshipEnabled as boolean | undefined) ?? true;
+      const allowWhenCulled = isSurfaceExposed && actorEnabled;
+      if (!actorGroup || (!actorGroup.visible && !allowWhenCulled) || actorFade < 0.25) {
         mesh.visible = false;
         continue;
       }
@@ -1756,7 +1760,7 @@ export class ShadowVolumeSystem {
         activeTemplate,
         actorGroup.matrixWorld,
         KEY_LIGHT_DIR,
-        SHADOW_EXTRUDE_DIST,
+        airshipExtrudeDist,
         surfaceBias,
         buf,
         0
@@ -2202,11 +2206,16 @@ export class ShadowVolumeSystem {
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
 
+    const surfaceFade =
+      params.openAirFactor ?? THREE.MathUtils.clamp((params.playerY + 2.2) / 1.4, 0, 1);
+    const isSurfaceExposed = surfaceFade > 0.05;
+
     // 1. Update key-light dynamic moving objects (4 airships, swinging hotel doors & player silhouette)
     this.updateMovingObjects(
       params.airshipGroups,
       params.hotelDoors,
-      Boolean(params.playerInsideAirship)
+      Boolean(params.playerInsideAirship),
+      isSurfaceExposed
     );
     const playerShadowReady = this.updatePlayerTransform(params);
 
@@ -2227,9 +2236,6 @@ export class ShadowVolumeSystem {
     renderer.autoClear = false;
 
     // 4. Key-Light Z-Fail Shadow Volume Pass (on surface / sunken open-air gardens / near stairs / inside airship)
-    const surfaceFade =
-      params.openAirFactor ?? THREE.MathUtils.clamp((params.playerY + 2.2) / 1.4, 0, 1);
-    const isSurfaceExposed = surfaceFade > 0.05;
     const effectiveOpacity = params.shadowOpacity * surfaceFade;
     if (effectiveOpacity > 0.01) {
       if (playerShadowReady) {

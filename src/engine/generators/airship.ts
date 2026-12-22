@@ -3517,6 +3517,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         ((i === 0 && playerInsideFlagship) ||
           (!hideAllSky && frustum.intersectsSphere(_zeppSphere)));
       a.group.visible = visibleInView;
+      a.group.userData.airshipEnabled = renderEnabled;
 
       if (visibleInView) {
         a.group.lookAt(_nextPos);
@@ -3531,7 +3532,8 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         a.navBeacon.visible = !a.isFlagship && Math.sin(elapsed * 2.6 + a.bobPhase) > -0.35;
 
         a.group.updateWorldMatrix(true, true);
-      } else if (i === 0 && playerInsideFlagship) {
+      } else if ((i === 0 && playerInsideFlagship) || (renderEnabled && fleetOpacity > 0.001 && !hideAllSky)) {
+        // Keep transform fresh for ground shadow projection even when the airship itself is frustum-culled
         a.group.lookAt(_nextPos);
         a.group.rotateZ(bankAngle);
         a.group.updateWorldMatrix(true, false);
