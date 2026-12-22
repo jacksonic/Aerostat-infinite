@@ -321,10 +321,30 @@ export class AtmosphericAudioEngine {
     [110.0, 164.81, 207.65, 261.63, 329.63], // A7#9
   ];
 
+  private smoothLoopEdge(data: Float32Array, sampleRate: number): void {
+    const fadeSamples = Math.min(Math.floor(sampleRate * 0.02), Math.floor(data.length / 4));
+    if (fadeSamples <= 1) return;
+    const len = data.length;
+    for (let i = 0; i < fadeSamples; i++) {
+      const t = i / fadeSamples;
+      const tailIdx = len - fadeSamples + i;
+      // Blend end smoothly toward start so looping AudioBuffer wraps without a sample discontinuity pop
+      data[tailIdx] = data[tailIdx] * (1 - t) + data[i] * t;
+    }
+  }
+
   public initAndStart(): void {
     if (this.started) {
       if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        const ctx = this.ctx;
+        if (this.masterGain) {
+          const now = ctx.currentTime;
+          const target = this.muted ? 0 : this.volume;
+          this.masterGain.gain.cancelScheduledValues(now);
+          this.masterGain.gain.setValueAtTime(0.0001, now);
+          this.masterGain.gain.linearRampToValueAtTime(target, now + 0.015);
+        }
+        void ctx.resume();
       }
       return;
     }
@@ -333,11 +353,19 @@ export class AtmosphericAudioEngine {
     if (!AudioCtx) return;
 
     try {
-      const ctx = new AudioCtx();
+      let ctx: AudioContext;
+      try {
+        ctx = new AudioCtx({ latencyHint: 'playback' });
+      } catch {
+        ctx = new AudioCtx();
+      }
       this.ctx = ctx;
 
+      const now = ctx.currentTime;
       const master = ctx.createGain();
-      master.gain.value = this.muted ? 0 : this.volume;
+      // Start at near-zero and ramp over 15ms to avoid an instantaneous DC pop on startup
+      master.gain.setValueAtTime(0.0001, now);
+      master.gain.linearRampToValueAtTime(this.muted ? 0 : this.volume, now + 0.015);
       master.connect(ctx.destination);
       this.masterGain = master;
 
@@ -383,6 +411,7 @@ export class AtmosphericAudioEngine {
       data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
       b6 = white * 0.115926;
     }
+    this.smoothLoopEdge(data, ctx.sampleRate);
 
     const windSrc = ctx.createBufferSource();
     windSrc.buffer = buffer;
@@ -403,8 +432,10 @@ export class AtmosphericAudioEngine {
     lfo.connect(lfoGain);
     lfoGain.connect(windFilter.frequency);
 
+    const now = ctx.currentTime;
     const windGain = ctx.createGain();
-    windGain.gain.value = 0.42;
+    windGain.gain.setValueAtTime(0.0001, now);
+    windGain.gain.linearRampToValueAtTime(0.42, now + 0.015);
     this.windGain = windGain;
 
     windSrc.connect(windFilter);
@@ -426,6 +457,7 @@ export class AtmosphericAudioEngine {
       last = (last + 0.06 * white) / 1.06;
       data[i] = last * 2.2;
     }
+    this.smoothLoopEdge(data, ctx.sampleRate);
 
     const noiseSrc = ctx.createBufferSource();
     noiseSrc.buffer = buffer;
@@ -478,6 +510,7 @@ export class AtmosphericAudioEngine {
       const white = Math.random() * 2 - 1;
       data[i] = white * (0.78 + 0.22 * Math.sin(i * 0.041));
     }
+    this.smoothLoopEdge(data, ctx.sampleRate);
 
     const noiseSrc = ctx.createBufferSource();
     noiseSrc.buffer = buffer;
@@ -646,6 +679,7 @@ export class AtmosphericAudioEngine {
       const white = Math.random() * 2 - 1;
       brkData[i] = white * (0.65 + 0.35 * Math.sin(i * 0.068));
     }
+    this.smoothLoopEdge(brkData, ctx.sampleRate);
     const brkNoiseSrc = ctx.createBufferSource();
     brkNoiseSrc.buffer = brkBuffer;
     brkNoiseSrc.loop = true;
@@ -723,8 +757,10 @@ export class AtmosphericAudioEngine {
     chugLfo.connect(chugGain);
     chugGain.connect(filter.frequency);
 
+    const now = ctx.currentTime;
     const zeppGain = ctx.createGain();
-    zeppGain.gain.value = 0.05;
+    zeppGain.gain.setValueAtTime(0.0001, now);
+    zeppGain.gain.linearRampToValueAtTime(0.05, now + 0.015);
     this.zeppGain = zeppGain;
 
     const panner = ctx.createStereoPanner();
@@ -782,6 +818,7 @@ export class AtmosphericAudioEngine {
       env.gain.linearRampToValueAtTime(0.085, now + 2.6);
       env.gain.linearRampToValueAtTime(0.06, now + 5.8);
       env.gain.exponentialRampToValueAtTime(0.0001, now + 8.6);
+      env.gain.linearRampToValueAtTime(0, now + 8.615);
 
       osc.connect(filter);
       filter.connect(env);
@@ -816,6 +853,7 @@ export class AtmosphericAudioEngine {
     env.gain.setValueAtTime(0.0001, now);
     env.gain.linearRampToValueAtTime(0.075, now + 0.035);
     env.gain.exponentialRampToValueAtTime(0.0001, now + 3.2);
+    env.gain.linearRampToValueAtTime(0, now + 3.215);
 
     const hGain = this.ctx.createGain();
     hGain.gain.value = 0.25;
@@ -928,6 +966,7 @@ export class AtmosphericAudioEngine {
       startTime + Math.min(0.24, durSec * 0.35)
     );
     env.gain.exponentialRampToValueAtTime(0.0001, startTime + durSec);
+    env.gain.linearRampToValueAtTime(0, startTime + durSec + 0.015);
 
     osc1.connect(noteFilter);
     osc2.connect(h2Gain);
@@ -1037,15 +1076,20 @@ export class AtmosphericAudioEngine {
   private releaseActiveOrganVoices(fadeSec = 0.18): void {
     if (!this.ctx || this.activeOrganVoices.length === 0) return;
     const now = this.ctx.currentTime;
+    const safeFade = Math.max(0.015, fadeSec);
     for (let i = 0; i < this.activeOrganVoices.length; i++) {
       const v = this.activeOrganVoices[i];
       if (v.endTime <= now) continue;
       try {
-        v.env.gain.cancelScheduledValues(now);
-        const curVal = Math.max(0.0001, v.env.gain.value);
-        v.env.gain.setValueAtTime(curVal, now);
-        v.env.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
-        const stopAt = now + fadeSec + 0.04;
+        const gainParam = v.env.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioParam };
+        if (typeof gainParam.cancelAndHoldAtTime === 'function') {
+          gainParam.cancelAndHoldAtTime(now);
+        } else {
+          gainParam.cancelScheduledValues(now);
+          gainParam.setValueAtTime(Math.max(0.0001, gainParam.value), now);
+        }
+        gainParam.linearRampToValueAtTime(0, now + safeFade);
+        const stopAt = now + safeFade + 0.03;
         for (let oi = 0; oi < v.oscs.length; oi++) {
           v.oscs[oi].stop(stopAt);
         }
@@ -1112,8 +1156,9 @@ export class AtmosphericAudioEngine {
       const env = this.ctx.createGain();
       env.gain.setValueAtTime(0.0001, now);
       env.gain.linearRampToValueAtTime(peak, now + attackSec);
-      env.gain.setValueAtTime(peak * 0.94, now + holdSec);
+      env.gain.linearRampToValueAtTime(peak * 0.94, now + holdSec);
       env.gain.exponentialRampToValueAtTime(0.0001, now + holdSec + releaseSec);
+      env.gain.linearRampToValueAtTime(0, now + holdSec + releaseSec + 0.015);
 
       oscPrincipal.connect(principalGain);
       principalGain.connect(voiceFilter);
@@ -1164,8 +1209,9 @@ export class AtmosphericAudioEngine {
     const env = this.ctx.createGain();
     env.gain.setValueAtTime(0.0001, now);
     env.gain.linearRampToValueAtTime(0.095, now + 0.11);
-    env.gain.setValueAtTime(0.085, now + durSec);
+    env.gain.linearRampToValueAtTime(0.085, now + durSec);
     env.gain.exponentialRampToValueAtTime(0.0001, now + durSec + 0.28);
+    env.gain.linearRampToValueAtTime(0, now + durSec + 0.295);
 
     osc1.connect(filter);
     osc2.connect(h2Gain);
@@ -1537,11 +1583,12 @@ export class AtmosphericAudioEngine {
       env.gain.setValueAtTime(0.0001, t);
       env.gain.linearRampToValueAtTime(0.085 * intensity, t + 0.006);
       env.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
+      env.gain.linearRampToValueAtTime(0, t + 0.082);
 
       osc.connect(env);
       env.connect(panner);
       osc.start(t);
-      osc.stop(t + 0.08);
+      osc.stop(t + 0.088);
     }
   }
 
@@ -1560,11 +1607,12 @@ export class AtmosphericAudioEngine {
     env.gain.setValueAtTime(0.0001, now);
     env.gain.linearRampToValueAtTime(0.07, now + 0.01);
     env.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    env.gain.linearRampToValueAtTime(0, now + 0.118);
 
     osc.connect(env);
     env.connect(this.ambienceGain);
     osc.start(now);
-    osc.stop(now + 0.12);
+    osc.stop(now + 0.125);
   }
 
   public playDiscoveryChime(): void {
@@ -1584,6 +1632,7 @@ export class AtmosphericAudioEngine {
       env.gain.setValueAtTime(0.0001, t);
       env.gain.linearRampToValueAtTime(0.09, t + 0.02);
       env.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
+      env.gain.linearRampToValueAtTime(0, t + 1.915);
 
       osc.connect(env);
       env.connect(this.masterGain);
@@ -1601,13 +1650,15 @@ export class AtmosphericAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(240, now + 0.03);
 
     const env = this.ctx.createGain();
-    env.gain.setValueAtTime(0.05, now);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.035);
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.05, now + 0.006);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+    env.gain.linearRampToValueAtTime(0, now + 0.044);
 
     osc.connect(env);
     env.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.04);
+    osc.stop(now + 0.05);
   }
 
   public setMuted(muted: boolean): void {
@@ -1628,8 +1679,26 @@ export class AtmosphericAudioEngine {
     if (this.musicTimer !== null) clearInterval(this.musicTimer);
     if (this.padTimer !== null) clearInterval(this.padTimer);
     if (this.ctx) {
-      void this.ctx.close();
+      const ctxToClose = this.ctx;
+      const master = this.masterGain;
       this.ctx = null;
+      this.masterGain = null;
+      if (master && ctxToClose.state === 'running') {
+        const now = ctxToClose.currentTime;
+        const gainParam = master.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioParam };
+        if (typeof gainParam.cancelAndHoldAtTime === 'function') {
+          gainParam.cancelAndHoldAtTime(now);
+        } else {
+          gainParam.cancelScheduledValues(now);
+          gainParam.setValueAtTime(gainParam.value, now);
+        }
+        gainParam.linearRampToValueAtTime(0, now + 0.015);
+        window.setTimeout(() => {
+          void ctxToClose.close();
+        }, 25);
+      } else {
+        void ctxToClose.close();
+      }
     }
   }
 }
