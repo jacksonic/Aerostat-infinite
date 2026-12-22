@@ -1724,6 +1724,8 @@ export function createZoneBlocksGenerator(
         if ((hasSubway || hasSouthSubwayEntry) && sgn === -1 && seg > 0) continue;
         addBox(14.5, 0.32, 0.44, seg, 0.3, sgn * 24.5, mats.limestone);
         addBox(0.44, 0.32, 14.5, sgn * 24.5, 0.3, seg, mats.limestone);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, seg, 0.3, sgn * 24.5, 14.5, 0.32, 0.44);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sgn * 24.5, 0.3, seg, 0.44, 0.32, 14.5);
       }
       // Corner stone entrance piers with warm globe lamps
       for (const cornerX of [-24.5, 24.5]) {
@@ -1732,6 +1734,7 @@ export function createZoneBlocksGenerator(
         addBox(0.98, 0.14, 0.98, cornerX, 1.54, sgn * 24.5, mats.romanTravertine);
         addCyl(0.22, 0.22, 0.32, 8, cornerX, 1.78, sgn * 24.5, mats.windowWarmLit);
         colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, cornerX, sgn * 24.5, 0.48, 0.48, 1.9, 0.1));
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, cornerX, 0.95, sgn * 24.5, 0.92, 1.65, 0.92);
       }
     }
 
@@ -1758,6 +1761,7 @@ export function createZoneBlocksGenerator(
         const px = Math.cos(ang) * 3.85;
         const pz = Math.sin(ang) * 3.85;
         addCyl(0.11, 0.13, 3.0, 8, px, 2.4, pz, whiteTrimMat);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, px, 2.4, pz, 0.24, 3.0, 0.24);
         // Balustrade segments (skip south entry i === 1)
         if (i !== 1) {
           const angNext = ((i + 1) / 8) * Math.PI * 2 + Math.PI / 8;
@@ -1765,6 +1769,7 @@ export function createZoneBlocksGenerator(
           const mz = (pz + Math.sin(angNext) * 3.85) * 0.5;
           const ry = Math.atan2(px - Math.cos(angNext) * 3.85, pz - Math.sin(angNext) * 3.85);
           addBox(0.12, 0.78, 2.85, mx, 1.32, mz, whiteTrimMat, ry);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, mx, 1.32, mz, 0.14, 0.78, 2.85, 0, ry, 0);
         }
       }
       // Octagonal pitched copper roof + finial
@@ -1777,7 +1782,8 @@ export function createZoneBlocksGenerator(
       addCyl(0.24, 0.24, 0.28, 8, 0, 3.65, 0, mats.windowWarmLit);
       pushLightAnchor(lightAnchors, cx, cz, rotSteps, 0, 3.55, 0, 0xffcc7a, 14, 24, 1.5, rng() * 6.28, false);
       colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, 0, 0, 4.35, 4.35, 4.2, 0.1));
-      pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, 0, 3.2, 0, 7.6, 5.2, 7.6);
+      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, rotSteps, 0, 0.56, 0, 4.5, 0.72, 4.5);
+      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, rotSteps, 0, 4.65, 0, 4.6, 1.5, 4.6);
     } else {
       // Intimate low stone neighborhood fountain basin (no towering grand monument)
       addCyl(3.9, 4.1, 0.74, 14, 0, 0.56, 0, mats.limestone);
@@ -1786,9 +1792,13 @@ export function createZoneBlocksGenerator(
       addCyl(1.45, 0.55, 0.28, 12, 0, 2.15, 0, mats.romanTravertine);
       addCyl(0.28, 0.38, 0.75, 10, 0, 2.6, 0, mats.verdigrisCopper);
       colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, 0, 0, 3.9, 3.9, 2.8, 0.1));
+      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, rotSteps, 0, 0.56, 0, 4.0, 0.74, 4.0);
+      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, rotSteps, 0, 1.45, 0, 0.65, 1.65, 0.65);
+      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, rotSteps, 0, 2.2, 0, 1.35, 0.38, 1.35);
+      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, rotSteps, 0, 2.65, 0, 0.34, 0.72, 0.34);
     }
 
-    // Slatted wood & iron park benches around the central court and paths
+    // Slatted wood & iron park benches set cleanly on lawn edges flanking the footpaths (never blocking paths!)
     const addBench = (bxp: number, bzp: number, ry: number) => {
       const bg = new THREE.Group();
       bg.position.set(bxp, 0.22, bzp);
@@ -1806,21 +1816,27 @@ export function createZoneBlocksGenerator(
       pushB(0.08, 0.46, 0.52, -0.82, 0.23, 0, darkIronMat);
       pushB(0.08, 0.46, 0.52, 0.82, 0.23, 0, darkIronMat);
       bakeGroup.add(bg);
-      colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, bxp, bzp, 0.9, 0.45, 1.0, 0.1));
+      const swapped = Math.abs(Math.sin(ry)) > 0.7;
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, rotSteps, bxp, bzp, swapped ? 0.45 : 0.95, swapped ? 0.95 : 0.45, 1.0, 0.1)
+      );
+      pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, bxp, 0.62, bzp, 1.9, 0.86, 0.56, 0, ry, 0);
     };
 
-    addBench(0, 8.8, Math.PI);
-    addBench(0, -8.8, 0);
-    addBench(8.8, 0, -Math.PI / 2);
-    addBench(-8.8, 0, Math.PI / 2);
-    addBench(-15.5, 2.6, Math.PI);
-    addBench(15.5, 2.6, Math.PI);
+    // Flanking the E-W footpath on the grass edges (path spans z ∈ [-1.8, +1.8])
+    addBench(-15.5, 2.8, Math.PI);
+    addBench(15.5, 2.8, Math.PI);
+    addBench(-15.5, -2.8, 0);
+    // Flanking the N-S footpath on the grass edges (path spans x ∈ [-1.8, +1.8])
+    addBench(-2.8, 13.5, Math.PI / 2);
+    addBench(2.8, 13.5, -Math.PI / 2);
+    addBench(-2.8, -13.5, Math.PI / 2);
 
-    // Wooden picnic tables in quiet lawn quadrants
+    // Wooden picnic tables in quiet lawn quadrants (well clear of diagonal footpaths)
     for (const [px, pz] of [
-      [-14.5, 13.5],
-      [14.5, 13.5],
-      [-14.5, -13.5],
+      [-16.5, 10.5],
+      [16.5, 10.5],
+      [-16.5, -10.5],
     ] as const) {
       addBox(2.2, 0.1, 1.05, px, 0.92, pz, mats.crateWood);
       addBox(2.2, 0.08, 0.36, px, 0.58, pz + 0.82, mats.crateWood);
@@ -1828,21 +1844,25 @@ export function createZoneBlocksGenerator(
       addBox(0.14, 0.72, 1.7, px - 0.75, 0.52, pz, mats.weatheredWood);
       addBox(0.14, 0.72, 1.7, px + 0.75, 0.52, pz, mats.weatheredWood);
       colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, px, pz, 1.15, 1.0, 1.0, 0.1));
+      pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, px, 0.54, pz, 2.2, 0.88, 1.95);
     }
 
-    // Blooming stone-edged flowerbeds
+    // Blooming stone-edged flowerbeds tucked cleanly in the lawn pockets off all footpaths & diagonal walks
     const flowerBeds: Array<[number, number, THREE.Material]> = [
-      [-6.5, 6.5, flowerRedMat],
-      [6.5, 6.5, flowerGoldMat],
-      [-6.5, -6.5, flowerLavMat],
-      [6.5, -6.5, flowerRedMat],
+      [-4.8, 9.2, flowerRedMat],
+      [4.8, 9.2, flowerGoldMat],
+      [-4.8, -9.2, flowerLavMat],
+      [4.8, -9.2, flowerRedMat],
     ];
     for (const [fx, fz, fMat] of flowerBeds) {
+      if ((hasSubway || hasSouthSubwayEntry) && fx > 0 && fz < 0) continue;
       addBox(3.4, 0.28, 1.8, fx, 0.32, fz, mats.limestone);
       addBox(3.0, 0.24, 1.4, fx, 0.46, fz, hedgeMat);
       for (let b = -1; b <= 1; b++) {
         addBox(0.42, 0.18, 0.42, fx + b * 0.85, 0.62, fz + (b % 2) * 0.2, fMat);
       }
+      colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, fx, fz, 1.7, 0.9, 0.72, 0.15));
+      pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, fx, 0.42, fz, 3.4, 0.56, 1.8);
     }
 
     // Lush groves of multi-canopy deciduous & cypress trees
