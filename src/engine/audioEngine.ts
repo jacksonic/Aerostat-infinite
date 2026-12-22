@@ -191,6 +191,43 @@ export const PIANO_BAR_BARS: ReadonlyArray<ReadonlyArray<PianoBarNote>> = [
   ],
 ];
 
+interface OrganChordSpec {
+  readonly notes: readonly [number, number, number, number]; // SATB [Bass, Tenor, Alto, Soprano]
+  readonly ornament: number; // Mid-bar liturgical soprano passing note
+}
+
+// Reverent G Major sacred chorale played while the church sanctuary is lit
+const CHURCH_ORGAN_MAJOR_CHORDS: readonly OrganChordSpec[] = [
+  { notes: [43, 55, 59, 62], ornament: 64 }, // G major (E4 passing)
+  { notes: [48, 55, 60, 64], ornament: 67 }, // C major (G4 passing)
+  { notes: [50, 57, 62, 66], ornament: 69 }, // D major (A4 passing)
+  { notes: [43, 55, 59, 67], ornament: 66 }, // G major (F#4 passing)
+  { notes: [48, 52, 60, 67], ornament: 64 }, // C major (E4 passing)
+  { notes: [47, 55, 59, 62], ornament: 67 }, // G/B     (G4 passing)
+  { notes: [50, 57, 60, 66], ornament: 69 }, // D7      (A4 passing)
+  { notes: [43, 50, 59, 67], ornament: 62 }, // G major (D4 resolution)
+];
+
+// Haunting parallel G Minor gothic chorale played whenever the church lights flicker out
+const CHURCH_ORGAN_MINOR_CHORDS: readonly OrganChordSpec[] = [
+  { notes: [43, 55, 58, 62], ornament: 63 }, // G minor (Eb4 passing)
+  { notes: [48, 55, 60, 63], ornament: 67 }, // C minor (G4 passing)
+  { notes: [50, 57, 62, 65], ornament: 69 }, // D minor (A4 passing)
+  { notes: [43, 55, 58, 67], ornament: 66 }, // G minor (F#4 harmonic minor)
+  { notes: [48, 51, 60, 67], ornament: 63 }, // C minor (Eb4 passing)
+  { notes: [46, 55, 58, 62], ornament: 63 }, // Gm/Bb   (Eb4 passing)
+  { notes: [50, 57, 60, 63], ornament: 66 }, // D7b9    (F#4 tension)
+  { notes: [43, 50, 58, 67], ornament: 62 }, // G minor (D4 dark resolution)
+];
+
+const CHURCH_ORGAN_CHORD_SEC = 2.5;
+
+interface ActiveOrganVoice {
+  oscs: OscillatorNode[];
+  env: GainNode;
+  endTime: number;
+}
+
 export class AtmosphericAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -251,6 +288,21 @@ export class AtmosphericAudioEngine {
   private pianoBeatClock = 0;
   private pianoAwayTimer = 0;
 
+  // Country Church religious pipe organ nodes & harmonic state (shifts to minor when lights go out!)
+  private organBusGain: GainNode | null = null;
+  private organFilter: BiquadFilterNode | null = null;
+  private organPanner: StereoPannerNode | null = null;
+  private organMasterGain: GainNode | null = null;
+  private organProximity = 0;
+  private organPan = 0;
+  private organActive = false;
+  private organMinorMode = false;
+  private organChordIndex = 0;
+  private organChordClock = 0;
+  private organOrnamentPlayed = false;
+  private organAwayTimer = 0;
+  private activeOrganVoices: ActiveOrganVoice[] = [];
+
   private musicTimer: number | null = null;
   private padTimer: number | null = null;
   private stepAccum = 0;
@@ -305,6 +357,7 @@ export class AtmosphericAudioEngine {
       this.setupCurveSquealAndGrind(ctx, ambienceGain);
       this.setupTruckAudio(ctx, ambienceGain);
       this.setupTitanicPiano(ctx, master);
+      this.setupChurchOrgan(ctx, master);
       this.startSoundtrackLoops();
 
       this.started = true;
@@ -926,6 +979,230 @@ export class AtmosphericAudioEngine {
     };
   }
 
+  private setupChurchOrgan(ctx: AudioContext, master: GainNode): void {
+    const bus = ctx.createGain();
+    bus.gain.value = 1.0;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 2200;
+    filter.Q.value = 0.7;
+
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = 0;
+
+    const organMaster = ctx.createGain();
+    organMaster.gain.value = 0.0001;
+
+    bus.connect(filter);
+    filter.connect(panner);
+    panner.connect(organMaster);
+    organMaster.connect(master);
+
+    // Dual-tap damped sanctuary reverb simulating the vaulted timber & plaster church acoustics
+    if (typeof ctx.createDelay === 'function') {
+      const tapConfigs = [
+        { time: 0.19, cutoff: 1650, fb: 0.36, wet: 0.30 },
+        { time: 0.33, cutoff: 1220, fb: 0.34, wet: 0.28 },
+      ];
+      for (const cfg of tapConfigs) {
+        const delay = ctx.createDelay(1.0);
+        delay.delayTime.value = cfg.time;
+
+        const dFilter = ctx.createBiquadFilter();
+        dFilter.type = 'lowpass';
+        dFilter.frequency.value = cfg.cutoff;
+
+        const dFb = ctx.createGain();
+        dFb.gain.value = cfg.fb;
+
+        const dWet = ctx.createGain();
+        dWet.gain.value = cfg.wet;
+
+        bus.connect(delay);
+        delay.connect(dFilter);
+        dFilter.connect(dFb);
+        dFb.connect(delay);
+        dFilter.connect(dWet);
+        dWet.connect(filter);
+      }
+    }
+
+    this.organBusGain = bus;
+    this.organFilter = filter;
+    this.organPanner = panner;
+    this.organMasterGain = organMaster;
+  }
+
+  private releaseActiveOrganVoices(fadeSec = 0.18): void {
+    if (!this.ctx || this.activeOrganVoices.length === 0) return;
+    const now = this.ctx.currentTime;
+    for (let i = 0; i < this.activeOrganVoices.length; i++) {
+      const v = this.activeOrganVoices[i];
+      if (v.endTime <= now) continue;
+      try {
+        v.env.gain.cancelScheduledValues(now);
+        const curVal = Math.max(0.0001, v.env.gain.value);
+        v.env.gain.setValueAtTime(curVal, now);
+        v.env.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
+        const stopAt = now + fadeSec + 0.04;
+        for (let oi = 0; oi < v.oscs.length; oi++) {
+          v.oscs[oi].stop(stopAt);
+        }
+      } catch {
+        // Ignore already-stopped oscillators
+      }
+    }
+    this.activeOrganVoices.length = 0;
+  }
+
+  private triggerChurchOrganChord(chordIdx: number, minorMode: boolean): void {
+    if (!this.ctx || !this.organBusGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Cleanly crossfade out any still-sounding pipes so chords switch like real wind-chests
+    this.releaseActiveOrganVoices(0.16);
+
+    const table = minorMode ? CHURCH_ORGAN_MINOR_CHORDS : CHURCH_ORGAN_MAJOR_CHORDS;
+    const spec = table[chordIdx % table.length];
+    if (!spec) return;
+
+    const holdSec = CHURCH_ORGAN_CHORD_SEC + 0.18;
+    const attackSec = 0.14;
+    const releaseSec = 0.36;
+    const endTime = now + holdSec + releaseSec + 0.06;
+
+    const voiceGains = [0.16, 0.11, 0.11, 0.13]; // [Bass, Tenor, Alto, Soprano]
+
+    for (let vi = 0; vi < spec.notes.length; vi++) {
+      const midi = spec.notes[vi];
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+
+      // 8' Principal (warm sawtooth) + 8' Gedackt Flute (detuned triangle) + 16' Bourdon (bass) / 4' Octave (upper)
+      const oscPrincipal = this.ctx.createOscillator();
+      oscPrincipal.type = 'sawtooth';
+      oscPrincipal.frequency.setValueAtTime(freq, now);
+      oscPrincipal.detune.setValueAtTime((vi % 2 === 0 ? -2.1 : 2.1), now);
+
+      const oscFlute = this.ctx.createOscillator();
+      oscFlute.type = 'triangle';
+      oscFlute.frequency.setValueAtTime(freq, now);
+      oscFlute.detune.setValueAtTime(vi % 2 === 0 ? 2.6 : -2.6, now);
+
+      const oscRank = this.ctx.createOscillator();
+      oscRank.type = 'sine';
+      oscRank.frequency.setValueAtTime(vi === 0 ? freq * 0.5 : freq * 2.0, now);
+
+      const principalGain = this.ctx.createGain();
+      principalGain.gain.value = minorMode ? 0.52 : 0.60;
+
+      const fluteGain = this.ctx.createGain();
+      fluteGain.gain.value = 0.55;
+
+      const rankGain = this.ctx.createGain();
+      rankGain.gain.value = vi === 0 ? (minorMode ? 0.62 : 0.45) : (minorMode ? 0.20 : 0.32);
+
+      const voiceFilter = this.ctx.createBiquadFilter();
+      voiceFilter.type = 'lowpass';
+      const cutoffMult = minorMode ? 2.3 : 3.3;
+      voiceFilter.frequency.setValueAtTime(Math.min(3400, Math.max(360, freq * cutoffMult)), now);
+      voiceFilter.Q.value = 0.7;
+
+      const peak = voiceGains[vi];
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(peak, now + attackSec);
+      env.gain.setValueAtTime(peak * 0.94, now + holdSec);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + holdSec + releaseSec);
+
+      oscPrincipal.connect(principalGain);
+      principalGain.connect(voiceFilter);
+      oscFlute.connect(fluteGain);
+      fluteGain.connect(voiceFilter);
+      oscRank.connect(rankGain);
+      rankGain.connect(voiceFilter);
+      voiceFilter.connect(env);
+      env.connect(this.organBusGain);
+
+      oscPrincipal.start(now);
+      oscFlute.start(now);
+      oscRank.start(now);
+      oscPrincipal.stop(endTime);
+      oscFlute.stop(endTime);
+      oscRank.stop(endTime);
+
+      this.activeOrganVoices.push({
+        oscs: [oscPrincipal, oscFlute, oscRank],
+        env,
+        endTime,
+      });
+    }
+  }
+
+  private triggerChurchOrganMelodyNote(midi: number, minorMode: boolean): void {
+    if (!this.ctx || !this.organBusGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    const durSec = CHURCH_ORGAN_CHORD_SEC * 0.48;
+    const endTime = now + durSec + 0.34;
+
+    const osc1 = this.ctx.createOscillator();
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(freq, now);
+
+    const osc2 = this.ctx.createOscillator();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(freq * 2.0, now);
+
+    const h2Gain = this.ctx.createGain();
+    h2Gain.gain.value = minorMode ? 0.24 : 0.36;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(minorMode ? 1500 : 2400, now);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.095, now + 0.11);
+    env.gain.setValueAtTime(0.085, now + durSec);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + durSec + 0.28);
+
+    osc1.connect(filter);
+    osc2.connect(h2Gain);
+    h2Gain.connect(filter);
+    filter.connect(env);
+    env.connect(this.organBusGain);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(endTime);
+    osc2.stop(endTime);
+
+    this.activeOrganVoices.push({
+      oscs: [osc1, osc2],
+      env,
+      endTime,
+    });
+  }
+
+  public getChurchOrganState(): {
+    active: boolean;
+    minorMode: boolean;
+    chordIndex: number;
+    proximity: number;
+    pan: number;
+    masterGain: number;
+  } {
+    return {
+      active: this.organActive,
+      minorMode: this.organMinorMode,
+      chordIndex: this.organChordIndex,
+      proximity: this.organProximity,
+      pan: this.organPan,
+      masterGain: this.organMasterGain?.gain.value ?? 0,
+    };
+  }
+
   public updateSpatial(
     elevationFactor: number,
     pan: number,
@@ -942,7 +1219,11 @@ export class AtmosphericAudioEngine {
     curvePitchFactor = 0.5,
     curveIsElevated = false,
     pianoProximity = 0,
-    pianoPan = 0
+    pianoPan = 0,
+    organProximity = 0,
+    organPan = 0,
+    organLightsOut = false,
+    organInsideChurch = false
   ): void {
     if (!this.ctx || !this.started) return;
     const now = this.ctx.currentTime;
@@ -955,8 +1236,14 @@ export class AtmosphericAudioEngine {
     this.pianoProximity = clampedProx;
     this.pianoPan = clampedPianoPan;
 
+    const clampedOrganProx = Math.min(1, Math.max(0, organProximity));
+    const clampedOrganPan = Math.min(1, Math.max(-1, organPan));
+    this.organProximity = clampedOrganProx;
+    this.organPan = clampedOrganPan;
+
     if (this.musicGain) {
-      const targetMusicGain = 0.48 * (1 - clampedProx * 0.78);
+      const duckFactor = Math.max(clampedProx * 0.78, clampedOrganProx * 0.92);
+      const targetMusicGain = 0.48 * (1 - duckFactor);
       this.musicGain.gain.setTargetAtTime(targetMusicGain, now, 0.35);
     }
 
@@ -994,6 +1281,64 @@ export class AtmosphericAudioEngine {
         this.pianoCycleCount = 0;
         this.pianoBeatClock = 0;
         this.pianoAwayTimer = 0;
+      }
+    }
+
+    // Spatial Country Church Pipe Organ (sacred major hymn when lit -> haunting minor chords when lights go out!)
+    if (this.organMasterGain && this.organFilter && this.organPanner) {
+      const easedOrganProx = clampedOrganProx * (0.45 + 0.55 * clampedOrganProx);
+      const targetOrganGain =
+        clampedOrganProx > 0.005 ? Math.max(0.0001, easedOrganProx * 0.68) : 0.0001;
+      const baseCutoff = organInsideChurch
+        ? (organLightsOut ? 1480 : 2650)
+        : 420 + clampedOrganProx * 1250;
+      this.organMasterGain.gain.setTargetAtTime(targetOrganGain, now, 0.20);
+      this.organFilter.frequency.setTargetAtTime(baseCutoff, now, 0.18);
+      this.organPanner.pan.setTargetAtTime(clampedOrganPan, now, 0.14);
+    }
+
+    if (clampedOrganProx > 0.015) {
+      this.organAwayTimer = 0;
+      if (!this.organActive) {
+        this.organActive = true;
+        this.organMinorMode = organLightsOut;
+        this.organChordClock = 0;
+        this.organOrnamentPlayed = false;
+        this.triggerChurchOrganChord(this.organChordIndex, this.organMinorMode);
+      } else if (organLightsOut !== this.organMinorMode) {
+        // Immediate harmonic shift the instant the church lights flicker out (or return!)
+        this.organMinorMode = organLightsOut;
+        this.organChordClock = 0;
+        this.organOrnamentPlayed = false;
+        this.triggerChurchOrganChord(this.organChordIndex, this.organMinorMode);
+      } else {
+        this.organChordClock += safeDelta;
+        if (!this.organOrnamentPlayed && this.organChordClock >= CHURCH_ORGAN_CHORD_SEC * 0.5) {
+          this.organOrnamentPlayed = true;
+          const table = this.organMinorMode ? CHURCH_ORGAN_MINOR_CHORDS : CHURCH_ORGAN_MAJOR_CHORDS;
+          const spec = table[this.organChordIndex % table.length];
+          if (spec) {
+            this.triggerChurchOrganMelodyNote(spec.ornament, this.organMinorMode);
+          }
+        }
+        if (this.organChordClock >= CHURCH_ORGAN_CHORD_SEC) {
+          this.organChordClock -= CHURCH_ORGAN_CHORD_SEC;
+          this.organChordIndex = (this.organChordIndex + 1) % CHURCH_ORGAN_MAJOR_CHORDS.length;
+          this.organOrnamentPlayed = false;
+          this.triggerChurchOrganChord(this.organChordIndex, this.organMinorMode);
+        }
+      }
+    } else if (this.organActive) {
+      this.organAwayTimer += safeDelta;
+      if (this.organAwayTimer >= 1.2) {
+        this.releaseActiveOrganVoices(0.35);
+      }
+      if (this.organAwayTimer >= 5.0) {
+        this.organActive = false;
+        this.organChordIndex = 0;
+        this.organChordClock = 0;
+        this.organOrnamentPlayed = false;
+        this.organAwayTimer = 0;
       }
     }
 

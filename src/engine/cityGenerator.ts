@@ -125,6 +125,14 @@ import {
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
+export interface ChurchOrganAudioStatus {
+  proximity: number;
+  insideChurch: boolean;
+  pan: number;
+  lightsOut: boolean;
+  lightLevel: number;
+}
+
 export interface CityGenerator {
   rootGroup: THREE.Group;
   shadowVolumeRoot: THREE.Group;
@@ -172,6 +180,11 @@ export interface CityGenerator {
   getOpenPlazas: () => Array<{ x: number, z: number }>;
   isHotelInteriorVisible: (hotelKey: string) => boolean;
   isInsideHotelAt: (x: number, y: number, z: number) => boolean;
+  getChurchOrganAudioStatus: (
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    elapsed: number
+  ) => ChurchOrganAudioStatus;
   getHotelLocationInfo: (
     x: number,
     y: number,
@@ -1163,20 +1176,7 @@ export function createCityGenerator(
 
           // Every 10 seconds, church lights flicker out for 5 seconds (15s cycle: 0..10s lit, 10..15s out)
           if (nearChurch && hi.interiorLights && hi.interiorLightBaseIntensities) {
-            const cycleT = elapsed % 15.0;
-            let flicker = 1.0;
-            if (cycleT >= 9.35 && cycleT < 10.0) {
-              const u = (cycleT - 9.35) / 0.65;
-              const sputter = Math.sin(u * 38.0) * 0.5 + 0.5;
-              const stutter = Math.sin(u * 83.0) > -0.15 ? 1.0 : 0.08;
-              flicker = Math.max(0, (1.0 - u) * sputter * stutter);
-            } else if (cycleT >= 10.0 && cycleT < 14.55) {
-              flicker = 0.0;
-            } else if (cycleT >= 14.55) {
-              const u = (cycleT - 14.55) / 0.45;
-              const sputter = Math.sin(u * 34.0) > -0.25 ? 1.0 : 0.12;
-              flicker = THREE.MathUtils.clamp(u * 1.15 * sputter, 0, 1);
-            }
+            const flicker = computeChurchLightFlicker(elapsed);
             for (let li = 0; li < hi.interiorLights.length; li++) {
               hi.interiorLights[li].intensity = hi.interiorLightBaseIntensities[li] * flicker;
             }
@@ -2393,6 +2393,101 @@ export function createCityGenerator(
     );
   };
 
+  const computeChurchLightFlicker = (elapsed: number): number => {
+    const cycleT = ((elapsed % 15.0) + 15.0) % 15.0;
+    if (cycleT >= 9.35 && cycleT < 10.0) {
+      const u = (cycleT - 9.35) / 0.65;
+      const sputter = Math.sin(u * 38.0) * 0.5 + 0.5;
+      const stutter = Math.sin(u * 83.0) > -0.15 ? 1.0 : 0.08;
+      return Math.max(0, (1.0 - u) * sputter * stutter);
+    }
+    if (cycleT >= 10.0 && cycleT < 14.55) {
+      return 0.0;
+    }
+    if (cycleT >= 14.55) {
+      const u = (cycleT - 14.55) / 0.45;
+      const sputter = Math.sin(u * 34.0) > -0.25 ? 1.0 : 0.12;
+      return THREE.MathUtils.clamp(u * 1.15 * sputter, 0, 1);
+    }
+    return 1.0;
+  };
+
+  const _churchOrganStatus: ChurchOrganAudioStatus = {
+    proximity: 0,
+    insideChurch: false,
+    pan: 0,
+    lightsOut: false,
+    lightLevel: 1,
+  };
+
+  const getChurchOrganAudioStatus = (
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    elapsed: number
+  ): ChurchOrganAudioStatus => {
+    let bestProx = 0;
+    let bestInside = false;
+    let bestPan = 0;
+    const rightX = Math.cos(playerYaw);
+    const rightZ = -Math.sin(playerYaw);
+
+    for (let i = 0; i < cachedBlocks.length; i++) {
+      const rec = cachedBlocks[i];
+      if (rec.kind !== 'village' || !rec.hotelInterior?.organWorldPos) continue;
+      const hi = rec.hotelInterior;
+      const organPos = hi.organWorldPos!;
+      const [lx, lz] = worldToLocalXZ(playerPos.x, playerPos.z, hi.worldX, hi.worldZ, hi.rotSteps);
+      const minX = hi.minX ?? -22.2;
+      const maxX = hi.maxX ?? -8.6;
+      const minZ = hi.minZ ?? -25.7;
+      const maxZ = hi.maxZ ?? -5.3;
+      const ceilY = hi.ceilY ?? 12.0;
+
+      const insideChurch =
+        playerPos.y >= 0.15 &&
+        playerPos.y <= ceilY + 0.4 &&
+        lx >= minX + 0.15 &&
+        lx <= maxX - 0.15 &&
+        lz >= minZ + 0.15 &&
+        lz <= maxZ - 0.15;
+
+      let prox = 0;
+      if (insideChurch) {
+        const distToOrgan = playerPos.distanceTo(organPos);
+        prox = Math.min(1, 0.80 + 0.20 * Math.max(0, 1 - distToOrgan / 18.0));
+      } else if (playerPos.y >= -0.5 && playerPos.y <= ceilY + 2.5) {
+        const dxOut = lx < minX ? minX - lx : lx > maxX ? lx - maxX : 0;
+        const dzOut = lz < minZ ? minZ - lz : lz > maxZ ? lz - maxZ : 0;
+        const edgeDist = Math.hypot(dxOut, dzOut);
+        if (edgeDist < 6.5) {
+          // Slightly stronger right at the open South portico doorway
+          const atDoorBonus = lz > maxZ && Math.abs(lx - (minX + maxX) * 0.5) < 3.6 ? 0.12 : 0;
+          prox = Math.max(0, (1 - edgeDist / 6.5) * (0.38 + atDoorBonus));
+        }
+      }
+
+      if (prox > bestProx) {
+        bestProx = prox;
+        bestInside = insideChurch;
+        const dx = organPos.x - playerPos.x;
+        const dz = organPos.z - playerPos.z;
+        const horiz = Math.hypot(dx, dz);
+        bestPan =
+          horiz > 0.35
+            ? THREE.MathUtils.clamp((dx * rightX + dz * rightZ) / Math.max(horiz, 2.2), -1, 1) * 0.72
+            : 0;
+      }
+    }
+
+    const lightLevel = computeChurchLightFlicker(elapsed);
+    _churchOrganStatus.proximity = bestProx;
+    _churchOrganStatus.insideChurch = bestInside;
+    _churchOrganStatus.pan = bestPan;
+    _churchOrganStatus.lightLevel = lightLevel;
+    _churchOrganStatus.lightsOut = lightLevel < 0.35;
+    return _churchOrganStatus;
+  };
+
   return {
     rootGroup,
     shadowVolumeRoot,
@@ -2427,6 +2522,7 @@ export function createCityGenerator(
     getOpenPlazas,
     isHotelInteriorVisible,
     isInsideHotelAt,
+    getChurchOrganAudioStatus,
     getHotelLocationInfo,
     getStreetcarNetwork: () => streetcarNetwork,
     getBlockAt,

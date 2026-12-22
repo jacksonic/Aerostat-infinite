@@ -5209,6 +5209,12 @@ export class ExplorationEngine {
       pianoProximity = bestProx;
     }
 
+    const churchOrgan = this.city.getChurchOrganAudioStatus(
+      this.playerPos,
+      this.yaw,
+      elapsed
+    );
+
     this.audio.updateSpatial(
       zeppStatus.elevationFactor,
       zeppStatus.pan,
@@ -5225,7 +5231,11 @@ export class ExplorationEngine {
       mergedCurvePitch,
       mergedCurveElevated,
       pianoProximity,
-      pianoPan
+      pianoPan,
+      churchOrgan.proximity,
+      churchOrgan.pan,
+      churchOrgan.lightsOut,
+      churchOrgan.insideChurch
     );
     const carEngWeighted = carStatus.engineIntensity * 0.72;
     const useCarEngine = carEngWeighted > truckStatus.engineIntensity;

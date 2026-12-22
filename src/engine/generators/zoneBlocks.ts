@@ -347,6 +347,20 @@ export function createZoneBlocksGenerator(
       roughness: 0.4,
     })
   );
+  const organIvoryMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf7f1e1,
+      roughness: 0.24,
+      metalness: 0.04,
+    })
+  );
+  const organEbonyMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x161414,
+      roughness: 0.22,
+      metalness: 0.14,
+    })
+  );
   const lawnMat = regMat(
     new THREE.MeshStandardMaterial({
       color: 0x628c4d,
@@ -2251,21 +2265,142 @@ export function createZoneBlocksGenerator(
       colliders.push(localBoxToWorldAABB(cx, cz, 0, pulX, pulZ, 0.78, 0.68, chancelY + 1.6, chancelY));
       pushChurchCaster(pulX, chancelY + 0.65, pulZ, 1.4, 1.3, 1.2);
 
-      // Golden Pipe Organ on Chancel Right (North-East)
+      // Golden Pipe Organ on Chancel Right (North-East) with Two-Manual Stepped Keyboards, Draw-Stops, Pedalboard & Bench!
       const orgX = cxp + 4.35;
       const orgZ = czp - 8.65;
-      addChurchBox(2.9, 1.35, 1.35, orgX, chancelY + 0.68, orgZ, mats.mahoganyWood);
-      addChurchBox(2.1, 0.10, 0.42, orgX, chancelY + 1.05, orgZ + 0.76, whiteTrimMat); // Ivory keyboard manual
-      addChurchBox(2.95, 0.24, 0.55, orgX, chancelY + 1.46, orgZ - 0.25, mats.mahoganyWood);
-      // 9 graduated golden brass organ pipes rising toward the vaulted ceiling!
-      for (let pi = 0; pi < 9; pi++) {
-        const px = orgX - 1.12 + pi * 0.28;
-        const distFromCenter = Math.abs(pi - 4);
-        const pipeH = 3.9 - distFromCenter * 0.44;
-        addCyl(0.085, 0.085, pipeH, 8, px, chancelY + 1.56 + pipeH * 0.5, orgZ - 0.25, mats.agedBrass);
+      // Rear windchest & pipe casework + recessed console knee panel + flanking mahogany console cheeks
+      addChurchBox(2.96, 1.56, 0.72, orgX, chancelY + 0.78, orgZ - 0.34, mats.mahoganyWood, 0, 0, 0, 4);
+      addChurchBox(3.06, 0.18, 0.78, orgX, chancelY + 1.62, orgZ - 0.34, mats.mahoganyWood, 0, 0, 0, 4);
+      addChurchBox(2.52, 0.88, 0.14, orgX, chancelY + 0.44, orgZ + 0.08, mats.mahoganyWood, 0, 0, 0, 4);
+      for (const sgn of [-1, 1] as const) {
+        addChurchBox(0.16, 1.38, 0.90, orgX + sgn * 1.34, chancelY + 0.69, orgZ + 0.44, mats.mahoganyWood, 0, 0, 0, 4);
+        addChurchBox(0.20, 0.10, 0.94, orgX + sgn * 1.34, chancelY + 1.41, orgZ + 0.44, mats.agedBrass);
       }
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, orgX, orgZ, 1.55, 0.85, chancelY + 5.5, chancelY));
-      pushChurchCaster(orgX, chancelY + 2.2, orgZ, 2.9, 4.4, 1.35);
+      // Molded keybed shelf supporting the two stepped organ manuals
+      addChurchBox(2.54, 0.09, 0.76, orgX, chancelY + 0.86, orgZ + 0.46, mats.mahoganyWood, 0, 0, 0, 4);
+
+      // Two-Manual Stepped Organ Keyboards (Lower = Great Manual, Upper = Swell Manual)
+      // 35 individual ivory white keys + 25 raised glossy ebony sharp/flat keys per manual (5 octaves C2..B6)!
+      const orgWhiteCount = 35;
+      const orgKeySpan = 1.62;
+      const orgKeyStep = orgKeySpan / orgWhiteCount;
+      const manualSpecs = [
+        { yBase: chancelY + 0.916, zCenter: orgZ + 0.67, keyDepth: 0.25, sharpDepth: 0.155, sharpZOff: -0.055 },
+        { yBase: chancelY + 1.036, zCenter: orgZ + 0.43, keyDepth: 0.24, sharpDepth: 0.145, sharpZOff: -0.052 },
+      ] as const;
+      // Mahogany riser stepping up to upper Swell manual
+      addChurchBox(1.78, 0.10, 0.28, orgX, chancelY + 0.975, orgZ + 0.43, mats.mahoganyWood);
+      for (let mi = 0; mi < manualSpecs.length; mi++) {
+        const ms = manualSpecs[mi];
+        // Dark recessed keybed backing so individual ivory keys show crisp dark gaps between them
+        addChurchBox(orgKeySpan + 0.04, 0.020, ms.keyDepth + 0.02, orgX, ms.yBase, ms.zCenter, organEbonyMat);
+        // Carved mahogany end cheek blocks framing each manual
+        for (const sgn of [-1, 1] as const) {
+          addChurchBox(0.068, 0.074, ms.keyDepth + 0.03, orgX + sgn * (orgKeySpan * 0.5 + 0.045), ms.yBase + 0.032, ms.zCenter, mats.mahoganyWood);
+        }
+        // 35 individual ivory white keys
+        for (let wi = 0; wi < orgWhiteCount; wi++) {
+          const kx = orgX - orgKeySpan * 0.5 + (wi + 0.5) * orgKeyStep;
+          addChurchBox(orgKeyStep * 0.88, 0.025, ms.keyDepth, kx, ms.yBase + 0.017, ms.zCenter + 0.006, organIvoryMat);
+        }
+        // 25 glossy ebony sharp/flat keys in authentic 2-3 octave groupings
+        for (let wi = 0; wi < orgWhiteCount - 1; wi++) {
+          const noteInOct = wi % 7; // C=0, D=1, E=2, F=3, G=4, A=5, B=6
+          if (noteInOct === 2 || noteInOct === 6) continue;
+          const sx = orgX - orgKeySpan * 0.5 + (wi + 1) * orgKeyStep;
+          addChurchBox(orgKeyStep * 0.56, 0.028, ms.sharpDepth, sx, ms.yBase + 0.040, ms.zCenter + ms.sharpZOff, organEbonyMat);
+        }
+        // Brass-rimmed ivory combination thumb pistons tucked under each manual keyslip
+        for (let pi = 0; pi < 8; pi++) {
+          const px = orgX - 0.56 + pi * 0.16;
+          addChurchBox(0.026, 0.018, 0.026, px, ms.yBase - 0.022, ms.zCenter + ms.keyDepth * 0.5 + 0.012, organIvoryMat);
+        }
+      }
+
+      // Angled Left & Right Draw-Stop Jambs with 16 Ivory-Faced Brass Organ Draw-Stops!
+      for (const sgn of [-1, 1] as const) {
+        const jambX = orgX + sgn * 1.07;
+        const jambZ = orgZ + 0.45;
+        const jambYaw = -sgn * 0.22;
+        addChurchBox(0.32, 0.44, 0.09, jambX, chancelY + 1.13, jambZ, mats.mahoganyWood, 0, jambYaw, 0);
+        for (let row = 0; row < 4; row++) {
+          for (let col = 0; col < 2; col++) {
+            const localU = (col - 0.5) * 0.11;
+            const pullOut = (row + col + (sgn > 0 ? 1 : 0)) % 3 === 0 ? 0.062 : 0.032;
+            const kx = jambX + localU * Math.cos(jambYaw) + Math.sin(jambYaw) * (0.045 + pullOut * 0.5);
+            const kz = jambZ - localU * Math.sin(jambYaw) + Math.cos(jambYaw) * (0.045 + pullOut * 0.5);
+            const ky = chancelY + 0.99 + row * 0.095;
+            addChurchBox(0.022, 0.022, pullOut, kx, ky, kz, mats.agedBrass, 0, jambYaw, 0);
+            const fx = jambX + localU * Math.cos(jambYaw) + Math.sin(jambYaw) * (0.048 + pullOut);
+            const fz = jambZ - localU * Math.sin(jambYaw) + Math.cos(jambYaw) * (0.048 + pullOut);
+            addChurchBox(0.044, 0.044, 0.016, fx, ky, fz, organIvoryMat, 0, jambYaw, 0);
+          }
+        }
+      }
+
+      // Slanted Carved Music Rack, Open Liturgical Hymnal & Brass Console Reading Lamp
+      addChurchBox(1.36, 0.044, 0.10, orgX, chancelY + 1.24, orgZ + 0.25, mats.mahoganyWood);
+      addChurchBox(1.30, 0.36, 0.03, orgX, chancelY + 1.42, orgZ + 0.18, mats.mahoganyWood, -0.26, 0, 0);
+      // Open two-page hymnal with crimson leather spine & dark musical staff markings
+      addChurchBox(0.04, 0.30, 0.02, orgX, chancelY + 1.42, orgZ + 0.20, mats.velvetCrimson, -0.26, 0, 0);
+      for (const pSgn of [-1, 1] as const) {
+        addChurchBox(0.32, 0.28, 0.014, orgX + pSgn * 0.175, chancelY + 1.42, orgZ + 0.208, organIvoryMat, -0.26, -pSgn * 0.08, 0);
+        for (let st = -1; st <= 1; st++) {
+          addChurchBox(0.24, 0.012, 0.008, orgX + pSgn * 0.175, chancelY + 1.42 + st * 0.07, orgZ + 0.218 + st * 0.018, organEbonyMat, -0.26, -pSgn * 0.08, 0);
+        }
+      }
+      // Brass console reading lamp (dims automatically when the church lights go out!)
+      addChurchBox(0.46, 0.05, 0.07, orgX, chancelY + 1.62, orgZ + 0.22, mats.agedBrass);
+      addChurchBox(0.38, 0.018, 0.035, orgX, chancelY + 1.59, orgZ + 0.22, churchCandleMat);
+
+      // Radiating Wooden Pedalboard (18 Natural + 12 Ebony Sharp Foot Pedals) & 2 Brass Swell Expression Shoes
+      addChurchBox(1.48, 0.06, 0.72, orgX, chancelY + 0.03, orgZ + 0.56, mats.mahoganyWood);
+      const pedSpan = 1.28;
+      const pedCount = 18;
+      const pedStep = pedSpan / pedCount;
+      for (let pi = 0; pi < pedCount; pi++) {
+        const px = orgX - pedSpan * 0.5 + (pi + 0.5) * pedStep;
+        addChurchBox(pedStep * 0.56, 0.036, 0.62, px, chancelY + 0.075, orgZ + 0.56, mats.weatheredWood);
+        if (pi < pedCount - 1) {
+          const n = pi % 7;
+          if (n !== 2 && n !== 6) {
+            const sx = orgX - pedSpan * 0.5 + (pi + 1) * pedStep;
+            addChurchBox(pedStep * 0.44, 0.055, 0.19, sx, chancelY + 0.115, orgZ + 0.33, organEbonyMat);
+          }
+        }
+      }
+      // Two slanted brass swell/crescendo expression pedals above pedalboard
+      for (const sgn of [-1, 1] as const) {
+        addChurchBox(0.13, 0.035, 0.26, orgX + sgn * 0.14, chancelY + 0.24, orgZ + 0.24, mats.agedBrass, -0.45, 0, 0);
+      }
+
+      // Carved Mahogany Organist Bench with Crimson Velvet Cushion in front of the console
+      const benchZ = orgZ + 1.22;
+      addChurchBox(1.56, 0.07, 0.40, orgX, chancelY + 0.57, benchZ, mats.mahoganyWood);
+      addChurchBox(1.48, 0.045, 0.34, orgX, chancelY + 0.625, benchZ, mats.velvetCrimson);
+      for (const sgn of [-1, 1] as const) {
+        addChurchBox(0.08, 0.54, 0.36, orgX + sgn * 0.68, chancelY + 0.27, benchZ, mats.mahoganyWood);
+      }
+      addChurchBox(1.30, 0.06, 0.07, orgX, chancelY + 0.18, benchZ, mats.mahoganyWood);
+
+      // 11 Graduated Golden Brass Organ Pipes with Conical Feet, Dark Mouths & Brass Retaining Rack!
+      for (let pi = 0; pi < 11; pi++) {
+        const px = orgX - 1.25 + pi * 0.25;
+        const distFromCenter = Math.abs(pi - 5);
+        const pipeH = 4.05 - distFromCenter * 0.38;
+        const pipeR = 0.092 - distFromCenter * 0.005;
+        const footH = 0.42;
+        addCyl(pipeR, pipeR * 0.36, footH, 8, px, chancelY + 1.71 + footH * 0.5, orgZ - 0.30, mats.agedBrass);
+        addChurchBox(pipeR * 1.15, 0.11, 0.04, px, chancelY + 1.71 + footH + 0.04, orgZ - 0.30 + pipeR * 0.92, organEbonyMat);
+        addCyl(pipeR, pipeR, pipeH, 8, px, chancelY + 1.71 + footH + pipeH * 0.5, orgZ - 0.30, mats.agedBrass);
+      }
+      // Ornamental mahogany & brass pipe-retaining rack rail spanning the pipe rank
+      addChurchBox(2.96, 0.14, 0.20, orgX, chancelY + 3.45, orgZ - 0.30, mats.mahoganyWood);
+      addChurchBox(3.00, 0.05, 0.24, orgX, chancelY + 3.45, orgZ - 0.30, mats.agedBrass);
+
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, orgX, orgZ + 0.18, 1.55, 1.28, chancelY + 5.8, chancelY));
+      pushChurchCaster(orgX, chancelY + 2.2, orgZ, 2.95, 4.6, 1.45);
+      pushChurchCaster(orgX, chancelY + 0.32, benchZ, 1.56, 0.65, 0.40);
 
       // 12 Carved Oak Pews (6 rows × 2 sides flanking the 2.6m crimson center aisle!)
       for (const pzOff of [-2.4, -0.4, 1.6, 3.6, 5.6, 7.5]) {
@@ -2438,6 +2573,7 @@ export function createZoneBlocksGenerator(
         interiorLights: churchLights,
         interiorLightBaseIntensities: churchLights.map((l) => l.intensity),
         interiorLightBulbMat: churchCandleMat,
+        organWorldPos: new THREE.Vector3(cx + orgX, chancelY + 2.4, cz + orgZ),
       };
     } else if (centerVariant === 1) {
       // 1930s Country General Store & Post Office with false front & striped awning at (-14, -14)

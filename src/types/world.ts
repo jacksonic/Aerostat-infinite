@@ -131,6 +131,7 @@ export interface HotelInteriorZone {
   interiorLights?: ConeLightData[];
   interiorLightBaseIntensities?: number[];
   interiorLightBulbMat?: THREE.MeshStandardMaterial;
+  organWorldPos?: THREE.Vector3;
 }
 
 export interface SubwayStationZone {
