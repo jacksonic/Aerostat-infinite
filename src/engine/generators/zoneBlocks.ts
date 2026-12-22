@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import {
   CityBlockRecord,
   CollisionBox,
+  HotelFloorSlab,
+  HotelInteriorZone,
+  HotelStairFlight,
   LightAnchor,
   StaticOccluderRecord,
   SubwayStationZone,
@@ -287,6 +290,47 @@ export function createZoneBlocksGenerator(
       bumpMap: ct.fieldStone.bumpMap,
       bumpScale: 0.06,
       roughness: 0.94,
+    })
+  );
+  const churchClapboardMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf4efe4,
+      map: ct.houseSiding.map,
+      bumpMap: ct.houseSiding.bumpMap,
+      bumpScale: 0.048,
+      roughness: 0.84,
+    })
+  );
+  const churchStainedGlassMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.stainedGlass.map,
+      bumpMap: ct.stainedGlass.bumpMap,
+      bumpScale: 0.05,
+      emissive: new THREE.Color(0xffdfa0),
+      emissiveMap: ct.stainedGlass.map,
+      emissiveIntensity: 0.88,
+      roughness: 0.28,
+      metalness: 0.12,
+    })
+  );
+  const churchWoodFloorMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.churchWoodFloor.map,
+      bumpMap: ct.churchWoodFloor.bumpMap,
+      bumpScale: 0.04,
+      roughness: 0.62,
+      metalness: 0.05,
+    })
+  );
+  const churchPlasterMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.churchPlaster.map,
+      bumpMap: ct.churchPlaster.bumpMap,
+      bumpScale: 0.035,
+      roughness: 0.92,
     })
   );
   const lawnMat = regMat(
@@ -1664,39 +1708,490 @@ export function createZoneBlocksGenerator(
     addBox(4.6, 0.024, 22.36, 0, 0.058, 17.80, gravelPathMat);
     addCyl(7.2, 7.2, 0.032, 18, 0, 0.062, 0, gravelPathMat);
 
-    // Village Centerpiece (Chapel, General Store, or Stone Wishing Well Green)
+    let churchInterior: HotelInteriorZone | undefined;
+
+    // Village Centerpiece (Grand Country Parish Church, General Store, or Stone Wishing Well Green)
     const centerVariant = hashCoords(seed, bx, bz, 743) % 3;
     if (centerVariant === 0) {
-      // White Clapboard Country Chapel with belfry & copper steeple at (-14, -14)
-      const cxp = -14.5;
-      const czp = -14.5;
-      addBox(8.2, 0.6, 12.6, cxp, 0.34, czp, stoneWallMat);
-      addBox(7.8, 4.4, 12.0, cxp, 2.84, czp, whiteTrimMat);
-      const chapGable = createGablePrismGeometry(8.2, 3.0, 12.6);
-      tmpGeos.push(chapGable);
-      const cgMesh = new THREE.Mesh(chapGable, roofShingles[0]);
-      cgMesh.position.set(cxp, 5.04, czp);
-      bakeGroup.add(cgMesh);
-      // Square bell tower & slender spire at front (+Z)
-      addBox(2.5, 4.8, 2.5, cxp, 8.24, czp + 4.0, whiteTrimMat);
-      addBox(1.8, 1.4, 1.8, cxp, 11.24, czp + 4.0, mats.agedBrass);
-      const spireGeo = new THREE.ConeGeometry(1.55, 5.2, 4);
+      // Doubled-Size Textured Country Parish Church with Bell Tower, Open Belfry, Copper Spire & Full Walkable Sanctuary Interior!
+      const cxp = -15.4;
+      const czp = -15.5;
+      const cW = 13.6; // x ∈ [-22.2, -8.6]
+      const cL = 20.4; // z ∈ [-25.7, -5.3]
+      const halfW = cW * 0.5; // 6.8
+      const halfL = cL * 0.5; // 10.2
+      const floorY = 0.68;
+      const chancelY = 1.18;
+      const wallH = 6.6; // walls y ∈ [0.68, 7.28]
+      const eaveY = floorY + wallH; // 7.28
+      const roofRise = 4.6; // ridge at y = 11.88
+      const doorHalfW = 1.6; // 3.2m wide open double-door sanctuary entrance
+      const doorH = 3.5;
+
+      const addChurchBox = (
+        bw: number,
+        bh: number,
+        bd: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0,
+        uvRef = 6
+      ) => {
+        const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
+        tmpGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(px, py, pz);
+        m.rotation.set(rx, ry, rz);
+        bakeGroup.add(m);
+      };
+
+      // 1. Dressed Fieldstone Foundation Plinth + Polished Oak Sanctuary Floor + Crimson Velvet Aisle Runner
+      addChurchBox(cW + 0.44, floorY - 0.04, cL + 0.44, cxp, (floorY - 0.04) * 0.5, czp, stoneWallMat, 0, 0, 0, 5);
+      addChurchBox(cW + 0.56, 0.10, cL + 0.56, cxp, floorY - 0.02, czp, mats.limestone, 0, 0, 0, 8);
+      addChurchBox(cW - 0.56, 0.08, cL - 0.56, cxp, floorY - 0.04, czp, churchWoodFloorMat, 0, 0, 0, 4);
+      // Crimson center aisle runner leading from open doors to chancel steps
+      addChurchBox(2.2, 0.022, 13.7, cxp, floorY + 0.012, czp + 2.9, mats.velvetCrimson, 0, 0, 0, 6);
+      // Gold carpet edge trim strips
+      for (const sgn of [-1, 1] as const) {
+        addChurchBox(0.08, 0.024, 13.7, cxp + sgn * 1.08, floorY + 0.013, czp + 2.9, mats.agedBrass, 0, 0, 0, 4);
+      }
+
+      // 2. Wide Limestone Front Entry Steps (z ∈ [czp + 10.2, czp + 12.2], y = 0.045 -> 0.68)
+      const frontStepCount = 4;
+      for (let st = 0; st < frontStepCount; st++) {
+        const stepH = (floorY / frontStepCount) * (frontStepCount - st);
+        addChurchBox(
+          4.8 - st * 0.06,
+          stepH,
+          0.52,
+          cxp,
+          stepH * 0.5 + 0.002 * st,
+          czp + halfL + 0.30 + st * 0.50,
+          mats.limestone,
+          0,
+          0,
+          0,
+          6
+        );
+      }
+      // Stone cheek walls flanking front steps
+      for (const sgn of [-1, 1] as const) {
+        addChurchBox(0.36, 0.85, 2.25, cxp + sgn * 2.55, 0.44, czp + halfL + 1.15, stoneWallMat, 0, 0, 0, 4);
+        addChurchBox(0.44, 0.10, 2.34, cxp + sgn * 2.55, 0.90, czp + halfL + 1.15, mats.limestone, 0, 0, 0, 4);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp + sgn * 2.55, 0.45, czp + halfL + 1.15, 0.4, 0.9, 2.3);
+      }
+
+      // 3. Classical Pedimented Entrance Portico (4 fluted white columns + gabled portico roof + hanging porch lantern)
+      const portZ = czp + halfL + 2.15;
+      for (const pxOff of [-3.2, -1.85, 1.85, 3.2]) {
+        addChurchBox(0.44, 0.24, 0.44, cxp + pxOff, floorY + 0.12, portZ, whiteTrimMat);
+        addCyl(0.18, 0.21, 3.65, 10, cxp + pxOff, floorY + 2.05, portZ, whiteTrimMat);
+        addChurchBox(0.46, 0.22, 0.46, cxp + pxOff, floorY + 3.96, portZ, whiteTrimMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp + pxOff, portZ, 0.28, 0.28, floorY + 4.2, 0));
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp + pxOff, floorY + 2.05, portZ, 0.36, 3.9, 0.36);
+      }
+      addChurchBox(7.2, 0.34, 2.55, cxp, floorY + 4.22, czp + halfL + 1.15, whiteTrimMat);
+      const portGable = createGablePrismGeometry(7.5, 1.85, 2.75);
+      tmpGeos.push(portGable);
+      const pgMesh = new THREE.Mesh(portGable, roofShingles[0]);
+      pgMesh.position.set(cxp, floorY + 4.38, czp + halfL + 1.15);
+      bakeGroup.add(pgMesh);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, floorY + 5.0, czp + halfL + 1.15, 7.2, 1.4, 2.6);
+      // Warm hanging brass porch lantern
+      addChurchBox(0.06, 0.55, 0.06, cxp, floorY + 3.82, czp + halfL + 1.15, darkIronMat);
+      addChurchBox(0.32, 0.42, 0.32, cxp, floorY + 3.42, czp + halfL + 1.15, mats.windowWarmLit);
+      pushLightAnchor(lightAnchors, cx, cz, 0, cxp, floorY + 3.3, czp + halfL + 1.2, 0xffd284, 10, 18, 1.6, rng() * 6.28, false);
+
+      // 4. Hollow Textured Nave Walls (Exterior White Clapboard + Interior Cream Plaster + Dark-Oak Wainscoting!)
+      // West & East Side Walls (x = cxp ± 6.8)
+      for (const sgn of [-1, 1] as const) {
+        const extX = cxp + sgn * (halfW - 0.13);
+        const intX = cxp + sgn * (halfW - 0.35);
+        addChurchBox(0.26, wallH, cL, extX, floorY + wallH * 0.5, czp, churchClapboardMat, 0, 0, 0, 4);
+        addChurchBox(0.18, wallH, cL - 0.56, intX, floorY + wallH * 0.5, czp, churchPlasterMat, 0, 0, 0, 5);
+        // Interior oak wainscoting dado & chair rail
+        addChurchBox(0.06, 1.48, cL - 0.60, cxp + sgn * (halfW - 0.47), floorY + 0.74, czp, mats.mahoganyWood, 0, 0, 0, 4);
+        addChurchBox(0.10, 0.09, cL - 0.58, cxp + sgn * (halfW - 0.48), floorY + 1.50, czp, mats.mahoganyWood, 0, 0, 0, 4);
+        // Exterior corner pilasters & cornice trim
+        for (const zCorner of [-halfL + 0.18, halfL - 0.18]) {
+          addChurchBox(0.34, wallH - 0.06, 0.42, cxp + sgn * (halfW - 0.02), floorY + wallH * 0.5, czp + zCorner, whiteTrimMat);
+        }
+        addChurchBox(0.46, 0.24, cL + 0.5, cxp + sgn * (halfW + 0.04), eaveY - 0.08, czp, whiteTrimMat);
+        // Wall collider & shadow caster
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp + sgn * (halfW - 0.22), czp, 0.28, halfL + 0.1, eaveY + 1.0, 0));
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp + sgn * (halfW - 0.22), floorY + wallH * 0.5, czp, 0.44, wallH, cL);
+
+        // 5 Luminous Gothic Stained-Glass Lancet Windows per side (visible from BOTH outside & inside!)
+        for (const wzOff of [-7.2, -3.6, 0, 3.6, 7.2]) {
+          const wy = floorY + 3.45;
+          const winH = 3.55;
+          const winW = 1.42;
+          // Stained glass pane proud of both exterior & interior wall surfaces
+          addChurchBox(0.56, winH, winW, cxp + sgn * (halfW - 0.22), wy, czp + wzOff, churchStainedGlassMat, 0, 0, 0, 2);
+          // Exterior & interior window casings, sill, and pointed lintel hood
+          for (const faceOff of [0.06, -0.48]) {
+            const fx = cxp + sgn * (halfW + faceOff);
+            addChurchBox(0.08, 0.14, winW + 0.28, fx, wy - winH * 0.5 - 0.06, czp + wzOff, mats.limestone);
+            addChurchBox(0.08, 0.14, winW + 0.24, fx, wy + winH * 0.5 + 0.06, czp + wzOff, whiteTrimMat);
+            addChurchBox(0.07, winH + 0.08, 0.10, fx, wy, czp + wzOff - winW * 0.5 - 0.04, whiteTrimMat);
+            addChurchBox(0.07, winH + 0.08, 0.10, fx, wy, czp + wzOff + winW * 0.5 + 0.04, whiteTrimMat);
+            // Center vertical mullion
+            addChurchBox(0.06, winH, 0.07, fx, wy, czp + wzOff, darkIronMat);
+          }
+        }
+      }
+
+      // North Apse Wall (z = czp - halfL)
+      addChurchBox(cW, wallH, 0.26, cxp, floorY + wallH * 0.5, czp - halfL + 0.13, churchClapboardMat, 0, 0, 0, 4);
+      addChurchBox(cW - 0.56, wallH, 0.18, cxp, floorY + wallH * 0.5, czp - halfL + 0.35, churchPlasterMat, 0, 0, 0, 5);
+      addChurchBox(cW - 0.60, 1.98, 0.06, cxp, floorY + 0.99, czp - halfL + 0.47, mats.mahoganyWood, 0, 0, 0, 4);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp, czp - halfL + 0.22, halfW + 0.1, 0.28, eaveY + 1.0, 0));
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, floorY + wallH * 0.5, czp - halfL + 0.22, cW, wallH, 0.44);
+
+      // Triptych Stained-Glass Altar Windows on North Apse Wall
+      for (const [wxOff, wh, wy] of [
+        [-2.25, 3.4, floorY + 3.9],
+        [0, 4.1, floorY + 4.15],
+        [2.25, 3.4, floorY + 3.9],
+      ] as const) {
+        addChurchBox(1.38, wh, 0.56, cxp + wxOff, wy, czp - halfL + 0.22, churchStainedGlassMat, 0, 0, 0, 2);
+        addChurchBox(1.58, 0.14, 0.64, cxp + wxOff, wy - wh * 0.5 - 0.06, czp - halfL + 0.22, mats.limestone);
+        addChurchBox(1.56, 0.14, 0.62, cxp + wxOff, wy + wh * 0.5 + 0.06, czp - halfL + 0.22, whiteTrimMat);
+      }
+
+      // South Entrance Wall (z = czp + halfL) — split cleanly around 3.2m wide open sanctuary doorway!
+      const cheekW = halfW - doorHalfW; // 5.2m
+      for (const sgn of [-1, 1] as const) {
+        const chX = cxp + sgn * (doorHalfW + cheekW * 0.5);
+        addChurchBox(cheekW, wallH, 0.26, chX, floorY + wallH * 0.5, czp + halfL - 0.13, churchClapboardMat, 0, 0, 0, 4);
+        addChurchBox(cheekW - 0.28, wallH, 0.18, chX - sgn * 0.14, floorY + wallH * 0.5, czp + halfL - 0.35, churchPlasterMat, 0, 0, 0, 5);
+        addChurchBox(cheekW - 0.30, 1.48, 0.06, chX - sgn * 0.15, floorY + 0.74, czp + halfL - 0.47, mats.mahoganyWood, 0, 0, 0, 4);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, chX, czp + halfL - 0.22, cheekW * 0.5 + 0.04, 0.28, eaveY + 1.0, 0));
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, chX, floorY + wallH * 0.5, czp + halfL - 0.22, cheekW, wallH, 0.44);
+      }
+      // Doorway header spandrel (y ∈ [floorY + doorH, eaveY]) & wide-open red double sanctuary doors
+      const spandrelH = wallH - doorH;
+      addChurchBox(doorHalfW * 2, spandrelH, 0.26, cxp, floorY + doorH + spandrelH * 0.5, czp + halfL - 0.13, churchClapboardMat, 0, 0, 0, 4);
+      addChurchBox(doorHalfW * 2, spandrelH, 0.18, cxp, floorY + doorH + spandrelH * 0.5, czp + halfL - 0.35, churchPlasterMat, 0, 0, 0, 5);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, floorY + doorH + spandrelH * 0.5, czp + halfL - 0.22, doorHalfW * 2, spandrelH, 0.44);
+      // Heavy white door surround jambs & header
+      for (const sgn of [-1, 1] as const) {
+        addChurchBox(0.18, doorH + 0.12, 0.56, cxp + sgn * (doorHalfW - 0.06), floorY + doorH * 0.5, czp + halfL - 0.22, whiteTrimMat);
+        // Paneled barn-red door leaf swung wide open inward (~78°) so players walk straight in!
+        const leafGrp = new THREE.Group();
+        leafGrp.position.set(cxp + sgn * (doorHalfW - 0.14), floorY, czp + halfL - 0.44);
+        leafGrp.rotation.y = sgn * 1.35;
+        const leafGeo = applyBoxWorldUVs(new THREE.BoxGeometry(1.42, doorH - 0.08, 0.10), 1.42, doorH - 0.08, 0.10, 4);
+        tmpGeos.push(leafGeo);
+        const leafMesh = new THREE.Mesh(leafGeo, barnRedMat);
+        leafMesh.position.set(-sgn * 0.71, (doorH - 0.08) * 0.5, 0);
+        leafGrp.add(leafMesh);
+        const kickGeo = new THREE.BoxGeometry(1.36, 0.24, 0.12);
+        tmpGeos.push(kickGeo);
+        const kickMesh = new THREE.Mesh(kickGeo, mats.agedBrass);
+        kickMesh.position.set(-sgn * 0.71, 0.16, 0);
+        leafGrp.add(kickMesh);
+        bakeGroup.add(leafGrp);
+      }
+      addChurchBox(doorHalfW * 2 + 0.28, 0.22, 0.58, cxp, floorY + doorH + 0.08, czp + halfL - 0.22, whiteTrimMat);
+      // Circular Stained-Glass Rose Window high on the South wall above doorway
+      const roseGeo = new THREE.CylinderGeometry(1.05, 1.05, 0.54, 18);
+      roseGeo.rotateX(Math.PI / 2);
+      tmpGeos.push(roseGeo);
+      const roseMesh = new THREE.Mesh(roseGeo, churchStainedGlassMat);
+      roseMesh.position.set(cxp, floorY + 5.25, czp + halfL - 0.22);
+      bakeGroup.add(roseMesh);
+      const roseRingGeo = new THREE.TorusGeometry(1.08, 0.10, 8, 18);
+      tmpGeos.push(roseRingGeo);
+      const roseRingExt = new THREE.Mesh(roseRingGeo, mats.agedBrass);
+      roseRingExt.position.set(cxp, floorY + 5.25, czp + halfL + 0.04);
+      const roseRingInt = new THREE.Mesh(roseRingGeo, mats.agedBrass);
+      roseRingInt.position.set(cxp, floorY + 5.25, czp + halfL - 0.48);
+      bakeGroup.add(roseRingExt, roseRingInt);
+
+      // 5. Hollow Two-Slope Pitched Slate Roof + Gable End Walls + 5 Exposed Vaulted Oak Roof Trusses!
+      const roofRun = halfW + 0.65; // 7.45m with overhanging eaves
+      const roofLen = Math.hypot(roofRun, roofRise + 0.35);
+      const roofAng = Math.atan2(roofRise + 0.35, roofRun);
+      const roofMidY = eaveY + roofRise * 0.5;
+      for (const sgn of [-1, 1] as const) {
+        addChurchBox(
+          roofLen,
+          0.22,
+          cL + 1.1,
+          cxp + sgn * (roofRun * 0.5 - 0.12),
+          roofMidY + 0.06,
+          czp,
+          roofShingles[0],
+          0,
+          0,
+          -sgn * roofAng,
+          4
+        );
+        // Dark timber interior vaulted ceiling planking right under slate roof
+        addChurchBox(
+          roofLen - 0.6,
+          0.10,
+          cL - 0.4,
+          cxp + sgn * (roofRun * 0.5 - 0.24),
+          roofMidY - 0.10,
+          czp,
+          mats.mahoganyWood,
+          0,
+          0,
+          -sgn * roofAng,
+          4
+        );
+        pushStaticBoxCaster(
+          staticCasters,
+          cx,
+          cz,
+          0,
+          cxp + sgn * (roofRun * 0.5 - 0.12),
+          roofMidY + 0.06,
+          czp,
+          roofLen,
+          0.26,
+          cL + 1.0,
+          0,
+          0,
+          -sgn * roofAng
+        );
+      }
+      // Ridge beam cap
+      addChurchBox(0.38, 0.32, cL + 1.15, cxp, eaveY + roofRise + 0.16, czp, roofShingles[0], 0, 0, 0, 4);
+      // Thin North & South triangular gable walls closing roof ends (hollow interior!)
+      for (const zGable of [czp - halfL + 0.22, czp + halfL - 0.22]) {
+        const gTri = createGablePrismGeometry(cW + 0.08, roofRise, 0.42);
+        tmpGeos.push(gTri);
+        const gMesh = new THREE.Mesh(gTri, churchClapboardMat);
+        gMesh.position.set(cxp, eaveY - 0.02, zGable);
+        bakeGroup.add(gMesh);
+      }
+
+      // 5 Heavy Exposed Dark-Oak Hammer-Beam Roof Trusses spanning the vaulted sanctuary!
+      for (const tzOff of [-7.2, -3.6, 0, 3.6, 7.2]) {
+        const tz = czp + tzOff;
+        // Horizontal tie beam + vertical king post + diagonal principal rafters + wall corbels
+        addChurchBox(cW - 0.9, 0.28, 0.26, cxp, eaveY + 0.08, tz, mats.mahoganyWood);
+        addChurchBox(0.24, roofRise - 0.35, 0.24, cxp, eaveY + (roofRise - 0.2) * 0.5, tz, mats.mahoganyWood);
+        for (const sgn of [-1, 1] as const) {
+          addChurchBox(3.4, 0.20, 0.20, cxp + sgn * 1.45, eaveY + 1.55, tz, mats.mahoganyWood, 0, 0, sgn * 0.72);
+          addChurchBox(0.32, 1.35, 0.24, cxp + sgn * (halfW - 0.58), eaveY - 0.65, tz, mats.mahoganyWood);
+        }
+      }
+
+      // 6. Monumental Clapboard Bell Tower, Open Arched Belfry with Bronze Bell & Tall Verdigris Copper Spire!
+      const twZ = czp + halfL - 2.3;
+      const twW = 4.2;
+      addChurchBox(twW, 7.6, twW, cxp, eaveY + 3.8, twZ, churchClapboardMat, 0, 0, 0, 4);
+      addChurchBox(twW + 0.38, 0.26, twW + 0.38, cxp, eaveY + 7.62, twZ, whiteTrimMat);
+      addChurchBox(twW + 0.28, 0.20, twW + 0.28, cxp, eaveY + 4.2, twZ, whiteTrimMat);
+      // Dark louvered belfry vents on upper tower
+      for (const sgn of [-1, 1] as const) {
+        addChurchBox(1.5, 2.2, 0.14, cxp, eaveY + 5.9, twZ + sgn * (twW * 0.5 + 0.02), darkIronMat);
+        addChurchBox(0.14, 2.2, 1.5, cxp + sgn * (twW * 0.5 + 0.02), eaveY + 5.9, twZ, darkIronMat);
+      }
+      // Open-Arched Belfry Pavilion (y ∈ [14.9, 18.3]) with 4 corner columns & hanging bronze church bell
+      const belfryBaseY = eaveY + 7.75;
+      const belfryH = 3.3;
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
+          addChurchBox(0.46, belfryH, 0.46, cxp + sx * 1.48, belfryBaseY + belfryH * 0.5, twZ + sz * 1.48, whiteTrimMat);
+        }
+      }
+      addChurchBox(3.7, 0.38, 3.7, cxp, belfryBaseY + belfryH + 0.18, twZ, whiteTrimMat);
+      addChurchBox(3.4, 0.20, 0.24, cxp, belfryBaseY + belfryH - 0.35, twZ, mats.mahoganyWood);
+      // Cast-bronze church bell hanging inside open belfry
+      addCyl(0.32, 0.72, 1.15, 12, cxp, belfryBaseY + 1.85, twZ, mats.agedBrass);
+      addCyl(0.14, 0.14, 0.35, 8, cxp, belfryBaseY + 1.20, twZ, darkIronMat);
+
+      // Tall 4-sided Verdigris Copper Spire + Gilded Aged-Brass Cross!
+      const spireBaseY = belfryBaseY + belfryH + 0.36;
+      const spireH = 8.4;
+      const spireGeo = new THREE.ConeGeometry(2.35, spireH, 4);
       tmpGeos.push(spireGeo);
       const spire = new THREE.Mesh(spireGeo, mats.verdigrisCopper);
       spire.rotation.y = Math.PI / 4;
-      spire.position.set(cxp, 14.44, czp + 4.0);
+      spire.position.set(cxp, spireBaseY + spireH * 0.5, twZ);
       bakeGroup.add(spire);
-      // Red double church doors + glowing stained glass windows
-      addBox(1.9, 2.5, 0.16, cxp, 1.89, czp + 6.04, barnRedMat);
-      for (const wz of [-3.4, 0, 3.4]) {
-        addBox(0.14, 2.2, 1.05, cxp - 3.92, 2.94, czp + wz, mats.windowWarmLit);
-        addBox(0.14, 2.2, 1.05, cxp + 3.92, 2.94, czp + wz, mats.windowWarmLit);
+      // Gilded Cross crowning spire
+      const crossBaseY = spireBaseY + spireH;
+      addChurchBox(0.14, 2.1, 0.14, cxp, crossBaseY + 0.95, twZ, mats.agedBrass);
+      addChurchBox(1.25, 0.14, 0.14, cxp, crossBaseY + 1.38, twZ, mats.agedBrass);
+
+      // Tower, Belfry & Spire stencil shadow casters
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, eaveY + 5.6, twZ, twW, 11.2, twW);
+      pushStaticPrismCaster(staticCasters, haystackOccluder, cx, cz, 0, cxp, spireBaseY + spireH * 0.5, twZ, 1.85, spireH, 1.85);
+
+      // 7. Walkable Raised Chancel, Carved High Altar, Pulpit, Golden Pipe Organ, 12 Oak Pews & 3 Chandeliers!
+      // Raised Chancel Deck (z ∈ [czp - 9.85, czp - 5.15], y = 1.18) + 3 Chancel Steps (z ∈ [czp - 5.15, czp - 3.95])
+      addChurchBox(cW - 0.88, chancelY - floorY, 4.7, cxp, floorY + (chancelY - floorY) * 0.5, czp - 7.5, churchWoodFloorMat, 0, 0, 0, 4);
+      addChurchBox(3.4, 0.022, 4.4, cxp, chancelY + 0.012, czp - 7.4, mats.velvetCrimson, 0, 0, 0, 6);
+      for (let cs = 0; cs < 3; cs++) {
+        const chStepH = ((chancelY - floorY) / 3) * (3 - cs);
+        addChurchBox(
+          4.8,
+          chStepH,
+          0.42,
+          cxp,
+          floorY + chStepH * 0.5 + 0.002 * cs,
+          czp - 5.15 + 0.21 + cs * 0.40,
+          mats.limestone,
+          0,
+          0,
+          0,
+          6
+        );
       }
-      pushLightAnchor(lightAnchors, cx, cz, 0, cxp, 3.84, czp + 6.8, 0xffd284, 12, 22, 1.6, rng() * 6.28, false);
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp, czp, 4.2, 6.4, 16.0, 0));
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, 3.24, czp, 8.0, 6.4, 12.2);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, 9.6, czp + 4.0, 2.5, 7.6, 2.5);
-      pushStaticPrismCaster(staticCasters, haystackOccluder, cx, cz, 0, cxp, 14.44, czp + 4.0, 1.25, 5.2, 1.25);
+      // Turned-oak Communion Rail flanking chancel opening
+      for (const sgn of [-1, 1] as const) {
+        const rx = cxp + sgn * 4.25;
+        addChurchBox(3.7, 0.08, 0.14, rx, chancelY + 0.86, czp - 5.22, mats.mahoganyWood);
+        for (let b = -1.5; b <= 1.5; b += 0.75) {
+          addChurchBox(0.08, 0.84, 0.08, rx + b, chancelY + 0.42, czp - 5.22, mats.mahoganyWood);
+        }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, czp - 5.22, 1.85, 0.16, chancelY + 1.0, floorY));
+      }
+
+      // High Altar with Marble Mensa, Crimson Frontal Cloth, Brass Cross & 6 Glowing Candlesticks
+      const altZ = czp - 8.35;
+      addChurchBox(3.4, 1.02, 1.22, cxp, chancelY + 0.51, altZ, mats.mahoganyWood, 0, 0, 0, 4);
+      addChurchBox(3.64, 0.14, 1.40, cxp, chancelY + 1.08, altZ, mats.lobbyMarble, 0, 0, 0, 6);
+      addChurchBox(2.8, 0.88, 0.06, cxp, chancelY + 0.56, altZ + 0.63, mats.velvetCrimson);
+      addChurchBox(0.18, 0.62, 0.07, cxp, chancelY + 0.58, altZ + 0.65, mats.agedBrass);
+      addChurchBox(0.46, 0.14, 0.07, cxp, chancelY + 0.68, altZ + 0.65, mats.agedBrass);
+      // Altar Brass Cross & 6 Candlesticks
+      addChurchBox(0.42, 0.12, 0.34, cxp, chancelY + 1.21, altZ - 0.15, mats.agedBrass);
+      addChurchBox(0.10, 1.38, 0.10, cxp, chancelY + 1.94, altZ - 0.15, mats.agedBrass);
+      addChurchBox(0.84, 0.10, 0.10, cxp, chancelY + 2.24, altZ - 0.15, mats.agedBrass);
+      for (const cxOff of [-1.42, -1.06, -0.70, 0.70, 1.06, 1.42]) {
+        addCyl(0.05, 0.08, 0.42, 6, cxp + cxOff, chancelY + 1.36, altZ - 0.15, mats.agedBrass);
+        addCyl(0.035, 0.035, 0.24, 6, cxp + cxOff, chancelY + 1.68, altZ - 0.15, whiteTrimMat);
+        addChurchBox(0.05, 0.08, 0.05, cxp + cxOff, chancelY + 1.84, altZ - 0.15, mats.windowWarmLit);
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp, altZ, 1.85, 0.75, chancelY + 2.5, chancelY));
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, chancelY + 0.58, altZ, 3.5, 1.15, 1.3);
+
+      // Carved Oak Pulpit on Chancel Left (West)
+      const pulX = cxp - 4.2;
+      const pulZ = czp - 6.3;
+      addChurchBox(1.35, 1.22, 1.15, pulX, chancelY + 0.61, pulZ, mats.mahoganyWood);
+      addChurchBox(1.48, 0.12, 1.26, pulX, chancelY + 1.26, pulZ, mats.agedBrass);
+      addChurchBox(0.95, 0.10, 0.58, pulX, chancelY + 1.42, pulZ + 0.12, mats.mahoganyWood, 0.32, 0, 0);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, pulX, pulZ, 0.78, 0.68, chancelY + 1.6, chancelY));
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, pulX, chancelY + 0.65, pulZ, 1.4, 1.3, 1.2);
+
+      // Golden Pipe Organ on Chancel Right (North-East)
+      const orgX = cxp + 4.35;
+      const orgZ = czp - 8.65;
+      addChurchBox(2.9, 1.35, 1.35, orgX, chancelY + 0.68, orgZ, mats.mahoganyWood);
+      addChurchBox(2.1, 0.10, 0.42, orgX, chancelY + 1.05, orgZ + 0.76, whiteTrimMat); // Ivory keyboard manual
+      addChurchBox(2.95, 0.24, 0.55, orgX, chancelY + 1.46, orgZ - 0.25, mats.mahoganyWood);
+      // 9 graduated golden brass organ pipes rising toward the vaulted ceiling!
+      for (let pi = 0; pi < 9; pi++) {
+        const px = orgX - 1.12 + pi * 0.28;
+        const distFromCenter = Math.abs(pi - 4);
+        const pipeH = 3.9 - distFromCenter * 0.44;
+        addCyl(0.085, 0.085, pipeH, 8, px, chancelY + 1.56 + pipeH * 0.5, orgZ - 0.25, mats.agedBrass);
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, orgX, orgZ, 1.55, 0.85, chancelY + 5.5, chancelY));
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, orgX, chancelY + 2.2, orgZ, 2.9, 4.4, 1.35);
+
+      // 12 Carved Oak Pews (6 rows × 2 sides flanking the 2.6m crimson center aisle!)
+      for (const pzOff of [-2.4, -0.4, 1.6, 3.6, 5.6, 7.5]) {
+        const pz = czp + pzOff;
+        for (const sgn of [-1, 1] as const) {
+          const px = cxp + sgn * 3.5;
+          const pewW = 4.1;
+          // Seat bench, angled backrest, kneeler & carved end-standards
+          addChurchBox(pewW, 0.10, 0.50, px, floorY + 0.48, pz, mats.mahoganyWood);
+          addChurchBox(pewW, 0.64, 0.09, px, floorY + 0.80, pz + 0.22, mats.mahoganyWood, 0.16, 0, 0);
+          addChurchBox(pewW - 0.2, 0.08, 0.22, px, floorY + 0.16, pz - 0.34, mats.velvetCrimson);
+          for (const eSgn of [-1, 1] as const) {
+            addChurchBox(0.14, 1.04, 0.62, px + eSgn * (pewW * 0.5 - 0.05), floorY + 0.52, pz + 0.02, mats.mahoganyWood);
+          }
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz + 0.02, pewW * 0.5, 0.34, floorY + 1.1, floorY));
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, px, floorY + 0.52, pz + 0.02, pewW, 1.0, 0.58);
+        }
+      }
+
+      // 3 Hanging Wrought-Iron & Brass Wheel Chandeliers suspended from vaulted roof trusses + warm sanctuary lights
+      for (const chZOff of [-3.6, 0.4, 4.4]) {
+        const chZ = czp + chZOff;
+        const chY = 5.35;
+        addCyl(0.03, 0.03, eaveY + 0.08 - chY, 6, cxp, (eaveY + 0.08 + chY) * 0.5, chZ, darkIronMat);
+        const ringGeo = new THREE.TorusGeometry(0.92, 0.055, 6, 14);
+        ringGeo.rotateX(Math.PI / 2);
+        tmpGeos.push(ringGeo);
+        const ring = new THREE.Mesh(ringGeo, mats.agedBrass);
+        ring.position.set(cxp, chY, chZ);
+        bakeGroup.add(ring);
+        for (let ci = 0; ci < 6; ci++) {
+          const ang = (ci / 6) * Math.PI * 2;
+          const bxOff = Math.cos(ang) * 0.92;
+          const bzOff = Math.sin(ang) * 0.92;
+          addChurchBox(0.10, 0.22, 0.10, cxp + bxOff, chY + 0.14, chZ + bzOff, mats.windowWarmLit);
+        }
+        pushLightAnchor(lightAnchors, cx, cz, 0, cxp, chY - 0.2, chZ, 0xffd188, 12, 22, 1.5, rng() * 6.28, false);
+      }
+      // Warm glow over the High Altar
+      pushLightAnchor(lightAnchors, cx, cz, 0, cxp, chancelY + 3.2, altZ + 0.5, 0xffe0a0, 11, 18, 1.5, rng() * 6.28, false);
+
+      // Register walkable sanctuary floor, raised chancel floor, front entry steps, and chancel steps!
+      const churchFloors: HotelFloorSlab[] = [
+        {
+          minX: cxp - halfW + 0.3,
+          maxX: cxp + halfW - 0.3,
+          minZ: czp - 5.15,
+          maxZ: czp + halfL + 0.2,
+          y: floorY,
+        },
+        {
+          minX: cxp - halfW + 0.3,
+          maxX: cxp + halfW - 0.3,
+          minZ: czp - halfL + 0.3,
+          maxZ: czp - 5.15,
+          y: chancelY,
+        },
+      ];
+      const churchStairs: HotelStairFlight[] = [
+        // Front limestone entry steps (z = czp + 12.2 -> czp + 10.2, y = 0.045 -> 0.68)
+        {
+          minX: cxp - 2.35,
+          maxX: cxp + 2.35,
+          minZ: czp + halfL,
+          maxZ: czp + halfL + 2.15,
+          yLow: 0.045,
+          yHigh: floorY,
+          axis: 'z',
+          dir: -1,
+        },
+        // Sanctuary chancel steps (z = czp - 3.95 -> czp - 5.15, y = 0.68 -> 1.18)
+        {
+          minX: cxp - 2.45,
+          maxX: cxp + 2.45,
+          minZ: czp - 5.15,
+          maxZ: czp - 3.95,
+          yLow: floorY,
+          yHigh: chancelY,
+          axis: 'z',
+          dir: -1,
+        },
+      ];
+      churchInterior = {
+        worldX: cx,
+        worldZ: cz,
+        rotSteps: 0,
+        floors: churchFloors,
+        stairs: churchStairs,
+        isVisible: true,
+        doorOpenAmount: 1,
+      };
     } else if (centerVariant === 1) {
       // 1930s Country General Store & Post Office with false front & striped awning at (-14, -14)
       const sxp = -14.5;
@@ -1885,7 +2380,7 @@ export function createZoneBlocksGenerator(
 
     const boundingBox = new THREE.Box3(
       new THREE.Vector3(cx - 38, -1, cz - 38),
-      new THREE.Vector3(cx + 38, 22, cz + 38)
+      new THREE.Vector3(cx + 38, 30, cz + 38)
     );
 
     return {
@@ -1893,13 +2388,14 @@ export function createZoneBlocksGenerator(
       bx,
       bz,
       kind: 'village',
-      name: 'Countryside Village',
+      name: centerVariant === 0 ? 'Countryside Parish Village' : 'Countryside Village',
       group: blockGroup,
       surfaceGroup,
       boundingBox,
       colliders,
       skyObstacles,
       artifacts,
+      hotelInterior: churchInterior,
       shadowVolumeMesh,
       shadowVolumeBounds,
       surfaceOccluders,

@@ -20,6 +20,9 @@ export interface CountryTextureSet {
   treeBark: TexturedPair;
   treeFoliage: TexturedPair;
   fieldStone: TexturedPair;
+  stainedGlass: TexturedPair;
+  churchWoodFloor: TexturedPair;
+  churchPlaster: TexturedPair;
   dispose: () => void;
 }
 
@@ -756,6 +759,171 @@ export function createCountryTextures(maxAniso: number): CountryTextureSet {
     return regPair(cc, bc, 2, 2);
   };
 
+  // 15. Gothic Leaded Stained Glass Window (luminous amber/sapphire/ruby/emerald panels with lead cames)
+  const buildStainedGlass = (): TexturedPair => {
+    const W = 256;
+    const H = 512;
+    const [cc, ctx] = makeCanvas(W, H);
+    const [bc, btx] = makeCanvas(W, H);
+
+    // Rich golden-amber cathedral background
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#f4c76a');
+    grad.addColorStop(0.35, '#d99a3e');
+    grad.addColorStop(0.7, '#e2b254');
+    grad.addColorStop(1, '#c4842f');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    btx.fillStyle = '#909090';
+    btx.fillRect(0, 0, W, H);
+
+    // Diamond-quarry colored panes in amber, sapphire, ruby, and emerald
+    const palette = ['#f0c66c', '#e6a844', '#2e68b8', '#b8322c', '#2b8a5c', '#f5d888'];
+    const rng = makeRng(19347);
+    const cell = 32;
+    for (let y = 0; y < H; y += cell) {
+      for (let x = 0; x < W; x += cell) {
+        const isBorder = x === 0 || x >= W - cell || y === 0 || y >= H - cell;
+        const color = isBorder
+          ? (Math.floor((x + y) / cell) % 2 === 0 ? '#2458a8' : '#b8322c')
+          : palette[Math.floor(rng() * palette.length)];
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(x + cell * 0.5, y);
+        ctx.lineTo(x + cell, y + cell * 0.5);
+        ctx.lineTo(x + cell * 0.5, y + cell);
+        ctx.lineTo(x, y + cell * 0.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Central rose medallion & golden cross motif
+    const midX = W * 0.5;
+    const midY = H * 0.34;
+    ctx.fillStyle = '#1d4f9c';
+    ctx.beginPath();
+    ctx.arc(midX, midY, 64, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#c4322a';
+    ctx.beginPath();
+    ctx.arc(midX, midY, 44, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fae08a';
+    ctx.beginPath();
+    ctx.arc(midX, midY, 22, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Vertical & horizontal gold lancet bars below medallion
+    ctx.fillStyle = '#f5d276';
+    ctx.fillRect(midX - 10, midY + 46, 20, H - (midY + 84));
+    ctx.fillRect(46, midY + 120, W - 92, 18);
+
+    // Dark lead cames & Gothic lancet arch framing (raised in bump map!)
+    const drawLead = (c2d: CanvasRenderingContext2D, stroke: string, w: number) => {
+      c2d.strokeStyle = stroke;
+      c2d.lineWidth = w;
+      for (let y = 0; y <= H; y += cell) {
+        c2d.beginPath();
+        c2d.moveTo(0, y);
+        c2d.lineTo(W, y);
+        c2d.stroke();
+      }
+      for (let x = 0; x <= W; x += cell) {
+        c2d.beginPath();
+        c2d.moveTo(x, 0);
+        c2d.lineTo(x, H);
+        c2d.stroke();
+      }
+      // Diagonal diamond cames
+      for (let d = -H; d <= W + H; d += cell) {
+        c2d.beginPath();
+        c2d.moveTo(d, 0);
+        c2d.lineTo(d + H, H);
+        c2d.stroke();
+        c2d.beginPath();
+        c2d.moveTo(d, 0);
+        c2d.lineTo(d - H, H);
+        c2d.stroke();
+      }
+      // Medallion rings & outer lancet border
+      c2d.lineWidth = w * 1.8;
+      c2d.beginPath();
+      c2d.arc(midX, midY, 64, 0, Math.PI * 2);
+      c2d.stroke();
+      c2d.beginPath();
+      c2d.arc(midX, midY, 44, 0, Math.PI * 2);
+      c2d.stroke();
+      c2d.strokeRect(4, 4, W - 8, H - 8);
+    };
+    drawLead(ctx, '#1b1815', 3.5);
+    drawLead(btx, '#e8e8e8', 4.5);
+
+    return regPair(cc, bc, 1, 1);
+  };
+
+  // 16. Polished Oak Sanctuary Floorboards
+  const buildChurchWoodFloor = (): TexturedPair => {
+    const S = 256;
+    const rng = makeRng(21489);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#5e3d22';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#828282';
+    btx.fillRect(0, 0, S, S);
+
+    const planks = 8;
+    const pw = S / planks;
+    for (let p = 0; p < planks; p++) {
+      const x0 = p * pw;
+      const shade = Math.floor((rng() - 0.5) * 20);
+      ctx.fillStyle = `rgb(${102 + shade},${68 + Math.floor(shade * 0.7)},${38 + Math.floor(shade * 0.5)})`;
+      ctx.fillRect(x0 + 1, 0, pw - 2, S);
+      // Wood grain streaks
+      for (let g = 0; g < 10; g++) {
+        const gx = x0 + 2 + rng() * (pw - 4);
+        ctx.fillStyle = rng() > 0.5 ? 'rgba(62,36,16,0.28)' : 'rgba(150,108,64,0.22)';
+        ctx.fillRect(gx, 0, 1.5, S);
+      }
+      // Plank seam
+      ctx.fillStyle = '#2b180b';
+      ctx.fillRect(x0, 0, 2, S);
+      btx.fillStyle = '#262626';
+      btx.fillRect(x0, 0, 2, S);
+      // Staggered butt joint
+      const jy = ((p * 73) % S);
+      ctx.fillRect(x0, jy, pw, 2);
+      btx.fillRect(x0, jy, pw, 2);
+    }
+    return regPair(cc, bc, 2, 2);
+  };
+
+  // 17. Warm Cream Lime-Plaster Sanctuary Interior Wall
+  const buildChurchPlaster = (): TexturedPair => {
+    const S = 256;
+    const rng = makeRng(25903);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#ebe3d2';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#808080';
+    btx.fillRect(0, 0, S, S);
+
+    for (let i = 0; i < 420; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const r = 6 + rng() * 18;
+      const d = Math.floor((rng() - 0.5) * 14);
+      ctx.fillStyle = `rgba(${232 + d},${224 + d},${206 + d},0.28)`;
+      fillWrappedEllipse(ctx, x, y, r, r * 0.65, rng() * Math.PI, S, S);
+      const bv = 128 + d * 2;
+      btx.fillStyle = `rgba(${bv},${bv},${bv},0.32)`;
+      fillWrappedEllipse(btx, x, y, r, r * 0.65, rng() * Math.PI, S, S);
+    }
+    return regPair(cc, bc, 2, 2);
+  };
+
   return {
     dirtRoad: buildDirtRoad(),
     gravelPath: buildGravelPath(),
@@ -771,6 +939,9 @@ export function createCountryTextures(maxAniso: number): CountryTextureSet {
     treeBark: buildTreeBark(),
     treeFoliage: buildTreeFoliage(),
     fieldStone: buildFieldStone(),
+    stainedGlass: buildStainedGlass(),
+    churchWoodFloor: buildChurchWoodFloor(),
+    churchPlaster: buildChurchPlaster(),
     dispose: () => {
       for (let i = 0; i < allTexs.length; i++) {
         allTexs[i].dispose();
