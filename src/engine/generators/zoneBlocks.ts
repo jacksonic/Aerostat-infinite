@@ -451,6 +451,8 @@ export function createZoneBlocksGenerator(
   const treeTrunkOccluder = createClosedPrismOccluderTemplate(0.28, 0.36, 1.0, 6);
   const treeCanopyOccluder = createClosedPrismOccluderTemplate(0.75, 0.95, 1.0, 7);
   const cypressTreeOccluder = createClosedPrismOccluderTemplate(0.18, 0.96, 1.0, 7);
+  const unitCylinderOccluder = createClosedPrismOccluderTemplate(1.0, 1.0, 1.0, 10);
+  const haystackOccluder = createClosedPrismOccluderTemplate(0.45, 1.0, 1.0, 8);
 
   interface TreeShadowContext {
     casters: StaticShadowCaster[];
@@ -875,6 +877,9 @@ export function createZoneBlocksGenerator(
           const px = sgn * (1.0 + (p / pickets) * segLen);
           addPart(0.08, 0.88, 0.05, px, 0.44, fz, whiteTrimMat);
         }
+        const fBlkX = lx + mx * cosY + fz * sinY;
+        const fBlkZ = lz - mx * sinY + fz * cosY;
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, fBlkX, baseY + 0.44, fBlkZ, segLen, 0.88, 0.08, 0, yaw, 0);
       }
     }
 
@@ -898,6 +903,25 @@ export function createZoneBlocksGenerator(
       width,
       wallH + foundH,
       depth,
+      0,
+      yaw,
+      0
+    );
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const chimBlkX = lx + chimX * cosY + chimZ * sinY;
+    const chimBlkZ = lz - chimX * sinY + chimZ * cosY;
+    pushStaticBoxCaster(
+      staticCasters,
+      cx,
+      cz,
+      rotSteps,
+      chimBlkX,
+      baseY + chimBaseY + chimH * 0.5,
+      chimBlkZ,
+      0.92,
+      chimH,
+      0.92,
       0,
       yaw,
       0
@@ -1655,6 +1679,8 @@ export function createZoneBlocksGenerator(
       pushLightAnchor(lightAnchors, cx, cz, 0, cxp, 3.84, czp + 6.8, 0xffd284, 12, 22, 1.6, rng() * 6.28, false);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp, czp, 4.2, 6.4, 16.0, 0));
       pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, 3.24, czp, 8.0, 6.4, 12.2);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, 9.6, czp + 4.0, 2.5, 7.6, 2.5);
+      pushStaticPrismCaster(staticCasters, haystackOccluder, cx, cz, 0, cxp, 14.44, czp + 4.0, 1.25, 5.2, 1.25);
     } else if (centerVariant === 1) {
       // 1930s Country General Store & Post Office with false front & striped awning at (-14, -14)
       const sxp = -14.5;
@@ -1668,6 +1694,7 @@ export function createZoneBlocksGenerator(
       addBox(10.92, 0.18, 2.48, sxp, 3.39, szp + 5.46, mats.awningStripedBurgundy);
       for (const px of [-4.8, -1.6, 1.6, 4.8]) {
         addBox(0.16, 2.9, 0.16, sxp + px, 1.94, szp + 6.35, whiteTrimMat);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp + px, 1.94, szp + 6.35, 0.16, 2.9, 0.16);
       }
       addBox(2.6, 1.75, 0.16, sxp - 3.0, 1.94, szp + 4.24, mats.windowWarmLit);
       addBox(2.6, 1.75, 0.16, sxp + 3.0, 1.94, szp + 4.24, mats.windowWarmLit);
@@ -1675,6 +1702,9 @@ export function createZoneBlocksGenerator(
       // Wooden crates on porch + parked vintage delivery truck nearby
       addBox(0.75, 0.72, 0.75, sxp - 4.0, 0.85, szp + 5.3, mats.crateWood);
       addBox(0.68, 0.65, 0.68, sxp + 4.1, 0.81, szp + 5.4, mats.crateWood);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp, 2.24, szp, 10.8, 4.4, 8.4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp, 5.19, szp + 4.1, 11.0, 1.8, 0.45);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp, 3.39, szp + 5.46, 10.92, 0.2, 2.48);
       const truck = build1920sTruck(mats, { variantIdx: Math.abs(bx + bz), withCargo: true });
       truck.position.set(sxp + 7.4, 0.045, szp + 6.4);
       truck.rotation.y = 0.25;
@@ -1693,6 +1723,10 @@ export function createZoneBlocksGenerator(
       const wrMesh = new THREE.Mesh(wellRoof, roofShingles[1]);
       wrMesh.position.set(0, 2.79, 0);
       bakeGroup.add(wrMesh);
+      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, 0, 0, 0.56, 0, 1.52, 1.05, 1.52);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, -1.2, 1.89, 0, 0.16, 1.9, 0.16);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, 1.2, 1.89, 0, 0.16, 1.9, 0.16);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, 3.25, 0, 2.9, 0.9, 2.2);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, 0, 1.65, 1.65, 3.8, 0));
     }
 
@@ -1748,8 +1782,10 @@ export function createZoneBlocksGenerator(
         addBox(3.8, 0.14, 5.2, gx, 0.08, lot.z, plowedSoilMat);
         for (let r = -1; r <= 1; r++) {
           addBox(0.55, 0.32, 4.4, gx + r * 1.05, 0.28, lot.z, cornGreenMat);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, gx + r * 1.05, 0.28, lot.z, 0.55, 0.32, 4.4);
         }
         addBox(1.4, 0.78, 0.72, gx, 0.42, lot.z + 3.4, mats.weatheredWood);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, gx, 0.42, lot.z + 3.4, 1.4, 0.78, 0.72);
       }
     }
 
@@ -1762,6 +1798,7 @@ export function createZoneBlocksGenerator(
         while (xMax > xMin + 1.0 && isPointInWestRailClearance(cx + xMax, cz + wzOff, 0.5)) xMax -= 1.0;
         if (xMax - xMin >= 2.0) {
           addBox(xMax - xMin, 0.85, 0.55, (xMin + xMax) * 0.5, 0.44, wzOff, stoneWallMat);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, (xMin + xMax) * 0.5, 0.44, wzOff, xMax - xMin, 0.85, 0.55);
         }
       }
     }
@@ -1774,6 +1811,8 @@ export function createZoneBlocksGenerator(
       addBox(0.18, 3.6, 0.18, lx, 1.8, lz, mats.weatheredWood);
       addBox(0.65, 0.14, 0.14, lx + 0.24, 3.45, lz, darkIronMat);
       addBox(0.28, 0.34, 0.28, lx + 0.52, 3.22, lz, mats.windowWarmLit);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 1.8, lz, 0.18, 3.6, 0.18);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, lx + 0.24, 3.45, lz, 0.65, 0.14, 0.14);
       pushLightAnchor(lightAnchors, cx, cz, 0, lx + 0.52, 3.2, lz, 0xffc66e, 14, 24, 1.55, rng() * 6.28, false);
     }
 
@@ -1950,6 +1989,7 @@ export function createZoneBlocksGenerator(
         const pz = THREE.MathUtils.lerp(z0, z1, t);
         if (isPointInWestRailClearance(cx + px, cz + pz, 0.45)) continue;
         pushMatrix(woodFenceMats, px, 0.62, pz, 0.14, 1.24, 0.14);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, px, 0.62, pz, 0.14, 1.24, 0.14);
       }
       for (let i = 0; i < spans; i++) {
         const t0 = i / spans;
@@ -1971,6 +2011,8 @@ export function createZoneBlocksGenerator(
         const sl = len / spans + 0.12;
         pushMatrix(woodFenceMats, mx, 0.96, mz, 0.09, 0.11, sl, 0, ang, 0);
         pushMatrix(woodFenceMats, mx, 0.5, mz, 0.09, 0.11, sl, 0, ang, 0);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, mx, 0.96, mz, 0.09, 0.11, sl, 0, ang, 0);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, mx, 0.5, mz, 0.09, 0.11, sl, 0, ang, 0);
       }
     };
 
@@ -2036,6 +2078,7 @@ export function createZoneBlocksGenerator(
       bakeGroup.add(crm);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, bxp, bzp, 6.2, 8.2, 11.0, 0));
       pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, 4.5, bzp, 12.0, 9.0, 16.0);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, 10.8, bzp, 1.8, 2.0, 1.8);
       pushLightAnchor(lightAnchors, cx, cz, 0, bxp, 4.8, bzp + 8.8, 0xffbe68, 13, 24, 1.55, rng() * 6.28, false);
 
       // Tall cylindrical grain silo with metal dome cap beside barn
@@ -2048,6 +2091,7 @@ export function createZoneBlocksGenerator(
       dome.position.set(silX, 12.57, silZ);
       bakeGroup.add(dome);
       addBox(0.95, 11.4, 0.85, silX - 2.35, 5.72, silZ, galvMetalMat);
+      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, 0, silX, 6.9, silZ, 2.5, 13.8, 2.5);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, silX, silZ, 2.6, 2.6, 15.0, 0));
 
       // Tall steel farm windmill water tower
@@ -2060,9 +2104,12 @@ export function createZoneBlocksGenerator(
         [1, 1],
       ] as const) {
         addBox(0.14, 11.4, 0.14, wmX + sx * 0.72, 5.72, wmZ + sz * 0.72, galvMetalMat, 0, sz * 0.08, -sx * 0.08);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wmX + sx * 0.72, 5.72, wmZ + sz * 0.72, 0.16, 11.4, 0.16);
       }
       addCyl(1.9, 1.9, 0.18, 12, wmX, 11.52, wmZ + 0.4, galvMetalMat);
       addBox(0.12, 0.8, 2.2, wmX, 11.52, wmZ - 1.2, barnRedMat);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, wmX, 11.52, wmZ + 0.4, 3.6, 0.25, 3.6);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, wmX, 11.52, wmZ - 1.2, 0.14, 0.8, 2.2);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, wmX, wmZ, 1.4, 1.4, 12.0, 0));
 
       // Dense golden wheat field covering East & South-East half of block (top at 0.080 > meadow 0.045)
@@ -2074,6 +2121,8 @@ export function createZoneBlocksGenerator(
           const h = 1.05 + rng() * 0.35;
           pushMatrix(wheatMats, jx, h * 0.5 + 0.06, jz, 1.85, h, 1.85, 0, rng() * 0.4, 0);
         }
+        // Per-row wheat crop stand shadow caster (crisp furrow & field-edge shadows)
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, gx, 0.66, 1.0, 1.85, 1.18, 46.8);
       }
       // Stacked golden hay bales near barn yard
       for (const [hx, hz, ry] of [
@@ -2085,6 +2134,7 @@ export function createZoneBlocksGenerator(
       ] as const) {
         const hy = hx === -16.9 ? 1.58 : 0.58;
         pushMatrix(hayMats, hx, hy, hz, 1.85, 1.05, 1.15, 0, ry, 0);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, hx, hy, hz, 1.85, 1.05, 1.15, 0, ry, 0);
       }
       // Dirt farm track from south meadow edge (+28.98) to barn yard (strictly above meadow 0.045 -> zero edge coplanar!)
       addBox(5.2, 0.024, 27.96, -14.0, 0.058, 15.0, dirtRoadMat);
@@ -2099,6 +2149,8 @@ export function createZoneBlocksGenerator(
           const ch = 1.75 + rng() * 0.55;
           pushMatrix(cornMats, rx + (rng() - 0.5) * 0.2, ch * 0.5 + 0.14, rz, 0.85, ch, 0.85, 0, rng() * 1.5, 0);
         }
+        // Tall corn row shadow caster
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, rx, 1.12, -11.5, 0.85, 1.95, 24.8);
       }
       // South-West vegetable & orange pumpkin patch
       for (let px = -23.0; px <= -4.0; px += 2.6) {
@@ -2109,12 +2161,16 @@ export function createZoneBlocksGenerator(
             pushMatrix(pumpkinMats, px + (rng() - 0.5) * 0.5, 0.38, pz + (rng() - 0.5) * 0.5, 0.42, 0.34, 0.42);
           }
         }
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, px, 0.30, 14.5, 1.15, 0.36, 17.0);
       }
       // Wooden scarecrow standing guard in the patch
       addBox(0.14, 2.2, 0.14, -13.0, 1.12, 14.0, mats.weatheredWood);
       addBox(1.5, 0.12, 0.12, -13.0, 1.77, 14.0, mats.weatheredWood);
       addBox(0.45, 0.45, 0.45, -13.0, 2.27, 14.0, hayBaleMat);
       addBox(0.9, 0.08, 0.9, -13.0, 2.54, 14.0, roofShingles[1]);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, -13.0, 1.12, 14.0, 0.16, 2.2, 0.16);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, -13.0, 1.77, 14.0, 1.5, 0.14, 0.14);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, -13.0, 2.34, 14.0, 0.52, 0.52, 0.52);
 
       // South-East timber packing shed, elevated water tank, harvest crates & vintage flatbed truck
       const shX = 16.5;
@@ -2127,8 +2183,10 @@ export function createZoneBlocksGenerator(
       bakeGroup.add(srm);
       addBox(2.2, 2.4, 0.16, shX - 1.5, 1.26, shZ + 3.12, mats.mahoganyWood);
       addBox(1.2, 1.0, 0.16, shX + 2.0, 1.92, shZ + 3.12, mats.windowWarmLit);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, shX, 2.25, shZ, 8.6, 4.4, 6.2);
       // Elevated wooden water tank & irrigation trough (water sits cleanly proud of trough!)
       addCyl(1.45, 1.45, 2.2, 12, shX - 6.8, 4.12, shZ - 1.5, mats.crateWood);
+      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, 0, shX - 6.8, 4.12, shZ - 1.5, 1.45, 2.2, 1.45);
       for (const [tx, tz] of [
         [-0.9, -0.9],
         [0.9, -0.9],
@@ -2136,12 +2194,15 @@ export function createZoneBlocksGenerator(
         [0.9, 0.9],
       ] as const) {
         addBox(0.18, 3.1, 0.18, shX - 6.8 + tx, 1.57, shZ - 1.5 + tz, mats.weatheredWood);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, shX - 6.8 + tx, 1.57, shZ - 1.5 + tz, 0.18, 3.1, 0.18);
       }
       addBox(3.4, 0.55, 0.95, shX - 6.8, 0.32, shZ + 1.8, mats.weatheredWood);
       addBox(3.1, 0.08, 0.72, shX - 6.8, 0.60, shZ + 1.8, mats.fountainWater);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, shX - 6.8, 0.32, shZ + 1.8, 3.4, 0.55, 0.95);
       // Harvest crates
       for (let c = 0; c < 4; c++) {
         addBox(0.85, 0.72, 0.85, shX - 3.0 + c * 0.95, 0.42, shZ + 4.1, mats.crateWood);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, shX - 3.0 + c * 0.95, 0.42, shZ + 4.1, 0.85, 0.72, 0.85);
       }
       // Vintage farm flatbed truck parked on plowed yard
       const fTruck = build1920sTruck(mats, { variantIdx: Math.abs(bx * 5 + bz), withCargo: true });
@@ -2163,6 +2224,7 @@ export function createZoneBlocksGenerator(
         while (xMax > xMin + 1.0 && isPointInWestRailClearance(cx + xMax, cz + 27.6, 0.6)) xMax -= 1.0;
         if (xMax - xMin >= 2.0) {
           addBox(xMax - xMin, 0.88, 0.65, (xMin + xMax) * 0.5, 0.46, 27.6, stoneWallMat);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, (xMin + xMax) * 0.5, 0.46, 27.6, xMax - xMin, 0.88, 0.65);
         }
       }
       // Dirt orchard cart track up center (strictly above meadow 0.045, inset 0.02 from ±29 -> zero edge coplanar!)
@@ -2195,6 +2257,7 @@ export function createZoneBlocksGenerator(
           }
           if (rng() > 0.72) {
             addBox(0.76, 0.62, 0.76, ox + 1.1, 0.35, oz + 0.8, mats.crateWood);
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, ox + 1.1, 0.35, oz + 0.8, 0.76, 0.62, 0.76);
           }
         }
       }
@@ -2213,6 +2276,7 @@ export function createZoneBlocksGenerator(
       // Stacked apple crates & cider barrels outside barn
       for (let i = 0; i < 3; i++) {
         addCyl(0.38, 0.42, 0.95, 10, cbx - 4.2 + i * 0.95, 0.52, cbz + 5.5, mats.mahoganyWood);
+        pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, 0, cbx - 4.2 + i * 0.95, 0.52, cbz + 5.5, 0.4, 0.95, 0.4);
       }
       colliders.push(localBoxToWorldAABB(cx, cz, 0, cbx, cbz, 5.9, 4.8, 6.8, 0));
       pushStaticBoxCaster(staticCasters, cx, cz, 0, cbx, 2.8, cbz, 11.4, 5.6, 9.2);
@@ -2224,6 +2288,7 @@ export function createZoneBlocksGenerator(
       if (!isMonoLoopBlock) {
         // Interior dry-stone cross paddock wall
         addBox(0.65, 0.9, 46.0, 0, 0.48, -2.0, stoneWallMat);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, 0.48, -2.0, 0.65, 0.9, 46.0);
         // Timber horse stable & hay shelter at (-17, -17)
         const stx = -17.5;
         const stz = -17.5;
@@ -2241,6 +2306,8 @@ export function createZoneBlocksGenerator(
         // Wooden watering trough (water sits cleanly proud of trough!)
         addBox(3.4, 0.62, 1.0, stx + 8.5, 0.34, stz + 2.5, mats.weatheredWood);
         addBox(3.1, 0.08, 0.78, stx + 8.5, 0.66, stz + 2.5, mats.fountainWater);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, stx, 2.4, stz, 11.6, 4.8, 7.8);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, stx + 8.5, 0.34, stz + 2.5, 3.4, 0.62, 1.0);
         colliders.push(localBoxToWorldAABB(cx, cz, 0, stx, stz, 6.0, 4.1, 6.2, 0));
         pushLightAnchor(lightAnchors, cx, cz, 0, stx, 3.4, stz + 4.8, 0xffc66e, 12, 22, 1.55, rng() * 6.28, false);
 
@@ -2252,6 +2319,7 @@ export function createZoneBlocksGenerator(
           [-14.5, 11.5, 2.1],
         ] as const) {
           addCyl(hr * 0.45, hr, 2.5, 10, hx, 1.28, hz, hayBaleMat);
+          pushStaticPrismCaster(staticCasters, haystackOccluder, cx, cz, 0, hx, 1.28, hz, hr, 2.5, hr);
           colliders.push(localBoxToWorldAABB(cx, cz, 0, hx, hz, hr * 0.85, hr * 0.85, 2.6, 0));
         }
       } else {
@@ -2262,6 +2330,7 @@ export function createZoneBlocksGenerator(
           [23.5, 23.5],
         ] as const) {
           pushMatrix(hayMats, hx, 0.58, hz, 1.9, 1.05, 1.15, 0, 0.2, 0);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, hx, 0.58, hz, 1.9, 1.05, 1.15, 0, 0.2, 0);
         }
       }
       // Spreading pasture shade oaks around field corners

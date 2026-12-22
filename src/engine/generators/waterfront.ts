@@ -676,11 +676,26 @@ export function createWaterfrontGenerator(
         const clY = beachYAt(clZ);
         const mainR = 1.8 + rng() * 1.8;
 
+        const clYaw = rng() * Math.PI * 2;
         _coastDummy.position.set(clX, clY + mainR * 0.35, clZ);
-        _coastDummy.rotation.set((rng() - 0.5) * 0.3, rng() * Math.PI * 2, (rng() - 0.5) * 0.25);
+        _coastDummy.rotation.set((rng() - 0.5) * 0.3, clYaw, (rng() - 0.5) * 0.25);
         _coastDummy.scale.set(mainR * 1.35, mainR * 0.72, mainR * 1.05);
         _coastDummy.updateMatrix();
         (ci % 2 === 0 ? graniteMats : slateMats).push(_coastDummy.matrix.clone());
+        pushStaticPrismCaster(
+          staticCasters,
+          coastTreeCanopyOccluder,
+          cx,
+          cz,
+          0,
+          clX,
+          clY + mainR * 0.35,
+          clZ,
+          mainR * 1.15,
+          mainR * 1.1,
+          mainR * 0.9,
+          clYaw
+        );
         colliders.push(
           localBoxToWorldAABB(cx, cz, 0, clX, clZ, mainR * 1.05, mainR * 0.9, clY + mainR * 0.9, clY - 0.5)
         );
@@ -693,11 +708,26 @@ export function createWaterfrontGenerator(
           const rz = THREE.MathUtils.clamp(clZ + Math.sin(ang) * dist, -10, 32);
           const ry = beachYAt(rz);
           const rr = 0.75 + rng() * 1.05;
+          const rYaw = rng() * 6.28;
           _coastDummy.position.set(rx, ry + rr * 0.28, rz);
-          _coastDummy.rotation.set(rng() * 0.5, rng() * 6.28, rng() * 0.4);
+          _coastDummy.rotation.set(rng() * 0.5, rYaw, rng() * 0.4);
           _coastDummy.scale.set(rr * 1.25, rr * 0.62, rr * 0.95);
           _coastDummy.updateMatrix();
           (sb % 2 === 0 ? slateMats : graniteMats).push(_coastDummy.matrix.clone());
+          pushStaticPrismCaster(
+            staticCasters,
+            coastTreeCanopyOccluder,
+            cx,
+            cz,
+            0,
+            rx,
+            ry + rr * 0.28,
+            rz,
+            rr * 1.0,
+            rr * 0.95,
+            rr * 0.8,
+            rYaw
+          );
         }
       }
 
@@ -724,6 +754,7 @@ export function createWaterfrontGenerator(
         const dz = 10.0 + (rng() - 0.5) * 5.0;
         const dy = beachYAt(dz) + 0.16;
         const dLen = 2.8 + rng() * 2.4;
+        const dYaw = (rng() - 0.5) * 0.7;
         addPart(
           new THREE.CylinderGeometry(0.14, 0.2, dLen, 7),
           dx,
@@ -731,9 +762,10 @@ export function createWaterfrontGenerator(
           dz,
           coastDriftwoodMat,
           Math.PI / 2,
-          (rng() - 0.5) * 0.7,
+          dYaw,
           Math.PI / 2
         );
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, dx, dy, dz, dLen, 0.34, 0.34, 0, dYaw, 0);
       }
 
       // Clumps of marram dune grass & wild coastal scrub crowning the north bluff & upper dunes
@@ -768,6 +800,7 @@ export function createWaterfrontGenerator(
 
       const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
         finalizeBlockShadowMesh(staticCasters);
+      const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
       const boundingBox = new THREE.Box3(
         new THREE.Vector3(cx - 38, -5, cz - 38),
         new THREE.Vector3(cx + 38, 10, cz + 38)
@@ -787,6 +820,7 @@ export function createWaterfrontGenerator(
         lightAnchors,
         shadowVolumeMesh,
         shadowVolumeBounds,
+        surfaceOccluders,
       };
     }
 
