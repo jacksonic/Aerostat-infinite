@@ -339,6 +339,14 @@ export function createZoneBlocksGenerator(
       roughness: 0.92,
     })
   );
+  const churchCandleMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffe4b0,
+      emissive: new THREE.Color(0xffc970),
+      emissiveIntensity: 0.95,
+      roughness: 0.4,
+    })
+  );
   const lawnMat = regMat(
     new THREE.MeshStandardMaterial({
       color: 0x628c4d,
@@ -1810,22 +1818,25 @@ export function createZoneBlocksGenerator(
         pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp + sgn * 2.55, 0.45, czp + halfL + 1.15, 0.4, 0.9, 2.3);
       }
 
-      // 3. Classical Pedimented Entrance Portico (4 fluted white columns + gabled portico roof + dim hanging porch lantern)
-      const portZ = czp + halfL + 2.15;
+      // 3. Classical Pedimented Entrance Portico (4 fluted white columns on brick base plinths + gabled portico roof + dim porch lantern)
+      const portZ = czp + halfL + 2.28;
       for (const pxOff of [-3.2, -1.85, 1.85, 3.2]) {
-        addChurchBox(0.44, 0.24, 0.44, cxp + pxOff, floorY + 0.12, portZ, whiteTrimMat);
+        // Grounded red-brick base plinth (y = 0.0 -> floorY = 0.68) with dressed limestone cap
+        addChurchBox(0.62, floorY - 0.04, 0.62, cxp + pxOff, (floorY - 0.04) * 0.5, portZ, brickChimneyMat, 0, 0, 0, 3);
+        addChurchBox(0.68, 0.08, 0.68, cxp + pxOff, floorY - 0.02, portZ, mats.limestone, 0, 0, 0, 4);
+        addChurchBox(0.44, 0.24, 0.44, cxp + pxOff, floorY + 0.14, portZ, whiteTrimMat);
         addCyl(0.18, 0.21, 3.65, 10, cxp + pxOff, floorY + 2.05, portZ, whiteTrimMat);
         addChurchBox(0.46, 0.22, 0.46, cxp + pxOff, floorY + 3.96, portZ, whiteTrimMat);
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp + pxOff, portZ, 0.28, 0.28, floorY + 4.2, 0));
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp + pxOff, floorY + 2.05, portZ, 0.36, 3.9, 0.36);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp + pxOff, portZ, 0.34, 0.34, floorY + 4.2, 0));
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp + pxOff, (floorY + 4.0) * 0.5, portZ, 0.52, floorY + 4.0, 0.52);
       }
-      addChurchBox(7.2, 0.34, 2.55, cxp, floorY + 4.22, czp + halfL + 1.15, whiteTrimMat);
-      const portGable = createGablePrismGeometry(7.5, 1.85, 2.75);
+      addChurchBox(7.2, 0.34, 2.75, cxp, floorY + 4.22, czp + halfL + 1.25, whiteTrimMat);
+      const portGable = createGablePrismGeometry(7.5, 1.85, 2.95);
       tmpGeos.push(portGable);
       const pgMesh = new THREE.Mesh(portGable, roofShingles[0]);
-      pgMesh.position.set(cxp, floorY + 4.38, czp + halfL + 1.15);
+      pgMesh.position.set(cxp, floorY + 4.38, czp + halfL + 1.25);
       bakeGroup.add(pgMesh);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, floorY + 5.0, czp + halfL + 1.15, 7.2, 1.4, 2.6);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, floorY + 5.0, czp + halfL + 1.25, 7.2, 1.4, 2.8);
       // Soft hanging brass porch lantern (kept dim so interior stays moody)
       addChurchBox(0.06, 0.55, 0.06, cxp, floorY + 3.82, czp + halfL + 1.15, darkIronMat);
       addChurchBox(0.32, 0.42, 0.32, cxp, floorY + 3.42, czp + halfL + 1.15, mats.windowWarmLit);
@@ -2226,7 +2237,7 @@ export function createZoneBlocksGenerator(
       for (const cxOff of [-1.42, -1.06, -0.70, 0.70, 1.06, 1.42]) {
         addCyl(0.05, 0.08, 0.42, 6, cxp + cxOff, chancelY + 1.36, altZ - 0.15, mats.agedBrass);
         addCyl(0.035, 0.035, 0.24, 6, cxp + cxOff, chancelY + 1.68, altZ - 0.15, whiteTrimMat);
-        addChurchBox(0.05, 0.08, 0.05, cxp + cxOff, chancelY + 1.84, altZ - 0.15, mats.windowWarmLit);
+        addChurchBox(0.05, 0.08, 0.05, cxp + cxOff, chancelY + 1.84, altZ - 0.15, churchCandleMat);
       }
       colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp, altZ, 1.85, 0.75, chancelY + 2.5, chancelY));
       pushChurchCaster(cxp, chancelY + 0.58, altZ, 3.5, 1.15, 1.3);
@@ -2290,7 +2301,7 @@ export function createZoneBlocksGenerator(
           const ang = (ci / 6) * Math.PI * 2;
           const bxOff = Math.cos(ang) * 0.92;
           const bzOff = Math.sin(ang) * 0.92;
-          addChurchBox(0.10, 0.22, 0.10, cxp + bxOff, chY + 0.14, chZ + bzOff, mats.windowWarmLit);
+          addChurchBox(0.10, 0.22, 0.10, cxp + bxOff, chY + 0.14, chZ + bzOff, churchCandleMat);
         }
       }
 
@@ -2425,6 +2436,8 @@ export function createZoneBlocksGenerator(
         doorOpenAmount: 1,
         interiorOccluders: churchInteriorOccs,
         interiorLights: churchLights,
+        interiorLightBaseIntensities: churchLights.map((l) => l.intensity),
+        interiorLightBulbMat: churchCandleMat,
       };
     } else if (centerVariant === 1) {
       // 1930s Country General Store & Post Office with false front & striped awning at (-14, -14)

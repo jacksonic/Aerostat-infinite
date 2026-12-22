@@ -1160,6 +1160,30 @@ export function createCityGenerator(
             lz >= (hi.minZ ?? -26.0) - 10.0 &&
             lz <= (hi.maxZ ?? -5.0) + 14.0;
           hi.isVisible = nearChurch;
+
+          // Every 10 seconds, church lights flicker out for 5 seconds (15s cycle: 0..10s lit, 10..15s out)
+          if (nearChurch && hi.interiorLights && hi.interiorLightBaseIntensities) {
+            const cycleT = elapsed % 15.0;
+            let flicker = 1.0;
+            if (cycleT >= 9.35 && cycleT < 10.0) {
+              const u = (cycleT - 9.35) / 0.65;
+              const sputter = Math.sin(u * 38.0) * 0.5 + 0.5;
+              const stutter = Math.sin(u * 83.0) > -0.15 ? 1.0 : 0.08;
+              flicker = Math.max(0, (1.0 - u) * sputter * stutter);
+            } else if (cycleT >= 10.0 && cycleT < 14.55) {
+              flicker = 0.0;
+            } else if (cycleT >= 14.55) {
+              const u = (cycleT - 14.55) / 0.45;
+              const sputter = Math.sin(u * 34.0) > -0.25 ? 1.0 : 0.12;
+              flicker = THREE.MathUtils.clamp(u * 1.15 * sputter, 0, 1);
+            }
+            for (let li = 0; li < hi.interiorLights.length; li++) {
+              hi.interiorLights[li].intensity = hi.interiorLightBaseIntensities[li] * flicker;
+            }
+            if (hi.interiorLightBulbMat) {
+              hi.interiorLightBulbMat.emissiveIntensity = 0.95 * flicker;
+            }
+          }
         }
         if (rec.subwayStation) {
           let showUg = false;

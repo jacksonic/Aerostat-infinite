@@ -129,6 +129,8 @@ export interface HotelInteriorZone {
   doorCollider?: CollisionBox;
   interiorOccluders?: StaticOccluderRecord[];
   interiorLights?: ConeLightData[];
+  interiorLightBaseIntensities?: number[];
+  interiorLightBulbMat?: THREE.MeshStandardMaterial;
 }
 
 export interface SubwayStationZone {
