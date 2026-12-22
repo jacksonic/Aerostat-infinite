@@ -732,7 +732,7 @@ export function createZoneBlocksGenerator(
     const roofBaseY = foundH + wallH;
 
     // 1. Stone foundation plinth + water-table ledge
-    addPart(width + 0.24, foundH, depth + 0.24, 0, foundH * 0.5, 0, stoneWallMat, 0, 0, 0, 4);
+    addPart(width + 0.24, foundH, depth + 0.24, 0, foundH * 0.5, 0, stoneWallMat, 0, 0, 0, 6);
     addPart(width + 0.34, 0.12, depth + 0.34, 0, foundH + 0.04, 0, mats.limestone);
 
     // 2. Main house body + corner pilasters & eaves fascia (uvRef=4 matches createGablePrismGeometry clapboard scale!)
