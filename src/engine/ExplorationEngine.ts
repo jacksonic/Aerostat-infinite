@@ -5727,6 +5727,7 @@ export class ExplorationEngine {
           nearGreenYard ||
           nearRedYard ||
           hasVisibleStreetcars ||
+          hasVisibleWestRail ||
           hasVisibleTrucks ||
           hasVisibleCars,
         shadowTintHex: p.shadowTint,
