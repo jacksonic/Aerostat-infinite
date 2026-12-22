@@ -41,7 +41,7 @@ export const WEST_RAIL_SIDING_TAPER_END = 114.0; // 36.0m cosine S-curve turnout
 export const WEST_RAIL_HEAD_Y = 0.32;
 export const WEST_RAIL_FLOOR_Y = 1.62; // 1.30m above railhead -> clears 1.12m wheels & 1.18m flanges cleanly
 export const WEST_RAIL_PLATFORM_Y = 1.62;
-export const WEST_RAIL_CAB_FLOOR_STEP = 0.50; // Elevated EMD engineer's cab deck above engine hallway
+export const WEST_RAIL_CAB_FLOOR_STEP = 0.90; // Elevated EMD engineer's cab deck above engine hallway
 export const WEST_RAIL_CROSSING_DECK_Y = WEST_RAIL_HEAD_Y - 0.024; // 0.296m concrete apron flush under 0.310m planks & 0.320m railheads
 export const WEST_RAIL_CROSSING_RAMP_W = 2.40; // Gentle approach ramp (0.00 -> 0.296m) on both sides of level crossing
 

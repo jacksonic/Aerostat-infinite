@@ -2962,12 +2962,14 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   const FLEET_CATCHUP_FLAGSHIP_DIST = 210;
   const FLEET_FAST_PLAYER_SPEED = 10.5;
   const FLEET_FAST_CATCHUP_DIST = 135;
+  const FLEET_CATCHUP_WAIT_DUR = 10.0;
 
   let fleetInitialized = false;
   let fleetAnchorX = 0;
   let fleetAnchorZ = 0;
   let relocPhase: ZeppelinRelocationPhase = 'idle';
   let relocTimer = 0;
+  let catchupWaitTimer = 0;
   let fleetOpacity = 1.0;
   let prevPlayerX = 0;
   let prevPlayerZ = 0;
@@ -3209,6 +3211,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     if (playerInsideFlagship) {
       relocPhase = 'idle';
       relocTimer = 0;
+      catchupWaitTimer = 0;
       fleetOpacity = 1.0;
     } else {
       const anchorDist = Math.hypot(playerPos.x - fleetAnchorX, playerPos.z - fleetAnchorZ);
@@ -3233,9 +3236,15 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
 
       if (relocPhase === 'idle') {
         if (needsCatchup) {
-          relocPhase = 'fading_out';
-          relocTimer = 0;
+          driftAnchorTowardPlayer();
+          catchupWaitTimer += fadeDt;
+          if (catchupWaitTimer >= FLEET_CATCHUP_WAIT_DUR) {
+            relocPhase = 'fading_out';
+            relocTimer = 0;
+            catchupWaitTimer = 0;
+          }
         } else {
+          catchupWaitTimer = 0;
           driftAnchorTowardPlayer();
           const distToCurrSq = Math.hypot(lowTargetSqX - playerPos.x, lowTargetSqZ - playerPos.z);
           if (openPlazas.length > 0 && distToCurrSq > 105 && flagshipDist <= 140) {
@@ -3251,26 +3260,20 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
           relocateFleetToPlayerArea(elapsed, playerPos, openPlazas, skyObstacles);
           relocPhase = 'fading_in';
           relocTimer = 0;
+          catchupWaitTimer = 0;
         } else {
           fleetOpacity = THREE.MathUtils.clamp(1 - relocTimer / FLEET_FADE_OUT_DUR, 0, 1);
         }
       } else if (relocPhase === 'fading_in') {
         driftAnchorTowardPlayer();
-        if (
-          anchorDist > FLEET_CATCHUP_ANCHOR_DIST ||
-          flagshipDist > FLEET_CATCHUP_FLAGSHIP_DIST
-        ) {
-          relocPhase = 'fading_out';
-          relocTimer = (1 - fleetOpacity) * FLEET_FADE_OUT_DUR;
+        relocTimer += fadeDt;
+        if (relocTimer >= FLEET_FADE_IN_DUR - 1e-5) {
+          fleetOpacity = 1.0;
+          relocPhase = 'idle';
+          relocTimer = 0;
+          catchupWaitTimer = 0;
         } else {
-          relocTimer += fadeDt;
-          if (relocTimer >= FLEET_FADE_IN_DUR - 1e-5) {
-            fleetOpacity = 1.0;
-            relocPhase = 'idle';
-            relocTimer = 0;
-          } else {
-            fleetOpacity = THREE.MathUtils.clamp(relocTimer / FLEET_FADE_IN_DUR, 0, 1);
-          }
+          fleetOpacity = THREE.MathUtils.clamp(relocTimer / FLEET_FADE_IN_DUR, 0, 1);
         }
       }
     }
