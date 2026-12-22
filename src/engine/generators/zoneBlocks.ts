@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   CityBlockRecord,
   CollisionBox,
+  ConeLightData,
   HotelFloorSlab,
   HotelInteriorZone,
   HotelStairFlight,
@@ -15,6 +16,7 @@ import { hashCoords } from '../../utils/prng';
 import {
   StaticShadowCaster,
   buildStaticOccluderRecord,
+  buildStaticPerspectiveShadowVolumeGeometry,
   createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
 import {
@@ -307,11 +309,15 @@ export function createZoneBlocksGenerator(
       map: ct.stainedGlass.map,
       bumpMap: ct.stainedGlass.bumpMap,
       bumpScale: 0.05,
-      emissive: new THREE.Color(0xffdfa0),
+      emissive: new THREE.Color(0xcfdaf0),
       emissiveMap: ct.stainedGlass.map,
-      emissiveIntensity: 0.88,
-      roughness: 0.28,
+      emissiveIntensity: 0.22,
+      roughness: 0.22,
       metalness: 0.12,
+      transparent: true,
+      opacity: 0.64,
+      depthWrite: false,
+      side: THREE.DoubleSide,
     })
   );
   const churchWoodFloorMat = regMat(
@@ -1728,6 +1734,25 @@ export function createZoneBlocksGenerator(
       const doorHalfW = 1.6; // 3.2m wide open double-door sanctuary entrance
       const doorH = 3.5;
 
+      const churchInteriorCasters: StaticShadowCaster[] = [];
+      const pushChurchCaster = (
+        lx: number,
+        ly: number,
+        lz: number,
+        w: number,
+        h: number,
+        d: number,
+        rx = 0,
+        ry = 0,
+        rz = 0,
+        includeInterior = true
+      ) => {
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, ly, lz, w, h, d, rx, ry, rz);
+        if (includeInterior) {
+          pushStaticBoxCaster(churchInteriorCasters, cx, cz, 0, lx, ly, lz, w, h, d, rx, ry, rz);
+        }
+      };
+
       const addChurchBox = (
         bw: number,
         bh: number,
@@ -1785,7 +1810,7 @@ export function createZoneBlocksGenerator(
         pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp + sgn * 2.55, 0.45, czp + halfL + 1.15, 0.4, 0.9, 2.3);
       }
 
-      // 3. Classical Pedimented Entrance Portico (4 fluted white columns + gabled portico roof + hanging porch lantern)
+      // 3. Classical Pedimented Entrance Portico (4 fluted white columns + gabled portico roof + dim hanging porch lantern)
       const portZ = czp + halfL + 2.15;
       for (const pxOff of [-3.2, -1.85, 1.85, 3.2]) {
         addChurchBox(0.44, 0.24, 0.44, cxp + pxOff, floorY + 0.12, portZ, whiteTrimMat);
@@ -1801,19 +1826,59 @@ export function createZoneBlocksGenerator(
       pgMesh.position.set(cxp, floorY + 4.38, czp + halfL + 1.15);
       bakeGroup.add(pgMesh);
       pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, floorY + 5.0, czp + halfL + 1.15, 7.2, 1.4, 2.6);
-      // Warm hanging brass porch lantern
+      // Soft hanging brass porch lantern (kept dim so interior stays moody)
       addChurchBox(0.06, 0.55, 0.06, cxp, floorY + 3.82, czp + halfL + 1.15, darkIronMat);
       addChurchBox(0.32, 0.42, 0.32, cxp, floorY + 3.42, czp + halfL + 1.15, mats.windowWarmLit);
-      pushLightAnchor(lightAnchors, cx, cz, 0, cxp, floorY + 3.3, czp + halfL + 1.2, 0xffd284, 10, 18, 1.6, rng() * 6.28, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, cxp, floorY + 3.3, czp + halfL + 1.2, 0xffd284, 3.6, 11, 1.6, rng() * 6.28, false);
 
-      // 4. Hollow Textured Nave Walls (Exterior White Clapboard + Interior Cream Plaster + Dark-Oak Wainscoting!)
+      // 4. Hollow Textured Nave Walls with REAL Window Openings & Mullions so Moonlight Casts Shadows Inside!
       // West & East Side Walls (x = cxp ± 6.8)
+      const sideWinZOffs = [-7.2, -3.6, 0, 3.6, 7.2];
+      const sideWinY = floorY + 3.45;
+      const sideWinH = 3.55;
+      const sideWinW = 1.42;
+      const sideWinBot = sideWinY - sideWinH * 0.5;
+      const sideWinTop = sideWinY + sideWinH * 0.5;
+      const sideLowH = sideWinBot - floorY;
+      const sideTopH = eaveY - sideWinTop;
+      const sidePierSpans: [number, number][] = [
+        [-halfL, sideWinZOffs[0] - sideWinW * 0.5],
+        [sideWinZOffs[0] + sideWinW * 0.5, sideWinZOffs[1] - sideWinW * 0.5],
+        [sideWinZOffs[1] + sideWinW * 0.5, sideWinZOffs[2] - sideWinW * 0.5],
+        [sideWinZOffs[2] + sideWinW * 0.5, sideWinZOffs[3] - sideWinW * 0.5],
+        [sideWinZOffs[3] + sideWinW * 0.5, sideWinZOffs[4] - sideWinW * 0.5],
+        [sideWinZOffs[4] + sideWinW * 0.5, halfL],
+      ];
+
       for (const sgn of [-1, 1] as const) {
         const extX = cxp + sgn * (halfW - 0.13);
         const intX = cxp + sgn * (halfW - 0.35);
-        addChurchBox(0.26, wallH, cL, extX, floorY + wallH * 0.5, czp, churchClapboardMat, 0, 0, 0, 4);
-        addChurchBox(0.18, wallH, cL - 0.56, intX, floorY + wallH * 0.5, czp, churchPlasterMat, 0, 0, 0, 5);
-        // Interior oak wainscoting dado & chair rail
+        const wallMidX = cxp + sgn * (halfW - 0.22);
+
+        // Continuous lower wall band below lancet window sills
+        addChurchBox(0.26, sideLowH, cL, extX, floorY + sideLowH * 0.5, czp, churchClapboardMat, 0, 0, 0, 4);
+        addChurchBox(0.18, sideLowH, cL - 0.56, intX, floorY + sideLowH * 0.5, czp, churchPlasterMat, 0, 0, 0, 5);
+        pushChurchCaster(wallMidX, floorY + sideLowH * 0.5, czp, 0.44, sideLowH, cL);
+
+        // Continuous upper wall band above lancet window lintels
+        addChurchBox(0.26, sideTopH, cL, extX, sideWinTop + sideTopH * 0.5, czp, churchClapboardMat, 0, 0, 0, 4);
+        addChurchBox(0.18, sideTopH, cL - 0.56, intX, sideWinTop + sideTopH * 0.5, czp, churchPlasterMat, 0, 0, 0, 5);
+        pushChurchCaster(wallMidX, sideWinTop + sideTopH * 0.5, czp, 0.44, sideTopH, cL);
+
+        // 6 solid wall piers between and outside the 5 lancet window openings
+        for (const [z0, z1] of sidePierSpans) {
+          const pierLen = z1 - z0;
+          const pierMidZ = czp + (z0 + z1) * 0.5;
+          const intZ0 = Math.max(-halfL + 0.28, z0);
+          const intZ1 = Math.min(halfL - 0.28, z1);
+          const intLen = Math.max(0.1, intZ1 - intZ0);
+          const intMidZ = czp + (intZ0 + intZ1) * 0.5;
+          addChurchBox(0.26, sideWinH, pierLen, extX, sideWinY, pierMidZ, churchClapboardMat, 0, 0, 0, 4);
+          addChurchBox(0.18, sideWinH, intLen, intX, sideWinY, intMidZ, churchPlasterMat, 0, 0, 0, 5);
+          pushChurchCaster(wallMidX, sideWinY, pierMidZ, 0.44, sideWinH, pierLen);
+        }
+
+        // Interior oak wainscoting dado & chair rail (fits cleanly below window sills)
         addChurchBox(0.06, 1.48, cL - 0.60, cxp + sgn * (halfW - 0.47), floorY + 0.74, czp, mats.mahoganyWood, 0, 0, 0, 4);
         addChurchBox(0.10, 0.09, cL - 0.58, cxp + sgn * (halfW - 0.48), floorY + 1.50, czp, mats.mahoganyWood, 0, 0, 0, 4);
         // Exterior corner pilasters & cornice trim
@@ -1821,70 +1886,140 @@ export function createZoneBlocksGenerator(
           addChurchBox(0.34, wallH - 0.06, 0.42, cxp + sgn * (halfW - 0.02), floorY + wallH * 0.5, czp + zCorner, whiteTrimMat);
         }
         addChurchBox(0.46, 0.24, cL + 0.5, cxp + sgn * (halfW + 0.04), eaveY - 0.08, czp, whiteTrimMat);
-        // Wall collider & shadow caster
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp + sgn * (halfW - 0.22), czp, 0.28, halfL + 0.1, eaveY + 1.0, 0));
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp + sgn * (halfW - 0.22), floorY + wallH * 0.5, czp, 0.44, wallH, cL);
+        // Continuous wall collider
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, wallMidX, czp, 0.28, halfL + 0.1, eaveY + 1.0, 0));
 
-        // 5 Luminous Gothic Stained-Glass Lancet Windows per side (visible from BOTH outside & inside!)
-        for (const wzOff of [-7.2, -3.6, 0, 3.6, 7.2]) {
-          const wy = floorY + 3.45;
-          const winH = 3.55;
-          const winW = 1.42;
-          // Stained glass pane proud of both exterior & interior wall surfaces
-          addChurchBox(0.56, winH, winW, cxp + sgn * (halfW - 0.22), wy, czp + wzOff, churchStainedGlassMat, 0, 0, 0, 2);
-          // Exterior & interior window casings, sill, and pointed lintel hood
-          for (const faceOff of [0.06, -0.48]) {
-            const fx = cxp + sgn * (halfW + faceOff);
-            addChurchBox(0.08, 0.14, winW + 0.28, fx, wy - winH * 0.5 - 0.06, czp + wzOff, mats.limestone);
-            addChurchBox(0.08, 0.14, winW + 0.24, fx, wy + winH * 0.5 + 0.06, czp + wzOff, whiteTrimMat);
-            addChurchBox(0.07, winH + 0.08, 0.10, fx, wy, czp + wzOff - winW * 0.5 - 0.04, whiteTrimMat);
-            addChurchBox(0.07, winH + 0.08, 0.10, fx, wy, czp + wzOff + winW * 0.5 + 0.04, whiteTrimMat);
-            // Center vertical mullion
-            addChurchBox(0.06, winH, 0.07, fx, wy, czp + wzOff, darkIronMat);
+        // 5 Translucent Gothic Stained-Glass Lancet Windows with shadow-casting mullions & transoms!
+        for (const wzOff of sideWinZOffs) {
+          const wz = czp + wzOff;
+          // Thin translucent stained-glass pane recessed inside the real wall opening
+          addChurchBox(0.04, sideWinH, sideWinW, wallMidX, sideWinY, wz, churchStainedGlassMat, 0, 0, 0, 2);
+          // Sill, lintel, and deep wall reveal jambs
+          addChurchBox(0.54, 0.14, sideWinW + 0.28, wallMidX, sideWinBot - 0.06, wz, mats.limestone);
+          addChurchBox(0.52, 0.14, sideWinW + 0.24, wallMidX, sideWinTop + 0.06, wz, whiteTrimMat);
+          addChurchBox(0.50, sideWinH + 0.04, 0.10, wallMidX, sideWinY, wz - sideWinW * 0.5 - 0.04, whiteTrimMat);
+          addChurchBox(0.50, sideWinH + 0.04, 0.10, wallMidX, sideWinY, wz + sideWinW * 0.5 + 0.04, whiteTrimMat);
+          // Center vertical wrought-iron mullion + 2 horizontal transom bars casting crisp moonlight cross-shadows!
+          addChurchBox(0.12, sideWinH, 0.08, wallMidX, sideWinY, wz, darkIronMat);
+          pushChurchCaster(wallMidX, sideWinY, wz, 0.14, sideWinH, 0.09);
+          for (const tyOff of [-0.62, 0.62]) {
+            addChurchBox(0.11, 0.07, sideWinW, wallMidX, sideWinY + tyOff, wz, darkIronMat);
+            pushChurchCaster(wallMidX, sideWinY + tyOff, wz, 0.13, 0.08, sideWinW);
           }
         }
       }
 
-      // North Apse Wall (z = czp - halfL)
-      addChurchBox(cW, wallH, 0.26, cxp, floorY + wallH * 0.5, czp - halfL + 0.13, churchClapboardMat, 0, 0, 0, 4);
-      addChurchBox(cW - 0.56, wallH, 0.18, cxp, floorY + wallH * 0.5, czp - halfL + 0.35, churchPlasterMat, 0, 0, 0, 5);
+      // North Apse Wall (z = czp - halfL) — cut cleanly around 3 stained-glass triptych altar windows!
+      const apseExtZ = czp - halfL + 0.13;
+      const apseIntZ = czp - halfL + 0.35;
+      const apseMidZ = czp - halfL + 0.22;
+      const apseLowY = floorY + 2.1; // bottom of tallest center triptych window
+      const apseTopY = floorY + 6.2; // top of tallest center triptych window
+      const apseLowH = apseLowY - floorY;
+      const apseBandH = apseTopY - apseLowY;
+      const apseTopH = eaveY - apseTopY;
+      addChurchBox(cW, apseLowH, 0.26, cxp, floorY + apseLowH * 0.5, apseExtZ, churchClapboardMat, 0, 0, 0, 4);
+      addChurchBox(cW - 0.56, apseLowH, 0.18, cxp, floorY + apseLowH * 0.5, apseIntZ, churchPlasterMat, 0, 0, 0, 5);
       addChurchBox(cW - 0.60, 1.98, 0.06, cxp, floorY + 0.99, czp - halfL + 0.47, mats.mahoganyWood, 0, 0, 0, 4);
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp, czp - halfL + 0.22, halfW + 0.1, 0.28, eaveY + 1.0, 0));
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, floorY + wallH * 0.5, czp - halfL + 0.22, cW, wallH, 0.44);
+      pushChurchCaster(cxp, floorY + apseLowH * 0.5, apseMidZ, cW, apseLowH, 0.44);
 
-      // Triptych Stained-Glass Altar Windows on North Apse Wall
+      addChurchBox(cW, apseTopH, 0.26, cxp, apseTopY + apseTopH * 0.5, apseExtZ, churchClapboardMat, 0, 0, 0, 4);
+      addChurchBox(cW - 0.56, apseTopH, 0.18, cxp, apseTopY + apseTopH * 0.5, apseIntZ, churchPlasterMat, 0, 0, 0, 5);
+      pushChurchCaster(cxp, apseTopY + apseTopH * 0.5, apseMidZ, cW, apseTopH, 0.44);
+
+      const apsePierSpans: [number, number][] = [
+        [-halfW, -2.94],
+        [-1.56, -0.69],
+        [0.69, 1.56],
+        [2.94, halfW],
+      ];
+      for (const [x0, x1] of apsePierSpans) {
+        const pw = x1 - x0;
+        const pMidX = cxp + (x0 + x1) * 0.5;
+        const intX0 = Math.max(-halfW + 0.28, x0);
+        const intX1 = Math.min(halfW - 0.28, x1);
+        const intW = Math.max(0.1, intX1 - intX0);
+        const intMidX = cxp + (intX0 + intX1) * 0.5;
+        addChurchBox(pw, apseBandH, 0.26, pMidX, apseLowY + apseBandH * 0.5, apseExtZ, churchClapboardMat, 0, 0, 0, 4);
+        addChurchBox(intW, apseBandH, 0.18, intMidX, apseLowY + apseBandH * 0.5, apseIntZ, churchPlasterMat, 0, 0, 0, 5);
+        pushChurchCaster(pMidX, apseLowY + apseBandH * 0.5, apseMidZ, pw, apseBandH, 0.44);
+      }
+      // Small sill/lintel wall infills for the two shorter outer triptych windows (x = ±2.25)
+      for (const sxOff of [-2.25, 2.25]) {
+        const sWinBot = floorY + 2.2;
+        const sWinTop = floorY + 5.6;
+        const botFill = sWinBot - apseLowY;
+        const topFill = apseTopY - sWinTop;
+        addChurchBox(1.38, botFill, 0.26, cxp + sxOff, apseLowY + botFill * 0.5, apseExtZ, churchClapboardMat, 0, 0, 0, 4);
+        addChurchBox(1.38, botFill, 0.18, cxp + sxOff, apseLowY + botFill * 0.5, apseIntZ, churchPlasterMat, 0, 0, 0, 5);
+        pushChurchCaster(cxp + sxOff, apseLowY + botFill * 0.5, apseMidZ, 1.38, botFill, 0.44);
+        addChurchBox(1.38, topFill, 0.26, cxp + sxOff, sWinTop + topFill * 0.5, apseExtZ, churchClapboardMat, 0, 0, 0, 4);
+        addChurchBox(1.38, topFill, 0.18, cxp + sxOff, sWinTop + topFill * 0.5, apseIntZ, churchPlasterMat, 0, 0, 0, 5);
+        pushChurchCaster(cxp + sxOff, sWinTop + topFill * 0.5, apseMidZ, 1.38, topFill, 0.44);
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp, apseMidZ, halfW + 0.1, 0.28, eaveY + 1.0, 0));
+
+      // Triptych Stained-Glass Altar Windows on North Apse Wall with mullions & transoms
       for (const [wxOff, wh, wy] of [
         [-2.25, 3.4, floorY + 3.9],
         [0, 4.1, floorY + 4.15],
         [2.25, 3.4, floorY + 3.9],
       ] as const) {
-        addChurchBox(1.38, wh, 0.56, cxp + wxOff, wy, czp - halfL + 0.22, churchStainedGlassMat, 0, 0, 0, 2);
-        addChurchBox(1.58, 0.14, 0.64, cxp + wxOff, wy - wh * 0.5 - 0.06, czp - halfL + 0.22, mats.limestone);
-        addChurchBox(1.56, 0.14, 0.62, cxp + wxOff, wy + wh * 0.5 + 0.06, czp - halfL + 0.22, whiteTrimMat);
+        addChurchBox(1.38, wh, 0.04, cxp + wxOff, wy, apseMidZ, churchStainedGlassMat, 0, 0, 0, 2);
+        addChurchBox(1.58, 0.14, 0.58, cxp + wxOff, wy - wh * 0.5 - 0.06, apseMidZ, mats.limestone);
+        addChurchBox(1.56, 0.14, 0.56, cxp + wxOff, wy + wh * 0.5 + 0.06, apseMidZ, whiteTrimMat);
+        addChurchBox(0.08, wh, 0.12, cxp + wxOff, wy, apseMidZ, darkIronMat);
+        pushChurchCaster(cxp + wxOff, wy, apseMidZ, 0.09, wh, 0.14);
+        for (const tyOff of [-0.65, 0.65]) {
+          addChurchBox(1.38, 0.07, 0.11, cxp + wxOff, wy + tyOff, apseMidZ, darkIronMat);
+          pushChurchCaster(cxp + wxOff, wy + tyOff, apseMidZ, 1.38, 0.08, 0.13);
+        }
       }
 
-      // South Entrance Wall (z = czp + halfL) — split cleanly around 3.2m wide open sanctuary doorway!
+      // South Entrance Wall (z = czp + halfL) — split cleanly around 3.2m wide open sanctuary doorway & circular rose window!
+      const southExtZ = czp + halfL - 0.13;
+      const southIntZ = czp + halfL - 0.35;
+      const southMidZ = czp + halfL - 0.22;
       const cheekW = halfW - doorHalfW; // 5.2m
       for (const sgn of [-1, 1] as const) {
         const chX = cxp + sgn * (doorHalfW + cheekW * 0.5);
-        addChurchBox(cheekW, wallH, 0.26, chX, floorY + wallH * 0.5, czp + halfL - 0.13, churchClapboardMat, 0, 0, 0, 4);
-        addChurchBox(cheekW - 0.28, wallH, 0.18, chX - sgn * 0.14, floorY + wallH * 0.5, czp + halfL - 0.35, churchPlasterMat, 0, 0, 0, 5);
+        addChurchBox(cheekW, wallH, 0.26, chX, floorY + wallH * 0.5, southExtZ, churchClapboardMat, 0, 0, 0, 4);
+        addChurchBox(cheekW - 0.28, wallH, 0.18, chX - sgn * 0.14, floorY + wallH * 0.5, southIntZ, churchPlasterMat, 0, 0, 0, 5);
         addChurchBox(cheekW - 0.30, 1.48, 0.06, chX - sgn * 0.15, floorY + 0.74, czp + halfL - 0.47, mats.mahoganyWood, 0, 0, 0, 4);
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, chX, czp + halfL - 0.22, cheekW * 0.5 + 0.04, 0.28, eaveY + 1.0, 0));
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, chX, floorY + wallH * 0.5, czp + halfL - 0.22, cheekW, wallH, 0.44);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, chX, southMidZ, cheekW * 0.5 + 0.04, 0.28, eaveY + 1.0, 0));
+        pushChurchCaster(chX, floorY + wallH * 0.5, southMidZ, cheekW, wallH, 0.44);
       }
-      // Doorway header spandrel (y ∈ [floorY + doorH, eaveY]) & wide-open red double sanctuary doors
-      const spandrelH = wallH - doorH;
-      addChurchBox(doorHalfW * 2, spandrelH, 0.26, cxp, floorY + doorH + spandrelH * 0.5, czp + halfL - 0.13, churchClapboardMat, 0, 0, 0, 4);
-      addChurchBox(doorHalfW * 2, spandrelH, 0.18, cxp, floorY + doorH + spandrelH * 0.5, czp + halfL - 0.35, churchPlasterMat, 0, 0, 0, 5);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, floorY + doorH + spandrelH * 0.5, czp + halfL - 0.22, doorHalfW * 2, spandrelH, 0.44);
-      // Heavy white door surround jambs & header
+      // Doorway header spandrel cut around the South Circular Rose Window (y ∈ [floorY + 4.35, floorY + 6.15], x ∈ [cxp ± 0.90])
+      const roseY = floorY + 5.25;
+      const roseCutHalf = 0.90;
+      const spBotH = roseY - roseCutHalf - (floorY + doorH); // 0.85m
+      const spTopH = eaveY - (roseY + roseCutHalf); // 0.45m
+      addChurchBox(doorHalfW * 2, spBotH, 0.26, cxp, floorY + doorH + spBotH * 0.5, southExtZ, churchClapboardMat, 0, 0, 0, 4);
+      addChurchBox(doorHalfW * 2, spBotH, 0.18, cxp, floorY + doorH + spBotH * 0.5, southIntZ, churchPlasterMat, 0, 0, 0, 5);
+      pushChurchCaster(cxp, floorY + doorH + spBotH * 0.5, southMidZ, doorHalfW * 2, spBotH, 0.44);
+
+      addChurchBox(doorHalfW * 2, spTopH, 0.26, cxp, roseY + roseCutHalf + spTopH * 0.5, southExtZ, churchClapboardMat, 0, 0, 0, 4);
+      addChurchBox(doorHalfW * 2, spTopH, 0.18, cxp, roseY + roseCutHalf + spTopH * 0.5, southIntZ, churchPlasterMat, 0, 0, 0, 5);
+      pushChurchCaster(cxp, roseY + roseCutHalf + spTopH * 0.5, southMidZ, doorHalfW * 2, spTopH, 0.44);
+
+      const roseSideW = doorHalfW - roseCutHalf; // 0.70m
       for (const sgn of [-1, 1] as const) {
-        addChurchBox(0.18, doorH + 0.12, 0.56, cxp + sgn * (doorHalfW - 0.06), floorY + doorH * 0.5, czp + halfL - 0.22, whiteTrimMat);
+        const rsX = cxp + sgn * (roseCutHalf + roseSideW * 0.5);
+        addChurchBox(roseSideW, roseCutHalf * 2, 0.26, rsX, roseY, southExtZ, churchClapboardMat, 0, 0, 0, 4);
+        addChurchBox(roseSideW, roseCutHalf * 2, 0.18, rsX, roseY, southIntZ, churchPlasterMat, 0, 0, 0, 5);
+        pushChurchCaster(rsX, roseY, southMidZ, roseSideW, roseCutHalf * 2, 0.44);
+      }
+
+      // Heavy white door surround jambs & header + wide-open red double sanctuary doors
+      for (const sgn of [-1, 1] as const) {
+        addChurchBox(0.18, doorH + 0.12, 0.56, cxp + sgn * (doorHalfW - 0.06), floorY + doorH * 0.5, southMidZ, whiteTrimMat);
         // Paneled barn-red door leaf swung wide open inward (~78°) so players walk straight in!
+        const hingeX = cxp + sgn * (doorHalfW - 0.14);
+        const hingeZ = czp + halfL - 0.44;
+        const leafRotY = sgn * 1.35;
         const leafGrp = new THREE.Group();
-        leafGrp.position.set(cxp + sgn * (doorHalfW - 0.14), floorY, czp + halfL - 0.44);
-        leafGrp.rotation.y = sgn * 1.35;
+        leafGrp.position.set(hingeX, floorY, hingeZ);
+        leafGrp.rotation.y = leafRotY;
         const leafGeo = applyBoxWorldUVs(new THREE.BoxGeometry(1.42, doorH - 0.08, 0.10), 1.42, doorH - 0.08, 0.10, 4);
         tmpGeos.push(leafGeo);
         const leafMesh = new THREE.Mesh(leafGeo, barnRedMat);
@@ -1896,22 +2031,31 @@ export function createZoneBlocksGenerator(
         kickMesh.position.set(-sgn * 0.71, 0.16, 0);
         leafGrp.add(kickMesh);
         bakeGroup.add(leafGrp);
+        // Swung-open door shadow caster so moonlight & rear chandelier cast open-door shadows!
+        const dMidX = hingeX - sgn * 0.71 * Math.cos(leafRotY);
+        const dMidZ = hingeZ + sgn * 0.71 * Math.sin(leafRotY);
+        pushChurchCaster(dMidX, floorY + (doorH - 0.08) * 0.5, dMidZ, 1.42, doorH - 0.08, 0.12, 0, leafRotY, 0);
       }
-      addChurchBox(doorHalfW * 2 + 0.28, 0.22, 0.58, cxp, floorY + doorH + 0.08, czp + halfL - 0.22, whiteTrimMat);
-      // Circular Stained-Glass Rose Window high on the South wall above doorway
-      const roseGeo = new THREE.CylinderGeometry(1.05, 1.05, 0.54, 18);
+      addChurchBox(doorHalfW * 2 + 0.28, 0.22, 0.58, cxp, floorY + doorH + 0.08, southMidZ, whiteTrimMat);
+      // Translucent Circular Stained-Glass Rose Window high on the South wall with cross mullions!
+      const roseGeo = new THREE.CylinderGeometry(1.05, 1.05, 0.04, 18);
       roseGeo.rotateX(Math.PI / 2);
       tmpGeos.push(roseGeo);
       const roseMesh = new THREE.Mesh(roseGeo, churchStainedGlassMat);
-      roseMesh.position.set(cxp, floorY + 5.25, czp + halfL - 0.22);
+      roseMesh.position.set(cxp, roseY, southMidZ);
       bakeGroup.add(roseMesh);
-      const roseRingGeo = new THREE.TorusGeometry(1.08, 0.10, 8, 18);
+      const roseRingGeo = new THREE.TorusGeometry(1.04, 0.11, 8, 18);
       tmpGeos.push(roseRingGeo);
       const roseRingExt = new THREE.Mesh(roseRingGeo, mats.agedBrass);
-      roseRingExt.position.set(cxp, floorY + 5.25, czp + halfL + 0.04);
+      roseRingExt.position.set(cxp, roseY, czp + halfL + 0.04);
       const roseRingInt = new THREE.Mesh(roseRingGeo, mats.agedBrass);
-      roseRingInt.position.set(cxp, floorY + 5.25, czp + halfL - 0.48);
+      roseRingInt.position.set(cxp, roseY, czp + halfL - 0.48);
       bakeGroup.add(roseRingExt, roseRingInt);
+      // Rose window wrought-iron cross mullions casting moonlight wheel-cross shadows!
+      addChurchBox(0.08, 1.9, 0.12, cxp, roseY, southMidZ, darkIronMat);
+      addChurchBox(1.9, 0.08, 0.12, cxp, roseY, southMidZ, darkIronMat);
+      pushChurchCaster(cxp, roseY, southMidZ, 0.09, 1.9, 0.14);
+      pushChurchCaster(cxp, roseY, southMidZ, 1.9, 0.09, 0.14);
 
       // 5. Hollow Two-Slope Pitched Slate Roof + Gable End Walls + 5 Exposed Vaulted Oak Roof Trusses!
       const roofRun = halfW + 0.65; // 7.45m with overhanging eaves
@@ -1946,11 +2090,7 @@ export function createZoneBlocksGenerator(
           -sgn * roofAng,
           4
         );
-        pushStaticBoxCaster(
-          staticCasters,
-          cx,
-          cz,
-          0,
+        pushChurchCaster(
           cxp + sgn * (roofRun * 0.5 - 0.12),
           roofMidY + 0.06,
           czp,
@@ -1964,24 +2104,34 @@ export function createZoneBlocksGenerator(
       }
       // Ridge beam cap
       addChurchBox(0.38, 0.32, cL + 1.15, cxp, eaveY + roofRise + 0.16, czp, roofShingles[0], 0, 0, 0, 4);
-      // Thin North & South triangular gable walls closing roof ends (hollow interior!)
+      // Thin North & South triangular gable walls closing roof ends (hollow interior + stepped shadow casters sealing gables!)
       for (const zGable of [czp - halfL + 0.22, czp + halfL - 0.22]) {
         const gTri = createGablePrismGeometry(cW + 0.08, roofRise, 0.42);
         tmpGeos.push(gTri);
         const gMesh = new THREE.Mesh(gTri, churchClapboardMat);
         gMesh.position.set(cxp, eaveY - 0.02, zGable);
         bakeGroup.add(gMesh);
+        // 4 stepped horizontal shadow caster bands sealing the triangular gable from stray moonlight
+        const gableBands = 4;
+        const bandH = roofRise / gableBands;
+        for (let gb = 0; gb < gableBands; gb++) {
+          const fracTop = (gb + 0.5) / gableBands;
+          const bandW = cW * (1 - fracTop * 0.88);
+          pushChurchCaster(cxp, eaveY + (gb + 0.5) * bandH, zGable, bandW, bandH + 0.08, 0.46);
+        }
       }
 
-      // 5 Heavy Exposed Dark-Oak Hammer-Beam Roof Trusses spanning the vaulted sanctuary!
+      // 5 Heavy Exposed Dark-Oak Hammer-Beam Roof Trusses spanning the vaulted sanctuary (casting overhead shadows!)
       for (const tzOff of [-7.2, -3.6, 0, 3.6, 7.2]) {
         const tz = czp + tzOff;
         // Horizontal tie beam + vertical king post + diagonal principal rafters + wall corbels
         addChurchBox(cW - 0.9, 0.28, 0.26, cxp, eaveY + 0.08, tz, mats.mahoganyWood);
+        pushChurchCaster(cxp, eaveY + 0.08, tz, cW - 0.9, 0.28, 0.26);
         addChurchBox(0.24, roofRise - 0.35, 0.24, cxp, eaveY + (roofRise - 0.2) * 0.5, tz, mats.mahoganyWood);
         for (const sgn of [-1, 1] as const) {
           addChurchBox(3.4, 0.20, 0.20, cxp + sgn * 1.45, eaveY + 1.55, tz, mats.mahoganyWood, 0, 0, sgn * 0.72);
           addChurchBox(0.32, 1.35, 0.24, cxp + sgn * (halfW - 0.58), eaveY - 0.65, tz, mats.mahoganyWood);
+          pushChurchCaster(cxp + sgn * (halfW - 0.58), eaveY - 0.65, tz, 0.32, 1.35, 0.24);
         }
       }
 
@@ -2048,12 +2198,14 @@ export function createZoneBlocksGenerator(
           6
         );
       }
-      // Turned-oak Communion Rail flanking chancel opening
+      // Turned-oak Communion Rail flanking chancel opening (with shadow casters!)
       for (const sgn of [-1, 1] as const) {
         const rx = cxp + sgn * 4.25;
         addChurchBox(3.7, 0.08, 0.14, rx, chancelY + 0.86, czp - 5.22, mats.mahoganyWood);
+        pushChurchCaster(rx, chancelY + 0.86, czp - 5.22, 3.7, 0.09, 0.14);
         for (let b = -1.5; b <= 1.5; b += 0.75) {
           addChurchBox(0.08, 0.84, 0.08, rx + b, chancelY + 0.42, czp - 5.22, mats.mahoganyWood);
+          pushChurchCaster(rx + b, chancelY + 0.42, czp - 5.22, 0.09, 0.84, 0.09);
         }
         colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, czp - 5.22, 1.85, 0.16, chancelY + 1.0, floorY));
       }
@@ -2069,13 +2221,15 @@ export function createZoneBlocksGenerator(
       addChurchBox(0.42, 0.12, 0.34, cxp, chancelY + 1.21, altZ - 0.15, mats.agedBrass);
       addChurchBox(0.10, 1.38, 0.10, cxp, chancelY + 1.94, altZ - 0.15, mats.agedBrass);
       addChurchBox(0.84, 0.10, 0.10, cxp, chancelY + 2.24, altZ - 0.15, mats.agedBrass);
+      pushChurchCaster(cxp, chancelY + 1.94, altZ - 0.15, 0.11, 1.38, 0.11);
+      pushChurchCaster(cxp, chancelY + 2.24, altZ - 0.15, 0.84, 0.11, 0.11);
       for (const cxOff of [-1.42, -1.06, -0.70, 0.70, 1.06, 1.42]) {
         addCyl(0.05, 0.08, 0.42, 6, cxp + cxOff, chancelY + 1.36, altZ - 0.15, mats.agedBrass);
         addCyl(0.035, 0.035, 0.24, 6, cxp + cxOff, chancelY + 1.68, altZ - 0.15, whiteTrimMat);
         addChurchBox(0.05, 0.08, 0.05, cxp + cxOff, chancelY + 1.84, altZ - 0.15, mats.windowWarmLit);
       }
       colliders.push(localBoxToWorldAABB(cx, cz, 0, cxp, altZ, 1.85, 0.75, chancelY + 2.5, chancelY));
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, chancelY + 0.58, altZ, 3.5, 1.15, 1.3);
+      pushChurchCaster(cxp, chancelY + 0.58, altZ, 3.5, 1.15, 1.3);
 
       // Carved Oak Pulpit on Chancel Left (West)
       const pulX = cxp - 4.2;
@@ -2084,7 +2238,7 @@ export function createZoneBlocksGenerator(
       addChurchBox(1.48, 0.12, 1.26, pulX, chancelY + 1.26, pulZ, mats.agedBrass);
       addChurchBox(0.95, 0.10, 0.58, pulX, chancelY + 1.42, pulZ + 0.12, mats.mahoganyWood, 0.32, 0, 0);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, pulX, pulZ, 0.78, 0.68, chancelY + 1.6, chancelY));
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, pulX, chancelY + 0.65, pulZ, 1.4, 1.3, 1.2);
+      pushChurchCaster(pulX, chancelY + 0.65, pulZ, 1.4, 1.3, 1.2);
 
       // Golden Pipe Organ on Chancel Right (North-East)
       const orgX = cxp + 4.35;
@@ -2100,7 +2254,7 @@ export function createZoneBlocksGenerator(
         addCyl(0.085, 0.085, pipeH, 8, px, chancelY + 1.56 + pipeH * 0.5, orgZ - 0.25, mats.agedBrass);
       }
       colliders.push(localBoxToWorldAABB(cx, cz, 0, orgX, orgZ, 1.55, 0.85, chancelY + 5.5, chancelY));
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, orgX, chancelY + 2.2, orgZ, 2.9, 4.4, 1.35);
+      pushChurchCaster(orgX, chancelY + 2.2, orgZ, 2.9, 4.4, 1.35);
 
       // 12 Carved Oak Pews (6 rows × 2 sides flanking the 2.6m crimson center aisle!)
       for (const pzOff of [-2.4, -0.4, 1.6, 3.6, 5.6, 7.5]) {
@@ -2116,14 +2270,15 @@ export function createZoneBlocksGenerator(
             addChurchBox(0.14, 1.04, 0.62, px + eSgn * (pewW * 0.5 - 0.05), floorY + 0.52, pz + 0.02, mats.mahoganyWood);
           }
           colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz + 0.02, pewW * 0.5, 0.34, floorY + 1.1, floorY));
-          pushStaticBoxCaster(staticCasters, cx, cz, 0, px, floorY + 0.52, pz + 0.02, pewW, 1.0, 0.58);
+          pushChurchCaster(px, floorY + 0.52, pz + 0.02, pewW, 1.0, 0.58);
         }
       }
 
-      // 3 Hanging Wrought-Iron & Brass Wheel Chandeliers suspended from vaulted roof trusses + warm sanctuary lights
-      for (const chZOff of [-3.6, 0.4, 4.4]) {
+      // 3 Hanging Wrought-Iron & Brass Wheel Chandeliers suspended from vaulted roof trusses
+      const chandZOffs = [-3.6, 0.4, 4.4];
+      const chY = 5.35;
+      for (const chZOff of chandZOffs) {
         const chZ = czp + chZOff;
-        const chY = 5.35;
         addCyl(0.03, 0.03, eaveY + 0.08 - chY, 6, cxp, (eaveY + 0.08 + chY) * 0.5, chZ, darkIronMat);
         const ringGeo = new THREE.TorusGeometry(0.92, 0.055, 6, 14);
         ringGeo.rotateX(Math.PI / 2);
@@ -2137,10 +2292,82 @@ export function createZoneBlocksGenerator(
           const bzOff = Math.sin(ang) * 0.92;
           addChurchBox(0.10, 0.22, 0.10, cxp + bxOff, chY + 0.14, chZ + bzOff, mats.windowWarmLit);
         }
-        pushLightAnchor(lightAnchors, cx, cz, 0, cxp, chY - 0.2, chZ, 0xffd188, 12, 22, 1.5, rng() * 6.28, false);
       }
-      // Warm glow over the High Altar
-      pushLightAnchor(lightAnchors, cx, cz, 0, cxp, chancelY + 3.2, altZ + 0.5, 0xffe0a0, 11, 18, 1.5, rng() * 6.28, false);
+
+      // Bake Low-Level Shadowed Interior Cone Lights (3 dim chandelier downlights + 1 dim altar sanctuary light)
+      // Keeps interior light level low & atmospheric while casting crisp perspective shadows off pews, altar, pulpit, organ & walls!
+      const churchInteriorOccs = churchInteriorCasters.map(buildStaticOccluderRecord);
+      const bakeChurchLight = (
+        suffix: string,
+        lx: number,
+        ly: number,
+        lz: number,
+        dlx: number,
+        dly: number,
+        dlz: number,
+        innerAng: number,
+        outerAng: number,
+        range: number,
+        color: number,
+        intensity: number
+      ): ConeLightData => {
+        const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, 0);
+        const cone: ConeLightData = {
+          id: `${key}_church_${suffix}`,
+          origin: new THREE.Vector3(wx, ly, wz),
+          direction: localDirToWorld(dlx, dly, dlz, 0),
+          cosInner: Math.cos(innerAng),
+          cosOuter: Math.cos(outerAng),
+          sinOuter: Math.sin(outerAng),
+          range,
+          color,
+          intensity,
+          isUnderground: false,
+          includeDynamicDoors: false,
+        };
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          churchInteriorOccs,
+          cone,
+          range + 6,
+          -1,
+          -1,
+          0.025
+        );
+        return cone;
+      };
+
+      const churchLights: ConeLightData[] = [
+        ...chandZOffs.map((chZOff, idx) =>
+          bakeChurchLight(
+            `chand_${idx}`,
+            cxp,
+            chY - 0.14,
+            czp + chZOff,
+            0,
+            -1,
+            0,
+            0.56,
+            1.46,
+            17,
+            0xffca7a,
+            0.36
+          )
+        ),
+        bakeChurchLight(
+          'altar',
+          cxp,
+          chancelY + 3.4,
+          altZ + 0.65,
+          0,
+          -0.95,
+          -0.31,
+          0.48,
+          1.36,
+          13,
+          0xffd792,
+          0.34
+        ),
+      ];
 
       // Register walkable sanctuary floor, raised chancel floor, front entry steps, and chancel steps!
       const churchFloors: HotelFloorSlab[] = [
@@ -2187,10 +2414,17 @@ export function createZoneBlocksGenerator(
         worldX: cx,
         worldZ: cz,
         rotSteps: 0,
+        minX: cxp - halfW,
+        maxX: cxp + halfW,
+        minZ: czp - halfL,
+        maxZ: czp + halfL,
+        ceilY: eaveY + roofRise,
         floors: churchFloors,
         stairs: churchStairs,
-        isVisible: true,
+        isVisible: false,
         doorOpenAmount: 1,
+        interiorOccluders: churchInteriorOccs,
+        interiorLights: churchLights,
       };
     } else if (centerVariant === 1) {
       // 1930s Country General Store & Post Office with false front & striped awning at (-14, -14)
@@ -2361,9 +2595,11 @@ export function createZoneBlocksGenerator(
     const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
     for (let i = 0; i < bakedParts.length; i++) {
-      const mesh = new THREE.Mesh(bakedParts[i].geo, bakedParts[i].mat);
-      mesh.castShadow = !isSoftwareGl;
-      mesh.receiveShadow = true;
+      const mat = bakedParts[i].mat;
+      const isTransparent = !Array.isArray(mat) && Boolean(mat.transparent);
+      const mesh = new THREE.Mesh(bakedParts[i].geo, mat);
+      mesh.castShadow = !isSoftwareGl && !isTransparent;
+      mesh.receiveShadow = !isTransparent;
       surfaceGroup.add(mesh);
     }
 

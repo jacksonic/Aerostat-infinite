@@ -1149,6 +1149,17 @@ export function createCityGenerator(
           if (rec.hotelInteriorShadowMesh) {
             rec.hotelInteriorShadowMesh.visible = showInterior;
           }
+        } else if (rec.hotelInterior && rec.kind === 'village') {
+          const hi = rec.hotelInterior;
+          const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
+          const nearChurch =
+            py >= -1.0 &&
+            py <= (hi.ceilY ?? 14.0) + 2.5 &&
+            lx >= (hi.minX ?? -22.5) - 10.0 &&
+            lx <= (hi.maxX ?? -8.3) + 10.0 &&
+            lz >= (hi.minZ ?? -26.0) - 10.0 &&
+            lz <= (hi.maxZ ?? -5.0) + 14.0;
+          hi.isVisible = nearChurch;
         }
         if (rec.subwayStation) {
           let showUg = false;
@@ -1267,6 +1278,8 @@ export function createCityGenerator(
         }
         if (rec.hotelInteriorGroup && rec.hotelInterior) {
           rec.hotelInteriorGroup.visible = false;
+          rec.hotelInterior.isVisible = false;
+        } else if (rec.hotelInterior) {
           rec.hotelInterior.isVisible = false;
         }
         if (rec.hotelInteriorShadowMesh) {
