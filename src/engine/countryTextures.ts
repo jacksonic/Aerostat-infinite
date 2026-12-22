@@ -23,6 +23,9 @@ export interface CountryTextureSet {
   stainedGlass: TexturedPair;
   churchWoodFloor: TexturedPair;
   churchPlaster: TexturedPair;
+  beachSand: TexturedPair;
+  coastalRock: TexturedPair;
+  dunePlant: TexturedPair;
   dispose: () => void;
 }
 
@@ -1065,6 +1068,189 @@ export function createCountryTextures(maxAniso: number): CountryTextureSet {
     return regPair(cc, bc, 2, 2);
   };
 
+  // 18. Coastal Beach Sand (neutral bright warm-cream base with wind ripples, quartz/shell grains & pebble bump)
+  const buildBeachSand = (): TexturedPair => {
+    const S = 512;
+    const rng = makeRng(27109);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#e6dfd0';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#808080';
+    btx.fillRect(0, 0, S, S);
+
+    // Soft wind-blown sand drift mottling
+    for (let i = 0; i < 90; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const r = 24 + rng() * 64;
+      const light = rng() > 0.48;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      g.addColorStop(0, light ? 'rgba(255,248,232,0.28)' : 'rgba(182,168,142,0.24)');
+      g.addColorStop(1, 'rgba(230,223,208,0)');
+      ctx.fillStyle = g;
+      fillWrappedRect(ctx, x - r, y - r, r * 2, r * 2, S, S);
+    }
+
+    // Subtle sinusoidal wind/tide sand ripples running roughly parallel to the shore
+    const rippleRows = 22;
+    for (let y = 0; y < S; y++) {
+      const wave = Math.sin((y / S) * Math.PI * 2 * rippleRows);
+      const shade = Math.round(wave * 11);
+      if (shade > 0) {
+        ctx.fillStyle = `rgba(255,250,238,${(shade / 90).toFixed(3)})`;
+        btx.fillStyle = `rgba(210,210,210,${(shade / 42).toFixed(3)})`;
+      } else {
+        ctx.fillStyle = `rgba(156,142,116,${(-shade / 85).toFixed(3)})`;
+        btx.fillStyle = `rgba(54,54,54,${(-shade / 42).toFixed(3)})`;
+      }
+      ctx.fillRect(0, y, S, 1);
+      btx.fillRect(0, y, S, 1);
+    }
+
+    // Fine quartz, shell, amber, and mica sand grains
+    for (let i = 0; i < 4600; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const sz = 1.0 + rng() * 2.4;
+      const pick = rng();
+      if (pick < 0.34) ctx.fillStyle = 'rgba(255,252,242,0.52)';
+      else if (pick < 0.66) ctx.fillStyle = 'rgba(176,160,132,0.44)';
+      else if (pick < 0.90) ctx.fillStyle = 'rgba(142,126,102,0.40)';
+      else ctx.fillStyle = 'rgba(235,216,184,0.48)'; // tiny shell fleck
+      ctx.fillRect(x, y, sz, sz * (0.75 + rng() * 0.5));
+      btx.fillStyle = pick < 0.5 ? 'rgba(218,218,218,0.46)' : 'rgba(52,52,52,0.42)';
+      btx.fillRect(x, y, sz, sz);
+    }
+    return regPair(cc, bc, 3, 3);
+  };
+
+  // 19. Stratified Coastal Granite & Slate Rock (neutral mineral base with strata, fractures & lichen flecks)
+  const buildCoastalRock = (): TexturedPair => {
+    const S = 512;
+    const rng = makeRng(29311);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#c4c7ca';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#848484';
+    btx.fillRect(0, 0, S, S);
+
+    // Broad weathered mineral & geological strata bands
+    for (let i = 0; i < 42; i++) {
+      const y = rng() * S;
+      const h = 8 + rng() * 26;
+      const light = rng() > 0.5;
+      ctx.fillStyle = light ? 'rgba(232,235,238,0.22)' : 'rgba(104,108,114,0.24)';
+      fillWrappedRect(ctx, 0, y, S, h, S, S);
+      btx.fillStyle = light ? 'rgba(168,168,168,0.26)' : 'rgba(84,84,84,0.26)';
+      fillWrappedRect(btx, 0, y, S, h, S, S);
+    }
+
+    // Mottled rock facets & coastal lichen/salt patches
+    for (let i = 0; i < 110; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const rx = 14 + rng() * 44;
+      const ry = 8 + rng() * 26;
+      const rot = (rng() - 0.5) * 0.7;
+      const pick = rng();
+      if (pick < 0.42) ctx.fillStyle = 'rgba(228,232,235,0.26)';
+      else if (pick < 0.84) ctx.fillStyle = 'rgba(92,98,105,0.28)';
+      else ctx.fillStyle = 'rgba(156,168,132,0.18)'; // subtle coastal lichen
+      fillWrappedEllipse(ctx, x, y, rx, ry, rot, S, S);
+      btx.fillStyle = pick < 0.5 ? 'rgba(196,196,196,0.28)' : 'rgba(66,66,66,0.28)';
+      fillWrappedEllipse(btx, x, y, rx, ry, rot, S, S);
+    }
+
+    // Craggy rock cleavage fissures & stratification veins
+    for (let i = 0; i < 64; i++) {
+      let x = rng() * S;
+      let y = rng() * S;
+      const steps = 6 + Math.floor(rng() * 8);
+      const thick = 1.2 + rng() * 2.4;
+      ctx.strokeStyle = 'rgba(54,58,64,0.52)';
+      ctx.lineWidth = thick;
+      btx.strokeStyle = 'rgba(24,24,24,0.72)';
+      btx.lineWidth = thick + 0.8;
+      ctx.beginPath();
+      btx.beginPath();
+      ctx.moveTo(x, y);
+      btx.moveTo(x, y);
+      for (let s = 0; s < steps; s++) {
+        x += 10 + rng() * 22;
+        y += (rng() - 0.5) * 14;
+        ctx.lineTo(x, y);
+        btx.lineTo(x, y);
+      }
+      ctx.stroke();
+      btx.stroke();
+    }
+
+    // Fine crystalline granite speckles (quartz, feldspar, dark biotite)
+    for (let i = 0; i < 3600; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const sz = 1.0 + rng() * 2.6;
+      const pick = rng();
+      if (pick < 0.35) ctx.fillStyle = 'rgba(246,248,250,0.46)';
+      else if (pick < 0.72) ctx.fillStyle = 'rgba(72,76,82,0.48)';
+      else ctx.fillStyle = 'rgba(168,162,152,0.36)';
+      ctx.fillRect(x, y, sz, sz);
+      btx.fillStyle = pick < 0.5 ? 'rgba(222,222,222,0.44)' : 'rgba(42,42,42,0.44)';
+      btx.fillRect(x, y, sz, sz);
+    }
+    return regPair(cc, bc, 2, 2);
+  };
+
+  // 20. Coastal Dune Grass & Sea-Oat Plant Blades (vertical fibrous sage/olive blades + golden seed tips)
+  const buildDunePlant = (): TexturedPair => {
+    const S = 256;
+    const rng = makeRng(31469);
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    ctx.fillStyle = '#5c7242';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#565656';
+    btx.fillRect(0, 0, S, S);
+
+    // Dense upward-sweeping marram grass blades
+    for (let i = 0; i < 950; i++) {
+      const x = rng() * S;
+      const lean = (rng() - 0.5) * 18;
+      const w = 1.2 + rng() * 2.4;
+      const topY = rng() * 44;
+      const pick = rng();
+      if (pick < 0.32) ctx.strokeStyle = 'rgba(162,188,116,0.74)';
+      else if (pick < 0.66) ctx.strokeStyle = 'rgba(110,140,78,0.72)';
+      else if (pick < 0.88) ctx.strokeStyle = 'rgba(72,96,52,0.70)';
+      else ctx.strokeStyle = 'rgba(206,192,126,0.68)'; // sun-dried golden dune tip
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(x, S);
+      ctx.quadraticCurveTo(x + lean * 0.4, S * 0.5, x + lean, topY);
+      ctx.stroke();
+
+      btx.strokeStyle = pick < 0.52 ? 'rgba(224,224,224,0.65)' : 'rgba(44,44,44,0.58)';
+      btx.lineWidth = w;
+      btx.beginPath();
+      btx.moveTo(x, S);
+      btx.quadraticCurveTo(x + lean * 0.4, S * 0.5, x + lean, topY);
+      btx.stroke();
+    }
+
+    // Fine sea-oat seed heads near upper crown
+    for (let i = 0; i < 180; i++) {
+      const x = rng() * S;
+      const y = 8 + rng() * (S * 0.42);
+      ctx.fillStyle = rng() > 0.4 ? 'rgba(226,212,148,0.72)' : 'rgba(182,196,132,0.65)';
+      fillWrappedEllipse(ctx, x, y, 1.8 + rng() * 1.8, 4.0 + rng() * 5.0, (rng() - 0.5) * 0.4, S, S);
+      btx.fillStyle = 'rgba(242,242,242,0.62)';
+      fillWrappedEllipse(btx, x, y, 1.8 + rng() * 1.8, 4.0 + rng() * 5.0, (rng() - 0.5) * 0.4, S, S);
+    }
+    return regPair(cc, bc, 2, 1);
+  };
+
   return {
     dirtRoad: buildDirtRoad(),
     gravelPath: buildGravelPath(),
@@ -1083,6 +1269,9 @@ export function createCountryTextures(maxAniso: number): CountryTextureSet {
     stainedGlass: buildStainedGlass(),
     churchWoodFloor: buildChurchWoodFloor(),
     churchPlaster: buildChurchPlaster(),
+    beachSand: buildBeachSand(),
+    coastalRock: buildCoastalRock(),
+    dunePlant: buildDunePlant(),
     dispose: () => {
       for (let i = 0; i < allTexs.length; i++) {
         allTexs[i].dispose();

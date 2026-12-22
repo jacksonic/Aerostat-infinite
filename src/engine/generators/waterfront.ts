@@ -227,10 +227,35 @@ export function createWaterfrontGenerator(
       roughness: 0.95,
     })
   );
-  const coastDrySandMat = regMat(new THREE.MeshStandardMaterial({ color: 0xcab68b, roughness: 0.96 }));
-  const coastWetSandMat = regMat(new THREE.MeshStandardMaterial({ color: 0x8f7c59, roughness: 0.72 }));
-  const coastGraniteMat = regMat(new THREE.MeshStandardMaterial({ color: 0x626669, roughness: 0.93 }));
-  const coastSlateRockMat = regMat(new THREE.MeshStandardMaterial({ color: 0x4b4f54, roughness: 0.94 }));
+  const coastBeachSandMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: ct.beachSand.map,
+      bumpMap: ct.beachSand.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.88,
+      metalness: 0.04,
+    })
+  );
+  const coastGraniteMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x80868b,
+      map: ct.coastalRock.map,
+      bumpMap: ct.coastalRock.bumpMap,
+      bumpScale: 0.11,
+      roughness: 0.92,
+    })
+  );
+  const coastSlateRockMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c626a,
+      map: ct.coastalRock.map,
+      bumpMap: ct.coastalRock.bumpMap,
+      bumpScale: 0.12,
+      roughness: 0.93,
+    })
+  );
   const coastDriftwoodMat = regMat(
     new THREE.MeshStandardMaterial({
       color: 0xb9aa96,
@@ -242,11 +267,11 @@ export function createWaterfrontGenerator(
   );
   const coastDuneGrassMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x7e9959,
-      map: ct.grassTurf.map,
-      bumpMap: ct.grassTurf.bumpMap,
-      bumpScale: 0.05,
-      roughness: 0.92,
+      color: 0xdce6cc,
+      map: ct.dunePlant.map,
+      bumpMap: ct.dunePlant.bumpMap,
+      bumpScale: 0.075,
+      roughness: 0.90,
     })
   );
   const coastHouseSidings = [
@@ -768,20 +793,69 @@ export function createWaterfrontGenerator(
       tmpGeos.push(bluffGeo);
       bakeGroup.add(new THREE.Mesh(bluffGeo, coastBluffGrassMat));
 
-      const drySandGeo = buildBeachStripGeo(
-        (wx) => getCountryBeachProfile(wx, bx, bz).zBluff,
-        (wx) => getCountryBeachProfile(wx, bx, bz).zWet
-      );
-      tmpGeos.push(drySandGeo);
-      bakeGroup.add(new THREE.Mesh(drySandGeo, coastDrySandMat));
-
-      const wetSandGeo = buildBeachStripGeo(
-        (wx) => getCountryBeachProfile(wx, bx, bz).zWet,
-        (wx) => getCountryBeachProfile(wx, bx, bz).zSea,
-        (wx) => getCountryBeachProfile(wx, bx, bz).zWaterline
-      );
-      tmpGeos.push(wetSandGeo);
-      bakeGroup.add(new THREE.Mesh(wetSandGeo, coastWetSandMat));
+      // Continuous Textured Beach Sand (smoothly blends dry golden sand -> damp shore -> wet tidal sand -> dark seabed into water!)
+      const sandPositions: number[] = [];
+      const sandUvs: number[] = [];
+      const sandColors: number[] = [];
+      const sandIndices: number[] = [];
+      const sandRowColors = [
+        new THREE.Color(0xd6c398), // 0: zBluff (dry golden upper beach sand)
+        new THREE.Color(0xd0bc90), // 1: mid dry sand
+        new THREE.Color(0xc2ac80), // 2: onset of damp transition
+        new THREE.Color(0xa6916b), // 3: zWet (soft mid-damp sand)
+        new THREE.Color(0x837153), // 4: rich saturated wet tidal sand
+        new THREE.Color(0x5c5545), // 5: zWaterline (wet waterline meeting ocean)
+        new THREE.Color(0x2d3b40), // 6: shallow submerged seabed
+        new THREE.Color(0x13222c), // 7: zSea (deep seabed blending into ocean water)
+      ];
+      const sandRows = sandRowColors.length;
+      const tmpSandCol = new THREE.Color();
+      for (let i = 0; i <= beachSegs; i++) {
+        const lx = THREE.MathUtils.lerp(beachStartX, beachEndX, i / beachSegs);
+        const wx = cx + lx;
+        const prof = getCountryBeachProfile(wx, bx, bz);
+        // Subtle organic along-shore modulation so the damp sand edge wanders naturally
+        const dampWobble = Math.sin(wx * 0.19 + 0.7) * 0.9 + Math.cos(wx * 0.43) * 0.45;
+        const zWetSoft = prof.zWet + dampWobble;
+        const zs = [
+          prof.zBluff,
+          THREE.MathUtils.lerp(prof.zBluff, zWetSoft, 0.52),
+          Math.max(prof.zBluff + 1.5, zWetSoft - 4.2),
+          zWetSoft,
+          THREE.MathUtils.lerp(zWetSoft, prof.zWaterline, 0.54),
+          prof.zWaterline,
+          THREE.MathUtils.lerp(prof.zWaterline, prof.zSea, 0.46),
+          prof.zSea,
+        ];
+        const toneVar = 1.0 + Math.sin(wx * 0.13) * 0.035;
+        for (let r = 0; r < sandRows; r++) {
+          const lz = zs[r];
+          const y = evalCountryBeachY(wx, lz, bx, bz);
+          sandPositions.push(lx, y, lz);
+          sandUvs.push(wx / 10.0, (cz + lz) / 10.0);
+          tmpSandCol.copy(sandRowColors[r]).multiplyScalar(toneVar);
+          sandColors.push(tmpSandCol.r, tmpSandCol.g, tmpSandCol.b);
+        }
+      }
+      for (let i = 0; i < beachSegs; i++) {
+        for (let r = 0; r < sandRows - 1; r++) {
+          const a = i * sandRows + r;
+          const b = i * sandRows + r + 1;
+          const c = (i + 1) * sandRows + r + 1;
+          const d = (i + 1) * sandRows + r;
+          sandIndices.push(a, b, c, a, c, d);
+        }
+      }
+      const beachSandGeo = new THREE.BufferGeometry();
+      beachSandGeo.setAttribute('position', new THREE.Float32BufferAttribute(sandPositions, 3));
+      beachSandGeo.setAttribute('uv', new THREE.Float32BufferAttribute(sandUvs, 2));
+      beachSandGeo.setAttribute('color', new THREE.Float32BufferAttribute(sandColors, 3));
+      beachSandGeo.setIndex(sandIndices);
+      beachSandGeo.computeVertexNormals();
+      const beachSandMesh = new THREE.Mesh(beachSandGeo, coastBeachSandMat);
+      beachSandMesh.castShadow = false;
+      beachSandMesh.receiveShadow = true;
+      surfaceGroup.add(beachSandMesh);
 
       // Continuous Inshore Ocean Water Surface (extends real oceanWater north into the sloping beach sand
       // so the waterline physically intersects through every wiggling cove and curve at y = -2.2!)
