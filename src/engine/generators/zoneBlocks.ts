@@ -2876,14 +2876,20 @@ export function createZoneBlocksGenerator(
       // Dense golden wheat field covering East & South-East half of block (top at 0.080 > meadow 0.045)
       addBox(30.0, 0.032, 48.0, 12.0, 0.064, 1.0, plowedSoilMat);
       for (let gx = -2.0; gx <= 26.0; gx += 2.35) {
+        const overlapsGateApron = gx < 3.6;
         for (let gz = -22.0; gz <= 24.0; gz += 2.35) {
+          if (overlapsGateApron && gz > 11.5) continue;
           const jx = gx + (rng() - 0.5) * 0.45;
           const jz = gz + (rng() - 0.5) * 0.45;
           const h = 1.05 + rng() * 0.35;
           pushMatrix(wheatMats, jx, h * 0.5 + 0.06, jz, 1.85, h, 1.85, 0, rng() * 0.4, 0);
         }
-        // Per-row wheat crop stand shadow caster (crisp furrow & field-edge shadows)
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, gx, 0.66, 1.0, 1.85, 1.18, 46.8);
+        // Per-row wheat crop stand shadow caster (trimmed back for south truck apron)
+        if (overlapsGateApron) {
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, gx, 0.66, -5.5, 1.85, 1.18, 33.4);
+        } else {
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, gx, 0.66, 1.0, 1.85, 1.18, 46.8);
+        }
       }
       // Stacked golden hay bales near barn yard
       for (const [hx, hz, ry] of [
@@ -2897,8 +2903,9 @@ export function createZoneBlocksGenerator(
         pushMatrix(hayMats, hx, hy, hz, 1.85, 1.05, 1.15, 0, ry, 0);
         pushStaticBoxCaster(staticCasters, cx, cz, 0, hx, hy, hz, 1.85, 1.05, 1.15, 0, ry, 0);
       }
-      // Dirt farm track from south meadow edge (+28.98) to barn yard (strictly above meadow 0.045 -> zero edge coplanar!)
+      // Dirt farm track from south meadow edge (+28.98) to barn yard + south gate truck loading apron
       addBox(5.2, 0.024, 27.96, -14.0, 0.058, 15.0, dirtRoadMat);
+      addBox(5.4, 0.024, 16.5, 0, 0.068, 20.72, dirtRoadMat);
     } else if (farmType === 1) {
       // ARCHETYPE 1: Tilled Row-Crop Corn & Vegetable Farm + Tool Shed + Farm Truck
       blockLabel = 'Row-Crop Corn & Vegetable Farm';
@@ -3047,9 +3054,10 @@ export function createZoneBlocksGenerator(
       // (Also used on Monorail North Loop block (29,-29) with central meadow clear for A-frame bents!)
       blockLabel = isMonoLoopBlock ? 'Monorail Terminus Meadow' : 'Country Meadow Pasture';
       if (!isMonoLoopBlock) {
-        // Interior dry-stone cross paddock wall
-        addBox(0.65, 0.9, 46.0, 0, 0.48, -2.0, stoneWallMat);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, 0.48, -2.0, 0.65, 0.9, 46.0);
+        // Interior dry-stone cross paddock wall (ends north of south gate truck loading apron)
+        addBox(0.65, 0.9, 36.5, 0, 0.48, -6.75, stoneWallMat);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, 0.48, -6.75, 0.65, 0.9, 36.5);
+        addBox(5.4, 0.024, 16.5, 0, 0.058, 20.72, dirtRoadMat);
         // Timber horse stable & hay shelter at (-17, -17)
         const stx = -17.5;
         const stz = -17.5;

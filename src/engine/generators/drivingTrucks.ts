@@ -1380,18 +1380,21 @@ export function createDrivingTruckSystem(
             { dirIdx: 1, firstIx: oInfo.startX, firstIz: oInfo.startZ }, // heading -X toward bx
           ];
 
-    // Shuffle destinations and prefer cross-kind (dock <-> store) while allowing any reachable yard
+    // Shuffle destinations and prefer cross-kind (farm <-> store, dock <-> store) while allowing any reachable yard
     const scoredDests = candidateDests
       .filter((d) => d.id !== originBay.id)
       .map((d) => {
         const manhattan = Math.abs(d.bx - originBay.bx) + Math.abs(d.bz - originBay.bz);
-        const crossKindBonus = d.kind !== originBay.kind ? -2.0 : 0.0;
+        const isFarmStorePair =
+          (originBay.kind === 'farm_yard' && d.kind === 'store_yard') ||
+          (originBay.kind === 'store_yard' && d.kind === 'farm_yard');
+        const crossKindBonus = isFarmStorePair ? -3.4 : d.kind !== originBay.kind ? -2.0 : 0.0;
         const distPenalty = Math.abs(manhattan - 5) * 0.45;
         return { bay: d, score: crossKindBonus + distPenalty + rng() * 1.4 };
       })
       .filter((item) => {
         const m = Math.abs(item.bay.bx - originBay.bx) + Math.abs(item.bay.bz - originBay.bz);
-        return m >= 2 && m <= 12;
+        return m >= 2 && m <= 14;
       })
       .sort((a, b) => a.score - b.score);
 
@@ -1983,15 +1986,16 @@ export function createDrivingTruckSystem(
 
   const tryStartTrip = (actor: TruckActorState, playerPos: THREE.Vector3): boolean => {
     const searchCenterBx = Math.round(actor.originBay.bx * 0.5 + (playerPos.x / GRID_STEP) * 0.5);
-    const searchCenterBz = Math.round(
-      THREE.MathUtils.clamp(actor.originBay.bz, -14, WATERFRONT_BZ)
+    const searchCenterBz = Math.min(
+      WATERFRONT_BZ,
+      Math.round(actor.originBay.bz * 0.5 + (playerPos.z / GRID_STEP) * 0.5)
     );
     const nearbyBays = getYardBaysInRange(
       seed,
-      searchCenterBx - 6,
-      searchCenterBx + 6,
-      searchCenterBz - 6,
-      WATERFRONT_BZ
+      searchCenterBx - 8,
+      searchCenterBx + 8,
+      searchCenterBz - 8,
+      Math.min(WATERFRONT_BZ, searchCenterBz + 8)
     );
     const available = nearbyBays.filter(
       (b) => b.id !== actor.originBay.id && !occupiedBayIds.has(b.id) && !targetedBayIds.has(b.id)
@@ -2026,7 +2030,13 @@ export function createDrivingTruckSystem(
   const relocateDistantActor = (actor: TruckActorState, playerPos: THREE.Vector3): void => {
     const pbx = Math.round(playerPos.x / GRID_STEP);
     const pbz = Math.min(WATERFRONT_BZ, Math.round(playerPos.z / GRID_STEP));
-    const bays = getYardBaysInRange(seed, pbx - 5, pbx + 5, pbz - 5, WATERFRONT_BZ);
+    const bays = getYardBaysInRange(
+      seed,
+      pbx - 7,
+      pbx + 7,
+      pbz - 7,
+      Math.min(WATERFRONT_BZ, pbz + 7)
+    );
     let bestBay: TruckYardBay | null = null;
     for (let i = 0; i < bays.length; i++) {
       const cand = bays[i];
@@ -2895,6 +2905,8 @@ export function createDrivingTruckSystem(
   const formatTruckDestLabel = (a: TruckActorState): string => {
     const bay = a.destBay ?? a.originBay;
     if (bay.kind === 'dock_yard') return `Harbor Dock Yard (Pier ${54 + bay.bx})`;
+    if (bay.kind === 'farm_yard') return `Country Farm Yard (${bay.bx}, ${bay.bz})`;
+    if (bay.id.startsWith('vstore:')) return `Village General Store (${bay.bx}, ${bay.bz})`;
     return `Storefront Alley (${bay.bx}, ${bay.bz})`;
   };
 

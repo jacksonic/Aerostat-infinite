@@ -108,8 +108,8 @@ export interface DrivingCarDebugSnapshot {
   phase: DrivingCarPhase;
   originBayId: string;
   destBayId: string;
-  originBayKind: 'hotel' | 'brownstone';
-  destBayKind: 'hotel' | 'brownstone' | '';
+  originBayKind: 'hotel' | 'brownstone' | 'country_house';
+  destBayKind: 'hotel' | 'brownstone' | 'country_house' | '';
   originHotelName: string;
   destHotelName: string;
   x: number;
@@ -1488,11 +1488,17 @@ export function createDrivingCarSystem(
       .sort(
         (a, b) => Math.hypot(a.parkX - px, a.parkZ - pz) - Math.hypot(b.parkX - px, b.parkZ - pz)
       );
+    const countryHouseBays = cachedNearbyBays
+      .filter((b) => b.bayKind === 'country_house')
+      .sort(
+        (a, b) => Math.hypot(a.parkX - px, a.parkZ - pz) - Math.hypot(b.parkX - px, b.parkZ - pz)
+      );
     const sortedBays: HotelCarBay[] = [];
-    const maxLen = Math.max(hotelBays.length, brownstoneBays.length);
+    const maxLen = Math.max(hotelBays.length, brownstoneBays.length, countryHouseBays.length);
     for (let k = 0; k < maxLen; k++) {
       if (k < hotelBays.length) sortedBays.push(hotelBays[k]);
       if (k < brownstoneBays.length) sortedBays.push(brownstoneBays[k]);
+      if (k < countryHouseBays.length) sortedBays.push(countryHouseBays[k]);
     }
 
     const targetCount = Math.min(CAR_POOL_SIZE, Math.max(2, sortedBays.length - 1));

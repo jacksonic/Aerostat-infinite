@@ -7,6 +7,7 @@ import {
   getLowriseRotSteps,
   isBotanicalBlock,
   isInsideOppositeUnionPlatform,
+  isYellowMonorailNorthLoop,
   localDirToWorld,
   localRotatedToWorldXZ,
   localToWorldXZ,
@@ -14,15 +15,17 @@ import {
 import { isGreenYardBlock } from './greenYardPath';
 import { getStraightMonorailBentUs, isNearMonorailColumnFoot } from './monorailPath';
 import { isEWStreetOpen, isNSStreetOpen } from './streetcarNetwork';
+import { isPointInWestRailClearance } from './westRailNetwork';
 import { formatStreetAddress, generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
 
-export type TruckYardKind = 'store_yard' | 'dock_yard';
+export type TruckYardKind = 'store_yard' | 'dock_yard' | 'farm_yard';
 export type HarborBackYardKind = 'shabby_fence' | 'truck' | 'crates' | 'empty_dirt';
 
 /** Right-hand driving lane center offset from street centerline (meters). */
 export const TRUCK_LANE_OFFSET = 1.55;
 export const STORE_YARD_TOP_Y = 0.166;
 export const DOCK_YARD_TOP_Y = 0.168;
+export const FARM_YARD_TOP_Y = 0.072;
 
 export interface TruckYardBay {
   id: string;
@@ -319,13 +322,142 @@ export function getDockYardBay(
   return null;
 }
 
+/**
+ * Deterministic delivery truck bay inside country farm blocks (`kind === 'farm'`),
+ * entering through the 9m-wide south farm gate onto the dirt loading apron.
+ */
+export function getFarmYardBay(
+  seed: number,
+  bx: number,
+  bz: number
+): TruckYardBay | null {
+  if (bz >= WATERFRONT_BZ) return null;
+  if (classifyBlockKind(seed, bx, bz) !== 'farm') return null;
+  if (isYellowMonorailNorthLoop(bx, bz)) return null;
+
+  const streetIndex = bz + 1;
+  if (!isTruckEWRoadOpen(seed, bx, streetIndex)) return null;
+
+  const cx = bx * GRID_STEP;
+  const cz = bz * GRID_STEP;
+  const parkX = cx;
+  const parkZ = cz + 17.5;
+  const mouthX = cx;
+  const mouthZ = cz + 29.0;
+
+  if (
+    isInsideOppositeUnionPlatform(mouthX, mouthZ, 2.8) ||
+    isPointInWestRailClearance(parkX, parkZ, 2.8) ||
+    isPointInWestRailClearance(mouthX, mouthZ, 2.8) ||
+    isNearMonorailColumnFoot(seed, parkX, parkZ, 2.2) ||
+    isNearMonorailColumnFoot(seed, mouthX, mouthZ, 2.2)
+  ) {
+    return null;
+  }
+
+  return {
+    id: `farm:${bx},${bz}`,
+    kind: 'farm_yard',
+    bx,
+    bz,
+    rotSteps: 0,
+    yardSlotIdx: 0,
+    mouthSign: 1,
+    parkX,
+    parkY: FARM_YARD_TOP_Y,
+    parkZ,
+    parkFwdX: 0,
+    parkFwdZ: -1,
+    mouthX,
+    mouthZ,
+    streetAxis: 'EW',
+    streetIndex,
+    entrySide: -1,
+    localClearMinX: -3.2,
+    localClearMaxX: 3.2,
+    localClearMinZ: 12.2,
+    localClearMaxZ: 29.5,
+    localApronX: 0,
+    localApronZ: 20.75,
+    localApronW: 5.4,
+    localApronD: 16.5,
+  };
+}
+
+/**
+ * Deterministic delivery truck bay for country village General Store & Post Office blocks
+ * (`kind === 'village'` and `centerVariant === 1`), entering along the open north gravel lane.
+ */
+export function getVillageStoreYardBay(
+  seed: number,
+  bx: number,
+  bz: number
+): TruckYardBay | null {
+  if (bz >= WATERFRONT_BZ) return null;
+  if (classifyBlockKind(seed, bx, bz) !== 'village') return null;
+  const centerVariant = hashCoords(seed, bx, bz, 743) % 3;
+  if (centerVariant !== 1) return null;
+
+  const streetIndex = bz;
+  if (!isTruckEWRoadOpen(seed, bx, streetIndex)) return null;
+
+  const cx = bx * GRID_STEP;
+  const cz = bz * GRID_STEP;
+  const parkX = cx;
+  const parkZ = cz - 17.5;
+  const mouthX = cx;
+  const mouthZ = cz - 29.0;
+
+  if (
+    isInsideOppositeUnionPlatform(mouthX, mouthZ, 2.8) ||
+    isPointInWestRailClearance(parkX, parkZ, 2.8) ||
+    isPointInWestRailClearance(mouthX, mouthZ, 2.8) ||
+    isNearMonorailColumnFoot(seed, parkX, parkZ, 2.2) ||
+    isNearMonorailColumnFoot(seed, mouthX, mouthZ, 2.2)
+  ) {
+    return null;
+  }
+
+  return {
+    id: `vstore:${bx},${bz}`,
+    kind: 'store_yard',
+    bx,
+    bz,
+    rotSteps: 0,
+    yardSlotIdx: 0,
+    mouthSign: -1,
+    parkX,
+    parkY: FARM_YARD_TOP_Y,
+    parkZ,
+    parkFwdX: 0,
+    parkFwdZ: 1,
+    mouthX,
+    mouthZ,
+    streetAxis: 'EW',
+    streetIndex,
+    entrySide: 1,
+    localClearMinX: -2.8,
+    localClearMaxX: 2.8,
+    localClearMinZ: -29.5,
+    localClearMaxZ: -12.0,
+    localApronX: 0,
+    localApronZ: -20.75,
+    localApronW: 4.6,
+    localApronD: 16.5,
+  };
+}
+
 export function getYardBayForBlock(
   seed: number,
   bx: number,
   bz: number
 ): TruckYardBay | null {
   if (bz === WATERFRONT_BZ) return getDockYardBay(seed, bx, bz);
-  return getStorefrontYardBay(seed, bx, bz);
+  const kind = classifyBlockKind(seed, bx, bz);
+  if (kind === 'storefront') return getStorefrontYardBay(seed, bx, bz);
+  if (kind === 'farm') return getFarmYardBay(seed, bx, bz);
+  if (kind === 'village') return getVillageStoreYardBay(seed, bx, bz);
+  return null;
 }
 
 export function getYardBaysInRange(
@@ -348,7 +480,7 @@ export function getYardBaysInRange(
 
 export interface HotelCarBay {
   id: string;
-  bayKind: 'hotel' | 'brownstone';
+  bayKind: 'hotel' | 'brownstone' | 'country_house';
   hotelName: string;
   bx: number;
   bz: number;
@@ -592,6 +724,150 @@ export function getBrownstoneCarBays(
   return out;
 }
 
+/**
+ * Deterministic residential parking bays for country village cottages, midtown small-house blocks,
+ * and country farm homesteads (roadside gravel shoulders or front sidewalks, clear of fences & tracks).
+ */
+export function getCountryHouseCarBays(
+  seed: number,
+  bx: number,
+  bz: number,
+  isNearStreetcarTrack?: (wx: number, wz: number, pad: number) => boolean
+): CarParkingBay[] {
+  if (bz >= WATERFRONT_BZ) return [];
+  const kind = classifyBlockKind(seed, bx, bz);
+  if (kind !== 'village' && kind !== 'small_house' && kind !== 'farm') return [];
+
+  const { intersection } = formatStreetAddress(bx, bz);
+  const cx = bx * GRID_STEP;
+  const cz = bz * GRID_STEP;
+  const laneLocalZ = 35.0 - TRUCK_LANE_OFFSET;
+  const out: CarParkingBay[] = [];
+
+  // Configure per-block-kind candidate curb sides & offsets:
+  // - small_house: both front sidewalks (|z| = 27.0, y = 0.16), clear of streetlamps at x = ±18.0
+  // - village: south & north gravel shoulders (|z| = 30.8, y = 0.02) right outside the cottages at x = ±15.5
+  // - farm: north gravel shoulder (effRot = 2, z = -30.8, y = 0.02) clear of the south farm truck gate
+  const specs: Array<{
+    sideIdx: number;
+    effRot: number;
+    parkLocalX: number;
+    parkLocalZ: number;
+    parkY: number;
+    approachLocalX: number;
+    departLocalX: number;
+    label: string;
+  }> = [];
+
+  if (kind === 'small_house') {
+    const rotSteps = getLowriseRotSteps(seed, bx, bz);
+    for (let side = 0; side < 2; side++) {
+      specs.push({
+        sideIdx: side,
+        effRot: (rotSteps + side * 2) % 4,
+        parkLocalX: 6.0,
+        parkLocalZ: 27.0,
+        parkY: 0.16,
+        approachLocalX: 21.5,
+        departLocalX: -7.5,
+        label: `${intersection} Houses`,
+      });
+    }
+  } else if (kind === 'village') {
+    for (let side = 0; side < 2; side++) {
+      specs.push({
+        sideIdx: side,
+        effRot: side === 0 ? 0 : 2,
+        parkLocalX: 15.5,
+        parkLocalZ: 30.8,
+        parkY: 0.02,
+        approachLocalX: 26.5,
+        departLocalX: 4.5,
+        label: `${intersection} Country Village`,
+      });
+    }
+  } else {
+    // Farm homestead: north gravel roadside shoulder only (keeps south farm truck gate completely open)
+    specs.push({
+      sideIdx: 0,
+      effRot: 2,
+      parkLocalX: 14.5,
+      parkLocalZ: 30.8,
+      parkY: 0.02,
+      approachLocalX: 25.5,
+      departLocalX: 3.5,
+      label: `${intersection} Homestead`,
+    });
+  }
+
+  for (let si = 0; si < specs.length; si++) {
+    const sp = specs[si];
+    const { streetAxis, streetIndex, travelDirIdx, streetOpen } = resolveCurbsideStreet(
+      seed,
+      bx,
+      bz,
+      sp.effRot
+    );
+    if (!streetOpen) continue;
+
+    const [parkX, parkZ] = localToWorldXZ(sp.parkLocalX, sp.parkLocalZ, cx, cz, sp.effRot);
+    const [approachX, approachZ] = localToWorldXZ(sp.approachLocalX, laneLocalZ, cx, cz, sp.effRot);
+    const [departX, departZ] = localToWorldXZ(sp.departLocalX, laneLocalZ, cx, cz, sp.effRot);
+
+    if (
+      isInsideOppositeUnionPlatform(parkX, parkZ, 2.8) ||
+      isInsideOppositeUnionPlatform(approachX, approachZ, 2.2) ||
+      isInsideOppositeUnionPlatform(departX, departZ, 2.2)
+    ) {
+      continue;
+    }
+
+    const fwd = localDirToWorld(-1, 0, 0, sp.effRot);
+    if (
+      isPointInWestRailClearance(parkX, parkZ, 2.2) ||
+      isPointInWestRailClearance(parkX + fwd.x * 2.2, parkZ + fwd.z * 2.2, 2.0) ||
+      isPointInWestRailClearance(parkX - fwd.x * 2.2, parkZ - fwd.z * 2.2, 2.0) ||
+      isNearMonorailColumnFoot(seed, parkX, parkZ, 1.5) ||
+      isNearMonorailColumnFoot(seed, parkX + fwd.x * 2.2, parkZ + fwd.z * 2.2, 1.5) ||
+      isNearMonorailColumnFoot(seed, parkX - fwd.x * 2.2, parkZ - fwd.z * 2.2, 1.5)
+    ) {
+      continue;
+    }
+
+    if (
+      isNearStreetcarTrack &&
+      (isNearStreetcarTrack(parkX, parkZ, 1.25) ||
+        isNearStreetcarTrack(parkX + fwd.x * 2.2, parkZ + fwd.z * 2.2, 1.25) ||
+        isNearStreetcarTrack(parkX - fwd.x * 2.2, parkZ - fwd.z * 2.2, 1.25))
+    ) {
+      continue;
+    }
+
+    out.push({
+      id: `chouse:${bx},${bz}:${sp.sideIdx}`,
+      bayKind: 'country_house',
+      hotelName: sp.label,
+      bx,
+      bz,
+      rotSteps: sp.effRot,
+      parkX,
+      parkY: sp.parkY,
+      parkZ,
+      parkFwdX: fwd.x,
+      parkFwdZ: fwd.z,
+      travelDirIdx,
+      streetAxis,
+      streetIndex,
+      approachX,
+      approachZ,
+      departX,
+      departZ,
+    });
+  }
+
+  return out;
+}
+
 export function getHotelCarBaysInRange(
   seed: number,
   minBx: number,
@@ -628,6 +904,10 @@ export function getCarParkingBaysInRange(
       const brownstoneBays = getBrownstoneCarBays(seed, bx, bz, isNearStreetcarTrack);
       for (let i = 0; i < brownstoneBays.length; i++) {
         out.push(brownstoneBays[i]);
+      }
+      const countryBays = getCountryHouseCarBays(seed, bx, bz, isNearStreetcarTrack);
+      for (let i = 0; i < countryBays.length; i++) {
+        out.push(countryBays[i]);
       }
     }
   }
