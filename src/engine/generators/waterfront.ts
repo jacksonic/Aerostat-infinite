@@ -101,6 +101,60 @@ export interface WaterfrontGenerator {
   ) => CityBlockRecord;
 }
 
+const COUNTRY_BEACH_WATER_Y = -2.2;
+const COUNTRY_BEACH_WET_Y = -1.35;
+const COUNTRY_BEACH_SEA_Y = -2.68;
+
+/** Continuous world-X shoreline wiggle (±4.8m) so adjacent country beach blocks flow seamlessly. */
+export function getCountryBeachShoreWiggle(wx: number): number {
+  return (
+    Math.sin(wx * 0.055) * 2.6 +
+    Math.sin(wx * 0.125 + 1.4) * 1.45 +
+    Math.cos(wx * 0.23 - 0.8) * 0.75
+  );
+}
+
+function getCountryBeachProfile(
+  wx: number,
+  bx: number,
+  bz: number
+): { zBluff: number; zWet: number; zWaterline: number; zSea: number } {
+  const lx = wx - bx * GRID_STEP;
+  const westIsMidtown = getCityZone(bx - 1, bz) === 'midtown';
+  const eastIsMidtown = getCityZone(bx + 1, bz) === 'midtown';
+  let taper = 1.0;
+  if (westIsMidtown) {
+    taper = Math.min(taper, THREE.MathUtils.clamp((lx - -28.0) / 8.0, 0, 1));
+  }
+  if (eastIsMidtown) {
+    taper = Math.min(taper, THREE.MathUtils.clamp((28.0 - lx) / 8.0, 0, 1));
+  }
+  const w = getCountryBeachShoreWiggle(wx) * taper;
+  return {
+    zBluff: -12.0 + w * 0.68,
+    zWet: 12.0 + w * 0.90,
+    zWaterline: 26.5 + w,
+    zSea: 36.8,
+  };
+}
+
+function evalCountryBeachY(wx: number, lz: number, bx: number, bz: number): number {
+  const { zBluff, zWet, zWaterline, zSea } = getCountryBeachProfile(wx, bx, bz);
+  if (lz <= zBluff) return 0.0;
+  if (lz <= zWet) {
+    return THREE.MathUtils.lerp(0.0, COUNTRY_BEACH_WET_Y, (lz - zBluff) / Math.max(1, zWet - zBluff));
+  }
+  if (lz <= zWaterline) {
+    return THREE.MathUtils.lerp(
+      COUNTRY_BEACH_WET_Y,
+      COUNTRY_BEACH_WATER_Y,
+      (lz - zWet) / Math.max(1, zWaterline - zWet)
+    );
+  }
+  const tSea = THREE.MathUtils.clamp((lz - zWaterline) / Math.max(1, zSea - zWaterline), 0, 1);
+  return THREE.MathUtils.lerp(COUNTRY_BEACH_WATER_Y, COUNTRY_BEACH_SEA_Y, tSea);
+}
+
 export function getCountryBeachGroundHeightAt(x: number, z: number): number | null {
   const bx = Math.round(x / GRID_STEP);
   const bz = Math.round(z / GRID_STEP);
@@ -113,9 +167,7 @@ export function getCountryBeachGroundHeightAt(x: number, z: number): number | nu
   if ((westIsMidtown && lx <= -28.0) || (eastIsMidtown && lx >= 28.0)) {
     return lz >= 27.8 ? 0.14 : 0.0;
   }
-  if (lz <= -12.0) return 0.0;
-  const t = THREE.MathUtils.clamp((lz + 12.0) / 47.0, 0, 1);
-  return THREE.MathUtils.lerp(0.0, -2.35, t);
+  return evalCountryBeachY(x, lz, bx, bz);
 }
 
 export function createWaterfrontGenerator(
@@ -355,14 +407,17 @@ export function createWaterfrontGenerator(
       }
       colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, 34.65, GRID_STEP * 0.5, 0.45, 1.4, 0.0));
 
-      // Park gravel winding walk (strictly inside BLOCK_SIZE) & coastal viewing benches facing the sea
+      // Park gravel winding walk (strictly inside BLOCK_SIZE) & coastal viewing benches set well clear of streetcar tracks
       addBox(BLOCK_SIZE, 0.05, 2.8, 0, 0.16, 17.5, mats.gravelBallast);
-      for (const bxp of [-20.0, -4.0, 12.0, 26.0]) {
-        addBox(2.0, 0.08, 0.52, bxp, 0.6, 29.2, mats.weatheredWood);
-        addBox(2.0, 0.42, 0.07, bxp, 0.9, 28.94, mats.weatheredWood, 0.18, 0, 0);
-        addBox(0.08, 0.48, 0.52, bxp - 0.84, 0.38, 29.2, coastIronMat);
-        addBox(0.08, 0.48, 0.52, bxp + 0.84, 0.38, 29.2, coastIronMat);
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, bxp, 29.2, 1.0, 0.4, 1.1, 0.1));
+      const benchZ = 22.4;
+      for (const bxp of [-20.0, -7.0, 7.0, 20.0]) {
+        if (isPointInStreetcarClearance(cx + bxp, cz + benchZ, 2.8)) continue;
+        addBox(2.0, 0.08, 0.52, bxp, 0.6, benchZ, mats.weatheredWood);
+        addBox(2.0, 0.42, 0.07, bxp, 0.9, benchZ - 0.26, mats.weatheredWood, 0.18, 0, 0);
+        addBox(0.08, 0.48, 0.52, bxp - 0.84, 0.38, benchZ, coastIronMat);
+        addBox(0.08, 0.48, 0.52, bxp + 0.84, 0.38, benchZ, coastIronMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, bxp, benchZ, 1.0, 0.4, 1.1, 0.1));
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, 0.62, benchZ, 2.0, 0.9, 0.58);
       }
 
       // Detailed 1930s Coastal Clapboard Cottages facing the Ocean (z = -8.5)
@@ -630,34 +685,113 @@ export function createWaterfrontGenerator(
         pushStaticBoxCaster(staticCasters, cx, cz, 0, wallX, -0.6, wrapMidZ, 1.1, 3.0, wrapLen);
       }
 
-      // North grassy coastal bluff shelf (z in [-35, -12], flat at y = 0 to stitch seamlessly with bz = 0 country blocks)
-      addPart(new THREE.BoxGeometry(beachW, 0.3, 23.0), beachCenterX, -0.15, -23.5, coastBluffGrassMat);
+      // Sculpted Wiggling Country Shoreline (bluff grass, golden dry sand, wet tidal sand & animated lapping-wave surf!)
+      const beachStartX = beachCenterX - beachW * 0.5;
+      const beachEndX = beachCenterX + beachW * 0.5;
+      const beachSegs = Math.max(16, Math.round(beachW / 2.0));
 
-      // Sloping beach terrain: dry golden upper sand (z in [-12, +14]) + wet dark tidal sand (z in [+14, +35.4])
-      // Strictly non-overlapping along z = 14.0 so the two coplanar-angle sand slabs never z-fight!
-      const drySpan = 26.0;
-      const dryDrop = (drySpan / 47.0) * 2.35;
-      const beachSlopeAng = Math.atan2(2.35, 47.0);
-      addPart(
-        new THREE.BoxGeometry(beachW, 0.42, Math.hypot(drySpan, dryDrop)),
-        beachCenterX,
-        -dryDrop * 0.5 - 0.21,
-        1.0,
-        coastDrySandMat,
-        beachSlopeAng
+      const buildBeachStripGeo = (
+        zNearFn: (wx: number) => number,
+        zFarFn: (wx: number) => number,
+        zMidFn?: (wx: number) => number
+      ): THREE.BufferGeometry => {
+        const positions: number[] = [];
+        const uvs: number[] = [];
+        const indices: number[] = [];
+        const rows = zMidFn ? 3 : 2;
+        for (let i = 0; i <= beachSegs; i++) {
+          const lx = THREE.MathUtils.lerp(beachStartX, beachEndX, i / beachSegs);
+          const wx = cx + lx;
+          const zs = zMidFn ? [zNearFn(wx), zMidFn(wx), zFarFn(wx)] : [zNearFn(wx), zFarFn(wx)];
+          for (let r = 0; r < rows; r++) {
+            const lz = zs[r];
+            const y = evalCountryBeachY(wx, lz, bx, bz);
+            positions.push(lx, y, lz);
+            uvs.push(wx / 10.0, (cz + lz) / 10.0);
+          }
+        }
+        for (let i = 0; i < beachSegs; i++) {
+          for (let r = 0; r < rows - 1; r++) {
+            const a = i * rows + r;
+            const b = i * rows + r + 1;
+            const c = (i + 1) * rows + r + 1;
+            const d = (i + 1) * rows + r;
+            indices.push(a, b, c, a, c, d);
+          }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        return geo;
+      };
+
+      const bluffGeo = buildBeachStripGeo(
+        () => -35.0,
+        (wx) => getCountryBeachProfile(wx, bx, bz).zBluff
       );
-      const wetSpan = 21.4;
-      const wetDrop = (wetSpan / 47.0) * 2.35;
-      addPart(
-        new THREE.BoxGeometry(beachW, 0.42, Math.hypot(wetSpan, wetDrop)),
-        beachCenterX,
-        -(dryDrop + wetDrop * 0.5) - 0.21,
-        14.0 + wetSpan * 0.5,
-        coastWetSandMat,
-        beachSlopeAng
+      tmpGeos.push(bluffGeo);
+      bakeGroup.add(new THREE.Mesh(bluffGeo, coastBluffGrassMat));
+
+      const drySandGeo = buildBeachStripGeo(
+        (wx) => getCountryBeachProfile(wx, bx, bz).zBluff,
+        (wx) => getCountryBeachProfile(wx, bx, bz).zWet
       );
-      // Submerged sandy seabed starting strictly past wet sand (z in [35.4, 41.4] -> zero side-face coplanar!)
-      addPart(new THREE.BoxGeometry(beachW, 0.35, 6.0), beachCenterX, -2.58, 38.4, coastWetSandMat);
+      tmpGeos.push(drySandGeo);
+      bakeGroup.add(new THREE.Mesh(drySandGeo, coastDrySandMat));
+
+      const wetSandGeo = buildBeachStripGeo(
+        (wx) => getCountryBeachProfile(wx, bx, bz).zWet,
+        (wx) => getCountryBeachProfile(wx, bx, bz).zSea,
+        (wx) => getCountryBeachProfile(wx, bx, bz).zWaterline
+      );
+      tmpGeos.push(wetSandGeo);
+      bakeGroup.add(new THREE.Mesh(wetSandGeo, coastWetSandMat));
+
+      // Animated Lapping-Wave Swash Ribbon (translucent moonlit coastal water + frothy surf washing up & down the wiggling sand!)
+      const surfPositions: number[] = [];
+      const surfUvs: number[] = [];
+      const surfIndices: number[] = [];
+      const surfRows = 6;
+      for (let i = 0; i <= beachSegs; i++) {
+        const lx = THREE.MathUtils.lerp(beachStartX, beachEndX, i / beachSegs);
+        const wx = cx + lx;
+        const prof = getCountryBeachProfile(wx, bx, bz);
+        const zTopSwash = prof.zWaterline - 4.8;
+        const zWater = prof.zWaterline;
+        const zSea = prof.zSea;
+        for (let r = 0; r < surfRows; r++) {
+          const v = r / (surfRows - 1); // 0 = upper swash reach, 0.5 = waterline, 1.0 = deep ocean seam
+          const lz =
+            v <= 0.5
+              ? THREE.MathUtils.lerp(zTopSwash, zWater, v * 2.0)
+              : THREE.MathUtils.lerp(zWater, zSea, (v - 0.5) * 2.0);
+          const sandY = evalCountryBeachY(wx, lz, bx, bz);
+          const y = Math.max(COUNTRY_BEACH_WATER_Y + 0.025, sandY + 0.036);
+          surfPositions.push(lx, y, lz);
+          surfUvs.push(wx, v);
+        }
+      }
+      for (let i = 0; i < beachSegs; i++) {
+        for (let r = 0; r < surfRows - 1; r++) {
+          const a = i * surfRows + r;
+          const b = i * surfRows + r + 1;
+          const c = (i + 1) * surfRows + r + 1;
+          const d = (i + 1) * surfRows + r;
+          surfIndices.push(a, b, c, a, c, d);
+        }
+      }
+      const surfGeo = new THREE.BufferGeometry();
+      surfGeo.setAttribute('position', new THREE.Float32BufferAttribute(surfPositions, 3));
+      surfGeo.setAttribute('uv', new THREE.Float32BufferAttribute(surfUvs, 2));
+      surfGeo.setIndex(surfIndices);
+      surfGeo.computeVertexNormals();
+      const surfMesh = new THREE.Mesh(surfGeo, mats.beachSurf);
+      surfMesh.castShadow = false;
+      surfMesh.receiveShadow = false;
+      surfMesh.renderOrder = 2;
+      surfaceGroup.add(surfMesh);
 
       // Natural stratified granite rock outcrops, boulder clusters, tide-pool cobbles, driftwood & dune grass
       const graniteMats: THREE.Matrix4[] = [];
@@ -665,10 +799,7 @@ export function createWaterfrontGenerator(
       const pebbleMats: THREE.Matrix4[] = [];
       const tuftMats: THREE.Matrix4[] = [];
 
-      const beachYAt = (lz: number): number => {
-        if (lz <= -12.0) return 0.0;
-        return THREE.MathUtils.lerp(0.0, -2.35, THREE.MathUtils.clamp((lz + 12.0) / 47.0, 0, 1));
-      };
+      const beachYAt = (lx: number, lz: number): number => evalCountryBeachY(cx + lx, lz, bx, bz);
 
       // 3-4 rugged coastal rock headland clusters with layered granite/slate shelves
       const clusterCount = 3 + (hashCoords(seed, bx, bz, 521) % 2);
@@ -679,8 +810,9 @@ export function createWaterfrontGenerator(
           beachMinX + 2.0,
           beachMaxX - 2.0
         );
-        const clZ = -4.0 + rng() * 28.0;
-        const clY = beachYAt(clZ);
+        const clProf = getCountryBeachProfile(cx + clX, bx, bz);
+        const clZ = clProf.zBluff + 4.0 + rng() * Math.max(8.0, clProf.zWaterline - clProf.zBluff - 8.0);
+        const clY = beachYAt(clX, clZ);
         const mainR = 1.8 + rng() * 1.8;
 
         const clYaw = rng() * Math.PI * 2;
@@ -712,8 +844,8 @@ export function createWaterfrontGenerator(
           const ang = (sb / 4) * Math.PI * 2 + rng() * 0.8;
           const dist = mainR * (0.65 + rng() * 0.7);
           const rx = THREE.MathUtils.clamp(clX + Math.cos(ang) * dist, beachMinX, beachMaxX);
-          const rz = THREE.MathUtils.clamp(clZ + Math.sin(ang) * dist, -10, 32);
-          const ry = beachYAt(rz);
+          const rz = THREE.MathUtils.clamp(clZ + Math.sin(ang) * dist, -10, 30);
+          const ry = beachYAt(rx, rz);
           const rr = 0.75 + rng() * 1.05;
           const rYaw = rng() * 6.28;
           _coastDummy.position.set(rx, ry + rr * 0.28, rz);
@@ -738,11 +870,12 @@ export function createWaterfrontGenerator(
         }
       }
 
-      // Scattered smooth tide-pool cobbles & pebbles along the waterline
+      // Scattered smooth tide-pool cobbles & pebbles along the wiggling waterline
       for (let pi = 0; pi < 28; pi++) {
         const px = beachMinX + rng() * (beachMaxX - beachMinX);
-        const pz = 6.0 + rng() * 26.0;
-        const py = beachYAt(pz);
+        const pProf = getCountryBeachProfile(cx + px, bx, bz);
+        const pz = pProf.zWet - 4.0 + rng() * (pProf.zWaterline - pProf.zWet + 5.0);
+        const py = beachYAt(px, pz);
         const s = 0.45 + rng() * 0.85;
         _coastDummy.position.set(px, py + 0.08 * s, pz);
         _coastDummy.rotation.set(rng(), rng() * 6.28, rng());
@@ -751,15 +884,16 @@ export function createWaterfrontGenerator(
         pebbleMats.push(_coastDummy.matrix.clone());
       }
 
-      // 2-3 sun-bleached driftwood logs resting along high-tide wrack line
+      // 2-3 sun-bleached driftwood logs resting along the wiggling high-tide wrack line
       for (let di = 0; di < 3; di++) {
         const dx = THREE.MathUtils.clamp(
           beachMinX + 6.0 + di * 20.0 + (rng() - 0.5) * 6.0,
           beachMinX + 2.5,
           beachMaxX - 2.5
         );
-        const dz = 10.0 + (rng() - 0.5) * 5.0;
-        const dy = beachYAt(dz) + 0.16;
+        const dProf = getCountryBeachProfile(cx + dx, bx, bz);
+        const dz = dProf.zWet - 2.0 + (rng() - 0.5) * 4.0;
+        const dy = beachYAt(dx, dz) + 0.16;
         const dLen = 2.8 + rng() * 2.4;
         const dYaw = (rng() - 0.5) * 0.7;
         addPart(
@@ -778,8 +912,9 @@ export function createWaterfrontGenerator(
       // Clumps of marram dune grass & wild coastal scrub crowning the north bluff & upper dunes
       for (let gi = 0; gi < 34; gi++) {
         const gx = beachMinX + rng() * (beachMaxX - beachMinX);
-        const gz = -31.0 + rng() * 26.0;
-        const gy = beachYAt(gz);
+        const gProf = getCountryBeachProfile(cx + gx, bx, bz);
+        const gz = -31.0 + rng() * Math.max(12.0, gProf.zBluff + 35.0);
+        const gy = beachYAt(gx, gz);
         const gs = 0.75 + rng() * 0.9;
         _coastDummy.position.set(gx, gy + 0.35 * gs, gz);
         _coastDummy.rotation.set((rng() - 0.5) * 0.18, rng() * 6.28, (rng() - 0.5) * 0.18);
