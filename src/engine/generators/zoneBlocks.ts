@@ -448,7 +448,16 @@ export function createZoneBlocksGenerator(
     groundUv.setXY(i, groundUv.getX(i) * groundUvScale, groundUv.getY(i) * groundUvScale);
   }
   groundUv.needsUpdate = true;
-  const treeOccluder = createClosedPrismOccluderTemplate(0.45, 0.65, 3.2, 6);
+  const treeTrunkOccluder = createClosedPrismOccluderTemplate(0.28, 0.36, 1.0, 6);
+  const treeCanopyOccluder = createClosedPrismOccluderTemplate(0.75, 0.95, 1.0, 7);
+  const cypressTreeOccluder = createClosedPrismOccluderTemplate(0.18, 0.96, 1.0, 7);
+
+  interface TreeShadowContext {
+    casters: StaticShadowCaster[];
+    cx: number;
+    cz: number;
+    rotSteps: number;
+  }
 
   const pushMatrix = (
     arr: THREE.Matrix4[],
@@ -470,7 +479,8 @@ export function createZoneBlocksGenerator(
   };
 
   /**
-   * Appends a multi-canopy organic deciduous or evergreen tree into instanced arrays.
+   * Appends a multi-canopy organic deciduous or evergreen tree into instanced arrays
+   * and pushes proportional trunk + canopy stencil shadow casters when shadowCtx is provided.
    */
   function pushDetailedTree(
     trunkMats: THREE.Matrix4[],
@@ -481,13 +491,29 @@ export function createZoneBlocksGenerator(
     baseY: number,
     scale: number,
     rng: () => number,
-    variant: 'oak' | 'cypress' | 'orchard' = 'oak'
+    variant: 'oak' | 'cypress' | 'orchard' = 'oak',
+    shadowCtx?: TreeShadowContext
   ) {
     if (variant === 'cypress') {
       const h = (4.6 + rng() * 1.4) * scale;
       pushMatrix(trunkMats, x, baseY + h * 0.25, z, 0.28 * scale, h * 0.5, 0.28 * scale);
       pushMatrix(leafPrimary, x, baseY + h * 0.55, z, 1.05 * scale, h * 0.42, 1.05 * scale, 0, rng() * 3, 0);
       pushMatrix(leafAccent, x, baseY + h * 0.82, z, 0.72 * scale, h * 0.34, 0.72 * scale, 0, rng() * 3, 0);
+      if (shadowCtx) {
+        pushStaticPrismCaster(
+          shadowCtx.casters,
+          cypressTreeOccluder,
+          shadowCtx.cx,
+          shadowCtx.cz,
+          shadowCtx.rotSteps,
+          x,
+          baseY + h * 0.58,
+          z,
+          scale,
+          h * 0.78,
+          scale
+        );
+      }
       return;
     }
 
@@ -537,6 +563,36 @@ export function createZoneBlocksGenerator(
       rng() * 3.1,
       0
     );
+
+    if (shadowCtx) {
+      const trunkS = rTrunk / 0.32;
+      pushStaticPrismCaster(
+        shadowCtx.casters,
+        treeTrunkOccluder,
+        shadowCtx.cx,
+        shadowCtx.cz,
+        shadowCtx.rotSteps,
+        x,
+        baseY + trunkH * 0.5,
+        z,
+        trunkS,
+        trunkH,
+        trunkS
+      );
+      pushStaticPrismCaster(
+        shadowCtx.casters,
+        treeCanopyOccluder,
+        shadowCtx.cx,
+        shadowCtx.cz,
+        shadowCtx.rotSteps,
+        x,
+        cy,
+        z,
+        crownR,
+        crownR * 1.45,
+        crownR
+      );
+    }
   }
 
   /**
@@ -1026,7 +1082,12 @@ export function createZoneBlocksGenerator(
       const treeX = lot.x + (lot.x < 0 ? -5.8 : 5.8);
       const treeZ = lot.z + (lot.yaw === 0 ? 7.6 : -7.6);
       if (Math.abs(treeX) < 23.8) {
-        pushDetailedTree(trunkMats, leafPrimary, leafAccent, treeX, treeZ, 0.18, 0.88 + rng() * 0.24, rng, 'oak');
+        pushDetailedTree(trunkMats, leafPrimary, leafAccent, treeX, treeZ, 0.18, 0.88 + rng() * 0.24, rng, 'oak', {
+          casters: staticCasters,
+          cx,
+          cz,
+          rotSteps,
+        });
       }
     }
 
@@ -1035,7 +1096,12 @@ export function createZoneBlocksGenerator(
       for (const tx of [-23.2, 23.2]) {
         const [wx, wz] = localToWorldXZ(tx, tz, cx, cz, rotSteps);
         if (isPointInWestRailClearance(wx, wz, 3.6)) continue;
-        pushDetailedTree(trunkMats, leafPrimary, leafAccent, tx, tz, 0.18, 0.92, rng, 'oak');
+        pushDetailedTree(trunkMats, leafPrimary, leafAccent, tx, tz, 0.18, 0.92, rng, 'oak', {
+          casters: staticCasters,
+          cx,
+          cz,
+          rotSteps,
+        });
       }
     }
 
@@ -1412,8 +1478,12 @@ export function createZoneBlocksGenerator(
         const mv = Math.abs((tx + tz) * Math.SQRT1_2);
         if (mv < 9.0) continue;
       }
-      pushDetailedTree(trunkMats, leafPrimary, leafAccent, tx, tz, 0.2, 0.92 + rng() * 0.35, rng, tv);
-      pushStaticPrismCaster(staticCasters, treeOccluder, cx, cz, rotSteps, tx, 1.8, tz);
+      pushDetailedTree(trunkMats, leafPrimary, leafAccent, tx, tz, 0.2, 0.92 + rng() * 0.35, rng, tv, {
+        casters: staticCasters,
+        cx,
+        cz,
+        rotSteps,
+      });
     }
 
     // Victorian park lamps along footpaths
@@ -1733,7 +1803,8 @@ export function createZoneBlocksGenerator(
         0.04,
         1.0 + rng() * 0.35,
         rng,
-        rng() > 0.72 ? 'cypress' : 'oak'
+        rng() > 0.72 ? 'cypress' : 'oak',
+        { casters: staticCasters, cx, cz, rotSteps: 0 }
       );
     }
 
@@ -2103,7 +2174,12 @@ export function createZoneBlocksGenerator(
         for (const oz of orchRows) {
           if (ox > 5 && oz < -8) continue; // Space for stone cider barn
           if (isPointInWestRailClearance(cx + ox, cz + oz, 3.6)) continue;
-          pushDetailedTree(trunkMats, leafPrimary, leafAccent, ox, oz, 0.045, 0.86 + rng() * 0.16, rng, 'orchard');
+          pushDetailedTree(trunkMats, leafPrimary, leafAccent, ox, oz, 0.045, 0.86 + rng() * 0.16, rng, 'orchard', {
+            casters: staticCasters,
+            cx,
+            cz,
+            rotSteps: 0,
+          });
           // Speckled red apples in crown
           for (let a = 0; a < 4; a++) {
             const ang = (a / 4) * Math.PI * 2 + rng();
@@ -2196,7 +2272,12 @@ export function createZoneBlocksGenerator(
         [-24.5, -4.0],
       ] as const) {
         if (isPointInWestRailClearance(cx + tx, cz + tz, 3.6)) continue;
-        pushDetailedTree(trunkMats, leafPrimary, leafAccent, tx, tz, 0.045, 1.18 + rng() * 0.25, rng, 'oak');
+        pushDetailedTree(trunkMats, leafPrimary, leafAccent, tx, tz, 0.045, 1.18 + rng() * 0.25, rng, 'oak', {
+          casters: staticCasters,
+          cx,
+          cz,
+          rotSteps: 0,
+        });
       }
     }
 
@@ -2214,7 +2295,8 @@ export function createZoneBlocksGenerator(
         0.045,
         0.95 + rng() * 0.3,
         rng,
-        rng() > 0.5 ? 'oak' : 'cypress'
+        rng() > 0.5 ? 'oak' : 'cypress',
+        { casters: staticCasters, cx, cz, rotSteps: 0 }
       );
     }
 

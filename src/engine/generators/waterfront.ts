@@ -106,7 +106,13 @@ export function getCountryBeachGroundHeightAt(x: number, z: number): number | nu
   const bz = Math.round(z / GRID_STEP);
   if (bz !== WATERFRONT_BZ) return null;
   if (getCityZone(bx, bz) !== 'country') return null;
+  const lx = x - bx * GRID_STEP;
   const lz = z - bz * GRID_STEP;
+  const westIsMidtown = getCityZone(bx - 1, bz) === 'midtown';
+  const eastIsMidtown = getCityZone(bx + 1, bz) === 'midtown';
+  if ((westIsMidtown && lx <= -28.0) || (eastIsMidtown && lx >= 28.0)) {
+    return lz >= 27.8 ? 0.14 : 0.0;
+  }
   if (lz <= -12.0) return 0.0;
   const t = THREE.MathUtils.clamp((lz + 12.0) / 47.0, 0, 1);
   return THREE.MathUtils.lerp(0.0, -2.35, t);
@@ -146,6 +152,8 @@ export function createWaterfrontGenerator(
   const yardBollardOccluder = createClosedPrismOccluderTemplate(0.14, 0.16, 0.95, 8);
   const quayBollardOccluder = createClosedPrismOccluderTemplate(0.22, 0.26, 0.65, 8);
   const oilDrumOccluder = createClosedPrismOccluderTemplate(0.32, 0.32, 0.92, 8);
+  const coastTreeTrunkOccluder = createClosedPrismOccluderTemplate(0.26, 0.36, 1.0, 6);
+  const coastTreeCanopyOccluder = createClosedPrismOccluderTemplate(0.75, 0.95, 1.0, 7);
 
   // Shared cached materials & geometries for Midtown coastal parkland/houses & Country rocky beach
   const ct = mats.countryTextures;
@@ -169,7 +177,6 @@ export function createWaterfrontGenerator(
   );
   const coastDrySandMat = regMat(new THREE.MeshStandardMaterial({ color: 0xcab68b, roughness: 0.96 }));
   const coastWetSandMat = regMat(new THREE.MeshStandardMaterial({ color: 0x8f7c59, roughness: 0.72 }));
-  const coastSurfFoamMat = regMat(new THREE.MeshStandardMaterial({ color: 0xdce4e6, roughness: 0.85 }));
   const coastGraniteMat = regMat(new THREE.MeshStandardMaterial({ color: 0x626669, roughness: 0.93 }));
   const coastSlateRockMat = regMat(new THREE.MeshStandardMaterial({ color: 0x4b4f54, roughness: 0.94 }));
   const coastDriftwoodMat = regMat(
@@ -323,13 +330,13 @@ export function createWaterfrontGenerator(
         bakeGroup.add(m);
       };
 
-      // North sidewalk bordering street (z in [-29, -24]) + sweeping coastal park lawn down to esplanade
+      // North sidewalk bordering street (z in [-29, -24]) + sweeping coastal park lawn strictly inside BLOCK_SIZE (keeps N-S streetcar roads clear!)
       if (!hasSouthSubwayEntry) {
         addBox(BLOCK_SIZE, 0.14, 5.0, 0, 0.07, -26.5, mats.sidewalk);
-        addBox(GRID_STEP, 0.14, 52.0, 0, 0.07, 2.0, coastLawnMat);
+        addBox(BLOCK_SIZE, 0.14, 52.0, 0, 0.07, 2.0, coastLawnMat);
       } else {
-        addBox(30.0, 0.14, 52.0, -20.0, 0.07, 2.0, coastLawnMat);
-        addBox(40.0, 0.14, 42.0, 15.0, 0.07, 7.0, coastLawnMat);
+        addBox(24.0, 0.14, 52.0, -17.0, 0.07, 2.0, coastLawnMat);
+        addBox(34.0, 0.14, 42.0, 12.0, 0.07, 7.0, coastLawnMat);
       }
 
       // Continuous Oceanside Esplanade Promenade, Limestone Seawall & Wrought-Iron Coastal Railing
@@ -348,8 +355,8 @@ export function createWaterfrontGenerator(
       }
       colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, 34.65, GRID_STEP * 0.5, 0.45, 1.4, 0.0));
 
-      // Park gravel winding walk & coastal viewing benches facing the sea
-      addBox(GRID_STEP, 0.05, 2.8, 0, 0.16, 17.5, mats.gravelBallast);
+      // Park gravel winding walk (strictly inside BLOCK_SIZE) & coastal viewing benches facing the sea
+      addBox(BLOCK_SIZE, 0.05, 2.8, 0, 0.16, 17.5, mats.gravelBallast);
       for (const bxp of [-20.0, -4.0, 12.0, 26.0]) {
         addBox(2.0, 0.08, 0.52, bxp, 0.6, 29.2, mats.weatheredWood);
         addBox(2.0, 0.42, 0.07, bxp, 0.9, 28.94, mats.weatheredWood, 0.18, 0, 0);
@@ -416,19 +423,20 @@ export function createWaterfrontGenerator(
         }
       }
 
-      // Multi-canopy coastal park shade trees along the seaward lawn
+      // Multi-canopy coastal park shade trees along the seaward lawn (strictly clear of streetcar tracks & quay curves!)
       const trunkMats: THREE.Matrix4[] = [];
       const leafMatsA: THREE.Matrix4[] = [];
       const leafMatsB: THREE.Matrix4[] = [];
       for (const [tx, tz] of [
-        [-27.5, 10.5],
+        [-22.0, 9.5],
         [-11.0, 11.5],
         [8.5, 10.0],
-        [26.0, 11.0],
-        [-25.0, 23.0],
-        [2.0, 22.5],
-        [24.5, 23.0],
+        [21.5, 10.5],
+        [-15.0, 14.0],
+        [1.5, 13.5],
+        [15.5, 14.0],
       ] as const) {
+        if (isPointInStreetcarClearance(cx + tx, cz + tz, 2.8)) continue;
         const th = 2.8 + rng() * 0.8;
         _coastDummy.position.set(tx, 0.14 + th * 0.5, tz);
         _coastDummy.rotation.set(0, 0, 0);
@@ -437,7 +445,8 @@ export function createWaterfrontGenerator(
         trunkMats.push(_coastDummy.matrix.clone());
 
         const cr = 2.0 + rng() * 0.55;
-        _coastDummy.position.set(tx, 0.14 + th + cr * 0.55, tz);
+        const cy = 0.14 + th + cr * 0.55;
+        _coastDummy.position.set(tx, cy, tz);
         _coastDummy.rotation.set(0, rng() * 3.1, 0);
         _coastDummy.scale.set(cr * 1.1, cr * 0.8, cr);
         _coastDummy.updateMatrix();
@@ -448,6 +457,10 @@ export function createWaterfrontGenerator(
         _coastDummy.scale.set(cr * 0.72, cr * 0.65, cr * 0.72);
         _coastDummy.updateMatrix();
         leafMatsB.push(_coastDummy.matrix.clone());
+
+        // Trunk + canopy stencil shadow casters
+        pushStaticPrismCaster(staticCasters, coastTreeTrunkOccluder, cx, cz, 0, tx, 0.14 + th * 0.5, tz, 1, th, 1);
+        pushStaticPrismCaster(staticCasters, coastTreeCanopyOccluder, cx, cz, 0, tx, cy, tz, cr, cr * 1.45, cr);
       }
 
       // Coastal promenade lamps (skip streetcar quay clearance)
@@ -523,8 +536,95 @@ export function createWaterfrontGenerator(
         bakeGroup.add(m);
       };
 
+      const westIsMidtown = getCityZone(bx - 1, bz) === 'midtown';
+      const eastIsMidtown = getCityZone(bx + 1, bz) === 'midtown';
+      const roadSide: -1 | 0 | 1 = westIsMidtown ? -1 : eastIsMidtown ? 1 : 0;
+      const beachW = roadSide !== 0 ? GRID_STEP - 7.0 : GRID_STEP; // 63.0m when 7.0m road allowance + retaining shoulder kept at road level
+      const beachCenterX = roadSide !== 0 ? -roadSide * 3.5 : 0;
+      const beachMinX = roadSide < 0 ? -26.2 : -32.0;
+      const beachMaxX = roadSide > 0 ? 26.2 : 32.0;
+
+      if (roadSide !== 0) {
+        // Keep the shared midtown-to-country road allowance (|x| ∈ [29, 35]) at road level (y = 0)
+        // with oceanside esplanade, south seawall, and a wrap-around retaining seawall enclosing the road area
+        // so streetcars can still run along the boundary street seamlessly!
+        addPart(
+          applyBoxWorldUVs(new THREE.BoxGeometry(6.0, 0.30, 62.8), 6.0, 0.30, 62.8, 16),
+          roadSide * 32.0,
+          -0.15,
+          -3.6,
+          mats.asphalt
+        );
+        addPart(
+          applyBoxWorldUVs(new THREE.BoxGeometry(1.0, 0.28, 62.8), 1.0, 0.28, 62.8, 16),
+          roadSide * 28.5,
+          0.0,
+          -3.6,
+          mats.sidewalk
+        );
+        addPart(
+          applyBoxWorldUVs(new THREE.BoxGeometry(7.0, 0.32, 7.2), 7.0, 0.32, 7.2, 16),
+          roadSide * 31.5,
+          0.0,
+          31.4,
+          mats.sidewalk
+        );
+
+        // South seawall & coastal railing along the 7m road allowance (matches midtown seawall profile!)
+        addPart(
+          applyBoxWorldUVs(new THREE.BoxGeometry(7.0, 5.4, 1.35), 7.0, 5.4, 1.35, 16),
+          roadSide * 31.5,
+          -2.55,
+          34.45,
+          mats.limestone
+        );
+        addPart(
+          applyBoxWorldUVs(new THREE.BoxGeometry(7.0, 0.24, 0.72), 7.0, 0.24, 0.72, 16),
+          roadSide * 31.5,
+          0.28,
+          34.6,
+          mats.romanTravertine
+        );
+        addPart(new THREE.BoxGeometry(7.0, 0.09, 0.14), roadSide * 31.5, 1.04, 34.6, coastIronMat);
+        addPart(new THREE.BoxGeometry(7.0, 0.07, 0.10), roadSide * 31.5, 0.56, 34.6, coastIronMat);
+        for (const pxOff of [30.2, 33.2]) {
+          addPart(new THREE.BoxGeometry(0.11, 0.84, 0.11), roadSide * pxOff, 0.66, 34.6, coastIronMat);
+        }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, roadSide * 31.5, 34.65, 3.5, 0.45, 1.4, 0.0));
+
+        // Wrap-around retaining seawall & coastal railing along the beach-facing edge (x = roadSide * 28.35, z ∈ [-12, +34.6])
+        const wrapLen = 46.6;
+        const wrapMidZ = 11.3;
+        const wallX = roadSide * 28.35;
+        addPart(
+          applyBoxWorldUVs(new THREE.BoxGeometry(1.35, 5.4, wrapLen), 1.35, 5.4, wrapLen, 16),
+          wallX,
+          -2.55,
+          wrapMidZ,
+          mats.limestone
+        );
+        addPart(
+          applyBoxWorldUVs(new THREE.BoxGeometry(0.72, 0.24, wrapLen), 0.72, 0.24, wrapLen, 16),
+          wallX,
+          0.28,
+          wrapMidZ,
+          mats.romanTravertine
+        );
+        addPart(new THREE.BoxGeometry(0.14, 0.09, wrapLen), wallX, 1.04, wrapMidZ, coastIronMat);
+        addPart(new THREE.BoxGeometry(0.10, 0.07, wrapLen), wallX, 0.56, wrapMidZ, coastIronMat);
+        for (let pz = -10.5; pz <= 33.0; pz += 3.0) {
+          addPart(new THREE.BoxGeometry(0.11, 0.84, 0.11), wallX, 0.66, pz, coastIronMat);
+        }
+        for (const spz of [-12.0, 3.5, 19.0, 34.6]) {
+          addPart(new THREE.BoxGeometry(0.68, 1.25, 0.68), wallX, 0.72, spz, mats.limestone);
+          addPart(new THREE.BoxGeometry(0.80, 0.14, 0.80), wallX, 1.38, spz, mats.romanTravertine);
+        }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, wallX, wrapMidZ, 0.45, wrapLen * 0.5, 1.4, -2.5));
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wallX, -0.6, wrapMidZ, 1.1, 3.0, wrapLen);
+      }
+
       // North grassy coastal bluff shelf (z in [-35, -12], flat at y = 0 to stitch seamlessly with bz = 0 country blocks)
-      addPart(new THREE.BoxGeometry(GRID_STEP, 0.3, 23.0), 0, -0.15, -23.5, coastBluffGrassMat);
+      addPart(new THREE.BoxGeometry(beachW, 0.3, 23.0), beachCenterX, -0.15, -23.5, coastBluffGrassMat);
 
       // Sloping beach terrain: dry golden upper sand (z in [-12, +14]) + wet dark tidal sand (z in [+14, +35.4])
       // Strictly non-overlapping along z = 14.0 so the two coplanar-angle sand slabs never z-fight!
@@ -532,8 +632,8 @@ export function createWaterfrontGenerator(
       const dryDrop = (drySpan / 47.0) * 2.35;
       const beachSlopeAng = Math.atan2(2.35, 47.0);
       addPart(
-        new THREE.BoxGeometry(GRID_STEP, 0.42, Math.hypot(drySpan, dryDrop)),
-        0,
+        new THREE.BoxGeometry(beachW, 0.42, Math.hypot(drySpan, dryDrop)),
+        beachCenterX,
         -dryDrop * 0.5 - 0.21,
         1.0,
         coastDrySandMat,
@@ -542,32 +642,15 @@ export function createWaterfrontGenerator(
       const wetSpan = 21.4;
       const wetDrop = (wetSpan / 47.0) * 2.35;
       addPart(
-        new THREE.BoxGeometry(GRID_STEP, 0.42, Math.hypot(wetSpan, wetDrop)),
-        0,
+        new THREE.BoxGeometry(beachW, 0.42, Math.hypot(wetSpan, wetDrop)),
+        beachCenterX,
         -(dryDrop + wetDrop * 0.5) - 0.21,
         14.0 + wetSpan * 0.5,
         coastWetSandMat,
         beachSlopeAng
       );
       // Submerged sandy seabed starting strictly past wet sand (z in [35.4, 41.4] -> zero side-face coplanar!)
-      addPart(new THREE.BoxGeometry(GRID_STEP, 0.35, 6.0), 0, -2.58, 38.4, coastWetSandMat);
-
-      // Frothy undulating white sea-foam surf ribbons near water edge (strictly inside ±34.5 & staggered Y -> zero coplanars!)
-      for (let s = 0; s < 5; s++) {
-        const sx = -26.5 + s * 13.25 + (rng() - 0.5) * 1.4;
-        const sz = 31.0 + (rng() - 0.5) * 1.4;
-        const w = 8.4 + rng() * 2.4;
-        addPart(
-          new THREE.BoxGeometry(w, 0.04, 1.3 + rng() * 0.6),
-          sx,
-          -2.16 + s * 0.008,
-          sz,
-          coastSurfFoamMat,
-          0,
-          (rng() - 0.5) * 0.12,
-          0
-        );
-      }
+      addPart(new THREE.BoxGeometry(beachW, 0.35, 6.0), beachCenterX, -2.58, 38.4, coastWetSandMat);
 
       // Natural stratified granite rock outcrops, boulder clusters, tide-pool cobbles, driftwood & dune grass
       const graniteMats: THREE.Matrix4[] = [];
@@ -582,8 +665,13 @@ export function createWaterfrontGenerator(
 
       // 3-4 rugged coastal rock headland clusters with layered granite/slate shelves
       const clusterCount = 3 + (hashCoords(seed, bx, bz, 521) % 2);
+      const clusterSpanX = beachMaxX - beachMinX - 8.0;
       for (let ci = 0; ci < clusterCount; ci++) {
-        const clX = -26.0 + ((ci + 0.5) / clusterCount) * 52.0 + (rng() - 0.5) * 6.0;
+        const clX = THREE.MathUtils.clamp(
+          beachMinX + 4.0 + ((ci + 0.5) / clusterCount) * clusterSpanX + (rng() - 0.5) * 6.0,
+          beachMinX + 2.0,
+          beachMaxX - 2.0
+        );
         const clZ = -4.0 + rng() * 28.0;
         const clY = beachYAt(clZ);
         const mainR = 1.8 + rng() * 1.8;
@@ -601,7 +689,7 @@ export function createWaterfrontGenerator(
         for (let sb = 0; sb < 4; sb++) {
           const ang = (sb / 4) * Math.PI * 2 + rng() * 0.8;
           const dist = mainR * (0.65 + rng() * 0.7);
-          const rx = THREE.MathUtils.clamp(clX + Math.cos(ang) * dist, -32, 32);
+          const rx = THREE.MathUtils.clamp(clX + Math.cos(ang) * dist, beachMinX, beachMaxX);
           const rz = THREE.MathUtils.clamp(clZ + Math.sin(ang) * dist, -10, 32);
           const ry = beachYAt(rz);
           const rr = 0.75 + rng() * 1.05;
@@ -615,7 +703,7 @@ export function createWaterfrontGenerator(
 
       // Scattered smooth tide-pool cobbles & pebbles along the waterline
       for (let pi = 0; pi < 28; pi++) {
-        const px = -32.0 + rng() * 64.0;
+        const px = beachMinX + rng() * (beachMaxX - beachMinX);
         const pz = 6.0 + rng() * 26.0;
         const py = beachYAt(pz);
         const s = 0.45 + rng() * 0.85;
@@ -628,7 +716,11 @@ export function createWaterfrontGenerator(
 
       // 2-3 sun-bleached driftwood logs resting along high-tide wrack line
       for (let di = 0; di < 3; di++) {
-        const dx = -24.0 + di * 22.0 + (rng() - 0.5) * 6.0;
+        const dx = THREE.MathUtils.clamp(
+          beachMinX + 6.0 + di * 20.0 + (rng() - 0.5) * 6.0,
+          beachMinX + 2.5,
+          beachMaxX - 2.5
+        );
         const dz = 10.0 + (rng() - 0.5) * 5.0;
         const dy = beachYAt(dz) + 0.16;
         const dLen = 2.8 + rng() * 2.4;
@@ -646,7 +738,7 @@ export function createWaterfrontGenerator(
 
       // Clumps of marram dune grass & wild coastal scrub crowning the north bluff & upper dunes
       for (let gi = 0; gi < 34; gi++) {
-        const gx = -32.0 + rng() * 64.0;
+        const gx = beachMinX + rng() * (beachMaxX - beachMinX);
         const gz = -31.0 + rng() * 26.0;
         const gy = beachYAt(gz);
         const gs = 0.75 + rng() * 0.9;
