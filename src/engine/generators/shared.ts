@@ -788,21 +788,36 @@ function isCountryElevatedBlock(seed: number, bx: number, bz: number): boolean {
 }
 
 /**
- * Deterministic elevation offset [0.0, 4.0] meters for country blocks (farm & village).
- * Returns 0 for downtown, midtown, waterfront, beach-adjacent blocks, and West Rail corridor.
+ * Deterministic elevation offset [0.0, 4.0] meters for country blocks (farm & village),
+ * driven by a smooth continuous function of distance (r) and angle (theta) from Union Station (0, 0).
+ * Mathematically bounded so adjacent blocks (including across midtown, West Rail, and beach borders)
+ * never differ by more than 0.2 m.
  */
 export function getCountryBlockElevation(seed: number, bx: number, bz: number): number {
   if (!isCountryElevatedBlock(seed, bx, bz)) return 0;
-  // Blend broad rolling-hill waves with per-block hash variance for natural 0..4m countryside relief
-  const seedPhaseA = ((seed & 0xfff) / 4095) * Math.PI * 2;
-  const seedPhaseB = (((seed >>> 12) & 0xfff) / 4095) * Math.PI * 2;
-  const wave =
-    0.5 +
-    0.32 * Math.sin(bx * 0.42 + bz * 0.31 + seedPhaseA) +
-    0.18 * Math.cos(bx * 0.23 - bz * 0.49 + seedPhaseB);
-  const hashN = (hashCoords(seed, bx, bz, 8821) & 0xffff) / 65535;
-  const h = THREE.MathUtils.clamp(wave * 0.58 + hashN * 0.42, 0, 1) * 4.0;
-  return Math.round(h * 100) / 100;
+
+  const r = Math.hypot(bx, bz);
+  const theta = Math.atan2(bz, bx);
+
+  // Seed-derived phase offsets for 3 smooth radial/angular rolling-hill harmonics
+  const p1 = ((seed & 0x3ff) / 1023) * Math.PI * 2;
+  const p2 = (((seed >>> 10) & 0x3ff) / 1023) * Math.PI * 2;
+  const p3 = (((seed >>> 20) & 0x3ff) / 1023) * Math.PI * 2;
+
+  // Max 1-block gradient of wave01 for r >= 40 is <= 0.043 -> * 4.0m = 0.172m (< 0.20m)
+  const h1 = 0.44 * Math.sin(0.042 * r + 2 * theta + p1);
+  const h2 = 0.32 * Math.cos(0.032 * r - 3 * theta + p2);
+  const h3 = 0.24 * Math.sin(0.022 * r + theta + p3);
+  const wave01 = THREE.MathUtils.clamp(0.5 + 0.5 * (h1 + h2 + h3), 0, 1);
+
+  // Lipschitz boundary caps (0.19m/block) ensure <= 0.2m step across midtown, West Rail, and beach edges
+  const boundaryCap = Math.max(0, r - 40) * 0.19;
+  const railDist = bx < -2 ? -2 - bx : bx > -1 ? bx + 1 : 0;
+  const railCap = railDist * 0.19;
+  const beachCap = Math.max(0, WATERFRONT_BZ - 1 - bz) * 0.19;
+
+  const h = Math.min(wave01 * 4.0, boundaryCap, railCap, beachCap);
+  return Math.round(h * 1000) / 1000;
 }
 
 /**
