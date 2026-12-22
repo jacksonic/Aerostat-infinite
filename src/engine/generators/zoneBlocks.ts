@@ -287,11 +287,11 @@ export function createZoneBlocksGenerator(
   );
   const stoneWallMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd4d1c8,
+      color: 0xd8d4ca,
       map: ct.fieldStone.map,
       bumpMap: ct.fieldStone.bumpMap,
-      bumpScale: 0.06,
-      roughness: 0.94,
+      bumpScale: 0.14,
+      roughness: 0.90,
     })
   );
   const churchClapboardMat = regMat(

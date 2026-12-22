@@ -728,35 +728,176 @@ export function createCountryTextures(maxAniso: number): CountryTextureSet {
     return regPair(cc, bc, 2, 2);
   };
 
-  // 14. Dry-Stacked New England Fieldstone Wall
+  // 14. High-Detail Dry-Stacked New England Fieldstone Wall (512×512 smaller faceted stones + sculpted bump map)
   const buildFieldStone = (): TexturedPair => {
-    const S = 256;
+    const S = 512;
     const rng = makeRng(15217);
     const [cc, ctx] = makeCanvas(S, S);
     const [bc, btx] = makeCanvas(S, S);
-    ctx.fillStyle = '#3d3c37';
+
+    // Deep shadowed mortar & dry-stone crevices (near-black in bump map for crisp relief)
+    ctx.fillStyle = '#262521';
     ctx.fillRect(0, 0, S, S);
-    btx.fillStyle = '#222222';
+    btx.fillStyle = '#0c0c0c';
     btx.fillRect(0, 0, S, S);
 
-    const rows = 8;
+    // Subtle mortar grit in crevices
+    for (let i = 0; i < 1800; i++) {
+      const gx = rng() * S;
+      const gy = rng() * S;
+      const mv = 32 + Math.floor(rng() * 26);
+      ctx.fillStyle = `rgba(${mv},${mv - 1},${mv - 4},0.55)`;
+      ctx.fillRect(gx, gy, 2, 2);
+      const bv = 12 + Math.floor(rng() * 24);
+      btx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      btx.fillRect(gx, gy, 2, 2);
+    }
+
+    const drawWrappedPoly = (
+      target: CanvasRenderingContext2D,
+      cx: number,
+      cy: number,
+      pts: Array<[number, number]>,
+      scale = 1.0,
+      offX = 0,
+      offY = 0
+    ) => {
+      for (const ox of [-S, 0, S]) {
+        for (const oy of [-S, 0, S]) {
+          const px = cx + ox + offX;
+          const py = cy + oy + offY;
+          if (px < -72 || px > S + 72 || py < -72 || py > S + 72) continue;
+          target.beginPath();
+          for (let k = 0; k < pts.length; k++) {
+            const vx = px + pts[k][0] * scale;
+            const vy = py + pts[k][1] * scale;
+            if (k === 0) target.moveTo(vx, vy);
+            else target.lineTo(vx, vy);
+          }
+          target.closePath();
+          target.fill();
+        }
+      }
+    };
+
+    const makeStonePoly = (rx: number, ry: number, rot: number): Array<[number, number]> => {
+      const n = 7 + Math.floor(rng() * 3); // 7..9 chiseled facets
+      const cosR = Math.cos(rot);
+      const sinR = Math.sin(rot);
+      const pts: Array<[number, number]> = [];
+      for (let k = 0; k < n; k++) {
+        const ang = (k / n) * Math.PI * 2 + (rng() - 0.5) * 0.24;
+        const radJitter = 0.84 + rng() * 0.26;
+        const lx = Math.cos(ang) * rx * radJitter;
+        const ly = Math.sin(ang) * ry * radJitter;
+        pts.push([lx * cosR - ly * sinR, lx * sinR + ly * cosR]);
+      }
+      return pts;
+    };
+
+    // 16 tightly-packed courses of smaller irregular fieldstones
+    const rows = 16;
     const rh = S / rows;
     for (let r = 0; r < rows; r++) {
-      let x = (r % 2) * -18;
-      while (x < S + 24) {
-        const sw = 24 + rng() * 34;
-        const sh = rh * (0.76 + rng() * 0.20);
-        const sy = r * rh + (rh - sh) * 0.5;
-        const v = 128 + Math.floor((rng() - 0.5) * 48);
-        const warm = Math.floor((rng() - 0.5) * 14);
-        ctx.fillStyle = `rgb(${v + warm},${v},${v - Math.floor(warm * 0.6)})`;
-        fillWrappedEllipse(ctx, x + sw * 0.5, sy + sh * 0.5, sw * 0.46, sh * 0.46, (rng() - 0.5) * 0.14, S, S);
-        btx.fillStyle = `rgb(${165 + Math.floor(rng() * 65)},${165 + Math.floor(rng() * 65)},${165 + Math.floor(rng() * 65)})`;
-        fillWrappedEllipse(btx, x + sw * 0.5, sy + sh * 0.5, sw * 0.44, sh * 0.44, (rng() - 0.5) * 0.14, S, S);
-        x += sw;
+      let x = ((r * 37) % 41) - 24;
+      while (x < S + 28) {
+        const sw = 20 + rng() * 26;
+        const sh = rh * (0.74 + rng() * 0.24);
+        const cx = x + sw * 0.5 + (rng() - 0.5) * 2.5;
+        const cy = r * rh + rh * 0.5 + (rng() - 0.5) * 3.0;
+        const rot = (rng() - 0.5) * 0.18;
+        const pts = makeStonePoly(sw * 0.48, sh * 0.47, rot);
+
+        // Varied natural stone geology: granite grey, warm buff, cool slate, occasional ironstone
+        const toneRoll = rng();
+        const baseV = 104 + Math.floor(rng() * 58);
+        let cr = baseV;
+        let cg = baseV;
+        let cb = baseV;
+        if (toneRoll < 0.34) {
+          // Warm buff / sandstone
+          cr += 10 + Math.floor(rng() * 10);
+          cg += 4 + Math.floor(rng() * 6);
+          cb -= 8 + Math.floor(rng() * 8);
+        } else if (toneRoll < 0.66) {
+          // Cool blue-slate granite
+          cr -= 5 + Math.floor(rng() * 5);
+          cg -= 1;
+          cb += 6 + Math.floor(rng() * 8);
+        } else if (toneRoll < 0.84) {
+          // Rusty ochre / ironstone
+          cr += 14 + Math.floor(rng() * 10);
+          cg += 2;
+          cb -= 12 + Math.floor(rng() * 8);
+        } else {
+          // Pale quartz / weathered limestone
+          cr += 18;
+          cg += 16;
+          cb += 10;
+        }
+        const clamp = (v: number) => Math.max(40, Math.min(235, v));
+
+        // 1. Stone outer beveled rim (darker diffuse + mid-low bump)
+        ctx.fillStyle = `rgb(${clamp(cr - 28)},${clamp(cg - 28)},${clamp(cb - 26)})`;
+        drawWrappedPoly(ctx, cx, cy, pts, 1.0);
+        const bumpBase = 128 + Math.floor(rng() * 76); // per-stone protrusion depth
+        btx.fillStyle = `rgb(${Math.floor(bumpBase * 0.62)},${Math.floor(bumpBase * 0.62)},${Math.floor(bumpBase * 0.62)})`;
+        drawWrappedPoly(btx, cx, cy, pts, 0.98);
+
+        // 2. Main raised stone face
+        ctx.fillStyle = `rgb(${clamp(cr)},${clamp(cg)},${clamp(cb)})`;
+        drawWrappedPoly(ctx, cx, cy, pts, 0.88, -0.6, -0.7);
+        btx.fillStyle = `rgb(${bumpBase},${bumpBase},${bumpBase})`;
+        drawWrappedPoly(btx, cx, cy, pts, 0.86);
+
+        // 3. Upper-left chiseled crown highlight + peak bump plateau
+        ctx.fillStyle = `rgba(${clamp(cr + 26)},${clamp(cg + 25)},${clamp(cb + 22)},0.58)`;
+        drawWrappedPoly(ctx, cx, cy, pts, 0.56, -sw * 0.08, -sh * 0.10);
+        const bumpPeak = Math.min(252, bumpBase + 46);
+        btx.fillStyle = `rgba(${bumpPeak},${bumpPeak},${bumpPeak},0.85)`;
+        drawWrappedPoly(btx, cx, cy, pts, 0.58, -0.6, -0.6);
+
+        // 4. Fine rock grain, mineral speckles & micro-pits on the stone face
+        const speckles = 5 + Math.floor(rng() * 6);
+        for (let sp = 0; sp < speckles; sp++) {
+          const sx = cx + (rng() - 0.5) * sw * 0.62;
+          const sy = cy + (rng() - 0.5) * sh * 0.56;
+          const darkSpeck = rng() > 0.45;
+          ctx.fillStyle = darkSpeck ? 'rgba(28,26,22,0.34)' : 'rgba(232,228,216,0.28)';
+          const rSp = 1.0 + rng() * 1.8;
+          fillWrappedEllipse(ctx, sx, sy, rSp, rSp * 0.8, rng() * Math.PI, S, S);
+          btx.fillStyle = darkSpeck ? 'rgba(60,60,60,0.45)' : 'rgba(245,245,245,0.42)';
+          fillWrappedEllipse(btx, sx, sy, rSp, rSp * 0.8, rng() * Math.PI, S, S);
+        }
+
+        // Occasional subtle crevice moss / lichen speck along stone edge
+        if (rng() < 0.22) {
+          const mx = cx + (rng() - 0.5) * sw * 0.55;
+          const my = cy + sh * (0.28 + rng() * 0.18);
+          ctx.fillStyle = 'rgba(72,88,54,0.36)';
+          fillWrappedEllipse(ctx, mx, my, 2.5 + rng() * 4.5, 1.5 + rng() * 2.4, rng() * Math.PI, S, S);
+        }
+
+        x += sw + 1.5;
       }
     }
-    return regPair(cc, bc, 2, 2);
+
+    // Small dry-stone chinking pebbles wedged into mortar joints
+    for (let p = 0; p < 140; p++) {
+      const px = rng() * S;
+      const py = rng() * S;
+      const prx = 3.2 + rng() * 4.6;
+      const pry = 2.2 + rng() * 3.0;
+      const rot = (rng() - 0.5) * 0.6;
+      const pv = 96 + Math.floor(rng() * 58);
+      ctx.fillStyle = `rgb(${pv + 4},${pv},${pv - 4})`;
+      fillWrappedEllipse(ctx, px, py, prx, pry, rot, S, S);
+      const pb = 155 + Math.floor(rng() * 65);
+      btx.fillStyle = `rgb(${pb},${pb},${pb})`;
+      fillWrappedEllipse(btx, px, py, prx * 0.9, pry * 0.9, rot, S, S);
+    }
+
+    return regPair(cc, bc, 3, 3);
   };
 
   // 15. Gothic Leaded Stained Glass Window (luminous amber/sapphire/ruby/emerald panels with lead cames)
