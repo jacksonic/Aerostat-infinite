@@ -219,6 +219,9 @@ export function createWaterfrontGenerator(
   const oilDrumOccluder = createClosedPrismOccluderTemplate(0.32, 0.32, 0.92, 8);
   const coastTreeTrunkOccluder = createClosedPrismOccluderTemplate(0.26, 0.36, 1.0, 6);
   const coastTreeCanopyOccluder = createClosedPrismOccluderTemplate(0.75, 0.95, 1.0, 7);
+  const coastRockOccluder = createClosedPrismOccluderTemplate(0.76, 0.96, 1.45, 7);
+  const coastPebbleOccluder = createClosedPrismOccluderTemplate(0.36, 0.44, 0.62, 6);
+  const coastTuftOccluder = createClosedPrismOccluderTemplate(0.06, 0.45, 0.86, 5);
 
   // Shared cached materials & geometries for Midtown coastal parkland/houses & Country rocky beach
   const ct = mats.countryTextures;
@@ -1007,22 +1010,22 @@ export function createWaterfrontGenerator(
 
         const clYaw = rng() * Math.PI * 2;
         _coastDummy.position.set(clX, clY + mainR * 0.35, clZ);
-        _coastDummy.rotation.set((rng() - 0.5) * 0.3, clYaw, (rng() - 0.5) * 0.25);
+        _coastDummy.rotation.set((rng() - 0.5) * 0.18, clYaw, (rng() - 0.5) * 0.16);
         _coastDummy.scale.set(mainR * 1.35, mainR * 0.72, mainR * 1.05);
         _coastDummy.updateMatrix();
         (ci % 2 === 0 ? graniteMats : slateMats).push(_coastDummy.matrix.clone());
         pushStaticPrismCaster(
           staticCasters,
-          coastTreeCanopyOccluder,
+          coastRockOccluder,
           cx,
           cz,
           0,
           clX,
           clY + mainR * 0.35,
           clZ,
-          mainR * 1.15,
-          mainR * 1.1,
-          mainR * 0.9,
+          mainR * 1.28,
+          mainR * 0.96,
+          mainR * 1.0,
           clYaw
         );
         colliders.push(
@@ -1039,22 +1042,22 @@ export function createWaterfrontGenerator(
           const rr = 0.75 + rng() * 1.05;
           const rYaw = rng() * 6.28;
           _coastDummy.position.set(rx, ry + rr * 0.28, rz);
-          _coastDummy.rotation.set(rng() * 0.5, rYaw, rng() * 0.4);
+          _coastDummy.rotation.set((rng() - 0.5) * 0.2, rYaw, (rng() - 0.5) * 0.2);
           _coastDummy.scale.set(rr * 1.25, rr * 0.62, rr * 0.95);
           _coastDummy.updateMatrix();
           (sb % 2 === 0 ? slateMats : graniteMats).push(_coastDummy.matrix.clone());
           pushStaticPrismCaster(
             staticCasters,
-            coastTreeCanopyOccluder,
+            coastRockOccluder,
             cx,
             cz,
             0,
             rx,
             ry + rr * 0.28,
             rz,
-            rr * 1.0,
-            rr * 0.95,
-            rr * 0.8,
+            rr * 1.2,
+            rr * 0.84,
+            rr * 0.92,
             rYaw
           );
         }
@@ -1067,14 +1070,29 @@ export function createWaterfrontGenerator(
         const pz = pProf.zWet - 4.0 + rng() * (pProf.zWaterline - pProf.zWet + 5.0);
         const py = beachYAt(px, pz);
         const s = 0.45 + rng() * 0.85;
+        const pYaw = rng() * 6.28;
         _coastDummy.position.set(px, py + 0.08 * s, pz);
-        _coastDummy.rotation.set(rng(), rng() * 6.28, rng());
+        _coastDummy.rotation.set((rng() - 0.5) * 0.24, pYaw, (rng() - 0.5) * 0.24);
         _coastDummy.scale.set(s * 1.2, s * 0.52, s);
         _coastDummy.updateMatrix();
         pebbleMats.push(_coastDummy.matrix.clone());
+        pushStaticPrismCaster(
+          staticCasters,
+          coastPebbleOccluder,
+          cx,
+          cz,
+          0,
+          px,
+          py + 0.08 * s,
+          pz,
+          s * 1.15,
+          s * 0.72,
+          s * 0.95,
+          pYaw
+        );
       }
 
-      // 2-3 sun-bleached driftwood logs resting along the wiggling high-tide wrack line
+      // 2-3 sun-bleached driftwood logs resting flat along the wiggling high-tide wrack line
       for (let di = 0; di < 3; di++) {
         const dx = THREE.MathUtils.clamp(
           beachMinX + 6.0 + di * 20.0 + (rng() - 0.5) * 6.0,
@@ -1086,15 +1104,17 @@ export function createWaterfrontGenerator(
         const dy = beachYAt(dx, dz) + 0.16;
         const dLen = 2.8 + rng() * 2.4;
         const dYaw = (rng() - 0.5) * 0.7;
+        const logGeo = new THREE.CylinderGeometry(0.14, 0.2, dLen, 7);
+        logGeo.rotateZ(Math.PI / 2); // Orient log horizontally along X so pure Y-yaw matches shadow caster exactly
         addPart(
-          new THREE.CylinderGeometry(0.14, 0.2, dLen, 7),
+          logGeo,
           dx,
           dy,
           dz,
           coastDriftwoodMat,
-          Math.PI / 2,
+          0,
           dYaw,
-          Math.PI / 2
+          0
         );
         pushStaticBoxCaster(staticCasters, cx, cz, 0, dx, dy, dz, dLen, 0.34, 0.34, 0, dYaw, 0);
       }
@@ -1106,15 +1126,29 @@ export function createWaterfrontGenerator(
         const gz = -31.0 + rng() * Math.max(12.0, gProf.zBluff + 35.0);
         const gy = beachYAt(gx, gz);
         const gs = 0.75 + rng() * 0.9;
-        const rotX = (rng() - 0.5) * 0.18;
+        const rotX = (rng() - 0.5) * 0.14;
         const rotY = rng() * 6.28;
-        const rotZ = (rng() - 0.5) * 0.18;
+        const rotZ = (rng() - 0.5) * 0.14;
         if (hasSouthSubwayEntry && gx >= 5.5 && gx <= 21.0 && gz >= -27.5 && gz <= -18.0) continue;
         _coastDummy.position.set(gx, gy + 0.35 * gs, gz);
         _coastDummy.rotation.set(rotX, rotY, rotZ);
         _coastDummy.scale.set(gs * 1.15, gs, gs * 1.15);
         _coastDummy.updateMatrix();
         tuftMats.push(_coastDummy.matrix.clone());
+        pushStaticPrismCaster(
+          staticCasters,
+          coastTuftOccluder,
+          cx,
+          cz,
+          0,
+          gx,
+          gy + 0.35 * gs,
+          gz,
+          gs * 1.12,
+          gs,
+          gs * 1.12,
+          rotY
+        );
       }
 
       const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
