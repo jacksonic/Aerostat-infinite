@@ -44,6 +44,7 @@ import {
 import { StreetPropsGenerator } from './streetProps';
 import { SubwayStationGenerator } from './subwayStation';
 import { BlueLineBuilder } from './blueLineBuilder';
+import { attachUnionTransitWallMap } from './transitWallMap';
 import {
   UNION_NE_STAIR,
   UNION_NW_STAIR,
@@ -2038,6 +2039,19 @@ export function createUnionStationGenerator(
       colliders.push(localBoxToWorldAABB(cx, cz, 0, tx, tz, 0.55, 3.65, 3.5, -0.5));
       pushStaticBoxCaster(interiorCasters, cx, cz, 0, tx, GALLERY_Y + 1.1, tz, 0.95, 2.2, 7.2);
     }
+
+    // Illuminated Beaux-Arts System Transit Wall Map on the unobstructed South Wall SE Bay (x = +7.10, z = +24.50)
+    attachUnionTransitWallMap(
+      ctx,
+      hotelInteriorGroup,
+      colliders,
+      interiorCasters,
+      lightAnchors,
+      cx,
+      cz,
+      GALLERY_Y,
+      key
+    );
 
     // Carved Oak & Brass Waiting Benches (clear of portals, clock & subway stairs)
     for (const [bxPos, bzPos] of [
