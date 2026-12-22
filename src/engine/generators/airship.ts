@@ -2701,14 +2701,36 @@ function buildZeppelinModel(
 
 interface DistantOceanColossus {
   group: THREE.Group;
+  halfLen: number;
+  maxRadius: number;
   escorts: Array<{
     group: THREE.Group;
+    beamMesh: THREE.Mesh;
+    spotPool: THREE.Mesh;
     baseX: number;
     baseY: number;
     baseZ: number;
+    sideSign: number;
     phase: number;
+    sweepFreqZ: number;
+    sweepFreqY: number;
   }>;
   blinkingBeacons: THREE.Mesh[];
+}
+
+const _colossusLampPos = new THREE.Vector3();
+const _colossusTargetPos = new THREE.Vector3();
+const _colossusBeamDir = new THREE.Vector3();
+const _colossusPoolNormal = new THREE.Vector3();
+const _colossusZAxis = new THREE.Vector3(0, 0, 1);
+
+function getColossusHullRadiusAtZ(z: number, halfLen: number, maxRadius: number): number {
+  const t = THREE.MathUtils.clamp((z / halfLen + 1) * 0.5, 0.02, 0.98);
+  const rFactor =
+    t < 0.55
+      ? Math.pow(Math.sin((t / 0.55) * (Math.PI * 0.5)), 0.78)
+      : Math.pow(Math.sin(((1 - t) / 0.45) * (Math.PI * 0.5)), 0.62);
+  return Math.max(0.01, maxRadius * rFactor);
 }
 
 function buildDistantOceanColossus(
@@ -2739,7 +2761,9 @@ function buildDistantOceanColossus(
     fog: false,
   });
   const windowGlowMat = new THREE.MeshBasicMaterial({
-    color: 0xffc870,
+    color: 0x8c6430,
+    transparent: true,
+    opacity: 0.72,
     fog: false,
   });
   const redBeaconMat = new THREE.MeshBasicMaterial({
@@ -2754,6 +2778,69 @@ function buildDistantOceanColossus(
     color: 0xffe8b0,
     fog: false,
   });
+  const spotBeamMat = new THREE.ShaderMaterial({
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        vec3 n = normalize(vNormalView);
+        vec3 v = normalize(vViewPos);
+        float edge = pow(abs(dot(n, v)), 1.35);
+        // CylinderGeometry uv.y = 1 at lamp end, 0 at hull end
+        float axial = smoothstep(0.0, 0.14, vUv.y) * (0.28 + 0.72 * pow(vUv.y, 1.2));
+        float alpha = edge * axial * 0.24;
+        if (alpha <= 0.002) discard;
+        vec3 col = vec3(0.95, 0.90, 0.74);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+  const spotPoolMat = new THREE.ShaderMaterial({
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r >= 1.0) discard;
+        float falloff = pow(1.0 - r * r, 1.8);
+        float alpha = falloff * 0.42;
+        vec3 col = vec3(0.96, 0.92, 0.78);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    fog: false,
+  });
   sharedMats.push(
     hullMat,
     darkTrimMat,
@@ -2761,7 +2848,9 @@ function buildDistantOceanColossus(
     windowGlowMat,
     redBeaconMat,
     greenBeaconMat,
-    whiteBeaconMat
+    whiteBeaconMat,
+    spotBeamMat,
+    spotPoolMat
   );
 
   const registerMesh = (mesh: THREE.Mesh): THREE.Mesh => {
@@ -2840,15 +2929,15 @@ function buildDistantOceanColossus(
   gondola.position.set(0, -colossusMaxR - 4, 38);
   root.add(gondola);
 
-  // Fine glowing amber window strips along port & starboard sides of the ventral gondola
-  const winStripGeo = new THREE.BoxGeometry(20.4, 1.4, 168);
+  // Thin, dim glowing amber window strips along port & starboard sides of the ventral gondola
+  const winStripGeo = new THREE.BoxGeometry(20.2, 0.55, 165);
   sharedGeos.push(winStripGeo);
   const winStrip = registerMesh(new THREE.Mesh(winStripGeo, windowGlowMat));
   winStrip.position.set(0, -colossusMaxR - 3.5, 42);
   root.add(winStrip);
 
   // Secondary aft keel lights
-  const aftKeelWinGeo = new THREE.BoxGeometry(6.5, 1.1, 52);
+  const aftKeelWinGeo = new THREE.BoxGeometry(6.2, 0.42, 48);
   sharedGeos.push(aftKeelWinGeo);
   const aftKeelWin = registerMesh(new THREE.Mesh(aftKeelWinGeo, windowGlowMat));
   aftKeelWin.position.set(0, -colossusMaxR * 0.92, -145);
@@ -2906,13 +2995,42 @@ function buildDistantOceanColossus(
   escortHullGeo.rotateX(Math.PI / 2);
   const escortFinGeo = new THREE.BoxGeometry(0.8, 8.5, 13);
   const escortGondolaGeo = new THREE.BoxGeometry(3.4, 3.0, 19);
-  const escortWinGeo = new THREE.BoxGeometry(3.55, 0.42, 13);
+  const escortWinGeo = new THREE.BoxGeometry(3.48, 0.2, 12.5);
   const escortBeaconGeo = new THREE.SphereGeometry(0.5, 6, 6);
-  sharedGeos.push(escortHullGeo, escortFinGeo, escortGondolaGeo, escortWinGeo, escortBeaconGeo);
+  // Unit-length tapered spotlight cone along +Z (uv.y = 1 at lamp z=0, uv.y = 0 at wide hull end z=1)
+  const spotBeamGeo = new THREE.CylinderGeometry(0.7, 17.5, 1.0, 14, 1, true);
+  spotBeamGeo.rotateX(-Math.PI / 2);
+  spotBeamGeo.translate(0, 0, 0.5);
+  const spotPoolGeo = new THREE.PlaneGeometry(42, 42);
+  sharedGeos.push(
+    escortHullGeo,
+    escortFinGeo,
+    escortGondolaGeo,
+    escortWinGeo,
+    escortBeaconGeo,
+    spotBeamGeo,
+    spotPoolGeo
+  );
 
   const escortSpecs = [
-    { baseX: -145, baseY: -22, baseZ: 120, phase: 0.4 },
-    { baseX: 155, baseY: 26, baseZ: -85, phase: 3.1 },
+    {
+      baseX: -145,
+      baseY: -22,
+      baseZ: 120,
+      sideSign: -1,
+      phase: 0.4,
+      sweepFreqZ: 0.19,
+      sweepFreqY: 0.31,
+    },
+    {
+      baseX: 155,
+      baseY: 26,
+      baseZ: -85,
+      sideSign: 1,
+      phase: 3.1,
+      sweepFreqZ: 0.16,
+      sweepFreqY: 0.27,
+    },
   ];
   const escorts: DistantOceanColossus['escorts'] = [];
 
@@ -2947,17 +3065,36 @@ function buildDistantOceanColossus(
     eg.add(eNose, eTail);
     blinkingBeacons.push(eTail);
 
+    const beamMesh = registerMesh(new THREE.Mesh(spotBeamGeo, spotBeamMat));
+    beamMesh.renderOrder = 2;
+    root.add(beamMesh);
+
+    const spotPool = registerMesh(new THREE.Mesh(spotPoolGeo, spotPoolMat));
+    spotPool.renderOrder = 3;
+    root.add(spotPool);
+
     root.add(eg);
     escorts.push({
       group: eg,
+      beamMesh,
+      spotPool,
       baseX: spec.baseX,
       baseY: spec.baseY,
       baseZ: spec.baseZ,
+      sideSign: spec.sideSign,
       phase: spec.phase,
+      sweepFreqZ: spec.sweepFreqZ,
+      sweepFreqY: spec.sweepFreqY,
     });
   }
 
-  return { group: root, escorts, blinkingBeacons };
+  return {
+    group: root,
+    halfLen: colossusHalfLen,
+    maxRadius: colossusMaxR,
+    escorts,
+    blinkingBeacons,
+  };
 }
 
 export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
@@ -3847,16 +3984,43 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
 
       for (let e = 0; e < oceanColossus.escorts.length; e++) {
         const esc = oceanColossus.escorts[e];
-        esc.group.position.set(
-          esc.baseX + Math.sin(elapsed * 0.17 + esc.phase) * 6.0,
-          esc.baseY + Math.sin(elapsed * 0.28 + esc.phase) * 3.2,
-          esc.baseZ + Math.cos(elapsed * 0.15 + esc.phase) * 8.0
-        );
+        const ex = esc.baseX + Math.sin(elapsed * 0.17 + esc.phase) * 6.0;
+        const ey = esc.baseY + Math.sin(elapsed * 0.28 + esc.phase) * 3.2;
+        const ez = esc.baseZ + Math.cos(elapsed * 0.15 + esc.phase) * 8.0;
+        esc.group.position.set(ex, ey, ez);
         esc.group.rotation.set(
           Math.sin(elapsed * 0.22 + esc.phase) * 0.018,
           Math.sin(elapsed * 0.13 + esc.phase) * 0.04,
           Math.cos(elapsed * 0.25 + esc.phase) * 0.025
         );
+
+        // Sweep escort spotlight sideways across the Colossus's length and flank
+        const targetZ = Math.sin(elapsed * esc.sweepFreqZ + esc.phase) * 305;
+        const targetPitch = Math.sin(elapsed * esc.sweepFreqY + esc.phase * 1.7) * 0.68;
+        const hullR = getColossusHullRadiusAtZ(
+          targetZ,
+          oceanColossus.halfLen,
+          oceanColossus.maxRadius
+        );
+        const nx = esc.sideSign * Math.cos(targetPitch);
+        const ny = Math.sin(targetPitch);
+        _colossusPoolNormal.set(nx, ny, 0).normalize();
+        _colossusTargetPos.set(nx * (hullR + 1.4), ny * (hullR + 1.4), targetZ);
+
+        // Spotlight originates from the escort's ventral gondola
+        _colossusLampPos.set(ex, ey - 9.8, ez + 5.0);
+        _colossusBeamDir.subVectors(_colossusTargetPos, _colossusLampPos);
+        const beamLen = Math.max(10, _colossusBeamDir.length());
+        _colossusBeamDir.divideScalar(beamLen);
+
+        esc.beamMesh.position.copy(_colossusLampPos);
+        esc.beamMesh.quaternion.setFromUnitVectors(_colossusZAxis, _colossusBeamDir);
+        const coneSpread = THREE.MathUtils.clamp(beamLen / 220, 0.75, 1.55);
+        esc.beamMesh.scale.set(coneSpread, coneSpread, beamLen);
+
+        esc.spotPool.position.copy(_colossusTargetPos);
+        esc.spotPool.quaternion.setFromUnitVectors(_colossusZAxis, _colossusPoolNormal);
+        esc.spotPool.scale.setScalar(coneSpread);
       }
 
       const beaconOn = Math.sin(elapsed * 2.1) > -0.25;
