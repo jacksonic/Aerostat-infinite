@@ -2706,6 +2706,8 @@ interface DistantOceanColossus {
     uColSpotDir0: { value: THREE.Vector3 };
     uColSpotPos1: { value: THREE.Vector3 };
     uColSpotDir1: { value: THREE.Vector3 };
+    uColCenterPos: { value: THREE.Vector3 };
+    uColRightAxis: { value: THREE.Vector3 };
   };
   escorts: Array<{
     group: THREE.Group;
@@ -2739,31 +2741,35 @@ function buildDistantOceanColossus(
   const root = new THREE.Group();
   root.frustumCulled = false;
 
-  const spotBeamLength = 460;
-  const spotEndRadius = 76;
+  const spotBeamLength = 600;
+  const spotEndRadius = 99;
   const spotCosOuter = Math.cos(Math.atan2(spotEndRadius, spotBeamLength));
-  const spotCosInner = Math.cos(Math.atan2(32, spotBeamLength));
+  const spotCosInner = Math.cos(Math.atan2(42, spotBeamLength));
 
   const spotUniforms = {
     uColSpotPos0: { value: new THREE.Vector3() },
     uColSpotDir0: { value: new THREE.Vector3(1, 0, 0) },
     uColSpotPos1: { value: new THREE.Vector3() },
     uColSpotDir1: { value: new THREE.Vector3(-1, 0, 0) },
+    uColCenterPos: { value: new THREE.Vector3() },
+    uColRightAxis: { value: new THREE.Vector3(1, 0, 0) },
     uColSpotColor: { value: new THREE.Color(0xfff0cc) },
     uColSpotCosOuter: { value: spotCosOuter },
     uColSpotCosInner: { value: spotCosInner },
   };
 
   // Inject real per-pixel physical spotlight illumination (N·L diffuse + satin sheen +
-  // angular cone & distance attenuation) into the Colossus's own materials without adding
-  // global Scene SpotLights that would affect city shader compilation.
+  // angular cone & distance attenuation, cut off at the Colossus centerline) into the
+  // Colossus's own materials without adding global Scene SpotLights.
   const applyColossusSpotLighting = (mat: THREE.MeshLambertMaterial): void => {
-    mat.customProgramCacheKey = () => 'colossus_escort_spot_v1';
+    mat.customProgramCacheKey = () => 'colossus_escort_spot_v2';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uColSpotPos0 = spotUniforms.uColSpotPos0;
       shader.uniforms.uColSpotDir0 = spotUniforms.uColSpotDir0;
       shader.uniforms.uColSpotPos1 = spotUniforms.uColSpotPos1;
       shader.uniforms.uColSpotDir1 = spotUniforms.uColSpotDir1;
+      shader.uniforms.uColCenterPos = spotUniforms.uColCenterPos;
+      shader.uniforms.uColRightAxis = spotUniforms.uColRightAxis;
       shader.uniforms.uColSpotColor = spotUniforms.uColSpotColor;
       shader.uniforms.uColSpotCosOuter = spotUniforms.uColSpotCosOuter;
       shader.uniforms.uColSpotCosInner = spotUniforms.uColSpotCosInner;
@@ -2791,6 +2797,8 @@ function buildDistantOceanColossus(
           uniform vec3 uColSpotDir0;
           uniform vec3 uColSpotPos1;
           uniform vec3 uColSpotDir1;
+          uniform vec3 uColCenterPos;
+          uniform vec3 uColRightAxis;
           uniform vec3 uColSpotColor;
           uniform float uColSpotCosOuter;
           uniform float uColSpotCosInner;
@@ -2800,25 +2808,30 @@ function buildDistantOceanColossus(
           void addColossusSpot(
             vec3 spotPos,
             vec3 spotDir,
+            float sideSign,
             vec3 wPos,
             vec3 wNorm,
             vec3 viewDirW,
             inout vec3 outDiff,
             inout vec3 outSpec
           ) {
+            // Cut off strictly at the Colossus centerline plane so light never projects through
+            float signedSide = dot(wPos - uColCenterPos, uColRightAxis) * sideSign;
+            if (signedSide <= 0.0) return;
             vec3 toLight = spotPos - wPos;
             float dist = length(toLight);
             // Skip self-illumination on the emitting escort and fade out past beam range
-            if (dist < 22.0 || dist > 540.0) return;
+            if (dist < 22.0 || dist > 620.0) return;
             vec3 L = toLight / dist;
             float ndl = max(dot(wNorm, L), 0.0);
             if (ndl <= 0.0) return;
             float cosTheta = dot(-L, spotDir);
             float cone = smoothstep(uColSpotCosOuter, uColSpotCosInner, cosTheta);
             if (cone <= 0.0) return;
+            float centerFade = smoothstep(0.0, 6.0, signedSide);
             float distAtten = 1.0 / (1.0 + 0.000014 * dist * dist);
-            float rangeFade = smoothstep(540.0, 390.0, dist);
-            float atten = cone * distAtten * rangeFade;
+            float rangeFade = smoothstep(620.0, 460.0, dist);
+            float atten = cone * centerFade * distAtten * rangeFade;
             outDiff += uColSpotColor * (ndl * 3.8) * atten;
             vec3 H = normalize(L + viewDirW);
             float spec = pow(max(dot(wNorm, H), 0.0), 16.0);
@@ -2832,8 +2845,8 @@ function buildDistantOceanColossus(
           vec3 colV = normalize(cameraPosition - vColWorldPos);
           vec3 colSpotDiff = vec3(0.0);
           vec3 colSpotSpec = vec3(0.0);
-          addColossusSpot(uColSpotPos0, uColSpotDir0, vColWorldPos, colN, colV, colSpotDiff, colSpotSpec);
-          addColossusSpot(uColSpotPos1, uColSpotDir1, vColWorldPos, colN, colV, colSpotDiff, colSpotSpec);
+          addColossusSpot(uColSpotPos0, uColSpotDir0, -1.0, vColWorldPos, colN, colV, colSpotDiff, colSpotSpec);
+          addColossusSpot(uColSpotPos1, uColSpotDir1, 1.0, vColWorldPos, colN, colV, colSpotDiff, colSpotSpec);
           reflectedLight.directDiffuse += diffuseColor.rgb * colSpotDiff + colSpotSpec;`
         );
     };
@@ -2881,43 +2894,66 @@ function buildDistantOceanColossus(
     color: 0xffe8b0,
     fog: false,
   });
-  const spotBeamMat = new THREE.ShaderMaterial({
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vNormalView;
-      varying vec3 vViewPos;
-      void main() {
-        vUv = uv;
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vViewPos = -mvPos.xyz;
-        vNormalView = normalize(normalMatrix * normal);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: `
-      varying vec2 vUv;
-      varying vec3 vNormalView;
-      varying vec3 vViewPos;
-      void main() {
-        vec3 n = normalize(vNormalView);
-        vec3 v = normalize(vViewPos);
-        float edge = pow(abs(dot(n, v)), 1.9);
-        // CylinderGeometry uv.y = 1 at lamp end (z=0), 0 at far end (z=460)
-        float farFade = smoothstep(0.0, 0.36, vUv.y);
-        float lampFade = smoothstep(1.0, 0.985, vUv.y);
-        float axial = farFade * lampFade * (0.16 + 0.84 * pow(vUv.y, 1.65));
-        float alpha = edge * axial * 0.14;
-        if (alpha <= 0.002) discard;
-        vec3 col = vec3(0.95, 0.90, 0.74);
-        gl_FragColor = vec4(col, alpha);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    fog: false,
-  });
+  const createSpotBeamMat = (sideSign: number): THREE.ShaderMaterial => {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColCenterPos: spotUniforms.uColCenterPos,
+        uColRightAxis: spotUniforms.uColRightAxis,
+        uSideSign: { value: sideSign },
+        uBeamLength: { value: spotBeamLength },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewPos;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec4 wPos = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wPos.xyz;
+          vec4 mvPos = viewMatrix * wPos;
+          vViewPos = -mvPos.xyz;
+          vNormalView = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColCenterPos;
+        uniform vec3 uColRightAxis;
+        uniform float uSideSign;
+        uniform float uBeamLength;
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewPos;
+        varying vec3 vWorldPos;
+        void main() {
+          // Cut off volumetric beam strictly at the Colossus centerline plane (x = 0)
+          float signedSide = dot(vWorldPos - uColCenterPos, uColRightAxis) * uSideSign;
+          if (signedSide <= 0.0) discard;
+          float centerFade = smoothstep(0.0, 18.0, signedSide);
+          vec3 n = normalize(vNormalView);
+          vec3 v = normalize(vViewPos);
+          float edge = pow(abs(dot(n, v)), 1.9);
+          // CylinderGeometry uv.y = 1 at lamp end (z=0), 0 at far end (z=uBeamLength)
+          float distFromLamp = (1.0 - vUv.y) * uBeamLength;
+          float distFade = 1.0 / (1.0 + 0.000018 * distFromLamp * distFromLamp);
+          float farFade = smoothstep(0.0, 0.14, vUv.y);
+          float lampFade = smoothstep(1.0, 0.988, vUv.y);
+          float alpha = edge * centerFade * distFade * farFade * lampFade * 0.14;
+          if (alpha <= 0.002) discard;
+          vec3 col = vec3(0.95, 0.90, 0.74);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    sharedMats.push(mat);
+    return mat;
+  };
   sharedMats.push(
     hullMat,
     darkTrimMat,
@@ -2925,8 +2961,7 @@ function buildDistantOceanColossus(
     windowGlowMat,
     redBeaconMat,
     greenBeaconMat,
-    whiteBeaconMat,
-    spotBeamMat
+    whiteBeaconMat
   );
 
   const registerMesh = (mesh: THREE.Mesh): THREE.Mesh => {
@@ -3145,7 +3180,7 @@ function buildDistantOceanColossus(
     eg.add(eNose, eTail);
     blinkingBeacons.push(eTail);
 
-    const beamMesh = registerMesh(new THREE.Mesh(spotBeamGeo, spotBeamMat));
+    const beamMesh = registerMesh(new THREE.Mesh(spotBeamGeo, createSpotBeamMat(spec.sideSign)));
     beamMesh.renderOrder = 2;
     root.add(beamMesh);
 
@@ -3176,6 +3211,8 @@ function buildDistantOceanColossus(
       uColSpotDir0: spotUniforms.uColSpotDir0,
       uColSpotPos1: spotUniforms.uColSpotPos1,
       uColSpotDir1: spotUniforms.uColSpotDir1,
+      uColCenterPos: spotUniforms.uColCenterPos,
+      uColRightAxis: spotUniforms.uColRightAxis,
     },
     escorts,
     blinkingBeacons,
@@ -4068,6 +4105,9 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       );
       oceanColossus.group.updateMatrixWorld(false);
       const colossusWorldMatrix = oceanColossus.group.matrixWorld;
+      const cm = colossusWorldMatrix.elements;
+      oceanColossus.spotUniforms.uColCenterPos.value.set(cm[12], cm[13], cm[14]);
+      oceanColossus.spotUniforms.uColRightAxis.value.set(cm[0], cm[1], cm[2]).normalize();
 
       for (let e = 0; e < oceanColossus.escorts.length; e++) {
         const esc = oceanColossus.escorts[e];
