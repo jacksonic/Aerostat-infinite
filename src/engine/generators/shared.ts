@@ -788,12 +788,12 @@ function isCountryElevatedBlock(seed: number, bx: number, bz: number): boolean {
 }
 
 /**
- * Deterministic elevation offset [0.0, 2.0] meters for country blocks (farm & village).
+ * Deterministic elevation offset [0.0, 4.0] meters for country blocks (farm & village).
  * Returns 0 for downtown, midtown, waterfront, beach-adjacent blocks, and West Rail corridor.
  */
 export function getCountryBlockElevation(seed: number, bx: number, bz: number): number {
   if (!isCountryElevatedBlock(seed, bx, bz)) return 0;
-  // Blend broad rolling-hill waves with per-block hash variance for natural 0..2m countryside relief
+  // Blend broad rolling-hill waves with per-block hash variance for natural 0..4m countryside relief
   const seedPhaseA = ((seed & 0xfff) / 4095) * Math.PI * 2;
   const seedPhaseB = (((seed >>> 12) & 0xfff) / 4095) * Math.PI * 2;
   const wave =
@@ -801,8 +801,7 @@ export function getCountryBlockElevation(seed: number, bx: number, bz: number): 
     0.32 * Math.sin(bx * 0.42 + bz * 0.31 + seedPhaseA) +
     0.18 * Math.cos(bx * 0.23 - bz * 0.49 + seedPhaseB);
   const hashN = (hashCoords(seed, bx, bz, 8821) & 0xffff) / 65535;
-  const h = THREE.MathUtils.clamp(wave * 0.58 + hashN * 0.42, 0, 1) * 2.0;
-  // Keep gentle ramp-in right at the midtown-country boundary so roads never jump abruptly
+  const h = THREE.MathUtils.clamp(wave * 0.58 + hashN * 0.42, 0, 1) * 4.0;
   return Math.round(h * 100) / 100;
 }
 
@@ -864,8 +863,8 @@ function smoothstep01(t: number): number {
 /**
  * Continuous C1 country terrain height at any world (wx, wz):
  * - Flat plateau at blockY inside [-29, +29]
- * - Smooth embankment hill across [29.0 .. 31.8] evening out blockY to the road height
- * - Flat road carriageway across [31.8 .. 35.0+] at the exact average of adjoining blocks
+ * - Smooth embankment hill across [29.0 .. 32.2] evening out blockY to the road height
+ * - Flat road carriageway across [32.2 .. 35.0+] at the exact average of adjoining blocks
  * - Gentle 9m smoothstep hill across [26.0 .. 35.0] approaching 4-way intersections
  * Guaranteed bit-for-bit continuous across ±35 wobbly country block edges!
  */
@@ -909,8 +908,8 @@ export function getCountryTerrainHeightAt(seed: number, wx: number, wz: number):
   const hRoadZ = lz < 0 ? hN : hS;
   const hCorner = lx < 0 ? (lz < 0 ? hNW : hSW) : (lz < 0 ? hNE : hSE);
 
-  const tx = smoothstep01((ax - 29.0) / 2.8);
-  const tz = smoothstep01((az - 29.0) / 2.8);
+  const tx = smoothstep01((ax - 29.0) / 3.2);
+  const tz = smoothstep01((az - 29.0) / 3.2);
   const ixT = smoothstep01((ax - 26.0) / 9.0);
   const izT = smoothstep01((az - 26.0) / 9.0);
 

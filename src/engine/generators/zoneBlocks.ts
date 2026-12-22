@@ -580,8 +580,8 @@ export function createZoneBlocksGenerator(
   ): THREE.BufferGeometry => {
     const half = GRID_STEP * 0.5; // 35.0
     const segs = Math.round(GRID_STEP / 2); // 35 segments of 2.0m per side
-    // 5 radial rings: plateau inner (26.5) -> plateau edge (29.0) -> mid-hill (30.4) -> road shoulder (31.8) -> wobbly seam (35.0+w)
-    const fixedRingHalves = [26.5, 29.0, 30.4, 31.8];
+    // 7 radial rings: plateau inner (26.5) -> plateau edge (29.0) -> fine hill steps (29.8, 30.6, 31.4) -> road shoulder (32.2) -> wobbly seam (35.0+w)
+    const fixedRingHalves = [26.5, 29.0, 29.8, 30.6, 31.4, 32.2];
     const rings: Array<Array<[number, number]>> = fixedRingHalves.map(() => []);
     const outerRing: Array<[number, number]> = [];
 
@@ -697,7 +697,7 @@ export function createZoneBlocksGenerator(
     const innerHalf = 25.0;
     const segs = Math.round(BLOCK_SIZE / 2); // 29 segments of 2.0m per side
     const topOff = 0.045;
-    const skirtOff = 0.002;
+    const skirtOff = 0.010;
     const skirtOut = 0.22;
 
     const getShoulderWobble = (side: number, i: number): number => {
@@ -3353,8 +3353,9 @@ export function createZoneBlocksGenerator(
         pushStaticBoxCaster(staticCasters, cx, cz, 0, hx, hy, hz, 1.85, 1.05, 1.15, 0, ry, 0);
       }
       // Dirt farm track from south meadow edge (+28.98) to barn yard + south gate truck loading apron
+      // (apron bottom 0.082 strictly above plowedSoilMat top 0.080 -> zero coplanar z-fighting!)
       addBox(5.2, 0.024, 27.96, -14.0, 0.058, 15.0, dirtRoadMat);
-      addBox(5.4, 0.024, 16.5, 0, 0.068, 20.72, dirtRoadMat);
+      addBox(5.4, 0.024, 16.5, 0, 0.094, 20.72, dirtRoadMat);
     } else if (farmType === 1) {
       // ARCHETYPE 1: Tilled Row-Crop Corn & Vegetable Farm + Tool Shed + Farm Truck
       blockLabel = 'Row-Crop Corn & Vegetable Farm';
