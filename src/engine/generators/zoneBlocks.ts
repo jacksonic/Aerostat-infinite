@@ -909,23 +909,39 @@ export function createZoneBlocksGenerator(
     );
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
-    const chimBlkX = lx + chimX * cosY + chimZ * sinY;
-    const chimBlkZ = lz - chimX * sinY + chimZ * cosY;
-    pushStaticBoxCaster(
-      staticCasters,
-      cx,
-      cz,
-      rotSteps,
-      chimBlkX,
-      baseY + chimBaseY + chimH * 0.5,
-      chimBlkZ,
-      0.92,
-      chimH,
-      0.92,
-      0,
-      yaw,
-      0
-    );
+    const pushHouseCaster = (
+      hx: number,
+      hy: number,
+      hz: number,
+      bw: number,
+      bh: number,
+      bd: number,
+      rx = 0
+    ) => {
+      const blkX = lx + hx * cosY + hz * sinY;
+      const blkZ = lz - hx * sinY + hz * cosY;
+      pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, blkX, baseY + hy, blkZ, bw, bh, bd, rx, yaw, 0);
+    };
+
+    // Chimney shadow caster
+    pushHouseCaster(chimX, chimBaseY + chimH * 0.5, chimZ, 0.92, chimH, 0.92);
+
+    // Front porch deck, posts, railings, and sloped roof shadow casters
+    pushHouseCaster(0, foundH * 0.5, porchZ, porchW, foundH, porchD);
+    pushHouseCaster(0, foundH + postH + 0.18, porchZ, porchW + 0.46, 0.18, porchD + 0.52, 0.18);
+    for (const px of [-porchW * 0.46, -0.98, 0.98, porchW * 0.46]) {
+      pushHouseCaster(px, foundH + postH * 0.5 + 0.01, porchFrontZ - 0.14, 0.16, postH, 0.16);
+    }
+    for (const sgn of [-1, 1] as const) {
+      const rx = sgn * (1.0 + sideRailLen * 0.5);
+      pushHouseCaster(rx, foundH + 0.82, porchFrontZ - 0.14, sideRailLen, 0.1, 0.12);
+      pushHouseCaster(sgn * (porchW * 0.46), foundH + 0.81, porchZ - 0.09, 0.12, 0.1, porchD - 0.34);
+    }
+
+    // Front flowerbed garden planters & foliage shadow casters
+    for (const sgn of [-1, 1] as const) {
+      pushHouseCaster(sgn * flowerX, 0.28, flowerZ, 1.4, 0.54, 0.48);
+    }
   }
 
   /**

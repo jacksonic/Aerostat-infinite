@@ -418,6 +418,13 @@ export function createWaterfrontGenerator(
 
         colliders.push(localBoxToWorldAABB(cx, cz, 0, lx, hz + 0.8, hw * 0.5 + 0.2, hd * 0.5 + 1.4, roofBaseY + rH, 0.1));
         pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 3.4, hz, hw, hh + 0.8, hd);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 0.46, hz + hd * 0.5 + 1.2, hw - 0.8, 0.65, 2.4);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 3.62, hz + hd * 0.5 + 1.35, hw - 0.3, 0.18, 2.8, 0.16, 0, 0);
+        for (const pOff of [-4.2, -1.2, 1.2, 4.2]) {
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, lx + pOff, 2.1, hz + hd * 0.5 + 2.25, 0.16, 2.65, 0.16);
+        }
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx - 3.2, 0.3, hz + hd * 0.5 + 2.9, 2.4, 0.32, 0.65);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx + 3.2, 0.3, hz + hd * 0.5 + 2.9, 2.4, 0.32, 0.65);
         if (hi === 1) {
           pushLightAnchor(lightAnchors, cx, cz, 0, lx, 3.2, hz + hd * 0.5 + 1.8, 0xffcc7e, 11, 20, 1.6, rng() * 6.28, false);
         }
