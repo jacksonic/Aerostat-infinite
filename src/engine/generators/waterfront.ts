@@ -749,7 +749,49 @@ export function createWaterfrontGenerator(
       tmpGeos.push(wetSandGeo);
       bakeGroup.add(new THREE.Mesh(wetSandGeo, coastWetSandMat));
 
-      // Animated Lapping-Wave Swash Ribbon (translucent moonlit coastal water + frothy surf washing up & down the wiggling sand!)
+      // Continuous Inshore Ocean Water Surface (extends real oceanWater north into the sloping beach sand
+      // so the waterline physically intersects through every wiggling cove and curve at y = -2.2!)
+      const zWaterNorth = 10.0;
+      const zWaterSouth = 33.02;
+      const waterSegsX = Math.max(8, Math.round(beachW / 8.0));
+      const waterSegsZ = 4;
+      const waterPositions: number[] = [];
+      const waterNormals: number[] = [];
+      const waterUvs: number[] = [];
+      const waterIndices: number[] = [];
+      for (let iz = 0; iz <= waterSegsZ; iz++) {
+        const lz = THREE.MathUtils.lerp(zWaterNorth, zWaterSouth, iz / waterSegsZ);
+        const wz = cz + lz;
+        for (let ix = 0; ix <= waterSegsX; ix++) {
+          const lx = THREE.MathUtils.lerp(beachStartX, beachEndX, ix / waterSegsX);
+          const wx = cx + lx;
+          waterPositions.push(lx, COUNTRY_BEACH_WATER_Y, lz);
+          waterNormals.push(0, 1, 0);
+          // Match oceanMesh PlaneGeometry(1750, 960) world UV scale for seamless oceanBumpTex continuity
+          waterUvs.push(wx / 1750.0, -wz / 960.0);
+        }
+      }
+      const waterCols = waterSegsX + 1;
+      for (let iz = 0; iz < waterSegsZ; iz++) {
+        for (let ix = 0; ix < waterSegsX; ix++) {
+          const a = iz * waterCols + ix;
+          const b = (iz + 1) * waterCols + ix;
+          const c = (iz + 1) * waterCols + (ix + 1);
+          const d = iz * waterCols + (ix + 1);
+          waterIndices.push(a, b, c, a, c, d);
+        }
+      }
+      const beachWaterGeo = new THREE.BufferGeometry();
+      beachWaterGeo.setAttribute('position', new THREE.Float32BufferAttribute(waterPositions, 3));
+      beachWaterGeo.setAttribute('normal', new THREE.Float32BufferAttribute(waterNormals, 3));
+      beachWaterGeo.setAttribute('uv', new THREE.Float32BufferAttribute(waterUvs, 2));
+      beachWaterGeo.setIndex(waterIndices);
+      const beachWaterMesh = new THREE.Mesh(beachWaterGeo, mats.oceanWater);
+      beachWaterMesh.castShadow = false;
+      beachWaterMesh.receiveShadow = false;
+      surfaceGroup.add(beachWaterMesh);
+
+      // Animated Lapping-Wave Swash Ribbon (translucent swash + frothy surf washing up & down the curved waterline!)
       const surfPositions: number[] = [];
       const surfUvs: number[] = [];
       const surfIndices: number[] = [];
@@ -758,17 +800,17 @@ export function createWaterfrontGenerator(
         const lx = THREE.MathUtils.lerp(beachStartX, beachEndX, i / beachSegs);
         const wx = cx + lx;
         const prof = getCountryBeachProfile(wx, bx, bz);
-        const zTopSwash = prof.zWaterline - 6.2;
+        const zTopSwash = prof.zWaterline - 5.5;
         const zWater = prof.zWaterline;
-        const zSea = prof.zSea;
+        const zSurfOuter = prof.zWaterline + 5.5;
         for (let r = 0; r < surfRows; r++) {
-          const v = r / (surfRows - 1); // 0 = upper swash reach, 0.5 = waterline, 1.0 = deep ocean seam
+          const v = r / (surfRows - 1); // 0 = upper swash reach, 0.5 = waterline, 1.0 = outer surf fade
           const lz =
             v <= 0.5
               ? THREE.MathUtils.lerp(zTopSwash, zWater, v * 2.0)
-              : THREE.MathUtils.lerp(zWater, zSea, (v - 0.5) * 2.0);
+              : THREE.MathUtils.lerp(zWater, zSurfOuter, (v - 0.5) * 2.0);
           const sandY = evalCountryBeachY(wx, lz, bx, bz);
-          const y = Math.max(COUNTRY_BEACH_WATER_Y + 0.035, sandY + 0.055);
+          const y = Math.max(COUNTRY_BEACH_WATER_Y + 0.035, sandY + 0.045);
           surfPositions.push(lx, y, lz);
           surfUvs.push(wx, v);
         }

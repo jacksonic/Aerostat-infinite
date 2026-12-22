@@ -3723,8 +3723,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        // Soft seafoam wash right along seawall edge (z ~ 105) + subtle wave-crest lift (no specular)
-        float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0));
+        // Soft seafoam wash right along downtown/midtown seawall edge (z ~ 105), masked off in country beaches
+        float hasSeawall = 1.0 - smoothstep(2838.0, 2846.0, abs(vOceanWorldPos.x));
+        float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0)) * hasSeawall;
         float foamPulse = 0.65 + 0.35 * sin(vOceanWorldPos.x * 0.32 - uOceanTime * 1.9);
         float foam = seawallBand * foamPulse * 0.28;
         totalEmissiveRadiance += vec3(0.18, 0.26, 0.34) * (vOceanCrest * 0.08) + vec3(0.24, 0.32, 0.38) * foam;`
@@ -3803,7 +3804,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         vec3 halfV = normalize(moonDirW + viewDirW);
         float moonGlint = pow(max(dot(microN, halfV), 0.0), 42.0) * 0.42;
         float glintSparkle = smoothstep(0.62, 0.98, facet) * pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 10.0) * 0.24;
-        float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0));
+        float hasSeawall = 1.0 - smoothstep(2838.0, 2846.0, abs(vOceanWorldPos.x));
+        float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0)) * hasSeawall;
         float foamPulse = 0.65 + 0.35 * sin(vOceanWorldPos.x * 0.32 - uOceanTime * 1.9);
         float foam = seawallBand * foamPulse * 0.28;
         totalEmissiveRadiance += vec3(0.18, 0.26, 0.34) * (moonGlint + glintSparkle + vOceanCrest * 0.06) + vec3(0.24, 0.32, 0.38) * foam;`
@@ -3924,9 +3926,10 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
           float totalFoam = clamp(foamLace * (0.68 + 0.32 * incomingA) + ripple2, 0.0, 0.96);
           vec3 col = mix(waterCol + vec3(glint * 0.85, glint * 0.92, glint), foamCol, totalFoam);
 
-          float alpha = waterMask * mix(0.55, 0.95, deepDepth);
-          alpha = max(alpha, totalFoam * 0.90);
-          alpha *= (1.0 - smoothstep(0.95, 1.0, t) * 0.20);
+          // Fade smoothly to 0 at seaward edge so swash blends seamlessly onto the real oceanWater plane
+          float seaFade = 1.0 - smoothstep(0.58, 1.0, t);
+          float swashWaterAlpha = waterMask * (1.0 - smoothstep(0.46, 0.72, t)) * 0.52;
+          float alpha = max(swashWaterAlpha, totalFoam * 0.92) * seaFade;
 
           if (alpha < 0.01) discard;
           gl_FragColor = vec4(col, alpha);
