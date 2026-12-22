@@ -3836,7 +3836,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
         {
-          uOceanTime: oceanTimeUniform,
+          uOceanTime: { value: 0 },
         },
       ]),
       vertexShader: `
@@ -3849,10 +3849,10 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
           vSurfUv = uv;
           vec3 pos = position;
           vec4 wp = modelMatrix * vec4(pos, 1.0);
-          float seaWeight = smoothstep(0.42, 0.88, uv.y);
+          float seaWeight = smoothstep(0.38, 0.85, uv.y);
           float swell =
-            sin(wp.x * 0.14 + wp.z * 0.21 - uOceanTime * 0.92) * 0.065 +
-            sin(-wp.x * 0.23 + wp.z * 0.18 - uOceanTime * 1.18) * 0.042;
+            sin(wp.x * 0.14 + wp.z * 0.21 - uOceanTime * 1.15) * 0.08 +
+            sin(-wp.x * 0.23 + wp.z * 0.18 - uOceanTime * 1.45) * 0.05;
           pos.y += swell * seaWeight;
           vec4 wp2 = modelMatrix * vec4(pos, 1.0);
           vSurfWorldPos = wp2.xyz;
@@ -3887,48 +3887,46 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
           float wx = vSurfUv.x;
           float t = vSurfUv.y; // 0 = upper swash reach, 0.5 = waterline, 1.0 = deep ocean seam
 
-          // Slow diagonal rhythmic lapping swash along the wiggling shoreline
-          float phaseA = uOceanTime * 1.12 + wx * 0.045 + sin(wx * 0.11) * 0.85;
+          // Rhythmic lapping swash rolling diagonally up & down the wiggling sandy beach
+          float phaseA = uOceanTime * 1.35 + wx * 0.065 + sin(wx * 0.16) * 0.9;
           float surgeA = 0.5 + 0.5 * sin(phaseA);
-          float incomingA = 0.5 + 0.5 * cos(phaseA); // brighter foam while advancing up sand
+          float incomingA = 0.5 + 0.5 * cos(phaseA);
 
-          float phaseB = uOceanTime * 0.84 - wx * 0.032 + 2.1;
+          float phaseB = uOceanTime * 0.95 - wx * 0.045 + 2.3;
           float surgeB = 0.5 + 0.5 * sin(phaseB);
 
-          // Wave leading edge advances up to t ~ 0.14 and recedes back to t ~ 0.50
-          float lace = (surfNoise(vec2(wx * 0.42, uOceanTime * 0.35)) - 0.5) * 0.075;
-          float waveFront = 0.48 - surgeA * 0.30 - surgeB * 0.06 + lace;
+          // Wave leading edge washes well up the wet sand (t ~ 0.08) and recedes smoothly (t ~ 0.52)
+          float lace = (surfNoise(vec2(wx * 0.45, uOceanTime * 0.42)) - 0.5) * 0.07;
+          float waveFront = 0.50 - surgeA * 0.36 - surgeB * 0.07 + lace;
 
-          // Subtle wet-sand water sheet behind the advancing wave front
-          float waterMask = smoothstep(waveFront - 0.035, waveFront + 0.045, t);
-          // Seaward edge blends smoothly into the main ocean mesh
-          float deepDepth = smoothstep(0.45, 0.96, t);
+          // Translucent water sheet behind the advancing wave front
+          float waterMask = smoothstep(waveFront - 0.03, waveFront + 0.04, t);
+          float deepDepth = smoothstep(0.42, 0.94, t);
 
-          // Lacy frothy foam ribbon along the leading wave edge
-          float fineFoam = surfNoise(vec2(wx * 1.55, t * 14.0 - uOceanTime * 0.9));
-          float foamBand = exp(-pow((t - (waveFront + 0.025)) / 0.055, 2.0));
-          float foamLace = foamBand * smoothstep(0.28, 0.78, fineFoam + incomingA * 0.28);
+          // Crisp lacy moonlit sea-foam crest along the leading lapping edge
+          float fineFoam = surfNoise(vec2(wx * 1.6, t * 14.0 - uOceanTime * 1.1));
+          float foamBand = exp(-pow((t - (waveFront + 0.025)) / 0.062, 2.0));
+          float foamLace = foamBand * smoothstep(0.18, 0.72, fineFoam + incomingA * 0.35);
 
-          // Secondary gentle trailing ripple line
-          float wave2Pos = waveFront + 0.20 + 0.04 * sin(wx * 0.18 - uOceanTime * 1.4);
-          float ripple2 = exp(-pow((t - wave2Pos) / 0.032, 2.0)) *
-            smoothstep(0.42, 0.85, surfNoise(vec2(wx * 1.2, t * 10.0 + uOceanTime * 0.6))) * 0.52;
+          // Secondary rolling wave crest trailing behind the primary swash
+          float wave2Pos = waveFront + 0.24 + 0.045 * sin(wx * 0.22 - uOceanTime * 1.65);
+          float ripple2 = exp(-pow((t - wave2Pos) / 0.042, 2.0)) *
+            smoothstep(0.32, 0.80, surfNoise(vec2(wx * 1.25, t * 11.0 + uOceanTime * 0.75))) * 0.68;
 
-          // Moonlit shallow-to-deep coastal teal water + specular ripple glint
-          vec3 shallowCol = vec3(0.11, 0.24, 0.31);
-          vec3 deepCol = vec3(0.05, 0.12, 0.18);
+          // Moonlit shallow-to-deep coastal teal water + silvery moonlight ripple glint
+          vec3 shallowCol = vec3(0.12, 0.28, 0.37);
+          vec3 deepCol = vec3(0.05, 0.13, 0.20);
           vec3 waterCol = mix(shallowCol, deepCol, deepDepth);
 
-          float glint = pow(max(0.0, sin(wx * 0.85 + vSurfWorldPos.z * 1.1 - uOceanTime * 1.7)), 6.0) * 0.14 * waterMask;
-          vec3 foamCol = vec3(0.68, 0.79, 0.86);
+          float glint = pow(max(0.0, sin(wx * 0.85 + vSurfWorldPos.z * 1.15 - uOceanTime * 2.0)), 5.0) * 0.22 * waterMask;
+          vec3 foamCol = vec3(0.84, 0.92, 0.98);
 
-          float totalFoam = clamp(foamLace * (0.55 + 0.45 * incomingA) + ripple2, 0.0, 0.92);
-          vec3 col = mix(waterCol + vec3(glint * 0.8, glint * 0.9, glint), foamCol, totalFoam);
+          float totalFoam = clamp(foamLace * (0.68 + 0.32 * incomingA) + ripple2, 0.0, 0.96);
+          vec3 col = mix(waterCol + vec3(glint * 0.85, glint * 0.92, glint), foamCol, totalFoam);
 
-          float alpha = waterMask * mix(0.42, 0.92, deepDepth);
-          alpha = max(alpha, totalFoam * 0.78);
-          // Soft feather at the extreme seaward seam so it never creates a hard line
-          alpha *= (1.0 - smoothstep(0.96, 1.0, t) * 0.25);
+          float alpha = waterMask * mix(0.55, 0.95, deepDepth);
+          alpha = max(alpha, totalFoam * 0.90);
+          alpha *= (1.0 - smoothstep(0.95, 1.0, t) * 0.20);
 
           if (alpha < 0.01) discard;
           gl_FragColor = vec4(col, alpha);
@@ -3937,6 +3935,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       `,
     })
   );
+  // Share the live oceanTimeUniform object directly (UniformsUtils.merge deep-clones uniform wrappers!)
+  beachSurf.uniforms.uOceanTime = oceanTimeUniform;
 
   const setWaterShaderMode = (mode: WaterShaderMode): void => {
     waterShaderMode = mode;

@@ -105,12 +105,12 @@ const COUNTRY_BEACH_WATER_Y = -2.2;
 const COUNTRY_BEACH_WET_Y = -1.35;
 const COUNTRY_BEACH_SEA_Y = -2.68;
 
-/** Continuous world-X shoreline wiggle (±4.8m) so adjacent country beach blocks flow seamlessly. */
+/** Continuous world-X shoreline wiggle (±6.5m with visible coves & scallops) seamless across adjacent beach blocks. */
 export function getCountryBeachShoreWiggle(wx: number): number {
   return (
-    Math.sin(wx * 0.055) * 2.6 +
-    Math.sin(wx * 0.125 + 1.4) * 1.45 +
-    Math.cos(wx * 0.23 - 0.8) * 0.75
+    Math.sin(wx * 0.085) * 3.1 +
+    Math.sin(wx * 0.24 + 1.4) * 2.2 +
+    Math.cos(wx * 0.52 - 0.8) * 1.1
   );
 }
 
@@ -131,10 +131,10 @@ function getCountryBeachProfile(
   }
   const w = getCountryBeachShoreWiggle(wx) * taper;
   return {
-    zBluff: -12.0 + w * 0.68,
-    zWet: 12.0 + w * 0.90,
-    zWaterline: 26.5 + w,
-    zSea: 36.8,
+    zBluff: -12.0 + w * 0.72,
+    zWet: 10.5 + w * 0.92,
+    zWaterline: 23.5 + w,
+    zSea: 37.0,
   };
 }
 
@@ -688,7 +688,7 @@ export function createWaterfrontGenerator(
       // Sculpted Wiggling Country Shoreline (bluff grass, golden dry sand, wet tidal sand & animated lapping-wave surf!)
       const beachStartX = beachCenterX - beachW * 0.5;
       const beachEndX = beachCenterX + beachW * 0.5;
-      const beachSegs = Math.max(16, Math.round(beachW / 2.0));
+      const beachSegs = Math.max(24, Math.round(beachW / 1.5));
 
       const buildBeachStripGeo = (
         zNearFn: (wx: number) => number,
@@ -758,7 +758,7 @@ export function createWaterfrontGenerator(
         const lx = THREE.MathUtils.lerp(beachStartX, beachEndX, i / beachSegs);
         const wx = cx + lx;
         const prof = getCountryBeachProfile(wx, bx, bz);
-        const zTopSwash = prof.zWaterline - 4.8;
+        const zTopSwash = prof.zWaterline - 6.2;
         const zWater = prof.zWaterline;
         const zSea = prof.zSea;
         for (let r = 0; r < surfRows; r++) {
@@ -768,7 +768,7 @@ export function createWaterfrontGenerator(
               ? THREE.MathUtils.lerp(zTopSwash, zWater, v * 2.0)
               : THREE.MathUtils.lerp(zWater, zSea, (v - 0.5) * 2.0);
           const sandY = evalCountryBeachY(wx, lz, bx, bz);
-          const y = Math.max(COUNTRY_BEACH_WATER_Y + 0.025, sandY + 0.036);
+          const y = Math.max(COUNTRY_BEACH_WATER_Y + 0.035, sandY + 0.055);
           surfPositions.push(lx, y, lz);
           surfUvs.push(wx, v);
         }
