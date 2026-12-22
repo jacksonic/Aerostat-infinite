@@ -2936,10 +2936,11 @@ function buildDistantOceanColossus(
           float edge = pow(abs(dot(n, v)), 1.9);
           // CylinderGeometry uv.y = 1 at lamp end (z=0), 0 at far end (z=uBeamLength)
           float distFromLamp = (1.0 - vUv.y) * uBeamLength;
-          float distFade = 1.0 / (1.0 + 0.000018 * distFromLamp * distFromLamp);
-          float farFade = smoothstep(0.0, 0.14, vUv.y);
+          // Attenuate twice as fast in distance (2x effective range falloff) so the haze beam dissolves naturally in mid-air
+          float distFade = 1.0 / (1.0 + 0.000072 * distFromLamp * distFromLamp);
+          float airExtinction = smoothstep(260.0, 40.0, distFromLamp);
           float lampFade = smoothstep(1.0, 0.988, vUv.y);
-          float alpha = edge * centerFade * distFade * farFade * lampFade * 0.14;
+          float alpha = edge * centerFade * distFade * airExtinction * lampFade * 0.14;
           if (alpha <= 0.002) discard;
           vec3 col = vec3(0.95, 0.90, 0.74);
           gl_FragColor = vec4(col, alpha);
