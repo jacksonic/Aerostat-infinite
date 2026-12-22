@@ -442,7 +442,7 @@ export interface ExplorerTelemetry {
   districtLabel: string;
   bearingLabel: string;
   nearestLandmark: string;
-  nearestZeppelinDist: number;
+  unionStationDist: number;
   discoveredCount: number;
   totalSeenInWorld: number;
   flashlightOn: boolean;

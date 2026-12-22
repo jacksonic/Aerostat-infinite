@@ -130,11 +130,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span aria-hidden="true">·</span>
           <span>{telemetry.bearingLabel}</span>
           <span aria-hidden="true">·</span>
-          <span>
-            {telemetry.ridingAirship
-              ? 'Aboard Airship'
-              : `Airship ${telemetry.nearestZeppelinDist}m`}
-          </span>
+          <span>Union {telemetry.unionStationDist}m</span>
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] text-[#9A9284] font-mono-tabular drop-shadow">
           <span
@@ -155,14 +151,6 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span aria-hidden="true">·</span>
           <span className={!telemetry.highlightsEnabled ? 'text-[#D96B52]' : undefined}>
             Highlights: {highlightsStatusText}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className={telemetry.waterShaderMode !== 'waves' ? 'text-[#C89B54]' : undefined}>
-            Water: {waterModeLabel}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className={telemetry.fountainParticleScale < 0.99 ? 'text-[#C89B54]' : undefined}>
-            Fountains: {Math.round(telemetry.fountainParticleScale * 100)}%
           </span>
         </div>
       </div>

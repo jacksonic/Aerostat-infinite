@@ -4124,12 +4124,6 @@ export class ExplorationEngine {
     const addr = formatStreetAddress(bx, bz);
     const block = this.city.getBlockAt(this.playerPos.x, this.playerPos.z);
 
-    let nearestZepp = Infinity;
-    for (let i = 0; i < this.zeppelins.actors.length; i++) {
-      const d = this.zeppelins.actors[i].group.position.distanceTo(this.playerPos);
-      if (d < nearestZepp) nearestZepp = d;
-    }
-
     let landmarkLabel = block ? block.name : addr.district;
     if (this.ridingAirship) {
       landmarkLabel = this.airshipZoneLabel;
@@ -4525,7 +4519,7 @@ export class ExplorationEngine {
       districtLabel: addr.district,
       bearingLabel: getCompassBearing(this.yaw),
       nearestLandmark: landmarkLabel,
-      nearestZeppelinDist: this.ridingAirship ? 0 : Math.round(nearestZepp),
+      unionStationDist: Math.round(Math.hypot(this.playerPos.x, this.playerPos.z)),
       discoveredCount: this.discoveredIds.size,
       totalSeenInWorld: this.city.getAllArtifacts().length,
       flashlightOn: this.flashlightOn,

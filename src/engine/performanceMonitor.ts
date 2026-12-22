@@ -53,7 +53,7 @@ export class PerformanceMonitor {
 
   private smoothedFps = 60;
   private smoothedFrameTimeMs = 1000 / 60;
-  private highlightsMode: HighlightsMode = 'auto';
+  private highlightsMode: HighlightsMode = 'on';
   private highlightsEnabled = true;
   private fountainParticleScale = 1.0;
   private lastEmittedParticleScale = 1.0;
