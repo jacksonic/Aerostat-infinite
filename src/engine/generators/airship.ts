@@ -2699,6 +2699,267 @@ function buildZeppelinModel(
   return { group: root, propellers, searchlightGroup, navBeacon, walkLayout };
 }
 
+interface DistantOceanColossus {
+  group: THREE.Group;
+  escorts: Array<{
+    group: THREE.Group;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    phase: number;
+  }>;
+  blinkingBeacons: THREE.Mesh[];
+}
+
+function buildDistantOceanColossus(
+  sharedGeos: THREE.BufferGeometry[],
+  sharedMats: THREE.Material[]
+): DistantOceanColossus {
+  const root = new THREE.Group();
+  root.frustumCulled = false;
+
+  // Atmospheric night-haze materials with fog: false so the distant ocean airships
+  // remain clearly silhouetted over the horizon beyond the city's FogExp2 range.
+  const hullMat = new THREE.MeshLambertMaterial({
+    color: 0x4b5c76,
+    emissive: 0x182334,
+    emissiveIntensity: 0.65,
+    fog: false,
+  });
+  const darkTrimMat = new THREE.MeshLambertMaterial({
+    color: 0x263246,
+    emissive: 0x0e1624,
+    emissiveIntensity: 0.5,
+    fog: false,
+  });
+  const brassMat = new THREE.MeshLambertMaterial({
+    color: 0x9b7c4f,
+    emissive: 0x2d2110,
+    emissiveIntensity: 0.4,
+    fog: false,
+  });
+  const windowGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xffc870,
+    fog: false,
+  });
+  const redBeaconMat = new THREE.MeshBasicMaterial({
+    color: 0xff3b30,
+    fog: false,
+  });
+  const greenBeaconMat = new THREE.MeshBasicMaterial({
+    color: 0x34d366,
+    fog: false,
+  });
+  const whiteBeaconMat = new THREE.MeshBasicMaterial({
+    color: 0xffe8b0,
+    fog: false,
+  });
+  sharedMats.push(
+    hullMat,
+    darkTrimMat,
+    brassMat,
+    windowGlowMat,
+    redBeaconMat,
+    greenBeaconMat,
+    whiteBeaconMat
+  );
+
+  const registerMesh = (mesh: THREE.Mesh): THREE.Mesh => {
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    return mesh;
+  };
+
+  // Enormous Zeppelin: 5x diameter (maxRadius = 8.4 * 5 = 42m) & 10x length (halfLen = 38 * 10 = 380m)
+  const colossusHalfLen = 38 * 10;
+  const colossusMaxR = 8.4 * 5;
+
+  const hullPts: THREE.Vector2[] = [];
+  const profileSteps = 18;
+  for (let i = 0; i <= profileSteps; i++) {
+    const t = i / profileSteps; // 0 = stern (-Z), 1 = nose (+Z)
+    const u = t * 2 - 1;
+    // Streamlined Zeppelin envelope: fuller forward nose, gently tapered stern
+    const rFactor =
+      t < 0.55
+        ? Math.pow(Math.sin((t / 0.55) * (Math.PI * 0.5)), 0.78)
+        : Math.pow(Math.sin(((1 - t) / 0.45) * (Math.PI * 0.5)), 0.62);
+    const r = Math.max(0.01, colossusMaxR * rFactor);
+    hullPts.push(new THREE.Vector2(r, u * colossusHalfLen));
+  }
+  const colossusHullGeo = new THREE.LatheGeometry(hullPts, 16);
+  colossusHullGeo.rotateX(Math.PI / 2); // local +Z is nose
+  sharedGeos.push(colossusHullGeo);
+  root.add(registerMesh(new THREE.Mesh(colossusHullGeo, hullMat)));
+
+  // Subtle dark circumferential structural ring around the widest mid-hull section
+  const ringGeo = new THREE.TorusGeometry(colossusMaxR * 1.004, 1.4, 6, 16);
+  sharedGeos.push(ringGeo);
+  const ringMesh = registerMesh(new THREE.Mesh(ringGeo, darkTrimMat));
+  ringMesh.position.set(0, 0, colossusHalfLen * 0.1);
+  root.add(ringMesh);
+
+  // Brass nose cap & mooring cone at +Z
+  const noseCapGeo = new THREE.ConeGeometry(colossusMaxR * 0.34, 34, 12);
+  noseCapGeo.rotateX(Math.PI / 2);
+  sharedGeos.push(noseCapGeo);
+  const noseCap = registerMesh(new THREE.Mesh(noseCapGeo, brassMat));
+  noseCap.position.set(0, 0, colossusHalfLen - 6);
+  root.add(noseCap);
+
+  // 4 low-detail swept cruciform tail fins near stern
+  const finShape = new THREE.Shape();
+  finShape.moveTo(0, 0);
+  finShape.lineTo(105, 0);
+  finShape.lineTo(72, 46);
+  finShape.lineTo(6, 42);
+  finShape.closePath();
+  const finGeo = new THREE.ExtrudeGeometry(finShape, {
+    depth: 3.2,
+    bevelEnabled: false,
+    steps: 1,
+  });
+  finGeo.translate(0, 0, -1.6);
+  // Orient shape's +X along +Z (forward) and +Y radially outward
+  finGeo.rotateY(-Math.PI / 2);
+  sharedGeos.push(finGeo);
+
+  const finAngles = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+  for (let i = 0; i < finAngles.length; i++) {
+    const fin = registerMesh(new THREE.Mesh(finGeo, darkTrimMat));
+    fin.position.set(0, 0, -colossusHalfLen + 28);
+    fin.rotation.z = finAngles[i];
+    root.add(fin);
+  }
+
+  // Ventral observation gondola & keel slung beneath the hull
+  const gondolaGeo = new THREE.BoxGeometry(20, 14, 210);
+  sharedGeos.push(gondolaGeo);
+  const gondola = registerMesh(new THREE.Mesh(gondolaGeo, darkTrimMat));
+  gondola.position.set(0, -colossusMaxR - 4, 38);
+  root.add(gondola);
+
+  // Glowing amber window strips along port & starboard sides of the ventral gondola
+  const winStripGeo = new THREE.BoxGeometry(21.2, 3.6, 175);
+  sharedGeos.push(winStripGeo);
+  const winStrip = registerMesh(new THREE.Mesh(winStripGeo, windowGlowMat));
+  winStrip.position.set(0, -colossusMaxR - 3.5, 42);
+  root.add(winStrip);
+
+  // Secondary aft keel lights
+  const aftKeelWinGeo = new THREE.BoxGeometry(10, 2.8, 70);
+  sharedGeos.push(aftKeelWinGeo);
+  const aftKeelWin = registerMesh(new THREE.Mesh(aftKeelWinGeo, windowGlowMat));
+  aftKeelWin.position.set(0, -colossusMaxR * 0.92, -145);
+  root.add(aftKeelWin);
+
+  // 4 simple low-detail flanking engine nacelles
+  const nacelleGeo = new THREE.CylinderGeometry(4.2, 3.4, 28, 8);
+  nacelleGeo.rotateX(Math.PI / 2);
+  sharedGeos.push(nacelleGeo);
+  const nacellePositions: Array<[number, number, number]> = [
+    [-colossusMaxR * 0.88, -18, 85],
+    [colossusMaxR * 0.88, -18, 85],
+    [-colossusMaxR * 0.82, -16, -95],
+    [colossusMaxR * 0.82, -16, -95],
+  ];
+  for (let i = 0; i < nacellePositions.length; i++) {
+    const [nx, ny, nz] = nacellePositions[i];
+    const nac = registerMesh(new THREE.Mesh(nacelleGeo, darkTrimMat));
+    nac.position.set(nx, ny, nz);
+    root.add(nac);
+  }
+
+  // Navigation beacons (port red, starboard green, nose & blinking dorsal/stern beacons)
+  const beaconGeo = new THREE.SphereGeometry(3.2, 6, 6);
+  sharedGeos.push(beaconGeo);
+  const portBeacon = registerMesh(new THREE.Mesh(beaconGeo, redBeaconMat));
+  portBeacon.position.set(-colossusMaxR - 3, 0, 120);
+  const stbdBeacon = registerMesh(new THREE.Mesh(beaconGeo, greenBeaconMat));
+  stbdBeacon.position.set(colossusMaxR + 3, 0, 120);
+  const noseBeacon = registerMesh(new THREE.Mesh(beaconGeo, whiteBeaconMat));
+  noseBeacon.position.set(0, 0, colossusHalfLen + 11);
+  const dorsalBeacon = registerMesh(new THREE.Mesh(beaconGeo, redBeaconMat));
+  dorsalBeacon.position.set(0, colossusMaxR + 4, 20);
+  const sternBeacon = registerMesh(new THREE.Mesh(beaconGeo, whiteBeaconMat));
+  sternBeacon.position.set(0, 4, -colossusHalfLen - 4);
+  root.add(portBeacon, stbdBeacon, noseBeacon, dorsalBeacon, sternBeacon);
+
+  const blinkingBeacons: THREE.Mesh[] = [dorsalBeacon, sternBeacon];
+
+  // Two normal-sized, low-detail escort airships (halfLen = 38m, maxRadius = 8.4m)
+  const escortHalfLen = 38;
+  const escortMaxR = 8.4;
+  const escortPts: THREE.Vector2[] = [];
+  const escortSteps = 12;
+  for (let i = 0; i <= escortSteps; i++) {
+    const t = i / escortSteps;
+    const u = t * 2 - 1;
+    const rFactor =
+      t < 0.55
+        ? Math.pow(Math.sin((t / 0.55) * (Math.PI * 0.5)), 0.78)
+        : Math.pow(Math.sin(((1 - t) / 0.45) * (Math.PI * 0.5)), 0.62);
+    escortPts.push(new THREE.Vector2(Math.max(0.01, escortMaxR * rFactor), u * escortHalfLen));
+  }
+  const escortHullGeo = new THREE.LatheGeometry(escortPts, 12);
+  escortHullGeo.rotateX(Math.PI / 2);
+  const escortFinGeo = new THREE.BoxGeometry(0.8, 8.5, 13);
+  const escortGondolaGeo = new THREE.BoxGeometry(3.4, 3.0, 19);
+  const escortWinGeo = new THREE.BoxGeometry(3.8, 1.0, 15);
+  const escortBeaconGeo = new THREE.SphereGeometry(1.1, 6, 6);
+  sharedGeos.push(escortHullGeo, escortFinGeo, escortGondolaGeo, escortWinGeo, escortBeaconGeo);
+
+  const escortSpecs = [
+    { baseX: -145, baseY: -22, baseZ: 120, phase: 0.4 },
+    { baseX: 155, baseY: 26, baseZ: -85, phase: 3.1 },
+  ];
+  const escorts: DistantOceanColossus['escorts'] = [];
+
+  for (let i = 0; i < escortSpecs.length; i++) {
+    const spec = escortSpecs[i];
+    const eg = new THREE.Group();
+    eg.frustumCulled = false;
+    eg.position.set(spec.baseX, spec.baseY, spec.baseZ);
+
+    eg.add(registerMesh(new THREE.Mesh(escortHullGeo, hullMat)));
+
+    for (let f = 0; f < 4; f++) {
+      const eFin = registerMesh(new THREE.Mesh(escortFinGeo, darkTrimMat));
+      const ang = (f * Math.PI) / 2;
+      eFin.position.set(Math.sin(ang) * 4.5, Math.cos(ang) * 4.5, -escortHalfLen + 10);
+      eFin.rotation.z = -ang;
+      eg.add(eFin);
+    }
+
+    const eGond = registerMesh(new THREE.Mesh(escortGondolaGeo, darkTrimMat));
+    eGond.position.set(0, -escortMaxR - 1.1, 4);
+    eg.add(eGond);
+
+    const eWin = registerMesh(new THREE.Mesh(escortWinGeo, windowGlowMat));
+    eWin.position.set(0, -escortMaxR - 1.0, 4.5);
+    eg.add(eWin);
+
+    const eNose = registerMesh(new THREE.Mesh(escortBeaconGeo, whiteBeaconMat));
+    eNose.position.set(0, 0, escortHalfLen + 1.0);
+    const eTail = registerMesh(new THREE.Mesh(escortBeaconGeo, redBeaconMat));
+    eTail.position.set(0, 1.5, -escortHalfLen - 0.8);
+    eg.add(eNose, eTail);
+    blinkingBeacons.push(eTail);
+
+    root.add(eg);
+    escorts.push({
+      group: eg,
+      baseX: spec.baseX,
+      baseY: spec.baseY,
+      baseZ: spec.baseZ,
+      phase: spec.phase,
+    });
+  }
+
+  return { group: root, escorts, blinkingBeacons };
+}
+
 export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   const fleetGroup = new THREE.Group();
   const sharedGeos: THREE.BufferGeometry[] = [];
@@ -2852,6 +3113,11 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       });
     }
   });
+
+  // Distant enormous ocean Zeppelin + 2 normal-sized low-detail escorts:
+  // Added after fadeEntries so they are unaffected by local fleet catch-up fades and never cast shadows.
+  const oceanColossus = buildDistantOceanColossus(sharedGeos, sharedMats);
+  fleetGroup.add(oceanColossus.group);
 
   let lastAppliedOpacity = 1.0;
   const applyFleetOpacity = (alpha: number): void => {
@@ -3546,6 +3812,56 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       if (dist < nearestDistance) {
         nearestDistance = dist;
         nearestActor = a;
+      }
+    }
+
+    // Distant enormous ocean Zeppelin + 2 normal-sized low-detail escorts:
+    // Always rendered when on the surface (no frustum culling, no shadows, unaffected by fleet fade).
+    const showOceanColossus = renderEnabled && !hideAllSky;
+    oceanColossus.group.visible = showOceanColossus;
+    if (showOceanColossus) {
+      // Anchored far out over the ocean (+Z south of seawall); if the player travels far in the
+      // infinite world, clamp horizontal distance within 2800m while keeping it far offshore.
+      const baseOceanX = 0;
+      const baseOceanZ = 1650;
+      let cx = baseOceanX;
+      let cz = baseOceanZ;
+      const dxPlayer = cx - playerPos.x;
+      const dzPlayer = cz - playerPos.z;
+      const horizDist = Math.hypot(dxPlayer, dzPlayer);
+      if (horizDist > 2800) {
+        const pull = 2800 / horizDist;
+        cx = playerPos.x + dxPlayer * pull;
+        cz = Math.max(1500, playerPos.z + dzPlayer * pull);
+      }
+      const cy = 240 + Math.sin(elapsed * 0.14) * 3.5;
+      oceanColossus.group.position.set(cx, cy, cz);
+
+      // Pointing toward the city (-Z = Math.PI) and turning slowly from +45 deg to -45 deg over 3 minutes (180s)
+      const turnOffset = (Math.PI / 4) * Math.cos((elapsed / 180) * Math.PI);
+      oceanColossus.group.rotation.set(
+        Math.sin(elapsed * 0.09) * 0.008,
+        Math.PI + turnOffset,
+        Math.sin(elapsed * 0.11) * 0.012
+      );
+
+      for (let e = 0; e < oceanColossus.escorts.length; e++) {
+        const esc = oceanColossus.escorts[e];
+        esc.group.position.set(
+          esc.baseX + Math.sin(elapsed * 0.17 + esc.phase) * 6.0,
+          esc.baseY + Math.sin(elapsed * 0.28 + esc.phase) * 3.2,
+          esc.baseZ + Math.cos(elapsed * 0.15 + esc.phase) * 8.0
+        );
+        esc.group.rotation.set(
+          Math.sin(elapsed * 0.22 + esc.phase) * 0.018,
+          Math.sin(elapsed * 0.13 + esc.phase) * 0.04,
+          Math.cos(elapsed * 0.25 + esc.phase) * 0.025
+        );
+      }
+
+      const beaconOn = Math.sin(elapsed * 2.1) > -0.25;
+      for (let b = 0; b < oceanColossus.blinkingBeacons.length; b++) {
+        oceanColossus.blinkingBeacons[b].visible = beaconOn;
       }
     }
 

@@ -343,8 +343,11 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
   const uTime = { value: 0 };
   const uMoonDir = { value: normDir.clone() };
 
+  // Scale sky dome & lunar planes uniformly so distant ocean landmarks render cleanly in front of clouds/moon
+  const SKY_SCALE = 10;
+
   // 1. Atmospheric Silver Lunar Corona (renders behind lunar disc)
-  const coronaGeo = new THREE.PlaneGeometry(230, 230);
+  const coronaGeo = new THREE.PlaneGeometry(230 * SKY_SCALE, 230 * SKY_SCALE);
   const coronaMat = new THREE.ShaderMaterial({
     vertexShader: CORONA_VERT,
     fragmentShader: CORONA_FRAG,
@@ -359,14 +362,14 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
     toneMapped: true,
   });
   const coronaMesh = new THREE.Mesh(coronaGeo, coronaMat);
-  coronaMesh.position.copy(normDir).multiplyScalar(558);
+  coronaMesh.position.copy(normDir).multiplyScalar(558 * SKY_SCALE);
   coronaMesh.lookAt(0, 0, 0);
   coronaMesh.frustumCulled = false;
   coronaMesh.renderOrder = -30;
   group.add(coronaMesh);
 
   // 2. Full Moon Disc with procedural lunar maria, craters & Tycho ray system
-  const moonGeo = new THREE.PlaneGeometry(54, 54);
+  const moonGeo = new THREE.PlaneGeometry(54 * SKY_SCALE, 54 * SKY_SCALE);
   const moonMat = new THREE.ShaderMaterial({
     vertexShader: MOON_VERT,
     fragmentShader: MOON_FRAG,
@@ -380,14 +383,14 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
     toneMapped: true,
   });
   const moonMesh = new THREE.Mesh(moonGeo, moonMat);
-  moonMesh.position.copy(normDir).multiplyScalar(555);
+  moonMesh.position.copy(normDir).multiplyScalar(555 * SKY_SCALE);
   moonMesh.lookAt(0, 0, 0);
   moonMesh.frustumCulled = false;
   moonMesh.renderOrder = -20;
   group.add(moonMesh);
 
   // 3. Drifting Celestial Cloud Dome (inside moon radius so clouds pass in front & partly obscure it)
-  const cloudGeo = new THREE.SphereGeometry(525, 64, 36);
+  const cloudGeo = new THREE.SphereGeometry(525 * SKY_SCALE, 64, 36);
   const cloudMat = new THREE.ShaderMaterial({
     vertexShader: CLOUDS_VERT,
     fragmentShader: CLOUDS_FRAG,

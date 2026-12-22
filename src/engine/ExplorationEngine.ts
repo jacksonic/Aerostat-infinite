@@ -722,7 +722,7 @@ export class ExplorationEngine {
     this.scene.environmentIntensity = 0.20;
     pmremGenerator.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(64, width / height, 0.12, 780);
+    this.camera = new THREE.PerspectiveCamera(64, width / height, 0.12, 6500);
     this.camera.position.copy(this.playerPos);
 
     // Three-point outdoor atmospheric lighting
