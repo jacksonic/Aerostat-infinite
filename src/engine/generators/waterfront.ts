@@ -351,7 +351,31 @@ export function createWaterfrontGenerator(
     if (zone === 'midtown') {
       // MIDTOWN SHORELINE: Green coastal parkland + detailed seaside houses + esplanade railing (NO warehouses, NO piers!)
       if (hasSouthSubwayEntry) {
-        addGroundWithSubwayCutout(surfaceGroup, 7.6, 18.6, -24.6, -20.2);
+        // Cut out only the asphalt street plane for the south subway stairwell (no full-block sidewalk under the park grass!)
+        const hMinX = 7.6;
+        const hMaxX = 18.6;
+        const hMinZ = -24.6;
+        const hMaxZ = -20.2;
+        const sHalf = GRID_STEP / 2;
+        const addAsphaltStrip = (x0: number, x1: number, z0: number, z1: number) => {
+          const w = x1 - x0;
+          const d = z1 - z0;
+          if (w <= 0.01 || d <= 0.01) return;
+          const geo = new THREE.PlaneGeometry(w, d);
+          geo.rotateX(-Math.PI / 2);
+          const uv = geo.attributes.uv;
+          for (let i = 0; i < uv.count; i++) {
+            uv.setXY(i, uv.getX(i) * (w / GRID_STEP), uv.getY(i) * (d / GRID_STEP));
+          }
+          const mesh = new THREE.Mesh(geo, mats.asphalt);
+          mesh.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
+          mesh.receiveShadow = true;
+          surfaceGroup.add(mesh);
+        };
+        addAsphaltStrip(-sHalf, hMinX, -sHalf, sHalf);
+        addAsphaltStrip(hMaxX, sHalf, -sHalf, sHalf);
+        addAsphaltStrip(hMinX, hMaxX, -sHalf, hMinZ);
+        addAsphaltStrip(hMinX, hMaxX, hMaxZ, sHalf);
         pushSouthSubwaySurfaceCasters(staticCasters, cx, cz);
       } else {
         const street = new THREE.Mesh(streetPlaneGeo, mats.asphalt);
@@ -387,6 +411,16 @@ export function createWaterfrontGenerator(
         addBox(BLOCK_SIZE, 0.14, 5.0, 0, 0.07, -26.5, mats.sidewalk);
         addBox(BLOCK_SIZE, 0.14, 52.0, 0, 0.07, 2.0, coastLawnMat);
       } else {
+        // Sidewalk only along the north sidewalk & subway stairwell apron — strictly disjoint from the park grass!
+        const addSidewalkRect = (x0: number, x1: number, z0: number, z1: number) => {
+          addBox(x1 - x0, 0.14, z1 - z0, (x0 + x1) * 0.5, 0.07, (z0 + z1) * 0.5, mats.sidewalk, 0, 0, 0, BLOCK_SIZE);
+        };
+        addSidewalkRect(-29.0, -5.0, -29.0, -24.0);
+        addSidewalkRect(-5.0, 7.6, -29.0, -14.0);
+        addSidewalkRect(18.6, 29.0, -29.0, -14.0);
+        addSidewalkRect(7.6, 18.6, -29.0, -24.6);
+        addSidewalkRect(7.6, 18.6, -20.2, -14.0);
+
         addBox(24.0, 0.14, 52.0, -17.0, 0.07, 2.0, coastLawnMat);
         addBox(34.0, 0.14, 42.0, 12.0, 0.07, 7.0, coastLawnMat);
       }
