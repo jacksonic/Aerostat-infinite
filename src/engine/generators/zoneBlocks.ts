@@ -27,6 +27,7 @@ import {
   applyBoxWorldUVs,
   bakeGroupToParts,
   buildInstancedMeshFromMatrices,
+  classifyBlockKind,
   getLowriseRotSteps,
   isYellowMonorailBlock,
   isYellowMonorailNorthLoop,
@@ -511,15 +512,258 @@ export function createZoneBlocksGenerator(
   const unitBoxGeo = regGeo(new THREE.BoxGeometry(1, 1, 1));
   const unitCylGeo = regGeo(new THREE.CylinderGeometry(0.5, 0.5, 1, 7));
   const foliageBlobGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 0));
-  const countryGroundPlaneGeo = regGeo(new THREE.PlaneGeometry(GRID_STEP, GRID_STEP));
-  countryGroundPlaneGeo.rotateX(-Math.PI / 2);
-  // Scale perimeter road UVs to match addBox(..., 14) so dirt/gravel tiles seamlessly at ~4.67m scale
-  const groundUv = countryGroundPlaneGeo.attributes.uv;
-  const groundUvScale = GRID_STEP / 14;
-  for (let i = 0; i < groundUv.count; i++) {
-    groundUv.setXY(i, groundUv.getX(i) * groundUvScale, groundUv.getY(i) * groundUvScale);
-  }
-  groundUv.needsUpdate = true;
+
+  const isCountryWobblyBlock = (bx: number, bz: number): boolean => {
+    const k = classifyBlockKind(seed, bx, bz);
+    return k === 'farm' || k === 'village';
+  };
+
+  /**
+   * Shared deterministic 2m-step perpendicular wobble along a country-to-country block edge.
+   * Both adjacent blocks query the exact same (axis, edgeIdx, blockIdx, stepIdx) so their
+   * wobbly 2m boundary vertices match bit-for-bit in world space with ZERO gaps and ZERO coplanars!
+   * Edges bordering non-country blocks stay straight (0) so they mesh cleanly with midtown/waterfront.
+   */
+  const getSharedCountryRoadEdgeWobble = (
+    axis: 'NS' | 'EW',
+    edgeIdx: number,
+    blockIdx: number,
+    stepIdx: number,
+    totalSteps: number
+  ): number => {
+    if (stepIdx <= 0 || stepIdx >= totalSteps) return 0;
+    if (axis === 'NS') {
+      if (!isCountryWobblyBlock(edgeIdx - 1, blockIdx) || !isCountryWobblyBlock(edgeIdx, blockIdx)) {
+        return 0;
+      }
+    } else {
+      if (!isCountryWobblyBlock(blockIdx, edgeIdx - 1) || !isCountryWobblyBlock(blockIdx, edgeIdx)) {
+        return 0;
+      }
+    }
+    const taper = Math.min(1, Math.min(stepIdx, totalSteps - stepIdx) / 2.5);
+    const saltBase = axis === 'NS' ? 9103 : 9719;
+    const phase = ((hashCoords(seed, edgeIdx, blockIdx, saltBase) & 0xffff) / 65535) * Math.PI * 2;
+    const h0 = ((hashCoords(seed, edgeIdx, blockIdx, saltBase + stepIdx * 31) & 0xffff) / 65535) * 2 - 1;
+    const hPrev = ((hashCoords(seed, edgeIdx, blockIdx, saltBase + (stepIdx - 1) * 31) & 0xffff) / 65535) * 2 - 1;
+    const hNext = ((hashCoords(seed, edgeIdx, blockIdx, saltBase + (stepIdx + 1) * 31) & 0xffff) / 65535) * 2 - 1;
+    const smoothRand = h0 * 0.56 + (hPrev + hNext) * 0.22;
+    const wave = Math.sin(stepIdx * 0.52 + phase) * 0.42;
+    return THREE.MathUtils.clamp((smoothRand * 0.65 + wave) * 0.92 * taper, -0.88, 0.88);
+  };
+
+  /**
+   * Builds a 2m-segmented wobbly outer dirt/gravel road mesh at y = 0.000 that extends past
+   * the ±35 block edge and interlocks seamlessly with adjacent country blocks without coplanars.
+   */
+  const buildWobblyCountryRoadGeo = (
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number
+  ): THREE.BufferGeometry => {
+    const half = GRID_STEP * 0.5; // 35.0
+    const innerHalf = 26.5;
+    const segs = Math.round(GRID_STEP / 2); // 35 segments of 2.0m per side
+    const outerPts: Array<[number, number]> = [];
+    const innerPts: Array<[number, number]> = [];
+
+    // Walk CCW viewed from +Y: West (-35,-35 -> -35,+35), South (-35,+35 -> +35,+35),
+    // East (+35,+35 -> +35,-35), North (+35,-35 -> -35,-35)
+    for (let i = 0; i < segs; i++) {
+      const t = i / segs;
+      const z = -half + i * 2.0;
+      const w = getSharedCountryRoadEdgeWobble('NS', bx, bz, i, segs);
+      outerPts.push([-half + w, z]);
+      innerPts.push([-innerHalf, -innerHalf + t * innerHalf * 2]);
+    }
+    for (let i = 0; i < segs; i++) {
+      const t = i / segs;
+      const x = -half + i * 2.0;
+      const w = getSharedCountryRoadEdgeWobble('EW', bz + 1, bx, i, segs);
+      outerPts.push([x, half + w]);
+      innerPts.push([-innerHalf + t * innerHalf * 2, innerHalf]);
+    }
+    for (let i = 0; i < segs; i++) {
+      const t = i / segs;
+      const stepFromNorth = segs - i; // z goes +35 -> -35, so stepIdx along -35..+35 is segs - i
+      const z = half - i * 2.0;
+      const w = getSharedCountryRoadEdgeWobble('NS', bx + 1, bz, stepFromNorth, segs);
+      outerPts.push([half + w, z]);
+      innerPts.push([innerHalf, innerHalf - t * innerHalf * 2]);
+    }
+    for (let i = 0; i < segs; i++) {
+      const t = i / segs;
+      const stepFromWest = segs - i; // x goes +35 -> -35, so stepIdx along -35..+35 is segs - i
+      const x = half - i * 2.0;
+      const w = getSharedCountryRoadEdgeWobble('EW', bz, bx, stepFromWest, segs);
+      outerPts.push([x, -half + w]);
+      innerPts.push([innerHalf - t * innerHalf * 2, -innerHalf]);
+    }
+
+    const totalRing = outerPts.length;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const uvDiv = 14.0;
+
+    const pushTri = (
+      ax: number, az: number,
+      bxp: number, bzp: number,
+      cxp: number, czp: number
+    ) => {
+      positions.push(ax, 0, az, bxp, 0, bzp, cxp, 0, czp);
+      normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+      uvs.push(
+        (cx + ax) / uvDiv, (cz + az) / uvDiv,
+        (cx + bxp) / uvDiv, (cz + bzp) / uvDiv,
+        (cx + cxp) / uvDiv, (cz + czp) / uvDiv
+      );
+    };
+
+    for (let i = 0; i < totalRing; i++) {
+      const j = (i + 1) % totalRing;
+      const [oax, oaz] = outerPts[i];
+      const [obx, obz] = outerPts[j];
+      const [iax, iaz] = innerPts[i];
+      const [ibx, ibz] = innerPts[j];
+      pushTri(oax, oaz, obx, obz, ibx, ibz);
+      pushTri(oax, oaz, ibx, ibz, iax, iaz);
+    }
+
+    // Center inner quad [-26.5, +26.5]
+    pushTri(-innerHalf, -innerHalf, -innerHalf, innerHalf, innerHalf, innerHalf);
+    pushTri(-innerHalf, -innerHalf, innerHalf, innerHalf, innerHalf, -innerHalf);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    return geo;
+  };
+
+  /**
+   * Builds a 2m-segmented wobbly meadow turf slab (top at y = 0.045, beveled grass skirt down
+   * to y = 0.002 above the y = 0.000 dirt road) extending organically onto the dirt road shoulder
+   * while staying clear of fences (±28.5), parked cars (±30.8), and streetcar curves.
+   */
+  const buildWobblyCountryMeadowGeo = (
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number
+  ): THREE.BufferGeometry => {
+    const half = BLOCK_SIZE * 0.5; // 29.0
+    const innerHalf = 25.0;
+    const segs = Math.round(BLOCK_SIZE / 2); // 29 segments of 2.0m per side
+    const topY = 0.045;
+    const skirtY = 0.002;
+    const skirtOut = 0.20;
+
+    const getShoulderWobble = (side: number, i: number): number => {
+      if (i <= 0 || i >= segs) return 0;
+      const taper = Math.min(1, Math.min(i, segs - i) / 2.2);
+      const salt = 12301 + side * 409;
+      const phase = ((hashCoords(seed, bx, bz, salt) & 0xffff) / 65535) * Math.PI * 2;
+      const h0 = ((hashCoords(seed, bx, bz, salt + i * 29) & 0xffff) / 65535) * 2 - 1;
+      const hPrev = ((hashCoords(seed, bx, bz, salt + (i - 1) * 29) & 0xffff) / 65535) * 2 - 1;
+      const hNext = ((hashCoords(seed, bx, bz, salt + (i + 1) * 29) & 0xffff) / 65535) * 2 - 1;
+      const smooth = h0 * 0.54 + (hPrev + hNext) * 0.23;
+      const wave = Math.sin(i * 0.62 + phase) * 0.36;
+      // Biased outward (+0.26m average, range [-0.28m, +0.88m]) so grass creeps organically onto the dirt road
+      return THREE.MathUtils.clamp((0.28 + smooth * 0.55 + wave) * taper, -0.28, 0.88);
+    };
+
+    const outerPts: Array<[number, number]> = [];
+    const skirtPts: Array<[number, number]> = [];
+    const innerPts: Array<[number, number]> = [];
+
+    // West (-29, -29..+29)
+    for (let i = 0; i < segs; i++) {
+      const t = i / segs;
+      const z = -half + i * 2.0;
+      const w = getShoulderWobble(0, i);
+      outerPts.push([-(half + w), z]);
+      skirtPts.push([-(half + w + skirtOut), z]);
+      innerPts.push([-innerHalf, -innerHalf + t * innerHalf * 2]);
+    }
+    // South (-29..+29, +29)
+    for (let i = 0; i < segs; i++) {
+      const t = i / segs;
+      const x = -half + i * 2.0;
+      const w = getShoulderWobble(1, i);
+      outerPts.push([x, half + w]);
+      skirtPts.push([x, half + w + skirtOut]);
+      innerPts.push([-innerHalf + t * innerHalf * 2, innerHalf]);
+    }
+    // East (+29, +29..-29)
+    for (let i = 0; i < segs; i++) {
+      const t = i / segs;
+      const z = half - i * 2.0;
+      const w = getShoulderWobble(2, i);
+      outerPts.push([half + w, z]);
+      skirtPts.push([half + w + skirtOut, z]);
+      innerPts.push([innerHalf, innerHalf - t * innerHalf * 2]);
+    }
+    // North (+29..-29, -29)
+    for (let i = 0; i < segs; i++) {
+      const t = i / segs;
+      const x = half - i * 2.0;
+      const w = getShoulderWobble(3, i);
+      outerPts.push([x, -(half + w)]);
+      skirtPts.push([x, -(half + w + skirtOut)]);
+      innerPts.push([innerHalf - t * innerHalf * 2, -innerHalf]);
+    }
+
+    const totalRing = outerPts.length;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const uvDiv = 14.0;
+
+    const pushTri = (
+      ax: number, ay: number, az: number,
+      bxp: number, byp: number, bzp: number,
+      cxp: number, cyp: number, czp: number,
+      nx = 0, ny = 1, nz = 0
+    ) => {
+      positions.push(ax, ay, az, bxp, byp, bzp, cxp, cyp, czp);
+      normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      uvs.push(
+        (cx + ax) / uvDiv, (cz + az) / uvDiv,
+        (cx + bxp) / uvDiv, (cz + bzp) / uvDiv,
+        (cx + cxp) / uvDiv, (cz + czp) / uvDiv
+      );
+    };
+
+    for (let i = 0; i < totalRing; i++) {
+      const j = (i + 1) % totalRing;
+      const [oax, oaz] = outerPts[i];
+      const [obx, obz] = outerPts[j];
+      const [sax, saz] = skirtPts[i];
+      const [sbx, sbz] = skirtPts[j];
+      const [iax, iaz] = innerPts[i];
+      const [ibx, ibz] = innerPts[j];
+
+      // Flat meadow top ring at y = 0.045
+      pushTri(oax, topY, oaz, obx, topY, obz, ibx, topY, ibz);
+      pushTri(oax, topY, oaz, ibx, topY, ibz, iax, topY, iaz);
+
+      // Gentle sloped grass lip down to y = 0.002 above the dirt road (zero coplanar with y = 0.000)
+      pushTri(sax, skirtY, saz, sbx, skirtY, sbz, obx, topY, obz, 0, 0.96, 0);
+      pushTri(sax, skirtY, saz, obx, topY, obz, oax, topY, oaz, 0, 0.96, 0);
+    }
+
+    // Center meadow quad [-25, +25] at y = 0.045
+    pushTri(-innerHalf, topY, -innerHalf, -innerHalf, topY, innerHalf, innerHalf, topY, innerHalf);
+    pushTri(-innerHalf, topY, -innerHalf, innerHalf, topY, innerHalf, innerHalf, topY, -innerHalf);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    return geo;
+  };
   const treeTrunkOccluder = createClosedPrismOccluderTemplate(0.28, 0.36, 1.0, 6);
   const treeCanopyOccluder = createClosedPrismOccluderTemplate(0.75, 0.95, 1.0, 7);
   const cypressTreeOccluder = createClosedPrismOccluderTemplate(0.18, 0.96, 1.0, 7);
@@ -1682,15 +1926,15 @@ export function createZoneBlocksGenerator(
     const lightAnchors: LightAnchor[] = [];
     const staticCasters: StaticShadowCaster[] = [];
 
-    // Country gravel perimeter road base strictly inside [-35, +35] at y = 0.000:
-    // keeps streetcar grooves (0.014) & steel rails (0.028) 100% visible, with ZERO inter-block
-    // or 4-way corner coplanar overlap!
-    const roadBase = new THREE.Mesh(countryGroundPlaneGeo, gravelPathMat);
-    roadBase.receiveShadow = true;
-    surfaceGroup.add(roadBase);
-
     const bakeGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
+
+    // Interlocking 2m-segmented wobbly gravel perimeter road at y = 0.000 (zero coplanars with neighbors,
+    // keeps streetcar grooves 0.014 & steel rails 0.028 100% visible!)
+    const roadGeo = buildWobblyCountryRoadGeo(bx, bz, cx, cz);
+    tmpGeos.push(roadGeo);
+    bakeGroup.add(new THREE.Mesh(roadGeo, gravelPathMat));
+
     const addBox = (
       bw: number,
       bh: number,
@@ -1725,8 +1969,10 @@ export function createZoneBlocksGenerator(
       bakeGroup.add(m);
     };
 
-    // Soft interior meadow turf strictly inside [-29, +29] (top at y = 0.045, clears streetcar turnaround curves!)
-    addBox(BLOCK_SIZE, 0.06, BLOCK_SIZE, 0, 0.015, 0, meadowMat);
+    // Soft interior meadow turf with 2m-segmented wobbly road shoulder (top at y = 0.045, skirt down to 0.002)
+    const meadowGeo = buildWobblyCountryMeadowGeo(bx, bz, cx, cz);
+    tmpGeos.push(meadowGeo);
+    bakeGroup.add(new THREE.Mesh(meadowGeo, meadowMat));
 
     // Non-overlapping interior village cross-lane arms meeting the central circular green (zero coplanar edges!)
     // Bottom at y = 0.046 (strictly above meadow 0.045), inset 0.02m from ±29.0 meadow edge, top at 0.070; circle top 0.078
@@ -2815,15 +3061,15 @@ export function createZoneBlocksGenerator(
     const isMonoLoopBlock = isYellowMonorailNorthLoop(bx, bz);
     const farmType = isMonoLoopBlock ? 3 : hashCoords(seed, bx, bz, 331) % 4;
 
-    // Country dirt perimeter road base strictly inside [-35, +35] at y = 0.000:
-    // keeps streetcar grooves (0.014) & steel rails (0.028) 100% visible, with ZERO inter-block
-    // or 4-way corner coplanar overlap!
-    const roadBase = new THREE.Mesh(countryGroundPlaneGeo, dirtRoadMat);
-    roadBase.receiveShadow = true;
-    surfaceGroup.add(roadBase);
-
     const bakeGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
+
+    // Interlocking 2m-segmented wobbly dirt perimeter road at y = 0.000 (zero coplanars with neighbors,
+    // keeps streetcar grooves 0.014 & steel rails 0.028 100% visible!)
+    const roadGeo = buildWobblyCountryRoadGeo(bx, bz, cx, cz);
+    tmpGeos.push(roadGeo);
+    bakeGroup.add(new THREE.Mesh(roadGeo, dirtRoadMat));
+
     const addBox = (
       bw: number,
       bh: number,
@@ -2861,8 +3107,10 @@ export function createZoneBlocksGenerator(
       bakeGroup.add(m);
     };
 
-    // Soft interior meadow turf strictly inside [-29, +29] (top at y = 0.045, clears streetcar turnaround curves!)
-    addBox(BLOCK_SIZE, 0.06, BLOCK_SIZE, 0, 0.015, 0, meadowMat);
+    // Soft interior meadow turf with 2m-segmented wobbly road shoulder (top at y = 0.045, skirt down to 0.002)
+    const meadowGeo = buildWobblyCountryMeadowGeo(bx, bz, cx, cz);
+    tmpGeos.push(meadowGeo);
+    bakeGroup.add(new THREE.Mesh(meadowGeo, meadowMat));
 
     // Instanced detail arrays
     const trunkMats: THREE.Matrix4[] = [];
