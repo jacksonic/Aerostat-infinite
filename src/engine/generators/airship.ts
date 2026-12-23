@@ -17,6 +17,8 @@ import {
   sphereIntersectsCone,
 } from '../shadowVolumes';
 
+import { WEST_RAIL_MAX_SPEED } from './westRailNetwork';
+
 export interface ZeppelinActor {
   group: THREE.Group;
   propellers: THREE.Object3D[];
@@ -31,6 +33,7 @@ export interface ZeppelinActor {
   bobPhase: number;
   scaleFactor: number;
   isFlagship: boolean;
+  isColossusShuttle?: boolean;
 }
 
 export interface FlagshipRideState {
@@ -3239,33 +3242,13 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       isFlagship: true,
     },
     {
-      center: new THREE.Vector2(16, -20),
-      radiusX: 118,
-      radiusZ: 88,
-      altitude: 94,
-      angularSpeed: 0.04,
-      phase: 2.2,
-      scale: 1.05,
-      isFlagship: false,
-    },
-    {
-      center: new THREE.Vector2(-34, 22),
-      radiusX: 145,
-      radiusZ: 115,
-      altitude: 114,
+      center: new THREE.Vector2(-24, 18),
+      radiusX: 142,
+      radiusZ: 110,
+      altitude: 118,
       angularSpeed: -0.031,
-      phase: 3.6,
-      scale: 1.22,
-      isFlagship: false,
-    },
-    {
-      center: new THREE.Vector2(42, 34),
-      radiusX: 175,
-      radiusZ: 135,
-      altitude: 134,
-      angularSpeed: 0.024,
-      phase: 5.1,
-      scale: 1.38,
+      phase: 2.4,
+      scale: 1.24,
       isFlagship: false,
     },
   ];
@@ -3374,6 +3357,36 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     }
   });
 
+  // Courier airship flying back and forth between the ocean Colossus and the player's position.
+  // Built after fadeEntries so its materials never fade out or disappear during fleet catch-up.
+  const shuttleScale = 1.15;
+  const shuttleModel = buildZeppelinModel(
+    mats,
+    shuttleScale,
+    false,
+    sharedGeos,
+    sharedMats,
+    sharedTexs
+  );
+  shuttleModel.group.userData.fleetOpacity = 1.0;
+  fleetGroup.add(shuttleModel.group);
+  actors.push({
+    group: shuttleModel.group,
+    propellers: shuttleModel.propellers,
+    searchlightGroup: shuttleModel.searchlightGroup,
+    navBeacon: shuttleModel.navBeacon,
+    center: new THREE.Vector2(0, 0),
+    radiusX: 0,
+    radiusZ: 0,
+    altitude: 96,
+    angularSpeed: 0,
+    phase: 0,
+    bobPhase: 4.2,
+    scaleFactor: shuttleScale,
+    isFlagship: false,
+    isColossusShuttle: true,
+  });
+
   // Distant enormous ocean Zeppelin + 2 normal-sized low-detail escorts:
   // Added after fadeEntries so they are unaffected by local fleet catch-up fades and never cast shadows.
   const oceanColossus = buildDistantOceanColossus(sharedGeos, sharedMats);
@@ -3385,6 +3398,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     if (Math.abs(clamped - lastAppliedOpacity) <= 1e-4) return;
     lastAppliedOpacity = clamped;
     for (let i = 0; i < actors.length; i++) {
+      if (actors[i].isColossusShuttle) continue;
       actors[i].group.userData.fleetOpacity = clamped;
     }
     for (let i = 0; i < fadeEntries.length; i++) {
@@ -3547,6 +3561,28 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   const KJ_YAW = 1.2;
   const MAX_ROLL_ACC = 0.018;
   const MAX_ROLL_JERK = 0.025;
+
+  // Colossus-to-player courier airship state (never teleports or fades out; slow turn & accel, Silver Zephyr max speed)
+  let shuttleInit = false;
+  let shuttlePosX = 55;
+  let shuttlePosY = 118;
+  let shuttlePosZ = 420;
+  let shuttleYaw = Math.PI;
+  let shuttleYawVel = 0;
+  let shuttleSpeed = 12.0;
+  let shuttleVelY = 0;
+  let shuttleRoll = 0;
+  let shuttleLeg: 'toPlayer' | 'toColossus' = 'toPlayer';
+
+  const SHUTTLE_MAX_SPEED = WEST_RAIL_MAX_SPEED; // Matches Silver Zephyr (17.5 m/s)
+  const SHUTTLE_TURN_SPEED = 7.5;
+  const SHUTTLE_MAX_ACCEL = 0.48; // Slow stately acceleration / deceleration (m/s^2)
+  const SHUTTLE_MAX_YAW_RATE = 0.085; // Slow wide turning (~4.9 deg/s)
+  const SHUTTLE_MAX_YAW_ACC = 0.038; // Heavy rudder inertia (rad/s^2)
+  const SHUTTLE_PLAYER_ALT = 96;
+  const SHUTTLE_COLOSSUS_ALT = 195;
+  const SHUTTLE_MAX_VY = 2.6;
+  const SHUTTLE_MAX_AY = 0.32;
 
   let lastFlagshipLocalY = -11.0;
   let renderEnabled = true;
@@ -3815,12 +3851,29 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       flagshipLayout.airbagUtilityLamp.intensity = !shadowVolumesOn ? 1.0 * lampFade : 0;
     }
 
+    // Compute the distant ocean Colossus anchor before updating actors so the shuttle airship
+    // always tracks the live Colossus position even when underground or indoors.
+    const baseOceanX = 0;
+    const baseOceanZ = 1650;
+    let colossusX = baseOceanX;
+    let colossusZ = baseOceanZ;
+    const dxColPlayer = colossusX - playerPos.x;
+    const dzColPlayer = colossusZ - playerPos.z;
+    const colHorizDist = Math.hypot(dxColPlayer, dzColPlayer);
+    if (colHorizDist > 2800) {
+      const pull = 2800 / colHorizDist;
+      colossusX = playerPos.x + dxColPlayer * pull;
+      colossusZ = Math.max(1500, playerPos.z + dzColPlayer * pull);
+    }
+    const colossusY = 240 + Math.sin(elapsed * 0.14) * 3.5;
+
     for (let i = 0; i < actors.length; i++) {
       const a = actors[i];
       let x = 0;
       let y = a.altitude;
       let z = 0;
       let nx = 0;
+      let ny = a.altitude;
       let nz = 0;
       let bankAngle = a.angularSpeed > 0 ? -0.028 : 0.028;
 
@@ -4016,7 +4069,140 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         y = lowPosY;
         z = lowPosZ;
         nx = x + lowFwdX * 4.0;
+        ny = y;
         nz = z + lowFwdZ * 4.0;
+      } else if (a.isColossusShuttle) {
+        // Rendezvous waypoint clear of the Colossus's forward starboard flank
+        const colWpX = colossusX + 110;
+        const colWpZ = colossusZ - 260;
+
+        if (!shuttleInit) {
+          shuttleInit = true;
+          const toColX = colWpX - playerPos.x;
+          const toColZ = colWpZ - playerPos.z;
+          const toColLen = Math.max(1, Math.hypot(toColX, toColZ));
+          const startDist = Math.min(440, toColLen * 0.45);
+          shuttlePosX = playerPos.x + (toColX / toColLen) * startDist;
+          shuttlePosZ = playerPos.z + (toColZ / toColLen) * startDist;
+          shuttlePosY = 118;
+          shuttleYaw = Math.atan2(playerPos.x - shuttlePosX, playerPos.z - shuttlePosZ);
+          shuttleYawVel = 0;
+          shuttleSpeed = 12.0;
+          shuttleVelY = 0;
+          shuttleRoll = 0;
+          shuttleLeg = 'toPlayer';
+        }
+
+        const distToPlayer = Math.hypot(playerPos.x - shuttlePosX, playerPos.z - shuttlePosZ);
+        const distToColossus = Math.hypot(colWpX - shuttlePosX, colWpZ - shuttlePosZ);
+
+        if (shuttleLeg === 'toPlayer' && distToPlayer < 85) {
+          shuttleLeg = 'toColossus';
+        } else if (shuttleLeg === 'toColossus' && distToColossus < 115) {
+          shuttleLeg = 'toPlayer';
+        }
+
+        const goalX = shuttleLeg === 'toPlayer' ? playerPos.x : colWpX;
+        const goalZ = shuttleLeg === 'toPlayer' ? playerPos.z : colWpZ;
+
+        const desiredYaw = Math.atan2(goalX - shuttlePosX, goalZ - shuttlePosZ);
+        const yawErr = Math.atan2(
+          Math.sin(desiredYaw - shuttleYaw),
+          Math.cos(desiredYaw - shuttleYaw)
+        );
+
+        // Slow rudder response & gradual wide turning
+        const desYawVel = THREE.MathUtils.clamp(
+          yawErr * 0.42,
+          -SHUTTLE_MAX_YAW_RATE,
+          SHUTTLE_MAX_YAW_RATE
+        );
+        shuttleYawVel += THREE.MathUtils.clamp(
+          desYawVel - shuttleYawVel,
+          -SHUTTLE_MAX_YAW_ACC * dt,
+          SHUTTLE_MAX_YAW_ACC * dt
+        );
+        shuttleYaw += shuttleYawVel * dt;
+
+        // Slow acceleration up to Silver Zephyr top speed (17.5 m/s) on straight runs; eases gently for turns
+        const align = Math.max(0, Math.cos(yawErr));
+        const targetSpeed =
+          SHUTTLE_TURN_SPEED + (SHUTTLE_MAX_SPEED - SHUTTLE_TURN_SPEED) * (align * align);
+        shuttleSpeed += THREE.MathUtils.clamp(
+          targetSpeed - shuttleSpeed,
+          -SHUTTLE_MAX_ACCEL * dt,
+          SHUTTLE_MAX_ACCEL * dt
+        );
+
+        const fwdX = Math.sin(shuttleYaw);
+        const fwdZ = Math.cos(shuttleYaw);
+        shuttlePosX += fwdX * shuttleSpeed * dt;
+        shuttlePosZ += fwdZ * shuttleSpeed * dt;
+
+        // Smooth altitude profile: 96m over the city/player, climbing to 195m near the Colossus
+        const tCol = THREE.MathUtils.clamp(
+          distToPlayer / Math.max(200, distToPlayer + distToColossus),
+          0,
+          1
+        );
+        const smoothCol = tCol * tCol * (3 - 2 * tCol);
+        let desiredAlt = THREE.MathUtils.lerp(
+          SHUTTLE_PLAYER_ALT,
+          SHUTTLE_COLOSSUS_ALT,
+          smoothCol
+        );
+
+        // Ensure clearance above tall city spires along the shuttle's track
+        const shuttleHalfLen = 38 * a.scaleFactor;
+        const shuttleClearR = 8.4 * a.scaleFactor + 5.0;
+        const shuttleClearSq = shuttleClearR * shuttleClearR;
+        const shuttleDrop = 11.4 * a.scaleFactor;
+        for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+          const b = skyObstacles[bIdx];
+          if (b.maxY + shuttleDrop + 8.0 <= desiredAlt) continue;
+          const cxBox =
+            shuttlePosX < b.minX ? b.minX : shuttlePosX > b.maxX ? b.maxX : shuttlePosX;
+          const czBox =
+            shuttlePosZ < b.minZ ? b.minZ : shuttlePosZ > b.maxZ ? b.maxZ : shuttlePosZ;
+          const dSq =
+            (shuttlePosX - cxBox) * (shuttlePosX - cxBox) +
+            (shuttlePosZ - czBox) * (shuttlePosZ - czBox);
+          if (dSq < (shuttleHalfLen + shuttleClearR) * (shuttleHalfLen + shuttleClearR)) {
+            const needed = b.maxY + shuttleDrop + 10.0;
+            if (needed > desiredAlt && dSq < shuttleClearSq * 9.0) {
+              desiredAlt = needed;
+            }
+          }
+        }
+
+        const targetAlt = desiredAlt + Math.sin(elapsed * 0.27 + a.bobPhase) * 2.1;
+        const desVy = THREE.MathUtils.clamp(
+          (targetAlt - shuttlePosY) * 0.22,
+          -SHUTTLE_MAX_VY,
+          SHUTTLE_MAX_VY
+        );
+        shuttleVelY += THREE.MathUtils.clamp(
+          desVy - shuttleVelY,
+          -SHUTTLE_MAX_AY * dt,
+          SHUTTLE_MAX_AY * dt
+        );
+        shuttlePosY += shuttleVelY * dt;
+
+        const targetRoll = THREE.MathUtils.clamp(-shuttleYawVel * 1.35, -0.11, 0.11);
+        shuttleRoll = THREE.MathUtils.damp(shuttleRoll, targetRoll, 1.8, dt);
+        bankAngle = shuttleRoll;
+
+        x = shuttlePosX;
+        y = shuttlePosY;
+        z = shuttlePosZ;
+        const pitchSlope = THREE.MathUtils.clamp(
+          shuttleVelY / Math.max(shuttleSpeed, 4.0),
+          -0.14,
+          0.14
+        );
+        nx = x + fwdX * 8.0;
+        ny = y + pitchSlope * 8.0;
+        nz = z + fwdZ * 8.0;
       } else {
         const ang = a.phase + elapsed * a.angularSpeed;
         const nextAng = ang + a.angularSpeed * 0.25;
@@ -4029,20 +4215,22 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         y = a.altitude + Math.sin(elapsed * 0.35 + a.bobPhase) * 2.4;
 
         nx = anchorX + Math.cos(nextAng) * a.radiusX;
+        ny = y;
         nz = anchorZ + Math.sin(nextAng) * a.radiusZ;
       }
 
       _currPos.set(x, y, z);
-      _nextPos.set(nx, y, nz);
+      _nextPos.set(nx, ny, nz);
       _dir.subVectors(_nextPos, _currPos).normalize();
 
       a.group.position.copy(_currPos);
 
       _zeppSphere.center.set(_currPos.x, _currPos.y - 24 * a.scaleFactor, _currPos.z);
       _zeppSphere.radius = 78 * a.scaleFactor;
+      const actorOpacity = a.isColossusShuttle ? 1.0 : fleetOpacity;
       const visibleInView =
         renderEnabled &&
-        fleetOpacity > 0.001 &&
+        actorOpacity > 0.001 &&
         ((i === 0 && playerInsideFlagship) ||
           (!hideAllSky && frustum.intersectsSphere(_zeppSphere)));
       a.group.visible = visibleInView;
@@ -4052,8 +4240,9 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         a.group.lookAt(_nextPos);
         a.group.rotateZ(bankAngle);
 
+        const propSpinRate = a.isColossusShuttle ? 10 + shuttleSpeed * 0.85 : 18;
         for (let p = 0; p < a.propellers.length; p++) {
-          a.propellers[p].rotation.z += delta * 18;
+          a.propellers[p].rotation.z += delta * propSpinRate;
         }
 
         a.searchlightGroup.rotation.x = Math.sin(elapsed * 0.42 + a.bobPhase) * 0.22 + 0.14;
@@ -4061,17 +4250,19 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         a.navBeacon.visible = !a.isFlagship && Math.sin(elapsed * 2.6 + a.bobPhase) > -0.35;
 
         a.group.updateWorldMatrix(true, true);
-      } else if ((i === 0 && playerInsideFlagship) || (renderEnabled && fleetOpacity > 0.001 && !hideAllSky)) {
+      } else if ((i === 0 && playerInsideFlagship) || (renderEnabled && actorOpacity > 0.001 && !hideAllSky)) {
         // Keep transform fresh for ground shadow projection even when the airship itself is frustum-culled
         a.group.lookAt(_nextPos);
         a.group.rotateZ(bankAngle);
         a.group.updateWorldMatrix(true, false);
       }
 
-      const dist = _currPos.distanceTo(playerPos);
-      if (dist < nearestDistance) {
-        nearestDistance = dist;
-        nearestActor = a;
+      if (actorOpacity > 0.001) {
+        const dist = _currPos.distanceTo(playerPos);
+        if (dist < nearestDistance) {
+          nearestDistance = dist;
+          nearestActor = a;
+        }
       }
     }
 
@@ -4080,22 +4271,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     const showOceanColossus = renderEnabled && !hideAllSky;
     oceanColossus.group.visible = showOceanColossus;
     if (showOceanColossus) {
-      // Anchored far out over the ocean (+Z south of seawall); if the player travels far in the
-      // infinite world, clamp horizontal distance within 2800m while keeping it far offshore.
-      const baseOceanX = 0;
-      const baseOceanZ = 1650;
-      let cx = baseOceanX;
-      let cz = baseOceanZ;
-      const dxPlayer = cx - playerPos.x;
-      const dzPlayer = cz - playerPos.z;
-      const horizDist = Math.hypot(dxPlayer, dzPlayer);
-      if (horizDist > 2800) {
-        const pull = 2800 / horizDist;
-        cx = playerPos.x + dxPlayer * pull;
-        cz = Math.max(1500, playerPos.z + dzPlayer * pull);
-      }
-      const cy = 240 + Math.sin(elapsed * 0.14) * 3.5;
-      oceanColossus.group.position.set(cx, cy, cz);
+      oceanColossus.group.position.set(colossusX, colossusY, colossusZ);
 
       // Pointing toward the city (-Z = Math.PI) and turning slowly from +25 deg to -25 deg over 3 minutes (180s)
       const turnOffset = ((25 * Math.PI) / 180) * Math.cos((elapsed / 180) * Math.PI);
@@ -4176,7 +4352,8 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       const dz = nearestActor.group.position.z - playerPos.z;
       const horiz = Math.max(1, Math.hypot(dx, dz));
       pan = THREE.MathUtils.clamp(dx / horiz, -1, 1);
-      elevationFactor = THREE.MathUtils.clamp(1 - nearestDistance / 320, 0, 1) * fleetOpacity;
+      const nearestOpacity = nearestActor.isColossusShuttle ? 1.0 : fleetOpacity;
+      elevationFactor = THREE.MathUtils.clamp(1 - nearestDistance / 320, 0, 1) * nearestOpacity;
     }
 
     return { nearestDistance, pan, elevationFactor };
@@ -4184,15 +4361,17 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
 
   const getSearchlights = (out: ConeLightData[]): void => {
     out.length = 0;
-    if (!renderEnabled || fleetOpacity <= 0.001) return;
+    if (!renderEnabled) return;
     for (let i = 0; i < actors.length; i++) {
       const a = actors[i];
       if (!a.group.visible) continue;
+      const actorOpacity = a.isColossusShuttle ? 1.0 : fleetOpacity;
+      if (actorOpacity <= 0.001) continue;
       const m = a.searchlightGroup.matrixWorld.elements;
       const sl = searchlightPool[i];
       sl.origin.set(m[12], m[13], m[14]);
       sl.direction.set(-m[4], -m[5], -m[6]).normalize();
-      sl.intensity = baseSearchlightIntensities[i] * fleetOpacity;
+      sl.intensity = baseSearchlightIntensities[i] * actorOpacity;
       out.push(sl);
     }
   };
