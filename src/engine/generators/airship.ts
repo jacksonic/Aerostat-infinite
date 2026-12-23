@@ -3174,7 +3174,7 @@ function buildDistantOceanColossus(
   shadowProxy.userData.fleetOpacity = 1.0;
   shadowProxy.userData.airshipEnabled = true;
   shadowProxy.userData.customTemplate = colossusOccluderTemplate;
-  shadowProxy.userData.shadowExtrudeDist = 560;
+  shadowProxy.userData.shadowExtrudeDist = 680;
   shadowProxy.userData.shadowSurfaceBias = 0.55;
   root.add(shadowProxy);
 
@@ -3238,7 +3238,7 @@ function buildDistantOceanColossus(
     eg.position.set(spec.baseX, spec.baseY, spec.baseZ);
     eg.userData.fleetOpacity = 1.0;
     eg.userData.airshipEnabled = true;
-    eg.userData.shadowExtrudeDist = 560;
+    eg.userData.shadowExtrudeDist = 680;
     eg.userData.shadowSurfaceBias = 0.16;
 
     eg.add(registerMesh(new THREE.Mesh(escortHullGeo, hullMat)));
@@ -3658,8 +3658,8 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   const SHUTTLE_MAX_ACCEL = 0.48; // Slow stately acceleration / deceleration (m/s^2)
   const SHUTTLE_MAX_YAW_RATE = 0.085; // Slow wide turning (~4.9 deg/s)
   const SHUTTLE_MAX_YAW_ACC = 0.038; // Heavy rudder inertia (rad/s^2)
-  const SHUTTLE_PLAYER_ALT = 96;
-  const SHUTTLE_COLOSSUS_ALT = 228; // Above the Colossus bottom edge (~198m) so the shuttle passes cleanly behind its hull
+  const SHUTTLE_PLAYER_ALT = 155; // Above the circling fleet airships (highest circles at 118m)
+  const SHUTTLE_COLOSSUS_ALT = 228;
   const SHUTTLE_MAX_VY = 2.6;
   const SHUTTLE_MAX_AY = 0.32;
 
@@ -3944,7 +3944,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       colossusX = playerPos.x + dxColPlayer * pull;
       colossusZ = Math.max(1500, playerPos.z + dzColPlayer * pull);
     }
-    const colossusY = 240 + Math.sin(elapsed * 0.14) * 3.5;
+    const colossusY = 300 + Math.sin(elapsed * 0.14) * 3.5;
 
     for (let i = 0; i < actors.length; i++) {
       const a = actors[i];
@@ -4165,7 +4165,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
           const startDist = Math.min(440, toColLen * 0.45);
           shuttlePosX = playerPos.x + (toColX / toColLen) * startDist;
           shuttlePosZ = playerPos.z + (toColZ / toColLen) * startDist;
-          shuttlePosY = 118;
+          shuttlePosY = 168;
           shuttleYaw = Math.atan2(playerPos.x - shuttlePosX, playerPos.z - shuttlePosZ);
           shuttleYawVel = 0;
           shuttleSpeed = 12.0;
