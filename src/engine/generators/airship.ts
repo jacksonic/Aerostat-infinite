@@ -3006,47 +3006,54 @@ function buildDistantOceanColossus(
     return mesh;
   };
 
-  // Moonlight shadow-volume proxy scaled (5x diameter, 10x length) to match the Colossus envelope
-  const shadowProxy = new THREE.Group();
-  shadowProxy.scale.set(5, 5, 10);
-  shadowProxy.userData.fleetOpacity = 1.0;
-  shadowProxy.userData.airshipEnabled = true;
-  shadowProxy.userData.shadowExtrudeDist = 560;
-  shadowProxy.userData.shadowSurfaceBias = 0.7;
-  root.add(shadowProxy);
+  const scaleGeoUV = (geo: THREE.BufferGeometry, repeatU: number, repeatV: number): void => {
+    const uvAttr = geo.attributes.uv as THREE.BufferAttribute | undefined;
+    if (!uvAttr) return;
+    for (let i = 0; i < uvAttr.count; i++) {
+      uvAttr.setXY(i, uvAttr.getX(i) * repeatU, uvAttr.getY(i) * repeatV);
+    }
+    uvAttr.needsUpdate = true;
+  };
 
   // Enormous Zeppelin: 5x diameter (maxRadius = 8.4 * 5 = 42m) & 10x length (halfLen = 38 * 10 = 380m)
   const colossusHalfLen = 38 * 10;
   const colossusMaxR = 8.4 * 5;
+  const colossusRadialSegs = 24;
+  const colossusRings = 22;
+
+  const evalColossusRadius = (t: number): number => {
+    if (t <= 0 || t >= 1) return 0.05;
+    const profile = Math.pow(Math.sin(t * Math.PI), 0.72) * (0.82 + 0.34 * t);
+    return Math.max(0.25, profile * colossusMaxR);
+  };
 
   const hullPts: THREE.Vector2[] = [];
-  const profileSteps = 22;
-  for (let i = 0; i <= profileSteps; i++) {
-    const t = i / profileSteps; // 0 = stern (-Z), 1 = nose (+Z)
-    const u = t * 2 - 1;
-    // Streamlined Zeppelin envelope: fuller forward nose, gently tapered stern
-    const rFactor =
-      t < 0.55
-        ? Math.pow(Math.sin((t / 0.55) * (Math.PI * 0.5)), 0.78)
-        : Math.pow(Math.sin(((1 - t) / 0.45) * (Math.PI * 0.5)), 0.62);
-    const r = Math.max(0.01, colossusMaxR * rFactor);
-    hullPts.push(new THREE.Vector2(r, u * colossusHalfLen));
+  for (let i = 0; i <= colossusRings; i++) {
+    const t = i / colossusRings; // 0 = stern (-Z), 1 = nose (+Z)
+    const z = (t - 0.5) * colossusHalfLen * 2;
+    hullPts.push(new THREE.Vector2(evalColossusRadius(t), z));
   }
-  const colossusHullGeo = new THREE.LatheGeometry(hullPts, 24);
+  const colossusHullGeo = new THREE.LatheGeometry(hullPts, colossusRadialSegs);
   colossusHullGeo.rotateX(Math.PI / 2); // local +Z is nose
+  // Cut texture size in half (2x repeat in U and V) for finer panel detail across the 760m envelope
+  scaleGeoUV(colossusHullGeo, 2, 2);
   sharedGeos.push(colossusHullGeo);
   root.add(registerMesh(new THREE.Mesh(colossusHullGeo, hullMat)));
 
   // Subtle structural iron ring around the widest mid-hull section
-  const ringGeo = new THREE.TorusGeometry(colossusMaxR * 1.004, 1.4, 6, 24);
+  const ringZ = colossusHalfLen * 0.14;
+  const ringR = evalColossusRadius((ringZ / colossusHalfLen + 1) * 0.5);
+  const ringGeo = new THREE.TorusGeometry(ringR * 1.004, 1.4, 6, colossusRadialSegs);
+  scaleGeoUV(ringGeo, 2, 2);
   sharedGeos.push(ringGeo);
   const ringMesh = registerMesh(new THREE.Mesh(ringGeo, ironMat));
-  ringMesh.position.set(0, 0, colossusHalfLen * 0.1);
+  ringMesh.position.set(0, 0, ringZ);
   root.add(ringMesh);
 
   // Aged brass nose cap & mooring cone at +Z
   const noseCapGeo = new THREE.ConeGeometry(colossusMaxR * 0.34, 34, 12);
   noseCapGeo.rotateX(Math.PI / 2);
+  scaleGeoUV(noseCapGeo, 2, 2);
   sharedGeos.push(noseCapGeo);
   const noseCap = registerMesh(new THREE.Mesh(noseCapGeo, brassMat));
   noseCap.position.set(0, 0, colossusHalfLen - 6);
@@ -3067,6 +3074,7 @@ function buildDistantOceanColossus(
   finGeo.translate(0, 0, -1.6);
   // Orient shape's +X along +Z (forward) and +Y radially outward
   finGeo.rotateY(-Math.PI / 2);
+  scaleGeoUV(finGeo, 0.04, 0.04);
   sharedGeos.push(finGeo);
 
   const finAngles = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
@@ -3079,6 +3087,7 @@ function buildDistantOceanColossus(
 
   // Ventral observation gondola & keel slung beneath the hull (matching core sootConcrete)
   const gondolaGeo = new THREE.BoxGeometry(20, 14, 210);
+  scaleGeoUV(gondolaGeo, 2, 2);
   sharedGeos.push(gondolaGeo);
   const gondola = registerMesh(new THREE.Mesh(gondolaGeo, gondolaMat));
   gondola.position.set(0, -colossusMaxR - 4, 38);
@@ -3101,6 +3110,7 @@ function buildDistantOceanColossus(
   // 4 simple low-detail flanking engine nacelles
   const nacelleGeo = new THREE.CylinderGeometry(4.2, 3.4, 28, 8);
   nacelleGeo.rotateX(Math.PI / 2);
+  scaleGeoUV(nacelleGeo, 2, 2);
   sharedGeos.push(nacelleGeo);
   const nacellePositions: Array<[number, number, number]> = [
     [-colossusMaxR * 0.88, -18, 85],
@@ -3114,6 +3124,64 @@ function buildDistantOceanColossus(
     nac.position.set(nx, ny, nz);
     root.add(nac);
   }
+
+  // Exact watertight shadow-volume occluder matching the Colossus hull, gondola, fins & nacelles
+  // so moonlight stencil shadow volumes accurately self-shade the Colossus (dark flank, gondola, fins, nacelles).
+  const colOccPos: number[] = [];
+  const colOccIdx: number[] = [];
+  const occRadial = 18;
+  const occRings = 14;
+  colOccPos.push(0, 0, -colossusHalfLen);
+  for (let r = 1; r < occRings; r++) {
+    const t = r / occRings;
+    const z = (t - 0.5) * colossusHalfLen * 2;
+    const rad = evalColossusRadius(t) * 0.992;
+    for (let s = 0; s < occRadial; s++) {
+      const ang = (s / occRadial) * Math.PI * 2;
+      colOccPos.push(Math.cos(ang) * rad, Math.sin(ang) * rad, z);
+    }
+  }
+  const occNosePole = colOccPos.length / 3;
+  colOccPos.push(0, 0, colossusHalfLen + 10);
+  for (let s = 0; s < occRadial; s++) {
+    const next = (s + 1) % occRadial;
+    colOccIdx.push(0, 1 + next, 1 + s);
+  }
+  for (let r = 0; r < occRings - 2; r++) {
+    const r0 = 1 + r * occRadial;
+    const r1 = 1 + (r + 1) * occRadial;
+    for (let s = 0; s < occRadial; s++) {
+      const next = (s + 1) % occRadial;
+      const a0 = r0 + s;
+      const b0 = r0 + next;
+      const a1 = r1 + s;
+      const b1 = r1 + next;
+      colOccIdx.push(a0, b0, b1, a0, b1, a1);
+    }
+  }
+  const occLastRing = 1 + (occRings - 2) * occRadial;
+  for (let s = 0; s < occRadial; s++) {
+    const next = (s + 1) % occRadial;
+    colOccIdx.push(occLastRing + s, occLastRing + next, occNosePole);
+  }
+  appendBoxToRaw(colOccPos, colOccIdx, 20, 14, 210, 0, -colossusMaxR - 4, 38);
+  appendBoxToRaw(colOccPos, colOccIdx, 3.2, 42, 86, 0, 22, -colossusHalfLen + 74);
+  appendBoxToRaw(colOccPos, colOccIdx, 3.2, 42, 86, 0, -22, -colossusHalfLen + 74);
+  appendBoxToRaw(colOccPos, colOccIdx, 42, 3.2, 86, 22, 0, -colossusHalfLen + 74);
+  appendBoxToRaw(colOccPos, colOccIdx, 42, 3.2, 86, -22, 0, -colossusHalfLen + 74);
+  for (let i = 0; i < nacellePositions.length; i++) {
+    const [nx, ny, nz] = nacellePositions[i];
+    appendBoxToRaw(colOccPos, colOccIdx, 7.6, 7.6, 28, nx, ny, nz);
+  }
+  const colossusOccluderTemplate = buildOccluderTemplate(colOccPos, colOccIdx);
+
+  const shadowProxy = new THREE.Group();
+  shadowProxy.userData.fleetOpacity = 1.0;
+  shadowProxy.userData.airshipEnabled = true;
+  shadowProxy.userData.customTemplate = colossusOccluderTemplate;
+  shadowProxy.userData.shadowExtrudeDist = 560;
+  shadowProxy.userData.shadowSurfaceBias = 0.55;
+  root.add(shadowProxy);
 
   // Fine navigation beacons (port red, starboard green, nose & blinking dorsal/stern beacons)
   const beaconGeo = new THREE.SphereGeometry(1.35, 6, 6);

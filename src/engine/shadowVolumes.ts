@@ -1748,13 +1748,24 @@ export class ShadowVolumeSystem {
         continue;
       }
 
+      const customTemplate = actorGroup.userData?.customTemplate as OccluderTemplate | undefined;
       const activeTemplate = useFlagshipInterior
         ? this.flagshipInteriorTemplate!
-        : this.zeppelinTemplate;
+        : (customTemplate ?? this.zeppelinTemplate);
       const customBias = actorGroup.userData?.shadowSurfaceBias as number | undefined;
       const surfaceBias = useFlagshipInterior ? 0.055 : (customBias ?? 0.12);
       const customExtrude = actorGroup.userData?.shadowExtrudeDist as number | undefined;
       const extrudeDist = customExtrude ?? airshipExtrudeDist;
+
+      const neededFloats = activeTemplate.maxOutputTriangles * 9;
+      if (this.airshipBuffers[i].length < neededFloats) {
+        const nextBuf = new Float32Array(neededFloats);
+        const nextAttr = new THREE.BufferAttribute(nextBuf, 3);
+        nextAttr.setUsage(THREE.DynamicDrawUsage);
+        mesh.geometry.setAttribute('position', nextAttr);
+        mesh.geometry.setDrawRange(0, 0);
+        this.airshipBuffers[i] = nextBuf;
+      }
 
       mesh.visible = true;
       actorGroup.updateWorldMatrix(true, false);
