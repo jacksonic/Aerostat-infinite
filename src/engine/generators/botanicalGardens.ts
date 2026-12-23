@@ -677,13 +677,33 @@ export function createBotanicalGardensGenerator(
     // =========================================================================
     // 1. GROUND PLANE, STREETCAR BOULEVARD (y=0.000), AND CONSERVATORY FLOOR (y=0.14)
     // =========================================================================
-    // Base asphalt street plane at y = 0.000 covering outer perimeter streets & streetcar track bed
-    const baseStreetGeo = regTmp(new THREE.PlaneGeometry(GRID_STEP, GRID_STEP));
-    baseStreetGeo.rotateX(-Math.PI / 2);
-    const baseStreetMesh = new THREE.Mesh(baseStreetGeo, mats.asphalt);
-    baseStreetMesh.position.set(0, 0.0, 0);
-    baseStreetMesh.receiveShadow = true;
-    surfaceGroup.add(baseStreetMesh);
+    // Base asphalt street plane at y = 0.000 covering outer perimeter streets & streetcar track bed.
+    // Carve clean cutouts around subway stairwells so the y=0 asphalt plane never obscures the stairs!
+    const halfStep = GRID_STEP * 0.5;
+    const addStreetRect = (lx0: number, lx1: number, lz0: number, lz1: number) => {
+      const w = lx1 - lx0;
+      const d = lz1 - lz0;
+      if (w < 0.05 || d < 0.05) return;
+      const geo = regTmp(new THREE.PlaneGeometry(w, d));
+      geo.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geo, mats.asphalt);
+      mesh.position.set((lx0 + lx1) * 0.5, 0.0, (lz0 + lz1) * 0.5);
+      mesh.receiveShadow = true;
+      surfaceGroup.add(mesh);
+    };
+    const addStreetWithCutout = (cutMinX: number, cutMaxX: number, cutMinZ: number, cutMaxZ: number) => {
+      addStreetRect(-halfStep, halfStep, -halfStep, cutMinZ);
+      addStreetRect(-halfStep, halfStep, cutMaxZ, halfStep);
+      addStreetRect(-halfStep, cutMinX, cutMinZ, cutMaxZ);
+      addStreetRect(cutMaxX, halfStep, cutMinZ, cutMaxZ);
+    };
+    if (hasSubway) {
+      addStreetWithCutout(MAIN_STAIR_MIN_X, MAIN_STAIR_MAX_X, MAIN_STAIR_TOP_Z, MAIN_STAIR_BOT_Z);
+    } else if (hasSouthSubwayEntry) {
+      addStreetWithCutout(7.6, 18.6, -24.6, -20.2);
+    } else {
+      addStreetRect(-halfStep, halfStep, -halfStep, halfStep);
+    }
 
     // Pale stone streetcar boulevard paving strictly inside the Crystal Palace at y = 0.002
     // (1.2cm strictly below streetcar groove top 0.014 and rail top 0.028 -> tracks 100% visible!)
