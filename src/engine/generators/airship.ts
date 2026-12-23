@@ -3446,7 +3446,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     sharedTexs
   );
   shuttleModel.group.userData.fleetOpacity = 1.0;
-  shuttleModel.group.userData.shadowExtrudeDist = 420;
+  shuttleModel.group.userData.shadowExtrudeDist = 480;
   fleetGroup.add(shuttleModel.group);
   actors.push({
     group: shuttleModel.group,
@@ -3659,7 +3659,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   const SHUTTLE_MAX_YAW_RATE = 0.085; // Slow wide turning (~4.9 deg/s)
   const SHUTTLE_MAX_YAW_ACC = 0.038; // Heavy rudder inertia (rad/s^2)
   const SHUTTLE_PLAYER_ALT = 96;
-  const SHUTTLE_COLOSSUS_ALT = 195;
+  const SHUTTLE_COLOSSUS_ALT = 228; // Above the Colossus bottom edge (~198m) so the shuttle passes cleanly behind its hull
   const SHUTTLE_MAX_VY = 2.6;
   const SHUTTLE_MAX_AY = 0.32;
 
