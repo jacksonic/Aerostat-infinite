@@ -2841,16 +2841,18 @@ function buildDistantOceanColossus(
             }
             vec3 toLight = spotPos - wPos;
             float dist = length(toLight);
+            float maxDist = uColClipCenter > 0.5 ? 660.0 : 880.0;
             // Skip self-illumination on the emitting escort and fade out past beam range
-            if (dist < 22.0 || dist > 660.0) return;
+            if (dist < 22.0 || dist > maxDist) return;
             vec3 L = toLight / dist;
             float ndl = max(dot(wNorm, L), 0.0);
             if (ndl <= 0.0) return;
             float cosTheta = dot(-L, spotDir);
             float cone = smoothstep(uColSpotCosOuter, uColSpotCosInner, cosTheta);
             if (cone <= 0.0) return;
-            float distAtten = 1.0 / (1.0 + 0.000014 * dist * dist);
-            float rangeFade = smoothstep(660.0, 480.0, dist);
+            float distK = uColClipCenter > 0.5 ? 0.000014 : 0.0000075;
+            float distAtten = 1.0 / (1.0 + distK * dist * dist);
+            float rangeFade = smoothstep(maxDist, maxDist * 0.72, dist);
             float atten = cone * centerFade * distAtten * rangeFade;
             outDiff += uColSpotColor * (ndl * 3.8) * atten;
             vec3 H = normalize(L + viewDirW);
@@ -2891,7 +2893,8 @@ function buildDistantOceanColossus(
   const ironMat = cloneCoreZeppelinMat(mats.rustedIron);
   const brassMat = cloneCoreZeppelinMat(mats.agedBrass);
 
-  // Allow the approaching shuttle airship's skin to be illuminated when the escort spotlights track it
+  // Allow the approaching shuttle airship's skin to receive moonlight & escort spotlights cleanly
+  // all the way out to the Colossus without being washed out by city FogExp2.
   const applySpotLightingToShuttle = (shuttleGroup: THREE.Group): void => {
     const clonedMap = new Map<THREE.Material, THREE.Material>();
     shuttleGroup.traverse((obj) => {
@@ -2902,7 +2905,10 @@ function buildDistantOceanColossus(
         let c = clonedMap.get(m);
         if (!c) {
           const stdClone = m.clone();
-          applyColossusSpotLighting(stdClone, false);
+          stdClone.fog = false;
+          if (m !== mats.airshipWindowLit) {
+            applyColossusSpotLighting(stdClone, false);
+          }
           sharedMats.push(stdClone);
           clonedMap.set(m, stdClone);
           c = stdClone;
@@ -3073,13 +3079,25 @@ function buildDistantOceanColossus(
     root.add(fin);
   }
 
-  // Ventral observation gondola & keel slung beneath the hull (matching core sootConcrete)
-  const gondolaGeo = new THREE.BoxGeometry(20, 14, 210);
-  scaleGeoUV(gondolaGeo, 2, 2);
-  sharedGeos.push(gondolaGeo);
-  const gondola = registerMesh(new THREE.Mesh(gondolaGeo, gondolaMat));
-  gondola.position.set(0, -colossusMaxR - 4, 38);
-  root.add(gondola);
+  // Row of normal-sized airship gondolas (3.8 x 2.7 x 17, matching buildZeppelinModel) slung along the belly
+  const gondolaGeo = new THREE.BoxGeometry(3.8, 2.7, 17);
+  const gondolaTrimGeo = new THREE.BoxGeometry(4.05, 0.25, 17.3);
+  sharedGeos.push(gondolaGeo, gondolaTrimGeo);
+  const colossusGondolaSlots: Array<{ y: number; z: number }> = [];
+  for (let gz = -180; gz <= 220; gz += 50) {
+    const t = (gz / colossusHalfLen + 1) * 0.5;
+    const rAtZ = evalColossusRadius(t);
+    const gy = -rAtZ - 1.1;
+    colossusGondolaSlots.push({ y: gy, z: gz });
+
+    const gond = registerMesh(new THREE.Mesh(gondolaGeo, gondolaMat));
+    gond.position.set(0, gy, gz);
+    root.add(gond);
+
+    const gTrim = registerMesh(new THREE.Mesh(gondolaTrimGeo, brassMat));
+    gTrim.position.set(0, gy + 1.25, gz);
+    root.add(gTrim);
+  }
 
   // 4 simple low-detail flanking engine nacelles
   const nacelleGeo = new THREE.CylinderGeometry(4.2, 3.4, 28, 8);
@@ -3099,8 +3117,8 @@ function buildDistantOceanColossus(
     root.add(nac);
   }
 
-  // Exact watertight shadow-volume occluder matching the Colossus hull, gondola, fins & nacelles
-  // so moonlight stencil shadow volumes accurately self-shade the Colossus (dark flank, gondola, fins, nacelles).
+  // Exact watertight shadow-volume occluder matching the Colossus hull, gondolas, fins & nacelles
+  // so moonlight stencil shadow volumes accurately self-shade the Colossus (dark flank, gondolas, fins, nacelles).
   const colOccPos: number[] = [];
   const colOccIdx: number[] = [];
   const occRadial = 18;
@@ -3138,7 +3156,10 @@ function buildDistantOceanColossus(
     const next = (s + 1) % occRadial;
     colOccIdx.push(occLastRing + s, occLastRing + next, occNosePole);
   }
-  appendBoxToRaw(colOccPos, colOccIdx, 20, 14, 210, 0, -colossusMaxR - 4, 38);
+  for (let i = 0; i < colossusGondolaSlots.length; i++) {
+    const slot = colossusGondolaSlots[i];
+    appendBoxToRaw(colOccPos, colOccIdx, 3.8, 2.7, 17, 0, slot.y, slot.z);
+  }
   appendBoxToRaw(colOccPos, colOccIdx, 3.2, 42, 86, 0, 22, -colossusHalfLen + 74);
   appendBoxToRaw(colOccPos, colOccIdx, 3.2, 42, 86, 0, -22, -colossusHalfLen + 74);
   appendBoxToRaw(colOccPos, colOccIdx, 42, 3.2, 86, 22, 0, -colossusHalfLen + 74);
@@ -3425,6 +3446,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     sharedTexs
   );
   shuttleModel.group.userData.fleetOpacity = 1.0;
+  shuttleModel.group.userData.shadowExtrudeDist = 420;
   fleetGroup.add(shuttleModel.group);
   actors.push({
     group: shuttleModel.group,
