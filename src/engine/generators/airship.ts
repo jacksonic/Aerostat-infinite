@@ -2733,7 +2733,6 @@ interface DistantOceanColossus {
     retargetTimer: number;
     sweepStiffness: number;
   }>;
-  blinkingBeacons: THREE.Mesh[];
 }
 
 const _colossusLampPos = new THREE.Vector3();
@@ -2875,10 +2874,13 @@ function buildDistantOceanColossus(
   };
 
   // Clone the core zeppelin materials (zeppelinHull, zeppelinFin, sootConcrete, rustedIron, agedBrass)
-  // with fog: false so the Colossus matches the city fleet identically over the distant ocean.
+  // with fog: false and no self-emissive glow so only moonlight and the escort spotlights light the Colossus.
   const cloneCoreZeppelinMat = (baseMat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => {
     const cloned = baseMat.clone();
     cloned.fog = false;
+    cloned.emissive.setHex(0x000000);
+    cloned.emissiveMap = null;
+    cloned.emissiveIntensity = 0;
     applyColossusSpotLighting(cloned, true);
     sharedMats.push(cloned);
     return cloned;
@@ -2915,21 +2917,7 @@ function buildDistantOceanColossus(
     });
   };
 
-  const windowGlowMat = new THREE.MeshBasicMaterial({
-    color: 0x8c6430,
-    transparent: true,
-    opacity: 0.72,
-    fog: false,
-  });
-  const redBeaconMat = new THREE.MeshBasicMaterial({
-    color: 0xff3b30,
-    fog: false,
-  });
-  const greenBeaconMat = new THREE.MeshBasicMaterial({
-    color: 0x34d366,
-    fog: false,
-  });
-  const whiteBeaconMat = new THREE.MeshBasicMaterial({
+  const escortSpotLampMat = new THREE.MeshBasicMaterial({
     color: 0xffe8b0,
     fog: false,
   });
@@ -2997,7 +2985,7 @@ function buildDistantOceanColossus(
     sharedMats.push(mat);
     return mat;
   };
-  sharedMats.push(windowGlowMat, redBeaconMat, greenBeaconMat, whiteBeaconMat);
+  sharedMats.push(escortSpotLampMat);
 
   const registerMesh = (mesh: THREE.Mesh): THREE.Mesh => {
     mesh.castShadow = false;
@@ -3093,20 +3081,6 @@ function buildDistantOceanColossus(
   gondola.position.set(0, -colossusMaxR - 4, 38);
   root.add(gondola);
 
-  // Thin, dim glowing amber window strips along port & starboard sides of the ventral gondola
-  const winStripGeo = new THREE.BoxGeometry(20.2, 0.55, 165);
-  sharedGeos.push(winStripGeo);
-  const winStrip = registerMesh(new THREE.Mesh(winStripGeo, windowGlowMat));
-  winStrip.position.set(0, -colossusMaxR - 3.5, 42);
-  root.add(winStrip);
-
-  // Secondary aft keel lights
-  const aftKeelWinGeo = new THREE.BoxGeometry(6.2, 0.42, 48);
-  sharedGeos.push(aftKeelWinGeo);
-  const aftKeelWin = registerMesh(new THREE.Mesh(aftKeelWinGeo, windowGlowMat));
-  aftKeelWin.position.set(0, -colossusMaxR * 0.92, -145);
-  root.add(aftKeelWin);
-
   // 4 simple low-detail flanking engine nacelles
   const nacelleGeo = new THREE.CylinderGeometry(4.2, 3.4, 28, 8);
   nacelleGeo.rotateX(Math.PI / 2);
@@ -3183,23 +3157,6 @@ function buildDistantOceanColossus(
   shadowProxy.userData.shadowSurfaceBias = 0.55;
   root.add(shadowProxy);
 
-  // Fine navigation beacons (port red, starboard green, nose & blinking dorsal/stern beacons)
-  const beaconGeo = new THREE.SphereGeometry(1.35, 6, 6);
-  sharedGeos.push(beaconGeo);
-  const portBeacon = registerMesh(new THREE.Mesh(beaconGeo, redBeaconMat));
-  portBeacon.position.set(-colossusMaxR - 1.5, 0, 120);
-  const stbdBeacon = registerMesh(new THREE.Mesh(beaconGeo, greenBeaconMat));
-  stbdBeacon.position.set(colossusMaxR + 1.5, 0, 120);
-  const noseBeacon = registerMesh(new THREE.Mesh(beaconGeo, whiteBeaconMat));
-  noseBeacon.position.set(0, 0, colossusHalfLen + 9.5);
-  const dorsalBeacon = registerMesh(new THREE.Mesh(beaconGeo, redBeaconMat));
-  dorsalBeacon.position.set(0, colossusMaxR + 2.2, 20);
-  const sternBeacon = registerMesh(new THREE.Mesh(beaconGeo, whiteBeaconMat));
-  sternBeacon.position.set(0, 3, -colossusHalfLen - 2.5);
-  root.add(portBeacon, stbdBeacon, noseBeacon, dorsalBeacon, sternBeacon);
-
-  const blinkingBeacons: THREE.Mesh[] = [dorsalBeacon, sternBeacon];
-
   // Two normal-sized, low-detail escort airships (halfLen = 38m, maxRadius = 8.4m)
   const escortHalfLen = 38;
   const escortMaxR = 8.4;
@@ -3218,8 +3175,6 @@ function buildDistantOceanColossus(
   escortHullGeo.rotateX(Math.PI / 2);
   const escortFinGeo = new THREE.BoxGeometry(0.8, 8.5, 13);
   const escortGondolaGeo = new THREE.BoxGeometry(3.4, 3.0, 19);
-  const escortWinGeo = new THREE.BoxGeometry(3.48, 0.2, 12.5);
-  const escortBeaconGeo = new THREE.SphereGeometry(0.5, 6, 6);
   const escortLampGeo = new THREE.SphereGeometry(0.85, 6, 6);
   // Volumetric spotlight cone along +Z (uv.y = 1 at lamp z=0, uv.y = 0 at z=600), matching real skin cone angle
   const spotBeamGeo = new THREE.CylinderGeometry(0.65, spotEndRadius, spotBeamLength, 16, 1, true);
@@ -3229,8 +3184,6 @@ function buildDistantOceanColossus(
     escortHullGeo,
     escortFinGeo,
     escortGondolaGeo,
-    escortWinGeo,
-    escortBeaconGeo,
     escortLampGeo,
     spotBeamGeo
   );
@@ -3281,20 +3234,9 @@ function buildDistantOceanColossus(
     eGond.position.set(0, -escortMaxR - 1.1, 4);
     eg.add(eGond);
 
-    const eWin = registerMesh(new THREE.Mesh(escortWinGeo, windowGlowMat));
-    eWin.position.set(0, -escortMaxR - 1.0, 4.5);
-    eg.add(eWin);
-
-    const eLamp = registerMesh(new THREE.Mesh(escortLampGeo, whiteBeaconMat));
+    const eLamp = registerMesh(new THREE.Mesh(escortLampGeo, escortSpotLampMat));
     eLamp.position.set(-spec.sideSign * 1.6, -escortMaxR - 1.4, 5.0);
     eg.add(eLamp);
-
-    const eNose = registerMesh(new THREE.Mesh(escortBeaconGeo, whiteBeaconMat));
-    eNose.position.set(0, 0, escortHalfLen + 1.0);
-    const eTail = registerMesh(new THREE.Mesh(escortBeaconGeo, redBeaconMat));
-    eTail.position.set(0, 1.5, -escortHalfLen - 0.8);
-    eg.add(eNose, eTail);
-    blinkingBeacons.push(eTail);
 
     const beamMesh = registerMesh(new THREE.Mesh(spotBeamGeo, createSpotBeamMat(spec.sideSign)));
     beamMesh.renderOrder = 2;
@@ -3334,7 +3276,6 @@ function buildDistantOceanColossus(
     },
     applySpotLightingToShuttle,
     escorts,
-    blinkingBeacons,
   };
 }
 
@@ -3688,7 +3629,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   let shuttleSpeed = 12.0;
   let shuttleVelY = 0;
   let shuttleRoll = 0;
-  let shuttleLeg: 'toPlayer' | 'toColossus' = 'toPlayer';
+  let shuttleLeg: 'toPlayer' | 'toColossusApproach' | 'behindColossus' = 'toPlayer';
 
   const SHUTTLE_MAX_SPEED = WEST_RAIL_MAX_SPEED; // Matches Silver Zephyr (17.5 m/s)
   const SHUTTLE_TURN_SPEED = 7.5;
@@ -4188,14 +4129,16 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         ny = y;
         nz = z + lowFwdZ * 4.0;
       } else if (a.isColossusShuttle) {
-        // Rendezvous waypoint clear of the Colossus's forward starboard flank
-        const colWpX = colossusX + 110;
-        const colWpZ = colossusZ - 260;
+        // Approach east flank, then pass behind the Colossus's stern (+Z far ocean side) before returning to player
+        const colApproachX = colossusX + 220;
+        const colApproachZ = colossusZ + 120;
+        const colBehindX = colossusX - 200;
+        const colBehindZ = colossusZ + 430;
 
         if (!shuttleInit) {
           shuttleInit = true;
-          const toColX = colWpX - playerPos.x;
-          const toColZ = colWpZ - playerPos.z;
+          const toColX = colApproachX - playerPos.x;
+          const toColZ = colApproachZ - playerPos.z;
           const toColLen = Math.max(1, Math.hypot(toColX, toColZ));
           const startDist = Math.min(440, toColLen * 0.45);
           shuttlePosX = playerPos.x + (toColX / toColLen) * startDist;
@@ -4210,16 +4153,30 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         }
 
         const distToPlayer = Math.hypot(playerPos.x - shuttlePosX, playerPos.z - shuttlePosZ);
-        const distToColossus = Math.hypot(colWpX - shuttlePosX, colWpZ - shuttlePosZ);
+        const distToApproach = Math.hypot(colApproachX - shuttlePosX, colApproachZ - shuttlePosZ);
+        const distToBehind = Math.hypot(colBehindX - shuttlePosX, colBehindZ - shuttlePosZ);
+        const distToColossus = Math.hypot(colossusX - shuttlePosX, colossusZ - shuttlePosZ);
 
         if (shuttleLeg === 'toPlayer' && distToPlayer < 85) {
-          shuttleLeg = 'toColossus';
-        } else if (shuttleLeg === 'toColossus' && distToColossus < 115) {
+          shuttleLeg = 'toColossusApproach';
+        } else if (shuttleLeg === 'toColossusApproach' && distToApproach < 145) {
+          shuttleLeg = 'behindColossus';
+        } else if (shuttleLeg === 'behindColossus' && distToBehind < 155) {
           shuttleLeg = 'toPlayer';
         }
 
-        const goalX = shuttleLeg === 'toPlayer' ? playerPos.x : colWpX;
-        const goalZ = shuttleLeg === 'toPlayer' ? playerPos.z : colWpZ;
+        const goalX =
+          shuttleLeg === 'toPlayer'
+            ? playerPos.x
+            : shuttleLeg === 'toColossusApproach'
+              ? colApproachX
+              : colBehindX;
+        const goalZ =
+          shuttleLeg === 'toPlayer'
+            ? playerPos.z
+            : shuttleLeg === 'toColossusApproach'
+              ? colApproachZ
+              : colBehindZ;
 
         const desiredYaw = Math.atan2(goalX - shuttlePosX, goalZ - shuttlePosZ);
         const yawErr = Math.atan2(
@@ -4473,10 +4430,6 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         spotDirOut.copy(_colossusBeamDir).transformDirection(colossusWorldMatrix).normalize();
       }
 
-      const beaconOn = Math.sin(elapsed * 2.1) > -0.25;
-      for (let b = 0; b < oceanColossus.blinkingBeacons.length; b++) {
-        oceanColossus.blinkingBeacons[b].visible = beaconOn;
-      }
       oceanColossus.group.updateWorldMatrix(true, true);
     }
 
