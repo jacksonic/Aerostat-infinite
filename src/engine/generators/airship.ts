@@ -87,6 +87,7 @@ export interface ZeppelinFleet {
   ) => void;
   getFlagshipLocalY: () => number;
   getFlagshipInteriorTemplate: () => OccluderTemplate | null;
+  getShadowGroups: () => THREE.Group[];
   dispose: () => void;
 }
 
@@ -2704,6 +2705,7 @@ function buildZeppelinModel(
 
 interface DistantOceanColossus {
   group: THREE.Group;
+  shadowProxy: THREE.Group;
   spotUniforms: {
     uColSpotPos0: { value: THREE.Vector3 };
     uColSpotDir0: { value: THREE.Vector3 };
@@ -2711,7 +2713,9 @@ interface DistantOceanColossus {
     uColSpotDir1: { value: THREE.Vector3 };
     uColCenterPos: { value: THREE.Vector3 };
     uColRightAxis: { value: THREE.Vector3 };
+    uColInvMatrix: { value: THREE.Matrix4 };
   };
+  applySpotLightingToShuttle: (shuttleGroup: THREE.Group) => void;
   escorts: Array<{
     group: THREE.Group;
     beamMesh: THREE.Mesh;
@@ -2734,10 +2738,12 @@ interface DistantOceanColossus {
 
 const _colossusLampPos = new THREE.Vector3();
 const _colossusTargetPos = new THREE.Vector3();
+const _colossusShuttleLocal = new THREE.Vector3();
 const _colossusBeamDir = new THREE.Vector3();
 const _colossusZAxis = new THREE.Vector3(0, 0, 1);
 
 function buildDistantOceanColossus(
+  mats: MaterialLibrary,
   sharedGeos: THREE.BufferGeometry[],
   sharedMats: THREE.Material[]
 ): DistantOceanColossus {
@@ -2756,16 +2762,23 @@ function buildDistantOceanColossus(
     uColSpotDir1: { value: new THREE.Vector3(-1, 0, 0) },
     uColCenterPos: { value: new THREE.Vector3() },
     uColRightAxis: { value: new THREE.Vector3(1, 0, 0) },
+    uColInvMatrix: { value: new THREE.Matrix4() },
     uColSpotColor: { value: new THREE.Color(0xfff0cc) },
     uColSpotCosOuter: { value: spotCosOuter },
     uColSpotCosInner: { value: spotCosInner },
   };
 
   // Inject real per-pixel physical spotlight illumination (N·L diffuse + satin sheen +
-  // angular cone & distance attenuation, cut off at the Colossus centerline) into the
-  // Colossus's own materials without adding global Scene SpotLights.
-  const applyColossusSpotLighting = (mat: THREE.MeshLambertMaterial): void => {
-    mat.customProgramCacheKey = () => 'colossus_escort_spot_v2';
+  // angular cone & distance attenuation, cut off at the Colossus centerline when on the Colossus)
+  // into cloned core zeppelin MeshStandardMaterials without adding global Scene SpotLights.
+  const applyColossusSpotLighting = (
+    mat: THREE.MeshStandardMaterial,
+    enforceCenterlineClip: boolean
+  ): void => {
+    const cacheKey = enforceCenterlineClip
+      ? 'colossus_escort_spot_std_v3'
+      : 'colossus_shuttle_spot_std_v3';
+    mat.customProgramCacheKey = () => cacheKey;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uColSpotPos0 = spotUniforms.uColSpotPos0;
       shader.uniforms.uColSpotDir0 = spotUniforms.uColSpotDir0;
@@ -2776,6 +2789,7 @@ function buildDistantOceanColossus(
       shader.uniforms.uColSpotColor = spotUniforms.uColSpotColor;
       shader.uniforms.uColSpotCosOuter = spotUniforms.uColSpotCosOuter;
       shader.uniforms.uColSpotCosInner = spotUniforms.uColSpotCosInner;
+      shader.uniforms.uColClipCenter = { value: enforceCenterlineClip ? 1.0 : 0.0 };
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -2805,6 +2819,7 @@ function buildDistantOceanColossus(
           uniform vec3 uColSpotColor;
           uniform float uColSpotCosOuter;
           uniform float uColSpotCosInner;
+          uniform float uColClipCenter;
           varying vec3 vColWorldPos;
           varying vec3 vColWorldNormal;
 
@@ -2818,27 +2833,30 @@ function buildDistantOceanColossus(
             inout vec3 outDiff,
             inout vec3 outSpec
           ) {
-            // Cut off strictly at the Colossus centerline plane so light never projects through
-            float signedSide = dot(wPos - uColCenterPos, uColRightAxis) * sideSign;
-            if (signedSide <= 0.0) return;
+            float centerFade = 1.0;
+            if (uColClipCenter > 0.5) {
+              // Cut off strictly at the Colossus centerline plane so light never projects through
+              float signedSide = dot(wPos - uColCenterPos, uColRightAxis) * sideSign;
+              if (signedSide <= 0.0) return;
+              centerFade = smoothstep(0.0, 6.0, signedSide);
+            }
             vec3 toLight = spotPos - wPos;
             float dist = length(toLight);
             // Skip self-illumination on the emitting escort and fade out past beam range
-            if (dist < 22.0 || dist > 620.0) return;
+            if (dist < 22.0 || dist > 660.0) return;
             vec3 L = toLight / dist;
             float ndl = max(dot(wNorm, L), 0.0);
             if (ndl <= 0.0) return;
             float cosTheta = dot(-L, spotDir);
             float cone = smoothstep(uColSpotCosOuter, uColSpotCosInner, cosTheta);
             if (cone <= 0.0) return;
-            float centerFade = smoothstep(0.0, 6.0, signedSide);
             float distAtten = 1.0 / (1.0 + 0.000014 * dist * dist);
-            float rangeFade = smoothstep(620.0, 460.0, dist);
+            float rangeFade = smoothstep(660.0, 480.0, dist);
             float atten = cone * centerFade * distAtten * rangeFade;
             outDiff += uColSpotColor * (ndl * 3.8) * atten;
             vec3 H = normalize(L + viewDirW);
-            float spec = pow(max(dot(wNorm, H), 0.0), 16.0);
-            outSpec += uColSpotColor * (spec * 0.34 * ndl) * atten;
+            float spec = pow(max(dot(wNorm, H), 0.0), 18.0);
+            outSpec += uColSpotColor * (spec * 0.36 * ndl) * atten;
           }`
         )
         .replace(
@@ -2850,34 +2868,52 @@ function buildDistantOceanColossus(
           vec3 colSpotSpec = vec3(0.0);
           addColossusSpot(uColSpotPos0, uColSpotDir0, -1.0, vColWorldPos, colN, colV, colSpotDiff, colSpotSpec);
           addColossusSpot(uColSpotPos1, uColSpotDir1, 1.0, vColWorldPos, colN, colV, colSpotDiff, colSpotSpec);
-          reflectedLight.directDiffuse += diffuseColor.rgb * colSpotDiff + colSpotSpec;`
+          reflectedLight.directDiffuse += diffuseColor.rgb * colSpotDiff;
+          reflectedLight.directSpecular += colSpotSpec;`
         );
     };
   };
 
-  // Atmospheric night-haze materials with fog: false so the distant ocean airships
-  // remain clearly silhouetted over the horizon beyond the city's FogExp2 range.
-  const hullMat = new THREE.MeshLambertMaterial({
-    color: 0x4b5c76,
-    emissive: 0x182334,
-    emissiveIntensity: 0.65,
-    fog: false,
-  });
-  const darkTrimMat = new THREE.MeshLambertMaterial({
-    color: 0x263246,
-    emissive: 0x0e1624,
-    emissiveIntensity: 0.5,
-    fog: false,
-  });
-  const brassMat = new THREE.MeshLambertMaterial({
-    color: 0x9b7c4f,
-    emissive: 0x2d2110,
-    emissiveIntensity: 0.4,
-    fog: false,
-  });
-  applyColossusSpotLighting(hullMat);
-  applyColossusSpotLighting(darkTrimMat);
-  applyColossusSpotLighting(brassMat);
+  // Clone the core zeppelin materials (zeppelinHull, zeppelinFin, sootConcrete, rustedIron, agedBrass)
+  // with fog: false so the Colossus matches the city fleet identically over the distant ocean.
+  const cloneCoreZeppelinMat = (baseMat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => {
+    const cloned = baseMat.clone();
+    cloned.fog = false;
+    applyColossusSpotLighting(cloned, true);
+    sharedMats.push(cloned);
+    return cloned;
+  };
+  const hullMat = cloneCoreZeppelinMat(mats.zeppelinHull);
+  const finMat = cloneCoreZeppelinMat(mats.zeppelinFin);
+  const gondolaMat = cloneCoreZeppelinMat(mats.sootConcrete);
+  const ironMat = cloneCoreZeppelinMat(mats.rustedIron);
+  const brassMat = cloneCoreZeppelinMat(mats.agedBrass);
+
+  // Allow the approaching shuttle airship's skin to be illuminated when the escort spotlights track it
+  const applySpotLightingToShuttle = (shuttleGroup: THREE.Group): void => {
+    const clonedMap = new Map<THREE.Material, THREE.Material>();
+    shuttleGroup.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const processMat = (m: THREE.Material): THREE.Material => {
+        if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+        let c = clonedMap.get(m);
+        if (!c) {
+          const stdClone = m.clone();
+          applyColossusSpotLighting(stdClone, false);
+          sharedMats.push(stdClone);
+          clonedMap.set(m, stdClone);
+          c = stdClone;
+        }
+        return c;
+      };
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map(processMat);
+      } else {
+        mesh.material = processMat(mesh.material);
+      }
+    });
+  };
 
   const windowGlowMat = new THREE.MeshBasicMaterial({
     color: 0x8c6430,
@@ -2900,8 +2936,7 @@ function buildDistantOceanColossus(
   const createSpotBeamMat = (sideSign: number): THREE.ShaderMaterial => {
     const mat = new THREE.ShaderMaterial({
       uniforms: {
-        uColCenterPos: spotUniforms.uColCenterPos,
-        uColRightAxis: spotUniforms.uColRightAxis,
+        uColInvMatrix: spotUniforms.uColInvMatrix,
         uSideSign: { value: sideSign },
         uBeamLength: { value: spotBeamLength },
       },
@@ -2921,8 +2956,7 @@ function buildDistantOceanColossus(
         }
       `,
       fragmentShader: `
-        uniform vec3 uColCenterPos;
-        uniform vec3 uColRightAxis;
+        uniform mat4 uColInvMatrix;
         uniform float uSideSign;
         uniform float uBeamLength;
         varying vec2 vUv;
@@ -2930,10 +2964,15 @@ function buildDistantOceanColossus(
         varying vec3 vViewPos;
         varying vec3 vWorldPos;
         void main() {
-          // Cut off volumetric beam strictly at the Colossus centerline plane (x = 0)
-          float signedSide = dot(vWorldPos - uColCenterPos, uColRightAxis) * uSideSign;
-          if (signedSide <= 0.0) discard;
-          float centerFade = smoothstep(0.0, 18.0, signedSide);
+          // Cut off volumetric beam strictly at the Colossus centerline plane (x = 0) along the Colossus's hull span
+          // so beams never project through the Colossus, while still reaching forward to track the shuttle airship.
+          vec3 colLocal = (uColInvMatrix * vec4(vWorldPos, 1.0)).xyz;
+          float signedSide = colLocal.x * uSideSign;
+          float inHullSpan =
+            smoothstep(410.0, 365.0, abs(colLocal.z)) *
+            smoothstep(74.0, 48.0, abs(colLocal.y));
+          if (inHullSpan > 0.5 && signedSide <= 0.0) discard;
+          float centerFade = mix(1.0, smoothstep(0.0, 18.0, signedSide), inHullSpan);
           vec3 n = normalize(vNormalView);
           vec3 v = normalize(vViewPos);
           float edge = pow(abs(dot(n, v)), 1.9);
@@ -2958,15 +2997,7 @@ function buildDistantOceanColossus(
     sharedMats.push(mat);
     return mat;
   };
-  sharedMats.push(
-    hullMat,
-    darkTrimMat,
-    brassMat,
-    windowGlowMat,
-    redBeaconMat,
-    greenBeaconMat,
-    whiteBeaconMat
-  );
+  sharedMats.push(windowGlowMat, redBeaconMat, greenBeaconMat, whiteBeaconMat);
 
   const registerMesh = (mesh: THREE.Mesh): THREE.Mesh => {
     mesh.castShadow = false;
@@ -2974,6 +3005,15 @@ function buildDistantOceanColossus(
     mesh.frustumCulled = false;
     return mesh;
   };
+
+  // Moonlight shadow-volume proxy scaled (5x diameter, 10x length) to match the Colossus envelope
+  const shadowProxy = new THREE.Group();
+  shadowProxy.scale.set(5, 5, 10);
+  shadowProxy.userData.fleetOpacity = 1.0;
+  shadowProxy.userData.airshipEnabled = true;
+  shadowProxy.userData.shadowExtrudeDist = 560;
+  shadowProxy.userData.shadowSurfaceBias = 0.7;
+  root.add(shadowProxy);
 
   // Enormous Zeppelin: 5x diameter (maxRadius = 8.4 * 5 = 42m) & 10x length (halfLen = 38 * 10 = 380m)
   const colossusHalfLen = 38 * 10;
@@ -2997,14 +3037,14 @@ function buildDistantOceanColossus(
   sharedGeos.push(colossusHullGeo);
   root.add(registerMesh(new THREE.Mesh(colossusHullGeo, hullMat)));
 
-  // Subtle dark circumferential structural ring around the widest mid-hull section
+  // Subtle structural iron ring around the widest mid-hull section
   const ringGeo = new THREE.TorusGeometry(colossusMaxR * 1.004, 1.4, 6, 24);
   sharedGeos.push(ringGeo);
-  const ringMesh = registerMesh(new THREE.Mesh(ringGeo, darkTrimMat));
+  const ringMesh = registerMesh(new THREE.Mesh(ringGeo, ironMat));
   ringMesh.position.set(0, 0, colossusHalfLen * 0.1);
   root.add(ringMesh);
 
-  // Brass nose cap & mooring cone at +Z
+  // Aged brass nose cap & mooring cone at +Z
   const noseCapGeo = new THREE.ConeGeometry(colossusMaxR * 0.34, 34, 12);
   noseCapGeo.rotateX(Math.PI / 2);
   sharedGeos.push(noseCapGeo);
@@ -3012,7 +3052,7 @@ function buildDistantOceanColossus(
   noseCap.position.set(0, 0, colossusHalfLen - 6);
   root.add(noseCap);
 
-  // 4 low-detail swept cruciform tail fins near stern
+  // 4 low-detail swept cruciform tail fins near stern (matching core zeppelinFin material)
   const finShape = new THREE.Shape();
   finShape.moveTo(0, 0);
   finShape.lineTo(105, 0);
@@ -3031,16 +3071,16 @@ function buildDistantOceanColossus(
 
   const finAngles = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
   for (let i = 0; i < finAngles.length; i++) {
-    const fin = registerMesh(new THREE.Mesh(finGeo, darkTrimMat));
+    const fin = registerMesh(new THREE.Mesh(finGeo, finMat));
     fin.position.set(0, 0, -colossusHalfLen + 28);
     fin.rotation.z = finAngles[i];
     root.add(fin);
   }
 
-  // Ventral observation gondola & keel slung beneath the hull
+  // Ventral observation gondola & keel slung beneath the hull (matching core sootConcrete)
   const gondolaGeo = new THREE.BoxGeometry(20, 14, 210);
   sharedGeos.push(gondolaGeo);
-  const gondola = registerMesh(new THREE.Mesh(gondolaGeo, darkTrimMat));
+  const gondola = registerMesh(new THREE.Mesh(gondolaGeo, gondolaMat));
   gondola.position.set(0, -colossusMaxR - 4, 38);
   root.add(gondola);
 
@@ -3070,7 +3110,7 @@ function buildDistantOceanColossus(
   ];
   for (let i = 0; i < nacellePositions.length; i++) {
     const [nx, ny, nz] = nacellePositions[i];
-    const nac = registerMesh(new THREE.Mesh(nacelleGeo, darkTrimMat));
+    const nac = registerMesh(new THREE.Mesh(nacelleGeo, ironMat));
     nac.position.set(nx, ny, nz);
     root.add(nac);
   }
@@ -3113,7 +3153,7 @@ function buildDistantOceanColossus(
   const escortWinGeo = new THREE.BoxGeometry(3.48, 0.2, 12.5);
   const escortBeaconGeo = new THREE.SphereGeometry(0.5, 6, 6);
   const escortLampGeo = new THREE.SphereGeometry(0.85, 6, 6);
-  // Volumetric spotlight cone along +Z (uv.y = 1 at lamp z=0, uv.y = 0 at z=460), matching real skin cone angle
+  // Volumetric spotlight cone along +Z (uv.y = 1 at lamp z=0, uv.y = 0 at z=600), matching real skin cone angle
   const spotBeamGeo = new THREE.CylinderGeometry(0.65, spotEndRadius, spotBeamLength, 16, 1, true);
   spotBeamGeo.rotateX(-Math.PI / 2);
   spotBeamGeo.translate(0, 0, spotBeamLength * 0.5);
@@ -3154,18 +3194,22 @@ function buildDistantOceanColossus(
     const eg = new THREE.Group();
     eg.frustumCulled = false;
     eg.position.set(spec.baseX, spec.baseY, spec.baseZ);
+    eg.userData.fleetOpacity = 1.0;
+    eg.userData.airshipEnabled = true;
+    eg.userData.shadowExtrudeDist = 560;
+    eg.userData.shadowSurfaceBias = 0.16;
 
     eg.add(registerMesh(new THREE.Mesh(escortHullGeo, hullMat)));
 
     for (let f = 0; f < 4; f++) {
-      const eFin = registerMesh(new THREE.Mesh(escortFinGeo, darkTrimMat));
+      const eFin = registerMesh(new THREE.Mesh(escortFinGeo, finMat));
       const ang = (f * Math.PI) / 2;
       eFin.position.set(Math.sin(ang) * 4.5, Math.cos(ang) * 4.5, -escortHalfLen + 10);
       eFin.rotation.z = -ang;
       eg.add(eFin);
     }
 
-    const eGond = registerMesh(new THREE.Mesh(escortGondolaGeo, darkTrimMat));
+    const eGond = registerMesh(new THREE.Mesh(escortGondolaGeo, gondolaMat));
     eGond.position.set(0, -escortMaxR - 1.1, 4);
     eg.add(eGond);
 
@@ -3210,6 +3254,7 @@ function buildDistantOceanColossus(
 
   return {
     group: root,
+    shadowProxy,
     spotUniforms: {
       uColSpotPos0: spotUniforms.uColSpotPos0,
       uColSpotDir0: spotUniforms.uColSpotDir0,
@@ -3217,7 +3262,9 @@ function buildDistantOceanColossus(
       uColSpotDir1: spotUniforms.uColSpotDir1,
       uColCenterPos: spotUniforms.uColCenterPos,
       uColRightAxis: spotUniforms.uColRightAxis,
+      uColInvMatrix: spotUniforms.uColInvMatrix,
     },
+    applySpotLightingToShuttle,
     escorts,
     blinkingBeacons,
   };
@@ -3388,8 +3435,9 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   });
 
   // Distant enormous ocean Zeppelin + 2 normal-sized low-detail escorts:
-  // Added after fadeEntries so they are unaffected by local fleet catch-up fades and never cast shadows.
-  const oceanColossus = buildDistantOceanColossus(sharedGeos, sharedMats);
+  // Added after fadeEntries so they are unaffected by local fleet catch-up fades.
+  const oceanColossus = buildDistantOceanColossus(mats, sharedGeos, sharedMats);
+  oceanColossus.applySpotLightingToShuttle(shuttleModel.group);
   fleetGroup.add(oceanColossus.group);
 
   let lastAppliedOpacity = 1.0;
@@ -4267,9 +4315,13 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     }
 
     // Distant enormous ocean Zeppelin + 2 normal-sized low-detail escorts:
-    // Always rendered when on the surface (no frustum culling, no shadows, unaffected by fleet fade).
+    // Always rendered when on the surface (no frustum culling, unaffected by fleet fade).
     const showOceanColossus = renderEnabled && !hideAllSky;
     oceanColossus.group.visible = showOceanColossus;
+    oceanColossus.shadowProxy.userData.airshipEnabled = showOceanColossus;
+    for (let e = 0; e < oceanColossus.escorts.length; e++) {
+      oceanColossus.escorts[e].group.userData.airshipEnabled = showOceanColossus;
+    }
     if (showOceanColossus) {
       oceanColossus.group.position.set(colossusX, colossusY, colossusZ);
 
@@ -4285,6 +4337,17 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       const cm = colossusWorldMatrix.elements;
       oceanColossus.spotUniforms.uColCenterPos.value.set(cm[12], cm[13], cm[14]);
       oceanColossus.spotUniforms.uColRightAxis.value.set(cm[0], cm[1], cm[2]).normalize();
+      oceanColossus.spotUniforms.uColInvMatrix.value.copy(colossusWorldMatrix).invert();
+
+      // Smoothly switch escort spotlights to track the shuttle airship when it approaches the Colossus
+      const shuttleDistToCol = Math.hypot(shuttlePosX - colossusX, shuttlePosZ - colossusZ);
+      const rawTrack = shuttleInit ? THREE.MathUtils.clamp((660 - shuttleDistToCol) / 140, 0, 1) : 0;
+      const trackBlend = rawTrack * rawTrack * (3 - 2 * rawTrack);
+      if (trackBlend > 0.001) {
+        _colossusShuttleLocal
+          .set(shuttlePosX, shuttlePosY, shuttlePosZ)
+          .applyMatrix4(oceanColossus.spotUniforms.uColInvMatrix.value);
+      }
 
       for (let e = 0; e < oceanColossus.escorts.length; e++) {
         const esc = oceanColossus.escorts[e];
@@ -4318,6 +4381,9 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         const targetZ = esc.currZ + Math.sin(elapsed * 0.37 + esc.phase) * 14;
         const targetY = esc.currY + Math.cos(elapsed * 0.53 + esc.phase * 1.9) * 8;
         _colossusTargetPos.set(0, targetY, targetZ);
+        if (trackBlend > 0.001) {
+          _colossusTargetPos.lerp(_colossusShuttleLocal, trackBlend);
+        }
 
         // Spotlight originates from the escort's ventral searchlight mount
         _colossusLampPos.set(ex - esc.sideSign * 1.6, ey - 9.8, ez + 5.0);
@@ -4343,6 +4409,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       for (let b = 0; b < oceanColossus.blinkingBeacons.length; b++) {
         oceanColossus.blinkingBeacons[b].visible = beaconOn;
       }
+      oceanColossus.group.updateWorldMatrix(true, true);
     }
 
     let pan = 0;
@@ -4641,6 +4708,11 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     computeFlagshipEyeWorld,
     getFlagshipLocalY: () => lastFlagshipLocalY,
     getFlagshipInteriorTemplate: () => flagshipLayout?.interiorOccluderTemplate ?? null,
+    getShadowGroups: () => [
+      ...actors.map((a) => a.group),
+      oceanColossus.shadowProxy,
+      ...oceanColossus.escorts.map((e) => e.group),
+    ],
     dispose: () => {
       sharedGeos.forEach((g) => g.dispose());
       sharedMats.forEach((m) => m.dispose());

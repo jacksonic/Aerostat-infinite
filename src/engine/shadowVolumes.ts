@@ -1638,10 +1638,10 @@ export class ShadowVolumeSystem {
     blitQuad.frustumCulled = false;
     this.screenBlitScene.add(blitQuad);
 
-    // Pre-allocate dynamic shadow volume geometry buffers for the 4 moving airships (key light)
+    // Pre-allocate dynamic shadow volume geometry buffers for moving airships (fleet, shuttle, Colossus & escorts)
     this.zeppelinTemplate = createZeppelinOccluderTemplate();
     const maxAirshipFloats = this.zeppelinTemplate.maxOutputTriangles * 9;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       const buffer = new Float32Array(maxAirshipFloats);
       const geo = new THREE.BufferGeometry();
       const attr = new THREE.BufferAttribute(buffer, 3);
@@ -1751,7 +1751,10 @@ export class ShadowVolumeSystem {
       const activeTemplate = useFlagshipInterior
         ? this.flagshipInteriorTemplate!
         : this.zeppelinTemplate;
-      const surfaceBias = useFlagshipInterior ? 0.055 : 0.12;
+      const customBias = actorGroup.userData?.shadowSurfaceBias as number | undefined;
+      const surfaceBias = useFlagshipInterior ? 0.055 : (customBias ?? 0.12);
+      const customExtrude = actorGroup.userData?.shadowExtrudeDist as number | undefined;
+      const extrudeDist = customExtrude ?? airshipExtrudeDist;
 
       mesh.visible = true;
       actorGroup.updateWorldMatrix(true, false);
@@ -1760,7 +1763,7 @@ export class ShadowVolumeSystem {
         activeTemplate,
         actorGroup.matrixWorld,
         KEY_LIGHT_DIR,
-        airshipExtrudeDist,
+        extrudeDist,
         surfaceBias,
         buf,
         0

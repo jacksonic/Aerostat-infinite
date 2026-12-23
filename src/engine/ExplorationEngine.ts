@@ -771,7 +771,7 @@ export class ExplorationEngine {
 
     this.zeppelins = createZeppelinFleet(this.mats);
     this.scene.add(this.zeppelins.group);
-    this.airshipGroups = this.zeppelins.actors.map((a) => a.group);
+    this.airshipGroups = this.zeppelins.getShadowGroups();
     this.shadowVolumes.setFlagshipInteriorTemplate(
       this.zeppelins.getFlagshipInteriorTemplate()
     );
