@@ -883,9 +883,12 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     addLocalBox(bakeGroup, blueMosaicMat, 0.12, 0.95, 3.66, -9.55, -5.52, -8.8, 8);
 
     rec.colliders.push(
-      localBoxToWorldAABB(cx, cz, 0, -13.1, -10.56, 3.6, 0.18, -4.2, -11.0),
-      localBoxToWorldAABB(cx, cz, 0, -13.15, -7.04, 3.45, 0.18, -4.2, -11.0),
-      localBoxToWorldAABB(cx, cz, 0, -9.55, -8.8, 0.18, 1.82, -4.2, -6.25)
+      // North pit guardrail & shaft wall flush at z = -10.50 across Flight 1 + Landing 1 (x ∈ [-16.6, -5.8])
+      localBoxToWorldAABB(cx, cz, 0, -11.2, -10.66, 5.4, 0.16, -4.2, -11.0),
+      // South pit guardrail & shaft wall flush at z = -7.10 along Flight 1 (x ∈ [-16.6, -9.6])
+      localBoxToWorldAABB(cx, cz, 0, -13.1, -6.94, 3.5, 0.16, -4.2, -11.0),
+      // East Green-level pit end rail (strictly above Flight 1 headroom at y >= -6.25)
+      localBoxToWorldAABB(cx, cz, 0, -9.55, -8.8, 0.16, 1.82, -4.2, -6.25)
     );
 
     // Flight 1 (-6.0 -> -10.5 along +X, x = -16.6 -> -9.6, z ∈ [-10.5, -7.1]) + sloped brass handrails
@@ -967,9 +970,12 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       localBoxToWorldAABB(cx, cz, 0, 0, -mezzHalf, mezzHalf + 0.2, 0.25, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
       localBoxToWorldAABB(cx, cz, 0, mezzHalf, 0, 0.25, mezzHalf + 0.2, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
       localBoxToWorldAABB(cx, cz, 0, -mezzHalf, 0, 0.25, mezzHalf + 0.2, BLUE_MEZZ_Y + 3.6, BLUE_MEZZ_Y - 0.3),
-      // Flight 2 + Landing 1 core enclosure walls (opening wide into the Mezzanine at z = 0!)
-      localBoxToWorldAABB(cx, cz, 0, -9.78, -7.05, 0.22, 6.95, -8.5, BLUE_MEZZ_Y - 0.2),
-      localBoxToWorldAABB(cx, cz, 0, -5.82, -7.05, 0.22, 6.95, -6.2, BLUE_MEZZ_Y - 0.2)
+      // Flight 2 west wall ONLY south of Landing 1 (z ∈ [-7.1, -0.1]) so Flight 1 -> Landing 1 stays 100% open!
+      localBoxToWorldAABB(cx, cz, 0, -9.80, -3.6, 0.20, 3.5, -8.5, BLUE_MEZZ_Y - 0.2),
+      // Under-Landing-1 west partition strictly below Landing 1 floor (maxY = -10.75 < -10.5)
+      localBoxToWorldAABB(cx, cz, 0, -9.80, -10.55, 0.20, 3.45, -10.75, BLUE_MEZZ_Y - 0.2),
+      // Flight 2 + Landing 1 east enclosure wall flush at x = -6.00 (opening wide into the Mezzanine at z = 0!)
+      localBoxToWorldAABB(cx, cz, 0, -5.80, -7.05, 0.20, 6.95, -6.2, BLUE_MEZZ_Y - 0.2)
     );
 
     // Dim Mezzanine ceiling Edison lamps (west landing & center)
@@ -1182,7 +1188,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         addLocalBox(stGrp, mats.agedBrass, pitLenU + 0.2, 0.10, 0.20, pitMidU, BLUE_MEZZ_Y + 1.00, side * (pitHalfV + 0.05), 6);
         // Mezzanine & upper-stair side collider (keeps riders safely inside rails while leaving platform walkways around bottom completely clear!)
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(cx, cz, yaw, pitMidU, side * (pitHalfV + 0.05), pitLenU * 0.5, 0.16, BLUE_MEZZ_Y + 1.15, BLUE_FLOOR_Y + 0.85)
+          localRotatedBoxToWorldOBB(cx, cz, yaw, pitMidU, side * (pitHalfV + 0.12), pitLenU * 0.5, 0.16, BLUE_MEZZ_Y + 1.15, BLUE_FLOOR_Y + 0.85)
         );
       }
       addLocalBox(stGrp, blueMosaicMat, 0.14, 0.96, pitHalfV * 2 + 0.2, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 0.48, 0, 6);
@@ -1311,8 +1317,10 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       for (const side of [-1, 1] as const) {
         addLocalBox(stGrp, blueMosaicMat, pitLenU + 0.1, 0.96, 0.14, pitMidU, BLUE_MEZZ_Y + 0.48, side * (upperPitHalfV + 0.05), 6);
         addLocalBox(stGrp, mats.agedBrass, pitLenU + 0.2, 0.10, 0.20, pitMidU, BLUE_MEZZ_Y + 1.00, side * (upperPitHalfV + 0.05), 6);
+        const upperRailMidU = (uTop + uBridgeNear) * 0.5;
+        const upperRailHalfU = Math.abs(uBridgeNear - uTop) * 0.5;
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(cx, cz, yaw, pitMidU, side * (upperPitHalfV + 0.05), pitLenU * 0.5, 0.16, BLUE_MEZZ_Y + 1.15, BLUE_SIDE_BRIDGE_Y + 0.1)
+          localRotatedBoxToWorldOBB(cx, cz, yaw, upperRailMidU, side * (upperPitHalfV + 0.08), upperRailHalfU, 0.16, BLUE_MEZZ_Y + 1.15, BLUE_SIDE_BRIDGE_Y + 0.1)
         );
       }
       addLocalBox(stGrp, blueMosaicMat, 0.14, 0.96, upperPitHalfV * 2 + 0.2, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 0.48, 0, 6);
