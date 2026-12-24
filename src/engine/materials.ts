@@ -2448,7 +2448,11 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const materials: THREE.Material[] = [];
   const countryTextures = createCountryTextures(maxAniso);
 
-  const cityFadeUniform = { value: new THREE.Vector4(0, -32, 118, 206) };
+  const CITY_FADE_START = 118;
+  const CITY_FADE_END = 206;
+  const cityFadeUniform = {
+    value: new THREE.Vector4(0, -32, CITY_FADE_START, CITY_FADE_END),
+  };
 
   const patchCityFadeShader = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     shader.uniforms.uCityFade = cityFadeUniform;
@@ -2580,38 +2584,143 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     }
   };
 
+  interface WireframeMaterialBaseline {
+    wireframe: boolean;
+    color?: THREE.Color;
+    emissive?: THREE.Color;
+    emissiveIntensity?: number;
+    emissiveMap?: THREE.Texture | null;
+    opacity?: number;
+  }
+
   let wireframeEnabled = false;
-  const wireframeBaselines = new WeakMap<THREE.Material, boolean>();
+  const wireframeBaselines = new WeakMap<THREE.Material, WireframeMaterialBaseline>();
   const trackedWireframeMats = new Set<THREE.Material>();
+  const WIREFRAME_MIN_LUM = 0.3;
+  const WIREFRAME_MIN_OPACITY = 0.55;
+  const _wireFallbackColor = new THREE.Color(0x8ea4bd);
+  const _wireTint = new THREE.Color();
+
+  const getLinearLuminance = (c: THREE.Color): number =>
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+
+  const computeWireframeFloorColor = (
+    source: THREE.Color | undefined,
+    out: THREE.Color
+  ): THREE.Color => {
+    if (source && getLinearLuminance(source) > 0.015) {
+      out.copy(source);
+    } else {
+      out.copy(_wireFallbackColor);
+    }
+    // Keep a neutral floor before scaling so very dark tinted colors don't oversaturate
+    out.r = Math.max(out.r, 0.04);
+    out.g = Math.max(out.g, 0.04);
+    out.b = Math.max(out.b, 0.04);
+    const lum = getLinearLuminance(out);
+    if (lum < WIREFRAME_MIN_LUM) {
+      out.multiplyScalar(WIREFRAME_MIN_LUM / Math.max(lum, 0.001));
+    }
+    return out;
+  };
 
   const applyWireframeToMaterial = (m: THREE.Material, enabled: boolean): void => {
     if (!('wireframe' in m)) return;
     const wm = m as THREE.MeshStandardMaterial;
     if (typeof wm.wireframe !== 'boolean') return;
+
     if (enabled) {
-      if (!wireframeBaselines.has(m)) {
-        wireframeBaselines.set(m, wm.wireframe);
+      if (trackedWireframeMats.has(m)) return;
+
+      const base: WireframeMaterialBaseline = { wireframe: wm.wireframe };
+      if ('color' in m && m.color instanceof THREE.Color) {
+        base.color = m.color.clone();
       }
+      if ('emissive' in m && m.emissive instanceof THREE.Color) {
+        base.emissive = m.emissive.clone();
+        base.emissiveIntensity =
+          typeof wm.emissiveIntensity === 'number' ? wm.emissiveIntensity : 1;
+        if ('emissiveMap' in m) {
+          base.emissiveMap = wm.emissiveMap ?? null;
+        }
+      }
+      if (m.transparent && typeof m.opacity === 'number') {
+        base.opacity = m.opacity;
+      }
+
+      wireframeBaselines.set(m, base);
       trackedWireframeMats.add(m);
       wm.wireframe = true;
-    } else {
-      const orig = wireframeBaselines.get(m);
-      if (orig !== undefined) {
-        wm.wireframe = orig;
+
+      if (base.emissive) {
+        if (base.emissiveMap) {
+          wm.emissiveMap = null;
+          wm.needsUpdate = true;
+        }
+        const origIntensity = base.emissiveIntensity ?? 1;
+        const curLum = base.emissiveMap
+          ? 0
+          : getLinearLuminance(base.emissive) * origIntensity;
+        if (curLum < WIREFRAME_MIN_LUM) {
+          const tintSource =
+            !base.emissiveMap && getLinearLuminance(base.emissive) > 0.015
+              ? base.emissive
+              : base.color;
+          computeWireframeFloorColor(tintSource, _wireTint);
+          const targetIntensity = origIntensity >= 0.1 ? origIntensity : 1.0;
+          wm.emissive.copy(_wireTint).multiplyScalar(1 / targetIntensity);
+          wm.emissiveIntensity = targetIntensity;
+        }
+      } else if (base.color && 'color' in m && m.color instanceof THREE.Color) {
+        if (getLinearLuminance(base.color) < WIREFRAME_MIN_LUM) {
+          computeWireframeFloorColor(base.color, _wireTint);
+          m.color.copy(_wireTint);
+        }
       }
+
+      if (base.opacity !== undefined && base.opacity > 0.01 && base.opacity < WIREFRAME_MIN_OPACITY) {
+        m.opacity = WIREFRAME_MIN_OPACITY;
+      }
+    } else {
+      const base = wireframeBaselines.get(m);
+      if (!base) return;
+      wm.wireframe = base.wireframe;
+      if (base.color && 'color' in m && m.color instanceof THREE.Color) {
+        m.color.copy(base.color);
+      }
+      if (base.emissive && 'emissive' in m && m.emissive instanceof THREE.Color) {
+        wm.emissive.copy(base.emissive);
+        if (base.emissiveIntensity !== undefined) {
+          wm.emissiveIntensity = base.emissiveIntensity;
+        }
+        if ('emissiveMap' in m && base.emissiveMap !== undefined) {
+          if (wm.emissiveMap !== base.emissiveMap) {
+            wm.emissiveMap = base.emissiveMap;
+            wm.needsUpdate = true;
+          }
+        }
+      }
+      if (base.opacity !== undefined) {
+        m.opacity = base.opacity;
+      }
+      wireframeBaselines.delete(m);
+      trackedWireframeMats.delete(m);
     }
   };
 
   const setWireframeEnabled = (enabled: boolean): void => {
     wireframeEnabled = enabled;
+    cityFadeUniform.value.z = enabled ? 1e9 : CITY_FADE_START;
+    cityFadeUniform.value.w = enabled ? 1e9 : CITY_FADE_END;
     if (enabled) {
       for (let i = 0; i < materials.length; i++) {
         applyWireframeToMaterial(materials[i], true);
       }
     } else {
-      trackedWireframeMats.forEach((m) => {
-        applyWireframeToMaterial(m, false);
-      });
+      const matsToRestore = Array.from(trackedWireframeMats);
+      for (let i = 0; i < matsToRestore.length; i++) {
+        applyWireframeToMaterial(matsToRestore[i], false);
+      }
       trackedWireframeMats.clear();
     }
   };

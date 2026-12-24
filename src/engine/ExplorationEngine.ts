@@ -1376,6 +1376,9 @@ export class ExplorationEngine {
     this.mats.setWireframeEnabled(this.wireframeMode);
     this.mats.applyWireframeToObject(this.scene, this.wireframeMode);
     if (this.wireframeMode) {
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.density = 0;
+      }
       this.ridingAirship = false;
       this.ridingTrain = null;
       this.ridingStreetcar = null;
@@ -1384,6 +1387,9 @@ export class ExplorationEngine {
       this.ridingCar = null;
       this.ridePrompt = null;
     } else {
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.density = PRESETS[this.currentPreset].fogDensity;
+      }
       this.wireframeVerticalInput = 0;
       this.velocity.set(0, 0, 0);
     }
@@ -4135,12 +4141,9 @@ export class ExplorationEngine {
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.lerp(_targetSkyColor, 1 - Math.exp(-lambda * delta));
-      this.scene.fog.density = THREE.MathUtils.damp(
-        this.scene.fog.density,
-        p.fogDensity,
-        lambda,
-        delta
-      );
+      this.scene.fog.density = this.wireframeMode
+        ? 0
+        : THREE.MathUtils.damp(this.scene.fog.density, p.fogDensity, lambda, delta);
     }
 
     const exteriorLightScale = this.city.getOpenAirFactor(
