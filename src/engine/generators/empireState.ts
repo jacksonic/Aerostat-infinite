@@ -1104,7 +1104,7 @@ export function createEmpireStateGenerator(
 
     // =========================================================================
     // 2. FLOORS 1–5 ART DECO VERTICAL GRANITE STRIP PODIUM (y = 0.14 .. 19.50 m, ±18.0 m)
-    //    No glass in window openings — moonlight casts sharp striped shadows inside!
+    //    Open grand 2-story construction entrance on ALL 4 sides (N, S, E, W) and no window glass!
     // =========================================================================
     const podiumH = EMPIRE_PODIUM_TOP_Y - 0.14; // 19.36 m
     const podiumMidY = 0.14 + podiumH * 0.5;
@@ -1122,66 +1122,68 @@ export function createEmpireStateGenerator(
       }
     }
 
-    // Vertical granite strips along North (z = -17.45) & West (x = -17.45) — 2.45 m wide open window slots between strips!
+    // Vertical granite strips flanking the grand 2-story open entrances on ALL 4 sides (N, S, E, W)
     const podiumStripW = 1.45;
     const podiumStripD = 1.04;
-    const podiumSolidStripPos = [-11.7, -7.8, -3.9, 0.0, 3.9, 7.8, 11.7];
-    for (const pos of podiumSolidStripPos) {
-      addStaticBox(podiumStripW, podiumH, podiumStripD, pos, podiumMidY, -17.45, graniteMat, 14, true);
-      addStaticBox(podiumStripD, podiumH, podiumStripW, -17.45, podiumMidY, pos, graniteMat, 14, true);
-    }
-
-    // Vertical granite strips along South (z = +17.45) & East (x = +17.45) flanking the grand 2-story open portals
     const podiumPortalOuterPos = [-12.1, -8.7, -5.65, 5.65, 8.7, 12.1];
-    for (const pos of podiumPortalOuterPos) {
-      addStaticBox(podiumStripW, podiumH, podiumStripD, pos, podiumMidY, 17.45, graniteMat, 14, true);
-      addStaticBox(podiumStripD, podiumH, podiumStripW, 17.45, podiumMidY, pos, graniteMat, 14, true);
+    for (const side of [-1, 1]) {
+      const facePos = side * 17.45;
+      for (const pos of podiumPortalOuterPos) {
+        addStaticBox(podiumStripW, podiumH, podiumStripD, pos, podiumMidY, facePos, graniteMat, 14, true);
+        addStaticBox(podiumStripD, podiumH, podiumStripW, facePos, podiumMidY, pos, graniteMat, 14, true);
+      }
     }
-    // Upper vertical granite strips above the South & East construction portals (y = 7.6 .. 19.50 m)
+    // Upper vertical granite strips above all 4 open entrances (y = 7.6 .. 19.50 m)
     const upperPortalH = EMPIRE_PODIUM_TOP_Y - portalTopY;
     const upperPortalMidY = portalTopY + upperPortalH * 0.5;
-    for (const pos of [-1.95, 1.95]) {
-      addStaticBox(podiumStripW, upperPortalH, podiumStripD, pos, upperPortalMidY, 17.45, graniteMat, 14, true);
-      addStaticBox(podiumStripD, upperPortalH, podiumStripW, 17.45, upperPortalMidY, pos, graniteMat, 14, true);
+    for (const side of [-1, 1]) {
+      const facePos = side * 17.45;
+      for (const pos of [-1.95, 1.95]) {
+        addStaticBox(podiumStripW, upperPortalH, podiumStripD, pos, upperPortalMidY, facePos, graniteMat, 14, true);
+        addStaticBox(podiumStripD, upperPortalH, podiumStripW, facePos, upperPortalMidY, pos, graniteMat, 14, true);
+      }
+      // Heavy riveted steel lintel beams spanning all 4 open entrances
+      addStaticBox(portalHalf * 2 + 0.6, 0.58, 1.24, 0, portalTopY + 0.14, facePos, mats.monorailSteel, 8, true);
+      addStaticBox(1.24, 0.58, portalHalf * 2 + 0.6, facePos, portalTopY + 0.14, 0, mats.monorailSteel, 8, true);
     }
-    // Heavy riveted steel lintel beams spanning the open South & East construction portals
-    addStaticBox(portalHalf * 2 + 0.6, 0.58, 1.24, 0, portalTopY + 0.14, 17.45, mats.monorailSteel, 8, true);
-    addStaticBox(1.24, 0.58, portalHalf * 2 + 0.6, 17.45, portalTopY + 0.14, 0, mats.monorailSteel, 8, true);
 
-    // Recessed horizontal granite spandrel tie-bands at each podium floor (0.84 m tall x 0.66 m deep, inset cleanly inside 1.04 m strips -> open 2.91 m window heights!)
+    // Recessed horizontal granite spandrel tie-bands on all 4 podium sides (leaving 2.91 m tall open window slots & 4 open portals)
     const podiumSpanSpan = 31.4; // between ±15.7 inner faces of corner piers
     const podiumWingSpan = 15.7 - portalHalf; // 10.5 m beside ground portals
     const podiumWingMid = portalHalf + podiumWingSpan * 0.5;
-    // Ground-floor low granite sill walls (0.86 m tall) outside the open portals
-    addStaticBox(podiumSpanSpan, 0.86, 0.66, 0, 0.14 + 0.43, -17.45, graniteMat, 14, true);
-    addStaticBox(0.66, 0.86, podiumSpanSpan, -17.45, 0.14 + 0.43, 0, graniteMat, 14, true);
-    for (const s of [-1, 1]) {
-      addStaticBox(podiumWingSpan, 0.86, 0.66, s * podiumWingMid, 0.14 + 0.43, 17.45, graniteMat, 14, true);
-      addStaticBox(0.66, 0.86, podiumWingSpan, 17.45, 0.14 + 0.43, s * podiumWingMid, graniteMat, 14, true);
+    // Ground-floor low granite sill walls (0.86 m tall) flanking the open entrance on each of the 4 sides
+    for (const side of [-1, 1]) {
+      const facePos = side * 17.45;
+      for (const s of [-1, 1]) {
+        addStaticBox(podiumWingSpan, 0.86, 0.66, s * podiumWingMid, 0.14 + 0.43, facePos, graniteMat, 14, true);
+        addStaticBox(0.66, 0.86, podiumWingSpan, facePos, 0.14 + 0.43, s * podiumWingMid, graniteMat, 14, true);
+      }
     }
     // Floor-level granite spandrel bands at Floors 2, 3, 4, 5 (f = 1..4)
     for (let fl = 1; fl <= 4; fl++) {
       const sy = getEmpireFloorY(fl) + 0.24;
-      addStaticBox(podiumSpanSpan, 0.84, 0.66, 0, sy, -17.45, graniteMat, 14, true);
-      addStaticBox(0.66, 0.84, podiumSpanSpan, -17.45, sy, 0, graniteMat, 14, true);
-      if (sy > portalTopY + 0.4) {
-        addStaticBox(podiumSpanSpan, 0.84, 0.66, 0, sy, 17.45, graniteMat, 14, true);
-        addStaticBox(0.66, 0.84, podiumSpanSpan, 17.45, sy, 0, graniteMat, 14, true);
-      } else {
-        for (const s of [-1, 1]) {
-          addStaticBox(podiumWingSpan, 0.84, 0.66, s * podiumWingMid, sy, 17.45, graniteMat, 14, true);
-          addStaticBox(0.66, 0.84, podiumWingSpan, 17.45, sy, s * podiumWingMid, graniteMat, 14, true);
+      for (const side of [-1, 1]) {
+        const facePos = side * 17.45;
+        if (sy > portalTopY + 0.4) {
+          addStaticBox(podiumSpanSpan, 0.84, 0.66, 0, sy, facePos, graniteMat, 14, true);
+          addStaticBox(0.66, 0.84, podiumSpanSpan, facePos, sy, 0, graniteMat, 14, true);
+        } else {
+          for (const s of [-1, 1]) {
+            addStaticBox(podiumWingSpan, 0.84, 0.66, s * podiumWingMid, sy, facePos, graniteMat, 14, true);
+            addStaticBox(0.66, 0.84, podiumWingSpan, facePos, sy, s * podiumWingMid, graniteMat, 14, true);
+          }
         }
       }
     }
 
-    // Perimeter colliders enclosing ground floor (leaving South & East portals wide open!)
-    addCollider(0, -17.45, 18.0, 0.65, EMPIRE_PODIUM_TOP_Y, 0);
-    addCollider(-17.45, 0, 0.65, 17.4, EMPIRE_PODIUM_TOP_Y, 0);
-    for (const s of [-1, 1]) {
-      const wingW = 18.0 - portalHalf;
-      addCollider(s * (portalHalf + wingW * 0.5), 17.45, wingW * 0.5, 0.65, EMPIRE_PODIUM_TOP_Y, 0);
-      addCollider(17.45, s * (portalHalf + wingW * 0.5), 0.65, wingW * 0.5, EMPIRE_PODIUM_TOP_Y, 0);
+    // Perimeter colliders enclosing ground floor wings while leaving ALL 4 entrances (N, S, E, W) wide open!
+    const podiumColWingW = 18.0 - portalHalf;
+    for (const side of [-1, 1]) {
+      const facePos = side * 17.45;
+      for (const s of [-1, 1]) {
+        addCollider(s * (portalHalf + podiumColWingW * 0.5), facePos, podiumColWingW * 0.5, 0.65, EMPIRE_PODIUM_TOP_Y, 0);
+        addCollider(facePos, s * (portalHalf + podiumColWingW * 0.5), 0.65, podiumColWingW * 0.5, EMPIRE_PODIUM_TOP_Y, 0);
+      }
     }
 
     // Podium setback parapet rim (granite cornice framing the Floor 5 setback)
@@ -1196,87 +1198,126 @@ export function createEmpireStateGenerator(
     addStaticBox(2.2, 0.30, 26.0, -16.1, EMPIRE_PODIUM_TOP_Y - 0.15, 0, mats.tarPaperRoof, 8, true);
 
     // =========================================================================
-    // 3. FLOORS 6–20 ART DECO VERTICAL GRANITE STRIP SHAFT (y = 19.50 .. 75.75 m, ±15 x ±13)
-    //    Open unglazed window slots between vertical granite strips — moon shadows cast straight inside!
+    // 3. ART DECO VERTICAL GRANITE STRIP SHAFT (NO GLASS — MOON SHADOWS CAST INSIDE!)
+    //    North & West walls: 20 floors (y = 19.50 .. 75.75 m)
+    //    East wall: 40 floors (y = 19.50 .. 150.75 m, stepping in at Floor 25 setback)
+    //    South wall: 60 floors (y = 19.50 .. 225.75 m, stepping in at Floor 25 setback)
     // =========================================================================
-    const shaftFullH = EMPIRE_EXPOSED_START_Y - EMPIRE_PODIUM_TOP_Y; // 56.25 m
-    const shaftFullMidY = EMPIRE_PODIUM_TOP_Y + shaftFullH * 0.5;
-    const shaftStepH = getEmpireFloorY(18) - EMPIRE_PODIUM_TOP_Y; // 48.75 m (Floors 6–18 baseline on South/East)
-    const raggedH1 = EMPIRE_FLOOR_STEP * 2.0; // rises to Floor 20
-    const raggedH2 = EMPIRE_FLOOR_STEP * 1.0; // rises to Floor 19
+    const northWestTopY = EMPIRE_EXPOSED_START_Y; // Floor 20 top = 75.75 m
+    const tier1TopY = EMPIRE_TIER2_START_Y; // Floor 25 setback = 94.50 m
+    const eastWallTopY = getEmpireFloorY(40); // Floor 40 = 150.75 m
+    const southWallTopY = getEmpireFloorY(60); // Floor 60 = 225.75 m
 
-    // 4 heavy corner granite piers (2.0 m x 2.0 m centered at ±14.0, ±12.0; completely encloses distant landmark lower anchors!)
+    const nwShaftH = northWestTopY - EMPIRE_PODIUM_TOP_Y; // 56.25 m (Floors 6–20)
+    const nwShaftMidY = EMPIRE_PODIUM_TOP_Y + nwShaftH * 0.5;
+    const t1FullH = tier1TopY - EMPIRE_PODIUM_TOP_Y; // 75.00 m (Floors 6–25)
+    const t1FullMidY = EMPIRE_PODIUM_TOP_Y + t1FullH * 0.5;
+
+    // Tier 1 heavy corner granite piers (2.0 m x 2.0 m at ±14.0, ±12.0; encloses distant landmark lower anchors!)
+    // NW corner rises to Floor 20; NE, SW, and SE corners rise to the Floor 25 setback supporting East (40) & South (60) walls!
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const cornerH = sx > 0 && sz > 0 ? shaftStepH + raggedH2 : shaftFullH;
+        const cornerH = sx < 0 && sz < 0 ? nwShaftH : t1FullH;
         addStaticBox(2.0, cornerH, 2.0, sx * 14.0, EMPIRE_PODIUM_TOP_Y + cornerH * 0.5, sz * 12.0, graniteMat, 16, true);
       }
     }
 
-    // Vertical granite strip piers (1.45 m wide x 0.98 m deep, leaving 2.55 m wide open unglazed window slots!)
+    // Tier 1 vertical granite strip piers (1.45 m wide x 0.98 m deep, open unglazed window slots between strips!)
     const shaftStripW = 1.45;
     const shaftStripD = 0.98;
-    const nsStripXs = [-10.0, -6.0, -2.0, 2.0, 6.0, 10.0];
+    const northStripXs = [-10.0, -6.0, -2.0, 2.0, 6.0, 10.0];
+    // South Tier 1 strips clear the Floor 21 cantilevered crane catwalk (x ∈ [-2.3, +2.3]) cleanly!
+    const southStripXs = [-10.0, -6.4, -3.1, 3.1, 6.4, 10.0];
     const ewStripZs = [-8.0, -4.0, 0.0, 4.0, 8.0];
 
-    for (const px of nsStripXs) {
-      // North wall (moon-facing!): continuous vertical granite strips all the way to Floor 21
-      addStaticBox(shaftStripW, shaftFullH, shaftStripD, px, shaftFullMidY, -12.50, graniteMat, 16, true);
-      // South wall: ragged stepped unfinished granite strips on Floors 18–20!
-      const sH = px <= -6.0 ? shaftFullH : px >= 6.0 ? shaftStepH + raggedH2 : shaftStepH;
-      addStaticBox(shaftStripW, sH, shaftStripD, px, EMPIRE_PODIUM_TOP_Y + sH * 0.5, 12.50, graniteMat, 16, true);
+    // North wall (20 floors, moon-facing)
+    for (const px of northStripXs) {
+      addStaticBox(shaftStripW, nwShaftH, shaftStripD, px, nwShaftMidY, -12.50, graniteMat, 16, true);
     }
-
+    // South wall Tier 1 (Floors 6–25, rises cleanly to Floor 25 setback)
+    for (const px of southStripXs) {
+      addStaticBox(shaftStripW, t1FullH, shaftStripD, px, t1FullMidY, 12.50, graniteMat, 16, true);
+    }
+    // West wall (20 floors) & East wall Tier 1 (Floors 6–25, moon-facing)
     for (const pz of ewStripZs) {
-      // West wall: continuous vertical granite strips all the way to Floor 21
-      addStaticBox(shaftStripD, shaftFullH, shaftStripW, -14.50, shaftFullMidY, pz, graniteMat, 16, true);
-      // East wall (moon-facing!): ragged stepped unfinished granite strips on Floors 18–20!
-      const eH = pz <= -4.0 ? shaftFullH : pz >= 4.0 ? shaftStepH + raggedH2 : shaftStepH;
-      addStaticBox(shaftStripD, eH, shaftStripW, 14.50, EMPIRE_PODIUM_TOP_Y + eH * 0.5, pz, graniteMat, 16, true);
+      addStaticBox(shaftStripD, nwShaftH, shaftStripW, -14.50, nwShaftMidY, pz, graniteMat, 16, true);
+      addStaticBox(shaftStripD, t1FullH, shaftStripW, 14.50, t1FullMidY, pz, graniteMat, 16, true);
     }
 
-    // Recessed horizontal granite spandrel bands at each floor (0.82 m tall x 0.62 m deep, inset 0.18 m behind vertical granite strips!)
-    // Leaves crisp 2.93 m tall x 2.55 m wide open unglazed window openings on EVERY floor for moonbeams to stream inside!
-    for (let fl = 6; fl <= 20; fl++) {
+    // Tier 1 recessed horizontal granite spandrel tie-bands (0.82 m tall x 0.62 m deep, inset 0.18 m behind vertical granite strips)
+    for (let fl = 6; fl <= 25; fl++) {
       const sy = getEmpireFloorY(fl) + 0.24;
-      // North & West spandrels (full span between corner piers)
-      addStaticBox(26.0, 0.82, 0.62, 0, sy, -12.50, graniteMat, 16, true);
-      addStaticBox(0.62, 0.82, 22.0, -14.50, sy, 0, graniteMat, 16, true);
-      // South & East spandrels (full through Floor 18, stepped partially laid on Floors 19–20!)
-      if (fl <= 18) {
-        addStaticBox(26.0, 0.82, 0.62, 0, sy, 12.50, graniteMat, 16, true);
-        addStaticBox(0.62, 0.82, 22.0, 14.50, sy, 0, graniteMat, 16, true);
-      } else if (fl === 19) {
-        addStaticBox(9.2, 0.82, 0.62, -8.4, sy, 12.50, graniteMat, 16, true);
-        addStaticBox(7.2, 0.82, 0.62, 9.4, sy, 12.50, graniteMat, 16, true);
-        addStaticBox(0.62, 0.82, 8.2, 14.50, sy, -6.9, graniteMat, 16, true);
-        addStaticBox(0.62, 0.82, 7.2, 14.50, sy, 7.4, graniteMat, 16, true);
+      if (fl <= 20) {
+        // North & West spandrels through Floor 20
+        addStaticBox(26.0, 0.82, 0.62, 0, sy, -12.50, graniteMat, 16, true);
+        addStaticBox(0.62, 0.82, 22.0, -14.50, sy, 0, graniteMat, 16, true);
+      }
+      // East spandrels through Floor 25 setback
+      addStaticBox(0.62, 0.82, 22.0, 14.50, sy, 0, graniteMat, 16, true);
+      // South spandrels through Floor 25 setback (split at Floor 21 / fl=20 to keep the Floor 21 crane catwalk doorway open!)
+      if (fl === 20) {
+        const sWingW = 13.0 - 2.38; // 10.62 m
+        for (const s of [-1, 1]) {
+          addStaticBox(sWingW, 0.82, 0.62, s * (2.38 + sWingW * 0.5), sy, 12.50, graniteMat, 16, true);
+        }
       } else {
-        addStaticBox(9.2, 0.82, 0.62, -8.4, sy, 12.50, graniteMat, 16, true);
-        addStaticBox(0.62, 0.82, 8.2, 14.50, sy, -6.9, graniteMat, 16, true);
+        addStaticBox(26.0, 0.82, 0.62, 0, sy, 12.50, graniteMat, 16, true);
       }
     }
 
-    // Exposed riveted steel columns peeking through the unfinished granite gap on Floors 18–20 (South & East)
-    for (const sx of [-2.0, 2.0, 6.0, 10.0]) {
-      addStaticBox(0.48, raggedH1 + 0.4, 0.48, sx, getEmpireFloorY(19) + 0.1, 12.50, mats.monorailSteel, 8, true);
+    // Granite setback transition cap ledges at Floor 25 (y = 94.50 m) on East & South faces
+    addStaticBox(3.08, 0.62, 26.12, 13.52, tier1TopY - 0.12, 0, graniteMat, 14, true);
+    addStaticBox(27.04, 0.60, 3.08, -1.54, tier1TopY - 0.13, 11.52, graniteMat, 14, true);
+
+    // Tier 2 Raised Granite Strip Walls (x = +11.50 East -> Floor 40, z = +9.50 South -> Floor 60)
+    const eastT2H = eastWallTopY - tier1TopY; // 56.25 m (Floors 26–40)
+    const eastT2MidY = tier1TopY + eastT2H * 0.5;
+    const southT2H = southWallTopY - tier1TopY; // 131.25 m (Floors 26–60)
+    const southT2MidY = tier1TopY + southT2H * 0.5;
+
+    // Tier 2 corner granite piers (1.64 m x 1.64 m, non-coplanar with landmark steel columns at ±12.0, ±10.0)
+    // NE corner rises to Floor 40; SW & SE corners rise to Floor 60!
+    addStaticBox(1.64, eastT2H, 1.64, 11.18, eastT2MidY, -9.18, graniteMat, 16, true);
+    addStaticBox(1.64, southT2H, 1.64, -11.18, southT2MidY, 9.18, graniteMat, 16, true);
+    addStaticBox(1.64, southT2H, 1.64, 11.18, southT2MidY, 9.18, graniteMat, 16, true);
+
+    // East Tier 2 vertical granite strips (Floors 26–40, moon-facing!)
+    const t2StripW = 1.38;
+    const t2StripD = 0.96;
+    const eastT2StripZs = [-6.8, -3.4, 0.0, 3.4, 6.8];
+    for (const pz of eastT2StripZs) {
+      addStaticBox(t2StripD, eastT2H, t2StripW, 11.50, eastT2MidY, pz, graniteMat, 16, true);
     }
-    for (const sz of [0.0, 4.0, 8.0]) {
-      addStaticBox(0.48, raggedH1 + 0.4, 0.48, 14.50, getEmpireFloorY(19) + 0.1, sz, mats.monorailSteel, 8, true);
+    // East Tier 2 recessed horizontal granite spandrels (Floors 26–40)
+    for (let fl = 26; fl <= 40; fl++) {
+      const sy = getEmpireFloorY(fl) + 0.24;
+      addStaticBox(0.58, 0.80, 16.72, 11.50, sy, 0, graniteMat, 16, true);
     }
 
-    // Hanging wood mason's scaffolding platforms clinging to the unfinished Floor 18–19 granite strips
-    for (const [sy, sx, sz, sw, sd] of [
-      [getEmpireFloorY(18) + 0.4, 2.0, 13.7, 13.0, 1.25],
-      [getEmpireFloorY(19) + 0.3, -9.5, 13.7, 9.0, 1.25],
-      [getEmpireFloorY(18) + 0.6, 15.7, 1.5, 1.25, 12.0],
-    ] as Array<[number, number, number, number, number]>) {
+    // South Tier 2 vertical granite strips (Floors 26–60!)
+    const southT2StripXs = [-7.6, -3.8, 0.0, 3.8, 7.6];
+    for (const px of southT2StripXs) {
+      addStaticBox(t2StripW, southT2H, t2StripD, px, southT2MidY, 9.50, graniteMat, 16, true);
+    }
+    // South Tier 2 recessed horizontal granite spandrels (Floors 26–60)
+    for (let fl = 26; fl <= 60; fl++) {
+      const sy = getEmpireFloorY(fl) + 0.24;
+      addStaticBox(20.72, 0.80, 0.58, 0, sy, 9.50, graniteMat, 16, true);
+    }
+
+    // Hanging wood mason's scaffolding platforms clinging to active masonry rims (North Fl 19, East Fl 39, South Fl 59)
+    for (const [sy, topAnchorY, sx, sz, sw, sd] of [
+      [getEmpireFloorY(19) + 0.3, northWestTopY, -4.0, -13.7, 11.0, 1.25],
+      [getEmpireFloorY(39) + 0.4, eastWallTopY + 3.75, 12.65, 0.0, 1.25, 11.5],
+      [getEmpireFloorY(59) + 0.4, southWallTopY + 3.75, 0.0, 10.65, 12.5, 1.25],
+    ] as Array<[number, number, number, number, number, number]>) {
       addStaticBox(sw, 0.12, sd, sx, sy, sz, mats.weatheredWood, 6, true);
-      const ropeH = EMPIRE_EXPOSED_START_Y - sy;
+      const ropeH = Math.max(1.5, topAnchorY - sy);
       if (sw > sd) {
-        addStaticBox(sw, 0.08, 0.08, sx, sy + 0.95, sz + 0.56, mats.weatheredWood, 6, false);
-        addStaticBox(0.06, ropeH, 0.06, sx - sw * 0.44, sy + ropeH * 0.5, sz + 0.45, mats.rustedIron, 6, false);
-        addStaticBox(0.06, ropeH, 0.06, sx + sw * 0.44, sy + ropeH * 0.5, sz + 0.45, mats.rustedIron, 6, false);
+        const railSign = sz > 0 ? 1 : -1;
+        addStaticBox(sw, 0.08, 0.08, sx, sy + 0.95, sz + railSign * 0.56, mats.weatheredWood, 6, false);
+        addStaticBox(0.06, ropeH, 0.06, sx - sw * 0.44, sy + ropeH * 0.5, sz + railSign * 0.45, mats.rustedIron, 6, false);
+        addStaticBox(0.06, ropeH, 0.06, sx + sw * 0.44, sy + ropeH * 0.5, sz + railSign * 0.45, mats.rustedIron, 6, false);
       } else {
         addStaticBox(0.08, 0.08, sd, sx + 0.56, sy + 0.95, sz, mats.weatheredWood, 6, false);
         addStaticBox(0.06, ropeH, 0.06, sx + 0.45, sy + ropeH * 0.5, sz - sd * 0.44, mats.rustedIron, 6, false);
@@ -1972,26 +2013,33 @@ export function createEmpireStateGenerator(
       addCollider(mx, mz, (alongX ? len : 0.26) * 0.5, (alongX ? 0.26 : len) * 0.5, 0.14 + fenceH + 0.2, 0);
     };
 
-    // North fence (solid end-to-end)
-    addFenceRun(-fenceR, -fenceR, fenceR, -fenceR);
+    // North fence with wide open North Gate (x ∈ [-5.2, +5.2])
+    addFenceRun(-fenceR, -fenceR, -5.2, -fenceR);
+    addFenceRun(5.2, -fenceR, fenceR, -fenceR);
     // South fence with wide open Main Gate (x ∈ [-5.2, +5.2])
     addFenceRun(-fenceR, fenceR, -5.2, fenceR);
     addFenceRun(5.2, fenceR, fenceR, fenceR);
     // East fence with wide open Delivery Gate (z ∈ [-5.2, +5.2])
     addFenceRun(fenceR, -fenceR, fenceR, -5.2);
     addFenceRun(fenceR, 5.2, fenceR, fenceR);
-    // West fence with open Service Gate (z ∈ [-3.2, +3.2])
-    addFenceRun(-fenceR, -fenceR, -fenceR, -3.2);
-    addFenceRun(-fenceR, 3.2, -fenceR, fenceR);
+    // West fence with wide open West Gate (z ∈ [-5.2, +5.2])
+    addFenceRun(-fenceR, -fenceR, -fenceR, -5.2);
+    addFenceRun(-fenceR, 5.2, -fenceR, fenceR);
 
-    // Open double-swing wooden gate leaves (swung inward clear of entryways!)
+    // Open double-swing wooden gate leaves on all 4 sides (swung inward clear of entryways!)
     for (const sx of [-1, 1]) {
-      // South Main Gate leaves swung inward along Z
+      // North Gate leaves swung inward along +Z
+      addSiteBox(0.14, fenceH, 3.6, sx * 5.28, 0.14 + fenceH * 0.5, -fenceR + 1.85, mats.crateWood, 6, true, 0, -sx * 0.12, 0);
+      addCollider(sx * 5.35, -fenceR + 1.85, 0.24, 1.85, 0.14 + fenceH, 0);
+      // South Main Gate leaves swung inward along -Z
       addSiteBox(0.14, fenceH, 3.6, sx * 5.28, 0.14 + fenceH * 0.5, fenceR - 1.85, mats.crateWood, 6, true, 0, sx * 0.12, 0);
       addCollider(sx * 5.35, fenceR - 1.85, 0.24, 1.85, 0.14 + fenceH, 0);
-      // East Delivery Gate leaves swung inward along X
+      // East Delivery Gate leaves swung inward along -X
       addSiteBox(3.4, fenceH, 0.14, fenceR - 1.75, 0.14 + fenceH * 0.5, sx * 5.28, mats.crateWood, 6, true, 0, sx * 0.12, 0);
       addCollider(fenceR - 1.75, sx * 5.35, 1.75, 0.24, 0.14 + fenceH, 0);
+      // West Gate leaves swung inward along +X
+      addSiteBox(3.4, fenceH, 0.14, -fenceR + 1.75, 0.14 + fenceH * 0.5, sx * 5.28, mats.crateWood, 6, true, 0, -sx * 0.12, 0);
+      addCollider(-fenceR + 1.75, sx * 5.35, 1.75, 0.24, 0.14 + fenceH, 0);
     }
 
     // Painted 1930s Metropolis Empire State construction signage mounted proudly outside the wood fence
@@ -2012,6 +2060,7 @@ export function createEmpireStateGenerator(
     placeSign(gateSign.mat, 10.4, 1.75, fenceR + 0.14, 0);
     placeSign(mainSign.mat, fenceR + 0.14, 1.75, -10.2, Math.PI * 0.5);
     placeSign(gateSign.mat, -fenceR - 0.14, 1.75, 10.2, -Math.PI * 0.5);
+    placeSign(mainSign.mat, 10.4, 1.75, -fenceR - 0.14, Math.PI);
 
     // =========================================================================
     // 10. CONSTRUCTION YARD PROPS: EXTRA STEEL BEAM STACKS, LUMBER PILES, SITE SHACK & BLUEPRINT
@@ -2126,8 +2175,8 @@ export function createEmpireStateGenerator(
       { x: 14.8, z: 26.85, rotY: -Math.PI * 0.5, variantIdx: 1, withHeadlightCone: true },
       // East-North truck facing South toward East Delivery Gate
       { x: 26.85, z: -14.8, rotY: 0, variantIdx: 5, withHeadlightCone: true },
-      // North-West truck facing East along North Construction Fence
-      { x: -11.5, z: -26.85, rotY: Math.PI * 0.5, variantIdx: 2, withHeadlightCone: false },
+      // North-West truck facing East toward North Gate (clear of x ∈ [-5.2, +5.2])
+      { x: -14.8, z: -26.85, rotY: Math.PI * 0.5, variantIdx: 2, withHeadlightCone: false },
     ];
 
     const semiBatchGroup = new THREE.Group();
