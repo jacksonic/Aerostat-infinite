@@ -778,28 +778,37 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
   const drumheadTex = makeDrumheadTexture();
   if (drumheadTex) ownedTexs.push(drumheadTex);
 
-  // Lightweight Lambert materials (no PBR BRDF / PMREM envMap / bumpMap shader cost)
+  // Outside stainless-steel / chrome body materials (metallic PBR for signature Silver Zephyr sheen)
   const flutedSilverMat = regMat(
-    new THREE.MeshLambertMaterial({
-      color: 0xd8e0ea,
+    new THREE.MeshStandardMaterial({
+      color: 0xe9eef4,
       map: flutedTex ?? undefined,
+      metalness: 0.78,
+      roughness: 0.22,
     })
   );
   const smoothSilverMat = regMat(
-    new THREE.MeshLambertMaterial({
-      color: 0xd0d8e2,
+    new THREE.MeshStandardMaterial({
+      color: 0xe4eaf1,
+      metalness: 0.80,
+      roughness: 0.20,
     })
   );
   const roofSilverMat = regMat(
-    new THREE.MeshLambertMaterial({
-      color: 0xc6cfd9,
+    new THREE.MeshStandardMaterial({
+      color: 0xdce3ec,
+      metalness: 0.74,
+      roughness: 0.26,
     })
   );
   const chromeTrimMat = regMat(
-    new THREE.MeshLambertMaterial({
-      color: 0xe6ecf4,
+    new THREE.MeshStandardMaterial({
+      color: 0xf6f9fc,
+      metalness: 0.92,
+      roughness: 0.12,
     })
   );
+  // Lightweight Lambert materials for non-silver interior, underframe, glass, and crossing parts
   const crimsonStripeMat = regMat(
     new THREE.MeshLambertMaterial({
       color: 0x911d21,
@@ -811,9 +820,11 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     })
   );
   const louverMat = regMat(
-    new THREE.MeshLambertMaterial({
-      color: 0xaab4c0,
+    new THREE.MeshStandardMaterial({
+      color: 0xb6c0cc,
       map: louverTex ?? undefined,
+      metalness: 0.64,
+      roughness: 0.34,
     })
   );
   const clearGlassMat = regMat(
