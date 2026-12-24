@@ -372,8 +372,12 @@ export interface EmpireSiteZone {
   craneTopY: number;
   craneCurrentY: number;
   craneVelY: number;
+  craneDir: 1 | -1;
+  craneTargetY: number;
   cranePhase: EmpireCranePhase;
   craneTriggerTimer: number;
+  craneExitedBottom: boolean;
+  craneExitedMid: boolean;
   craneExitedTop: boolean;
   craneGateClosed: number;
   cranePlatformGroup: THREE.Group;

@@ -2351,8 +2351,12 @@ export function createEmpireStateGenerator(
       craneTopY: CRANE_TOP_Y,
       craneCurrentY: CRANE_BOTTOM_Y,
       craneVelY: 0,
+      craneDir: 1,
+      craneTargetY: CRANE_MID_Y,
       cranePhase: 'AT_BOTTOM',
       craneTriggerTimer: 0,
+      craneExitedBottom: true,
+      craneExitedMid: true,
       craneExitedTop: false,
       craneGateClosed: 0,
       cranePlatformGroup,
@@ -2449,6 +2453,11 @@ export function createEmpireStateGenerator(
       lz >= 15.8 &&
       lz <= zone.craneMinZ + 0.4 &&
       Math.abs(footY - EMPIRE_EXPOSED_START_Y) <= 1.8;
+    const inTopCallZone =
+      Math.abs(lx - CRANE_PLAT_CX) <= 2.4 &&
+      lz >= 14.5 &&
+      lz <= zone.craneMinZ + 0.4 &&
+      Math.abs(footY - EMPIRE_SUMMIT_Y) <= 2.4;
 
     // Pulse the rooftop aviation warning beacon
     if (zone.craneBeaconMat) {
@@ -2456,18 +2465,27 @@ export function createEmpireStateGenerator(
       zone.craneBeaconMat.emissiveIntensity = 0.35 + 2.15 * pulse;
     }
 
-    const moveToward = (targetY: number, arrivalPhase: EmpireSiteZone['cranePhase']) => {
+    const completeArrival = (targetY: number, arrivalPhase: EmpireSiteZone['cranePhase']) => {
+      zone.craneCurrentY = targetY;
+      zone.craneVelY = 0;
+      zone.cranePhase = arrivalPhase;
+      zone.craneTriggerTimer = 0;
+      if (arrivalPhase === 'AT_TOP') {
+        zone.craneExitedTop = false;
+      } else if (arrivalPhase === 'AT_MID') {
+        zone.craneExitedMid = !onPlatform;
+      } else if (arrivalPhase === 'AT_BOTTOM') {
+        zone.craneExitedBottom = !onPlatform;
+        zone.craneDir = 1;
+      }
+    };
+
+    const moveToward = (targetY: number, arrivalPhase: EmpireSiteZone['cranePhase']): boolean => {
       const diff = targetY - zone.craneCurrentY;
       const dist = Math.abs(diff);
       if (dist <= 0.015) {
-        zone.craneCurrentY = targetY;
-        zone.craneVelY = 0;
-        zone.cranePhase = arrivalPhase;
-        zone.craneTriggerTimer = 0;
-        if (arrivalPhase === 'AT_TOP') {
-          zone.craneExitedTop = false;
-        }
-        return;
+        completeArrival(targetY, arrivalPhase);
+        return true;
       }
       const dir = diff > 0 ? 1 : -1;
       const stopDist = (zone.craneVelY * zone.craneVelY) / (2 * CRANE_ACCEL);
@@ -2484,15 +2502,11 @@ export function createEmpireStateGenerator(
       }
       const nextY = zone.craneCurrentY + zone.craneVelY * dt;
       if ((dir > 0 && nextY >= targetY) || (dir < 0 && nextY <= targetY)) {
-        zone.craneCurrentY = targetY;
-        zone.craneVelY = 0;
-        zone.cranePhase = arrivalPhase;
-        zone.craneTriggerTimer = 0;
-        if (arrivalPhase === 'AT_TOP') {
-          zone.craneExitedTop = false;
-        }
+        completeArrival(targetY, arrivalPhase);
+        return true;
       } else {
         zone.craneCurrentY = nextY;
+        return false;
       }
     };
 
@@ -2500,16 +2514,32 @@ export function createEmpireStateGenerator(
       case 'AT_BOTTOM': {
         zone.craneCurrentY = zone.craneBottomY;
         zone.craneVelY = 0;
-        if (onPlatform) {
-          zone.craneTriggerTimer += dt;
-          if (zone.craneTriggerTimer >= 0.55) {
-            zone.cranePhase = 'LIFTING';
+        if (!onPlatform) {
+          zone.craneExitedBottom = true;
+          if (inMidCallZone) {
+            zone.craneTriggerTimer += dt;
+            if (zone.craneTriggerTimer >= 0.55) {
+              zone.craneDir = 1;
+              zone.cranePhase = 'CALLING_TO_MID';
+              zone.craneTriggerTimer = 0;
+            }
+          } else if (inTopCallZone) {
+            zone.craneTriggerTimer += dt;
+            if (zone.craneTriggerTimer >= 0.75) {
+              zone.craneDir = 1;
+              zone.craneTargetY = zone.craneTopY;
+              zone.cranePhase = 'LIFTING';
+              zone.craneTriggerTimer = 0;
+            }
+          } else {
             zone.craneTriggerTimer = 0;
           }
-        } else if (inMidCallZone) {
+        } else if (zone.craneExitedBottom) {
           zone.craneTriggerTimer += dt;
           if (zone.craneTriggerTimer >= 0.55) {
-            zone.cranePhase = 'CALLING_TO_MID';
+            zone.craneDir = 1;
+            zone.craneTargetY = zone.craneMidY;
+            zone.cranePhase = 'LIFTING';
             zone.craneTriggerTimer = 0;
           }
         } else {
@@ -2518,31 +2548,55 @@ export function createEmpireStateGenerator(
         break;
       }
       case 'CALLING_TO_MID': {
-        moveToward(zone.craneMidY, 'AT_MID');
+        if (moveToward(zone.craneMidY, 'AT_MID')) {
+          zone.craneDir = 1;
+          zone.craneExitedMid = true;
+        }
         break;
       }
       case 'AT_MID': {
         zone.craneCurrentY = zone.craneMidY;
         zone.craneVelY = 0;
-        if (onPlatform) {
-          zone.craneTriggerTimer += dt;
-          if (zone.craneTriggerTimer >= 0.55) {
-            zone.cranePhase = 'LIFTING';
-            zone.craneTriggerTimer = 0;
-          }
-        } else if (inGroundCallZone) {
-          zone.craneTriggerTimer += dt;
-          if (zone.craneTriggerTimer >= 0.75) {
-            zone.cranePhase = 'LOWERING';
+        if (!onPlatform) {
+          zone.craneExitedMid = true;
+          if (inGroundCallZone) {
+            zone.craneTriggerTimer += dt;
+            if (zone.craneTriggerTimer >= 0.75) {
+              zone.craneDir = -1;
+              zone.craneTargetY = zone.craneBottomY;
+              zone.cranePhase = 'LOWERING';
+              zone.craneTriggerTimer = 0;
+            }
+          } else if (inTopCallZone) {
+            zone.craneTriggerTimer += dt;
+            if (zone.craneTriggerTimer >= 0.75) {
+              zone.craneDir = 1;
+              zone.craneTargetY = zone.craneTopY;
+              zone.cranePhase = 'LIFTING';
+              zone.craneTriggerTimer = 0;
+            }
+          } else {
             zone.craneTriggerTimer = 0;
           }
         } else {
-          zone.craneTriggerTimer = 0;
+          zone.craneTriggerTimer += dt;
+          const dwellTime = zone.craneExitedMid ? 0.55 : 3.5;
+          if (zone.craneTriggerTimer >= dwellTime) {
+            if (zone.craneDir > 0) {
+              zone.craneTargetY = zone.craneTopY;
+              zone.cranePhase = 'LIFTING';
+            } else {
+              zone.craneTargetY = zone.craneBottomY;
+              zone.cranePhase = 'LOWERING';
+            }
+            zone.craneTriggerTimer = 0;
+          }
         }
         break;
       }
       case 'LIFTING': {
-        moveToward(zone.craneTopY, 'AT_TOP');
+        const arrivalPhase = zone.craneTargetY <= zone.craneMidY + 0.1 ? 'AT_MID' : 'AT_TOP';
+        moveToward(zone.craneTargetY, arrivalPhase);
         break;
       }
       case 'AT_TOP': {
@@ -2555,12 +2609,15 @@ export function createEmpireStateGenerator(
           if (inGroundCallZone) {
             zone.craneTriggerTimer += dt;
             if (zone.craneTriggerTimer >= 0.9) {
+              zone.craneDir = -1;
+              zone.craneTargetY = zone.craneBottomY;
               zone.cranePhase = 'LOWERING';
               zone.craneTriggerTimer = 0;
             }
           } else if (inMidCallZone) {
             zone.craneTriggerTimer += dt;
             if (zone.craneTriggerTimer >= 0.75) {
+              zone.craneDir = 1;
               zone.cranePhase = 'CALLING_TO_MID';
               zone.craneTriggerTimer = 0;
             }
@@ -2570,6 +2627,8 @@ export function createEmpireStateGenerator(
         } else if (zone.craneExitedTop) {
           zone.craneTriggerTimer += dt;
           if (zone.craneTriggerTimer >= 0.8) {
+            zone.craneDir = -1;
+            zone.craneTargetY = zone.craneMidY;
             zone.cranePhase = 'LOWERING';
             zone.craneTriggerTimer = 0;
           }
@@ -2579,7 +2638,8 @@ export function createEmpireStateGenerator(
         break;
       }
       case 'LOWERING': {
-        moveToward(zone.craneBottomY, 'AT_BOTTOM');
+        const arrivalPhase = zone.craneTargetY >= zone.craneMidY - 0.1 ? 'AT_MID' : 'AT_BOTTOM';
+        moveToward(zone.craneTargetY, arrivalPhase);
         break;
       }
     }
