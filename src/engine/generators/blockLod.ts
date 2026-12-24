@@ -1,0 +1,1435 @@
+import * as THREE from 'three';
+import { generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
+import { MaterialLibrary } from '../materials';
+import {
+  GREEN_YARD_SHOP_MAX_Z,
+  GREEN_YARD_SHOP_MIN_Z,
+  GREEN_YARD_WORKSHOPS,
+  isGreenYardBlock,
+} from './greenYardPath';
+import { getHarborPierLayout } from './harborPiers';
+import { HOTEL_FLOOR_H, HOTEL_LOBBY_H, HOTEL_LOBBY_Y } from './hotel';
+import { selectPlazaVariant } from './plaza';
+import {
+  BLOCK_SIZE,
+  BOTANICAL_CENTER_X,
+  BOTANICAL_CENTER_Z,
+  CityBlockKind,
+  GRID_STEP,
+  MONO_ROT_Y,
+  MONO_TUNNEL_MAX_Y,
+  RED_YARD_STORAGE_BX,
+  RED_YARD_THROAT_BX,
+  classifyBlockKind,
+  getCityZone,
+  getCountryBlockElevation,
+  getCountryTerrainHeightAt,
+  getLowriseRotSteps,
+  isBotanicalBlock,
+  isEmpireBlock,
+  isGardenBlock,
+  isGreenLineSubwayBlock,
+  isPlazaBlock,
+  isYellowMonorailBlock,
+  isYellowMonorailNorthLoop,
+} from './shared';
+import { doesBoxIntersectMonorailTunnel } from './yellowMonorail';
+
+/**
+ * Dynamic Level-of-Detail (LOD1) generator for city blocks.
+ *
+ * Emits ONLY large-scale architectural & terrain geometry (building masses,
+ * towers, roofs, domes, glasshouse, warehouses, piers, barns, church spires,
+ * elevated monorail viaducts, and rolling country terrain) baked into a single
+ * non-indexed vertex-colored BufferGeometry (1 draw call per LOD block, zero
+ * shadow volumes, zero colliders, zero lights, zero small props/interiors).
+ *
+ * Renders for two blocks beyond the high-detail fog cutoff (206m -> 346m),
+ * cross-fading seamlessly with high-detail blocks at the current fog distance.
+ */
+
+export interface BlockLodRecord {
+  key: string;
+  bx: number;
+  bz: number;
+  kind: CityBlockKind;
+  mesh: THREE.Mesh;
+  boundingBox: THREE.Box3;
+}
+
+export interface BlockLodGenerator {
+  buildLodBlock: (bx: number, bz: number) => BlockLodRecord | null;
+  dispose: () => void;
+}
+
+// Representative sRGB base tones matched to the high-detail procedural materials
+const COL_ASPHALT = 0x1c1e23;
+const COL_SIDEWALK = 0x56595f;
+const COL_LIMESTONE = 0x9b9283;
+const COL_UNION_LIMESTONE = 0xa99f8c;
+const COL_TERRACOTTA = 0x7c4a38;
+const COL_DARK_BRICK = 0x4b2f2a;
+const COL_BROWNSTONE = 0x5f4236;
+const COL_BROWNSTONE_DARK = 0x453028;
+const COL_STOREFRONT_CHARCOAL = 0x2d3138;
+const COL_COPPER = 0x456b60;
+const COL_BRASS = 0x8f7443;
+const COL_SLATE_ROOF = 0x2e353f;
+const COL_STEEL = 0x4a5360;
+const COL_WOOD_WEATH = 0x5a4738;
+const COL_BARN_RED = 0x6e2b25;
+const COL_HOUSE_CREAM = 0xa89f8d;
+const COL_HOUSE_SAGE = 0x6f7c6e;
+const COL_HOUSE_BLUE = 0x5d6e80;
+const COL_LAWN = 0x2a4028;
+const COL_MEADOW = 0x324729;
+const COL_PLOWED = 0x4a3b2c;
+const COL_WHEAT = 0x8f7b45;
+const COL_TREE_FOLIAGE = 0x233b24;
+const COL_SAND = 0x8a7d63;
+const COL_CRYSTAL_GLASS = 0x8faea9;
+const COL_CRYSTAL_IRON = 0xbec5c2;
+const COL_STONE_WALL = 0x6c6b66;
+const COL_BALLAST = 0x3b3835;
+
+const HOUSE_COLORS = [COL_HOUSE_CREAM, COL_HOUSE_SAGE, COL_HOUSE_BLUE, COL_LIMESTONE];
+
+const _tmpColor = new THREE.Color();
+
+interface LodMeshBuilder {
+  pushTri: (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    hex: number
+  ) => void;
+  pushQuad: (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    hex: number
+  ) => void;
+  pushGroundQuad: (
+    x0: number,
+    x1: number,
+    z0: number,
+    z1: number,
+    y: number,
+    hex: number
+  ) => void;
+  pushBox: (
+    w: number,
+    h: number,
+    d: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    hex: number,
+    rotY?: number
+  ) => void;
+  pushGableRoof: (
+    w: number,
+    rise: number,
+    d: number,
+    lx: number,
+    baseY: number,
+    lz: number,
+    hex: number,
+    rotY?: number
+  ) => void;
+  pushCylinder: (
+    rTop: number,
+    rBot: number,
+    h: number,
+    segs: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    hex: number
+  ) => void;
+  pushBarrelVault: (
+    rx: number,
+    ry: number,
+    len: number,
+    segs: number,
+    lx: number,
+    baseY: number,
+    lz: number,
+    hex: number,
+    axis: 'z' | 'x'
+  ) => void;
+  pushQuarterDome: (
+    radius: number,
+    baseY: number,
+    peakY: number,
+    qX: -1 | 1,
+    qZ: -1 | 1,
+    lx: number,
+    lz: number,
+    hex: number
+  ) => void;
+  setRotSteps: (steps: number) => void;
+  finalize: (cx: number, cz: number) => {
+    geometry: THREE.BufferGeometry;
+    boundingBox: THREE.Box3;
+  } | null;
+}
+
+function createLodMeshBuilder(): LodMeshBuilder {
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const col: number[] = [];
+
+  let rotCos = 1;
+  let rotSin = 0;
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+
+  const setRotSteps = (steps: number) => {
+    const s = ((steps % 4) + 4) % 4;
+    if (s === 0) {
+      rotCos = 1;
+      rotSin = 0;
+    } else if (s === 1) {
+      rotCos = 0;
+      rotSin = 1;
+    } else if (s === 2) {
+      rotCos = -1;
+      rotSin = 0;
+    } else {
+      rotCos = 0;
+      rotSin = -1;
+    }
+  };
+
+  // Three.js rotation.y = theta transforms (x, z) -> (x*cos + z*sin, -x*sin + z*cos)
+  const emitVert = (
+    x: number,
+    y: number,
+    z: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    r: number,
+    g: number,
+    b: number
+  ) => {
+    const rx = x * rotCos + z * rotSin;
+    const rz = -x * rotSin + z * rotCos;
+    const rnx = nx * rotCos + nz * rotSin;
+    const rnz = -nx * rotSin + nz * rotCos;
+    pos.push(rx, y, rz);
+    norm.push(rnx, ny, rnz);
+    col.push(r, g, b);
+    if (rx < minX) minX = rx;
+    if (rx > maxX) maxX = rx;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (rz < minZ) minZ = rz;
+    if (rz > maxZ) maxZ = rz;
+  };
+
+  const pushTri = (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    hex: number
+  ) => {
+    _tmpColor.setHex(hex);
+    const { r, g, b } = _tmpColor;
+    emitVert(ax, ay, az, nx, ny, nz, r, g, b);
+    emitVert(bx, by, bz, nx, ny, nz, r, g, b);
+    emitVert(cx, cy, cz, nx, ny, nz, r, g, b);
+  };
+
+  const pushQuad = (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    hex: number
+  ) => {
+    _tmpColor.setHex(hex);
+    const { r, g, b } = _tmpColor;
+    emitVert(ax, ay, az, nx, ny, nz, r, g, b);
+    emitVert(bx, by, bz, nx, ny, nz, r, g, b);
+    emitVert(cx, cy, cz, nx, ny, nz, r, g, b);
+    emitVert(ax, ay, az, nx, ny, nz, r, g, b);
+    emitVert(cx, cy, cz, nx, ny, nz, r, g, b);
+    emitVert(dx, dy, dz, nx, ny, nz, r, g, b);
+  };
+
+  const pushGroundQuad = (
+    x0: number,
+    x1: number,
+    z0: number,
+    z1: number,
+    y: number,
+    hex: number
+  ) => {
+    // CCW when viewed from +Y: (x0,z0) -> (x0,z1) -> (x1,z1) -> (x1,z0)
+    pushQuad(x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0, 0, 1, 0, hex);
+  };
+
+  const pushBox = (
+    w: number,
+    h: number,
+    d: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    hex: number,
+    rotY = 0
+  ) => {
+    const hw = w * 0.5;
+    const hh = h * 0.5;
+    const hd = d * 0.5;
+    const c = rotY === 0 ? 1 : Math.cos(rotY);
+    const s = rotY === 0 ? 0 : Math.sin(rotY);
+
+    const tx = (x: number, z: number) => lx + x * c + z * s;
+    const tz = (x: number, z: number) => lz - x * s + z * c;
+    const nx = (x: number, z: number) => x * c + z * s;
+    const nz = (x: number, z: number) => -x * s + z * c;
+
+    const y0 = ly - hh;
+    const y1 = ly + hh;
+
+    // +Y top (skip -Y bottom for grounded boxes — invisible from exterior)
+    pushQuad(
+      tx(-hw, -hd),
+      y1,
+      tz(-hw, -hd),
+      tx(-hw, hd),
+      y1,
+      tz(-hw, hd),
+      tx(hw, hd),
+      y1,
+      tz(hw, hd),
+      tx(hw, -hd),
+      y1,
+      tz(hw, -hd),
+      0,
+      1,
+      0,
+      hex
+    );
+    // +Z front
+    pushQuad(
+      tx(-hw, hd),
+      y0,
+      tz(-hw, hd),
+      tx(hw, hd),
+      y0,
+      tz(hw, hd),
+      tx(hw, hd),
+      y1,
+      tz(hw, hd),
+      tx(-hw, hd),
+      y1,
+      tz(-hw, hd),
+      nx(0, 1),
+      0,
+      nz(0, 1),
+      hex
+    );
+    // -Z back
+    pushQuad(
+      tx(hw, -hd),
+      y0,
+      tz(hw, -hd),
+      tx(-hw, -hd),
+      y0,
+      tz(-hw, -hd),
+      tx(-hw, -hd),
+      y1,
+      tz(-hw, -hd),
+      tx(hw, -hd),
+      y1,
+      tz(hw, -hd),
+      nx(0, -1),
+      0,
+      nz(0, -1),
+      hex
+    );
+    // +X right
+    pushQuad(
+      tx(hw, hd),
+      y0,
+      tz(hw, hd),
+      tx(hw, -hd),
+      y0,
+      tz(hw, -hd),
+      tx(hw, -hd),
+      y1,
+      tz(hw, -hd),
+      tx(hw, hd),
+      y1,
+      tz(hw, hd),
+      nx(1, 0),
+      0,
+      nz(1, 0),
+      hex
+    );
+    // -X left
+    pushQuad(
+      tx(-hw, -hd),
+      y0,
+      tz(-hw, -hd),
+      tx(-hw, hd),
+      y0,
+      tz(-hw, hd),
+      tx(-hw, hd),
+      y1,
+      tz(-hw, hd),
+      tx(-hw, -hd),
+      y1,
+      tz(-hw, -hd),
+      nx(-1, 0),
+      0,
+      nz(-1, 0),
+      hex
+    );
+  };
+
+  const pushGableRoof = (
+    w: number,
+    rise: number,
+    d: number,
+    lx: number,
+    baseY: number,
+    lz: number,
+    hex: number,
+    rotY = 0
+  ) => {
+    const hw = w * 0.5;
+    const hd = d * 0.5;
+    const topY = baseY + rise;
+    const c = rotY === 0 ? 1 : Math.cos(rotY);
+    const s = rotY === 0 ? 0 : Math.sin(rotY);
+    const tx = (x: number, z: number) => lx + x * c + z * s;
+    const tz = (x: number, z: number) => lz - x * s + z * c;
+    const rnx = (x: number, z: number) => x * c + z * s;
+    const rnz = (x: number, z: number) => -x * s + z * c;
+
+    const invLen = 1 / Math.hypot(rise, hw);
+    const snx = rise * invLen;
+    const sny = hw * invLen;
+
+    // West slope (-X, +Y)
+    pushQuad(
+      tx(-hw, -hd),
+      baseY,
+      tz(-hw, -hd),
+      tx(-hw, hd),
+      baseY,
+      tz(-hw, hd),
+      tx(0, hd),
+      topY,
+      tz(0, hd),
+      tx(0, -hd),
+      topY,
+      tz(0, -hd),
+      rnx(-snx, 0),
+      sny,
+      rnz(-snx, 0),
+      hex
+    );
+    // East slope (+X, +Y)
+    pushQuad(
+      tx(hw, hd),
+      baseY,
+      tz(hw, hd),
+      tx(hw, -hd),
+      baseY,
+      tz(hw, -hd),
+      tx(0, -hd),
+      topY,
+      tz(0, -hd),
+      tx(0, hd),
+      topY,
+      tz(0, hd),
+      rnx(snx, 0),
+      sny,
+      rnz(snx, 0),
+      hex
+    );
+    // South gable (+Z)
+    pushTri(
+      tx(-hw, hd),
+      baseY,
+      tz(-hw, hd),
+      tx(hw, hd),
+      baseY,
+      tz(hw, hd),
+      tx(0, hd),
+      topY,
+      tz(0, hd),
+      rnx(0, 1),
+      0,
+      rnz(0, 1),
+      hex
+    );
+    // North gable (-Z)
+    pushTri(
+      tx(hw, -hd),
+      baseY,
+      tz(hw, -hd),
+      tx(-hw, -hd),
+      baseY,
+      tz(-hw, -hd),
+      tx(0, -hd),
+      topY,
+      tz(0, -hd),
+      rnx(0, -1),
+      0,
+      rnz(0, -1),
+      hex
+    );
+  };
+
+  const pushCylinder = (
+    rTop: number,
+    rBot: number,
+    h: number,
+    segs: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    hex: number
+  ) => {
+    const y0 = ly - h * 0.5;
+    const y1 = ly + h * 0.5;
+    const slopeY = (rBot - rTop) / Math.max(0.01, h);
+    const nScale = 1 / Math.hypot(1, slopeY);
+    const ny = slopeY * nScale;
+
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      const c0 = Math.cos(a0);
+      const s0 = Math.sin(a0);
+      const c1 = Math.cos(a1);
+      const s1 = Math.sin(a1);
+      const am = (a0 + a1) * 0.5;
+      const nx = Math.cos(am) * nScale;
+      const nz = Math.sin(am) * nScale;
+
+      // CCW outward around +Y: angle increases clockwise from +X to +Z, so a1 -> a0 is CCW outward
+      if (rTop > 0.001) {
+        pushQuad(
+          lx + c1 * rBot,
+          y0,
+          lz + s1 * rBot,
+          lx + c0 * rBot,
+          y0,
+          lz + s0 * rBot,
+          lx + c0 * rTop,
+          y1,
+          lz + s0 * rTop,
+          lx + c1 * rTop,
+          y1,
+          lz + s1 * rTop,
+          nx,
+          ny,
+          nz,
+          hex
+        );
+        // Top cap
+        pushTri(
+          lx,
+          y1,
+          lz,
+          lx + c1 * rTop,
+          y1,
+          lz + s1 * rTop,
+          lx + c0 * rTop,
+          y1,
+          lz + s0 * rTop,
+          0,
+          1,
+          0,
+          hex
+        );
+      } else {
+        pushTri(
+          lx + c1 * rBot,
+          y0,
+          lz + s1 * rBot,
+          lx + c0 * rBot,
+          y0,
+          lz + s0 * rBot,
+          lx,
+          y1,
+          lz,
+          nx,
+          ny,
+          nz,
+          hex
+        );
+      }
+    }
+  };
+
+  const pushBarrelVault = (
+    rx: number,
+    ry: number,
+    len: number,
+    segs: number,
+    lx: number,
+    baseY: number,
+    lz: number,
+    hex: number,
+    axis: 'z' | 'x'
+  ) => {
+    const hLen = len * 0.5;
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI;
+      const a1 = ((i + 1) / segs) * Math.PI;
+      const am = (a0 + a1) * 0.5;
+      const u0 = Math.cos(a0) * rx;
+      const v0 = baseY + Math.sin(a0) * ry;
+      const u1 = Math.cos(a1) * rx;
+      const v1 = baseY + Math.sin(a1) * ry;
+      const nLen = Math.hypot(Math.cos(am) / rx, Math.sin(am) / ry);
+      const nu = (Math.cos(am) / rx) / nLen;
+      const nv = (Math.sin(am) / ry) / nLen;
+
+      if (axis === 'z') {
+        pushQuad(
+          lx + u0,
+          v0,
+          lz + hLen,
+          lx + u0,
+          v0,
+          lz - hLen,
+          lx + u1,
+          v1,
+          lz - hLen,
+          lx + u1,
+          v1,
+          lz + hLen,
+          nu,
+          nv,
+          0,
+          hex
+        );
+        // End caps
+        pushTri(
+          lx,
+          baseY,
+          lz + hLen,
+          lx + u0,
+          v0,
+          lz + hLen,
+          lx + u1,
+          v1,
+          lz + hLen,
+          0,
+          0,
+          1,
+          hex
+        );
+        pushTri(
+          lx,
+          baseY,
+          lz - hLen,
+          lx + u1,
+          v1,
+          lz - hLen,
+          lx + u0,
+          v0,
+          lz - hLen,
+          0,
+          0,
+          -1,
+          hex
+        );
+      } else {
+        pushQuad(
+          lx - hLen,
+          v0,
+          lz + u0,
+          lx + hLen,
+          v0,
+          lz + u0,
+          lx + hLen,
+          v1,
+          lz + u1,
+          lx - hLen,
+          v1,
+          lz + u1,
+          0,
+          nv,
+          nu,
+          hex
+        );
+        pushTri(
+          lx + hLen,
+          baseY,
+          lz,
+          lx + hLen,
+          v1,
+          lz + u1,
+          lx + hLen,
+          v0,
+          lz + u0,
+          1,
+          0,
+          0,
+          hex
+        );
+        pushTri(
+          lx - hLen,
+          baseY,
+          lz,
+          lx - hLen,
+          v0,
+          lz + u0,
+          lx - hLen,
+          v1,
+          lz + u1,
+          -1,
+          0,
+          0,
+          hex
+        );
+      }
+    }
+  };
+
+  const pushQuarterDome = (
+    radius: number,
+    baseY: number,
+    peakY: number,
+    qX: -1 | 1,
+    qZ: -1 | 1,
+    lx: number,
+    lz: number,
+    hex: number
+  ) => {
+    const rise = peakY - baseY;
+    const rings = 3;
+    const slices = 4;
+    const startPhi =
+      qX > 0 && qZ > 0
+        ? 0
+        : qX < 0 && qZ > 0
+          ? Math.PI * 0.5
+          : qX < 0 && qZ < 0
+            ? Math.PI
+            : Math.PI * 1.5;
+
+    for (let r = 0; r < rings; r++) {
+      const t0 = (r / rings) * (Math.PI * 0.5);
+      const t1 = ((r + 1) / rings) * (Math.PI * 0.5);
+      const rad0 = Math.cos(t0) * radius;
+      const rad1 = Math.cos(t1) * radius;
+      const y0 = baseY + Math.sin(t0) * rise;
+      const y1 = baseY + Math.sin(t1) * rise;
+      const tm = (t0 + t1) * 0.5;
+
+      for (let s = 0; s < slices; s++) {
+        const p0 = startPhi + (s / slices) * (Math.PI * 0.5);
+        const p1 = startPhi + ((s + 1) / slices) * (Math.PI * 0.5);
+        const pm = (p0 + p1) * 0.5;
+        const nx = Math.cos(tm) * Math.cos(pm);
+        const ny = Math.sin(tm);
+        const nz = Math.cos(tm) * Math.sin(pm);
+
+        const ax = lx + Math.cos(p1) * rad0;
+        const az = lz + Math.sin(p1) * rad0;
+        const bx = lx + Math.cos(p0) * rad0;
+        const bz = lz + Math.sin(p0) * rad0;
+        const cx = lx + Math.cos(p0) * rad1;
+        const cz = lz + Math.sin(p0) * rad1;
+        const dx = lx + Math.cos(p1) * rad1;
+        const dz = lz + Math.sin(p1) * rad1;
+
+        if (r === rings - 1) {
+          pushTri(ax, y0, az, bx, y0, bz, lx, peakY, lz, nx, ny, nz, hex);
+        } else {
+          pushQuad(ax, y0, az, bx, y0, bz, cx, y1, cz, dx, y1, dz, nx, ny, nz, hex);
+        }
+      }
+    }
+  };
+
+  const finalize = (cx: number, cz: number) => {
+    if (pos.length === 0) return null;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geometry.computeBoundingSphere();
+
+    const boundingBox = new THREE.Box3(
+      new THREE.Vector3(cx + minX - 0.5, minY - 0.5, cz + minZ - 0.5),
+      new THREE.Vector3(cx + maxX + 0.5, maxY + 0.5, cz + maxZ + 0.5)
+    );
+    return { geometry, boundingBox };
+  };
+
+  return {
+    pushTri,
+    pushQuad,
+    pushGroundQuad,
+    pushBox,
+    pushGableRoof,
+    pushCylinder,
+    pushBarrelVault,
+    pushQuarterDome,
+    setRotSteps,
+    finalize,
+  };
+}
+
+export function createBlockLodGenerator(
+  seed: number,
+  mats: MaterialLibrary
+): BlockLodGenerator {
+  // Single dedicated LOD material (never mutates mats.*, cleanly disposed)
+  const lodMat = mats.applyLodDistanceFade(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.9,
+      metalness: 0.06,
+      envMapIntensity: 0.14,
+      fog: true,
+    })
+  );
+
+  function pushStandardGround(b: LodMeshBuilder, innerHex = COL_SIDEWALK): void {
+    const h = GRID_STEP * 0.5;
+    const sw = BLOCK_SIZE * 0.5;
+    b.pushGroundQuad(-h, h, -h, h, 0.0, COL_ASPHALT);
+    b.pushGroundQuad(-sw, sw, -sw, sw, 0.14, innerHex);
+  }
+
+  function pushCountryHeightfield(
+    b: LodMeshBuilder,
+    cx: number,
+    cz: number,
+    meadowHex: number,
+    roadHex: number
+  ): void {
+    const half = GRID_STEP * 0.5;
+    const steps = 4;
+    const stepSize = GRID_STEP / steps;
+    const gridH: number[][] = [];
+    for (let iz = 0; iz <= steps; iz++) {
+      const row: number[] = [];
+      const lz = -half + iz * stepSize;
+      for (let ix = 0; ix <= steps; ix++) {
+        const lx = -half + ix * stepSize;
+        row.push(getCountryTerrainHeightAt(seed, cx + lx, cz + lz));
+      }
+      gridH.push(row);
+    }
+
+    for (let iz = 0; iz < steps; iz++) {
+      const z0 = -half + iz * stepSize;
+      const z1 = z0 + stepSize;
+      for (let ix = 0; ix < steps; ix++) {
+        const x0 = -half + ix * stepSize;
+        const x1 = x0 + stepSize;
+        const y00 = gridH[iz][ix];
+        const y10 = gridH[iz][ix + 1];
+        const y01 = gridH[iz + 1][ix];
+        const y11 = gridH[iz + 1][ix + 1];
+        const isEdge = ix === 0 || ix === steps - 1 || iz === 0 || iz === steps - 1;
+        const hex = isEdge ? roadHex : meadowHex;
+
+        // Approximate face normal from slopes
+        const dx = ((y10 - y00) + (y11 - y01)) * 0.5 / stepSize;
+        const dz = ((y01 - y00) + (y11 - y10)) * 0.5 / stepSize;
+        const inv = 1 / Math.hypot(-dx, 1, -dz);
+        const nx = -dx * inv;
+        const ny = inv;
+        const nz = -dz * inv;
+        b.pushQuad(x0, y00, z0, x0, y01, z1, x1, y11, z1, x1, y10, z0, nx, ny, nz, hex);
+      }
+    }
+  }
+
+  function pushMonorailViaductLod(b: LodMeshBuilder): void {
+    b.setRotSteps(0);
+    // Diagonal steel deck girder spanning the full block diagonal (~99m) at y = 10.6m
+    b.pushBox(99.0, 1.1, 7.6, 0, 10.65, 0, COL_STEEL, MONO_ROT_Y);
+    // 3 structural support piers along the block diagonal (center + both edges)
+    const cosR = Math.cos(MONO_ROT_Y);
+    const sinR = Math.sin(MONO_ROT_Y);
+    for (const u of [-35.0, 0.0, 35.0]) {
+      const px = u * cosR;
+      const pz = -u * sinR;
+      b.pushBox(1.5, 10.2, 5.2, px, 5.1, pz, COL_STEEL, MONO_ROT_Y);
+    }
+  }
+
+  function buildLodBlock(bx: number, bz: number): BlockLodRecord | null {
+    const kind = classifyBlockKind(seed, bx, bz);
+
+    // Empire State Building is kept at full detail for 20 blocks; mountains use persistent distantMountains
+    if (kind === 'empire' || kind === 'mountain') {
+      return null;
+    }
+
+    const hasMono = isYellowMonorailBlock(bx, bz);
+    if (kind === 'ocean' && !hasMono) {
+      return null;
+    }
+
+    const key = `${bx},${bz}`;
+    const cx = bx * GRID_STEP;
+    const cz = bz * GRID_STEP;
+    const rng = mulberry32(hashCoords(seed, bx, bz));
+    const b = createLodMeshBuilder();
+
+    if (kind === 'ocean') {
+      pushMonorailViaductLod(b);
+    } else if (kind === 'union') {
+      pushStandardGround(b, COL_SIDEWALK);
+      // Monumental Beaux-Arts hall + upper attic + barrel copper roof + 4 corner turrets
+      b.pushBox(53.0, 20.0, 53.0, 0, 10.0, 0, COL_UNION_LIMESTONE);
+      b.pushBox(48.0, 4.5, 48.0, 0, 22.25, 0, COL_UNION_LIMESTONE);
+      b.pushBarrelVault(12.8, 8.19, 46.4, 8, 0, 24.2, 0, COL_COPPER, 'z');
+      b.pushBox(5.2, 1.4, 38.5, 0, 32.55, 0, COL_COPPER);
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
+          b.pushBox(7.6, 8.8, 7.6, sx * 23.0, 24.4, sz * 23.0, COL_UNION_LIMESTONE);
+          b.pushCylinder(0.2, 1.2, 3.4, 6, sx * 23.0, 30.5, sz * 23.0, COL_BRASS);
+        }
+      }
+    } else if (kind === 'west_terminal') {
+      pushStandardGround(b, COL_SIDEWALK);
+      // Brick station headhouse + pitched dark-slate roof + clock pediment
+      b.pushBox(14.0, 10.4, 51.0, 17.0, 5.2, 0, COL_DARK_BRICK);
+      b.pushGableRoof(14.6, 3.1, 52.6, 17.0, 10.4, 0, COL_SLATE_ROOF);
+      b.pushBox(1.8, 5.8, 11.4, 23.35, 13.3, 0, COL_DARK_BRICK);
+      // 3 open-air platform canopies
+      b.pushBox(3.4, 0.7, 48.0, -39.175, 6.8, 0, COL_SLATE_ROOF);
+      b.pushBox(3.2, 0.7, 48.0, -31.0, 6.8, 0, COL_SLATE_ROOF);
+      b.pushBox(6.4, 0.9, 48.0, -19.325, 7.0, 0, COL_SLATE_ROOF);
+    } else if (kind === 'botanical') {
+      pushStandardGround(b, COL_LIMESTONE);
+      const qX: -1 | 1 = bx === 2 ? -1 : 1;
+      const qZ: -1 | 1 = bz === -3 ? -1 : 1;
+      const offX = BOTANICAL_CENTER_X - cx;
+      const offZ = BOTANICAL_CENTER_Z - cz;
+      const toLX = (px: number) => px + offX;
+      const toLZ = (pz: number) => pz + offZ;
+
+      // Main glasshouse quadrant volume (px: 6.6..54, pz: 0..54, height 20m)
+      b.pushBox(47.0, 20.0, 48.0, toLX(qX * 30.2), 10.0, toLZ(qZ * 24.0), COL_CRYSTAL_GLASS);
+      // East/West monumental arched barrel-vault conservatory wings (emitted once per X-side to avoid quadrant overlap)
+      if (qZ === 1) {
+        b.pushBarrelVault(
+          18.0,
+          17.5,
+          33.0,
+          6,
+          toLX(qX * 37.5),
+          20.0,
+          toLZ(0),
+          COL_CRYSTAL_GLASS,
+          'x'
+        );
+      }
+      // North/South streetcar entrance nave vaults (emitted once per Z-side to avoid quadrant overlap)
+      if (qX === -1) {
+        b.pushBarrelVault(
+          6.6,
+          6.2,
+          30.0,
+          6,
+          toLX(0),
+          20.0,
+          toLZ(qZ * 39.0),
+          COL_CRYSTAL_IRON,
+          'z'
+        );
+      }
+      // Central glass rotunda drum (r=24.5, y=20..27.5) & quarter dome (y=27.5..49.55)
+      b.pushBox(24.5, 7.5, 24.5, toLX(qX * 12.25), 23.75, toLZ(qZ * 12.25), COL_CRYSTAL_IRON);
+      b.pushQuarterDome(24.5, 27.5, 49.55, qX, qZ, toLX(0), toLZ(0), COL_CRYSTAL_GLASS);
+      if (bx === 2 && bz === -2) {
+        // Crown cupola & finial at palace center (emitted once on SW quadrant)
+        b.pushCylinder(2.6, 3.2, 5.2, 8, toLX(0), 52.0, toLZ(0), COL_CRYSTAL_IRON);
+        b.pushCylinder(0.2, 2.6, 3.2, 8, toLX(0), 56.2, toLZ(0), COL_COPPER);
+      }
+    } else if (kind === 'green_yard') {
+      pushStandardGround(b, COL_BALLAST);
+      // Car repair workshop sheds on West (bx=8) and East (bx=12) portal blocks
+      for (const ws of GREEN_YARD_WORKSHOPS) {
+        const wMinX = Math.min(ws.closedX, ws.doorX);
+        const wMaxX = Math.max(ws.closedX, ws.doorX);
+        const blockMinX = cx - GRID_STEP * 0.5;
+        const blockMaxX = cx + GRID_STEP * 0.5;
+        const clipMinX = Math.max(wMinX, blockMinX);
+        const clipMaxX = Math.min(wMaxX, blockMaxX);
+        if (clipMaxX - clipMinX > 2.0) {
+          const shopW = clipMaxX - clipMinX;
+          const shopD = GREEN_YARD_SHOP_MAX_Z - GREEN_YARD_SHOP_MIN_Z;
+          const midX = (clipMinX + clipMaxX) * 0.5 - cx;
+          const midZ = (GREEN_YARD_SHOP_MIN_Z + GREEN_YARD_SHOP_MAX_Z) * 0.5;
+          b.pushBox(shopW, 7.6, shopD, midX, 3.8, midZ, COL_DARK_BRICK);
+          b.pushGableRoof(shopD, 2.6, shopW, midX, 7.6, midZ, COL_SLATE_ROOF, Math.PI * 0.5);
+        }
+      }
+      // Central yard office building at bx === 10
+      if (bx === 10) {
+        b.pushBox(16.0, 5.4, 10.0, 0, 2.7, -18.5, COL_DARK_BRICK);
+        b.pushBox(16.8, 0.5, 10.8, 0, 5.65, -18.5, COL_SLATE_ROOF);
+      }
+    } else if (kind === 'red_yard') {
+      pushStandardGround(b, COL_BALLAST);
+      if (bx === RED_YARD_THROAT_BX) {
+        // 2-story Yardmaster Control Tower
+        b.pushBox(6.8, 7.6, 5.4, 18.0, 3.8, -22.5, COL_DARK_BRICK);
+        b.pushBox(8.0, 1.4, 6.6, 18.0, 8.3, -22.5, COL_COPPER);
+      } else if (bx === RED_YARD_STORAGE_BX) {
+        // Red Line Carhouse Repair Workshop
+        b.pushBox(34.0, 7.2, 8.8, -6.0, 3.6, -13.0, COL_DARK_BRICK);
+        b.pushBox(34.8, 0.8, 9.4, -6.0, 7.6, -13.0, COL_SLATE_ROOF);
+      }
+    } else if (kind === 'waterfront') {
+      const zone = getCityZone(bx, bz);
+      if (zone === 'country') {
+        // Sloping natural bluff & beach down to ocean level
+        const h = GRID_STEP * 0.5;
+        b.pushGroundQuad(-h, h, -h, -2.0, 0.18, COL_MEADOW);
+        b.pushQuad(-h, 0.18, -2.0, -h, -2.2, h, h, -2.2, h, h, 0.18, -2.0, 0, 0.997, 0.064, COL_SAND);
+      } else if (zone === 'midtown') {
+        const hasSouthSubwayEntry =
+          bx % 2 === 0 && !isGreenYardBlock(bx, bz - 1) && isGreenLineSubwayBlock(bx, bz - 1);
+        pushStandardGround(b, COL_LAWN);
+        // Seawall face along south edge
+        b.pushBox(GRID_STEP, 5.4, 1.4, 0, -2.55, 34.45, COL_LIMESTONE);
+        // 3 coastal clapboard cottages facing the ocean
+        for (let hi = 0; hi < 3; hi++) {
+          const lx = -19.5 + hi * 19.5;
+          if (hasSouthSubwayEntry && lx > 0) continue;
+          const houseHex = HOUSE_COLORS[(Math.abs(bx) + hi) % HOUSE_COLORS.length];
+          b.pushBox(10.2, 5.8, 8.2, lx, 3.1, -9.5, houseHex);
+          b.pushGableRoof(11.0, 2.6, 8.9, lx, 6.0, -9.5, COL_SLATE_ROOF);
+        }
+      } else {
+        // Downtown harbor quay, seawall, terminal hall / customs sheds & pier deck
+        pushStandardGround(b, COL_SIDEWALK);
+        b.pushBox(GRID_STEP, 5.4, 1.4, 0, -2.55, 34.42, COL_LIMESTONE);
+        if (bx === 0) {
+          // Pier 54 White Star Terminal Hall
+          const hx = -11.5;
+          const hz = 4.0;
+          b.pushBox(28.0, 13.8, 24.0, hx, 7.04, hz, COL_DARK_BRICK);
+          b.pushBarrelVault(9.6, 4.0, 28.0, 8, hx, 14.1, hz, COL_COPPER, 'x');
+          for (const tx of [-24.5, 1.5]) {
+            b.pushBox(4.6, 6.4, 4.6, tx, 17.0, 13.4, COL_LIMESTONE);
+            b.pushCylinder(0.2, 2.7, 3.4, 6, tx, 21.8, 13.4, COL_COPPER);
+          }
+        } else {
+          // Match exact RNG sequence of downtown waterfront sheds
+          const shedSpecs = [
+            { x: -15.0, z: 6.5, w: 23.0, d: 24.0, h: 12.0 + Math.floor(rng() * 5) },
+            { x: 14.0, z: 7.5, w: 21.0, d: 22.0, h: 10.0 + Math.floor(rng() * 4) },
+          ];
+          for (let idx = 0; idx < shedSpecs.length; idx++) {
+            const s = shedSpecs[idx];
+            let sh = s.h;
+            if (hasMono && doesBoxIntersectMonorailTunnel(s.x, s.z, s.w, s.d, 0.14, sh)) {
+              sh = Math.max(sh, Math.ceil(MONO_TUNNEL_MAX_Y + 3.0));
+            }
+            b.pushBox(s.w, sh, s.d, s.x, sh * 0.5 + 0.14, s.z, idx === 0 ? COL_DARK_BRICK : COL_TERRACOTTA);
+          }
+          // Harbor wooden pier extending south over the ocean
+          const pier = getHarborPierLayout(seed, bx);
+          b.pushBox(
+            pier.pierWidth,
+            1.4,
+            pier.pierLength,
+            pier.pierCenterX,
+            -0.55,
+            pier.pierStartZ + pier.pierLength * 0.5,
+            COL_WOOD_WEATH
+          );
+        }
+      }
+      if (hasMono) {
+        pushMonorailViaductLod(b);
+      }
+    } else {
+      // Standard & zone blocks — consume first roll on random blocks to match createBlock RNG
+      const isFixedBlock =
+        (bx === 0 && bz === -1) ||
+        (bx === 0 && bz === 0) ||
+        (bx === -1 && bz === 0) ||
+        (bx === 1 && bz === 0) ||
+        (bx === 1 && bz === -1) ||
+        (bx === 2 && bz === -1) ||
+        (bx === 2 && bz === 0) ||
+        isBotanicalBlock(bx, bz) ||
+        isEmpireBlock(bx, bz);
+      if (!isFixedBlock) {
+        rng();
+      }
+      const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
+      const hasSouthSubwayEntry =
+        bx % 2 === 0 &&
+        (bz - 1) % 2 === 0 &&
+        !isGreenYardBlock(bx, bz - 1) &&
+        isGreenLineSubwayBlock(bx, bz - 1);
+
+      if (kind === 'district') {
+        pushStandardGround(b, COL_SIDEWALK);
+        const subOffsets: Array<{ x: number; z: number; w: number; d: number; h: number }> = [
+          { x: -11, z: -10, w: 18, d: 18, h: 24 + Math.floor(rng() * 26) },
+          ...(isSubwayGrid
+            ? []
+            : [{ x: 11, z: -10, w: 17, d: 19, h: 18 + Math.floor(rng() * 22) }]),
+          { x: -10, z: 11, w: 19, d: 16, h: 20 + Math.floor(rng() * 18) },
+          { x: 11, z: 11, w: 17, d: 17, h: 16 + Math.floor(rng() * 28) },
+        ];
+        for (let idx = 0; idx < subOffsets.length; idx++) {
+          const sb = subOffsets[idx];
+          let sh = sb.h;
+          if (hasMono && doesBoxIntersectMonorailTunnel(sb.x, sb.z, sb.w, sb.d, 0.14, sh)) {
+            sh = Math.max(sh, Math.ceil(MONO_TUNNEL_MAX_Y + 3.0));
+          }
+          const hex =
+            idx % 3 === 0 ? COL_DARK_BRICK : idx % 3 === 1 ? COL_TERRACOTTA : COL_LIMESTONE;
+          b.pushBox(sb.w, sh, sb.d, sb.x, sh * 0.5 + 0.14, sb.z, hex);
+          if (idx === 0) {
+            // Iconic rooftop water tower silhouette
+            b.pushCylinder(2.1, 2.1, 4.8, 8, sb.x, sh + 3.2, sb.z, COL_WOOD_WEATH);
+            b.pushCylinder(0.15, 2.3, 1.5, 8, sb.x, sh + 6.35, sb.z, COL_COPPER);
+          }
+        }
+      } else if (kind === 'hotel') {
+        pushStandardGround(b, COL_SIDEWALK);
+        // Exact RNG order matching buildHotelBlock in hotel.ts
+        generateHotelName(rng);
+        const rotSteps = bx === 0 && bz === -1 ? 0 : Math.floor(rng() * 4);
+        const numFloors =
+          bx === 0 && bz === -1 ? 10 : 4 + (hashCoords(seed, bx, bz, 409) % 13);
+        const topFloorY =
+          numFloors === 1
+            ? HOTEL_LOBBY_Y
+            : HOTEL_LOBBY_Y + HOTEL_LOBBY_H + (numFloors - 1) * HOTEL_FLOOR_H;
+        const ceilY = topFloorY + 4.8;
+        const facadeHex =
+          rng() > 0.5 ? COL_LIMESTONE : rng() > 0.35 ? COL_TERRACOTTA : COL_DARK_BRICK;
+
+        const groundH = 6.2;
+        const towerH = Math.max(12.2, ceilY + 0.6 - groundH);
+        const towerTopY = groundH + towerH + 0.8;
+        const crownH = numFloors >= 10 ? 9.0 : 5.5;
+        const crownW = numFloors >= 10 ? 18.0 : 14.0;
+
+        b.setRotSteps(rotSteps);
+        b.pushBox(38.0, groundH, 36.0, 0, groundH * 0.5, 0, facadeHex);
+        b.pushBox(36.0, towerH + 0.8, 34.0, 0, groundH + (towerH + 0.8) * 0.5, 0, facadeHex);
+        b.pushBox(crownW, crownH, crownW, 0, towerTopY + crownH * 0.5, -2.0, facadeHex);
+        b.pushCylinder(1.6, 3.2, 4.5, 8, 0, towerTopY + crownH + 2.4, -2.0, COL_COPPER);
+        b.pushCylinder(0.2, 0.5, 7.5, 6, 0, towerTopY + crownH + 7.8, -2.0, COL_BRASS);
+        b.setRotSteps(0);
+      } else if (kind === 'storefront') {
+        pushStandardGround(b, COL_SIDEWALK);
+        const rotSteps = getLowriseRotSteps(seed, bx, bz);
+        b.setRotSteps(rotSteps);
+        const bayXs = [-16.2, -5.4, 5.4, 16.2];
+        const rowSpecs: ReadonlyArray<{ zCenter: number; outZ: -1 | 1 }> = [
+          { zCenter: -12.4, outZ: -1 },
+          { zCenter: 12.4, outZ: 1 },
+        ];
+        for (let rowIdx = 0; rowIdx < rowSpecs.length; rowIdx++) {
+          const row = rowSpecs[rowIdx];
+          for (let bayIdx = 0; bayIdx < bayXs.length; bayIdx++) {
+            const sx = bayXs[bayIdx];
+            if (isSubwayGrid && row.outZ < 0 && sx > 0) continue;
+            const hHash = hashCoords(seed, bx * 7 + bayIdx, bz * 11 + rowIdx, 409);
+            const wallChoice = hHash % 5;
+            const wallHex =
+              wallChoice <= 1
+                ? COL_STOREFRONT_CHARCOAL
+                : wallChoice <= 3
+                  ? COL_DARK_BRICK
+                  : COL_BROWNSTONE_DARK;
+            const h = 7.8 + ((hHash >>> 4) % 18) * 0.1; // 7.8..9.5m
+            b.pushBox(10.74, h, 13.2, sx, h * 0.5 + 0.06, row.zCenter, wallHex);
+          }
+        }
+        b.setRotSteps(0);
+      } else if (kind === 'brownstone') {
+        pushStandardGround(b, COL_SIDEWALK);
+        const rotSteps = getLowriseRotSteps(seed, bx, bz);
+        b.setRotSteps(rotSteps);
+        const houseXs = [-18.0, -10.8, -3.6, 3.6, 10.8, 18.0];
+        const rowSpecs: ReadonlyArray<{ zCenter: number; outZ: -1 | 1 }> = [
+          { zCenter: -12.4, outZ: -1 },
+          { zCenter: 12.4, outZ: 1 },
+        ];
+        for (let rowIdx = 0; rowIdx < rowSpecs.length; rowIdx++) {
+          const row = rowSpecs[rowIdx];
+          for (let houseIdx = 0; houseIdx < houseXs.length; houseIdx++) {
+            const hx = houseXs[houseIdx];
+            if (isSubwayGrid && row.outZ < 0 && hx > 0) continue;
+            const useDark = (houseIdx + rowIdx + (bx & 1)) % 2 === 1;
+            const wallHex = useDark ? COL_BROWNSTONE_DARK : COL_BROWNSTONE;
+            const hHash = hashCoords(seed, bx * 13 + houseIdx, bz * 17 + rowIdx, 521);
+            const h = hasMono ? 9.8 : (hHash % 10) < 3 ? 11.4 : 10.0;
+            b.pushBox(7.14, h, 13.2, hx, h * 0.5 + 0.06, row.zCenter, wallHex);
+          }
+        }
+        b.setRotSteps(0);
+      } else if (kind === 'plaza') {
+        pushStandardGround(b, COL_SIDEWALK);
+        const variant = selectPlazaVariant(seed, bx, bz);
+        // Monumental centerpiece silhouette
+        if (variant.centerpiece === 'art_deco_sculpture') {
+          b.pushBox(4.8, 2.2, 4.8, 0, 1.24, 0, COL_LIMESTONE);
+          b.pushCylinder(0.8, 2.1, 10.5, 6, 0, 7.6, 0, COL_BRASS);
+        } else if (variant.centerpiece === 'fountain') {
+          b.pushCylinder(7.6, 8.0, 1.1, 10, 0, 0.7, 0, COL_LIMESTONE);
+          b.pushCylinder(2.2, 3.2, 3.6, 8, 0, 3.0, 0, COL_COPPER);
+        }
+        // Gateway arches on open street-facing cardinal sides (skip shared plaza edges)
+        const archHex = variant.archVariant === 'art_nouveau' ? COL_COPPER : COL_LIMESTONE;
+        if (!isPlazaBlock(seed, bx, bz - 1)) {
+          b.pushBox(10.5, 7.2, 2.2, 0, 3.74, -24.5, archHex);
+        }
+        if (!isPlazaBlock(seed, bx, bz + 1)) {
+          b.pushBox(10.5, 7.2, 2.2, 0, 3.74, 24.5, archHex);
+        }
+        if (!isPlazaBlock(seed, bx - 1, bz)) {
+          b.pushBox(2.2, 7.2, 10.5, -24.5, 3.74, 0, archHex);
+        }
+        if (!isPlazaBlock(seed, bx + 1, bz)) {
+          b.pushBox(2.2, 7.2, 10.5, 24.5, 3.74, 0, archHex);
+        }
+      } else if (kind === 'garden') {
+        pushStandardGround(b, COL_LAWN);
+        // Perimeter stone balustrade walls & corner garden pavilions/cypresses on street edges
+        const north = isGardenBlock(seed, bx, bz - 1);
+        const south = isGardenBlock(seed, bx, bz + 1);
+        const east = isGardenBlock(seed, bx + 1, bz);
+        const west = isGardenBlock(seed, bx - 1, bz);
+        if (!north) b.pushBox(50.0, 1.4, 1.2, 0, 0.84, -24.5, COL_LIMESTONE);
+        if (!south) b.pushBox(50.0, 1.4, 1.2, 0, 0.84, 24.5, COL_LIMESTONE);
+        if (!west) b.pushBox(1.2, 1.4, 50.0, -24.5, 0.84, 0, COL_LIMESTONE);
+        if (!east) b.pushBox(1.2, 1.4, 50.0, 24.5, 0.84, 0, COL_LIMESTONE);
+        // Tall Roman cypress tree silhouettes in the sunken garden
+        for (const [tx, tz] of [
+          [-16.0, -16.0],
+          [16.0, -16.0],
+          [-16.0, 16.0],
+          [16.0, 16.0],
+        ] as const) {
+          b.pushCylinder(0.4, 2.2, 10.5, 6, tx, 4.5, tz, COL_TREE_FOLIAGE);
+        }
+      } else if (kind === 'small_house') {
+        pushStandardGround(b, COL_LAWN);
+        const rotSteps = getLowriseRotSteps(seed, bx, bz);
+        b.setRotSteps(rotSteps);
+        const lots: ReadonlyArray<{ x: number; z: number; yaw: number }> = [
+          { x: -16.5, z: 14.5, yaw: 0 },
+          { x: 0.0, z: 14.5, yaw: 0 },
+          { x: 16.5, z: 14.5, yaw: 0 },
+          { x: -16.5, z: -14.5, yaw: Math.PI },
+          { x: 0.0, z: -14.5, yaw: Math.PI },
+          { x: 16.5, z: -14.5, yaw: Math.PI },
+        ];
+        for (let i = 0; i < lots.length; i++) {
+          const lot = lots[i];
+          if ((isSubwayGrid || hasSouthSubwayEntry) && lot.x > 0 && lot.z < 0) continue;
+          const hHash = hashCoords(seed, bx * 19 + i, bz * 23, 613);
+          const houseHex = HOUSE_COLORS[hHash % HOUSE_COLORS.length];
+          const w = 9.2;
+          const h = 5.4;
+          const d = 8.0;
+          b.pushBox(w, h, d, lot.x, h * 0.5 + 0.2, lot.z, houseHex, lot.yaw);
+          b.pushGableRoof(w + 0.6, 2.5, d + 0.6, lot.x, h + 0.2, lot.z, COL_SLATE_ROOF, lot.yaw);
+        }
+        b.setRotSteps(0);
+      } else if (kind === 'park') {
+        pushStandardGround(b, COL_LAWN);
+        // Central neighborhood octagonal bandstand gazebo
+        b.pushCylinder(4.6, 4.6, 0.9, 8, 0, 0.6, 0, COL_WOOD_WEATH);
+        b.pushCylinder(0.4, 5.2, 2.6, 8, 0, 5.6, 0, COL_COPPER);
+        // Large perimeter shade tree canopy masses
+        for (const [tx, tz] of [
+          [-19.0, -19.0],
+          [0.0, -20.0],
+          [19.0, -19.0],
+          [-20.0, 0.0],
+          [20.0, 0.0],
+          [-19.0, 19.0],
+          [0.0, 20.0],
+          [19.0, 19.0],
+        ] as const) {
+          if ((isSubwayGrid || hasSouthSubwayEntry) && tx > 5 && tz < -5) continue;
+          b.pushCylinder(1.2, 4.2, 6.2, 6, tx, 5.4, tz, COL_TREE_FOLIAGE);
+        }
+      } else if (kind === 'village') {
+        const blockY = getCountryBlockElevation(seed, bx, bz);
+        pushCountryHeightfield(b, cx, cz, COL_MEADOW, COL_BALLAST);
+        const centerVariant = hashCoords(seed, bx, bz, 743) % 3;
+
+        if (centerVariant === 0) {
+          // Country Parish Church with nave, gable roof, bell tower & copper spire (~22m)
+          const cxp = -15.4;
+          const czp = -15.5;
+          const baseY = blockY + 0.68;
+          b.pushBox(13.6, 6.6, 20.4, cxp, baseY + 3.3, czp, COL_STONE_WALL);
+          b.pushGableRoof(14.0, 4.6, 20.8, cxp, baseY + 6.6, czp, COL_SLATE_ROOF);
+          // Bell tower & spire on front end
+          const twZ = czp + 10.2 - 2.3;
+          b.pushBox(5.2, 13.8, 5.2, cxp, baseY + 6.9, twZ, COL_STONE_WALL);
+          b.pushCylinder(0.18, 2.4, 8.4, 6, cxp, baseY + 18.0, twZ, COL_COPPER);
+        } else if (centerVariant === 1) {
+          // 1930s Country General Store with false front
+          const sxp = -14.5;
+          const szp = -14.5;
+          b.pushBox(10.8, 4.4, 8.4, sxp, blockY + 2.24, szp, COL_WOOD_WEATH);
+          b.pushBox(11.0, 1.9, 0.6, sxp, blockY + 5.2, szp + 4.1, COL_HOUSE_CREAM);
+        }
+
+        const activeLots =
+          centerVariant === 2
+            ? [
+                { x: -15.5, z: -15.5, yaw: 0 },
+                { x: 15.5, z: -15.5, yaw: 0 },
+                { x: -15.5, z: 15.5, yaw: Math.PI },
+                { x: 15.5, z: 15.5, yaw: Math.PI },
+              ]
+            : [
+                { x: 15.0, z: -15.0, yaw: 0 },
+                { x: -15.0, z: 15.0, yaw: Math.PI },
+                { x: 15.0, z: 15.0, yaw: Math.PI },
+              ];
+        for (let i = 0; i < activeLots.length; i++) {
+          const lot = activeLots[i];
+          const cHash = hashCoords(seed, bx * 29 + i, bz * 31, 823);
+          const houseHex = HOUSE_COLORS[cHash % HOUSE_COLORS.length];
+          b.pushBox(8.6, 4.8, 7.6, lot.x, blockY + 2.5, lot.z, houseHex, lot.yaw);
+          b.pushGableRoof(9.2, 2.4, 8.2, lot.x, blockY + 4.9, lot.z, COL_SLATE_ROOF, lot.yaw);
+        }
+      } else if (kind === 'farm') {
+        const blockY = getCountryBlockElevation(seed, bx, bz);
+        const isMonoLoopBlock = isYellowMonorailNorthLoop(bx, bz);
+        const farmType = isMonoLoopBlock ? 3 : hashCoords(seed, bx, bz, 331) % 4;
+        const groundHex =
+          farmType === 0 ? COL_WHEAT : farmType === 1 ? COL_PLOWED : COL_MEADOW;
+        pushCountryHeightfield(b, cx, cz, groundHex, COL_PLOWED);
+
+        if (farmType === 0) {
+          // Red timber barn + tall cylindrical grain silo
+          const bxp = -16.0;
+          const bzp = -15.0;
+          b.pushBox(12.0, 5.2, 16.0, bxp, blockY + 3.18, bzp, COL_BARN_RED);
+          b.pushGableRoof(12.4, 4.2, 16.4, bxp, blockY + 5.78, bzp, COL_BARN_RED);
+          b.pushCylinder(2.5, 2.55, 13.8, 8, bxp + 8.4, blockY + 6.9, bzp - 2.4, COL_LIMESTONE);
+        } else if (farmType === 1) {
+          // Packing shed + water tank
+          const shX = 16.5;
+          const shZ = 14.5;
+          b.pushBox(8.6, 3.4, 6.2, shX, blockY + 1.74, shZ, COL_WOOD_WEATH);
+          b.pushGableRoof(9.0, 2.0, 6.6, shX, blockY + 3.44, shZ, COL_SLATE_ROOF);
+          b.pushCylinder(1.45, 1.45, 2.4, 8, shX - 6.8, blockY + 4.12, shZ - 1.5, COL_WOOD_WEATH);
+        } else if (farmType === 2) {
+          // Stone cider press barn + coarse orchard tree clusters
+          const cbx = 16.5;
+          const cbz = -16.5;
+          b.pushBox(11.4, 3.8, 9.2, cbx, blockY + 1.94, cbz, COL_STONE_WALL);
+          b.pushGableRoof(12.0, 2.8, 9.8, cbx, blockY + 3.84, cbz, COL_SLATE_ROOF);
+          for (const [ox, oz] of [
+            [-16.0, -14.0],
+            [-16.0, 12.0],
+            [14.0, 12.0],
+          ] as const) {
+            b.pushBox(14.0, 3.2, 14.0, ox, blockY + 3.4, oz, COL_TREE_FOLIAGE);
+          }
+        } else if (!isMonoLoopBlock) {
+          // Pasture horse stable
+          const stx = -17.5;
+          const stz = -17.5;
+          b.pushBox(11.6, 3.5, 7.8, stx, blockY + 1.78, stz, COL_WOOD_WEATH);
+          b.pushGableRoof(12.2, 2.4, 8.4, stx, blockY + 3.53, stz, COL_SLATE_ROOF);
+        }
+      }
+
+      if (hasMono) {
+        pushMonorailViaductLod(b);
+      }
+    }
+
+    const built = b.finalize(cx, cz);
+    if (!built) return null;
+
+    const mesh = new THREE.Mesh(built.geometry, lodMat);
+    mesh.position.set(cx, 0, cz);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+
+    return {
+      key,
+      bx,
+      bz,
+      kind,
+      mesh,
+      boundingBox: built.boundingBox,
+    };
+  }
+
+  return {
+    buildLodBlock,
+    dispose: () => {
+      lodMat.dispose();
+    },
+  };
+}

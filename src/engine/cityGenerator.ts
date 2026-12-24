@@ -14,13 +14,20 @@ import {
   WorldArtifact,
 } from '../types/world';
 import { hashCoords, mulberry32 } from '../utils/prng';
-import { MaterialLibrary } from './materials';
+import {
+  CITY_FADE_END,
+  CITY_FADE_START,
+  CITY_LOD_EXTRA_BLOCKS,
+  CITY_LOD_FADE_END,
+  MaterialLibrary,
+} from './materials';
 import {
   DynamicHotelDoorState,
   DynamicTrainDirectionalOccluderAppender,
   DynamicTrainOccluderAppender,
   buildStaticPerspectiveShadowVolumeGeometry,
 } from './shadowVolumes';
+import { BlockLodRecord, createBlockLodGenerator } from './generators/blockLod';
 import { createBotanicalGardensGenerator } from './generators/botanicalGardens';
 import { createBrownstoneGenerator } from './generators/brownstone';
 import { createDistrictGenerator } from './generators/district';
@@ -315,6 +322,12 @@ export function createCityGenerator(
 
   const empireLandmark = createEmpireLandmarkSystem(mats);
   rootGroup.add(empireLandmark.group);
+
+  const blockLod = createBlockLodGenerator(seed, mats);
+  const lodRootGroup = new THREE.Group();
+  rootGroup.add(lodRootGroup);
+  const lodBlocks = new Map<string, BlockLodRecord>();
+  const cachedLodBlocks: BlockLodRecord[] = [];
 
   const activeBlocks = new Map<string, CityBlockRecord>();
 
@@ -880,12 +893,18 @@ export function createCityGenerator(
   }
 
   const RADIUS = 3; // 7x7 = 49 blocks (490m x 490m active world, streaming beyond 206m fade rim)
+  const LOD_RADIUS = RADIUS + CITY_LOD_EXTRA_BLOCKS; // +2 blocks beyond the current fog cutoff (5-block radius, 346m)
+  const LOD_IN_START = CITY_FADE_START + (CITY_FADE_END - CITY_FADE_START) * 0.58;
+  const LOD_MIN_DIST_CUTOFF_SQ = (CITY_LOD_FADE_END + 4) * (CITY_LOD_FADE_END + 4);
+  const LOD_MAX_DIST_CUTOFF_SQ = (LOD_IN_START - 4) * (LOD_IN_START - 4);
 
   const updateAroundPlayer = (playerX: number, playerZ: number) => {
     const centerBx = Math.round(playerX / GRID_STEP);
     const centerBz = Math.round(playerZ / GRID_STEP);
     const needed = new Set<string>();
+    const neededLod = new Set<string>();
     let changed = false;
+    let lodChanged = false;
 
     for (let dz = -RADIUS; dz <= RADIUS; dz++) {
       for (let dx = -RADIUS; dx <= RADIUS; dx++) {
@@ -902,6 +921,36 @@ export function createCityGenerator(
           activeBlocks.set(key, rec);
           rootGroup.add(rec.group);
           changed = true;
+        }
+      }
+    }
+
+    // Stream dynamic LOD1 large-geometry blocks covering the cross-fade rim & +2 blocks past the fog cutoff
+    for (let dz = -LOD_RADIUS; dz <= LOD_RADIUS; dz++) {
+      for (let dx = -LOD_RADIUS; dx <= LOD_RADIUS; dx++) {
+        const adx = Math.abs(dx);
+        const adz = Math.abs(dz);
+        const minDx = Math.max(0, (adx - 1) * GRID_STEP);
+        const minDz = Math.max(0, (adz - 1) * GRID_STEP);
+        if (minDx * minDx + minDz * minDz >= LOD_MIN_DIST_CUTOFF_SQ) continue;
+        const maxDx = (adx + 1) * GRID_STEP;
+        const maxDz = (adz + 1) * GRID_STEP;
+        if (maxDx * maxDx + maxDz * maxDz <= LOD_MAX_DIST_CUTOFF_SQ) continue;
+
+        const bx = centerBx + dx;
+        const bz = centerBz + dz;
+        const key = `${bx},${bz}`;
+        neededLod.add(key);
+        if (!lodBlocks.has(key)) {
+          const lodRec = blockLod.buildLodBlock(bx, bz);
+          if (lodRec) {
+            if (mats.isWireframeEnabled()) {
+              mats.applyWireframeToObject(lodRec.mesh, true);
+            }
+            lodBlocks.set(key, lodRec);
+            lodRootGroup.add(lodRec.mesh);
+            lodChanged = true;
+          }
         }
       }
     }
@@ -929,6 +978,22 @@ export function createCityGenerator(
         disposeBlockRecord(rec);
         activeBlocks.delete(key);
         changed = true;
+      }
+    }
+
+    for (const [key, lodRec] of lodBlocks.entries()) {
+      if (!neededLod.has(key)) {
+        lodRootGroup.remove(lodRec.mesh);
+        lodRec.mesh.geometry.dispose();
+        lodBlocks.delete(key);
+        lodChanged = true;
+      }
+    }
+
+    if (lodChanged) {
+      cachedLodBlocks.length = 0;
+      for (const lodRec of lodBlocks.values()) {
+        cachedLodBlocks.push(lodRec);
       }
     }
 
@@ -1244,6 +1309,7 @@ export function createCityGenerator(
       titanicHarbor.shadowVolumeMesh.visible = false;
       titanicHarbor.interiorShadowVolumeMesh.visible = false;
       empireLandmark.update(false);
+      lodRootGroup.visible = false;
       for (let i = 0; i < cachedBlocks.length; i++) {
         const rec = cachedBlocks[i];
         const isCurrentHotel = rec === closedHotelRec;
@@ -1298,8 +1364,40 @@ export function createCityGenerator(
     const playerDiagU = (px + pz) * Math.SQRT1_2;
     const playerDiagV = (-px + pz) * Math.SQRT1_2;
     titanicHarbor.update(playerPos, true, elapsed);
-    empireLandmark.update((playerOpenAir || py >= -2.4) && !playerInsideHotel);
+    const showDistantSurface = (playerOpenAir || py >= -2.4) && !playerInsideHotel;
+    empireLandmark.update(showDistantSurface);
     empireState.updateEmpireDistanceFade(px, pz);
+
+    // Cull dynamic LOD1 large-geometry blocks (rendered for +2 blocks beyond the high-detail fog cutoff)
+    lodRootGroup.visible = showDistantSurface;
+    if (showDistantSurface) {
+      const lodFarMaxSq = (CITY_LOD_FADE_END + 2) * (CITY_LOD_FADE_END + 2);
+      const lodNearMinSq = (LOD_IN_START - 2) * (LOD_IN_START - 2);
+      for (let i = 0; i < cachedLodBlocks.length; i++) {
+        const lodRec = cachedLodBlocks[i];
+        if (wireframeActive) {
+          // In wireframe mode (no dissolve), show LOD1 strictly outside the full-detail block set
+          lodRec.mesh.visible =
+            !activeBlocks.has(lodRec.key) && frustum.intersectsBox(lodRec.boundingBox);
+          continue;
+        }
+        const bb = lodRec.boundingBox;
+        const nearDx = px < bb.min.x ? bb.min.x - px : px > bb.max.x ? px - bb.max.x : 0;
+        const nearDz = pz < bb.min.z ? bb.min.z - pz : pz > bb.max.z ? pz - bb.max.z : 0;
+        if (nearDx * nearDx + nearDz * nearDz > lodFarMaxSq) {
+          lodRec.mesh.visible = false;
+          continue;
+        }
+        const farDx = Math.max(Math.abs(px - bb.min.x), Math.abs(px - bb.max.x));
+        const farDz = Math.max(Math.abs(pz - bb.min.z), Math.abs(pz - bb.max.z));
+        if (farDx * farDx + farDz * farDz < lodNearMinSq) {
+          lodRec.mesh.visible = false;
+          continue;
+        }
+        lodRec.mesh.visible = frustum.intersectsBox(bb);
+      }
+    }
+
     const maxDistSq = 285 * 285;
     const empireMaxDistSq = (EMPIRE_FULL_VISIBLE_DIST + 70) * (EMPIRE_FULL_VISIBLE_DIST + 70);
     const shadowMaxDistSq = 225 * 225;
@@ -2888,6 +2986,13 @@ export function createCityGenerator(
         disposeBlockRecord(rec);
       }
       activeBlocks.clear();
+      for (const lodRec of lodBlocks.values()) {
+        lodRootGroup.remove(lodRec.mesh);
+        lodRec.mesh.geometry.dispose();
+      }
+      lodBlocks.clear();
+      cachedLodBlocks.length = 0;
+      blockLod.dispose();
       rebuildCaches();
       empireLandmark.dispose();
       titanicHarbor.dispose();

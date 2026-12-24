@@ -3,6 +3,12 @@ import { WaterShaderMode } from '../types/world';
 import { mulberry32 } from '../utils/prng';
 import { CountryTextureSet, createCountryTextures } from './countryTextures';
 
+export const CITY_FADE_START = 118;
+export const CITY_FADE_END = 206;
+export const CITY_LOD_EXTRA_BLOCKS = 2;
+export const CITY_LOD_DISSOLVE_START = 296;
+export const CITY_LOD_FADE_END = CITY_FADE_END + CITY_LOD_EXTRA_BLOCKS * 70; // 346m (+2 blocks beyond 206m fog cutoff)
+
 export interface MaterialLibrary {
   limestone: THREE.MeshStandardMaterial;
   terracotta: THREE.MeshStandardMaterial;
@@ -118,6 +124,7 @@ export interface MaterialLibrary {
   updateOceanWater: (elapsed: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
   applyDistanceFade: <T extends THREE.Material>(mat: T) => T;
+  applyLodDistanceFade: <T extends THREE.Material>(mat: T) => T;
   createMarqueeMaterial: (hotelName: string) => THREE.MeshStandardMaterial;
   createEvacuationWallSignMaterial: (code: string) => THREE.MeshStandardMaterial;
   createSubwaySignMaterial: (stationName: string) => THREE.MeshStandardMaterial;
@@ -2448,10 +2455,11 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const materials: THREE.Material[] = [];
   const countryTextures = createCountryTextures(maxAniso);
 
-  const CITY_FADE_START = 118;
-  const CITY_FADE_END = 206;
   const cityFadeUniform = {
     value: new THREE.Vector4(0, -32, CITY_FADE_START, CITY_FADE_END),
+  };
+  const lodFadeUniform = {
+    value: new THREE.Vector2(CITY_LOD_DISSOLVE_START, CITY_LOD_FADE_END),
   };
 
   const patchCityFadeShader = (shader: THREE.WebGLProgramParametersWithUniforms) => {
@@ -2484,8 +2492,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         `#include <fog_fragment>
         float cityFadeDist = length( vFadeWorldXZ - uCityFade.xy );
         if ( cityFadeDist > uCityFade.z ) {
-          float hazeEnd = uCityFade.w - 14.0;
-          float hazeT = smoothstep( uCityFade.z, hazeEnd, cityFadeDist );
+          float hazeT = smoothstep( uCityFade.z, uCityFade.w, cityFadeDist ) * 0.25;
           #ifdef USE_FOG
             gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, hazeT );
           #endif
@@ -2509,6 +2516,82 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     mat.customProgramCacheKey = () => {
       const base = prevCacheKey ? prevCacheKey() : '';
       return base ? `${base}|cityFade` : 'cityFade';
+    };
+    return mat;
+  };
+
+  const patchLodFadeShader = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+    shader.uniforms.uCityFade = cityFadeUniform;
+    shader.uniforms.uLodFade = lodFadeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec2 vFadeWorldXZ;`
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        vec4 fadeWorldPos = vec4( transformed, 1.0 );
+        #ifdef USE_INSTANCING
+          fadeWorldPos = instanceMatrix * fadeWorldPos;
+        #endif
+        fadeWorldPos = modelMatrix * fadeWorldPos;
+        vFadeWorldXZ = fadeWorldPos.xz;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec4 uCityFade;
+        uniform vec2 uLodFade;
+        varying vec2 vFadeWorldXZ;`
+      )
+      .replace(
+        '#include <fog_fragment>',
+        `#ifdef USE_FOG
+          #ifdef FOG_EXP2
+            float lodDepth = vFogDepth;
+            if ( lodDepth > 165.0 ) {
+              lodDepth = 165.0 + 36.0 * ( 1.0 - exp( -( lodDepth - 165.0 ) / 36.0 ) );
+            }
+            float lodFogFactor = 1.0 - exp( - fogDensity * fogDensity * lodDepth * lodDepth );
+          #else
+            float lodFogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+          #endif
+          gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, lodFogFactor );
+        #endif
+        float cityFadeDist = length( vFadeWorldXZ - uCityFade.xy );
+        if ( uCityFade.w < 1e8 ) {
+          float dissStart = mix( uCityFade.z, uCityFade.w, 0.58 );
+          if ( cityFadeDist <= dissStart ) discard;
+          float ign = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+          if ( cityFadeDist < uCityFade.w ) {
+            float inDissT = smoothstep( dissStart, uCityFade.w, cityFadeDist );
+            if ( inDissT < ign ) discard;
+          }
+          float farHazeT = smoothstep( uCityFade.z, uLodFade.y - 16.0, cityFadeDist );
+          #ifdef USE_FOG
+            gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, farHazeT );
+          #endif
+          if ( cityFadeDist > uLodFade.x ) {
+            float farDissT = smoothstep( uLodFade.x, uLodFade.y, cityFadeDist );
+            if ( farDissT >= ign ) discard;
+          }
+        }`
+      );
+  };
+
+  const applyLodDistanceFade = <T extends THREE.Material>(mat: T): T => {
+    const prevCompile = mat.onBeforeCompile;
+    const prevCacheKey = mat.customProgramCacheKey?.bind(mat);
+    mat.onBeforeCompile = (shader, rendererArg) => {
+      if (prevCompile) prevCompile.call(mat, shader, rendererArg);
+      patchLodFadeShader(shader);
+    };
+    mat.customProgramCacheKey = () => {
+      const base = prevCacheKey ? prevCacheKey() : '';
+      return base ? `${base}|cityLodFade` : 'cityLodFade';
     };
     return mat;
   };
@@ -2712,6 +2795,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     wireframeEnabled = enabled;
     cityFadeUniform.value.z = enabled ? 1e9 : CITY_FADE_START;
     cityFadeUniform.value.w = enabled ? 1e9 : CITY_FADE_END;
+    lodFadeUniform.value.x = enabled ? 1e9 : CITY_LOD_DISSOLVE_START;
+    lodFadeUniform.value.y = enabled ? 1e9 : CITY_LOD_FADE_END;
     if (enabled) {
       for (let i = 0; i < materials.length; i++) {
         applyWireframeToMaterial(materials[i], true);
@@ -6368,6 +6453,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     updateOceanWater,
     updateDistanceFade,
     applyDistanceFade,
+    applyLodDistanceFade,
     createMarqueeMaterial,
     createEvacuationWallSignMaterial,
     createSubwaySignMaterial,
