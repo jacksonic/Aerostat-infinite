@@ -7,6 +7,7 @@ import {
   classifyBlockKind,
   isGardenBlock,
   isMountainBlock,
+  isWildernessBlock,
 } from './shared';
 import { isGreenYardBlock } from './greenYardPath';
 
@@ -246,7 +247,9 @@ export function isPointInWestRailClearance(wx: number, wz: number, extraPad = 0)
 function isCorridorEWStreetOpen(seed: number, bx: number, sz: number): boolean {
   if (sz > 1) return false;
   if (sz === 1) return true;
-  if (isMountainBlock(bx, sz - 1) && isMountainBlock(bx, sz)) return false;
+  const aNoRoad = isMountainBlock(bx, sz - 1) || isWildernessBlock(bx, sz - 1);
+  const bNoRoad = isMountainBlock(bx, sz) || isWildernessBlock(bx, sz);
+  if (aNoRoad && bNoRoad) return false;
   if (isGardenBlock(seed, bx, sz - 1) && isGardenBlock(seed, bx, sz)) return false;
   const k0 = classifyBlockKind(seed, bx, sz - 1);
   const k1 = classifyBlockKind(seed, bx, sz);

@@ -21,6 +21,7 @@ import {
   isMountainBlock,
   isPlazaBlock,
   isStreetcarRouteActive,
+  isWildernessBlock,
 } from './shared';
 
 export const STREETCAR_ROUTE_SPACING = 3; // Perpendicular N-S routes every 3 blocks (south home = 3k, north home = 3k + 1)
@@ -86,7 +87,9 @@ export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
   if (bz > WATERFRONT_BZ) return false;
   if (bz === WATERFRONT_BZ) return true;
   if (sx === WEST_RAIL_SX && bz <= 0) return false;
-  if (isMountainBlock(sx - 1, bz) && isMountainBlock(sx, bz)) return false;
+  const aNoRoad = isMountainBlock(sx - 1, bz) || isWildernessBlock(sx - 1, bz);
+  const bNoRoad = isMountainBlock(sx, bz) || isWildernessBlock(sx, bz);
+  if (aNoRoad && bNoRoad) return false;
   if (isGreenYardBlock(sx - 1, bz) && isGreenYardBlock(sx, bz)) return false;
   if (isGardenBlock(seed, sx - 1, bz) && isGardenBlock(seed, sx, bz)) return false;
   if (isPlazaBlock(seed, sx - 1, bz) && isPlazaBlock(seed, sx, bz)) return false;
@@ -100,7 +103,9 @@ export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
 export function isEWStreetOpen(seed: number, bx: number, sz: number): boolean {
   if (sz > WATERFRONT_BZ) return false;
   if (sz === WATERFRONT_BZ) return true;
-  if (isMountainBlock(bx, sz - 1) && isMountainBlock(bx, sz)) return false;
+  const aNoRoad = isMountainBlock(bx, sz - 1) || isWildernessBlock(bx, sz - 1);
+  const bNoRoad = isMountainBlock(bx, sz) || isWildernessBlock(bx, sz);
+  if (aNoRoad && bNoRoad) return false;
   if (isBotanicalBlock(bx, sz - 1) && isBotanicalBlock(bx, sz)) return false;
   if (isGardenBlock(seed, bx, sz - 1) && isGardenBlock(seed, bx, sz)) return false;
   if (isPlazaBlock(seed, bx, sz - 1) && isPlazaBlock(seed, bx, sz)) return false;

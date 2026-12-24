@@ -421,7 +421,10 @@ export interface CityBlockRecord {
     | 'red_yard'
     | 'botanical'
     | 'empire'
-    | 'mountain';
+    | 'mountain'
+    | 'scrub_grass'
+    | 'rocky_dirt'
+    | 'rock_formation';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;

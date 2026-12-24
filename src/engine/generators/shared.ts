@@ -30,7 +30,13 @@ export const DOWNTOWN_RADIUS_BLOCKS = 20;
 export const MIDTOWN_RADIUS_BLOCKS = 40;
 
 // Distant snow-capped mountain range begins 60 blocks past the country boundary (40 + 60 = 100 blocks = 7000m)
+export const COUNTRY_FARM_ONLY_OFFSET_BLOCKS = 12;
+export const COUNTRY_SCRUB_MIX_OFFSET_BLOCKS = 20;
+export const COUNTRY_WILDERNESS_OFFSET_BLOCKS = 30;
 export const COUNTRY_MOUNTAIN_OFFSET_BLOCKS = 60;
+export const COUNTRY_FARM_ONLY_BLOCKS = MIDTOWN_RADIUS_BLOCKS + COUNTRY_FARM_ONLY_OFFSET_BLOCKS; // 52 blocks
+export const COUNTRY_SCRUB_MIX_BLOCKS = MIDTOWN_RADIUS_BLOCKS + COUNTRY_SCRUB_MIX_OFFSET_BLOCKS; // 60 blocks
+export const COUNTRY_WILDERNESS_BLOCKS = MIDTOWN_RADIUS_BLOCKS + COUNTRY_WILDERNESS_OFFSET_BLOCKS; // 70 blocks
 export const MOUNTAIN_START_BLOCKS = MIDTOWN_RADIUS_BLOCKS + COUNTRY_MOUNTAIN_OFFSET_BLOCKS; // 100 blocks
 export const MOUNTAIN_START_RADIUS = MOUNTAIN_START_BLOCKS * GRID_STEP; // 7000m
 export const MOUNTAIN_DEPTH_M = 4000; // Massif spans r = 7000m .. 11000m
@@ -51,6 +57,13 @@ export function getCityZone(bx: number, bz: number): CityZone {
 export function isMountainBlock(bx: number, bz: number): boolean {
   if (bz >= WATERFRONT_BZ) return false;
   return Math.hypot(bx, bz) >= MOUNTAIN_START_BLOCKS;
+}
+
+/** True for pure roadless wilderness blocks (30..60 blocks past country boundary: scrub grass, rocky dirt, rock formations). */
+export function isWildernessBlock(bx: number, bz: number): boolean {
+  if (bz >= WATERFRONT_BZ) return false;
+  const r = Math.hypot(bx, bz);
+  return r >= COUNTRY_WILDERNESS_BLOCKS && r < MOUNTAIN_START_BLOCKS;
 }
 
 // 45° NW–SE Diagonal Red Line Subway constants (along x = z, bx === bz)
@@ -674,7 +687,14 @@ export type CityBlockKind =
   | 'red_yard'
   | 'botanical'
   | 'empire'
-  | 'mountain';
+  | 'mountain'
+  | 'scrub_grass'
+  | 'rocky_dirt'
+  | 'rock_formation';
+
+export function isWildernessBlockKind(kind: CityBlockKind): boolean {
+  return kind === 'scrub_grass' || kind === 'rocky_dirt' || kind === 'rock_formation';
+}
 
 // Grand Botanical Gardens (2×2 Crystal Palace) at bx ∈ {2, 3}, bz ∈ {-3, -2}:
 // Centered at world (175, -175) so Yellow Monorail (bx === -bz), Streetcar Route 1 (sx = 3),
@@ -759,7 +779,25 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
     if (isYellowMonorailNorthLoop(bx, bz)) {
       return 'farm';
     }
+    const dist = Math.hypot(bx, bz);
     const roll = kindRng();
+    // 30+ blocks past country boundary (r >= 70): 30% scrub grass, 50% rocky dirt, 20% rock formation
+    if (dist >= COUNTRY_WILDERNESS_BLOCKS) {
+      if (roll < 0.30) return 'scrub_grass';
+      if (roll < 0.80) return 'rocky_dirt';
+      return 'rock_formation';
+    }
+    // 20..30 blocks past country boundary (60 <= r < 70): 50% farms, 25% scrub grass, 25% rocky dirt
+    if (dist >= COUNTRY_SCRUB_MIX_BLOCKS) {
+      if (roll < 0.50) return 'farm';
+      if (roll < 0.75) return 'scrub_grass';
+      return 'rocky_dirt';
+    }
+    // 12..20 blocks past country boundary (52 <= r < 60): farms only, no towns
+    if (dist >= COUNTRY_FARM_ONLY_BLOCKS) {
+      return 'farm';
+    }
+    // 0..12 blocks past country boundary (40 < r < 52): villages & farms
     return roll < 0.24 ? 'village' : 'farm';
   }
 
@@ -818,40 +856,104 @@ function isCountryElevatedBlock(seed: number, bx: number, bz: number): boolean {
   if (bz >= WATERFRONT_BZ - 1) return false;
   if (bx === -2 || bx === -1) return false;
   const kind = classifyBlockKind(seed, bx, bz);
-  return kind === 'farm' || kind === 'village';
+  return (
+    kind === 'farm' ||
+    kind === 'village' ||
+    kind === 'scrub_grass' ||
+    kind === 'rocky_dirt' ||
+    kind === 'rock_formation' ||
+    kind === 'mountain'
+  );
+}
+
+function smoothstep01(t: number): number {
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
 }
 
 /**
- * Deterministic elevation offset [0.0, 4.0] meters for country blocks (farm & village),
- * driven by a smooth continuous function of distance (r) and angle (theta) from Union Station (0, 0).
- * Mathematically bounded so adjacent blocks (including across midtown, West Rail, beach, and mountain borders)
- * never differ by more than 0.2 m.
+ * Evaluates continuous rolling-hill + mountain-foothill base elevation (meters) at world (wx, wz).
+ * - Inner country (r <= 58 blocks): 0..4m rolling hills strictly bounded to <= 0.2m/block.
+ * - Outer scrub / rocky dirt / rock formation wilderness (r = 60..100 blocks):
+ *   smoothly varies heights by up to 10m and rises smoothly across r = 84..100 into the
+ *   distant mountain foothills while tapering cleanly to 0m at the beach and West Rail corridor.
+ */
+export function evalWildernessBaseHeightAt(seed: number, wx: number, wz: number): number {
+  if (wz >= -35.0) return 0; // Keep beach-adjacent row bz >= 0 flat at y = 0
+  const bxF = wx / GRID_STEP;
+  const bzF = wz / GRID_STEP;
+  const r = Math.hypot(bxF, bzF);
+  if (r <= MIDTOWN_RADIUS_BLOCKS) return 0;
+  const theta = Math.atan2(bzF, bxF);
+
+  const p1 = ((seed & 0x3ff) / 1023) * Math.PI * 2;
+  const p2 = (((seed >>> 10) & 0x3ff) / 1023) * Math.PI * 2;
+  const p3 = (((seed >>> 20) & 0x3ff) / 1023) * Math.PI * 2;
+
+  // Inner country gentle rolling hills [0..1] (max 1-block gradient <= 0.172m at 4m amplitude)
+  const h1 = 0.44 * Math.sin(0.042 * r + 2 * theta + p1);
+  const h2 = 0.32 * Math.cos(0.032 * r - 3 * theta + p2);
+  const h3 = 0.24 * Math.sin(0.022 * r + theta + p3);
+  const waveInner = THREE.MathUtils.clamp(0.5 + 0.5 * (h1 + h2 + h3), 0, 1);
+
+  // Outer wilderness multi-scale undulating hills [0..1] (smooth 10m valleys, knolls & ridges)
+  const w1 = 0.50 * Math.sin(0.155 * r + 5 * theta + p1 * 1.7);
+  const w2 = 0.34 * Math.cos(0.108 * r - 7 * theta + p2 * 1.3);
+  const w3 = 0.22 * Math.sin(0.235 * r + 3 * theta + p3 * 0.9);
+  const waveWild = THREE.MathUtils.clamp(0.5 + 0.62 * (w1 + w2 + w3), 0, 1);
+
+  // Smooth transition from 4m inner-country hills to 10m wilderness hills across 18..32 blocks past country boundary
+  const wildMix = smoothstep01((r - (COUNTRY_SCRUB_MIX_BLOCKS - 2)) / 14.0);
+  // Gently decay rolling hills deep inside the mountain massif (r = 100..112) so distant massif dominates cleanly
+  const mountainDecay = 1.0 - smoothstep01((r - MOUNTAIN_START_BLOCKS) / 12.0);
+  const hillAmp = THREE.MathUtils.lerp(4.0, 10.0, wildMix);
+  const hillWave = THREE.MathUtils.lerp(waveInner, waveInner * 0.18 + waveWild * 0.82, wildMix);
+  const hillHeight = hillWave * hillAmp * mountainDecay;
+
+  // Smooth piedmont foothill rise across r = 84..100 blending directly into the mountain base at r = 100
+  const mtnApproach = smoothstep01((r - (MOUNTAIN_START_BLOCKS - 16)) / 16.0);
+  const shoreDistNorth = Math.max(0, 55.0 - wz);
+  const shoreTaper = Math.pow(smoothstep01(shoreDistNorth / 2250.0), 1.32);
+  const railDistM = wx < -175.0 ? -175.0 - wx : wx > -35.0 ? wx + 35.0 : 0;
+  const railDistBlocks = railDistM / GRID_STEP;
+  const beachDistBlocks = Math.max(0, (-35.0 - wz) / GRID_STEP);
+
+  // Lipschitz caps keep inner country (wildMix = 0) <= 0.19m/block while allowing full 10m wilderness hills
+  const boundaryCap = Math.max(0, r - MIDTOWN_RADIUS_BLOCKS) * (0.19 + 0.45 * wildMix);
+  const railCap = railDistBlocks * (0.19 + 1.15 * wildMix);
+  const beachCap = beachDistBlocks * (0.19 + 0.95 * wildMix);
+
+  const railPiedmontClear = smoothstep01(railDistBlocks / 2.6);
+  const piedmontRise =
+    mtnApproach * mtnApproach * 15.0 * shoreTaper * railPiedmontClear * mountainDecay;
+
+  const baseH = Math.min(hillHeight, boundaryCap, railCap, beachCap);
+  const footH = Math.min(piedmontRise, railCap, beachCap);
+  return baseH + footH;
+}
+
+/**
+ * Deterministic elevation offset for country blocks (0..4m in inner country <= 0.2m/block step,
+ * smoothly varying up to 10m across scrub/rocky-dirt/rock-formation wilderness and rising into
+ * the mountain foothills at r = 100 blocks).
  */
 export function getCountryBlockElevation(seed: number, bx: number, bz: number): number {
   if (!isCountryElevatedBlock(seed, bx, bz)) return 0;
 
   const r = Math.hypot(bx, bz);
-  const theta = Math.atan2(bz, bx);
-
-  // Seed-derived phase offsets for 3 smooth radial/angular rolling-hill harmonics
-  const p1 = ((seed & 0x3ff) / 1023) * Math.PI * 2;
-  const p2 = (((seed >>> 10) & 0x3ff) / 1023) * Math.PI * 2;
-  const p3 = (((seed >>> 20) & 0x3ff) / 1023) * Math.PI * 2;
-
-  // Max 1-block gradient of wave01 for r >= 40 is <= 0.043 -> * 4.0m = 0.172m (< 0.20m)
-  const h1 = 0.44 * Math.sin(0.042 * r + 2 * theta + p1);
-  const h2 = 0.32 * Math.cos(0.032 * r - 3 * theta + p2);
-  const h3 = 0.24 * Math.sin(0.022 * r + theta + p3);
-  const wave01 = THREE.MathUtils.clamp(0.5 + 0.5 * (h1 + h2 + h3), 0, 1);
-
-  // Lipschitz boundary caps (0.19m/block) ensure <= 0.2m step across midtown, West Rail, beach, and mountain edges
-  const boundaryCap = Math.max(0, r - 40) * 0.19;
-  const mountainCap = Math.max(0, MOUNTAIN_START_BLOCKS - r) * 0.19;
-  const railDist = bx < -2 ? -2 - bx : bx > -1 ? bx + 1 : 0;
-  const railCap = railDist * 0.19;
-  const beachCap = Math.max(0, WATERFRONT_BZ - 1 - bz) * 0.19;
-
-  const h = Math.min(wave01 * 4.0, boundaryCap, mountainCap, railCap, beachCap);
+  const h = evalWildernessBaseHeightAt(seed, bx * GRID_STEP, bz * GRID_STEP);
+  // Preserve strict 0.19m/block boundary cap across inner farm/village blocks (r < 60)
+  if (r < COUNTRY_SCRUB_MIX_BLOCKS) {
+    const railDist = bx < -2 ? -2 - bx : bx > -1 ? bx + 1 : 0;
+    const beachDist = Math.max(0, WATERFRONT_BZ - 1 - bz);
+    const capped = Math.min(
+      h,
+      Math.max(0, r - MIDTOWN_RADIUS_BLOCKS) * 0.19,
+      railDist * 0.19,
+      beachDist * 0.19
+    );
+    return Math.round(capped * 1000) / 1000;
+  }
   return Math.round(h * 1000) / 1000;
 }
 
@@ -905,20 +1007,21 @@ export function getCountryCornerHeight(seed: number, ix: number, iz: number): nu
   );
 }
 
-function smoothstep01(t: number): number {
-  const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
-  return c * c * (3 - 2 * c);
-}
-
 /**
- * Continuous C1 country terrain height at any world (wx, wz):
- * - Flat plateau at blockY inside [-29, +29]
- * - Smooth embankment hill across [29.0 .. 32.2] evening out blockY to the road height
- * - Flat road carriageway across [32.2 .. 35.0+] at the exact average of adjoining blocks
- * - Gentle 9m smoothstep hill across [26.0 .. 35.0] approaching 4-way intersections
- * Guaranteed bit-for-bit continuous across ±35 wobbly country block edges!
+ * Continuous C1 country & wilderness terrain height at any world (wx, wz):
+ * - Inner country & farm-mix band (r <= 70.6 blocks): flat block plateaus inside [-29, +29],
+ *   smooth embankment hills across [29.0 .. 32.2], and flat roads at neighbor averages.
+ * - Outer wilderness (r >= 70.6 .. 100 blocks): smoothly transitions into pure continuous 10m
+ *   rolling terrain that curves seamlessly into the mountain foothills at r = 100 blocks.
+ * Guaranteed bit-for-bit continuous across every ±35 block boundary!
  */
 export function getCountryTerrainHeightAt(seed: number, wx: number, wz: number): number {
+  const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
+  const smoothBlend = smoothstep01((rBlocks - (COUNTRY_WILDERNESS_BLOCKS + 0.6)) / 3.0);
+  if (smoothBlend >= 1.0) {
+    return evalWildernessBaseHeightAt(seed, wx, wz);
+  }
+
   const bx = Math.round(wx / GRID_STEP);
   const bz = Math.round(wz / GRID_STEP);
   const hBlock = getCountryBlockElevation(seed, bx, bz);
@@ -931,6 +1034,7 @@ export function getCountryTerrainHeightAt(seed: number, wx: number, wz: number):
   const hSW = getCountryCornerHeight(seed, bx, bz + 1);
   const hSE = getCountryCornerHeight(seed, bx + 1, bz + 1);
 
+  let hBlocky: number;
   if (
     hBlock === 0 &&
     hW === 0 &&
@@ -942,36 +1046,41 @@ export function getCountryTerrainHeightAt(seed: number, wx: number, wz: number):
     hSW === 0 &&
     hSE === 0
   ) {
-    return 0;
+    hBlocky = 0;
+  } else {
+    const lx = wx - bx * GRID_STEP;
+    const lz = wz - bz * GRID_STEP;
+    const ax = Math.abs(lx);
+    const az = Math.abs(lz);
+
+    if (ax <= 29.0 && az <= 29.0) {
+      hBlocky = hBlock;
+    } else {
+      const hRoadX = lx < 0 ? hW : hE;
+      const hRoadZ = lz < 0 ? hN : hS;
+      const hCorner = lx < 0 ? (lz < 0 ? hNW : hSW) : (lz < 0 ? hNE : hSE);
+
+      const tx = smoothstep01((ax - 29.0) / 3.2);
+      const tz = smoothstep01((az - 29.0) / 3.2);
+      const ixT = smoothstep01((ax - 26.0) / 9.0);
+      const izT = smoothstep01((az - 26.0) / 9.0);
+
+      const hEdgeX = hRoadX + (hCorner - hRoadX) * izT;
+      const hEdgeZ = hRoadZ + (hCorner - hRoadZ) * ixT;
+
+      hBlocky =
+        (1 - tx) * (1 - tz) * hBlock +
+        tx * (1 - tz) * hEdgeX +
+        (1 - tx) * tz * hEdgeZ +
+        tx * tz * hCorner;
+    }
   }
 
-  const lx = wx - bx * GRID_STEP;
-  const lz = wz - bz * GRID_STEP;
-  const ax = Math.abs(lx);
-  const az = Math.abs(lz);
-
-  if (ax <= 29.0 && az <= 29.0) {
-    return hBlock;
+  if (smoothBlend <= 0) {
+    return hBlocky;
   }
-
-  const hRoadX = lx < 0 ? hW : hE;
-  const hRoadZ = lz < 0 ? hN : hS;
-  const hCorner = lx < 0 ? (lz < 0 ? hNW : hSW) : (lz < 0 ? hNE : hSE);
-
-  const tx = smoothstep01((ax - 29.0) / 3.2);
-  const tz = smoothstep01((az - 29.0) / 3.2);
-  const ixT = smoothstep01((ax - 26.0) / 9.0);
-  const izT = smoothstep01((az - 26.0) / 9.0);
-
-  const hEdgeX = hRoadX + (hCorner - hRoadX) * izT;
-  const hEdgeZ = hRoadZ + (hCorner - hRoadZ) * ixT;
-
-  return (
-    (1 - tx) * (1 - tz) * hBlock +
-    tx * (1 - tz) * hEdgeX +
-    (1 - tx) * tz * hEdgeZ +
-    tx * tz * hCorner
-  );
+  const hSmooth = evalWildernessBaseHeightAt(seed, wx, wz);
+  return THREE.MathUtils.lerp(hBlocky, hSmooth, smoothBlend);
 }
 
 /**

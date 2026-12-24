@@ -3,6 +3,7 @@ import {
   MOUNTAIN_DEPTH_M,
   MOUNTAIN_START_RADIUS,
   WEST_RAIL_TUNNEL_PORTAL_Z,
+  evalWildernessBaseHeightAt,
 } from './shared';
 import { WEST_RAIL_X } from './westRailNetwork';
 
@@ -17,6 +18,8 @@ import { WEST_RAIL_X } from './westRailNetwork';
  *   with custom moonlit alpine rock/snow shading and gentle valley haze so the
  *   snow-capped summits stay dramatically readable from downtown, airships,
  *   waterfront, and country plains.
+ * - Blends continuously out of the 10m rolling scrub/rocky-dirt/rock-formation
+ *   foothill terrain at r = 7000 m.
  * - Shrinks smoothly down to sea level (`y <= -2.2 m`) near the East and West
  *   ocean shorelines (`z -> 55..105 m`).
  * - Carves a crisp alpine railway cutting along the Silver Zephyr corridor
@@ -107,13 +110,11 @@ function evalShorelineTaper(wz: number): number {
 }
 
 /**
- * Deterministic alpine terrain elevation (meters) for the distant snow-capped mountain range.
- * - Returns 0 on the flat country plain (`r <= MOUNTAIN_START_RADIUS`).
- * - Shrinks smoothly to sea level near the East/West shorelines (`wz -> 55..105`).
- * - Carves a flat-floor railway canyon along the Silver Zephyr corridor (`x = -105`)
- *   up to `WEST_RAIL_TUNNEL_PORTAL_Z (-7130)`, then rises steeply over the tunnel arch.
+ * Evaluates the pure alpine massif rise (meters) strictly above the wilderness foothill base
+ * for `r > MOUNTAIN_START_RADIUS`. Used both to build the seamless mountain elevation and
+ * to determine steep cliff collision without blocking walkable 10m wilderness foothills.
  */
-export function getMountainHeightAt(seed: number, wx: number, wz: number): number {
+export function getMountainCliffRiseAt(seed: number, wx: number, wz: number): number {
   const r = Math.hypot(wx, wz);
   if (r <= MOUNTAIN_START_RADIUS - 20.0) return 0;
 
@@ -137,7 +138,7 @@ export function getMountainHeightAt(seed: number, wx: number, wz: number): numbe
   const u = dr / MOUNTAIN_DEPTH_M;
   if (u >= 1.0) return 0;
 
-  // Dual-tier alpine envelope: crisp front range rising directly behind the foothills + towering inner cordillera
+  // Dual-tier alpine envelope: crisp front range rising smoothly out of foothills + towering inner cordillera
   const frontRise = smoothstep01(u / 0.24);
   const frontFall = 1.0 - smoothstep01((u - 0.34) / 0.30);
   const frontEnv = frontRise * (0.45 + 0.55 * frontFall);
@@ -155,11 +156,12 @@ export function getMountainHeightAt(seed: number, wx: number, wz: number): numbe
   const ridgeSecondary = ridgedAlpineNoise(nx * 2.15 + 7.4, nz * 2.15 - 5.2, seed + 211);
   const broadMassif = valueNoise2D(nx * 0.68 - 3.1, nz * 0.68 + 4.9, seed + 409);
 
-  // Sculpt dramatic peaks (950m..1680m inland) while keeping valleys & saddles clearly articulated
+  // Sculpt dramatic peaks (950m..1680m inland) with C1-smooth onset at rStart
+  const toeSmooth = smoothstep01(dr / 85.0);
   const frontHeight = frontEnv * (220.0 + ridgePrimary * 520.0 + ridgeSecondary * 170.0);
   const mainHeight =
     mainEnv * (360.0 + Math.pow(ridgePrimary, 1.15) * 1020.0 + ridgeSecondary * 290.0 + broadMassif * 240.0);
-  const baseSlope = Math.min(dr * 0.38, 120.0) * outerFall;
+  const baseSlope = Math.min(dr * 0.36 * toeSmooth, 120.0) * outerFall;
 
   let h = Math.max(frontHeight, mainHeight, baseSlope) * shoreTaper;
 
@@ -180,6 +182,34 @@ export function getMountainHeightAt(seed: number, wx: number, wz: number): numbe
   }
 
   return h;
+}
+
+/**
+ * Deterministic alpine terrain elevation (meters) for the distant snow-capped mountain range.
+ * - Blends continuously out of the wilderness foothill elevation (`evalWildernessBaseHeightAt`)
+ *   at `r = MOUNTAIN_START_RADIUS` (7000 m) with zero seam or step.
+ * - Shrinks smoothly to sea level near the East/West shorelines (`wz -> 55..105`).
+ * - Carves a flat-floor railway canyon along the Silver Zephyr corridor (`x = -105`)
+ *   up to `WEST_RAIL_TUNNEL_PORTAL_Z (-7130)`, then rises steeply over the tunnel arch.
+ */
+export function getMountainHeightAt(seed: number, wx: number, wz: number): number {
+  const r = Math.hypot(wx, wz);
+  if (r <= MOUNTAIN_START_RADIUS - 35.0) return 0;
+
+  const baseH = evalWildernessBaseHeightAt(seed, wx, wz);
+  const cliffH = getMountainCliffRiseAt(seed, wx, wz);
+  let totalH = baseH + cliffH;
+
+  // Keep the Silver Zephyr railway cutting flat right up to the tunnel portal mouth
+  const dxRail = Math.abs(wx - WEST_RAIL_X);
+  if (dxRail < 76.0 && wz > WEST_RAIL_TUNNEL_PORTAL_Z - 14.0) {
+    const latKeep = smoothstep01((dxRail - 19.0) / 48.0);
+    const northClose = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z + 1.0 - wz) / 10.5);
+    const carveMask = Math.max(latKeep, northClose);
+    totalH *= carveMask;
+  }
+
+  return totalH;
 }
 
 const MOUNTAIN_VERT = /* glsl */ `
@@ -256,15 +286,18 @@ void main() {
   float slopeUp = clamp(N.y, 0.0, 1.0);
 
   // Biome albedos calibrated for Metropolis nocturnal moonlight palette
+  vec3 scrubDirtBase = mix(vec3(0.118, 0.108, 0.088), vec3(0.088, 0.098, 0.072), detailA);
   vec3 foothillCol = mix(vec3(0.065, 0.088, 0.102), vec3(0.105, 0.128, 0.145), detailB);
+  float baseBlend = smoothstep(12.0, 72.0, elev + (detailB - 0.5) * 28.0);
+  vec3 lowerCol = mix(scrubDirtBase, foothillCol, baseBlend);
   vec3 graniteDark = vec3(0.145, 0.172, 0.215);
   vec3 graniteLight = vec3(0.245, 0.285, 0.345);
   vec3 rockCol = mix(graniteDark, graniteLight, clamp(detailB * 0.65 + strata * 0.35, 0.0, 1.0));
   vec3 snowCol = mix(vec3(0.76, 0.84, 0.94), vec3(0.95, 0.97, 1.0), detailA * 0.6 + 0.4);
 
-  // Transition foothills -> granite rock
+  // Transition wilderness earth/foothills -> granite rock
   float rockMask = smoothstep(55.0, 210.0, elev + (detailA - 0.5) * 70.0);
-  vec3 albedo = mix(foothillCol, rockCol, rockMask);
+  vec3 albedo = mix(lowerCol, rockCol, rockMask);
 
   // Snow cap accumulation above snowline, exposing dark granite ribs on sheer vertical cliffs
   float snowline = 310.0 + (detailA - 0.5) * 145.0 + (detailB - 0.5) * 55.0;
@@ -394,7 +427,10 @@ export function createDistantMountainsSystem(
 
       let wy: number;
       if (isInnerSkirt) {
-        wy = wz >= SHORE_BLUFF_Z ? SEA_LEVEL_Y - 4.0 : -3.2;
+        wy =
+          wz >= SHORE_BLUFF_Z
+            ? SEA_LEVEL_Y - 4.0
+            : evalWildernessBaseHeightAt(seed, wx, wz) - 2.6;
       } else if (isOuterSkirt) {
         wy = -16.0;
       } else if (wz >= SHORE_BLUFF_Z) {

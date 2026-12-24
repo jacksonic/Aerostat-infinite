@@ -48,6 +48,7 @@ import {
 } from './generators/romanGarden';
 import {
   BLOCK_SIZE,
+  COUNTRY_WILDERNESS_BLOCKS,
   CityBlockKind,
   DIAG_FLOOR_Y,
   DIAG_MEZZ_Y,
@@ -83,6 +84,7 @@ import {
   isGreenLineTerminusLoop,
   isPlazaBlock as isPlazaBlockShared,
   isRedLineCurvedTunnelBlock,
+  isWildernessBlockKind,
   isYellowMonorailBlock,
   localToWorldXZ,
   worldToLocalXZ,
@@ -302,7 +304,15 @@ export function createCityGenerator(
   const { buildDistrictBlock } = district;
   const { buildStorefrontBlock } = storefront;
   const { buildBrownstoneBlock } = brownstone;
-  const { buildSmallHouseBlock, buildParkBlock, buildVillageBlock, buildFarmBlock } = zoneBlocks;
+  const {
+    buildSmallHouseBlock,
+    buildParkBlock,
+    buildVillageBlock,
+    buildFarmBlock,
+    buildScrubGrassBlock,
+    buildRockyDirtBlock,
+    buildRockFormationBlock,
+  } = zoneBlocks;
   const { attachRedLineCurvedTunnel, buildRedLineYardBlock } = redLineYard;
   const { buildBotanicalBlock } = botanicalGardens;
   const { buildEmpireBlock } = empireState;
@@ -761,6 +771,12 @@ export function createCityGenerator(
         ? buildVillageBlock(bx, bz, cx, cz, rng, key)
         : kind === 'farm'
         ? buildFarmBlock(bx, bz, cx, cz, rng, key)
+        : kind === 'scrub_grass'
+        ? buildScrubGrassBlock(bx, bz, cx, cz, rng, key)
+        : kind === 'rocky_dirt'
+        ? buildRockyDirtBlock(bx, bz, cx, cz, rng, key)
+        : kind === 'rock_formation'
+        ? buildRockFormationBlock(bx, bz, cx, cz, rng, key)
         : buildDistrictBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry);
 
     if (isEWTrackBlock) {
@@ -2418,6 +2434,20 @@ export function createCityGenerator(
         return 0.14;
       }
       return Math.max(0.0, getMountainHeightAt(seed, x, z));
+    }
+    if (isWildernessBlockKind(rec.kind)) {
+      const terrainY = Math.max(
+        getCountryTerrainHeightAt(seed, x, z),
+        getMountainHeightAt(seed, x, z)
+      );
+      if (
+        Math.hypot(bx, bz) < COUNTRY_WILDERNESS_BLOCKS &&
+        localDx <= BLOCK_SIZE / 2 + 0.4 &&
+        Math.abs(localDz) <= BLOCK_SIZE / 2 + 0.4
+      ) {
+        return terrainY + 0.045;
+      }
+      return terrainY;
     }
     if (rec.kind === 'farm' || rec.kind === 'village') {
       const terrainY = Math.max(

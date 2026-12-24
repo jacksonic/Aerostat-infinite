@@ -26,6 +26,8 @@ export interface CountryTextureSet {
   beachSand: TexturedPair;
   coastalRock: TexturedPair;
   dunePlant: TexturedPair;
+  scrubGrass: TexturedPair;
+  rockyDirt: TexturedPair;
   dispose: () => void;
 }
 
@@ -1251,6 +1253,128 @@ export function createCountryTextures(maxAniso: number): CountryTextureSet {
     return regPair(cc, bc, 2, 1);
   };
 
+  // =========================================================================
+  // 21. HIGHLAND SCRUB GRASS (arid sage-olive bunchgrass, dry golden tufts & exposed gravelly earth)
+  // =========================================================================
+  const buildScrubGrass = (): TexturedPair => {
+    const S = 256;
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    const rng = makeRng(21081);
+
+    ctx.fillStyle = '#606844';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#7e7e7e';
+    btx.fillRect(0, 0, S, S);
+
+    // Broad organic dry-soil & sage-olive scrubland mottling
+    for (let i = 0; i < 64; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const rx = 18 + rng() * 44;
+      const ry = 14 + rng() * 38;
+      const pick = rng();
+      if (pick < 0.36) ctx.fillStyle = 'rgba(128,118,86,0.34)'; // exposed dusty earth patch
+      else if (pick < 0.68) ctx.fillStyle = 'rgba(76,92,52,0.32)'; // hardy sage scrub patch
+      else ctx.fillStyle = 'rgba(156,144,90,0.28)'; // sun-cured dry grass patch
+      fillWrappedEllipse(ctx, x, y, rx, ry, rng() * Math.PI, S, S);
+
+      btx.fillStyle = pick < 0.36 ? 'rgba(92,92,92,0.28)' : 'rgba(154,154,154,0.26)';
+      fillWrappedEllipse(btx, x, y, rx, ry, rng() * Math.PI, S, S);
+    }
+
+    // Coarse bunchgrass clumps & dry straw stalks
+    for (let i = 0; i < 480; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const pick = rng();
+      if (pick < 0.35) ctx.fillStyle = 'rgba(92,108,62,0.58)';
+      else if (pick < 0.68) ctx.fillStyle = 'rgba(164,152,96,0.54)';
+      else if (pick < 0.88) ctx.fillStyle = 'rgba(66,78,44,0.56)';
+      else ctx.fillStyle = 'rgba(136,124,96,0.52)';
+      const rx = 1.6 + rng() * 3.8;
+      const ry = 0.8 + rng() * 2.0;
+      const rot = rng() * Math.PI;
+      fillWrappedEllipse(ctx, x, y, rx, ry, rot, S, S);
+      btx.fillStyle = pick < 0.5 ? 'rgba(196,196,196,0.45)' : 'rgba(72,72,72,0.42)';
+      fillWrappedEllipse(btx, x, y, rx, ry, rot, S, S);
+    }
+
+    // Scattered small gravel pebbles & dry stones peeking through the scrub
+    for (let i = 0; i < 210; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const r = 1.0 + rng() * 2.4;
+      const g = 112 + Math.floor(rng() * 54);
+      ctx.fillStyle = `rgba(${g},${Math.floor(g * 0.96)},${Math.floor(g * 0.88)},0.62)`;
+      fillWrappedEllipse(ctx, x, y, r, r * (0.65 + rng() * 0.35), rng() * Math.PI, S, S);
+      btx.fillStyle = 'rgba(225,225,225,0.62)';
+      fillWrappedEllipse(btx, x, y, r, r * 0.78, rng() * Math.PI, S, S);
+    }
+    return regPair(cc, bc, 1, 1);
+  };
+
+  // =========================================================================
+  // 22. ROCKY DIRT / ALPINE FOOTHILL SCREE (dusty hardpan ochre-grey earth & fractured gravel)
+  // =========================================================================
+  const buildRockyDirt = (): TexturedPair => {
+    const S = 256;
+    const [cc, ctx] = makeCanvas(S, S);
+    const [bc, btx] = makeCanvas(S, S);
+    const rng = makeRng(22097);
+
+    ctx.fillStyle = '#736858';
+    ctx.fillRect(0, 0, S, S);
+    btx.fillStyle = '#7c7c7c';
+    btx.fillRect(0, 0, S, S);
+
+    // Broad arid mineral clay, dusty silt & dark slate washes
+    for (let i = 0; i < 58; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const rx = 20 + rng() * 48;
+      const ry = 14 + rng() * 38;
+      const pick = rng();
+      if (pick < 0.36) ctx.fillStyle = 'rgba(136,118,92,0.34)'; // ochre dust
+      else if (pick < 0.72) ctx.fillStyle = 'rgba(84,80,74,0.34)'; // dark slate grit
+      else ctx.fillStyle = 'rgba(154,142,118,0.26)'; // dry caliche hardpan
+      fillWrappedEllipse(ctx, x, y, rx, ry, rng() * Math.PI, S, S);
+
+      btx.fillStyle = pick < 0.5 ? 'rgba(98,98,98,0.30)' : 'rgba(148,148,148,0.26)';
+      fillWrappedEllipse(btx, x, y, rx, ry, rng() * Math.PI, S, S);
+    }
+
+    // Embedded angular scree chips & fractured rock stones
+    for (let i = 0; i < 420; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const rx = 1.6 + rng() * 5.2;
+      const ry = 1.1 + rng() * 3.4;
+      const rot = rng() * Math.PI;
+      const pick = rng();
+      if (pick < 0.34) ctx.fillStyle = 'rgba(152,146,136,0.72)';
+      else if (pick < 0.68) ctx.fillStyle = 'rgba(96,94,90,0.72)';
+      else if (pick < 0.88) ctx.fillStyle = 'rgba(126,110,88,0.68)';
+      else ctx.fillStyle = 'rgba(64,66,70,0.72)';
+      fillWrappedEllipse(ctx, x, y, rx, ry, rot, S, S);
+
+      btx.fillStyle = pick < 0.55 ? 'rgba(232,232,232,0.68)' : 'rgba(46,46,46,0.58)';
+      fillWrappedEllipse(btx, x, y, rx, ry, rot, S, S);
+    }
+
+    // Fine grit & dry hairline soil cracks
+    for (let i = 0; i < 520; i++) {
+      const x = rng() * S;
+      const y = rng() * S;
+      const s = 1 + rng() * 2;
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(176,166,148,0.34)' : 'rgba(54,48,40,0.36)';
+      fillWrappedRect(ctx, x, y, s, s, S, S);
+      btx.fillStyle = rng() > 0.5 ? 'rgba(196,196,196,0.40)' : 'rgba(58,58,58,0.40)';
+      fillWrappedRect(btx, x, y, s, s, S, S);
+    }
+    return regPair(cc, bc, 1, 1);
+  };
+
   return {
     dirtRoad: buildDirtRoad(),
     gravelPath: buildGravelPath(),
@@ -1272,6 +1396,8 @@ export function createCountryTextures(maxAniso: number): CountryTextureSet {
     beachSand: buildBeachSand(),
     coastalRock: buildCoastalRock(),
     dunePlant: buildDunePlant(),
+    scrubGrass: buildScrubGrass(),
+    rockyDirt: buildRockyDirt(),
     dispose: () => {
       for (let i = 0; i < allTexs.length; i++) {
         allTexs[i].dispose();

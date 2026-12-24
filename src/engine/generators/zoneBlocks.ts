@@ -21,8 +21,10 @@ import {
 } from '../shadowVolumes';
 import {
   BLOCK_SIZE,
+  COUNTRY_WILDERNESS_BLOCKS,
   CityBuilderContext,
   GRID_STEP,
+  MOUNTAIN_START_BLOCKS,
   WindowBatch,
   applyBoxWorldUVs,
   bakeGroupToParts,
@@ -38,6 +40,7 @@ import {
   localToWorldXZ,
   pushLightAnchor,
 } from './shared';
+import { getMountainHeightAt } from './mountains';
 import { isNearMonorailColumnFoot } from './monorailPath';
 import { StreetPropsGenerator } from './streetProps';
 import {
@@ -81,6 +84,30 @@ export interface ZoneBlocksGenerator {
     key: string
   ) => CityBlockRecord;
   buildFarmBlock: (
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ) => CityBlockRecord;
+  buildScrubGrassBlock: (
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ) => CityBlockRecord;
+  buildRockyDirtBlock: (
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ) => CityBlockRecord;
+  buildRockFormationBlock: (
     bx: number,
     bz: number,
     cx: number,
@@ -510,14 +537,351 @@ export function createZoneBlocksGenerator(
     new THREE.MeshStandardMaterial({ color: 0x2a2e33, roughness: 0.58, metalness: 0.62 })
   );
 
-  // Shared unit geometries for instanced crops, trees, flowers, and fences
+  // Shared unit geometries for instanced crops, trees, flowers, fences, boulders, and scrub
   const unitBoxGeo = regGeo(new THREE.BoxGeometry(1, 1, 1));
   const unitCylGeo = regGeo(new THREE.CylinderGeometry(0.5, 0.5, 1, 7));
   const foliageBlobGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 0));
 
+  // Organically perturbed angular boulder geometry (watertight, faceted alpine granite silhouette)
+  const buildBoulderGeo = (): THREE.BufferGeometry => {
+    const raw = new THREE.DodecahedronGeometry(1.0, 1);
+    const pos = raw.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const n =
+        1.0 +
+        0.14 * Math.sin(x * 3.7 + y * 2.3) +
+        0.11 * Math.cos(z * 4.1 - x * 2.9) +
+        0.08 * Math.sin(y * 5.3 + z * 3.1);
+      // Slightly flatten underside for natural embedded seating
+      const yScale = y < 0 ? 0.72 : 1.0;
+      pos.setXYZ(i, x * n, y * n * yScale, z * n);
+    }
+    raw.computeVertexNormals();
+    return raw;
+  };
+  const boulderGeo = regGeo(buildBoulderGeo());
+
+  // Crossed wild bunchgrass / dry scrub tuft geometry (3 angled planes baked into 1 unit geometry)
+  const buildScrubTuftGeo = (): THREE.BufferGeometry => {
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let b = 0; b < 3; b++) {
+      const ang = (b * Math.PI) / 3;
+      const c = Math.cos(ang);
+      const s = Math.sin(ang);
+      const base = b * 4;
+      const hw = 0.55;
+      const topW = 0.78;
+      const h = 1.0;
+      positions.push(
+        -hw * c, -0.08, -hw * s,
+        hw * c, -0.08, hw * s,
+        topW * c, h, topW * s,
+        -topW * c, h, -topW * s
+      );
+      normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+      uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(indices);
+    return g;
+  };
+  const scrubTuftGeo = regGeo(buildScrubTuftGeo());
+
+  // Wilderness terrain & geological formation materials
+  const scrubGrassMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.scrubGrass.map,
+      bumpMap: ct.scrubGrass.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.96,
+    })
+  );
+  const rockyDirtMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.rockyDirt.map,
+      bumpMap: ct.rockyDirt.bumpMap,
+      bumpScale: 0.085,
+      roughness: 0.96,
+    })
+  );
+
+  // Seamless 3-way splatted PBR terrain material for roadless outer wilderness (scrub_grass / rocky_dirt / alpine rock)
+  const wildernessTerrainMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.rockyDirt.map,
+      bumpMap: ct.rockyDirt.bumpMap,
+      bumpScale: 0.085,
+      roughness: 0.96,
+      metalness: 0.02,
+    })
+  );
+  wildernessTerrainMat.customProgramCacheKey = () => 'wilderness_splat_std_v1';
+  wildernessTerrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uScrubMap = { value: ct.scrubGrass.map };
+    shader.uniforms.uRockMap = { value: ct.coastalRock.map };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec3 aBiomeWeights;
+        varying vec3 vBiomeWeights;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vBiomeWeights = aBiomeWeights;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uScrubMap;
+        uniform sampler2D uRockMap;
+        varying vec3 vBiomeWeights;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          vec4 texScrub = texture2D( uScrubMap, vMapUv );
+          vec4 texDirt = texture2D( map, vMapUv );
+          vec4 texRock = texture2D( uRockMap, vMapUv * 0.85 );
+          vec3 bw = vBiomeWeights;
+          float bSum = max(0.001, bw.x + bw.y + bw.z);
+          bw /= bSum;
+          vec4 sampledDiffuseColor = texScrub * bw.x + texDirt * bw.y + texRock * bw.z;
+          diffuseColor *= sampledDiffuseColor;
+        #endif`
+      );
+  };
+
+  const graniteRockMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x9aa2ad,
+      map: ct.coastalRock.map,
+      bumpMap: ct.coastalRock.bumpMap,
+      bumpScale: 0.14,
+      roughness: 0.92,
+      metalness: 0.04,
+    })
+  );
+  const sandstoneRockMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb8a389,
+      map: ct.coastalRock.map,
+      bumpMap: ct.coastalRock.bumpMap,
+      bumpScale: 0.13,
+      roughness: 0.93,
+      metalness: 0.03,
+    })
+  );
+  const darkSlateRockMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6b737f,
+      map: ct.fieldStone.map,
+      bumpMap: ct.fieldStone.bumpMap,
+      bumpScale: 0.15,
+      roughness: 0.91,
+      metalness: 0.06,
+    })
+  );
+  const scrubBushMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c6b47,
+      map: ct.treeFoliage.map,
+      bumpMap: ct.treeFoliage.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.92,
+    })
+  );
+  const scrubJuniperMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b4d38,
+      map: ct.treeFoliage.map,
+      bumpMap: ct.treeFoliage.bumpMap,
+      bumpScale: 0.07,
+      roughness: 0.90,
+    })
+  );
+  const scrubDryTuftMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xa89b62,
+      map: ct.dunePlant.map,
+      bumpMap: ct.dunePlant.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.94,
+      side: THREE.DoubleSide,
+    })
+  );
+
   const isCountryWobblyBlock = (bx: number, bz: number): boolean => {
+    if (Math.hypot(bx, bz) >= COUNTRY_WILDERNESS_BLOCKS) return false;
     const k = classifyBlockKind(seed, bx, bz);
-    return k === 'farm' || k === 'village';
+    return k === 'farm' || k === 'village' || k === 'scrub_grass' || k === 'rocky_dirt';
+  };
+
+  /** Unified terrain height on wilderness blocks (blends seamlessly into mountain foothills at r = 100). */
+  const evalWildernessSurfaceHeight = (wx: number, wz: number): number => {
+    return Math.max(getCountryTerrainHeightAt(seed, wx, wz), getMountainHeightAt(seed, wx, wz));
+  };
+
+  const sampleWildernessNormal = (wx: number, wz: number): [number, number, number] => {
+    const eps = 0.6;
+    const dYdX =
+      (evalWildernessSurfaceHeight(wx + eps, wz) - evalWildernessSurfaceHeight(wx - eps, wz)) /
+      (2 * eps);
+    const dYdZ =
+      (evalWildernessSurfaceHeight(wx, wz + eps) - evalWildernessSurfaceHeight(wx, wz - eps)) /
+      (2 * eps);
+    const len = Math.hypot(dYdX, 1, dYdZ);
+    return [-dYdX / len, 1 / len, -dYdZ / len];
+  };
+
+  const getBlockBiomeAffinity = (bx: number, bz: number): [number, number, number] => {
+    const k = classifyBlockKind(seed, bx, bz);
+    if (k === 'scrub_grass') return [1.0, 0.0, 0.0];
+    if (k === 'rocky_dirt') return [0.0, 1.0, 0.0];
+    if (k === 'rock_formation') return [0.06, 0.36, 0.58];
+    if (k === 'mountain') return [0.04, 0.14, 0.82];
+    if (k === 'farm' || k === 'village') return [0.74, 0.26, 0.0];
+    return [0.25, 0.75, 0.0];
+  };
+
+  /**
+   * Deterministic world-space biome splat weights [scrub, rockyDirt, alpineRock]
+   * bilinearly interpolated across neighboring blocks with smooth organic noise & mountain-edge rock shift.
+   * Evaluated identically on shared ±35 block edges for zero visible checkerboard seams.
+   */
+  const sampleWildernessBiomeWeights = (
+    wx: number,
+    wz: number,
+    ny: number
+  ): [number, number, number] => {
+    const fx = wx / GRID_STEP;
+    const fz = wz / GRID_STEP;
+    const bx0 = Math.floor(fx);
+    const bz0 = Math.floor(fz);
+    const tx = fx - bx0;
+    const tz = fz - bz0;
+    const sx = tx * tx * (3 - 2 * tx);
+    const sz = tz * tz * (3 - 2 * tz);
+
+    const a00 = getBlockBiomeAffinity(bx0, bz0);
+    const a10 = getBlockBiomeAffinity(bx0 + 1, bz0);
+    const a01 = getBlockBiomeAffinity(bx0, bz0 + 1);
+    const a11 = getBlockBiomeAffinity(bx0 + 1, bz0 + 1);
+
+    let wScrub =
+      (1 - sx) * (1 - sz) * a00[0] +
+      sx * (1 - sz) * a10[0] +
+      (1 - sx) * sz * a01[0] +
+      sx * sz * a11[0];
+    let wDirt =
+      (1 - sx) * (1 - sz) * a00[1] +
+      sx * (1 - sz) * a10[1] +
+      (1 - sx) * sz * a01[1] +
+      sx * sz * a11[1];
+    let wRock =
+      (1 - sx) * (1 - sz) * a00[2] +
+      sx * (1 - sz) * a10[2] +
+      (1 - sx) * sz * a01[2] +
+      sx * sz * a11[2];
+
+    // Subtle organic domain noise breaks up rectangular block affinity transitions
+    const n1 = Math.sin(wx * 0.031 + wz * 0.023 + (seed & 0xff)) * 0.14;
+    const n2 = Math.cos(wx * 0.019 - wz * 0.037 - ((seed >>> 8) & 0xff)) * 0.12;
+    wScrub = Math.max(0, wScrub + n1);
+    wDirt = Math.max(0, wDirt - n1 * 0.6 + n2);
+    wRock = Math.max(0, wRock - n2 * 0.5);
+
+    // Blend progressively toward rocky mountain scree as terrain nears r = 100 blocks or steepens
+    const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
+    const mtnRock = THREE.MathUtils.clamp((rBlocks - (MOUNTAIN_START_BLOCKS - 10)) / 11.0, 0, 1);
+    const slopeRock = THREE.MathUtils.clamp((0.94 - ny) * 3.2, 0, 0.65);
+    const extraRock = Math.max(mtnRock * mtnRock * 0.72, slopeRock);
+    wScrub *= 1 - extraRock;
+    wDirt *= 1 - extraRock * 0.65;
+    wRock += extraRock;
+
+    const sum = Math.max(0.001, wScrub + wDirt + wRock);
+    return [wScrub / sum, wDirt / sum, wRock / sum];
+  };
+
+  /**
+   * Builds a seamless 14x14 subdivided smooth terrain mesh spanning [-35, +35] for
+   * outer roadless wilderness blocks (scrub_grass, rocky_dirt, rock_formation).
+   */
+  const buildSmoothWildernessTerrainGeo = (cx: number, cz: number): THREE.BufferGeometry => {
+    const segs = 14; // 5.0m spacing -> smooth 10m rolling hills & mountain blend
+    const stride = segs + 1;
+    const half = GRID_STEP * 0.5;
+    const step = GRID_STEP / segs;
+    const uvDiv = 14.0;
+
+    const positions = new Float32Array(stride * stride * 3);
+    const normals = new Float32Array(stride * stride * 3);
+    const uvs = new Float32Array(stride * stride * 2);
+    const biomeWeights = new Float32Array(stride * stride * 3);
+    const indices: number[] = [];
+
+    for (let iz = 0; iz <= segs; iz++) {
+      const lz = -half + iz * step;
+      const wz = cz + lz;
+      for (let ix = 0; ix <= segs; ix++) {
+        const lx = -half + ix * step;
+        const wx = cx + lx;
+        const y = evalWildernessSurfaceHeight(wx, wz);
+        const [nx, ny, nz] = sampleWildernessNormal(wx, wz);
+        const [bw0, bw1, bw2] = sampleWildernessBiomeWeights(wx, wz, ny);
+
+        const idx = iz * stride + ix;
+        positions[idx * 3] = lx;
+        positions[idx * 3 + 1] = y;
+        positions[idx * 3 + 2] = lz;
+        normals[idx * 3] = nx;
+        normals[idx * 3 + 1] = ny;
+        normals[idx * 3 + 2] = nz;
+        uvs[idx * 2] = wx / uvDiv;
+        uvs[idx * 2 + 1] = wz / uvDiv;
+        biomeWeights[idx * 3] = bw0;
+        biomeWeights[idx * 3 + 1] = bw1;
+        biomeWeights[idx * 3 + 2] = bw2;
+      }
+    }
+
+    for (let iz = 0; iz < segs; iz++) {
+      for (let ix = 0; ix < segs; ix++) {
+        const i00 = iz * stride + ix;
+        const i10 = iz * stride + (ix + 1);
+        const i01 = (iz + 1) * stride + ix;
+        const i11 = (iz + 1) * stride + (ix + 1);
+        if ((ix + iz) % 2 === 0) {
+          indices.push(i00, i01, i11, i00, i11, i10);
+        } else {
+          indices.push(i00, i01, i10, i10, i01, i11);
+        }
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setAttribute('aBiomeWeights', new THREE.BufferAttribute(biomeWeights, 3));
+    geo.setIndex(indices);
+    return geo;
   };
 
   /**
@@ -3672,10 +4036,681 @@ export function createZoneBlocksGenerator(
     };
   }
 
+  // =========================================================================
+  // 5–7. OUTER COUNTRY WILDERNESS BLOCKS:
+  //      - Scrub Grass (`scrub_grass`)
+  //      - Rocky Dirt (`rocky_dirt`)
+  //      - Rock Formation (`rock_formation`)
+  // Smoothly varying up to 10m elevation & blending organically into the
+  // distant snow-capped mountains at r = 100 blocks!
+  // =========================================================================
+
+  function buildWildernessBlock(
+    variant: 'scrub_grass' | 'rocky_dirt' | 'rock_formation',
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ): CityBlockRecord {
+    const blockGroup = new THREE.Group();
+    blockGroup.position.set(cx, 0, cz);
+    const surfaceGroup = new THREE.Group();
+    blockGroup.add(surfaceGroup);
+
+    const colliders: CollisionBox[] = [];
+    const skyObstacles: CollisionBox[] = [];
+    const artifacts: WorldArtifact[] = [];
+    const lightAnchors: LightAnchor[] = [];
+    const staticCasters: StaticShadowCaster[] = [];
+
+    const isRoadlessWilderness = Math.hypot(bx, bz) >= COUNTRY_WILDERNESS_BLOCKS;
+    const isWestRailCol = bx === -2 || bx === -1;
+
+    // 1. Terrain surface mesh
+    if (isRoadlessWilderness) {
+      // Seamless 14x14 smooth terrain mesh with continuous 3-way biome splatting
+      const terrainGeo = buildSmoothWildernessTerrainGeo(cx, cz);
+      const terrainMesh = new THREE.Mesh(terrainGeo, wildernessTerrainMat);
+      terrainMesh.receiveShadow = true;
+      surfaceGroup.add(terrainMesh);
+    } else {
+      // Farm-mix transition band (60 <= r < 70): match adjacent farm wobbly dirt roads + draped scrub/dirt slab
+      const roadGeo = buildWobblyCountryRoadGeo(bx, bz, cx, cz);
+      const roadMesh = new THREE.Mesh(roadGeo, dirtRoadMat);
+      roadMesh.receiveShadow = true;
+      surfaceGroup.add(roadMesh);
+
+      const slabGeo = buildWobblyCountryMeadowGeo(bx, bz, cx, cz);
+      const slabMesh = new THREE.Mesh(
+        slabGeo,
+        variant === 'scrub_grass' ? scrubGrassMat : rockyDirtMat
+      );
+      slabMesh.receiveShadow = true;
+      surfaceGroup.add(slabMesh);
+    }
+
+    const sampleGroundY = (lx: number, lz: number): number => {
+      const base = evalWildernessSurfaceHeight(cx + lx, cz + lz);
+      if (!isRoadlessWilderness && Math.abs(lx) <= BLOCK_SIZE * 0.5 && Math.abs(lz) <= BLOCK_SIZE * 0.5) {
+        return base + 0.045;
+      }
+      return base;
+    };
+
+    // Instanced prop buckets (minimal draw calls per block)
+    const graniteBoulderMats: THREE.Matrix4[] = [];
+    const sandstoneBoulderMats: THREE.Matrix4[] = [];
+    const slateBoulderMats: THREE.Matrix4[] = [];
+    const scrubBushMats: THREE.Matrix4[] = [];
+    const scrubJuniperMats: THREE.Matrix4[] = [];
+    const scrubTuftMats: THREE.Matrix4[] = [];
+    const scrubTrunkMats: THREE.Matrix4[] = [];
+
+    let minBlockY = 0;
+    let maxBlockY = 4;
+    for (const sx of [-35, 0, 35]) {
+      for (const sz of [-35, 0, 35]) {
+        const y = sampleGroundY(sx, sz);
+        if (y < minBlockY) minBlockY = y;
+        if (y > maxBlockY) maxBlockY = y;
+      }
+    }
+
+    const pushInstMatrix = (
+      arr: THREE.Matrix4[],
+      lx: number,
+      ly: number,
+      lz: number,
+      sx: number,
+      sy: number,
+      sz: number,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      _instDummy.position.set(lx, ly, lz);
+      _instDummy.rotation.set(rx, ry, rz);
+      _instDummy.scale.set(sx, sy, sz);
+      _instDummy.updateMatrix();
+      arr.push(_instDummy.matrix.clone());
+    };
+
+    const isClearForProp = (lx: number, lz: number, pad: number): boolean => {
+      if (isPointInWestRailClearance(cx + lx, cz + lz, pad)) return false;
+      if (!isRoadlessWilderness && (Math.abs(lx) > 27.5 - pad * 0.3 || Math.abs(lz) > 27.5 - pad * 0.3)) {
+        return false;
+      }
+      return true;
+    };
+
+    // Helper: place an embedded angular boulder with collider + watertight moonlight shadow caster
+    const addBoulder = (
+      lx: number,
+      lz: number,
+      rx: number,
+      ry: number,
+      rz: number,
+      matKind: 0 | 1 | 2,
+      withCollider = true,
+      withShadow = true
+    ) => {
+      const gy = sampleGroundY(lx, lz);
+      const yaw = rng() * Math.PI * 2;
+      const tiltX = (rng() - 0.5) * 0.22;
+      const tiltZ = (rng() - 0.5) * 0.22;
+      // Embed bottom solidly into sloped terrain so boulders never float on 10m hillsides
+      const centerY = gy + ry * 0.42;
+      const targetArr =
+        matKind === 0 ? graniteBoulderMats : matKind === 1 ? sandstoneBoulderMats : slateBoulderMats;
+      pushInstMatrix(targetArr, lx, centerY, lz, rx, ry, rz, tiltX, yaw, tiltZ);
+      const topY = centerY + ry * 0.96;
+      if (topY > maxBlockY) maxBlockY = topY;
+
+      if (withShadow) {
+        const shH = Math.max(0.45, ry * 1.45);
+        pushStaticBoxCaster(
+          staticCasters,
+          cx,
+          cz,
+          0,
+          lx,
+          gy + shH * 0.42,
+          lz,
+          rx * 1.55,
+          shH,
+          rz * 1.55
+        );
+      }
+      if (withCollider && Math.max(rx, rz) >= 0.65) {
+        const rad = Math.max(rx, rz) * 0.82;
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, lx, lz, rad, rad, topY, gy - 0.8)
+        );
+      }
+    };
+
+    // Helper: place a low sagebrush / chaparral scrub bush cluster with soft moonlight shadow
+    const addScrubBush = (lx: number, lz: number, scale: number, juniper: boolean) => {
+      const gy = sampleGroundY(lx, lz);
+      const lobes = 2 + Math.floor(rng() * 2);
+      const target = juniper ? scrubJuniperMats : scrubBushMats;
+      for (let i = 0; i < lobes; i++) {
+        const ox = i === 0 ? 0 : (rng() - 0.5) * scale * 0.9;
+        const oz = i === 0 ? 0 : (rng() - 0.5) * scale * 0.9;
+        const s = scale * (i === 0 ? 1.0 : 0.68 + rng() * 0.28);
+        const h = s * (0.58 + rng() * 0.22);
+        const lgy = sampleGroundY(lx + ox, lz + oz);
+        pushInstMatrix(target, lx + ox, lgy + h * 0.42, lz + oz, s, h, s * (0.85 + rng() * 0.3), 0, rng() * Math.PI * 2, 0);
+      }
+      if (scale >= 0.72) {
+        const shH = scale * 0.85;
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, gy + shH * 0.45, lz, scale * 1.4, shH, scale * 1.4);
+      }
+    };
+
+    // Helper: place a gnarled windswept scrub juniper / highland pine tree grounded deeply on slope
+    const addWindsweptTree = (lx: number, lz: number, scale: number) => {
+      const gy = sampleGroundY(lx, lz);
+      const trunkH = (2.4 + rng() * 1.8) * scale;
+      const trunkR = 0.20 * scale;
+      const leanX = (rng() - 0.5) * 0.20;
+      const leanZ = (rng() - 0.5) * 0.20;
+      pushInstMatrix(scrubTrunkMats, lx, gy + trunkH * 0.5 - 0.35, lz, trunkR * 2, trunkH + 0.7, trunkR * 2, leanX, rng() * Math.PI, leanZ);
+      const topX = lx + Math.sin(leanZ) * trunkH * 0.6;
+      const topZ = lz + Math.sin(leanX) * trunkH * 0.6;
+      const crownBaseY = gy + trunkH * 0.82;
+      const tiers = 2 + Math.floor(rng() * 2);
+      for (let t = 0; t < tiers; t++) {
+        const cr = (1.35 + rng() * 0.65 - t * 0.28) * scale;
+        const ch = (0.85 + rng() * 0.35) * scale;
+        pushInstMatrix(
+          scrubJuniperMats,
+          topX + (rng() - 0.5) * 0.7 * scale,
+          crownBaseY + t * 0.75 * scale,
+          topZ + (rng() - 0.5) * 0.7 * scale,
+          cr,
+          ch,
+          cr * (0.85 + rng() * 0.3),
+          0,
+          rng() * Math.PI * 2,
+          0
+        );
+      }
+      const treeTopY = crownBaseY + tiers * 0.9 * scale + 0.8;
+      if (treeTopY > maxBlockY) maxBlockY = treeTopY;
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, gy + trunkH * 0.5, lz, trunkR * 2.2, trunkH, trunkR * 2.2);
+      pushStaticBoxCaster(
+        staticCasters,
+        cx,
+        cz,
+        0,
+        topX,
+        crownBaseY + tiers * 0.45 * scale,
+        topZ,
+        2.3 * scale,
+        1.7 * scale,
+        2.3 * scale
+      );
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, lx, lz, trunkR + 0.22, trunkR + 0.22, gy + trunkH, gy - 0.6));
+    };
+
+    const scatterSpan = isRoadlessWilderness ? 31.5 : 25.5;
+
+    // ---------------------------------------------------------------------
+    // A. SCRUB GRASS BLOCK (`scrub_grass`)
+    // ---------------------------------------------------------------------
+    if (variant === 'scrub_grass') {
+      // Rich sagebrush & chaparral scrub bushes
+      const bushCount = 16 + Math.floor(rng() * 10);
+      for (let i = 0; i < bushCount; i++) {
+        const lx = (rng() * 2 - 1) * scatterSpan;
+        const lz = (rng() * 2 - 1) * scatterSpan;
+        if (!isClearForProp(lx, lz, 2.2)) continue;
+        addScrubBush(lx, lz, 0.55 + rng() * 0.85, rng() < 0.32);
+      }
+
+      // Dry highland bunchgrass tufts scattered across the slopes
+      const tuftCount = 34 + Math.floor(rng() * 18);
+      for (let i = 0; i < tuftCount; i++) {
+        const lx = (rng() * 2 - 1) * scatterSpan;
+        const lz = (rng() * 2 - 1) * scatterSpan;
+        if (!isClearForProp(lx, lz, 1.5)) continue;
+        const gy = sampleGroundY(lx, lz);
+        const s = 0.55 + rng() * 0.75;
+        const h = 0.45 + rng() * 0.55;
+        pushInstMatrix(scrubTuftMats, lx, gy - 0.02, lz, s, h, s, 0, rng() * Math.PI * 2, 0);
+      }
+
+      // Occasional weathered boulders peeking out of the scrub
+      const rockCount = 3 + Math.floor(rng() * 4);
+      for (let i = 0; i < rockCount; i++) {
+        const lx = (rng() * 2 - 1) * (scatterSpan - 2.0);
+        const lz = (rng() * 2 - 1) * (scatterSpan - 2.0);
+        if (!isClearForProp(lx, lz, 3.5)) continue;
+        const rBase = 0.7 + rng() * 1.4;
+        addBoulder(lx, lz, rBase * (0.9 + rng() * 0.45), rBase * (0.55 + rng() * 0.35), rBase * (0.85 + rng() * 0.45), rng() < 0.6 ? 0 : 1);
+      }
+
+      // 2-4 gnarled windswept highland juniper trees
+      const treeCount = 2 + Math.floor(rng() * 3);
+      for (let i = 0; i < treeCount; i++) {
+        const lx = (rng() * 2 - 1) * (scatterSpan - 3.5);
+        const lz = (rng() * 2 - 1) * (scatterSpan - 3.5);
+        if (!isClearForProp(lx, lz, 4.5)) continue;
+        addWindsweptTree(lx, lz, 0.85 + rng() * 0.55);
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // B. ROCKY DIRT BLOCK (`rocky_dirt`)
+    // ---------------------------------------------------------------------
+    if (variant === 'rocky_dirt') {
+      // Scattered angular boulders & scree clusters
+      const clusterCount = 4 + Math.floor(rng() * 4);
+      for (let c = 0; c < clusterCount; c++) {
+        const clx = (rng() * 2 - 1) * (scatterSpan - 3.0);
+        const clz = (rng() * 2 - 1) * (scatterSpan - 3.0);
+        if (!isClearForProp(clx, clz, 4.2)) continue;
+        const matKind: 0 | 1 | 2 = rng() < 0.42 ? 0 : rng() < 0.78 ? 1 : 2;
+        const mainR = 1.0 + rng() * 1.9;
+        addBoulder(
+          clx,
+          clz,
+          mainR * (0.9 + rng() * 0.45),
+          mainR * (0.55 + rng() * 0.45),
+          mainR * (0.85 + rng() * 0.45),
+          matKind
+        );
+        // Companion scree stones around main boulder
+        const subCount = 1 + Math.floor(rng() * 3);
+        for (let s = 0; s < subCount; s++) {
+          const ang = rng() * Math.PI * 2;
+          const dist = mainR * (1.0 + rng() * 1.15);
+          const sx = clx + Math.cos(ang) * dist;
+          const sz = clz + Math.sin(ang) * dist;
+          if (!isClearForProp(sx, sz, 2.4)) continue;
+          const sr = 0.42 + rng() * 0.72;
+          addBoulder(sx, sz, sr * 1.1, sr * 0.65, sr, matKind, sr > 0.7, sr > 0.65);
+        }
+      }
+
+      // Low fractured rock slabs emerging from the dirt
+      const slabCount = 2 + Math.floor(rng() * 2);
+      for (let i = 0; i < slabCount; i++) {
+        const lx = (rng() * 2 - 1) * (scatterSpan - 4.0);
+        const lz = (rng() * 2 - 1) * (scatterSpan - 4.0);
+        if (!isClearForProp(lx, lz, 4.8)) continue;
+        addBoulder(lx, lz, 2.2 + rng() * 1.8, 0.75 + rng() * 0.65, 1.5 + rng() * 1.3, rng() < 0.5 ? 2 : 1);
+      }
+
+      // Sparse hardy scrub bushes & dry tufts tucked across the dirt
+      const bushCount = 3 + Math.floor(rng() * 4);
+      for (let i = 0; i < bushCount; i++) {
+        const lx = (rng() * 2 - 1) * scatterSpan;
+        const lz = (rng() * 2 - 1) * scatterSpan;
+        if (!isClearForProp(lx, lz, 2.0)) continue;
+        addScrubBush(lx, lz, 0.42 + rng() * 0.45, false);
+      }
+      const tuftCount = 10 + Math.floor(rng() * 8);
+      for (let i = 0; i < tuftCount; i++) {
+        const lx = (rng() * 2 - 1) * scatterSpan;
+        const lz = (rng() * 2 - 1) * scatterSpan;
+        if (!isClearForProp(lx, lz, 1.5)) continue;
+        const gy = sampleGroundY(lx, lz);
+        pushInstMatrix(scrubTuftMats, lx, gy - 0.02, lz, 0.45 + rng() * 0.45, 0.35 + rng() * 0.35, 0.45 + rng() * 0.45, 0, rng() * Math.PI * 2, 0);
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // C. ROCK FORMATION BLOCK (`rock_formation` — monumental crags, mesas & stone arches)
+    // ---------------------------------------------------------------------
+    if (variant === 'rock_formation') {
+      const formVariant = hashCoords(seed, bx, bz, 733) % 3;
+      const formMatKind: 0 | 1 | 2 = (hashCoords(seed, bx, bz, 757) % 3) as 0 | 1 | 2;
+      const formRockMat =
+        formMatKind === 0 ? graniteRockMat : formMatKind === 1 ? sandstoneRockMat : darkSlateRockMat;
+      const formYaw = rng() * Math.PI * 2;
+      const cosF = Math.cos(formYaw);
+      const sinF = Math.sin(formYaw);
+
+      // Keep West Rail corridor completely clear: shift hero rock massif well off the tracks
+      const centerLx = isWestRailCol ? (bx === -1 ? 15.0 : -15.0) : (rng() - 0.5) * 14.0;
+      const centerLz = (rng() - 0.5) * 14.0;
+
+      const bakeGroup = new THREE.Group();
+      const tmpGeos: THREE.BufferGeometry[] = [];
+      const regTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+        tmpGeos.push(g);
+        return g;
+      };
+
+      const toBlockXZ = (ox: number, oz: number): [number, number] => [
+        centerLx + ox * cosF - oz * sinF,
+        centerLz + ox * sinF + oz * cosF,
+      ];
+
+      // Helper: build a deeply grounded tapered rock crag/pillar with shadow caster & collider
+      const addRockPrism = (
+        ox: number,
+        oz: number,
+        rBot: number,
+        rTop: number,
+        height: number,
+        sides: number,
+        tiltX = 0,
+        tiltZ = 0,
+        baseOffsetY = 0,
+        addCollider = true
+      ) => {
+        const [lx, lz] = toBlockXZ(ox, oz);
+        if (isPointInWestRailClearance(cx + lx, cz + lz, rBot + 2.5)) return;
+        const gy = sampleGroundY(lx, lz);
+        const embed = baseOffsetY > 0.2 ? 0.0 : 2.2;
+        const totalH = height + embed;
+        const geo = regTmp(new THREE.CylinderGeometry(rTop, rBot, totalH, sides, 2));
+        // Organically facet rock vertices for natural alpine crag silhouette
+        const pos = geo.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i++) {
+          const vx = pos.getX(i);
+          const vy = pos.getY(i);
+          const vz = pos.getZ(i);
+          const jitter =
+            1.0 +
+            0.13 * Math.sin(vx * 0.9 + vy * 0.55 + ox) +
+            0.10 * Math.cos(vz * 1.1 - vy * 0.42 + oz);
+          pos.setXYZ(i, vx * jitter, vy, vz * jitter);
+        }
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, formRockMat);
+        const midY = gy + baseOffsetY + (height - embed) * 0.5;
+        mesh.position.set(lx, midY, lz);
+        mesh.rotation.set(tiltX, formYaw + rng() * 0.8, tiltZ);
+        mesh.receiveShadow = true;
+        bakeGroup.add(mesh);
+
+        const topY = gy + baseOffsetY + height;
+        if (topY > maxBlockY) maxBlockY = topY;
+
+        // Watertight CCW static shadow caster matching the rock crag volume
+        const shTemplate = rTop < rBot * 0.7 ? haystackOccluder : unitCylinderOccluder;
+        const shRad = rBot * 0.94;
+        const shH = height + embed * 0.35;
+        pushStaticPrismCaster(
+          staticCasters,
+          shTemplate,
+          cx,
+          cz,
+          0,
+          lx,
+          gy + baseOffsetY + (height - embed * 0.35) * 0.5,
+          lz,
+          shRad,
+          shH,
+          shRad
+        );
+        if (addCollider) {
+          const colR = Math.max(rBot, rTop) * 0.92;
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, lx, lz, colR, colR, topY, gy + baseOffsetY - 1.2)
+          );
+        }
+      };
+
+      if (formVariant === 0) {
+        // VARIANT 0: Towering Alpine Granite Spire / Tor Crag
+        const mainH = 11.5 + rng() * 8.0;
+        const mainR = 4.6 + rng() * 2.2;
+        addRockPrism(0, 0, mainR, mainR * 0.32, mainH, 7, (rng() - 0.5) * 0.14, (rng() - 0.5) * 0.14);
+        // Flanking rocky buttresses & secondary spires
+        const buttressCount = 4 + Math.floor(rng() * 3);
+        for (let i = 0; i < buttressCount; i++) {
+          const ang = (i / buttressCount) * Math.PI * 2 + rng() * 0.45;
+          const dist = mainR * (0.85 + rng() * 0.7);
+          const br = mainR * (0.45 + rng() * 0.3);
+          const bh = mainH * (0.38 + rng() * 0.42);
+          addRockPrism(
+            Math.cos(ang) * dist,
+            Math.sin(ang) * dist,
+            br,
+            br * (0.38 + rng() * 0.28),
+            bh,
+            6,
+            (rng() - 0.5) * 0.18,
+            (rng() - 0.5) * 0.18
+          );
+        }
+      } else if (formVariant === 1) {
+        // VARIANT 1: Stratified Mesa / Stepped Escarpment Bluff
+        const mesaH = 6.5 + rng() * 6.0;
+        const baseR = 8.2 + rng() * 3.0;
+        // Tier 1: broad base plinth
+        addRockPrism(0, 0, baseR, baseR * 0.84, mesaH * 0.48, 8);
+        // Tier 2: stepped middle rock bench
+        addRockPrism(
+          (rng() - 0.5) * 2.2,
+          (rng() - 0.5) * 2.2,
+          baseR * 0.72,
+          baseR * 0.64,
+          mesaH * 0.42,
+          8,
+          0,
+          0,
+          mesaH * 0.42
+        );
+        // Tier 3: bold overhanging caprock crest
+        addRockPrism(
+          (rng() - 0.5) * 2.6,
+          (rng() - 0.5) * 2.6,
+          baseR * 0.52,
+          baseR * 0.58,
+          mesaH * 0.28,
+          7,
+          0,
+          0,
+          mesaH * 0.78
+        );
+        // Flanking talus ribs
+        for (let i = 0; i < 3; i++) {
+          const ang = (i / 3) * Math.PI * 2 + rng() * 0.7;
+          addRockPrism(Math.cos(ang) * (baseR * 0.92), Math.sin(ang) * (baseR * 0.92), 3.4, 1.8, mesaH * 0.45, 6);
+        }
+      } else {
+        // VARIANT 2: Walkable Natural Stone Arch & Twin Crag Pillars
+        const pillarSep = 5.8 + rng() * 1.6;
+        const archH = 9.5 + rng() * 5.0;
+        const pillarR = 3.2 + rng() * 0.9;
+        addRockPrism(-pillarSep, 0, pillarR * 1.15, pillarR * 0.72, archH, 7, 0, -0.09);
+        addRockPrism(pillarSep, 0, pillarR * 1.15, pillarR * 0.72, archH * (0.94 + rng() * 0.12), 7, 0, 0.09);
+
+        // Massive natural stone bridge spanning cleanly overhead (walkable clearance underneath!)
+        const [blx, blz] = toBlockXZ(0, 0);
+        if (!isPointInWestRailClearance(cx + blx, cz + blz, pillarSep + 3.0)) {
+          const bridgeGy = Math.max(
+            sampleGroundY(...toBlockXZ(-pillarSep, 0)),
+            sampleGroundY(...toBlockXZ(pillarSep, 0)),
+            sampleGroundY(blx, blz)
+          );
+          const spanW = pillarSep * 2 + pillarR * 1.25;
+          const beamH = 2.8 + rng() * 1.1;
+          const beamD = 3.8 + rng() * 1.2;
+          const beamBottomY = bridgeGy + archH - beamH - 0.55;
+          const beamMidY = beamBottomY + beamH * 0.5;
+          const lintelGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(spanW, beamH, beamD, 4, 2, 2), spanW, beamH, beamD, 6));
+          const lPos = lintelGeo.attributes.position as THREE.BufferAttribute;
+          for (let i = 0; i < lPos.count; i++) {
+            const lxV = lPos.getX(i);
+            const lyV = lPos.getY(i);
+            const lzV = lPos.getZ(i);
+            // Gentle upward stone arch camber at center of span
+            const uSpan = lxV / (spanW * 0.5);
+            const archLift = (1 - uSpan * uSpan) * 1.15;
+            const crag = 0.22 * Math.sin(lxV * 0.8 + lzV * 1.1);
+            lPos.setXYZ(i, lxV, lyV + archLift + crag, lzV + 0.18 * Math.cos(lxV * 0.7));
+          }
+          lintelGeo.computeVertexNormals();
+          const lintelMesh = new THREE.Mesh(lintelGeo, formRockMat);
+          lintelMesh.position.set(blx, beamMidY, blz);
+          lintelMesh.rotation.y = formYaw;
+          lintelMesh.receiveShadow = true;
+          bakeGroup.add(lintelMesh);
+
+          if (beamMidY + beamH + 1.5 > maxBlockY) maxBlockY = beamMidY + beamH + 1.5;
+          // Shadow caster for the overhead arch span (uses OBB-aligned rotation via group or horizontal box segments)
+          const segs = 3;
+          for (let s = 0; s < segs; s++) {
+            const u = ((s + 0.5) / segs - 0.5) * (spanW * 0.78);
+            const [slx, slz] = toBlockXZ(u, 0);
+            const archArch = (1 - (u / (spanW * 0.5)) ** 2) * 1.05;
+            pushStaticBoxCaster(
+              staticCasters,
+              cx,
+              cz,
+              0,
+              slx,
+              beamMidY + archArch,
+              slz,
+              spanW / segs + 0.4,
+              beamH,
+              beamD * 0.92
+            );
+          }
+          // Elevated collider for lintel only (minY = beamBottomY -> leaves archway cleanly walkable underneath!)
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, blx, blz, spanW * 0.45, beamD * 0.5, beamMidY + beamH + 1.2, beamBottomY)
+          );
+        }
+      }
+
+      // Talus boulder ring & sparse hardy juniper around the rock formation
+      const talusCount = 9 + Math.floor(rng() * 7);
+      for (let i = 0; i < talusCount; i++) {
+        const ang = (i / talusCount) * Math.PI * 2 + rng() * 0.5;
+        const dist = 6.5 + rng() * 19.0;
+        const lx = THREE.MathUtils.clamp(centerLx + Math.cos(ang) * dist, -31.0, 31.0);
+        const lz = THREE.MathUtils.clamp(centerLz + Math.sin(ang) * dist, -31.0, 31.0);
+        if (!isClearForProp(lx, lz, 3.2)) continue;
+        const r = 0.8 + rng() * 1.9;
+        addBoulder(lx, lz, r * (0.9 + rng() * 0.45), r * (0.55 + rng() * 0.45), r * (0.85 + rng() * 0.45), formMatKind);
+      }
+
+      const bushCount = 4 + Math.floor(rng() * 4);
+      for (let i = 0; i < bushCount; i++) {
+        const lx = (rng() * 2 - 1) * scatterSpan;
+        const lz = (rng() * 2 - 1) * scatterSpan;
+        if (!isClearForProp(lx, lz, 2.2)) continue;
+        addScrubBush(lx, lz, 0.5 + rng() * 0.55, rng() < 0.6);
+      }
+
+      const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+      for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+      for (let i = 0; i < bakedParts.length; i++) {
+        const mesh = new THREE.Mesh(bakedParts[i].geo, bakedParts[i].mat);
+        mesh.castShadow = !isSoftwareGl;
+        mesh.receiveShadow = true;
+        surfaceGroup.add(mesh);
+      }
+    }
+
+    // Flush instanced wilderness props (0-6 draw calls total)
+    if (graniteBoulderMats.length > 0) {
+      surfaceGroup.add(buildInstancedMeshFromMatrices(boulderGeo, graniteRockMat, graniteBoulderMats));
+    }
+    if (sandstoneBoulderMats.length > 0) {
+      surfaceGroup.add(buildInstancedMeshFromMatrices(boulderGeo, sandstoneRockMat, sandstoneBoulderMats));
+    }
+    if (slateBoulderMats.length > 0) {
+      surfaceGroup.add(buildInstancedMeshFromMatrices(boulderGeo, darkSlateRockMat, slateBoulderMats));
+    }
+    if (scrubBushMats.length > 0) {
+      surfaceGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, scrubBushMat, scrubBushMats));
+    }
+    if (scrubJuniperMats.length > 0) {
+      surfaceGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, scrubJuniperMat, scrubJuniperMats));
+    }
+    if (scrubTuftMats.length > 0) {
+      surfaceGroup.add(buildInstancedMeshFromMatrices(scrubTuftGeo, scrubDryTuftMat, scrubTuftMats));
+    }
+    if (scrubTrunkMats.length > 0) {
+      surfaceGroup.add(buildInstancedMeshFromMatrices(unitCylGeo, barkMat, scrubTrunkMats));
+    }
+
+    const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
+      finalizeBlockShadowMesh(staticCasters);
+    const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
+
+    const boundingBox = new THREE.Box3(
+      new THREE.Vector3(cx - 38, minBlockY - 2, cz - 38),
+      new THREE.Vector3(cx + 38, maxBlockY + 4, cz + 38)
+    );
+
+    const blockLabel =
+      variant === 'scrub_grass'
+        ? 'Highland Scrub'
+        : variant === 'rocky_dirt'
+        ? 'Rocky Foothills'
+        : 'Alpine Rock Formation';
+
+    return {
+      key,
+      bx,
+      bz,
+      kind: variant,
+      name: blockLabel,
+      group: blockGroup,
+      surfaceGroup,
+      boundingBox,
+      colliders,
+      skyObstacles,
+      artifacts,
+      shadowVolumeMesh,
+      shadowVolumeBounds,
+      surfaceOccluders,
+      lightAnchors,
+    };
+  }
+
+  function buildScrubGrassBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ): CityBlockRecord {
+    return buildWildernessBlock('scrub_grass', bx, bz, cx, cz, rng, key);
+  }
+
+  function buildRockyDirtBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ): CityBlockRecord {
+    return buildWildernessBlock('rocky_dirt', bx, bz, cx, cz, rng, key);
+  }
+
+  function buildRockFormationBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ): CityBlockRecord {
+    return buildWildernessBlock('rock_formation', bx, bz, cx, cz, rng, key);
+  }
+
   return {
     buildSmallHouseBlock,
     buildParkBlock,
     buildVillageBlock,
     buildFarmBlock,
+    buildScrubGrassBlock,
+    buildRockyDirtBlock,
+    buildRockFormationBlock,
   };
 }

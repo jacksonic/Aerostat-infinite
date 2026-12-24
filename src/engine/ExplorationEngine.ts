@@ -116,7 +116,7 @@ import { ZeppelinFleet, createZeppelinFleet } from './generators/airship';
 import {
   DistantMountainsSystem,
   createDistantMountainsSystem,
-  getMountainHeightAt,
+  getMountainCliffRiseAt,
 } from './generators/mountains';
 import {
   WEST_RAIL_CAB_FLOOR_STEP,
@@ -4126,7 +4126,7 @@ export class ExplorationEngine {
     footY: number,
     headY: number
   ): boolean {
-    if (footY >= -0.6 && getMountainHeightAt(this.seed, x, z) > 22.0) {
+    if (footY >= -0.6 && getMountainCliffRiseAt(this.seed, x, z) > 22.0) {
       return true;
     }
     for (let i = 0; i < boxes.length; i++) {
