@@ -46,8 +46,12 @@ import {
   DIAG_MEZZ_Y,
   DIAG_STATION_SPACING,
   EMPIRE_BLOCK_KEY,
+  EMPIRE_BX,
+  EMPIRE_BZ,
   EMPIRE_CENTER_X,
   EMPIRE_CENTER_Z,
+  EMPIRE_FULL_VISIBLE_BLOCKS,
+  EMPIRE_FULL_VISIBLE_DIST,
   GRID_STEP,
   OCEAN_START_BZ,
   RED_YARD_CURVE_BX,
@@ -833,6 +837,24 @@ export function createCityGenerator(
       }
     }
 
+    // Keep the full 80-story Empire State Building loaded for 20 blocks (+1 margin for smooth fade-out)
+    if (
+      Math.hypot(centerBx - EMPIRE_BX, centerBz - EMPIRE_BZ) <=
+      EMPIRE_FULL_VISIBLE_BLOCKS + 1
+    ) {
+      needed.add(EMPIRE_BLOCK_KEY);
+      if (!activeBlocks.has(EMPIRE_BLOCK_KEY)) {
+        const rec = createBlock(EMPIRE_BX, EMPIRE_BZ);
+        if (mats.isWireframeEnabled()) {
+          mats.applyWireframeToObject(rec.group, true);
+        }
+        expandBlockBoundsToContents(rec);
+        activeBlocks.set(EMPIRE_BLOCK_KEY, rec);
+        rootGroup.add(rec.group);
+        changed = true;
+      }
+    }
+
     for (const [key, rec] of activeBlocks.entries()) {
       if (!needed.has(key)) {
         disposeBlockRecord(rec);
@@ -1208,7 +1230,9 @@ export function createCityGenerator(
     const playerDiagV = (-px + pz) * Math.SQRT1_2;
     titanicHarbor.update(playerPos, true, elapsed);
     empireLandmark.update((playerOpenAir || py >= -2.4) && !playerInsideHotel);
+    empireState.updateEmpireDistanceFade(px, pz);
     const maxDistSq = 285 * 285;
+    const empireMaxDistSq = (EMPIRE_FULL_VISIBLE_DIST + 70) * (EMPIRE_FULL_VISIBLE_DIST + 70);
     const shadowMaxDistSq = 225 * 225;
 
     for (let i = 0; i < cachedBlocks.length; i++) {
@@ -1238,13 +1262,14 @@ export function createCityGenerator(
         Math.abs(playerDiagV) < 48 &&
         Math.abs(blockDiagU - playerDiagU) < 220;
 
+      const blockMaxDistSq = rec.kind === 'empire' ? empireMaxDistSq : maxDistSq;
       const inView =
         effDistSq < 42 * 42 ||
         (py < 0.15 && distSq < 88 * 88) ||
         sameDiagLine ||
         nearBlueLine ||
         nearRedYardPortal ||
-        (effDistSq <= maxDistSq && frustum.intersectsBox(rec.boundingBox));
+        (effDistSq <= blockMaxDistSq && frustum.intersectsBox(rec.boundingBox));
       rec.group.visible = inView;
 
       let surfaceVisible = playerOpenAir || py >= -2.4;
@@ -1313,6 +1338,9 @@ export function createCityGenerator(
 
       if (inView) {
         rec.surfaceGroup.visible = surfaceVisible;
+        if (rec.empireSite) {
+          rec.empireSite.siteGroundGroup.visible = surfaceVisible && distSq <= 245 * 245;
+        }
         if (rec.hotelShellGroup) {
           rec.hotelShellGroup.visible = surfaceVisible;
         }

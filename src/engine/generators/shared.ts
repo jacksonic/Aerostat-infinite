@@ -689,6 +689,8 @@ export const EMPIRE_BZ = -3;
 export const EMPIRE_BLOCK_KEY = `${EMPIRE_BX},${EMPIRE_BZ}`;
 export const EMPIRE_CENTER_X = EMPIRE_BX * GRID_STEP; // 70.0
 export const EMPIRE_CENTER_Z = EMPIRE_BZ * GRID_STEP; // -210.0
+export const EMPIRE_FULL_VISIBLE_BLOCKS = 20;
+export const EMPIRE_FULL_VISIBLE_DIST = EMPIRE_FULL_VISIBLE_BLOCKS * GRID_STEP; // 1400.0 m
 
 export function isEmpireBlock(bx: number, bz: number): boolean {
   return bx === EMPIRE_BX && bz === EMPIRE_BZ;

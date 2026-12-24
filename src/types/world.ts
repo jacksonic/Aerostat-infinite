@@ -388,6 +388,7 @@ export interface EmpireSiteZone {
   craneEastRailCollider: CollisionBox;
   craneMidBridgeGateCollider: CollisionBox;
   craneTopBridgeGateCollider: CollisionBox;
+  siteGroundGroup: THREE.Group;
   craneWinchDrum?: THREE.Object3D;
   craneBeaconMat?: THREE.MeshStandardMaterial;
   craneLightAnchor?: LightAnchor;

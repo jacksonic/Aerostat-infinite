@@ -118,6 +118,7 @@ export interface EmpireStateGenerator {
     rng: () => number,
     key: string
   ) => CityBlockRecord;
+  updateEmpireDistanceFade: (camX: number, camZ: number) => void;
   updateEmpireCrane: (
     zone: EmpireSiteZone,
     playerPos: THREE.Vector3,
@@ -224,7 +225,7 @@ function createConstructionSignMaterial(
   return { mat, tex };
 }
 
-function createEmpireGraniteMaterial(mats: MaterialLibrary): {
+function createEmpireGraniteMaterial(): {
   mat: THREE.MeshStandardMaterial;
   mapTex: THREE.CanvasTexture;
   bumpTex: THREE.CanvasTexture;
@@ -326,16 +327,75 @@ function createEmpireGraniteMaterial(mats: MaterialLibrary): {
   bumpTex.wrapT = THREE.RepeatWrapping;
   bumpTex.needsUpdate = true;
 
-  const mat = mats.applyDistanceFade(
-    new THREE.MeshStandardMaterial({
-      map: mapTex,
-      bumpMap: bumpTex,
-      bumpScale: 0.04,
-      roughness: 0.74,
-      metalness: 0.12,
-    })
-  );
+  const mat = new THREE.MeshStandardMaterial({
+    map: mapTex,
+    bumpMap: bumpTex,
+    bumpScale: 0.04,
+    roughness: 0.74,
+    metalness: 0.12,
+    fog: false,
+  });
   return { mat, mapTex, bumpTex };
+}
+
+/**
+ * Replaces the standard 206 m city distance-fade and FogExp2 washout on Empire State Building
+ * materials so the full 80-story structure remains clearly visible for 20 blocks (1400 m),
+ * with a gentle night-sky depth tint and smooth dissolve right at 18.4..20.2 blocks into
+ * the persistent distant landmark corner/edge girders.
+ */
+function applyEmpire20BlockFade<T extends THREE.Material>(
+  mat: T,
+  fadeUniform: { value: THREE.Vector4 },
+  cacheKey: string
+): T {
+  if ('fog' in mat) {
+    (mat as { fog: boolean }).fog = false;
+  }
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uEmpireFade = fadeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec2 vEmpireWorldXZ;`
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        vec4 empWorldPos = vec4( transformed, 1.0 );
+        #ifdef USE_INSTANCING
+          empWorldPos = instanceMatrix * empWorldPos;
+        #endif
+        empWorldPos = modelMatrix * empWorldPos;
+        vEmpireWorldXZ = empWorldPos.xz;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec4 uEmpireFade;
+        varying vec2 vEmpireWorldXZ;`
+      )
+      .replace(
+        '#include <fog_fragment>',
+        `#include <fog_fragment>
+        float empDist = length( vEmpireWorldXZ - uEmpireFade.xy );
+        if ( empDist > 220.0 ) {
+          float hazeT = smoothstep( 220.0, uEmpireFade.z, empDist ) * 0.32;
+          gl_FragColor.rgb = mix( gl_FragColor.rgb, vec3( 0.018, 0.032, 0.062 ), hazeT );
+        }
+        if ( empDist > uEmpireFade.z ) {
+          float dissT = smoothstep( uEmpireFade.z, uEmpireFade.w, empDist );
+          if ( dissT > 0.0 ) {
+            float ign = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+            if ( dissT >= ign ) discard;
+          }
+        }`
+      );
+  };
+  mat.customProgramCacheKey = () => `empire_20block_${cacheKey}`;
+  return mat;
 }
 
 /**
@@ -852,11 +912,34 @@ export function createEmpireStateGenerator(
   } = ctx;
   const { buildStreetlamp, buildArtifactProp } = streetProps;
 
-  // Dressed grey-silver granite material for the Empire State vertical outer wall strips
-  const graniteRes = createEmpireGraniteMaterial(mats);
-  const graniteMat = regMat(graniteRes.mat);
+  // Shared 20-block distance-fade uniform (camX, camZ, dissolveStart=1290m, dissolveEnd=1415m)
+  const empireFadeUniform = {
+    value: new THREE.Vector4(0, -32, 1290, 1415),
+  };
+  const updateEmpireDistanceFade = (camX: number, camZ: number): void => {
+    empireFadeUniform.value.x = camX;
+    empireFadeUniform.value.y = camZ;
+  };
+
+  // Dressed grey-silver granite material for the Empire State vertical outer wall strips (visible for 20 blocks)
+  const graniteRes = createEmpireGraniteMaterial();
+  const graniteMat = regMat(applyEmpire20BlockFade(graniteRes.mat, empireFadeUniform, 'granite'));
   regTex(graniteRes.mapTex);
   regTex(graniteRes.bumpTex);
+
+  // Lazy fog-free 20-block material cloner for Empire building parts (never mutates shared mats.*)
+  const bldgMatCache = new Map<THREE.Material, THREE.Material>();
+  let nextBldgMatId = 1;
+  const toEmpireBuildingMat = (mat: THREE.Material): THREE.Material => {
+    if (mat === graniteMat) return graniteMat;
+    const cached = bldgMatCache.get(mat);
+    if (cached) return cached;
+    const cloned = mat.clone();
+    applyEmpire20BlockFade(cloned, empireFadeUniform, `m${nextBldgMatId++}`);
+    regMat(cloned);
+    bldgMatCache.set(mat, cloned);
+    return cloned;
+  };
 
   // Construction signage materials (registered for clean disposal)
   const mainSign = createConstructionSignMaterial(
@@ -923,6 +1006,10 @@ export function createEmpireStateGenerator(
     const surfaceGroup = new THREE.Group();
     blockGroup.add(surfaceGroup);
 
+    // Ground-level site layer (asphalt, sidewalk, fence, yard props, parked semi trucks) culled past 3 blocks
+    const siteGroundGroup = new THREE.Group();
+    surfaceGroup.add(siteGroundGroup);
+
     const colliders: CollisionBox[] = [];
     const skyObstacles: CollisionBox[] = [];
     const artifacts: WorldArtifact[] = [];
@@ -937,16 +1024,44 @@ export function createEmpireStateGenerator(
     // 1. Base street plane + sidewalk slab (y = 0.0 & y = 0.14) + construction yard dirt/gravel apron inside fence
     const street = new THREE.Mesh(streetPlaneGeo, mats.asphalt);
     street.receiveShadow = true;
-    surfaceGroup.add(street);
+    siteGroundGroup.add(street);
 
     const sidewalkMesh = new THREE.Mesh(sidewalkGeo, mats.sidewalk);
     sidewalkMesh.position.y = 0.07;
     sidewalkMesh.receiveShadow = true;
-    surfaceGroup.add(sidewalkMesh);
+    siteGroundGroup.add(sidewalkMesh);
 
     const staticGroup = new THREE.Group();
+    const siteStaticGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
     const addStaticBox = (
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: THREE.Material,
+      refU = 12,
+      castShadow = false,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(w, h, d), w, h, d, refU);
+      tmpGeos.push(geo);
+      const mesh = new THREE.Mesh(geo, toEmpireBuildingMat(mat));
+      mesh.position.set(x, y, z);
+      if (rx || ry || rz) mesh.rotation.set(rx, ry, rz);
+      mesh.receiveShadow = true;
+      staticGroup.add(mesh);
+      if (castShadow) {
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, x, y, z, w, h, d, rx, ry, rz);
+      }
+      return mesh;
+    };
+
+    const addSiteBox = (
       w: number,
       h: number,
       d: number,
@@ -966,7 +1081,7 @@ export function createEmpireStateGenerator(
       mesh.position.set(x, y, z);
       if (rx || ry || rz) mesh.rotation.set(rx, ry, rz);
       mesh.receiveShadow = true;
-      staticGroup.add(mesh);
+      siteStaticGroup.add(mesh);
       if (castShadow) {
         pushStaticBoxCaster(staticCasters, cx, cz, 0, x, y, z, w, h, d, rx, ry, rz);
       }
@@ -985,7 +1100,7 @@ export function createEmpireStateGenerator(
     };
 
     // Construction site packed gravel/dirt staging pad inside wood fence (offset cleanly proud of sidewalk y=0.14)
-    addStaticBox(48.4, 0.04, 48.4, 0, 0.155, 0, mats.yardDirt, 10, false);
+    addSiteBox(48.4, 0.04, 48.4, 0, 0.155, 0, mats.yardDirt, 10, false);
 
     // =========================================================================
     // 2. FLOORS 1–5 ART DECO VERTICAL GRANITE STRIP PODIUM (y = 0.14 .. 19.50 m, ±18.0 m)
@@ -1512,7 +1627,7 @@ export function createEmpireStateGenerator(
     const mergedGirders = mergeGeometries(girderGeos, false);
     for (let i = 0; i < girderGeos.length; i++) girderGeos[i].dispose();
     if (mergedGirders) {
-      const girderMesh = new THREE.Mesh(mergedGirders, mats.monorailSteel);
+      const girderMesh = new THREE.Mesh(mergedGirders, toEmpireBuildingMat(mats.monorailSteel));
       girderMesh.receiveShadow = true;
       girderGroup.add(girderMesh);
       surfaceGroup.add(girderGroup);
@@ -1606,7 +1721,7 @@ export function createEmpireStateGenerator(
       const stayLen = Math.hypot(stayDx, stayDy, stayDz);
       const stayGeo = new THREE.BoxGeometry(0.32, 0.32, stayLen);
       tmpGeos.push(stayGeo);
-      const stayMesh = new THREE.Mesh(stayGeo, mats.monorailSteel);
+      const stayMesh = new THREE.Mesh(stayGeo, toEmpireBuildingMat(mats.monorailSteel));
       stayMesh.position.set(stayDx * 0.5, topY + 18.4 + stayDy * 0.5, 5.5 + stayDz * 0.5);
       stayMesh.lookAt(stayDx, topY + 0.2, -5.2);
       staticGroup.add(stayMesh);
@@ -1617,7 +1732,7 @@ export function createEmpireStateGenerator(
     // Rotating winch drum inside the derrick base
     const winchDrumGeo = regGeo(new THREE.CylinderGeometry(0.55, 0.55, 1.35, 12));
     winchDrumGeo.rotateZ(Math.PI * 0.5);
-    const craneWinchDrum = new THREE.Mesh(winchDrumGeo, mats.agedBrass);
+    const craneWinchDrum = new THREE.Mesh(winchDrumGeo, toEmpireBuildingMat(mats.agedBrass));
     craneWinchDrum.position.set(-2.9, topY + 1.05, 2.2);
     surfaceGroup.add(craneWinchDrum);
 
@@ -1668,7 +1783,7 @@ export function createEmpireStateGenerator(
     ) => {
       const g = applyBoxWorldUVs(new THREE.BoxGeometry(w, h, d), w, h, d, refU);
       platTmpGeos.push(g);
-      const m = new THREE.Mesh(g, mat);
+      const m = new THREE.Mesh(g, toEmpireBuildingMat(mat));
       m.position.set(x, y, z);
       m.receiveShadow = true;
       platStatic.add(m);
@@ -1711,18 +1826,20 @@ export function createEmpireStateGenerator(
 
     // Animated North & South safety gate bars (raise up when docked, lower to waist height while moving!)
     const gateBarGeo = regGeo(new THREE.BoxGeometry(pw - 0.34, 0.14, 0.10));
-    const craneNorthGateMesh = new THREE.Mesh(gateBarGeo, mats.subwaySafetyYellow);
+    const gateBarMat = toEmpireBuildingMat(mats.subwaySafetyYellow);
+    const craneNorthGateMesh = new THREE.Mesh(gateBarGeo, gateBarMat);
     craneNorthGateMesh.position.set(0, 2.55, -(CRANE_PLAT_HALF_Z - 0.10));
     cranePlatformGroup.add(craneNorthGateMesh);
 
-    const craneSouthGateMesh = new THREE.Mesh(gateBarGeo, mats.subwaySafetyYellow);
+    const craneSouthGateMesh = new THREE.Mesh(gateBarGeo, gateBarMat);
     craneSouthGateMesh.position.set(0, 2.55, CRANE_PLAT_HALF_Z - 0.10);
     cranePlatformGroup.add(craneSouthGateMesh);
 
     // Dynamic vertical steel hoist cables connecting platform spreader beam to Floor 80 derrick boom tip
     const cableGeo = regGeo(new THREE.CylinderGeometry(0.055, 0.055, 1.0, 6));
-    const craneCableLeftMesh = new THREE.Mesh(cableGeo, mats.rustedIron);
-    const craneCableRightMesh = new THREE.Mesh(cableGeo, mats.rustedIron);
+    const cableMat = toEmpireBuildingMat(mats.rustedIron);
+    const craneCableLeftMesh = new THREE.Mesh(cableGeo, cableMat);
+    const craneCableRightMesh = new THREE.Mesh(cableGeo, cableMat);
     const initCableBot = CRANE_BOTTOM_Y + 3.65;
     const initCableH = Math.max(0.2, CRANE_CABLE_TOP_Y - initCableBot);
     craneCableLeftMesh.scale.set(1, initCableH, 1);
@@ -1839,9 +1956,9 @@ export function createEmpireStateGenerator(
       const d = alongX ? 0.14 : len;
 
       // Two-band rough horizontal wooden hoarding planks + top timber cap rail
-      addStaticBox(w, fenceH * 0.52, d, mx, 0.14 + fenceH * 0.26, mz, mats.weatheredWood, 6, true);
-      addStaticBox(w, fenceH * 0.44, d, mx, 0.14 + fenceH * 0.74, mz, mats.crateWood, 6, false);
-      addStaticBox(alongX ? len + 0.1 : 0.22, 0.12, alongX ? 0.22 : len + 0.1, mx, 0.14 + fenceH + 0.04, mz, mats.weatheredWood, 6, false);
+      addSiteBox(w, fenceH * 0.52, d, mx, 0.14 + fenceH * 0.26, mz, mats.weatheredWood, 6, true);
+      addSiteBox(w, fenceH * 0.44, d, mx, 0.14 + fenceH * 0.74, mz, mats.crateWood, 6, false);
+      addSiteBox(alongX ? len + 0.1 : 0.22, 0.12, alongX ? 0.22 : len + 0.1, mx, 0.14 + fenceH + 0.04, mz, mats.weatheredWood, 6, false);
 
       // Vertical timber posts every ~3.4 m + interior timber kick-braces
       const steps = Math.max(1, Math.round(len / 3.4));
@@ -1849,7 +1966,7 @@ export function createEmpireStateGenerator(
         const t = i / steps;
         const px = THREE.MathUtils.lerp(x0, x1, t);
         const pz = THREE.MathUtils.lerp(z0, z1, t);
-        addStaticBox(0.20, fenceH + 0.18, 0.20, px, 0.14 + (fenceH + 0.18) * 0.5, pz, mats.mahoganyWood, 6, false);
+        addSiteBox(0.20, fenceH + 0.18, 0.20, px, 0.14 + (fenceH + 0.18) * 0.5, pz, mats.mahoganyWood, 6, false);
       }
 
       addCollider(mx, mz, (alongX ? len : 0.26) * 0.5, (alongX ? 0.26 : len) * 0.5, 0.14 + fenceH + 0.2, 0);
@@ -1870,10 +1987,10 @@ export function createEmpireStateGenerator(
     // Open double-swing wooden gate leaves (swung inward clear of entryways!)
     for (const sx of [-1, 1]) {
       // South Main Gate leaves swung inward along Z
-      addStaticBox(0.14, fenceH, 3.6, sx * 5.28, 0.14 + fenceH * 0.5, fenceR - 1.85, mats.crateWood, 6, true, 0, sx * 0.12, 0);
+      addSiteBox(0.14, fenceH, 3.6, sx * 5.28, 0.14 + fenceH * 0.5, fenceR - 1.85, mats.crateWood, 6, true, 0, sx * 0.12, 0);
       addCollider(sx * 5.35, fenceR - 1.85, 0.24, 1.85, 0.14 + fenceH, 0);
       // East Delivery Gate leaves swung inward along X
-      addStaticBox(3.4, fenceH, 0.14, fenceR - 1.75, 0.14 + fenceH * 0.5, sx * 5.28, mats.crateWood, 6, true, 0, sx * 0.12, 0);
+      addSiteBox(3.4, fenceH, 0.14, fenceR - 1.75, 0.14 + fenceH * 0.5, sx * 5.28, mats.crateWood, 6, true, 0, sx * 0.12, 0);
       addCollider(fenceR - 1.75, sx * 5.35, 1.75, 0.24, 0.14 + fenceH, 0);
     }
 
@@ -1889,7 +2006,7 @@ export function createEmpireStateGenerator(
       const m = new THREE.Mesh(signGeo, mat);
       m.position.set(lx, ly, lz);
       m.rotation.y = rotY;
-      surfaceGroup.add(m);
+      siteGroundGroup.add(m);
     };
     placeSign(mainSign.mat, -10.4, 1.75, fenceR + 0.14, 0);
     placeSign(gateSign.mat, 10.4, 1.75, fenceR + 0.14, 0);
@@ -1900,9 +2017,9 @@ export function createEmpireStateGenerator(
     // 10. CONSTRUCTION YARD PROPS: EXTRA STEEL BEAM STACKS, LUMBER PILES, SITE SHACK & BLUEPRINT
     // =========================================================================
     // Site foreman timber shack in the SE yard corner (x ∈ [18.8..23.2], z ∈ [15.0..21.2])
-    addStaticBox(4.2, 2.9, 5.8, 21.0, 0.14 + 1.45, 18.2, mats.weatheredWood, 6, true);
-    addStaticBox(4.6, 0.18, 6.2, 21.0, 0.14 + 2.96, 18.2, mats.tarPaperRoof, 6, false);
-    addStaticBox(0.06, 0.95, 1.8, 18.86, 0.14 + 1.75, 18.2, mats.windowWarmLit, 2, false);
+    addSiteBox(4.2, 2.9, 5.8, 21.0, 0.14 + 1.45, 18.2, mats.weatheredWood, 6, true);
+    addSiteBox(4.6, 0.18, 6.2, 21.0, 0.14 + 2.96, 18.2, mats.tarPaperRoof, 6, false);
+    addSiteBox(0.06, 0.95, 1.8, 18.86, 0.14 + 1.75, 18.2, mats.windowWarmLit, 2, false);
     addCollider(21.0, 18.2, 2.2, 3.0, 3.3, 0);
     pushLightAnchor(lightAnchors, cx, cz, 0, 18.4, 2.4, 18.2, 0xffd28a, 12, 18, 1.35, 0.5, false);
 
@@ -1910,7 +2027,7 @@ export function createEmpireStateGenerator(
     const addSteelBeamPile = (px: number, pz: number, alongX: boolean) => {
       const len = 9.4;
       for (const off of [-3.2, 0, 3.2]) {
-        addStaticBox(
+        addSiteBox(
           alongX ? 0.24 : 2.3,
           0.18,
           alongX ? 2.3 : 0.24,
@@ -1927,7 +2044,7 @@ export function createEmpireStateGenerator(
         for (let b = 0; b < count; b++) {
           const lat = (b - (count - 1) * 0.5) * 0.66;
           const by = 0.54 + row * 0.48;
-          addStaticBox(
+          addSiteBox(
             alongX ? len : 0.42,
             0.42,
             alongX ? 0.42 : len,
@@ -1946,13 +2063,13 @@ export function createEmpireStateGenerator(
     addSteelBeamPile(21.0, -14.5, false);
 
     // Timber lumber plank bundle stack in NW yard (x = -21.0, z = -13.0)
-    addStaticBox(2.2, 1.25, 8.6, -21.0, 0.14 + 0.625, -13.0, mats.crateWood, 6, true);
+    addSiteBox(2.2, 1.25, 8.6, -21.0, 0.14 + 0.625, -13.0, mats.crateWood, 6, true);
     addCollider(-21.0, -13.0, 1.15, 4.35, 1.5, 0);
 
     // Warm yard gate floodlight poles flanking South Main Gate & crane bay
     for (const sx of [-6.0, 6.0]) {
-      addStaticBox(0.18, 4.8, 0.18, sx, 0.14 + 2.4, 23.4, mats.rustedIron, 6, true);
-      addStaticBox(0.40, 0.34, 0.40, sx, 0.14 + 4.88, 23.4, mats.windowWarmLit, 2, false);
+      addSiteBox(0.18, 4.8, 0.18, sx, 0.14 + 2.4, 23.4, mats.rustedIron, 6, true);
+      addSiteBox(0.40, 0.34, 0.40, sx, 0.14 + 4.88, 23.4, mats.windowWarmLit, 2, false);
       pushLightAnchor(lightAnchors, cx, cz, 0, sx, 4.8, 23.4, 0xffd796, 16, 26, 1.25, sx, false);
     }
 
@@ -1967,7 +2084,7 @@ export function createEmpireStateGenerator(
       if (isPointInStreetcarClearance(cx + lx, cz + lz, 1.4)) continue;
       const lamp = buildStreetlamp(mats);
       lamp.position.set(lx, 0.14, lz);
-      surfaceGroup.add(lamp);
+      siteGroundGroup.add(lamp);
       pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.64, lz, 0xffb866, 18, 24, 1.8, lx * 0.3, false);
       pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, lz);
     }
@@ -1988,7 +2105,7 @@ export function createEmpireStateGenerator(
       lightAnchors
     );
     builtArt.group.position.set(artX, 0.16, artZ);
-    surfaceGroup.add(builtArt.group);
+    siteGroundGroup.add(builtArt.group);
     artifacts.push(builtArt.artifact);
     pushStaticPrismCaster(staticCasters, pedestalOccluder, cx, cz, 0, artX, 0.16 + 0.43, artZ);
 
@@ -2085,17 +2202,24 @@ export function createEmpireStateGenerator(
     for (let i = 0; i < bakedSemis.length; i++) {
       const m = new THREE.Mesh(bakedSemis[i].geo, bakedSemis[i].mat);
       m.receiveShadow = true;
-      surfaceGroup.add(m);
+      siteGroundGroup.add(m);
     }
 
-    // Bake all static site masonry/wood/steel geometry into minimal draw calls
+    // Bake all static building & ground-site geometry separately into minimal draw calls
     const bakedStatic = bakeGroupToParts(staticGroup, regGeo);
+    const bakedSiteStatic = bakeGroupToParts(siteStaticGroup, regGeo);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
     for (let i = 0; i < bakedStatic.length; i++) {
       const m = new THREE.Mesh(bakedStatic[i].geo, bakedStatic[i].mat);
       m.receiveShadow = bakedStatic[i].receiveShadow;
       m.renderOrder = bakedStatic[i].renderOrder;
       surfaceGroup.add(m);
+    }
+    for (let i = 0; i < bakedSiteStatic.length; i++) {
+      const m = new THREE.Mesh(bakedSiteStatic[i].geo, bakedSiteStatic[i].mat);
+      m.receiveShadow = bakedSiteStatic[i].receiveShadow;
+      m.renderOrder = bakedSiteStatic[i].renderOrder;
+      siteGroundGroup.add(m);
     }
 
     // =========================================================================
@@ -2179,6 +2303,7 @@ export function createEmpireStateGenerator(
       craneEastRailCollider,
       craneMidBridgeGateCollider,
       craneTopBridgeGateCollider,
+      siteGroundGroup,
       craneWinchDrum,
       craneBeaconMat: beaconMat,
       craneLightAnchor,
@@ -2676,6 +2801,7 @@ export function createEmpireStateGenerator(
 
   return {
     buildEmpireBlock,
+    updateEmpireDistanceFade,
     updateEmpireCrane,
     getEmpireGroundHeightAt,
     isPlayerOnEmpireCrane,
