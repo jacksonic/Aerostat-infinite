@@ -111,6 +111,9 @@ export interface MaterialLibrary {
   awningStripedForest: THREE.MeshStandardMaterial;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   setHighlightsEnabled: (enabled: boolean) => void;
+  setWireframeEnabled: (enabled: boolean) => void;
+  isWireframeEnabled: () => boolean;
+  applyWireframeToObject: (root: THREE.Object3D, enabled?: boolean) => void;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
@@ -2577,6 +2580,61 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     }
   };
 
+  let wireframeEnabled = false;
+  const wireframeBaselines = new WeakMap<THREE.Material, boolean>();
+  const trackedWireframeMats = new Set<THREE.Material>();
+
+  const applyWireframeToMaterial = (m: THREE.Material, enabled: boolean): void => {
+    if (!('wireframe' in m)) return;
+    const wm = m as THREE.MeshStandardMaterial;
+    if (typeof wm.wireframe !== 'boolean') return;
+    if (enabled) {
+      if (!wireframeBaselines.has(m)) {
+        wireframeBaselines.set(m, wm.wireframe);
+      }
+      trackedWireframeMats.add(m);
+      wm.wireframe = true;
+    } else {
+      const orig = wireframeBaselines.get(m);
+      if (orig !== undefined) {
+        wm.wireframe = orig;
+      }
+    }
+  };
+
+  const setWireframeEnabled = (enabled: boolean): void => {
+    wireframeEnabled = enabled;
+    if (enabled) {
+      for (let i = 0; i < materials.length; i++) {
+        applyWireframeToMaterial(materials[i], true);
+      }
+    } else {
+      trackedWireframeMats.forEach((m) => {
+        applyWireframeToMaterial(m, false);
+      });
+      trackedWireframeMats.clear();
+    }
+  };
+
+  const isWireframeEnabled = (): boolean => wireframeEnabled;
+
+  const applyWireframeToObject = (
+    root: THREE.Object3D,
+    enabled: boolean = wireframeEnabled
+  ): void => {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      if (Array.isArray(mesh.material)) {
+        for (let i = 0; i < mesh.material.length; i++) {
+          applyWireframeToMaterial(mesh.material[i], enabled);
+        }
+      } else {
+        applyWireframeToMaterial(mesh.material, enabled);
+      }
+    });
+  };
+
   const regMat = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
     if (m instanceof THREE.MeshStandardMaterial) {
@@ -2597,6 +2655,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       if (!highlightsEnabled) {
         applyHighlightStateToMaterial(m, false);
       }
+    }
+    if (wireframeEnabled) {
+      applyWireframeToMaterial(m, true);
     }
     return m;
   };
@@ -6191,6 +6252,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     awningStripedForest,
     setWaterShaderMode,
     setHighlightsEnabled,
+    setWireframeEnabled,
+    isWireframeEnabled,
+    applyWireframeToObject,
     updateFountainWater,
     updateOceanWater,
     updateDistanceFade,

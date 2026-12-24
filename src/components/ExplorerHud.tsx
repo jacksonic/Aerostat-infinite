@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   BookOpen,
   Building2,
   Car,
@@ -8,6 +10,7 @@ import {
   ChevronUp,
   Flashlight,
   Gamepad2,
+  Grid3x3,
   Landmark,
   Link2,
   MousePointerClick,
@@ -35,6 +38,8 @@ interface ExplorerHudProps {
   onToggleFlashlight: () => void;
   onToggleHighlights: () => void;
   onToggleWaterEffects: () => void;
+  onToggleWireframe: () => void;
+  onWireframeVerticalChange: (dir: -1 | 0 | 1) => void;
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
   onOpenArchive: () => void;
@@ -63,6 +68,8 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleFlashlight,
   onToggleHighlights,
   onToggleWaterEffects,
+  onToggleWireframe,
+  onWireframeVerticalChange,
   onToggleMute,
   onChangePreset,
   onOpenArchive,
@@ -80,13 +87,29 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
 }) => {
   const hovered = telemetry.hoveredArtifact;
   const [shareState, setShareState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [activeVertDir, setActiveVertDir] = useState<-1 | 0 | 1>(0);
   const shareResetTimer = useRef<number | null>(null);
   useEffect(
     () => () => {
       if (shareResetTimer.current !== null) window.clearTimeout(shareResetTimer.current);
+      onWireframeVerticalChange(0);
     },
-    []
+    [onWireframeVerticalChange]
   );
+  useEffect(() => {
+    if (!telemetry.wireframeMode) {
+      setActiveVertDir(0);
+      onWireframeVerticalChange(0);
+    }
+  }, [telemetry.wireframeMode, onWireframeVerticalChange]);
+  const handleVerticalPress = (dir: -1 | 1) => {
+    setActiveVertDir(dir);
+    onWireframeVerticalChange(dir);
+  };
+  const handleVerticalRelease = () => {
+    setActiveVertDir(0);
+    onWireframeVerticalChange(0);
+  };
   const handleShareClick = async () => {
     const ok = await onShareLocation();
     setShareState(ok ? 'copied' : 'failed');
@@ -221,6 +244,63 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
         </div>
       )}
 
+      {/* Wireframe Noclip Height Controls (Up / Down) */}
+      {telemetry.wireframeMode && (
+        <div
+          className="fixed right-4 sm:right-6 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-2 select-none"
+          style={{ touchAction: 'none' }}
+          onTouchStart={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            aria-label="Move up"
+            title="Ascend (Hold or Space)"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              handleVerticalPress(1);
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              handleVerticalRelease();
+            }}
+            onPointerLeave={handleVerticalRelease}
+            onPointerCancel={handleVerticalRelease}
+            className={`min-w-[64px] min-h-[52px] inline-flex flex-col items-center justify-center gap-0.5 border px-3 py-2 text-xs font-medium transition-colors cursor-pointer touch-none ${
+              activeVertDir === 1
+                ? 'border-[#C89B54] bg-[#C89B54] text-[#0B0D12]'
+                : 'border-[#C89B54]/45 bg-[#0B0D12]/88 text-[#F3ECE0] hover:border-[#C89B54]'
+            }`}
+          >
+            <ArrowUp className="w-4 h-4" />
+            <span>Up</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Move down"
+            title="Descend (Hold or C / Q)"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              handleVerticalPress(-1);
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              handleVerticalRelease();
+            }}
+            onPointerLeave={handleVerticalRelease}
+            onPointerCancel={handleVerticalRelease}
+            className={`min-w-[64px] min-h-[52px] inline-flex flex-col items-center justify-center gap-0.5 border px-3 py-2 text-xs font-medium transition-colors cursor-pointer touch-none ${
+              activeVertDir === -1
+                ? 'border-[#C89B54] bg-[#C89B54] text-[#0B0D12]'
+                : 'border-[#C89B54]/45 bg-[#0B0D12]/88 text-[#F3ECE0] hover:border-[#C89B54]'
+            }`}
+          >
+            <ArrowDown className="w-4 h-4" />
+            <span>Down</span>
+          </button>
+        </div>
+      )}
+
       {/* Multi-Touch Virtual Joystick & Examine Button */}
       {touchControlsVisible && (
         <TouchControls
@@ -321,6 +401,24 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             <span>
               {isTouchDevice ? `Water: ${waterModeLabel}` : `Water: ${waterModeLabel} (O)`}
             </span>
+          </button>
+
+          {/* Wireframe Noclip Mode Toggle */}
+          <button
+            type="button"
+            onClick={(e) => {
+              onToggleWireframe();
+              e.currentTarget.blur();
+            }}
+            title="Toggle wireframe noclip mode (free flight with Up/Down height controls)"
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              telemetry.wireframeMode
+                ? 'bg-[#C89B54] text-[#0B0D12]'
+                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+            }`}
+          >
+            <Grid3x3 className="w-3.5 h-3.5" />
+            <span>Wireframe: {telemetry.wireframeMode ? 'On' : 'Off'}</span>
           </button>
 
           {/* Audio Toggle */}

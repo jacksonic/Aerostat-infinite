@@ -33,6 +33,7 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   highlightsEnabled: true,
   highlightsMode: 'on',
   waterShaderMode: 'waves',
+  wireframeMode: false,
   fountainParticleScale: 1,
   fps: 60,
   frameTimeMs: 16.7,
@@ -227,6 +228,14 @@ export default function App() {
     engineRef.current?.cycleWaterShaderMode();
   };
 
+  const handleToggleWireframe = () => {
+    engineRef.current?.toggleWireframeMode();
+  };
+
+  const handleWireframeVerticalChange = useCallback((dir: -1 | 0 | 1) => {
+    engineRef.current?.setWireframeVerticalInput(dir);
+  }, []);
+
   const handleToggleMute = () => {
     const next = !muted;
     setMuted(next);
@@ -342,6 +351,8 @@ export default function App() {
           onToggleFlashlight={handleToggleFlashlight}
           onToggleHighlights={handleToggleHighlights}
           onToggleWaterEffects={handleToggleWaterEffects}
+          onToggleWireframe={handleToggleWireframe}
+          onWireframeVerticalChange={handleWireframeVerticalChange}
           onToggleMute={handleToggleMute}
           onChangePreset={handleChangePreset}
           onOpenArchive={handleOpenArchive}

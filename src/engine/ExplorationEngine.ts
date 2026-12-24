@@ -336,6 +336,8 @@ export class ExplorationEngine {
   };
   private shadowVolumesOn = true;
   private waterShaderMode: WaterShaderMode = 'waves';
+  private wireframeMode = false;
+  private wireframeVerticalInput = 0;
   private perfMonitor = new PerformanceMonitor();
   private appliedHighlightsEnabled = true;
   private lastRenderCalls = 0;
@@ -1084,9 +1086,20 @@ export class ExplorationEngine {
     this.touchMoveY = THREE.MathUtils.clamp(y, -1, 1);
   }
 
+  public setWireframeVerticalInput(dir: -1 | 0 | 1): void {
+    this.wireframeVerticalInput = dir;
+  }
+
   private onKeyDown = (e: KeyboardEvent): void => {
     this.keys[e.code] = true;
     if (!this.isExploring || this.isPausedByModal) return;
+
+    if (
+      this.wireframeMode &&
+      (e.code === 'Space' || e.code === 'PageUp' || e.code === 'PageDown')
+    ) {
+      e.preventDefault();
+    }
 
     if (e.code === 'KeyF') {
       this.toggleFlashlight();
@@ -1327,6 +1340,7 @@ export class ExplorationEngine {
       this.lookTouchId = null;
       this.touchMoveX = 0;
       this.touchMoveY = 0;
+      this.wireframeVerticalInput = 0;
     } else {
       this.perfMonitor.resetWarmup();
     }
@@ -1355,6 +1369,27 @@ export class ExplorationEngine {
     this.audio.playFlashlightClick();
     this.emitTelemetryNow();
     return this.waterShaderMode;
+  }
+
+  public toggleWireframeMode(): boolean {
+    this.wireframeMode = !this.wireframeMode;
+    this.mats.setWireframeEnabled(this.wireframeMode);
+    this.mats.applyWireframeToObject(this.scene, this.wireframeMode);
+    if (this.wireframeMode) {
+      this.ridingAirship = false;
+      this.ridingTrain = null;
+      this.ridingStreetcar = null;
+      this.ridingWestRail = null;
+      this.ridingTruck = null;
+      this.ridingCar = null;
+      this.ridePrompt = null;
+    } else {
+      this.wireframeVerticalInput = 0;
+      this.velocity.set(0, 0, 0);
+    }
+    this.audio.playFlashlightClick();
+    this.emitTelemetryNow();
+    return this.wireframeMode;
   }
 
   private applyHighlightsState(enabled: boolean): void {
@@ -1423,6 +1458,9 @@ export class ExplorationEngine {
     this.discoveredIds.clear();
 
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    if (this.wireframeMode) {
+      this.mats.applyWireframeToObject(this.scene, true);
+    }
     this.perfMonitor.resetWarmup();
     this.emitTelemetryNow();
   }
@@ -2132,7 +2170,13 @@ export class ExplorationEngine {
     const stickMag = Math.hypot(this.touchMoveX, this.touchMoveY);
     const isBrisk =
       Boolean(this.keys['ShiftLeft'] || this.keys['ShiftRight']) || stickMag > 0.85;
-    const maxSpeed = isBrisk ? 9.2 : 5.4;
+    const maxSpeed = this.wireframeMode
+      ? isBrisk
+        ? 24.0
+        : 11.0
+      : isBrisk
+        ? 9.2
+        : 5.4;
 
     _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
     _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
@@ -2148,6 +2192,27 @@ export class ExplorationEngine {
     const targetVz = _moveDir.z * maxSpeed;
     this.velocity.x = THREE.MathUtils.damp(this.velocity.x, targetVx, 10, delta);
     this.velocity.z = THREE.MathUtils.damp(this.velocity.z, targetVz, 10, delta);
+
+    if (this.wireframeMode) {
+      const keyVert =
+        Number(Boolean(this.keys['Space'] || this.keys['PageUp'] || this.keys['KeyR'])) -
+        Number(
+          Boolean(
+            this.keys['KeyC'] ||
+              this.keys['KeyQ'] ||
+              this.keys['PageDown'] ||
+              this.keys['ControlLeft']
+          )
+        );
+      const moveVert = THREE.MathUtils.clamp(keyVert + this.wireframeVerticalInput, -1, 1);
+      const vertSpeed = isBrisk ? 18.0 : 8.5;
+      this.velocity.y = THREE.MathUtils.damp(this.velocity.y, moveVert * vertSpeed, 10, delta);
+      this.playerPos.x += this.velocity.x * delta;
+      this.playerPos.y += this.velocity.y * delta;
+      this.playerPos.z += this.velocity.z * delta;
+      this.ridePrompt = null;
+      return 0;
+    }
 
     if (this.ridingAirship) {
       const rideState = this.zeppelins.resolveFlagshipMovement(
@@ -4527,6 +4592,7 @@ export class ExplorationEngine {
       highlightsEnabled: this.perfMonitor.isHighlightsEnabled(),
       highlightsMode: this.perfMonitor.getHighlightsMode(),
       waterShaderMode: this.waterShaderMode,
+      wireframeMode: this.wireframeMode,
       fountainParticleScale: this.perfMonitor.getFountainParticleScale(),
       fps: Math.round(this.perfMonitor.getFps()),
       frameTimeMs: this.perfMonitor.getFrameTimeMs(),
@@ -4969,7 +5035,7 @@ export class ExplorationEngine {
       this.flashlightLevel = 0;
     }
 
-    if (this.shadowVolumesOn) {
+    if (this.shadowVolumesOn && !this.wireframeMode) {
       this.flashlight.intensity = 0;
       this.playerFlashlightData.origin.copy(_handPos);
       this.playerFlashlightData.direction.copy(_handDir);
@@ -4998,11 +5064,9 @@ export class ExplorationEngine {
     this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
 
     // Update underground Subway Trains & spatial audio (hide monorails when player is inside a hotel)
-    const insideHotel = this.city.isInsideHotelAt(
-      this.playerPos.x,
-      this.playerPos.y,
-      this.playerPos.z
-    );
+    const insideHotel =
+      !this.wireframeMode &&
+      this.city.isInsideHotelAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
     const trainStatus = this.subwayTrains.update(
       elapsed,
       this.playerPos,
@@ -5388,7 +5452,7 @@ export class ExplorationEngine {
       this.emitTelemetryNow();
     }
 
-    if (this.shadowVolumesOn) {
+    if (this.shadowVolumesOn && !this.wireframeMode) {
       if (isolatedInClosedHotel) {
         this.searchlightScratch.length = 0;
         this.airshipLightScratch.length = 0;

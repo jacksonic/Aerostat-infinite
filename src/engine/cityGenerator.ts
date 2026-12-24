@@ -795,6 +795,9 @@ export function createCityGenerator(
         needed.add(key);
         if (!activeBlocks.has(key)) {
           const rec = createBlock(bx, bz);
+          if (mats.isWireframeEnabled()) {
+            mats.applyWireframeToObject(rec.group, true);
+          }
           expandBlockBoundsToContents(rec);
           activeBlocks.set(key, rec);
           rootGroup.add(rec.group);
@@ -1048,9 +1051,10 @@ export function createCityGenerator(
     const py = playerPos.y;
     const pz = playerPos.z;
     const playerOpenAir = isOpenAirAt(px, py, pz);
-    const playerInsideHotel = isInsideHotelAt(px, py, pz);
+    const wireframeActive = mats.isWireframeEnabled();
+    const playerInsideHotel = wireframeActive ? false : isInsideHotelAt(px, py, pz);
     lastPlayerInsideHotel = playerInsideHotel;
-    const closedHotelRec = findClosedHotelContaining(px, py, pz);
+    const closedHotelRec = wireframeActive ? null : findClosedHotelContaining(px, py, pz);
     lastClosedHotelKey = closedHotelRec ? closedHotelRec.key : null;
 
     // When the player is inside a hotel and its doors are closed, render ONLY that hotel's interior
