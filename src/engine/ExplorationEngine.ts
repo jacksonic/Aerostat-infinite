@@ -203,6 +203,7 @@ const _targetHemiSky = new THREE.Color();
 const _targetHemiGround = new THREE.Color();
 const _targetKeyColor = new THREE.Color();
 const _targetRimColor = new THREE.Color();
+const EMPTY_AIRSHIP_GROUPS: THREE.Group[] = [];
 const _dustDrawSize = new THREE.Vector2();
 
 const LIGHT_POOL_SIZE = 16;
@@ -4873,6 +4874,15 @@ export class ExplorationEngine {
       elapsed
     );
     this.city.cullBlocks(_frustum, this.playerPos, elapsed);
+    const closedHotelKey = this.city.getActiveClosedHotelKey();
+    const isolatedInClosedHotel = closedHotelKey !== null;
+    this.moonSky.group.visible = !isolatedInClosedHotel;
+    this.zeppelins.group.visible = !isolatedInClosedHotel;
+    this.subwayTrains.group.visible = !isolatedInClosedHotel;
+    this.streetcars.group.visible = !isolatedInClosedHotel;
+    this.drivingTrucks.group.visible = !isolatedInClosedHotel;
+    this.drivingCars.group.visible = !isolatedInClosedHotel;
+    this.dustPoints.visible = !isolatedInClosedHotel;
     this.city.updateGreenYardSignals(this.subwayTrains.getGreenYardSimulation());
 
     if (this.isExploring && !this.isPausedByModal) {
@@ -5262,112 +5272,116 @@ export class ExplorationEngine {
     const windVz = Math.sin(windAngle) * windSpeed;
     const trainWinds = this.subwayTrains.getActiveTrainWinds();
 
-    const dustCenter = this.isExploring ? this.playerPos : this.camera.position;
-    const cx = dustCenter.x;
-    const cy = dustCenter.y;
-    const cz = dustCenter.z;
-    const posAttr = this.dustPoints.geometry.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < posAttr.count; i++) {
-      let px =
-        cx +
-        ((((this.dustBaseOffsets[i * 3] - cx + DUST_HALF_X) % DUST_SPAN_X) + DUST_SPAN_X) %
-          DUST_SPAN_X) -
-        DUST_HALF_X;
-      let py =
-        cy +
-        ((((this.dustBaseOffsets[i * 3 + 1] - cy + DUST_HALF_Y) % DUST_SPAN_Y) + DUST_SPAN_Y) %
-          DUST_SPAN_Y) -
-        DUST_HALF_Y;
-      let pz =
-        cz +
-        ((((this.dustBaseOffsets[i * 3 + 2] - cz + DUST_HALF_Z) % DUST_SPAN_Z) + DUST_SPAN_Z) %
-          DUST_SPAN_Z) -
-        DUST_HALF_Z;
+    if (!isolatedInClosedHotel) {
+      const dustCenter = this.isExploring ? this.playerPos : this.camera.position;
+      const cx = dustCenter.x;
+      const cy = dustCenter.y;
+      const cz = dustCenter.z;
+      const posAttr = this.dustPoints.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < posAttr.count; i++) {
+        let px =
+          cx +
+          ((((this.dustBaseOffsets[i * 3] - cx + DUST_HALF_X) % DUST_SPAN_X) + DUST_SPAN_X) %
+            DUST_SPAN_X) -
+          DUST_HALF_X;
+        let py =
+          cy +
+          ((((this.dustBaseOffsets[i * 3 + 1] - cy + DUST_HALF_Y) % DUST_SPAN_Y) + DUST_SPAN_Y) %
+            DUST_SPAN_Y) -
+          DUST_HALF_Y;
+        let pz =
+          cz +
+          ((((this.dustBaseOffsets[i * 3 + 2] - cz + DUST_HALF_Z) % DUST_SPAN_Z) + DUST_SPAN_Z) %
+            DUST_SPAN_Z) -
+          DUST_HALF_Z;
 
-      const speedScale = 0.8 + ((i * 37) % 11) * 0.04;
-      const aboveGround = THREE.MathUtils.smoothstep(py, -1.6, 0.2);
-      const airFactor = 0.06 + 0.94 * aboveGround;
-      let vx = (windVx * airFactor + Math.sin(elapsed * 0.35 + i * 1.73) * 0.09) * speedScale;
-      let vy = (windVy * airFactor + Math.sin(elapsed * 0.28 + i * 2.41) * 0.04) * speedScale;
-      let vz = (windVz * airFactor + Math.cos(elapsed * 0.31 + i * 1.19) * 0.09) * speedScale;
+        const speedScale = 0.8 + ((i * 37) % 11) * 0.04;
+        const aboveGround = THREE.MathUtils.smoothstep(py, -1.6, 0.2);
+        const airFactor = 0.06 + 0.94 * aboveGround;
+        let vx = (windVx * airFactor + Math.sin(elapsed * 0.35 + i * 1.73) * 0.09) * speedScale;
+        let vy = (windVy * airFactor + Math.sin(elapsed * 0.28 + i * 2.41) * 0.04) * speedScale;
+        let vz = (windVz * airFactor + Math.cos(elapsed * 0.31 + i * 1.19) * 0.09) * speedScale;
 
-      if (trainWinds.length > 0 && (py < 0.2 || py > 8.0)) {
-        for (let t = 0; t < trainWinds.length; t++) {
-          const tw = trainWinds[t];
-          const yFactor = 1 - THREE.MathUtils.smoothstep(Math.abs(py - tw.y), 2.2, 4.4);
-          if (yFactor <= 0.001) continue;
-          const dx = px - tw.x;
-          const dz = pz - tw.z;
-          const along = dx * tw.fwdX + dz * tw.fwdZ;
-          const lat = -dx * tw.fwdZ + dz * tw.fwdX;
-          let alongFactor = 0;
-          if (along >= -22 && along <= 22) {
-            alongFactor = 1;
-          } else if (along > 22 && along < 48) {
-            alongFactor = 1 - THREE.MathUtils.smoothstep(along, 22, 48);
-          } else if (along < -22 && along > -54) {
-            alongFactor = 1 - THREE.MathUtils.smoothstep(-along, 22, 54);
-          }
-          if (alongFactor <= 0.001) continue;
-          const latFactor = 1 - THREE.MathUtils.smoothstep(Math.abs(lat), 1.6, 13.5);
-          const strength = tw.speedNorm * alongFactor * latFactor * yFactor;
-          if (strength > 0.001) {
-            const gust = strength * 12.0 * speedScale;
-            vx += tw.fwdX * gust;
-            vz += tw.fwdZ * gust;
-            vy += Math.sin(elapsed * 5.2 + i * 2.1) * 1.2 * strength;
+        if (trainWinds.length > 0 && (py < 0.2 || py > 8.0)) {
+          for (let t = 0; t < trainWinds.length; t++) {
+            const tw = trainWinds[t];
+            const yFactor = 1 - THREE.MathUtils.smoothstep(Math.abs(py - tw.y), 2.2, 4.4);
+            if (yFactor <= 0.001) continue;
+            const dx = px - tw.x;
+            const dz = pz - tw.z;
+            const along = dx * tw.fwdX + dz * tw.fwdZ;
+            const lat = -dx * tw.fwdZ + dz * tw.fwdX;
+            let alongFactor = 0;
+            if (along >= -22 && along <= 22) {
+              alongFactor = 1;
+            } else if (along > 22 && along < 48) {
+              alongFactor = 1 - THREE.MathUtils.smoothstep(along, 22, 48);
+            } else if (along < -22 && along > -54) {
+              alongFactor = 1 - THREE.MathUtils.smoothstep(-along, 22, 54);
+            }
+            if (alongFactor <= 0.001) continue;
+            const latFactor = 1 - THREE.MathUtils.smoothstep(Math.abs(lat), 1.6, 13.5);
+            const strength = tw.speedNorm * alongFactor * latFactor * yFactor;
+            if (strength > 0.001) {
+              const gust = strength * 12.0 * speedScale;
+              vx += tw.fwdX * gust;
+              vz += tw.fwdZ * gust;
+              vy += Math.sin(elapsed * 5.2 + i * 2.1) * 1.2 * strength;
+            }
           }
         }
+
+        px += vx * delta;
+        py += vy * delta;
+        pz += vz * delta;
+
+        px =
+          cx +
+          ((((px - cx + DUST_HALF_X) % DUST_SPAN_X) + DUST_SPAN_X) % DUST_SPAN_X) -
+          DUST_HALF_X;
+        py =
+          cy +
+          ((((py - cy + DUST_HALF_Y) % DUST_SPAN_Y) + DUST_SPAN_Y) % DUST_SPAN_Y) -
+          DUST_HALF_Y;
+        pz =
+          cz +
+          ((((pz - cz + DUST_HALF_Z) % DUST_SPAN_Z) + DUST_SPAN_Z) % DUST_SPAN_Z) -
+          DUST_HALF_Z;
+
+        this.dustBaseOffsets[i * 3] = px;
+        this.dustBaseOffsets[i * 3 + 1] = py;
+        this.dustBaseOffsets[i * 3 + 2] = pz;
+        posAttr.setXYZ(i, px, py, pz);
       }
-
-      px += vx * delta;
-      py += vy * delta;
-      pz += vz * delta;
-
-      px =
-        cx +
-        ((((px - cx + DUST_HALF_X) % DUST_SPAN_X) + DUST_SPAN_X) % DUST_SPAN_X) -
-        DUST_HALF_X;
-      py =
-        cy +
-        ((((py - cy + DUST_HALF_Y) % DUST_SPAN_Y) + DUST_SPAN_Y) % DUST_SPAN_Y) -
-        DUST_HALF_Y;
-      pz =
-        cz +
-        ((((pz - cz + DUST_HALF_Z) % DUST_SPAN_Z) + DUST_SPAN_Z) % DUST_SPAN_Z) -
-        DUST_HALF_Z;
-
-      this.dustBaseOffsets[i * 3] = px;
-      this.dustBaseOffsets[i * 3 + 1] = py;
-      this.dustBaseOffsets[i * 3 + 2] = pz;
-      posAttr.setXYZ(i, px, py, pz);
+      posAttr.needsUpdate = true;
+      this.renderer.getDrawingBufferSize(_dustDrawSize);
+      this.dustMat.uniforms.uPointScale.value = _dustDrawSize.y * 0.5;
+      this.dustMat.uniforms.uCenterPos.value.set(cx, cy, cz);
     }
-    posAttr.needsUpdate = true;
-    this.renderer.getDrawingBufferSize(_dustDrawSize);
-    this.dustMat.uniforms.uPointScale.value = _dustDrawSize.y * 0.5;
-    this.dustMat.uniforms.uCenterPos.value.set(cx, cy, cz);
 
     this.updateAtmosphere(delta);
-    const fountainFogColor =
-      this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.color : _targetSkyColor;
-    const fountainFogDensity =
-      this.scene.fog instanceof THREE.FogExp2
-        ? this.scene.fog.density
-        : PRESETS[this.currentPreset].fogDensity;
-    this.city.updateFountainParticles(
-      elapsed,
-      _dustDrawSize.y * 0.5,
-      this.camera.position,
-      fountainFogColor,
-      fountainFogDensity,
-      this.perfMonitor.isHighlightsEnabled()
-    );
-    this.moonSky.update(
-      elapsed,
-      this.camera.position,
-      this.scene.background instanceof THREE.Color ? this.scene.background : _targetSkyColor,
-      this.keyLight.color
-    );
+    if (!isolatedInClosedHotel) {
+      const fountainFogColor =
+        this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.color : _targetSkyColor;
+      const fountainFogDensity =
+        this.scene.fog instanceof THREE.FogExp2
+          ? this.scene.fog.density
+          : PRESETS[this.currentPreset].fogDensity;
+      this.city.updateFountainParticles(
+        elapsed,
+        _dustDrawSize.y * 0.5,
+        this.camera.position,
+        fountainFogColor,
+        fountainFogDensity,
+        this.perfMonitor.isHighlightsEnabled()
+      );
+      this.moonSky.update(
+        elapsed,
+        this.camera.position,
+        this.scene.background instanceof THREE.Color ? this.scene.background : _targetSkyColor,
+        this.keyLight.color
+      );
+    }
 
     if (elapsed - this.lastTelemetryTime > 0.12) {
       this.lastTelemetryTime = elapsed;
@@ -5375,17 +5389,23 @@ export class ExplorationEngine {
     }
 
     if (this.shadowVolumesOn) {
-      this.zeppelins.getSearchlights(this.searchlightScratch);
-      this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
-      if (
-        this.ridingAirship ||
-        this.camera.position.distanceToSquared(this.flagshipWorldPosScratch) < 75 * 75
-      ) {
-        this.zeppelins.getAirshipLights(this.airshipLightScratch);
-      } else {
+      if (isolatedInClosedHotel) {
+        this.searchlightScratch.length = 0;
         this.airshipLightScratch.length = 0;
+      } else {
+        this.zeppelins.getSearchlights(this.searchlightScratch);
+        this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
+        if (
+          this.ridingAirship ||
+          this.camera.position.distanceToSquared(this.flagshipWorldPosScratch) < 75 * 75
+        ) {
+          this.zeppelins.getAirshipLights(this.airshipLightScratch);
+        } else {
+          this.airshipLightScratch.length = 0;
+        }
       }
-      const nearSubwayGarden = this.city.isNearSubwayGarden(this.playerPos.x, this.playerPos.z);
+      const nearSubwayGarden =
+        !isolatedInClosedHotel && this.city.isNearSubwayGarden(this.playerPos.x, this.playerPos.z);
       const nearMonorail = !insideHotel && this.city.isNearMonorail(this.playerPos.x, this.playerPos.z);
       const nearGreenYard = !insideHotel && this.city.isNearGreenYard(this.playerPos.x, this.playerPos.z);
       const nearRedYard = !insideHotel && this.city.isNearRedYard(this.playerPos.x, this.playerPos.z);
@@ -5394,11 +5414,15 @@ export class ExplorationEngine {
         this.hotelInteriorLightScratch.length = 0;
         this.shoreLightScratch.length = 0;
       } else {
-        this.city.getVisibleCarHeadlights(
-          this.camera.position,
-          _frustum,
-          this.carHeadlightScratch
-        );
+        if (!isolatedInClosedHotel) {
+          this.city.getVisibleCarHeadlights(
+            this.camera.position,
+            _frustum,
+            this.carHeadlightScratch
+          );
+        } else {
+          this.carHeadlightScratch.length = 0;
+        }
         if (!insideHotel) {
           this.city.getVisibleShoreLights(
             this.camera.position,
@@ -5722,14 +5746,15 @@ export class ExplorationEngine {
         playerY: this.playerPos.y,
         openAirFactor: playerOpenAirFactor,
         showGardenTrains:
-          nearSubwayGarden ||
-          nearMonorail ||
-          nearGreenYard ||
-          nearRedYard ||
-          hasVisibleStreetcars ||
-          hasVisibleWestRail ||
-          hasVisibleTrucks ||
-          hasVisibleCars,
+          !isolatedInClosedHotel &&
+          (nearSubwayGarden ||
+            nearMonorail ||
+            nearGreenYard ||
+            nearRedYard ||
+            hasVisibleStreetcars ||
+            hasVisibleWestRail ||
+            hasVisibleTrucks ||
+            hasVisibleCars),
         shadowTintHex: p.shadowTint,
         shadowOpacity: p.shadowOpacity,
         fogDensity,
@@ -5747,7 +5772,7 @@ export class ExplorationEngine {
         surfaceOccluders: this.city.getSurfaceOccluders(),
         undergroundOccluders: this.city.getUndergroundOccluders(),
         interiorOccluders: this.city.getVisibleHotelInteriorOccluders(),
-        airshipGroups: this.airshipGroups,
+        airshipGroups: isolatedInClosedHotel ? EMPTY_AIRSHIP_GROUPS : this.airshipGroups,
         hotelDoors: this.city.getVisibleHotelDoors(),
         appendDynamicTrainOccluders: this.appendCombinedTrainOccluders,
         appendDirectionalTrainOccluders: this.appendCombinedDirectionalTrainOccluders,
@@ -5786,6 +5811,7 @@ export class ExplorationEngine {
       const pz = this.playerPos.z;
       const playerOpenAir = this.city.isOpenAirAt(px, py, pz);
       const playerInsideHotel = this.city.isInsideHotelAt(px, py, pz);
+      const closedHotelKey = this.city.getActiveClosedHotelKey();
       const inSubway = !playerOpenAir || py < 0.15;
       const deepSubway = !playerOpenAir && py < -2.2;
       const maxPhaseInDistSq = LIGHT_PHASE_IN_DIST * LIGHT_PHASE_IN_DIST;
@@ -5795,6 +5821,7 @@ export class ExplorationEngine {
       for (let i = 0; i < anchors.length; i++) {
         const a = anchors[i];
         if (a.baseIntensity <= 0.005) continue;
+        if (closedHotelKey !== null && a.hotelKey !== closedHotelKey) continue;
         if (playerInsideHotel && a.isMonorailLight) continue;
         if (this.shadowVolumesOn && a.isShoreLight && a.hasConeShadow) continue;
         const dx = a.worldPos.x - px;

@@ -376,6 +376,7 @@ export interface CityBlockRecord {
   group: THREE.Group;
   surfaceGroup: THREE.Group;
   undergroundGroup?: THREE.Group;
+  hotelShellGroup?: THREE.Group;
   hotelInteriorGroup?: THREE.Group;
   boundingBox: THREE.Box3;
   colliders: CollisionBox[];

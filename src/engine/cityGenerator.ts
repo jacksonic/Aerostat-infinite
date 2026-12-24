@@ -181,6 +181,7 @@ export interface CityGenerator {
   getOpenPlazas: () => Array<{ x: number, z: number }>;
   isHotelInteriorVisible: (hotelKey: string) => boolean;
   isInsideHotelAt: (x: number, y: number, z: number) => boolean;
+  getActiveClosedHotelKey: () => string | null;
   getChurchOrganAudioStatus: (
     playerPos: THREE.Vector3,
     playerYaw: number,
@@ -945,6 +946,8 @@ export function createCityGenerator(
     Math.abs(z - RED_YARD_ROW_Z) <= 135;
 
   let lastPlayerInsideHotel = false;
+  let lastClosedHotelKey: string | null = null;
+  const HOTEL_DOOR_CLOSED_EPS = 0.004;
 
   const isInsideHotelAt = (px: number, py: number, pz: number): boolean => {
     if (py < -1.5) return false;
@@ -954,12 +957,33 @@ export function createCityGenerator(
     const maxY = (hi.ceilY ?? 22.5) + 1.0;
     if (py > maxY) return false;
     const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
-    const minX = (hi.minX ?? -13.0) - 0.6;
-    const maxX = (hi.maxX ?? 13.0) + 0.6;
-    const minZ = (hi.minZ ?? -13.5) - 0.6;
-    const maxZ = (hi.maxZ ?? 17.4) + 0.4;
+    const minX = (hi.minX ?? -16.8) - 0.2;
+    const maxX = (hi.maxX ?? 16.8) + 0.2;
+    const minZ = (hi.minZ ?? -15.6) - 0.2;
+    const maxZ = 17.25;
     if (lx < minX || lx > maxX || lz < minZ || lz > maxZ) return false;
     return true;
+  };
+
+  const findClosedHotelContaining = (
+    px: number,
+    py: number,
+    pz: number
+  ): CityBlockRecord | null => {
+    if (py < -1.5) return null;
+    const rec = getBlockAt(px, pz);
+    if (!rec || rec.kind !== 'hotel' || !rec.hotelInterior) return null;
+    const hi = rec.hotelInterior;
+    if (hi.doorOpenAmount > HOTEL_DOOR_CLOSED_EPS) return null;
+    const maxY = (hi.ceilY ?? 22.5) + 1.0;
+    if (py > maxY) return null;
+    const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
+    const minX = (hi.minX ?? -16.8) - 0.2;
+    const maxX = (hi.maxX ?? 16.8) + 0.2;
+    const minZ = (hi.minZ ?? -15.6) - 0.2;
+    const maxZ = 17.25;
+    if (lx < minX || lx > maxX || lz < minZ || lz > maxZ) return null;
+    return rec;
   };
 
   const getHotelLocationInfo = (
@@ -1026,6 +1050,66 @@ export function createCityGenerator(
     const playerOpenAir = isOpenAirAt(px, py, pz);
     const playerInsideHotel = isInsideHotelAt(px, py, pz);
     lastPlayerInsideHotel = playerInsideHotel;
+    const closedHotelRec = findClosedHotelContaining(px, py, pz);
+    lastClosedHotelKey = closedHotelRec ? closedHotelRec.key : null;
+
+    // When the player is inside a hotel and its doors are closed, render ONLY that hotel's interior
+    // (plus its enclosing structural shell & closed entrance doors) and hide every other block & harbor structure.
+    if (closedHotelRec) {
+      titanicHarbor.group.visible = false;
+      titanicHarbor.shadowVolumeMesh.visible = false;
+      titanicHarbor.interiorShadowVolumeMesh.visible = false;
+      for (let i = 0; i < cachedBlocks.length; i++) {
+        const rec = cachedBlocks[i];
+        const isCurrentHotel = rec === closedHotelRec;
+        rec.group.visible = isCurrentHotel;
+        rec.surfaceGroup.visible = false;
+        if (rec.hotelShellGroup) {
+          rec.hotelShellGroup.visible = isCurrentHotel;
+        }
+        if (rec.hotelInteriorGroup) {
+          rec.hotelInteriorGroup.visible = isCurrentHotel;
+        }
+        if (rec.hotelInterior) {
+          rec.hotelInterior.isVisible = isCurrentHotel;
+        }
+        if (rec.hotelInteriorShadowMesh) {
+          rec.hotelInteriorShadowMesh.visible = isCurrentHotel;
+        }
+        if (rec.shadowVolumeMesh) {
+          rec.shadowVolumeMesh.visible = false;
+        }
+        if (rec.monorailGroup) {
+          rec.monorailGroup.visible = false;
+        }
+        if (rec.monorailShadowMesh) {
+          rec.monorailShadowMesh.visible = false;
+        }
+        if (rec.streetcarShadowMesh) {
+          rec.streetcarShadowMesh.visible = false;
+        }
+        if (rec.westRailShadowMesh) {
+          rec.westRailShadowMesh.visible = false;
+        }
+        if (rec.cargoShipGroup) {
+          rec.cargoShipGroup.visible = false;
+        }
+        if (rec.cargoShipShadowMesh) {
+          rec.cargoShipShadowMesh.visible = false;
+        }
+        if (rec.undergroundGroup) {
+          rec.undergroundGroup.visible = false;
+        }
+        if (rec.subwayStation) {
+          rec.subwayStation.isUndergroundVisible = false;
+        }
+        if (rec.blueStation) {
+          rec.blueStation.isUndergroundVisible = false;
+        }
+      }
+      return;
+    }
+
     const playerDiagU = (px + pz) * Math.SQRT1_2;
     const playerDiagV = (-px + pz) * Math.SQRT1_2;
     titanicHarbor.update(playerPos, true, elapsed);
@@ -1134,6 +1218,9 @@ export function createCityGenerator(
 
       if (inView) {
         rec.surfaceGroup.visible = surfaceVisible;
+        if (rec.hotelShellGroup) {
+          rec.hotelShellGroup.visible = surfaceVisible;
+        }
         if (rec.cargoShipGroup) {
           rec.cargoShipGroup.visible = cargoShipsVisible && surfaceVisible;
         }
@@ -1160,14 +1247,13 @@ export function createCityGenerator(
             showInterior = py >= -12.5 && distSq < 130 * 130;
           } else if (py >= -1.5 && py <= hiMaxY && distSq < 52 * 52) {
             const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
-            const hMinX = (hi.minX ?? -13.0) - 0.6;
-            const hMaxX = (hi.maxX ?? 13.0) + 0.6;
-            const hMinZ = (hi.minZ ?? -13.5) - 0.6;
-            const hMaxZ = (hi.maxZ ?? 18.2) + 0.8;
-            const insideHotel = lx >= hMinX && lx <= hMaxX && lz >= hMinZ && lz <= hMaxZ;
-            const approachingDoor = py <= 6.2 && Math.hypot(lx, lz - 17.3) <= 8.8;
-            const doorStillOpen = hi.doorOpenAmount > 0.015;
-            showInterior = insideHotel || approachingDoor || doorStillOpen;
+            const hMinX = (hi.minX ?? -16.8) - 0.2;
+            const hMaxX = (hi.maxX ?? 16.8) + 0.2;
+            const hMinZ = (hi.minZ ?? -15.6) - 0.2;
+            const insideHotel = lx >= hMinX && lx <= hMaxX && lz >= hMinZ && lz <= 17.25;
+            const doorOpen = hi.doorOpenAmount > HOTEL_DOOR_CLOSED_EPS;
+            // Don't render hotel interior or lights when doors are closed and player is not inside
+            showInterior = insideHotel || doorOpen;
           }
           rec.hotelInteriorGroup.visible = showInterior;
           hi.isVisible = showInterior;
@@ -2040,6 +2126,9 @@ export function createCityGenerator(
   const getSkyObstacles = (): CollisionBox[] => cachedSkyObstacles;
   const getOpenPlazas = (): Array<{ x: number; z: number }> => cachedOpenPlazas;
   const isHotelInteriorVisible = (hotelKey: string): boolean => {
+    if (lastClosedHotelKey !== null) {
+      return hotelKey === lastClosedHotelKey;
+    }
     if (hotelKey === 'titanic_interior') {
       return titanicHarbor.isInteriorVisible();
     }
@@ -2147,7 +2236,10 @@ export function createCityGenerator(
       const rec = cachedBlocks[i];
       const hi = rec.hotelInterior;
       if (!hi || !hi.leftDoorPivot || !hi.rightDoorPivot) continue;
-      const visible = Boolean(rec.group.visible && rec.surfaceGroup.visible);
+      const visible = Boolean(
+        rec.group.visible &&
+          (rec.surfaceGroup.visible || rec.hotelShellGroup?.visible || hi.isVisible)
+      );
       let entry: DynamicHotelDoorState;
       if (idx < cachedDoorStates.length) {
         entry = cachedDoorStates[idx];
@@ -2190,6 +2282,7 @@ export function createCityGenerator(
   const getSurfaceOccluders = (): StaticOccluderRecord[] => cachedSurfaceOccluders;
   const getUndergroundOccluders = (): StaticOccluderRecord[] => {
     cachedVisibleUgOccluders.length = 0;
+    if (lastClosedHotelKey !== null) return cachedVisibleUgOccluders;
     for (let i = 0; i < cachedBlocks.length; i++) {
       const rec = cachedBlocks[i];
       if (!rec.undergroundGroup?.visible || !rec.undergroundOccluders) continue;
@@ -2203,6 +2296,7 @@ export function createCityGenerator(
   const cachedVisibleTunnelLights: ConeLightData[] = [];
   const getVisibleTunnelLights = (): ConeLightData[] => {
     cachedVisibleTunnelLights.length = 0;
+    if (lastClosedHotelKey !== null) return cachedVisibleTunnelLights;
     for (let i = 0; i < cachedBlocks.length; i++) {
       const rec = cachedBlocks[i];
       if (!rec.undergroundGroup?.visible) continue;
@@ -2223,7 +2317,7 @@ export function createCityGenerator(
   };
   const getVisibleHotelInteriorOccluders = (): StaticOccluderRecord[] => {
     cachedInteriorOccluders.length = 0;
-    if (titanicHarbor.isInteriorVisible()) {
+    if (lastClosedHotelKey === null && titanicHarbor.isInteriorVisible()) {
       for (let j = 0; j < titanicHarbor.interiorOccluders.length; j++) {
         cachedInteriorOccluders.push(titanicHarbor.interiorOccluders[j]);
       }
@@ -2240,7 +2334,7 @@ export function createCityGenerator(
 
   const getVisibleHotelInteriorLights = (out: ConeLightData[]): void => {
     out.length = 0;
-    if (titanicHarbor.isInteriorVisible()) {
+    if (lastClosedHotelKey === null && titanicHarbor.isInteriorVisible()) {
       for (let j = 0; j < titanicHarbor.interiorLights.length; j++) {
         if (titanicHarbor.interiorLights[j].intensity > 0.005) {
           out.push(titanicHarbor.interiorLights[j]);
@@ -2553,6 +2647,7 @@ export function createCityGenerator(
     getOpenPlazas,
     isHotelInteriorVisible,
     isInsideHotelAt,
+    getActiveClosedHotelKey: () => lastClosedHotelKey,
     getChurchOrganAudioStatus,
     getHotelLocationInfo,
     getStreetcarNetwork: () => streetcarNetwork,

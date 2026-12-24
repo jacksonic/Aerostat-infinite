@@ -1743,6 +1743,9 @@ export function createHotelGenerator(
     const surfaceGroup = new THREE.Group();
     blockGroup.add(surfaceGroup);
 
+    const hotelShellGroup = new THREE.Group();
+    blockGroup.add(hotelShellGroup);
+
     const hotelInteriorGroup = new THREE.Group();
     hotelInteriorGroup.visible = false;
     blockGroup.add(hotelInteriorGroup);
@@ -1759,6 +1762,10 @@ export function createHotelGenerator(
     const localRotGroup = new THREE.Group();
     localRotGroup.rotation.y = rotSteps * (Math.PI / 2);
     surfaceGroup.add(localRotGroup);
+
+    const localShellRotGroup = new THREE.Group();
+    localShellRotGroup.rotation.y = rotSteps * (Math.PI / 2);
+    hotelShellGroup.add(localShellRotGroup);
 
     const localInteriorRotGroup = new THREE.Group();
     localInteriorRotGroup.rotation.y = rotSteps * (Math.PI / 2);
@@ -1800,7 +1807,25 @@ export function createHotelGenerator(
     );
     lobbyFloor.position.set(0, 0.18, 0.9);
     lobbyFloor.receiveShadow = true;
-    localRotGroup.add(lobbyFloor);
+    localInteriorRotGroup.add(lobbyFloor);
+
+    const hotelShellTempGroup = new THREE.Group();
+    const hotelShellTmpGeos: THREE.BufferGeometry[] = [];
+    const addShellBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 20);
+      hotelShellTmpGeos.push(geo);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(px, py, pz);
+      hotelShellTempGroup.add(mesh);
+    };
 
     const hotelExtGroup = new THREE.Group();
     const hotelExtTmpGeos: THREE.BufferGeometry[] = [];
@@ -1831,26 +1856,26 @@ export function createHotelGenerator(
     };
 
     // Ground floor hollow outer perimeter walls (inner cavity: x ∈ [-16.8, +16.8], z ∈ [-15.8, +16.6]!)
-    addExtBox(2.2, groundH, 36, -17.9, groundH / 2, 0, facadeMat);
+    addShellBox(2.2, groundH, 36, -17.9, groundH / 2, 0, facadeMat);
     pushWallCollider(-17.9, 0, 1.1, 18, ceilY + 2);
 
-    addExtBox(2.2, groundH, 36, 17.9, groundH / 2, 0, facadeMat);
+    addShellBox(2.2, groundH, 36, 17.9, groundH / 2, 0, facadeMat);
     pushWallCollider(17.9, 0, 1.1, 18, ceilY + 2);
 
-    addExtBox(33.6, groundH, 2.2, 0, groundH / 2, -16.9, facadeMat);
+    addShellBox(33.6, groundH, 2.2, 0, groundH / 2, -16.9, facadeMat);
     pushWallCollider(0, -16.9, 16.8, 1.1, ceilY + 2);
 
     // Front ground facade flanking the 6.0m brass entrance doors
-    addExtBox(13.8, groundH, 1.4, -10.0, groundH / 2, 17.3, facadeMat);
+    addShellBox(13.8, groundH, 1.4, -10.0, groundH / 2, 17.3, facadeMat);
     pushWallCollider(-10.0, 17.3, 6.9, 0.75, ceilY + 2);
 
-    addExtBox(13.8, groundH, 1.4, 10.0, groundH / 2, 17.3, facadeMat);
+    addShellBox(13.8, groundH, 1.4, 10.0, groundH / 2, 17.3, facadeMat);
     pushWallCollider(10.0, 17.3, 6.9, 0.75, ceilY + 2);
 
     // Upper facade seal across front wall above ground entrance lintel (Floors 2 .. numFloors)
     pushWallCollider(0, 16.4, 16.8, 0.75, ceilY + 2, 5.2);
 
-    addExtBox(6.6, 1.2, 1.5, 0, 5.8, 17.3, facadeMat);
+    addShellBox(6.6, 1.2, 1.5, 0, 5.8, 17.3, facadeMat);
 
     appendBuildingExteriorDetails(hotelExtGroup, hotelExtTmpGeos, {
       x: 0,
@@ -1873,7 +1898,7 @@ export function createHotelGenerator(
     jambL.position.set(-3.1, 2.7, 17.3);
     const jambR = jambL.clone();
     jambR.position.x = 3.1;
-    localRotGroup.add(jambL, jambR);
+    localShellRotGroup.add(jambL, jambR);
 
     const canopy = new THREE.Mesh(
       new THREE.BoxGeometry(11.6, 0.55, 4.8),
@@ -1925,13 +1950,13 @@ export function createHotelGenerator(
     deskBase.position.set(-11.2, 0.72, 5.2);
     const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.14, 6.9), mats.agedBrass);
     deskTop.position.set(-11.2, 1.34, 5.2);
-    localRotGroup.add(deskBase, deskTop);
+    localInteriorRotGroup.add(deskBase, deskTop);
     colliders.push(localBoxToWorldAABB(cx, cz, rotSteps, -11.2, 5.2, 0.8, 3.45, 1.5));
 
     const lobbyLuggage = buildLuggageStack(mats);
     lobbyLuggage.position.set(5.4, 0.21, 13.8);
     lobbyLuggage.rotation.y = -0.45;
-    localRotGroup.add(lobbyLuggage);
+    localInteriorRotGroup.add(lobbyLuggage);
 
     const lobbyRubbleInfos: Array<{
       x: number;
@@ -1954,7 +1979,7 @@ export function createHotelGenerator(
       rub.scale.set(sx, sy, sz);
       rub.position.set(rx, 0.3, rz);
       rub.rotation.set(rotX, ry, rotZ);
-      localRotGroup.add(rub);
+      localInteriorRotGroup.add(rub);
       lobbyRubbleInfos.push({ x: rx, z: rz, sx, sy, sz, ry });
     }
 
@@ -1968,7 +1993,7 @@ export function createHotelGenerator(
       py: number,
       pz: number
     ) => {
-      addExtBox(bw, bh, bd, px, py, pz, facadeMat);
+      addShellBox(bw, bh, bd, px, py, pz, facadeMat);
     };
     // 1.2m-thick hollow perimeter shell enclosing interior cavity x ∈ [-16.8,+16.8], z ∈ [-15.8,+15.8]
     addTowerWall(1.2, towerH + 0.6, 34, -17.4, groundH + towerH / 2, 0);
@@ -1976,7 +2001,7 @@ export function createHotelGenerator(
     addTowerWall(33.6, towerH + 0.6, 1.2, 0, groundH + towerH / 2, -16.4);
     addTowerWall(33.6, towerH + 0.6, 1.2, 0, groundH + towerH / 2, 16.4);
     // Solid roof slab strictly ABOVE ceilY (y = ceilY + 0.7)
-    addExtBox(36, 1.0, 34, 0, groundH + towerH + 0.3, 0, facadeMat);
+    addShellBox(36, 1.0, 34, 0, groundH + towerH + 0.3, 0, facadeMat);
 
     appendBuildingExteriorDetails(hotelExtGroup, hotelExtTmpGeos, {
       x: 0,
@@ -2028,6 +2053,18 @@ export function createHotelGenerator(
       solidCornice: true,
       includeRoof: true,
     });
+
+    const hotelShellParts = bakeGroupToParts(hotelShellTempGroup, (g) => g);
+    for (let i = 0; i < hotelShellTmpGeos.length; i++) {
+      hotelShellTmpGeos[i].dispose();
+    }
+    for (let i = 0; i < hotelShellParts.length; i++) {
+      const part = hotelShellParts[i];
+      const shellMesh = new THREE.Mesh(part.geo, part.mat);
+      shellMesh.castShadow = !isSoftwareGl;
+      shellMesh.receiveShadow = true;
+      localShellRotGroup.add(shellMesh);
+    }
 
     const hotelExtParts = bakeGroupToParts(hotelExtGroup, (g) => g);
     for (let i = 0; i < hotelExtTmpGeos.length; i++) {
@@ -2182,13 +2219,14 @@ export function createHotelGenerator(
       worldArtPos,
       !onDesk,
       false,
-      lightAnchors
+      lightAnchors,
+      key
     );
     builtArt.group.position.copy(localArtPos);
-    localRotGroup.add(builtArt.group);
+    localInteriorRotGroup.add(builtArt.group);
     artifacts.push(builtArt.artifact);
 
-    const doors = buildHotelEntranceDoors(localRotGroup);
+    const doors = buildHotelEntranceDoors(localShellRotGroup);
     const doorCollider = localBoxToWorldAABB(cx, cz, rotSteps, 0, 17.3, 3.05, 0.38, 5.0, 0.0);
     colliders.push(doorCollider);
 
@@ -2510,6 +2548,7 @@ export function createHotelGenerator(
       name: hotelName,
       group: blockGroup,
       surfaceGroup,
+      hotelShellGroup,
       hotelInteriorGroup,
       boundingBox,
       colliders,
