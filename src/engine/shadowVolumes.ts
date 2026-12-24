@@ -1364,13 +1364,194 @@ void main() {
 }
 `;
 
-const BLIT_FRAG = /* glsl */ `
+const TONEMAP_LUMA_FRAG = /* glsl */ `
 uniform sampler2D tDiffuse;
+uniform float uExposure;
 varying vec2 vUv;
+
+vec3 rrtAndOdtFit(vec3 v) {
+  vec3 a = v * (v + 0.0245786) - 0.000090537;
+  vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+  return a / b;
+}
+
+vec3 acesFilmic(vec3 color) {
+  const mat3 ACESInputMat = mat3(
+    vec3(0.59719, 0.07600, 0.02840),
+    vec3(0.35458, 0.90834, 0.13383),
+    vec3(0.04823, 0.01566, 0.83777)
+  );
+  const mat3 ACESOutputMat = mat3(
+    vec3( 1.60475, -0.10208, -0.00327),
+    vec3(-0.53108,  1.10813, -0.07276),
+    vec3(-0.07367, -0.00605,  1.07602)
+  );
+  color *= uExposure / 0.6;
+  color = ACESInputMat * color;
+  color = rrtAndOdtFit(color);
+  color = ACESOutputMat * color;
+  return clamp(color, 0.0, 1.0);
+}
+
+vec3 linearToSrgb(vec3 c) {
+  return mix(
+    pow(c, vec3(0.41666)) * 1.055 - vec3(0.055),
+    c * 12.92,
+    vec3(lessThanEqual(c, vec3(0.0031308)))
+  );
+}
+
 void main() {
-  gl_FragColor = texture2D(tDiffuse, vUv);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
+  vec3 hdr = max(texture2D(tDiffuse, vUv).rgb, vec3(0.0));
+  vec3 srgb = linearToSrgb(acesFilmic(hdr));
+  float luma = dot(srgb, vec3(0.299, 0.587, 0.114));
+  gl_FragColor = vec4(srgb, luma);
+}
+`;
+
+const FXAA_FRAG = /* glsl */ `
+uniform sampler2D tDiffuse;
+uniform vec2 uTexelSize;
+varying vec2 vUv;
+
+const float FXAA_CONTRAST_THRESHOLD = 0.0312;
+const float FXAA_RELATIVE_THRESHOLD = 0.063;
+const float FXAA_SUBPIXEL_BLENDING = 0.75;
+const float FXAA_EDGE_GUESS = 8.0;
+
+float sampleLuma(vec2 uv) {
+  return texture2D(tDiffuse, uv).a;
+}
+
+float edgeStepSize(int i) {
+  if (i == 0) return 1.0;
+  if (i == 1) return 1.5;
+  if (i == 2) return 2.0;
+  if (i == 3) return 2.0;
+  if (i == 4) return 2.0;
+  return 4.0;
+}
+
+void main() {
+  vec4 center = texture2D(tDiffuse, vUv);
+  float lM = center.a;
+  float lN = sampleLuma(vUv + vec2(0.0, uTexelSize.y));
+  float lS = sampleLuma(vUv - vec2(0.0, uTexelSize.y));
+  float lE = sampleLuma(vUv + vec2(uTexelSize.x, 0.0));
+  float lW = sampleLuma(vUv - vec2(uTexelSize.x, 0.0));
+
+  float highest = max(lM, max(max(lN, lS), max(lE, lW)));
+  float lowest = min(lM, min(min(lN, lS), min(lE, lW)));
+  float contrast = highest - lowest;
+
+  if (contrast < max(FXAA_CONTRAST_THRESHOLD, FXAA_RELATIVE_THRESHOLD * highest)) {
+    gl_FragColor = vec4(center.rgb, 1.0);
+    return;
+  }
+
+  float lNE = sampleLuma(vUv + vec2(uTexelSize.x, uTexelSize.y));
+  float lNW = sampleLuma(vUv + vec2(-uTexelSize.x, uTexelSize.y));
+  float lSE = sampleLuma(vUv + vec2(uTexelSize.x, -uTexelSize.y));
+  float lSW = sampleLuma(vUv + vec2(-uTexelSize.x, -uTexelSize.y));
+
+  // Subpixel aliasing blend factor
+  float filterLuma = (2.0 * (lN + lE + lS + lW) + lNE + lNW + lSE + lSW) * (1.0 / 12.0);
+  float subpix = clamp(abs(filterLuma - lM) / contrast, 0.0, 1.0);
+  float smoothSubpix = smoothstep(0.0, 1.0, subpix);
+  float pixelBlend = smoothSubpix * smoothSubpix * FXAA_SUBPIXEL_BLENDING;
+
+  // Determine edge orientation (horizontal vs vertical)
+  float horizontal =
+    abs(lN + lS - 2.0 * lM) * 2.0 +
+    abs(lNE + lSE - 2.0 * lE) +
+    abs(lNW + lSW - 2.0 * lW);
+  float vertical =
+    abs(lE + lW - 2.0 * lM) * 2.0 +
+    abs(lNE + lNW - 2.0 * lN) +
+    abs(lSE + lSW - 2.0 * lS);
+  bool isHorizontal = horizontal >= vertical;
+
+  float pLuma = isHorizontal ? lN : lE;
+  float nLuma = isHorizontal ? lS : lW;
+  float pGradient = abs(pLuma - lM);
+  float nGradient = abs(nLuma - lM);
+
+  float pixelStep = isHorizontal ? uTexelSize.y : uTexelSize.x;
+  float oppositeLuma = pLuma;
+  float gradient = pGradient;
+  if (pGradient < nGradient) {
+    pixelStep = -pixelStep;
+    oppositeLuma = nLuma;
+    gradient = nGradient;
+  }
+
+  // Edge endpoint search in both directions along the edge
+  vec2 uvEdge = vUv;
+  vec2 edgeStep;
+  if (isHorizontal) {
+    uvEdge.y += pixelStep * 0.5;
+    edgeStep = vec2(uTexelSize.x, 0.0);
+  } else {
+    uvEdge.x += pixelStep * 0.5;
+    edgeStep = vec2(0.0, uTexelSize.y);
+  }
+
+  float edgeLuma = (lM + oppositeLuma) * 0.5;
+  float gradientThreshold = gradient * 0.25;
+
+  vec2 puv = uvEdge + edgeStep;
+  float pLumaDelta = sampleLuma(puv) - edgeLuma;
+  bool pAtEnd = abs(pLumaDelta) >= gradientThreshold;
+  for (int i = 1; i < 6; i++) {
+    if (pAtEnd) break;
+    puv += edgeStep * edgeStepSize(i);
+    pLumaDelta = sampleLuma(puv) - edgeLuma;
+    pAtEnd = abs(pLumaDelta) >= gradientThreshold;
+  }
+  if (!pAtEnd) {
+    puv += edgeStep * FXAA_EDGE_GUESS;
+  }
+
+  vec2 nuv = uvEdge - edgeStep;
+  float nLumaDelta = sampleLuma(nuv) - edgeLuma;
+  bool nAtEnd = abs(nLumaDelta) >= gradientThreshold;
+  for (int i = 1; i < 6; i++) {
+    if (nAtEnd) break;
+    nuv -= edgeStep * edgeStepSize(i);
+    nLumaDelta = sampleLuma(nuv) - edgeLuma;
+    nAtEnd = abs(nLumaDelta) >= gradientThreshold;
+  }
+  if (!nAtEnd) {
+    nuv -= edgeStep * FXAA_EDGE_GUESS;
+  }
+
+  float pDist = isHorizontal ? (puv.x - vUv.x) : (puv.y - vUv.y);
+  float nDist = isHorizontal ? (vUv.x - nuv.x) : (vUv.y - nuv.y);
+
+  float shortestDist;
+  bool deltaSign;
+  if (pDist <= nDist) {
+    shortestDist = pDist;
+    deltaSign = pLumaDelta >= 0.0;
+  } else {
+    shortestDist = nDist;
+    deltaSign = nLumaDelta >= 0.0;
+  }
+
+  float edgeBlend = 0.0;
+  if (deltaSign != (lM - edgeLuma >= 0.0)) {
+    edgeBlend = 0.5 - shortestDist / (pDist + nDist);
+  }
+
+  float finalBlend = max(pixelBlend, edgeBlend);
+  vec2 finalUv = vUv;
+  if (isHorizontal) {
+    finalUv.y += pixelStep * finalBlend;
+  } else {
+    finalUv.x += pixelStep * finalBlend;
+  }
+
+  gl_FragColor = vec4(texture2D(tDiffuse, finalUv).rgb, 1.0);
 }
 `;
 
@@ -1386,12 +1567,13 @@ export class ShadowVolumeSystem {
   private overlayGeo: THREE.PlaneGeometry;
   private overlayMat: THREE.MeshBasicMaterial;
 
-  // Multi-pass offscreen HDR + DepthStencil + DepthCopy targets for shadowed spotlights
+  // Multi-pass offscreen HDR + DepthStencil + DepthCopy + LDR FXAA targets
   private rtWidth = 1;
   private rtHeight = 1;
   private rtInitialized = false;
   private workTarget: THREE.WebGLRenderTarget;
   private depthCopyTarget: THREE.WebGLRenderTarget;
+  private ldrTarget: THREE.WebGLRenderTarget;
 
   private coneShadowScene: THREE.Scene;
   private dynamicConeBuffer: Float32Array;
@@ -1406,6 +1588,8 @@ export class ShadowVolumeSystem {
   private pointLightShadowScene: THREE.Scene;
   private pointLightShadowMat: THREE.ShaderMaterial;
 
+  private toneMapScene: THREE.Scene;
+  private toneMapMat: THREE.ShaderMaterial;
   private screenBlitScene: THREE.Scene;
   private screenBlitMat: THREE.ShaderMaterial;
 
@@ -1471,6 +1655,19 @@ export class ShadowVolumeSystem {
       samples: 0,
     });
     this.depthCopyTarget.depthTexture = copyDepthTex;
+
+    this.ldrTarget = new THREE.WebGLRenderTarget(this.rtWidth, this.rtHeight, {
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      depthBuffer: false,
+      stencilBuffer: false,
+      generateMipmaps: false,
+      samples: 0,
+    });
 
     this.volumePlaceholderMat = new THREE.MeshBasicMaterial({
       colorWrite: false,
@@ -1622,17 +1819,35 @@ export class ShadowVolumeSystem {
     ptShadowQuad.frustumCulled = false;
     this.pointLightShadowScene.add(ptShadowQuad);
 
-    // Final ACES Filmic tone-mapped sRGB blit from workTarget -> screen
-    this.screenBlitScene = new THREE.Scene();
-    this.screenBlitMat = new THREE.ShaderMaterial({
+    // Pass 6a: ACES Filmic tone-map + sRGB + luma pack from HDR workTarget -> ldrTarget
+    this.toneMapScene = new THREE.Scene();
+    this.toneMapMat = new THREE.ShaderMaterial({
       vertexShader: BLIT_VERT,
-      fragmentShader: BLIT_FRAG,
+      fragmentShader: TONEMAP_LUMA_FRAG,
       uniforms: {
         tDiffuse: { value: this.workTarget.texture },
+        uExposure: { value: 1.02 },
       },
       depthTest: false,
       depthWrite: false,
-      toneMapped: true,
+      toneMapped: false,
+    });
+    const toneMapQuad = new THREE.Mesh(this.overlayGeo, this.toneMapMat);
+    toneMapQuad.frustumCulled = false;
+    this.toneMapScene.add(toneMapQuad);
+
+    // Pass 6b: FXAA 3.11 screen blit from sRGB+luma ldrTarget -> screen
+    this.screenBlitScene = new THREE.Scene();
+    this.screenBlitMat = new THREE.ShaderMaterial({
+      vertexShader: BLIT_VERT,
+      fragmentShader: FXAA_FRAG,
+      uniforms: {
+        tDiffuse: { value: this.ldrTarget.texture },
+        uTexelSize: { value: new THREE.Vector2(1 / this.rtWidth, 1 / this.rtHeight) },
+      },
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
     });
     const blitQuad = new THREE.Mesh(this.overlayGeo, this.screenBlitMat);
     blitQuad.frustumCulled = false;
@@ -2203,8 +2418,11 @@ export class ShadowVolumeSystem {
       this.rtHeight = h;
       this.workTarget.setSize(w, h);
       this.depthCopyTarget.setSize(w, h);
+      this.ldrTarget.setSize(w, h);
       renderer.initRenderTarget(this.workTarget);
       renderer.initRenderTarget(this.depthCopyTarget);
+      renderer.initRenderTarget(this.ldrTarget);
+      (this.screenBlitMat.uniforms.uTexelSize.value as THREE.Vector2).set(1 / w, 1 / h);
       this.rtInitialized = true;
     }
   }
@@ -2675,7 +2893,11 @@ export class ShadowVolumeSystem {
       this.dynamicConeMesh.visible = false;
     }
 
-    // 6. Final ACES Filmic tone-mapped sRGB blit to screen framebuffer
+    // 6. ACES Filmic tone-map + sRGB + luma pack into ldrTarget, then FXAA blit to screen framebuffer
+    this.toneMapMat.uniforms.uExposure.value = renderer.toneMappingExposure;
+    renderer.setRenderTarget(this.ldrTarget);
+    renderer.render(this.toneMapScene, this.overlayCam);
+
     renderer.setRenderTarget(prevTarget);
     renderer.clear(true, true, true);
     renderer.render(this.screenBlitScene, this.overlayCam);
@@ -2707,11 +2929,13 @@ export class ShadowVolumeSystem {
     this.workTarget.dispose();
     this.depthCopyTarget.depthTexture?.dispose();
     this.depthCopyTarget.dispose();
+    this.ldrTarget.dispose();
 
     this.dynamicConeGeo.dispose();
     this.emptyStaticGeo.dispose();
     this.coneLightMat.dispose();
     this.pointLightShadowMat.dispose();
+    this.toneMapMat.dispose();
     this.screenBlitMat.dispose();
 
     this.overlayGeo.dispose();
