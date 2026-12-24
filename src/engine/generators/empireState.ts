@@ -476,6 +476,14 @@ export function createEmpireLandmarkSystem(mats: MaterialLibrary): EmpireLandmar
   pushPerimeterRing(15.0, 13.0, EMPIRE_TIER2_START_Y - 0.30, 0.60, 0.64, 0.44);
 
   // 3. Tier 2 main exposed shaft (Floors 26–65: y = 94.50 .. 244.50 m, ±12 x ±10)
+  // Base perimeter & transfer girders at Floor 25 seating Tier 2 (±12 x ±10) solidly onto Tier 1 (±15 x ±13)
+  const tier2BaseY = EMPIRE_TIER2_START_Y - 0.30;
+  for (const sz of [-10.0, 10.0]) {
+    pushBox(29.44, 0.64, 0.62, 0, tier2BaseY, sz);
+  }
+  for (const sx of [-12.0, 12.0]) {
+    pushBox(0.58, 0.58, 25.44, sx, tier2BaseY, 0);
+  }
   // 4 corner columns + 4 mid-edge columns + 4 sparse milestone horizontal perimeter rings
   const tier2H = EMPIRE_TIER3_START_Y - EMPIRE_TIER2_START_Y;
   const tier2MidY = EMPIRE_TIER2_START_Y + tier2H * 0.5;
@@ -1571,6 +1579,13 @@ export function createEmpireStateGenerator(
     }
     for (const sz of [-1, 1]) {
       pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, EMPIRE_TIER2_START_Y + tier2H * 0.5, sz * 10.0, 0.62, tier2H, 0.62);
+    }
+    const tier2BaseY = EMPIRE_TIER2_START_Y - 0.30;
+    for (const sz of [-10.0, 10.0]) {
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, tier2BaseY, sz, 29.44, 0.64, 0.62);
+    }
+    for (const sx of [-12.0, 12.0]) {
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, sx, tier2BaseY, 0, 0.58, 0.58, 25.44);
     }
     const tier3H = EMPIRE_SUMMIT_Y - EMPIRE_TIER3_START_Y;
     for (const sx of [-1, 1]) {
