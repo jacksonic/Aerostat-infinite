@@ -2754,6 +2754,9 @@ function buildDistantOceanColossus(
   const spotCosOuter = Math.cos(Math.atan2(spotEndRadius, spotBeamLength));
   const spotCosInner = Math.cos(Math.atan2(42, spotBeamLength));
 
+  const spotOccMins: THREE.Vector3[] = Array.from({ length: 12 }, () => new THREE.Vector3(1e5, 1e5, 1e5));
+  const spotOccMaxs: THREE.Vector3[] = Array.from({ length: 12 }, () => new THREE.Vector3(1e5, 1e5, 1e5));
+
   const spotUniforms = {
     uColSpotPos0: { value: new THREE.Vector3() },
     uColSpotDir0: { value: new THREE.Vector3(1, 0, 0) },
@@ -2765,18 +2768,20 @@ function buildDistantOceanColossus(
     uColSpotColor: { value: new THREE.Color(0xfff0cc) },
     uColSpotCosOuter: { value: spotCosOuter },
     uColSpotCosInner: { value: spotCosInner },
+    uColSpotOccMin: { value: spotOccMins },
+    uColSpotOccMax: { value: spotOccMaxs },
   };
 
   // Inject real per-pixel physical spotlight illumination (N·L diffuse + satin sheen +
-  // angular cone & distance attenuation, cut off at the Colossus centerline when on the Colossus)
+  // angular cone, distance attenuation, and analytic crane/gantry spotlight shadows)
   // into cloned core zeppelin MeshStandardMaterials without adding global Scene SpotLights.
   const applyColossusSpotLighting = (
     mat: THREE.MeshStandardMaterial,
     enforceCenterlineClip: boolean
   ): void => {
     const cacheKey = enforceCenterlineClip
-      ? 'colossus_escort_spot_std_v3'
-      : 'colossus_shuttle_spot_std_v3';
+      ? 'colossus_escort_spot_std_v4'
+      : 'colossus_shuttle_spot_std_v4';
     mat.customProgramCacheKey = () => cacheKey;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uColSpotPos0 = spotUniforms.uColSpotPos0;
@@ -2785,9 +2790,12 @@ function buildDistantOceanColossus(
       shader.uniforms.uColSpotDir1 = spotUniforms.uColSpotDir1;
       shader.uniforms.uColCenterPos = spotUniforms.uColCenterPos;
       shader.uniforms.uColRightAxis = spotUniforms.uColRightAxis;
+      shader.uniforms.uColInvMatrix = spotUniforms.uColInvMatrix;
       shader.uniforms.uColSpotColor = spotUniforms.uColSpotColor;
       shader.uniforms.uColSpotCosOuter = spotUniforms.uColSpotCosOuter;
       shader.uniforms.uColSpotCosInner = spotUniforms.uColSpotCosInner;
+      shader.uniforms.uColSpotOccMin = spotUniforms.uColSpotOccMin;
+      shader.uniforms.uColSpotOccMax = spotUniforms.uColSpotOccMax;
       shader.uniforms.uColClipCenter = { value: enforceCenterlineClip ? 1.0 : 0.0 };
 
       shader.vertexShader = shader.vertexShader
@@ -2815,12 +2823,41 @@ function buildDistantOceanColossus(
           uniform vec3 uColSpotDir1;
           uniform vec3 uColCenterPos;
           uniform vec3 uColRightAxis;
+          uniform mat4 uColInvMatrix;
           uniform vec3 uColSpotColor;
           uniform float uColSpotCosOuter;
           uniform float uColSpotCosInner;
+          uniform vec3 uColSpotOccMin[12];
+          uniform vec3 uColSpotOccMax[12];
           uniform float uColClipCenter;
           varying vec3 vColWorldPos;
           varying vec3 vColWorldNormal;
+
+          float colossusSpotShadow(vec3 wPos, vec3 spotPos) {
+            vec3 ro = (uColInvMatrix * vec4(wPos, 1.0)).xyz;
+            vec3 rl = (uColInvMatrix * vec4(spotPos, 1.0)).xyz;
+            vec3 ray = rl - ro;
+            float rayLen = length(ray);
+            if (rayLen < 4.0) return 1.0;
+            vec3 dir = ray / rayLen;
+            vec3 invDir = 1.0 / (dir + vec3(
+              abs(dir.x) < 1e-4 ? 1e-4 : 0.0,
+              abs(dir.y) < 1e-4 ? 1e-4 : 0.0,
+              abs(dir.z) < 1e-4 ? 1e-4 : 0.0
+            ));
+            for (int i = 0; i < 12; i++) {
+              vec3 t1 = (uColSpotOccMin[i] - ro) * invDir;
+              vec3 t2 = (uColSpotOccMax[i] - ro) * invDir;
+              vec3 tMinV = min(t1, t2);
+              vec3 tMaxV = max(t1, t2);
+              float tNear = max(max(tMinV.x, tMinV.y), tMinV.z);
+              float tFar = min(min(tMaxV.x, tMaxV.y), tMaxV.z);
+              if (tFar > max(tNear, 2.2) && tNear < rayLen - 2.0) {
+                return 0.16;
+              }
+            }
+            return 1.0;
+          }
 
           void addColossusSpot(
             vec3 spotPos,
@@ -2850,10 +2887,11 @@ function buildDistantOceanColossus(
             float cosTheta = dot(-L, spotDir);
             float cone = smoothstep(uColSpotCosOuter, uColSpotCosInner, cosTheta);
             if (cone <= 0.0) return;
+            float spotVis = uColClipCenter > 0.5 ? colossusSpotShadow(wPos, spotPos) : 1.0;
             float distK = uColClipCenter > 0.5 ? 0.000014 : 0.0000075;
             float distAtten = 1.0 / (1.0 + distK * dist * dist);
             float rangeFade = smoothstep(maxDist, maxDist * 0.72, dist);
-            float atten = cone * centerFade * distAtten * rangeFade;
+            float atten = cone * centerFade * distAtten * rangeFade * spotVis;
             outDiff += uColSpotColor * (ndl * 3.8) * atten;
             vec3 H = normalize(L + viewDirW);
             float spec = pow(max(dot(wNorm, H), 0.0), 18.0);
@@ -2892,6 +2930,14 @@ function buildDistantOceanColossus(
   const gondolaMat = cloneCoreZeppelinMat(mats.sootConcrete);
   const ironMat = cloneCoreZeppelinMat(mats.rustedIron);
   const brassMat = cloneCoreZeppelinMat(mats.agedBrass);
+  const gantryMat = new THREE.MeshStandardMaterial({
+    color: 0x383e47,
+    roughness: 0.74,
+    metalness: 0.52,
+    fog: false,
+  });
+  applyColossusSpotLighting(gantryMat, true);
+  sharedMats.push(gantryMat);
 
   // Allow the approaching shuttle airship's skin to receive moonlight & escort spotlights cleanly
   // all the way out to the Colossus without being washed out by city FogExp2.
@@ -3117,8 +3163,223 @@ function buildDistantOceanColossus(
     root.add(nac);
   }
 
-  // Exact watertight shadow-volume occluder matching the Colossus hull, gondolas, fins & nacelles
-  // so moonlight stencil shadow volumes accurately self-shade the Colossus (dark flank, gondolas, fins, nacelles).
+  // Frugal merged dark-gray steel truss gantries & cargo cranes along the lower flanks and gondolas
+  // (single draw call via mergeGeometries, ~1,900 tris total, casting both moonlight & spotlight shadows)
+  const gantryParts: THREE.BufferGeometry[] = [];
+  const gantryMat4 = new THREE.Matrix4();
+  const gantryQuat = new THREE.Quaternion();
+  const gantryPos = new THREE.Vector3();
+  const gantryScale = new THREE.Vector3();
+  const gantryDir = new THREE.Vector3();
+  const gantryUp = new THREE.Vector3(0, 1, 0);
+
+  const pushGantryBox = (
+    w: number,
+    h: number,
+    d: number,
+    px: number,
+    py: number,
+    pz: number,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (rx !== 0 || ry !== 0 || rz !== 0) {
+      gantryQuat.setFromEuler(new THREE.Euler(rx, ry, rz));
+    } else {
+      gantryQuat.identity();
+    }
+    gantryPos.set(px, py, pz);
+    gantryScale.set(1, 1, 1);
+    gantryMat4.compose(gantryPos, gantryQuat, gantryScale);
+    g.applyMatrix4(gantryMat4);
+    gantryParts.push(g);
+  };
+
+  const pushGantryStrut = (
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    thickX: number,
+    thickZ: number
+  ) => {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.1) return;
+    gantryDir.set(dx / len, dy / len, dz / len);
+    gantryQuat.setFromUnitVectors(gantryUp, gantryDir);
+    gantryPos.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+    gantryScale.set(1, 1, 1);
+    gantryMat4.compose(gantryPos, gantryQuat, gantryScale);
+    const g = new THREE.BoxGeometry(thickX, len, thickZ);
+    g.applyMatrix4(gantryMat4);
+    gantryParts.push(g);
+  };
+
+  const gantryShadowBoxes: Array<{
+    w: number;
+    h: number;
+    d: number;
+    x: number;
+    y: number;
+    z: number;
+    rx?: number;
+    rz?: number;
+  }> = [];
+
+  let spotOccIdx = 0;
+  const registerSpotOcc = (minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number) => {
+    if (spotOccIdx >= spotOccMins.length) return;
+    spotOccMins[spotOccIdx].set(minX, minY, minZ);
+    spotOccMaxs[spotOccIdx].set(maxX, maxY, maxZ);
+    spotOccIdx++;
+  };
+
+  // Helper: lower-flank gantry deck coordinate at longitudinal station gz
+  const getSideGantryPos = (side: -1 | 1, gz: number): [number, number] => {
+    const r = evalColossusRadius((gz / colossusHalfLen + 1) * 0.5);
+    return [side * (r * 0.86 + 3.8), -r * 0.62];
+  };
+
+  // 1. Port & Starboard lower-flank truss gantries (8 bays spanning z = -180..+220)
+  for (const side of [-1, 1] as const) {
+    let gMinX = Infinity, gMaxX = -Infinity, gMinY = Infinity, gMaxY = -Infinity;
+    for (let i = 0; i < colossusGondolaSlots.length; i++) {
+      const gz = colossusGondolaSlots[i].z;
+      const [gx, gy] = getSideGantryPos(side, gz);
+      const r = evalColossusRadius((gz / colossusHalfLen + 1) * 0.5);
+      // Outrigger bracket tying gantry deck into the lower hull flank + vertical hanger
+      pushGantryStrut(side * (r * 0.72), gy + 1.5, gz, gx, gy, gz, 1.2, 1.4);
+      pushGantryStrut(gx, gy + 0.5, gz, gx - side * 2.5, gy + 11.0, gz, 1.1, 1.1);
+      gMinX = Math.min(gMinX, gx - 2.0);
+      gMaxX = Math.max(gMaxX, gx + 2.0);
+      gMinY = Math.min(gMinY, gy - 3.6);
+      gMaxY = Math.max(gMaxY, gy + 2.2);
+
+      if (i + 1 < colossusGondolaSlots.length) {
+        const gzNext = colossusGondolaSlots[i + 1].z;
+        const [gxNext, gyNext] = getSideGantryPos(side, gzNext);
+        // Upper & lower truss chords + alternating diagonal Warren brace
+        pushGantryStrut(gx, gy, gz, gxNext, gyNext, gzNext, 1.4, 1.2);
+        pushGantryStrut(gx, gy - 3.4, gz, gxNext, gyNext - 3.4, gzNext, 1.2, 1.1);
+        if (i % 2 === 0) {
+          pushGantryStrut(gx, gy, gz, gxNext, gyNext - 3.4, gzNext, 0.9, 0.9);
+        } else {
+          pushGantryStrut(gx, gy - 3.4, gz, gxNext, gyNext, gzNext, 0.9, 0.9);
+        }
+        // Moonlight shadow-volume box for every 2nd bay (compact 2-bay spans)
+        if (i % 2 === 0) {
+          gantryShadowBoxes.push({
+            w: 3.4,
+            h: 4.0,
+            d: 96,
+            x: (gx + gxNext) * 0.5,
+            y: (gy + gyNext) * 0.5 - 1.7,
+            z: (gz + gzNext) * 0.5 + 25,
+          });
+        }
+      }
+    }
+    // Register full lower-side gantry girder as a spotlight shadow occluder (slots 0 & 1)
+    registerSpotOcc(gMinX, gMinY, -182, gMaxX, gMaxY, 222);
+  }
+
+  // 2. Belly gondola keel truss spine + transverse trusses linking gondolas to side gantries
+  for (let i = 0; i < colossusGondolaSlots.length; i++) {
+    const slot = colossusGondolaSlots[i];
+    // Gondola gantry saddle frame
+    pushGantryBox(5.6, 1.1, 18.2, 0, slot.y + 1.55, slot.z);
+    if (i + 1 < colossusGondolaSlots.length) {
+      const next = colossusGondolaSlots[i + 1];
+      // Twin longitudinal keel truss rails linking consecutive gondolas
+      pushGantryStrut(-1.6, slot.y + 1.2, slot.z, -1.6, next.y + 1.2, next.z, 0.85, 0.85);
+      pushGantryStrut(1.6, slot.y + 1.2, slot.z, 1.6, next.y + 1.2, next.z, 0.85, 0.85);
+    }
+    // Every other gondola gets transverse truss struts out to BOTH lower-side gantries
+    if (i % 2 === 0) {
+      for (const side of [-1, 1] as const) {
+        const [gx, gy] = getSideGantryPos(side, slot.z);
+        pushGantryStrut(side * 2.2, slot.y + 1.0, slot.z, gx, gy - 3.2, slot.z, 1.1, 1.1);
+      }
+    }
+  }
+  // Moonlight + spotlight occluder for the belly keel truss spine (slot 2)
+  gantryShadowBoxes.push({ w: 4.4, h: 2.2, d: 400, x: 0, y: -colossusMaxR - 0.2, z: 20 });
+  registerSpotOcc(-2.6, -colossusMaxR - 3.2, -185, 2.6, -colossusMaxR + 1.8, 225);
+
+  // 3. Dark-gray cargo cranes along the lower-side gantries (4 port + 4 starboard)
+  const craneZs = [-130, -30, 70, 170];
+  for (const side of [-1, 1] as const) {
+    for (let c = 0; c < craneZs.length; c++) {
+      const czCrane = craneZs[c];
+      const [gx, gy] = getSideGantryPos(side, czCrane);
+      // Machinery house / pedestal on the gantry
+      pushGantryBox(4.0, 3.4, 5.2, gx, gy + 1.7, czCrane);
+      // Vertical crane mast tower
+      const mastTopY = gy + 16.0;
+      pushGantryBox(1.5, 14.5, 1.5, gx, gy + 8.8, czCrane);
+      // Swept outward angled jib boom (slight alternating fore/aft slew for natural industrial silhouette)
+      const slewZ = (c % 2 === 0 ? 1 : -1) * 7.5;
+      const tipX = gx + side * 24.0;
+      const tipY = gy + 18.5 + (c % 2) * 3.5;
+      const tipZ = czCrane + slewZ;
+      pushGantryStrut(gx, gy + 3.0, czCrane, tipX, tipY, tipZ, 1.3, 1.3);
+      // Diagonal tie-back stay from mast peak to boom tip
+      pushGantryStrut(gx, mastTopY, czCrane, tipX, tipY, tipZ, 0.65, 0.65);
+      // Hanging hoist cable + heavy hook block
+      const hookDrop = 14.5 + (c % 2) * 4.5;
+      pushGantryStrut(tipX, tipY, tipZ, tipX, tipY - hookDrop, tipZ, 0.45, 0.45);
+      pushGantryBox(2.2, 2.2, 2.2, tipX, tipY - hookDrop - 1.0, tipZ);
+
+      // Moonlight shadow occluder boxes for crane mast + boom
+      gantryShadowBoxes.push(
+        { w: 4.0, h: 16.5, d: 5.2, x: gx, y: gy + 8.0, z: czCrane },
+        { w: 22.0, h: 2.6, d: 3.2, x: (gx + tipX) * 0.5, y: (gy + 3.0 + tipY) * 0.5, z: (czCrane + tipZ) * 0.5, rz: side * 0.52 }
+      );
+      // Spotlight shadow AABB covering each crane mast + boom (slots 3..10)
+      registerSpotOcc(
+        Math.min(gx, tipX) - 2.0,
+        gy - 1.5,
+        Math.min(czCrane, tipZ) - 3.0,
+        Math.max(gx, tipX) + 2.0,
+        Math.max(mastTopY, tipY) + 1.5,
+        Math.max(czCrane, tipZ) + 3.0
+      );
+    }
+  }
+
+  // 4. Compact dark-gray hoist davits slung beside alternating gondolas
+  for (let c = 0; c < craneZs.length; c++) {
+    const czDav = craneZs[c];
+    const r = evalColossusRadius((czDav / colossusHalfLen + 1) * 0.5);
+    const gy = -r - 1.1;
+    // Transverse hoist crossbeam under gondola + twin angled davit booms with hanging blocks
+    pushGantryBox(14.5, 1.0, 1.2, 0, gy - 1.7, czDav);
+    for (const side of [-1, 1] as const) {
+      const tipX = side * 12.5;
+      const tipY = gy - 7.5;
+      pushGantryStrut(side * 6.5, gy - 1.7, czDav, tipX, tipY, czDav, 0.85, 0.85);
+      pushGantryStrut(tipX, tipY, czDav, tipX, tipY - 6.0, czDav, 0.38, 0.38);
+      pushGantryBox(1.4, 1.4, 1.4, tipX, tipY - 6.6, czDav);
+    }
+    gantryShadowBoxes.push({ w: 24.0, h: 2.2, d: 2.0, x: 0, y: gy - 3.8, z: czDav });
+  }
+
+  const mergedGantryGeo = mergeGeometries(gantryParts, false);
+  for (let i = 0; i < gantryParts.length; i++) gantryParts[i].dispose();
+  if (mergedGantryGeo) {
+    sharedGeos.push(mergedGantryGeo);
+    root.add(registerMesh(new THREE.Mesh(mergedGantryGeo, gantryMat)));
+  }
+
+  // Exact watertight shadow-volume occluder matching the Colossus hull, gondolas, fins, nacelles, gantries & cranes
+  // so moonlight stencil shadow volumes accurately self-shade the Colossus.
   const colOccPos: number[] = [];
   const colOccIdx: number[] = [];
   const occRadial = 18;
@@ -3167,6 +3428,10 @@ function buildDistantOceanColossus(
   for (let i = 0; i < nacellePositions.length; i++) {
     const [nx, ny, nz] = nacellePositions[i];
     appendBoxToRaw(colOccPos, colOccIdx, 7.6, 7.6, 28, nx, ny, nz);
+  }
+  for (let i = 0; i < gantryShadowBoxes.length; i++) {
+    const b = gantryShadowBoxes[i];
+    appendBoxToRaw(colOccPos, colOccIdx, b.w, b.h, b.d, b.x, b.y, b.z, b.rx ?? 0, b.rz ?? 0);
   }
   const colossusOccluderTemplate = buildOccluderTemplate(colOccPos, colOccIdx);
 
