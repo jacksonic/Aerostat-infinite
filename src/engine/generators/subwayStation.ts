@@ -34,6 +34,7 @@ import {
   evalGreenTerminusLoopLocal,
   getGreenLineConnectionInfo,
   isDiagonalRedLineStation,
+  isGreenLineSubwayBlock,
   localBoxToWorldAABB,
   localDirToWorld,
   localRotatedBoxToWorldOBB,
@@ -2686,6 +2687,27 @@ export function createSubwayStationGenerator(
 
       colliders.push(
         localBoxToWorldAABB(cx, cz, rotSteps, -21.0, 26.2, 2.0, 0.45, -0.8, -7.5)
+      );
+    }
+
+    // Northern boundary station (no Green Line station at (bx, bz - 2)): seal the north N-S pedestrian transfer stub
+    if (!isGreenLineSubwayBlock(bx, bz - 2)) {
+      const nSealWall = new THREE.Mesh(
+        applyBoxWorldUVs(new THREE.BoxGeometry(3.6, 4.0, 0.45), 3.6, 4.0, 0.45, 16, 5.2),
+        mats.subwayTileWall
+      );
+      nSealWall.position.set(-21.0, -4.0, -11.2);
+      const nSealGate = new THREE.Mesh(new THREE.BoxGeometry(3.55, 3.1, 0.14), mats.rustedIron);
+      nSealGate.position.set(-21.0, -4.45, -10.92);
+      const nSealSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.35, 0.68),
+        mats.createSubwaySignMaterial('NORTHERN LINE · TERMINUS')
+      );
+      nSealSign.position.set(-21.0, -2.5, -10.90);
+      undergroundRotGroup.add(nSealWall, nSealGate, nSealSign);
+
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, rotSteps, -21.0, -11.2, 2.0, 0.45, -0.8, -7.5)
       );
     }
 
