@@ -44,7 +44,7 @@ import { doesBoxIntersectMonorailTunnel } from './yellowMonorail';
  * non-indexed vertex-colored BufferGeometry (1 draw call per LOD block, zero
  * shadow volumes, zero colliders, zero lights, zero small props/interiors).
  *
- * Renders for two blocks beyond the high-detail fog cutoff (206m -> 346m),
+ * Renders for four blocks beyond the high-detail fog cutoff (206m -> 486m),
  * cross-fading seamlessly with high-detail blocks at the current fog distance.
  */
 

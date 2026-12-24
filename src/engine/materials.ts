@@ -5,9 +5,9 @@ import { CountryTextureSet, createCountryTextures } from './countryTextures';
 
 export const CITY_FADE_START = 118;
 export const CITY_FADE_END = 206;
-export const CITY_LOD_EXTRA_BLOCKS = 2;
-export const CITY_LOD_DISSOLVE_START = 296;
-export const CITY_LOD_FADE_END = CITY_FADE_END + CITY_LOD_EXTRA_BLOCKS * 70; // 346m (+2 blocks beyond 206m fog cutoff)
+export const CITY_LOD_EXTRA_BLOCKS = 4;
+export const CITY_LOD_FADE_END = CITY_FADE_END + CITY_LOD_EXTRA_BLOCKS * 70; // 486m (+4 blocks beyond 206m fog cutoff)
+export const CITY_LOD_DISSOLVE_START = CITY_LOD_FADE_END - 50; // 436m
 
 export interface MaterialLibrary {
   limestone: THREE.MeshStandardMaterial;

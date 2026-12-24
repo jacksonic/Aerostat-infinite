@@ -893,7 +893,7 @@ export function createCityGenerator(
   }
 
   const RADIUS = 3; // 7x7 = 49 blocks (490m x 490m active world, streaming beyond 206m fade rim)
-  const LOD_RADIUS = RADIUS + CITY_LOD_EXTRA_BLOCKS; // +2 blocks beyond the current fog cutoff (5-block radius, 346m)
+  const LOD_RADIUS = RADIUS + CITY_LOD_EXTRA_BLOCKS; // +4 blocks beyond the current fog cutoff (7-block radius, 486m)
   const LOD_IN_START = CITY_FADE_START + (CITY_FADE_END - CITY_FADE_START) * 0.58;
   const LOD_MIN_DIST_CUTOFF_SQ = (CITY_LOD_FADE_END + 4) * (CITY_LOD_FADE_END + 4);
   const LOD_MAX_DIST_CUTOFF_SQ = (LOD_IN_START - 4) * (LOD_IN_START - 4);
@@ -925,7 +925,7 @@ export function createCityGenerator(
       }
     }
 
-    // Stream dynamic LOD1 large-geometry blocks covering the cross-fade rim & +2 blocks past the fog cutoff
+    // Stream dynamic LOD1 large-geometry blocks covering the cross-fade rim & +4 blocks past the fog cutoff
     for (let dz = -LOD_RADIUS; dz <= LOD_RADIUS; dz++) {
       for (let dx = -LOD_RADIUS; dx <= LOD_RADIUS; dx++) {
         const adx = Math.abs(dx);
@@ -1368,7 +1368,7 @@ export function createCityGenerator(
     empireLandmark.update(showDistantSurface);
     empireState.updateEmpireDistanceFade(px, pz);
 
-    // Cull dynamic LOD1 large-geometry blocks (rendered for +2 blocks beyond the high-detail fog cutoff)
+    // Cull dynamic LOD1 large-geometry blocks (rendered for +4 blocks beyond the high-detail fog cutoff)
     lodRootGroup.visible = showDistantSurface;
     if (showDistantSurface) {
       const lodFarMaxSq = (CITY_LOD_FADE_END + 2) * (CITY_LOD_FADE_END + 2);
