@@ -496,6 +496,14 @@ export function createEmpireLandmarkSystem(mats: MaterialLibrary): EmpireLandmar
   }
 
   // 4. Tier 3 upper exposed shaft (Floors 66–80: y = 244.50 .. 300.75 m, ±9 x ±7)
+  // Base perimeter & transfer girders at Floor 65 seating Tier 3 (±9 x ±7) solidly onto Tier 2 (±12 x ±10)
+  const tier3BaseY = EMPIRE_TIER3_START_Y - 0.29;
+  for (const sz of [-7.0, 7.0]) {
+    pushBox(23.50, 0.62, 0.60, 0, tier3BaseY, sz);
+  }
+  for (const sx of [-9.0, 9.0]) {
+    pushBox(0.56, 0.58, 19.50, sx, tier3BaseY, 0);
+  }
   const tier3H = EMPIRE_SUMMIT_Y - EMPIRE_TIER3_START_Y;
   const tier3MidY = EMPIRE_TIER3_START_Y + tier3H * 0.5;
   for (const sx of [-1, 1]) {
@@ -1569,6 +1577,13 @@ export function createEmpireStateGenerator(
       for (const sz of [-1, 1]) {
         pushStaticBoxCaster(staticCasters, cx, cz, 0, sx * 9.0, EMPIRE_TIER3_START_Y + tier3H * 0.5, sz * 7.0, 0.76, tier3H, 0.76);
       }
+    }
+    const tier3BaseY = EMPIRE_TIER3_START_Y - 0.29;
+    for (const sz of [-7.0, 7.0]) {
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, tier3BaseY, sz, 23.50, 0.62, 0.60);
+    }
+    for (const sx of [-9.0, 9.0]) {
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, sx, tier3BaseY, 0, 0.56, 0.58, 19.50);
     }
 
     // Tier 1 intermediate columns (Floors 21–25: ±15 x ±13)
