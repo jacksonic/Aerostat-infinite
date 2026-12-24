@@ -1,0 +1,495 @@
+import * as THREE from 'three';
+import {
+  MOUNTAIN_DEPTH_M,
+  MOUNTAIN_START_RADIUS,
+  WEST_RAIL_TUNNEL_PORTAL_Z,
+} from './shared';
+import { WEST_RAIL_X } from './westRailNetwork';
+
+/**
+ * Distant Snow-Capped Alpine Mountain Range ("Northern Cordillera")
+ *
+ * Encircles Metropolis 60 blocks past the 40-block country boundary
+ * (MOUNTAIN_START_RADIUS = 100 * 70 = 7000 m from Union Station) around the
+ * northern, northwestern, and northeastern horizons.
+ *
+ * - Always rendered as a frugal single-draw-call low-LOD terrain mesh (`fog: false`)
+ *   with custom moonlit alpine rock/snow shading and gentle valley haze so the
+ *   snow-capped summits stay dramatically readable from downtown, airships,
+ *   waterfront, and country plains.
+ * - Shrinks smoothly down to sea level (`y <= -2.2 m`) near the East and West
+ *   ocean shorelines (`z -> 55..105 m`).
+ * - Carves a crisp alpine railway cutting along the Silver Zephyr corridor
+ *   (`x = -105`) leading straight into the Mountain Tunnel Portal (`z = -7130`).
+ */
+
+export interface DistantMountainsSystem {
+  group: THREE.Group;
+  update: (
+    visible: boolean,
+    cameraPos: THREE.Vector3,
+    skyColor: THREE.Color,
+    moonTint: THREE.Color,
+    hemiSky: THREE.Color,
+    keyIntensity: number
+  ) => void;
+  dispose: () => void;
+}
+
+const SHORE_BLUFF_Z = 55.0;
+const SHORE_TAPER_SPAN = 2250.0; // Mountains shrink smoothly to sea level over ~32 blocks approaching the shore
+const SEA_LEVEL_Y = -2.2;
+
+function smoothstep01(t: number): number {
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
+}
+
+function hash2D(ix: number, iz: number, seed: number): number {
+  let n = Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263) ^ Math.imul(seed, 1442695041);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function valueNoise2D(x: number, z: number, seed: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+
+  const a = hash2D(ix, iz, seed);
+  const b = hash2D(ix + 1, iz, seed);
+  const c = hash2D(ix, iz + 1, seed);
+  const d = hash2D(ix + 1, iz + 1, seed);
+
+  return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uz;
+}
+
+/** Ridged multifractal alpine noise in [0, 1] creating sharp arêtes, peaks, and glacial valleys. */
+function ridgedAlpineNoise(x: number, z: number, seed: number): number {
+  let sum = 0;
+  let norm = 0;
+  let amp = 0.56;
+  let freq = 1.0;
+  let weight = 1.0;
+
+  for (let i = 0; i < 4; i++) {
+    const n = valueNoise2D(x * freq + i * 19.3, z * freq - i * 13.7, seed + i * 97);
+    let ridge = 1.0 - Math.abs(n * 2.0 - 1.0);
+    ridge = ridge * ridge * weight;
+    weight = Math.max(0.25, Math.min(1.0, ridge * 1.45));
+    sum += ridge * amp;
+    norm += amp;
+    // Slight coordinate rotation per octave eliminates grid alignment
+    const rx = x * 0.8 - z * 0.6;
+    const rz = x * 0.6 + z * 0.8;
+    x = rx;
+    z = rz;
+    freq *= 2.08;
+    amp *= 0.48;
+  }
+
+  return sum / norm;
+}
+
+/**
+ * Evaluates the shoreline taper factor [0, 1] — 0 at/south of the coastal bluff (`z >= 55`),
+ * smoothly climbing to 1 over ~2250 m northward so the range shrinks gracefully to sea level
+ * along both the East and West shorelines.
+ */
+function evalShorelineTaper(wz: number): number {
+  const distNorth = SHORE_BLUFF_Z - wz;
+  if (distNorth <= 0) return 0;
+  const s = smoothstep01(distNorth / SHORE_TAPER_SPAN);
+  return Math.pow(s, 1.32);
+}
+
+/**
+ * Deterministic alpine terrain elevation (meters) for the distant snow-capped mountain range.
+ * - Returns 0 on the flat country plain (`r <= MOUNTAIN_START_RADIUS`).
+ * - Shrinks smoothly to sea level near the East/West shorelines (`wz -> 55..105`).
+ * - Carves a flat-floor railway canyon along the Silver Zephyr corridor (`x = -105`)
+ *   up to `WEST_RAIL_TUNNEL_PORTAL_Z (-7130)`, then rises steeply over the tunnel arch.
+ */
+export function getMountainHeightAt(seed: number, wx: number, wz: number): number {
+  const r = Math.hypot(wx, wz);
+  if (r <= MOUNTAIN_START_RADIUS - 20.0) return 0;
+
+  const shoreTaper = evalShorelineTaper(wz);
+  if (shoreTaper <= 0) {
+    return 0;
+  }
+
+  // Subtle organic foothill wiggle (±75 m), suppressed near the West Rail tunnel corridor
+  const dxRail = Math.abs(wx - WEST_RAIL_X);
+  const railWiggleSuppress = smoothstep01((dxRail - 90.0) / 220.0);
+  const angle = Math.atan2(-wz, wx);
+  const toeWiggle =
+    railWiggleSuppress *
+    (Math.sin(angle * 17.0 + (seed & 0xff) * 0.05) * 42.0 +
+      Math.cos(angle * 31.0 - ((seed >>> 8) & 0xff) * 0.04) * 28.0);
+  const rStart = Math.max(MOUNTAIN_START_RADIUS, MOUNTAIN_START_RADIUS + toeWiggle);
+  const dr = r - rStart;
+  if (dr <= 0) return 0;
+
+  const u = dr / MOUNTAIN_DEPTH_M;
+  if (u >= 1.0) return 0;
+
+  // Dual-tier alpine envelope: crisp front range rising directly behind the foothills + towering inner cordillera
+  const frontRise = smoothstep01(u / 0.24);
+  const frontFall = 1.0 - smoothstep01((u - 0.34) / 0.30);
+  const frontEnv = frontRise * (0.45 + 0.55 * frontFall);
+
+  const mainRise = smoothstep01((u - 0.14) / 0.36);
+  const mainFall = 1.0 - smoothstep01((u - 0.66) / 0.34);
+  const mainEnv = mainRise * mainFall;
+
+  const outerFall = 1.0 - smoothstep01((u - 0.78) / 0.22);
+
+  // Broad iconic peak groupings + serrated ridged alpine crags
+  const nx = wx * 0.00058;
+  const nz = wz * 0.00058;
+  const ridgePrimary = ridgedAlpineNoise(nx, nz, seed + 17);
+  const ridgeSecondary = ridgedAlpineNoise(nx * 2.15 + 7.4, nz * 2.15 - 5.2, seed + 211);
+  const broadMassif = valueNoise2D(nx * 0.68 - 3.1, nz * 0.68 + 4.9, seed + 409);
+
+  // Sculpt dramatic peaks (950m..1680m inland) while keeping valleys & saddles clearly articulated
+  const frontHeight = frontEnv * (220.0 + ridgePrimary * 520.0 + ridgeSecondary * 170.0);
+  const mainHeight =
+    mainEnv * (360.0 + Math.pow(ridgePrimary, 1.15) * 1020.0 + ridgeSecondary * 290.0 + broadMassif * 240.0);
+  const baseSlope = Math.min(dr * 0.38, 120.0) * outerFall;
+
+  let h = Math.max(frontHeight, mainHeight, baseSlope) * shoreTaper;
+
+  // Guarantee a dramatic, towering rocky face right behind the Silver Zephyr tunnel portal
+  if (dxRail < 220.0 && wz <= WEST_RAIL_TUNNEL_PORTAL_Z + 12.0) {
+    const portalLat = 1.0 - smoothstep01((dxRail - 35.0) / 185.0);
+    const portalDepth = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z + 1.5 - wz) / 28.0);
+    const minPortalCliff = portalLat * portalDepth * (44.0 + Math.max(0, WEST_RAIL_TUNNEL_PORTAL_Z - wz) * 0.42);
+    if (h < minPortalCliff) h = minPortalCliff;
+  }
+
+  // Carve the flat-floor alpine railway cutting along the Silver Zephyr corridor up to the tunnel mouth
+  if (dxRail < 76.0 && wz > WEST_RAIL_TUNNEL_PORTAL_Z - 14.0) {
+    const latKeep = smoothstep01((dxRail - 19.0) / 48.0);
+    const northClose = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z + 1.0 - wz) / 10.5);
+    const carveMask = Math.max(latKeep, northClose);
+    h *= carveMask;
+  }
+
+  return h;
+}
+
+const MOUNTAIN_VERT = /* glsl */ `
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+
+void main() {
+  vec4 worldPos = modelMatrix * vec4(position, 1.0);
+  vWorldPos = worldPos.xyz;
+  vNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * worldPos;
+}
+`;
+
+const MOUNTAIN_FRAG = /* glsl */ `
+uniform vec3 uMoonDir;
+uniform vec3 uMoonTint;
+uniform vec3 uSkyColor;
+uniform vec3 uHemiSky;
+uniform float uKeyIntensity;
+uniform vec3 uCameraPos;
+
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float noise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm3(vec2 p) {
+  float sum = 0.0;
+  float amp = 0.55;
+  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  for (int i = 0; i < 3; i++) {
+    sum += amp * noise2(p);
+    p = rot * p * 2.06 + vec2(17.3, -9.4);
+    amp *= 0.48;
+  }
+  return sum;
+}
+
+void main() {
+  // Blend smooth interpolated normals with crisp screen-space rock facet normals
+  vec3 smoothN = normalize(vNormal);
+  vec3 facetN = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
+  if (dot(facetN, smoothN) < 0.0) facetN = -facetN;
+  vec3 N = normalize(mix(smoothN, facetN, 0.36));
+
+  float elev = vWorldPos.y;
+  float slopeUp = clamp(N.y, 0.0, 1.0);
+
+  // World-space rocky strata & alpine snowline variation
+  float detailA = fbm3(vWorldPos.xz * 0.0024);
+  float detailB = fbm3(vWorldPos.xz * 0.011 + vec2(elev * 0.014, -elev * 0.009));
+  float strata = sin(elev * 0.085 + detailA * 6.0) * 0.5 + 0.5;
+
+  // Biome albedos calibrated for Metropolis nocturnal moonlight palette
+  vec3 foothillCol = mix(vec3(0.065, 0.088, 0.102), vec3(0.105, 0.128, 0.145), detailB);
+  vec3 graniteDark = vec3(0.145, 0.172, 0.215);
+  vec3 graniteLight = vec3(0.245, 0.285, 0.345);
+  vec3 rockCol = mix(graniteDark, graniteLight, clamp(detailB * 0.65 + strata * 0.35, 0.0, 1.0));
+  vec3 snowCol = mix(vec3(0.76, 0.84, 0.94), vec3(0.95, 0.97, 1.0), detailA * 0.6 + 0.4);
+
+  // Transition foothills -> granite rock
+  float rockMask = smoothstep(55.0, 210.0, elev + (detailA - 0.5) * 70.0);
+  vec3 albedo = mix(foothillCol, rockCol, rockMask);
+
+  // Snow cap accumulation above snowline, exposing dark granite ribs on sheer vertical cliffs
+  float snowline = 310.0 + (detailA - 0.5) * 145.0 + (detailB - 0.5) * 55.0;
+  float elevSnow = smoothstep(snowline - 55.0, snowline + 125.0, elev);
+  // Higher summits hold wind-packed snow even on steeper faces
+  float highSummitBoost = smoothstep(740.0, 1180.0, elev) * 0.30;
+  float slopeSnow = smoothstep(0.32 - highSummitBoost, 0.66 - highSummitBoost * 0.5, slopeUp);
+  float snowMask = clamp(elevSnow * slopeSnow, 0.0, 1.0);
+  // Light snow dusting in alpine gullies just below the main snowline
+  float gullyDust = smoothstep(snowline - 135.0, snowline + 20.0, elev) * smoothstep(0.68, 0.88, slopeUp) * 0.35;
+  snowMask = clamp(max(snowMask, gullyDust), 0.0, 1.0);
+
+  albedo = mix(albedo, snowCol, snowMask);
+
+  // Moonlight directional key + hemisphere ambient + cool rim light
+  vec3 L = normalize(uMoonDir);
+  vec3 V = normalize(uCameraPos - vWorldPos);
+  float ndl = max(dot(N, L), 0.0);
+  // Soft wrap term so moonlit snowfields glow subtly across gentle crests
+  float snowWrap = max((dot(N, L) + 0.22) / 1.22, 0.0);
+  float diffuseTerm = mix(ndl, snowWrap, snowMask * 0.55);
+
+  vec3 keyLit = uMoonTint * (diffuseTerm * uKeyIntensity * 0.78);
+  vec3 rimDir = normalize(vec3(-L.x, 0.45, -L.z));
+  float rimNdl = max(dot(N, rimDir), 0.0);
+  vec3 rimLit = mix(uHemiSky, uMoonTint, 0.35) * (rimNdl * 0.22);
+  vec3 hemiLit = mix(uSkyColor * 0.55, uHemiSky * 0.95, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * 0.62;
+
+  // Crisp icy moonlight specular shimmer on moon-facing snow caps
+  vec3 H = normalize(L + V);
+  float spec = pow(max(dot(N, H), 0.0), 28.0) * snowMask * 0.32 * uKeyIntensity;
+
+  vec3 lit = albedo * (hemiLit + keyLit + rimLit) + uMoonTint * spec;
+
+  // Gentle distance- and altitude-dependent nocturnal atmospheric perspective:
+  // Soft valley mist hugs the distant lower foothills while high snow peaks cut cleanly against the sky.
+  float camDist = length(vWorldPos - uCameraPos);
+  float farFactor = smoothstep(650.0, 6200.0, camDist);
+  float valleyMist = (1.0 - smoothstep(10.0, 360.0, elev)) * 0.72 * farFactor;
+  float upperAerial = farFactor * (0.20 - snowMask * 0.09);
+  float hazeAmount = clamp(max(valleyMist, upperAerial), 0.0, 0.84);
+
+  vec3 hazeColor = mix(uSkyColor, uHemiSky * 0.52 + uSkyColor * 0.48, 0.32);
+  vec3 finalColor = mix(lit, hazeColor, hazeAmount);
+
+  gl_FragColor = vec4(finalColor, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+export function createDistantMountainsSystem(
+  seed: number,
+  moonDirection: THREE.Vector3
+): DistantMountainsSystem {
+  const group = new THREE.Group();
+
+  // Build radial sample rings: tight spacing across the front foothill & tunnel portal face,
+  // widening smoothly across the towering alpine ridges out to the back slope.
+  const portalFloorRingIdx = 5;
+  const portalTopRingIdx = 6;
+  const rValues: number[] = [
+    MOUNTAIN_START_RADIUS - 28, // Underground skirt so no gap ever shows at the toe
+    MOUNTAIN_START_RADIUS,
+    7035,
+    7070,
+    7104,
+    7129.0, // Front floor ring just south of the stone tunnel portal face (z ≈ -7128.2)
+    7132.5, // Crest ring seated inside the 4.8m-deep stone headwall (z ≈ -7131.7, y >= 12.0m)
+    7152,
+    7185,
+    7240,
+    7330,
+    7470,
+    7670,
+    7940,
+    8280,
+    8680,
+    9120,
+    9580,
+    10060,
+    10550,
+    MOUNTAIN_START_RADIUS + MOUNTAIN_DEPTH_M,
+  ];
+
+  // Build angular samples from just south of East shoreline (-0.032 rad) around North to just south of West shoreline (PI + 0.032 rad),
+  // inserting extra fine angular resolution around the Silver Zephyr tunnel canyon so the V-cut fits the portal tightly.
+  const railTheta = Math.atan2(-WEST_RAIL_TUNNEL_PORTAL_Z, WEST_RAIL_X);
+  const railFineHalf = 0.026; // ±~185m around x = -105 at r = 7130
+  const thetas: number[] = [];
+  const startTheta = -0.032;
+  const endTheta = Math.PI + 0.032;
+  const coarseStep = (endTheta - startTheta) / 148;
+
+  for (let t = startTheta; t < railTheta - railFineHalf - 1e-4; t += coarseStep) {
+    thetas.push(t);
+  }
+  // Dense angular samples across the Silver Zephyr canyon & flanking rock cliffs (exact ±7.5m portal seam inside ±8.4m stone headwall)
+  const fineOffsetsM = [
+    -185, -145, -110, -82, -62, -46, -34, -24, -18, -12, -7.5, -3.5, 0, 3.5, 7.5, 12, 18, 24, 34,
+    46, 62, 82, 110, 145, 185,
+  ];
+  for (let i = 0; i < fineOffsetsM.length; i++) {
+    const dTheta = -fineOffsetsM[i] / Math.abs(WEST_RAIL_TUNNEL_PORTAL_Z);
+    thetas.push(railTheta + dTheta);
+  }
+  for (let t = railTheta + railFineHalf + coarseStep * 0.5; t <= endTheta + 1e-4; t += coarseStep) {
+    thetas.push(Math.min(endTheta, t));
+  }
+  thetas.sort((a, b) => a - b);
+
+  const numR = rValues.length;
+  const numA = thetas.length;
+  const positions = new Float32Array(numR * numA * 3);
+  const indices: number[] = [];
+
+  for (let ri = 0; ri < numR; ri++) {
+    const r = rValues[ri];
+    const isInnerSkirt = ri === 0;
+    const isOuterSkirt = ri === numR - 1;
+    for (let ai = 0; ai < numA; ai++) {
+      const th = thetas[ai];
+      const wx = r * Math.cos(th);
+      const wz = -r * Math.sin(th);
+      const dxRail = Math.abs(wx - WEST_RAIL_X);
+
+      let wy: number;
+      if (isInnerSkirt) {
+        wy = wz >= SHORE_BLUFF_Z ? SEA_LEVEL_Y - 4.0 : -3.2;
+      } else if (isOuterSkirt) {
+        wy = -16.0;
+      } else if (wz >= SHORE_BLUFF_Z) {
+        // Shrink seamlessly below sea level right at/south of the coastal beach
+        const seaT = smoothstep01((wz - SHORE_BLUFF_Z) / 65.0);
+        wy = THREE.MathUtils.lerp(-0.35, SEA_LEVEL_Y - 3.5, seaT);
+      } else {
+        wy = getMountainHeightAt(seed, wx, wz);
+        // Seat the mountain slope directly onto the top of the 12.2m stone portal headwall (zero gap or overhang)
+        if (ri === portalTopRingIdx && dxRail <= 9.5) {
+          wy = Math.max(wy, 12.0);
+        }
+        // Tuck flat floor inside the West Rail canyon slightly below 0 so ballast/apron never Z-fights
+        if (wy < 0.05 && dxRail < 32.0 && wz > WEST_RAIL_TUNNEL_PORTAL_Z - 2.0) {
+          wy = -0.22;
+        }
+      }
+
+      const vIdx = (ri * numA + ai) * 3;
+      positions[vIdx] = wx;
+      positions[vIdx + 1] = wy;
+      positions[vIdx + 2] = wz;
+    }
+  }
+
+  // CCW outward (upward-facing) triangle winding
+  for (let ri = 0; ri < numR - 1; ri++) {
+    for (let ai = 0; ai < numA - 1; ai++) {
+      // Leave the arched stone tunnel mouth open (strictly inside the ±8.4m granite portal headwall!)
+      if (ri === portalFloorRingIdx) {
+        const xA = rValues[portalTopRingIdx] * Math.cos(thetas[ai]);
+        const xB = rValues[portalTopRingIdx] * Math.cos(thetas[ai + 1]);
+        if (Math.abs(xA - WEST_RAIL_X) <= 7.8 && Math.abs(xB - WEST_RAIL_X) <= 7.8) {
+          continue;
+        }
+      }
+
+      const i00 = ri * numA + ai;
+      const i10 = (ri + 1) * numA + ai;
+      const i01 = ri * numA + (ai + 1);
+      const i11 = (ri + 1) * numA + (ai + 1);
+
+      // Alternate diagonal split slightly to reduce polar grid striping on diagonal ridges
+      if ((ri + ai) % 2 === 0) {
+        indices.push(i00, i10, i11);
+        indices.push(i00, i11, i01);
+      } else {
+        indices.push(i00, i10, i01);
+        indices.push(i10, i11, i01);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+
+  const uMoonDir = { value: moonDirection.clone().normalize() };
+  const uMoonTint = { value: new THREE.Color(0xcfe2ff) };
+  const uSkyColor = { value: new THREE.Color(0x070b14) };
+  const uHemiSky = { value: new THREE.Color(0x2a3b5c) };
+  const uKeyIntensity = { value: 1.55 };
+  const uCameraPos = { value: new THREE.Vector3() };
+
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: MOUNTAIN_VERT,
+    fragmentShader: MOUNTAIN_FRAG,
+    uniforms: {
+      uMoonDir,
+      uMoonTint,
+      uSkyColor,
+      uHemiSky,
+      uKeyIntensity,
+      uCameraPos,
+    },
+    fog: false,
+    toneMapped: true,
+    side: THREE.FrontSide,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.receiveShadow = false;
+  mesh.castShadow = false;
+  group.add(mesh);
+
+  return {
+    group,
+    update: (visible, cameraPos, skyColor, moonTint, hemiSky, keyIntensity) => {
+      group.visible = visible;
+      if (!visible) return;
+      uCameraPos.value.copy(cameraPos);
+      uSkyColor.value.copy(skyColor);
+      uMoonTint.value.copy(moonTint);
+      uHemiSky.value.copy(hemiSky);
+      uKeyIntensity.value = keyIntensity;
+    },
+    dispose: () => {
+      geo.dispose();
+      mat.dispose();
+    },
+  };
+}

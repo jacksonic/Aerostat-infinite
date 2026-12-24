@@ -18,6 +18,8 @@ import {
   WEST_RAIL_CAR_SPECS,
   WEST_RAIL_FLOOR_Y,
   WEST_RAIL_HEAD_Y,
+  WEST_RAIL_TUNNEL_BORE_LEN,
+  WEST_RAIL_TUNNEL_PORTAL_Z,
   WEST_RAIL_X,
   WestRailTrainState,
   evalWestRailGradeCrossingState,
@@ -2562,11 +2564,14 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
           (slot.state.dir === 1 && !slot.state.locoAtSouth) ||
           (slot.state.dir === -1 && slot.state.locoAtSouth);
 
+        const minVisibleCarZ = WEST_RAIL_TUNNEL_PORTAL_Z - (WEST_RAIL_TUNNEL_BORE_LEN - 20.0);
         for (let ci = 0; ci < 4; ci++) {
           const car = slot.cars[ci];
           const dx = car.pose.centerX - focusPos.x;
           const dz = car.pose.centerZ - focusPos.z;
-          const carVisible = dx * dx + dz * dz <= MAX_TRAIN_RENDER_DIST_SQ;
+          const carVisible =
+            car.pose.centerZ >= minVisibleCarZ &&
+            dx * dx + dz * dz <= MAX_TRAIN_RENDER_DIST_SQ;
           car.group.visible = carVisible;
           if (!carVisible) continue;
           car.group.position.set(car.pose.centerX, WEST_RAIL_HEAD_Y, car.pose.centerZ);
@@ -2600,18 +2605,20 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
           const leadOffset = locoLeading ? 17.6 : 17.4;
           const hx = leadPose.centerX + leadPose.fwdX * leadFwdSign * leadOffset;
           const hz = leadPose.centerZ + leadPose.fwdZ * leadFwdSign * leadOffset;
-          activeHeadlights.push({
-            id: `west_rail_hl_${id}`,
-            origin: new THREE.Vector3(hx, WEST_RAIL_HEAD_Y + (locoLeading ? 3.40 : 4.86), hz),
-            direction: new THREE.Vector3(leadPose.fwdX * leadFwdSign, -0.055, leadPose.fwdZ * leadFwdSign).normalize(),
-            cosInner: Math.cos(0.14),
-            cosOuter: Math.cos(0.32),
-            sinOuter: Math.sin(0.32),
-            range: 56,
-            color: 0xfff0cc,
-            intensity: 3.6,
-            isUnderground: false,
-          });
+          if (hz >= WEST_RAIL_TUNNEL_PORTAL_Z - 58.0) {
+            activeHeadlights.push({
+              id: `west_rail_hl_${id}`,
+              origin: new THREE.Vector3(hx, WEST_RAIL_HEAD_Y + (locoLeading ? 3.40 : 4.86), hz),
+              direction: new THREE.Vector3(leadPose.fwdX * leadFwdSign, -0.055, leadPose.fwdZ * leadFwdSign).normalize(),
+              cosInner: Math.cos(0.14),
+              cosOuter: Math.cos(0.32),
+              sinOuter: Math.sin(0.32),
+              range: 56,
+              color: 0xfff0cc,
+              intensity: 3.6,
+              isUnderground: false,
+            });
+          }
         }
       }
     }
@@ -2673,6 +2680,7 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     maxDist = 2.6
   ): WestRailCarPose | null {
     if (!trainsEnabled) return null;
+    if (wz < WEST_RAIL_TUNNEL_PORTAL_Z + 14.0) return null;
     if (wy < -0.5 || wy > WEST_RAIL_FLOOR_Y + 1.2) return null;
     const focusQ = Math.max(0, -wz);
     const ids = findActiveWestRailTrainIds(elapsed, focusQ, 160.0);
@@ -3001,6 +3009,7 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
         const car = slot.cars[ci];
         if (!car.group.visible) continue;
         const pose = car.pose;
+        if (pose.centerZ < WEST_RAIL_TUNNEL_PORTAL_Z - 14.0) continue;
         const dx = pose.centerX - cameraPos.x;
         const dz = pose.centerZ - cameraPos.z;
         const dSq = dx * dx + dz * dz;

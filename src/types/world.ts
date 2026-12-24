@@ -420,7 +420,8 @@ export interface CityBlockRecord {
     | 'farm'
     | 'red_yard'
     | 'botanical'
-    | 'empire';
+    | 'empire'
+    | 'mountain';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;

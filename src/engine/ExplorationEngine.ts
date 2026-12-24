@@ -113,7 +113,18 @@ import {
   TITANIC_SHIP_BOARDING_POS,
 } from './generators/titanic';
 import { ZeppelinFleet, createZeppelinFleet } from './generators/airship';
-import { WEST_RAIL_CAB_FLOOR_STEP, WEST_RAIL_FLOOR_Y } from './generators/westRailNetwork';
+import {
+  DistantMountainsSystem,
+  createDistantMountainsSystem,
+  getMountainHeightAt,
+} from './generators/mountains';
+import {
+  WEST_RAIL_CAB_FLOOR_STEP,
+  WEST_RAIL_FLOOR_Y,
+  WEST_RAIL_TUNNEL_EJECT_X,
+  WEST_RAIL_TUNNEL_EJECT_Z,
+  WEST_RAIL_TUNNEL_PORTAL_Z,
+} from './generators/westRailNetwork';
 import {
   WestRailCarPose,
   WestRailSystem,
@@ -257,6 +268,7 @@ export class ExplorationEngine {
   private keyLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
   private moonSky: MoonSkySystem;
+  private distantMountains: DistantMountainsSystem;
   private flashlight: THREE.SpotLight;
   private flashlightTarget: THREE.Object3D;
   private shadowVolumes: ShadowVolumeSystem;
@@ -735,7 +747,7 @@ export class ExplorationEngine {
     this.scene.environmentIntensity = 0.20;
     pmremGenerator.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(64, width / height, 0.12, 6500);
+    this.camera = new THREE.PerspectiveCamera(64, width / height, 0.12, 28000);
     this.camera.position.copy(this.playerPos);
 
     // Three-point outdoor atmospheric lighting
@@ -758,6 +770,9 @@ export class ExplorationEngine {
 
     this.moonSky = createMoonSky(KEY_LIGHT_DIR);
     this.scene.add(this.moonSky.group);
+
+    this.distantMountains = createDistantMountainsSystem(this.seed, KEY_LIGHT_DIR);
+    this.scene.add(this.distantMountains.group);
 
     // Handheld warm brass flashlight attached to camera view (starts off on load)
     this.flashlight = new THREE.SpotLight(0xffe0ad, 0, 48, Math.PI / 5.4, 0.48, 1.45);
@@ -1447,7 +1462,11 @@ export class ExplorationEngine {
     this.drivingTrucks.dispose();
     this.scene.remove(this.drivingCars.group);
     this.drivingCars.dispose();
+    this.scene.remove(this.distantMountains.group);
+    this.distantMountains.dispose();
 
+    this.distantMountains = createDistantMountainsSystem(this.seed, KEY_LIGHT_DIR);
+    this.scene.add(this.distantMountains.group);
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setWaterShaderMode(this.waterShaderMode);
     this.city.setSpecularEnabled(this.appliedHighlightsEnabled);
@@ -1950,6 +1969,18 @@ export class ExplorationEngine {
     return true;
   }
 
+  private ejectFromWestRailAtMountainTunnel(): void {
+    this.ridingWestRail = null;
+    this.playerPos.x = WEST_RAIL_TUNNEL_EJECT_X;
+    this.playerPos.z = WEST_RAIL_TUNNEL_EJECT_Z;
+    this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+    this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    const groundY = this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, 0.2);
+    this.playerPos.y = groundY + 1.72;
+    this.velocity.set(0, 0, 0);
+  }
+
   private resolveMovement(delta: number, elapsed: number): number {
     // Carry player smoothly with any boarded West Rail train, streetcar, IRT train, or articulated monorail prior to walking displacement
     if (this.ridingWestRail) {
@@ -1961,6 +1992,10 @@ export class ExplorationEngine {
       );
       this.playerPos.x = wr.centerX + this.ridingWestRail.relAlong * wr.fwdX + this.ridingWestRail.relLat * wr.sideX;
       this.playerPos.z = wr.centerZ + this.ridingWestRail.relAlong * wr.fwdZ + this.ridingWestRail.relLat * wr.sideZ;
+      if (this.playerPos.z <= WEST_RAIL_TUNNEL_PORTAL_Z + 2.5) {
+        this.ejectFromWestRailAtMountainTunnel();
+        return 0;
+      }
       const deltaYaw = Math.atan2(
         Math.sin(wr.yaw - this.ridingWestRail.lastYaw),
         Math.cos(wr.yaw - this.ridingWestRail.lastYaw)
@@ -2418,6 +2453,10 @@ export class ExplorationEngine {
       );
       this.playerPos.x = wrCur.centerX + nextAlong * wrCur.fwdX + nextLat * wrCur.sideX;
       this.playerPos.z = wrCur.centerZ + nextAlong * wrCur.fwdZ + nextLat * wrCur.sideZ;
+      if (this.playerPos.z <= WEST_RAIL_TUNNEL_PORTAL_Z + 2.5) {
+        this.ejectFromWestRailAtMountainTunnel();
+        return 0;
+      }
       this.ridingWestRail.relAlong = nextAlong;
       this.ridingWestRail.relLat = nextLat;
       this.ridingWestRail.lastYaw = wrCur.yaw;
@@ -4087,6 +4126,9 @@ export class ExplorationEngine {
     footY: number,
     headY: number
   ): boolean {
+    if (footY >= -0.6 && getMountainHeightAt(this.seed, x, z) > 22.0) {
+      return true;
+    }
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
       const minY = b.minY ?? -0.5;
@@ -5480,11 +5522,25 @@ export class ExplorationEngine {
         fountainFogDensity,
         this.perfMonitor.isHighlightsEnabled()
       );
-      this.moonSky.update(
-        elapsed,
+      const skyBg =
+        this.scene.background instanceof THREE.Color ? this.scene.background : _targetSkyColor;
+      this.moonSky.update(elapsed, this.camera.position, skyBg, this.keyLight.color);
+      this.distantMountains.update(
+        !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4),
         this.camera.position,
-        this.scene.background instanceof THREE.Color ? this.scene.background : _targetSkyColor,
-        this.keyLight.color
+        skyBg,
+        this.keyLight.color,
+        this.hemiLight.color,
+        this.keyLight.intensity
+      );
+    } else {
+      this.distantMountains.update(
+        false,
+        this.camera.position,
+        _targetSkyColor,
+        this.keyLight.color,
+        this.hemiLight.color,
+        this.keyLight.intensity
       );
     }
 
@@ -6201,6 +6257,7 @@ export class ExplorationEngine {
     this.audio.dispose();
     this.shadowVolumes.dispose();
     this.moonSky.dispose();
+    this.distantMountains.dispose();
     this.city.dispose();
     this.zeppelins.dispose();
     this.subwayTrains.dispose();

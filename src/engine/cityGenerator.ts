@@ -62,6 +62,7 @@ import {
   RED_YARD_ROW_Z,
   STREET_WIDTH,
   WATERFRONT_BZ,
+  WEST_RAIL_TUNNEL_PORTAL_Z,
   classifyBlockKind as classifyBlockKindShared,
   createCityBuilderContext,
   getCountryTerrainHeightAt,
@@ -79,6 +80,7 @@ import {
   localToWorldXZ,
   worldToLocalXZ,
 } from './generators/shared';
+import { getMountainHeightAt } from './generators/mountains';
 import { createStreetPropsGenerator } from './generators/streetProps';
 import { StreetcarNetwork, createStreetcarNetwork } from './generators/streetcarNetwork';
 import { createStreetcarTrackGenerator } from './generators/streetcarTrack';
@@ -478,6 +480,69 @@ export function createCityGenerator(
     return isPlazaBlockShared(seed, bx, bz);
   }
 
+  const mountainValleyFloorMat = builderCtx.regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c5b55,
+      map: mats.countryTextures.gravelPath.map,
+      bumpMap: mats.countryTextures.gravelPath.bumpMap,
+      bumpScale: 0.04,
+      roughness: 0.94,
+      metalness: 0.03,
+    })
+  );
+
+  function buildMountainBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    key: string
+  ): CityBlockRecord {
+    const group = new THREE.Group();
+    group.position.set(cx, 0, cz);
+    const surfaceGroup = new THREE.Group();
+    group.add(surfaceGroup);
+
+    const isRailApproach = isWestRailCorridorBlock(bx, bz) && bz >= -102;
+    if (isRailApproach) {
+      // Flat crushed-gravel valley floor along the Silver Zephyr cutting & Sector 100 mountain foot
+      const floorGeo = new THREE.PlaneGeometry(GRID_STEP, GRID_STEP);
+      floorGeo.rotateX(-Math.PI / 2);
+      const uv = floorGeo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, uv.getX(i) * 14, uv.getY(i) * 14);
+      }
+      const floorMesh = new THREE.Mesh(floorGeo, mountainValleyFloorMat);
+      floorMesh.position.y = 0.0;
+      floorMesh.receiveShadow = true;
+      surfaceGroup.add(floorMesh);
+    }
+
+    const rec: CityBlockRecord = {
+      key,
+      bx,
+      bz,
+      kind: 'mountain',
+      name: 'Northern Mountains',
+      group,
+      surfaceGroup,
+      boundingBox: new THREE.Box3(
+        new THREE.Vector3(cx - GRID_STEP * 0.5, -4, cz - GRID_STEP * 0.5),
+        new THREE.Vector3(cx + GRID_STEP * 0.5, 16, cz + GRID_STEP * 0.5)
+      ),
+      colliders: [],
+      skyObstacles: [],
+      artifacts: [],
+      lightAnchors: [],
+      surfaceOccluders: [],
+      undergroundOccluders: [],
+    };
+    if (isWestRailCorridorBlock(bx, bz)) {
+      westRailTrack.attachWestRailInfrastructure(rec);
+    }
+    return rec;
+  }
+
   function createBlock(bx: number, bz: number): CityBlockRecord {
     const key = `${bx},${bz}`;
     const rng = mulberry32(hashCoords(seed, bx, bz));
@@ -491,6 +556,10 @@ export function createCityGenerator(
         yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
       }
       return rec;
+    }
+
+    if (kind === 'mountain') {
+      return buildMountainBlock(bx, bz, cx, cz, key);
     }
 
     if (kind === 'waterfront') {
@@ -2240,8 +2309,23 @@ export function createCityGenerator(
     if (bz === WATERFRONT_BZ && localDx <= GRID_STEP / 2 && localDz >= 29 && localDz <= 35.05) {
       return 0.14;
     }
+    if (rec.kind === 'mountain') {
+      // Raised gravel & limestone tunnel-side maintenance apron (safe player ejection terrace)
+      if (
+        x >= WEST_RAIL_X + 3.4 &&
+        x <= WEST_RAIL_X + 9.8 &&
+        z >= WEST_RAIL_TUNNEL_PORTAL_Z + 1.5 &&
+        z <= WEST_RAIL_TUNNEL_PORTAL_Z + 24.5
+      ) {
+        return 0.14;
+      }
+      return Math.max(0.0, getMountainHeightAt(seed, x, z));
+    }
     if (rec.kind === 'farm' || rec.kind === 'village') {
-      const terrainY = getCountryTerrainHeightAt(seed, x, z);
+      const terrainY = Math.max(
+        getCountryTerrainHeightAt(seed, x, z),
+        getMountainHeightAt(seed, x, z)
+      );
       if (localDx <= BLOCK_SIZE / 2 + 0.4 && Math.abs(localDz) <= BLOCK_SIZE / 2 + 0.4) {
         return terrainY + 0.045;
       }

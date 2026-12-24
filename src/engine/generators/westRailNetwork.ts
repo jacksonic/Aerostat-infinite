@@ -1,10 +1,16 @@
 import {
   GRID_STEP,
+  MOUNTAIN_START_BLOCKS,
   STREET_WIDTH,
+  WEST_RAIL_TUNNEL_BZ,
+  WEST_RAIL_TUNNEL_PORTAL_Z,
   classifyBlockKind,
   isGardenBlock,
+  isMountainBlock,
 } from './shared';
 import { isGreenYardBlock } from './greenYardPath';
+
+export { WEST_RAIL_TUNNEL_BZ, WEST_RAIL_TUNNEL_PORTAL_Z };
 
 /**
  * West Rail Silver Streamliner Line ("Silver Zephyr · West Express").
@@ -14,8 +20,9 @@ import { isGreenYardBlock } from './greenYardPath';
  * streetcar home route (streetcars sit on sx = 3k and 3k+1).
  *
  * Single-track mainline between 20-block double-track passing sidings
- * (bz = -20, -40, -60, ..., spacing 1400m). Two terminal tracks at Union West
- * (Track 1 at x = -105.0, Track 2 at x = -97.0).
+ * (bz = -20, -40, -60, -80, -100, spacing 1400m) before entering the
+ * Northern Range Mountain Tunnel at z = -7130.0. Two terminal tracks at
+ * Union West (Track 1 at x = -105.0, Track 2 at x = -97.0).
  * All open E-W street crossings are level grade crossings with animated
  * crossing arms and alternating flashing red lights.
  */
@@ -37,6 +44,12 @@ export const WEST_RAIL_SIDING_INTERVAL_BLOCKS = 20;
 export const WEST_RAIL_SIDING_SPACING = WEST_RAIL_SIDING_INTERVAL_BLOCKS * GRID_STEP; // 1400.0m
 export const WEST_RAIL_SIDING_FLAT_HALF = 78.0; // 156.0m straight double-track clears the 144.5m 4-car double-length consist
 export const WEST_RAIL_SIDING_TAPER_END = 114.0; // 36.0m cosine S-curve turnout (spans bz_s ± 2; platforms remain short 54m on bz_s)
+export const WEST_RAIL_MAX_SIDING_IDX = Math.floor(MOUNTAIN_START_BLOCKS / WEST_RAIL_SIDING_INTERVAL_BLOCKS); // 5 (Sector 100)
+
+export const WEST_RAIL_TUNNEL_PORTAL_Q = -WEST_RAIL_TUNNEL_PORTAL_Z; // 7130.0m
+export const WEST_RAIL_TUNNEL_BORE_LEN = 90.0; // Dark lined masonry tunnel extends z = -7130 .. -7220
+export const WEST_RAIL_TUNNEL_EJECT_X = WEST_RAIL_X + 6.2; // -98.8m (lit east trackside gravel terrace, ~4m clear of passing train)
+export const WEST_RAIL_TUNNEL_EJECT_Z = WEST_RAIL_TUNNEL_PORTAL_Z + 11.5; // -7118.5m (just south of tunnel portal)
 
 export const WEST_RAIL_HEAD_Y = 0.32;
 export const WEST_RAIL_FLOOR_Y = 1.62; // 1.30m above railhead -> clears 1.12m wheels & 1.18m flanges cleanly
@@ -132,11 +145,15 @@ export function isWestRailTerminalBlock(bx: number, bz: number): boolean {
 }
 
 export function isWestRailCorridorBlock(bx: number, bz: number): boolean {
-  return (bx === -2 || bx === -1) && bz <= 0;
+  return (bx === -2 || bx === -1) && bz <= 0 && bz >= WEST_RAIL_TUNNEL_BZ - 1;
 }
 
 export function isWestRailSidingBz(bz: number): boolean {
-  return bz < 0 && bz % WEST_RAIL_SIDING_INTERVAL_BLOCKS === 0;
+  return (
+    bz < 0 &&
+    bz >= -WEST_RAIL_MAX_SIDING_IDX * WEST_RAIL_SIDING_INTERVAL_BLOCKS &&
+    bz % WEST_RAIL_SIDING_INTERVAL_BLOCKS === 0
+  );
 }
 
 /** True for any block touched by the extended 20-block passing siding double-track or turnout (±114m -> bz_s ± 2). */
@@ -172,6 +189,7 @@ export function getWestRailClearanceXBounds(
   extraPad = 0
 ): { minX: number; maxX: number } | null {
   if (wz > WEST_RAIL_TERMINAL_BUMPER_Z + 3.0) return null;
+  if (wz < WEST_RAIL_TUNNEL_PORTAL_Z - WEST_RAIL_TUNNEL_BORE_LEN) return null;
   const q = Math.max(0, -wz);
 
   // Union West Terminal + Track 2 turnout zone
@@ -187,7 +205,7 @@ export function getWestRailClearanceXBounds(
 
   // 20-block passing sidings & siding platforms
   const k = Math.round(q / WEST_RAIL_SIDING_SPACING);
-  if (k >= 1) {
+  if (k >= 1 && k <= WEST_RAIL_MAX_SIDING_IDX) {
     const ad = Math.abs(q - k * WEST_RAIL_SIDING_SPACING);
     if (ad <= 30.5) {
       // Covers both parallel tracks (-108.15, -101.85) AND both 3.4m siding platforms (-112.15, -97.85)
@@ -228,6 +246,7 @@ export function isPointInWestRailClearance(wx: number, wz: number, extraPad = 0)
 function isCorridorEWStreetOpen(seed: number, bx: number, sz: number): boolean {
   if (sz > 1) return false;
   if (sz === 1) return true;
+  if (isMountainBlock(bx, sz - 1) && isMountainBlock(bx, sz)) return false;
   if (isGardenBlock(seed, bx, sz - 1) && isGardenBlock(seed, bx, sz)) return false;
   const k0 = classifyBlockKind(seed, bx, sz - 1);
   const k1 = classifyBlockKind(seed, bx, sz);
@@ -237,7 +256,7 @@ function isCorridorEWStreetOpen(seed: number, bx: number, sz: number): boolean {
 }
 
 export function getWestRailCrossingKind(seed: number, sz: number): WestRailCrossingKind {
-  if (sz > 0) return 'none';
+  if (sz > 0 || sz <= -MOUNTAIN_START_BLOCKS) return 'none';
   if (!isCorridorEWStreetOpen(seed, -2, sz) && !isCorridorEWStreetOpen(seed, -1, sz)) {
     return 'none';
   }
@@ -373,7 +392,7 @@ export function evalWestRailTrackX(
 
   // 20-block passing sidings: NB (dir = +1) takes East track (-101.85), SB (dir = -1) takes West track (-108.15)
   const k = Math.round(q / WEST_RAIL_SIDING_SPACING);
-  if (k >= 1) {
+  if (k >= 1 && k <= WEST_RAIL_MAX_SIDING_IDX) {
     const centerQ = k * WEST_RAIL_SIDING_SPACING;
     const diff = q - centerQ;
     const ad = Math.abs(diff);
@@ -507,7 +526,10 @@ export function evalWestRailTrainById(
         q = legIdx * WEST_RAIL_SIDING_SPACING + m.dist;
         speedMps = m.speed;
       }
-      statusLabel = `NORTHBOUND · TO SECTOR ${(legIdx + 1) * WEST_RAIL_SIDING_INTERVAL_BLOCKS}`;
+      statusLabel =
+        legIdx >= WEST_RAIL_MAX_SIDING_IDX
+          ? 'NORTHBOUND · MOUNTAIN TUNNEL'
+          : `NORTHBOUND · TO SECTOR ${(legIdx + 1) * WEST_RAIL_SIDING_INTERVAL_BLOCKS}`;
     } else {
       q = (legIdx + 1) * WEST_RAIL_SIDING_SPACING;
       atStationIdx = legIdx + 1;

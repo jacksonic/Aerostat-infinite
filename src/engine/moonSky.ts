@@ -343,8 +343,9 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
   const uTime = { value: 0 };
   const uMoonDir = { value: normDir.clone() };
 
-  // Scale sky dome & lunar planes uniformly so distant ocean landmarks render cleanly in front of clouds/moon
-  const SKY_SCALE = 10;
+  // Scale sky dome & lunar planes uniformly so distant ocean landmarks & snow-capped mountains
+  // (up to 11km radius / ~19km across-map view) always render cleanly in front of clouds and moon
+  const SKY_SCALE = 42;
 
   // 1. Atmospheric Silver Lunar Corona (renders behind lunar disc)
   const coronaGeo = new THREE.PlaneGeometry(230 * SKY_SCALE, 230 * SKY_SCALE);

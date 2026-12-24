@@ -29,6 +29,14 @@ export type CityZone = 'downtown' | 'midtown' | 'country';
 export const DOWNTOWN_RADIUS_BLOCKS = 20;
 export const MIDTOWN_RADIUS_BLOCKS = 40;
 
+// Distant snow-capped mountain range begins 60 blocks past the country boundary (40 + 60 = 100 blocks = 7000m)
+export const COUNTRY_MOUNTAIN_OFFSET_BLOCKS = 60;
+export const MOUNTAIN_START_BLOCKS = MIDTOWN_RADIUS_BLOCKS + COUNTRY_MOUNTAIN_OFFSET_BLOCKS; // 100 blocks
+export const MOUNTAIN_START_RADIUS = MOUNTAIN_START_BLOCKS * GRID_STEP; // 7000m
+export const MOUNTAIN_DEPTH_M = 4000; // Massif spans r = 7000m .. 11000m
+export const WEST_RAIL_TUNNEL_BZ = -102;
+export const WEST_RAIL_TUNNEL_PORTAL_Z = -7130.0; // Mountain tunnel mouth north of Sector 100 siding
+
 export function getBlockDistanceFromUnion(bx: number, bz: number): number {
   return Math.hypot(bx, bz);
 }
@@ -38,6 +46,11 @@ export function getCityZone(bx: number, bz: number): CityZone {
   if (dist <= DOWNTOWN_RADIUS_BLOCKS) return 'downtown';
   if (dist <= MIDTOWN_RADIUS_BLOCKS) return 'midtown';
   return 'country';
+}
+
+export function isMountainBlock(bx: number, bz: number): boolean {
+  if (bz >= WATERFRONT_BZ) return false;
+  return Math.hypot(bx, bz) >= MOUNTAIN_START_BLOCKS;
 }
 
 // 45° NW–SE Diagonal Red Line Subway constants (along x = z, bx === bz)
@@ -660,7 +673,8 @@ export type CityBlockKind =
   | 'farm'
   | 'red_yard'
   | 'botanical'
-  | 'empire';
+  | 'empire'
+  | 'mountain';
 
 // Grand Botanical Gardens (2×2 Crystal Palace) at bx ∈ {2, 3}, bz ∈ {-3, -2}:
 // Centered at world (175, -175) so Yellow Monorail (bx === -bz), Streetcar Route 1 (sx = 3),
@@ -712,6 +726,7 @@ export function getLowriseRotSteps(seed: number, bx: number, bz: number): number
 export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlockKind {
   if (bz >= OCEAN_START_BZ) return 'ocean';
   if (bz === WATERFRONT_BZ) return 'waterfront';
+  if (isMountainBlock(bx, bz)) return 'mountain';
   if (bx === 0 && bz === -1) return 'hotel';
   if (bx === 0 && bz === 0) return 'union';
   if (bx === -1 && bz === 0) return 'west_terminal';
@@ -809,7 +824,7 @@ function isCountryElevatedBlock(seed: number, bx: number, bz: number): boolean {
 /**
  * Deterministic elevation offset [0.0, 4.0] meters for country blocks (farm & village),
  * driven by a smooth continuous function of distance (r) and angle (theta) from Union Station (0, 0).
- * Mathematically bounded so adjacent blocks (including across midtown, West Rail, and beach borders)
+ * Mathematically bounded so adjacent blocks (including across midtown, West Rail, beach, and mountain borders)
  * never differ by more than 0.2 m.
  */
 export function getCountryBlockElevation(seed: number, bx: number, bz: number): number {
@@ -829,13 +844,14 @@ export function getCountryBlockElevation(seed: number, bx: number, bz: number): 
   const h3 = 0.24 * Math.sin(0.022 * r + theta + p3);
   const wave01 = THREE.MathUtils.clamp(0.5 + 0.5 * (h1 + h2 + h3), 0, 1);
 
-  // Lipschitz boundary caps (0.19m/block) ensure <= 0.2m step across midtown, West Rail, and beach edges
+  // Lipschitz boundary caps (0.19m/block) ensure <= 0.2m step across midtown, West Rail, beach, and mountain edges
   const boundaryCap = Math.max(0, r - 40) * 0.19;
+  const mountainCap = Math.max(0, MOUNTAIN_START_BLOCKS - r) * 0.19;
   const railDist = bx < -2 ? -2 - bx : bx > -1 ? bx + 1 : 0;
   const railCap = railDist * 0.19;
   const beachCap = Math.max(0, WATERFRONT_BZ - 1 - bz) * 0.19;
 
-  const h = Math.min(wave01 * 4.0, boundaryCap, railCap, beachCap);
+  const h = Math.min(wave01 * 4.0, boundaryCap, mountainCap, railCap, beachCap);
   return Math.round(h * 1000) / 1000;
 }
 

@@ -22,6 +22,9 @@ import {
   WEST_RAIL_TERMINAL_BUMPER_Z,
   WEST_RAIL_TRACK2_MERGE_Q,
   WEST_RAIL_TRACK2_X,
+  WEST_RAIL_TUNNEL_BORE_LEN,
+  WEST_RAIL_TUNNEL_BZ,
+  WEST_RAIL_TUNNEL_PORTAL_Z,
   WEST_RAIL_X,
   evalWestRailTrackX,
   getWestRailGradeCrossingGeom,
@@ -68,10 +71,42 @@ function createViaductArchWallGeo(
 }
 
 /**
+ * Creates a solid arched tunnel portal headwall in the XY plane (width along X, height along Y,
+ * extruded along Z from 0 to -thicknessZ) with a semicircular vaulted railway opening.
+ */
+function createTunnelPortalHeadwallGeo(
+  totalHalfW: number,
+  topY: number,
+  openHalfW: number,
+  springY: number,
+  thicknessZ: number
+): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-totalHalfW, -0.6);
+  shape.lineTo(-openHalfW, -0.6);
+  shape.lineTo(-openHalfW, springY);
+  shape.absarc(0, springY, openHalfW, Math.PI, 0, true);
+  shape.lineTo(openHalfW, -0.6);
+  shape.lineTo(totalHalfW, -0.6);
+  shape.lineTo(totalHalfW, topY);
+  shape.lineTo(-totalHalfW, topY);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thicknessZ,
+    bevelEnabled: false,
+    curveSegments: 22,
+  });
+  // Orient extrusion into -Z so front face lies cleanly at local z = 0
+  geo.translate(0, 0, -thicknessZ);
+  return geo;
+}
+
+/**
  * Attaches West Rail tracks, sleepers, buffer stops, wayside signals,
  * true-arch Roman Garden stone viaducts, flush timber/concrete level grade crossings
- * (no bridges or underpasses!), and 20-block passing siding stations sized for the
- * +33% enlarged Silver Zephyr streamliner.
+ * (no bridges or underpasses!), 20-block passing siding stations sized for the
+ * +33% enlarged Silver Zephyr streamliner, and the Northern Range Mountain Tunnel Portal.
  */
 export function createWestRailTrackGenerator(
   ctx: CityBuilderContext,
@@ -92,6 +127,28 @@ export function createWestRailTrackGenerator(
     new THREE.MeshStandardMaterial({ color: 0x6f6e6a, roughness: 0.88, metalness: 0.04 })
   );
   const viaductStoneMat = mats.romanTravertine;
+  const tunnelGraniteMat = ctx.regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x535a63,
+      roughness: 0.88,
+      metalness: 0.06,
+      bumpMap: mats.limestone.bumpMap,
+      bumpScale: 0.05,
+    })
+  );
+  const tunnelTrimStoneMat = ctx.regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6c737d,
+      roughness: 0.82,
+      metalness: 0.08,
+      bumpMap: mats.limestone.bumpMap,
+      bumpScale: 0.04,
+    })
+  );
+  const tunnelDarkLiningMat = ctx.regMat(
+    new THREE.MeshStandardMaterial({ color: 0x0b0d11, roughness: 0.97, metalness: 0.02 })
+  );
+  const tunnelVoidMat = ctx.regMat(new THREE.MeshBasicMaterial({ color: 0x020305 }));
   const parapetSteelMat = ctx.regMat(
     new THREE.MeshStandardMaterial({ color: 0x2c343d, roughness: 0.45, metalness: 0.72 })
   );
@@ -100,6 +157,7 @@ export function createWestRailTrackGenerator(
   );
   const signalGreenMat = ctx.regMat(new THREE.MeshBasicMaterial({ color: 0x3bd176 }));
   const signalAmberMat = ctx.regMat(new THREE.MeshBasicMaterial({ color: 0xffb84d }));
+  const signalRedMat = ctx.regMat(new THREE.MeshBasicMaterial({ color: 0xff3b3b }));
 
   function attachWestRailInfrastructure(rec: CityBlockRecord) {
     const { bx, bz } = rec;
@@ -326,9 +384,12 @@ export function createWestRailTrackGenerator(
     // -------------------------------------------------------------------------
     if (bx === -1) {
       const zSouth = bz === 0 ? WEST_RAIL_TERMINAL_BUMPER_Z : cz + 35.0;
-      const zNorth = cz - 35.0;
+      const boreEndZ = WEST_RAIL_TUNNEL_PORTAL_Z - WEST_RAIL_TUNNEL_BORE_LEN + 4.0;
+      const zNorth = Math.max(cz - 35.0, boreEndZ);
 
-      addTrackSpan(zSouth, zNorth, -1, 0, false);
+      if (zNorth < zSouth) {
+        addTrackSpan(zSouth, zNorth, -1, 0, false);
+      }
       if (bz <= 0 && bz >= -3) {
         const t2South = Math.min(zSouth, WEST_RAIL_TERMINAL_BUMPER_Z);
         const t2North = Math.max(zNorth, -WEST_RAIL_TRACK2_MERGE_Q);
@@ -337,7 +398,9 @@ export function createWestRailTrackGenerator(
         }
       }
       if (isWestRailSidingTrackBz(bz)) {
-        addTrackSpan(zSouth, zNorth, 1, 0, true);
+        if (zNorth < zSouth) {
+          addTrackSpan(zSouth, zNorth, 1, 0, true);
+        }
         if (isSiding) {
           addWorldBox(
             WEST_RAIL_SIDING_HALF_SEP * 2 + 3.2,
@@ -391,7 +454,7 @@ export function createWestRailTrackGenerator(
       }
 
       // Mainline right-of-way limestone curbs (strictly between E-W roads, widened for +33% train!)
-      if (!isViaduct && bz < 0 && !isSiding) {
+      if (!isViaduct && bz < 0 && bz > WEST_RAIL_TUNNEL_BZ && !isSiding) {
         const curbMinZ = cz - 28.5;
         const curbMaxZ = cz + 28.5;
         const curbLen = curbMaxZ - curbMinZ;
@@ -403,7 +466,7 @@ export function createWestRailTrackGenerator(
         }
       }
 
-      if (bz < 0 && !isSiding && Math.abs(bz) % 5 === 0) {
+      if (bz < 0 && bz > WEST_RAIL_TUNNEL_BZ && !isSiding && Math.abs(bz) % 5 === 0) {
         const sigX = WEST_RAIL_X + 4.15;
         addWorldBox(0.18, 4.4, 0.18, sigX, 2.2, cz, parapetSteelMat, 4, true);
         addWorldBox(0.48, 0.82, 0.38, sigX, 4.25, cz, parapetSteelMat, 4, false);
@@ -506,6 +569,236 @@ export function createWestRailTrackGenerator(
 
       if (isSiding) {
         buildSidingPlatform('east');
+      }
+
+      // Northern Range Mountain Tunnel Portal, dark masonry bore & trackside ejection apron
+      if (bz === WEST_RAIL_TUNNEL_BZ) {
+        const portalZ = WEST_RAIL_TUNNEL_PORTAL_Z;
+        const boreLen = WEST_RAIL_TUNNEL_BORE_LEN;
+        const openHalfW = 3.6; // 7.2m wide clear opening for 4.48m Silver Zephyr
+        const springY = 4.6; // Crown at 8.2m (clears 6.04m train top cleanly)
+        const totalHalfW = 8.4; // 16.8m monumental granite headwall
+        const headTopY = 12.2;
+        const headDepth = 4.8;
+
+        // Main arched stone portal headwall (front face at portalZ, extruded into -Z)
+        const headGeo = regTmp(
+          createTunnelPortalHeadwallGeo(totalHalfW, headTopY, openHalfW, springY, headDepth)
+        );
+        const headMesh = new THREE.Mesh(headGeo, tunnelGraniteMat);
+        headMesh.position.set(WEST_RAIL_X - cx, 0, portalZ - cz);
+        headMesh.receiveShadow = true;
+        bakeGroup.add(headMesh);
+
+        // Stepped Art Deco granite cornice & crowning parapet cap
+        addWorldBox(
+          totalHalfW * 2 + 1.0,
+          0.85,
+          headDepth + 0.8,
+          WEST_RAIL_X,
+          headTopY + 0.425,
+          portalZ - headDepth * 0.5,
+          tunnelTrimStoneMat,
+          10,
+          true
+        );
+        addWorldBox(
+          totalHalfW * 2 - 2.6,
+          0.75,
+          headDepth + 0.2,
+          WEST_RAIL_X,
+          headTopY + 1.225,
+          portalZ - headDepth * 0.5,
+          tunnelGraniteMat,
+          10,
+          true
+        );
+
+        // Projecting Art Deco flank pilasters & stone arch keystone
+        for (const sgn of [-1, 1] as const) {
+          const pilX = WEST_RAIL_X + sgn * 5.35;
+          addWorldBox(1.85, headTopY + 0.3, 1.15, pilX, (headTopY - 0.3) * 0.5, portalZ + 0.45, tunnelTrimStoneMat, 8, true);
+          addWorldBox(2.15, 0.72, 1.35, pilX, 0.36, portalZ + 0.48, tunnelGraniteMat, 8, false);
+          // Portal warning signal housing & glowing red/amber tunnel beacons
+          const sigX = WEST_RAIL_X + sgn * 4.35;
+          addWorldBox(0.46, 0.96, 0.42, sigX, 5.45, portalZ + 0.62, parapetSteelMat, 4, false);
+          const redLens = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.14, 8, 6)), signalRedMat);
+          redLens.position.set(sigX - cx, 5.66, portalZ + 0.84 - cz);
+          bakeGroup.add(redLens);
+          const amberLens = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.14, 8, 6)), signalAmberMat);
+          amberLens.position.set(sigX - cx, 5.24, portalZ + 0.84 - cz);
+          bakeGroup.add(amberLens);
+          pushLightAnchor(anchors, cx, cz, 0, sigX - cx, 5.45, portalZ + 1.1 - cz, 0xffaa55, 10, 18, 1.3, sgn > 0 ? 0 : 1.5, false);
+        }
+        // Keystone & proud bronze/stone tunnel title tablet (offset +0.08m proud of front face -> zero coplanar)
+        addWorldBox(1.25, 1.55, 0.48, WEST_RAIL_X, springY + openHalfW + 0.65, portalZ + 0.22, tunnelTrimStoneMat, 6, true);
+        const portalSignMat = mats.createUnionSignMaterial(
+          'NORTHERN RANGE TUNNEL',
+          'SILVER ZEPHYR · METROPOLIS'
+        );
+        const portalSign = new THREE.Mesh(regTmp(new THREE.PlaneGeometry(7.2, 1.25)), portalSignMat);
+        portalSign.position.set(WEST_RAIL_X - cx, 10.65, portalZ + 0.08 - cz);
+        bakeGroup.add(portalSign);
+
+        // Watertight static shadow casters for the portal piers & upper lintel (leaves arch opening clear for moonlight!)
+        const pierW = totalHalfW - openHalfW; // 4.8m
+        pushStaticBoxCaster(
+          casters,
+          cx,
+          cz,
+          0,
+          WEST_RAIL_X - openHalfW - pierW * 0.5 - cx,
+          headTopY * 0.5,
+          portalZ - headDepth * 0.5 - cz,
+          pierW,
+          headTopY,
+          headDepth
+        );
+        pushStaticBoxCaster(
+          casters,
+          cx,
+          cz,
+          0,
+          WEST_RAIL_X + openHalfW + pierW * 0.5 - cx,
+          headTopY * 0.5,
+          portalZ - headDepth * 0.5 - cz,
+          pierW,
+          headTopY,
+          headDepth
+        );
+        const lintelBot = springY + openHalfW - 0.5;
+        const lintelH = headTopY - lintelBot;
+        pushStaticBoxCaster(
+          casters,
+          cx,
+          cz,
+          0,
+          WEST_RAIL_X - cx,
+          lintelBot + lintelH * 0.5,
+          portalZ - headDepth * 0.5 - cz,
+          openHalfW * 2,
+          lintelH,
+          headDepth
+        );
+
+        // Flared stone wing walls tying the portal cleanly into the canyon flanks
+        // (East wing wall steps cleanly outside the lit trackside ejection apron)
+        for (const sgn of [-1, 1] as const) {
+          const baseLat = sgn === 1 ? 11.8 : totalHalfW - 0.4;
+          for (let wi = 0; wi < 4; wi++) {
+            const t = (wi + 0.5) / 4;
+            const wx = WEST_RAIL_X + sgn * (baseLat + t * 11.5);
+            const wz = portalZ + 0.5 + t * 13.5;
+            const wh = THREE.MathUtils.lerp(10.8, 3.2, t);
+            addWorldBox(3.8, wh + 0.6, 4.4, wx, (wh - 0.6) * 0.5, wz, tunnelGraniteMat, 10, true);
+            rec.colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, wx - cx, wz - cz, 2.0, 2.3, wh, -0.5)
+            );
+          }
+        }
+
+        // Dark lined masonry tunnel bore extending 90m deep into the mountain + pitch-black light-trap end wall
+        const boreStartZ = portalZ - headDepth + 0.3;
+        const boreEndZ = portalZ - boreLen;
+        const boreSpan = boreStartZ - boreEndZ;
+        const boreMidZ = (boreStartZ + boreEndZ) * 0.5;
+        for (const sgn of [-1, 1] as const) {
+          addWorldBox(
+            1.6,
+            9.2,
+            boreSpan,
+            WEST_RAIL_X + sgn * (openHalfW + 0.8),
+            4.3,
+            boreMidZ,
+            tunnelDarkLiningMat,
+            12,
+            false
+          );
+        }
+        // Dark barrel roof & upper rock-seal slab over tunnel bore
+        addWorldBox(openHalfW * 2 + 3.2, 1.8, boreSpan, WEST_RAIL_X, 9.1, boreMidZ, tunnelDarkLiningMat, 12, false);
+        // Matte-black inner ceiling chamfer plates matching the arch haunches
+        for (const sgn of [-1, 1] as const) {
+          const haunchGeo = regTmp(new THREE.BoxGeometry(2.6, 0.7, boreSpan));
+          const haunch = new THREE.Mesh(haunchGeo, tunnelDarkLiningMat);
+          haunch.position.set(WEST_RAIL_X + sgn * (openHalfW - 0.55) - cx, 7.65, boreMidZ - cz);
+          haunch.rotation.z = -sgn * 0.62;
+          bakeGroup.add(haunch);
+        }
+        // Pitch-black light-trap end bulkhead inside the mountain
+        addWorldBox(openHalfW * 2 + 2.4, 9.6, 1.5, WEST_RAIL_X, 4.5, boreEndZ - 0.5, tunnelVoidMat, 6, false);
+
+        // Portal pier colliders + player-only dark tunnel barrier (blocks walking into dark void while trains pass through!)
+        rec.colliders.push(
+          localBoxToWorldAABB(
+            cx,
+            cz,
+            0,
+            WEST_RAIL_X - openHalfW - pierW * 0.5 - cx,
+            portalZ - headDepth * 0.5 - cz,
+            pierW * 0.5 + 0.2,
+            headDepth * 0.5 + 0.4,
+            headTopY,
+            -0.5
+          ),
+          localBoxToWorldAABB(
+            cx,
+            cz,
+            0,
+            WEST_RAIL_X + openHalfW + pierW * 0.5 - cx,
+            portalZ - headDepth * 0.5 - cz,
+            pierW * 0.5 + 0.2,
+            headDepth * 0.5 + 0.4,
+            headTopY,
+            -0.5
+          ),
+          // Invisible tunnel-interior safety stop just behind the portal arch
+          localBoxToWorldAABB(
+            cx,
+            cz,
+            0,
+            WEST_RAIL_X - cx,
+            portalZ - 4.2 - cz,
+            openHalfW + 0.6,
+            2.2,
+            8.5,
+            -0.5
+          )
+        );
+
+        // Lit East trackside gravel & limestone ejection terrace (safe landing apron south of portal)
+        const apronMinX = WEST_RAIL_X + 3.4; // -101.6 (1.16m clear of 4.48m train)
+        const apronMaxX = WEST_RAIL_X + 9.8; // -95.2 (clear of East wing wall)
+        const apronMinZ = portalZ + 1.5; // -7128.5
+        const apronMaxZ = portalZ + 24.5; // -7105.5
+        const apronW = apronMaxX - apronMinX;
+        const apronLen = apronMaxZ - apronMinZ;
+        const apronMidX = (apronMinX + apronMaxX) * 0.5;
+        const apronMidZ = (apronMinZ + apronMaxZ) * 0.5;
+        addWorldBox(apronW, 0.14, apronLen, apronMidX, 0.07, apronMidZ, crossingApronMat, 10, false);
+        addWorldBox(0.24, 0.025, apronLen - 0.8, apronMinX + 0.22, 0.152, apronMidZ, safetyStripMat, 6, false);
+
+        // Two warm brass railway lantern posts illuminating the ejection apron (placed near east edge, clear of center landing spot)
+        for (const lzOff of [6.5, 18.5]) {
+          const postX = apronMaxX - 0.95;
+          const postZ = portalZ + lzOff;
+          addWorldBox(0.22, 3.8, 0.22, postX, 2.04, postZ, parapetSteelMat, 4, true);
+          addWorldBox(0.46, 0.46, 0.46, postX, 4.05, postZ, mats.agedBrass, 4, false);
+          const globe = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.20, 8, 6)), signalAmberMat);
+          globe.position.set(postX - cx, 4.05, postZ - cz);
+          bakeGroup.add(globe);
+          pushLightAnchor(anchors, cx, cz, 0, postX - cx, 4.05, postZ - cz, 0xffd79a, 14, 24, 1.3, lzOff * 0.2, false);
+          rec.colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, postX - cx, postZ - cz, 0.26, 0.26, 4.3, 0.1)
+          );
+        }
+
+        // Expand block bounds to cover entire 90m tunnel bore & flared wing walls
+        rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, WEST_RAIL_X - 24);
+        rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, WEST_RAIL_X + 24);
+        rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, boreEndZ - 4);
+        rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, apronMaxZ + 4);
+        rec.boundingBox.max.y = Math.max(rec.boundingBox.max.y, headTopY + 3);
       }
     }
 
