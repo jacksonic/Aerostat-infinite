@@ -9,6 +9,7 @@ import {
 import { MaterialLibrary } from '../materials';
 import {
   DynamicTrainOccluderAppender,
+  KEY_LIGHT_DIR,
   OccluderTemplate,
   UNIT_BOX_OCCLUDER,
   appendBoxToRaw,
@@ -2770,18 +2771,20 @@ function buildDistantOceanColossus(
     uColSpotCosInner: { value: spotCosInner },
     uColSpotOccMin: { value: spotOccMins },
     uColSpotOccMax: { value: spotOccMaxs },
+    uColMoonDir: { value: KEY_LIGHT_DIR },
   };
 
   // Inject real per-pixel physical spotlight illumination (N·L diffuse + satin sheen +
   // angular cone, distance attenuation, and analytic crane/gantry spotlight shadows)
-  // into cloned core zeppelin MeshStandardMaterials without adding global Scene SpotLights.
+  // plus stronger physical moonlight contrast (with subdued ambient fill) into cloned
+  // core zeppelin MeshStandardMaterials without adding global Scene SpotLights.
   const applyColossusSpotLighting = (
     mat: THREE.MeshStandardMaterial,
     enforceCenterlineClip: boolean
   ): void => {
     const cacheKey = enforceCenterlineClip
-      ? 'colossus_escort_spot_std_v4'
-      : 'colossus_shuttle_spot_std_v4';
+      ? 'colossus_escort_spot_std_v5'
+      : 'colossus_shuttle_spot_std_v5';
     mat.customProgramCacheKey = () => cacheKey;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uColSpotPos0 = spotUniforms.uColSpotPos0;
@@ -2796,6 +2799,7 @@ function buildDistantOceanColossus(
       shader.uniforms.uColSpotCosInner = spotUniforms.uColSpotCosInner;
       shader.uniforms.uColSpotOccMin = spotUniforms.uColSpotOccMin;
       shader.uniforms.uColSpotOccMax = spotUniforms.uColSpotOccMax;
+      shader.uniforms.uColMoonDir = spotUniforms.uColMoonDir;
       shader.uniforms.uColClipCenter = { value: enforceCenterlineClip ? 1.0 : 0.0 };
 
       shader.vertexShader = shader.vertexShader
@@ -2829,6 +2833,7 @@ function buildDistantOceanColossus(
           uniform float uColSpotCosInner;
           uniform vec3 uColSpotOccMin[12];
           uniform vec3 uColSpotOccMax[12];
+          uniform vec3 uColMoonDir;
           uniform float uColClipCenter;
           varying vec3 vColWorldPos;
           varying vec3 vColWorldNormal;
@@ -2901,6 +2906,22 @@ function buildDistantOceanColossus(
         .replace(
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
+          // Keep shadowed flanks/bellies deeply unlit by suppressing flat ambient fill,
+          // and strengthen physical moonlight response along KEY_LIGHT_DIR.
+          reflectedLight.indirectDiffuse *= 0.45;
+          #if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
+          vec3 colMoonViewDir = normalize( ( viewMatrix * vec4( uColMoonDir, 0.0 ) ).xyz );
+          IncidentLight colMoonBoost;
+          float colMoonAlign;
+          #pragma unroll_loop_start
+          for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+            colMoonAlign = step( 0.9, dot( directionalLights[ i ].direction, colMoonViewDir ) );
+            getDirectionalLightInfo( directionalLights[ i ], colMoonBoost );
+            colMoonBoost.color *= 1.25 * colMoonAlign;
+            RE_Direct( colMoonBoost, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+          }
+          #pragma unroll_loop_end
+          #endif
           vec3 colN = normalize(vColWorldNormal);
           vec3 colV = normalize(cameraPosition - vColWorldPos);
           vec3 colSpotDiff = vec3(0.0);
@@ -2914,13 +2935,15 @@ function buildDistantOceanColossus(
   };
 
   // Clone the core zeppelin materials (zeppelinHull, zeppelinFin, sootConcrete, rustedIron, agedBrass)
-  // with fog: false and no self-emissive glow so only moonlight and the escort spotlights light the Colossus.
+  // with fog: false, zero self-emissive glow, and minimal RoomEnvironment IBL so only moonlight
+  // and the escort spotlights light the Colossus and its escorts.
   const cloneCoreZeppelinMat = (baseMat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => {
     const cloned = baseMat.clone();
     cloned.fog = false;
     cloned.emissive.setHex(0x000000);
     cloned.emissiveMap = null;
     cloned.emissiveIntensity = 0;
+    cloned.envMapIntensity = 0.04;
     applyColossusSpotLighting(cloned, true);
     sharedMats.push(cloned);
     return cloned;
@@ -2934,13 +2957,14 @@ function buildDistantOceanColossus(
     color: 0x383e47,
     roughness: 0.74,
     metalness: 0.52,
+    envMapIntensity: 0.04,
     fog: false,
   });
   applyColossusSpotLighting(gantryMat, true);
   sharedMats.push(gantryMat);
 
   // Allow the approaching shuttle airship's skin to receive moonlight & escort spotlights cleanly
-  // all the way out to the Colossus without being washed out by city FogExp2.
+  // all the way out to the Colossus without self-lighting or being washed out by city FogExp2.
   const applySpotLightingToShuttle = (shuttleGroup: THREE.Group): void => {
     const clonedMap = new Map<THREE.Material, THREE.Material>();
     shuttleGroup.traverse((obj) => {
@@ -2953,6 +2977,10 @@ function buildDistantOceanColossus(
           const stdClone = m.clone();
           stdClone.fog = false;
           if (m !== mats.airshipWindowLit) {
+            stdClone.emissive.setHex(0x000000);
+            stdClone.emissiveMap = null;
+            stdClone.emissiveIntensity = 0;
+            stdClone.envMapIntensity = 0.04;
             applyColossusSpotLighting(stdClone, false);
           }
           sharedMats.push(stdClone);
