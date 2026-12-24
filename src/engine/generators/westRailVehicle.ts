@@ -89,6 +89,7 @@ export interface WestRailSystem {
   getInteriorLights: (out: ConeLightData[]) => void;
   appendShadowOccluders: DynamicTrainOccluderAppender;
   appendDirectionalShadowOccluders: DynamicTrainDirectionalOccluderAppender;
+  setSimpleShaders: (enabled: boolean) => void;
   dispose: () => void;
 }
 
@@ -803,6 +804,11 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
       color: 0xf6f9fc,
       metalness: 0.92,
       roughness: 0.12,
+    })
+  );
+  const crossingCapSimpleMat = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0xcfd6df,
     })
   );
   const crimsonStripeMat = regMat(
@@ -2141,6 +2147,8 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
     eastAux: CrossingGatePost;     // East approach left-hand flashing crossbuck (z = +5.65)
   }
 
+  const crossingCapMeshes: THREE.Mesh[] = [];
+
   function buildCrossingGatePost(hasGateArm: boolean, armExtendDirZ: 1 | -1): CrossingGatePost {
     const root = new THREE.Group();
     const leftLenses: THREE.Mesh[] = [];
@@ -2151,8 +2159,12 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
     base.position.y = 0.26;
     const pole = new THREE.Mesh(mastPoleGeo, gateMastMat);
     pole.position.y = 2.28;
-    const cap = new THREE.Mesh(mastCapGeo, chromeTrimMat);
+    const cap = new THREE.Mesh(
+      mastCapGeo,
+      mats.isSimpleShadersEnabled() ? crossingCapSimpleMat : chromeTrimMat
+    );
     cap.position.y = 4.42;
+    crossingCapMeshes.push(cap);
     root.add(base, pole, cap);
 
     // Classic white "RAILROAD CROSSING" X-crossbuck blades at y = 3.55m (visible from both E & W!)
@@ -2887,6 +2899,13 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
     },
     appendShadowOccluders,
     appendDirectionalShadowOccluders,
+    setSimpleShaders: (enabled: boolean) => {
+      const capMat = enabled ? crossingCapSimpleMat : chromeTrimMat;
+      for (let i = 0; i < crossingCapMeshes.length; i++) {
+        crossingCapMeshes[i].material = capMat;
+      }
+      mats.applySimpleShadersToObject(group, enabled);
+    },
     dispose: () => {
       for (let i = 0; i < ownedGeos.length; i++) ownedGeos[i].dispose();
       for (let i = 0; i < ownedMats.length; i++) ownedMats[i].dispose();

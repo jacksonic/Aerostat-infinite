@@ -14,6 +14,7 @@ export interface MaterialLibrary {
   lobbyMarble: THREE.MeshStandardMaterial;
   mahoganyWood: THREE.MeshStandardMaterial;
   agedBrass: THREE.MeshStandardMaterial;
+  agedBrassSimple: THREE.MeshLambertMaterial;
   verdigrisCopper: THREE.MeshStandardMaterial;
   velvetCrimson: THREE.MeshStandardMaterial;
   windowDark: THREE.MeshStandardMaterial;
@@ -27,9 +28,11 @@ export interface MaterialLibrary {
   carSedanNavy: THREE.MeshPhysicalMaterial;
   carSedanForest: THREE.MeshPhysicalMaterial;
   chromeTrim: THREE.MeshPhysicalMaterial;
+  chromeTrimSimple: THREE.MeshLambertMaterial;
   carTire: THREE.MeshStandardMaterial;
   carGlass: THREE.MeshStandardMaterial;
   vehicleWindowGlass: THREE.MeshStandardMaterial;
+  vehicleWindowGlassSimple: THREE.MeshLambertMaterial;
   carInteriorLeather: THREE.MeshStandardMaterial;
   carInteriorCarpet: THREE.MeshStandardMaterial;
   carDashGlow: THREE.MeshStandardMaterial;
@@ -66,6 +69,7 @@ export interface MaterialLibrary {
   chandelierCrystal: THREE.MeshStandardMaterial;
   hotelMirror: THREE.MeshPhysicalMaterial;
   hotelDoorFrostedGlass: THREE.MeshPhysicalMaterial;
+  hotelDoorFrostedGlassSimple: THREE.MeshLambertMaterial;
   fountainWater: THREE.MeshLambertMaterial;
   oceanWater: THREE.MeshLambertMaterial;
   oceanWaterSpecular: THREE.MeshPhysicalMaterial;
@@ -78,6 +82,7 @@ export interface MaterialLibrary {
   crateWood: THREE.MeshStandardMaterial;
   yardDirt: THREE.MeshStandardMaterial;
   truckPaints: THREE.MeshPhysicalMaterial[];
+  truckPaintsSimple: THREE.MeshLambertMaterial[];
   vanBodyLambert: THREE.MeshLambertMaterial;
   vanGlassLambert: THREE.MeshLambertMaterial;
   vanLampBasic: THREE.MeshBasicMaterial;
@@ -111,6 +116,9 @@ export interface MaterialLibrary {
   awningStripedForest: THREE.MeshStandardMaterial;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   setHighlightsEnabled: (enabled: boolean) => void;
+  setSimpleShadersEnabled: (enabled: boolean) => void;
+  isSimpleShadersEnabled: () => boolean;
+  applySimpleShadersToObject: (root: THREE.Object3D, enabled?: boolean) => void;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
@@ -2911,6 +2919,12 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  const agedBrassSimple = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0xb78b46,
+    })
+  );
+
   const verdigrisCopper = regMat(
     new THREE.MeshStandardMaterial({
       color: 0x456b60,
@@ -3045,6 +3059,12 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  const chromeTrimSimple = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0xc8d0da,
+    })
+  );
+
   const carTire = regMat(
     new THREE.MeshStandardMaterial({
       color: 0x16171a,
@@ -3068,6 +3088,16 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       color: 0x9ec4dc,
       roughness: 0.08,
       metalness: 0.22,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  const vehicleWindowGlassSimple = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0x9ec4dc,
       transparent: true,
       opacity: 0.22,
       depthWrite: false,
@@ -3550,6 +3580,15 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       metalness: 0.14,
       clearcoat: 0.85,
       clearcoatRoughness: 0.12,
+    })
+  );
+
+  const hotelDoorFrostedGlassSimple = regMat(
+    new THREE.MeshLambertMaterial({
+      map: hotelDoorGlassTex.map,
+      emissiveMap: hotelDoorGlassTex.emissiveMap,
+      emissive: new THREE.Color(0xd9923b),
+      emissiveIntensity: 0.65,
     })
   );
 
@@ -5276,6 +5315,13 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       })
     )
   );
+  const truckPaintsSimple = truckPaintSpecs.map((spec) =>
+    regMat(
+      new THREE.MeshLambertMaterial({
+        color: spec.color,
+      })
+    )
+  );
 
   // Simplified lightweight shaders for 1930s streamliner cargo vans (no PBR/clearcoat/sheen/bump/IBL)
   const vanBodyLambert = regMat(
@@ -6071,6 +6117,11 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     oceanWaterFlat,
     beachSurf,
     vehicleWindowGlass,
+    vehicleWindowGlassSimple,
+    agedBrassSimple,
+    chromeTrimSimple,
+    hotelDoorFrostedGlassSimple,
+    ...truckPaintsSimple,
     vanBodyLambert,
     vanGlassLambert,
     vanLampBasic,
@@ -6083,6 +6134,56 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     }
   }
 
+  // Bidirectional mapping for Simple Shaders toggle (swaps heavy PBR/Physical materials to stock Lambert)
+  const simpleShaderToSimple = new Map<THREE.Material, THREE.Material>([
+    [hotelDoorFrostedGlass, hotelDoorFrostedGlassSimple],
+    [agedBrass, agedBrassSimple],
+    [chromeTrim, chromeTrimSimple],
+    [vehicleWindowGlass, vehicleWindowGlassSimple],
+  ]);
+  for (let i = 0; i < truckPaints.length; i++) {
+    simpleShaderToSimple.set(truckPaints[i], truckPaintsSimple[i]);
+  }
+  const simpleShaderToFull = new Map<THREE.Material, THREE.Material>();
+  simpleShaderToSimple.forEach((simpleMat, fullMat) => {
+    simpleShaderToFull.set(simpleMat, fullMat);
+  });
+
+  let simpleShadersEnabled = false;
+  const setSimpleShadersEnabled = (enabled: boolean): void => {
+    simpleShadersEnabled = enabled;
+  };
+  const isSimpleShadersEnabled = (): boolean => simpleShadersEnabled;
+  const applySimpleShadersToObject = (
+    root: THREE.Object3D,
+    enabled: boolean = simpleShadersEnabled
+  ): void => {
+    const table = enabled ? simpleShaderToSimple : simpleShaderToFull;
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      if (Array.isArray(mesh.material)) {
+        let changed = false;
+        const arr = mesh.material;
+        for (let i = 0; i < arr.length; i++) {
+          const mapped = table.get(arr[i]);
+          if (mapped) {
+            if (!changed) {
+              mesh.material = arr.slice();
+              changed = true;
+            }
+            (mesh.material as THREE.Material[])[i] = mapped;
+          }
+        }
+      } else {
+        const mapped = table.get(mesh.material);
+        if (mapped) {
+          mesh.material = mapped;
+        }
+      }
+    });
+  };
+
   return {
     limestone,
     terracotta,
@@ -6094,6 +6195,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     lobbyMarble,
     mahoganyWood,
     agedBrass,
+    agedBrassSimple,
     verdigrisCopper,
     velvetCrimson,
     windowDark,
@@ -6107,9 +6209,11 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     carSedanNavy,
     carSedanForest,
     chromeTrim,
+    chromeTrimSimple,
     carTire,
     carGlass,
     vehicleWindowGlass,
+    vehicleWindowGlassSimple,
     carInteriorLeather,
     carInteriorCarpet,
     carDashGlow,
@@ -6146,6 +6250,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     chandelierCrystal,
     hotelMirror,
     hotelDoorFrostedGlass,
+    hotelDoorFrostedGlassSimple,
     fountainWater,
     oceanWater,
     oceanWaterSpecular,
@@ -6158,6 +6263,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     crateWood,
     yardDirt,
     truckPaints,
+    truckPaintsSimple,
     vanBodyLambert,
     vanGlassLambert,
     vanLampBasic,
@@ -6191,6 +6297,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     awningStripedForest,
     setWaterShaderMode,
     setHighlightsEnabled,
+    setSimpleShadersEnabled,
+    isSimpleShadersEnabled,
+    applySimpleShadersToObject,
     updateFountainWater,
     updateOceanWater,
     updateDistanceFade,

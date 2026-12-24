@@ -33,6 +33,7 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   highlightsEnabled: true,
   highlightsMode: 'on',
   waterShaderMode: 'waves',
+  simpleShaders: false,
   fountainParticleScale: 1,
   fps: 60,
   frameTimeMs: 16.7,
@@ -227,6 +228,10 @@ export default function App() {
     engineRef.current?.cycleWaterShaderMode();
   };
 
+  const handleToggleSimpleShaders = () => {
+    engineRef.current?.toggleSimpleShaders();
+  };
+
   const handleToggleMute = () => {
     const next = !muted;
     setMuted(next);
@@ -342,6 +347,7 @@ export default function App() {
           onToggleFlashlight={handleToggleFlashlight}
           onToggleHighlights={handleToggleHighlights}
           onToggleWaterEffects={handleToggleWaterEffects}
+          onToggleSimpleShaders={handleToggleSimpleShaders}
           onToggleMute={handleToggleMute}
           onChangePreset={handleChangePreset}
           onOpenArchive={handleOpenArchive}
