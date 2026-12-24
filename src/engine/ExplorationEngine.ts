@@ -502,6 +502,7 @@ export class ExplorationEngine {
       if (!cone.includeDynamicStreetcarDoors) {
         ptr = this.drivingTrucks.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
         ptr = this.drivingCars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+        ptr = this.city.appendDynamicEmpireOccluders(cone, extrudeDist, bias, getBuffer, ptr);
       }
     }
     return ptr;
@@ -547,6 +548,14 @@ export class ExplorationEngine {
       ptr
     );
     ptr = this.drivingCars.appendDirectionalShadowOccluders(
+      lightDir,
+      extrudeDist,
+      bias,
+      cameraPos,
+      getBuffer,
+      ptr
+    );
+    ptr = this.city.appendDirectionalEmpireOccluders(
       lightDir,
       extrudeDist,
       bias,
@@ -4045,8 +4054,13 @@ export class ExplorationEngine {
       this.ridePrompt = null;
     }
 
-    // Smooth elevation tracking for sidewalks, lobby floors, subway stairs, station platforms, and hotel elevators
+    // Smooth elevation tracking for sidewalks, lobby floors, subway stairs, station platforms, hotel elevators, and crane hoist
     const hotelInfo = this.city.getHotelLocationInfo(
+      this.playerPos.x,
+      this.playerPos.y,
+      this.playerPos.z
+    );
+    const onEmpireCrane = this.city.isOnEmpireCrane(
       this.playerPos.x,
       this.playerPos.y,
       this.playerPos.z
@@ -4057,9 +4071,10 @@ export class ExplorationEngine {
         ? SUBWAY_TRAIN_FLOOR_WORLD_Y
         : this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, footY);
     const targetEyeY = groundY + 1.72;
-    this.playerPos.y = hotelInfo?.inElevator
-      ? targetEyeY
-      : THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+    this.playerPos.y =
+      hotelInfo?.inElevator || onEmpireCrane
+        ? targetEyeY
+        : THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
 
     return Math.hypot(this.velocity.x, this.velocity.z);
   }
@@ -4448,6 +4463,15 @@ export class ExplorationEngine {
         landmarkLabel = 'Crystal Palace · East Arched Conservatory';
       } else {
         landmarkLabel = 'Crystal Palace · Grand Botanical Gardens';
+      }
+    } else if (block?.kind === 'empire' && this.playerPos.y >= -1.0) {
+      const eInfo = this.city.getEmpireLocationInfo(
+        this.playerPos.x,
+        this.playerPos.y,
+        this.playerPos.z
+      );
+      if (eInfo) {
+        landmarkLabel = eInfo.label;
       }
     } else if (block?.kind === 'hotel' && this.playerPos.y >= -1.0) {
       const hInfo = this.city.getHotelLocationInfo(
@@ -5490,6 +5514,7 @@ export class ExplorationEngine {
       const nearMonorail = !insideHotel && this.city.isNearMonorail(this.playerPos.x, this.playerPos.z);
       const nearGreenYard = !insideHotel && this.city.isNearGreenYard(this.playerPos.x, this.playerPos.z);
       const nearRedYard = !insideHotel && this.city.isNearRedYard(this.playerPos.x, this.playerPos.z);
+      const nearEmpire = !insideHotel && this.city.isNearEmpire(this.playerPos.x, this.playerPos.z);
       if (this.ridingAirship || (playerOpenAirFactor < 0.05 && this.playerPos.y < -2.4)) {
         this.carHeadlightScratch.length = 0;
         this.hotelInteriorLightScratch.length = 0;
@@ -5832,6 +5857,7 @@ export class ExplorationEngine {
             nearMonorail ||
             nearGreenYard ||
             nearRedYard ||
+            nearEmpire ||
             hasVisibleStreetcars ||
             hasVisibleWestRail ||
             hasVisibleTrucks ||

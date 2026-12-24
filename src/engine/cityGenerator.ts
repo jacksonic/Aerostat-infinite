@@ -17,11 +17,18 @@ import { hashCoords, mulberry32 } from '../utils/prng';
 import { MaterialLibrary } from './materials';
 import {
   DynamicHotelDoorState,
+  DynamicTrainDirectionalOccluderAppender,
+  DynamicTrainOccluderAppender,
   buildStaticPerspectiveShadowVolumeGeometry,
 } from './shadowVolumes';
 import { createBotanicalGardensGenerator } from './generators/botanicalGardens';
 import { createBrownstoneGenerator } from './generators/brownstone';
 import { createDistrictGenerator } from './generators/district';
+import {
+  EmpireLocationInfo,
+  createEmpireLandmarkSystem,
+  createEmpireStateGenerator,
+} from './generators/empireState';
 import { createHotelGenerator, evalHotelElevatorState } from './generators/hotel';
 import { createPlazaGenerator, getPlazaSurfaceY } from './generators/plaza';
 import { createStorefrontGenerator } from './generators/storefront';
@@ -38,6 +45,9 @@ import {
   DIAG_FLOOR_Y,
   DIAG_MEZZ_Y,
   DIAG_STATION_SPACING,
+  EMPIRE_BLOCK_KEY,
+  EMPIRE_CENTER_X,
+  EMPIRE_CENTER_Z,
   GRID_STEP,
   OCEAN_START_BZ,
   RED_YARD_CURVE_BX,
@@ -55,6 +65,7 @@ import {
   isBotanicalBlock,
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
+  isEmpireBlock,
   isGardenBlock as isGardenBlockShared,
   isGreenLineSubwayBlock,
   isGreenLineTerminusLoop,
@@ -173,6 +184,11 @@ export interface CityGenerator {
   isNearMonorail: (x: number, z: number) => boolean;
   isNearGreenYard: (x: number, z: number) => boolean;
   isNearRedYard: (x: number, z: number) => boolean;
+  isNearEmpire: (x: number, z: number) => boolean;
+  isOnEmpireCrane: (x: number, y: number, z: number) => boolean;
+  getEmpireLocationInfo: (x: number, y: number, z: number) => EmpireLocationInfo | null;
+  appendDynamicEmpireOccluders: DynamicTrainOccluderAppender;
+  appendDirectionalEmpireOccluders: DynamicTrainDirectionalOccluderAppender;
   getActiveSubwayZones: () => SubwayStationZone[];
   getVisibleTunnelLights: () => ConeLightData[];
   getAllArtifacts: () => WorldArtifact[];
@@ -264,6 +280,7 @@ export function createCityGenerator(
   const zoneBlocks = createZoneBlocksGenerator(builderCtx, streetProps, subway);
   const redLineYard = createRedLineYardGenerator(builderCtx, streetProps);
   const botanicalGardens = createBotanicalGardensGenerator(builderCtx, subway);
+  const empireState = createEmpireStateGenerator(builderCtx, streetProps);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildHotelBlock } = hotel;
@@ -275,6 +292,7 @@ export function createCityGenerator(
   const { buildSmallHouseBlock, buildParkBlock, buildVillageBlock, buildFarmBlock } = zoneBlocks;
   const { attachRedLineCurvedTunnel, buildRedLineYardBlock } = redLineYard;
   const { buildBotanicalBlock } = botanicalGardens;
+  const { buildEmpireBlock } = empireState;
   const { buildWaterfrontTerminalBlock, buildOceanBlock } = waterfront;
   const {
     attachNorthSouthTransferCorridor,
@@ -288,6 +306,9 @@ export function createCityGenerator(
   rootGroup.add(titanicHarbor.group);
   shadowVolumeRoot.add(titanicHarbor.shadowVolumeMesh);
   shadowVolumeRoot.add(titanicHarbor.interiorShadowVolumeMesh);
+
+  const empireLandmark = createEmpireLandmarkSystem(mats);
+  rootGroup.add(empireLandmark.group);
 
   const activeBlocks = new Map<string, CityBlockRecord>();
 
@@ -353,6 +374,9 @@ export function createCityGenerator(
     cachedParkedCars.length = 0;
     for (let i = 0; i < titanicHarbor.skyObstacles.length; i++) {
       cachedSkyObstacles.push(titanicHarbor.skyObstacles[i]);
+    }
+    for (let i = 0; i < empireLandmark.skyObstacles.length; i++) {
+      cachedSkyObstacles.push(empireLandmark.skyObstacles[i]);
     }
     for (let i = 0; i < titanicHarbor.lightAnchors.length; i++) {
       cachedLightAnchors.push(titanicHarbor.lightAnchors[i]);
@@ -536,7 +560,8 @@ export function createCityGenerator(
       (bx === 1 && bz === -1) ||
       (bx === 2 && bz === -1) ||
       (bx === 2 && bz === 0) ||
-      isBotanicalBlock(bx, bz);
+      isBotanicalBlock(bx, bz) ||
+      isEmpireBlock(bx, bz);
     if (!isFixedBlock) {
       rng();
     }
@@ -632,6 +657,8 @@ export function createCityGenerator(
     const rec =
       kind === 'botanical'
         ? buildBotanicalBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
+        : kind === 'empire'
+        ? buildEmpireBlock(bx, bz, cx, cz, rng, key)
         : kind === 'hotel'
         ? buildHotelBlock(bx, bz, cx, cz, rng, key, hasSouthSubwayEntry)
         : kind === 'plaza'
@@ -948,6 +975,68 @@ export function createCityGenerator(
     x <= (RED_YARD_PORTAL_BX + 1.5) * GRID_STEP &&
     Math.abs(z - RED_YARD_ROW_Z) <= 135;
 
+  const isNearEmpire = (x: number, z: number): boolean => {
+    const dx = x - EMPIRE_CENTER_X;
+    const dz = z - EMPIRE_CENTER_Z;
+    return dx * dx + dz * dz < 245 * 245;
+  };
+
+  const isOnEmpireCrane = (x: number, y: number, z: number): boolean => {
+    const rec = activeBlocks.get(EMPIRE_BLOCK_KEY);
+    if (!rec?.empireSite) return false;
+    return empireState.isPlayerOnEmpireCrane(rec.empireSite, x, y, z);
+  };
+
+  const getEmpireLocationInfo = (
+    x: number,
+    y: number,
+    z: number
+  ): EmpireLocationInfo | null => {
+    const rec = activeBlocks.get(EMPIRE_BLOCK_KEY);
+    if (!rec?.empireSite) return null;
+    return empireState.getEmpireLocationInfo(rec.empireSite, x, y, z);
+  };
+
+  const appendDynamicEmpireOccluders: DynamicTrainOccluderAppender = (
+    cone,
+    extrudeDist,
+    bias,
+    getBuffer,
+    ptr
+  ) => {
+    const rec = activeBlocks.get(EMPIRE_BLOCK_KEY);
+    if (!rec?.empireSite || !rec.group.visible || !rec.surfaceGroup.visible) return ptr;
+    return empireState.appendDynamicCraneOccluders(
+      rec.empireSite,
+      cone,
+      extrudeDist,
+      bias,
+      getBuffer,
+      ptr
+    );
+  };
+
+  const appendDirectionalEmpireOccluders: DynamicTrainDirectionalOccluderAppender = (
+    lightDir,
+    extrudeDist,
+    bias,
+    cameraPos,
+    getBuffer,
+    ptr
+  ) => {
+    const rec = activeBlocks.get(EMPIRE_BLOCK_KEY);
+    if (!rec?.empireSite || !rec.group.visible || !rec.surfaceGroup.visible) return ptr;
+    return empireState.appendDirectionalCraneOccluders(
+      rec.empireSite,
+      lightDir,
+      extrudeDist,
+      bias,
+      cameraPos,
+      getBuffer,
+      ptr
+    );
+  };
+
   let lastPlayerInsideHotel = false;
   let lastClosedHotelKey: string | null = null;
   const HOTEL_DOOR_CLOSED_EPS = 0.004;
@@ -1063,6 +1152,7 @@ export function createCityGenerator(
       titanicHarbor.group.visible = false;
       titanicHarbor.shadowVolumeMesh.visible = false;
       titanicHarbor.interiorShadowVolumeMesh.visible = false;
+      empireLandmark.update(false);
       for (let i = 0; i < cachedBlocks.length; i++) {
         const rec = cachedBlocks[i];
         const isCurrentHotel = rec === closedHotelRec;
@@ -1117,6 +1207,7 @@ export function createCityGenerator(
     const playerDiagU = (px + pz) * Math.SQRT1_2;
     const playerDiagV = (-px + pz) * Math.SQRT1_2;
     titanicHarbor.update(playerPos, true, elapsed);
+    empireLandmark.update((playerOpenAir || py >= -2.4) && !playerInsideHotel);
     const maxDistSq = 285 * 285;
     const shadowMaxDistSq = 225 * 225;
 
@@ -1512,6 +1603,11 @@ export function createCityGenerator(
           el.cabLight.origin.set(0, 2.46, 0.10).applyMatrix4(el.cabGroup.matrixWorld);
         }
       }
+    }
+
+    const empireRec = activeBlocks.get(EMPIRE_BLOCK_KEY);
+    if (empireRec?.empireSite) {
+      empireState.updateEmpireCrane(empireRec.empireSite, playerPos, delta, elapsed);
     }
   };
 
@@ -2079,6 +2175,11 @@ export function createCityGenerator(
       if (floorY !== null) return floorY;
     }
 
+    if (rec.empireSite) {
+      const empireY = empireState.getEmpireGroundHeightAt(rec.empireSite, x, z, currentFootY);
+      if (empireY !== null) return empireY;
+    }
+
     if (rec.plazaSunken && currentFootY >= -1.0) {
       const ps = rec.plazaSunken;
       const [lx, lz] = worldToLocalXZ(x, z, ps.worldX, ps.worldZ, ps.rotSteps);
@@ -2643,6 +2744,11 @@ export function createCityGenerator(
     isNearMonorail,
     isNearGreenYard,
     isNearRedYard,
+    isNearEmpire,
+    isOnEmpireCrane,
+    getEmpireLocationInfo,
+    appendDynamicEmpireOccluders,
+    appendDirectionalEmpireOccluders,
     getActiveSubwayZones,
     getVisibleTunnelLights,
     getAllArtifacts,
@@ -2671,6 +2777,7 @@ export function createCityGenerator(
       }
       activeBlocks.clear();
       rebuildCaches();
+      empireLandmark.dispose();
       titanicHarbor.dispose();
       builderCtx.dispose();
     },

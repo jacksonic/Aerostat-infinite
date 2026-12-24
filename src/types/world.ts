@@ -350,6 +350,49 @@ export interface GreenYardSignalRig {
   mimicLamps: GreenYardMimicLampMeshes[];
 }
 
+export type EmpireCranePhase =
+  | 'AT_BOTTOM'
+  | 'LIFTING'
+  | 'AT_TOP'
+  | 'LOWERING'
+  | 'AT_MID'
+  | 'CALLING_TO_MID';
+
+export interface EmpireSiteZone {
+  worldX: number;
+  worldZ: number;
+  floors: HotelFloorSlab[];
+  stairs: HotelStairFlight[];
+  craneMinX: number;
+  craneMaxX: number;
+  craneMinZ: number;
+  craneMaxZ: number;
+  craneBottomY: number;
+  craneMidY: number;
+  craneTopY: number;
+  craneCurrentY: number;
+  craneVelY: number;
+  cranePhase: EmpireCranePhase;
+  craneTriggerTimer: number;
+  craneExitedTop: boolean;
+  craneGateClosed: number;
+  cranePlatformGroup: THREE.Group;
+  craneCableLeftMesh: THREE.Mesh;
+  craneCableRightMesh: THREE.Mesh;
+  craneCableTopY: number;
+  craneNorthGateMesh: THREE.Mesh;
+  craneSouthGateMesh: THREE.Mesh;
+  craneNorthGateCollider: CollisionBox;
+  craneSouthGateCollider: CollisionBox;
+  craneWestRailCollider: CollisionBox;
+  craneEastRailCollider: CollisionBox;
+  craneMidBridgeGateCollider: CollisionBox;
+  craneTopBridgeGateCollider: CollisionBox;
+  craneWinchDrum?: THREE.Object3D;
+  craneBeaconMat?: THREE.MeshStandardMaterial;
+  craneLightAnchor?: LightAnchor;
+}
+
 export interface CityBlockRecord {
   key: string;
   bx: number;
@@ -371,7 +414,8 @@ export interface CityBlockRecord {
     | 'village'
     | 'farm'
     | 'red_yard'
-    | 'botanical';
+    | 'botanical'
+    | 'empire';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;
@@ -390,6 +434,7 @@ export interface CityBlockRecord {
   harborWalkable?: HarborWalkableZone;
   monorailStation?: MonorailStationZone;
   plazaSunken?: PlazaSunkenZone;
+  empireSite?: EmpireSiteZone;
   plazaVariant?: PlazaVariantInfo;
   plazaNeighbors?: PlazaNeighbors;
   hasMonorail?: boolean;

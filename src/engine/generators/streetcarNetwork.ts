@@ -3016,6 +3016,8 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
       const minZ = bz === -3 ? -19.0 : -35.0;
       const maxZ = bz === -3 ? 35.0 : 19.0;
       boxes.push({ minX, maxX, minZ, maxZ, minHeight: 16, skipDoorAxis: 'allSides' });
+    } else if (kind === 'empire') {
+      boxes.push({ minX: -18.0, maxX: 18.0, minZ: -18.0, maxZ: 18.0, minHeight: 19.0, skipDoorAxis: 'allSides' });
     } else if (kind === 'hotel') {
       const rotSteps = getHotelRotSteps(seed, bx, bz);
       const hw = rotSteps % 2 === 0 ? 19.0 : 18.0;

@@ -659,7 +659,8 @@ export type CityBlockKind =
   | 'village'
   | 'farm'
   | 'red_yard'
-  | 'botanical';
+  | 'botanical'
+  | 'empire';
 
 // Grand Botanical Gardens (2×2 Crystal Palace) at bx ∈ {2, 3}, bz ∈ {-3, -2}:
 // Centered at world (175, -175) so Yellow Monorail (bx === -bz), Streetcar Route 1 (sx = 3),
@@ -678,6 +679,19 @@ export function isBotanicalBlock(bx: number, bz: number): boolean {
     bz >= BOTANICAL_MIN_BZ &&
     bz <= BOTANICAL_MAX_BZ
   );
+}
+
+// Partially complete 80-story Empire State Building construction site at (1, -3):
+// Centered at world (70, -210), clear of all underground rail lines and monorail corridors,
+// looming over Downtown Metropolis immediately west of Crystal Palace and NNE of Union Station.
+export const EMPIRE_BX = 1;
+export const EMPIRE_BZ = -3;
+export const EMPIRE_BLOCK_KEY = `${EMPIRE_BX},${EMPIRE_BZ}`;
+export const EMPIRE_CENTER_X = EMPIRE_BX * GRID_STEP; // 70.0
+export const EMPIRE_CENTER_Z = EMPIRE_BZ * GRID_STEP; // -210.0
+
+export function isEmpireBlock(bx: number, bz: number): boolean {
+  return bx === EMPIRE_BX && bz === EMPIRE_BZ;
 }
 
 export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
@@ -709,6 +723,9 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
   }
   if (isBotanicalBlock(bx, bz)) {
     return 'botanical';
+  }
+  if (isEmpireBlock(bx, bz)) {
+    return 'empire';
   }
   if (isGreenYardBlock(bx, bz)) {
     return 'green_yard';
@@ -951,7 +968,8 @@ export function getHotelRotSteps(seed: number, bx: number, bz: number): number {
     (bx === 1 && bz === -1) ||
     (bx === 2 && bz === -1) ||
     (bx === 2 && bz === 0) ||
-    isBotanicalBlock(bx, bz);
+    isBotanicalBlock(bx, bz) ||
+    isEmpireBlock(bx, bz);
   if (!isFixedBlock) {
     rng();
   }
