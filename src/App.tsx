@@ -34,6 +34,7 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   highlightsMode: 'on',
   waterShaderMode: 'waves',
   wireframeMode: false,
+  zephyrDisabled: false,
   fountainParticleScale: 1,
   fps: 60,
   frameTimeMs: 16.7,
@@ -236,6 +237,10 @@ export default function App() {
     engineRef.current?.setWireframeVerticalInput(dir);
   }, []);
 
+  const handleToggleZephyr = () => {
+    engineRef.current?.toggleZephyrDisabled();
+  };
+
   const handleToggleMute = () => {
     const next = !muted;
     setMuted(next);
@@ -353,6 +358,7 @@ export default function App() {
           onToggleWaterEffects={handleToggleWaterEffects}
           onToggleWireframe={handleToggleWireframe}
           onWireframeVerticalChange={handleWireframeVerticalChange}
+          onToggleZephyr={handleToggleZephyr}
           onToggleMute={handleToggleMute}
           onChangePreset={handleChangePreset}
           onOpenArchive={handleOpenArchive}

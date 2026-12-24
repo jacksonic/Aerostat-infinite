@@ -40,6 +40,7 @@ interface ExplorerHudProps {
   onToggleWaterEffects: () => void;
   onToggleWireframe: () => void;
   onWireframeVerticalChange: (dir: -1 | 0 | 1) => void;
+  onToggleZephyr: () => void;
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
   onOpenArchive: () => void;
@@ -70,6 +71,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleWaterEffects,
   onToggleWireframe,
   onWireframeVerticalChange,
+  onToggleZephyr,
   onToggleMute,
   onChangePreset,
   onOpenArchive,
@@ -419,6 +421,24 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           >
             <Grid3x3 className="w-3.5 h-3.5" />
             <span>Wireframe: {telemetry.wireframeMode ? 'On' : 'Off'}</span>
+          </button>
+
+          {/* Disable Silver Zephyr (West Line Trains) Toggle */}
+          <button
+            type="button"
+            onClick={(e) => {
+              onToggleZephyr();
+              e.currentTarget.blur();
+            }}
+            title="Toggle rendering of all West Line Silver Zephyr trains"
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              telemetry.zephyrDisabled
+                ? 'bg-[#C89B54] text-[#0B0D12]'
+                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+            }`}
+          >
+            <TrainFront className="w-3.5 h-3.5" />
+            <span>{telemetry.zephyrDisabled ? 'Enable Zephyr' : 'Disable Zephyr'}</span>
           </button>
 
           {/* Audio Toggle */}

@@ -455,6 +455,7 @@ export interface ExplorerTelemetry {
   highlightsMode: HighlightsMode;
   waterShaderMode: WaterShaderMode;
   wireframeMode: boolean;
+  zephyrDisabled: boolean;
   fountainParticleScale: number;
   fps: number;
   frameTimeMs: number;

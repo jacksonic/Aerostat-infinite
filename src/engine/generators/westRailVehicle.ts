@@ -67,6 +67,8 @@ export interface WestRailCarPose {
 
 export interface WestRailSystem {
   group: THREE.Group;
+  setTrainsEnabled: (enabled: boolean) => void;
+  isTrainsEnabled: () => boolean;
   update: (elapsed: number, focusPos: THREE.Vector3, frustum?: THREE.Frustum) => void;
   getTrainStateById: (trainId: number, elapsed: number, out?: WestRailTrainState) => WestRailTrainState;
   getCarPoseById: (trainId: number, carIdx: number, elapsed: number, out?: WestRailCarPose) => WestRailCarPose;
@@ -2394,73 +2396,102 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
     }
   };
 
-  function update(elapsed: number, focusPos: THREE.Vector3, _frustum?: THREE.Frustum) {
-    const focusQ = Math.max(0, -focusPos.z);
-    const activeIds = findActiveWestRailTrainIds(elapsed, focusQ, 420.0);
-    activeHeadlights.length = 0;
+  let trainsEnabled = true;
 
-    for (let p = 0; p < POOL_SIZE; p++) {
-      const slot = slots[p];
-      if (p < activeIds.length) {
-        const id = activeIds[p];
-        slot.active = true;
-        slot.trainId = id;
-        evalWestRailTrainById(id, elapsed, slot.state);
-
-        // Push-pull leading end: locomotive leads when traveling toward its nose, otherwise rounded observation car leads
-        const locoLeading =
-          (slot.state.dir === 1 && !slot.state.locoAtSouth) ||
-          (slot.state.dir === -1 && slot.state.locoAtSouth);
-
-        for (let ci = 0; ci < 4; ci++) {
-          const car = slot.cars[ci];
-          computeCarPose(slot.state, ci, car.pose);
-          car.group.visible = true;
-          car.group.position.set(car.pose.centerX, WEST_RAIL_HEAD_Y, car.pose.centerZ);
-          car.group.rotation.y = car.pose.yaw;
-
-          for (let di = 0; di < car.doors.length; di++) {
-            const d = car.doors[di];
-            d.group.position.z = d.baseZ + d.dir * slot.state.doorOpen * 1.66;
-          }
-
-          if (car.loco) {
-            car.loco.headlightLens.material = locoLeading ? headlightOnMat : headlightDimMat;
-            car.loco.marsLens.material = locoLeading ? headlightOnMat : headlightDimMat;
-            for (const mm of car.loco.markerMeshes) {
-              mm.visible = !locoLeading;
-            }
-          }
-          if (car.obs) {
-            car.obs.headlightLens.material = !locoLeading ? headlightOnMat : headlightDimMat;
-            for (const mm of car.obs.markerMeshes) {
-              mm.visible = locoLeading;
-            }
-          }
-        }
-
-        const leadIdx = locoLeading ? 0 : 3;
-        const leadPose = slot.cars[leadIdx].pose;
-        const leadFwdSign = locoLeading ? 1 : -1;
-        const leadOffset = locoLeading ? 17.6 : 17.4;
-        const hx = leadPose.centerX + leadPose.fwdX * leadFwdSign * leadOffset;
-        const hz = leadPose.centerZ + leadPose.fwdZ * leadFwdSign * leadOffset;
-        activeHeadlights.push({
-          id: `west_rail_hl_${id}`,
-          origin: new THREE.Vector3(hx, WEST_RAIL_HEAD_Y + (locoLeading ? 3.40 : 4.86), hz),
-          direction: new THREE.Vector3(leadPose.fwdX * leadFwdSign, -0.055, leadPose.fwdZ * leadFwdSign).normalize(),
-          cosInner: Math.cos(0.14),
-          cosOuter: Math.cos(0.32),
-          sinOuter: Math.sin(0.32),
-          range: 56,
-          color: 0xfff0cc,
-          intensity: 3.6,
-          isUnderground: false,
-        });
-      } else {
+  const setTrainsEnabled = (enabled: boolean): void => {
+    trainsEnabled = enabled;
+    if (!enabled) {
+      activeHeadlights.length = 0;
+      for (let p = 0; p < POOL_SIZE; p++) {
+        const slot = slots[p];
         slot.active = false;
         for (let ci = 0; ci < 4; ci++) {
           slot.cars[ci].group.visible = false;
+        }
+      }
+    }
+  };
+
+  const isTrainsEnabled = (): boolean => trainsEnabled;
+
+  function update(elapsed: number, focusPos: THREE.Vector3, _frustum?: THREE.Frustum) {
+    const focusQ = Math.max(0, -focusPos.z);
+    activeHeadlights.length = 0;
+
+    if (!trainsEnabled) {
+      for (let p = 0; p < POOL_SIZE; p++) {
+        const slot = slots[p];
+        slot.active = false;
+        for (let ci = 0; ci < 4; ci++) {
+          slot.cars[ci].group.visible = false;
+        }
+      }
+    } else {
+      const activeIds = findActiveWestRailTrainIds(elapsed, focusQ, 420.0);
+
+      for (let p = 0; p < POOL_SIZE; p++) {
+        const slot = slots[p];
+        if (p < activeIds.length) {
+          const id = activeIds[p];
+          slot.active = true;
+          slot.trainId = id;
+          evalWestRailTrainById(id, elapsed, slot.state);
+
+          // Push-pull leading end: locomotive leads when traveling toward its nose, otherwise rounded observation car leads
+          const locoLeading =
+            (slot.state.dir === 1 && !slot.state.locoAtSouth) ||
+            (slot.state.dir === -1 && slot.state.locoAtSouth);
+
+          for (let ci = 0; ci < 4; ci++) {
+            const car = slot.cars[ci];
+            computeCarPose(slot.state, ci, car.pose);
+            car.group.visible = true;
+            car.group.position.set(car.pose.centerX, WEST_RAIL_HEAD_Y, car.pose.centerZ);
+            car.group.rotation.y = car.pose.yaw;
+
+            for (let di = 0; di < car.doors.length; di++) {
+              const d = car.doors[di];
+              d.group.position.z = d.baseZ + d.dir * slot.state.doorOpen * 1.66;
+            }
+
+            if (car.loco) {
+              car.loco.headlightLens.material = locoLeading ? headlightOnMat : headlightDimMat;
+              car.loco.marsLens.material = locoLeading ? headlightOnMat : headlightDimMat;
+              for (const mm of car.loco.markerMeshes) {
+                mm.visible = !locoLeading;
+              }
+            }
+            if (car.obs) {
+              car.obs.headlightLens.material = !locoLeading ? headlightOnMat : headlightDimMat;
+              for (const mm of car.obs.markerMeshes) {
+                mm.visible = locoLeading;
+              }
+            }
+          }
+
+          const leadIdx = locoLeading ? 0 : 3;
+          const leadPose = slot.cars[leadIdx].pose;
+          const leadFwdSign = locoLeading ? 1 : -1;
+          const leadOffset = locoLeading ? 17.6 : 17.4;
+          const hx = leadPose.centerX + leadPose.fwdX * leadFwdSign * leadOffset;
+          const hz = leadPose.centerZ + leadPose.fwdZ * leadFwdSign * leadOffset;
+          activeHeadlights.push({
+            id: `west_rail_hl_${id}`,
+            origin: new THREE.Vector3(hx, WEST_RAIL_HEAD_Y + (locoLeading ? 3.40 : 4.86), hz),
+            direction: new THREE.Vector3(leadPose.fwdX * leadFwdSign, -0.055, leadPose.fwdZ * leadFwdSign).normalize(),
+            cosInner: Math.cos(0.14),
+            cosOuter: Math.cos(0.32),
+            sinOuter: Math.sin(0.32),
+            range: 56,
+            color: 0xfff0cc,
+            intensity: 3.6,
+            isUnderground: false,
+          });
+        } else {
+          slot.active = false;
+          for (let ci = 0; ci < 4; ci++) {
+            slot.cars[ci].group.visible = false;
+          }
         }
       }
     }
@@ -2484,10 +2515,12 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
         cSlot.westAux.root.position.set(westGateX, 0.14, worldZ - 5.65);
         cSlot.eastAux.root.position.set(eastGateX, 0.14, worldZ + 5.65);
 
-        applyCrossingPostVisuals(cSlot.westPrimary, cState.gateProgress, cState.flashing, cState.flashSide, -1);
-        applyCrossingPostVisuals(cSlot.eastPrimary, cState.gateProgress, cState.flashing, cState.flashSide, 1);
-        applyCrossingPostVisuals(cSlot.westAux, cState.gateProgress, cState.flashing, cState.flashSide, 1);
-        applyCrossingPostVisuals(cSlot.eastAux, cState.gateProgress, cState.flashing, cState.flashSide, -1);
+        const gateProg = trainsEnabled ? cState.gateProgress : 0;
+        const flashing = trainsEnabled ? cState.flashing : false;
+        applyCrossingPostVisuals(cSlot.westPrimary, gateProg, flashing, cState.flashSide, -1);
+        applyCrossingPostVisuals(cSlot.eastPrimary, gateProg, flashing, cState.flashSide, 1);
+        applyCrossingPostVisuals(cSlot.westAux, gateProg, flashing, cState.flashSide, 1);
+        applyCrossingPostVisuals(cSlot.eastAux, gateProg, flashing, cState.flashSide, -1);
       }
     }
     for (let i = usedCrossings; i < CROSSING_POOL_SIZE; i++) {
@@ -2511,6 +2544,7 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
     elapsed: number,
     maxDist = 2.6
   ): WestRailCarPose | null {
+    if (!trainsEnabled) return null;
     if (wy < -0.5 || wy > WEST_RAIL_FLOOR_Y + 1.2) return null;
     const focusQ = Math.max(0, -wz);
     const ids = findActiveWestRailTrainIds(elapsed, focusQ, 160.0);
@@ -2538,6 +2572,7 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
     playerRadius: number,
     elapsed: number
   ): { x: number; z: number } | null {
+    if (!trainsEnabled) return null;
     if (wy > 7.2 || wy < -0.6) return null;
     const focusQ = Math.max(0, -wz);
     const ids = findActiveWestRailTrainIds(elapsed, focusQ, 160.0);
@@ -2780,6 +2815,7 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
   const _yAxis = new THREE.Vector3(0, 1, 0);
 
   const appendShadowOccluders: DynamicTrainOccluderAppender = (cone, extrudeDist, bias, getBuffer, ptr) => {
+    if (!trainsEnabled) return ptr;
     const detailDistSq = 85 * 85;
     for (let p = 0; p < POOL_SIZE; p++) {
       const slot = slots[p];
@@ -2827,6 +2863,7 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
     getBuffer,
     ptr
   ) => {
+    if (!trainsEnabled) return ptr;
     const detailDistSq = 140 * 140;
     for (let p = 0; p < POOL_SIZE; p++) {
       const slot = slots[p];
@@ -2869,6 +2906,8 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
 
   return {
     group,
+    setTrainsEnabled,
+    isTrainsEnabled,
     update,
     getTrainStateById: (trainId, elapsed, out) => evalWestRailTrainById(trainId, elapsed, out),
     getCarPoseById: (trainId, carIdx, elapsed, out = { ...tmpPose }) => {

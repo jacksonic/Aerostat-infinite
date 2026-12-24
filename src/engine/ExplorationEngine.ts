@@ -338,6 +338,7 @@ export class ExplorationEngine {
   private waterShaderMode: WaterShaderMode = 'waves';
   private wireframeMode = false;
   private wireframeVerticalInput = 0;
+  private zephyrDisabled = false;
   private perfMonitor = new PerformanceMonitor();
   private appliedHighlightsEnabled = true;
   private lastRenderCalls = 0;
@@ -1396,6 +1397,18 @@ export class ExplorationEngine {
     this.audio.playFlashlightClick();
     this.emitTelemetryNow();
     return this.wireframeMode;
+  }
+
+  public toggleZephyrDisabled(): boolean {
+    this.zephyrDisabled = !this.zephyrDisabled;
+    this.westRail.setTrainsEnabled(!this.zephyrDisabled);
+    if (this.zephyrDisabled) {
+      this.ridingWestRail = null;
+      this.westRailHeadlightScratch.length = 0;
+    }
+    this.audio.playFlashlightClick();
+    this.emitTelemetryNow();
+    return this.zephyrDisabled;
   }
 
   private applyHighlightsState(enabled: boolean): void {
@@ -4596,6 +4609,7 @@ export class ExplorationEngine {
       highlightsMode: this.perfMonitor.getHighlightsMode(),
       waterShaderMode: this.waterShaderMode,
       wireframeMode: this.wireframeMode,
+      zephyrDisabled: this.zephyrDisabled,
       fountainParticleScale: this.perfMonitor.getFountainParticleScale(),
       fps: Math.round(this.perfMonitor.getFps()),
       frameTimeMs: this.perfMonitor.getFrameTimeMs(),
