@@ -5022,7 +5022,7 @@ export class ExplorationEngine {
       delta,
       elapsed
     );
-    this.city.cullBlocks(_frustum, this.playerPos, elapsed);
+    this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
     const closedHotelKey = this.city.getActiveClosedHotelKey();
     const isolatedInClosedHotel = closedHotelKey !== null;
     this.moonSky.group.visible = !isolatedInClosedHotel;
@@ -5083,7 +5083,7 @@ export class ExplorationEngine {
         this.camera.matrixWorldInverse
       );
       _frustum.setFromProjectionMatrix(_projScreenMatrix);
-      this.city.cullBlocks(_frustum, this.playerPos, elapsed);
+      this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
       this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
     }
 
@@ -5306,7 +5306,7 @@ export class ExplorationEngine {
           this.lastStreamBz = curBz;
           this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
         }
-        this.city.cullBlocks(_frustum, this.playerPos, elapsed);
+        this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
         this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
       }
     }

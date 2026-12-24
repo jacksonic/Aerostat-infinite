@@ -165,7 +165,12 @@ export interface CityGenerator {
   shadowVolumeRoot: THREE.Group;
   activeBlocks: Map<string, CityBlockRecord>;
   updateAroundPlayer: (playerX: number, playerZ: number) => void;
-  cullBlocks: (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed?: number) => void;
+  cullBlocks: (
+    frustum: THREE.Frustum,
+    playerPos: THREE.Vector3,
+    elapsed?: number,
+    fadePos?: THREE.Vector3
+  ) => void;
   updateHotelDoors: (playerPos: THREE.Vector3, delta: number, elapsed?: number) => void;
   getVisibleHotelDoors: () => DynamicHotelDoorState[];
   getSurfaceOccluders: () => StaticOccluderRecord[];
@@ -911,8 +916,7 @@ export function createCityGenerator(
   const RADIUS = 3; // 7x7 = 49 blocks (490m x 490m active world, streaming beyond 206m fade rim)
   const LOD_RADIUS = RADIUS + CITY_LOD_EXTRA_BLOCKS; // +4 blocks beyond the current fog cutoff (7-block radius, 486m)
   const LOD_IN_START = CITY_FADE_START + (CITY_FADE_END - CITY_FADE_START) * 0.58;
-  const LOD_MIN_DIST_CUTOFF_SQ = (CITY_LOD_FADE_END + 4) * (CITY_LOD_FADE_END + 4);
-  const LOD_MAX_DIST_CUTOFF_SQ = (LOD_IN_START - 4) * (LOD_IN_START - 4);
+  const LOD_MIN_DIST_CUTOFF_SQ = (CITY_LOD_FADE_END + 16) * (CITY_LOD_FADE_END + 16);
 
   const updateAroundPlayer = (playerX: number, playerZ: number) => {
     const centerBx = Math.round(playerX / GRID_STEP);
@@ -941,7 +945,7 @@ export function createCityGenerator(
       }
     }
 
-    // Stream dynamic LOD1 large-geometry blocks covering the cross-fade rim & +4 blocks past the fog cutoff
+    // Stream dynamic LOD1 large-geometry blocks covering all corner/handoff blocks & +4 blocks past the fog cutoff
     for (let dz = -LOD_RADIUS; dz <= LOD_RADIUS; dz++) {
       for (let dx = -LOD_RADIUS; dx <= LOD_RADIUS; dx++) {
         const adx = Math.abs(dx);
@@ -949,9 +953,6 @@ export function createCityGenerator(
         const minDx = Math.max(0, (adx - 1) * GRID_STEP);
         const minDz = Math.max(0, (adz - 1) * GRID_STEP);
         if (minDx * minDx + minDz * minDz >= LOD_MIN_DIST_CUTOFF_SQ) continue;
-        const maxDx = (adx + 1) * GRID_STEP;
-        const maxDz = (adz + 1) * GRID_STEP;
-        if (maxDx * maxDx + maxDz * maxDz <= LOD_MAX_DIST_CUTOFF_SQ) continue;
 
         const bx = centerBx + dx;
         const bz = centerBz + dz;
@@ -1307,10 +1308,17 @@ export function createCityGenerator(
     };
   };
 
-  const cullBlocks = (frustum: THREE.Frustum, playerPos: THREE.Vector3, elapsed = 0) => {
+  const cullBlocks = (
+    frustum: THREE.Frustum,
+    playerPos: THREE.Vector3,
+    elapsed = 0,
+    fadePos?: THREE.Vector3
+  ) => {
     const px = playerPos.x;
     const py = playerPos.y;
     const pz = playerPos.z;
+    const fx = fadePos ? fadePos.x : px;
+    const fz = fadePos ? fadePos.z : pz;
     const playerOpenAir = isOpenAirAt(px, py, pz);
     const wireframeActive = mats.isWireframeEnabled();
     const playerInsideHotel = wireframeActive ? false : isInsideHotelAt(px, py, pz);
@@ -1382,37 +1390,7 @@ export function createCityGenerator(
     titanicHarbor.update(playerPos, true, elapsed);
     const showDistantSurface = (playerOpenAir || py >= -2.4) && !playerInsideHotel;
     empireLandmark.update(showDistantSurface);
-    empireState.updateEmpireDistanceFade(px, pz);
-
-    // Cull dynamic LOD1 large-geometry blocks (rendered for +4 blocks beyond the high-detail fog cutoff)
-    lodRootGroup.visible = showDistantSurface;
-    if (showDistantSurface) {
-      const lodFarMaxSq = (CITY_LOD_FADE_END + 2) * (CITY_LOD_FADE_END + 2);
-      const lodNearMinSq = (LOD_IN_START - 2) * (LOD_IN_START - 2);
-      for (let i = 0; i < cachedLodBlocks.length; i++) {
-        const lodRec = cachedLodBlocks[i];
-        if (wireframeActive) {
-          // In wireframe mode (no dissolve), show LOD1 strictly outside the full-detail block set
-          lodRec.mesh.visible =
-            !activeBlocks.has(lodRec.key) && frustum.intersectsBox(lodRec.boundingBox);
-          continue;
-        }
-        const bb = lodRec.boundingBox;
-        const nearDx = px < bb.min.x ? bb.min.x - px : px > bb.max.x ? px - bb.max.x : 0;
-        const nearDz = pz < bb.min.z ? bb.min.z - pz : pz > bb.max.z ? pz - bb.max.z : 0;
-        if (nearDx * nearDx + nearDz * nearDz > lodFarMaxSq) {
-          lodRec.mesh.visible = false;
-          continue;
-        }
-        const farDx = Math.max(Math.abs(px - bb.min.x), Math.abs(px - bb.max.x));
-        const farDz = Math.max(Math.abs(pz - bb.min.z), Math.abs(pz - bb.max.z));
-        if (farDx * farDx + farDz * farDz < lodNearMinSq) {
-          lodRec.mesh.visible = false;
-          continue;
-        }
-        lodRec.mesh.visible = frustum.intersectsBox(bb);
-      }
-    }
+    empireState.updateEmpireDistanceFade(fx, fz);
 
     const maxDistSq = 285 * 285;
     const empireMaxDistSq = (EMPIRE_FULL_VISIBLE_DIST + 70) * (EMPIRE_FULL_VISIBLE_DIST + 70);
@@ -1713,6 +1691,42 @@ export function createCityGenerator(
         if (rec.hotelInteriorShadowMesh) {
           rec.hotelInteriorShadowMesh.visible = false;
         }
+      }
+    }
+
+    // Cull dynamic LOD1 large-geometry blocks AFTER high-detail blocks so any corner block
+    // whose high-detail mesh is culled (e.g. (±3,±3) beyond 285m) immediately renders in low LOD.
+    lodRootGroup.visible = showDistantSurface;
+    if (showDistantSurface) {
+      const lodFarMaxSq = (CITY_LOD_FADE_END + 8) * (CITY_LOD_FADE_END + 8);
+      const lodNearMinSq = (LOD_IN_START - 12) * (LOD_IN_START - 12);
+      for (let i = 0; i < cachedLodBlocks.length; i++) {
+        const lodRec = cachedLodBlocks[i];
+        const highRec = activeBlocks.get(lodRec.key);
+        const highSurfaceVisible = Boolean(
+          highRec && highRec.group.visible && highRec.surfaceGroup.visible
+        );
+        if (wireframeActive) {
+          // In wireframe mode (no dissolve), fill every block not currently shown in high LOD
+          lodRec.mesh.visible = !highSurfaceVisible && frustum.intersectsBox(lodRec.boundingBox);
+          continue;
+        }
+        const bb = lodRec.boundingBox;
+        const nearDx = fx < bb.min.x ? bb.min.x - fx : fx > bb.max.x ? fx - bb.max.x : 0;
+        const nearDz = fz < bb.min.z ? bb.min.z - fz : fz > bb.max.z ? fz - bb.max.z : 0;
+        if (nearDx * nearDx + nearDz * nearDz > lodFarMaxSq) {
+          lodRec.mesh.visible = false;
+          continue;
+        }
+        if (highSurfaceVisible) {
+          const farDx = Math.max(Math.abs(fx - bb.min.x), Math.abs(fx - bb.max.x));
+          const farDz = Math.max(Math.abs(fz - bb.min.z), Math.abs(fz - bb.max.z));
+          if (farDx * farDx + farDz * farDz < lodNearMinSq) {
+            lodRec.mesh.visible = false;
+            continue;
+          }
+        }
+        lodRec.mesh.visible = frustum.intersectsBox(bb);
       }
     }
   };
