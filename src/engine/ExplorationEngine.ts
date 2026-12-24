@@ -335,7 +335,6 @@ export class ExplorationEngine {
   };
   private shadowVolumesOn = true;
   private waterShaderMode: WaterShaderMode = 'waves';
-  private simpleShaders = false;
   private perfMonitor = new PerformanceMonitor();
   private appliedHighlightsEnabled = true;
   private lastRenderCalls = 0;
@@ -1357,19 +1356,6 @@ export class ExplorationEngine {
     return this.waterShaderMode;
   }
 
-  public toggleSimpleShaders(): boolean {
-    this.simpleShaders = !this.simpleShaders;
-    this.mats.setSimpleShadersEnabled(this.simpleShaders);
-    this.city.setSimpleShaders(this.simpleShaders);
-    this.westRail.setSimpleShaders(this.simpleShaders);
-    this.mats.applySimpleShadersToObject(this.drivingTrucks.group, this.simpleShaders);
-    this.mats.applySimpleShadersToObject(this.streetcars.group, this.simpleShaders);
-    this.mats.applySimpleShadersToObject(this.subwayTrains.group, this.simpleShaders);
-    this.audio.playFlashlightClick();
-    this.emitTelemetryNow();
-    return this.simpleShaders;
-  }
-
   private applyHighlightsState(enabled: boolean): void {
     if (enabled !== this.appliedHighlightsEnabled) {
       this.appliedHighlightsEnabled = enabled;
@@ -1401,23 +1387,16 @@ export class ExplorationEngine {
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setWaterShaderMode(this.waterShaderMode);
     this.city.setSpecularEnabled(this.appliedHighlightsEnabled);
-    this.city.setSimpleShaders(this.simpleShaders);
     this.perfMonitor.resetWarmup();
     this.scene.add(this.city.rootGroup);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
     this.streetcars = createStreetcarSystem(this.mats, this.city.getStreetcarNetwork());
-    if (this.simpleShaders) {
-      this.mats.applySimpleShadersToObject(this.streetcars.group, true);
-    }
     this.scene.add(this.streetcars.group);
     this.drivingTrucks = createDrivingTruckSystem(
       this.seed,
       this.mats,
       this.city.getStreetcarNetwork()
     );
-    if (this.simpleShaders) {
-      this.mats.applySimpleShadersToObject(this.drivingTrucks.group, true);
-    }
     this.scene.add(this.drivingTrucks.group);
     this.drivingCars = createDrivingCarSystem(
       this.seed,
@@ -4547,7 +4526,6 @@ export class ExplorationEngine {
       highlightsEnabled: this.perfMonitor.isHighlightsEnabled(),
       highlightsMode: this.perfMonitor.getHighlightsMode(),
       waterShaderMode: this.waterShaderMode,
-      simpleShaders: this.simpleShaders,
       fountainParticleScale: this.perfMonitor.getFountainParticleScale(),
       fps: Math.round(this.perfMonitor.getFps()),
       frameTimeMs: this.perfMonitor.getFrameTimeMs(),

@@ -209,7 +209,6 @@ export interface CityGenerator {
   areCargoShipsVisible: () => boolean;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   setSpecularEnabled: (enabled: boolean) => void;
-  setSimpleShaders: (enabled: boolean) => void;
   setFountainParticleScale: (scale: number) => void;
   getFountainParticleStats: () => {
     scale: number;
@@ -303,7 +302,6 @@ export function createCityGenerator(
   let cargoShipsVisible = true;
   let currentWaterMode: WaterShaderMode = 'waves';
   let specularLightingEnabled = true;
-  let simpleShadersEnabled = mats.isSimpleShadersEnabled();
   const getActiveOceanMaterial = (): THREE.Material => {
     if (currentWaterMode === 'flat') return mats.oceanWaterFlat;
     return currentWaterMode === 'specular' && specularLightingEnabled
@@ -796,9 +794,6 @@ export function createCityGenerator(
         needed.add(key);
         if (!activeBlocks.has(key)) {
           const rec = createBlock(bx, bz);
-          if (simpleShadersEnabled) {
-            mats.applySimpleShadersToObject(rec.group, true);
-          }
           expandBlockBoundsToContents(rec);
           activeBlocks.set(key, rec);
           rootGroup.add(rec.group);
@@ -2402,11 +2397,6 @@ export function createCityGenerator(
     syncBeachWaterMaterials();
   };
 
-  const setSimpleShaders = (enabled: boolean): void => {
-    simpleShadersEnabled = enabled;
-    mats.applySimpleShadersToObject(rootGroup, enabled);
-  };
-
   const setFountainParticleScale = (scale: number): void => {
     builderCtx.fountainParticles.setParticleScale(scale);
   };
@@ -2573,7 +2563,6 @@ export function createCityGenerator(
     areCargoShipsVisible,
     setWaterShaderMode,
     setSpecularEnabled,
-    setSimpleShaders,
     setFountainParticleScale,
     getFountainParticleStats,
     updateFountainParticles,

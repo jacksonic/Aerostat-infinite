@@ -9,7 +9,6 @@ import {
   Flashlight,
   Gamepad2,
   Landmark,
-  Layers,
   Link2,
   MousePointerClick,
   Navigation,
@@ -36,7 +35,6 @@ interface ExplorerHudProps {
   onToggleFlashlight: () => void;
   onToggleHighlights: () => void;
   onToggleWaterEffects: () => void;
-  onToggleSimpleShaders: () => void;
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
   onOpenArchive: () => void;
@@ -65,7 +63,6 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleFlashlight,
   onToggleHighlights,
   onToggleWaterEffects,
-  onToggleSimpleShaders,
   onToggleMute,
   onChangePreset,
   onOpenArchive,
@@ -324,25 +321,6 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             <span>
               {isTouchDevice ? `Water: ${waterModeLabel}` : `Water: ${waterModeLabel} (O)`}
             </span>
-          </button>
-
-          {/* Simple Shaders Toggle */}
-          <button
-            type="button"
-            onClick={onToggleSimpleShaders}
-            title="Toggle simplified Lambert shaders for hotel door glass, crossing post toppers, Union Station brass, and truck shiny parts"
-            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              telemetry.simpleShaders
-                ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/60'
-                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
-            }`}
-          >
-            <Layers
-              className={`w-3.5 h-3.5 ${
-                telemetry.simpleShaders ? 'text-[#C89B54]' : 'text-[#9A9284]'
-              }`}
-            />
-            <span>Simple Shaders: {telemetry.simpleShaders ? 'On' : 'Off'}</span>
           </button>
 
           {/* Audio Toggle */}

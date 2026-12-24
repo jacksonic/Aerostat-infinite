@@ -453,7 +453,6 @@ export interface ExplorerTelemetry {
   highlightsEnabled: boolean;
   highlightsMode: HighlightsMode;
   waterShaderMode: WaterShaderMode;
-  simpleShaders: boolean;
   fountainParticleScale: number;
   fps: number;
   frameTimeMs: number;
