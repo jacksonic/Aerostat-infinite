@@ -12,7 +12,7 @@ import {
   extrudeTemplateIntoBuffer,
   sphereIntersectsCone,
 } from '../shadowVolumes';
-import { GRID_STEP } from './shared';
+import { BakedStaticPart, GRID_STEP, bakeGroupToParts } from './shared';
 import {
   WEST_RAIL_CAB_FLOOR_STEP,
   WEST_RAIL_CAR_SPECS,
@@ -749,7 +749,7 @@ export function getWestRailDoorOffsets(carIdx: number): readonly number[] {
   return [];
 }
 
-export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRailSystem {
+export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRailSystem {
   const group = new THREE.Group();
   const ownedGeos: THREE.BufferGeometry[] = [];
   const ownedMats: THREE.Material[] = [];
@@ -778,108 +778,83 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
   const drumheadTex = makeDrumheadTexture();
   if (drumheadTex) ownedTexs.push(drumheadTex);
 
+  // Lightweight Lambert materials (no PBR BRDF / PMREM envMap / bumpMap shader cost)
   const flutedSilverMat = regMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xe9eef4,
+    new THREE.MeshLambertMaterial({
+      color: 0xd8e0ea,
       map: flutedTex ?? undefined,
-      metalness: 0.78,
-      roughness: 0.22,
     })
   );
   const smoothSilverMat = regMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xe4eaf1,
-      metalness: 0.80,
-      roughness: 0.20,
+    new THREE.MeshLambertMaterial({
+      color: 0xd0d8e2,
     })
   );
   const roofSilverMat = regMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xdce3ec,
-      metalness: 0.74,
-      roughness: 0.26,
+    new THREE.MeshLambertMaterial({
+      color: 0xc6cfd9,
     })
   );
   const chromeTrimMat = regMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xf6f9fc,
-      metalness: 0.92,
-      roughness: 0.12,
+    new THREE.MeshLambertMaterial({
+      color: 0xe6ecf4,
     })
   );
   const crimsonStripeMat = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0x911d21,
-      metalness: 0.26,
-      roughness: 0.32,
     })
   );
   const upholsteryMat = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0x7b1d24,
-      roughness: 0.84,
-      metalness: 0.04,
     })
   );
   const louverMat = regMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xb6c0cc,
+    new THREE.MeshLambertMaterial({
+      color: 0xaab4c0,
       map: louverTex ?? undefined,
-      metalness: 0.64,
-      roughness: 0.34,
     })
   );
   const clearGlassMat = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0xd8ecf8,
       transparent: true,
       opacity: 0.22,
-      roughness: 0.08,
-      metalness: 0.20,
       depthWrite: false,
       side: THREE.DoubleSide,
     })
   );
   const bogieMat = regMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x22272c,
-      roughness: 0.70,
-      metalness: 0.64,
+    new THREE.MeshLambertMaterial({
+      color: 0x262b31,
     })
   );
   const engineBlockMat = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0x34424a,
-      roughness: 0.54,
-      metalness: 0.58,
     })
   );
   const steelGrateMat = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0x4b535c,
-      roughness: 0.68,
-      metalness: 0.65,
     })
   );
   const bellowsMat = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0x1a1d21,
-      roughness: 0.90,
-      metalness: 0.10,
     })
   );
   const interiorCreamMat = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0xefe7d6,
-      roughness: 0.62,
-      metalness: 0.04,
     })
   );
-  const brassMat = mats.agedBrass;
-  const interiorWoodMat = mats.mahoganyWood;
-  const carpetMat = regMat(new THREE.MeshStandardMaterial({ color: 0x6b1e23, roughness: 0.88 }));
-  const linenMat = regMat(new THREE.MeshStandardMaterial({ color: 0xf7f2e8, roughness: 0.75 }));
-  const safetyYellowMat = regMat(new THREE.MeshStandardMaterial({ color: 0xd9a834, roughness: 0.52 }));
+  const brassMat = regMat(new THREE.MeshLambertMaterial({ color: 0xc2974e }));
+  const interiorWoodMat = regMat(new THREE.MeshLambertMaterial({ color: 0x4b2919 }));
+  const carpetMat = regMat(new THREE.MeshLambertMaterial({ color: 0x6b1e23 }));
+  const linenMat = regMat(new THREE.MeshLambertMaterial({ color: 0xf7f2e8 }));
+  const safetyYellowMat = regMat(new THREE.MeshLambertMaterial({ color: 0xd9a834 }));
   const lampGlowMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffe4aa }));
   const gaugeGlowMat = regMat(new THREE.MeshBasicMaterial({ color: 0xfff0c2 }));
   const numberboardMat = regMat(
@@ -899,49 +874,31 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
   const markerRedMat = regMat(new THREE.MeshBasicMaterial({ color: 0xff3b2f }));
 
   // Grade crossing materials
-  const gateMastMat = regMat(
-    new THREE.MeshStandardMaterial({ color: 0x262b30, roughness: 0.52, metalness: 0.68 })
-  );
-  const gateHousingMat = regMat(
-    new THREE.MeshStandardMaterial({ color: 0x3b424a, roughness: 0.48, metalness: 0.62 })
-  );
+  const gateMastMat = regMat(new THREE.MeshLambertMaterial({ color: 0x262b30 }));
+  const gateHousingMat = regMat(new THREE.MeshLambertMaterial({ color: 0x3b424a }));
   const gateArmMat = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0xffffff,
       map: gateStripeTex ?? undefined,
-      roughness: 0.60,
-      metalness: 0.08,
     })
   );
-  const gateCounterweightMat = regMat(
-    new THREE.MeshStandardMaterial({ color: 0x9b2226, roughness: 0.55, metalness: 0.25 })
-  );
+  const gateCounterweightMat = regMat(new THREE.MeshLambertMaterial({ color: 0x9b2226 }));
   const crossRailMat = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0xffffff,
       map: crossRailTex ?? undefined,
-      roughness: 0.55,
-      metalness: 0.08,
     })
   );
   const crossCrossMat = regMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0xffffff,
       map: crossCrossTex ?? undefined,
-      roughness: 0.55,
-      metalness: 0.08,
     })
   );
-  const crossBackMat = regMat(
-    new THREE.MeshStandardMaterial({ color: 0xe6e3da, roughness: 0.65, metalness: 0.06 })
-  );
-  const flashHoodMat = regMat(
-    new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.55, metalness: 0.35 })
-  );
+  const crossBackMat = regMat(new THREE.MeshLambertMaterial({ color: 0xe6e3da }));
+  const flashHoodMat = regMat(new THREE.MeshLambertMaterial({ color: 0x15171a }));
   const flashRedOnMat = regMat(new THREE.MeshBasicMaterial({ color: 0xff241c }));
-  const flashRedOffMat = regMat(
-    new THREE.MeshStandardMaterial({ color: 0x4a1111, roughness: 0.40, metalness: 0.15 })
-  );
+  const flashRedOffMat = regMat(new THREE.MeshLambertMaterial({ color: 0x4a1111 }));
 
   const floorRelY = WEST_RAIL_FLOOR_Y - WEST_RAIL_HEAD_Y; // 1.30m above railhead (clears 1.12m wheels & 1.18m flanges!)
 
@@ -2259,13 +2216,152 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
     }>;
   }
 
+  interface BakedDynamicMeshSpec {
+    geo: THREE.BufferGeometry;
+    mat: THREE.Material;
+    pos: THREE.Vector3;
+    quat: THREE.Quaternion;
+    scale: THREE.Vector3;
+  }
+
+  interface BakedDoorSpec {
+    parts: BakedStaticPart[];
+    pos: THREE.Vector3;
+    baseZ: number;
+    dir: BuiltCoach['doors'][number]['dir'];
+    side: BuiltCoach['doors'][number]['side'];
+  }
+
+  const detachDynamicMeshSpec = (
+    root: THREE.Group,
+    mesh: THREE.Mesh
+  ): BakedDynamicMeshSpec => {
+    root.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const rel = new THREE.Matrix4().multiplyMatrices(invRoot, mesh.matrixWorld);
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    rel.decompose(pos, quat, scale);
+    mesh.parent?.remove(mesh);
+    return {
+      geo: mesh.geometry,
+      mat: Array.isArray(mesh.material) ? mesh.material[0] : mesh.material,
+      pos,
+      quat,
+      scale,
+    };
+  };
+
+  const instantiateDynamicMesh = (spec: BakedDynamicMeshSpec): THREE.Mesh => {
+    const m = new THREE.Mesh(spec.geo, spec.mat);
+    m.position.copy(spec.pos);
+    m.quaternion.copy(spec.quat);
+    m.scale.copy(spec.scale);
+    return m;
+  };
+
+  const appendBakedParts = (target: THREE.Group, parts: BakedStaticPart[]): void => {
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      const m = new THREE.Mesh(p.geo, p.mat);
+      m.renderOrder = p.renderOrder;
+      m.receiveShadow = p.receiveShadow;
+      target.add(m);
+    }
+  };
+
+  const detachAndBakeDoors = (doors: BuiltCoach['doors']): BakedDoorSpec[] => {
+    const out: BakedDoorSpec[] = [];
+    for (let i = 0; i < doors.length; i++) {
+      const d = doors[i];
+      const pos = d.group.position.clone();
+      d.group.parent?.remove(d.group);
+      d.group.position.set(0, 0, 0);
+      const parts = bakeGroupToParts(d.group, regGeo);
+      out.push({ parts, pos, baseZ: d.baseZ, dir: d.dir, side: d.side });
+    }
+    return out;
+  };
+
+  const instantiateDoors = (
+    target: THREE.Group,
+    specs: BakedDoorSpec[]
+  ): BuiltCoach['doors'] => {
+    const doors: BuiltCoach['doors'] = [];
+    for (let i = 0; i < specs.length; i++) {
+      const s = specs[i];
+      const doorGrp = new THREE.Group();
+      doorGrp.position.copy(s.pos);
+      appendBakedParts(doorGrp, s.parts);
+      target.add(doorGrp);
+      doors.push({ group: doorGrp, baseZ: s.baseZ, dir: s.dir, side: s.side });
+    }
+    return doors;
+  };
+
+  // Build and bake each car type ONCE so all 4 consist slots share merged static geometries
+  const locoProto = buildEmdLocomotive();
+  const locoHeadlightSpec = detachDynamicMeshSpec(locoProto.root, locoProto.headlightLens);
+  const locoMarsSpec = detachDynamicMeshSpec(locoProto.root, locoProto.marsLens);
+  const locoMarkerSpecs = locoProto.markerMeshes.map((m) =>
+    detachDynamicMeshSpec(locoProto.root, m)
+  );
+  const locoStaticParts = bakeGroupToParts(locoProto.root, regGeo);
+
+  const dinerProto = buildCoach(false);
+  const dinerDoorSpecs = detachAndBakeDoors(dinerProto.doors);
+  const dinerStaticParts = bakeGroupToParts(dinerProto.root, regGeo);
+
+  const loungeProto = buildCoach(true);
+  const loungeDoorSpecs = detachAndBakeDoors(loungeProto.doors);
+  const loungeStaticParts = bakeGroupToParts(loungeProto.root, regGeo);
+
+  const obsProto = buildObservationCar();
+  const obsDoorSpecs = detachAndBakeDoors(obsProto.doors);
+  const obsHeadlightSpec = detachDynamicMeshSpec(obsProto.root, obsProto.headlightLens);
+  const obsMarkerSpecs = obsProto.markerMeshes.map((m) =>
+    detachDynamicMeshSpec(obsProto.root, m)
+  );
+  const obsStaticParts = bakeGroupToParts(obsProto.root, regGeo);
+
+  const instantiateLoco = (): BuiltLoco => {
+    const root = new THREE.Group();
+    appendBakedParts(root, locoStaticParts);
+    const headlightLens = instantiateDynamicMesh(locoHeadlightSpec);
+    const marsLens = instantiateDynamicMesh(locoMarsSpec);
+    const markerMeshes = locoMarkerSpecs.map(instantiateDynamicMesh);
+    root.add(headlightLens, marsLens, ...markerMeshes);
+    return { root, headlightLens, marsLens, markerMeshes };
+  };
+
+  const instantiateCoach = (
+    staticParts: BakedStaticPart[],
+    doorSpecs: BakedDoorSpec[]
+  ): BuiltCoach => {
+    const root = new THREE.Group();
+    appendBakedParts(root, staticParts);
+    const doors = instantiateDoors(root, doorSpecs);
+    return { root, doors };
+  };
+
+  const instantiateObs = (): BuiltObservation => {
+    const root = new THREE.Group();
+    appendBakedParts(root, obsStaticParts);
+    const doors = instantiateDoors(root, obsDoorSpecs);
+    const headlightLens = instantiateDynamicMesh(obsHeadlightSpec);
+    const markerMeshes = obsMarkerSpecs.map(instantiateDynamicMesh);
+    root.add(headlightLens, ...markerMeshes);
+    return { root, doors, headlightLens, markerMeshes };
+  };
+
   const POOL_SIZE = 4;
   const slots: ConsistSlot[] = [];
   for (let p = 0; p < POOL_SIZE; p++) {
-    const loco = buildEmdLocomotive();
-    const diner = buildCoach(false);
-    const lounge = buildCoach(true);
-    const obs = buildObservationCar();
+    const loco = instantiateLoco();
+    const diner = instantiateCoach(dinerStaticParts, dinerDoorSpecs);
+    const lounge = instantiateCoach(loungeStaticParts, loungeDoorSpecs);
+    const obs = instantiateObs();
     const cars = [
       { group: loco.root, doors: [] as BuiltCoach['doors'], loco },
       { group: diner.root, doors: diner.doors },
@@ -2414,63 +2510,81 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
 
   const isTrainsEnabled = (): boolean => trainsEnabled;
 
+  // Maximum render distance for Silver Zephyr trains: 3 city blocks (210 m) from the player
+  const MAX_TRAIN_RENDER_DIST = 3 * GRID_STEP;
+  const MAX_TRAIN_RENDER_DIST_SQ = MAX_TRAIN_RENDER_DIST * MAX_TRAIN_RENDER_DIST;
+
   function update(elapsed: number, focusPos: THREE.Vector3, _frustum?: THREE.Frustum) {
     const focusQ = Math.max(0, -focusPos.z);
     activeHeadlights.length = 0;
 
-    if (!trainsEnabled) {
-      for (let p = 0; p < POOL_SIZE; p++) {
-        const slot = slots[p];
-        slot.active = false;
+    let usedSlots = 0;
+    // Fast lateral reject: if the player is more than 3 blocks (+ siding offset) east/west of the corridor, skip all trains
+    if (trainsEnabled && Math.abs(focusPos.x - WEST_RAIL_X) <= MAX_TRAIN_RENDER_DIST + 8.0) {
+      const activeIds = findActiveWestRailTrainIds(elapsed, focusQ, MAX_TRAIN_RENDER_DIST + 75.0);
+
+      for (let idx = 0; idx < activeIds.length && usedSlots < POOL_SIZE; idx++) {
+        const id = activeIds[idx];
+        const slot = slots[usedSlots];
+        evalWestRailTrainById(id, elapsed, slot.state);
+
+        let anyCarInRange = false;
         for (let ci = 0; ci < 4; ci++) {
-          slot.cars[ci].group.visible = false;
+          const car = slot.cars[ci];
+          computeCarPose(slot.state, ci, car.pose);
+          const dx = car.pose.centerX - focusPos.x;
+          const dz = car.pose.centerZ - focusPos.z;
+          if (dx * dx + dz * dz <= MAX_TRAIN_RENDER_DIST_SQ) {
+            anyCarInRange = true;
+          }
         }
-      }
-    } else {
-      const activeIds = findActiveWestRailTrainIds(elapsed, focusQ, 420.0);
+        if (!anyCarInRange) {
+          continue;
+        }
 
-      for (let p = 0; p < POOL_SIZE; p++) {
-        const slot = slots[p];
-        if (p < activeIds.length) {
-          const id = activeIds[p];
-          slot.active = true;
-          slot.trainId = id;
-          evalWestRailTrainById(id, elapsed, slot.state);
+        usedSlots++;
+        slot.active = true;
+        slot.trainId = id;
 
-          // Push-pull leading end: locomotive leads when traveling toward its nose, otherwise rounded observation car leads
-          const locoLeading =
-            (slot.state.dir === 1 && !slot.state.locoAtSouth) ||
-            (slot.state.dir === -1 && slot.state.locoAtSouth);
+        // Push-pull leading end: locomotive leads when traveling toward its nose, otherwise rounded observation car leads
+        const locoLeading =
+          (slot.state.dir === 1 && !slot.state.locoAtSouth) ||
+          (slot.state.dir === -1 && slot.state.locoAtSouth);
 
-          for (let ci = 0; ci < 4; ci++) {
-            const car = slot.cars[ci];
-            computeCarPose(slot.state, ci, car.pose);
-            car.group.visible = true;
-            car.group.position.set(car.pose.centerX, WEST_RAIL_HEAD_Y, car.pose.centerZ);
-            car.group.rotation.y = car.pose.yaw;
+        for (let ci = 0; ci < 4; ci++) {
+          const car = slot.cars[ci];
+          const dx = car.pose.centerX - focusPos.x;
+          const dz = car.pose.centerZ - focusPos.z;
+          const carVisible = dx * dx + dz * dz <= MAX_TRAIN_RENDER_DIST_SQ;
+          car.group.visible = carVisible;
+          if (!carVisible) continue;
+          car.group.position.set(car.pose.centerX, WEST_RAIL_HEAD_Y, car.pose.centerZ);
+          car.group.rotation.y = car.pose.yaw;
 
-            for (let di = 0; di < car.doors.length; di++) {
-              const d = car.doors[di];
-              d.group.position.z = d.baseZ + d.dir * slot.state.doorOpen * 1.66;
-            }
-
-            if (car.loco) {
-              car.loco.headlightLens.material = locoLeading ? headlightOnMat : headlightDimMat;
-              car.loco.marsLens.material = locoLeading ? headlightOnMat : headlightDimMat;
-              for (const mm of car.loco.markerMeshes) {
-                mm.visible = !locoLeading;
-              }
-            }
-            if (car.obs) {
-              car.obs.headlightLens.material = !locoLeading ? headlightOnMat : headlightDimMat;
-              for (const mm of car.obs.markerMeshes) {
-                mm.visible = locoLeading;
-              }
-            }
+          for (let di = 0; di < car.doors.length; di++) {
+            const d = car.doors[di];
+            d.group.position.z = d.baseZ + d.dir * slot.state.doorOpen * 1.66;
           }
 
-          const leadIdx = locoLeading ? 0 : 3;
-          const leadPose = slot.cars[leadIdx].pose;
+          if (car.loco) {
+            car.loco.headlightLens.material = locoLeading ? headlightOnMat : headlightDimMat;
+            car.loco.marsLens.material = locoLeading ? headlightOnMat : headlightDimMat;
+            for (const mm of car.loco.markerMeshes) {
+              mm.visible = !locoLeading;
+            }
+          }
+          if (car.obs) {
+            car.obs.headlightLens.material = !locoLeading ? headlightOnMat : headlightDimMat;
+            for (const mm of car.obs.markerMeshes) {
+              mm.visible = locoLeading;
+            }
+          }
+        }
+
+        const leadIdx = locoLeading ? 0 : 3;
+        const leadCar = slot.cars[leadIdx];
+        if (leadCar.group.visible) {
+          const leadPose = leadCar.pose;
           const leadFwdSign = locoLeading ? 1 : -1;
           const leadOffset = locoLeading ? 17.6 : 17.4;
           const hx = leadPose.centerX + leadPose.fwdX * leadFwdSign * leadOffset;
@@ -2487,12 +2601,15 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
             intensity: 3.6,
             isUnderground: false,
           });
-        } else {
-          slot.active = false;
-          for (let ci = 0; ci < 4; ci++) {
-            slot.cars[ci].group.visible = false;
-          }
         }
+      }
+    }
+
+    for (let p = usedSlots; p < POOL_SIZE; p++) {
+      const slot = slots[p];
+      slot.active = false;
+      for (let ci = 0; ci < 4; ci++) {
+        slot.cars[ci].group.visible = false;
       }
     }
 
@@ -2822,6 +2939,7 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
       if (!slot.active) continue;
       for (let ci = 0; ci < 4; ci++) {
         const car = slot.cars[ci];
+        if (!car.group.visible) continue;
         const pose = car.pose;
         if (!sphereIntersectsCone(pose.centerX, WEST_RAIL_HEAD_Y + 3.2, pose.centerZ, 20.0, cone)) continue;
         const dx = pose.centerX - cone.origin.x;
@@ -2870,11 +2988,12 @@ export function createWestRailSystem(mats: MaterialLibrary, seed = 42): WestRail
       if (!slot.active) continue;
       for (let ci = 0; ci < 4; ci++) {
         const car = slot.cars[ci];
+        if (!car.group.visible) continue;
         const pose = car.pose;
         const dx = pose.centerX - cameraPos.x;
         const dz = pose.centerZ - cameraPos.z;
         const dSq = dx * dx + dz * dz;
-        if (dSq > 240 * 240) continue;
+        if (dSq > MAX_TRAIN_RENDER_DIST_SQ) continue;
         if (dSq <= detailDistSq) {
           const tpl = ci === 0 ? locoShellOccluder : ci === 3 ? obsShellOccluder : coachShellOccluder;
           _occPos.set(pose.centerX, WEST_RAIL_HEAD_Y, pose.centerZ);
