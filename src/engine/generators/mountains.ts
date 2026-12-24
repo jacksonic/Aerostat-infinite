@@ -235,19 +235,25 @@ float fbm3(vec2 p) {
 }
 
 void main() {
-  // Blend smooth interpolated normals with crisp screen-space rock facet normals
+  // Purely smooth interpolated vertex normal (zero per-triangle flat-facet seams)
   vec3 smoothN = normalize(vNormal);
-  vec3 facetN = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
-  if (dot(facetN, smoothN) < 0.0) facetN = -facetN;
-  vec3 N = normalize(mix(smoothN, facetN, 0.36));
 
   float elev = vWorldPos.y;
-  float slopeUp = clamp(N.y, 0.0, 1.0);
 
-  // World-space rocky strata & alpine snowline variation
+  // Continuous world-space rocky strata & alpine snowline variation
   float detailA = fbm3(vWorldPos.xz * 0.0024);
   float detailB = fbm3(vWorldPos.xz * 0.011 + vec2(elev * 0.014, -elev * 0.009));
   float strata = sin(elev * 0.085 + detailA * 6.0) * 0.5 + 0.5;
+
+  // Continuous procedural micro-normal perturbation in world space (100% seamless across triangles)
+  float eps = 18.0;
+  float hC = fbm3(vWorldPos.xz * 0.0065);
+  float hX = fbm3((vWorldPos.xz + vec2(eps, 0.0)) * 0.0065);
+  float hZ = fbm3((vWorldPos.xz + vec2(0.0, eps)) * 0.0065);
+  vec2 microGrad = vec2(hX - hC, hZ - hC) * 1.45;
+  vec3 N = normalize(smoothN + vec3(-microGrad.x, 0.0, -microGrad.y));
+
+  float slopeUp = clamp(N.y, 0.0, 1.0);
 
   // Biome albedos calibrated for Metropolis nocturnal moonlight palette
   vec3 foothillCol = mix(vec3(0.065, 0.088, 0.102), vec3(0.105, 0.128, 0.145), detailB);
@@ -262,13 +268,13 @@ void main() {
 
   // Snow cap accumulation above snowline, exposing dark granite ribs on sheer vertical cliffs
   float snowline = 310.0 + (detailA - 0.5) * 145.0 + (detailB - 0.5) * 55.0;
-  float elevSnow = smoothstep(snowline - 55.0, snowline + 125.0, elev);
+  float elevSnow = smoothstep(snowline - 65.0, snowline + 135.0, elev);
   // Higher summits hold wind-packed snow even on steeper faces
   float highSummitBoost = smoothstep(740.0, 1180.0, elev) * 0.30;
-  float slopeSnow = smoothstep(0.32 - highSummitBoost, 0.66 - highSummitBoost * 0.5, slopeUp);
+  float slopeSnow = smoothstep(0.28 - highSummitBoost, 0.68 - highSummitBoost * 0.5, slopeUp);
   float snowMask = clamp(elevSnow * slopeSnow, 0.0, 1.0);
   // Light snow dusting in alpine gullies just below the main snowline
-  float gullyDust = smoothstep(snowline - 135.0, snowline + 20.0, elev) * smoothstep(0.68, 0.88, slopeUp) * 0.35;
+  float gullyDust = smoothstep(snowline - 140.0, snowline + 25.0, elev) * smoothstep(0.65, 0.88, slopeUp) * 0.35;
   snowMask = clamp(max(snowMask, gullyDust), 0.0, 1.0);
 
   albedo = mix(albedo, snowCol, snowMask);
@@ -277,9 +283,10 @@ void main() {
   vec3 L = normalize(uMoonDir);
   vec3 V = normalize(uCameraPos - vWorldPos);
   float ndl = max(dot(N, L), 0.0);
-  // Soft wrap term so moonlit snowfields glow subtly across gentle crests
-  float snowWrap = max((dot(N, L) + 0.22) / 1.22, 0.0);
-  float diffuseTerm = mix(ndl, snowWrap, snowMask * 0.55);
+  // Soft wrap lighting across ridges & snowfields for silky smooth tonal transitions
+  float rockWrap = max((dot(N, L) + 0.10) / 1.10, 0.0);
+  float snowWrap = max((dot(N, L) + 0.24) / 1.24, 0.0);
+  float diffuseTerm = mix(mix(ndl, rockWrap, 0.45), snowWrap, snowMask * 0.6);
 
   vec3 keyLit = uMoonTint * (diffuseTerm * uKeyIntensity * 0.78);
   vec3 rimDir = normalize(vec3(-L.x, 0.45, -L.z));
@@ -287,9 +294,9 @@ void main() {
   vec3 rimLit = mix(uHemiSky, uMoonTint, 0.35) * (rimNdl * 0.22);
   vec3 hemiLit = mix(uSkyColor * 0.55, uHemiSky * 0.95, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * 0.62;
 
-  // Crisp icy moonlight specular shimmer on moon-facing snow caps
+  // Soft icy moonlight specular shimmer on moon-facing snow caps
   vec3 H = normalize(L + V);
-  float spec = pow(max(dot(N, H), 0.0), 28.0) * snowMask * 0.32 * uKeyIntensity;
+  float spec = pow(max(dot(N, H), 0.0), 22.0) * snowMask * 0.28 * uKeyIntensity;
 
   vec3 lit = albedo * (hemiLit + keyLit + rimLit) + uMoonTint * spec;
 
@@ -445,6 +452,40 @@ export function createDistantMountainsSystem(
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+
+  // Gentle 2-pass Laplacian smoothing on vertex normals eliminates diagonal-split Mach banding
+  // across coarse low-LOD rings while preserving crisp alpine silhouette geometry.
+  const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const srcNorm = new Float32Array(normAttr.array as Float32Array);
+  const dstNorm = new Float32Array(srcNorm.length);
+  for (let pass = 0; pass < 2; pass++) {
+    const read = pass === 0 ? srcNorm : dstNorm;
+    const write = pass === 0 ? dstNorm : srcNorm;
+    for (let ri = 0; ri < numR; ri++) {
+      for (let ai = 0; ai < numA; ai++) {
+        const idx = (ri * numA + ai) * 3;
+        if (ri === 0 || ri === numR - 1 || ai === 0 || ai === numA - 1) {
+          write[idx] = read[idx];
+          write[idx + 1] = read[idx + 1];
+          write[idx + 2] = read[idx + 2];
+          continue;
+        }
+        const iL = (ri * numA + (ai - 1)) * 3;
+        const iR = (ri * numA + (ai + 1)) * 3;
+        const iD = ((ri - 1) * numA + ai) * 3;
+        const iU = ((ri + 1) * numA + ai) * 3;
+        let nx = read[idx] * 0.52 + (read[iL] + read[iR] + read[iD] + read[iU]) * 0.12;
+        let ny = read[idx + 1] * 0.52 + (read[iL + 1] + read[iR + 1] + read[iD + 1] + read[iU + 1]) * 0.12;
+        let nz = read[idx + 2] * 0.52 + (read[iL + 2] + read[iR + 2] + read[iD + 2] + read[iU + 2]) * 0.12;
+        const invLen = 1 / Math.max(1e-5, Math.hypot(nx, ny, nz));
+        write[idx] = nx * invLen;
+        write[idx + 1] = ny * invLen;
+        write[idx + 2] = nz * invLen;
+      }
+    }
+  }
+  (normAttr.array as Float32Array).set(srcNorm);
+  normAttr.needsUpdate = true;
   geo.computeBoundingSphere();
 
   const uMoonDir = { value: moonDirection.clone().normalize() };
