@@ -380,6 +380,14 @@ export class ExplorationEngine {
     forward: new THREE.Vector3(0, 0, 1),
     halfExtents: new THREE.Vector3(),
   };
+  private rainVehicleShelterScratch2: RainShelterObb = {
+    center: new THREE.Vector3(),
+    right: new THREE.Vector3(1, 0, 0),
+    up: new THREE.Vector3(0, 1, 0),
+    forward: new THREE.Vector3(0, 0, 1),
+    halfExtents: new THREE.Vector3(),
+  };
+  private rainVehicleHasSecondary = false;
   private wireframeMode = false;
   private wireframeVerticalInput = 0;
   private zephyrDisabled = false;
@@ -446,6 +454,25 @@ export class ExplorationEngine {
     yaw: 0,
     length: 11.8,
     halfWidth: 1.52,
+    doorOpen: 0,
+    dir: 1,
+    terminalTrack: 0,
+    atStationIdx: -1,
+    statusLabel: 'SILVER ZEPHYR',
+  };
+  private ridingWestRailAdjScratch: WestRailCarPose = {
+    trainId: 0,
+    carIdx: 1,
+    centerX: 0,
+    centerY: 0,
+    centerZ: 0,
+    fwdX: 0,
+    fwdZ: -1,
+    sideX: 1,
+    sideZ: 0,
+    yaw: 0,
+    length: 35.6,
+    halfWidth: 2.21,
     doorOpen: 0,
     dir: 1,
     terminalTrack: 0,
@@ -4363,6 +4390,7 @@ export class ExplorationEngine {
    */
   private computeRidingVehicleRainShelterObb(elapsed: number): RainShelterObb | null {
     const obb = this.rainVehicleShelterScratch;
+    this.rainVehicleHasSecondary = false;
 
     if (this.ridingCar) {
       const st = this.drivingCars.getCarRiderStateById(
@@ -4438,17 +4466,42 @@ export class ExplorationEngine {
     }
 
     if (this.ridingWestRail) {
+      const curIdx = this.ridingWestRail.carIdx;
       const wr = this.westRail.getCarPoseById(
         this.ridingWestRail.trainId,
-        this.ridingWestRail.carIdx,
+        curIdx,
         elapsed,
         this.ridingWestRailScratch
       );
-      obb.center.set(wr.centerX, wr.centerY + 2.62, wr.centerZ);
+      // Streamliner arched roof peaks at 6.04m above railhead (centerY); +0.70m along-car overlap seals the 0.30m diaphragm
+      obb.center.set(wr.centerX, wr.centerY + 3.25, wr.centerZ);
       obb.forward.set(wr.fwdX, 0, wr.fwdZ).normalize();
       obb.right.set(wr.sideX, 0, wr.sideZ).normalize();
       obb.up.set(0, 1, 0);
-      obb.halfExtents.set(wr.halfWidth + 0.14, 2.65, wr.length * 0.5 + 0.45);
+      obb.halfExtents.set(wr.halfWidth + 0.16, 3.35, wr.length * 0.5 + 0.70);
+
+      // Also shelter the nearest adjacent car across the inter-car gangway so joins and vestibules stay completely dry
+      const adjIdx =
+        curIdx === 0
+          ? 1
+          : curIdx === 3
+            ? 2
+            : this.ridingWestRail.relAlong >= 0
+              ? curIdx - 1
+              : curIdx + 1;
+      const adj = this.westRail.getCarPoseById(
+        this.ridingWestRail.trainId,
+        adjIdx,
+        elapsed,
+        this.ridingWestRailAdjScratch
+      );
+      const obb2 = this.rainVehicleShelterScratch2;
+      obb2.center.set(adj.centerX, adj.centerY + 3.25, adj.centerZ);
+      obb2.forward.set(adj.fwdX, 0, adj.fwdZ).normalize();
+      obb2.right.set(adj.sideX, 0, adj.sideZ).normalize();
+      obb2.up.set(0, 1, 0);
+      obb2.halfExtents.set(adj.halfWidth + 0.16, 3.35, adj.length * 0.5 + 0.70);
+      this.rainVehicleHasSecondary = true;
       return obb;
     }
 
@@ -5814,6 +5867,9 @@ export class ExplorationEngine {
         groundFloorY: groundAtPlayer,
         shelterBox: hasShelter ? this.rainShelterScratch : null,
         vehicleShelterObb,
+        vehicleShelterObb2: this.rainVehicleHasSecondary
+          ? this.rainVehicleShelterScratch2
+          : null,
         vehicles: this.rainVehicleScratch,
         getGroundY: (vx, vz) => this.city.getGroundHeightAt(vx, vz, surfaceFootY),
         candidateSpouts: this.rainSpoutScratch,
