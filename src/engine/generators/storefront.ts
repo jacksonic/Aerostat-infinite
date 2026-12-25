@@ -5,6 +5,7 @@ import {
   CollisionBox,
   ConeLightData,
   LightAnchor,
+  RainShelterBox,
   RainSpoutPoint,
   StaticCarHeadlightRig,
   StaticOccluderRecord,
@@ -30,6 +31,7 @@ import {
   localDirToWorld,
   localToWorldXZ,
   pushLightAnchor,
+  pushRainShelterBox,
   pushRainSpout,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
@@ -140,6 +142,7 @@ export function createStorefrontGenerator(
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
     const rainSpouts: RainSpoutPoint[] = [];
+    const rainShelters: RainShelterBox[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
     const staticCasters: StaticShadowCaster[] = [];
 
@@ -541,6 +544,18 @@ export function createStorefrontGenerator(
               'overhang'
             );
           }
+          pushRainShelterBox(
+            rainShelters,
+            cx,
+            cz,
+            rotSteps,
+            sx,
+            frontWallZ + outZ * 0.74,
+            4.12,
+            0.78,
+            -0.5,
+            3.5
+          );
         }
 
         // 4. Upper Story Street & Alley Sash Windows (with proud sills & lintels, zero coplanars)
@@ -1337,6 +1352,7 @@ export function createStorefrontGenerator(
       undergroundOccluders,
       carHeadlights,
       rainSpouts,
+      rainShelters,
       lightAnchors,
     };
   }

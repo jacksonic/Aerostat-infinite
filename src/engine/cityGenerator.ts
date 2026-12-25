@@ -5,6 +5,7 @@ import {
   ConeLightData,
   LightAnchor,
   PlazaNeighbors,
+  RainShelterBox,
   RainSpoutPoint,
   RomanGardenZone,
   StaticCarHeadlightRig,
@@ -14,7 +15,6 @@ import {
   WaterShaderMode,
   WorldArtifact,
 } from '../types/world';
-import type { RainShelterBox } from './rainSystem';
 import { hashCoords, mulberry32 } from '../utils/prng';
 import {
   CITY_FADE_END,
@@ -50,6 +50,8 @@ import {
 } from './generators/romanGarden';
 import {
   BLOCK_SIZE,
+  BOTANICAL_CENTER_X,
+  BOTANICAL_CENTER_Z,
   COUNTRY_WILDERNESS_BLOCKS,
   CityBlockKind,
   DIAG_FLOOR_Y,
@@ -97,7 +99,10 @@ import { StreetcarNetwork, createStreetcarNetwork } from './generators/streetcar
 import { createStreetcarTrackGenerator } from './generators/streetcarTrack';
 import { createSubwayStationGenerator } from './generators/subwayStation';
 import {
+  BOAT_DECK_Y,
   SEAWALL_Z,
+  TITANIC_CENTER_X,
+  TITANIC_CENTER_Z,
   createTitanicHarborSystem,
 } from './generators/titanic';
 import { createUnionStationGenerator } from './generators/unionStation';
@@ -119,7 +124,10 @@ import {
   GREEN_YARD_MAX_X,
   GREEN_YARD_MIN_X,
   GREEN_YARD_OFFICE_BOUNDS,
+  GREEN_YARD_SHOP_MAX_Z,
+  GREEN_YARD_SHOP_MIN_Z,
   GREEN_YARD_WEST_PORTAL_X,
+  GREEN_YARD_WORKSHOPS,
   getGreenYardGroundHeightAt,
   isGreenYardBlock,
 } from './generators/greenYardPath';
@@ -219,7 +227,7 @@ export interface CityGenerator {
   getOpenPlazas: () => Array<{ x: number, z: number }>;
   isHotelInteriorVisible: (hotelKey: string) => boolean;
   isInsideHotelAt: (x: number, y: number, z: number) => boolean;
-  getRainShelterBoxAt: (x: number, y: number, z: number, out: RainShelterBox) => boolean;
+  getNearbyRainShelters: (x: number, y: number, z: number, out: RainShelterBox[]) => boolean;
   getNearbyRainSpouts: (x: number, z: number, out: RainSpoutPoint[]) => void;
   getActiveClosedHotelKey: () => string | null;
   getChurchOrganAudioStatus: (
@@ -1234,69 +1242,121 @@ export function createCityGenerator(
     return true;
   };
 
-  const getRainShelterBoxAt = (
+  // Static multi-block landmark shelter boxes (Crystal Palace Botanical Gardens, Green Yard Workshops & Office, Titanic interior)
+  const GLOBAL_RAIN_SHELTERS: readonly RainShelterBox[] = [
+    // Crystal Palace Grand Botanical Gardens (centered at 175, -175; 108m × 108m glass hall, wings to 37.5m, dome to 49.55m)
+    {
+      minX: BOTANICAL_CENTER_X - 54.3,
+      maxX: BOTANICAL_CENTER_X + 54.3,
+      minY: -1.5,
+      maxY: 20.8,
+      minZ: BOTANICAL_CENTER_Z - 54.3,
+      maxZ: BOTANICAL_CENTER_Z + 54.3,
+    },
+    {
+      minX: BOTANICAL_CENTER_X - 54.3,
+      maxX: BOTANICAL_CENTER_X + 54.3,
+      minY: 19.5,
+      maxY: 38.4,
+      minZ: BOTANICAL_CENTER_Z - 18.5,
+      maxZ: BOTANICAL_CENTER_Z + 18.5,
+    },
+    {
+      minX: BOTANICAL_CENTER_X - 7.2,
+      maxX: BOTANICAL_CENTER_X + 7.2,
+      minY: 19.5,
+      maxY: 28.5,
+      minZ: BOTANICAL_CENTER_Z - 54.3,
+      maxZ: BOTANICAL_CENTER_Z + 54.3,
+    },
+    {
+      minX: BOTANICAL_CENTER_X - 25.0,
+      maxX: BOTANICAL_CENTER_X + 25.0,
+      minY: 19.5,
+      maxY: 51.5,
+      minZ: BOTANICAL_CENTER_Z - 25.0,
+      maxZ: BOTANICAL_CENTER_Z + 25.0,
+    },
+    // Green Yard West & East Car Repair Workshops
+    ...GREEN_YARD_WORKSHOPS.map((w) => ({
+      minX: Math.min(w.closedX, w.doorX) - 0.25,
+      maxX: Math.max(w.closedX, w.doorX) + 0.25,
+      minY: -0.5,
+      maxY: 10.8,
+      minZ: GREEN_YARD_SHOP_MIN_Z - 0.25,
+      maxZ: GREEN_YARD_SHOP_MAX_Z + 0.25,
+    })),
+    // Green Yard Yardmaster Office
+    {
+      minX: GREEN_YARD_OFFICE_BOUNDS.minX - 0.15,
+      maxX: GREEN_YARD_OFFICE_BOUNDS.maxX + 0.15,
+      minY: -0.5,
+      maxY: GREEN_YARD_OFFICE_BOUNDS.floorY + GREEN_YARD_OFFICE_BOUNDS.wallHeight + 0.6,
+      minZ: GREEN_YARD_OFFICE_BOUNDS.minZ - 0.15,
+      maxZ: GREEN_YARD_OFFICE_BOUNDS.maxZ + 0.15,
+    },
+    // RMS Titanic enclosed lower decks (Engine Room, D/C/B/A Decks & enclosed promenade below open Boat Deck)
+    {
+      minX: TITANIC_CENTER_X - 12.6,
+      maxX: TITANIC_CENTER_X + 12.6,
+      minY: -2.5,
+      maxY: BOAT_DECK_Y + 0.15,
+      minZ: TITANIC_CENTER_Z - 64.5,
+      maxZ: TITANIC_CENTER_Z + 62.5,
+    },
+  ];
+
+  const rankedSheltersScratch: Array<{ box: RainShelterBox; distSq: number }> = [];
+
+  const getNearbyRainShelters = (
     px: number,
     py: number,
     pz: number,
-    out: RainShelterBox
+    out: RainShelterBox[]
   ): boolean => {
-    if (py < -1.5) return false;
-    const rec = getBlockAt(px, pz);
-    if (!rec) return false;
+    out.length = 0;
+    rankedSheltersScratch.length = 0;
+    let playerInside = false;
+    const maxRadius = 28.0; // Exceeds RAIN_RADIUS (22m) so rain inside visible doorways/windows is excluded too
+    const maxRadiusSq = maxRadius * maxRadius;
 
-    // Union Station grand vaulted concourse
-    if (rec.kind === 'union') {
-      if (Math.abs(px) <= 26.5 && Math.abs(pz) <= 26.5 && py <= 26.0) {
-        out.minX = -26.5;
-        out.maxX = 26.5;
-        out.minY = -1.5;
-        out.maxY = 26.5;
-        out.minZ = -26.5;
-        out.maxZ = 26.5;
-        return true;
+    const considerBox = (b: RainShelterBox) => {
+      if (py + 16.0 < b.minY || py - 10.0 > b.maxY) return;
+      const dx = px < b.minX ? b.minX - px : px > b.maxX ? px - b.maxX : 0;
+      const dz = pz < b.minZ ? b.minZ - pz : pz > b.maxZ ? pz - b.maxZ : 0;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > maxRadiusSq) return;
+      if (d2 === 0 && py >= b.minY && py <= b.maxY) {
+        playerInside = true;
       }
-      return false;
+      rankedSheltersScratch.push({ box: b, distSq: d2 });
+    };
+
+    for (let i = 0; i < GLOBAL_RAIN_SHELTERS.length; i++) {
+      considerBox(GLOBAL_RAIN_SHELTERS[i]);
     }
 
-    // Walkable hotels and country churches (hotelInterior)
-    if (rec.hotelInterior) {
-      const hi = rec.hotelInterior;
-      const maxY = (hi.ceilY ?? 22.5) + 1.0;
-      if (py <= maxY) {
-        const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
-        const lMinX = (hi.minX ?? -16.8) - 0.2;
-        const lMaxX = (hi.maxX ?? 16.8) + 0.2;
-        const lMinZ = (hi.minZ ?? -15.6) - 0.2;
-        const lMaxZ = hi.maxZ ?? 17.25;
-        if (lx >= lMinX && lx <= lMaxX && lz >= lMinZ && lz <= lMaxZ) {
-          const [wx1, wz1] = localToWorldXZ(lMinX, lMinZ, hi.worldX, hi.worldZ, hi.rotSteps);
-          const [wx2, wz2] = localToWorldXZ(lMaxX, lMaxZ, hi.worldX, hi.worldZ, hi.rotSteps);
-          out.minX = Math.min(wx1, wx2);
-          out.maxX = Math.max(wx1, wx2);
-          out.minY = -1.5;
-          out.maxY = maxY + 2.0;
-          out.minZ = Math.min(wz1, wz2);
-          out.maxZ = Math.max(wz1, wz2);
-          return true;
+    const cbx = Math.round(px / GRID_STEP);
+    const cbz = Math.round(pz / GRID_STEP);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const rec = activeBlocks.get(`${cbx + dx},${cbz + dz}`);
+        const shelters = rec?.rainShelters;
+        if (!shelters) continue;
+        for (let i = 0; i < shelters.length; i++) {
+          considerBox(shelters[i]);
         }
       }
     }
 
-    // Crystal Palace Grand Botanical Gardens glass conservatory (2×2 block footprint)
-    if (rec.kind === 'botanical' && py <= 34.0) {
-      // Botanical gardens span bx ∈ {2,3}, bz ∈ {-3,-2} -> center at (175, -175), ~60m half-span
-      if (px >= 114 && px <= 236 && pz >= -236 && pz <= -114) {
-        out.minX = 114;
-        out.maxX = 236;
-        out.minY = -1.5;
-        out.maxY = 36.0;
-        out.minZ = -236;
-        out.maxZ = -114;
-        return true;
-      }
+    if (rankedSheltersScratch.length > 16) {
+      rankedSheltersScratch.sort((a, b) => a.distSq - b.distSq);
+      rankedSheltersScratch.length = 16;
     }
-
-    return false;
+    for (let i = 0; i < rankedSheltersScratch.length; i++) {
+      out.push(rankedSheltersScratch[i].box);
+    }
+    return playerInside;
   };
 
   const getNearbyRainSpouts = (px: number, pz: number, out: RainSpoutPoint[]): void => {
@@ -3096,7 +3156,7 @@ export function createCityGenerator(
     getOpenPlazas,
     isHotelInteriorVisible,
     isInsideHotelAt,
-    getRainShelterBoxAt,
+    getNearbyRainShelters,
     getNearbyRainSpouts,
     getActiveClosedHotelKey: () => lastClosedHotelKey,
     getChurchOrganAudioStatus,

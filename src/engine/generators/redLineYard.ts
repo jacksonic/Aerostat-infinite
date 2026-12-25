@@ -1558,6 +1558,20 @@ export function createRedLineYardGenerator(
       shadowVolumeMesh,
       shadowVolumeBounds,
       surfaceOccluders,
+      rainShelters:
+        bx === RED_YARD_STORAGE_BX
+          ? [
+              // Red Line Carhouse Repair Workshop (shopMidX=-6, shopLen=34, shopMidZ=-13, shopW=8.4, shopH=7.4 + monitor)
+              {
+                minX: cx - 6.0 - 17.2,
+                maxX: cx - 6.0 + 17.2,
+                minY: -0.5,
+                maxY: 9.6,
+                minZ: cz - 13.0 - 4.4,
+                maxZ: cz - 13.0 + 4.4,
+              },
+            ]
+          : undefined,
       lightAnchors,
     };
   }

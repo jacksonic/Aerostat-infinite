@@ -14,6 +14,15 @@ export interface RainSpoutPoint {
   kind: 'building' | 'porch' | 'overhang';
 }
 
+export interface RainShelterBox {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
 export interface StoryArtifactTemplate {
   id: string;
   title: string;
@@ -493,6 +502,7 @@ export interface CityBlockRecord {
   parkedCar?: TrafficVehicleObstacle;
   parkedCars?: TrafficVehicleObstacle[];
   rainSpouts?: RainSpoutPoint[];
+  rainShelters?: RainShelterBox[];
   lightAnchors: LightAnchor[];
 }
 

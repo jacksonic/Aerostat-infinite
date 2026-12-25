@@ -1,14 +1,7 @@
 import * as THREE from 'three';
-import { RainSpoutPoint, TrafficVehicleObstacle, WeatherMode } from '../types/world';
+import { RainShelterBox, RainSpoutPoint, TrafficVehicleObstacle, WeatherMode } from '../types/world';
 
-export interface RainShelterBox {
-  minX: number;
-  maxX: number;
-  minY: number;
-  maxY: number;
-  minZ: number;
-  maxZ: number;
-}
+export type { RainShelterBox };
 
 export interface RainShelterObb {
   center: THREE.Vector3;
@@ -30,7 +23,7 @@ export interface RainUpdateParams {
   fogColor: THREE.Color;
   fogDensity: number;
   groundFloorY: number;
-  shelterBox: RainShelterBox | null;
+  shelterBoxes: readonly RainShelterBox[];
   vehicleShelterObb: RainShelterObb | null;
   vehicleShelterObb2?: RainShelterObb | null;
   vehicles: readonly TrafficVehicleObstacle[];
@@ -47,6 +40,7 @@ export interface RainSystem {
 
 // Core texture-driven rain constants (adapted from fromtheghost/rain-demo)
 const MAX_RAIN_COUNT = 34000;
+const MAX_SHELTER_BOXES = 16;
 const RAIN_RADIUS = 22.0;
 const RAIN_HEIGHT = 18.0;
 const BASE_RAIN_SIZE = 7.4;
@@ -129,9 +123,9 @@ uniform vec3 uOrigin;
 uniform vec2 uOriginModXZ;
 uniform float uOriginModY;
 uniform float uGroundFloorY;
-uniform float uHasShelter;
-uniform vec3 uShelterMin;
-uniform vec3 uShelterMax;
+uniform int uShelterCount;
+uniform vec3 uShelterRelMin[${MAX_SHELTER_BOXES}];
+uniform vec3 uShelterRelMax[${MAX_SHELTER_BOXES}];
 uniform float uHasVehicleShelter;
 uniform vec3 uVehicleShelterRelCenter;
 uniform vec3 uVehicleShelterRight;
@@ -165,11 +159,13 @@ void main() {
   // Clip below street / floor level
   float groundFade = smoothstep(uGroundFloorY - 0.15, uGroundFloorY + 0.55, worldPos.y);
 
-  // Exclude raindrops falling inside roofed interior shelter bounds (hotel, station, conservatory)
+  // Exclude raindrops falling inside nearby roofed structures (Empire State lower floors, churches,
+  // Crystal Palace Botanical Gardens, Union Station, hotels, rail workshops, canopies, porches, Titanic)
   float shelterMask = 1.0;
-  if (uHasShelter > 0.5) {
-    vec3 insideMin = step(uShelterMin, worldPos);
-    vec3 insideMax = step(worldPos, uShelterMax);
+  for (int i = 0; i < ${MAX_SHELTER_BOXES}; i++) {
+    if (i >= uShelterCount) break;
+    vec3 insideMin = step(uShelterRelMin[i], offsetPos);
+    vec3 insideMax = step(offsetPos, uShelterRelMax[i]);
     float inside = insideMin.x * insideMin.y * insideMin.z * insideMax.x * insideMax.y * insideMax.z;
     shelterMask *= (1.0 - inside);
   }
@@ -681,9 +677,13 @@ export function createRainSystem(): RainSystem {
     uOriginModXZ: { value: new THREE.Vector2() },
     uOriginModY: { value: 0 },
     uGroundFloorY: { value: 0.0 },
-    uHasShelter: { value: 0.0 },
-    uShelterMin: { value: new THREE.Vector3() },
-    uShelterMax: { value: new THREE.Vector3() },
+    uShelterCount: { value: 0 },
+    uShelterRelMin: {
+      value: Array.from({ length: MAX_SHELTER_BOXES }, () => new THREE.Vector3()),
+    },
+    uShelterRelMax: {
+      value: Array.from({ length: MAX_SHELTER_BOXES }, () => new THREE.Vector3()),
+    },
     uHasVehicleShelter: { value: 0.0 },
     uVehicleShelterRelCenter: { value: new THREE.Vector3() },
     uVehicleShelterRight: { value: new THREE.Vector3(1, 0, 0) },
@@ -1052,7 +1052,7 @@ export function createRainSystem(): RainSystem {
       fogColor,
       fogDensity,
       groundFloorY,
-      shelterBox,
+      shelterBoxes,
       vehicleShelterObb,
       vehicleShelterObb2 = null,
       vehicles,
@@ -1094,12 +1094,22 @@ export function createRainSystem(): RainSystem {
       isStorm ? 0.06 : 0.025
     );
 
-    if (shelterBox) {
-      rainUniforms.uHasShelter.value = 1.0;
-      rainUniforms.uShelterMin.value.set(shelterBox.minX, shelterBox.minY, shelterBox.minZ);
-      rainUniforms.uShelterMax.value.set(shelterBox.maxX, shelterBox.maxY, shelterBox.maxZ);
-    } else {
-      rainUniforms.uHasShelter.value = 0.0;
+    const shelterCount = Math.min(MAX_SHELTER_BOXES, shelterBoxes.length);
+    rainUniforms.uShelterCount.value = shelterCount;
+    const relMinArr = rainUniforms.uShelterRelMin.value;
+    const relMaxArr = rainUniforms.uShelterRelMax.value;
+    for (let i = 0; i < shelterCount; i++) {
+      const box = shelterBoxes[i];
+      relMinArr[i].set(
+        box.minX - camera.position.x,
+        box.minY - camera.position.y,
+        box.minZ - camera.position.z
+      );
+      relMaxArr[i].set(
+        box.maxX - camera.position.x,
+        box.maxY - camera.position.y,
+        box.maxZ - camera.position.z
+      );
     }
 
     if (vehicleShelterObb) {

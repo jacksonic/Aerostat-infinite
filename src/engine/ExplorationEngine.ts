@@ -365,14 +365,7 @@ export class ExplorationEngine {
   private overcastAmount = 0;
   private rainVehicleScratch: TrafficVehicleObstacle[] = [];
   private rainSpoutScratch: RainSpoutPoint[] = [];
-  private rainShelterScratch: RainShelterBox = {
-    minX: 0,
-    maxX: 0,
-    minY: 0,
-    maxY: 0,
-    minZ: 0,
-    maxZ: 0,
-  };
+  private rainSheltersScratch: RainShelterBox[] = [];
   private rainVehicleShelterScratch: RainShelterObb = {
     center: new THREE.Vector3(),
     right: new THREE.Vector3(1, 0, 0),
@@ -5825,13 +5818,14 @@ export class ExplorationEngine {
         this.overcastAmount
       );
 
-      const hasShelter = this.city.getRainShelterBoxAt(
-        this.playerPos.x,
-        this.playerPos.y,
-        this.playerPos.z,
-        this.rainShelterScratch
-      );
+      let hasShelter = false;
       if (this.rainIntensity > 0.004 && playerOpenAirFactor > 0.01) {
+        hasShelter = this.city.getNearbyRainShelters(
+          this.playerPos.x,
+          this.playerPos.y,
+          this.playerPos.z,
+          this.rainSheltersScratch
+        );
         this.streetcars.getActiveVehicleObstacles(this.rainVehicleScratch);
         this.drivingTrucks.getActiveVehicleObstacles(this.rainVehicleScratch);
         this.drivingCars.getActiveVehicleObstacles(this.rainVehicleScratch);
@@ -5841,14 +5835,14 @@ export class ExplorationEngine {
           this.rainSpoutScratch
         );
       } else {
+        this.rainSheltersScratch.length = 0;
         this.rainVehicleScratch.length = 0;
         this.rainSpoutScratch.length = 0;
       }
 
-      const surfaceFootY = Math.max(0.5, this.playerPos.y - 1.5);
       const groundAtPlayer =
         this.playerPos.y > -2.0
-          ? this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, surfaceFootY)
+          ? this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, 0.5)
           : -16.0;
 
       const vehicleShelterObb = this.computeRidingVehicleRainShelterObb(elapsed);
@@ -5865,13 +5859,13 @@ export class ExplorationEngine {
         fogColor: fountainFogColor,
         fogDensity: fountainFogDensity,
         groundFloorY: groundAtPlayer,
-        shelterBox: hasShelter ? this.rainShelterScratch : null,
+        shelterBoxes: this.rainSheltersScratch,
         vehicleShelterObb,
         vehicleShelterObb2: this.rainVehicleHasSecondary
           ? this.rainVehicleShelterScratch2
           : null,
         vehicles: this.rainVehicleScratch,
-        getGroundY: (vx, vz) => this.city.getGroundHeightAt(vx, vz, surfaceFootY),
+        getGroundY: (vx, vz) => this.city.getGroundHeightAt(vx, vz, 0.5),
         candidateSpouts: this.rainSpoutScratch,
       });
 

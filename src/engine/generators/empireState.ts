@@ -2415,6 +2415,26 @@ export function createEmpireStateGenerator(
       surfaceOccluders,
       carHeadlights,
       parkedCars,
+      rainShelters: [
+        // Podium Floors 1–5 (y ∈ [0, 19.50m], ±18.0m × ±18.0m)
+        {
+          minX: cx - 18.0,
+          maxX: cx + 18.0,
+          minY: -0.5,
+          maxY: EMPIRE_PODIUM_TOP_Y + 0.5,
+          minZ: cz - 18.0,
+          maxZ: cz + 18.0,
+        },
+        // Lower clad floors 1–20 beneath Floor 21 concrete/timber deck (y ∈ [0, 75.75m], ±14.3m × ±12.3m)
+        {
+          minX: cx - 14.3,
+          maxX: cx + 14.3,
+          minY: -0.5,
+          maxY: EMPIRE_EXPOSED_START_Y + 0.5,
+          minZ: cz - 12.3,
+          maxZ: cz + 12.3,
+        },
+      ],
       lightAnchors,
     };
   }

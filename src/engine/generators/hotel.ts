@@ -9,6 +9,7 @@ import {
   HotelInteriorZone,
   HotelStairFlight,
   LightAnchor,
+  RainShelterBox,
   RainSpoutPoint,
   StaticCarHeadlightRig,
   TrafficVehicleObstacle,
@@ -34,6 +35,7 @@ import {
   localDirToWorld,
   localToWorldXZ,
   pushLightAnchor,
+  pushRainShelterBox,
   pushRainSpout,
   pushRectCornerSpouts,
 } from './shared';
@@ -2572,6 +2574,12 @@ export function createHotelGenerator(
       };
     }
 
+    const rainShelters: RainShelterBox[] = [];
+    // Hotel interior shell (all floors up to roof ceiling)
+    pushRainShelterBox(rainShelters, cx, cz, rotSteps, 0, 0.85, 17.0, 16.65, -1.5, ceilY + 1.2);
+    // Front entrance marquee portico canopy
+    pushRainShelterBox(rainShelters, cx, cz, rotSteps, 0, 20.0, 5.85, 2.55, -0.5, 5.7);
+
     return {
       key,
       bx,
@@ -2594,6 +2602,7 @@ export function createHotelGenerator(
       carHeadlights,
       parkedCar,
       rainSpouts,
+      rainShelters,
       lightAnchors,
     };
   }

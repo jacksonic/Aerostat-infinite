@@ -7,6 +7,7 @@ import {
   HotelInteriorZone,
   HotelStairFlight,
   LightAnchor,
+  RainShelterBox,
   RainSpoutPoint,
   StaticOccluderRecord,
   SubwayStationZone,
@@ -40,6 +41,7 @@ import {
   localDirToWorld,
   localToWorldXZ,
   pushLightAnchor,
+  pushRainShelterBox,
   pushRainSpout,
   pushRectCornerSpouts,
 } from './shared';
@@ -1348,10 +1350,11 @@ export function createZoneBlocksGenerator(
       addFence?: boolean;
       addPorchLight?: boolean;
       rainSpouts?: RainSpoutPoint[];
+      rainShelters?: RainShelterBox[];
       rng: () => number;
     }
   ) {
-    const { width, depth, stories, sidingMat, roofMat, shutterMat, addDormer, addFence, addPorchLight, rainSpouts, rng } = opts;
+    const { width, depth, stories, sidingMat, roofMat, shutterMat, addDormer, addFence, addPorchLight, rainSpouts, rainShelters, rng } = opts;
     const hGroup = new THREE.Group();
     hGroup.position.set(lx, baseY, lz);
     hGroup.rotation.y = yaw;
@@ -1515,6 +1518,28 @@ export function createZoneBlocksGenerator(
         baseY,
         'building',
         yaw
+      );
+    }
+    if (rainShelters) {
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const pHalfW = porchW * 0.5 + 0.22;
+      const pHalfD = porchD * 0.5 + 0.24;
+      const pCx = lx + porchZ * sinY;
+      const pCz = lz + porchZ * cosY;
+      const extX = Math.abs(cosY) * pHalfW + Math.abs(sinY) * pHalfD;
+      const extZ = Math.abs(sinY) * pHalfW + Math.abs(cosY) * pHalfD;
+      pushRainShelterBox(
+        rainShelters,
+        cx,
+        cz,
+        rotSteps,
+        pCx,
+        pCz,
+        extX,
+        extZ,
+        baseY - 0.5,
+        baseY + foundH + postH + 0.45
       );
     }
 
@@ -1719,6 +1744,7 @@ export function createZoneBlocksGenerator(
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
     const rainSpouts: RainSpoutPoint[] = [];
+    const rainShelters: RainShelterBox[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
     const staticCasters: StaticShadowCaster[] = [];
     const parkedCars: TrafficVehicleObstacle[] = [];
@@ -1857,6 +1883,7 @@ export function createZoneBlocksGenerator(
           addFence: rng() > 0.25,
           addPorchLight: i % 2 === 0,
           rainSpouts,
+          rainShelters,
           rng,
         }
       );
@@ -1994,6 +2021,7 @@ export function createZoneBlocksGenerator(
       undergroundOccluders: undergroundOccluders.length > 0 ? undergroundOccluders : undefined,
       parkedCars: parkedCars.length > 0 ? parkedCars : undefined,
       rainSpouts,
+      rainShelters,
       lightAnchors,
     };
   }
@@ -2384,6 +2412,7 @@ export function createZoneBlocksGenerator(
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
     const rainSpouts: RainSpoutPoint[] = [];
+    const rainShelters: RainShelterBox[] = [];
     const staticCasters: StaticShadowCaster[] = [];
 
     const blockY = getCountryBlockElevation(seed, bx, bz);
@@ -2586,6 +2615,32 @@ export function createZoneBlocksGenerator(
         eaveY,
         0.04,
         'building'
+      );
+      // Country Church nave & sanctuary interior shelter (offset by blockY below)
+      pushRainShelterBox(
+        rainShelters,
+        cx,
+        cz,
+        0,
+        cxp,
+        czp,
+        halfW + 0.25,
+        halfL + 0.25,
+        -0.5,
+        eaveY + roofRise + 0.8
+      );
+      // Country Church classical pedimented entrance portico shelter
+      pushRainShelterBox(
+        rainShelters,
+        cx,
+        cz,
+        0,
+        cxp,
+        czp + halfL + 1.35,
+        3.75,
+        1.55,
+        -0.5,
+        floorY + 5.8
       );
       pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, floorY + 5.0, czp + halfL + 1.25, 7.2, 1.4, 2.8);
       // Soft hanging brass porch lantern (kept dim so interior stays moody)
@@ -3328,6 +3383,7 @@ export function createZoneBlocksGenerator(
       // Wooden front porch, awning & warm display windows (start strictly at z = szp + 4.22 -> zero coplanar side faces!)
       addBox(10.86, 0.45, 2.28, sxp, 0.26, szp + 5.36, mats.crateWood);
       addBox(10.92, 0.18, 2.48, sxp, 3.39, szp + 5.46, mats.awningStripedBurgundy);
+      pushRainShelterBox(rainShelters, cx, cz, 0, sxp, szp + 5.46, 5.5, 1.3, -0.5, 3.75);
       for (const px of [-4.8, -1.6, 1.6, 4.8]) {
         addBox(0.16, 2.9, 0.16, sxp + px, 1.94, szp + 6.35, whiteTrimMat);
         pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp + px, 1.94, szp + 6.35, 0.16, 2.9, 0.16);
@@ -3410,6 +3466,7 @@ export function createZoneBlocksGenerator(
           addFence: true,
           addPorchLight: true,
           rainSpouts,
+          rainShelters,
           rng,
         }
       );
@@ -3499,6 +3556,10 @@ export function createZoneBlocksGenerator(
         rainSpouts[i].y += blockY;
         rainSpouts[i].groundY += blockY;
       }
+      for (let i = 0; i < rainShelters.length; i++) {
+        rainShelters[i].minY += blockY;
+        rainShelters[i].maxY += blockY;
+      }
     }
 
     const bakedParts = bakeGroupToParts(rootBakeGroup, (g) => g);
@@ -3546,6 +3607,7 @@ export function createZoneBlocksGenerator(
       shadowVolumeBounds,
       surfaceOccluders,
       rainSpouts,
+      rainShelters,
       lightAnchors,
     };
   }

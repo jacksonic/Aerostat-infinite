@@ -7,6 +7,7 @@ import {
   HotelFloorSlab,
   HotelStairFlight,
   LightAnchor,
+  RainShelterBox,
   RomanGardenZone,
   SubwayStationZone,
   WorldArtifact,
@@ -30,6 +31,7 @@ import {
   localBoxToWorldAABB,
   localToWorldXZ,
   pushLightAnchor,
+  pushRainShelterBox,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import { createTardisGenerator } from './tardis';
@@ -369,6 +371,7 @@ export function createRomanGardenGenerator(
     const colliders: CollisionBox[] = [];
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
+    const rainShelters: RainShelterBox[] = [];
     const staticCasters: StaticShadowCaster[] = [];
     const floors: HotelFloorSlab[] = [];
     const stairs: HotelStairFlight[] = [];
@@ -1110,6 +1113,18 @@ export function createRomanGardenGenerator(
         addBox(0.08, 0.14, 16.08, 2.29, BRIDGE_DECK_Y - 0.08, 9.4, mats.agedBrass, 10);
         floors.push({ minX: -2.2, maxX: 2.2, minZ: 1.4, maxZ: 17.4, y: BRIDGE_DECK_Y });
         pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, BRIDGE_DECK_Y - 0.21, 9.4, 4.5, 0.42, 16.0);
+        pushRainShelterBox(
+          rainShelters,
+          cx,
+          cz,
+          0,
+          0,
+          9.4,
+          2.25,
+          8.0,
+          GARDEN_FLOOR_Y - 0.5,
+          BRIDGE_DECK_Y - 0.05
+        );
 
         addBalustradeRun(-2.05, 1.65, -2.05, 17.15, BRIDGE_DECK_Y, true, true, -2.4, -0.3);
         addBalustradeRun(2.05, 1.65, 2.05, 17.15, BRIDGE_DECK_Y, true, true, -2.4, -0.3);
@@ -1215,6 +1230,18 @@ export function createRomanGardenGenerator(
             addBox(wLen + 0.72, 0.16, 0.10, wMid, GARDEN_FLOOR_Y + 4.62, pf.frontZ, mats.agedBrass, 8);
             addBox(wLen + 0.72, 0.16, 0.10, wMid, GARDEN_FLOOR_Y + 4.38, pf.backZ, mats.agedBrass, 8);
             pushStaticBoxCaster(staticCasters, cx, cz, 0, wMid, GARDEN_FLOOR_Y + 4.50, pf.canopyZ, wLen + 0.6, 0.26, 3.36);
+            pushRainShelterBox(
+              rainShelters,
+              cx,
+              cz,
+              0,
+              wMid,
+              pf.canopyZ,
+              (wLen + 0.6) * 0.5,
+              1.68,
+              GARDEN_FLOOR_Y - 0.5,
+              GARDEN_FLOOR_Y + 4.55
+            );
 
             // Track-facing illuminated IRT station sign mounted cleanly under front brass fascia
             const pSign = new THREE.Mesh(canopySignGeo, stationSignMat);
@@ -2627,6 +2654,7 @@ export function createRomanGardenGenerator(
       shadowVolumeBounds: staticShadow.bounds,
       surfaceOccluders,
       lightAnchors,
+      rainShelters: rainShelters.length > 0 ? rainShelters : undefined,
     };
   }
 

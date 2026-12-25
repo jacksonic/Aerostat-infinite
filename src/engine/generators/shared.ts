@@ -4,7 +4,7 @@ import {
   createFountainParticleLibrary,
 } from './fountainParticles';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CollisionBox, LightAnchor, RainSpoutPoint } from '../../types/world';
+import { CollisionBox, LightAnchor, RainShelterBox, RainSpoutPoint } from '../../types/world';
 import { generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
 import { MaterialLibrary } from '../materials';
 import {
@@ -1552,6 +1552,30 @@ export function pushRectCornerSpouts(
       pushRainSpout(spouts, cx, cz, rotSteps, lx, spoutY, lz, groundY, ox, oz, kind);
     }
   }
+}
+
+export function pushRainShelterBox(
+  shelters: RainShelterBox[],
+  cx: number,
+  cz: number,
+  rotSteps: number,
+  centerX: number,
+  centerZ: number,
+  halfW: number,
+  halfD: number,
+  minY: number,
+  maxY: number
+): void {
+  const [wx1, wz1] = localToWorldXZ(centerX - halfW, centerZ - halfD, cx, cz, rotSteps);
+  const [wx2, wz2] = localToWorldXZ(centerX + halfW, centerZ + halfD, cx, cz, rotSteps);
+  shelters.push({
+    minX: Math.min(wx1, wx2),
+    maxX: Math.max(wx1, wx2),
+    minY,
+    maxY,
+    minZ: Math.min(wz1, wz2),
+    maxZ: Math.max(wz1, wz2),
+  });
 }
 
 export function applyBoxWorldUVs(

@@ -2270,6 +2270,51 @@ export function createUnionStationGenerator(
       surfaceOccluders,
       undergroundOccluders,
       rainSpouts,
+      rainShelters: [
+        // Grand vaulted main concourse (walls at ±26.5m, arched copper barrel roof & skylight monitor to ~31m)
+        {
+          minX: cx - 26.7,
+          maxX: cx + 26.7,
+          minY: -1.5,
+          maxY: 31.8,
+          minZ: cz - 26.7,
+          maxZ: cz + 26.7,
+        },
+        // North & South grand entrance canopy porticos
+        {
+          minX: cx - 7.0,
+          maxX: cx + 7.0,
+          minY: -0.5,
+          maxY: 9.0,
+          minZ: cz - 28.9,
+          maxZ: cz - 26.2,
+        },
+        {
+          minX: cx - 7.0,
+          maxX: cx + 7.0,
+          minY: -0.5,
+          maxY: 9.0,
+          minZ: cz + 26.2,
+          maxZ: cz + 28.9,
+        },
+        // East & West grand entrance canopy porticos
+        {
+          minX: cx - 28.9,
+          maxX: cx - 26.2,
+          minY: -0.5,
+          maxY: 9.0,
+          minZ: cz - 7.0,
+          maxZ: cz + 7.0,
+        },
+        {
+          minX: cx + 26.2,
+          maxX: cx + 28.9,
+          minY: -0.5,
+          maxY: 9.0,
+          minZ: cz - 7.0,
+          maxZ: cz + 7.0,
+        },
+      ],
       lightAnchors,
     };
   }

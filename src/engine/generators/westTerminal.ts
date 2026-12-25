@@ -497,6 +497,42 @@ export function createWestTerminalGenerator(
       skyObstacles,
       artifacts: [],
       rainSpouts,
+      rainShelters: [
+        // Victorian brick station house & ticket hall
+        {
+          minX: cx + 9.0,
+          maxX: cx + 25.5,
+          minY: -0.5,
+          maxY: 16.5,
+          minZ: cz - 26.5,
+          maxZ: cz + 26.5,
+        },
+        // 3 Victorian cast-iron & timber platform canopies
+        {
+          minX: cx - 39.175 - 1.68,
+          maxX: cx - 39.175 + 1.68,
+          minY: 0.5,
+          maxY: 7.6,
+          minZ: cz - 24.1,
+          maxZ: cz + 24.1,
+        },
+        {
+          minX: cx - 31.0 - 1.56,
+          maxX: cx - 31.0 + 1.56,
+          minY: 0.5,
+          maxY: 7.6,
+          minZ: cz - 24.1,
+          maxZ: cz + 24.1,
+        },
+        {
+          minX: cx - 19.325 - 3.16,
+          maxX: cx - 19.325 + 3.16,
+          minY: 0.5,
+          maxY: 7.6,
+          minZ: cz - 24.1,
+          maxZ: cz + 24.1,
+        },
+      ],
       lightAnchors,
       shadowVolumeMesh,
       shadowVolumeBounds,
