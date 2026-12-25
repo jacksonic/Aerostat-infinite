@@ -2430,10 +2430,10 @@ export function createEmpireStateGenerator(
     const footY = y - 1.72;
     const deckY = zone.craneCurrentY + CRANE_DECK_OFFSET_Y;
     return (
-      lx >= zone.craneMinX - 0.12 &&
-      lx <= zone.craneMaxX + 0.12 &&
-      lz >= zone.craneMinZ - 0.12 &&
-      lz <= zone.craneMaxZ + 0.12 &&
+      lx >= zone.craneMinX - 0.14 &&
+      lx <= zone.craneMaxX + 0.14 &&
+      lz >= zone.craneMinZ - 0.14 &&
+      lz <= zone.craneMaxZ + 0.14 &&
       Math.abs(deckY - footY) <= 2.4
     );
   }

@@ -1291,11 +1291,11 @@ export function createCityGenerator(
     const el = hi.elevator;
     const inElevator = Boolean(
       el &&
-        lx >= el.minX - 0.08 &&
-        lx <= el.maxX + 0.08 &&
-        lz >= el.minZ - 0.08 &&
-        lz <= el.maxZ + 0.08 &&
-        Math.abs(el.currentY - footY) <= 2.2
+        lx >= el.minX - 0.12 &&
+        lx <= el.maxX + 0.12 &&
+        lz >= el.minZ - 0.12 &&
+        lz <= el.maxZ + 0.12 &&
+        Math.abs(el.currentY + 0.135 - footY) <= 2.2
     );
     const inGuestRoom = nearestFloor >= 1 && Math.abs(lx) > 7.45;
     return {
@@ -2349,7 +2349,7 @@ export function createCityGenerator(
           lx <= el.maxX + 0.12 &&
           lz >= el.minZ - 0.12 &&
           lz <= el.maxZ + 0.12 &&
-          Math.abs(el.currentY - currentFootY) <= 2.1
+          Math.abs(el.currentY + 0.135 - currentFootY) <= 2.2
         ) {
           return el.currentY + 0.135;
         }

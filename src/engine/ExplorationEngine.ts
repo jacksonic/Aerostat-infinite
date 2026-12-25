@@ -4716,7 +4716,12 @@ export class ExplorationEngine {
         2.3,
         -31.5 + Math.cos(elapsed * 0.1) * 1.5
       );
+      this.city.updateHotelDoors(this.camera.position, delta, elapsed);
     } else if (!this.isPausedByModal) {
+      // Advance hotel doors, elevators, and the Empire State crane BEFORE player movement
+      // so moving vertical platforms, their colliders, and player/camera elevation lock to exact Frame-N height.
+      this.city.updateHotelDoors(this.playerPos, delta, elapsed);
+
       // Smooth damped camera look
       this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 18, delta);
       this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 18, delta);
@@ -4744,6 +4749,27 @@ export class ExplorationEngine {
         this.lastStreamBx = curBx;
         this.lastStreamBz = curBz;
         this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+      }
+    } else {
+      this.city.updateHotelDoors(this.playerPos, delta, elapsed);
+      const pausedHotelInfo = this.city.getHotelLocationInfo(
+        this.playerPos.x,
+        this.playerPos.y,
+        this.playerPos.z
+      );
+      const pausedOnCrane = this.city.isOnEmpireCrane(
+        this.playerPos.x,
+        this.playerPos.y,
+        this.playerPos.z
+      );
+      if (pausedHotelInfo?.inElevator || pausedOnCrane) {
+        const groundY = this.city.getGroundHeightAt(
+          this.playerPos.x,
+          this.playerPos.z,
+          this.playerPos.y - 1.72
+        );
+        this.playerPos.y = groundY + 1.72;
+        this.camera.position.y = this.playerPos.y;
       }
     }
 
@@ -5017,11 +5043,6 @@ export class ExplorationEngine {
       this.camera.matrixWorldInverse
     );
     _frustum.setFromProjectionMatrix(_projScreenMatrix);
-    this.city.updateHotelDoors(
-      this.isExploring ? this.playerPos : this.camera.position,
-      delta,
-      elapsed
-    );
     this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
     const closedHotelKey = this.city.getActiveClosedHotelKey();
     const isolatedInClosedHotel = closedHotelKey !== null;
