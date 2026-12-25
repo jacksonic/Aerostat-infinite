@@ -26,7 +26,6 @@ import {
   COUNTRY_WILDERNESS_BLOCKS,
   CityBuilderContext,
   GRID_STEP,
-  MOUNTAIN_START_BLOCKS,
   WindowBatch,
   applyBoxWorldUVs,
   bakeGroupToParts,
@@ -35,6 +34,8 @@ import {
   getCountryBlockElevation,
   getCountryTerrainHeightAt,
   getLowriseRotSteps,
+  getMountainBoundaryRadiusM,
+  getSignedMountainDistM,
   isYellowMonorailBlock,
   isYellowMonorailNorthLoop,
   localBoxToWorldAABB,
@@ -811,9 +812,10 @@ export function createZoneBlocksGenerator(
     wDirt = Math.max(0, wDirt - n1 * 0.6 + n2);
     wRock = Math.max(0, wRock - n2 * 0.5);
 
-    // Blend progressively toward rocky mountain scree as terrain nears r = 100 blocks or steepens
+    // Blend progressively toward rocky mountain scree as terrain nears the jagged mountain foot or steepens
     const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
-    const mtnRock = THREE.MathUtils.clamp((rBlocks - (MOUNTAIN_START_BLOCKS - 10)) / 11.0, 0, 1);
+    const boundBlocks = getMountainBoundaryRadiusM(wx, wz) / GRID_STEP;
+    const mtnRock = THREE.MathUtils.clamp((rBlocks - (boundBlocks - 10)) / 11.0, 0, 1);
     const slopeRock = THREE.MathUtils.clamp((0.94 - ny) * 3.2, 0, 0.65);
     const extraRock = Math.max(mtnRock * mtnRock * 0.72, slopeRock);
     wScrub *= 1 - extraRock;
@@ -827,6 +829,9 @@ export function createZoneBlocksGenerator(
   /**
    * Builds a seamless 14x14 subdivided smooth terrain mesh spanning [-35, +35] for
    * outer roadless wilderness blocks (scrub_grass, rocky_dirt, rock_formation).
+   * Vertices past the jagged mountain foot (`dr > 0`) tuck cleanly beneath the rising
+   * alpine mountain mesh and stop emitting quads past `dr > 20m` so there is zero Z-fighting
+   * and zero visible block-grid straight line along the mountain border.
    */
   const buildSmoothWildernessTerrainGeo = (cx: number, cz: number): THREE.BufferGeometry => {
     const segs = 14; // 5.0m spacing -> smooth 10m rolling hills & mountain blend
@@ -839,6 +844,7 @@ export function createZoneBlocksGenerator(
     const normals = new Float32Array(stride * stride * 3);
     const uvs = new Float32Array(stride * stride * 2);
     const biomeWeights = new Float32Array(stride * stride * 3);
+    const signedDist = new Float32Array(stride * stride);
     const indices: number[] = [];
 
     for (let iz = 0; iz <= segs; iz++) {
@@ -847,11 +853,18 @@ export function createZoneBlocksGenerator(
       for (let ix = 0; ix <= segs; ix++) {
         const lx = -half + ix * step;
         const wx = cx + lx;
-        const y = evalWildernessSurfaceHeight(wx, wz);
+        const drM = getSignedMountainDistM(wx, wz);
+        let tuck = 0;
+        if (drM > 0) {
+          const tt = Math.min(1, drM / 18.0);
+          tuck = tt * tt * (3 - 2 * tt) * 2.8;
+        }
+        const y = evalWildernessSurfaceHeight(wx, wz) - tuck;
         const [nx, ny, nz] = sampleWildernessNormal(wx, wz);
         const [bw0, bw1, bw2] = sampleWildernessBiomeWeights(wx, wz, ny);
 
         const idx = iz * stride + ix;
+        signedDist[idx] = drM;
         positions[idx * 3] = lx;
         positions[idx * 3 + 1] = y;
         positions[idx * 3 + 2] = lz;
@@ -872,6 +885,15 @@ export function createZoneBlocksGenerator(
         const i10 = iz * stride + (ix + 1);
         const i01 = (iz + 1) * stride + ix;
         const i11 = (iz + 1) * stride + (ix + 1);
+        // Skip quads well inside the mountain massif (covered 100% by distantMountains)
+        if (
+          signedDist[i00] > 20.0 &&
+          signedDist[i10] > 20.0 &&
+          signedDist[i01] > 20.0 &&
+          signedDist[i11] > 20.0
+        ) {
+          continue;
+        }
         if ((ix + iz) % 2 === 0) {
           indices.push(i00, i01, i11, i00, i11, i10);
         } else {
@@ -4269,8 +4291,17 @@ export function createZoneBlocksGenerator(
       arr.push(_instDummy.matrix.clone());
     };
 
-    const isClearForProp = (lx: number, lz: number, pad: number): boolean => {
-      if (isPointInWestRailClearance(cx + lx, cz + lz, pad)) return false;
+    const isClearForProp = (lx: number, lz: number, pad: number, allowMountainToe = false): boolean => {
+      const wx = cx + lx;
+      const wz = cz + lz;
+      if (isPointInWestRailClearance(wx, wz, pad)) return false;
+      // Keep Ski Chalet base station, footpath & lower cable launch corridor completely clear
+      if (wx >= -196.0 - pad && wx <= -124.0 + pad && wz >= -7075.0 - pad && wz <= -6960.0 + pad) {
+        return false;
+      }
+      // Keep vegetation off rising mountain cliffs while allowing occasional foothill boulders at the jagged toe
+      const maxMtnDist = allowMountainToe ? 10.0 : 3.0;
+      if (getSignedMountainDistM(wx, wz) > maxMtnDist) return false;
       if (!isRoadlessWilderness && (Math.abs(lx) > 27.5 - pad * 0.3 || Math.abs(lz) > 27.5 - pad * 0.3)) {
         return false;
       }
@@ -4537,7 +4568,13 @@ export function createZoneBlocksGenerator(
         addCollider = true
       ) => {
         const [lx, lz] = toBlockXZ(ox, oz);
-        if (isPointInWestRailClearance(cx + lx, cz + lz, rBot + 2.5)) return;
+        const wx = cx + lx;
+        const wz = cz + lz;
+        if (isPointInWestRailClearance(wx, wz, rBot + 2.5)) return;
+        if (wx >= -198.0 - rBot && wx <= -122.0 + rBot && wz >= -7080.0 - rBot && wz <= -6958.0 + rBot) {
+          return;
+        }
+        if (getSignedMountainDistM(wx, wz) > 12.0) return;
         const gy = sampleGroundY(lx, lz);
         const embed = baseOffsetY > 0.2 ? 0.0 : 2.2;
         const totalH = height + embed;

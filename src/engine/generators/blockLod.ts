@@ -26,6 +26,7 @@ import {
   getCountryBlockElevation,
   getCountryTerrainHeightAt,
   getLowriseRotSteps,
+  getSignedMountainDistM,
   isBotanicalBlock,
   isEmpireBlock,
   isGardenBlock,
@@ -871,22 +872,42 @@ export function createBlockLodGenerator(
     const steps = 4;
     const stepSize = GRID_STEP / steps;
     const gridH: number[][] = [];
+    const gridDr: number[][] = [];
     for (let iz = 0; iz <= steps; iz++) {
       const row: number[] = [];
+      const drRow: number[] = [];
       const lz = -half + iz * stepSize;
       for (let ix = 0; ix <= steps; ix++) {
         const lx = -half + ix * stepSize;
         const wx = cx + lx;
         const wz = cz + lz;
-        row.push(Math.max(getCountryTerrainHeightAt(seed, wx, wz), getMountainHeightAt(seed, wx, wz)));
+        const drM = getSignedMountainDistM(wx, wz);
+        let tuck = 0;
+        if (drM > 0) {
+          const tt = Math.min(1, drM / 18.0);
+          tuck = tt * tt * (3 - 2 * tt) * 2.8;
+        }
+        row.push(
+          Math.max(getCountryTerrainHeightAt(seed, wx, wz), getMountainHeightAt(seed, wx, wz)) - tuck
+        );
+        drRow.push(drM);
       }
       gridH.push(row);
+      gridDr.push(drRow);
     }
 
     for (let iz = 0; iz < steps; iz++) {
       const z0 = -half + iz * stepSize;
       const z1 = z0 + stepSize;
       for (let ix = 0; ix < steps; ix++) {
+        if (
+          gridDr[iz][ix] > 24.0 &&
+          gridDr[iz][ix + 1] > 24.0 &&
+          gridDr[iz + 1][ix] > 24.0 &&
+          gridDr[iz + 1][ix + 1] > 24.0
+        ) {
+          continue;
+        }
         const x0 = -half + ix * stepSize;
         const x1 = x0 + stepSize;
         const y00 = gridH[iz][ix];
@@ -1428,11 +1449,19 @@ export function createBlockLodGenerator(
             getMountainHeightAt(seed, cx + lx, cz + lz)
           );
 
+        const isLodPropClear = (lx: number, lz: number, maxDr = 6.0): boolean => {
+          const wx = cx + lx;
+          const wz = cz + lz;
+          if (wx >= -198.0 && wx <= -122.0 && wz >= -7080.0 && wz <= -6958.0) return false;
+          return getSignedMountainDistM(wx, wz) <= maxDr;
+        };
+
         if (kind === 'scrub_grass') {
           // Coarse windswept juniper & boulder silhouettes
           for (let i = 0; i < 3; i++) {
             const tx = ((hashCoords(seed, bx, bz, 610 + i * 7) % 44) - 22);
             const tz = ((hashCoords(seed, bx, bz, 640 + i * 11) % 44) - 22);
+            if (!isLodPropClear(tx, tz, 4.0)) continue;
             const ty = sampleY(tx, tz);
             b.pushCylinder(1.2, 2.4, 4.2, 6, tx, ty + 2.1, tz, COL_SCRUB_JUNIPER);
           }
@@ -1441,6 +1470,7 @@ export function createBlockLodGenerator(
           for (let i = 0; i < 3; i++) {
             const rxp = ((hashCoords(seed, bx, bz, 670 + i * 13) % 46) - 23);
             const rzp = ((hashCoords(seed, bx, bz, 700 + i * 17) % 46) - 23);
+            if (!isLodPropClear(rxp, rzp, 8.0)) continue;
             const ry = sampleY(rxp, rzp);
             b.pushCylinder(1.6, 2.8, 2.4, 6, rxp, ry + 1.0, rzp, COL_ROCK_SANDSTONE);
           }
@@ -1455,17 +1485,19 @@ export function createBlockLodGenerator(
               ? COL_ROCK_SANDSTONE
               : COL_ROCK_SLATE;
           const fx = bx === -1 ? 15.0 : bx === -2 ? -15.0 : 0.0;
-          const fy = sampleY(fx, 0);
-          if (formVariant === 0) {
-            b.pushCylinder(1.8, 5.4, 15.5, 6, fx, fy + 7.2, 0, rockHex);
-            b.pushCylinder(1.4, 3.2, 8.8, 6, fx + 5.0, fy + 4.0, 2.0, rockHex);
-          } else if (formVariant === 1) {
-            b.pushCylinder(7.6, 9.2, 5.0, 7, fx, fy + 2.1, 0, rockHex);
-            b.pushCylinder(5.4, 6.4, 4.6, 7, fx, fy + 6.4, 0, rockHex);
-          } else {
-            b.pushCylinder(2.4, 3.6, 11.5, 6, fx - 6.2, fy + 5.2, 0, rockHex);
-            b.pushCylinder(2.4, 3.6, 11.5, 6, fx + 6.2, fy + 5.2, 0, rockHex);
-            b.pushBox(16.0, 3.2, 4.2, fx, fy + 10.6, 0, rockHex);
+          if (isLodPropClear(fx, 0, 10.0)) {
+            const fy = sampleY(fx, 0);
+            if (formVariant === 0) {
+              b.pushCylinder(1.8, 5.4, 15.5, 6, fx, fy + 7.2, 0, rockHex);
+              b.pushCylinder(1.4, 3.2, 8.8, 6, fx + 5.0, fy + 4.0, 2.0, rockHex);
+            } else if (formVariant === 1) {
+              b.pushCylinder(7.6, 9.2, 5.0, 7, fx, fy + 2.1, 0, rockHex);
+              b.pushCylinder(5.4, 6.4, 4.6, 7, fx, fy + 6.4, 0, rockHex);
+            } else {
+              b.pushCylinder(2.4, 3.6, 11.5, 6, fx - 6.2, fy + 5.2, 0, rockHex);
+              b.pushCylinder(2.4, 3.6, 11.5, 6, fx + 6.2, fy + 5.2, 0, rockHex);
+              b.pushBox(16.0, 3.2, 4.2, fx, fy + 10.6, 0, rockHex);
+            }
           }
         }
       }

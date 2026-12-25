@@ -4,6 +4,8 @@ import {
   MOUNTAIN_START_RADIUS,
   WEST_RAIL_TUNNEL_PORTAL_Z,
   evalWildernessBaseHeightAt,
+  getMountainBoundaryRadiusM,
+  getSignedMountainDistM,
 } from './shared';
 import { WEST_RAIL_X } from './westRailNetwork';
 
@@ -120,28 +122,55 @@ function evalShorelineTaper(wz: number): number {
 }
 
 /**
+ * Smooth railway canyon carving mask along the Silver Zephyr corridor (`x = -105`) leading
+ * from Sector 100 (`z = -7035`) into the Northern Range Tunnel Portal (`z = -7130`):
+ * - Funnels naturally from a wide station clearing (±20m) down to a snug rocky cutting
+ *   hugging the West headwall shoulder (-8.4m) and clearing the East ejection apron (+11.0m),
+ *   pinching into the East headwall shoulder (+8.4m) strictly north of the apron.
+ * - Closes smoothly over the stone portal headwall across z = -7130.1 .. -7134.3 so the
+ *   mountain rock wraps continuously over and around both portal shoulders with zero gap.
+ */
+function evalWestRailCanyonCarveMask(wx: number, wz: number): number {
+  const signedSide = wx - WEST_RAIL_X;
+  const dxRail = Math.abs(signedSide);
+  if (dxRail >= 78.0 || wz <= WEST_RAIL_TUNNEL_PORTAL_Z - 17.0) return 1.0;
+
+  const tPortal = smoothstep01((-7035.0 - wz) / 93.0);
+  let flatHalfW: number;
+  if (signedSide < 0) {
+    // West flank hugs smoothly down to the 8.4m granite headwall shoulder
+    flatHalfW = THREE.MathUtils.lerp(20.0, 8.4, tPortal);
+  } else {
+    // East flank clears the lit ejection apron (x in [-101.6, -95.2], z in [-7128.5, -7105.5])
+    // and pinches smoothly behind the north end of the apron into the East headwall shoulder
+    const portalPinch = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z + 1.5 - wz) / 2.2);
+    flatHalfW = THREE.MathUtils.lerp(20.0, 11.0, tPortal) - 2.6 * portalPinch;
+  }
+
+  const wallSpan = THREE.MathUtils.lerp(42.0, 22.0, tPortal);
+  const latKeep = smoothstep01((dxRail - flatHalfW) / wallSpan);
+  // Smooth 16m climb behind the portal face seats ring 9 (z ≈ -7133.4) directly into the 12.2..13.8m
+  // granite parapet with zero sky gap, then sweeps smoothly upward into the towering cliff over the bore
+  const northClose = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z - 0.1 - wz) / 16.0);
+  return Math.max(latKeep, northClose);
+}
+
+/**
  * Evaluates the pure alpine massif rise (meters) strictly above the wilderness foothill base
- * for `r > MOUNTAIN_START_RADIUS`. Used both to build the seamless mountain elevation and
- * to determine steep cliff collision without blocking walkable 10m wilderness foothills.
+ * past the jagged mountain boundary (`getMountainBoundaryRadiusM`). Used both to build the
+ * seamless mountain elevation and to determine steep cliff collision without blocking walkable
+ * 10m wilderness foothills.
  */
 export function getMountainCliffRiseAt(seed: number, wx: number, wz: number): number {
   const r = Math.hypot(wx, wz);
-  if (r <= MOUNTAIN_START_RADIUS - 20.0) return 0;
+  if (r <= MOUNTAIN_START_RADIUS - 420.0) return 0;
 
   const shoreTaper = evalShorelineTaper(wz);
   if (shoreTaper <= 0) {
     return 0;
   }
 
-  // Subtle organic foothill wiggle (±75 m), suppressed near the West Rail tunnel corridor
-  const dxRail = Math.abs(wx - WEST_RAIL_X);
-  const railWiggleSuppress = smoothstep01((dxRail - 90.0) / 220.0);
-  const angle = Math.atan2(-wz, wx);
-  const toeWiggle =
-    railWiggleSuppress *
-    (Math.sin(angle * 17.0 + (seed & 0xff) * 0.05) * 42.0 +
-      Math.cos(angle * 31.0 - ((seed >>> 8) & 0xff) * 0.04) * 28.0);
-  const rStart = Math.max(MOUNTAIN_START_RADIUS, MOUNTAIN_START_RADIUS + toeWiggle);
+  const rStart = getMountainBoundaryRadiusM(wx, wz);
   const dr = r - rStart;
   if (dr <= 0) return 0;
 
@@ -166,30 +195,30 @@ export function getMountainCliffRiseAt(seed: number, wx: number, wz: number): nu
   const ridgeSecondary = ridgedAlpineNoise(nx * 2.15 + 7.4, nz * 2.15 - 5.2, seed + 211);
   const broadMassif = valueNoise2D(nx * 0.68 - 3.1, nz * 0.68 + 4.9, seed + 409);
 
-  // Sculpt dramatic peaks (950m..1680m inland) with C1-smooth onset at rStart
+  // Sculpt dramatic peaks (950m..1680m inland) with C1-smooth onset at jagged rStart
   const toeSmooth = smoothstep01(dr / 85.0);
   const frontHeight = frontEnv * (220.0 + ridgePrimary * 520.0 + ridgeSecondary * 170.0);
   const mainHeight =
     mainEnv * (360.0 + Math.pow(ridgePrimary, 1.15) * 1020.0 + ridgeSecondary * 290.0 + broadMassif * 240.0);
-  const baseSlope = Math.min(dr * 0.36 * toeSmooth, 120.0) * outerFall;
+  // Crisp rocky spur shoulders immediately behind the jagged mountain toe
+  const spurRelief = smoothstep01(dr / 55.0) * (1.0 - smoothstep01((dr - 180.0) / 360.0)) * (16.0 + ridgeSecondary * 38.0);
+  const baseSlope = (Math.min(dr * 0.38 * toeSmooth, 128.0) + spurRelief) * outerFall;
 
   let h = Math.max(frontHeight, mainHeight, baseSlope) * shoreTaper;
 
-  // Guarantee a dramatic, towering rocky face right behind the Silver Zephyr tunnel portal
-  if (dxRail < 220.0 && wz <= WEST_RAIL_TUNNEL_PORTAL_Z + 12.0) {
-    const portalLat = 1.0 - smoothstep01((dxRail - 35.0) / 185.0);
-    const portalDepth = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z + 1.5 - wz) / 28.0);
-    const minPortalCliff = portalLat * portalDepth * (44.0 + Math.max(0, WEST_RAIL_TUNNEL_PORTAL_Z - wz) * 0.42);
+  // Guarantee a dramatic, continuous rocky cliff face crowning & wrapping the Silver Zephyr tunnel portal
+  // and completely burying the 90m dark tunnel bore (roof at y = 10.0m, z = -7130..-7220)
+  const dxRail = Math.abs(wx - WEST_RAIL_X);
+  if (dxRail < 220.0 && wz <= WEST_RAIL_TUNNEL_PORTAL_Z + 4.0) {
+    const portalLat = 1.0 - smoothstep01((dxRail - 48.0) / 172.0);
+    const portalDepth = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z + 0.8 - wz) / 8.0);
+    const depthBeyond = Math.max(0, WEST_RAIL_TUNNEL_PORTAL_Z - wz);
+    const minPortalCliff = portalLat * portalDepth * (24.0 + depthBeyond * 0.62);
     if (h < minPortalCliff) h = minPortalCliff;
   }
 
-  // Carve the flat-floor alpine railway cutting along the Silver Zephyr corridor up to the tunnel mouth
-  if (dxRail < 76.0 && wz > WEST_RAIL_TUNNEL_PORTAL_Z - 14.0) {
-    const latKeep = smoothstep01((dxRail - 19.0) / 48.0);
-    const northClose = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z + 1.0 - wz) / 10.5);
-    const carveMask = Math.max(latKeep, northClose);
-    h *= carveMask;
-  }
+  // Carve the funneling alpine railway cutting along the Silver Zephyr corridor up to the tunnel mouth
+  h *= evalWestRailCanyonCarveMask(wx, wz);
 
   return h;
 }
@@ -208,28 +237,20 @@ export function getSkiChaletTerraceY(seed: number): number {
 /**
  * Deterministic alpine terrain elevation (meters) for the distant snow-capped mountain range.
  * - Blends continuously out of the wilderness foothill elevation (`evalWildernessBaseHeightAt`)
- *   at `r = MOUNTAIN_START_RADIUS` (7000 m) with zero seam or step.
+ *   along the jagged mountain foot contour (`getMountainBoundaryRadiusM`) with zero seam or step.
  * - Shrinks smoothly to sea level near the East/West shorelines (`wz -> 55..105`).
- * - Carves a flat-floor railway canyon along the Silver Zephyr corridor (`x = -105`)
+ * - Carves a funneling flat-floor railway canyon along the Silver Zephyr corridor (`x = -105`)
  *   up to `WEST_RAIL_TUNNEL_PORTAL_Z (-7130)`, then rises steeply over the tunnel arch.
  * - Sculpts a smooth alpine shelf plateau beneath the Summit Ski Chalet & Upper Cable Car Station.
  */
 export function getMountainHeightAt(seed: number, wx: number, wz: number): number {
-  const r = Math.hypot(wx, wz);
-  if (r <= MOUNTAIN_START_RADIUS - 35.0) return 0;
+  if (getSignedMountainDistM(wx, wz) <= -30.0) return 0;
 
   const baseH = evalWildernessBaseHeightAt(seed, wx, wz);
   const cliffH = getMountainCliffRiseAt(seed, wx, wz);
-  let totalH = baseH + cliffH;
-
   // Keep the Silver Zephyr railway cutting flat right up to the tunnel portal mouth
-  const dxRail = Math.abs(wx - WEST_RAIL_X);
-  if (dxRail < 76.0 && wz > WEST_RAIL_TUNNEL_PORTAL_Z - 14.0) {
-    const latKeep = smoothstep01((dxRail - 19.0) / 48.0);
-    const northClose = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z + 1.0 - wz) / 10.5);
-    const carveMask = Math.max(latKeep, northClose);
-    totalH *= carveMask;
-  }
+  // (cliffH already incorporates evalWestRailCanyonCarveMask; apply it once to baseH only)
+  let totalH = baseH * evalWestRailCanyonCarveMask(wx, wz) + cliffH;
 
   // Keep the Cable Car Ground Station apron & lower launch corridor carved and slightly lowered
   // so swinging cable cars always clear the ground generously as they accelerate out of the station
@@ -358,9 +379,10 @@ void main() {
   vec3 rockCol = mix(graniteDark, graniteLight, clamp(detailB * 0.65 + strata * 0.35, 0.0, 1.0));
   vec3 snowCol = mix(vec3(0.76, 0.84, 0.94), vec3(0.95, 0.97, 1.0), detailA * 0.6 + 0.4);
 
-  // Transition wilderness earth/foothills -> granite rock
+  // Transition wilderness earth/foothills -> granite rock (and expose crisp granite on steep low canyon walls)
   float rockMask = smoothstep(55.0, 210.0, elev + (detailA - 0.5) * 70.0);
-  vec3 albedo = mix(lowerCol, rockCol, rockMask);
+  float steepCliffRock = smoothstep(0.84, 0.46, slopeUp) * smoothstep(1.5, 11.0, elev);
+  vec3 albedo = mix(lowerCol, rockCol, max(rockMask, steepCliffRock * 0.92));
 
   // Snow cap accumulation above snowline, exposing dark granite ribs on sheer vertical cliffs
   float snowline = 310.0 + (detailA - 0.5) * 145.0 + (detailB - 0.5) * 55.0;
@@ -419,59 +441,64 @@ export function createDistantMountainsSystem(
 ): DistantMountainsSystem {
   const group = new THREE.Group();
 
-  // Build radial sample rings: tight spacing across the front foothill, bottom cableway trench & tunnel portal face,
+  // Build radial offset rings measured from the jagged mountain boundary contour `rBound(theta)`:
+  // tight spacing across the front foothill, bottom cableway trench & tunnel portal face,
   // widening smoothly across the towering alpine ridges out to the back slope.
-  const portalFloorRingIdx = 7;
-  const portalTopRingIdx = 8;
-  const rValues: number[] = [
-    MOUNTAIN_START_RADIUS - 28, // Underground skirt so no gap ever shows at the toe
-    MOUNTAIN_START_RADIUS,
-    7018,
-    7035,
-    7052,
-    7070,
-    7104,
-    7129.0, // Front floor ring just south of the stone tunnel portal face (z ≈ -7128.2)
-    7132.5, // Crest ring seated inside the 4.8m-deep stone headwall (z ≈ -7131.7, y >= 12.0m)
-    7152,
-    7185,
-    7240,
-    7290,
-    7345,
-    7395,
-    7425,
-    7449,
-    7472,
-    7515,
-    7585,
-    7690,
-    7940,
-    8280,
-    8680,
-    9120,
-    9580,
-    10060,
-    10550,
-    MOUNTAIN_START_RADIUS + MOUNTAIN_DEPTH_M,
+  const portalFloorRingIdx = 8;
+  const portalTopRingIdx = 9;
+  const drOffsets: number[] = [
+    -24, // 0: Underground skirt tucked cleanly beneath wilderness terrain (zero seam gap)
+    0, // 1: Exact jagged mountain foot contour (matches wilderness height bit-for-bit)
+    16, // 2
+    34, // 3
+    52, // 4
+    72, // 5
+    100, // 6
+    124, // 7: Approach floor ring just south of the tunnel portal (z ≈ -7123.2)
+    131.2, // 8: portalFloorRingIdx (r = 7131.2 -> z ≈ -7130.4, seated behind granite headwall face)
+    134.2, // 9: portalTopRingIdx   (r = 7134.2 -> z ≈ -7133.4, seated deep inside 5.4m granite headwall)
+    139.0, // 10: Lower brow slope rising cleanly behind the granite parapet
+    148.0, // 11: Mid cliff slope over tunnel bore entrance
+    166, // 12
+    198, // 13
+    245, // 14
+    295, // 15
+    345, // 16
+    395, // 17
+    425, // 18
+    449, // 19: Ski Chalet shelf center
+    472, // 20
+    515, // 21
+    585, // 22
+    690, // 23
+    940, // 24
+    1280, // 25
+    1680, // 26
+    2120, // 27
+    2580, // 28
+    3060, // 29
+    3550, // 30
+    MOUNTAIN_DEPTH_M, // 31: Outer backslope skirt (4000m)
   ];
 
   // Build angular samples from just south of East shoreline (-0.032 rad) around North to just south of West shoreline (PI + 0.032 rad),
-  // inserting extra fine angular resolution around the Silver Zephyr tunnel canyon and the western Alpine Ski Chalet corridor.
+  // using ~70m (1 block) perimeter spacing to resolve jagged spurs & coves cleanly, plus extra fine resolution
+  // around the Silver Zephyr tunnel canyon and the western Alpine Ski Chalet corridor.
   const railTheta = Math.atan2(-WEST_RAIL_TUNNEL_PORTAL_Z, WEST_RAIL_X);
   const railFineEast = 0.026; // +185m east of x = -105
   const railFineWest = 0.048; // -340m west of x = -105 (covers cableway & ski chalet shelf cleanly)
   const thetas: number[] = [];
   const startTheta = -0.032;
   const endTheta = Math.PI + 0.032;
-  const coarseStep = (endTheta - startTheta) / 148;
+  const coarseStep = (endTheta - startTheta) / 316;
 
   for (let t = startTheta; t < railTheta - railFineEast - 1e-4; t += coarseStep) {
     thetas.push(t);
   }
   // Dense angular samples across the Silver Zephyr canyon, flanking rock cliffs, and western cable car / chalet shelf
   const fineOffsetsM = [
-    -335, -285, -245, -210, -185, -165, -145, -125, -105, -82, -62, -46, -34, -24, -18, -12, -7.5,
-    -3.5, 0, 3.5, 7.5, 12, 18, 24, 34, 46, 62, 82, 110, 145, 185,
+    -335, -285, -245, -210, -185, -165, -145, -125, -105, -82, -62, -46, -34, -24, -17, -12, -8.0,
+    -4.0, 0, 4.0, 8.0, 10.8, 14.5, 20, 28, 38, 50, 66, 86, 112, 148, 185,
   ];
   for (let i = 0; i < fineOffsetsM.length; i++) {
     const dTheta = -fineOffsetsM[i] / Math.abs(WEST_RAIL_TUNNEL_PORTAL_Z);
@@ -482,17 +509,30 @@ export function createDistantMountainsSystem(
   }
   thetas.sort((a, b) => a - b);
 
-  const numR = rValues.length;
+  const numR = drOffsets.length;
   const numA = thetas.length;
   const positions = new Float32Array(numR * numA * 3);
   const indices: number[] = [];
 
+  // Precompute jagged boundary radius per angular ray so rings align seamlessly with every rocky spur & cove
+  const rayBoundR = new Float32Array(numA);
+  for (let ai = 0; ai < numA; ai++) {
+    const th = thetas[ai];
+    rayBoundR[ai] = getMountainBoundaryRadiusM(
+      MOUNTAIN_START_RADIUS * Math.cos(th),
+      -MOUNTAIN_START_RADIUS * Math.sin(th)
+    );
+  }
+
   for (let ri = 0; ri < numR; ri++) {
-    const r = rValues[ri];
+    const drOff = drOffsets[ri];
     const isInnerSkirt = ri === 0;
     const isOuterSkirt = ri === numR - 1;
+    // Follow jagged contour through the front range (dr <= 1200m), then relax smoothly along the far outer backslope
+    const relaxT = smoothstep01((drOff - 1200.0) / (MOUNTAIN_DEPTH_M - 1200.0));
     for (let ai = 0; ai < numA; ai++) {
       const th = thetas[ai];
+      const r = THREE.MathUtils.lerp(rayBoundR[ai], MOUNTAIN_START_RADIUS, relaxT) + drOff;
       const wx = r * Math.cos(th);
       const wz = -r * Math.sin(th);
       const dxRail = Math.abs(wx - WEST_RAIL_X);
@@ -511,15 +551,25 @@ export function createDistantMountainsSystem(
         wy = THREE.MathUtils.lerp(-0.35, SEA_LEVEL_Y - 3.5, seaT);
       } else {
         wy = getMountainHeightAt(seed, wx, wz);
-        // Seat the mountain slope directly onto the top of the 12.2m stone portal headwall (zero gap or overhang)
-        if (ri === portalTopRingIdx && dxRail <= 9.5) {
-          wy = Math.max(wy, 12.0);
+        // Seat the mountain slope directly inside the 12.2m..13.8m granite portal headwall & parapet
+        // across |dx| <= 8.4 (zero sky gap above the portal, zero arch overhang), then blend smoothly
+        // into the rising rocky canyon shoulders across |dx| = 8.4..15.0!
+        if (ri === portalTopRingIdx && dxRail <= 15.0) {
+          if (dxRail <= 8.4) {
+            wy = THREE.MathUtils.clamp(wy, 12.4, 13.3);
+          } else {
+            const shoulderT = smoothstep01((dxRail - 8.4) / 6.6);
+            const seatedTarget = THREE.MathUtils.lerp(13.0, Math.max(wy, 14.2), shoulderT);
+            wy = THREE.MathUtils.lerp(seatedTarget, Math.max(wy, 12.6), shoulderT);
+          }
         }
-        // Tuck flat floor inside the West Rail canyon & Base Station apron well below y = 0 so gravel/ballast never Z-fights
-        if (wy < 0.25 && dxRail <= 28.0 && wz > WEST_RAIL_TUNNEL_PORTAL_Z - 2.0) {
+        // Tuck flat canyon floor & Sector 100 / Base Station gravel floor well below y = 0 so ballast/gravel never Z-fights
+        const inCanyonFloor =
+          wz > WEST_RAIL_TUNNEL_PORTAL_Z - 0.8 &&
+          ((dxRail <= 24.0 && wy < 0.35) ||
+            (wx >= -192.0 && wx <= -34.0 && wz > -7045.0 && wy < 0.35));
+        if (inCanyonFloor) {
           wy = -1.4;
-        } else if (wy < 0.15 && wx >= -190.0 && wx <= -130.0 && wz > -7050.0) {
-          wy = Math.min(wy, -0.85);
         }
       }
 
@@ -535,9 +585,9 @@ export function createDistantMountainsSystem(
     for (let ai = 0; ai < numA - 1; ai++) {
       // Leave the arched stone tunnel mouth open (strictly inside the ±8.4m granite portal headwall!)
       if (ri === portalFloorRingIdx) {
-        const xA = rValues[portalTopRingIdx] * Math.cos(thetas[ai]);
-        const xB = rValues[portalTopRingIdx] * Math.cos(thetas[ai + 1]);
-        if (Math.abs(xA - WEST_RAIL_X) <= 7.8 && Math.abs(xB - WEST_RAIL_X) <= 7.8) {
+        const xA = positions[(portalTopRingIdx * numA + ai) * 3];
+        const xB = positions[(portalTopRingIdx * numA + (ai + 1)) * 3];
+        if (Math.abs(xA - WEST_RAIL_X) <= 8.2 && Math.abs(xB - WEST_RAIL_X) <= 8.2) {
           continue;
         }
       }

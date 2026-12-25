@@ -33,6 +33,7 @@ import {
   isWestRailSidingTrackBz,
   isWestRailViaductAtBz,
 } from './westRailNetwork';
+import { getMountainHeightAt } from './mountains';
 
 /**
  * Creates a wide shallow segmental stone arch spandrel for the Roman Garden West Rail viaduct.
@@ -143,6 +144,24 @@ export function createWestRailTrackGenerator(
       metalness: 0.08,
       bumpMap: mats.limestone.bumpMap,
       bumpScale: 0.04,
+    })
+  );
+  const alpineRockDarkMat = ctx.regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2c3440,
+      roughness: 0.94,
+      metalness: 0.04,
+      bumpMap: mats.limestone.bumpMap,
+      bumpScale: 0.09,
+    })
+  );
+  const alpineRockSlateMat = ctx.regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3f4854,
+      roughness: 0.92,
+      metalness: 0.05,
+      bumpMap: mats.limestone.bumpMap,
+      bumpScale: 0.08,
     })
   );
   const tunnelDarkLiningMat = ctx.regMat(
@@ -586,7 +605,7 @@ export function createWestRailTrackGenerator(
         const springY = 4.6; // Crown at 8.2m (clears 6.04m train top cleanly)
         const totalHalfW = 8.4; // 16.8m monumental granite headwall
         const headTopY = 12.2;
-        const headDepth = 4.8;
+        const headDepth = 5.4; // Deeply embedded into cliff so mountain crest ring (z ≈ -7133.4) sits well inside
 
         // Main arched stone portal headwall (front face at portalZ, extruded into -Z)
         const headGeo = regTmp(
@@ -688,20 +707,202 @@ export function createWestRailTrackGenerator(
           headDepth
         );
 
-        // Flared stone wing walls tying the portal cleanly into the canyon flanks
-        // (East wing wall steps cleanly outside the lit trackside ejection apron)
-        for (const sgn of [-1, 1] as const) {
-          const baseLat = sgn === 1 ? 11.8 : totalHalfW - 0.4;
-          for (let wi = 0; wi < 4; wi++) {
-            const t = (wi + 0.5) / 4;
-            const wx = WEST_RAIL_X + sgn * (baseLat + t * 11.5);
-            const wz = portalZ + 0.5 + t * 13.5;
-            const wh = THREE.MathUtils.lerp(10.8, 3.2, t);
-            addWorldBox(3.8, wh + 0.6, 4.4, wx, (wh - 0.6) * 0.5, wz, tunnelGraniteMat, 10, true);
-            rec.colliders.push(
-              localBoxToWorldAABB(cx, cz, 0, wx - cx, wz - cz, 2.0, 2.3, wh, -0.5)
+        // Helper: sculpted faceted alpine rock crag / boulder baked into the tunnel block (minimal draw calls)
+        const addAlpineCrag = (
+          wx: number,
+          wy: number,
+          wz: number,
+          rx: number,
+          ry: number,
+          rz: number,
+          rotY: number,
+          tiltX: number,
+          tiltZ: number,
+          useSlate: boolean,
+          withShadow = true,
+          withCollider = false
+        ) => {
+          const geo = regTmp(new THREE.DodecahedronGeometry(1.0, 1));
+          const pos = geo.attributes.position as THREE.BufferAttribute;
+          for (let i = 0; i < pos.count; i++) {
+            const vx = pos.getX(i);
+            const vy = pos.getY(i);
+            const vz = pos.getZ(i);
+            const n =
+              1.0 +
+              0.15 * Math.sin(vx * 3.1 + vy * 2.4 + wx * 0.17) +
+              0.11 * Math.cos(vz * 2.9 - vx * 2.1 + wz * 0.13);
+            pos.setXYZ(i, vx * rx * n, vy * ry * n, vz * rz * n);
+          }
+          geo.computeVertexNormals();
+          const mesh = new THREE.Mesh(geo, useSlate ? alpineRockSlateMat : alpineRockDarkMat);
+          mesh.position.set(wx - cx, wy, wz - cz);
+          mesh.rotation.set(tiltX, rotY, tiltZ);
+          mesh.receiveShadow = true;
+          bakeGroup.add(mesh);
+
+          if (withShadow) {
+            pushStaticBoxCaster(
+              casters,
+              cx,
+              cz,
+              0,
+              wx - cx,
+              wy,
+              wz - cz,
+              rx * 1.48,
+              ry * 1.42,
+              rz * 1.48
             );
           }
+          if (withCollider) {
+            rec.colliders.push(
+              localBoxToWorldAABB(
+                cx,
+                cz,
+                0,
+                wx - cx,
+                wz - cz,
+                rx * 0.85,
+                rz * 0.85,
+                wy + ry * 0.9,
+                Math.min(-0.5, wy - ry * 0.6)
+              )
+            );
+          }
+        };
+
+        // Connected battered granite wing walls tying both headwall piers cleanly into the rising canyon flanks:
+        // 1. West wing wall: anchored directly into the West headwall pier (-113.4, -7130) and flaring smoothly SSW
+        //    into the rising West canyon cliff with stepped dressed-stone coping caps.
+        const westWingBays: [number, number, number, number, number, number][] = [
+          // [centerDxFromRail, zOffFromPortal, widthX, depthZ, heightY, yaw]
+          [-10.2, -0.4, 4.4, 5.2, 10.6, 0.22],
+          [-12.2, 4.4, 4.0, 5.4, 8.2, 0.28],
+          [-14.2, 9.4, 3.8, 5.4, 5.6, 0.32],
+          [-16.2, 14.4, 3.4, 5.2, 3.2, 0.34],
+        ];
+        for (const [dxW, dzW, wX, dZ, hY, yaw] of westWingBays) {
+          const wx = WEST_RAIL_X + dxW;
+          const wz = portalZ + dzW;
+          addWorldBox(wX, hY + 0.8, dZ, wx, (hY - 0.8) * 0.5, wz, tunnelGraniteMat, 10, true, yaw);
+          // Stepped dressed granite coping stone crowning each wing-wall bay
+          addWorldBox(wX + 0.32, 0.36, dZ + 0.32, wx, hY + 0.18, wz, tunnelTrimStoneMat, 8, false, yaw);
+          rec.colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, wx - cx, wz - cz, wX * 0.5 + 0.15, dZ * 0.5 + 0.15, hY + 0.4, -0.5)
+          );
+        }
+
+        // 2. East return abutment + terraced retaining wing wall:
+        //    - Return abutment seals cleanly from the East headwall pier (+8.4) out to +12.2 strictly NORTH of
+        //      the ejection apron (apron starts at portalZ + 1.5), eliminating any walk-behind gap.
+        //    - Retaining bays then step gracefully south along the east edge of the apron (inner face at +10.2,
+        //      strictly clear of apronMaxX = +9.8 and lantern posts at +8.85) directly against the rising East cliff.
+        addWorldBox(
+          5.0,
+          11.2,
+          3.4,
+          WEST_RAIL_X + 10.3,
+          5.2,
+          portalZ - 0.8,
+          tunnelGraniteMat,
+          10,
+          true
+        );
+        addWorldBox(
+          5.3,
+          0.38,
+          3.7,
+          WEST_RAIL_X + 10.3,
+          10.99,
+          portalZ - 0.8,
+          tunnelTrimStoneMat,
+          8,
+          false
+        );
+        rec.colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, WEST_RAIL_X + 10.3 - cx, portalZ - 0.8 - cz, 2.55, 1.75, 11.2, -0.5)
+        );
+
+        const eastWingBays: [number, number, number, number, number, number][] = [
+          // Inner (west) face stays >= WEST_RAIL_X + 10.2 (0.4m clear east of apronMaxX = +9.8)
+          [12.0, 2.8, 3.4, 5.4, 9.0, -0.06],
+          [12.4, 8.0, 3.4, 5.6, 6.8, -0.08],
+          [12.9, 13.4, 3.4, 5.6, 4.6, -0.10],
+          [13.4, 18.8, 3.2, 5.4, 2.6, -0.12],
+        ];
+        for (const [dxE, dzE, wX, dZ, hY, yaw] of eastWingBays) {
+          const wx = WEST_RAIL_X + dxE;
+          const wz = portalZ + dzE;
+          addWorldBox(wX, hY + 0.8, dZ, wx, (hY - 0.8) * 0.5, wz, tunnelGraniteMat, 10, true, yaw);
+          addWorldBox(wX + 0.3, 0.36, dZ + 0.3, wx, hY + 0.18, wz, tunnelTrimStoneMat, 8, false, yaw);
+          rec.colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, wx - cx, wz - cz, wX * 0.5 + 0.15, dZ * 0.5 + 0.15, hY + 0.4, -0.5)
+          );
+        }
+
+        // 3. Sculpted Alpine Rock Collar & Brow Crags organically embedding the granite headwall into the cliff
+        //    (All brow/shoulder crags stay strictly behind portalZ - 0.3 and outside the ±6.3m pilasters so front
+        //    masonry, arch, signals & title sign stay 100% crisp and unobstructed)
+        const browCrags: [number, number, number, number, number, number, number, boolean][] = [
+          // [dxFromRail, y, dzFromPortal, rx, ry, rz, rotY, slate]
+          // Upper mountain brow crowning the back half of the parapet
+          [-4.8, 14.3, -4.6, 4.4, 2.3, 3.1, 0.4, false],
+          [0.4, 14.6, -5.0, 4.8, 2.5, 3.2, -0.3, true],
+          [5.2, 14.2, -4.5, 4.2, 2.2, 3.0, 0.8, false],
+          // West shoulder cliff buttresses tying headwall & west wing wall into the mountainside
+          [-11.8, 12.2, -4.6, 3.9, 3.4, 3.3, 0.6, true],
+          [-14.6, 9.6, -2.4, 4.2, 4.2, 3.5, 1.2, false],
+          [-16.2, 6.2, 2.4, 3.8, 3.8, 3.4, -0.5, true],
+          [-18.2, 3.4, 7.8, 3.5, 3.0, 3.3, 0.9, false],
+          // East shoulder cliff buttresses tying headwall & east retaining wall into the mountainside
+          [12.0, 12.4, -4.6, 4.0, 3.6, 3.3, -0.7, false],
+          [15.2, 9.8, -2.2, 4.2, 4.2, 3.5, 0.5, true],
+          [16.0, 6.6, 3.2, 3.6, 3.8, 3.4, -1.1, false],
+          [16.6, 4.2, 9.2, 3.6, 3.2, 3.4, 0.3, true],
+          [17.2, 2.4, 15.2, 3.5, 2.4, 3.2, -0.4, false],
+        ];
+        for (const [dxC, cyC, dzC, rx, ry, rz, rotY, useSlate] of browCrags) {
+          addAlpineCrag(
+            WEST_RAIL_X + dxC,
+            cyC,
+            portalZ + dzC,
+            rx,
+            ry,
+            rz,
+            rotY,
+            0.08 * Math.sin(dxC),
+            0.08 * Math.cos(dzC),
+            useSlate,
+            true,
+            false
+          );
+        }
+
+        // 4. Portal-block flank talus boulders (within bz = -102, z in [-7112, -7105.5], clear of wing walls & apron)
+        const portalTalus: [number, number, number, number, number, number, boolean][] = [
+          [-18.4, 19.5, 2.4, 1.6, 2.1, 0.5, true],
+          [-16.8, 23.5, 1.8, 1.2, 1.7, 1.3, false],
+          [16.0, 23.2, 2.3, 1.5, 2.0, -0.6, false],
+        ];
+        for (const [dxT, dzT, rx, ry, rz, rotY, useSlate] of portalTalus) {
+          const wx = WEST_RAIL_X + dxT;
+          const wz = portalZ + dzT;
+          const gy = Math.max(0.0, getMountainHeightAt(seed, wx, wz));
+          addAlpineCrag(
+            wx,
+            gy + ry * 0.35,
+            wz,
+            rx,
+            ry,
+            rz,
+            rotY,
+            0.12 * Math.sin(dzT * 0.3),
+            0.12 * Math.cos(dxT * 0.3),
+            useSlate,
+            true,
+            true
+          );
         }
 
         // Dark lined masonry tunnel bore extending 90m deep into the mountain + pitch-black light-trap end wall
@@ -805,7 +1006,72 @@ export function createWestRailTrackGenerator(
         rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, WEST_RAIL_X + 24);
         rec.boundingBox.min.z = Math.min(rec.boundingBox.min.z, boreEndZ - 4);
         rec.boundingBox.max.z = Math.max(rec.boundingBox.max.z, apronMaxZ + 4);
-        rec.boundingBox.max.y = Math.max(rec.boundingBox.max.y, headTopY + 3);
+        rec.boundingBox.max.y = Math.max(rec.boundingBox.max.y, headTopY + 5);
+      }
+
+      // Canyon approach flank scree boulders on block bz = -101 (z in [-7105, -7035]),
+      // blending the flat railway cutting naturally into the rising East & West alpine slopes
+      if (bz === WEST_RAIL_TUNNEL_BZ + 1) {
+        const approachTalus: [number, number, number, number, number, number, boolean][] = [
+          // [dxFromRail, wz, rx, ry, rz, rotY, slate]
+          [-19.5, -7099.0, 2.7, 1.8, 2.4, -0.8, false],
+          [-18.8, -7088.5, 2.2, 1.5, 2.0, 0.9, true],
+          [-21.2, -7077.5, 2.9, 1.9, 2.5, -0.4, false],
+          [-22.0, -7064.0, 2.5, 1.6, 2.2, 1.1, true],
+          [17.6, -7100.0, 2.8, 1.9, 2.4, 0.8, true],
+          [17.0, -7091.5, 2.1, 1.4, 1.9, -1.2, false],
+          [19.4, -7082.0, 2.6, 1.8, 2.3, 0.4, true],
+          [20.8, -7071.0, 3.0, 2.0, 2.6, -0.9, false],
+          [21.8, -7058.0, 2.4, 1.5, 2.1, 1.4, true],
+        ];
+        for (const [dxT, wz, rx, ry, rz, rotY, useSlate] of approachTalus) {
+          const wx = WEST_RAIL_X + dxT;
+          const gy = Math.max(0.0, getMountainHeightAt(seed, wx, wz));
+          const geo = regTmp(new THREE.DodecahedronGeometry(1.0, 1));
+          const pos = geo.attributes.position as THREE.BufferAttribute;
+          for (let i = 0; i < pos.count; i++) {
+            const vx = pos.getX(i);
+            const vy = pos.getY(i);
+            const vz = pos.getZ(i);
+            const n =
+              1.0 +
+              0.15 * Math.sin(vx * 3.1 + vy * 2.4 + wx * 0.17) +
+              0.11 * Math.cos(vz * 2.9 - vx * 2.1 + wz * 0.13);
+            pos.setXYZ(i, vx * rx * n, vy * ry * n, vz * rz * n);
+          }
+          geo.computeVertexNormals();
+          const mesh = new THREE.Mesh(geo, useSlate ? alpineRockSlateMat : alpineRockDarkMat);
+          const wy = gy + ry * 0.35;
+          mesh.position.set(wx - cx, wy, wz - cz);
+          mesh.rotation.set(0.12 * Math.sin(wz * 0.3), rotY, 0.12 * Math.cos(dxT * 0.3));
+          mesh.receiveShadow = true;
+          bakeGroup.add(mesh);
+          pushStaticBoxCaster(
+            casters,
+            cx,
+            cz,
+            0,
+            wx - cx,
+            wy,
+            wz - cz,
+            rx * 1.45,
+            ry * 1.38,
+            rz * 1.45
+          );
+          rec.colliders.push(
+            localBoxToWorldAABB(
+              cx,
+              cz,
+              0,
+              wx - cx,
+              wz - cz,
+              rx * 0.85,
+              rz * 0.85,
+              wy + ry * 0.9,
+              Math.min(-0.5, wy - ry * 0.6)
+            )
+          );
+        }
       }
     }
 

@@ -54,16 +54,87 @@ export function getCityZone(bx: number, bz: number): CityZone {
   return 'country';
 }
 
-export function isMountainBlock(bx: number, bz: number): boolean {
-  if (bz >= WATERFRONT_BZ) return false;
-  return Math.hypot(bx, bz) >= MOUNTAIN_START_BLOCKS;
+/** Triangle wave in [-1, 1] with period 2*PI — creates sharp angular spurs & valley notches. */
+function jaggedTriWave(x: number): number {
+  const t = (((x / (Math.PI * 2)) % 1) + 1) % 1;
+  return 1.0 - 4.0 * Math.abs(t - 0.5);
 }
 
-/** True for pure roadless wilderness blocks (30..60 blocks past country boundary: scrub grass, rocky dirt, rock formations). */
+/**
+ * Deterministic jagged radial distance (meters from Union Station) where the snow-capped
+ * mountain range meets the outer wilderness foothills.
+ * - Varies organically by roughly -380m .. +440m (~5.5-6 blocks) around MOUNTAIN_START_RADIUS (7000m)
+ *   using domain-warped multi-scale triangle & ridged promontory waves so the mountain front
+ *   never forms a straight line or smooth circular arc.
+ * - Smoothly anchors to exact MOUNTAIN_START_RADIUS (7000m) across the Silver Zephyr & Alpine
+ *   Ski Chalet northern corridor (x in [-340, +60]) so Sector 100 station, tunnel portal,
+ *   cableway base station, and summit chalet remain at their exact engineered coordinates.
+ */
+export function getMountainBoundaryRadiusM(wx: number, wz: number): number {
+  const theta = Math.atan2(-wz, wx); // 0 = East, PI/2 = North, PI = West
+
+  // Suppress jag cleanly across West Rail (-105) + Ski Chalet (-158 .. -276) northern corridor
+  let corridorSuppress = 1.0;
+  if (wz < -4500.0) {
+    const dxCorridor = Math.abs(wx + 140.0);
+    const t = THREE.MathUtils.clamp((dxCorridor - 200.0) / 260.0, 0, 1);
+    corridorSuppress = t * t * (3 - 2 * t);
+  }
+
+  // Domain-warped polar angle breaks symmetry and creates irregular headlands & coves
+  const warp = 0.042 * Math.sin(theta * 7.0 + 0.6) + 0.022 * Math.cos(theta * 13.0 - 1.1);
+  const tw = theta + warp;
+
+  // Multi-scale jagged spurs & indented wilderness coves (angular triangle + ridged waves)
+  const broadSpurs = jaggedTriWave(tw * 11.0 + 0.4) * 195.0;
+  const midSpurs = jaggedTriWave(tw * 23.0 - 1.3) * 135.0;
+  const fineTeeth = jaggedTriWave(tw * 47.0 + 2.1) * 68.0;
+  const microJag = jaggedTriWave(tw * 83.0 - 0.8) * 32.0;
+
+  // Sharp rocky promontories jutting further south/inward into the wilderness
+  const ridgeA = 1.0 - Math.abs(jaggedTriWave(tw * 17.0 + 1.7));
+  const ridgeB = 1.0 - Math.abs(jaggedTriWave(tw * 35.0 - 2.4));
+  const promontoryPush = -(Math.pow(ridgeA, 1.8) * 125.0 + Math.pow(ridgeB, 2.0) * 65.0) + 55.0;
+
+  const rawOffset = broadSpurs + midSpurs + fineTeeth + microJag + promontoryPush;
+  const clampedOffset = THREE.MathUtils.clamp(rawOffset, -380.0, 440.0);
+  return MOUNTAIN_START_RADIUS + clampedOffset * corridorSuppress;
+}
+
+/** Signed radial distance (meters) past the jagged mountain foot (< 0 wilderness, >= 0 mountain). */
+export function getSignedMountainDistM(wx: number, wz: number): number {
+  return Math.hypot(wx, wz) - getMountainBoundaryRadiusM(wx, wz);
+}
+
+export function isMountainBlock(bx: number, bz: number): boolean {
+  if (bz >= WATERFRONT_BZ) return false;
+  // Keep West Rail corridor Sector 100 anchored at bz = -100
+  if (bx === -2 || bx === -1) {
+    return Math.hypot(bx, bz) >= MOUNTAIN_START_BLOCKS;
+  }
+  const cx = bx * GRID_STEP;
+  const cz = bz * GRID_STEP;
+  // Fast reject well inside wilderness or deep inside mountain massif
+  const rCenter = Math.hypot(cx, cz);
+  if (rCenter < MOUNTAIN_START_RADIUS - 480.0) return false;
+  if (rCenter > MOUNTAIN_START_RADIUS + 540.0) return true;
+
+  // Require center + all 4 block corners to lie past the jagged mountain foot so wilderness
+  // terrain covers every single point with signed distance < 0 with zero gaps.
+  const half = GRID_STEP * 0.5;
+  return (
+    getSignedMountainDistM(cx, cz) >= 12.0 &&
+    getSignedMountainDistM(cx - half, cz - half) >= 0.0 &&
+    getSignedMountainDistM(cx + half, cz - half) >= 0.0 &&
+    getSignedMountainDistM(cx - half, cz + half) >= 0.0 &&
+    getSignedMountainDistM(cx + half, cz + half) >= 0.0
+  );
+}
+
+/** True for pure roadless wilderness blocks (30 blocks past country boundary up to the jagged mountain foot). */
 export function isWildernessBlock(bx: number, bz: number): boolean {
   if (bz >= WATERFRONT_BZ) return false;
-  const r = Math.hypot(bx, bz);
-  return r >= COUNTRY_WILDERNESS_BLOCKS && r < MOUNTAIN_START_BLOCKS;
+  return Math.hypot(bx, bz) >= COUNTRY_WILDERNESS_BLOCKS && !isMountainBlock(bx, bz);
 }
 
 // 45° NW–SE Diagonal Red Line Subway constants (along x = z, bx === bz)
@@ -904,14 +975,17 @@ export function evalWildernessBaseHeightAt(seed: number, wx: number, wz: number)
 
   // Smooth transition from 4m inner-country hills to 10m wilderness hills across 18..32 blocks past country boundary
   const wildMix = smoothstep01((r - (COUNTRY_SCRUB_MIX_BLOCKS - 2)) / 14.0);
-  // Gently decay rolling hills deep inside the mountain massif (r = 100..112) so distant massif dominates cleanly
-  const mountainDecay = 1.0 - smoothstep01((r - MOUNTAIN_START_BLOCKS) / 12.0);
+  // Follow the jagged mountain foot contour so piedmont hills & decay wrap naturally around rocky spurs and coves
+  const rBoundBlocks = getMountainBoundaryRadiusM(wx, wz) / GRID_STEP;
+  const distFromMtnBlocks = r - rBoundBlocks;
+  // Gently decay rolling hills deep inside the mountain massif so distant massif dominates cleanly
+  const mountainDecay = 1.0 - smoothstep01(distFromMtnBlocks / 12.0);
   const hillAmp = THREE.MathUtils.lerp(4.0, 10.0, wildMix);
   const hillWave = THREE.MathUtils.lerp(waveInner, waveInner * 0.18 + waveWild * 0.82, wildMix);
   const hillHeight = hillWave * hillAmp * mountainDecay;
 
-  // Smooth piedmont foothill rise across r = 84..100 blending directly into the mountain base at r = 100
-  const mtnApproach = smoothstep01((r - (MOUNTAIN_START_BLOCKS - 16)) / 16.0);
+  // Smooth piedmont foothill rise across the final 16 blocks approaching the jagged mountain foot
+  const mtnApproach = smoothstep01((distFromMtnBlocks + 16.0) / 16.0);
   const shoreDistNorth = Math.max(0, 55.0 - wz);
   const shoreTaper = Math.pow(smoothstep01(shoreDistNorth / 2250.0), 1.32);
   const railDistM = wx < -175.0 ? -175.0 - wx : wx > -35.0 ? wx + 35.0 : 0;
