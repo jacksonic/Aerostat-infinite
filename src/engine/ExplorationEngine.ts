@@ -129,6 +129,7 @@ import {
 import {
   WEST_RAIL_CAB_FLOOR_STEP,
   WEST_RAIL_FLOOR_Y,
+  WEST_RAIL_INTER_CAR_GAP,
   WEST_RAIL_TUNNEL_EJECT_X,
   WEST_RAIL_TUNNEL_EJECT_Z,
   WEST_RAIL_TUNNEL_PORTAL_Z,
@@ -2515,9 +2516,17 @@ export class ExplorationEngine {
       let nextLat = this.ridingWestRail.relLat + velLat * delta;
       const openDoor = this.westRail.isOpenDoorAt(wr.carIdx, this.ridingWestRail.relAlong, wr.doorOpen);
 
+      const curAlong = this.ridingWestRail.relAlong;
+      const alreadyInGangway =
+        (wr.carIdx === 0 && curAlong < -18.25) ||
+        ((wr.carIdx === 1 || wr.carIdx === 2) && Math.abs(curAlong) > 17.65) ||
+        (wr.carIdx === 3 && curAlong > 17.65);
+
       // Lateral corridor bounds: engine-room hallway, panoramic front cab, coach aisles & vestibules, rounded observation stern, open doors
       let maxLat = 0.74;
-      if (wr.carIdx === 0) {
+      if (alreadyInGangway) {
+        maxLat = 0.68;
+      } else if (wr.carIdx === 0) {
         maxLat = nextAlong > 10.90 ? 1.32 : 0.68;
       } else if (openDoor !== null) {
         maxLat = 3.25;
@@ -2535,40 +2544,45 @@ export class ExplorationEngine {
       nextLat = THREE.MathUtils.clamp(nextLat, -maxLat, maxLat);
 
       // Seamless inter-car gangway transitions across all 4 double-length cars (Loco <-> Diner <-> Lounge <-> Observation Car)
+      const halfGap = WEST_RAIL_INTER_CAR_GAP * 0.5;
+      const locoRearMid = -18.4 - halfGap;
+      const coachEndMid = 17.8 + halfGap;
       const inGangway = Math.abs(nextLat) <= 0.68;
       if (wr.carIdx === 0) {
-        if (inGangway && nextAlong < -18.32) {
+        if (inGangway && nextAlong < locoRearMid) {
           this.ridingWestRail.carIdx = 1;
-          nextAlong = 17.65;
+          nextAlong = coachEndMid + (nextAlong - locoRearMid);
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -18.25, 12.95);
+          nextAlong = THREE.MathUtils.clamp(nextAlong, inGangway ? locoRearMid : -18.25, 12.95);
         }
       } else if (wr.carIdx === 1) {
-        if (inGangway && nextAlong > 17.75) {
+        if (inGangway && nextAlong > coachEndMid) {
           this.ridingWestRail.carIdx = 0;
-          nextAlong = -18.15;
-        } else if (inGangway && nextAlong < -17.75) {
+          nextAlong = locoRearMid + (nextAlong - coachEndMid);
+        } else if (inGangway && nextAlong < -coachEndMid) {
           this.ridingWestRail.carIdx = 2;
-          nextAlong = 17.65;
+          nextAlong = coachEndMid + (nextAlong + coachEndMid);
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -17.65, 17.65);
+          const lim = inGangway ? coachEndMid : 17.65;
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -lim, lim);
         }
       } else if (wr.carIdx === 2) {
-        if (inGangway && nextAlong > 17.75) {
+        if (inGangway && nextAlong > coachEndMid) {
           this.ridingWestRail.carIdx = 1;
-          nextAlong = -17.65;
-        } else if (inGangway && nextAlong < -17.75) {
+          nextAlong = -coachEndMid + (nextAlong - coachEndMid);
+        } else if (inGangway && nextAlong < -coachEndMid) {
           this.ridingWestRail.carIdx = 3;
-          nextAlong = 17.65;
+          nextAlong = coachEndMid + (nextAlong + coachEndMid);
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -17.65, 17.65);
+          const lim = inGangway ? coachEndMid : 17.65;
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -lim, lim);
         }
       } else {
-        if (inGangway && nextAlong > 17.75) {
+        if (inGangway && nextAlong > coachEndMid) {
           this.ridingWestRail.carIdx = 2;
-          nextAlong = -17.65;
+          nextAlong = -coachEndMid + (nextAlong - coachEndMid);
         } else {
-          nextAlong = THREE.MathUtils.clamp(nextAlong, -16.55, 17.65);
+          nextAlong = THREE.MathUtils.clamp(nextAlong, -16.55, inGangway ? coachEndMid : 17.65);
         }
       }
 
@@ -4506,12 +4520,13 @@ export class ExplorationEngine {
         elapsed,
         this.ridingWestRailScratch
       );
-      // Streamliner arched roof peaks at 6.04m above railhead (centerY); +0.70m along-car overlap seals the 0.30m diaphragm
+      // Streamliner arched roof peaks at 6.04m above railhead (centerY); extend along-car overlap across the 1.40m diaphragm
+      const gangwayOverlap = WEST_RAIL_INTER_CAR_GAP * 0.5 + 0.30;
       obb.center.set(wr.centerX, wr.centerY + 3.25, wr.centerZ);
       obb.forward.set(wr.fwdX, 0, wr.fwdZ).normalize();
       obb.right.set(wr.sideX, 0, wr.sideZ).normalize();
       obb.up.set(0, 1, 0);
-      obb.halfExtents.set(wr.halfWidth + 0.16, 3.35, wr.length * 0.5 + 0.70);
+      obb.halfExtents.set(wr.halfWidth + 0.16, 3.35, wr.length * 0.5 + gangwayOverlap);
 
       // Also shelter the nearest adjacent car across the inter-car gangway so joins and vestibules stay completely dry
       const adjIdx =
@@ -4533,7 +4548,7 @@ export class ExplorationEngine {
       obb2.forward.set(adj.fwdX, 0, adj.fwdZ).normalize();
       obb2.right.set(adj.sideX, 0, adj.sideZ).normalize();
       obb2.up.set(0, 1, 0);
-      obb2.halfExtents.set(adj.halfWidth + 0.16, 3.35, adj.length * 0.5 + 0.70);
+      obb2.halfExtents.set(adj.halfWidth + 0.16, 3.35, adj.length * 0.5 + gangwayOverlap);
       this.rainVehicleHasSecondary = true;
       return obb;
     }

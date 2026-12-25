@@ -37,13 +37,13 @@ export const WEST_RAIL_GAUGE = 1.435;
 export const WEST_RAIL_TERMINAL_BX = -1;
 export const WEST_RAIL_TERMINAL_BZ = 0;
 export const WEST_RAIL_TERMINAL_BUMPER_Z = 27.6;
-export const WEST_RAIL_TERMINAL_CENTER_Q = 46.5; // South end at z=+25.75 (< 27.6 bumper), short Union West platforms align with open coach doors
-export const WEST_RAIL_TRACK2_STRAIGHT_Q = 128.0; // z = -128.0 (straight beyond full 144.5m parked consist at Union West)
+export const WEST_RAIL_TERMINAL_CENTER_Q = 48.2; // South end at z=+25.70 (< 27.6 bumper), short Union West platforms align with open coach doors
+export const WEST_RAIL_TRACK2_STRAIGHT_Q = 128.0; // z = -128.0 (straight beyond full 147.8m parked consist at Union West)
 export const WEST_RAIL_TRACK2_MERGE_Q = 186.0; // z = -186.0 (58m smooth cosine S-curve onto mainline in bz = -3)
 
 export const WEST_RAIL_SIDING_INTERVAL_BLOCKS = 20;
 export const WEST_RAIL_SIDING_SPACING = WEST_RAIL_SIDING_INTERVAL_BLOCKS * GRID_STEP; // 1400.0m
-export const WEST_RAIL_SIDING_FLAT_HALF = 78.0; // 156.0m straight double-track clears the 144.5m 4-car double-length consist
+export const WEST_RAIL_SIDING_FLAT_HALF = 78.0; // 156.0m straight double-track clears the 147.8m 4-car double-length consist
 export const WEST_RAIL_SIDING_TAPER_END = 114.0; // 36.0m cosine S-curve turnout (spans bz_s ± 2; platforms remain short 54m on bz_s)
 export const WEST_RAIL_MAX_SIDING_IDX = Math.floor(MOUNTAIN_START_BLOCKS / WEST_RAIL_SIDING_INTERVAL_BLOCKS); // 5 (Sector 100)
 
@@ -72,19 +72,22 @@ export const WEST_RAIL_HEADWAY = 280.0;
 export const WEST_RAIL_TERMINAL_HALF_LAYOVER = 24.0; // 48.0s total terminal layover
 export const WEST_RAIL_PHASE_OFFSET = -16.0; // At t=0: Train 0 is waiting & boarding at Union West Track 1 for 40s
 
-// Double-length mainline-scale 4-car luxury silver streamliner consist (144.5m total, 4.48m wide, walkable end-to-end):
+// Inter-carriage coupling gap (1.40m between car body ends -> >=1.25m body clearance and >=0.07m bellows clearance on sharpest S-curves)
+export const WEST_RAIL_INTER_CAR_GAP = 1.40;
+
+// Double-length mainline-scale 4-car luxury silver streamliner consist (147.8m total, 4.48m wide, walkable end-to-end):
 //   Car 0: 36.8m EMD E-unit bulldog-nose diesel locomotive (single locomotive, push-pull at either end)
 //   Car 1: 35.6m fluted-silver Dining Car
 //   Car 2: 35.6m fluted-silver Parlor Lounge Car
 //   Car 3: 35.6m fluted-silver Rounded-End Streamliner Observation Car
 export const WEST_RAIL_CAR_SPECS = [
-  { role: 'loco', sOffset: 53.85, length: 36.8, bogieHalf: 11.8, halfWidth: 2.24 },
-  { role: 'diner', sOffset: 17.35, length: 35.6, bogieHalf: 11.5, halfWidth: 2.21 },
-  { role: 'lounge', sOffset: -18.55, length: 35.6, bogieHalf: 11.5, halfWidth: 2.21 },
-  { role: 'observation', sOffset: -54.45, length: 35.6, bogieHalf: 11.5, halfWidth: 2.21 },
+  { role: 'loco', sOffset: 55.50, length: 36.8, bogieHalf: 11.8, halfWidth: 2.24 },
+  { role: 'diner', sOffset: 17.90, length: 35.6, bogieHalf: 11.5, halfWidth: 2.21 },
+  { role: 'lounge', sOffset: -19.10, length: 35.6, bogieHalf: 11.5, halfWidth: 2.21 },
+  { role: 'observation', sOffset: -56.10, length: 35.6, bogieHalf: 11.5, halfWidth: 2.21 },
 ] as const;
 
-export const WEST_RAIL_CONSIST_HALF_LEN = 72.25;
+export const WEST_RAIL_CONSIST_HALF_LEN = 73.90;
 
 export type WestRailCrossingKind = 'grade' | 'none';
 

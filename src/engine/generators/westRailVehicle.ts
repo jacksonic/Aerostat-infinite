@@ -16,8 +16,10 @@ import { BakedStaticPart, GRID_STEP, bakeGroupToParts } from './shared';
 import {
   WEST_RAIL_CAB_FLOOR_STEP,
   WEST_RAIL_CAR_SPECS,
+  WEST_RAIL_CONSIST_HALF_LEN,
   WEST_RAIL_FLOOR_Y,
   WEST_RAIL_HEAD_Y,
+  WEST_RAIL_INTER_CAR_GAP,
   WEST_RAIL_TUNNEL_BORE_LEN,
   WEST_RAIL_TUNNEL_PORTAL_Z,
   WEST_RAIL_X,
@@ -32,7 +34,7 @@ import {
  * Double-Length Luxury 1930s Silver Streamliner Diesel Train System
  * ("Silver Zephyr · West Express") + Animated Level Grade Crossing Gates & Lights.
  *
- * Full mainline scale (4.48m wide, ~5.72m tall, 144.5m 4-car articulated consist),
+ * Full mainline scale (4.48m wide, ~5.72m tall, 147.8m 4-car articulated consist),
  * with smooth curved turtle-back aerodynamic roofs, sealed hull joints, sculpted 3D
  * rounded bulldog locomotive nose, streamlined rounded-end Observation Car, push-pull
  * bidirectional operation (single locomotive at either end, no turnaround required),
@@ -1153,19 +1155,30 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     parent.add(bg);
   };
 
-  // Hollow walkable inter-car gangway bellows + threshold plate (sealed full-width diaphragm!)
-  const addWalkableGangway = (parent: THREE.Group, zPos: number) => {
+  // Hollow walkable inter-car gangway bellows + threshold plate + under-floor coupler shank.
+  // Extends to half the inter-carriage gap minus a 5cm seam (0.65m past each car end) so diaphragms
+  // meet cleanly on straight track while remaining clear of each other and neighboring bodies on curves.
+  const addWalkableGangway = (parent: THREE.Group, endZ: number, dirSign: 1 | -1) => {
     const gW = 1.76;
     const gH = 2.86;
-    const gD = 0.54;
-    const floorPlate = new THREE.Mesh(regGeo(new THREE.BoxGeometry(gW, 0.08, gD + 0.16)), steelGrateMat);
-    floorPlate.position.set(0, floorRelY - 0.03, zPos);
+    const ext = WEST_RAIL_INTER_CAR_GAP * 0.5 - 0.05; // 0.65m past car end
+    const bellowTuck = 0.08;
+    const gD = ext + bellowTuck;
+    const bellowZ = endZ + dirSign * (ext - bellowTuck) * 0.5;
+    const floorTuck = 0.16;
+    const floorD = ext + floorTuck;
+    const floorZ = endZ + dirSign * (ext - floorTuck) * 0.5;
+
+    const floorPlate = new THREE.Mesh(regGeo(new THREE.BoxGeometry(gW, 0.08, floorD)), steelGrateMat);
+    floorPlate.position.set(0, floorRelY - 0.035, floorZ);
     const roofBellow = new THREE.Mesh(regGeo(new THREE.BoxGeometry(gW + 0.36, 0.22, gD)), bellowsMat);
-    roofBellow.position.set(0, floorRelY + gH + 0.09, zPos);
-    parent.add(floorPlate, roofBellow);
+    roofBellow.position.set(0, floorRelY + gH + 0.09, bellowZ);
+    const interCoupler = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.36, 0.26, floorD)), bogieMat);
+    interCoupler.position.set(0, 0.62, floorZ);
+    parent.add(floorPlate, roofBellow, interCoupler);
     for (const sgn of [-1, 1] as const) {
       const wallBellow = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.20, gH + 0.08, gD)), bellowsMat);
-      wallBellow.position.set(sgn * (gW * 0.5 + 0.08), floorRelY + gH * 0.5, zPos);
+      wallBellow.position.set(sgn * (gW * 0.5 + 0.08), floorRelY + gH * 0.5, bellowZ);
       parent.add(wallBellow);
     }
   };
@@ -1572,7 +1585,7 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
 
     // 7. Rear Bulkhead Doorway + Sealed Roof End-Cap + Walkable Gangway Bellows
     addEndBulkheadWithDoorway(root, -len * 0.5 + 0.10, w - 0.22, wallH, locoRoofEndCapGeo, 2.82);
-    addWalkableGangway(root, -len * 0.5 - 0.06);
+    addWalkableGangway(root, -len * 0.5, -1);
 
     // 8. Streamlined Roofline Details: 6 radiator fan shrouds, 4 exhaust stacks & 3-chime brass horns
     const roofPeakY = floorRelY + wallH + LOCO_ROOF_RISE;
@@ -1802,8 +1815,8 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     // 5. Open Pass-Through End Bulkheads + Sealed Roof Arch End-Caps + Walkable Gangways at BOTH ends
     addEndBulkheadWithDoorway(root, len * 0.5 - 0.10, w - 0.22, wallH, coachRoofEndCapGeo, 2.82);
     addEndBulkheadWithDoorway(root, -len * 0.5 + 0.10, w - 0.22, wallH, coachRoofEndCapGeo, 2.82);
-    addWalkableGangway(root, len * 0.5 + 0.06);
-    addWalkableGangway(root, -len * 0.5 - 0.06);
+    addWalkableGangway(root, len * 0.5, 1);
+    addWalkableGangway(root, -len * 0.5, -1);
 
     addBogie(root, 11.5, false);
     addBogie(root, -11.5, false);
@@ -2071,7 +2084,7 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
 
     // 5. Front Pass-Through Bulkhead + Sealed Roof Arch End-Cap + Walkable Gangway (connects to Car 2 Lounge)
     addEndBulkheadWithDoorway(root, len * 0.5 - 0.10, w - 0.22, wallH, coachRoofEndCapGeo, 2.82);
-    addWalkableGangway(root, len * 0.5 + 0.06);
+    addWalkableGangway(root, len * 0.5, 1);
 
     addBogie(root, 11.5, false);
     addBogie(root, -11.5, false);
@@ -2534,7 +2547,11 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     let usedSlots = 0;
     // Fast lateral reject: if the player is more than 3 blocks (+ siding offset) east/west of the corridor, skip all trains
     if (trainsEnabled && Math.abs(focusPos.x - WEST_RAIL_X) <= MAX_TRAIN_RENDER_DIST + 8.0) {
-      const activeIds = findActiveWestRailTrainIds(elapsed, focusQ, MAX_TRAIN_RENDER_DIST + 75.0);
+      const activeIds = findActiveWestRailTrainIds(
+        elapsed,
+        focusQ,
+        MAX_TRAIN_RENDER_DIST + WEST_RAIL_CONSIST_HALF_LEN + 6.0
+      );
 
       for (let idx = 0; idx < activeIds.length && usedSlots < POOL_SIZE; idx++) {
         const id = activeIds[idx];
