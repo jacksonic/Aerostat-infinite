@@ -5708,14 +5708,19 @@ export class ExplorationEngine {
       this.westRail.update(elapsed, this.playerPos, _frustum);
     }
     const skiChaletSys = this.city.getSkiChaletSystem();
+    const surfaceLandmarkVisible =
+      !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4);
     skiChaletSys.update(
       delta,
       elapsed,
       this.playerPos,
       _frustum,
-      !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4),
+      surfaceLandmarkVisible,
       this.overcastAmount
     );
+    this.city
+      .getSalvageMarketSystem()
+      .update(delta, elapsed, this.playerPos, surfaceLandmarkVisible);
     this.streetcars.getActiveVehicleObstacles(this.vehicleObstacleScratch);
     this.city.getNearbyParkedCarObstacles(
       this.playerPos.x,

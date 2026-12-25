@@ -57,6 +57,12 @@ import {
   SubwayStationGenerator,
 } from './subwayStation';
 import { isPointInWestRailClearance } from './westRailNetwork';
+import {
+  SALVAGE_CLEAR_MAX_X,
+  SALVAGE_CLEAR_MAX_Z,
+  SALVAGE_CLEAR_MIN_X,
+  SALVAGE_CLEAR_MIN_Z,
+} from './salvageMarket';
 
 const _instDummy = new THREE.Object3D();
 
@@ -4297,6 +4303,15 @@ export function createZoneBlocksGenerator(
       if (isPointInWestRailClearance(wx, wz, pad)) return false;
       // Keep Ski Chalet base station, footpath & lower cable launch corridor completely clear
       if (wx >= -196.0 - pad && wx <= -124.0 + pad && wz >= -7075.0 - pad && wz <= -6960.0 + pad) {
+        return false;
+      }
+      // Keep Sector 80 Salvage Barn, wide market outbuildings & wrecking yards completely clear
+      if (
+        wx >= SALVAGE_CLEAR_MIN_X - pad &&
+        wx <= SALVAGE_CLEAR_MAX_X + pad &&
+        wz >= SALVAGE_CLEAR_MIN_Z - pad &&
+        wz <= SALVAGE_CLEAR_MAX_Z + pad
+      ) {
         return false;
       }
       // Keep vegetation off rising mountain cliffs while allowing occasional foothill boulders at the jagged toe

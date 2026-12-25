@@ -383,8 +383,10 @@ export function createWestRailTrackGenerator(
       }
 
       const sectorNum = Math.abs(bz);
+      const signTitle =
+        sectorNum === 80 ? 'SECTOR 80 · SALVAGE MARKET' : `SECTOR ${sectorNum} · SIDING`;
       const signMat = mats.createUnionSignMaterial(
-        `SECTOR ${sectorNum} · SIDING`,
+        signTitle,
         side === 'east' ? 'NORTHBOUND · SILVER ZEPHYR' : 'SOUTHBOUND · UNION WEST'
       );
       const signPlane = new THREE.Mesh(regTmp(new THREE.PlaneGeometry(4.2, 0.9)), signMat);

@@ -163,6 +163,14 @@ import {
   SkiChaletCableCarSystem,
   createSkiChaletCableCarSystem,
 } from './generators/skiChaletCableCar';
+import {
+  SALVAGE_CLEAR_MAX_X,
+  SALVAGE_CLEAR_MAX_Z,
+  SALVAGE_CLEAR_MIN_X,
+  SALVAGE_CLEAR_MIN_Z,
+  SalvageMarketSystem,
+  createSalvageMarketSystem,
+} from './generators/salvageMarket';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -254,6 +262,7 @@ export interface CityGenerator {
   } | null;
   getStreetcarNetwork: () => StreetcarNetwork;
   getSkiChaletSystem: () => SkiChaletCableCarSystem;
+  getSalvageMarketSystem: () => SalvageMarketSystem;
   getBlockAt: (x: number, z: number) => CityBlockRecord | undefined;
   findNearestHotelEntrance: (x: number, z: number) => THREE.Vector3 | null;
   findNearestSubwayEntrance: (
@@ -357,6 +366,10 @@ export function createCityGenerator(
   rootGroup.add(skiChalet.group);
   shadowVolumeRoot.add(skiChalet.shadowVolumeGroup);
 
+  const salvageMarket = createSalvageMarketSystem(mats, seed);
+  rootGroup.add(salvageMarket.group);
+  shadowVolumeRoot.add(salvageMarket.shadowVolumeGroup);
+
   const empireLandmark = createEmpireLandmarkSystem(mats);
   rootGroup.add(empireLandmark.group);
   rootGroup.add(botanicalGardens.lighthouseGroup);
@@ -404,6 +417,9 @@ export function createCityGenerator(
     for (let i = 0; i < skiChalet.surfaceOccluders.length; i++) {
       cachedSurfaceOccluders.push(skiChalet.surfaceOccluders[i]);
     }
+    for (let i = 0; i < salvageMarket.surfaceOccluders.length; i++) {
+      cachedSurfaceOccluders.push(salvageMarket.surfaceOccluders[i]);
+    }
     const blockOccStartMap = new Map<string, number>();
     for (const rec of activeBlocks.values()) {
       blockOccStartMap.set(rec.key, cachedSurfaceOccluders.length);
@@ -438,6 +454,9 @@ export function createCityGenerator(
     for (let i = 0; i < skiChalet.skyObstacles.length; i++) {
       cachedSkyObstacles.push(skiChalet.skyObstacles[i]);
     }
+    for (let i = 0; i < salvageMarket.skyObstacles.length; i++) {
+      cachedSkyObstacles.push(salvageMarket.skyObstacles[i]);
+    }
     for (let i = 0; i < empireLandmark.skyObstacles.length; i++) {
       cachedSkyObstacles.push(empireLandmark.skyObstacles[i]);
     }
@@ -446,6 +465,9 @@ export function createCityGenerator(
     }
     for (let i = 0; i < skiChalet.lightAnchors.length; i++) {
       cachedLightAnchors.push(skiChalet.lightAnchors[i]);
+    }
+    for (let i = 0; i < salvageMarket.lightAnchors.length; i++) {
+      cachedLightAnchors.push(salvageMarket.lightAnchors[i]);
     }
     const blockOccStartMap = rebuildSurfaceOccluders();
     for (const rec of activeBlocks.values()) {
@@ -1392,6 +1414,16 @@ export function createCityGenerator(
         considerBox(skiChalet.rainShelters[i]);
       }
     }
+    if (
+      px >= SALVAGE_CLEAR_MIN_X - 24.0 &&
+      px <= SALVAGE_CLEAR_MAX_X + 24.0 &&
+      pz >= SALVAGE_CLEAR_MIN_Z - 24.0 &&
+      pz <= SALVAGE_CLEAR_MAX_Z + 24.0
+    ) {
+      for (let i = 0; i < salvageMarket.rainShelters.length; i++) {
+        considerBox(salvageMarket.rainShelters[i]);
+      }
+    }
 
     const cbx = Math.round(px / GRID_STEP);
     const cbz = Math.round(pz / GRID_STEP);
@@ -1536,6 +1568,8 @@ export function createCityGenerator(
       titanicHarbor.interiorShadowVolumeMesh.visible = false;
       skiChalet.group.visible = false;
       skiChalet.shadowVolumeGroup.visible = false;
+      salvageMarket.group.visible = false;
+      salvageMarket.shadowVolumeGroup.visible = false;
       empireLandmark.update(false);
       botanicalGardens.updateLighthouse(elapsed, false, playerPos);
       lodRootGroup.visible = false;
@@ -2080,6 +2114,16 @@ export function createCityGenerator(
         out.push(skiChalet.colliders[i]);
       }
     }
+    if (
+      x >= SALVAGE_CLEAR_MIN_X - 8.0 &&
+      x <= SALVAGE_CLEAR_MAX_X + 8.0 &&
+      z >= SALVAGE_CLEAR_MIN_Z - 8.0 &&
+      z <= SALVAGE_CLEAR_MAX_Z + 8.0
+    ) {
+      for (let i = 0; i < salvageMarket.colliders.length; i++) {
+        out.push(salvageMarket.colliders[i]);
+      }
+    }
     return out;
   };
 
@@ -2088,6 +2132,17 @@ export function createCityGenerator(
       const chaletY = skiChalet.getGroundHeightAt(x, z, currentFootY);
       if (chaletY !== null) {
         return chaletY;
+      }
+    }
+    if (
+      x >= SALVAGE_CLEAR_MIN_X &&
+      x <= SALVAGE_CLEAR_MAX_X &&
+      z >= SALVAGE_CLEAR_MIN_Z &&
+      z <= SALVAGE_CLEAR_MAX_Z
+    ) {
+      const salvageY = salvageMarket.getGroundHeightAt(x, z, currentFootY);
+      if (salvageY !== null) {
+        return salvageY;
       }
     }
     const yardY = getGreenYardGroundHeightAt(x, z, currentFootY);
@@ -2988,6 +3043,16 @@ export function createCityGenerator(
         out.push(cl);
       }
     }
+    if (salvageMarket.isNearRegion()) {
+      for (let i = 0; i < salvageMarket.coneLights.length; i++) {
+        const cl = salvageMarket.coneLights[i];
+        if (cl.intensity <= 0.005) continue;
+        if (cl.origin.distanceToSquared(camPos) > maxDistSq) continue;
+        carSphereScratch.set(cl.origin, cl.range);
+        if (!frustum.intersectsSphere(carSphereScratch)) continue;
+        out.push(cl);
+      }
+    }
     if (out.length > 1) {
       out.sort(
         (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
@@ -3251,6 +3316,7 @@ export function createCityGenerator(
     getHotelLocationInfo,
     getStreetcarNetwork: () => streetcarNetwork,
     getSkiChaletSystem: () => skiChalet,
+    getSalvageMarketSystem: () => salvageMarket,
     getBlockAt,
     findNearestHotelEntrance,
     findNearestSubwayEntrance,
@@ -3277,6 +3343,7 @@ export function createCityGenerator(
       empireLandmark.dispose();
       titanicHarbor.dispose();
       skiChalet.dispose();
+      salvageMarket.dispose();
       builderCtx.dispose();
     },
   };
