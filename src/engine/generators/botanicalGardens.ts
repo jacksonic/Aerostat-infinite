@@ -122,7 +122,7 @@ function domeTrimYAtAlpha(alpha: number): number {
 const DOME_BEACON_Y = DOME_PEAK_Y - 0.35 + 2.4; // 51.60m — exact center of the existing cupola lantern core
 const LIGHTHOUSE_ROT_SPEED = (Math.PI * 2) / 14.0; // Full 360° sweep every 14 seconds
 const LIGHTHOUSE_DOWN_PITCH = 0.115; // ~6.6° downward tilt: clears cupola glass and sweeps city skyline & gardens
-const LIGHTHOUSE_BEAM_START = 1.35; // Starts at outer edge of the 1.4m-radius lantern core
+const LIGHTHOUSE_BEAM_START = 1.24; // Starts flush at the convex Fresnel projector lens face
 const LIGHTHOUSE_BEAM_LENGTH = 175.0; // Long volumetric lighthouse shaft across downtown Metropolis
 
 export interface BotanicalGardensGenerator {
@@ -2047,7 +2047,6 @@ export function createBotanicalGardensGenerator(
         const orbMesh = new THREE.Mesh(orbGeo, mats.agedBrass);
         orbMesh.position.set(toLX(0), cupTopY + 3.2, toLZ(0));
         bakeGroup.add(orbMesh);
-        addCyl(1.4, 1.4, 2.2, 10, 0, cupBaseY + 2.4, 0, mats.windowWarmLit);
         pushLightAnchor(lightAnchors, cx, cz, 0, toLX(0), cupBaseY + 2.4, toLZ(0), 0xffe2a3, 24, 52, 1.6, 0, false);
       }
     }
@@ -3061,15 +3060,197 @@ export function createBotanicalGardensGenerator(
     };
   }
 
-  // --- Sweeping Lighthouse Beam on the Existing Dome Cupola Beacon (light + behavior only, no geometry changes) ---
+  // --- Rotating Illuminated Lighthouse Projector Lens & Sweeping Beam on the Dome Cupola ---
+  const createFresnelLensTexture = (): THREE.CanvasTexture => {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const c = canvas.getContext('2d');
+    if (c) {
+      const half = size * 0.5;
+      const grad = c.createRadialGradient(half, half, 4, half, half, half);
+      grad.addColorStop(0.0, '#fffff6');
+      grad.addColorStop(0.24, '#fff7d4');
+      grad.addColorStop(0.55, '#ffe194');
+      grad.addColorStop(0.84, '#f0b95a');
+      grad.addColorStop(1.0, '#c2832e');
+      c.fillStyle = grad;
+      c.fillRect(0, 0, size, size);
+
+      // Concentric Fresnel dioptric prism grooves and specular highlights
+      const ringFracs = [0.22, 0.38, 0.54, 0.70, 0.85, 0.95];
+      for (let i = 0; i < ringFracs.length; i++) {
+        const r = ringFracs[i] * half;
+        c.beginPath();
+        c.arc(half, half, r, 0, Math.PI * 2);
+        c.strokeStyle = 'rgba(135, 86, 24, 0.42)';
+        c.lineWidth = 3.5;
+        c.stroke();
+
+        c.beginPath();
+        c.arc(half, half, Math.max(2, r - 3), 0, Math.PI * 2);
+        c.strokeStyle = 'rgba(255, 253, 238, 0.65)';
+        c.lineWidth = 2.0;
+        c.stroke();
+      }
+    }
+    const tex = regTex(new THREE.CanvasTexture(canvas));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  const fresnelLensTex = createFresnelLensTexture();
+  const projectorLensMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: fresnelLensTex,
+      emissiveMap: fresnelLensTex,
+      emissive: new THREE.Color(0xffe5a0),
+      emissiveIntensity: 2.8,
+      roughness: 0.14,
+      metalness: 0.08,
+      fog: false,
+    })
+  );
+
   const lighthouseGroup = new THREE.Group();
   lighthouseGroup.position.set(BOTANICAL_CENTER_X, DOME_BEACON_Y, BOTANICAL_CENTER_Z);
+
+  // Stationary pedestal seated solidly on the cupola base ring (y = -1.86 relative to DOME_BEACON_Y)
+  {
+    const pedBake = new THREE.Group();
+    const pedTmp: THREE.BufferGeometry[] = [];
+    const addPedMesh = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      px: number,
+      py: number,
+      pz: number
+    ) => {
+      pedTmp.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(px, py, pz);
+      pedBake.add(m);
+    };
+    addPedMesh(new THREE.CylinderGeometry(0.92, 1.24, 0.80, 16), whiteIronMat, 0, -1.52, 0);
+    addPedMesh(new THREE.CylinderGeometry(1.06, 1.06, 0.14, 20), mats.agedBrass, 0, -1.07, 0);
+    const pedParts = bakeGroupToParts(pedBake, regGeo);
+    for (let i = 0; i < pedParts.length; i++) {
+      const m = new THREE.Mesh(pedParts[i].geo, pedParts[i].mat);
+      m.receiveShadow = true;
+      lighthouseGroup.add(m);
+    }
+    for (let i = 0; i < pedTmp.length; i++) pedTmp[i].dispose();
+  }
 
   const lighthousePivot = new THREE.Group();
   lighthouseGroup.add(lighthousePivot);
 
+  // Rotating carriage, trunnion yoke, pitched drum housing, brass glare hood, & illuminated Fresnel bullseye lens
+  {
+    const projBake = new THREE.Group();
+    const projTmp: THREE.BufferGeometry[] = [];
+    const addPart = (
+      parent: THREE.Group,
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      px: number,
+      py: number,
+      pz: number,
+      rx = 0,
+      ry = 0,
+      rz = 0,
+      sx = 1,
+      sy = 1,
+      sz = 1
+    ) => {
+      projTmp.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(px, py, pz);
+      m.rotation.set(rx, ry, rz);
+      m.scale.set(sx, sy, sz);
+      parent.add(m);
+    };
+
+    // Turntable base carriage + twin trunnion yoke arms
+    addPart(projBake, new THREE.CylinderGeometry(1.36, 1.36, 0.14, 20), mats.streetcarPoleIron, 0, -0.94, 0);
+    for (const sgn of [-1, 1] as const) {
+      addPart(projBake, new THREE.BoxGeometry(0.18, 0.96, 0.34), mats.streetcarPoleIron, sgn * 1.28, -0.44, 0);
+      addPart(projBake, new THREE.BoxGeometry(0.16, 0.42, 0.24), mats.agedBrass, sgn * 1.14, -0.78, 0, 0, 0, sgn * 0.45);
+      addPart(projBake, new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12), mats.agedBrass, sgn * 1.38, 0, 0, 0, 0, Math.PI * 0.5);
+    }
+
+    // Pitched projector drum aligned identically with LIGHTHOUSE_DOWN_PITCH and the volumetric beam
+    const projectorHead = new THREE.Group();
+    projectorHead.rotation.x = LIGHTHOUSE_DOWN_PITCH;
+    projBake.add(projectorHead);
+
+    // Main cast-iron drum barrel, rear parabolic reflector dome, brass reinforcement bands & vent stack
+    addPart(projectorHead, new THREE.CylinderGeometry(1.12, 1.04, 1.80, 20), mats.streetcarPoleIron, 0, 0, 0.08, Math.PI * 0.5);
+    addPart(
+      projectorHead,
+      new THREE.SphereGeometry(1.04, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      mats.streetcarPoleIron,
+      0,
+      0,
+      -0.82,
+      -Math.PI * 0.5,
+      0,
+      0,
+      1,
+      0.52,
+      1
+    );
+    addPart(projectorHead, new THREE.CylinderGeometry(0.28, 0.34, 0.22, 12), mats.agedBrass, 0, 0, -1.38, Math.PI * 0.5);
+    addPart(projectorHead, new THREE.TorusGeometry(1.08, 0.065, 8, 24), mats.agedBrass, 0, 0, -0.52);
+    addPart(projectorHead, new THREE.TorusGeometry(1.12, 0.065, 8, 24), mats.agedBrass, 0, 0, 0.52);
+    addPart(projectorHead, new THREE.CylinderGeometry(0.22, 0.28, 0.42, 10), mats.agedBrass, 0, 1.18, -0.15);
+    addPart(projectorHead, new THREE.CylinderGeometry(0.36, 0.36, 0.06, 12), mats.agedBrass, 0, 1.42, -0.15);
+
+    // Stepped brass bezel & closed-profile flared front glare hood
+    addPart(projectorHead, new THREE.TorusGeometry(1.13, 0.11, 10, 24), mats.agedBrass, 0, 0, 1.00);
+    const hoodPts = [
+      new THREE.Vector2(1.15, 0.96),
+      new THREE.Vector2(1.22, 1.34),
+      new THREE.Vector2(1.14, 1.34),
+      new THREE.Vector2(1.06, 0.96),
+      new THREE.Vector2(1.15, 0.96),
+    ];
+    addPart(projectorHead, new THREE.LatheGeometry(hoodPts, 24), mats.agedBrass, 0, 0, 0, Math.PI * 0.5);
+
+    // Convex illuminated Fresnel bullseye projector lens with radial planar UVs facing +Z along the beam
+    const lensRadius = 1.06;
+    const lensThetaMax = Math.PI * 0.40;
+    const lensEdgeR = lensRadius * Math.sin(lensThetaMax);
+    const lensGeo = new THREE.SphereGeometry(lensRadius, 24, 12, 0, Math.PI * 2, 0, lensThetaMax);
+    const lensPos = lensGeo.getAttribute('position');
+    const lensUv = lensGeo.getAttribute('uv');
+    for (let i = 0; i < lensPos.count; i++) {
+      const u = 0.5 + lensPos.getX(i) / (2 * lensEdgeR);
+      const v = 0.5 + lensPos.getZ(i) / (2 * lensEdgeR);
+      lensUv.setXY(i, u, v);
+    }
+    lensUv.needsUpdate = true;
+    lensGeo.scale(1, 0.45, 1);
+    lensGeo.rotateX(Math.PI * 0.5);
+    addPart(projectorHead, lensGeo, projectorLensMat, 0, 0, 0.76);
+
+    // Concentric brass Fresnel prism retainer rings seated cleanly proud of the glowing lens face
+    addPart(projectorHead, new THREE.TorusGeometry(0.52, 0.024, 8, 24), mats.agedBrass, 0, 0, 1.19);
+    addPart(projectorHead, new THREE.TorusGeometry(0.84, 0.028, 8, 24), mats.agedBrass, 0, 0, 1.07);
+
+    const projParts = bakeGroupToParts(projBake, regGeo);
+    for (let i = 0; i < projParts.length; i++) {
+      const m = new THREE.Mesh(projParts[i].geo, projParts[i].mat);
+      m.receiveShadow = projParts[i].mat !== projectorLensMat;
+      lighthousePivot.add(m);
+    }
+    for (let i = 0; i < projTmp.length; i++) projTmp[i].dispose();
+  }
+
   const lighthouseBeamGeo = regGeo(
-    new THREE.CylinderGeometry(0.85, 20.0, LIGHTHOUSE_BEAM_LENGTH, 28, 12, true)
+    new THREE.CylinderGeometry(0.98, 20.0, LIGHTHOUSE_BEAM_LENGTH, 28, 12, true)
   );
   // CylinderGeometry uv.y=1 is at +Y (near tip) and uv.y=0 at -Y (far end).
   // Translate along -Y then rotate -Y -> +Z so the beam projects forward along +Z.
