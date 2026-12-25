@@ -231,12 +231,37 @@ export function getMountainHeightAt(seed: number, wx: number, wz: number): numbe
     totalH *= carveMask;
   }
 
-  // Keep the Cable Car Ground Station apron immediately west of Sector 100 flat at valley floor
-  const dxBase = Math.abs(wx - SKI_CHALET_BASE_X);
-  const dzBase = Math.abs(wz - SKI_CHALET_BASE_Z);
-  if (dxBase < 30.0 && dzBase < 26.0) {
-    const bMask = Math.max(smoothstep01((dxBase - 16.0) / 14.0), smoothstep01((dzBase - 14.0) / 12.0));
-    totalH *= bMask;
+  // Keep the Cable Car Ground Station apron & lower launch corridor carved and slightly lowered
+  // so swinging cable cars always clear the ground generously as they accelerate out of the station
+  const cDx = SKI_CHALET_UPPER_X - SKI_CHALET_BASE_X;
+  const cDz = SKI_CHALET_UPPER_Z - SKI_CHALET_BASE_Z;
+  const cLen = Math.hypot(cDx, cDz);
+  const cUx = cDx / cLen;
+  const cUz = cDz / cLen;
+  const cRx = -cUz;
+  const cRz = cUx;
+  const relX = wx - SKI_CHALET_BASE_X;
+  const relZ = wz - SKI_CHALET_BASE_Z;
+  const lineU = relX * cUx + relZ * cUz;
+  const lineR = Math.abs(relX * cRx + relZ * cRz);
+  if (lineU > -26.0 && lineU < 78.0 && lineR < 34.0) {
+    const uMask =
+      lineU < -14.0
+        ? smoothstep01((-14.0 - lineU) / 12.0)
+        : lineU > 38.0
+          ? smoothstep01((lineU - 38.0) / 40.0)
+          : 0.0;
+    const rMask = smoothstep01((lineR - 14.0) / 20.0);
+    const carveKeep = Math.max(uMask, rMask);
+    totalH *= carveKeep;
+
+    // Subtle graded valley depression (-0.95m) directly under the cable launch span (u in 8..44)
+    if (lineU > 4.0 && lineU < 52.0 && lineR < 18.0) {
+      const dipIn = smoothstep01((lineU - 4.0) / 8.0);
+      const dipOut = 1.0 - smoothstep01((lineU - 36.0) / 16.0);
+      const dipLat = 1.0 - smoothstep01((lineR - 9.0) / 9.0);
+      totalH -= 0.95 * dipIn * dipOut * dipLat;
+    }
   }
 
   // Smooth alpine shelf plateau directly beneath the Summit Ski Chalet & Upper Cable Car Station
@@ -394,14 +419,16 @@ export function createDistantMountainsSystem(
 ): DistantMountainsSystem {
   const group = new THREE.Group();
 
-  // Build radial sample rings: tight spacing across the front foothill & tunnel portal face,
+  // Build radial sample rings: tight spacing across the front foothill, bottom cableway trench & tunnel portal face,
   // widening smoothly across the towering alpine ridges out to the back slope.
-  const portalFloorRingIdx = 5;
-  const portalTopRingIdx = 6;
+  const portalFloorRingIdx = 7;
+  const portalTopRingIdx = 8;
   const rValues: number[] = [
     MOUNTAIN_START_RADIUS - 28, // Underground skirt so no gap ever shows at the toe
     MOUNTAIN_START_RADIUS,
+    7018,
     7035,
+    7052,
     7070,
     7104,
     7129.0, // Front floor ring just south of the stone tunnel portal face (z ≈ -7128.2)
@@ -488,9 +515,11 @@ export function createDistantMountainsSystem(
         if (ri === portalTopRingIdx && dxRail <= 9.5) {
           wy = Math.max(wy, 12.0);
         }
-        // Tuck flat floor inside the West Rail canyon slightly below 0 so ballast/apron never Z-fights
+        // Tuck flat floor inside the West Rail canyon & Base Station apron slightly below 0 so gravel/ballast never Z-fights
         if (wy < 0.05 && dxRail < 32.0 && wz > WEST_RAIL_TUNNEL_PORTAL_Z - 2.0) {
           wy = -0.22;
+        } else if (wy < 0.05 && wx >= -190.0 && wx <= -135.0 && wz > -7050.0) {
+          wy = Math.min(wy, -0.26);
         }
       }
 

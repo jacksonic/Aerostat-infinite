@@ -16,7 +16,9 @@ import {
   appendBoxToRaw,
   buildOccluderTemplate,
   buildStaticOccluderRecord,
+  buildStaticPerspectiveShadowVolumeGeometry,
   buildStaticShadowVolumeGeometry,
+  createClosedPrismOccluderTemplate,
   extrudePerspectiveIntoBuffer,
   extrudeTemplateIntoBuffer,
   sphereIntersectsCone,
@@ -38,15 +40,21 @@ import { applyBoxWorldUVs, bakeGroupToParts } from './shared';
  *
  * Situated immediately west of Silver Line Mountain Station (Sector 100 Siding, x = -105, z = -7000):
  * - Base Station on the flat valley gravel floor at (-158, 0, -7000), connected west from the
- *   Silver Zephyr West Platform by a lantern-lit alpine footpath.
+ *   Silver Zephyr West Platform by a lantern-lit alpine footpath, with a gently lowered launch
+ *   trench and rising launch rail ensuring generous ground clearance beneath swinging cabins.
  * - 4 steel lattice mountain support pylons carrying twin catenary haul cables up the western
- *   shoulder of the Northern Cordillera to the Summit Ski Chalet & Upper Station (~200-275m elev).
+ *   shoulder of the Northern Cordillera to the Summit Ski Chalet & Upper Station (~195-275m elev).
  * - 10 detachable-grip alpine cable cars circulating continuously around both station bullwheels:
  *   they decelerate cleanly to 0.85 m/s with doors wide open as they rotate around each station
  *   platform so players can easily walk in/out, then clamp onto the haul cable and accelerate back
  *   up to 11.5 m/s line speed.
  * - Real 2-axis damped pendulum dynamics swing each cabin fore-aft under launch/braking acceleration
  *   and side-to-side/fore-aft in alpine wind gusts high up the mountain slope.
+ * - Watertight static & dynamic stencil shadows across chalet, stations, pylons, pine trees, and
+ *   windowed cable cars, plus pre-baked shadowed ConeLightData interior/station fixtures at calm
+ *   33% atmospheric lighting levels.
+ * - Custom GLSL transparent flickering fireplace flames, rising GPU ember/spark/wisp particles,
+ *   and drifting stone-chimney woodsmoke.
  * - Strictly renders with standard city block fog and distance culling (<= 285m, `fog: true`,
  *   `applyDistanceFade`) — never bypasses fog from distant blocks.
  */
@@ -86,18 +94,21 @@ const CABIN_H = 2.32;
 const HANGER_LEN = 2.58;
 const CAR_DROP = CABIN_H + HANGER_LEN; // 4.90m from cable/rail pivot down to cabin floor
 
-const BASE_DECK_Y = 0.9;
-const BASE_CABLE_Y = BASE_DECK_Y + 0.04 + CAR_DROP; // 5.84m
+// Raised Base Station concourse & inclined launch portal for generous bottom ground clearance!
+const BASE_DECK_Y = 1.35;
+const BASE_CABLE_Y = BASE_DECK_Y + 0.04 + CAR_DROP; // 6.29m (cabin floor at 1.39m inside station)
+const BASE_PORTAL_RISE = 2.35; // Launch rail rises +2.35m from u=5.5 to u=23.5 -> cabin floor at 3.74m over lowered ground!
+const BASE_PORTAL_CABLE_Y = BASE_CABLE_Y + BASE_PORTAL_RISE; // 8.64m
 
 // Station curved boarding platform radii (outer wrap-around platform facing cabin's +localRight door)
-const R_PLAT_INNER = 4.86; // Clears 3.6 + 1.05 cabin width & rotating corners cleanly (~0.21m gap)
+const R_PLAT_INNER = 4.86;
 const R_PLAT_OUTER = 9.0;
 
 // Pendulum physics parameters
 const PENDULUM_OMEGA = Math.sqrt(9.81 / 2.65); // ~1.92 rad/s (3.27s natural swing period)
 const PENDULUM_ZETA = 0.16;
-const MAX_PITCH_RAD = 0.34; // ~19.5 deg
-const MAX_ROLL_RAD = 0.24; // ~13.7 deg
+const MAX_PITCH_RAD = 0.34;
+const MAX_ROLL_RAD = 0.24;
 
 // Chalet footprint in upper-station local (r, u) coordinates (relative to BASE bullwheel)
 const UPPER_U = LINE_HORIZ_LEN;
@@ -151,6 +162,7 @@ export interface SkiChaletCableCarSystem {
   colliders: CollisionBox[];
   skyObstacles: CollisionBox[];
   lightAnchors: LightAnchor[];
+  coneLights: ConeLightData[];
   surfaceOccluders: StaticOccluderRecord[];
   rainShelters: RainShelterBox[];
   chaletDeckY: number;
@@ -162,6 +174,7 @@ export interface SkiChaletCableCarSystem {
     visibleOnSurface: boolean,
     windBoost: number
   ) => void;
+  isNearRegion: () => boolean;
   hasVisibleCars: () => boolean;
   getGroundHeightAt: (x: number, z: number, currentFootY: number) => number | null;
   isOnWalkableMountainStructure: (x: number, z: number) => boolean;
@@ -204,10 +217,10 @@ interface LoopSample {
   fwdR: number;
   fwdY: number;
   speed: number;
-  accel: number; // dv/dt along travel direction
-  centrifugal: number; // v^2 / R signed (+ pushes cabin toward +localRight outward on CCW bullwheel)
+  accel: number;
+  centrifugal: number;
   doorOpen: number;
-  exposure: number; // 0 inside stations, 1 high on exposed mountain slope
+  exposure: number;
   inStation: 'base' | 'upper' | null;
   isUphill: boolean;
   pylonBump: number;
@@ -215,9 +228,9 @@ interface LoopSample {
 
 interface CableCarEntity {
   carIdx: number;
-  pivotGroup: THREE.Group; // Positioned at grip/cable point, rotated to horizontal travel yaw
-  swingGroup: THREE.Group; // Child of pivotGroup, tilted by 2-axis pendulum (pitch + roll)
-  cabinGroup: THREE.Group; // Child of swingGroup, centered at cabin floor (0, -CAR_DROP, 0)
+  pivotGroup: THREE.Group;
+  swingGroup: THREE.Group;
+  cabinGroup: THREE.Group;
   doorLeft: THREE.Mesh;
   doorRight: THREE.Mesh;
   pitchRad: number;
@@ -273,10 +286,6 @@ function makeLineObbCollider(
 ): CollisionBox {
   const p = { x: 0, z: 0 };
   lineToWorldXZ(rCenter, uCenter, p);
-  // World-space OBB matching localToWorld: local +X = (cos, -sin) = (LINE_RX, LINE_RZ)
-  // For collidesXZ: lu = dx * cos - dz * sin, lv = dx * sin + dz * cos
-  // We want lu = dx * LINE_RX + dz * LINE_RZ => cos = LINE_RX, sin = -LINE_RZ
-  // Check lv = dx * (-LINE_RZ) + dz * LINE_RX = dx * (-LINE_UX) + dz * (-LINE_UZ) = -u!
   const cosA = LINE_RX;
   const sinA = -LINE_RZ;
   const ax = Math.abs(cosA) * hr + Math.abs(sinA) * hu;
@@ -304,16 +313,29 @@ function smoothstep01(t: number): number {
   return c * c * (3 - 2 * c);
 }
 
-/** Build a compact, strictly watertight CCW outward occluder template for a cable car cabin + hanger. */
+/**
+ * Builds a strictly watertight CCW-outward occluder template for a cable car cabin WITH open
+ * panoramic window cutouts so moonlight and station spotlights cast window-frame shadows cleanly!
+ */
 function createCableCarOccluderTemplate(): OccluderTemplate {
   const positions: number[] = [];
   const indices: number[] = [];
-  // Cabin body box centered at (0, 1.16, 0) in cabinGroup local space (floor = 0, roof = 2.32)
-  appendBoxToRaw(positions, indices, CABIN_W, CABIN_H, CABIN_LEN, 0, CABIN_H * 0.5, 0);
-  // Roof cap
-  appendBoxToRaw(positions, indices, CABIN_W * 0.86, 0.22, CABIN_LEN * 0.88, 0, CABIN_H + 0.11, 0);
-  // Vertical hanger mast
-  appendBoxToRaw(positions, indices, 0.22, HANGER_LEN, 0.28, 0, CABIN_H + HANGER_LEN * 0.5, 0);
+  // Lower wainscot cabin hull (0..1.02m)
+  appendBoxToRaw(positions, indices, CABIN_W, 1.02, CABIN_LEN, 0, 0.51, 0);
+  // Roof deck + crown cap (2.08..2.46m)
+  appendBoxToRaw(positions, indices, CABIN_W + 0.06, 0.24, CABIN_LEN + 0.06, 0, CABIN_H - 0.06, 0);
+  appendBoxToRaw(positions, indices, CABIN_W * 0.72, 0.14, CABIN_LEN * 0.78, 0, CABIN_H + 0.11, 0);
+  // Four corner structural mullions framing the open panoramic windows
+  const mx = CABIN_HALF_W - 0.07;
+  const mz = CABIN_HALF_LEN - 0.07;
+  for (const sx of [-1, 1] as const) {
+    for (const sz of [-1, 1] as const) {
+      appendBoxToRaw(positions, indices, 0.14, 1.16, 0.14, sx * mx, 1.56, sz * mz);
+    }
+  }
+  // Vertical hanger mast + yoke
+  appendBoxToRaw(positions, indices, 0.18, HANGER_LEN, 0.22, 0, CABIN_H + HANGER_LEN * 0.5, 0);
+  appendBoxToRaw(positions, indices, 0.24, 0.24, 0.92, 0, CABIN_H + 0.14, 0);
   return buildOccluderTemplate(positions, indices);
 }
 
@@ -333,7 +355,6 @@ function createAlpineTimberMaterial(
   ctx.fillStyle = `#${base.getHexString()}`;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Horizontal log / timber plank seams + subtle wood grain
   const plankCount = 8;
   const plankH = 256 / plankCount;
   for (let i = 0; i < plankCount; i++) {
@@ -342,14 +363,19 @@ function createAlpineTimberMaterial(
     ctx.fillStyle = `rgb(${Math.round(base.r * 255 * shade)},${Math.round(base.g * 255 * shade)},${Math.round(base.b * 255 * shade)})`;
     ctx.fillRect(0, y0, 256, plankH);
 
-    // Subtle wood streaks
-    ctx.fillStyle = `rgba(${Math.round(grain.r * 255)},${Math.round(grain.g * 255)},${Math.round(grain.b * 255)},0.28)`;
-    for (let s = 0; s < 5; s++) {
-      const sy = y0 + 4 + ((s * 7 + i * 3) % Math.max(4, Math.floor(plankH - 7)));
+    ctx.fillStyle = `rgba(${Math.round(grain.r * 255)},${Math.round(grain.g * 255)},${Math.round(grain.b * 255)},0.30)`;
+    for (let s = 0; s < 6; s++) {
+      const sy = y0 + 3 + ((s * 7 + i * 3) % Math.max(4, Math.floor(plankH - 6)));
       ctx.fillRect(0, sy, 256, 1.5);
     }
-    // Dark bevel shadow between horizontal logs/planks
-    ctx.fillStyle = 'rgba(14, 9, 6, 0.52)';
+    // Wood knots on alternating planks
+    if (i % 2 === 0) {
+      ctx.fillStyle = `rgba(${Math.round(grain.r * 190)},${Math.round(grain.g * 190)},${Math.round(grain.b * 190)},0.45)`;
+      ctx.beginPath();
+      ctx.ellipse(42 + ((i * 67) % 180), y0 + plankH * 0.52, 7, 3.2, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(14, 9, 6, 0.54)';
     ctx.fillRect(0, y0, 256, 2.5);
     ctx.fillStyle = 'rgba(255, 232, 200, 0.08)';
     ctx.fillRect(0, y0 + 2.5, 256, 1.5);
@@ -403,6 +429,314 @@ function createAlpineSnowMaterial(mats: MaterialLibrary): THREE.MeshStandardMate
   return mat;
 }
 
+/** Create a woven alpine hearth rug texture with Nordic geometric border. */
+function createAlpineRugMaterial(mats: MaterialLibrary): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#6c1f24';
+  ctx.fillRect(0, 0, 256, 160);
+  // Cream & gold outer Nordic border
+  ctx.strokeStyle = '#d6c29a';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(12, 12, 232, 136);
+  ctx.strokeStyle = '#253932';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(22, 22, 212, 116);
+  // Diamond alpine motifs down center
+  ctx.fillStyle = '#c89b54';
+  for (let i = 0; i < 5; i++) {
+    const cx = 48 + i * 40;
+    const cy = 80;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 22);
+    ctx.lineTo(cx + 15, cy);
+    ctx.lineTo(cx, cy + 22);
+    ctx.lineTo(cx - 15, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#1f2b29';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 10);
+    ctx.lineTo(cx + 7, cy);
+    ctx.lineTo(cx, cy + 10);
+    ctx.lineTo(cx - 7, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#c89b54';
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: 0.94,
+    metalness: 0.02,
+    fog: true,
+  });
+  mats.applyDistanceFade(mat);
+  return mat;
+}
+
+/** Create a vintage 1930s Metropolis Alpine travel poster texture. */
+function createAlpinePosterMaterial(
+  mats: MaterialLibrary,
+  variant: 0 | 1
+): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 240;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, 240);
+  if (variant === 0) {
+    grad.addColorStop(0, '#162844');
+    grad.addColorStop(0.55, '#3b5f82');
+    grad.addColorStop(1, '#d8c9a8');
+  } else {
+    grad.addColorStop(0, '#2a1d32');
+    grad.addColorStop(0.55, '#8c4c38');
+    grad.addColorStop(1, '#e0d2b8');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 160, 240);
+  // Stylized Art Deco snow peaks
+  ctx.fillStyle = '#e8eef5';
+  ctx.beginPath();
+  ctx.moveTo(8, 178);
+  ctx.lineTo(62, 74);
+  ctx.lineTo(106, 140);
+  ctx.lineTo(132, 92);
+  ctx.lineTo(154, 178);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#2e4156';
+  ctx.beginPath();
+  ctx.moveTo(62, 74);
+  ctx.lineTo(84, 178);
+  ctx.lineTo(106, 140);
+  ctx.closePath();
+  ctx.fill();
+  // Caption bar
+  ctx.fillStyle = '#181412';
+  ctx.fillRect(10, 182, 140, 48);
+  ctx.fillStyle = '#e5c994';
+  ctx.font = 'bold 14px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(variant === 0 ? 'NORDIC RIDGE' : 'ALPINE CABLEWAY', 80, 203);
+  ctx.font = '10px Georgia, serif';
+  ctx.fillStyle = '#c8b48c';
+  ctx.fillText('METROPOLIS · WINTER', 80, 220);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: 0.72,
+    metalness: 0.05,
+    fog: true,
+  });
+  mats.applyDistanceFade(mat);
+  return mat;
+}
+
+/** Create a vintage enamel car-number plaque material ("01".."10"). */
+function createCarNumberPlaqueMat(mats: MaterialLibrary, num: number): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 96;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#1b1714';
+  ctx.fillRect(0, 0, 96, 64);
+  ctx.strokeStyle = '#d4a652';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 88, 56);
+  ctx.fillStyle = '#f2e4c6';
+  ctx.font = 'bold 34px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(num).padStart(2, '0'), 48, 34);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: 0.42,
+    metalness: 0.25,
+    fog: true,
+  });
+  mats.applyDistanceFade(mat);
+  return mat;
+}
+
+/** Detailed transparent flickering fireplace flame ShaderMaterial (layered turbulent tongues). */
+const FLAME_VERT = /* glsl */ `
+uniform float uTime;
+attribute float aPhase;
+varying vec2 vUv;
+varying float vPhase;
+
+void main() {
+  vUv = uv;
+  vPhase = aPhase;
+  vec3 pos = position;
+  // Organic gentle swaying & flame tip flutter increasing with height
+  float h = clamp(uv.y, 0.0, 1.0);
+  float swayX = sin(uTime * 5.2 + aPhase * 6.2831 + h * 4.2) * 0.065 * h * h;
+  float swayZ = cos(uTime * 4.4 + aPhase * 4.17 + h * 3.6) * 0.055 * h * h;
+  pos.x += swayX;
+  pos.z += swayZ;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+}
+`;
+
+const FLAME_FRAG = /* glsl */ `
+uniform float uTime;
+varying vec2 vUv;
+varying float vPhase;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.53);
+  return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.54;
+  mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+  for (int i = 0; i < 4; i++) {
+    v += a * vnoise(p);
+    p = rot * p * 2.12 + vec2(7.3, -4.1);
+    a *= 0.48;
+  }
+  return v;
+}
+
+void main() {
+  vec2 uv = vUv;
+  float cx = (uv.x - 0.5) * 2.0;
+  float y = uv.y;
+
+  // Upward advecting multi-octave turbulent flame noise
+  float t = uTime * 2.35 + vPhase * 11.7;
+  float n1 = fbm(vec2(cx * 2.1 + vPhase * 5.3, y * 3.1 - t));
+  float n2 = fbm(vec2(cx * 4.4 - vPhase * 3.1, y * 6.0 - t * 1.65));
+  float turb = n1 * 0.68 + n2 * 0.32;
+
+  // Teardrop tapered flame silhouette distorted into licking tongues
+  float taper = mix(0.95, 0.14, pow(y, 0.72));
+  float dx = cx + (turb - 0.5) * (0.48 + 0.52 * y);
+  float radial = abs(dx) / max(0.08, taper);
+
+  // Eroded flickering tips near top + soft ignition fade at base
+  float tipMask = 1.0 - smoothstep(0.32, 1.0, y + (0.48 - turb) * 0.58);
+  float baseMask = smoothstep(0.0, 0.13, y);
+  float body = (1.0 - smoothstep(0.18, 1.0, radial)) * tipMask * baseMask;
+  float flameDensity = clamp(body * (0.72 + turb * 0.68), 0.0, 1.0);
+
+  if (flameDensity < 0.025) discard;
+
+  // Physically inspired blackbody gradient: white-yellow inner core -> amber -> deep crimson-orange edge
+  float core = clamp((1.0 - radial * 1.15) * (1.0 - y * 1.18) * (0.65 + n2 * 0.5), 0.0, 1.0);
+  vec3 outerCol = vec3(0.92, 0.22, 0.03);
+  vec3 midCol = vec3(1.0, 0.56, 0.10);
+  vec3 innerCol = vec3(1.0, 0.93, 0.68);
+  vec3 col = mix(outerCol, midCol, smoothstep(0.08, 0.58, flameDensity));
+  col = mix(col, innerCol, smoothstep(0.22, 0.85, core));
+
+  // Subtle transparency so layered flame sheets blend organically without blowing out the hearth
+  float alpha = flameDensity * mix(0.76, 0.42, y);
+  gl_FragColor = vec4(col * (0.85 + core * 0.55), alpha);
+}
+`;
+
+/** GPU particle fire/ember/wisp/smoke ShaderMaterial (zero CPU per-frame vertex updates!). */
+const FIRE_PARTICLE_VERT = /* glsl */ `
+uniform float uTime;
+uniform float uPointScale;
+attribute vec3 aVel;
+attribute vec4 aMeta; // x = life, y = phase, z = baseSize, w = kind (0=wisp, 1=ember, 2=hearthSmoke, 3=chimneySmoke)
+varying float vAge;
+varying float vKind;
+varying float vSeed;
+
+void main() {
+  float life = max(0.25, aMeta.x);
+  float phase = aMeta.y;
+  float age = fract((uTime / life) + phase);
+  float t = age * life;
+  float kind = aMeta.w;
+
+  vec3 pos = position + aVel * t;
+  // Swirling convective curl as particles ascend
+  float swirlAmp = kind > 2.5 ? 0.52 * age : (kind > 0.5 ? 0.14 : 0.08) * age;
+  float freq = kind > 2.5 ? 1.6 : 4.8;
+  pos.x += sin(uTime * freq + phase * 31.4 + age * 7.5) * swirlAmp;
+  pos.z += cos(uTime * (freq * 0.87) + phase * 23.7 + age * 6.8) * swirlAmp;
+  // Gentle upward buoyancy acceleration
+  pos.y += (kind > 2.5 ? 0.45 : 0.24) * t * t;
+
+  vAge = age;
+  vKind = kind;
+  vSeed = phase;
+
+  vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+  float sizeMul = kind > 2.5
+    ? mix(0.6, 2.35, age)
+    : (kind > 1.5 ? mix(0.7, 1.75, age) : (kind > 0.5 ? mix(1.0, 0.35, age) : mix(1.15, 0.45, age)));
+  gl_PointSize = clamp((aMeta.z * sizeMul * uPointScale) / max(0.6, -mvPos.z), 1.5, 48.0);
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const FIRE_PARTICLE_FRAG = /* glsl */ `
+uniform float uTime;
+varying float vAge;
+varying float vKind;
+varying float vSeed;
+
+void main() {
+  vec2 c = gl_PointCoord - 0.5;
+  float r2 = dot(c, c) * 4.0;
+  if (r2 >= 1.0) discard;
+  float soft = pow(1.0 - r2, vKind > 0.5 && vKind < 1.5 ? 2.4 : 1.7);
+  float fadeIn = smoothstep(0.0, 0.14, vAge);
+  float fadeOut = 1.0 - smoothstep(0.45, 1.0, vAge);
+
+  if (vKind < 0.5) {
+    // Translucent golden-orange flame wisp
+    vec3 col = mix(vec3(1.0, 0.78, 0.32), vec3(0.95, 0.26, 0.04), vAge);
+    float a = soft * fadeIn * fadeOut * 0.48;
+    gl_FragColor = vec4(col, a);
+  } else if (vKind < 1.5) {
+    // Glowing rising ember / spark with twinkle
+    float twinkle = 0.65 + 0.35 * sin(uTime * 19.0 + vSeed * 87.3);
+    vec3 col = mix(vec3(1.0, 0.92, 0.58), vec3(1.0, 0.36, 0.06), smoothstep(0.1, 0.9, vAge));
+    float a = soft * fadeIn * fadeOut * twinkle * 0.92;
+    gl_FragColor = vec4(col * 1.25, a);
+  } else {
+    // Soft translucent hearth / chimney woodsmoke curl
+    float isChimney = step(2.5, vKind);
+    vec3 col = mix(vec3(0.32, 0.28, 0.26), vec3(0.42, 0.46, 0.52), isChimney);
+    float a = soft * fadeIn * fadeOut * mix(0.22, 0.16, isChimney);
+    gl_FragColor = vec4(col, a);
+  }
+}
+`;
+
 export function createSkiChaletCableCarSystem(
   mats: MaterialLibrary,
   seed: number
@@ -421,6 +755,14 @@ export function createSkiChaletCableCarSystem(
     return m;
   };
 
+  // Shared placeholder material for Z-Fail stencil shadow volumes (matches shared.ts & titanic.ts)
+  const shadowPlaceholderMat = regMat(
+    new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: false,
+    })
+  );
+
   const makeStdMat = (params: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => {
     const m = new THREE.MeshStandardMaterial({ ...params, fog: true });
     mats.applyDistanceFade(m);
@@ -432,7 +774,11 @@ export function createSkiChaletCableCarSystem(
   const darkTimberMat = regMat(createAlpineTimberMaterial(mats, 0x3c2516, 0x1d110a, 0.86));
   const deckPlankMat = regMat(createAlpineTimberMaterial(mats, 0x7e583b, 0x472d1b, 0.88));
   const floorOakMat = regMat(createAlpineTimberMaterial(mats, 0x8b5f3a, 0x52341c, 0.72));
+  const carvedTrimMat = regMat(createAlpineTimberMaterial(mats, 0x9b714a, 0x5d3d22, 0.78));
   const snowMat = regMat(createAlpineSnowMaterial(mats));
+  const hearthRugMat = regMat(createAlpineRugMaterial(mats));
+  const posterMatA = regMat(createAlpinePosterMaterial(mats, 0));
+  const posterMatB = regMat(createAlpinePosterMaterial(mats, 1));
 
   const fieldStoneMat = makeStdMat({
     color: 0x6c7278,
@@ -442,10 +788,21 @@ export function createSkiChaletCableCarSystem(
     roughness: 0.92,
     metalness: 0.06,
   });
+  const sootStoneMat = makeStdMat({
+    color: 0x2a2a2d,
+    map: mats.rubbleStone.map,
+    roughness: 0.96,
+    metalness: 0.04,
+  });
   const pylonSteelMat = makeStdMat({
     color: 0x3d4650,
     roughness: 0.52,
     metalness: 0.68,
+  });
+  const forgedIronMat = makeStdMat({
+    color: 0x202327,
+    roughness: 0.48,
+    metalness: 0.82,
   });
   const bullwheelSteelMat = makeStdMat({
     color: 0x7b2528,
@@ -479,53 +836,77 @@ export function createSkiChaletCableCarSystem(
     transparent: true,
     opacity: 0.32,
   });
+  // Reduced to 33% atmospheric warmth for chalet, station, and cable car fixtures!
   const warmLampMat = makeStdMat({
-    color: 0xffe4b0,
-    emissive: 0xffb85c,
-    emissiveIntensity: 1.55,
-    roughness: 0.3,
+    color: 0xe6c894,
+    emissive: 0xffb252,
+    emissiveIntensity: 0.52,
+    roughness: 0.35,
     metalness: 0.05,
   });
   const beaconAmberMat = makeStdMat({
-    color: 0xffaa44,
+    color: 0xe89c3a,
     emissive: 0xff7718,
-    emissiveIntensity: 1.8,
+    emissiveIntensity: 0.65,
     roughness: 0.3,
     metalness: 0.05,
   });
-  const fireEmberMat = makeStdMat({
-    color: 0xff6b22,
-    emissive: 0xff4c08,
-    emissiveIntensity: 2.2,
-    roughness: 0.55,
-    metalness: 0.0,
-  });
-  const fireFlameMat = makeStdMat({
-    color: 0xffcc55,
-    emissive: 0xff9424,
-    emissiveIntensity: 2.4,
-    roughness: 0.35,
-    metalness: 0.0,
-  });
-  const hearthRugMat = makeStdMat({
-    color: 0x7b2126,
+  const charredLogMat = makeStdMat({
+    color: 0x1e1612,
+    emissive: 0x6b1804,
+    emissiveIntensity: 0.42,
     roughness: 0.94,
     metalness: 0.02,
+  });
+  const emberBedMat = makeStdMat({
+    color: 0x3b1208,
+    emissive: 0xff4206,
+    emissiveIntensity: 1.35,
+    roughness: 0.82,
+    metalness: 0.0,
   });
   const pineFoliageMat = makeStdMat({
     color: 0x1d3b2c,
     roughness: 0.9,
     metalness: 0.02,
   });
+  const shutterGreenMat = makeStdMat({
+    color: 0x264436,
+    roughness: 0.78,
+    metalness: 0.04,
+  });
+  const cushionCrimsonMat = makeStdMat({
+    color: 0x762228,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
   const skiRedMat = makeStdMat({ color: 0xa62626, roughness: 0.38, metalness: 0.15 });
   const skiBlueMat = makeStdMat({ color: 0x264c7d, roughness: 0.38, metalness: 0.15 });
   const skiGoldMat = makeStdMat({ color: 0xc28f2e, roughness: 0.38, metalness: 0.18 });
+  const safetyYellowMat = makeStdMat({ color: 0xc79e2c, roughness: 0.7, metalness: 0.06 });
   const chaletGlassMat = makeStdMat({
     color: 0x9fc2db,
     roughness: 0.15,
     metalness: 0.1,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.26,
+  });
+  const icicleGlassMat = makeStdMat({
+    color: 0xd8eeff,
+    roughness: 0.1,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.58,
+  });
+  const bottleGreenMat = makeStdMat({
+    color: 0x245534,
+    roughness: 0.18,
+    metalness: 0.12,
+  });
+  const bottleAmberMat = makeStdMat({
+    color: 0x8a4b16,
+    roughness: 0.18,
+    metalness: 0.12,
   });
   const walkwayStoneMat = makeStdMat({
     color: 0x7a766d,
@@ -536,13 +917,13 @@ export function createSkiChaletCableCarSystem(
     metalness: 0.03,
   });
 
-  // Compute deterministic Summit Chalet elevation & pylon heights with guaranteed terrain clearance
+  // Compute deterministic Summit Chalet elevation & pylon heights with strict ground clearance
   const chaletDeckY = getSkiChaletTerraceY(seed);
   const upperCableY = chaletDeckY + 0.04 + CAR_DROP;
   const elevFeet = Math.round(chaletDeckY * 3.28084);
 
   // Support node positions along uphill axis u:
-  // [0]=Base Portal, [1..4]=Mountain Pylons 1..4, [5]=Upper Portal
+  // [0]=Base Portal (elevated +2.35m above bullwheel for generous launch ground clearance!), [1..4]=Pylons 1..4, [5]=Upper Portal
   const nodeUs = [PORTAL_U_BASE, 98.0, 188.0, 282.0, 368.0, PORTAL_U_UPPER];
   const nodeGroundYs: number[] = nodeUs.map((u) => {
     const pE = { x: 0, z: 0 };
@@ -552,52 +933,71 @@ export function createSkiChaletCableCarSystem(
     return Math.max(getMountainHeightAt(seed, pE.x, pE.z), getMountainHeightAt(seed, pW.x, pW.z));
   });
   const nodeCableYs: number[] = nodeUs.map((u, idx) => {
-    if (idx === 0) return BASE_CABLE_Y;
+    if (idx === 0) return BASE_PORTAL_CABLE_Y;
     if (idx === nodeUs.length - 1) return upperCableY;
     const t = (u - PORTAL_U_BASE) / (PORTAL_U_UPPER - PORTAL_U_BASE);
-    const chordY = THREE.MathUtils.lerp(BASE_CABLE_Y, upperCableY, t);
-    return Math.max(nodeGroundYs[idx] + 19.0, chordY + 5.0);
+    const chordY = THREE.MathUtils.lerp(BASE_PORTAL_CABLE_Y, upperCableY, t);
+    return Math.max(nodeGroundYs[idx] + 20.0, chordY + 6.5);
   });
 
-  // Compute catenary sag per span and automatically lift interior pylons if any span approaches terrain
+  // Compute catenary sag per span and automatically lift interior pylons so every span keeps >= 5.0m daylight under swinging cabins!
   const spanSags: number[] = [];
   for (let i = 0; i < nodeUs.length - 1; i++) {
-    spanSags.push((nodeUs[i + 1] - nodeUs[i]) * 0.024);
+    spanSags.push((nodeUs[i + 1] - nodeUs[i]) * 0.021);
   }
-  for (let iter = 0; iter < 3; iter++) {
+  for (let iter = 0; iter < 4; iter++) {
     for (let i = 0; i < nodeUs.length - 1; i++) {
       const u0 = nodeUs[i];
       const u1 = nodeUs[i + 1];
       const sag = spanSags[i];
-      for (let s = 1; s <= 7; s++) {
-        const frac = s / 8;
+      const sampleSteps = i === 0 ? 16 : 10;
+      for (let s = 1; s < sampleSteps; s++) {
+        const frac = s / sampleSteps;
         const u = THREE.MathUtils.lerp(u0, u1, frac);
-        const cableY = THREE.MathUtils.lerp(nodeCableYs[i], nodeCableYs[i + 1], frac) - 4 * sag * frac * (1 - frac);
+        const cableY =
+          THREE.MathUtils.lerp(nodeCableYs[i], nodeCableYs[i + 1], frac) - 4 * sag * frac * (1 - frac);
         const pE = { x: 0, z: 0 };
         const pW = { x: 0, z: 0 };
         lineToWorldXZ(R_WHEEL, u, pE);
         lineToWorldXZ(-R_WHEEL, u, pW);
-        const gY = Math.max(getMountainHeightAt(seed, pE.x, pE.z), getMountainHeightAt(seed, pW.x, pW.z));
-        const minClear = gY + 11.5;
+        // Include valley gravel floor y = 0.0 in the lower approach zone so clearance holds above BOTH valley floor & mountain slope!
+        const valleyFloor = u < 45.0 ? 0.0 : -10.0;
+        const gY = Math.max(
+          valleyFloor,
+          getMountainHeightAt(seed, pE.x, pE.z),
+          getMountainHeightAt(seed, pW.x, pW.z)
+        );
+        const minClear = gY + CAR_DROP + 5.0; // >= 5.0m clear air beneath cabin floor!
         if (cableY < minClear) {
           const deficit = minClear - cableY;
           if (i > 0 && i + 1 < nodeUs.length - 1) {
             nodeCableYs[i] += deficit * (1 - frac + 0.25);
             nodeCableYs[i + 1] += deficit * (frac + 0.25);
           } else if (i === 0) {
-            nodeCableYs[1] += deficit / Math.max(0.25, frac);
+            nodeCableYs[1] += deficit / Math.max(0.22, frac);
           } else {
-            nodeCableYs[i] += deficit / Math.max(0.25, 1 - frac);
+            nodeCableYs[i] += deficit / Math.max(0.22, 1 - frac);
           }
         }
       }
     }
   }
 
-  /** Evaluates the exact catenary cable elevation & slope dy/du for u in [0, LINE_HORIZ_LEN]. */
+  /** Evaluates the exact launch rail & catenary cable elevation + slope dy/du for u in [0, LINE_HORIZ_LEN]. */
   const evalCableProfile = (u: number): { y: number; dydU: number; nearPylonBump: number } => {
-    if (u <= PORTAL_U_BASE) {
+    if (u <= ST_STRAIGHT) {
       return { y: BASE_CABLE_Y, dydU: 0, nearPylonBump: 0 };
+    }
+    if (u < PORTAL_U_BASE) {
+      // Smooth C1 cubic launch incline from BASE_CABLE_Y (u=5.5) up to BASE_PORTAL_CABLE_Y (u=23.5)
+      const f = THREE.MathUtils.clamp((u - ST_STRAIGHT) / ACCEL_LEN, 0, 1);
+      const s = f * f * (3 - 2 * f);
+      const dsDf = 6 * f * (1 - f);
+      return {
+        y: BASE_CABLE_Y + BASE_PORTAL_RISE * s,
+        dydU: (BASE_PORTAL_RISE * dsDf) / ACCEL_LEN,
+        nearPylonBump: 0,
+      };
     }
     if (u >= PORTAL_U_UPPER) {
       return { y: upperCableY, dydU: 0, nearPylonBump: 0 };
@@ -614,7 +1014,6 @@ export function createSkiChaletCableCarSystem(
     const y = y0 + (y1 - y0) * f - 4 * sag * f * (1 - f);
     const dydU = (y1 - y0) / span - (4 * sag * (1 - 2 * f)) / span;
 
-    // Gentle roller bump as the grip carriage rolls across each support pylon sheave battery
     let bump = 0;
     for (let k = 1; k <= 4; k++) {
       const d = u - nodeUs[k];
@@ -628,21 +1027,6 @@ export function createSkiChaletCableCarSystem(
   // =========================================================================
   // Closed-Loop Path Parameterization & Exact Time-to-Arc-Length Table
   // =========================================================================
-  // 8 ordered segments forming a smooth CCW loop around Base & Upper bullwheels:
-  //   0: Base bullwheel semicircle (length pi * R_WHEEL)   [slow V_STATION]
-  //   1: Base east slow apron      (u: 0 -> ST_STRAIGHT)   [slow V_STATION]
-  //   2: Base launch accel chute   (u: ST -> PORTAL_BASE)  [ramp V_STATION -> V_LINE]
-  //   3: Uphill mountain cable     (u: PORTAL_BASE -> UPPER)[cruise V_LINE]
-  //   4: Upper arrival decel chute (u: PORTAL_UP -> L-ST)  [ramp V_LINE -> V_STATION]
-  //   5: Upper east slow apron     (u: L-ST -> L)          [slow V_STATION]
-  //   6: Upper bullwheel semicircle(length pi * R_WHEEL)   [slow V_STATION]
-  //   7: Upper west slow apron     (u: L -> L-ST)          [slow V_STATION]
-  //   8: Upper launch accel chute  (u: L-ST -> PORTAL_UP)  [ramp V_STATION -> V_LINE]
-  //   9: Downhill mountain cable   (u: PORTAL_UP -> BASE)  [cruise V_LINE]
-  //  10: Base arrival decel chute  (u: PORTAL_BASE -> ST)  [ramp V_LINE -> V_STATION]
-  //  11: Base west slow apron      (u: ST -> 0)            [slow V_STATION]
-
-  // Integrate exact 3D cable length of the uphill/downhill mountain span
   const CABLE_SAMPLES = 240;
   const cableCumLen = new Float64Array(CABLE_SAMPLES + 1);
   const cableUAtSample = new Float64Array(CABLE_SAMPLES + 1);
@@ -679,10 +1063,11 @@ export function createSkiChaletCableCarSystem(
   };
 
   const HALF_CIRC = Math.PI * R_WHEEL;
+  const BASE_ACCEL_3D_LEN = Math.hypot(ACCEL_LEN, BASE_PORTAL_RISE);
   const segLens = [
     HALF_CIRC, // 0: base bullwheel
     ST_STRAIGHT, // 1: base east slow apron
-    ACCEL_LEN, // 2: base accel
+    BASE_ACCEL_3D_LEN, // 2: base inclined launch accel chute
     MOUNTAIN_3D_LEN, // 3: uphill line
     ACCEL_LEN, // 4: upper decel
     ST_STRAIGHT, // 5: upper east slow apron
@@ -690,7 +1075,7 @@ export function createSkiChaletCableCarSystem(
     ST_STRAIGHT, // 7: upper west slow apron
     ACCEL_LEN, // 8: upper accel
     MOUNTAIN_3D_LEN, // 9: downhill line
-    ACCEL_LEN, // 10: base decel
+    BASE_ACCEL_3D_LEN, // 10: base inclined arrival decel chute
     ST_STRAIGHT, // 11: base west slow apron
   ];
   const segStarts: number[] = [];
@@ -700,7 +1085,6 @@ export function createSkiChaletCableCarSystem(
     totalLoopLen += segLens[i];
   }
 
-  /** Evaluates exact kinematics at loop arc-length s in [0, totalLoopLen). */
   const evalLoopAtArcLen = (sIn: number, out: LoopSample): void => {
     const s = ((sIn % totalLoopLen) + totalLoopLen) % totalLoopLen;
     let seg = 0;
@@ -718,7 +1102,6 @@ export function createSkiChaletCableCarSystem(
     out.pylonBump = 0;
 
     if (seg === 0) {
-      // Base bullwheel semicircle: a = 0 at (-R, 0) heading -U -> a = pi at (+R, 0) heading +U
       const a = f * Math.PI;
       out.u = -R_WHEEL * Math.sin(a);
       out.r = -R_WHEEL * Math.cos(a);
@@ -732,7 +1115,6 @@ export function createSkiChaletCableCarSystem(
       out.inStation = 'base';
       out.isUphill = a >= Math.PI * 0.5;
     } else if (seg === 1) {
-      // Base east slow straight apron (doors close smoothly on last 1.6m before launch)
       out.u = localS;
       out.r = R_WHEEL;
       out.y = BASE_CABLE_Y;
@@ -744,23 +1126,25 @@ export function createSkiChaletCableCarSystem(
       out.inStation = 'base';
       out.isUphill = true;
     } else if (seg === 2) {
-      // Base launch acceleration chute: smooth raised-cosine velocity ramp V_STATION -> V_LINE
+      // Inclined Base Station launch accel chute rising smoothly from BASE_CABLE_Y to BASE_PORTAL_CABLE_Y
       const ramp = 0.5 - 0.5 * Math.cos(Math.PI * f);
       const dRampDf = 0.5 * Math.PI * Math.sin(Math.PI * f);
       const v = V_STATION + (V_LINE - V_STATION) * ramp;
       const dvDs = ((V_LINE - V_STATION) * dRampDf) / len;
-      out.u = ST_STRAIGHT + localS;
+      const u = ST_STRAIGHT + f * ACCEL_LEN;
+      const prof = evalCableProfile(u);
+      const invNorm = 1 / Math.hypot(1, prof.dydU);
+      out.u = u;
       out.r = R_WHEEL;
-      out.y = BASE_CABLE_Y;
-      out.fwdU = 1;
+      out.y = prof.y;
+      out.fwdU = invNorm;
       out.fwdR = 0;
-      out.fwdY = 0;
+      out.fwdY = prof.dydU * invNorm;
       out.speed = v;
       out.accel = v * dvDs;
-      out.exposure = smoothstep01((f - 0.45) / 0.55) * 0.25;
+      out.exposure = smoothstep01((f - 0.4) / 0.6) * 0.25;
       out.isUphill = true;
     } else if (seg === 3) {
-      // Uphill mountain catenary cable
       const u = cableArcToU(localS);
       const prof = evalCableProfile(u);
       const invNorm = 1 / Math.hypot(1, prof.dydU);
@@ -775,7 +1159,6 @@ export function createSkiChaletCableCarSystem(
       out.isUphill = true;
       out.pylonBump = prof.nearPylonBump;
     } else if (seg === 4) {
-      // Upper arrival deceleration chute: V_LINE -> V_STATION
       const ramp = 0.5 - 0.5 * Math.cos(Math.PI * f);
       const dRampDf = 0.5 * Math.PI * Math.sin(Math.PI * f);
       const v = V_LINE - (V_LINE - V_STATION) * ramp;
@@ -791,7 +1174,6 @@ export function createSkiChaletCableCarSystem(
       out.exposure = (1.0 - smoothstep01(f / 0.55)) * 0.25;
       out.isUphill = true;
     } else if (seg === 5) {
-      // Upper east slow straight apron (doors slide open smoothly in first 1.6m)
       out.u = UPPER_U - ST_STRAIGHT + localS;
       out.r = R_WHEEL;
       out.y = upperCableY;
@@ -803,7 +1185,6 @@ export function createSkiChaletCableCarSystem(
       out.inStation = 'upper';
       out.isUphill = true;
     } else if (seg === 6) {
-      // Upper bullwheel semicircle: a = 0 at (+R, L) heading +U -> a = pi at (-R, L) heading -U
       const a = f * Math.PI;
       out.u = UPPER_U + R_WHEEL * Math.sin(a);
       out.r = R_WHEEL * Math.cos(a);
@@ -817,7 +1198,6 @@ export function createSkiChaletCableCarSystem(
       out.inStation = 'upper';
       out.isUphill = a < Math.PI * 0.5;
     } else if (seg === 7) {
-      // Upper west slow straight apron (doors close smoothly on last 1.6m before downhill launch)
       out.u = UPPER_U - localS;
       out.r = -R_WHEEL;
       out.y = upperCableY;
@@ -829,7 +1209,6 @@ export function createSkiChaletCableCarSystem(
       out.inStation = 'upper';
       out.isUphill = false;
     } else if (seg === 8) {
-      // Upper launch acceleration chute downhill: V_STATION -> V_LINE
       const ramp = 0.5 - 0.5 * Math.cos(Math.PI * f);
       const dRampDf = 0.5 * Math.PI * Math.sin(Math.PI * f);
       const v = V_STATION + (V_LINE - V_STATION) * ramp;
@@ -845,7 +1224,6 @@ export function createSkiChaletCableCarSystem(
       out.exposure = smoothstep01((f - 0.45) / 0.55) * 0.25;
       out.isUphill = false;
     } else if (seg === 9) {
-      // Downhill mountain catenary cable
       const u = cableArcToU(MOUNTAIN_3D_LEN - localS);
       const prof = evalCableProfile(u);
       const invNorm = 1 / Math.hypot(1, prof.dydU);
@@ -860,23 +1238,25 @@ export function createSkiChaletCableCarSystem(
       out.isUphill = false;
       out.pylonBump = -prof.nearPylonBump;
     } else if (seg === 10) {
-      // Base arrival deceleration chute: V_LINE -> V_STATION
+      // Inclined Base Station arrival deceleration chute descending smoothly to BASE_CABLE_Y
       const ramp = 0.5 - 0.5 * Math.cos(Math.PI * f);
       const dRampDf = 0.5 * Math.PI * Math.sin(Math.PI * f);
       const v = V_LINE - (V_LINE - V_STATION) * ramp;
       const dvDs = (-(V_LINE - V_STATION) * dRampDf) / len;
-      out.u = PORTAL_U_BASE - localS;
+      const u = PORTAL_U_BASE - f * ACCEL_LEN;
+      const prof = evalCableProfile(u);
+      const invNorm = 1 / Math.hypot(1, prof.dydU);
+      out.u = u;
       out.r = -R_WHEEL;
-      out.y = BASE_CABLE_Y;
-      out.fwdU = -1;
+      out.y = prof.y;
+      out.fwdU = -invNorm;
       out.fwdR = 0;
-      out.fwdY = 0;
+      out.fwdY = -prof.dydU * invNorm;
       out.speed = v;
       out.accel = v * dvDs;
       out.exposure = (1.0 - smoothstep01(f / 0.55)) * 0.25;
       out.isUphill = false;
     } else {
-      // Base west slow straight apron (doors slide open in first 1.6m)
       out.u = ST_STRAIGHT - localS;
       out.r = -R_WHEEL;
       out.y = BASE_CABLE_Y;
@@ -940,20 +1320,61 @@ export function createSkiChaletCableCarSystem(
   };
 
   // =========================================================================
-  // Shared Collections (Colliders, Lights, Rain Shelters, Shadows, Spatial Chunks)
+  // Shared Collections (Colliders, Lights, Shadowed Cones, Rain Shelters, Spatial Chunks)
   // =========================================================================
   const colliders: CollisionBox[] = [];
   const skyObstacles: CollisionBox[] = [];
   const lightAnchors: LightAnchor[] = [];
+  const coneLights: ConeLightData[] = [];
   const surfaceOccluders: StaticOccluderRecord[] = [];
   const rainShelters: RainShelterBox[] = [];
   const spatialChunks: SpatialChunk[] = [];
   const bullwheelMeshes: THREE.Group[] = [];
-  const fireFlameMeshes: THREE.Mesh[] = [];
+  const flywheelMeshes: THREE.Mesh[] = [];
+
+  // Precomputed watertight conical prism templates for accurate alpine pine tree shadows
+  const pineConeOccLow = createClosedPrismOccluderTemplate(0.08, 2.3, 3.4, 7);
+  const pineConeOccMid = createClosedPrismOccluderTemplate(0.06, 1.8, 3.1, 7);
+  const pineConeOccTop = createClosedPrismOccluderTemplate(0.04, 1.2, 2.6, 7);
+  const bullwheelOccTpl = createClosedPrismOccluderTemplate(R_WHEEL + 0.14, R_WHEEL + 0.14, 0.34, 14);
+
+  const pushStaticTemplate = (
+    casters: StaticShadowCaster[],
+    occPool: StaticOccluderRecord[],
+    template: OccluderTemplate,
+    r: number,
+    y: number,
+    u: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    rotX = 0,
+    rotY = 0,
+    rotZ = 0
+  ) => {
+    const worldPt = { x: 0, z: 0 };
+    lineToWorldXZ(r, u, worldPt);
+    const qLine = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), LINE_YAW);
+    if (rotX || rotY || rotZ) {
+      const qLocal = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, rotY, rotZ));
+      qLine.multiply(qLocal);
+    }
+    const m4 = new THREE.Matrix4().compose(
+      new THREE.Vector3(worldPt.x, y, worldPt.z),
+      qLine,
+      new THREE.Vector3(sx, sy, sz)
+    );
+    const caster: StaticShadowCaster = { template, matrix: m4 };
+    casters.push(caster);
+    const rec = buildStaticOccluderRecord(caster);
+    surfaceOccluders.push(rec);
+    occPool.push(rec);
+  };
 
   const registerStaticBox = (
     targetGroup: THREE.Group,
     casters: StaticShadowCaster[],
+    occPool: StaticOccluderRecord[],
     r: number,
     y: number,
     u: number,
@@ -977,21 +1398,7 @@ export function createSkiChaletCableCarSystem(
     targetGroup.add(mesh);
 
     if (castShadow) {
-      const worldPt = { x: 0, z: 0 };
-      lineToWorldXZ(r, u, worldPt);
-      const qLine = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), LINE_YAW);
-      if (rotX || rotY || rotZ) {
-        const qLocal = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, rotY, rotZ));
-        qLine.multiply(qLocal);
-      }
-      const m4 = new THREE.Matrix4().compose(
-        new THREE.Vector3(worldPt.x, y, worldPt.z),
-        qLine,
-        new THREE.Vector3(w, h, d)
-      );
-      const caster: StaticShadowCaster = { template: UNIT_BOX_OCCLUDER, matrix: m4 };
-      casters.push(caster);
-      surfaceOccluders.push(buildStaticOccluderRecord(caster));
+      pushStaticTemplate(casters, occPool, UNIT_BOX_OCCLUDER, r, y, u, w, h, d, rotX, rotY, rotZ);
     }
   };
 
@@ -1013,9 +1420,10 @@ export function createSkiChaletCableCarSystem(
     colorHex: number,
     intensity: number,
     distance: number,
-    decay = 1.1,
+    decay = 1.25,
     phase = 0,
-    pulseRate?: number
+    pulseRate?: number,
+    hasConeShadow = false
   ) => {
     const p = { x: 0, z: 0 };
     lineToWorldXZ(r, u, p);
@@ -1027,13 +1435,63 @@ export function createSkiChaletCableCarSystem(
       decay,
       phase,
       isUnderground: false,
-      ...(pulseRate ? { pulseRate, pulseMinFactor: 0.72 } : {}),
+      hasConeShadow,
+      ...(pulseRate ? { pulseRate, pulseMinFactor: 0.7 } : {}),
     });
+  };
+
+  /** Registers a pre-baked perspective-shadowed dim ConeLightData fixture for stations or ski chalet. */
+  const addShadowedConeLight = (
+    occPool: StaticOccluderRecord[],
+    r: number,
+    y: number,
+    u: number,
+    dirR: number,
+    dirY: number,
+    dirU: number,
+    innerDeg: number,
+    outerDeg: number,
+    range: number,
+    color: number,
+    intensity: number,
+    skipNearDist = 0.45
+  ): ConeLightData => {
+    const p = { x: 0, z: 0 };
+    lineToWorldXZ(r, u, p);
+    const wx = dirR * LINE_RX + dirU * LINE_UX;
+    const wz = dirR * LINE_RZ + dirU * LINE_UZ;
+    const dir = new THREE.Vector3(wx, dirY, wz).normalize();
+    const outerRad = THREE.MathUtils.degToRad(outerDeg);
+    const cone: ConeLightData = {
+      id: `ski_chalet_cone_${coneLights.length}`,
+      origin: new THREE.Vector3(p.x, y, p.z),
+      direction: dir,
+      cosInner: Math.cos(THREE.MathUtils.degToRad(innerDeg)),
+      cosOuter: Math.cos(outerRad),
+      sinOuter: Math.sin(outerRad),
+      range,
+      color,
+      intensity,
+      isUnderground: false,
+    };
+    const filteredPool = occPool.filter((occ) => {
+      if (occ.sphereRadius >= 3.0) return true;
+      const dx = occ.sphereCenter.x - p.x;
+      const dy = occ.sphereCenter.y - y;
+      const dz = occ.sphereCenter.z - p.z;
+      return dx * dx + dy * dy + dz * dz > skipNearDist * skipNearDist;
+    });
+    cone.staticShadowGeometry = regGeo(
+      buildStaticPerspectiveShadowVolumeGeometry(filteredPool, cone, range + 5.0, -1, -1, 0.035)
+    );
+    coneLights.push(cone);
+    return cone;
   };
 
   const addPineTree = (
     targetGroup: THREE.Group,
     casters: StaticShadowCaster[],
+    occPool: StaticOccluderRecord[],
     r: number,
     groundY: number,
     u: number,
@@ -1045,11 +1503,22 @@ export function createSkiChaletCableCarSystem(
     trunk.position.set(r, groundY + trunkH * 0.5 - 0.3, -u);
     trunk.receiveShadow = true;
     targetGroup.add(trunk);
+    pushStaticTemplate(
+      casters,
+      occPool,
+      UNIT_BOX_OCCLUDER,
+      r,
+      groundY + trunkH * 0.5 - 0.2,
+      u,
+      0.42 * scale,
+      trunkH,
+      0.42 * scale
+    );
 
     const tiers = [
-      { yOff: 2.4, rad: 2.35, h: 3.4 },
-      { yOff: 4.5, rad: 1.85, h: 3.1 },
-      { yOff: 6.4, rad: 1.25, h: 2.6 },
+      { yOff: 2.4, rad: 2.35, h: 3.4, tpl: pineConeOccLow },
+      { yOff: 4.5, rad: 1.85, h: 3.1, tpl: pineConeOccMid },
+      { yOff: 6.4, rad: 1.25, h: 2.6, tpl: pineConeOccTop },
     ];
     for (const tier of tiers) {
       const coneGeo = regGeo(new THREE.ConeGeometry(tier.rad * scale, tier.h * scale, 7));
@@ -1058,41 +1527,59 @@ export function createSkiChaletCableCarSystem(
       cone.receiveShadow = true;
       targetGroup.add(cone);
 
-      // Snow dusting cap on upper crown of each pine tier
       const snowCapGeo = regGeo(
-        new THREE.ConeGeometry(tier.rad * 0.72 * scale, tier.h * 0.56 * scale, 7)
+        new THREE.ConeGeometry(tier.rad * 0.74 * scale, tier.h * 0.56 * scale, 7)
       );
       const snowCap = new THREE.Mesh(snowCapGeo, snowMat);
       snowCap.position.set(r, groundY + (tier.yOff + tier.h * 0.25) * scale, -u);
       snowCap.receiveShadow = true;
       targetGroup.add(snowCap);
-    }
 
-    const wp = { x: 0, z: 0 };
-    lineToWorldXZ(r, u, wp);
-    const m4 = new THREE.Matrix4().compose(
-      new THREE.Vector3(wp.x, groundY + 3.8 * scale, wp.z),
-      new THREE.Quaternion(),
-      new THREE.Vector3(2.2 * scale, 7.2 * scale, 2.2 * scale)
-    );
-    casters.push({ template: UNIT_BOX_OCCLUDER, matrix: m4 });
+      // Conical pine-tree silhouette shadow caster!
+      pushStaticTemplate(
+        casters,
+        occPool,
+        tier.tpl,
+        r,
+        groundY + tier.yOff * scale,
+        u,
+        scale,
+        scale,
+        scale
+      );
+    }
   };
 
-  /** Builds a visible spoked horizontal bullwheel overhead in a station. */
-  const buildBullwheel = (r: number, y: number, u: number, parent: THREE.Group): THREE.Group => {
+  /** Builds a detailed spoked horizontal bullwheel + overhead drive gearbox & spinning flywheel. */
+  const buildBullwheelAssembly = (
+    r: number,
+    y: number,
+    u: number,
+    parent: THREE.Group,
+    bakeGroup: THREE.Group,
+    casters: StaticShadowCaster[],
+    occPool: StaticOccluderRecord[],
+    isUpper: boolean
+  ) => {
     const bwGroup = new THREE.Group();
     bwGroup.position.set(r, y, -u);
 
-    const rimGeo = regGeo(new THREE.TorusGeometry(R_WHEEL, 0.16, 8, 28));
+    const rimGeo = regGeo(new THREE.TorusGeometry(R_WHEEL, 0.17, 8, 28));
     rimGeo.rotateX(Math.PI / 2);
     const rim = new THREE.Mesh(rimGeo, bullwheelSteelMat);
     bwGroup.add(rim);
 
-    const hubGeo = regGeo(new THREE.CylinderGeometry(0.68, 0.78, 0.62, 12));
+    // Inner steel flange ring
+    const flangeGeo = regGeo(new THREE.TorusGeometry(R_WHEEL - 0.34, 0.08, 6, 24));
+    flangeGeo.rotateX(Math.PI / 2);
+    const flange = new THREE.Mesh(flangeGeo, pylonSteelMat);
+    bwGroup.add(flange);
+
+    const hubGeo = regGeo(new THREE.CylinderGeometry(0.72, 0.84, 0.68, 12));
     const hub = new THREE.Mesh(hubGeo, pylonSteelMat);
     bwGroup.add(hub);
 
-    const spokeGeo = regGeo(new THREE.BoxGeometry(R_WHEEL * 1.94, 0.14, 0.18));
+    const spokeGeo = regGeo(new THREE.BoxGeometry(R_WHEEL * 1.94, 0.16, 0.2));
     for (let i = 0; i < 4; i++) {
       const sp = new THREE.Mesh(spokeGeo, bullwheelSteelMat);
       sp.rotation.y = (i * Math.PI) / 4;
@@ -1101,24 +1588,51 @@ export function createSkiChaletCableCarSystem(
 
     parent.add(bwGroup);
     bullwheelMeshes.push(bwGroup);
-    return bwGroup;
+
+    // Closed prism shadow caster for the overhead bullwheel disc
+    pushStaticTemplate(casters, occPool, bullwheelOccTpl, r, y, u, 1, 1, 1);
+
+    // Overhead drive gearbox housing & spinning brass-rimmed flywheel mounted above bullwheel hub
+    registerStaticBox(bakeGroup, casters, occPool, r, y + 0.72, u, 1.9, 0.85, 2.4, pylonSteelMat, 4, true);
+    const dirSign = isUpper ? 1 : -1;
+    registerStaticBox(
+      bakeGroup,
+      casters,
+      occPool,
+      r,
+      y + 0.78,
+      u + dirSign * 1.65,
+      1.35,
+      0.95,
+      1.15,
+      bullwheelSteelMat,
+      4,
+      true
+    );
+    // Spinning steel/brass flywheel on drive motor side
+    const fwGeo = regGeo(new THREE.TorusGeometry(0.54, 0.08, 6, 16));
+    fwGeo.rotateY(Math.PI / 2);
+    const fw = new THREE.Mesh(fwGeo, carTrimBrassMat);
+    fw.position.set(r + 0.74, y + 0.78, -(u + dirSign * 1.65));
+    parent.add(fw);
+    flywheelMeshes.push(fw);
   };
 
   /** Helper to create a curved U-shaped boarding platform wrapping around a bullwheel. */
   const buildStationConcourseDeck = (
     targetGroup: THREE.Group,
     casters: StaticShadowCaster[],
+    occPool: StaticOccluderRecord[],
     uCenter: number,
     deckY: number,
     isUpper: boolean,
     skirtDepth: number
   ) => {
-    const dirSign = isUpper ? 1 : -1; // Semicircle bulges toward +U at upper station, -U at base station
+    const dirSign = isUpper ? 1 : -1;
     const segs = 14;
     const midR = (R_PLAT_INNER + R_PLAT_OUTER) * 0.5;
     const radW = R_PLAT_OUTER - R_PLAT_INNER;
 
-    // Curved wrap-around boarding concourse segments
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI;
       const a1 = ((i + 1) / segs) * Math.PI;
@@ -1128,10 +1642,11 @@ export function createSkiChaletCableCarSystem(
       const uPos = uCenter + dirSign * Math.sin(aMid) * midR;
       const segRotY = dirSign > 0 ? aMid - Math.PI * 0.5 : Math.PI * 0.5 - aMid;
 
-      // Timber plank walking deck
+      // Timber plank walking deck (casts shadow on overhangs!)
       registerStaticBox(
         targetGroup,
         casters,
+        occPool,
         rPos,
         deckY - 0.12,
         uPos,
@@ -1140,6 +1655,26 @@ export function createSkiChaletCableCarSystem(
         chordLen,
         deckPlankMat,
         6,
+        true,
+        0,
+        0,
+        segRotY
+      );
+      // Yellow safety boarding rim strip proud +0.015m along inner curved edge
+      const rimR = Math.cos(aMid) * (R_PLAT_INNER + 0.16);
+      const rimU = uCenter + dirSign * Math.sin(aMid) * (R_PLAT_INNER + 0.16);
+      registerStaticBox(
+        targetGroup,
+        casters,
+        occPool,
+        rimR,
+        deckY + 0.012,
+        rimU,
+        0.22,
+        0.024,
+        chordLen * 0.62,
+        safetyYellowMat,
+        4,
         false,
         0,
         0,
@@ -1149,6 +1684,7 @@ export function createSkiChaletCableCarSystem(
       registerStaticBox(
         targetGroup,
         casters,
+        occPool,
         rPos,
         deckY - 0.24 - skirtDepth * 0.5,
         uPos,
@@ -1164,13 +1700,14 @@ export function createSkiChaletCableCarSystem(
       );
     }
 
-    // Straight side boarding wings (west & east of the straight boarding aprons)
+    // Straight side boarding wings
     const wingLen = ST_STRAIGHT + 1.2;
     const wingUCenter = uCenter - dirSign * (wingLen * 0.5);
     for (const sgn of [-1, 1] as const) {
       registerStaticBox(
         targetGroup,
         casters,
+        occPool,
         sgn * midR,
         deckY - 0.12,
         wingUCenter,
@@ -1179,11 +1716,27 @@ export function createSkiChaletCableCarSystem(
         wingLen,
         deckPlankMat,
         6,
+        true
+      );
+      // Yellow boarding edge safety strip along straight apron
+      registerStaticBox(
+        targetGroup,
+        casters,
+        occPool,
+        sgn * (R_PLAT_INNER + 0.16),
+        deckY + 0.012,
+        wingUCenter,
+        0.22,
+        0.024,
+        wingLen - 0.2,
+        safetyYellowMat,
+        4,
         false
       );
       registerStaticBox(
         targetGroup,
         casters,
+        occPool,
         sgn * midR,
         deckY - 0.24 - skirtDepth * 0.5,
         wingUCenter,
@@ -1196,10 +1749,11 @@ export function createSkiChaletCableCarSystem(
       );
     }
 
-    // Recessed central drive-pit floor (only 0.24m below boarding deck -> clears moving cabins while staying safely walkable!)
+    // Recessed central drive-pit floor (0.24m below boarding deck -> safely walkable & clears cabins)
     registerStaticBox(
       targetGroup,
       casters,
+      occPool,
       0,
       deckY - 0.49,
       uCenter - dirSign * 1.4,
@@ -1210,7 +1764,7 @@ export function createSkiChaletCableCarSystem(
       8,
       false
     );
-    // Block walking out the open cable-portal launch end of the station pit (cabins pass overhead / through portal)
+    // Block walking out the open cable-portal launch end of the station pit
     colliders.push(
       makeLineObbCollider(
         0,
@@ -1221,38 +1775,51 @@ export function createSkiChaletCableCarSystem(
         deckY + 2.4
       )
     );
-    // Central bullwheel vertical drive shaft & motor housing
-    registerStaticBox(
-      targetGroup,
-      casters,
-      0,
-      deckY + 2.4,
-      uCenter,
-      1.35,
-      5.6,
-      1.35,
-      pylonSteelMat,
-      4,
-      true
-    );
-    registerStaticBox(
-      targetGroup,
-      casters,
-      0,
-      deckY + 0.55,
-      uCenter,
-      2.2,
-      1.25,
-      2.2,
-      darkTimberMat,
-      4,
-      true
-    );
+    // Central bullwheel vertical drive column & timber-clad stone base
+    registerStaticBox(targetGroup, casters, occPool, 0, deckY + 2.45, uCenter, 1.35, 5.7, 1.35, pylonSteelMat, 4, true);
+    registerStaticBox(targetGroup, casters, occPool, 0, deckY + 0.58, uCenter, 2.3, 1.3, 2.3, fieldStoneMat, 4, true);
+    registerStaticBox(targetGroup, casters, occPool, 0, deckY + 1.28, uCenter, 2.46, 0.16, 2.46, darkTimberMat, 4, true);
 
-    // Central drive-pit inner safety rail (prevents walking off the inner pit edge!)
     colliders.push(
       makeLineObbCollider(0, uCenter - dirSign * 0.6, 2.2, 2.2, deckY - 0.2, deckY + 3.0)
     );
+  };
+
+  /** Adds a detailed wooden alpine waiting bench with armrests & shadow casters. */
+  const addAlpineBench = (
+    bakeGroup: THREE.Group,
+    casters: StaticShadowCaster[],
+    occPool: StaticOccluderRecord[],
+    r: number,
+    deckY: number,
+    u: number,
+    rotY = 0
+  ) => {
+    registerStaticBox(bakeGroup, casters, occPool, r, deckY + 0.46, u, 2.2, 0.1, 0.54, deckPlankMat, 3, true, 0, 0, rotY);
+    registerStaticBox(bakeGroup, casters, occPool, r, deckY + 0.84, u - 0.22 * Math.cos(rotY), 2.2, 0.42, 0.08, darkTimberMat, 3, true, 0, -0.14, rotY);
+    for (const sx of [-0.88, 0.88]) {
+      const lr = r + sx * Math.cos(rotY);
+      const lu = u + sx * Math.sin(rotY);
+      registerStaticBox(bakeGroup, casters, occPool, lr, deckY + 0.24, lu, 0.14, 0.48, 0.46, darkTimberMat, 3, true, 0, 0, rotY);
+    }
+  };
+
+  /** Adds a warm hanging brass lantern fixture (33% dim emissive globe + iron hood & stem). */
+  const addHangingLantern = (
+    parent: THREE.Group,
+    bakeGroup: THREE.Group,
+    casters: StaticShadowCaster[],
+    occPool: StaticOccluderRecord[],
+    r: number,
+    y: number,
+    u: number,
+    stemH = 0.65
+  ) => {
+    registerStaticBox(bakeGroup, casters, occPool, r, y + stemH * 0.5 + 0.18, u, 0.07, stemH, 0.07, forgedIronMat, 2, false);
+    registerStaticBox(bakeGroup, casters, occPool, r, y + 0.16, u, 0.44, 0.08, 0.44, forgedIronMat, 2, true);
+    const globe = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.17, 8, 6)), warmLampMat);
+    globe.position.set(r, y, -u);
+    parent.add(globe);
   };
 
   // =========================================================================
@@ -1264,41 +1831,78 @@ export function createSkiChaletCableCarSystem(
     baseRoot.rotation.y = LINE_YAW;
     const baseBake = new THREE.Group();
     const baseCasters: StaticShadowCaster[] = [];
+    const baseOccs: StaticOccluderRecord[] = [];
 
-    // U-shaped boarding deck & masonry plinth
-    buildStationConcourseDeck(baseBake, baseCasters, 0.0, BASE_DECK_Y, false, 1.4);
+    buildStationConcourseDeck(baseBake, baseCasters, baseOccs, 0.0, BASE_DECK_Y, false, 1.9);
+    buildBullwheelAssembly(0, BASE_CABLE_Y, 0, baseRoot, baseBake, baseCasters, baseOccs, false);
 
-    // Overhead rotating bullwheel + steel drive beams + acceleration launch gantry
-    buildBullwheel(0, BASE_CABLE_Y, 0, baseRoot);
-
-    // Overhead station steel track rail girders (supports cars around bullwheel and out the launch portal)
+    // Overhead station track rail girders (level inside station, then inclined upward along launch chute!)
+    const launchPitch = Math.atan2(BASE_PORTAL_RISE, ACCEL_LEN);
+    const launchHyp = Math.hypot(ACCEL_LEN, BASE_PORTAL_RISE);
+    const launchMidU = ST_STRAIGHT + ACCEL_LEN * 0.5;
+    const launchMidY = BASE_CABLE_Y + BASE_PORTAL_RISE * 0.5 + 0.36;
     for (const sgn of [-1, 1] as const) {
+      // Level section inside station (u in [0, 5.5])
       registerStaticBox(
         baseBake,
         baseCasters,
+        baseOccs,
         sgn * R_WHEEL,
         BASE_CABLE_Y + 0.36,
-        PORTAL_U_BASE * 0.5,
+        ST_STRAIGHT * 0.5,
         0.34,
         0.42,
-        PORTAL_U_BASE + 0.8,
+        ST_STRAIGHT + 0.6,
         pylonSteelMat,
         4,
         true
       );
+      // Smoothly inclined launch track rail rising up to the elevated exit portal (u in [5.5, 23.5])
+      registerStaticBox(
+        baseBake,
+        baseCasters,
+        baseOccs,
+        sgn * R_WHEEL,
+        launchMidY,
+        launchMidU,
+        0.34,
+        0.42,
+        launchHyp + 0.4,
+        pylonSteelMat,
+        4,
+        true,
+        0,
+        launchPitch
+      );
     }
-    // Cross portal gantry frame at base station launch exit (u = PORTAL_U_BASE)
+    // Cross portal gantry frame at elevated base station launch exit (u = PORTAL_U_BASE)
     for (const sgn of [-1, 1] as const) {
       registerStaticBox(
         baseBake,
         baseCasters,
-        sgn * (R_WHEEL + 1.45),
-        (BASE_CABLE_Y + 0.6) * 0.5,
+        baseOccs,
+        sgn * (R_WHEEL + 1.55),
+        (BASE_PORTAL_CABLE_Y + 0.7 - 1.5) * 0.5,
         PORTAL_U_BASE,
-        0.55,
-        BASE_CABLE_Y + 1.1,
-        0.55,
+        0.58,
+        BASE_PORTAL_CABLE_Y + 2.2,
+        0.58,
         pylonSteelMat,
+        4,
+        true
+      );
+      // Stone pier footings anchored into lowered launch trench
+      registerStaticBox(
+        baseBake,
+        baseCasters,
+        baseOccs,
+        sgn * (R_WHEEL + 1.55),
+        0.1,
+        PORTAL_U_BASE,
+        1.4,
+        2.6,
+        1.4,
+        fieldStoneMat,
         4,
         true
       );
@@ -1306,19 +1910,37 @@ export function createSkiChaletCableCarSystem(
     registerStaticBox(
       baseBake,
       baseCasters,
+      baseOccs,
       0,
-      BASE_CABLE_Y + 0.85,
+      BASE_PORTAL_CABLE_Y + 0.85,
       PORTAL_U_BASE,
-      (R_WHEEL + 1.8) * 2,
-      0.56,
-      0.62,
+      (R_WHEEL + 2.0) * 2,
+      0.58,
+      0.66,
       pylonSteelMat,
       4,
       true
     );
+    // Low stone retaining curbs framing the lowered cable launch trench (u in [8, 34])
+    for (const sgn of [-1, 1] as const) {
+      registerStaticBox(
+        baseBake,
+        baseCasters,
+        baseOccs,
+        sgn * 7.8,
+        -0.3,
+        20.5,
+        1.2,
+        1.4,
+        25.0,
+        fieldStoneMat,
+        6,
+        true
+      );
+    }
 
-    // Heavy timber corner posts supporting the steep snow-covered Alpine Station Roof
-    const roofEaveY = BASE_CABLE_Y + 1.45; // 7.29m
+    // Heavy timber roof posts on stone plinths with diagonal knee braces
+    const roofEaveY = BASE_CABLE_Y + 1.55;
     const postPositions: Array<[number, number]> = [
       [-8.6, 6.2],
       [8.6, 6.2],
@@ -1330,9 +1952,11 @@ export function createSkiChaletCableCarSystem(
       [0, -8.7],
     ];
     for (const [pr, pu] of postPositions) {
+      registerStaticBox(baseBake, baseCasters, baseOccs, pr, BASE_DECK_Y + 0.42, pu, 0.82, 0.84, 0.82, fieldStoneMat, 4, true);
       registerStaticBox(
         baseBake,
         baseCasters,
+        baseOccs,
         pr,
         BASE_DECK_Y + (roofEaveY - BASE_DECK_Y) * 0.5,
         pu,
@@ -1343,73 +1967,138 @@ export function createSkiChaletCableCarSystem(
         4,
         true
       );
-      colliders.push(makeLineObbCollider(pr, pu, 0.34, 0.34, BASE_DECK_Y - 0.1, roofEaveY));
+      // Decorative timber knee brace under eave beam
+      if (Math.abs(pr) > 5) {
+        const sgn = Math.sign(pr);
+        registerStaticBox(
+          baseBake,
+          baseCasters,
+          baseOccs,
+          pr - sgn * 0.55,
+          roofEaveY - 0.65,
+          pu,
+          1.35,
+          0.22,
+          0.24,
+          carvedTrimMat,
+          3,
+          true,
+          -sgn * 0.78
+        );
+      }
+      colliders.push(makeLineObbCollider(pr, pu, 0.4, 0.4, BASE_DECK_Y - 0.1, roofEaveY));
     }
 
-    // Perimeter low stone-and-timber safety railings around the Base Station (leaving east entry ramp open!)
-    // West railing (r = -8.7, u in [-7.2, +6.4])
-    registerStaticBox(baseBake, baseCasters, -8.75, BASE_DECK_Y + 0.52, -0.4, 0.3, 1.04, 13.6, darkTimberMat, 4, true);
-    colliders.push(makeLineObbCollider(-8.75, -0.4, 0.35, 6.9, BASE_DECK_Y - 0.1, BASE_DECK_Y + 2.2));
-    // South back wall / timber windbreak behind bullwheel (u = -8.75, r in [-7.2, +7.2])
-    registerStaticBox(baseBake, baseCasters, 0, BASE_DECK_Y + 2.6, -8.85, 14.8, 5.2, 0.48, logWallMat, 6, true);
-    colliders.push(makeLineObbCollider(0, -8.85, 7.6, 0.4, BASE_DECK_Y - 0.1, BASE_DECK_Y + 5.2));
-    // South-west & south-east chamfered railings
+    // Perimeter timber-and-baluster safety railings around Base Station
+    const addTimberRailingU = (rPos: number, u0: number, u1: number) => {
+      const len = u1 - u0;
+      const mid = (u0 + u1) * 0.5;
+      registerStaticBox(baseBake, baseCasters, baseOccs, rPos, BASE_DECK_Y + 1.0, mid, 0.24, 0.14, len, carvedTrimMat, 4, true);
+      registerStaticBox(baseBake, baseCasters, baseOccs, rPos, BASE_DECK_Y + 0.54, mid, 0.16, 0.12, len, darkTimberMat, 4, true);
+      registerStaticBox(baseBake, baseCasters, baseOccs, rPos, BASE_DECK_Y + 0.18, mid, 0.26, 0.36, len, fieldStoneMat, 4, true);
+      const balCount = Math.max(2, Math.floor(len / 1.35));
+      for (let bi = 0; bi <= balCount; bi++) {
+        const bu = THREE.MathUtils.lerp(u0 + 0.2, u1 - 0.2, bi / balCount);
+        registerStaticBox(baseBake, baseCasters, baseOccs, rPos, BASE_DECK_Y + 0.62, bu, 0.14, 0.74, 0.14, darkTimberMat, 2, true);
+      }
+      colliders.push(makeLineObbCollider(rPos, mid, 0.34, len * 0.5 + 0.1, BASE_DECK_Y - 0.1, BASE_DECK_Y + 2.2));
+    };
+
+    addTimberRailingU(-8.75, -7.2, 6.4);
+    addTimberRailingU(8.75, -7.6, -2.0);
+    addTimberRailingU(8.75, 3.5, 6.3);
+    // South back timber wall & stone wainscot behind bullwheel
+    registerStaticBox(baseBake, baseCasters, baseOccs, 0, BASE_DECK_Y + 0.85, -8.85, 14.8, 1.7, 0.56, fieldStoneMat, 6, true);
+    registerStaticBox(baseBake, baseCasters, baseOccs, 0, BASE_DECK_Y + 3.45, -8.85, 14.8, 3.6, 0.46, logWallMat, 6, true);
+    colliders.push(makeLineObbCollider(0, -8.85, 7.6, 0.42, BASE_DECK_Y - 0.1, BASE_DECK_Y + 5.4));
     colliders.push(makeLineObbCollider(-7.9, -7.9, 1.4, 1.4, BASE_DECK_Y - 0.1, BASE_DECK_Y + 2.2));
     colliders.push(makeLineObbCollider(7.9, -7.9, 1.4, 1.4, BASE_DECK_Y - 0.1, BASE_DECK_Y + 2.2));
-    // East railing split around the wide 5.2m entrance ramp (ramp spans u in [-1.8, +3.4])
-    registerStaticBox(baseBake, baseCasters, 8.75, BASE_DECK_Y + 0.52, -4.8, 0.3, 1.04, 5.6, darkTimberMat, 4, true);
-    colliders.push(makeLineObbCollider(8.75, -4.8, 0.35, 2.9, BASE_DECK_Y - 0.1, BASE_DECK_Y + 2.2));
-    registerStaticBox(baseBake, baseCasters, 8.75, BASE_DECK_Y + 0.52, 4.9, 0.3, 1.04, 2.8, darkTimberMat, 4, true);
-    colliders.push(makeLineObbCollider(8.75, 4.9, 0.35, 1.5, BASE_DECK_Y - 0.1, BASE_DECK_Y + 2.2));
-    // North launch edge safety railings on west & east wings (blocks walking off into cable trench)
     for (const sgn of [-1, 1] as const) {
-      registerStaticBox(baseBake, baseCasters, sgn * 6.9, BASE_DECK_Y + 0.52, 6.45, 4.1, 1.04, 0.28, darkTimberMat, 4, true);
+      registerStaticBox(baseBake, baseCasters, baseOccs, sgn * 6.9, BASE_DECK_Y + 0.55, 6.45, 4.1, 1.1, 0.28, darkTimberMat, 4, true);
       colliders.push(makeLineObbCollider(sgn * 6.9, 6.45, 2.15, 0.32, BASE_DECK_Y - 0.1, BASE_DECK_Y + 2.2));
     }
 
-    // Steep pitched Alpine Gable Roof over the Base Station (spanning u in [-10.0, +7.6], r in [-10.2, +10.2])
-    const roofSpanU = 18.2;
+    // Detailed Alpine Ticket & Dispatch Booth tucked on the SW concourse wing (r = -7.0, u = -5.6)
+    const tbR = -7.0;
+    const tbU = -5.4;
+    registerStaticBox(baseBake, baseCasters, baseOccs, tbR, BASE_DECK_Y + 0.6, tbU, 2.5, 1.2, 3.0, logWallMat, 4, true);
+    registerStaticBox(baseBake, baseCasters, baseOccs, tbR, BASE_DECK_Y + 2.55, tbU, 2.75, 0.32, 3.25, darkTimberMat, 4, true);
+    registerStaticBox(baseBake, baseCasters, baseOccs, tbR + 1.28, BASE_DECK_Y + 1.18, tbU, 0.36, 0.08, 2.2, carvedTrimMat, 3, true); // Brass-edged ticket counter ledge
+    for (const du of [-1.35, 1.35]) {
+      registerStaticBox(baseBake, baseCasters, baseOccs, tbR + 1.16, BASE_DECK_Y + 1.82, tbU + du, 0.18, 1.24, 0.2, darkTimberMat, 3, true);
+    }
+    const tbGlass = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.06, 1.15, 2.4)), chaletGlassMat);
+    tbGlass.position.set(tbR + 1.18, BASE_DECK_Y + 1.82, -tbU);
+    baseRoot.add(tbGlass);
+    const tbLamp = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.13, 8, 6)), warmLampMat);
+    tbLamp.position.set(tbR + 0.25, BASE_DECK_Y + 2.18, -tbU);
+    baseRoot.add(tbLamp);
+    colliders.push(makeLineObbCollider(tbR, tbU, 1.45, 1.65, BASE_DECK_Y, BASE_DECK_Y + 2.8));
+
+    // Wooden waiting bench & vintage Alpine poster on south concourse
+    addAlpineBench(baseBake, baseCasters, baseOccs, 1.2, BASE_DECK_Y, -7.8, 0);
+    const basePoster = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(1.15, 1.72)), posterMatB);
+    basePoster.position.set(-2.6, BASE_DECK_Y + 2.25, 8.54);
+    baseRoot.add(basePoster);
+
+    // Steep pitched Alpine Gable Roof over Base Station + carved gable trusses + hanging icicles
+    const roofSpanU = 18.6;
     const roofMidU = -1.2;
-    const roofPitch = 0.44; // ~25 deg
-    const slopeHalfW = 10.6;
+    const roofPitch = 0.44;
+    const slopeHalfW = 10.8;
     const slopeLen = slopeHalfW / Math.cos(roofPitch);
     const roofRidgeY = roofEaveY + slopeHalfW * Math.tan(roofPitch);
     for (const sgn of [-1, 1] as const) {
       const slopeCenterR = sgn * (slopeHalfW * 0.5);
       const slopeCenterY = (roofEaveY + roofRidgeY) * 0.5;
-      registerStaticBox(
-        baseBake,
-        baseCasters,
-        slopeCenterR,
-        slopeCenterY,
-        roofMidU,
-        slopeLen,
-        0.34,
-        roofSpanU,
-        darkTimberMat,
-        6,
-        true,
-        -sgn * roofPitch
-      );
-      // Fresh snow cap resting atop each roof slope (proud +0.20m -> zero coplanar!)
-      registerStaticBox(
-        baseBake,
-        baseCasters,
-        slopeCenterR,
-        slopeCenterY + 0.22,
-        roofMidU,
-        slopeLen * 0.98,
-        0.16,
-        roofSpanU - 0.3,
-        snowMat,
-        6,
-        false,
-        -sgn * roofPitch
-      );
+      registerStaticBox(baseBake, baseCasters, baseOccs, slopeCenterR, slopeCenterY, roofMidU, slopeLen, 0.36, roofSpanU, darkTimberMat, 6, true, -sgn * roofPitch);
+      registerStaticBox(baseBake, baseCasters, baseOccs, slopeCenterR, slopeCenterY + 0.24, roofMidU, slopeLen * 0.98, 0.18, roofSpanU - 0.3, snowMat, 6, false, -sgn * roofPitch);
+      // Translucent eaves icicles along outer roof lip
+      for (let ic = 0; ic < 9; ic++) {
+        const icU = roofMidU - 7.8 + ic * 1.95;
+        const icH = 0.36 + ((ic * 17) % 5) * 0.11;
+        const icMesh = new THREE.Mesh(regGeo(new THREE.ConeGeometry(0.055, icH, 5)), icicleGlassMat);
+        icMesh.rotation.x = Math.PI;
+        icMesh.position.set(sgn * (slopeHalfW - 0.25), roofEaveY - icH * 0.45, -icU);
+        baseRoot.add(icMesh);
+      }
     }
-    // Exposed timber ridge beam & front/rear gable fascia beams
-    registerStaticBox(baseBake, baseCasters, 0, roofRidgeY + 0.15, roofMidU, 0.46, 0.46, roofSpanU + 0.8, darkTimberMat, 4, true);
-    registerStaticBox(baseBake, baseCasters, 0, roofEaveY + 0.12, 6.8, 18.4, 0.45, 0.42, darkTimberMat, 4, true);
+    // Exposed ridge beam + north & south timber gable trusses (casts crisp roof truss shadows!)
+    registerStaticBox(baseBake, baseCasters, baseOccs, 0, roofRidgeY + 0.15, roofMidU, 0.48, 0.48, roofSpanU + 1.0, darkTimberMat, 4, true);
+    for (const uTruss of [-8.8, -1.2, 6.8]) {
+      registerStaticBox(baseBake, baseCasters, baseOccs, 0, roofEaveY + 0.12, uTruss, 18.4, 0.44, 0.42, darkTimberMat, 4, true);
+      registerStaticBox(
+        baseBake,
+        baseCasters,
+        baseOccs,
+        0,
+        (roofEaveY + roofRidgeY) * 0.5,
+        uTruss,
+        0.34,
+        roofRidgeY - roofEaveY,
+        0.34,
+        carvedTrimMat,
+        4,
+        true
+      );
+      for (const sgn of [-1, 1] as const) {
+        registerStaticBox(
+          baseBake,
+          baseCasters,
+          baseOccs,
+          sgn * 3.1,
+          roofEaveY + 1.45,
+          uTruss,
+          3.4,
+          0.26,
+          0.26,
+          carvedTrimMat,
+          3,
+          true,
+          sgn * 0.68
+        );
+      }
+    }
 
     // Illuminated Station Sign facing East toward Silver Line Mountain Station
     const baseSignMat = mats.createUnionSignMaterial(
@@ -1417,79 +2106,69 @@ export function createSkiChaletCableCarSystem(
       'SUMMIT SKI CHALET · BOARDING'
     );
     const baseSign = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(6.8, 1.3)), baseSignMat);
-    baseSign.position.set(9.12, BASE_DECK_Y + 4.4, -0.8);
+    baseSign.position.set(9.16, BASE_DECK_Y + 4.45, -0.8);
     baseSign.rotation.y = Math.PI / 2;
     baseRoot.add(baseSign);
 
-    // Wide gentle timber-and-stone entrance ramp on East side (r in [9.0, 13.6], u in [-1.8, +3.4])
-    const rampLen = 4.6;
+    // Wide gentle timber-and-stone entrance ramp on East side (r in [9.0, 14.8], u in [-1.8, +3.4])
+    const rampLen = 5.8;
     const rampAng = Math.atan2(BASE_DECK_Y, rampLen);
     const rampHyp = Math.hypot(rampLen, BASE_DECK_Y);
     registerStaticBox(
       baseBake,
       baseCasters,
+      baseOccs,
       R_PLAT_OUTER + rampLen * 0.5,
       BASE_DECK_Y * 0.5 - 0.08,
       0.8,
       rampHyp,
-      0.22,
+      0.24,
       5.2,
       deckPlankMat,
       6,
-      false,
+      true,
       -rampAng
     );
-    // Low stone cheek curbs flanking the entrance ramp
     for (const uEdge of [-1.85, 3.45]) {
       registerStaticBox(
         baseBake,
         baseCasters,
+        baseOccs,
         R_PLAT_OUTER + rampLen * 0.5,
-        BASE_DECK_Y * 0.5 + 0.16,
+        BASE_DECK_Y * 0.5 + 0.18,
         uEdge,
         rampLen,
-        0.6,
-        0.34,
+        0.72,
+        0.36,
         fieldStoneMat,
         4,
         true
       );
     }
 
-    // Lit alpine footpath running East from the Base Station ramp toward Silver Line Mountain Station (r = 13.5..42.5, u ≈ 0.8)
-    registerStaticBox(
-      baseBake,
-      baseCasters,
-      28.0,
-      0.03,
-      0.8,
-      29.2,
-      0.06,
-      4.4,
-      walkwayStoneMat,
-      8,
-      false
-    );
-    // Timber trailhead lanterns & wooden welcome signpost beside the Silver Line West Platform
-    for (const rLamp of [15.5, 24.0, 32.5, 40.5]) {
+    // Lit alpine footpath running East toward Silver Line Mountain Station (r = 14.7..42.5, u ≈ 0.8)
+    registerStaticBox(baseBake, baseCasters, baseOccs, 28.6, 0.03, 0.8, 28.0, 0.06, 4.4, walkwayStoneMat, 8, false);
+    // Trailhead lanterns reduced to 33% calm warm brightness!
+    for (const rLamp of [16.5, 24.5, 32.5, 40.5]) {
       for (const uSide of [-1.6, 3.2]) {
-        registerStaticBox(baseBake, baseCasters, rLamp, 1.35, uSide, 0.22, 2.7, 0.22, darkTimberMat, 3, true);
-        const globe = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.18, 8, 6)), warmLampMat);
+        registerStaticBox(baseBake, baseCasters, baseOccs, rLamp, 1.35, uSide, 0.22, 2.7, 0.22, darkTimberMat, 3, true);
+        registerStaticBox(baseBake, baseCasters, baseOccs, rLamp, 2.66, uSide, 0.44, 0.08, 0.44, forgedIronMat, 2, true);
+        const globe = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.16, 8, 6)), warmLampMat);
         globe.position.set(rLamp, 2.82, -uSide);
         baseRoot.add(globe);
       }
-      pushLineLight(rLamp, 3.1, 0.8, 0xffd290, 9.5, 19, 0.7, rLamp * 0.3);
+      pushLineLight(rLamp, 3.1, 0.8, 0xffd290, 3.1, 16, 1.35, rLamp * 0.3);
     }
     // Trailhead directional signpost near Silver Line West Platform
-    registerStaticBox(baseBake, baseCasters, 41.2, 1.65, -2.5, 0.24, 3.3, 0.24, darkTimberMat, 3, true);
-    registerStaticBox(baseBake, baseCasters, 41.28, 2.65, -2.5, 0.12, 0.92, 3.55, darkTimberMat, 3, true);
+    registerStaticBox(baseBake, baseCasters, baseOccs, 41.2, 1.65, -2.5, 0.24, 3.3, 0.24, darkTimberMat, 3, true);
+    registerStaticBox(baseBake, baseCasters, baseOccs, 41.28, 2.65, -2.5, 0.12, 0.92, 3.55, darkTimberMat, 3, true);
     const trailSignMat = mats.createUnionSignMaterial('ALPINE CABLEWAY', 'SUMMIT SKI CHALET');
     const trailSign = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(3.4, 0.82)), trailSignMat);
     trailSign.position.set(41.38, 2.65, 2.5);
     trailSign.rotation.y = Math.PI / 2;
     baseRoot.add(trailSign);
 
-    // Base station overhead concourse lanterns & warm pooled lights
+    // Base station hanging brass concourse lanterns (33% dim brightness + pre-baked shadowed ConeLights!)
     for (const [lr, lu] of [
       [-6.8, 2.5],
       [6.8, 2.5],
@@ -1497,13 +2176,14 @@ export function createSkiChaletCableCarSystem(
       [5.5, -5.5],
       [0, -7.0],
     ]) {
-      const lamp = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.22, 8, 6)), warmLampMat);
-      lamp.position.set(lr, BASE_DECK_Y + 4.35, -lu);
-      baseRoot.add(lamp);
-      pushLineLight(lr, BASE_DECK_Y + 4.1, lu, 0xffd59a, 14, 24, 0.8, lr + lu);
+      addHangingLantern(baseRoot, baseBake, baseCasters, baseOccs, lr, BASE_DECK_Y + 4.35, lu, 0.9);
+      pushLineLight(lr, BASE_DECK_Y + 4.05, lu, 0xffd292, 4.2, 19, 1.35, lr + lu, undefined, true);
     }
+    // Shadow-casting dim overhead station spotlights (cast bullwheel, column & moving cable car shadows!)
+    addShadowedConeLight(baseOccs, 6.2, BASE_DECK_Y + 4.85, 0.8, -0.25, -1.0, 0.0, 42, 68, 16.5, 0xffcf88, 0.44);
+    addShadowedConeLight(baseOccs, -5.6, BASE_DECK_Y + 4.85, -3.2, 0.22, -1.0, 0.15, 42, 68, 16.5, 0xffcf88, 0.42);
 
-    // Snow-dusted pine trees framing the Base Station
+    // Snow-dusted pine trees framing Base Station (conical shadow occluders!)
     for (const [tr, tu, sc] of [
       [-12.8, -5.5, 1.15],
       [-13.5, 3.5, 0.95],
@@ -1512,10 +2192,9 @@ export function createSkiChaletCableCarSystem(
       [18.5, -6.5, 0.9],
       [28.5, 7.8, 1.1],
     ]) {
-      addPineTree(baseBake, baseCasters, tr, 0.0, tu, sc);
+      addPineTree(baseBake, baseCasters, baseOccs, tr, 0.0, tu, sc);
     }
 
-    // Rain shelter covering the Base Station concourse
     const baseMinW = { x: 0, z: 0 };
     const baseMaxW = { x: 0, z: 0 };
     lineToWorldXZ(0, -1.2, baseMinW);
@@ -1528,7 +2207,6 @@ export function createSkiChaletCableCarSystem(
       maxY: roofRidgeY + 0.5,
     });
 
-    // Sky obstacle for airship avoidance
     lineToWorldXZ(0, 0, baseMaxW);
     skyObstacles.push({
       minX: baseMaxW.x - 12,
@@ -1546,7 +2224,7 @@ export function createSkiChaletCableCarSystem(
     let baseShadowMesh: THREE.Mesh | null = null;
     if (baseShadowGeo) {
       ownedGeometries.push(baseShadowGeo);
-      baseShadowMesh = new THREE.Mesh(baseShadowGeo);
+      baseShadowMesh = new THREE.Mesh(baseShadowGeo, shadowPlaceholderMat);
       baseShadowMesh.frustumCulled = false;
       shadowVolumeGroup.add(baseShadowMesh);
     }
@@ -1567,7 +2245,7 @@ export function createSkiChaletCableCarSystem(
     const pU = nodeUs[pi];
     const saddleY = nodeCableYs[pi];
     const groundY = nodeGroundYs[pi];
-    const baseFootY = groundY - 18.0; // Deep rock anchorage (zero floating on any slope!)
+    const baseFootY = groundY - 18.0;
     const towerH = saddleY - baseFootY;
     const pWorld = { x: 0, z: 0 };
     lineToWorldXZ(0, pU, pWorld);
@@ -1577,24 +2255,11 @@ export function createSkiChaletCableCarSystem(
     pylonRoot.rotation.y = LINE_YAW;
     const pylonBake = new THREE.Group();
     const pylonCasters: StaticShadowCaster[] = [];
+    const pylonOccs: StaticOccluderRecord[] = [];
 
-    // Concrete mountain rock pier pedestal
     const pierH = Math.max(4.0, groundY + 2.2 - baseFootY);
-    registerStaticBox(
-      pylonBake,
-      pylonCasters,
-      0,
-      baseFootY + pierH * 0.5,
-      pU,
-      4.4,
-      pierH,
-      4.4,
-      fieldStoneMat,
-      6,
-      true
-    );
+    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, baseFootY + pierH * 0.5, pU, 4.4, pierH, 4.4, fieldStoneMat, 6, true);
 
-    // Four tapered steel lattice corner legs rising to the crossarm
     const legBotY = groundY + 1.8;
     const legTopY = saddleY - 0.5;
     const legH = Math.max(6.0, legTopY - legBotY);
@@ -1604,6 +2269,7 @@ export function createSkiChaletCableCarSystem(
         registerStaticBox(
           pylonBake,
           pylonCasters,
+          pylonOccs,
           sr * 1.15,
           legMidY,
           pU + su * 1.15,
@@ -1618,66 +2284,39 @@ export function createSkiChaletCableCarSystem(
         );
       }
     }
-    // Horizontal bracing rings along tower height
     const ringCount = Math.max(3, Math.floor(legH / 4.2));
     for (let ri = 0; ri < ringCount; ri++) {
       const f = (ri + 0.5) / ringCount;
       const ry = THREE.MathUtils.lerp(legBotY + 1.5, legTopY - 1.2, f);
       const halfSpan = THREE.MathUtils.lerp(1.45, 0.85, f);
-      registerStaticBox(pylonBake, pylonCasters, 0, ry, pU - halfSpan, halfSpan * 2.1, 0.22, 0.22, pylonSteelMat, 4, false);
-      registerStaticBox(pylonBake, pylonCasters, 0, ry, pU + halfSpan, halfSpan * 2.1, 0.22, 0.22, pylonSteelMat, 4, false);
-      registerStaticBox(pylonBake, pylonCasters, -halfSpan, ry, pU, 0.22, 0.22, halfSpan * 2.1, pylonSteelMat, 4, false);
-      registerStaticBox(pylonBake, pylonCasters, halfSpan, ry, pU, 0.22, 0.22, halfSpan * 2.1, pylonSteelMat, 4, false);
+      registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, ry, pU - halfSpan, halfSpan * 2.1, 0.22, 0.22, pylonSteelMat, 4, false);
+      registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, ry, pU + halfSpan, halfSpan * 2.1, 0.22, 0.22, pylonSteelMat, 4, false);
+      registerStaticBox(pylonBake, pylonCasters, pylonOccs, -halfSpan, ry, pU, 0.22, 0.22, halfSpan * 2.1, pylonSteelMat, 4, false);
+      registerStaticBox(pylonBake, pylonCasters, pylonOccs, halfSpan, ry, pU, 0.22, 0.22, halfSpan * 2.1, pylonSteelMat, 4, false);
     }
 
-    // Wide steel T-head crossarm (8.8m wide) carrying both Uphill & Downhill sheave batteries
-    registerStaticBox(pylonBake, pylonCasters, 0, saddleY + 0.45, pU, 9.2, 0.65, 0.95, pylonSteelMat, 4, true);
-    // Diagonal knee braces beneath crossarm
+    // Maintenance service ladder running up south tower face + service catwalk platform under crossarm
+    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, legMidY, pU - 1.32, 0.45, legH - 1.0, 0.1, forgedIronMat, 2, false);
+    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, saddleY + 0.92, pU, 8.8, 0.14, 1.35, pylonSteelMat, 4, true);
+
+    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, saddleY + 0.45, pU, 9.2, 0.65, 0.95, pylonSteelMat, 4, true);
     for (const sgn of [-1, 1] as const) {
-      registerStaticBox(
-        pylonBake,
-        pylonCasters,
-        sgn * 2.35,
-        saddleY - 0.85,
-        pU,
-        3.6,
-        0.28,
-        0.34,
-        pylonSteelMat,
-        4,
-        true,
-        sgn * 0.62
-      );
+      registerStaticBox(pylonBake, pylonCasters, pylonOccs, sgn * 2.35, saddleY - 0.85, pU, 3.6, 0.28, 0.34, pylonSteelMat, 4, true, sgn * 0.62);
     }
 
-    // Angled 6-wheel sheave batteries matching exact cable slope on both Uphill (+R) and Downhill (-R) sides
     const prevSlope = (nodeCableYs[pi] - nodeCableYs[pi - 1]) / (nodeUs[pi] - nodeUs[pi - 1]);
     const nextSlope = (nodeCableYs[pi + 1] - nodeCableYs[pi]) / (nodeUs[pi + 1] - nodeUs[pi]);
     const avgPitch = Math.atan((prevSlope + nextSlope) * 0.5);
     for (const sgn of [-1, 1] as const) {
-      registerStaticBox(
-        pylonBake,
-        pylonCasters,
-        sgn * R_WHEEL,
-        saddleY - 0.08,
-        pU,
-        0.52,
-        0.48,
-        4.2,
-        bullwheelSteelMat,
-        4,
-        true,
-        0,
-        avgPitch
-      );
+      registerStaticBox(pylonBake, pylonCasters, pylonOccs, sgn * R_WHEEL, saddleY - 0.08, pU, 0.52, 0.48, 4.2, bullwheelSteelMat, 4, true, 0, avgPitch);
     }
 
-    // Service beacon mast & glowing amber alpine aircraft warning lamp on tower crown
-    registerStaticBox(pylonBake, pylonCasters, 0, saddleY + 1.8, pU, 0.16, 2.2, 0.16, pylonSteelMat, 2, false);
-    const beacon = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.22, 8, 6)), beaconAmberMat);
-    beacon.position.set(0, saddleY + 2.95, -pU);
+    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, saddleY + 1.85, pU, 0.16, 2.2, 0.16, pylonSteelMat, 2, false);
+    const beacon = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.2, 8, 6)), beaconAmberMat);
+    beacon.position.set(0, saddleY + 3.0, -pU);
     pylonRoot.add(beacon);
-    pushLineLight(0, saddleY + 3.1, pU, 0xffaa44, 10, 22, 1.6, pi * 1.3);
+    // 33% dimmed pylon warning beacon
+    pushLineLight(0, saddleY + 3.1, pU, 0xffaa44, 3.3, 18, 1.4, pi * 1.3);
 
     skyObstacles.push({
       minX: pWorld.x - 5.5,
@@ -1695,7 +2334,7 @@ export function createSkiChaletCableCarSystem(
     let pShadowMesh: THREE.Mesh | null = null;
     if (pShadowGeo) {
       ownedGeometries.push(pShadowGeo);
-      pShadowMesh = new THREE.Mesh(pShadowGeo);
+      pShadowMesh = new THREE.Mesh(pShadowGeo, shadowPlaceholderMat);
       pShadowMesh.frustumCulled = false;
       shadowVolumeGroup.add(pShadowMesh);
     }
@@ -1710,7 +2349,7 @@ export function createSkiChaletCableCarSystem(
   }
 
   // =========================================================================
-  // 3. TWIN CATENARY HAUL CABLES (5 spatially culled spans so fog/distance culling matches normal blocks)
+  // 3. TWIN CATENARY HAUL CABLES (5 spatially culled spans)
   // =========================================================================
   for (let si = 0; si < nodeUs.length - 1; si++) {
     const u0 = nodeUs[si];
@@ -1720,7 +2359,7 @@ export function createSkiChaletCableCarSystem(
     spanRoot.rotation.y = LINE_YAW;
     const spanBake = new THREE.Group();
 
-    const segCount = 12;
+    const segCount = 14;
     for (const rSide of [-R_WHEEL, R_WHEEL] as const) {
       const pts: THREE.Vector3[] = [];
       for (let j = 0; j <= segCount; j++) {
@@ -1729,8 +2368,7 @@ export function createSkiChaletCableCarSystem(
         pts.push(new THREE.Vector3(rSide, y, -u));
       }
       const curve = new THREE.CatmullRomCurve3(pts);
-      // Primary haul rope + upper carrier track cable
-      const ropeGeo = regGeo(new THREE.TubeGeometry(curve, 18, 0.075, 5, false));
+      const ropeGeo = regGeo(new THREE.TubeGeometry(curve, 20, 0.075, 5, false));
       const ropeMesh = new THREE.Mesh(ropeGeo, cableSteelMat);
       spanBake.add(ropeMesh);
     }
@@ -1753,24 +2391,31 @@ export function createSkiChaletCableCarSystem(
   // =========================================================================
   // 4. SUMMIT SKI CHALET & UPPER CABLE CAR STATION ("Nordic Ridge Ski Chalet")
   // =========================================================================
+  // Uniforms updated live each frame for detailed transparent flames & GPU fire/smoke particles
+  const flameTimeUniform = { value: 0 };
+  const fireParticleTimeUniform = { value: 0 };
+  const fireParticleScaleUniform = { value: 360.0 };
+  let hearthConeLight: ConeLightData | null = null;
+
   {
     const chaletRoot = new THREE.Group();
     chaletRoot.position.set(SKI_CHALET_BASE_X, 0, SKI_CHALET_BASE_Z);
     chaletRoot.rotation.y = LINE_YAW;
     const chaletBake = new THREE.Group();
     const chaletCasters: StaticShadowCaster[] = [];
+    const chaletOccs: StaticOccluderRecord[] = [];
 
-    const FOUNDATION_DEPTH = 28.0; // Anchored deep into mountain cliff (zero floating!)
+    const FOUNDATION_DEPTH = 28.0;
 
-    // --- 4A. Upper Cable Car Station Concourse & Bullwheel ---
-    buildStationConcourseDeck(chaletBake, chaletCasters, UPPER_U, chaletDeckY, true, FOUNDATION_DEPTH);
-    buildBullwheel(0, upperCableY, UPPER_U, chaletRoot);
+    // --- 4A. Upper Cable Car Station Concourse & Bullwheel Assembly ---
+    buildStationConcourseDeck(chaletBake, chaletCasters, chaletOccs, UPPER_U, chaletDeckY, true, FOUNDATION_DEPTH);
+    buildBullwheelAssembly(0, upperCableY, UPPER_U, chaletRoot, chaletBake, chaletCasters, chaletOccs, true);
 
-    // Overhead station track girders & mountain-edge arrival gantry at u = PORTAL_U_UPPER
     for (const sgn of [-1, 1] as const) {
       registerStaticBox(
         chaletBake,
         chaletCasters,
+        chaletOccs,
         sgn * R_WHEEL,
         upperCableY + 0.36,
         (PORTAL_U_UPPER + UPPER_U) * 0.5,
@@ -1782,12 +2427,12 @@ export function createSkiChaletCableCarSystem(
         true
       );
     }
-    // Portal frame at upper cliff edge (u = UPPER_U - ST_STRAIGHT - 2.0)
     const upPortalU = UPPER_U - ST_STRAIGHT - 1.5;
     for (const sgn of [-1, 1] as const) {
       registerStaticBox(
         chaletBake,
         chaletCasters,
+        chaletOccs,
         sgn * (R_WHEEL + 1.45),
         chaletDeckY + (upperCableY - chaletDeckY) * 0.5,
         upPortalU,
@@ -1799,21 +2444,9 @@ export function createSkiChaletCableCarSystem(
         true
       );
     }
-    registerStaticBox(
-      chaletBake,
-      chaletCasters,
-      0,
-      upperCableY + 0.82,
-      upPortalU,
-      (R_WHEEL + 1.8) * 2,
-      0.56,
-      0.62,
-      pylonSteelMat,
-      4,
-      true
-    );
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, 0, upperCableY + 0.82, upPortalU, (R_WHEEL + 1.8) * 2, 0.56, 0.62, pylonSteelMat, 4, true);
 
-    // Upper Station pitched snow-capped roof shelter
+    // Upper Station snow-capped gable roof & timber trusses
     const upEaveY = upperCableY + 1.42;
     const upRoofPitch = 0.42;
     const upSlopeHalfW = 10.6;
@@ -1824,12 +2457,15 @@ export function createSkiChaletCableCarSystem(
     for (const sgn of [-1, 1] as const) {
       const sr = sgn * (upSlopeHalfW * 0.5);
       const sy = (upEaveY + upRidgeY) * 0.5;
-      registerStaticBox(chaletBake, chaletCasters, sr, sy, upRoofMidU, upSlopeLen, 0.34, upRoofSpanU, darkTimberMat, 6, true, -sgn * upRoofPitch);
-      registerStaticBox(chaletBake, chaletCasters, sr, sy + 0.22, upRoofMidU, upSlopeLen * 0.98, 0.16, upRoofSpanU - 0.3, snowMat, 6, false, -sgn * upRoofPitch);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, sr, sy, upRoofMidU, upSlopeLen, 0.36, upRoofSpanU, darkTimberMat, 6, true, -sgn * upRoofPitch);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, sr, sy + 0.24, upRoofMidU, upSlopeLen * 0.98, 0.18, upRoofSpanU - 0.3, snowMat, 6, false, -sgn * upRoofPitch);
     }
-    registerStaticBox(chaletBake, chaletCasters, 0, upRidgeY + 0.15, upRoofMidU, 0.46, 0.46, upRoofSpanU + 0.8, darkTimberMat, 4, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, 0, upRidgeY + 0.15, upRoofMidU, 0.48, 0.48, upRoofSpanU + 0.9, darkTimberMat, 4, true);
+    for (const uTr of [UPPER_U - 6.0, UPPER_U + 1.5, UPPER_U + 8.6]) {
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, 0, upEaveY + 0.1, uTr, 18.2, 0.4, 0.38, darkTimberMat, 4, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, 0, (upEaveY + upRidgeY) * 0.5, uTr, 0.32, upRidgeY - upEaveY, 0.32, carvedTrimMat, 4, true);
+    }
 
-    // Upper Station timber roof posts
     for (const [pr, pu] of [
       [-8.6, UPPER_U - 6.0],
       [8.6, UPPER_U - 6.0],
@@ -1838,9 +2474,11 @@ export function createSkiChaletCableCarSystem(
       [-8.4, UPPER_U + 8.6],
       [8.4, UPPER_U + 8.6],
     ]) {
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, pr, chaletDeckY + 0.4, pu, 0.8, 0.8, 0.8, fieldStoneMat, 4, true);
       registerStaticBox(
         chaletBake,
         chaletCasters,
+        chaletOccs,
         pr,
         chaletDeckY + (upEaveY - chaletDeckY) * 0.5,
         pu,
@@ -1851,53 +2489,97 @@ export function createSkiChaletCableCarSystem(
         4,
         true
       );
-      colliders.push(makeLineObbCollider(pr, pu, 0.34, 0.34, chaletDeckY - 0.1, upEaveY));
+      const sgn = Math.sign(pr);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, pr - sgn * 0.52, upEaveY - 0.62, pu, 1.3, 0.22, 0.22, carvedTrimMat, 3, true, -sgn * 0.78);
+      colliders.push(makeLineObbCollider(pr, pu, 0.38, 0.38, chaletDeckY - 0.1, upEaveY));
     }
 
-    // Upper Station cliffside safety railings (south entry & west edge)
-    for (const sgn of [-1, 1] as const) {
-      registerStaticBox(chaletBake, chaletCasters, sgn * 6.9, chaletDeckY + 0.55, UPPER_U - 6.45, 4.1, 1.1, 0.28, darkTimberMat, 4, true);
-      colliders.push(makeLineObbCollider(sgn * 6.9, UPPER_U - 6.45, 2.15, 0.35, chaletDeckY - 0.1, chaletDeckY + 2.4));
-    }
-    // West cliffside railing along upper station
-    registerStaticBox(chaletBake, chaletCasters, -8.8, chaletDeckY + 0.55, UPPER_U + 1.4, 0.28, 1.1, 15.6, darkTimberMat, 4, true);
-    colliders.push(makeLineObbCollider(-8.8, UPPER_U + 1.4, 0.35, 8.0, chaletDeckY - 0.1, chaletDeckY + 2.4));
+    // Upper Station carved timber safety railings with balusters
+    const addUpperBalusterRail = (
+      r0: number,
+      u0: number,
+      r1: number,
+      u1: number
+    ) => {
+      const dr = r1 - r0;
+      const du = u1 - u0;
+      const len = Math.hypot(dr, du);
+      const midR = (r0 + r1) * 0.5;
+      const midU = (u0 + u1) * 0.5;
+      const isAlongR = Math.abs(dr) >= Math.abs(du);
+      const w = isAlongR ? len : 0.24;
+      const d = isAlongR ? 0.24 : len;
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, midR, chaletDeckY + 1.02, midU, w, 0.14, d, carvedTrimMat, 4, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, midR, chaletDeckY + 0.54, midU, isAlongR ? len : 0.14, 0.1, isAlongR ? 0.14 : len, darkTimberMat, 4, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, midR, chaletDeckY + 0.16, midU, isAlongR ? len : 0.28, 0.32, isAlongR ? 0.28 : len, fieldStoneMat, 4, true);
+      const cnt = Math.max(2, Math.floor(len / 1.3));
+      for (let bi = 0; bi <= cnt; bi++) {
+        const f = bi / cnt;
+        registerStaticBox(
+          chaletBake,
+          chaletCasters,
+          chaletOccs,
+          THREE.MathUtils.lerp(r0, r1, f),
+          chaletDeckY + 0.62,
+          THREE.MathUtils.lerp(u0, u1, f),
+          0.14,
+          0.74,
+          0.14,
+          darkTimberMat,
+          2,
+          true
+        );
+      }
+      colliders.push(
+        makeLineObbCollider(
+          midR,
+          midU,
+          (isAlongR ? len * 0.5 : 0.34) + 0.05,
+          (isAlongR ? 0.34 : len * 0.5) + 0.05,
+          chaletDeckY - 0.1,
+          chaletDeckY + 2.4
+        )
+      );
+    };
+
+    addUpperBalusterRail(-8.9, UPPER_U - 6.45, -4.85, UPPER_U - 6.45);
+    addUpperBalusterRail(4.85, UPPER_U - 6.45, 8.9, UPPER_U - 6.45);
+    addUpperBalusterRail(-8.8, UPPER_U - 6.4, -8.8, UPPER_U + 8.6);
 
     // --- 4B. Panoramic Alpine Viewing Deck & Covered Veranda (flush at chaletDeckY) ---
-    // Breezeway & Front Veranda bridging Upper Station (u = UPPER_U + 9.0) into Ski Chalet (u = UPPER_U + 13.0)
-    registerStaticBox(chaletBake, chaletCasters, 0.5, chaletDeckY - 0.12, UPPER_U + 11.0, 26.0, 0.24, 5.2, deckPlankMat, 6, false);
-    registerStaticBox(chaletBake, chaletCasters, 0.5, chaletDeckY - 0.24 - FOUNDATION_DEPTH * 0.5, UPPER_U + 11.0, 25.4, FOUNDATION_DEPTH, 4.8, fieldStoneMat, 8, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, 0.5, chaletDeckY - 0.12, UPPER_U + 11.0, 26.0, 0.24, 5.2, deckPlankMat, 6, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, 0.5, chaletDeckY - 0.24 - FOUNDATION_DEPTH * 0.5, UPPER_U + 11.0, 25.4, FOUNDATION_DEPTH, 4.8, fieldStoneMat, 8, true);
 
-    // East Panoramic Cliffside Viewing Deck (r in [8.5, 13.8], u in [UPPER_U - 3.5, UPPER_U + 13.5])
-    registerStaticBox(chaletBake, chaletCasters, 11.2, chaletDeckY - 0.12, UPPER_U + 5.0, 5.6, 0.24, 17.4, deckPlankMat, 6, false);
-    registerStaticBox(chaletBake, chaletCasters, 11.2, chaletDeckY - 0.24 - FOUNDATION_DEPTH * 0.5, UPPER_U + 5.0, 5.2, FOUNDATION_DEPTH, 16.8, fieldStoneMat, 8, true);
+    // East Panoramic Cliffside Viewing Deck
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, 11.2, chaletDeckY - 0.12, UPPER_U + 5.0, 5.6, 0.24, 17.4, deckPlankMat, 6, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, 11.2, chaletDeckY - 0.24 - FOUNDATION_DEPTH * 0.5, UPPER_U + 5.0, 5.2, FOUNDATION_DEPTH, 16.8, fieldStoneMat, 8, true);
 
-    // Panoramic Deck railings + safety colliders (east cliff edge, south edge, north edge)
-    registerStaticBox(chaletBake, chaletCasters, 13.85, chaletDeckY + 0.55, UPPER_U + 5.0, 0.26, 1.1, 17.4, darkTimberMat, 4, true);
-    colliders.push(makeLineObbCollider(13.85, UPPER_U + 5.0, 0.35, 8.9, chaletDeckY - 0.1, chaletDeckY + 2.4));
-    registerStaticBox(chaletBake, chaletCasters, 11.2, chaletDeckY + 0.55, UPPER_U - 3.55, 5.6, 1.1, 0.26, darkTimberMat, 4, true);
-    colliders.push(makeLineObbCollider(11.2, UPPER_U - 3.55, 2.9, 0.35, chaletDeckY - 0.1, chaletDeckY + 2.4));
-    registerStaticBox(chaletBake, chaletCasters, 11.2, chaletDeckY + 0.55, UPPER_U + 13.55, 5.6, 1.1, 0.26, darkTimberMat, 4, true);
-    colliders.push(makeLineObbCollider(11.2, UPPER_U + 13.55, 2.9, 0.35, chaletDeckY - 0.1, chaletDeckY + 2.4));
-    // West veranda edge railing (r = -12.3, u in [UPPER_U + 8.5, UPPER_U + 13.4])
-    registerStaticBox(chaletBake, chaletCasters, -12.2, chaletDeckY + 0.55, UPPER_U + 11.0, 0.26, 1.1, 5.2, darkTimberMat, 4, true);
-    colliders.push(makeLineObbCollider(-12.2, UPPER_U + 11.0, 0.35, 2.8, chaletDeckY - 0.1, chaletDeckY + 2.4));
-    registerStaticBox(chaletBake, chaletCasters, -10.5, chaletDeckY + 0.55, UPPER_U + 8.55, 3.8, 1.1, 0.26, darkTimberMat, 4, true);
-    colliders.push(makeLineObbCollider(-10.5, UPPER_U + 8.55, 2.0, 0.35, chaletDeckY - 0.1, chaletDeckY + 2.4));
+    addUpperBalusterRail(13.85, UPPER_U - 3.55, 13.85, UPPER_U + 13.55);
+    addUpperBalusterRail(8.4, UPPER_U - 3.55, 13.85, UPPER_U - 3.55);
+    addUpperBalusterRail(8.4, UPPER_U + 13.55, 13.85, UPPER_U + 13.55);
+    addUpperBalusterRail(-12.2, UPPER_U + 8.55, -12.2, UPPER_U + 13.45);
+    addUpperBalusterRail(-12.2, UPPER_U + 8.55, -8.8, UPPER_U + 8.55);
 
-    // Vintage wooden Ski Racks stocked with colorful 1930s wooden skis on the Veranda!
+    // Panoramic Terrace alpine benches & snowdrifts piled gently in deck corners
+    addAlpineBench(chaletBake, chaletCasters, chaletOccs, 12.6, chaletDeckY, UPPER_U + 5.0, -Math.PI / 2);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, 13.2, chaletDeckY + 0.16, UPPER_U - 2.9, 1.1, 0.34, 1.2, snowMat, 3, false);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, -11.5, chaletDeckY + 0.16, UPPER_U + 9.2, 1.2, 0.34, 1.1, snowMat, 3, false);
+
+    // Vintage wooden Ski Racks stocked with colorful 1930s wooden skis & bamboo ski poles!
     const skiMats = [skiRedMat, skiBlueMat, skiGoldMat, carCrimsonMat];
     for (const rackR of [-6.8, 4.6]) {
-      registerStaticBox(chaletBake, chaletCasters, rackR, chaletDeckY + 0.72, CHALET_WALL_SOUTH_U - 0.75, 2.4, 0.14, 0.45, darkTimberMat, 3, false);
-      registerStaticBox(chaletBake, chaletCasters, rackR, chaletDeckY + 1.48, CHALET_WALL_SOUTH_U - 0.68, 2.4, 0.12, 0.16, darkTimberMat, 3, false);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, rackR, chaletDeckY + 0.72, CHALET_WALL_SOUTH_U - 0.75, 2.4, 0.14, 0.45, darkTimberMat, 3, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, rackR, chaletDeckY + 1.48, CHALET_WALL_SOUTH_U - 0.68, 2.4, 0.12, 0.16, darkTimberMat, 3, true);
       for (const sgn of [-1, 1] as const) {
-        registerStaticBox(chaletBake, chaletCasters, rackR + sgn * 1.12, chaletDeckY + 0.8, CHALET_WALL_SOUTH_U - 0.72, 0.14, 1.6, 0.35, darkTimberMat, 3, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, rackR + sgn * 1.12, chaletDeckY + 0.8, CHALET_WALL_SOUTH_U - 0.72, 0.14, 1.6, 0.35, darkTimberMat, 3, true);
       }
       for (let sk = 0; sk < 5; sk++) {
         const sx = rackR - 0.84 + sk * 0.42;
         const sm = skiMats[(sk + (rackR > 0 ? 2 : 0)) % skiMats.length];
-        registerStaticBox(chaletBake, chaletCasters, sx - 0.06, chaletDeckY + 1.05, CHALET_WALL_SOUTH_U - 0.62, 0.09, 1.98, 0.04, sm, 2, false, 0, -0.14);
-        registerStaticBox(chaletBake, chaletCasters, sx + 0.06, chaletDeckY + 1.05, CHALET_WALL_SOUTH_U - 0.62, 0.09, 1.98, 0.04, sm, 2, false, 0, -0.14);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, sx - 0.06, chaletDeckY + 1.05, CHALET_WALL_SOUTH_U - 0.62, 0.09, 1.98, 0.04, sm, 2, true, 0, -0.14);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, sx + 0.06, chaletDeckY + 1.05, CHALET_WALL_SOUTH_U - 0.62, 0.09, 1.98, 0.04, sm, 2, true, 0, -0.14);
+        // Bamboo ski pole leaning beside ski pair
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, sx + 0.16, chaletDeckY + 0.8, CHALET_WALL_SOUTH_U - 0.64, 0.03, 1.48, 0.03, carvedTrimMat, 2, false, 0, -0.12);
       }
       colliders.push(makeLineObbCollider(rackR, CHALET_WALL_SOUTH_U - 0.72, 1.25, 0.35, chaletDeckY, chaletDeckY + 2.0));
     }
@@ -1911,56 +2593,33 @@ export function createSkiChaletCableCarSystem(
     const wallH = 4.6;
     const wallTopY = chaletFloorY + wallH;
 
-    // Chalet stone foundation pier + warm oak plank interior floor
-    registerStaticBox(
-      chaletBake,
-      chaletCasters,
-      chaletCenterR,
-      chaletDeckY - FOUNDATION_DEPTH * 0.5,
-      chaletCenterU,
-      chaletW + 0.6,
-      FOUNDATION_DEPTH,
-      chaletD + 0.6,
-      fieldStoneMat,
-      8,
-      true
-    );
-    registerStaticBox(
-      chaletBake,
-      chaletCasters,
-      chaletCenterR,
-      chaletFloorY - 0.14,
-      chaletCenterU,
-      chaletW,
-      0.28,
-      chaletD,
-      floorOakMat,
-      6,
-      false
-    );
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, chaletCenterR, chaletDeckY - FOUNDATION_DEPTH * 0.5, chaletCenterU, chaletW + 0.6, FOUNDATION_DEPTH, chaletD + 0.6, fieldStoneMat, 8, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, chaletCenterR, chaletFloorY - 0.14, chaletCenterU, chaletW, 0.28, chaletD, floorOakMat, 6, true);
 
-    // Helper: build a log wall segment with panoramic window cutouts
-    const addWindowedWallR = (
-      uWall: number,
-      r0: number,
-      r1: number,
-      hasWindows: boolean
-    ) => {
+    // Helper: log wall segment with framed panoramic window cutouts, cross-muntins, snow sills & alpine shutters!
+    const addWindowedWallR = (uWall: number, r0: number, r1: number, hasWindows: boolean, exteriorSign: -1 | 1) => {
       const span = r1 - r0;
       const mid = (r0 + r1) * 0.5;
       if (!hasWindows || span < 2.6) {
-        registerStaticBox(chaletBake, chaletCasters, mid, chaletFloorY + wallH * 0.5, uWall, span, wallH, 0.44, logWallMat, 5, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, mid, chaletFloorY + wallH * 0.5, uWall, span, wallH, 0.44, logWallMat, 5, true);
       } else {
-        // Wainscot below windows (0..1.15m) + header above (3.25..4.6m) + corner piers + glass
-        registerStaticBox(chaletBake, chaletCasters, mid, chaletFloorY + 0.575, uWall, span, 1.15, 0.44, logWallMat, 5, true);
-        registerStaticBox(chaletBake, chaletCasters, mid, chaletFloorY + 3.925, uWall, span, 1.35, 0.44, logWallMat, 5, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, mid, chaletFloorY + 0.575, uWall, span, 1.15, 0.44, logWallMat, 5, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, mid, chaletFloorY + 3.925, uWall, span, 1.35, 0.44, logWallMat, 5, true);
         const pierW = 0.72;
-        registerStaticBox(chaletBake, chaletCasters, r0 + pierW * 0.5, chaletFloorY + 2.2, uWall, pierW, 2.1, 0.46, darkTimberMat, 4, true);
-        registerStaticBox(chaletBake, chaletCasters, r1 - pierW * 0.5, chaletFloorY + 2.2, uWall, pierW, 2.1, 0.46, darkTimberMat, 4, true);
-        // Center mullion
-        registerStaticBox(chaletBake, chaletCasters, mid, chaletFloorY + 2.2, uWall, 0.22, 2.1, 0.28, darkTimberMat, 4, true);
-        // Window glass pane
-        const winGeo = regGeo(new THREE.BoxGeometry(span - pierW * 2, 2.05, 0.08));
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, r0 + pierW * 0.5, chaletFloorY + 2.2, uWall, pierW, 2.1, 0.46, darkTimberMat, 4, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, r1 - pierW * 0.5, chaletFloorY + 2.2, uWall, pierW, 2.1, 0.46, darkTimberMat, 4, true);
+        // Vertical center mullion + horizontal transom muntin bar (casts crisp cross-window shadows!)
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, mid, chaletFloorY + 2.2, uWall, 0.2, 2.1, 0.28, darkTimberMat, 4, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, mid, chaletFloorY + 2.45, uWall, span - pierW * 2, 0.14, 0.24, darkTimberMat, 4, true);
+        // Projecting carved timber sill + snow ledge outside window
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, mid, chaletFloorY + 1.14, uWall + exteriorSign * 0.2, span - pierW * 1.4, 0.14, 0.62, carvedTrimMat, 4, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, mid, chaletFloorY + 1.24, uWall + exteriorSign * 0.34, span - pierW * 1.6, 0.09, 0.26, snowMat, 3, false);
+        // Decorative forest-green wooden alpine shutters flanking exterior window frame
+        for (const sgn of [-1, 1] as const) {
+          const shR = sgn < 0 ? r0 + pierW * 0.55 : r1 - pierW * 0.55;
+          registerStaticBox(chaletBake, chaletCasters, chaletOccs, shR, chaletFloorY + 2.2, uWall + exteriorSign * 0.28, 0.56, 2.02, 0.08, shutterGreenMat, 3, true);
+        }
+        const winGeo = regGeo(new THREE.BoxGeometry(span - pierW * 2, 2.05, 0.06));
         const winMesh = new THREE.Mesh(winGeo, chaletGlassMat);
         winMesh.position.set(mid, chaletFloorY + 2.2, -uWall);
         chaletRoot.add(winMesh);
@@ -1968,54 +2627,49 @@ export function createSkiChaletCableCarSystem(
       colliders.push(makeLineObbCollider(mid, uWall, span * 0.5 + 0.05, 0.34, chaletFloorY - 0.2, wallTopY));
     };
 
-    // South front wall split around wide open entrance doorway (r in [DOOR-1.65, DOOR+1.65])
-    addWindowedWallR(CHALET_WALL_SOUTH_U, CHALET_R_MIN, CHALET_DOOR_R_CENTER - CHALET_DOOR_HALF_W, true);
-    addWindowedWallR(CHALET_WALL_SOUTH_U, CHALET_DOOR_R_CENTER + CHALET_DOOR_HALF_W, CHALET_R_MAX, true);
-    // Heavy timber doorway lintel & jambs
+    // South front wall split around wide open entrance doorway (exterior faces -U => exteriorSign = -1)
+    addWindowedWallR(CHALET_WALL_SOUTH_U, CHALET_R_MIN, CHALET_DOOR_R_CENTER - CHALET_DOOR_HALF_W, true, -1);
+    addWindowedWallR(CHALET_WALL_SOUTH_U, CHALET_DOOR_R_CENTER + CHALET_DOOR_HALF_W, CHALET_R_MAX, true, -1);
     registerStaticBox(
       chaletBake,
       chaletCasters,
+      chaletOccs,
       CHALET_DOOR_R_CENTER,
       chaletFloorY + 3.85,
       CHALET_WALL_SOUTH_U,
       CHALET_DOOR_HALF_W * 2 + 0.5,
       1.5,
-      0.52,
+      0.54,
       darkTimberMat,
       4,
       true
     );
-    // Swung-open decorative double timber lodge doors
+    // Swung-open decorative double timber lodge doors with brass handles
     for (const sgn of [-1, 1] as const) {
-      registerStaticBox(
-        chaletBake,
-        chaletCasters,
-        CHALET_DOOR_R_CENTER + sgn * (CHALET_DOOR_HALF_W + 0.08),
-        chaletFloorY + 1.55,
-        CHALET_WALL_SOUTH_U + 0.65,
-        0.12,
-        3.05,
-        1.15,
-        darkTimberMat,
-        4,
-        true
-      );
+      const doorR = CHALET_DOOR_R_CENTER + sgn * (CHALET_DOOR_HALF_W + 0.08);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, doorR, chaletFloorY + 1.55, CHALET_WALL_SOUTH_U + 0.65, 0.12, 3.05, 1.15, darkTimberMat, 4, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, doorR - sgn * 0.08, chaletFloorY + 1.25, CHALET_WALL_SOUTH_U + 0.98, 0.06, 0.24, 0.08, carTrimBrassMat, 2, false);
     }
 
-    // North back wall (solid alpine timber behind grand stone fireplace, flanked by windows)
-    addWindowedWallR(CHALET_WALL_NORTH_U, CHALET_R_MIN, CHALET_DOOR_R_CENTER - 2.6, true);
-    addWindowedWallR(CHALET_WALL_NORTH_U, CHALET_DOOR_R_CENTER - 2.6, CHALET_DOOR_R_CENTER + 2.6, false);
-    addWindowedWallR(CHALET_WALL_NORTH_U, CHALET_DOOR_R_CENTER + 2.6, CHALET_R_MAX, true);
+    // North back wall (exterior faces +U => exteriorSign = +1)
+    addWindowedWallR(CHALET_WALL_NORTH_U, CHALET_R_MIN, CHALET_DOOR_R_CENTER - 2.6, true, 1);
+    addWindowedWallR(CHALET_WALL_NORTH_U, CHALET_DOOR_R_CENTER - 2.6, CHALET_DOOR_R_CENTER + 2.6, false, 1);
+    addWindowedWallR(CHALET_WALL_NORTH_U, CHALET_DOOR_R_CENTER + 2.6, CHALET_R_MAX, true, 1);
 
-    // West & East side walls with panoramic alpine windows
+    // West & East side walls with framed panoramic windows, cross-muntins & shutters
     for (const rWall of [CHALET_R_MIN, CHALET_R_MAX]) {
-      registerStaticBox(chaletBake, chaletCasters, rWall, chaletFloorY + 0.575, chaletCenterU, 0.44, 1.15, chaletD, logWallMat, 5, true);
-      registerStaticBox(chaletBake, chaletCasters, rWall, chaletFloorY + 3.925, chaletCenterU, 0.44, 1.35, chaletD, logWallMat, 5, true);
+      const outR = rWall < 0 ? -1 : 1;
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, rWall, chaletFloorY + 0.575, chaletCenterU, 0.44, 1.15, chaletD, logWallMat, 5, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, rWall, chaletFloorY + 3.925, chaletCenterU, 0.44, 1.35, chaletD, logWallMat, 5, true);
       for (const uPier of [CHALET_WALL_SOUTH_U + 0.6, chaletCenterU, CHALET_WALL_NORTH_U - 0.6]) {
-        registerStaticBox(chaletBake, chaletCasters, rWall, chaletFloorY + 2.2, uPier, 0.48, 2.1, 0.85, darkTimberMat, 4, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, rWall, chaletFloorY + 2.2, uPier, 0.48, 2.1, 0.85, darkTimberMat, 4, true);
       }
       for (const uWin of [chaletCenterU - 2.8, chaletCenterU + 2.8]) {
-        const winGeo = regGeo(new THREE.BoxGeometry(0.08, 2.05, 4.4));
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, rWall, chaletFloorY + 2.2, uWin, 0.26, 2.1, 0.18, darkTimberMat, 3, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, rWall, chaletFloorY + 2.45, uWin, 0.24, 0.14, 4.4, darkTimberMat, 3, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, rWall + outR * 0.2, chaletFloorY + 1.14, uWin, 0.6, 0.14, 4.5, carvedTrimMat, 4, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, rWall + outR * 0.34, chaletFloorY + 1.24, uWin, 0.24, 0.09, 4.3, snowMat, 3, false);
+        const winGeo = regGeo(new THREE.BoxGeometry(0.06, 2.05, 4.4));
         const winMesh = new THREE.Mesh(winGeo, chaletGlassMat);
         winMesh.position.set(rWall, chaletFloorY + 2.2, -uWin);
         chaletRoot.add(winMesh);
@@ -2023,139 +2677,380 @@ export function createSkiChaletCableCarSystem(
       colliders.push(makeLineObbCollider(rWall, chaletCenterU, 0.34, chaletD * 0.5 + 0.1, chaletFloorY - 0.2, wallTopY));
     }
 
-    // Steep Snow-Capped Swiss Chalet Gable Roof (ridge runs E-W across chalet, huge dramatic overhanging eaves!)
-    const chaletPitch = 0.56; // ~32 deg alpine snow roof!
+    // Steep Snow-Capped Swiss Chalet Gable Roof + overhanging eaves knee braces + icicles
+    const chaletPitch = 0.56;
     const roofOverhangR = 2.2;
     const roofOverhangU = 2.4;
-    const chaletRoofW = chaletW + roofOverhangR * 2; // 23.4m
-    const halfDepthRoof = chaletD * 0.5 + roofOverhangU; // 8.4m
+    const chaletRoofW = chaletW + roofOverhangR * 2;
+    const halfDepthRoof = chaletD * 0.5 + roofOverhangU;
     const chaletSlopeLen = halfDepthRoof / Math.cos(chaletPitch);
     const chaletEaveY = wallTopY - 0.35;
-    const chaletRidgeY = chaletEaveY + halfDepthRoof * Math.tan(chaletPitch); // ~4.9m above eaves!
+    const chaletRidgeY = chaletEaveY + halfDepthRoof * Math.tan(chaletPitch);
 
     for (const sgn of [-1, 1] as const) {
       const uSlope = chaletCenterU + sgn * (halfDepthRoof * 0.5);
       const ySlope = (chaletEaveY + chaletRidgeY) * 0.5;
-      registerStaticBox(
-        chaletBake,
-        chaletCasters,
-        chaletCenterR,
-        ySlope,
-        uSlope,
-        chaletRoofW,
-        0.38,
-        chaletSlopeLen,
-        darkTimberMat,
-        6,
-        true,
-        0,
-        -sgn * chaletPitch
-      );
-      // Thick alpine snow blanket on chalet roof slopes
-      registerStaticBox(
-        chaletBake,
-        chaletCasters,
-        chaletCenterR,
-        ySlope + 0.25,
-        uSlope,
-        chaletRoofW - 0.2,
-        0.2,
-        chaletSlopeLen * 0.99,
-        snowMat,
-        6,
-        false,
-        0,
-        -sgn * chaletPitch
-      );
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, chaletCenterR, ySlope, uSlope, chaletRoofW, 0.42, chaletSlopeLen, darkTimberMat, 6, true, 0, -sgn * chaletPitch);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, chaletCenterR, ySlope + 0.27, uSlope, chaletRoofW - 0.2, 0.22, chaletSlopeLen * 0.99, snowMat, 6, false, 0, -sgn * chaletPitch);
+      // Carved eaves fascia board & translucent hanging icicles
+      const eaveU = chaletCenterU + sgn * (halfDepthRoof - 0.18);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, chaletCenterR, chaletEaveY - 0.1, eaveU, chaletRoofW + 0.1, 0.32, 0.16, carvedTrimMat, 4, true);
+      for (let ic = 0; ic < 12; ic++) {
+        const icR = chaletCenterR - 10.2 + ic * 1.85;
+        const icH = 0.34 + ((ic * 13) % 5) * 0.12;
+        const icMesh = new THREE.Mesh(regGeo(new THREE.ConeGeometry(0.055, icH, 5)), icicleGlassMat);
+        icMesh.rotation.x = Math.PI;
+        icMesh.position.set(icR, chaletEaveY - 0.22 - icH * 0.45, -eaveU);
+        chaletRoot.add(icMesh);
+      }
+      // Exterior eave support purlins & diagonal timber knee braces
+      for (const rBr of [-9.2, -5.0, -1.0, 3.0, 7.2]) {
+        registerStaticBox(
+          chaletBake,
+          chaletCasters,
+          chaletOccs,
+          rBr,
+          wallTopY - 0.65,
+          chaletCenterU + sgn * (chaletD * 0.5 + 0.72),
+          0.22,
+          0.24,
+          1.65,
+          carvedTrimMat,
+          3,
+          true,
+          0,
+          sgn * 0.65
+        );
+      }
     }
-    // Exposed timber gable end triangles (stepped timber beams closing west & east attic gables cleanly)
-    const gableSteps = 5;
+
+    // Gap-free overlapping attic gable end walls (eliminates moonlight leak gaps under chalet roof!)
+    const gableSteps = 7;
     for (let gi = 0; gi < gableSteps; gi++) {
       const f = (gi + 0.5) / gableSteps;
-      const gY = THREE.MathUtils.lerp(wallTopY, chaletRidgeY - 0.2, f);
-      const gSpan = chaletD * (1 - f);
-      const gH = (chaletRidgeY - wallTopY) / gableSteps + 0.12;
+      const gY = THREE.MathUtils.lerp(wallTopY - 0.1, chaletRidgeY - 0.1, f);
+      const gSpan = Math.max(1.2, chaletD * (1 - f) + 0.95);
+      const gH = (chaletRidgeY - wallTopY) / gableSteps + 0.28;
       for (const rEnd of [CHALET_R_MIN, CHALET_R_MAX]) {
-        registerStaticBox(chaletBake, chaletCasters, rEnd, gY, chaletCenterU, 0.42, gH, gSpan, logWallMat, 5, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, rEnd, gY, chaletCenterU, 0.46, gH, gSpan, logWallMat, 5, true);
       }
     }
-    // Exposed heavy ridge beam + interior A-frame timber tie beams & king posts
-    registerStaticBox(chaletBake, chaletCasters, chaletCenterR, chaletRidgeY + 0.1, chaletCenterU, chaletRoofW + 0.6, 0.52, 0.52, darkTimberMat, 4, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, chaletCenterR, chaletRidgeY + 0.1, chaletCenterU, chaletRoofW + 0.8, 0.54, 0.54, darkTimberMat, 4, true);
+
+    // Interior A-frame timber roof trusses + dimmed 33% brass antler/wheel chandeliers + shadowed ConeLights!
     for (const rTruss of [-6.5, -1.0, 4.5]) {
-      registerStaticBox(chaletBake, chaletCasters, rTruss, wallTopY - 0.12, chaletCenterU, 0.34, 0.38, chaletD - 0.5, darkTimberMat, 4, true);
-      registerStaticBox(
-        chaletBake,
-        chaletCasters,
-        rTruss,
-        (wallTopY + chaletRidgeY) * 0.5,
-        chaletCenterU,
-        0.28,
-        chaletRidgeY - wallTopY,
-        0.28,
-        darkTimberMat,
-        4,
-        true
-      );
-      // Warm brass pendant lodge chandelier hanging from each truss
-      registerStaticBox(chaletBake, chaletCasters, rTruss, wallTopY - 0.65, chaletCenterU, 0.08, 1.0, 0.08, carTrimBrassMat, 2, false);
-      const chand = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.28, 10, 8)), warmLampMat);
-      chand.position.set(rTruss, wallTopY - 1.25, -chaletCenterU);
-      chaletRoot.add(chand);
-      pushLineLight(rTruss, wallTopY - 1.4, chaletCenterU, 0xffd088, 12.5, 22, 0.6, rTruss * 0.7);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, rTruss, wallTopY - 0.12, chaletCenterU, 0.34, 0.38, chaletD - 0.5, darkTimberMat, 4, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, rTruss, (wallTopY + chaletRidgeY) * 0.5, chaletCenterU, 0.28, chaletRidgeY - wallTopY, 0.28, darkTimberMat, 4, true);
+      for (const sgn of [-1, 1] as const) {
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, rTruss, wallTopY + 1.35, chaletCenterU + sgn * 2.2, 0.22, 0.24, 3.2, carvedTrimMat, 3, true, 0, sgn * 0.72);
+      }
+      // Wrought-iron wheel chandelier with 4 small dim amber globes (33% brightness!)
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, rTruss, wallTopY - 0.62, chaletCenterU, 0.08, 1.0, 0.08, forgedIronMat, 2, false);
+      const ringGeo = regGeo(new THREE.TorusGeometry(0.62, 0.05, 6, 16));
+      ringGeo.rotateX(Math.PI / 2);
+      const ring = new THREE.Mesh(ringGeo, forgedIronMat);
+      ring.position.set(rTruss, wallTopY - 1.14, -chaletCenterU);
+      chaletRoot.add(ring);
+      for (let gi = 0; gi < 4; gi++) {
+        const a = (gi * Math.PI) / 2;
+        const gMesh = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.11, 7, 5)), warmLampMat);
+        gMesh.position.set(rTruss + Math.cos(a) * 0.62, wallTopY - 1.06, -(chaletCenterU + Math.sin(a) * 0.62));
+        chaletRoot.add(gMesh);
+      }
+      // 33% pooled fill light (perspective shadow cone baked below after all interior furniture is registered!)
+      pushLineLight(rTruss, wallTopY - 1.35, chaletCenterU, 0xffcc82, 4.1, 18, 1.4, rTruss * 0.7, undefined, true);
     }
 
-    // --- 4D. Monumental Fieldstone Fireplace & Flickering Hearth (north wall) ---
+    // --- 4D. Monumental Fieldstone Fireplace, Detailed Transparent Flames & GPU Particle Fire ---
     const fpU = CHALET_WALL_NORTH_U - 1.05;
     const fpR = CHALET_DOOR_R_CENTER;
-    // Stone hearth slab & cheek piers + firebox hood + tall chimney stack rising above roof ridge!
-    registerStaticBox(chaletBake, chaletCasters, fpR, chaletFloorY + 0.14, fpU - 0.3, 4.4, 0.28, 1.85, fieldStoneMat, 4, false);
+    // Stone hearth plinth, blackened fireback, cheek piers, arched keystone, timber mantel & corbelled chimney stack
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 0.14, fpU - 0.34, 4.6, 0.28, 1.95, fieldStoneMat, 4, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 1.15, fpU + 0.46, 2.2, 2.1, 0.28, sootStoneMat, 4, true);
     for (const sgn of [-1, 1] as const) {
-      registerStaticBox(chaletBake, chaletCasters, fpR + sgn * 1.42, chaletFloorY + 1.15, fpU, 1.05, 2.3, 1.35, fieldStoneMat, 4, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR + sgn * 1.42, chaletFloorY + 1.15, fpU, 1.08, 2.3, 1.38, fieldStoneMat, 4, true);
     }
-    registerStaticBox(chaletBake, chaletCasters, fpR, chaletFloorY + 2.45, fpU - 0.05, 4.1, 0.32, 1.55, darkTimberMat, 4, true); // Mantel beam
-    registerStaticBox(chaletBake, chaletCasters, fpR, chaletFloorY + 5.8, fpU + 0.1, 2.9, 6.6, 1.35, fieldStoneMat, 5, true); // Chimney breast
-    registerStaticBox(chaletBake, chaletCasters, fpR, chaletRidgeY + 1.35, fpU + 0.1, 2.1, 2.7, 1.25, fieldStoneMat, 5, true); // Exterior chimney stack
-    registerStaticBox(chaletBake, chaletCasters, fpR, chaletRidgeY + 2.78, fpU + 0.1, 2.35, 0.22, 1.48, snowMat, 4, false);
-    // Glowing logs, embers & animated warm fire flames inside the hearth
-    registerStaticBox(chaletBake, chaletCasters, fpR, chaletFloorY + 0.36, fpU - 0.05, 1.45, 0.22, 0.55, fireEmberMat, 2, false);
-    registerStaticBox(chaletBake, chaletCasters, fpR - 0.2, chaletFloorY + 0.48, fpU - 0.05, 0.95, 0.2, 0.22, darkTimberMat, 2, false, 0.18, 0, 0.25);
-    registerStaticBox(chaletBake, chaletCasters, fpR + 0.22, chaletFloorY + 0.5, fpU - 0.02, 0.92, 0.2, 0.22, darkTimberMat, 2, false, -0.22, 0, -0.3);
-    for (let fi = 0; fi < 3; fi++) {
-      const fGeo = regGeo(new THREE.ConeGeometry(0.24 - fi * 0.03, 0.72 + (fi % 2) * 0.2, 6));
-      const flame = new THREE.Mesh(fGeo, fi === 1 ? fireFlameMat : fireEmberMat);
-      flame.position.set(fpR + (fi - 1) * 0.34, chaletFloorY + 0.78, -(fpU - 0.05));
-      chaletRoot.add(flame);
-      fireFlameMeshes.push(flame);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 2.16, fpU - 0.48, 0.56, 0.48, 0.56, fieldStoneMat, 3, true); // Keystone
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 2.48, fpU - 0.08, 4.35, 0.34, 1.62, darkTimberMat, 4, true); // Heavy carved mantel
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 5.8, fpU + 0.1, 2.95, 6.6, 1.38, fieldStoneMat, 5, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletRidgeY + 1.4, fpU + 0.1, 2.15, 2.8, 1.28, fieldStoneMat, 5, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletRidgeY + 2.86, fpU + 0.1, 2.48, 0.24, 1.56, fieldStoneMat, 4, true); // Stone chimney cap
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletRidgeY + 3.02, fpU + 0.1, 2.32, 0.12, 1.42, snowMat, 4, false);
+
+    // Forged iron log grate, twin ornate andirons, glowing ember bed & stacked charred firewood logs
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 0.3, fpU - 0.02, 1.58, 0.08, 0.72, emberBedMat, 2, false);
+    for (const sgn of [-1, 1] as const) {
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR + sgn * 0.68, chaletFloorY + 0.48, fpU - 0.34, 0.1, 0.48, 0.1, forgedIronMat, 2, false);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR + sgn * 0.68, chaletFloorY + 0.36, fpU - 0.04, 0.08, 0.08, 0.62, forgedIronMat, 2, false);
     }
-    // Crossed vintage skis mounted above the fireplace mantel!
-    registerStaticBox(chaletBake, chaletCasters, fpR, chaletFloorY + 3.25, fpU - 0.68, 0.11, 2.15, 0.04, skiRedMat, 2, false, 0.92);
-    registerStaticBox(chaletBake, chaletCasters, fpR, chaletFloorY + 3.25, fpU - 0.73, 0.11, 2.15, 0.04, skiGoldMat, 2, false, -0.92);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 0.43, fpU - 0.04, 1.38, 0.18, 0.22, charredLogMat, 2, false, 0.08, 0, 0.15);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR - 0.18, chaletFloorY + 0.56, fpU + 0.02, 1.05, 0.19, 0.21, charredLogMat, 2, false, 0.24, 0.12, 0.32);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR + 0.2, chaletFloorY + 0.57, fpU - 0.08, 1.02, 0.18, 0.2, charredLogMat, 2, false, -0.22, -0.1, -0.28);
 
-    // Warm flickering hearth firelight
-    pushLineLight(fpR, chaletFloorY + 1.35, fpU - 1.15, 0xff9b42, 18.5, 24, 1.2, 0.4, 4.2);
-    colliders.push(makeLineObbCollider(fpR, fpU - 0.1, 2.25, 0.95, chaletFloorY - 0.1, chaletFloorY + 4.0));
-
-    // Cozy crimson woven hearth rug (proud +0.02m -> zero coplanar!)
-    registerStaticBox(chaletBake, chaletCasters, fpR, chaletFloorY + 0.015, fpU - 2.6, 4.8, 0.03, 2.8, hearthRugMat, 4, false);
-
-    // Alpine Lounge Furniture: rustic timber tables & benches (west side) + Ski Lodge Bar (east side)
-    for (const uTab of [chaletCenterU - 2.6, chaletCenterU + 2.2]) {
-      const tr = -6.6;
-      registerStaticBox(chaletBake, chaletCasters, tr, chaletFloorY + 0.78, uTab, 2.4, 0.12, 1.1, darkTimberMat, 3, true);
-      for (const sgn of [-1, 1] as const) {
-        registerStaticBox(chaletBake, chaletCasters, tr + sgn * 0.95, chaletFloorY + 0.38, uTab, 0.16, 0.76, 0.85, darkTimberMat, 3, false);
-        registerStaticBox(chaletBake, chaletCasters, tr, chaletFloorY + 0.44, uTab + sgn * 0.92, 2.2, 0.09, 0.36, deckPlankMat, 3, false);
+    // Stacked firewood pile & forged iron fireplace tools beside the hearth
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 3; col++) {
+        const logMesh = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.08, 0.085, 0.72, 6)), logWallMat);
+        logMesh.rotation.x = Math.PI / 2;
+        logMesh.position.set(fpR - 2.38 + col * 0.17, chaletFloorY + 0.1 + row * 0.15, -(fpU - 0.05));
+        chaletBake.add(logMesh);
       }
-      colliders.push(makeLineObbCollider(tr, uTab, 1.3, 1.15, chaletFloorY, chaletFloorY + 1.1));
+    }
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR + 2.25, chaletFloorY + 0.48, fpU - 0.22, 0.07, 0.96, 0.07, forgedIronMat, 2, false);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR + 2.25, chaletFloorY + 0.04, fpU - 0.22, 0.34, 0.08, 0.34, forgedIronMat, 2, false);
+
+    // --- Detailed Transparent Layered Flickering Flames (Custom GLSL Shader) ---
+    const flameMat = regMat(
+      new THREE.ShaderMaterial({
+        vertexShader: FLAME_VERT,
+        fragmentShader: FLAME_FRAG,
+        uniforms: {
+          uTime: flameTimeUniform,
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        fog: false, // Contained inside chalet (culled at 285m with chaletRoot)
+      })
+    );
+    const flameGroup = new THREE.Group();
+    flameGroup.position.set(fpR, chaletFloorY + 0.42, -(fpU - 0.04));
+    const flameSpecs: Array<{ x: number; z: number; w: number; h: number; rotY: number; phase: number }> = [
+      { x: 0.0, z: 0.0, w: 0.72, h: 1.02, rotY: 0.08, phase: 0.0 },
+      { x: 0.0, z: 0.02, w: 0.68, h: 0.96, rotY: Math.PI * 0.52, phase: 0.21 },
+      { x: -0.32, z: 0.04, w: 0.52, h: 0.78, rotY: 0.42, phase: 0.43 },
+      { x: -0.28, z: -0.03, w: 0.48, h: 0.72, rotY: -0.95, phase: 0.61 },
+      { x: 0.34, z: -0.02, w: 0.54, h: 0.82, rotY: -0.36, phase: 0.77 },
+      { x: 0.26, z: 0.05, w: 0.46, h: 0.68, rotY: 1.08, phase: 0.91 },
+    ];
+    for (const fs of flameSpecs) {
+      const fGeo = regGeo(new THREE.PlaneGeometry(fs.w, fs.h, 4, 8));
+      fGeo.translate(0, fs.h * 0.5, 0);
+      const count = fGeo.attributes.position.count;
+      const phases = new Float32Array(count);
+      phases.fill(fs.phase);
+      fGeo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+      const fMesh = new THREE.Mesh(fGeo, flameMat);
+      fMesh.position.set(fs.x, 0, fs.z);
+      fMesh.rotation.y = fs.rotY;
+      fMesh.renderOrder = 3;
+      flameGroup.add(fMesh);
+    }
+    chaletRoot.add(flameGroup);
+
+    // --- GPU Particle Effect: Rising Fire Wisps, Glowing Embers/Sparks & Chimney Woodsmoke ---
+    {
+      const TOTAL_FIRE_PTS = 244; // 80 fire wisps + 76 embers + 24 hearth smoke + 64 chimney smoke
+      const pPos = new Float32Array(TOTAL_FIRE_PTS * 3);
+      const pVel = new Float32Array(TOTAL_FIRE_PTS * 3);
+      const pMeta = new Float32Array(TOTAL_FIRE_PTS * 4);
+      let idx = 0;
+      const detRand = (n: number) => {
+        const s = Math.sin(n * 127.1 + seed * 0.31) * 43758.5453;
+        return s - Math.floor(s);
+      };
+      const pushPt = (
+        x: number,
+        y: number,
+        z: number,
+        vx: number,
+        vy: number,
+        vz: number,
+        life: number,
+        phase: number,
+        size: number,
+        kind: number
+      ) => {
+        pPos[idx * 3] = x;
+        pPos[idx * 3 + 1] = y;
+        pPos[idx * 3 + 2] = z;
+        pVel[idx * 3] = vx;
+        pVel[idx * 3 + 1] = vy;
+        pVel[idx * 3 + 2] = vz;
+        pMeta[idx * 4] = life;
+        pMeta[idx * 4 + 1] = phase;
+        pMeta[idx * 4 + 2] = size;
+        pMeta[idx * 4 + 3] = kind;
+        idx++;
+      };
+
+      const fBaseX = fpR;
+      const fBaseY = chaletFloorY + 0.44;
+      const fBaseZ = -(fpU - 0.04);
+
+      // 80 buoyant flame wisps
+      for (let i = 0; i < 80; i++) {
+        const r1 = detRand(i * 5 + 1) - 0.5;
+        const r2 = detRand(i * 5 + 2) - 0.5;
+        pushPt(
+          fBaseX + r1 * 0.95,
+          fBaseY + detRand(i * 5 + 3) * 0.16,
+          fBaseZ + r2 * 0.38,
+          r1 * 0.14,
+          0.62 + detRand(i * 5 + 4) * 0.55,
+          r2 * 0.1,
+          0.75 + detRand(i * 5 + 5) * 0.6,
+          detRand(i * 7 + 9),
+          0.32 + detRand(i * 3 + 2) * 0.24,
+          0
+        );
+      }
+      // 76 glowing sparks & rising embers
+      for (let i = 0; i < 76; i++) {
+        const r1 = detRand(i * 6 + 101) - 0.5;
+        const r2 = detRand(i * 6 + 102) - 0.5;
+        pushPt(
+          fBaseX + r1 * 1.1,
+          fBaseY + detRand(i * 6 + 103) * 0.22,
+          fBaseZ + r2 * 0.42,
+          r1 * 0.34,
+          0.75 + detRand(i * 6 + 104) * 0.9,
+          r2 * 0.24,
+          1.15 + detRand(i * 6 + 105) * 1.35,
+          detRand(i * 9 + 111),
+          0.07 + detRand(i * 4 + 107) * 0.06,
+          1
+        );
+      }
+      // 24 translucent hearth flue smoke wisps
+      for (let i = 0; i < 24; i++) {
+        const r1 = detRand(i * 5 + 301) - 0.5;
+        const r2 = detRand(i * 5 + 302) - 0.5;
+        pushPt(
+          fBaseX + r1 * 0.72,
+          fBaseY + 0.65,
+          fBaseZ + r2 * 0.26,
+          r1 * 0.08,
+          0.68 + detRand(i * 5 + 303) * 0.35,
+          r2 * 0.06,
+          1.35 + detRand(i * 5 + 304) * 0.7,
+          detRand(i * 5 + 305),
+          0.42 + detRand(i * 3 + 309) * 0.25,
+          2
+        );
+      }
+      // 64 drifting alpine chimney woodsmoke puffs rising above the snow-capped chimney
+      const cTopX = fpR;
+      const cTopY = chaletRidgeY + 3.05;
+      const cTopZ = -(fpU + 0.1);
+      for (let i = 0; i < 64; i++) {
+        const r1 = detRand(i * 5 + 501) - 0.5;
+        const r2 = detRand(i * 5 + 502) - 0.5;
+        pushPt(
+          cTopX + r1 * 0.48,
+          cTopY,
+          cTopZ + r2 * 0.38,
+          0.45 + r1 * 0.22, // Drifts gently in alpine mountain breeze
+          0.95 + detRand(i * 5 + 503) * 0.55,
+          0.25 + r2 * 0.22,
+          5.2 + detRand(i * 5 + 504) * 3.8,
+          detRand(i * 5 + 505),
+          0.85 + detRand(i * 3 + 509) * 0.65,
+          3
+        );
+      }
+
+      const firePtsGeo = regGeo(new THREE.BufferGeometry());
+      firePtsGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+      firePtsGeo.setAttribute('aVel', new THREE.BufferAttribute(pVel, 3));
+      firePtsGeo.setAttribute('aMeta', new THREE.BufferAttribute(pMeta, 4));
+
+      const firePtsMat = regMat(
+        new THREE.ShaderMaterial({
+          vertexShader: FIRE_PARTICLE_VERT,
+          fragmentShader: FIRE_PARTICLE_FRAG,
+          uniforms: {
+            uTime: fireParticleTimeUniform,
+            uPointScale: fireParticleScaleUniform,
+          },
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.NormalBlending,
+        })
+      );
+      const firePoints = new THREE.Points(firePtsGeo, firePtsMat);
+      firePoints.frustumCulled = false;
+      firePoints.renderOrder = 4;
+      chaletRoot.add(firePoints);
     }
 
-    // East Alpine Lodge Bar Counter & Stools
-    const barR = 5.4;
-    registerStaticBox(chaletBake, chaletCasters, barR, chaletFloorY + 0.56, chaletCenterU + 0.4, 0.95, 1.12, 5.4, darkTimberMat, 4, true);
-    registerStaticBox(chaletBake, chaletCasters, barR - 0.05, chaletFloorY + 1.15, chaletCenterU + 0.4, 1.12, 0.09, 5.6, floorOakMat, 4, false);
-    colliders.push(makeLineObbCollider(barR, chaletCenterU + 0.4, 0.65, 2.85, chaletFloorY, chaletFloorY + 1.5));
+    // Crossed vintage skis & brass alpine medallion mounted above the fireplace mantel
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 3.3, fpU - 0.72, 0.11, 2.25, 0.04, skiRedMat, 2, true, 0.92);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 3.3, fpU - 0.77, 0.11, 2.25, 0.04, skiGoldMat, 2, true, -0.92);
+    const barom = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.08, 12)), carTrimBrassMat);
+    barom.rotation.x = Math.PI / 2;
+    barom.position.set(fpR, chaletFloorY + 3.3, -(fpU - 0.82));
+    chaletRoot.add(barom);
 
-    // Chalet Entrance Sign above the front double doors (offset proud -> zero coplanar!)
+    // 33% dimmed warm flickering hearth firelight (shadowed fire ConeLightData baked below after furniture occluders!)
+    pushLineLight(fpR, chaletFloorY + 1.25, fpU - 1.15, 0xff9438, 6.1, 18, 1.35, 0.4, 4.4, true);
+    colliders.push(makeLineObbCollider(fpR, fpU - 0.1, 2.35, 1.0, chaletFloorY - 0.1, chaletFloorY + 4.0));
+
+    // Patterned Nordic woven hearth rug & two cozy high-backed wooden lodge armchairs facing the fire!
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 0.015, fpU - 2.85, 5.0, 0.03, 3.0, hearthRugMat, 1, false);
+    for (const sgn of [-1, 1] as const) {
+      const ar = fpR + sgn * 1.95;
+      const au = fpU - 3.65;
+      const aRot = sgn * 0.42;
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, ar, chaletFloorY + 0.42, au, 0.92, 0.26, 0.88, cushionCrimsonMat, 3, true, 0, 0, aRot);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, ar - sgn * 0.16, chaletFloorY + 0.88, au - 0.34, 0.92, 0.88, 0.18, darkTimberMat, 3, true, 0, 0, aRot);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, ar, chaletFloorY + 0.16, au, 0.84, 0.32, 0.8, darkTimberMat, 3, true, 0, 0, aRot);
+      colliders.push(makeLineObbCollider(ar, au, 0.54, 0.54, chaletFloorY, chaletFloorY + 1.2));
+    }
+
+    // Alpine Lounge Furniture: rustic timber dining tables with benches, brass mugs & table lanterns (west side)
+    for (const uTab of [chaletCenterU - 2.8, chaletCenterU + 2.2]) {
+      const tr = -6.7;
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr, chaletFloorY + 0.78, uTab, 2.45, 0.12, 1.15, darkTimberMat, 3, true);
+      for (const sgn of [-1, 1] as const) {
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr + sgn * 0.95, chaletFloorY + 0.38, uTab, 0.18, 0.76, 0.88, darkTimberMat, 3, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr, chaletFloorY + 0.44, uTab + sgn * 0.94, 2.25, 0.09, 0.38, deckPlankMat, 3, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr + sgn * 0.82, chaletFloorY + 0.22, uTab + sgn * 0.94, 0.14, 0.44, 0.34, darkTimberMat, 2, true);
+      }
+      // Small brass table lantern + pewter mugs resting on tabletop
+      const tLamp = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.06, 0.08, 0.22, 6)), warmLampMat);
+      tLamp.position.set(tr, chaletFloorY + 0.95, -uTab);
+      chaletRoot.add(tLamp);
+      for (const mr of [-0.55, 0.48]) {
+        const mug = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.05, 0.055, 0.14, 6)), carTrimBrassMat);
+        mug.position.set(tr + mr, chaletFloorY + 0.91, -(uTab + (mr > 0 ? 0.22 : -0.18)));
+        chaletBake.add(mug);
+      }
+      colliders.push(makeLineObbCollider(tr, uTab, 1.32, 1.18, chaletFloorY, chaletFloorY + 1.1));
+    }
+
+    // East Alpine Ski-Lodge Bar Counter, Brass Footrail, Barstools & Bottle Back-Shelf
+    const barR = 5.4;
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR, chaletFloorY + 0.56, chaletCenterU + 0.4, 0.96, 1.12, 5.5, darkTimberMat, 4, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR - 0.05, chaletFloorY + 1.16, chaletCenterU + 0.4, 1.16, 0.1, 5.7, floorOakMat, 4, true);
+    // Brass footrail along customer side of bar
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR - 0.62, chaletFloorY + 0.18, chaletCenterU + 0.4, 0.06, 0.06, 5.2, carTrimBrassMat, 2, false);
+    // 4 timber barstools with crimson cushioned seats
+    for (let si = 0; si < 4; si++) {
+      const su = chaletCenterU - 1.55 + si * 1.3;
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR - 1.05, chaletFloorY + 0.36, su, 0.18, 0.72, 0.18, darkTimberMat, 2, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR - 1.05, chaletFloorY + 0.75, su, 0.42, 0.09, 0.42, cushionCrimsonMat, 2, true);
+    }
+    // Back-bar wooden bottle display shelf against east wall
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, CHALET_R_MAX - 0.46, chaletFloorY + 1.55, chaletCenterU + 0.4, 0.42, 0.08, 4.4, carvedTrimMat, 3, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, CHALET_R_MAX - 0.46, chaletFloorY + 2.15, chaletCenterU + 0.4, 0.42, 0.08, 4.4, carvedTrimMat, 3, true);
+    for (let bi = 0; bi < 8; bi++) {
+      const bu = chaletCenterU - 1.35 + bi * 0.5;
+      const bMat = bi % 2 === 0 ? bottleGreenMat : bottleAmberMat;
+      const bot = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.045, 0.055, 0.32, 6)), bMat);
+      bot.position.set(CHALET_R_MAX - 0.46, chaletFloorY + 1.75, -bu);
+      chaletBake.add(bot);
+    }
+    colliders.push(makeLineObbCollider(barR - 0.25, chaletCenterU + 0.4, 0.95, 2.9, chaletFloorY, chaletFloorY + 1.5));
+
+    // Framed vintage Metropolis Alpine posters mounted inside the Great Room
+    const chaletPosterL = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(1.18, 1.76)), posterMatA);
+    chaletPosterL.position.set(CHALET_R_MIN + 0.28, chaletFloorY + 2.35, -chaletCenterU);
+    chaletPosterL.rotation.y = Math.PI / 2;
+    chaletRoot.add(chaletPosterL);
+
+    // Chalet Entrance Sign above the front double doors
     const chaletSignMat = mats.createUnionSignMaterial(
       'NORDIC RIDGE SKI CHALET',
       `ELEV. ${elevFeet} FT · METROPOLIS ALPINE`
@@ -2164,7 +3059,7 @@ export function createSkiChaletCableCarSystem(
     chaletSign.position.set(CHALET_DOOR_R_CENTER, chaletFloorY + 3.88, -(CHALET_WALL_SOUTH_U - 0.34));
     chaletRoot.add(chaletSign);
 
-    // Outdoor Veranda & Upper Station warm brass lanterns
+    // Outdoor Veranda & Upper Station warm brass lanterns (33% dim brightness + shadowed station cones!)
     for (const [lr, lu] of [
       [-6.8, UPPER_U + 3.0],
       [6.8, UPPER_U + 3.0],
@@ -2173,13 +3068,10 @@ export function createSkiChaletCableCarSystem(
       [12.8, UPPER_U + 1.2],
       [12.8, UPPER_U + 9.2],
     ]) {
-      const lamp = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.2, 8, 6)), warmLampMat);
-      lamp.position.set(lr, chaletDeckY + 3.35, -lu);
-      chaletRoot.add(lamp);
-      pushLineLight(lr, chaletDeckY + 3.2, lu, 0xffd28e, 11.5, 21, 0.7, lr * 0.4 + lu * 0.1);
+      addHangingLantern(chaletRoot, chaletBake, chaletCasters, chaletOccs, lr, chaletDeckY + 3.35, lu, 0.72);
+      pushLineLight(lr, chaletDeckY + 3.15, lu, 0xffd088, 3.6, 17, 1.35, lr * 0.4 + lu * 0.1, undefined, true);
     }
-
-    // Snow-laden alpine evergreens clinging to the mountain flanks around the Ski Chalet
+    // Snow-laden alpine evergreens clinging to the mountain flanks around the Ski Chalet (conical shadow casters!)
     for (const [tr, tu, sc] of [
       [-14.8, UPPER_U + 11.5, 1.15],
       [-14.2, UPPER_U + 20.5, 1.3],
@@ -2192,10 +3084,32 @@ export function createSkiChaletCableCarSystem(
       const tp = { x: 0, z: 0 };
       lineToWorldXZ(tr, tu, tp);
       const tGround = Math.min(chaletDeckY - 0.4, getMountainHeightAt(seed, tp.x, tp.z));
-      addPineTree(chaletBake, chaletCasters, tr, tGround, tu, sc);
+      addPineTree(chaletBake, chaletCasters, chaletOccs, tr, tGround, tu, sc);
     }
 
-    // Rain shelters covering both the Upper Station concourse AND the Ski Chalet interior + veranda
+    // Bake all Chalet & Upper Station shadowed ConeLightData AFTER every wall, truss, fireplace,
+    // armchair, table, bench, barstool, railing, bullwheel, and pine tree is registered in chaletOccs!
+    for (const rTruss of [-6.5, -1.0, 4.5]) {
+      addShadowedConeLight(chaletOccs, rTruss, wallTopY - 1.25, chaletCenterU, 0, -1, 0, 44, 72, 13.5, 0xffca7c, 0.42, 0.6);
+    }
+    hearthConeLight = addShadowedConeLight(
+      chaletOccs,
+      fpR,
+      chaletFloorY + 1.15,
+      fpU - 0.55,
+      0,
+      -0.18,
+      -1.0,
+      46,
+      78,
+      14.5,
+      0xff9234,
+      0.62,
+      0.55
+    );
+    addShadowedConeLight(chaletOccs, -5.8, chaletDeckY + 4.75, UPPER_U + 2.8, 0.25, -1.0, -0.1, 44, 70, 16.0, 0xffcd82, 0.42);
+    addShadowedConeLight(chaletOccs, 5.8, chaletDeckY + 4.75, UPPER_U + 2.8, -0.25, -1.0, -0.1, 44, 70, 16.0, 0xffcd82, 0.42);
+
     const upCtr = { x: 0, z: 0 };
     lineToWorldXZ(0, UPPER_U + 1.5, upCtr);
     rainShelters.push({
@@ -2217,7 +3131,6 @@ export function createSkiChaletCableCarSystem(
       maxY: chaletRidgeY + 0.6,
     });
 
-    // Sky obstacle for airship avoidance
     skyObstacles.push({
       minX: SKI_CHALET_SHELF_X - 24,
       maxX: SKI_CHALET_SHELF_X + 24,
@@ -2234,7 +3147,7 @@ export function createSkiChaletCableCarSystem(
     let chaletShadowMesh: THREE.Mesh | null = null;
     if (chaletShadowGeo) {
       ownedGeometries.push(chaletShadowGeo);
-      chaletShadowMesh = new THREE.Mesh(chaletShadowGeo);
+      chaletShadowMesh = new THREE.Mesh(chaletShadowGeo, shadowPlaceholderMat);
       chaletShadowMesh.frustumCulled = false;
       shadowVolumeGroup.add(chaletShadowMesh);
     }
@@ -2249,36 +3162,45 @@ export function createSkiChaletCableCarSystem(
   }
 
   // =========================================================================
-  // 5. TEN DETACHABLE-GRIP SWINGING AERIAL CABLE CARS
+  // 5. TEN DETAILED DETACHABLE-GRIP SWINGING AERIAL CABLE CARS
   // =========================================================================
   const carOccluderTemplate = createCableCarOccluderTemplate();
   const cars: CableCarEntity[] = [];
 
-  // Shared cabin sub-geometries (reused across all 10 cable cars for lean memory)
-  const gripBodyGeo = regGeo(new THREE.BoxGeometry(0.42, 0.28, 0.92));
+  const gripBodyGeo = regGeo(new THREE.BoxGeometry(0.46, 0.3, 0.96));
+  const gripJawGeo = regGeo(new THREE.BoxGeometry(0.26, 0.24, 0.32));
   const rollerGeo = regGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 8));
   rollerGeo.rotateZ(Math.PI / 2);
   const hangerArmVertGeo = regGeo(new THREE.BoxGeometry(0.14, HANGER_LEN + 0.12, 0.18));
-  const hangerBraceGeo = regGeo(new THREE.BoxGeometry(0.14, 0.14, 0.95));
+  const hangerStrutGeo = regGeo(new THREE.BoxGeometry(0.09, 0.82, 0.1));
+  const hangerBraceGeo = regGeo(new THREE.BoxGeometry(0.18, 0.16, 1.05));
+  const damperCylGeo = regGeo(new THREE.CylinderGeometry(0.09, 0.09, 0.44, 8));
   const floorGeo = regGeo(new THREE.BoxGeometry(CABIN_W, 0.12, CABIN_LEN));
   const roofGeo = regGeo(new THREE.BoxGeometry(CABIN_W + 0.08, 0.16, CABIN_LEN + 0.08));
   const roofCrownGeo = regGeo(new THREE.BoxGeometry(CABIN_W * 0.72, 0.12, CABIN_LEN * 0.78));
+  const roofVentGeo = regGeo(new THREE.BoxGeometry(0.54, 0.1, 0.74));
   const wainscotEndGeo = regGeo(new THREE.BoxGeometry(CABIN_W, 0.96, 0.09));
   const wainscotLeftGeo = regGeo(new THREE.BoxGeometry(0.09, 0.96, CABIN_LEN));
   const wainscotRightSideGeo = regGeo(new THREE.BoxGeometry(0.09, 0.96, 0.62));
+  const trimBandEndGeo = regGeo(new THREE.BoxGeometry(CABIN_W + 0.04, 0.07, 0.11));
+  const trimBandLeftGeo = regGeo(new THREE.BoxGeometry(0.11, 0.07, CABIN_LEN + 0.04));
   const headerEndGeo = regGeo(new THREE.BoxGeometry(CABIN_W, 0.24, 0.1));
   const headerSideGeo = regGeo(new THREE.BoxGeometry(0.1, 0.24, CABIN_LEN));
   const cornerPostGeo = regGeo(new THREE.BoxGeometry(0.11, CABIN_H, 0.11));
+  const midMullionGeo = regGeo(new THREE.BoxGeometry(0.06, 1.12, 0.06));
   const glassEndGeo = regGeo(new THREE.BoxGeometry(CABIN_W - 0.24, 1.06, 0.04));
   const glassLeftGeo = regGeo(new THREE.BoxGeometry(0.04, 1.06, CABIN_LEN - 0.24));
   const glassRightSideGeo = regGeo(new THREE.BoxGeometry(0.04, 1.06, 0.52));
   const doorPanelLowerGeo = regGeo(new THREE.BoxGeometry(0.07, 0.96, 0.68));
   const doorPanelGlassGeo = regGeo(new THREE.BoxGeometry(0.04, 1.02, 0.6));
   const doorPanelTopGeo = regGeo(new THREE.BoxGeometry(0.07, 0.18, 0.68));
-  const benchSeatGeo = regGeo(new THREE.BoxGeometry(0.44, 0.08, CABIN_LEN - 0.36));
+  const benchSeatGeo = regGeo(new THREE.BoxGeometry(0.46, 0.08, CABIN_LEN - 0.36));
+  const benchBackGeo = regGeo(new THREE.BoxGeometry(0.07, 0.38, CABIN_LEN - 0.38));
   const grabRailGeo = regGeo(new THREE.CylinderGeometry(0.022, 0.022, CABIN_LEN - 0.3, 6));
   grabRailGeo.rotateX(Math.PI / 2);
-  const cabinLampGeo = regGeo(new THREE.SphereGeometry(0.14, 8, 6));
+  const handStrapGeo = regGeo(new THREE.BoxGeometry(0.03, 0.22, 0.06));
+  const cabinLampGeo = regGeo(new THREE.SphereGeometry(0.11, 8, 6));
+  const plaqueGeo = regGeo(new THREE.PlaneGeometry(0.46, 0.3));
 
   for (let ci = 0; ci < NUM_CARS; ci++) {
     const pivotGroup = new THREE.Group();
@@ -2286,28 +3208,37 @@ export function createSkiChaletCableCarSystem(
     const cabinGroup = new THREE.Group();
     cabinGroup.position.set(0, -CAR_DROP, 0);
 
-    // Overhead grip carriage (stays upright on cable in pivotGroup, does not swing)
+    // Overhead detachable grip carriage with spring clamp jaws & 4 guide rollers
     const grip = new THREE.Mesh(gripBodyGeo, pylonSteelMat);
     grip.position.set(0, 0.16, 0);
     pivotGroup.add(grip);
-    for (const rz of [-0.32, 0.32]) {
+    const jaw = new THREE.Mesh(gripJawGeo, carTrimBrassMat);
+    jaw.position.set(0, 0.01, 0);
+    pivotGroup.add(jaw);
+    for (const rz of [-0.34, 0.34]) {
       const roller = new THREE.Mesh(rollerGeo, bullwheelSteelMat);
-      roller.position.set(0, 0.04, rz);
+      roller.position.set(0, 0.05, rz);
       pivotGroup.add(roller);
     }
 
-    // Swinging swan-neck steel hanger arm (child of swingGroup, drops down to cabin roof)
+    // Swinging suspension hanger mast + hydraulic sway damper + diagonal roof yoke struts
     const mast = new THREE.Mesh(hangerArmVertGeo, pylonSteelMat);
     mast.position.set(0, -HANGER_LEN * 0.5, 0);
     swingGroup.add(mast);
+    const damper = new THREE.Mesh(damperCylGeo, forgedIronMat);
+    damper.position.set(0, -0.36, 0);
+    swingGroup.add(damper);
     const brace = new THREE.Mesh(hangerBraceGeo, carTrimBrassMat);
     brace.position.set(0, -HANGER_LEN + 0.06, 0);
     swingGroup.add(brace);
+    for (const sz of [-1, 1] as const) {
+      const strut = new THREE.Mesh(hangerStrutGeo, pylonSteelMat);
+      strut.position.set(0, -HANGER_LEN + 0.36, sz * 0.32);
+      strut.rotation.x = sz * 0.68;
+      swingGroup.add(strut);
+    }
 
-    // Cabin body (child of cabinGroup; local +Z = forward along travel, local +X = right/boarding door side)
-    // Wait: let's verify local orientation!
-    // We'll orient pivotGroup so local +Z is forward travel direction (fwdX, 0, fwdZ) and local +X is LEFT (-sideX, 0, -sideZ) OR local -Z is forward and local +X is RIGHT!
-    // Let's use standard Three.js convention: local -Z = forward travel (fwdX, 0, fwdZ), local +X = RIGHT (+sideX, 0, +sideZ, facing outer boarding platform!).
+    // Detailed cabin shell
     const floor = new THREE.Mesh(floorGeo, floorOakMat);
     floor.position.set(0, 0.06, 0);
     floor.receiveShadow = true;
@@ -2319,37 +3250,61 @@ export function createSkiChaletCableCarSystem(
     const crown = new THREE.Mesh(roofCrownGeo, carCrimsonMat);
     crown.position.set(0, CABIN_H + 0.08, 0);
     cabinGroup.add(crown);
+    const vent = new THREE.Mesh(roofVentGeo, pylonSteelMat);
+    vent.position.set(0, CABIN_H + 0.17, 0);
+    cabinGroup.add(vent);
 
-    // Front (-Z) and Rear (+Z) walls with panoramic windows
+    const plaqueMat = regMat(createCarNumberPlaqueMat(mats, ci + 1));
+
+    // Front (-Z) and Rear (+Z) walls with brass beltline, center window mullion & car number plaques
     for (const sz of [-1, 1] as const) {
       const zPos = sz * (CABIN_HALF_LEN - 0.045);
       const wEnd = new THREE.Mesh(wainscotEndGeo, carCrimsonMat);
       wEnd.position.set(0, 0.54, zPos);
       cabinGroup.add(wEnd);
+      const tEnd = new THREE.Mesh(trimBandEndGeo, carTrimBrassMat);
+      tEnd.position.set(0, 1.02, zPos);
+      cabinGroup.add(tEnd);
       const hEnd = new THREE.Mesh(headerEndGeo, carCreamMat);
       hEnd.position.set(0, CABIN_H - 0.22, zPos);
       cabinGroup.add(hEnd);
+      const mEnd = new THREE.Mesh(midMullionGeo, carTrimBrassMat);
+      mEnd.position.set(0, 1.56, zPos);
+      cabinGroup.add(mEnd);
       const gEnd = new THREE.Mesh(glassEndGeo, carGlassMat);
       gEnd.position.set(0, 1.56, zPos);
       cabinGroup.add(gEnd);
+      const plaque = new THREE.Mesh(plaqueGeo, plaqueMat);
+      plaque.position.set(0, 0.64, sz * (CABIN_HALF_LEN + 0.015));
+      if (sz < 0) plaque.rotation.y = Math.PI;
+      cabinGroup.add(plaque);
     }
 
-    // Left wall (-X, non-boarding side) with panoramic window + wooden bench
+    // Left wall (-X, non-boarding side) with brass beltline, mullions & slatted alpine bench with backrest
     const wLeft = new THREE.Mesh(wainscotLeftGeo, carCrimsonMat);
     wLeft.position.set(-(CABIN_HALF_W - 0.045), 0.54, 0);
     cabinGroup.add(wLeft);
+    const tLeft = new THREE.Mesh(trimBandLeftGeo, carTrimBrassMat);
+    tLeft.position.set(-(CABIN_HALF_W - 0.045), 1.02, 0);
+    cabinGroup.add(tLeft);
     const hLeft = new THREE.Mesh(headerSideGeo, carCreamMat);
     hLeft.position.set(-(CABIN_HALF_W - 0.045), CABIN_H - 0.22, 0);
     cabinGroup.add(hLeft);
+    const mLeft = new THREE.Mesh(midMullionGeo, carTrimBrassMat);
+    mLeft.position.set(-(CABIN_HALF_W - 0.045), 1.56, 0);
+    cabinGroup.add(mLeft);
     const gLeft = new THREE.Mesh(glassLeftGeo, carGlassMat);
     gLeft.position.set(-(CABIN_HALF_W - 0.045), 1.56, 0);
     cabinGroup.add(gLeft);
 
     const bench = new THREE.Mesh(benchSeatGeo, deckPlankMat);
-    bench.position.set(-(CABIN_HALF_W - 0.3), 0.52, 0);
+    bench.position.set(-(CABIN_HALF_W - 0.31), 0.52, 0);
     cabinGroup.add(bench);
+    const benchBack = new THREE.Mesh(benchBackGeo, cushionCrimsonMat);
+    benchBack.position.set(-(CABIN_HALF_W - 0.13), 0.78, 0);
+    cabinGroup.add(benchBack);
 
-    // Right wall (+X, boarding side facing station platforms!) with wide 1.36m center sliding doorway
+    // Right wall (+X, boarding side) with wide biparting sliding doors
     const hRight = new THREE.Mesh(headerSideGeo, carCreamMat);
     hRight.position.set(CABIN_HALF_W - 0.045, CABIN_H - 0.22, 0);
     cabinGroup.add(hRight);
@@ -2363,7 +3318,6 @@ export function createSkiChaletCableCarSystem(
       cabinGroup.add(gSide);
     }
 
-    // Animated biparting sliding doors on right side (+X)
     const makeSlidingDoorLeaf = (): THREE.Mesh => {
       const leaf = new THREE.Mesh(doorPanelLowerGeo, carCreamMat);
       const dGlass = new THREE.Mesh(doorPanelGlassGeo, carGlassMat);
@@ -2381,7 +3335,7 @@ export function createSkiChaletCableCarSystem(
     doorRight.position.set(CABIN_HALF_W - 0.02, 0.54, 0.34);
     cabinGroup.add(doorRight);
 
-    // Corner brass/cream Art Deco mullions
+    // Corner brass Art Deco mullions
     for (const sx of [-1, 1] as const) {
       for (const sz of [-1, 1] as const) {
         const post = new THREE.Mesh(cornerPostGeo, carTrimBrassMat);
@@ -2390,10 +3344,15 @@ export function createSkiChaletCableCarSystem(
       }
     }
 
-    // Overhead brass grab rail + warm interior ceiling globe lamp
+    // Overhead brass grab rail + hanging leather hand straps + dim 33% ceiling sconce
     const rail = new THREE.Mesh(grabRailGeo, carTrimBrassMat);
     rail.position.set(-0.22, CABIN_H - 0.28, 0);
     cabinGroup.add(rail);
+    for (const zs of [-0.65, 0.0, 0.65]) {
+      const strap = new THREE.Mesh(handStrapGeo, darkTimberMat);
+      strap.position.set(-0.22, CABIN_H - 0.42, zs);
+      cabinGroup.add(strap);
+    }
     const lamp = new THREE.Mesh(cabinLampGeo, warmLampMat);
     lamp.position.set(0, CABIN_H - 0.16, 0);
     cabinGroup.add(lamp);
@@ -2432,11 +3391,11 @@ export function createSkiChaletCableCarSystem(
   }
 
   // =========================================================================
-  // Runtime Update: Visibility (strictly standard fog distance), Bullwheels & Pendulum Physics
+  // Runtime Update: Fog-Distance Culling, Bullwheels, Fire Shaders & Pendulum Physics
   // =========================================================================
+  let nearRegionCached = false;
   let visibleCarsCount = 0;
   const _tmpQuat = new THREE.Quaternion();
-  const _tmpPos = new THREE.Vector3();
   const _tmpScale = new THREE.Vector3();
   const _tmpRight = new THREE.Vector3();
   const _tmpUp = new THREE.Vector3();
@@ -2455,11 +3414,10 @@ export function createSkiChaletCableCarSystem(
     const px = playerPos.x;
     const pz = playerPos.z;
 
-    // Quick coarse bailout when player is far away from the entire Mountain Station / Chalet region
-    // (guarantees zero CPU / draw overhead across downtown, midtown, and country!)
     const coarseDx = px - -215.0;
     const coarseDz = pz - -7220.0;
     const nearRegion = visibleOnSurface && coarseDx * coarseDx + coarseDz * coarseDz < 680 * 680;
+    nearRegionCached = nearRegion;
     group.visible = nearRegion;
     shadowVolumeGroup.visible = nearRegion;
 
@@ -2468,7 +3426,7 @@ export function createSkiChaletCableCarSystem(
       return;
     }
 
-    // Per-chunk standard fog-distance culling (<= 285m, matching normal city blocks in cityGenerator.ts!)
+    // Per-chunk standard fog-distance culling (<= 285m visual, <= 225m shadow)
     for (let i = 0; i < spatialChunks.length; i++) {
       const ch = spatialChunks[i];
       const dx = ch.centerX - px;
@@ -2481,17 +3439,26 @@ export function createSkiChaletCableCarSystem(
       }
     }
 
-    // Rotate overhead station bullwheels smoothly matching V_STATION angular velocity (CCW from above)
+    // Rotate overhead station bullwheels & drive flywheels
     const wheelAngle = (elapsed * V_STATION) / R_WHEEL;
     for (let i = 0; i < bullwheelMeshes.length; i++) {
       bullwheelMeshes[i].rotation.y = wheelAngle;
     }
+    for (let i = 0; i < flywheelMeshes.length; i++) {
+      flywheelMeshes[i].rotation.x = elapsed * 4.2;
+    }
 
-    // Gentle hearth fireplace flame flicker
-    for (let i = 0; i < fireFlameMeshes.length; i++) {
-      const f = fireFlameMeshes[i];
-      const wave = 0.86 + 0.24 * Math.sin(elapsed * (9.5 + i * 2.7) + i * 1.9);
-      f.scale.set(0.92 + 0.12 * Math.cos(elapsed * 7.3 + i), wave, 0.92 + 0.12 * Math.sin(elapsed * 8.1 + i));
+    // Drive detailed transparent flame shader, GPU fire/smoke particles & subtle hearth cone flicker
+    flameTimeUniform.value = elapsed;
+    fireParticleTimeUniform.value = elapsed;
+    fireParticleScaleUniform.value = typeof window !== 'undefined' ? Math.max(220, window.innerHeight * 0.45) : 360;
+    if (hearthConeLight) {
+      const flick =
+        0.84 +
+        0.11 * Math.sin(elapsed * 7.3) +
+        0.07 * Math.sin(elapsed * 13.7 + 1.2) +
+        0.04 * Math.cos(elapsed * 21.1);
+      hearthConeLight.intensity = 0.62 * flick;
     }
 
     // Advance all 10 circulating cable cars with exact time-spacing & 2-axis damped pendulum swing
@@ -2507,16 +3474,13 @@ export function createSkiChaletCableCarSystem(
       const wp = { x: 0, z: 0 };
       lineToWorldXZ(tmpSample.r, tmpSample.u, wp);
 
-      // Horizontal travel heading in world XZ
       const rawFwdX = tmpSample.fwdR * LINE_RX + tmpSample.fwdU * LINE_UX;
       const rawFwdZ = tmpSample.fwdR * LINE_RZ + tmpSample.fwdU * LINE_UZ;
       const hLen = Math.max(1e-5, Math.hypot(rawFwdX, rawFwdZ));
       const fwdX = rawFwdX / hLen;
       const fwdZ = rawFwdZ / hLen;
-      // Right-hand side of travel direction (+localRight -> faces outer station boarding platform!)
       const sideX = -fwdZ;
       const sideZ = fwdX;
-      // Three.js Y-rotation where local -Z = (fwdX, 0, fwdZ) and local +X = (sideX, 0, sideZ)
       const yaw = Math.atan2(-fwdX, -fwdZ);
 
       car.worldGripPos.set(wp.x, tmpSample.y, wp.z);
@@ -2530,7 +3494,6 @@ export function createSkiChaletCableCarSystem(
       car.inStation = tmpSample.inStation;
       car.isUphill = tmpSample.isUphill;
 
-      // Mountain wind gusts (layered multi-frequency deterministic gusts, calm inside stations!)
       const exp = tmpSample.exposure;
       const phase = ci * 1.93 + tmpSample.u * 0.017;
       const windLat =
@@ -2545,20 +3508,10 @@ export function createSkiChaletCableCarSystem(
         (0.32 * Math.cos(elapsed * 0.89 + phase * 1.3) +
           0.22 * Math.sin(elapsed * 1.88 + ci * 1.6));
 
-      // 2-Axis Damped Pendulum Integration:
-      // Pitch around cabin local +X (right axis):
-      //   In Three.js, rotating cabin (hanging at y = -CAR_DROP) by +theta around +X moves bottom toward -Z (FORWARD).
-      //   When accelerating forward (+accel), inertia lags the cabin BACKWARD (+Z), i.e., NEGATIVE pitch torque (-accel / L)!
-      // Roll around cabin local -Z (forward axis) = -rotZ:
-      //   Rotating by +rotZ moves bottom toward +X (RIGHT / outward).
       const L_EFF = 2.65;
       const targetPitchTorque =
-        (-tmpSample.accel / L_EFF) * 1.35 +
-        windLong * 0.42 +
-        tmpSample.pylonBump * 0.75;
-      const targetRollTorque =
-        (tmpSample.centrifugal / L_EFF) * 0.85 +
-        windLat * 0.78;
+        (-tmpSample.accel / L_EFF) * 1.35 + windLong * 0.42 + tmpSample.pylonBump * 0.75;
+      const targetRollTorque = (tmpSample.centrifugal / L_EFF) * 0.85 + windLat * 0.78;
 
       if (!car.initialized) {
         car.pitchRad = THREE.MathUtils.clamp(
@@ -2575,7 +3528,6 @@ export function createSkiChaletCableCarSystem(
         car.rollVel = 0;
         car.initialized = true;
       } else {
-        // Substep twice for crisp stability
         const subDt = dt * 0.5;
         for (let sub = 0; sub < 2; sub++) {
           const pAcc =
@@ -2596,7 +3548,6 @@ export function createSkiChaletCableCarSystem(
         car.rollRad = THREE.MathUtils.clamp(car.rollRad, -MAX_ROLL_RAD, MAX_ROLL_RAD);
       }
 
-      // Standard block fog distance culling per cable car (<= 285m)
       const cdx = wp.x - px;
       const cdz = wp.z - pz;
       const carDistSq = cdx * cdx + cdz * cdz;
@@ -2606,7 +3557,6 @@ export function createSkiChaletCableCarSystem(
       car.pivotGroup.rotation.set(0, yaw, 0);
       car.swingGroup.rotation.set(car.pitchRad, 0, car.rollRad);
 
-      // Animate biparting sliding doors on right side (+X)
       const slide = tmpSample.doorOpen * 0.58;
       car.doorLeft.position.z = -0.34 - slide;
       car.doorRight.position.z = 0.34 + slide;
@@ -2634,31 +3584,31 @@ export function createSkiChaletCableCarSystem(
   const getGroundHeightAt = (x: number, z: number, currentFootY: number): number | null => {
     const { r, u } = worldToLineRU(x, z);
 
-    // 1. Base Station Concourse, Entrance Ramp & Lit Footpath (near y = 0..0.90)
+    // 1. Base Station Concourse, Entrance Ramp & Lit Footpath
     if (currentFootY < 8.0 && u >= -11.0 && u <= 8.5 && r >= -10.0 && r <= 44.0) {
-      // Footpath to Silver Line Mountain Station
-      if (r >= 13.4 && r <= 43.0 && u >= -1.8 && u <= 3.4) {
+      if (r >= 14.6 && r <= 43.0 && u >= -1.8 && u <= 3.4) {
         return 0.06;
       }
-      // East entrance ramp (r in [9.0, 13.6], u in [-1.8, 3.4])
-      if (r >= R_PLAT_OUTER && r <= 13.6 && u >= -1.8 && u <= 3.4) {
-        const t = THREE.MathUtils.clamp((r - R_PLAT_OUTER) / 4.6, 0, 1);
+      if (r >= R_PLAT_OUTER && r <= 14.8 && u >= -1.8 && u <= 3.4) {
+        const t = THREE.MathUtils.clamp((r - R_PLAT_OUTER) / 5.8, 0, 1);
         return THREE.MathUtils.lerp(BASE_DECK_Y, 0.06, t);
       }
-      // Base Station curved wrap-around concourse & straight wings
       const rad = Math.hypot(r, u);
       const onCurve = u <= 0.1 && rad >= R_PLAT_INNER - 0.15 && rad <= R_PLAT_OUTER + 0.25;
-      const onWings = u >= -0.1 && u <= ST_STRAIGHT + 1.15 && Math.abs(r) >= R_PLAT_INNER - 0.15 && Math.abs(r) <= R_PLAT_OUTER + 0.25;
+      const onWings =
+        u >= -0.1 &&
+        u <= ST_STRAIGHT + 1.15 &&
+        Math.abs(r) >= R_PLAT_INNER - 0.15 &&
+        Math.abs(r) <= R_PLAT_OUTER + 0.25;
       if (onCurve || onWings) {
         return BASE_DECK_Y;
       }
-      // Recessed central drive-pit floor
       if (u >= -R_PLAT_INNER && u <= ST_STRAIGHT + 1.15 && Math.abs(r) < R_PLAT_INNER) {
         return BASE_DECK_Y - 0.24;
       }
     }
 
-    // 2. Summit Ski Chalet, Panoramic Terrace & Upper Cable Car Station (near chaletDeckY)
+    // 2. Summit Ski Chalet, Panoramic Terrace & Upper Cable Car Station
     if (
       currentFootY > chaletDeckY - 12.0 &&
       u >= UPPER_U - 8.5 &&
@@ -2666,7 +3616,6 @@ export function createSkiChaletCableCarSystem(
       r >= -13.5 &&
       r <= 14.5
     ) {
-      // Inside Ski Chalet Great Room
       if (
         u >= CHALET_WALL_SOUTH_U - 0.2 &&
         u <= CHALET_WALL_NORTH_U + 0.2 &&
@@ -2675,23 +3624,23 @@ export function createSkiChaletCableCarSystem(
       ) {
         return chaletDeckY + CHALET_FLOOR_OFFSET;
       }
-      // Covered Veranda & Breezeway
       if (u >= CHALET_VERANDA_U0 - 0.6 && u <= CHALET_WALL_SOUTH_U + 0.2 && r >= -12.4 && r <= 14.0) {
         return chaletDeckY;
       }
-      // East Panoramic Cliffside Viewing Deck
       if (u >= UPPER_U - 3.7 && u <= UPPER_U + 13.7 && r >= 8.3 && r <= 14.0) {
         return chaletDeckY;
       }
-      // Upper Station curved wrap-around boarding platform & straight wings
       const du = u - UPPER_U;
       const rad = Math.hypot(r, du);
       const onCurve = du >= -0.1 && rad >= R_PLAT_INNER - 0.15 && rad <= R_PLAT_OUTER + 0.35;
-      const onWings = du <= 0.1 && du >= -(ST_STRAIGHT + 1.15) && Math.abs(r) >= R_PLAT_INNER - 0.15 && Math.abs(r) <= R_PLAT_OUTER + 0.35;
+      const onWings =
+        du <= 0.1 &&
+        du >= -(ST_STRAIGHT + 1.15) &&
+        Math.abs(r) >= R_PLAT_INNER - 0.15 &&
+        Math.abs(r) <= R_PLAT_OUTER + 0.35;
       if (onCurve || onWings) {
         return chaletDeckY;
       }
-      // Upper Station recessed central drive-pit floor
       if (du <= R_PLAT_INNER && du >= -(ST_STRAIGHT + 1.15) && Math.abs(r) < R_PLAT_INNER) {
         return chaletDeckY - 0.24;
       }
@@ -2700,7 +3649,6 @@ export function createSkiChaletCableCarSystem(
     return null;
   };
 
-  /** Bypasses steep-cliff mountain collision while walking anywhere on the Summit Ski Chalet or Upper Station. */
   const isOnWalkableMountainStructure = (x: number, z: number): boolean => {
     const { r, u } = worldToLineRU(x, z);
     if (u >= UPPER_U - 8.0 && u <= CHALET_WALL_NORTH_U + 1.5 && r >= -13.2 && r <= 14.4) {
@@ -2717,7 +3665,13 @@ export function createSkiChaletCableCarSystem(
     if (y < 14.0 && u >= -12.0 && u <= 12.0 && r >= -12.0 && r <= 36.0) {
       return 'Alpine Cableway · Base Station';
     }
-    if (y > chaletDeckY - 10.0 && u >= UPPER_U - 10.0 && u <= CHALET_WALL_NORTH_U + 4.0 && r >= -15.0 && r <= 16.0) {
+    if (
+      y > chaletDeckY - 10.0 &&
+      u >= UPPER_U - 10.0 &&
+      u <= CHALET_WALL_NORTH_U + 4.0 &&
+      r >= -15.0 &&
+      r <= 16.0
+    ) {
       if (u >= CHALET_WALL_SOUTH_U - 0.2 && r >= CHALET_R_MIN && r <= CHALET_R_MAX) {
         return 'Nordic Ridge Ski Chalet · Hearth Lounge';
       }
@@ -2799,7 +3753,6 @@ export function createSkiChaletCableCarSystem(
   ): boolean => {
     const car = cars[carIdx];
     if (!car) return false;
-    // Cabin local space: +X = relLat (right/door), -Z = relAlong (forward), +Y = eye height above floor (1.72m)
     out.set(relLat, 1.72, -relAlong).applyMatrix4(car.cabinGroup.matrixWorld);
     return true;
   };
@@ -2812,7 +3765,6 @@ export function createSkiChaletCableCarSystem(
   const getCarTiltQuaternion = (carIdx: number, out: THREE.Quaternion): boolean => {
     const car = cars[carIdx];
     if (!car) return false;
-    // Subtle 55% pendulum feel in camera horizon so launch kick & mountain wind feel real & comfortable
     _eulerScratch.set(car.pitchRad * 0.55, 0, car.rollRad * 0.55, 'YXZ');
     _tiltLocalQuat.setFromEuler(_eulerScratch);
     _tiltYawQuat.setFromAxisAngle(_yAxis, car.yaw);
@@ -2825,7 +3777,6 @@ export function createSkiChaletCableCarSystem(
     const car = cars[carIdx];
     if (!car) return false;
     car.cabinGroup.matrixWorld.extractBasis(_tmpRight, _tmpUp, _tmpFwd);
-    // local -Z is forward, +X is right, +Y is up
     out.right.copy(_tmpRight).normalize();
     out.up.copy(_tmpUp).normalize();
     out.forward.copy(_tmpFwd).negate().normalize();
@@ -2842,7 +3793,6 @@ export function createSkiChaletCableCarSystem(
     if (!car || !car.inStation || car.doorOpen < 0.4) {
       return { ok: false, inStation: null };
     }
-    // Step cleanly out through the right-side open doorway (+side) onto the curved station concourse!
     const exitX = car.worldFloorPos.x + car.sideX * 1.95;
     const exitZ = car.worldFloorPos.z + car.sideZ * 1.95;
     const deckY = car.inStation === 'base' ? BASE_DECK_Y : chaletDeckY;
@@ -2868,7 +3818,6 @@ export function createSkiChaletCableCarSystem(
       const hx = CABIN_HALF_W + radius;
       const hz = CABIN_HALF_LEN + radius;
       if (Math.abs(relLat) < hx && Math.abs(relAlong) < hz) {
-        // Leave the open right-side doorway unblocked so players can walk straight inside!
         if (car.doorOpen > 0.45 && relLat > 0.4 && Math.abs(relAlong) < 0.62) {
           continue;
         }
@@ -2967,10 +3916,12 @@ export function createSkiChaletCableCarSystem(
     colliders,
     skyObstacles,
     lightAnchors,
+    coneLights,
     surfaceOccluders,
     rainShelters,
     chaletDeckY,
     update,
+    isNearRegion: () => nearRegionCached,
     hasVisibleCars: () => visibleCarsCount > 0,
     getGroundHeightAt,
     isOnWalkableMountainStructure,

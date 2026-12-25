@@ -2935,15 +2935,26 @@ export function createCityGenerator(
     out: ConeLightData[]
   ): void => {
     out.length = 0;
-    if (!titanicHarbor.isNearHarbor()) return;
     const maxDistSq = 78 * 78;
-    for (let i = 0; i < titanicHarbor.shoreLights.length; i++) {
-      const sl = titanicHarbor.shoreLights[i];
-      if (sl.intensity <= 0.005) continue;
-      if (sl.origin.distanceToSquared(camPos) > maxDistSq) continue;
-      carSphereScratch.set(sl.origin, sl.range);
-      if (!frustum.intersectsSphere(carSphereScratch)) continue;
-      out.push(sl);
+    if (titanicHarbor.isNearHarbor()) {
+      for (let i = 0; i < titanicHarbor.shoreLights.length; i++) {
+        const sl = titanicHarbor.shoreLights[i];
+        if (sl.intensity <= 0.005) continue;
+        if (sl.origin.distanceToSquared(camPos) > maxDistSq) continue;
+        carSphereScratch.set(sl.origin, sl.range);
+        if (!frustum.intersectsSphere(carSphereScratch)) continue;
+        out.push(sl);
+      }
+    }
+    if (skiChalet.isNearRegion()) {
+      for (let i = 0; i < skiChalet.coneLights.length; i++) {
+        const cl = skiChalet.coneLights[i];
+        if (cl.intensity <= 0.005) continue;
+        if (cl.origin.distanceToSquared(camPos) > maxDistSq) continue;
+        carSphereScratch.set(cl.origin, cl.range);
+        if (!frustum.intersectsSphere(carSphereScratch)) continue;
+        out.push(cl);
+      }
     }
     if (out.length > 1) {
       out.sort(
