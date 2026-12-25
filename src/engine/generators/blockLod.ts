@@ -982,9 +982,9 @@ export function createBlockLodGenerator(
         b.pushBarrelVault(
           18.0,
           17.5,
-          33.0,
+          37.4,
           6,
-          toLX(qX * 37.5),
+          toLX(qX * 35.3),
           20.0,
           toLZ(0),
           COL_CRYSTAL_GLASS,
@@ -996,11 +996,11 @@ export function createBlockLodGenerator(
         b.pushBarrelVault(
           6.6,
           6.2,
-          30.0,
+          30.5,
           6,
           toLX(0),
           20.0,
-          toLZ(qZ * 39.0),
+          toLZ(qZ * 38.75),
           COL_CRYSTAL_IRON,
           'z'
         );

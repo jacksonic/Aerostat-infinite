@@ -42,13 +42,81 @@ const PALACE_CHAMFER_SUM = PALACE_HALF * 2 - PALACE_CHAMFER; // 96.0
 const WALL_EAVE_Y = 20.0; // Above Yellow Monorail envelope (10.75..17.75m) -> trains glide inside!
 const DOME_RADIUS = 24.5; // Central Glass Dome radius (49m diameter column-free rotunda)
 const DOME_DRUM_TOP_Y = 27.5; // Glazed clerestory drum top
-const DOME_PEAK_Y = DOME_DRUM_TOP_Y + DOME_RADIUS * 0.90; // 49.55m dome crown (57.5m w/ cupola finial)
+const DOME_HEIGHT = DOME_RADIUS * 0.90; // 22.05m ellipsoidal dome rise above drum
+const DOME_PEAK_Y = DOME_DRUM_TOP_Y + DOME_HEIGHT; // 49.55m dome crown (57.5m w/ cupola finial)
 const WING_HALF_Z = 18.0; // East & West arched barrel-vault wings span pz ∈ [-18, +18] (36m wide)
-const WING_START_X = 21.0; // Wings spring cleanly outside the central dome drum (px ∈ [±21, ±54])
 const WING_ARCH_RISE = 17.5; // Semicircular barrel vault rises to y = 37.5m
+const WING_BASE_MEET_X = Math.sqrt(DOME_RADIUS * DOME_RADIUS - WING_HALF_Z * WING_HALF_Z); // 16.621m eave join on drum
+const WING_SPRING_ALPHA = Math.asin(WING_HALF_Z / DOME_RADIUS); // 47.28° azimuth where E-W wing eave meets drum
+const WING_DRUM_TOP_ANGLE = Math.asin((DOME_DRUM_TOP_Y - WALL_EAVE_Y) / WING_ARCH_RISE); // 25.38° arch angle at drum top
+const WING_DRUM_TOP_ALPHA = Math.asin((WING_HALF_Z * Math.cos(WING_DRUM_TOP_ANGLE)) / DOME_RADIUS); // 41.59° azimuth at drum top
 const NAVE_HALF_X = 6.6; // Central N-S streetcar boulevard colonnade at px = ±6.6 (13.2m wide)
 const NAVE_VAULT_RISE = 6.2; // N-S glazed entrance nave rises to y = 26.2m
+const NAVE_BASE_MEET_Z = Math.sqrt(DOME_RADIUS * DOME_RADIUS - NAVE_HALF_X * NAVE_HALF_X); // 23.594m eave join on drum
+const NAVE_SPRING_ALPHA = Math.acos(NAVE_HALF_X / DOME_RADIUS); // 74.37° azimuth where N-S nave eave meets drum
 const FLOOR_Y = 0.14; // Matches standard city sidewalk height
+
+/** Radius of the central Crystal Palace drum/dome shell at elevation y. */
+function domeRadiusAtY(y: number): number {
+  if (y <= DOME_DRUM_TOP_Y) return DOME_RADIUS;
+  const sinTh = Math.min(1, (y - DOME_DRUM_TOP_Y) / DOME_HEIGHT);
+  return DOME_RADIUS * Math.sqrt(Math.max(0, 1 - sinTh * sinTh));
+}
+
+/** Exact first-quadrant intersection point where the E-W barrel vault meets the central drum/dome at arch angle a ∈ [0, π/2]. */
+function wingMeetAtAngle(a: number): { xAbs: number; y: number; zAbs: number; alpha: number } {
+  const zAbs = WING_HALF_Z * Math.cos(a);
+  const y = WALL_EAVE_Y + WING_ARCH_RISE * Math.sin(a);
+  const r = domeRadiusAtY(y);
+  const xAbs = Math.sqrt(Math.max(0, r * r - zAbs * zAbs));
+  return { xAbs, y, zAbs, alpha: Math.atan2(zAbs, xAbs) };
+}
+
+/** Exact first-quadrant intersection point where the N-S streetcar nave vault meets the central drum at arch angle a ∈ [0, π/2]. */
+function naveMeetAtAngle(a: number): { xAbs: number; y: number; zAbs: number; alpha: number } {
+  const xAbs = NAVE_HALF_X * Math.cos(a);
+  const y = WALL_EAVE_Y + NAVE_VAULT_RISE * Math.sin(a);
+  const r = domeRadiusAtY(y);
+  const zAbs = Math.sqrt(Math.max(0, r * r - xAbs * xAbs));
+  return { xAbs, y, zAbs, alpha: Math.atan2(zAbs, xAbs) };
+}
+
+/**
+ * Exact lower trim elevation of the central drum/dome shell at quadrant azimuth alpha ∈ [0, π/2]
+ * (alpha = 0 along ±X E-W wing centerline; alpha = π/2 along ±Z N-S nave centerline).
+ */
+function domeTrimYAtAlpha(alpha: number): number {
+  if (alpha < WING_SPRING_ALPHA - 1e-6) {
+    const sinA = Math.sin(alpha);
+    const zDrum = DOME_RADIUS * sinA;
+    if (zDrum < WING_HALF_Z) {
+      const yDrum = WALL_EAVE_Y + WING_ARCH_RISE * Math.sqrt(1 - (zDrum / WING_HALF_Z) ** 2);
+      if (yDrum <= DOME_DRUM_TOP_Y) return yDrum;
+    }
+    let lo = DOME_DRUM_TOP_Y;
+    let hi = WALL_EAVE_Y + WING_ARCH_RISE;
+    for (let iter = 0; iter < 24; iter++) {
+      const mid = (lo + hi) * 0.5;
+      const r = domeRadiusAtY(mid);
+      const zNorm = (r * sinA) / WING_HALF_Z;
+      const yNorm = (mid - WALL_EAVE_Y) / WING_ARCH_RISE;
+      if (zNorm * zNorm + yNorm * yNorm < 1) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return (lo + hi) * 0.5;
+  }
+  if (alpha > NAVE_SPRING_ALPHA + 1e-6) {
+    const xDrum = DOME_RADIUS * Math.cos(alpha);
+    if (xDrum < NAVE_HALF_X) {
+      return WALL_EAVE_Y + NAVE_VAULT_RISE * Math.sqrt(1 - (xDrum / NAVE_HALF_X) ** 2);
+    }
+  }
+  return WALL_EAVE_Y;
+}
+
 
 export interface BotanicalGardensGenerator {
   buildBotanicalBlock: (
@@ -674,6 +742,120 @@ export function createBotanicalGardensGenerator(
       staticCasters.push({ template, matrix: _shadowDummy.matrix.clone() });
     };
 
+    const addGlazedPolygon = (
+      pts: [number, number, number][],
+      uvs: [number, number][],
+      flipWinding = false
+    ) => {
+      if (pts.length < 3) return;
+      const posArr: number[] = [];
+      const uvArr: number[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const idx = flipWinding ? pts.length - 1 - i : i;
+        posArr.push(toLX(pts[idx][0]), pts[idx][1], toLZ(pts[idx][2]));
+        uvArr.push(uvs[idx][0], uvs[idx][1]);
+      }
+      const indices: number[] = [];
+      for (let i = 1; i + 1 < pts.length; i++) {
+        indices.push(0, i, i + 1);
+      }
+      const g = regTmp(new THREE.BufferGeometry());
+      g.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+      g.setIndex(indices);
+      g.computeVertexNormals();
+      glassGroup.add(new THREE.Mesh(g, crystalGlassMat));
+    };
+
+    const _beamDir = new THREE.Vector3();
+    const _beamRight = new THREE.Vector3();
+    const _beamFwd = new THREE.Vector3();
+    const _beamMat4 = new THREE.Matrix4();
+    const _beamQuat = new THREE.Quaternion();
+    const _beamScale = new THREE.Vector3();
+    const _beamPos = new THREE.Vector3();
+
+    const addOrientedBeam = (
+      x0: number,
+      y0: number,
+      z0: number,
+      x1: number,
+      y1: number,
+      z1: number,
+      outX: number,
+      outY: number,
+      outZ: number,
+      width: number,
+      depth: number,
+      extend: number,
+      mat: THREE.Material,
+      castShadow: boolean
+    ) => {
+      _beamDir.set(x1 - x0, y1 - y0, z1 - z0);
+      const len = _beamDir.length();
+      if (len < 0.02) return;
+      _beamDir.divideScalar(len);
+      _beamFwd.set(outX, outY, outZ);
+      if (_beamFwd.lengthSq() < 1e-6) _beamFwd.set(0, 0, 1);
+      _beamRight.crossVectors(_beamDir, _beamFwd);
+      if (_beamRight.lengthSq() < 1e-6) {
+        _beamRight.set(1, 0, 0).cross(_beamDir);
+      }
+      _beamRight.normalize();
+      _beamFwd.crossVectors(_beamRight, _beamDir).normalize();
+      _beamMat4.makeBasis(_beamRight, _beamDir, _beamFwd);
+      _beamQuat.setFromRotationMatrix(_beamMat4);
+
+      const beamLen = len + extend;
+      const mx = (x0 + x1) * 0.5;
+      const my = (y0 + y1) * 0.5;
+      const mz = (z0 + z1) * 0.5;
+      const g = regTmp(
+        applyBoxWorldUVs(new THREE.BoxGeometry(width, beamLen, depth), width, beamLen, depth, 14)
+      );
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(toLX(mx), my, toLZ(mz));
+      m.quaternion.copy(_beamQuat);
+      bakeGroup.add(m);
+
+      if (castShadow) {
+        _beamPos.set(cx + toLX(mx), my, cz + toLZ(mz));
+        _beamScale.set(width, beamLen, depth);
+        _beamMat4.compose(_beamPos, _beamQuat, _beamScale);
+        staticCasters.push({ template: UNIT_BOX_OCCLUDER, matrix: _beamMat4.clone() });
+      }
+    };
+
+    const addCircularBand = (
+      radius: number,
+      y: number,
+      alphaStart: number,
+      alphaEnd: number,
+      h: number,
+      d: number,
+      castShadow: boolean
+    ) => {
+      const span = alphaEnd - alphaStart;
+      if (span < 0.015) return;
+      const segs = Math.max(1, Math.ceil(span / (Math.PI / 24)));
+      for (let k = 0; k < segs; k++) {
+        const a0 = alphaStart + (k / segs) * span;
+        const a1 = alphaStart + ((k + 1) / segs) * span;
+        const x0 = qX * radius * Math.cos(a0);
+        const z0 = qZ * radius * Math.sin(a0);
+        const x1 = qX * radius * Math.cos(a1);
+        const z1 = qZ * radius * Math.sin(a1);
+        const segW = Math.hypot(x1 - x0, z1 - z0) + 0.03;
+        const rotY = Math.atan2(-(z1 - z0), x1 - x0);
+        const segH = k % 2 === 0 ? h : h - 0.014;
+        const segD = k % 2 === 0 ? d : d - 0.016;
+        addBox(segW, segH, segD, (x0 + x1) * 0.5, y, (z0 + z1) * 0.5, whiteIronMat, 0, rotY, 0);
+        if (castShadow) {
+          pushPalaceBoxCaster(segW, segH, segD, (x0 + x1) * 0.5, y, (z0 + z1) * 0.5, 0, rotY, 0);
+        }
+      }
+    };
+
     // =========================================================================
     // 1. GROUND PLANE, STREETCAR BOULEVARD (y=0.000), AND CONSERVATORY FLOOR (y=0.14)
     // =========================================================================
@@ -1234,19 +1416,106 @@ export function createBotanicalGardensGenerator(
     }
 
     // =========================================================================
-    // 3. TWO GRAND ARCHED BARREL-VAULT ROOF WINGS (West: px ∈ [-54, -21], East: px ∈ [+21, +54])
+    // 3–5 SHARED DOME–BARREL INTERSECTION CURVES (Exact Seam Vertex Sharing!)
+    // =========================================================================
+    const wingArchSegs = 12;
+    const wingAngles: number[] = [];
+    const wingAngleIsRegular: boolean[] = [];
+    for (let s = 0; s <= wingArchSegs; s++) {
+      const a = (s / wingArchSegs) * (Math.PI * 0.5);
+      if (
+        wingAngles.length > 0 &&
+        wingAngles[wingAngles.length - 1] < WING_DRUM_TOP_ANGLE - 1e-5 &&
+        a > WING_DRUM_TOP_ANGLE + 1e-5
+      ) {
+        wingAngles.push(WING_DRUM_TOP_ANGLE);
+        wingAngleIsRegular.push(false);
+      }
+      wingAngles.push(a);
+      wingAngleIsRegular.push(true);
+    }
+    const wingSeamPts = wingAngles.map(wingMeetAtAngle);
+
+    const naveArchSegs = 8;
+    const naveAngles: number[] = [];
+    for (let s = 0; s <= naveArchSegs; s++) {
+      naveAngles.push((s / naveArchSegs) * (Math.PI * 0.5));
+    }
+    const naveSeamPts = naveAngles.map(naveMeetAtAngle);
+
+    const domeOutwardHint = (px: number, py: number, pz: number): [number, number, number] => {
+      if (py <= DOME_DRUM_TOP_Y + 1e-4) return [px, 0, pz];
+      const r2 = DOME_RADIUS * DOME_RADIUS;
+      const h2 = DOME_HEIGHT * DOME_HEIGHT;
+      return [px / r2, (py - DOME_DRUM_TOP_Y) / h2, pz / r2];
+    };
+
+    // =========================================================================
+    // 3. TWO GRAND ARCHED BARREL-VAULT ROOF WINGS (Extended to Meet Dome Seam!)
     // =========================================================================
     {
-      const wingX0 = qX * WING_START_X;
-      const wingX1 = qX * PALACE_HALF;
-      const wingLen = PALACE_HALF - WING_START_X;
-      const wingMidX = (wingX0 + wingX1) * 0.5;
-      const archSegs = 9;
-      const ribPositions = [21.5, 27.0, 32.5, 38.0, 43.5, 49.0, 53.75];
+      const ribPositions = [22.2, 27.0, 32.5, 38.0, 43.5, 49.0, 53.75];
+      let wingArcAccum = 0;
 
-      for (let s = 0; s < archSegs; s++) {
-        const a0 = (s / archSegs) * (Math.PI * 0.5);
-        const a1 = ((s + 1) / archSegs) * (Math.PI * 0.5);
+      for (let s = 0; s < wingAngles.length - 1; s++) {
+        const a0 = wingAngles[s];
+        const a1 = wingAngles[s + 1];
+        const p0 = wingSeamPts[s];
+        const p1 = wingSeamPts[s + 1];
+        const x0 = qX * p0.xAbs;
+        const y0 = p0.y;
+        const z0 = qZ * p0.zAbs;
+        const x1 = qX * p1.xAbs;
+        const y1 = p1.y;
+        const z1 = qZ * p1.zAbs;
+        const chord = Math.hypot(z1 - z0, y1 - y0);
+        const arc0 = wingArcAccum;
+        const arc1 = wingArcAccum + chord;
+        wingArcAccum = arc1;
+
+        // Exact trapezoidal barrel glass strip extending all the way to the curved dome/drum seam
+        const u0 = (PALACE_HALF - p0.xAbs) / 3.0;
+        const u1 = (PALACE_HALF - p1.xAbs) / 3.0;
+        const v0 = arc0 / 3.0;
+        const v1 = arc1 / 3.0;
+        addGlazedPolygon(
+          [
+            [x0, y0, z0],
+            [ewX, y0, z0],
+            [ewX, y1, z1],
+            [x1, y1, z1],
+          ],
+          [
+            [u0, v0],
+            [0, v0],
+            [0, v1],
+            [u1, v1],
+          ],
+          qX * qZ < 0
+        );
+
+        // Sculpted 3D white-iron saddle collar arch rib framing the barrel-to-dome intersection seam
+        const [outX, outY, outZ] = domeOutwardHint((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+        const collarW = s % 2 === 0 ? 0.44 : 0.40;
+        const collarD = s % 2 === 0 ? 0.48 : 0.44;
+        addOrientedBeam(x0, y0, z0, x1, y1, z1, outX, outY, outZ, collarW, collarD, 0.08, whiteIronMat, true);
+
+        // Longitudinal purlins at regular arch intervals, extended flush into the dome intersection seam
+        if (s > 0 && wingAngleIsRegular[s]) {
+          const purlinLen = PALACE_HALF - p0.xAbs - 0.04;
+          const purlinMidX = qX * (p0.xAbs + purlinLen * 0.5);
+          const purlinRotX = Math.atan2(-qZ * WING_HALF_Z * Math.sin(a0), WING_ARCH_RISE * Math.cos(a0));
+          addBox(purlinLen, 0.22, 0.24, purlinMidX, y0, z0, whiteIronMat, purlinRotX, 0, 0);
+          if (s % 2 === 0) {
+            pushPalaceBoxCaster(purlinLen, 0.22, 0.24, purlinMidX, y0, z0, purlinRotX, 0, 0);
+          }
+        }
+      }
+
+      // Full transverse barrel arch ribs (strictly outside dome crown), outer lunette glass & rose-arch ironwork
+      for (let s = 0; s < wingArchSegs; s++) {
+        const a0 = (s / wingArchSegs) * (Math.PI * 0.5);
+        const a1 = ((s + 1) / wingArchSegs) * (Math.PI * 0.5);
         const z0 = qZ * WING_HALF_Z * Math.cos(a0);
         const y0 = WALL_EAVE_Y + WING_ARCH_RISE * Math.sin(a0);
         const z1 = qZ * WING_HALF_Z * Math.cos(a1);
@@ -1254,24 +1523,14 @@ export function createBotanicalGardensGenerator(
         const chord = Math.hypot(z1 - z0, y1 - y0);
         const mz = (z0 + z1) * 0.5;
         const my = (y0 + y1) * 0.5;
-        // R_x(rx) maps local +Y (chord) -> (0, cos(rx), sin(rx)) = (0, (y1-y0)/chord, (z1-z0)/chord)
         const archRotX = Math.atan2(z1 - z0, y1 - y0);
-        const purlinRotX = Math.atan2(-qZ * WING_HALF_Z * Math.sin(a0), WING_ARCH_RISE * Math.cos(a0));
-        addGlassPanel(wingLen, chord, wingMidX, my, mz, archRotX, 0, 0);
-
-        if (s > 0) {
-          addBox(wingLen - 0.04, 0.22, 0.24, wingMidX, y0, z0, whiteIronMat, purlinRotX, 0, 0);
-          if (s % 2 === 0) {
-            pushPalaceBoxCaster(wingLen - 0.04, 0.22, 0.24, wingMidX, y0, z0, purlinRotX, 0, 0);
-          }
-        }
 
         for (let r = 0; r < ribPositions.length; r++) {
           const rxPos = qX * ribPositions[r];
-          const isEndRib = r === 0 || r === ribPositions.length - 1;
-          const baseRibW = isEndRib ? 0.42 : 0.28;
+          const isOuterEndRib = r === ribPositions.length - 1;
+          const baseRibW = isOuterEndRib ? 0.42 : 0.28;
           const ribW = s % 2 === 0 ? baseRibW : baseRibW - 0.04;
-          const ribD = isEndRib ? 0.46 : 0.34;
+          const ribD = isOuterEndRib ? 0.46 : 0.34;
           addBox(ribW, chord + 0.02, ribD, rxPos, my, mz, whiteIronMat, archRotX, 0, 0);
           pushPalaceBoxCaster(ribW, chord + 0.02, ribD, rxPos, my, mz, archRotX, 0, 0);
         }
@@ -1294,14 +1553,28 @@ export function createBotanicalGardensGenerator(
         const iy1 = WALL_EAVE_Y + WING_ARCH_RISE * rScale * Math.sin(a1);
         const iChord = Math.hypot(iz1 - iz0, iy1 - iy0);
         const iArchRotX = Math.atan2(iz1 - iz0, iy1 - iy0);
-        addBox(s % 2 === 0 ? 0.22 : 0.18, iChord + 0.02, 0.22, ewX + qX * 0.12, (iy0 + iy1) * 0.5, (iz0 + iz1) * 0.5, whiteIronMat, iArchRotX, 0, 0);
+        addBox(
+          s % 2 === 0 ? 0.22 : 0.18,
+          iChord + 0.02,
+          0.22,
+          ewX + qX * 0.12,
+          (iy0 + iy1) * 0.5,
+          (iz0 + iz1) * 0.5,
+          whiteIronMat,
+          iArchRotX,
+          0,
+          0
+        );
       }
 
       if (qZ === -1) {
         const crownY = WALL_EAVE_Y + WING_ARCH_RISE;
-        addBox(wingLen + 0.2, 0.48, 0.48, wingMidX, crownY + 0.16, 0, whiteIronMat);
-        pushPalaceBoxCaster(wingLen + 0.2, 0.48, 0.48, wingMidX, crownY + 0.16, 0);
-        for (let fx = WING_START_X + 2.5; fx <= PALACE_HALF - 1.5; fx += 4.0) {
+        const wingCrownX = wingSeamPts[wingSeamPts.length - 1].xAbs;
+        const crownLen = PALACE_HALF + 0.1 - wingCrownX;
+        const crownMidX = qX * (wingCrownX + crownLen * 0.5);
+        addBox(crownLen, 0.48, 0.48, crownMidX, crownY + 0.16, 0, whiteIronMat);
+        pushPalaceBoxCaster(crownLen, 0.48, 0.48, crownMidX, crownY + 0.16, 0);
+        for (let fx = wingCrownX + 1.8; fx <= PALACE_HALF - 1.5; fx += 4.0) {
           addCyl(0.05, 0.14, 1.15, 6, qX * fx, crownY + 0.98, 0, whiteIronMat);
         }
         addCyl(0.16, 0.36, 2.4, 8, ewX, crownY + 1.62, 0, mats.agedBrass);
@@ -1320,48 +1593,74 @@ export function createBotanicalGardensGenerator(
         }
       }
 
-      // Wing eave longitudinal tie-beam stops cleanly 0.35m inside outer East/West facade -> zero wall eave overlap!
-      const beamLen = wingLen - 0.36;
-      addBox(beamLen, 0.52, 0.52, qX * (WING_START_X + beamLen * 0.5), WALL_EAVE_Y, qZ * WING_HALF_Z, whiteIronMat);
-      pushPalaceBoxCaster(wingLen, 0.56, 0.56, wingMidX, WALL_EAVE_Y, qZ * WING_HALF_Z);
+      // Wing eave longitudinal tie-beam extended cleanly from dome drum spring (WING_BASE_MEET_X) to outer facade!
+      const beamLen = PALACE_HALF - 0.36 - WING_BASE_MEET_X;
+      const beamMidX = qX * (WING_BASE_MEET_X + beamLen * 0.5);
+      addBox(beamLen, 0.52, 0.52, beamMidX, WALL_EAVE_Y, qZ * WING_HALF_Z, whiteIronMat);
+      pushPalaceBoxCaster(beamLen, 0.56, 0.56, beamMidX, WALL_EAVE_Y, qZ * WING_HALF_Z);
     }
 
     // =========================================================================
-    // 4. NORTH–SOUTH STREETCAR NAVE ARCHED GLASS VAULT (px ∈ [-6.6, +6.6], |pz| ∈ [24.2, 54.0])
+    // 4. NORTH–SOUTH STREETCAR NAVE ARCHED GLASS VAULT (Extended to Meet Dome Drum!)
     // =========================================================================
     {
-      const nZ0 = qZ * 24.2;
-      const nZ1 = qZ * PALACE_HALF;
-      const nLen = Math.abs(nZ1 - nZ0);
-      const nMidZ = (nZ0 + nZ1) * 0.5;
-      const segs = 6;
       const naveRibZs = [25.0, 31.0, 37.0, 43.0, 49.0];
+      let naveArcAccum = 0;
 
-      for (let s = 0; s < segs; s++) {
-        const a0 = (s / segs) * (Math.PI * 0.5);
-        const a1 = ((s + 1) / segs) * (Math.PI * 0.5);
-        const x0 = qX * NAVE_HALF_X * Math.cos(a0);
-        const y0 = WALL_EAVE_Y + NAVE_VAULT_RISE * Math.sin(a0);
-        const x1 = qX * NAVE_HALF_X * Math.cos(a1);
-        const y1 = WALL_EAVE_Y + NAVE_VAULT_RISE * Math.sin(a1);
+      for (let s = 0; s < naveArchSegs; s++) {
+        const a0 = naveAngles[s];
+        const a1 = naveAngles[s + 1];
+        const p0 = naveSeamPts[s];
+        const p1 = naveSeamPts[s + 1];
+        const x0 = qX * p0.xAbs;
+        const y0 = p0.y;
+        const z0 = qZ * p0.zAbs;
+        const x1 = qX * p1.xAbs;
+        const y1 = p1.y;
+        const z1 = qZ * p1.zAbs;
         const chord = Math.hypot(x1 - x0, y1 - y0);
         const mx = (x0 + x1) * 0.5;
         const my = (y0 + y1) * 0.5;
-        // R_z(rz) maps local +Y (chord) -> (-sin(rz), cos(rz), 0) = ((x1-x0)/chord, (y1-y0)/chord, 0)
         const naveArchRotZ = Math.atan2(-(x1 - x0), y1 - y0);
         const navePurlinRotZ = Math.atan2(qX * NAVE_HALF_X * Math.sin(a0), NAVE_VAULT_RISE * Math.cos(a0));
 
-        const g = regTmp(createGlazedPlaneGeo(nLen, chord));
-        const m = new THREE.Mesh(g, crystalGlassMat);
-        m.position.set(toLX(mx), my, toLZ(nMidZ));
-        m.rotation.order = 'ZYX';
-        m.rotation.set(0, Math.PI * 0.5, naveArchRotZ);
-        glassGroup.add(m);
+        const arc0 = naveArcAccum;
+        const arc1 = naveArcAccum + chord;
+        naveArcAccum = arc1;
+
+        // Exact trapezoidal nave glass strip extending all the way to the curved dome drum seam
+        const u0 = (PALACE_HALF - p0.zAbs) / 3.0;
+        const u1 = (PALACE_HALF - p1.zAbs) / 3.0;
+        const v0 = arc0 / 3.0;
+        const v1 = arc1 / 3.0;
+        addGlazedPolygon(
+          [
+            [x0, y0, z0],
+            [x0, y0, nsZ],
+            [x1, y1, nsZ],
+            [x1, y1, z1],
+          ],
+          [
+            [u0, v0],
+            [0, v0],
+            [0, v1],
+            [u1, v1],
+          ],
+          qX * qZ > 0
+        );
+
+        // Sculpted 3D white-iron saddle collar arch rib framing the N-S nave-to-drum intersection seam
+        const [outX, outY, outZ] = domeOutwardHint(mx, my, (z0 + z1) * 0.5);
+        const collarW = s % 2 === 0 ? 0.36 : 0.32;
+        const collarD = s % 2 === 0 ? 0.42 : 0.38;
+        addOrientedBeam(x0, y0, z0, x1, y1, z1, outX, outY, outZ, collarW, collarD, 0.06, whiteIronMat, true);
 
         if (s > 0) {
-          addBox(0.20, 0.20, nLen - 0.16, x0, y0, nMidZ, whiteIronMat, 0, 0, navePurlinRotZ);
+          const pLen = PALACE_HALF - 0.08 - p0.zAbs;
+          const pMidZ = qZ * (p0.zAbs + pLen * 0.5);
+          addBox(0.20, 0.20, pLen, x0, y0, pMidZ, whiteIronMat, 0, 0, navePurlinRotZ);
           if (s % 2 === 0) {
-            pushPalaceBoxCaster(0.20, 0.20, nLen - 0.16, x0, y0, nMidZ, 0, 0, navePurlinRotZ);
+            pushPalaceBoxCaster(0.20, 0.20, pLen, x0, y0, pMidZ, 0, 0, navePurlinRotZ);
           }
         }
 
@@ -1373,8 +1672,10 @@ export function createBotanicalGardensGenerator(
       }
 
       if (qX === -1) {
-        addBox(0.36, 0.36, nLen - 0.24, 0, WALL_EAVE_Y + NAVE_VAULT_RISE + 0.16, nMidZ, whiteIronMat);
-        pushPalaceBoxCaster(0.36, 0.36, nLen - 0.24, 0, WALL_EAVE_Y + NAVE_VAULT_RISE + 0.16, nMidZ);
+        const crownLen = PALACE_HALF - 0.12 - DOME_RADIUS;
+        const crownMidZ = qZ * (DOME_RADIUS + crownLen * 0.5);
+        addBox(0.36, 0.36, crownLen, 0, WALL_EAVE_Y + NAVE_VAULT_RISE + 0.16, crownMidZ, whiteIronMat);
+        pushPalaceBoxCaster(0.36, 0.36, crownLen, 0, WALL_EAVE_Y + NAVE_VAULT_RISE + 0.16, crownMidZ);
       }
 
       // Graceful White-Iron Nave Colonnade flanking the Streetcar Boulevard (px = ±6.6), grounded to y = 0.0
@@ -1408,9 +1709,11 @@ export function createBotanicalGardensGenerator(
           false
         );
       }
-      // Longitudinal eaves arcade beam along nave colonnade (px = ±6.6, |pz| ∈ [24.2, 53.4])
-      addBox(0.42, 0.48, nLen - 0.56, qX * NAVE_HALF_X, WALL_EAVE_Y, nMidZ - qZ * 0.28, whiteIronMat);
-      pushPalaceBoxCaster(0.42, 0.48, nLen - 0.56, qX * NAVE_HALF_X, WALL_EAVE_Y, nMidZ - qZ * 0.28);
+      // Longitudinal eaves arcade beam extended cleanly from dome drum spring (NAVE_BASE_MEET_Z) to outer facade!
+      const naveBeamLen = PALACE_HALF - 0.56 - NAVE_BASE_MEET_Z;
+      const naveBeamMidZ = qZ * (NAVE_BASE_MEET_Z + naveBeamLen * 0.5);
+      addBox(0.42, 0.48, naveBeamLen, qX * NAVE_HALF_X, WALL_EAVE_Y, naveBeamMidZ, whiteIronMat);
+      pushPalaceBoxCaster(0.42, 0.48, naveBeamLen, qX * NAVE_HALF_X, WALL_EAVE_Y, naveBeamMidZ);
       // Low ornate Victorian white-iron balustrade & catenary lamp stanchion at |pz| = 13 (grounded to y = 0.0!)
       {
         const sPx = qX * NAVE_HALF_X;
@@ -1425,26 +1728,19 @@ export function createBotanicalGardensGenerator(
     }
 
     // =========================================================================
-    // 5. CENTRAL GLASS DOME (R = 24.5m, Drum y=20..27.5m, Dome y=27.5..49.55m, Cupola y=49.55..57.5m)
+    // 5. CENTRAL GLASS DOME (Trimmed Cleanly to Barrel Arches; R = 24.5m, Peak = 49.55m)
     // =========================================================================
     {
-      const phiStart =
-        qX > 0 && qZ > 0
-          ? 0
-          : qX < 0 && qZ > 0
-            ? Math.PI * 0.5
-            : qX < 0 && qZ < 0
-              ? Math.PI
-              : Math.PI * 1.5;
-      const phiSpan = Math.PI * 0.5;
       const azSegs = 4;
       const latSegs = 7;
+      const drumH = DOME_DRUM_TOP_Y - WALL_EAVE_Y; // 7.5m
+      const latMax = Math.acos(4.6 / DOME_RADIUS);
 
       // 5A. Lower Drum Support Columns (strictly outside transit, grounded cleanly to y = 0.0!)
       for (let i = 0; i < azSegs; i++) {
-        const phi = phiStart + ((i + 0.5) / azSegs) * phiSpan;
-        const pxP = DOME_RADIUS * Math.cos(phi);
-        const pzP = DOME_RADIUS * Math.sin(phi);
+        const alpha = ((i + 0.5) / azSegs) * (Math.PI * 0.5);
+        const pxP = qX * DOME_RADIUS * Math.cos(alpha);
+        const pzP = qZ * DOME_RADIUS * Math.sin(alpha);
         const clearStreetcar = Math.abs(pxP) > NAVE_HALF_X + 1.2;
         const clearMonorail = !isInMonorailClearance(pxP, pzP, 1.5);
         const clearWingOpening = Math.abs(pzP) > WING_HALF_Z - 1.0;
@@ -1458,140 +1754,257 @@ export function createBotanicalGardensGenerator(
         }
       }
 
-      // 5B. Clerestory Drum Ring (y = 20.0..27.5m) + Ribbed Crystal Glass Dome (y = 27.5..49.55m)
-      const drumH = DOME_DRUM_TOP_Y - WALL_EAVE_Y; // 7.5m
-      for (let i = 0; i < azSegs; i++) {
-        const p0 = phiStart + (i / azSegs) * phiSpan;
-        const p1 = phiStart + ((i + 1) / azSegs) * phiSpan;
-        const pm = (p0 + p1) * 0.5;
+      // 5B. Trimmed Clerestory Drum Horizontal Rings & Structural Vertical Pilasters
+      // Base compression ring spans only the untrimmed corner drum wall between the two barrel springs
+      addCircularBand(
+        DOME_RADIUS,
+        WALL_EAVE_Y + 0.24,
+        WING_SPRING_ALPHA,
+        NAVE_SPRING_ALPHA,
+        0.64,
+        0.68,
+        true
+      );
+      // Mid drum transom stops flush against both barrel arch collars
+      const drumMidY = WALL_EAVE_Y + drumH * 0.5;
+      const wingMidZ = WING_HALF_Z * Math.sqrt(1 - ((drumMidY - WALL_EAVE_Y) / WING_ARCH_RISE) ** 2);
+      const wingMidAlpha = Math.asin(wingMidZ / DOME_RADIUS);
+      const naveMidX = NAVE_HALF_X * Math.sqrt(1 - ((drumMidY - WALL_EAVE_Y) / NAVE_VAULT_RISE) ** 2);
+      const naveMidAlpha = Math.acos(naveMidX / DOME_RADIUS);
+      addCircularBand(DOME_RADIUS, drumMidY, wingMidAlpha, naveMidAlpha, 0.22, 0.30, false);
+      // Upper drum cornice ring spans from the E-W arch drum-top crossing around to the N-S nave crown
+      addCircularBand(DOME_RADIUS, DOME_DRUM_TOP_Y, WING_DRUM_TOP_ALPHA, Math.PI * 0.5, 0.56, 0.82, true);
 
-        const dx0 = DOME_RADIUS * Math.cos(p0);
-        const dz0 = DOME_RADIUS * Math.sin(p0);
-        const dx1 = DOME_RADIUS * Math.cos(p1);
-        const dz1 = DOME_RADIUS * Math.sin(p1);
-        const facetW = Math.hypot(dx1 - dx0, dz1 - dz0);
-        const facetRotY = Math.atan2(-(dz1 - dz0), dx1 - dx0);
-        const fmx = (dx0 + dx1) * 0.5;
-        const fmz = (dz0 + dz1) * 0.5;
-
-        // Drum base compression ring, mid transom, & upper cornice ring (inset cleanly between corner pilasters -> zero seam overlap!)
-        const ringW = Math.max(0.5, facetW - 0.52);
-        addBox(ringW, 0.64, 0.68, fmx, WALL_EAVE_Y + 0.24, fmz, whiteIronMat, 0, facetRotY, 0);
-        pushPalaceBoxCaster(ringW, 0.64, 0.68, fmx, WALL_EAVE_Y + 0.24, fmz, 0, facetRotY, 0);
-        addBox(ringW, 0.22, 0.30, fmx, WALL_EAVE_Y + drumH * 0.5, fmz, whiteIronMat, 0, facetRotY, 0);
-        addBox(ringW, 0.56, 0.82, fmx, DOME_DRUM_TOP_Y, fmz, whiteIronMat, 0, facetRotY, 0);
-        pushPalaceBoxCaster(ringW, 0.56, 0.82, fmx, DOME_DRUM_TOP_Y, fmz, 0, facetRotY, 0);
-
-        // Drum vertical white-iron pilasters aligned radially along (+cos p0, +sin p0): ry = π/2 - p0!
-        const radialRotY = Math.PI * 0.5 - p0;
-        addBox(0.46, drumH + 0.66, 0.56, dx0, WALL_EAVE_Y + drumH * 0.5 + 0.08, dz0, whiteIronMat, 0, radialRotY, 0);
-        pushPalaceBoxCaster(0.46, drumH + 0.66, 0.56, dx0, WALL_EAVE_Y + drumH * 0.5 + 0.08, dz0, 0, radialRotY, 0);
-        for (const frac of [1 / 3, 2 / 3]) {
-          const mxM = dx0 + (dx1 - dx0) * frac;
-          const mzM = dz0 + (dz1 - dz0) * frac;
-          addBox(0.18, drumH - 0.96, 0.22, mxM, WALL_EAVE_Y + drumH * 0.5 + 0.08, mzM, whiteIronMat, 0, facetRotY, 0);
+      // Vertical drum pilasters & cresting finials (strictly trimmed to barrel arches, zero duplicates on shared axes!)
+      const emitDrumPilaster = (alpha: number, w: number, d: number, withFinial: boolean, castShadow: boolean) => {
+        const yTrim = domeTrimYAtAlpha(alpha);
+        if (yTrim >= DOME_DRUM_TOP_Y - 0.15) return;
+        const minY = Math.max(WALL_EAVE_Y - 0.10, yTrim);
+        const maxY = DOME_DRUM_TOP_Y + 0.32;
+        const h = maxY - minY;
+        const pxP = qX * DOME_RADIUS * Math.cos(alpha);
+        const pzP = qZ * DOME_RADIUS * Math.sin(alpha);
+        const radialRotY = Math.atan2(qX * Math.cos(alpha), qZ * Math.sin(alpha));
+        if (h > 0.25) {
+          addBox(w, h, d, pxP, minY + h * 0.5, pzP, whiteIronMat, 0, radialRotY, 0);
+          if (castShadow) {
+            pushPalaceBoxCaster(w, h, d, pxP, minY + h * 0.5, pzP, 0, radialRotY, 0);
+          }
         }
-        // Clerestory square-pane glass panel
-        addGlassPanel(facetW, drumH, fmx, WALL_EAVE_Y + drumH * 0.5, fmz, 0, facetRotY, 0);
-        // Cresting finial atop drum pilaster
-        addCyl(0.06, 0.16, 0.95, 6, dx0 * 1.015, DOME_DRUM_TOP_Y + 0.92, dz0 * 1.015, whiteIronMat);
+        if (withFinial) {
+          addCyl(0.06, 0.16, 0.95, 6, pxP * 1.015, DOME_DRUM_TOP_Y + 0.92, pzP * 1.015, whiteIronMat);
+        }
+      };
 
-        // Dome hemisphere tiers (from lat = 0 at drum top to latMax = 79° at cupola base r = 4.6m)
-        const latMax = Math.acos(4.6 / DOME_RADIUS);
+      // Arch-springing structural jamb pilasters anchoring the E-W wing & N-S nave arch collars to the drum
+      emitDrumPilaster(WING_SPRING_ALPHA, 0.48, 0.58, true, true);
+      emitDrumPilaster(NAVE_SPRING_ALPHA, 0.48, 0.58, true, true);
+
+      // Meridian-aligned drum pilasters (22.5° intervals) & corner drum wall sub-mullions
+      const ribAlphas: number[] = [];
+      for (let i = 0; i <= azSegs; i++) {
+        const alpha = (i / azSegs) * (Math.PI * 0.5);
+        if (i === 0 && qZ !== -1) continue;
+        if (i === azSegs && qX !== -1) continue;
+        ribAlphas.push(alpha);
+        emitDrumPilaster(alpha, 0.46, 0.56, true, true);
+      }
+
+      const cornerSubDivs = 4;
+      for (let k = 1; k < cornerSubDivs; k++) {
+        const alpha = WING_SPRING_ALPHA + (k / cornerSubDivs) * (NAVE_SPRING_ALPHA - WING_SPRING_ALPHA);
+        if (Math.abs(alpha - Math.PI * 0.375) < 0.04) continue; // avoid overlap with 67.5° pilaster
+        emitDrumPilaster(alpha, 0.18, 0.24, false, false);
+      }
+
+      // 5C. Trimmed Dome Hemisphere Meridian Ribs & Concentric Purlin Rings
+      for (let ri = 0; ri < ribAlphas.length; ri++) {
+        const alpha = ribAlphas[ri];
+        const cosA = Math.cos(alpha);
+        const sinA = Math.sin(alpha);
+        const yTrim = domeTrimYAtAlpha(alpha);
         for (let l = 0; l < latSegs; l++) {
           const th0 = (l / latSegs) * latMax;
           const th1 = ((l + 1) / latSegs) * latMax;
-          const thM = (th0 + th1) * 0.5;
-          const r0 = DOME_RADIUS * Math.cos(th0);
-          const y0 = DOME_DRUM_TOP_Y + DOME_RADIUS * 0.90 * Math.sin(th0);
+          const y0 = DOME_DRUM_TOP_Y + DOME_HEIGHT * Math.sin(th0);
+          const y1 = DOME_DRUM_TOP_Y + DOME_HEIGHT * Math.sin(th1);
+          if (y1 <= yTrim + 0.04) continue;
+          const yStart = Math.max(y0, yTrim);
+          const rStart = domeRadiusAtY(yStart);
           const r1 = DOME_RADIUS * Math.cos(th1);
-          const y1 = DOME_DRUM_TOP_Y + DOME_RADIUS * 0.90 * Math.sin(th1);
-          const rM = (r0 + r1) * 0.5;
-          const yM = (y0 + y1) * 0.5;
-          const segH = Math.hypot(r0 - r1, y1 - y0);
-
-          // Meridian white-iron curved rib at p0 curving INWARD toward the cupola crown!
-          // With YXZ order: R_y(π/2 - p0) * R_x(-ribPitch) * (0,1,0) = (-sin(ribPitch)*cos(p0), cos(ribPitch), -sin(ribPitch)*sin(p0))
-          const ribX = rM * Math.cos(p0);
-          const ribZ = rM * Math.sin(p0);
-          const ribPitch = Math.atan2(r0 - r1, y1 - y0);
+          const xStart = qX * rStart * cosA;
+          const zStart = qZ * rStart * sinA;
+          const xEnd = qX * r1 * cosA;
+          const zEnd = qZ * r1 * sinA;
+          const [outX, outY, outZ] = domeOutwardHint(
+            (xStart + xEnd) * 0.5,
+            (yStart + y1) * 0.5,
+            (zStart + zEnd) * 0.5
+          );
           const ribThick = l % 2 === 0 ? 0.34 : 0.28;
-          const ribObj = new THREE.Mesh(
-            regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(ribThick, segH + 0.04, 0.36), ribThick, segH + 0.04, 0.36, 14)),
-            whiteIronMat
-          );
-          ribObj.position.set(toLX(ribX), yM, toLZ(ribZ));
-          ribObj.rotation.order = 'YXZ';
-          ribObj.rotation.set(-ribPitch, radialRotY, 0);
-          bakeGroup.add(ribObj);
-          pushPalaceBoxCaster(ribThick, segH + 0.04, 0.36, ribX, yM, ribZ, -ribPitch, radialRotY, 0, 'YXZ');
-
-          // Horizontal concentric white-iron purlin ring at level th1 (inset between meridian ribs -> zero corner overlap!)
-          const p1x0 = r1 * Math.cos(p0);
-          const p1z0 = r1 * Math.sin(p0);
-          const p1x1 = r1 * Math.cos(p1);
-          const p1z1 = r1 * Math.sin(p1);
-          const purlinW = Math.max(0.4, Math.hypot(p1x1 - p1x0, p1z1 - p1z0) - 0.38);
-          const purlinH = l === latSegs - 1 ? 0.44 : 0.22;
-          addBox(
-            purlinW,
-            purlinH,
-            0.28,
-            (p1x0 + p1x1) * 0.5,
-            y1,
-            (p1z0 + p1z1) * 0.5,
-            whiteIronMat,
-            0,
-            facetRotY,
-            0
-          );
-          if (l % 2 === 1 || l === latSegs - 1) {
-            pushPalaceBoxCaster(
-              purlinW,
-              purlinH,
-              0.28,
-              (p1x0 + p1x1) * 0.5,
-              y1,
-              (p1z0 + p1z1) * 0.5,
-              0,
-              facetRotY,
-              0
-            );
-          }
-
-          // Trapezoidal curved square-pane glass panel for this dome facet (exact 4-corner quad!)
-          const v00 = new THREE.Vector3(toLX(r0 * Math.cos(p0)), y0, toLZ(r0 * Math.sin(p0)));
-          const v01 = new THREE.Vector3(toLX(r0 * Math.cos(p1)), y0, toLZ(r0 * Math.sin(p1)));
-          const v10 = new THREE.Vector3(toLX(r1 * Math.cos(p0)), y1, toLZ(r1 * Math.sin(p0)));
-          const v11 = new THREE.Vector3(toLX(r1 * Math.cos(p1)), y1, toLZ(r1 * Math.sin(p1)));
-          const gQuad = regTmp(new THREE.BufferGeometry());
-          gQuad.setAttribute(
-            'position',
-            new THREE.Float32BufferAttribute(
-              [
-                v00.x, v00.y, v00.z,
-                v01.x, v01.y, v01.z,
-                v11.x, v11.y, v11.z,
-                v10.x, v10.y, v10.z,
-              ],
-              3
-            )
-          );
-          const repU = Math.max(1.0, Math.round((rM * (phiSpan / azSegs)) / 3.0));
-          const repV = Math.max(1.0, Math.round(segH / 3.0));
-          gQuad.setAttribute(
-            'uv',
-            new THREE.Float32BufferAttribute([0, 0, repU, 0, repU, repV, 0, repV], 2)
-          );
-          gQuad.setIndex([0, 1, 2, 0, 2, 3]);
-          gQuad.computeVertexNormals();
-          glassGroup.add(new THREE.Mesh(gQuad, crystalGlassMat));
-          void thM;
-          void pm;
+          addOrientedBeam(xStart, yStart, zStart, xEnd, y1, zEnd, outX, outY, outZ, ribThick, 0.36, 0.04, whiteIronMat, true);
         }
       }
 
-      // 5C. Crowning White-Iron Glass Cupola Lantern & Gilded Finial Spire (owned exclusively by SW block (2,-2)!)
+      for (let l = 0; l < latSegs; l++) {
+        const th1 = ((l + 1) / latSegs) * latMax;
+        const r1 = DOME_RADIUS * Math.cos(th1);
+        const y1 = DOME_DRUM_TOP_Y + DOME_HEIGHT * Math.sin(th1);
+        let alphaStart = 0;
+        if (y1 < WALL_EAVE_Y + WING_ARCH_RISE - 1e-4) {
+          const zCut = WING_HALF_Z * Math.sqrt(Math.max(0, 1 - ((y1 - WALL_EAVE_Y) / WING_ARCH_RISE) ** 2));
+          if (zCut < r1) alphaStart = Math.asin(zCut / r1);
+        }
+        const purlinH = l === latSegs - 1 ? 0.44 : 0.22;
+        addCircularBand(r1, y1, alphaStart, Math.PI * 0.5, purlinH, 0.28, l % 2 === 1 || l === latSegs - 1);
+      }
+
+      // 5D. Exact Seam-Matched Clerestory Drum & Dome Glass Panels (Zero Gap Along Barrel Arches!)
+      const domeAlphas: number[] = [];
+      for (let i = wingSeamPts.length - 1; i >= 0; i--) {
+        domeAlphas.push(wingSeamPts[i].alpha);
+      }
+      for (let k = 1; k < cornerSubDivs; k++) {
+        domeAlphas.push(WING_SPRING_ALPHA + (k / cornerSubDivs) * (NAVE_SPRING_ALPHA - WING_SPRING_ALPHA));
+      }
+      for (let i = 0; i < naveSeamPts.length; i++) {
+        domeAlphas.push(naveSeamPts[i].alpha);
+      }
+      const domeTrimYs = domeAlphas.map(domeTrimYAtAlpha);
+      const domeGlassFlip = qX * qZ > 0;
+
+      const domePoint = (alpha: number, y: number): [number, number, number] => {
+        const r = domeRadiusAtY(y);
+        return [qX * r * Math.cos(alpha), y, qZ * r * Math.sin(alpha)];
+      };
+
+      // Drum glass strips (y ∈ [max(20, trimY), 27.5])
+      for (let i = 0; i < domeAlphas.length - 1; i++) {
+        const a0 = domeAlphas[i];
+        const a1 = domeAlphas[i + 1];
+        const t0 = domeTrimYs[i];
+        const t1 = domeTrimYs[i + 1];
+        if (t0 >= DOME_DRUM_TOP_Y - 1e-4 && t1 >= DOME_DRUM_TOP_Y - 1e-4) continue;
+        const yB0 = Math.min(DOME_DRUM_TOP_Y, Math.max(WALL_EAVE_Y, t0));
+        const yB1 = Math.min(DOME_DRUM_TOP_Y, Math.max(WALL_EAVE_Y, t1));
+        const u0 = (a0 * DOME_RADIUS) / 3.0;
+        const u1 = (a1 * DOME_RADIUS) / 3.0;
+        const vTop = drumH / 3.0;
+        const pts: [number, number, number][] = [];
+        const uvs: [number, number][] = [];
+        pts.push(domePoint(a0, yB0));
+        uvs.push([u0, (yB0 - WALL_EAVE_Y) / 3.0]);
+        pts.push(domePoint(a1, yB1));
+        uvs.push([u1, (yB1 - WALL_EAVE_Y) / 3.0]);
+        if (DOME_DRUM_TOP_Y - yB1 > 1e-4) {
+          pts.push(domePoint(a1, DOME_DRUM_TOP_Y));
+          uvs.push([u1, vTop]);
+        }
+        if (DOME_DRUM_TOP_Y - yB0 > 1e-4) {
+          pts.push(domePoint(a0, DOME_DRUM_TOP_Y));
+          uvs.push([u0, vTop]);
+        }
+        addGlazedPolygon(pts, uvs, domeGlassFlip);
+      }
+
+      // Dome hemisphere glass tiers clipped cleanly along the exact barrel-to-dome seam edges
+      interface ClipVert {
+        s: number;
+        y: number;
+        onSeam: boolean;
+      }
+      for (let l = 0; l < latSegs; l++) {
+        const th0 = (l / latSegs) * latMax;
+        const th1 = ((l + 1) / latSegs) * latMax;
+        const r0 = DOME_RADIUS * Math.cos(th0);
+        const y0 = DOME_DRUM_TOP_Y + DOME_HEIGHT * Math.sin(th0);
+        const r1 = DOME_RADIUS * Math.cos(th1);
+        const y1 = DOME_DRUM_TOP_Y + DOME_HEIGHT * Math.sin(th1);
+        const rM = (r0 + r1) * 0.5;
+
+        for (let i = 0; i < domeAlphas.length - 1; i++) {
+          const a0 = domeAlphas[i];
+          const a1 = domeAlphas[i + 1];
+          const t0 = domeTrimYs[i];
+          const t1 = domeTrimYs[i + 1];
+          if (y1 <= Math.min(t0, t1) + 1e-4) continue;
+
+          let poly: ClipVert[] = [
+            { s: 0, y: y0, onSeam: false },
+            { s: 1, y: y0, onSeam: false },
+            { s: 1, y: y1, onSeam: false },
+            { s: 0, y: y1, onSeam: false },
+          ];
+
+          if (y0 < Math.max(t0, t1) - 1e-4) {
+            const fVal = (v: ClipVert) => v.y - (t0 + v.s * (t1 - t0));
+            const clipped: ClipVert[] = [];
+            for (let vi = 0; vi < poly.length; vi++) {
+              const cur = poly[vi];
+              const nxt = poly[(vi + 1) % poly.length];
+              const fc = fVal(cur);
+              const fn = fVal(nxt);
+              const curIn = fc >= -1e-5;
+              const nxtIn = fn >= -1e-5;
+              if (curIn) {
+                clipped.push({ s: cur.s, y: cur.y, onSeam: cur.onSeam || Math.abs(fc) <= 1e-4 });
+              }
+              if (curIn !== nxtIn) {
+                const frac = fc / (fc - fn);
+                clipped.push({
+                  s: cur.s + frac * (nxt.s - cur.s),
+                  y: cur.y + frac * (nxt.y - cur.y),
+                  onSeam: true,
+                });
+              }
+            }
+            poly = clipped;
+          }
+
+          // Deduplicate any near-coincident clipped vertices
+          const cleanPoly: ClipVert[] = [];
+          for (let vi = 0; vi < poly.length; vi++) {
+            const v = poly[vi];
+            const prev = cleanPoly.length > 0 ? cleanPoly[cleanPoly.length - 1] : null;
+            if (!prev || Math.hypot(v.s - prev.s, v.y - prev.y) > 1e-4) {
+              cleanPoly.push(v);
+            }
+          }
+          if (
+            cleanPoly.length > 1 &&
+            Math.hypot(
+              cleanPoly[0].s - cleanPoly[cleanPoly.length - 1].s,
+              cleanPoly[0].y - cleanPoly[cleanPoly.length - 1].y
+            ) <= 1e-4
+          ) {
+            cleanPoly.pop();
+          }
+          if (cleanPoly.length < 3) continue;
+
+          const pSeam0 = domePoint(a0, t0);
+          const pSeam1 = domePoint(a1, t1);
+          const pts: [number, number, number][] = [];
+          const uvs: [number, number][] = [];
+          for (let vi = 0; vi < cleanPoly.length; vi++) {
+            const v = cleanPoly[vi];
+            const alpha = a0 + v.s * (a1 - a0);
+            if (v.onSeam) {
+              pts.push([
+                pSeam0[0] + v.s * (pSeam1[0] - pSeam0[0]),
+                pSeam0[1] + v.s * (pSeam1[1] - pSeam0[1]),
+                pSeam0[2] + v.s * (pSeam1[2] - pSeam0[2]),
+              ]);
+            } else {
+              pts.push(domePoint(alpha, v.y));
+            }
+            const sinLat = Math.min(1, Math.max(0, (v.y - DOME_DRUM_TOP_Y) / DOME_HEIGHT));
+            uvs.push([(alpha * rM) / 3.0, (DOME_RADIUS * Math.asin(sinLat)) / 3.0]);
+          }
+          addGlazedPolygon(pts, uvs, domeGlassFlip);
+        }
+      }
+
+      // 5E. Crowning White-Iron Glass Cupola Lantern & Gilded Finial Spire (owned exclusively by SW block (2,-2)!)
       if (qX === -1 && qZ === 1) {
         const cupBaseY = DOME_PEAK_Y - 0.35;
         const cupR = 4.65;
@@ -1644,7 +2057,7 @@ export function createBotanicalGardensGenerator(
           const mx = gx + step * 0.5;
           const mz = gz + step * 0.5;
           if (Math.hypot(mx, mz) < DOME_RADIUS - 0.8) continue;
-          if (Math.abs(mx) >= WING_START_X - 0.2 && Math.abs(mz) < WING_HALF_Z - 0.2) continue;
+          if (Math.abs(mx) >= WING_BASE_MEET_X - 0.2 && Math.abs(mz) < WING_HALF_Z - 0.2) continue;
           if (Math.abs(mx) < NAVE_HALF_X - 0.2) continue;
           if (!isInsidePalaceFootprint(mx, mz, 0.5)) continue;
 
@@ -2388,7 +2801,7 @@ export function createBotanicalGardensGenerator(
           // Under the soaring 49.5m Central Glass Dome: monumental giant royal palms up to 17.5m!
           return 17.5;
         }
-        if (Math.abs(tx) > WING_START_X && Math.abs(tz) < WING_HALF_Z - 3.5) {
+        if (Math.abs(tx) > WING_BASE_MEET_X && Math.abs(tz) < WING_HALF_Z - 3.5) {
           // Under the 37.5m Arched Barrel-Vault Wings: tall palms & banyans up to 15.5m!
           return 15.5;
         }
@@ -2537,9 +2950,9 @@ export function createBotanicalGardensGenerator(
         cx,
         cz,
         0,
-        toLX(qX * ((WING_START_X + PALACE_HALF) * 0.5)),
+        toLX(qX * ((WING_BASE_MEET_X + PALACE_HALF) * 0.5)),
         toLZ(qZ * (WING_HALF_Z * 0.5)),
-        (PALACE_HALF - WING_START_X) * 0.5 + 0.5,
+        (PALACE_HALF - WING_BASE_MEET_X) * 0.5 + 0.5,
         WING_HALF_Z * 0.5 + 0.5,
         WALL_EAVE_Y + WING_ARCH_RISE + 1.5,
         WALL_EAVE_Y
