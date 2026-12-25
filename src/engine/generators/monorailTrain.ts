@@ -32,7 +32,6 @@ export interface MonorailTrainPrototype {
   carMidParts: BakedTrainPart[];
   carLeadParts: BakedTrainPart[];
   bogieStaticParts: BakedTrainPart[];
-  gangwaySingleParts: BakedTrainPart[];
   doorLeafGeo: THREE.BufferGeometry;
   doorLeafGlassGeo: THREE.BufferGeometry;
   beamGeo: THREE.BufferGeometry;
@@ -376,7 +375,6 @@ export function createMonorailTrainPrototype(
   sharedTexs: THREE.Texture[]
 ): MonorailTrainPrototype {
   const carLen = MONO_CAR_LEN;
-  const carGap = MONO_CAR_GAP;
   const yOff = MONO_DOOR_Y_OFFSET; // -5.07
 
   const reg = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -534,15 +532,9 @@ export function createMonorailTrainPrototype(
   strapHandleGeo.rotateY(Math.PI / 2);
   strapHandleGeo.translate(0, -0.35, 0);
 
-  // 6. Car Gangway Bulkheads & Extended Open-Passage Articulated Gangway (length 1.28m)
+  // 6. Car Gangway Bulkheads (inter-car black bellows are built dynamically per joint)
   const endCornerGeo = tmpReg(new THREE.BoxGeometry(0.09, 2.13, 0.69));
   const endHeaderGeo = tmpReg(new THREE.BoxGeometry(0.11, 0.28, 2.60));
-  const gangLen = carGap + 0.66; // 1.28m keeps outer curve sealed across tight fillets
-  const gangFloorGeo = tmpReg(new THREE.BoxGeometry(gangLen, 0.08, 1.44));
-  const gangWallGeo = tmpReg(new THREE.BoxGeometry(gangLen, 2.16, 0.08));
-  const gangRoofGeo = tmpReg(new THREE.BoxGeometry(gangLen + 0.02, 0.12, 1.56));
-  const gangRibSideGeo = tmpReg(new THREE.BoxGeometry(0.06, 2.26, 0.08));
-  const gangRibTopGeo = tmpReg(new THREE.BoxGeometry(0.06, 0.09, 1.60));
 
   // 7. Hollow sliding door leaves shifted down by MONO_DOOR_Y_OFFSET (-5.07) to match overhead-rail origin
   const doorBotPart = new THREE.BoxGeometry(0.65, 0.67, 0.04);
@@ -1328,59 +1320,12 @@ export function createMonorailTrainPrototype(
     reg
   );
 
-  // =========================================================================
-  // D. Single Articulated Open-Doorway Accordion Gangway Prototype (origin at (0, 0, 0))
-  // =========================================================================
-  const gangFloorInst = new THREE.InstancedMesh(gangFloorGeo, streamlineDarkMat, 1);
-  const gangWallInst = new THREE.InstancedMesh(gangWallGeo, streamlineDarkMat, 2);
-  const gangRoofInst = new THREE.InstancedMesh(gangRoofGeo, darkChromeMat, 1);
-  const gangRibSideInst = new THREE.InstancedMesh(gangRibSideGeo, chromeMat, 4);
-  const gangRibTopInst = new THREE.InstancedMesh(gangRibTopGeo, chromeMat, 2);
-
-  _dummy.rotation.set(0, 0, 0);
-  _dummy.position.set(0, -4.082, 0);
-  _dummy.updateMatrix();
-  gangFloorInst.setMatrixAt(0, _dummy.matrix);
-
-  _dummy.position.set(0, -1.83, 0);
-  _dummy.updateMatrix();
-  gangRoofInst.setMatrixAt(0, _dummy.matrix);
-
-  let gangRibSideIdx = 0;
-  for (let i = 0; i < 2; i++) {
-    const side = i === 0 ? -1 : 1;
-    _dummy.position.set(0, -2.97, side * 0.72);
-    _dummy.updateMatrix();
-    gangWallInst.setMatrixAt(i, _dummy.matrix);
-
-    const xRib = side * 0.22;
-    _dummy.position.set(xRib, -1.78, 0);
-    _dummy.updateMatrix();
-    gangRibTopInst.setMatrixAt(i, _dummy.matrix);
-
-    for (const zSgn of [-1, 1]) {
-      _dummy.position.set(xRib, -2.97, zSgn * 0.76);
-      _dummy.updateMatrix();
-      gangRibSideInst.setMatrixAt(gangRibSideIdx++, _dummy.matrix);
-    }
-  }
-
-  const gangwayInsts = [
-    gangFloorInst,
-    gangWallInst,
-    gangRoofInst,
-    gangRibSideInst,
-    gangRibTopInst,
-  ];
-  const gangwaySingleParts = bakeStaticInstancedParts(gangwayInsts, reg);
-
   for (let i = 0; i < bogieInsts.length; i++) bogieInsts[i].dispose();
   for (let i = 0; i < baseCarInsts.length; i++) baseCarInsts[i].dispose();
   for (let i = 0; i < leadCabInsts.length; i++) leadCabInsts[i].dispose();
   for (let i = 0; i < tailCabInsts.length; i++) tailCabInsts[i].dispose();
   for (let i = 0; i < gangEndPosInsts.length; i++) gangEndPosInsts[i].dispose();
   for (let i = 0; i < gangEndNegInsts.length; i++) gangEndNegInsts[i].dispose();
-  for (let i = 0; i < gangwayInsts.length; i++) gangwayInsts[i].dispose();
   for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
 
   const carDoorLocalXs = MONO_DOOR_XS.flatMap((dx) => [dx - 0.33, dx + 0.33]);
@@ -1390,7 +1335,6 @@ export function createMonorailTrainPrototype(
     carMidParts,
     carLeadParts,
     bogieStaticParts,
-    gangwaySingleParts,
     doorLeafGeo,
     doorLeafGlassGeo,
     beamGeo,

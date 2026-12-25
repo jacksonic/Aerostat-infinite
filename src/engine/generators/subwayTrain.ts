@@ -63,6 +63,7 @@ import {
   isQNearMonoDetour,
 } from './monorailPath';
 import {
+  MONO_CAR_GAP,
   MONO_CAR_OFFSETS,
   MONO_DOOR_Y_OFFSET,
   MONO_DOOR_Z,
@@ -486,11 +487,415 @@ interface CarStrapSet {
   atRest: boolean;
 }
 
+interface DynamicBellowsSpec {
+  endX: number;
+  floorEndX: number;
+  inW: number;
+  outWBase: number;
+  pleatDepth: number;
+  botY: number;
+  inH: number;
+  outHBase: number;
+  floorW: number;
+  floorBotY: number;
+  floorTopY: number;
+  baseOccluderLen: number;
+  boundsCenterY: number;
+}
+
+interface DynamicTrainBellows {
+  group: THREE.Group;
+  occluderNode: THREE.Object3D;
+  bellowsPos: Float32Array;
+  bellowsNorm: Float32Array;
+  bellowsPosAttr: THREE.BufferAttribute;
+  bellowsNormAttr: THREE.BufferAttribute;
+  floorPos: Float32Array;
+  floorNorm: Float32Array;
+  floorPosAttr: THREE.BufferAttribute;
+  floorNormAttr: THREE.BufferAttribute;
+}
+
+const TRAIN_BELLOW_SEGS = 6;
+const TRAIN_BELLOW_RINGS = TRAIN_BELLOW_SEGS + 1;
+const TRAIN_BELLOW_FACES = 8;
+const TRAIN_FLOOR_SEGS = 3;
+const TRAIN_FLOOR_RINGS = TRAIN_FLOOR_SEGS + 1;
+const TRAIN_FLOOR_FACES = 4;
+const _trainBellowRingScratch = new Float32Array(TRAIN_BELLOW_RINGS * TRAIN_BELLOW_FACES * 3);
+const _trainFloorRingScratch = new Float32Array(TRAIN_FLOOR_RINGS * TRAIN_FLOOR_FACES * 3);
+
+const SUBWAY_BELLOWS_SPEC: DynamicBellowsSpec = {
+  endX: SUBWAY_CAR_LEN * 0.5 - 0.06, // 5.19m (flush inside ±5.19 end bulkheads)
+  floorEndX: SUBWAY_CAR_LEN * 0.5 - 0.11, // 5.14m (tucked cleanly under doorway threshold)
+  inW: 0.68,
+  outWBase: 0.80,
+  pleatDepth: 0.045,
+  botY: 0.94,
+  inH: 3.16,
+  outHBase: 3.28,
+  floorW: 0.68,
+  floorBotY: 0.935,
+  floorTopY: 1.015, // 5mm below car floor top (1.02) -> zero coplanar Z-fighting
+  baseOccluderLen: SUBWAY_CAR_GAP + 0.16,
+  boundsCenterY: 2.1,
+};
+
+const MONO_BELLOWS_SPEC: DynamicBellowsSpec = {
+  endX: 5.12, // flush inside ±5.12 monorail end bulkheads
+  floorEndX: 5.06, // tucked cleanly under doorway threshold
+  inW: 0.68,
+  outWBase: 0.80,
+  pleatDepth: 0.045,
+  botY: -4.12,
+  inH: -1.90,
+  outHBase: -1.76,
+  floorW: 0.68,
+  floorBotY: -4.125,
+  floorTopY: -4.055, // 5mm below monorail oak floor (-4.05) -> zero coplanar Z-fighting
+  baseOccluderLen: MONO_CAR_GAP + 0.66,
+  boundsCenterY: -2.95,
+};
+
+function createTrainLoftGeo(
+  segs: number,
+  faces: number,
+  boundsCenterY: number,
+  sharedGeos: THREE.BufferGeometry[]
+): {
+  geo: THREE.BufferGeometry;
+  pos: Float32Array;
+  norm: Float32Array;
+  posAttr: THREE.BufferAttribute;
+  normAttr: THREE.BufferAttribute;
+} {
+  const quadCount = segs * faces;
+  const vertCount = quadCount * 4;
+  const pos = new Float32Array(vertCount * 3);
+  const norm = new Float32Array(vertCount * 3);
+  const idx = new Uint16Array(quadCount * 6);
+  for (let q = 0; q < quadCount; q++) {
+    const v = q * 4;
+    const o = q * 6;
+    idx[o] = v;
+    idx[o + 1] = v + 1;
+    idx[o + 2] = v + 2;
+    idx[o + 3] = v;
+    idx[o + 4] = v + 2;
+    idx[o + 5] = v + 3;
+  }
+  const geo = new THREE.BufferGeometry();
+  sharedGeos.push(geo);
+  const posAttr = new THREE.BufferAttribute(pos, 3);
+  const normAttr = new THREE.BufferAttribute(norm, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  normAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', posAttr);
+  geo.setAttribute('normal', normAttr);
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, boundsCenterY, 0), 4.2);
+  return { geo, pos, norm, posAttr, normAttr };
+}
+
+function writeTrainLoftQuads(
+  rings: Float32Array,
+  segs: number,
+  faces: number,
+  pos: Float32Array,
+  norm: Float32Array
+): void {
+  const ringStride = faces * 3;
+  let vp = 0;
+  for (let s = 0; s < segs; s++) {
+    const r0Base = s * ringStride;
+    const r1Base = (s + 1) * ringStride;
+    for (let f = 0; f < faces; f++) {
+      const k0 = f * 3;
+      const k1 = ((f + 1) % faces) * 3;
+      const x00 = rings[r0Base + k0];
+      const y00 = rings[r0Base + k0 + 1];
+      const z00 = rings[r0Base + k0 + 2];
+      const x10 = rings[r1Base + k0];
+      const y10 = rings[r1Base + k0 + 1];
+      const z10 = rings[r1Base + k0 + 2];
+      const x11 = rings[r1Base + k1];
+      const y11 = rings[r1Base + k1 + 1];
+      const z11 = rings[r1Base + k1 + 2];
+      const x01 = rings[r0Base + k1];
+      const y01 = rings[r0Base + k1 + 1];
+      const z01 = rings[r0Base + k1 + 2];
+
+      const e1x = x10 - x00;
+      const e1y = y10 - y00;
+      const e1z = z10 - z00;
+      const e2x = x01 - x00;
+      const e2y = y01 - y00;
+      const e2z = z01 - z00;
+      let nx = e1y * e2z - e1z * e2y;
+      let ny = e1z * e2x - e1x * e2z;
+      let nz = e1x * e2y - e1y * e2x;
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+      nx /= nLen;
+      ny /= nLen;
+      nz /= nLen;
+
+      pos[vp] = x00;
+      pos[vp + 1] = y00;
+      pos[vp + 2] = z00;
+      pos[vp + 3] = x10;
+      pos[vp + 4] = y10;
+      pos[vp + 5] = z10;
+      pos[vp + 6] = x11;
+      pos[vp + 7] = y11;
+      pos[vp + 8] = z11;
+      pos[vp + 9] = x01;
+      pos[vp + 10] = y01;
+      pos[vp + 11] = z01;
+
+      for (let k = 0; k < 12; k += 3) {
+        norm[vp + k] = nx;
+        norm[vp + k + 1] = ny;
+        norm[vp + k + 2] = nz;
+      }
+      vp += 12;
+    }
+  }
+}
+
+function createDynamicTrainBellows(
+  parent: THREE.Group,
+  bellowsMat: THREE.Material,
+  floorMat: THREE.Material,
+  spec: DynamicBellowsSpec,
+  sharedGeos: THREE.BufferGeometry[]
+): DynamicTrainBellows {
+  const g = new THREE.Group();
+  const b = createTrainLoftGeo(TRAIN_BELLOW_SEGS, TRAIN_BELLOW_FACES, spec.boundsCenterY, sharedGeos);
+  const bellowsMesh = new THREE.Mesh(b.geo, bellowsMat);
+  const f = createTrainLoftGeo(TRAIN_FLOOR_SEGS, TRAIN_FLOOR_FACES, spec.boundsCenterY, sharedGeos);
+  const floorMesh = new THREE.Mesh(f.geo, floorMat);
+  g.add(bellowsMesh, floorMesh);
+  parent.add(g);
+
+  const occluderNode = new THREE.Object3D();
+  occluderNode.rotation.order = 'YXZ';
+  parent.add(occluderNode);
+
+  return {
+    group: g,
+    occluderNode,
+    bellowsPos: b.pos,
+    bellowsNorm: b.norm,
+    bellowsPosAttr: b.posAttr,
+    bellowsNormAttr: b.normAttr,
+    floorPos: f.pos,
+    floorNorm: f.norm,
+    floorPosAttr: f.posAttr,
+    floorNormAttr: f.normAttr,
+  };
+}
+
+/**
+ * Anchors a dynamic pleated black bellows & walkway floor directly to carA's front (+X)
+ * and carB's rear (-X) 3D end bulkheads, stretching/shearing/twisting smoothly across
+ * curves, slopes, banking, and per-car rocking/sway.
+ */
+function updateDynamicTrainBellows(
+  conn: DynamicTrainBellows,
+  carA: THREE.Group,
+  carB: THREE.Group,
+  spec: DynamicBellowsSpec
+): void {
+  carA.updateMatrix();
+  carB.updateMatrix();
+  const mA = carA.matrix.elements;
+  const mB = carB.matrix.elements;
+
+  // Car local +X points from carA -> carB; define R = -localZ and U = +localY so R × U = +localX (CCW outward)
+  const endX = spec.endX;
+  const p0x = mA[0] * endX + mA[12];
+  const p0y = mA[1] * endX + mA[13];
+  const p0z = mA[2] * endX + mA[14];
+  const p1x = -mB[0] * endX + mB[12];
+  const p1y = -mB[1] * endX + mB[13];
+  const p1z = -mB[2] * endX + mB[14];
+
+  const midX = 0.5 * (p0x + p1x);
+  const midY = 0.5 * (p0y + p1y);
+  const midZ = 0.5 * (p0z + p1z);
+  conn.group.position.set(midX, midY, midZ);
+
+  const r0x = -mA[8];
+  const r0y = -mA[9];
+  const r0z = -mA[10];
+  const u0x = mA[4];
+  const u0y = mA[5];
+  const u0z = mA[6];
+
+  const r1x = -mB[8];
+  const r1y = -mB[9];
+  const r1z = -mB[10];
+  const u1x = mB[4];
+  const u1y = mB[5];
+  const u1z = mB[6];
+
+  const a0x = p0x - midX;
+  const a0y = p0y - midY;
+  const a0z = p0z - midZ;
+  const a1x = p1x - midX;
+  const a1y = p1y - midY;
+  const a1z = p1z - midZ;
+
+  const { inW, outWBase, pleatDepth, botY, inH, outHBase } = spec;
+
+  for (let i = 0; i <= TRAIN_BELLOW_SEGS; i++) {
+    const t = i / TRAIN_BELLOW_SEGS;
+    const cx = a0x + (a1x - a0x) * t;
+    const cy = a0y + (a1y - a0y) * t;
+    const cz = a0z + (a1z - a0z) * t;
+
+    let rx = r0x + (r1x - r0x) * t;
+    let ry = r0y + (r1y - r0y) * t;
+    let rz = r0z + (r1z - r0z) * t;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl;
+    ry /= rl;
+    rz /= rl;
+
+    let ux = u0x + (u1x - u0x) * t;
+    let uy = u0y + (u1y - u0y) * t;
+    let uz = u0z + (u1z - u0z) * t;
+    const dotUR = ux * rx + uy * ry + uz * rz;
+    ux -= dotUR * rx;
+    uy -= dotUR * ry;
+    uz -= dotUR * rz;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul;
+    uy /= ul;
+    uz /= ul;
+
+    const pleat = i % 2 === 1 ? pleatDepth : 0;
+    const outW = outWBase + pleat;
+    const outH = outHBase + pleat;
+    const base = i * TRAIN_BELLOW_FACES * 3;
+
+    // 0: (-outW, botY), 1: (-outW, outH), 2: (+outW, outH), 3: (+outW, botY)
+    // 4: (+inW, botY),  5: (+inW, inH),   6: (-inW, inH),   7: (-inW, botY)
+    _trainBellowRingScratch[base] = cx - outW * rx + botY * ux;
+    _trainBellowRingScratch[base + 1] = cy - outW * ry + botY * uy;
+    _trainBellowRingScratch[base + 2] = cz - outW * rz + botY * uz;
+    _trainBellowRingScratch[base + 3] = cx - outW * rx + outH * ux;
+    _trainBellowRingScratch[base + 4] = cy - outW * ry + outH * uy;
+    _trainBellowRingScratch[base + 5] = cz - outW * rz + outH * uz;
+    _trainBellowRingScratch[base + 6] = cx + outW * rx + outH * ux;
+    _trainBellowRingScratch[base + 7] = cy + outW * ry + outH * uy;
+    _trainBellowRingScratch[base + 8] = cz + outW * rz + outH * uz;
+    _trainBellowRingScratch[base + 9] = cx + outW * rx + botY * ux;
+    _trainBellowRingScratch[base + 10] = cy + outW * ry + botY * uy;
+    _trainBellowRingScratch[base + 11] = cz + outW * rz + botY * uz;
+    _trainBellowRingScratch[base + 12] = cx + inW * rx + botY * ux;
+    _trainBellowRingScratch[base + 13] = cy + inW * ry + botY * uy;
+    _trainBellowRingScratch[base + 14] = cz + inW * rz + botY * uz;
+    _trainBellowRingScratch[base + 15] = cx + inW * rx + inH * ux;
+    _trainBellowRingScratch[base + 16] = cy + inW * ry + inH * uy;
+    _trainBellowRingScratch[base + 17] = cz + inW * rz + inH * uz;
+    _trainBellowRingScratch[base + 18] = cx - inW * rx + inH * ux;
+    _trainBellowRingScratch[base + 19] = cy - inW * ry + inH * uy;
+    _trainBellowRingScratch[base + 20] = cz - inW * rz + inH * uz;
+    _trainBellowRingScratch[base + 21] = cx - inW * rx + botY * ux;
+    _trainBellowRingScratch[base + 22] = cy - inW * ry + botY * uy;
+    _trainBellowRingScratch[base + 23] = cz - inW * rz + botY * uz;
+  }
+  writeTrainLoftQuads(
+    _trainBellowRingScratch,
+    TRAIN_BELLOW_SEGS,
+    TRAIN_BELLOW_FACES,
+    conn.bellowsPos,
+    conn.bellowsNorm
+  );
+  conn.bellowsPosAttr.needsUpdate = true;
+  conn.bellowsNormAttr.needsUpdate = true;
+
+  // Stretched walkway floor plate bridging both doorways inside the bellows walls
+  const fEndX = spec.floorEndX;
+  const f0x = mA[0] * fEndX + mA[12] - midX;
+  const f0y = mA[1] * fEndX + mA[13] - midY;
+  const f0z = mA[2] * fEndX + mA[14] - midZ;
+  const f1x = -mB[0] * fEndX + mB[12] - midX;
+  const f1y = -mB[1] * fEndX + mB[13] - midY;
+  const f1z = -mB[2] * fEndX + mB[14] - midZ;
+  const { floorW, floorBotY, floorTopY } = spec;
+
+  for (let i = 0; i <= TRAIN_FLOOR_SEGS; i++) {
+    const t = i / TRAIN_FLOOR_SEGS;
+    const cx = f0x + (f1x - f0x) * t;
+    const cy = f0y + (f1y - f0y) * t;
+    const cz = f0z + (f1z - f0z) * t;
+
+    let rx = r0x + (r1x - r0x) * t;
+    let ry = r0y + (r1y - r0y) * t;
+    let rz = r0z + (r1z - r0z) * t;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl;
+    ry /= rl;
+    rz /= rl;
+
+    let ux = u0x + (u1x - u0x) * t;
+    let uy = u0y + (u1y - u0y) * t;
+    let uz = u0z + (u1z - u0z) * t;
+    const dotUR = ux * rx + uy * ry + uz * rz;
+    ux -= dotUR * rx;
+    uy -= dotUR * ry;
+    uz -= dotUR * rz;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul;
+    uy /= ul;
+    uz /= ul;
+
+    const base = i * TRAIN_FLOOR_FACES * 3;
+    _trainFloorRingScratch[base] = cx - floorW * rx + floorBotY * ux;
+    _trainFloorRingScratch[base + 1] = cy - floorW * ry + floorBotY * uy;
+    _trainFloorRingScratch[base + 2] = cz - floorW * rz + floorBotY * uz;
+    _trainFloorRingScratch[base + 3] = cx - floorW * rx + floorTopY * ux;
+    _trainFloorRingScratch[base + 4] = cy - floorW * ry + floorTopY * uy;
+    _trainFloorRingScratch[base + 5] = cz - floorW * rz + floorTopY * uz;
+    _trainFloorRingScratch[base + 6] = cx + floorW * rx + floorTopY * ux;
+    _trainFloorRingScratch[base + 7] = cy + floorW * ry + floorTopY * uy;
+    _trainFloorRingScratch[base + 8] = cz + floorW * rz + floorTopY * uz;
+    _trainFloorRingScratch[base + 9] = cx + floorW * rx + floorBotY * ux;
+    _trainFloorRingScratch[base + 10] = cy + floorW * ry + floorBotY * uy;
+    _trainFloorRingScratch[base + 11] = cz + floorW * rz + floorBotY * uz;
+  }
+  writeTrainLoftQuads(
+    _trainFloorRingScratch,
+    TRAIN_FLOOR_SEGS,
+    TRAIN_FLOOR_FACES,
+    conn.floorPos,
+    conn.floorNorm
+  );
+  conn.floorPosAttr.needsUpdate = true;
+  conn.floorNormAttr.needsUpdate = true;
+
+  // Keep shadow occluder proxy aligned and length-scaled along the stretched bellows
+  const gdx = p1x - p0x;
+  const gdy = p1y - p0y;
+  const gdz = p1z - p0z;
+  const gHoriz = Math.hypot(gdx, gdz);
+  const chordLen = Math.hypot(gHoriz, gdy) || spec.baseOccluderLen;
+  const gYaw = gHoriz > 1e-4 ? Math.atan2(-gdz, gdx) : carA.rotation.y;
+  const gPitch = gHoriz > 1e-4 ? Math.atan2(gdy, gHoriz) : carA.rotation.z;
+  const midRoll = 0.5 * (carA.rotation.x + carB.rotation.x);
+  conn.occluderNode.position.set(midX, midY, midZ);
+  conn.occluderNode.rotation.set(midRoll, gYaw, gPitch);
+  conn.occluderNode.scale.set(Math.max(0.25, chordLen / spec.baseOccluderLen), 1, 1);
+}
+
 interface TrainPoolSlot {
   group: THREE.Group;
   cars: THREE.Group[];
   carDoors: TrainDoorSet[];
   carStraps: CarStrapSet[];
+  gangways: DynamicTrainBellows[];
   lastDoorOpen: number;
   lastPlatformOnPlusZ: boolean;
   beamOriginLocalX: number;
@@ -503,7 +908,7 @@ interface ArticulatedSubwayPoolSlot {
   carDoors: TrainDoorSet[];
   carStraps: CarStrapSet[];
   bogies: THREE.Group[];
-  gangways: THREE.Group[];
+  gangways: DynamicTrainBellows[];
   lastDoorOpen: number;
   beamOriginLocalX: number;
   beamOriginY: number;
@@ -520,7 +925,7 @@ interface MonorailPoolSlot {
   carDoors: TrainDoorSet[];
   carStraps: CarStrapSet[];
   bogies: THREE.Group[];
-  gangways: THREE.Group[];
+  gangways: DynamicTrainBellows[];
   lastDoorOpen: number;
   beamOriginLocalX: number;
   beamOriginY: number;
@@ -2495,6 +2900,7 @@ export interface TrainCommonMaterials {
   trainRoofMat: THREE.MeshLambertMaterial;
   trainBrassMat: THREE.MeshLambertMaterial;
   wheelSteelMat: THREE.MeshLambertMaterial;
+  bellowsMat: THREE.MeshLambertMaterial;
   headlampMat: THREE.MeshBasicMaterial;
   tailLampMat: THREE.MeshBasicMaterial;
 }
@@ -2516,6 +2922,7 @@ export function createTrainCommonMaterials(sharedMats: THREE.Material[]): TrainC
   const trainRoofMat = new THREE.MeshLambertMaterial({ color: 0x3a3d42 });
   const trainBrassMat = new THREE.MeshLambertMaterial({ color: 0xb88e46 });
   const wheelSteelMat = new THREE.MeshLambertMaterial({ color: 0xa4aeb9 });
+  const bellowsMat = new THREE.MeshLambertMaterial({ color: 0x1a1d21 });
   const headlampMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
   const tailLampMat = new THREE.MeshBasicMaterial({ color: 0xe03224 });
 
@@ -2528,6 +2935,7 @@ export function createTrainCommonMaterials(sharedMats: THREE.Material[]): TrainC
     trainRoofMat,
     trainBrassMat,
     wheelSteelMat,
+    bellowsMat,
     headlampMat,
     tailLampMat
   );
@@ -2540,6 +2948,7 @@ export function createTrainCommonMaterials(sharedMats: THREE.Material[]): TrainC
     trainRoofMat,
     trainBrassMat,
     wheelSteelMat,
+    bellowsMat,
     headlampMat,
     tailLampMat,
   };
@@ -3300,8 +3709,8 @@ function createTrainPrototype(
     const extGangWallGeo = tmpReg(new THREE.BoxGeometry(extGangLen, 2.18, 0.08));
     const extGangRoofGeo = tmpReg(new THREE.BoxGeometry(extGangLen, 0.12, 1.56));
     const extGangFloorInst = new THREE.InstancedMesh(extGangFloorGeo, trainRoofMat, 1);
-    const extGangWallInst = new THREE.InstancedMesh(extGangWallGeo, trainIronMat, 2);
-    const extGangRoofInst = new THREE.InstancedMesh(extGangRoofGeo, trainIronMat, 1);
+    const extGangWallInst = new THREE.InstancedMesh(extGangWallGeo, commonMats.bellowsMat, 2);
+    const extGangRoofInst = new THREE.InstancedMesh(extGangRoofGeo, commonMats.bellowsMat, 1);
     _dummy.scale.set(1, 1, 1);
     _dummy.rotation.set(0, 0, 0);
     _dummy.position.set(0, 0.975, 0);
@@ -3540,11 +3949,16 @@ function updateCarStrapSet(
   straps.atRest = isAtRest;
 }
 
-function instantiateTrainSlot(proto: TrainPrototype): {
+function instantiateTrainSlot(
+  proto: TrainPrototype,
+  commonMats: TrainCommonMaterials,
+  sharedGeos: THREE.BufferGeometry[]
+): {
   train: THREE.Group;
   cars: THREE.Group[];
   carDoors: TrainDoorSet[];
   carStraps: CarStrapSet[];
+  gangways: DynamicTrainBellows[];
   beamOriginLocalX: number;
   beamOriginY: number;
 } {
@@ -3552,11 +3966,8 @@ function instantiateTrainSlot(proto: TrainPrototype): {
   const cars: THREE.Group[] = [];
   const carDoors: TrainDoorSet[] = [];
   const carStraps: CarStrapSet[] = [];
+  const gangways: DynamicTrainBellows[] = [];
 
-  for (let i = 0; i < proto.gangwayStaticParts.length; i++) {
-    const part = proto.gangwayStaticParts[i];
-    train.add(new THREE.Mesh(part.geo, part.mat));
-  }
   for (let i = 0; i < proto.bogieStaticParts.length; i++) {
     const part = proto.bogieStaticParts[i];
     train.add(new THREE.Mesh(part.geo, part.mat));
@@ -3590,23 +4001,40 @@ function instantiateTrainSlot(proto: TrainPrototype): {
     cars.push(carGroup);
   }
 
+  for (let g = 0; g < 3; g++) {
+    const conn = createDynamicTrainBellows(
+      train,
+      commonMats.bellowsMat,
+      commonMats.trainRoofMat,
+      SUBWAY_BELLOWS_SPEC,
+      sharedGeos
+    );
+    updateDynamicTrainBellows(conn, cars[g], cars[g + 1], SUBWAY_BELLOWS_SPEC);
+    gangways.push(conn);
+  }
+
   return {
     train,
     cars,
     carDoors,
     carStraps,
+    gangways,
     beamOriginLocalX,
     beamOriginY,
   };
 }
 
-function instantiateArticulatedSubwaySlot(proto: TrainPrototype): ArticulatedSubwayPoolSlot {
+function instantiateArticulatedSubwaySlot(
+  proto: TrainPrototype,
+  commonMats: TrainCommonMaterials,
+  sharedGeos: THREE.BufferGeometry[]
+): ArticulatedSubwayPoolSlot {
   const group = new THREE.Group();
   const cars: THREE.Group[] = [];
   const carDoors: TrainDoorSet[] = [];
   const carStraps: CarStrapSet[] = [];
   const bogies: THREE.Group[] = [];
-  const gangways: THREE.Group[] = [];
+  const gangways: DynamicTrainBellows[] = [];
   const litMeshes: THREE.Mesh[] = [];
   let beamMesh: THREE.Mesh | null = null;
   const doorLocalXs = proto.carDoorLocalXs;
@@ -3665,16 +4093,16 @@ function instantiateArticulatedSubwaySlot(proto: TrainPrototype): ArticulatedSub
     bogies.push(bogieGroup);
   }
 
-  const gangParts = proto.gangwaySingleParts ?? [];
   for (let g = 0; g < 3; g++) {
-    const gangGroup = new THREE.Group();
-    gangGroup.rotation.order = 'YXZ';
-    for (let i = 0; i < gangParts.length; i++) {
-      const part = gangParts[i];
-      gangGroup.add(new THREE.Mesh(part.geo, part.mat));
-    }
-    group.add(gangGroup);
-    gangways.push(gangGroup);
+    gangways.push(
+      createDynamicTrainBellows(
+        group,
+        commonMats.bellowsMat,
+        commonMats.trainRoofMat,
+        SUBWAY_BELLOWS_SPEC,
+        sharedGeos
+      )
+    );
   }
 
   return {
@@ -3695,13 +4123,17 @@ function instantiateArticulatedSubwaySlot(proto: TrainPrototype): ArticulatedSub
   };
 }
 
-function instantiateMonorailSlot(proto: MonorailTrainPrototype): MonorailPoolSlot {
+function instantiateMonorailSlot(
+  proto: MonorailTrainPrototype,
+  commonMats: TrainCommonMaterials,
+  sharedGeos: THREE.BufferGeometry[]
+): MonorailPoolSlot {
   const group = new THREE.Group();
   const cars: THREE.Group[] = [];
   const carDoors: TrainDoorSet[] = [];
   const carStraps: CarStrapSet[] = [];
   const bogies: THREE.Group[] = [];
-  const gangways: THREE.Group[] = [];
+  const gangways: DynamicTrainBellows[] = [];
 
   for (let c = 0; c < 3; c++) {
     const carGroup = new THREE.Group();
@@ -3734,14 +4166,15 @@ function instantiateMonorailSlot(proto: MonorailTrainPrototype): MonorailPoolSlo
   }
 
   for (let g = 0; g < 2; g++) {
-    const gangGroup = new THREE.Group();
-    gangGroup.rotation.order = 'YXZ';
-    for (let i = 0; i < proto.gangwaySingleParts.length; i++) {
-      const part = proto.gangwaySingleParts[i];
-      gangGroup.add(new THREE.Mesh(part.geo, part.mat));
-    }
-    group.add(gangGroup);
-    gangways.push(gangGroup);
+    gangways.push(
+      createDynamicTrainBellows(
+        group,
+        commonMats.bellowsMat,
+        commonMats.trainRoofMat,
+        MONO_BELLOWS_SPEC,
+        sharedGeos
+      )
+    );
   }
 
   return {
@@ -4084,7 +4517,7 @@ export function createSubwayTrainSystem(
     intensity = 2.65
   ) => {
     for (let i = 0; i < count; i++) {
-      const built = instantiateTrainSlot(proto);
+      const built = instantiateTrainSlot(proto, commonMats, sharedGeos);
       built.train.visible = false;
       built.train.rotation.order = 'YXZ';
       rootGroup.add(built.train);
@@ -4093,6 +4526,7 @@ export function createSubwayTrainSystem(
         cars: built.cars,
         carDoors: built.carDoors,
         carStraps: built.carStraps,
+        gangways: built.gangways,
         lastDoorOpen: 0,
         lastPlatformOnPlusZ: false,
         beamOriginLocalX: built.beamOriginLocalX,
@@ -4116,7 +4550,7 @@ export function createSubwayTrainSystem(
   initPoolSlots(greenProto, POOL_SIZE, pool, headlightPool, 'sub_hl_', 0xffe4ad, true);
 
   for (let i = 0; i < GREEN_YARD_POOL_SIZE; i++) {
-    const slot = instantiateArticulatedSubwaySlot(greenYardProto);
+    const slot = instantiateArticulatedSubwaySlot(greenYardProto, commonMats, sharedGeos);
     slot.group.visible = false;
     rootGroup.add(slot.group);
     yardPool.push(slot);
@@ -4135,7 +4569,7 @@ export function createSubwayTrainSystem(
   }
 
   for (let i = 0; i < DIAG_POOL_SIZE; i++) {
-    const slot = instantiateArticulatedSubwaySlot(redProto);
+    const slot = instantiateArticulatedSubwaySlot(redProto, commonMats, sharedGeos);
     slot.group.visible = false;
     rootGroup.add(slot.group);
     redPool.push(slot);
@@ -4154,7 +4588,7 @@ export function createSubwayTrainSystem(
   }
 
   for (let i = 0; i < BLUE_POOL_SIZE; i++) {
-    const slot = instantiateArticulatedSubwaySlot(blueProto);
+    const slot = instantiateArticulatedSubwaySlot(blueProto, commonMats, sharedGeos);
     slot.group.visible = false;
     rootGroup.add(slot.group);
     bluePool.push(slot);
@@ -4173,7 +4607,7 @@ export function createSubwayTrainSystem(
   }
 
   for (let i = 0; i < MONO_POOL_SIZE; i++) {
-    const slot = instantiateMonorailSlot(monoProto);
+    const slot = instantiateMonorailSlot(monoProto, commonMats, sharedGeos);
     slot.group.visible = false;
     rootGroup.add(slot.group);
     monoPool.push(slot);
@@ -4247,23 +4681,10 @@ export function createSubwayTrainSystem(
     frontBogieYaw: 0,
     curvature: 0,
   };
-  const _redCarEndX = [0, 0, 0, 0];
-  const _redCarEndZ = [0, 0, 0, 0];
-  const _redCarFwdX = [1, 1, 1, 1];
-  const _redCarFwdZ = [0, 0, 0, 0];
-  const _redCarYaw = [0, 0, 0, 0];
   const _yardRouteSample = createEmptyRouteSample();
   const _yardCarPoseScratch = createEmptyYardCarPose();
   const _yardPoseA = createEmptyYardCarPose();
   const _yardPoseB = createEmptyYardCarPose();
-  const _yardCarEndX = [0, 0, 0, 0];
-  const _yardCarEndY = [0, 0, 0, 0];
-  const _yardCarEndZ = [0, 0, 0, 0];
-  const _yardCarFwdX = [1, 1, 1, 1];
-  const _yardCarFwdY = [0, 0, 0, 0];
-  const _yardCarFwdZ = [0, 0, 0, 0];
-  const _yardCarYaw = [0, 0, 0, 0];
-  const _yardCarPitch = [0, 0, 0, 0];
   const _yardCurvePt: MonoTrackPoint = {
     x: 0,
     z: 0,
@@ -4292,12 +4713,6 @@ export function createSubwayTrainSystem(
     frontBogieYaw: 0,
     curvature: 0,
   };
-  const _monoCarEndX = [0, 0, 0];
-  const _monoCarEndZ = [0, 0, 0];
-  const _monoCarFwdX = [1, 1, 1];
-  const _monoCarFwdZ = [0, 0, 0];
-  const _monoCarYaw = [0, 0, 0];
-  const _monoCarBank = [0, 0, 0];
 
   const activeTrainWinds: SubwayTrainWind[] = [];
   const trainWindPool: SubwayTrainWind[] = Array.from({ length: 28 }, () => ({
@@ -4903,6 +5318,14 @@ export function createSubwayTrainSystem(
           1.0
         );
       }
+      for (let gIdx = 0; gIdx < slot.gangways.length; gIdx++) {
+        updateDynamicTrainBellows(
+          slot.gangways[gIdx],
+          slot.cars[gIdx],
+          slot.cars[gIdx + 1],
+          SUBWAY_BELLOWS_SPEC
+        );
+      }
       // Open platform-facing doors: Track 0 faces north platform (-Z), Track 1 faces south platform (+Z)
       const platformOnPlusZ = c.track === 0 ? c.dirSign < 0 : c.dirSign > 0;
       updateSlotDoors(slot, c.doorOpen, platformOnPlusZ);
@@ -5041,33 +5464,15 @@ export function createSubwayTrainSystem(
           const frontBogie = slot.bogies[cIdx * 2 + 1];
           frontBogie.position.set(pose.frontBogieX, frontBaseY, pose.frontBogieZ);
           frontBogie.rotation.set(0, pose.frontBogieYaw, carPitch);
-
-          _redCarEndX[cIdx] = pose.carX;
-          _redCarEndZ[cIdx] = pose.carZ;
-          _redCarFwdX[cIdx] = pose.fwdX;
-          _redCarFwdZ[cIdx] = pose.fwdZ;
-          _redCarYaw[cIdx] = pose.yaw;
         }
 
         for (let gIdx = 0; gIdx < 3; gIdx++) {
-          const gang = slot.gangways[gIdx];
-          const ax = _redCarEndX[gIdx] + _redCarFwdX[gIdx] * 5.25;
-          const az = _redCarEndZ[gIdx] + _redCarFwdZ[gIdx] * 5.25;
-          const bx = _redCarEndX[gIdx + 1] - _redCarFwdX[gIdx + 1] * 5.25;
-          const bz = _redCarEndZ[gIdx + 1] - _redCarFwdZ[gIdx + 1] * 5.25;
-          const gdx = bx - ax;
-          const gdz = bz - az;
-          const gYaw = gdx * gdx + gdz * gdz > 1e-6 ? Math.atan2(-gdz, gdx) : _redCarYaw[gIdx];
-          const gMidX = 0.5 * (ax + bx);
-          const gMidZ = 0.5 * (az + bz);
-          const gMidQ = qEff + (SUBWAY_CAR_OFFSETS[gIdx] + SUBWAY_CAR_OFFSETS[gIdx + 1]) * 0.5;
-          const gBaseY = evalRedTrackFloorY(gMidQ) + rState.pivotYOffset + rState.shudderY;
-          const gPitch = Math.atan2(
-            evalRedTrackFloorY(gMidQ + 1.0) - evalRedTrackFloorY(gMidQ - 1.0),
-            2.0
+          updateDynamicTrainBellows(
+            slot.gangways[gIdx],
+            slot.cars[gIdx],
+            slot.cars[gIdx + 1],
+            SUBWAY_BELLOWS_SPEC
           );
-          gang.position.set(gMidX, gBaseY, gMidZ);
-          gang.rotation.set(0, gYaw, gPitch);
         }
 
         if (Math.abs(slot.lastDoorOpen - rState.doorOpen) >= 0.0005) {
@@ -5201,25 +5606,15 @@ export function createSubwayTrainSystem(
             const frontBogie = slot.bogies[cIdx * 2 + 1];
             frontBogie.position.set(pose.frontBogieX, baseY, pose.frontBogieZ);
             frontBogie.rotation.set(0, pose.frontBogieYaw, 0);
-
-            _redCarEndX[cIdx] = pose.carX;
-            _redCarEndZ[cIdx] = pose.carZ;
-            _redCarFwdX[cIdx] = pose.fwdX;
-            _redCarFwdZ[cIdx] = pose.fwdZ;
-            _redCarYaw[cIdx] = pose.yaw;
           }
 
           for (let gIdx = 0; gIdx < 3; gIdx++) {
-            const gang = slot.gangways[gIdx];
-            const ax = _redCarEndX[gIdx] + _redCarFwdX[gIdx] * 5.25;
-            const az = _redCarEndZ[gIdx] + _redCarFwdZ[gIdx] * 5.25;
-            const bx = _redCarEndX[gIdx + 1] - _redCarFwdX[gIdx + 1] * 5.25;
-            const bz = _redCarEndZ[gIdx + 1] - _redCarFwdZ[gIdx + 1] * 5.25;
-            const gdx = bx - ax;
-            const gdz = bz - az;
-            const gYaw = gdx * gdx + gdz * gdz > 1e-6 ? Math.atan2(-gdz, gdx) : _redCarYaw[gIdx];
-            gang.position.set(0.5 * (ax + bx), baseY, 0.5 * (az + bz));
-            gang.rotation.set(0, gYaw, 0);
+            updateDynamicTrainBellows(
+              slot.gangways[gIdx],
+              slot.cars[gIdx],
+              slot.cars[gIdx + 1],
+              SUBWAY_BELLOWS_SPEC
+            );
           }
 
           const dSide = bState.openDoorSide;
@@ -5329,26 +5724,15 @@ export function createSubwayTrainSystem(
           const frontBogie = slot.bogies[cIdx * 2 + 1];
           frontBogie.position.set(pose.frontBogieX, railY, pose.frontBogieZ);
           frontBogie.rotation.set(0, pose.frontBogieYaw, 0);
-
-          _monoCarEndX[cIdx] = pose.carX;
-          _monoCarEndZ[cIdx] = pose.carZ;
-          _monoCarFwdX[cIdx] = pose.fwdX;
-          _monoCarFwdZ[cIdx] = pose.fwdZ;
-          _monoCarYaw[cIdx] = pose.yaw;
-          _monoCarBank[cIdx] = carBank;
         }
 
         for (let gIdx = 0; gIdx < 2; gIdx++) {
-          const gang = slot.gangways[gIdx];
-          const ax = _monoCarEndX[gIdx] + _monoCarFwdX[gIdx] * 5.18;
-          const az = _monoCarEndZ[gIdx] + _monoCarFwdZ[gIdx] * 5.18;
-          const bx = _monoCarEndX[gIdx + 1] - _monoCarFwdX[gIdx + 1] * 5.18;
-          const bz = _monoCarEndZ[gIdx + 1] - _monoCarFwdZ[gIdx + 1] * 5.18;
-          const gdx = bx - ax;
-          const gdz = bz - az;
-          const gYaw = gdx * gdx + gdz * gdz > 1e-6 ? Math.atan2(-gdz, gdx) : _monoCarYaw[gIdx];
-          gang.position.set(0.5 * (ax + bx), railY, 0.5 * (az + bz));
-          gang.rotation.set(0.5 * (_monoCarBank[gIdx] + _monoCarBank[gIdx + 1]), gYaw, 0);
+          updateDynamicTrainBellows(
+            slot.gangways[gIdx],
+            slot.cars[gIdx],
+            slot.cars[gIdx + 1],
+            MONO_BELLOWS_SPEC
+          );
         }
 
         if (Math.abs(slot.lastDoorOpen - mState.doorOpen) >= 0.0005) {
@@ -5456,33 +5840,15 @@ export function createSubwayTrainSystem(
         const frontBogie = slot.bogies[cIdx * 2 + 1];
         frontBogie.position.set(pose.frontBogieX, pose.frontBogieY, pose.frontBogieZ);
         frontBogie.rotation.set(0, pose.frontBogieYaw, pose.frontBogiePitch);
-
-        _yardCarEndX[cIdx] = pose.carX;
-        _yardCarEndY[cIdx] = pose.carY;
-        _yardCarEndZ[cIdx] = pose.carZ;
-        _yardCarFwdX[cIdx] = pose.fwdX;
-        _yardCarFwdY[cIdx] = pose.fwdY;
-        _yardCarFwdZ[cIdx] = pose.fwdZ;
-        _yardCarYaw[cIdx] = pose.yaw;
-        _yardCarPitch[cIdx] = pose.pitch;
       }
 
       for (let gIdx = 0; gIdx < 3; gIdx++) {
-        const gang = slot.gangways[gIdx];
-        const ax = _yardCarEndX[gIdx] + _yardCarFwdX[gIdx] * 5.25;
-        const ay = _yardCarEndY[gIdx] + _yardCarFwdY[gIdx] * 5.25;
-        const az = _yardCarEndZ[gIdx] + _yardCarFwdZ[gIdx] * 5.25;
-        const bx = _yardCarEndX[gIdx + 1] - _yardCarFwdX[gIdx + 1] * 5.25;
-        const by = _yardCarEndY[gIdx + 1] - _yardCarFwdY[gIdx + 1] * 5.25;
-        const bz = _yardCarEndZ[gIdx + 1] - _yardCarFwdZ[gIdx + 1] * 5.25;
-        const gdx = bx - ax;
-        const gdy = by - ay;
-        const gdz = bz - az;
-        const gHoriz = Math.hypot(gdx, gdz);
-        const gYaw = gHoriz > 1e-4 ? Math.atan2(-gdz, gdx) : _yardCarYaw[gIdx];
-        const gPitch = gHoriz > 1e-4 ? Math.atan2(gdy, gHoriz) : _yardCarPitch[gIdx];
-        gang.position.set(0.5 * (ax + bx), 0.5 * (ay + by), 0.5 * (az + bz));
-        gang.rotation.set(0, gYaw, gPitch);
+        updateDynamicTrainBellows(
+          slot.gangways[gIdx],
+          slot.cars[gIdx],
+          slot.cars[gIdx + 1],
+          SUBWAY_BELLOWS_SPEC
+        );
       }
 
       if (slot.lastLightsOn !== yt.lightsOn) {
@@ -5525,7 +5891,7 @@ export function createSubwayTrainSystem(
           cabM[2] * bx + cabM[6] * by + cabM[14]
         );
         hl.direction.set(cabM[0], cabM[1], cabM[2]).normalize();
-        hl.isUnderground = _yardCarEndY[3] < -1.2;
+        hl.isUnderground = slot.cars[3].position.y < -1.2;
         hl.intensity = 2.65;
       } else {
         hl.intensity = 0;
@@ -5711,28 +6077,15 @@ export function createSubwayTrainSystem(
             const frontBogie = slot.bogies[cIdx * 2 + 1];
             frontBogie.position.set(pose.frontBogieX, -7.02, pose.frontBogieZ);
             frontBogie.rotation.set(0, pose.frontBogieYaw, 0);
-
-            _yardCarEndX[cIdx] = pose.carX;
-            _yardCarEndY[cIdx] = -7.02;
-            _yardCarEndZ[cIdx] = pose.carZ;
-            _yardCarFwdX[cIdx] = pose.fwdX;
-            _yardCarFwdY[cIdx] = 0;
-            _yardCarFwdZ[cIdx] = pose.fwdZ;
-            _yardCarYaw[cIdx] = pose.yaw;
-            _yardCarPitch[cIdx] = 0;
           }
 
           for (let gIdx = 0; gIdx < 3; gIdx++) {
-            const gang = slot.gangways[gIdx];
-            const ax = _yardCarEndX[gIdx] + _yardCarFwdX[gIdx] * 5.25;
-            const az = _yardCarEndZ[gIdx] + _yardCarFwdZ[gIdx] * 5.25;
-            const bx = _yardCarEndX[gIdx + 1] - _yardCarFwdX[gIdx + 1] * 5.25;
-            const bz = _yardCarEndZ[gIdx + 1] - _yardCarFwdZ[gIdx + 1] * 5.25;
-            const gdx = bx - ax;
-            const gdz = bz - az;
-            const gYaw = gdx * gdx + gdz * gdz > 1e-6 ? Math.atan2(-gdz, gdx) : _yardCarYaw[gIdx];
-            gang.position.set(0.5 * (ax + bx), -7.02, 0.5 * (az + bz));
-            gang.rotation.set(0, gYaw, 0);
+            updateDynamicTrainBellows(
+              slot.gangways[gIdx],
+              slot.cars[gIdx],
+              slot.cars[gIdx + 1],
+              SUBWAY_BELLOWS_SPEC
+            );
           }
 
           if (slot.lastLightsOn !== true) {
@@ -6599,17 +6952,16 @@ export function createSubwayTrainSystem(
       }
 
       // Inter-car gangways
-      for (let g = 0; g < carOffsets.length - 1; g++) {
-        const gx = carOffsets[g] + SUBWAY_CAR_LEN / 2 + SUBWAY_CAR_GAP / 2;
-        if (!sphereIntersectsCone(gx0 + fwdX * gx, gy0 + 2.1 + doorYOffset, gz0 + fwdZ * gx, 2.2, cone)) {
+      for (let g = 0; g < slot.gangways.length; g++) {
+        const gMat = slot.gangways[g].occluderNode.matrixWorld;
+        const gm = gMat.elements;
+        if (!sphereIntersectsCone(gm[12], gm[13] + 2.1 + doorYOffset, gm[14], 2.2, cone)) {
           continue;
         }
-        _occCarOffset.makeTranslation(gx, 0, 0);
-        _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occCarOffset);
         const buf = getBuffer(ptr + templates.gangway.maxOutputTriangles * 9);
         ptr = extrudePerspectiveIntoBuffer(
           templates.gangway,
-          _occWorldMat,
+          gMat,
           cone.origin,
           extrudeDist,
           bias,
@@ -6764,7 +7116,7 @@ export function createSubwayTrainSystem(
         }
 
         for (let g = 0; g < slot.gangways.length; g++) {
-          const gMat = slot.gangways[g].matrixWorld;
+          const gMat = slot.gangways[g].occluderNode.matrixWorld;
           const gm = gMat.elements;
           if (!sphereIntersectsCone(gm[12], gm[13] + 2.1, gm[14], 2.2, cone)) {
             continue;
@@ -6857,7 +7209,7 @@ export function createSubwayTrainSystem(
         }
 
         for (let g = 0; g < slot.gangways.length; g++) {
-          const gMat = slot.gangways[g].matrixWorld;
+          const gMat = slot.gangways[g].occluderNode.matrixWorld;
           const gm = gMat.elements;
           if (!sphereIntersectsCone(gm[12], gm[13] + 2.1, gm[14], 2.2, cone)) {
             continue;
@@ -7020,7 +7372,7 @@ export function createSubwayTrainSystem(
         }
 
         for (let g = 0; g < slot.gangways.length; g++) {
-          const gMat = slot.gangways[g].matrixWorld;
+          const gMat = slot.gangways[g].occluderNode.matrixWorld;
           const gm = gMat.elements;
           if (!sphereIntersectsCone(gm[12], gm[13] + 2.1, gm[14], 2.2, cone)) {
             continue;
@@ -7187,7 +7539,7 @@ export function createSubwayTrainSystem(
       }
 
       for (let g = 0; g < slot.gangways.length; g++) {
-        const gMat = slot.gangways[g].matrixWorld;
+        const gMat = slot.gangways[g].occluderNode.matrixWorld;
         const gm = gMat.elements;
         if (!sphereIntersectsCone(gm[12], gm[13] + 2.1 + MONO_DOOR_Y_OFFSET, gm[14], 2.2, cone)) {
           continue;
@@ -7385,17 +7737,16 @@ export function createSubwayTrainSystem(
         }
 
         // Inter-car gangways
-        for (let g = 0; g < carOffsets.length - 1; g++) {
-          const gx = carOffsets[g] + SUBWAY_CAR_LEN / 2 + SUBWAY_CAR_GAP / 2;
-          const gdx = gx0 + fwdX * gx - cameraPos.x;
-          const gdz = gz0 + fwdZ * gx - cameraPos.z;
+        for (let g = 0; g < slot.gangways.length; g++) {
+          const gMat = slot.gangways[g].occluderNode.matrixWorld;
+          const gm = gMat.elements;
+          const gdx = gm[12] - cameraPos.x;
+          const gdz = gm[14] - cameraPos.z;
           if (gdx * gdx + gdz * gdz > maxDistSq) continue;
-          _occCarOffset.makeTranslation(gx, 0, 0);
-          _occWorldMat.multiplyMatrices(slot.group.matrixWorld, _occCarOffset);
           const buf = getBuffer(ptr + templates.gangway.maxOutputTriangles * 9);
           ptr = extrudeTemplateIntoBuffer(
             templates.gangway,
-            _occWorldMat,
+            gMat,
             lightDir,
             extrudeDist,
             bias,
@@ -7551,7 +7902,7 @@ export function createSubwayTrainSystem(
         }
 
         for (let g = 0; g < slot.gangways.length; g++) {
-          const gMat = slot.gangways[g].matrixWorld;
+          const gMat = slot.gangways[g].occluderNode.matrixWorld;
           const gm = gMat.elements;
           const gdx = gm[12] - cameraPos.x;
           const gdz = gm[14] - cameraPos.z;
@@ -7646,7 +7997,7 @@ export function createSubwayTrainSystem(
         }
 
         for (let g = 0; g < slot.gangways.length; g++) {
-          const gMat = slot.gangways[g].matrixWorld;
+          const gMat = slot.gangways[g].occluderNode.matrixWorld;
           const gm = gMat.elements;
           if (gm[13] < -6.2) continue;
           const gdx = gm[12] - cameraPos.x;
@@ -7806,7 +8157,7 @@ export function createSubwayTrainSystem(
       }
 
       for (let g = 0; g < slot.gangways.length; g++) {
-        const gMat = slot.gangways[g].matrixWorld;
+        const gMat = slot.gangways[g].occluderNode.matrixWorld;
         const gm = gMat.elements;
         const gdx = gm[12] - cameraPos.x;
         const gdz = gm[14] - cameraPos.z;
