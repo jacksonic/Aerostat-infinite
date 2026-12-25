@@ -244,6 +244,19 @@ export function createUnionStationGenerator(
       const wingCenter = portalHalf + wallSpanOut * 0.5; // 15.55
       const sidePanelLen = 24.5 - portalHalf; // 19.9 (between ±24.5 corners on E/W)
       const sideCenter = portalHalf + sidePanelLen * 0.5; // 14.55
+      const pilasterOut = portalHalf + 0.9; // 5.50 (outer edge of bronze portal pilasters)
+      const nsPlinthSpan = wallOut + 0.33 - pilasterOut; // 21.33 (wraps cleanly to ±26.83)
+      const nsPlinthCenter = (pilasterOut + wallOut + 0.33) * 0.5; // 16.165
+      const nsWaterSpan = wallOut + 0.44 - pilasterOut; // 21.44 (wraps cleanly to ±26.94)
+      const nsWaterCenter = (pilasterOut + wallOut + 0.44) * 0.5; // 16.22
+      const nsStringSpan = wallOut + 0.40 - pilasterOut; // 21.40 (wraps cleanly to ±26.90)
+      const nsStringCenter = (pilasterOut + wallOut + 0.40) * 0.5; // 16.20
+      const nsBrassSpan = wallOut + 0.38 - pilasterOut; // 21.38 (wraps cleanly to ±26.88)
+      const nsBrassCenter = (pilasterOut + wallOut + 0.38) * 0.5; // 16.19
+      const ewTrimSpan = wallOut - pilasterOut; // 21.00 (butts cleanly at ±26.50)
+      const ewTrimCenter = (pilasterOut + wallOut) * 0.5; // 16.00
+      const ewBrassSpan = wallOut + 0.08 - pilasterOut; // 21.08 (butts cleanly at ±26.58)
+      const ewBrassCenter = (pilasterOut + wallOut + 0.08) * 0.5; // 16.04
 
       const portalCarveGroup = new THREE.Group();
       const portalTmpGeos: THREE.BufferGeometry[] = [];
@@ -291,16 +304,16 @@ export function createUnionStationGenerator(
               localBoxToWorldAABB(cx, cz, 0, xSign * wingCenter, wz, wallSpanOut * 0.5, wallThick * 0.5, wallH, -0.5)
             );
           }
-          // Rusticated base plinth & carved water-table molding along wing
-          addExteriorBox(xSign * wingCenter, 0.95, outerZ + zSign * 0.16, wallSpanOut - 0.1, 1.9, 0.34, mats.romanTravertine, false);
-          addExteriorBox(xSign * wingCenter, 2.02, outerZ + zSign * 0.22, wallSpanOut + 0.04, 0.24, 0.44, mats.unionLimestone, false);
+          // Rusticated base plinth & carved water-table molding along wing (terminating cleanly at bronze portal pilasters)
+          addExteriorBox(xSign * nsPlinthCenter, 1.02, outerZ + zSign * 0.165, nsPlinthSpan, 1.76, 0.33, mats.romanTravertine, false);
+          addExteriorBox(xSign * nsWaterCenter, 2.02, outerZ + zSign * 0.22, nsWaterSpan, 0.24, 0.44, mats.unionLimestone, false);
           // Mid-wall string course & brass inlay strip (clipped around NE/SW monorail portal!)
           if (isMonoCorner) {
-            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, xSign * wingCenter, outerZ + zSign * 0.18, wallSpanOut, 0.38, 15.66, 0.38, mats.unionLimestone, 12);
-            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, xSign * wingCenter, outerZ + zSign * 0.22, wallSpanOut, 0.28, 16.06, 0.12, mats.agedBrass, 12);
+            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, xSign * nsStringCenter, outerZ + zSign * 0.20, nsStringSpan, 0.40, 15.66, 0.38, mats.unionLimestone, 12);
+            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, xSign * nsBrassCenter, outerZ + zSign * 0.23, nsBrassSpan, 0.30, 16.06, 0.12, mats.agedBrass, 12);
           } else {
-            addExteriorBox(xSign * wingCenter, 15.85, outerZ + zSign * 0.18, wallSpanOut, 0.38, 0.38, mats.unionLimestone, false);
-            addExteriorBox(xSign * wingCenter, 16.12, outerZ + zSign * 0.22, wallSpanOut, 0.12, 0.28, mats.agedBrass, false);
+            addExteriorBox(xSign * nsStringCenter, 15.85, outerZ + zSign * 0.20, nsStringSpan, 0.38, 0.40, mats.unionLimestone, false);
+            addExteriorBox(xSign * nsBrassCenter, 16.12, outerZ + zSign * 0.23, nsBrassSpan, 0.12, 0.30, mats.agedBrass, false);
           }
         }
         addExteriorBox(0, portalH + lintelH * 0.5, wz, portalHalf * 2, lintelH, wallThick, mats.unionLimestone);
@@ -357,7 +370,7 @@ export function createUnionStationGenerator(
 
         // Grand Bronze Portal Pilasters, 4 Monumental Entrance Pillars, Canopy Marquee & Illuminated Signs
         for (const xSign of [-1, 1]) {
-          addExteriorBox(xSign * (portalHalf + 0.45), portalH * 0.5 + 0.1, zSign * 26.62, 0.9, portalH + 0.2, 0.42, mats.agedBrass, false);
+          addExteriorBox(xSign * (portalHalf + 0.45), 4.27, outerZ + zSign * 0.18, 0.9, 8.26, 0.36, mats.agedBrass, false);
           // Paired classical entrance pillars flanking each N/S doorway (inner ±4.35, outer ±6.15)
           addEntrancePillar(xSign * 4.35, zSign * 27.95);
           addEntrancePillar(xSign * 6.15, zSign * 27.95);
@@ -429,16 +442,16 @@ export function createUnionStationGenerator(
               localBoxToWorldAABB(cx, cz, 0, wx, zSign * sideCenter, wallThick * 0.5, sidePanelLen * 0.5, wallH, -0.5)
             );
           }
-          // Rusticated base plinth & water-table molding along E/W wing
-          addExteriorBox(outerX + xSign * 0.16, 0.95, zSign * wingCenter, 0.34, 1.9, wallSpanOut - 0.1, mats.romanTravertine, false);
-          addExteriorBox(outerX + xSign * 0.22, 2.02, zSign * wingCenter, 0.44, 0.24, wallSpanOut + 0.04, mats.unionLimestone, false);
+          // Rusticated base plinth & water-table molding along E/W wing (terminating cleanly at bronze portal pilasters)
+          addExteriorBox(outerX + xSign * 0.165, 1.02, zSign * ewTrimCenter, 0.33, 1.76, ewTrimSpan, mats.romanTravertine, false);
+          addExteriorBox(outerX + xSign * 0.22, 2.02, zSign * ewTrimCenter, 0.44, 0.24, ewTrimSpan, mats.unionLimestone, false);
           // Mid-wall string course & brass inlay strip
           if (isMonoCorner) {
-            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, outerX + xSign * 0.18, zSign * wingCenter, 0.38, wallSpanOut, 15.66, 0.38, mats.unionLimestone, 12);
-            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, outerX + xSign * 0.22, zSign * wingCenter, 0.28, wallSpanOut, 16.06, 0.12, mats.agedBrass, 12);
+            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, outerX + xSign * 0.20, zSign * ewTrimCenter, 0.40, ewTrimSpan, 15.66, 0.38, mats.unionLimestone, 12);
+            appendBoxWithMonorailTunnel(portalCarveGroup, portalTmpGeos, outerX + xSign * 0.23, zSign * ewBrassCenter, 0.30, ewBrassSpan, 16.06, 0.12, mats.agedBrass, 12);
           } else {
-            addExteriorBox(outerX + xSign * 0.18, 15.85, zSign * wingCenter, 0.38, 0.38, wallSpanOut, mats.unionLimestone, false);
-            addExteriorBox(outerX + xSign * 0.22, 16.12, zSign * wingCenter, 0.28, 0.12, wallSpanOut, mats.agedBrass, false);
+            addExteriorBox(outerX + xSign * 0.20, 15.85, zSign * ewTrimCenter, 0.40, 0.38, ewTrimSpan, mats.unionLimestone, false);
+            addExteriorBox(outerX + xSign * 0.23, 16.12, zSign * ewBrassCenter, 0.30, 0.12, ewBrassSpan, mats.agedBrass, false);
           }
         }
         addExteriorBox(wx, portalH + lintelH * 0.5, 0, wallThick, lintelH, portalHalf * 2, mats.unionLimestone);
@@ -491,7 +504,7 @@ export function createUnionStationGenerator(
         }
 
         for (const zSign of [-1, 1]) {
-          addExteriorBox(xSign * 26.62, portalH * 0.5 + 0.1, zSign * (portalHalf + 0.45), 0.42, portalH + 0.2, 0.9, mats.agedBrass, false);
+          addExteriorBox(outerX + xSign * 0.18, 4.27, zSign * (portalHalf + 0.45), 0.36, 8.26, 0.9, mats.agedBrass, false);
           // Paired classical entrance pillars flanking each E/W doorway (inner ±4.35, outer ±6.15)
           addEntrancePillar(xSign * 27.95, zSign * 4.35);
           addEntrancePillar(xSign * 27.95, zSign * 6.15);
@@ -1026,11 +1039,11 @@ export function createUnionStationGenerator(
     addGalleryFloorRect(UNION_SW_STAIR.maxX, 24.5, UNION_SW_STAIR.minZ, UNION_SW_STAIR.maxZ);
     addGalleryFloorRect(-24.5, 24.5, UNION_SW_STAIR.maxZ, 24.5);
 
-    // 4 Entrance Portal Threshold Marble Slabs (spanning wall depth 24.5 .. 26.5)
-    addGalleryFloorRect(-portalHalf - 0.2, portalHalf + 0.2, -26.5, -24.5);
-    addGalleryFloorRect(-portalHalf - 0.2, portalHalf + 0.2, 24.5, 26.5);
-    addGalleryFloorRect(-26.5, -24.5, -portalHalf - 0.2, portalHalf + 0.2);
-    addGalleryFloorRect(24.5, 26.5, -portalHalf - 0.2, portalHalf + 0.2);
+    // 4 Entrance Portal Threshold Marble Slabs (spanning wall depth 24.5 .. 26.5, flush between portal jambs)
+    addGalleryFloorRect(-portalHalf, portalHalf, -26.5, -24.5);
+    addGalleryFloorRect(-portalHalf, portalHalf, 24.5, 26.5);
+    addGalleryFloorRect(-26.5, -24.5, -portalHalf, portalHalf);
+    addGalleryFloorRect(24.5, 26.5, -portalHalf, portalHalf);
 
     // Subtle 4cm brass nosing strips bridging Gallery Floor 0.18 cleanly to each Grand Stair top step
     for (const [nosX, nosMidZ, nosD] of [
