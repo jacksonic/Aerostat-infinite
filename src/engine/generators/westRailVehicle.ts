@@ -19,7 +19,6 @@ import {
   WEST_RAIL_CONSIST_HALF_LEN,
   WEST_RAIL_FLOOR_Y,
   WEST_RAIL_HEAD_Y,
-  WEST_RAIL_INTER_CAR_GAP,
   WEST_RAIL_TUNNEL_BORE_LEN,
   WEST_RAIL_TUNNEL_PORTAL_Z,
   WEST_RAIL_X,
@@ -1155,33 +1154,9 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     parent.add(bg);
   };
 
-  // Hollow walkable inter-car gangway bellows + threshold plate + under-floor coupler shank.
-  // Extends to half the inter-carriage gap minus a 5cm seam (0.65m past each car end) so diaphragms
-  // meet cleanly on straight track while remaining clear of each other and neighboring bodies on curves.
-  const addWalkableGangway = (parent: THREE.Group, endZ: number, dirSign: 1 | -1) => {
-    const gW = 1.76;
-    const gH = 2.86;
-    const ext = WEST_RAIL_INTER_CAR_GAP * 0.5 - 0.05; // 0.65m past car end
-    const bellowTuck = 0.08;
-    const gD = ext + bellowTuck;
-    const bellowZ = endZ + dirSign * (ext - bellowTuck) * 0.5;
-    const floorTuck = 0.16;
-    const floorD = ext + floorTuck;
-    const floorZ = endZ + dirSign * (ext - floorTuck) * 0.5;
-
-    const floorPlate = new THREE.Mesh(regGeo(new THREE.BoxGeometry(gW, 0.08, floorD)), steelGrateMat);
-    floorPlate.position.set(0, floorRelY - 0.035, floorZ);
-    const roofBellow = new THREE.Mesh(regGeo(new THREE.BoxGeometry(gW + 0.36, 0.22, gD)), bellowsMat);
-    roofBellow.position.set(0, floorRelY + gH + 0.09, bellowZ);
-    const interCoupler = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.36, 0.26, floorD)), bogieMat);
-    interCoupler.position.set(0, 0.62, floorZ);
-    parent.add(floorPlate, roofBellow, interCoupler);
-    for (const sgn of [-1, 1] as const) {
-      const wallBellow = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.20, gH + 0.08, gD)), bellowsMat);
-      wallBellow.position.set(sgn * (gW * 0.5 + 0.08), floorRelY + gH * 0.5, bellowZ);
-      parent.add(wallBellow);
-    }
-  };
+  // Inter-car black bellows, threshold floor plates, and drawbar couplers are built dynamically per
+  // consist joint (createInterCarGangway) so both ends remain attached to neighboring cars and stretch
+  // smoothly through curves.
 
   // End bulkhead wall with a REAL open 1.56m center doorway + sealed roof arch cap above
   const addEndBulkheadWithDoorway = (
@@ -1583,9 +1558,8 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
       root.add(ped, seat, back);
     }
 
-    // 7. Rear Bulkhead Doorway + Sealed Roof End-Cap + Walkable Gangway Bellows
+    // 7. Rear Bulkhead Doorway + Sealed Roof End-Cap (stretching bellows connects to Car 1 Diner)
     addEndBulkheadWithDoorway(root, -len * 0.5 + 0.10, w - 0.22, wallH, locoRoofEndCapGeo, 2.82);
-    addWalkableGangway(root, -len * 0.5, -1);
 
     // 8. Streamlined Roofline Details: 6 radiator fan shrouds, 4 exhaust stacks & 3-chime brass horns
     const roofPeakY = floorRelY + wallH + LOCO_ROOF_RISE;
@@ -1812,11 +1786,9 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
       }
     }
 
-    // 5. Open Pass-Through End Bulkheads + Sealed Roof Arch End-Caps + Walkable Gangways at BOTH ends
+    // 5. Open Pass-Through End Bulkheads + Sealed Roof Arch End-Caps (stretching bellows connect adjacent cars)
     addEndBulkheadWithDoorway(root, len * 0.5 - 0.10, w - 0.22, wallH, coachRoofEndCapGeo, 2.82);
     addEndBulkheadWithDoorway(root, -len * 0.5 + 0.10, w - 0.22, wallH, coachRoofEndCapGeo, 2.82);
-    addWalkableGangway(root, len * 0.5, 1);
-    addWalkableGangway(root, -len * 0.5, -1);
 
     addBogie(root, 11.5, false);
     addBogie(root, -11.5, false);
@@ -2082,9 +2054,8 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
       root.add(tPed, tTop, tLamp);
     }
 
-    // 5. Front Pass-Through Bulkhead + Sealed Roof Arch End-Cap + Walkable Gangway (connects to Car 2 Lounge)
+    // 5. Front Pass-Through Bulkhead + Sealed Roof Arch End-Cap (stretching bellows connects to Car 2 Lounge)
     addEndBulkheadWithDoorway(root, len * 0.5 - 0.10, w - 0.22, wallH, coachRoofEndCapGeo, 2.82);
-    addWalkableGangway(root, len * 0.5, 1);
 
     addBogie(root, 11.5, false);
     addBogie(root, -11.5, false);
@@ -2228,6 +2199,291 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     crossingSlots.push({ root: cRoot, westPrimary, eastPrimary, westAux, eastAux });
   }
 
+  // Dynamic inter-car gangway connector: pleated black rubber bellows + stretched steel walkway
+  // floor plate + drawbar coupler staying attached flush to both neighboring car end bulkheads
+  // and stretching/shearing smoothly through curves.
+  const BELLOW_SEGS = 8;
+  const BELLOW_RINGS = BELLOW_SEGS + 1;
+  const BELLOW_FACES = 8;
+  const FLOOR_SEGS = 4;
+  const FLOOR_RINGS = FLOOR_SEGS + 1;
+  const FLOOR_FACES = 4;
+  const couplerUnitGeo = regGeo(new THREE.BoxGeometry(0.36, 0.26, 1.0));
+  const _bellowRingScratch = new Float32Array(BELLOW_RINGS * BELLOW_FACES * 3);
+  const _floorRingScratch = new Float32Array(FLOOR_RINGS * FLOOR_FACES * 3);
+
+  interface InterCarGangway {
+    group: THREE.Group;
+    bellowsPos: Float32Array;
+    bellowsNorm: Float32Array;
+    bellowsPosAttr: THREE.BufferAttribute;
+    bellowsNormAttr: THREE.BufferAttribute;
+    floorPos: Float32Array;
+    floorNorm: Float32Array;
+    floorPosAttr: THREE.BufferAttribute;
+    floorNormAttr: THREE.BufferAttribute;
+    coupler: THREE.Mesh;
+    midX: number;
+    midZ: number;
+    yaw: number;
+    chordLen: number;
+  }
+
+  function createDynamicQuadLoftGeo(segs: number, faces: number): {
+    geo: THREE.BufferGeometry;
+    pos: Float32Array;
+    norm: Float32Array;
+    posAttr: THREE.BufferAttribute;
+    normAttr: THREE.BufferAttribute;
+  } {
+    const quadCount = segs * faces;
+    const vertCount = quadCount * 4;
+    const pos = new Float32Array(vertCount * 3);
+    const norm = new Float32Array(vertCount * 3);
+    const idx = new Uint16Array(quadCount * 6);
+    for (let q = 0; q < quadCount; q++) {
+      const v = q * 4;
+      const o = q * 6;
+      idx[o] = v;
+      idx[o + 1] = v + 1;
+      idx[o + 2] = v + 2;
+      idx[o + 3] = v;
+      idx[o + 4] = v + 2;
+      idx[o + 5] = v + 3;
+    }
+    const geo = regGeo(new THREE.BufferGeometry());
+    const posAttr = new THREE.BufferAttribute(pos, 3);
+    const normAttr = new THREE.BufferAttribute(norm, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    normAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('normal', normAttr);
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    // Generous fixed local bounding sphere around joint midpoint (max stretched half-extent < 2.5m)
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, floorRelY + 1.5, 0), 4.5);
+    return { geo, pos, norm, posAttr, normAttr };
+  }
+
+  function writeLoftQuads(
+    rings: Float32Array,
+    segs: number,
+    faces: number,
+    pos: Float32Array,
+    norm: Float32Array
+  ): void {
+    const ringStride = faces * 3;
+    let vp = 0;
+    for (let s = 0; s < segs; s++) {
+      const r0Base = s * ringStride;
+      const r1Base = (s + 1) * ringStride;
+      for (let f = 0; f < faces; f++) {
+        const k0 = f * 3;
+        const k1 = ((f + 1) % faces) * 3;
+        const x00 = rings[r0Base + k0];
+        const y00 = rings[r0Base + k0 + 1];
+        const z00 = rings[r0Base + k0 + 2];
+        const x10 = rings[r1Base + k0];
+        const y10 = rings[r1Base + k0 + 1];
+        const z10 = rings[r1Base + k0 + 2];
+        const x11 = rings[r1Base + k1];
+        const y11 = rings[r1Base + k1 + 1];
+        const z11 = rings[r1Base + k1 + 2];
+        const x01 = rings[r0Base + k1];
+        const y01 = rings[r0Base + k1 + 1];
+        const z01 = rings[r0Base + k1 + 2];
+
+        const e1x = x10 - x00;
+        const e1y = y10 - y00;
+        const e1z = z10 - z00;
+        const e2x = x01 - x00;
+        const e2y = y01 - y00;
+        const e2z = z01 - z00;
+        let nx = e1y * e2z - e1z * e2y;
+        let ny = e1z * e2x - e1x * e2z;
+        let nz = e1x * e2y - e1y * e2x;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        nx /= nLen;
+        ny /= nLen;
+        nz /= nLen;
+
+        pos[vp] = x00;
+        pos[vp + 1] = y00;
+        pos[vp + 2] = z00;
+        pos[vp + 3] = x10;
+        pos[vp + 4] = y10;
+        pos[vp + 5] = z10;
+        pos[vp + 6] = x11;
+        pos[vp + 7] = y11;
+        pos[vp + 8] = z11;
+        pos[vp + 9] = x01;
+        pos[vp + 10] = y01;
+        pos[vp + 11] = z01;
+
+        for (let k = 0; k < 12; k += 3) {
+          norm[vp + k] = nx;
+          norm[vp + k + 1] = ny;
+          norm[vp + k + 2] = nz;
+        }
+        vp += 12;
+      }
+    }
+  }
+
+  function createInterCarGangway(): InterCarGangway {
+    const g = new THREE.Group();
+    g.visible = false;
+    const b = createDynamicQuadLoftGeo(BELLOW_SEGS, BELLOW_FACES);
+    const bellowsMesh = new THREE.Mesh(b.geo, bellowsMat);
+    const f = createDynamicQuadLoftGeo(FLOOR_SEGS, FLOOR_FACES);
+    const floorMesh = new THREE.Mesh(f.geo, steelGrateMat);
+    const coupler = new THREE.Mesh(couplerUnitGeo, bogieMat);
+    coupler.position.set(0, 0.62, 0);
+    g.add(bellowsMesh, floorMesh, coupler);
+    group.add(g);
+    return {
+      group: g,
+      bellowsPos: b.pos,
+      bellowsNorm: b.norm,
+      bellowsPosAttr: b.posAttr,
+      bellowsNormAttr: b.normAttr,
+      floorPos: f.pos,
+      floorNorm: f.norm,
+      floorPosAttr: f.posAttr,
+      floorNormAttr: f.normAttr,
+      coupler,
+      midX: 0,
+      midZ: 0,
+      yaw: 0,
+      chordLen: 1.4,
+    };
+  }
+
+  function updateInterCarGangway(conn: InterCarGangway, poseA: WestRailCarPose, poseB: WestRailCarPose): void {
+    // Anchor flush inside Car A rear bulkhead (-lenA/2 + tuck) and Car B front bulkhead (+lenB/2 - tuck)
+    const bellowTuck = 0.06;
+    const p0x = poseA.centerX - poseA.fwdX * (poseA.length * 0.5 - bellowTuck);
+    const p0z = poseA.centerZ - poseA.fwdZ * (poseA.length * 0.5 - bellowTuck);
+    const p1x = poseB.centerX + poseB.fwdX * (poseB.length * 0.5 - bellowTuck);
+    const p1z = poseB.centerZ + poseB.fwdZ * (poseB.length * 0.5 - bellowTuck);
+
+    const midX = (p0x + p1x) * 0.5;
+    const midZ = (p0z + p1z) * 0.5;
+    const dx = p1x - p0x;
+    const dz = p1z - p0z;
+    const chordLen = Math.hypot(dx, dz) || 1;
+    const yaw = Math.atan2(dx, dz);
+
+    conn.group.position.set(midX, WEST_RAIL_HEAD_Y, midZ);
+    conn.midX = midX;
+    conn.midZ = midZ;
+    conn.yaw = yaw;
+    conn.chordLen = chordLen;
+
+    const r0x = poseA.sideX;
+    const r0z = poseA.sideZ;
+    const r1x = poseB.sideX;
+    const r1z = poseB.sideZ;
+
+    // 1. Deformable accordion-pleated hollow black bellows (U-profile: outer walls/roof + inner corridor)
+    const a0x = p0x - midX;
+    const a0z = p0z - midZ;
+    const a1x = p1x - midX;
+    const a1z = p1z - midZ;
+    const inW = 0.88;
+    const outWBase = 1.08;
+    const botY = floorRelY - 0.08;
+    const inH = floorRelY + 2.86;
+    const outHBase = floorRelY + 3.08;
+
+    for (let i = 0; i <= BELLOW_SEGS; i++) {
+      const u = i / BELLOW_SEGS;
+      const cx = a0x + (a1x - a0x) * u;
+      const cz = a0z + (a1z - a0z) * u;
+      let rx = r0x + (r1x - r0x) * u;
+      let rz = r0z + (r1z - r0z) * u;
+      const rl = Math.hypot(rx, rz) || 1;
+      rx /= rl;
+      rz /= rl;
+
+      // Subtle accordion ridges on odd intermediate rings; ends (i=0, BELLOW_SEGS) stay flush against car bulkheads
+      const pleat = i % 2 === 1 ? 0.055 : 0.0;
+      const outW = outWBase + pleat;
+      const outH = outHBase + pleat;
+      const base = i * BELLOW_FACES * 3;
+
+      // 0: (-outW, botY), 1: (-outW, outH), 2: (+outW, outH), 3: (+outW, botY)
+      // 4: (+inW, botY),  5: (+inW, inH),   6: (-inW, inH),   7: (-inW, botY)
+      _bellowRingScratch[base] = cx - outW * rx;
+      _bellowRingScratch[base + 1] = botY;
+      _bellowRingScratch[base + 2] = cz - outW * rz;
+      _bellowRingScratch[base + 3] = cx - outW * rx;
+      _bellowRingScratch[base + 4] = outH;
+      _bellowRingScratch[base + 5] = cz - outW * rz;
+      _bellowRingScratch[base + 6] = cx + outW * rx;
+      _bellowRingScratch[base + 7] = outH;
+      _bellowRingScratch[base + 8] = cz + outW * rz;
+      _bellowRingScratch[base + 9] = cx + outW * rx;
+      _bellowRingScratch[base + 10] = botY;
+      _bellowRingScratch[base + 11] = cz + outW * rz;
+      _bellowRingScratch[base + 12] = cx + inW * rx;
+      _bellowRingScratch[base + 13] = botY;
+      _bellowRingScratch[base + 14] = cz + inW * rz;
+      _bellowRingScratch[base + 15] = cx + inW * rx;
+      _bellowRingScratch[base + 16] = inH;
+      _bellowRingScratch[base + 17] = cz + inW * rz;
+      _bellowRingScratch[base + 18] = cx - inW * rx;
+      _bellowRingScratch[base + 19] = inH;
+      _bellowRingScratch[base + 20] = cz - inW * rz;
+      _bellowRingScratch[base + 21] = cx - inW * rx;
+      _bellowRingScratch[base + 22] = botY;
+      _bellowRingScratch[base + 23] = cz - inW * rz;
+    }
+    writeLoftQuads(_bellowRingScratch, BELLOW_SEGS, BELLOW_FACES, conn.bellowsPos, conn.bellowsNorm);
+    conn.bellowsPosAttr.needsUpdate = true;
+    conn.bellowsNormAttr.needsUpdate = true;
+
+    // 2. Stretched steel walkway floor plate bridging both car doorways strictly inside the bellows walls
+    const floorTuck = 0.14;
+    const f0x = poseA.centerX - poseA.fwdX * (poseA.length * 0.5 - floorTuck) - midX;
+    const f0z = poseA.centerZ - poseA.fwdZ * (poseA.length * 0.5 - floorTuck) - midZ;
+    const f1x = poseB.centerX + poseB.fwdX * (poseB.length * 0.5 - floorTuck) - midX;
+    const f1z = poseB.centerZ + poseB.fwdZ * (poseB.length * 0.5 - floorTuck) - midZ;
+    const floorW = 0.88;
+    const floorBotY = floorRelY - 0.075;
+    const floorTopY = floorRelY + 0.005; // 5mm below car mahogany floor top (floorRelY + 0.01) -> zero Z-fighting
+
+    for (let i = 0; i <= FLOOR_SEGS; i++) {
+      const u = i / FLOOR_SEGS;
+      const cx = f0x + (f1x - f0x) * u;
+      const cz = f0z + (f1z - f0z) * u;
+      let rx = r0x + (r1x - r0x) * u;
+      let rz = r0z + (r1z - r0z) * u;
+      const rl = Math.hypot(rx, rz) || 1;
+      rx /= rl;
+      rz /= rl;
+      const base = i * FLOOR_FACES * 3;
+      _floorRingScratch[base] = cx - floorW * rx;
+      _floorRingScratch[base + 1] = floorBotY;
+      _floorRingScratch[base + 2] = cz - floorW * rz;
+      _floorRingScratch[base + 3] = cx - floorW * rx;
+      _floorRingScratch[base + 4] = floorTopY;
+      _floorRingScratch[base + 5] = cz - floorW * rz;
+      _floorRingScratch[base + 6] = cx + floorW * rx;
+      _floorRingScratch[base + 7] = floorTopY;
+      _floorRingScratch[base + 8] = cz + floorW * rz;
+      _floorRingScratch[base + 9] = cx + floorW * rx;
+      _floorRingScratch[base + 10] = floorBotY;
+      _floorRingScratch[base + 11] = cz + floorW * rz;
+    }
+    writeLoftQuads(_floorRingScratch, FLOOR_SEGS, FLOOR_FACES, conn.floorPos, conn.floorNorm);
+    conn.floorPosAttr.needsUpdate = true;
+    conn.floorNormAttr.needsUpdate = true;
+
+    // 3. Under-floor inter-car drawbar coupler linking both cars along the chord
+    conn.coupler.rotation.y = yaw;
+    conn.coupler.scale.z = chordLen + 0.24;
+  }
+
   // Reusable pool of 4 articulated 4-car double-length silver streamliner consists
   interface ConsistSlot {
     active: boolean;
@@ -2240,6 +2496,7 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
       loco?: BuiltLoco;
       obs?: BuiltObservation;
     }>;
+    gangways: InterCarGangway[];
   }
 
   interface BakedDynamicMeshSpec {
@@ -2423,11 +2680,17 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
         },
       };
     });
+    const gangways = [
+      createInterCarGangway(),
+      createInterCarGangway(),
+      createInterCarGangway(),
+    ];
     slots.push({
       active: false,
       trainId: -999999,
       state: evalWestRailTrainById(0, 0),
       cars,
+      gangways,
     });
   }
 
@@ -2530,6 +2793,9 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
         for (let ci = 0; ci < 4; ci++) {
           slot.cars[ci].group.visible = false;
         }
+        for (let gi = 0; gi < 3; gi++) {
+          slot.gangways[gi].group.visible = false;
+        }
       }
     }
   };
@@ -2614,6 +2880,17 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
           }
         }
 
+        for (let gi = 0; gi < 3; gi++) {
+          const conn = slot.gangways[gi];
+          const carA = slot.cars[gi];
+          const carB = slot.cars[gi + 1];
+          const visible = carA.group.visible && carB.group.visible;
+          conn.group.visible = visible;
+          if (visible) {
+            updateInterCarGangway(conn, carA.pose, carB.pose);
+          }
+        }
+
         const leadIdx = locoLeading ? 0 : 3;
         const leadCar = slot.cars[leadIdx];
         if (leadCar.group.visible) {
@@ -2645,6 +2922,9 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
       slot.active = false;
       for (let ci = 0; ci < 4; ci++) {
         slot.cars[ci].group.visible = false;
+      }
+      for (let gi = 0; gi < 3; gi++) {
+        slot.gangways[gi].group.visible = false;
       }
     }
 
@@ -3005,6 +3285,30 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
           ptr = extrudePerspectiveIntoBuffer(UNIT_BOX_OCCLUDER, _occMat, cone.origin, extrudeDist, bias, buf, ptr);
         }
       }
+      for (let gi = 0; gi < 3; gi++) {
+        const conn = slot.gangways[gi];
+        if (!conn.group.visible) continue;
+        if (!sphereIntersectsCone(conn.midX, WEST_RAIL_HEAD_Y + floorRelY + 1.5, conn.midZ, 3.0, cone)) continue;
+        const dx = conn.midX - cone.origin.x;
+        const dz = conn.midZ - cone.origin.z;
+        if (dx * dx + dz * dz > detailDistSq) continue;
+        const buf = getBuffer(ptr + 3 * UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+        _occQuat.setFromAxisAngle(_yAxis, conn.yaw);
+        const cosY = Math.cos(conn.yaw);
+        const sinY = Math.sin(conn.yaw);
+        const wallY = WEST_RAIL_HEAD_Y + floorRelY + 1.39;
+        for (const sgn of [-1, 1] as const) {
+          const lat = sgn * 0.98;
+          _occPos.set(conn.midX + lat * cosY, wallY, conn.midZ - lat * sinY);
+          _occScale.set(0.20, 2.94, conn.chordLen);
+          _occMat.compose(_occPos, _occQuat, _occScale);
+          ptr = extrudePerspectiveIntoBuffer(UNIT_BOX_OCCLUDER, _occMat, cone.origin, extrudeDist, bias, buf, ptr);
+        }
+        _occPos.set(conn.midX, WEST_RAIL_HEAD_Y + floorRelY + 2.97, conn.midZ);
+        _occScale.set(2.16, 0.22, conn.chordLen);
+        _occMat.compose(_occPos, _occQuat, _occScale);
+        ptr = extrudePerspectiveIntoBuffer(UNIT_BOX_OCCLUDER, _occMat, cone.origin, extrudeDist, bias, buf, ptr);
+      }
     }
     return ptr;
   };
@@ -3055,6 +3359,30 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
           _occMat.compose(_occPos, _occQuat, _occScale);
           ptr = extrudeTemplateIntoBuffer(UNIT_BOX_OCCLUDER, _occMat, lightDir, extrudeDist, bias, buf, ptr);
         }
+      }
+      for (let gi = 0; gi < 3; gi++) {
+        const conn = slot.gangways[gi];
+        if (!conn.group.visible) continue;
+        if (conn.midZ < WEST_RAIL_TUNNEL_PORTAL_Z - 14.0) continue;
+        const dx = conn.midX - cameraPos.x;
+        const dz = conn.midZ - cameraPos.z;
+        if (dx * dx + dz * dz > detailDistSq) continue;
+        const buf = getBuffer(ptr + 3 * UNIT_BOX_OCCLUDER.maxOutputTriangles * 9);
+        _occQuat.setFromAxisAngle(_yAxis, conn.yaw);
+        const cosY = Math.cos(conn.yaw);
+        const sinY = Math.sin(conn.yaw);
+        const wallY = WEST_RAIL_HEAD_Y + floorRelY + 1.39;
+        for (const sgn of [-1, 1] as const) {
+          const lat = sgn * 0.98;
+          _occPos.set(conn.midX + lat * cosY, wallY, conn.midZ - lat * sinY);
+          _occScale.set(0.20, 2.94, conn.chordLen);
+          _occMat.compose(_occPos, _occQuat, _occScale);
+          ptr = extrudeTemplateIntoBuffer(UNIT_BOX_OCCLUDER, _occMat, lightDir, extrudeDist, bias, buf, ptr);
+        }
+        _occPos.set(conn.midX, WEST_RAIL_HEAD_Y + floorRelY + 2.97, conn.midZ);
+        _occScale.set(2.16, 0.22, conn.chordLen);
+        _occMat.compose(_occPos, _occQuat, _occScale);
+        ptr = extrudeTemplateIntoBuffer(UNIT_BOX_OCCLUDER, _occMat, lightDir, extrudeDist, bias, buf, ptr);
       }
     }
     return ptr;
