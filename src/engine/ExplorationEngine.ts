@@ -4468,28 +4468,7 @@ export class ExplorationEngine {
     }
 
     if (this.ridingAirship) {
-      this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
-      const yaw = this.zeppelins.getFlagshipYaw();
-      const localY = this.zeppelins.getFlagshipLocalY();
-      const sinY = Math.sin(yaw);
-      const cosY = Math.cos(yaw);
-      obb.forward.set(sinY, 0, cosY);
-      obb.right.set(cosY, 0, -sinY);
-      obb.up.set(0, 1, 0);
-      if (localY < -7.8) {
-        // Underslung observation & control gondola (local y = -11.0 .. -8.25, z = 8.9 ± 10.9, x = ±2.24)
-        obb.center.set(
-          this.flagshipWorldPosScratch.x + sinY * 8.9,
-          this.flagshipWorldPosScratch.y - 9.45,
-          this.flagshipWorldPosScratch.z + cosY * 8.9
-        );
-        obb.halfExtents.set(2.38, 2.05, 11.15);
-      } else {
-        // Upper enclosed airbag promenade & hull deck
-        obb.center.copy(this.flagshipWorldPosScratch);
-        obb.halfExtents.set(8.8, 9.6, 31.5);
-      }
-      return obb;
+      return this.zeppelins.getFlagshipRainShelterObb(obb) ? obb : null;
     }
 
     return null;

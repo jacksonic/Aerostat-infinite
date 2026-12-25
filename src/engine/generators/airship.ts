@@ -18,6 +18,7 @@ import {
   sphereIntersectsCone,
 } from '../shadowVolumes';
 
+import type { RainShelterObb } from '../rainSystem';
 import { WEST_RAIL_MAX_SPEED } from './westRailNetwork';
 
 export interface ZeppelinActor {
@@ -87,6 +88,7 @@ export interface ZeppelinFleet {
     outEyeWorld: THREE.Vector3
   ) => void;
   getFlagshipLocalY: () => number;
+  getFlagshipRainShelterObb: (out: RainShelterObb) => boolean;
   getFlagshipInteriorTemplate: () => OccluderTemplate | null;
   getShadowGroups: () => THREE.Group[];
   dispose: () => void;
@@ -5335,6 +5337,30 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     resolveFlagshipMovement,
     computeFlagshipEyeWorld,
     getFlagshipLocalY: () => lastFlagshipLocalY,
+    getFlagshipRainShelterObb: (out: RainShelterObb): boolean => {
+      const flagship = actors[0];
+      if (!flagship) return false;
+      flagship.group.updateMatrixWorld();
+      const mat = flagship.group.matrixWorld;
+      const s = flagship.scaleFactor;
+
+      mat.extractBasis(out.right, out.up, out.forward);
+      out.right.normalize();
+      out.up.normalize();
+      out.forward.normalize();
+
+      if (lastFlagshipLocalY < -7.8) {
+        // Underslung observation gondola, forward bridge & Stair 1 well
+        // Ship-local x ∈ [-2.24, 2.24], y ∈ [-11.0, -8.25] (stairwell to -6.0), z ∈ [-2.2, 20.0]
+        out.center.set(0, -8.8, 8.9).applyMatrix4(mat);
+        out.halfExtents.set(2.38 * s, 2.95 * s, 11.35 * s);
+      } else {
+        // Upper hull promenade (Deck 2, y=-6.0) & gas-cell airbag chamber (Deck 3, y=-2.2)
+        out.center.set(0, 0, 0).applyMatrix4(mat);
+        out.halfExtents.set(8.6 * s, 9.2 * s, 31.0 * s);
+      }
+      return true;
+    },
     getFlagshipInteriorTemplate: () => flagshipLayout?.interiorOccluderTemplate ?? null,
     getShadowGroups: () => [
       ...actors.map((a) => a.group),
