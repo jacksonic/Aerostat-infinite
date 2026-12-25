@@ -339,6 +339,68 @@ function createCableCarOccluderTemplate(): OccluderTemplate {
   return buildOccluderTemplate(positions, indices);
 }
 
+/** Appends a Y-rotated watertight CCW-outward box into raw shadow occluder buffers. */
+function appendRotatedBoxToRaw(
+  positions: number[],
+  indices: number[],
+  w: number,
+  h: number,
+  d: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  rotY: number
+): void {
+  const startVert = positions.length / 3;
+  appendBoxToRaw(positions, indices, w, h, d, 0, 0, 0);
+  const c = Math.cos(rotY);
+  const s = Math.sin(rotY);
+  const endVert = positions.length / 3;
+  for (let vi = startVert; vi < endVert; vi++) {
+    const lx = positions[vi * 3];
+    const ly = positions[vi * 3 + 1];
+    const lz = positions[vi * 3 + 2];
+    positions[vi * 3] = cx + lx * c + lz * s;
+    positions[vi * 3 + 1] = cy + ly;
+    positions[vi * 3 + 2] = cz - lx * s + lz * c;
+  }
+}
+
+/**
+ * Watertight spoked bullwheel shadow occluder (central octagonal hub, 4 full-diameter radial spokes,
+ * and 16-segment steel outer rim ring) so overhead station spotlights and moonlight cast crisp
+ * rotating spoke & rim shadows across moving cable cars and boarding platforms.
+ */
+function createBullwheelOccluderTemplate(): OccluderTemplate {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  // Central octagonal hub matching visual cylinder (r ≈ 0.78, h = 0.68)
+  appendRotatedBoxToRaw(positions, indices, 1.44, 0.66, 1.44, 0, 0, 0, 0);
+  appendRotatedBoxToRaw(positions, indices, 1.44, 0.66, 1.44, 0, 0, 0, Math.PI / 4);
+  // 4 full-diameter radial spokes matching visual spokes
+  for (let i = 0; i < 4; i++) {
+    appendRotatedBoxToRaw(positions, indices, R_WHEEL * 1.92, 0.18, 0.22, 0, 0, 0, (i * Math.PI) / 4);
+  }
+  // 16-segment closed outer steel rim ring at radius R_WHEEL (leaves all 8 spoke sectors open!)
+  const rimSegs = 16;
+  const segLen = 2 * R_WHEEL * Math.tan(Math.PI / rimSegs) + 0.08;
+  for (let i = 0; i < rimSegs; i++) {
+    const a = ((i + 0.5) * Math.PI * 2) / rimSegs;
+    appendRotatedBoxToRaw(
+      positions,
+      indices,
+      0.34,
+      0.32,
+      segLen,
+      Math.cos(a) * R_WHEEL,
+      0,
+      Math.sin(a) * R_WHEEL,
+      -a
+    );
+  }
+  return buildOccluderTemplate(positions, indices);
+}
+
 /** Create a procedural rustic pine timber / log wall texture. */
 function createAlpineTimberMaterial(
   mats: MaterialLibrary,
@@ -1329,14 +1391,19 @@ export function createSkiChaletCableCarSystem(
   const surfaceOccluders: StaticOccluderRecord[] = [];
   const rainShelters: RainShelterBox[] = [];
   const spatialChunks: SpatialChunk[] = [];
-  const bullwheelMeshes: THREE.Group[] = [];
+  const bullwheelEntries: Array<{
+    group: THREE.Group;
+    worldCenter: THREE.Vector3;
+    worldMat: THREE.Matrix4;
+    visible: boolean;
+  }> = [];
   const flywheelMeshes: THREE.Mesh[] = [];
 
   // Precomputed watertight conical prism templates for accurate alpine pine tree shadows
   const pineConeOccLow = createClosedPrismOccluderTemplate(0.08, 2.3, 3.4, 7);
   const pineConeOccMid = createClosedPrismOccluderTemplate(0.06, 1.8, 3.1, 7);
   const pineConeOccTop = createClosedPrismOccluderTemplate(0.04, 1.2, 2.6, 7);
-  const bullwheelOccTpl = createClosedPrismOccluderTemplate(R_WHEEL + 0.14, R_WHEEL + 0.14, 0.34, 14);
+  const bullwheelOccluderTemplate = createBullwheelOccluderTemplate();
 
   const pushStaticTemplate = (
     casters: StaticShadowCaster[],
@@ -1454,7 +1521,8 @@ export function createSkiChaletCableCarSystem(
     range: number,
     color: number,
     intensity: number,
-    skipNearDist = 0.45
+    skipNearDist = 0.45,
+    includeDynamicVehicles = false
   ): ConeLightData => {
     const p = { x: 0, z: 0 };
     lineToWorldXZ(r, u, p);
@@ -1473,6 +1541,7 @@ export function createSkiChaletCableCarSystem(
       color,
       intensity,
       isUnderground: false,
+      includeDynamicVehicles,
     };
     const filteredPool = occPool.filter((occ) => {
       if (occ.sphereRadius >= 3.0) return true;
@@ -1486,6 +1555,51 @@ export function createSkiChaletCableCarSystem(
     );
     coneLights.push(cone);
     return cone;
+  };
+
+  /**
+   * Mounts a visible overhead industrial enamel station spotlight fixture ABOVE the spinning bullwheel
+   * and registers its shadowed ConeLightData with `includeDynamicVehicles = true` so both the rotating
+   * spoked bullwheel and moving cable cars cast real-time moving shadows across the cars and deck.
+   */
+  const addOverheadStationFloodlight = (
+    parent: THREE.Group,
+    bakeGroup: THREE.Group,
+    occPool: StaticOccluderRecord[],
+    r: number,
+    y: number,
+    u: number,
+    dirR: number,
+    dirY: number,
+    dirU: number,
+    intensity: number
+  ): ConeLightData => {
+    // Stem + enameled industrial reflector hood (castShadow = false so fixture never self-occludes spotlight)
+    const stem = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.72, 6)), forgedIronMat);
+    stem.position.set(r, y + 0.44, -u);
+    bakeGroup.add(stem);
+    const shade = new THREE.Mesh(regGeo(new THREE.ConeGeometry(0.32, 0.24, 10)), forgedIronMat);
+    shade.position.set(r, y + 0.14, -u);
+    bakeGroup.add(shade);
+    const bulb = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.11, 8, 6)), warmLampMat);
+    bulb.position.set(r, y + 0.02, -u);
+    parent.add(bulb);
+    return addShadowedConeLight(
+      occPool,
+      r,
+      y,
+      u,
+      dirR,
+      dirY,
+      dirU,
+      46,
+      72,
+      19.0,
+      0xffcf88,
+      intensity,
+      0.55,
+      true
+    );
   };
 
   const addPineTree = (
@@ -1587,10 +1701,14 @@ export function createSkiChaletCableCarSystem(
     }
 
     parent.add(bwGroup);
-    bullwheelMeshes.push(bwGroup);
-
-    // Closed prism shadow caster for the overhead bullwheel disc
-    pushStaticTemplate(casters, occPool, bullwheelOccTpl, r, y, u, 1, 1, 1);
+    const bwWorld = { x: 0, z: 0 };
+    lineToWorldXZ(r, u, bwWorld);
+    bullwheelEntries.push({
+      group: bwGroup,
+      worldCenter: new THREE.Vector3(bwWorld.x, y, bwWorld.z),
+      worldMat: new THREE.Matrix4(),
+      visible: false,
+    });
 
     // Overhead drive gearbox housing & spinning brass-rimmed flywheel mounted above bullwheel hub
     registerStaticBox(bakeGroup, casters, occPool, r, y + 0.72, u, 1.9, 0.85, 2.4, pylonSteelMat, 4, true);
@@ -2294,7 +2412,7 @@ export function createSkiChaletCableCarSystem(
     trailSign.rotation.y = Math.PI / 2;
     baseRoot.add(trailSign);
 
-    // Base station hanging brass concourse lanterns (33% dim brightness + pre-baked shadowed ConeLights!)
+    // Base station hanging brass concourse lanterns (33% dim brightness + shadowed overhead station floodlights!)
     for (const [lr, lu] of [
       [-6.8, 2.5],
       [6.8, 2.5],
@@ -2303,11 +2421,8 @@ export function createSkiChaletCableCarSystem(
       [0, -7.0],
     ]) {
       addHangingLantern(baseRoot, baseBake, baseCasters, baseOccs, lr, BASE_DECK_Y + 4.35, lu, 0.9);
-      pushLineLight(lr, BASE_DECK_Y + 4.05, lu, 0xffd292, 4.2, 19, 1.35, lr + lu, undefined, true);
+      pushLineLight(lr, BASE_DECK_Y + 4.05, lu, 0xffd292, 2.6, 19, 1.35, lr + lu, undefined, true);
     }
-    // Shadow-casting dim overhead station spotlights (cast bullwheel, column & moving cable car shadows!)
-    addShadowedConeLight(baseOccs, 6.2, BASE_DECK_Y + 4.85, 0.8, -0.25, -1.0, 0.0, 42, 68, 16.5, 0xffcf88, 0.44);
-    addShadowedConeLight(baseOccs, -5.6, BASE_DECK_Y + 4.85, -3.2, 0.22, -1.0, 0.15, 42, 68, 16.5, 0xffcf88, 0.42);
 
     // Snow-dusted pine trees framing Base Station (conical shadow occluders!)
     for (const [tr, tu, sc] of [
@@ -2320,6 +2435,11 @@ export function createSkiChaletCableCarSystem(
     ]) {
       addPineTree(baseBake, baseCasters, baseOccs, tr, 0.0, tu, sc);
     }
+
+    // Overhead station spotlights mounted ABOVE the spinning bullwheel (BASE_CABLE_Y + 1.42)
+    // with includeDynamicVehicles=true so rotating spoked-wheel & moving cable car shadows sweep across cars and deck!
+    addOverheadStationFloodlight(baseRoot, baseBake, baseOccs, 2.8, BASE_CABLE_Y + 1.42, 2.6, -0.26, -1.0, -0.22, 0.66);
+    addOverheadStationFloodlight(baseRoot, baseBake, baseOccs, -2.8, BASE_CABLE_Y + 1.42, -3.4, 0.26, -1.0, 0.24, 0.64);
 
     const baseMinW = { x: 0, z: 0 };
     const baseMaxW = { x: 0, z: 0 };
@@ -3443,7 +3563,7 @@ export function createSkiChaletCableCarSystem(
     chaletSign.position.set(CHALET_DOOR_R_CENTER, chaletFloorY + 3.88, -(CHALET_WALL_SOUTH_U - 0.34));
     chaletRoot.add(chaletSign);
 
-    // Outdoor Veranda & Upper Station warm brass lanterns (33% dim brightness + shadowed station cones!)
+    // Outdoor Veranda & Upper Station warm brass lanterns (33% dim brightness + shadowed overhead floodlights!)
     for (const [lr, lu] of [
       [-6.8, UPPER_U + 3.0],
       [6.8, UPPER_U + 3.0],
@@ -3453,7 +3573,7 @@ export function createSkiChaletCableCarSystem(
       [12.8, UPPER_U + 9.2],
     ]) {
       addHangingLantern(chaletRoot, chaletBake, chaletCasters, chaletOccs, lr, chaletDeckY + 3.35, lu, 0.72);
-      pushLineLight(lr, chaletDeckY + 3.15, lu, 0xffd088, 3.6, 17, 1.35, lr * 0.4 + lu * 0.1, undefined, true);
+      pushLineLight(lr, chaletDeckY + 3.15, lu, 0xffd088, 2.4, 17, 1.35, lr * 0.4 + lu * 0.1, undefined, true);
     }
     // Snow-laden alpine evergreens clinging to the mountain flanks around the Ski Chalet (conical shadow casters!)
     for (const [tr, tu, sc] of [
@@ -3472,7 +3592,7 @@ export function createSkiChaletCableCarSystem(
     }
 
     // Bake all Chalet & Upper Station shadowed ConeLightData AFTER every wall, truss, fireplace,
-    // armchair, table, bench, barstool, railing, bullwheel, and pine tree is registered in chaletOccs!
+    // armchair, table, bench, barstool, railing, and pine tree is registered in chaletOccs!
     for (const rTruss of [-6.5, -1.0, 4.5]) {
       addShadowedConeLight(chaletOccs, rTruss, wallTopY - 1.25, chaletCenterU, 0, -1, 0, 44, 72, 13.5, 0xffca7c, 0.42, 0.6);
     }
@@ -3491,8 +3611,10 @@ export function createSkiChaletCableCarSystem(
       0.62,
       0.55
     );
-    addShadowedConeLight(chaletOccs, -5.8, chaletDeckY + 4.75, UPPER_U + 2.8, 0.25, -1.0, -0.1, 44, 70, 16.0, 0xffcd82, 0.42);
-    addShadowedConeLight(chaletOccs, 5.8, chaletDeckY + 4.75, UPPER_U + 2.8, -0.25, -1.0, -0.1, 44, 70, 16.0, 0xffcd82, 0.42);
+    // Overhead Upper Station spotlights mounted ABOVE the spinning bullwheel (upperCableY + 1.42)
+    // with includeDynamicVehicles=true so rotating spoked-wheel & moving cable car shadows sweep across cars and deck!
+    addOverheadStationFloodlight(chaletRoot, chaletBake, chaletOccs, -2.8, upperCableY + 1.42, UPPER_U + 3.4, 0.26, -1.0, -0.24, 0.64);
+    addOverheadStationFloodlight(chaletRoot, chaletBake, chaletOccs, 2.8, upperCableY + 1.42, UPPER_U - 2.6, -0.26, -1.0, 0.22, 0.64);
 
     const upCtr = { x: 0, z: 0 };
     lineToWorldXZ(0, UPPER_U + 1.5, upCtr);
@@ -3779,6 +3901,7 @@ export function createSkiChaletCableCarSystem(
   // =========================================================================
   let nearRegionCached = false;
   let visibleCarsCount = 0;
+  let visibleBullwheelsCount = 0;
   const _tmpQuat = new THREE.Quaternion();
   const _tmpScale = new THREE.Vector3();
   const _tmpRight = new THREE.Vector3();
@@ -3807,6 +3930,7 @@ export function createSkiChaletCableCarSystem(
 
     if (!nearRegion) {
       visibleCarsCount = 0;
+      visibleBullwheelsCount = 0;
       return;
     }
 
@@ -3823,10 +3947,23 @@ export function createSkiChaletCableCarSystem(
       }
     }
 
-    // Rotate overhead station bullwheels & drive flywheels
+    // Rotate overhead station bullwheels & drive flywheels, refreshing live world matrices for dynamic shadow volumes
     const wheelAngle = (elapsed * V_STATION) / R_WHEEL;
-    for (let i = 0; i < bullwheelMeshes.length; i++) {
-      bullwheelMeshes[i].rotation.y = wheelAngle;
+    visibleBullwheelsCount = 0;
+    group.updateMatrixWorld(false);
+    for (let i = 0; i < bullwheelEntries.length; i++) {
+      const bw = bullwheelEntries[i];
+      bw.group.rotation.y = wheelAngle;
+      const bdx = bw.worldCenter.x - px;
+      const bdz = bw.worldCenter.z - pz;
+      const bwInShadowRange = bdx * bdx + bdz * bdz <= MAX_SHADOW_DIST_SQ;
+      bw.visible = bwInShadowRange;
+      if (bwInShadowRange) {
+        bw.group.parent?.updateMatrixWorld(false);
+        bw.group.updateMatrixWorld(true);
+        bw.worldMat.copy(bw.group.matrixWorld);
+        visibleBullwheelsCount++;
+      }
     }
     for (let i = 0; i < flywheelMeshes.length; i++) {
       flywheelMeshes[i].rotation.x = elapsed * 4.2;
@@ -3952,7 +4089,9 @@ export function createSkiChaletCableCarSystem(
         car.pivotGroup.updateMatrixWorld(true);
         car.cabinGroup.matrixWorld.decompose(car.worldFloorPos, _tmpQuat, _tmpScale);
         car.occluderMat.copy(car.cabinGroup.matrixWorld);
-        car.occluderWorldCenter.set(0, CABIN_H * 0.5, 0).applyMatrix4(car.cabinGroup.matrixWorld);
+        car.occluderWorldCenter
+          .set(0, (CABIN_H + HANGER_LEN) * 0.45, 0)
+          .applyMatrix4(car.cabinGroup.matrixWorld);
         if (carDistSq <= MAX_SHADOW_DIST_SQ || frustum.containsPoint(car.occluderWorldCenter)) {
           visibleCarsCount++;
         }
@@ -4233,12 +4372,28 @@ export function createSkiChaletCableCarSystem(
     getBuffer,
     ptr
   ) => {
-    if (!group.visible || visibleCarsCount === 0) return ptr;
+    if (!group.visible || (visibleCarsCount === 0 && visibleBullwheelsCount === 0)) return ptr;
+    for (let i = 0; i < bullwheelEntries.length; i++) {
+      const bw = bullwheelEntries[i];
+      if (!bw.visible) continue;
+      const c = bw.worldCenter;
+      if (!sphereIntersectsCone(c.x, c.y, c.z, R_WHEEL + 0.85, cone)) continue;
+      const buf = getBuffer(ptr + bullwheelOccluderTemplate.maxOutputTriangles * 9);
+      ptr = extrudePerspectiveIntoBuffer(
+        bullwheelOccluderTemplate,
+        bw.worldMat,
+        cone.origin,
+        extrudeDist,
+        bias,
+        buf,
+        ptr
+      );
+    }
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i];
       if (!car.visible) continue;
       const c = car.occluderWorldCenter;
-      if (!sphereIntersectsCone(c.x, c.y, c.z, 3.2, cone)) continue;
+      if (!sphereIntersectsCone(c.x, c.y, c.z, 3.6, cone)) continue;
       const buf = getBuffer(ptr + carOccluderTemplate.maxOutputTriangles * 9);
       ptr = extrudePerspectiveIntoBuffer(
         carOccluderTemplate,
@@ -4261,7 +4416,24 @@ export function createSkiChaletCableCarSystem(
     getBuffer,
     ptr
   ) => {
-    if (!group.visible || visibleCarsCount === 0) return ptr;
+    if (!group.visible || (visibleCarsCount === 0 && visibleBullwheelsCount === 0)) return ptr;
+    for (let i = 0; i < bullwheelEntries.length; i++) {
+      const bw = bullwheelEntries[i];
+      if (!bw.visible) continue;
+      const dx = bw.worldCenter.x - cameraPos.x;
+      const dz = bw.worldCenter.z - cameraPos.z;
+      if (dx * dx + dz * dz > MAX_SHADOW_DIST_SQ) continue;
+      const buf = getBuffer(ptr + bullwheelOccluderTemplate.maxOutputTriangles * 9);
+      ptr = extrudeTemplateIntoBuffer(
+        bullwheelOccluderTemplate,
+        bw.worldMat,
+        lightDir,
+        extrudeDist,
+        bias,
+        buf,
+        ptr
+      );
+    }
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i];
       if (!car.visible) continue;
@@ -4306,7 +4478,7 @@ export function createSkiChaletCableCarSystem(
     chaletDeckY,
     update,
     isNearRegion: () => nearRegionCached,
-    hasVisibleCars: () => visibleCarsCount > 0,
+    hasVisibleCars: () => visibleCarsCount > 0 || visibleBullwheelsCount > 0,
     getGroundHeightAt,
     isOnWalkableMountainStructure,
     getLandmarkLabelAt,
