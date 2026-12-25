@@ -1,4 +1,4 @@
-import { HighlightsMode } from '../types/world';
+import { FidelityLevel, FidelityMode, HighlightsMode } from '../types/world';
 
 export interface PerformanceMonitorOptions {
   /** FPS threshold below which highlights are disabled in 'auto' mode (default: 30) */
@@ -9,6 +9,14 @@ export interface PerformanceMonitorOptions {
   lowFpsHoldSeconds?: number;
   /** Sustained duration above enable threshold before toggling back on (seconds, default: 1.5) */
   highFpsHoldSeconds?: number;
+  /** FPS threshold below which fidelity drops to 'low' in 'auto' mode (default: 30) */
+  fidelityLowerFps?: number;
+  /** FPS threshold above which fidelity recovers to 'high' in 'auto' mode (default: 55) */
+  fidelityRaiseAboveFps?: number;
+  /** Sustained duration below fidelityLowerFps before dropping to 'low' (seconds, default: 1.5) */
+  fidelityLowHoldSeconds?: number;
+  /** Base sustained duration above fidelityRaiseAboveFps before recovering to 'high' (seconds, default: 3.0) */
+  fidelityHighHoldSeconds?: number;
   /** Grace period after startup or mode switch before automatic adjustments run (seconds) */
   warmupSeconds?: number;
   /** Minimum adaptive fountain particle density multiplier (default: 0.10) */
@@ -27,24 +35,33 @@ export interface PerformanceSampleResult {
   highlightsMode: HighlightsMode;
   highlightsEnabled: boolean;
   highlightsChanged: boolean;
+  fidelityMode: FidelityMode;
+  fidelityLevel: FidelityLevel;
+  fidelityChanged: boolean;
   fountainParticleScale: number;
   fountainParticleScaleChanged: boolean;
 }
 
 const HIGHLIGHTS_CYCLE_ORDER: readonly HighlightsMode[] = ['off', 'on', 'auto'];
+const FIDELITY_CYCLE_ORDER: readonly FidelityMode[] = ['auto', 'low', 'high'];
 
 const clampNum = (v: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, v));
 
 /**
- * Monitors real-time frame rate, manages tri-state highlights ('off' | 'on' | 'auto'),
- * and dynamically scales fountain particle density within [minScale, maxScale] to sustain 30-60 FPS.
+ * Monitors real-time frame rate, manages tri-state highlights ('off' | 'on' | 'auto')
+ * and fidelity ('auto' | 'low' | 'high'), and dynamically scales fountain particle
+ * density within [minScale, maxScale] to sustain 30-60 FPS.
  */
 export class PerformanceMonitor {
   private readonly disableBelowFps: number;
   private readonly enableAboveFps: number;
   private readonly lowFpsHoldSeconds: number;
   private readonly highFpsHoldSeconds: number;
+  private readonly fidelityLowerFps: number;
+  private readonly fidelityRaiseAboveFps: number;
+  private readonly fidelityLowHoldSeconds: number;
+  private readonly fidelityHighHoldSeconds: number;
   private readonly warmupSeconds: number;
   private readonly particleMinScale: number;
   private readonly particleMaxScale: number;
@@ -55,18 +72,32 @@ export class PerformanceMonitor {
   private smoothedFrameTimeMs = 1000 / 60;
   private highlightsMode: HighlightsMode = 'on';
   private highlightsEnabled = true;
+  private fidelityMode: FidelityMode = 'auto';
+  private fidelityLevel: FidelityLevel = 'high';
   private fountainParticleScale = 1.0;
   private lastEmittedParticleScale = 1.0;
 
   private warmupRemaining: number;
   private lowFpsTimer = 0;
   private highFpsTimer = 0;
+  private fidelityLowFpsTimer = 0;
+  private fidelityHighFpsTimer = 0;
+  private fidelityRecentlyRaised = false;
+  private fidelityTimeSinceRaise = 0;
+  private fidelityBounceCount = 0;
 
   constructor(options: PerformanceMonitorOptions = {}) {
     this.disableBelowFps = options.disableBelowFps ?? 30;
     this.enableAboveFps = options.enableAboveFps ?? 60;
     this.lowFpsHoldSeconds = options.lowFpsHoldSeconds ?? 1.0;
     this.highFpsHoldSeconds = options.highFpsHoldSeconds ?? 1.5;
+    this.fidelityLowerFps = options.fidelityLowerFps ?? 30;
+    this.fidelityRaiseAboveFps = Math.max(
+      this.fidelityLowerFps + 10,
+      options.fidelityRaiseAboveFps ?? 55
+    );
+    this.fidelityLowHoldSeconds = options.fidelityLowHoldSeconds ?? 1.5;
+    this.fidelityHighHoldSeconds = options.fidelityHighHoldSeconds ?? 3.0;
     this.warmupSeconds = options.warmupSeconds ?? 1.5;
     this.particleMinScale = clampNum(options.particleMinScale ?? 0.1, 0.05, 1.0);
     this.particleMaxScale = clampNum(
@@ -86,6 +117,7 @@ export class PerformanceMonitor {
 
   public sample(rawDelta: number): PerformanceSampleResult {
     let highlightsChanged = false;
+    let fidelityChanged = false;
     let fountainParticleScaleChanged = false;
 
     // Ignore bogus / background-tab deltas so resuming a paused tab doesn't pollute FPS
@@ -137,6 +169,58 @@ export class PerformanceMonitor {
         this.highFpsTimer = 0;
       }
 
+      if (this.fidelityMode === 'auto') {
+        if (this.fidelityRecentlyRaised && this.fidelityLevel === 'high') {
+          this.fidelityTimeSinceRaise += rawDelta;
+          if (this.fidelityTimeSinceRaise >= 12.0) {
+            this.fidelityRecentlyRaised = false;
+            this.fidelityBounceCount = 0;
+          }
+        }
+
+        if (inWarmup) {
+          this.fidelityLowFpsTimer = 0;
+          this.fidelityHighFpsTimer = 0;
+        } else if (this.fidelityLevel === 'high') {
+          this.fidelityHighFpsTimer = 0;
+          if (this.smoothedFps < this.fidelityLowerFps) {
+            this.fidelityLowFpsTimer += rawDelta;
+            if (this.fidelityLowFpsTimer >= this.fidelityLowHoldSeconds) {
+              this.fidelityLevel = 'low';
+              this.fidelityLowFpsTimer = 0;
+              if (this.fidelityRecentlyRaised) {
+                this.fidelityBounceCount = Math.min(this.fidelityBounceCount + 1, 4);
+                this.fidelityRecentlyRaised = false;
+              }
+              this.warmupRemaining = Math.max(this.warmupRemaining, 1.5);
+              fidelityChanged = true;
+            }
+          } else {
+            this.fidelityLowFpsTimer = 0;
+          }
+        } else {
+          this.fidelityLowFpsTimer = 0;
+          const requiredHighHold =
+            this.fidelityHighHoldSeconds * Math.pow(2, this.fidelityBounceCount);
+          if (this.smoothedFps >= this.fidelityRaiseAboveFps) {
+            this.fidelityHighFpsTimer += rawDelta;
+            if (this.fidelityHighFpsTimer >= requiredHighHold) {
+              this.fidelityLevel = 'high';
+              this.fidelityHighFpsTimer = 0;
+              this.fidelityRecentlyRaised = true;
+              this.fidelityTimeSinceRaise = 0;
+              this.warmupRemaining = Math.max(this.warmupSeconds, 2.0);
+              fidelityChanged = true;
+            }
+          } else {
+            this.fidelityHighFpsTimer = 0;
+          }
+        }
+      } else {
+        this.fidelityLowFpsTimer = 0;
+        this.fidelityHighFpsTimer = 0;
+      }
+
       if (!inWarmup) {
         if (this.smoothedFps < this.particleLowerFps) {
           const deficit = clampNum((this.particleLowerFps - this.smoothedFps) / 15, 0.15, 1.5);
@@ -179,6 +263,9 @@ export class PerformanceMonitor {
       highlightsMode: this.highlightsMode,
       highlightsEnabled: this.highlightsEnabled,
       highlightsChanged,
+      fidelityMode: this.fidelityMode,
+      fidelityLevel: this.fidelityLevel,
+      fidelityChanged,
       fountainParticleScale: this.fountainParticleScale,
       fountainParticleScaleChanged,
     };
@@ -224,10 +311,58 @@ export class PerformanceMonitor {
     return this.setHighlightsMode(nextMode);
   }
 
+  public setFidelityMode(mode: FidelityMode): {
+    mode: FidelityMode;
+    fidelityLevel: FidelityLevel;
+    fidelityChanged: boolean;
+  } {
+    const prevLevel = this.fidelityLevel;
+    this.fidelityMode = mode;
+    this.fidelityLowFpsTimer = 0;
+    this.fidelityHighFpsTimer = 0;
+    this.fidelityRecentlyRaised = false;
+    this.fidelityTimeSinceRaise = 0;
+    this.fidelityBounceCount = 0;
+
+    if (mode === 'low') {
+      this.fidelityLevel = 'low';
+    } else if (mode === 'high') {
+      this.fidelityLevel = 'high';
+    } else {
+      this.fidelityLevel = this.smoothedFps < this.fidelityLowerFps ? 'low' : 'high';
+    }
+
+    if (this.fidelityLevel !== prevLevel || mode === 'auto') {
+      // Give render-target reallocation / mode switch a brief grace period before auto-switching
+      this.warmupRemaining = Math.max(this.warmupSeconds, 2.0);
+    }
+
+    return {
+      mode: this.fidelityMode,
+      fidelityLevel: this.fidelityLevel,
+      fidelityChanged: this.fidelityLevel !== prevLevel,
+    };
+  }
+
+  public cycleFidelityMode(): {
+    mode: FidelityMode;
+    fidelityLevel: FidelityLevel;
+    fidelityChanged: boolean;
+  } {
+    const idx = FIDELITY_CYCLE_ORDER.indexOf(this.fidelityMode);
+    const nextMode = FIDELITY_CYCLE_ORDER[(idx + 1) % FIDELITY_CYCLE_ORDER.length];
+    return this.setFidelityMode(nextMode);
+  }
+
   public resetWarmup(): void {
     this.warmupRemaining = this.warmupSeconds;
     this.lowFpsTimer = 0;
     this.highFpsTimer = 0;
+    this.fidelityLowFpsTimer = 0;
+    this.fidelityHighFpsTimer = 0;
+    this.fidelityRecentlyRaised = false;
+    this.fidelityTimeSinceRaise = 0;
+    this.fidelityBounceCount = 0;
   }
 
   public getFps(): number {
@@ -244,6 +379,14 @@ export class PerformanceMonitor {
 
   public isHighlightsEnabled(): boolean {
     return this.highlightsEnabled;
+  }
+
+  public getFidelityMode(): FidelityMode {
+    return this.fidelityMode;
+  }
+
+  public getFidelityLevel(): FidelityLevel {
+    return this.fidelityLevel;
   }
 
   public getFountainParticleScale(): number {

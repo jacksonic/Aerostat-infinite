@@ -1,4 +1,4 @@
-import { AtmospherePreset, PlayerPose, WeatherMode } from '../types/world';
+import { AtmospherePreset, FidelityMode, PlayerPose, WeatherMode } from '../types/world';
 
 /**
  * Persistence helpers for the explorer's location: a silent periodic auto-save
@@ -10,12 +10,14 @@ const AUTOSAVE_KEY = 'aerostat-infinite:autosave:v1';
 const MAX_SEED = 999999;
 const ATMOSPHERE_PRESETS: readonly AtmospherePreset[] = ['dusk', 'midnight', 'dawn'];
 const WEATHER_MODES: readonly WeatherMode[] = ['clear', 'rain', 'storm'];
+const FIDELITY_MODES: readonly FidelityMode[] = ['auto', 'low', 'high'];
 
 export interface SavedLocation {
   seed: number;
   pose?: PlayerPose;
   preset?: AtmospherePreset;
   weatherMode?: WeatherMode;
+  fidelityMode?: FidelityMode;
 }
 
 function parseSeed(value: unknown): number | null {
@@ -41,6 +43,10 @@ function parsePreset(value: unknown): AtmospherePreset | undefined {
 
 function parseWeatherMode(value: unknown): WeatherMode | undefined {
   return WEATHER_MODES.includes(value as WeatherMode) ? (value as WeatherMode) : undefined;
+}
+
+function parseFidelityMode(value: unknown): FidelityMode | undefined {
+  return FIDELITY_MODES.includes(value as FidelityMode) ? (value as FidelityMode) : undefined;
 }
 
 function parseNumberList(value: string | null, count: number): number[] | null {
@@ -94,6 +100,7 @@ export function loadAutosave(): SavedLocation | null {
       pose: parsePose(data.pose),
       preset: parsePreset(data.preset),
       weatherMode: parseWeatherMode(data.weatherMode),
+      fidelityMode: parseFidelityMode(data.fidelityMode),
     };
   } catch {
     return null;

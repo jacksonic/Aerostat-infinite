@@ -15,6 +15,7 @@ import {
   Grid3x3,
   Landmark,
   Link2,
+  Monitor,
   Moon,
   MousePointerClick,
   Navigation,
@@ -26,7 +27,7 @@ import {
   VolumeX,
   Waves,
 } from 'lucide-react';
-import { AtmospherePreset, ExplorerTelemetry } from '../types/world';
+import { AtmospherePreset, ExplorerTelemetry, FidelityMode } from '../types/world';
 import { TouchControls } from './TouchControls';
 
 interface ExplorerHudProps {
@@ -40,6 +41,7 @@ interface ExplorerHudProps {
   onToggleTouchControls: () => void;
   onToggleFlashlight: () => void;
   onToggleHighlights: () => void;
+  onChangeFidelity: (mode: FidelityMode) => void;
   onToggleWaterEffects: () => void;
   onCycleWeather: () => void;
   onToggleWireframe: () => void;
@@ -72,6 +74,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleTouchControls,
   onToggleFlashlight,
   onToggleHighlights,
+  onChangeFidelity,
   onToggleWaterEffects,
   onCycleWeather,
   onToggleWireframe,
@@ -394,6 +397,61 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
                 : `Highlights: ${highlightsModeLabel} (V)`}
             </span>
           </button>
+
+          {/* Fidelity Segmented Control (Auto / Low / High) */}
+          <div
+            role="group"
+            aria-label="Fidelity"
+            title={
+              telemetry.fidelityMode === 'auto'
+                ? `Fidelity: Auto (currently ${
+                    telemetry.fidelityLevel === 'low'
+                      ? 'Low · 50% resolution'
+                      : 'High · default resolution'
+                  })`
+                : telemetry.fidelityMode === 'low'
+                  ? 'Fidelity: Low (50% screen resolution)'
+                  : 'Fidelity: High (default rendering settings)'
+            }
+            className="min-h-[40px] flex items-center gap-1 bg-[#141821] px-1.5 py-0.5 border border-white/10 shrink-0"
+          >
+            <span className="inline-flex items-center gap-1.5 pl-1.5 pr-1 text-xs font-medium text-[#C7BFB0] whitespace-nowrap select-none">
+              <Monitor
+                className={`w-3.5 h-3.5 ${
+                  telemetry.fidelityLevel === 'low'
+                    ? telemetry.fidelityMode === 'auto'
+                      ? 'text-[#D96B52]'
+                      : 'text-[#9A9284]'
+                    : 'text-[#C89B54]'
+                }`}
+              />
+              <span>Fidelity</span>
+            </span>
+            {(['auto', 'low', 'high'] as FidelityMode[]).map((mode) => {
+              const active = telemetry.fidelityMode === mode;
+              const autoLow = active && mode === 'auto' && telemetry.fidelityLevel === 'low';
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={(e) => {
+                    onChangeFidelity(mode);
+                    e.currentTarget.blur();
+                  }}
+                  className={`min-h-[34px] px-2.5 py-1 text-xs font-medium capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? autoLow
+                        ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#D96B52]/55'
+                        : 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/55'
+                      : 'text-[#9A9284] hover:text-[#E6E0D4] border border-transparent'
+                  }`}
+                >
+                  {mode}
+                </button>
+              );
+            })}
+          </div>
 
           {/* Water Shader Mode Cycler */}
           <button

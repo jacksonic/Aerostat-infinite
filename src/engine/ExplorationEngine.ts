@@ -5,6 +5,8 @@ import {
   CollisionBox,
   ConeLightData,
   ExplorerTelemetry,
+  FidelityLevel,
+  FidelityMode,
   HighlightsMode,
   LightAnchor,
   PlayerPose,
@@ -386,6 +388,7 @@ export class ExplorationEngine {
   private zephyrDisabled = false;
   private perfMonitor = new PerformanceMonitor();
   private appliedHighlightsEnabled = true;
+  private appliedFidelityLevel: FidelityLevel = 'high';
   private lastRenderCalls = 0;
   private lastRenderTriangles = 0;
   private isExploring = false;
@@ -772,9 +775,7 @@ export class ExplorationEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
-    );
+    this.renderer.setPixelRatio(this.getTargetPixelRatio(this.appliedFidelityLevel));
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = false;
     this.renderer.info.autoReset = false;
@@ -997,6 +998,7 @@ export class ExplorationEngine {
     const height = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.setSize(width, height);
   };
 
@@ -1442,6 +1444,27 @@ export class ExplorationEngine {
     return mode;
   }
 
+  public setFidelityMode(mode: FidelityMode, playSound = false): FidelityMode {
+    const prevMode = this.perfMonitor.getFidelityMode();
+    const { mode: nextMode, fidelityLevel } = this.perfMonitor.setFidelityMode(mode);
+    this.applyFidelityLevel(fidelityLevel);
+    if (playSound && nextMode !== prevMode) {
+      this.audio.playFlashlightClick();
+    }
+    return nextMode;
+  }
+
+  public cycleFidelityMode(): FidelityMode {
+    const { mode, fidelityLevel } = this.perfMonitor.cycleFidelityMode();
+    this.applyFidelityLevel(fidelityLevel);
+    this.audio.playFlashlightClick();
+    return mode;
+  }
+
+  public getFidelityMode(): FidelityMode {
+    return this.perfMonitor.getFidelityMode();
+  }
+
   public cycleWaterShaderMode(): WaterShaderMode {
     const order: WaterShaderMode[] = ['waves', 'specular', 'flat'];
     const nextIdx = (order.indexOf(this.waterShaderMode) + 1) % order.length;
@@ -1519,6 +1542,23 @@ export class ExplorationEngine {
     this.audio.playFlashlightClick();
     this.emitTelemetryNow();
     return this.zephyrDisabled;
+  }
+
+  private getDefaultPixelRatio(): number {
+    return this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+  }
+
+  private getTargetPixelRatio(level: FidelityLevel = this.appliedFidelityLevel): number {
+    const baseRatio = this.getDefaultPixelRatio();
+    return level === 'low' ? baseRatio * 0.5 : baseRatio;
+  }
+
+  private applyFidelityLevel(level: FidelityLevel): void {
+    if (level !== this.appliedFidelityLevel) {
+      this.appliedFidelityLevel = level;
+      this.renderer.setPixelRatio(this.getTargetPixelRatio(level));
+    }
+    this.emitTelemetryNow();
   }
 
   private applyHighlightsState(enabled: boolean): void {
@@ -4936,6 +4976,8 @@ export class ExplorationEngine {
       flashlightOn: this.flashlightOn,
       highlightsEnabled: this.perfMonitor.isHighlightsEnabled(),
       highlightsMode: this.perfMonitor.getHighlightsMode(),
+      fidelityMode: this.perfMonitor.getFidelityMode(),
+      fidelityLevel: this.perfMonitor.getFidelityLevel(),
       waterShaderMode: this.waterShaderMode,
       weatherMode: this.weatherMode,
       wireframeMode: this.wireframeMode,
@@ -4960,6 +5002,9 @@ export class ExplorationEngine {
     const perf = this.perfMonitor.sample(rawDelta);
     if (perf.highlightsChanged) {
       this.applyHighlightsState(perf.highlightsEnabled);
+    }
+    if (perf.fidelityChanged) {
+      this.applyFidelityLevel(perf.fidelityLevel);
     }
     if (perf.fountainParticleScaleChanged) {
       this.city.setFountainParticleScale(perf.fountainParticleScale);

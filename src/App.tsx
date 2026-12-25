@@ -8,6 +8,7 @@ import {
   AtmospherePreset,
   DiscoveredEntry,
   ExplorerTelemetry,
+  FidelityMode,
   WorldArtifact,
 } from './types/world';
 import {
@@ -32,6 +33,8 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   flashlightOn: false,
   highlightsEnabled: true,
   highlightsMode: 'on',
+  fidelityMode: 'auto',
+  fidelityLevel: 'high',
   waterShaderMode: 'waves',
   weatherMode: 'clear',
   wireframeMode: false,
@@ -144,6 +147,7 @@ export default function App() {
     if (initialLocation?.pose) engine.setPlayerPose(initialLocation.pose);
     if (initialLocation?.preset) engine.setAtmospherePreset(initialLocation.preset);
     if (initialLocation?.weatherMode) engine.setWeatherMode(initialLocation.weatherMode);
+    if (initialLocation?.fidelityMode) engine.setFidelityMode(initialLocation.fidelityMode);
     // The link has been consumed; later reloads resume from the auto-save.
     clearLocationFromUrl();
 
@@ -169,6 +173,7 @@ export default function App() {
         pose: engine.getPlayerPose(),
         preset: presetRef.current,
         weatherMode: engine.getWeatherMode(),
+        fidelityMode: engine.getFidelityMode(),
       });
     };
     const timer = window.setInterval(save, AUTOSAVE_INTERVAL_MS);
@@ -226,6 +231,10 @@ export default function App() {
 
   const handleToggleHighlights = () => {
     engineRef.current?.cycleHighlightsMode();
+  };
+
+  const handleChangeFidelity = (mode: FidelityMode) => {
+    engineRef.current?.setFidelityMode(mode, true);
   };
 
   const handleToggleWaterEffects = () => {
@@ -362,6 +371,7 @@ export default function App() {
           onToggleTouchControls={() => setTouchControlsVisible((prev) => !prev)}
           onToggleFlashlight={handleToggleFlashlight}
           onToggleHighlights={handleToggleHighlights}
+          onChangeFidelity={handleChangeFidelity}
           onToggleWaterEffects={handleToggleWaterEffects}
           onCycleWeather={handleCycleWeather}
           onToggleWireframe={handleToggleWireframe}

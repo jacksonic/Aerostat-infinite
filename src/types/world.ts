@@ -508,6 +508,8 @@ export interface CityBlockRecord {
 
 export type WaterShaderMode = 'waves' | 'specular' | 'flat';
 export type HighlightsMode = 'off' | 'on' | 'auto';
+export type FidelityMode = 'auto' | 'low' | 'high';
+export type FidelityLevel = 'low' | 'high';
 
 /** Player eye position (world metres) and view angles (radians). */
 export interface PlayerPose {
@@ -529,6 +531,8 @@ export interface ExplorerTelemetry {
   flashlightOn: boolean;
   highlightsEnabled: boolean;
   highlightsMode: HighlightsMode;
+  fidelityMode: FidelityMode;
+  fidelityLevel: FidelityLevel;
   waterShaderMode: WaterShaderMode;
   weatherMode: WeatherMode;
   wireframeMode: boolean;
