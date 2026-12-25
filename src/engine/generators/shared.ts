@@ -4,7 +4,7 @@ import {
   createFountainParticleLibrary,
 } from './fountainParticles';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CollisionBox, LightAnchor } from '../../types/world';
+import { CollisionBox, LightAnchor, RainSpoutPoint } from '../../types/world';
 import { generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
 import { MaterialLibrary } from '../materials';
 import {
@@ -1492,6 +1492,66 @@ export function pushLightAnchor(
   };
   anchors.push(anchor);
   return anchor;
+}
+
+export function pushRainSpout(
+  spouts: RainSpoutPoint[],
+  cx: number,
+  cz: number,
+  rotSteps: number,
+  lx: number,
+  ly: number,
+  lz: number,
+  groundY: number,
+  localOutX: number,
+  localOutZ: number,
+  kind: RainSpoutPoint['kind']
+): void {
+  const [wx, wz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
+  const angle = rotSteps * (Math.PI / 2);
+  const cos = Math.round(Math.cos(angle));
+  const sin = Math.round(Math.sin(angle));
+  const ox = localOutX * cos + localOutZ * sin;
+  const oz = -localOutX * sin + localOutZ * cos;
+  const len = Math.hypot(ox, oz) || 1;
+  spouts.push({
+    x: wx,
+    y: ly,
+    z: wz,
+    groundY,
+    outX: ox / len,
+    outZ: oz / len,
+    kind,
+  });
+}
+
+export function pushRectCornerSpouts(
+  spouts: RainSpoutPoint[],
+  cx: number,
+  cz: number,
+  rotSteps: number,
+  centerX: number,
+  centerZ: number,
+  halfW: number,
+  halfD: number,
+  spoutY: number,
+  groundY: number,
+  kind: RainSpoutPoint['kind'],
+  yaw = 0
+): void {
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  for (const sx of [-1, 1] as const) {
+    for (const sz of [-1, 1] as const) {
+      const rx = sx * halfW;
+      const rz = sz * halfD;
+      const lx = centerX + rx * cosY + rz * sinY;
+      const lz = centerZ - rx * sinY + rz * cosY;
+      const ox = sx * cosY + sz * sinY;
+      const oz = -sx * sinY + sz * cosY;
+      pushRainSpout(spouts, cx, cz, rotSteps, lx, spoutY, lz, groundY, ox, oz, kind);
+    }
+  }
 }
 
 export function applyBoxWorldUVs(

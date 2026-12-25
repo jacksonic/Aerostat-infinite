@@ -5,6 +5,7 @@ import {
   ConeLightData,
   LightAnchor,
   PlazaNeighbors,
+  RainSpoutPoint,
   RomanGardenZone,
   StaticCarHeadlightRig,
   StaticOccluderRecord,
@@ -13,6 +14,7 @@ import {
   WaterShaderMode,
   WorldArtifact,
 } from '../types/world';
+import type { RainShelterBox } from './rainSystem';
 import { hashCoords, mulberry32 } from '../utils/prng';
 import {
   CITY_FADE_END,
@@ -217,6 +219,8 @@ export interface CityGenerator {
   getOpenPlazas: () => Array<{ x: number, z: number }>;
   isHotelInteriorVisible: (hotelKey: string) => boolean;
   isInsideHotelAt: (x: number, y: number, z: number) => boolean;
+  getRainShelterBoxAt: (x: number, y: number, z: number, out: RainShelterBox) => boolean;
+  getNearbyRainSpouts: (x: number, z: number, out: RainSpoutPoint[]) => void;
   getActiveClosedHotelKey: () => string | null;
   getChurchOrganAudioStatus: (
     playerPos: THREE.Vector3,
@@ -1228,6 +1232,87 @@ export function createCityGenerator(
     const maxZ = 17.25;
     if (lx < minX || lx > maxX || lz < minZ || lz > maxZ) return false;
     return true;
+  };
+
+  const getRainShelterBoxAt = (
+    px: number,
+    py: number,
+    pz: number,
+    out: RainShelterBox
+  ): boolean => {
+    if (py < -1.5) return false;
+    const rec = getBlockAt(px, pz);
+    if (!rec) return false;
+
+    // Union Station grand vaulted concourse
+    if (rec.kind === 'union') {
+      if (Math.abs(px) <= 26.5 && Math.abs(pz) <= 26.5 && py <= 26.0) {
+        out.minX = -26.5;
+        out.maxX = 26.5;
+        out.minY = -1.5;
+        out.maxY = 26.5;
+        out.minZ = -26.5;
+        out.maxZ = 26.5;
+        return true;
+      }
+      return false;
+    }
+
+    // Walkable hotels and country churches (hotelInterior)
+    if (rec.hotelInterior) {
+      const hi = rec.hotelInterior;
+      const maxY = (hi.ceilY ?? 22.5) + 1.0;
+      if (py <= maxY) {
+        const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
+        const lMinX = (hi.minX ?? -16.8) - 0.2;
+        const lMaxX = (hi.maxX ?? 16.8) + 0.2;
+        const lMinZ = (hi.minZ ?? -15.6) - 0.2;
+        const lMaxZ = hi.maxZ ?? 17.25;
+        if (lx >= lMinX && lx <= lMaxX && lz >= lMinZ && lz <= lMaxZ) {
+          const [wx1, wz1] = localToWorldXZ(lMinX, lMinZ, hi.worldX, hi.worldZ, hi.rotSteps);
+          const [wx2, wz2] = localToWorldXZ(lMaxX, lMaxZ, hi.worldX, hi.worldZ, hi.rotSteps);
+          out.minX = Math.min(wx1, wx2);
+          out.maxX = Math.max(wx1, wx2);
+          out.minY = -1.5;
+          out.maxY = maxY + 2.0;
+          out.minZ = Math.min(wz1, wz2);
+          out.maxZ = Math.max(wz1, wz2);
+          return true;
+        }
+      }
+    }
+
+    // Crystal Palace Grand Botanical Gardens glass conservatory (2×2 block footprint)
+    if (rec.kind === 'botanical' && py <= 34.0) {
+      // Botanical gardens span bx ∈ {2,3}, bz ∈ {-3,-2} -> center at (175, -175), ~60m half-span
+      if (px >= 114 && px <= 236 && pz >= -236 && pz <= -114) {
+        out.minX = 114;
+        out.maxX = 236;
+        out.minY = -1.5;
+        out.maxY = 36.0;
+        out.minZ = -236;
+        out.maxZ = -114;
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  const getNearbyRainSpouts = (px: number, pz: number, out: RainSpoutPoint[]): void => {
+    out.length = 0;
+    const cbx = Math.round(px / GRID_STEP);
+    const cbz = Math.round(pz / GRID_STEP);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const rec = activeBlocks.get(`${cbx + dx},${cbz + dz}`);
+        const spouts = rec?.rainSpouts;
+        if (!spouts) continue;
+        for (let i = 0; i < spouts.length; i++) {
+          out.push(spouts[i]);
+        }
+      }
+    }
   };
 
   const findClosedHotelContaining = (
@@ -3011,6 +3096,8 @@ export function createCityGenerator(
     getOpenPlazas,
     isHotelInteriorVisible,
     isInsideHotelAt,
+    getRainShelterBoxAt,
+    getNearbyRainSpouts,
     getActiveClosedHotelKey: () => lastClosedHotelKey,
     getChurchOrganAudioStatus,
     getHotelLocationInfo,

@@ -33,6 +33,7 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   highlightsEnabled: true,
   highlightsMode: 'on',
   waterShaderMode: 'waves',
+  weatherMode: 'clear',
   wireframeMode: false,
   zephyrDisabled: false,
   fountainParticleScale: 1,
@@ -142,6 +143,7 @@ export default function App() {
 
     if (initialLocation?.pose) engine.setPlayerPose(initialLocation.pose);
     if (initialLocation?.preset) engine.setAtmospherePreset(initialLocation.preset);
+    if (initialLocation?.weatherMode) engine.setWeatherMode(initialLocation.weatherMode);
     // The link has been consumed; later reloads resume from the auto-save.
     clearLocationFromUrl();
 
@@ -166,6 +168,7 @@ export default function App() {
         seed: engine.getSeed(),
         pose: engine.getPlayerPose(),
         preset: presetRef.current,
+        weatherMode: engine.getWeatherMode(),
       });
     };
     const timer = window.setInterval(save, AUTOSAVE_INTERVAL_MS);
@@ -227,6 +230,10 @@ export default function App() {
 
   const handleToggleWaterEffects = () => {
     engineRef.current?.cycleWaterShaderMode();
+  };
+
+  const handleCycleWeather = () => {
+    engineRef.current?.cycleWeatherMode();
   };
 
   const handleToggleWireframe = () => {
@@ -356,6 +363,7 @@ export default function App() {
           onToggleFlashlight={handleToggleFlashlight}
           onToggleHighlights={handleToggleHighlights}
           onToggleWaterEffects={handleToggleWaterEffects}
+          onCycleWeather={handleCycleWeather}
           onToggleWireframe={handleToggleWireframe}
           onWireframeVerticalChange={handleWireframeVerticalChange}
           onToggleZephyr={handleToggleZephyr}

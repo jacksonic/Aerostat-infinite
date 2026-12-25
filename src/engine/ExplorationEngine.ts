@@ -8,9 +8,11 @@ import {
   HighlightsMode,
   LightAnchor,
   PlayerPose,
+  RainSpoutPoint,
   StaticCarHeadlightRig,
   TrafficVehicleObstacle,
   WaterShaderMode,
+  WeatherMode,
   WorldArtifact,
 } from '../types/world';
 import { formatStreetAddress, getCompassBearing } from '../utils/prng';
@@ -102,6 +104,7 @@ import {
   computeConeBoundingSphere,
 } from './shadowVolumes';
 import { MoonSkySystem, createMoonSky } from './moonSky';
+import { RainShelterBox, RainSystem, createRainSystem } from './rainSystem';
 import {
   PIER_MAX_X,
   PIER_MAX_Z,
@@ -214,6 +217,11 @@ const _targetHemiSky = new THREE.Color();
 const _targetHemiGround = new THREE.Color();
 const _targetKeyColor = new THREE.Color();
 const _targetRimColor = new THREE.Color();
+const _overcastSkyColor = new THREE.Color();
+const _overcastHemiSky = new THREE.Color(0x4b5769);
+const _overcastHemiGround = new THREE.Color(0x0c0f14);
+const _overcastKeyColor = new THREE.Color(0x9fb0c8);
+const _overcastRimColor = new THREE.Color(0x4a5b72);
 const EMPTY_AIRSHIP_GROUPS: THREE.Group[] = [];
 const _dustDrawSize = new THREE.Vector2();
 
@@ -268,6 +276,7 @@ export class ExplorationEngine {
   private keyLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
   private moonSky: MoonSkySystem;
+  private rainSystem: RainSystem;
   private distantMountains: DistantMountainsSystem;
   private flashlight: THREE.SpotLight;
   private flashlightTarget: THREE.Object3D;
@@ -348,6 +357,19 @@ export class ExplorationEngine {
   };
   private shadowVolumesOn = true;
   private waterShaderMode: WaterShaderMode = 'waves';
+  private weatherMode: WeatherMode = 'clear';
+  private rainIntensity = 0;
+  private overcastAmount = 0;
+  private rainVehicleScratch: TrafficVehicleObstacle[] = [];
+  private rainSpoutScratch: RainSpoutPoint[] = [];
+  private rainShelterScratch: RainShelterBox = {
+    minX: 0,
+    maxX: 0,
+    minY: 0,
+    maxY: 0,
+    minZ: 0,
+    maxZ: 0,
+  };
   private wireframeMode = false;
   private wireframeVerticalInput = 0;
   private zephyrDisabled = false;
@@ -771,6 +793,9 @@ export class ExplorationEngine {
     this.moonSky = createMoonSky(KEY_LIGHT_DIR);
     this.scene.add(this.moonSky.group);
 
+    this.rainSystem = createRainSystem();
+    this.scene.add(this.rainSystem.group);
+
     this.distantMountains = createDistantMountainsSystem(this.seed, KEY_LIGHT_DIR);
     this.scene.add(this.distantMountains.group);
 
@@ -1132,6 +1157,8 @@ export class ExplorationEngine {
       this.cycleHighlightsMode();
     } else if (e.code === 'KeyO') {
       this.cycleWaterShaderMode();
+    } else if (e.code === 'KeyP') {
+      this.cycleWeatherMode();
     } else if (e.code === 'KeyB') {
       this.toggleBoardLowAirship();
     } else if (e.code === 'KeyE') {
@@ -1396,6 +1423,35 @@ export class ExplorationEngine {
     return this.waterShaderMode;
   }
 
+  public cycleWeatherMode(): WeatherMode {
+    const order: WeatherMode[] = ['clear', 'rain', 'storm'];
+    const nextIdx = (order.indexOf(this.weatherMode) + 1) % order.length;
+    this.weatherMode = order[nextIdx];
+    this.audio.playFlashlightClick();
+    this.emitTelemetryNow();
+    return this.weatherMode;
+  }
+
+  public setWeatherMode(mode: WeatherMode): void {
+    this.weatherMode = mode;
+    if (mode === 'clear') {
+      this.rainIntensity = 0;
+      this.overcastAmount = 0;
+      this.rainSystem.resetEffects();
+    } else if (mode === 'rain') {
+      this.rainIntensity = 0.78;
+      this.overcastAmount = 0.88;
+    } else {
+      this.rainIntensity = 1.0;
+      this.overcastAmount = 1.0;
+    }
+    this.emitTelemetryNow();
+  }
+
+  public getWeatherMode(): WeatherMode {
+    return this.weatherMode;
+  }
+
   public toggleWireframeMode(): boolean {
     this.wireframeMode = !this.wireframeMode;
     this.mats.setWireframeEnabled(this.wireframeMode);
@@ -1503,6 +1559,7 @@ export class ExplorationEngine {
     this.lastStreamBx = 9999;
     this.lastStreamBz = 9999;
     this.discoveredIds.clear();
+    this.rainSystem.resetEffects();
 
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
     if (this.wireframeMode) {
@@ -4199,11 +4256,37 @@ export class ExplorationEngine {
 
   private updateAtmosphere(delta: number): void {
     const p = PRESETS[this.currentPreset];
+    const targetRain =
+      this.weatherMode === 'storm' ? 1.0 : this.weatherMode === 'rain' ? 0.78 : 0.0;
+    const targetOvercast =
+      this.weatherMode === 'storm' ? 1.0 : this.weatherMode === 'rain' ? 0.88 : 0.0;
+    this.rainIntensity = THREE.MathUtils.damp(this.rainIntensity, targetRain, 2.2, delta);
+    this.overcastAmount = THREE.MathUtils.damp(this.overcastAmount, targetOvercast, 1.8, delta);
+    const ov = this.overcastAmount;
+
     _targetSkyColor.setHex(p.skyHex);
     _targetHemiSky.setHex(p.hemiSky);
     _targetHemiGround.setHex(p.hemiGround);
     _targetKeyColor.setHex(p.keyColor);
     _targetRimColor.setHex(p.rimColor);
+
+    if (ov > 0.001) {
+      // Overcast slate-gray cloud sky & diffused damp atmosphere
+      const overcastSkyHex =
+        this.currentPreset === 'midnight'
+          ? 0x0f141d
+          : this.currentPreset === 'dawn'
+            ? 0x1e2430
+            : 0x161c26;
+      _overcastSkyColor.setHex(overcastSkyHex);
+      _targetSkyColor.lerp(_overcastSkyColor, ov);
+      _targetHemiSky.lerp(_overcastHemiSky, ov * 0.85);
+      _targetHemiGround.lerp(_overcastHemiGround, ov * 0.7);
+      _targetKeyColor.lerp(_overcastKeyColor, ov * 0.8);
+      _targetRimColor.lerp(_overcastRimColor, ov * 0.75);
+    }
+
+    const targetFogDensity = p.fogDensity * (1.0 + ov * (this.weatherMode === 'storm' ? 0.45 : 0.30));
 
     const lambda = 2.6;
     if (this.scene.background instanceof THREE.Color) {
@@ -4213,7 +4296,7 @@ export class ExplorationEngine {
       this.scene.fog.color.lerp(_targetSkyColor, 1 - Math.exp(-lambda * delta));
       this.scene.fog.density = this.wireframeMode
         ? 0
-        : THREE.MathUtils.damp(this.scene.fog.density, p.fogDensity, lambda, delta);
+        : THREE.MathUtils.damp(this.scene.fog.density, targetFogDensity, lambda, delta);
     }
 
     const exteriorLightScale = this.city.getOpenAirFactor(
@@ -4224,11 +4307,16 @@ export class ExplorationEngine {
     const hemiFloor = 0.14;
     const envFloor = 0.055;
 
+    // Overcast cloud blanket diffuses harsh moonlight into softer ambient sky light
+    const overcastHemiBoost = 1.0 + ov * 0.55;
+    const overcastKeyAtten = 1.0 - ov * 0.56;
+    const overcastRimAtten = 1.0 - ov * 0.30;
+
     this.hemiLight.color.lerp(_targetHemiSky, 1 - Math.exp(-lambda * delta));
     this.hemiLight.groundColor.lerp(_targetHemiGround, 1 - Math.exp(-lambda * delta));
     this.hemiLight.intensity = THREE.MathUtils.damp(
       this.hemiLight.intensity,
-      p.hemiIntensity * (hemiFloor + (1 - hemiFloor) * exteriorLightScale),
+      p.hemiIntensity * overcastHemiBoost * (hemiFloor + (1 - hemiFloor) * exteriorLightScale),
       lambda,
       delta
     );
@@ -4236,14 +4324,14 @@ export class ExplorationEngine {
     this.keyLight.color.lerp(_targetKeyColor, 1 - Math.exp(-lambda * delta));
     this.keyLight.intensity = THREE.MathUtils.damp(
       this.keyLight.intensity,
-      p.keyIntensity * exteriorLightScale,
+      p.keyIntensity * overcastKeyAtten * exteriorLightScale,
       lambda,
       delta
     );
     this.rimLight.color.lerp(_targetRimColor, 1 - Math.exp(-lambda * delta));
     this.rimLight.intensity = THREE.MathUtils.damp(
       this.rimLight.intensity,
-      p.rimIntensity * exteriorLightScale,
+      p.rimIntensity * overcastRimAtten * exteriorLightScale,
       lambda,
       delta
     );
@@ -4674,6 +4762,7 @@ export class ExplorationEngine {
       highlightsEnabled: this.perfMonitor.isHighlightsEnabled(),
       highlightsMode: this.perfMonitor.getHighlightsMode(),
       waterShaderMode: this.waterShaderMode,
+      weatherMode: this.weatherMode,
       wireframeMode: this.wireframeMode,
       zephyrDisabled: this.zephyrDisabled,
       fountainParticleScale: this.perfMonitor.getFountainParticleScale(),
@@ -5528,6 +5617,7 @@ export class ExplorationEngine {
     }
 
     this.updateAtmosphere(delta);
+    this.renderer.getDrawingBufferSize(_dustDrawSize);
     if (!isolatedInClosedHotel) {
       const fountainFogColor =
         this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.color : _targetSkyColor;
@@ -5545,7 +5635,62 @@ export class ExplorationEngine {
       );
       const skyBg =
         this.scene.background instanceof THREE.Color ? this.scene.background : _targetSkyColor;
-      this.moonSky.update(elapsed, this.camera.position, skyBg, this.keyLight.color);
+      this.moonSky.update(
+        elapsed,
+        this.camera.position,
+        skyBg,
+        this.keyLight.color,
+        this.overcastAmount
+      );
+
+      const hasShelter = this.city.getRainShelterBoxAt(
+        this.playerPos.x,
+        this.playerPos.y,
+        this.playerPos.z,
+        this.rainShelterScratch
+      );
+      if (this.rainIntensity > 0.004 && playerOpenAirFactor > 0.01) {
+        this.streetcars.getActiveVehicleObstacles(this.rainVehicleScratch);
+        this.drivingTrucks.getActiveVehicleObstacles(this.rainVehicleScratch);
+        this.drivingCars.getActiveVehicleObstacles(this.rainVehicleScratch);
+        this.city.getNearbyRainSpouts(
+          this.playerPos.x,
+          this.playerPos.z,
+          this.rainSpoutScratch
+        );
+      } else {
+        this.rainVehicleScratch.length = 0;
+        this.rainSpoutScratch.length = 0;
+      }
+
+      const surfaceFootY = Math.max(0.5, this.playerPos.y - 1.5);
+      const groundAtPlayer =
+        this.playerPos.y > -2.0
+          ? this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, surfaceFootY)
+          : -16.0;
+
+      this.rainSystem.update({
+        dt: delta,
+        elapsed,
+        camera: this.camera,
+        playerPos: this.playerPos,
+        drawingBufferHeight: _dustDrawSize.y,
+        weatherMode: this.weatherMode,
+        rainIntensity: this.rainIntensity,
+        openAirFactor: playerOpenAirFactor,
+        fogColor: fountainFogColor,
+        fogDensity: fountainFogDensity,
+        groundFloorY: groundAtPlayer,
+        shelterBox: hasShelter ? this.rainShelterScratch : null,
+        vehicles: this.rainVehicleScratch,
+        getGroundY: (vx, vz) => this.city.getGroundHeightAt(vx, vz, surfaceFootY),
+        candidateSpouts: this.rainSpoutScratch,
+      });
+
+      const rainSheltered =
+        hasShelter || this.ridingAirship || Boolean(this.ridingCar) || Boolean(this.ridingStreetcar);
+      this.audio.updateRainAmbience(this.rainIntensity, playerOpenAirFactor, rainSheltered);
+
       this.distantMountains.update(
         !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4),
         this.camera.position,
@@ -5555,6 +5700,8 @@ export class ExplorationEngine {
         this.keyLight.intensity
       );
     } else {
+      this.rainSystem.group.visible = false;
+      this.audio.updateRainAmbience(this.rainIntensity, 1.0, true);
       this.distantMountains.update(
         false,
         this.camera.position,
@@ -5940,7 +6087,7 @@ export class ExplorationEngine {
             hasVisibleTrucks ||
             hasVisibleCars),
         shadowTintHex: p.shadowTint,
-        shadowOpacity: p.shadowOpacity,
+        shadowOpacity: p.shadowOpacity * (1.0 - this.overcastAmount * 0.58),
         fogDensity,
         searchlights: this.searchlightScratch,
         trainHeadlights: this.trainHeadlightScratch,
@@ -6278,6 +6425,7 @@ export class ExplorationEngine {
     this.audio.dispose();
     this.shadowVolumes.dispose();
     this.moonSky.dispose();
+    this.rainSystem.dispose();
     this.distantMountains.dispose();
     this.city.dispose();
     this.zeppelins.dispose();

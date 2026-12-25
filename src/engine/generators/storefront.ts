@@ -5,6 +5,7 @@ import {
   CollisionBox,
   ConeLightData,
   LightAnchor,
+  RainSpoutPoint,
   StaticCarHeadlightRig,
   StaticOccluderRecord,
   SubwayStationZone,
@@ -29,6 +30,7 @@ import {
   localDirToWorld,
   localToWorldXZ,
   pushLightAnchor,
+  pushRainSpout,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import { isPointInWestRailClearance } from './westRailNetwork';
@@ -137,6 +139,7 @@ export function createStorefrontGenerator(
     const skyObstacles: CollisionBox[] = [];
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
+    const rainSpouts: RainSpoutPoint[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
     const staticCasters: StaticShadowCaster[] = [];
 
@@ -522,6 +525,22 @@ export function createStorefrontGenerator(
               -outZ * 0.38
             );
           }
+          // Front overhang corners of striped canvas awning
+          for (const side of [-1, 1] as const) {
+            pushRainSpout(
+              rainSpouts,
+              cx,
+              cz,
+              rotSteps,
+              sx + side * 4.08,
+              2.86,
+              frontWallZ + outZ * 1.48,
+              0.14,
+              side * 0.45,
+              outZ,
+              'overhang'
+            );
+          }
         }
 
         // 4. Upper Story Street & Alley Sash Windows (with proud sills & lintels, zero coplanars)
@@ -566,6 +585,51 @@ export function createStorefrontGenerator(
           pushBox(1.46, 0.14, 0.56, sx, 0.145 + 0.07, stepZ, mats.sootConcrete, 4);
         }
         pushBox(1.64, 0.06, 0.68, sx, 2.66, rearWallZ + inZ * 0.36, mats.rustedIron, 4, inZ * 0.26);
+        for (const side of [-1, 1] as const) {
+          pushRainSpout(
+            rainSpouts,
+            cx,
+            cz,
+            rotSteps,
+            sx + side * 0.80,
+            2.56,
+            rearWallZ + inZ * 0.68,
+            0.14,
+            side * 0.4,
+            inZ,
+            'overhang'
+          );
+        }
+        // Outer corners of end-of-row storefront buildings
+        if (bayIdx === 0 || bayIdx === bayXs.length - 1) {
+          const endSide = bayIdx === 0 ? -1 : 1;
+          pushRainSpout(
+            rainSpouts,
+            cx,
+            cz,
+            rotSteps,
+            sx + endSide * (shopW * 0.5 + 0.04),
+            bodyTopY - 0.12,
+            frontWallZ + outZ * 0.18,
+            0.14,
+            endSide,
+            outZ,
+            'building'
+          );
+          pushRainSpout(
+            rainSpouts,
+            cx,
+            cz,
+            rotSteps,
+            sx + endSide * (shopW * 0.5 + 0.04),
+            bodyTopY - 0.12,
+            rearWallZ + inZ * 0.18,
+            0.14,
+            endSide,
+            inZ,
+            'building'
+          );
+        }
 
         // Colliders, skyObstacles, and static shadow casters
         colliders.push(
@@ -1272,6 +1336,7 @@ export function createStorefrontGenerator(
       surfaceOccluders,
       undergroundOccluders,
       carHeadlights,
+      rainSpouts,
       lightAnchors,
     };
   }

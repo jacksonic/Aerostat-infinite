@@ -243,6 +243,10 @@ export class AtmosphericAudioEngine {
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
 
+  // Procedural rain ambience nodes
+  private rainGain: GainNode | null = null;
+  private rainHighFilter: BiquadFilterNode | null = null;
+
   // Subway train rumble & rail-clack nodes
   private trainGain: GainNode | null = null;
   private trainFilter: BiquadFilterNode | null = null;
@@ -380,6 +384,7 @@ export class AtmosphericAudioEngine {
       this.ambienceGain = ambienceGain;
 
       this.setupWindAndVinyl(ctx, ambienceGain);
+      this.setupRainAmbience(ctx, ambienceGain);
       this.setupZeppelinRumble(ctx, ambienceGain);
       this.setupSubwayRumble(ctx, ambienceGain);
       this.setupCurveSquealAndGrind(ctx, ambienceGain);
@@ -444,6 +449,68 @@ export class AtmosphericAudioEngine {
 
     windSrc.start();
     lfo.start();
+  }
+
+  private setupRainAmbience(ctx: AudioContext, dest: AudioNode): void {
+    // 4-second filtered broadband noise loop with subtle droplet impulses for natural rain wash
+    const bufferSize = ctx.sampleRate * 4;
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.03;
+      b1 = 0.985 * b1 + white * 0.055;
+      b2 = 0.945 * b2 + white * 0.11;
+      // Occasional soft micro-patter droplet ticks mixed into steady rain bed
+      const patter = Math.random() < 0.0018 ? (Math.random() * 2 - 1) * 0.28 : 0;
+      data[i] = (b0 + b1 + b2 + white * 0.24) * 0.22 + patter;
+    }
+    this.smoothLoopEdge(data, ctx.sampleRate);
+
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = buffer;
+    rainSrc.loop = true;
+
+    const rainHighFilter = ctx.createBiquadFilter();
+    rainHighFilter.type = 'lowpass';
+    rainHighFilter.frequency.value = 3200;
+    rainHighFilter.Q.value = 0.65;
+    this.rainHighFilter = rainHighFilter;
+
+    const rainLowCut = ctx.createBiquadFilter();
+    rainLowCut.type = 'highpass';
+    rainLowCut.frequency.value = 260;
+
+    const now = ctx.currentTime;
+    const rainGain = ctx.createGain();
+    rainGain.gain.setValueAtTime(0.0001, now);
+    this.rainGain = rainGain;
+
+    rainSrc.connect(rainLowCut);
+    rainLowCut.connect(rainHighFilter);
+    rainHighFilter.connect(rainGain);
+    rainGain.connect(dest);
+
+    rainSrc.start();
+  }
+
+  public updateRainAmbience(rainIntensity: number, openAirFactor: number, sheltered: boolean): void {
+    if (!this.ctx || !this.rainGain || !this.rainHighFilter) return;
+    const now = this.ctx.currentTime;
+    const clampedRain = Math.max(0, Math.min(1, rainIntensity));
+    const clampedOpen = Math.max(0, Math.min(1, openAirFactor));
+    // Indoors/under roof hears a warm muffled roof rain patter; underground fades out cleanly
+    const shelterGainScale = sheltered ? 0.36 : 1.0;
+    const targetGain =
+      clampedRain <= 0.005
+        ? 0.0001
+        : Math.max(0.0001, clampedRain * 0.48 * clampedOpen * shelterGainScale);
+    const targetCutoff = sheltered
+      ? 680 + clampedRain * 380
+      : 2200 + clampedRain * 2200;
+    this.rainGain.gain.setTargetAtTime(targetGain, now, 0.18);
+    this.rainHighFilter.frequency.setTargetAtTime(targetCutoff, now, 0.2);
   }
 
   private setupSubwayRumble(ctx: AudioContext, dest: AudioNode): void {

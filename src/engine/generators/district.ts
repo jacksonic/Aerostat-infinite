@@ -4,6 +4,7 @@ import {
   CityBlockRecord,
   CollisionBox,
   LightAnchor,
+  RainSpoutPoint,
   StaticOccluderRecord,
   SubwayStationZone,
   WorldArtifact,
@@ -28,6 +29,7 @@ import {
   localBoxToWorldAABB,
   localToWorldXZ,
   pushLightAnchor,
+  pushRectCornerSpouts,
 } from './shared';
 import {
   appendBoxWithMonorailTunnel,
@@ -119,6 +121,7 @@ export function createDistrictGenerator(
     const skyObstacles: CollisionBox[] = [];
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
+    const rainSpouts: RainSpoutPoint[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
 
     // Keep subway stations consistently aligned East-West so tunnels join seamlessly across blocks
@@ -337,6 +340,19 @@ export function createDistrictGenerator(
           b.h + (idx === 0 ? 7.2 : 0.7)
         )
       );
+      pushRectCornerSpouts(
+        rainSpouts,
+        cx,
+        cz,
+        rotSteps,
+        b.x,
+        b.z,
+        b.w * 0.5 + 0.28,
+        b.d * 0.5 + 0.28,
+        b.h + 0.14,
+        0.14,
+        'building'
+      );
     });
 
     const distExtParts = bakeGroupToParts(distExtGroup, (g) => g);
@@ -535,6 +551,7 @@ export function createDistrictGenerator(
       shadowVolumeBounds: staticShadow.bounds,
       surfaceOccluders,
       undergroundOccluders,
+      rainSpouts,
       lightAnchors,
     };
   }

@@ -3,6 +3,7 @@ import {
   CityBlockRecord,
   CollisionBox,
   LightAnchor,
+  RainSpoutPoint,
 } from '../../types/world';
 import { StaticShadowCaster } from '../shadowVolumes';
 import {
@@ -13,6 +14,7 @@ import {
   bakeGroupToParts,
   localBoxToWorldAABB,
   pushLightAnchor,
+  pushRectCornerSpouts,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import { WEST_RAIL_PLATFORM_Y, WEST_RAIL_TERMINAL_BUMPER_Z } from './westRailNetwork';
@@ -117,6 +119,7 @@ export function createWestTerminalGenerator(
     const colliders: CollisionBox[] = [];
     const skyObstacles: CollisionBox[] = [];
     const lightAnchors: LightAnchor[] = [];
+    const rainSpouts: RainSpoutPoint[] = [];
     const staticCasters: StaticShadowCaster[] = [];
 
     // Base street asphalt & sidewalk (east strip stays completely flat at y = 0.14)
@@ -368,6 +371,19 @@ export function createWestTerminalGenerator(
           bakeGroup.add(globe);
         }
       }
+      pushRectCornerSpouts(
+        rainSpouts,
+        cx,
+        cz,
+        0,
+        centerX,
+        cMidZ,
+        halfW + 0.06,
+        cLen * 0.5,
+        eaveY - 0.18,
+        WEST_RAIL_PLATFORM_Y,
+        'overhang'
+      );
     };
 
     // Individual Victorian canopies over all 3 platforms (open sky above Track 1 & Track 2!)
@@ -480,6 +496,7 @@ export function createWestTerminalGenerator(
       colliders,
       skyObstacles,
       artifacts: [],
+      rainSpouts,
       lightAnchors,
       shadowVolumeMesh,
       shadowVolumeBounds,

@@ -2,6 +2,17 @@ import * as THREE from 'three';
 import type { OccluderTemplate } from '../engine/shadowVolumes';
 
 export type AtmospherePreset = 'dusk' | 'midnight' | 'dawn';
+export type WeatherMode = 'clear' | 'rain' | 'storm';
+
+export interface RainSpoutPoint {
+  x: number;
+  y: number;
+  z: number;
+  groundY: number;
+  outX: number;
+  outZ: number;
+  kind: 'building' | 'porch' | 'overhang';
+}
 
 export interface StoryArtifactTemplate {
   id: string;
@@ -481,6 +492,7 @@ export interface CityBlockRecord {
   carHeadlights?: StaticCarHeadlightRig[];
   parkedCar?: TrafficVehicleObstacle;
   parkedCars?: TrafficVehicleObstacle[];
+  rainSpouts?: RainSpoutPoint[];
   lightAnchors: LightAnchor[];
 }
 
@@ -508,6 +520,7 @@ export interface ExplorerTelemetry {
   highlightsEnabled: boolean;
   highlightsMode: HighlightsMode;
   waterShaderMode: WaterShaderMode;
+  weatherMode: WeatherMode;
   wireframeMode: boolean;
   zephyrDisabled: boolean;
   fountainParticleScale: number;

@@ -4,6 +4,7 @@ import {
   CityBlockRecord,
   CollisionBox,
   LightAnchor,
+  RainSpoutPoint,
   StaticOccluderRecord,
   SubwayStationZone,
   TrafficVehicleObstacle,
@@ -28,6 +29,7 @@ import {
   localDirToWorld,
   localToWorldXZ,
   pushLightAnchor,
+  pushRainSpout,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import { isPointInWestRailClearance } from './westRailNetwork';
@@ -113,6 +115,7 @@ export function createBrownstoneGenerator(
     const skyObstacles: CollisionBox[] = [];
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
+    const rainSpouts: RainSpoutPoint[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
     const staticCasters: StaticShadowCaster[] = [];
 
@@ -624,6 +627,37 @@ export function createBrownstoneGenerator(
           frontWallZ + outZ * 0.20,
           mats.brownstoneDark,
           8
+        );
+        // Street-facing crown cornice runoff spouts on outer/alternating brownstone corners
+        if (houseIdx === 0 || houseIdx === 4 || houseIdx % 2 === 0) {
+          const cSide = houseIdx === 0 ? -1 : 1;
+          pushRainSpout(
+            rainSpouts,
+            cx,
+            cz,
+            rotSteps,
+            hx + cSide * (houseW * 0.49),
+            bodyTopY + 0.04,
+            frontWallZ + outZ * 0.45,
+            0.14,
+            cSide * 0.55,
+            outZ,
+            'overhang'
+          );
+        }
+        // Entrance doorway hood overhang drip beside stoop
+        pushRainSpout(
+          rainSpouts,
+          cx,
+          cz,
+          rotSteps,
+          stoopX + doorSide * 1.04,
+          4.64,
+          frontWallZ + outZ * 0.32,
+          0.14,
+          doorSide * 0.6,
+          outZ,
+          'porch'
         );
         for (const brX of [-2.8, -1.0, 1.0, 2.8]) {
           pushBox(
@@ -1470,6 +1504,7 @@ export function createBrownstoneGenerator(
       surfaceOccluders,
       undergroundOccluders,
       parkedCars: parkedCars.length > 0 ? parkedCars : undefined,
+      rainSpouts,
       lightAnchors,
     };
   }

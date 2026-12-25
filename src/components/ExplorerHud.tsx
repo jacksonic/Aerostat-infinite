@@ -8,11 +8,14 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CloudLightning,
+  CloudRain,
   Flashlight,
   Gamepad2,
   Grid3x3,
   Landmark,
   Link2,
+  Moon,
   MousePointerClick,
   Navigation,
   RefreshCw,
@@ -38,6 +41,7 @@ interface ExplorerHudProps {
   onToggleFlashlight: () => void;
   onToggleHighlights: () => void;
   onToggleWaterEffects: () => void;
+  onCycleWeather: () => void;
   onToggleWireframe: () => void;
   onWireframeVerticalChange: (dir: -1 | 0 | 1) => void;
   onToggleZephyr: () => void;
@@ -69,6 +73,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleFlashlight,
   onToggleHighlights,
   onToggleWaterEffects,
+  onCycleWeather,
   onToggleWireframe,
   onWireframeVerticalChange,
   onToggleZephyr,
@@ -128,6 +133,12 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
       : telemetry.waterShaderMode === 'flat'
         ? 'Flat'
         : 'Waves';
+  const weatherModeLabel =
+    telemetry.weatherMode === 'storm'
+      ? 'Storm'
+      : telemetry.weatherMode === 'rain'
+        ? 'Rain'
+        : 'Clear';
   const highlightsModeLabel =
     telemetry.highlightsMode === 'on'
       ? 'On'
@@ -402,6 +413,34 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             />
             <span>
               {isTouchDevice ? `Water: ${waterModeLabel}` : `Water: ${waterModeLabel} (O)`}
+            </span>
+          </button>
+
+          {/* Weather Mode Cycler (Clear → Rain → Storm) */}
+          <button
+            type="button"
+            onClick={(e) => {
+              onCycleWeather();
+              e.currentTarget.blur();
+            }}
+            title="Cycle weather: Clear → Rain (overcast) → Storm (P)"
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              telemetry.weatherMode === 'clear'
+                ? 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+                : telemetry.weatherMode === 'storm'
+                  ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#8AB4E8]/70'
+                  : 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/55'
+            }`}
+          >
+            {telemetry.weatherMode === 'storm' ? (
+              <CloudLightning className="w-3.5 h-3.5 text-[#8AB4E8]" />
+            ) : telemetry.weatherMode === 'rain' ? (
+              <CloudRain className="w-3.5 h-3.5 text-[#8AB4E8]" />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-[#9A9284]" />
+            )}
+            <span>
+              {isTouchDevice ? `Weather: ${weatherModeLabel}` : `Weather: ${weatherModeLabel} (P)`}
             </span>
           </button>
 

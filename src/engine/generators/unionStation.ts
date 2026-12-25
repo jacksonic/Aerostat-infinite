@@ -9,6 +9,7 @@ import {
   HotelStairFlight,
   LightAnchor,
   MonorailStationZone,
+  RainSpoutPoint,
   RotatedFloorSlab,
   StaticOccluderRecord,
   WorldArtifact,
@@ -40,6 +41,8 @@ import {
   localRotatedBoxToWorldOBB,
   localToWorldXZ,
   pushLightAnchor,
+  pushRainSpout,
+  pushRectCornerSpouts,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import { SubwayStationGenerator } from './subwayStation';
@@ -132,6 +135,7 @@ export function createUnionStationGenerator(
     ];
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
+    const rainSpouts: RainSpoutPoint[] = [];
     const surfaceCasters: StaticShadowCaster[] = [];
     const interiorCasters: StaticShadowCaster[] = [];
     const undergroundOccluders: StaticOccluderRecord[] = [];
@@ -359,6 +363,21 @@ export function createUnionStationGenerator(
           addEntrancePillar(xSign * 6.15, zSign * 27.95);
         }
         addExteriorBox(0, portalH + 0.35, zSign * 27.55, 13.8, 0.52, 2.5, mats.verdigrisCopper);
+        for (const xSign of [-1, 1] as const) {
+          pushRainSpout(
+            rainSpouts,
+            cx,
+            cz,
+            0,
+            xSign * 6.86,
+            portalH + 0.12,
+            zSign * 28.78,
+            0.14,
+            xSign * 0.5,
+            zSign,
+            'overhang'
+          );
+        }
         const extSign = new THREE.Mesh(
           new THREE.BoxGeometry(8.6, 1.32, 0.32),
           mats.createUnionSignMaterial('UNION STATION', '1934 · GRAND TERMINAL')
@@ -478,6 +497,21 @@ export function createUnionStationGenerator(
           addEntrancePillar(xSign * 27.95, zSign * 6.15);
         }
         addExteriorBox(xSign * 27.55, portalH + 0.35, 0, 2.5, 0.52, 13.8, mats.verdigrisCopper);
+        for (const zSign of [-1, 1] as const) {
+          pushRainSpout(
+            rainSpouts,
+            cx,
+            cz,
+            0,
+            xSign * 28.78,
+            portalH + 0.12,
+            zSign * 6.86,
+            0.14,
+            xSign,
+            zSign * 0.5,
+            'overhang'
+          );
+        }
         const extSign = new THREE.Mesh(
           new THREE.BoxGeometry(0.32, 1.32, 8.6),
           mats.createUnionSignMaterial('UNION STATION', '1934 · GRAND TERMINAL')
@@ -486,6 +520,8 @@ export function createUnionStationGenerator(
         surfaceGroup.add(extSign);
         pushLightAnchor(lightAnchors, cx, cz, 0, xSign * 27.4, portalH - 0.3, 0, 0xffd28a, 24, 24, 1.45, rng() * Math.PI * 2, false);
       }
+
+      pushRectCornerSpouts(rainSpouts, cx, cz, 0, 0, 0, 26.75, 26.75, 21.8, 0.14, 'building');
 
       // Alternating Rusticated Corner Quoin Blocks climbing all 4 exterior building corners (±26.5, ±26.5)
       for (const xSign of [-1, 1]) {
@@ -2233,6 +2269,7 @@ export function createUnionStationGenerator(
       hotelInteriorShadowMesh: interiorShadow.mesh,
       surfaceOccluders,
       undergroundOccluders,
+      rainSpouts,
       lightAnchors,
     };
   }

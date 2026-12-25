@@ -9,6 +9,7 @@ import {
   HotelInteriorZone,
   HotelStairFlight,
   LightAnchor,
+  RainSpoutPoint,
   StaticCarHeadlightRig,
   TrafficVehicleObstacle,
   WorldArtifact,
@@ -33,6 +34,8 @@ import {
   localDirToWorld,
   localToWorldXZ,
   pushLightAnchor,
+  pushRainSpout,
+  pushRectCornerSpouts,
 } from './shared';
 import { StreetPropsGenerator } from './streetProps';
 import { isPointInWestRailClearance } from './westRailNetwork';
@@ -1755,6 +1758,7 @@ export function createHotelGenerator(
     const colliders: CollisionBox[] = [];
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
+    const rainSpouts: RainSpoutPoint[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
 
     const rolledRotSteps = bx === 0 && bz === -1 ? 0 : Math.floor(rng() * 4);
@@ -1908,6 +1912,34 @@ export function createHotelGenerator(
     canopy.rotation.x = 0.04;
     canopy.castShadow = !isSoftwareGl;
     localRotGroup.add(canopy);
+    for (const side of [-1, 1] as const) {
+      pushRainSpout(
+        rainSpouts,
+        cx,
+        cz,
+        rotSteps,
+        side * 5.76,
+        5.04,
+        22.46,
+        0.14,
+        side * 0.55,
+        1,
+        'overhang'
+      );
+    }
+    pushRectCornerSpouts(
+      rainSpouts,
+      cx,
+      cz,
+      rotSteps,
+      0,
+      0.9,
+      17.15,
+      16.95,
+      ceilY + 0.4,
+      0.14,
+      'building'
+    );
 
     const marqueeMat = mats.createMarqueeMaterial(hotelName);
     const marqueeBoard = new THREE.Mesh(new THREE.BoxGeometry(9.6, 1.55, 0.4), marqueeMat);
@@ -2561,6 +2593,7 @@ export function createHotelGenerator(
       surfaceOccluders,
       carHeadlights,
       parkedCar,
+      rainSpouts,
       lightAnchors,
     };
   }

@@ -7,6 +7,7 @@ import {
   HotelInteriorZone,
   HotelStairFlight,
   LightAnchor,
+  RainSpoutPoint,
   StaticOccluderRecord,
   SubwayStationZone,
   TrafficVehicleObstacle,
@@ -39,6 +40,8 @@ import {
   localDirToWorld,
   localToWorldXZ,
   pushLightAnchor,
+  pushRainSpout,
+  pushRectCornerSpouts,
 } from './shared';
 import { getMountainHeightAt } from './mountains';
 import { isNearMonorailColumnFoot } from './monorailPath';
@@ -1344,10 +1347,11 @@ export function createZoneBlocksGenerator(
       addDormer?: boolean;
       addFence?: boolean;
       addPorchLight?: boolean;
+      rainSpouts?: RainSpoutPoint[];
       rng: () => number;
     }
   ) {
-    const { width, depth, stories, sidingMat, roofMat, shutterMat, addDormer, addFence, addPorchLight, rng } = opts;
+    const { width, depth, stories, sidingMat, roofMat, shutterMat, addDormer, addFence, addPorchLight, rainSpouts, rng } = opts;
     const hGroup = new THREE.Group();
     hGroup.position.set(lx, baseY, lz);
     hGroup.rotation.y = yaw;
@@ -1485,6 +1489,34 @@ export function createZoneBlocksGenerator(
     // Sloped porch roof
     addPart(porchW + 0.46, 0.16, porchD + 0.52, 0, foundH + postH + 0.18, porchZ, roofMat, 0.18, 0, 0);
     addPart(porchW + 0.3, 0.16, 0.14, 0, foundH + postH + 0.04, porchFrontZ - 0.06, whiteTrimMat);
+    if (rainSpouts) {
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const porchRoofCornerY = baseY + foundH + postH + 0.02;
+      const porchCornerZ = porchFrontZ + 0.22;
+      for (const sgn of [-1, 1] as const) {
+        const pxLocal = sgn * (porchW * 0.5 + 0.22);
+        const rx = lx + pxLocal * cosY + porchCornerZ * sinY;
+        const rz = lz - pxLocal * sinY + porchCornerZ * cosY;
+        const ox = sgn * 0.65 * cosY + sinY;
+        const oz = -sgn * 0.65 * sinY + cosY;
+        pushRainSpout(rainSpouts, cx, cz, rotSteps, rx, porchRoofCornerY, rz, baseY, ox, oz, 'porch');
+      }
+      pushRectCornerSpouts(
+        rainSpouts,
+        cx,
+        cz,
+        rotSteps,
+        lx,
+        lz,
+        width * 0.5 + 0.28,
+        depth * 0.5 + 0.28,
+        baseY + roofBaseY - 0.02,
+        baseY,
+        'building',
+        yaw
+      );
+    }
 
     // Paneled front door + trim + warm transom + glowing porch lamp (strictly stacked Z depths!)
     addPart(1.28, 2.24, 0.08, 0, foundH + 1.13, depth * 0.5 + 0.045, whiteTrimMat);
@@ -1686,6 +1718,7 @@ export function createZoneBlocksGenerator(
     const skyObstacles: CollisionBox[] = [];
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
+    const rainSpouts: RainSpoutPoint[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
     const staticCasters: StaticShadowCaster[] = [];
     const parkedCars: TrafficVehicleObstacle[] = [];
@@ -1823,6 +1856,7 @@ export function createZoneBlocksGenerator(
           addDormer: stories === 1 || rng() > 0.4,
           addFence: rng() > 0.25,
           addPorchLight: i % 2 === 0,
+          rainSpouts,
           rng,
         }
       );
@@ -1959,6 +1993,7 @@ export function createZoneBlocksGenerator(
       surfaceOccluders,
       undergroundOccluders: undergroundOccluders.length > 0 ? undergroundOccluders : undefined,
       parkedCars: parkedCars.length > 0 ? parkedCars : undefined,
+      rainSpouts,
       lightAnchors,
     };
   }
@@ -2348,6 +2383,7 @@ export function createZoneBlocksGenerator(
     const skyObstacles: CollisionBox[] = [];
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
+    const rainSpouts: RainSpoutPoint[] = [];
     const staticCasters: StaticShadowCaster[] = [];
 
     const blockY = getCountryBlockElevation(seed, bx, bz);
@@ -2523,6 +2559,34 @@ export function createZoneBlocksGenerator(
       const pgMesh = new THREE.Mesh(portGable, roofShingles[0]);
       pgMesh.position.set(cxp, floorY + 4.38, czp + halfL + 1.25);
       bakeGroup.add(pgMesh);
+      for (const sgn of [-1, 1] as const) {
+        pushRainSpout(
+          rainSpouts,
+          cx,
+          cz,
+          0,
+          cxp + sgn * 3.72,
+          floorY + 4.34,
+          czp + halfL + 2.68,
+          0.04,
+          sgn * 0.65,
+          1,
+          'porch'
+        );
+      }
+      pushRectCornerSpouts(
+        rainSpouts,
+        cx,
+        cz,
+        0,
+        cxp,
+        czp,
+        halfW + 0.35,
+        halfL + 0.35,
+        eaveY,
+        0.04,
+        'building'
+      );
       pushStaticBoxCaster(staticCasters, cx, cz, 0, cxp, floorY + 5.0, czp + halfL + 1.25, 7.2, 1.4, 2.8);
       // Soft hanging brass porch lantern (kept dim so interior stays moody)
       addChurchBox(0.06, 0.55, 0.06, cxp, floorY + 3.82, czp + halfL + 1.15, darkIronMat);
@@ -3345,6 +3409,7 @@ export function createZoneBlocksGenerator(
           addDormer: rng() > 0.35,
           addFence: true,
           addPorchLight: true,
+          rainSpouts,
           rng,
         }
       );
@@ -3430,6 +3495,10 @@ export function createZoneBlocksGenerator(
       for (let i = 0; i < lightAnchors.length; i++) {
         lightAnchors[i].worldPos.y += blockY;
       }
+      for (let i = 0; i < rainSpouts.length; i++) {
+        rainSpouts[i].y += blockY;
+        rainSpouts[i].groundY += blockY;
+      }
     }
 
     const bakedParts = bakeGroupToParts(rootBakeGroup, (g) => g);
@@ -3476,6 +3545,7 @@ export function createZoneBlocksGenerator(
       shadowVolumeMesh,
       shadowVolumeBounds,
       surfaceOccluders,
+      rainSpouts,
       lightAnchors,
     };
   }

@@ -1,4 +1,4 @@
-import { AtmospherePreset, PlayerPose } from '../types/world';
+import { AtmospherePreset, PlayerPose, WeatherMode } from '../types/world';
 
 /**
  * Persistence helpers for the explorer's location: a silent periodic auto-save
@@ -9,11 +9,13 @@ export const AUTOSAVE_INTERVAL_MS = 10_000;
 const AUTOSAVE_KEY = 'aerostat-infinite:autosave:v1';
 const MAX_SEED = 999999;
 const ATMOSPHERE_PRESETS: readonly AtmospherePreset[] = ['dusk', 'midnight', 'dawn'];
+const WEATHER_MODES: readonly WeatherMode[] = ['clear', 'rain', 'storm'];
 
 export interface SavedLocation {
   seed: number;
   pose?: PlayerPose;
   preset?: AtmospherePreset;
+  weatherMode?: WeatherMode;
 }
 
 function parseSeed(value: unknown): number | null {
@@ -35,6 +37,10 @@ function parsePreset(value: unknown): AtmospherePreset | undefined {
   return ATMOSPHERE_PRESETS.includes(value as AtmospherePreset)
     ? (value as AtmospherePreset)
     : undefined;
+}
+
+function parseWeatherMode(value: unknown): WeatherMode | undefined {
+  return WEATHER_MODES.includes(value as WeatherMode) ? (value as WeatherMode) : undefined;
 }
 
 function parseNumberList(value: string | null, count: number): number[] | null {
@@ -83,7 +89,12 @@ export function loadAutosave(): SavedLocation | null {
     const data = JSON.parse(raw) as Record<string, unknown>;
     const seed = parseSeed(data.seed);
     if (seed === null) return null;
-    return { seed, pose: parsePose(data.pose), preset: parsePreset(data.preset) };
+    return {
+      seed,
+      pose: parsePose(data.pose),
+      preset: parsePreset(data.preset),
+      weatherMode: parseWeatherMode(data.weatherMode),
+    };
   } catch {
     return null;
   }

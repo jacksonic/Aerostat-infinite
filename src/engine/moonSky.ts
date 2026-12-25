@@ -6,7 +6,8 @@ export interface MoonSkySystem {
     elapsed: number,
     cameraPos: THREE.Vector3,
     skyColor: THREE.Color,
-    moonTint: THREE.Color
+    moonTint: THREE.Color,
+    overcast?: number
   ) => void;
   dispose: () => void;
 }
@@ -21,9 +22,13 @@ void main() {
 
 const CORONA_FRAG = /* glsl */ `
 uniform vec3 uMoonTint;
+uniform float uOvercast;
 varying vec2 vUv;
 
 void main() {
+  float clearMask = 1.0 - smoothstep(0.05, 0.85, uOvercast);
+  if (clearMask <= 0.002) discard;
+
   vec2 p = vUv * 2.0 - 1.0;
   float r = length(p);
   if (r >= 1.0) discard;
@@ -33,7 +38,7 @@ void main() {
   float outerHalo = exp(-r * 2.4) * 0.19;
   float mistRing = smoothstep(0.55, 0.22, abs(r - 0.34)) * 0.035;
 
-  float glow = (innerGlow + outerHalo + mistRing) * edgeFade;
+  float glow = (innerGlow + outerHalo + mistRing) * edgeFade * clearMask;
   if (glow <= 0.001) discard;
 
   vec3 col = mix(vec3(0.46, 0.64, 0.94), uMoonTint, 0.45) * glow;
@@ -53,6 +58,7 @@ void main() {
 
 const MOON_FRAG = /* glsl */ `
 uniform vec3 uMoonTint;
+uniform float uOvercast;
 varying vec2 vUv;
 
 float hash3(vec3 p) {
@@ -128,12 +134,15 @@ float craterLayer(vec3 p, float scale) {
 }
 
 void main() {
+  float clearMask = 1.0 - smoothstep(0.10, 0.78, uOvercast);
+  if (clearMask <= 0.002) discard;
+
   vec2 p = vUv * 2.0 - 1.0;
   float r2 = dot(p, p);
   float r = sqrt(r2);
 
   // Smooth anti-aliased silhouette edge
-  float discAlpha = 1.0 - smoothstep(0.978, 1.0, r);
+  float discAlpha = (1.0 - smoothstep(0.978, 1.0, r)) * clearMask;
   if (discAlpha <= 0.002) discard;
 
   float nz = sqrt(max(0.0, 1.0 - min(r2, 1.0)));
@@ -175,7 +184,7 @@ void main() {
   vec3 moonRadiance = surface * mix(vec3(0.92, 0.95, 1.0), uMoonTint, 0.28) * limb * 1.55;
 
   // Soft sliver of atmospheric glow right outside the crisp lunar limb
-  float edgeHalo = smoothstep(1.0, 0.94, r) * 0.08;
+  float edgeHalo = smoothstep(1.0, 0.94, r) * 0.08 * clearMask;
   moonRadiance += uMoonTint * edgeHalo * (1.0 - discAlpha);
 
   gl_FragColor = vec4(moonRadiance, discAlpha);
@@ -197,6 +206,7 @@ uniform float uTime;
 uniform vec3 uMoonDir;
 uniform vec3 uSkyColor;
 uniform vec3 uMoonTint;
+uniform float uOvercast;
 
 varying vec3 vLocalDir;
 
@@ -279,15 +289,17 @@ void main() {
   vec3 dir = normalize(vLocalDir);
 
   // Silky gradual horizon fade into city atmospheric fog
-  float horizonMask = smoothstep(0.01, 0.28, dir.y);
+  float horizonMask = smoothstep(0.01, mix(0.28, 0.14, uOvercast), dir.y);
   if (horizonMask <= 0.002) discard;
 
   // Perspective cloud deck projection with generous horizon softening to avoid band compression
   vec2 projUv = dir.xz / (max(dir.y, 0.05) + 0.25);
 
-  // Layer 1: Broad, velvety drifting cloud banks (partially obscuring the moon)
-  vec2 driftA = vec2(uTime * 0.018, uTime * 0.007) + vec2(0.24, -0.15);
-  vec2 pA = projUv * 0.44 + driftA;
+  float driftScale = 1.0 + uOvercast * 1.15;
+
+  // Layer 1: Broad, velvety drifting cloud banks (or full stratus blanket in overcast rain)
+  vec2 driftA = vec2(uTime * 0.018 * driftScale, uTime * 0.007 * driftScale) + vec2(0.24, -0.15);
+  vec2 pA = projUv * mix(0.44, 0.54, uOvercast) + driftA;
   vec2 warpA = vec2(
     snoise2(pA * 0.55 - driftA * 0.25),
     snoise2(pA * 0.55 + vec2(5.2, -3.8) + driftA * 0.18)
@@ -296,20 +308,25 @@ void main() {
   float densityA = smoothstep(0.35, 0.78, baseA);
   densityA = densityA * densityA * (3.0 - 2.0 * densityA);
 
-  // Layer 2: Soft translucent high-altitude mist veil drifting slightly faster
-  vec2 driftB = vec2(uTime * 0.028, -uTime * 0.009) + vec2(-0.32, 0.21);
-  vec2 pB = projUv * 0.68 + driftB + vec2(7.4, -3.9);
+  // Layer 2: Soft translucent high-altitude mist veil / heavy under-deck rain clouds
+  vec2 driftB = vec2(uTime * 0.028 * driftScale, -uTime * 0.009 * driftScale) + vec2(-0.32, 0.21);
+  vec2 pB = projUv * mix(0.68, 0.92, uOvercast) + driftB + vec2(7.4, -3.9);
   float baseB = fbmSmooth3(pB);
   float densityB = smoothstep(0.36, 0.82, baseB) * 0.48;
 
-  float cloudCover = clamp(densityA + densityB * (1.0 - densityA * 0.6), 0.0, 0.86);
+  float clearCover = clamp(densityA + densityB * (1.0 - densityA * 0.6), 0.0, 0.86);
+  // Full overcast nimbostratus cloud deck with rolling thickness variations
+  float overcastBillow = clamp(baseA * 0.68 + baseB * 0.42, 0.0, 1.0);
+  float overcastCover = mix(0.88, 1.0, smoothstep(0.22, 0.82, overcastBillow));
+  float cloudCover = mix(clearCover, overcastCover, uOvercast);
   float alpha = cloudCover * horizonMask;
   if (alpha <= 0.003) discard;
 
-  // Smooth Mie forward scattering & soft silver-lining around the moon
+  // Smooth Mie forward scattering & soft silver-lining around the moon (heavily diffused when overcast)
   float cosMoon = clamp(dot(dir, normalize(uMoonDir)), -1.0, 1.0);
   float nearMoon = pow(max(cosMoon, 0.0), 12.0);
   float wideHalo = pow(max(cosMoon, 0.0), 2.8);
+  float overcastDiffuseGlow = pow(max(cosMoon, 0.0), 2.0) * 0.10 * uOvercast;
 
   // Continuous optical thickness curves (no sharp contour rings)
   float belly = smoothstep(0.12, 0.92, cloudCover);
@@ -317,15 +334,27 @@ void main() {
 
   vec3 nightCloudDark = uSkyColor * 0.58 + vec3(0.024, 0.032, 0.050);
   vec3 nightCloudRim = uSkyColor * 1.12 + uMoonTint * 0.14;
-  vec3 cloudBase = mix(nightCloudRim, nightCloudDark, belly);
+  vec3 clearCloudBase = mix(nightCloudRim, nightCloudDark, belly);
 
+  // Overcast brooding slate-gray stratus shading with subtle lower-deck contrast & city light scatter near horizon
+  vec3 overcastDark = uSkyColor * 0.62 + vec3(0.032, 0.038, 0.048);
+  vec3 overcastLight = uSkyColor * 1.28 + vec3(0.088, 0.098, 0.115);
+  float overcastShade = smoothstep(0.22, 0.82, overcastBillow);
+  vec3 overcastBase = mix(overcastLight, overcastDark, overcastShade);
+  float horizonCityGlow = (1.0 - smoothstep(0.05, 0.48, dir.y)) * uOvercast;
+  overcastBase += vec3(0.048, 0.052, 0.062) * horizonCityGlow;
+
+  vec3 cloudBase = mix(clearCloudBase, overcastBase, uOvercast);
+
+  float scatterAtten = 1.0 - uOvercast * 0.88;
   vec3 silverScatter = uMoonTint * (
     nearMoon * (0.28 + 0.72 * softFringe) +
     wideHalo * (0.08 + 0.18 * softFringe)
-  );
-  vec3 moonTranslucency = uMoonTint * nearMoon * exp(-cloudCover * 1.75) * 0.34;
+  ) * scatterAtten;
+  vec3 moonTranslucency = uMoonTint * nearMoon * exp(-cloudCover * 1.75) * 0.34 * scatterAtten;
+  vec3 overcastGlow = vec3(0.58, 0.64, 0.74) * overcastDiffuseGlow * (1.15 - overcastShade * 0.5);
 
-  vec3 finalColor = cloudBase + silverScatter + moonTranslucency;
+  vec3 finalColor = cloudBase + silverScatter + moonTranslucency + overcastGlow;
   finalColor = mix(uSkyColor, finalColor, horizonMask);
 
   gl_FragColor = vec4(finalColor, alpha);
@@ -342,6 +371,7 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
   const uSkyColor = { value: new THREE.Color(0x070b14) };
   const uTime = { value: 0 };
   const uMoonDir = { value: normDir.clone() };
+  const uOvercast = { value: 0 };
 
   // Scale sky dome & lunar planes uniformly so distant ocean landmarks & snow-capped mountains
   // (up to 11km radius / ~19km across-map view) always render cleanly in front of clouds and moon
@@ -354,6 +384,7 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
     fragmentShader: CORONA_FRAG,
     uniforms: {
       uMoonTint,
+      uOvercast,
     },
     transparent: true,
     blending: THREE.AdditiveBlending,
@@ -376,6 +407,7 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
     fragmentShader: MOON_FRAG,
     uniforms: {
       uMoonTint,
+      uOvercast,
     },
     transparent: true,
     depthWrite: false,
@@ -400,6 +432,7 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
       uMoonDir,
       uSkyColor,
       uMoonTint,
+      uOvercast,
     },
     side: THREE.BackSide,
     transparent: true,
@@ -415,11 +448,15 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
 
   return {
     group,
-    update: (elapsed, cameraPos, skyColor, moonTint) => {
+    update: (elapsed, cameraPos, skyColor, moonTint, overcast = 0) => {
       group.position.copy(cameraPos);
       uTime.value = elapsed;
       uSkyColor.value.copy(skyColor);
       uMoonTint.value.copy(moonTint);
+      uOvercast.value = THREE.MathUtils.clamp(overcast, 0, 1);
+      const showMoon = uOvercast.value < 0.86;
+      moonMesh.visible = showMoon;
+      coronaMesh.visible = showMoon;
     },
     dispose: () => {
       coronaGeo.dispose();
