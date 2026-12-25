@@ -1785,7 +1785,128 @@ export function createSkiChaletCableCarSystem(
     );
   };
 
-  /** Adds a detailed wooden alpine waiting bench with armrests & shadow casters. */
+  /** Places an exact node-to-node structural steel truss beam from (r0,y0,u0) to (r1,y1,u1) with zero joint gaps. */
+  const _trussUp = new THREE.Vector3(0, 1, 0);
+  const _trussA = new THREE.Vector3();
+  const _trussB = new THREE.Vector3();
+  const _trussDir = new THREE.Vector3();
+  const _trussQuat = new THREE.Quaternion();
+  const _trussLineQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), LINE_YAW);
+  const addTrussMember = (
+    targetGroup: THREE.Group,
+    casters: StaticShadowCaster[],
+    occPool: StaticOccluderRecord[],
+    r0: number,
+    y0: number,
+    u0: number,
+    r1: number,
+    y1: number,
+    u1: number,
+    thickness: number,
+    mat: THREE.Material,
+    castShadow = true,
+    depthThickness = thickness
+  ) => {
+    _trussA.set(r0, y0, -u0);
+    _trussB.set(r1, y1, -u1);
+    _trussDir.subVectors(_trussB, _trussA);
+    const len = _trussDir.length();
+    if (len < 1e-4) return;
+    _trussDir.divideScalar(len);
+    _trussQuat.setFromUnitVectors(_trussUp, _trussDir);
+
+    const midR = (r0 + r1) * 0.5;
+    const midY = (y0 + y1) * 0.5;
+    const midU = (u0 + u1) * 0.5;
+
+    const geo = regGeo(
+      applyBoxWorldUVs(
+        new THREE.BoxGeometry(thickness, len, depthThickness),
+        thickness,
+        len,
+        depthThickness,
+        4
+      )
+    );
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(midR, midY, -midU);
+    mesh.quaternion.copy(_trussQuat);
+    mesh.receiveShadow = true;
+    targetGroup.add(mesh);
+
+    if (castShadow) {
+      const worldPt = { x: 0, z: 0 };
+      lineToWorldXZ(midR, midU, worldPt);
+      const qWorld = _trussLineQuat.clone().multiply(_trussQuat);
+      const m4 = new THREE.Matrix4().compose(
+        new THREE.Vector3(worldPt.x, midY, worldPt.z),
+        qWorld,
+        new THREE.Vector3(thickness, len, depthThickness)
+      );
+      const caster: StaticShadowCaster = { template: UNIT_BOX_OCCLUDER, matrix: m4 };
+      casters.push(caster);
+      const rec = buildStaticOccluderRecord(caster);
+      surfaceOccluders.push(rec);
+      occPool.push(rec);
+    }
+  };
+
+  /**
+   * Places a box in an object's local rotated frame centered at (baseR, baseY, baseU) with Y-rotation `yaw`
+   * (local -Z = forward, local +Z = rear, local +X = right) and optional local pitch around local +X.
+   * Guarantees millimeter-exact furniture alignment at any rotation angle!
+   */
+  const placeRotatedBox = (
+    targetGroup: THREE.Group,
+    casters: StaticShadowCaster[],
+    occPool: StaticOccluderRecord[],
+    baseR: number,
+    baseY: number,
+    baseU: number,
+    yaw: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material,
+    uvScale = 3,
+    castShadow = true,
+    localPitchX = 0
+  ) => {
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const r = baseR + lx * c + lz * s;
+    const y = baseY + ly;
+    const u = baseU + lx * s - lz * c;
+
+    const qLocal = new THREE.Quaternion().setFromEuler(new THREE.Euler(localPitchX, yaw, 0, 'YXZ'));
+    const geo = regGeo(applyBoxWorldUVs(new THREE.BoxGeometry(w, h, d), w, h, d, uvScale));
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(r, y, -u);
+    mesh.quaternion.copy(qLocal);
+    mesh.receiveShadow = true;
+    targetGroup.add(mesh);
+
+    if (castShadow) {
+      const worldPt = { x: 0, z: 0 };
+      lineToWorldXZ(r, u, worldPt);
+      const qWorld = _trussLineQuat.clone().multiply(qLocal);
+      const m4 = new THREE.Matrix4().compose(
+        new THREE.Vector3(worldPt.x, y, worldPt.z),
+        qWorld,
+        new THREE.Vector3(w, h, d)
+      );
+      const caster: StaticShadowCaster = { template: UNIT_BOX_OCCLUDER, matrix: m4 };
+      casters.push(caster);
+      const rec = buildStaticOccluderRecord(caster);
+      surfaceOccluders.push(rec);
+      occPool.push(rec);
+    }
+  };
+
+  /** Adds a detailed wooden alpine waiting bench with properly aligned backrest, stretchers & armrests. */
   const addAlpineBench = (
     bakeGroup: THREE.Group,
     casters: StaticShadowCaster[],
@@ -1793,14 +1914,19 @@ export function createSkiChaletCableCarSystem(
     r: number,
     deckY: number,
     u: number,
-    rotY = 0
+    yaw = 0
   ) => {
-    registerStaticBox(bakeGroup, casters, occPool, r, deckY + 0.46, u, 2.2, 0.1, 0.54, deckPlankMat, 3, true, 0, 0, rotY);
-    registerStaticBox(bakeGroup, casters, occPool, r, deckY + 0.84, u - 0.22 * Math.cos(rotY), 2.2, 0.42, 0.08, darkTimberMat, 3, true, 0, -0.14, rotY);
-    for (const sx of [-0.88, 0.88]) {
-      const lr = r + sx * Math.cos(rotY);
-      const lu = u + sx * Math.sin(rotY);
-      registerStaticBox(bakeGroup, casters, occPool, lr, deckY + 0.24, lu, 0.14, 0.48, 0.46, darkTimberMat, 3, true, 0, 0, rotY);
+    // Slatted plank seat & front/rear seat rails
+    placeRotatedBox(bakeGroup, casters, occPool, r, deckY, u, yaw, 0, 0.46, 0.0, 2.2, 0.08, 0.52, deckPlankMat, 3, true);
+    placeRotatedBox(bakeGroup, casters, occPool, r, deckY, u, yaw, 0, 0.22, 0.0, 1.84, 0.08, 0.1, darkTimberMat, 3, false);
+    // Backrest vertical stiles & tilted backrest plank (local +Z = back of bench)
+    placeRotatedBox(bakeGroup, casters, occPool, r, deckY, u, yaw, 0, 0.84, 0.24, 2.18, 0.34, 0.07, darkTimberMat, 3, true, 0.14);
+    for (const sx of [-0.94, 0.94]) {
+      // Front & back legs + armrest + back stile
+      placeRotatedBox(bakeGroup, casters, occPool, r, deckY, u, yaw, sx, 0.33, -0.2, 0.1, 0.66, 0.1, darkTimberMat, 2, true);
+      placeRotatedBox(bakeGroup, casters, occPool, r, deckY, u, yaw, sx, 0.5, 0.21, 0.1, 1.0, 0.1, darkTimberMat, 2, true);
+      placeRotatedBox(bakeGroup, casters, occPool, r, deckY, u, yaw, sx, 0.66, 0.01, 0.12, 0.07, 0.52, carvedTrimMat, 2, true);
+      placeRotatedBox(bakeGroup, casters, occPool, r, deckY, u, yaw, sx, 0.24, 0.0, 0.08, 0.08, 0.42, darkTimberMat, 2, false);
     }
   };
 
@@ -2239,7 +2365,7 @@ export function createSkiChaletCableCarSystem(
   }
 
   // =========================================================================
-  // 2. FOUR STEEL LATTICE MOUNTAIN PYLONS (nodes 1..4)
+  // 2. FOUR VERTICAL TRUSS LATTICE MOUNTAIN PYLONS (nodes 1..4)
   // =========================================================================
   for (let pi = 1; pi <= 4; pi++) {
     const pU = nodeUs[pi];
@@ -2257,66 +2383,173 @@ export function createSkiChaletCableCarSystem(
     const pylonCasters: StaticShadowCaster[] = [];
     const pylonOccs: StaticOccluderRecord[] = [];
 
-    const pierH = Math.max(4.0, groundY + 2.2 - baseFootY);
+    // Stepped alpine concrete/fieldstone foundation pedestal anchored deep into mountain rock
+    const pierTopY = groundY + 2.2;
+    const pierH = Math.max(4.0, pierTopY - baseFootY);
     registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, baseFootY + pierH * 0.5, pU, 4.4, pierH, 4.4, fieldStoneMat, 6, true);
+    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, pierTopY + 0.25, pU, 3.5, 0.5, 3.5, fieldStoneMat, 4, true);
 
-    const legBotY = groundY + 1.8;
-    const legTopY = saddleY - 0.5;
-    const legH = Math.max(6.0, legTopY - legBotY);
-    const legMidY = (legBotY + legTopY) * 0.5;
+    // True vertical 4-column box-truss lattice shaft (constant HALF_W = 1.25m -> 100% flush joints!)
+    // Crossarm sits cleanly ABOVE the haul cables (saddleY + 1.15 .. +2.15) with inner-dropped sheave hangers
+    // so cables ride on top of the rollers and swinging cabins clear the steelwork with real-world gondola geometry.
+    const HALF_W = 1.25;
+    const legBotY = pierTopY + 0.5;
+    const crossBotY = saddleY + 1.15;
+    const crossTopY = saddleY + 2.15;
+    const legH = Math.max(6.0, crossTopY - legBotY);
+
+    // 4 bolted steel baseplates + 4 strictly plumb vertical corner columns running all the way through the crossarm
     for (const sr of [-1, 1] as const) {
       for (const su of [-1, 1] as const) {
-        registerStaticBox(
+        const cr = sr * HALF_W;
+        const cu = pU + su * HALF_W;
+        registerStaticBox(pylonBake, pylonCasters, pylonOccs, cr, legBotY + 0.08, cu, 0.56, 0.16, 0.56, forgedIronMat, 2, false);
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, cr, legBotY, cu, cr, crossTopY, cu, 0.26, pylonSteelMat, true);
+      }
+    }
+
+    // Modular vertical lattice bays (~2.9m per bay) with exact node-to-node horizontal frames & 4-face X-bracing
+    const shaftTopY = crossBotY;
+    const shaftSpan = Math.max(3.0, shaftTopY - legBotY);
+    const numBays = Math.max(2, Math.round(shaftSpan / 2.9));
+    for (let bi = 0; bi < numBays; bi++) {
+      const y0 = legBotY + (bi / numBays) * shaftSpan;
+      const y1 = legBotY + ((bi + 1) / numBays) * shaftSpan;
+
+      // Top horizontal perimeter square tie beams of bay (connecting exact column centers)
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, -HALF_W, y1, pU - HALF_W, HALF_W, y1, pU - HALF_W, 0.16, pylonSteelMat, true);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, -HALF_W, y1, pU + HALF_W, HALF_W, y1, pU + HALF_W, 0.16, pylonSteelMat, true);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, -HALF_W, y1, pU - HALF_W, -HALF_W, y1, pU + HALF_W, 0.16, pylonSteelMat, true);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, HALF_W, y1, pU - HALF_W, HALF_W, y1, pU + HALF_W, 0.16, pylonSteelMat, true);
+
+      // Node-to-node diagonal X-bracing on all 4 vertical faces (South, North, West, East)
+      for (const su of [-1, 1] as const) {
+        const fu = pU + su * HALF_W;
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, -HALF_W, y0, fu, HALF_W, y1, fu, 0.11, pylonSteelMat, false);
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, HALF_W, y0, fu, -HALF_W, y1, fu, 0.11, pylonSteelMat, false);
+      }
+      for (const sr of [-1, 1] as const) {
+        const fr = sr * HALF_W;
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, fr, y0, pU - HALF_W, fr, y1, pU + HALF_W, 0.11, pylonSteelMat, false);
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, fr, y0, pU + HALF_W, fr, y1, pU - HALF_W, 0.11, pylonSteelMat, false);
+      }
+    }
+
+    // Horizontal Box-Truss Crossarm at tower head (r in [-4.55, +4.55], seamlessly sharing the vertical shaft's top bay!)
+    const ARM_HALF = 4.55;
+    const ARM_MID = 2.9;
+    for (const su of [-1, 1] as const) {
+      const au = pU + su * HALF_W;
+      // Lower & upper horizontal crossarm chords
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, -ARM_HALF, crossBotY, au, ARM_HALF, crossBotY, au, 0.24, pylonSteelMat, true);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, -ARM_HALF, crossTopY, au, ARM_HALF, crossTopY, au, 0.24, pylonSteelMat, true);
+      // Central shaft head X-bracing tying vertical shaft seamlessly into crossarm chords
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, -HALF_W, crossBotY, au, HALF_W, crossTopY, au, 0.13, pylonSteelMat, false);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, HALF_W, crossBotY, au, -HALF_W, crossTopY, au, 0.13, pylonSteelMat, false);
+      // Cantilever vertical posts & diagonal Warren truss web struts on both East & West arms
+      for (const sgn of [-1, 1] as const) {
+        const rInner = sgn * HALF_W;
+        const rMid = sgn * ARM_MID;
+        const rOuter = sgn * ARM_HALF;
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, rMid, crossBotY, au, rMid, crossTopY, au, 0.18, pylonSteelMat, true);
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, rOuter, crossBotY, au, rOuter, crossTopY, au, 0.2, pylonSteelMat, true);
+        // Diagonal web struts connecting exact crossarm nodes
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, rInner, crossBotY, au, rMid, crossTopY, au, 0.13, pylonSteelMat, false);
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, rMid, crossTopY, au, rOuter, crossBotY, au, 0.13, pylonSteelMat, false);
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, rInner, crossTopY, au, rMid, crossBotY, au, 0.13, pylonSteelMat, false);
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, rMid, crossBotY, au, rOuter, crossTopY, au, 0.13, pylonSteelMat, false);
+      }
+    }
+    // Cross-ties connecting front & back chords along the crossarm (at r = ±HALF_W, ±ARM_MID, ±ARM_HALF)
+    for (const xr of [-ARM_HALF, -ARM_MID, -HALF_W, HALF_W, ARM_MID, ARM_HALF]) {
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, xr, crossBotY, pU - HALF_W, xr, crossBotY, pU + HALF_W, 0.18, pylonSteelMat, true);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, xr, crossTopY, pU - HALF_W, xr, crossTopY, pU + HALF_W, 0.18, pylonSteelMat, true);
+    }
+    // Twin diagonal knee struts connecting exact shaft bay node (legTop - 1 bay) straight up to crossarm mid-node r = ±ARM_MID!
+    const kneeBotY = Math.max(legBotY + 0.5, shaftTopY - shaftSpan / numBays);
+    for (const sgn of [-1, 1] as const) {
+      for (const su of [-1, 1] as const) {
+        const ku = pU + su * HALF_W;
+        addTrussMember(
           pylonBake,
           pylonCasters,
           pylonOccs,
-          sr * 1.15,
-          legMidY,
-          pU + su * 1.15,
-          0.34,
-          legH,
-          0.34,
+          sgn * HALF_W,
+          kneeBotY,
+          ku,
+          sgn * ARM_MID,
+          crossBotY,
+          ku,
+          0.2,
           pylonSteelMat,
-          4,
-          true,
-          sr * 0.045,
-          -su * 0.045
+          true
         );
       }
     }
-    const ringCount = Math.max(3, Math.floor(legH / 4.2));
-    for (let ri = 0; ri < ringCount; ri++) {
-      const f = (ri + 0.5) / ringCount;
-      const ry = THREE.MathUtils.lerp(legBotY + 1.5, legTopY - 1.2, f);
-      const halfSpan = THREE.MathUtils.lerp(1.45, 0.85, f);
-      registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, ry, pU - halfSpan, halfSpan * 2.1, 0.22, 0.22, pylonSteelMat, 4, false);
-      registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, ry, pU + halfSpan, halfSpan * 2.1, 0.22, 0.22, pylonSteelMat, 4, false);
-      registerStaticBox(pylonBake, pylonCasters, pylonOccs, -halfSpan, ry, pU, 0.22, 0.22, halfSpan * 2.1, pylonSteelMat, 4, false);
-      registerStaticBox(pylonBake, pylonCasters, pylonOccs, halfSpan, ry, pU, 0.22, 0.22, halfSpan * 2.1, pylonSteelMat, 4, false);
+
+    // Service catwalk deck & steel safety handrails along top of crossarm + vertical service ladder on south shaft face
+    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, crossTopY + 0.14, pU, ARM_HALF * 1.94, 0.12, HALF_W * 2.04, forgedIronMat, 4, true);
+    for (const su of [-1, 1] as const) {
+      const ru = pU + su * (HALF_W + 0.02);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, -ARM_HALF, crossTopY + 1.12, ru, ARM_HALF, crossTopY + 1.12, ru, 0.07, forgedIronMat, false);
+      for (const pr of [-ARM_HALF, -ARM_MID, -HALF_W, HALF_W, ARM_MID, ARM_HALF]) {
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, pr, crossTopY + 0.14, ru, pr, crossTopY + 1.12, ru, 0.07, forgedIronMat, false);
+      }
+    }
+    // Service ladder bolted cleanly onto south face with horizontal standoff brackets at every lattice bay
+    const ladderU = pU - HALF_W - 0.16;
+    for (const lr of [-0.24, 0.24]) {
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, lr, legBotY, ladderU, lr, crossTopY + 0.2, ladderU, 0.06, forgedIronMat, false);
+      for (let bi = 1; bi <= numBays; bi++) {
+        const by = legBotY + (bi / numBays) * shaftSpan;
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, lr, by, pU - HALF_W, lr, by, ladderU, 0.05, forgedIronMat, false);
+      }
+    }
+    const rungCount = Math.max(6, Math.floor(legH / 0.55));
+    for (let ri = 0; ri < rungCount; ri++) {
+      const ry = legBotY + 0.4 + ri * 0.55;
+      if (ry < crossTopY) {
+        addTrussMember(pylonBake, pylonCasters, pylonOccs, -0.24, ry, ladderU, 0.24, ry, ladderU, 0.04, forgedIronMat, false);
+      }
     }
 
-    // Maintenance service ladder running up south tower face + service catwalk platform under crossarm
-    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, legMidY, pU - 1.32, 0.45, legH - 1.0, 0.1, forgedIronMat, 2, false);
-    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, saddleY + 0.92, pU, 8.8, 0.14, 1.35, pylonSteelMat, 4, true);
-
-    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, saddleY + 0.45, pU, 9.2, 0.65, 0.95, pylonSteelMat, 4, true);
-    for (const sgn of [-1, 1] as const) {
-      registerStaticBox(pylonBake, pylonCasters, pylonOccs, sgn * 2.35, saddleY - 0.85, pU, 3.6, 0.28, 0.34, pylonSteelMat, 4, true, sgn * 0.62);
-    }
-
+    // Twin multi-wheel sheave batteries hung cleanly below the overhead crossarm via inner C-yokes at r = ±ARM_MID
+    // reaching out to the tilted 6-wheel rocker beam at r = ±R_WHEEL (leaves outer cable/grip path 100% unobstructed!)
     const prevSlope = (nodeCableYs[pi] - nodeCableYs[pi - 1]) / (nodeUs[pi] - nodeUs[pi - 1]);
     const nextSlope = (nodeCableYs[pi + 1] - nodeCableYs[pi]) / (nodeUs[pi + 1] - nodeUs[pi]);
     const avgPitch = Math.atan((prevSlope + nextSlope) * 0.5);
     for (const sgn of [-1, 1] as const) {
-      registerStaticBox(pylonBake, pylonCasters, pylonOccs, sgn * R_WHEEL, saddleY - 0.08, pU, 0.52, 0.48, 4.2, bullwheelSteelMat, 4, true, 0, avgPitch);
+      const sr = sgn * R_WHEEL;
+      const hangerR = sgn * ARM_MID;
+      // Twin vertical drop legs from crossarm mid-node down to axle height + diagonal brace + horizontal axle stub
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, hangerR, saddleY - 0.24, pU - 0.55, hangerR, crossBotY, pU - 0.55, 0.18, pylonSteelMat, true);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, hangerR, saddleY - 0.24, pU + 0.55, hangerR, crossBotY, pU + 0.55, 0.18, pylonSteelMat, true);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, hangerR, saddleY - 0.24, pU - 0.55, hangerR, saddleY - 0.24, pU + 0.55, 0.16, pylonSteelMat, true);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, hangerR, saddleY - 0.24, pU, sr, saddleY - 0.24, pU, 0.22, pylonSteelMat, true);
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, hangerR, crossBotY, pU - 0.55, hangerR, saddleY - 0.24, pU + 0.55, 0.1, pylonSteelMat, false);
+      registerStaticBox(pylonBake, pylonCasters, pylonOccs, sr, saddleY - 0.2, pU, 0.46, 0.36, 4.4, bullwheelSteelMat, 4, true, 0, avgPitch);
+      // 6 visible cable guide roller wheels along the rocker beam
+      for (let wi = 0; wi < 6; wi++) {
+        const wOff = -1.75 + wi * 0.7;
+        const wU = pU + wOff * Math.cos(avgPitch);
+        const wY = saddleY - 0.06 + wOff * Math.sin(avgPitch);
+        const wMesh = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.14, 10)), forgedIronMat);
+        wMesh.rotation.z = Math.PI / 2;
+        wMesh.position.set(sr, wY, -wU);
+        pylonBake.add(wMesh);
+      }
     }
 
-    registerStaticBox(pylonBake, pylonCasters, pylonOccs, 0, saddleY + 1.85, pU, 0.16, 2.2, 0.16, pylonSteelMat, 2, false);
+    // Center beacon lattice mast braced onto crossarm top + 33% dimmed amber aircraft warning lamp
+    const mastTopY = crossTopY + 2.55;
+    addTrussMember(pylonBake, pylonCasters, pylonOccs, 0, crossTopY + 0.15, pU, 0, mastTopY, pU, 0.14, pylonSteelMat, false);
+    for (const sr of [-1, 1] as const) {
+      addTrussMember(pylonBake, pylonCasters, pylonOccs, sr * HALF_W, crossTopY + 0.15, pU, 0, crossTopY + 1.4, pU, 0.09, pylonSteelMat, false);
+    }
     const beacon = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.2, 8, 6)), beaconAmberMat);
-    beacon.position.set(0, saddleY + 3.0, -pU);
+    beacon.position.set(0, mastTopY + 0.12, -pU);
     pylonRoot.add(beacon);
-    // 33% dimmed pylon warning beacon
-    pushLineLight(0, saddleY + 3.1, pU, 0xffaa44, 3.3, 18, 1.4, pi * 1.3);
+    pushLineLight(0, mastTopY + 0.2, pU, 0xffaa44, 3.3, 18, 1.4, pi * 1.3);
 
     skyObstacles.push({
       minX: pWorld.x - 5.5,
@@ -2324,7 +2557,7 @@ export function createSkiChaletCableCarSystem(
       minZ: pWorld.z - 5.5,
       maxZ: pWorld.z + 5.5,
       minY: groundY,
-      maxY: saddleY + 5.0,
+      maxY: mastTopY + 2.5,
     });
 
     bakeInto(pylonBake, pylonRoot);
@@ -2987,52 +3220,198 @@ export function createSkiChaletCableCarSystem(
     pushLineLight(fpR, chaletFloorY + 1.25, fpU - 1.15, 0xff9438, 6.1, 18, 1.35, 0.4, 4.4, true);
     colliders.push(makeLineObbCollider(fpR, fpU - 0.1, 2.35, 1.0, chaletFloorY - 0.1, chaletFloorY + 4.0));
 
-    // Patterned Nordic woven hearth rug & two cozy high-backed wooden lodge armchairs facing the fire!
-    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 0.015, fpU - 2.85, 5.0, 0.03, 3.0, hearthRugMat, 1, false);
-    for (const sgn of [-1, 1] as const) {
-      const ar = fpR + sgn * 1.95;
-      const au = fpU - 3.65;
-      const aRot = sgn * 0.42;
-      registerStaticBox(chaletBake, chaletCasters, chaletOccs, ar, chaletFloorY + 0.42, au, 0.92, 0.26, 0.88, cushionCrimsonMat, 3, true, 0, 0, aRot);
-      registerStaticBox(chaletBake, chaletCasters, chaletOccs, ar - sgn * 0.16, chaletFloorY + 0.88, au - 0.34, 0.92, 0.88, 0.18, darkTimberMat, 3, true, 0, 0, aRot);
-      registerStaticBox(chaletBake, chaletCasters, chaletOccs, ar, chaletFloorY + 0.16, au, 0.84, 0.32, 0.8, darkTimberMat, 3, true, 0, 0, aRot);
-      colliders.push(makeLineObbCollider(ar, au, 0.54, 0.54, chaletFloorY, chaletFloorY + 1.2));
-    }
+    // --- 4E. Properly Aligned Chalet Armchairs, Fireside Coffee Table, Dining Sets & Lodge Detail ---
+    const addChaletArmchair = (cr: number, cu: number, yaw: number) => {
+      // 4 sturdy square timber legs + perimeter seat rails
+      for (const lx of [-0.36, 0.36]) {
+        for (const lz of [-0.34, 0.34]) {
+          placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, lx, 0.16, lz, 0.09, 0.32, 0.09, darkTimberMat, 2, true);
+        }
+      }
+      // Side stretchers connecting front & rear legs
+      for (const lx of [-0.36, 0.36]) {
+        placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, lx, 0.14, 0.0, 0.07, 0.07, 0.64, darkTimberMat, 2, false);
+      }
+      // Solid timber seat frame + plush crimson seat cushion (proud above frame)
+      placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, 0, 0.31, 0.0, 0.82, 0.09, 0.78, darkTimberMat, 3, true);
+      placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, 0, 0.43, -0.02, 0.72, 0.16, 0.68, cushionCrimsonMat, 3, true);
+      // Reclined wooden backrest stiles, top crest rail, slatted back & tufted crimson back cushion (local +Z = rear)
+      placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, 0, 0.78, 0.35, 0.82, 0.74, 0.09, darkTimberMat, 3, true, 0.14);
+      placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, 0, 1.15, 0.4, 0.88, 0.11, 0.12, carvedTrimMat, 3, true, 0.14);
+      placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, 0, 0.76, 0.25, 0.68, 0.58, 0.14, cushionCrimsonMat, 3, true, 0.14);
+      // Warm cream lumbar throw pillow nestled against backrest
+      placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, 0, 0.59, 0.13, 0.42, 0.24, 0.12, carCreamMat, 2, false, 0.18);
+      // Left & right timber armrests with vertical front support posts & side panels
+      for (const lx of [-0.41, 0.41]) {
+        placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, lx, 0.48, -0.32, 0.09, 0.34, 0.09, darkTimberMat, 2, true);
+        placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, lx, 0.48, 0.02, 0.06, 0.24, 0.62, logWallMat, 2, false);
+        placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, lx, 0.66, 0.03, 0.14, 0.08, 0.78, carvedTrimMat, 2, true);
+      }
+      colliders.push(makeLineObbCollider(cr, cu, 0.56, 0.56, chaletFloorY, chaletFloorY + 1.25));
+    };
 
-    // Alpine Lounge Furniture: rustic timber dining tables with benches, brass mugs & table lanterns (west side)
+    const addChaletDiningChair = (cr: number, cu: number, yaw: number) => {
+      for (const lx of [-0.21, 0.21]) {
+        for (const lz of [-0.2, 0.2]) {
+          placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, lx, 0.22, lz, 0.06, 0.44, 0.06, darkTimberMat, 2, true);
+        }
+      }
+      // Wooden seat + thin crimson seat pad
+      placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, 0, 0.45, 0.0, 0.5, 0.06, 0.48, deckPlankMat, 2, true);
+      placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, 0, 0.5, 0.0, 0.42, 0.05, 0.4, cushionCrimsonMat, 2, false);
+      // Tall alpine backrest stiles + carved top rail + center splat
+      for (const lx of [-0.21, 0.21]) {
+        placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, lx, 0.74, 0.21, 0.06, 0.56, 0.06, darkTimberMat, 2, true);
+      }
+      placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, 0, 0.99, 0.21, 0.48, 0.1, 0.06, carvedTrimMat, 2, true);
+      placeRotatedBox(chaletBake, chaletCasters, chaletOccs, cr, chaletFloorY, cu, yaw, 0, 0.72, 0.21, 0.18, 0.44, 0.04, deckPlankMat, 2, true);
+    };
+
+    // Patterned Nordic woven hearth rug + two properly angled fireside wing armchairs + rustic coffee table!
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 0.015, fpU - 2.95, 5.2, 0.03, 3.2, hearthRugMat, 1, false);
+    addChaletArmchair(fpR - 2.05, fpU - 3.65, -0.46);
+    addChaletArmchair(fpR + 2.05, fpU - 3.65, 0.46);
+
+    // Low rustic timber coffee table centered on the hearth rug between the armchairs
+    const ctU = fpU - 3.15;
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 0.46, ctU, 1.38, 0.09, 0.76, floorOakMat, 3, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR, chaletFloorY + 0.16, ctU, 1.18, 0.05, 0.58, darkTimberMat, 3, false);
+    for (const sx of [-0.56, 0.56]) {
+      for (const sz of [-0.28, 0.28]) {
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR + sx, chaletFloorY + 0.22, ctU + sz, 0.09, 0.44, 0.09, darkTimberMat, 2, true);
+      }
+    }
+    // Copper kettle, two hot cocoa mugs & an open alpine guide book on the coffee table
+    const kettle = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.11, 0.14, 0.18, 10)), carTrimBrassMat);
+    kettle.position.set(fpR - 0.22, chaletFloorY + 0.59, -ctU);
+    chaletBake.add(kettle);
+    for (const mr of [0.16, 0.38]) {
+      const cMug = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.048, 0.052, 0.12, 8)), carCreamMat);
+      cMug.position.set(fpR + mr, chaletFloorY + 0.56, -(ctU + (mr > 0.25 ? 0.14 : -0.12)));
+      chaletBake.add(cMug);
+    }
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, fpR - 0.34, chaletFloorY + 0.52, ctU + 0.18, 0.34, 0.035, 0.24, skiBlueMat, 2, false, 0, 0, 0.24);
+    colliders.push(makeLineObbCollider(fpR, ctU, 0.75, 0.44, chaletFloorY, chaletFloorY + 0.7));
+
+    // Alpine Dining Tables with PROPER 2-legged timber benches, alpine end chairs, table runners & tableware (west side)
     for (const uTab of [chaletCenterU - 2.8, chaletCenterU + 2.2]) {
       const tr = -6.7;
+      // Heavy plank tabletop, trestle legs & lower central stretcher beam
       registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr, chaletFloorY + 0.78, uTab, 2.45, 0.12, 1.15, darkTimberMat, 3, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr, chaletFloorY + 0.24, uTab, 1.88, 0.12, 0.14, darkTimberMat, 3, true);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr, chaletFloorY + 0.85, uTab, 2.28, 0.018, 0.36, cushionCrimsonMat, 2, false); // Woven table runner
       for (const sgn of [-1, 1] as const) {
         registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr + sgn * 0.95, chaletFloorY + 0.38, uTab, 0.18, 0.76, 0.88, darkTimberMat, 3, true);
-        registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr, chaletFloorY + 0.44, uTab + sgn * 0.94, 2.25, 0.09, 0.38, deckPlankMat, 3, true);
-        registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr + sgn * 0.82, chaletFloorY + 0.22, uTab + sgn * 0.94, 0.14, 0.44, 0.34, darkTimberMat, 2, true);
+        // Full 2-legged dining bench with stretcher rail on BOTH north & south sides of table!
+        const bu = uTab + sgn * 0.94;
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr, chaletFloorY + 0.45, bu, 2.25, 0.09, 0.38, deckPlankMat, 3, true);
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr, chaletFloorY + 0.18, bu, 1.66, 0.07, 0.08, darkTimberMat, 2, false);
+        for (const legSgn of [-1, 1] as const) {
+          registerStaticBox(chaletBake, chaletCasters, chaletOccs, tr + legSgn * 0.86, chaletFloorY + 0.22, bu, 0.14, 0.44, 0.34, darkTimberMat, 2, true);
+        }
       }
-      // Small brass table lantern + pewter mugs resting on tabletop
+      // Two carved alpine timber dining chairs tucked cleanly at the east & west ends of each table
+      addChaletDiningChair(tr - 1.52, uTab, -Math.PI / 2);
+      addChaletDiningChair(tr + 1.52, uTab, Math.PI / 2);
+
+      // Small brass table lantern + plates & pewter mugs resting on tabletop
       const tLamp = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.06, 0.08, 0.22, 6)), warmLampMat);
-      tLamp.position.set(tr, chaletFloorY + 0.95, -uTab);
+      tLamp.position.set(tr, chaletFloorY + 0.97, -uTab);
       chaletRoot.add(tLamp);
-      for (const mr of [-0.55, 0.48]) {
+      for (const mr of [-0.62, 0.56]) {
         const mug = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.05, 0.055, 0.14, 6)), carTrimBrassMat);
-        mug.position.set(tr + mr, chaletFloorY + 0.91, -(uTab + (mr > 0 ? 0.22 : -0.18)));
+        mug.position.set(tr + mr, chaletFloorY + 0.92, -(uTab + (mr > 0 ? 0.26 : -0.24)));
         chaletBake.add(mug);
+        const plate = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.15, 0.13, 0.025, 10)), carCreamMat);
+        plate.position.set(tr + mr * 0.85, chaletFloorY + 0.87, -(uTab + (mr > 0 ? -0.28 : 0.28)));
+        chaletBake.add(plate);
       }
-      colliders.push(makeLineObbCollider(tr, uTab, 1.32, 1.18, chaletFloorY, chaletFloorY + 1.1));
+      colliders.push(makeLineObbCollider(tr, uTab, 1.78, 1.18, chaletFloorY, chaletFloorY + 1.1));
     }
 
-    // East Alpine Ski-Lodge Bar Counter, Brass Footrail, Barstools & Bottle Back-Shelf
+    // Carved Below-Sill Alpine Bookshelf / Credenza along SW wall (sits cleanly beneath the 1.15m window sill!)
+    const bsR = -8.2;
+    const bsU = CHALET_WALL_SOUTH_U + 0.56;
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, bsR, chaletFloorY + 0.51, bsU, 2.35, 1.02, 0.52, darkTimberMat, 4, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, bsR, chaletFloorY + 1.05, bsU, 2.48, 0.08, 0.6, carvedTrimMat, 3, true);
+    const bookMats = [skiRedMat, skiBlueMat, shutterGreenMat, skiGoldMat, carCrimsonMat];
+    for (let sh = 0; sh < 2; sh++) {
+      const sy = chaletFloorY + 0.22 + sh * 0.4;
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, bsR, sy, bsU + 0.04, 2.14, 0.05, 0.44, floorOakMat, 3, false);
+      for (let bk = 0; bk < 10; bk++) {
+        const br = bsR - 0.9 + bk * 0.2;
+        const bh = 0.22 + ((bk * 7 + sh * 3) % 4) * 0.03;
+        registerStaticBox(chaletBake, chaletCasters, chaletOccs, br, sy + 0.025 + bh * 0.5, bsU + 0.12, 0.11, bh, 0.24, bookMats[(bk + sh) % bookMats.length], 2, false);
+      }
+    }
+    // Brass alpine ski trophy cup & folded crimson wool blanket atop the credenza
+    const trophy = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.11, 0.06, 0.28, 8)), carTrimBrassMat);
+    trophy.position.set(bsR + 0.52, chaletFloorY + 1.23, -bsU);
+    chaletBake.add(trophy);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, bsR - 0.55, chaletFloorY + 1.15, bsU, 0.58, 0.12, 0.36, cushionCrimsonMat, 2, false);
+    colliders.push(makeLineObbCollider(bsR, bsU, 1.25, 0.38, chaletFloorY, chaletFloorY + 1.25));
+
+    // Ornate Carved Swiss Pendulum / Cuckoo Wall Clock mounted on West timber center pier (between windows)
+    const clkR = CHALET_R_MIN + 0.34;
+    const clkU = chaletCenterU;
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, clkR, chaletFloorY + 2.62, clkU, 0.24, 0.62, 0.46, darkTimberMat, 3, true);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, clkR + 0.02, chaletFloorY + 3.0, clkU - 0.14, 0.32, 0.08, 0.36, carvedTrimMat, 2, false, 0, -0.58);
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, clkR + 0.02, chaletFloorY + 3.0, clkU + 0.14, 0.32, 0.08, 0.36, carvedTrimMat, 2, false, 0, 0.58);
+    const dial = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.04, 12)), carCreamMat);
+    dial.rotation.z = Math.PI / 2;
+    dial.position.set(clkR + 0.13, chaletFloorY + 2.66, -clkU);
+    chaletBake.add(dial);
+    // Brass pendulum rod & bob hanging below clock case
+    registerStaticBox(chaletBake, chaletCasters, chaletOccs, clkR + 0.04, chaletFloorY + 2.08, clkU, 0.03, 0.5, 0.03, carTrimBrassMat, 2, false);
+    const bob = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 10)), carTrimBrassMat);
+    bob.rotation.z = Math.PI / 2;
+    bob.position.set(clkR + 0.05, chaletFloorY + 1.82, -clkU);
+    chaletBake.add(bob);
+
+    // Warm 33% dim brass wall sconces mounted strictly on solid timber wall piers (never over windows!)
+    for (const [sr, su] of [
+      [CHALET_DOOR_R_CENTER - 2.05, CHALET_WALL_SOUTH_U + 0.34],
+      [CHALET_DOOR_R_CENTER + 2.05, CHALET_WALL_SOUTH_U + 0.34],
+      [CHALET_R_MIN + 0.34, CHALET_WALL_NORTH_U - 0.6],
+      [CHALET_R_MAX - 0.34, CHALET_WALL_NORTH_U - 0.6],
+    ]) {
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, sr, chaletFloorY + 2.35, su, 0.12, 0.28, 0.12, carTrimBrassMat, 2, false);
+      const scGlobe = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.09, 7, 5)), warmLampMat);
+      scGlobe.position.set(sr, chaletFloorY + 2.52, -su);
+      chaletRoot.add(scGlobe);
+    }
+
+    // East Alpine Ski-Lodge Bar Counter, Brass Footrail, Detailed Barstools & Bottle Back-Shelf
     const barR = 5.4;
     registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR, chaletFloorY + 0.56, chaletCenterU + 0.4, 0.96, 1.12, 5.5, darkTimberMat, 4, true);
     registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR - 0.05, chaletFloorY + 1.16, chaletCenterU + 0.4, 1.16, 0.1, 5.7, floorOakMat, 4, true);
-    // Brass footrail along customer side of bar
+    // Decorative timber front molding panels on bar face
+    for (let pi = 0; pi < 3; pi++) {
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR - 0.49, chaletFloorY + 0.58, chaletCenterU - 1.3 + pi * 1.7, 0.06, 0.72, 1.35, carvedTrimMat, 3, false);
+    }
     registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR - 0.62, chaletFloorY + 0.18, chaletCenterU + 0.4, 0.06, 0.06, 5.2, carTrimBrassMat, 2, false);
-    // 4 timber barstools with crimson cushioned seats
+    // Brass cocktail shaker & mugs resting on the bar counter
+    const shaker = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.045, 0.06, 0.24, 8)), carTrimBrassMat);
+    shaker.position.set(barR - 0.15, chaletFloorY + 1.33, -(chaletCenterU + 0.9));
+    chaletBake.add(shaker);
+    for (const bm of [-0.9, 0.1, 1.6]) {
+      const bmug = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.048, 0.052, 0.13, 6)), carCreamMat);
+      bmug.position.set(barR - 0.22, chaletFloorY + 1.28, -(chaletCenterU + bm));
+      chaletBake.add(bmug);
+    }
+    // 4 detailed timber barstools with 4 legs, brass footrest ring & crimson cushioned seats
     for (let si = 0; si < 4; si++) {
       const su = chaletCenterU - 1.55 + si * 1.3;
-      registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR - 1.05, chaletFloorY + 0.36, su, 0.18, 0.72, 0.18, darkTimberMat, 2, true);
-      registerStaticBox(chaletBake, chaletCasters, chaletOccs, barR - 1.05, chaletFloorY + 0.75, su, 0.42, 0.09, 0.42, cushionCrimsonMat, 2, true);
+      const sx0 = barR - 1.08;
+      for (const lx of [-0.14, 0.14]) {
+        for (const lz of [-0.14, 0.14]) {
+          registerStaticBox(chaletBake, chaletCasters, chaletOccs, sx0 + lx, chaletFloorY + 0.36, su + lz, 0.06, 0.72, 0.06, darkTimberMat, 2, true);
+        }
+      }
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, sx0, chaletFloorY + 0.24, su, 0.32, 0.04, 0.32, carTrimBrassMat, 2, false);
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, sx0, chaletFloorY + 0.75, su, 0.42, 0.09, 0.42, cushionCrimsonMat, 2, true);
     }
-    // Back-bar wooden bottle display shelf against east wall
+    // Back-bar wooden bottle display shelves against east wall
     registerStaticBox(chaletBake, chaletCasters, chaletOccs, CHALET_R_MAX - 0.46, chaletFloorY + 1.55, chaletCenterU + 0.4, 0.42, 0.08, 4.4, carvedTrimMat, 3, true);
     registerStaticBox(chaletBake, chaletCasters, chaletOccs, CHALET_R_MAX - 0.46, chaletFloorY + 2.15, chaletCenterU + 0.4, 0.42, 0.08, 4.4, carvedTrimMat, 3, true);
     for (let bi = 0; bi < 8; bi++) {
@@ -3042,13 +3421,18 @@ export function createSkiChaletCableCarSystem(
       bot.position.set(CHALET_R_MAX - 0.46, chaletFloorY + 1.75, -bu);
       chaletBake.add(bot);
     }
-    colliders.push(makeLineObbCollider(barR - 0.25, chaletCenterU + 0.4, 0.95, 2.9, chaletFloorY, chaletFloorY + 1.5));
+    colliders.push(makeLineObbCollider(barR - 0.25, chaletCenterU + 0.4, 0.98, 2.9, chaletFloorY, chaletFloorY + 1.5));
 
-    // Framed vintage Metropolis Alpine posters mounted inside the Great Room
-    const chaletPosterL = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(1.18, 1.76)), posterMatA);
-    chaletPosterL.position.set(CHALET_R_MIN + 0.28, chaletFloorY + 2.35, -chaletCenterU);
-    chaletPosterL.rotation.y = Math.PI / 2;
-    chaletRoot.add(chaletPosterL);
+    // Framed vintage Metropolis Alpine posters mounted on solid North log wall flanking the fieldstone fireplace
+    for (const [pR, pMat] of [
+      [fpR - 2.76, posterMatA],
+      [fpR + 2.76, posterMatB],
+    ] as const) {
+      registerStaticBox(chaletBake, chaletCasters, chaletOccs, pR, chaletFloorY + 2.25, CHALET_WALL_NORTH_U - 0.26, 1.04, 1.48, 0.06, darkTimberMat, 3, false);
+      const posterMesh = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(0.92, 1.36)), pMat);
+      posterMesh.position.set(pR, chaletFloorY + 2.25, -(CHALET_WALL_NORTH_U - 0.30));
+      chaletRoot.add(posterMesh);
+    }
 
     // Chalet Entrance Sign above the front double doors
     const chaletSignMat = mats.createUnionSignMaterial(

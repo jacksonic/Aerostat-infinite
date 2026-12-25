@@ -515,11 +515,11 @@ export function createDistantMountainsSystem(
         if (ri === portalTopRingIdx && dxRail <= 9.5) {
           wy = Math.max(wy, 12.0);
         }
-        // Tuck flat floor inside the West Rail canyon & Base Station apron slightly below 0 so gravel/ballast never Z-fights
-        if (wy < 0.05 && dxRail < 32.0 && wz > WEST_RAIL_TUNNEL_PORTAL_Z - 2.0) {
-          wy = -0.22;
-        } else if (wy < 0.05 && wx >= -190.0 && wx <= -135.0 && wz > -7050.0) {
-          wy = Math.min(wy, -0.26);
+        // Tuck flat floor inside the West Rail canyon & Base Station apron well below y = 0 so gravel/ballast never Z-fights
+        if (wy < 0.25 && dxRail <= 28.0 && wz > WEST_RAIL_TUNNEL_PORTAL_Z - 2.0) {
+          wy = -1.4;
+        } else if (wy < 0.15 && wx >= -190.0 && wx <= -130.0 && wz > -7050.0) {
+          wy = Math.min(wy, -0.85);
         }
       }
 

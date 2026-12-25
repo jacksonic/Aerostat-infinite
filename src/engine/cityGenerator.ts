@@ -565,17 +565,49 @@ export function createCityGenerator(
 
     const isRailApproach = isWestRailCorridorBlock(bx, bz) && bz >= -102;
     if (isRailApproach) {
-      // Flat crushed-gravel valley floor along the Silver Zephyr cutting & Sector 100 mountain foot
-      const floorGeo = new THREE.PlaneGeometry(GRID_STEP, GRID_STEP);
-      floorGeo.rotateX(-Math.PI / 2);
-      const uv = floorGeo.attributes.uv;
-      for (let i = 0; i < uv.count; i++) {
-        uv.setXY(i, uv.getX(i) * 14, uv.getY(i) * 14);
+      // Flat crushed-gravel valley floor trimmed cleanly to the Silver Zephyr cutting, Sector 100 mountain foot,
+      // and portal mouth (never extending behind the tunnel portal or poking through rising canyon flanks!)
+      const addTrimmedFloor = (minWx: number, maxWx: number, minWz: number, maxWz: number) => {
+        const w = maxWx - minWx;
+        const d = maxWz - minWz;
+        if (w <= 0.1 || d <= 0.1) return;
+        const floorGeo = new THREE.PlaneGeometry(w, d);
+        floorGeo.rotateX(-Math.PI / 2);
+        const uv = floorGeo.attributes.uv;
+        const uRep = w / 5.0;
+        const vRep = d / 5.0;
+        for (let i = 0; i < uv.count; i++) {
+          uv.setXY(i, uv.getX(i) * uRep, uv.getY(i) * vRep);
+        }
+        const floorMesh = new THREE.Mesh(floorGeo, mountainValleyFloorMat);
+        floorMesh.position.set((minWx + maxWx) * 0.5 - cx, 0.0, (minWz + maxWz) * 0.5 - cz);
+        floorMesh.receiveShadow = true;
+        surfaceGroup.add(floorMesh);
+      };
+
+      const bMinX = cx - GRID_STEP * 0.5;
+      const bMaxX = cx + GRID_STEP * 0.5;
+      const bMinZ = cz - GRID_STEP * 0.5;
+      const bMaxZ = cz + GRID_STEP * 0.5;
+
+      if (bz === -102) {
+        // Tunnel portal block (z in [-7175, -7105]): gravel floor covers only the open canyon south of portalZ (-7130)
+        // plus a narrow trackbed floor strip strictly inside the lined dark tunnel bore
+        const canyonMinX = Math.max(bMinX, WEST_RAIL_X - 24.0);
+        const canyonMaxX = Math.min(bMaxX, WEST_RAIL_X + 24.0);
+        addTrimmedFloor(canyonMinX, canyonMaxX, WEST_RAIL_TUNNEL_PORTAL_Z - 1.5, bMaxZ);
+        const boreMinX = Math.max(bMinX, WEST_RAIL_X - 4.4);
+        const boreMaxX = Math.min(bMaxX, WEST_RAIL_X + 4.4);
+        addTrimmedFloor(boreMinX, boreMaxX, WEST_RAIL_TUNNEL_PORTAL_Z - 90.0, WEST_RAIL_TUNNEL_PORTAL_Z - 1.5);
+      } else if (bz === -101) {
+        // Canyon approach block (z in [-7105, -7035]): trim cleanly inside the rising canyon flanks
+        const canyonMinX = Math.max(bMinX, WEST_RAIL_X - 25.0);
+        const canyonMaxX = Math.min(bMaxX, WEST_RAIL_X + 25.0);
+        addTrimmedFloor(canyonMinX, canyonMaxX, bMinZ, bMaxZ);
+      } else {
+        // Sector 100 mountain foot & cableway base station apron (bz === -100)
+        addTrimmedFloor(bMinX, bMaxX, bMinZ, bMaxZ);
       }
-      const floorMesh = new THREE.Mesh(floorGeo, mountainValleyFloorMat);
-      floorMesh.position.y = 0.0;
-      floorMesh.receiveShadow = true;
-      surfaceGroup.add(floorMesh);
     }
 
     const rec: CityBlockRecord = {

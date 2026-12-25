@@ -235,22 +235,29 @@ export function createWestRailTrackGenerator(
         const inCrossing = isInsideGradeCrossingZ(mz);
 
         if (!inCrossing) {
-          addWorldBox(3.15, 0.08, segLen + 0.14, mx, 0.04, mz, ballastMat, 6, false, yaw);
+          const isStraight = Math.abs(dx) < 1e-4;
+          const ballastLen = isStraight ? segLen : segLen + 0.04;
+          const baseBallastH = skipCenterIfSame ? 0.072 : 0.08;
+          const ballastH = isStraight ? baseBallastH : baseBallastH - (i & 1) * 0.002;
+          addWorldBox(3.15, ballastH, ballastLen, mx, ballastH * 0.5, mz, ballastMat, 6, false, yaw);
         }
         // Keep steel rails 100% continuous & vertically level at WEST_RAIL_HEAD_Y through crossings!
         const railTopY = WEST_RAIL_HEAD_Y;
         const railH = 0.16;
-        addWorldBox(0.11, railH, segLen + 0.06, mx + nx * halfGauge, railTopY - railH * 0.5, mz + nz * halfGauge, railSteelMat, 4, false, yaw);
-        addWorldBox(0.11, railH, segLen + 0.06, mx - nx * halfGauge, railTopY - railH * 0.5, mz - nz * halfGauge, railSteelMat, 4, false, yaw);
+        const railLen = Math.abs(dx) < 1e-4 ? segLen : segLen + 0.05;
+        addWorldBox(0.11, railH, railLen, mx + nx * halfGauge, railTopY - railH * 0.5, mz + nz * halfGauge, railSteelMat, 4, false, yaw);
+        addWorldBox(0.11, railH, railLen, mx - nx * halfGauge, railTopY - railH * 0.5, mz - nz * halfGauge, railSteelMat, 4, false, yaw);
 
         if (!inCrossing) {
+          const sleeperH = skipCenterIfSame ? 0.094 : 0.10;
+          const sleeperY = skipCenterIfSame ? 0.114 : 0.12;
           for (const t of [0.25, 0.75]) {
             addWorldBox(
               2.65,
-              0.10,
+              sleeperH,
               0.26,
               THREE.MathUtils.lerp(x0, x1, t),
-              0.12,
+              sleeperY,
               THREE.MathUtils.lerp(za, zb, t),
               sleeperMat,
               4,
