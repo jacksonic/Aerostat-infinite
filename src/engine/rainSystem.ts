@@ -10,6 +10,14 @@ export interface RainShelterBox {
   maxZ: number;
 }
 
+export interface RainShelterObb {
+  center: THREE.Vector3;
+  right: THREE.Vector3;
+  up: THREE.Vector3;
+  forward: THREE.Vector3;
+  halfExtents: THREE.Vector3;
+}
+
 export interface RainUpdateParams {
   dt: number;
   elapsed: number;
@@ -23,6 +31,7 @@ export interface RainUpdateParams {
   fogDensity: number;
   groundFloorY: number;
   shelterBox: RainShelterBox | null;
+  vehicleShelterObb: RainShelterObb | null;
   vehicles: readonly TrafficVehicleObstacle[];
   getGroundY: (x: number, z: number) => number;
   candidateSpouts: readonly RainSpoutPoint[];
@@ -122,6 +131,12 @@ uniform float uGroundFloorY;
 uniform float uHasShelter;
 uniform vec3 uShelterMin;
 uniform vec3 uShelterMax;
+uniform float uHasVehicleShelter;
+uniform vec3 uVehicleShelterRelCenter;
+uniform vec3 uVehicleShelterRight;
+uniform vec3 uVehicleShelterUp;
+uniform vec3 uVehicleShelterFwd;
+uniform vec3 uVehicleShelterHalf;
 uniform float uFogDensity;
 
 varying float vAlpha;
@@ -143,13 +158,25 @@ void main() {
   // Clip below street / floor level
   float groundFade = smoothstep(uGroundFloorY - 0.15, uGroundFloorY + 0.55, worldPos.y);
 
-  // Exclude raindrops falling inside roofed interior shelter bounds (hotel, station, conservatory, cabin)
+  // Exclude raindrops falling inside roofed interior shelter bounds (hotel, station, conservatory)
   float shelterMask = 1.0;
   if (uHasShelter > 0.5) {
     vec3 insideMin = step(uShelterMin, worldPos);
     vec3 insideMax = step(worldPos, uShelterMax);
     float inside = insideMin.x * insideMin.y * insideMin.z * insideMax.x * insideMax.y * insideMax.z;
-    shelterMask = 1.0 - inside;
+    shelterMask *= (1.0 - inside);
+  }
+
+  // Exclude raindrops falling inside the oriented cabin volume of a vehicle the player is riding
+  if (uHasVehicleShelter > 0.5) {
+    vec3 relVeh = offsetPos - uVehicleShelterRelCenter;
+    vec3 localVeh = vec3(
+      dot(relVeh, uVehicleShelterRight),
+      dot(relVeh, uVehicleShelterUp),
+      dot(relVeh, uVehicleShelterFwd)
+    );
+    vec3 insideVeh = step(abs(localVeh), uVehicleShelterHalf);
+    shelterMask *= (1.0 - insideVeh.x * insideVeh.y * insideVeh.z);
   }
 
   float radialDist = length(relXZ);
@@ -158,10 +185,16 @@ void main() {
   vec4 mvPosition = modelViewMatrix * vec4(offsetPos, 1.0);
   float camDist = max(1.0, -mvPosition.z);
   float fogFade = exp(-uFogDensity * uFogDensity * camDist * camDist * 0.85);
-  float nearFade = smoothstep(0.45, 1.45, camDist);
+  float nearFade = smoothstep(0.28, 0.95, camDist);
 
   float shimmer = 0.72 + 0.28 * sin(uTime * 11.0 + aPhase * 62.8318);
   vAlpha = groundFade * shelterMask * edgeFade * fogFade * nearFade * shimmer;
+
+  if (vAlpha <= 0.004) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
 
   gl_Position = projectionMatrix * mvPosition;
   gl_PointSize = clamp(uSize * uPointScale / camDist, 1.25, 96.0);
@@ -634,6 +667,12 @@ export function createRainSystem(): RainSystem {
     uHasShelter: { value: 0.0 },
     uShelterMin: { value: new THREE.Vector3() },
     uShelterMax: { value: new THREE.Vector3() },
+    uHasVehicleShelter: { value: 0.0 },
+    uVehicleShelterRelCenter: { value: new THREE.Vector3() },
+    uVehicleShelterRight: { value: new THREE.Vector3(1, 0, 0) },
+    uVehicleShelterUp: { value: new THREE.Vector3(0, 1, 0) },
+    uVehicleShelterFwd: { value: new THREE.Vector3(0, 0, 1) },
+    uVehicleShelterHalf: { value: new THREE.Vector3() },
     uFogDensity: { value: 0.012 },
   };
 
@@ -991,6 +1030,7 @@ export function createRainSystem(): RainSystem {
       fogDensity,
       groundFloorY,
       shelterBox,
+      vehicleShelterObb,
       vehicles,
       getGroundY,
       candidateSpouts,
@@ -1036,6 +1076,22 @@ export function createRainSystem(): RainSystem {
       rainUniforms.uShelterMax.value.set(shelterBox.maxX, shelterBox.maxY, shelterBox.maxZ);
     } else {
       rainUniforms.uHasShelter.value = 0.0;
+    }
+
+    if (vehicleShelterObb) {
+      rainUniforms.uHasVehicleShelter.value = 1.0;
+      // Compute center relative to camera in float64 to preserve sub-millimeter precision far from origin
+      rainUniforms.uVehicleShelterRelCenter.value.set(
+        vehicleShelterObb.center.x - camera.position.x,
+        vehicleShelterObb.center.y - camera.position.y,
+        vehicleShelterObb.center.z - camera.position.z
+      );
+      rainUniforms.uVehicleShelterRight.value.copy(vehicleShelterObb.right);
+      rainUniforms.uVehicleShelterUp.value.copy(vehicleShelterObb.up);
+      rainUniforms.uVehicleShelterFwd.value.copy(vehicleShelterObb.forward);
+      rainUniforms.uVehicleShelterHalf.value.copy(vehicleShelterObb.halfExtents);
+    } else {
+      rainUniforms.uHasVehicleShelter.value = 0.0;
     }
 
     const activeRainCount = Math.min(

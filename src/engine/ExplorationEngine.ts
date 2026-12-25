@@ -69,6 +69,8 @@ import {
   GREEN_YARD_PLAT_MIN_X,
 } from './generators/greenYardPath';
 import {
+  STREETCAR_CAR_HALF_LEN,
+  STREETCAR_CAR_HALF_WIDTH,
   STREETCAR_FLOOR_OFFSET_Y,
   StreetcarEvalState,
   StreetcarTrackDir,
@@ -89,6 +91,7 @@ import {
   createDrivingTruckSystem,
 } from './generators/drivingTrucks';
 import {
+  CAR_HALF_LEN,
   CAR_HALF_WIDTH,
   CAR_REAR_SEAT_LAT,
   CarRiderState,
@@ -104,7 +107,7 @@ import {
   computeConeBoundingSphere,
 } from './shadowVolumes';
 import { MoonSkySystem, createMoonSky } from './moonSky';
-import { RainShelterBox, RainSystem, createRainSystem } from './rainSystem';
+import { RainShelterBox, RainShelterObb, RainSystem, createRainSystem } from './rainSystem';
 import {
   PIER_MAX_X,
   PIER_MAX_Z,
@@ -369,6 +372,13 @@ export class ExplorationEngine {
     maxY: 0,
     minZ: 0,
     maxZ: 0,
+  };
+  private rainVehicleShelterScratch: RainShelterObb = {
+    center: new THREE.Vector3(),
+    right: new THREE.Vector3(1, 0, 0),
+    up: new THREE.Vector3(0, 1, 0),
+    forward: new THREE.Vector3(0, 0, 1),
+    halfExtents: new THREE.Vector3(),
   };
   private wireframeMode = false;
   private wireframeVerticalInput = 0;
@@ -4345,6 +4355,146 @@ export class ExplorationEngine {
       : 0;
   }
 
+  /**
+   * Computes an exact Frame-N oriented bounding box enclosing the roofed interior of
+   * whichever vehicle the player is currently riding (vintage car, cargo van / truck cab,
+   * streetcar, Silver Zephyr, monorail/subway train, or flagship airship) so rain falls
+   * cleanly outside the windows without ever entering the cabin.
+   */
+  private computeRidingVehicleRainShelterObb(elapsed: number): RainShelterObb | null {
+    const obb = this.rainVehicleShelterScratch;
+
+    if (this.ridingCar) {
+      const st = this.drivingCars.getCarRiderStateById(
+        this.ridingCar.carId,
+        this.ridingCarScratch
+      );
+      if (!st) return null;
+      // Roof reaches ~2.05m above road; add +0.36m roof margin so falling streak billboards never poke through ceiling
+      obb.center.set(st.x, st.y + 1.24 + st.bodyBounceY, st.z);
+      obb.forward.set(st.fwdX, 0, st.fwdZ).normalize();
+      obb.right.set(-obb.forward.z, 0, obb.forward.x);
+      obb.up.set(0, 1, 0);
+      if (this.drivingCars.getCarBodyTiltQuaternion(this.ridingCar.carId, _trainRollQuat)) {
+        obb.forward.applyQuaternion(_trainRollQuat).normalize();
+        obb.right.applyQuaternion(_trainRollQuat).normalize();
+        obb.up.applyQuaternion(_trainRollQuat).normalize();
+      }
+      obb.halfExtents.set(CAR_HALF_WIDTH + 0.12, 1.18, CAR_HALF_LEN + 0.10);
+      return obb;
+    }
+
+    if (this.ridingTruck) {
+      const st = this.drivingTrucks.getTruckRiderStateById(
+        this.ridingTruck.truckId,
+        this.ridingTruckScratch
+      );
+      if (!st) return null;
+      obb.forward.set(st.fwdX, 0, st.fwdZ).normalize();
+      obb.right.set(-obb.forward.z, 0, obb.forward.x);
+      obb.up.set(0, 1, 0);
+      if (this.drivingTrucks.getTruckBodyTiltQuaternion(this.ridingTruck.truckId, _trainRollQuat)) {
+        obb.forward.applyQuaternion(_trainRollQuat).normalize();
+        obb.right.applyQuaternion(_trainRollQuat).normalize();
+        obb.up.applyQuaternion(_trainRollQuat).normalize();
+      }
+      if (st.isVan) {
+        // Enclosed 1930s streamliner cargo van (full roofed body & windows)
+        obb.center.set(st.x, st.y + 1.92 + st.cabBounceY, st.z);
+        obb.halfExtents.set(TRUCK_HALF_WIDTH + 0.14, 1.72, TRUCK_HALF_LEN + 0.12);
+      } else {
+        // 1920s flatbed freight truck: enclosed front cab (along ∈ [-1.05, +2.65]), open rear flatbed
+        obb.center.set(
+          st.x + obb.forward.x * 0.8,
+          st.y + 1.95 + st.cabBounceY,
+          st.z + obb.forward.z * 0.8
+        );
+        obb.halfExtents.set(TRUCK_HALF_WIDTH + 0.10, 1.65, 1.88);
+      }
+      return obb;
+    }
+
+    if (this.ridingStreetcar) {
+      const st = this.streetcars.getStreetcarStateById(
+        this.ridingStreetcar.routeIdx,
+        this.ridingStreetcar.trackDir,
+        this.ridingStreetcar.carId,
+        elapsed,
+        this.ridingStreetcarScratch,
+        Boolean(this.ridingStreetcar.isTrailer)
+      );
+      if (!st) return null;
+      obb.center.set(st.centerX, st.centerY + 2.02 + st.shudderY, st.centerZ);
+      obb.forward.set(st.fwdX, 0, st.fwdZ).normalize();
+      obb.right.set(st.sideX, 0, st.sideZ).normalize();
+      obb.up.set(0, 1, 0);
+      if (Math.abs(st.rollRad) > 1e-4) {
+        _trainRollQuat.setFromAxisAngle(obb.forward, st.rollRad);
+        obb.right.applyQuaternion(_trainRollQuat).normalize();
+        obb.up.applyQuaternion(_trainRollQuat).normalize();
+      }
+      obb.halfExtents.set(STREETCAR_CAR_HALF_WIDTH + 0.12, 2.02, STREETCAR_CAR_HALF_LEN + 0.14);
+      return obb;
+    }
+
+    if (this.ridingWestRail) {
+      const wr = this.westRail.getCarPoseById(
+        this.ridingWestRail.trainId,
+        this.ridingWestRail.carIdx,
+        elapsed,
+        this.ridingWestRailScratch
+      );
+      obb.center.set(wr.centerX, wr.centerY + 2.62, wr.centerZ);
+      obb.forward.set(wr.fwdX, 0, wr.fwdZ).normalize();
+      obb.right.set(wr.sideX, 0, wr.sideZ).normalize();
+      obb.up.set(0, 1, 0);
+      obb.halfExtents.set(wr.halfWidth + 0.14, 2.65, wr.length * 0.5 + 0.45);
+      return obb;
+    }
+
+    if (this.ridingTrain) {
+      const st = this.ridingTrainScratch;
+      obb.center.set(st.worldX, st.floorY + 2.05, st.worldZ);
+      obb.forward.set(st.fwdX, 0, st.fwdZ).normalize();
+      obb.right.set(st.sideX, 0, st.sideZ).normalize();
+      obb.up.set(0, 1, 0);
+      if (Math.abs(st.rollRad) > 1e-4) {
+        _trainRollQuat.setFromAxisAngle(obb.forward, st.rollRad);
+        obb.right.applyQuaternion(_trainRollQuat).normalize();
+        obb.up.applyQuaternion(_trainRollQuat).normalize();
+      }
+      obb.halfExtents.set(1.94, 2.15, st.lineType === 'mono' ? 17.6 : 23.2);
+      return obb;
+    }
+
+    if (this.ridingAirship) {
+      this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
+      const yaw = this.zeppelins.getFlagshipYaw();
+      const localY = this.zeppelins.getFlagshipLocalY();
+      const sinY = Math.sin(yaw);
+      const cosY = Math.cos(yaw);
+      obb.forward.set(sinY, 0, cosY);
+      obb.right.set(cosY, 0, -sinY);
+      obb.up.set(0, 1, 0);
+      if (localY < -7.8) {
+        // Underslung observation & control gondola (local y = -11.0 .. -8.25, z = 8.9 ± 10.9, x = ±2.24)
+        obb.center.set(
+          this.flagshipWorldPosScratch.x + sinY * 8.9,
+          this.flagshipWorldPosScratch.y - 9.45,
+          this.flagshipWorldPosScratch.z + cosY * 8.9
+        );
+        obb.halfExtents.set(2.38, 2.05, 11.15);
+      } else {
+        // Upper enclosed airbag promenade & hull deck
+        obb.center.copy(this.flagshipWorldPosScratch);
+        obb.halfExtents.set(8.8, 9.6, 31.5);
+      }
+      return obb;
+    }
+
+    return null;
+  }
+
   private emitTelemetryNow(): void {
     const bx = Math.round(this.playerPos.x / GRID_STEP);
     const bz = Math.round(this.playerPos.z / GRID_STEP);
@@ -5669,6 +5819,8 @@ export class ExplorationEngine {
           ? this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, surfaceFootY)
           : -16.0;
 
+      const vehicleShelterObb = this.computeRidingVehicleRainShelterObb(elapsed);
+
       this.rainSystem.update({
         dt: delta,
         elapsed,
@@ -5682,13 +5834,20 @@ export class ExplorationEngine {
         fogDensity: fountainFogDensity,
         groundFloorY: groundAtPlayer,
         shelterBox: hasShelter ? this.rainShelterScratch : null,
+        vehicleShelterObb,
         vehicles: this.rainVehicleScratch,
         getGroundY: (vx, vz) => this.city.getGroundHeightAt(vx, vz, surfaceFootY),
         candidateSpouts: this.rainSpoutScratch,
       });
 
       const rainSheltered =
-        hasShelter || this.ridingAirship || Boolean(this.ridingCar) || Boolean(this.ridingStreetcar);
+        hasShelter ||
+        this.ridingAirship ||
+        Boolean(this.ridingCar) ||
+        Boolean(this.ridingStreetcar) ||
+        Boolean(this.ridingWestRail) ||
+        Boolean(this.ridingTrain) ||
+        Boolean(this.ridingTruck && this.ridingTruckScratch.isVan);
       this.audio.updateRainAmbience(this.rainIntensity, playerOpenAirFactor, rainSheltered);
 
       this.distantMountains.update(
