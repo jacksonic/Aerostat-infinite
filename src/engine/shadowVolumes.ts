@@ -2674,7 +2674,13 @@ export class ShadowVolumeSystem {
     if (isSurfaceExposed || params.playerY >= -2.2) {
       for (let i = 0; i < params.searchlights.length && this.selectedCones.length < maxLights; i++) {
         const sl = params.searchlights[i];
-        if (params.playerInsideAirship && sl.id !== 'zepp_sl_0') continue;
+        if (
+          params.playerInsideAirship &&
+          sl.id !== 'zepp_sl_0' &&
+          sl.id !== 'botanical_lighthouse'
+        ) {
+          continue;
+        }
         this.selectedCones.push(sl);
       }
     }

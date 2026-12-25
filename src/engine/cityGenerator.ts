@@ -195,6 +195,7 @@ export interface CityGenerator {
     frustum: THREE.Frustum,
     out: ConeLightData[]
   ) => void;
+  appendLandmarkSearchlights: (camPos: THREE.Vector3, out: ConeLightData[]) => void;
   getVisibleCarHeadlights: (
     playerPos: THREE.Vector3,
     frustum: THREE.Frustum,
@@ -349,6 +350,7 @@ export function createCityGenerator(
 
   const empireLandmark = createEmpireLandmarkSystem(mats);
   rootGroup.add(empireLandmark.group);
+  rootGroup.add(botanicalGardens.lighthouseGroup);
 
   const blockLod = createBlockLodGenerator(seed, mats);
   const lodRootGroup = new THREE.Group();
@@ -1478,6 +1480,7 @@ export function createCityGenerator(
       titanicHarbor.shadowVolumeMesh.visible = false;
       titanicHarbor.interiorShadowVolumeMesh.visible = false;
       empireLandmark.update(false);
+      botanicalGardens.updateLighthouse(elapsed, false, playerPos);
       lodRootGroup.visible = false;
       for (let i = 0; i < cachedBlocks.length; i++) {
         const rec = cachedBlocks[i];
@@ -1535,6 +1538,7 @@ export function createCityGenerator(
     titanicHarbor.update(playerPos, true, elapsed);
     const showDistantSurface = (playerOpenAir || py >= -2.4) && !playerInsideHotel;
     empireLandmark.update(showDistantSurface);
+    botanicalGardens.updateLighthouse(elapsed, showDistantSurface, playerPos);
     empireState.updateEmpireDistanceFade(fx, fz);
 
     const maxDistSq = 285 * 285;
@@ -2912,6 +2916,10 @@ export function createCityGenerator(
     }
   };
 
+  const appendLandmarkSearchlights = (camPos: THREE.Vector3, out: ConeLightData[]): void => {
+    botanicalGardens.getLighthouseSearchlight(camPos, out);
+  };
+
   const getVisibleCarHeadlights = (
     playerPos: THREE.Vector3,
     frustum: THREE.Frustum,
@@ -3133,6 +3141,7 @@ export function createCityGenerator(
     getVisibleYardLights,
     updateGreenYardSignals,
     getVisibleShoreLights,
+    appendLandmarkSearchlights,
     getVisibleCarHeadlights,
     getNearbyParkedCarObstacles,
     getCollidersNear,

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   CityBlockRecord,
   CollisionBox,
+  ConeLightData,
   LightAnchor,
   StaticOccluderRecord,
   SubwayStationZone,
@@ -118,6 +119,12 @@ function domeTrimYAtAlpha(alpha: number): number {
 }
 
 
+const DOME_BEACON_Y = DOME_PEAK_Y - 0.35 + 2.4; // 51.60m — exact center of the existing cupola lantern core
+const LIGHTHOUSE_ROT_SPEED = (Math.PI * 2) / 14.0; // Full 360° sweep every 14 seconds
+const LIGHTHOUSE_DOWN_PITCH = 0.115; // ~6.6° downward tilt: clears cupola glass and sweeps city skyline & gardens
+const LIGHTHOUSE_BEAM_START = 1.35; // Starts at outer edge of the 1.4m-radius lantern core
+const LIGHTHOUSE_BEAM_LENGTH = 175.0; // Long volumetric lighthouse shaft across downtown Metropolis
+
 export interface BotanicalGardensGenerator {
   buildBotanicalBlock: (
     bx: number,
@@ -129,6 +136,9 @@ export interface BotanicalGardensGenerator {
     hasSubway: boolean,
     hasSouthSubwayEntry: boolean
   ) => CityBlockRecord;
+  lighthouseGroup: THREE.Group;
+  updateLighthouse: (elapsed: number, showDistantSurface: boolean, playerPos: THREE.Vector3) => void;
+  getLighthouseSearchlight: (camPos: THREE.Vector3, out: ConeLightData[]) => void;
 }
 
 /**
@@ -3051,7 +3061,86 @@ export function createBotanicalGardensGenerator(
     };
   }
 
+  // --- Sweeping Lighthouse Beam on the Existing Dome Cupola Beacon (light + behavior only, no geometry changes) ---
+  const lighthouseGroup = new THREE.Group();
+  lighthouseGroup.position.set(BOTANICAL_CENTER_X, DOME_BEACON_Y, BOTANICAL_CENTER_Z);
+
+  const lighthousePivot = new THREE.Group();
+  lighthouseGroup.add(lighthousePivot);
+
+  const lighthouseBeamGeo = regGeo(
+    new THREE.CylinderGeometry(0.85, 20.0, LIGHTHOUSE_BEAM_LENGTH, 28, 12, true)
+  );
+  // CylinderGeometry uv.y=1 is at +Y (near tip) and uv.y=0 at -Y (far end).
+  // Translate along -Y then rotate -Y -> +Z so the beam projects forward along +Z.
+  lighthouseBeamGeo.translate(0, -LIGHTHOUSE_BEAM_LENGTH * 0.5 - LIGHTHOUSE_BEAM_START, 0);
+  lighthouseBeamGeo.rotateX(-Math.PI * 0.5);
+
+  const lighthouseBeamMesh = new THREE.Mesh(lighthouseBeamGeo, mats.searchlightBeam);
+  lighthouseBeamMesh.rotation.x = LIGHTHOUSE_DOWN_PITCH;
+  lighthouseBeamMesh.renderOrder = 4;
+  lighthouseBeamMesh.frustumCulled = false;
+  lighthousePivot.add(lighthouseBeamMesh);
+
+  const lighthouseOuterAng = 0.135;
+  const lighthouseInnerAng = 0.055;
+  const lighthouseCosP = Math.cos(LIGHTHOUSE_DOWN_PITCH);
+  const lighthouseSinP = Math.sin(LIGHTHOUSE_DOWN_PITCH);
+  const lighthouseCone: ConeLightData = {
+    id: 'botanical_lighthouse',
+    origin: new THREE.Vector3(
+      BOTANICAL_CENTER_X,
+      DOME_BEACON_Y,
+      BOTANICAL_CENTER_Z + LIGHTHOUSE_BEAM_START
+    ),
+    direction: new THREE.Vector3(0, -lighthouseSinP, lighthouseCosP),
+    cosInner: Math.cos(lighthouseInnerAng),
+    cosOuter: Math.cos(lighthouseOuterAng),
+    sinOuter: Math.sin(lighthouseOuterAng),
+    range: 210,
+    color: 0xffe4a8,
+    intensity: 3.4,
+    isUnderground: false,
+  };
+
+  const updateLighthouse = (
+    elapsed: number,
+    showDistantSurface: boolean,
+    playerPos: THREE.Vector3
+  ): void => {
+    const dx = playerPos.x - BOTANICAL_CENTER_X;
+    const dz = playerPos.z - BOTANICAL_CENTER_Z;
+    const distSq = dx * dx + dz * dz;
+    lighthouseGroup.visible = showDistantSurface && distSq < 680 * 680;
+    if (!lighthouseGroup.visible) return;
+
+    const yaw = elapsed * LIGHTHOUSE_ROT_SPEED;
+    lighthousePivot.rotation.y = yaw;
+
+    const dirX = Math.sin(yaw) * lighthouseCosP;
+    const dirY = -lighthouseSinP;
+    const dirZ = Math.cos(yaw) * lighthouseCosP;
+    lighthouseCone.direction.set(dirX, dirY, dirZ);
+    lighthouseCone.origin.set(
+      BOTANICAL_CENTER_X + dirX * LIGHTHOUSE_BEAM_START,
+      DOME_BEACON_Y + dirY * LIGHTHOUSE_BEAM_START,
+      BOTANICAL_CENTER_Z + dirZ * LIGHTHOUSE_BEAM_START
+    );
+  };
+
+  const getLighthouseSearchlight = (camPos: THREE.Vector3, out: ConeLightData[]): void => {
+    if (!lighthouseGroup.visible) return;
+    const dx = camPos.x - BOTANICAL_CENTER_X;
+    const dy = camPos.y - DOME_BEACON_Y;
+    const dz = camPos.z - BOTANICAL_CENTER_Z;
+    if (dx * dx + dy * dy + dz * dz > 300 * 300) return;
+    out.push(lighthouseCone);
+  };
+
   return {
     buildBotanicalBlock,
+    lighthouseGroup,
+    updateLighthouse,
+    getLighthouseSearchlight,
   };
 }

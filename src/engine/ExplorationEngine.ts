@@ -5911,6 +5911,7 @@ export class ExplorationEngine {
         this.airshipLightScratch.length = 0;
       } else {
         this.zeppelins.getSearchlights(this.searchlightScratch);
+        this.city.appendLandmarkSearchlights(this.camera.position, this.searchlightScratch);
         this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
         if (
           this.ridingAirship ||
