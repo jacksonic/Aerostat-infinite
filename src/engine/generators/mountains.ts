@@ -43,6 +43,16 @@ const SHORE_BLUFF_Z = 55.0;
 const SHORE_TAPER_SPAN = 2250.0; // Mountains shrink smoothly to sea level over ~32 blocks approaching the shore
 const SEA_LEVEL_Y = -2.2;
 
+// Alpine Ski Chalet & Aerial Cable Car anchors (immediately west of Silver Line Mountain Station at x=-105, z=-7000)
+export const SKI_CHALET_BASE_X = -158.0;
+export const SKI_CHALET_BASE_Z = -7000.0;
+export const SKI_CHALET_UPPER_X = -270.0;
+export const SKI_CHALET_UPPER_Z = -7430.0;
+export const SKI_CHALET_SHELF_X = -276.0;
+export const SKI_CHALET_SHELF_Z = -7444.0;
+const SKI_CHALET_SHELF_FLAT_R = 26.0;
+const SKI_CHALET_SHELF_BLEND_R = 92.0;
+
 function smoothstep01(t: number): number {
   const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
   return c * c * (3 - 2 * c);
@@ -185,12 +195,24 @@ export function getMountainCliffRiseAt(seed: number, wx: number, wz: number): nu
 }
 
 /**
+ * Deterministic deck elevation (meters) for the Summit Ski Chalet & Upper Cable Car Station
+ * perched on the alpine shoulder west-northwest of Silver Line Mountain Station.
+ */
+export function getSkiChaletTerraceY(seed: number): number {
+  const rawH =
+    evalWildernessBaseHeightAt(seed, SKI_CHALET_SHELF_X, SKI_CHALET_SHELF_Z) +
+    getMountainCliffRiseAt(seed, SKI_CHALET_SHELF_X, SKI_CHALET_SHELF_Z);
+  return Math.round(THREE.MathUtils.clamp(rawH, 195.0, 275.0) * 10) / 10;
+}
+
+/**
  * Deterministic alpine terrain elevation (meters) for the distant snow-capped mountain range.
  * - Blends continuously out of the wilderness foothill elevation (`evalWildernessBaseHeightAt`)
  *   at `r = MOUNTAIN_START_RADIUS` (7000 m) with zero seam or step.
  * - Shrinks smoothly to sea level near the East/West shorelines (`wz -> 55..105`).
  * - Carves a flat-floor railway canyon along the Silver Zephyr corridor (`x = -105`)
  *   up to `WEST_RAIL_TUNNEL_PORTAL_Z (-7130)`, then rises steeply over the tunnel arch.
+ * - Sculpts a smooth alpine shelf plateau beneath the Summit Ski Chalet & Upper Cable Car Station.
  */
 export function getMountainHeightAt(seed: number, wx: number, wz: number): number {
   const r = Math.hypot(wx, wz);
@@ -207,6 +229,22 @@ export function getMountainHeightAt(seed: number, wx: number, wz: number): numbe
     const northClose = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z + 1.0 - wz) / 10.5);
     const carveMask = Math.max(latKeep, northClose);
     totalH *= carveMask;
+  }
+
+  // Keep the Cable Car Ground Station apron immediately west of Sector 100 flat at valley floor
+  const dxBase = Math.abs(wx - SKI_CHALET_BASE_X);
+  const dzBase = Math.abs(wz - SKI_CHALET_BASE_Z);
+  if (dxBase < 30.0 && dzBase < 26.0) {
+    const bMask = Math.max(smoothstep01((dxBase - 16.0) / 14.0), smoothstep01((dzBase - 14.0) / 12.0));
+    totalH *= bMask;
+  }
+
+  // Smooth alpine shelf plateau directly beneath the Summit Ski Chalet & Upper Cable Car Station
+  const shelfDist = Math.hypot(wx - SKI_CHALET_SHELF_X, wz - SKI_CHALET_SHELF_Z);
+  if (shelfDist < SKI_CHALET_SHELF_BLEND_R) {
+    const shelfT = 1.0 - smoothstep01((shelfDist - SKI_CHALET_SHELF_FLAT_R) / (SKI_CHALET_SHELF_BLEND_R - SKI_CHALET_SHELF_FLAT_R));
+    const shelfTargetY = getSkiChaletTerraceY(seed) - 0.55;
+    totalH = THREE.MathUtils.lerp(totalH, shelfTargetY, shelfT);
   }
 
   return totalH;
@@ -371,9 +409,15 @@ export function createDistantMountainsSystem(
     7152,
     7185,
     7240,
-    7330,
-    7470,
-    7670,
+    7290,
+    7345,
+    7395,
+    7425,
+    7449,
+    7472,
+    7515,
+    7585,
+    7690,
     7940,
     8280,
     8680,
@@ -385,27 +429,28 @@ export function createDistantMountainsSystem(
   ];
 
   // Build angular samples from just south of East shoreline (-0.032 rad) around North to just south of West shoreline (PI + 0.032 rad),
-  // inserting extra fine angular resolution around the Silver Zephyr tunnel canyon so the V-cut fits the portal tightly.
+  // inserting extra fine angular resolution around the Silver Zephyr tunnel canyon and the western Alpine Ski Chalet corridor.
   const railTheta = Math.atan2(-WEST_RAIL_TUNNEL_PORTAL_Z, WEST_RAIL_X);
-  const railFineHalf = 0.026; // ±~185m around x = -105 at r = 7130
+  const railFineEast = 0.026; // +185m east of x = -105
+  const railFineWest = 0.048; // -340m west of x = -105 (covers cableway & ski chalet shelf cleanly)
   const thetas: number[] = [];
   const startTheta = -0.032;
   const endTheta = Math.PI + 0.032;
   const coarseStep = (endTheta - startTheta) / 148;
 
-  for (let t = startTheta; t < railTheta - railFineHalf - 1e-4; t += coarseStep) {
+  for (let t = startTheta; t < railTheta - railFineEast - 1e-4; t += coarseStep) {
     thetas.push(t);
   }
-  // Dense angular samples across the Silver Zephyr canyon & flanking rock cliffs (exact ±7.5m portal seam inside ±8.4m stone headwall)
+  // Dense angular samples across the Silver Zephyr canyon, flanking rock cliffs, and western cable car / chalet shelf
   const fineOffsetsM = [
-    -185, -145, -110, -82, -62, -46, -34, -24, -18, -12, -7.5, -3.5, 0, 3.5, 7.5, 12, 18, 24, 34,
-    46, 62, 82, 110, 145, 185,
+    -335, -285, -245, -210, -185, -165, -145, -125, -105, -82, -62, -46, -34, -24, -18, -12, -7.5,
+    -3.5, 0, 3.5, 7.5, 12, 18, 24, 34, 46, 62, 82, 110, 145, 185,
   ];
   for (let i = 0; i < fineOffsetsM.length; i++) {
     const dTheta = -fineOffsetsM[i] / Math.abs(WEST_RAIL_TUNNEL_PORTAL_Z);
     thetas.push(railTheta + dTheta);
   }
-  for (let t = railTheta + railFineHalf + coarseStep * 0.5; t <= endTheta + 1e-4; t += coarseStep) {
+  for (let t = railTheta + railFineWest + coarseStep * 0.5; t <= endTheta + 1e-4; t += coarseStep) {
     thetas.push(Math.min(endTheta, t));
   }
   thetas.sort((a, b) => a - b);

@@ -139,6 +139,7 @@ import {
   WestRailSystem,
   createWestRailSystem,
 } from './generators/westRailVehicle';
+import { CableCarRiderState } from './generators/skiChaletCableCar';
 
 interface PresetConfig {
   skyHex: number;
@@ -554,6 +555,29 @@ export class ExplorationEngine {
     originHotelName: '',
     destHotelName: '',
   };
+  private ridingCableCar: {
+    carIdx: number;
+    relAlong: number;
+    relLat: number;
+    lastYaw: number;
+  } | null = null;
+  private ridingCableCarScratch: CableCarRiderState = {
+    carIdx: 0,
+    floorX: 0,
+    floorY: 0,
+    floorZ: 0,
+    fwdX: 0,
+    fwdZ: -1,
+    sideX: 1,
+    sideZ: 0,
+    yaw: 0,
+    speed: 0,
+    doorOpen: 0,
+    inStation: null,
+    phaseLabel: 'Alpine Cable Car',
+    pitchRad: 0,
+    rollRad: 0,
+  };
   private appendCombinedTrainOccluders: DynamicTrainOccluderAppender = (
     cone,
     extrudeDist,
@@ -571,6 +595,9 @@ export class ExplorationEngine {
         ptr = this.drivingTrucks.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
         ptr = this.drivingCars.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
         ptr = this.city.appendDynamicEmpireOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+        ptr = this.city
+          .getSkiChaletSystem()
+          .appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
       }
     }
     return ptr;
@@ -631,6 +658,9 @@ export class ExplorationEngine {
       getBuffer,
       ptr
     );
+    ptr = this.city
+      .getSkiChaletSystem()
+      .appendDirectionalShadowOccluders(lightDir, extrudeDist, bias, cameraPos, getBuffer, ptr);
     return ptr;
   };
   private ridingTrain: {
@@ -1205,6 +1235,20 @@ export class ExplorationEngine {
 
   public tryToggleVehicleRide(): boolean {
     if (this.ridingAirship || this.ridingTrain || this.ridingStreetcar) return false;
+
+    if (this.ridingCableCar) {
+      const skiChaletSys = this.city.getSkiChaletSystem();
+      const exitOut = new THREE.Vector3();
+      const ex = skiChaletSys.getCarExitPosition(this.ridingCableCar.carIdx, exitOut);
+      if (!ex.ok) return false;
+      this.ridingCableCar = null;
+      this.ridePrompt = null;
+      this.velocity.set(0, 0, 0);
+      this.playerPos.copy(exitOut);
+      this.emitTelemetryNow();
+      return true;
+    }
+
     const colliders = this.city.getCollidersNear(this.playerPos.x, this.playerPos.z);
     const radius = 0.55;
 
@@ -1305,6 +1349,32 @@ export class ExplorationEngine {
     }
 
     const footY = this.playerPos.y - 1.72;
+    const skiChaletSys = this.city.getSkiChaletSystem();
+    const ccCand = skiChaletSys.findBoardableCarNear(
+      this.playerPos.x,
+      footY,
+      this.playerPos.z,
+      3.6
+    );
+    if (ccCand) {
+      this.ridingCableCar = {
+        carIdx: ccCand.carIdx,
+        relAlong: ccCand.relAlong,
+        relLat: Math.min(ccCand.relLat, 0.35),
+        lastYaw: ccCand.yaw,
+      };
+      this.ridePrompt = 'Alpine Cable Car at Station · Walk Out or Press E to Exit';
+      this.velocity.set(0, 0, 0);
+      skiChaletSys.computeRiderEyeWorld(
+        ccCand.carIdx,
+        this.ridingCableCar.relAlong,
+        this.ridingCableCar.relLat,
+        this.playerPos
+      );
+      this.emitTelemetryNow();
+      return true;
+    }
+
     const carCand = this.drivingCars.findBoardableCarNear(
       this.playerPos.x,
       this.playerPos.z,
@@ -1518,6 +1588,7 @@ export class ExplorationEngine {
       this.ridingTrain = null;
       this.ridingStreetcar = null;
       this.ridingWestRail = null;
+      this.ridingCableCar = null;
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridePrompt = null;
@@ -1620,6 +1691,7 @@ export class ExplorationEngine {
     this.ridingTrain = null;
     this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1650,6 +1722,7 @@ export class ExplorationEngine {
     this.ridingTrain = null;
     this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1667,7 +1740,8 @@ export class ExplorationEngine {
       this.velocity.set(0, 0, 0);
       this.ridingTrain = null;
       this.ridingStreetcar = null;
-    this.ridingWestRail = null;
+      this.ridingWestRail = null;
+      this.ridingCableCar = null;
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingAirship = false;
@@ -1687,7 +1761,8 @@ export class ExplorationEngine {
       this.velocity.set(0, 0, 0);
       this.ridingTrain = null;
       this.ridingStreetcar = null;
-    this.ridingWestRail = null;
+      this.ridingWestRail = null;
+      this.ridingCableCar = null;
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingAirship = false;
@@ -1710,6 +1785,7 @@ export class ExplorationEngine {
     this.ridingTrain = null;
     this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1725,12 +1801,19 @@ export class ExplorationEngine {
 
   /** Current eye position and view angles, for saving or sharing a location. */
   public getPlayerPose(): PlayerPose {
+    let x = this.playerPos.x;
     let y = this.playerPos.y;
+    let z = this.playerPos.z;
     if (this.ridingAirship) {
       // The airship drifts away; save the street below instead of mid-air.
-      y = this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, 0) + 1.72;
+      y = this.city.getGroundHeightAt(x, z, 0) + 1.72;
+    } else if (this.ridingCableCar) {
+      // Save the alpine base station concourse rather than mid-air on the cable.
+      x = -150.5;
+      z = -7001.5;
+      y = this.city.getGroundHeightAt(x, z, 0.9) + 1.72;
     }
-    return { x: this.playerPos.x, y, z: this.playerPos.z, yaw: this.yaw, pitch: this.pitch };
+    return { x, y, z, yaw: this.yaw, pitch: this.pitch };
   }
 
   /** Teleport to a previously saved pose (dismounting any vehicle). */
@@ -1746,6 +1829,7 @@ export class ExplorationEngine {
     this.ridingTrain = null;
     this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
@@ -1804,6 +1888,7 @@ export class ExplorationEngine {
     this.ridingTrain = null;
     this.ridingStreetcar = null;
     this.ridingWestRail = null;
+    this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = true;
@@ -2498,6 +2583,56 @@ export class ExplorationEngine {
     const radius = 0.55;
     const footY = this.playerPos.y - 1.72;
     const headY = this.playerPos.y + 0.12;
+
+    if (this.ridingCableCar) {
+      const skiChaletSys = this.city.getSkiChaletSystem();
+      if (!skiChaletSys.getCarRiderState(this.ridingCableCar.carIdx, this.ridingCableCarScratch)) {
+        this.ridingCableCar = null;
+        this.ridePrompt = null;
+      } else {
+        const cc = this.ridingCableCarScratch;
+        const velAlong = this.velocity.x * cc.fwdX + this.velocity.z * cc.fwdZ;
+        const velLat = this.velocity.x * cc.sideX + this.velocity.z * cc.sideZ;
+        const nextAlong = THREE.MathUtils.clamp(
+          this.ridingCableCar.relAlong + velAlong * delta,
+          -0.84,
+          0.84
+        );
+        const doorReady = cc.inStation !== null && cc.doorOpen > 0.45;
+        const inDoorOpening = doorReady && Math.abs(nextAlong) <= 0.62;
+        const nextLat = THREE.MathUtils.clamp(
+          this.ridingCableCar.relLat + velLat * delta,
+          -0.58,
+          inDoorOpening ? 1.55 : 0.58
+        );
+
+        if (inDoorOpening && nextLat > 1.02) {
+          const exitOut = new THREE.Vector3();
+          const ex = skiChaletSys.getCarExitPosition(this.ridingCableCar.carIdx, exitOut);
+          this.ridingCableCar = null;
+          this.ridePrompt = null;
+          this.velocity.set(0, 0, 0);
+          if (ex.ok) {
+            this.playerPos.copy(exitOut);
+          }
+          this.emitTelemetryNow();
+          return 0;
+        }
+
+        this.ridingCableCar.relAlong = nextAlong;
+        this.ridingCableCar.relLat = nextLat;
+        this.ridePrompt = doorReady
+          ? 'Alpine Cable Car at Station · Walk Out or Press E to Exit'
+          : null;
+        skiChaletSys.computeRiderEyeWorld(
+          this.ridingCableCar.carIdx,
+          nextAlong,
+          nextLat,
+          this.playerPos
+        );
+        return Math.hypot(this.velocity.x, this.velocity.z);
+      }
+    }
 
     if (this.ridingWestRail) {
       const wr = this.westRail.getCarPoseById(
@@ -4234,6 +4369,41 @@ export class ExplorationEngine {
       this.ridePrompt = null;
     }
 
+    // Alpine Aerial Cable Car walk-in boarding, exterior collision & E-prompt at Base and Summit Stations
+    if (!this.ridingTrain && !this.ridingStreetcar && !this.ridingWestRail && !this.ridingCableCar) {
+      const skiChaletSys = this.city.getSkiChaletSystem();
+      const boardCand = skiChaletSys.findBoardableCarNear(
+        this.playerPos.x,
+        footY,
+        this.playerPos.z,
+        3.4
+      );
+      if (boardCand && boardCand.distance <= 1.62) {
+        this.ridingCableCar = {
+          carIdx: boardCand.carIdx,
+          relAlong: boardCand.relAlong,
+          relLat: Math.min(boardCand.relLat, 0.42),
+          lastYaw: boardCand.yaw,
+        };
+        this.ridePrompt = 'Riding Alpine Cable Car · Walk Out or Press E at Station';
+        this.emitTelemetryNow();
+      } else {
+        if (boardCand && !this.ridePrompt) {
+          this.ridePrompt = 'Walk In or Press E to Board Alpine Cable Car';
+        }
+        const ccCol = skiChaletSys.resolveExteriorCarCollision(
+          this.playerPos.x,
+          footY,
+          this.playerPos.z,
+          radius
+        );
+        if (ccCol && !this.collidesXZ(ccCol.x, ccCol.z, radius, colliders, footY, headY)) {
+          this.playerPos.x = ccCol.x;
+          this.playerPos.z = ccCol.z;
+        }
+      }
+    }
+
     // Smooth elevation tracking for sidewalks, lobby floors, subway stairs, station platforms, hotel elevators, and crane hoist
     const hotelInfo = this.city.getHotelLocationInfo(
       this.playerPos.x,
@@ -4267,7 +4437,11 @@ export class ExplorationEngine {
     footY: number,
     headY: number
   ): boolean {
-    if (footY >= -0.6 && getMountainCliffRiseAt(this.seed, x, z) > 22.0) {
+    if (
+      footY >= -0.6 &&
+      getMountainCliffRiseAt(this.seed, x, z) > 22.0 &&
+      !this.city.getSkiChaletSystem().isOnWalkableMountainStructure(x, z)
+    ) {
       return true;
     }
     for (let i = 0; i < boxes.length; i++) {
@@ -4568,6 +4742,14 @@ export class ExplorationEngine {
       return obb;
     }
 
+    if (this.ridingCableCar) {
+      return this.city
+        .getSkiChaletSystem()
+        .getCarRainShelterObb(this.ridingCableCar.carIdx, obb)
+        ? obb
+        : null;
+    }
+
     if (this.ridingAirship) {
       return this.zeppelins.getFlagshipRainShelterObb(obb) ? obb : null;
     }
@@ -4582,8 +4764,19 @@ export class ExplorationEngine {
     const block = this.city.getBlockAt(this.playerPos.x, this.playerPos.z);
 
     let landmarkLabel = block ? block.name : addr.district;
+    const chaletLandmark = this.city
+      .getSkiChaletSystem()
+      .getLandmarkLabelAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+    if (chaletLandmark) {
+      landmarkLabel = chaletLandmark;
+    }
     if (this.ridingAirship) {
       landmarkLabel = this.airshipZoneLabel;
+    } else if (this.ridingCableCar) {
+      const ok = this.city
+        .getSkiChaletSystem()
+        .getCarRiderState(this.ridingCableCar.carIdx, this.ridingCableCarScratch);
+      landmarkLabel = ok ? this.ridingCableCarScratch.phaseLabel : 'Alpine Cable Car';
     } else if (this.ridingCar) {
       const st = this.drivingCars.getCarRiderStateById(
         this.ridingCar.carId,
@@ -5514,6 +5707,15 @@ export class ExplorationEngine {
     if (!insideHotel) {
       this.westRail.update(elapsed, this.playerPos, _frustum);
     }
+    const skiChaletSys = this.city.getSkiChaletSystem();
+    skiChaletSys.update(
+      delta,
+      elapsed,
+      this.playerPos,
+      _frustum,
+      !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4),
+      this.overcastAmount
+    );
     this.streetcars.getActiveVehicleObstacles(this.vehicleObstacleScratch);
     this.city.getNearbyParkedCarObstacles(
       this.playerPos.x,
@@ -5548,7 +5750,7 @@ export class ExplorationEngine {
     );
 
     // Lock player position, camera, frustum & flashlight to exact Frame-N vehicle bodyPivot.matrixWorld (zero 1-frame lag or relative cabin jitter!)
-    if (this.isExploring && (this.ridingCar || this.ridingTruck)) {
+    if (this.isExploring && (this.ridingCar || this.ridingTruck || this.ridingCableCar)) {
       let lockedVehicle = false;
       if (this.ridingCar) {
         const st = this.drivingCars.getCarRiderStateById(
@@ -5615,6 +5817,36 @@ export class ExplorationEngine {
           lockedVehicle = true;
         } else {
           this.ridingTruck = null;
+        }
+      } else if (this.ridingCableCar) {
+        if (skiChaletSys.getCarRiderState(this.ridingCableCar.carIdx, this.ridingCableCarScratch)) {
+          const cc = this.ridingCableCarScratch;
+          const deltaYaw = Math.atan2(
+            Math.sin(cc.yaw - this.ridingCableCar.lastYaw),
+            Math.cos(cc.yaw - this.ridingCableCar.lastYaw)
+          );
+          this.ridingCableCar.lastYaw = cc.yaw;
+          this.yaw += deltaYaw;
+          this.targetYaw += deltaYaw;
+          skiChaletSys.computeRiderEyeWorld(
+            this.ridingCableCar.carIdx,
+            this.ridingCableCar.relAlong,
+            this.ridingCableCar.relLat,
+            this.playerPos
+          );
+          this.camera.position.set(
+            this.playerPos.x + bobX * 0.4,
+            this.playerPos.y + bobY * 0.4,
+            this.playerPos.z
+          );
+          _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+          this.camera.quaternion.setFromEuler(_euler);
+          if (skiChaletSys.getCarTiltQuaternion(this.ridingCableCar.carIdx, _trainRollQuat)) {
+            this.camera.quaternion.premultiply(_trainRollQuat);
+          }
+          lockedVehicle = true;
+        } else {
+          this.ridingCableCar = null;
         }
       }
 
@@ -5935,6 +6167,7 @@ export class ExplorationEngine {
         Boolean(this.ridingCar) ||
         Boolean(this.ridingStreetcar) ||
         Boolean(this.ridingWestRail) ||
+        Boolean(this.ridingCableCar) ||
         Boolean(this.ridingTrain) ||
         Boolean(this.ridingTruck && this.ridingTruckScratch.isVan);
       this.audio.updateRainAmbience(this.rainIntensity, playerOpenAirFactor, rainSheltered);
@@ -6334,7 +6567,8 @@ export class ExplorationEngine {
             hasVisibleStreetcars ||
             hasVisibleWestRail ||
             hasVisibleTrucks ||
-            hasVisibleCars),
+            hasVisibleCars ||
+            this.city.getSkiChaletSystem().hasVisibleCars()),
         shadowTintHex: p.shadowTint,
         shadowOpacity: p.shadowOpacity * (1.0 - this.overcastAmount * 0.58),
         fogDensity,
