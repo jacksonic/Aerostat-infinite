@@ -450,18 +450,19 @@ export function createStorefrontGenerator(
           );
         }
 
-        // Ground-floor pierced rear alley wall (1.40m x 2.46m open back service doorway connecting shop interior <-> back alley!)
-        const rearDoorHalf = 0.70;
+        // Ground-floor pierced rear alley wall (1.60m x 2.46m open back service doorway connecting shop interior <-> back alley!)
+        const rearDoorHalf = 0.80;
         const rearDoorTopY = 2.62;
-        const rearPierW = innerW * 0.5 - rearDoorHalf; // 4.31
+        const rearPierW = innerW * 0.5 - rearDoorHalf; // 4.21
         pushBox(rearDoorHalf * 2, gfTopY - rearDoorTopY, wallT, sx, rearDoorTopY + (gfTopY - rearDoorTopY) * 0.5, rearWallMidZ, wallMat, 8);
         pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx, rearDoorTopY + (gfTopY - rearDoorTopY) * 0.5, rearWallMidZ, rearDoorHalf * 2, gfTopY - rearDoorTopY, wallT);
         for (const side of [-1, 1] as const) {
           const rpX = sx + side * (rearDoorHalf + rearPierW * 0.5);
           pushBox(rearPierW, gfH, wallT, rpX, alleyY + gfH * 0.5, rearWallMidZ, wallMat, 10);
           pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, rpX, alleyY + gfH * 0.5, rearWallMidZ, rearPierW, gfH, wallT);
+          // Flush with rearWallZ (halfZ = wallT * 0.5) so rear wall never overhangs into the fire escape stairs!
           colliders.push(
-            localBoxToWorldAABB(cx, cz, rotSteps, rpX, rearWallMidZ, rearPierW * 0.5 + 0.02, wallT * 0.5 + 0.06, gfTopY, 0)
+            localBoxToWorldAABB(cx, cz, rotSteps, rpX, rearWallMidZ, rearPierW * 0.5, wallT * 0.5, gfTopY, 0)
           );
         }
 
@@ -505,34 +506,34 @@ export function createStorefrontGenerator(
           localBoxToWorldAABB(cx, cz, rotSteps, sx, frontWallMidZ, innerW * 0.5 + 0.2, wallT * 0.5 + 0.08, bodyTopY + 0.3, aptSlabTopY - 0.1)
         );
 
-        // Upstairs Apartment pierced Rear Alley Wall (2 sash windows at sx - feDir*3.20 & sx + feDir*3.30 + open 1.16m fire escape door at feDoorX!)
+        // Upstairs Apartment pierced Rear Alley Wall (2 sash windows at sx - feDir*3.20 & sx + feDir*3.44 + open 1.56m fire escape door at feDoorX!)
         // Exact non-overlapping partition of [-5.01, +5.01] in feDir-signed coordinates:
         for (const [fOff, pw] of [
           [-4.465, 1.09], // outer non-FE pier [-5.01, -3.92]
-          [-1.255, 2.45], // mid pier between Win1 & FE door [-2.48, -0.03]
-          [1.855, 1.45],  // mid pier between FE door & Win2 [+1.13, +2.58]
-          [4.515, 0.99],  // outer FE pier [+4.02, +5.01]
+          [-1.355, 2.25], // mid pier between Win1 & FE door [-2.48, -0.23]
+          [2.025, 1.39],  // mid pier between FE door & Win2 [+1.33, +2.72]
+          [4.585, 0.85],  // outer FE pier [+4.16, +5.01]
         ] as const) {
           const px = sx + feDir * fOff;
           pushBox(pw, aptH, wallT, px, aptSlabTopY + aptH * 0.5, rearWallMidZ, wallMat, 8);
           pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, px, aptSlabTopY + aptH * 0.5, rearWallMidZ, pw, aptH, wallT);
         }
-        // Rear window spandrels & headers at feDir-offsets -3.20 & +3.30 (width 1.44 each)
-        for (const rwOff of [-3.20, 3.30] as const) {
+        // Rear window spandrels & headers at feDir-offsets -3.20 & +3.44 (width 1.44 each)
+        for (const rwOff of [-3.20, 3.44] as const) {
           const rwx = sx + feDir * rwOff;
           pushBox(1.44, spandrelH, wallT, rwx, aptSlabTopY + spandrelH * 0.5, rearWallMidZ, wallMat, 8);
           pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, rwx, aptSlabTopY + spandrelH * 0.5, rearWallMidZ, 1.44, spandrelH, wallT);
           pushBox(1.44, headerH, wallT, rwx, winTopY + headerH * 0.5, rearWallMidZ, wallMat, 8);
           pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, rwx, winTopY + headerH * 0.5, rearWallMidZ, 1.44, headerH, wallT);
         }
-        // Fire escape doorway header above y = aptDoorTopY ([-0.03, +1.13], w = 1.16)
+        // Fire escape doorway header above y = aptDoorTopY ([-0.23, +1.33], w = 1.56)
         const feDoorHeaderH = aptCeilY - aptDoorTopY;
-        pushBox(1.16, feDoorHeaderH, wallT, feDoorX, aptDoorTopY + feDoorHeaderH * 0.5, rearWallMidZ, wallMat, 8);
-        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, feDoorX, aptDoorTopY + feDoorHeaderH * 0.5, rearWallMidZ, 1.16, feDoorHeaderH, wallT);
-        // Upper rear wall colliders flanking the open 1.16m fire escape doorway ([-5.01, -0.03] and [+1.13, +5.01])
+        pushBox(1.56, feDoorHeaderH, wallT, feDoorX, aptDoorTopY + feDoorHeaderH * 0.5, rearWallMidZ, wallMat, 8);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, feDoorX, aptDoorTopY + feDoorHeaderH * 0.5, rearWallMidZ, 1.56, feDoorHeaderH, wallT);
+        // Upper rear wall colliders flush with doorway jambs & rearWallZ ([-5.01, -0.23] and [+1.33, +5.01] -> 1.56m wide open doorway!)
         colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sx - feDir * 2.52, rearWallMidZ, 2.49, wallT * 0.5 + 0.08, bodyTopY + 0.3, aptSlabTopY - 0.1),
-          localBoxToWorldAABB(cx, cz, rotSteps, sx + feDir * 3.07, rearWallMidZ, 1.94, wallT * 0.5 + 0.08, bodyTopY + 0.3, aptSlabTopY - 0.1)
+          localBoxToWorldAABB(cx, cz, rotSteps, sx - feDir * 2.62, rearWallMidZ, 2.39, wallT * 0.5, bodyTopY + 0.3, aptSlabTopY - 0.1),
+          localBoxToWorldAABB(cx, cz, rotSteps, sx + feDir * 3.17, rearWallMidZ, 1.84, wallT * 0.5, bodyTopY + 0.3, aptSlabTopY - 0.1)
         );
 
         // 2. Crown Cornice & Parapet Cap (overlaps main body slightly, distinct outer/inner dims -> zero coplanars)
@@ -898,7 +899,7 @@ export function createStorefrontGenerator(
         for (const colOff of [-3.2, 0.0, 3.2] as const) {
           addAptSashWindow(sx + colOff, frontWallMidZ, frontWallZ, outZ);
         }
-        for (const rwOff of [-3.20, 3.30] as const) {
+        for (const rwOff of [-3.20, 3.44] as const) {
           addAptSashWindow(sx + feDir * rwOff, rearWallMidZ, rearWallZ, inZ);
         }
 
@@ -910,12 +911,12 @@ export function createStorefrontGenerator(
         for (const sgn of [-1, 1] as const) {
           pushIntBox(0.04, aptLinerH, innerD - 0.08, sx + sgn * (shopW * 0.5 - wallT - 0.025), (aptFloorY + aptCeilY) * 0.5, row.zCenter, aptPlasterMat, 6);
         }
-        // Upstairs apartment open rear doorway frame & swung-open wood door leaf tucked along -feDir jamb
-        pushBox(0.08, aptDoorTopY - aptFloorY, wallT + 0.06, feDoorX - feDir * 0.56, (aptFloorY + aptDoorTopY) * 0.5, rearWallMidZ, mats.storefrontWoodDark, 3);
-        pushBox(0.08, aptDoorTopY - aptFloorY, wallT + 0.06, feDoorX + feDir * 0.56, (aptFloorY + aptDoorTopY) * 0.5, rearWallMidZ, mats.storefrontWoodDark, 3);
-        pushBox(1.24, 0.10, wallT + 0.06, feDoorX, aptDoorTopY + 0.03, rearWallMidZ, mats.storefrontWoodDark, 3);
-        pushBox(1.16, 0.03, wallT + 0.04, feDoorX, aptFloorY - 0.015, rearWallMidZ, mats.rustedIron, 2);
-        pushIntBox(0.06, 2.16, 0.96, feDoorX - feDir * 0.48, aptFloorY + 1.08, rearWallMidZ - inZ * 0.58, mats.mahoganyWood, 3, 0, feDir * inZ * 0.22, 0, true);
+        // Upstairs apartment open 1.56m rear doorway frame & swung-open wood door leaf tucked along -feDir jamb
+        pushBox(0.08, aptDoorTopY - aptFloorY, wallT + 0.06, feDoorX - feDir * 0.76, (aptFloorY + aptDoorTopY) * 0.5, rearWallMidZ, mats.storefrontWoodDark, 3);
+        pushBox(0.08, aptDoorTopY - aptFloorY, wallT + 0.06, feDoorX + feDir * 0.76, (aptFloorY + aptDoorTopY) * 0.5, rearWallMidZ, mats.storefrontWoodDark, 3);
+        pushBox(1.62, 0.10, wallT + 0.06, feDoorX, aptDoorTopY + 0.03, rearWallMidZ, mats.storefrontWoodDark, 3);
+        pushBox(1.56, 0.03, wallT + 0.04, feDoorX, aptFloorY - 0.015, rearWallMidZ, mats.rustedIron, 2);
+        pushIntBox(0.06, 2.16, 1.04, feDoorX - feDir * 0.68, aptFloorY + 1.08, rearWallMidZ - inZ * 0.60, mats.mahoganyWood, 3, 0, feDir * inZ * 0.22, 0, true);
 
         // Living Area (Street-facing half of apartment, near the 3 street windows)
         const rugMat = (shopHash & 1) === 0 ? aptRugBurgundyMat : aptRugOliveMat;
@@ -1033,7 +1034,7 @@ export function createStorefrontGenerator(
         pushBox(rearDoorHalf * 2 + 0.18, 0.10, wallT + 0.08, sx, rearDoorTopY + 0.03, rearWallMidZ, mats.rustedIron, 3);
         pushBox(rearDoorHalf * 2, 0.03, wallT + 0.06, sx, shopFloorY - 0.015, rearWallMidZ, mats.sootConcrete, 2);
         // Swung-open rusted iron rear service door tucked cleanly inside left jamb (leaves full walk-through!)
-        pushIntBox(0.07, 2.38, 1.12, sx - 0.62, shopFloorY + 1.19, rearWallMidZ - inZ * 0.64, mats.rustedIron, 4, 0, inZ * 0.22, 0, true);
+        pushIntBox(0.07, 2.38, 1.12, sx - 0.72, shopFloorY + 1.19, rearWallMidZ - inZ * 0.64, mats.rustedIron, 4, 0, inZ * 0.22, 0, true);
         const stepZ = rearWallZ + inZ * 0.30;
         if (!isNearMonoLeg(sx, stepZ, 2.0, 1.8)) {
           pushBox(1.52, 0.04, 0.56, sx, ALLEY_TOP_Y - 0.01, stepZ, mats.sootConcrete, 4);
@@ -1056,26 +1057,27 @@ export function createStorefrontGenerator(
         }
 
         // 5B. Walkable Back-Alley Wrought-Iron Fire Escape Balcony & Stairs (ALLEY_TOP_Y -> aptFloorY = 3.95!)
-        const feDepth = 1.08;
+        // 1.52m projection gives 1.46m clear collider-to-collider chute width (player diameter = 1.10m -> zero snagging!)
+        const feDepth = 1.52;
         const feOuterZ = rearWallZ + inZ * feDepth;
         const feMidZ = rearWallZ + inZ * (feDepth * 0.5);
-        const balX0 = sx - feDir * 0.20;
-        const balX1 = sx + feDir * 1.30;
-        const balW = 1.50;
+        const balX0 = sx - feDir * 0.45;
+        const balX1 = sx + feDir * 1.55;
+        const balW = 2.00;
         const balMidX = feDoorX; // (balX0 + balX1) * 0.5 = sx + feDir * 0.55
 
         // 2nd-floor iron balcony deck + diagonal steel wall brackets + wrought-iron safety railings
         pushBox(balW, 0.08, feDepth, balMidX, aptFloorY - 0.04, feMidZ, mats.rustedIron, 4);
         pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, balMidX, aptFloorY - 0.04, feMidZ, balW, 0.08, feDepth);
-        for (const bOff of [-0.58, 0.58] as const) {
-          pushBox(0.07, 0.07, 1.18, balMidX + bOff, aptFloorY - 0.46, feMidZ - inZ * 0.06, mats.rustedIron, 3, -inZ * 0.74);
+        for (const bOff of [-0.78, 0.78] as const) {
+          pushBox(0.07, 0.07, 1.56, balMidX + bOff, aptFloorY - 0.58, feMidZ - inZ * 0.06, mats.rustedIron, 3, -inZ * 0.74);
         }
         // Outer alley-facing balcony rail & balusters + closed -feDir end rail (open +feDir end meets top of stairs!)
-        const balRailZ = feOuterZ - inZ * 0.04;
+        const balRailZ = feOuterZ - inZ * 0.03;
         pushBox(balW + 0.04, 0.06, 0.06, balMidX, aptFloorY + 0.96, balRailZ, mats.rustedIron, 3);
         pushBox(balW + 0.04, 0.045, 0.045, balMidX, aptFloorY + 0.48, balRailZ, mats.rustedIron, 3);
-        for (let bi = 0; bi <= 4; bi++) {
-          const bxP = THREE.MathUtils.lerp(balX0 + feDir * 0.04, balX1 - feDir * 0.04, bi / 4);
+        for (let bi = 0; bi <= 5; bi++) {
+          const bxP = THREE.MathUtils.lerp(balX0 + feDir * 0.04, balX1 - feDir * 0.04, bi / 5);
           pushBox(0.045, 0.96, 0.045, bxP, aptFloorY + 0.48, balRailZ, mats.rustedIron, 2);
         }
         const balEndX = balX0 + feDir * 0.03;
@@ -1083,21 +1085,21 @@ export function createStorefrontGenerator(
         pushBox(0.045, 0.045, feDepth, balEndX, aptFloorY + 0.48, feMidZ, mats.rustedIron, 3);
         pushBox(0.045, 0.96, 0.045, balEndX, aptFloorY + 0.48, feMidZ, mats.rustedIron, 2);
         colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, balMidX, balRailZ, balW * 0.5 + 0.02, 0.07, aptFloorY + 1.35, aptFloorY - 0.1),
-          localBoxToWorldAABB(cx, cz, rotSteps, balEndX, feMidZ, 0.07, feDepth * 0.5, aptFloorY + 1.35, aptFloorY - 0.1)
+          localBoxToWorldAABB(cx, cz, rotSteps, balMidX, balRailZ, balW * 0.5 + 0.02, 0.03, aptFloorY + 1.35, aptFloorY - 0.1),
+          localBoxToWorldAABB(cx, cz, rotSteps, balEndX, feMidZ, 0.03, feDepth * 0.5, aptFloorY + 1.35, aptFloorY - 0.1)
         );
         shopFloors.push({
-          minX: Math.min(balX0, balX1) - 0.04,
-          maxX: Math.max(balX0, balX1) + 0.04,
-          minZ: Math.min(rearWallZ - inZ * 0.42, feOuterZ),
-          maxZ: Math.max(rearWallZ - inZ * 0.42, feOuterZ),
+          minX: Math.min(balX0, balX1) - 0.06,
+          maxX: Math.max(balX0, balX1) + 0.06,
+          minZ: Math.min(rearWallZ - inZ * 0.44, feOuterZ),
+          maxZ: Math.max(rearWallZ - inZ * 0.44, feOuterZ),
           y: aptFloorY,
         });
 
-        // Walkable inclined wrought-iron fire escape stair flight (xBot = sx + feDir*4.80 -> xTop = balX1 = sx + feDir*1.30)
+        // Walkable inclined wrought-iron fire escape stair flight (xBot = sx + feDir*4.95 -> xTop = balX1 = sx + feDir*1.55)
         const feTopX = balX1;
-        const feBotX = sx + feDir * 4.80;
-        const feRun = Math.abs(feBotX - feTopX); // 3.50m
+        const feBotX = sx + feDir * 4.95;
+        const feRun = Math.abs(feBotX - feTopX); // 3.40m
         const feRise = aptFloorY - ALLEY_TOP_Y; // 3.784m
         const feLen = Math.hypot(feRun, feRise);
         const feAng = Math.atan2(feRise, feRun);
@@ -1106,7 +1108,7 @@ export function createStorefrontGenerator(
         const feMidY = (ALLEY_TOP_Y + aptFloorY) * 0.5;
 
         // Twin inclined steel channel stringers (inner wall-side & outer alley-side) + shadow casters
-        for (const szOff of [0.08, feDepth - 0.06] as const) {
+        for (const szOff of [0.08, feDepth - 0.05] as const) {
           const sz = rearWallZ + inZ * szOff;
           pushBox(feLen, 0.16, 0.06, feMidX, feMidY - 0.08, sz, mats.rustedIron, 4, 0, 0, feRotZ);
           pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, feMidX, feMidY - 0.08, sz, feLen, 0.16, 0.06, 0, 0, feRotZ);
@@ -1133,8 +1135,8 @@ export function createStorefrontGenerator(
             pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, pxS, ALLEY_TOP_Y + legH * 0.5, balRailZ, 0.075, legH, 0.075);
           }
         }
-        // Outer stair handrail collider along upper 78% of flight (leaving bottom 0.78m entry wide open from end & alley side!)
-        const colBotX = feBotX - feDir * 0.78;
+        // Slim outer stair handrail collider along upper 66% of flight (leaving bottom 1.15m entry completely open from end & alley side!)
+        const colBotX = feBotX - feDir * 1.15;
         colliders.push(
           localBoxToWorldAABB(
             cx,
@@ -1143,7 +1145,7 @@ export function createStorefrontGenerator(
             (colBotX + feTopX) * 0.5,
             balRailZ,
             Math.abs(colBotX - feTopX) * 0.5,
-            0.06,
+            0.03,
             aptFloorY + 1.35,
             ALLEY_TOP_Y - 0.1
           )
@@ -1160,8 +1162,8 @@ export function createStorefrontGenerator(
         });
         // Register alley clearance zones so crates & oil drums never block back doors or fire escape stair feet!
         alleyClearZones.push(
-          { x: sx, z: rearWallZ + inZ * 0.95, padX: 1.45, padZ: 1.45 },
-          { x: feMidX, z: rearWallZ + inZ * 0.95, padX: feRun * 0.5 + 1.15, padZ: 1.45 }
+          { x: sx, z: rearWallZ + inZ * 1.10, padX: 1.55, padZ: 1.85 },
+          { x: feMidX, z: rearWallZ + inZ * 1.10, padX: feRun * 0.5 + 1.25, padZ: 1.85 }
         );
 
         // Outer corners of end-of-row storefront buildings
@@ -1294,8 +1296,8 @@ export function createStorefrontGenerator(
       const halfSpanX = absSin * 3.35 + absCos * 1.56;
       const halfSpanZ = absCos * 3.35 + absSin * 1.56;
       const tx = THREE.MathUtils.clamp(desiredX, -20.8 + halfSpanX, 20.8 - halfSpanX);
-      // Keep parked alley trucks strictly inside |z| <= 4.35 so back doors & fire escape stairs stay 100% clear!
-      const tz = THREE.MathUtils.clamp(desiredZ, -4.35 + halfSpanZ, 4.35 - halfSpanZ);
+      // Keep parked alley trucks strictly inside |z| <= 3.95 so widened 1.52m fire escape stairs & back doors stay clear!
+      const tz = THREE.MathUtils.clamp(desiredZ, -3.95 + halfSpanZ, 3.95 - halfSpanZ);
 
       if (overlapsDrivingBay(tx, tz, halfSpanX + 0.55, halfSpanZ + 0.45)) return false;
       if (isNearMonoLeg(tx, tz, halfSpanX + 1.65, halfSpanZ + 1.65)) return false;
