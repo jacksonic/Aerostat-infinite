@@ -23,6 +23,13 @@ import {
 } from './shared';
 import { paintGeometryVertexColor } from './streamlinerVan';
 import { bakeVintageCarGroup } from './vintageCar';
+import {
+  MAZE_PAD_MAX_DZ,
+  MAZE_PAD_MAX_X,
+  MAZE_PAD_MIN_DZ,
+  MAZE_PAD_MIN_X,
+  buildScrapCarMaze,
+} from './scrapCarMaze';
 
 /**
  * Sector 80 Salvage Barn, Wide Market Outbuildings, Broken Vintage Cars & Junk Bazaar
@@ -45,6 +52,10 @@ import { bakeVintageCarGroup } from './vintageCar';
  * - West Overflow Salvage Annex (x in [-166.0, -116.5], z in [-5633, -5567]):
  *   - Rustic entrance gate directly facing the Southbound West Platform, 52m wide open-sided
  *     carport shelter housing 4 more broken cars & an A-frame chain hoist, plus scrap mounds.
+ * - South-West Scrap Car Maze (x in [-173.0, -116.5], z in [-5568, -5496]):
+ *   - Large 9×11 walkable labyrinth of 2-to-3-car-high stacked vintage scrap cars immediately
+ *     south of the West Auto Wrecking Lot, with portal archways, overhead walk-under car
+ *     bridges, dead-end salvage alcoves, and a central timber derrick clearing.
  * - Animated breeze-fluttering multi-color dusty canvas pennant strings, festoon Edison
  *   string bulbs, rusted gooseneck barn lamps, pre-baked perspective-shadowed ConeLightData
  *   spotlights, watertight moonlight stencil shadow volumes, and drifting golden dust motes.
@@ -54,11 +65,11 @@ import { bakeVintageCarGroup } from './vintageCar';
 export const SALVAGE_CENTER_X = -105.0;
 export const SALVAGE_CENTER_Z = -5600.0;
 
-// Exclusion footprint used by zoneBlocks.ts so wilderness boulders/scrub stay outside the market yards, north homestead & east back lot
-export const SALVAGE_CLEAR_MIN_X = -172.0;
+// Exclusion footprint used by zoneBlocks.ts so wilderness boulders/scrub stay outside the market yards, north homestead, east back lot & scrap car maze
+export const SALVAGE_CLEAR_MIN_X = -176.0;
 export const SALVAGE_CLEAR_MAX_X = -16.0;
 export const SALVAGE_CLEAR_MIN_Z = -5680.0;
-export const SALVAGE_CLEAR_MAX_Z = -5550.0;
+export const SALVAGE_CLEAR_MAX_Z = -5490.0;
 
 const MAX_VISIBLE_DIST = 285.0;
 const MAX_SHADOW_DIST = 225.0;
@@ -873,6 +884,17 @@ export function createSalvageMarketSystem(
     '#eadbc0',
     '#cc7f3a',
     5
+  );
+  const mazePortalSignMat = createRusticSignMaterial(
+    mats,
+    regTex,
+    regMat,
+    'THE CAR STACKS · SCRAP MAZE',
+    'PILED WRECKS · PARTS DEEP INSIDE · ENTER AT OWN RISK',
+    '#3b231c',
+    '#efe0c4',
+    '#d98b3c',
+    6
   );
 
   const priceSignCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -4901,6 +4923,46 @@ export function createSalvageMarketSystem(
   }
 
   // =========================================================================
+  // 9D. CHUNK G: LARGE SCRAP CAR MAZE BESIDE WEST AUTO WRECKING LOT
+  //     (x in [-173.0, -116.5], dz in [+32.0, +104.0], 9×11 labyrinth of 2-3 high stacked cars!)
+  // =========================================================================
+  buildScrapCarMaze({
+    Z0: SALVAGE_CENTER_Z,
+    yardFloorY: YARD_FLOOR_Y,
+    seed,
+    dustyYardMat,
+    gravelFloorMat,
+    darkTimberMat,
+    agedWoodMat,
+    corrugatedTinMat,
+    rustedTinMat,
+    darkIronMat,
+    salvagePropMat,
+    crackedGlassMat,
+    mazePortalSignMat,
+    getPriceSignMat,
+    colliders,
+    skyObstacles,
+    rainShelters,
+    lightAnchors,
+    surfaceOccluders,
+    addWorldBox,
+    addWorldCyl,
+    addWorldAabbCollider,
+    addGooseneckLamp,
+    addShadowedMarketConeLight,
+    pushBoxShadow,
+    addPropBox,
+    addPropCyl,
+    addPropTorus,
+    addDetailedScrapHeap,
+    addDetailedEngineBlock,
+    addOilDrum,
+    buildBrokenVintageCar,
+    finalizeChunk,
+  });
+
+  // =========================================================================
   // 10. Crisscrossing Breezy Dusty Pennant Strings & Edison Festoon Lights
   // =========================================================================
   {
@@ -4934,6 +4996,9 @@ export function createSalvageMarketSystem(
     addPennantAndLightSpan(-122.0, 7.0, Z0 + 16.0, -143.0, 5.2, Z0 - 5.1, 1.35, true, true);
     addPennantAndLightSpan(-143.0, 5.2, Z0 - 25.0, -143.0, 5.2, Z0 + 0.0, 0.95, false, true);
     addPennantAndLightSpan(-143.0, 5.2, Z0 + 0.0, -143.0, 5.2, Z0 + 25.0, 0.95, false, true);
+    // Overhead pennant & warm bulb spans linking West Auto Wrecking Lot to the Scrap Car Maze Portal!
+    addPennantAndLightSpan(-122.0, 7.0, Z0 + 16.0, -131.35, 5.85, Z0 + 35.5, 1.10, true, true);
+    addPennantAndLightSpan(-143.0, 5.2, Z0 + 25.0, -136.25, 4.30, Z0 + 38.0, 0.85, true, true);
 
     // Bake rope & glowing festoon bulbs into minimal draw calls
     const festoonChunk = new THREE.Group();
@@ -5021,7 +5086,7 @@ export function createSalvageMarketSystem(
       shadowMesh: null,
       centerX: SALVAGE_CENTER_X,
       centerZ: SALVAGE_CENTER_Z,
-      radiusPad: 78.0,
+      radiusPad: 96.0,
     });
 
     // Attach dustTimeUniform to update closure via a small closure variable below
@@ -5047,7 +5112,7 @@ export function createSalvageMarketSystem(
     const pz = playerPos.z;
     const dx = px - SALVAGE_CENTER_X;
     const dz = pz - SALVAGE_CENTER_Z;
-    const nearRegion = visibleOnSurface && dx * dx + dz * dz < 460 * 460;
+    const nearRegion = visibleOnSurface && dx * dx + dz * dz < 540 * 540;
     nearRegionCached = nearRegion;
     group.visible = nearRegion;
     shadowVolumeGroup.visible = nearRegion;
@@ -5092,11 +5157,11 @@ export function createSalvageMarketSystem(
   };
 
   // =========================================================================
-  // 12. Walkable Ground Heights (Barn, Outbuildings, Two-Story House, Stairs & Back Lot)
+  // 12. Walkable Ground Heights (Barn, Outbuildings, Two-Story House, Stairs, Back Lot & Maze)
   // =========================================================================
   const getGroundHeightAt = (x: number, z: number, currentFootY: number): number | null => {
     if (currentFootY < -1.5 || currentFootY > 8.5) return null;
-    if (x < -166.5 || x > -19.5 || z < SALVAGE_CENTER_Z - 74.5 || z > SALVAGE_CENTER_Z + 46.5) {
+    if (x < -174.0 || x > -19.5 || z < SALVAGE_CENTER_Z - 74.5 || z > SALVAGE_CENTER_Z + 105.5) {
       return null;
     }
     const dz = z - SALVAGE_CENTER_Z;
@@ -5161,7 +5226,7 @@ export function createSalvageMarketSystem(
       return SHED_FLOOR_Y;
     }
 
-    // 4. Compacted dusty yard & homestead pads (strictly outside rail corridor x in [-115, -95])
+    // 4. Compacted dusty yard, homestead & scrap car maze pads (strictly outside rail corridor x in [-115, -95])
     if (x >= -94.8 && x <= -36.5 && dz >= -73.0 && dz <= 45.0) {
       return YARD_FLOOR_Y;
     }
@@ -5169,6 +5234,14 @@ export function createSalvageMarketSystem(
       return YARD_FLOOR_Y;
     }
     if (x >= -165.0 && x <= -116.5 && Math.abs(dz) <= 32.0) {
+      return YARD_FLOOR_Y;
+    }
+    if (
+      x >= MAZE_PAD_MIN_X &&
+      x <= MAZE_PAD_MAX_X &&
+      dz >= MAZE_PAD_MIN_DZ &&
+      dz <= MAZE_PAD_MAX_DZ
+    ) {
       return YARD_FLOOR_Y;
     }
 
