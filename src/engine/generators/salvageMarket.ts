@@ -2986,7 +2986,7 @@ export function createSalvageMarketSystem(
     }
     // Overhead heavy gate lintel & pitched corrugated roof cap
     addWorldBox(bake, tmpGeos, casters, occs, gateX, 5.85, Z0, 0.48, 0.44, 13.8, darkTimberMat, 6, true);
-    addWorldBox(bake, tmpGeos, casters, occs, gateX, 6.26, Z0, 1.35, 0.18, 14.2, rustedTinMat, 5, true);
+    addWorldBox(bake, tmpGeos, casters, occs, gateX, 6.16, Z0, 1.35, 0.18, 14.2, rustedTinMat, 5, true);
     // Double-sided hand-painted gate sign (facing West toward platform & East into yard!)
     for (const sgn of [-1, 1] as const) {
       const sg = new THREE.BoxGeometry(0.08, 1.25, 8.8);
@@ -3203,13 +3203,15 @@ export function createSalvageMarketSystem(
     const bayColsX = [-86.6, -77.2, -67.8, -58.4, -49.0, -40.4];
     const frontH = 5.35;
     const backH = 3.75;
+    const frontColH = frontH + 0.12 - 0.16 - SHED_FLOOR_Y; // stops flush beneath front eave header (zero coplanar!)
+    const backColH = backH + 0.12 - 0.14 - SHED_FLOOR_Y; // stops flush beneath back eave header (zero coplanar!)
     for (const cx of bayColsX) {
       // Front tall post + knee braces
-      addWorldBox(bake, tmpGeos, casters, occs, cx, SHED_FLOOR_Y + frontH * 0.5, sFrontZ + 0.35, 0.30, frontH, 0.30, darkTimberMat, 4, true);
+      addWorldBox(bake, tmpGeos, casters, occs, cx, SHED_FLOOR_Y + frontColH * 0.5, sFrontZ + 0.35, 0.30, frontColH, 0.30, darkTimberMat, 4, true);
       addWorldAabbCollider(cx, sFrontZ + 0.35, 0.24, 0.24, frontH + 0.2, 0);
       addWorldBox(bake, tmpGeos, casters, occs, cx, frontH - 0.55, sFrontZ - 0.55, 0.18, 0.18, 1.75, darkTimberMat, 3, true, 0.72, 0, 0);
       // Back post
-      addWorldBox(bake, tmpGeos, casters, occs, cx, SHED_FLOOR_Y + backH * 0.5, sBackZ + 0.35, 0.28, backH, 0.28, darkTimberMat, 4, true);
+      addWorldBox(bake, tmpGeos, casters, occs, cx, SHED_FLOOR_Y + backColH * 0.5, sBackZ + 0.35, 0.28, backColH, 0.28, darkTimberMat, 4, true);
       addWorldAabbCollider(cx, sBackZ + 0.35, 0.22, 0.22, backH + 0.2, 0);
       // Sloping rafter truss tying front post to back post
       const rLen = Math.hypot(sDepth, frontH - backH);
@@ -3221,10 +3223,10 @@ export function createSalvageMarketSystem(
     addWorldBox(bake, tmpGeos, casters, occs, sMidX, frontH + 0.12, sFrontZ + 0.35, sWidth + 0.6, 0.32, 0.30, darkTimberMat, 6, true);
     addWorldBox(bake, tmpGeos, casters, occs, sMidX, backH + 0.12, sBackZ + 0.35, sWidth + 0.6, 0.28, 0.28, darkTimberMat, 6, true);
 
-    // Wide pitched corrugated-tin & rusted-tin roof (overhanging front & back)
+    // Wide pitched corrugated-tin & rusted-tin roof (abutting cleanly at sMidX + 0.2 with zero coplanar overlap!)
     const roofSpan = Math.hypot(sDepth + 2.2, frontH - backH + 0.22);
     const roofTilt = Math.atan2(frontH - backH, sDepth);
-    addWorldBox(bake, tmpGeos, casters, occs, sMidX - 11.8, (frontH + backH) * 0.5 + 0.36, sMidZ, 24.4, 0.18, roofSpan, corrugatedTinMat, 8, true, -roofTilt, 0, 0);
+    addWorldBox(bake, tmpGeos, casters, occs, sMidX - 11.9, (frontH + backH) * 0.5 + 0.36, sMidZ, 24.2, 0.18, roofSpan, corrugatedTinMat, 8, true, -roofTilt, 0, 0);
     addWorldBox(bake, tmpGeos, casters, occs, sMidX + 12.2, (frontH + backH) * 0.5 + 0.36, sMidZ, 24.0, 0.18, roofSpan, rustedTinMat, 8, true, -roofTilt, 0, 0);
 
     // Rustic North back wall (alternating barn-red planks & corrugated tin patches with high vent gap!)
@@ -3424,12 +3426,14 @@ export function createSalvageMarketSystem(
     const bayColsX = [-86.6, -77.2, -67.8, -58.4, -49.0, -40.4];
     const frontH = 5.35;
     const backH = 3.75;
+    const frontColH = frontH + 0.12 - 0.16 - SHED_FLOOR_Y; // stops flush beneath front eave header (zero coplanar!)
+    const backColH = backH + 0.12 - 0.14 - SHED_FLOOR_Y; // stops flush beneath back eave header (zero coplanar!)
     for (const cx of bayColsX) {
-      addWorldBox(bake, tmpGeos, casters, occs, cx, SHED_FLOOR_Y + frontH * 0.5, sFrontZ - 0.35, 0.30, frontH, 0.30, darkTimberMat, 4, true);
+      addWorldBox(bake, tmpGeos, casters, occs, cx, SHED_FLOOR_Y + frontColH * 0.5, sFrontZ - 0.35, 0.30, frontColH, 0.30, darkTimberMat, 4, true);
       addWorldAabbCollider(cx, sFrontZ - 0.35, 0.24, 0.24, frontH + 0.2, 0);
       addWorldBox(bake, tmpGeos, casters, occs, cx, frontH - 0.55, sFrontZ + 0.55, 0.18, 0.18, 1.75, darkTimberMat, 3, true, -0.72, 0, 0);
 
-      addWorldBox(bake, tmpGeos, casters, occs, cx, SHED_FLOOR_Y + backH * 0.5, sBackZ - 0.35, 0.28, backH, 0.28, darkTimberMat, 4, true);
+      addWorldBox(bake, tmpGeos, casters, occs, cx, SHED_FLOOR_Y + backColH * 0.5, sBackZ - 0.35, 0.28, backColH, 0.28, darkTimberMat, 4, true);
       addWorldAabbCollider(cx, sBackZ - 0.35, 0.22, 0.22, backH + 0.2, 0);
 
       const rLen = Math.hypot(sDepth, frontH - backH);
@@ -3442,7 +3446,8 @@ export function createSalvageMarketSystem(
 
     const roofSpan = Math.hypot(sDepth + 2.2, frontH - backH + 0.22);
     const roofTilt = Math.atan2(frontH - backH, sDepth);
-    addWorldBox(bake, tmpGeos, casters, occs, sMidX - 11.8, (frontH + backH) * 0.5 + 0.36, sMidZ, 24.4, 0.18, roofSpan, rustedTinMat, 8, true, roofTilt, 0, 0);
+    // Abutting cleanly at sMidX + 0.2 with zero coplanar overlap!
+    addWorldBox(bake, tmpGeos, casters, occs, sMidX - 11.9, (frontH + backH) * 0.5 + 0.36, sMidZ, 24.2, 0.18, roofSpan, rustedTinMat, 8, true, roofTilt, 0, 0);
     addWorldBox(bake, tmpGeos, casters, occs, sMidX + 12.2, (frontH + backH) * 0.5 + 0.36, sMidZ, 24.0, 0.18, roofSpan, corrugatedTinMat, 8, true, roofTilt, 0, 0);
 
     // Patched south back wall & partial side windbreaks
@@ -3571,7 +3576,7 @@ export function createSalvageMarketSystem(
       addWorldAabbCollider(wGateX, gz, 0.32, 0.32, 5.8, 0);
     }
     addWorldBox(bake, tmpGeos, casters, occs, wGateX, 5.55, Z0, 0.44, 0.40, 12.2, darkTimberMat, 6, true);
-    addWorldBox(bake, tmpGeos, casters, occs, wGateX, 5.92, Z0, 1.20, 0.16, 12.6, rustedTinMat, 5, true);
+    addWorldBox(bake, tmpGeos, casters, occs, wGateX, 5.83, Z0, 1.20, 0.16, 12.6, rustedTinMat, 5, true);
     for (const sgn of [-1, 1] as const) {
       const wsg = new THREE.BoxGeometry(0.08, 1.18, 8.2);
       tmpGeos.push(wsg);
@@ -3591,15 +3596,17 @@ export function createSalvageMarketSystem(
     const cLenZ = 52.0;
     const cFrontH = 5.10;
     const cBackH = 3.65;
+    const cFrontColH = cFrontH + 0.12 - 0.15 - SHED_FLOOR_Y; // stops flush beneath front eave header (zero coplanar!)
+    const cBackColH = cBackH + 0.12 - 0.14 - SHED_FLOOR_Y; // stops flush beneath back eave header (zero coplanar!)
 
     addWorldBox(bake, tmpGeos, casters, occs, cMidX, SHED_FLOOR_Y * 0.5, Z0, 18.0, SHED_FLOOR_Y, cLenZ, gravelFloorMat, 10, false);
 
     const cColsZ = [-25.5, -15.3, -5.1, 5.1, 15.3, 25.5];
     for (const dz of cColsZ) {
       const wz = Z0 + dz;
-      addWorldBox(bake, tmpGeos, casters, occs, cFrontX - 0.35, SHED_FLOOR_Y + cFrontH * 0.5, wz, 0.30, cFrontH, 0.30, darkTimberMat, 4, true);
+      addWorldBox(bake, tmpGeos, casters, occs, cFrontX - 0.35, SHED_FLOOR_Y + cFrontColH * 0.5, wz, 0.30, cFrontColH, 0.30, darkTimberMat, 4, true);
       addWorldAabbCollider(cFrontX - 0.35, wz, 0.24, 0.24, cFrontH + 0.2, 0);
-      addWorldBox(bake, tmpGeos, casters, occs, cBackX + 0.35, SHED_FLOOR_Y + cBackH * 0.5, wz, 0.28, cBackH, 0.28, darkTimberMat, 4, true);
+      addWorldBox(bake, tmpGeos, casters, occs, cBackX + 0.35, SHED_FLOOR_Y + cBackColH * 0.5, wz, 0.28, cBackColH, 0.28, darkTimberMat, 4, true);
       addWorldAabbCollider(cBackX + 0.35, wz, 0.22, 0.22, cBackH + 0.2, 0);
 
       const rLen = Math.hypot(18.0, cFrontH - cBackH);
@@ -3612,8 +3619,9 @@ export function createSalvageMarketSystem(
 
     const wRoofSpan = Math.hypot(20.2, cFrontH - cBackH + 0.18);
     const wRoofTilt = Math.atan2(cFrontH - cBackH, 18.0);
-    addWorldBox(bake, tmpGeos, casters, occs, cMidX, (cFrontH + cBackH) * 0.5 + 0.36, Z0 - 13.0, wRoofSpan, 0.18, 26.6, corrugatedTinMat, 8, true, 0, 0, wRoofTilt);
-    addWorldBox(bake, tmpGeos, casters, occs, cMidX, (cFrontH + cBackH) * 0.5 + 0.36, Z0 + 13.0, wRoofSpan, 0.18, 26.6, rustedTinMat, 8, true, 0, 0, wRoofTilt);
+    // Abutting cleanly at Z0 with zero coplanar overlap!
+    addWorldBox(bake, tmpGeos, casters, occs, cMidX, (cFrontH + cBackH) * 0.5 + 0.36, Z0 - 13.15, wRoofSpan, 0.18, 26.3, corrugatedTinMat, 8, true, 0, 0, wRoofTilt);
+    addWorldBox(bake, tmpGeos, casters, occs, cMidX, (cFrontH + cBackH) * 0.5 + 0.36, Z0 + 13.15, wRoofSpan, 0.18, 26.3, rustedTinMat, 8, true, 0, 0, wRoofTilt);
 
     // Patched west rear wall
     addWorldBox(bake, tmpGeos, casters, occs, cBackX + 0.18, SHED_FLOOR_Y + 1.50, Z0, 0.22, 3.00, cLenZ - 0.4, barnRedMat, 6, true);
