@@ -1493,14 +1493,14 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     { z: 9.0, halfW: 3.84, yKeel: -1.76, yChine: 0.12, yShoulder: 2.44, yCrown: 2.52 },
     { z: 16.5, halfW: 3.84, yKeel: -1.68, yChine: 0.24, yShoulder: 2.44, yCrown: 2.52 },
     { z: 22.0, halfW: 3.8, yKeel: -1.42, yChine: 0.46, yShoulder: 2.44, yCrown: 2.52 },
-    { z: 25.2, halfW: 3.74, yKeel: -1.08, yChine: 0.78, yShoulder: 2.44, yCrown: 2.52 },
-    { z: 26.6, halfW: 3.68, yKeel: -0.84, yChine: 1.0, yShoulder: 2.46, yCrown: 2.62 },
-    { z: 28.0, halfW: 3.51, yKeel: -0.48, yChine: 1.28, yShoulder: 2.54, yCrown: 2.82 },
-    { z: 29.4, halfW: 3.2, yKeel: 0.02, yChine: 1.64, yShoulder: 2.72, yCrown: 3.06 },
-    { z: 30.8, halfW: 2.71, yKeel: 0.68, yChine: 2.1, yShoulder: 3.0, yCrown: 3.36 },
-    { z: 32.0, halfW: 2.04, yKeel: 1.48, yChine: 2.66, yShoulder: 3.34, yCrown: 3.66 },
-    { z: 32.85, halfW: 1.24, yKeel: 2.34, yChine: 3.16, yShoulder: 3.64, yCrown: 3.86 },
-    { z: 33.32, halfW: 0.14, yKeel: 3.22, yChine: 3.52, yShoulder: 3.82, yCrown: 3.96 }, // Smooth rounded nose tip!
+    { z: 25.2, halfW: 3.72, yKeel: -1.08, yChine: 0.78, yShoulder: 2.38, yCrown: 2.46 },
+    { z: 26.6, halfW: 3.64, yKeel: -0.84, yChine: 1.0, yShoulder: 2.44, yCrown: 2.52 },
+    { z: 28.0, halfW: 3.47, yKeel: -0.48, yChine: 1.28, yShoulder: 2.54, yCrown: 2.62 },
+    { z: 29.4, halfW: 3.16, yKeel: 0.02, yChine: 1.64, yShoulder: 2.68, yCrown: 2.76 },
+    { z: 30.8, halfW: 2.66, yKeel: 0.68, yChine: 2.1, yShoulder: 2.86, yCrown: 2.94 },
+    { z: 32.0, halfW: 1.98, yKeel: 1.48, yChine: 2.64, yShoulder: 3.04, yCrown: 3.1 },
+    { z: 32.72, halfW: 1.32, yKeel: 2.24, yChine: 2.94, yShoulder: 3.14, yCrown: 3.2 },
+    { z: 33.02, halfW: 0.88, yKeel: 2.68, yChine: 3.04, yShoulder: 3.16, yCrown: 3.22 }, // Tucks cleanly aft of nose tip!
   ];
   const lowerHullGeo = trackTmp(buildWatertightHullLoftGeometry(lowerHullStations, true));
   const lowerHullOccGeo = trackTmp(buildWatertightHullLoftGeometry(lowerHullStations, false));
@@ -1508,22 +1508,27 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   appendGeometryToRaw(extOccPos, extOccIdx, lowerHullOccGeo);
   appendGeometryToRaw(intOccPos, intOccIdx, lowerHullOccGeo);
 
-  // 2) Smooth elliptical lower bow loft (z: 25.20..33.32, y <= 5.34 strictly beneath cockpit floor)
-  //    Matches the cargo hold beam (3.74) at z=25.20 and the nose coaming bottom contour to the millimeter!
-  const bowZSamples = [25.2, 26.2, 27.3, 28.4, 29.5, 30.6, 31.6, 32.45, 33.0, 33.32];
+  // 2) Smooth elliptical lower bow loft (z: 25.20..33.32, strictly above dark lowerHull & below nose coaming y=3.95 at tip)
+  //    Forms the sole smooth rounded Duramold nose tip below y=3.95 so there are ZERO coplanar caps at z=33.32!
+  const bowZSamples = [25.2, 26.2, 27.3, 28.4, 29.5, 30.6, 31.6, 32.45, 33.02, 33.22, 33.32];
   const forwardBowStations: HullStation[] = bowZSamples.map((z) => {
     const t = Math.min(1, Math.max(0, (z - AERO_Z_ARC) / AERO_BOW_LEN));
-    const hw = Math.max(0.14, AERO_HULL_HALF_W * Math.sqrt(Math.max(0.001, 1 - t * t)));
-    const yBowTop = 5.2 - 1.25 * Math.pow(t, 2.2);
-    const yChine = 2.38 + (3.52 - 2.38) * Math.pow(t, 1.55);
-    const yKeel = 2.28 + (3.26 - 2.28) * Math.pow(t, 1.75);
+    const hw = Math.max(0.08, AERO_HULL_HALF_W * Math.sqrt(Math.max(0.0004, 1 - t * t)));
+    const yBowTop = 5.2 - 1.25 * Math.pow(t, 2.2); // 5.20 at z=25.20 -> 3.95 at z=33.32
+    const ySeam = 2.38 + 0.84 * Math.pow(Math.min(1, t / 0.963), 1.55); // Matches lowerHull shoulder seam (2.38..3.22)
+    const tipBlend = Math.max(0, (t - 0.963) / 0.037); // Smoothly rounds bottom of nose tip over z=33.02..33.32
+    const yChine = ySeam + tipBlend * 0.44;
+    const yKeel = ySeam - 0.14 + tipBlend * 0.47;
+    // Tuck yShoulder/yCrown strictly below yBowTop near the nose tip so the tip cap never z-fights with aeroNoseCoamingGeo
+    const topMargin = 0.04 * (1 - tipBlend);
+    const crownMargin = 0.14 * (1 - tipBlend) - 0.01 * tipBlend;
     return {
       z,
       halfW: hw,
       yKeel,
       yChine,
-      yShoulder: Math.max(yChine + 0.12, yBowTop + 0.04),
-      yCrown: Math.max(yChine + 0.18, yBowTop + 0.14),
+      yShoulder: Math.max(yChine + 0.08, yBowTop + topMargin - 0.07 * tipBlend),
+      yCrown: Math.max(yChine + 0.14, yBowTop + crownMargin),
     };
   });
   const forwardBowGeo = trackTmp(buildWatertightHullLoftGeometry(forwardBowStations, true));
@@ -1575,8 +1580,8 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
       addExtBox(wallThick, 1.28, aftBowSkirtLen, wx, 3.01, (21.2 + lowerWallEndZ) * 0.5, duramoldMat, 0, 0, 0, true, true);
     }
 
-    // Upper header above lower portholes (y: 4.82..5.30) — tucked cleanly inside lower-deck ceiling & aerodynamic belt!
-    addExtBox(wallThick, 0.48, fullLowerLen, wx, 5.06, fullLowerMidZ, duramoldMat, 0, 0, 0, true, true);
+    // Upper header above lower portholes (y: 4.82..5.21) — meets curved coaming bottom (y=5.20) cleanly with zero overlap!
+    addExtBox(wallThick, 0.39, fullLowerLen, wx, 5.015, fullLowerMidZ, duramoldMat, 0, 0, 0, true, true);
 
     // Wall piers between porthole cutouts (y: 3.62..4.88)
     let prevZ = -10.4;
