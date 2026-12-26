@@ -1820,7 +1820,12 @@ export function createCityGenerator(
           let showInterior = false;
           if (rec.kind === 'union') {
             showInterior = py >= -12.5 && distSq < 130 * 130;
-          } else if (rec.kind === 'storefront' || rec.kind === 'farm' || rec.kind === 'village') {
+          } else if (
+            rec.kind === 'storefront' ||
+            rec.kind === 'brownstone' ||
+            rec.kind === 'farm' ||
+            rec.kind === 'village'
+          ) {
             showInterior = surfaceVisible && py <= hiMaxY + 4.0 && distSq < 58 * 58;
           } else if (rec.kind === 'chrysler') {
             if (py >= -1.5 && py <= hiMaxY + 2.0 && distSq < 58 * 58) {

@@ -6337,6 +6337,12 @@ export class ExplorationEngine {
                   : 2500 + dyShaft * dyShaft * 16;
                 return horizSq + shaftPenalty;
               }
+              if (c.range <= 12.5) {
+                const dyRoom = c.origin.y - (py + 0.85);
+                const wrongFloorPenalty =
+                  c.origin.y < py - 0.55 ? 4000 : c.origin.y > py + 2.1 ? 2200 : 0;
+                return horizSq + dyRoom * dyRoom * 4.0 + wrongFloorPenalty;
+              }
               const dyCeil = c.origin.y - idealCeilY;
               const wrongDeckPenalty =
                 c.origin.y < py - 1.45 ? 4000 : c.origin.y > py + 4.85 ? 2200 : 0;
