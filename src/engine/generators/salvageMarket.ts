@@ -54,9 +54,9 @@ import { bakeVintageCarGroup } from './vintageCar';
 export const SALVAGE_CENTER_X = -105.0;
 export const SALVAGE_CENTER_Z = -5600.0;
 
-// Exclusion footprint used by zoneBlocks.ts so wilderness boulders/scrub stay outside the market yards & north homestead
+// Exclusion footprint used by zoneBlocks.ts so wilderness boulders/scrub stay outside the market yards, north homestead & east back lot
 export const SALVAGE_CLEAR_MIN_X = -172.0;
-export const SALVAGE_CLEAR_MAX_X = -34.0;
+export const SALVAGE_CLEAR_MAX_X = -16.0;
 export const SALVAGE_CLEAR_MIN_Z = -5680.0;
 export const SALVAGE_CLEAR_MAX_Z = -5550.0;
 
@@ -708,6 +708,59 @@ export function createSalvageMarketSystem(
       color: 0x162b30,
       roughness: 0.14,
       metalness: 0.25,
+      fog: true,
+    })
+  );
+
+  // E.T.'s broken spaceship materials (dark weathered bronze-gunmetal hull, organic ribs, sputtering amber-red glow)
+  const alienHullMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x43413d,
+      map: tinTex.map,
+      bumpMap: tinTex.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.54,
+      metalness: 0.68,
+      fog: true,
+    })
+  );
+  const alienRibMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2d2a27,
+      roughness: 0.48,
+      metalness: 0.78,
+      fog: true,
+    })
+  );
+  const alienCopperMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7d4c32,
+      roughness: 0.52,
+      metalness: 0.66,
+      fog: true,
+    })
+  );
+  const alienDomeGlassMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6b4534,
+      emissive: new THREE.Color(0x5a2310),
+      emissiveIntensity: 0.55,
+      roughness: 0.26,
+      metalness: 0.20,
+      transparent: true,
+      opacity: 0.78,
+      fog: true,
+    })
+  );
+  const alienGlowSteadyMat = makeFadedMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff6e2b,
+      fog: true,
+    })
+  );
+  const alienGlowSputterMat = makeFadedMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff8a3d,
       fog: true,
     })
   );
@@ -2137,6 +2190,157 @@ export function createSalvageMarketSystem(
     );
   };
 
+  /**
+   * Adds a bustling rustic flea-market trestle table with a faded draped cloth runner,
+   * stacked rummage crates underneath, and varied detailed antiques & curiosities on top.
+   */
+  const addFleaMarketTable = (
+    bakeGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    propGroup: THREE.Group,
+    propGeos: THREE.BufferGeometry[],
+    casters: StaticShadowCaster[],
+    occList: StaticOccluderRecord[],
+    wx: number,
+    baseY: number,
+    wz: number,
+    len: number,
+    yaw: number,
+    clothHex: number | null,
+    style: 'antiques' | 'books_luggage' | 'glass_kitchen' | 'auto_bricabrac' | 'radios_music'
+  ) => {
+    const tblW = 1.18;
+    const tblH = 0.84;
+    // Weathered plank table top & folding sawhorse/trestle legs
+    addWorldBox(bakeGroup, tmpGeos, casters, occList, wx, baseY + tblH, wz, len, 0.075, tblW, agedWoodMat, 4, true, 0, yaw, 0);
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    for (const end of [-1, 1] as const) {
+      const lx = end * (len * 0.41);
+      const px = wx + lx * cosY;
+      const pz = wz - lx * sinY;
+      addWorldBox(bakeGroup, tmpGeos, casters, occList, px, baseY + tblH * 0.5, pz, 0.12, tblH, tblW - 0.16, darkTimberMat, 3, true, 0, yaw, 0);
+    }
+
+    const tg = new THREE.Group();
+    tg.position.set(wx, baseY + tblH + 0.038, wz);
+    tg.rotation.y = yaw;
+
+    // Optional faded dusty cloth drape hanging over front/back edges (offset cleanly proud of tabletop!)
+    if (clothHex !== null) {
+      addPropBox(tg, propGeos, 0, 0.012, 0, len - 0.12, 0.024, tblW + 0.04, clothHex);
+      addPropBox(tg, propGeos, 0, -0.17, tblW * 0.5 + 0.022, len - 0.14, 0.36, 0.025, clothHex);
+      addPropBox(tg, propGeos, 0, -0.17, -(tblW * 0.5 + 0.022), len - 0.14, 0.36, 0.025, clothHex);
+    }
+
+    const yTop = clothHex !== null ? 0.024 : 0.0;
+    const slots = Math.max(4, Math.floor(len / 0.72));
+    for (let i = 0; i < slots; i++) {
+      const lx = -len * 0.44 + (i + 0.5) * ((len * 0.88) / slots);
+      const lz = ((i % 3) - 1) * 0.24;
+
+      if (style === 'radios_music') {
+        if (i % 3 === 0) {
+          // Antique brass-horn gramophone / phonograph!
+          addPropBox(tg, propGeos, lx, yTop + 0.11, lz, 0.34, 0.22, 0.34, 0x56311d, 0, 0.25, 0);
+          addPropCyl(tg, propGeos, lx, yTop + 0.23, lz, 0.13, 0.13, 0.02, 10, 0x1a1a1d);
+          addPropCyl(tg, propGeos, lx + 0.05, yTop + 0.42, lz - 0.04, 0.20, 0.035, 0.36, 10, COLOR_BRASS, -0.58, 0.35, 0.25);
+        } else if (i % 3 === 1) {
+          // 1930s cathedral wooden radio with glowing-amber dial bezel
+          addPropBox(tg, propGeos, lx, yTop + 0.18, lz, 0.32, 0.36, 0.24, 0x4b2919, 0, -0.22, 0);
+          addPropCyl(tg, propGeos, lx, yTop + 0.36, lz, 0.15, 0.15, 0.24, 10, 0x4b2919, Math.PI * 0.5, -0.22, 0);
+          addPropBox(tg, propGeos, lx, yTop + 0.15, lz + 0.125, 0.14, 0.09, 0.02, 0xd8bd86);
+        } else {
+          // Stack of vinyl/shellac record sleeves + brass trumpet/bugle
+          addPropBox(tg, propGeos, lx, yTop + 0.06, lz, 0.32, 0.12, 0.32, 0x7d6b52, 0, 0.18, 0);
+          addPropCyl(tg, propGeos, lx, yTop + 0.17, lz, 0.09, 0.025, 0.42, 8, COLOR_BRASS, 0.1, 0.4, Math.PI * 0.48);
+        }
+      } else if (style === 'books_luggage') {
+        if (i % 3 === 0) {
+          // Vintage leather suitcase with brass latches
+          addPropBox(tg, propGeos, lx, yTop + 0.12, lz, 0.52, 0.24, 0.36, 0x613a23, 0, 0.22, 0);
+          addPropBox(tg, propGeos, lx - 0.14, yTop + 0.14, lz + 0.185, 0.06, 0.06, 0.02, COLOR_BRASS);
+          addPropBox(tg, propGeos, lx + 0.14, yTop + 0.14, lz + 0.185, 0.06, 0.06, 0.02, COLOR_BRASS);
+        } else if (i % 3 === 1) {
+          // Messy stacked hardcover books in varied dusty bindings
+          const bookCols = [0x6e2b22, 0x2c474e, 0x7b6334, 0x48382c];
+          for (let b = 0; b < 4; b++) {
+            addPropBox(tg, propGeos, lx + (b - 1.5) * 0.015, yTop + 0.03 + b * 0.062, lz, 0.26, 0.056, 0.20, bookCols[b], 0, (b - 1.5) * 0.24, 0);
+          }
+        } else {
+          // Leaning gilded antique picture frame + brass oil lamp
+          addPropBox(tg, propGeos, lx, yTop + 0.24, lz - 0.06, 0.36, 0.44, 0.04, COLOR_BRASS, -0.26, 0.15, 0);
+          addPropBox(tg, propGeos, lx, yTop + 0.24, lz - 0.035, 0.28, 0.36, 0.02, 0x7d725e, -0.26, 0.15, 0);
+        }
+      } else if (style === 'glass_kitchen') {
+        if (i % 3 === 0) {
+          // Cluster of dusty green/amber/blue glass bottles & mason jars
+          addPropCyl(tg, propGeos, lx - 0.10, yTop + 0.14, lz, 0.05, 0.055, 0.28, 7, 0x3b6852);
+          addPropCyl(tg, propGeos, lx + 0.04, yTop + 0.11, lz + 0.08, 0.045, 0.05, 0.22, 7, 0x9b6428);
+          addPropCyl(tg, propGeos, lx + 0.12, yTop + 0.16, lz - 0.05, 0.052, 0.056, 0.32, 7, 0x3d5c72);
+        } else if (i % 3 === 1) {
+          // Stacked enamel bowls & copper teapot
+          addPropCyl(tg, propGeos, lx, yTop + 0.08, lz, 0.18, 0.13, 0.16, 10, 0xc9bca4);
+          addPropCyl(tg, propGeos, lx + 0.18, yTop + 0.12, -lz * 0.5, 0.11, 0.14, 0.22, 8, COLOR_COPPER);
+        } else {
+          // Ceramic stoneware crock / milk jug & brass candlestick
+          addPropCyl(tg, propGeos, lx, yTop + 0.18, lz, 0.12, 0.15, 0.36, 8, 0x9e8b70);
+          addPropCyl(tg, propGeos, lx, yTop + 0.38, lz, 0.08, 0.10, 0.08, 8, 0x5c3824);
+        }
+      } else if (style === 'auto_bricabrac') {
+        if (i % 3 === 0) {
+          // Chrome hubcaps & vintage enamel license plates / tin signs
+          addPropCyl(tg, propGeos, lx, yTop + 0.05, lz, 0.19, 0.20, 0.07, 10, COLOR_CHROME_TARNISHED, 0.12, 0.3, 0);
+          addPropBox(tg, propGeos, lx + 0.16, yTop + 0.12, -lz, 0.32, 0.18, 0.025, 0xb68632, -0.32, -0.2, 0);
+        } else if (i % 3 === 1) {
+          // Rusted open red toolbox overflowing with wrenches & brass gauges
+          addPropBox(tg, propGeos, lx, yTop + 0.11, lz, 0.44, 0.22, 0.24, 0x762d22, 0, 0.16, 0);
+          addPropCyl(tg, propGeos, lx + 0.05, yTop + 0.24, lz, 0.07, 0.07, 0.06, 8, COLOR_BRASS);
+        } else {
+          // Vintage oil cans + brass klaxon horn + coil spring
+          addPropCyl(tg, propGeos, lx - 0.10, yTop + 0.13, lz, 0.075, 0.075, 0.26, 8, 0x8e3b26);
+          addPropCyl(tg, propGeos, lx + 0.10, yTop + 0.12, lz + 0.05, 0.07, 0.07, 0.24, 8, 0x355849);
+          addPropTorus(tg, propGeos, lx + 0.06, yTop + 0.06, -lz, 0.12, 0.028, 5, 10, COLOR_RUST_MID, Math.PI * 0.5, 0, 0);
+        }
+      } else {
+        // Mixed antiques: mantel clock, brass lantern, wooden trinket chest & ceramic vase
+        if (i % 3 === 0) {
+          addPropBox(tg, propGeos, lx, yTop + 0.16, lz, 0.36, 0.32, 0.20, 0x52301d, 0, 0.12, 0);
+          addPropCyl(tg, propGeos, lx, yTop + 0.18, lz + 0.105, 0.09, 0.09, 0.02, 10, 0xe0d2b6, Math.PI * 0.5, 0, 0);
+        } else if (i % 3 === 1) {
+          addPropCyl(tg, propGeos, lx, yTop + 0.16, lz, 0.09, 0.11, 0.32, 8, COLOR_BRASS);
+          addPropBox(tg, propGeos, lx + 0.20, yTop + 0.09, -lz * 0.6, 0.28, 0.18, 0.22, 0x6e472b, 0, -0.3, 0);
+        } else {
+          addPropCyl(tg, propGeos, lx, yTop + 0.17, lz, 0.07, 0.12, 0.34, 8, 0x456266);
+          addPropBox(tg, propGeos, lx - 0.14, yTop + 0.06, lz + 0.14, 0.24, 0.12, 0.24, 0x8a6d48, 0, 0.28, 0);
+        }
+      }
+
+      // Rummage crates & cardboard boxes tucked beneath the table!
+      if (i % 2 === 0) {
+        addPropBox(
+          tg,
+          propGeos,
+          lx,
+          -tblH + 0.22,
+          (i % 4 === 0 ? 0.12 : -0.10),
+          0.54,
+          0.42,
+          0.48,
+          i % 4 === 0 ? COLOR_WOOD_SLAT : 0x8d724e,
+          0,
+          (i - 2) * 0.14,
+          0
+        );
+      }
+    }
+    propGroup.add(tg);
+
+    colliders.push(
+      localRotatedBoxToWorldOBB(wx, wz, yaw, 0, 0, len * 0.5 + 0.08, tblW * 0.5 + 0.08, baseY + 1.40, baseY - 0.1)
+    );
+  };
+
   /** Adds a heavy timber A-frame chain hoist with iron beam & suspended cast-iron engine block! */
   const addTimberEngineHoist = (
     bakeGroup: THREE.Group,
@@ -2454,9 +2658,11 @@ export function createSalvageMarketSystem(
     addWorldBox(bake, tmpGeos, casters, occs, bMidX, 0.07, Z0, 24.4, 0.14, 24.4, stonePlinthMat, 8, false);
     addWorldBox(bake, tmpGeos, casters, occs, bMidX, BARN_FLOOR_Y - 0.05, Z0, 24.0, 0.10, 24.0, agedWoodMat, 6, false);
 
-    // Gentle wooden threshold ramps into all 3 open barn doorways
+    // Gentle wooden threshold ramps into all 4 open barn doorways (West, East Back, North & South)
     // West main entrance ramp (x in [-65.6, -64.0], dz in [-3.5, +3.5])
     addWorldBox(bake, tmpGeos, casters, occs, -64.8, 0.085, Z0, 1.65, 0.08, 7.0, agedWoodMat, 4, false, 0, 0, 0.085);
+    // East back doorway ramp leading straight out to E.T.'s broken spaceship (x in [-40.0, -38.4], dz in [-2.1, +2.1])
+    addWorldBox(bake, tmpGeos, casters, occs, -39.2, 0.085, Z0, 1.65, 0.08, 4.2, agedWoodMat, 4, false, 0, 0, -0.085);
     // North & South passage ramps (x in [-56.2, -51.4], dz = ±12.8)
     addWorldBox(bake, tmpGeos, casters, occs, -53.8, 0.085, Z0 - 12.8, 4.8, 0.08, 1.65, agedWoodMat, 4, false, 0.085, 0, 0);
     addWorldBox(bake, tmpGeos, casters, occs, -53.8, 0.085, Z0 + 12.8, 4.8, 0.08, 1.65, agedWoodMat, 4, false, -0.085, 0, 0);
@@ -2489,8 +2695,14 @@ export function createSalvageMarketSystem(
       addWorldBox(bake, tmpGeos, casters, occs, bMinX - 0.40, 2.40, doorZ, 0.05, 0.18, 4.65, fadedTrimMat, 3, false, -0.88, 0, 0);
     }
 
-    // Barn East Back Wall (solid red timber + vertical cream corner battens)
-    addBarnWallSeg(bMaxX, BARN_FLOOR_Y + (eaveY - BARN_FLOOR_Y) * 0.5, Z0, wallT, eaveY - BARN_FLOOR_Y, 24.0);
+    // Barn East Back Wall with a 4.0m x 3.4m open back doorway (dz in [-2.0, +2.0]) leading straight out back!
+    addBarnWallSeg(bMaxX, BARN_FLOOR_Y + (eaveY - BARN_FLOOR_Y) * 0.5, Z0 - 7.0, wallT, eaveY - BARN_FLOOR_Y, 10.0);
+    addBarnWallSeg(bMaxX, BARN_FLOOR_Y + (eaveY - BARN_FLOOR_Y) * 0.5, Z0 + 7.0, wallT, eaveY - BARN_FLOOR_Y, 10.0);
+    addBarnWallSeg(bMaxX, 3.56 + (eaveY - 3.56) * 0.5, Z0, wallT, eaveY - 3.56, 4.0, false);
+    addWorldBox(bake, tmpGeos, casters, occs, bMaxX + 0.21, 1.86, Z0 - 2.05, 0.08, 3.42, 0.20, fadedTrimMat, 3, false);
+    addWorldBox(bake, tmpGeos, casters, occs, bMaxX + 0.21, 1.86, Z0 + 2.05, 0.08, 3.42, 0.20, fadedTrimMat, 3, false);
+    addWorldBox(bake, tmpGeos, casters, occs, bMaxX + 0.21, 3.62, Z0, 0.10, 0.22, 4.4, fadedTrimMat, 3, false);
+    addGooseneckLamp(bake, tmpGeos, bMaxX + 0.18, 3.85, Z0, 1, 0, true, 10, 16);
 
     // Barn North & South Side Walls with wide 4.8m x 3.8m walk-through doorways at x in [-56.2, -51.4]
     // Trimmed cleanly between inner faces of West (-63.82) & East (-40.18) walls for zero corner overlap!
@@ -2705,15 +2917,32 @@ export function createSalvageMarketSystem(
       BARN_FLOOR_Y + 1.88
     );
 
-    // Mechanic's workbench & spare engine pallet along the Barn's East rear bay
-    addMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -44.2, BARN_FLOOR_Y, Z0 - 2.0, 4.4, Math.PI * 0.5, 'engines');
+    // Mechanic's workbench & spare engine pallet along the Barn's East rear bay (clear of East back doorway!)
+    addMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -44.6, BARN_FLOOR_Y, Z0 - 4.0, 3.8, Math.PI * 0.5, 'engines');
     addDetailedEngineBlock(props, propGeos, -44.4, BARN_FLOOR_Y, Z0 + 4.8, 0.5, true);
     addOilDrum(props, propGeos, -43.5, BARN_FLOOR_Y, Z0 + 6.8, COLOR_RUST_MID, false, 0.4);
     addOilDrum(props, propGeos, -44.3, BARN_FLOOR_Y, Z0 + 7.5, 0x32463d, false, 1.2);
 
-    // Rustic Barn Parts Counter & Salvage Sales Booth (NW corner inside barn, x = -59.0, dz = -8.8)
-    addMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -59.4, BARN_FLOOR_Y, Z0 - 9.2, 4.8, 0, 'hardware');
-    addMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -59.4, BARN_FLOOR_Y, Z0 + 9.2, 4.8, 0, 'curios');
+    // Rustic Barn Parts Counters & Bustling Interior Flea Market Tables (14 tables total, wide walkable aisles!)
+    addMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -59.4, BARN_FLOOR_Y, Z0 - 9.4, 4.8, 0, 'hardware');
+    addMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -59.4, BARN_FLOOR_Y, Z0 + 9.4, 4.8, 0, 'curios');
+
+    // North flea-market browsing rows (radios/gramophones, glassware, books/suitcases, auto bric-a-brac, antiques)
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -60.4, BARN_FLOOR_Y, Z0 - 4.6, 3.8, 0.04, 0x7c342b, 'radios_music');
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -55.4, BARN_FLOOR_Y, Z0 - 5.0, 3.2, -0.05, 0x3c5d5c, 'glass_kitchen');
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -49.2, BARN_FLOOR_Y, Z0 - 4.6, 3.4, 0.05, null, 'auto_bricabrac');
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -49.4, BARN_FLOOR_Y, Z0 - 9.5, 4.2, 0.03, 0x9b793c, 'books_luggage');
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -43.6, BARN_FLOOR_Y, Z0 - 9.6, 4.4, -0.03, 0x5c4637, 'antiques');
+
+    // South flea-market browsing rows
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -60.4, BARN_FLOOR_Y, Z0 + 4.8, 3.8, -0.04, 0x354759, 'antiques');
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -55.4, BARN_FLOOR_Y, Z0 + 5.6, 3.0, 0.06, 0x8e6b43, 'books_luggage');
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -49.6, BARN_FLOOR_Y, Z0 + 9.5, 4.0, -0.04, 0x75352c, 'glass_kitchen');
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -43.6, BARN_FLOOR_Y, Z0 + 9.8, 4.2, 0.03, null, 'auto_bricabrac');
+
+    // East wall under-loft flea market stalls flanking the open back barn doorway (dz in [-2, +2])
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -41.5, BARN_FLOOR_Y, Z0 - 5.4, 4.2, Math.PI * 0.5, 0x455849, 'radios_music');
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -41.5, BARN_FLOOR_Y, Z0 + 5.6, 4.2, Math.PI * 0.5, 0x8a5b32, 'antiques');
 
     // West Front Barn Porch Props (flanking main rolling doorway)
     addOilDrum(props, propGeos, -65.4, YARD_FLOOR_Y, Z0 - 7.8, COLOR_RUST_DARK, false, 0.3);
@@ -4366,10 +4595,282 @@ export function createSalvageMarketSystem(
   }
 
   // =========================================================================
+  // 9C. CHUNK F: E.T.'S BROKEN SPACESHIP OUT BACK BEHIND THE SALVAGE BARN
+  //     Centered at x = -28.5, dz = 0.0 (directly visible through the open East Back Barn Door!)
+  // =========================================================================
+  let alienHatchLightAnchor: LightAnchor | null = null;
+  {
+    const bake = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const props = new THREE.Group();
+    const propGeos: THREE.BufferGeometry[] = [];
+    const cars = new THREE.Group();
+    const casters: StaticShadowCaster[] = [];
+    const occs: StaticOccluderRecord[] = [];
+    const Z0 = SALVAGE_CENTER_Z;
+
+    const shipX = -28.5;
+    const shipZ = Z0;
+
+    // Short gravel transition apron outside the East Yard edge (x in [-36.5, -34.8] -> zero coplanar with East Yard pad or rising terrain east of -35!)
+    addWorldBox(bake, tmpGeos, casters, occs, -35.65, 0.0, Z0, 1.7, 0.05, 8.0, gravelFloorMat, 6, false);
+
+    // Plowed-up dirt impact berm & scorched crater ring cradling the tilted spaceship belly (embeds deeply to y = -0.35 -> zero floating!)
+    const bermRng = mulberry32(821982);
+    for (let bi = 0; bi < 14; bi++) {
+      const ang = (bi / 14) * Math.PI * 2;
+      const dist = 3.8 + bermRng() * 1.4;
+      const bx = shipX + Math.cos(ang) * dist;
+      const bz = shipZ + Math.sin(ang) * dist;
+      const bh = 0.45 + bermRng() * 0.52;
+      addPropBox(
+        props,
+        propGeos,
+        bx,
+        bh * 0.32 - 0.12,
+        bz,
+        1.7 + bermRng() * 1.1,
+        bh + 0.35,
+        1.5 + bermRng() * 1.0,
+        bi % 3 === 0 ? 0x3b3128 : 0x564738,
+        (bermRng() - 0.5) * 0.25,
+        ang + bermRng() * 0.5,
+        (bermRng() - 0.5) * 0.25
+      );
+    }
+
+    // Tilted Broken E.T. Spaceship Assembly (iconic bulbous ribbed bell-dome, glowing red-orange waist chambers, bent crown spire!)
+    const shipRoot = new THREE.Group();
+    shipRoot.position.set(shipX, 2.72, shipZ);
+    shipRoot.rotation.order = 'YXZ';
+    shipRoot.rotation.set(0.15, 0.26, -0.28); // crashed & listing heavily into the back dirt!
+
+    const addShipMesh = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+      tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      if (rx || ry || rz) {
+        m.rotation.order = 'YXZ';
+        m.rotation.set(rx, ry, rz);
+      }
+      m.receiveShadow = true;
+      shipRoot.add(m);
+    };
+
+    // 1. Lower scalloped inverted engine belly dome & cracked sputtering central thruster ring
+    const lowerBellyGeo = new THREE.SphereGeometry(4.15, 18, 10, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.44);
+    lowerBellyGeo.scale(1.0, 0.68, 1.0);
+    addShipMesh(lowerBellyGeo, alienHullMat, 0, 0.0, 0);
+    addShipMesh(new THREE.CylinderGeometry(1.75, 1.35, 0.62, 16), alienRibMat, 0, -2.55, 0);
+    addShipMesh(new THREE.CylinderGeometry(1.22, 1.10, 0.22, 14), alienGlowSputterMat, 0, -2.84, 0);
+    addShipMesh(new THREE.TorusGeometry(2.65, 0.16, 6, 18), alienCopperMat, 0, -1.78, 0, Math.PI * 0.5, 0, 0);
+
+    // 2. Main equatorial bulbous waist drum & twin stepped heavy bronze bumper rings
+    addShipMesh(new THREE.CylinderGeometry(4.48, 4.32, 1.48, 20), alienHullMat, 0, 0.62, 0);
+    addShipMesh(new THREE.TorusGeometry(4.46, 0.22, 7, 22), alienRibMat, 0, -0.06, 0, Math.PI * 0.5, 0, 0);
+    addShipMesh(new THREE.TorusGeometry(4.56, 0.24, 7, 22), alienRibMat, 0, 1.32, 0, Math.PI * 0.5, 0, 0);
+    addShipMesh(new THREE.TorusGeometry(4.12, 0.14, 6, 20), alienCopperMat, 0, 1.76, 0, Math.PI * 0.5, 0, 0);
+
+    // 3. 16 Iconic Arched Organic Hull Ribs & Recessed Glowing / Shattered Red-Orange Porthole Chambers!
+    const ribCount = 16;
+    for (let ri = 0; ri < ribCount; ri++) {
+      const a = (ri / ribCount) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      // Skip 1 rib on the barn-facing broken tear bay (ri === 8 -> -X side) so snapped hull cavity shows!
+      if (ri !== 8) {
+        // Vertical outer buttress rib sweeping from lower belly up over the waist
+        addShipMesh(
+          new THREE.BoxGeometry(0.32, 2.75, 0.58),
+          alienRibMat,
+          ca * 4.46,
+          0.36,
+          sa * 4.46,
+          0,
+          -a,
+          0.14
+        );
+        // Upper curved conservatory rib hugging the upper dome
+        addShipMesh(
+          new THREE.BoxGeometry(0.24, 2.55, 0.42),
+          alienRibMat,
+          ca * 3.32,
+          2.68,
+          sa * 3.32,
+          0,
+          -a,
+          0.46
+        );
+      }
+
+      // Recessed equatorial chamber porthole between ribs (skip boarding hatch slot ri === 7)
+      if (ri !== 7) {
+        const pa = a + Math.PI / ribCount;
+        const pca = Math.cos(pa);
+        const psa = Math.sin(pa);
+        const isDeadOrSmashed = ri === 2 || ri === 5 || ri === 8 || ri === 11 || ri === 14;
+        const isSputtering = ri === 3 || ri === 6 || ri === 9 || ri === 12;
+        const portMat = isDeadOrSmashed
+          ? darkIronMat
+          : isSputtering
+            ? alienGlowSputterMat
+            : alienGlowSteadyMat;
+
+        // Ornate recessed bronze porthole frame bezel + glowing amber-red chamber window
+        addShipMesh(
+          new THREE.CylinderGeometry(0.46, 0.46, 0.24, 10),
+          alienCopperMat,
+          pca * 4.44,
+          0.62,
+          psa * 4.44,
+          0,
+          -pa,
+          Math.PI * 0.5
+        );
+        addShipMesh(
+          new THREE.CylinderGeometry(0.34, 0.34, 0.28, 10),
+          portMat,
+          pca * 4.47,
+          0.62,
+          psa * 4.47,
+          0,
+          -pa,
+          Math.PI * 0.5
+        );
+      }
+    }
+
+    // 4. Torn-Open Hull Breach on the -X Side exposing sputtering copper coils & snapped wires!
+    addShipMesh(new THREE.BoxGeometry(0.85, 1.35, 1.65), darkIronMat, -4.18, 0.62, -0.45, 0, 0.12, 0);
+    addShipMesh(new THREE.TorusGeometry(0.36, 0.08, 6, 12), alienCopperMat, -4.40, 0.72, -0.55, 0, Math.PI * 0.5, 0.3);
+    addShipMesh(new THREE.CylinderGeometry(0.14, 0.14, 0.95, 8), alienGlowSputterMat, -4.34, 0.56, -0.25, 0.4, 0, 0.6);
+    addShipMesh(new THREE.BoxGeometry(0.12, 0.95, 1.15), rustedTinMat, -4.58, 0.42, -1.10, 0.15, 0.48, 0.22); // junkyard tin patch!
+
+    // 5. Iconic Upper Bulbous Greenhouse / Conservatory Dome & Crooked Bent Crown Spire!
+    const upperDomeGeo = new THREE.SphereGeometry(4.02, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    upperDomeGeo.scale(1.0, 0.76, 1.0);
+    addShipMesh(upperDomeGeo, alienDomeGlassMat, 0, 1.48, 0);
+    // Upper bronze collar & stepped observatory lantern cap
+    addShipMesh(new THREE.CylinderGeometry(1.92, 2.38, 0.74, 16), alienHullMat, 0, 4.22, 0);
+    addShipMesh(new THREE.CylinderGeometry(1.52, 1.72, 0.58, 14), alienGlowSteadyMat, 0, 4.78, 0);
+    addShipMesh(new THREE.CylinderGeometry(0.92, 1.66, 0.64, 16), alienRibMat, 0, 5.26, 0);
+    // Bent top sensor spire mast (kinked from the crash!)
+    addShipMesh(new THREE.CylinderGeometry(0.12, 0.34, 2.35, 10), alienRibMat, 0.38, 6.45, -0.18, -0.18, 0, -0.42);
+    addShipMesh(new THREE.TorusGeometry(0.54, 0.07, 6, 12), alienCopperMat, 0.58, 6.95, -0.28, Math.PI * 0.5 - 0.18, 0, -0.42);
+    addShipMesh(new THREE.SphereGeometry(0.22, 8, 6), alienGlowSputterMat, 0.82, 7.48, -0.40);
+
+    // 6. Open Recessed Boarding Hatch & Bent Lowered Gangplank Ramp facing the Barn (-X)!
+    addShipMesh(new THREE.BoxGeometry(0.92, 1.95, 1.55), darkIronMat, -4.10, 0.35, 0.85, 0, -0.2, 0);
+    addShipMesh(new THREE.BoxGeometry(0.32, 1.55, 1.18), alienGlowSteadyMat, -3.72, 0.42, 0.85, 0, -0.2, 0);
+    // Bent ridged alien boarding ramp lowered awkwardly toward the ground
+    addShipMesh(new THREE.BoxGeometry(3.85, 0.18, 1.38), alienRibMat, -5.85, -1.25, 1.18, 0.08, -0.2, 0.44);
+    for (let rs = 0; rs < 6; rs++) {
+      addShipMesh(
+        new THREE.BoxGeometry(0.16, 0.08, 1.32),
+        alienCopperMat,
+        -4.55 - rs * 0.52,
+        -0.60 - rs * 0.25,
+        0.92 + rs * 0.10,
+        0.08,
+        -0.2,
+        0.44
+      );
+    }
+
+    // 7. Two Extended Buckled Landing Struts & Footpads (3rd strut snapped off and lies in the dirt!)
+    for (const [legAng, buckle] of [
+      [-0.75, 0.18],
+      [1.85, -0.22],
+    ] as const) {
+      const lx = Math.cos(legAng) * 3.85;
+      const lz = Math.sin(legAng) * 3.85;
+      addShipMesh(new THREE.CylinderGeometry(0.20, 0.16, 3.15, 8), alienRibMat, lx, -1.55, lz, buckle, -legAng, 0.32);
+      addShipMesh(new THREE.CylinderGeometry(0.76, 0.86, 0.24, 10), alienHullMat, lx * 1.18, -2.95, lz * 1.18, 0, 0, 0.15);
+    }
+
+    bake.add(shipRoot);
+
+    // 8. Ground Debris Around the Crash: Snapped Landing Leg, Broken Rib Fin, Timber Salvage Props & Price Sign!
+    // Snapped 3rd landing leg + footpad lying broken in the dust on the North-West side
+    addPropCyl(props, propGeos, shipX - 4.4, 0.20, shipZ - 3.6, 0.18, 0.15, 2.75, 8, 0x2d2a27, Math.PI * 0.5 - 0.1, 0.85, 0.12);
+    addPropCyl(props, propGeos, shipX - 5.5, 0.16, shipZ - 4.5, 0.72, 0.80, 0.24, 10, 0x43413d, 0.22, 0.3, 0.18);
+    // Detached curved alien hull rib & scorched bronze plates lying in the dirt
+    addPropBox(props, propGeos, shipX - 2.2, 0.22, shipZ + 5.1, 2.45, 0.28, 0.52, 0x2d2a27, 0.15, 0.62, 0.12);
+    addPropBox(props, propGeos, shipX + 4.8, 0.14, shipZ + 3.4, 1.55, 0.12, 1.15, COLOR_COPPER, 0.08, -0.45, 0.24);
+    // Wooden salvage crates & rough timber brace struts wedged beneath the leaning rim & bent ramp!
+    addWorldBox(bake, tmpGeos, casters, occs, shipX - 6.8, 0.44, shipZ + 1.45, 1.05, 0.88, 1.05, agedWoodMat, 3, true, 0, 0.18, 0);
+    addWorldBox(bake, tmpGeos, casters, occs, shipX + 3.2, 1.35, shipZ - 2.6, 0.22, 2.85, 0.22, darkTimberMat, 3, true, 0.22, 0, 0.42);
+    addWorldBox(bake, tmpGeos, casters, occs, shipX + 3.5, 1.15, shipZ + 2.2, 0.22, 2.45, 0.22, darkTimberMat, 3, true, -0.18, 0, 0.38);
+
+    // Hand-painted rustic junkyard price stake pitched right in front of E.T.'s broken ramp!
+    const etSignX = shipX - 6.6;
+    const etSignZ = shipZ - 1.35;
+    addWorldBox(bake, tmpGeos, casters, occs, etSignX, 0.65, etSignZ, 0.09, 1.30, 0.09, agedWoodMat, 3, true, 0, 0.3, -0.06);
+    const etBoardGeo = new THREE.BoxGeometry(1.18, 0.56, 0.05);
+    tmpGeos.push(etBoardGeo);
+    const etBoard = new THREE.Mesh(etBoardGeo, getPriceSignMat('$450 AS-IS|STRANGE TANK'));
+    etBoard.position.set(etSignX, 1.32, etSignZ);
+    etBoard.rotation.order = 'YXZ';
+    etBoard.rotation.set(-0.08, -Math.PI * 0.45, 0.04);
+    etBoard.receiveShadow = true;
+    bake.add(etBoard);
+
+    // Watertight Moonlight Shadow Casters for the tilted bulbous hull, dome & bent spire + collider!
+    pushBoxShadow(casters, occs, shipX, 2.85, shipZ, 8.2, 4.4, 8.2, 0.15, 0.26, -0.28);
+    pushBoxShadow(casters, occs, shipX + 0.65, 6.25, shipZ - 0.35, 5.2, 3.2, 5.2, 0.15, 0.26, -0.28);
+    pushBoxShadow(casters, occs, shipX + 1.85, 8.85, shipZ - 0.95, 0.75, 2.6, 0.75, -0.05, 0.26, -0.58);
+    addWorldAabbCollider(shipX, shipZ, 4.65, 4.65, 9.5, -0.3);
+    addWorldAabbCollider(shipX - 6.8, shipZ + 1.45, 0.62, 0.62, 1.0, 0);
+    skyObstacles.push({
+      minX: shipX - 5.5,
+      maxX: shipX + 5.5,
+      minZ: shipZ - 5.5,
+      maxZ: shipZ + 5.5,
+      minY: 0,
+      maxY: 11.2,
+    });
+
+    // Warm eerie amber-red pre-baked shadowed spotlight spilling out of E.T.'s open hatch onto the bent ramp & dirt!
+    addShadowedMarketConeLight(
+      occs,
+      bake,
+      tmpGeos,
+      shipX - 4.4,
+      3.55,
+      shipZ + 0.85,
+      -0.68,
+      -0.72,
+      0.14,
+      26,
+      58,
+      14.5,
+      0xff7c38,
+      0.48,
+      0.0
+    );
+
+    alienHatchLightAnchor = {
+      worldPos: new THREE.Vector3(shipX - 4.8, 2.65, shipZ + 0.65),
+      color: 0xff7632,
+      baseIntensity: 14,
+      distance: 22,
+      decay: 1.5,
+      phase: 1.3,
+      isUnderground: false,
+    };
+    lightAnchors.push(alienHatchLightAnchor);
+
+    finalizeChunk('BrokenETSpaceshipOutBack', bake, tmpGeos, props, propGeos, cars, casters, shipX, shipZ, 18.0);
+  }
+
+  // =========================================================================
   // 10. Crisscrossing Breezy Dusty Pennant Strings & Edison Festoon Lights
   // =========================================================================
   {
     const Z0 = SALVAGE_CENTER_Z;
+    // Cozy interior flea-market Edison string lights & mini pennants hanging beneath the Barn rafters!
+    addPennantAndLightSpan(-63.4, 5.15, Z0 - 5.2, -47.0, 5.15, Z0 - 5.2, 0.55, true, true);
+    addPennantAndLightSpan(-63.4, 5.15, Z0 + 5.2, -47.0, 5.15, Z0 + 5.2, 0.55, true, true);
     // East Courtyard crisscrossing pennants & warm Edison string lights!
     addPennantAndLightSpan(-92.6, 5.9, Z0 - 5.2, -89.5, 7.2, Z0 - 19.5, 0.85, true, true);
     addPennantAndLightSpan(-92.6, 5.9, Z0 + 5.2, -89.5, 7.2, Z0 + 19.5, 0.85, true, true);
@@ -4494,7 +4995,7 @@ export function createSalvageMarketSystem(
   }
 
   // =========================================================================
-  // 11. Runtime Update (Fog-Distance Culling + Pennant Wind & Dust Animation)
+  // 11. Runtime Update (Fog-Distance Culling + Pennant, Windmill & Broken Ship Glow)
   // =========================================================================
   let nearRegionCached = false;
   const syncDustTime = (group.userData as { syncDustTime?: (t: number) => void }).syncDustTime;
@@ -4517,6 +5018,18 @@ export function createSalvageMarketSystem(
 
     pennantTimeUniform.value = elapsed;
     if (syncDustTime) syncDustTime(elapsed);
+
+    // Subtle sputtering damaged-circuit pulse on E.T.'s broken spaceship portholes & hatch light
+    const rawFlicker =
+      0.58 +
+      0.24 * Math.sin(elapsed * 2.1) +
+      0.18 * Math.sin(elapsed * 13.7) * Math.max(0, Math.sin(elapsed * 1.9));
+    const sputter = THREE.MathUtils.clamp(rawFlicker, 0.14, 1.0);
+    alienGlowSputterMat.color.setRGB(1.0 * sputter, 0.46 * sputter, 0.16 * sputter);
+    alienDomeGlassMat.emissiveIntensity = 0.34 + 0.28 * sputter;
+    if (alienHatchLightAnchor) {
+      alienHatchLightAnchor.baseIntensity = 9.0 + 6.5 * sputter;
+    }
 
     if (windmillRotorGroup) {
       windmillRotorGroup.rotation.z = -(elapsed * 0.74 + Math.sin(elapsed * 0.42) * 0.25);
@@ -4541,11 +5054,11 @@ export function createSalvageMarketSystem(
   };
 
   // =========================================================================
-  // 12. Walkable Ground Heights (Barn, Outbuildings, Two-Story House, Stairs & Porch)
+  // 12. Walkable Ground Heights (Barn, Outbuildings, Two-Story House, Stairs & Back Lot)
   // =========================================================================
   const getGroundHeightAt = (x: number, z: number, currentFootY: number): number | null => {
     if (currentFootY < -1.5 || currentFootY > 8.5) return null;
-    if (x < -166.5 || x > -35.5 || z < SALVAGE_CENTER_Z - 74.5 || z > SALVAGE_CENTER_Z + 46.5) {
+    if (x < -166.5 || x > -19.5 || z < SALVAGE_CENTER_Z - 74.5 || z > SALVAGE_CENTER_Z + 46.5) {
       return null;
     }
     const dz = z - SALVAGE_CENTER_Z;
@@ -4589,6 +5102,11 @@ export function createSalvageMarketSystem(
       const t = THREE.MathUtils.clamp((x - -65.6) / 1.6, 0, 1);
       return THREE.MathUtils.lerp(YARD_FLOOR_Y, BARN_FLOOR_Y, t);
     }
+    // East back doorway threshold ramp leading out to E.T.'s broken spaceship (x in [-40.0, -38.4], dz in [-2.1, +2.1])
+    if (x > -40.0 && x <= -38.4 && dz >= -2.1 && dz <= 2.1) {
+      const t = THREE.MathUtils.clamp((-38.4 - x) / 1.6, 0, 1);
+      return THREE.MathUtils.lerp(YARD_FLOOR_Y, BARN_FLOOR_Y, t);
+    }
     // North & South barn doorway threshold ramps (x in [-56.2, -51.4], dz in ±[12.0, 13.6])
     if (x >= -56.2 && x <= -51.4 && Math.abs(dz) > 12.0 && Math.abs(dz) <= 13.6) {
       const t = THREE.MathUtils.clamp((13.6 - Math.abs(dz)) / 1.6, 0, 1);
@@ -4605,8 +5123,11 @@ export function createSalvageMarketSystem(
       return SHED_FLOOR_Y;
     }
 
-    // 4. Compacted dusty yard & homestead pads (strictly outside the rail corridor x in [-115, -95])
+    // 4. Compacted dusty yard & homestead pads (strictly outside rail corridor x in [-115, -95])
     if (x >= -94.8 && x <= -36.5 && dz >= -73.0 && dz <= 45.0) {
+      return YARD_FLOOR_Y;
+    }
+    if (x > -36.5 && x <= -34.8 && Math.abs(dz) <= 4.0) {
       return YARD_FLOOR_Y;
     }
     if (x >= -165.0 && x <= -116.5 && Math.abs(dz) <= 32.0) {
