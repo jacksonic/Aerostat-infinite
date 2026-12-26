@@ -4,6 +4,8 @@ import {
   CityBlockRecord,
   CollisionBox,
   ConeLightData,
+  HotelFloorSlab,
+  HotelInteriorZone,
   LightAnchor,
   RainShelterBox,
   RainSpoutPoint,
@@ -88,6 +90,7 @@ export function createStorefrontGenerator(
     mats,
     isSoftwareGl,
     regGeo,
+    regMat,
     streetPlaneGeo,
     sidewalkGeo,
     lampPoleOccluder,
@@ -121,6 +124,36 @@ export function createStorefrontGenerator(
   const hydrantCapGeo = regGeo(new THREE.SphereGeometry(0.2, 8, 8));
   const signFaceGeo = regGeo(new THREE.PlaneGeometry(7.6, 0.72));
 
+  // Shared lightweight materials for walkable 1930s storefront interiors (registered once, zero per-block alloc!)
+  const shopGlassMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x9eb8c8,
+      roughness: 0.16,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  const shopFloorMat = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0xb99e7e,
+      map: mats.countryTextures.churchWoodFloor.map,
+    })
+  );
+  const shopPlasterMat = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0xd8cdb8,
+      map: mats.countryTextures.churchPlaster.map,
+    })
+  );
+  const shopShelfWoodMat = regMat(new THREE.MeshLambertMaterial({ color: 0x5c3c28 }));
+  const shopGoodsRedMat = regMat(new THREE.MeshLambertMaterial({ color: 0x8e3b2e }));
+  const shopGoodsBlueMat = regMat(new THREE.MeshLambertMaterial({ color: 0x3c5a6a }));
+  const shopGoodsGoldMat = regMat(new THREE.MeshLambertMaterial({ color: 0xc29548 }));
+  const shopBulbMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffd79a }));
+
   function buildStorefrontBlock(
     bx: number,
     bz: number,
@@ -136,6 +169,9 @@ export function createStorefrontGenerator(
 
     const surfaceGroup = new THREE.Group();
     blockGroup.add(surfaceGroup);
+    const hotelInteriorGroup = new THREE.Group();
+    hotelInteriorGroup.visible = false;
+    blockGroup.add(hotelInteriorGroup);
 
     const colliders: CollisionBox[] = [];
     const skyObstacles: CollisionBox[] = [];
@@ -145,11 +181,15 @@ export function createStorefrontGenerator(
     const rainShelters: RainShelterBox[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
     const staticCasters: StaticShadowCaster[] = [];
+    const shopFloors: HotelFloorSlab[] = [];
 
     const rotSteps = getLowriseRotSteps(seed, bx, bz);
     const localRotGroup = new THREE.Group();
     localRotGroup.rotation.y = rotSteps * (Math.PI / 2);
     surfaceGroup.add(localRotGroup);
+    const localIntRotGroup = new THREE.Group();
+    localIntRotGroup.rotation.y = rotSteps * (Math.PI / 2);
+    hotelInteriorGroup.add(localIntRotGroup);
 
     let undergroundGroup: THREE.Group | undefined;
     let subwayStation: SubwayStationZone | undefined;
@@ -209,6 +249,8 @@ export function createStorefrontGenerator(
 
     const extGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
+    const intGroup = new THREE.Group();
+    const intTmpGeos: THREE.BufferGeometry[] = [];
     const winDummy = new THREE.Object3D();
 
     const pushBox = (
@@ -230,6 +272,27 @@ export function createStorefrontGenerator(
       m.position.set(px, py, pz);
       if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
       extGroup.add(m);
+    };
+
+    const pushIntBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      refU = 6,
+      rotX = 0,
+      rotY = 0,
+      rotZ = 0
+    ) => {
+      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
+      intTmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(px, py, pz);
+      if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
+      intGroup.add(m);
     };
 
     const pushCylinder = (
@@ -315,10 +378,59 @@ export function createStorefrontGenerator(
         const trimMat =
           wallMat === mats.storefrontCharcoal ? mats.sootConcrete : mats.storefrontWoodDark;
 
-        // 1. Main Masonry Body (y = 0.06 .. bodyTopY - 0.18)
+        // 1. Hollow Ground Floor (y = 0.06 .. 3.70) + Solid Upper Story Masonry Mass (y = 3.70 .. mainTopY)
         const mainTopY = bodyTopY - 0.18;
-        const mainH = mainTopY - alleyY;
-        pushBox(shopW, mainH, shopD, sx, alleyY + mainH * 0.5, row.zCenter, wallMat, 14);
+        const gfTopY = 3.70;
+        const wallT = 0.36;
+        const shopFloorY = 0.155;
+        const upperH = mainTopY - gfTopY;
+        const gfH = gfTopY - alleyY;
+        const innerW = shopW - wallT * 2; // 10.02
+        const innerD = shopD - wallT * 2; // 12.48
+        const frontWallMidZ = frontWallZ - outZ * (wallT * 0.5);
+        const rearWallMidZ = rearWallZ - inZ * (wallT * 0.5);
+
+        // Upper story solid masonry body (preserves all upper-story windows, cornices, parapets & chimneys!)
+        pushBox(shopW, upperH, shopD, sx, gfTopY + upperH * 0.5, row.zCenter, wallMat, 14);
+        // Ground-floor left & right party walls (full depth, zero overlap with adjacent shops!)
+        for (const sgn of [-1, 1] as const) {
+          const sideX = sx + sgn * (shopW * 0.5 - wallT * 0.5);
+          pushBox(wallT, gfH, shopD, sideX, alleyY + gfH * 0.5, row.zCenter, wallMat, 12);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sideX, alleyY + gfH * 0.5, row.zCenter, wallT, gfH, shopD);
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, sideX, row.zCenter, wallT * 0.5 + 0.04, shopD * 0.5, gfTopY, 0)
+          );
+        }
+        // Ground-floor rear alley wall (strictly between side walls -> zero corner overlap!)
+        pushBox(innerW, gfH, wallT, sx, alleyY + gfH * 0.5, rearWallMidZ, wallMat, 12);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx, alleyY + gfH * 0.5, rearWallMidZ, innerW, gfH, wallT);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, sx, rearWallMidZ, innerW * 0.5 + 0.04, wallT * 0.5 + 0.06, gfTopY, 0)
+        );
+        // Ground-floor pierced front wall (strictly between side walls, leaving 1.80m x 2.58m walk-in entryway + twin transparent display bays!)
+        // Doorway lintel (x in [sx - 0.90, sx + 0.90], y = 2.74 .. 3.70)
+        pushBox(1.80, gfTopY - 2.74, wallT, sx, 2.74 + (gfTopY - 2.74) * 0.5, frontWallMidZ, wallMat, 8);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx, 2.74 + (gfTopY - 2.74) * 0.5, frontWallMidZ, 1.80, gfTopY - 2.74, wallT);
+        for (const side of [-1, 1] as const) {
+          // Inner entryway pier (0.90 .. 1.46, w = 0.56)
+          const inPierX = sx + side * 1.18;
+          pushBox(0.56, gfH, wallT, inPierX, alleyY + gfH * 0.5, frontWallMidZ, wallMat, 8);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, inPierX, alleyY + gfH * 0.5, frontWallMidZ, 0.56, gfH, wallT);
+          // Outer corner pier (4.54 .. 5.01, w = 0.47)
+          const outPierX = sx + side * 4.775;
+          pushBox(0.47, gfH, wallT, outPierX, alleyY + gfH * 0.5, frontWallMidZ, wallMat, 8);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, outPierX, alleyY + gfH * 0.5, frontWallMidZ, 0.47, gfH, wallT);
+          // Display bay lower bulkhead (1.46 .. 4.54, w = 3.08, y = 0.06 .. 0.96) + upper header (3.44 .. 3.70)
+          const dispX = sx + side * 3.00;
+          pushBox(3.08, 0.90, wallT, dispX, alleyY + 0.45, frontWallMidZ, wallMat, 8);
+          pushBox(3.08, gfTopY - 3.44, wallT, dispX, 3.44 + (gfTopY - 3.44) * 0.5, frontWallMidZ, wallMat, 8);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, dispX, alleyY + 0.45, frontWallMidZ, 3.08, 0.90, wallT);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, dispX, 3.44 + (gfTopY - 3.44) * 0.5, frontWallMidZ, 3.08, gfTopY - 3.44, wallT);
+          // Single clean collider per flanking bay (0.90 .. 5.37) blocking glass & piers while leaving 1.80m center door 100% OPEN!
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, sx + side * 3.135, frontWallMidZ, 2.235, wallT * 0.5 + 0.08, gfTopY, 0)
+          );
+        }
 
         // 2. Crown Cornice & Parapet Cap (overlaps main body slightly, distinct outer/inner dims -> zero coplanars)
         const corniceH = 0.36;
@@ -432,7 +544,7 @@ export function createStorefrontGenerator(
           pushBox(bw, bh, bd, px, py, pz, mat, refU, rotX);
         };
 
-        // 3. Ground-Floor 1930s Dark Storefront Composition (distinct frontOut & backEmbed per feature >= 0.015m apart)
+        // 3. Ground-Floor 1930s Walkable Storefront Facade (open entryway + swung-open door + transparent display bays!)
         // Outer cast-iron shopfront frame pilasters (y = 0.07..4.62)
         for (const pxOff of [-4.95, 4.95]) {
           pushFrontBox(0.52, 4.55, sx + pxOff, 0.07 + 4.55 * 0.5, 0.17, 0.105, mats.rustedIron, 8);
@@ -440,39 +552,45 @@ export function createStorefrontGenerator(
         // Horizontal transom cornice molding above signboard (y = 4.46 .. 4.66)
         pushFrontBox(shopW - 0.28, 0.20, sx, 4.56, 0.21, 0.090, trimMat, 8);
 
-        // Centered recessed entryway dark surround & door (at x = sx)
-        pushFrontBox(2.24, 3.48, sx, 0.08 + 1.74, 0.10, 0.075, mats.storefrontWoodDark, 6);
-        pushFrontBox(1.46, 2.68, sx, 0.10 + 1.34, 0.135, 0.045, mats.mahoganyWood, 4);
-        pushFrontBox(1.34, 0.24, sx, 0.24, 0.165, -0.115, mats.agedBrass, 2);
+        // Open doorway wood trim jambs + header + brass threshold sill + swung-open mahogany door leaf inward!
+        pushFrontBox(0.16, 2.74, sx - 0.94, 0.08 + 1.37, 0.11, 0.06, mats.storefrontWoodDark, 6);
+        pushFrontBox(0.16, 2.74, sx + 0.94, 0.08 + 1.37, 0.11, 0.06, mats.storefrontWoodDark, 6);
+        pushFrontBox(2.04, 0.16, sx, 2.82, 0.12, 0.06, mats.storefrontWoodDark, 6);
+        pushBox(1.80, 0.03, wallT, sx, shopFloorY - 0.015, frontWallMidZ, mats.agedBrass, 2);
+        // Swung-open mahogany shop door tucked cleanly along the left jamb inside the entryway!
+        pushBox(0.08, 2.52, 1.18, sx - 0.80, shopFloorY + 1.26, frontWallMidZ + inZ * 0.72, mats.mahoganyWood, 4, 0, -outZ * 0.20, 0);
 
         const isDimLit = rng() < 0.36;
-        const glassMat = isDimLit ? mats.storefrontGlassDimLit : mats.storefrontGlassDark;
-        pushFrontBox(1.06, 1.26, sx, 2.02, 0.155, -0.120, glassMat, 4);
-        pushFrontBox(1.68, 0.42, sx, 3.18, 0.125, 0.015, glassMat, 4);
+        // Transom glass above open entryway
+        pushFrontBox(1.68, 0.42, sx, 3.18, 0.10, 0.015, shopGlassMat, 4);
 
-        // Twin flanking plate-glass display bays (left: sx - 3.02, right: sx + 3.02)
+        // Twin flanking transparent plate-glass display bays (left: sx - 3.00, right: sx + 3.00)
         for (const side of [-1, 1]) {
-          const dispX = sx + side * 3.02;
-          pushFrontBox(3.28, 0.84, dispX, 0.09 + 0.42, 0.145, 0.060, mats.storefrontWoodDark, 6);
-          pushFrontBox(3.30, 0.09, dispX, 0.96, 0.190, 0.120, mats.agedBrass, 4);
-          pushFrontBox(3.12, 2.44, dispX, 2.22, 0.080, 0.030, glassMat, 4);
-          for (const mOff of [-1.52, 0.0, 1.52]) {
+          const dispX = sx + side * 3.00;
+          pushFrontBox(3.16, 0.84, dispX, 0.09 + 0.42, 0.145, 0.060, mats.storefrontWoodDark, 6);
+          pushFrontBox(3.22, 0.09, dispX, 0.96, 0.190, 0.120, mats.agedBrass, 4);
+          // Transparent plate-glass pane seated cleanly in the window opening so stocked interiors show through!
+          pushBox(3.04, 2.44, 0.024, dispX, 2.20, frontWallMidZ, shopGlassMat, 4);
+          for (const mOff of [-1.50, 0.0, 1.50]) {
             pushFrontBox(
-              0.10,
-              2.56,
+              0.09,
+              2.52,
               dispX + mOff,
-              2.24,
-              0.120,
-              0.015,
+              2.22,
+              0.105,
+              0.04,
               mOff === 0 ? mats.agedBrass : mats.storefrontWoodDark,
               4
             );
+            if (mOff === 0) {
+              pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, dispX, 2.22, frontWallMidZ, 0.09, 2.52, 0.14);
+            }
           }
-          pushFrontBox(3.24, 0.14, dispX, 3.50, 0.155, 0.045, mats.storefrontWoodDark, 4);
+          pushFrontBox(3.18, 0.14, dispX, 3.50, 0.155, 0.045, mats.storefrontWoodDark, 4);
         }
 
-        // Low-intensity amber spill light for select dimly-lit shopfronts (max 2 per block)
-        if (isDimLit && dimLitShopLights < 2) {
+        // Low-intensity warm interior spill light for select dimly-lit shopfronts (max 3 per block)
+        if (isDimLit && dimLitShopLights < 3) {
           dimLitShopLights++;
           pushLightAnchor(
             lightAnchors,
@@ -480,12 +598,12 @@ export function createStorefrontGenerator(
             cz,
             rotSteps,
             sx,
-            2.65,
-            frontWallZ + outZ * 1.15,
-            0xffb45c,
-            4.5,
-            10.5,
-            2.0,
+            2.95,
+            row.zCenter + outZ * 1.4,
+            0xffb862,
+            6.5,
+            13.5,
+            1.75,
             (bayIdx + rowIdx * 4) * 0.85,
             false
           );
@@ -500,6 +618,83 @@ export function createStorefrontGenerator(
         signMesh.position.set(sx, 4.04, frontWallZ + outZ * 0.165);
         signMesh.rotation.y = outZ > 0 ? 0 : Math.PI;
         extGroup.add(signMesh);
+
+        // 3B. Proximity-Culled Walkable 1930s Shop Interior (oak floor, plaster walls, display pedestals, sales counter & shelves!)
+        // Oak plank floor strictly inside walls (top y = 0.155 -> +15mm above 0.14 sidewalk, zero coplanar!)
+        pushIntBox(innerW, 0.03, innerD, sx, shopFloorY - 0.015, row.zCenter, shopFloorMat, 5);
+        // Plaster ceiling soffit + 3 exposed dark wood ceiling joists
+        pushIntBox(innerW, 0.04, innerD, sx, gfTopY - 0.02, row.zCenter, shopPlasterMat, 6);
+        for (const bzOff of [-3.6, 0.0, 3.6]) {
+          pushIntBox(innerW - 0.04, 0.16, 0.16, sx, gfTopY - 0.12, row.zCenter + bzOff, shopShelfWoodMat, 4);
+        }
+        // Thin cream plaster interior wall liners inset cleanly off masonry faces (brightens shop interiors!)
+        pushIntBox(innerW - 0.04, gfTopY - shopFloorY - 0.08, 0.04, sx, (shopFloorY + gfTopY) * 0.5, rearWallZ - inZ * (wallT + 0.025), shopPlasterMat, 6);
+        for (const sgn of [-1, 1] as const) {
+          pushIntBox(0.04, gfTopY - shopFloorY - 0.08, innerD - 0.08, sx + sgn * (shopW * 0.5 - wallT - 0.025), (shopFloorY + gfTopY) * 0.5, row.zCenter, shopPlasterMat, 6);
+        }
+
+        // Front window display pedestals directly behind both plate-glass bays (visible from sidewalk!)
+        const styleIdx = shopHash % 4;
+        const primaryGoods = styleIdx === 0 ? shopGoodsRedMat : styleIdx === 1 ? shopGoodsBlueMat : shopGoodsGoldMat;
+        const accentGoods = styleIdx === 0 ? shopGoodsGoldMat : styleIdx === 1 ? shopGoodsRedMat : shopGoodsBlueMat;
+        for (const side of [-1, 1] as const) {
+          const dispX = sx + side * 3.00;
+          const pedZ = frontWallZ + inZ * 0.96;
+          pushIntBox(2.55, 0.68, 0.88, dispX, shopFloorY + 0.34, pedZ, shopShelfWoodMat, 4);
+          pushIntBox(0.54, 0.42, 0.46, dispX - 0.65, shopFloorY + 0.89, pedZ, primaryGoods, 2, 0, 0.22, 0);
+          pushIntBox(0.46, 0.56, 0.42, dispX + 0.15, shopFloorY + 0.96, pedZ, accentGoods, 2, 0, -0.18, 0);
+          pushIntBox(0.38, 0.30, 0.38, dispX + 0.80, shopFloorY + 0.83, pedZ, mats.agedBrass, 2, 0, 0.12, 0);
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, dispX, pedZ, 1.32, 0.48, shopFloorY + 1.2, 0)
+          );
+        }
+
+        // Rear mahogany sales counter (z = row.zCenter + inZ * 2.5, leaves wide 7m x 9m open shop floor!)
+        const counterZ = row.zCenter + inZ * 2.55;
+        pushIntBox(5.8, 0.96, 0.86, sx, shopFloorY + 0.48, counterZ, shopShelfWoodMat, 4);
+        pushIntBox(5.96, 0.06, 0.96, sx, shopFloorY + 0.99, counterZ, shopFloorMat, 4);
+        // Brass cash register + showcase box on counter
+        pushIntBox(0.44, 0.34, 0.36, sx - 1.5, shopFloorY + 1.19, counterZ, mats.agedBrass, 2, 0, 0.08, 0);
+        pushIntBox(1.45, 0.28, 0.58, sx + 0.8, shopFloorY + 1.16, counterZ, primaryGoods, 3);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, sx, counterZ, 3.0, 0.52, shopFloorY + 1.35, 0)
+        );
+
+        // Stocked wall shelving racks along Left, Right & Rear interior walls
+        const rearShelfZ = rearWallZ - inZ * (wallT + 0.32);
+        pushIntBox(7.8, 2.38, 0.48, sx, shopFloorY + 1.19, rearShelfZ, shopShelfWoodMat, 4);
+        for (let r = 0; r < 4; r++) {
+          const sy = shopFloorY + 0.48 + r * 0.48;
+          pushIntBox(7.2, 0.24, 0.28, sx, sy, rearShelfZ - inZ * 0.14, r % 2 === 0 ? primaryGoods : accentGoods, 3);
+        }
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, sx, rearShelfZ, 3.96, 0.30, shopFloorY + 2.45, 0)
+        );
+
+        for (const sgn of [-1, 1] as const) {
+          const sideShelfX = sx + sgn * (shopW * 0.5 - wallT - 0.32);
+          pushIntBox(0.48, 2.25, 6.2, sideShelfX, shopFloorY + 1.125, row.zCenter + outZ * 0.6, shopShelfWoodMat, 4);
+          for (let r = 0; r < 3; r++) {
+            const sy = shopFloorY + 0.54 + r * 0.56;
+            pushIntBox(0.28, 0.26, 5.6, sideShelfX - sgn * 0.14, sy, row.zCenter + outZ * 0.6, r === 1 ? accentGoods : primaryGoods, 3);
+          }
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, sideShelfX, row.zCenter + outZ * 0.6, 0.30, 3.16, shopFloorY + 2.3, 0)
+          );
+        }
+
+        // Hanging warm globe ceiling pendant fixture at shop center
+        pushIntBox(0.04, 0.52, 0.04, sx, gfTopY - 0.28, row.zCenter + outZ * 0.8, mats.agedBrass, 2);
+        pushIntBox(0.26, 0.22, 0.26, sx, gfTopY - 0.60, row.zCenter + outZ * 0.8, shopBulbMat, 2);
+
+        shopFloors.push({
+          minX: sx - shopW * 0.5 + 0.16,
+          maxX: sx + shopW * 0.5 - 0.16,
+          minZ: row.zCenter - shopD * 0.5 + 0.16,
+          maxZ: row.zCenter + shopD * 0.5 - 0.16,
+          y: shopFloorY,
+        });
+        pushRainShelterBox(rainShelters, cx, cz, rotSteps, sx, row.zCenter, shopW * 0.5, shopD * 0.5, -0.5, gfTopY + 0.3);
 
         // Striped 1930s canvas awning (~75% of shops), strictly clear of south subway stairs
         const overlapsSouthSubway =
@@ -646,9 +841,9 @@ export function createStorefrontGenerator(
           );
         }
 
-        // Colliders, skyObstacles, and static shadow casters
+        // Upper-story collider (y >= 3.65 -> leaves hollow ground-floor shop 100% walkable!), skyObstacles, and upper-story shadow caster
         colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sx, row.zCenter, shopW * 0.5 + 0.16, shopD * 0.5 + 0.16, bodyTopY + 0.3)
+          localBoxToWorldAABB(cx, cz, rotSteps, sx, row.zCenter, shopW * 0.5 + 0.16, shopD * 0.5 + 0.16, bodyTopY + 0.3, gfTopY - 0.05)
         );
         skyObstacles.push(
           localBoxToWorldAABB(cx, cz, rotSteps, sx, row.zCenter, shopW * 0.5 + 0.4, shopD * 0.5 + 0.4, bodyTopY + 0.9)
@@ -659,10 +854,10 @@ export function createStorefrontGenerator(
           cz,
           rotSteps,
           sx,
-          0.14 + (bodyTopY - 0.14) * 0.5,
+          gfTopY + (bodyTopY - gfTopY) * 0.5,
           row.zCenter,
           shopW,
-          bodyTopY - 0.14,
+          bodyTopY - gfTopY,
           shopD
         );
         if (hasChimney) {
@@ -1056,10 +1251,20 @@ export function createStorefrontGenerator(
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
     for (let i = 0; i < bakedParts.length; i++) {
       const part = bakedParts[i];
+      const isTransparent = !Array.isArray(part.mat) && Boolean(part.mat.transparent);
       const m = new THREE.Mesh(part.geo, part.mat);
-      m.castShadow = !isSoftwareGl;
-      m.receiveShadow = true;
+      m.castShadow = !isSoftwareGl && !isTransparent;
+      m.receiveShadow = !isTransparent;
       localRotGroup.add(m);
+    }
+
+    const bakedIntParts = bakeGroupToParts(intGroup, (g) => g);
+    for (let i = 0; i < intTmpGeos.length; i++) intTmpGeos[i].dispose();
+    for (let i = 0; i < bakedIntParts.length; i++) {
+      const m = new THREE.Mesh(bakedIntParts[i].geo, bakedIntParts[i].mat);
+      m.castShadow = false;
+      m.receiveShadow = true;
+      localIntRotGroup.add(m);
     }
 
     flushWindowBatch(localRotGroup, windowBatch);
@@ -1332,6 +1537,21 @@ export function createStorefrontGenerator(
       new THREE.Vector3(cx + extX, maxY, cz + extZ)
     );
 
+    const shopInterior: HotelInteriorZone = {
+      worldX: cx,
+      worldZ: cz,
+      rotSteps,
+      minX: -22.0,
+      maxX: 22.0,
+      minZ: -19.5,
+      maxZ: 19.5,
+      ceilY: 4.0,
+      floors: shopFloors,
+      stairs: [],
+      isVisible: false,
+      doorOpenAmount: 1,
+    };
+
     return {
       key,
       bx,
@@ -1341,11 +1561,13 @@ export function createStorefrontGenerator(
       group: blockGroup,
       surfaceGroup,
       undergroundGroup,
+      hotelInteriorGroup,
       boundingBox,
       colliders,
       skyObstacles,
       artifacts,
       subwayStation,
+      hotelInterior: shopInterior,
       shadowVolumeMesh: staticShadow.mesh,
       shadowVolumeBounds: staticShadow.bounds,
       surfaceOccluders,

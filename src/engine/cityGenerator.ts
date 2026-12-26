@@ -1757,6 +1757,12 @@ export function createCityGenerator(
             rec.unionClockHands[h].hourPivot.rotation.z = hourAngle;
           }
         }
+        if (rec.windmillRotors && surfaceVisible) {
+          for (let w = 0; w < rec.windmillRotors.length; w++) {
+            const wm = rec.windmillRotors[w];
+            wm.rotor.rotation.z = -(elapsed * 0.74 + Math.sin(elapsed * 0.42 + wm.phase) * 0.25);
+          }
+        }
         if (rec.tardisBeacon) {
           const tb = rec.tardisBeacon;
           const pulse01 = 0.5 - 0.5 * Math.cos(elapsed * tb.pulseRate + tb.phase);
@@ -1769,6 +1775,8 @@ export function createCityGenerator(
           let showInterior = false;
           if (rec.kind === 'union') {
             showInterior = py >= -12.5 && distSq < 130 * 130;
+          } else if (rec.kind === 'storefront' || rec.kind === 'farm' || rec.kind === 'village') {
+            showInterior = surfaceVisible && py <= hiMaxY + 4.0 && distSq < 58 * 58;
           } else if (py >= -1.5 && py <= hiMaxY && distSq < 52 * 52) {
             const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
             const hMinX = (hi.minX ?? -16.8) - 0.2;
@@ -1797,7 +1805,7 @@ export function createCityGenerator(
           hi.isVisible = nearChurch;
 
           // Every 10 seconds, church lights flicker out for 5 seconds (15s cycle: 0..10s lit, 10..15s out)
-          if (nearChurch && hi.interiorLights && hi.interiorLightBaseIntensities) {
+          if (nearChurch && hi.organWorldPos && hi.interiorLights && hi.interiorLightBaseIntensities) {
             const flicker = computeChurchLightFlicker(elapsed);
             for (let li = 0; li < hi.interiorLights.length; li++) {
               hi.interiorLights[li].intensity = hi.interiorLightBaseIntensities[li] * flicker;

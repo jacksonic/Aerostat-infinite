@@ -20,6 +20,7 @@ import {
   buildStaticOccluderRecord,
   buildStaticPerspectiveShadowVolumeGeometry,
   createClosedPrismOccluderTemplate,
+  createTriangularPrismOccluderTemplate,
 } from '../shadowVolumes';
 import {
   BLOCK_SIZE,
@@ -193,6 +194,7 @@ export function createZoneBlocksGenerator(
     isSoftwareGl,
     regGeo,
     regMat,
+    regTex,
     streetPlaneGeo,
     sidewalkGeo,
     lampPoleOccluder,
@@ -548,6 +550,167 @@ export function createZoneBlocksGenerator(
   const darkIronMat = regMat(
     new THREE.MeshStandardMaterial({ color: 0x2a2e33, roughness: 0.58, metalness: 0.62 })
   );
+
+  // Shared procedural corrugated tin texture + materials for junk-market country barns, windmills & walkable interiors
+  const gablePrismOccluder = createTriangularPrismOccluderTemplate();
+  const buildCorrugatedTinPair = () => {
+    const size = 128;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx2d = c.getContext('2d')!;
+    const b = document.createElement('canvas');
+    b.width = size;
+    b.height = size;
+    const bCtx = b.getContext('2d')!;
+    ctx2d.fillStyle = '#8b9398';
+    ctx2d.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, size, size);
+    const ribs = 16;
+    const rw = size / ribs;
+    for (let i = 0; i < ribs; i++) {
+      const x = i * rw;
+      const g = ctx2d.createLinearGradient(x, 0, x + rw, 0);
+      g.addColorStop(0.0, '#697176');
+      g.addColorStop(0.35, '#a8b0b5');
+      g.addColorStop(0.7, '#7c848a');
+      g.addColorStop(1.0, '#5d656b');
+      ctx2d.fillStyle = g;
+      ctx2d.fillRect(x, 0, rw, size);
+      const bg = bCtx.createLinearGradient(x, 0, x + rw, 0);
+      bg.addColorStop(0.0, '#383838');
+      bg.addColorStop(0.45, '#e0e0e0');
+      bg.addColorStop(1.0, '#383838');
+      bCtx.fillStyle = bg;
+      bCtx.fillRect(x, 0, rw, size);
+    }
+    ctx2d.fillStyle = 'rgba(116, 62, 34, 0.24)';
+    ctx2d.fillRect(0, 18, size, 12);
+    ctx2d.fillRect(0, 76, size, 16);
+    const map = regTex(new THREE.CanvasTexture(c));
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    const bumpMap = regTex(new THREE.CanvasTexture(b));
+    bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+    return { map, bumpMap };
+  };
+  const tinTex = buildCorrugatedTinPair();
+  const corrugatedTinMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xa4abb0,
+      map: tinTex.map,
+      bumpMap: tinTex.bumpMap,
+      bumpScale: 0.06,
+      roughness: 0.62,
+      metalness: 0.48,
+    })
+  );
+  const rustedTinMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x90604a,
+      map: tinTex.map,
+      bumpMap: tinTex.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.78,
+      metalness: 0.36,
+    })
+  );
+  const galvSteelDarkMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x626b71, roughness: 0.50, metalness: 0.62 })
+  );
+  const fadedTrimMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0xd8ceb6, roughness: 0.86 })
+  );
+  const darkTimberMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c4430,
+      map: ct.barnSiding.map,
+      bumpMap: ct.barnSiding.bumpMap,
+      bumpScale: 0.045,
+      roughness: 0.90,
+    })
+  );
+  const enamelShadeMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x223b2c,
+      roughness: 0.42,
+      metalness: 0.34,
+      side: THREE.DoubleSide,
+    })
+  );
+  const warmLampBulbMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffd698 }));
+  const clearShopGlassMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x9eb4c4,
+      roughness: 0.16,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  const interiorPlankLamMat = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0xcab496,
+      map: ct.churchWoodFloor.map,
+    })
+  );
+  const interiorPlasterLamMat = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0xe2d8c5,
+      map: ct.churchPlaster.map,
+    })
+  );
+  const interiorTimberLamMat = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0x6a4e37,
+    })
+  );
+  const goodsRedLamMat = regMat(new THREE.MeshLambertMaterial({ color: 0x8d3a2c }));
+  const goodsBlueLamMat = regMat(new THREE.MeshLambertMaterial({ color: 0x3b5868 }));
+  const goodsGoldLamMat = regMat(new THREE.MeshLambertMaterial({ color: 0xb68b44 }));
+
+  // Pre-baked 18-blade galvanized metal windmill rotor (shared across all country farm windmills -> 0 per-block geo alloc!)
+  const bakedWindmillRotorParts = (() => {
+    const rotorTemp = new THREE.Group();
+    const rotorGeos: THREE.BufferGeometry[] = [];
+    const rOuter = 2.25;
+    const rInner = 0.72;
+    const hubG = new THREE.CylinderGeometry(0.18, 0.24, 0.42, 10);
+    hubG.rotateX(Math.PI * 0.5);
+    rotorGeos.push(hubG);
+    rotorTemp.add(new THREE.Mesh(hubG, galvSteelDarkMat));
+    for (const ringR of [rInner, rOuter - 0.18, rOuter]) {
+      const rg = new THREE.TorusGeometry(ringR, 0.036, 5, 24);
+      rotorGeos.push(rg);
+      rotorTemp.add(new THREE.Mesh(rg, galvSteelDarkMat));
+    }
+    for (let sp = 0; sp < 6; sp++) {
+      const a = (sp / 6) * Math.PI * 2;
+      const sg = new THREE.BoxGeometry(0.055, rOuter * 2, 0.055);
+      sg.rotateZ(a);
+      rotorGeos.push(sg);
+      rotorTemp.add(new THREE.Mesh(sg, galvSteelDarkMat));
+    }
+    const bladeCount = 18;
+    const bladeLen = rOuter - rInner;
+    const bladeMidR = (rOuter + rInner) * 0.5;
+    for (let bi = 0; bi < bladeCount; bi++) {
+      const a = (bi / bladeCount) * Math.PI * 2;
+      const bg = new THREE.BoxGeometry(0.38, bladeLen, 0.025);
+      rotorGeos.push(bg);
+      const bm = new THREE.Mesh(bg, bi % 6 === 0 ? rustedTinMat : galvMetalMat);
+      bm.position.set(Math.cos(a) * bladeMidR, Math.sin(a) * bladeMidR, 0);
+      bm.rotation.order = 'ZXY';
+      bm.rotation.set(0, 0.52, a - Math.PI * 0.5);
+      rotorTemp.add(bm);
+    }
+    const parts = bakeGroupToParts(rotorTemp, regGeo);
+    for (let i = 0; i < rotorGeos.length; i++) rotorGeos[i].dispose();
+    return parts;
+  })();
 
   // Shared unit geometries for instanced crops, trees, flowers, fences, boulders, and scrub
   const unitBoxGeo = regGeo(new THREE.BoxGeometry(1, 1, 1));
@@ -2463,13 +2626,16 @@ export function createZoneBlocksGenerator(
       py: number,
       pz: number,
       mat: THREE.Material,
-      ry = 0
+      ry = 0,
+      rx = 0,
+      rz = 0,
+      uvRef = 14
     ) => {
-      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 14);
+      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
       tmpGeos.push(g);
       const m = new THREE.Mesh(g, mat);
       m.position.set(px, py, pz);
-      m.rotation.y = ry;
+      m.rotation.set(rx, ry, rz);
       bakeGroup.add(m);
     };
     const addCyl = (
@@ -2503,6 +2669,7 @@ export function createZoneBlocksGenerator(
     addCyl(7.2, 7.2, 0.032, 18, 0, 0.062, 0, gravelPathMat);
 
     let churchInterior: HotelInteriorZone | undefined;
+    let storeInteriorGroup: THREE.Group | undefined;
 
     // Village Centerpiece (Grand Country Parish Church, General Store, or Stone Wishing Well Green)
     const centerVariant = hashCoords(seed, bx, bz, 743) % 3;
@@ -3401,38 +3568,340 @@ export function createZoneBlocksGenerator(
         organWorldPos: new THREE.Vector3(cx + orgX, chancelY + 2.4 + blockY, cz + orgZ),
       };
     } else if (centerVariant === 1) {
-      // 1930s Country General Store & Post Office with false front & striped awning at (-14, -14)
+      // WALKABLE 1930s Country General Store & Post Office with false front, porch steps, striped awning & stocked interior!
       const sxp = -14.5;
       const szp = -14.5;
-      addBox(10.8, 4.4, 8.4, sxp, 2.24, szp, mats.weatheredWood);
-      // False-front parapet facade
-      addBox(11.0, 1.7, 0.42, sxp, 5.19, szp + 4.1, houseSidings[0]);
-      addBox(11.3, 0.24, 0.62, sxp, 6.12, szp + 4.1, mats.mahoganyWood);
-      // Wooden front porch, awning & warm display windows (start strictly at z = szp + 4.22 -> zero coplanar side faces!)
-      addBox(10.86, 0.45, 2.28, sxp, 0.26, szp + 5.36, mats.crateWood);
-      addBox(10.92, 0.18, 2.48, sxp, 3.39, szp + 5.46, mats.awningStripedBurgundy);
-      pushRainShelterBox(rainShelters, cx, cz, 0, sxp, szp + 5.46, 5.5, 1.3, -0.5, 3.75);
-      for (const px of [-4.8, -1.6, 1.6, 4.8]) {
-        addBox(0.16, 2.9, 0.16, sxp + px, 1.94, szp + 6.35, whiteTrimMat);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp + px, 1.94, szp + 6.35, 0.16, 2.9, 0.16);
+      const stW = 10.8;
+      const stD = 8.4;
+      const stHalfW = stW * 0.5; // 5.4
+      const stHalfD = stD * 0.5; // 4.2
+      const stWallT = 0.28;
+      const stFloorY = 0.48;
+      const stEaveY = 4.40;
+      const stWallH = stEaveY - stFloorY;
+
+      storeInteriorGroup = new THREE.Group();
+      storeInteriorGroup.visible = false;
+      blockGroup.add(storeInteriorGroup);
+
+      const stIntRoot = new THREE.Group();
+      const stIntBake = new THREE.Group();
+      stIntBake.position.y = blockY;
+      stIntRoot.add(stIntBake);
+      const stIntGeos: THREE.BufferGeometry[] = [];
+      const storeLightCasters: StaticShadowCaster[] = [];
+
+      const addStIntBox = (
+        bw: number,
+        bh: number,
+        bd: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        castShadow = false,
+        ry = 0,
+        uvRef = 6
+      ) => {
+        const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
+        stIntGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(px, py, pz);
+        if (ry) m.rotation.y = ry;
+        stIntBake.add(m);
+        if (castShadow) {
+          pushStaticBoxCaster(storeLightCasters, cx, cz, 0, px, py, pz, bw, bh, bd, 0, ry, 0);
+        }
+      };
+      const addStIntCyl = (
+        rt: number,
+        rb: number,
+        h: number,
+        segs: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material
+      ) => {
+        const g = new THREE.CylinderGeometry(rt, rb, h, segs);
+        stIntGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(px, py, pz);
+        stIntBake.add(m);
+      };
+
+      const addStoreWall = (wx: number, wy: number, wz: number, w: number, h: number, d: number, withCol = true) => {
+        addBox(w, h, d, wx, wy, wz, mats.weatheredWood, 0, 0, 0, 5);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wy, wz, w, h, d);
+        pushStaticBoxCaster(storeLightCasters, cx, cz, 0, wx, wy, wz, w, h, d);
+        if (withCol) {
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, w * 0.5 + 0.05, d * 0.5 + 0.05, wy + h * 0.5, stFloorY - 0.15));
+        }
+      };
+
+      const addStoreWindow = (
+        wx: number,
+        wyBot: number,
+        wz: number,
+        winW: number,
+        winH: number,
+        axis: 'NS' | 'EW',
+        outSign: -1 | 1
+      ) => {
+        const wyMid = wyBot + winH * 0.5;
+        if (axis === 'NS') {
+          addBox(winW + 0.24, 0.10, 0.15, wx, wyBot - 0.05, wz + outSign * 0.17, whiteTrimMat, 0, 0, 0, 4);
+          addBox(winW + 0.24, 0.11, 0.14, wx, wyBot + winH + 0.055, wz + outSign * 0.17, whiteTrimMat, 0, 0, 0, 4);
+          addBox(0.065, winH - 0.02, stWallT + 0.04, wx - winW * 0.5, wyMid, wz, whiteTrimMat, 0, 0, 0, 3);
+          addBox(0.065, winH - 0.02, stWallT + 0.04, wx + winW * 0.5, wyMid, wz, whiteTrimMat, 0, 0, 0, 3);
+          addBox(0.05, winH - 0.04, 0.068, wx, wyMid, wz, whiteTrimMat, 0, 0, 0, 2);
+          addBox(winW - 0.04, 0.05, 0.048, wx, wyMid, wz, whiteTrimMat, 0, 0, 0, 2);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wyMid, wz, 0.05, winH - 0.04, 0.068);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wyMid, wz, winW - 0.04, 0.05, 0.048);
+          pushStaticBoxCaster(storeLightCasters, cx, cz, 0, wx, wyMid, wz, 0.05, winH - 0.04, 0.068);
+          pushStaticBoxCaster(storeLightCasters, cx, cz, 0, wx, wyMid, wz, winW - 0.04, 0.05, 0.048);
+          addBox(winW - 0.08, winH - 0.08, 0.016, wx, wyMid, wz, clearShopGlassMat, 0, 0, 0, 2);
+        } else {
+          addBox(0.15, 0.10, winW + 0.24, wx + outSign * 0.17, wyBot - 0.05, wz, whiteTrimMat, 0, 0, 0, 4);
+          addBox(0.14, 0.11, winW + 0.24, wx + outSign * 0.17, wyBot + winH + 0.055, wz, whiteTrimMat, 0, 0, 0, 4);
+          addBox(stWallT + 0.04, winH - 0.02, 0.065, wx, wyMid, wz - winW * 0.5, whiteTrimMat, 0, 0, 0, 3);
+          addBox(stWallT + 0.04, winH - 0.02, 0.065, wx, wyMid, wz + winW * 0.5, whiteTrimMat, 0, 0, 0, 3);
+          addBox(0.068, winH - 0.04, 0.05, wx, wyMid, wz, whiteTrimMat, 0, 0, 0, 2);
+          addBox(0.048, 0.05, winW - 0.04, wx, wyMid, wz, whiteTrimMat, 0, 0, 0, 2);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wyMid, wz, 0.068, winH - 0.04, 0.05);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wyMid, wz, 0.048, 0.05, winW - 0.04);
+          pushStaticBoxCaster(storeLightCasters, cx, cz, 0, wx, wyMid, wz, 0.068, winH - 0.04, 0.05);
+          pushStaticBoxCaster(storeLightCasters, cx, cz, 0, wx, wyMid, wz, 0.048, 0.05, winW - 0.04);
+          addBox(0.016, winH - 0.08, winW - 0.08, wx, wyMid, wz, clearShopGlassMat, 0, 0, 0, 2);
+        }
+      };
+
+      // Stone foundation plinth (y = 0.02..0.40) + interior plank floor (y = 0.40..0.48) + doorway sill
+      addBox(stW + 0.28, 0.38, stD + 0.28, sxp, 0.21, szp, stoneWallMat, 0, 0, 0, 6);
+      addStIntBox(stW - stWallT, 0.08, stD - stWallT, sxp, stFloorY - 0.04, szp, interiorPlankLamMat, false, 0, 5);
+      addBox(1.84, 0.08, stWallT, sxp, stFloorY - 0.04, szp + stHalfD, darkTimberMat, 0, 0, 0, 3);
+
+      // Pierced South Front Wall (z = szp + 4.20): 1.80m open centered doorway + twin 2.60m x 1.75m display windows!
+      // Doorway lintel (x in [-0.90, +0.90], y = 2.96..4.40)
+      addStoreWall(sxp, 2.96 + (stEaveY - 2.96) * 0.5, szp + stHalfD, 1.80, stEaveY - 2.96, stWallT, false);
+      for (const sgn of [-1, 1] as const) {
+        // Inner pier flanking door (0.90..1.70, len 0.80)
+        addStoreWall(sxp + sgn * 1.30, stFloorY + stWallH * 0.5, szp + stHalfD, 0.80, stWallH, stWallT);
+        // Display window bay (1.70..4.30, center ±3.00, w = 2.60, y = 1.18..2.93)
+        addStoreWall(sxp + sgn * 3.00, stFloorY + 0.35, szp + stHalfD, 2.60, 0.70, stWallT);
+        addStoreWall(sxp + sgn * 3.00, 2.93 + (stEaveY - 2.93) * 0.5, szp + stHalfD, 2.60, stEaveY - 2.93, stWallT, false);
+        addStoreWindow(sxp + sgn * 3.00, 1.18, szp + stHalfD, 2.60, 1.75, 'NS', 1);
+        // Outer corner pier (4.30..5.40, len 1.10)
+        addStoreWall(sxp + sgn * 4.85, stFloorY + stWallH * 0.5, szp + stHalfD, 1.10, stWallH, stWallT);
       }
-      addBox(2.6, 1.75, 0.16, sxp - 3.0, 1.94, szp + 4.24, mats.windowWarmLit);
-      addBox(2.6, 1.75, 0.16, sxp + 3.0, 1.94, szp + 4.24, mats.windowWarmLit);
-      addBox(1.4, 2.25, 0.16, sxp, 1.64, szp + 4.24, mats.mahoganyWood);
-      // Wooden crates on porch + parked vintage delivery truck nearby
-      addBox(0.75, 0.72, 0.75, sxp - 4.0, 0.85, szp + 5.3, mats.crateWood);
-      addBox(0.68, 0.65, 0.68, sxp + 4.1, 0.81, szp + 5.4, mats.crateWood);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp, 2.24, szp, 10.8, 4.4, 8.4);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp, 5.19, szp + 4.1, 11.0, 1.8, 0.45);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp, 3.39, szp + 5.46, 10.92, 0.2, 2.48);
+      // Swung-open paneled mahogany front door leaf inward on west jamb
+      addBox(0.08, 2.44, 1.36, sxp - 0.78, stFloorY + 1.24, szp + stHalfD - 0.74, mats.mahoganyWood, -0.22, 0, 0, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp - 0.78, stFloorY + 1.24, szp + stHalfD - 0.74, 0.08, 2.44, 1.36, 0, -0.22, 0);
+      pushStaticBoxCaster(storeLightCasters, cx, cz, 0, sxp - 0.78, stFloorY + 1.24, szp + stHalfD - 0.74, 0.08, 2.44, 1.36, 0, -0.22, 0);
+
+      // North Solid Back Wall
+      addStoreWall(sxp, stFloorY + stWallH * 0.5, szp - stHalfD, stW, stWallH, stWallT);
+
+      // East & West Side Walls (trimmed cleanly between inner faces of N/S walls, each with a transparent framed window!)
+      const stInnerD = stD - stWallT;
+      for (const sgn of [-1, 1] as const) {
+        const wx = sxp + sgn * stHalfW;
+        const winL = 1.60;
+        const pLen = (stInnerD - winL) * 0.5;
+        addStoreWall(wx, stFloorY + stWallH * 0.5, szp - winL * 0.5 - pLen * 0.5, stWallT, stWallH, pLen);
+        addStoreWall(wx, stFloorY + stWallH * 0.5, szp + winL * 0.5 + pLen * 0.5, stWallT, stWallH, pLen);
+        addStoreWall(wx, stFloorY + 0.42, szp, stWallT, 0.84, winL);
+        addStoreWall(wx, 2.74 + (stEaveY - 2.74) * 0.5, szp, stWallT, stEaveY - 2.74, winL, false);
+        addStoreWindow(wx, 1.32, szp, winL, 1.42, 'EW', sgn);
+      }
+
+      // Flat Roof Slab + False-Front Clapboard Parapet Facade & Mahogany Crown Cornice
+      addBox(stW + 0.16, 0.24, stD + 0.16, sxp, stEaveY + 0.12, szp, roofShingles[0], 0, 0, 0, 6);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp, stEaveY + 0.12, szp, stW + 0.16, 0.24, stD + 0.16);
+      pushStaticBoxCaster(storeLightCasters, cx, cz, 0, sxp, stEaveY + 0.12, szp, stW + 0.16, 0.24, stD + 0.16);
+      addBox(11.0, 1.68, 0.42, sxp, 5.26, szp + 4.10, houseSidings[0], 0, 0, 0, 5);
+      addBox(11.3, 0.24, 0.62, sxp, 6.20, szp + 4.10, mats.mahoganyWood, 0, 0, 0, 5);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp, 5.26, szp + 4.10, 11.0, 1.80, 0.45);
+
+      // Wooden Front Porch Deck (strictly outside South outer wall: z in [szp + 4.34, szp + 6.50], top y = 0.48 -> zero coplanar!)
+      addBox(10.84, 0.44, 2.16, sxp, 0.26, szp + 5.42, mats.crateWood, 0, 0, 0, 5);
+      addBox(10.92, 0.16, 2.48, sxp, 3.40, szp + 5.46, mats.awningStripedBurgundy, 0, 0.10, 0, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp, 3.40, szp + 5.46, 10.92, 0.18, 2.48, 0.10, 0, 0);
+      pushStaticBoxCaster(storeLightCasters, cx, cz, 0, sxp, 3.40, szp + 5.46, 10.92, 0.18, 2.48, 0.10, 0, 0);
+      // 3 non-overlapping wooden porch steps (x in [sxp - 1.5, sxp + 1.5], z = szp + 6.50 .. szp + 7.46)
+      for (let si = 0; si < 3; si++) {
+        const topY = THREE.MathUtils.lerp(0.18, stFloorY, si / 2);
+        const stepZ = szp + 7.30 - si * 0.32;
+        addBox(3.0, topY, 0.32, sxp, topY * 0.5, stepZ, mats.crateWood, 0, 0, 0, 4);
+      }
+      for (const px of [-4.8, -1.6, 1.6, 4.8]) {
+        addBox(0.16, 2.86, 0.16, sxp + px, stFloorY + 1.43, szp + 6.35, whiteTrimMat, 0, 0, 0, 3);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, sxp + px, stFloorY + 1.43, szp + 6.35, 0.16, 2.86, 0.16);
+        pushStaticBoxCaster(storeLightCasters, cx, cz, 0, sxp + px, stFloorY + 1.43, szp + 6.35, 0.16, 2.86, 0.16);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp + px, szp + 6.35, 0.14, 0.14, 3.5, 0.2));
+      }
+      // Porch wooden supply crates tucked at outer ends (clear of wide front steps & doorway!)
+      addBox(0.75, 0.72, 0.75, sxp - 4.1, stFloorY + 0.36, szp + 5.3, mats.crateWood, 0, 0, 0, 3);
+      addBox(0.68, 0.65, 0.68, sxp + 4.1, stFloorY + 0.325, szp + 5.4, mats.crateWood, 0, 0, 0, 3);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp - 4.1, szp + 5.3, 0.44, 0.44, stFloorY + 0.9, stFloorY - 0.1));
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp + 4.1, szp + 5.4, 0.40, 0.40, stFloorY + 0.8, stFloorY - 0.1));
+
+      // Walkable General Store & Post Office Interior (inside proximity-culled storeInteriorGroup!)
+      // Ceiling beams + plaster ceiling soffit
+      addStIntBox(stW - stWallT, 0.06, stD - stWallT, sxp, stEaveY - 0.03, szp, interiorPlasterLamMat, false, 0, 5);
+      for (const jx of [-3.4, -1.1, 1.1, 3.4]) {
+        addStIntBox(0.16, 0.18, stInnerD - 0.04, sxp + jx, stEaveY - 0.15, szp, interiorTimberLamMat, false, 0, 4);
+      }
+      // Long oak general-store sales counter along the North rear half (leaving spacious 5m+ walkable shop floor!)
+      addStIntBox(6.8, 0.96, 0.92, sxp - 0.6, stFloorY + 0.48, szp - 1.55, mats.mahoganyWood, true, 0, 4);
+      addStIntBox(7.0, 0.07, 1.04, sxp - 0.6, stFloorY + 0.995, szp - 1.55, interiorPlankLamMat, false, 0, 4);
+      // Brass cash register & parcel scale on counter
+      addStIntBox(0.46, 0.36, 0.38, sxp - 2.2, stFloorY + 1.21, szp - 1.55, mats.agedBrass, false, 0.08, 2);
+      addStIntBox(0.38, 0.24, 0.32, sxp + 0.9, stFloorY + 1.15, szp - 1.55, mats.agedBrass, false, -0.1, 2);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp - 0.6, szp - 1.55, 3.55, 0.56, stFloorY + 1.3, stFloorY - 0.1));
+
+      // Post-Office wooden mail cubbies & stocked apothecary/grocery wall shelving along North back wall
+      addStIntBox(8.6, 2.35, 0.48, sxp - 0.2, stFloorY + 1.175, szp - stHalfD + 0.40, interiorTimberLamMat, true, 0, 4);
+      for (let row = 0; row < 4; row++) {
+        const sy = stFloorY + 0.52 + row * 0.48;
+        for (let col = 0; col < 8; col++) {
+          const gMat = col % 3 === 0 ? goodsRedLamMat : col % 3 === 1 ? goodsBlueLamMat : goodsGoldLamMat;
+          addStIntBox(0.48, 0.28, 0.30, sxp - 3.6 + col * 1.02, sy, szp - stHalfD + 0.66, gMat, false, 0, 2);
+        }
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp - 0.2, szp - stHalfD + 0.46, 4.4, 0.34, stFloorY + 2.4, stFloorY - 0.1));
+
+      // Stocked dry-goods shelving along West & East interior walls (south of side windows)
+      for (const sgn of [-1, 1] as const) {
+        const shfX = sxp + sgn * (stHalfW - 0.42);
+        addStIntBox(0.46, 2.05, 2.4, shfX, stFloorY + 1.025, szp + 2.1, interiorTimberLamMat, true, 0, 3);
+        for (let row = 0; row < 3; row++) {
+          const gMat = row === 0 ? goodsGoldLamMat : row === 1 ? goodsRedLamMat : goodsBlueLamMat;
+          addStIntBox(0.28, 0.26, 1.9, shfX - sgn * 0.14, stFloorY + 0.56 + row * 0.52, szp + 2.1, gMat, false, 0, 2);
+        }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, shfX, szp + 2.1, 0.32, 1.26, stFloorY + 2.1, stFloorY - 0.1));
+      }
+
+      // Cracker barrel, flour crate & cast-iron potbelly stove with stovepipe in NE corner
+      addStIntCyl(0.36, 0.40, 0.88, 10, sxp - 3.4, stFloorY + 0.44, szp + 0.4, mats.crateWood);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp - 3.4, szp + 0.4, 0.44, 0.44, stFloorY + 1.0, stFloorY - 0.1));
+      addStIntCyl(0.34, 0.38, 1.08, 10, sxp + 4.15, stFloorY + 0.54, szp - 2.6, darkIronMat);
+      addStIntCyl(0.09, 0.09, 2.75, 8, sxp + 4.15, stFloorY + 2.44, szp - 2.6, darkIronMat);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp + 4.15, szp - 2.6, 0.46, 0.46, stEaveY, stFloorY - 0.1));
+
+      // Two dim, warm hanging enamel store lamps casting window-grid & doorway shadows out onto the porch!
+      const storeLampPos: Array<[number, number, number, number, number, number]> = [
+        [sxp - 1.6, stFloorY + 2.95, szp + 0.9, -0.10, -0.42, 0.90],
+        [sxp + 1.6, stFloorY + 2.95, szp + 0.9, 0.10, -0.42, 0.90],
+      ];
+      for (let li = 0; li < storeLampPos.length; li++) {
+        const [lx, ly, lz] = storeLampPos[li];
+        addStIntCyl(0.02, 0.02, 0.78, 6, lx, ly + 0.50, lz, darkIronMat);
+        const sG = new THREE.ConeGeometry(0.30, 0.20, 10, 1, false);
+        stIntGeos.push(sG);
+        const sM = new THREE.Mesh(sG, enamelShadeMat);
+        sM.position.set(lx, ly + 0.11, lz);
+        stIntBake.add(sM);
+        const bG = new THREE.SphereGeometry(0.09, 7, 5);
+        stIntGeos.push(bG);
+        const bM = new THREE.Mesh(bG, warmLampBulbMat);
+        bM.position.set(lx, ly + 0.01, lz);
+        stIntBake.add(bM);
+      }
+
+      const stBakedParts = bakeGroupToParts(stIntRoot, (g) => g);
+      for (let i = 0; i < stIntGeos.length; i++) stIntGeos[i].dispose();
+      for (let i = 0; i < stBakedParts.length; i++) {
+        const m = new THREE.Mesh(stBakedParts[i].geo, stBakedParts[i].mat);
+        m.castShadow = false;
+        m.receiveShadow = true;
+        storeInteriorGroup.add(m);
+      }
+
+      if (blockY !== 0) {
+        for (let i = 0; i < storeLightCasters.length; i++) {
+          storeLightCasters[i].matrix.elements[13] += blockY;
+        }
+      }
+      const storeOccs = storeLightCasters.map(buildStaticOccluderRecord);
+      const storeLights: ConeLightData[] = storeLampPos.map(([lx, ly, lz, dx, dy, dz], li) => {
+        const ox = cx + lx;
+        const oy = ly - 0.08 + blockY;
+        const oz = cz + lz;
+        const dir = new THREE.Vector3(dx, dy, dz).normalize();
+        const outerRad = THREE.MathUtils.degToRad(70);
+        const cone: ConeLightData = {
+          id: `village_store_${bx}_${bz}_${li}`,
+          origin: new THREE.Vector3(ox, oy, oz),
+          direction: dir,
+          cosInner: Math.cos(THREE.MathUtils.degToRad(32)),
+          cosOuter: Math.cos(outerRad),
+          sinOuter: Math.sin(outerRad),
+          range: 17.0,
+          color: 0xffb766,
+          intensity: 0.30,
+          isUnderground: false,
+          includeDynamicVehicles: false,
+        };
+        const filtered = storeOccs.filter((occ) => {
+          if (occ.sphereRadius >= 3.2) return true;
+          const ddx = occ.sphereCenter.x - ox;
+          const ddy = occ.sphereCenter.y - oy;
+          const ddz = occ.sphereCenter.z - oz;
+          return ddx * ddx + ddy * ddy + ddz * ddz > 0.55 * 0.55;
+        });
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(filtered, cone, 20.0, -1, -1, 0.035);
+        return cone;
+      });
+
+      churchInterior = {
+        worldX: cx,
+        worldZ: cz,
+        rotSteps: 0,
+        minX: sxp - stHalfW - 0.4,
+        maxX: sxp + stHalfW + 0.4,
+        minZ: szp - stHalfD - 0.4,
+        maxZ: szp + 7.6,
+        ceilY: stEaveY + 1.8 + blockY,
+        floors: [
+          {
+            minX: sxp - stHalfW + 0.14,
+            maxX: sxp + stHalfW - 0.14,
+            minZ: szp - stHalfD + 0.14,
+            maxZ: szp + 6.50,
+            y: stFloorY + blockY,
+          },
+        ],
+        stairs: [
+          {
+            minX: sxp - 1.55,
+            maxX: sxp + 1.55,
+            minZ: szp + 6.45,
+            maxZ: szp + 7.52,
+            axis: 'z',
+            dir: -1,
+            yLow: 0.045 + blockY,
+            yHigh: stFloorY + blockY,
+          },
+        ],
+        isVisible: false,
+        doorOpenAmount: 1,
+        interiorOccluders: storeOccs,
+        interiorLights: storeLights,
+      };
+
+      pushRainShelterBox(rainShelters, cx, cz, 0, sxp, szp + 1.15, stHalfW + 0.3, stHalfD + 1.4, -0.5, stEaveY + 0.3);
+      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, sxp, szp + 0.8, 5.8, 5.6, 6.6, 0));
+
+      // Parked vintage delivery truck nearby (clear of front porch steps!)
       const truck = build1920sTruck(mats, { variantIdx: Math.abs(bx + bz), withCargo: true });
-      truck.position.set(sxp + 7.4, 0.045, szp + 6.4);
+      truck.position.set(sxp + 7.4, 0.045 + blockY, szp + 6.4);
       truck.rotation.y = 0.25;
       surfaceGroup.add(truck);
       push1920sTruckCasters(staticCasters, cx, cz, 0, sxp + 7.4, szp + 6.4, 0.25);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp + 7.4, szp + 6.4, 1.5, 3.4, 2.6, 0));
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, sxp, szp + 0.8, 5.6, 5.4, 6.2, 0));
-      pushLightAnchor(lightAnchors, cx, cz, 0, sxp, 3.14, szp + 5.6, 0xffc670, 13, 24, 1.6, rng() * 6.28, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, sxp, 3.10, szp + 0.5, 0xffc670, 8.0, 16, 1.65, rng() * 6.28, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, sxp, 3.10, szp + 5.6, 0xffc670, 7.0, 15, 1.65, rng() * 6.28, false);
     } else {
       // Stone Village Wishing Well & Signpost Green at (0, 0)
       addCyl(1.45, 1.6, 1.05, 10, 0, 0.56, 0, stoneWallMat);
@@ -3626,6 +4095,7 @@ export function createZoneBlocksGenerator(
       name: centerVariant === 0 ? 'Countryside Parish Village' : 'Countryside Village',
       group: blockGroup,
       surfaceGroup,
+      hotelInteriorGroup: storeInteriorGroup,
       boundingBox,
       colliders,
       skyObstacles,
@@ -3657,12 +4127,34 @@ export function createZoneBlocksGenerator(
     blockGroup.position.set(cx, 0, cz);
     const surfaceGroup = new THREE.Group();
     blockGroup.add(surfaceGroup);
+    const hotelInteriorGroup = new THREE.Group();
+    hotelInteriorGroup.visible = false;
+    blockGroup.add(hotelInteriorGroup);
 
     const colliders: CollisionBox[] = [];
     const skyObstacles: CollisionBox[] = [];
     const artifacts: WorldArtifact[] = [];
     const lightAnchors: LightAnchor[] = [];
+    const rainShelters: RainShelterBox[] = [];
     const staticCasters: StaticShadowCaster[] = [];
+    const interiorCasters: StaticShadowCaster[] = [];
+    const interiorFloors: HotelFloorSlab[] = [];
+    const interiorStairs: HotelStairFlight[] = [];
+    const interiorLightSpecs: Array<{
+      x: number;
+      y: number;
+      z: number;
+      dx: number;
+      dy: number;
+      dz: number;
+      innerDeg: number;
+      outerDeg: number;
+      range: number;
+      color: number;
+      intensity: number;
+      hangH: number;
+    }> = [];
+    const windmillRotors: Array<{ rotor: THREE.Object3D; phase: number }> = [];
 
     const isMonoLoopBlock = isYellowMonorailNorthLoop(bx, bz);
     const farmType = isMonoLoopBlock ? 3 : hashCoords(seed, bx, bz, 331) % 4;
@@ -3673,6 +4165,12 @@ export function createZoneBlocksGenerator(
     bakeGroup.position.y = blockY;
     rootBakeGroup.add(bakeGroup);
     const tmpGeos: THREE.BufferGeometry[] = [];
+
+    const intRootBakeGroup = new THREE.Group();
+    const intBakeGroup = new THREE.Group();
+    intBakeGroup.position.y = blockY;
+    intRootBakeGroup.add(intBakeGroup);
+    const intTmpGeos: THREE.BufferGeometry[] = [];
 
     // Interlocking 2m-segmented wobbly dirt perimeter road following country terrain heightfield
     const roadGeo = buildWobblyCountryRoadGeo(bx, bz, cx, cz);
@@ -3707,13 +4205,620 @@ export function createZoneBlocksGenerator(
       px: number,
       py: number,
       pz: number,
-      mat: THREE.Material
+      mat: THREE.Material,
+      rx = 0,
+      ry = 0,
+      rz = 0
     ) => {
       const g = new THREE.CylinderGeometry(rt, rb, h, segs);
       tmpGeos.push(g);
       const m = new THREE.Mesh(g, mat);
       m.position.set(px, py, pz);
+      if (rx || ry || rz) m.rotation.set(rx, ry, rz);
       bakeGroup.add(m);
+    };
+    const addIntBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      castLightShadow = false,
+      ry = 0,
+      rx = 0,
+      rz = 0,
+      uvRef = 8
+    ) => {
+      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
+      intTmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+      intBakeGroup.add(m);
+      if (castLightShadow) {
+        pushStaticBoxCaster(interiorCasters, cx, cz, 0, px, py, pz, bw, bh, bd, rx, ry, rz);
+      }
+    };
+    const addIntCyl = (
+      rt: number,
+      rb: number,
+      h: number,
+      segs: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g = new THREE.CylinderGeometry(rt, rb, h, segs);
+      intTmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+      intBakeGroup.add(m);
+    };
+
+    /** Adds a pierced framed transparent window (with cross-mullions casting crisp shadows!) into an exterior wall opening. */
+    const addFarmFramedWindow = (
+      wx: number,
+      wyBot: number,
+      wz: number,
+      winW: number,
+      winH: number,
+      wallT: number,
+      axis: 'NS' | 'EW',
+      outSign: -1 | 1
+    ) => {
+      const wyMid = wyBot + winH * 0.5;
+      if (axis === 'NS') {
+        addBox(winW + 0.22, 0.09, 0.14, wx, wyBot - 0.045, wz + outSign * (wallT * 0.5 + 0.04), fadedTrimMat, 0, 0, 0, 4);
+        addBox(winW + 0.22, 0.10, 0.12, wx, wyBot + winH + 0.05, wz + outSign * (wallT * 0.5 + 0.04), fadedTrimMat, 0, 0, 0, 4);
+        addBox(0.06, winH - 0.02, wallT + 0.04, wx - winW * 0.5, wyMid, wz, fadedTrimMat, 0, 0, 0, 3);
+        addBox(0.06, winH - 0.02, wallT + 0.04, wx + winW * 0.5, wyMid, wz, fadedTrimMat, 0, 0, 0, 3);
+        // Stepped cross-mullion depths (0.065 vs 0.045 -> zero center-cross Z-fighting!)
+        addBox(0.05, winH - 0.04, 0.065, wx, wyMid, wz, fadedTrimMat, 0, 0, 0, 2);
+        addBox(winW - 0.04, 0.05, 0.045, wx, wyMid, wz, fadedTrimMat, 0, 0, 0, 2);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wyMid, wz, 0.05, winH - 0.04, 0.065);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wyMid, wz, winW - 0.04, 0.05, 0.045);
+        addBox(winW - 0.08, winH - 0.08, 0.016, wx, wyMid, wz, clearShopGlassMat, 0, 0, 0, 2);
+      } else {
+        addBox(0.14, 0.09, winW + 0.22, wx + outSign * (wallT * 0.5 + 0.04), wyBot - 0.045, wz, fadedTrimMat, 0, 0, 0, 4);
+        addBox(0.12, 0.10, winW + 0.22, wx + outSign * (wallT * 0.5 + 0.04), wyBot + winH + 0.05, wz, fadedTrimMat, 0, 0, 0, 4);
+        addBox(wallT + 0.04, winH - 0.02, 0.06, wx, wyMid, wz - winW * 0.5, fadedTrimMat, 0, 0, 0, 3);
+        addBox(wallT + 0.04, winH - 0.02, 0.06, wx, wyMid, wz + winW * 0.5, fadedTrimMat, 0, 0, 0, 3);
+        addBox(0.065, winH - 0.04, 0.05, wx, wyMid, wz, fadedTrimMat, 0, 0, 0, 2);
+        addBox(0.045, 0.05, winW - 0.04, wx, wyMid, wz, fadedTrimMat, 0, 0, 0, 2);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wyMid, wz, 0.065, winH - 0.04, 0.05);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wyMid, wz, 0.045, 0.05, winW - 0.04);
+        addBox(0.016, winH - 0.08, winW - 0.08, wx, wyMid, wz, clearShopGlassMat, 0, 0, 0, 2);
+      }
+    };
+
+    /**
+     * Reusable Walkable Junk Market Barn Model (gambrel tin roof, sliding X-braced red doors,
+     * hay-hood boom & pulley, louvered roof cupola & weathervane, timber post-and-beam bents,
+     * rear mezzanine hayloft, themed farm interior & warm shadow-casting hanging lanterns!).
+     */
+    const appendJunkMarketBarn = (
+      bxp: number,
+      bzp: number,
+      barnW: number,
+      barnL: number,
+      siloSide: -1 | 1,
+      theme: 'wheat' | 'orchard'
+    ) => {
+      const floorY = 0.20;
+      const wallT = 0.34;
+      const eaveY = 5.20;
+      const halfW = barnW * 0.5;
+      const halfL = barnL * 0.5;
+      const bMinX = bxp - halfW;
+      const bMaxX = bxp + halfW;
+      const bMinZ = bzp - halfL;
+      const bMaxZ = bzp + halfL;
+      const wallH = eaveY - floorY;
+
+      // Stone rubble foundation plinth (y = 0.02..0.16) + proximity-culled plank interior floor (y = 0.12..0.20)
+      addBox(barnW + 0.36, 0.14, barnL + 0.36, bxp, 0.09, bzp, stoneWallMat, 0, 0, 0, 6);
+      addIntBox(barnW - wallT, 0.08, barnL - wallT, bxp, floorY - 0.04, bzp, interiorPlankLamMat, false, 0, 0, 0, 5);
+      // Permanent plank threshold sill strips across open doorways so no step gap shows beyond 58m
+      const frontDoorHalf = 2.65; // 5.3m wide double barn entrance on +Z
+      const backDoorHalf = 1.70; // 3.4m wide rear doorway on -Z
+      const sideDoorHalf = 1.80; // 3.6m wide walk-through side doorway on open side (-siloSide)
+      addBox(frontDoorHalf * 2 + 0.1, 0.08, wallT, bxp, floorY - 0.04, bMaxZ, darkTimberMat, 0, 0, 0, 4);
+      addBox(backDoorHalf * 2 + 0.1, 0.08, wallT, bxp, floorY - 0.04, bMinZ, darkTimberMat, 0, 0, 0, 4);
+      const openSideX = bxp - siloSide * halfW;
+      addBox(wallT, 0.08, sideDoorHalf * 2 + 0.1, openSideX, floorY - 0.04, bzp, darkTimberMat, 0, 0, 0, 4);
+
+      // Gentle wooden threshold ramps at all 3 open doorways (meadow 0.045 -> floorY = 0.20)
+      addBox(frontDoorHalf * 2 + 0.2, 0.08, 1.55, bxp, 0.10, bMaxZ + 0.80, mats.weatheredWood, 0, 0.085, 0, 4);
+      addBox(backDoorHalf * 2 + 0.2, 0.08, 1.45, bxp, 0.10, bMinZ - 0.74, mats.weatheredWood, 0, -0.085, 0, 4);
+      addBox(1.45, 0.08, sideDoorHalf * 2 + 0.2, openSideX - siloSide * 0.74, 0.10, bzp, mats.weatheredWood, 0, 0, -siloSide * 0.085, 4);
+
+      interiorFloors.push({
+        minX: bMinX + 0.16,
+        maxX: bMaxX - 0.16,
+        minZ: bMinZ + 0.16,
+        maxZ: bMaxZ - 0.16,
+        y: floorY + blockY,
+      });
+      interiorStairs.push(
+        {
+          minX: bxp - frontDoorHalf,
+          maxX: bxp + frontDoorHalf,
+          minZ: bMaxZ - 0.10,
+          maxZ: bMaxZ + 1.58,
+          axis: 'z',
+          dir: -1,
+          yLow: 0.045 + blockY,
+          yHigh: floorY + blockY,
+        },
+        {
+          minX: bxp - backDoorHalf,
+          maxX: bxp + backDoorHalf,
+          minZ: bMinZ - 1.48,
+          maxZ: bMinZ + 0.10,
+          axis: 'z',
+          dir: 1,
+          yLow: 0.045 + blockY,
+          yHigh: floorY + blockY,
+        },
+        {
+          minX: siloSide > 0 ? openSideX - 1.48 : openSideX - 0.10,
+          maxX: siloSide > 0 ? openSideX + 0.10 : openSideX + 1.48,
+          minZ: bzp - sideDoorHalf,
+          maxZ: bzp + sideDoorHalf,
+          axis: 'x',
+          dir: siloSide > 0 ? 1 : -1,
+          yLow: 0.045 + blockY,
+          yHigh: floorY + blockY,
+        }
+      );
+
+      const addBarnWall = (wx: number, wy: number, wz: number, w: number, h: number, d: number, withCol = true) => {
+        addBox(w, h, d, wx, wy, wz, barnRedMat, 0, 0, 0, 5);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wy, wz, w, h, d);
+        if (withCol) {
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, w * 0.5 + 0.06, d * 0.5 + 0.06, wy + h * 0.5, floorY - 0.15));
+        }
+      };
+
+      // South Front Wall (z = bMaxZ) with 5.3m x 4.15m open double barn doorway + rolled-open X-braced sliding doors!
+      const fPierW = halfW - frontDoorHalf;
+      addBarnWall(bMinX + fPierW * 0.5, floorY + wallH * 0.5, bMaxZ, fPierW, wallH, wallT);
+      addBarnWall(bMaxX - fPierW * 0.5, floorY + wallH * 0.5, bMaxZ, fPierW, wallH, wallT);
+      addBarnWall(bxp, 4.35 + (eaveY - 4.35) * 0.5, bMaxZ, frontDoorHalf * 2, eaveY - 4.35, wallT, false);
+      // Faded cream doorway jamb trim & header
+      addBox(0.20, 4.18, 0.08, bxp - frontDoorHalf - 0.04, 2.28, bMaxZ + 0.20, fadedTrimMat, 0, 0, 0, 3);
+      addBox(0.20, 4.18, 0.08, bxp + frontDoorHalf + 0.04, 2.28, bMaxZ + 0.20, fadedTrimMat, 0, 0, 0, 3);
+      addBox(frontDoorHalf * 2 + 0.44, 0.22, 0.10, bxp, 4.44, bMaxZ + 0.20, fadedTrimMat, 0, 0, 0, 4);
+      // Overhead iron sliding-door rail & twin massive X-braced red barn doors rolled wide open!
+      const railW = Math.min(barnW - 0.8, 12.6);
+      addBox(railW, 0.13, 0.12, bxp, 4.66, bMaxZ + 0.32, darkIronMat, 0, 0, 0, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, 4.66, bMaxZ + 0.32, railW, 0.13, 0.12);
+      const slideDoorW = Math.min(2.85, fPierW - 0.25);
+      for (const sgn of [-1, 1] as const) {
+        const dx = bxp + sgn * (frontDoorHalf + slideDoorW * 0.5 + 0.12);
+        addBox(slideDoorW, 4.14, 0.13, dx, 2.30, bMaxZ + 0.29, barnRedMat, 0, 0, 0, 4);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, dx, 2.30, bMaxZ + 0.29, slideDoorW, 4.14, 0.13);
+        // Cream perimeter & X-bracing stepped cleanly proud of door face (zero coplanars!)
+        addBox(0.18, 4.14, 0.055, dx - slideDoorW * 0.5 + 0.09, 2.30, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
+        addBox(0.18, 4.14, 0.055, dx + slideDoorW * 0.5 - 0.09, 2.30, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
+        addBox(slideDoorW - 0.36, 0.18, 0.055, dx, 4.28, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
+        addBox(slideDoorW - 0.36, 0.18, 0.055, dx, 0.32, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
+        const xDiag = Math.hypot(slideDoorW - 0.45, 3.76);
+        const xAng = Math.atan2(3.76, slideDoorW - 0.45);
+        addBox(xDiag, 0.16, 0.045, dx, 2.30, bMaxZ + 0.385, fadedTrimMat, 0, 0, xAng, 3);
+        addBox(xDiag, 0.16, 0.045, dx, 2.30, bMaxZ + 0.405, fadedTrimMat, 0, 0, -xAng, 3);
+      }
+
+      // North Back Wall (z = bMinZ) with 3.4m x 3.2m open back doorway
+      const bPierW = halfW - backDoorHalf;
+      addBarnWall(bMinX + bPierW * 0.5, floorY + wallH * 0.5, bMinZ, bPierW, wallH, wallT);
+      addBarnWall(bMaxX - bPierW * 0.5, floorY + wallH * 0.5, bMinZ, bPierW, wallH, wallT);
+      addBarnWall(bxp, 3.40 + (eaveY - 3.40) * 0.5, bMinZ, backDoorHalf * 2, eaveY - 3.40, wallT, false);
+      addBox(0.18, 3.22, 0.08, bxp - backDoorHalf - 0.04, 1.80, bMinZ - 0.20, fadedTrimMat, 0, 0, 0, 3);
+      addBox(0.18, 3.22, 0.08, bxp + backDoorHalf + 0.04, 1.80, bMinZ - 0.20, fadedTrimMat, 0, 0, 0, 3);
+      addBox(backDoorHalf * 2 + 0.40, 0.20, 0.09, bxp, 3.46, bMinZ - 0.20, fadedTrimMat, 0, 0, 0, 3);
+
+      // East & West Side Walls trimmed strictly between inner faces of N/S walls (zero corner overlap!)
+      const innerMinZ = bMinZ + wallT * 0.5;
+      const innerMaxZ = bMaxZ - wallT * 0.5;
+      const sideSpan = innerMaxZ - innerMinZ;
+      for (const sgn of [-1, 1] as const) {
+        const wx = bxp + sgn * halfW;
+        if (sgn !== siloSide) {
+          // Open side wall: centered 3.6m walk-through doorway + twin flanking open barn window cutouts!
+          const sSegLen = (sideSpan - sideDoorHalf * 2) * 0.5;
+          for (const zSgn of [-1, 1] as const) {
+            const segMidZ = bzp + zSgn * (sideDoorHalf + sSegLen * 0.5);
+            // Lower spandrel + upper lintel + 2 flanking piers leaving a 1.55m x 1.45m open barn window!
+            addBarnWall(wx, floorY + 0.90, segMidZ, wallT, 1.80, sSegLen);
+            addBarnWall(wx, 3.45 + (eaveY - 3.45) * 0.5, segMidZ, wallT, eaveY - 3.45, sSegLen, false);
+            const winHalf = 0.78;
+            const pierL = Math.max(0.4, sSegLen * 0.5 - winHalf);
+            addBarnWall(wx, 2.725, segMidZ - winHalf - pierL * 0.5, wallT, 1.45, pierL);
+            addBarnWall(wx, 2.725, segMidZ + winHalf + pierL * 0.5, wallT, 1.45, pierL);
+            addFarmFramedWindow(wx, 2.00, segMidZ, winHalf * 2, 1.45, wallT, 'EW', sgn);
+          }
+          // Lintel & cream trim framing open side doorway
+          addBarnWall(wx, 3.70 + (eaveY - 3.70) * 0.5, bzp, wallT, eaveY - 3.70, sideDoorHalf * 2, false);
+          addBox(0.08, 3.52, 0.18, wx + sgn * 0.20, 1.96, bzp - sideDoorHalf - 0.04, fadedTrimMat, 0, 0, 0, 3);
+          addBox(0.08, 3.52, 0.18, wx + sgn * 0.20, 1.96, bzp + sideDoorHalf + 0.04, fadedTrimMat, 0, 0, 0, 3);
+          addBox(0.09, 0.20, sideDoorHalf * 2 + 0.40, wx + sgn * 0.20, 3.76, bzp, fadedTrimMat, 0, 0, 0, 3);
+        } else {
+          // Silo side wall: solid north half (where silo feed chute meets barn) + south half with open barn window!
+          const northLen = sideSpan * 0.52;
+          const southLen = sideSpan - northLen;
+          addBarnWall(wx, floorY + wallH * 0.5, innerMinZ + northLen * 0.5, wallT, wallH, northLen);
+          const sMidZ = innerMaxZ - southLen * 0.5;
+          addBarnWall(wx, floorY + 0.90, sMidZ, wallT, 1.80, southLen);
+          addBarnWall(wx, 3.45 + (eaveY - 3.45) * 0.5, sMidZ, wallT, eaveY - 3.45, southLen, false);
+          const winHalf = 0.85;
+          const pierL = Math.max(0.4, southLen * 0.5 - winHalf);
+          addBarnWall(wx, 2.725, sMidZ - winHalf - pierL * 0.5, wallT, 1.45, pierL);
+          addBarnWall(wx, 2.725, sMidZ + winHalf + pierL * 0.5, wallT, 1.45, pierL);
+          addFarmFramedWindow(wx, 2.00, sMidZ, winHalf * 2, 1.45, wallT, 'EW', sgn);
+        }
+      }
+
+      // Two-Pitch Gambrel Tin Roof (matching Salvage Market Barn proportions, rotated along X!)
+      const knuckleX = halfW * 0.60;
+      const knuckleY = eaveY + halfW * 0.36;
+      const ridgeY = eaveY + halfW * 0.56;
+      const roofLenZ = barnL + 1.25;
+
+      const lowRunX = halfW + 0.35 - knuckleX;
+      const lowRiseY = knuckleY - (eaveY - 0.24);
+      const lowLen = Math.hypot(lowRunX, lowRiseY) + 0.26;
+      const lowAng = Math.atan2(lowRiseY, lowRunX);
+      const lowMidX = (halfW + 0.35 + knuckleX) * 0.5;
+      const lowMidY = (eaveY - 0.24 + knuckleY) * 0.5;
+
+      const upRunX = knuckleX;
+      const upRiseY = ridgeY - knuckleY;
+      const upLen = Math.hypot(upRunX, upRiseY) + 0.26;
+      const upAng = Math.atan2(upRiseY, upRunX);
+      const upMidX = knuckleX * 0.5;
+      const upMidY = (knuckleY + ridgeY) * 0.5;
+
+      for (const sgn of [-1, 1] as const) {
+        addBox(lowLen, 0.22, roofLenZ, bxp + sgn * lowMidX, lowMidY, bzp, corrugatedTinMat, 0, 0, -sgn * lowAng, 7);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp + sgn * lowMidX, lowMidY, bzp, lowLen, 0.22, roofLenZ, 0, 0, -sgn * lowAng);
+        addBox(upLen, 0.22, roofLenZ, bxp + sgn * upMidX, upMidY, bzp, rustedTinMat, 0, 0, -sgn * upAng, 7);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp + sgn * upMidX, upMidY, bzp, upLen, 0.22, roofLenZ, 0, 0, -sgn * upAng);
+      }
+
+      // Ridge cap beam + projecting South Hay-Hood Boom, rusted tin hood, iron pulley & hanging rope!
+      addBox(0.42, 0.28, roofLenZ + 0.25, bxp, ridgeY + 0.10, bzp, darkTimberMat, 0, 0, 0, 6);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, ridgeY + 0.10, bzp, 0.42, 0.28, roofLenZ + 0.25);
+      addBox(0.24, 0.24, 2.6, bxp, ridgeY - 0.28, bMaxZ + 1.20, darkTimberMat, 0, 0, 0, 4);
+      addBox(1.9, 0.20, 2.35, bxp, ridgeY + 0.02, bMaxZ + 1.00, rustedTinMat, 0, 0, 0, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, ridgeY + 0.02, bMaxZ + 1.00, 1.9, 0.20, 2.35);
+      addCyl(0.15, 0.15, 0.08, 8, bxp, ridgeY - 0.66, bMaxZ + 2.15, darkIronMat, 0, 0, Math.PI * 0.5);
+      addCyl(0.024, 0.024, 2.3, 5, bxp, ridgeY - 1.85, bMaxZ + 2.15, hayBaleMat);
+
+      // South & North Exact Pentagonal Gambrel Gable End Walls (flush from eaveY -> ridgeY + watertight casters!)
+      const kRise = knuckleY - eaveY;
+      const rRise = ridgeY - eaveY;
+      for (const wz of [bMinZ, bMaxZ]) {
+        const gShape = new THREE.Shape();
+        gShape.moveTo(-halfW, 0);
+        gShape.lineTo(halfW, 0);
+        gShape.lineTo(knuckleX, kRise);
+        gShape.lineTo(0, rRise);
+        gShape.lineTo(-knuckleX, kRise);
+        gShape.closePath();
+        const gGeo = new THREE.ExtrudeGeometry(gShape, { depth: wallT, bevelEnabled: false });
+        gGeo.translate(0, 0, -wallT * 0.5);
+        const uvA = gGeo.attributes.uv;
+        for (let i = 0; i < uvA.count; i++) {
+          uvA.setXY(i, uvA.getX(i) / 5.0, uvA.getY(i) / 5.0);
+        }
+        tmpGeos.push(gGeo);
+        const gm = new THREE.Mesh(gGeo, barnRedMat);
+        gm.position.set(bxp, eaveY, wz);
+        bakeGroup.add(gm);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, eaveY + kRise * 0.5, wz, knuckleX * 2 + 1.2, kRise, wallT);
+        pushStaticPrismCaster(staticCasters, gablePrismOccluder, cx, cz, 0, bxp, eaveY + kRise, wz, knuckleX * 2, rRise - kRise, wallT, 0);
+      }
+
+      // South Gable Hayloft Shuttered Door + Cream Trim
+      addBox(1.85, 1.95, 0.12, bxp, eaveY + 1.65, bMaxZ + 0.22, darkTimberMat, 0, 0, 0, 4);
+      addBox(2.02, 2.10, 0.055, bxp, eaveY + 1.65, bMaxZ + 0.30, fadedTrimMat, 0, 0, 0, 4);
+
+      // Crowning Louvered Red Barn Roof Cupola + Pyramidal Rusted-Tin Roof & Iron Weathervane!
+      const cupBaseY = ridgeY + 0.65;
+      addBox(2.35, 1.55, 2.35, bxp, cupBaseY, bzp, barnRedMat, 0, 0, 0, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, cupBaseY, bzp, 2.35, 1.55, 2.35);
+      for (const sgn of [-1, 1] as const) {
+        addBox(0.08, 0.95, 1.32, bxp + sgn * 1.21, cupBaseY + 0.08, bzp, darkTimberMat, 0, 0, 0, 3);
+        addBox(1.32, 0.95, 0.08, bxp, cupBaseY + 0.08, bzp + sgn * 1.21, darkTimberMat, 0, 0, 0, 3);
+      }
+      const cupRoof = new THREE.ConeGeometry(2.02, 1.22, 4);
+      cupRoof.rotateY(Math.PI * 0.25);
+      tmpGeos.push(cupRoof);
+      const cupMesh = new THREE.Mesh(cupRoof, rustedTinMat);
+      cupMesh.position.set(bxp, cupBaseY + 1.36, bzp);
+      bakeGroup.add(cupMesh);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, cupBaseY + 1.18, bzp, 2.1, 0.92, 2.1);
+      addCyl(0.028, 0.028, 1.35, 6, bxp, cupBaseY + 2.48, bzp, darkIronMat);
+      addBox(1.15, 0.12, 0.04, bxp, cupBaseY + 2.88, bzp, rustedTinMat, 0.42, 0, 0, 2);
+
+      // Walkable Timber-Framed Interior (proximity-culled inside hotelInteriorGroup!)
+      const postXOff = halfW * 0.56;
+      for (const bzOff of [-halfL * 0.46, 0, halfL * 0.46]) {
+        const pz = bzp + bzOff;
+        for (const sgn of [-1, 1] as const) {
+          const px = bxp + sgn * postXOff;
+          addIntBox(0.30, wallH, 0.30, px, floorY + wallH * 0.5, pz, darkTimberMat, true, 0, 0, 0, 4);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.22, 0.22, eaveY, floorY - 0.1));
+          addIntBox(1.75, 0.20, 0.20, px - sgn * 0.78, eaveY - 0.55, pz, darkTimberMat, false, 0, 0, sgn * 0.68, 3);
+        }
+        addIntBox(postXOff * 2 + 0.5, 0.28, 0.26, bxp, eaveY - 0.04, pz, darkTimberMat, true, 0, 0, 0, 5);
+      }
+
+      // Rear Mezzanine Hayloft (North end, y = 3.85) with railing, leaning ladder & hay bales
+      const loftD = 4.2;
+      const loftZ = bMinZ + wallT * 0.5 + loftD * 0.5;
+      addIntBox(barnW - wallT - 0.1, 0.20, loftD, bxp, 3.85, loftZ, interiorTimberLamMat, true, 0, 0, 0, 5);
+      addIntBox(barnW * 0.34, 0.10, 0.10, bxp - halfW * 0.52, 4.52, loftZ + loftD * 0.5 - 0.08, darkTimberMat, false, 0, 0, 0, 3);
+      addIntBox(barnW * 0.34, 0.10, 0.10, bxp + halfW * 0.52, 4.52, loftZ + loftD * 0.5 - 0.08, darkTimberMat, false, 0, 0, 0, 3);
+      // Leaning wooden hayloft ladder (tucked beside east/west inner bay, clear of north back doorway!)
+      const ladX = bxp + siloSide * (backDoorHalf + 1.25);
+      for (const lxOff of [-0.30, 0.30]) {
+        addIntBox(0.08, 4.0, 0.08, ladX + lxOff, 2.08, loftZ + loftD * 0.5 + 0.42, mats.weatheredWood, false, 0, 0.22, 0, 3);
+      }
+      for (let r = 0; r < 9; r++) {
+        const f = (r + 0.5) / 9;
+        addIntBox(0.62, 0.055, 0.055, ladX, 0.46 + f * 3.45, loftZ + loftD * 0.5 + 0.85 - f * 0.85, mats.weatheredWood, false, 0, 0, 0, 2);
+      }
+      // Hay bales stacked on mezzanine loft
+      for (let hb = 0; hb < 4; hb++) {
+        const hbx = bxp - halfW * 0.62 + hb * (barnW * 0.20);
+        addIntBox(1.42, 0.72, 0.90, hbx, 4.32 + (hb === 1 ? 0.72 : 0), loftZ - 0.3 + (hb % 2) * 0.8, hayBaleMat, true, (hb - 1.5) * 0.14, 0, 0, 3);
+      }
+
+      // Ground-Floor Themed Walkable Farm Interior (wide 4.8m central aisle kept 100% unobstructed!)
+      const propSideX = bxp + siloSide * (halfW - 1.75);
+      const oppSideX = bxp - siloSide * (halfW - 1.85);
+      if (theme === 'wheat') {
+        // Wooden farm workbench + grain bins along silo-side wall
+        addIntBox(1.15, 0.88, 3.8, propSideX, floorY + 0.44, bzp - 2.6, mats.weatheredWood, true, 0, 0, 0, 4);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, propSideX, bzp - 2.6, 0.66, 1.98, floorY + 1.2, floorY - 0.1));
+        for (let gb = 0; gb < 3; gb++) {
+          const gbz = bzp + 2.2 + gb * 1.45;
+          addIntBox(1.05, 0.84, 1.05, propSideX, floorY + 0.42, gbz, mats.crateWood, true, (gb - 1) * 0.08, 0, 0, 3);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, propSideX, gbz, 0.60, 0.60, floorY + 1.0, floorY - 0.1));
+        }
+        // Stacked golden hay bales in the north-west / south-west side corners (clear of open side doorway!)
+        for (const zOff of [-halfL + 2.4, halfL - 2.4]) {
+          addIntBox(1.75, 0.95, 1.15, oppSideX, floorY + 0.475, bzp + zOff, hayBaleMat, true, 0.12, 0, 0, 3);
+          addIntBox(1.65, 0.92, 1.10, oppSideX - siloSide * 0.15, floorY + 1.41, bzp + zOff, hayBaleMat, true, -0.18, 0, 0, 3);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, oppSideX, bzp + zOff, 0.98, 0.68, floorY + 2.0, floorY - 0.1));
+        }
+      } else {
+        // Orchard Cider Press Barn interior: timber screw cider press, oak cider barrel racks & apple crates!
+        const pressZ = bzp - 2.2;
+        addIntBox(1.85, 0.92, 1.85, propSideX - siloSide * 0.35, floorY + 0.46, pressZ, darkTimberMat, true, 0, 0, 0, 4);
+        addIntCyl(0.62, 0.62, 0.96, 10, propSideX - siloSide * 0.35, floorY + 1.40, pressZ, mats.crateWood);
+        addIntBox(0.18, 2.15, 0.18, propSideX - siloSide * 0.35, floorY + 1.98, pressZ - 0.78, darkTimberMat, false, 0, 0, 0, 3);
+        addIntBox(0.18, 2.15, 0.18, propSideX - siloSide * 0.35, floorY + 1.98, pressZ + 0.78, darkTimberMat, false, 0, 0, 0, 3);
+        addIntBox(0.24, 0.24, 1.85, propSideX - siloSide * 0.35, floorY + 3.05, pressZ, darkTimberMat, false, 0, 0, 0, 3);
+        addIntCyl(0.06, 0.06, 1.45, 7, propSideX - siloSide * 0.35, floorY + 2.38, pressZ, darkIronMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, propSideX - siloSide * 0.35, pressZ, 1.02, 1.02, floorY + 3.2, floorY - 0.1));
+        // Oak cider barrels & wooden apple crates along silo-side south bay & opposite corners
+        for (let bi = 0; bi < 3; bi++) {
+          const bzz = bzp + 2.0 + bi * 1.15;
+          addIntCyl(0.40, 0.44, 0.96, 10, propSideX, floorY + 0.48, bzz, mats.mahoganyWood);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, propSideX, bzz, 0.50, 0.50, floorY + 1.1, floorY - 0.1));
+        }
+        for (const zOff of [-halfL + 2.2, halfL - 2.2]) {
+          addIntBox(0.88, 0.72, 0.88, oppSideX, floorY + 0.36, bzp + zOff, mats.crateWood, true, 0.12, 0, 0, 3);
+          addIntBox(0.76, 0.22, 0.76, oppSideX, floorY + 0.78, bzp + zOff, appleRedMat, false, 0.12, 0, 0, 2);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, oppSideX, bzp + zOff, 0.52, 0.52, floorY + 1.0, floorY - 0.1));
+        }
+      }
+
+      // Two dim, warm hanging enamel-shaded barn lanterns (casting shadows out the open barn doorways & windows!)
+      interiorLightSpecs.push(
+        {
+          x: bxp,
+          y: 4.55,
+          z: bzp + halfL * 0.32,
+          dx: 0.0,
+          dy: -0.78,
+          dz: 0.62,
+          innerDeg: 32,
+          outerDeg: 68,
+          range: 18.0,
+          color: 0xffb866,
+          intensity: 0.34,
+          hangH: 0.62,
+        },
+        {
+          x: bxp,
+          y: 4.55,
+          z: bzp - halfL * 0.24,
+          dx: -siloSide * 0.22,
+          dy: -0.94,
+          dz: -0.24,
+          innerDeg: 32,
+          outerDeg: 66,
+          range: 16.0,
+          color: 0xffb25e,
+          intensity: 0.30,
+          hangH: 0.62,
+        }
+      );
+      pushLightAnchor(lightAnchors, cx, cz, 0, bxp, 4.3, bzp + 1.5, 0xffbe68, 8.5, 17, 1.65, rng() * 6.28, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, bxp, 4.6, bMaxZ + 0.8, 0xffbe68, 7.5, 16, 1.65, rng() * 6.28, false);
+
+      pushRainShelterBox(rainShelters, cx, cz, 0, bxp, bzp, halfW + 0.4, halfL + 0.4, -0.5, ridgeY + 0.2);
+      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, bxp, bzp, halfW + 0.9, halfL + 0.9, cupBaseY + 3.2, 0));
+    };
+
+    /** Cylindrical limestone grain silo with iron hoop rings, galvanized dome cap & barn feed chute. */
+    const appendGrainSilo = (silX: number, silZ: number, barnDirX: -1 | 1) => {
+      addCyl(2.45, 2.55, 12.6, 14, silX, 6.32, silZ, mats.limestone);
+      const domeGeo = new THREE.SphereGeometry(2.48, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
+      tmpGeos.push(domeGeo);
+      const dome = new THREE.Mesh(domeGeo, galvMetalMat);
+      dome.position.set(silX, 12.57, silZ);
+      bakeGroup.add(dome);
+      for (const hy of [2.4, 5.2, 8.0, 10.8]) {
+        const hoop = new THREE.TorusGeometry(2.50, 0.04, 5, 18);
+        hoop.rotateX(Math.PI * 0.5);
+        tmpGeos.push(hoop);
+        const hm = new THREE.Mesh(hoop, darkIronMat);
+        hm.position.set(silX, hy, silZ);
+        bakeGroup.add(hm);
+      }
+      addBox(0.95, 11.4, 0.85, silX + barnDirX * 2.35, 5.72, silZ, galvMetalMat, 0, 0, 0, 6);
+      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, 0, silX, 6.9, silZ, 2.5, 13.8, 2.5);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, silX, silZ, 2.6, 2.6, 15.0, 0));
+      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, silX, silZ, 2.9, 2.9, 15.6, 0));
+    };
+
+    /**
+     * Detailed Animated 18-Blade Galvanized Metal Windmill & Wooden Water Cistern
+     * (identical architectural model to the Sector 80 Homestead windmill, with shared baked rotor!).
+     */
+    const appendDetailedWindmill = (
+      wmX: number,
+      wmZ: number,
+      cisOffX: number,
+      cisOffZ: number,
+      wmYaw: number
+    ) => {
+      const wmTopY = 13.6;
+      const wmBaseHalf = 1.65;
+      const wmTopHalf = 0.38;
+      const legRun = wmBaseHalf - wmTopHalf;
+      const legDiagLen = Math.hypot(wmTopY, legRun * Math.SQRT2);
+      const legTilt = Math.atan2(legRun, wmTopY);
+
+      for (const [sx, sz] of [
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ] as const) {
+        addBox(0.46, 0.46, 0.46, wmX + sx * wmBaseHalf, 0.23, wmZ + sz * wmBaseHalf, stoneWallMat, 0, 0, 0, 3);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wmX + sx * wmBaseHalf, 0.23, wmZ + sz * wmBaseHalf, 0.46, 0.46, 0.46);
+        const midR = (wmBaseHalf + wmTopHalf) * 0.5;
+        addBox(0.13, legDiagLen, 0.13, wmX + sx * midR, wmTopY * 0.5, wmZ + sz * midR, galvMetalMat, 0, -sz * legTilt, sx * legTilt, 4);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wmX + sx * midR, wmTopY * 0.5, wmZ + sz * midR, 0.13, legDiagLen, 0.13, -sz * legTilt, 0, sx * legTilt);
+      }
+
+      const bayHeights = [2.2, 4.6, 7.0, 9.4, 11.8, 13.45];
+      for (let bi = 0; bi < bayHeights.length; bi++) {
+        const y = bayHeights[bi];
+        const hw = THREE.MathUtils.lerp(wmBaseHalf, wmTopHalf, y / wmTopY);
+        const span = hw * 2;
+        for (const sgn of [-1, 1] as const) {
+          addBox(span, 0.08, 0.08, wmX, y, wmZ + sgn * hw, galvSteelDarkMat, 0, 0, 0, 3);
+          addBox(0.08, 0.08, span, wmX + sgn * hw, y, wmZ, galvSteelDarkMat, 0, 0, 0, 3);
+        }
+        if (bi > 0) {
+          const yPrev = bayHeights[bi - 1];
+          const yMid = (y + yPrev) * 0.5;
+          const dy = y - yPrev;
+          const hwMid = THREE.MathUtils.lerp(wmBaseHalf, wmTopHalf, yMid / wmTopY);
+          const diagLen = Math.hypot(hwMid * 2, dy);
+          const diagAng = Math.atan2(dy, hwMid * 2);
+          for (const sgn of [-1, 1] as const) {
+            addBox(diagLen, 0.045, 0.045, wmX, yMid, wmZ + sgn * hwMid, galvSteelDarkMat, 0, 0, diagAng, 2);
+            addBox(diagLen, 0.045, 0.045, wmX, yMid, wmZ + sgn * hwMid, galvSteelDarkMat, 0, 0, -diagAng, 2);
+            addBox(0.045, 0.045, diagLen, wmX + sgn * hwMid, yMid, wmZ, galvSteelDarkMat, 0, diagAng, 0, 2);
+            addBox(0.045, 0.045, diagLen, wmX + sgn * hwMid, yMid, wmZ, galvSteelDarkMat, 0, -diagAng, 0, 2);
+          }
+        }
+      }
+
+      // Elevated wooden maintenance platform, central steel pump rod & access ladder
+      addBox(1.52, 0.12, 1.52, wmX, 12.45, wmZ, mats.weatheredWood, 0, 0, 0, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, wmX, 12.45, wmZ, 1.52, 0.12, 1.52);
+      addCyl(0.055, 0.055, 13.8, 7, wmX, 7.0, wmZ, galvSteelDarkMat);
+      for (let lr = 0; lr < 20; lr++) {
+        const ly = 0.70 + lr * 0.58;
+        const lz = wmZ + THREE.MathUtils.lerp(wmBaseHalf, wmTopHalf, ly / wmTopY) + 0.08;
+        addBox(0.44, 0.035, 0.035, wmX, ly, lz, galvSteelDarkMat, 0, 0, 0, 2);
+      }
+
+      // Base pumphead, connecting supply pipe & hooped wooden water cistern
+      addCyl(0.12, 0.16, 1.25, 8, wmX, 0.65, wmZ, darkIronMat);
+      const cisX = wmX + cisOffX;
+      const cisZ = wmZ + cisOffZ;
+      const pipeLen = Math.hypot(cisOffX, cisOffZ);
+      const pipeYaw = Math.atan2(cisOffX, cisOffZ);
+      addCyl(0.05, 0.05, pipeLen, 6, (wmX + cisX) * 0.5, 1.15, (wmZ + cisZ) * 0.5, darkIronMat, Math.PI * 0.5, pipeYaw, 0);
+      addCyl(1.42, 1.46, 1.75, 14, cisX, 0.90, cisZ, mats.weatheredWood);
+      for (const hy of [0.35, 0.92, 1.48]) {
+        const hGeo = new THREE.TorusGeometry(1.45, 0.028, 5, 16);
+        hGeo.rotateX(Math.PI * 0.5);
+        tmpGeos.push(hGeo);
+        const hm = new THREE.Mesh(hGeo, darkIronMat);
+        hm.position.set(cisX, hy, cisZ);
+        bakeGroup.add(hm);
+      }
+      addCyl(1.34, 1.34, 0.06, 14, cisX, 1.66, cisZ, mats.fountainWater);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, cisX, 0.90, cisZ, 2.75, 1.75, 2.75);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, wmX, wmZ, 1.75, 1.75, 14.0, 0));
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, cisX, cisZ, 1.52, 1.52, 1.85, 0));
+
+      // Iron gearbox head, tail boom & barn-red-tipped galvanized tail vane
+      const headY = 14.15;
+      addBox(0.68, 0.62, 1.35, wmX, headY, wmZ, galvSteelDarkMat, wmYaw, 0, 0, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, wmX, headY, wmZ, 0.68, 0.62, 1.35, 0, wmYaw, 0);
+      const tailDist = 2.65;
+      const tailX = wmX - Math.sin(wmYaw) * tailDist;
+      const tailZ = wmZ - Math.cos(wmYaw) * tailDist;
+      addBox(0.10, 0.14, tailDist, (tailX + wmX) * 0.5, headY + 0.06, (tailZ + wmZ) * 0.5, galvMetalMat, wmYaw, 0, 0, 3);
+      addBox(0.06, 1.48, 2.05, tailX, headY + 0.16, tailZ, galvMetalMat, wmYaw, 0, 0, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, tailX, headY + 0.16, tailZ, 0.08, 1.48, 2.05, 0, wmYaw, 0);
+      const tipDist = tailDist + 0.85;
+      addBox(0.075, 1.52, 0.42, wmX - Math.sin(wmYaw) * tipDist, headY + 0.16, wmZ - Math.cos(wmYaw) * tipDist, barnRedMat, wmYaw, 0, 0, 3);
+
+      // Animated 18-blade shared rotor mounted on pivot (zero per-block geometry allocation!)
+      const rotorHubOffset = 0.82;
+      const rotorPivot = new THREE.Group();
+      rotorPivot.position.set(
+        wmX + Math.sin(wmYaw) * rotorHubOffset,
+        headY + blockY,
+        wmZ + Math.cos(wmYaw) * rotorHubOffset
+      );
+      rotorPivot.rotation.y = wmYaw;
+      const rotorSpin = new THREE.Group();
+      for (let rpi = 0; rpi < bakedWindmillRotorParts.length; rpi++) {
+        const rp = bakedWindmillRotorParts[rpi];
+        const rm = new THREE.Mesh(rp.geo, rp.mat);
+        rm.receiveShadow = true;
+        rotorSpin.add(rm);
+      }
+      rotorPivot.add(rotorSpin);
+      surfaceGroup.add(rotorPivot);
+      windmillRotors.push({ rotor: rotorSpin, phase: (bx * 1.7 + bz * 2.3) % 6.28 });
+      pushStaticBoxCaster(
+        staticCasters,
+        cx,
+        cz,
+        0,
+        wmX + Math.sin(wmYaw) * rotorHubOffset,
+        headY,
+        wmZ + Math.cos(wmYaw) * rotorHubOffset,
+        4.1,
+        4.1,
+        0.35,
+        0,
+        wmYaw,
+        0
+      );
+      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, wmX, wmZ, 2.6, 3.2, 16.8, 0));
     };
 
     // Soft interior meadow turf draped over country terrain heightfield (+0.045m top, skirt +0.002m)
@@ -3778,98 +4883,22 @@ export function createZoneBlocksGenerator(
     pushSplitRailFence(4.5, 28.5, 28.5, 28.5);
 
     let blockLabel = 'Country Farmland';
+    let interiorBounds: { minX: number; maxX: number; minZ: number; maxZ: number; ceilY: number } | null = null;
 
     if (farmType === 0) {
-      // ARCHETYPE 0: Golden Wheat Field, Classic Red Gambrel Barn, Silo & Windmill Homestead
+      // ARCHETYPE 0: Golden Wheat Field, Walkable Junk-Market Red Gambrel Barn, Silo & Animated Metal Windmill
       blockLabel = 'Golden Wheat Homestead';
-      // Classic red timber gambrel-roof barn at (-16, -15)
-      const bxp = -16.0;
-      const bzp = -15.5;
-      addBox(12.4, 0.55, 16.4, bxp, 0.31, bzp, stoneWallMat, 0, 0, 0, 4);
-      addBox(12.0, 5.2, 16.0, bxp, 3.18, bzp, barnRedMat, 0, 0, 0, 4);
-      // Lower & upper gambrel roof tiers
-      const lowerSlopeW = 3.6;
-      const upperSlopeW = 4.2;
-      for (const sgn of [-1, 1] as const) {
-        addBox(lowerSlopeW, 0.2, 16.76, bxp + sgn * 4.85, 7.13, bzp, roofShingles[0], 0, 0, -sgn * 0.95, 4);
-        addBox(
-          upperSlopeW,
-          0.2,
-          sgn > 0 ? 16.86 : 16.82,
-          bxp + sgn * 2.0,
-          9.28,
-          bzp,
-          roofShingles[0],
-          0,
-          0,
-          -sgn * 0.36,
-          4
-        );
-      }
-      const barnGable = createGablePrismGeometry(11.8, 4.2, 15.8);
-      tmpGeos.push(barnGable);
-      const bgm = new THREE.Mesh(barnGable, barnRedMat);
-      bgm.position.set(bxp, 5.73, bzp);
-      bakeGroup.add(bgm);
-      // White X-braced sliding barn doors (stepped Z depths & heights -> zero coplanar trim faces!)
-      addBox(3.8, 3.54, 0.10, bxp, 2.38, bzp + 8.055, barnRedMat, 0, 0, 0, 4);
-      addBox(4.0, 0.16, 0.16, bxp, 4.22, bzp + 8.10, whiteTrimMat);
-      addBox(0.16, 3.58, 0.12, bxp - 1.92, 2.38, bzp + 8.08, whiteTrimMat);
-      addBox(0.16, 3.58, 0.12, bxp + 1.92, 2.38, bzp + 8.08, whiteTrimMat);
-      addBox(0.14, 3.56, 0.12, bxp, 2.38, bzp + 8.085, whiteTrimMat);
-      addBox(4.4, 0.14, 0.08, bxp, 2.38, bzp + 8.145, whiteTrimMat, 0, 0, 0.72);
-      addBox(4.4, 0.14, 0.08, bxp, 2.38, bzp + 8.165, whiteTrimMat, 0, 0, -0.72);
-      // Hayloft door & projecting hoist beam
-      addBox(2.0, 2.1, 0.16, bxp, 6.93, bzp + 8.02, whiteTrimMat);
-      addBox(0.22, 0.22, 2.4, bxp, 9.43, bzp + 8.8, mats.weatheredWood);
-      // Roof ventilation cupola
-      addBox(1.8, 1.5, 1.8, bxp, 10.63, bzp, whiteTrimMat);
-      const cupRoof = new THREE.ConeGeometry(1.5, 1.15, 4);
-      tmpGeos.push(cupRoof);
-      const crm = new THREE.Mesh(cupRoof, roofShingles[0]);
-      crm.rotation.y = Math.PI / 4;
-      crm.position.set(bxp, 11.93, bzp);
-      bakeGroup.add(crm);
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, bxp, bzp, 6.2, 8.2, 11.0, 0));
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, 4.5, bzp, 12.0, 9.0, 16.0);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, 10.8, bzp, 1.8, 2.0, 1.8);
-      pushLightAnchor(lightAnchors, cx, cz, 0, bxp, 4.8, bzp + 8.8, 0xffbe68, 13, 24, 1.55, rng() * 6.28, false);
+      const bxp = -15.5;
+      const bzp = -14.5;
+      appendJunkMarketBarn(bxp, bzp, 16.0, 18.0, 1, 'wheat');
+      appendGrainSilo(-4.4, -17.5, -1);
+      appendDetailedWindmill(-3.8, -8.5, 3.1, 0.0, -0.45);
+      interiorBounds = { minX: bxp - 8.5, maxX: bxp + 8.5, minZ: bzp - 9.5, maxZ: bzp + 9.5, ceilY: 10.5 };
 
-      // Tall cylindrical grain silo with metal dome cap beside barn
-      const silX = bxp + 8.4;
-      const silZ = bzp - 2.4;
-      addCyl(2.45, 2.55, 12.6, 14, silX, 6.32, silZ, mats.limestone);
-      const domeGeo = new THREE.SphereGeometry(2.48, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
-      tmpGeos.push(domeGeo);
-      const dome = new THREE.Mesh(domeGeo, galvMetalMat);
-      dome.position.set(silX, 12.57, silZ);
-      bakeGroup.add(dome);
-      addBox(0.95, 11.4, 0.85, silX - 2.35, 5.72, silZ, galvMetalMat);
-      pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, 0, silX, 6.9, silZ, 2.5, 13.8, 2.5);
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, silX, silZ, 2.6, 2.6, 15.0, 0));
-
-      // Tall steel farm windmill water tower
-      const wmX = -4.5;
-      const wmZ = -21.0;
-      for (const [sx, sz] of [
-        [-1, -1],
-        [1, -1],
-        [-1, 1],
-        [1, 1],
-      ] as const) {
-        addBox(0.14, 11.4, 0.14, wmX + sx * 0.72, 5.72, wmZ + sz * 0.72, galvMetalMat, 0, sz * 0.08, -sx * 0.08);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, wmX + sx * 0.72, 5.72, wmZ + sz * 0.72, 0.16, 11.4, 0.16);
-      }
-      addCyl(1.9, 1.9, 0.18, 12, wmX, 11.52, wmZ + 0.4, galvMetalMat);
-      addBox(0.12, 0.8, 2.2, wmX, 11.52, wmZ - 1.2, barnRedMat);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, wmX, 11.52, wmZ + 0.4, 3.6, 0.25, 3.6);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, wmX, 11.52, wmZ - 1.2, 0.14, 0.8, 2.2);
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, wmX, wmZ, 1.4, 1.4, 12.0, 0));
-
-      // Dense golden wheat field covering East & South-East half of block (top at 0.080 > meadow 0.045)
-      addBox(30.0, 0.032, 48.0, 12.0, 0.064, 1.0, plowedSoilMat);
-      for (let gx = -2.0; gx <= 26.0; gx += 2.35) {
-        const overlapsGateApron = gx < 3.6;
+      // Dense golden wheat field covering East half of block (trimmed strictly clear of silo, windmill & cistern!)
+      addBox(25.6, 0.032, 48.0, 14.2, 0.064, 1.0, plowedSoilMat);
+      for (let gx = 2.4; gx <= 26.0; gx += 2.35) {
+        const overlapsGateApron = gx < 4.2;
         for (let gz = -22.0; gz <= 24.0; gz += 2.35) {
           if (overlapsGateApron && gz > 11.5) continue;
           const jx = gx + (rng() - 0.5) * 0.45;
@@ -3877,31 +4906,29 @@ export function createZoneBlocksGenerator(
           const h = 1.05 + rng() * 0.35;
           pushMatrix(wheatMats, jx, h * 0.5 + 0.06, jz, 1.85, h, 1.85, 0, rng() * 0.4, 0);
         }
-        // Per-row wheat crop stand shadow caster (trimmed back for south truck apron)
         if (overlapsGateApron) {
           pushStaticBoxCaster(staticCasters, cx, cz, 0, gx, 0.66, -5.5, 1.85, 1.18, 33.4);
         } else {
           pushStaticBoxCaster(staticCasters, cx, cz, 0, gx, 0.66, 1.0, 1.85, 1.18, 46.8);
         }
       }
-      // Stacked golden hay bales near barn yard
+      // Stacked golden hay bales flanking west yard (clear of open barn double doorway!)
       for (const [hx, hz, ry] of [
-        [-18.0, 6.5, 0.1],
-        [-15.8, 6.8, -0.2],
-        [-16.9, 6.6, 0.05],
-        [-12.5, 14.0, 0.35],
-        [-10.2, 14.4, -0.15],
+        [-22.2, 4.5, 0.12],
+        [-20.0, 4.8, -0.18],
+        [-21.1, 4.6, 0.05],
+        [-11.2, 13.8, 0.32],
+        [-9.0, 14.2, -0.14],
       ] as const) {
-        const hy = hx === -16.9 ? 1.58 : 0.58;
+        const hy = hx === -21.1 ? 1.58 : 0.58;
         pushMatrix(hayMats, hx, hy, hz, 1.85, 1.05, 1.15, 0, ry, 0);
         pushStaticBoxCaster(staticCasters, cx, cz, 0, hx, hy, hz, 1.85, 1.05, 1.15, 0, ry, 0);
       }
-      // Dirt farm track from south meadow edge (+28.98) to barn yard + south gate truck loading apron
-      // (apron bottom 0.082 strictly above plowedSoilMat top 0.080 -> zero coplanar z-fighting!)
-      addBox(5.2, 0.024, 27.96, -14.0, 0.058, 15.0, dirtRoadMat);
+      // Dirt farm track from south meadow edge (+28.98) straight up to the barn's open front ramp + truck apron
+      addBox(5.4, 0.024, 32.8, bxp, 0.058, 12.56, dirtRoadMat);
       addBox(5.4, 0.024, 16.5, 0, 0.094, 20.72, dirtRoadMat);
     } else if (farmType === 1) {
-      // ARCHETYPE 1: Tilled Row-Crop Corn & Vegetable Farm + Tool Shed + Farm Truck
+      // ARCHETYPE 1: Tilled Row-Crop Corn & Vegetable Farm + Walkable Packing Shed + Farm Truck
       blockLabel = 'Row-Crop Corn & Vegetable Farm';
       addBox(48.0, 0.032, 48.0, 0, 0.064, 0, plowedSoilMat);
       // North-West & North-East tall green cornstalk rows
@@ -3911,7 +4938,6 @@ export function createZoneBlocksGenerator(
           const ch = 1.75 + rng() * 0.55;
           pushMatrix(cornMats, rx + (rng() - 0.5) * 0.2, ch * 0.5 + 0.14, rz, 0.85, ch, 0.85, 0, rng() * 1.5, 0);
         }
-        // Tall corn row shadow caster
         pushStaticBoxCaster(staticCasters, cx, cz, 0, rx, 1.12, -11.5, 0.85, 1.95, 24.8);
       }
       // South-West vegetable & orange pumpkin patch
@@ -3934,18 +4960,138 @@ export function createZoneBlocksGenerator(
       pushStaticBoxCaster(staticCasters, cx, cz, 0, -13.0, 1.77, 14.0, 1.5, 0.14, 0.14);
       pushStaticBoxCaster(staticCasters, cx, cz, 0, -13.0, 2.34, 14.0, 0.52, 0.52, 0.52);
 
-      // South-East timber packing shed, elevated water tank, harvest crates & vintage flatbed truck
+      // South-East WALKABLE Timber Packing Shed (8.6m x 6.2m at (16.5, 14.5))
       const shX = 16.5;
       const shZ = 14.5;
-      addBox(8.6, 3.4, 6.2, shX, 1.74, shZ, mats.weatheredWood);
-      const shedRoof = createGablePrismGeometry(9.0, 2.0, 6.6);
-      tmpGeos.push(shedRoof);
-      const srm = new THREE.Mesh(shedRoof, roofShingles[1]);
-      srm.position.set(shX, 3.44, shZ);
-      bakeGroup.add(srm);
-      addBox(2.2, 2.4, 0.16, shX - 1.5, 1.26, shZ + 3.12, mats.mahoganyWood);
-      addBox(1.2, 1.0, 0.16, shX + 2.0, 1.92, shZ + 3.12, mats.windowWarmLit);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, shX, 2.25, shZ, 8.6, 4.4, 6.2);
+      const shW = 8.6;
+      const shD = 6.2;
+      const shHalfW = shW * 0.5;
+      const shHalfD = shD * 0.5;
+      const shWallT = 0.24;
+      const shFloorY = 0.22;
+      const shEaveY = 3.46;
+      const shWallH = shEaveY - shFloorY;
+
+      // Stone foundation sill + plank interior floor + wooden entry threshold ramp
+      addBox(shW + 0.24, 0.12, shD + 0.24, shX, 0.11, shZ, stoneWallMat, 0, 0, 0, 5);
+      addIntBox(shW - shWallT, 0.08, shD - shWallT, shX, shFloorY - 0.04, shZ, interiorPlankLamMat, false, 0, 0, 0, 4);
+      addBox(2.04, 0.08, shWallT, shX - 1.5, shFloorY - 0.04, shZ + shHalfD, darkTimberMat, 0, 0, 0, 3);
+      addBox(2.15, 0.07, 1.15, shX - 1.5, 0.135, shZ + shHalfD + 0.62, mats.weatheredWood, 0, 0.11, 0, 3);
+      interiorFloors.push({
+        minX: shX - shHalfW + 0.14,
+        maxX: shX + shHalfW - 0.14,
+        minZ: shZ - shHalfD + 0.14,
+        maxZ: shZ + shHalfD - 0.14,
+        y: shFloorY + blockY,
+      });
+      interiorStairs.push({
+        minX: shX - 2.5,
+        maxX: shX - 0.5,
+        minZ: shZ + shHalfD - 0.08,
+        maxZ: shZ + shHalfD + 1.25,
+        axis: 'z',
+        dir: -1,
+        yLow: 0.08 + blockY,
+        yHigh: shFloorY + blockY,
+      });
+
+      const addShedWall = (wx: number, wy: number, wz: number, w: number, h: number, d: number, withCol = true) => {
+        addBox(w, h, d, wx, wy, wz, mats.weatheredWood, 0, 0, 0, 5);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wy, wz, w, h, d);
+        if (withCol) {
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, w * 0.5 + 0.05, d * 0.5 + 0.05, wy + h * 0.5, shFloorY - 0.15));
+        }
+      };
+
+      // South Front Wall: open 2.0m doorway at x = shX - 1.5 + swung-open door leaf + transparent window at x = shX + 2.0!
+      // Left pier: shX - 4.3 .. shX - 2.5 (len 1.8)
+      addShedWall(shX - 3.4, shFloorY + shWallH * 0.5, shZ + shHalfD, 1.8, shWallH, shWallT);
+      // Door lintel: shX - 2.5 .. shX - 0.5 (y = 2.68 .. 3.46)
+      addShedWall(shX - 1.5, 2.68 + (shEaveY - 2.68) * 0.5, shZ + shHalfD, 2.0, shEaveY - 2.68, shWallT, false);
+      // Center pier: shX - 0.5 .. shX + 1.3 (len 1.8)
+      addShedWall(shX + 0.4, shFloorY + shWallH * 0.5, shZ + shHalfD, 1.8, shWallH, shWallT);
+      // Right window bay: shX + 1.3 .. shX + 2.7 (len 1.4, window y = 1.18 .. 2.38)
+      addShedWall(shX + 2.0, shFloorY + 0.48, shZ + shHalfD, 1.4, 0.96, shWallT);
+      addShedWall(shX + 2.0, 2.38 + (shEaveY - 2.38) * 0.5, shZ + shHalfD, 1.4, shEaveY - 2.38, shWallT, false);
+      addFarmFramedWindow(shX + 2.0, 1.18, shZ + shHalfD, 1.4, 1.20, shWallT, 'NS', 1);
+      // Right pier: shX + 2.7 .. shX + 4.3 (len 1.6)
+      addShedWall(shX + 3.5, shFloorY + shWallH * 0.5, shZ + shHalfD, 1.6, shWallH, shWallT);
+      // Swung-open mahogany packing shed door leaf inward on left jamb
+      addBox(0.08, 2.40, 1.45, shX - 2.36, shFloorY + 1.22, shZ + shHalfD - 0.80, mats.mahoganyWood, -0.22, 0, 0, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, shX - 2.36, shFloorY + 1.22, shZ + shHalfD - 0.80, 0.08, 2.40, 1.45, 0, -0.22, 0);
+
+      // North Solid Back Wall
+      addShedWall(shX, shFloorY + shWallH * 0.5, shZ - shHalfD, shW, shWallH, shWallT);
+
+      // East & West Side Walls (trimmed cleanly between inner faces of N/S walls, each with a framed window!)
+      const shInnerD = shD - shWallT;
+      for (const sgn of [-1, 1] as const) {
+        const wx = shX + sgn * shHalfW;
+        const winL = 1.40;
+        const pLen = (shInnerD - winL) * 0.5;
+        addShedWall(wx, shFloorY + shWallH * 0.5, shZ - winL * 0.5 - pLen * 0.5, shWallT, shWallH, pLen);
+        addShedWall(wx, shFloorY + shWallH * 0.5, shZ + winL * 0.5 + pLen * 0.5, shWallT, shWallH, pLen);
+        addShedWall(wx, shFloorY + 0.48, shZ, shWallT, 0.96, winL);
+        addShedWall(wx, 2.38 + (shEaveY - 2.38) * 0.5, shZ, shWallT, shEaveY - 2.38, winL, false);
+        addFarmFramedWindow(wx, 1.18, shZ, winL, 1.20, shWallT, 'EW', sgn);
+      }
+
+      // Hollow Two-Slope Pitched Shingle Roof + Gable End Triangles + Exposed Timber Rafters
+      const shRoofRise = 1.95;
+      const shSlopeRun = shHalfD + 0.35;
+      const shSlopeLen = Math.hypot(shSlopeRun, shRoofRise) + 0.16;
+      const shSlopeAng = Math.atan2(shRoofRise, shSlopeRun);
+      for (const sgn of [-1, 1] as const) {
+        addBox(shW + 0.65, 0.18, shSlopeLen, shX, shEaveY + shRoofRise * 0.5 - 0.04, shZ + sgn * (shSlopeRun * 0.5), roofShingles[1], 0, sgn * shSlopeAng, 0, 5);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, shX, shEaveY + shRoofRise * 0.5 - 0.04, shZ + sgn * (shSlopeRun * 0.5), shW + 0.65, 0.18, shSlopeLen, sgn * shSlopeAng, 0, 0);
+      }
+      for (const gx of [shX - shHalfW, shX + shHalfW]) {
+        const gShape = new THREE.Shape();
+        gShape.moveTo(-shHalfD, 0);
+        gShape.lineTo(shHalfD, 0);
+        gShape.lineTo(0, shRoofRise);
+        gShape.closePath();
+        const gGeo = new THREE.ExtrudeGeometry(gShape, { depth: shWallT, bevelEnabled: false });
+        gGeo.translate(0, 0, -shWallT * 0.5);
+        gGeo.rotateY(Math.PI * 0.5);
+        tmpGeos.push(gGeo);
+        const gm = new THREE.Mesh(gGeo, mats.weatheredWood);
+        gm.position.set(gx, shEaveY, shZ);
+        bakeGroup.add(gm);
+        pushStaticPrismCaster(staticCasters, gablePrismOccluder, cx, cz, 0, gx, shEaveY, shZ, shD, shRoofRise, shWallT, Math.PI * 0.5);
+      }
+      for (const rxOff of [-2.4, 0, 2.4]) {
+        addIntBox(0.16, 0.18, shInnerD, shX + rxOff, shEaveY - 0.06, shZ, darkTimberMat, false, 0, 0, 0, 4);
+      }
+
+      // Walkable Packing Shed Interior: North wooden sorting table, crates, pumpkins & East storage shelf
+      addIntBox(5.6, 0.88, 1.05, shX + 0.3, shFloorY + 0.44, shZ - shHalfD + 0.72, mats.weatheredWood, true, 0, 0, 0, 4);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, shX + 0.3, shZ - shHalfD + 0.72, 2.86, 0.60, shFloorY + 1.2, shFloorY - 0.1));
+      for (let pi = 0; pi < 3; pi++) {
+        addIntBox(0.76, 0.58, 0.76, shX - 1.5 + pi * 1.45, shFloorY + 1.17, shZ - shHalfD + 0.72, mats.crateWood, false, (pi - 1) * 0.12, 0, 0, 2);
+      }
+      addIntBox(0.42, 0.34, 0.42, shX + 2.2, shFloorY + 1.05, shZ - shHalfD + 0.72, pumpkinMat, false, 0.3, 0, 0, 2);
+      addIntBox(0.75, 1.75, 2.4, shX + shHalfW - 0.56, shFloorY + 0.875, shZ + 0.3, mats.crateWood, true, 0, 0, 0, 3);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, shX + shHalfW - 0.56, shZ + 0.3, 0.45, 1.26, shFloorY + 1.9, shFloorY - 0.1));
+
+      interiorLightSpecs.push({
+        x: shX,
+        y: shEaveY - 0.42,
+        z: shZ + 0.2,
+        dx: -0.18,
+        dy: -0.78,
+        dz: 0.60,
+        innerDeg: 32,
+        outerDeg: 70,
+        range: 15.0,
+        color: 0xffba68,
+        intensity: 0.30,
+        hangH: 0.34,
+      });
+      interiorBounds = { minX: shX - shHalfW - 0.6, maxX: shX + shHalfW + 0.6, minZ: shZ - shHalfD - 0.6, maxZ: shZ + shHalfD + 1.4, ceilY: shEaveY + shRoofRise };
+      pushRainShelterBox(rainShelters, cx, cz, 0, shX, shZ, shHalfW + 0.35, shHalfD + 0.35, -0.5, shEaveY + shRoofRise);
+      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, shX, shZ, shHalfW + 0.5, shHalfD + 0.5, shEaveY + shRoofRise + 0.6, 0));
+
       // Elevated wooden water tank & irrigation trough (water sits cleanly proud of trough!)
       addCyl(1.45, 1.45, 2.2, 12, shX - 6.8, 4.12, shZ - 1.5, mats.crateWood);
       pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, 0, shX - 6.8, 4.12, shZ - 1.5, 1.45, 2.2, 1.45);
@@ -3961,10 +5107,10 @@ export function createZoneBlocksGenerator(
       addBox(3.4, 0.55, 0.95, shX - 6.8, 0.32, shZ + 1.8, mats.weatheredWood);
       addBox(3.1, 0.08, 0.72, shX - 6.8, 0.60, shZ + 1.8, mats.fountainWater);
       pushStaticBoxCaster(staticCasters, cx, cz, 0, shX - 6.8, 0.32, shZ + 1.8, 3.4, 0.55, 0.95);
-      // Harvest crates
-      for (let c = 0; c < 4; c++) {
-        addBox(0.85, 0.72, 0.85, shX - 3.0 + c * 0.95, 0.42, shZ + 4.1, mats.crateWood);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, shX - 3.0 + c * 0.95, 0.42, shZ + 4.1, 0.85, 0.72, 0.85);
+      // Harvest crates placed cleanly east of the open packing shed doorway!
+      for (let c = 0; c < 3; c++) {
+        addBox(0.85, 0.72, 0.85, shX + 1.2 + c * 0.95, 0.42, shZ + 4.1, mats.crateWood);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, shX + 1.2 + c * 0.95, 0.42, shZ + 4.1, 0.85, 0.72, 0.85);
       }
       // Vintage farm flatbed truck parked on plowed yard
       const fTruck = build1920sTruck(mats, { variantIdx: Math.abs(bx * 5 + bz), withCargo: true });
@@ -3973,10 +5119,9 @@ export function createZoneBlocksGenerator(
       surfaceGroup.add(fTruck);
       push1920sTruckCasters(staticCasters, cx, cz, 0, 4.5, 17.5, 0.12);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, 4.5, 17.5, 1.5, 3.4, 2.6, 0));
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, shX, shZ, 4.5, 3.3, 5.5, 0));
-      pushLightAnchor(lightAnchors, cx, cz, 0, shX, 3.1, shZ + 3.8, 0xffc66e, 12, 22, 1.55, rng() * 6.28, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, shX, 2.8, shZ + 0.5, 0xffc66e, 8.5, 16, 1.65, rng() * 6.28, false);
     } else if (farmType === 2) {
-      // ARCHETYPE 2: Geometric Apple / Fruit Orchard & Stone Cider Press Barn
+      // ARCHETYPE 2: Geometric Apple / Fruit Orchard + Walkable Junk-Market Cider Barn, Silo & Animated Windmill!
       blockLabel = 'Country Apple Orchard';
       // Low dry-stone orchard wall along south (trimmed cleanly clear of West Rail tracks/sidings!)
       for (const sgn of [-1, 1] as const) {
@@ -3991,12 +5136,12 @@ export function createZoneBlocksGenerator(
       }
       // Dirt orchard cart track up center (strictly above meadow 0.045, inset 0.02 from ±29 -> zero edge coplanar!)
       addBox(4.4, 0.024, 57.96, 0, 0.058, 0, dirtRoadMat);
-      // Ordered grid of fruiting apple trees with red apple speckles & wooden crates
+      // Ordered grid of fruiting apple trees with red apple speckles & wooden crates (clear of NE barn, silo & windmill!)
       const orchCols = [-22.0, -14.5, -7.0, 7.0, 14.5, 22.0];
       const orchRows = [-22.0, -13.5, -5.0, 3.5, 12.0, 20.5];
       for (const ox of orchCols) {
         for (const oz of orchRows) {
-          if (ox > 5 && oz < -8) continue; // Space for stone cider barn
+          if (ox > 1.5 && oz < -3.0) continue; // Space for walkable cider barn, silo & windmill!
           if (isPointInWestRailClearance(cx + ox, cz + oz, 3.6)) continue;
           pushDetailedTree(trunkMats, leafPrimary, leafAccent, ox, oz, 0.045, 0.86 + rng() * 0.16, rng, 'orchard', {
             casters: staticCasters,
@@ -4004,7 +5149,6 @@ export function createZoneBlocksGenerator(
             cz,
             rotSteps: 0,
           });
-          // Speckled red apples in crown
           for (let a = 0; a < 4; a++) {
             const ang = (a / 4) * Math.PI * 2 + rng();
             pushMatrix(
@@ -4023,28 +5167,20 @@ export function createZoneBlocksGenerator(
           }
         }
       }
-      // Stone & Timber Cider Press Barn at NE corner (16, -16)
-      const cbx = 16.5;
+      // Walkable Junk-Market Cider Press Barn + Cylindrical Silo + Animated Galvanized Metal Windmill at NE corner!
+      const cbx = 16.0;
       const cbz = -16.5;
-      addBox(11.4, 3.8, 9.2, cbx, 1.94, cbz, stoneWallMat);
-      const ciderRoof = createGablePrismGeometry(12.0, 2.8, 9.8);
-      tmpGeos.push(ciderRoof);
-      const crMesh = new THREE.Mesh(ciderRoof, roofShingles[1]);
-      crMesh.position.set(cbx, 3.84, cbz);
-      bakeGroup.add(crMesh);
-      addBox(2.6, 2.8, 0.18, cbx, 1.44, cbz + 4.64, mats.mahoganyWood);
-      addBox(1.2, 1.1, 0.18, cbx - 3.4, 2.02, cbz + 4.64, mats.windowWarmLit);
-      addBox(1.2, 1.1, 0.18, cbx + 3.4, 2.02, cbz + 4.64, mats.windowWarmLit);
-      // Stacked apple crates & cider barrels outside barn
+      appendJunkMarketBarn(cbx, cbz, 14.4, 16.0, -1, 'orchard');
+      appendGrainSilo(5.7, -19.0, 1);
+      appendDetailedWindmill(5.4, -10.5, 0.0, 3.2, 0.42);
+      interiorBounds = { minX: cbx - 7.8, maxX: cbx + 7.8, minZ: cbz - 8.6, maxZ: cbz + 8.6, ceilY: 10.2 };
+      // Stacked cider barrels beside the west front barn pier (clear of open double doorway!)
       for (let i = 0; i < 3; i++) {
-        addCyl(0.38, 0.42, 0.95, 10, cbx - 4.2 + i * 0.95, 0.52, cbz + 5.5, mats.mahoganyWood);
-        pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, 0, cbx - 4.2 + i * 0.95, 0.52, cbz + 5.5, 0.4, 0.95, 0.4);
+        addCyl(0.38, 0.42, 0.95, 10, cbx - 5.4 + i * 0.95, 0.52, cbz + 9.2, mats.mahoganyWood);
+        pushStaticPrismCaster(staticCasters, unitCylinderOccluder, cx, cz, 0, cbx - 5.4 + i * 0.95, 0.52, cbz + 9.2, 0.4, 0.95, 0.4);
       }
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, cbx, cbz, 5.9, 4.8, 6.8, 0));
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, cbx, 2.8, cbz, 11.4, 5.6, 9.2);
-      pushLightAnchor(lightAnchors, cx, cz, 0, cbx, 3.4, cbz + 5.4, 0xffc670, 13, 24, 1.55, rng() * 6.28, false);
     } else {
-      // ARCHETYPE 3: Rolling Meadow Pasture, Dry-Stone Paddocks, Haystacks & Stable
+      // ARCHETYPE 3: Rolling Meadow Pasture, Dry-Stone Paddocks, Haystacks & Walkable Horse Stable
       // (Also used on Monorail North Loop block (29,-29) with central meadow clear for A-frame bents!)
       blockLabel = isMonoLoopBlock ? 'Monorail Terminus Meadow' : 'Country Meadow Pasture';
       if (!isMonoLoopBlock) {
@@ -4052,27 +5188,149 @@ export function createZoneBlocksGenerator(
         addBox(0.65, 0.9, 36.5, 0, 0.48, -6.75, stoneWallMat);
         pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, 0.48, -6.75, 0.65, 0.9, 36.5);
         addBox(5.4, 0.024, 16.5, 0, 0.058, 20.72, dirtRoadMat);
-        // Timber horse stable & hay shelter at (-17, -17)
+
+        // WALKABLE Timber Horse Stable & Hay Shelter at (-17.5, -17.5)
         const stx = -17.5;
         const stz = -17.5;
-        addBox(11.6, 3.5, 7.8, stx, 1.78, stz, mats.weatheredWood);
-        const stabRoof = createGablePrismGeometry(12.2, 2.4, 8.4);
-        tmpGeos.push(stabRoof);
-        const sbm = new THREE.Mesh(stabRoof, roofShingles[2]);
-        sbm.position.set(stx, 3.53, stz);
-        bakeGroup.add(sbm);
-        // 3 open dark stall bays with proud Dutch half-doors (2.26 > 2.20 -> zero side-face coplanars!)
-        for (const ox of [-3.4, 0, 3.4]) {
-          addBox(2.20, 2.6, 0.08, stx + ox, 1.42, stz + 3.94, mats.windowDark);
-          addBox(2.26, 1.25, 0.10, stx + ox, 0.70, stz + 4.02, barnRedMat);
+        const stW = 11.6;
+        const stD = 7.8;
+        const stHalfW = stW * 0.5;
+        const stHalfD = stD * 0.5;
+        const stWallT = 0.26;
+        const stFloorY = 0.18;
+        const stEaveY = 3.55;
+        const stWallH = stEaveY - stFloorY;
+
+        addBox(stW + 0.28, 0.12, stD + 0.28, stx, 0.09, stz, stoneWallMat, 0, 0, 0, 5);
+        addIntBox(stW - stWallT, 0.08, stD - stWallT, stx, stFloorY - 0.04, stz, interiorPlankLamMat, false, 0, 0, 0, 5);
+        addBox(2.64, 0.08, stWallT, stx, stFloorY - 0.04, stz + stHalfD, darkTimberMat, 0, 0, 0, 3);
+        addBox(2.75, 0.07, 1.15, stx, 0.11, stz + stHalfD + 0.62, mats.weatheredWood, 0, 0.09, 0, 3);
+        interiorFloors.push({
+          minX: stx - stHalfW + 0.14,
+          maxX: stx + stHalfW - 0.14,
+          minZ: stz - stHalfD + 0.14,
+          maxZ: stz + stHalfD - 0.14,
+          y: stFloorY + blockY,
+        });
+        interiorStairs.push({
+          minX: stx - 1.35,
+          maxX: stx + 1.35,
+          minZ: stz + stHalfD - 0.08,
+          maxZ: stz + stHalfD + 1.25,
+          axis: 'z',
+          dir: -1,
+          yLow: 0.045 + blockY,
+          yHigh: stFloorY + blockY,
+        });
+
+        const addStabWall = (wx: number, wy: number, wz: number, w: number, h: number, d: number, withCol = true) => {
+          addBox(w, h, d, wx, wy, wz, mats.weatheredWood, 0, 0, 0, 5);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wy, wz, w, h, d);
+          if (withCol) {
+            colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, w * 0.5 + 0.05, d * 0.5 + 0.05, wy + h * 0.5, stFloorY - 0.15));
+          }
+        };
+
+        // South Front Wall: open 2.6m central breezeway doorway + twin open-top Dutch stall bays (lower barn-red half-doors)!
+        addStabWall(stx, 2.86 + (stEaveY - 2.86) * 0.5, stz + stHalfD, 2.6, stEaveY - 2.86, stWallT, false);
+        for (const sgn of [-1, 1] as const) {
+          // Inner pier between breezeway (1.3) and Dutch stall bay (2.5..4.5)
+          addStabWall(stx + sgn * 1.9, stFloorY + stWallH * 0.5, stz + stHalfD, 1.2, stWallH, stWallT);
+          // Outer corner pier (4.5..5.8)
+          addStabWall(stx + sgn * 5.15, stFloorY + stWallH * 0.5, stz + stHalfD, 1.3, stWallH, stWallT);
+          // Lower barn-red Dutch stall half-door (y = 0.18..1.38) + upper lintel (2.68..3.55), leaving open stall window (1.38..2.68)!
+          addBox(2.0, 1.20, 0.14, stx + sgn * 3.5, stFloorY + 0.60, stz + stHalfD + 0.02, barnRedMat, 0, 0, 0, 3);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, stx + sgn * 3.5, stFloorY + 0.60, stz + stHalfD + 0.02, 2.0, 1.20, 0.14);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, stx + sgn * 3.5, stz + stHalfD, 1.02, 0.18, stFloorY + 1.45, stFloorY - 0.15));
+          addStabWall(stx + sgn * 3.5, 2.68 + (stEaveY - 2.68) * 0.5, stz + stHalfD, 2.0, stEaveY - 2.68, stWallT, false);
         }
+
+        // North Back Wall with twin framed stable windows
+        addStabWall(stx, stFloorY + stWallH * 0.5, stz - stHalfD, 4.4, stWallH, stWallT);
+        for (const sgn of [-1, 1] as const) {
+          addStabWall(stx + sgn * 4.9, stFloorY + stWallH * 0.5, stz - stHalfD, 1.8, stWallH, stWallT);
+          addStabWall(stx + sgn * 3.1, stFloorY + 0.65, stz - stHalfD, 1.8, 1.30, stWallT);
+          addStabWall(stx + sgn * 3.1, 2.62 + (stEaveY - 2.62) * 0.5, stz - stHalfD, 1.8, stEaveY - 2.62, stWallT, false);
+          addFarmFramedWindow(stx + sgn * 3.1, 1.48, stz - stHalfD, 1.8, 1.14, stWallT, 'NS', -1);
+        }
+
+        // East & West Side Walls (trimmed cleanly between inner faces of N/S walls)
+        const stInnerD = stD - stWallT;
+        for (const sgn of [-1, 1] as const) {
+          addStabWall(stx + sgn * stHalfW, stFloorY + stWallH * 0.5, stz, stWallT, stWallH, stInnerD);
+        }
+
+        // Hollow Two-Slope Pitched Shingle Roof + Gable End Triangles + Exposed Rafters
+        const stRoofRise = 2.35;
+        const stSlopeRun = stHalfD + 0.35;
+        const stSlopeLen = Math.hypot(stSlopeRun, stRoofRise) + 0.16;
+        const stSlopeAng = Math.atan2(stRoofRise, stSlopeRun);
+        for (const sgn of [-1, 1] as const) {
+          addBox(stW + 0.65, 0.18, stSlopeLen, stx, stEaveY + stRoofRise * 0.5 - 0.04, stz + sgn * (stSlopeRun * 0.5), roofShingles[2], 0, sgn * stSlopeAng, 0, 5);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, stx, stEaveY + stRoofRise * 0.5 - 0.04, stz + sgn * (stSlopeRun * 0.5), stW + 0.65, 0.18, stSlopeLen, sgn * stSlopeAng, 0, 0);
+        }
+        for (const gx of [stx - stHalfW, stx + stHalfW]) {
+          const gShape = new THREE.Shape();
+          gShape.moveTo(-stHalfD, 0);
+          gShape.lineTo(stHalfD, 0);
+          gShape.lineTo(0, stRoofRise);
+          gShape.closePath();
+          const gGeo = new THREE.ExtrudeGeometry(gShape, { depth: stWallT, bevelEnabled: false });
+          gGeo.translate(0, 0, -stWallT * 0.5);
+          gGeo.rotateY(Math.PI * 0.5);
+          tmpGeos.push(gGeo);
+          const gm = new THREE.Mesh(gGeo, mats.weatheredWood);
+          gm.position.set(gx, stEaveY, stz);
+          bakeGroup.add(gm);
+          pushStaticPrismCaster(staticCasters, gablePrismOccluder, cx, cz, 0, gx, stEaveY, stz, stD, stRoofRise, stWallT, Math.PI * 0.5);
+        }
+        for (const rxOff of [-3.4, -1.2, 1.2, 3.4]) {
+          addIntBox(0.16, 0.18, stInnerD, stx + rxOff, stEaveY - 0.06, stz, darkTimberMat, false, 0, 0, 0, 4);
+        }
+
+        // Walkable Stable Interior: 4 open walk-in wooden stall bays flanking the wide 2.8m central breezeway + hay mangers!
+        for (const sgn of [-1, 1] as const) {
+          // Cross partition dividing north & south stalls on each flank (leaving wide walk-in aisle at x = stx ± 1.4!)
+          const partX = stx + sgn * 3.65;
+          addIntBox(4.0, 1.55, 0.14, partX, stFloorY + 0.775, stz, darkTimberMat, true, 0, 0, 0, 4);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, partX, stz, 2.04, 0.12, stFloorY + 1.65, stFloorY - 0.1));
+          // Corner posts facing central aisle (stx ± 1.65)
+          addIntBox(0.18, stWallH, 0.18, stx + sgn * 1.65, stFloorY + stWallH * 0.5, stz, darkTimberMat, true, 0, 0, 0, 3);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, stx + sgn * 1.65, stz, 0.15, 0.15, stEaveY, stFloorY - 0.1));
+          // Hay bales & feed mangers tucked cleanly against outer East/West stall walls
+          for (const zOff of [-2.2, 2.0]) {
+            addIntBox(0.92, 0.68, 1.28, stx + sgn * (stHalfW - 0.72), stFloorY + 0.34, stz + zOff, hayBaleMat, false, 0, 0, 0, 3);
+            colliders.push(localBoxToWorldAABB(cx, cz, 0, stx + sgn * (stHalfW - 0.72), stz + zOff, 0.52, 0.70, stFloorY + 0.9, stFloorY - 0.1));
+          }
+        }
+        // Feed barrel tucked in North central aisle end
+        addIntCyl(0.38, 0.42, 0.92, 10, stx, stFloorY + 0.46, stz - stHalfD + 0.65, mats.mahoganyWood);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, stx, stz - stHalfD + 0.65, 0.46, 0.46, stFloorY + 1.0, stFloorY - 0.1));
+
+        interiorLightSpecs.push({
+          x: stx,
+          y: stEaveY - 0.40,
+          z: stz + 0.4,
+          dx: 0.0,
+          dy: -0.78,
+          dz: 0.62,
+          innerDeg: 34,
+          outerDeg: 70,
+          range: 16.0,
+          color: 0xffb968,
+          intensity: 0.30,
+          hangH: 0.34,
+        });
+        interiorBounds = { minX: stx - stHalfW - 0.6, maxX: stx + stHalfW + 0.6, minZ: stz - stHalfD - 0.6, maxZ: stz + stHalfD + 1.4, ceilY: stEaveY + stRoofRise };
+        pushRainShelterBox(rainShelters, cx, cz, 0, stx, stz, stHalfW + 0.35, stHalfD + 0.35, -0.5, stEaveY + stRoofRise);
+        skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, stx, stz, stHalfW + 0.5, stHalfD + 0.5, stEaveY + stRoofRise + 0.6, 0));
+
         // Wooden watering trough (water sits cleanly proud of trough!)
         addBox(3.4, 0.62, 1.0, stx + 8.5, 0.34, stz + 2.5, mats.weatheredWood);
         addBox(3.1, 0.08, 0.78, stx + 8.5, 0.66, stz + 2.5, mats.fountainWater);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, stx, 2.4, stz, 11.6, 4.8, 7.8);
         pushStaticBoxCaster(staticCasters, cx, cz, 0, stx + 8.5, 0.34, stz + 2.5, 3.4, 0.62, 1.0);
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, stx, stz, 6.0, 4.1, 6.2, 0));
-        pushLightAnchor(lightAnchors, cx, cz, 0, stx, 3.4, stz + 4.8, 0xffc66e, 12, 22, 1.55, rng() * 6.28, false);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, stx + 8.5, stz + 2.5, 1.78, 0.58, 0.9, 0));
+        pushLightAnchor(lightAnchors, cx, cz, 0, stx, 2.9, stz + 0.8, 0xffc66e, 8.5, 16, 1.65, rng() * 6.28, false);
 
         // Large golden haystacks scattered across east pasture
         for (const [hx, hz, hr] of [
@@ -4132,26 +5390,66 @@ export function createZoneBlocksGenerator(
       );
     }
 
+    // Add hanging enamel lamp fixtures into interior bake group for every farm interior cone light
+    for (let li = 0; li < interiorLightSpecs.length; li++) {
+      const ls = interiorLightSpecs[li];
+      if (ls.hangH > 0.05) {
+        addIntCyl(0.022, 0.022, ls.hangH, 6, ls.x, ls.y + ls.hangH * 0.5 + 0.12, ls.z, darkIronMat);
+      }
+      const shadeG = new THREE.ConeGeometry(0.32, 0.22, 10, 1, false);
+      intTmpGeos.push(shadeG);
+      const shadeM = new THREE.Mesh(shadeG, enamelShadeMat);
+      shadeM.position.set(ls.x, ls.y + 0.12, ls.z);
+      intBakeGroup.add(shadeM);
+      const bulbG = new THREE.SphereGeometry(0.095, 7, 5);
+      intTmpGeos.push(bulbG);
+      const bulbM = new THREE.Mesh(bulbG, warmLampBulbMat);
+      bulbM.position.set(ls.x, ls.y + 0.01, ls.z);
+      intBakeGroup.add(bulbM);
+    }
+
     if (blockY !== 0) {
       for (let i = 0; i < colliders.length; i++) {
         colliders[i].minY = (colliders[i].minY ?? 0) + blockY;
         colliders[i].maxY += blockY;
       }
+      for (let i = 0; i < skyObstacles.length; i++) {
+        skyObstacles[i].minY = (skyObstacles[i].minY ?? 0) + blockY;
+        skyObstacles[i].maxY += blockY;
+      }
       for (let i = 0; i < staticCasters.length; i++) {
         staticCasters[i].matrix.elements[13] += blockY;
       }
+      for (let i = 0; i < interiorCasters.length; i++) {
+        interiorCasters[i].matrix.elements[13] += blockY;
+      }
       for (let i = 0; i < lightAnchors.length; i++) {
         lightAnchors[i].worldPos.y += blockY;
+      }
+      for (let i = 0; i < rainShelters.length; i++) {
+        rainShelters[i].minY += blockY;
+        rainShelters[i].maxY += blockY;
       }
     }
 
     const bakedParts = bakeGroupToParts(rootBakeGroup, (g) => g);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
     for (let i = 0; i < bakedParts.length; i++) {
-      const mesh = new THREE.Mesh(bakedParts[i].geo, bakedParts[i].mat);
-      mesh.castShadow = !isSoftwareGl;
-      mesh.receiveShadow = true;
+      const mat = bakedParts[i].mat;
+      const isTransparent = !Array.isArray(mat) && Boolean(mat.transparent);
+      const mesh = new THREE.Mesh(bakedParts[i].geo, mat);
+      mesh.castShadow = !isSoftwareGl && !isTransparent;
+      mesh.receiveShadow = !isTransparent;
       surfaceGroup.add(mesh);
+    }
+
+    const bakedIntParts = bakeGroupToParts(intRootBakeGroup, (g) => g);
+    for (let i = 0; i < intTmpGeos.length; i++) intTmpGeos[i].dispose();
+    for (let i = 0; i < bakedIntParts.length; i++) {
+      const mesh = new THREE.Mesh(bakedIntParts[i].geo, bakedIntParts[i].mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      hotelInteriorGroup.add(mesh);
     }
 
     const addInst = (mesh: THREE.InstancedMesh) => {
@@ -4172,9 +5470,70 @@ export function createZoneBlocksGenerator(
       finalizeBlockShadowMesh(staticCasters);
     const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
 
+    // Pre-bake perspective-shadowed interior warm lights occluded by pierced exterior walls + interior framing!
+    let farmInterior: HotelInteriorZone | undefined;
+    if (interiorBounds && interiorFloors.length > 0) {
+      const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
+      const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...interiorOccs];
+      const farmLights: ConeLightData[] = [];
+      for (let li = 0; li < interiorLightSpecs.length; li++) {
+        const ls = interiorLightSpecs[li];
+        const ox = cx + ls.x;
+        const oy = ls.y - 0.08 + blockY;
+        const oz = cz + ls.z;
+        const dir = new THREE.Vector3(ls.dx, ls.dy, ls.dz).normalize();
+        const outerRad = THREE.MathUtils.degToRad(ls.outerDeg);
+        const cone: ConeLightData = {
+          id: `farm_int_${bx}_${bz}_${li}`,
+          origin: new THREE.Vector3(ox, oy, oz),
+          direction: dir,
+          cosInner: Math.cos(THREE.MathUtils.degToRad(ls.innerDeg)),
+          cosOuter: Math.cos(outerRad),
+          sinOuter: Math.sin(outerRad),
+          range: ls.range,
+          color: ls.color,
+          intensity: ls.intensity,
+          isUnderground: false,
+          includeDynamicVehicles: false,
+        };
+        const filteredPool = lightOccPool.filter((occ) => {
+          if (occ.sphereRadius >= 3.2) return true;
+          const dx = occ.sphereCenter.x - ox;
+          const dy = occ.sphereCenter.y - oy;
+          const dz = occ.sphereCenter.z - oz;
+          return dx * dx + dy * dy + dz * dz > 0.55 * 0.55;
+        });
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          filteredPool,
+          cone,
+          ls.range + 3.0,
+          -1,
+          -1,
+          0.035
+        );
+        farmLights.push(cone);
+      }
+      farmInterior = {
+        worldX: cx,
+        worldZ: cz,
+        rotSteps: 0,
+        minX: interiorBounds.minX,
+        maxX: interiorBounds.maxX,
+        minZ: interiorBounds.minZ,
+        maxZ: interiorBounds.maxZ,
+        ceilY: interiorBounds.ceilY + blockY,
+        floors: interiorFloors,
+        stairs: interiorStairs,
+        isVisible: false,
+        doorOpenAmount: 1,
+        interiorOccluders: interiorOccs,
+        interiorLights: farmLights,
+      };
+    }
+
     const boundingBox = new THREE.Box3(
       new THREE.Vector3(cx - 38, -1, cz - 38),
-      new THREE.Vector3(cx + 38, 20 + blockY, cz + 38)
+      new THREE.Vector3(cx + 38, 22 + blockY, cz + 38)
     );
 
     return {
@@ -4185,13 +5544,17 @@ export function createZoneBlocksGenerator(
       name: blockLabel,
       group: blockGroup,
       surfaceGroup,
+      hotelInteriorGroup: farmInterior ? hotelInteriorGroup : undefined,
       boundingBox,
       colliders,
       skyObstacles,
       artifacts,
+      hotelInterior: farmInterior,
+      windmillRotors: windmillRotors.length > 0 ? windmillRotors : undefined,
       shadowVolumeMesh,
       shadowVolumeBounds,
       surfaceOccluders,
+      rainShelters,
       lightAnchors,
     };
   }

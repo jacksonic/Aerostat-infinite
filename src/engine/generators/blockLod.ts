@@ -1399,12 +1399,13 @@ export function createBlockLodGenerator(
         pushCountryHeightfield(b, cx, cz, groundHex, COL_PLOWED);
 
         if (farmType === 0) {
-          // Red timber barn + tall cylindrical grain silo
-          const bxp = -16.0;
-          const bzp = -15.0;
-          b.pushBox(12.0, 5.2, 16.0, bxp, blockY + 3.18, bzp, COL_BARN_RED);
-          b.pushGableRoof(12.4, 4.2, 16.4, bxp, blockY + 5.78, bzp, COL_BARN_RED);
-          b.pushCylinder(2.5, 2.55, 13.8, 8, bxp + 8.4, blockY + 6.9, bzp - 2.4, COL_LIMESTONE);
+          // Junk-market red gambrel barn + tall cylindrical grain silo + steel windmill
+          const bxp = -15.5;
+          const bzp = -14.5;
+          b.pushBox(16.0, 5.2, 18.0, bxp, blockY + 2.8, bzp, COL_BARN_RED);
+          b.pushGableRoof(16.4, 4.4, 18.4, bxp, blockY + 5.2, bzp, COL_BARN_RED);
+          b.pushCylinder(2.5, 2.55, 13.8, 8, -4.4, blockY + 6.9, -17.5, COL_LIMESTONE);
+          b.pushBox(1.8, 13.6, 1.8, -3.8, blockY + 6.8, -8.5, 0x8d959b);
         } else if (farmType === 1) {
           // Packing shed + water tank
           const shX = 16.5;
@@ -1413,11 +1414,13 @@ export function createBlockLodGenerator(
           b.pushGableRoof(9.0, 2.0, 6.6, shX, blockY + 3.44, shZ, COL_SLATE_ROOF);
           b.pushCylinder(1.45, 1.45, 2.4, 8, shX - 6.8, blockY + 4.12, shZ - 1.5, COL_WOOD_WEATH);
         } else if (farmType === 2) {
-          // Stone cider press barn + coarse orchard tree clusters
-          const cbx = 16.5;
+          // Junk-market red cider barn + cylindrical silo + steel windmill + orchard tree clusters
+          const cbx = 16.0;
           const cbz = -16.5;
-          b.pushBox(11.4, 3.8, 9.2, cbx, blockY + 1.94, cbz, COL_STONE_WALL);
-          b.pushGableRoof(12.0, 2.8, 9.8, cbx, blockY + 3.84, cbz, COL_SLATE_ROOF);
+          b.pushBox(14.4, 5.2, 16.0, cbx, blockY + 2.8, cbz, COL_BARN_RED);
+          b.pushGableRoof(14.8, 4.1, 16.4, cbx, blockY + 5.2, cbz, COL_BARN_RED);
+          b.pushCylinder(2.5, 2.55, 13.8, 8, 5.7, blockY + 6.9, -19.0, COL_LIMESTONE);
+          b.pushBox(1.8, 13.6, 1.8, 5.4, blockY + 6.8, -10.5, 0x8d959b);
           for (const [ox, oz] of [
             [-16.0, -14.0],
             [-16.0, 12.0],

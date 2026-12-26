@@ -469,6 +469,7 @@ export interface CityBlockRecord {
   hasMonorail?: boolean;
   monorailGroup?: THREE.Group;
   unionClockHands?: Array<{ hourPivot: THREE.Object3D; minutePivot: THREE.Object3D }>;
+  windmillRotors?: Array<{ rotor: THREE.Object3D; phase: number }>;
   tardisBeacon?: {
     mat: THREE.MeshStandardMaterial;
     phase: number;
