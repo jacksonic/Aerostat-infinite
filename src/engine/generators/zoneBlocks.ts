@@ -4806,74 +4806,197 @@ export function createZoneBlocksGenerator(
       }
 
       // Walkable Timber-Framed Interior (proximity-culled inside hotelInteriorGroup!)
+      const loftTopY = 3.60; // Walkable loft deck top (above 3.40m north back doorway lintel, >2.45m headroom!)
+      const northBentZ = bzp - halfL * 0.46;
       const postXOff = halfW * 0.56;
       for (const bzOff of [-halfL * 0.46, 0, halfL * 0.46]) {
         const pz = bzp + bzOff;
+        // Raise north bent cross-tie beam & posts to y=6.65 (still >1.1m below gambrel roof) for generous loft headroom
+        const tieY = bzOff < 0 ? eaveY + 1.45 : eaveY;
+        const postH = tieY - floorY;
         for (const sgn of [-1, 1] as const) {
           const px = bxp + sgn * postXOff;
-          addIntBox(0.30, wallH, 0.30, px, floorY + wallH * 0.5, pz, darkTimberMat, true, 0, 0, 0, 4);
-          colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.22, 0.22, eaveY, floorY - 0.1));
-          addIntBox(1.75, 0.20, 0.20, px - sgn * 0.78, eaveY - 0.55, pz, darkTimberMat, false, 0, 0, sgn * 0.68, 3);
+          addIntBox(0.30, postH, 0.30, px, floorY + postH * 0.5, pz, darkTimberMat, true, 0, 0, 0, 4);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.20, 0.20, tieY, floorY - 0.1));
+          addIntBox(1.75, 0.20, 0.20, px - sgn * 0.78, tieY - 0.55, pz, darkTimberMat, false, 0, 0, sgn * 0.68, 3);
         }
-        addIntBox(postXOff * 2 + 0.5, 0.28, 0.26, bxp, eaveY - 0.04, pz, darkTimberMat, true, 0, 0, 0, 5);
+        addIntBox(postXOff * 2 + 0.5, 0.28, 0.26, bxp, tieY - 0.04, pz, darkTimberMat, true, 0, 0, 0, 5);
       }
 
-      // Rear Mezzanine Hayloft (North end, y = 3.85) with railing, leaning ladder & hay bales
-      const loftD = 4.2;
-      const loftZ = bMinZ + wallT * 0.5 + loftD * 0.5;
-      addIntBox(barnW - wallT - 0.1, 0.20, loftD, bxp, 3.85, loftZ, interiorTimberLamMat, true, 0, 0, 0, 5);
-      addIntBox(barnW * 0.34, 0.10, 0.10, bxp - halfW * 0.52, 4.52, loftZ + loftD * 0.5 - 0.08, darkTimberMat, false, 0, 0, 0, 3);
-      addIntBox(barnW * 0.34, 0.10, 0.10, bxp + halfW * 0.52, 4.52, loftZ + loftD * 0.5 - 0.08, darkTimberMat, false, 0, 0, 0, 3);
-      // Leaning wooden hayloft ladder (tucked beside east/west inner bay, clear of north back doorway!)
-      const ladX = bxp + siloSide * (backDoorHalf + 1.25);
+      // Rear Mezzanine Hayloft (North end, flush against north face of north bent posts — zero post/slab overlap!)
+      const loftMinZ = bMinZ + wallT * 0.5;
+      const loftEdgeZ = northBentZ - 0.15;
+      const loftD = loftEdgeZ - loftMinZ;
+      const loftZ = (loftMinZ + loftEdgeZ) * 0.5;
+      // Plank loft deck (y = 3.42..3.60) + heavy front header girder + 6 floor joists + 4 grounded support posts
+      addIntBox(barnW - wallT - 0.04, 0.18, loftD, bxp, loftTopY - 0.09, loftZ, interiorTimberLamMat, true, 0, 0, 0, 5);
+      addIntBox(barnW - wallT - 0.12, 0.26, 0.24, bxp, loftTopY - 0.31, loftEdgeZ - 0.13, darkTimberMat, true, 0, 0, 0, 5);
+      for (const jxOff of [-(halfW - 0.55), -halfW * 0.56, -(backDoorHalf + 0.22), backDoorHalf + 0.22, halfW * 0.56, halfW - 0.55]) {
+        addIntBox(0.16, 0.18, loftD - 0.28, bxp + jxOff, loftTopY - 0.27, loftZ - 0.12, darkTimberMat, false, 0, 0, 0, 4);
+      }
+      const loftPostH = loftTopY - 0.44 - floorY;
+      for (const spXOff of [-(halfW - 0.38), -(backDoorHalf + 0.28), backDoorHalf + 0.28, halfW - 0.38]) {
+        const spX = bxp + spXOff;
+        addIntBox(0.24, loftPostH, 0.24, spX, floorY + loftPostH * 0.5, loftEdgeZ - 0.13, darkTimberMat, true, 0, 0, 0, 4);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, spX, loftEdgeZ - 0.13, 0.18, 0.18, loftTopY - 0.12, floorY - 0.1));
+      }
+      interiorFloors.push({
+        minX: bMinX + 0.18,
+        maxX: bMaxX - 0.18,
+        minZ: bMinZ + 0.18,
+        maxZ: loftEdgeZ + 0.04,
+        y: loftTopY + blockY,
+      });
+
+      // Walkable Wooden Hayloft Ramp along the Silo-Side Inner Wall Bay (clear of all 3 doorways & structural bents!)
+      const rampW = 1.48;
+      const rampX = bxp + siloSide * (halfW - 1.02);
+      const rampTopZ = loftEdgeZ;
+      const rampRun = 6.20;
+      const rampBotZ = rampTopZ + rampRun;
+      const rampRise = loftTopY - floorY;
+      const rampLen = Math.hypot(rampRun, rampRise);
+      const rampAng = Math.atan2(rampRise, rampRun); // Positive X rotation climbs South (+Z) -> North (-Z)!
+      const rampMidZ = (rampBotZ + rampTopZ) * 0.5;
+      const rampMidY = (floorY + loftTopY) * 0.5;
+
+      // Inclined plank deck (top surface meets floorY at rampBotZ and loftTopY at rampTopZ flush)
+      addIntBox(rampW, 0.16, rampLen, rampX, rampMidY - 0.08 / Math.cos(rampAng), rampMidZ, interiorTimberLamMat, true, 0, rampAng, 0, 5);
+      // Anti-slip wooden cross-cleats proud of the ramp top
+      for (let ci = 1; ci <= 15; ci++) {
+        const ct = ci / 16;
+        const czC = THREE.MathUtils.lerp(rampBotZ, rampTopZ, ct);
+        const cyC = THREE.MathUtils.lerp(floorY, loftTopY, ct) + 0.014;
+        addIntBox(rampW - 0.14, 0.028, 0.075, rampX, cyC, czC, darkTimberMat, false, 0, rampAng, 0, 2);
+      }
+      // Twin timber stringers + grounded vertical trestle posts supporting the ramp down to the floor
+      for (const sgn of [-1, 1] as const) {
+        const sx = rampX + sgn * (rampW * 0.5 - 0.06);
+        addIntBox(0.12, 0.22, rampLen, sx, rampMidY - 0.19, rampMidZ, darkTimberMat, true, 0, rampAng, 0, 5);
+        for (let pi = 1; pi <= 4; pi++) {
+          const pt = pi / 4;
+          const pz = THREE.MathUtils.lerp(rampBotZ - 0.10, rampTopZ + 0.10, pt);
+          const py = THREE.MathUtils.lerp(floorY, loftTopY, pt);
+          const legH = Math.max(0.20, py - 0.22 - floorY);
+          addIntBox(0.15, legH, 0.15, sx, floorY + legH * 0.5, pz, darkTimberMat, true, 0, 0, 0, 3);
+        }
+      }
+      // Sloped handrail with grounded balusters on the open inner (-siloSide) edge of the ramp
+      const innerRailX = rampX - siloSide * (rampW * 0.5 - 0.06);
+      addIntBox(0.09, 0.09, rampLen, innerRailX, rampMidY + 0.92, rampMidZ, darkTimberMat, true, 0, rampAng, 0, 4);
+      addIntBox(0.07, 0.07, rampLen, innerRailX, rampMidY + 0.48, rampMidZ, darkTimberMat, false, 0, rampAng, 0, 4);
+      for (let pi = 0; pi <= 4; pi++) {
+        const pt = pi / 4;
+        const pz = THREE.MathUtils.lerp(rampBotZ - 0.10, rampTopZ + 0.10, pt);
+        const py = THREE.MathUtils.lerp(floorY, loftTopY, pt);
+        addIntBox(0.09, 0.94, 0.09, innerRailX, py + 0.46, pz, darkTimberMat, true, 0, 0, 0, 3);
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, innerRailX, rampMidZ, 0.07, rampRun * 0.5, loftTopY + 1.35, floorY - 0.1));
+      interiorStairs.push({
+        minX: rampX - rampW * 0.5,
+        maxX: rampX + rampW * 0.5,
+        minZ: rampTopZ,
+        maxZ: rampBotZ,
+        axis: 'z',
+        dir: -1,
+        yLow: floorY + blockY,
+        yHigh: loftTopY + blockY,
+      });
+
+      // Grounded Loft Guardrail along south loft edge (leaving a clean 1.60m opening on the silo side for the ramp!)
+      const railStartX = bxp - siloSide * (halfW - 0.24);
+      const railEndX = rampX - siloSide * (rampW * 0.5);
+      const railMinX = Math.min(railStartX, railEndX);
+      const railMaxX = Math.max(railStartX, railEndX);
+      const railSpan = railMaxX - railMinX;
+      const railMidX = (railMinX + railMaxX) * 0.5;
+      const railZ = loftEdgeZ - 0.09;
+      addIntBox(railSpan, 0.10, 0.10, railMidX, loftTopY + 0.94, railZ, darkTimberMat, true, 0, 0, 0, 4);
+      addIntBox(railSpan, 0.08, 0.08, railMidX, loftTopY + 0.48, railZ, darkTimberMat, false, 0, 0, 0, 4);
+      const railPosts = Math.max(3, Math.round(railSpan / 1.85));
+      for (let pi = 0; pi <= railPosts; pi++) {
+        const pxR = THREE.MathUtils.lerp(railMinX + 0.06, railMaxX - 0.06, pi / railPosts);
+        addIntBox(0.10, 0.94, 0.10, pxR, loftTopY + 0.47, railZ, darkTimberMat, true, 0, 0, 0, 3);
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, railMidX, railZ, railSpan * 0.5, 0.12, loftTopY + 1.35, loftTopY - 0.1));
+
+      // Exact-Alignment Leaning Wooden Hayloft Ladder (opposite side of north doorway from ramp; rungs locked into rails!)
+      const ladX = bxp - siloSide * (backDoorHalf + 1.15);
+      const ladBotZ = loftEdgeZ + 0.90;
+      const ladBotY = floorY;
+      const ladTopZ = loftEdgeZ + 0.02;
+      const ladTopY = loftTopY + 0.08;
+      const ladDz = ladTopZ - ladBotZ;
+      const ladDy = ladTopY - ladBotY;
+      const ladLen = Math.hypot(ladDz, ladDy);
+      const ladRotX = Math.atan2(ladDz, ladDy); // Negative X rotation leans vertical rails North (-Z) into the loft!
       for (const lxOff of [-0.30, 0.30]) {
-        addIntBox(0.08, 4.0, 0.08, ladX + lxOff, 2.08, loftZ + loftD * 0.5 + 0.42, mats.weatheredWood, false, 0, 0.22, 0, 3);
+        addIntBox(0.08, ladLen, 0.08, ladX + lxOff, (ladBotY + ladTopY) * 0.5, (ladBotZ + ladTopZ) * 0.5, mats.weatheredWood, true, 0, ladRotX, 0, 3);
       }
-      for (let r = 0; r < 9; r++) {
-        const f = (r + 0.5) / 9;
-        addIntBox(0.62, 0.055, 0.055, ladX, 0.46 + f * 3.45, loftZ + loftD * 0.5 + 0.85 - f * 0.85, mats.weatheredWood, false, 0, 0, 0, 2);
+      const ladRungs = 10;
+      for (let r = 0; r < ladRungs; r++) {
+        const f = (r + 0.5) / ladRungs;
+        addIntBox(0.62, 0.055, 0.055, ladX, ladBotY + f * ladDy, ladBotZ + f * ladDz, mats.weatheredWood, false, 0, 0, 0, 2);
       }
-      // Hay bales stacked on mezzanine loft
-      for (let hb = 0; hb < 4; hb++) {
-        const hbx = bxp - halfW * 0.62 + hb * (barnW * 0.20);
-        addIntBox(1.42, 0.72, 0.90, hbx, 4.32 + (hb === 1 ? 0.72 : 0), loftZ - 0.3 + (hb % 2) * 0.8, hayBaleMat, true, (hb - 1.5) * 0.14, 0, 0, 3);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, ladX, (ladBotZ + ladTopZ) * 0.5, 0.38, 0.48, loftTopY, floorY - 0.1));
+
+      // Grounded Hay Bales along the North half of the mezzanine loft (zero floating bales, wide walkable loft promenade!)
+      const loftBaleZ = loftMinZ + 0.92;
+      const loftBales: Array<[number, number, number]> = [
+        [-halfW * 0.64, 0, 0.12],
+        [-halfW * 0.24, 0, -0.10],
+        [-halfW * 0.24, 1, 0.16], // 2nd-tier bale resting squarely on top of bottom bale #1!
+        [halfW * 0.18, 0, 0.08],
+        [halfW * 0.56, 0, -0.14],
+      ];
+      for (let hb = 0; hb < loftBales.length; hb++) {
+        const [bxOff, tier, bYaw] = loftBales[hb];
+        const hbx = bxp + bxOff;
+        addIntBox(1.42, 0.72, 0.90, hbx, loftTopY + 0.36 + tier * 0.72, loftBaleZ, hayBaleMat, true, bYaw, 0, 0, 3);
+        if (tier === 0) {
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, hbx, loftBaleZ, 0.76, 0.52, loftTopY + 1.5, loftTopY - 0.1));
+        }
       }
 
-      // Ground-Floor Themed Walkable Farm Interior (wide 4.8m central aisle kept 100% unobstructed!)
-      const propSideX = bxp + siloSide * (halfW - 1.75);
-      const oppSideX = bxp - siloSide * (halfW - 1.85);
+      // Ground-Floor Themed Walkable Farm Interior (wide central aisle & silo-side ramp approach kept 100% unobstructed!)
+      const propSideX = bxp + siloSide * (halfW - 1.55);
+      const oppSideX = bxp - siloSide * (halfW - 1.65);
       if (theme === 'wheat') {
-        // Wooden farm workbench + grain bins along silo-side wall
-        addIntBox(1.15, 0.88, 3.8, propSideX, floorY + 0.44, bzp - 2.6, mats.weatheredWood, true, 0, 0, 0, 4);
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, propSideX, bzp - 2.6, 0.66, 1.98, floorY + 1.2, floorY - 0.1));
+        // Wooden farm workbench along north-west wall (north of open side doorway, clear of ramp!)
+        addIntBox(1.15, 0.88, 3.2, oppSideX, floorY + 0.44, bzp - 4.4, mats.weatheredWood, true, 0, 0, 0, 4);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, oppSideX, bzp - 4.4, 0.66, 1.68, floorY + 1.2, floorY - 0.1));
+        // 3 grain bins tucked in the south-east corner (well south of rampBotZ -> wide open ramp entry!)
         for (let gb = 0; gb < 3; gb++) {
-          const gbz = bzp + 2.2 + gb * 1.45;
+          const gbz = bzp + 4.4 + gb * 1.45;
           addIntBox(1.05, 0.84, 1.05, propSideX, floorY + 0.42, gbz, mats.crateWood, true, (gb - 1) * 0.08, 0, 0, 3);
           colliders.push(localBoxToWorldAABB(cx, cz, 0, propSideX, gbz, 0.60, 0.60, floorY + 1.0, floorY - 0.1));
         }
-        // Stacked golden hay bales in the north-west / south-west side corners (clear of open side doorway!)
-        for (const zOff of [-halfL + 2.4, halfL - 2.4]) {
+        // Stacked golden hay bales in the far north-west / south-west corners (clear of doorway & workbench!)
+        for (const zOff of [-halfL + 1.45, halfL - 2.4]) {
           addIntBox(1.75, 0.95, 1.15, oppSideX, floorY + 0.475, bzp + zOff, hayBaleMat, true, 0.12, 0, 0, 3);
-          addIntBox(1.65, 0.92, 1.10, oppSideX - siloSide * 0.15, floorY + 1.41, bzp + zOff, hayBaleMat, true, -0.18, 0, 0, 3);
-          colliders.push(localBoxToWorldAABB(cx, cz, 0, oppSideX, bzp + zOff, 0.98, 0.68, floorY + 2.0, floorY - 0.1));
+          addIntBox(1.65, 0.92, 1.10, oppSideX - siloSide * 0.12, floorY + 1.41, bzp + zOff, hayBaleMat, true, -0.18, 0, 0, 3);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, oppSideX, bzp + zOff, 0.96, 0.66, floorY + 2.0, floorY - 0.1));
         }
       } else {
-        // Orchard Cider Press Barn interior: timber screw cider press, oak cider barrel racks & apple crates!
-        const pressZ = bzp - 2.2;
-        addIntBox(1.85, 0.92, 1.85, propSideX - siloSide * 0.35, floorY + 0.46, pressZ, darkTimberMat, true, 0, 0, 0, 4);
-        addIntCyl(0.62, 0.62, 0.96, 10, propSideX - siloSide * 0.35, floorY + 1.40, pressZ, mats.crateWood);
-        addIntBox(0.18, 2.15, 0.18, propSideX - siloSide * 0.35, floorY + 1.98, pressZ - 0.78, darkTimberMat, false, 0, 0, 0, 3);
-        addIntBox(0.18, 2.15, 0.18, propSideX - siloSide * 0.35, floorY + 1.98, pressZ + 0.78, darkTimberMat, false, 0, 0, 0, 3);
-        addIntBox(0.24, 0.24, 1.85, propSideX - siloSide * 0.35, floorY + 3.05, pressZ, darkTimberMat, false, 0, 0, 0, 3);
-        addIntCyl(0.06, 0.06, 1.45, 7, propSideX - siloSide * 0.35, floorY + 2.38, pressZ, darkIronMat);
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, propSideX - siloSide * 0.35, pressZ, 1.02, 1.02, floorY + 3.2, floorY - 0.1));
-        // Oak cider barrels & wooden apple crates along silo-side south bay & opposite corners
+        // Orchard Cider Press Barn interior: timber screw cider press in south-west corner (clear of ramp approach!),
+        // oak cider barrels along north-east wall & wooden apple crates in opposite corners!
+        const pressX = propSideX - siloSide * 0.10;
+        const pressZ = bzp + 5.65;
+        addIntBox(1.85, 0.92, 1.85, pressX, floorY + 0.46, pressZ, darkTimberMat, true, 0, 0, 0, 4);
+        addIntCyl(0.62, 0.62, 0.96, 10, pressX, floorY + 1.40, pressZ, mats.crateWood);
+        addIntBox(0.18, 2.15, 0.18, pressX, floorY + 1.98, pressZ - 0.78, darkTimberMat, false, 0, 0, 0, 3);
+        addIntBox(0.18, 2.15, 0.18, pressX, floorY + 1.98, pressZ + 0.78, darkTimberMat, false, 0, 0, 0, 3);
+        addIntBox(0.24, 0.24, 1.85, pressX, floorY + 3.05, pressZ, darkTimberMat, false, 0, 0, 0, 3);
+        addIntCyl(0.06, 0.06, 1.45, 7, pressX, floorY + 2.38, pressZ, darkIronMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, pressX, pressZ, 1.02, 1.02, floorY + 3.2, floorY - 0.1));
+        // Oak cider barrels along north-east wall (clear of open side doorway & ramp!)
         for (let bi = 0; bi < 3; bi++) {
-          const bzz = bzp + 2.0 + bi * 1.15;
-          addIntCyl(0.40, 0.44, 0.96, 10, propSideX, floorY + 0.48, bzz, mats.mahoganyWood);
-          colliders.push(localBoxToWorldAABB(cx, cz, 0, propSideX, bzz, 0.50, 0.50, floorY + 1.1, floorY - 0.1));
+          const bzz = bzp - 3.4 - bi * 1.15;
+          addIntCyl(0.40, 0.44, 0.96, 10, oppSideX, floorY + 0.48, bzz, mats.mahoganyWood);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, oppSideX, bzz, 0.50, 0.50, floorY + 1.1, floorY - 0.1));
         }
-        for (const zOff of [-halfL + 2.2, halfL - 2.2]) {
+        // Wooden apple crates in far north-east & south-east corners
+        for (const zOff of [-halfL + 1.1, halfL - 2.2]) {
           addIntBox(0.88, 0.72, 0.88, oppSideX, floorY + 0.36, bzp + zOff, mats.crateWood, true, 0.12, 0, 0, 3);
           addIntBox(0.76, 0.22, 0.76, oppSideX, floorY + 0.78, bzp + zOff, appleRedMat, false, 0.12, 0, 0, 2);
           colliders.push(localBoxToWorldAABB(cx, cz, 0, oppSideX, bzp + zOff, 0.52, 0.52, floorY + 1.0, floorY - 0.1));

@@ -2849,55 +2849,151 @@ export function createSalvageMarketSystem(
       maxY: 16.2,
     });
 
-    // --- A3. Barn Interior Framing, East Parts Hayloft, Hoist Car & Rustic Sales Counter ---
+    // --- A3. Barn Interior Framing, Walkable East Parts Hayloft, Ramp, Fixed Ladder, Hoist Car & Rustic Sales Counter ---
+    const BARN_LOFT_Y = 3.76; // Loft deck top (3.40m clear ground headroom below, >5.7m headroom on loft!)
     for (const bx of [-59.5, -53.8, -46.8]) {
       for (const sgn of [-1, 1] as const) {
         const pz = Z0 + sgn * 7.2;
-        addWorldBox(bake, tmpGeos, casters, occs, bx, 2.78, pz, 0.34, 5.24, 0.34, darkTimberMat, 4, true);
-        addWorldAabbCollider(bx, pz, 0.24, 0.24, 5.4, BARN_FLOOR_Y);
-        // Diagonal timber knee braces up to rafters
-        addWorldBox(bake, tmpGeos, casters, occs, bx, 4.85, pz - sgn * 0.95, 0.22, 0.22, 2.1, darkTimberMat, 3, true, sgn * 0.68, 0, 0);
+        const postTop = bx === -46.8 ? 6.15 : 5.40;
+        const postH = postTop - BARN_FLOOR_Y;
+        addWorldBox(bake, tmpGeos, casters, occs, bx, BARN_FLOOR_Y + postH * 0.5, pz, 0.34, postH, 0.34, darkTimberMat, 4, true);
+        addWorldAabbCollider(bx, pz, 0.24, 0.24, postTop, BARN_FLOOR_Y);
+        // Diagonal timber knee braces up to rafters (raised cleanly at x=-46.8 for full loft headroom)
+        addWorldBox(bake, tmpGeos, casters, occs, bx, postTop - 0.55, pz - sgn * 0.95, 0.22, 0.22, 2.1, darkTimberMat, 3, true, sgn * 0.68, 0, 0);
       }
-      // Overhead cross-tie timber beam spanning high above floor (y = 5.45)
-      addWorldBox(bake, tmpGeos, casters, occs, bx, 5.45, Z0, 0.28, 0.32, 14.8, darkTimberMat, 5, true);
+      // Overhead cross-tie timber beam spanning high above floor (raised to y=6.15 at loft edge for >2.2m loft headroom!)
+      addWorldBox(bake, tmpGeos, casters, occs, bx, bx === -46.8 ? 6.15 : 5.45, Z0, 0.28, 0.32, 14.8, darkTimberMat, 5, true);
     }
 
-    // East Mezzanine Parts Hayloft (x in [-46.8, -40.2], y = 4.05) stocked with hay bales, crates & wheels
-    addWorldBox(bake, tmpGeos, casters, occs, -43.5, 4.05, Z0, 6.6, 0.22, 23.4, agedWoodMat, 6, true);
-    // Hayloft railing & wooden access ladder
-    addWorldBox(bake, tmpGeos, casters, occs, -46.7, 4.75, Z0 - 5.8, 0.12, 0.12, 10.6, darkTimberMat, 4, false);
-    addWorldBox(bake, tmpGeos, casters, occs, -46.7, 4.75, Z0 + 5.8, 0.12, 0.12, 10.6, darkTimberMat, 4, false);
-    // Leaning ladder on East loft face (dz = +4.2)
-    for (const lz of [Z0 + 3.85, Z0 + 4.55]) {
-      addWorldBox(bake, tmpGeos, casters, occs, -47.25, 2.20, lz, 0.09, 4.35, 0.09, agedWoodMat, 3, true, 0, 0, -0.24);
+    // East Mezzanine Parts Hayloft (x in [-46.63, -40.18], top y = 3.76 -> flush against east face of -46.8 posts, zero overlap!)
+    const loftDeckW = 6.45; // -46.63 .. -40.18
+    const loftDeckX = -43.405;
+    addWorldBox(bake, tmpGeos, casters, occs, loftDeckX, BARN_LOFT_Y - 0.10, Z0, loftDeckW, 0.20, 23.60, agedWoodMat, 6, true);
+    // Heavy front header girder under west loft edge + 9 transverse floor joists + 4 grounded support posts
+    addWorldBox(bake, tmpGeos, casters, occs, -46.50, BARN_LOFT_Y - 0.34, Z0, 0.26, 0.28, 23.60, darkTimberMat, 6, true);
+    for (const jz of [-9.6, -7.2, -4.8, -2.4, 0.0, 2.4, 4.8, 7.2, 9.6]) {
+      addWorldBox(bake, tmpGeos, casters, occs, -43.28, BARN_LOFT_Y - 0.30, Z0 + jz, 6.20, 0.20, 0.18, darkTimberMat, 5, false);
     }
-    for (let r = 0; r < 10; r++) {
-      const f = (r + 0.5) / 10;
-      addWorldBox(bake, tmpGeos, casters, occs, -47.75 + f * 1.0, 0.45 + f * 3.7, Z0 + 4.2, 0.06, 0.06, 0.72, agedWoodMat, 2, false);
+    for (const spZ of [-11.55, -2.45, 2.45, 11.55]) {
+      const sh = BARN_LOFT_Y - 0.48 - BARN_FLOOR_Y;
+      addWorldBox(bake, tmpGeos, casters, occs, -46.50, BARN_FLOOR_Y + sh * 0.5, Z0 + spZ, 0.26, sh, 0.26, darkTimberMat, 4, true);
+      addWorldAabbCollider(-46.50, Z0 + spZ, 0.20, 0.20, BARN_LOFT_Y, BARN_FLOOR_Y - 0.1);
     }
-    // Hay bales & salvaged tires up on the loft deck
-    for (let hb = 0; hb < 6; hb++) {
-      addWorldBox(
-        bake,
-        tmpGeos,
-        casters,
-        occs,
-        -42.6 - (hb % 2) * 1.5,
-        4.55 + (hb >= 4 ? 0.72 : 0),
-        Z0 - 8.5 + hb * 3.1,
-        1.45,
-        0.74,
-        0.92,
-        hayBaleMat,
-        3,
-        true,
-        0,
-        (hb - 2) * 0.14,
-        0
-      );
+
+    // Grounded Loft Guardrails along west edge (x = -46.52), leaving clean 1.85m opening at dz in [-1.62, +0.22] for ramp landing!
+    const addLoftRailSpan = (z0: number, z1: number) => {
+      const span = z1 - z0;
+      const zMid = (z0 + z1) * 0.5;
+      addWorldBox(bake, tmpGeos, casters, occs, -46.52, BARN_LOFT_Y + 0.94, Z0 + zMid, 0.11, 0.10, span, darkTimberMat, 4, true);
+      addWorldBox(bake, tmpGeos, casters, occs, -46.52, BARN_LOFT_Y + 0.48, Z0 + zMid, 0.09, 0.08, span, darkTimberMat, 4, false);
+      const posts = Math.max(2, Math.round(span / 2.1));
+      for (let pi = 0; pi <= posts; pi++) {
+        const pz = Z0 + THREE.MathUtils.lerp(z0 + 0.06, z1 - 0.06, pi / posts);
+        addWorldBox(bake, tmpGeos, casters, occs, -46.52, BARN_LOFT_Y + 0.47, pz, 0.11, 0.94, 0.11, darkTimberMat, 3, true);
+      }
+      addWorldAabbCollider(-46.52, Z0 + zMid, 0.14, span * 0.5, BARN_LOFT_Y + 1.35, BARN_LOFT_Y - 0.1);
+    };
+    addLoftRailSpan(-11.68, -1.62);
+    addLoftRailSpan(0.22, 11.68);
+
+    // Walkable Wooden Hayloft Ramp & Top Landing (x in [-48.65, -47.00], climbing South dz=+7.60 -> North dz=+0.20, landing dz in [-1.60, +0.20])
+    const rampX = -47.825;
+    const rampW = 1.65;
+    const rampBotZ = 7.60;
+    const rampTopZ = 0.20;
+    const rampRun = rampBotZ - rampTopZ; // 7.40m
+    const rampRise = BARN_LOFT_Y - BARN_FLOOR_Y; // 3.60m
+    const rampLen = Math.hypot(rampRun, rampRise);
+    const rampAng = Math.atan2(rampRise, rampRun); // ~0.453 rad (25.9 deg)
+    const rampMidZ = (rampBotZ + rampTopZ) * 0.5;
+    const rampMidY = (BARN_FLOOR_Y + BARN_LOFT_Y) * 0.5;
+
+    // Inclined plank deck (top surface passes cleanly from (dz=+7.60, y=0.16) to (dz=+0.20, y=3.76))
+    addWorldBox(bake, tmpGeos, casters, occs, rampX, rampMidY - 0.09 / Math.cos(rampAng), Z0 + rampMidZ, rampW, 0.18, rampLen, agedWoodMat, 6, true, rampAng, 0, 0);
+    // Wooden anti-slip cleats proud of inclined ramp deck
+    for (let ci = 1; ci <= 16; ci++) {
+      const ct = ci / 17;
+      const cz = THREE.MathUtils.lerp(rampBotZ, rampTopZ, ct);
+      const cy = THREE.MathUtils.lerp(BARN_FLOOR_Y, BARN_LOFT_Y, ct) + 0.014;
+      addWorldBox(bake, tmpGeos, casters, occs, rampX, cy, Z0 + cz, rampW - 0.14, 0.028, 0.075, darkTimberMat, 2, false, rampAng, 0, 0);
     }
-    addPropTorus(props, propGeos, -45.2, 4.46, Z0 - 3.2, 0.34, 0.11, 6, 12, COLOR_TIRE, 0.4, 0.2, 0);
-    addPropTorus(props, propGeos, -45.4, 4.46, Z0 + 6.4, 0.34, 0.11, 6, 12, COLOR_TIRE, 0.3, -0.5, 0);
+    // Side timber stringers & sloped handrails with grounded balusters + vertical trestle posts
+    for (const sgn of [-1, 1] as const) {
+      const sx = rampX + sgn * (rampW * 0.5 - 0.06);
+      addWorldBox(bake, tmpGeos, casters, occs, sx, rampMidY - 0.18, Z0 + rampMidZ, 0.12, 0.22, rampLen, darkTimberMat, 5, true, rampAng, 0, 0);
+      addWorldBox(bake, tmpGeos, casters, occs, sx, rampMidY + 0.92, Z0 + rampMidZ, 0.10, 0.09, rampLen, darkTimberMat, 5, true, rampAng, 0, 0);
+      addWorldBox(bake, tmpGeos, casters, occs, sx, rampMidY + 0.48, Z0 + rampMidZ, 0.07, 0.07, rampLen, darkTimberMat, 4, false, rampAng, 0, 0);
+      for (let pi = 0; pi <= 4; pi++) {
+        const pt = pi / 4;
+        const pz = THREE.MathUtils.lerp(rampBotZ - 0.08, rampTopZ + 0.08, pt);
+        const py = THREE.MathUtils.lerp(BARN_FLOOR_Y, BARN_LOFT_Y, pt);
+        addWorldBox(bake, tmpGeos, casters, occs, sx, py + 0.46, Z0 + pz, 0.10, 0.94, 0.10, darkTimberMat, 3, true);
+        if (pi >= 1) {
+          const legH = Math.max(0.2, py - 0.24 - BARN_FLOOR_Y);
+          addWorldBox(bake, tmpGeos, casters, occs, sx, BARN_FLOOR_Y + legH * 0.5, Z0 + pz, 0.16, legH, 0.16, darkTimberMat, 3, true);
+        }
+      }
+    }
+    // Top landing platform bridging cleanly from ramp top (dz=+0.20) onto the East loft deck (x=-46.63)!
+    addWorldBox(bake, tmpGeos, casters, occs, -47.64, BARN_LOFT_Y - 0.10, Z0 - 0.70, 2.02, 0.20, 1.82, agedWoodMat, 5, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -48.56, BARN_FLOOR_Y + (BARN_LOFT_Y - 0.20 - BARN_FLOOR_Y) * 0.5, Z0 - 1.54, 0.20, BARN_LOFT_Y - 0.20 - BARN_FLOOR_Y, 0.20, darkTimberMat, 4, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -48.56, BARN_FLOOR_Y + (BARN_LOFT_Y - 0.20 - BARN_FLOOR_Y) * 0.5, Z0 + 0.12, 0.20, BARN_LOFT_Y - 0.20 - BARN_FLOOR_Y, 0.20, darkTimberMat, 4, true);
+    addWorldAabbCollider(-48.56, Z0 - 1.54, 0.11, 0.11, BARN_LOFT_Y + 1.2, BARN_FLOOR_Y - 0.1);
+    addWorldAabbCollider(-48.56, Z0 + 0.12, 0.11, 0.11, BARN_LOFT_Y + 1.2, BARN_FLOOR_Y - 0.1);
+    // Landing guardrails on West (x=-48.58) and North (dz=-1.58) edges (East face open onto loft!)
+    addWorldBox(bake, tmpGeos, casters, occs, -48.58, BARN_LOFT_Y + 0.94, Z0 - 0.70, 0.10, 0.10, 1.80, darkTimberMat, 3, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -48.58, BARN_LOFT_Y + 0.48, Z0 - 0.70, 0.08, 0.08, 1.80, darkTimberMat, 3, false);
+    addWorldBox(bake, tmpGeos, casters, occs, -48.58, BARN_LOFT_Y + 0.47, Z0 - 1.56, 0.11, 0.94, 0.11, darkTimberMat, 3, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -47.55, BARN_LOFT_Y + 0.94, Z0 - 1.58, 2.06, 0.10, 0.10, darkTimberMat, 3, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -47.55, BARN_LOFT_Y + 0.48, Z0 - 1.58, 2.06, 0.08, 0.08, darkTimberMat, 3, false);
+    addWorldBox(bake, tmpGeos, casters, occs, -47.55, BARN_LOFT_Y + 0.47, Z0 - 1.58, 0.11, 0.94, 0.11, darkTimberMat, 3, false);
+    // Ramp & landing handrail colliders (leaving the 1.65m ramp chute & East landing opening 100% clear!)
+    addWorldAabbCollider(-48.66, Z0 + rampMidZ, 0.08, rampRun * 0.5, BARN_LOFT_Y + 1.35, BARN_FLOOR_Y - 0.1);
+    addWorldAabbCollider(-46.99, Z0 + rampMidZ, 0.08, rampRun * 0.5, BARN_LOFT_Y + 1.35, BARN_FLOOR_Y - 0.1);
+    addWorldAabbCollider(-48.62, Z0 - 0.70, 0.10, 0.92, BARN_LOFT_Y + 1.35, BARN_LOFT_Y - 0.1);
+    addWorldAabbCollider(-47.55, Z0 - 1.60, 1.06, 0.10, BARN_LOFT_Y + 1.35, BARN_LOFT_Y - 0.1);
+
+    // Exact-Alignment Leaning Wooden Access Ladder on North loft bay (dz = -3.8, clear of ramp & doorway!)
+    const ladZ = Z0 - 3.8;
+    const ladBotX = -47.58;
+    const ladBotY = BARN_FLOOR_Y;
+    const ladTopX = -46.63;
+    const ladTopY = BARN_LOFT_Y + 0.08;
+    const ladDx = ladTopX - ladBotX;
+    const ladDy = ladTopY - ladBotY;
+    const ladLen = Math.hypot(ladDx, ladDy);
+    const ladRotZ = -Math.atan2(ladDx, ladDy); // exact +X lean matching rung trajectory!
+    for (const lzOff of [-0.34, 0.34]) {
+      addWorldBox(bake, tmpGeos, casters, occs, (ladBotX + ladTopX) * 0.5, (ladBotY + ladTopY) * 0.5, ladZ + lzOff, 0.08, ladLen, 0.08, agedWoodMat, 3, true, 0, 0, ladRotZ);
+    }
+    const ladRungs = 11;
+    for (let r = 0; r < ladRungs; r++) {
+      const f = (r + 0.5) / ladRungs;
+      addWorldBox(bake, tmpGeos, casters, occs, ladBotX + f * ladDx, ladBotY + f * ladDy, ladZ, 0.055, 0.055, 0.68, agedWoodMat, 2, false);
+    }
+    addWorldAabbCollider((ladBotX + ladTopX) * 0.5, ladZ, 0.45, 0.42, BARN_LOFT_Y, BARN_FLOOR_Y - 0.1);
+
+    // Grounded Hay Bales & Salvaged Tires neatly stacked along the East half of the loft (zero floating bales, wide walkable promenade!)
+    const loftBales: Array<[number, number, number, number]> = [
+      [-41.5, -8.8, 0, 0.12],
+      [-43.1, -8.5, 0, -0.18],
+      [-42.2, -8.6, 1, 0.06], // 2nd tier resting squarely on top of the two bottom bales!
+      [-41.6, -4.6, 0, -0.08],
+      [-41.8, 4.8, 0, 0.16],
+      [-41.8, 4.8, 1, -0.14], // 2nd tier resting squarely on bottom bale!
+      [-42.4, 8.6, 0, 0.22],
+    ];
+    for (let hb = 0; hb < loftBales.length; hb++) {
+      const [bxB, bzOff, tier, bYaw] = loftBales[hb];
+      const byB = BARN_LOFT_Y + 0.37 + tier * 0.74;
+      addWorldBox(bake, tmpGeos, casters, occs, bxB, byB, Z0 + bzOff, 1.45, 0.74, 0.92, hayBaleMat, 3, true, 0, bYaw, 0);
+      if (tier === 0) {
+        addWorldAabbCollider(bxB, Z0 + bzOff, 0.78, 0.54, BARN_LOFT_Y + 1.5, BARN_LOFT_Y - 0.1);
+      }
+    }
+    addPropTorus(props, propGeos, -42.4, BARN_LOFT_Y + 0.11, Z0 - 2.4, 0.34, 0.11, 6, 12, COLOR_TIRE, Math.PI * 0.5, 0, 0);
+    addPropTorus(props, propGeos, -42.4, BARN_LOFT_Y + 0.33, Z0 - 2.4, 0.34, 0.11, 6, 12, COLOR_TIRE, Math.PI * 0.5, 0, 0);
+    addPropTorus(props, propGeos, -42.2, BARN_LOFT_Y + 0.11, Z0 + 2.6, 0.34, 0.11, 6, 12, COLOR_TIRE, Math.PI * 0.5, 0, 0);
 
     // Centerpiece inside the Barn: Broken 1930s Sedan on Timber Cribbing under A-Frame Chain Hoist!
     buildBrokenVintageCar(cars, casters, occs, bake, tmpGeos, {
@@ -5204,8 +5300,25 @@ export function createSalvageMarketSystem(
       return THREE.MathUtils.lerp(YARD_FLOOR_Y, HOUSE_PORCH_Y, t);
     }
 
-    // 1. Grand Salvage Barn plank floor (x in [-64, -40], dz in [-12, +12]) & threshold ramps
+    // 1. Grand Salvage Barn plank floor, walkable hayloft ramp, top landing & East mezzanine loft
     if (x >= -64.0 && x <= -40.0 && dz >= -12.0 && dz <= 12.0) {
+      const BARN_LOFT_Y = 3.76;
+      // Walkable inclined wooden ramp climbing South (dz=+7.60) -> North (dz=+0.20) along x in [-48.65, -47.00]
+      if (x >= -48.72 && x <= -46.92 && dz >= 0.12 && dz <= 7.72) {
+        const t = THREE.MathUtils.clamp((7.60 - dz) / 7.40, 0, 1);
+        const rampY = THREE.MathUtils.lerp(BARN_FLOOR_Y, BARN_LOFT_Y, t);
+        if (Math.abs(rampY - currentFootY) <= 1.05) {
+          return rampY;
+        }
+      }
+      // Top landing platform bridging ramp top into East hayloft (x in [-48.65, -46.60], dz in [-1.62, +0.24])
+      if (x >= -48.68 && x <= -46.55 && dz >= -1.65 && dz <= 0.25 && currentFootY >= BARN_LOFT_Y - 1.15) {
+        return BARN_LOFT_Y;
+      }
+      // East mezzanine hayloft deck (x in [-46.65, -40.15], dz in [-11.82, +11.82])
+      if (x >= -46.68 && x <= -40.12 && currentFootY >= BARN_LOFT_Y - 1.15) {
+        return BARN_LOFT_Y;
+      }
       return BARN_FLOOR_Y;
     }
     // West main entrance threshold ramp (x in [-65.6, -64.0], dz in [-3.5, +3.5])
