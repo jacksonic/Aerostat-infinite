@@ -794,6 +794,7 @@ export class ExplorationEngine {
   private flagshipWorldPosScratch = new THREE.Vector3();
 
   private ridingSpruceGoose = false;
+  private flightLodActive = false;
   private spruceGooseLocalPos = new THREE.Vector3(-2.35, 2.55, 19.8);
   private spruceGooseZoneLabel = 'Spruce Goose · Birchwood Cargo Hold';
   private prevSpruceGooseYaw = Math.PI;
@@ -1641,6 +1642,20 @@ export class ExplorationEngine {
     return this.weatherMode;
   }
 
+  private setFlightLodActive(active: boolean, skipGroundRefresh = false): void {
+    if (this.flightLodActive === active) return;
+    this.flightLodActive = active;
+    this.mats.setFlightLodActive(active);
+    this.city.setFlightLodMode(active);
+    if (active) {
+      this.city.updateFlightLod(this.playerPos.x, this.playerPos.z);
+    } else if (!skipGroundRefresh) {
+      this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+      this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+      this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    }
+  }
+
   public toggleWireframeMode(): boolean {
     this.wireframeMode = !this.wireframeMode;
     this.mats.setWireframeEnabled(this.wireframeMode);
@@ -1651,6 +1666,7 @@ export class ExplorationEngine {
       }
       this.ridingAirship = false;
       this.ridingSpruceGoose = false;
+      this.setFlightLodActive(false);
       this.ridingTrain = null;
       this.ridingStreetcar = null;
       this.ridingWestRail = null;
@@ -1762,6 +1778,7 @@ export class ExplorationEngine {
     this.ridingCar = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
+    this.setFlightLodActive(false, true);
     this.yaw = 0;
     this.targetYaw = 0;
     this.pitch = 0.08;
@@ -1794,6 +1811,7 @@ export class ExplorationEngine {
     this.ridingCar = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
+    this.setFlightLodActive(false, true);
     this.lastStreamBx = 0;
     this.lastStreamBz = 0;
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
@@ -1814,6 +1832,7 @@ export class ExplorationEngine {
       this.ridingCar = null;
       this.ridingAirship = false;
       this.ridingSpruceGoose = false;
+      this.setFlightLodActive(false, true);
       this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
       this.emitTelemetryNow();
     }
@@ -1836,6 +1855,7 @@ export class ExplorationEngine {
       this.ridingCar = null;
       this.ridingAirship = false;
       this.ridingSpruceGoose = false;
+      this.setFlightLodActive(false, true);
       this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
       this.emitTelemetryNow();
     }
@@ -1860,6 +1880,7 @@ export class ExplorationEngine {
     this.ridingCar = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
+    this.setFlightLodActive(false, true);
     this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
     this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
@@ -1912,6 +1933,7 @@ export class ExplorationEngine {
     this.ridingCar = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
+    this.setFlightLodActive(false, true);
     this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
     this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
@@ -1922,6 +1944,7 @@ export class ExplorationEngine {
   public toggleBoardLowAirship(): void {
     if (this.ridingAirship) {
       this.ridingAirship = false;
+      this.setFlightLodActive(false, true);
       this.velocity.set(0, 0, 0);
       this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
       const fx = this.flagshipWorldPosScratch.x;
@@ -1983,7 +2006,7 @@ export class ExplorationEngine {
     this.zeppelins.computeFlagshipEyeWorld(this.airshipLocalPos, 0, 0, this.playerPos);
     this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
     this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
-    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    this.setFlightLodActive(true);
     this.emitTelemetryNow();
   }
 
@@ -5814,12 +5837,19 @@ export class ExplorationEngine {
         this.camera.matrixWorldInverse
       );
       _frustum.setFromProjectionMatrix(_projScreenMatrix);
-      const currBx = Math.round(this.playerPos.x / GRID_STEP);
-      const currBz = Math.round(this.playerPos.z / GRID_STEP);
-      if (currBx !== this.lastStreamBx || currBz !== this.lastStreamBz) {
-        this.lastStreamBx = currBx;
-        this.lastStreamBz = currBz;
-        this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+      const spruceFlying =
+        spruceStatus.phase === 'FLIGHT_CIRCUIT' || spruceStatus.altitudeM > 2.5;
+      this.setFlightLodActive(spruceFlying);
+      if (this.flightLodActive) {
+        this.city.updateFlightLod(this.playerPos.x, this.playerPos.z);
+      } else {
+        const currBx = Math.round(this.playerPos.x / GRID_STEP);
+        const currBz = Math.round(this.playerPos.z / GRID_STEP);
+        if (currBx !== this.lastStreamBx || currBz !== this.lastStreamBz) {
+          this.lastStreamBx = currBx;
+          this.lastStreamBz = currBz;
+          this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+        }
       }
       this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
       this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
@@ -5863,8 +5893,12 @@ export class ExplorationEngine {
         this.camera.matrixWorldInverse
       );
       _frustum.setFromProjectionMatrix(_projScreenMatrix);
+      this.setFlightLodActive(true);
+      this.city.updateFlightLod(this.playerPos.x, this.playerPos.z);
       this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
       this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
+    } else if (!this.ridingSpruceGoose && this.flightLodActive) {
+      this.setFlightLodActive(false);
     }
 
     // Update handheld flashlight position (offset lower-left as if held in hand) & aim

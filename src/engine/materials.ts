@@ -8,6 +8,9 @@ export const CITY_FADE_END = 206;
 export const CITY_LOD_EXTRA_BLOCKS = 4;
 export const CITY_LOD_FADE_END = CITY_FADE_END + CITY_LOD_EXTRA_BLOCKS * 70; // 486m (+4 blocks beyond 206m fog cutoff)
 export const CITY_LOD_DISSOLVE_START = CITY_LOD_FADE_END - 50; // 436m
+export const FLIGHT_LOD_RADIUS_BLOCKS = 30;
+export const FLIGHT_LOD_FADE_END = FLIGHT_LOD_RADIUS_BLOCKS * 70; // 2100m (30-block aerial LOD radius)
+export const FLIGHT_LOD_DISSOLVE_START = FLIGHT_LOD_FADE_END - 220; // 1880m
 
 export interface MaterialLibrary {
   limestone: THREE.MeshStandardMaterial;
@@ -119,6 +122,8 @@ export interface MaterialLibrary {
   setHighlightsEnabled: (enabled: boolean) => void;
   setWireframeEnabled: (enabled: boolean) => void;
   isWireframeEnabled: () => boolean;
+  setFlightLodActive: (active: boolean) => void;
+  isFlightLodActive: () => boolean;
   applyWireframeToObject: (root: THREE.Object3D, enabled?: boolean) => void;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
@@ -2458,8 +2463,10 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const cityFadeUniform = {
     value: new THREE.Vector4(0, -32, CITY_FADE_START, CITY_FADE_END),
   };
+  // uLodFade = vec4(dissolveStart, fadeEnd, innerCutoutEnabled, aerialFogMode)
+  // On ground: (436, 486, 1.0, 1.0). When flying: (1880, 2100, 0.0, 0.0).
   const lodFadeUniform = {
-    value: new THREE.Vector2(CITY_LOD_DISSOLVE_START, CITY_LOD_FADE_END),
+    value: new THREE.Vector4(CITY_LOD_DISSOLVE_START, CITY_LOD_FADE_END, 1.0, 1.0),
   };
 
   const patchCityFadeShader = (shader: THREE.WebGLProgramParametersWithUniforms) => {
@@ -2544,36 +2551,50 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         '#include <common>',
         `#include <common>
         uniform vec4 uCityFade;
-        uniform vec2 uLodFade;
+        uniform vec4 uLodFade;
         varying vec2 vFadeWorldXZ;`
       )
       .replace(
         '#include <fog_fragment>',
         `#ifdef USE_FOG
           #ifdef FOG_EXP2
-            float lodDepth = vFogDepth;
-            if ( lodDepth > 165.0 ) {
-              lodDepth = 165.0 + 36.0 * ( 1.0 - exp( -( lodDepth - 165.0 ) / 36.0 ) );
+            if ( uLodFade.w < 0.5 ) {
+              float aerialDepth = min( vFogDepth * 0.068, 130.0 );
+              float lodFogFactor = min( 1.0 - exp( - fogDensity * fogDensity * aerialDepth * aerialDepth ), 0.72 );
+              gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, lodFogFactor );
+            } else {
+              float lodDepth = vFogDepth;
+              if ( lodDepth > 165.0 ) {
+                lodDepth = 165.0 + 36.0 * ( 1.0 - exp( -( lodDepth - 165.0 ) / 36.0 ) );
+              }
+              float lodFogFactor = 1.0 - exp( - fogDensity * fogDensity * lodDepth * lodDepth );
+              gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, lodFogFactor );
             }
-            float lodFogFactor = 1.0 - exp( - fogDensity * fogDensity * lodDepth * lodDepth );
           #else
             float lodFogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+            gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, lodFogFactor );
           #endif
-          gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, lodFogFactor );
         #endif
         float cityFadeDist = length( vFadeWorldXZ - uCityFade.xy );
         if ( uCityFade.w < 1e8 ) {
-          float dissStart = mix( uCityFade.z, uCityFade.w, 0.58 );
-          if ( cityFadeDist <= dissStart ) discard;
           float ign = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-          if ( cityFadeDist < uCityFade.w ) {
-            float inDissT = smoothstep( dissStart, uCityFade.w, cityFadeDist );
-            if ( inDissT < ign ) discard;
+          if ( uLodFade.z > 0.5 ) {
+            float dissStart = mix( uCityFade.z, uCityFade.w, 0.58 );
+            if ( cityFadeDist <= dissStart ) discard;
+            if ( cityFadeDist < uCityFade.w ) {
+              float inDissT = smoothstep( dissStart, uCityFade.w, cityFadeDist );
+              if ( inDissT < ign ) discard;
+            }
+            float farHazeT = smoothstep( uCityFade.z, uLodFade.y - 16.0, cityFadeDist );
+            #ifdef USE_FOG
+              gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, farHazeT );
+            #endif
+          } else {
+            float farHazeT = smoothstep( uLodFade.y * 0.42, uLodFade.y - 36.0, cityFadeDist ) * 0.86;
+            #ifdef USE_FOG
+              gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, farHazeT );
+            #endif
           }
-          float farHazeT = smoothstep( uCityFade.z, uLodFade.y - 16.0, cityFadeDist );
-          #ifdef USE_FOG
-            gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, farHazeT );
-          #endif
           if ( cityFadeDist > uLodFade.x ) {
             float farDissT = smoothstep( uLodFade.x, uLodFade.y, cityFadeDist );
             if ( farDissT >= ign ) discard;
@@ -2591,7 +2612,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     };
     mat.customProgramCacheKey = () => {
       const base = prevCacheKey ? prevCacheKey() : '';
-      return base ? `${base}|cityLodFade` : 'cityLodFade';
+      return base ? `${base}|cityLodFadeV2` : 'cityLodFadeV2';
     };
     return mat;
   };
@@ -2791,12 +2812,31 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     }
   };
 
+  let flightLodActive = false;
+
+  const syncLodFadeUniform = (): void => {
+    if (wireframeEnabled) {
+      lodFadeUniform.value.set(1e9, 1e9, flightLodActive ? 0.0 : 1.0, 1.0);
+    } else if (flightLodActive) {
+      lodFadeUniform.value.set(FLIGHT_LOD_DISSOLVE_START, FLIGHT_LOD_FADE_END, 0.0, 0.0);
+    } else {
+      lodFadeUniform.value.set(CITY_LOD_DISSOLVE_START, CITY_LOD_FADE_END, 1.0, 1.0);
+    }
+  };
+
+  const setFlightLodActive = (active: boolean): void => {
+    if (flightLodActive === active) return;
+    flightLodActive = active;
+    syncLodFadeUniform();
+  };
+
+  const isFlightLodActive = (): boolean => flightLodActive;
+
   const setWireframeEnabled = (enabled: boolean): void => {
     wireframeEnabled = enabled;
     cityFadeUniform.value.z = enabled ? 1e9 : CITY_FADE_START;
     cityFadeUniform.value.w = enabled ? 1e9 : CITY_FADE_END;
-    lodFadeUniform.value.x = enabled ? 1e9 : CITY_LOD_DISSOLVE_START;
-    lodFadeUniform.value.y = enabled ? 1e9 : CITY_LOD_FADE_END;
+    syncLodFadeUniform();
     if (enabled) {
       for (let i = 0; i < materials.length; i++) {
         applyWireframeToMaterial(materials[i], true);
@@ -6448,6 +6488,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     setHighlightsEnabled,
     setWireframeEnabled,
     isWireframeEnabled,
+    setFlightLodActive,
+    isFlightLodActive,
     applyWireframeToObject,
     updateFountainWater,
     updateOceanWater,

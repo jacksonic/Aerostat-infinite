@@ -83,7 +83,12 @@ export interface TitanicHarborSystem {
   getGroundHeightAt: (x: number, z: number, currentFootY?: number) => number | null;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   setSpecularEnabled: (enabled: boolean) => void;
-  update: (playerPos: THREE.Vector3, shadowVolumesEnabled: boolean, elapsed?: number) => void;
+  update: (
+    playerPos: THREE.Vector3,
+    shadowVolumesEnabled: boolean,
+    elapsed?: number,
+    flightMode?: boolean
+  ) => void;
   dispose: () => void;
 }
 
@@ -6444,7 +6449,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   const update = (
     playerPos: THREE.Vector3,
     shadowVolumesEnabled: boolean,
-    elapsed = 0
+    elapsed = 0,
+    flightMode = false
   ): void => {
     const snappedX = Math.round(playerPos.x / 50) * 50;
     const snappedZ = Math.max(SEAWALL_Z + 478, Math.round(playerPos.z / 50) * 50);
@@ -6453,9 +6459,13 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     flatOceanMesh.position.x = snappedX;
     flatOceanMesh.position.z = snappedZ;
 
-    const nearHarbor = playerPos.y > -2.5 && (playerPos.z > -165 || (playerPos.y > 40 && playerPos.z > -320));
+    const nearHarbor =
+      playerPos.y > -2.5 &&
+      (playerPos.z > -165 ||
+        (playerPos.y > 40 && playerPos.z > -320) ||
+        (flightMode && playerPos.z > -2250));
     rootGroup.visible = nearHarbor;
-    shadowVolumeMesh.visible = shadowVolumesEnabled && nearHarbor && playerPos.z > -95;
+    shadowVolumeMesh.visible = !flightMode && shadowVolumesEnabled && nearHarbor && playerPos.z > -95;
 
     const sx = playerPos.x - TITANIC_CENTER_X;
     const s = playerPos.z - TITANIC_CENTER_Z;

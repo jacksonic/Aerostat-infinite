@@ -62,8 +62,17 @@ export interface BlockLodRecord {
   boundingBox: THREE.Box3;
 }
 
+export interface LodSuperChunkRecord {
+  key: string;
+  chunkX: number;
+  chunkZ: number;
+  mesh: THREE.Mesh;
+  boundingBox: THREE.Box3;
+}
+
 export interface BlockLodGenerator {
   buildLodBlock: (bx: number, bz: number) => BlockLodRecord | null;
+  buildLodSuperChunk: (chunkX: number, chunkZ: number, chunkSize: number) => LodSuperChunkRecord | null;
   dispose: () => void;
 }
 
@@ -201,6 +210,7 @@ interface LodMeshBuilder {
     hex: number
   ) => void;
   setRotSteps: (steps: number) => void;
+  setOffset: (ox: number, oz: number) => void;
   finalize: (cx: number, cz: number) => {
     geometry: THREE.BufferGeometry;
     boundingBox: THREE.Box3;
@@ -214,6 +224,8 @@ function createLodMeshBuilder(): LodMeshBuilder {
 
   let rotCos = 1;
   let rotSin = 0;
+  let offX = 0;
+  let offZ = 0;
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -238,6 +250,11 @@ function createLodMeshBuilder(): LodMeshBuilder {
     }
   };
 
+  const setOffset = (ox: number, oz: number) => {
+    offX = ox;
+    offZ = oz;
+  };
+
   // Three.js rotation.y = theta transforms (x, z) -> (x*cos + z*sin, -x*sin + z*cos)
   const emitVert = (
     x: number,
@@ -250,8 +267,8 @@ function createLodMeshBuilder(): LodMeshBuilder {
     g: number,
     b: number
   ) => {
-    const rx = x * rotCos + z * rotSin;
-    const rz = -x * rotSin + z * rotCos;
+    const rx = x * rotCos + z * rotSin + offX;
+    const rz = -x * rotSin + z * rotCos + offZ;
     const rnx = nx * rotCos + nz * rotSin;
     const rnz = -nx * rotSin + nz * rotCos;
     pos.push(rx, y, rz);
@@ -836,6 +853,7 @@ function createLodMeshBuilder(): LodMeshBuilder {
     pushBarrelVault,
     pushQuarterDome,
     setRotSteps,
+    setOffset,
     finalize,
   };
 }
@@ -868,10 +886,10 @@ export function createBlockLodGenerator(
     cx: number,
     cz: number,
     meadowHex: number,
-    roadHex: number
+    roadHex: number,
+    steps = 4
   ): void {
     const half = GRID_STEP * 0.5;
-    const steps = 4;
     const stepSize = GRID_STEP / steps;
     const gridH: number[][] = [];
     const gridDr: number[][] = [];
@@ -945,11 +963,21 @@ export function createBlockLodGenerator(
     }
   }
 
-  function buildLodBlock(bx: number, bz: number): BlockLodRecord | null {
+  function emitBlockIntoBuilder(
+    b: LodMeshBuilder,
+    bx: number,
+    bz: number,
+    includeEmpireBase: boolean,
+    terrainSteps = 4
+  ): CityBlockKind | null {
     const kind = classifyBlockKind(seed, bx, bz);
 
-    // Empire State Building is kept at full detail for 20 blocks; mountains use persistent distantMountains
-    if (kind === 'empire' || kind === 'mountain') {
+    // Mountains use persistent distantMountains; Empire State Building is kept at full detail on the ground
+    // but gets a limestone podium + lower shaft base in aerial super-chunks beneath the persistent steel skeleton.
+    if (kind === 'mountain') {
+      return null;
+    }
+    if (kind === 'empire' && !includeEmpireBase) {
       return null;
     }
 
@@ -958,11 +986,18 @@ export function createBlockLodGenerator(
       return null;
     }
 
-    const key = `${bx},${bz}`;
     const cx = bx * GRID_STEP;
     const cz = bz * GRID_STEP;
     const rng = mulberry32(hashCoords(seed, bx, bz));
-    const b = createLodMeshBuilder();
+    b.setRotSteps(0);
+
+    if (kind === 'empire') {
+      pushStandardGround(b, COL_SIDEWALK);
+      // Floors 1-5 granite podium (±18m, y=0.14..19.50m) + Floors 6-20 limestone lower shaft (±15x±13m, y=19.50..75.75m)
+      b.pushBox(36.0, 19.36, 36.0, 0, 0.14 + 19.36 * 0.5, 0, COL_LIMESTONE);
+      b.pushBox(30.0, 56.25, 26.0, 0, 19.5 + 56.25 * 0.5, 0, COL_LIMESTONE);
+      return kind;
+    }
 
     if (kind === 'ocean') {
       pushMonorailViaductLod(b);
@@ -1420,7 +1455,7 @@ export function createBlockLodGenerator(
         }
       } else if (kind === 'village') {
         const blockY = getCountryBlockElevation(seed, bx, bz);
-        pushCountryHeightfield(b, cx, cz, COL_MEADOW, COL_BALLAST);
+        pushCountryHeightfield(b, cx, cz, COL_MEADOW, COL_BALLAST, terrainSteps);
         const centerVariant = hashCoords(seed, bx, bz, 743) % 3;
 
         if (centerVariant === 0) {
@@ -1468,7 +1503,7 @@ export function createBlockLodGenerator(
         const farmType = isMonoLoopBlock ? 3 : hashCoords(seed, bx, bz, 331) % 4;
         const groundHex =
           farmType === 0 ? COL_WHEAT : farmType === 1 ? COL_PLOWED : COL_MEADOW;
-        pushCountryHeightfield(b, cx, cz, groundHex, COL_PLOWED);
+        pushCountryHeightfield(b, cx, cz, groundHex, COL_PLOWED, terrainSteps);
 
         const isRamshackleBarn = (hashCoords(seed, bx, bz, 991) & 1) === 1;
         const barnLodHex = isRamshackleBarn ? 0x6f4033 : COL_BARN_RED;
@@ -1518,7 +1553,7 @@ export function createBlockLodGenerator(
             ? COL_ROCK_SLATE
             : COL_ROCKY_DIRT;
         const edgeHex = isRoadless ? groundHex : COL_PLOWED;
-        pushCountryHeightfield(b, cx, cz, groundHex, edgeHex);
+        pushCountryHeightfield(b, cx, cz, groundHex, edgeHex, terrainSteps);
 
         const sampleY = (lx: number, lz: number) =>
           Math.max(
@@ -1584,6 +1619,16 @@ export function createBlockLodGenerator(
       }
     }
 
+    return kind;
+  }
+
+  function buildLodBlock(bx: number, bz: number): BlockLodRecord | null {
+    const b = createLodMeshBuilder();
+    const kind = emitBlockIntoBuilder(b, bx, bz, false);
+    if (!kind) return null;
+
+    const cx = bx * GRID_STEP;
+    const cz = bz * GRID_STEP;
     const built = b.finalize(cx, cz);
     if (!built) return null;
 
@@ -1593,7 +1638,7 @@ export function createBlockLodGenerator(
     mesh.receiveShadow = false;
 
     return {
-      key,
+      key: `${bx},${bz}`,
       bx,
       bz,
       kind,
@@ -1602,8 +1647,48 @@ export function createBlockLodGenerator(
     };
   }
 
+  function buildLodSuperChunk(
+    chunkX: number,
+    chunkZ: number,
+    chunkSize: number
+  ): LodSuperChunkRecord | null {
+    const baseBx = chunkX * chunkSize;
+    const baseBz = chunkZ * chunkSize;
+    const originX = baseBx * GRID_STEP;
+    const originZ = baseBz * GRID_STEP;
+    const b = createLodMeshBuilder();
+
+    for (let lz = 0; lz < chunkSize; lz++) {
+      const bz = baseBz + lz;
+      const oz = lz * GRID_STEP;
+      for (let lx = 0; lx < chunkSize; lx++) {
+        const bx = baseBx + lx;
+        b.setOffset(lx * GRID_STEP, oz);
+        b.setRotSteps(0);
+        emitBlockIntoBuilder(b, bx, bz, true, 2);
+      }
+    }
+
+    const built = b.finalize(originX, originZ);
+    if (!built) return null;
+
+    const mesh = new THREE.Mesh(built.geometry, lodMat);
+    mesh.position.set(originX, 0, originZ);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+
+    return {
+      key: `${chunkX},${chunkZ}`,
+      chunkX,
+      chunkZ,
+      mesh,
+      boundingBox: built.boundingBox,
+    };
+  }
+
   return {
     buildLodBlock,
+    buildLodSuperChunk,
     dispose: () => {
       lodMat.dispose();
     },

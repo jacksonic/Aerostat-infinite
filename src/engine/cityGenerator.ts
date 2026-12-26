@@ -22,6 +22,8 @@ import {
   CITY_FADE_START,
   CITY_LOD_EXTRA_BLOCKS,
   CITY_LOD_FADE_END,
+  FLIGHT_LOD_FADE_END,
+  FLIGHT_LOD_RADIUS_BLOCKS,
   MaterialLibrary,
 } from './materials';
 import {
@@ -30,7 +32,11 @@ import {
   DynamicTrainOccluderAppender,
   buildStaticPerspectiveShadowVolumeGeometry,
 } from './shadowVolumes';
-import { BlockLodRecord, createBlockLodGenerator } from './generators/blockLod';
+import {
+  BlockLodRecord,
+  LodSuperChunkRecord,
+  createBlockLodGenerator,
+} from './generators/blockLod';
 import { createBotanicalGardensGenerator } from './generators/botanicalGardens';
 import { createBrownstoneGenerator } from './generators/brownstone';
 import {
@@ -293,6 +299,9 @@ export interface CityGenerator {
     fogDensity: number,
     highlightsEnabled: boolean
   ) => void;
+  setFlightLodMode: (active: boolean) => void;
+  isFlightLodMode: () => boolean;
+  updateFlightLod: (playerX: number, playerZ: number, maxChunksPerFrame?: number) => void;
   dispose: () => void;
 }
 
@@ -388,6 +397,20 @@ export function createCityGenerator(
   rootGroup.add(lodRootGroup);
   const lodBlocks = new Map<string, BlockLodRecord>();
   const cachedLodBlocks: BlockLodRecord[] = [];
+
+  // Dedicated 5x5 super-chunk low-LOD layer covering a 30-block radius when flying
+  const flightLodRootGroup = new THREE.Group();
+  flightLodRootGroup.visible = false;
+  rootGroup.add(flightLodRootGroup);
+  const flightLodChunks = new Map<
+    string,
+    { cx: number; cz: number; rec: LodSuperChunkRecord | null }
+  >();
+  const cachedFlightLodChunks: LodSuperChunkRecord[] = [];
+  let flightLodMode = false;
+  let lastFlightStreamBx = Number.NaN;
+  let lastFlightStreamBz = Number.NaN;
+  let flightChunksComplete = false;
 
   const activeBlocks = new Map<string, CityBlockRecord>();
 
@@ -1019,7 +1042,157 @@ export function createCityGenerator(
   const LOD_IN_START = CITY_FADE_START + (CITY_FADE_END - CITY_FADE_START) * 0.58;
   const LOD_MIN_DIST_CUTOFF_SQ = (CITY_LOD_FADE_END + 16) * (CITY_LOD_FADE_END + 16);
 
+  const FLIGHT_LOD_CHUNK_SIZE = 5; // 5x5 blocks = 350m x 350m per merged super-chunk draw call
+  const FLIGHT_LOD_LOAD_RADIUS = FLIGHT_LOD_RADIUS_BLOCKS + 1; // 31 blocks guarantees full 30-block circle
+  const FLIGHT_LOD_LOAD_RADIUS_SQ = FLIGHT_LOD_LOAD_RADIUS * FLIGHT_LOD_LOAD_RADIUS;
+  const FLIGHT_LOD_KEEP_RADIUS = FLIGHT_LOD_RADIUS_BLOCKS + FLIGHT_LOD_CHUNK_SIZE; // 35-block eviction hysteresis
+  const FLIGHT_LOD_KEEP_RADIUS_SQ = FLIGHT_LOD_KEEP_RADIUS * FLIGHT_LOD_KEEP_RADIUS;
+  const flightPendingScratch: Array<{ cx: number; cz: number; key: string; sortDistSq: number }> = [];
+
+  const disposeFlightLodChunks = () => {
+    for (const entry of flightLodChunks.values()) {
+      if (entry.rec) {
+        flightLodRootGroup.remove(entry.rec.mesh);
+        entry.rec.mesh.geometry.dispose();
+      }
+    }
+    flightLodChunks.clear();
+    cachedFlightLodChunks.length = 0;
+    flightLodRootGroup.visible = false;
+    lastFlightStreamBx = Number.NaN;
+    lastFlightStreamBz = Number.NaN;
+    flightChunksComplete = false;
+  };
+
+  const setFlightLodMode = (active: boolean) => {
+    if (flightLodMode === active) return;
+    flightLodMode = active;
+    if (!active) {
+      disposeFlightLodChunks();
+    } else {
+      lastFlightStreamBx = Number.NaN;
+      lastFlightStreamBz = Number.NaN;
+      flightChunksComplete = false;
+    }
+  };
+
+  const isFlightLodMode = (): boolean => flightLodMode;
+
+  const updateFlightLod = (playerX: number, playerZ: number, maxChunksPerFrame = 6) => {
+    if (!flightLodMode) return;
+    const centerBx = Math.round(playerX / GRID_STEP);
+    const centerBz = Math.round(playerZ / GRID_STEP);
+
+    if (
+      flightChunksComplete &&
+      centerBx === lastFlightStreamBx &&
+      centerBz === lastFlightStreamBz
+    ) {
+      return;
+    }
+    lastFlightStreamBx = centerBx;
+    lastFlightStreamBz = centerBz;
+
+    const minCx = Math.floor((centerBx - FLIGHT_LOD_LOAD_RADIUS) / FLIGHT_LOD_CHUNK_SIZE);
+    const maxCx = Math.floor((centerBx + FLIGHT_LOD_LOAD_RADIUS) / FLIGHT_LOD_CHUNK_SIZE);
+    const minCz = Math.floor((centerBz - FLIGHT_LOD_LOAD_RADIUS) / FLIGHT_LOD_CHUNK_SIZE);
+    const maxCz = Math.floor((centerBz + FLIGHT_LOD_LOAD_RADIUS) / FLIGHT_LOD_CHUNK_SIZE);
+
+    flightPendingScratch.length = 0;
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const minBz = cz * FLIGHT_LOD_CHUNK_SIZE;
+      const maxBz = minBz + FLIGHT_LOD_CHUNK_SIZE - 1;
+      const nearDz = centerBz < minBz ? minBz - centerBz : centerBz > maxBz ? centerBz - maxBz : 0;
+      const nearDzSq = nearDz * nearDz;
+      if (nearDzSq > FLIGHT_LOD_LOAD_RADIUS_SQ) continue;
+      const midDz = minBz + FLIGHT_LOD_CHUNK_SIZE * 0.5 - centerBz;
+
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const minBx = cx * FLIGHT_LOD_CHUNK_SIZE;
+        const maxBx = minBx + FLIGHT_LOD_CHUNK_SIZE - 1;
+        const nearDx = centerBx < minBx ? minBx - centerBx : centerBx > maxBx ? centerBx - maxBx : 0;
+        if (nearDx * nearDx + nearDzSq > FLIGHT_LOD_LOAD_RADIUS_SQ) continue;
+
+        const key = `${cx},${cz}`;
+        if (!flightLodChunks.has(key)) {
+          const midDx = minBx + FLIGHT_LOD_CHUNK_SIZE * 0.5 - centerBx;
+          flightPendingScratch.push({
+            cx,
+            cz,
+            key,
+            sortDistSq: midDx * midDx + midDz * midDz,
+          });
+        }
+      }
+    }
+
+    let flightChanged = false;
+    if (flightPendingScratch.length > 0) {
+      flightPendingScratch.sort((a, b) => a.sortDistSq - b.sortDistSq);
+      // Warm up the immediate core on the first frame entering flight, then keep per-frame CPU work <= ~5.5ms
+      const isInitialWarmup = cachedFlightLodChunks.length === 0;
+      const maxCount = Math.min(
+        isInitialWarmup ? Math.max(maxChunksPerFrame, 8) : maxChunksPerFrame,
+        flightPendingScratch.length
+      );
+      const budgetMs = isInitialWarmup ? 16.0 : 5.5;
+      const startMs = performance.now();
+      const wireOn = mats.isWireframeEnabled();
+
+      let builtCount = 0;
+      for (let i = 0; i < maxCount; i++) {
+        if (builtCount > 0 && performance.now() - startMs >= budgetMs) {
+          break;
+        }
+        const item = flightPendingScratch[i];
+        const rec = blockLod.buildLodSuperChunk(item.cx, item.cz, FLIGHT_LOD_CHUNK_SIZE);
+        if (rec) {
+          if (wireOn) {
+            mats.applyWireframeToObject(rec.mesh, true);
+          }
+          flightLodRootGroup.add(rec.mesh);
+          flightChanged = true;
+        }
+        flightLodChunks.set(item.key, { cx: item.cx, cz: item.cz, rec });
+        builtCount++;
+      }
+      flightChunksComplete = builtCount >= flightPendingScratch.length;
+    } else {
+      flightChunksComplete = true;
+    }
+
+    // Evict super-chunks well outside the 30-block radius (with 5-block hysteresis)
+    for (const [key, entry] of flightLodChunks.entries()) {
+      const minBx = entry.cx * FLIGHT_LOD_CHUNK_SIZE;
+      const maxBx = minBx + FLIGHT_LOD_CHUNK_SIZE - 1;
+      const minBz = entry.cz * FLIGHT_LOD_CHUNK_SIZE;
+      const maxBz = minBz + FLIGHT_LOD_CHUNK_SIZE - 1;
+      const nearDx = centerBx < minBx ? minBx - centerBx : centerBx > maxBx ? centerBx - maxBx : 0;
+      const nearDz = centerBz < minBz ? minBz - centerBz : centerBz > maxBz ? centerBz - maxBz : 0;
+      if (nearDx * nearDx + nearDz * nearDz > FLIGHT_LOD_KEEP_RADIUS_SQ) {
+        if (entry.rec) {
+          flightLodRootGroup.remove(entry.rec.mesh);
+          entry.rec.mesh.geometry.dispose();
+          flightChanged = true;
+        }
+        flightLodChunks.delete(key);
+      }
+    }
+
+    if (flightChanged) {
+      cachedFlightLodChunks.length = 0;
+      for (const entry of flightLodChunks.values()) {
+        if (entry.rec) {
+          cachedFlightLodChunks.push(entry.rec);
+        }
+      }
+    }
+  };
+
   const updateAroundPlayer = (playerX: number, playerZ: number) => {
+    if (flightLodMode) {
+      return;
+    }
     const centerBx = Math.round(playerX / GRID_STEP);
     const centerBz = Math.round(playerZ / GRID_STEP);
     const needed = new Set<string>();
@@ -1639,6 +1812,7 @@ export function createCityGenerator(
       empireLandmark.update(false);
       botanicalGardens.updateLighthouse(elapsed, false, playerPos);
       lodRootGroup.visible = false;
+      flightLodRootGroup.visible = false;
       for (let i = 0; i < cachedBlocks.length; i++) {
         const rec = cachedBlocks[i];
         const isCurrentHotel =
@@ -1694,12 +1868,51 @@ export function createCityGenerator(
 
     const playerDiagU = (px + pz) * Math.SQRT1_2;
     const playerDiagV = (-px + pz) * Math.SQRT1_2;
-    titanicHarbor.update(playerPos, true, elapsed);
+    titanicHarbor.update(playerPos, true, elapsed, flightLodMode);
     const showDistantSurface = (playerOpenAir || py >= -2.4) && !playerInsideHotel;
     empireLandmark.update(showDistantSurface);
     botanicalGardens.updateLighthouse(elapsed, showDistantSurface, playerPos);
     empireState.updateEmpireDistanceFade(fx, fz);
 
+    if (flightLodMode) {
+      // While flying, render the entire city in low level of detail out to 30 blocks radius (2100m)
+      // using merged 5x5 super-chunks and hide heavy high-detail city blocks & static shadows.
+      lodRootGroup.visible = false;
+      for (let i = 0; i < cachedBlocks.length; i++) {
+        const rec = cachedBlocks[i];
+        rec.group.visible = false;
+        if (rec.shadowVolumeMesh) rec.shadowVolumeMesh.visible = false;
+        if (rec.monorailShadowMesh) rec.monorailShadowMesh.visible = false;
+        if (rec.streetcarShadowMesh) rec.streetcarShadowMesh.visible = false;
+        if (rec.westRailShadowMesh) rec.westRailShadowMesh.visible = false;
+        if (rec.cargoShipShadowMesh) rec.cargoShipShadowMesh.visible = false;
+        if (rec.hotelInteriorShadowMesh) rec.hotelInteriorShadowMesh.visible = false;
+        if (rec.hotelInterior) rec.hotelInterior.isVisible = false;
+        if (rec.subwayStation) rec.subwayStation.isUndergroundVisible = false;
+        if (rec.blueStation) rec.blueStation.isUndergroundVisible = false;
+      }
+
+      flightLodRootGroup.visible = showDistantSurface;
+      if (showDistantSurface) {
+        const flightFarMaxSq = (FLIGHT_LOD_FADE_END + 16) * (FLIGHT_LOD_FADE_END + 16);
+        for (let i = 0; i < cachedFlightLodChunks.length; i++) {
+          const chunk = cachedFlightLodChunks[i];
+          const bb = chunk.boundingBox;
+          if (!wireframeActive) {
+            const nearDx = fx < bb.min.x ? bb.min.x - fx : fx > bb.max.x ? fx - bb.max.x : 0;
+            const nearDz = fz < bb.min.z ? bb.min.z - fz : fz > bb.max.z ? fz - bb.max.z : 0;
+            if (nearDx * nearDx + nearDz * nearDz > flightFarMaxSq) {
+              chunk.mesh.visible = false;
+              continue;
+            }
+          }
+          chunk.mesh.visible = frustum.intersectsBox(bb);
+        }
+      }
+      return;
+    }
+
+    flightLodRootGroup.visible = false;
     const maxDistSq = 285 * 285;
     const empireMaxDistSq = (EMPIRE_FULL_VISIBLE_DIST + 70) * (EMPIRE_FULL_VISIBLE_DIST + 70);
     const shadowMaxDistSq = 225 * 225;
@@ -3452,6 +3665,9 @@ export function createCityGenerator(
     setFountainParticleScale,
     getFountainParticleStats,
     updateFountainParticles,
+    setFlightLodMode,
+    isFlightLodMode,
+    updateFlightLod,
     dispose: () => {
       for (const rec of activeBlocks.values()) {
         disposeBlockRecord(rec);
@@ -3463,6 +3679,7 @@ export function createCityGenerator(
       }
       lodBlocks.clear();
       cachedLodBlocks.length = 0;
+      disposeFlightLodChunks();
       blockLod.dispose();
       rebuildCaches();
       empireLandmark.dispose();
