@@ -1140,20 +1140,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     new THREE.MeshBasicMaterial({ color: 0xff2c1a })
   );
   const cabinBulbMat = regMat(
-    new THREE.MeshBasicMaterial({ color: 0xffdea0 })
-  );
-  const landingLampMat = regMat(
-    new THREE.MeshBasicMaterial({ color: 0xfff3d4 })
-  );
-  const searchlightConeMat = regMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xffe9bc,
-      transparent: true,
-      opacity: 0.11,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    })
+    new THREE.MeshBasicMaterial({ color: 0x9c8258 })
   );
   const wakeFoamMat = regMat(
     new THREE.MeshBasicMaterial({
@@ -1702,27 +1689,6 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   tailWhiteBulb.position.set(0, 5.45, -33.42);
   staticExtBuilder.add(tailWhiteBulb);
 
-  // Dual forward landing light housings + volumetric beam cones (mounted under wing roots)
-  const landingCones: THREE.Mesh[] = [];
-  const beamConeGeo = regGeo(new THREE.ConeGeometry(7.2, 62.0, 16, 1, true));
-  beamConeGeo.translate(0, -31.0, 0);
-  beamConeGeo.rotateX(-Math.PI * 0.5 + 0.14); // Angled slightly downward toward water/ground
-
-  for (const side of [-1, 1] as const) {
-    const lx = side * 6.8;
-    const ly = 7.45;
-    const lz = 13.65;
-    const lampLens = new THREE.Mesh(trackTmp(new THREE.SphereGeometry(0.34, 10, 8)), landingLampMat);
-    lampLens.position.set(lx, ly, lz);
-    staticExtBuilder.add(lampLens);
-
-    const cone = new THREE.Mesh(beamConeGeo, searchlightConeMat);
-    cone.position.set(lx, ly, lz + 0.25);
-    cone.visible = false;
-    rootGroup.add(cone);
-    landingCones.push(cone);
-  }
-
   // ==========================================================================
   // 2. HERMETICALLY SEALED WALKABLE MULTI-LEVEL LAMINATED BIRCHWOOD INTERIOR
   // ==========================================================================
@@ -2010,11 +1976,11 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     maxY: FLIGHT_DECK_LOCAL_Y + 2.0,
   });
 
-  // Cabin ceiling lamp globes (visual fixtures mounted cleanly below the birch ceilings)
+  // Cabin ceiling lamp globes (visual fixtures mounted cleanly below the birch ceilings; dimmed to 33%)
   const cabinLightLocals = [
-    { x: 0, y: CARGO_DECK_LOCAL_Y + 2.55, z: 2.0, color: 0xffcf88, range: 18, intensity: 1.65 },
-    { x: 0, y: CARGO_DECK_LOCAL_Y + 2.55, z: 16.8, color: 0xffd28c, range: 16, intensity: 1.7 },
-    { x: 0, y: FLIGHT_DECK_LOCAL_Y + 2.88, z: 20.2, color: 0xffc676, range: 16, intensity: 1.5 },
+    { x: 0, y: CARGO_DECK_LOCAL_Y + 2.55, z: 2.0, color: 0xffcf88, range: 18, intensity: 0.54 },
+    { x: 0, y: CARGO_DECK_LOCAL_Y + 2.55, z: 16.8, color: 0xffd28c, range: 16, intensity: 0.56 },
+    { x: 0, y: FLIGHT_DECK_LOCAL_Y + 2.88, z: 20.2, color: 0xffc676, range: 16, intensity: 0.5 },
   ];
   for (const cl of cabinLightLocals) {
     const bulb = new THREE.Mesh(trackTmp(new THREE.SphereGeometry(0.16, 10, 8)), cabinBulbMat);
@@ -2628,11 +2594,9 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     const beaconFlash = Math.sin(elapsed * 5.2) > 0.35 ? 1.0 : 0.25;
     beaconMat.color.setRGB(1.0 * beaconFlash, 0.14 * beaconFlash, 0.08 * beaconFlash);
 
-    // Animate landing searchlight cones & ConeLightData
+    // Update attenuated landing ConeLightData spotlights (no volumetric headlight geometry)
     const showBeams = renderEnabled && landingLightStrength > 0.05;
-    searchlightConeMat.opacity = 0.11 * landingLightStrength;
     for (let i = 0; i < 2; i++) {
-      landingCones[i].visible = showBeams;
       const side = i === 0 ? -1 : 1;
       _lightPos.set(side * 6.8, 7.45, 13.75).applyMatrix4(rootGroup.matrixWorld);
       _lightDir.set(0, -0.14, 1).transformDirection(rootGroup.matrixWorld).normalize();

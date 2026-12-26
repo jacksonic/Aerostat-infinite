@@ -5382,6 +5382,7 @@ export class ExplorationEngine {
       renderCalls: this.lastRenderCalls,
       renderTriangles: this.lastRenderTriangles,
       ridingAirship: this.ridingAirship,
+      ridingSpruceGoose: this.ridingSpruceGoose,
       ridingVehicle: this.ridingCar ? 'car' : this.ridingTruck ? 'truck' : null,
       ridePrompt: this.ridePrompt,
       isPointerLocked: this.isPointerLocked,

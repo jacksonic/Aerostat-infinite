@@ -559,6 +559,7 @@ export interface ExplorerTelemetry {
   renderCalls: number;
   renderTriangles: number;
   ridingAirship: boolean;
+  ridingSpruceGoose?: boolean;
   ridingVehicle?: 'truck' | 'car' | null;
   ridePrompt?: string | null;
   isPointerLocked: boolean;
