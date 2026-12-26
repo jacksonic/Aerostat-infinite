@@ -1148,10 +1148,11 @@ export function createChryslerComplexGenerator(
               pushCyl(radius, lenZ, curX, ceilRunY, (curZ + nextZ) * 0.5, mat, Math.PI / 2, 0);
             }
             pushElbow(radius, nextX, ceilRunY, nextZ, mat);
-            const stubH = yTop - ceilRunY;
+            const stubTopY = k === maxPipeFloor - 1 ? yTop - 0.24 : yTop;
+            const stubH = stubTopY - ceilRunY;
             if (stubH > 0.04) {
               pushCyl(radius, stubH, nextX, ceilRunY + stubH * 0.5, nextZ, mat);
-              pushFlange(radius, nextX, yTop - 0.10, nextZ);
+              pushFlange(radius, nextX, stubTopY - 0.04, nextZ);
             }
             curX = nextX;
             curZ = nextZ;
@@ -1159,11 +1160,12 @@ export function createChryslerComplexGenerator(
           }
         }
 
-        // Straight penetration through ceiling into next floor
-        const stubH = yTop - ceilRunY;
+        // Straight penetration through ceiling into next floor (capped below roof/observation deck on top floor)
+        const stubTopY = k === maxPipeFloor - 1 ? yTop - 0.24 : yTop;
+        const stubH = stubTopY - ceilRunY;
         if (stubH > 0.04) {
           pushCyl(radius, stubH, curX, ceilRunY + stubH * 0.5, curZ, mat);
-          pushFlange(radius, curX, yTop - 0.10, curZ);
+          pushFlange(radius, curX, stubTopY - 0.04, curZ);
         }
       }
     }
@@ -1221,6 +1223,7 @@ export function createChryslerComplexGenerator(
     const elevCeilY = isCenter ? CHRYSLER_OBS_FLOOR_Y + 6.1 : enclosedTopY; // Center elevator penthouse reaches 161.28 m!
 
     // Footprint extents by floor index
+    const wallThick = 0.56;
     const podiumHalf = isCenter ? 17.0 : 14.0;
     const midHalf = isCenter ? 15.0 : 12.4;
     const upperHalf = isCenter ? 14.0 : 12.4;
@@ -1230,7 +1233,7 @@ export function createChryslerComplexGenerator(
       if (isCenter && k >= 18) return upperHalf;
       return midHalf;
     };
-    const getIntHalfForFloor = (k: number): number => getExtHalfForFloor(k) - 0.55;
+    const getIntHalfForFloor = (k: number): number => getExtHalfForFloor(k) - wallThick;
 
     const doorLocalZ = podiumHalf;
 
@@ -1312,7 +1315,6 @@ export function createChryslerComplexGenerator(
       extTmp.add(m);
     };
 
-    const wallThick = 0.56;
     const pushWallCollider = (
       px: number,
       pz: number,
@@ -1358,10 +1360,10 @@ export function createChryslerComplexGenerator(
           return;
         }
 
-        // Left & Right wall segments flanking opening
-        const sideLen = Math.max(0.2, half - openHalf);
-        const sideCenter = openHalf + sideLen * 0.5;
+        // Left & Right wall segments flanking opening (E/W trimmed inside N/S corners to prevent overlap)
         if (isNS) {
+          const sideLen = Math.max(0.2, half - openHalf);
+          const sideCenter = openHalf + sideLen * 0.5;
           addShellBox(sideLen, h, wallThick, -sideCenter, midY, sign * wallCenter, wallMat);
           addShellBox(sideLen, h, wallThick, sideCenter, midY, sign * wallCenter, wallMat);
           pushWallCollider(-sideCenter, sign * wallCenter, sideLen * 0.5, wallThick * 0.6, yBot, yTop);
@@ -1371,10 +1373,12 @@ export function createChryslerComplexGenerator(
             addShellBox(openHalf * 2, lintelH, wallThick, 0, openTopY + lintelH * 0.5, sign * wallCenter, wallMat);
           }
         } else {
-          addShellBox(wallThick, h, sideLen, sign * wallCenter, midY, -sideCenter, wallMat);
-          addShellBox(wallThick, h, sideLen, sign * wallCenter, midY, sideCenter, wallMat);
-          pushWallCollider(sign * wallCenter, -sideCenter, wallThick * 0.6, sideLen * 0.5, yBot, yTop);
-          pushWallCollider(sign * wallCenter, sideCenter, wallThick * 0.6, sideLen * 0.5, yBot, yTop);
+          const ewSideLen = Math.max(0.2, half - wallThick - openHalf);
+          const ewSideCenter = openHalf + ewSideLen * 0.5;
+          addShellBox(wallThick, h, ewSideLen, sign * wallCenter, midY, -ewSideCenter, wallMat);
+          addShellBox(wallThick, h, ewSideLen, sign * wallCenter, midY, ewSideCenter, wallMat);
+          pushWallCollider(sign * wallCenter, -ewSideCenter, wallThick * 0.6, ewSideLen * 0.5, yBot, yTop);
+          pushWallCollider(sign * wallCenter, ewSideCenter, wallThick * 0.6, ewSideLen * 0.5, yBot, yTop);
           if (yTop > openTopY + 0.05) {
             const lintelH = yTop - openTopY;
             addShellBox(wallThick, lintelH, openHalf * 2, sign * wallCenter, openTopY + lintelH * 0.5, 0, wallMat);
@@ -1388,18 +1392,60 @@ export function createChryslerComplexGenerator(
       buildFace('west');
     };
 
+    // Helper: non-overlapping 4-sided setback roof ring strictly between innerHalf and outerHalf,
+    // notched cleanly around any open-air walkway crossing that face
+    const addSetbackLedgeRing = (
+      outerHalf: number,
+      innerHalf: number,
+      yTop: number,
+      cutBridgeDirs: CardinalDir[]
+    ) => {
+      const ringW = outerHalf - innerHalf;
+      if (ringW <= 0.05) return;
+      const thick = 0.32;
+      const midY = yTop - 0.02 - thick * 0.5;
+      const midPos = innerHalf + ringW * 0.5;
+      const bridgeCutHalf = BRIDGE_HALF_OUTER_W + 0.02;
+
+      const emitFace = (dir: CardinalDir) => {
+        const isNS = dir === 'north' || dir === 'south';
+        const sign = dir === 'south' || dir === 'east' ? 1 : -1;
+        const spanHalf = isNS ? outerHalf : innerHalf;
+        if (cutBridgeDirs.includes(dir)) {
+          const sideLen = spanHalf - bridgeCutHalf;
+          if (sideLen > 0.05) {
+            const sideCenter = bridgeCutHalf + sideLen * 0.5;
+            if (isNS) {
+              addShellBox(sideLen, thick, ringW, -sideCenter, midY, sign * midPos, verticalGraniteMat);
+              addShellBox(sideLen, thick, ringW, sideCenter, midY, sign * midPos, verticalGraniteMat);
+            } else {
+              addShellBox(ringW, thick, sideLen, sign * midPos, midY, -sideCenter, verticalGraniteMat);
+              addShellBox(ringW, thick, sideLen, sign * midPos, midY, sideCenter, verticalGraniteMat);
+            }
+          }
+        } else if (isNS) {
+          addShellBox(spanHalf * 2, thick, ringW, 0, midY, sign * midPos, verticalGraniteMat);
+        } else {
+          addShellBox(ringW, thick, spanHalf * 2, sign * midPos, midY, 0, verticalGraniteMat);
+        }
+      };
+
+      emitFace('north');
+      emitFace('south');
+      emitFace('east');
+      emitFace('west');
+    };
+
     // Tier 1: Podium (Floors 1..5, y = 0..23.18 m) — vertical Art Deco granite cladding
     const podiumTopY = floorYs[5]; // 23.18 m
     // Ground floor vertical granite facade band (y = 0..5.58 m) with South swinging door opening
     buildPerimeterBand(podiumHalf, 0.0, floorYs[1], verticalGraniteMat, true, []);
+    // Flush South doorway marble threshold connecting interior lobby floor to exterior sidewalk
+    addShellBox(5.76, 0.08, wallThick, 0, floorYs[0] - 0.04, podiumHalf - wallThick * 0.5, mats.lobbyMarble, 16);
     // Floors 2..5 vertical granite podium walls (y = 5.58..23.18 m)
     buildPerimeterBand(podiumHalf, floorYs[1], podiumTopY, verticalGraniteMat, false, []);
-    // Setback ledge roof capping podium outer ring (y = 23.18, covering between midHalf and podiumHalf)
-    const setbackW1 = podiumHalf - midHalf;
-    addShellBox(podiumHalf * 2, 0.34, setbackW1 + 0.4, 0, podiumTopY - 0.17, -(midHalf + setbackW1 * 0.5), verticalGraniteMat);
-    addShellBox(podiumHalf * 2, 0.34, setbackW1 + 0.4, 0, podiumTopY - 0.17, midHalf + setbackW1 * 0.5, verticalGraniteMat);
-    addShellBox(setbackW1 + 0.4, 0.34, midHalf * 2, -(midHalf + setbackW1 * 0.5), podiumTopY - 0.17, 0, verticalGraniteMat);
-    addShellBox(setbackW1 + 0.4, 0.34, midHalf * 2, midHalf + setbackW1 * 0.5, podiumTopY - 0.17, 0, verticalGraniteMat);
+    // Setback ledge roof capping podium outer ring (strictly between midHalf and podiumHalf, trimmed at bridges)
+    addSetbackLedgeRing(podiumHalf, midHalf, podiumTopY, bridgeDirs);
 
     // Tier 2: Floor 6 (Lower Skywalk level, y = 23.18..27.58 m) with open brass portals to bridges!
     buildPerimeterBand(midHalf, floorYs[5], floorYs[6], verticalGraniteMat, false, bridgeDirs);
@@ -1410,11 +1456,7 @@ export function createChryslerComplexGenerator(
 
     if (isCenter) {
       // Setback ledge roof between midHalf (15) and upperHalf (14) at Floor 19 (y = 80.38 m)
-      const setbackW2 = midHalf - upperHalf;
-      addShellBox(midHalf * 2, 0.34, setbackW2 + 0.4, 0, tier2TopY - 0.17, -(upperHalf + setbackW2 * 0.5), verticalGraniteMat);
-      addShellBox(midHalf * 2, 0.34, setbackW2 + 0.4, 0, tier2TopY - 0.17, upperHalf + setbackW2 * 0.5, verticalGraniteMat);
-      addShellBox(setbackW2 + 0.4, 0.34, upperHalf * 2, -(upperHalf + setbackW2 * 0.5), tier2TopY - 0.17, 0, verticalGraniteMat);
-      addShellBox(setbackW2 + 0.4, 0.34, upperHalf * 2, upperHalf + setbackW2 * 0.5, tier2TopY - 0.17, 0, verticalGraniteMat);
+      addSetbackLedgeRing(midHalf, upperHalf, tier2TopY, bridgeDirs);
 
       // Floor 19 (Upper Open-Air Skywalk level, y = 80.38..84.78 m) with portals to all 4 outer towers' top floors!
       buildPerimeterBand(upperHalf, floorYs[18], floorYs[19], verticalGraniteMat, false, bridgeDirs);
@@ -1422,19 +1464,20 @@ export function createChryslerComplexGenerator(
       // Tier 4: Upper Shaft Floors 20..35 (y = 84.78..155.18 m)
       buildPerimeterBand(upperHalf, floorYs[19], enclosedTopY, verticalGraniteMat, false, []);
 
-      // Ceiling slab capping Floor 35 (underside of Observation Platform, leaving ONLY central elevator+stair opening)
-      const obsUnderY = enclosedTopY - 0.14;
-      addShellBox(upperHalf * 2 - 0.4, 0.24, upperHalf - 5.05, 0, obsUnderY, -(upperHalf + 5.05) * 0.5, verticalGraniteMat);
-      addShellBox(upperHalf * 2 - 0.4, 0.24, upperHalf - 2.25, 0, obsUnderY, (upperHalf + 2.25) * 0.5, verticalGraniteMat);
-      addShellBox(upperHalf - 4.45, 0.24, 7.3, -(upperHalf + 4.45) * 0.5, obsUnderY, -1.4, verticalGraniteMat);
-      addShellBox(upperHalf - 4.45, 0.24, 7.3, (upperHalf + 4.45) * 0.5, obsUnderY, -1.4, verticalGraniteMat);
+      // Ceiling slab capping Floor 35 (strictly inside walls & flush under Observation Platform deck at y = 155.12)
+      const obsDeckHalf = upperHalf - wallThick; // 13.44 m
+      const obsUnderY = enclosedTopY - 0.18; // y ∈ [154.88, 155.12]
+      addShellBox(obsDeckHalf * 2, 0.24, obsDeckHalf - 5.05, 0, obsUnderY, -(obsDeckHalf + 5.05) * 0.5, verticalGraniteMat);
+      addShellBox(obsDeckHalf * 2, 0.24, obsDeckHalf - 2.25, 0, obsUnderY, (obsDeckHalf + 2.25) * 0.5, verticalGraniteMat);
+      addShellBox(obsDeckHalf - 4.45, 0.24, 7.3, -(obsDeckHalf + 4.45) * 0.5, obsUnderY, -1.4, verticalGraniteMat);
+      addShellBox(obsDeckHalf - 4.45, 0.24, 7.3, (obsDeckHalf + 4.45) * 0.5, obsUnderY, -1.4, verticalGraniteMat);
       addShellBox(3.9, 0.24, 4.05, 0, obsUnderY, 0.225, verticalGraniteMat);
       // Cap unused right stairwell bay on Floor 35 ceiling (Flight 34 arrives in left bay only)
       addShellBox(2.5, 0.24, 7.3, 3.2, obsUnderY, -1.4, verticalGraniteMat);
     } else {
-      // Annex Floor 19 (Top Floor Open-Air Walkway level, y = 80.38..85.18 m) with portal to upper skywalk!
-      buildPerimeterBand(midHalf, tier2TopY, enclosedTopY, verticalGraniteMat, false, bridgeDirs);
-      // Solid roof slab capping Annex top floor (y = 85.18 m)
+      // Annex Floor 19 (Top Floor Open-Air Walkway level, y = 80.38..84.82 m) with portal to upper skywalk!
+      buildPerimeterBand(midHalf, tier2TopY, enclosedTopY - 0.36, verticalGraniteMat, false, bridgeDirs);
+      // Solid roof slab capping Annex top floor strictly above perimeter walls (y = 84.82..85.18 m)
       addShellBox(midHalf * 2, 0.36, midHalf * 2, 0, enclosedTopY - 0.18, 0, verticalGraniteMat);
     }
 
@@ -1486,42 +1529,146 @@ export function createChryslerComplexGenerator(
       );
     }
 
-    // Exterior vertical Art Deco fluted granite piers, dark spandrel ribs, chevron friezes & windows
-    const addArtDecoFacadeTrim = (half: number, yBot: number, yTop: number, skipSouthGround: boolean) => {
-      const h = yTop - yBot;
-      const midY = yBot + h * 0.5;
-      const pierStep = isCenter ? 5.0 : 4.2;
-      const maxOff = half - 0.9;
-      for (let off = -maxOff; off <= maxOff + 0.05; off += pierStep) {
-        const isCorner = Math.abs(Math.abs(off) - maxOff) < 1.0;
-        const pw = isCorner ? 1.35 : 0.72;
-        const pd = isCorner ? 0.58 : 0.36;
-        // North
-        addExtBox(pw, h, pd, off, midY, -(half + pd * 0.5), verticalGraniteMat);
-        // South (skip center entrance piers on ground)
-        if (!(skipSouthGround && Math.abs(off) < 3.4)) {
-          addExtBox(pw, h, pd, off, midY, half + pd * 0.5, verticalGraniteMat);
+    // Helper: hollow 4-sided exterior perimeter rim strictly outside `half` (zero interior overlap),
+    // optionally notched cleanly around open-air walkways crossing `cutBridgeDirs`
+    const addExteriorPerimeterRim = (
+      half: number,
+      yBot: number,
+      yTop: number,
+      protrusion: number,
+      mat: THREE.Material,
+      cutBridgeDirs: CardinalDir[]
+    ) => {
+      const rh = yTop - yBot;
+      if (rh <= 0.01) return;
+      const midY = yBot + rh * 0.5;
+      const pos = half + protrusion * 0.5;
+      const nsSpanHalf = half + protrusion;
+      const ewSpanHalf = half;
+      const cutHalf = BRIDGE_HALF_OUTER_W + 0.25;
+
+      const emitFace = (dir: CardinalDir) => {
+        const isNS = dir === 'north' || dir === 'south';
+        const sign = dir === 'south' || dir === 'east' ? 1 : -1;
+        const spanHalf = isNS ? nsSpanHalf : ewSpanHalf;
+        if (cutBridgeDirs.includes(dir)) {
+          const sideLen = spanHalf - cutHalf;
+          if (sideLen > 0.05) {
+            const sideCenter = cutHalf + sideLen * 0.5;
+            if (isNS) {
+              addExtBox(sideLen, rh, protrusion, -sideCenter, midY, sign * pos, mat);
+              addExtBox(sideLen, rh, protrusion, sideCenter, midY, sign * pos, mat);
+            } else {
+              addExtBox(protrusion, rh, sideLen, sign * pos, midY, -sideCenter, mat);
+              addExtBox(protrusion, rh, sideLen, sign * pos, midY, sideCenter, mat);
+            }
+          }
+        } else if (isNS) {
+          addExtBox(spanHalf * 2, rh, protrusion, 0, midY, sign * pos, mat);
+        } else {
+          addExtBox(protrusion, rh, spanHalf * 2, sign * pos, midY, 0, mat);
         }
-        // West & East
-        addExtBox(pd, h, pw, -(half + pd * 0.5), midY, off, verticalGraniteMat);
-        addExtBox(pd, h, pw, half + pd * 0.5, midY, off, verticalGraniteMat);
-      }
-      // Horizontal brushed-brass Art Deco belt courses at top & bottom of each tier
-      addExtBox(half * 2 + 0.52, 0.55, half * 2 + 0.52, 0, yTop - 0.25, 0, spandrelSlateMat);
-      addExtBox(half * 2 + 0.68, 0.20, half * 2 + 0.68, 0, yTop - 0.05, 0, mats.agedBrass);
+      };
+
+      emitFace('north');
+      emitFace('south');
+      emitFace('east');
+      emitFace('west');
     };
 
-    addArtDecoFacadeTrim(podiumHalf, 0.0, podiumTopY, true);
-    addArtDecoFacadeTrim(midHalf, podiumTopY, midCasterTopY, false);
+    // Exterior vertical Art Deco fluted granite piers, dark spandrel ribs, chevron friezes & brass trim
+    const addArtDecoFacadeTrim = (
+      half: number,
+      yBot: number,
+      yTop: number,
+      skipSouthGround: boolean,
+      cutTopRimAtBridges: boolean
+    ) => {
+      const pierStep = isCenter ? 5.0 : 4.2;
+      const maxOff = half - 0.9;
+      const pierSegs = Math.max(4, Math.round((maxOff * 2) / pierStep));
+      const allDirs: CardinalDir[] = ['north', 'south', 'east', 'west'];
+
+      // Emit a vertical pier segment split cleanly around any excluded Y-cutout intervals
+      const emitPier = (
+        dir: CardinalDir,
+        off: number,
+        pw: number,
+        pd: number,
+        cutouts: Array<[number, number]>
+      ) => {
+        const isNS = dir === 'north' || dir === 'south';
+        const sign = dir === 'south' || dir === 'east' ? 1 : -1;
+        let intervals: Array<[number, number]> = [[yBot, yTop]];
+        for (let ci = 0; ci < cutouts.length; ci++) {
+          const [cMin, cMax] = cutouts[ci];
+          const next: Array<[number, number]> = [];
+          for (let ii = 0; ii < intervals.length; ii++) {
+            const [a, b] = intervals[ii];
+            if (b <= cMin || a >= cMax) {
+              next.push([a, b]);
+            } else {
+              if (a < cMin) next.push([a, cMin]);
+              if (b > cMax) next.push([cMax, b]);
+            }
+          }
+          intervals = next;
+        }
+        for (let ii = 0; ii < intervals.length; ii++) {
+          const [a, b] = intervals[ii];
+          const segH = b - a;
+          if (segH < 0.15) continue;
+          const midY = a + segH * 0.5;
+          if (isNS) {
+            addExtBox(pw, segH, pd, off, midY, sign * (half + pd * 0.5), verticalGraniteMat);
+          } else {
+            addExtBox(pd, segH, pw, sign * (half + pd * 0.5), midY, off, verticalGraniteMat);
+          }
+        }
+      };
+
+      for (let pi = 0; pi <= pierSegs; pi++) {
+        const off = -maxOff + (pi / pierSegs) * (maxOff * 2);
+        const isCorner = pi === 0 || pi === pierSegs;
+        const pw = isCorner ? 1.35 : 0.72;
+        const pd = isCorner ? 0.58 : 0.36;
+
+        for (let di = 0; di < allDirs.length; di++) {
+          const dir = allDirs[di];
+          const cutouts: Array<[number, number]> = [];
+          // Trim above ground entrance marquee on South facade
+          if (skipSouthGround && dir === 'south' && Math.abs(off) < 3.45 + pw * 0.5) {
+            cutouts.push([0, 6.4]);
+          }
+          // Trim around Floor 6 & Floor 19 open-air walkway portals so piers never cross doorway openings
+          if (bridgeDirs.includes(dir) && Math.abs(off) < BRIDGE_HALF_OUTER_W + pw * 0.5 + 0.15) {
+            cutouts.push([CHRYSLER_SKYBRIDGE_Y - 0.5, CHRYSLER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.35]);
+            cutouts.push([
+              CHRYSLER_UPPER_SKYBRIDGE_Y - 0.5,
+              CHRYSLER_UPPER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.35,
+            ]);
+          }
+          emitPier(dir, off, pw, pd, cutouts);
+        }
+      }
+
+      // Hollow exterior-only slate spandrel & brushed-brass metal edge belt courses (never cut through interior!)
+      const rimBridgeCuts = cutTopRimAtBridges ? bridgeDirs : [];
+      addExteriorPerimeterRim(half, yTop - 0.72, yTop - 0.20, 0.26, spandrelSlateMat, rimBridgeCuts);
+      addExteriorPerimeterRim(half, yTop - 0.20, yTop - 0.02, 0.34, mats.agedBrass, rimBridgeCuts);
+    };
+
+    addArtDecoFacadeTrim(podiumHalf, 0.0, podiumTopY, true, true);
+    addArtDecoFacadeTrim(midHalf, podiumTopY, midCasterTopY, false, isCenter);
     if (isCenter) {
-      addArtDecoFacadeTrim(upperHalf, tier2TopY, enclosedTopY, false);
+      addArtDecoFacadeTrim(upperHalf, tier2TopY, enclosedTopY, false, false);
     }
 
-    // Art Deco setback corner spirelets on Floor 5 roof ledge
+    // Art Deco setback corner spirelets seated cleanly on Floor 5 roof ledge (outside upper tier wall)
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const px = sx * (podiumHalf - 0.9);
-        const pz = sz * (podiumHalf - 0.9);
+        const px = sx * (podiumHalf - 0.8);
+        const pz = sz * (podiumHalf - 0.8);
         addExtBox(1.5, 2.8, 1.5, px, podiumTopY + 1.4, pz, verticalGraniteMat);
         addExtBox(0.95, 1.8, 0.95, px, podiumTopY + 3.4, pz, stainlessMat);
         addExtCyl(0.05, 0.26, 2.2, 6, px, podiumTopY + 5.2, pz, stainlessMat);
@@ -1529,14 +1676,14 @@ export function createChryslerComplexGenerator(
       }
     }
 
-    // Exterior window grids (lit & dark office windows on all 4 facades; skip Floor 6 & Floor 19 walkway portal rows)
+    // Exterior window grids strictly on the outer facade face (half * 2 -> ±(half + 0.05), never inside interior!)
     const addTierWindows = (half: number, yBot: number, yTop: number, skipBridgeRows: boolean) => {
       const h = yTop - yBot;
       addWindowsGrid(
         windowBatch,
-        half * 2 - 2.2,
+        half * 2,
         h,
-        half * 2 - 2.2,
+        half * 2,
         yBot,
         rng,
         false,
@@ -1544,26 +1691,27 @@ export function createChryslerComplexGenerator(
         0,
         skipBridgeRows
           ? (_px, py, _pz) =>
-              (py >= CHRYSLER_SKYBRIDGE_Y - 0.5 && py <= CHRYSLER_SKYBRIDGE_Y + 4.4) ||
-              (py >= CHRYSLER_UPPER_SKYBRIDGE_Y - 0.5 && py <= CHRYSLER_UPPER_SKYBRIDGE_Y + 4.8)
+              (py >= CHRYSLER_SKYBRIDGE_Y - 0.6 && py <= CHRYSLER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.6) ||
+              (py >= CHRYSLER_UPPER_SKYBRIDGE_Y - 0.6 &&
+                py <= CHRYSLER_UPPER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.6)
           : undefined
       );
     };
-    addTierWindows(podiumHalf + 0.14, floorYs[1] + 0.2, podiumTopY - 0.4, false);
-    addTierWindows(midHalf + 0.14, podiumTopY + 0.2, midCasterTopY - 0.4, true);
+    addTierWindows(podiumHalf, floorYs[1] + 0.2, podiumTopY - 0.8, false);
+    addTierWindows(midHalf, podiumTopY + 0.2, midCasterTopY - 0.8, true);
     if (isCenter) {
-      addTierWindows(upperHalf + 0.14, tier2TopY + 0.2, enclosedTopY - 0.4, true);
+      addTierWindows(upperHalf, tier2TopY + 0.2, enclosedTopY - 0.8, true);
     }
 
-    // Grand Art Deco South Entrance Portal, Brass Sunburst Canopy & Illuminated Marquee
-    const marqueeZ = doorLocalZ + 1.85;
+    // Grand Art Deco South Entrance Portal, Brass Sunburst Canopy & Illuminated Marquee (strictly outside doorLocalZ)
+    const marqueeZ = doorLocalZ + 1.98;
     addExtBox(8.6, 0.95, 3.6, 0, 5.75, marqueeZ, darkGraniteMat);
     addExtBox(8.9, 0.22, 3.9, 0, 6.26, marqueeZ, mats.agedBrass);
     addExtBox(8.7, 0.16, 3.7, 0, 5.24, marqueeZ, stainlessMat);
-    // Flanking black-granite & brass fluted entrance pilasters
-    for (const sx of [-3.4, 3.4]) {
-      addExtBox(1.1, 5.6, 0.9, sx, 2.8, doorLocalZ + 0.35, darkGraniteMat);
-      addExtBox(0.28, 5.6, 1.05, sx, 2.8, doorLocalZ + 0.35, mats.agedBrass);
+    // Flanking black-granite & brass fluted entrance pilasters (clear of ±2.88 doorway & strictly outside wall face)
+    for (const sx of [-3.48, 3.48]) {
+      addExtBox(1.1, 5.6, 0.9, sx, 2.8, doorLocalZ + 0.45, darkGraniteMat);
+      addExtBox(0.28, 5.6, 0.98, sx, 2.8, doorLocalZ + 0.49, mats.agedBrass);
     }
     pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, 5.75, marqueeZ, 8.8, 1.05, 3.8);
 
@@ -1574,12 +1722,13 @@ export function createChryslerComplexGenerator(
     pushLightAnchor(lightAnchors, cx, cz, 0, 0, 4.9, marqueeZ + 0.8, 0xffd28c, 2.2, 18, 1.6, bx + bz, false);
 
     // -----------------------------------------------------------------------
-    // 3. CROWN OBSERVATION PLATFORM (FLOOR 16) + ICONIC CHRYSLER CROWN & SPIRE
+    // 3. CROWN OBSERVATION PLATFORM (FLOOR 36) + ICONIC CHRYSLER CROWN & SPIRE
     //    OR COMPLEMENTARY ART DECO ANNEX STEPPED CROWN
     // -----------------------------------------------------------------------
     if (isCenter) {
-      const obsY = CHRYSLER_OBS_FLOOR_Y; // 67.18 m
-      const obsHalf = upperHalf - 0.2; // 13.8 m
+      const obsY = CHRYSLER_OBS_FLOOR_Y; // 155.18 m
+      const obsDeckHalf = upperHalf - wallThick; // 13.44 m (strictly inside outer granite wall)
+      const obsHalf = upperHalf; // 14.0 m outer parapet/pier face flush with shaft below
 
       // 4 Iconic Winged Stainless-Steel Art Deco Eagle Gargoyles projecting at corners just below Observation Deck!
       for (const sx of [-1, 1]) {
@@ -1594,28 +1743,36 @@ export function createChryslerComplexGenerator(
         }
       }
 
-      // Open-Air Panoramic Observation Platform Deck Tiles (non-overlapping around core, top at y = 67.18)
+      // Open-Air Panoramic Observation Platform Deck Tiles (non-overlapping around core, flush inside perimeter wall)
       const deckThick = 0.06;
       const deckMidY = obsY - deckThick * 0.5;
-      addExtBox(obsHalf * 2, deckThick, obsHalf - 5.05, 0, deckMidY, -(obsHalf + 5.05) * 0.5, mats.lobbyMarble, 18);
-      addExtBox(obsHalf * 2, deckThick, obsHalf - 2.25, 0, deckMidY, (obsHalf + 2.25) * 0.5, mats.lobbyMarble, 18);
-      addExtBox(obsHalf - 4.45, deckThick, 7.3, -(obsHalf + 4.45) * 0.5, deckMidY, -1.4, mats.lobbyMarble, 18);
-      addExtBox(obsHalf - 4.45, deckThick, 7.3, (obsHalf + 4.45) * 0.5, deckMidY, -1.4, mats.lobbyMarble, 18);
+      addExtBox(obsDeckHalf * 2, deckThick, obsDeckHalf - 5.05, 0, deckMidY, -(obsDeckHalf + 5.05) * 0.5, mats.lobbyMarble, 18);
+      addExtBox(obsDeckHalf * 2, deckThick, obsDeckHalf - 2.25, 0, deckMidY, (obsDeckHalf + 2.25) * 0.5, mats.lobbyMarble, 18);
+      addExtBox(obsDeckHalf - 4.45, deckThick, 7.3, -(obsDeckHalf + 4.45) * 0.5, deckMidY, -1.4, mats.lobbyMarble, 18);
+      addExtBox(obsDeckHalf - 4.45, deckThick, 7.3, (obsDeckHalf + 4.45) * 0.5, deckMidY, -1.4, mats.lobbyMarble, 18);
       addExtBox(3.9, deckThick, 4.05, 0, deckMidY, 0.225, mats.lobbyMarble, 18);
+
+      // 4 Monumental Corner Art Deco Piers supporting the Crown Ring Beam (flush with outer facade, zero overlap)
+      const obsArchTopY = obsY + 6.4; // 161.58 m
+      const ringBeamH = 1.1;
+      const pierH = obsArchTopY - ringBeamH - obsY; // 5.30 m (ring beam rests cleanly on top!)
+      const pierSize = 2.4;
+      const pierInnerEdge = obsHalf - pierSize; // 11.60 m
+      const paraSpan = pierInnerEdge * 2; // 23.20 m (trimmed cleanly between corner piers)
 
       // Waist-High Art Deco Stainless-Steel & Vertical Granite Observation Parapet Balustrade (h = 1.22 m)
       const paraH = 1.22;
       const paraMidY = obsY + paraH * 0.5;
-      const paraPos = obsHalf - 0.22;
-      addExtBox(obsHalf * 2, paraH, 0.44, 0, paraMidY, -paraPos, verticalGraniteMat);
-      addExtBox(obsHalf * 2, paraH, 0.44, 0, paraMidY, paraPos, verticalGraniteMat);
-      addExtBox(0.44, paraH, obsHalf * 2 - 0.88, -paraPos, paraMidY, 0, verticalGraniteMat);
-      addExtBox(0.44, paraH, obsHalf * 2 - 0.88, paraPos, paraMidY, 0, verticalGraniteMat);
-      // Gleaming stainless-steel handrail cap along parapet top
-      addExtBox(obsHalf * 2 + 0.14, 0.12, 0.54, 0, obsY + paraH + 0.06, -paraPos, stainlessMat);
-      addExtBox(obsHalf * 2 + 0.14, 0.12, 0.54, 0, obsY + paraH + 0.06, paraPos, stainlessMat);
-      addExtBox(0.54, 0.12, obsHalf * 2, -paraPos, obsY + paraH + 0.06, 0, stainlessMat);
-      addExtBox(0.54, 0.12, obsHalf * 2, paraPos, obsY + paraH + 0.06, 0, stainlessMat);
+      const paraPos = obsHalf - wallThick * 0.5; // 13.72 m (sits directly atop Tier 4 perimeter wall)
+      addExtBox(paraSpan, paraH, wallThick, 0, paraMidY, -paraPos, verticalGraniteMat);
+      addExtBox(paraSpan, paraH, wallThick, 0, paraMidY, paraPos, verticalGraniteMat);
+      addExtBox(wallThick, paraH, paraSpan, -paraPos, paraMidY, 0, verticalGraniteMat);
+      addExtBox(wallThick, paraH, paraSpan, paraPos, paraMidY, 0, verticalGraniteMat);
+      // Gleaming stainless-steel handrail cap along parapet top (trimmed cleanly between corner piers)
+      addExtBox(paraSpan, 0.12, wallThick + 0.10, 0, obsY + paraH + 0.06, -paraPos, stainlessMat);
+      addExtBox(paraSpan, 0.12, wallThick + 0.10, 0, obsY + paraH + 0.06, paraPos, stainlessMat);
+      addExtBox(wallThick + 0.10, 0.12, paraSpan, -paraPos, obsY + paraH + 0.06, 0, stainlessMat);
+      addExtBox(wallThick + 0.10, 0.12, paraSpan, paraPos, obsY + paraH + 0.06, 0, stainlessMat);
 
       // Parapet safety colliders so player enjoys the 360° skyline safely without falling off!
       pushWallCollider(0, -paraPos, obsHalf, 0.35, obsY, obsY + 4.5);
@@ -1623,24 +1780,24 @@ export function createChryslerComplexGenerator(
       pushWallCollider(-paraPos, 0, 0.35, obsHalf, obsY, obsY + 4.5);
       pushWallCollider(paraPos, 0, 0.35, obsHalf, obsY, obsY + 4.5);
 
-      // 4 Monumental Corner Art Deco Piers supporting the soaring Crown Arches (leaving wide open viewing bays!)
-      const obsArchTopY = obsY + 6.4; // 161.58 m
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          const px = sx * (obsHalf - 1.35);
-          const pz = sz * (obsHalf - 1.35);
-          addExtBox(2.4, 6.4, 2.4, px, obsY + 3.2, pz, verticalGraniteMat);
-          addExtBox(2.58, 6.4, 0.36, px, obsY + 3.2, pz + sz * 1.15, stainlessMat);
-          addExtBox(0.36, 6.4, 2.58, px + sx * 1.15, obsY + 3.2, pz, stainlessMat);
+          const px = sx * (obsHalf - pierSize * 0.5);
+          const pz = sz * (obsHalf - pierSize * 0.5);
+          addExtBox(pierSize, pierH, pierSize, px, obsY + pierH * 0.5, pz, verticalGraniteMat);
+          // Non-overlapping stainless corner trim strictly on the exterior faces of the corner piers
+          addExtBox(pierSize + 0.24, pierH, 0.24, px + sx * 0.12, obsY + pierH * 0.5, sz * (obsHalf + 0.12), stainlessMat);
+          addExtBox(0.24, pierH, pierSize, sx * (obsHalf + 0.12), obsY + pierH * 0.5, pz, stainlessMat);
           pushWallCollider(px, pz, 1.3, 1.3, obsY, obsArchTopY);
-          pushStaticBoxCaster(staticCasters, cx, cz, 0, px, obsY + 3.2, pz, 2.4, 6.4, 2.4);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, px, obsY + pierH * 0.5, pz, pierSize, pierH, pierSize);
         }
       }
-      // Crown Base Spandrel Ring Beam spanning the 4 corner piers overhead (y = 72.4..73.8 m)
-      addExtBox(obsHalf * 2, 1.4, 1.6, 0, obsArchTopY - 0.4, -(obsHalf - 0.8), stainlessMat);
-      addExtBox(obsHalf * 2, 1.4, 1.6, 0, obsArchTopY - 0.4, obsHalf - 0.8, stainlessMat);
-      addExtBox(1.6, 1.4, obsHalf * 2 - 3.2, -(obsHalf - 0.8), obsArchTopY - 0.4, 0, stainlessMat);
-      addExtBox(1.6, 1.4, obsHalf * 2 - 3.2, obsHalf - 0.8, obsArchTopY - 0.4, 0, stainlessMat);
+      // Crown Base Spandrel Ring Beam resting cleanly atop the 4 corner piers overhead (y = 160.48..161.58 m)
+      const ringMidY = obsArchTopY - ringBeamH * 0.5;
+      addExtBox(obsHalf * 2, ringBeamH, 1.6, 0, ringMidY, -(obsHalf - 0.8), stainlessMat);
+      addExtBox(obsHalf * 2, ringBeamH, 1.6, 0, ringMidY, obsHalf - 0.8, stainlessMat);
+      addExtBox(1.6, ringBeamH, obsHalf * 2 - 3.2, -(obsHalf - 0.8), ringMidY, 0, stainlessMat);
+      addExtBox(1.6, ringBeamH, obsHalf * 2 - 3.2, obsHalf - 0.8, ringMidY, 0, stainlessMat);
 
       // Central Elevator & Stair Penthouse Pavilion on Observation Platform (open portals N, S, E, W)
       const pentH = 6.2;
@@ -1653,7 +1810,7 @@ export function createChryslerComplexGenerator(
           pushWallCollider(sx, sz, 0.42, 0.42, obsY, obsY + pentH);
         }
       }
-      // Penthouse flat roof capping the elevator machinery & stairwell at y = 73.38 m
+      // Penthouse flat roof capping the elevator machinery & stairwell at y = 161.38 m
       addExtBox(10.2, 0.42, 8.6, 0, obsY + pentH, -1.35, stainlessMat);
       pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, obsY + pentH, -1.35, 10.2, 0.42, 8.6);
 
@@ -1661,10 +1818,10 @@ export function createChryslerComplexGenerator(
       const scopeMats: THREE.Matrix4[] = [];
       const dummy = new THREE.Object3D();
       const scopePlacements: Array<[number, number, number]> = [
-        [0, -(obsHalf - 1.15), 0],
-        [0, obsHalf - 1.15, Math.PI],
-        [obsHalf - 1.15, 0, -Math.PI / 2],
-        [-(obsHalf - 1.15), 0, Math.PI / 2],
+        [0, -(obsDeckHalf - 0.95), 0],
+        [0, obsDeckHalf - 0.95, Math.PI],
+        [obsDeckHalf - 0.95, 0, -Math.PI / 2],
+        [-(obsDeckHalf - 0.95), 0, Math.PI / 2],
       ];
       for (let i = 0; i < scopePlacements.length; i++) {
         const [tx, tz, ry] = scopePlacements[i];
@@ -1994,12 +2151,13 @@ export function createChryslerComplexGenerator(
         const dir = bridgeDirs[d];
         const isNS = dir === 'north' || dir === 'south';
         const sign = dir === 'south' || dir === 'east' ? 1 : -1;
-        const innerStart = bridgeStartWall - 0.55; // connects flush to interior floor slab
+        const innerStart = bridgeStartWall - wallThick; // connects flush to interior floor slab
         const outerEnd = 35.0; // exact block boundary seam!
         const totalLen = outerEnd - innerStart;
         const midAlong = sign * (innerStart + totalLen * 0.5);
         const extSpanLen = outerEnd - bridgeStartWall;
         const extMidAlong = sign * (bridgeStartWall + extSpanLen * 0.5);
+        const threshMidAlong = sign * (bridgeStartWall - wallThick * 0.5);
         const railOff = BRIDGE_HALF_INNER_W + 0.10; // 2.30 m
         const doorRotY =
           dir === 'south' ? 0 : dir === 'north' ? Math.PI : dir === 'east' ? Math.PI / 2 : -Math.PI / 2;
@@ -2042,9 +2200,11 @@ export function createChryslerComplexGenerator(
         const balusterCount = Math.max(8, Math.floor(extSpanLen / 1.45));
 
         if (isNS) {
-          // Stone terrazzo walkway deck + gleaming stainless curb fascia
-          addExtBox(BRIDGE_HALF_OUTER_W * 2, BRIDGE_FLOOR_THICK, totalLen, 0, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, midAlong, mats.lobbyMarble, 16);
-          addExtBox(BRIDGE_HALF_OUTER_W * 2 + 0.45, 0.52, extSpanLen, 0, bridgeFloorY - 0.38, extMidAlong, stainlessMat);
+          // Flush doorway threshold inside perimeter wall opening (hotelShellGroup, exact inner doorway width)
+          addShellBox(BRIDGE_HALF_INNER_W * 2, BRIDGE_FLOOR_THICK, wallThick, 0, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, threshMidAlong, mats.lobbyMarble, 16);
+          // Stone terrazzo walkway deck strictly outside bridgeStartWall + stainless fascia seated cleanly underneath
+          addExtBox(BRIDGE_HALF_OUTER_W * 2, BRIDGE_FLOOR_THICK, extSpanLen, 0, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, extMidAlong, mats.lobbyMarble, 16);
+          addExtBox(BRIDGE_HALF_OUTER_W * 2 + 0.45, 0.40, extSpanLen, 0, bridgeFloorY - 0.44, extMidAlong, stainlessMat);
           // Deep riveted Art Deco under-truss girders & cantilevered launch knee-braces
           addExtBox(0.42, 2.0, extSpanLen, -2.1, bridgeFloorY - 1.38, extMidAlong, spandrelSlateMat);
           addExtBox(0.42, 2.0, extSpanLen, 2.1, bridgeFloorY - 1.38, extMidAlong, spandrelSlateMat);
@@ -2081,11 +2241,11 @@ export function createChryslerComplexGenerator(
             addExtCyl(0.22, 0.18, 0.32, 8, 0, archTopY - 0.28, az, crownGlowMat);
           }
 
-          // Cantilevered Art Deco balcony shoulder accents at Floor 19 launch terrace
+          // Cantilevered Art Deco balcony shoulder accents at Floor 19 launch terrace (strictly outside wall)
           if (wSpec.isUpper) {
-            const flareZ = sign * (bridgeStartWall + 1.5);
-            addExtBox(BRIDGE_HALF_OUTER_W * 2 + 2.6, 0.48, 3.0, 0, bridgeFloorY - 0.36, flareZ, verticalGraniteMat);
-            addExtBox(BRIDGE_HALF_OUTER_W * 2 + 2.8, 0.16, 3.2, 0, bridgeFloorY - 0.08, flareZ, mats.agedBrass);
+            const flareZ = sign * (bridgeStartWall + 1.62);
+            addExtBox(BRIDGE_HALF_OUTER_W * 2 + 2.6, 0.44, 3.0, 0, bridgeFloorY - 0.48, flareZ, verticalGraniteMat);
+            addExtBox(BRIDGE_HALF_OUTER_W * 2 + 2.8, 0.14, 3.2, 0, bridgeFloorY - 0.19, flareZ, mats.agedBrass);
           }
 
           // Watertight moonlight shadow occluder for the walkway deck & under-truss
@@ -2134,8 +2294,9 @@ export function createChryslerComplexGenerator(
           );
         } else {
           // East / West open-air skywalk
-          addExtBox(totalLen, BRIDGE_FLOOR_THICK, BRIDGE_HALF_OUTER_W * 2, midAlong, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, 0, mats.lobbyMarble, 16);
-          addExtBox(extSpanLen, 0.52, BRIDGE_HALF_OUTER_W * 2 + 0.45, extMidAlong, bridgeFloorY - 0.38, 0, stainlessMat);
+          addShellBox(wallThick, BRIDGE_FLOOR_THICK, BRIDGE_HALF_INNER_W * 2, threshMidAlong, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, 0, mats.lobbyMarble, 16);
+          addExtBox(extSpanLen, BRIDGE_FLOOR_THICK, BRIDGE_HALF_OUTER_W * 2, extMidAlong, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, 0, mats.lobbyMarble, 16);
+          addExtBox(extSpanLen, 0.40, BRIDGE_HALF_OUTER_W * 2 + 0.45, extMidAlong, bridgeFloorY - 0.44, 0, stainlessMat);
           addExtBox(extSpanLen, 2.0, 0.42, extMidAlong, bridgeFloorY - 1.38, -2.1, spandrelSlateMat);
           addExtBox(extSpanLen, 2.0, 0.42, extMidAlong, bridgeFloorY - 1.38, 2.1, spandrelSlateMat);
           addExtBox(4.4, 0.36, 4.8, sign * (bridgeStartWall + 2.2), bridgeFloorY - 2.38, 0, stainlessMat);
@@ -2169,9 +2330,9 @@ export function createChryslerComplexGenerator(
           }
 
           if (wSpec.isUpper) {
-            const flareX = sign * (bridgeStartWall + 1.5);
-            addExtBox(3.0, 0.48, BRIDGE_HALF_OUTER_W * 2 + 2.6, flareX, bridgeFloorY - 0.36, 0, verticalGraniteMat);
-            addExtBox(3.2, 0.16, BRIDGE_HALF_OUTER_W * 2 + 2.8, flareX, bridgeFloorY - 0.08, 0, mats.agedBrass);
+            const flareX = sign * (bridgeStartWall + 1.62);
+            addExtBox(3.0, 0.44, BRIDGE_HALF_OUTER_W * 2 + 2.6, flareX, bridgeFloorY - 0.48, 0, verticalGraniteMat);
+            addExtBox(3.2, 0.14, BRIDGE_HALF_OUTER_W * 2 + 2.8, flareX, bridgeFloorY - 0.19, 0, mats.agedBrass);
           }
 
           pushStaticBoxCaster(
@@ -2226,9 +2387,9 @@ export function createChryslerComplexGenerator(
     const F0 = floorYs[0]; // 0.18 m
     const lobbyHalf = getIntHalfForFloor(0);
 
-    // Grand Art Deco Marble Lobby Floor (non-overlapping with street/sidewalk)
+    // Grand Art Deco Marble Lobby Floor (strictly inside perimeter walls, non-overlapping with street/sidewalk)
     const lobbyFloor = new THREE.Mesh(
-      applyBoxWorldUVs(new THREE.BoxGeometry(lobbyHalf * 2 + 0.2, 0.08, lobbyHalf * 2 + 0.2), lobbyHalf * 2, 0.08, lobbyHalf * 2, 20),
+      applyBoxWorldUVs(new THREE.BoxGeometry(lobbyHalf * 2, 0.08, lobbyHalf * 2), lobbyHalf * 2, 0.08, lobbyHalf * 2, 20),
       mats.lobbyMarble
     );
     lobbyFloor.position.set(0, F0 - 0.04, 0);
@@ -2534,7 +2695,8 @@ export function createChryslerComplexGenerator(
       [-colRing, -1.4],
       [colRing, -1.4],
     ];
-    const colTotalH = enclosedTopY - F0;
+    const colTopY = enclosedTopY - 0.26;
+    const colTotalH = colTopY - F0;
     const colCylGeo = new THREE.CylinderGeometry(0.36, 0.40, colTotalH, 10);
     const colBaseGeo = new THREE.BoxGeometry(0.96, 0.42, 0.96);
     for (let ci = 0; ci < colPositions.length; ci++) {
@@ -2546,7 +2708,7 @@ export function createChryslerComplexGenerator(
       base.position.set(px, F0 + 0.21, pz);
       hotelInteriorGroup.add(shaft, base);
 
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.46, 0.46, enclosedTopY, F0));
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.46, 0.46, colTopY, F0));
       pushStaticPrismCaster(interiorCasters, colOccluder, cx, cz, 0, px, F0 + colTotalH * 0.5, pz, 1.0, colTotalH);
     }
 
