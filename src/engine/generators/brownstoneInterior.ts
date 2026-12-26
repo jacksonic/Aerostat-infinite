@@ -516,8 +516,8 @@ export function buildSingleBrownstoneInterior(
     }
   };
 
-  // Parlor slab (cutout v in [+1.70, +5.00] for Basement Stairwell)
-  buildFloorSlabWithCutout(BS_BASEMENT_CEIL_Y, BS_F1_SLAB_TOP, BS_F1_FLOOR_Y, 1.70, 5.00);
+  // Parlor slab (cutout v in [+1.60, +4.80] for Basement Stairwell, entered from open rear landing v >= +4.80!)
+  buildFloorSlabWithCutout(BS_BASEMENT_CEIL_Y, BS_F1_SLAB_TOP, BS_F1_FLOOR_Y, 1.60, 4.80);
   // Floor 2 slab (cutout v in [-3.10, +1.65] for Flight 1 -> 2)
   buildFloorSlabWithCutout(BS_F1_CEIL_Y, BS_F2_SLAB_TOP, BS_F2_FLOOR_Y, -3.10, 1.65);
   // Floor 3 slab (only on tall 3-floor brownstones, cutout v in [-3.10, +1.45] for Flight 2 -> 3)
@@ -679,11 +679,15 @@ export function buildSingleBrownstoneInterior(
     );
   };
 
-  // Basement Stair: Parlor (v = +1.70, y = 1.84) descending to Basement (v = +4.80, y = -0.56)
-  buildInternalStairFlight(4.80, 1.70, BS_BASEMENT_FLOOR_Y, BS_F1_FLOOR_Y, 12, true);
-  // Parlor-floor balustrade guarding the basement stairwell opening (left side u=1.76 + rear cap v=5.00; front v=1.70 open!)
-  buildBalustradeSpan(1.76, 1.70, 1.76, 5.00, BS_F1_FLOOR_Y);
-  buildBalustradeSpan(1.76, 5.00, 3.26, 5.00, BS_F1_FLOOR_Y);
+  // Basement Stair (reversed for unobstructed access!):
+  // Top opens onto the spacious rear Parlor landing (v = +4.80, y = 1.84) and descends forward into the basement (v = +1.70, y = -0.56)
+  buildInternalStairFlight(1.70, 4.80, BS_BASEMENT_FLOOR_Y, BS_F1_FLOOR_Y, 12, true);
+  // Parlor-floor balustrade guarding the basement stairwell opening (left side u=1.76 + front cap v=1.60; rear v=4.80 open!)
+  buildBalustradeSpan(1.76, 1.60, 1.76, 4.80, BS_F1_FLOOR_Y);
+  buildBalustradeSpan(1.76, 1.60, 3.26, 1.60, BS_F1_FLOOR_Y);
+  // Under-stair cellar backing panel under upper end of basement stairs (clears stair riders by >0.5m while guiding rear-door traffic into basement)
+  pushUVBox(1.76, 3.28, BS_BASEMENT_FLOOR_Y, BS_BASEMENT_FLOOR_Y + 1.90, 4.45, 4.55, imats.wainscot, 4, true);
+  pushUVCollider(1.76, 3.28, 4.43, 4.57, BS_BASEMENT_SLAB_BOT, BS_BASEMENT_FLOOR_Y + 1.56);
 
   // Flight 1 -> 2: Parlor (v = -3.00, y = 1.84) ascending to Floor 2 (v = +1.60, y = 4.84)
   buildInternalStairFlight(-3.00, 1.60, BS_F1_FLOOR_Y, BS_F2_FLOOR_Y, 14, true);
