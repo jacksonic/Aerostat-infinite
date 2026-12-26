@@ -146,7 +146,21 @@ export interface HotelInteriorZone {
   leftDoorPivot?: THREE.Group;
   rightDoorPivot?: THREE.Group;
   doorOpenAmount: number;
+  doorLocalZ?: number;
   doorCollider?: CollisionBox;
+  openAirAboveY?: number;
+  bridgeZones?: Array<{
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    minY: number;
+    maxY: number;
+  }>;
+  isChryslerComplex?: boolean;
+  chryslerRole?: 'center' | 'north' | 'east' | 'south' | 'west';
+  skybridgeFloorIdx?: number;
+  observationFloorIdx?: number;
   interiorOccluders?: StaticOccluderRecord[];
   interiorLights?: ConeLightData[];
   interiorLightBaseIntensities?: number[];
@@ -441,6 +455,7 @@ export interface CityBlockRecord {
     | 'red_yard'
     | 'botanical'
     | 'empire'
+    | 'chrysler'
     | 'mountain'
     | 'scrub_grass'
     | 'rocky_dirt'

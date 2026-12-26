@@ -5045,6 +5045,31 @@ export class ExplorationEngine {
             ? `${hInfo.hotelName} · ${flStr} · Guest Suite`
             : `${hInfo.hotelName} · ${flStr}`;
       }
+    } else if (block?.kind === 'chrysler' && this.playerPos.y >= -1.0) {
+      const hInfo = this.city.getHotelLocationInfo(
+        this.playerPos.x,
+        this.playerPos.y,
+        this.playerPos.z
+      );
+      if (hInfo) {
+        const isObs =
+          block.hotelInterior?.observationFloorIdx !== undefined &&
+          hInfo.floorNum - 1 === block.hotelInterior.observationFloorIdx;
+        const isBridge =
+          block.hotelInterior?.skybridgeFloorIdx !== undefined &&
+          hInfo.floorNum - 1 === block.hotelInterior.skybridgeFloorIdx;
+        const flStr =
+          hInfo.floorNum === 1
+            ? `Lobby (1/${hInfo.numFloors})`
+            : isObs
+              ? `Crown Observation Deck (${hInfo.floorNum}/${hInfo.numFloors})`
+              : isBridge
+                ? `Floor ${hInfo.floorNum}/${hInfo.numFloors} · Skybridge Level`
+                : `Floor ${hInfo.floorNum}/${hInfo.numFloors} · Offices`;
+        landmarkLabel = hInfo.inElevator
+          ? `${hInfo.hotelName} · Open Elevator · ${flStr}`
+          : `${hInfo.hotelName} · ${flStr}`;
+      }
     } else if (block?.kind === 'green_yard') {
       if (
         this.playerPos.x >= GREEN_YARD_OFFICE_BOUNDS.minX &&

@@ -18,3 +18,4 @@ export * from './airship';
 export * from './storefront';
 export * from './brownstone';
 export * from './empireState';
+export * from './chryslerComplex';

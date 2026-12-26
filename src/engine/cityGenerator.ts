@@ -3,6 +3,7 @@ import {
   CityBlockRecord,
   CollisionBox,
   ConeLightData,
+  HotelInteriorZone,
   LightAnchor,
   PlazaNeighbors,
   RainShelterBox,
@@ -32,6 +33,10 @@ import {
 import { BlockLodRecord, createBlockLodGenerator } from './generators/blockLod';
 import { createBotanicalGardensGenerator } from './generators/botanicalGardens';
 import { createBrownstoneGenerator } from './generators/brownstone';
+import {
+  CHRYSLER_SKY_OBSTACLES,
+  createChryslerComplexGenerator,
+} from './generators/chryslerComplex';
 import { createDistrictGenerator } from './generators/district';
 import {
   EmpireLocationInfo,
@@ -52,6 +57,7 @@ import {
   BLOCK_SIZE,
   BOTANICAL_CENTER_X,
   BOTANICAL_CENTER_Z,
+  CHRYSLER_COMPLEX_HOTEL_KEY,
   COUNTRY_WILDERNESS_BLOCKS,
   CityBlockKind,
   DIAG_FLOOR_Y,
@@ -80,6 +86,7 @@ import {
   getCountryTerrainHeightAt,
   getHotelRotSteps,
   isBotanicalBlock,
+  isChryslerComplexBlock,
   isDiagonalRedLineTerminusStub,
   isDiagonalRedLineTunnel,
   isEmpireBlock,
@@ -328,6 +335,7 @@ export function createCityGenerator(
   const redLineYard = createRedLineYardGenerator(builderCtx, streetProps);
   const botanicalGardens = createBotanicalGardensGenerator(builderCtx, subway);
   const empireState = createEmpireStateGenerator(builderCtx, streetProps);
+  const chryslerComplex = createChryslerComplexGenerator(builderCtx, streetProps, subway);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildHotelBlock } = hotel;
@@ -348,6 +356,7 @@ export function createCityGenerator(
   const { attachRedLineCurvedTunnel, buildRedLineYardBlock } = redLineYard;
   const { buildBotanicalBlock } = botanicalGardens;
   const { buildEmpireBlock } = empireState;
+  const { buildChryslerBlock } = chryslerComplex;
   const { buildWaterfrontTerminalBlock, buildOceanBlock } = waterfront;
   const {
     attachNorthSouthTransferCorridor,
@@ -459,6 +468,9 @@ export function createCityGenerator(
     }
     for (let i = 0; i < empireLandmark.skyObstacles.length; i++) {
       cachedSkyObstacles.push(empireLandmark.skyObstacles[i]);
+    }
+    for (let i = 0; i < CHRYSLER_SKY_OBSTACLES.length; i++) {
+      cachedSkyObstacles.push(CHRYSLER_SKY_OBSTACLES[i]);
     }
     for (let i = 0; i < titanicHarbor.lightAnchors.length; i++) {
       cachedLightAnchors.push(titanicHarbor.lightAnchors[i]);
@@ -748,7 +760,8 @@ export function createCityGenerator(
       (bx === 2 && bz === -1) ||
       (bx === 2 && bz === 0) ||
       isBotanicalBlock(bx, bz) ||
-      isEmpireBlock(bx, bz);
+      isEmpireBlock(bx, bz) ||
+      isChryslerComplexBlock(bx, bz);
     if (!isFixedBlock) {
       rng();
     }
@@ -846,6 +859,8 @@ export function createCityGenerator(
         ? buildBotanicalBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
         : kind === 'empire'
         ? buildEmpireBlock(bx, bz, cx, cz, rng, key)
+        : kind === 'chrysler'
+        ? buildChryslerBlock(bx, bz, cx, cz, rng, key, hasSouthSubwayEntry)
         : kind === 'hotel'
         ? buildHotelBlock(bx, bz, cx, cz, rng, key, hasSouthSubwayEntry)
         : kind === 'plaza'
@@ -1300,20 +1315,52 @@ export function createCityGenerator(
   let lastClosedHotelKey: string | null = null;
   const HOTEL_DOOR_CLOSED_EPS = 0.004;
 
-  const isInsideHotelAt = (px: number, py: number, pz: number): boolean => {
+  const isPointInsideInteriorZone = (
+    hi: HotelInteriorZone,
+    px: number,
+    py: number,
+    pz: number,
+    ignoreOpenAir = false
+  ): boolean => {
     if (py < -1.5) return false;
-    const rec = getBlockAt(px, pz);
-    if (!rec || rec.kind !== 'hotel' || !rec.hotelInterior) return false;
-    const hi = rec.hotelInterior;
+    if (!ignoreOpenAir && hi.openAirAboveY !== undefined && py >= hi.openAirAboveY) {
+      return false;
+    }
     const maxY = (hi.ceilY ?? 22.5) + 1.0;
     if (py > maxY) return false;
     const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
     const minX = (hi.minX ?? -16.8) - 0.2;
     const maxX = (hi.maxX ?? 16.8) + 0.2;
     const minZ = (hi.minZ ?? -15.6) - 0.2;
-    const maxZ = 17.25;
-    if (lx < minX || lx > maxX || lz < minZ || lz > maxZ) return false;
-    return true;
+    const maxZ = hi.isChryslerComplex ? (hi.maxZ ?? 17.25) + 0.15 : 17.25;
+    if (lx >= minX && lx <= maxX && lz >= minZ && lz <= maxZ) {
+      return true;
+    }
+    if (hi.bridgeZones) {
+      for (let i = 0; i < hi.bridgeZones.length; i++) {
+        const b = hi.bridgeZones[i];
+        if (
+          lx >= b.minX &&
+          lx <= b.maxX &&
+          lz >= b.minZ &&
+          lz <= b.maxZ &&
+          py >= b.minY &&
+          py <= b.maxY
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const isInsideHotelAt = (px: number, py: number, pz: number): boolean => {
+    if (py < -1.5) return false;
+    const rec = getBlockAt(px, pz);
+    if (!rec || (rec.kind !== 'hotel' && rec.kind !== 'chrysler') || !rec.hotelInterior) {
+      return false;
+    }
+    return isPointInsideInteriorZone(rec.hotelInterior, px, py, pz, false);
   };
 
   // Static multi-block landmark shelter boxes (Crystal Palace Botanical Gardens, Green Yard Workshops & Office, Titanic interior)
@@ -1471,17 +1518,12 @@ export function createCityGenerator(
   ): CityBlockRecord | null => {
     if (py < -1.5) return null;
     const rec = getBlockAt(px, pz);
-    if (!rec || rec.kind !== 'hotel' || !rec.hotelInterior) return null;
+    if (!rec || (rec.kind !== 'hotel' && rec.kind !== 'chrysler') || !rec.hotelInterior) {
+      return null;
+    }
     const hi = rec.hotelInterior;
     if (hi.doorOpenAmount > HOTEL_DOOR_CLOSED_EPS) return null;
-    const maxY = (hi.ceilY ?? 22.5) + 1.0;
-    if (py > maxY) return null;
-    const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
-    const minX = (hi.minX ?? -16.8) - 0.2;
-    const maxX = (hi.maxX ?? 16.8) + 0.2;
-    const minZ = (hi.minZ ?? -15.6) - 0.2;
-    const maxZ = 17.25;
-    if (lx < minX || lx > maxX || lz < minZ || lz > maxZ) return null;
+    if (!isPointInsideInteriorZone(hi, px, py, pz, false)) return null;
     return rec;
   };
 
@@ -1499,16 +1541,12 @@ export function createCityGenerator(
   } | null => {
     if (py < -1.2) return null;
     const rec = getBlockAt(px, pz);
-    if (!rec || rec.kind !== 'hotel' || !rec.hotelInterior) return null;
+    if (!rec || (rec.kind !== 'hotel' && rec.kind !== 'chrysler') || !rec.hotelInterior) {
+      return null;
+    }
     const hi = rec.hotelInterior;
-    const maxY = (hi.ceilY ?? 22.5) + 1.0;
-    if (py > maxY) return null;
+    if (!isPointInsideInteriorZone(hi, px, py, pz, true)) return null;
     const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
-    const minX = (hi.minX ?? -13.0) - 0.5;
-    const maxX = (hi.maxX ?? 13.0) + 0.5;
-    const minZ = (hi.minZ ?? -13.5) - 0.5;
-    const maxZ = (hi.maxZ ?? 17.4) + 0.2;
-    if (lx < minX || lx > maxX || lz < minZ || lz > maxZ) return null;
 
     const footY = py - 1.72;
     const floorYs = hi.floorYs ?? [0.18];
@@ -1531,7 +1569,7 @@ export function createCityGenerator(
         lz <= el.maxZ + 0.12 &&
         Math.abs(el.currentY + 0.135 - footY) <= 2.2
     );
-    const inGuestRoom = nearestFloor >= 1 && Math.abs(lx) > 7.45;
+    const inGuestRoom = rec.kind === 'hotel' && nearestFloor >= 1 && Math.abs(lx) > 7.45;
     return {
       hotelName: hi.hotelName ?? rec.name,
       floorNum: nearestFloor + 1,
@@ -1558,10 +1596,15 @@ export function createCityGenerator(
     const playerInsideHotel = wireframeActive ? false : isInsideHotelAt(px, py, pz);
     lastPlayerInsideHotel = playerInsideHotel;
     const closedHotelRec = wireframeActive ? null : findClosedHotelContaining(px, py, pz);
-    lastClosedHotelKey = closedHotelRec ? closedHotelRec.key : null;
+    lastClosedHotelKey = closedHotelRec
+      ? closedHotelRec.kind === 'chrysler'
+        ? CHRYSLER_COMPLEX_HOTEL_KEY
+        : closedHotelRec.key
+      : null;
 
-    // When the player is inside a hotel and its doors are closed, render ONLY that hotel's interior
-    // (plus its enclosing structural shell & closed entrance doors) and hide every other block & harbor structure.
+    // When the player is inside a hotel (or enclosed Chrysler complex interior) and its doors are closed,
+    // render ONLY that interior (plus its enclosing structural shell & closed entrance doors) and hide
+    // every other block & harbor structure.
     if (closedHotelRec) {
       titanicHarbor.group.visible = false;
       titanicHarbor.shadowVolumeMesh.visible = false;
@@ -1575,7 +1618,9 @@ export function createCityGenerator(
       lodRootGroup.visible = false;
       for (let i = 0; i < cachedBlocks.length; i++) {
         const rec = cachedBlocks[i];
-        const isCurrentHotel = rec === closedHotelRec;
+        const isCurrentHotel =
+          rec === closedHotelRec ||
+          (closedHotelRec.kind === 'chrysler' && rec.kind === 'chrysler');
         rec.group.visible = isCurrentHotel;
         rec.surfaceGroup.visible = false;
         if (rec.hotelShellGroup) {
@@ -1777,6 +1822,12 @@ export function createCityGenerator(
             showInterior = py >= -12.5 && distSq < 130 * 130;
           } else if (rec.kind === 'storefront' || rec.kind === 'farm' || rec.kind === 'village') {
             showInterior = surfaceVisible && py <= hiMaxY + 4.0 && distSq < 58 * 58;
+          } else if (rec.kind === 'chrysler') {
+            if (py >= -1.5 && py <= hiMaxY + 2.0 && distSq < 58 * 58) {
+              const insideOrObs = isPointInsideInteriorZone(hi, px, py, pz, true);
+              const doorOpen = hi.doorOpenAmount > HOTEL_DOOR_CLOSED_EPS;
+              showInterior = insideOrObs || doorOpen;
+            }
           } else if (py >= -1.5 && py <= hiMaxY && distSq < 52 * 52) {
             const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
             const hMinX = (hi.minX ?? -16.8) - 0.2;
@@ -1998,7 +2049,8 @@ export function createCityGenerator(
         let targetOpen = 0;
         if (onLobbyLevel && distSq < 44 * 44) {
           const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
-          if (Math.hypot(lx, lz - 17.3) <= 8.2) {
+          const doorZ = hi.doorLocalZ ?? 17.3;
+          if (Math.hypot(lx, lz - doorZ) <= 8.2) {
             targetOpen = 1;
           }
         }
@@ -2770,6 +2822,15 @@ export function createCityGenerator(
     }
     if (hotelKey === 'titanic_interior') {
       return titanicHarbor.isInteriorVisible();
+    }
+    if (hotelKey === CHRYSLER_COMPLEX_HOTEL_KEY) {
+      for (let i = 0; i < cachedBlocks.length; i++) {
+        const rec = cachedBlocks[i];
+        if (rec.kind === 'chrysler' && rec.hotelInterior?.isVisible) {
+          return true;
+        }
+      }
+      return false;
     }
     const rec = activeBlocks.get(hotelKey);
     return Boolean(rec?.hotelInterior?.isVisible);

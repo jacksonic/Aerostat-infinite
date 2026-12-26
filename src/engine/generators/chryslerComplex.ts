@@ -1,0 +1,2659 @@
+import * as THREE from 'three';
+import {
+  CityBlockRecord,
+  CollisionBox,
+  ConeLightData,
+  HotelElevatorZone,
+  HotelFloorSlab,
+  HotelInteriorZone,
+  HotelStairFlight,
+  LightAnchor,
+  RainShelterBox,
+  RainSpoutPoint,
+  StaticOccluderRecord,
+  WorldArtifact,
+} from '../../types/world';
+import { formatStreetAddress, hashCoords, mulberry32 } from '../../utils/prng';
+import {
+  StaticShadowCaster,
+  buildStaticOccluderRecord,
+  buildStaticPerspectiveShadowVolumeGeometry,
+  createClosedPrismOccluderTemplate,
+} from '../shadowVolumes';
+import {
+  CHRYSLER_CENTER_X,
+  CHRYSLER_CENTER_Z,
+  CHRYSLER_COMPLEX_HOTEL_KEY,
+  ChryslerRole,
+  CityBuilderContext,
+  GRID_STEP,
+  WindowBatch,
+  addWindowsGrid,
+  applyBoxWorldUVs,
+  bakeGroupToParts,
+  getChryslerRole,
+  localBoxToWorldAABB,
+  pushLightAnchor,
+  pushRectCornerSpouts,
+} from './shared';
+import { HOTEL_ELEV_MAX_X, HOTEL_ELEV_MIN_X } from './hotel';
+import { StreetPropsGenerator } from './streetProps';
+import { SubwayStationGenerator } from './subwayStation';
+import { isPointInWestRailClearance } from './westRailNetwork';
+
+// Shared vertical elevation table across all 5 buildings in the Chrysler Complex
+// so the Floor 6 elevated Art Deco skybridges align cleanly at y = 23.18 m.
+export const CHRYSLER_LOBBY_Y = 0.18;
+export const CHRYSLER_LOBBY_H = 5.4;
+export const CHRYSLER_FLOOR_H = 4.4;
+export const CHRYSLER_SKYBRIDGE_FLOOR_IDX = 5; // Floor 6 (y = 23.18 m)
+export const CHRYSLER_CENTER_FLOORS = 16; // Floors 1..15 enclosed offices + Floor 16 Crown Observation Platform
+export const CHRYSLER_ANNEX_FLOORS = 9; // Floors 1..9 enclosed offices
+export const CHRYSLER_OBS_FLOOR_IDX = CHRYSLER_CENTER_FLOORS - 1; // Floor 16 (index 15)
+
+export function getChryslerFloorY(floorIdx: number): number {
+  if (floorIdx <= 0) return CHRYSLER_LOBBY_Y;
+  return CHRYSLER_LOBBY_Y + CHRYSLER_LOBBY_H + (floorIdx - 1) * CHRYSLER_FLOOR_H;
+}
+
+export const CHRYSLER_SKYBRIDGE_Y = getChryslerFloorY(CHRYSLER_SKYBRIDGE_FLOOR_IDX); // 23.18 m
+export const CHRYSLER_OBS_FLOOR_Y = getChryslerFloorY(CHRYSLER_OBS_FLOOR_IDX); // 67.18 m
+export const CHRYSLER_OBS_OPEN_AIR_Y = CHRYSLER_OBS_FLOOR_Y - 0.35; // 66.83 m (render outside world above this Y)
+
+// Central core coordinates (identical in all 5 towers; matches shadowVolumes.ts elevator occluder dims)
+const CORE_ELEV_BACK_Z = -5.0;
+const CORE_ELEV_FRONT_Z = -1.8;
+const CORE_ELEV_CENTER_Z = (CORE_ELEV_BACK_Z + CORE_ELEV_FRONT_Z) * 0.5; // -3.4
+const CORE_STAIR_MIN_Z = -5.05;
+const CORE_STAIR_MAX_Z = 2.25;
+const CORE_LEFT_STAIR_MIN_X = -4.35;
+const CORE_LEFT_STAIR_MAX_X = -2.05;
+const CORE_RIGHT_STAIR_MIN_X = 2.05;
+const CORE_RIGHT_STAIR_MAX_X = 4.35;
+
+// Skybridge dimensions
+const BRIDGE_HALF_INNER_W = 2.2;
+const BRIDGE_HALF_OUTER_W = 2.65;
+const BRIDGE_FLOOR_THICK = 0.24;
+const BRIDGE_CEIL_CLEAR_H = 4.16;
+
+// Sky obstacles for circling airships (center 138m spire + 4 flanking 64m annex towers)
+export const CHRYSLER_SKY_OBSTACLES: readonly CollisionBox[] = [
+  {
+    minX: CHRYSLER_CENTER_X - 20,
+    maxX: CHRYSLER_CENTER_X + 20,
+    minZ: CHRYSLER_CENTER_Z - 20,
+    maxZ: CHRYSLER_CENTER_Z + 20,
+    maxY: 142,
+  },
+  {
+    minX: CHRYSLER_CENTER_X - 16,
+    maxX: CHRYSLER_CENTER_X + 16,
+    minZ: CHRYSLER_CENTER_Z - GRID_STEP - 16,
+    maxZ: CHRYSLER_CENTER_Z - GRID_STEP + 16,
+    maxY: 66,
+  },
+  {
+    minX: CHRYSLER_CENTER_X + GRID_STEP - 16,
+    maxX: CHRYSLER_CENTER_X + GRID_STEP + 16,
+    minZ: CHRYSLER_CENTER_Z - 16,
+    maxZ: CHRYSLER_CENTER_Z + 16,
+    maxY: 66,
+  },
+  {
+    minX: CHRYSLER_CENTER_X - 16,
+    maxX: CHRYSLER_CENTER_X + 16,
+    minZ: CHRYSLER_CENTER_Z + GRID_STEP - 16,
+    maxZ: CHRYSLER_CENTER_Z + GRID_STEP + 16,
+    maxY: 66,
+  },
+  {
+    minX: CHRYSLER_CENTER_X - GRID_STEP - 16,
+    maxX: CHRYSLER_CENTER_X - GRID_STEP + 16,
+    minZ: CHRYSLER_CENTER_Z - 16,
+    maxZ: CHRYSLER_CENTER_Z + 16,
+    maxY: 66,
+  },
+];
+
+type CardinalDir = 'north' | 'east' | 'south' | 'west';
+
+export interface ChryslerComplexGenerator {
+  buildChryslerBlock: (
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string,
+    hasSouthSubwayEntry?: boolean
+  ) => CityBlockRecord;
+}
+
+const ROLE_DISPLAY_NAME: Record<ChryslerRole, string> = {
+  center: 'Chrysler Spire',
+  north: 'Chrysler North Annex',
+  east: 'Chrysler East Annex',
+  south: 'Chrysler South Annex',
+  west: 'Chrysler West Annex',
+};
+
+const ROLE_MARQUEE_TITLE: Record<ChryslerRole, string> = {
+  center: 'THE CHRYSLER SPIRE',
+  north: 'CHRYSLER NORTH TOWER',
+  east: 'CHRYSLER EAST TOWER',
+  south: 'CHRYSLER SOUTH TOWER',
+  west: 'CHRYSLER WEST TOWER',
+};
+
+const ROLE_CROWN_EXTRA_H: Record<ChryslerRole, number> = {
+  center: 0,
+  north: 2.0,
+  east: 0.0,
+  south: 3.6,
+  west: 1.2,
+};
+
+function getBridgeDirsForRole(role: ChryslerRole): CardinalDir[] {
+  switch (role) {
+    case 'center':
+      return ['north', 'east', 'south', 'west'];
+    case 'north':
+      return ['south'];
+    case 'south':
+      return ['north'];
+    case 'east':
+      return ['west'];
+    case 'west':
+      return ['east'];
+  }
+}
+
+export function createChryslerComplexGenerator(
+  ctx: CityBuilderContext,
+  streetProps: StreetPropsGenerator,
+  subway: SubwayStationGenerator
+): ChryslerComplexGenerator {
+  const {
+    seed,
+    mats,
+    isSoftwareGl,
+    regGeo,
+    regMat,
+    streetPlaneGeo,
+    sidewalkGeo,
+    lampPoleOccluder,
+    pushStaticBoxCaster,
+    pushStaticPrismCaster,
+    finalizeBlockShadowMesh,
+    flushWindowBatch,
+    isPointInStreetcarClearance,
+  } = ctx;
+  const { buildStreetlamp, placeStreetCrowdAndLetters } = streetProps;
+  const { addGroundWithSubwayCutout, pushSouthSubwaySurfaceCasters } = subway;
+
+  // =========================================================================
+  // SHARED ART DECO MATERIALS (never mutate shared mats.* instances)
+  // =========================================================================
+  const stainlessMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xcbd4de,
+        metalness: 0.78,
+        roughness: 0.26,
+      })
+    )
+  );
+  const brushedSteelMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x8d97a2,
+        metalness: 0.68,
+        roughness: 0.36,
+      })
+    )
+  );
+  const darkIronMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x22262c,
+        roughness: 0.44,
+        metalness: 0.76,
+      })
+    )
+  );
+  const darkGraniteMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x1b1f26,
+        roughness: 0.36,
+        metalness: 0.24,
+      })
+    )
+  );
+  const creamStoneMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xc2b9a7,
+        roughness: 0.76,
+        metalness: 0.08,
+      })
+    )
+  );
+  const spandrelSlateMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x2c323b,
+        roughness: 0.48,
+        metalness: 0.42,
+      })
+    )
+  );
+  const crownGlowMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xffe8b8,
+        emissive: 0xffc864,
+        emissiveIntensity: 0.82,
+        roughness: 0.24,
+        metalness: 0.12,
+      })
+    )
+  );
+  const bridgeGlassMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x1d2934,
+        roughness: 0.22,
+        metalness: 0.38,
+      })
+    )
+  );
+  const officeFloorMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x7a6856,
+        roughness: 0.62,
+        metalness: 0.10,
+      })
+    )
+  );
+  const officeWallMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xb7aa92,
+        roughness: 0.84,
+        metalness: 0.04,
+      })
+    )
+  );
+  const deskOakMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c3920,
+        roughness: 0.56,
+        metalness: 0.12,
+      })
+    )
+  );
+  const chairLeatherMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b261b,
+        roughness: 0.62,
+        metalness: 0.08,
+      })
+    )
+  );
+  const fileCabinetMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x2f4338,
+        roughness: 0.46,
+        metalness: 0.38,
+      })
+    )
+  );
+  const typewriterBodyMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x171a1f,
+        roughness: 0.32,
+        metalness: 0.48,
+      })
+    )
+  );
+  const typewriterKeysMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xd8d2c3,
+        roughness: 0.45,
+        metalness: 0.25,
+      })
+    )
+  );
+  const paperCreamMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xebe3ce,
+        roughness: 0.86,
+        metalness: 0.0,
+      })
+    )
+  );
+  const bankerLampGreenMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x1d7a46,
+        emissive: 0x20884a,
+        emissiveIntensity: 0.45,
+        roughness: 0.25,
+        metalness: 0.1,
+      })
+    )
+  );
+  const elevPitMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x111216,
+        roughness: 0.92,
+        metalness: 0.2,
+      })
+    )
+  );
+
+  // Decorative floor-to-floor pipe materials (copper, brass, cast iron, steam steel)
+  const pipeMaterials = [
+    regMat(
+      mats.applyDistanceFade(
+        new THREE.MeshStandardMaterial({ color: 0xa45d36, metalness: 0.76, roughness: 0.32 })
+      )
+    ),
+    regMat(
+      mats.applyDistanceFade(
+        new THREE.MeshStandardMaterial({ color: 0xbd9845, metalness: 0.80, roughness: 0.28 })
+      )
+    ),
+    regMat(
+      mats.applyDistanceFade(
+        new THREE.MeshStandardMaterial({ color: 0x3b424c, metalness: 0.64, roughness: 0.46 })
+      )
+    ),
+    regMat(
+      mats.applyDistanceFade(
+        new THREE.MeshStandardMaterial({ color: 0x64726c, metalness: 0.48, roughness: 0.48 })
+      )
+    ),
+  ];
+
+  // =========================================================================
+  // SHARED GEOMETRIES (ENTRANCE DOORS, ELEVATOR LATTICE, FURNITURE, OCCLUDERS)
+  // =========================================================================
+  const colOccluder = createClosedPrismOccluderTemplate(0.36, 0.38, 1.0, 8);
+  const spireOccluder = createClosedPrismOccluderTemplate(0.08, 1.85, 22.8, 8);
+  const annexFinialOccluder = createClosedPrismOccluderTemplate(0.06, 0.95, 8.0, 6);
+
+  // Entrance door shared geos (exact dimensions matching shadowVolumes.ts hotelDoors occluder!)
+  const entSillGeo = regGeo(new THREE.BoxGeometry(6.0, 0.04, 0.7));
+  const entTransomFrameGeo = regGeo(new THREE.BoxGeometry(5.84, 1.88, 0.22));
+  const entTransomGlassGeo = regGeo(new THREE.BoxGeometry(5.48, 1.56, 0.08));
+  const entTransomBarHGeo = regGeo(new THREE.BoxGeometry(5.6, 0.08, 0.26));
+  const entTransomBarVGeo = regGeo(new THREE.BoxGeometry(0.08, 1.72, 0.26));
+  const entLeafBrassEdgeGeo = regGeo(new THREE.BoxGeometry(2.9, 3.32, 0.12));
+  const entLeafFrameGeo = regGeo(new THREE.BoxGeometry(2.74, 3.18, 0.145));
+  const entLeafGlassGeo = regGeo(new THREE.BoxGeometry(2.04, 2.16, 0.165));
+  const entLeafKickGeo = regGeo(new THREE.BoxGeometry(2.68, 0.82, 0.165));
+  const entLeafRailGeo = regGeo(new THREE.BoxGeometry(2.68, 0.14, 0.175));
+  const entGrilleVGeo = regGeo(new THREE.BoxGeometry(0.06, 2.12, 0.185));
+  const entGrilleHGeo = regGeo(new THREE.BoxGeometry(2.02, 0.06, 0.185));
+  const entGrilleDiagGeo = regGeo(new THREE.BoxGeometry(0.055, 1.64, 0.185));
+  const entHandlePlateGeo = regGeo(new THREE.BoxGeometry(0.18, 1.48, 0.185));
+  const entHandleBracketGeo = regGeo(new THREE.BoxGeometry(0.09, 0.09, 0.36));
+  const entHandleBarGeo = regGeo(new THREE.CylinderGeometry(0.04, 0.04, 1.24, 8));
+  const entAstragalGeo = regGeo(new THREE.BoxGeometry(0.11, 3.34, 0.185));
+
+  // Shared elevator bi-parting folding metal lattice door builder (matching hotel.ts & shadowVolumes.ts)
+  const buildElevatorDoorLeafParts = (
+    dir: 1 | -1,
+    isCabinDoor: boolean
+  ): Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> => {
+    const tmp = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const h = isCabinDoor ? 2.66 : 2.78;
+    const leafW = 1.24;
+    const thick = 0.052;
+    const addBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rz = 0
+    ) => {
+      const g = new THREE.BoxGeometry(bw, bh, bd);
+      tmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      m.rotation.z = rz;
+      tmp.add(m);
+    };
+    const picketMat = isCabinDoor ? mats.agedBrass : darkIronMat;
+    const scissorMat = isCabinDoor ? darkIronMat : mats.agedBrass;
+
+    const numPickets = 6;
+    for (let i = 0; i < numPickets; i++) {
+      const lx = dir * (0.04 + (i / (numPickets - 1)) * (leafW - 0.08));
+      addBox(0.048, h, thick, lx, h * 0.5, 0, picketMat);
+    }
+    addBox(leafW, 0.075, thick * 1.15, dir * leafW * 0.5, h - 0.038, 0, mats.agedBrass);
+    addBox(leafW, 0.065, thick * 1.15, dir * leafW * 0.5, 0.033, 0, mats.agedBrass);
+
+    const bayW = (leafW - 0.08) / (numPickets - 1);
+    const diagLen = Math.hypot(bayW, 0.44);
+    const diagAng = Math.atan2(0.44, bayW);
+    for (const bandY of [0.46, 1.38, 2.26]) {
+      for (let i = 0; i < numPickets - 1; i++) {
+        const cxBay = dir * (0.04 + (i + 0.5) * bayW);
+        addBox(diagLen, 0.030, 0.022, cxBay, bandY, 0.016, scissorMat, diagAng);
+        addBox(diagLen, 0.030, 0.022, cxBay, bandY, -0.016, scissorMat, -diagAng);
+      }
+    }
+    addBox(0.075, h, thick * 1.25, dir * (leafW - 0.02), h * 0.5, 0, mats.agedBrass);
+    addBox(0.055, 0.34, 0.11, dir * (leafW - 0.12), 1.24, 0, mats.agedBrass);
+
+    const baked = bakeGroupToParts(tmp, (g) => regGeo(g));
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    return baked;
+  };
+
+  const floorDoorLeftParts = buildElevatorDoorLeafParts(1, false);
+  const floorDoorRightParts = buildElevatorDoorLeafParts(-1, false);
+  const cabDoorLeftParts = buildElevatorDoorLeafParts(1, true);
+  const cabDoorRightParts = buildElevatorDoorLeafParts(-1, true);
+
+  const createBiPartingElevatorDoorGroup = (isCabinDoor: boolean): THREE.Group => {
+    const grp = new THREE.Group();
+    const leftPivot = new THREE.Group();
+    leftPivot.position.set(-1.24, 0, 0);
+    const leftParts = isCabinDoor ? cabDoorLeftParts : floorDoorLeftParts;
+    for (let i = 0; i < leftParts.length; i++) {
+      leftPivot.add(new THREE.Mesh(leftParts[i].geo, leftParts[i].mat));
+    }
+    const rightPivot = new THREE.Group();
+    rightPivot.position.set(1.24, 0, 0);
+    const rightParts = isCabinDoor ? cabDoorRightParts : floorDoorRightParts;
+    for (let i = 0; i < rightParts.length; i++) {
+      rightPivot.add(new THREE.Mesh(rightParts[i].geo, rightParts[i].mat));
+    }
+    grp.add(leftPivot, rightPivot);
+    return grp;
+  };
+
+  // Pre-baked Office Desk + Chair + Filing Cabinet + Typewriter shared part sets (for InstancedMesh!)
+  const bakeMultiMatTemplate = (
+    populate: (
+      addBox: (
+        bw: number,
+        bh: number,
+        bd: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        rx?: number,
+        ry?: number,
+        rz?: number
+      ) => void,
+      addCyl: (
+        rt: number,
+        rb: number,
+        h: number,
+        seg: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        rx?: number,
+        ry?: number,
+        rz?: number
+      ) => void
+    ) => void
+  ): Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> => {
+    const tmp = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const addBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g = new THREE.BoxGeometry(bw, bh, bd);
+      tmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      m.rotation.set(rx, ry, rz);
+      tmp.add(m);
+    };
+    const addCyl = (
+      rt: number,
+      rb: number,
+      h: number,
+      seg: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g = new THREE.CylinderGeometry(rt, rb, h, seg);
+      tmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      m.rotation.set(rx, ry, rz);
+      tmp.add(m);
+    };
+    populate(addBox, addCyl);
+    const baked = bakeGroupToParts(tmp, (g) => regGeo(g));
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    return baked;
+  };
+
+  // 1930s Art Deco Executive/Clerk Office Desk + Swivel Chair (centered at origin, desk top at y = 0.78)
+  const deskUnitParts = bakeMultiMatTemplate((addBox, addCyl) => {
+    // Desk top (1.66 x 0.06 x 0.86)
+    addBox(1.66, 0.06, 0.86, 0, 0.75, 0, deskOakMat);
+    // Leather blotter pad slightly proud on top
+    addBox(0.76, 0.012, 0.48, 0, 0.786, 0.06, chairLeatherMat);
+    // Twin side drawer pedestals + modesty back panel
+    addBox(0.42, 0.72, 0.78, -0.58, 0.36, 0, deskOakMat);
+    addBox(0.42, 0.72, 0.78, 0.58, 0.36, 0, deskOakMat);
+    addBox(0.76, 0.58, 0.06, 0, 0.43, -0.34, deskOakMat);
+    // Brass drawer pulls (3 drawers each side)
+    for (const sx of [-0.58, 0.58]) {
+      for (const dy of [0.18, 0.40, 0.60]) {
+        addBox(0.14, 0.03, 0.04, sx, dy, 0.40, mats.agedBrass);
+      }
+    }
+    // Tucked wooden/leather swivel chair at z = +0.58
+    addBox(0.50, 0.06, 0.48, 0, 0.47, 0.58, chairLeatherMat);
+    addBox(0.48, 0.44, 0.06, 0, 0.72, 0.80, chairLeatherMat);
+    addBox(0.06, 0.24, 0.42, -0.24, 0.60, 0.60, deskOakMat);
+    addBox(0.06, 0.24, 0.42, 0.24, 0.60, 0.60, deskOakMat);
+    addCyl(0.04, 0.05, 0.38, 6, 0, 0.26, 0.58, darkIronMat);
+    addBox(0.56, 0.04, 0.06, 0, 0.07, 0.58, darkIronMat);
+    addBox(0.06, 0.04, 0.56, 0, 0.07, 0.58, darkIronMat);
+  });
+
+  // 1930s Vintage Mechanical Typewriter (rests on desk top y = 0.78!)
+  const typewriterParts = bakeMultiMatTemplate((addBox, addCyl) => {
+    // Stepped black enamel cast-iron body
+    addBox(0.36, 0.11, 0.26, 0, 0.055, -0.02, typewriterBodyMat);
+    addBox(0.34, 0.09, 0.14, 0, 0.135, -0.08, typewriterBodyMat);
+    // Ribbon spool caps
+    addCyl(0.042, 0.042, 0.03, 8, -0.11, 0.185, -0.06, mats.agedBrass);
+    addCyl(0.042, 0.042, 0.03, 8, 0.11, 0.185, -0.06, mats.agedBrass);
+    // Rubber roller platen + carriage knobs + stainless return lever
+    addCyl(0.034, 0.034, 0.44, 8, 0, 0.19, -0.14, typewriterBodyMat, 0, 0, Math.PI / 2);
+    addCyl(0.042, 0.042, 0.03, 8, -0.24, 0.19, -0.14, stainlessMat, 0, 0, Math.PI / 2);
+    addCyl(0.042, 0.042, 0.03, 8, 0.24, 0.19, -0.14, stainlessMat, 0, 0, Math.PI / 2);
+    addBox(0.12, 0.016, 0.02, -0.19, 0.23, -0.10, stainlessMat, 0, 0.35, 0);
+    // Sloped tiered keyboard rows
+    addBox(0.30, 0.026, 0.04, 0, 0.095, 0.07, typewriterKeysMat, 0.24, 0, 0);
+    addBox(0.31, 0.026, 0.04, 0, 0.068, 0.115, typewriterKeysMat, 0.24, 0, 0);
+    addBox(0.28, 0.022, 0.035, 0, 0.044, 0.155, typewriterKeysMat, 0.24, 0, 0);
+    // Space bar
+    addBox(0.18, 0.018, 0.024, 0, 0.026, 0.185, typewriterBodyMat);
+    // Crisp sheet of cream paper rising out of the roller!
+    addBox(0.21, 0.22, 0.008, 0, 0.30, -0.16, paperCreamMat, -0.18, 0, 0);
+  });
+
+  // Green Banker's Desk Lamp (rests on desk top y = 0.78!)
+  const bankerLampParts = bakeMultiMatTemplate((addBox, addCyl) => {
+    addCyl(0.07, 0.085, 0.03, 8, 0, 0.015, 0, mats.agedBrass);
+    addCyl(0.014, 0.016, 0.28, 6, 0, 0.16, 0, mats.agedBrass);
+    addBox(0.24, 0.075, 0.11, 0, 0.31, 0.02, bankerLampGreenMat, 0.15, 0, 0);
+  });
+
+  // 4-Drawer Steel Filing Cabinet (0.52 x 1.38 x 0.64)
+  const filingCabinetParts = bakeMultiMatTemplate((addBox) => {
+    addBox(0.52, 1.38, 0.64, 0, 0.69, 0, fileCabinetMat);
+    for (let d = 0; d < 4; d++) {
+      const dy = 0.20 + d * 0.33;
+      addBox(0.46, 0.28, 0.02, 0, dy, 0.325, fileCabinetMat);
+      addBox(0.11, 0.04, 0.035, 0, dy + 0.05, 0.34, mats.agedBrass);
+      addBox(0.14, 0.025, 0.04, 0, dy - 0.04, 0.345, stainlessMat);
+    }
+  });
+
+  // Vintage Coin-Operated Observation Telescope (for Observation Platform)
+  const telescopeParts = bakeMultiMatTemplate((addBox, addCyl) => {
+    addCyl(0.16, 0.24, 0.10, 8, 0, 0.05, 0, darkIronMat);
+    addCyl(0.06, 0.08, 1.24, 8, 0, 0.72, 0, brushedSteelMat);
+    addBox(0.12, 0.14, 0.14, 0, 1.36, 0, mats.agedBrass);
+    addCyl(0.055, 0.085, 0.62, 10, 0, 1.46, -0.06, stainlessMat, Math.PI * 0.46, 0, 0);
+    addCyl(0.038, 0.045, 0.12, 8, 0, 1.43, 0.28, darkIronMat, Math.PI * 0.46, 0, 0);
+  });
+
+  const buildInstancedParts = (
+    parent: THREE.Group,
+    parts: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }>,
+    matrices: THREE.Matrix4[]
+  ) => {
+    if (matrices.length === 0) return;
+    for (let p = 0; p < parts.length; p++) {
+      const im = new THREE.InstancedMesh(parts[p].geo, parts[p].mat, matrices.length);
+      for (let i = 0; i < matrices.length; i++) {
+        im.setMatrixAt(i, matrices[i]);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.receiveShadow = true;
+      parent.add(im);
+    }
+  };
+
+  // Entrance Doors Builder (exact match for hotel.ts + shadowVolumes.ts)
+  function buildChryslerEntranceDoors(
+    localShellGroup: THREE.Group,
+    doorZ: number
+  ): { leftDoorPivot: THREE.Group; rightDoorPivot: THREE.Group } {
+    const sill = new THREE.Mesh(entSillGeo, mats.agedBrass);
+    sill.position.set(0, 0.19, doorZ);
+    localShellGroup.add(sill);
+
+    const transomFrame = new THREE.Mesh(entTransomFrameGeo, mats.agedBrass);
+    transomFrame.position.set(0, 4.44, doorZ);
+    const transomGlass = new THREE.Mesh(entTransomGlassGeo, mats.hotelDoorFrostedGlass);
+    transomGlass.position.set(0, 4.44, doorZ);
+    const transomH = new THREE.Mesh(entTransomBarHGeo, mats.agedBrass);
+    transomH.position.set(0, 4.44, doorZ);
+    localShellGroup.add(transomFrame, transomGlass, transomH);
+
+    for (const bx of [-1.92, -0.96, 0, 0.96, 1.92]) {
+      const barV = new THREE.Mesh(entTransomBarVGeo, mats.agedBrass);
+      barV.position.set(bx, 4.44, doorZ);
+      localShellGroup.add(barV);
+    }
+
+    const buildLeaf = (dir: 1 | -1): THREE.Group => {
+      const pivot = new THREE.Group();
+      pivot.position.set(-dir * 2.88, 0, doorZ);
+      const leafCenter = dir * 1.45;
+
+      const brassEdge = new THREE.Mesh(entLeafBrassEdgeGeo, mats.agedBrass);
+      brassEdge.position.set(leafCenter, 1.86, 0);
+      brassEdge.castShadow = !isSoftwareGl;
+
+      const frame = new THREE.Mesh(entLeafFrameGeo, darkIronMat);
+      frame.position.set(leafCenter, 1.86, 0);
+
+      const frostedGlass = new THREE.Mesh(entLeafGlassGeo, mats.hotelDoorFrostedGlass);
+      frostedGlass.position.set(leafCenter, 2.18, 0);
+
+      const kickPlate = new THREE.Mesh(entLeafKickGeo, stainlessMat);
+      kickPlate.position.set(leafCenter, 0.59, 0);
+
+      const midRail = new THREE.Mesh(entLeafRailGeo, mats.agedBrass);
+      midRail.position.set(leafCenter, 1.0, 0);
+
+      const grilleV = new THREE.Mesh(entGrilleVGeo, mats.agedBrass);
+      grilleV.position.set(leafCenter, 2.18, 0);
+
+      const grilleH1 = new THREE.Mesh(entGrilleHGeo, mats.agedBrass);
+      grilleH1.position.set(leafCenter, 1.66, 0);
+      const grilleH2 = new THREE.Mesh(entGrilleHGeo, mats.agedBrass);
+      grilleH2.position.set(leafCenter, 2.7, 0);
+
+      const diagA = new THREE.Mesh(entGrilleDiagGeo, mats.agedBrass);
+      diagA.position.set(leafCenter, 2.18, 0);
+      diagA.rotation.z = Math.PI / 4;
+
+      const diagB = new THREE.Mesh(entGrilleDiagGeo, mats.agedBrass);
+      diagB.position.set(leafCenter, 2.18, 0);
+      diagB.rotation.z = -Math.PI / 4;
+
+      const handleX = dir * 2.46;
+      const handlePlate = new THREE.Mesh(entHandlePlateGeo, mats.agedBrass);
+      handlePlate.position.set(handleX, 1.56, 0);
+      const bracketTop = new THREE.Mesh(entHandleBracketGeo, mats.agedBrass);
+      bracketTop.position.set(handleX, 2.16, 0);
+      const bracketBot = new THREE.Mesh(entHandleBracketGeo, mats.agedBrass);
+      bracketBot.position.set(handleX, 0.96, 0);
+      const handleFront = new THREE.Mesh(entHandleBarGeo, mats.agedBrass);
+      handleFront.position.set(handleX, 1.56, 0.18);
+      const handleBack = new THREE.Mesh(entHandleBarGeo, mats.agedBrass);
+      handleBack.position.set(handleX, 1.56, -0.18);
+
+      pivot.add(
+        brassEdge,
+        frame,
+        frostedGlass,
+        kickPlate,
+        midRail,
+        grilleV,
+        grilleH1,
+        grilleH2,
+        diagA,
+        diagB,
+        handlePlate,
+        bracketTop,
+        bracketBot,
+        handleFront,
+        handleBack
+      );
+
+      if (dir === 1) {
+        const astragal = new THREE.Mesh(entAstragalGeo, mats.agedBrass);
+        astragal.position.set(2.9, 1.86, 0);
+        pivot.add(astragal);
+      }
+
+      localShellGroup.add(pivot);
+      return pivot;
+    };
+
+    return {
+      leftDoorPivot: buildLeaf(1),
+      rightDoorPivot: buildLeaf(-1),
+    };
+  }
+
+  // Helper: adds a random decorative pipe network weaving vertically from floor to floor
+  function buildFloorToFloorPipes(
+    pipeGroup: THREE.Group,
+    pipeGeos: THREE.BufferGeometry[],
+    interiorCasters: StaticShadowCaster[],
+    colliders: CollisionBox[],
+    cx: number,
+    cz: number,
+    floorYs: number[],
+    enclosedTopY: number,
+    getHalfExtentForFloor: (k: number) => number,
+    bridgeDirs: CardinalDir[],
+    pipeRng: () => number
+  ) {
+    const pushCyl = (
+      r: number,
+      len: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rx = 0,
+      rz = 0
+    ) => {
+      const g = new THREE.CylinderGeometry(r, r, len, 8);
+      pipeGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      m.rotation.set(rx, 0, rz);
+      pipeGroup.add(m);
+    };
+    const pushFlange = (r: number, px: number, py: number, pz: number, rx = 0, rz = 0) => {
+      const g = new THREE.CylinderGeometry(r * 1.55, r * 1.55, 0.08, 8);
+      pipeGeos.push(g);
+      const m = new THREE.Mesh(g, mats.agedBrass);
+      m.position.set(px, py, pz);
+      m.rotation.set(rx, 0, rz);
+      pipeGroup.add(m);
+    };
+    const pushElbow = (r: number, px: number, py: number, pz: number, mat: THREE.Material) => {
+      const g = new THREE.SphereGeometry(r * 1.18, 8, 6);
+      pipeGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      pipeGroup.add(m);
+    };
+    const pushValve = (px: number, py: number, pz: number, dirX: number, dirZ: number) => {
+      const stemG = new THREE.CylinderGeometry(0.025, 0.025, 0.22, 6);
+      pipeGeos.push(stemG);
+      const stem = new THREE.Mesh(stemG, mats.agedBrass);
+      stem.position.set(px + dirX * 0.14, py, pz + dirZ * 0.14);
+      if (Math.abs(dirX) > 0.5) stem.rotation.z = Math.PI / 2;
+      else stem.rotation.x = Math.PI / 2;
+      pipeGroup.add(stem);
+
+      const wheelG = new THREE.TorusGeometry(0.14, 0.022, 6, 12);
+      pipeGeos.push(wheelG);
+      const wheel = new THREE.Mesh(wheelG, darkIronMat);
+      wheel.position.set(px + dirX * 0.24, py, pz + dirZ * 0.24);
+      if (Math.abs(dirX) > 0.5) wheel.rotation.y = Math.PI / 2;
+      pipeGroup.add(wheel);
+    };
+
+    const enclosedFloors = floorYs.length - (enclosedTopY < floorYs[floorYs.length - 1] + 0.5 ? 1 : 0);
+    const maxPipeFloor = Math.max(2, enclosedFloors);
+    const upperHalf = getHalfExtentForFloor(maxPipeFloor - 1);
+
+    // Safe riser anchor slots hugging perimeter corners, bays, and core corners (strictly clear of stairs,
+    // elevator doors, South ground entrance x ∈ [-3.2,+3.2], and Floor 6 skybridge portals ±2.8).
+    const baseSlots: Array<{ x: number; z: number; freeStanding?: boolean }> = [
+      { x: -(upperHalf - 0.65), z: -(upperHalf - 0.65) },
+      { x: upperHalf - 0.65, z: -(upperHalf - 0.65) },
+      { x: -(upperHalf - 0.65), z: upperHalf - 0.65 },
+      { x: upperHalf - 0.65, z: upperHalf - 0.65 },
+      { x: -(upperHalf - 0.55), z: -5.2 },
+      { x: -(upperHalf - 0.55), z: 5.2 },
+      { x: upperHalf - 0.55, z: -5.2 },
+      { x: upperHalf - 0.55, z: 5.2 },
+      { x: -5.6, z: -(upperHalf - 0.55) },
+      { x: 5.6, z: -(upperHalf - 0.55) },
+      { x: -5.8, z: upperHalf - 0.55 },
+      { x: 5.8, z: upperHalf - 0.55 },
+      // Dramatic vertical risers hugging the 4 outer corners of the central elevator/stair core!
+      { x: -4.75, z: -5.25, freeStanding: true },
+      { x: 4.75, z: -5.25, freeStanding: true },
+      { x: -4.75, z: 2.55, freeStanding: true },
+      { x: 4.75, z: 2.55, freeStanding: true },
+    ];
+
+    const numRuns = Math.min(baseSlots.length, 11 + Math.floor(pipeRng() * 5));
+    // Deterministic Fisher-Yates shuffle of slots
+    const shuffled = baseSlots.slice();
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(pipeRng() * (i + 1));
+      const tmp = shuffled[i];
+      shuffled[i] = shuffled[j];
+      shuffled[j] = tmp;
+    }
+
+    for (let runIdx = 0; runIdx < numRuns; runIdx++) {
+      const startSlot = shuffled[runIdx];
+      const mat = pipeMaterials[Math.floor(pipeRng() * pipeMaterials.length)];
+      const radius = 0.085 + pipeRng() * 0.11;
+      const startFloor = pipeRng() < 0.65 ? 0 : 1 + Math.floor(pipeRng() * 2);
+      const endFloor =
+        pipeRng() < 0.72
+          ? maxPipeFloor
+          : Math.min(maxPipeFloor, startFloor + 3 + Math.floor(pipeRng() * (maxPipeFloor - startFloor)));
+
+      let curX = startSlot.x + (pipeRng() - 0.5) * 0.25;
+      let curZ = startSlot.z + (pipeRng() - 0.5) * 0.25;
+
+      for (let k = startFloor; k < endFloor; k++) {
+        const yBot = floorYs[k];
+        const yTop = k + 1 < floorYs.length ? floorYs[k + 1] : enclosedTopY;
+        const ceilRunY = yTop - 0.42 - (runIdx % 3) * 0.14;
+        const segH = Math.max(0.4, ceilRunY - yBot);
+
+        // Vertical riser from floor k up to ceiling run height
+        pushCyl(radius, segH, curX, yBot + segH * 0.5, curZ, mat);
+        pushFlange(radius, curX, yBot + 0.06, curZ);
+
+        // Mid-floor decorative valve wheel on ~25% of risers
+        if (pipeRng() < 0.24) {
+          const toCenterX = curX > 0 ? -1 : 1;
+          pushValve(curX, yBot + 1.48, curZ, toCenterX, 0);
+        }
+
+        // Collider & interior shadow occluder on prominent risers
+        if (startSlot.freeStanding || radius >= 0.14) {
+          const pad = radius + 0.08;
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, curX, curZ, pad, pad, yTop, yBot)
+          );
+        }
+        if (radius >= 0.125 && k % 2 === 0) {
+          pushStaticBoxCaster(
+            interiorCasters,
+            cx,
+            cz,
+            0,
+            curX,
+            yBot + segH * 0.5,
+            curZ,
+            radius * 2,
+            segH,
+            radius * 2
+          );
+        }
+
+        // Decide whether to jog horizontally along the ceiling before piercing the next floor!
+        const shouldJog = k + 1 < endFloor && pipeRng() < 0.46;
+        if (shouldJog) {
+          const floorLim = getHalfExtentForFloor(k + 1) - 0.85;
+          let nextX = curX;
+          let nextZ = curZ;
+          const alongX = pipeRng() < 0.5;
+          const delta = (pipeRng() < 0.5 ? -1 : 1) * (1.8 + pipeRng() * 3.4);
+          if (alongX) {
+            nextX = THREE.MathUtils.clamp(curX + delta, -floorLim, floorLim);
+          } else {
+            nextZ = THREE.MathUtils.clamp(curZ + delta, -floorLim, floorLim);
+          }
+          // Avoid jogging right into the central elevator/stairwell opening
+          const entersCore =
+            Math.abs(nextX) < 4.65 && nextZ > -5.15 && nextZ < 2.45;
+          // Avoid blocking Floor 6 skybridge portals or South ground entrance
+          const blocksPortal =
+            (Math.abs(nextX) < 2.95 && Math.abs(nextZ) > floorLim - 1.2) ||
+            (Math.abs(nextZ) < 2.95 && Math.abs(nextX) > floorLim - 1.2);
+
+          if (!entersCore && !blocksPortal && Math.hypot(nextX - curX, nextZ - curZ) > 0.6) {
+            pushElbow(radius, curX, ceilRunY, curZ, mat);
+            if (Math.abs(nextX - curX) > 0.05) {
+              const lenX = Math.abs(nextX - curX);
+              pushCyl(radius, lenX, (curX + nextX) * 0.5, ceilRunY, curZ, mat, 0, Math.PI / 2);
+            } else {
+              const lenZ = Math.abs(nextZ - curZ);
+              pushCyl(radius, lenZ, curX, ceilRunY, (curZ + nextZ) * 0.5, mat, Math.PI / 2, 0);
+            }
+            pushElbow(radius, nextX, ceilRunY, nextZ, mat);
+            const stubH = yTop - ceilRunY;
+            if (stubH > 0.04) {
+              pushCyl(radius, stubH, nextX, ceilRunY + stubH * 0.5, nextZ, mat);
+              pushFlange(radius, nextX, yTop - 0.10, nextZ);
+            }
+            curX = nextX;
+            curZ = nextZ;
+            continue;
+          }
+        }
+
+        // Straight penetration through ceiling into next floor
+        const stubH = yTop - ceilRunY;
+        if (stubH > 0.04) {
+          pushCyl(radius, stubH, curX, ceilRunY + stubH * 0.5, curZ, mat);
+          pushFlange(radius, curX, yTop - 0.10, curZ);
+        }
+      }
+    }
+
+    // Overhead decorative steam & pneumatic header pipes running through every Floor 6 skybridge!
+    const bridgeCeilPipeY = CHRYSLER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H - 0.34;
+    for (let d = 0; d < bridgeDirs.length; d++) {
+      const dir = bridgeDirs[d];
+      const startDist = getHalfExtentForFloor(CHRYSLER_SKYBRIDGE_FLOOR_IDX);
+      const spanLen = 35.0 - startDist;
+      const midDist = startDist + spanLen * 0.5;
+      for (const sideSign of [-1, 1]) {
+        const pMat = pipeMaterials[(d + (sideSign > 0 ? 1 : 0)) % pipeMaterials.length];
+        const latOff = sideSign * (BRIDGE_HALF_INNER_W - 0.32);
+        if (dir === 'north' || dir === 'south') {
+          const sz = dir === 'north' ? -midDist : midDist;
+          pushCyl(0.11, spanLen, latOff, bridgeCeilPipeY, sz, pMat, Math.PI / 2, 0);
+          pushCyl(0.07, spanLen, latOff * 0.82, bridgeCeilPipeY + 0.14, sz, pipeMaterials[1], Math.PI / 2, 0);
+        } else {
+          const sx = dir === 'west' ? -midDist : midDist;
+          pushCyl(0.11, spanLen, sx, bridgeCeilPipeY, latOff, pMat, 0, Math.PI / 2);
+          pushCyl(0.07, spanLen, sx, bridgeCeilPipeY + 0.14, latOff * 0.82, pipeMaterials[1], 0, Math.PI / 2);
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // MAIN BLOCK BUILDER (CENTER CHRYSLER SPIRE + 4 NESW ART DECO ANNEX TOWERS)
+  // =========================================================================
+  function buildChryslerBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string,
+    hasSouthSubwayEntry = false
+  ): CityBlockRecord {
+    const role: ChryslerRole = getChryslerRole(bx, bz) ?? 'center';
+    const isCenter = role === 'center';
+    const bridgeDirs = getBridgeDirsForRole(role);
+
+    const blockGroup = new THREE.Group();
+    blockGroup.position.set(cx, 0, cz);
+
+    const surfaceGroup = new THREE.Group();
+    blockGroup.add(surfaceGroup);
+
+    const hotelShellGroup = new THREE.Group();
+    blockGroup.add(hotelShellGroup);
+
+    const hotelInteriorGroup = new THREE.Group();
+    hotelInteriorGroup.visible = false;
+    blockGroup.add(hotelInteriorGroup);
+
+    const colliders: CollisionBox[] = [];
+    const artifacts: WorldArtifact[] = [];
+    const lightAnchors: LightAnchor[] = [];
+    const rainSpouts: RainSpoutPoint[] = [];
+    const rainShelters: RainShelterBox[] = [];
+    const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
+    const staticCasters: StaticShadowCaster[] = [];
+    const interiorCasters: StaticShadowCaster[] = [];
+    const interiorOccluders: StaticOccluderRecord[] = [];
+    const interiorLights: ConeLightData[] = [];
+
+    const numFloors = isCenter ? CHRYSLER_CENTER_FLOORS : CHRYSLER_ANNEX_FLOORS;
+    const floorYs: number[] = [];
+    for (let k = 0; k < numFloors; k++) {
+      floorYs.push(getChryslerFloorY(k));
+    }
+    const enclosedFloors = isCenter ? CHRYSLER_CENTER_FLOORS - 1 : CHRYSLER_ANNEX_FLOORS;
+    const enclosedTopY = isCenter
+      ? CHRYSLER_OBS_FLOOR_Y // 67.18 m (Floor 15 ceiling = Floor 16 Observation Platform deck)
+      : floorYs[numFloors - 1] + 4.8; // 41.18 m
+    const elevCeilY = isCenter ? CHRYSLER_OBS_FLOOR_Y + 6.1 : enclosedTopY; // Center elevator penthouse reaches 73.28 m!
+
+    // Footprint extents by floor index
+    const podiumHalf = isCenter ? 17.0 : 14.0;
+    const midHalf = isCenter ? 15.0 : 12.4;
+    const upperHalf = isCenter ? 14.0 : 12.4;
+
+    const getExtHalfForFloor = (k: number): number => {
+      if (k <= 4) return podiumHalf;
+      if (isCenter && k >= 10) return upperHalf;
+      return midHalf;
+    };
+    const getIntHalfForFloor = (k: number): number => getExtHalfForFloor(k) - 0.55;
+
+    const doorLocalZ = podiumHalf;
+
+    // -----------------------------------------------------------------------
+    // 1. STREET, SIDEWALK & SUBWAY ENTRY CUTOUT (on East/West Annex blocks)
+    // -----------------------------------------------------------------------
+    if (hasSouthSubwayEntry) {
+      addGroundWithSubwayCutout(surfaceGroup, 7.6, 18.6, -24.6, -20.2);
+      pushSouthSubwaySurfaceCasters(staticCasters, cx, cz);
+    } else {
+      const street = new THREE.Mesh(streetPlaneGeo, mats.asphalt);
+      street.receiveShadow = true;
+      surfaceGroup.add(street);
+
+      const sidewalkMesh = new THREE.Mesh(sidewalkGeo, mats.sidewalk);
+      sidewalkMesh.position.y = 0.07;
+      sidewalkMesh.receiveShadow = true;
+      surfaceGroup.add(sidewalkMesh);
+    }
+
+    // -----------------------------------------------------------------------
+    // 2. ENCLOSED STRUCTURAL SHELL (hotelShellGroup) & EXTERIOR ART DECO (surfaceGroup)
+    // -----------------------------------------------------------------------
+    const shellTmp = new THREE.Group();
+    const shellTmpGeos: THREE.BufferGeometry[] = [];
+    const addShellBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      uvScale = 20
+    ) => {
+      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvScale);
+      shellTmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      shellTmp.add(m);
+    };
+
+    const extTmp = new THREE.Group();
+    const extTmpGeos: THREE.BufferGeometry[] = [];
+    const addExtBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      uvScale = 20,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvScale);
+      extTmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      m.rotation.set(rx, ry, rz);
+      extTmp.add(m);
+    };
+    const addExtCyl = (
+      rt: number,
+      rb: number,
+      h: number,
+      seg: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material
+    ) => {
+      const g = new THREE.CylinderGeometry(rt, rb, h, seg);
+      extTmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      extTmp.add(m);
+    };
+
+    const wallThick = 0.56;
+    const pushWallCollider = (
+      px: number,
+      pz: number,
+      hx: number,
+      hz: number,
+      minY: number,
+      maxY: number
+    ) => {
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, hx, hz, maxY, minY));
+    };
+
+    // Helper: builds a perimeter wall band between yBot and yTop with optional doorway/bridge cutouts
+    const buildPerimeterBand = (
+      half: number,
+      yBot: number,
+      yTop: number,
+      wallMat: THREE.Material,
+      openSouthDoor: boolean,
+      bridgeOpenings: CardinalDir[]
+    ) => {
+      const h = yTop - yBot;
+      const midY = yBot + h * 0.5;
+      const span = half * 2;
+      const wallCenter = half - wallThick * 0.5;
+
+      const buildFace = (dir: CardinalDir) => {
+        const hasDoor = dir === 'south' && openSouthDoor;
+        const hasBridge = bridgeOpenings.includes(dir);
+        const openHalf = hasDoor ? 2.88 : hasBridge ? BRIDGE_HALF_INNER_W : 0;
+        const openTopY = hasDoor ? 5.38 : hasBridge ? yBot + BRIDGE_CEIL_CLEAR_H : yBot;
+
+        const isNS = dir === 'north' || dir === 'south';
+        const sign = dir === 'south' || dir === 'east' ? 1 : -1;
+
+        if (openHalf <= 0) {
+          if (isNS) {
+            addShellBox(span, h, wallThick, 0, midY, sign * wallCenter, wallMat);
+            pushWallCollider(0, sign * wallCenter, half, wallThick * 0.6, yBot, yTop);
+          } else {
+            addShellBox(wallThick, h, span - wallThick * 2, sign * wallCenter, midY, 0, wallMat);
+            pushWallCollider(sign * wallCenter, 0, wallThick * 0.6, half, yBot, yTop);
+          }
+          return;
+        }
+
+        // Left & Right wall segments flanking opening
+        const sideLen = Math.max(0.2, half - openHalf);
+        const sideCenter = openHalf + sideLen * 0.5;
+        if (isNS) {
+          addShellBox(sideLen, h, wallThick, -sideCenter, midY, sign * wallCenter, wallMat);
+          addShellBox(sideLen, h, wallThick, sideCenter, midY, sign * wallCenter, wallMat);
+          pushWallCollider(-sideCenter, sign * wallCenter, sideLen * 0.5, wallThick * 0.6, yBot, yTop);
+          pushWallCollider(sideCenter, sign * wallCenter, sideLen * 0.5, wallThick * 0.6, yBot, yTop);
+          if (yTop > openTopY + 0.05) {
+            const lintelH = yTop - openTopY;
+            addShellBox(openHalf * 2, lintelH, wallThick, 0, openTopY + lintelH * 0.5, sign * wallCenter, wallMat);
+          }
+        } else {
+          addShellBox(wallThick, h, sideLen, sign * wallCenter, midY, -sideCenter, wallMat);
+          addShellBox(wallThick, h, sideLen, sign * wallCenter, midY, sideCenter, wallMat);
+          pushWallCollider(sign * wallCenter, -sideCenter, wallThick * 0.6, sideLen * 0.5, yBot, yTop);
+          pushWallCollider(sign * wallCenter, sideCenter, wallThick * 0.6, sideLen * 0.5, yBot, yTop);
+          if (yTop > openTopY + 0.05) {
+            const lintelH = yTop - openTopY;
+            addShellBox(wallThick, lintelH, openHalf * 2, sign * wallCenter, openTopY + lintelH * 0.5, 0, wallMat);
+          }
+        }
+      };
+
+      buildFace('north');
+      buildFace('south');
+      buildFace('east');
+      buildFace('west');
+    };
+
+    // Tier 1: Podium (Floors 1..5, y = 0..23.18 m)
+    const podiumTopY = floorYs[5]; // 23.18 m
+    // Ground floor dark granite facade band (y = 0..5.58 m) with South swinging door opening
+    buildPerimeterBand(podiumHalf, 0.0, floorYs[1], darkGraniteMat, true, []);
+    // Floors 2..5 cream Art Deco limestone podium walls (y = 5.58..23.18 m)
+    buildPerimeterBand(podiumHalf, floorYs[1], podiumTopY, creamStoneMat, false, []);
+    // Setback ledge roof capping podium outer ring (y = 23.18, covering between midHalf and podiumHalf)
+    const setbackW1 = podiumHalf - midHalf;
+    addShellBox(podiumHalf * 2, 0.34, setbackW1 + 0.4, 0, podiumTopY - 0.17, -(midHalf + setbackW1 * 0.5), creamStoneMat);
+    addShellBox(podiumHalf * 2, 0.34, setbackW1 + 0.4, 0, podiumTopY - 0.17, midHalf + setbackW1 * 0.5, creamStoneMat);
+    addShellBox(setbackW1 + 0.4, 0.34, midHalf * 2, -(midHalf + setbackW1 * 0.5), podiumTopY - 0.17, 0, creamStoneMat);
+    addShellBox(setbackW1 + 0.4, 0.34, midHalf * 2, midHalf + setbackW1 * 0.5, podiumTopY - 0.17, 0, creamStoneMat);
+
+    // Tier 2: Floor 6 (Skybridge level, y = 23.18..27.58 m) with open brass portals to bridges!
+    buildPerimeterBand(midHalf, floorYs[5], floorYs[6], creamStoneMat, false, bridgeDirs);
+
+    // Tier 3: Floors 7..10 (Center) or Floors 7..9 (Annex)
+    const tier2TopY = isCenter ? floorYs[10] : enclosedTopY;
+    buildPerimeterBand(midHalf, floorYs[6], tier2TopY, creamStoneMat, false, []);
+
+    if (isCenter) {
+      // Setback ledge roof between midHalf (15) and upperHalf (14) at Floor 11 (y = 45.18 m)
+      const setbackW2 = midHalf - upperHalf;
+      addShellBox(midHalf * 2, 0.34, setbackW2 + 0.4, 0, tier2TopY - 0.17, -(upperHalf + setbackW2 * 0.5), creamStoneMat);
+      addShellBox(midHalf * 2, 0.34, setbackW2 + 0.4, 0, tier2TopY - 0.17, upperHalf + setbackW2 * 0.5, creamStoneMat);
+      addShellBox(setbackW2 + 0.4, 0.34, upperHalf * 2, -(upperHalf + setbackW2 * 0.5), tier2TopY - 0.17, 0, creamStoneMat);
+      addShellBox(setbackW2 + 0.4, 0.34, upperHalf * 2, upperHalf + setbackW2 * 0.5, tier2TopY - 0.17, 0, creamStoneMat);
+
+      // Tier 4: Upper Shaft Floors 11..15 (y = 45.18..67.18 m)
+      buildPerimeterBand(upperHalf, tier2TopY, enclosedTopY, creamStoneMat, false, []);
+
+      // Ceiling slab capping Floor 15 (underside of Observation Platform, leaving ONLY central elevator+stair opening)
+      const obsUnderY = enclosedTopY - 0.14;
+      addShellBox(upperHalf * 2 - 0.4, 0.24, upperHalf - 5.05, 0, obsUnderY, -(upperHalf + 5.05) * 0.5, creamStoneMat);
+      addShellBox(upperHalf * 2 - 0.4, 0.24, upperHalf - 2.25, 0, obsUnderY, (upperHalf + 2.25) * 0.5, creamStoneMat);
+      addShellBox(upperHalf - 4.45, 0.24, 7.3, -(upperHalf + 4.45) * 0.5, obsUnderY, -1.4, creamStoneMat);
+      addShellBox(upperHalf - 4.45, 0.24, 7.3, (upperHalf + 4.45) * 0.5, obsUnderY, -1.4, creamStoneMat);
+      addShellBox(3.9, 0.24, 4.05, 0, obsUnderY, 0.225, creamStoneMat);
+      // Cap unused right stairwell bay on Floor 15 ceiling (Flight 14 arrives in left bay only)
+      addShellBox(2.5, 0.24, 7.3, 3.2, obsUnderY, -1.4, creamStoneMat);
+    } else {
+      // Solid roof slab capping Annex top floor (y = 41.18 m)
+      addShellBox(midHalf * 2, 0.36, midHalf * 2, 0, enclosedTopY - 0.18, 0, creamStoneMat);
+    }
+
+    // Rain shelter covering the enclosed building body
+    rainShelters.push({
+      minX: cx - podiumHalf - 0.2,
+      maxX: cx + podiumHalf + 0.2,
+      minY: -0.5,
+      maxY: podiumTopY + 0.2,
+      minZ: cz - podiumHalf - 0.2,
+      maxZ: cz + podiumHalf + 0.2,
+    });
+    rainShelters.push({
+      minX: cx - midHalf - 0.2,
+      maxX: cx + midHalf + 0.2,
+      minY: podiumTopY - 0.5,
+      maxY: enclosedTopY + 0.2,
+      minZ: cz - midHalf - 0.2,
+      maxZ: cz + midHalf + 0.2,
+    });
+
+    // Watertight exterior shadow occluders for the main tower massing
+    pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, podiumTopY * 0.5, 0, podiumHalf * 2, podiumTopY, podiumHalf * 2);
+    pushStaticBoxCaster(
+      staticCasters,
+      cx,
+      cz,
+      0,
+      0,
+      podiumTopY + (tier2TopY - podiumTopY) * 0.5,
+      0,
+      midHalf * 2,
+      tier2TopY - podiumTopY,
+      midHalf * 2
+    );
+    if (isCenter) {
+      pushStaticBoxCaster(
+        staticCasters,
+        cx,
+        cz,
+        0,
+        0,
+        tier2TopY + (enclosedTopY - tier2TopY) * 0.5,
+        0,
+        upperHalf * 2,
+        enclosedTopY - tier2TopY,
+        upperHalf * 2
+      );
+    }
+
+    // Exterior vertical Art Deco fluted limestone piers, dark spandrel ribs, chevron friezes & windows
+    const addArtDecoFacadeTrim = (half: number, yBot: number, yTop: number, skipSouthGround: boolean) => {
+      const h = yTop - yBot;
+      const midY = yBot + h * 0.5;
+      const pierStep = isCenter ? 5.0 : 4.2;
+      const maxOff = half - 0.9;
+      for (let off = -maxOff; off <= maxOff + 0.05; off += pierStep) {
+        const isCorner = Math.abs(Math.abs(off) - maxOff) < 1.0;
+        const pw = isCorner ? 1.35 : 0.72;
+        const pd = isCorner ? 0.58 : 0.36;
+        // North
+        addExtBox(pw, h, pd, off, midY, -(half + pd * 0.5), creamStoneMat);
+        // South (skip center entrance piers on ground)
+        if (!(skipSouthGround && Math.abs(off) < 3.4)) {
+          addExtBox(pw, h, pd, off, midY, half + pd * 0.5, creamStoneMat);
+        }
+        // West & East
+        addExtBox(pd, h, pw, -(half + pd * 0.5), midY, off, creamStoneMat);
+        addExtBox(pd, h, pw, half + pd * 0.5, midY, off, creamStoneMat);
+      }
+      // Horizontal brushed-brass Art Deco belt courses at top & bottom of each tier
+      addExtBox(half * 2 + 0.52, 0.55, half * 2 + 0.52, 0, yTop - 0.25, 0, spandrelSlateMat);
+      addExtBox(half * 2 + 0.68, 0.20, half * 2 + 0.68, 0, yTop - 0.05, 0, mats.agedBrass);
+    };
+
+    addArtDecoFacadeTrim(podiumHalf, 0.0, podiumTopY, true);
+    addArtDecoFacadeTrim(midHalf, podiumTopY, tier2TopY, false);
+    if (isCenter) {
+      addArtDecoFacadeTrim(upperHalf, tier2TopY, enclosedTopY, false);
+    }
+
+    // Art Deco setback corner spirelets on Floor 5 roof ledge
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const px = sx * (podiumHalf - 0.9);
+        const pz = sz * (podiumHalf - 0.9);
+        addExtBox(1.5, 2.8, 1.5, px, podiumTopY + 1.4, pz, creamStoneMat);
+        addExtBox(0.95, 1.8, 0.95, px, podiumTopY + 3.4, pz, stainlessMat);
+        addExtCyl(0.05, 0.26, 2.2, 6, px, podiumTopY + 5.2, pz, stainlessMat);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, px, podiumTopY + 2.1, pz, 1.5, 4.2, 1.5);
+      }
+    }
+
+    // Exterior window grids (lit & dark office windows on all 4 facades; skip skybridge bays at Floor 6)
+    const addTierWindows = (half: number, yBot: number, yTop: number, skipBridgeRow: boolean) => {
+      const h = yTop - yBot;
+      addWindowsGrid(
+        windowBatch,
+        half * 2 - 2.2,
+        h,
+        half * 2 - 2.2,
+        yBot,
+        rng,
+        false,
+        0,
+        0,
+        skipBridgeRow
+          ? (_px, py, _pz) => py >= CHRYSLER_SKYBRIDGE_Y - 0.5 && py <= CHRYSLER_SKYBRIDGE_Y + 4.4
+          : undefined
+      );
+    };
+    addTierWindows(podiumHalf + 0.14, floorYs[1] + 0.2, podiumTopY - 0.4, false);
+    addTierWindows(midHalf + 0.14, podiumTopY + 0.2, tier2TopY - 0.4, true);
+    if (isCenter) {
+      addTierWindows(upperHalf + 0.14, tier2TopY + 0.2, enclosedTopY - 0.4, false);
+    }
+
+    // Grand Art Deco South Entrance Portal, Brass Sunburst Canopy & Illuminated Marquee
+    const marqueeZ = doorLocalZ + 1.85;
+    addExtBox(8.6, 0.95, 3.6, 0, 5.75, marqueeZ, darkGraniteMat);
+    addExtBox(8.9, 0.22, 3.9, 0, 6.26, marqueeZ, mats.agedBrass);
+    addExtBox(8.7, 0.16, 3.7, 0, 5.24, marqueeZ, stainlessMat);
+    // Flanking black-granite & brass fluted entrance pilasters
+    for (const sx of [-3.4, 3.4]) {
+      addExtBox(1.1, 5.6, 0.9, sx, 2.8, doorLocalZ + 0.35, darkGraniteMat);
+      addExtBox(0.28, 5.6, 1.05, sx, 2.8, doorLocalZ + 0.35, mats.agedBrass);
+    }
+    pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, 5.75, marqueeZ, 8.8, 1.05, 3.8);
+
+    const marqueeMat = regMat(mats.createMarqueeMaterial(ROLE_MARQUEE_TITLE[role]));
+    const marqueeSign = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 0.72), marqueeMat);
+    marqueeSign.position.set(0, 5.76, marqueeZ + 1.82);
+    surfaceGroup.add(marqueeSign);
+    pushLightAnchor(lightAnchors, cx, cz, 0, 0, 4.9, marqueeZ + 0.8, 0xffd28c, 2.2, 18, 1.6, bx + bz, false);
+
+    // -----------------------------------------------------------------------
+    // 3. CROWN OBSERVATION PLATFORM (FLOOR 16) + ICONIC CHRYSLER CROWN & SPIRE
+    //    OR COMPLEMENTARY ART DECO ANNEX STEPPED CROWN
+    // -----------------------------------------------------------------------
+    if (isCenter) {
+      const obsY = CHRYSLER_OBS_FLOOR_Y; // 67.18 m
+      const obsHalf = upperHalf - 0.2; // 13.8 m
+
+      // 4 Iconic Winged Stainless-Steel Art Deco Eagle Gargoyles projecting at corners just below Observation Deck!
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const diagAng = Math.atan2(sx, sz);
+          const gx = sx * (upperHalf + 1.25);
+          const gz = sz * (upperHalf + 1.25);
+          addExtBox(1.3, 1.2, 3.8, gx, obsY - 1.35, gz, stainlessMat, 12, 0, diagAng, 0);
+          addExtBox(2.4, 0.35, 1.6, gx, obsY - 1.05, gz, stainlessMat, 12, 0, diagAng, 0);
+          addExtBox(0.55, 0.65, 1.8, sx * (upperHalf + 2.8), obsY - 1.25, sz * (upperHalf + 2.8), stainlessMat, 12, 0, diagAng, 0);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, gx, obsY - 1.35, gz, 2.4, 1.2, 2.4);
+        }
+      }
+
+      // Open-Air Panoramic Observation Platform Deck Tiles (non-overlapping around core, top at y = 67.18)
+      const deckThick = 0.06;
+      const deckMidY = obsY - deckThick * 0.5;
+      addExtBox(obsHalf * 2, deckThick, obsHalf - 5.05, 0, deckMidY, -(obsHalf + 5.05) * 0.5, mats.lobbyMarble, 18);
+      addExtBox(obsHalf * 2, deckThick, obsHalf - 2.25, 0, deckMidY, (obsHalf + 2.25) * 0.5, mats.lobbyMarble, 18);
+      addExtBox(obsHalf - 4.45, deckThick, 7.3, -(obsHalf + 4.45) * 0.5, deckMidY, -1.4, mats.lobbyMarble, 18);
+      addExtBox(obsHalf - 4.45, deckThick, 7.3, (obsHalf + 4.45) * 0.5, deckMidY, -1.4, mats.lobbyMarble, 18);
+      addExtBox(3.9, deckThick, 4.05, 0, deckMidY, 0.225, mats.lobbyMarble, 18);
+
+      // Waist-High Art Deco Stainless-Steel & Limestone Observation Parapet Balustrade (h = 1.22 m)
+      const paraH = 1.22;
+      const paraMidY = obsY + paraH * 0.5;
+      const paraPos = obsHalf - 0.22;
+      addExtBox(obsHalf * 2, paraH, 0.44, 0, paraMidY, -paraPos, creamStoneMat);
+      addExtBox(obsHalf * 2, paraH, 0.44, 0, paraMidY, paraPos, creamStoneMat);
+      addExtBox(0.44, paraH, obsHalf * 2 - 0.88, -paraPos, paraMidY, 0, creamStoneMat);
+      addExtBox(0.44, paraH, obsHalf * 2 - 0.88, paraPos, paraMidY, 0, creamStoneMat);
+      // Gleaming stainless-steel handrail cap along parapet top
+      addExtBox(obsHalf * 2 + 0.14, 0.12, 0.54, 0, obsY + paraH + 0.06, -paraPos, stainlessMat);
+      addExtBox(obsHalf * 2 + 0.14, 0.12, 0.54, 0, obsY + paraH + 0.06, paraPos, stainlessMat);
+      addExtBox(0.54, 0.12, obsHalf * 2, -paraPos, obsY + paraH + 0.06, 0, stainlessMat);
+      addExtBox(0.54, 0.12, obsHalf * 2, paraPos, obsY + paraH + 0.06, 0, stainlessMat);
+
+      // Parapet safety colliders so player enjoys the 360° skyline safely without falling off!
+      pushWallCollider(0, -paraPos, obsHalf, 0.35, obsY, obsY + 4.5);
+      pushWallCollider(0, paraPos, obsHalf, 0.35, obsY, obsY + 4.5);
+      pushWallCollider(-paraPos, 0, 0.35, obsHalf, obsY, obsY + 4.5);
+      pushWallCollider(paraPos, 0, 0.35, obsHalf, obsY, obsY + 4.5);
+
+      // 4 Monumental Corner Art Deco Piers supporting the soaring Crown Arches (leaving wide open viewing bays!)
+      const obsArchTopY = obsY + 6.4; // 73.58 m
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const px = sx * (obsHalf - 1.35);
+          const pz = sz * (obsHalf - 1.35);
+          addExtBox(2.4, 6.4, 2.4, px, obsY + 3.2, pz, creamStoneMat);
+          addExtBox(2.58, 6.4, 0.36, px, obsY + 3.2, pz + sz * 1.15, stainlessMat);
+          addExtBox(0.36, 6.4, 2.58, px + sx * 1.15, obsY + 3.2, pz, stainlessMat);
+          pushWallCollider(px, pz, 1.3, 1.3, obsY, obsArchTopY);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, px, obsY + 3.2, pz, 2.4, 6.4, 2.4);
+        }
+      }
+      // Crown Base Spandrel Ring Beam spanning the 4 corner piers overhead (y = 72.4..73.8 m)
+      addExtBox(obsHalf * 2, 1.4, 1.6, 0, obsArchTopY - 0.4, -(obsHalf - 0.8), stainlessMat);
+      addExtBox(obsHalf * 2, 1.4, 1.6, 0, obsArchTopY - 0.4, obsHalf - 0.8, stainlessMat);
+      addExtBox(1.6, 1.4, obsHalf * 2 - 3.2, -(obsHalf - 0.8), obsArchTopY - 0.4, 0, stainlessMat);
+      addExtBox(1.6, 1.4, obsHalf * 2 - 3.2, obsHalf - 0.8, obsArchTopY - 0.4, 0, stainlessMat);
+
+      // Central Elevator & Stair Penthouse Pavilion on Observation Platform (open portals N, S, E, W)
+      const pentH = 6.2;
+      const pentMidY = obsY + pentH * 0.5;
+      // 4 Corner posts of penthouse around central core
+      for (const sx of [-4.7, 4.7]) {
+        for (const sz of [-5.25, 2.55]) {
+          addExtBox(0.7, pentH, 0.7, sx, pentMidY, sz, darkGraniteMat);
+          addExtBox(0.8, 0.25, 0.8, sx, obsY + pentH - 0.2, sz, mats.agedBrass);
+          pushWallCollider(sx, sz, 0.42, 0.42, obsY, obsY + pentH);
+        }
+      }
+      // Penthouse flat roof capping the elevator machinery & stairwell at y = 73.38 m
+      addExtBox(10.2, 0.42, 8.6, 0, obsY + pentH, -1.35, stainlessMat);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, obsY + pentH, -1.35, 10.2, 0.42, 8.6);
+
+      // 4 Vintage Brass Observation Telescopes along the N, E, S, W parapets
+      const scopeMats: THREE.Matrix4[] = [];
+      const dummy = new THREE.Object3D();
+      const scopePlacements: Array<[number, number, number]> = [
+        [0, -(obsHalf - 1.15), 0],
+        [0, obsHalf - 1.15, Math.PI],
+        [obsHalf - 1.15, 0, -Math.PI / 2],
+        [-(obsHalf - 1.15), 0, Math.PI / 2],
+      ];
+      for (let i = 0; i < scopePlacements.length; i++) {
+        const [tx, tz, ry] = scopePlacements[i];
+        dummy.position.set(tx, obsY, tz);
+        dummy.rotation.set(0, ry, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        scopeMats.push(dummy.matrix.clone());
+      }
+      buildInstancedParts(surfaceGroup, telescopeParts, scopeMats);
+
+      // Observation deck ambient warm lights under the 4 corner piers
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          pushLightAnchor(
+            lightAnchors,
+            cx,
+            cz,
+            0,
+            sx * (obsHalf - 3.0),
+            obsY + 4.8,
+            sz * (obsHalf - 3.0),
+            0xffd996,
+            1.65,
+            24,
+            1.5,
+            sx + sz * 2,
+            false
+          );
+        }
+      }
+
+      // =====================================================================
+      // ICONIC 7-TIER TERRACED CHRYSLER SUNBURST STAINLESS-STEEL CROWN + SPIRE
+      // =====================================================================
+      const crownBaseY = obsArchTopY; // 73.58 m
+      const crownTiers: Array<{ half: number; h: number; numTri: number }> = [
+        { half: 12.2, h: 6.2, numTri: 7 },
+        { half: 10.2, h: 6.4, numTri: 7 },
+        { half: 8.3, h: 6.6, numTri: 5 },
+        { half: 6.5, h: 6.8, numTri: 5 },
+        { half: 4.9, h: 6.6, numTri: 3 },
+        { half: 3.4, h: 6.4, numTri: 3 },
+        { half: 2.1, h: 4.8, numTri: 1 },
+      ];
+      let curCrownY = crownBaseY;
+      for (let t = 0; t < crownTiers.length; t++) {
+        const tier = crownTiers[t];
+        const w = tier.half * 2;
+        const midY = curCrownY + tier.h * 0.5;
+
+        // Tapered stainless-steel vaulted tier body (stepped arch silhouette!)
+        addExtBox(w, tier.h * 0.68, w, 0, curCrownY + tier.h * 0.34, 0, stainlessMat, 16);
+        addExtBox(w * 0.88, tier.h * 0.36, w * 0.88, 0, curCrownY + tier.h * 0.82, 0, stainlessMat, 16);
+
+        // Stepped sunburst stainless arch collar trim on all 4 sides
+        addExtBox(w + 0.42, 0.28, w + 0.42, 0, curCrownY + 0.18, 0, brushedSteelMat);
+        addExtBox(w * 0.94, 0.26, w * 0.94, 0, curCrownY + tier.h * 0.68, 0, brushedSteelMat);
+
+        // Radiating Art Deco Triangular Illuminated Crown Windows on all 4 faces!
+        const nTri = tier.numTri;
+        const triH = Math.min(2.6, tier.h * 0.46);
+        const triBaseW = Math.min(1.85, (w * 0.72) / Math.max(1, nTri));
+        const faceOff = tier.half + 0.08;
+        for (let i = 0; i < nTri; i++) {
+          const frac = nTri === 1 ? 0 : (i / (nTri - 1)) * 2 - 1; // -1..+1 across arch
+          const arcRise = (1 - frac * frac) * (tier.h * 0.26);
+          const latPos = frac * (tier.half * 0.68);
+          const winY = curCrownY + tier.h * 0.32 + arcRise;
+          const tilt = -frac * 0.36;
+
+          // Build unmistakable diamond/triangular sunburst window pane (rotated glowing prism)
+          // North & South faces
+          for (const sz of [-1, 1]) {
+            addExtBox(
+              triBaseW * 0.68,
+              triH * 0.72,
+              0.16,
+              latPos,
+              winY,
+              sz * faceOff,
+              crownGlowMat,
+              8,
+              0,
+              0,
+              tilt + Math.PI * 0.25
+            );
+            addExtBox(
+              triBaseW * 0.82,
+              0.14,
+              0.24,
+              latPos,
+              winY - triH * 0.34,
+              sz * (faceOff + 0.03),
+              darkIronMat,
+              8,
+              0,
+              0,
+              tilt
+            );
+          }
+          // East & West faces
+          for (const sx of [-1, 1]) {
+            addExtBox(
+              0.16,
+              triH * 0.72,
+              triBaseW * 0.68,
+              sx * faceOff,
+              winY,
+              latPos,
+              crownGlowMat,
+              8,
+              tilt + Math.PI * 0.25,
+              0,
+              0
+            );
+            addExtBox(
+              0.24,
+              0.14,
+              triBaseW * 0.82,
+              sx * (faceOff + 0.03),
+              winY - triH * 0.34,
+              latPos,
+              darkIronMat,
+              8,
+              tilt,
+              0,
+              0
+            );
+          }
+        }
+
+        // Watertight crown tier occluder for crisp Art Deco stepped shadow!
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, midY, 0, w, tier.h, w);
+        curCrownY += tier.h;
+      }
+
+      // Soaring Stainless-Steel Chrysler Needle Spire (curCrownY ~117.4 -> ~140.2 m!)
+      const spireH = 22.8;
+      addExtCyl(0.08, 1.85, spireH, 8, 0, curCrownY + spireH * 0.5, 0, stainlessMat);
+      addExtCyl(1.45, 1.65, 0.55, 8, 0, curCrownY + 4.0, 0, mats.agedBrass);
+      addExtCyl(0.95, 1.12, 0.45, 8, 0, curCrownY + 9.5, 0, mats.agedBrass);
+      addExtCyl(0.45, 0.58, 0.4, 8, 0, curCrownY + 15.5, 0, crownGlowMat);
+      pushStaticPrismCaster(
+        staticCasters,
+        spireOccluder,
+        cx,
+        cz,
+        0,
+        0,
+        curCrownY + spireH * 0.5,
+        0
+      );
+    } else {
+      // Complementary Art Deco Stepped Crown + Slender Metallic Finial on the 4 smaller NESW Skyscrapers
+      const crownBaseY = enclosedTopY; // 41.18 m
+      const extraH = ROLE_CROWN_EXTRA_H[role];
+      const annexTiers = [
+        { half: 10.2, h: 4.2 + extraH * 0.35 },
+        { half: 7.4, h: 4.0 + extraH * 0.35 },
+        { half: 4.6, h: 3.8 + extraH * 0.30 },
+      ];
+      let curY = crownBaseY;
+      for (let t = 0; t < annexTiers.length; t++) {
+        const tier = annexTiers[t];
+        const w = tier.half * 2;
+        const mat = t === 0 ? creamStoneMat : stainlessMat;
+        addExtBox(w, tier.h, w, 0, curY + tier.h * 0.5, 0, mat);
+        addExtBox(w + 0.36, 0.24, w + 0.36, 0, curY + tier.h - 0.14, 0, mats.agedBrass);
+        // Illuminated Art Deco triangular crown accents on all 4 sides
+        for (const s of [-1, 1]) {
+          addExtBox(1.2, 1.2, 0.16, 0, curY + tier.h * 0.5, s * (tier.half + 0.08), crownGlowMat, 8, 0, 0, Math.PI * 0.25);
+          addExtBox(0.16, 1.2, 1.2, s * (tier.half + 0.08), curY + tier.h * 0.5, 0, crownGlowMat, 8, Math.PI * 0.25, 0, 0);
+        }
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, curY + tier.h * 0.5, 0, w, tier.h, w);
+        curY += tier.h;
+      }
+      const finH = 8.0;
+      addExtCyl(0.06, 0.95, finH, 6, 0, curY + finH * 0.5, 0, stainlessMat);
+      pushStaticPrismCaster(staticCasters, annexFinialOccluder, cx, cz, 0, 0, curY + finH * 0.5, 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // 4. ELEVATED ART DECO SKYBRIDGES AT FLOOR 6 (SPLIT CLEANLY AT ±35 m SEAM)
+    // -----------------------------------------------------------------------
+    const floors: HotelFloorSlab[] = [];
+    const stairs: HotelStairFlight[] = [];
+    const bridgeZones: Array<{
+      minX: number;
+      maxX: number;
+      minZ: number;
+      maxZ: number;
+      minY: number;
+      maxY: number;
+    }> = [];
+
+    const bridgeFloorY = CHRYSLER_SKYBRIDGE_Y; // 23.18 m
+    const bridgeCeilY = bridgeFloorY + BRIDGE_CEIL_CLEAR_H; // 27.34 m
+    const bridgeStartWall = midHalf; // 15.0 (center) or 12.4 (annex)
+
+    const interiorTmp = new THREE.Group();
+    const interiorTmpGeos: THREE.BufferGeometry[] = [];
+    const addIntBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      uvScale = 18
+    ) => {
+      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvScale);
+      interiorTmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      interiorTmp.add(m);
+    };
+
+    for (let d = 0; d < bridgeDirs.length; d++) {
+      const dir = bridgeDirs[d];
+      const isNS = dir === 'north' || dir === 'south';
+      const sign = dir === 'south' || dir === 'east' ? 1 : -1;
+      const innerStart = bridgeStartWall - 0.55; // connects flush to interior floor slab
+      const outerEnd = 35.0; // exact block boundary seam!
+      const totalLen = outerEnd - innerStart;
+      const midAlong = sign * (innerStart + totalLen * 0.5);
+      const extSpanLen = outerEnd - bridgeStartWall;
+      const extMidAlong = sign * (bridgeStartWall + extSpanLen * 0.5);
+
+      const bridgeH = BRIDGE_CEIL_CLEAR_H;
+      const wallMidY = bridgeFloorY + bridgeH * 0.5;
+      const sideWallThick = 0.36;
+      const sideWallOff = BRIDGE_HALF_INNER_W + sideWallThick * 0.5; // 2.38 m
+
+      if (isNS) {
+        // Enclosed bridge shell (hotelShellGroup)
+        addShellBox(BRIDGE_HALF_OUTER_W * 2, BRIDGE_FLOOR_THICK, totalLen, 0, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, midAlong, mats.lobbyMarble, 16);
+        addShellBox(BRIDGE_HALF_OUTER_W * 2, 0.32, totalLen, 0, bridgeCeilY + 0.16, midAlong, officeWallMat, 16);
+        addShellBox(sideWallThick, bridgeH, totalLen, -sideWallOff, wallMidY, midAlong, bridgeGlassMat, 16);
+        addShellBox(sideWallThick, bridgeH, totalLen, sideWallOff, wallMidY, midAlong, bridgeGlassMat, 16);
+
+        // Interior brass ribs, handrails & portal frame
+        const ribCount = Math.max(3, Math.floor(totalLen / 3.8));
+        for (let r = 0; r <= ribCount; r++) {
+          const rz = sign * (innerStart + (r / ribCount) * totalLen);
+          addIntBox(0.18, bridgeH, 0.22, -(BRIDGE_HALF_INNER_W - 0.08), wallMidY, rz, mats.agedBrass);
+          addIntBox(0.18, bridgeH, 0.22, BRIDGE_HALF_INNER_W - 0.08, wallMidY, rz, mats.agedBrass);
+          addIntBox(BRIDGE_HALF_INNER_W * 2, 0.24, 0.24, 0, bridgeCeilY - 0.12, rz, mats.agedBrass);
+        }
+        // Brass handrails
+        addIntBox(0.08, 0.08, totalLen, -(BRIDGE_HALF_INNER_W - 0.14), bridgeFloorY + 1.02, midAlong, mats.agedBrass);
+        addIntBox(0.08, 0.08, totalLen, BRIDGE_HALF_INNER_W - 0.14, bridgeFloorY + 1.02, midAlong, mats.agedBrass);
+
+        // Exterior Art Deco steel fascia, mullions & deep structural under-truss arch (surfaceGroup)
+        addExtBox(BRIDGE_HALF_OUTER_W * 2 + 0.45, 0.62, extSpanLen, 0, bridgeFloorY - 0.42, extMidAlong, stainlessMat);
+        addExtBox(BRIDGE_HALF_OUTER_W * 2 + 0.55, 0.45, extSpanLen, 0, bridgeCeilY + 0.36, extMidAlong, stainlessMat);
+        addExtBox(BRIDGE_HALF_OUTER_W * 2 + 0.25, 0.18, extSpanLen, 0, bridgeCeilY + 0.64, extMidAlong, mats.agedBrass);
+        // Under-bridge Art Deco knee braces & stepped girder truss
+        addExtBox(0.45, 2.2, extSpanLen, -2.2, bridgeFloorY - 1.5, extMidAlong, spandrelSlateMat);
+        addExtBox(0.45, 2.2, extSpanLen, 2.2, bridgeFloorY - 1.5, extMidAlong, spandrelSlateMat);
+        addExtBox(4.8, 0.36, 4.6, 0, bridgeFloorY - 2.6, sign * (bridgeStartWall + 2.3), stainlessMat);
+        for (let m = 0; m < 6; m++) {
+          const mz = sign * (bridgeStartWall + 1.2 + (m / 5) * (extSpanLen - 2.0));
+          addExtBox(0.24, bridgeH + 0.4, 0.28, -(BRIDGE_HALF_OUTER_W + 0.08), wallMidY, mz, stainlessMat);
+          addExtBox(0.24, bridgeH + 0.4, 0.28, BRIDGE_HALF_OUTER_W + 0.08, wallMidY, mz, stainlessMat);
+        }
+
+        // Moonlight shadow volume occluder for the skybridge span!
+        pushStaticBoxCaster(
+          staticCasters,
+          cx,
+          cz,
+          0,
+          0,
+          bridgeFloorY + bridgeH * 0.45,
+          extMidAlong,
+          BRIDGE_HALF_OUTER_W * 2 + 0.3,
+          bridgeH + 1.4,
+          extSpanLen
+        );
+
+        // Walkable floor slab, colliders, rain shelter & interior bridgeZone
+        const zMin = Math.min(sign * innerStart, sign * outerEnd);
+        const zMax = Math.max(sign * innerStart, sign * outerEnd);
+        floors.push({ minX: -BRIDGE_HALF_INNER_W, maxX: BRIDGE_HALF_INNER_W, minZ: zMin, maxZ: zMax, y: bridgeFloorY });
+        pushWallCollider(-sideWallOff, midAlong, sideWallThick * 0.6, totalLen * 0.5, bridgeFloorY, bridgeCeilY + 0.3);
+        pushWallCollider(sideWallOff, midAlong, sideWallThick * 0.6, totalLen * 0.5, bridgeFloorY, bridgeCeilY + 0.3);
+        bridgeZones.push({
+          minX: -(BRIDGE_HALF_OUTER_W + 0.2),
+          maxX: BRIDGE_HALF_OUTER_W + 0.2,
+          minZ: zMin - 0.2,
+          maxZ: zMax + 0.2,
+          minY: bridgeFloorY - 0.5,
+          maxY: bridgeCeilY + 0.6,
+        });
+        rainShelters.push({
+          minX: cx - BRIDGE_HALF_OUTER_W - 0.2,
+          maxX: cx + BRIDGE_HALF_OUTER_W + 0.2,
+          minY: bridgeFloorY - 0.3,
+          maxY: bridgeCeilY + 0.5,
+          minZ: cz + zMin - 0.2,
+          maxZ: cz + zMax + 0.2,
+        });
+        // Warm overhead sconce light along the bridge
+        const lightZ = sign * (bridgeStartWall + extSpanLen * 0.5);
+        pushLightAnchor(
+          lightAnchors,
+          cx,
+          cz,
+          0,
+          0,
+          bridgeCeilY - 0.45,
+          lightZ,
+          0xffd28a,
+          1.55,
+          20,
+          1.5,
+          d * 1.1,
+          false,
+          CHRYSLER_COMPLEX_HOTEL_KEY
+        );
+      } else {
+        // East / West skybridge
+        addShellBox(totalLen, BRIDGE_FLOOR_THICK, BRIDGE_HALF_OUTER_W * 2, midAlong, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, 0, mats.lobbyMarble, 16);
+        addShellBox(totalLen, 0.32, BRIDGE_HALF_OUTER_W * 2, midAlong, bridgeCeilY + 0.16, 0, officeWallMat, 16);
+        addShellBox(totalLen, bridgeH, sideWallThick, midAlong, wallMidY, -sideWallOff, bridgeGlassMat, 16);
+        addShellBox(totalLen, bridgeH, sideWallThick, midAlong, wallMidY, sideWallOff, bridgeGlassMat, 16);
+
+        const ribCount = Math.max(3, Math.floor(totalLen / 3.8));
+        for (let r = 0; r <= ribCount; r++) {
+          const rx = sign * (innerStart + (r / ribCount) * totalLen);
+          addIntBox(0.22, bridgeH, 0.18, rx, wallMidY, -(BRIDGE_HALF_INNER_W - 0.08), mats.agedBrass);
+          addIntBox(0.22, bridgeH, 0.18, rx, wallMidY, BRIDGE_HALF_INNER_W - 0.08, mats.agedBrass);
+          addIntBox(0.24, 0.24, BRIDGE_HALF_INNER_W * 2, rx, bridgeCeilY - 0.12, 0, mats.agedBrass);
+        }
+        addIntBox(totalLen, 0.08, 0.08, midAlong, bridgeFloorY + 1.02, -(BRIDGE_HALF_INNER_W - 0.14), mats.agedBrass);
+        addIntBox(totalLen, 0.08, 0.08, midAlong, bridgeFloorY + 1.02, BRIDGE_HALF_INNER_W - 0.14, mats.agedBrass);
+
+        addExtBox(extSpanLen, 0.62, BRIDGE_HALF_OUTER_W * 2 + 0.45, extMidAlong, bridgeFloorY - 0.42, 0, stainlessMat);
+        addExtBox(extSpanLen, 0.45, BRIDGE_HALF_OUTER_W * 2 + 0.55, extMidAlong, bridgeCeilY + 0.36, 0, stainlessMat);
+        addExtBox(extSpanLen, 0.18, BRIDGE_HALF_OUTER_W * 2 + 0.25, extMidAlong, bridgeCeilY + 0.64, 0, mats.agedBrass);
+        addExtBox(extSpanLen, 2.2, 0.45, extMidAlong, bridgeFloorY - 1.5, -2.2, spandrelSlateMat);
+        addExtBox(extSpanLen, 2.2, 0.45, extMidAlong, bridgeFloorY - 1.5, 2.2, spandrelSlateMat);
+        addExtBox(4.6, 0.36, 4.8, sign * (bridgeStartWall + 2.3), bridgeFloorY - 2.6, 0, stainlessMat);
+        for (let m = 0; m < 6; m++) {
+          const mx = sign * (bridgeStartWall + 1.2 + (m / 5) * (extSpanLen - 2.0));
+          addExtBox(0.28, bridgeH + 0.4, 0.24, mx, wallMidY, -(BRIDGE_HALF_OUTER_W + 0.08), stainlessMat);
+          addExtBox(0.28, bridgeH + 0.4, 0.24, mx, wallMidY, BRIDGE_HALF_OUTER_W + 0.08, stainlessMat);
+        }
+
+        pushStaticBoxCaster(
+          staticCasters,
+          cx,
+          cz,
+          0,
+          extMidAlong,
+          bridgeFloorY + bridgeH * 0.45,
+          0,
+          extSpanLen,
+          bridgeH + 1.4,
+          BRIDGE_HALF_OUTER_W * 2 + 0.3
+        );
+
+        const xMin = Math.min(sign * innerStart, sign * outerEnd);
+        const xMax = Math.max(sign * innerStart, sign * outerEnd);
+        floors.push({ minX: xMin, maxX: xMax, minZ: -BRIDGE_HALF_INNER_W, maxZ: BRIDGE_HALF_INNER_W, y: bridgeFloorY });
+        pushWallCollider(midAlong, -sideWallOff, totalLen * 0.5, sideWallThick * 0.6, bridgeFloorY, bridgeCeilY + 0.3);
+        pushWallCollider(midAlong, sideWallOff, totalLen * 0.5, sideWallThick * 0.6, bridgeFloorY, bridgeCeilY + 0.3);
+        bridgeZones.push({
+          minX: xMin - 0.2,
+          maxX: xMax + 0.2,
+          minZ: -(BRIDGE_HALF_OUTER_W + 0.2),
+          maxZ: BRIDGE_HALF_OUTER_W + 0.2,
+          minY: bridgeFloorY - 0.5,
+          maxY: bridgeCeilY + 0.6,
+        });
+        rainShelters.push({
+          minX: cx + xMin - 0.2,
+          maxX: cx + xMax + 0.2,
+          minY: bridgeFloorY - 0.3,
+          maxY: bridgeCeilY + 0.5,
+          minZ: cz - BRIDGE_HALF_OUTER_W - 0.2,
+          maxZ: cz + BRIDGE_HALF_OUTER_W + 0.2,
+        });
+        const lightX = sign * (bridgeStartWall + extSpanLen * 0.5);
+        pushLightAnchor(
+          lightAnchors,
+          cx,
+          cz,
+          0,
+          lightX,
+          bridgeCeilY - 0.45,
+          0,
+          0xffd28a,
+          1.55,
+          20,
+          1.5,
+          d * 1.1,
+          false,
+          CHRYSLER_COMPLEX_HOTEL_KEY
+        );
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // 5. FULL WALKABLE INTERIOR: LOBBY, FLOORS, ELEVATOR, STAIRS, OFFICES, TYPEWRITERS, PIPES
+    // -----------------------------------------------------------------------
+    const F0 = floorYs[0]; // 0.18 m
+    const lobbyHalf = getIntHalfForFloor(0);
+
+    // Grand Art Deco Marble Lobby Floor (non-overlapping with street/sidewalk)
+    const lobbyFloor = new THREE.Mesh(
+      applyBoxWorldUVs(new THREE.BoxGeometry(lobbyHalf * 2 + 0.2, 0.08, lobbyHalf * 2 + 0.2), lobbyHalf * 2, 0.08, lobbyHalf * 2, 20),
+      mats.lobbyMarble
+    );
+    lobbyFloor.position.set(0, F0 - 0.04, 0);
+    lobbyFloor.receiveShadow = true;
+    hotelInteriorGroup.add(lobbyFloor);
+    floors.push({ minX: -lobbyHalf, maxX: lobbyHalf, minZ: -lobbyHalf, maxZ: lobbyHalf + 0.7, y: F0 });
+
+    // Lobby Art Deco Concierge Desk & Brass Building Directory (placed off to West side so South entrance -> Elevator is wide open!)
+    const deskLobbyX = isCenter ? -9.4 : -7.6;
+    const deskLobbyZ = 7.4;
+    addIntBox(3.8, 1.08, 1.3, deskLobbyX, F0 + 0.54, deskLobbyZ, darkGraniteMat);
+    addIntBox(3.92, 0.10, 1.42, deskLobbyX, F0 + 1.12, deskLobbyZ, mats.agedBrass);
+    colliders.push(localBoxToWorldAABB(cx, cz, 0, deskLobbyX, deskLobbyZ, 2.0, 0.75, F0 + 1.5, F0));
+    // Illuminated brass lobby directory plaque on East side of lobby
+    const dirSignX = isCenter ? 9.4 : 7.6;
+    addIntBox(0.32, 2.4, 2.6, dirSignX, F0 + 1.2, deskLobbyZ, darkGraniteMat);
+    addIntBox(0.36, 1.8, 2.2, dirSignX, F0 + 1.4, deskLobbyZ, mats.agedBrass);
+    colliders.push(localBoxToWorldAABB(cx, cz, 0, dirSignX, deskLobbyZ, 0.35, 1.4, F0 + 2.6, F0));
+
+    // Disjoint upper floor slabs (Floors 2..enclosedFloors) + Observation Platform walkable floor records
+    for (let k = 1; k < numFloors; k++) {
+      const fy = floorYs[k];
+      const half = getIntHalfForFloor(k);
+      const isObsDeck = isCenter && k === CHRYSLER_OBS_FLOOR_IDX;
+      const slabMat = k === CHRYSLER_SKYBRIDGE_FLOOR_IDX ? mats.lobbyMarble : officeFloorMat;
+
+      // Register walkable floor slabs (4 perimeter quads around core + elevator front threshold)
+      floors.push({ minX: -half, maxX: half, minZ: -half, maxZ: -5.05, y: fy });
+      floors.push({ minX: -half, maxX: half, minZ: 2.25, maxZ: half, y: fy });
+      floors.push({ minX: -half, maxX: -4.45, minZ: -5.05, maxZ: 2.25, y: fy });
+      floors.push({ minX: 4.45, maxX: half, minZ: -5.05, maxZ: 2.25, y: fy });
+      floors.push({ minX: -1.95, maxX: 1.95, minZ: -1.8, maxZ: 2.25, y: fy });
+
+      // Cap the unused stairwell bay on the very top floor
+      if (k === numFloors - 1) {
+        const unusedIsLeft = (k - 1) % 2 === 1;
+        if (unusedIsLeft) {
+          floors.push({ minX: -4.45, maxX: -1.95, minZ: -5.05, maxZ: 2.25, y: fy });
+        } else {
+          floors.push({ minX: 1.95, maxX: 4.45, minZ: -5.05, maxZ: 2.25, y: fy });
+        }
+      }
+
+      if (!isObsDeck) {
+        const thick = 0.24;
+        const smY = fy - thick * 0.5;
+        addIntBox(half * 2, thick, half - 5.05, 0, smY, -(half + 5.05) * 0.5, slabMat);
+        addIntBox(half * 2, thick, half - 2.25, 0, smY, (half + 2.25) * 0.5, slabMat);
+        addIntBox(half - 4.45, thick, 7.3, -(half + 4.45) * 0.5, smY, -1.4, slabMat);
+        addIntBox(half - 4.45, thick, 7.3, (half + 4.45) * 0.5, smY, -1.4, slabMat);
+        addIntBox(3.9, thick, 4.05, 0, smY, 0.225, slabMat);
+        if (k === numFloors - 1) {
+          const unusedIsLeft = (k - 1) % 2 === 1;
+          addIntBox(2.5, thick, 7.3, unusedIsLeft ? -3.2 : 3.2, smY, -1.4, slabMat);
+        }
+      } else {
+        // Cap unused stairwell bay on Observation Platform too
+        const unusedIsLeft = (k - 1) % 2 === 1;
+        addExtBox(2.5, 0.06, 7.3, unusedIsLeft ? -3.2 : 3.2, fy - 0.03, -1.4, mats.lobbyMarble);
+      }
+
+      // Stairwell safety railings on outer/inner flanks and closed well ends (zero snagging at openings!)
+      const railY = fy + 0.54;
+      const railTopY = fy + 1.06;
+      const wellLen = CORE_STAIR_MAX_Z - CORE_STAIR_MIN_Z; // 6.8 m
+      const wellMidZ = (CORE_STAIR_MIN_Z + CORE_STAIR_MAX_Z) * 0.5; // -1.2 m
+      for (const rx of [-4.42, 4.42]) {
+        addIntBox(0.08, 0.08, wellLen, rx, railTopY, wellMidZ, mats.agedBrass);
+        addIntBox(0.05, 0.96, 0.05, rx, railY, CORE_STAIR_MIN_Z, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, rx, railY, wellMidZ, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, rx, railY, CORE_STAIR_MAX_Z, darkIronMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, wellMidZ, 0.09, wellLen * 0.5, fy + 1.6, fy));
+      }
+      // Guardrails across the closed non-entry ends of left & right stairwell openings
+      const isTopFloor = k === numFloors - 1;
+      const closedEndZ = k % 2 === 1 ? CORE_STAIR_MAX_Z + 0.04 : CORE_STAIR_MIN_Z - 0.04;
+      const guardBays: number[] = isTopFloor
+        ? [(k - 1) % 2 === 0 ? -3.2 : 3.2]
+        : [-3.2, 3.2];
+      for (let gi = 0; gi < guardBays.length; gi++) {
+        const bxPos = guardBays[gi];
+        addIntBox(2.36, 0.08, 0.08, bxPos, railTopY, closedEndZ, mats.agedBrass);
+        addIntBox(0.05, 0.96, 0.05, bxPos - 0.7, railY, closedEndZ, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, bxPos + 0.7, railY, closedEndZ, darkIronMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, bxPos, closedEndZ, 1.18, 0.09, fy + 1.6, fy));
+      }
+    }
+
+    // Alternating Open Art Deco Staircases connecting every floor (0 -> numFloors - 1)
+    for (let k = 0; k < numFloors - 1; k++) {
+      const yLow = floorYs[k];
+      const yHigh = floorYs[k + 1];
+      const isLeft = k % 2 === 0;
+      const sxMin = isLeft ? CORE_LEFT_STAIR_MIN_X : CORE_RIGHT_STAIR_MIN_X;
+      const sxMax = isLeft ? CORE_LEFT_STAIR_MAX_X : CORE_RIGHT_STAIR_MAX_X;
+      const sxMid = (sxMin + sxMax) * 0.5;
+      const stairW = sxMax - sxMin; // 2.30 m
+      const dir: 1 | -1 = isLeft ? -1 : 1; // Left climbs South(+2.2) -> North(-4.6); Right climbs North(-4.6) -> South(+2.2)
+
+      stairs.push({
+        minX: sxMin,
+        maxX: sxMax,
+        minZ: CORE_STAIR_MIN_Z,
+        maxZ: CORE_STAIR_MAX_Z,
+        axis: 'z',
+        dir,
+        yLow,
+        yHigh,
+      });
+
+      const numSteps = k === 0 ? 22 : 18;
+      const runLen = CORE_STAIR_MAX_Z - CORE_STAIR_MIN_Z;
+      const stepD = runLen / numSteps;
+      const stepH = (yHigh - yLow) / numSteps;
+      for (let s = 0; s < numSteps; s++) {
+        const frac = (s + 0.5) / numSteps;
+        const sz = dir === -1 ? CORE_STAIR_MAX_Z - frac * runLen : CORE_STAIR_MIN_Z + frac * runLen;
+        const sy = yLow + (s + 0.5) * stepH;
+        addIntBox(stairW, stepH * 0.95, stepD + 0.04, sxMid, sy, sz, mats.lobbyMarble, 12);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // 6. CENTRAL ART DECO OPEN BIRDCAGE ELEVATOR (EXACT SHADOW & PHYSICS MATCH)
+    // -----------------------------------------------------------------------
+    const elevH = elevCeilY - F0;
+    const shaftPitOuter = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.018, 3.20), darkIronMat);
+    shaftPitOuter.position.set(0, F0 + 0.041, CORE_ELEV_CENTER_Z);
+    const shaftPitInner = new THREE.Mesh(new THREE.BoxGeometry(2.96, 0.008, 2.86), elevPitMat);
+    shaftPitInner.position.set(0, F0 + 0.051, CORE_ELEV_CENTER_Z);
+    hotelInteriorGroup.add(shaftPitOuter, shaftPitInner);
+
+    // 4 Corner steel elevator shaft columns & brass guide rails
+    for (const sx of [HOTEL_ELEV_MIN_X, HOTEL_ELEV_MAX_X]) {
+      for (const sz of [CORE_ELEV_BACK_Z, CORE_ELEV_FRONT_Z]) {
+        addIntBox(0.16, elevH, 0.16, sx, F0 + elevH * 0.5, sz, darkIronMat);
+        pushStaticBoxCaster(interiorCasters, cx, cz, 0, sx, F0 + elevH * 0.5, sz, 0.16, elevH, 0.16);
+      }
+      addIntBox(0.08, elevH, 0.12, sx * 0.94, F0 + elevH * 0.5, CORE_ELEV_CENTER_Z, mats.agedBrass);
+    }
+    // Shaft floor ring headers & open side guardrails
+    for (let k = 0; k < numFloors; k++) {
+      const fy = floorYs[k];
+      addIntBox(3.40, 0.22, 0.18, 0, fy + 2.94, CORE_ELEV_FRONT_Z, mats.agedBrass);
+      addIntBox(3.40, 0.16, 0.16, 0, fy + 2.90, CORE_ELEV_BACK_Z, darkIronMat);
+      addIntBox(0.16, 0.14, 3.24, HOTEL_ELEV_MIN_X, fy + 2.86, CORE_ELEV_CENTER_Z, darkIronMat);
+      addIntBox(0.16, 0.14, 3.24, HOTEL_ELEV_MAX_X, fy + 2.86, CORE_ELEV_CENTER_Z, darkIronMat);
+      for (const sideX of [HOTEL_ELEV_MIN_X, HOTEL_ELEV_MAX_X]) {
+        addIntBox(0.05, 0.06, 3.12, sideX, fy + 1.05, CORE_ELEV_CENTER_Z, mats.agedBrass);
+      }
+      addIntBox(3.18, 0.06, 0.05, 0, fy + 1.05, CORE_ELEV_BACK_Z, mats.agedBrass);
+    }
+    // Top sheave machinery beam
+    const sheaveMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.24, 14), darkIronMat);
+    sheaveMesh.rotation.z = Math.PI / 2;
+    sheaveMesh.position.set(0, elevCeilY - 0.75, CORE_ELEV_CENTER_Z);
+    hotelInteriorGroup.add(sheaveMesh);
+    addIntBox(3.5, 0.24, 3.4, 0, elevCeilY - 0.22, CORE_ELEV_CENTER_Z, darkIronMat);
+    pushStaticBoxCaster(interiorCasters, cx, cz, 0, 0, elevCeilY - 0.22, CORE_ELEV_CENTER_Z, 3.5, 0.24, 3.4);
+
+    // Shaft perimeter colliders (West, East, Back — open on South front via dynamic gates)
+    colliders.push(
+      localBoxToWorldAABB(cx, cz, 0, HOTEL_ELEV_MIN_X - 0.06, CORE_ELEV_CENTER_Z, 0.14, 1.65, elevCeilY, F0),
+      localBoxToWorldAABB(cx, cz, 0, HOTEL_ELEV_MAX_X + 0.06, CORE_ELEV_CENTER_Z, 0.14, 1.65, elevCeilY, F0),
+      localBoxToWorldAABB(cx, cz, 0, 0, CORE_ELEV_BACK_Z - 0.06, 1.72, 0.14, elevCeilY, F0)
+    );
+
+    // Bi-parting folding metal lattice floor doors & dynamic gate colliders on all floors
+    const floorDoorGroups: THREE.Group[] = [];
+    const floorGateColliders: CollisionBox[] = [];
+    for (let k = 0; k < numFloors; k++) {
+      const fy = floorYs[k];
+      const doorGrp = createBiPartingElevatorDoorGroup(false);
+      doorGrp.position.set(0, fy + 0.04, CORE_ELEV_FRONT_Z + 0.04);
+      hotelInteriorGroup.add(doorGrp);
+      floorDoorGroups.push(doorGrp);
+
+      const gateCol = localBoxToWorldAABB(
+        cx,
+        cz,
+        0,
+        0,
+        CORE_ELEV_FRONT_Z + 0.04,
+        1.48,
+        0.14,
+        fy + 2.85,
+        fy
+      );
+      colliders.push(gateCol);
+      floorGateColliders.push(gateCol);
+    }
+
+    // Animated Open Art Deco Birdcage Elevator Cab
+    const cabGroup = new THREE.Group();
+    cabGroup.position.set(0, F0, CORE_ELEV_CENTER_Z);
+    const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.065, 2.98), mats.mahoganyWood);
+    cabFloor.position.set(0, 0.098, 0);
+    cabFloor.receiveShadow = true;
+    const cabRug = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.018, 2.36), mats.hotelCarpet);
+    cabRug.position.set(0, 0.140, 0);
+    cabRug.receiveShadow = true;
+    const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(3.08, 0.16, 3.02), darkIronMat);
+    cabRoof.position.set(0, 2.98, 0);
+    const cabRoofTrim = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.08, 3.10), mats.agedBrass);
+    cabRoofTrim.position.set(0, 2.90, 0);
+    const cabDomeLamp = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.56, 0.24, 12),
+      mats.chandelierCrystal
+    );
+    cabDomeLamp.position.set(0, 2.78, 0);
+    cabGroup.add(cabFloor, cabRug, cabRoof, cabRoofTrim, cabDomeLamp);
+
+    const cabW = 3.0;
+    const cabD = 2.94;
+    const cabTmp = new THREE.Group();
+    const cabTmpGeos: THREE.BufferGeometry[] = [];
+    const addCabBox = (bw: number, bh: number, bd: number, px: number, py: number, pz: number, mat: THREE.Material) => {
+      const g = new THREE.BoxGeometry(bw, bh, bd);
+      cabTmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      cabTmp.add(m);
+    };
+    for (const cxP of [-cabW * 0.48, cabW * 0.48]) {
+      for (const czP of [-cabD * 0.48, cabD * 0.48]) {
+        addCabBox(0.11, 2.85, 0.11, cxP, 1.555, czP, mats.agedBrass);
+      }
+    }
+    addCabBox(cabW - 0.10, 0.10, 0.12, 0, 2.84, cabD * 0.48, mats.agedBrass);
+    addCabBox(0.14, 2.72, 0.12, -1.36, 1.49, cabD * 0.48, mats.agedBrass);
+    addCabBox(0.14, 2.72, 0.12, 1.36, 1.49, cabD * 0.48, mats.agedBrass);
+    addCabBox(0.08, 0.92, cabD - 0.12, -cabW * 0.48, 0.59, 0, mats.mahoganyWood);
+    addCabBox(0.08, 0.92, cabD - 0.12, cabW * 0.48, 0.59, 0, mats.mahoganyWood);
+    addCabBox(cabW - 0.12, 0.92, 0.08, 0, 0.59, -cabD * 0.48, mats.mahoganyWood);
+    addCabBox(0.12, 0.07, cabD - 0.08, -cabW * 0.46, 1.07, 0, stainlessMat);
+    addCabBox(0.12, 0.07, cabD - 0.08, cabW * 0.46, 1.07, 0, stainlessMat);
+    addCabBox(cabW - 0.08, 0.07, 0.12, 0, 1.07, -cabD * 0.46, stainlessMat);
+    for (let zBar = -1.1; zBar <= 1.15; zBar += 0.36) {
+      addCabBox(0.032, 1.78, 0.032, -cabW * 0.48, 1.99, zBar, darkIronMat);
+      addCabBox(0.032, 1.78, 0.032, cabW * 0.48, 1.99, zBar, darkIronMat);
+    }
+    for (let xBar = -1.1; xBar <= 1.15; xBar += 0.36) {
+      addCabBox(0.032, 1.78, 0.032, xBar, 1.99, -cabD * 0.48, darkIronMat);
+    }
+    addCabBox(0.18, 0.48, 0.24, -1.26, 1.28, 1.05, mats.agedBrass);
+
+    const bakedCab = bakeGroupToParts(cabTmp, (g) => g);
+    for (let i = 0; i < cabTmpGeos.length; i++) cabTmpGeos[i].dispose();
+    for (let i = 0; i < bakedCab.length; i++) {
+      const m = new THREE.Mesh(bakedCab[i].geo, bakedCab[i].mat);
+      m.receiveShadow = true;
+      cabGroup.add(m);
+    }
+
+    const cabDoorGroup = createBiPartingElevatorDoorGroup(true);
+    cabDoorGroup.position.set(0, 0.131, cabD * 0.48);
+    cabGroup.add(cabDoorGroup);
+    hotelInteriorGroup.add(cabGroup);
+
+    const cableMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.0, 6), darkIronMat);
+    cableMesh.position.set(0, elevCeilY * 0.5, CORE_ELEV_CENTER_Z);
+    const counterweightMesh = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 0.22), darkIronMat);
+    counterweightMesh.position.set(0, elevCeilY - 3.5, CORE_ELEV_BACK_Z + 0.16);
+    hotelInteriorGroup.add(cableMesh, counterweightMesh);
+
+    const cabFrontCollider = localBoxToWorldAABB(
+      cx,
+      cz,
+      0,
+      0,
+      CORE_ELEV_FRONT_Z - 0.14,
+      1.48,
+      0.14,
+      F0 + 2.85,
+      F0
+    );
+    colliders.push(cabFrontCollider);
+
+    // -----------------------------------------------------------------------
+    // 7. INTERIOR STRUCTURAL COLUMNS, OPEN OFFICE DESKS, TYPEWRITERS & FILING CABINETS
+    // -----------------------------------------------------------------------
+    const colRing = isCenter ? 8.6 : 7.4;
+    const colPositions: Array<[number, number]> = [
+      [-colRing, -colRing],
+      [colRing, -colRing],
+      [-colRing, colRing],
+      [colRing, colRing],
+      [-colRing, -1.4],
+      [colRing, -1.4],
+    ];
+    const colTotalH = enclosedTopY - F0;
+    const colCylGeo = new THREE.CylinderGeometry(0.36, 0.40, colTotalH, 10);
+    const colBaseGeo = new THREE.BoxGeometry(0.96, 0.42, 0.96);
+    for (let ci = 0; ci < colPositions.length; ci++) {
+      const [px, pz] = colPositions[ci];
+      const shaft = new THREE.Mesh(colCylGeo, creamStoneMat);
+      shaft.position.set(px, F0 + colTotalH * 0.5, pz);
+      shaft.receiveShadow = true;
+      const base = new THREE.Mesh(colBaseGeo, darkGraniteMat);
+      base.position.set(px, F0 + 0.21, pz);
+      hotelInteriorGroup.add(shaft, base);
+
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.46, 0.46, enclosedTopY, F0));
+      pushStaticPrismCaster(interiorCasters, colOccluder, cx, cz, 0, px, F0 + colTotalH * 0.5, pz, 1.0, colTotalH);
+    }
+
+    // Open Office Desks, Typewriters, Banker's Lamps & Filing Cabinets across all office floors (k = 1..enclosedFloors - 1)
+    const officeRng = mulberry32(hashCoords(seed, bx, bz, 6431));
+    const deskMatrices: THREE.Matrix4[] = [];
+    const typewriterMatrices: THREE.Matrix4[] = [];
+    const lampMatrices: THREE.Matrix4[] = [];
+    const cabinetMatrices: THREE.Matrix4[] = [];
+    const mDummy = new THREE.Object3D();
+
+    for (let k = 1; k < enclosedFloors; k++) {
+      const fy = floorYs[k];
+      const half = getIntHalfForFloor(k);
+      const isBridgeFloor = k === CHRYSLER_SKYBRIDGE_FLOOR_IDX;
+
+      // Candidate desk slots arranged cleanly in the 4 open office quadrants around the central core
+      // (all strictly outside core [-5.4, +5.4] × [-6.2, +3.6] and clear of columns & bridge aisles!)
+      const eastX = Math.min(half - 2.6, isCenter ? 10.6 : 9.4);
+      const westX = -eastX;
+      const northZ = -(Math.min(half - 2.6, isCenter ? 10.4 : 9.2));
+      const southZ = Math.min(half - 2.6, isCenter ? 10.2 : 9.0);
+
+      const slots: Array<{ x: number; z: number; rotY: number }> = [
+        // West office wing
+        { x: westX, z: -5.4, rotY: Math.PI / 2 },
+        { x: westX, z: 3.4, rotY: Math.PI / 2 },
+        { x: westX, z: 6.8, rotY: Math.PI / 2 },
+        // East office wing
+        { x: eastX, z: -5.4, rotY: -Math.PI / 2 },
+        { x: eastX, z: 3.4, rotY: -Math.PI / 2 },
+        { x: eastX, z: 6.8, rotY: -Math.PI / 2 },
+        // North office wing
+        { x: -5.6, z: northZ, rotY: 0 },
+        { x: 5.6, z: northZ, rotY: 0 },
+        // South office wing
+        { x: -5.6, z: southZ, rotY: Math.PI },
+        { x: 5.6, z: southZ, rotY: Math.PI },
+      ];
+      // Add extra mid-wing desks when not blocking a bridge corridor
+      if (!isBridgeFloor || !bridgeDirs.includes('north')) {
+        slots.push({ x: 0, z: northZ, rotY: 0 });
+      }
+      if (!isBridgeFloor || !bridgeDirs.includes('south')) {
+        slots.push({ x: 0, z: southZ, rotY: Math.PI });
+      }
+      if (!isBridgeFloor || !bridgeDirs.includes('west')) {
+        slots.push({ x: westX, z: -1.4, rotY: Math.PI / 2 });
+      }
+      if (!isBridgeFloor || !bridgeDirs.includes('east')) {
+        slots.push({ x: eastX, z: -1.4, rotY: -Math.PI / 2 });
+      }
+
+      for (let si = 0; si < slots.length; si++) {
+        // Keep ~82% of slots populated for organic, varied open-office layouts
+        if (officeRng() > 0.82) continue;
+        const sl = slots[si];
+        // Skip if too close to any structural column
+        let nearCol = false;
+        for (let ci = 0; ci < colPositions.length; ci++) {
+          if (Math.hypot(sl.x - colPositions[ci][0], sl.z - colPositions[ci][1]) < 1.55) {
+            nearCol = true;
+            break;
+          }
+        }
+        if (nearCol) continue;
+
+        const jitterYaw = (officeRng() - 0.5) * 0.14;
+        const rotY = sl.rotY + jitterYaw;
+        mDummy.position.set(sl.x, fy, sl.z);
+        mDummy.rotation.set(0, rotY, 0);
+        mDummy.scale.set(1, 1, 1);
+        mDummy.updateMatrix();
+        deskMatrices.push(mDummy.matrix.clone());
+
+        // Desk collision box (oriented bounds approximated tightly around desk body)
+        const hx = Math.abs(Math.cos(rotY)) * 0.85 + Math.abs(Math.sin(rotY)) * 0.52;
+        const hz = Math.abs(Math.sin(rotY)) * 0.85 + Math.abs(Math.cos(rotY)) * 0.52;
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, sl.x, sl.z, hx, hz, fy + 1.15, fy));
+
+        // ~48% of desks have a crisp 1930s mechanical typewriter sitting on the blotter!
+        if (officeRng() < 0.48) {
+          const twOffX = (officeRng() - 0.5) * 0.18;
+          const twOffZ = -0.04;
+          const cosR = Math.cos(rotY);
+          const sinR = Math.sin(rotY);
+          mDummy.position.set(
+            sl.x + twOffX * cosR + twOffZ * sinR,
+            fy + 0.78,
+            sl.z - twOffX * sinR + twOffZ * cosR
+          );
+          mDummy.rotation.set(0, rotY + (officeRng() - 0.5) * 0.18, 0);
+          mDummy.scale.set(1, 1, 1);
+          mDummy.updateMatrix();
+          typewriterMatrices.push(mDummy.matrix.clone());
+        }
+
+        // ~35% of desks have a glowing green Art Deco banker's desk lamp!
+        if (officeRng() < 0.35) {
+          const lxOff = 0.54;
+          const lzOff = -0.18;
+          const cosR = Math.cos(rotY);
+          const sinR = Math.sin(rotY);
+          mDummy.position.set(
+            sl.x + lxOff * cosR + lzOff * sinR,
+            fy + 0.78,
+            sl.z - lxOff * sinR + lzOff * cosR
+          );
+          mDummy.rotation.set(0, rotY - 0.35, 0);
+          mDummy.scale.set(1, 1, 1);
+          mDummy.updateMatrix();
+          lampMatrices.push(mDummy.matrix.clone());
+        }
+      }
+
+      // 2–4 Steel Filing Cabinets tucked cleanly against perimeter wall corners on each office floor
+      const cabSpots: Array<[number, number, number]> = [
+        [-(half - 0.9), -4.2, Math.PI / 2],
+        [half - 0.9, -4.2, -Math.PI / 2],
+        [-4.2, -(half - 0.9), 0],
+        [4.2, half - 0.9, Math.PI],
+      ];
+      for (let ci = 0; ci < cabSpots.length; ci++) {
+        if (officeRng() > 0.65) continue;
+        const [fx, fz, fry] = cabSpots[ci];
+        mDummy.position.set(fx, fy, fz);
+        mDummy.rotation.set(0, fry, 0);
+        mDummy.scale.set(1, 1, 1);
+        mDummy.updateMatrix();
+        cabinetMatrices.push(mDummy.matrix.clone());
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, fx, fz, 0.38, 0.38, fy + 1.45, fy));
+      }
+    }
+
+    buildInstancedParts(hotelInteriorGroup, deskUnitParts, deskMatrices);
+    buildInstancedParts(hotelInteriorGroup, typewriterParts, typewriterMatrices);
+    buildInstancedParts(hotelInteriorGroup, bankerLampParts, lampMatrices);
+    buildInstancedParts(hotelInteriorGroup, filingCabinetParts, cabinetMatrices);
+
+    // -----------------------------------------------------------------------
+    // 8. RANDOM DECORATIVE PIPES FLOWING FROM FLOOR TO FLOOR
+    // -----------------------------------------------------------------------
+    const pipeGroupTmp = new THREE.Group();
+    const pipeTmpGeos: THREE.BufferGeometry[] = [];
+    const pipeRng = mulberry32(hashCoords(seed, bx, bz, 8821));
+    buildFloorToFloorPipes(
+      pipeGroupTmp,
+      pipeTmpGeos,
+      interiorCasters,
+      colliders,
+      cx,
+      cz,
+      floorYs,
+      enclosedTopY,
+      getIntHalfForFloor,
+      bridgeDirs,
+      pipeRng
+    );
+    const bakedPipes = bakeGroupToParts(pipeGroupTmp, (g) => g);
+    for (let i = 0; i < pipeTmpGeos.length; i++) pipeTmpGeos[i].dispose();
+    for (let i = 0; i < bakedPipes.length; i++) {
+      const pm = new THREE.Mesh(bakedPipes[i].geo, bakedPipes[i].mat);
+      pm.receiveShadow = true;
+      hotelInteriorGroup.add(pm);
+    }
+
+    // -----------------------------------------------------------------------
+    // 9. DIM ATMOSPHERIC INTERIOR CHANDELIERS, CONE SHADOW LIGHTS & ELEVATOR CAB LIGHT
+    // -----------------------------------------------------------------------
+    // Build interior occluders array before baking static shadow cones
+    for (let i = 0; i < interiorCasters.length; i++) {
+      interiorOccluders.push(buildStaticOccluderRecord(interiorCasters[i]));
+    }
+
+    // Dim warm Art Deco pendant fixture per floor (1 centered in front of elevator + subtle perimeter glow)
+    const pendantStemGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.42, 6);
+    const pendantRingGeo = new THREE.CylinderGeometry(0.46, 0.32, 0.24, 10);
+    const pendantBulbGeo = new THREE.SphereGeometry(0.18, 8, 6);
+
+    for (let k = 0; k < enclosedFloors; k++) {
+      const nextY = k + 1 < floorYs.length ? floorYs[k + 1] : enclosedTopY;
+      const lampY = nextY - 0.56;
+      const lampZ = 0.6; // Directly in front of elevator door & lobby aisle
+
+      const stem = new THREE.Mesh(pendantStemGeo, mats.agedBrass);
+      stem.position.set(0, lampY + 0.24, lampZ);
+      const shade = new THREE.Mesh(pendantRingGeo, mats.chandelierCrystal);
+      shade.position.set(0, lampY, lampZ);
+      const bulb = new THREE.Mesh(pendantBulbGeo, mats.chandelierCrystal);
+      bulb.position.set(0, lampY - 0.08, lampZ);
+      hotelInteriorGroup.add(stem, shade, bulb);
+
+      // Pooled warm PointLight anchor (dim & atmospheric, tagged to CHRYSLER_COMPLEX_HOTEL_KEY)
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        0,
+        lampY - 0.15,
+        lampZ,
+        0xffce84,
+        k === 0 ? 1.85 : 1.45,
+        24,
+        1.5,
+        k * 0.65,
+        false,
+        CHRYSLER_COMPLEX_HOTEL_KEY,
+        true
+      );
+
+      // Shadow-casting ConeLightData (includes dynamic elevator doors & entrance doors!)
+      const cone: ConeLightData = {
+        id: `chrysler_${key}_f${k}`,
+        origin: new THREE.Vector3(cx, lampY - 0.12, cz + lampZ),
+        direction: new THREE.Vector3(0, -1, 0),
+        cosInner: Math.cos(Math.PI * 0.34),
+        cosOuter: Math.cos(Math.PI * 0.48),
+        sinOuter: Math.sin(Math.PI * 0.48),
+        range: 19.0,
+        color: 0xffce84,
+        intensity: k === 0 ? 0.42 : 0.36,
+        isUnderground: false,
+        includeDynamicDoors: true,
+      };
+      if (interiorOccluders.length > 0) {
+        const bakedGeo = buildStaticPerspectiveShadowVolumeGeometry(
+          interiorOccluders,
+          cone,
+          20.0,
+          -1,
+          -1,
+          0.03
+        );
+        if (bakedGeo) {
+          cone.staticShadowGeometry = bakedGeo;
+        }
+      }
+      interiorLights.push(cone);
+    }
+
+    // Moving dim warm elevator cab spotlight (casts real folding lattice shadows as cab moves!)
+    const cabLight: ConeLightData = {
+      id: `chrysler_${key}_elev_cab`,
+      origin: new THREE.Vector3(cx, F0 + 2.46, cz + CORE_ELEV_CENTER_Z + 0.10),
+      direction: new THREE.Vector3(0, -1, 0),
+      cosInner: Math.cos(Math.PI * 0.32),
+      cosOuter: Math.cos(Math.PI * 0.47),
+      sinOuter: Math.sin(Math.PI * 0.47),
+      range: 14.0,
+      color: 0xffd188,
+      intensity: 0.34,
+      isUnderground: false,
+      includeDynamicDoors: true,
+    };
+    interiorLights.push(cabLight);
+
+    // -----------------------------------------------------------------------
+    // 10. BAKE SHELL, EXTERIOR & INTERIOR GEOMETRIES + ENTRANCE DOORS
+    // -----------------------------------------------------------------------
+    const bakedShell = bakeGroupToParts(shellTmp, (g) => g);
+    for (let i = 0; i < shellTmpGeos.length; i++) shellTmpGeos[i].dispose();
+    for (let i = 0; i < bakedShell.length; i++) {
+      const m = new THREE.Mesh(bakedShell[i].geo, bakedShell[i].mat);
+      m.receiveShadow = true;
+      hotelShellGroup.add(m);
+    }
+
+    const bakedExt = bakeGroupToParts(extTmp, (g) => g);
+    for (let i = 0; i < extTmpGeos.length; i++) extTmpGeos[i].dispose();
+    for (let i = 0; i < bakedExt.length; i++) {
+      const m = new THREE.Mesh(bakedExt[i].geo, bakedExt[i].mat);
+      m.receiveShadow = true;
+      surfaceGroup.add(m);
+    }
+
+    const bakedInt = bakeGroupToParts(interiorTmp, (g) => g);
+    for (let i = 0; i < interiorTmpGeos.length; i++) interiorTmpGeos[i].dispose();
+    for (let i = 0; i < bakedInt.length; i++) {
+      const m = new THREE.Mesh(bakedInt[i].geo, bakedInt[i].mat);
+      m.receiveShadow = true;
+      hotelInteriorGroup.add(m);
+    }
+
+    flushWindowBatch(surfaceGroup, windowBatch);
+
+    // Opening & Closing Art Deco Entrance Doors on ALL FIVE buildings!
+    const doors = buildChryslerEntranceDoors(hotelShellGroup, doorLocalZ);
+    const doorCollider = localBoxToWorldAABB(cx, cz, 0, 0, doorLocalZ, 2.95, 0.35, 5.0, 0);
+    colliders.push(doorCollider);
+
+    // -----------------------------------------------------------------------
+    // 11. STREETLAMPS, RAIN SPOUTS & STREET PROPS (STAYING CLEAR OF SUBWAY & RAIL!)
+    // -----------------------------------------------------------------------
+    pushRectCornerSpouts(
+      rainSpouts,
+      cx,
+      cz,
+      0,
+      0,
+      0,
+      podiumHalf,
+      podiumHalf,
+      podiumTopY,
+      0.14,
+      'building'
+    );
+
+    const lampCoords: Array<[number, number]> = [
+      [-23.5, 23.5],
+      [23.5, 23.5],
+      [-23.5, -23.5],
+      [23.5, -23.5],
+    ];
+    for (let li = 0; li < lampCoords.length; li++) {
+      const [lx, lz] = lampCoords[li];
+      const wx = cx + lx;
+      const wz = cz + lz;
+      if (isPointInStreetcarClearance(wx, wz, 1.5)) continue;
+      if (isPointInWestRailClearance(wx, wz, 2.5)) continue;
+      if (hasSouthSubwayEntry && lx >= 6.0 && lx <= 20.5 && lz >= -26.0 && lz <= -18.5) continue;
+
+      const lamp = buildStreetlamp(mats);
+      lamp.position.set(lx, 0.14, lz);
+      surfaceGroup.add(lamp);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, lx, lz, 0.32, 0.32, 5.2, 0));
+      pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, lx, 2.5, lz);
+      pushLightAnchor(lightAnchors, cx, cz, 0, lx, 4.95, lz, 0xffcc88, 2.0, 20, 1.6, li * 1.1, false);
+    }
+
+    const crowdSpots: Array<{ x: number; z: number; y: number; rotY: number; withLetter: boolean }> = [
+      { x: -7.5, z: podiumHalf + 4.2, y: 0.14, rotY: 0.4, withLetter: true },
+      { x: 7.5, z: podiumHalf + 4.0, y: 0.14, rotY: -0.5, withLetter: false },
+      { x: -(podiumHalf + 4.2), z: 4.5, y: 0.14, rotY: Math.PI * 0.45, withLetter: false },
+      { x: podiumHalf + 4.2, z: -4.5, y: 0.14, rotY: -Math.PI * 0.55, withLetter: false },
+    ].filter((sp) => {
+      const wx = cx + sp.x;
+      const wz = cz + sp.z;
+      if (isPointInStreetcarClearance(wx, wz, 1.2)) return false;
+      if (isPointInWestRailClearance(wx, wz, 2.5)) return false;
+      if (hasSouthSubwayEntry && sp.x >= 6.0 && sp.x <= 20.5 && sp.z >= -26.0 && sp.z <= -18.5) {
+        return false;
+      }
+      return true;
+    });
+
+    placeStreetCrowdAndLetters(
+      surfaceGroup,
+      crowdSpots,
+      bx,
+      bz,
+      cx,
+      cz,
+      0,
+      key,
+      ROLE_DISPLAY_NAME[role],
+      rng,
+      artifacts,
+      lightAnchors,
+      staticCasters
+    );
+
+    // -----------------------------------------------------------------------
+    // 12. SHADOW VOLUMES & ELEVATOR / INTERIOR ZONE RECORD
+    // -----------------------------------------------------------------------
+    const surfaceOccluders: StaticOccluderRecord[] = [];
+    for (let i = 0; i < staticCasters.length; i++) {
+      surfaceOccluders.push(buildStaticOccluderRecord(staticCasters[i]));
+    }
+    const shadowRes = finalizeBlockShadowMesh(staticCasters);
+    const intShadowRes = finalizeBlockShadowMesh(interiorCasters);
+
+    const phaseOffset = (hashCoords(seed, bx, bz, 919) % 1000) * 0.045;
+    const elevator: HotelElevatorZone = {
+      minX: HOTEL_ELEV_MIN_X,
+      maxX: HOTEL_ELEV_MAX_X,
+      minZ: CORE_ELEV_BACK_Z,
+      maxZ: CORE_ELEV_FRONT_Z,
+      floorYs,
+      phaseOffset,
+      currentY: F0,
+      doorOpen: 1,
+      stoppedFloor: 0,
+      cabGroup,
+      cabDoorGroup,
+      floorDoorGroups,
+      floorGateColliders,
+      cabFrontCollider,
+      cableMesh,
+      counterweightMesh,
+      cabLight,
+      ceilY: elevCeilY,
+    };
+
+    const hotelInterior: HotelInteriorZone = {
+      worldX: cx,
+      worldZ: cz,
+      rotSteps: 0,
+      hotelName: ROLE_DISPLAY_NAME[role],
+      numFloors,
+      floorYs,
+      ceilY: isCenter ? elevCeilY : enclosedTopY,
+      minX: -(podiumHalf - 0.1),
+      maxX: podiumHalf - 0.1,
+      minZ: -(podiumHalf - 0.1),
+      maxZ: podiumHalf + 0.15,
+      floors,
+      stairs,
+      elevator,
+      isVisible: false,
+      leftDoorPivot: doors.leftDoorPivot,
+      rightDoorPivot: doors.rightDoorPivot,
+      doorOpenAmount: 0,
+      doorLocalZ,
+      doorCollider,
+      openAirAboveY: isCenter ? CHRYSLER_OBS_OPEN_AIR_Y : undefined,
+      bridgeZones,
+      isChryslerComplex: true,
+      chryslerRole: role,
+      skybridgeFloorIdx: CHRYSLER_SKYBRIDGE_FLOOR_IDX,
+      observationFloorIdx: isCenter ? CHRYSLER_OBS_FLOOR_IDX : undefined,
+      interiorOccluders,
+      interiorLights,
+    };
+
+    const maxVisualY = isCenter ? 142 : 66;
+    const halfGrid = GRID_STEP * 0.5 + 2;
+    const boundingBox = new THREE.Box3(
+      new THREE.Vector3(cx - halfGrid, -2.5, cz - halfGrid),
+      new THREE.Vector3(cx + halfGrid, maxVisualY, cz + halfGrid)
+    );
+
+    return {
+      key,
+      bx,
+      bz,
+      name: `${ROLE_DISPLAY_NAME[role]} (${formatStreetAddress(bx, bz)})`,
+      kind: 'chrysler',
+      group: blockGroup,
+      surfaceGroup,
+      hotelShellGroup,
+      hotelInteriorGroup,
+      hotelInterior,
+      boundingBox,
+      colliders,
+      skyObstacles: [],
+      artifacts,
+      lightAnchors,
+      rainSpouts,
+      rainShelters,
+      surfaceOccluders,
+      shadowVolumeMesh: shadowRes?.mesh,
+      shadowVolumeBounds: shadowRes?.bounds,
+      hotelInteriorShadowMesh: intShadowRes?.mesh,
+    };
+  }
+
+  return {
+    buildChryslerBlock,
+  };
+}

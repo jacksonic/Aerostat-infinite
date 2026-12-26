@@ -758,6 +758,7 @@ export type CityBlockKind =
   | 'red_yard'
   | 'botanical'
   | 'empire'
+  | 'chrysler'
   | 'mountain'
   | 'scrub_grass'
   | 'rocky_dirt'
@@ -801,6 +802,32 @@ export function isEmpireBlock(bx: number, bz: number): boolean {
   return bx === EMPIRE_BX && bz === EMPIRE_BZ;
 }
 
+// Art Deco Chrysler-Building-styled Skyscraper Complex centered 4 blocks NW of Union Station at (-3, -3),
+// with four smaller Art Deco annex skyscrapers & elevated skybridges on the four NESW blocks around it:
+// Center (-3, -3), North (-3, -4), East (-2, -3), South (-3, -2), West (-4, -3).
+// Odd-odd center parity keeps all 5 blocks completely clear of surface subway station kiosks, Yellow Monorail,
+// Blue Line stations, and West Rail tracks.
+export const CHRYSLER_CENTER_BX = -3;
+export const CHRYSLER_CENTER_BZ = -3;
+export const CHRYSLER_CENTER_X = CHRYSLER_CENTER_BX * GRID_STEP; // -210.0
+export const CHRYSLER_CENTER_Z = CHRYSLER_CENTER_BZ * GRID_STEP; // -210.0
+export const CHRYSLER_COMPLEX_HOTEL_KEY = 'chrysler_complex';
+
+export type ChryslerRole = 'center' | 'north' | 'east' | 'south' | 'west';
+
+export function getChryslerRole(bx: number, bz: number): ChryslerRole | null {
+  if (bx === CHRYSLER_CENTER_BX && bz === CHRYSLER_CENTER_BZ) return 'center';
+  if (bx === CHRYSLER_CENTER_BX && bz === CHRYSLER_CENTER_BZ - 1) return 'north';
+  if (bx === CHRYSLER_CENTER_BX + 1 && bz === CHRYSLER_CENTER_BZ) return 'east';
+  if (bx === CHRYSLER_CENTER_BX && bz === CHRYSLER_CENTER_BZ + 1) return 'south';
+  if (bx === CHRYSLER_CENTER_BX - 1 && bz === CHRYSLER_CENTER_BZ) return 'west';
+  return null;
+}
+
+export function isChryslerComplexBlock(bx: number, bz: number): boolean {
+  return getChryslerRole(bx, bz) !== null;
+}
+
 export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
   const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
   const hasSouthSubwayEntry =
@@ -834,6 +861,9 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
   }
   if (isEmpireBlock(bx, bz)) {
     return 'empire';
+  }
+  if (isChryslerComplexBlock(bx, bz)) {
+    return 'chrysler';
   }
   if (isGreenYardBlock(bx, bz)) {
     return 'green_yard';
@@ -1170,7 +1200,8 @@ export function getHotelRotSteps(seed: number, bx: number, bz: number): number {
     (bx === 2 && bz === -1) ||
     (bx === 2 && bz === 0) ||
     isBotanicalBlock(bx, bz) ||
-    isEmpireBlock(bx, bz);
+    isEmpireBlock(bx, bz) ||
+    isChryslerComplexBlock(bx, bz);
   if (!isFixedBlock) {
     rng();
   }
