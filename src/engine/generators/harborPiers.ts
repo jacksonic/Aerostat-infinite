@@ -1002,10 +1002,21 @@ export function createHarborPiersGenerator(
         pushCol(px - 0.38, px + 0.38, archZ - 0.38, archZ + 0.38, HARBOR_PIER_DECK_Y, HARBOR_PIER_DECK_Y + 6.0);
       }
       const signW = archHalfW * 2 + 0.62;
+      const signFaceW = archHalfW * 2 - 0.82;
       addBox(signW, 1.38, 0.34, 0, HARBOR_PIER_DECK_Y + 5.25, archZ, mats.rustedIron);
       addBox(signW + 0.16, 0.14, 0.44, 0, HARBOR_PIER_DECK_Y + 5.96, archZ, mats.agedBrass);
       addBox(signW + 0.16, 0.14, 0.44, 0, HARBOR_PIER_DECK_Y + 4.54, archZ, mats.agedBrass);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, HARBOR_PIER_DECK_Y + 5.25, archZ, signW, 1.48, 0.4);
+      // Keep static shadow caster strictly inside the iron header beam so sign faces never self-occlude
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, HARBOR_PIER_DECK_Y + 5.25, archZ, signW - 0.08, 1.32, 0.28);
+
+      // Stand-off brass brackets & slim sign backing boards mounted proud of both portal faces
+      for (const sideZ of [-1, 1] as const) {
+        for (const bxOff of [-signFaceW * 0.38, 0, signFaceW * 0.38]) {
+          addBox(0.14, 0.14, 0.18, bxOff, HARBOR_PIER_DECK_Y + 5.62, archZ + sideZ * 0.24, mats.agedBrass);
+          addBox(0.14, 0.14, 0.18, bxOff, HARBOR_PIER_DECK_Y + 4.88, archZ + sideZ * 0.24, mats.agedBrass);
+        }
+        addBox(signFaceW + 0.16, 1.28, 0.06, 0, HARBOR_PIER_DECK_Y + 5.25, archZ + sideZ * 0.31, mats.rustedIron);
+      }
 
       if (typeof document !== 'undefined') {
         const canvas = document.createElement('canvas');
@@ -1039,16 +1050,15 @@ export function createHarborPiersGenerator(
             metalness: 0.18,
           })
         );
-        const signFaceGeo = new THREE.PlaneGeometry(signW - 0.6, 1.18);
+        const signFaceGeo = new THREE.PlaneGeometry(signFaceW, 1.18);
         extTmpGeos.push(signFaceGeo);
-        // North face (visible walking south down the pier) — offset proud to avoid coplanars
+        // Push both sign faces cleanly proud of columns (+/-0.31) and standoff board (+/-0.34) to eliminate occlusion
         const northFace = new THREE.Mesh(signFaceGeo, signMat);
-        northFace.position.set(0, HARBOR_PIER_DECK_Y + 5.25, archZ - 0.19);
+        northFace.position.set(0, HARBOR_PIER_DECK_Y + 5.25, archZ - 0.37);
         northFace.rotation.y = Math.PI;
         extGroup.add(northFace);
-        // South face (visible looking back from the aircraft & harbor)
         const southFace = new THREE.Mesh(signFaceGeo, signMat);
-        southFace.position.set(0, HARBOR_PIER_DECK_Y + 5.25, archZ + 0.19);
+        southFace.position.set(0, HARBOR_PIER_DECK_Y + 5.25, archZ + 0.37);
         extGroup.add(southFace);
       }
 

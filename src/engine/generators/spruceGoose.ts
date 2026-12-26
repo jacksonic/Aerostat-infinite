@@ -214,28 +214,79 @@ interface WingStation {
 
 function buildWatertightWingHalfGeometry(
   stations: WingStation[],
-  side: 1 | -1
+  side: 1 | -1,
+  highDetail = true
 ): THREE.BufferGeometry {
-  // 8-point airfoil cross-section clockwise in (z, y) from leading edge over top to trailing edge and back underneath
-  // Profile fractions: (tChord from lead=0..trail=1, yFrac in [-0.5..+0.5])
-  const profile: Array<[number, number]> = [
-    [0.0, 0.02], // leading nose
-    [0.14, 0.42], // upper forward camber
-    [0.36, 0.52], // upper crest
-    [0.72, 0.3], // upper aft taper
-    [1.0, 0.0], // trailing edge
-    [0.72, -0.22], // lower aft
-    [0.35, -0.44], // lower belly
-    [0.12, -0.34], // lower forward
-  ];
+  // NACA 2415-inspired cambered airfoil: smooth 20-point cosine-spaced ring for visuals, 8-point for shadow occluders
+  const profile: Array<[number, number]> = highDetail
+    ? [
+        [0.0, 0.0],
+        [0.025, 0.19],
+        [0.08, 0.34],
+        [0.16, 0.45],
+        [0.27, 0.51],
+        [0.4, 0.52],
+        [0.54, 0.46],
+        [0.68, 0.35],
+        [0.82, 0.2],
+        [0.93, 0.08],
+        [1.0, 0.0],
+        [0.93, -0.05],
+        [0.82, -0.13],
+        [0.68, -0.23],
+        [0.54, -0.32],
+        [0.4, -0.39],
+        [0.27, -0.43],
+        [0.16, -0.4],
+        [0.08, -0.31],
+        [0.025, -0.17],
+      ]
+    : [
+        [0.0, 0.02],
+        [0.14, 0.42],
+        [0.36, 0.52],
+        [0.72, 0.3],
+        [1.0, 0.0],
+        [0.72, -0.22],
+        [0.35, -0.44],
+        [0.12, -0.34],
+      ];
+
+  // Append smoothly rounded elliptical wingtip stations for visual meshes
+  const effectiveStations: WingStation[] = [...stations];
+  if (highDetail && stations.length >= 2) {
+    const tip = stations[stations.length - 1];
+    const prev = stations[stations.length - 2];
+    const chord = tip.zLead - tip.zTrail;
+    const zMid = (tip.zLead + tip.zTrail) * 0.5;
+    const tipExt = Math.min(1.65, chord * 0.34);
+    const dyDx = (tip.yCenter - prev.yCenter) / Math.max(0.1, tip.x - prev.x);
+    const tipRings = [
+      { f: 0.42, cScale: 0.86, tScale: 0.8 },
+      { f: 0.78, cScale: 0.58, tScale: 0.5 },
+      { f: 1.0, cScale: 0.22, tScale: 0.16 },
+    ];
+    for (const r of tipRings) {
+      const dx = tipExt * r.f;
+      const halfC = chord * 0.5 * r.cScale;
+      effectiveStations.push({
+        x: tip.x + dx,
+        yCenter: tip.yCenter + dyDx * dx,
+        zLead: zMid + halfC,
+        zTrail: zMid - halfC,
+        thickness: Math.max(0.08, tip.thickness * r.tScale),
+      });
+    }
+  }
+
   const ringPts = profile.length;
-  const cols = stations.length;
+  const cols = effectiveStations.length;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
 
   for (let i = 0; i < cols; i++) {
-    const st = stations[i];
+    const st = effectiveStations[i];
     const chord = st.zLead - st.zTrail;
     const xPos = st.x * side;
     for (let j = 0; j < ringPts; j++) {
@@ -301,7 +352,8 @@ function buildWatertightWingHalfGeometry(
 
 /**
  * Watertight lofted fuselage section along Z (stations strictly increasing in z).
- * Cross-section is an 8-point rounded-top V-bottom flying-boat hull ring.
+ * High-detail mode generates a smooth 24-point sculpted flying-boat hull ring
+ * (V-bottom deadrise, flared hydroplane chine, curved tumblehome sides & elliptical dorsal arch).
  */
 interface HullStation {
   z: number;
@@ -312,8 +364,11 @@ interface HullStation {
   yCrown: number;
 }
 
-function buildWatertightHullLoftGeometry(stations: HullStation[]): THREE.BufferGeometry {
-  const ringPts = 8;
+function buildWatertightHullLoftGeometry(
+  stations: HullStation[],
+  highDetail = true
+): THREE.BufferGeometry {
+  const ringPts = highDetail ? 24 : 8;
   const cols = stations.length;
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -322,18 +377,53 @@ function buildWatertightHullLoftGeometry(stations: HullStation[]): THREE.BufferG
   for (let i = 0; i < cols; i++) {
     const s = stations[i];
     const hw = Math.max(0.06, s.halfW);
-    const crownW = hw * 0.56;
-    const chineW = hw * 0.96;
-    const pts: Array<[number, number]> = [
-      [0, s.yKeel], // 0 bottom keel
-      [chineW, s.yChine], // 1 +X chine
-      [hw, (s.yChine + s.yShoulder) * 0.52], // 2 +X mid-flank
-      [crownW, s.yShoulder], // 3 +X upper shoulder
-      [0, s.yCrown], // 4 top crown
-      [-crownW, s.yShoulder], // 5 -X upper shoulder
-      [-hw, (s.yChine + s.yShoulder) * 0.52], // 6 -X mid-flank
-      [-chineW, s.yChine], // 7 -X chine
-    ];
+    const pts: Array<[number, number]> = [];
+
+    if (highDetail) {
+      // Smooth 24-point CCW ring starting at bottom keel (0, yKeel) -> +X chine -> +X curved flank -> crown -> -X mirror
+      const chineW = hw * 0.96;
+      const shoulderW = hw * 0.84;
+      const sideH = Math.max(0.02, s.yShoulder - s.yChine);
+      const archH = Math.max(0.02, s.yCrown - s.yShoulder);
+
+      // Right half (+X) from keel (idx 0) to crown (idx 12)
+      const rightPts: Array<[number, number]> = [
+        [0, s.yKeel], // 0: keel bottom
+        [chineW * 0.36, THREE.MathUtils.lerp(s.yKeel, s.yChine, 0.32)], // 1: lower V-hull
+        [chineW * 0.72, THREE.MathUtils.lerp(s.yKeel, s.yChine, 0.68)], // 2: outer V-hull
+        [chineW, s.yChine], // 3: hydroplane chine edge
+        [hw * 0.995, s.yChine + sideH * 0.18], // 4: lower flank curve
+        [hw, s.yChine + sideH * 0.42], // 5: maximum beam mid-flank
+        [hw * 0.975, s.yChine + sideH * 0.68], // 6: upper tumblehome
+        [hw * 0.92, s.yChine + sideH * 0.88], // 7: shoulder curve
+        [shoulderW, s.yShoulder], // 8: dorsal arch springline
+        [shoulderW * Math.cos(Math.PI * 0.125), s.yShoulder + archH * Math.sin(Math.PI * 0.125)], // 9
+        [shoulderW * Math.cos(Math.PI * 0.25), s.yShoulder + archH * Math.sin(Math.PI * 0.25)], // 10
+        [shoulderW * Math.cos(Math.PI * 0.375), s.yShoulder + archH * Math.sin(Math.PI * 0.375)], // 11
+        [0, s.yCrown], // 12: top dorsal crown
+      ];
+      for (let k = 0; k < rightPts.length; k++) {
+        pts.push(rightPts[k]);
+      }
+      // Mirror left half (-X) from idx 11 down to idx 1 (11 points -> total 24)
+      for (let k = rightPts.length - 2; k >= 1; k--) {
+        pts.push([-rightPts[k][0], rightPts[k][1]]);
+      }
+    } else {
+      const crownW = hw * 0.56;
+      const chineW = hw * 0.96;
+      pts.push(
+        [0, s.yKeel],
+        [chineW, s.yChine],
+        [hw, (s.yChine + s.yShoulder) * 0.52],
+        [crownW, s.yShoulder],
+        [0, s.yCrown],
+        [-crownW, s.yShoulder],
+        [-hw, (s.yChine + s.yShoulder) * 0.52],
+        [-chineW, s.yChine]
+      );
+    }
+
     for (let j = 0; j < ringPts; j++) {
       positions.push(pts[j][0], pts[j][1], s.z);
       uvs.push(s.z / 8.0, j / ringPts);
@@ -386,6 +476,7 @@ function buildWatertightHullLoftGeometry(stations: HullStation[]): THREE.BufferG
 
 /**
  * Watertight tapered vertical fin loft along +Y (stations increasing in y).
+ * High-detail mode uses a smooth 16-point NACA symmetrical airfoil and rounded dome tip.
  */
 interface FinStation {
   y: number;
@@ -394,28 +485,70 @@ interface FinStation {
   halfThick: number;
 }
 
-function buildWatertightVerticalFinGeometry(stations: FinStation[]): THREE.BufferGeometry {
-  const ringPts = 6;
-  const cols = stations.length;
+function buildWatertightVerticalFinGeometry(
+  stations: FinStation[],
+  highDetail = true
+): THREE.BufferGeometry {
+  // Symmetrical NACA airfoil fractions (tChord 0..1, thickness multiplier 0..1)
+  const nacaHalf: Array<[number, number]> = highDetail
+    ? [
+        [0.0, 0.0],
+        [0.04, 0.48],
+        [0.12, 0.78],
+        [0.24, 0.96],
+        [0.36, 1.0],
+        [0.52, 0.88],
+        [0.7, 0.64],
+        [0.86, 0.34],
+        [1.0, 0.0],
+      ]
+    : [
+        [0.0, 0.0],
+        [0.34, 1.0],
+        [0.72, 0.55],
+        [1.0, 0.0],
+      ];
+
+  const effectiveStations: FinStation[] = [...stations];
+  if (highDetail && stations.length >= 2) {
+    const top = stations[stations.length - 1];
+    const chord = top.zLead - top.zTrail;
+    const zMid = (top.zLead + top.zTrail) * 0.5;
+    effectiveStations.push(
+      {
+        y: top.y + 0.38,
+        zLead: zMid + chord * 0.4,
+        zTrail: zMid - chord * 0.4,
+        halfThick: Math.max(0.08, top.halfThick * 0.72),
+      },
+      {
+        y: top.y + 0.62,
+        zLead: zMid + chord * 0.22,
+        zTrail: zMid - chord * 0.22,
+        halfThick: Math.max(0.05, top.halfThick * 0.35),
+      }
+    );
+  }
+
+  const ringPts = (nacaHalf.length - 1) * 2;
+  const cols = effectiveStations.length;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
 
   for (let i = 0; i < cols; i++) {
-    const s = stations[i];
+    const s = effectiveStations[i];
     const chord = s.zLead - s.zTrail;
-    const zMid = s.zLead - chord * 0.34;
-    const zAft = s.zLead - chord * 0.72;
-    const ht = Math.max(0.06, s.halfThick);
-    // Ordered CW in XZ -> outward normals as y increases
-    const pts: Array<[number, number]> = [
-      [0, s.zLead], // 0 leading edge
-      [ht, zMid], // 1 +X max thick
-      [ht * 0.55, zAft], // 2 +X aft
-      [0, s.zTrail], // 3 trailing edge
-      [-ht * 0.55, zAft], // 4 -X aft
-      [-ht, zMid], // 5 -X max thick
-    ];
+    const ht = Math.max(0.05, s.halfThick);
+    const pts: Array<[number, number]> = [];
+    // Leading -> +X side -> trailing
+    for (let j = 0; j < nacaHalf.length; j++) {
+      pts.push([ht * nacaHalf[j][1], s.zLead - chord * nacaHalf[j][0]]);
+    }
+    // Trailing -> -X side -> leading (excluding endpoints)
+    for (let j = nacaHalf.length - 2; j >= 1; j--) {
+      pts.push([-ht * nacaHalf[j][1], s.zLead - chord * nacaHalf[j][0]]);
+    }
     for (let j = 0; j < ringPts; j++) {
       positions.push(pts[j][0], s.y, pts[j][1]);
       uvs.push(s.y / 6.0, j / ringPts);
@@ -459,6 +592,112 @@ function buildWatertightVerticalFinGeometry(stations: FinStation[]): THREE.Buffe
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Watertight convex polygonal horizontal slab (CCW outward) for sealing curved cockpit floor & ceiling caps.
+ * pointsXZ must be ordered CCW when viewed from +Y looking down (or clockwise in XZ — centroid fan fixes winding).
+ */
+function buildWatertightConvexSlab(
+  pointsXZ: Array<[number, number]>,
+  yBot: number,
+  yTop: number
+): THREE.BufferGeometry {
+  const n = pointsXZ.length;
+  // Ensure CCW when viewed from +Y: signed area in (x, -z) > 0 => sum(x0*z1 - x1*z0) < 0
+  let area2 = 0;
+  for (let i = 0; i < n; i++) {
+    const [x0, z0] = pointsXZ[i];
+    const [x1, z1] = pointsXZ[(i + 1) % n];
+    area2 += x0 * z1 - x1 * z0;
+  }
+  const ring = area2 > 0 ? [...pointsXZ].reverse() : pointsXZ;
+
+  let cx = 0;
+  let cz = 0;
+  for (let i = 0; i < n; i++) {
+    cx += ring[i][0];
+    cz += ring[i][1];
+  }
+  cx /= n;
+  cz /= n;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  // 0..n-1 bottom ring, n..2n-1 top ring, 2n bottom center, 2n+1 top center
+  for (let i = 0; i < n; i++) {
+    positions.push(ring[i][0], yBot, ring[i][1]);
+    uvs.push(ring[i][0] / 4, ring[i][1] / 4);
+  }
+  for (let i = 0; i < n; i++) {
+    positions.push(ring[i][0], yTop, ring[i][1]);
+    uvs.push(ring[i][0] / 4, ring[i][1] / 4);
+  }
+  const botCenter = 2 * n;
+  const topCenter = 2 * n + 1;
+  positions.push(cx, yBot, cz, cx, yTop, cz);
+  uvs.push(cx / 4, cz / 4, cx / 4, cz / 4);
+
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    // Side walls (outward)
+    indices.push(i, j, n + j, i, n + j, n + i);
+    // Top cap (+Y outward)
+    indices.push(topCenter, n + i, n + j);
+    // Bottom cap (-Y outward)
+    indices.push(botCenter, j, i);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Smooth 24-segment NACA radial engine cowling & streamlined aft nacelle fairing (local +Z = front).
+ */
+function buildStreamlinedNacelleGeometry(): THREE.BufferGeometry {
+  // Lathe profile around +Y axis, then rotated +PI/2 around X so +Y maps to +Z (forward)!
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.05, -5.8), // Tapered aft tail fairing inside wing
+    new THREE.Vector2(0.85, -4.6),
+    new THREE.Vector2(1.26, -3.1),
+    new THREE.Vector2(1.38, -1.6),
+    new THREE.Vector2(1.4, -0.35), // Max cowling diameter over R-4360 cylinders
+    new THREE.Vector2(1.36, 0.55),
+    new THREE.Vector2(1.27, 1.15),
+    new THREE.Vector2(1.16, 1.48), // Rounded NACA leading lip
+    new THREE.Vector2(1.04, 1.62),
+    new THREE.Vector2(0.96, 1.56), // Curves slightly inward into dark intake throat
+    new THREE.Vector2(0.94, 1.25),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 24);
+  geo.rotateX(Math.PI * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Smooth parabolic aerodynamic propeller spinner (local +Z = nose tip).
+ */
+function buildStreamlinedSpinnerGeometry(): THREE.BufferGeometry {
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.45, -0.25),
+    new THREE.Vector2(0.44, 0.05),
+    new THREE.Vector2(0.39, 0.35),
+    new THREE.Vector2(0.3, 0.62),
+    new THREE.Vector2(0.17, 0.84),
+    new THREE.Vector2(0.02, 0.96),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 18);
+  geo.rotateX(Math.PI * 0.5);
   geo.computeVertexNormals();
   return geo;
 }
@@ -1018,51 +1257,69 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   };
 
   // --------------------------------------------------------------------------
-  // 1A. FULL-SCALE LOFTED FLYING-BOAT HULL (Length 66.65 m: z in [-33.32, +33.32])
+  // 1A. FULL-SCALE SMOOTH SCULPTED FLYING-BOAT HULL (Length 66.65 m: z in [-33.32, +33.32])
   // --------------------------------------------------------------------------
   // 1) Lower watertight planing boat hull beneath the cabin floor (y <= 2.55)
+  //    Maintains full beam (halfW >= 3.74) across the entire walkable cabin z in [-10.5, +25.8] -> ZERO floor-wall leaks!
   const lowerHullStations: HullStation[] = [
-    { z: -10.5, halfW: 3.35, yKeel: -0.75, yChine: 0.55, yShoulder: 2.35, yCrown: 2.48 },
-    { z: 1.5, halfW: 3.72, yKeel: -1.42, yChine: 0.15, yShoulder: 2.42, yCrown: 2.48 }, // Planing step aft
-    { z: 2.1, halfW: 3.76, yKeel: -1.78, yChine: 0.05, yShoulder: 2.42, yCrown: 2.48 }, // Planing step drop!
-    { z: 14.5, halfW: 3.82, yKeel: -1.72, yChine: 0.2, yShoulder: 2.42, yCrown: 2.48 },
-    { z: 23.5, halfW: 3.55, yKeel: -1.25, yChine: 0.65, yShoulder: 2.42, yCrown: 2.48 },
-    { z: 29.2, halfW: 2.35, yKeel: -0.25, yChine: 1.45, yShoulder: 2.85, yCrown: 3.4 },
-    { z: 32.1, halfW: 1.12, yKeel: 1.15, yChine: 2.55, yShoulder: 3.85, yCrown: 4.55 },
-    { z: 33.32, halfW: 0.18, yKeel: 2.95, yChine: 3.35, yShoulder: 3.85, yCrown: 4.15 }, // Rounded nose tip!
+    { z: -10.6, halfW: 3.74, yKeel: -0.78, yChine: 0.58, yShoulder: 2.38, yCrown: 2.52 },
+    { z: -5.0, halfW: 3.76, yKeel: -1.12, yChine: 0.36, yShoulder: 2.42, yCrown: 2.52 },
+    { z: 1.5, halfW: 3.8, yKeel: -1.44, yChine: 0.16, yShoulder: 2.44, yCrown: 2.52 }, // Planing step aft
+    { z: 2.1, halfW: 3.82, yKeel: -1.78, yChine: 0.06, yShoulder: 2.44, yCrown: 2.52 }, // Planing step drop!
+    { z: 9.0, halfW: 3.84, yKeel: -1.76, yChine: 0.12, yShoulder: 2.44, yCrown: 2.52 },
+    { z: 16.5, halfW: 3.84, yKeel: -1.68, yChine: 0.24, yShoulder: 2.44, yCrown: 2.52 },
+    { z: 22.0, halfW: 3.8, yKeel: -1.42, yChine: 0.46, yShoulder: 2.44, yCrown: 2.52 },
+    { z: 25.8, halfW: 3.75, yKeel: -1.04, yChine: 0.82, yShoulder: 2.44, yCrown: 2.52 },
+    { z: 27.6, halfW: 3.12, yKeel: -0.68, yChine: 1.12, yShoulder: 2.65, yCrown: 2.95 },
+    { z: 29.2, halfW: 2.42, yKeel: -0.22, yChine: 1.48, yShoulder: 2.95, yCrown: 3.45 },
+    { z: 30.8, halfW: 1.72, yKeel: 0.42, yChine: 1.98, yShoulder: 3.42, yCrown: 4.02 },
+    { z: 32.1, halfW: 1.05, yKeel: 1.25, yChine: 2.62, yShoulder: 3.85, yCrown: 4.45 },
+    { z: 32.9, halfW: 0.48, yKeel: 2.22, yChine: 3.1, yShoulder: 3.92, yCrown: 4.35 },
+    { z: 33.32, halfW: 0.14, yKeel: 3.12, yChine: 3.42, yShoulder: 3.82, yCrown: 4.08 }, // Smooth rounded nose tip!
   ];
-  const lowerHullGeo = trackTmp(buildWatertightHullLoftGeometry(lowerHullStations));
+  const lowerHullGeo = trackTmp(buildWatertightHullLoftGeometry(lowerHullStations, true));
+  const lowerHullOccGeo = trackTmp(buildWatertightHullLoftGeometry(lowerHullStations, false));
   staticExtBuilder.add(new THREE.Mesh(lowerHullGeo, duramoldBottomMat));
-  appendGeometryToRaw(extOccPos, extOccIdx, lowerHullGeo);
-  appendGeometryToRaw(intOccPos, intOccIdx, lowerHullGeo);
+  appendGeometryToRaw(extOccPos, extOccIdx, lowerHullOccGeo);
+  appendGeometryToRaw(intOccPos, intOccIdx, lowerHullOccGeo);
 
-  // 2) Nose forward fairing (between cockpit front glass z=28.8 and nose tip z=33.32)
+  // 2) Smooth sculpted nose forward fairing (blends cleanly from cockpit nose sill z=27.6 to rounded tip z=33.32)
   const noseFairingStations: HullStation[] = [
-    { z: 28.6, halfW: 2.42, yKeel: 2.4, yChine: 3.2, yShoulder: 5.55, yCrown: 6.28 },
-    { z: 30.8, halfW: 1.72, yKeel: 2.35, yChine: 3.25, yShoulder: 5.15, yCrown: 5.72 },
-    { z: 32.4, halfW: 0.92, yKeel: 2.45, yChine: 3.2, yShoulder: 4.45, yCrown: 4.92 },
-    { z: 33.32, halfW: 0.18, yKeel: 3.1, yChine: 3.5, yShoulder: 4.0, yCrown: 4.25 },
+    { z: 27.6, halfW: 2.72, yKeel: 2.38, yChine: 3.12, yShoulder: 5.52, yCrown: 6.26 },
+    { z: 28.8, halfW: 2.38, yKeel: 2.35, yChine: 3.18, yShoulder: 5.45, yCrown: 6.22 },
+    { z: 29.9, halfW: 2.02, yKeel: 2.34, yChine: 3.22, yShoulder: 5.26, yCrown: 5.95 },
+    { z: 31.0, halfW: 1.56, yKeel: 2.38, yChine: 3.24, yShoulder: 4.92, yCrown: 5.52 },
+    { z: 32.0, halfW: 1.06, yKeel: 2.52, yChine: 3.28, yShoulder: 4.52, yCrown: 5.02 },
+    { z: 32.75, halfW: 0.56, yKeel: 2.82, yChine: 3.4, yShoulder: 4.18, yCrown: 4.55 },
+    { z: 33.32, halfW: 0.14, yKeel: 3.2, yChine: 3.55, yShoulder: 3.92, yCrown: 4.15 },
   ];
-  const noseFairingGeo = trackTmp(buildWatertightHullLoftGeometry(noseFairingStations));
+  const noseFairingGeo = trackTmp(buildWatertightHullLoftGeometry(noseFairingStations, true));
+  const noseFairingOccGeo = trackTmp(buildWatertightHullLoftGeometry(noseFairingStations, false));
   staticExtBuilder.add(new THREE.Mesh(noseFairingGeo, duramoldMat));
-  appendGeometryToRaw(extOccPos, extOccIdx, noseFairingGeo);
-  appendGeometryToRaw(intOccPos, intOccIdx, noseFairingGeo);
+  appendGeometryToRaw(extOccPos, extOccIdx, noseFairingOccGeo);
+  appendGeometryToRaw(intOccPos, intOccIdx, noseFairingOccGeo);
 
-  // 3) Aft swept tailboom fuselage (z in [-33.32, -10.2], completely closed)
+  // 3) Smooth swept aft tailboom fuselage (z in [-33.32, -9.8], matches mid-fuselage beam 3.74 & vaulted crown 9.25 seamlessly!)
   const aftHullStations: HullStation[] = [
-    { z: -33.32, halfW: 0.16, yKeel: 4.85, yChine: 5.1, yShoulder: 5.55, yCrown: 5.8 },
-    { z: -30.0, halfW: 0.72, yKeel: 4.15, yChine: 4.75, yShoulder: 6.15, yCrown: 6.65 },
-    { z: -23.5, halfW: 1.72, yKeel: 2.45, yChine: 3.5, yShoulder: 6.6, yCrown: 7.35 },
-    { z: -16.5, halfW: 2.72, yKeel: 0.65, yChine: 2.05, yShoulder: 7.15, yCrown: 8.15 },
-    { z: -10.2, halfW: 3.45, yKeel: -0.7, yChine: 0.65, yShoulder: 7.65, yCrown: 8.95 },
+    { z: -33.32, halfW: 0.14, yKeel: 4.88, yChine: 5.12, yShoulder: 5.52, yCrown: 5.74 },
+    { z: -32.2, halfW: 0.36, yKeel: 4.62, yChine: 5.0, yShoulder: 5.82, yCrown: 6.22 },
+    { z: -30.0, halfW: 0.78, yKeel: 4.1, yChine: 4.72, yShoulder: 6.18, yCrown: 6.72 },
+    { z: -27.0, halfW: 1.28, yKeel: 3.32, yChine: 4.18, yShoulder: 6.46, yCrown: 7.12 },
+    { z: -23.5, halfW: 1.84, yKeel: 2.38, yChine: 3.45, yShoulder: 6.74, yCrown: 7.52 },
+    { z: -19.8, halfW: 2.42, yKeel: 1.38, yChine: 2.62, yShoulder: 7.04, yCrown: 7.98 },
+    { z: -16.0, halfW: 2.98, yKeel: 0.45, yChine: 1.82, yShoulder: 7.36, yCrown: 8.46 },
+    { z: -12.8, halfW: 3.44, yKeel: -0.26, yChine: 1.16, yShoulder: 7.64, yCrown: 8.88 },
+    { z: -10.2, halfW: 3.74, yKeel: -0.76, yChine: 0.62, yShoulder: 7.82, yCrown: 9.18 },
+    { z: -9.8, halfW: 3.74, yKeel: -0.82, yChine: 0.56, yShoulder: 7.84, yCrown: 9.2 },
   ];
-  const aftHullGeo = trackTmp(buildWatertightHullLoftGeometry(aftHullStations));
+  const aftHullGeo = trackTmp(buildWatertightHullLoftGeometry(aftHullStations, true));
+  const aftHullOccGeo = trackTmp(buildWatertightHullLoftGeometry(aftHullStations, false));
   staticExtBuilder.add(new THREE.Mesh(aftHullGeo, duramoldMat));
-  appendGeometryToRaw(extOccPos, extOccIdx, aftHullGeo);
-  appendGeometryToRaw(intOccPos, intOccIdx, aftHullGeo);
+  appendGeometryToRaw(extOccPos, extOccIdx, aftHullOccGeo);
+  appendGeometryToRaw(intOccPos, intOccIdx, aftHullOccGeo);
 
-  // 4) Walkable Mid-Fuselage Cabin Shell (z in [-10.3, +28.8]) with REAL WINDOW & DOOR CUTOUTS!
-  //    Lower cargo walls (y: 2.48..5.45) + Upper fuselage walls & roof (y: 5.45..8.95)
+  // 4) Walkable Mid-Fuselage Cabin Shell (z in [-10.4, +29.0]) with REAL WINDOW & DOOR CUTOUTS
+  //    and airtight overlapping wall/floor/ceiling seams!
   const hullOuterX = 3.74;
   const hullInnerX = 3.24;
   const wallThick = hullOuterX - hullInnerX; // 0.50 m
@@ -1073,19 +1330,19 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
 
   for (const side of [-1, 1] as const) {
     const wx = side * wallMidX;
-    // Lower skirt below portholes (y: 2.48..3.62) — leave open at starboard boarding door (side=-1, z in [18.3, 21.3])
+    // Lower skirt below portholes (y: 2.38..3.64) — overlaps deeply into lower hull (2.52) to guarantee ZERO bottom seam leaks!
     if (side > 0) {
-      addExtBox(wallThick, 1.16, 36.2, wx, 3.06, 7.8, duramoldMat, 0, 0, 0, true, true);
+      addExtBox(wallThick, 1.28, 36.6, wx, 3.01, 7.9, duramoldMat, 0, 0, 0, true, true);
     } else {
-      addExtBox(wallThick, 1.16, 28.6, wx, 3.06, 4.0, duramoldMat, 0, 0, 0, true, true);
-      addExtBox(wallThick, 1.16, 4.8, wx, 3.06, 23.5, duramoldMat, 0, 0, 0, true, true);
+      addExtBox(wallThick, 1.28, 28.8, wx, 3.01, 4.0, duramoldMat, 0, 0, 0, true, true);
+      addExtBox(wallThick, 1.28, 5.0, wx, 3.01, 23.7, duramoldMat, 0, 0, 0, true, true);
     }
 
-    // Upper header above lower portholes (y: 4.88..5.52)
-    addExtBox(wallThick, 0.66, 36.2, wx, 5.21, 7.8, duramoldMat, 0, 0, 0, true, true);
+    // Upper header above lower portholes (y: 4.86..5.58) — overlaps deeply into lower-deck ceiling (5.23..5.47)!
+    addExtBox(wallThick, 0.74, 36.6, wx, 5.22, 7.9, duramoldMat, 0, 0, 0, true, true);
 
     // Wall piers between porthole cutouts (y: 3.62..4.88)
-    let prevZ = -10.3;
+    let prevZ = -10.4;
     for (let pi = 0; pi < portholeZs.length; pi++) {
       const pz = portholeZs[pi];
       const isBoardingDoor = side < 0 && pi === portholeZs.length - 1;
@@ -1094,73 +1351,101 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
       const segEnd = pz - halfOpen;
       if (segEnd > segStart + 0.05) {
         const segLen = segEnd - segStart;
-        addExtBox(wallThick, 1.28, segLen, wx, 4.25, (segStart + segEnd) * 0.5, duramoldMat, 0, 0, 0, true, true);
+        addExtBox(wallThick, 1.3, segLen, wx, 4.25, (segStart + segEnd) * 0.5, duramoldMat, 0, 0, 0, true, true);
+        // Matching warm birchwood interior wall pier cladding (flush inside at +/-3.22)
+        addIntBox(0.06, 1.3, segLen + 0.02, side * 3.22, 4.25, (segStart + segEnd) * 0.5, birchMat);
       }
-      // Window glass & brass porthole bezel frame (skip for open boarding door)
+      // Window glass & crisp 4-sided brass porthole surround (skip for open boarding door)
       if (!isBoardingDoor) {
-        const pGlass = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(1.46, 1.26)), glassMat);
-        pGlass.position.set(side * (hullOuterX - 0.14), 4.25, pz);
+        const pGlass = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(1.52, 1.3)), glassMat);
+        pGlass.position.set(side * (hullOuterX - 0.16), 4.25, pz);
         pGlass.rotation.y = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
         staticExtBuilder.add(pGlass);
-        // Exterior & interior window sill trim
-        addExtBox(wallThick + 0.08, 0.09, 1.54, wx, 3.64, pz, mats.agedBrass);
-        addExtBox(wallThick + 0.08, 0.09, 1.54, wx, 4.86, pz, mats.agedBrass);
+        // 4-sided brass porthole frame (sill, lintel, left & right jambs — zero edge gaps!)
+        addExtBox(wallThick + 0.1, 0.09, 1.56, wx, 3.64, pz, mats.agedBrass);
+        addExtBox(wallThick + 0.1, 0.09, 1.56, wx, 4.86, pz, mats.agedBrass);
+        addExtBox(wallThick + 0.1, 1.24, 0.09, wx, 4.25, pz - 0.73, mats.agedBrass);
+        addExtBox(wallThick + 0.1, 1.24, 0.09, wx, 4.25, pz + 0.73, mats.agedBrass);
+      } else {
+        // 4-sided brass & birch boarding doorway jambs (threshold, header, fore & aft jambs)
+        addExtBox(wallThick + 0.12, 0.08, 3.04, wx, CARGO_DECK_LOCAL_Y - 0.02, pz, mats.agedBrass);
+        addExtBox(wallThick + 0.12, 0.1, 3.04, wx, 4.89, pz, mats.agedBrass);
+        addExtBox(wallThick + 0.12, 2.42, 0.1, wx, 3.72, pz - 1.47, mats.agedBrass);
+        addExtBox(wallThick + 0.12, 2.42, 0.1, wx, 3.72, pz + 1.47, mats.agedBrass);
       }
       prevZ = pz + halfOpen;
     }
-    // Final lower pier aft of nose taper (z: prevZ..25.9)
-    if (25.9 > prevZ + 0.05) {
-      addExtBox(wallThick, 1.28, 25.9 - prevZ, wx, 4.25, (prevZ + 25.9) * 0.5, duramoldMat, 0, 0, 0, true, true);
+    // Final lower pier aft of nose taper (z: prevZ..26.2)
+    if (26.2 > prevZ + 0.05) {
+      addExtBox(wallThick, 1.3, 26.2 - prevZ, wx, 4.25, (prevZ + 26.2) * 0.5, duramoldMat, 0, 0, 0, true, true);
+      addIntBox(0.06, 1.3, 26.2 - prevZ, side * 3.22, 4.25, (prevZ + 26.2) * 0.5, birchMat);
     }
 
-    // Tapered forward lower cheek walls (z: 25.9..28.9) connecting cabin width to nose fairing
+    // Tapered forward lower cheek walls (z: 25.8..29.1) connecting cabin beam smoothly to sculpted nose fairing
     const cheekMat = new THREE.Matrix4().compose(
-      new THREE.Vector3(side * 2.92, 4.02, 27.35),
+      new THREE.Vector3(side * 2.98, 4.02, 27.45),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(0, side * 0.34, 0)),
       new THREE.Vector3(1, 1, 1)
     );
-    const cheekMesh = new THREE.Mesh(trackTmp(new THREE.BoxGeometry(0.46, 3.05, 3.35)), duramoldMat);
+    const cheekMesh = new THREE.Mesh(trackTmp(new THREE.BoxGeometry(0.56, 3.3, 3.65)), duramoldMat);
     cheekMesh.applyMatrix4(cheekMat);
     staticExtBuilder.add(cheekMesh);
-    appendMatrixBoxToRaw(extOccPos, extOccIdx, 0.46, 3.05, 3.35, cheekMat);
-    appendMatrixBoxToRaw(intOccPos, intOccIdx, 0.46, 3.05, 3.35, cheekMat);
+    appendMatrixBoxToRaw(extOccPos, extOccIdx, 0.56, 3.3, 3.65, cheekMat);
+    appendMatrixBoxToRaw(intOccPos, intOccIdx, 0.56, 3.3, 3.65, cheekMat);
 
-    // Upper deck fuselage sides (y: 5.52..8.65, tapered inward slightly from 3.49 to 2.95)
-    // Aft of flight deck (z: -10.3..+14.0): solid upper hull flanking wing carry-through box
-    addExtBox(0.56, 3.16, 24.3, side * 3.24, 7.1, 1.85, duramoldMat, 0, 0, side * 0.14, true, true);
+    // Smooth curved exterior upper flank aft of flight deck (z: -10.4..+14.1, solid wing carry-through hull flank)
+    // Upper-flank curved transition along the Flight Deck (z: +13.9..+26.4) bridges lower beam (3.74) cleanly to upper wall (3.09)!
+    addExtBox(0.86, 1.1, 12.6, side * 3.32, 5.74, 20.1, duramoldMat, 0, 0, side * 0.42, true, true);
 
-    // Upper Flight Deck side walls (z: +14.0..+26.2) with panoramic side observation windows (y: 6.45..7.95)!
+    // Upper Flight Deck side walls (z: +13.9..+26.35) with panoramic side observation windows (y: 6.45..7.95)!
     const upWallX = side * 2.86;
-    // Side sill below upper windows (y: 5.45..6.45)
-    addExtBox(0.46, 1.04, 12.4, upWallX, 5.96, 20.1, duramoldMat, 0, 0, 0, true, true);
-    // Side header above upper windows (y: 7.95..8.72)
-    addExtBox(0.46, 0.78, 12.4, upWallX, 8.34, 20.1, duramoldMat, 0, 0, 0, true, true);
+    // Side sill below upper windows (y: 5.36..6.48) — overlaps deeply into lower-deck ceiling slab (5.45)!
+    addExtBox(0.5, 1.16, 12.6, upWallX, 5.92, 20.1, duramoldMat, 0, 0, 0, true, true);
+    addIntBox(0.06, 1.05, 12.3, side * 2.6, 5.96, 20.1, birchMat);
+    // Side header above upper windows (y: 7.92..8.78) — overlaps cleanly into vaulted dorsal roof!
+    addExtBox(0.5, 0.88, 12.6, upWallX, 8.35, 20.1, duramoldMat, 0, 0, 0, true, true);
+    addIntBox(0.06, 0.72, 12.3, side * 2.6, 8.28, 20.1, birchMat);
     // Narrow window mullions along Flight Deck sides (leaving huge clear vistas of the 97.5m wings & 8 engines!)
-    for (const mz of [14.1, 17.1, 20.1, 23.1, 26.05]) {
-      addExtBox(0.46, 1.54, 0.34, upWallX, 7.2, mz, duramoldMat, 0, 0, 0, true, true);
+    for (const mz of [14.05, 17.1, 20.1, 23.1, 26.1]) {
+      addExtBox(0.48, 1.56, 0.34, upWallX, 7.2, mz, duramoldMat, 0, 0, 0, true, true);
+      addIntBox(0.06, 1.52, 0.34, side * 2.6, 7.2, mz, birchRibMat);
     }
-    const sideFlightGlass = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(11.8, 1.52)), glassMat);
+    const sideFlightGlass = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(12.1, 1.58)), glassMat);
     sideFlightGlass.position.set(side * 2.94, 7.2, 20.1);
     sideFlightGlass.rotation.y = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
     staticExtBuilder.add(sideFlightGlass);
 
     // Classic Hughes navy-blue hull livery plaque on port & starboard flanks (offset proud to prevent coplanars)
     const livMesh = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(16.8, 2.2)), liveryMat);
-    livMesh.position.set(side * (hullOuterX + 0.04), 5.65, 5.5);
+    livMesh.position.set(side * (hullOuterX + 0.05), 5.35, 4.5);
     livMesh.rotation.y = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
     staticExtBuilder.add(livMesh);
   }
 
-  // Forward Cockpit Wraparound Panoramic Windshield (z: +26.1..+29.0, y: 6.32..8.12)
-  // Built from angled pillars & transparent glass panels so the pilot view is completely unobstructed!
+  // Smooth sculpted mid-upper hull body behind Flight Deck (z in [-10.4, +14.2], y in [5.25, 9.22])
+  // Replaces flat angled side boxes with a seamless 24-point curved Duramold fuselage section!
+  const midUpperHullStations: HullStation[] = [
+    { z: -10.4, halfW: 3.74, yKeel: 5.25, yChine: 5.55, yShoulder: 7.82, yCrown: 9.18 },
+    { z: -2.0, halfW: 3.76, yKeel: 5.25, yChine: 5.55, yShoulder: 7.9, yCrown: 9.28 },
+    { z: 6.5, halfW: 3.76, yKeel: 5.25, yChine: 5.55, yShoulder: 7.92, yCrown: 9.32 },
+    { z: 14.2, halfW: 3.62, yKeel: 5.25, yChine: 5.58, yShoulder: 7.88, yCrown: 9.24 },
+  ];
+  const midUpperGeo = trackTmp(buildWatertightHullLoftGeometry(midUpperHullStations, true));
+  const midUpperOccGeo = trackTmp(buildWatertightHullLoftGeometry(midUpperHullStations, false));
+  staticExtBuilder.add(new THREE.Mesh(midUpperGeo, duramoldMat));
+  appendGeometryToRaw(extOccPos, extOccIdx, midUpperOccGeo);
+  appendGeometryToRaw(intOccPos, intOccIdx, midUpperOccGeo);
+
+  // Forward Cockpit Wraparound Panoramic Windshield (z: +26.05..+29.05, y: 6.32..8.12)
+  // Adjacent sill & brow segments overlap cleanly at every pillar so there are ZERO corner slits!
   const cockpitSillPoints: Array<[number, number]> = [
-    [2.82, 26.1],
-    [2.32, 27.65],
-    [1.42, 28.65],
-    [0.0, 29.02],
-    [-1.42, 28.65],
-    [-2.32, 27.65],
-    [-2.82, 26.1],
+    [2.86, 26.05],
+    [2.36, 27.65],
+    [1.44, 28.68],
+    [0.0, 29.06],
+    [-1.44, 28.68],
+    [-2.36, 27.65],
+    [-2.86, 26.05],
   ];
   for (let wi = 0; wi < cockpitSillPoints.length - 1; wi++) {
     const [x0, z0] = cockpitSillPoints[wi];
@@ -1169,103 +1454,120 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     const mz = (z0 + z1) * 0.5;
     const segLen = Math.hypot(x1 - x0, z1 - z0);
     const yawSeg = Math.atan2(x1 - x0, z1 - z0);
-    // Lower cockpit nose sill under windshield (y: 5.45..6.35)
-    addExtBox(0.32, 0.94, segLen + 0.14, mx, 5.9, mz, duramoldMat, 0, yawSeg, 0, true, true);
-    // Upper brow above windshield (y: 8.08..8.68)
-    addExtBox(0.32, 0.62, segLen + 0.14, mx, 8.38, mz, duramoldMat, 0, yawSeg, 0, true, true);
-    // Thin vertical windshield mullion pillar at joint
-    addExtBox(0.16, 1.78, 0.16, x0, 7.22, z0, duramoldTrimMat, 0, yawSeg, 0, false, true);
-    // Glazed windshield pane
-    const pane = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(segLen, 1.74)), glassMat);
+    // Lower cockpit nose sill under windshield (y: 5.28..6.38) — overlaps deeply into cockpit floor & nose fairing!
+    addExtBox(0.42, 1.12, segLen + 0.3, mx, 5.83, mz, duramoldMat, 0, yawSeg, 0, true, true);
+    // Upper brow above windshield (y: 8.05..8.82) — overlaps deeply into cockpit ceiling cap & vaulted roof!
+    addExtBox(0.42, 0.78, segLen + 0.3, mx, 8.43, mz, duramoldMat, 0, yawSeg, 0, true, true);
+    // Thin vertical windshield mullion pillar sealing the exact joint
+    addExtBox(0.2, 1.84, 0.2, x0, 7.22, z0, duramoldTrimMat, 0, yawSeg, 0, false, true);
+    // Glazed windshield pane (slightly oversized into frame so glass never leaves an edge gap)
+    const pane = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(segLen + 0.08, 1.8)), glassMat);
     pane.position.set(mx, 7.22, mz);
     pane.rotation.y = yawSeg + Math.PI * 0.5;
     staticExtBuilder.add(pane);
   }
-  addExtBox(0.16, 1.78, 0.16, -2.82, 7.22, 26.1, duramoldTrimMat, 0, 0, 0, false, true);
+  addExtBox(0.2, 1.84, 0.2, -2.86, 7.22, 26.05, duramoldTrimMat, 0, 0, 0, false, true);
 
-  // Rounded Dorsal Roof Crown over Mid-Fuselage & Cockpit (z: -10.4..+28.8)
-  addExtBox(5.65, 0.52, 36.8, 0, 8.92, 8.0, duramoldMat, 0, 0, 0, true, true);
-  addExtBox(4.35, 0.42, 3.4, 0, 8.78, 27.3, duramoldMat, 0.12, 0, 0, true, true);
-  // Crown side fillets bridging walls to dorsal roof
-  for (const side of [-1, 1] as const) {
-    addExtBox(0.95, 0.42, 36.6, side * 2.95, 8.72, 8.0, duramoldMat, 0, 0, -side * 0.34, true, false);
-  }
+  // Smooth Vaulted Dorsal Roof Loft over Flight Deck & Cockpit (z: +13.8..+29.02)
+  // Smoothly curves down over the panoramic windshield brow — replaces flat box roof!
+  const dorsalRoofStations: HullStation[] = [
+    { z: 13.8, halfW: 3.16, yKeel: 8.5, yChine: 8.58, yShoulder: 8.85, yCrown: 9.26 },
+    { z: 18.0, halfW: 3.12, yKeel: 8.5, yChine: 8.58, yShoulder: 8.84, yCrown: 9.24 },
+    { z: 22.5, halfW: 3.08, yKeel: 8.5, yChine: 8.58, yShoulder: 8.82, yCrown: 9.2 },
+    { z: 26.05, halfW: 2.98, yKeel: 8.48, yChine: 8.56, yShoulder: 8.78, yCrown: 9.12 },
+    { z: 27.65, halfW: 2.46, yKeel: 8.46, yChine: 8.52, yShoulder: 8.72, yCrown: 8.98 },
+    { z: 28.68, halfW: 1.54, yKeel: 8.42, yChine: 8.48, yShoulder: 8.64, yCrown: 8.82 },
+    { z: 29.1, halfW: 0.35, yKeel: 8.38, yChine: 8.44, yShoulder: 8.55, yCrown: 8.66 },
+  ];
+  const dorsalRoofGeo = trackTmp(buildWatertightHullLoftGeometry(dorsalRoofStations, true));
+  const dorsalRoofOccGeo = trackTmp(buildWatertightHullLoftGeometry(dorsalRoofStations, false));
+  staticExtBuilder.add(new THREE.Mesh(dorsalRoofGeo, duramoldMat));
+  appendGeometryToRaw(extOccPos, extOccIdx, dorsalRoofOccGeo);
+  appendGeometryToRaw(intOccPos, intOccIdx, dorsalRoofOccGeo);
+
+  // Sculpted smooth Wing-Root Dorsal Carry-Through Fairing (replaces boxy wing root box!)
+  const wingFairingStations: HullStation[] = [
+    { z: -2.6, halfW: 2.4, yKeel: 8.4, yChine: 8.65, yShoulder: 9.15, yCrown: 9.35 },
+    { z: 0.5, halfW: 3.55, yKeel: 8.3, yChine: 8.75, yShoulder: 9.85, yCrown: 10.32 },
+    { z: 6.2, halfW: 3.85, yKeel: 8.3, yChine: 8.85, yShoulder: 10.15, yCrown: 10.62 },
+    { z: 11.8, halfW: 3.55, yKeel: 8.3, yChine: 8.75, yShoulder: 9.9, yCrown: 10.35 },
+    { z: 14.8, halfW: 2.2, yKeel: 8.4, yChine: 8.65, yShoulder: 9.15, yCrown: 9.38 },
+  ];
+  const wingFairingGeo = trackTmp(buildWatertightHullLoftGeometry(wingFairingStations, true));
+  const wingFairingOccGeo = trackTmp(buildWatertightHullLoftGeometry(wingFairingStations, false));
+  staticExtBuilder.add(new THREE.Mesh(wingFairingGeo, duramoldMat));
+  appendGeometryToRaw(extOccPos, extOccIdx, wingFairingOccGeo);
+  appendGeometryToRaw(intOccPos, intOccIdx, wingFairingOccGeo);
 
   // --------------------------------------------------------------------------
-  // 1B. FULL-SCALE 97.54 m SWEPT HIGH WING (x in [-48.77, +48.77])
+  // 1B. FULL-SCALE 97.54 m SMOOTH NACA AIRFOIL HIGH WING (x in [-48.77, +48.77])
   // --------------------------------------------------------------------------
   const mainWingStations: WingStation[] = [
-    { x: 2.8, yCenter: 8.65, zLead: 13.6, zTrail: -1.9, thickness: 3.75 }, // Root carry-through (15.5 m chord!)
+    { x: 2.6, yCenter: 8.65, zLead: 13.6, zTrail: -1.9, thickness: 3.75 }, // Root carry-through (15.5 m chord!)
+    { x: 6.6, yCenter: 8.8, zLead: 13.38, zTrail: -1.72, thickness: 3.52 },
     { x: 10.6, yCenter: 8.95, zLead: 13.1, zTrail: -1.5, thickness: 3.25 }, // Inboard engine #4/#5
     { x: 17.5, yCenter: 9.22, zLead: 12.55, zTrail: -0.95, thickness: 2.75 }, // Engine #3/#6
     { x: 24.4, yCenter: 9.5, zLead: 11.95, zTrail: -0.25, thickness: 2.28 }, // Engine #2/#7
     { x: 31.3, yCenter: 9.78, zLead: 11.25, zTrail: 0.55, thickness: 1.82 }, // Outboard engine #1/#8
     { x: 37.2, yCenter: 10.02, zLead: 10.6, zTrail: 1.45, thickness: 1.42 }, // Stabilizing float station
-    { x: 44.5, yCenter: 10.32, zLead: 9.65, zTrail: 2.85, thickness: 0.96 }, // Outer taper
-    { x: 48.77, yCenter: 10.48, zLead: 8.35, zTrail: 4.15, thickness: 0.55 }, // Exact 97.54 m wingtip!
+    { x: 43.2, yCenter: 10.26, zLead: 9.8, zTrail: 2.62, thickness: 1.02 },
+    { x: 47.4, yCenter: 10.43, zLead: 8.75, zTrail: 3.75, thickness: 0.68 }, // Rounded tip extends smoothly to 48.77 m!
   ];
   for (const side of [-1, 1] as const) {
-    const wingGeo = trackTmp(buildWatertightWingHalfGeometry(mainWingStations, side));
+    const wingGeo = trackTmp(buildWatertightWingHalfGeometry(mainWingStations, side, true));
+    const wingOccGeo = trackTmp(buildWatertightWingHalfGeometry(mainWingStations, side, false));
     staticExtBuilder.add(new THREE.Mesh(wingGeo, duramoldMat));
-    appendGeometryToRaw(extOccPos, extOccIdx, wingGeo);
-    appendGeometryToRaw(intOccPos, intOccIdx, wingGeo);
+    appendGeometryToRaw(extOccPos, extOccIdx, wingOccGeo);
+    appendGeometryToRaw(intOccPos, intOccIdx, wingOccGeo);
 
     // Classic dark navy wingtip accent stripe & aileron seam strip
-    addExtBox(5.5, 0.08, 0.24, side * 42.5, 10.42, 4.0, duramoldTrimMat, 0, -side * 0.14, side * 0.04);
+    addExtBox(5.5, 0.08, 0.24, side * 42.5, 10.46, 4.0, duramoldTrimMat, 0, -side * 0.14, side * 0.04);
 
     // Wingtip Navigation Light (Port +X = RED, Starboard -X = GREEN)
-    const navPosX = side * 48.85;
-    const navPosY = 10.52;
-    const navPosZ = 7.45;
     const navBulb = new THREE.Mesh(
-      trackTmp(new THREE.SphereGeometry(0.44, 10, 8)),
+      trackTmp(new THREE.SphereGeometry(0.42, 12, 10)),
       side > 0 ? navRedMat : navGreenMat
     );
-    navBulb.position.set(navPosX, navPosY, navPosZ);
+    navBulb.position.set(side * 48.88, 10.5, 6.25);
     staticExtBuilder.add(navBulb);
   }
-  // Wing center box fairing cleanly across fuselage crown
-  addExtBox(6.2, 2.2, 15.2, 0, 9.25, 5.85, duramoldMat, 0, 0, 0, true, true);
 
   // --------------------------------------------------------------------------
-  // 1C. EIGHT PRATT & WHITNEY R-4360 RADIAL ENGINES & 5.23 m 4-BLADE PROPS
+  // 1C. EIGHT SMOOTH NACA-COWLED PRATT & WHITNEY R-4360 ENGINES & 5.23 m PROPS
   // --------------------------------------------------------------------------
   const engineXOffsets = [10.6, 17.5, 24.4, 31.3];
   const propHubs: THREE.Group[] = [];
   const propBlurMeshes: THREE.Mesh[] = [];
   const enginePairIndex: number[] = []; // 0 = inboard (#4/#5) .. 3 = outboard (#1/#8)
 
-  const nacelleCylGeo = regGeo(new THREE.CylinderGeometry(1.18, 1.38, 6.4, 14));
-  nacelleCylGeo.rotateX(Math.PI * 0.5);
-  const cowlLipGeo = regGeo(new THREE.CylinderGeometry(1.06, 1.24, 1.35, 14));
-  cowlLipGeo.rotateX(Math.PI * 0.5);
-  const intakeDiskGeo = regGeo(new THREE.CircleGeometry(1.02, 14));
-  const spinnerGeo = regGeo(new THREE.ConeGeometry(0.42, 1.15, 10));
-  spinnerGeo.rotateX(Math.PI * 0.5);
+  const nacelleLatheGeo = regGeo(buildStreamlinedNacelleGeometry());
+  const cowlLipRingGeo = regGeo(new THREE.TorusGeometry(1.12, 0.12, 10, 24));
+  const intakeDiskGeo = regGeo(new THREE.CircleGeometry(0.98, 20));
+  const spinnerGeo = regGeo(buildStreamlinedSpinnerGeometry());
   const bladeGeo = regGeo(new THREE.BoxGeometry(0.32, 2.52, 0.06));
   const bladeTipGeo = regGeo(new THREE.BoxGeometry(0.33, 0.36, 0.07));
-  const propBlurGeo = regGeo(new THREE.CircleGeometry(2.62, 18)); // 5.24 m diameter!
+  const propBlurGeo = regGeo(new THREE.CircleGeometry(2.62, 24)); // 5.24 m diameter!
 
   for (let ei = 0; ei < engineXOffsets.length; ei++) {
     const absX = engineXOffsets[ei];
-    const tWing = (absX - 2.8) / (48.77 - 2.8);
+    const tWing = (absX - 2.6) / (48.77 - 2.6);
     const nacY = THREE.MathUtils.lerp(8.68, 10.42, tWing) - 0.15;
     const nacLeadZ = THREE.MathUtils.lerp(13.55, 9.5, tWing) + 2.75;
 
     for (const side of [-1, 1] as const) {
       const ex = side * absX;
-      // Streamlined engine nacelle body extending forward of leading edge
-      const nacMesh = new THREE.Mesh(nacelleCylGeo, duramoldMat);
-      nacMesh.position.set(ex, nacY, nacLeadZ - 2.6);
+      // Smooth 24-segment LatheGeometry NACA radial cowling + tapered aft wing-blend fairing
+      const nacMesh = new THREE.Mesh(nacelleLatheGeo, duramoldMat);
+      nacMesh.position.set(ex, nacY, nacLeadZ + 0.1);
       staticExtBuilder.add(nacMesh);
 
-      // Cowling nose ring & radial air intake
-      const cowlMesh = new THREE.Mesh(cowlLipGeo, cowlMat);
-      cowlMesh.position.set(ex, nacY, nacLeadZ + 0.95);
-      staticExtBuilder.add(cowlMesh);
+      // Brushed aluminum leading cowling lip ring & dark recessed radial engine face
+      const cowlRing = new THREE.Mesh(cowlLipRingGeo, cowlMat);
+      cowlRing.position.set(ex, nacY, nacLeadZ + 1.62);
+      staticExtBuilder.add(cowlRing);
 
       const intakeMesh = new THREE.Mesh(intakeDiskGeo, intakeDarkMat);
-      intakeMesh.position.set(ex, nacY, nacLeadZ + 1.64);
+      intakeMesh.position.set(ex, nacY, nacLeadZ + 1.48);
       staticExtBuilder.add(intakeMesh);
 
       // Watertight box occluder for each engine nacelle
@@ -1275,7 +1577,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
       const hub = new THREE.Group();
       hub.position.set(ex, nacY, nacLeadZ + 1.88);
       const spinner = new THREE.Mesh(spinnerGeo, cowlMat);
-      spinner.position.set(0, 0, 0.32);
+      spinner.position.set(0, 0, 0.05);
       hub.add(spinner);
 
       for (let b = 0; b < 4; b++) {
@@ -1305,16 +1607,25 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   }
 
   // --------------------------------------------------------------------------
-  // 1D. TWO UNDERWING STABILIZING FLOATS (PONTOONS) AT x = ±36.8 m
+  // 1D. TWO SMOOTH UNDERWING STABILIZING FLOATS (PONTOONS) AT x = ±36.8 m
   // --------------------------------------------------------------------------
   const floatHullStations: HullStation[] = [
-    { z: -5.2, halfW: 0.14, yKeel: 0.45, yChine: 0.65, yShoulder: 1.05, yCrown: 1.25 },
-    { z: -2.2, halfW: 0.88, yKeel: -0.35, yChine: 0.35, yShoulder: 1.35, yCrown: 1.65 },
-    { z: 3.4, halfW: 1.08, yKeel: -0.45, yChine: 0.3, yShoulder: 1.45, yCrown: 1.78 },
-    { z: 6.8, halfW: 0.64, yKeel: -0.1, yChine: 0.65, yShoulder: 1.48, yCrown: 1.72 },
-    { z: 8.6, halfW: 0.12, yKeel: 0.72, yChine: 0.95, yShoulder: 1.25, yCrown: 1.38 },
+    { z: -5.4, halfW: 0.1, yKeel: 0.58, yChine: 0.72, yShoulder: 0.98, yCrown: 1.12 },
+    { z: -4.1, halfW: 0.45, yKeel: 0.15, yChine: 0.56, yShoulder: 1.18, yCrown: 1.42 },
+    { z: -2.2, halfW: 0.88, yKeel: -0.35, yChine: 0.35, yShoulder: 1.38, yCrown: 1.68 },
+    { z: 0.6, halfW: 1.08, yKeel: -0.45, yChine: 0.28, yShoulder: 1.48, yCrown: 1.8 },
+    { z: 3.4, halfW: 1.06, yKeel: -0.42, yChine: 0.32, yShoulder: 1.48, yCrown: 1.78 },
+    { z: 5.4, halfW: 0.84, yKeel: -0.22, yChine: 0.5, yShoulder: 1.48, yCrown: 1.74 },
+    { z: 7.0, halfW: 0.54, yKeel: 0.14, yChine: 0.74, yShoulder: 1.42, yCrown: 1.64 },
+    { z: 8.1, halfW: 0.26, yKeel: 0.55, yChine: 0.92, yShoulder: 1.32, yCrown: 1.48 },
+    { z: 8.7, halfW: 0.09, yKeel: 0.84, yChine: 1.02, yShoulder: 1.2, yCrown: 1.3 },
   ];
-  const floatGeoBase = trackTmp(buildWatertightHullLoftGeometry(floatHullStations));
+  const floatGeoBase = trackTmp(buildWatertightHullLoftGeometry(floatHullStations, true));
+  const floatOccBase = trackTmp(buildWatertightHullLoftGeometry(floatHullStations, false));
+  const floatStrutGeo = trackTmp(new THREE.CylinderGeometry(0.28, 0.32, 8.2, 16));
+  floatStrutGeo.scale(0.85, 1, 3.6); // Smooth streamlined teardrop vertical strut!
+  const braceStrutGeo = trackTmp(new THREE.CylinderGeometry(0.14, 0.14, 9.2, 12));
+  braceStrutGeo.scale(0.9, 1, 2.2);
 
   for (const side of [-1, 1] as const) {
     const fx = side * 36.8;
@@ -1323,53 +1634,69 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     const fMesh = new THREE.Mesh(floatGeoBase, duramoldMat);
     fMesh.position.set(fx, 0, fzOff);
     staticExtBuilder.add(fMesh);
-    appendGeometryToRaw(extOccPos, extOccIdx, floatGeoBase, fMat);
+    appendGeometryToRaw(extOccPos, extOccIdx, floatOccBase, fMat);
 
-    // Main vertical cantilevered float strut + twin aerodynamic bracing struts up to wing underside (y = 9.4)
-    addExtBox(0.55, 8.1, 2.2, fx, 5.55, fzOff + 1.2, duramoldMat, 0, 0, 0, true, false);
-    addExtBox(0.28, 9.2, 0.65, fx - side * 2.1, 5.65, fzOff + 1.1, duramoldTrimMat, 0, 0, -side * 0.44, true, false);
-    addExtBox(0.28, 9.2, 0.65, fx + side * 1.9, 5.75, fzOff + 1.1, duramoldTrimMat, 0, 0, side * 0.4, true, false);
+    // Smooth streamlined teardrop main strut + twin diagonal bracing struts
+    const mainStrut = new THREE.Mesh(floatStrutGeo, duramoldMat);
+    mainStrut.position.set(fx, 5.55, fzOff + 1.2);
+    staticExtBuilder.add(mainStrut);
+    appendBoxToRaw(extOccPos, extOccIdx, 0.52, 8.1, 2.0, fx, 5.55, fzOff + 1.2);
+
+    const braceIn = new THREE.Mesh(braceStrutGeo, duramoldTrimMat);
+    braceIn.position.set(fx - side * 2.1, 5.65, fzOff + 1.1);
+    braceIn.rotation.z = -side * 0.44;
+    staticExtBuilder.add(braceIn);
+
+    const braceOut = new THREE.Mesh(braceStrutGeo, duramoldTrimMat);
+    braceOut.position.set(fx + side * 1.9, 5.75, fzOff + 1.1);
+    braceOut.rotation.z = side * 0.4;
+    staticExtBuilder.add(braceOut);
   }
 
   // --------------------------------------------------------------------------
-  // 1E. TOWERING 24.18 m VERTICAL TAIL FIN & 34.6 m DIHEDRAL HORIZONTAL STABILIZER
+  // 1E. TOWERING 24.18 m SMOOTH VERTICAL TAIL FIN & 34.6 m DIHEDRAL STABILIZER
   // --------------------------------------------------------------------------
-  // Vertical fin rises from fuselage top (y = 5.4) to y = 22.4 above waterline (= 24.18 m above keel at -1.78!)
   const vFinStations: FinStation[] = [
-    { y: 5.4, zLead: -15.5, zTrail: -33.2, halfThick: 1.05 }, // Long graceful dorsal fillet
-    { y: 8.5, zLead: -20.8, zTrail: -33.25, halfThick: 0.92 },
+    { y: 5.4, zLead: -15.2, zTrail: -33.2, halfThick: 1.05 }, // Long sweeping dorsal fillet
+    { y: 6.8, zLead: -18.4, zTrail: -33.25, halfThick: 0.98 },
+    { y: 8.6, zLead: -20.8, zTrail: -33.25, halfThick: 0.92 },
+    { y: 10.5, zLead: -21.9, zTrail: -33.18, halfThick: 0.84 },
     { y: 12.2, zLead: -22.6, zTrail: -33.1, halfThick: 0.78 }, // Horizontal stabilizer junction
-    { y: 18.2, zLead: -25.1, zTrail: -32.65, halfThick: 0.56 },
-    { y: 21.8, zLead: -26.8, zTrail: -32.15, halfThick: 0.36 },
-    { y: 22.4, zLead: -28.0, zTrail: -31.5, halfThick: 0.16 }, // Exact 24.18 m above keel!
+    { y: 15.2, zLead: -23.85, zTrail: -32.9, halfThick: 0.66 },
+    { y: 18.2, zLead: -25.1, zTrail: -32.65, halfThick: 0.54 },
+    { y: 20.5, zLead: -26.2, zTrail: -32.35, halfThick: 0.42 },
+    { y: 21.8, zLead: -27.1, zTrail: -32.0, halfThick: 0.3 }, // Rounded dome cap rises to exact 22.42 m (24.18 m above keel)!
   ];
-  const vFinGeo = trackTmp(buildWatertightVerticalFinGeometry(vFinStations));
+  const vFinGeo = trackTmp(buildWatertightVerticalFinGeometry(vFinStations, true));
+  const vFinOccGeo = trackTmp(buildWatertightVerticalFinGeometry(vFinStations, false));
   staticExtBuilder.add(new THREE.Mesh(vFinGeo, duramoldMat));
-  appendGeometryToRaw(extOccPos, extOccIdx, vFinGeo);
+  appendGeometryToRaw(extOccPos, extOccIdx, vFinOccGeo);
 
-  // High-mounted 34.6 m-span horizontal stabilizer with iconic upward dihedral (~7°)
+  // High-mounted 34.6 m-span horizontal stabilizer with smooth NACA airfoil & rounded tips
   const hStabStations: WingStation[] = [
-    { x: 0.55, yCenter: 11.45, zLead: -22.4, zTrail: -31.6, thickness: 1.15 },
-    { x: 8.5, yCenter: 12.42, zLead: -23.6, zTrail: -30.7, thickness: 0.85 },
-    { x: 15.2, yCenter: 13.24, zLead: -24.75, zTrail: -29.8, thickness: 0.55 },
-    { x: 17.3, yCenter: 13.48, zLead: -25.55, zTrail: -29.15, thickness: 0.32 }, // 34.6 m span!
+    { x: 0.5, yCenter: 11.45, zLead: -22.4, zTrail: -31.6, thickness: 1.15 },
+    { x: 4.5, yCenter: 11.94, zLead: -23.0, zTrail: -31.15, thickness: 1.0 },
+    { x: 8.8, yCenter: 12.46, zLead: -23.65, zTrail: -30.65, thickness: 0.84 },
+    { x: 12.8, yCenter: 12.95, zLead: -24.3, zTrail: -30.15, thickness: 0.66 },
+    { x: 16.0, yCenter: 13.34, zLead: -25.1, zTrail: -29.45, thickness: 0.46 }, // Rounded tip reaches exact 17.3 m (34.6 m span)!
   ];
   for (const side of [-1, 1] as const) {
-    const hGeo = trackTmp(buildWatertightWingHalfGeometry(hStabStations, side));
+    const hGeo = trackTmp(buildWatertightWingHalfGeometry(hStabStations, side, true));
+    const hOccGeo = trackTmp(buildWatertightWingHalfGeometry(hStabStations, side, false));
     staticExtBuilder.add(new THREE.Mesh(hGeo, duramoldMat));
-    appendGeometryToRaw(extOccPos, extOccIdx, hGeo);
+    appendGeometryToRaw(extOccPos, extOccIdx, hOccGeo);
   }
 
   // Flashing red tail beacon atop the 24.18 m vertical fin + white stern nav light
   const tailBeaconMesh = new THREE.Mesh(
-    regGeo(new THREE.SphereGeometry(0.48, 10, 8)),
+    regGeo(new THREE.SphereGeometry(0.46, 12, 10)),
     beaconMat
   );
-  tailBeaconMesh.position.set(0, 22.65, -29.7);
+  tailBeaconMesh.position.set(0, 22.62, -29.6);
   rootGroup.add(tailBeaconMesh);
 
   const tailWhiteBulb = new THREE.Mesh(
-    trackTmp(new THREE.SphereGeometry(0.35, 8, 6)),
+    trackTmp(new THREE.SphereGeometry(0.35, 10, 8)),
     navWhiteMat
   );
   tailWhiteBulb.position.set(0, 5.45, -33.42);
@@ -1377,7 +1704,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
 
   // Dual forward landing light housings + volumetric beam cones (mounted under wing roots)
   const landingCones: THREE.Mesh[] = [];
-  const beamConeGeo = regGeo(new THREE.ConeGeometry(7.2, 62.0, 14, 1, true));
+  const beamConeGeo = regGeo(new THREE.ConeGeometry(7.2, 62.0, 16, 1, true));
   beamConeGeo.translate(0, -31.0, 0);
   beamConeGeo.rotateX(-Math.PI * 0.5 + 0.14); // Angled slightly downward toward water/ground
 
@@ -1385,7 +1712,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     const lx = side * 6.8;
     const ly = 7.45;
     const lz = 13.65;
-    const lampLens = new THREE.Mesh(trackTmp(new THREE.SphereGeometry(0.34, 8, 6)), landingLampMat);
+    const lampLens = new THREE.Mesh(trackTmp(new THREE.SphereGeometry(0.34, 10, 8)), landingLampMat);
     lampLens.position.set(lx, ly, lz);
     staticExtBuilder.add(lampLens);
 
@@ -1397,14 +1724,14 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   }
 
   // ==========================================================================
-  // 2. WALKABLE MULTI-LEVEL LAMINATED BIRCHWOOD INTERIOR
+  // 2. HERMETICALLY SEALED WALKABLE MULTI-LEVEL LAMINATED BIRCHWOOD INTERIOR
   // ==========================================================================
   const interiorColliders: CollisionBox[] = [];
   const interiorFloors: HotelFloorSlab[] = [];
   const interiorStairs: HotelStairFlight[] = [];
 
-  // 2A. Lower Cargo Deck Floor (y = 2.55, z in [-10.0, +25.4], x in [-3.22, +3.22])
-  addIntBox(6.48, 0.18, 35.6, 0, CARGO_DECK_LOCAL_Y - 0.09, 7.6, cargoDeckMat);
+  // 2A. Lower Cargo Deck Floor (oversized width 7.42 overlaps deeply into outer walls +/-3.74 -> ZERO floor leaks!)
+  addIntBox(7.42, 0.24, 36.6, 0, CARGO_DECK_LOCAL_Y - 0.12, 7.8, cargoDeckMat);
   interiorFloors.push({
     minX: -3.18,
     maxX: 3.18,
@@ -1413,37 +1740,83 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     y: CARGO_DECK_LOCAL_Y,
   });
 
-  // Interior birchwood cladding & iconic curved structural laminated hull ribs every 3.5 m
+  // Full wall-to-wall Lower Cargo Hold Birchwood Ceiling / Upper Subfloor (y: 5.23..5.47, width 7.42 -> ZERO side/overhead leaks!)
+  // 1) Aft & Mid Cargo Hold ceiling (z: -10.4 .. +20.65)
+  addIntBox(7.42, 0.24, 31.1, 0, FLIGHT_DECK_LOCAL_Y - 0.12, 5.12, cargoDeckMat, 0, 0, 0, true);
+  appendBoxToRaw(intOccPos, intOccIdx, 7.42, 0.24, 31.1, 0, FLIGHT_DECK_LOCAL_Y - 0.12, 5.12);
+  // 2) Side ceiling / catwalk slabs flanking the stairwell cutout (z: 20.6..24.65, x: +/-1.14..+/-3.71)
+  for (const side of [-1, 1] as const) {
+    const slabW = 2.58;
+    const slabX = side * (1.14 + slabW * 0.5);
+    addIntBox(slabW, 0.24, 4.1, slabX, FLIGHT_DECK_LOCAL_Y - 0.12, 22.62, cargoDeckMat, 0, 0, 0, true);
+    appendBoxToRaw(intOccPos, intOccIdx, slabW, 0.24, 4.1, slabX, FLIGHT_DECK_LOCAL_Y - 0.12, 22.62);
+  }
+  // 3) Forward lower ceiling slab bridging stairwell top to nose bulkhead (z: 24.6..26.25, full width 7.42)
+  addIntBox(7.42, 0.24, 1.7, 0, FLIGHT_DECK_LOCAL_Y - 0.12, 25.42, cargoDeckMat, 0, 0, 0, true);
+  appendBoxToRaw(intOccPos, intOccIdx, 7.42, 0.24, 1.7, 0, FLIGHT_DECK_LOCAL_Y - 0.12, 25.42);
+
+  // Watertight polygonal Cockpit Floor (z: 25.95..29.24) & Cockpit Ceiling Cap (y: 8.48..8.96)
+  // Matches the exact outer perimeter of the 7-panel wraparound windshield (+0.26 m overlap) -> ZERO nose corner leaks!
+  const cockpitCapPoly: Array<[number, number]> = [
+    [3.12, 25.95],
+    [2.6, 27.78],
+    [1.56, 28.9],
+    [0.0, 29.28],
+    [-1.56, 28.9],
+    [-2.6, 27.78],
+    [-3.12, 25.95],
+  ];
+  const cockpitFloorSlabGeo = trackTmp(buildWatertightConvexSlab(cockpitCapPoly, FLIGHT_DECK_LOCAL_Y - 0.24, FLIGHT_DECK_LOCAL_Y));
+  staticIntBuilder.add(new THREE.Mesh(cockpitFloorSlabGeo, cargoDeckMat));
+  appendGeometryToRaw(intOccPos, intOccIdx, cockpitFloorSlabGeo);
+
+  const cockpitCeilCapGeo = trackTmp(buildWatertightConvexSlab(cockpitCapPoly, 8.48, 8.86));
+  staticIntBuilder.add(new THREE.Mesh(cockpitCeilCapGeo, birchMat));
+  appendGeometryToRaw(intOccPos, intOccIdx, cockpitCeilCapGeo);
+
+  // Warm birchwood ceiling lining inside Upper Flight Deck (z: 13.8..26.15, width 6.18 buried cleanly into side headers!)
+  addIntBox(6.18, 0.22, 12.4, 0, 8.62, 19.98, birchMat, 0, 0, 0, true);
+  appendBoxToRaw(intOccPos, intOccIdx, 6.18, 0.22, 12.4, 0, 8.62, 19.98);
+  // Subtle overhead structural birch ribs across Flight Deck ceiling
+  for (let frz = 15.0; frz <= 25.5; frz += 2.6) {
+    addIntBox(5.35, 0.16, 0.18, 0, 8.46, frz, birchRibMat);
+  }
+
+  // Interior birchwood curved structural laminated hull ribs every 3.4 m along Lower Cargo Hold
   for (let rz = -9.5; rz <= 24.5; rz += 3.4) {
     for (const side of [-1, 1] as const) {
       // Skip rib right across the starboard boarding door
       if (side < 0 && rz > 17.5 && rz < 21.8) continue;
-      addIntBox(0.24, 2.85, 0.24, side * 3.16, CARGO_DECK_LOCAL_Y + 1.42, rz, birchRibMat, 0, 0, 0, true);
+      addIntBox(0.24, 2.75, 0.24, side * 3.14, CARGO_DECK_LOCAL_Y + 1.375, rz, birchRibMat, 0, 0, 0, true);
     }
     // Overhead laminated birch cross-beam supporting the upper deck
     if (rz < 20.2) {
-      addIntBox(6.2, 0.24, 0.26, 0, FLIGHT_DECK_LOCAL_Y - 0.18, rz, birchRibMat, 0, 0, 0, true);
+      addIntBox(6.35, 0.22, 0.24, 0, FLIGHT_DECK_LOCAL_Y - 0.3, rz, birchRibMat, 0, 0, 0, true);
     }
   }
 
-  // Interior birchwood wall paneling along lower hold (below/above portholes)
+  // Interior birchwood wall paneling along lower hold (skirt below portholes + continuous upper header above portholes)
   for (const side of [-1, 1] as const) {
-    const px = side * 3.23;
+    const px = side * 3.22;
     if (side > 0) {
-      addIntBox(0.06, 1.05, 35.2, px, CARGO_DECK_LOCAL_Y + 0.52, 7.6, birchMat);
+      addIntBox(0.06, 1.12, 35.6, px, CARGO_DECK_LOCAL_Y + 0.56, 7.8, birchMat);
     } else {
-      addIntBox(0.06, 1.05, 28.2, px, CARGO_DECK_LOCAL_Y + 0.52, 4.1, birchMat);
-      addIntBox(0.06, 1.05, 4.0, px, CARGO_DECK_LOCAL_Y + 0.52, 23.4, birchMat);
+      addIntBox(0.06, 1.12, 28.6, px, CARGO_DECK_LOCAL_Y + 0.56, 4.0, birchMat);
+      addIntBox(0.06, 1.12, 4.4, px, CARGO_DECK_LOCAL_Y + 0.56, 23.5, birchMat);
     }
+    // Continuous birchwood interior upper frieze above portholes & boarding door (y: 4.86..5.35)
+    addIntBox(0.06, 0.52, 35.6, px, 5.12, 7.8, birchMat);
   }
 
-  // Aft Cargo Hold Bulkhead (z = -9.9) with framed service hatch silhouette & stenciled builder plaque
-  addIntBox(6.48, 3.0, 0.28, 0, CARGO_DECK_LOCAL_Y + 1.5, -10.0, birchMat, 0, 0, 0, true);
-  addIntBox(1.5, 2.15, 0.14, 0, CARGO_DECK_LOCAL_Y + 1.12, -9.82, birchRibMat);
-  addIntBox(0.18, 0.18, 0.12, 0.48, CARGO_DECK_LOCAL_Y + 1.1, -9.72, mats.agedBrass);
+  // Aft Cargo Hold Bulkhead (z = -9.95, oversized width 7.46 & height 3.25 buried into walls, floor & ceiling -> ZERO leaks!)
+  addIntBox(7.46, 3.25, 0.34, 0, CARGO_DECK_LOCAL_Y + 1.5, -10.0, birchMat, 0, 0, 0, true);
+  appendBoxToRaw(intOccPos, intOccIdx, 7.46, 3.25, 0.34, 0, CARGO_DECK_LOCAL_Y + 1.5, -10.0);
+  addIntBox(1.5, 2.15, 0.14, 0, CARGO_DECK_LOCAL_Y + 1.12, -9.8, birchRibMat);
+  addIntBox(0.18, 0.18, 0.12, 0.48, CARGO_DECK_LOCAL_Y + 1.1, -9.7, mats.agedBrass);
 
-  // Forward Lower Bulkhead under Nose (z = +25.4)
-  addIntBox(5.9, 3.0, 0.28, 0, CARGO_DECK_LOCAL_Y + 1.5, 25.45, birchMat, 0, 0, 0, true);
+  // Forward Lower Bulkhead under Nose (z = +25.45, oversized width 7.46 & height 3.25 buried cleanly into walls -> ZERO side leaks!)
+  addIntBox(7.46, 3.25, 0.34, 0, CARGO_DECK_LOCAL_Y + 1.5, 25.45, birchMat, 0, 0, 0, true);
+  appendBoxToRaw(intOccPos, intOccIdx, 7.46, 3.25, 0.34, 0, CARGO_DECK_LOCAL_Y + 1.5, 25.45);
 
   // Wooden passenger/crew bench seating along port & starboard cargo flanks (clear center aisle!)
   for (const side of [-1, 1] as const) {
@@ -1525,10 +1898,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     yHigh: FLIGHT_DECK_LOCAL_Y,
   });
 
-  // 2C. Upper Flight Deck & Panoramic Cockpit (y = 5.45)
-  // Built around the stairwell cutout (x in [-1.18, +1.18], z in [20.6, 24.6])!
-  // 1) Forward Cockpit Floor (z: 24.6..28.7)
-  addIntBox(5.1, 0.16, 4.1, 0, FLIGHT_DECK_LOCAL_Y - 0.08, 26.65, cargoDeckMat);
+  // 2C. Upper Flight Deck & Panoramic Cockpit Walkable Surfaces & Furnishings (y = 5.45)
   interiorFloors.push({
     minX: -2.45,
     maxX: 2.45,
@@ -1536,10 +1906,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     maxZ: 28.55,
     y: FLIGHT_DECK_LOCAL_Y,
   });
-  // 2) Side Catwalk Floors flanking stairwell (z: 20.6..24.6)
   for (const side of [-1, 1] as const) {
-    const sx = side * 1.92;
-    addIntBox(1.48, 0.16, 4.1, sx, FLIGHT_DECK_LOCAL_Y - 0.08, 22.6, cargoDeckMat);
     interiorFloors.push({
       minX: side > 0 ? 1.18 : -2.62,
       maxX: side > 0 ? 2.62 : -1.18,
@@ -1558,8 +1925,6 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
       maxY: FLIGHT_DECK_LOCAL_Y + 1.3,
     });
   }
-  // 3) Aft Flight Engineer & Navigator Deck (z: 14.0..20.6)
-  addIntBox(5.45, 0.16, 6.65, 0, FLIGHT_DECK_LOCAL_Y - 0.08, 17.3, cargoDeckMat);
   interiorFloors.push({
     minX: -2.62,
     maxX: 2.62,
@@ -1569,14 +1934,14 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   });
   // Safety rail across aft edge of stairwell opening (z = 20.6)
   addIntBox(2.42, 0.96, 0.07, 0, FLIGHT_DECK_LOCAL_Y + 0.48, 20.62, mats.agedBrass);
-  // Aft Flight Deck Bulkhead (z = 13.95)
-  addIntBox(5.6, 3.2, 0.24, 0, FLIGHT_DECK_LOCAL_Y + 1.6, 13.95, birchMat, 0, 0, 0, true);
+  // Aft Flight Deck Bulkhead (z = 13.95, oversized width 6.4 & height 3.85 buried into side walls, floor & vaulted roof!)
+  addIntBox(6.4, 3.85, 0.3, 0, FLIGHT_DECK_LOCAL_Y + 1.82, 13.95, birchMat, 0, 0, 0, true);
+  appendBoxToRaw(intOccPos, intOccIdx, 6.4, 3.85, 0.3, 0, FLIGHT_DECK_LOCAL_Y + 1.82, 13.95);
   // Wing-root internal inspection hatch detail on aft Flight Deck bulkhead
-  addIntBox(1.15, 1.85, 0.1, 0, FLIGHT_DECK_LOCAL_Y + 0.96, 14.1, birchRibMat);
-  addIntBox(0.14, 0.14, 0.12, 0.38, FLIGHT_DECK_LOCAL_Y + 0.96, 14.16, mats.agedBrass);
+  addIntBox(1.15, 1.85, 0.1, 0, FLIGHT_DECK_LOCAL_Y + 0.96, 14.12, birchRibMat);
+  addIntBox(0.14, 0.14, 0.12, 0.38, FLIGHT_DECK_LOCAL_Y + 0.96, 14.18, mats.agedBrass);
 
   // Pilot & Co-Pilot Instruments, Twin Control Yokes & 8 Animated Brass Throttle Levers!
-  // Angled glowing instrument panel console (z = 27.95, y = 5.45..6.42)
   addIntBox(3.4, 0.92, 0.62, 0, FLIGHT_DECK_LOCAL_Y + 0.46, 27.98, duramoldTrimMat, 0, 0, 0, true);
   const instFace = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(3.12, 0.64)), instPanelMat);
   instFace.position.set(0, FLIGHT_DECK_LOCAL_Y + 0.68, 27.64);
@@ -1601,18 +1966,15 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   // Pilot (+X port) and Co-Pilot (-X starboard) seats & twin control yokes
   for (const side of [-1, 1] as const) {
     const px = side * 0.96;
-    // Control column + U-yoke
     addIntBox(0.09, 0.82, 0.09, px, FLIGHT_DECK_LOCAL_Y + 0.41, 27.25, mats.rustedIron);
     addIntBox(0.46, 0.08, 0.08, px, FLIGHT_DECK_LOCAL_Y + 0.82, 27.18, mats.carTire);
     addIntBox(0.07, 0.24, 0.07, px - 0.2, FLIGHT_DECK_LOCAL_Y + 0.94, 27.18, mats.carTire);
     addIntBox(0.07, 0.24, 0.07, px + 0.2, FLIGHT_DECK_LOCAL_Y + 0.94, 27.18, mats.carTire);
 
-    // Aviator leather captain's chair
     addIntBox(0.58, 0.12, 0.56, px, FLIGHT_DECK_LOCAL_Y + 0.46, 26.55, mats.carInteriorLeather);
     addIntBox(0.56, 0.68, 0.12, px, FLIGHT_DECK_LOCAL_Y + 0.82, 26.28, mats.carInteriorLeather);
     addIntBox(0.18, 0.42, 0.18, px, FLIGHT_DECK_LOCAL_Y + 0.21, 26.55, mats.rustedIron);
   }
-  // Keep player cleanly behind the cockpit console & seats (can still walk right up to z = 26.0 for a panoramic view!)
   interiorColliders.push({
     minX: -2.5,
     maxX: 2.5,
@@ -1622,7 +1984,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     maxY: FLIGHT_DECK_LOCAL_Y + 2.8,
   });
 
-  // Flight Engineer's Desk (starboard aft, x = -2.05, z = 16.2..19.4) + Navigator's Chart Table (port aft, x = +2.05)
+  // Flight Engineer's Desk (starboard aft) + Navigator's Chart Table (port aft)
   addIntBox(0.74, 0.86, 2.8, -2.18, FLIGHT_DECK_LOCAL_Y + 0.43, 17.6, birchRibMat, 0, 0, 0, true);
   const engFace = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(2.4, 0.56)), instPanelMat);
   engFace.position.set(-2.52, FLIGHT_DECK_LOCAL_Y + 1.12, 17.6);
@@ -1648,20 +2010,19 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     maxY: FLIGHT_DECK_LOCAL_Y + 2.0,
   });
 
-  // Cabin ceiling lamp globes (visual fixtures for warm interior lights)
+  // Cabin ceiling lamp globes (visual fixtures mounted cleanly below the birch ceilings)
   const cabinLightLocals = [
-    { x: 0, y: CARGO_DECK_LOCAL_Y + 2.62, z: 2.0, color: 0xffcf88, range: 18, intensity: 1.65 },
-    { x: 0, y: CARGO_DECK_LOCAL_Y + 2.62, z: 16.8, color: 0xffd28c, range: 16, intensity: 1.7 },
-    { x: 0, y: FLIGHT_DECK_LOCAL_Y + 2.72, z: 20.2, color: 0xffc676, range: 16, intensity: 1.5 },
+    { x: 0, y: CARGO_DECK_LOCAL_Y + 2.55, z: 2.0, color: 0xffcf88, range: 18, intensity: 1.65 },
+    { x: 0, y: CARGO_DECK_LOCAL_Y + 2.55, z: 16.8, color: 0xffd28c, range: 16, intensity: 1.7 },
+    { x: 0, y: FLIGHT_DECK_LOCAL_Y + 2.88, z: 20.2, color: 0xffc676, range: 16, intensity: 1.5 },
   ];
   for (const cl of cabinLightLocals) {
-    const bulb = new THREE.Mesh(trackTmp(new THREE.SphereGeometry(0.16, 8, 6)), cabinBulbMat);
+    const bulb = new THREE.Mesh(trackTmp(new THREE.SphereGeometry(0.16, 10, 8)), cabinBulbMat);
     bulb.position.set(cl.x, cl.y, cl.z);
     staticIntBuilder.add(bulb);
   }
 
   // Interior perimeter wall colliders (Lower Cargo Hold & Upper Flight Deck)
-  // Port lower wall (solid)
   interiorColliders.push({
     minX: 3.12,
     maxX: 4.1,
@@ -1670,7 +2031,6 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     minY: CARGO_DECK_LOCAL_Y - 0.2,
     maxY: FLIGHT_DECK_LOCAL_Y - 0.1,
   });
-  // Starboard lower wall (split around the boarding door opening z in [18.35, 21.25]!)
   interiorColliders.push({
     minX: -4.1,
     maxX: -3.12,
@@ -1687,7 +2047,6 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     minY: CARGO_DECK_LOCAL_Y - 0.2,
     maxY: FLIGHT_DECK_LOCAL_Y - 0.1,
   });
-  // Lower aft & forward bulkheads
   interiorColliders.push({
     minX: -4.0,
     maxX: 4.0,
@@ -1704,7 +2063,6 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     minY: CARGO_DECK_LOCAL_Y - 0.2,
     maxY: FLIGHT_DECK_LOCAL_Y - 0.1,
   });
-  // Upper Flight Deck perimeter walls
   interiorColliders.push({
     minX: 2.52,
     maxX: 3.4,
@@ -1729,7 +2087,6 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     minY: FLIGHT_DECK_LOCAL_Y - 0.15,
     maxY: FLIGHT_DECK_LOCAL_Y + 3.2,
   });
-  // Aft stairwell lip rail collider (keeps player on upper deck from walking back into stairwell hole at z = 20.6)
   interiorColliders.push({
     minX: -1.18,
     maxX: 1.18,
@@ -1740,15 +2097,18 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   });
 
   // --------------------------------------------------------------------------
-  // 2D. ANIMATED STARBOARD BOARDING DOOR & RETRACTABLE GANGWAY BRIDGE
+  // 2D. TIGHTLY-SEALING ANIMATED STARBOARD BOARDING DOOR & GANGWAY BRIDGE
   // --------------------------------------------------------------------------
   const boardingDoorPivot = new THREE.Group();
-  boardingDoorPivot.position.set(-3.62, CARGO_DECK_LOCAL_Y + 1.18, 18.42);
-  const doorSlab = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.22, 2.32, 2.78)), duramoldMat);
-  doorSlab.position.set(0, 0, 1.39);
-  const doorTrim = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.26, 2.26, 0.12)), mats.agedBrass);
-  doorTrim.position.set(0, 0, 2.72);
-  boardingDoorPivot.add(doorSlab, doorTrim);
+  boardingDoorPivot.position.set(-3.55, CARGO_DECK_LOCAL_Y + 1.17, 18.3);
+  // Slightly oversized door slab (2.48 x 3.00) with birchwood inner face seals the 2.34 x 2.90 opening with ZERO cracks!
+  const doorSlab = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.24, 2.48, 3.0)), duramoldMat);
+  doorSlab.position.set(-0.04, 0, 1.5);
+  const doorInnerFace = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.08, 2.44, 2.96)), birchMat);
+  doorInnerFace.position.set(0.11, 0, 1.5);
+  const doorTrim = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.28, 2.42, 0.12)), mats.agedBrass);
+  doorTrim.position.set(0, 0, 2.94);
+  boardingDoorPivot.add(doorSlab, doorInnerFace, doorTrim);
   rootGroup.add(boardingDoorPivot);
 
   // Fold-down boarding bridge spanning from hull sill (x=-3.65) onto Pier 58 finger dock (x=-4.65 -> world x=144.65!)
@@ -2566,7 +2926,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     out.up.normalize();
     out.forward.normalize();
     out.center.set(0, 5.6, 9.2).applyMatrix4(mat);
-    out.halfExtents.set(3.9, 3.6, 20.2);
+    out.halfExtents.set(4.0, 3.85, 20.6);
     return true;
   };
 
