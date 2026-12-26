@@ -79,42 +79,24 @@ const BRIDGE_HALF_OUTER_W = 2.65;
 const BRIDGE_FLOOR_THICK = 0.24;
 const BRIDGE_CEIL_CLEAR_H = 4.16;
 
-// Sky obstacles for circling airships (center ~228m spire + 4 flanking ~109m annex towers)
+// Sky obstacles for circling airships & shuttle:
+// 1. Central Chrysler Spire envelope (up to 236m, obR = 28.3m) — protects upper shaft, crown & 230m needle spire
+// 2. Unified 5-tower + 8-walkway complex envelope (up to 114m, obR = 90.5m > max outer tower corner 85.2m) —
+//    ensures low/mid airships glide cleanly around all five towers and Floor 6/19 skywalks with zero trapping gaps
 export const CHRYSLER_SKY_OBSTACLES: readonly CollisionBox[] = [
   {
     minX: CHRYSLER_CENTER_X - 20,
     maxX: CHRYSLER_CENTER_X + 20,
     minZ: CHRYSLER_CENTER_Z - 20,
     maxZ: CHRYSLER_CENTER_Z + 20,
-    maxY: 234,
+    maxY: 236,
   },
   {
-    minX: CHRYSLER_CENTER_X - 16,
-    maxX: CHRYSLER_CENTER_X + 16,
-    minZ: CHRYSLER_CENTER_Z - GRID_STEP - 16,
-    maxZ: CHRYSLER_CENTER_Z - GRID_STEP + 16,
-    maxY: 112,
-  },
-  {
-    minX: CHRYSLER_CENTER_X + GRID_STEP - 16,
-    maxX: CHRYSLER_CENTER_X + GRID_STEP + 16,
-    minZ: CHRYSLER_CENTER_Z - 16,
-    maxZ: CHRYSLER_CENTER_Z + 16,
-    maxY: 112,
-  },
-  {
-    minX: CHRYSLER_CENTER_X - 16,
-    maxX: CHRYSLER_CENTER_X + 16,
-    minZ: CHRYSLER_CENTER_Z + GRID_STEP - 16,
-    maxZ: CHRYSLER_CENTER_Z + GRID_STEP + 16,
-    maxY: 112,
-  },
-  {
-    minX: CHRYSLER_CENTER_X - GRID_STEP - 16,
-    maxX: CHRYSLER_CENTER_X - GRID_STEP + 16,
-    minZ: CHRYSLER_CENTER_Z - 16,
-    maxZ: CHRYSLER_CENTER_Z + 16,
-    maxY: 112,
+    minX: CHRYSLER_CENTER_X - 64,
+    maxX: CHRYSLER_CENTER_X + 64,
+    minZ: CHRYSLER_CENTER_Z - 64,
+    maxZ: CHRYSLER_CENTER_Z + 64,
+    maxY: 114,
   },
 ];
 

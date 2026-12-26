@@ -3961,7 +3961,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   let lastFlagshipLocalY = -11.0;
   let renderEnabled = true;
 
-  const TALL_TOWER_MIN_Y = 120;
+  const TALL_TOWER_MIN_Y = 90;
 
   const isPointClearOfTallTowers = (
     px: number,
@@ -3989,34 +3989,40 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     clearMargin: number,
     skyObstacles: CollisionBox[],
     biasX = 0,
-    biasZ = 1
+    biasZ = 1,
+    minObstacleY = 0
   ): { x: number; z: number } => {
     let outX = px;
     let outZ = pz;
-    for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
-      const b = skyObstacles[bIdx];
-      if (b.maxY < TALL_TOWER_MIN_Y) continue;
-      const obCx = (b.minX + b.maxX) * 0.5;
-      const obCz = (b.minZ + b.maxZ) * 0.5;
-      const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
-      const minR = obR + clearMargin;
-      const dx = outX - obCx;
-      const dz = outZ - obCz;
-      const dist = Math.hypot(dx, dz);
-      if (dist < minR) {
-        let nx = dx;
-        let nz = dz;
-        if (dist < 1e-3) {
-          const bLen = Math.max(1e-4, Math.hypot(biasX, biasZ));
-          nx = biasX / bLen;
-          nz = biasZ / bLen;
-        } else {
-          nx /= dist;
-          nz /= dist;
+    for (let pass = 0; pass < 4; pass++) {
+      let moved = false;
+      for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+        const b = skyObstacles[bIdx];
+        if (b.maxY < TALL_TOWER_MIN_Y || (minObstacleY > 0 && b.maxY <= minObstacleY)) continue;
+        const obCx = (b.minX + b.maxX) * 0.5;
+        const obCz = (b.minZ + b.maxZ) * 0.5;
+        const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
+        const minR = obR + clearMargin;
+        const dx = outX - obCx;
+        const dz = outZ - obCz;
+        const dist = Math.hypot(dx, dz);
+        if (dist < minR) {
+          let nx = dx;
+          let nz = dz;
+          if (dist < 1e-3) {
+            const bLen = Math.max(1e-4, Math.hypot(biasX, biasZ));
+            nx = biasX / bLen;
+            nz = biasZ / bLen;
+          } else {
+            nx /= dist;
+            nz /= dist;
+          }
+          outX = obCx + nx * minR;
+          outZ = obCz + nz * minR;
+          moved = true;
         }
-        outX = obCx + nx * minR;
-        outZ = obCz + nz * minR;
       }
+      if (!moved) break;
     }
     return { x: outX, z: outZ };
   };
@@ -4033,34 +4039,59 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   ): { x: number; z: number } => {
     let outX = px;
     let outZ = pz;
-    for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
-      const b = skyObstacles[bIdx];
-      if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + gondolaDrop + 8.0 <= altitude) continue;
-      const obCx = (b.minX + b.maxX) * 0.5;
-      const obCz = (b.minZ + b.maxZ) * 0.5;
-      const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
-      const hardR = obR + clearMargin;
-      const blendR = hardR * 2.0;
-      const dx = outX - obCx;
-      const dz = outZ - obCz;
-      const dist = Math.hypot(dx, dz);
-      if (dist < blendR) {
-        const u = 1.0 - dist / blendR;
-        // Strictly monotone C1-smooth mapping: d=0 -> hardR, d=blendR -> blendR, slope=1 at blendR
-        const targetDist = dist + hardR * u * u;
-        let nx = dx;
-        let nz = dz;
-        if (dist < 1e-3) {
-          const fLen = Math.max(1e-4, Math.hypot(fallbackDirX, fallbackDirZ));
-          nx = -fallbackDirZ / fLen;
-          nz = fallbackDirX / fLen;
-        } else {
-          nx /= dist;
-          nz /= dist;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+        const b = skyObstacles[bIdx];
+        if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + gondolaDrop + 8.0 <= altitude) continue;
+        const obCx = (b.minX + b.maxX) * 0.5;
+        const obCz = (b.minZ + b.maxZ) * 0.5;
+        const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
+        const hardR = obR + clearMargin;
+        const blendR = hardR * 2.0;
+        const dx = outX - obCx;
+        const dz = outZ - obCz;
+        const dist = Math.hypot(dx, dz);
+        if (dist < blendR) {
+          const u = 1.0 - dist / blendR;
+          // Strictly monotone C1-smooth mapping: d=0 -> hardR, d=blendR -> blendR, slope=1 at blendR
+          const targetDist = Math.max(hardR, dist + hardR * u * u);
+          let nx = dx;
+          let nz = dz;
+          if (dist < 1e-3) {
+            const fLen = Math.max(1e-4, Math.hypot(fallbackDirX, fallbackDirZ));
+            nx = -fallbackDirZ / fLen;
+            nz = fallbackDirX / fLen;
+          } else {
+            nx /= dist;
+            nz /= dist;
+          }
+          outX = obCx + nx * targetDist;
+          outZ = obCz + nz * targetDist;
         }
-        outX = obCx + nx * targetDist;
-        outZ = obCz + nz * targetDist;
       }
+    }
+    // Final hard radial safety clamp in case multiple tall towers overlap blend zones
+    for (let pass = 0; pass < 3; pass++) {
+      let moved = false;
+      for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+        const b = skyObstacles[bIdx];
+        if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + gondolaDrop + 8.0 <= altitude) continue;
+        const obCx = (b.minX + b.maxX) * 0.5;
+        const obCz = (b.minZ + b.maxZ) * 0.5;
+        const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
+        const hardR = obR + clearMargin;
+        const dx = outX - obCx;
+        const dz = outZ - obCz;
+        const dist = Math.hypot(dx, dz);
+        if (dist < hardR) {
+          const nx = dist > 1e-3 ? dx / dist : 0;
+          const nz = dist > 1e-3 ? dz / dist : 1;
+          outX = obCx + nx * hardR;
+          outZ = obCz + nz * hardR;
+          moved = true;
+        }
+      }
+      if (!moved) break;
     }
     return { x: outX, z: outZ };
   };
@@ -4546,27 +4577,32 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         lowPosY += lowVelY * dt;
 
         // Hard horizontal safety envelope around supertall towers so Flagship never clips them
-        for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
-          const b = skyObstacles[bIdx];
-          if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + gondolaDrop + 6.0 <= lowPosY) continue;
-          const obCx = (b.minX + b.maxX) * 0.5;
-          const obCz = (b.minZ + b.maxZ) * 0.5;
-          const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
-          const hardR = obR + halfLen + 12.0;
-          const vx = lowPosX - obCx;
-          const vz = lowPosZ - obCz;
-          const dist = Math.hypot(vx, vz);
-          if (dist < hardR) {
-            const nx = dist > 1e-3 ? vx / dist : 0;
-            const nz = dist > 1e-3 ? vz / dist : 1;
-            lowPosX = obCx + nx * hardR;
-            lowPosZ = obCz + nz * hardR;
-            const inward = lowVelX * nx + lowVelZ * nz;
-            if (inward < 0) {
-              lowVelX -= nx * inward;
-              lowVelZ -= nz * inward;
+        for (let pass = 0; pass < 3; pass++) {
+          let moved = false;
+          for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+            const b = skyObstacles[bIdx];
+            if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + gondolaDrop + 6.0 <= lowPosY) continue;
+            const obCx = (b.minX + b.maxX) * 0.5;
+            const obCz = (b.minZ + b.maxZ) * 0.5;
+            const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
+            const hardR = obR + halfLen + 14.0;
+            const vx = lowPosX - obCx;
+            const vz = lowPosZ - obCz;
+            const dist = Math.hypot(vx, vz);
+            if (dist < hardR) {
+              const nx = dist > 1e-3 ? vx / dist : 0;
+              const nz = dist > 1e-3 ? vz / dist : 1;
+              lowPosX = obCx + nx * hardR;
+              lowPosZ = obCz + nz * hardR;
+              const inward = lowVelX * nx + lowVelZ * nz;
+              if (inward < 0) {
+                lowVelX -= nx * inward;
+                lowVelZ -= nz * inward;
+              }
+              moved = true;
             }
           }
+          if (!moved) break;
         }
 
         if (velMag > 0.05) {
@@ -4638,7 +4674,10 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
             playerPos.x + (toColX / toColLen) * startDist,
             playerPos.z + (toColZ / toColLen) * startDist,
             shuttleHalfLen + 20.0,
-            skyObstacles
+            skyObstacles,
+            0,
+            1,
+            168 - shuttleDrop - 12.0
           );
           shuttlePosX = safeStart.x;
           shuttlePosZ = safeStart.z;
@@ -4651,14 +4690,15 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
           shuttleLeg = 'toPlayer';
         }
 
-        // Keep the player rendezvous waypoint outside supertall towers (e.g. when player explores Empire State)
+        // Keep the player rendezvous waypoint outside supertall towers reaching shuttle altitude
         const safePlayerGoal = pushOutsideTallTowers(
           playerPos.x,
           playerPos.z,
           shuttleHalfLen + 24.0,
           skyObstacles,
           shuttlePosX - playerPos.x,
-          shuttlePosZ - playerPos.z
+          shuttlePosZ - playerPos.z,
+          shuttlePosY - shuttleDrop - 12.0
         );
 
         const distToPlayer = Math.hypot(playerPos.x - shuttlePosX, playerPos.z - shuttlePosZ);
@@ -4702,6 +4742,8 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         const curFwdX = Math.sin(shuttleYaw);
         const curFwdZ = Math.cos(shuttleYaw);
         let avoidingTower = false;
+        let bestBlockDist = Infinity;
+        let bestAvoidYaw = desiredYaw;
         for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
           const b = skyObstacles[bIdx];
           if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + shuttleDrop + 12.0 <= shuttlePosY) continue;
@@ -4723,22 +4765,28 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
           const blocksFwd = projFwd > -shuttleHalfLen && projFwd < 220.0 && perpFwd < avoidR;
 
           if (blocksGoal || blocksFwd || distToOb < avoidR * 1.15) {
-            avoidingTower = true;
-            const obBearing = Math.atan2(toObX, toObZ);
-            // Commit to the side our current nose (when close) or goal direction already favors
-            const refYaw = distToOb < avoidR * 1.6 ? shuttleYaw : desiredYaw;
-            const signedAng = Math.atan2(
-              Math.sin(refYaw - obBearing),
-              Math.cos(refYaw - obBearing)
-            );
-            const side = signedAng >= 0 ? 1 : -1;
-            const alpha =
-              distToOb <= avoidR
-                ? Math.PI * 0.58
-                : Math.asin(Math.min(0.99, avoidR / distToOb)) + 0.08;
-            desiredYaw = obBearing + side * alpha;
-            break;
+            const clearanceDist = distToOb - avoidR;
+            if (clearanceDist < bestBlockDist) {
+              bestBlockDist = clearanceDist;
+              avoidingTower = true;
+              const obBearing = Math.atan2(toObX, toObZ);
+              // Commit to the side our current nose (when close) or goal direction already favors
+              const refYaw = distToOb < avoidR * 1.6 ? shuttleYaw : desiredYaw;
+              const signedAng = Math.atan2(
+                Math.sin(refYaw - obBearing),
+                Math.cos(refYaw - obBearing)
+              );
+              const side = signedAng >= 0 ? 1 : -1;
+              const alpha =
+                distToOb <= avoidR
+                  ? Math.PI * 0.58
+                  : Math.asin(Math.min(0.99, avoidR / distToOb)) + 0.08;
+              bestAvoidYaw = obBearing + side * alpha;
+            }
           }
+        }
+        if (avoidingTower) {
+          desiredYaw = bestAvoidYaw;
         }
 
         const yawErr = Math.atan2(
@@ -4778,22 +4826,27 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         shuttlePosZ += fwdZ * shuttleSpeed * dt;
 
         // Hard horizontal safety envelope around supertall towers so shuttle can never clip into them
-        for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
-          const b = skyObstacles[bIdx];
-          if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + shuttleDrop + 6.0 <= shuttlePosY) continue;
-          const obCx = (b.minX + b.maxX) * 0.5;
-          const obCz = (b.minZ + b.maxZ) * 0.5;
-          const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
-          const hardR = obR + shuttleHalfLen + 10.0;
-          const vx = shuttlePosX - obCx;
-          const vz = shuttlePosZ - obCz;
-          const dist = Math.hypot(vx, vz);
-          if (dist < hardR) {
-            const nx = dist > 1e-3 ? vx / dist : 0;
-            const nz = dist > 1e-3 ? vz / dist : 1;
-            shuttlePosX = obCx + nx * hardR;
-            shuttlePosZ = obCz + nz * hardR;
+        for (let pass = 0; pass < 3; pass++) {
+          let moved = false;
+          for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+            const b = skyObstacles[bIdx];
+            if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + shuttleDrop + 6.0 <= shuttlePosY) continue;
+            const obCx = (b.minX + b.maxX) * 0.5;
+            const obCz = (b.minZ + b.maxZ) * 0.5;
+            const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
+            const hardR = obR + shuttleHalfLen + 12.0;
+            const vx = shuttlePosX - obCx;
+            const vz = shuttlePosZ - obCz;
+            const dist = Math.hypot(vx, vz);
+            if (dist < hardR) {
+              const nx = dist > 1e-3 ? vx / dist : 0;
+              const nz = dist > 1e-3 ? vz / dist : 1;
+              shuttlePosX = obCx + nx * hardR;
+              shuttlePosZ = obCz + nz * hardR;
+              moved = true;
+            }
           }
+          if (!moved) break;
         }
 
         // Smooth altitude profile: 155m over the city/player, climbing to 228m near the Colossus
