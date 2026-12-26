@@ -54,10 +54,10 @@ import { bakeVintageCarGroup } from './vintageCar';
 export const SALVAGE_CENTER_X = -105.0;
 export const SALVAGE_CENTER_Z = -5600.0;
 
-// Exclusion footprint used by zoneBlocks.ts so wilderness boulders/scrub stay outside the market yards
+// Exclusion footprint used by zoneBlocks.ts so wilderness boulders/scrub stay outside the market yards & north homestead
 export const SALVAGE_CLEAR_MIN_X = -172.0;
 export const SALVAGE_CLEAR_MAX_X = -34.0;
-export const SALVAGE_CLEAR_MIN_Z = -5650.0;
+export const SALVAGE_CLEAR_MIN_Z = -5680.0;
 export const SALVAGE_CLEAR_MAX_Z = -5550.0;
 
 const MAX_VISIBLE_DIST = 285.0;
@@ -65,6 +65,9 @@ const MAX_SHADOW_DIST = 225.0;
 const BARN_FLOOR_Y = 0.16;
 const SHED_FLOOR_Y = 0.08;
 const YARD_FLOOR_Y = 0.025;
+const HOUSE_PORCH_Y = 0.50;
+const HOUSE_FLOOR1_Y = 0.54;
+const HOUSE_FLOOR2_Y = 3.94;
 
 export interface SalvageMarketSystem {
   group: THREE.Group;
@@ -609,6 +612,102 @@ export function createSalvageMarketSystem(
   const lanternGlowMat = makeFadedMat(
     new THREE.MeshBasicMaterial({
       color: 0xffc66e,
+      fog: true,
+    })
+  );
+  const emberGlowMat = makeFadedMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff6e2a,
+      fog: true,
+    })
+  );
+
+  // Homestead two-story farmhouse, stone well & galvanized metal windmill materials
+  const clapboardTex = createDustyBarnWoodTextures(regTex, '#cfc5b0', 'rgba(84, 74, 60, 0.18)', 0.24, 11);
+  clapboardTex.map.rotation = Math.PI * 0.5;
+  clapboardTex.map.center.set(0.5, 0.5);
+  clapboardTex.bumpMap.rotation = Math.PI * 0.5;
+  clapboardTex.bumpMap.center.set(0.5, 0.5);
+  const houseSidingMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      map: clapboardTex.map,
+      bumpMap: clapboardTex.bumpMap,
+      bumpScale: 0.045,
+      roughness: 0.86,
+      metalness: 0.02,
+      fog: true,
+    })
+  );
+  const houseTrimMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdfd7c6,
+      roughness: 0.82,
+      metalness: 0.02,
+      fog: true,
+    })
+  );
+  const shutterGreenMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b5347,
+      roughness: 0.85,
+      metalness: 0.03,
+      fog: true,
+    })
+  );
+  const houseOakFloorTex = createDustyBarnWoodTextures(regTex, '#8b6540', 'rgba(52, 32, 16, 0.24)', 0.12, 12);
+  const houseOakFloorMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      map: houseOakFloorTex.map,
+      bumpMap: houseOakFloorTex.bumpMap,
+      bumpScale: 0.035,
+      roughness: 0.78,
+      metalness: 0.03,
+      fog: true,
+    })
+  );
+  const housePlasterMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd7ccb6,
+      map: mats.countryTextures.churchPlaster.map,
+      bumpMap: mats.countryTextures.churchPlaster.bumpMap,
+      bumpScale: 0.025,
+      roughness: 0.91,
+      metalness: 0.01,
+      fog: true,
+    })
+  );
+  const cedarShingleMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c4738,
+      map: mats.countryTextures.roofShingle.map,
+      bumpMap: mats.countryTextures.roofShingle.bumpMap,
+      bumpScale: 0.055,
+      roughness: 0.90,
+      metalness: 0.04,
+      fog: true,
+    })
+  );
+  const galvSteelMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x9aa2a6,
+      roughness: 0.44,
+      metalness: 0.74,
+      fog: true,
+    })
+  );
+  const galvSteelDarkMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6b7378,
+      roughness: 0.56,
+      metalness: 0.68,
+      fog: true,
+    })
+  );
+  const wellWaterMat = makeFadedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x162b30,
+      roughness: 0.14,
+      metalness: 0.25,
       fog: true,
     })
   );
@@ -3423,6 +3522,850 @@ export function createSalvageMarketSystem(
   }
 
   // =========================================================================
+  // 9B. CHUNK E: HOMESTEAD BEHIND NORTH AUTO SCRAP SHED
+  //     - Walkable Two-Story Farmhouse with Full Interior (x in [-72, -56], dz in [-64, -52])
+  //     - Covered Front Porch (dz in [-52, -48.8]) & East Kitchen Stoop (x in [-56, -54.2])
+  //     - Rustic Stone Water Well with Windlass & Bucket (x = -49.5, dz = -55.5)
+  //     - Tall Animated 18-Blade Galvanized Metal Windmill & Cistern Tank (x = -46.0, dz = -63.5)
+  // =========================================================================
+  let windmillRotorGroup: THREE.Group | null = null;
+  {
+    const bake = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const props = new THREE.Group();
+    const propGeos: THREE.BufferGeometry[] = [];
+    const cars = new THREE.Group();
+    const casters: StaticShadowCaster[] = [];
+    const occs: StaticOccluderRecord[] = [];
+    const Z0 = SALVAGE_CENTER_Z;
+
+    // --- E1. Dusty Homestead Yard Apron extending seamlessly north of main East yard (dz in [-73, -45]) ---
+    addWorldBox(bake, tmpGeos, casters, occs, -65.65, 0.0, Z0 - 59.0, 58.3, 0.05, 28.0, dustyYardMat, 12, false);
+    // Packed gravel stepping path curving from West side of North Auto Shed to front porch & east well/windmill!
+    addWorldBox(bake, tmpGeos, casters, occs, -76.5, 0.015, Z0 - 46.2, 26.0, 0.036, 2.8, gravelFloorMat, 6, false);
+    addWorldBox(bake, tmpGeos, casters, occs, -49.5, 0.015, Z0 - 59.0, 9.2, 0.036, 13.0, gravelFloorMat, 6, false);
+
+    // --- E2. Two-Story Farmhouse Shell, Porch, East Stoop & Roof ---
+    const hMinX = -72.0;
+    const hMaxX = -56.0;
+    const hMidX = -64.0; // 16m wide
+    const hMinZ = Z0 - 64.0;
+    const hMaxZ = Z0 - 52.0;
+    const hMidZ = Z0 - 58.0; // 12m deep
+    const wallT = 0.28;
+    const f1Y = HOUSE_FLOOR1_Y; // 0.54
+    const f2Y = HOUSE_FLOOR2_Y; // 3.94
+    const eaveY = 7.24;
+    const ridgeY = 10.64;
+
+    // Stone rubble foundation plinth (y = 0..0.44) + Floor 1 warm oak floorboards (top y = 0.54)
+    addWorldBox(bake, tmpGeos, casters, occs, hMidX, 0.22, hMidZ, 16.36, 0.44, 12.36, stonePlinthMat, 6, true);
+    addWorldBox(bake, tmpGeos, casters, occs, hMidX, f1Y - 0.05, hMidZ, 16.0, 0.10, 12.0, houseOakFloorMat, 5, false);
+
+    // Covered South Front Porch (x in [-72, -56], dz in [-52, -48.8], deck top y = 0.50)
+    addWorldBox(bake, tmpGeos, casters, occs, hMidX, HOUSE_PORCH_Y - 0.06, Z0 - 50.4, 16.0, 0.12, 3.2, agedWoodMat, 5, true);
+    // Stone porch piers grounding porch to y = 0
+    for (const px of [-71.6, -68.6, -65.6, -62.4, -59.4, -56.4]) {
+      addWorldBox(bake, tmpGeos, casters, occs, px, 0.19, Z0 - 49.05, 0.34, 0.38, 0.34, stonePlinthMat, 3, true);
+      // Porch columns (y = 0.50..3.60)
+      addWorldBox(bake, tmpGeos, casters, occs, px, HOUSE_PORCH_Y + 1.55, Z0 - 49.05, 0.20, 3.10, 0.20, houseTrimMat, 4, true);
+      addWorldAabbCollider(px, Z0 - 49.05, 0.16, 0.16, 3.65, 0.2);
+    }
+    // Porch railings + balusters (leaving central 3.2m step opening x in [-65.6, -62.4] completely open!)
+    const addPorchRailing = (x0: number, z0: number, x1: number, z1: number) => {
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      const mx = (x0 + x1) * 0.5;
+      const mz = (z0 + z1) * 0.5;
+      const alongX = Math.abs(x1 - x0) >= Math.abs(z1 - z0);
+      addWorldBox(bake, tmpGeos, casters, occs, mx, HOUSE_PORCH_Y + 0.90, mz, alongX ? len : 0.11, 0.09, alongX ? 0.11 : len, houseTrimMat, 4, true);
+      addWorldBox(bake, tmpGeos, casters, occs, mx, HOUSE_PORCH_Y + 0.18, mz, alongX ? len : 0.09, 0.08, alongX ? 0.09 : len, houseTrimMat, 4, false);
+      const spCount = Math.max(2, Math.floor(len / 0.48));
+      for (let i = 1; i < spCount; i++) {
+        const t = i / spCount;
+        addWorldBox(
+          bake,
+          tmpGeos,
+          casters,
+          occs,
+          THREE.MathUtils.lerp(x0, x1, t),
+          HOUSE_PORCH_Y + 0.54,
+          THREE.MathUtils.lerp(z0, z1, t),
+          0.055,
+          0.66,
+          0.055,
+          houseTrimMat,
+          2,
+          false
+        );
+      }
+      addWorldAabbCollider(mx, mz, (alongX ? len * 0.5 : 0.14), (alongX ? 0.14 : len * 0.5), HOUSE_PORCH_Y + 1.3, HOUSE_PORCH_Y - 0.1);
+    };
+    addPorchRailing(-71.6, Z0 - 49.05, -65.6, Z0 - 49.05);
+    addPorchRailing(-62.4, Z0 - 49.05, -56.4, Z0 - 49.05);
+    addPorchRailing(-71.6, Z0 - 51.85, -71.6, Z0 - 49.05);
+    addPorchRailing(-56.4, Z0 - 51.85, -56.4, Z0 - 49.05);
+
+    // Front Porch Steps (x in [-65.6, -62.4], dz in [-48.8, -47.2], 4 solid treads rising 0.025 -> 0.50)
+    for (let si = 0; si < 4; si++) {
+      const topY = THREE.MathUtils.lerp(0.14, HOUSE_PORCH_Y, si / 3);
+      const sz = Z0 - 47.4 - si * 0.40;
+      addWorldBox(bake, tmpGeos, casters, occs, hMidX, topY * 0.5, sz, 3.2, topY, 0.42, agedWoodMat, 4, true);
+    }
+    // Porch header beam & sloped corrugated-tin porch roof (tucked cleanly under 2nd-floor windows!)
+    addWorldBox(bake, tmpGeos, casters, occs, hMidX, 3.62, Z0 - 49.05, 16.2, 0.24, 0.22, houseTrimMat, 5, true);
+    const pRoofRun = 3.7;
+    const pRoofRise = 0.62;
+    const pRoofLen = Math.hypot(pRoofRun, pRoofRise);
+    const pRoofAng = Math.atan2(pRoofRise, pRoofRun);
+    addWorldBox(bake, tmpGeos, casters, occs, hMidX, 3.88, Z0 - 50.15, 16.6, 0.14, pRoofLen, corrugatedTinMat, 7, true, pRoofAng, 0, 0);
+
+    // East Kitchen Side Stoop & Steps facing straight toward Stone Well & Metal Windmill!
+    addWorldBox(bake, tmpGeos, casters, occs, -55.1, HOUSE_PORCH_Y - 0.06, Z0 - 55.7, 1.8, 0.12, 3.4, agedWoodMat, 4, true);
+    for (const sz of [Z0 - 57.2, Z0 - 54.2]) {
+      addWorldBox(bake, tmpGeos, casters, occs, -54.35, 0.19, sz, 0.28, 0.38, 0.28, stonePlinthMat, 3, true);
+      addWorldBox(bake, tmpGeos, casters, occs, -54.35, HOUSE_PORCH_Y + 1.45, sz, 0.16, 2.90, 0.16, houseTrimMat, 3, true);
+      addWorldAabbCollider(-54.35, sz, 0.14, 0.14, 3.5, 0.2);
+    }
+    addWorldBox(bake, tmpGeos, casters, occs, -55.0, 3.52, Z0 - 55.7, 2.1, 0.14, 3.7, corrugatedTinMat, 5, true, 0, 0, -0.18);
+    for (let si = 0; si < 4; si++) {
+      const topY = THREE.MathUtils.lerp(0.14, HOUSE_PORCH_Y, si / 3);
+      const sx = -53.0 - si * 0.35;
+      addWorldBox(bake, tmpGeos, casters, occs, sx, topY * 0.5, Z0 - 55.7, 0.37, topY, 2.2, agedWoodMat, 4, true);
+    }
+
+    // Helper: add framed window (sill, cross mullions, glass & sage-green louvered shutters)
+    const addFramedWindow = (
+      wx: number,
+      wyBottom: number,
+      wz: number,
+      winW: number,
+      winH: number,
+      axis: 'NS' | 'EW',
+      outSign: -1 | 1
+    ) => {
+      const wyMid = wyBottom + winH * 0.5;
+      if (axis === 'NS') {
+        // Sill & header trim
+        addWorldBox(bake, tmpGeos, casters, occs, wx, wyBottom - 0.04, wz + outSign * 0.16, winW + 0.24, 0.10, 0.16, houseTrimMat, 3, false);
+        addWorldBox(bake, tmpGeos, casters, occs, wx, wyBottom + winH + 0.05, wz + outSign * 0.16, winW + 0.24, 0.12, 0.14, houseTrimMat, 3, false);
+        // Side jambs & cross mullions
+        addWorldBox(bake, tmpGeos, casters, occs, wx - winW * 0.5, wyMid, wz, 0.07, winH, wallT + 0.04, houseTrimMat, 3, false);
+        addWorldBox(bake, tmpGeos, casters, occs, wx + winW * 0.5, wyMid, wz, 0.07, winH, wallT + 0.04, houseTrimMat, 3, false);
+        addWorldBox(bake, tmpGeos, casters, occs, wx, wyMid, wz, 0.05, winH, 0.06, houseTrimMat, 2, true);
+        addWorldBox(bake, tmpGeos, casters, occs, wx, wyMid, wz, winW, 0.05, 0.06, houseTrimMat, 2, true);
+        // Faint dusty window pane
+        const gp = new THREE.Mesh(new THREE.BoxGeometry(winW - 0.08, winH - 0.08, 0.02), crackedGlassMat);
+        tmpGeos.push(gp.geometry as THREE.BufferGeometry);
+        gp.position.set(wx, wyMid, wz);
+        bake.add(gp);
+        // Exterior louvered shutters flanking window (proud of siding -> zero coplanar!)
+        for (const sgn of [-1, 1] as const) {
+          addWorldBox(bake, tmpGeos, casters, occs, wx + sgn * (winW * 0.5 + 0.26), wyMid, wz + outSign * 0.18, 0.42, winH, 0.055, shutterGreenMat, 3, false);
+        }
+      } else {
+        addWorldBox(bake, tmpGeos, casters, occs, wx + outSign * 0.16, wyBottom - 0.04, wz, 0.16, 0.10, winW + 0.24, houseTrimMat, 3, false);
+        addWorldBox(bake, tmpGeos, casters, occs, wx + outSign * 0.16, wyBottom + winH + 0.05, wz, 0.14, 0.12, winW + 0.24, houseTrimMat, 3, false);
+        addWorldBox(bake, tmpGeos, casters, occs, wx, wyMid, wz - winW * 0.5, wallT + 0.04, winH, 0.07, houseTrimMat, 3, false);
+        addWorldBox(bake, tmpGeos, casters, occs, wx, wyMid, wz + winW * 0.5, wallT + 0.04, winH, 0.07, houseTrimMat, 3, false);
+        addWorldBox(bake, tmpGeos, casters, occs, wx, wyMid, wz, 0.06, winH, 0.05, houseTrimMat, 2, true);
+        addWorldBox(bake, tmpGeos, casters, occs, wx, wyMid, wz, 0.06, 0.05, winW, houseTrimMat, 2, true);
+        const gp = new THREE.Mesh(new THREE.BoxGeometry(0.02, winH - 0.08, winW - 0.08), crackedGlassMat);
+        tmpGeos.push(gp.geometry as THREE.BufferGeometry);
+        gp.position.set(wx, wyMid, wz);
+        bake.add(gp);
+        for (const sgn of [-1, 1] as const) {
+          addWorldBox(bake, tmpGeos, casters, occs, wx + outSign * 0.18, wyMid, wz + sgn * (winW * 0.5 + 0.26), 0.055, winH, 0.42, shutterGreenMat, 3, false);
+        }
+      }
+    };
+
+    // Helper: build a clean 1-story exterior wall strip along X or Z with exact window/door openings (zero overlaps!)
+    const addPiercedWall = (
+      axis: 'NS' | 'EW',
+      fixedCoord: number,
+      spanStart: number,
+      spanEnd: number,
+      yBot: number,
+      yTop: number,
+      outSign: -1 | 1,
+      openings: Array<{ s0: number; s1: number; y0: number; y1: number; isWindow: boolean }>
+    ) => {
+      const sorted = [...openings].sort((a, b) => a.s0 - b.s0);
+      const emitRect = (a: number, b: number, lo: number, hi: number, withCol: boolean) => {
+        const len = b - a;
+        const h = hi - lo;
+        if (len <= 0.02 || h <= 0.02) return;
+        const mid = (a + b) * 0.5;
+        const my = (lo + hi) * 0.5;
+        const wx = axis === 'NS' ? mid : fixedCoord;
+        const wz = axis === 'NS' ? fixedCoord : mid;
+        const w = axis === 'NS' ? len : wallT;
+        const d = axis === 'NS' ? wallT : len;
+        addWorldBox(bake, tmpGeos, casters, occs, wx, my, wz, w, h, d, houseSidingMat, 5, true);
+        // Warm cream interior plaster lining offset cleanly 1cm inside wall face? No — keep single wall thickness with plaster interior wainscoting trim on floor 1!
+        if (withCol) {
+          addWorldAabbCollider(wx, wz, w * 0.5 + 0.04, d * 0.5 + 0.04, hi, lo - 0.05);
+        }
+      };
+
+      let cursor = spanStart;
+      for (const op of sorted) {
+        if (op.s0 > cursor + 0.02) {
+          emitRect(cursor, op.s0, yBot, yTop, true);
+        }
+        if (op.y0 > yBot + 0.02) {
+          emitRect(op.s0, op.s1, yBot, op.y0, true);
+        }
+        if (op.y1 < yTop - 0.02) {
+          emitRect(op.s0, op.s1, op.y1, yTop, false);
+        }
+        if (op.isWindow) {
+          // Block walking through window opening!
+          const mid = (op.s0 + op.s1) * 0.5;
+          const halfLen = (op.s1 - op.s0) * 0.5;
+          addWorldAabbCollider(
+            axis === 'NS' ? mid : fixedCoord,
+            axis === 'NS' ? fixedCoord : mid,
+            axis === 'NS' ? halfLen : wallT * 0.5 + 0.04,
+            axis === 'NS' ? wallT * 0.5 + 0.04 : halfLen,
+            op.y1,
+            op.y0
+          );
+          addFramedWindow(
+            axis === 'NS' ? mid : fixedCoord,
+            op.y0,
+            axis === 'NS' ? fixedCoord : mid,
+            op.s1 - op.s0,
+            op.y1 - op.y0,
+            axis,
+            outSign
+          );
+        }
+        cursor = op.s1;
+      }
+      if (spanEnd > cursor + 0.02) {
+        emitRect(cursor, spanEnd, yBot, yTop, true);
+      }
+    };
+
+    // Floor 1 & Floor 2 Exterior Walls (N/S full 16m, E/W trimmed between ±0.14 inner faces -> zero corner overlap!)
+    // South Front Wall (dz = -52.0)
+    addPiercedWall('NS', hMaxZ, hMinX, hMaxX, f1Y, f2Y, 1, [
+      { s0: -69.8, s1: -67.6, y0: f1Y + 0.84, y1: f1Y + 2.24, isWindow: true },
+      { s0: -65.0, s1: -63.0, y0: f1Y, y1: f1Y + 2.50, isWindow: false }, // Open Front Door!
+      { s0: -60.4, s1: -58.2, y0: f1Y + 0.84, y1: f1Y + 2.24, isWindow: true },
+    ]);
+    addPiercedWall('NS', hMaxZ, hMinX, hMaxX, f2Y, eaveY, 1, [
+      { s0: -69.8, s1: -67.6, y0: f2Y + 0.84, y1: f2Y + 2.24, isWindow: true },
+      { s0: -65.0, s1: -63.0, y0: f2Y + 0.84, y1: f2Y + 2.24, isWindow: true },
+      { s0: -60.4, s1: -58.2, y0: f2Y + 0.84, y1: f2Y + 2.24, isWindow: true },
+    ]);
+
+    // North Back Wall (dz = -64.0)
+    addPiercedWall('NS', hMinZ, hMinX, hMaxX, f1Y, f2Y, -1, [
+      { s0: -69.8, s1: -67.6, y0: f1Y + 0.84, y1: f1Y + 2.24, isWindow: true },
+      { s0: -60.2, s1: -58.0, y0: f1Y + 0.96, y1: f1Y + 2.24, isWindow: true },
+    ]);
+    addPiercedWall('NS', hMinZ, hMinX, hMaxX, f2Y, eaveY, -1, [
+      { s0: -69.8, s1: -67.6, y0: f2Y + 0.84, y1: f2Y + 2.24, isWindow: true },
+      { s0: -65.4, s1: -63.6, y0: f2Y + 0.84, y1: f2Y + 2.24, isWindow: true },
+      { s0: -59.6, s1: -57.6, y0: f2Y + 0.84, y1: f2Y + 2.24, isWindow: true },
+    ]);
+
+    // West Wall (x = -72.0, trimmed to dz in [-63.86, -52.14])
+    addPiercedWall('EW', hMinX, hMinZ + 0.14, hMaxZ - 0.14, f1Y, f2Y, -1, [
+      { s0: Z0 - 62.2, s1: Z0 - 60.4, y0: f1Y + 0.84, y1: f1Y + 2.24, isWindow: true },
+      { s0: Z0 - 55.4, s1: Z0 - 53.6, y0: f1Y + 0.84, y1: f1Y + 2.24, isWindow: true },
+    ]);
+    addPiercedWall('EW', hMinX, hMinZ + 0.14, hMaxZ - 0.14, f2Y, eaveY, -1, [
+      { s0: Z0 - 62.2, s1: Z0 - 60.4, y0: f2Y + 0.84, y1: f2Y + 2.24, isWindow: true },
+      { s0: Z0 - 55.4, s1: Z0 - 53.6, y0: f2Y + 0.84, y1: f2Y + 2.24, isWindow: true },
+    ]);
+
+    // East Wall (x = -56.0, trimmed to dz in [-63.86, -52.14]) — Open Kitchen Door + Windmill-View Windows!
+    addPiercedWall('EW', hMaxX, hMinZ + 0.14, hMaxZ - 0.14, f1Y, f2Y, 1, [
+      { s0: Z0 - 61.8, s1: Z0 - 59.8, y0: f1Y + 0.96, y1: f1Y + 2.24, isWindow: true },
+      { s0: Z0 - 56.6, s1: Z0 - 54.8, y0: f1Y, y1: f1Y + 2.46, isWindow: false }, // Open East Side Door!
+    ]);
+    addPiercedWall('EW', hMaxX, hMinZ + 0.14, hMaxZ - 0.14, f2Y, eaveY, 1, [
+      { s0: Z0 - 61.8, s1: Z0 - 59.8, y0: f2Y + 0.84, y1: f2Y + 2.24, isWindow: true },
+      { s0: Z0 - 56.6, s1: Z0 - 54.6, y0: f2Y + 0.84, y1: f2Y + 2.24, isWindow: true },
+    ]);
+
+    // White corner trim boards & horizontal belt course trim (proud of siding!)
+    for (const cx of [hMinX - 0.16, hMaxX + 0.16]) {
+      for (const cz of [hMinZ - 0.16, hMaxZ + 0.16]) {
+        addWorldBox(bake, tmpGeos, casters, occs, cx, (f1Y + eaveY) * 0.5, cz, 0.16, eaveY - f1Y, 0.16, houseTrimMat, 4, false);
+      }
+    }
+
+    // Swung-Open Paneled Oak Front Door & East Kitchen Door (invitingly open ~78° inward!)
+    addWorldBox(bake, tmpGeos, casters, occs, -64.86, f1Y + 1.24, hMaxZ - 0.96, 0.08, 2.44, 1.56, darkTimberMat, 4, true, 0, -0.22, 0);
+    addWorldBox(bake, tmpGeos, casters, occs, hMaxX - 0.92, f1Y + 1.22, Z0 - 54.96, 1.48, 2.40, 0.08, darkTimberMat, 4, true, 0, -0.22, 0);
+
+    // Tall Exterior Fieldstone Chimney Stack on West Wall (rising y = 0..11.8 with terracotta pots!)
+    addWorldBox(bake, tmpGeos, casters, occs, hMinX - 0.58, 3.2, hMidZ, 1.05, 6.4, 2.55, stonePlinthMat, 6, true);
+    addWorldBox(bake, tmpGeos, casters, occs, hMinX - 0.52, 8.95, hMidZ, 0.86, 5.1, 1.72, stonePlinthMat, 6, true);
+    addWorldBox(bake, tmpGeos, casters, occs, hMinX - 0.52, 11.62, hMidZ, 1.02, 0.24, 1.90, stonePlinthMat, 4, true);
+    addPropCyl(props, propGeos, hMinX - 0.52, 12.0, hMidZ - 0.36, 0.16, 0.19, 0.56, 8, COLOR_RUST_LIGHT);
+    addPropCyl(props, propGeos, hMinX - 0.52, 12.0, hMidZ + 0.36, 0.16, 0.19, 0.56, 8, COLOR_RUST_LIGHT);
+    addWorldAabbCollider(hMinX - 0.58, hMidZ, 0.62, 1.35, 11.8, 0);
+
+    // Pitched Cedar-Shingle Gable Roof + West/East Triangular Gables + Charming South Front Dormer!
+    const roofHalfZ = 6.55;
+    const roofRiseY = ridgeY - (eaveY - 0.30); // 3.70
+    const roofSlopeLen = Math.hypot(roofHalfZ, roofRiseY) + 0.25;
+    const roofAng = Math.atan2(roofRiseY, roofHalfZ);
+    for (const sgn of [-1, 1] as const) {
+      addWorldBox(
+        bake,
+        tmpGeos,
+        casters,
+        occs,
+        hMidX,
+        (eaveY - 0.30 + ridgeY) * 0.5,
+        hMidZ + sgn * (roofHalfZ * 0.5),
+        17.6,
+        0.24,
+        roofSlopeLen,
+        cedarShingleMat,
+        7,
+        true,
+        sgn * roofAng,
+        0,
+        0
+      );
+    }
+    addWorldBox(bake, tmpGeos, casters, occs, hMidX, ridgeY + 0.12, hMidZ, 17.8, 0.24, 0.34, darkTimberMat, 5, true);
+    // Exact triangular gable ends at West (-72) & East (-56)
+    for (const wx of [hMinX, hMaxX]) {
+      const gShape = new THREE.Shape();
+      gShape.moveTo(-6.0, 0);
+      gShape.lineTo(6.0, 0);
+      gShape.lineTo(0, ridgeY - eaveY);
+      gShape.closePath();
+      const gGeo = new THREE.ExtrudeGeometry(gShape, { depth: wallT, bevelEnabled: false });
+      gGeo.translate(0, 0, -wallT * 0.5);
+      gGeo.rotateY(Math.PI * 0.5);
+      const uvA = gGeo.attributes.uv;
+      for (let i = 0; i < uvA.count; i++) {
+        uvA.setXY(i, uvA.getX(i) / 5.0, uvA.getY(i) / 5.0);
+      }
+      tmpGeos.push(gGeo);
+      const gm = new THREE.Mesh(gGeo, houseSidingMat);
+      gm.position.set(wx, eaveY, hMidZ);
+      gm.receiveShadow = true;
+      bake.add(gm);
+      pushGableShadow(casters, occs, wx, eaveY, hMidZ, 12.0, ridgeY - eaveY, wallT, Math.PI * 0.5);
+    }
+    // South Roof Dormer Window overlooking the Salvage Market & Silver Line!
+    addWorldBox(bake, tmpGeos, casters, occs, hMidX, 8.65, Z0 - 54.4, 2.6, 1.85, 2.4, houseSidingMat, 4, true);
+    for (const sgn of [-1, 1] as const) {
+      addWorldBox(bake, tmpGeos, casters, occs, hMidX + sgn * 0.78, 9.82, Z0 - 54.2, 1.85, 0.16, 2.85, cedarShingleMat, 4, true, 0, 0, -sgn * 0.54);
+    }
+    addWorldBox(bake, tmpGeos, casters, occs, hMidX, 8.65, Z0 - 53.16, 1.35, 1.15, 0.08, houseTrimMat, 3, false);
+
+    // Rain shelters & sky obstacle for entire two-story house + porch + east stoop
+    rainShelters.push(
+      { minX: hMinX - 0.6, maxX: hMaxX + 0.6, minY: 0, maxY: ridgeY, minZ: hMinZ - 0.6, maxZ: Z0 - 48.2 },
+      { minX: hMaxX, maxX: -53.8, minY: 0, maxY: 3.8, minZ: Z0 - 57.6, maxZ: Z0 - 53.8 }
+    );
+    skyObstacles.push({
+      minX: hMinX - 1.2,
+      maxX: hMaxX + 1.2,
+      minZ: hMinZ - 1.0,
+      maxZ: Z0 - 48.0,
+      minY: 0,
+      maxY: 12.6,
+    });
+
+    // --- E3. Second-Floor Slab (with Open Stairwell Cutout), Walkable Oak Staircase & Vaulted Rafters ---
+    // 3 non-overlapping rectangular floor slabs leaving stairwell x in [-67.2, -61.8], dz in [-63.86, -61.65] open!
+    addWorldBox(bake, tmpGeos, casters, occs, hMidX, f2Y - 0.11, Z0 - 56.90, 15.72, 0.22, 9.50, houseOakFloorMat, 5, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -69.53, f2Y - 0.11, Z0 - 62.755, 4.66, 0.22, 2.21, houseOakFloorMat, 5, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -58.97, f2Y - 0.11, Z0 - 62.755, 5.66, 0.22, 2.21, houseOakFloorMat, 5, true);
+
+    // Exposed dark oak ceiling joists on Floor 1 & collar ties on Floor 2
+    for (const jx of [-69.6, -66.8, -64.0, -61.2, -58.4]) {
+      addWorldBox(bake, tmpGeos, casters, occs, jx, f2Y - 0.30, Z0 - 56.90, 0.18, 0.20, 9.4, darkTimberMat, 4, true);
+      addWorldBox(bake, tmpGeos, casters, occs, jx, eaveY + 0.12, hMidZ, 0.20, 0.22, 11.7, darkTimberMat, 4, true);
+    }
+
+    // Walkable Oak Staircase climbing West -> East along North Wall (x in [-66.8, -61.8], dz in [-63.72, -61.72])
+    const stairSteps = 15;
+    const stairRun = 5.0;
+    const stairRise = f2Y - f1Y; // 3.40m
+    for (let si = 0; si < stairSteps; si++) {
+      const f = (si + 0.5) / stairSteps;
+      const sx = -66.8 + f * stairRun;
+      const topY = f1Y + ((si + 1) / stairSteps) * stairRise;
+      addWorldBox(bake, tmpGeos, casters, occs, sx, topY - 0.06, Z0 - 62.72, stairRun / stairSteps + 0.06, 0.12, 1.96, houseOakFloorMat, 3, true);
+    }
+    // Sloped stair stringer & handrail along South stair edge (dz = -61.75)
+    const stLen = Math.hypot(stairRun, stairRise);
+    const stAng = Math.atan2(stairRise, stairRun);
+    addWorldBox(bake, tmpGeos, casters, occs, -64.3, (f1Y + f2Y) * 0.5 - 0.16, Z0 - 61.74, stLen, 0.26, 0.12, darkTimberMat, 4, true, 0, 0, stAng);
+    addWorldBox(bake, tmpGeos, casters, occs, -64.3, (f1Y + f2Y) * 0.5 + 0.88, Z0 - 61.74, stLen, 0.08, 0.10, darkTimberMat, 4, false, 0, 0, stAng);
+    // Newel posts at bottom & top of stairs
+    addWorldBox(bake, tmpGeos, casters, occs, -66.85, f1Y + 0.55, Z0 - 61.74, 0.14, 1.10, 0.14, darkTimberMat, 3, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -61.80, f2Y + 0.52, Z0 - 61.68, 0.14, 1.04, 0.14, darkTimberMat, 3, true);
+    // Solid under-stairs pantry wall enclosing upper half (x in [-64.4, -61.8]) on Floor 1 so players never clip under low stairs!
+    addWorldBox(bake, tmpGeos, casters, occs, -63.1, f1Y + 1.50, Z0 - 62.72, 2.6, 3.00, 1.96, housePlasterMat, 4, true);
+    addWorldAabbCollider(-63.1, Z0 - 62.72, 1.35, 1.02, f2Y - 0.15, f1Y - 0.1);
+
+    // Upstairs Stairwell Protective Balustrade Railing (Floor 2 ONLY: minY = f2Y - 0.1!)
+    addWorldBox(bake, tmpGeos, casters, occs, -64.5, f2Y + 0.96, Z0 - 61.65, 5.45, 0.09, 0.10, darkTimberMat, 4, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -67.2, f2Y + 0.96, Z0 - 62.75, 0.10, 0.09, 2.25, darkTimberMat, 4, true);
+    for (let bi = 0; bi <= 9; bi++) {
+      const bx = -67.15 + bi * 0.58;
+      addWorldBox(bake, tmpGeos, casters, occs, bx, f2Y + 0.48, Z0 - 61.65, 0.055, 0.96, 0.055, darkTimberMat, 2, false);
+    }
+    for (let bi = 1; bi <= 3; bi++) {
+      addWorldBox(bake, tmpGeos, casters, occs, -67.2, f2Y + 0.48, Z0 - 61.65 - bi * 0.54, 0.055, 0.96, 0.055, darkTimberMat, 2, false);
+    }
+    addWorldAabbCollider(-64.5, Z0 - 61.65, 2.75, 0.14, f2Y + 1.5, f2Y - 0.1);
+    addWorldAabbCollider(-67.2, Z0 - 62.75, 0.14, 1.15, f2Y + 1.5, f2Y - 0.1);
+
+    // --- E4. Floor 1 Detailed Interior Furnishings (Parlor Hearth, Sofa, Kitchen, Dining Table) ---
+    // West Parlor Fieldstone Fireplace & Cozy Glowing Hearth (x = -71.35, dz = -58.0)
+    addWorldBox(bake, tmpGeos, casters, occs, -71.45, f1Y + 0.10, hMidZ, 0.90, 0.20, 2.45, stonePlinthMat, 4, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -71.45, f1Y + 0.72, hMidZ - 0.92, 0.72, 1.24, 0.58, stonePlinthMat, 4, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -71.45, f1Y + 0.72, hMidZ + 0.92, 0.72, 1.24, 0.58, stonePlinthMat, 4, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -71.45, f1Y + 2.26, hMidZ, 0.72, 1.84, 2.42, stonePlinthMat, 5, true);
+    // Heavy oak mantel shelf + brass mantel clock + stacked hearth logs & glowing ember bed!
+    addWorldBox(bake, tmpGeos, casters, occs, -71.36, f1Y + 1.38, hMidZ, 0.94, 0.14, 2.66, darkTimberMat, 4, true);
+    addPropBox(props, propGeos, -71.22, f1Y + 1.62, hMidZ, 0.18, 0.32, 0.42, COLOR_BRASS);
+    addPropCyl(props, propGeos, -71.34, f1Y + 0.30, hMidZ - 0.18, 0.09, 0.09, 0.85, 7, 0x3b2616, Math.PI * 0.5, 0.12, 0);
+    addPropCyl(props, propGeos, -71.30, f1Y + 0.30, hMidZ + 0.16, 0.08, 0.08, 0.82, 7, 0x452c1a, Math.PI * 0.5, -0.15, 0);
+    const emberMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.76), emberGlowMat);
+    tmpGeos.push(emberMesh.geometry as THREE.BufferGeometry);
+    emberMesh.position.set(-71.35, f1Y + 0.24, hMidZ);
+    bake.add(emberMesh);
+    addWorldAabbCollider(-71.45, hMidZ, 0.55, 1.28, f2Y - 0.15, f1Y - 0.1);
+
+    // Braided Parlor Rug (proud +0.015m above floorboards -> zero coplanar!)
+    addPropBox(props, propGeos, -68.6, f1Y + 0.015, hMidZ, 3.6, 0.02, 4.4, 0x763b2d);
+    addPropBox(props, propGeos, -68.6, f1Y + 0.022, hMidZ, 2.9, 0.015, 3.7, 0x9b7a4c);
+
+    // Tufted Vintage Parlor Sofa facing West Fireplace (x = -67.1, dz = -58.0)
+    addPropBox(props, propGeos, -67.1, f1Y + 0.28, hMidZ, 0.88, 0.38, 2.20, 0x5c3424);
+    addPropBox(props, propGeos, -66.74, f1Y + 0.68, hMidZ, 0.24, 0.56, 2.20, 0x693c2a);
+    addPropBox(props, propGeos, -67.1, f1Y + 0.48, hMidZ - 1.02, 0.90, 0.42, 0.20, 0x4d2a1c);
+    addPropBox(props, propGeos, -67.1, f1Y + 0.48, hMidZ + 1.02, 0.90, 0.42, 0.20, 0x4d2a1c);
+    addWorldAabbCollider(-67.1, hMidZ, 0.52, 1.15, f1Y + 1.1, f1Y - 0.1);
+
+    // Oak Coffee Table + Open Ledger + Brass Table Lamp (x = -68.9, dz = -58.0)
+    addPropBox(props, propGeos, -68.9, f1Y + 0.46, hMidZ, 0.72, 0.07, 1.32, COLOR_WOOD_SLAT);
+    for (const lx of [-0.30, 0.30]) {
+      for (const lz of [-0.56, 0.56]) {
+        addPropBox(props, propGeos, -68.9 + lx, f1Y + 0.23, hMidZ + lz, 0.07, 0.46, 0.07, COLOR_TIMBER_BLOCK);
+      }
+    }
+    addPropCyl(props, propGeos, -68.9, f1Y + 0.64, hMidZ - 0.36, 0.06, 0.09, 0.28, 8, COLOR_BRASS);
+    addPropCyl(props, propGeos, -68.9, f1Y + 0.84, hMidZ - 0.36, 0.12, 0.19, 0.22, 8, 0xd8c298);
+    addWorldAabbCollider(-68.9, hMidZ, 0.42, 0.72, f1Y + 0.9, f1Y - 0.1);
+
+    // Parlor Armchair (x = -69.2, dz = -54.5) & Tall Stocked Bookshelf against North Wall (x = -69.5, dz = -63.4)
+    addPropBox(props, propGeos, -69.2, f1Y + 0.28, Z0 - 54.5, 0.82, 0.36, 0.84, 0x45584a, 0, 0.42, 0);
+    addPropBox(props, propGeos, -69.42, f1Y + 0.64, Z0 - 54.22, 0.82, 0.56, 0.22, 0x3b4d40, 0, 0.42, 0);
+    addWorldAabbCollider(-69.2, Z0 - 54.5, 0.52, 0.52, f1Y + 1.0, f1Y - 0.1);
+
+    addWorldBox(bake, tmpGeos, casters, occs, -69.6, f1Y + 1.15, Z0 - 63.45, 2.2, 2.30, 0.48, darkTimberMat, 4, true);
+    for (let row = 0; row < 4; row++) {
+      for (let bk = 0; bk < 7; bk++) {
+        addPropBox(
+          props,
+          propGeos,
+          -70.45 + bk * 0.28,
+          f1Y + 0.46 + row * 0.48,
+          Z0 - 63.30,
+          0.16,
+          0.30,
+          0.26,
+          bk % 3 === 0 ? 0x6f2d24 : bk % 3 === 1 ? 0x2c4654 : 0x7d6034
+        );
+      }
+    }
+    addWorldAabbCollider(-69.6, Z0 - 63.45, 1.15, 0.32, f1Y + 2.4, f1Y - 0.1);
+
+    // East Farmhouse Dining Table & 4 Wooden Chairs (x = -59.6, dz = -54.0)
+    addPropBox(props, propGeos, -59.6, f1Y + 0.78, Z0 - 54.0, 2.25, 0.08, 1.15, COLOR_WOOD_SLAT);
+    for (const lx of [-0.95, 0.95]) {
+      for (const lz of [-0.45, 0.45]) {
+        addPropBox(props, propGeos, -59.6 + lx, f1Y + 0.39, Z0 - 54.0 + lz, 0.09, 0.78, 0.09, COLOR_TIMBER_BLOCK);
+      }
+    }
+    for (const cx of [-60.15, -59.05]) {
+      for (const sgn of [-1, 1] as const) {
+        addPropBox(props, propGeos, cx, f1Y + 0.46, Z0 - 54.0 + sgn * 0.78, 0.44, 0.06, 0.44, COLOR_TIMBER_BLOCK);
+        addPropBox(props, propGeos, cx, f1Y + 0.74, Z0 - 54.0 + sgn * 0.96, 0.44, 0.58, 0.06, COLOR_TIMBER_BLOCK);
+        addPropBox(props, propGeos, cx, f1Y + 0.23, Z0 - 54.0 + sgn * 0.78, 0.38, 0.46, 0.38, COLOR_TIMBER_BLOCK);
+      }
+    }
+    addWorldAabbCollider(-59.6, Z0 - 54.0, 1.25, 1.05, f1Y + 1.1, f1Y - 0.1);
+
+    // Cast-Iron Wood Cookstove + Stovepipe + Oak Butcher Counter & Dish Hutch (NE Kitchen Bay)
+    addPropBox(props, propGeos, -57.1, f1Y + 0.44, Z0 - 62.6, 1.25, 0.88, 0.88, COLOR_IRON);
+    addPropCyl(props, propGeos, -57.4, f1Y + 0.89, Z0 - 62.5, 0.16, 0.16, 0.04, 8, COLOR_RUST_DARK);
+    addPropCyl(props, propGeos, -56.9, f1Y + 0.89, Z0 - 62.5, 0.14, 0.14, 0.04, 8, COLOR_COPPER);
+    addPropCyl(props, propGeos, -57.1, f1Y + 2.05, Z0 - 62.9, 0.09, 0.09, 2.35, 8, COLOR_IRON);
+    addWorldAabbCollider(-57.1, Z0 - 62.6, 0.72, 0.56, f2Y - 0.15, f1Y - 0.1);
+
+    addWorldBox(bake, tmpGeos, casters, occs, -59.8, f1Y + 0.46, Z0 - 63.3, 3.0, 0.92, 0.78, agedWoodMat, 4, true);
+    addPropBox(props, propGeos, -59.8, f1Y + 0.94, Z0 - 63.3, 0.72, 0.05, 0.52, COLOR_CHROME_TARNISHED); // galvanized sink basin
+    addPropCyl(props, propGeos, -58.9, f1Y + 1.08, Z0 - 63.2, 0.14, 0.14, 0.24, 8, COLOR_COPPER); // kettle
+    addWorldAabbCollider(-59.8, Z0 - 63.3, 1.56, 0.46, f1Y + 1.15, f1Y - 0.1);
+
+    // Porch Wooden Rocking Chairs & Side Lantern Table
+    for (const rx of [-68.8, -59.2]) {
+      addPropBox(props, propGeos, rx, HOUSE_PORCH_Y + 0.44, Z0 - 50.6, 0.62, 0.07, 0.58, COLOR_WOOD_SLAT);
+      addPropBox(props, propGeos, rx, HOUSE_PORCH_Y + 0.82, Z0 - 50.88, 0.62, 0.74, 0.07, COLOR_WOOD_SLAT, -0.14, 0, 0);
+      addPropBox(props, propGeos, rx - 0.28, HOUSE_PORCH_Y + 0.22, Z0 - 50.6, 0.06, 0.44, 0.82, COLOR_TIMBER_BLOCK);
+      addPropBox(props, propGeos, rx + 0.28, HOUSE_PORCH_Y + 0.22, Z0 - 50.6, 0.06, 0.44, 0.82, COLOR_TIMBER_BLOCK);
+      addWorldAabbCollider(rx, Z0 - 50.6, 0.40, 0.45, HOUSE_PORCH_Y + 1.15, HOUSE_PORCH_Y - 0.1);
+    }
+
+    // --- E5. Floor 2 Interior Partitions & Furnishings (Master Bedroom, Study Landing, Spare Room) ---
+    // West Master Bedroom Partition (x = -65.2, open doorway dz in [-58.6, -56.4]) — Floor 2 ONLY!
+    addWorldBox(bake, tmpGeos, casters, occs, -65.2, f2Y + 1.65, Z0 - 60.12, 0.20, 3.30, 3.04, housePlasterMat, 4, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -65.2, f2Y + 1.65, Z0 - 54.27, 0.20, 3.30, 4.24, housePlasterMat, 4, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -65.2, f2Y + 2.86, Z0 - 57.50, 0.20, 0.88, 2.20, housePlasterMat, 4, false);
+    addWorldAabbCollider(-65.2, Z0 - 60.12, 0.16, 1.54, eaveY, f2Y - 0.1);
+    addWorldAabbCollider(-65.2, Z0 - 54.27, 0.16, 2.14, eaveY, f2Y - 0.1);
+
+    // East Spare Room Partition (x = -60.0, open doorway dz in [-60.6, -58.4]) — Floor 2 ONLY!
+    addWorldBox(bake, tmpGeos, casters, occs, -60.0, f2Y + 1.65, Z0 - 55.27, 0.20, 3.30, 6.24, housePlasterMat, 4, true);
+    addWorldBox(bake, tmpGeos, casters, occs, -60.0, f2Y + 2.86, Z0 - 59.50, 0.20, 0.88, 2.20, housePlasterMat, 4, false);
+    addWorldAabbCollider(-60.0, Z0 - 55.27, 0.16, 3.14, eaveY, f2Y - 0.1);
+
+    // West Master Bedroom: Oak & Brass Four-Poster Bed, Quilt, Pillows, Nightstand, Lamp, Wardrobe & Rug!
+    addPropBox(props, propGeos, -68.6, f2Y + 0.015, Z0 - 56.8, 3.4, 0.02, 3.8, 0x455a56);
+    addPropBox(props, propGeos, -69.9, f2Y + 0.42, Z0 - 55.0, 2.15, 0.44, 1.75, 0x6b3a2e); // patchwork quilt
+    addPropBox(props, propGeos, -70.6, f2Y + 0.72, Z0 - 54.55, 0.44, 0.18, 0.62, 0xd8cdb8); // pillow 1
+    addPropBox(props, propGeos, -70.6, f2Y + 0.72, Z0 - 55.45, 0.44, 0.18, 0.62, 0xd8cdb8); // pillow 2
+    for (const bx of [-70.96, -68.84]) {
+      for (const bz of [Z0 - 55.86, Z0 - 54.14]) {
+        addPropCyl(props, propGeos, bx, f2Y + 0.96, bz, 0.055, 0.055, 1.92, 7, COLOR_TIMBER_BLOCK);
+        addPropCyl(props, propGeos, bx, f2Y + 1.96, bz, 0.075, 0.075, 0.10, 7, COLOR_BRASS);
+      }
+    }
+    addWorldAabbCollider(-69.9, Z0 - 55.0, 1.15, 0.95, f2Y + 1.4, f2Y - 0.1);
+
+    // Nightstand + glowing amber bedroom lamp + tall oak wardrobe
+    addPropBox(props, propGeos, -71.0, f2Y + 0.34, Z0 - 56.8, 0.56, 0.68, 0.56, COLOR_TIMBER_BLOCK);
+    addPropCyl(props, propGeos, -71.0, f2Y + 0.80, Z0 - 56.8, 0.07, 0.09, 0.24, 7, COLOR_BRASS);
+    const bedBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 7, 5), warmBulbMat);
+    tmpGeos.push(bedBulb.geometry as THREE.BufferGeometry);
+    bedBulb.position.set(-71.0, f2Y + 0.96, Z0 - 56.8);
+    bake.add(bedBulb);
+    addWorldAabbCollider(-71.0, Z0 - 56.8, 0.35, 0.35, f2Y + 1.1, f2Y - 0.1);
+
+    addWorldBox(bake, tmpGeos, casters, occs, -68.8, f2Y + 1.12, Z0 - 61.1, 1.85, 2.24, 0.68, darkTimberMat, 4, true);
+    addWorldAabbCollider(-68.8, Z0 - 61.1, 0.98, 0.40, f2Y + 2.3, f2Y - 0.1);
+
+    // Central Upper Hallway Writing Desk overlooking South Market Window
+    addPropBox(props, propGeos, -62.7, f2Y + 0.78, Z0 - 53.0, 1.55, 0.07, 0.76, COLOR_WOOD_SLAT);
+    for (const dx of [-0.68, 0.68]) {
+      addPropBox(props, propGeos, -62.7 + dx, f2Y + 0.39, Z0 - 53.0, 0.14, 0.78, 0.68, COLOR_TIMBER_BLOCK);
+    }
+    addPropCyl(props, propGeos, -62.2, f2Y + 0.95, Z0 - 53.0, 0.06, 0.08, 0.26, 7, COLOR_BRASS);
+    addWorldAabbCollider(-62.7, Z0 - 53.0, 0.85, 0.46, f2Y + 1.1, f2Y - 0.1);
+
+    // East Spare Room: Iron-Frame Cot Bed + Vintage Ledger Desk & Steamer Trunks (Windmill View!)
+    addPropBox(props, propGeos, -57.6, f2Y + 0.36, Z0 - 54.0, 1.95, 0.36, 1.05, 0x3b4d5a);
+    addPropBox(props, propGeos, -58.3, f2Y + 0.60, Z0 - 54.0, 0.36, 0.16, 0.68, 0xd8ccb6);
+    addPropBox(props, propGeos, -56.6, f2Y + 0.66, Z0 - 54.0, 0.06, 1.32, 1.08, COLOR_IRON);
+    addWorldAabbCollider(-57.6, Z0 - 54.0, 1.05, 0.60, f2Y + 1.3, f2Y - 0.1);
+
+    addPropBox(props, propGeos, -57.5, f2Y + 0.28, Z0 - 62.6, 1.15, 0.56, 0.66, 0x5c3622, 0, 0.12, 0);
+    addPropBox(props, propGeos, -57.6, f2Y + 0.78, Z0 - 62.6, 0.88, 0.44, 0.54, 0x394b44, 0, -0.18, 0);
+    addWorldAabbCollider(-57.5, Z0 - 62.6, 0.65, 0.42, f2Y + 1.1, f2Y - 0.1);
+
+    // --- E6. Rustic Stone Water Well with Pitched Roof, Windlass & Hanging Bucket (x = -49.5, dz = -55.5) ---
+    const wellX = -49.5;
+    const wellZ = Z0 - 55.5;
+    // Circular fieldstone masonry wall built as a clean segmented stone ring (open recessed water shaft inside!)
+    const wellSegs = 12;
+    const wellR = 1.06;
+    for (let wi = 0; wi < wellSegs; wi++) {
+      const ang = (wi / wellSegs) * Math.PI * 2;
+      const sx = wellX + Math.cos(ang) * wellR;
+      const sz = wellZ + Math.sin(ang) * wellR;
+      addWorldBox(bake, tmpGeos, casters, occs, sx, 0.48, sz, 0.34, 0.96, 0.62, stonePlinthMat, 3, true, 0, -ang, 0);
+      // Coping rim stone block
+      addWorldBox(bake, tmpGeos, casters, occs, sx, 1.00, sz, 0.40, 0.12, 0.65, stonePlinthMat, 3, false, 0, -ang, 0);
+    }
+    // Deep recessed shimmering dark well water surface (y = 0.26)
+    const waterGeo = new THREE.CylinderGeometry(0.88, 0.88, 0.08, 12);
+    tmpGeos.push(waterGeo);
+    const waterMesh = new THREE.Mesh(waterGeo, wellWaterMat);
+    waterMesh.position.set(wellX, 0.24, wellZ);
+    bake.add(waterMesh);
+
+    // Twin weathered timber roof support posts rising from well rim + pitched cedar-shingle gable well hood!
+    for (const sgn of [-1, 1] as const) {
+      addWorldBox(bake, tmpGeos, casters, occs, wellX + sgn * 1.06, 1.88, wellZ, 0.18, 1.86, 0.18, darkTimberMat, 3, true);
+      // Diagonal knee braces
+      addWorldBox(bake, tmpGeos, casters, occs, wellX + sgn * 0.84, 2.52, wellZ, 0.56, 0.12, 0.12, darkTimberMat, 2, false, 0, 0, -sgn * 0.72);
+    }
+    // Miniature pitched cedar-shingle gable well roof (y = 2.68..3.52)
+    for (const sgn of [-1, 1] as const) {
+      addWorldBox(bake, tmpGeos, casters, occs, wellX, 3.08, wellZ + sgn * 0.62, 2.65, 0.14, 1.56, cedarShingleMat, 4, true, sgn * 0.62, 0, 0);
+    }
+    addWorldBox(bake, tmpGeos, casters, occs, wellX, 3.55, wellZ, 2.75, 0.14, 0.18, darkTimberMat, 3, true);
+    // Iron windlass drum, wound hemp rope, forged crank handle & hanging wooden stave bucket!
+    addPropCyl(props, propGeos, wellX, 1.82, wellZ, 0.11, 0.11, 2.05, 8, COLOR_WOOD_SLAT, 0, 0, Math.PI * 0.5);
+    addPropCyl(props, propGeos, wellX, 1.82, wellZ, 0.135, 0.135, 0.62, 8, 0x9b8662, 0, 0, Math.PI * 0.5);
+    // S-bent iron crank on east post
+    addPropCyl(props, propGeos, wellX + 1.24, 1.82, wellZ, 0.03, 0.03, 0.34, 6, COLOR_IRON, 0, 0, Math.PI * 0.5);
+    addPropBox(props, propGeos, wellX + 1.38, 1.66, wellZ, 0.04, 0.34, 0.04, COLOR_IRON);
+    addPropCyl(props, propGeos, wellX + 1.48, 1.50, wellZ, 0.032, 0.032, 0.22, 6, COLOR_WOOD_SLAT, 0, 0, Math.PI * 0.5);
+    // Hanging rope & oak-stave iron-hooped water bucket
+    addPropCyl(props, propGeos, wellX, 1.46, wellZ, 0.018, 0.018, 0.72, 5, 0x9b8662);
+    addPropCyl(props, propGeos, wellX, 0.96, wellZ, 0.22, 0.17, 0.36, 8, COLOR_WOOD_SLAT);
+    addPropTorus(props, propGeos, wellX, 1.06, wellZ, 0.21, 0.015, 4, 10, COLOR_IRON, Math.PI * 0.5, 0, 0);
+    addPropTorus(props, propGeos, wellX, 0.86, wellZ, 0.185, 0.015, 4, 10, COLOR_IRON, Math.PI * 0.5, 0, 0);
+    // Second bucket & wooden water trough resting beside the well
+    addPropCyl(props, propGeos, wellX - 1.52, YARD_FLOOR_Y + 0.18, wellZ + 0.75, 0.21, 0.16, 0.36, 8, COLOR_WOOD_SLAT);
+    addWorldBox(bake, tmpGeos, casters, occs, wellX + 2.15, YARD_FLOOR_Y + 0.32, wellZ + 0.4, 1.55, 0.64, 0.72, agedWoodMat, 3, true);
+    addWorldAabbCollider(wellX, wellZ, 1.35, 1.35, 3.6, 0);
+    addWorldAabbCollider(wellX + 2.15, wellZ + 0.4, 0.85, 0.42, 0.8, 0);
+
+    // --- E7. Tall Animated Galvanized Metal Farm Windmill & Wooden Water Cistern (x = -46.0, dz = -63.5) ---
+    const wmX = -46.0;
+    const wmZ = Z0 - 63.5;
+    const wmTopY = 13.6;
+    const wmBaseHalf = 1.65;
+    const wmTopHalf = 0.38;
+
+    // 4 concrete footing anchor piers + 4 tapered battered galvanized steel tower legs!
+    const legRise = wmTopY;
+    const legRun = wmBaseHalf - wmTopHalf;
+    const legDiagLen = Math.hypot(legRise, legRun * Math.SQRT2);
+    const legTilt = Math.atan2(legRun, legRise);
+    for (const [sx, sz] of [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1],
+    ] as const) {
+      addWorldBox(bake, tmpGeos, casters, occs, wmX + sx * wmBaseHalf, 0.24, wmZ + sz * wmBaseHalf, 0.48, 0.48, 0.48, stonePlinthMat, 3, true);
+      const midR = (wmBaseHalf + wmTopHalf) * 0.5;
+      addWorldBox(
+        bake,
+        tmpGeos,
+        casters,
+        occs,
+        wmX + sx * midR,
+        wmTopY * 0.5,
+        wmZ + sz * midR,
+        0.14,
+        legDiagLen,
+        0.14,
+        galvSteelMat,
+        4,
+        true,
+        -sz * legTilt,
+        0,
+        sx * legTilt
+      );
+    }
+
+    // 5 horizontal galvanized steel girt rings + X-braced cross-struts up the lattice tower!
+    const bayHeights = [2.2, 4.6, 7.0, 9.4, 11.8, 13.45];
+    for (let bi = 0; bi < bayHeights.length; bi++) {
+      const y = bayHeights[bi];
+      const f = y / wmTopY;
+      const hw = THREE.MathUtils.lerp(wmBaseHalf, wmTopHalf, f);
+      const span = hw * 2;
+      // Horizontal perimeter steel girts
+      for (const sgn of [-1, 1] as const) {
+        addWorldBox(bake, tmpGeos, casters, occs, wmX, y, wmZ + sgn * hw, span, 0.08, 0.08, galvSteelDarkMat, 3, false);
+        addWorldBox(bake, tmpGeos, casters, occs, wmX + sgn * hw, y, wmZ, 0.08, 0.08, span, galvSteelDarkMat, 3, false);
+      }
+      // Diagonal X-bracing rods between this bay and the bay below
+      if (bi > 0) {
+        const yPrev = bayHeights[bi - 1];
+        const yMid = (y + yPrev) * 0.5;
+        const dy = y - yPrev;
+        const hwMid = THREE.MathUtils.lerp(wmBaseHalf, wmTopHalf, yMid / wmTopY);
+        const diagLen = Math.hypot(hwMid * 2, dy);
+        const diagAng = Math.atan2(dy, hwMid * 2);
+        for (const sgn of [-1, 1] as const) {
+          addWorldBox(bake, tmpGeos, casters, occs, wmX, yMid, wmZ + sgn * hwMid, diagLen, 0.045, 0.045, galvSteelDarkMat, 2, false, 0, 0, diagAng);
+          addWorldBox(bake, tmpGeos, casters, occs, wmX, yMid, wmZ + sgn * hwMid, diagLen, 0.045, 0.045, galvSteelDarkMat, 2, false, 0, 0, -diagAng);
+          addWorldBox(bake, tmpGeos, casters, occs, wmX + sgn * hwMid, yMid, wmZ, 0.045, 0.045, diagLen, galvSteelDarkMat, 2, false, diagAng, 0, 0);
+          addWorldBox(bake, tmpGeos, casters, occs, wmX + sgn * hwMid, yMid, wmZ, 0.045, 0.045, diagLen, galvSteelDarkMat, 2, false, -diagAng, 0, 0);
+        }
+      }
+    }
+
+    // Timber service platform near crown (y = 12.4m), vertical iron climbing ladder & central steel pump rod
+    addWorldBox(bake, tmpGeos, casters, occs, wmX, 12.45, wmZ, 1.55, 0.12, 1.55, agedWoodMat, 4, true);
+    addWorldCyl(bake, tmpGeos, wmX, 7.0, wmZ, 0.055, 0.055, 13.8, 7, galvSteelDarkMat);
+    // Iron ladder up the south slanted face
+    for (let lr = 0; lr < 22; lr++) {
+      const ly = 0.65 + lr * 0.54;
+      const lz = wmZ + THREE.MathUtils.lerp(wmBaseHalf, wmTopHalf, ly / wmTopY) + 0.08;
+      addWorldBox(bake, tmpGeos, casters, occs, wmX, ly, lz, 0.46, 0.035, 0.035, galvSteelDarkMat, 2, false);
+    }
+
+    // Cast-iron pump standpipe at windmill base + weathered wooden stave water cistern tank beside tower!
+    addPropCyl(props, propGeos, wmX, 0.65, wmZ, 0.12, 0.16, 1.25, 8, COLOR_RUST_DARK);
+    addPropCyl(props, propGeos, wmX - 1.35, 1.15, wmZ, 0.05, 0.05, 2.6, 6, COLOR_IRON, 0, 0, Math.PI * 0.5); // discharge pipe into cistern
+    const cisX = wmX - 3.2;
+    const cisZ = wmZ;
+    addWorldCyl(bake, tmpGeos, cisX, 0.90, cisZ, 1.42, 1.46, 1.75, 14, agedWoodMat);
+    for (const hy of [0.35, 0.92, 1.48]) {
+      addPropTorus(props, propGeos, cisX, hy, cisZ, 1.45, 0.028, 5, 16, COLOR_IRON, Math.PI * 0.5, 0, 0);
+    }
+    const cisWater = new THREE.Mesh(new THREE.CylinderGeometry(1.34, 1.34, 0.06, 14), wellWaterMat);
+    tmpGeos.push(cisWater.geometry as THREE.BufferGeometry);
+    cisWater.position.set(cisX, 1.66, cisZ);
+    bake.add(cisWater);
+    pushBoxShadow(casters, occs, cisX, 0.90, cisZ, 2.75, 1.75, 2.75);
+    addWorldAabbCollider(wmX, wmZ, 1.75, 1.75, 14.0, 0);
+    addWorldAabbCollider(cisX, cisZ, 1.52, 1.52, 1.85, 0);
+
+    // Windmill Top Gearbox Head + Galvanized Steel Tail Vane (static yaw facing SW breeze toward market!)
+    const wmYaw = -0.52;
+    const headY = 14.15;
+    addWorldBox(bake, tmpGeos, casters, occs, wmX, headY, wmZ, 0.68, 0.62, 1.35, galvSteelDarkMat, 4, true, 0, wmYaw, 0);
+    // Long steel tail boom + large galvanized sheet-metal tail vane with faded barn-red end stripe!
+    const tailDist = 2.65;
+    const tailX = wmX - Math.sin(wmYaw) * tailDist;
+    const tailZ = wmZ - Math.cos(wmYaw) * tailDist;
+    addWorldBox(bake, tmpGeos, casters, occs, tailX * 0.5 + wmX * 0.5, headY + 0.06, tailZ * 0.5 + wmZ * 0.5, 0.10, 0.14, tailDist, galvSteelMat, 3, false, 0, wmYaw, 0);
+    addWorldBox(bake, tmpGeos, casters, occs, tailX, headY + 0.16, tailZ, 0.06, 1.48, 2.05, galvSteelMat, 4, true, 0, wmYaw, 0);
+    const tipDist = tailDist + 0.85;
+    addWorldBox(bake, tmpGeos, casters, occs, wmX - Math.sin(wmYaw) * tipDist, headY + 0.16, wmZ - Math.cos(wmYaw) * tipDist, 0.075, 1.52, 0.42, barnRedMat, 3, false, 0, wmYaw, 0);
+
+    // Animated 18-Blade Galvanized Metal Windmill Turbine Rotor (smoothly spinning in update()!)
+    const rotorHubOffset = 0.82;
+    const rotorPivot = new THREE.Group();
+    rotorPivot.position.set(wmX + Math.sin(wmYaw) * rotorHubOffset, headY, wmZ + Math.cos(wmYaw) * rotorHubOffset);
+    rotorPivot.rotation.y = wmYaw;
+
+    const rotorSpin = new THREE.Group();
+    const rotorTemp = new THREE.Group();
+    const rotorGeos: THREE.BufferGeometry[] = [];
+    const rOuter = 2.25;
+    const rInner = 0.72;
+
+    // Hub cone + twin concentric galvanized steel spider rims
+    const hubG = new THREE.CylinderGeometry(0.18, 0.24, 0.42, 10);
+    hubG.rotateX(Math.PI * 0.5);
+    rotorGeos.push(hubG);
+    rotorTemp.add(new THREE.Mesh(hubG, galvSteelDarkMat));
+
+    for (const ringR of [rInner, rOuter - 0.18, rOuter]) {
+      const rg = new THREE.TorusGeometry(ringR, 0.036, 5, 24);
+      rotorGeos.push(rg);
+      rotorTemp.add(new THREE.Mesh(rg, galvSteelDarkMat));
+    }
+    // 6 radial steel spider spokes
+    for (let sp = 0; sp < 6; sp++) {
+      const a = (sp / 6) * Math.PI * 2;
+      const sg = new THREE.BoxGeometry(0.055, rOuter * 2, 0.055);
+      sg.rotateZ(a);
+      rotorGeos.push(sg);
+      rotorTemp.add(new THREE.Mesh(sg, galvSteelDarkMat));
+    }
+    // 18 individually pitched galvanized sheet-metal turbine blades!
+    const bladeCount = 18;
+    const bladeLen = rOuter - rInner;
+    const bladeMidR = (rOuter + rInner) * 0.5;
+    for (let bi = 0; bi < bladeCount; bi++) {
+      const a = (bi / bladeCount) * Math.PI * 2;
+      const bg = new THREE.BoxGeometry(0.38, bladeLen, 0.025);
+      rotorGeos.push(bg);
+      const bm = new THREE.Mesh(bg, bi % 6 === 0 ? rustedTinMat : galvSteelMat);
+      bm.position.set(Math.cos(a) * bladeMidR, Math.sin(a) * bladeMidR, 0);
+      bm.rotation.order = 'ZXY';
+      bm.rotation.set(0, 0.52, a - Math.PI * 0.5); // classic 30° aero pitch angle!
+      rotorTemp.add(bm);
+    }
+    const bakedRotorParts = bakeGroupToParts(rotorTemp, regGeo);
+    for (let i = 0; i < rotorGeos.length; i++) rotorGeos[i].dispose();
+    for (const rp of bakedRotorParts) {
+      const rm = new THREE.Mesh(rp.geo, rp.mat);
+      rm.receiveShadow = true;
+      rotorSpin.add(rm);
+    }
+    rotorPivot.add(rotorSpin);
+    group.add(rotorPivot);
+    windmillRotorGroup = rotorSpin;
+    // Static moonlight shadow proxy for the wheel crown
+    pushBoxShadow(casters, occs, wmX + Math.sin(wmYaw) * rotorHubOffset, headY, wmZ + Math.cos(wmYaw) * rotorHubOffset, 4.1, 4.1, 0.35, 0, wmYaw, 0);
+    skyObstacles.push({
+      minX: wmX - 2.6,
+      maxX: wmX + 2.6,
+      minZ: wmZ - 3.6,
+      maxZ: wmZ + 2.6,
+      minY: 0,
+      maxY: 16.8,
+    });
+
+    // --- E8. Cozy Homestead Yard Details (Firewood Stack, Rain Barrels, Rustic Fence & Warm Lights) ---
+    // Firewood stack & chopping stump beside west porch corner
+    addWorldBox(bake, tmpGeos, casters, occs, -74.0, YARD_FLOOR_Y + 0.56, Z0 - 52.8, 0.72, 1.12, 2.2, darkTimberMat, 3, true);
+    addPropCyl(props, propGeos, -74.2, YARD_FLOOR_Y + 0.28, Z0 - 50.6, 0.30, 0.34, 0.56, 8, COLOR_TIMBER_BLOCK);
+    addPropCyl(props, propGeos, -72.5, YARD_FLOOR_Y + 0.44, Z0 - 49.0, 0.30, 0.28, 0.88, 9, COLOR_WOOD_SLAT); // rain barrel
+    addWorldAabbCollider(-74.0, Z0 - 52.8, 0.45, 1.18, 1.3, 0);
+
+    // Warm Porch & East Stoop Gooseneck Lamps + Interior Pre-Baked Shadowed Hanging Lamps!
+    addGooseneckLamp(bake, tmpGeos, hMidX - 1.5, 3.05, hMaxZ + 0.16, 0, 1, true, 12, 18);
+    addGooseneckLamp(bake, tmpGeos, hMidX + 1.5, 3.05, hMaxZ + 0.16, 0, 1, true, 12, 18);
+    addGooseneckLamp(bake, tmpGeos, hMaxX + 0.16, 2.95, Z0 - 55.7, 1, 0, true, 11, 18);
+
+    // 2 Pre-baked perspective-shadowed warm interior ceiling lamps (Floor 1 Foyer/Parlor & Floor 2 Landing)
+    addShadowedMarketConeLight(occs, bake, tmpGeos, -64.4, f2Y - 0.38, hMidZ + 0.6, 0.0, -1.0, 0.0, 34, 66, 13.0, 0xffc174, 0.44, 0.28);
+    addShadowedMarketConeLight(occs, bake, tmpGeos, -63.4, eaveY - 0.38, hMidZ + 0.4, 0.0, -1.0, 0.0, 34, 66, 13.0, 0xffbe70, 0.42, 0.38);
+
+    // Warm ambient light anchors for fireplace hearth, kitchen, master bedroom & stone well
+    lightAnchors.push(
+      {
+        worldPos: new THREE.Vector3(-70.4, f1Y + 0.85, hMidZ),
+        color: 0xff9348,
+        baseIntensity: 10,
+        distance: 13,
+        decay: 1.6,
+        phase: 0.7,
+        isUnderground: false,
+      },
+      {
+        worldPos: new THREE.Vector3(-59.2, f1Y + 2.65, Z0 - 57.5),
+        color: 0xffc278,
+        baseIntensity: 9,
+        distance: 13,
+        decay: 1.6,
+        phase: 2.1,
+        isUnderground: false,
+      },
+      {
+        worldPos: new THREE.Vector3(-69.8, f2Y + 1.55, Z0 - 56.5),
+        color: 0xffb868,
+        baseIntensity: 8,
+        distance: 12,
+        decay: 1.6,
+        phase: 3.4,
+        isUnderground: false,
+      },
+      {
+        worldPos: new THREE.Vector3(wellX, 2.55, wellZ),
+        color: 0xffca82,
+        baseIntensity: 9,
+        distance: 15,
+        decay: 1.6,
+        phase: 4.2,
+        isUnderground: false,
+      }
+    );
+
+    finalizeChunk('HomesteadHouseWellWindmill', bake, tmpGeos, props, propGeos, cars, casters, -60.0, Z0 - 58.0, 34.0);
+  }
+
+  // =========================================================================
   // 10. Crisscrossing Breezy Dusty Pennant Strings & Edison Festoon Lights
   // =========================================================================
   {
@@ -3566,7 +4509,7 @@ export function createSalvageMarketSystem(
     const pz = playerPos.z;
     const dx = px - SALVAGE_CENTER_X;
     const dz = pz - SALVAGE_CENTER_Z;
-    const nearRegion = visibleOnSurface && dx * dx + dz * dz < 420 * 420;
+    const nearRegion = visibleOnSurface && dx * dx + dz * dz < 460 * 460;
     nearRegionCached = nearRegion;
     group.visible = nearRegion;
     shadowVolumeGroup.visible = nearRegion;
@@ -3574,6 +4517,16 @@ export function createSalvageMarketSystem(
 
     pennantTimeUniform.value = elapsed;
     if (syncDustTime) syncDustTime(elapsed);
+
+    if (windmillRotorGroup) {
+      windmillRotorGroup.rotation.z = -(elapsed * 0.74 + Math.sin(elapsed * 0.42) * 0.25);
+      const rotorParent = windmillRotorGroup.parent;
+      if (rotorParent) {
+        const wdx = rotorParent.position.x - px;
+        const wdz = rotorParent.position.z - pz;
+        rotorParent.visible = Math.hypot(wdx, wdz) - 18.0 <= MAX_VISIBLE_DIST;
+      }
+    }
 
     for (let i = 0; i < spatialChunks.length; i++) {
       const ch = spatialChunks[i];
@@ -3588,14 +4541,44 @@ export function createSalvageMarketSystem(
   };
 
   // =========================================================================
-  // 12. Walkable Ground Heights (Barn Plank Floor, Threshold Ramps & Shed Pads)
+  // 12. Walkable Ground Heights (Barn, Outbuildings, Two-Story House, Stairs & Porch)
   // =========================================================================
   const getGroundHeightAt = (x: number, z: number, currentFootY: number): number | null => {
-    if (currentFootY < -1.5 || currentFootY > 4.5) return null;
-    if (x < -166.5 || x > -35.5 || z < SALVAGE_CENTER_Z - 46.5 || z > SALVAGE_CENTER_Z + 46.5) {
+    if (currentFootY < -1.5 || currentFootY > 8.5) return null;
+    if (x < -166.5 || x > -35.5 || z < SALVAGE_CENTER_Z - 74.5 || z > SALVAGE_CENTER_Z + 46.5) {
       return null;
     }
     const dz = z - SALVAGE_CENTER_Z;
+
+    // 0. Two-Story Homestead Farmhouse (x in [-72, -56], dz in [-64, -52]) + Porch, East Stoop & Stairs
+    if (x >= -72.0 && x <= -56.0 && dz >= -64.0 && dz <= -52.0) {
+      // Walkable interior oak staircase climbing West (-66.8) -> East (-61.8) along North wall
+      if (x >= -66.8 && x <= -61.8 && dz >= -63.85 && dz <= -61.65) {
+        const t = THREE.MathUtils.clamp((x - -66.8) / 5.0, 0, 1);
+        return THREE.MathUtils.lerp(HOUSE_FLOOR1_Y, HOUSE_FLOOR2_Y, t);
+      }
+      // Second floor slab (outside stairwell opening x in [-67.2, -61.8], dz in [-63.85, -61.65])
+      if (currentFootY >= HOUSE_FLOOR2_Y - 1.05) {
+        return HOUSE_FLOOR2_Y;
+      }
+      return HOUSE_FLOOR1_Y;
+    }
+    // South Front Porch Deck & Wide Entrance Steps
+    if (x >= -72.0 && x <= -56.0 && dz > -52.0 && dz <= -48.8) {
+      return HOUSE_PORCH_Y;
+    }
+    if (x >= -65.6 && x <= -62.4 && dz > -48.8 && dz <= -47.2) {
+      const t = THREE.MathUtils.clamp((-47.2 - dz) / 1.6, 0, 1);
+      return THREE.MathUtils.lerp(YARD_FLOOR_Y, HOUSE_PORCH_Y, t);
+    }
+    // East Kitchen Side Stoop & Steps facing the Stone Well & Metal Windmill
+    if (x > -56.0 && x <= -54.2 && dz >= -57.4 && dz <= -54.0) {
+      return HOUSE_PORCH_Y;
+    }
+    if (x > -54.2 && x <= -52.8 && dz >= -56.8 && dz <= -54.6) {
+      const t = THREE.MathUtils.clamp((-52.8 - x) / 1.4, 0, 1);
+      return THREE.MathUtils.lerp(YARD_FLOOR_Y, HOUSE_PORCH_Y, t);
+    }
 
     // 1. Grand Salvage Barn plank floor (x in [-64, -40], dz in [-12, +12]) & threshold ramps
     if (x >= -64.0 && x <= -40.0 && dz >= -12.0 && dz <= 12.0) {
@@ -3622,8 +4605,8 @@ export function createSalvageMarketSystem(
       return SHED_FLOOR_Y;
     }
 
-    // 4. Compacted dusty yard pads (strictly outside the rail corridor x in [-115, -95])
-    if (x >= -94.8 && x <= -36.5 && Math.abs(dz) <= 45.0) {
+    // 4. Compacted dusty yard & homestead pads (strictly outside the rail corridor x in [-115, -95])
+    if (x >= -94.8 && x <= -36.5 && dz >= -73.0 && dz <= 45.0) {
       return YARD_FLOOR_Y;
     }
     if (x >= -165.0 && x <= -116.5 && Math.abs(dz) <= 32.0) {
