@@ -1042,19 +1042,21 @@ export function createBlockLodGenerator(
       const bridgeY = 25.3;
       const bridgeH = 4.6;
       const bridgeW = 5.3;
+      const colGraniteWall = 0x6f737a;
       if (role === 'center') {
-        // Center Art Deco Chrysler Spire: podium, mid shaft, upper shaft, observation gallery, 7-tier crown & needle spire
-        b.pushBox(34.0, 23.2, 34.0, 0, 11.6, 0, COL_UNION_LIMESTONE);
-        b.pushBox(30.0, 22.0, 30.0, 0, 34.2, 0, COL_UNION_LIMESTONE);
-        b.pushBox(28.0, 22.0, 28.0, 0, 56.2, 0, COL_UNION_LIMESTONE);
-        // Observation deck corner piers & crown base ring (67.2..73.6)
+        // Center Art Deco Chrysler Spire (36 floors): podium (0..23.2), mid shaft (23.2..80.4),
+        // upper shaft (80.4..155.2), observation gallery (155.2..161.6), 7-tier crown (161.6..205.4) & spire (228.2)
+        b.pushBox(34.0, 23.2, 34.0, 0, 11.6, 0, colGraniteWall);
+        b.pushBox(30.0, 57.2, 30.0, 0, 51.8, 0, colGraniteWall);
+        b.pushBox(28.0, 74.8, 28.0, 0, 117.8, 0, colGraniteWall);
+        // Observation deck corner piers & crown base ring (155.2..161.6)
         for (const sx of [-1, 1] as const) {
           for (const sz of [-1, 1] as const) {
-            b.pushBox(2.6, 6.4, 2.6, sx * 12.4, 70.4, sz * 12.4, COL_UNION_LIMESTONE);
+            b.pushBox(2.6, 6.4, 2.6, sx * 12.4, 158.4, sz * 12.4, colGraniteWall);
           }
         }
-        b.pushBox(27.6, 1.4, 27.6, 0, 73.2, 0, COL_CRYSTAL_IRON);
-        // 7-tier terraced stainless-steel Chrysler sunburst crown (73.6..117.4)
+        b.pushBox(27.6, 1.4, 27.6, 0, 161.2, 0, COL_CRYSTAL_IRON);
+        // 7-tier terraced stainless-steel Chrysler sunburst crown (161.6..205.4)
         const tiers: Array<[number, number]> = [
           [24.4, 6.2],
           [20.4, 6.4],
@@ -1064,13 +1066,13 @@ export function createBlockLodGenerator(
           [6.8, 6.4],
           [4.2, 4.8],
         ];
-        let cy = 73.6;
+        let cy = 161.6;
         for (let t = 0; t < tiers.length; t++) {
           const [tw, th] = tiers[t];
           b.pushBox(tw, th, tw, 0, cy + th * 0.5, 0, COL_CRYSTAL_IRON);
           cy += th;
         }
-        // Soaring needle spire
+        // Soaring needle spire (205.4..228.2)
         b.pushCylinder(0.1, 1.85, 22.8, 8, 0, cy + 11.4, 0, COL_CRYSTAL_IRON);
         // 4 NESW Skybridge half-spans (15..35m at Floor 6)
         b.pushBox(bridgeW, bridgeH, 20.0, 0, bridgeY, -25.0, COL_CRYSTAL_IRON);
@@ -1078,13 +1080,13 @@ export function createBlockLodGenerator(
         b.pushBox(20.0, bridgeH, bridgeW, 25.0, bridgeY, 0, COL_CRYSTAL_IRON);
         b.pushBox(20.0, bridgeH, bridgeW, -25.0, bridgeY, 0, COL_CRYSTAL_IRON);
       } else {
-        // Smaller flanking NESW Art Deco Annex Skyscraper + matching skybridge half-span
-        b.pushBox(28.0, 23.2, 28.0, 0, 11.6, 0, COL_UNION_LIMESTONE);
-        b.pushBox(24.8, 18.0, 24.8, 0, 32.2, 0, COL_UNION_LIMESTONE);
-        b.pushBox(20.4, 4.5, 20.4, 0, 43.45, 0, COL_UNION_LIMESTONE);
-        b.pushBox(14.8, 4.2, 14.8, 0, 47.8, 0, COL_CRYSTAL_IRON);
-        b.pushBox(9.2, 4.0, 9.2, 0, 51.9, 0, COL_CRYSTAL_IRON);
-        b.pushCylinder(0.08, 0.95, 8.0, 6, 0, 57.9, 0, COL_CRYSTAL_IRON);
+        // Flanking NESW Art Deco Annex Skyscraper (19 floors: 0..85.2) + crown (85.2..97.9) + finial (105.9)
+        b.pushBox(28.0, 23.2, 28.0, 0, 11.6, 0, colGraniteWall);
+        b.pushBox(24.8, 62.0, 24.8, 0, 54.2, 0, colGraniteWall);
+        b.pushBox(20.4, 4.5, 20.4, 0, 87.45, 0, COL_UNION_LIMESTONE);
+        b.pushBox(14.8, 4.2, 14.8, 0, 91.8, 0, COL_CRYSTAL_IRON);
+        b.pushBox(9.2, 4.0, 9.2, 0, 95.9, 0, COL_CRYSTAL_IRON);
+        b.pushCylinder(0.08, 0.95, 8.0, 6, 0, 101.9, 0, COL_CRYSTAL_IRON);
         if (role === 'north') {
           b.pushBox(bridgeW, bridgeH, 22.6, 0, bridgeY, 23.7, COL_CRYSTAL_IRON);
         } else if (role === 'south') {

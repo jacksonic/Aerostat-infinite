@@ -47,9 +47,9 @@ export const CHRYSLER_LOBBY_Y = 0.18;
 export const CHRYSLER_LOBBY_H = 5.4;
 export const CHRYSLER_FLOOR_H = 4.4;
 export const CHRYSLER_SKYBRIDGE_FLOOR_IDX = 5; // Floor 6 (y = 23.18 m)
-export const CHRYSLER_CENTER_FLOORS = 16; // Floors 1..15 enclosed offices + Floor 16 Crown Observation Platform
-export const CHRYSLER_ANNEX_FLOORS = 9; // Floors 1..9 enclosed offices
-export const CHRYSLER_OBS_FLOOR_IDX = CHRYSLER_CENTER_FLOORS - 1; // Floor 16 (index 15)
+export const CHRYSLER_CENTER_FLOORS = 36; // Floors 1..35 enclosed offices + Floor 36 Crown Observation Platform
+export const CHRYSLER_ANNEX_FLOORS = 19; // Floors 1..19 enclosed offices
+export const CHRYSLER_OBS_FLOOR_IDX = CHRYSLER_CENTER_FLOORS - 1; // Floor 36 (index 35)
 
 export function getChryslerFloorY(floorIdx: number): number {
   if (floorIdx <= 0) return CHRYSLER_LOBBY_Y;
@@ -57,8 +57,8 @@ export function getChryslerFloorY(floorIdx: number): number {
 }
 
 export const CHRYSLER_SKYBRIDGE_Y = getChryslerFloorY(CHRYSLER_SKYBRIDGE_FLOOR_IDX); // 23.18 m
-export const CHRYSLER_OBS_FLOOR_Y = getChryslerFloorY(CHRYSLER_OBS_FLOOR_IDX); // 67.18 m
-export const CHRYSLER_OBS_OPEN_AIR_Y = CHRYSLER_OBS_FLOOR_Y - 0.35; // 66.83 m (render outside world above this Y)
+export const CHRYSLER_OBS_FLOOR_Y = getChryslerFloorY(CHRYSLER_OBS_FLOOR_IDX); // 155.18 m
+export const CHRYSLER_OBS_OPEN_AIR_Y = CHRYSLER_OBS_FLOOR_Y - 0.35; // 154.83 m (render outside world above this Y)
 
 // Central core coordinates (identical in all 5 towers; matches shadowVolumes.ts elevator occluder dims)
 const CORE_ELEV_BACK_Z = -5.0;
@@ -77,42 +77,42 @@ const BRIDGE_HALF_OUTER_W = 2.65;
 const BRIDGE_FLOOR_THICK = 0.24;
 const BRIDGE_CEIL_CLEAR_H = 4.16;
 
-// Sky obstacles for circling airships (center 138m spire + 4 flanking 64m annex towers)
+// Sky obstacles for circling airships (center ~228m spire + 4 flanking ~109m annex towers)
 export const CHRYSLER_SKY_OBSTACLES: readonly CollisionBox[] = [
   {
     minX: CHRYSLER_CENTER_X - 20,
     maxX: CHRYSLER_CENTER_X + 20,
     minZ: CHRYSLER_CENTER_Z - 20,
     maxZ: CHRYSLER_CENTER_Z + 20,
-    maxY: 142,
+    maxY: 234,
   },
   {
     minX: CHRYSLER_CENTER_X - 16,
     maxX: CHRYSLER_CENTER_X + 16,
     minZ: CHRYSLER_CENTER_Z - GRID_STEP - 16,
     maxZ: CHRYSLER_CENTER_Z - GRID_STEP + 16,
-    maxY: 66,
+    maxY: 112,
   },
   {
     minX: CHRYSLER_CENTER_X + GRID_STEP - 16,
     maxX: CHRYSLER_CENTER_X + GRID_STEP + 16,
     minZ: CHRYSLER_CENTER_Z - 16,
     maxZ: CHRYSLER_CENTER_Z + 16,
-    maxY: 66,
+    maxY: 112,
   },
   {
     minX: CHRYSLER_CENTER_X - 16,
     maxX: CHRYSLER_CENTER_X + 16,
     minZ: CHRYSLER_CENTER_Z + GRID_STEP - 16,
     maxZ: CHRYSLER_CENTER_Z + GRID_STEP + 16,
-    maxY: 66,
+    maxY: 112,
   },
   {
     minX: CHRYSLER_CENTER_X - GRID_STEP - 16,
     maxX: CHRYSLER_CENTER_X - GRID_STEP + 16,
     minZ: CHRYSLER_CENTER_Z - 16,
     maxZ: CHRYSLER_CENTER_Z + 16,
-    maxY: 66,
+    maxY: 112,
   },
 ];
 
@@ -169,6 +169,158 @@ function getBridgeDirsForRole(role: ChryslerRole): CardinalDir[] {
   }
 }
 
+function buildVerticalGraniteTextures(
+  regTex: <T extends THREE.Texture>(t: T) => T
+): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const rng = mulberry32(193007);
+
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const cCtx = colorCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  // Base speckled grey-charcoal Art Deco granite tone
+  cCtx.fillStyle = '#73777e';
+  cCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#929292';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#848484';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Vertically coursed / fluted Art Deco granite ashlar panels (tall narrow vertical strips)
+  const cols = 12;
+  const colW = size / cols;
+  for (let col = 0; col < cols; col++) {
+    const x0 = Math.round(col * colW);
+    const x1 = Math.round((col + 1) * colW);
+    const w = x1 - x0;
+    const toneShift = (rng() - 0.5) * 18;
+    const baseR = Math.round(112 + toneShift);
+    const baseG = Math.round(115 + toneShift);
+    const baseB = Math.round(121 + toneShift);
+
+    // Subtle vertical flute shading across each vertical granite slab (bright rib center, shaded edges)
+    const grad = cCtx.createLinearGradient(x0, 0, x1, 0);
+    grad.addColorStop(0.0, `rgb(${baseR - 22},${baseG - 22},${baseB - 20})`);
+    grad.addColorStop(0.14, `rgb(${baseR + 8},${baseG + 8},${baseB + 10})`);
+    grad.addColorStop(0.5, `rgb(${baseR + 4},${baseG + 5},${baseB + 7})`);
+    grad.addColorStop(0.86, `rgb(${baseR - 4},${baseG - 4},${baseB - 2})`);
+    grad.addColorStop(1.0, `rgb(${baseR - 26},${baseG - 26},${baseB - 24})`);
+    cCtx.fillStyle = grad;
+    cCtx.fillRect(x0, 0, w, size);
+
+    // Matching vertical flute relief in bump map
+    const bGrad = bCtx.createLinearGradient(x0, 0, x1, 0);
+    bGrad.addColorStop(0.0, '#2e2e2e');
+    bGrad.addColorStop(0.12, '#c8c8c8');
+    bGrad.addColorStop(0.5, '#b6b6b6');
+    bGrad.addColorStop(0.88, '#c2c2c2');
+    bGrad.addColorStop(1.0, '#242424');
+    bCtx.fillStyle = bGrad;
+    bCtx.fillRect(x0, 0, w, size);
+
+    // Semi-polished granite slab face, matte recessed vertical seam
+    const rGrad = rCtx.createLinearGradient(x0, 0, x1, 0);
+    rGrad.addColorStop(0.0, '#e6e6e6');
+    rGrad.addColorStop(0.1, '#787878');
+    rGrad.addColorStop(0.9, '#828282');
+    rGrad.addColorStop(1.0, '#eaeaea');
+    rCtx.fillStyle = rGrad;
+    rCtx.fillRect(x0, 0, w, size);
+
+    // Subtle staggered horizontal bed joints between tall vertical granite slabs (2 slabs per tile)
+    const numRows = 2;
+    const rowOffset = (col % 2) * Math.round(size / (numRows * 2));
+    for (let row = 0; row < numRows; row++) {
+      const yJoint = (Math.round((row * size) / numRows) + rowOffset) % size;
+      cCtx.fillStyle = 'rgba(32, 35, 40, 0.55)';
+      cCtx.fillRect(x0, yJoint, w, 2);
+      bCtx.fillStyle = '#383838';
+      bCtx.fillRect(x0, yJoint, w, 2);
+      rCtx.fillStyle = '#dadada';
+      rCtx.fillRect(x0, yJoint, w, 2);
+    }
+
+    // Crisp recessed vertical joint line between every vertical granite course
+    cCtx.fillStyle = 'rgba(22, 25, 30, 0.72)';
+    cCtx.fillRect(x0, 0, 2, size);
+    bCtx.fillStyle = '#181818';
+    bCtx.fillRect(x0, 0, 2, size);
+  }
+
+  // Fine vertical mineral streaks & subtle granite rain-wash striations
+  for (let i = 0; i < 420; i++) {
+    const sx = Math.floor(rng() * size);
+    const sy = Math.floor(rng() * size);
+    const sw = 1 + Math.floor(rng() * 2);
+    const sh = 24 + Math.floor(rng() * 96);
+    const dark = rng() < 0.55;
+    cCtx.fillStyle = dark ? 'rgba(26, 29, 34, 0.14)' : 'rgba(218, 222, 228, 0.11)';
+    cCtx.fillRect(sx, sy, sw, sh);
+    bCtx.fillStyle = dark ? 'rgba(70, 70, 70, 0.18)' : 'rgba(210, 210, 210, 0.16)';
+    bCtx.fillRect(sx, sy, sw, sh);
+  }
+
+  // Crystalline granite mineral speckles (feldspar, quartz & dark biotite mica grain)
+  for (let i = 0; i < 18000; i++) {
+    const px = Math.floor(rng() * size);
+    const py = Math.floor(rng() * size);
+    const kind = rng();
+    const s = rng() < 0.75 ? 1 : 2;
+    if (kind < 0.36) {
+      // Dark biotite mica fleck
+      cCtx.fillStyle = 'rgba(24, 27, 32, 0.52)';
+      bCtx.fillStyle = 'rgba(55, 55, 55, 0.35)';
+      rCtx.fillStyle = 'rgba(175, 175, 175, 0.25)';
+    } else if (kind < 0.68) {
+      // Pale quartz crystal grain
+      cCtx.fillStyle = 'rgba(214, 218, 224, 0.44)';
+      bCtx.fillStyle = 'rgba(225, 225, 225, 0.32)';
+      rCtx.fillStyle = 'rgba(85, 85, 85, 0.25)';
+    } else {
+      // Warm grey-pink granite feldspar crystal
+      cCtx.fillStyle = 'rgba(154, 149, 146, 0.42)';
+      bCtx.fillStyle = 'rgba(175, 175, 175, 0.26)';
+      rCtx.fillStyle = 'rgba(118, 118, 118, 0.22)';
+    }
+    cCtx.fillRect(px, py, s, s);
+    bCtx.fillRect(px, py, s, s);
+    rCtx.fillRect(px, py, s, s);
+  }
+
+  const configureTex = (canvas: HTMLCanvasElement, isColor: boolean): THREE.CanvasTexture => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 4;
+    if (isColor) {
+      tex.colorSpace = THREE.SRGBColorSpace;
+    }
+    return regTex(tex);
+  };
+
+  return {
+    map: configureTex(colorCanvas, true),
+    bumpMap: configureTex(bumpCanvas, false),
+    roughnessMap: configureTex(roughCanvas, false),
+  };
+}
+
 export function createChryslerComplexGenerator(
   ctx: CityBuilderContext,
   streetProps: StreetPropsGenerator,
@@ -180,6 +332,7 @@ export function createChryslerComplexGenerator(
     isSoftwareGl,
     regGeo,
     regMat,
+    regTex,
     streetPlaneGeo,
     sidewalkGeo,
     lampPoleOccluder,
@@ -228,6 +381,19 @@ export function createChryslerComplexGenerator(
         color: 0x1b1f26,
         roughness: 0.36,
         metalness: 0.24,
+      })
+    )
+  );
+  const verticalGraniteTex = buildVerticalGraniteTextures(regTex);
+  const verticalGraniteMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        map: verticalGraniteTex.map,
+        bumpMap: verticalGraniteTex.bumpMap,
+        bumpScale: 4.8,
+        roughnessMap: verticalGraniteTex.roughnessMap,
+        roughness: 0.95,
+        metalness: 0.14,
       })
     )
   );
@@ -1038,9 +1204,9 @@ export function createChryslerComplexGenerator(
     }
     const enclosedFloors = isCenter ? CHRYSLER_CENTER_FLOORS - 1 : CHRYSLER_ANNEX_FLOORS;
     const enclosedTopY = isCenter
-      ? CHRYSLER_OBS_FLOOR_Y // 67.18 m (Floor 15 ceiling = Floor 16 Observation Platform deck)
-      : floorYs[numFloors - 1] + 4.8; // 41.18 m
-    const elevCeilY = isCenter ? CHRYSLER_OBS_FLOOR_Y + 6.1 : enclosedTopY; // Center elevator penthouse reaches 73.28 m!
+      ? CHRYSLER_OBS_FLOOR_Y // 155.18 m (Floor 35 ceiling = Floor 36 Observation Platform deck)
+      : floorYs[numFloors - 1] + 4.8; // 85.18 m
+    const elevCeilY = isCenter ? CHRYSLER_OBS_FLOOR_Y + 6.1 : enclosedTopY; // Center elevator penthouse reaches 161.28 m!
 
     // Footprint extents by floor index
     const podiumHalf = isCenter ? 17.0 : 14.0;
@@ -1049,7 +1215,7 @@ export function createChryslerComplexGenerator(
 
     const getExtHalfForFloor = (k: number): number => {
       if (k <= 4) return podiumHalf;
-      if (isCenter && k >= 10) return upperHalf;
+      if (isCenter && k >= 18) return upperHalf;
       return midHalf;
     };
     const getIntHalfForFloor = (k: number): number => getExtHalfForFloor(k) - 0.55;
@@ -1210,49 +1376,49 @@ export function createChryslerComplexGenerator(
       buildFace('west');
     };
 
-    // Tier 1: Podium (Floors 1..5, y = 0..23.18 m)
+    // Tier 1: Podium (Floors 1..5, y = 0..23.18 m) — vertical Art Deco granite cladding
     const podiumTopY = floorYs[5]; // 23.18 m
-    // Ground floor dark granite facade band (y = 0..5.58 m) with South swinging door opening
-    buildPerimeterBand(podiumHalf, 0.0, floorYs[1], darkGraniteMat, true, []);
-    // Floors 2..5 cream Art Deco limestone podium walls (y = 5.58..23.18 m)
-    buildPerimeterBand(podiumHalf, floorYs[1], podiumTopY, creamStoneMat, false, []);
+    // Ground floor vertical granite facade band (y = 0..5.58 m) with South swinging door opening
+    buildPerimeterBand(podiumHalf, 0.0, floorYs[1], verticalGraniteMat, true, []);
+    // Floors 2..5 vertical granite podium walls (y = 5.58..23.18 m)
+    buildPerimeterBand(podiumHalf, floorYs[1], podiumTopY, verticalGraniteMat, false, []);
     // Setback ledge roof capping podium outer ring (y = 23.18, covering between midHalf and podiumHalf)
     const setbackW1 = podiumHalf - midHalf;
-    addShellBox(podiumHalf * 2, 0.34, setbackW1 + 0.4, 0, podiumTopY - 0.17, -(midHalf + setbackW1 * 0.5), creamStoneMat);
-    addShellBox(podiumHalf * 2, 0.34, setbackW1 + 0.4, 0, podiumTopY - 0.17, midHalf + setbackW1 * 0.5, creamStoneMat);
-    addShellBox(setbackW1 + 0.4, 0.34, midHalf * 2, -(midHalf + setbackW1 * 0.5), podiumTopY - 0.17, 0, creamStoneMat);
-    addShellBox(setbackW1 + 0.4, 0.34, midHalf * 2, midHalf + setbackW1 * 0.5, podiumTopY - 0.17, 0, creamStoneMat);
+    addShellBox(podiumHalf * 2, 0.34, setbackW1 + 0.4, 0, podiumTopY - 0.17, -(midHalf + setbackW1 * 0.5), verticalGraniteMat);
+    addShellBox(podiumHalf * 2, 0.34, setbackW1 + 0.4, 0, podiumTopY - 0.17, midHalf + setbackW1 * 0.5, verticalGraniteMat);
+    addShellBox(setbackW1 + 0.4, 0.34, midHalf * 2, -(midHalf + setbackW1 * 0.5), podiumTopY - 0.17, 0, verticalGraniteMat);
+    addShellBox(setbackW1 + 0.4, 0.34, midHalf * 2, midHalf + setbackW1 * 0.5, podiumTopY - 0.17, 0, verticalGraniteMat);
 
     // Tier 2: Floor 6 (Skybridge level, y = 23.18..27.58 m) with open brass portals to bridges!
-    buildPerimeterBand(midHalf, floorYs[5], floorYs[6], creamStoneMat, false, bridgeDirs);
+    buildPerimeterBand(midHalf, floorYs[5], floorYs[6], verticalGraniteMat, false, bridgeDirs);
 
-    // Tier 3: Floors 7..10 (Center) or Floors 7..9 (Annex)
-    const tier2TopY = isCenter ? floorYs[10] : enclosedTopY;
-    buildPerimeterBand(midHalf, floorYs[6], tier2TopY, creamStoneMat, false, []);
+    // Tier 3: Floors 7..18 (Center, up to 80.38 m) or Floors 7..19 (Annex, up to 85.18 m)
+    const tier2TopY = isCenter ? floorYs[18] : enclosedTopY;
+    buildPerimeterBand(midHalf, floorYs[6], tier2TopY, verticalGraniteMat, false, []);
 
     if (isCenter) {
-      // Setback ledge roof between midHalf (15) and upperHalf (14) at Floor 11 (y = 45.18 m)
+      // Setback ledge roof between midHalf (15) and upperHalf (14) at Floor 19 (y = 80.38 m)
       const setbackW2 = midHalf - upperHalf;
-      addShellBox(midHalf * 2, 0.34, setbackW2 + 0.4, 0, tier2TopY - 0.17, -(upperHalf + setbackW2 * 0.5), creamStoneMat);
-      addShellBox(midHalf * 2, 0.34, setbackW2 + 0.4, 0, tier2TopY - 0.17, upperHalf + setbackW2 * 0.5, creamStoneMat);
-      addShellBox(setbackW2 + 0.4, 0.34, upperHalf * 2, -(upperHalf + setbackW2 * 0.5), tier2TopY - 0.17, 0, creamStoneMat);
-      addShellBox(setbackW2 + 0.4, 0.34, upperHalf * 2, upperHalf + setbackW2 * 0.5, tier2TopY - 0.17, 0, creamStoneMat);
+      addShellBox(midHalf * 2, 0.34, setbackW2 + 0.4, 0, tier2TopY - 0.17, -(upperHalf + setbackW2 * 0.5), verticalGraniteMat);
+      addShellBox(midHalf * 2, 0.34, setbackW2 + 0.4, 0, tier2TopY - 0.17, upperHalf + setbackW2 * 0.5, verticalGraniteMat);
+      addShellBox(setbackW2 + 0.4, 0.34, upperHalf * 2, -(upperHalf + setbackW2 * 0.5), tier2TopY - 0.17, 0, verticalGraniteMat);
+      addShellBox(setbackW2 + 0.4, 0.34, upperHalf * 2, upperHalf + setbackW2 * 0.5, tier2TopY - 0.17, 0, verticalGraniteMat);
 
-      // Tier 4: Upper Shaft Floors 11..15 (y = 45.18..67.18 m)
-      buildPerimeterBand(upperHalf, tier2TopY, enclosedTopY, creamStoneMat, false, []);
+      // Tier 4: Upper Shaft Floors 19..35 (y = 80.38..155.18 m)
+      buildPerimeterBand(upperHalf, tier2TopY, enclosedTopY, verticalGraniteMat, false, []);
 
-      // Ceiling slab capping Floor 15 (underside of Observation Platform, leaving ONLY central elevator+stair opening)
+      // Ceiling slab capping Floor 35 (underside of Observation Platform, leaving ONLY central elevator+stair opening)
       const obsUnderY = enclosedTopY - 0.14;
-      addShellBox(upperHalf * 2 - 0.4, 0.24, upperHalf - 5.05, 0, obsUnderY, -(upperHalf + 5.05) * 0.5, creamStoneMat);
-      addShellBox(upperHalf * 2 - 0.4, 0.24, upperHalf - 2.25, 0, obsUnderY, (upperHalf + 2.25) * 0.5, creamStoneMat);
-      addShellBox(upperHalf - 4.45, 0.24, 7.3, -(upperHalf + 4.45) * 0.5, obsUnderY, -1.4, creamStoneMat);
-      addShellBox(upperHalf - 4.45, 0.24, 7.3, (upperHalf + 4.45) * 0.5, obsUnderY, -1.4, creamStoneMat);
-      addShellBox(3.9, 0.24, 4.05, 0, obsUnderY, 0.225, creamStoneMat);
-      // Cap unused right stairwell bay on Floor 15 ceiling (Flight 14 arrives in left bay only)
-      addShellBox(2.5, 0.24, 7.3, 3.2, obsUnderY, -1.4, creamStoneMat);
+      addShellBox(upperHalf * 2 - 0.4, 0.24, upperHalf - 5.05, 0, obsUnderY, -(upperHalf + 5.05) * 0.5, verticalGraniteMat);
+      addShellBox(upperHalf * 2 - 0.4, 0.24, upperHalf - 2.25, 0, obsUnderY, (upperHalf + 2.25) * 0.5, verticalGraniteMat);
+      addShellBox(upperHalf - 4.45, 0.24, 7.3, -(upperHalf + 4.45) * 0.5, obsUnderY, -1.4, verticalGraniteMat);
+      addShellBox(upperHalf - 4.45, 0.24, 7.3, (upperHalf + 4.45) * 0.5, obsUnderY, -1.4, verticalGraniteMat);
+      addShellBox(3.9, 0.24, 4.05, 0, obsUnderY, 0.225, verticalGraniteMat);
+      // Cap unused right stairwell bay on Floor 35 ceiling (Flight 34 arrives in left bay only)
+      addShellBox(2.5, 0.24, 7.3, 3.2, obsUnderY, -1.4, verticalGraniteMat);
     } else {
-      // Solid roof slab capping Annex top floor (y = 41.18 m)
-      addShellBox(midHalf * 2, 0.36, midHalf * 2, 0, enclosedTopY - 0.18, 0, creamStoneMat);
+      // Solid roof slab capping Annex top floor (y = 85.18 m)
+      addShellBox(midHalf * 2, 0.36, midHalf * 2, 0, enclosedTopY - 0.18, 0, verticalGraniteMat);
     }
 
     // Rain shelter covering the enclosed building body
@@ -1302,7 +1468,7 @@ export function createChryslerComplexGenerator(
       );
     }
 
-    // Exterior vertical Art Deco fluted limestone piers, dark spandrel ribs, chevron friezes & windows
+    // Exterior vertical Art Deco fluted granite piers, dark spandrel ribs, chevron friezes & windows
     const addArtDecoFacadeTrim = (half: number, yBot: number, yTop: number, skipSouthGround: boolean) => {
       const h = yTop - yBot;
       const midY = yBot + h * 0.5;
@@ -1313,14 +1479,14 @@ export function createChryslerComplexGenerator(
         const pw = isCorner ? 1.35 : 0.72;
         const pd = isCorner ? 0.58 : 0.36;
         // North
-        addExtBox(pw, h, pd, off, midY, -(half + pd * 0.5), creamStoneMat);
+        addExtBox(pw, h, pd, off, midY, -(half + pd * 0.5), verticalGraniteMat);
         // South (skip center entrance piers on ground)
         if (!(skipSouthGround && Math.abs(off) < 3.4)) {
-          addExtBox(pw, h, pd, off, midY, half + pd * 0.5, creamStoneMat);
+          addExtBox(pw, h, pd, off, midY, half + pd * 0.5, verticalGraniteMat);
         }
         // West & East
-        addExtBox(pd, h, pw, -(half + pd * 0.5), midY, off, creamStoneMat);
-        addExtBox(pd, h, pw, half + pd * 0.5, midY, off, creamStoneMat);
+        addExtBox(pd, h, pw, -(half + pd * 0.5), midY, off, verticalGraniteMat);
+        addExtBox(pd, h, pw, half + pd * 0.5, midY, off, verticalGraniteMat);
       }
       // Horizontal brushed-brass Art Deco belt courses at top & bottom of each tier
       addExtBox(half * 2 + 0.52, 0.55, half * 2 + 0.52, 0, yTop - 0.25, 0, spandrelSlateMat);
@@ -1338,7 +1504,7 @@ export function createChryslerComplexGenerator(
       for (const sz of [-1, 1]) {
         const px = sx * (podiumHalf - 0.9);
         const pz = sz * (podiumHalf - 0.9);
-        addExtBox(1.5, 2.8, 1.5, px, podiumTopY + 1.4, pz, creamStoneMat);
+        addExtBox(1.5, 2.8, 1.5, px, podiumTopY + 1.4, pz, verticalGraniteMat);
         addExtBox(0.95, 1.8, 0.95, px, podiumTopY + 3.4, pz, stainlessMat);
         addExtCyl(0.05, 0.26, 2.2, 6, px, podiumTopY + 5.2, pz, stainlessMat);
         pushStaticBoxCaster(staticCasters, cx, cz, 0, px, podiumTopY + 2.1, pz, 1.5, 4.2, 1.5);
@@ -1417,14 +1583,14 @@ export function createChryslerComplexGenerator(
       addExtBox(obsHalf - 4.45, deckThick, 7.3, (obsHalf + 4.45) * 0.5, deckMidY, -1.4, mats.lobbyMarble, 18);
       addExtBox(3.9, deckThick, 4.05, 0, deckMidY, 0.225, mats.lobbyMarble, 18);
 
-      // Waist-High Art Deco Stainless-Steel & Limestone Observation Parapet Balustrade (h = 1.22 m)
+      // Waist-High Art Deco Stainless-Steel & Vertical Granite Observation Parapet Balustrade (h = 1.22 m)
       const paraH = 1.22;
       const paraMidY = obsY + paraH * 0.5;
       const paraPos = obsHalf - 0.22;
-      addExtBox(obsHalf * 2, paraH, 0.44, 0, paraMidY, -paraPos, creamStoneMat);
-      addExtBox(obsHalf * 2, paraH, 0.44, 0, paraMidY, paraPos, creamStoneMat);
-      addExtBox(0.44, paraH, obsHalf * 2 - 0.88, -paraPos, paraMidY, 0, creamStoneMat);
-      addExtBox(0.44, paraH, obsHalf * 2 - 0.88, paraPos, paraMidY, 0, creamStoneMat);
+      addExtBox(obsHalf * 2, paraH, 0.44, 0, paraMidY, -paraPos, verticalGraniteMat);
+      addExtBox(obsHalf * 2, paraH, 0.44, 0, paraMidY, paraPos, verticalGraniteMat);
+      addExtBox(0.44, paraH, obsHalf * 2 - 0.88, -paraPos, paraMidY, 0, verticalGraniteMat);
+      addExtBox(0.44, paraH, obsHalf * 2 - 0.88, paraPos, paraMidY, 0, verticalGraniteMat);
       // Gleaming stainless-steel handrail cap along parapet top
       addExtBox(obsHalf * 2 + 0.14, 0.12, 0.54, 0, obsY + paraH + 0.06, -paraPos, stainlessMat);
       addExtBox(obsHalf * 2 + 0.14, 0.12, 0.54, 0, obsY + paraH + 0.06, paraPos, stainlessMat);
@@ -1438,12 +1604,12 @@ export function createChryslerComplexGenerator(
       pushWallCollider(paraPos, 0, 0.35, obsHalf, obsY, obsY + 4.5);
 
       // 4 Monumental Corner Art Deco Piers supporting the soaring Crown Arches (leaving wide open viewing bays!)
-      const obsArchTopY = obsY + 6.4; // 73.58 m
+      const obsArchTopY = obsY + 6.4; // 161.58 m
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
           const px = sx * (obsHalf - 1.35);
           const pz = sz * (obsHalf - 1.35);
-          addExtBox(2.4, 6.4, 2.4, px, obsY + 3.2, pz, creamStoneMat);
+          addExtBox(2.4, 6.4, 2.4, px, obsY + 3.2, pz, verticalGraniteMat);
           addExtBox(2.58, 6.4, 0.36, px, obsY + 3.2, pz + sz * 1.15, stainlessMat);
           addExtBox(0.36, 6.4, 2.58, px + sx * 1.15, obsY + 3.2, pz, stainlessMat);
           pushWallCollider(px, pz, 1.3, 1.3, obsY, obsArchTopY);
@@ -2565,7 +2731,7 @@ export function createChryslerComplexGenerator(
     for (let i = 0; i < staticCasters.length; i++) {
       surfaceOccluders.push(buildStaticOccluderRecord(staticCasters[i]));
     }
-    const shadowRes = finalizeBlockShadowMesh(staticCasters);
+    const shadowRes = finalizeBlockShadowMesh(staticCasters, isCenter ? 460 : 250);
     const intShadowRes = finalizeBlockShadowMesh(interiorCasters);
 
     const phaseOffset = (hashCoords(seed, bx, bz, 919) % 1000) * 0.045;
@@ -2621,7 +2787,7 @@ export function createChryslerComplexGenerator(
       interiorLights,
     };
 
-    const maxVisualY = isCenter ? 142 : 66;
+    const maxVisualY = isCenter ? 234 : 112;
     const halfGrid = GRID_STEP * 0.5 + 2;
     const boundingBox = new THREE.Box3(
       new THREE.Vector3(cx - halfGrid, -2.5, cz - halfGrid),
