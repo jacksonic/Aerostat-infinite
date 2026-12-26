@@ -6,6 +6,7 @@ import {
   ConeLightData,
   HotelFloorSlab,
   HotelInteriorZone,
+  HotelStairFlight,
   LightAnchor,
   RainShelterBox,
   RainSpoutPoint,
@@ -124,7 +125,7 @@ export function createStorefrontGenerator(
   const hydrantCapGeo = regGeo(new THREE.SphereGeometry(0.2, 8, 8));
   const signFaceGeo = regGeo(new THREE.PlaneGeometry(7.6, 0.72));
 
-  // Shared lightweight materials for walkable 1930s storefront interiors (registered once, zero per-block alloc!)
+  // Shared lightweight materials for walkable 1930s storefront & upstairs apartment interiors (registered once!)
   const shopGlassMat = regMat(
     new THREE.MeshStandardMaterial({
       color: 0x9eb8c8,
@@ -148,11 +149,21 @@ export function createStorefrontGenerator(
       map: mats.countryTextures.churchPlaster.map,
     })
   );
+  const aptPlasterMat = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0xc9beaa,
+      map: mats.countryTextures.churchPlaster.map,
+    })
+  );
+  const aptRugBurgundyMat = regMat(new THREE.MeshLambertMaterial({ color: 0x6b2f2a }));
+  const aptRugOliveMat = regMat(new THREE.MeshLambertMaterial({ color: 0x3b4d3e }));
+  const aptLinenMat = regMat(new THREE.MeshLambertMaterial({ color: 0xcbc2b0 }));
+  const aptEnamelMat = regMat(new THREE.MeshLambertMaterial({ color: 0xbfc5c2 }));
   const shopShelfWoodMat = regMat(new THREE.MeshLambertMaterial({ color: 0x5c3c28 }));
   const shopGoodsRedMat = regMat(new THREE.MeshLambertMaterial({ color: 0x8e3b2e }));
   const shopGoodsBlueMat = regMat(new THREE.MeshLambertMaterial({ color: 0x3c5a6a }));
   const shopGoodsGoldMat = regMat(new THREE.MeshLambertMaterial({ color: 0xc29548 }));
-  const shopBulbMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffd79a }));
+  const shopBulbMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffcf88 }));
 
   function buildStorefrontBlock(
     bx: number,
@@ -181,7 +192,23 @@ export function createStorefrontGenerator(
     const rainShelters: RainShelterBox[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
     const staticCasters: StaticShadowCaster[] = [];
+    const interiorCasters: StaticShadowCaster[] = [];
     const shopFloors: HotelFloorSlab[] = [];
+    const shopStairs: HotelStairFlight[] = [];
+    const interiorLightSpecs: Array<{
+      x: number;
+      y: number;
+      z: number;
+      dx: number;
+      dy: number;
+      dz: number;
+      innerDeg: number;
+      outerDeg: number;
+      range: number;
+      color: number;
+      intensity: number;
+    }> = [];
+    const alleyClearZones: Array<{ x: number; z: number; padX: number; padZ: number }> = [];
 
     const rotSteps = getLowriseRotSteps(seed, bx, bz);
     const localRotGroup = new THREE.Group();
@@ -285,7 +312,8 @@ export function createStorefrontGenerator(
       refU = 6,
       rotX = 0,
       rotY = 0,
-      rotZ = 0
+      rotZ = 0,
+      castLightShadow = false
     ) => {
       const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
       intTmpGeos.push(geo);
@@ -293,6 +321,9 @@ export function createStorefrontGenerator(
       m.position.set(px, py, pz);
       if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
       intGroup.add(m);
+      if (castLightShadow) {
+        pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, px, py, pz, bw, bh, bd, rotX, rotY, rotZ);
+      }
     };
 
     const pushCylinder = (
@@ -348,6 +379,7 @@ export function createStorefrontGenerator(
     ];
     const bayXs = [-16.2, -5.4, 5.4, 16.2];
     const alleyY = 0.06; // Embedded deeply inside 0.14 sidewalk slab
+    const ALLEY_TOP_Y = 0.166;
     let dimLitShopLights = 0;
 
     for (let rowIdx = 0; rowIdx < rowSpecs.length; rowIdx++) {
@@ -356,8 +388,6 @@ export function createStorefrontGenerator(
       const inZ = -outZ as -1 | 1;
       const frontWallZ = row.zCenter + outZ * (shopD * 0.5); // ±19.0
       const rearWallZ = row.zCenter + inZ * (shopD * 0.5); // ±5.8
-      const streetWinRotY = outZ > 0 ? 0 : Math.PI;
-      const rearWinRotY = inZ > 0 ? 0 : Math.PI;
 
       for (let bayIdx = 0; bayIdx < bayXs.length; bayIdx++) {
         const sx = bayXs[bayIdx];
@@ -378,59 +408,132 @@ export function createStorefrontGenerator(
         const trimMat =
           wallMat === mats.storefrontCharcoal ? mats.sootConcrete : mats.storefrontWoodDark;
 
-        // 1. Hollow Ground Floor (y = 0.06 .. 3.70) + Solid Upper Story Masonry Mass (y = 3.70 .. mainTopY)
+        // 1. Hollow Ground Floor (y = 0.06 .. 3.70) + Hollow 2nd-Story Apartment (y = 3.92 .. 6.96) + Attic Cap
         const mainTopY = bodyTopY - 0.18;
         const gfTopY = 3.70;
+        const aptSlabTopY = 3.92;
+        const aptFloorY = 3.95; // Oak hardwood floor +3cm above structural slab (zero coplanar!)
+        const aptCeilY = 6.96;
         const wallT = 0.36;
         const shopFloorY = 0.155;
-        const upperH = mainTopY - gfTopY;
         const gfH = gfTopY - alleyY;
-        const innerW = shopW - wallT * 2; // 10.02
+        const aptH = aptCeilY - aptSlabTopY; // 3.04m
+        const innerW = shopW - wallT * 2; // 10.02 (sx ± 5.01)
         const innerD = shopD - wallT * 2; // 12.48
         const frontWallMidZ = frontWallZ - outZ * (wallT * 0.5);
         const rearWallMidZ = rearWallZ - inZ * (wallT * 0.5);
+        // Fire escape direction keeps bays 1 & 2 strictly clear of central (±4.42, ±4.42) monorail pier legs!
+        const feDir: -1 | 1 = bayIdx === 0 || bayIdx === 2 ? 1 : -1;
+        const feDoorX = sx + feDir * 0.55;
+        const winBotY = aptFloorY + 0.85; // 4.80
+        const winTopY = aptFloorY + 2.45; // 6.40
+        const winH = winTopY - winBotY; // 1.60
+        const winMidY = (winBotY + winTopY) * 0.5; // 5.60
+        const aptDoorTopY = aptFloorY + 2.25; // 6.20
 
-        // Upper story solid masonry body (preserves all upper-story windows, cornices, parapets & chimneys!)
-        pushBox(shopW, upperH, shopD, sx, gfTopY + upperH * 0.5, row.zCenter, wallMat, 14);
-        // Ground-floor left & right party walls (full depth, zero overlap with adjacent shops!)
+        // Structural floor slab separating Ground Floor & Upstairs Apartment (y = 3.70 .. 3.92) + Attic/Roof Cap (y = 6.96 .. mainTopY)
+        pushBox(shopW, aptSlabTopY - gfTopY, shopD, sx, (gfTopY + aptSlabTopY) * 0.5, row.zCenter, wallMat, 12);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx, (gfTopY + aptSlabTopY) * 0.5, row.zCenter, shopW, aptSlabTopY - gfTopY, shopD);
+        const atticCapH = Math.max(0.24, mainTopY - aptCeilY);
+        pushBox(shopW, atticCapH, shopD, sx, aptCeilY + atticCapH * 0.5, row.zCenter, wallMat, 12);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx, aptCeilY + atticCapH * 0.5, row.zCenter, shopW, atticCapH, shopD);
+
+        // Full-height left & right party walls (ground floor + apartment, zero overlap with adjacent shops!)
         for (const sgn of [-1, 1] as const) {
           const sideX = sx + sgn * (shopW * 0.5 - wallT * 0.5);
           pushBox(wallT, gfH, shopD, sideX, alleyY + gfH * 0.5, row.zCenter, wallMat, 12);
           pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sideX, alleyY + gfH * 0.5, row.zCenter, wallT, gfH, shopD);
+          pushBox(wallT, aptH, shopD, sideX, aptSlabTopY + aptH * 0.5, row.zCenter, wallMat, 12);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sideX, aptSlabTopY + aptH * 0.5, row.zCenter, wallT, aptH, shopD);
           colliders.push(
-            localBoxToWorldAABB(cx, cz, rotSteps, sideX, row.zCenter, wallT * 0.5 + 0.04, shopD * 0.5, gfTopY, 0)
+            localBoxToWorldAABB(cx, cz, rotSteps, sideX, row.zCenter, wallT * 0.5 + 0.04, shopD * 0.5, bodyTopY + 0.3, 0)
           );
         }
-        // Ground-floor rear alley wall (strictly between side walls -> zero corner overlap!)
-        pushBox(innerW, gfH, wallT, sx, alleyY + gfH * 0.5, rearWallMidZ, wallMat, 12);
-        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx, alleyY + gfH * 0.5, rearWallMidZ, innerW, gfH, wallT);
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sx, rearWallMidZ, innerW * 0.5 + 0.04, wallT * 0.5 + 0.06, gfTopY, 0)
-        );
+
+        // Ground-floor pierced rear alley wall (1.40m x 2.46m open back service doorway connecting shop interior <-> back alley!)
+        const rearDoorHalf = 0.70;
+        const rearDoorTopY = 2.62;
+        const rearPierW = innerW * 0.5 - rearDoorHalf; // 4.31
+        pushBox(rearDoorHalf * 2, gfTopY - rearDoorTopY, wallT, sx, rearDoorTopY + (gfTopY - rearDoorTopY) * 0.5, rearWallMidZ, wallMat, 8);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx, rearDoorTopY + (gfTopY - rearDoorTopY) * 0.5, rearWallMidZ, rearDoorHalf * 2, gfTopY - rearDoorTopY, wallT);
+        for (const side of [-1, 1] as const) {
+          const rpX = sx + side * (rearDoorHalf + rearPierW * 0.5);
+          pushBox(rearPierW, gfH, wallT, rpX, alleyY + gfH * 0.5, rearWallMidZ, wallMat, 10);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, rpX, alleyY + gfH * 0.5, rearWallMidZ, rearPierW, gfH, wallT);
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, rpX, rearWallMidZ, rearPierW * 0.5 + 0.02, wallT * 0.5 + 0.06, gfTopY, 0)
+          );
+        }
+
         // Ground-floor pierced front wall (strictly between side walls, leaving 1.80m x 2.58m walk-in entryway + twin transparent display bays!)
-        // Doorway lintel (x in [sx - 0.90, sx + 0.90], y = 2.74 .. 3.70)
         pushBox(1.80, gfTopY - 2.74, wallT, sx, 2.74 + (gfTopY - 2.74) * 0.5, frontWallMidZ, wallMat, 8);
         pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx, 2.74 + (gfTopY - 2.74) * 0.5, frontWallMidZ, 1.80, gfTopY - 2.74, wallT);
         for (const side of [-1, 1] as const) {
-          // Inner entryway pier (0.90 .. 1.46, w = 0.56)
           const inPierX = sx + side * 1.18;
           pushBox(0.56, gfH, wallT, inPierX, alleyY + gfH * 0.5, frontWallMidZ, wallMat, 8);
           pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, inPierX, alleyY + gfH * 0.5, frontWallMidZ, 0.56, gfH, wallT);
-          // Outer corner pier (4.54 .. 5.01, w = 0.47)
           const outPierX = sx + side * 4.775;
           pushBox(0.47, gfH, wallT, outPierX, alleyY + gfH * 0.5, frontWallMidZ, wallMat, 8);
           pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, outPierX, alleyY + gfH * 0.5, frontWallMidZ, 0.47, gfH, wallT);
-          // Display bay lower bulkhead (1.46 .. 4.54, w = 3.08, y = 0.06 .. 0.96) + upper header (3.44 .. 3.70)
           const dispX = sx + side * 3.00;
           pushBox(3.08, 0.90, wallT, dispX, alleyY + 0.45, frontWallMidZ, wallMat, 8);
           pushBox(3.08, gfTopY - 3.44, wallT, dispX, 3.44 + (gfTopY - 3.44) * 0.5, frontWallMidZ, wallMat, 8);
           pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, dispX, alleyY + 0.45, frontWallMidZ, 3.08, 0.90, wallT);
           pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, dispX, 3.44 + (gfTopY - 3.44) * 0.5, frontWallMidZ, 3.08, gfTopY - 3.44, wallT);
-          // Single clean collider per flanking bay (0.90 .. 5.37) blocking glass & piers while leaving 1.80m center door 100% OPEN!
           colliders.push(
             localBoxToWorldAABB(cx, cz, rotSteps, sx + side * 3.135, frontWallMidZ, 2.235, wallT * 0.5 + 0.08, gfTopY, 0)
           );
         }
+
+        // Upstairs Apartment pierced Front Street Wall (3 transparent sash windows at sx + [-3.2, 0, +3.2])
+        const spandrelH = winBotY - aptSlabTopY; // 0.88
+        const headerH = aptCeilY - winTopY; // 0.56
+        pushBox(innerW, spandrelH, wallT, sx, aptSlabTopY + spandrelH * 0.5, frontWallMidZ, wallMat, 10);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx, aptSlabTopY + spandrelH * 0.5, frontWallMidZ, innerW, spandrelH, wallT);
+        pushBox(innerW, headerH, wallT, sx, winTopY + headerH * 0.5, frontWallMidZ, wallMat, 10);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx, winTopY + headerH * 0.5, frontWallMidZ, innerW, headerH, wallT);
+        for (const [pxOff, pw] of [
+          [-4.465, 1.09],
+          [-1.60, 1.76],
+          [1.60, 1.76],
+          [4.465, 1.09],
+        ] as const) {
+          pushBox(pw, winH, wallT, sx + pxOff, winMidY, frontWallMidZ, wallMat, 8);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sx + pxOff, winMidY, frontWallMidZ, pw, winH, wallT);
+        }
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, sx, frontWallMidZ, innerW * 0.5 + 0.2, wallT * 0.5 + 0.08, bodyTopY + 0.3, aptSlabTopY - 0.1)
+        );
+
+        // Upstairs Apartment pierced Rear Alley Wall (2 sash windows at sx - feDir*3.20 & sx + feDir*3.30 + open 1.16m fire escape door at feDoorX!)
+        // Exact non-overlapping partition of [-5.01, +5.01] in feDir-signed coordinates:
+        for (const [fOff, pw] of [
+          [-4.465, 1.09], // outer non-FE pier [-5.01, -3.92]
+          [-1.255, 2.45], // mid pier between Win1 & FE door [-2.48, -0.03]
+          [1.855, 1.45],  // mid pier between FE door & Win2 [+1.13, +2.58]
+          [4.515, 0.99],  // outer FE pier [+4.02, +5.01]
+        ] as const) {
+          const px = sx + feDir * fOff;
+          pushBox(pw, aptH, wallT, px, aptSlabTopY + aptH * 0.5, rearWallMidZ, wallMat, 8);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, px, aptSlabTopY + aptH * 0.5, rearWallMidZ, pw, aptH, wallT);
+        }
+        // Rear window spandrels & headers at feDir-offsets -3.20 & +3.30 (width 1.44 each)
+        for (const rwOff of [-3.20, 3.30] as const) {
+          const rwx = sx + feDir * rwOff;
+          pushBox(1.44, spandrelH, wallT, rwx, aptSlabTopY + spandrelH * 0.5, rearWallMidZ, wallMat, 8);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, rwx, aptSlabTopY + spandrelH * 0.5, rearWallMidZ, 1.44, spandrelH, wallT);
+          pushBox(1.44, headerH, wallT, rwx, winTopY + headerH * 0.5, rearWallMidZ, wallMat, 8);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, rwx, winTopY + headerH * 0.5, rearWallMidZ, 1.44, headerH, wallT);
+        }
+        // Fire escape doorway header above y = aptDoorTopY ([-0.03, +1.13], w = 1.16)
+        const feDoorHeaderH = aptCeilY - aptDoorTopY;
+        pushBox(1.16, feDoorHeaderH, wallT, feDoorX, aptDoorTopY + feDoorHeaderH * 0.5, rearWallMidZ, wallMat, 8);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, feDoorX, aptDoorTopY + feDoorHeaderH * 0.5, rearWallMidZ, 1.16, feDoorHeaderH, wallT);
+        // Upper rear wall colliders flanking the open 1.16m fire escape doorway ([-5.01, -0.03] and [+1.13, +5.01])
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, sx - feDir * 2.52, rearWallMidZ, 2.49, wallT * 0.5 + 0.08, bodyTopY + 0.3, aptSlabTopY - 0.1),
+          localBoxToWorldAABB(cx, cz, rotSteps, sx + feDir * 3.07, rearWallMidZ, 1.94, wallT * 0.5 + 0.08, bodyTopY + 0.3, aptSlabTopY - 0.1)
+        );
 
         // 2. Crown Cornice & Parapet Cap (overlaps main body slightly, distinct outer/inner dims -> zero coplanars)
         const corniceH = 0.36;
@@ -589,7 +692,7 @@ export function createStorefrontGenerator(
           pushFrontBox(3.18, 0.14, dispX, 3.50, 0.155, 0.045, mats.storefrontWoodDark, 4);
         }
 
-        // Low-intensity warm interior spill light for select dimly-lit shopfronts (max 3 per block)
+        // Subtle warm ambient fill light for select dimly-lit shopfronts (kept very dim so shadowed cones dominate!)
         if (isDimLit && dimLitShopLights < 3) {
           dimLitShopLights++;
           pushLightAnchor(
@@ -598,12 +701,12 @@ export function createStorefrontGenerator(
             cz,
             rotSteps,
             sx,
-            2.95,
-            row.zCenter + outZ * 1.4,
-            0xffb862,
-            6.5,
-            13.5,
-            1.75,
+            2.92,
+            row.zCenter + outZ * 1.0,
+            0xffb45a,
+            2.2,
+            8.5,
+            1.8,
             (bayIdx + rowIdx * 4) * 0.85,
             false
           );
@@ -619,7 +722,7 @@ export function createStorefrontGenerator(
         signMesh.rotation.y = outZ > 0 ? 0 : Math.PI;
         extGroup.add(signMesh);
 
-        // 3B. Proximity-Culled Walkable 1930s Shop Interior (oak floor, plaster walls, display pedestals, sales counter & shelves!)
+        // 3B. Proximity-Culled Walkable 1930s Shop Interior (open front-to-back passage into alley + shadow-casting fixtures!)
         // Oak plank floor strictly inside walls (top y = 0.155 -> +15mm above 0.14 sidewalk, zero coplanar!)
         pushIntBox(innerW, 0.03, innerD, sx, shopFloorY - 0.015, row.zCenter, shopFloorMat, 5);
         // Plaster ceiling soffit + 3 exposed dark wood ceiling joists
@@ -627,53 +730,61 @@ export function createStorefrontGenerator(
         for (const bzOff of [-3.6, 0.0, 3.6]) {
           pushIntBox(innerW - 0.04, 0.16, 0.16, sx, gfTopY - 0.12, row.zCenter + bzOff, shopShelfWoodMat, 4);
         }
-        // Thin cream plaster interior wall liners inset cleanly off masonry faces (brightens shop interiors!)
-        pushIntBox(innerW - 0.04, gfTopY - shopFloorY - 0.08, 0.04, sx, (shopFloorY + gfTopY) * 0.5, rearWallZ - inZ * (wallT + 0.025), shopPlasterMat, 6);
+        // Thin cream plaster interior wall liners inset cleanly off masonry faces (split around open rear alley door!)
+        const gfLinerH = gfTopY - shopFloorY - 0.08;
+        const rearLinerZ = rearWallZ - inZ * (wallT + 0.025);
+        for (const side of [-1, 1] as const) {
+          pushIntBox(rearPierW - 0.06, gfLinerH, 0.04, sx + side * (rearDoorHalf + rearPierW * 0.5), (shopFloorY + gfTopY) * 0.5, rearLinerZ, shopPlasterMat, 6);
+        }
+        pushIntBox(rearDoorHalf * 2 + 0.04, gfTopY - rearDoorTopY - 0.04, 0.04, sx, rearDoorTopY + (gfTopY - rearDoorTopY) * 0.5 - 0.02, rearLinerZ, shopPlasterMat, 4);
         for (const sgn of [-1, 1] as const) {
-          pushIntBox(0.04, gfTopY - shopFloorY - 0.08, innerD - 0.08, sx + sgn * (shopW * 0.5 - wallT - 0.025), (shopFloorY + gfTopY) * 0.5, row.zCenter, shopPlasterMat, 6);
+          pushIntBox(0.04, gfLinerH, innerD - 0.08, sx + sgn * (shopW * 0.5 - wallT - 0.025), (shopFloorY + gfTopY) * 0.5, row.zCenter, shopPlasterMat, 6);
         }
 
-        // Front window display pedestals directly behind both plate-glass bays (visible from sidewalk!)
+        // Front window display pedestals directly behind both plate-glass bays (visible from sidewalk, cast shadows!)
         const styleIdx = shopHash % 4;
         const primaryGoods = styleIdx === 0 ? shopGoodsRedMat : styleIdx === 1 ? shopGoodsBlueMat : shopGoodsGoldMat;
         const accentGoods = styleIdx === 0 ? shopGoodsGoldMat : styleIdx === 1 ? shopGoodsRedMat : shopGoodsBlueMat;
         for (const side of [-1, 1] as const) {
           const dispX = sx + side * 3.00;
           const pedZ = frontWallZ + inZ * 0.96;
-          pushIntBox(2.55, 0.68, 0.88, dispX, shopFloorY + 0.34, pedZ, shopShelfWoodMat, 4);
-          pushIntBox(0.54, 0.42, 0.46, dispX - 0.65, shopFloorY + 0.89, pedZ, primaryGoods, 2, 0, 0.22, 0);
-          pushIntBox(0.46, 0.56, 0.42, dispX + 0.15, shopFloorY + 0.96, pedZ, accentGoods, 2, 0, -0.18, 0);
+          pushIntBox(2.55, 0.68, 0.88, dispX, shopFloorY + 0.34, pedZ, shopShelfWoodMat, 4, 0, 0, 0, true);
+          pushIntBox(0.54, 0.42, 0.46, dispX - 0.65, shopFloorY + 0.89, pedZ, primaryGoods, 2, 0, 0.22, 0, true);
+          pushIntBox(0.46, 0.56, 0.42, dispX + 0.15, shopFloorY + 0.96, pedZ, accentGoods, 2, 0, -0.18, 0, true);
           pushIntBox(0.38, 0.30, 0.38, dispX + 0.80, shopFloorY + 0.83, pedZ, mats.agedBrass, 2, 0, 0.12, 0);
           colliders.push(
             localBoxToWorldAABB(cx, cz, rotSteps, dispX, pedZ, 1.32, 0.48, shopFloorY + 1.2, 0)
           );
         }
 
-        // Rear mahogany sales counter (z = row.zCenter + inZ * 2.5, leaves wide 7m x 9m open shop floor!)
-        const counterZ = row.zCenter + inZ * 2.55;
-        pushIntBox(5.8, 0.96, 0.86, sx, shopFloorY + 0.48, counterZ, shopShelfWoodMat, 4);
-        pushIntBox(5.96, 0.06, 0.96, sx, shopFloorY + 0.99, counterZ, shopFloorMat, 4);
+        // Rear mahogany sales counter (4.8m wide -> wide 2.1m walk-around aisles on BOTH sides leading straight to back alley door!)
+        const counterZ = row.zCenter + inZ * 2.35;
+        pushIntBox(4.8, 0.96, 0.86, sx, shopFloorY + 0.48, counterZ, shopShelfWoodMat, 4, 0, 0, 0, true);
+        pushIntBox(4.96, 0.06, 0.96, sx, shopFloorY + 0.99, counterZ, shopFloorMat, 4);
         // Brass cash register + showcase box on counter
-        pushIntBox(0.44, 0.34, 0.36, sx - 1.5, shopFloorY + 1.19, counterZ, mats.agedBrass, 2, 0, 0.08, 0);
-        pushIntBox(1.45, 0.28, 0.58, sx + 0.8, shopFloorY + 1.16, counterZ, primaryGoods, 3);
+        pushIntBox(0.44, 0.34, 0.36, sx - 1.35, shopFloorY + 1.19, counterZ, mats.agedBrass, 2, 0, 0.08, 0, true);
+        pushIntBox(1.35, 0.28, 0.58, sx + 0.75, shopFloorY + 1.16, counterZ, primaryGoods, 3, 0, 0, 0, true);
         colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sx, counterZ, 3.0, 0.52, shopFloorY + 1.35, 0)
+          localBoxToWorldAABB(cx, cz, rotSteps, sx, counterZ, 2.50, 0.52, shopFloorY + 1.35, 0)
         );
 
-        // Stocked wall shelving racks along Left, Right & Rear interior walls
+        // Twin flanking stocked wall shelving bays along Rear interior wall (leaving wide 2.6m clear passage to back alley doorway!)
         const rearShelfZ = rearWallZ - inZ * (wallT + 0.32);
-        pushIntBox(7.8, 2.38, 0.48, sx, shopFloorY + 1.19, rearShelfZ, shopShelfWoodMat, 4);
-        for (let r = 0; r < 4; r++) {
-          const sy = shopFloorY + 0.48 + r * 0.48;
-          pushIntBox(7.2, 0.24, 0.28, sx, sy, rearShelfZ - inZ * 0.14, r % 2 === 0 ? primaryGoods : accentGoods, 3);
+        for (const side of [-1, 1] as const) {
+          const rsX = sx + side * 2.95;
+          pushIntBox(3.30, 2.38, 0.48, rsX, shopFloorY + 1.19, rearShelfZ, shopShelfWoodMat, 4, 0, 0, 0, true);
+          for (let r = 0; r < 4; r++) {
+            const sy = shopFloorY + 0.48 + r * 0.48;
+            pushIntBox(2.96, 0.24, 0.28, rsX, sy, rearShelfZ - inZ * 0.14, r % 2 === 0 ? primaryGoods : accentGoods, 3);
+          }
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, rsX, rearShelfZ, 1.70, 0.30, shopFloorY + 2.45, 0)
+          );
         }
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sx, rearShelfZ, 3.96, 0.30, shopFloorY + 2.45, 0)
-        );
 
         for (const sgn of [-1, 1] as const) {
           const sideShelfX = sx + sgn * (shopW * 0.5 - wallT - 0.32);
-          pushIntBox(0.48, 2.25, 6.2, sideShelfX, shopFloorY + 1.125, row.zCenter + outZ * 0.6, shopShelfWoodMat, 4);
+          pushIntBox(0.48, 2.25, 6.2, sideShelfX, shopFloorY + 1.125, row.zCenter + outZ * 0.6, shopShelfWoodMat, 4, 0, 0, 0, true);
           for (let r = 0; r < 3; r++) {
             const sy = shopFloorY + 0.54 + r * 0.56;
             pushIntBox(0.28, 0.26, 5.6, sideShelfX - sgn * 0.14, sy, row.zCenter + outZ * 0.6, r === 1 ? accentGoods : primaryGoods, 3);
@@ -683,18 +794,33 @@ export function createStorefrontGenerator(
           );
         }
 
-        // Hanging warm globe ceiling pendant fixture at shop center
-        pushIntBox(0.04, 0.52, 0.04, sx, gfTopY - 0.28, row.zCenter + outZ * 0.8, mats.agedBrass, 2);
-        pushIntBox(0.26, 0.22, 0.26, sx, gfTopY - 0.60, row.zCenter + outZ * 0.8, shopBulbMat, 2);
+        // Hanging warm globe ceiling pendant fixture at shop center + dim atmospheric shadow-casting interior cone light!
+        const gfLampZ = row.zCenter + outZ * 0.6;
+        pushIntBox(0.04, 0.52, 0.04, sx, gfTopY - 0.28, gfLampZ, mats.agedBrass, 2);
+        pushIntBox(0.26, 0.20, 0.26, sx, gfTopY - 0.58, gfLampZ, shopBulbMat, 2);
+        interiorLightSpecs.push({
+          x: sx,
+          y: gfTopY - 0.64,
+          z: gfLampZ,
+          dx: 0,
+          dy: -0.94,
+          dz: outZ * 0.34,
+          innerDeg: 34,
+          outerDeg: 74,
+          range: 14.0,
+          color: 0xffb45c,
+          intensity: 0.30,
+        });
 
+        // Ground-floor walkable slab extending across both front and rear doorway thresholds seamlessly!
         shopFloors.push({
           minX: sx - shopW * 0.5 + 0.16,
           maxX: sx + shopW * 0.5 - 0.16,
-          minZ: row.zCenter - shopD * 0.5 + 0.16,
-          maxZ: row.zCenter + shopD * 0.5 - 0.16,
+          minZ: row.zCenter - shopD * 0.5 - 0.12,
+          maxZ: row.zCenter + shopD * 0.5 + 0.12,
           y: shopFloorY,
         });
-        pushRainShelterBox(rainShelters, cx, cz, rotSteps, sx, row.zCenter, shopW * 0.5, shopD * 0.5, -0.5, gfTopY + 0.3);
+        pushRainShelterBox(rainShelters, cx, cz, rotSteps, sx, row.zCenter, shopW * 0.5, shopD * 0.5, -0.5, bodyTopY + 0.2);
 
         // Striped 1930s canvas awning (~75% of shops), strictly clear of south subway stairs
         const overlapsSouthSubway =
@@ -723,7 +849,6 @@ export function createStorefrontGenerator(
               -outZ * 0.38
             );
           }
-          // Front overhang corners of striped canvas awning
           for (const side of [-1, 1] as const) {
             pushRainSpout(
               rainSpouts,
@@ -753,48 +878,167 @@ export function createStorefrontGenerator(
           );
         }
 
-        // 4. Upper Story Street & Alley Sash Windows (with proud sills & lintels, zero coplanars)
-        const upperWinY = isTwoStory ? 6.45 : 5.82;
-        const upperWinScaleY = isTwoStory ? 0.96 : 0.64;
-        const halfWinH = 1.15 * upperWinScaleY;
-        const colOffsets = [-3.2, 0.0, 3.2];
-        for (let ci = 0; ci < colOffsets.length; ci++) {
-          const wx = sx + colOffsets[ci];
-          pushWin(wx, upperWinY, frontWallZ + outZ * 0.05, streetWinRotY, 0.95, upperWinScaleY);
-          pushFrontBox(1.68, 0.12, wx, upperWinY - halfWinH - 0.08, 0.13, 0.035, mats.sootConcrete, 4);
-          pushFrontBox(1.76, 0.18, wx, upperWinY + halfWinH + 0.11, 0.15, 0.055, mats.sootConcrete, 4);
+        // 4. Pierced Transparent Upper-Story Sash Windows (3 street windows + 2 rear alley windows with shadow-casting mullions!)
+        const addAptSashWindow = (wx: number, wzMid: number, wzOut: number, normSign: -1 | 1) => {
+          // Proud exterior concrete sill & lintel
+          pushBox(1.66, 0.12, 0.18, wx, winBotY - 0.06, wzOut + normSign * 0.05, mats.sootConcrete, 4);
+          pushBox(1.72, 0.16, 0.20, wx, winTopY + 0.08, wzOut + normSign * 0.06, mats.sootConcrete, 4);
+          // Dark wood window jambs framing opening
+          for (const jSgn of [-1, 1] as const) {
+            pushBox(0.06, winH, wallT + 0.04, wx + jSgn * 0.70, winMidY, wzMid, mats.storefrontWoodDark, 3);
+          }
+          // Stepped cross-mullions (0.075 vs 0.05 -> zero Z-fighting) casting crisp window-grid shadows!
+          pushBox(0.055, winH - 0.04, 0.075, wx, winMidY, wzMid, mats.storefrontWoodDark, 2);
+          pushBox(1.38, 0.065, 0.050, wx, winMidY, wzMid, mats.storefrontWoodDark, 2);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, wx, winMidY, wzMid, 0.055, winH - 0.04, 0.075);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, wx, winMidY, wzMid, 1.38, 0.065, 0.050);
+          // Transparent window pane
+          pushBox(1.38, winH - 0.04, 0.020, wx, winMidY, wzMid, shopGlassMat, 3);
+        };
+        for (const colOff of [-3.2, 0.0, 3.2] as const) {
+          addAptSashWindow(sx + colOff, frontWallMidZ, frontWallZ, outZ);
+        }
+        for (const rwOff of [-3.20, 3.30] as const) {
+          addAptSashWindow(sx + feDir * rwOff, rearWallMidZ, rearWallZ, inZ);
+        }
 
-          if (ci !== 1) {
-            pushWin(wx, upperWinY, rearWallZ + inZ * 0.05, rearWinRotY, 0.92, upperWinScaleY);
-            pushBox(
-              1.60,
-              0.12,
-              0.18,
-              wx,
-              upperWinY - halfWinH - 0.08,
-              rearWallZ + inZ * 0.04,
-              mats.sootConcrete,
-              4
-            );
+        // 4B. Proximity-Culled Walkable 1930s Upstairs Apartment Interior (living area, bedroom nook, kitchenette, dining table & dim pendant!)
+        // Oak plank floor (y = 3.92..3.95, top = aptFloorY) + plaster ceiling soffit + plaster party-wall liners
+        pushIntBox(innerW, 0.03, innerD, sx, aptFloorY - 0.015, row.zCenter, shopFloorMat, 5);
+        pushIntBox(innerW, 0.04, innerD, sx, aptCeilY - 0.02, row.zCenter, aptPlasterMat, 6);
+        const aptLinerH = aptCeilY - aptFloorY - 0.06;
+        for (const sgn of [-1, 1] as const) {
+          pushIntBox(0.04, aptLinerH, innerD - 0.08, sx + sgn * (shopW * 0.5 - wallT - 0.025), (aptFloorY + aptCeilY) * 0.5, row.zCenter, aptPlasterMat, 6);
+        }
+        // Upstairs apartment open rear doorway frame & swung-open wood door leaf tucked along -feDir jamb
+        pushBox(0.08, aptDoorTopY - aptFloorY, wallT + 0.06, feDoorX - feDir * 0.56, (aptFloorY + aptDoorTopY) * 0.5, rearWallMidZ, mats.storefrontWoodDark, 3);
+        pushBox(0.08, aptDoorTopY - aptFloorY, wallT + 0.06, feDoorX + feDir * 0.56, (aptFloorY + aptDoorTopY) * 0.5, rearWallMidZ, mats.storefrontWoodDark, 3);
+        pushBox(1.24, 0.10, wallT + 0.06, feDoorX, aptDoorTopY + 0.03, rearWallMidZ, mats.storefrontWoodDark, 3);
+        pushBox(1.16, 0.03, wallT + 0.04, feDoorX, aptFloorY - 0.015, rearWallMidZ, mats.rustedIron, 2);
+        pushIntBox(0.06, 2.16, 0.96, feDoorX - feDir * 0.48, aptFloorY + 1.08, rearWallMidZ - inZ * 0.58, mats.mahoganyWood, 3, 0, feDir * inZ * 0.22, 0, true);
+
+        // Living Area (Street-facing half of apartment, near the 3 street windows)
+        const rugMat = (shopHash & 1) === 0 ? aptRugBurgundyMat : aptRugOliveMat;
+        const livingZ = row.zCenter + outZ * 2.95;
+        pushIntBox(4.6, 0.022, 3.1, sx, aptFloorY + 0.011, livingZ, rugMat, 4);
+        // 1930s upholstered sofa facing the front street windows + coffee table + reading armchair
+        const sofaZ = row.zCenter + outZ * 1.95;
+        pushIntBox(2.25, 0.44, 0.86, sx - feDir * 0.35, aptFloorY + 0.22, sofaZ, rugMat, 3, 0, 0, 0, true);
+        pushIntBox(2.25, 0.52, 0.22, sx - feDir * 0.35, aptFloorY + 0.66, sofaZ - outZ * 0.32, rugMat, 3, 0, 0, 0, true);
+        for (const aSgn of [-1, 1] as const) {
+          pushIntBox(0.20, 0.34, 0.86, sx - feDir * 0.35 + aSgn * 1.02, aptFloorY + 0.56, sofaZ, rugMat, 2);
+        }
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, sx - feDir * 0.35, sofaZ, 1.18, 0.48, aptFloorY + 1.1, aptFloorY - 0.1)
+        );
+        const coffeeZ = row.zCenter + outZ * 3.35;
+        pushIntBox(1.36, 0.07, 0.68, sx - feDir * 0.35, aptFloorY + 0.44, coffeeZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+        for (const lx of [-0.58, 0.58] as const) {
+          for (const lz of [-0.26, 0.26] as const) {
+            pushIntBox(0.06, 0.42, 0.06, sx - feDir * 0.35 + lx, aptFloorY + 0.21, coffeeZ + lz, shopShelfWoodMat, 2);
           }
         }
-
-        // 5. Rear Service Alley Door + Threshold Step & Angled Rain Awning
-        pushBox(
-          1.24,
-          2.38,
-          0.14,
-          sx,
-          0.09 + 1.19,
-          rearWallZ + inZ * 0.03,
-          mats.rustedIron,
-          4
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, sx - feDir * 0.35, coffeeZ, 0.72, 0.38, aptFloorY + 0.7, aptFloorY - 0.1)
         );
-        const stepZ = rearWallZ + inZ * 0.34;
-        if (!isNearMonoLeg(sx, stepZ, 2.0, 1.8)) {
-          pushBox(1.46, 0.14, 0.56, sx, 0.145 + 0.07, stepZ, mats.sootConcrete, 4);
+        // Bookshelf against the -feDir party wall (stocked with colorful vintage spines!)
+        const bookWallX = sx - feDir * (innerW * 0.5 - 0.28);
+        pushIntBox(0.42, 2.04, 2.35, bookWallX, aptFloorY + 1.02, livingZ, shopShelfWoodMat, 4, 0, 0, 0, true);
+        for (let r = 0; r < 4; r++) {
+          pushIntBox(0.22, 0.24, 2.05, bookWallX + feDir * 0.12, aptFloorY + 0.38 + r * 0.44, livingZ, r % 2 === 0 ? primaryGoods : accentGoods, 2);
         }
-        pushBox(1.64, 0.06, 0.68, sx, 2.66, rearWallZ + inZ * 0.36, mats.rustedIron, 4, inZ * 0.26);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, bookWallX, livingZ, 0.28, 1.24, aptFloorY + 2.1, aptFloorY - 0.1)
+        );
+
+        // Bedroom Nook (-feDir back corner, near rear window #1, clear of fire escape door!)
+        const bedX = sx - feDir * 3.35;
+        const bedZ = row.zCenter + inZ * 3.55;
+        pushIntBox(1.56, 0.34, 2.14, bedX, aptFloorY + 0.17, bedZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+        pushIntBox(1.48, 0.22, 2.04, bedX, aptFloorY + 0.45, bedZ, aptLinenMat, 3);
+        pushIntBox(1.48, 0.08, 1.32, bedX, aptFloorY + 0.58, bedZ - inZ * 0.32, rugMat, 3);
+        pushIntBox(0.92, 0.14, 0.42, bedX, aptFloorY + 0.62, bedZ + inZ * 0.74, aptLinenMat, 2);
+        pushIntBox(1.60, 1.06, 0.10, bedX, aptFloorY + 0.53, bedZ + inZ * 1.04, shopShelfWoodMat, 3, 0, 0, 0, true);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, bedX, bedZ, 0.84, 1.14, aptFloorY + 1.2, aptFloorY - 0.1)
+        );
+        // Bedside nightstand with tiny warm brass table lamp
+        const standX = sx - feDir * 2.05;
+        const standZ = bedZ + inZ * 0.72;
+        pushIntBox(0.50, 0.56, 0.46, standX, aptFloorY + 0.28, standZ, shopShelfWoodMat, 2, 0, 0, 0, true);
+        pushIntBox(0.10, 0.24, 0.10, standX, aptFloorY + 0.68, standZ, mats.agedBrass, 2);
+        pushIntBox(0.24, 0.18, 0.24, standX, aptFloorY + 0.86, standZ, shopBulbMat, 2);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, standX, standZ, 0.30, 0.28, aptFloorY + 1.0, aptFloorY - 0.1)
+        );
+
+        // Kitchenette Counter & Enamel Stove along +feDir party wall + Dining Table & 2 Chairs near center
+        const kitchX = sx + feDir * (innerW * 0.5 - 0.38);
+        const kitchZ = row.zCenter + outZ * 0.25;
+        pushIntBox(0.64, 0.86, 3.30, kitchX, aptFloorY + 0.43, kitchZ, shopShelfWoodMat, 4, 0, 0, 0, true);
+        pushIntBox(0.68, 0.06, 3.36, kitchX, aptFloorY + 0.89, kitchZ, aptEnamelMat, 3);
+        pushIntBox(0.66, 0.92, 0.86, kitchX, aptFloorY + 0.46, kitchZ + outZ * 2.15, aptEnamelMat, 3, 0, 0, 0, true);
+        pushIntBox(0.38, 0.68, 2.60, kitchX + feDir * 0.13, aptFloorY + 1.88, kitchZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, kitchX, kitchZ + outZ * 0.45, 0.40, 2.25, aptFloorY + 2.2, aptFloorY - 0.1)
+        );
+        // Dining table + 2 chairs positioned cleanly in central apartment (casting crisp shadows under pendant lamp!)
+        const dinX = sx + feDir * 1.45;
+        const dinZ = row.zCenter + inZ * 0.95;
+        pushIntBox(1.30, 0.07, 0.88, dinX, aptFloorY + 0.74, dinZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+        for (const lx of [-0.55, 0.55] as const) {
+          for (const lz of [-0.34, 0.34] as const) {
+            pushIntBox(0.06, 0.72, 0.06, dinX + lx, aptFloorY + 0.36, dinZ + lz, shopShelfWoodMat, 2);
+          }
+        }
+        for (const cSgn of [-1, 1] as const) {
+          const czC = dinZ + cSgn * 0.64;
+          pushIntBox(0.44, 0.06, 0.44, dinX, aptFloorY + 0.44, czC, shopShelfWoodMat, 2, 0, 0, 0, true);
+          pushIntBox(0.44, 0.46, 0.06, dinX, aptFloorY + 0.70, czC + cSgn * 0.19, shopShelfWoodMat, 2, 0, 0, 0, true);
+        }
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, dinX, dinZ, 0.72, 0.92, aptFloorY + 1.0, aptFloorY - 0.1)
+        );
+
+        // Hanging warm ceiling pendant in upstairs apartment + dim atmospheric shadow-casting interior cone light!
+        const aptLampZ = row.zCenter + outZ * 0.20;
+        pushIntBox(0.035, 0.48, 0.035, sx, aptCeilY - 0.26, aptLampZ, mats.agedBrass, 2);
+        pushIntBox(0.24, 0.18, 0.24, sx, aptCeilY - 0.54, aptLampZ, shopBulbMat, 2);
+        interiorLightSpecs.push({
+          x: sx,
+          y: aptCeilY - 0.58,
+          z: aptLampZ,
+          dx: -feDir * 0.12,
+          dy: -0.95,
+          dz: outZ * 0.28,
+          innerDeg: 34,
+          outerDeg: 74,
+          range: 13.0,
+          color: 0xffa64d,
+          intensity: 0.26,
+        });
+
+        // Walkable upstairs apartment floor slab
+        shopFloors.push({
+          minX: sx - shopW * 0.5 + 0.16,
+          maxX: sx + shopW * 0.5 - 0.16,
+          minZ: row.zCenter - shopD * 0.5 + 0.16,
+          maxZ: row.zCenter + shopD * 0.5 - 0.16,
+          y: aptFloorY,
+        });
+
+        // 5. Open Rear Service Alley Door + Flush Threshold + Angled Rain Awning
+        pushBox(0.10, rearDoorTopY - shopFloorY, wallT + 0.08, sx - rearDoorHalf - 0.04, (shopFloorY + rearDoorTopY) * 0.5, rearWallMidZ, mats.rustedIron, 3);
+        pushBox(0.10, rearDoorTopY - shopFloorY, wallT + 0.08, sx + rearDoorHalf + 0.04, (shopFloorY + rearDoorTopY) * 0.5, rearWallMidZ, mats.rustedIron, 3);
+        pushBox(rearDoorHalf * 2 + 0.18, 0.10, wallT + 0.08, sx, rearDoorTopY + 0.03, rearWallMidZ, mats.rustedIron, 3);
+        pushBox(rearDoorHalf * 2, 0.03, wallT + 0.06, sx, shopFloorY - 0.015, rearWallMidZ, mats.sootConcrete, 2);
+        // Swung-open rusted iron rear service door tucked cleanly inside left jamb (leaves full walk-through!)
+        pushIntBox(0.07, 2.38, 1.12, sx - 0.62, shopFloorY + 1.19, rearWallMidZ - inZ * 0.64, mats.rustedIron, 4, 0, inZ * 0.22, 0, true);
+        const stepZ = rearWallZ + inZ * 0.30;
+        if (!isNearMonoLeg(sx, stepZ, 2.0, 1.8)) {
+          pushBox(1.52, 0.04, 0.56, sx, ALLEY_TOP_Y - 0.01, stepZ, mats.sootConcrete, 4);
+        }
+        pushBox(1.64, 0.06, 0.68, sx, 2.68, rearWallZ + inZ * 0.36, mats.rustedIron, 4, inZ * 0.26);
         for (const side of [-1, 1] as const) {
           pushRainSpout(
             rainSpouts,
@@ -802,7 +1046,7 @@ export function createStorefrontGenerator(
             cz,
             rotSteps,
             sx + side * 0.80,
-            2.56,
+            2.58,
             rearWallZ + inZ * 0.68,
             0.14,
             side * 0.4,
@@ -810,6 +1054,116 @@ export function createStorefrontGenerator(
             'overhang'
           );
         }
+
+        // 5B. Walkable Back-Alley Wrought-Iron Fire Escape Balcony & Stairs (ALLEY_TOP_Y -> aptFloorY = 3.95!)
+        const feDepth = 1.08;
+        const feOuterZ = rearWallZ + inZ * feDepth;
+        const feMidZ = rearWallZ + inZ * (feDepth * 0.5);
+        const balX0 = sx - feDir * 0.20;
+        const balX1 = sx + feDir * 1.30;
+        const balW = 1.50;
+        const balMidX = feDoorX; // (balX0 + balX1) * 0.5 = sx + feDir * 0.55
+
+        // 2nd-floor iron balcony deck + diagonal steel wall brackets + wrought-iron safety railings
+        pushBox(balW, 0.08, feDepth, balMidX, aptFloorY - 0.04, feMidZ, mats.rustedIron, 4);
+        pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, balMidX, aptFloorY - 0.04, feMidZ, balW, 0.08, feDepth);
+        for (const bOff of [-0.58, 0.58] as const) {
+          pushBox(0.07, 0.07, 1.18, balMidX + bOff, aptFloorY - 0.46, feMidZ - inZ * 0.06, mats.rustedIron, 3, -inZ * 0.74);
+        }
+        // Outer alley-facing balcony rail & balusters + closed -feDir end rail (open +feDir end meets top of stairs!)
+        const balRailZ = feOuterZ - inZ * 0.04;
+        pushBox(balW + 0.04, 0.06, 0.06, balMidX, aptFloorY + 0.96, balRailZ, mats.rustedIron, 3);
+        pushBox(balW + 0.04, 0.045, 0.045, balMidX, aptFloorY + 0.48, balRailZ, mats.rustedIron, 3);
+        for (let bi = 0; bi <= 4; bi++) {
+          const bxP = THREE.MathUtils.lerp(balX0 + feDir * 0.04, balX1 - feDir * 0.04, bi / 4);
+          pushBox(0.045, 0.96, 0.045, bxP, aptFloorY + 0.48, balRailZ, mats.rustedIron, 2);
+        }
+        const balEndX = balX0 + feDir * 0.03;
+        pushBox(0.06, 0.06, feDepth, balEndX, aptFloorY + 0.96, feMidZ, mats.rustedIron, 3);
+        pushBox(0.045, 0.045, feDepth, balEndX, aptFloorY + 0.48, feMidZ, mats.rustedIron, 3);
+        pushBox(0.045, 0.96, 0.045, balEndX, aptFloorY + 0.48, feMidZ, mats.rustedIron, 2);
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, rotSteps, balMidX, balRailZ, balW * 0.5 + 0.02, 0.07, aptFloorY + 1.35, aptFloorY - 0.1),
+          localBoxToWorldAABB(cx, cz, rotSteps, balEndX, feMidZ, 0.07, feDepth * 0.5, aptFloorY + 1.35, aptFloorY - 0.1)
+        );
+        shopFloors.push({
+          minX: Math.min(balX0, balX1) - 0.04,
+          maxX: Math.max(balX0, balX1) + 0.04,
+          minZ: Math.min(rearWallZ - inZ * 0.42, feOuterZ),
+          maxZ: Math.max(rearWallZ - inZ * 0.42, feOuterZ),
+          y: aptFloorY,
+        });
+
+        // Walkable inclined wrought-iron fire escape stair flight (xBot = sx + feDir*4.80 -> xTop = balX1 = sx + feDir*1.30)
+        const feTopX = balX1;
+        const feBotX = sx + feDir * 4.80;
+        const feRun = Math.abs(feBotX - feTopX); // 3.50m
+        const feRise = aptFloorY - ALLEY_TOP_Y; // 3.784m
+        const feLen = Math.hypot(feRun, feRise);
+        const feAng = Math.atan2(feRise, feRun);
+        const feRotZ = -feDir * feAng;
+        const feMidX = (feBotX + feTopX) * 0.5;
+        const feMidY = (ALLEY_TOP_Y + aptFloorY) * 0.5;
+
+        // Twin inclined steel channel stringers (inner wall-side & outer alley-side) + shadow casters
+        for (const szOff of [0.08, feDepth - 0.06] as const) {
+          const sz = rearWallZ + inZ * szOff;
+          pushBox(feLen, 0.16, 0.06, feMidX, feMidY - 0.08, sz, mats.rustedIron, 4, 0, 0, feRotZ);
+          pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, feMidX, feMidY - 0.08, sz, feLen, 0.16, 0.06, 0, 0, feRotZ);
+        }
+        // 14 open-riser horizontal iron stair treads
+        const feSteps = 14;
+        for (let si = 0; si < feSteps; si++) {
+          const st = (si + 0.5) / feSteps;
+          const tx = THREE.MathUtils.lerp(feBotX, feTopX, st);
+          const ty = THREE.MathUtils.lerp(ALLEY_TOP_Y, aptFloorY, st);
+          pushBox(0.26, 0.045, feDepth - 0.12, tx, ty - 0.022, feMidZ, mats.rustedIron, 2);
+        }
+        // Sloped outer iron handrail + 5 balusters + 2 grounded vertical support stanchions
+        pushBox(feLen, 0.055, 0.055, feMidX, feMidY + 0.94, balRailZ, mats.rustedIron, 4, 0, 0, feRotZ);
+        pushBox(feLen, 0.04, 0.04, feMidX, feMidY + 0.48, balRailZ, mats.rustedIron, 4, 0, 0, feRotZ);
+        for (let pi = 0; pi <= 4; pi++) {
+          const pt = pi / 4;
+          const pxS = THREE.MathUtils.lerp(feBotX - feDir * 0.08, feTopX + feDir * 0.06, pt);
+          const pyS = THREE.MathUtils.lerp(ALLEY_TOP_Y, aptFloorY, pt);
+          pushBox(0.045, 0.94, 0.045, pxS, pyS + 0.46, balRailZ, mats.rustedIron, 2);
+          if (pi === 2 || pi === 4) {
+            const legH = Math.max(0.2, pyS - 0.12 - ALLEY_TOP_Y);
+            pushBox(0.075, legH, 0.075, pxS, ALLEY_TOP_Y + legH * 0.5, balRailZ, mats.rustedIron, 3);
+            pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, pxS, ALLEY_TOP_Y + legH * 0.5, balRailZ, 0.075, legH, 0.075);
+          }
+        }
+        // Outer stair handrail collider along upper 78% of flight (leaving bottom 0.78m entry wide open from end & alley side!)
+        const colBotX = feBotX - feDir * 0.78;
+        colliders.push(
+          localBoxToWorldAABB(
+            cx,
+            cz,
+            rotSteps,
+            (colBotX + feTopX) * 0.5,
+            balRailZ,
+            Math.abs(colBotX - feTopX) * 0.5,
+            0.06,
+            aptFloorY + 1.35,
+            ALLEY_TOP_Y - 0.1
+          )
+        );
+        shopStairs.push({
+          minX: Math.min(feBotX, feTopX),
+          maxX: Math.max(feBotX, feTopX),
+          minZ: Math.min(rearWallZ, feOuterZ),
+          maxZ: Math.max(rearWallZ, feOuterZ),
+          axis: 'x',
+          dir: feDir === 1 ? -1 : 1,
+          yLow: ALLEY_TOP_Y,
+          yHigh: aptFloorY,
+        });
+        // Register alley clearance zones so crates & oil drums never block back doors or fire escape stair feet!
+        alleyClearZones.push(
+          { x: sx, z: rearWallZ + inZ * 0.95, padX: 1.45, padZ: 1.45 },
+          { x: feMidX, z: rearWallZ + inZ * 0.95, padX: feRun * 0.5 + 1.15, padZ: 1.45 }
+        );
+
         // Outer corners of end-of-row storefront buildings
         if (bayIdx === 0 || bayIdx === bayXs.length - 1) {
           const endSide = bayIdx === 0 ? -1 : 1;
@@ -841,24 +1195,8 @@ export function createStorefrontGenerator(
           );
         }
 
-        // Upper-story collider (y >= 3.65 -> leaves hollow ground-floor shop 100% walkable!), skyObstacles, and upper-story shadow caster
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sx, row.zCenter, shopW * 0.5 + 0.16, shopD * 0.5 + 0.16, bodyTopY + 0.3, gfTopY - 0.05)
-        );
         skyObstacles.push(
           localBoxToWorldAABB(cx, cz, rotSteps, sx, row.zCenter, shopW * 0.5 + 0.4, shopD * 0.5 + 0.4, bodyTopY + 0.9)
-        );
-        pushStaticBoxCaster(
-          staticCasters,
-          cx,
-          cz,
-          rotSteps,
-          sx,
-          gfTopY + (bodyTopY - gfTopY) * 0.5,
-          row.zCenter,
-          shopW,
-          bodyTopY - gfTopY,
-          shopD
         );
         if (hasChimney) {
           pushStaticBoxCaster(
@@ -890,7 +1228,6 @@ export function createStorefrontGenerator(
     }
 
     // 6. Storefront Back Alley Roadway, Active Delivery Truck Bay, 1920s Freight Trucks, Dockyard Crates, Oil Drums & Bollards
-    const ALLEY_TOP_Y = 0.166;
     const hasAlleyArtifact = rng() > 0.48;
     const drivingBay = getStorefrontYardBay(seed, bx, bz);
     const alleyArtX = hasAlleyArtifact && drivingBay && drivingBay.mouthSign < 0 ? 15.5 : -15.5;
@@ -903,6 +1240,10 @@ export function createStorefrontGenerator(
         lz - padZ < drivingBay.localClearMaxZ
       );
     };
+    const overlapsAlleyClearZone = (lx: number, lz: number, padX = 0, padZ = 0): boolean =>
+      alleyClearZones.some(
+        (z) => Math.abs(lx - z.x) < z.padX + padX && Math.abs(lz - z.z) < z.padZ + padZ
+      );
 
     pushBox(42.6, 0.036, 10.6, 0, ALLEY_TOP_Y - 0.018, 0, mats.asphalt, 12);
     if (drivingBay) {
@@ -953,7 +1294,8 @@ export function createStorefrontGenerator(
       const halfSpanX = absSin * 3.35 + absCos * 1.56;
       const halfSpanZ = absCos * 3.35 + absSin * 1.56;
       const tx = THREE.MathUtils.clamp(desiredX, -20.8 + halfSpanX, 20.8 - halfSpanX);
-      const tz = THREE.MathUtils.clamp(desiredZ, -5.2 + halfSpanZ, 5.2 - halfSpanZ);
+      // Keep parked alley trucks strictly inside |z| <= 4.35 so back doors & fire escape stairs stay 100% clear!
+      const tz = THREE.MathUtils.clamp(desiredZ, -4.35 + halfSpanZ, 4.35 - halfSpanZ);
 
       if (overlapsDrivingBay(tx, tz, halfSpanX + 0.55, halfSpanZ + 0.45)) return false;
       if (isNearMonoLeg(tx, tz, halfSpanX + 1.65, halfSpanZ + 1.65)) return false;
@@ -998,8 +1340,9 @@ export function createStorefrontGenerator(
         const sideZ = tz - Math.sin(rotY) * 1.98 + fwdZ * 0.65;
         if (
           Math.abs(sideX) <= 20.0 &&
-          Math.abs(sideZ) <= 4.7 &&
+          Math.abs(sideZ) <= 4.3 &&
           !overlapsDrivingBay(sideX, sideZ, 0.9, 0.9) &&
+          !overlapsAlleyClearZone(sideX, sideZ, 0.6, 0.6) &&
           !isNearMonoLeg(sideX, sideZ, 1.8, 1.8) &&
           (!hasAlleyArtifact || Math.hypot(sideX - alleyArtX, sideZ) > 2.2)
         ) {
@@ -1075,8 +1418,8 @@ export function createStorefrontGenerator(
 
     // Haphazard Dockyard-Style Shipping Crate Stacks, Wooden Pallets, Oil Drums & Bollards
     const crateCandidateSpots: Array<[number, number]> = [];
-    for (const cxSpot of [-18.0, -10.8, -1.6, 4.2, 11.4, 18.0]) {
-      for (const czSpot of [-4.05, 4.05]) {
+    for (const cxSpot of [-18.8, -10.8, -2.4, 2.4, 10.8, 18.8]) {
+      for (const czSpot of [-3.95, 3.95]) {
         crateCandidateSpots.push([cxSpot, czSpot]);
       }
     }
@@ -1087,11 +1430,12 @@ export function createStorefrontGenerator(
     for (let si = 0; si < crateCandidateSpots.length && placedClusters.length < targetClusters; si++) {
       const [baseCx, baseCz] = crateCandidateSpots[(si + spotOffset) % crateCandidateSpots.length];
       const wallDir: -1 | 1 = baseCz > 0 ? 1 : -1;
-      const jx = THREE.MathUtils.clamp(baseCx + (rng() - 0.5) * 0.85, -19.2, 19.2);
-      const jz = wallDir * (3.95 + (rng() - 0.5) * 0.2);
+      const jx = THREE.MathUtils.clamp(baseCx + (rng() - 0.5) * 0.75, -19.4, 19.4);
+      const jz = wallDir * (3.85 + (rng() - 0.5) * 0.16);
 
       if (hasSubway && jx > -1.0 && jz < 0) continue;
       if (isNearMonoLeg(jx, jz, 2.75, 2.55)) continue;
+      if (overlapsAlleyClearZone(jx, jz, 0.95, 0.75)) continue;
       if (hasAlleyArtifact && Math.hypot(jx - alleyArtX, jz) < 3.2) continue;
 
       const clearOfTrucks = plannedTrucks.every(
@@ -1141,8 +1485,9 @@ export function createStorefrontGenerator(
         const ch = 0.68 + b * 0.17 + rng() * 0.08;
         const cd = 0.68 + rng() * 0.2;
         const crx = THREE.MathUtils.clamp(jx + ox + (rng() - 0.5) * 0.1, -20.2, 20.2);
-        const crz = THREE.MathUtils.clamp(jz + oz + (rng() - 0.5) * 0.08, -4.95, 4.95);
+        const crz = THREE.MathUtils.clamp(jz + oz + (rng() - 0.5) * 0.08, -4.55, 4.55);
         if (Math.abs(crz) < 2.65) continue;
+        if (overlapsAlleyClearZone(crx, crz, 0.55, 0.55)) continue;
         if (baseCrates.some((prev) => Math.hypot(crx - prev.x, crz - prev.z) < 1.34)) continue;
 
         const cYaw = (rng() - 0.5) * 0.58;
@@ -1194,13 +1539,14 @@ export function createStorefrontGenerator(
         pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, sup.x, y3 + ch3 * 0.5, sup.z, cw3, ch3, cd3, 0, yaw3, 0);
       }
 
-      // Dockyard oil drums beside ~55% of clusters (strictly outside crates & clear of trucks)
+      // Dockyard oil drums beside ~55% of clusters (strictly outside crates & clear of trucks, doors & fire escapes!)
       if (rng() < 0.55) {
         const drumDir = jx > 0 ? -1 : 1;
         const isDrumSpotClear = (dx: number, dz: number): boolean =>
           Math.abs(dx) <= 19.8 &&
-          Math.abs(dz) <= 4.8 &&
+          Math.abs(dz) <= 4.5 &&
           !overlapsDrivingBay(dx, dz, 0.85, 0.85) &&
+          !overlapsAlleyClearZone(dx, dz, 0.55, 0.55) &&
           !isNearMonoLeg(dx, dz, 2.0, 2.0) &&
           (!hasAlleyArtifact || Math.hypot(dx - alleyArtX, dz) > 2.4) &&
           baseCrates.every((c) => Math.hypot(dx - c.x, dz - c.z) >= 1.1) &&
@@ -1537,6 +1883,49 @@ export function createStorefrontGenerator(
       new THREE.Vector3(cx + extX, maxY, cz + extZ)
     );
 
+    const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
+    const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...interiorOccs];
+    const shopInteriorLights: ConeLightData[] = [];
+    for (let li = 0; li < interiorLightSpecs.length; li++) {
+      const ls = interiorLightSpecs[li];
+      const [ox, oz] = localToWorldXZ(ls.x, ls.z, cx, cz, rotSteps);
+      const oy = ls.y;
+      const dir = localDirToWorld(ls.dx, ls.dy, ls.dz, rotSteps).normalize();
+      const outerRad = THREE.MathUtils.degToRad(ls.outerDeg);
+      const cone: ConeLightData = {
+        id: `${key}_shop_int_${li}`,
+        origin: new THREE.Vector3(ox, oy, oz),
+        direction: dir,
+        cosInner: Math.cos(THREE.MathUtils.degToRad(ls.innerDeg)),
+        cosOuter: Math.cos(outerRad),
+        sinOuter: Math.sin(outerRad),
+        range: ls.range,
+        color: ls.color,
+        intensity: ls.intensity,
+        isUnderground: false,
+        includeDynamicVehicles: false,
+      };
+      const maxDistSq = (ls.range + 4.5) * (ls.range + 4.5);
+      const filteredPool = lightOccPool.filter((occ) => {
+        const dx = occ.sphereCenter.x - ox;
+        const dy = occ.sphereCenter.y - oy;
+        const dz = occ.sphereCenter.z - oz;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq > maxDistSq + occ.sphereRadius * occ.sphereRadius) return false;
+        if (occ.sphereRadius < 2.2 && dSq < 0.45 * 0.45) return false;
+        return true;
+      });
+      cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+        filteredPool,
+        cone,
+        ls.range + 3.0,
+        -1,
+        -1,
+        0.035
+      );
+      shopInteriorLights.push(cone);
+    }
+
     const shopInterior: HotelInteriorZone = {
       worldX: cx,
       worldZ: cz,
@@ -1545,11 +1934,13 @@ export function createStorefrontGenerator(
       maxX: 22.0,
       minZ: -19.5,
       maxZ: 19.5,
-      ceilY: 4.0,
+      ceilY: 10.5,
       floors: shopFloors,
-      stairs: [],
+      stairs: shopStairs,
       isVisible: false,
       doorOpenAmount: 1,
+      interiorOccluders: interiorOccs,
+      interiorLights: shopInteriorLights,
     };
 
     return {
