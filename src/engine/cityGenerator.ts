@@ -1315,6 +1315,14 @@ export function createCityGenerator(
   let lastClosedHotelKey: string | null = null;
   const HOTEL_DOOR_CLOSED_EPS = 0.004;
 
+  const hasAnyExtraDoorOpen = (hi: HotelInteriorZone): boolean => {
+    if (!hi.extraDoors) return false;
+    for (let i = 0; i < hi.extraDoors.length; i++) {
+      if (hi.extraDoors[i].openAmount > HOTEL_DOOR_CLOSED_EPS) return true;
+    }
+    return false;
+  };
+
   const isPointInsideInteriorZone = (
     hi: HotelInteriorZone,
     px: number,
@@ -1329,14 +1337,29 @@ export function createCityGenerator(
     const maxY = (hi.ceilY ?? 22.5) + 1.0;
     if (py > maxY) return false;
     const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
-    const minX = (hi.minX ?? -16.8) - 0.2;
-    const maxX = (hi.maxX ?? 16.8) + 0.2;
-    const minZ = (hi.minZ ?? -15.6) - 0.2;
-    const maxZ = hi.isChryslerComplex ? (hi.maxZ ?? 17.25) + 0.15 : 17.25;
+    let minX = (hi.minX ?? -16.8) - 0.2;
+    let maxX = (hi.maxX ?? 16.8) + 0.2;
+    let minZ = (hi.minZ ?? -15.6) - 0.2;
+    let maxZ = hi.isChryslerComplex ? (hi.maxZ ?? 17.25) + 0.15 : 17.25;
+    if (!ignoreOpenAir && hi.isChryslerComplex) {
+      if (hi.chryslerRole === 'center' && py >= 79.8) {
+        minX = -14.05;
+        maxX = 14.05;
+        minZ = -14.05;
+        maxZ = 14.05;
+      } else if (py >= 22.8) {
+        const half = hi.chryslerRole === 'center' ? 15.05 : 12.45;
+        minX = -half;
+        maxX = half;
+        minZ = -half;
+        maxZ = half;
+      }
+    }
     if (lx >= minX && lx <= maxX && lz >= minZ && lz <= maxZ) {
       return true;
     }
-    if (hi.bridgeZones) {
+    // Open-air walkways are ONLY matched when ignoreOpenAir is true (for HUD labels, not interior culling!)
+    if (ignoreOpenAir && hi.bridgeZones) {
       for (let i = 0; i < hi.bridgeZones.length; i++) {
         const b = hi.bridgeZones[i];
         if (
@@ -1522,7 +1545,7 @@ export function createCityGenerator(
       return null;
     }
     const hi = rec.hotelInterior;
-    if (hi.doorOpenAmount > HOTEL_DOOR_CLOSED_EPS) return null;
+    if (hi.doorOpenAmount > HOTEL_DOOR_CLOSED_EPS || hasAnyExtraDoorOpen(hi)) return null;
     if (!isPointInsideInteriorZone(hi, px, py, pz, false)) return null;
     return rec;
   };
@@ -1830,7 +1853,7 @@ export function createCityGenerator(
           } else if (rec.kind === 'chrysler') {
             if (py >= -1.5 && py <= hiMaxY + 2.0 && distSq < 58 * 58) {
               const insideOrObs = isPointInsideInteriorZone(hi, px, py, pz, true);
-              const doorOpen = hi.doorOpenAmount > HOTEL_DOOR_CLOSED_EPS;
+              const doorOpen = hi.doorOpenAmount > HOTEL_DOOR_CLOSED_EPS || hasAnyExtraDoorOpen(hi);
               showInterior = insideOrObs || doorOpen;
             }
           } else if (py >= -1.5 && py <= hiMaxY && distSq < 52 * 52) {
@@ -2075,6 +2098,34 @@ export function createCityGenerator(
 
         if (hi.doorCollider) {
           hi.doorCollider.maxY = hi.doorOpenAmount < 0.48 ? 5.0 : -10;
+        }
+      }
+
+      if (hi.extraDoors && hi.extraDoors.length > 0) {
+        const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
+        for (let d = 0; d < hi.extraDoors.length; d++) {
+          const ed = hi.extraDoors[d];
+          let targetOpen = 0;
+          if (
+            distSq < 46 * 46 &&
+            py >= ed.floorY - 0.5 &&
+            py <= ed.floorY + 5.2 &&
+            Math.hypot(lx - ed.localX, lz - ed.localZ) <= 6.8
+          ) {
+            targetOpen = 1;
+          }
+          if (distSq >= 48 * 48) {
+            ed.openAmount = 0;
+          } else {
+            ed.openAmount = THREE.MathUtils.damp(ed.openAmount, targetOpen, 8.5, delta);
+            if (targetOpen === 0 && ed.openAmount < HOTEL_DOOR_CLOSED_EPS) {
+              ed.openAmount = 0;
+            }
+          }
+          const swingAngle = ed.openAmount * 1.48;
+          ed.leftPivot.rotation.y = swingAngle;
+          ed.rightPivot.rotation.y = -swingAngle;
+          ed.collider.maxY = ed.openAmount < 0.48 ? ed.floorY + 4.2 : -10;
         }
       }
 

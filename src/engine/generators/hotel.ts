@@ -207,17 +207,52 @@ export function evalHotelElevatorState(
   }
   const f0 = floorYs[0];
   const fTop = floorYs[n - 1];
-  const upDur = Math.max(2.2, (fTop - f0) / ELEV_UP_SPEED + 0.9);
+  let maxGap = 0;
+  for (let i = 1; i < n; i++) {
+    const g = Math.abs(floorYs[i] - floorYs[i - 1]);
+    if (g > maxGap) maxGap = g;
+  }
+  const isExpressSkip = maxGap > 6.5;
+  const upSpeed = isExpressSkip ? 8.2 : ELEV_UP_SPEED;
+  const downSpeed = 7.4;
+  const floorDwell = isExpressSkip ? 3.8 : ELEV_FLOOR_DWELL;
+  const upDur = Math.max(2.2, (fTop - f0) / upSpeed + 0.9);
+  const getDownSegDur = (hi: number, lo: number): number => {
+    const dist = Math.abs(floorYs[hi] - floorYs[lo]);
+    if (dist <= 6.5) return ELEV_DOWN_STEP_DUR;
+    return Math.max(ELEV_DOWN_STEP_DUR, dist / downSpeed + 0.9);
+  };
   const intermediateStops = Math.max(0, n - 2);
+  let totalDownTravel = 0;
+  for (let hi = n - 1; hi >= 1; hi--) {
+    totalDownTravel += getDownSegDur(hi, hi - 1);
+  }
   const cycleDur =
     ELEV_LOBBY_DWELL +
     upDur +
-    ELEV_FLOOR_DWELL +
-    (n - 1) * ELEV_DOWN_STEP_DUR +
-    intermediateStops * ELEV_FLOOR_DWELL;
+    floorDwell +
+    totalDownTravel +
+    intermediateStops * floorDwell;
 
   const rawT = (elapsed + phaseOffset) % cycleDur;
   let t = rawT < 0 ? rawT + cycleDur : rawT;
+
+  const evalTrapezoidFrac = (localT: number, dur: number): number => {
+    const accelT = Math.min(0.85, dur * 0.25);
+    if (dur <= 2 * accelT) {
+      return smoothStep(localT / dur);
+    }
+    const cruiseT = dur - 2 * accelT;
+    const effTotal = accelT + cruiseT;
+    if (localT < accelT) {
+      return (0.5 * (localT * localT) / accelT) / effTotal;
+    }
+    if (localT <= accelT + cruiseT) {
+      return (0.5 * accelT + (localT - accelT)) / effTotal;
+    }
+    const rem = dur - localT;
+    return 1 - (0.5 * (rem * rem) / accelT) / effTotal;
+  };
 
   // 1. Lobby stop (floor 0 — arriving from floor 1 downward; clamp minDy to stay strictly above dark shaft bottom plate)
   if (t < ELEV_LOBBY_DWELL) {
@@ -237,23 +272,7 @@ export function evalHotelElevatorState(
 
   // 2. Express ascent straight from Lobby (0) to Top Floor (n - 1)
   if (t < upDur) {
-    // Trapezoidal ease-in / constant cruise / ease-out for realistic express lift feel
-    const accelT = Math.min(0.85, upDur * 0.25);
-    let frac: number;
-    if (upDur <= 2 * accelT) {
-      frac = smoothStep(t / upDur);
-    } else {
-      const cruiseT = upDur - 2 * accelT;
-      const effTotal = accelT + cruiseT;
-      if (t < accelT) {
-        frac = (0.5 * (t * t) / accelT) / effTotal;
-      } else if (t <= accelT + cruiseT) {
-        frac = (0.5 * accelT + (t - accelT)) / effTotal;
-      } else {
-        const rem = upDur - t;
-        frac = 1 - (0.5 * (rem * rem) / accelT) / effTotal;
-      }
-    }
+    const frac = evalTrapezoidFrac(t, upDur);
     const start = evalCabStartShudder(t, 1);
     const baseY = f0 + (fTop - f0) * frac;
     return {
@@ -269,9 +288,9 @@ export function evalHotelElevatorState(
   t -= upDur;
 
   // 3. Top Floor stop (floor n - 1 — arriving from express ascent upward)
-  if (t < ELEV_FLOOR_DWELL) {
+  if (t < floorDwell) {
     const stop = evalCabStopShudder(t, 1);
-    const door = evalElevatorDoorAnim(t, ELEV_FLOOR_DWELL);
+    const door = evalElevatorDoorAnim(t, floorDwell);
     return {
       y: fTop + stop.dy,
       doorOpen: door.open,
@@ -282,13 +301,14 @@ export function evalHotelElevatorState(
       doorShudderZ: door.shudderZ,
     };
   }
-  t -= ELEV_FLOOR_DWELL;
+  t -= floorDwell;
 
-  // 4. Local descent stopping at EVERY floor (n - 2 down to 1), then returning to Lobby (0)
+  // 4. Descent stopping at each served stop (n - 2 down to 1), then returning to Lobby (0)
   for (let hi = n - 1; hi >= 1; hi--) {
     const lo = hi - 1;
-    if (t < ELEV_DOWN_STEP_DUR) {
-      const frac = smoothStep(t / ELEV_DOWN_STEP_DUR);
+    const segDur = getDownSegDur(hi, lo);
+    if (t < segDur) {
+      const frac = isExpressSkip ? evalTrapezoidFrac(t, segDur) : smoothStep(t / segDur);
       const start = evalCabStartShudder(t, -1);
       const baseY = floorYs[hi] + (floorYs[lo] - floorYs[hi]) * frac;
       return {
@@ -301,12 +321,12 @@ export function evalHotelElevatorState(
         doorShudderZ: 0,
       };
     }
-    t -= ELEV_DOWN_STEP_DUR;
+    t -= segDur;
 
     if (lo > 0) {
-      if (t < ELEV_FLOOR_DWELL) {
+      if (t < floorDwell) {
         const stop = evalCabStopShudder(t, -1);
-        const door = evalElevatorDoorAnim(t, ELEV_FLOOR_DWELL);
+        const door = evalElevatorDoorAnim(t, floorDwell);
         return {
           y: floorYs[lo] + stop.dy,
           doorOpen: door.open,
@@ -317,7 +337,7 @@ export function evalHotelElevatorState(
           doorShudderZ: door.shudderZ,
         };
       }
-      t -= ELEV_FLOOR_DWELL;
+      t -= floorDwell;
     }
   }
 

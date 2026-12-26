@@ -49,6 +49,7 @@ export const CHRYSLER_FLOOR_H = 4.4;
 export const CHRYSLER_SKYBRIDGE_FLOOR_IDX = 5; // Floor 6 (y = 23.18 m)
 export const CHRYSLER_CENTER_FLOORS = 36; // Floors 1..35 enclosed offices + Floor 36 Crown Observation Platform
 export const CHRYSLER_ANNEX_FLOORS = 19; // Floors 1..19 enclosed offices
+export const CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX = CHRYSLER_ANNEX_FLOORS - 1; // Floor 19 (index 18, y = 80.38 m)
 export const CHRYSLER_OBS_FLOOR_IDX = CHRYSLER_CENTER_FLOORS - 1; // Floor 36 (index 35)
 
 export function getChryslerFloorY(floorIdx: number): number {
@@ -57,6 +58,7 @@ export function getChryslerFloorY(floorIdx: number): number {
 }
 
 export const CHRYSLER_SKYBRIDGE_Y = getChryslerFloorY(CHRYSLER_SKYBRIDGE_FLOOR_IDX); // 23.18 m
+export const CHRYSLER_UPPER_SKYBRIDGE_Y = getChryslerFloorY(CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX); // 80.38 m
 export const CHRYSLER_OBS_FLOOR_Y = getChryslerFloorY(CHRYSLER_OBS_FLOOR_IDX); // 155.18 m
 export const CHRYSLER_OBS_OPEN_AIR_Y = CHRYSLER_OBS_FLOOR_Y - 0.35; // 154.83 m (render outside world above this Y)
 
@@ -426,30 +428,12 @@ export function createChryslerComplexGenerator(
       })
     )
   );
-  const bridgeGlassMat = regMat(
-    mats.applyDistanceFade(
-      new THREE.MeshStandardMaterial({
-        color: 0x1d2934,
-        roughness: 0.22,
-        metalness: 0.38,
-      })
-    )
-  );
   const officeFloorMat = regMat(
     mats.applyDistanceFade(
       new THREE.MeshStandardMaterial({
         color: 0x7a6856,
         roughness: 0.62,
         metalness: 0.10,
-      })
-    )
-  );
-  const officeWallMat = regMat(
-    mats.applyDistanceFade(
-      new THREE.MeshStandardMaterial({
-        color: 0xb7aa92,
-        roughness: 0.84,
-        metalness: 0.04,
       })
     )
   );
@@ -556,8 +540,29 @@ export function createChryslerComplexGenerator(
   // SHARED GEOMETRIES (ENTRANCE DOORS, ELEVATOR LATTICE, FURNITURE, OCCLUDERS)
   // =========================================================================
   const colOccluder = createClosedPrismOccluderTemplate(0.36, 0.38, 1.0, 8);
-  const spireOccluder = createClosedPrismOccluderTemplate(0.08, 1.85, 22.8, 8);
+  const spireOccluder = createClosedPrismOccluderTemplate(0.08, 1.85, 24.8, 8);
   const annexFinialOccluder = createClosedPrismOccluderTemplate(0.06, 0.95, 8.0, 6);
+  const crownTierSpecs = [
+    { rBot: 12.6, rTop: 10.7, h: 6.2, numTri: 7 },
+    { rBot: 10.6, rTop: 8.8, h: 6.4, numTri: 7 },
+    { rBot: 8.7, rTop: 7.0, h: 6.6, numTri: 5 },
+    { rBot: 6.9, rTop: 5.3, h: 6.8, numTri: 5 },
+    { rBot: 5.2, rTop: 3.7, h: 6.6, numTri: 3 },
+    { rBot: 3.6, rTop: 2.3, h: 6.4, numTri: 3 },
+    { rBot: 2.25, rTop: 1.35, h: 4.9, numTri: 1 },
+  ] as const;
+  const crownTierOccluders = crownTierSpecs.map((tier) =>
+    createClosedPrismOccluderTemplate(tier.rTop, tier.rBot, tier.h, 12)
+  );
+
+  // Shared bridge portal double-door geos (4.4m wide × 4.16m tall opening, seals interior until approached)
+  const brDoorTransomFrameGeo = regGeo(new THREE.BoxGeometry(4.46, 0.88, 0.20));
+  const brDoorTransomGlassGeo = regGeo(new THREE.BoxGeometry(4.18, 0.62, 0.08));
+  const brDoorLeafBrassGeo = regGeo(new THREE.BoxGeometry(2.20, 3.24, 0.11));
+  const brDoorLeafFrameGeo = regGeo(new THREE.BoxGeometry(2.06, 3.10, 0.13));
+  const brDoorLeafGlassGeo = regGeo(new THREE.BoxGeometry(1.54, 2.08, 0.15));
+  const brDoorLeafKickGeo = regGeo(new THREE.BoxGeometry(2.02, 0.78, 0.15));
+  const brDoorHandleGeo = regGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.92, 6));
 
   // Entrance door shared geos (exact dimensions matching shadowVolumes.ts hotelDoors occluder!)
   const entSillGeo = regGeo(new THREE.BoxGeometry(6.0, 0.04, 0.7));
@@ -933,6 +938,54 @@ export function createChryslerComplexGenerator(
     };
   }
 
+  // Automatic Art Deco frosted-glass & brass double portal doors at Floor 6 & Floor 19 open-air walkway entries.
+  // Oriented with local +Z facing outward onto the open walkway so positive/negative Y rotation swings leaves cleanly inward.
+  function buildBridgePortalDoors(
+    localShellGroup: THREE.Group,
+    localX: number,
+    floorY: number,
+    localZ: number,
+    rotY: number
+  ): { leftPivot: THREE.Group; rightPivot: THREE.Group } {
+    const frameGroup = new THREE.Group();
+    frameGroup.position.set(localX, floorY, localZ);
+    frameGroup.rotation.y = rotY;
+
+    const transomFrame = new THREE.Mesh(brDoorTransomFrameGeo, mats.agedBrass);
+    transomFrame.position.set(0, 3.72, 0);
+    const transomGlass = new THREE.Mesh(brDoorTransomGlassGeo, mats.hotelDoorFrostedGlass);
+    transomGlass.position.set(0, 3.72, 0);
+    frameGroup.add(transomFrame, transomGlass);
+
+    const makeLeaf = (dir: 1 | -1): THREE.Group => {
+      const pivot = new THREE.Group();
+      pivot.position.set(-dir * 2.2, 0, 0);
+      const cxLeaf = dir * 1.1;
+
+      const brass = new THREE.Mesh(brDoorLeafBrassGeo, mats.agedBrass);
+      brass.position.set(cxLeaf, 1.64, 0);
+      const frame = new THREE.Mesh(brDoorLeafFrameGeo, darkIronMat);
+      frame.position.set(cxLeaf, 1.64, 0);
+      const glass = new THREE.Mesh(brDoorLeafGlassGeo, mats.hotelDoorFrostedGlass);
+      glass.position.set(cxLeaf, 1.98, 0);
+      const kick = new THREE.Mesh(brDoorLeafKickGeo, stainlessMat);
+      kick.position.set(cxLeaf, 0.44, 0);
+      const handleF = new THREE.Mesh(brDoorHandleGeo, mats.agedBrass);
+      handleF.position.set(dir * 1.88, 1.38, 0.14);
+      const handleB = new THREE.Mesh(brDoorHandleGeo, mats.agedBrass);
+      handleB.position.set(dir * 1.88, 1.38, -0.14);
+
+      pivot.add(brass, frame, glass, kick, handleF, handleB);
+      frameGroup.add(pivot);
+      return pivot;
+    };
+
+    const leftPivot = makeLeaf(1);
+    const rightPivot = makeLeaf(-1);
+    localShellGroup.add(frameGroup);
+    return { leftPivot, rightPivot };
+  }
+
   // Helper: adds a random decorative pipe network weaving vertically from floor to floor
   function buildFloorToFloorPipes(
     pipeGroup: THREE.Group,
@@ -944,7 +997,6 @@ export function createChryslerComplexGenerator(
     floorYs: number[],
     enclosedTopY: number,
     getHalfExtentForFloor: (k: number) => number,
-    bridgeDirs: CardinalDir[],
     pipeRng: () => number
   ) {
     const pushCyl = (
@@ -1001,7 +1053,7 @@ export function createChryslerComplexGenerator(
     const upperHalf = getHalfExtentForFloor(maxPipeFloor - 1);
 
     // Safe riser anchor slots hugging perimeter corners, bays, and core corners (strictly clear of stairs,
-    // elevator doors, South ground entrance x ∈ [-3.2,+3.2], and Floor 6 skybridge portals ±2.8).
+    // elevator doors, South ground entrance x ∈ [-3.2,+3.2], and Floor 6/19 skywalk portals ±2.8).
     const baseSlots: Array<{ x: number; z: number; freeStanding?: boolean }> = [
       { x: -(upperHalf - 0.65), z: -(upperHalf - 0.65) },
       { x: upperHalf - 0.65, z: -(upperHalf - 0.65) },
@@ -1099,7 +1151,7 @@ export function createChryslerComplexGenerator(
           // Avoid jogging right into the central elevator/stairwell opening
           const entersCore =
             Math.abs(nextX) < 4.65 && nextZ > -5.15 && nextZ < 2.45;
-          // Avoid blocking Floor 6 skybridge portals or South ground entrance
+          // Avoid blocking Floor 6/19 skywalk portals or South ground entrance
           const blocksPortal =
             (Math.abs(nextX) < 2.95 && Math.abs(nextZ) > floorLim - 1.2) ||
             (Math.abs(nextZ) < 2.95 && Math.abs(nextX) > floorLim - 1.2);
@@ -1130,28 +1182,6 @@ export function createChryslerComplexGenerator(
         if (stubH > 0.04) {
           pushCyl(radius, stubH, curX, ceilRunY + stubH * 0.5, curZ, mat);
           pushFlange(radius, curX, yTop - 0.10, curZ);
-        }
-      }
-    }
-
-    // Overhead decorative steam & pneumatic header pipes running through every Floor 6 skybridge!
-    const bridgeCeilPipeY = CHRYSLER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H - 0.34;
-    for (let d = 0; d < bridgeDirs.length; d++) {
-      const dir = bridgeDirs[d];
-      const startDist = getHalfExtentForFloor(CHRYSLER_SKYBRIDGE_FLOOR_IDX);
-      const spanLen = 35.0 - startDist;
-      const midDist = startDist + spanLen * 0.5;
-      for (const sideSign of [-1, 1]) {
-        const pMat = pipeMaterials[(d + (sideSign > 0 ? 1 : 0)) % pipeMaterials.length];
-        const latOff = sideSign * (BRIDGE_HALF_INNER_W - 0.32);
-        if (dir === 'north' || dir === 'south') {
-          const sz = dir === 'north' ? -midDist : midDist;
-          pushCyl(0.11, spanLen, latOff, bridgeCeilPipeY, sz, pMat, Math.PI / 2, 0);
-          pushCyl(0.07, spanLen, latOff * 0.82, bridgeCeilPipeY + 0.14, sz, pipeMaterials[1], Math.PI / 2, 0);
-        } else {
-          const sx = dir === 'west' ? -midDist : midDist;
-          pushCyl(0.11, spanLen, sx, bridgeCeilPipeY, latOff, pMat, 0, Math.PI / 2);
-          pushCyl(0.07, spanLen, sx, bridgeCeilPipeY + 0.14, latOff * 0.82, pipeMaterials[1], 0, Math.PI / 2);
         }
       }
     }
@@ -1389,11 +1419,11 @@ export function createChryslerComplexGenerator(
     addShellBox(setbackW1 + 0.4, 0.34, midHalf * 2, -(midHalf + setbackW1 * 0.5), podiumTopY - 0.17, 0, verticalGraniteMat);
     addShellBox(setbackW1 + 0.4, 0.34, midHalf * 2, midHalf + setbackW1 * 0.5, podiumTopY - 0.17, 0, verticalGraniteMat);
 
-    // Tier 2: Floor 6 (Skybridge level, y = 23.18..27.58 m) with open brass portals to bridges!
+    // Tier 2: Floor 6 (Lower Skywalk level, y = 23.18..27.58 m) with open brass portals to bridges!
     buildPerimeterBand(midHalf, floorYs[5], floorYs[6], verticalGraniteMat, false, bridgeDirs);
 
-    // Tier 3: Floors 7..18 (Center, up to 80.38 m) or Floors 7..19 (Annex, up to 85.18 m)
-    const tier2TopY = isCenter ? floorYs[18] : enclosedTopY;
+    // Tier 3: Floors 7..18 (y = 27.58..80.38 m) on both Center & Annexes
+    const tier2TopY = floorYs[CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX]; // 80.38 m
     buildPerimeterBand(midHalf, floorYs[6], tier2TopY, verticalGraniteMat, false, []);
 
     if (isCenter) {
@@ -1404,8 +1434,11 @@ export function createChryslerComplexGenerator(
       addShellBox(setbackW2 + 0.4, 0.34, upperHalf * 2, -(upperHalf + setbackW2 * 0.5), tier2TopY - 0.17, 0, verticalGraniteMat);
       addShellBox(setbackW2 + 0.4, 0.34, upperHalf * 2, upperHalf + setbackW2 * 0.5, tier2TopY - 0.17, 0, verticalGraniteMat);
 
-      // Tier 4: Upper Shaft Floors 19..35 (y = 80.38..155.18 m)
-      buildPerimeterBand(upperHalf, tier2TopY, enclosedTopY, verticalGraniteMat, false, []);
+      // Floor 19 (Upper Open-Air Skywalk level, y = 80.38..84.78 m) with portals to all 4 outer towers' top floors!
+      buildPerimeterBand(upperHalf, floorYs[18], floorYs[19], verticalGraniteMat, false, bridgeDirs);
+
+      // Tier 4: Upper Shaft Floors 20..35 (y = 84.78..155.18 m)
+      buildPerimeterBand(upperHalf, floorYs[19], enclosedTopY, verticalGraniteMat, false, []);
 
       // Ceiling slab capping Floor 35 (underside of Observation Platform, leaving ONLY central elevator+stair opening)
       const obsUnderY = enclosedTopY - 0.14;
@@ -1417,6 +1450,8 @@ export function createChryslerComplexGenerator(
       // Cap unused right stairwell bay on Floor 35 ceiling (Flight 34 arrives in left bay only)
       addShellBox(2.5, 0.24, 7.3, 3.2, obsUnderY, -1.4, verticalGraniteMat);
     } else {
+      // Annex Floor 19 (Top Floor Open-Air Walkway level, y = 80.38..85.18 m) with portal to upper skywalk!
+      buildPerimeterBand(midHalf, tier2TopY, enclosedTopY, verticalGraniteMat, false, bridgeDirs);
       // Solid roof slab capping Annex top floor (y = 85.18 m)
       addShellBox(midHalf * 2, 0.36, midHalf * 2, 0, enclosedTopY - 0.18, 0, verticalGraniteMat);
     }
@@ -1441,16 +1476,17 @@ export function createChryslerComplexGenerator(
 
     // Watertight exterior shadow occluders for the main tower massing
     pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, podiumTopY * 0.5, 0, podiumHalf * 2, podiumTopY, podiumHalf * 2);
+    const midCasterTopY = isCenter ? tier2TopY : enclosedTopY;
     pushStaticBoxCaster(
       staticCasters,
       cx,
       cz,
       0,
       0,
-      podiumTopY + (tier2TopY - podiumTopY) * 0.5,
+      podiumTopY + (midCasterTopY - podiumTopY) * 0.5,
       0,
       midHalf * 2,
-      tier2TopY - podiumTopY,
+      midCasterTopY - podiumTopY,
       midHalf * 2
     );
     if (isCenter) {
@@ -1494,7 +1530,7 @@ export function createChryslerComplexGenerator(
     };
 
     addArtDecoFacadeTrim(podiumHalf, 0.0, podiumTopY, true);
-    addArtDecoFacadeTrim(midHalf, podiumTopY, tier2TopY, false);
+    addArtDecoFacadeTrim(midHalf, podiumTopY, midCasterTopY, false);
     if (isCenter) {
       addArtDecoFacadeTrim(upperHalf, tier2TopY, enclosedTopY, false);
     }
@@ -1511,8 +1547,8 @@ export function createChryslerComplexGenerator(
       }
     }
 
-    // Exterior window grids (lit & dark office windows on all 4 facades; skip skybridge bays at Floor 6)
-    const addTierWindows = (half: number, yBot: number, yTop: number, skipBridgeRow: boolean) => {
+    // Exterior window grids (lit & dark office windows on all 4 facades; skip Floor 6 & Floor 19 walkway portal rows)
+    const addTierWindows = (half: number, yBot: number, yTop: number, skipBridgeRows: boolean) => {
       const h = yTop - yBot;
       addWindowsGrid(
         windowBatch,
@@ -1524,15 +1560,17 @@ export function createChryslerComplexGenerator(
         false,
         0,
         0,
-        skipBridgeRow
-          ? (_px, py, _pz) => py >= CHRYSLER_SKYBRIDGE_Y - 0.5 && py <= CHRYSLER_SKYBRIDGE_Y + 4.4
+        skipBridgeRows
+          ? (_px, py, _pz) =>
+              (py >= CHRYSLER_SKYBRIDGE_Y - 0.5 && py <= CHRYSLER_SKYBRIDGE_Y + 4.4) ||
+              (py >= CHRYSLER_UPPER_SKYBRIDGE_Y - 0.5 && py <= CHRYSLER_UPPER_SKYBRIDGE_Y + 4.8)
           : undefined
       );
     };
     addTierWindows(podiumHalf + 0.14, floorYs[1] + 0.2, podiumTopY - 0.4, false);
-    addTierWindows(midHalf + 0.14, podiumTopY + 0.2, tier2TopY - 0.4, true);
+    addTierWindows(midHalf + 0.14, podiumTopY + 0.2, midCasterTopY - 0.4, true);
     if (isCenter) {
-      addTierWindows(upperHalf + 0.14, tier2TopY + 0.2, enclosedTopY - 0.4, false);
+      addTierWindows(upperHalf + 0.14, tier2TopY + 0.2, enclosedTopY - 0.4, true);
     }
 
     // Grand Art Deco South Entrance Portal, Brass Sunburst Canopy & Illuminated Marquee
@@ -1678,116 +1716,202 @@ export function createChryslerComplexGenerator(
       }
 
       // =====================================================================
-      // ICONIC 7-TIER TERRACED CHRYSLER SUNBURST STAINLESS-STEEL CROWN + SPIRE
+      // ROUNDED, DETAILED 7-TIER CHRYSLER SUNBURST STAINLESS-STEEL CROWN + SPIRE
       // =====================================================================
-      const crownBaseY = obsArchTopY; // 73.58 m
-      const crownTiers: Array<{ half: number; h: number; numTri: number }> = [
-        { half: 12.2, h: 6.2, numTri: 7 },
-        { half: 10.2, h: 6.4, numTri: 7 },
-        { half: 8.3, h: 6.6, numTri: 5 },
-        { half: 6.5, h: 6.8, numTri: 5 },
-        { half: 4.9, h: 6.6, numTri: 3 },
-        { half: 3.4, h: 6.4, numTri: 3 },
-        { half: 2.1, h: 4.8, numTri: 1 },
-      ];
+      const crownBaseY = obsArchTopY; // 161.58 m
       let curCrownY = crownBaseY;
-      for (let t = 0; t < crownTiers.length; t++) {
-        const tier = crownTiers[t];
-        const w = tier.half * 2;
-        const midY = curCrownY + tier.h * 0.5;
+      const pushCrownCyl = (
+        rt: number,
+        rb: number,
+        h: number,
+        seg: number,
+        py: number,
+        mat: THREE.Material,
+        rotY = 0
+      ) => {
+        const g = new THREE.CylinderGeometry(rt, rb, h, seg);
+        extTmpGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(0, py, 0);
+        m.rotation.y = rotY;
+        extTmp.add(m);
+      };
 
-        // Tapered stainless-steel vaulted tier body (stepped arch silhouette!)
-        addExtBox(w, tier.h * 0.68, w, 0, curCrownY + tier.h * 0.34, 0, stainlessMat, 16);
-        addExtBox(w * 0.88, tier.h * 0.36, w * 0.88, 0, curCrownY + tier.h * 0.82, 0, stainlessMat, 16);
+      // Rounded base transition collar seating the circular sunburst dome cleanly onto the observation piers
+      pushCrownCyl(12.95, 13.55, 1.35, 24, crownBaseY + 0.45, brushedSteelMat);
+      pushCrownCyl(13.15, 13.15, 0.28, 24, crownBaseY + 1.15, mats.agedBrass);
 
-        // Stepped sunburst stainless arch collar trim on all 4 sides
-        addExtBox(w + 0.42, 0.28, w + 0.42, 0, curCrownY + 0.18, 0, brushedSteelMat);
-        addExtBox(w * 0.94, 0.26, w * 0.94, 0, curCrownY + tier.h * 0.68, 0, brushedSteelMat);
+      for (let t = 0; t < crownTierSpecs.length; t++) {
+        const tier = crownTierSpecs[t];
+        const rBot = tier.rBot;
+        const rTop = tier.rTop;
+        const h = tier.h;
+        const midY = curCrownY + h * 0.5;
 
-        // Radiating Art Deco Triangular Illuminated Crown Windows on all 4 faces!
+        // Smoothly rounded curved dome tier shell (3 parabolic-curved 24-sided stainless-steel sub-rings!)
+        const subRings = 3;
+        for (let sr = 0; sr < subRings; sr++) {
+          const u0 = sr / subRings;
+          const u1 = (sr + 1) / subRings;
+          // Parabolic outward dome bulge so every tier curves gracefully inward with zero boxy corners
+          const r0 = rBot + (rTop - rBot) * Math.pow(u0, 1.45);
+          const r1 = rBot + (rTop - rBot) * Math.pow(u1, 1.45);
+          const sh = h / subRings + 0.04;
+          const sy = curCrownY + (u0 + u1) * 0.5 * h;
+          pushCrownCyl(r1, r0, sh, 24, sy, stainlessMat);
+        }
+
+        // Scalloped stainless-steel base & upper terraced arch collar beading
+        pushCrownCyl(rBot + 0.24, rBot + 0.34, 0.34, 24, curCrownY + 0.17, brushedSteelMat);
+        pushCrownCyl(rBot + 0.36, rBot + 0.36, 0.14, 24, curCrownY + 0.36, stainlessMat);
+        const rMid = rBot + (rTop - rBot) * 0.62;
+        pushCrownCyl(rMid + 0.16, rMid + 0.22, 0.22, 24, curCrownY + h * 0.68, brushedSteelMat);
+
+        // 4 Diagonal stepped Art Deco corner spine ribs tapering smoothly along the rounded dome (45°, 135°, 225°, 315°)
+        for (let c = 0; c < 4; c++) {
+          const ang = Math.PI * 0.25 + c * (Math.PI * 0.5);
+          const rSpine = (rBot + rTop) * 0.5 + 0.12;
+          const sx = Math.sin(ang) * rSpine;
+          const sz = Math.cos(ang) * rSpine;
+          const slopePitch = Math.atan2(rBot - rTop, h);
+          const ribLen = Math.hypot(rBot - rTop, h);
+          const gRib = new THREE.BoxGeometry(0.42, ribLen * 0.96, 0.52);
+          extTmpGeos.push(gRib);
+          const mRib = new THREE.Mesh(gRib, brushedSteelMat);
+          mRib.position.set(sx, midY, sz);
+          mRib.rotation.order = 'YXZ';
+          mRib.rotation.y = ang;
+          mRib.rotation.x = -slopePitch;
+          extTmp.add(mRib);
+        }
+
+        // Sweeping curved sunburst arches, radiating triangular Art Deco windows & stainless rays on all 4 quadrants!
         const nTri = tier.numTri;
-        const triH = Math.min(2.6, tier.h * 0.46);
-        const triBaseW = Math.min(1.85, (w * 0.72) / Math.max(1, nTri));
-        const faceOff = tier.half + 0.08;
-        for (let i = 0; i < nTri; i++) {
-          const frac = nTri === 1 ? 0 : (i / (nTri - 1)) * 2 - 1; // -1..+1 across arch
-          const arcRise = (1 - frac * frac) * (tier.h * 0.26);
-          const latPos = frac * (tier.half * 0.68);
-          const winY = curCrownY + tier.h * 0.32 + arcRise;
-          const tilt = -frac * 0.36;
+        const triH = Math.min(2.5, h * 0.44);
+        const arcSpan = 0.34 * Math.PI; // ~61° sweeping sunburst arc per quadrant
+        const triW = Math.min(1.65, ((rBot * arcSpan) / Math.max(1, nTri)) * 0.72);
+        const slopePitch = Math.atan2(rBot - rTop, h);
 
-          // Build unmistakable diamond/triangular sunburst window pane (rotated glowing prism)
-          // North & South faces
-          for (const sz of [-1, 1]) {
-            addExtBox(
-              triBaseW * 0.68,
-              triH * 0.72,
-              0.16,
-              latPos,
-              winY,
-              sz * faceOff,
-              crownGlowMat,
-              8,
-              0,
-              0,
-              tilt + Math.PI * 0.25
-            );
-            addExtBox(
-              triBaseW * 0.82,
-              0.14,
-              0.24,
-              latPos,
-              winY - triH * 0.34,
-              sz * (faceOff + 0.03),
-              darkIronMat,
-              8,
-              0,
-              0,
-              tilt
-            );
+        for (let q = 0; q < 4; q++) {
+          const qCenterAng = q * (Math.PI * 0.5);
+
+          // Curved scalloped stainless-steel sunburst arch rim framing each quadrant's window arc
+          const archSegs = 7;
+          for (let a = 0; a < archSegs; a++) {
+            const frac = (a / (archSegs - 1)) * 2 - 1;
+            const ang = qCenterAng + frac * (arcSpan * 0.56);
+            const archYFrac = 0.24 + (1 - frac * frac) * 0.58;
+            const rAtY = rBot + (rTop - rBot) * Math.pow(archYFrac, 1.45) + 0.24;
+            const px = Math.sin(ang) * rAtY;
+            const pz = Math.cos(ang) * rAtY;
+            const py = curCrownY + archYFrac * h;
+            const archTilt = -frac * 0.52;
+
+            const segW = (rAtY * arcSpan * 1.18) / archSegs;
+            const gArch = new THREE.BoxGeometry(segW + 0.14, 0.28, 0.36);
+            extTmpGeos.push(gArch);
+            const mArch = new THREE.Mesh(gArch, stainlessMat);
+            mArch.position.set(px, py, pz);
+            mArch.rotation.order = 'YXZ';
+            mArch.rotation.y = ang;
+            mArch.rotation.x = -slopePitch;
+            mArch.rotation.z = archTilt;
+            extTmp.add(mArch);
           }
-          // East & West faces
-          for (const sx of [-1, 1]) {
-            addExtBox(
-              0.16,
-              triH * 0.72,
-              triBaseW * 0.68,
-              sx * faceOff,
-              winY,
-              latPos,
-              crownGlowMat,
-              8,
-              tilt + Math.PI * 0.25,
-              0,
-              0
-            );
-            addExtBox(
-              0.24,
-              0.14,
-              triBaseW * 0.82,
-              sx * (faceOff + 0.03),
-              winY - triH * 0.34,
-              latPos,
-              darkIronMat,
-              8,
-              tilt,
-              0,
-              0
-            );
+
+          // Radiating triangular Art Deco illuminated windows + recessed iron frames + stainless chevron hoods + sunburst rays
+          for (let i = 0; i < nTri; i++) {
+            const frac = nTri === 1 ? 0 : (i / (nTri - 1)) * 2 - 1;
+            const ang = qCenterAng + frac * (arcSpan * 0.44);
+            const yFrac = 0.28 + (1 - frac * frac) * 0.28;
+            const rSurf = rBot + (rTop - rBot) * Math.pow(yFrac, 1.45);
+            const winY = curCrownY + yFrac * h;
+            const tilt = -frac * 0.34;
+
+            const placeOnCurve = (
+              bw: number,
+              bh: number,
+              bd: number,
+              rExtra: number,
+              dy: number,
+              zRoll: number,
+              mat: THREE.Material
+            ) => {
+              const r = rSurf + rExtra;
+              const g = new THREE.BoxGeometry(bw, bh, bd);
+              extTmpGeos.push(g);
+              const m = new THREE.Mesh(g, mat);
+              m.position.set(Math.sin(ang) * r, winY + dy, Math.cos(ang) * r);
+              m.rotation.order = 'YXZ';
+              m.rotation.y = ang;
+              m.rotation.x = -slopePitch;
+              m.rotation.z = zRoll;
+              extTmp.add(m);
+            };
+
+            // Recessed dark-iron triangular frame
+            placeOnCurve(triW * 0.86, triH * 0.86, 0.20, 0.06, 0, tilt + Math.PI * 0.25, darkIronMat);
+            // Warm glowing Art Deco sunburst glass pane
+            placeOnCurve(triW * 0.64, triH * 0.64, 0.22, 0.11, 0, tilt + Math.PI * 0.25, crownGlowMat);
+            // Dark iron horizontal sill trim across triangle base
+            placeOnCurve(triW * 0.96, 0.16, 0.28, 0.14, -triH * 0.34, tilt, darkIronMat);
+            // Gleaming stainless-steel chevron hood eyebrow above apex
+            placeOnCurve(triW * 0.56, 0.14, 0.26, 0.18, triH * 0.34, tilt + 0.55, stainlessMat);
+            placeOnCurve(triW * 0.56, 0.14, 0.26, 0.18, triH * 0.34, tilt - 0.55, stainlessMat);
+
+            // Radiating sunburst stainless steel ray fin between windows
+            if (i < nTri - 1) {
+              const midFrac = ((i + 0.5) / (nTri - 1)) * 2 - 1;
+              const rayAng = qCenterAng + midFrac * (arcSpan * 0.44);
+              const rRay = (rBot + rTop) * 0.5 + 0.14;
+              const gRay = new THREE.BoxGeometry(0.14, h * 0.72, 0.26);
+              extTmpGeos.push(gRay);
+              const mRay = new THREE.Mesh(gRay, brushedSteelMat);
+              mRay.position.set(Math.sin(rayAng) * rRay, midY, Math.cos(rayAng) * rRay);
+              mRay.rotation.order = 'YXZ';
+              mRay.rotation.y = rayAng;
+              mRay.rotation.x = -slopePitch;
+              mRay.rotation.z = -midFrac * 0.22;
+              extTmp.add(mRay);
+            }
           }
         }
 
-        // Watertight crown tier occluder for crisp Art Deco stepped shadow!
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, midY, 0, w, tier.h, w);
-        curCrownY += tier.h;
+        // Watertight 12-sided rounded crown tier shadow occluder
+        pushStaticPrismCaster(staticCasters, crownTierOccluders[t], cx, cz, 0, 0, midY, 0);
+        curCrownY += h;
       }
 
-      // Soaring Stainless-Steel Chrysler Needle Spire (curCrownY ~117.4 -> ~140.2 m!)
-      const spireH = 22.8;
-      addExtCyl(0.08, 1.85, spireH, 8, 0, curCrownY + spireH * 0.5, 0, stainlessMat);
-      addExtCyl(1.45, 1.65, 0.55, 8, 0, curCrownY + 4.0, 0, mats.agedBrass);
-      addExtCyl(0.95, 1.12, 0.45, 8, 0, curCrownY + 9.5, 0, mats.agedBrass);
-      addExtCyl(0.45, 0.58, 0.4, 8, 0, curCrownY + 15.5, 0, crownGlowMat);
+      // Detailed Multi-Stage Art Deco Fluted Lantern + 4-Fin Needle Spire (curCrownY ~205.5 -> ~230.3 m!)
+      const spireH = 24.8;
+      // Fluted Art Deco lantern drum at apex with glowing vertical light slits
+      pushCrownCyl(1.48, 1.85, 3.6, 16, curCrownY + 1.8, brushedSteelMat);
+      for (let s = 0; s < 8; s++) {
+        const ang = (s / 8) * Math.PI * 2;
+        const gSlit = new THREE.BoxGeometry(0.18, 2.5, 0.22);
+        extTmpGeos.push(gSlit);
+        const mSlit = new THREE.Mesh(gSlit, crownGlowMat);
+        mSlit.position.set(Math.sin(ang) * 1.66, curCrownY + 1.85, Math.cos(ang) * 1.66);
+        mSlit.rotation.y = ang;
+        extTmp.add(mSlit);
+      }
+      // Tapering 12-sided polished stainless-steel needle spire
+      pushCrownCyl(0.06, 1.48, spireH - 3.2, 12, curCrownY + 3.2 + (spireH - 3.2) * 0.5, stainlessMat);
+      // 4 Sweeping Art Deco vertical speed-line fins gripping the lower spire
+      for (let f = 0; f < 4; f++) {
+        const ang = f * (Math.PI * 0.5);
+        const gFin = new THREE.BoxGeometry(0.24, 9.6, 1.45);
+        extTmpGeos.push(gFin);
+        const mFin = new THREE.Mesh(gFin, stainlessMat);
+        mFin.position.set(Math.sin(ang) * 1.15, curCrownY + 7.2, Math.cos(ang) * 1.15);
+        mFin.rotation.y = ang;
+        extTmp.add(mFin);
+      }
+      // Stepped brass & glowing Art Deco spire collar rings
+      pushCrownCyl(1.42, 1.58, 0.45, 16, curCrownY + 3.7, mats.agedBrass);
+      pushCrownCyl(1.05, 1.18, 0.42, 16, curCrownY + 9.2, mats.agedBrass);
+      pushCrownCyl(0.68, 0.80, 0.38, 12, curCrownY + 14.4, brushedSteelMat);
+      pushCrownCyl(0.36, 0.46, 0.42, 12, curCrownY + 19.2, crownGlowMat);
       pushStaticPrismCaster(
         staticCasters,
         spireOccluder,
@@ -1800,7 +1924,7 @@ export function createChryslerComplexGenerator(
       );
     } else {
       // Complementary Art Deco Stepped Crown + Slender Metallic Finial on the 4 smaller NESW Skyscrapers
-      const crownBaseY = enclosedTopY; // 41.18 m
+      const crownBaseY = enclosedTopY; // 85.18 m
       const extraH = ROLE_CROWN_EXTRA_H[role];
       const annexTiers = [
         { half: 10.2, h: 4.2 + extraH * 0.35 },
@@ -1828,7 +1952,8 @@ export function createChryslerComplexGenerator(
     }
 
     // -----------------------------------------------------------------------
-    // 4. ELEVATED ART DECO SKYBRIDGES AT FLOOR 6 (SPLIT CLEANLY AT ±35 m SEAM)
+    // 4. OPEN-AIR ART DECO WALKWAYS AT FLOOR 6 (23.18 m) & TOP FLOOR 19 (80.38 m)
+    //    (100% open to the outside sky/views, with automatic frosted-glass portal doors!)
     // -----------------------------------------------------------------------
     const floors: HotelFloorSlab[] = [];
     const stairs: HotelStairFlight[] = [];
@@ -1840,10 +1965,7 @@ export function createChryslerComplexGenerator(
       minY: number;
       maxY: number;
     }> = [];
-
-    const bridgeFloorY = CHRYSLER_SKYBRIDGE_Y; // 23.18 m
-    const bridgeCeilY = bridgeFloorY + BRIDGE_CEIL_CLEAR_H; // 27.34 m
-    const bridgeStartWall = midHalf; // 15.0 (center) or 12.4 (annex)
+    const extraDoors: NonNullable<HotelInteriorZone['extraDoors']> = [];
 
     const interiorTmp = new THREE.Group();
     const interiorTmpGeos: THREE.BufferGeometry[] = [];
@@ -1864,189 +1986,255 @@ export function createChryslerComplexGenerator(
       interiorTmp.add(m);
     };
 
-    for (let d = 0; d < bridgeDirs.length; d++) {
-      const dir = bridgeDirs[d];
-      const isNS = dir === 'north' || dir === 'south';
-      const sign = dir === 'south' || dir === 'east' ? 1 : -1;
-      const innerStart = bridgeStartWall - 0.55; // connects flush to interior floor slab
-      const outerEnd = 35.0; // exact block boundary seam!
-      const totalLen = outerEnd - innerStart;
-      const midAlong = sign * (innerStart + totalLen * 0.5);
-      const extSpanLen = outerEnd - bridgeStartWall;
-      const extMidAlong = sign * (bridgeStartWall + extSpanLen * 0.5);
+    const walkwayLevels: Array<{ floorIdx: number; floorY: number; startWall: number; isUpper: boolean }> = [
+      {
+        floorIdx: CHRYSLER_SKYBRIDGE_FLOOR_IDX,
+        floorY: CHRYSLER_SKYBRIDGE_Y,
+        startWall: midHalf,
+        isUpper: false,
+      },
+      {
+        floorIdx: CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX,
+        floorY: CHRYSLER_UPPER_SKYBRIDGE_Y,
+        startWall: isCenter ? upperHalf : midHalf,
+        isUpper: true,
+      },
+    ];
 
-      const bridgeH = BRIDGE_CEIL_CLEAR_H;
-      const wallMidY = bridgeFloorY + bridgeH * 0.5;
-      const sideWallThick = 0.36;
-      const sideWallOff = BRIDGE_HALF_INNER_W + sideWallThick * 0.5; // 2.38 m
+    for (let lvl = 0; lvl < walkwayLevels.length; lvl++) {
+      const wSpec = walkwayLevels[lvl];
+      const bridgeFloorY = wSpec.floorY;
+      const bridgeStartWall = wSpec.startWall;
+      const railH = 1.18;
+      const archTopY = bridgeFloorY + BRIDGE_CEIL_CLEAR_H;
 
-      if (isNS) {
-        // Enclosed bridge shell (hotelShellGroup)
-        addShellBox(BRIDGE_HALF_OUTER_W * 2, BRIDGE_FLOOR_THICK, totalLen, 0, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, midAlong, mats.lobbyMarble, 16);
-        addShellBox(BRIDGE_HALF_OUTER_W * 2, 0.32, totalLen, 0, bridgeCeilY + 0.16, midAlong, officeWallMat, 16);
-        addShellBox(sideWallThick, bridgeH, totalLen, -sideWallOff, wallMidY, midAlong, bridgeGlassMat, 16);
-        addShellBox(sideWallThick, bridgeH, totalLen, sideWallOff, wallMidY, midAlong, bridgeGlassMat, 16);
+      for (let d = 0; d < bridgeDirs.length; d++) {
+        const dir = bridgeDirs[d];
+        const isNS = dir === 'north' || dir === 'south';
+        const sign = dir === 'south' || dir === 'east' ? 1 : -1;
+        const innerStart = bridgeStartWall - 0.55; // connects flush to interior floor slab
+        const outerEnd = 35.0; // exact block boundary seam!
+        const totalLen = outerEnd - innerStart;
+        const midAlong = sign * (innerStart + totalLen * 0.5);
+        const extSpanLen = outerEnd - bridgeStartWall;
+        const extMidAlong = sign * (bridgeStartWall + extSpanLen * 0.5);
+        const railOff = BRIDGE_HALF_INNER_W + 0.10; // 2.30 m
+        const doorRotY =
+          dir === 'south' ? 0 : dir === 'north' ? Math.PI : dir === 'east' ? Math.PI / 2 : -Math.PI / 2;
 
-        // Interior brass ribs, handrails & portal frame
-        const ribCount = Math.max(3, Math.floor(totalLen / 3.8));
-        for (let r = 0; r <= ribCount; r++) {
-          const rz = sign * (innerStart + (r / ribCount) * totalLen);
-          addIntBox(0.18, bridgeH, 0.22, -(BRIDGE_HALF_INNER_W - 0.08), wallMidY, rz, mats.agedBrass);
-          addIntBox(0.18, bridgeH, 0.22, BRIDGE_HALF_INNER_W - 0.08, wallMidY, rz, mats.agedBrass);
-          addIntBox(BRIDGE_HALF_INNER_W * 2, 0.24, 0.24, 0, bridgeCeilY - 0.12, rz, mats.agedBrass);
-        }
-        // Brass handrails
-        addIntBox(0.08, 0.08, totalLen, -(BRIDGE_HALF_INNER_W - 0.14), bridgeFloorY + 1.02, midAlong, mats.agedBrass);
-        addIntBox(0.08, 0.08, totalLen, BRIDGE_HALF_INNER_W - 0.14, bridgeFloorY + 1.02, midAlong, mats.agedBrass);
-
-        // Exterior Art Deco steel fascia, mullions & deep structural under-truss arch (surfaceGroup)
-        addExtBox(BRIDGE_HALF_OUTER_W * 2 + 0.45, 0.62, extSpanLen, 0, bridgeFloorY - 0.42, extMidAlong, stainlessMat);
-        addExtBox(BRIDGE_HALF_OUTER_W * 2 + 0.55, 0.45, extSpanLen, 0, bridgeCeilY + 0.36, extMidAlong, stainlessMat);
-        addExtBox(BRIDGE_HALF_OUTER_W * 2 + 0.25, 0.18, extSpanLen, 0, bridgeCeilY + 0.64, extMidAlong, mats.agedBrass);
-        // Under-bridge Art Deco knee braces & stepped girder truss
-        addExtBox(0.45, 2.2, extSpanLen, -2.2, bridgeFloorY - 1.5, extMidAlong, spandrelSlateMat);
-        addExtBox(0.45, 2.2, extSpanLen, 2.2, bridgeFloorY - 1.5, extMidAlong, spandrelSlateMat);
-        addExtBox(4.8, 0.36, 4.6, 0, bridgeFloorY - 2.6, sign * (bridgeStartWall + 2.3), stainlessMat);
-        for (let m = 0; m < 6; m++) {
-          const mz = sign * (bridgeStartWall + 1.2 + (m / 5) * (extSpanLen - 2.0));
-          addExtBox(0.24, bridgeH + 0.4, 0.28, -(BRIDGE_HALF_OUTER_W + 0.08), wallMidY, mz, stainlessMat);
-          addExtBox(0.24, bridgeH + 0.4, 0.28, BRIDGE_HALF_OUTER_W + 0.08, wallMidY, mz, stainlessMat);
-        }
-
-        // Moonlight shadow volume occluder for the skybridge span!
-        pushStaticBoxCaster(
-          staticCasters,
+        // Automatic opening/closing frosted-glass & brass double portal doors in hotelShellGroup
+        const portalLocalX = isNS ? 0 : sign * bridgeStartWall;
+        const portalLocalZ = isNS ? sign * bridgeStartWall : 0;
+        const portalPivots = buildBridgePortalDoors(
+          hotelShellGroup,
+          portalLocalX,
+          bridgeFloorY,
+          portalLocalZ,
+          doorRotY
+        );
+        const portalCollider = localBoxToWorldAABB(
           cx,
           cz,
           0,
-          0,
-          bridgeFloorY + bridgeH * 0.45,
-          extMidAlong,
-          BRIDGE_HALF_OUTER_W * 2 + 0.3,
-          bridgeH + 1.4,
-          extSpanLen
+          portalLocalX,
+          portalLocalZ,
+          isNS ? BRIDGE_HALF_INNER_W + 0.1 : 0.35,
+          isNS ? 0.35 : BRIDGE_HALF_INNER_W + 0.1,
+          bridgeFloorY + 4.2,
+          bridgeFloorY
         );
-
-        // Walkable floor slab, colliders, rain shelter & interior bridgeZone
-        const zMin = Math.min(sign * innerStart, sign * outerEnd);
-        const zMax = Math.max(sign * innerStart, sign * outerEnd);
-        floors.push({ minX: -BRIDGE_HALF_INNER_W, maxX: BRIDGE_HALF_INNER_W, minZ: zMin, maxZ: zMax, y: bridgeFloorY });
-        pushWallCollider(-sideWallOff, midAlong, sideWallThick * 0.6, totalLen * 0.5, bridgeFloorY, bridgeCeilY + 0.3);
-        pushWallCollider(sideWallOff, midAlong, sideWallThick * 0.6, totalLen * 0.5, bridgeFloorY, bridgeCeilY + 0.3);
-        bridgeZones.push({
-          minX: -(BRIDGE_HALF_OUTER_W + 0.2),
-          maxX: BRIDGE_HALF_OUTER_W + 0.2,
-          minZ: zMin - 0.2,
-          maxZ: zMax + 0.2,
-          minY: bridgeFloorY - 0.5,
-          maxY: bridgeCeilY + 0.6,
+        colliders.push(portalCollider);
+        extraDoors.push({
+          localX: portalLocalX,
+          localZ: portalLocalZ,
+          floorY: bridgeFloorY,
+          rotY: doorRotY,
+          leftPivot: portalPivots.leftPivot,
+          rightPivot: portalPivots.rightPivot,
+          openAmount: 0,
+          collider: portalCollider,
         });
-        rainShelters.push({
-          minX: cx - BRIDGE_HALF_OUTER_W - 0.2,
-          maxX: cx + BRIDGE_HALF_OUTER_W + 0.2,
-          minY: bridgeFloorY - 0.3,
-          maxY: bridgeCeilY + 0.5,
-          minZ: cz + zMin - 0.2,
-          maxZ: cz + zMax + 0.2,
-        });
-        // Warm overhead sconce light along the bridge
-        const lightZ = sign * (bridgeStartWall + extSpanLen * 0.5);
-        pushLightAnchor(
-          lightAnchors,
-          cx,
-          cz,
-          0,
-          0,
-          bridgeCeilY - 0.45,
-          lightZ,
-          0xffd28a,
-          1.55,
-          20,
-          1.5,
-          d * 1.1,
-          false,
-          CHRYSLER_COMPLEX_HOTEL_KEY
-        );
-      } else {
-        // East / West skybridge
-        addShellBox(totalLen, BRIDGE_FLOOR_THICK, BRIDGE_HALF_OUTER_W * 2, midAlong, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, 0, mats.lobbyMarble, 16);
-        addShellBox(totalLen, 0.32, BRIDGE_HALF_OUTER_W * 2, midAlong, bridgeCeilY + 0.16, 0, officeWallMat, 16);
-        addShellBox(totalLen, bridgeH, sideWallThick, midAlong, wallMidY, -sideWallOff, bridgeGlassMat, 16);
-        addShellBox(totalLen, bridgeH, sideWallThick, midAlong, wallMidY, sideWallOff, bridgeGlassMat, 16);
 
-        const ribCount = Math.max(3, Math.floor(totalLen / 3.8));
-        for (let r = 0; r <= ribCount; r++) {
-          const rx = sign * (innerStart + (r / ribCount) * totalLen);
-          addIntBox(0.22, bridgeH, 0.18, rx, wallMidY, -(BRIDGE_HALF_INNER_W - 0.08), mats.agedBrass);
-          addIntBox(0.22, bridgeH, 0.18, rx, wallMidY, BRIDGE_HALF_INNER_W - 0.08, mats.agedBrass);
-          addIntBox(0.24, 0.24, BRIDGE_HALF_INNER_W * 2, rx, bridgeCeilY - 0.12, 0, mats.agedBrass);
+        // Open-air walkway geometry in surfaceGroup (open sky & panoramic city views!)
+        const archCount = Math.max(3, Math.floor(extSpanLen / 6.2));
+        const balusterCount = Math.max(8, Math.floor(extSpanLen / 1.45));
+
+        if (isNS) {
+          // Stone terrazzo walkway deck + gleaming stainless curb fascia
+          addExtBox(BRIDGE_HALF_OUTER_W * 2, BRIDGE_FLOOR_THICK, totalLen, 0, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, midAlong, mats.lobbyMarble, 16);
+          addExtBox(BRIDGE_HALF_OUTER_W * 2 + 0.45, 0.52, extSpanLen, 0, bridgeFloorY - 0.38, extMidAlong, stainlessMat);
+          // Deep riveted Art Deco under-truss girders & cantilevered launch knee-braces
+          addExtBox(0.42, 2.0, extSpanLen, -2.1, bridgeFloorY - 1.38, extMidAlong, spandrelSlateMat);
+          addExtBox(0.42, 2.0, extSpanLen, 2.1, bridgeFloorY - 1.38, extMidAlong, spandrelSlateMat);
+          addExtBox(4.8, 0.36, 4.4, 0, bridgeFloorY - 2.38, sign * (bridgeStartWall + 2.2), stainlessMat);
+          // Under-deck copper utility pipes slung beneath the open walkway
+          const pG = new THREE.CylinderGeometry(0.11, 0.11, extSpanLen, 8);
+          extTmpGeos.push(pG);
+          for (const pxOff of [-0.95, 0.95]) {
+            const pm = new THREE.Mesh(pG, pipeMaterials[pxOff > 0 ? 0 : 1]);
+            pm.position.set(pxOff, bridgeFloorY - 0.85, extMidAlong);
+            pm.rotation.x = Math.PI / 2;
+            extTmp.add(pm);
+          }
+
+          // Waist-high open Art Deco stainless-steel & brass balustrades (completely open above y = +1.18 m!)
+          for (const sideSign of [-1, 1]) {
+            const rx = sideSign * railOff;
+            addExtBox(0.16, 0.24, extSpanLen, rx, bridgeFloorY + 0.12, extMidAlong, verticalGraniteMat);
+            addExtBox(0.12, 0.09, extSpanLen, rx, bridgeFloorY + railH, extMidAlong, stainlessMat);
+            addExtBox(0.07, 0.06, extSpanLen, rx, bridgeFloorY + railH * 0.56, extMidAlong, mats.agedBrass);
+            for (let bi = 0; bi <= balusterCount; bi++) {
+              const bzPos = sign * (bridgeStartWall + 0.4 + (bi / balusterCount) * (extSpanLen - 0.6));
+              addExtBox(0.055, railH - 0.22, 0.055, rx, bridgeFloorY + 0.22 + (railH - 0.22) * 0.5, bzPos, darkIronMat);
+            }
+          }
+
+          // Open overhead Art Deco steel & brass portal arches + warm globe lanterns (open sky between arches!)
+          for (let ai = 0; ai < archCount; ai++) {
+            const az = sign * (bridgeStartWall + 2.6 + (ai / Math.max(1, archCount - 1)) * (extSpanLen - 5.0));
+            addExtBox(0.24, BRIDGE_CEIL_CLEAR_H, 0.26, -railOff, bridgeFloorY + BRIDGE_CEIL_CLEAR_H * 0.5, az, stainlessMat);
+            addExtBox(0.24, BRIDGE_CEIL_CLEAR_H, 0.26, railOff, bridgeFloorY + BRIDGE_CEIL_CLEAR_H * 0.5, az, stainlessMat);
+            addExtBox(railOff * 2 + 0.4, 0.28, 0.30, 0, archTopY, az, stainlessMat);
+            addExtBox(railOff * 2 + 0.2, 0.14, 0.22, 0, archTopY + 0.20, az, mats.agedBrass);
+            addExtCyl(0.22, 0.18, 0.32, 8, 0, archTopY - 0.28, az, crownGlowMat);
+          }
+
+          // Cantilevered Art Deco balcony shoulder accents at Floor 19 launch terrace
+          if (wSpec.isUpper) {
+            const flareZ = sign * (bridgeStartWall + 1.5);
+            addExtBox(BRIDGE_HALF_OUTER_W * 2 + 2.6, 0.48, 3.0, 0, bridgeFloorY - 0.36, flareZ, verticalGraniteMat);
+            addExtBox(BRIDGE_HALF_OUTER_W * 2 + 2.8, 0.16, 3.2, 0, bridgeFloorY - 0.08, flareZ, mats.agedBrass);
+          }
+
+          // Watertight moonlight shadow occluder for the walkway deck & under-truss
+          pushStaticBoxCaster(
+            staticCasters,
+            cx,
+            cz,
+            0,
+            0,
+            bridgeFloorY - 0.9,
+            extMidAlong,
+            BRIDGE_HALF_OUTER_W * 2 + 0.3,
+            2.1,
+            extSpanLen
+          );
+
+          const zMin = Math.min(sign * innerStart, sign * outerEnd);
+          const zMax = Math.max(sign * innerStart, sign * outerEnd);
+          floors.push({ minX: -BRIDGE_HALF_INNER_W, maxX: BRIDGE_HALF_INNER_W, minZ: zMin, maxZ: zMax, y: bridgeFloorY });
+          pushWallCollider(-railOff, midAlong, 0.18, totalLen * 0.5, bridgeFloorY, bridgeFloorY + 4.2);
+          pushWallCollider(railOff, midAlong, 0.18, totalLen * 0.5, bridgeFloorY, bridgeFloorY + 4.2);
+          bridgeZones.push({
+            minX: -(BRIDGE_HALF_OUTER_W + 0.2),
+            maxX: BRIDGE_HALF_OUTER_W + 0.2,
+            minZ: zMin - 0.2,
+            maxZ: zMax + 0.2,
+            minY: bridgeFloorY - 0.5,
+            maxY: archTopY + 0.6,
+          });
+          // Open-air exterior walkway light (no hotelKey so it stays active outdoors!)
+          const lightZ = sign * (bridgeStartWall + extSpanLen * 0.5);
+          pushLightAnchor(
+            lightAnchors,
+            cx,
+            cz,
+            0,
+            0,
+            archTopY - 0.35,
+            lightZ,
+            0xffd48f,
+            1.65,
+            22,
+            1.5,
+            d * 1.1 + lvl * 2.3,
+            false
+          );
+        } else {
+          // East / West open-air skywalk
+          addExtBox(totalLen, BRIDGE_FLOOR_THICK, BRIDGE_HALF_OUTER_W * 2, midAlong, bridgeFloorY - BRIDGE_FLOOR_THICK * 0.5, 0, mats.lobbyMarble, 16);
+          addExtBox(extSpanLen, 0.52, BRIDGE_HALF_OUTER_W * 2 + 0.45, extMidAlong, bridgeFloorY - 0.38, 0, stainlessMat);
+          addExtBox(extSpanLen, 2.0, 0.42, extMidAlong, bridgeFloorY - 1.38, -2.1, spandrelSlateMat);
+          addExtBox(extSpanLen, 2.0, 0.42, extMidAlong, bridgeFloorY - 1.38, 2.1, spandrelSlateMat);
+          addExtBox(4.4, 0.36, 4.8, sign * (bridgeStartWall + 2.2), bridgeFloorY - 2.38, 0, stainlessMat);
+          const pG = new THREE.CylinderGeometry(0.11, 0.11, extSpanLen, 8);
+          extTmpGeos.push(pG);
+          for (const pzOff of [-0.95, 0.95]) {
+            const pm = new THREE.Mesh(pG, pipeMaterials[pzOff > 0 ? 0 : 1]);
+            pm.position.set(extMidAlong, bridgeFloorY - 0.85, pzOff);
+            pm.rotation.z = Math.PI / 2;
+            extTmp.add(pm);
+          }
+
+          for (const sideSign of [-1, 1]) {
+            const rz = sideSign * railOff;
+            addExtBox(extSpanLen, 0.24, 0.16, extMidAlong, bridgeFloorY + 0.12, rz, verticalGraniteMat);
+            addExtBox(extSpanLen, 0.09, 0.12, extMidAlong, bridgeFloorY + railH, rz, stainlessMat);
+            addExtBox(extSpanLen, 0.06, 0.07, extMidAlong, bridgeFloorY + railH * 0.56, rz, mats.agedBrass);
+            for (let bi = 0; bi <= balusterCount; bi++) {
+              const bxPos = sign * (bridgeStartWall + 0.4 + (bi / balusterCount) * (extSpanLen - 0.6));
+              addExtBox(0.055, railH - 0.22, 0.055, bxPos, bridgeFloorY + 0.22 + (railH - 0.22) * 0.5, rz, darkIronMat);
+            }
+          }
+
+          for (let ai = 0; ai < archCount; ai++) {
+            const ax = sign * (bridgeStartWall + 2.6 + (ai / Math.max(1, archCount - 1)) * (extSpanLen - 5.0));
+            addExtBox(0.26, BRIDGE_CEIL_CLEAR_H, 0.24, ax, bridgeFloorY + BRIDGE_CEIL_CLEAR_H * 0.5, -railOff, stainlessMat);
+            addExtBox(0.26, BRIDGE_CEIL_CLEAR_H, 0.24, ax, bridgeFloorY + BRIDGE_CEIL_CLEAR_H * 0.5, railOff, stainlessMat);
+            addExtBox(0.30, 0.28, railOff * 2 + 0.4, ax, archTopY, 0, stainlessMat);
+            addExtBox(0.22, 0.14, railOff * 2 + 0.2, ax, archTopY + 0.20, 0, mats.agedBrass);
+            addExtCyl(0.22, 0.18, 0.32, 8, ax, archTopY - 0.28, 0, crownGlowMat);
+          }
+
+          if (wSpec.isUpper) {
+            const flareX = sign * (bridgeStartWall + 1.5);
+            addExtBox(3.0, 0.48, BRIDGE_HALF_OUTER_W * 2 + 2.6, flareX, bridgeFloorY - 0.36, 0, verticalGraniteMat);
+            addExtBox(3.2, 0.16, BRIDGE_HALF_OUTER_W * 2 + 2.8, flareX, bridgeFloorY - 0.08, 0, mats.agedBrass);
+          }
+
+          pushStaticBoxCaster(
+            staticCasters,
+            cx,
+            cz,
+            0,
+            extMidAlong,
+            bridgeFloorY - 0.9,
+            0,
+            extSpanLen,
+            2.1,
+            BRIDGE_HALF_OUTER_W * 2 + 0.3
+          );
+
+          const xMin = Math.min(sign * innerStart, sign * outerEnd);
+          const xMax = Math.max(sign * innerStart, sign * outerEnd);
+          floors.push({ minX: xMin, maxX: xMax, minZ: -BRIDGE_HALF_INNER_W, maxZ: BRIDGE_HALF_INNER_W, y: bridgeFloorY });
+          pushWallCollider(midAlong, -railOff, totalLen * 0.5, 0.18, bridgeFloorY, bridgeFloorY + 4.2);
+          pushWallCollider(midAlong, railOff, totalLen * 0.5, 0.18, bridgeFloorY, bridgeFloorY + 4.2);
+          bridgeZones.push({
+            minX: xMin - 0.2,
+            maxX: xMax + 0.2,
+            minZ: -(BRIDGE_HALF_OUTER_W + 0.2),
+            maxZ: BRIDGE_HALF_OUTER_W + 0.2,
+            minY: bridgeFloorY - 0.5,
+            maxY: archTopY + 0.6,
+          });
+          const lightX = sign * (bridgeStartWall + extSpanLen * 0.5);
+          pushLightAnchor(
+            lightAnchors,
+            cx,
+            cz,
+            0,
+            lightX,
+            archTopY - 0.35,
+            0,
+            0xffd48f,
+            1.65,
+            22,
+            1.5,
+            d * 1.1 + lvl * 2.3,
+            false
+          );
         }
-        addIntBox(totalLen, 0.08, 0.08, midAlong, bridgeFloorY + 1.02, -(BRIDGE_HALF_INNER_W - 0.14), mats.agedBrass);
-        addIntBox(totalLen, 0.08, 0.08, midAlong, bridgeFloorY + 1.02, BRIDGE_HALF_INNER_W - 0.14, mats.agedBrass);
-
-        addExtBox(extSpanLen, 0.62, BRIDGE_HALF_OUTER_W * 2 + 0.45, extMidAlong, bridgeFloorY - 0.42, 0, stainlessMat);
-        addExtBox(extSpanLen, 0.45, BRIDGE_HALF_OUTER_W * 2 + 0.55, extMidAlong, bridgeCeilY + 0.36, 0, stainlessMat);
-        addExtBox(extSpanLen, 0.18, BRIDGE_HALF_OUTER_W * 2 + 0.25, extMidAlong, bridgeCeilY + 0.64, 0, mats.agedBrass);
-        addExtBox(extSpanLen, 2.2, 0.45, extMidAlong, bridgeFloorY - 1.5, -2.2, spandrelSlateMat);
-        addExtBox(extSpanLen, 2.2, 0.45, extMidAlong, bridgeFloorY - 1.5, 2.2, spandrelSlateMat);
-        addExtBox(4.6, 0.36, 4.8, sign * (bridgeStartWall + 2.3), bridgeFloorY - 2.6, 0, stainlessMat);
-        for (let m = 0; m < 6; m++) {
-          const mx = sign * (bridgeStartWall + 1.2 + (m / 5) * (extSpanLen - 2.0));
-          addExtBox(0.28, bridgeH + 0.4, 0.24, mx, wallMidY, -(BRIDGE_HALF_OUTER_W + 0.08), stainlessMat);
-          addExtBox(0.28, bridgeH + 0.4, 0.24, mx, wallMidY, BRIDGE_HALF_OUTER_W + 0.08, stainlessMat);
-        }
-
-        pushStaticBoxCaster(
-          staticCasters,
-          cx,
-          cz,
-          0,
-          extMidAlong,
-          bridgeFloorY + bridgeH * 0.45,
-          0,
-          extSpanLen,
-          bridgeH + 1.4,
-          BRIDGE_HALF_OUTER_W * 2 + 0.3
-        );
-
-        const xMin = Math.min(sign * innerStart, sign * outerEnd);
-        const xMax = Math.max(sign * innerStart, sign * outerEnd);
-        floors.push({ minX: xMin, maxX: xMax, minZ: -BRIDGE_HALF_INNER_W, maxZ: BRIDGE_HALF_INNER_W, y: bridgeFloorY });
-        pushWallCollider(midAlong, -sideWallOff, totalLen * 0.5, sideWallThick * 0.6, bridgeFloorY, bridgeCeilY + 0.3);
-        pushWallCollider(midAlong, sideWallOff, totalLen * 0.5, sideWallThick * 0.6, bridgeFloorY, bridgeCeilY + 0.3);
-        bridgeZones.push({
-          minX: xMin - 0.2,
-          maxX: xMax + 0.2,
-          minZ: -(BRIDGE_HALF_OUTER_W + 0.2),
-          maxZ: BRIDGE_HALF_OUTER_W + 0.2,
-          minY: bridgeFloorY - 0.5,
-          maxY: bridgeCeilY + 0.6,
-        });
-        rainShelters.push({
-          minX: cx + xMin - 0.2,
-          maxX: cx + xMax + 0.2,
-          minY: bridgeFloorY - 0.3,
-          maxY: bridgeCeilY + 0.5,
-          minZ: cz - BRIDGE_HALF_OUTER_W - 0.2,
-          maxZ: cz + BRIDGE_HALF_OUTER_W + 0.2,
-        });
-        const lightX = sign * (bridgeStartWall + extSpanLen * 0.5);
-        pushLightAnchor(
-          lightAnchors,
-          cx,
-          cz,
-          0,
-          lightX,
-          bridgeCeilY - 0.45,
-          0,
-          0xffd28a,
-          1.55,
-          20,
-          1.5,
-          d * 1.1,
-          false,
-          CHRYSLER_COMPLEX_HOTEL_KEY
-        );
       }
     }
 
@@ -2083,7 +2271,10 @@ export function createChryslerComplexGenerator(
       const fy = floorYs[k];
       const half = getIntHalfForFloor(k);
       const isObsDeck = isCenter && k === CHRYSLER_OBS_FLOOR_IDX;
-      const slabMat = k === CHRYSLER_SKYBRIDGE_FLOOR_IDX ? mats.lobbyMarble : officeFloorMat;
+      const slabMat =
+        k === CHRYSLER_SKYBRIDGE_FLOOR_IDX || k === CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX
+          ? mats.lobbyMarble
+          : officeFloorMat;
 
       // Register walkable floor slabs (4 perimeter quads around core + elevator front threshold)
       floors.push({ minX: -half, maxX: half, minZ: -half, maxZ: -5.05, y: fy });
@@ -2226,7 +2417,16 @@ export function createChryslerComplexGenerator(
       localBoxToWorldAABB(cx, cz, 0, 0, CORE_ELEV_BACK_Z - 0.06, 1.72, 0.14, elevCeilY, F0)
     );
 
-    // Bi-parting folding metal lattice floor doors & dynamic gate colliders on all floors
+    // Express elevator stops ONLY at Lobby (Floor 1), Lower Bridge (Floor 6), Upper Bridge (Floor 19),
+    // and Top Floor (Floor 36 Observation Deck on Center; Floor 19 is already Top Floor on Annexes).
+    const elevStopIndices: number[] = isCenter
+      ? [0, CHRYSLER_SKYBRIDGE_FLOOR_IDX, CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX, CHRYSLER_OBS_FLOOR_IDX]
+      : [0, CHRYSLER_SKYBRIDGE_FLOOR_IDX, CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX];
+    const elevStopSet = new Set<number>(elevStopIndices);
+    const elevStopYs: number[] = elevStopIndices.map((idx) => floorYs[idx]);
+
+    // Bi-parting folding metal lattice floor doors & dynamic gate colliders on served express stops
+    // (permanent closed lattice gates & static safety colliders on non-stop intermediate office floors!)
     const floorDoorGroups: THREE.Group[] = [];
     const floorGateColliders: CollisionBox[] = [];
     for (let k = 0; k < numFloors; k++) {
@@ -2234,7 +2434,6 @@ export function createChryslerComplexGenerator(
       const doorGrp = createBiPartingElevatorDoorGroup(false);
       doorGrp.position.set(0, fy + 0.04, CORE_ELEV_FRONT_Z + 0.04);
       hotelInteriorGroup.add(doorGrp);
-      floorDoorGroups.push(doorGrp);
 
       const gateCol = localBoxToWorldAABB(
         cx,
@@ -2248,7 +2447,11 @@ export function createChryslerComplexGenerator(
         fy
       );
       colliders.push(gateCol);
-      floorGateColliders.push(gateCol);
+
+      if (elevStopSet.has(k)) {
+        floorDoorGroups.push(doorGrp);
+        floorGateColliders.push(gateCol);
+      }
     }
 
     // Animated Open Art Deco Birdcage Elevator Cab
@@ -2376,7 +2579,8 @@ export function createChryslerComplexGenerator(
     for (let k = 1; k < enclosedFloors; k++) {
       const fy = floorYs[k];
       const half = getIntHalfForFloor(k);
-      const isBridgeFloor = k === CHRYSLER_SKYBRIDGE_FLOOR_IDX;
+      const isBridgeFloor =
+        k === CHRYSLER_SKYBRIDGE_FLOOR_IDX || k === CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX;
 
       // Candidate desk slots arranged cleanly in the 4 open office quadrants around the central core
       // (all strictly outside core [-5.4, +5.4] × [-6.2, +3.6] and clear of columns & bridge aisles!)
@@ -2517,7 +2721,6 @@ export function createChryslerComplexGenerator(
       floorYs,
       enclosedTopY,
       getIntHalfForFloor,
-      bridgeDirs,
       pipeRng
     );
     const bakedPipes = bakeGroupToParts(pipeGroupTmp, (g) => g);
@@ -2740,7 +2943,7 @@ export function createChryslerComplexGenerator(
       maxX: HOTEL_ELEV_MAX_X,
       minZ: CORE_ELEV_BACK_Z,
       maxZ: CORE_ELEV_FRONT_Z,
-      floorYs,
+      floorYs: elevStopYs,
       phaseOffset,
       currentY: F0,
       doorOpen: 1,
@@ -2782,7 +2985,9 @@ export function createChryslerComplexGenerator(
       isChryslerComplex: true,
       chryslerRole: role,
       skybridgeFloorIdx: CHRYSLER_SKYBRIDGE_FLOOR_IDX,
+      upperSkybridgeFloorIdx: CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX,
       observationFloorIdx: isCenter ? CHRYSLER_OBS_FLOOR_IDX : undefined,
+      extraDoors,
       interiorOccluders,
       interiorLights,
     };

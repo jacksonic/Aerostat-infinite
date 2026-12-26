@@ -5216,17 +5216,22 @@ export class ExplorationEngine {
         const isObs =
           block.hotelInterior?.observationFloorIdx !== undefined &&
           hInfo.floorNum - 1 === block.hotelInterior.observationFloorIdx;
-        const isBridge =
+        const isLowerBridge =
           block.hotelInterior?.skybridgeFloorIdx !== undefined &&
           hInfo.floorNum - 1 === block.hotelInterior.skybridgeFloorIdx;
+        const isUpperBridge =
+          block.hotelInterior?.upperSkybridgeFloorIdx !== undefined &&
+          hInfo.floorNum - 1 === block.hotelInterior.upperSkybridgeFloorIdx;
         const flStr =
           hInfo.floorNum === 1
             ? `Lobby (1/${hInfo.numFloors})`
             : isObs
               ? `Crown Observation Deck (${hInfo.floorNum}/${hInfo.numFloors})`
-              : isBridge
-                ? `Floor ${hInfo.floorNum}/${hInfo.numFloors} · Skybridge Level`
-                : `Floor ${hInfo.floorNum}/${hInfo.numFloors} · Offices`;
+              : isUpperBridge
+                ? `Floor ${hInfo.floorNum}/${hInfo.numFloors} · Upper Skywalk`
+                : isLowerBridge
+                  ? `Floor ${hInfo.floorNum}/${hInfo.numFloors} · Lower Skywalk`
+                  : `Floor ${hInfo.floorNum}/${hInfo.numFloors} · Offices`;
         landmarkLabel = hInfo.inElevator
           ? `${hInfo.hotelName} · Open Elevator · ${flStr}`
           : `${hInfo.hotelName} · ${flStr}`;

@@ -160,7 +160,18 @@ export interface HotelInteriorZone {
   isChryslerComplex?: boolean;
   chryslerRole?: 'center' | 'north' | 'east' | 'south' | 'west';
   skybridgeFloorIdx?: number;
+  upperSkybridgeFloorIdx?: number;
   observationFloorIdx?: number;
+  extraDoors?: Array<{
+    localX: number;
+    localZ: number;
+    floorY: number;
+    rotY: number;
+    leftPivot: THREE.Group;
+    rightPivot: THREE.Group;
+    openAmount: number;
+    collider: CollisionBox;
+  }>;
   interiorOccluders?: StaticOccluderRecord[];
   interiorLights?: ConeLightData[];
   interiorLightBaseIntensities?: number[];
