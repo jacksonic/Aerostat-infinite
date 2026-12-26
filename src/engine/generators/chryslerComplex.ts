@@ -1049,11 +1049,11 @@ export function createChryslerComplexGenerator(
       { x: 5.6, z: -(upperHalf - 0.55) },
       { x: -5.8, z: upperHalf - 0.55 },
       { x: 5.8, z: upperHalf - 0.55 },
-      // Dramatic vertical risers hugging the 4 outer corners of the central elevator/stair core!
-      { x: -4.75, z: -5.25, freeStanding: true },
-      { x: 4.75, z: -5.25, freeStanding: true },
-      { x: -4.75, z: 2.55, freeStanding: true },
-      { x: 4.75, z: 2.55, freeStanding: true },
+      // Dramatic vertical risers hugging the 4 outer corners of the central elevator/stair core (clear of landings)
+      { x: -5.35, z: -5.75, freeStanding: true },
+      { x: 5.35, z: -5.75, freeStanding: true },
+      { x: -5.35, z: 3.15, freeStanding: true },
+      { x: 5.35, z: 3.15, freeStanding: true },
     ];
 
     const numRuns = Math.min(baseSlots.length, 11 + Math.floor(pipeRng() * 5));
@@ -1130,9 +1130,13 @@ export function createChryslerComplexGenerator(
           } else {
             nextZ = THREE.MathUtils.clamp(curZ + delta, -floorLim, floorLim);
           }
-          // Avoid jogging right into the central elevator/stairwell opening
+          // Keep destination and jog segment strictly outside central core + North/South stair landings
+          const segMinX = Math.min(curX, nextX);
+          const segMaxX = Math.max(curX, nextX);
+          const segMinZ = Math.min(curZ, nextZ);
+          const segMaxZ = Math.max(curZ, nextZ);
           const entersCore =
-            Math.abs(nextX) < 4.65 && nextZ > -5.15 && nextZ < 2.45;
+            segMaxX > -5.25 && segMinX < 5.25 && segMaxZ > -6.85 && segMinZ < 4.25;
           // Avoid blocking Floor 6/19 skywalk portals or South ground entrance
           const blocksPortal =
             (Math.abs(nextX) < 2.95 && Math.abs(nextZ) > floorLim - 1.2) ||
@@ -1802,17 +1806,17 @@ export function createChryslerComplexGenerator(
       // Central Elevator & Stair Penthouse Pavilion on Observation Platform (open portals N, S, E, W)
       const pentH = 6.2;
       const pentMidY = obsY + pentH * 0.5;
-      // 4 Corner posts of penthouse around central core
-      for (const sx of [-4.7, 4.7]) {
-        for (const sz of [-5.25, 2.55]) {
+      // 4 Corner posts of penthouse strictly outside stairwell outer rails (±4.46) & landings (-5.05/+2.25)
+      for (const sx of [-5.05, 5.05]) {
+        for (const sz of [-5.65, 2.85]) {
           addExtBox(0.7, pentH, 0.7, sx, pentMidY, sz, darkGraniteMat);
           addExtBox(0.8, 0.25, 0.8, sx, obsY + pentH - 0.2, sz, mats.agedBrass);
-          pushWallCollider(sx, sz, 0.42, 0.42, obsY, obsY + pentH);
+          pushWallCollider(sx, sz, 0.36, 0.36, obsY, obsY + pentH);
         }
       }
       // Penthouse flat roof capping the elevator machinery & stairwell at y = 161.38 m
-      addExtBox(10.2, 0.42, 8.6, 0, obsY + pentH, -1.35, stainlessMat);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, obsY + pentH, -1.35, 10.2, 0.42, 8.6);
+      addExtBox(10.9, 0.42, 9.3, 0, obsY + pentH, -1.40, stainlessMat);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, obsY + pentH, -1.40, 10.9, 0.42, 9.3);
 
       // 4 Vintage Brass Observation Telescopes along the N, E, S, W parapets
       const scopeMats: THREE.Matrix4[] = [];
@@ -2455,20 +2459,33 @@ export function createChryslerComplexGenerator(
       }
 
       // Stairwell safety railings on outer/inner flanks and closed well ends (zero snagging at openings!)
+      const isTopFloor = k === numFloors - 1;
+      const topUnusedIsLeft = (k - 1) % 2 === 1;
       const railY = fy + 0.54;
       const railTopY = fy + 1.06;
-      const wellLen = CORE_STAIR_MAX_Z - CORE_STAIR_MIN_Z; // 6.8 m
-      const wellMidZ = (CORE_STAIR_MIN_Z + CORE_STAIR_MAX_Z) * 0.5; // -1.2 m
-      for (const rx of [-4.42, 4.42]) {
+      const wellLen = CORE_STAIR_MAX_Z - CORE_STAIR_MIN_Z; // 7.3 m
+      const wellMidZ = (CORE_STAIR_MIN_Z + CORE_STAIR_MAX_Z) * 0.5; // -1.4 m
+      const innerLen = CORE_STAIR_MAX_Z - CORE_ELEV_FRONT_Z; // 4.05 m
+      const innerMidZ = (CORE_ELEV_FRONT_Z + CORE_STAIR_MAX_Z) * 0.5; // +0.225 m
+
+      // Outer stairwell visual balustrades (skip capped unused bay on top floor)
+      for (const rx of [-4.46, 4.46]) {
+        if (isTopFloor && (rx < 0) === topUnusedIsLeft) continue;
         addIntBox(0.08, 0.08, wellLen, rx, railTopY, wellMidZ, mats.agedBrass);
         addIntBox(0.05, 0.96, 0.05, rx, railY, CORE_STAIR_MIN_Z, darkIronMat);
         addIntBox(0.05, 0.96, 0.05, rx, railY, wellMidZ, darkIronMat);
         addIntBox(0.05, 0.96, 0.05, rx, railY, CORE_STAIR_MAX_Z, darkIronMat);
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, wellMidZ, 0.09, wellLen * 0.5, fy + 1.6, fy));
       }
-      // Guardrails across the closed non-entry ends of left & right stairwell openings
-      const isTopFloor = k === numFloors - 1;
-      const closedEndZ = k % 2 === 1 ? CORE_STAIR_MAX_Z + 0.04 : CORE_STAIR_MIN_Z - 0.04;
+      // Inner stairwell visual balustrades along elevator front lobby (skip capped unused bay on top floor)
+      for (const rx of [-1.91, 1.91]) {
+        if (isTopFloor && (rx < 0) === topUnusedIsLeft) continue;
+        addIntBox(0.08, 0.08, innerLen, rx, railTopY, innerMidZ, mats.agedBrass);
+        addIntBox(0.05, 0.96, 0.05, rx, railY, CORE_ELEV_FRONT_Z + 0.06, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, rx, railY, innerMidZ, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, rx, railY, CORE_STAIR_MAX_Z, darkIronMat);
+      }
+      // Guardrails across the closed non-entry ends of left & right stairwell openings (strictly outside opening Z)
+      const closedEndZ = k % 2 === 1 ? CORE_STAIR_MAX_Z + 0.06 : CORE_STAIR_MIN_Z - 0.06;
       const guardBays: number[] = isTopFloor
         ? [(k - 1) % 2 === 0 ? -3.2 : 3.2]
         : [-3.2, 3.2];
@@ -2477,8 +2494,46 @@ export function createChryslerComplexGenerator(
         addIntBox(2.36, 0.08, 0.08, bxPos, railTopY, closedEndZ, mats.agedBrass);
         addIntBox(0.05, 0.96, 0.05, bxPos - 0.7, railY, closedEndZ, darkIronMat);
         addIntBox(0.05, 0.96, 0.05, bxPos + 0.7, railY, closedEndZ, darkIronMat);
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, bxPos, closedEndZ, 1.18, 0.09, fy + 1.6, fy));
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, bxPos, closedEndZ, 1.18, 0.06, fy + 1.25, fy));
       }
+    }
+
+    // Ground-floor visual side balustrades & North under-stair guardrail for Flight 0 (Left bay)
+    {
+      const wellLen = CORE_STAIR_MAX_Z - CORE_STAIR_MIN_Z;
+      const wellMidZ = (CORE_STAIR_MIN_Z + CORE_STAIR_MAX_Z) * 0.5;
+      const innerLen = CORE_STAIR_MAX_Z - CORE_ELEV_FRONT_Z;
+      const innerMidZ = (CORE_ELEV_FRONT_Z + CORE_STAIR_MAX_Z) * 0.5;
+      const railY0 = F0 + 0.54;
+      const railTopY0 = F0 + 1.06;
+      addIntBox(0.08, 0.08, wellLen, -4.46, railTopY0, wellMidZ, mats.agedBrass);
+      addIntBox(0.05, 0.96, 0.05, -4.46, railY0, CORE_STAIR_MIN_Z, darkIronMat);
+      addIntBox(0.05, 0.96, 0.05, -4.46, railY0, wellMidZ, darkIronMat);
+      addIntBox(0.05, 0.96, 0.05, -4.46, railY0, CORE_STAIR_MAX_Z, darkIronMat);
+      addIntBox(0.08, 0.08, innerLen, -1.91, railTopY0, innerMidZ, mats.agedBrass);
+      addIntBox(0.05, 0.96, 0.05, -1.91, railY0, CORE_ELEV_FRONT_Z + 0.06, darkIronMat);
+      addIntBox(0.05, 0.96, 0.05, -1.91, railY0, innerMidZ, darkIronMat);
+      addIntBox(0.05, 0.96, 0.05, -1.91, railY0, CORE_STAIR_MAX_Z, darkIronMat);
+      // Guardrail closing North underside of Flight 0 at Ground Floor
+      const northCloseZ = CORE_STAIR_MIN_Z - 0.06;
+      addIntBox(2.36, 0.08, 0.08, -3.2, railTopY0, northCloseZ, mats.agedBrass);
+      addIntBox(0.05, 0.96, 0.05, -3.9, railY0, northCloseZ, darkIronMat);
+      addIntBox(0.05, 0.96, 0.05, -2.5, railY0, northCloseZ, darkIronMat);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, -3.2, northCloseZ, 1.18, 0.06, F0 + 1.25, F0));
+
+      // Continuous vertical stairwell containment colliders:
+      // - Outer rails at x = ±4.46 (inner face ±4.41) eliminate mid-flight snap-in gaps between floors
+      // - Inner rails at x = ±1.80 (outer face ±1.85) sit flush with elevator shaft sides (±1.85) so zero corner lip at z = -1.75
+      const topFloorY = floorYs[numFloors - 1];
+      const topBayUnusedIsLeft = (numFloors - 2) % 2 === 1;
+      const leftTopY = topBayUnusedIsLeft ? topFloorY - 0.10 : topFloorY + 1.25;
+      const rightTopY = topBayUnusedIsLeft ? topFloorY + 1.25 : topFloorY - 0.10;
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, -4.46, wellMidZ, 0.05, wellLen * 0.5, leftTopY, F0),
+        localBoxToWorldAABB(cx, cz, 0, 4.46, wellMidZ, 0.05, wellLen * 0.5, rightTopY, floorYs[1]),
+        localBoxToWorldAABB(cx, cz, 0, -1.80, innerMidZ, 0.05, innerLen * 0.5, leftTopY, F0),
+        localBoxToWorldAABB(cx, cz, 0, 1.80, innerMidZ, 0.05, innerLen * 0.5, rightTopY, floorYs[1])
+      );
     }
 
     // Alternating Open Art Deco Staircases connecting every floor (0 -> numFloors - 1)
