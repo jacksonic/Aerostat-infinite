@@ -1398,12 +1398,14 @@ export function createBlockLodGenerator(
           farmType === 0 ? COL_WHEAT : farmType === 1 ? COL_PLOWED : COL_MEADOW;
         pushCountryHeightfield(b, cx, cz, groundHex, COL_PLOWED);
 
+        const isRamshackleBarn = (hashCoords(seed, bx, bz, 991) & 1) === 1;
+        const barnLodHex = isRamshackleBarn ? 0x6f4033 : COL_BARN_RED;
         if (farmType === 0) {
           // Junk-market red gambrel barn + tall cylindrical grain silo + steel windmill
           const bxp = -15.5;
           const bzp = -14.5;
-          b.pushBox(16.0, 5.2, 18.0, bxp, blockY + 2.8, bzp, COL_BARN_RED);
-          b.pushGableRoof(16.4, 4.4, 18.4, bxp, blockY + 5.2, bzp, COL_BARN_RED);
+          b.pushBox(16.0, 5.2, 18.0, bxp, blockY + 2.8, bzp, barnLodHex);
+          b.pushGableRoof(16.4, 4.4, 18.4, bxp, blockY + 5.2, bzp, isRamshackleBarn ? COL_WOOD_WEATH : COL_BARN_RED);
           b.pushCylinder(2.5, 2.55, 13.8, 8, -4.4, blockY + 6.9, -17.5, COL_LIMESTONE);
           b.pushBox(1.8, 13.6, 1.8, -3.8, blockY + 6.8, -8.5, 0x8d959b);
         } else if (farmType === 1) {
@@ -1417,8 +1419,8 @@ export function createBlockLodGenerator(
           // Junk-market red cider barn + cylindrical silo + steel windmill + orchard tree clusters
           const cbx = 16.0;
           const cbz = -16.5;
-          b.pushBox(14.4, 5.2, 16.0, cbx, blockY + 2.8, cbz, COL_BARN_RED);
-          b.pushGableRoof(14.8, 4.1, 16.4, cbx, blockY + 5.2, cbz, COL_BARN_RED);
+          b.pushBox(14.4, 5.2, 16.0, cbx, blockY + 2.8, cbz, barnLodHex);
+          b.pushGableRoof(14.8, 4.1, 16.4, cbx, blockY + 5.2, cbz, isRamshackleBarn ? COL_WOOD_WEATH : COL_BARN_RED);
           b.pushCylinder(2.5, 2.55, 13.8, 8, 5.7, blockY + 6.9, -19.0, COL_LIMESTONE);
           b.pushBox(1.8, 13.6, 1.8, 5.4, blockY + 6.8, -10.5, 0x8d959b);
           for (const [ox, oz] of [

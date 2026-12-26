@@ -4302,6 +4302,9 @@ export function createZoneBlocksGenerator(
      * Reusable Walkable Junk Market Barn Model (gambrel tin roof, sliding X-braced red doors,
      * hay-hood boom & pulley, louvered roof cupola & weathervane, timber post-and-beam bents,
      * rear mezzanine hayloft, themed farm interior & warm shadow-casting hanging lanterns!).
+     * Half of all country barns (`isRamshackle === true`) are built with loose, crooked boards,
+     * missing planks & jagged holes through walls, gables, and tin roof sheets so moonlight &
+     * warm interior lanterns cast slatted shafts across the barn floor and yard.
      */
     const appendJunkMarketBarn = (
       bxp: number,
@@ -4309,7 +4312,8 @@ export function createZoneBlocksGenerator(
       barnW: number,
       barnL: number,
       siloSide: -1 | 1,
-      theme: 'wheat' | 'orchard'
+      theme: 'wheat' | 'orchard',
+      isRamshackle: boolean
     ) => {
       const floorY = 0.20;
       const wallT = 0.34;
@@ -4321,6 +4325,13 @@ export function createZoneBlocksGenerator(
       const bMinZ = bzp - halfL;
       const bMaxZ = bzp + halfL;
       const wallH = eaveY - floorY;
+
+      // Deterministic local PRNG for ramshackle board holes, missing sheets & loose plank tilt
+      let ramSeed = (hashCoords(seed, bx, bz, 997) ^ 0x51a7b3) >>> 0;
+      const ramRand = () => {
+        ramSeed = (Math.imul(ramSeed, 1664525) + 1013904223) >>> 0;
+        return ramSeed / 0xffffffff;
+      };
 
       // Stone rubble foundation plinth (y = 0.02..0.16) + proximity-culled plank interior floor (y = 0.12..0.20)
       addBox(barnW + 0.36, 0.14, barnL + 0.36, bxp, 0.09, bzp, stoneWallMat, 0, 0, 0, 6);
@@ -4379,11 +4390,121 @@ export function createZoneBlocksGenerator(
         }
       );
 
+      /**
+       * Emits a barn wall segment. On intact barns this is a single clean solid wall; on ramshackle
+       * barns it builds exposed horizontal timber framing girts backed by individual loose vertical
+       * planks with jagged holes, missing boards, snapped half-boards, and crooked leaning planks!
+       */
       const addBarnWall = (wx: number, wy: number, wz: number, w: number, h: number, d: number, withCol = true) => {
-        addBox(w, h, d, wx, wy, wz, barnRedMat, 0, 0, 0, 5);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wy, wz, w, h, d);
+        if (!isRamshackle) {
+          addBox(w, h, d, wx, wy, wz, barnRedMat, 0, 0, 0, 5);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wy, wz, w, h, d);
+          if (withCol) {
+            colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, w * 0.5 + 0.06, d * 0.5 + 0.06, wy + h * 0.5, floorY - 0.15));
+          }
+          return;
+        }
+
+        const alongX = w >= d;
+        const span = alongX ? w : d;
+        const outSign = alongX ? (wz >= bzp ? 1 : -1) : wx >= bxp ? 1 : -1;
+        const yBot = wy - h * 0.5;
+        const yTop = wy + h * 0.5;
+
+        // Horizontal structural timber framing girts inset cleanly inside the siding plane (zero coplanars!)
+        const girtT = 0.12;
+        const girtInset = -outSign * 0.09;
+        const girtYs = h > 2.4 ? [yBot + 0.08, wy, yTop - 0.08] : [yBot + 0.08, yTop - 0.08];
+        for (let gi = 0; gi < girtYs.length; gi++) {
+          const gy = girtYs[gi];
+          const gx = alongX ? wx : wx + girtInset;
+          const gz = alongX ? wz + girtInset : wz;
+          const gw = alongX ? span : girtT;
+          const gd = alongX ? girtT : span;
+          addBox(gw, 0.13, gd, gx, gy, gz, darkTimberMat, 0, 0, 0, 4);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, gx, gy, gz, gw, 0.13, gd);
+        }
+
+        // Individual vertical loose barn boards with narrow daylight gaps, jagged holes & crooked hanging planks!
+        const pitch = 0.42;
+        const count = Math.max(1, Math.round(span / pitch));
+        const slotW = span / count;
+        const boardT = 0.075;
+        const holeCluster = ramRand() * Math.PI * 2;
+        for (let i = 0; i < count; i++) {
+          const sOff = -span * 0.5 + (i + 0.5) * slotW;
+          const r = ramRand();
+          const clusterWave = Math.sin(i * 0.72 + holeCluster);
+          const isEdgeBoard = i === 0 || i === count - 1;
+
+          // ~20% completely missing planks (weighted toward clustered holes, preserving outer corner boards)
+          if (!isEdgeBoard && (r < 0.16 || (clusterWave > 0.62 && r < 0.42))) {
+            continue;
+          }
+
+          // Pick weathered board finish (mostly faded barn red, mixed with bare silver-gray & dark rotted planks)
+          const matRoll = ramRand();
+          const pMat = matRoll < 0.66 ? barnRedMat : matRoll < 0.88 ? mats.weatheredWood : darkTimberMat;
+          // Distinct outward jitter per board (±0.015..0.045m) so crooked neighboring planks NEVER coplanar-fight!
+          const looseOut = outSign * (0.08 + (i % 3) * 0.014 + (ramRand() - 0.35) * 0.035);
+          const bw = Math.max(0.18, slotW - 0.055 - ramRand() * 0.035);
+
+          const emitPlank = (segBot: number, segTop: number, extraTilt = 0) => {
+            const ph = segTop - segBot;
+            if (ph < 0.24) return;
+            const py = (segBot + segTop) * 0.5;
+            const px = alongX ? wx + sOff : wx + looseOut;
+            const pz = alongX ? wz + looseOut : wz + sOff;
+            const tiltInPlane = extraTilt || (ramRand() < 0.34 ? (ramRand() - 0.5) * 0.16 : (ramRand() - 0.5) * 0.03);
+            const bowOut = ramRand() < 0.28 ? outSign * (ramRand() * 0.09) : 0;
+            const rx = alongX ? bowOut : tiltInPlane;
+            const rz = alongX ? tiltInPlane : -bowOut;
+            const mw = alongX ? bw : boardT;
+            const md = alongX ? boardT : bw;
+            addBox(mw, ph, md, px, py, pz, pMat, 0, rx, rz, 4);
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, px, py, pz, mw, ph, md, rx, 0, rz);
+          };
+
+          if (h > 2.2 && !isEdgeBoard && r >= 0.16 && r < 0.36) {
+            // Jagged mid-wall hole: board snapped in two with a ragged gap in the middle!
+            const holeMid = yBot + h * (0.34 + ramRand() * 0.34);
+            const holeHalf = 0.45 + ramRand() * 0.48;
+            emitPlank(yBot, Math.min(yTop, holeMid - holeHalf), (ramRand() - 0.5) * 0.08);
+            emitPlank(Math.max(yBot, holeMid + holeHalf), yTop, (ramRand() - 0.5) * 0.16);
+          } else if (h > 1.6 && !isEdgeBoard && r >= 0.36 && r < 0.52) {
+            // Bottom-rotted or top-snapped half plank dangling loosely from one nail!
+            if (ramRand() < 0.52) {
+              emitPlank(yBot + h * (0.30 + ramRand() * 0.28), yTop, (ramRand() - 0.5) * 0.20);
+            } else {
+              emitPlank(yBot, yTop - h * (0.28 + ramRand() * 0.28), (ramRand() - 0.5) * 0.12);
+            }
+          } else {
+            emitPlank(yBot, yTop);
+          }
+        }
+
         if (withCol) {
           colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, w * 0.5 + 0.06, d * 0.5 + 0.06, wy + h * 0.5, floorY - 0.15));
+        }
+      };
+
+      const addBarnWindow = (wx: number, wyBot: number, wz: number, winW: number, winH: number, axis: 'NS' | 'EW', outSign: -1 | 1) => {
+        if (!isRamshackle) {
+          addFarmFramedWindow(wx, wyBot, wz, winW, winH, wallT, axis, outSign);
+          return;
+        }
+        // Broken glassless ramshackle window frame with a crooked/missing mullion slat!
+        const wyMid = wyBot + winH * 0.5;
+        if (axis === 'EW') {
+          addBox(0.14, 0.09, winW + 0.20, wx + outSign * 0.16, wyBot - 0.045, wz, mats.weatheredWood, 0, 0, 0, 3);
+          addBox(0.12, 0.09, winW + 0.20, wx + outSign * 0.16, wyBot + winH + 0.045, wz, mats.weatheredWood, 0, 0.04, 0, 3);
+          addBox(0.065, winH - 0.08, 0.05, wx, wyMid, wz, mats.weatheredWood, 0, 0.18, 0, 2);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wyMid, wz, 0.065, winH - 0.08, 0.05, 0.18, 0, 0);
+        } else {
+          addBox(winW + 0.20, 0.09, 0.14, wx, wyBot - 0.045, wz + outSign * 0.16, mats.weatheredWood, 0, 0, 0, 3);
+          addBox(winW + 0.20, 0.09, 0.12, wx, wyBot + winH + 0.045, wz + outSign * 0.16, mats.weatheredWood, 0, 0, 0.04, 3);
+          addBox(0.05, winH - 0.08, 0.065, wx, wyMid, wz, mats.weatheredWood, 0, 0, 0.18, 2);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, wyMid, wz, 0.05, winH - 0.08, 0.065, 0, 0, 0.18);
         }
       };
 
@@ -4392,28 +4513,52 @@ export function createZoneBlocksGenerator(
       addBarnWall(bMinX + fPierW * 0.5, floorY + wallH * 0.5, bMaxZ, fPierW, wallH, wallT);
       addBarnWall(bMaxX - fPierW * 0.5, floorY + wallH * 0.5, bMaxZ, fPierW, wallH, wallT);
       addBarnWall(bxp, 4.35 + (eaveY - 4.35) * 0.5, bMaxZ, frontDoorHalf * 2, eaveY - 4.35, wallT, false);
-      // Faded cream doorway jamb trim & header
-      addBox(0.20, 4.18, 0.08, bxp - frontDoorHalf - 0.04, 2.28, bMaxZ + 0.20, fadedTrimMat, 0, 0, 0, 3);
-      addBox(0.20, 4.18, 0.08, bxp + frontDoorHalf + 0.04, 2.28, bMaxZ + 0.20, fadedTrimMat, 0, 0, 0, 3);
-      addBox(frontDoorHalf * 2 + 0.44, 0.22, 0.10, bxp, 4.44, bMaxZ + 0.20, fadedTrimMat, 0, 0, 0, 4);
+      // Faded cream doorway jamb trim & header (weathered & slightly askew on ramshackle barns)
+      const trimMat = isRamshackle ? mats.weatheredWood : fadedTrimMat;
+      addBox(0.20, 4.18, 0.08, bxp - frontDoorHalf - 0.04, 2.28, bMaxZ + 0.20, trimMat, 0, 0, isRamshackle ? 0.03 : 0, 3);
+      addBox(0.20, 4.18, 0.08, bxp + frontDoorHalf + 0.04, 2.28, bMaxZ + 0.20, trimMat, 0, 0, isRamshackle ? -0.02 : 0, 3);
+      addBox(frontDoorHalf * 2 + 0.44, 0.22, 0.10, bxp, 4.44, bMaxZ + 0.20, trimMat, 0, 0, isRamshackle ? 0.025 : 0, 4);
       // Overhead iron sliding-door rail & twin massive X-braced red barn doors rolled wide open!
       const railW = Math.min(barnW - 0.8, 12.6);
-      addBox(railW, 0.13, 0.12, bxp, 4.66, bMaxZ + 0.32, darkIronMat, 0, 0, 0, 4);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, 4.66, bMaxZ + 0.32, railW, 0.13, 0.12);
+      addBox(railW, 0.13, 0.12, bxp, 4.66, bMaxZ + 0.32, darkIronMat, 0, 0, isRamshackle ? -0.02 : 0, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, 4.66, bMaxZ + 0.32, railW, 0.13, 0.12, 0, 0, isRamshackle ? -0.02 : 0);
       const slideDoorW = Math.min(2.85, fPierW - 0.25);
       for (const sgn of [-1, 1] as const) {
         const dx = bxp + sgn * (frontDoorHalf + slideDoorW * 0.5 + 0.12);
-        addBox(slideDoorW, 4.14, 0.13, dx, 2.30, bMaxZ + 0.29, barnRedMat, 0, 0, 0, 4);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, dx, 2.30, bMaxZ + 0.29, slideDoorW, 4.14, 0.13);
-        // Cream perimeter & X-bracing stepped cleanly proud of door face (zero coplanars!)
-        addBox(0.18, 4.14, 0.055, dx - slideDoorW * 0.5 + 0.09, 2.30, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
-        addBox(0.18, 4.14, 0.055, dx + slideDoorW * 0.5 - 0.09, 2.30, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
-        addBox(slideDoorW - 0.36, 0.18, 0.055, dx, 4.28, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
-        addBox(slideDoorW - 0.36, 0.18, 0.055, dx, 0.32, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
-        const xDiag = Math.hypot(slideDoorW - 0.45, 3.76);
-        const xAng = Math.atan2(3.76, slideDoorW - 0.45);
-        addBox(xDiag, 0.16, 0.045, dx, 2.30, bMaxZ + 0.385, fadedTrimMat, 0, 0, xAng, 3);
-        addBox(xDiag, 0.16, 0.045, dx, 2.30, bMaxZ + 0.405, fadedTrimMat, 0, 0, -xAng, 3);
+        if (!isRamshackle) {
+          addBox(slideDoorW, 4.14, 0.13, dx, 2.30, bMaxZ + 0.29, barnRedMat, 0, 0, 0, 4);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, dx, 2.30, bMaxZ + 0.29, slideDoorW, 4.14, 0.13);
+          addBox(0.18, 4.14, 0.055, dx - slideDoorW * 0.5 + 0.09, 2.30, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
+          addBox(0.18, 4.14, 0.055, dx + slideDoorW * 0.5 - 0.09, 2.30, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
+          addBox(slideDoorW - 0.36, 0.18, 0.055, dx, 4.28, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
+          addBox(slideDoorW - 0.36, 0.18, 0.055, dx, 0.32, bMaxZ + 0.38, fadedTrimMat, 0, 0, 0, 3);
+          const xDiag = Math.hypot(slideDoorW - 0.45, 3.76);
+          const xAng = Math.atan2(3.76, slideDoorW - 0.45);
+          addBox(xDiag, 0.16, 0.045, dx, 2.30, bMaxZ + 0.385, fadedTrimMat, 0, 0, xAng, 3);
+          addBox(xDiag, 0.16, 0.045, dx, 2.30, bMaxZ + 0.405, fadedTrimMat, 0, 0, -xAng, 3);
+        } else {
+          // Ramshackle sliding barn door: one door sags crookedly off its rail with missing vertical slats & broken X-brace!
+          const doorTilt = sgn > 0 ? -0.11 : 0.035;
+          const doorDrop = sgn > 0 ? -0.16 : 0.0;
+          const slatCount = 6;
+          const slW = slideDoorW / slatCount;
+          for (let si = 0; si < slatCount; si++) {
+            if ((sgn > 0 && si === 2) || (sgn < 0 && si === 4)) continue; // Missing door plank hole!
+            const lx = -slideDoorW * 0.5 + (si + 0.5) * slW;
+            const slatH = si === 1 && sgn < 0 ? 2.55 : 4.08;
+            const sy = 2.30 + doorDrop + (4.08 - slatH) * 0.5 - lx * Math.sin(doorTilt);
+            const sx = dx + lx * Math.cos(doorTilt);
+            const sMat = si % 3 === 0 ? mats.weatheredWood : barnRedMat;
+            addBox(slW - 0.04, slatH, 0.11, sx, sy, bMaxZ + 0.29 + (si % 2) * 0.014, sMat, 0, 0, doorTilt, 4);
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, sx, sy, bMaxZ + 0.29, slW - 0.04, slatH, 0.11, 0, 0, doorTilt);
+          }
+          // Weathered rails & single surviving diagonal X-brace slat
+          addBox(slideDoorW - 0.12, 0.18, 0.06, dx, 4.24 + doorDrop, bMaxZ + 0.38, fadedTrimMat, 0, 0, doorTilt, 3);
+          addBox(slideDoorW - 0.12, 0.18, 0.06, dx, 0.38 + doorDrop, bMaxZ + 0.38, fadedTrimMat, 0, 0, doorTilt, 3);
+          const xDiag = Math.hypot(slideDoorW - 0.45, 3.76);
+          const xAng = Math.atan2(3.76, slideDoorW - 0.45);
+          addBox(xDiag, 0.16, 0.05, dx, 2.30 + doorDrop, bMaxZ + 0.39, fadedTrimMat, 0, 0, sgn * xAng + doorTilt, 3);
+        }
       }
 
       // North Back Wall (z = bMinZ) with 3.4m x 3.2m open back doorway
@@ -4421,9 +4566,9 @@ export function createZoneBlocksGenerator(
       addBarnWall(bMinX + bPierW * 0.5, floorY + wallH * 0.5, bMinZ, bPierW, wallH, wallT);
       addBarnWall(bMaxX - bPierW * 0.5, floorY + wallH * 0.5, bMinZ, bPierW, wallH, wallT);
       addBarnWall(bxp, 3.40 + (eaveY - 3.40) * 0.5, bMinZ, backDoorHalf * 2, eaveY - 3.40, wallT, false);
-      addBox(0.18, 3.22, 0.08, bxp - backDoorHalf - 0.04, 1.80, bMinZ - 0.20, fadedTrimMat, 0, 0, 0, 3);
-      addBox(0.18, 3.22, 0.08, bxp + backDoorHalf + 0.04, 1.80, bMinZ - 0.20, fadedTrimMat, 0, 0, 0, 3);
-      addBox(backDoorHalf * 2 + 0.40, 0.20, 0.09, bxp, 3.46, bMinZ - 0.20, fadedTrimMat, 0, 0, 0, 3);
+      addBox(0.18, 3.22, 0.08, bxp - backDoorHalf - 0.04, 1.80, bMinZ - 0.20, trimMat, 0, 0, 0, 3);
+      addBox(0.18, 3.22, 0.08, bxp + backDoorHalf + 0.04, 1.80, bMinZ - 0.20, trimMat, 0, 0, 0, 3);
+      addBox(backDoorHalf * 2 + 0.40, 0.20, 0.09, bxp, 3.46, bMinZ - 0.20, trimMat, 0, 0, 0, 3);
 
       // East & West Side Walls trimmed strictly between inner faces of N/S walls (zero corner overlap!)
       const innerMinZ = bMinZ + wallT * 0.5;
@@ -4436,22 +4581,21 @@ export function createZoneBlocksGenerator(
           const sSegLen = (sideSpan - sideDoorHalf * 2) * 0.5;
           for (const zSgn of [-1, 1] as const) {
             const segMidZ = bzp + zSgn * (sideDoorHalf + sSegLen * 0.5);
-            // Lower spandrel + upper lintel + 2 flanking piers leaving a 1.55m x 1.45m open barn window!
             addBarnWall(wx, floorY + 0.90, segMidZ, wallT, 1.80, sSegLen);
             addBarnWall(wx, 3.45 + (eaveY - 3.45) * 0.5, segMidZ, wallT, eaveY - 3.45, sSegLen, false);
             const winHalf = 0.78;
             const pierL = Math.max(0.4, sSegLen * 0.5 - winHalf);
             addBarnWall(wx, 2.725, segMidZ - winHalf - pierL * 0.5, wallT, 1.45, pierL);
             addBarnWall(wx, 2.725, segMidZ + winHalf + pierL * 0.5, wallT, 1.45, pierL);
-            addFarmFramedWindow(wx, 2.00, segMidZ, winHalf * 2, 1.45, wallT, 'EW', sgn);
+            addBarnWindow(wx, 2.00, segMidZ, winHalf * 2, 1.45, 'EW', sgn);
           }
-          // Lintel & cream trim framing open side doorway
+          // Lintel & trim framing open side doorway
           addBarnWall(wx, 3.70 + (eaveY - 3.70) * 0.5, bzp, wallT, eaveY - 3.70, sideDoorHalf * 2, false);
-          addBox(0.08, 3.52, 0.18, wx + sgn * 0.20, 1.96, bzp - sideDoorHalf - 0.04, fadedTrimMat, 0, 0, 0, 3);
-          addBox(0.08, 3.52, 0.18, wx + sgn * 0.20, 1.96, bzp + sideDoorHalf + 0.04, fadedTrimMat, 0, 0, 0, 3);
-          addBox(0.09, 0.20, sideDoorHalf * 2 + 0.40, wx + sgn * 0.20, 3.76, bzp, fadedTrimMat, 0, 0, 0, 3);
+          addBox(0.08, 3.52, 0.18, wx + sgn * 0.20, 1.96, bzp - sideDoorHalf - 0.04, trimMat, 0, 0, 0, 3);
+          addBox(0.08, 3.52, 0.18, wx + sgn * 0.20, 1.96, bzp + sideDoorHalf + 0.04, trimMat, 0, 0, 0, 3);
+          addBox(0.09, 0.20, sideDoorHalf * 2 + 0.40, wx + sgn * 0.20, 3.76, bzp, trimMat, 0, 0, 0, 3);
         } else {
-          // Silo side wall: solid north half (where silo feed chute meets barn) + south half with open barn window!
+          // Silo side wall: north half (where silo feed chute meets barn) + south half with open barn window!
           const northLen = sideSpan * 0.52;
           const southLen = sideSpan - northLen;
           addBarnWall(wx, floorY + wallH * 0.5, innerMinZ + northLen * 0.5, wallT, wallH, northLen);
@@ -4462,11 +4606,11 @@ export function createZoneBlocksGenerator(
           const pierL = Math.max(0.4, southLen * 0.5 - winHalf);
           addBarnWall(wx, 2.725, sMidZ - winHalf - pierL * 0.5, wallT, 1.45, pierL);
           addBarnWall(wx, 2.725, sMidZ + winHalf + pierL * 0.5, wallT, 1.45, pierL);
-          addFarmFramedWindow(wx, 2.00, sMidZ, winHalf * 2, 1.45, wallT, 'EW', sgn);
+          addBarnWindow(wx, 2.00, sMidZ, winHalf * 2, 1.45, 'EW', sgn);
         }
       }
 
-      // Two-Pitch Gambrel Tin Roof (matching Salvage Market Barn proportions, rotated along X!)
+      // Two-Pitch Gambrel Tin Roof (intact slabs OR ramshackle missing/peeling sheets exposing timber rafters!)
       const knuckleX = halfW * 0.60;
       const knuckleY = eaveY + halfW * 0.36;
       const ridgeY = eaveY + halfW * 0.56;
@@ -4486,68 +4630,180 @@ export function createZoneBlocksGenerator(
       const upMidX = knuckleX * 0.5;
       const upMidY = (knuckleY + ridgeY) * 0.5;
 
-      for (const sgn of [-1, 1] as const) {
-        addBox(lowLen, 0.22, roofLenZ, bxp + sgn * lowMidX, lowMidY, bzp, corrugatedTinMat, 0, 0, -sgn * lowAng, 7);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp + sgn * lowMidX, lowMidY, bzp, lowLen, 0.22, roofLenZ, 0, 0, -sgn * lowAng);
-        addBox(upLen, 0.22, roofLenZ, bxp + sgn * upMidX, upMidY, bzp, rustedTinMat, 0, 0, -sgn * upAng, 7);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp + sgn * upMidX, upMidY, bzp, upLen, 0.22, roofLenZ, 0, 0, -sgn * upAng);
+      if (!isRamshackle) {
+        for (const sgn of [-1, 1] as const) {
+          addBox(lowLen, 0.22, roofLenZ, bxp + sgn * lowMidX, lowMidY, bzp, corrugatedTinMat, 0, 0, -sgn * lowAng, 7);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp + sgn * lowMidX, lowMidY, bzp, lowLen, 0.22, roofLenZ, 0, 0, -sgn * lowAng);
+          addBox(upLen, 0.22, roofLenZ, bxp + sgn * upMidX, upMidY, bzp, rustedTinMat, 0, 0, -sgn * upAng, 7);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp + sgn * upMidX, upMidY, bzp, upLen, 0.22, roofLenZ, 0, 0, -sgn * upAng);
+        }
+      } else {
+        // Exposed dark-timber gambrel rafters + horizontal roof purlins beneath the holey tin sheets!
+        const rafterCount = 7;
+        for (let ri = 0; ri < rafterCount; ri++) {
+          const rz = bzp - halfL + (ri / (rafterCount - 1)) * barnL;
+          for (const sgn of [-1, 1] as const) {
+            addBox(lowLen - 0.15, 0.16, 0.15, bxp + sgn * lowMidX, lowMidY - 0.17, rz, darkTimberMat, 0, 0, -sgn * lowAng, 4);
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp + sgn * lowMidX, lowMidY - 0.17, rz, lowLen - 0.15, 0.16, 0.15, 0, 0, -sgn * lowAng);
+            addBox(upLen - 0.15, 0.16, 0.15, bxp + sgn * upMidX, upMidY - 0.17, rz, darkTimberMat, 0, 0, -sgn * upAng, 4);
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp + sgn * upMidX, upMidY - 0.17, rz, upLen - 0.15, 0.16, 0.15, 0, 0, -sgn * upAng);
+          }
+        }
+        // Individual tin roof sheets along Z: ~30% missing or torn half-off -> moonlight pours right through roof holes!
+        const sheetCount = 8;
+        const sheetZLen = roofLenZ / sheetCount;
+        for (const sgn of [-1, 1] as const) {
+          for (let si = 0; si < sheetCount; si++) {
+            const sz = bzp - roofLenZ * 0.5 + (si + 0.5) * sheetZLen;
+            // Lower gambrel sheet
+            const rLow = ramRand();
+            if (rLow >= 0.26) {
+              const halfTorn = rLow < 0.42;
+              const sLen = halfTorn ? lowLen * 0.56 : lowLen;
+              const shiftSlope = halfTorn ? (ramRand() < 0.5 ? -0.22 : 0.22) * lowLen : 0;
+              const sx = bxp + sgn * (lowMidX + Math.cos(lowAng) * shiftSlope);
+              const sy = lowMidY - Math.sin(lowAng) * shiftSlope + (si % 2) * 0.018;
+              const curl = ramRand() < 0.35 ? (ramRand() - 0.5) * 0.11 : 0;
+              const sMat = ramRand() < 0.55 ? rustedTinMat : corrugatedTinMat;
+              addBox(sLen, 0.12, sheetZLen - 0.06, sx, sy, sz, sMat, 0, curl, -sgn * lowAng + curl * 0.6, 6);
+              pushStaticBoxCaster(staticCasters, cx, cz, 0, sx, sy, sz, sLen, 0.12, sheetZLen - 0.06, curl, 0, -sgn * lowAng + curl * 0.6);
+            }
+            // Upper gambrel sheet
+            const rUp = ramRand();
+            if (rUp >= 0.28) {
+              const halfTorn = rUp < 0.44;
+              const sLen = halfTorn ? upLen * 0.58 : upLen;
+              const shiftSlope = halfTorn ? (ramRand() < 0.5 ? -0.20 : 0.20) * upLen : 0;
+              const sx = bxp + sgn * (upMidX + Math.cos(upAng) * shiftSlope);
+              const sy = upMidY - Math.sin(upAng) * shiftSlope + (si % 2) * 0.018;
+              const curl = ramRand() < 0.35 ? (ramRand() - 0.5) * 0.10 : 0;
+              const sMat = ramRand() < 0.72 ? rustedTinMat : corrugatedTinMat;
+              addBox(sLen, 0.12, sheetZLen - 0.06, sx, sy, sz, sMat, 0, curl, -sgn * upAng + curl * 0.6, 6);
+              pushStaticBoxCaster(staticCasters, cx, cz, 0, sx, sy, sz, sLen, 0.12, sheetZLen - 0.06, curl, 0, -sgn * upAng + curl * 0.6);
+            }
+          }
+        }
       }
 
       // Ridge cap beam + projecting South Hay-Hood Boom, rusted tin hood, iron pulley & hanging rope!
       addBox(0.42, 0.28, roofLenZ + 0.25, bxp, ridgeY + 0.10, bzp, darkTimberMat, 0, 0, 0, 6);
       pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, ridgeY + 0.10, bzp, 0.42, 0.28, roofLenZ + 0.25);
-      addBox(0.24, 0.24, 2.6, bxp, ridgeY - 0.28, bMaxZ + 1.20, darkTimberMat, 0, 0, 0, 4);
-      addBox(1.9, 0.20, 2.35, bxp, ridgeY + 0.02, bMaxZ + 1.00, rustedTinMat, 0, 0, 0, 4);
+      addBox(0.24, 0.24, 2.6, bxp, ridgeY - 0.28, bMaxZ + 1.20, darkTimberMat, 0, isRamshackle ? 0.06 : 0, 0, 4);
+      addBox(1.9, 0.20, 2.35, bxp, ridgeY + 0.02, bMaxZ + 1.00, rustedTinMat, 0, isRamshackle ? 0.06 : 0, isRamshackle ? -0.05 : 0, 4);
       pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, ridgeY + 0.02, bMaxZ + 1.00, 1.9, 0.20, 2.35);
       addCyl(0.15, 0.15, 0.08, 8, bxp, ridgeY - 0.66, bMaxZ + 2.15, darkIronMat, 0, 0, Math.PI * 0.5);
       addCyl(0.024, 0.024, 2.3, 5, bxp, ridgeY - 1.85, bMaxZ + 2.15, hayBaleMat);
 
-      // South & North Exact Pentagonal Gambrel Gable End Walls (flush from eaveY -> ridgeY + watertight casters!)
+      // South & North Gambrel Gable End Walls (intact extruded pentagon OR loose-board slatted gable full of loft holes!)
       const kRise = knuckleY - eaveY;
       const rRise = ridgeY - eaveY;
-      for (const wz of [bMinZ, bMaxZ]) {
-        const gShape = new THREE.Shape();
-        gShape.moveTo(-halfW, 0);
-        gShape.lineTo(halfW, 0);
-        gShape.lineTo(knuckleX, kRise);
-        gShape.lineTo(0, rRise);
-        gShape.lineTo(-knuckleX, kRise);
-        gShape.closePath();
-        const gGeo = new THREE.ExtrudeGeometry(gShape, { depth: wallT, bevelEnabled: false });
-        gGeo.translate(0, 0, -wallT * 0.5);
-        const uvA = gGeo.attributes.uv;
-        for (let i = 0; i < uvA.count; i++) {
-          uvA.setXY(i, uvA.getX(i) / 5.0, uvA.getY(i) / 5.0);
+      if (!isRamshackle) {
+        for (const wz of [bMinZ, bMaxZ]) {
+          const gShape = new THREE.Shape();
+          gShape.moveTo(-halfW, 0);
+          gShape.lineTo(halfW, 0);
+          gShape.lineTo(knuckleX, kRise);
+          gShape.lineTo(0, rRise);
+          gShape.lineTo(-knuckleX, kRise);
+          gShape.closePath();
+          const gGeo = new THREE.ExtrudeGeometry(gShape, { depth: wallT, bevelEnabled: false });
+          gGeo.translate(0, 0, -wallT * 0.5);
+          const uvA = gGeo.attributes.uv;
+          for (let i = 0; i < uvA.count; i++) {
+            uvA.setXY(i, uvA.getX(i) / 5.0, uvA.getY(i) / 5.0);
+          }
+          tmpGeos.push(gGeo);
+          const gm = new THREE.Mesh(gGeo, barnRedMat);
+          gm.position.set(bxp, eaveY, wz);
+          bakeGroup.add(gm);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, eaveY + kRise * 0.5, wz, knuckleX * 2 + 1.2, kRise, wallT);
+          pushStaticPrismCaster(staticCasters, gablePrismOccluder, cx, cz, 0, bxp, eaveY + kRise, wz, knuckleX * 2, rRise - kRise, wallT, 0);
         }
-        tmpGeos.push(gGeo);
-        const gm = new THREE.Mesh(gGeo, barnRedMat);
-        gm.position.set(bxp, eaveY, wz);
-        bakeGroup.add(gm);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, eaveY + kRise * 0.5, wz, knuckleX * 2 + 1.2, kRise, wallT);
-        pushStaticPrismCaster(staticCasters, gablePrismOccluder, cx, cz, 0, bxp, eaveY + kRise, wz, knuckleX * 2, rRise - kRise, wallT, 0);
+        // South Gable Hayloft Shuttered Door + Cream Trim
+        addBox(1.85, 1.95, 0.12, bxp, eaveY + 1.65, bMaxZ + 0.22, darkTimberMat, 0, 0, 0, 4);
+        addBox(2.02, 2.10, 0.055, bxp, eaveY + 1.65, bMaxZ + 0.30, fadedTrimMat, 0, 0, 0, 4);
+      } else {
+        // Ramshackle loose-board slatted gambrel gables with missing loft boards & crooked hanging hayloft shutter!
+        const gableHeightAt = (lx: number): number => {
+          const ax = Math.abs(lx);
+          if (ax >= halfW) return 0;
+          if (ax <= knuckleX) return rRise - (ax / knuckleX) * (rRise - kRise);
+          return kRise * ((halfW - ax) / (halfW - knuckleX));
+        };
+        for (const wz of [bMinZ, bMaxZ]) {
+          const outSign = wz >= bzp ? 1 : -1;
+          // Horizontal gable tie beam at knuckle height
+          addBox(knuckleX * 2 - 0.1, 0.16, 0.14, bxp, knuckleY - 0.08, wz - outSign * 0.09, darkTimberMat, 0, 0, 0, 4);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, knuckleY - 0.08, wz - outSign * 0.09, knuckleX * 2 - 0.1, 0.16, 0.14);
+          const gCount = Math.round(barnW / 0.46);
+          const gSlotW = barnW / gCount;
+          for (let gi = 0; gi < gCount; gi++) {
+            const lx = -halfW + (gi + 0.5) * gSlotW;
+            const gh = gableHeightAt(lx);
+            if (gh < 0.35) continue;
+            // Open broken hayloft doorway on South gable center
+            if (outSign > 0 && Math.abs(lx) < 0.92) {
+              const upperH = gh - 2.45;
+              if (upperH > 0.3 && ramRand() > 0.25) {
+                const gy = eaveY + 2.45 + upperH * 0.5;
+                addBox(gSlotW - 0.06, upperH, 0.075, bxp + lx, gy, wz + outSign * (0.08 + (gi % 2) * 0.015), barnRedMat, 0, 0, 0, 4);
+                pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp + lx, gy, wz + outSign * 0.08, gSlotW - 0.06, upperH, 0.075);
+              }
+              continue;
+            }
+            const r = ramRand();
+            if (r < 0.28) continue; // Missing gable board -> crisp high loft daylight hole!
+            const cutH = r < 0.45 ? gh * (0.48 + ramRand() * 0.32) : gh;
+            const gy = eaveY + cutH * 0.5 + (r < 0.36 ? gh - cutH : 0);
+            const gMat = ramRand() < 0.65 ? barnRedMat : mats.weatheredWood;
+            const tilt = ramRand() < 0.30 ? (ramRand() - 0.5) * 0.14 : 0;
+            const gz = wz + outSign * (0.08 + (gi % 3) * 0.015);
+            addBox(gSlotW - 0.06, cutH, 0.075, bxp + lx, gy, gz, gMat, 0, 0, tilt, 4);
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp + lx, gy, gz, gSlotW - 0.06, cutH, 0.075, 0, 0, tilt);
+          }
+        }
+        // Crooked broken hayloft shutter hanging off one hinge beside the open South loft gap!
+        addBox(0.95, 1.85, 0.09, bxp - 1.28, eaveY + 1.32, bMaxZ + 0.22, darkTimberMat, 0.32, 0.06, 0.24, 3);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp - 1.28, eaveY + 1.32, bMaxZ + 0.22, 0.95, 1.85, 0.09, 0.06, 0.32, 0.24);
       }
 
-      // South Gable Hayloft Shuttered Door + Cream Trim
-      addBox(1.85, 1.95, 0.12, bxp, eaveY + 1.65, bMaxZ + 0.22, darkTimberMat, 0, 0, 0, 4);
-      addBox(2.02, 2.10, 0.055, bxp, eaveY + 1.65, bMaxZ + 0.30, fadedTrimMat, 0, 0, 0, 4);
-
-      // Crowning Louvered Red Barn Roof Cupola + Pyramidal Rusted-Tin Roof & Iron Weathervane!
+      // Crowning Louvered Red Barn Roof Cupola + Pyramidal Rusted-Tin Roof & Iron Weathervane (slightly canted when ramshackle!)
       const cupBaseY = ridgeY + 0.65;
-      addBox(2.35, 1.55, 2.35, bxp, cupBaseY, bzp, barnRedMat, 0, 0, 0, 4);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, cupBaseY, bzp, 2.35, 1.55, 2.35);
+      const cupTilt = isRamshackle ? 0.085 : 0;
+      addBox(2.35, 1.55, 2.35, bxp, cupBaseY, bzp, isRamshackle ? mats.weatheredWood : barnRedMat, 0, 0, cupTilt, 4);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, cupBaseY, bzp, 2.35, 1.55, 2.35, 0, 0, cupTilt);
       for (const sgn of [-1, 1] as const) {
-        addBox(0.08, 0.95, 1.32, bxp + sgn * 1.21, cupBaseY + 0.08, bzp, darkTimberMat, 0, 0, 0, 3);
-        addBox(1.32, 0.95, 0.08, bxp, cupBaseY + 0.08, bzp + sgn * 1.21, darkTimberMat, 0, 0, 0, 3);
+        if (!isRamshackle || sgn < 0) {
+          addBox(0.08, 0.95, 1.32, bxp + sgn * 1.21, cupBaseY + 0.08, bzp, darkTimberMat, 0, 0, cupTilt, 3);
+        }
+        addBox(1.32, 0.95, 0.08, bxp, cupBaseY + 0.08, bzp + sgn * 1.21, darkTimberMat, 0, 0, cupTilt, 3);
       }
       const cupRoof = new THREE.ConeGeometry(2.02, 1.22, 4);
       cupRoof.rotateY(Math.PI * 0.25);
       tmpGeos.push(cupRoof);
       const cupMesh = new THREE.Mesh(cupRoof, rustedTinMat);
-      cupMesh.position.set(bxp, cupBaseY + 1.36, bzp);
+      cupMesh.position.set(bxp - Math.sin(cupTilt) * 0.72, cupBaseY + 1.36, bzp);
+      cupMesh.rotation.z = cupTilt;
       bakeGroup.add(cupMesh);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, cupBaseY + 1.18, bzp, 2.1, 0.92, 2.1);
-      addCyl(0.028, 0.028, 1.35, 6, bxp, cupBaseY + 2.48, bzp, darkIronMat);
-      addBox(1.15, 0.12, 0.04, bxp, cupBaseY + 2.88, bzp, rustedTinMat, 0.42, 0, 0, 2);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, cupBaseY + 1.18, bzp, 2.1, 0.92, 2.1, 0, 0, cupTilt);
+      addCyl(0.028, 0.028, 1.35, 6, bxp - Math.sin(cupTilt) * 1.4, cupBaseY + 2.48, bzp, darkIronMat, 0, 0, cupTilt * 1.4);
+      addBox(1.15, 0.12, 0.04, bxp - Math.sin(cupTilt) * 1.6, cupBaseY + 2.88, bzp, rustedTinMat, 0.42, 0, cupTilt * 1.4, 2);
+
+      // Fallen loose weathered planks scattered along outer barn walls & interior corners (clear of all doorways!)
+      if (isRamshackle) {
+        const fallenSpots: Array<[number, number, number, number]> = [
+          [bxp - frontDoorHalf - 1.5, bMaxZ + 0.95, 0.22, 2.3],
+          [bxp + frontDoorHalf + 1.8, bMaxZ + 1.15, -0.35, 1.9],
+          [openSideX - siloSide * 0.95, bzp - sideDoorHalf - 1.9, 1.42, 2.2],
+          [openSideX - siloSide * 1.10, bzp + sideDoorHalf + 2.1, 1.72, 2.0],
+          [bxp - backDoorHalf - 1.6, bMinZ - 0.92, -0.18, 2.1],
+        ];
+        for (let fi = 0; fi < fallenSpots.length; fi++) {
+          const [fx, fz, fyaw, flen] = fallenSpots[fi];
+          const fMat = fi % 2 === 0 ? barnRedMat : mats.weatheredWood;
+          addBox(flen, 0.06, 0.30, fx, 0.095 + (fi % 2) * 0.012, fz, fMat, fyaw, 0, 0, 3);
+        }
+      }
 
       // Walkable Timber-Framed Interior (proximity-culled inside hotelInteriorGroup!)
       const postXOff = halfW * 0.56;
@@ -4890,7 +5146,8 @@ export function createZoneBlocksGenerator(
       blockLabel = 'Golden Wheat Homestead';
       const bxp = -15.5;
       const bzp = -14.5;
-      appendJunkMarketBarn(bxp, bzp, 16.0, 18.0, 1, 'wheat');
+      const isRamshackleBarn = (hashCoords(seed, bx, bz, 991) & 1) === 1;
+      appendJunkMarketBarn(bxp, bzp, 16.0, 18.0, 1, 'wheat', isRamshackleBarn);
       appendGrainSilo(-4.4, -17.5, -1);
       appendDetailedWindmill(-3.8, -8.5, 3.1, 0.0, -0.45);
       interiorBounds = { minX: bxp - 8.5, maxX: bxp + 8.5, minZ: bzp - 9.5, maxZ: bzp + 9.5, ceilY: 10.5 };
@@ -5170,7 +5427,8 @@ export function createZoneBlocksGenerator(
       // Walkable Junk-Market Cider Press Barn + Cylindrical Silo + Animated Galvanized Metal Windmill at NE corner!
       const cbx = 16.0;
       const cbz = -16.5;
-      appendJunkMarketBarn(cbx, cbz, 14.4, 16.0, -1, 'orchard');
+      const isRamshackleBarn = (hashCoords(seed, bx, bz, 991) & 1) === 1;
+      appendJunkMarketBarn(cbx, cbz, 14.4, 16.0, -1, 'orchard', isRamshackleBarn);
       appendGrainSilo(5.7, -19.0, 1);
       appendDetailedWindmill(5.4, -10.5, 0.0, 3.2, 0.42);
       interiorBounds = { minX: cbx - 7.8, maxX: cbx + 7.8, minZ: cbz - 8.6, maxZ: cbz + 8.6, ceilY: 10.2 };
