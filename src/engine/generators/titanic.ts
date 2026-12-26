@@ -6447,10 +6447,13 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     elapsed = 0
   ): void => {
     const snappedX = Math.round(playerPos.x / 50) * 50;
+    const snappedZ = Math.max(SEAWALL_Z + 478, Math.round(playerPos.z / 50) * 50);
     oceanMesh.position.x = snappedX;
+    oceanMesh.position.z = snappedZ;
     flatOceanMesh.position.x = snappedX;
+    flatOceanMesh.position.z = snappedZ;
 
-    const nearHarbor = playerPos.y > -2.5 && playerPos.z > -165;
+    const nearHarbor = playerPos.y > -2.5 && (playerPos.z > -165 || (playerPos.y > 40 && playerPos.z > -320));
     rootGroup.visible = nearHarbor;
     shadowVolumeMesh.visible = shadowVolumesEnabled && nearHarbor && playerPos.z > -95;
 

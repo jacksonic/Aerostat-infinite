@@ -1853,10 +1853,10 @@ export class ShadowVolumeSystem {
     blitQuad.frustumCulled = false;
     this.screenBlitScene.add(blitQuad);
 
-    // Pre-allocate dynamic shadow volume geometry buffers for moving airships (fleet, shuttle, Colossus & escorts)
+    // Pre-allocate dynamic shadow volume geometry buffers for moving aircraft (fleet, shuttle, Colossus, escorts & Spruce Goose)
     this.zeppelinTemplate = createZeppelinOccluderTemplate();
     const maxAirshipFloats = this.zeppelinTemplate.maxOutputTriangles * 9;
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 7; i++) {
       const buffer = new Float32Array(maxAirshipFloats);
       const geo = new THREE.BufferGeometry();
       const attr = new THREE.BufferAttribute(buffer, 3);
@@ -1963,12 +1963,21 @@ export class ShadowVolumeSystem {
         continue;
       }
 
+      const useCustomInterior =
+        Boolean(actorGroup.userData?.useInteriorTemplate) &&
+        actorGroup.userData?.interiorTemplate != null;
+      const customInteriorTemplate = actorGroup.userData?.interiorTemplate as
+        | OccluderTemplate
+        | undefined;
       const customTemplate = actorGroup.userData?.customTemplate as OccluderTemplate | undefined;
       const activeTemplate = useFlagshipInterior
         ? this.flagshipInteriorTemplate!
-        : (customTemplate ?? this.zeppelinTemplate);
+        : useCustomInterior && customInteriorTemplate
+          ? customInteriorTemplate
+          : (customTemplate ?? this.zeppelinTemplate);
       const customBias = actorGroup.userData?.shadowSurfaceBias as number | undefined;
-      const surfaceBias = useFlagshipInterior ? 0.055 : (customBias ?? 0.12);
+      const surfaceBias =
+        useFlagshipInterior || useCustomInterior ? 0.055 : (customBias ?? 0.12);
       const customExtrude = actorGroup.userData?.shadowExtrudeDist as number | undefined;
       const extrudeDist = customExtrude ?? airshipExtrudeDist;
 

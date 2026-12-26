@@ -47,6 +47,7 @@ import {
 } from './yellowMonorail';
 import {
   HarborPierLayout,
+  SPRUCE_GOOSE_PIER_BX,
   createHarborPiersGenerator,
   getHarborPierLayout,
 } from './harborPiers';
@@ -1324,7 +1325,9 @@ export function createWaterfrontGenerator(
     const pierLabel =
       bx === 0
         ? 'Pier 54 · White Star Terminal'
-        : terminalNames[Math.abs(bx) % terminalNames.length];
+        : bx === SPRUCE_GOOSE_PIER_BX
+          ? 'Pier 58 · Hughes Flying Boat Terminal'
+          : terminalNames[Math.abs(bx) % terminalNames.length];
 
     if (bx === 0) {
       // Landmark Pier 54 Grand Headhouse (x: -27..+4, z: -8..+16 -> preserves North plaza + East Pier Approach + South Quay!)
@@ -2666,7 +2669,10 @@ export function createWaterfrontGenerator(
       });
     }
 
-    const maxPierZ = pierLayout ? pierLayout.pierEndZ + 12 : 56;
+    const maxPierZ = Math.max(
+      pierLayout ? pierLayout.pierEndZ + 12 : 56,
+      harborWalkable ? harborWalkable.maxZ + 8 : 56
+    );
     const boundingBox = new THREE.Box3(
       new THREE.Vector3(cx - 40, -6, cz - 40),
       new THREE.Vector3(cx + 40, 38, cz + Math.max(56, maxPierZ))

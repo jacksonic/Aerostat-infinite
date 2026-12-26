@@ -279,6 +279,17 @@ export class AtmosphericAudioEngine {
   private lastTruckEngineIntensity = 0;
   private lastTruckBrakeSqueal = 0;
 
+  // Hughes H-4 Hercules ("Spruce Goose") 8-engine radial prop roar & harbor water wake nodes
+  private sprucePanner: StereoPannerNode | null = null;
+  private spruceEngineGain: GainNode | null = null;
+  private spruceEngineFilter: BiquadFilterNode | null = null;
+  private spruceOscA: OscillatorNode | null = null;
+  private spruceOscB: OscillatorNode | null = null;
+  private spruceOscSub: OscillatorNode | null = null;
+  private spruceBladeLfo: OscillatorNode | null = null;
+  private spruceWakeGain: GainNode | null = null;
+  private spruceWakeFilter: BiquadFilterNode | null = null;
+
   // Titanic lonely minor-key piano bar nodes & sequencer state
   private pianoBusGain: GainNode | null = null;
   private pianoFilter: BiquadFilterNode | null = null;
@@ -389,6 +400,7 @@ export class AtmosphericAudioEngine {
       this.setupSubwayRumble(ctx, ambienceGain);
       this.setupCurveSquealAndGrind(ctx, ambienceGain);
       this.setupTruckAudio(ctx, ambienceGain);
+      this.setupSpruceGooseAudio(ctx, ambienceGain);
       this.setupTitanicPiano(ctx, master);
       this.setupChurchOrgan(ctx, master);
       this.startSoundtrackLoops();
@@ -845,6 +857,90 @@ export class AtmosphericAudioEngine {
     oscB.start();
     subOsc.start();
     chugLfo.start();
+  }
+
+  private setupSpruceGooseAudio(ctx: AudioContext, dest: AudioNode): void {
+    const now = ctx.currentTime;
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = 0;
+    panner.connect(dest);
+    this.sprucePanner = panner;
+
+    // 8-engine Pratt & Whitney R-4360 Wasp Major radial roar (beating twin sawtooth + deep sub + blade-pass chop)
+    const oscA = ctx.createOscillator();
+    oscA.type = 'sawtooth';
+    oscA.frequency.value = 42;
+    this.spruceOscA = oscA;
+
+    const oscB = ctx.createOscillator();
+    oscB.type = 'triangle';
+    oscB.frequency.value = 64.5; // slight detune creates authentic multi-engine syncopated prop beat
+    this.spruceOscB = oscB;
+
+    const oscSub = ctx.createOscillator();
+    oscSub.type = 'sine';
+    oscSub.frequency.value = 28;
+    this.spruceOscSub = oscSub;
+
+    const engFilter = ctx.createBiquadFilter();
+    engFilter.type = 'lowpass';
+    engFilter.frequency.value = 110;
+    engFilter.Q.value = 1.4;
+    this.spruceEngineFilter = engFilter;
+
+    const bladeLfo = ctx.createOscillator();
+    bladeLfo.frequency.value = 7.5;
+    const bladeDepth = ctx.createGain();
+    bladeDepth.gain.value = 34;
+    bladeLfo.connect(bladeDepth);
+    bladeDepth.connect(engFilter.frequency);
+    this.spruceBladeLfo = bladeLfo;
+
+    const engGain = ctx.createGain();
+    engGain.gain.setValueAtTime(0.0001, now);
+    this.spruceEngineGain = engGain;
+
+    oscA.connect(engFilter);
+    oscB.connect(engFilter);
+    oscSub.connect(engFilter);
+    engFilter.connect(engGain);
+    engGain.connect(panner);
+
+    oscA.start();
+    oscB.start();
+    oscSub.start();
+    bladeLfo.start();
+
+    // Harbor water planing spray & foaming wake noise (seamless crossfaded buffer)
+    const bufLen = ctx.sampleRate * 2;
+    const wakeBuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const wakeData = wakeBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < bufLen; i++) {
+      const w = Math.random() * 2 - 1;
+      last = last * 0.68 + w * 0.32;
+      wakeData[i] = last * 0.35;
+    }
+    this.smoothLoopEdge(wakeData, ctx.sampleRate);
+
+    const wakeSrc = ctx.createBufferSource();
+    wakeSrc.buffer = wakeBuf;
+    wakeSrc.loop = true;
+
+    const wakeFilter = ctx.createBiquadFilter();
+    wakeFilter.type = 'bandpass';
+    wakeFilter.frequency.value = 640;
+    wakeFilter.Q.value = 0.85;
+    this.spruceWakeFilter = wakeFilter;
+
+    const wakeGain = ctx.createGain();
+    wakeGain.gain.setValueAtTime(0.0001, now);
+    this.spruceWakeGain = wakeGain;
+
+    wakeSrc.connect(wakeFilter);
+    wakeFilter.connect(wakeGain);
+    wakeGain.connect(panner);
+    wakeSrc.start();
   }
 
   private startSoundtrackLoops(): void {
@@ -1629,6 +1725,56 @@ export class AtmosphericAudioEngine {
       engineIntensity: this.lastTruckEngineIntensity,
       brakeSqueal: this.lastTruckBrakeSqueal,
     };
+  }
+
+  public updateSpruceGooseAudio(
+    proximity: number,
+    engineRpm: number,
+    powerLoad: number,
+    waterSplash: number,
+    pan: number,
+    playerAboard = false,
+    undergroundFactor = 0
+  ): void {
+    if (!this.ctx || !this.started) return;
+    const now = this.ctx.currentTime;
+    const surfaceScale = playerAboard ? 1.0 : Math.max(0.04, 1 - undergroundFactor * 0.9);
+    const prox = Math.min(1, Math.max(0, proximity)) * surfaceScale;
+    const rpm = Math.min(1, Math.max(0, engineRpm));
+    const load = Math.min(1, Math.max(0, powerLoad));
+    const splash = Math.min(1, Math.max(0, waterSplash));
+
+    if (
+      this.spruceEngineGain &&
+      this.spruceEngineFilter &&
+      this.spruceOscA &&
+      this.spruceOscB &&
+      this.spruceOscSub &&
+      this.spruceBladeLfo &&
+      this.sprucePanner
+    ) {
+      // Aboard the cabin: rich muted bass resonance through birch hull; outside: brighter open-air prop roar
+      const engLevel = rpm > 0.01 ? prox * (0.04 + rpm * 0.14 + load * 0.11) : 0;
+      const targetGain = Math.max(0.0001, engLevel * (playerAboard ? 0.78 : 1.0));
+      const baseHz = 28 + rpm * 44 + load * 12;
+      const cutoff = playerAboard
+        ? 110 + rpm * 160 + load * 95
+        : 150 + rpm * 290 + load * 165;
+
+      this.spruceEngineGain.gain.setTargetAtTime(targetGain, now, 0.14);
+      this.spruceEngineFilter.frequency.setTargetAtTime(cutoff, now, 0.14);
+      this.spruceOscA.frequency.setTargetAtTime(baseHz, now, 0.1);
+      this.spruceOscB.frequency.setTargetAtTime(baseHz * 1.515, now, 0.1);
+      this.spruceOscSub.frequency.setTargetAtTime(baseHz * 0.5, now, 0.12);
+      this.spruceBladeLfo.frequency.setTargetAtTime(5.5 + rpm * 14.0, now, 0.12);
+      this.sprucePanner.pan.setTargetAtTime(playerAboard ? 0 : Math.min(1, Math.max(-1, pan)), now, 0.1);
+    }
+
+    if (this.spruceWakeGain && this.spruceWakeFilter) {
+      const wakeTarget = Math.max(0.0001, prox * splash * (playerAboard ? 0.14 : 0.18));
+      this.spruceWakeGain.gain.setTargetAtTime(wakeTarget, now, 0.14);
+      this.spruceWakeFilter.frequency.setTargetAtTime(420 + splash * 780, now, 0.14);
+    }
   }
 
   private playRailClack(intensity: number, pan: number): void {

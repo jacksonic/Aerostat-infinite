@@ -122,6 +122,10 @@ import {
 } from './generators/titanic';
 import { ZeppelinFleet, createZeppelinFleet } from './generators/airship';
 import {
+  SpruceGooseSystem,
+  createSpruceGooseSystem,
+} from './generators/spruceGoose';
+import {
   DistantMountainsSystem,
   createDistantMountainsSystem,
   getMountainCliffRiseAt,
@@ -273,6 +277,7 @@ export class ExplorationEngine {
   private mats: MaterialLibrary;
   private city: CityGenerator;
   private zeppelins: ZeppelinFleet;
+  private spruceGoose: SpruceGooseSystem;
   private subwayTrains: SubwayTrainSystem;
   private streetcars: StreetcarSystem;
   private westRail: WestRailSystem;
@@ -788,6 +793,37 @@ export class ExplorationEngine {
   private ridingAirshipEyeScratch = new THREE.Vector3();
   private flagshipWorldPosScratch = new THREE.Vector3();
 
+  private ridingSpruceGoose = false;
+  private spruceGooseLocalPos = new THREE.Vector3(-2.35, 2.55, 19.8);
+  private spruceGooseZoneLabel = 'Spruce Goose · Birchwood Cargo Hold';
+  private prevSpruceGooseYaw = Math.PI;
+  private spruceGooseEyeScratch = new THREE.Vector3();
+  private spruceGooseWorldPosScratch = new THREE.Vector3();
+  private spruceGooseGateColScratch = new THREE.Vector3();
+  private spruceGooseTiltQuat = new THREE.Quaternion();
+  private appendCombinedAirshipInteriorOccluders: DynamicTrainOccluderAppender = (
+    cone,
+    extrudeDist,
+    bias,
+    getBuffer,
+    ptr
+  ) => {
+    ptr = this.zeppelins.appendGondolaShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+    if (
+      this.ridingSpruceGoose ||
+      this.camera.position.distanceToSquared(this.spruceGooseWorldPosScratch) < 95 * 95
+    ) {
+      ptr = this.spruceGoose.appendInteriorShadowOccluders(
+        cone,
+        extrudeDist,
+        bias,
+        getBuffer,
+        ptr
+      );
+    }
+    return ptr;
+  };
+
   constructor(container: HTMLElement, seed: number, callbacks: EngineCallbacks) {
     this.container = container;
     this.seed = seed;
@@ -886,7 +922,9 @@ export class ExplorationEngine {
 
     this.zeppelins = createZeppelinFleet(this.mats);
     this.scene.add(this.zeppelins.group);
-    this.airshipGroups = this.zeppelins.getShadowGroups();
+    this.spruceGoose = createSpruceGooseSystem(this.mats);
+    this.scene.add(this.spruceGoose.group);
+    this.airshipGroups = [...this.zeppelins.getShadowGroups(), this.spruceGoose.shadowGroup];
     this.shadowVolumes.setFlagshipInteriorTemplate(
       this.zeppelins.getFlagshipInteriorTemplate()
     );
@@ -1236,6 +1274,19 @@ export class ExplorationEngine {
   public tryToggleVehicleRide(): boolean {
     if (this.ridingAirship || this.ridingTrain || this.ridingStreetcar) return false;
 
+    if (this.ridingSpruceGoose) {
+      if (!this.spruceGoose.isBoardable()) return false;
+      this.ridingSpruceGoose = false;
+      this.ridePrompt = null;
+      this.velocity.set(0, 0, 0);
+      this.spruceGoose.getPierDisembarkWorldPos(this.playerPos);
+      this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+      this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+      this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+      this.emitTelemetryNow();
+      return true;
+    }
+
     if (this.ridingCableCar) {
       const skiChaletSys = this.city.getSkiChaletSystem();
       const exitOut = new THREE.Vector3();
@@ -1349,6 +1400,18 @@ export class ExplorationEngine {
     }
 
     const footY = this.playerPos.y - 1.72;
+    if (
+      this.spruceGoose.isBoardable() &&
+      this.spruceGoose.isNearPierBoardingPrompt(this.playerPos.x, footY, this.playerPos.z)
+    ) {
+      this.ridingSpruceGoose = true;
+      this.spruceGoose.getDefaultBoardingLocalPos(this.spruceGooseLocalPos);
+      this.prevSpruceGooseYaw = this.spruceGoose.getYaw();
+      this.velocity.set(0, 0, 0);
+      this.spruceGoose.computeEyeWorld(this.spruceGooseLocalPos, 0, 0, this.playerPos);
+      this.emitTelemetryNow();
+      return true;
+    }
     const skiChaletSys = this.city.getSkiChaletSystem();
     const ccCand = skiChaletSys.findBoardableCarNear(
       this.playerPos.x,
@@ -1432,7 +1495,9 @@ export class ExplorationEngine {
    */
   public toggleNearestVehicleRide(): boolean {
     if (this.ridingCar || this.ridingTruck) return this.tryToggleVehicleRide();
-    if (this.ridingAirship || this.ridingTrain || this.ridingStreetcar) return false;
+    if (this.ridingAirship || this.ridingSpruceGoose || this.ridingTrain || this.ridingStreetcar) {
+      return false;
+    }
     const maxDist = 400;
     const car = this.drivingCars.findNearestCar(this.playerPos.x, this.playerPos.z, maxDist);
     const truck = this.drivingTrucks.findNearestTruck(this.playerPos.x, this.playerPos.z, maxDist);
@@ -1585,6 +1650,7 @@ export class ExplorationEngine {
         this.scene.fog.density = 0;
       }
       this.ridingAirship = false;
+      this.ridingSpruceGoose = false;
       this.ridingTrain = null;
       this.ridingStreetcar = null;
       this.ridingWestRail = null;
@@ -1695,6 +1761,7 @@ export class ExplorationEngine {
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
+    this.ridingSpruceGoose = false;
     this.yaw = 0;
     this.targetYaw = 0;
     this.pitch = 0.08;
@@ -1726,6 +1793,7 @@ export class ExplorationEngine {
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
+    this.ridingSpruceGoose = false;
     this.lastStreamBx = 0;
     this.lastStreamBz = 0;
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
@@ -1745,6 +1813,7 @@ export class ExplorationEngine {
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingAirship = false;
+      this.ridingSpruceGoose = false;
       this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
       this.emitTelemetryNow();
     }
@@ -1766,6 +1835,7 @@ export class ExplorationEngine {
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingAirship = false;
+      this.ridingSpruceGoose = false;
       this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
       this.emitTelemetryNow();
     }
@@ -1789,6 +1859,7 @@ export class ExplorationEngine {
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
+    this.ridingSpruceGoose = false;
     this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
     this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
@@ -1807,6 +1878,13 @@ export class ExplorationEngine {
     if (this.ridingAirship) {
       // The airship drifts away; save the street below instead of mid-air.
       y = this.city.getGroundHeightAt(x, z, 0) + 1.72;
+    } else if (this.ridingSpruceGoose) {
+      // Save Pier 58 boarding finger dock instead of mid-air over the harbor/ocean.
+      const dockPos = new THREE.Vector3();
+      this.spruceGoose.getPierDisembarkWorldPos(dockPos);
+      x = dockPos.x;
+      y = dockPos.y;
+      z = dockPos.z;
     } else if (this.ridingCableCar) {
       // Save the alpine base station concourse rather than mid-air on the cable.
       x = -150.5;
@@ -1833,6 +1911,7 @@ export class ExplorationEngine {
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingAirship = false;
+    this.ridingSpruceGoose = false;
     this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
     this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
     this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
@@ -1891,6 +1970,7 @@ export class ExplorationEngine {
     this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
+    this.ridingSpruceGoose = false;
     this.ridingAirship = true;
     this.velocity.set(0, 0, 0);
     this.zeppelins.getFlagshipBoardingLocalPos(this.airshipLocalPos);
@@ -2501,6 +2581,38 @@ export class ExplorationEngine {
       this.airshipZoneLabel = rideState.zoneLabel;
       this.playerPos.copy(this.ridingAirshipEyeScratch);
       this.ridePrompt = null;
+      return Math.hypot(this.velocity.x, this.velocity.z);
+    }
+
+    if (this.ridingSpruceGoose) {
+      const rideRes = this.spruceGoose.resolveAboardMovement(
+        this.spruceGooseLocalPos,
+        this.velocity.x,
+        this.velocity.z,
+        delta,
+        this.spruceGooseEyeScratch
+      );
+      this.spruceGooseZoneLabel = rideRes.zoneLabel;
+      if (rideRes.exitedToPier) {
+        this.ridingSpruceGoose = false;
+        this.ridePrompt = null;
+        this.playerPos.copy(rideRes.exitWorldPos);
+        this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+        this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+        this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+        this.emitTelemetryNow();
+        return Math.hypot(this.velocity.x, this.velocity.z);
+      }
+      this.playerPos.copy(this.spruceGooseEyeScratch);
+      const sgSt = this.spruceGoose.getStatus();
+      if (sgSt.isBoardable) {
+        const rem = Math.max(0, Math.ceil(sgSt.secondsToDeparture));
+        const mm = Math.floor(rem / 60);
+        const ss = String(rem % 60).padStart(2, '0');
+        this.ridePrompt = `Aboard Spruce Goose · Departs in ${mm}:${ss} · Walk Out or Press E`;
+      } else {
+        this.ridePrompt = sgSt.phaseLabel;
+      }
       return Math.hypot(this.velocity.x, this.velocity.z);
     }
 
@@ -4404,6 +4516,49 @@ export class ExplorationEngine {
       }
     }
 
+    // Hughes H-4 Hercules ("Spruce Goose") seamless walk-on boarding at Pier 58 & closed-gate safety collider
+    if (!this.ridingTrain && !this.ridingStreetcar && !this.ridingWestRail && !this.ridingCableCar) {
+      if (this.spruceGoose.canWalkBoardFromPier(this.playerPos.x, footY, this.playerPos.z)) {
+        this.ridingSpruceGoose = true;
+        this.spruceGoose.worldToLocalFoot(
+          this.playerPos.x,
+          footY,
+          this.playerPos.z,
+          this.spruceGooseLocalPos
+        );
+        this.prevSpruceGooseYaw = this.spruceGoose.getYaw();
+        this.spruceGoose.computeEyeWorld(this.spruceGooseLocalPos, 0, 0, this.playerPos);
+        this.emitTelemetryNow();
+      } else {
+        if (
+          this.spruceGoose.isNearPierBoardingPrompt(this.playerPos.x, footY, this.playerPos.z) &&
+          !this.ridePrompt
+        ) {
+          const sgSt = this.spruceGoose.getStatus();
+          if (sgSt.isBoardable) {
+            const rem = Math.max(0, Math.ceil(sgSt.secondsToDeparture));
+            const mm = Math.floor(rem / 60);
+            const ss = String(rem % 60).padStart(2, '0');
+            this.ridePrompt = `Walk On or Press E to Board Spruce Goose · Departs in ${mm}:${ss}`;
+          } else {
+            this.ridePrompt = `${sgSt.phaseLabel} · Next Boarding at Pier 58`;
+          }
+        }
+        if (
+          this.spruceGoose.resolvePierGateCollision(
+            this.playerPos.x,
+            footY,
+            this.playerPos.z,
+            radius,
+            this.spruceGooseGateColScratch
+          )
+        ) {
+          this.playerPos.x = this.spruceGooseGateColScratch.x;
+          this.playerPos.z = this.spruceGooseGateColScratch.z;
+        }
+      }
+    }
+
     // Smooth elevation tracking for sidewalks, lobby floors, subway stairs, station platforms, hotel elevators, and crane hoist
     const hotelInfo = this.city.getHotelLocationInfo(
       this.playerPos.x,
@@ -4754,6 +4909,10 @@ export class ExplorationEngine {
       return this.zeppelins.getFlagshipRainShelterObb(obb) ? obb : null;
     }
 
+    if (this.ridingSpruceGoose) {
+      return this.spruceGoose.getRainShelterObb(obb) ? obb : null;
+    }
+
     return null;
   }
 
@@ -4772,6 +4931,8 @@ export class ExplorationEngine {
     }
     if (this.ridingAirship) {
       landmarkLabel = this.airshipZoneLabel;
+    } else if (this.ridingSpruceGoose) {
+      landmarkLabel = this.spruceGooseZoneLabel;
     } else if (this.ridingCableCar) {
       const ok = this.city
         .getSkiChaletSystem()
@@ -5590,6 +5751,7 @@ export class ExplorationEngine {
     const isolatedInClosedHotel = closedHotelKey !== null;
     this.moonSky.group.visible = !isolatedInClosedHotel;
     this.zeppelins.group.visible = !isolatedInClosedHotel;
+    this.spruceGoose.setRenderEnabled(!isolatedInClosedHotel);
     this.subwayTrains.group.visible = !isolatedInClosedHotel;
     this.streetcars.group.visible = !isolatedInClosedHotel;
     this.drivingTrucks.group.visible = !isolatedInClosedHotel;
@@ -5604,9 +5766,58 @@ export class ExplorationEngine {
     const bobY = this.isExploring && !this.isPausedByModal && speed > 0.4 ? Math.sin(this.headBobPhase) * 0.042 : 0;
     const bobX = this.isExploring && !this.isPausedByModal && speed > 0.4 ? Math.cos(this.headBobPhase * 0.5) * 0.02 : 0;
 
-    const playerOpenAirFactor = this.ridingAirship
-      ? 1.0
-      : this.city.getOpenAirFactor(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+    const playerOpenAirFactor =
+      this.ridingAirship || this.ridingSpruceGoose
+        ? 1.0
+        : this.city.getOpenAirFactor(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+
+    // Update Hughes H-4 Hercules ("Spruce Goose") before camera lock so Frame-N matrixWorld has zero jitter
+    const spruceStatus = this.spruceGoose.update(
+      elapsed,
+      delta,
+      this.playerPos,
+      this.ridingSpruceGoose,
+      this.shadowVolumesOn
+    );
+    this.spruceGoose.getWorldPosition(this.spruceGooseWorldPosScratch);
+
+    if (this.ridingSpruceGoose) {
+      const currYaw = this.spruceGoose.getYaw();
+      const deltaYaw = Math.atan2(
+        Math.sin(currYaw - this.prevSpruceGooseYaw),
+        Math.cos(currYaw - this.prevSpruceGooseYaw)
+      );
+      this.prevSpruceGooseYaw = currYaw;
+      this.yaw += deltaYaw;
+      this.targetYaw += deltaYaw;
+
+      this.spruceGoose.computeEyeWorld(this.spruceGooseLocalPos, 0, 0, this.playerPos);
+      this.spruceGoose.computeEyeWorld(
+        this.spruceGooseLocalPos,
+        bobX,
+        bobY,
+        this.camera.position
+      );
+      _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+      this.camera.quaternion.setFromEuler(_euler);
+      this.spruceGoose.getTiltQuaternion(this.spruceGooseTiltQuat);
+      this.camera.quaternion.premultiply(this.spruceGooseTiltQuat);
+      this.camera.updateMatrixWorld();
+      _projScreenMatrix.multiplyMatrices(
+        this.camera.projectionMatrix,
+        this.camera.matrixWorldInverse
+      );
+      _frustum.setFromProjectionMatrix(_projScreenMatrix);
+      const currBx = Math.round(this.playerPos.x / GRID_STEP);
+      const currBz = Math.round(this.playerPos.z / GRID_STEP);
+      if (currBx !== this.lastStreamBx || currBz !== this.lastStreamBz) {
+        this.lastStreamBx = currBx;
+        this.lastStreamBz = currBz;
+        this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+      }
+      this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
+      this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
+    }
 
     // Update overhead Zeppelins first when aboard so camera locks to exact frame-N matrixWorld (zero jitter)
     const zeppStatus = this.zeppelins.update(
@@ -6013,6 +6224,30 @@ export class ExplorationEngine {
       useCarBrake ? carStatus.brakePan : truckStatus.brakePan,
       undergroundFactor
     );
+    const sgDx = spruceStatus.worldX - this.playerPos.x;
+    const sgDy = spruceStatus.worldY - this.playerPos.y;
+    const sgDz = spruceStatus.worldZ - this.playerPos.z;
+    const sgDist = Math.hypot(sgDx, sgDy, sgDz);
+    const sgProx = this.ridingSpruceGoose
+      ? 1.0
+      : THREE.MathUtils.clamp(1 - sgDist / 520.0, 0, 1);
+    const sgPan =
+      sgDist > 1
+        ? THREE.MathUtils.clamp(
+            (sgDx * _right.x + sgDz * _right.z) / Math.max(12, Math.hypot(sgDx, sgDz)),
+            -1,
+            1
+          )
+        : 0;
+    this.audio.updateSpruceGooseAudio(
+      isolatedInClosedHotel ? 0 : sgProx,
+      spruceStatus.engineRpm,
+      spruceStatus.powerLoad,
+      spruceStatus.waterSplash,
+      sgPan,
+      this.ridingSpruceGoose,
+      undergroundFactor
+    );
 
     // Update world-space wind-drifting & subway-draft dust motes wrapped around player
     const gustWave =
@@ -6194,6 +6429,7 @@ export class ExplorationEngine {
       const rainSheltered =
         hasShelter ||
         this.ridingAirship ||
+        this.ridingSpruceGoose ||
         Boolean(this.ridingCar) ||
         Boolean(this.ridingStreetcar) ||
         Boolean(this.ridingWestRail) ||
@@ -6234,6 +6470,7 @@ export class ExplorationEngine {
         this.airshipLightScratch.length = 0;
       } else {
         this.zeppelins.getSearchlights(this.searchlightScratch);
+        this.spruceGoose.appendSearchlights(this.searchlightScratch);
         this.city.appendLandmarkSearchlights(this.camera.position, this.searchlightScratch);
         this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
         if (
@@ -6243,6 +6480,12 @@ export class ExplorationEngine {
           this.zeppelins.getAirshipLights(this.airshipLightScratch);
         } else {
           this.airshipLightScratch.length = 0;
+        }
+        if (
+          this.ridingSpruceGoose ||
+          this.camera.position.distanceToSquared(this.spruceGooseWorldPosScratch) < 95 * 95
+        ) {
+          this.spruceGoose.appendInteriorLights(this.airshipLightScratch);
         }
       }
       const nearSubwayGarden =
@@ -6626,7 +6869,7 @@ export class ExplorationEngine {
         hotelDoors: this.city.getVisibleHotelDoors(),
         appendDynamicTrainOccluders: this.appendCombinedTrainOccluders,
         appendDirectionalTrainOccluders: this.appendCombinedDirectionalTrainOccluders,
-        appendAirshipGondolaOccluders: this.zeppelins.appendGondolaShadowOccluders,
+        appendAirshipGondolaOccluders: this.appendCombinedAirshipInteriorOccluders,
         playerInsideAirship: this.ridingAirship,
         playerShadowActive: this.isExploring && !this.ridingCar,
         playerShadowPos: this.playerPos,
@@ -6948,6 +7191,7 @@ export class ExplorationEngine {
     this.distantMountains.dispose();
     this.city.dispose();
     this.zeppelins.dispose();
+    this.spruceGoose.dispose();
     this.subwayTrains.dispose();
     this.streetcars.dispose();
     this.westRail.dispose();

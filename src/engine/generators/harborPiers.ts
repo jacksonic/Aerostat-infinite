@@ -24,6 +24,13 @@ import { WATER_LEVEL_Y } from './titanic';
 
 export const HARBOR_PIER_START_Z = 35.0; // Local Z matching world SEAWALL_Z (105.0)
 export const HARBOR_PIER_DECK_Y = 0.24;
+export const SPRUCE_GOOSE_PIER_BX = 2;
+export const SPRUCE_GOOSE_FINGER_MIN_X = 4.3;
+export const SPRUCE_GOOSE_FINGER_MAX_X = 7.8;
+export const SPRUCE_GOOSE_FINGER_START_Z = 157.0; // Local Z (world Z = 227.0)
+export const SPRUCE_GOOSE_FINGER_END_Z = 175.5; // Local Z (world Z = 245.5)
+export const SPRUCE_GOOSE_GATE_MIN_Z = 170.3; // Local Z (world Z = 240.3)
+export const SPRUCE_GOOSE_GATE_MAX_Z = 174.1; // Local Z (world Z = 244.1)
 
 export interface HarborPierLayout {
   pierCenterX: number;
@@ -46,11 +53,11 @@ export function getHarborPierLayout(seed: number, bx: number): HarborPierLayout 
   const h = hashCoords(seed, bx, 1, 881);
   const h2 = hashCoords(seed, bx, 1, 1453);
 
-  // Showcase variety right beside Pier 54 (bx = -3, -1, +1, +2, +3); keep bx = -2 open for the monorail harbor loop
+  // Showcase variety right beside Pier 54 (bx = -3, -1, +1, +2, +3); keep bx = -2 open for monorail loop & bx = 2 for Spruce Goose
   let hasCargoShip: boolean;
   if (bx === 1 || bx === -3 || bx === 3) {
     hasCargoShip = true;
-  } else if (bx === -1 || bx === -2 || bx === 2) {
+  } else if (bx === -1 || bx === -2 || bx === SPRUCE_GOOSE_PIER_BX) {
     hasCargoShip = false;
   } else {
     hasCargoShip = h % 3 === 0;
@@ -59,7 +66,7 @@ export function getHarborPierLayout(seed: number, bx: number): HarborPierLayout 
   let rowboatCount: 0 | 1 | 2;
   if (bx === -1) rowboatCount = 2;
   else if (bx === 1) rowboatCount = 1;
-  else if (bx === 2) rowboatCount = 0;
+  else if (bx === SPRUCE_GOOSE_PIER_BX) rowboatCount = 0;
   else if (bx === -2) rowboatCount = 2;
   else rowboatCount = (((h >>> 3) % 3) as 0 | 1 | 2);
 
@@ -78,15 +85,20 @@ export function getHarborPierLayout(seed: number, bx: number): HarborPierLayout 
   const shipBeam = THREE.MathUtils.lerp(13.4, 17.6, shipSizeT);
   const bowDir: -1 | 1 = ((h2 >>> 5) & 1) === 0 ? 1 : -1;
 
-  const pierWidth = hasCargoShip
-    ? THREE.MathUtils.lerp(11.6, 13.0, shipSizeT)
-    : bx === -2
-      ? 10.6
-      : 10.6 + ((h >>> 8) % 5) * 0.65;
+  const pierWidth =
+    bx === SPRUCE_GOOSE_PIER_BX
+      ? 15.6
+      : hasCargoShip
+        ? THREE.MathUtils.lerp(11.6, 13.0, shipSizeT)
+        : bx === -2
+          ? 10.6
+          : 10.6 + ((h >>> 8) % 5) * 0.65;
 
   // Bias pier opposite the docked cargo ship so the combined pier+ship footprint stays well inside [-35, +35]
   let pierCenterX: number;
-  if (hasCargoShip) {
+  if (bx === SPRUCE_GOOSE_PIER_BX) {
+    pierCenterX = 0.0;
+  } else if (hasCargoShip) {
     pierCenterX = -shipSide * 9.5;
   } else if (bx === -2) {
     // Low wooden rowboat pier extending neatly under NE arc into center of the 60m ocean loop
@@ -99,12 +111,13 @@ export function getHarborPierLayout(seed: number, bx: number): HarborPierLayout 
 
   // Varying pier length: 38m..94m for regular piers; scales with ship length (76m..125m) for cargo-ship piers
   let pierLength: number;
-  if (hasCargoShip) {
+  if (bx === SPRUCE_GOOSE_PIER_BX) {
+    pierLength = 122.0; // Extends cleanly past adjacent cargo piers so 97.5m Spruce Goose wingspan has wide harbor clearance
+  } else if (hasCargoShip) {
     pierLength = Math.round(shipLen + 20.0 + ((h2 >>> 8) % 12));
   } else {
     if (bx === -1) pierLength = 64.0;
     else if (bx === -2) pierLength = 44.0;
-    else if (bx === 2) pierLength = 42.0;
     else pierLength = 38.0 + ((h >>> 12) % 57);
   }
 
@@ -781,7 +794,9 @@ export function createHarborPiersGenerator(
     const gangShipS = superHalfLen + 3.8;
     const gangZ = shipCenterZ + bowDir * gangShipS;
 
-    // Pier edge guardrails (leave clean open gap along ship-side boarding ramp when cargo ship is moored!)
+    const isSpruceGoosePier = bx === SPRUCE_GOOSE_PIER_BX;
+
+    // Pier edge guardrails (leave clean open gap along ship-side boarding ramp or Spruce Goose boarding finger!)
     const shipRampGap: Array<[number, number]> = hasCargoShip
       ? [[gangZ - 12.0, gangZ + 1.9]]
       : [];
@@ -799,7 +814,13 @@ export function createHarborPiersGenerator(
       pierEndZ - 0.22,
       shipSide > 0 ? shipRampGap : []
     );
-    addPierEdgeRail(pierMinX + 0.22, pierEndZ - 0.22, pierMaxX - 0.22, pierEndZ - 0.22);
+    addPierEdgeRail(
+      pierMinX + 0.22,
+      pierEndZ - 0.22,
+      pierMaxX - 0.22,
+      pierEndZ - 0.22,
+      isSpruceGoosePier ? [[SPRUCE_GOOSE_FINGER_MIN_X + 0.12, pierMaxX]] : []
+    );
 
     // Cast-iron mooring bollards along both pier sides (lightweight square iron posts + caps)
     for (let bzPos = pierStartZ + 9.0; bzPos <= pierEndZ - 4.0; bzPos += 18.0) {
@@ -821,7 +842,7 @@ export function createHarborPiersGenerator(
     }
 
     // Maritime Pier Lamps lighting the length of the pier + Pierhead Navigation Beacon
-    const lampSide = hasCargoShip ? -shipSide : (bx % 2 === 0 ? 1 : -1);
+    const lampSide = isSpruceGoosePier ? -1 : hasCargoShip ? -shipSide : (bx % 2 === 0 ? 1 : -1);
     const lampX = lampSide < 0 ? pierMinX + 1.05 : pierMaxX - 1.05;
     for (let lz = pierStartZ + 14.0; lz <= pierEndZ - 8.0; lz += 28.0) {
       const lamp = buildStreetlamp(mats);
@@ -846,7 +867,7 @@ export function createHarborPiersGenerator(
     }
 
     // Pierhead red/green navigation beacon post at seaward end (square iron post + brass lantern)
-    const beaconX = pierCenterX;
+    const beaconX = isSpruceGoosePier ? pierMinX + 2.2 : pierCenterX;
     const beaconZ = pierEndZ - 1.0;
     addBox(0.28, 3.6, 0.28, beaconX, HARBOR_PIER_DECK_Y + 1.8, beaconZ, mats.rustedIron);
     addBox(0.54, 0.54, 0.54, beaconX, HARBOR_PIER_DECK_Y + 3.7, beaconZ, mats.agedBrass);
@@ -869,6 +890,199 @@ export function createHarborPiersGenerator(
       rng() * Math.PI * 2,
       false
     );
+
+    // Dedicated Hughes Flying Boat Boarding Finger Dock & Art Deco Berth Portal on Pier 58 (bx = 2)
+    if (isSpruceGoosePier) {
+      const fMinX = SPRUCE_GOOSE_FINGER_MIN_X;
+      const fMaxX = SPRUCE_GOOSE_FINGER_MAX_X;
+      const fW = fMaxX - fMinX;
+      const fMidX = (fMinX + fMaxX) * 0.5;
+      const fStartZ = SPRUCE_GOOSE_FINGER_START_Z;
+      const fEndZ = SPRUCE_GOOSE_FINGER_END_Z;
+      const fLen = fEndZ - fStartZ;
+      const fMidZ = (fStartZ + fEndZ) * 0.5;
+
+      // Planked finger dock deck flush with pier deck (y = 0.24)
+      addBox(fW, 0.34, fLen, fMidX, HARBOR_PIER_DECK_Y - 0.17, fMidZ, mats.weatheredWood, 8);
+      pushStaticBoxCaster(
+        staticCasters,
+        cx,
+        cz,
+        0,
+        fMidX,
+        HARBOR_PIER_DECK_Y - 0.22,
+        fMidZ,
+        fW - 0.1,
+        0.28,
+        fLen - 0.1
+      );
+      floors.push({
+        minX: fMinX - 0.15,
+        maxX: fMaxX - 0.15,
+        minZ: fStartZ - 0.3,
+        maxZ: fEndZ - 0.15,
+        y: HARBOR_PIER_DECK_Y,
+      });
+      zoneMaxZ = Math.max(zoneMaxZ, fEndZ + 3.0);
+
+      // Timber edge curbs (leave west edge flush across the boarding gate opening)
+      addBox(0.28, curbH, fLen - 0.2, fMaxX - 0.14, curbY, fMidZ, mats.mahoganyWood, 6);
+      addBox(fW - 0.3, curbH, 0.28, fMidX, curbY, fEndZ - 0.14, mats.mahoganyWood, 6);
+      addBox(
+        0.28,
+        curbH,
+        SPRUCE_GOOSE_GATE_MIN_Z - fStartZ,
+        fMinX + 0.14,
+        curbY,
+        (fStartZ + SPRUCE_GOOSE_GATE_MIN_Z) * 0.5,
+        mats.mahoganyWood,
+        6
+      );
+      addBox(
+        0.28,
+        curbH,
+        fEndZ - SPRUCE_GOOSE_GATE_MAX_Z,
+        fMinX + 0.14,
+        curbY,
+        (SPRUCE_GOOSE_GATE_MAX_Z + fEndZ) * 0.5,
+        mats.mahoganyWood,
+        6
+      );
+
+      // Support piling bents & rubberized wooden seaplane hull bumper fenders on west side
+      for (let fpz = fStartZ + 3.0; fpz <= fEndZ - 0.5; fpz += 4.8) {
+        addBox(fW - 0.25, 0.26, 0.26, fMidX, -0.24, fpz, mats.mahoganyWood, 6);
+        addBox(0.34, 5.1, 0.34, fMinX + 0.18, -2.55, fpz, mats.mahoganyWood);
+        addBox(0.34, 5.1, 0.34, fMaxX - 0.18, -2.55, fpz, mats.mahoganyWood);
+        // Dark timber/rubber bumper pad protecting the birch flying boat hull
+        addBox(0.18, 0.62, 0.52, fMinX - 0.09, HARBOR_PIER_DECK_Y - 0.14, fpz, mats.carTire);
+      }
+
+      // Guardrails along finger dock (open boarding gate at [SPRUCE_GOOSE_GATE_MIN_Z, SPRUCE_GOOSE_GATE_MAX_Z])
+      addPierEdgeRail(fMaxX - 0.22, fStartZ, fMaxX - 0.22, fEndZ - 0.22);
+      addPierEdgeRail(fMinX + 0.22, fEndZ - 0.22, fMaxX - 0.22, fEndZ - 0.22);
+      addPierEdgeRail(fMinX + 0.22, fStartZ, fMinX + 0.22, fEndZ - 0.22, [
+        [SPRUCE_GOOSE_GATE_MIN_Z, SPRUCE_GOOSE_GATE_MAX_Z],
+      ]);
+
+      // Brass-capped boarding gate entrance bollards + warm gate lanterns framing the boarding bridge
+      for (const gz of [SPRUCE_GOOSE_GATE_MIN_Z - 0.15, SPRUCE_GOOSE_GATE_MAX_Z + 0.15]) {
+        addBox(0.22, 2.35, 0.22, fMinX + 0.22, HARBOR_PIER_DECK_Y + 1.175, gz, mats.rustedIron);
+        addBox(0.34, 0.14, 0.34, fMinX + 0.22, HARBOR_PIER_DECK_Y + 2.38, gz, mats.agedBrass);
+        const gGlobe = new THREE.Mesh(lampGlobeGeo, mats.windowWarmLit);
+        gGlobe.scale.setScalar(0.55);
+        gGlobe.position.set(fMinX + 0.22, HARBOR_PIER_DECK_Y + 2.62, gz);
+        extGroup.add(gGlobe);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, fMinX + 0.22, HARBOR_PIER_DECK_Y + 1.25, gz, 0.26, 2.5, 0.26);
+      }
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        fMinX + 0.35,
+        HARBOR_PIER_DECK_Y + 2.9,
+        (SPRUCE_GOOSE_GATE_MIN_Z + SPRUCE_GOOSE_GATE_MAX_Z) * 0.5,
+        0xffd284,
+        18,
+        24,
+        1.7,
+        0.4,
+        false
+      );
+
+      // Art Deco Flying Boat Berth Portal Arch across Pier 58 near the pierhead (local z = 152.5)
+      const archZ = pierEndZ - 4.5;
+      const archHalfW = pierWidth * 0.5 - 1.1;
+      for (const side of [-1, 1] as const) {
+        const px = side * archHalfW;
+        addBox(0.62, 5.8, 0.62, px, HARBOR_PIER_DECK_Y + 2.9, archZ, mats.rustedIron);
+        addBox(0.76, 0.28, 0.76, px, HARBOR_PIER_DECK_Y + 5.9, archZ, mats.agedBrass);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, px, HARBOR_PIER_DECK_Y + 3.0, archZ, 0.66, 6.0, 0.66);
+        pushCol(px - 0.38, px + 0.38, archZ - 0.38, archZ + 0.38, HARBOR_PIER_DECK_Y, HARBOR_PIER_DECK_Y + 6.0);
+      }
+      const signW = archHalfW * 2 + 0.62;
+      addBox(signW, 1.38, 0.34, 0, HARBOR_PIER_DECK_Y + 5.25, archZ, mats.rustedIron);
+      addBox(signW + 0.16, 0.14, 0.44, 0, HARBOR_PIER_DECK_Y + 5.96, archZ, mats.agedBrass);
+      addBox(signW + 0.16, 0.14, 0.44, 0, HARBOR_PIER_DECK_Y + 4.54, archZ, mats.agedBrass);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, HARBOR_PIER_DECK_Y + 5.25, archZ, signW, 1.48, 0.4);
+
+      if (typeof document !== 'undefined') {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1024;
+        canvas.height = 192;
+        const c2d = canvas.getContext('2d');
+        if (c2d) {
+          c2d.fillStyle = '#111923';
+          c2d.fillRect(0, 0, 1024, 192);
+          c2d.strokeStyle = '#d8b46a';
+          c2d.lineWidth = 6;
+          c2d.strokeRect(10, 10, 1004, 172);
+          c2d.fillStyle = '#f2dca0';
+          c2d.textAlign = 'center';
+          c2d.textBaseline = 'middle';
+          c2d.font = 'bold 54px Georgia, serif';
+          c2d.fillText('PIER 58 · HUGHES FLYING BOAT BERTH', 512, 70);
+          c2d.fillStyle = '#c9d7e4';
+          c2d.font = '600 30px Georgia, serif';
+          c2d.fillText('H-4 HERCULES "SPRUCE GOOSE" · DEPARTS EVERY 5 MINUTES', 512, 134);
+        }
+        const signTex = ctx.regTex(new THREE.CanvasTexture(canvas));
+        signTex.colorSpace = THREE.SRGBColorSpace;
+        const signMat = ctx.regMat(
+          new THREE.MeshStandardMaterial({
+            map: signTex,
+            emissive: new THREE.Color(0xffe0a8),
+            emissiveMap: signTex,
+            emissiveIntensity: 0.65,
+            roughness: 0.42,
+            metalness: 0.18,
+          })
+        );
+        const signFaceGeo = new THREE.PlaneGeometry(signW - 0.6, 1.18);
+        extTmpGeos.push(signFaceGeo);
+        // North face (visible walking south down the pier) — offset proud to avoid coplanars
+        const northFace = new THREE.Mesh(signFaceGeo, signMat);
+        northFace.position.set(0, HARBOR_PIER_DECK_Y + 5.25, archZ - 0.19);
+        northFace.rotation.y = Math.PI;
+        extGroup.add(northFace);
+        // South face (visible looking back from the aircraft & harbor)
+        const southFace = new THREE.Mesh(signFaceGeo, signMat);
+        southFace.position.set(0, HARBOR_PIER_DECK_Y + 5.25, archZ + 0.19);
+        extGroup.add(southFace);
+      }
+
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        0,
+        HARBOR_PIER_DECK_Y + 4.4,
+        archZ - 0.8,
+        0xffd280,
+        22,
+        28,
+        1.65,
+        0.9,
+        false
+      );
+
+      // Tip beacon on finger dock
+      const tipLamp = buildStreetlamp(mats);
+      tipLamp.position.set(fMaxX - 0.65, HARBOR_PIER_DECK_Y, fEndZ - 1.4);
+      extGroup.add(tipLamp);
+      pushStaticPrismCaster(
+        staticCasters,
+        lampPoleOccluder,
+        cx,
+        cz,
+        0,
+        fMaxX - 0.65,
+        HARBOR_PIER_DECK_Y + 2.8,
+        fEndZ - 1.4
+      );
+    }
 
     // Small dockside cargo stack near the landward third of the pier (kept clear of center walkway & boarding ramp)
     const propSide = -lampSide;
