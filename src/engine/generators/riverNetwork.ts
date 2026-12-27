@@ -918,6 +918,24 @@ function evalRiverFieldAtInternal(
 
   if (bestScore === Infinity) return out;
 
+  // Add deterministic multi-octave rocky shoreline jagginess on natural (non-canal) reaches.
+  // Adjusting halfW by +jag and bankW by -jag keeps (halfW + bankW === totalW) strictly invariant
+  // so the outer bank boundary stays 100% seamless while the waterline carves organic coves & notches.
+  if (!bestIsCanal) {
+    const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
+    const jagAmp = rBlocks > 56.0 ? 5.6 : rBlocks > 40.5 ? 3.8 : 1.6;
+    const w1 = Math.sin(wx * 0.056 + wz * 0.049 + 1.3) * 0.46;
+    const w2 = Math.cos(wx * 0.131 - wz * 0.117 + 2.7) * 0.30;
+    const w3 = Math.sin(wx * 0.263 + wz * 0.229 - 0.9) * 0.16;
+    const w4 = Math.cos(wx * 0.431 - wz * 0.389 + 4.1) * 0.08;
+    const rawJag = (w1 + w2 + w3 + w4) * jagAmp;
+    const minHalf = bestHalfW * 0.58;
+    const maxExtra = Math.max(0.0, bestBankW - 8.0);
+    const jag = THREE.MathUtils.clamp(rawJag, minHalf - bestHalfW, maxExtra);
+    bestHalfW += jag;
+    bestBankW -= jag;
+  }
+
   const waterY = evalRiverWaterSurfaceYAt(wx, wz);
   const maxDepth = bestIsCanal ? 2.8 : bestBranch === 'main' ? 2.6 : 1.9;
   const centerRatio = Math.min(1.0, bestDist / Math.max(1.0, bestHalfW));
@@ -974,7 +992,37 @@ export function applyRiverTerrainCarve(wx: number, wz: number, rawTerrainY: numb
 
   const t = smoothstep01(bankDist / Math.max(1.0, sample.bankWidth));
   const bankEdgeY = sample.waterY - 0.35;
-  return THREE.MathUtils.lerp(bankEdgeY, rawTerrainY, t);
+  let carved = THREE.MathUtils.lerp(bankEdgeY, rawTerrainY, t);
+  // Subtle natural rocky bank micro-relief (vanishes cleanly at both waterline and outer bank!)
+  if (!sample.isCanal) {
+    const reliefMask = Math.sin(t * Math.PI);
+    const relief =
+      (Math.sin(wx * 0.19 + wz * 0.23) * 0.6 + Math.cos(wx * 0.37 - wz * 0.31) * 0.4) * 0.24;
+    carved += relief * reliefMask;
+  }
+  return carved;
+}
+
+const _shoreWetScratch: RiverFieldSample = { ..._defaultSample };
+
+/**
+ * Evaluates continuous world-space `[cobbleMask, wetDarkMask]` shore blending weights in `[0, 1]`
+ * so both river blocks and adjacent scrub/wilderness blocks share bit-for-bit identical rocky/wet
+ * shoreline transitions across every ±35m block boundary.
+ */
+export function evalRiverShoreWetnessAt(wx: number, wz: number): [number, number] {
+  ensureRiverNetworkInit();
+  const sample = evalRiverFieldAtInternal(wx, wz, _shoreWetScratch);
+  if (!sample.inInfluence || sample.isCanal) return [0, 0];
+
+  const bankDist = sample.distFromCenter - sample.halfWidth;
+  const edgeNoise =
+    Math.sin(wx * 0.21 + wz * 0.17 + 0.5) * 0.85 + Math.cos(wx * 0.39 - wz * 0.31) * 0.45;
+  const d = bankDist + edgeNoise;
+  const cobbleSpan = Math.max(4.0, sample.bankWidth * 0.68);
+  const cobbleMask = 1.0 - smoothstep01((d - 1.8) / cobbleSpan);
+  const wetDarkMask = 1.0 - smoothstep01((d - 0.5) / 3.6);
+  return [cobbleMask, wetDarkMask];
 }
 
 /**

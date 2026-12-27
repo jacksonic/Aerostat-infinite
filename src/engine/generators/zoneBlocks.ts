@@ -35,7 +35,6 @@ import {
   getCountryBlockElevation,
   getCountryTerrainHeightAt,
   getLowriseRotSteps,
-  getMountainBoundaryRadiusM,
   getSignedMountainDistM,
   isYellowMonorailBlock,
   isYellowMonorailNorthLoop,
@@ -46,7 +45,9 @@ import {
   pushRainShelterBox,
   pushRainSpout,
   pushRectCornerSpouts,
+  sampleWildernessBiomeWeights,
 } from './shared';
+import { evalRiverShoreWetnessAt } from './riverNetwork';
 import { getMountainHeightAt } from './mountains';
 import { isNearMonorailColumnFoot } from './monorailPath';
 import { StreetPropsGenerator } from './streetProps';
@@ -812,7 +813,7 @@ export function createZoneBlocksGenerator(
       metalness: 0.02,
     })
   );
-  wildernessTerrainMat.customProgramCacheKey = () => 'wilderness_splat_std_v1';
+  wildernessTerrainMat.customProgramCacheKey = () => 'wilderness_splat_std_v2';
   wildernessTerrainMat.onBeforeCompile = (shader) => {
     shader.uniforms.uScrubMap = { value: ct.scrubGrass.map };
     shader.uniforms.uRockMap = { value: ct.coastalRock.map };
@@ -821,12 +822,15 @@ export function createZoneBlocksGenerator(
         '#include <common>',
         `#include <common>
         attribute vec3 aBiomeWeights;
-        varying vec3 vBiomeWeights;`
+        attribute vec2 aShoreWet;
+        varying vec3 vBiomeWeights;
+        varying vec2 vShoreWet;`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vBiomeWeights = aBiomeWeights;`
+        vBiomeWeights = aBiomeWeights;
+        vShoreWet = aShoreWet;`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -834,7 +838,8 @@ export function createZoneBlocksGenerator(
         `#include <common>
         uniform sampler2D uScrubMap;
         uniform sampler2D uRockMap;
-        varying vec3 vBiomeWeights;`
+        varying vec3 vBiomeWeights;
+        varying vec2 vShoreWet;`
       )
       .replace(
         '#include <map_fragment>',
@@ -846,8 +851,15 @@ export function createZoneBlocksGenerator(
           float bSum = max(0.001, bw.x + bw.y + bw.z);
           bw /= bSum;
           vec4 sampledDiffuseColor = texScrub * bw.x + texDirt * bw.y + texRock * bw.z;
+          sampledDiffuseColor = mix( sampledDiffuseColor, texRock * vec4(0.76, 0.77, 0.75, 1.0), vShoreWet.x * 0.82 );
+          sampledDiffuseColor.rgb *= mix( 1.0, 0.34, vShoreWet.y );
           diffuseColor *= sampledDiffuseColor;
         #endif`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor *= mix( 1.0, 0.42, vShoreWet.y );`
       );
   };
 
@@ -933,77 +945,6 @@ export function createZoneBlocksGenerator(
     return [-dYdX / len, 1 / len, -dYdZ / len];
   };
 
-  const getBlockBiomeAffinity = (bx: number, bz: number): [number, number, number] => {
-    const k = classifyBlockKind(seed, bx, bz);
-    if (k === 'scrub_grass') return [1.0, 0.0, 0.0];
-    if (k === 'rocky_dirt') return [0.0, 1.0, 0.0];
-    if (k === 'rock_formation') return [0.06, 0.36, 0.58];
-    if (k === 'mountain') return [0.04, 0.14, 0.82];
-    if (k === 'farm' || k === 'village') return [0.74, 0.26, 0.0];
-    return [0.25, 0.75, 0.0];
-  };
-
-  /**
-   * Deterministic world-space biome splat weights [scrub, rockyDirt, alpineRock]
-   * bilinearly interpolated across neighboring blocks with smooth organic noise & mountain-edge rock shift.
-   * Evaluated identically on shared ±35 block edges for zero visible checkerboard seams.
-   */
-  const sampleWildernessBiomeWeights = (
-    wx: number,
-    wz: number,
-    ny: number
-  ): [number, number, number] => {
-    const fx = wx / GRID_STEP;
-    const fz = wz / GRID_STEP;
-    const bx0 = Math.floor(fx);
-    const bz0 = Math.floor(fz);
-    const tx = fx - bx0;
-    const tz = fz - bz0;
-    const sx = tx * tx * (3 - 2 * tx);
-    const sz = tz * tz * (3 - 2 * tz);
-
-    const a00 = getBlockBiomeAffinity(bx0, bz0);
-    const a10 = getBlockBiomeAffinity(bx0 + 1, bz0);
-    const a01 = getBlockBiomeAffinity(bx0, bz0 + 1);
-    const a11 = getBlockBiomeAffinity(bx0 + 1, bz0 + 1);
-
-    let wScrub =
-      (1 - sx) * (1 - sz) * a00[0] +
-      sx * (1 - sz) * a10[0] +
-      (1 - sx) * sz * a01[0] +
-      sx * sz * a11[0];
-    let wDirt =
-      (1 - sx) * (1 - sz) * a00[1] +
-      sx * (1 - sz) * a10[1] +
-      (1 - sx) * sz * a01[1] +
-      sx * sz * a11[1];
-    let wRock =
-      (1 - sx) * (1 - sz) * a00[2] +
-      sx * (1 - sz) * a10[2] +
-      (1 - sx) * sz * a01[2] +
-      sx * sz * a11[2];
-
-    // Subtle organic domain noise breaks up rectangular block affinity transitions
-    const n1 = Math.sin(wx * 0.031 + wz * 0.023 + (seed & 0xff)) * 0.14;
-    const n2 = Math.cos(wx * 0.019 - wz * 0.037 - ((seed >>> 8) & 0xff)) * 0.12;
-    wScrub = Math.max(0, wScrub + n1);
-    wDirt = Math.max(0, wDirt - n1 * 0.6 + n2);
-    wRock = Math.max(0, wRock - n2 * 0.5);
-
-    // Blend progressively toward rocky mountain scree as terrain nears the jagged mountain foot or steepens
-    const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
-    const boundBlocks = getMountainBoundaryRadiusM(wx, wz) / GRID_STEP;
-    const mtnRock = THREE.MathUtils.clamp((rBlocks - (boundBlocks - 10)) / 11.0, 0, 1);
-    const slopeRock = THREE.MathUtils.clamp((0.94 - ny) * 3.2, 0, 0.65);
-    const extraRock = Math.max(mtnRock * mtnRock * 0.72, slopeRock);
-    wScrub *= 1 - extraRock;
-    wDirt *= 1 - extraRock * 0.65;
-    wRock += extraRock;
-
-    const sum = Math.max(0.001, wScrub + wDirt + wRock);
-    return [wScrub / sum, wDirt / sum, wRock / sum];
-  };
-
   /**
    * Builds a seamless 14x14 subdivided smooth terrain mesh spanning [-35, +35] for
    * outer roadless wilderness blocks (scrub_grass, rocky_dirt, rock_formation).
@@ -1022,6 +963,7 @@ export function createZoneBlocksGenerator(
     const normals = new Float32Array(stride * stride * 3);
     const uvs = new Float32Array(stride * stride * 2);
     const biomeWeights = new Float32Array(stride * stride * 3);
+    const shoreWets = new Float32Array(stride * stride * 2);
     const signedDist = new Float32Array(stride * stride);
     const indices: number[] = [];
 
@@ -1039,7 +981,8 @@ export function createZoneBlocksGenerator(
         }
         const y = evalWildernessSurfaceHeight(wx, wz) - tuck;
         const [nx, ny, nz] = sampleWildernessNormal(wx, wz);
-        const [bw0, bw1, bw2] = sampleWildernessBiomeWeights(wx, wz, ny);
+        const [bw0, bw1, bw2] = sampleWildernessBiomeWeights(seed, wx, wz, ny);
+        const [swCobble, swWet] = evalRiverShoreWetnessAt(wx, wz);
 
         const idx = iz * stride + ix;
         signedDist[idx] = drM;
@@ -1054,6 +997,8 @@ export function createZoneBlocksGenerator(
         biomeWeights[idx * 3] = bw0;
         biomeWeights[idx * 3 + 1] = bw1;
         biomeWeights[idx * 3 + 2] = bw2;
+        shoreWets[idx * 2] = swCobble;
+        shoreWets[idx * 2 + 1] = swWet;
       }
     }
 
@@ -1085,6 +1030,7 @@ export function createZoneBlocksGenerator(
     geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setAttribute('aBiomeWeights', new THREE.BufferAttribute(biomeWeights, 3));
+    geo.setAttribute('aShoreWet', new THREE.BufferAttribute(shoreWets, 2));
     geo.setIndex(indices);
     return geo;
   };

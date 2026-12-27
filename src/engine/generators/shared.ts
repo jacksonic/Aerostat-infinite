@@ -1207,6 +1207,79 @@ export function getCountryTerrainHeightAt(seed: number, wx: number, wz: number):
   return applyRiverTerrainCarve(wx, wz, raw);
 }
 
+function getWildernessBlockBiomeAffinity(seed: number, bx: number, bz: number): [number, number, number] {
+  const k = classifyBlockKind(seed, bx, bz);
+  if (k === 'scrub_grass') return [1.0, 0.0, 0.0];
+  if (k === 'rocky_dirt') return [0.0, 1.0, 0.0];
+  if (k === 'rock_formation') return [0.06, 0.36, 0.58];
+  if (k === 'mountain') return [0.04, 0.14, 0.82];
+  if (k === 'river') return [0.42, 0.38, 0.20];
+  if (k === 'farm' || k === 'village') return [0.74, 0.26, 0.0];
+  return [0.25, 0.75, 0.0];
+}
+
+/**
+ * Deterministic world-space biome splat weights [scrub, rockyDirt, alpineRock]
+ * bilinearly interpolated across neighboring blocks with organic noise & mountain-edge rock shift.
+ * Shared by both `zoneBlocks.ts` and `riverBlock.ts` so scrub-to-shore block edges match bit-for-bit.
+ */
+export function sampleWildernessBiomeWeights(
+  seed: number,
+  wx: number,
+  wz: number,
+  ny: number
+): [number, number, number] {
+  const fx = wx / GRID_STEP;
+  const fz = wz / GRID_STEP;
+  const bx0 = Math.floor(fx);
+  const bz0 = Math.floor(fz);
+  const tx = fx - bx0;
+  const tz = fz - bz0;
+  const sx = tx * tx * (3 - 2 * tx);
+  const sz = tz * tz * (3 - 2 * tz);
+
+  const a00 = getWildernessBlockBiomeAffinity(seed, bx0, bz0);
+  const a10 = getWildernessBlockBiomeAffinity(seed, bx0 + 1, bz0);
+  const a01 = getWildernessBlockBiomeAffinity(seed, bx0, bz0 + 1);
+  const a11 = getWildernessBlockBiomeAffinity(seed, bx0 + 1, bz0 + 1);
+
+  let wScrub =
+    (1 - sx) * (1 - sz) * a00[0] +
+    sx * (1 - sz) * a10[0] +
+    (1 - sx) * sz * a01[0] +
+    sx * sz * a11[0];
+  let wDirt =
+    (1 - sx) * (1 - sz) * a00[1] +
+    sx * (1 - sz) * a10[1] +
+    (1 - sx) * sz * a01[1] +
+    sx * sz * a11[1];
+  let wRock =
+    (1 - sx) * (1 - sz) * a00[2] +
+    sx * (1 - sz) * a10[2] +
+    (1 - sx) * sz * a01[2] +
+    sx * sz * a11[2];
+
+  // Subtle organic domain noise breaks up rectangular block affinity transitions
+  const n1 = Math.sin(wx * 0.031 + wz * 0.023 + (seed & 0xff)) * 0.14;
+  const n2 = Math.cos(wx * 0.019 - wz * 0.037 - ((seed >>> 8) & 0xff)) * 0.12;
+  wScrub = Math.max(0, wScrub + n1);
+  wDirt = Math.max(0, wDirt - n1 * 0.6 + n2);
+  wRock = Math.max(0, wRock - n2 * 0.5);
+
+  // Blend progressively toward rocky mountain scree as terrain nears the jagged mountain foot or steepens
+  const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
+  const boundBlocks = getMountainBoundaryRadiusM(wx, wz) / GRID_STEP;
+  const mtnRock = THREE.MathUtils.clamp((rBlocks - (boundBlocks - 10)) / 11.0, 0, 1);
+  const slopeRock = THREE.MathUtils.clamp((0.94 - ny) * 3.2, 0, 0.65);
+  const extraRock = Math.max(mtnRock * mtnRock * 0.72, slopeRock);
+  wScrub *= 1 - extraRock;
+  wDirt *= 1 - extraRock * 0.65;
+  wRock += extraRock;
+
+  const sum = Math.max(0.001, wScrub + wDirt + wRock);
+  return [wScrub / sum, wDirt / sum, wRock / sum];
+}
+
 /**
  * Deterministic hotel entrance rotation steps (0..3) matching buildHotelBlock in hotel.ts.
  */

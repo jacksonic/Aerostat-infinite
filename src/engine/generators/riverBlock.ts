@@ -20,11 +20,14 @@ import {
   applyBoxWorldUVs,
   bakeGroupToParts,
   getCountryTerrainHeightAt,
+  getSignedMountainDistM,
   getUncarvedCountryTerrainHeightAt,
   isGreenLineSubwayBlock,
   localBoxToWorldAABB,
   pushLightAnchor,
+  sampleWildernessBiomeWeights,
 } from './shared';
+import { getMountainHeightAt } from './mountains';
 import {
   RIVER_CANAL_CENTER_X,
   RIVER_CANAL_NORTH_BZ,
@@ -37,6 +40,7 @@ import {
   evalBridgeProfileY,
   evalRiverBridgeDeckAt,
   evalRiverFieldAt,
+  evalRiverShoreWetnessAt,
   evalRiverWaterSurfaceYAt,
   getOwnedRiverBridgesForBlock,
   getRiverZoneLabel,
@@ -82,6 +86,7 @@ const RIVER_WATER_VERT = /* glsl */ `
 attribute vec2 aFlowDir;
 attribute float aRapids;
 attribute float aBankFactor;
+attribute float aWaterDepth;
 
 uniform float uTime;
 uniform float uWaterFxEnabled;
@@ -90,16 +95,19 @@ varying vec3 vWorldPos;
 varying vec2 vFlowDir;
 varying float vRapids;
 varying float vBankFactor;
+varying float vWaterDepth;
 varying float vWaveCrest;
 
 #include <fog_pars_vertex>
 
 void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
-  float flowPhase = dot(wp.xz, aFlowDir) * 0.22 - uTime * (1.35 + aRapids * 2.8);
-  float crossPhase = dot(wp.xz, vec2(-aFlowDir.y, aFlowDir.x)) * 0.34;
-  float waveAmp = (0.045 + aRapids * 0.14) * (1.0 - aBankFactor * 0.65) * uWaterFxEnabled;
-  float swell = (sin(flowPhase + sin(crossPhase) * 0.6) * 0.65 + cos(flowPhase * 1.9 - crossPhase * 1.4) * 0.35) * waveAmp;
+  // Smooth world-space swells with constant frequency (zero lever-arm blowup at distant scrub bends!)
+  float w1 = sin(wp.x * 0.13 + wp.z * 0.15 - uTime * 2.2) * 0.62;
+  float w2 = cos(wp.x * 0.21 - wp.z * 0.19 - uTime * 2.9) * 0.38;
+  float depthMask = smoothstep(0.05, 0.95, aWaterDepth);
+  float waveAmp = (0.032 + aRapids * 0.085) * depthMask * (1.0 - aBankFactor * 0.55) * uWaterFxEnabled;
+  float swell = (w1 + w2) * waveAmp;
   vec3 pos = position;
   pos.y += swell;
   vec4 worldFinal = modelMatrix * vec4(pos, 1.0);
@@ -107,7 +115,8 @@ void main() {
   vFlowDir = aFlowDir;
   vRapids = aRapids;
   vBankFactor = aBankFactor;
-  vWaveCrest = clamp(swell / max(0.03, waveAmp) * 0.5 + 0.5, 0.0, 1.0);
+  vWaterDepth = aWaterDepth;
+  vWaveCrest = clamp(swell / max(0.025, waveAmp) * 0.5 + 0.5, 0.0, 1.0);
 
   vec4 mvPosition = viewMatrix * worldFinal;
   gl_Position = projectionMatrix * mvPosition;
@@ -124,6 +133,7 @@ varying vec3 vWorldPos;
 varying vec2 vFlowDir;
 varying float vRapids;
 varying float vBankFactor;
+varying float vWaterDepth;
 varying float vWaveCrest;
 
 #include <fog_pars_fragment>
@@ -145,26 +155,57 @@ float noise2(vec2 p) {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-void main() {
-  vec2 fDir = normalize(vFlowDir + vec2(0.0, 1e-4));
-  vec2 fPerp = vec2(-fDir.y, fDir.x);
-  float along = dot(vWorldPos.xz, fDir);
-  float across = dot(vWorldPos.xz, fPerp);
+float fbm2(vec2 p) {
+  return noise2(p) * 0.62 + noise2(p * 2.07 + vec2(5.2, 1.7)) * 0.38;
+}
 
-  float flowSpeed = (1.6 + vRapids * 4.4) * uWaterFxEnabled;
-  vec2 uv1 = vec2(across * 0.16, along * 0.11 - uTime * flowSpeed * 0.24);
-  vec2 uv2 = vec2(across * 0.31 + 3.7, along * 0.23 - uTime * flowSpeed * 0.42);
-  float n1 = noise2(uv1);
-  float n2 = noise2(uv2);
-  float ripple = n1 * 0.6 + n2 * 0.4;
+void main() {
+  // Dual-phase world-space flow mapping: evaluates smooth fBM directly in vWorldPos.xz advected by -fDir,
+  // eliminating lever-arm stretching at distant scrub bends/confluences and phase tearing across varying rapids.
+  vec2 fDir = normalize(vFlowDir + vec2(0.0, 1e-4));
+  float period = 5.5;
+  float p0 = fract(uTime / period);
+  float p1 = fract(uTime / period + 0.5);
+  float phaseBlend = abs(2.0 * p0 - 1.0);
+
+  // Calm river flow layer (constant world speed 2.2 m/s)
+  vec2 calmShift0 = fDir * (p0 * period * 2.2 * uWaterFxEnabled);
+  vec2 calmShift1 = fDir * (p1 * period * 2.2 * uWaterFxEnabled);
+  float calmA0 = fbm2((vWorldPos.xz - calmShift0) * 0.14);
+  float calmA1 = fbm2((vWorldPos.xz - calmShift1) * 0.14 + vec2(13.7, 7.3));
+  float calmRip = mix(calmA0, calmA1, phaseBlend);
+
+  float calmB0 = fbm2((vWorldPos.xz - calmShift0 * 1.25) * 0.24 + vec2(4.1, 9.2));
+  float calmB1 = fbm2((vWorldPos.xz - calmShift1 * 1.25) * 0.24 + vec2(17.8, 2.9));
+  float calmDetail = mix(calmB0, calmB1, phaseBlend);
+
+  // Brisk scrubland / country rapids flow layer (constant world speed 5.0 m/s)
+  vec2 rapShift0 = fDir * (p0 * period * 5.0 * uWaterFxEnabled);
+  vec2 rapShift1 = fDir * (p1 * period * 5.0 * uWaterFxEnabled);
+  float rap0 = fbm2((vWorldPos.xz - rapShift0) * 0.22 + vec2(3.1, 8.9));
+  float rap1 = fbm2((vWorldPos.xz - rapShift1) * 0.22 + vec2(19.4, 2.6));
+  float rapRip = mix(rap0, rap1, phaseBlend);
+
+  float rapMask = smoothstep(0.05, 0.85, vRapids);
+  float ripple = mix(calmRip * 0.65 + calmDetail * 0.35, rapRip, rapMask);
+
+  // Organic ripple-feathered jagged shoreline edge
+  float shoreD = vWaterDepth + (ripple - 0.5) * 0.16;
+  float shoreAlpha = smoothstep(-0.04, 0.24, shoreD);
+  if (shoreAlpha < 0.01) discard;
 
   // Deep moonlit teal-navy river palette matching oceanWater seamlessly at harbor mouth
   vec3 deepCol = vec3(0.032, 0.095, 0.148);
   vec3 shallowCol = vec3(0.068, 0.155, 0.205);
-  vec3 waterCol = mix(deepCol, shallowCol, vBankFactor * 0.65 + vRapids * 0.35);
+  float shallowMask = max(vBankFactor * 0.65, 1.0 - smoothstep(0.1, 1.2, shoreD));
+  vec3 waterCol = mix(deepCol, shallowCol, clamp(shallowMask + rapMask * 0.28, 0.0, 1.0));
 
-  // Subtle moonlight normal perturbation & glint
-  vec3 microN = normalize(vec3((n1 - 0.5) * (0.28 + vRapids * 0.32), 1.0, (n2 - 0.5) * (0.28 + vRapids * 0.32)));
+  // Smooth moonlight normal perturbation & glint
+  vec3 microN = normalize(vec3(
+    (calmRip - 0.5) * (0.22 + rapMask * 0.24),
+    1.0,
+    (calmDetail - 0.5) * (0.22 + rapMask * 0.24)
+  ));
   vec3 moonDir = normalize(vec3(-0.36, 0.84, 0.41));
   vec3 viewDir = normalize(cameraPosition - vWorldPos);
   vec3 halfV = normalize(moonDir + viewDir);
@@ -172,20 +213,22 @@ void main() {
   float ndl = max(dot(microN, moonDir), 0.0);
   vec3 lit = waterCol * (0.62 + ndl * 0.68);
 
-  float specPow = mix(38.0, 18.0, vRapids);
+  float specPow = mix(38.0, 18.0, rapMask);
   float glint = pow(max(dot(microN, halfV), 0.0), specPow) * (0.22 + 0.58 * uSpecularEnabled) * uWaterFxEnabled;
-  float streakGlint = smoothstep(0.68, 0.96, ripple) * pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 8.0) * 0.18 * uWaterFxEnabled;
+  float streakGlint = smoothstep(0.66, 0.94, ripple) * pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 8.0) * 0.16 * uWaterFxEnabled;
 
-  // Bank foam & whitewater rapids foam streaks
-  float bankFoam = smoothstep(0.74, 0.98, vBankFactor) * smoothstep(0.36, 0.72, ripple) * (0.35 + vRapids * 0.55);
-  float rapidStreak = smoothstep(0.56 - vRapids * 0.26, 0.86 - vRapids * 0.16, ripple) * vRapids * 0.82;
-  float crestFoam = smoothstep(0.65, 0.95, vWaveCrest) * vRapids * 0.38;
-  float totalFoam = clamp(bankFoam + rapidStreak + crestFoam, 0.0, 0.92);
-  vec3 foamCol = vec3(0.62, 0.74, 0.84);
+  // Delicate foaming shoreline lace + smooth whitewater rapids streaks
+  float lapBand = smoothstep(0.0, 0.14, shoreD) * (1.0 - smoothstep(0.14, 0.56, shoreD));
+  float shoreFoam = lapBand * smoothstep(0.30, 0.72, ripple) * (0.45 + rapMask * 0.42);
+  float bankFoam = smoothstep(0.76, 0.98, vBankFactor) * smoothstep(0.40, 0.76, ripple) * (0.22 + rapMask * 0.35);
+  float rapidStreak = smoothstep(0.56 - rapMask * 0.22, 0.86 - rapMask * 0.14, rapRip) * rapMask * 0.68;
+  float crestFoam = smoothstep(0.65, 0.95, vWaveCrest) * rapMask * 0.26;
+  float totalFoam = clamp(shoreFoam + bankFoam + rapidStreak + crestFoam, 0.0, 0.88);
+  vec3 foamCol = vec3(0.64, 0.76, 0.86);
 
   vec3 col = mix(lit + vec3(0.24, 0.34, 0.44) * (glint + streakGlint), foamCol, totalFoam);
 
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(col, shoreAlpha);
   #include <fog_fragment>
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -340,6 +383,8 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       ]),
       fog: true,
       toneMapped: true,
+      transparent: true,
+      depthWrite: true,
     })
   );
 
@@ -351,6 +396,71 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       polygonOffsetUnits: 1,
     })
   );
+
+  // Seamless PBR 3-way biome-splatted + wet-shore terrain material matching zoneBlocks.ts wildernessTerrainMat bit-for-bit
+  const ct = mats.countryTextures;
+  const scrubRiverTerrainMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: ct.rockyDirt.map,
+      bumpMap: ct.rockyDirt.bumpMap,
+      bumpScale: 0.085,
+      roughness: 0.96,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    })
+  );
+  scrubRiverTerrainMat.customProgramCacheKey = () => 'river_wilderness_splat_std_v1';
+  scrubRiverTerrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uScrubMap = { value: ct.scrubGrass.map };
+    shader.uniforms.uRockMap = { value: ct.coastalRock.map };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec3 aBiomeWeights;
+        attribute vec2 aShoreWet;
+        varying vec3 vBiomeWeights;
+        varying vec2 vShoreWet;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vBiomeWeights = aBiomeWeights;
+        vShoreWet = aShoreWet;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uScrubMap;
+        uniform sampler2D uRockMap;
+        varying vec3 vBiomeWeights;
+        varying vec2 vShoreWet;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          vec4 texScrub = texture2D( uScrubMap, vMapUv );
+          vec4 texDirt = texture2D( map, vMapUv );
+          vec4 texRock = texture2D( uRockMap, vMapUv * 0.85 );
+          vec3 bw = vBiomeWeights;
+          float bSum = max(0.001, bw.x + bw.y + bw.z);
+          bw /= bSum;
+          vec4 sampledDiffuseColor = texScrub * bw.x + texDirt * bw.y + texRock * bw.z;
+          sampledDiffuseColor = mix( sampledDiffuseColor, texRock * vec4(0.76, 0.77, 0.75, 1.0), vShoreWet.x * 0.82 );
+          sampledDiffuseColor.rgb *= mix( 1.0, 0.34, vShoreWet.y );
+          diffuseColor *= sampledDiffuseColor;
+        #endif`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor *= mix( 1.0, 0.42, vShoreWet.y );`
+      );
+  };
 
   const bridgeSteelMat = regMat(
     new THREE.MeshStandardMaterial({
@@ -1452,6 +1562,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     const flowDirs = new Float32Array(wCount * 2);
     const rapidsArr = new Float32Array(wCount);
     const bankFactors = new Float32Array(wCount);
+    const waterDepths = new Float32Array(wCount);
     for (let i = 0; i < wCount; i++) {
       const lx = wPos.getX(i);
       const wx = cx + lx;
@@ -1460,10 +1571,12 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       flowDirs[i * 2 + 1] = 1; // Flowing south (+Z) into harbor ocean
       rapidsArr[i] = 0.0;
       bankFactors[i] = THREE.MathUtils.clamp((distCenter - (RIVER_CANAL_WATER_HALF_W - 7.0)) / 7.5, 0, 1);
+      waterDepths[i] = 2.8;
     }
     waterGeo.setAttribute('aFlowDir', new THREE.BufferAttribute(flowDirs, 2));
     waterGeo.setAttribute('aRapids', new THREE.BufferAttribute(rapidsArr, 1));
     waterGeo.setAttribute('aBankFactor', new THREE.BufferAttribute(bankFactors, 1));
+    waterGeo.setAttribute('aWaterDepth', new THREE.BufferAttribute(waterDepths, 1));
     const waterMesh = new THREE.Mesh(waterGeo, riverWaterMat);
     waterMesh.receiveShadow = false;
     waterMesh.castShadow = false;
@@ -1712,80 +1825,214 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     const isMidtown = rBlocks <= MIDTOWN_RADIUS_BLOCKS + 0.5;
     const isScrub = rBlocks >= COUNTRY_WILDERNESS_BLOCKS - 10;
 
-    // 1. Continuous Sculpted Riverbank + Riverbed Terrain Mesh (14×14 grid, exact boundary stitching at ±35)
-    const segs = 14;
-    const terrainGeo = new THREE.PlaneGeometry(GRID_STEP, GRID_STEP, segs, segs);
-    terrainGeo.rotateX(-Math.PI / 2);
-    const tPos = terrainGeo.attributes.position;
-    const tColors = new Float32Array(tPos.count * 3);
-
-    const colMidtownGrass = new THREE.Color(0x283e26);
-    const colCountryGrass = new THREE.Color(0x324628);
-    const colScrubSoil = new THREE.Color(0x5a523e);
-    const colCobbleBank = new THREE.Color(0x4b4a46);
-    const colWetShore = new THREE.Color(0x2b302f);
-    const colBed = new THREE.Color(0x192023);
-    const colTmp = new THREE.Color();
-
+    // 1. High-Resolution Sculpted Riverbank + Riverbed Terrain Mesh (28×28 = 2.5m grid for crisp jagged coves,
+    // with odd perimeter vertices linearly stitched to 14×14 neighbor blocks for zero T-junction cracks!)
+    const segs = 28;
+    const stride = segs + 1;
+    const half = GRID_STEP * 0.5;
+    const step = GRID_STEP / segs;
     let minY = Infinity;
     let maxY = -Infinity;
 
-    for (let i = 0; i < tPos.count; i++) {
-      const lx = tPos.getX(i);
-      const lz = tPos.getZ(i);
-      const wx = cx + lx;
-      const wz = cz + lz;
-      const y = sampleRiverTerrainY(seed, wx, wz);
-      tPos.setY(i, y);
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
+    if (isScrub) {
+      // Seamless PBR scrub-to-shore terrain matching zoneBlocks.ts wildernessTerrainMat bit-for-bit on all ±35m borders
+      const uvDiv = 14.0;
+      const positions = new Float32Array(stride * stride * 3);
+      const normals = new Float32Array(stride * stride * 3);
+      const uvs = new Float32Array(stride * stride * 2);
+      const biomeWeights = new Float32Array(stride * stride * 3);
+      const shoreWets = new Float32Array(stride * stride * 2);
+      const signedDist = new Float32Array(stride * stride);
+      const indices: number[] = [];
 
-      const s = evalRiverFieldAt(wx, wz, _sampleScratch);
-      const landCol = isMidtown ? colMidtownGrass : isScrub ? colScrubSoil : colCountryGrass;
-      if (!s.inInfluence) {
-        colTmp.copy(landCol);
-      } else {
-        const bankDist = s.distFromCenter - s.halfWidth;
-        if (bankDist <= -3.5) {
-          colTmp.copy(colBed);
-        } else if (bankDist <= 1.2) {
-          const t = THREE.MathUtils.clamp((bankDist + 3.5) / 4.7, 0, 1);
-          colTmp.copy(colBed).lerp(colWetShore, t);
-        } else if (bankDist <= 5.5) {
-          const t = THREE.MathUtils.clamp((bankDist - 1.2) / 4.3, 0, 1);
-          colTmp.copy(colWetShore).lerp(colCobbleBank, t);
-        } else {
-          const t = THREE.MathUtils.clamp((bankDist - 5.5) / Math.max(4.0, s.bankWidth - 5.5), 0, 1);
-          colTmp.copy(colCobbleBank).lerp(landCol, t);
+      const evalWildernessY = (wx: number, wz: number): number =>
+        Math.max(getCountryTerrainHeightAt(seed, wx, wz), getMountainHeightAt(seed, wx, wz));
+
+      const sampleNorm = (wx: number, wz: number): [number, number, number] => {
+        const eps = 0.6;
+        const dYdX = (evalWildernessY(wx + eps, wz) - evalWildernessY(wx - eps, wz)) / (2 * eps);
+        const dYdZ = (evalWildernessY(wx, wz + eps) - evalWildernessY(wx, wz - eps)) / (2 * eps);
+        const len = Math.hypot(dYdX, 1, dYdZ);
+        return [-dYdX / len, 1 / len, -dYdZ / len];
+      };
+
+      for (let iz = 0; iz <= segs; iz++) {
+        const lz = -half + iz * step;
+        const wz = cz + lz;
+        for (let ix = 0; ix <= segs; ix++) {
+          const lx = -half + ix * step;
+          const wx = cx + lx;
+          const drM = getSignedMountainDistM(wx, wz);
+          let tuck = 0;
+          if (drM > 0) {
+            const tt = Math.min(1, drM / 18.0);
+            tuck = tt * tt * (3 - 2 * tt) * 2.8;
+          }
+          const y = evalWildernessY(wx, wz) - tuck;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          const [nx, ny, nz] = sampleNorm(wx, wz);
+          const [bw0, bw1, bw2] = sampleWildernessBiomeWeights(seed, wx, wz, ny);
+          const [swCobble, swWet] = evalRiverShoreWetnessAt(wx, wz);
+
+          const idx = iz * stride + ix;
+          signedDist[idx] = drM;
+          positions[idx * 3] = lx;
+          positions[idx * 3 + 1] = y;
+          positions[idx * 3 + 2] = lz;
+          normals[idx * 3] = nx;
+          normals[idx * 3 + 1] = ny;
+          normals[idx * 3 + 2] = nz;
+          uvs[idx * 2] = wx / uvDiv;
+          uvs[idx * 2 + 1] = wz / uvDiv;
+          biomeWeights[idx * 3] = bw0;
+          biomeWeights[idx * 3 + 1] = bw1;
+          biomeWeights[idx * 3 + 2] = bw2;
+          shoreWets[idx * 2] = swCobble;
+          shoreWets[idx * 2 + 1] = swWet;
         }
       }
-      tColors[i * 3] = colTmp.r;
-      tColors[i * 3 + 1] = colTmp.g;
-      tColors[i * 3 + 2] = colTmp.b;
-    }
-    terrainGeo.setAttribute('color', new THREE.BufferAttribute(tColors, 3));
-    terrainGeo.computeVertexNormals();
-    const terrainMesh = new THREE.Mesh(terrainGeo, riverTerrainMat);
-    terrainMesh.receiveShadow = true;
-    surfaceGroup.add(terrainMesh);
 
-    // 2. Flowing River Water Sheet (only triangles touching water channel + 3.5m shoreline tuck!)
-    const wSegs = 14;
-    const step = GRID_STEP / wSegs;
+      // Stitch odd perimeter vertices linearly between even (5.0m) vertices so ±35m edges match 14x14 scrub blocks bit-for-bit
+      const stitchOddVert = (idx: number, iA: number, iB: number) => {
+        positions[idx * 3 + 1] = 0.5 * (positions[iA * 3 + 1] + positions[iB * 3 + 1]);
+        const nx = normals[iA * 3] + normals[iB * 3];
+        const ny = normals[iA * 3 + 1] + normals[iB * 3 + 1];
+        const nz = normals[iA * 3 + 2] + normals[iB * 3 + 2];
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        normals[idx * 3] = nx / nl;
+        normals[idx * 3 + 1] = ny / nl;
+        normals[idx * 3 + 2] = nz / nl;
+        biomeWeights[idx * 3] = 0.5 * (biomeWeights[iA * 3] + biomeWeights[iB * 3]);
+        biomeWeights[idx * 3 + 1] = 0.5 * (biomeWeights[iA * 3 + 1] + biomeWeights[iB * 3 + 1]);
+        biomeWeights[idx * 3 + 2] = 0.5 * (biomeWeights[iA * 3 + 2] + biomeWeights[iB * 3 + 2]);
+        shoreWets[idx * 2] = 0.5 * (shoreWets[iA * 2] + shoreWets[iB * 2]);
+        shoreWets[idx * 2 + 1] = 0.5 * (shoreWets[iA * 2 + 1] + shoreWets[iB * 2 + 1]);
+      };
+      for (let ix = 1; ix < segs; ix += 2) {
+        stitchOddVert(ix, ix - 1, ix + 1);
+        stitchOddVert(segs * stride + ix, segs * stride + ix - 1, segs * stride + ix + 1);
+      }
+      for (let iz = 1; iz < segs; iz += 2) {
+        stitchOddVert(iz * stride, (iz - 1) * stride, (iz + 1) * stride);
+        stitchOddVert(iz * stride + segs, (iz - 1) * stride + segs, (iz + 1) * stride + segs);
+      }
+
+      for (let iz = 0; iz < segs; iz++) {
+        for (let ix = 0; ix < segs; ix++) {
+          const i00 = iz * stride + ix;
+          const i10 = i00 + 1;
+          const i01 = i00 + stride;
+          const i11 = i01 + 1;
+          if (
+            signedDist[i00] > 20.0 &&
+            signedDist[i10] > 20.0 &&
+            signedDist[i01] > 20.0 &&
+            signedDist[i11] > 20.0
+          ) {
+            continue;
+          }
+          if ((ix + iz) % 2 === 0) {
+            indices.push(i00, i01, i11, i00, i11, i10);
+          } else {
+            indices.push(i00, i01, i10, i10, i01, i11);
+          }
+        }
+      }
+
+      const terrainGeo = new THREE.BufferGeometry();
+      terrainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      terrainGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      terrainGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      terrainGeo.setAttribute('aBiomeWeights', new THREE.BufferAttribute(biomeWeights, 3));
+      terrainGeo.setAttribute('aShoreWet', new THREE.BufferAttribute(shoreWets, 2));
+      terrainGeo.setIndex(indices);
+      const terrainMesh = new THREE.Mesh(terrainGeo, scrubRiverTerrainMat);
+      terrainMesh.receiveShadow = true;
+      surfaceGroup.add(terrainMesh);
+    } else {
+      const terrainGeo = new THREE.PlaneGeometry(GRID_STEP, GRID_STEP, segs, segs);
+      terrainGeo.rotateX(-Math.PI / 2);
+      const tPos = terrainGeo.attributes.position;
+      const tColors = new Float32Array(tPos.count * 3);
+
+      const colMidtownGrass = new THREE.Color(0x283e26);
+      const colCountryGrass = new THREE.Color(0x324628);
+      const colCobbleBank = new THREE.Color(0x4b4a46);
+      const colWetShore = new THREE.Color(0x2b302f);
+      const colBed = new THREE.Color(0x192023);
+      const colTmp = new THREE.Color();
+
+      for (let i = 0; i < tPos.count; i++) {
+        const lx = tPos.getX(i);
+        const lz = tPos.getZ(i);
+        const wx = cx + lx;
+        const wz = cz + lz;
+        const y = sampleRiverTerrainY(seed, wx, wz);
+        tPos.setY(i, y);
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+
+        const s = evalRiverFieldAt(wx, wz, _sampleScratch);
+        const landCol = isMidtown ? colMidtownGrass : colCountryGrass;
+        if (!s.inInfluence) {
+          colTmp.copy(landCol);
+        } else {
+          const bankDist = s.distFromCenter - s.halfWidth;
+          if (bankDist <= -3.5) {
+            colTmp.copy(colBed);
+          } else if (bankDist <= 1.2) {
+            const t = THREE.MathUtils.clamp((bankDist + 3.5) / 4.7, 0, 1);
+            colTmp.copy(colBed).lerp(colWetShore, t);
+          } else if (bankDist <= 5.5) {
+            const t = THREE.MathUtils.clamp((bankDist - 1.2) / 4.3, 0, 1);
+            colTmp.copy(colWetShore).lerp(colCobbleBank, t);
+          } else {
+            const t = THREE.MathUtils.clamp((bankDist - 5.5) / Math.max(4.0, s.bankWidth - 5.5), 0, 1);
+            colTmp.copy(colCobbleBank).lerp(landCol, t);
+          }
+        }
+        tColors[i * 3] = colTmp.r;
+        tColors[i * 3 + 1] = colTmp.g;
+        tColors[i * 3 + 2] = colTmp.b;
+      }
+      // Stitch odd perimeter vertices linearly between even (5.0m) vertices for seamless country borders
+      for (let ix = 1; ix < segs; ix += 2) {
+        tPos.setY(ix, 0.5 * (tPos.getY(ix - 1) + tPos.getY(ix + 1)));
+        const bot = segs * stride + ix;
+        tPos.setY(bot, 0.5 * (tPos.getY(bot - 1) + tPos.getY(bot + 1)));
+      }
+      for (let iz = 1; iz < segs; iz += 2) {
+        const left = iz * stride;
+        tPos.setY(left, 0.5 * (tPos.getY((iz - 1) * stride) + tPos.getY((iz + 1) * stride)));
+        const right = iz * stride + segs;
+        tPos.setY(right, 0.5 * (tPos.getY((iz - 1) * stride + segs) + tPos.getY((iz + 1) * stride + segs)));
+      }
+      terrainGeo.setAttribute('color', new THREE.BufferAttribute(tColors, 3));
+      terrainGeo.computeVertexNormals();
+      const terrainMesh = new THREE.Mesh(terrainGeo, riverTerrainMat);
+      terrainMesh.receiveShadow = true;
+      surfaceGroup.add(terrainMesh);
+    }
+
+    // 2. High-Resolution Flowing River Water Sheet (28×28 = 2.5m grid matching jagged coves + alpha-feathered shore!)
+    const wSegs = 28;
+    const wStep = GRID_STEP / wSegs;
     const wPositions: number[] = [];
     const wFlows: number[] = [];
     const wRapids: number[] = [];
     const wBanks: number[] = [];
+    const wDepths: number[] = [];
     const wIndices: number[] = [];
     const vMap = new Int32Array((wSegs + 1) * (wSegs + 1)).fill(-1);
 
     const gridWet = new Uint8Array((wSegs + 1) * (wSegs + 1));
     for (let iz = 0; iz <= wSegs; iz++) {
       for (let ix = 0; ix <= wSegs; ix++) {
-        const lx = -35 + ix * step;
-        const lz = -35 + iz * step;
+        const lx = -35 + ix * wStep;
+        const lz = -35 + iz * wStep;
         const s = evalRiverFieldAt(cx + lx, cz + lz, _sampleScratch);
-        if (s.inInfluence && s.distFromCenter <= s.halfWidth + 4.5) {
+        if (s.inInfluence && s.distFromCenter <= s.halfWidth + 5.5) {
           gridWet[iz * (wSegs + 1) + ix] = 1;
         }
       }
@@ -1794,12 +2041,13 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     const ensureWaterVert = (ix: number, iz: number): number => {
       const idx = iz * (wSegs + 1) + ix;
       if (vMap[idx] !== -1) return vMap[idx];
-      const lx = -35 + ix * step;
-      const lz = -35 + iz * step;
+      const lx = -35 + ix * wStep;
+      const lz = -35 + iz * wStep;
       const wx = cx + lx;
       const wz = cz + lz;
       const s = evalRiverFieldAt(wx, wz, _sampleScratch);
       const wy = evalRiverWaterSurfaceYAt(wx, wz);
+      const gy = sampleRiverTerrainY(seed, wx, wz);
       const vId = wPositions.length / 3;
       wPositions.push(lx, wy, lz);
       wFlows.push(s.inInfluence ? s.flowX : 0, s.inInfluence ? s.flowZ : 1);
@@ -1808,6 +2056,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         ? THREE.MathUtils.clamp((s.distFromCenter - (s.halfWidth - 6.5)) / 7.5, 0, 1)
         : 1.0;
       wBanks.push(bf);
+      wDepths.push(wy - gy);
       vMap[idx] = vId;
       return vId;
     };
@@ -1834,17 +2083,22 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       waterGeo.setAttribute('aFlowDir', new THREE.Float32BufferAttribute(wFlows, 2));
       waterGeo.setAttribute('aRapids', new THREE.Float32BufferAttribute(wRapids, 1));
       waterGeo.setAttribute('aBankFactor', new THREE.Float32BufferAttribute(wBanks, 1));
+      waterGeo.setAttribute('aWaterDepth', new THREE.Float32BufferAttribute(wDepths, 1));
       waterGeo.setIndex(wIndices);
       waterGeo.computeVertexNormals();
       const waterMesh = new THREE.Mesh(waterGeo, riverWaterMat);
+      waterMesh.renderOrder = 1;
       surfaceGroup.add(waterMesh);
     }
 
-    // 3. Natural Riverbank Boulders, Rapids Mid-Stream Rocks + Foam Rings, & Bankside Trees
-    const boulderCount = isScrub ? 14 : isMidtown ? 7 : 10;
+    // 3. Natural Riverbank Boulders, Rapids Mid-Stream Rocks + Foam Rings, & Bankside Trees / Scrub Bushes
+    const isRoadlessScrub = rBlocks >= COUNTRY_WILDERNESS_BLOCKS;
+    const propSpread = isRoadlessScrub ? 66.0 : 58.0;
+    const propEdgeLimit = isRoadlessScrub ? 33.2 : 25.0;
+    const boulderCount = isScrub ? 18 : isMidtown ? 7 : 10;
     for (let bi = 0; bi < boulderCount; bi++) {
-      const lx = (rng() - 0.5) * 58.0;
-      const lz = (rng() - 0.5) * 58.0;
+      const lx = (rng() - 0.5) * propSpread;
+      const lz = (rng() - 0.5) * propSpread;
       const wx = cx + lx;
       const wz = cz + lz;
       const s = evalRiverFieldAt(wx, wz, _sampleScratch);
@@ -1856,8 +2110,8 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       const isShoreRock = bankDist >= -1.8 && bankDist <= 6.2;
       if (!isRapidRock && !isShoreRock) continue;
 
-      // Stay clear of E-W / N-S street crossings
-      if (Math.abs(lx) > 25.0 || Math.abs(lz) > 25.0) continue;
+      // Stay clear of E-W / N-S street crossings in city/country zones
+      if (Math.abs(lx) > propEdgeLimit || Math.abs(lz) > propEdgeLimit) continue;
 
       const rx = (isRapidRock ? 1.15 : 0.95) + rng() * 1.45;
       const ry = (isRapidRock ? 0.85 : 0.65) + rng() * 0.95;
@@ -1888,11 +2142,13 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     }
 
     // Bankside trees & scrub bushes safely outside roadways and above waterline
-    const treeCount = isScrub ? 6 : 8;
+    const treeCount = isScrub ? 8 : 8;
+    const treeSpread = isRoadlessScrub ? 64.0 : 52.0;
+    const treeEdgeLimit = isRoadlessScrub ? 32.5 : 25.5;
     for (let ti = 0; ti < treeCount; ti++) {
-      const lx = (rng() - 0.5) * 52.0;
-      const lz = (rng() - 0.5) * 52.0;
-      if (Math.abs(lx) > 25.5 || Math.abs(lz) > 25.5) continue;
+      const lx = (rng() - 0.5) * treeSpread;
+      const lz = (rng() - 0.5) * treeSpread;
+      if (Math.abs(lx) > treeEdgeLimit || Math.abs(lz) > treeEdgeLimit) continue;
       const wx = cx + lx;
       const wz = cz + lz;
       const s = evalRiverFieldAt(wx, wz, _sampleScratch);
@@ -1930,6 +2186,30 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       colliders.push(
         localBoxToWorldAABB(cx, cz, 0, lx, lz, trunkR + 0.22, trunkR + 0.22, gy + trunkH, gy - 0.6)
       );
+    }
+
+    // Low sagebrush / chaparral scrub bushes blending outer scrubland right up to the rocky shore
+    if (isScrub) {
+      const bushCount = 14;
+      for (let bi = 0; bi < bushCount; bi++) {
+        const lx = (rng() - 0.5) * propSpread;
+        const lz = (rng() - 0.5) * propSpread;
+        if (Math.abs(lx) > propEdgeLimit || Math.abs(lz) > propEdgeLimit) continue;
+        const wx = cx + lx;
+        const wz = cz + lz;
+        const s = evalRiverFieldAt(wx, wz, _sampleScratch);
+        if (s.inInfluence && s.distFromCenter < s.halfWidth + 4.8) continue;
+        const gy = sampleRiverTerrainY(seed, wx, wz);
+        const br = 0.72 + rng() * 0.78;
+        const bh = 0.52 + rng() * 0.45;
+        const bush = new THREE.Mesh(foliageGeo, scrubFoliageMat);
+        bush.position.set(lx, gy + bh * 0.42, lz);
+        bush.scale.set(br, bh, br * (0.8 + rng() * 0.4));
+        bush.rotation.y = rng() * Math.PI * 2;
+        bush.receiveShadow = true;
+        staticBakeGroup.add(bush);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, gy + bh * 0.42, lz, br * 1.4, bh * 1.1, br * 1.4);
+      }
     }
 
     // 3b. Midtown River-Edge Approach Roadways, Retaining Embankments & Sidewalks:
