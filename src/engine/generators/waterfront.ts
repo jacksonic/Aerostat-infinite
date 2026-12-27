@@ -4,7 +4,11 @@ import {
   CollisionBox,
   ConeLightData,
   HarborWalkableZone,
+  HotelFloorSlab,
+  HotelInteriorZone,
+  HotelStairFlight,
   LightAnchor,
+  RainShelterBox,
   StaticCarHeadlightRig,
   WorldArtifact,
 } from '../../types/world';
@@ -35,6 +39,7 @@ import {
   localBoxToWorldAABB,
   localToWorldXZ,
   pushLightAnchor,
+  pushRainShelterBox,
 } from './shared';
 import { isGreenYardBlock } from './greenYardPath';
 import { pushRedLoopSurfaceCasters } from './redLineLoop';
@@ -61,6 +66,13 @@ import {
   getDockYardBay,
   pickHarborBackYardKind,
 } from './truckYards';
+import {
+  MidtownHouseInteriorCtx,
+  MidtownHouseLightSpec,
+  bakeMidtownHouseInteriorLights,
+  buildWalkableMidtownHouse,
+  createMidtownHouseInteriorMaterials,
+} from './midtownHouseInterior';
 
 interface BackYardSpec {
   minX: number;
@@ -226,6 +238,7 @@ export function createWaterfrontGenerator(
 
   // Shared cached materials & geometries for Midtown coastal parkland/houses & Country rocky beach
   const ct = mats.countryTextures;
+  const coastImats = createMidtownHouseInteriorMaterials(mats, regMat);
   const coastLawnMat = regMat(
     new THREE.MeshStandardMaterial({
       color: 0x5c8b4a,
@@ -496,7 +509,36 @@ export function createWaterfrontGenerator(
         pushStaticBoxCaster(staticCasters, cx, cz, 0, bxp, 0.62, benchZ, 2.0, 0.9, 0.58);
       }
 
-      // Detailed 1930s Coastal Clapboard Cottages facing the Ocean (z = -8.5)
+      const hotelInteriorGroup = new THREE.Group();
+      hotelInteriorGroup.visible = false;
+      blockGroup.add(hotelInteriorGroup);
+      const intGroup = new THREE.Group();
+      const tmpIntGeos: THREE.BufferGeometry[] = [];
+      const interiorCasters: StaticShadowCaster[] = [];
+      const mhFloors: HotelFloorSlab[] = [];
+      const mhStairs: HotelStairFlight[] = [];
+      const interiorLightSpecs: MidtownHouseLightSpec[] = [];
+      const rainShelters: RainShelterBox[] = [];
+      const coastBctx: MidtownHouseInteriorCtx = {
+        cx,
+        cz,
+        rotSteps: 0,
+        mats,
+        imats: coastImats,
+        extGroup: bakeGroup,
+        tmpExtGeos: tmpGeos,
+        intGroup,
+        tmpIntGeos,
+        colliders,
+        staticCasters,
+        interiorCasters,
+        floors: mhFloors,
+        stairs: mhStairs,
+        lightSpecs: interiorLightSpecs,
+        pushStaticBoxCaster,
+      };
+
+      // Detailed 1930s Coastal Clapboard Cottages facing the Ocean (walkable 2-story interiors!)
       for (let hi = 0; hi < 3; hi++) {
         const lx = -19.5 + hi * 19.5;
         if (hasSouthSubwayEntry && lx > 0) continue;
@@ -505,57 +547,105 @@ export function createWaterfrontGenerator(
         const hd = 8.2;
         const hh = 5.2;
         const hz = -9.5;
+        const baseY = 0.14;
+        const foundH = 0.64;
+        const porchW = hw - 0.8;
+        const porchD = 2.4;
+        const porchStartZ = hd * 0.5 + 0.12;
+        const porchZ = porchStartZ + porchD * 0.5;
+        const porchFrontZ = porchStartZ + porchD;
+        const houseHash = hashCoords(seed, bx * 29 + hi, bz * 17, 733);
 
-        // Foundation + clapboard walls + corner trim + mid belt
-        addBox(hw + 0.24, 0.65, hd + 0.24, lx, 0.46, hz, mats.limestone);
-        addBox(hw, hh, hd, lx, 0.78 + hh * 0.5, hz, siding, 0, 0, 0, 4);
-        addBox(hw + 0.3, 0.14, hd + 0.3, lx, 0.78 + 2.65, hz, coastWhiteTrimMat);
-        addBox(hw + 0.52, 0.16, hd + 0.52, lx, 0.78 + hh + 0.05, hz, coastWhiteTrimMat);
-        // Pitched dual-slope coastal roof + brick chimney + front dormer
-        const roofBaseY = 0.78 + hh;
+        // Foundation plinth (strictly below floor slab top 0.78)
+        addBox(hw + 0.24, foundH, hd + 0.24, lx, baseY + foundH * 0.5, hz, mats.limestone);
+
+        // Pierced exterior clapboard walls, transparent windows, wide open front/back doors & full 2-story interior!
+        const shellRes = buildWalkableMidtownHouse(coastBctx, {
+          lx,
+          lz: hz,
+          yaw: 0,
+          baseY,
+          width: hw,
+          depth: hd,
+          foundH,
+          wallH: hh,
+          stories: 2,
+          sidingMat: siding,
+          whiteTrimMat: coastWhiteTrimMat,
+          shutterMat: coastShutterMat,
+          brickMat: mats.darkBrick,
+          porchW,
+          porchD,
+          porchStartZ,
+          houseHash,
+          hasBackDoor: true,
+        });
+
+        // Corner trim pilasters & roof cornice fascia
+        for (const sx of [-1, 1] as const) {
+          for (const sz of [-1, 1] as const) {
+            addBox(0.24, hh - 0.04, 0.24, lx + sx * (hw * 0.5 - 0.04), baseY + foundH + hh * 0.5, hz + sz * (hd * 0.5 - 0.04), coastWhiteTrimMat);
+          }
+        }
+        const roofBaseY = baseY + foundH + hh;
+        addBox(hw + 0.52, 0.16, hd + 0.52, lx, roofBaseY + 0.05, hz, coastWhiteTrimMat);
+
+        // Pitched dual-slope coastal roof + aligned exterior brick chimney + front dormer
         const rH = 2.6;
         const slopeLen = Math.hypot(hw * 0.5 + 0.45, rH + 0.2);
         const slopeAng = Math.atan2(rH + 0.2, hw * 0.5 + 0.45);
         addBox(slopeLen, 0.18, hd + 0.7, lx - (hw * 0.25 + 0.14), roofBaseY + rH * 0.5 + 0.06, hz, coastRoofMat, 0, 0, slopeAng, 4);
         addBox(slopeLen, 0.18, hd + 0.7, lx + (hw * 0.25 + 0.14), roofBaseY + rH * 0.5 + 0.06, hz, coastRoofMat, 0, 0, -slopeAng, 4);
-        addBox(0.9, 5.2, 0.9, lx + 3.2, roofBaseY + 1.0, hz - 1.2, mats.darkBrick);
+        const chimTopY = roofBaseY + rH + 1.05;
+        const chimBaseY = baseY + foundH + 0.15;
+        const chimH = chimTopY - chimBaseY;
+        addBox(0.9, chimH, 0.9, lx + shellRes.chimX, chimBaseY + chimH * 0.5, hz + shellRes.chimZ, mats.darkBrick);
         addBox(1.8, 1.3, 1.8, lx, roofBaseY + 0.95, hz + 2.2, siding, 0, 0, 0, 4);
         addBox(2.05, 0.14, 2.0, lx, roofBaseY + 1.65, hz + 2.2, coastRoofMat, 0, 0, 0, 4);
         addBox(0.95, 0.78, 0.12, lx, roofBaseY + 0.95, hz + 3.12, mats.windowWarmLit);
 
-        // Ocean-facing covered front veranda (+Z side) with steps, columns & railings
-        addBox(hw - 0.8, 0.65, 2.4, lx, 0.46, hz + hd * 0.5 + 1.2, mats.weatheredWood);
-        addBox(hw - 0.3, 0.16, 2.8, lx, 3.62, hz + hd * 0.5 + 1.35, coastRoofMat, 0.16, 0, 0, 4);
+        // Ocean-facing covered front veranda (+Z side) with steps, threshold, columns & railings
+        addBox(porchW, foundH, porchD, lx, baseY + foundH * 0.5, hz + porchZ, mats.weatheredWood);
+        addBox(1.80, 0.02, 0.20, lx, baseY + foundH + 0.01, hz + hd * 0.5 + 0.06, mats.limestone);
+        for (let st = 0; st < 3; st++) {
+          const stepH = (foundH / 3) * (3 - st);
+          addBox(
+            1.90 - st * 0.02,
+            stepH,
+            0.35,
+            lx,
+            baseY + stepH * 0.5 + 0.002 * st,
+            hz + porchFrontZ + 0.19 + st * 0.36,
+            mats.limestone
+          );
+        }
+        addBox(hw - 0.3, 0.16, 2.8, lx, 3.62, hz + porchZ + 0.12, coastRoofMat, 0.16, 0, 0, 4);
         for (const pOff of [-4.2, -1.2, 1.2, 4.2]) {
-          addBox(0.16, 2.65, 0.16, lx + pOff, 2.1, hz + hd * 0.5 + 2.25, coastWhiteTrimMat);
+          addBox(0.16, 2.65, 0.16, lx + pOff, 2.1, hz + porchFrontZ - 0.15, coastWhiteTrimMat);
         }
-        addBox(2.8, 0.09, 0.12, lx - 2.7, 1.62, hz + hd * 0.5 + 2.25, coastWhiteTrimMat);
-        addBox(2.8, 0.09, 0.12, lx + 2.7, 1.62, hz + hd * 0.5 + 2.25, coastWhiteTrimMat);
-        // Front door & framed shuttered windows (lit/dark)
-        addBox(1.1, 2.1, 0.14, lx, 1.84, hz + hd * 0.5 + 0.04, mats.mahoganyWood);
-        for (const wxOff of [-3.2, 3.2]) {
-          for (const wy of [2.1, 4.75]) {
-            const lit = rng() > 0.38;
-            addBox(1.22, 1.42, 0.1, lx + wxOff, wy, hz + hd * 0.5 + 0.02, coastWhiteTrimMat);
-            addBox(0.98, 1.2, 0.13, lx + wxOff, wy, hz + hd * 0.5 + 0.04, lit ? mats.windowWarmLit : mats.windowDark);
-            addBox(0.36, 1.36, 0.08, lx + wxOff - 0.78, wy, hz + hd * 0.5 + 0.03, coastShutterMat);
-            addBox(0.36, 1.36, 0.08, lx + wxOff + 0.78, wy, hz + hd * 0.5 + 0.03, coastShutterMat);
-          }
-        }
-        // Garden walkway to coastal path & front flowerbeds
-        addBox(1.5, 0.06, 12.0, lx, 0.16, hz + hd * 0.5 + 8.4, mats.sidewalk);
-        addBox(2.4, 0.32, 0.65, lx - 3.2, 0.3, hz + hd * 0.5 + 2.9, coastFlowerMat);
-        addBox(2.4, 0.32, 0.65, lx + 3.2, 0.3, hz + hd * 0.5 + 2.9, coastFlowerMat);
+        addBox(2.8, 0.09, 0.12, lx - 2.7, 1.62, hz + porchFrontZ - 0.15, coastWhiteTrimMat);
+        addBox(2.8, 0.09, 0.12, lx + 2.7, 1.62, hz + porchFrontZ - 0.15, coastWhiteTrimMat);
 
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, lx, hz + 0.8, hw * 0.5 + 0.2, hd * 0.5 + 1.4, roofBaseY + rH, 0.1));
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 3.4, hz, hw, hh + 0.8, hd);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 0.46, hz + hd * 0.5 + 1.2, hw - 0.8, 0.65, 2.4);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 3.62, hz + hd * 0.5 + 1.35, hw - 0.3, 0.18, 2.8, 0.16, 0, 0);
+        // Garden walkway starting cleanly past the bottom veranda step + flanking front flowerbeds
+        addBox(1.5, 0.06, 10.76, lx, 0.16, hz + porchFrontZ + 1.12 + 5.38, mats.sidewalk);
+        addBox(2.4, 0.32, 0.65, lx - 3.2, 0.3, hz + porchFrontZ + 0.45, coastFlowerMat);
+        addBox(2.4, 0.32, 0.65, lx + 3.2, 0.3, hz + porchFrontZ + 0.45, coastFlowerMat);
+
+        // Rain shelters covering cottage interior & veranda
+        pushRainShelterBox(rainShelters, cx, cz, 0, lx, hz, hw * 0.5 + 0.25, hd * 0.5 + 0.25, baseY - 0.5, roofBaseY + rH);
+        pushRainShelterBox(rainShelters, cx, cz, 0, lx, hz + porchZ, porchW * 0.5 + 0.25, porchD * 0.5 + 0.25, baseY - 0.5, 3.85);
+
+        // Watertight attic ceiling, foundation plinth, chimney, veranda & planter shadow casters
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, roofBaseY + 0.14, hz, hw + 0.45, 0.24, hd + 0.45);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, baseY + foundH * 0.5, hz, hw + 0.24, foundH, hd + 0.24);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx + shellRes.chimX, chimBaseY + chimH * 0.5, hz + shellRes.chimZ, 0.9, chimH, 0.9);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, baseY + foundH * 0.5, hz + porchZ, porchW, foundH, porchD);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 3.62, hz + porchZ + 0.12, hw - 0.3, 0.18, 2.8, 0.16, 0, 0);
         for (const pOff of [-4.2, -1.2, 1.2, 4.2]) {
-          pushStaticBoxCaster(staticCasters, cx, cz, 0, lx + pOff, 2.1, hz + hd * 0.5 + 2.25, 0.16, 2.65, 0.16);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, lx + pOff, 2.1, hz + porchFrontZ - 0.15, 0.16, 2.65, 0.16);
         }
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx - 3.2, 0.3, hz + hd * 0.5 + 2.9, 2.4, 0.32, 0.65);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx + 3.2, 0.3, hz + hd * 0.5 + 2.9, 2.4, 0.32, 0.65);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx - 3.2, 0.3, hz + porchFrontZ + 0.45, 2.4, 0.32, 0.65);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx + 3.2, 0.3, hz + porchFrontZ + 0.45, 2.4, 0.32, 0.65);
         if (hi === 1) {
           pushLightAnchor(lightAnchors, cx, cz, 0, lx, 3.2, hz + hd * 0.5 + 1.8, 0xffcc7e, 11, 20, 1.6, rng() * 6.28, false);
         }
@@ -620,6 +710,14 @@ export function createWaterfrontGenerator(
         mesh.receiveShadow = true;
         surfaceGroup.add(mesh);
       }
+      const bakedIntParts = bakeGroupToParts(intGroup, (g) => g);
+      for (let i = 0; i < tmpIntGeos.length; i++) tmpIntGeos[i].dispose();
+      for (let i = 0; i < bakedIntParts.length; i++) {
+        const mesh = new THREE.Mesh(bakedIntParts[i].geo, bakedIntParts[i].mat);
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        hotelInteriorGroup.add(mesh);
+      }
       if (trunkMats.length > 0)
         surfaceGroup.add(buildInstancedMeshFromMatrices(coastTrunkGeo, coastBarkMat, trunkMats));
       if (leafMatsA.length > 0)
@@ -630,6 +728,34 @@ export function createWaterfrontGenerator(
       const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
         finalizeBlockShadowMesh(staticCasters);
       const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
+      const interiorShadow = finalizeBlockShadowMesh(interiorCasters, 22);
+      interiorShadow.mesh.visible = false;
+      const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
+      const coastInteriorLights = bakeMidtownHouseInteriorLights(
+        key,
+        cx,
+        cz,
+        0,
+        interiorLightSpecs,
+        surfaceOccluders,
+        interiorOccs
+      );
+      const coastInterior: HotelInteriorZone = {
+        worldX: cx,
+        worldZ: cz,
+        rotSteps: 0,
+        minX: -26.0,
+        maxX: 26.0,
+        minZ: -17.0,
+        maxZ: 1.0,
+        ceilY: 9.5,
+        floors: mhFloors,
+        stairs: mhStairs,
+        isVisible: false,
+        doorOpenAmount: 1,
+        interiorOccluders: interiorOccs,
+        interiorLights: coastInteriorLights,
+      };
       const boundingBox = new THREE.Box3(
         new THREE.Vector3(cx - 38, -6, cz - 38),
         new THREE.Vector3(cx + 38, 16, cz + 38)
@@ -642,13 +768,17 @@ export function createWaterfrontGenerator(
         name: 'Midtown Coastal Park & Cottages',
         group: blockGroup,
         surfaceGroup,
+        hotelInteriorGroup,
         boundingBox,
         colliders,
         skyObstacles,
         artifacts,
+        hotelInterior: coastInterior,
         lightAnchors,
+        rainShelters,
         shadowVolumeMesh,
         shadowVolumeBounds,
+        hotelInteriorShadowMesh: interiorShadow.mesh,
         surfaceOccluders,
       };
     }

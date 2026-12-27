@@ -2090,6 +2090,8 @@ export function createCityGenerator(
           } else if (
             rec.kind === 'storefront' ||
             rec.kind === 'brownstone' ||
+            rec.kind === 'small_house' ||
+            rec.kind === 'waterfront' ||
             rec.kind === 'farm' ||
             rec.kind === 'village'
           ) {

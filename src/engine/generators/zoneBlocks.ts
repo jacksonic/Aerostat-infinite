@@ -64,6 +64,13 @@ import {
   SALVAGE_CLEAR_MIN_X,
   SALVAGE_CLEAR_MIN_Z,
 } from './salvageMarket';
+import {
+  MidtownHouseInteriorCtx,
+  MidtownHouseLightSpec,
+  bakeMidtownHouseInteriorLights,
+  buildWalkableMidtownHouse,
+  createMidtownHouseInteriorMaterials,
+} from './midtownHouseInterior';
 
 const _instDummy = new THREE.Object3D();
 
@@ -220,6 +227,7 @@ export function createZoneBlocksGenerator(
 
   // Shared cached textured materials (created ONCE for all midtown & country blocks)
   const ct = mats.countryTextures;
+  const midtownImats = createMidtownHouseInteriorMaterials(mats, regMat);
   const houseSidings = [
     regMat(
       new THREE.MeshStandardMaterial({
@@ -1542,10 +1550,29 @@ export function createZoneBlocksGenerator(
       addPorchLight?: boolean;
       rainSpouts?: RainSpoutPoint[];
       rainShelters?: RainShelterBox[];
+      walkableInterior?: {
+        bctx: MidtownHouseInteriorCtx;
+        houseHash: number;
+        hasBackDoor?: boolean;
+      };
       rng: () => number;
     }
   ) {
-    const { width, depth, stories, sidingMat, roofMat, shutterMat, addDormer, addFence, addPorchLight, rainSpouts, rainShelters, rng } = opts;
+    const {
+      width,
+      depth,
+      stories,
+      sidingMat,
+      roofMat,
+      shutterMat,
+      addDormer,
+      addFence,
+      addPorchLight,
+      rainSpouts,
+      rainShelters,
+      walkableInterior,
+      rng,
+    } = opts;
     const hGroup = new THREE.Group();
     hGroup.position.set(lx, baseY, lz);
     hGroup.rotation.y = yaw;
@@ -1577,21 +1604,54 @@ export function createZoneBlocksGenerator(
     const roofH = stories === 2 ? 2.65 : 2.35;
     const roofBaseY = foundH + wallH;
 
+    const porchW = Math.min(width - 0.8, 5.4);
+    const porchD = 2.02;
+    const porchStartZ = depth * 0.5 + 0.14; // strictly outside stone foundation (depth*0.5 + 0.12) -> zero coplanar overlap!
+    const porchZ = porchStartZ + porchD * 0.5;
+    const porchFrontZ = porchStartZ + porchD;
+
     // 1. Stone foundation plinth + water-table ledge
     addPart(width + 0.24, foundH, depth + 0.24, 0, foundH * 0.5, 0, stoneWallMat, 0, 0, 0, 6);
-    addPart(width + 0.34, 0.12, depth + 0.34, 0, foundH + 0.04, 0, mats.limestone);
+    if (!walkableInterior) {
+      addPart(width + 0.34, 0.12, depth + 0.34, 0, foundH + 0.04, 0, mats.limestone);
+    }
 
-    // 2. Main house body + corner pilasters & eaves fascia (uvRef=4 matches createGablePrismGeometry clapboard scale!)
-    addPart(width, wallH, depth, 0, foundH + wallH * 0.5, 0, sidingMat, 0, 0, 0, 4);
+    // 2. Main house body (pierced + furnished for walkable midtown houses, solid box for country cottages)
+    let shellRes: ReturnType<typeof buildWalkableMidtownHouse> | null = null;
+    if (walkableInterior) {
+      shellRes = buildWalkableMidtownHouse(walkableInterior.bctx, {
+        lx,
+        lz,
+        yaw,
+        baseY,
+        width,
+        depth,
+        foundH,
+        wallH,
+        stories,
+        sidingMat,
+        whiteTrimMat,
+        shutterMat,
+        brickMat: brickChimneyMat,
+        porchW,
+        porchD,
+        porchStartZ,
+        houseHash: walkableInterior.houseHash,
+        hasBackDoor: walkableInterior.hasBackDoor ?? true,
+      });
+    } else {
+      addPart(width, wallH, depth, 0, foundH + wallH * 0.5, 0, sidingMat, 0, 0, 0, 4);
+      if (stories === 2) {
+        // Mid-story belt course trim (projects cleanly proud of corner pilasters at +0.08 -> zero coplanar!)
+        addPart(width + 0.22, 0.14, depth + 0.22, 0, foundH + 2.85, 0, whiteTrimMat);
+      }
+    }
+
     for (const sx of [-1, 1] as const) {
       for (const sz of [-1, 1] as const) {
         // Inset pilaster height by 0.04 so top/bottom never coplanar with main wall inside cornice/ledge
         addPart(0.24, wallH - 0.04, 0.24, sx * (width * 0.5 - 0.04), foundH + wallH * 0.5, sz * (depth * 0.5 - 0.04), whiteTrimMat);
       }
-    }
-    if (stories === 2) {
-      // Mid-story belt course trim (projects cleanly proud of corner pilasters at +0.08 -> zero coplanar!)
-      addPart(width + 0.22, 0.14, depth + 0.22, 0, foundH + 2.85, 0, whiteTrimMat);
     }
     // Roof cornice fascia
     addPart(width + 0.55, 0.16, depth + 0.55, 0, roofBaseY + 0.05, 0, whiteTrimMat);
@@ -1634,9 +1694,9 @@ export function createZoneBlocksGenerator(
       addPart(0.92, 0.76, 0.06, dmX, dmY + 0.02, dmZ + 1.02, mats.windowWarmLit);
     }
 
-    // 5. Brick chimney with corbeled cap & terracotta flue pots
-    const chimX = (rng() > 0.5 ? 1 : -1) * (width * 0.32);
-    const chimZ = -depth * 0.15;
+    // 5. Brick chimney with corbeled cap & terracotta flue pots (aligned to exterior fireplace wall when walkable!)
+    const chimX = shellRes ? shellRes.chimX : (rng() > 0.5 ? 1 : -1) * (width * 0.32);
+    const chimZ = shellRes ? shellRes.chimZ : -depth * 0.15;
     const chimTopY = roofBaseY + roofH + 1.05;
     const chimBaseY = foundH + 0.15;
     const chimH = chimTopY - chimBaseY;
@@ -1646,14 +1706,15 @@ export function createZoneBlocksGenerator(
     addPart(0.28, 0.38, 0.28, chimX + 0.18, chimTopY + 0.32, chimZ, mats.terracotta);
 
     // 6. Covered Front Porch (+Z side) with steps, columns, railings, sloped roof & front door
-    const porchW = Math.min(width - 0.8, 5.4);
-    const porchD = 2.02;
-    const porchStartZ = depth * 0.5 + 0.14; // strictly outside stone foundation (depth*0.5 + 0.12) -> zero coplanar overlap!
-    const porchZ = porchStartZ + porchD * 0.5;
-    const porchFrontZ = porchStartZ + porchD;
     // Porch deck & base skirt
     addPart(porchW, foundH, porchD, 0, foundH * 0.5, porchZ, mats.weatheredWood);
-    addPart(porchW + 0.16, 0.1, porchD + 0.10, 0, foundH + 0.04, porchZ + 0.02, whiteTrimMat);
+    if (walkableInterior) {
+      addPart(porchW + 0.16, 0.06, porchD + 0.10, 0, foundH - 0.01, porchZ + 0.02, whiteTrimMat);
+      // Seamless doorway threshold bridging foundation gap to porch deck
+      addPart(1.76, 0.02, 0.22, 0, foundH + 0.01, depth * 0.5 + 0.07, mats.limestone);
+    } else {
+      addPart(porchW + 0.16, 0.1, porchD + 0.10, 0, foundH + 0.04, porchZ + 0.02, whiteTrimMat);
+    }
     // Front entry steps (non-overlapping depth & subtly stepped width -> zero side/back coplanars!)
     for (let st = 0; st < 3; st++) {
       const stepH = (foundH / 3) * (3 - st);
@@ -1732,14 +1793,32 @@ export function createZoneBlocksGenerator(
         baseY - 0.5,
         baseY + foundH + postH + 0.45
       );
+      if (walkableInterior) {
+        const hExtX = Math.abs(cosY) * (width * 0.5 + 0.25) + Math.abs(sinY) * (depth * 0.5 + 0.25);
+        const hExtZ = Math.abs(sinY) * (width * 0.5 + 0.25) + Math.abs(cosY) * (depth * 0.5 + 0.25);
+        pushRainShelterBox(
+          rainShelters,
+          cx,
+          cz,
+          rotSteps,
+          lx,
+          lz,
+          hExtX,
+          hExtZ,
+          baseY - 0.5,
+          baseY + roofBaseY + roofH
+        );
+      }
     }
 
-    // Paneled front door + trim + warm transom + glowing porch lamp (strictly stacked Z depths!)
-    addPart(1.28, 2.24, 0.08, 0, foundH + 1.13, depth * 0.5 + 0.045, whiteTrimMat);
-    addPart(1.04, 2.08, 0.06, 0, foundH + 1.09, depth * 0.5 + 0.09, mats.mahoganyWood);
-    addPart(0.96, 0.32, 0.06, 0, foundH + 2.38, depth * 0.5 + 0.09, mats.windowWarmLit);
-    // Brass porch lantern
-    addPart(0.16, 0.26, 0.16, 0.88, foundH + 1.95, depth * 0.5 + 0.16, mats.windowWarmLit);
+    if (!walkableInterior) {
+      // Paneled front door + trim + warm transom + glowing porch lamp (strictly stacked Z depths!)
+      addPart(1.28, 2.24, 0.08, 0, foundH + 1.13, depth * 0.5 + 0.045, whiteTrimMat);
+      addPart(1.04, 2.08, 0.06, 0, foundH + 1.09, depth * 0.5 + 0.09, mats.mahoganyWood);
+      addPart(0.96, 0.32, 0.06, 0, foundH + 2.38, depth * 0.5 + 0.09, mats.windowWarmLit);
+      // Brass porch lantern
+      addPart(0.16, 0.26, 0.16, 0.88, foundH + 1.95, depth * 0.5 + 0.16, mats.windowWarmLit);
+    }
     if (addPorchLight) {
       const cosY = Math.cos(yaw);
       const sinY = Math.sin(yaw);
@@ -1762,49 +1841,51 @@ export function createZoneBlocksGenerator(
       );
     }
 
-    // 7. Framed multi-pane windows with shutters, sills & mullions on all 4 facades
-    // Strictly stacked outward in +Z so zero front OR back planes are coplanar!
-    const addWindow = (wx: number, wy: number, wz: number, wRotY: number, isLit: boolean) => {
-      const gWin = new THREE.Group();
-      gWin.position.set(wx, wy, wz);
-      gWin.rotation.y = wRotY;
-      const pushW = (bw: number, bh: number, bd: number, px: number, py: number, pz: number, mat: THREE.Material) => {
-        const g = new THREE.BoxGeometry(bw, bh, bd);
-        tmpGeos.push(g);
-        const m = new THREE.Mesh(g, mat);
-        m.position.set(px, py, pz);
-        gWin.add(m);
+    if (!walkableInterior) {
+      // 7. Framed multi-pane windows with shutters, sills & mullions on all 4 facades
+      // Strictly stacked outward in +Z so zero front OR back planes are coplanar!
+      const addWindow = (wx: number, wy: number, wz: number, wRotY: number, isLit: boolean) => {
+        const gWin = new THREE.Group();
+        gWin.position.set(wx, wy, wz);
+        gWin.rotation.y = wRotY;
+        const pushW = (bw: number, bh: number, bd: number, px: number, py: number, pz: number, mat: THREE.Material) => {
+          const g = new THREE.BoxGeometry(bw, bh, bd);
+          tmpGeos.push(g);
+          const m = new THREE.Mesh(g, mat);
+          m.position.set(px, py, pz);
+          gWin.add(m);
+        };
+        // Outer white frame & sill (strictly proud of wall face at z=0, sill seated cleanly beneath frame)
+        pushW(1.18, 1.44, 0.06, 0, 0, 0.032, whiteTrimMat);
+        pushW(1.32, 0.12, 0.16, 0, -0.785, 0.092, mats.limestone);
+        // Glass pane + offset cross mullions (non-overlapping back & front planes!)
+        pushW(0.96, 1.22, 0.04, 0, 0, 0.064, isLit ? mats.windowWarmLit : mats.windowDark);
+        pushW(0.06, 1.22, 0.03, 0, 0, 0.088, whiteTrimMat);
+        pushW(0.96, 0.06, 0.03, 0, 0.05, 0.104, whiteTrimMat);
+        // Decorative louvered shutters flanking window
+        pushW(0.36, 1.38, 0.06, -0.78, 0, 0.035, shutterMat);
+        pushW(0.36, 1.38, 0.06, 0.78, 0, 0.035, shutterMat);
+        hGroup.add(gWin);
       };
-      // Outer white frame & sill (strictly proud of wall face at z=0, sill seated cleanly beneath frame)
-      pushW(1.18, 1.44, 0.06, 0, 0, 0.032, whiteTrimMat);
-      pushW(1.32, 0.12, 0.16, 0, -0.785, 0.092, mats.limestone);
-      // Glass pane + offset cross mullions (non-overlapping back & front planes!)
-      pushW(0.96, 1.22, 0.04, 0, 0, 0.064, isLit ? mats.windowWarmLit : mats.windowDark);
-      pushW(0.06, 1.22, 0.03, 0, 0, 0.088, whiteTrimMat);
-      pushW(0.96, 0.06, 0.03, 0, 0.05, 0.104, whiteTrimMat);
-      // Decorative louvered shutters flanking window
-      pushW(0.36, 1.38, 0.06, -0.78, 0, 0.035, shutterMat);
-      pushW(0.36, 1.38, 0.06, 0.78, 0, 0.035, shutterMat);
-      hGroup.add(gWin);
-    };
 
-    const frontWinX = Math.max(2.1, width * 0.32);
-    // Ground floor front windows
-    addWindow(-frontWinX, foundH + 1.48, depth * 0.5, 0, rng() > 0.35);
-    addWindow(frontWinX, foundH + 1.48, depth * 0.5, 0, rng() > 0.35);
-    // Back windows
-    addWindow(-frontWinX * 0.85, foundH + 1.48, -depth * 0.5, Math.PI, rng() > 0.45);
-    addWindow(frontWinX * 0.85, foundH + 1.48, -depth * 0.5, Math.PI, rng() > 0.45);
-    // Side windows
-    addWindow(-width * 0.5, foundH + 1.48, 0, -Math.PI / 2, rng() > 0.45);
-    addWindow(width * 0.5, foundH + 1.48, 0, Math.PI / 2, rng() > 0.45);
+      const frontWinX = Math.max(2.1, width * 0.32);
+      // Ground floor front windows
+      addWindow(-frontWinX, foundH + 1.48, depth * 0.5, 0, rng() > 0.35);
+      addWindow(frontWinX, foundH + 1.48, depth * 0.5, 0, rng() > 0.35);
+      // Back windows
+      addWindow(-frontWinX * 0.85, foundH + 1.48, -depth * 0.5, Math.PI, rng() > 0.45);
+      addWindow(frontWinX * 0.85, foundH + 1.48, -depth * 0.5, Math.PI, rng() > 0.45);
+      // Side windows
+      addWindow(-width * 0.5, foundH + 1.48, 0, -Math.PI / 2, rng() > 0.45);
+      addWindow(width * 0.5, foundH + 1.48, 0, Math.PI / 2, rng() > 0.45);
 
-    if (stories === 2) {
-      addWindow(-frontWinX, foundH + 4.2, depth * 0.5, 0, rng() > 0.4);
-      addWindow(0, foundH + 4.2, depth * 0.5, 0, rng() > 0.5);
-      addWindow(frontWinX, foundH + 4.2, depth * 0.5, 0, rng() > 0.4);
-      addWindow(-width * 0.5, foundH + 4.2, 0, -Math.PI / 2, rng() > 0.5);
-      addWindow(width * 0.5, foundH + 4.2, 0, Math.PI / 2, rng() > 0.5);
+      if (stories === 2) {
+        addWindow(-frontWinX, foundH + 4.2, depth * 0.5, 0, rng() > 0.4);
+        addWindow(0, foundH + 4.2, depth * 0.5, 0, rng() > 0.5);
+        addWindow(frontWinX, foundH + 4.2, depth * 0.5, 0, rng() > 0.4);
+        addWindow(-width * 0.5, foundH + 4.2, 0, -Math.PI / 2, rng() > 0.5);
+        addWindow(width * 0.5, foundH + 4.2, 0, Math.PI / 2, rng() > 0.5);
+      }
     }
 
     // 8. Front flowerbed boxes (strictly in front of porch flanking entry steps -> zero porch/step overlap!)
@@ -1853,28 +1934,7 @@ export function createZoneBlocksGenerator(
 
     bakeGroup.add(hGroup);
 
-    // Collision box & shadow caster (rotated into block space)
-    const isTurned = Math.abs(Math.sin(yaw)) > 0.7;
-    const hw = isTurned ? depth * 0.5 + 0.9 : width * 0.5 + 0.2;
-    const hd = isTurned ? width * 0.5 + 0.2 : depth * 0.5 + 0.9;
-    colliders.push(
-      localBoxToWorldAABB(cx, cz, rotSteps, lx, lz, hw, hd, baseY + roofBaseY + roofH, baseY - 0.2)
-    );
-    pushStaticBoxCaster(
-      staticCasters,
-      cx,
-      cz,
-      rotSteps,
-      lx,
-      baseY + foundH + wallH * 0.5,
-      lz,
-      width,
-      wallH + foundH,
-      depth,
-      0,
-      yaw,
-      0
-    );
+    // Collision box & shadow casters (rotated into block space)
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
     const pushHouseCaster = (
@@ -1890,6 +1950,34 @@ export function createZoneBlocksGenerator(
       const blkZ = lz - hx * sinY + hz * cosY;
       pushStaticBoxCaster(staticCasters, cx, cz, rotSteps, blkX, baseY + hy, blkZ, bw, bh, bd, rx, yaw, 0);
     };
+
+    if (!walkableInterior) {
+      const isTurned = Math.abs(Math.sin(yaw)) > 0.7;
+      const hw = isTurned ? depth * 0.5 + 0.9 : width * 0.5 + 0.2;
+      const hd = isTurned ? width * 0.5 + 0.2 : depth * 0.5 + 0.9;
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, rotSteps, lx, lz, hw, hd, baseY + roofBaseY + roofH, baseY - 0.2)
+      );
+      pushStaticBoxCaster(
+        staticCasters,
+        cx,
+        cz,
+        rotSteps,
+        lx,
+        baseY + foundH + wallH * 0.5,
+        lz,
+        width,
+        wallH + foundH,
+        depth,
+        0,
+        yaw,
+        0
+      );
+    } else {
+      // Watertight attic ceiling & foundation plinth shadow casters (prevents moonlight leaking through gable roof!)
+      pushHouseCaster(0, roofBaseY + 0.14, 0, width + 0.45, 0.24, depth + 0.45);
+      pushHouseCaster(0, foundH * 0.5, 0, width + 0.24, foundH, depth + 0.24);
+    }
 
     // Chimney shadow caster
     pushHouseCaster(chimX, chimBaseY + chimH * 0.5, chimZ, 0.92, chimH, 0.92);
@@ -1930,6 +2018,10 @@ export function createZoneBlocksGenerator(
     const surfaceGroup = new THREE.Group();
     blockGroup.add(surfaceGroup);
 
+    const hotelInteriorGroup = new THREE.Group();
+    hotelInteriorGroup.visible = false;
+    blockGroup.add(hotelInteriorGroup);
+
     const colliders: CollisionBox[] = [];
     const skyObstacles: CollisionBox[] = [];
     const artifacts: WorldArtifact[] = [];
@@ -1938,12 +2030,20 @@ export function createZoneBlocksGenerator(
     const rainShelters: RainShelterBox[] = [];
     const windowBatch: WindowBatch = { dark: [], lit: [], boarded: [] };
     const staticCasters: StaticShadowCaster[] = [];
+    const interiorCasters: StaticShadowCaster[] = [];
+    const mhFloors: HotelFloorSlab[] = [];
+    const mhStairs: HotelStairFlight[] = [];
+    const interiorLightSpecs: MidtownHouseLightSpec[] = [];
     const parkedCars: TrafficVehicleObstacle[] = [];
 
     const rotSteps = getLowriseRotSteps(seed, bx, bz);
     const localRotGroup = new THREE.Group();
     localRotGroup.rotation.y = rotSteps * (Math.PI / 2);
     surfaceGroup.add(localRotGroup);
+
+    const localIntRotGroup = new THREE.Group();
+    localIntRotGroup.rotation.y = rotSteps * (Math.PI / 2);
+    hotelInteriorGroup.add(localIntRotGroup);
 
     let undergroundGroup: THREE.Group | undefined;
     let subwayStation: SubwayStationZone | undefined;
@@ -1993,6 +2093,26 @@ export function createZoneBlocksGenerator(
 
     const bakeGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
+    const intGroup = new THREE.Group();
+    const tmpIntGeos: THREE.BufferGeometry[] = [];
+    const mhBctx: MidtownHouseInteriorCtx = {
+      cx,
+      cz,
+      rotSteps,
+      mats,
+      imats: midtownImats,
+      extGroup: bakeGroup,
+      tmpExtGeos: tmpGeos,
+      intGroup,
+      tmpIntGeos,
+      colliders,
+      staticCasters,
+      interiorCasters,
+      floors: mhFloors,
+      stairs: mhStairs,
+      lightSpecs: interiorLightSpecs,
+      pushStaticBoxCaster,
+    };
     const addBox = (
       bw: number,
       bh: number,
@@ -2049,6 +2169,7 @@ export function createZoneBlocksGenerator(
       const sidingMat = houseSidings[Math.floor(rng() * houseSidings.length)];
       const roofMat = roofShingles[Math.floor(rng() * roofShingles.length)];
       const shutterMat = shutterMats[Math.floor(rng() * shutterMats.length)];
+      const houseHash = hashCoords(seed, bx * 19 + i, bz * 23 + (lot.z > 0 ? 1 : 0), 613);
 
       appendDetailedHouse(
         bakeGroup,
@@ -2075,6 +2196,11 @@ export function createZoneBlocksGenerator(
           addPorchLight: i % 2 === 0,
           rainSpouts,
           rainShelters,
+          walkableInterior: {
+            bctx: mhBctx,
+            houseHash,
+            hasBackDoor: true,
+          },
           rng,
         }
       );
@@ -2175,6 +2301,15 @@ export function createZoneBlocksGenerator(
       localRotGroup.add(mesh);
     }
 
+    const bakedIntParts = bakeGroupToParts(intGroup, (g) => g);
+    for (let i = 0; i < tmpIntGeos.length; i++) tmpIntGeos[i].dispose();
+    for (let i = 0; i < bakedIntParts.length; i++) {
+      const mesh = new THREE.Mesh(bakedIntParts[i].geo, bakedIntParts[i].mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      localIntRotGroup.add(mesh);
+    }
+
     if (trunkMats.length > 0)
       localRotGroup.add(buildInstancedMeshFromMatrices(unitCylGeo, barkMat, trunkMats));
     if (leafPrimary.length > 0)
@@ -2186,6 +2321,35 @@ export function createZoneBlocksGenerator(
     const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
       finalizeBlockShadowMesh(staticCasters);
     const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
+
+    const interiorShadow = finalizeBlockShadowMesh(interiorCasters, 22);
+    interiorShadow.mesh.visible = false;
+    const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
+    const mhInteriorLights = bakeMidtownHouseInteriorLights(
+      key,
+      cx,
+      cz,
+      rotSteps,
+      interiorLightSpecs,
+      surfaceOccluders,
+      interiorOccs
+    );
+    const mhInterior: HotelInteriorZone = {
+      worldX: cx,
+      worldZ: cz,
+      rotSteps,
+      minX: -26.0,
+      maxX: 26.0,
+      minZ: -25.0,
+      maxZ: 25.0,
+      ceilY: 11.0,
+      floors: mhFloors,
+      stairs: mhStairs,
+      isVisible: false,
+      doorOpenAmount: 1,
+      interiorOccluders: interiorOccs,
+      interiorLights: mhInteriorLights,
+    };
 
     const boundingBox = new THREE.Box3(
       new THREE.Vector3(cx - 38, hasSubway ? -14 : -1, cz - 38),
@@ -2201,13 +2365,16 @@ export function createZoneBlocksGenerator(
       group: blockGroup,
       surfaceGroup,
       undergroundGroup,
+      hotelInteriorGroup,
       boundingBox,
       colliders,
       skyObstacles,
       artifacts,
       subwayStation,
+      hotelInterior: mhInterior,
       shadowVolumeMesh,
       shadowVolumeBounds,
+      hotelInteriorShadowMesh: interiorShadow.mesh,
       surfaceOccluders,
       undergroundOccluders: undergroundOccluders.length > 0 ? undergroundOccluders : undefined,
       parkedCars: parkedCars.length > 0 ? parkedCars : undefined,
