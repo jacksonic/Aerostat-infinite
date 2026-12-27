@@ -1691,21 +1691,26 @@ export function createBlockLodGenerator(
                   br.axis === 'EW' ? br.centerPerp : br.spanMin
                 ) +
                 br.archRise * 0.65;
+          const guardLen = Math.max(12.0, br.guardMax - br.guardMin);
+          const guardMid = (br.guardMin + br.guardMax) * 0.5;
+          const ribOff = br.totalHalfW + 0.24;
           if (br.axis === 'EW') {
             const lx = midAlong - cx;
             const lz = br.centerPerp - cz;
             b.pushBox(spanLen, 1.4, deckW, lx, deckY - 0.5, lz, COL_LIMESTONE);
             if (br.style === 'tied_arch' || br.style === 'country_truss') {
-              b.pushBox(spanLen * 0.85, 6.2, 1.0, lx, deckY + 3.4, lz - br.roadHalfW, COL_STEEL);
-              b.pushBox(spanLen * 0.85, 6.2, 1.0, lx, deckY + 3.4, lz + br.roadHalfW, COL_STEEL);
+              const gLx = guardMid - cx;
+              b.pushBox(guardLen, 6.2, 0.9, gLx, deckY + 3.4, lz - ribOff, COL_STEEL);
+              b.pushBox(guardLen, 6.2, 0.9, gLx, deckY + 3.4, lz + ribOff, COL_STEEL);
             }
           } else {
             const lx = br.centerPerp - cx;
             const lz = midAlong - cz;
             b.pushBox(deckW, 1.4, spanLen, lx, deckY - 0.5, lz, COL_LIMESTONE);
             if (br.style === 'tied_arch' || br.style === 'country_truss') {
-              b.pushBox(1.0, 6.2, spanLen * 0.85, lx - br.roadHalfW, deckY + 3.4, lz, COL_STEEL);
-              b.pushBox(1.0, 6.2, spanLen * 0.85, lx + br.roadHalfW, deckY + 3.4, lz, COL_STEEL);
+              const gLz = guardMid - cz;
+              b.pushBox(0.9, 6.2, guardLen, lx - ribOff, deckY + 3.4, gLz, COL_STEEL);
+              b.pushBox(0.9, 6.2, guardLen, lx + ribOff, deckY + 3.4, gLz, COL_STEEL);
             }
           }
         }

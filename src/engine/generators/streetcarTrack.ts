@@ -170,7 +170,7 @@ export function createStreetcarTrackGenerator(
       bakeGroup.add(m);
     };
 
-    const placedPolePositions: Array<{ x: number; z: number }> = [];
+    const placedPolePositions: Array<{ x: number; z: number; wireY: number }> = [];
     const emittedLineIntervals = new Map<string, Array<[number, number]>>();
     const emittedArcKeys = new Set<string>();
     const emittedSpanKeys = new Set<string>();
@@ -342,7 +342,7 @@ export function createStreetcarTrackGenerator(
       maxDist: number
     ): [number, number, number] | null => {
       let bestDist = maxDist;
-      let bestPole: { x: number; z: number } | null = null;
+      let bestPole: { x: number; z: number; wireY: number } | null = null;
       for (const p of placedPolePositions) {
         const d = Math.hypot(p.x - wx, p.z - wz);
         if (d <= bestDist) {
@@ -350,26 +350,43 @@ export function createStreetcarTrackGenerator(
           bestPole = p;
         }
       }
-      return bestPole ? [bestPole.x, STREETCAR_POLE_WIRE_Y, bestPole.z] : null;
+      return bestPole ? [bestPole.x, bestPole.wireY, bestPole.z] : null;
     };
 
-    const addTractionPole = (wx: number, groundY: number, wz: number): [number, number, number] | null => {
+    const addTractionPole = (
+      wx: number,
+      groundY: number,
+      wz: number,
+      onBridge = false
+    ): [number, number, number] | null => {
       if (!ownsPoint(wx, wz)) {
         return null;
       }
       for (const p of placedPolePositions) {
         if (Math.hypot(p.x - wx, p.z - wz) < 3.5) return null;
       }
-      if (!isPoleGeomClear(wx, wz)) {
-        return null;
+      if (onBridge) {
+        if (
+          network.isPointNearTrack(wx, wz, 2.2) ||
+          network.isPointInStreetcarClearance(wx, wz, 0.75) ||
+          isPointInWestRailClearance(wx, wz, 0.85)
+        ) {
+          return null;
+        }
+      } else {
+        if (!isPoleGeomClear(wx, wz)) {
+          return null;
+        }
+        if (isInsideRecPitOrYard(wx, wz)) {
+          return null;
+        }
+        if (hasColliderNear(rec.colliders, wx, wz, 0.45, 0.8)) {
+          return null;
+        }
       }
-      if (isInsideRecPitOrYard(wx, wz)) {
-        return null;
-      }
-      if (hasColliderNear(rec.colliders, wx, wz, 0.45, 0.8)) {
-        return null;
-      }
-      placedPolePositions.push({ x: wx, z: wz });
+
+      const wireY = groundY + (STREETCAR_POLE_WIRE_Y - 0.14);
+      placedPolePositions.push({ x: wx, z: wz, wireY });
 
       const lx = wx - cx;
       const lz = wz - cz;
@@ -397,7 +414,7 @@ export function createStreetcarTrackGenerator(
         regTmp(new THREE.CylinderGeometry(0.125, 0.125, 0.12, 8)),
         mats.agedBrass
       );
-      collarMesh.position.set(lx, STREETCAR_POLE_WIRE_Y, lz);
+      collarMesh.position.set(lx, wireY, lz);
 
       bakeGroup.add(baseMesh, shaftMesh, capMesh, collarMesh);
 
@@ -416,7 +433,7 @@ export function createStreetcarTrackGenerator(
         6.7,
         0.24
       );
-      return [wx, STREETCAR_POLE_WIRE_Y, wz];
+      return [wx, wireY, wz];
     };
 
     const addWallRosette = (wx: number, wy: number, wz: number, nx: number, nz: number) => {
@@ -448,6 +465,73 @@ export function createStreetcarTrackGenerator(
       tz: number,
       curbOff: number
     ) => {
+      // On river bridges, mount fluted traction wire poles strictly on the outer rim
+      // (outside the 2.4 m pedestrian sidewalk) and keep clear of any open cross-street gap.
+      const brHere = evalRiverBridgeDeckAt(wx, wz, undefined, 0.45);
+      if (brHere.onBridge && brHere.bridge) {
+        const b = brHere.bridge;
+        const matchesBridgeDir =
+          (b.axis === 'EW' && Math.abs(dirZ) > 0.5) ||
+          (b.axis === 'NS' && Math.abs(dirX) > 0.5);
+        if (matchesBridgeDir) {
+          const side: -1 | 1 = b.axis === 'EW' ? (dirZ < 0 ? -1 : 1) : dirX < 0 ? -1 : 1;
+          const rimPerp = b.centerPerp + side * (b.totalHalfW + 0.14);
+          const gaps = side < 0 ? b.openMinusGaps : b.openPlusGaps;
+          const isInGap = (alongVal: number): boolean => {
+            for (let gi = 0; gi < gaps.length; gi++) {
+              if (alongVal >= gaps[gi][0] - 0.8 && alongVal <= gaps[gi][1] + 0.8) {
+                return true;
+              }
+            }
+            return false;
+          };
+          const bridgeShifts = [0, 4.0, -4.0, 8.0, -8.0, 12.0, -12.0];
+          for (const alongShift of bridgeShifts) {
+            const px = b.axis === 'EW' ? wx + tx * alongShift : rimPerp;
+            const pz = b.axis === 'EW' ? rimPerp : wz + tz * alongShift;
+            const alongVal = b.axis === 'EW' ? px : pz;
+            if (alongVal < b.spanMin + 0.8 || alongVal > b.spanMax - 0.8) continue;
+            if (isInGap(alongVal)) continue;
+            const brPole = evalRiverBridgeDeckAt(px, pz, undefined, 0.5);
+            const poleGroundY = (brPole.onBridge ? brPole.deckY : wy) + 0.14;
+            const poleTop = addTractionPole(px, poleGroundY, pz, true);
+            if (poleTop) {
+              addLocalCylinderBetween(
+                wx,
+                wy + STREETCAR_WIRE_HEIGHT,
+                wz,
+                poleTop[0],
+                poleTop[1],
+                poleTop[2],
+                0.015,
+                5,
+                mats.streetcarWire
+              );
+              return;
+            }
+          }
+          const nearBridgePole = findPlacedPoleNear(
+            b.axis === 'EW' ? wx : rimPerp,
+            b.axis === 'EW' ? rimPerp : wz,
+            9.5
+          );
+          if (nearBridgePole) {
+            addLocalCylinderBetween(
+              wx,
+              wy + STREETCAR_WIRE_HEIGHT,
+              wz,
+              nearBridgePole[0],
+              nearBridgePole[1],
+              nearBridgePole[2],
+              0.015,
+              5,
+              mats.streetcarWire
+            );
+            return;
+          }
+        }
+      }
+
       const probeX = wx + dirX * 16.0;
       const probeZ = wz + dirZ * 16.0;
       const targetBx = Math.round(probeX / GRID_STEP);
@@ -455,7 +539,7 @@ export function createStreetcarTrackGenerator(
 
       // First try anchoring span wire directly to an adjacent brick/limestone/terracotta building facade
       const wallAnchor = network.getBuildingWallAnchor(targetBx, targetBz, wx, wz, dirX, dirZ);
-      if (wallAnchor) {
+      if (wallAnchor && wallAnchor.y >= wy + STREETCAR_WIRE_HEIGHT + 0.15) {
         addWallRosette(wallAnchor.x, wallAnchor.y, wallAnchor.z, wallAnchor.nx, wallAnchor.nz);
         addLocalCylinderBetween(
           wx,
@@ -710,7 +794,7 @@ export function createStreetcarTrackGenerator(
                 const wz = cz + locZ;
                 if (wz < zA || wz > zB) continue;
                 const wx = seg.x0;
-                const wy = seg.y0;
+                const wy = sampleBridgeY(wx, wz, seg.y0);
                 const tSign = seg.tz;
                 const yaw = Math.atan2(-tSign, 0);
                 const curbOff = 3.55;
@@ -733,12 +817,13 @@ export function createStreetcarTrackGenerator(
                     const crossKey = `cross:${Math.round(midX * 2)}:${Math.round(wz * 2)}`;
                     if (!emittedSpanKeys.has(crossKey)) {
                       emittedSpanKeys.add(crossKey);
+                      const wy1 = sampleBridgeY(sp1x, wz, seg.y0);
                       addLocalCylinderBetween(
                         wx,
                         wy + STREETCAR_WIRE_HEIGHT,
                         wz,
                         sp1x,
-                        wy + STREETCAR_WIRE_HEIGHT,
+                        wy1 + STREETCAR_WIRE_HEIGHT,
                         wz,
                         0.015,
                         5,
@@ -762,7 +847,7 @@ export function createStreetcarTrackGenerator(
                 const wx = cx + locX;
                 if (wx < xA || wx > xB) continue;
                 const wz = seg.z0;
-                const wy = seg.y0;
+                const wy = sampleBridgeY(wx, wz, seg.y0);
                 const yaw = Math.atan2(0, seg.tx);
                 const curbOff = isWaterfrontStraight ? 2.65 : 3.55;
 
@@ -782,12 +867,13 @@ export function createStreetcarTrackGenerator(
                     const crossKey = `cross:${Math.round(wx * 2)}:${Math.round(midZ * 2)}`;
                     if (!emittedSpanKeys.has(crossKey)) {
                       emittedSpanKeys.add(crossKey);
+                      const wy1 = sampleBridgeY(wx, sp1z, seg.y0);
                       addLocalCylinderBetween(
                         wx,
                         wy + STREETCAR_WIRE_HEIGHT,
                         wz,
                         wx,
-                        wy + STREETCAR_WIRE_HEIGHT,
+                        wy1 + STREETCAR_WIRE_HEIGHT,
                         sp1z,
                         0.015,
                         5,

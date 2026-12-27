@@ -38,9 +38,12 @@ import {
   evalRiverBridgeDeckAt,
   evalRiverFieldAt,
   evalRiverWaterSurfaceYAt,
+  getEWBridgesOnStreet,
+  getNSBridgesOnStreet,
   getOwnedRiverBridgesForBlock,
   getRiverZoneLabel,
   isRiverBlock,
+  isRiverBlockingNSStreet,
   isRiverCanalBlock,
   isRiverWaterfrontMouthBlock,
 } from './riverNetwork';
@@ -320,6 +323,9 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
   const riverTerrainMat = regMat(
     new THREE.MeshLambertMaterial({
       vertexColors: true,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     })
   );
 
@@ -598,14 +604,58 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       }
     };
 
-    // 1. Segmented Arched Roadway Deck, Sidewalks, Curbs, Centerline & Structural Girder Belly
+    // Helper: subtract [gapMin, gapMax] world intervals from [baseMin, baseMax] world interval
+    const computeSideIntervals = (
+      baseMinW: number,
+      baseMaxW: number,
+      gaps: ReadonlyArray<[number, number]>
+    ): Array<[number, number]> => {
+      if (baseMaxW <= baseMinW + 1.0) return [];
+      let segs: Array<[number, number]> = [[baseMinW, baseMaxW]];
+      for (let gi = 0; gi < gaps.length; gi++) {
+        const [g0, g1] = gaps[gi];
+        const next: Array<[number, number]> = [];
+        for (let si = 0; si < segs.length; si++) {
+          const [a, b] = segs[si];
+          if (g1 <= a || g0 >= b) {
+            next.push([a, b]);
+          } else {
+            if (g0 > a + 1.0) next.push([a, g0]);
+            if (g1 < b - 1.0) next.push([g1, b]);
+          }
+        }
+        segs = next;
+      }
+      // Convert to bridge-local s in [0, spanLen]
+      return segs
+        .map(([a, b]): [number, number] => [
+          THREE.MathUtils.clamp(a - span.spanMin, 0, spanLen),
+          THREE.MathUtils.clamp(b - span.spanMin, 0, spanLen),
+        ])
+        .filter(([a, b]) => b - a >= 2.0);
+    };
+
+    const guardSegsBySide: Record<-1 | 1, Array<[number, number]>> = {
+      [-1]: computeSideIntervals(span.guardMin, span.guardMax, span.openMinusGaps),
+      [1]: computeSideIntervals(span.guardMin, span.guardMax, span.openPlusGaps),
+    };
+
+    const isInsideGuardSegs = (side: -1 | 1, sVal: number, pad = 0): boolean => {
+      const segs = guardSegsBySide[side];
+      for (let i = 0; i < segs.length; i++) {
+        if (sVal >= segs[i][0] + pad && sVal <= segs[i][1] - pad) return true;
+      }
+      return false;
+    };
+
+    // 1. Segmented Gradual-Ramp Roadway Deck, Clear Pedestrian Sidewalks & Structural Deck Belly
     const segCount = Math.max(8, Math.round(spanLen / 7.5));
     const ds = spanLen / segCount;
     const roadW = span.roadHalfW * 2.0;
     const sideW = span.totalHalfW - span.roadHalfW;
     const sideMid = span.roadHalfW + sideW * 0.5;
     const isCountry = span.style === 'country_stone' || span.style === 'country_truss';
-    const deckRoadMat = isCountry ? mats.countryTextures.gravelPath.map ? mats.sootConcrete : mats.asphalt : mats.asphalt;
+    const deckRoadMat = isCountry ? mats.sootConcrete : mats.asphalt;
     const deckTrimMat = span.style === 'country_stone' ? mats.sootConcrete : mats.limestone;
     const railMat =
       span.style === 'art_deco_canal' || span.style === 'tied_arch'
@@ -628,24 +678,9 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       // Asphalt/concrete roadway slab + deep structural deck belly
       addBox(sMid, yMid - 0.36, 0, segLen, 0.72, roadW, deckRoadMat, pitch, true, 12);
 
-      // Raised pedestrian sidewalks on both sides
+      // Raised pedestrian sidewalks on both sides (full unobstructed 2.4m width!)
       for (const side of [-1, 1] as const) {
         addBox(sMid, yMid - 0.24, side * sideMid, segLen, 0.76, sideW + 0.1, deckTrimMat, pitch, true, 8);
-        // Ornate protective bridge parapet / balustrade rail
-        const paraPerp = side * (span.totalHalfW - 0.22);
-        const railH = span.style === 'country_stone' || span.style === 'beaux_arts' ? 1.05 : 1.12;
-        if (span.style === 'beaux_arts' || span.style === 'country_stone') {
-          // Solid carved stone parapet with coping
-          addBox(sMid, yMid + 0.14 + railH * 0.5, paraPerp, segLen, railH, 0.42, deckTrimMat, pitch, true, 6);
-          addBox(sMid, yMid + 0.14 + railH + 0.08, paraPerp, segLen + 0.04, 0.16, 0.54, mats.limestone, pitch, false, 6);
-        } else {
-          // Low stone curb wall + top cast-iron handrail + vertical balustrade posts
-          addBox(sMid, yMid + 0.14 + 0.24, paraPerp, segLen, 0.48, 0.36, deckTrimMat, pitch, true, 6);
-          addBox(sMid, yMid + 0.14 + railH, paraPerp, segLen, 0.12, 0.24, railMat, pitch, true, 6);
-          addBox(sMid, yMid + 0.14 + railH * 0.62, paraPerp, segLen, 0.08, 0.14, railMat, pitch, false, 6);
-          // Vertical Art Deco stanchion at segment midpoint
-          addBox(sMid, yMid + 0.14 + railH * 0.55, paraPerp, 0.24, railH * 0.9, 0.26, railMat, 0, true, 4);
-        }
       }
 
       // Dashed golden road centerline (downtown & midtown)
@@ -654,21 +689,60 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       }
     }
 
-    // Continuous protective parapet colliders along both outer edges of the bridge (keeps players from walking off into water!)
+    // 1b. Outer-Rim Bridge Guard Rails & Parapet Colliders:
+    // Mounted strictly OUTSIDE the clear pedestrian sidewalk (inner face at totalHalfW = 8.4m)
+    // and ONLY over actual chasm guardSegments (never across canal esplanades, bank sidewalks,
+    // house frontages, or open intersecting streets/turning streetcar tracks!).
+    const railH = span.style === 'country_stone' || span.style === 'beaux_arts' ? 1.02 : 1.1;
     const colliderMinY = Math.min(baseYMin, baseYMax) - 1.0;
     const colliderMaxY = Math.max(baseYMin, baseYMax) + span.archRise + 2.4;
+
     for (const side of [-1, 1] as const) {
-      const paraPerp = side * (span.totalHalfW - 0.18);
-      if (isEW) {
-        const [lx, lz] = toLocalXZ(spanLen * 0.5, paraPerp);
-        colliders.push(
-          localBoxToWorldAABB(blockCx, blockCz, 0, lx, lz, spanLen * 0.5, 0.34, colliderMaxY, colliderMinY)
-        );
-      } else {
-        const [lx, lz] = toLocalXZ(spanLen * 0.5, paraPerp);
-        colliders.push(
-          localBoxToWorldAABB(blockCx, blockCz, 0, lx, lz, 0.34, spanLen * 0.5, colliderMaxY, colliderMinY)
-        );
+      const segs = guardSegsBySide[side];
+      const paraPerp = side * (span.totalHalfW + 0.16);
+      for (let gi = 0; gi < segs.length; gi++) {
+        const [g0, g1] = segs[gi];
+        const gLen = g1 - g0;
+        const gSteps = Math.max(1, Math.round(gLen / 7.5));
+        const gDs = gLen / gSteps;
+
+        for (let k = 0; k < gSteps; k++) {
+          const sa = g0 + k * gDs;
+          const sb = sa + gDs;
+          const sm = (sa + sb) * 0.5;
+          const pa = evalBridgeProfileY(span, span.spanMin + sa, baseYMin, baseYMax);
+          const pb = evalBridgeProfileY(span, span.spanMin + sb, baseYMin, baseYMax);
+          const ym = (pa.y + pb.y) * 0.5;
+          const dy = pb.y - pa.y;
+          const sLen = Math.hypot(gDs, dy) + 0.06;
+          const pitch = Math.atan2(dy, gDs);
+
+          // Supporting outer stone fascia ledger under the outer-rim guard rail
+          addBox(sm, ym - 0.24, paraPerp, sLen, 0.76, 0.36, deckTrimMat, pitch, false, 6);
+
+          if (span.style === 'beaux_arts' || span.style === 'country_stone') {
+            addBox(sm, ym + 0.14 + railH * 0.5, paraPerp, sLen, railH, 0.30, deckTrimMat, pitch, true, 6);
+            addBox(sm, ym + 0.14 + railH + 0.07, paraPerp, sLen + 0.04, 0.14, 0.40, mats.limestone, pitch, false, 6);
+          } else {
+            addBox(sm, ym + 0.14 + 0.20, paraPerp, sLen, 0.40, 0.28, deckTrimMat, pitch, true, 6);
+            addBox(sm, ym + 0.14 + railH, paraPerp, sLen, 0.11, 0.20, railMat, pitch, true, 6);
+            addBox(sm, ym + 0.14 + railH * 0.60, paraPerp, sLen, 0.07, 0.12, railMat, pitch, false, 6);
+            addBox(sm, ym + 0.14 + railH * 0.55, paraPerp, 0.20, railH * 0.9, 0.22, railMat, 0, true, 4);
+          }
+        }
+
+        // Protective parapet collider strictly matching this chasm guard segment (outer edge -> never blocks sidewalks!)
+        const colPerp = side * (span.totalHalfW + 0.18);
+        const [lx, lz] = toLocalXZ((g0 + g1) * 0.5, colPerp);
+        if (isEW) {
+          colliders.push(
+            localBoxToWorldAABB(blockCx, blockCz, 0, lx, lz, gLen * 0.5, 0.22, colliderMaxY, colliderMinY)
+          );
+        } else {
+          colliders.push(
+            localBoxToWorldAABB(blockCx, blockCz, 0, lx, lz, 0.22, gLen * 0.5, colliderMaxY, colliderMinY)
+          );
+        }
       }
     }
 
@@ -682,8 +756,8 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     for (const endIdx of [0, 1] as const) {
       const sEnd = endIdx === 0 ? 1.8 : spanLen - 1.8;
       const yEnd = endIdx === 0 ? baseYMin : baseYMax;
-      const hAbut = Math.max(2.0, yEnd - pierBotY);
-      addBox(sEnd, pierBotY + hAbut * 0.5, 0, 4.4, hAbut, span.totalHalfW * 2.0 + 1.4, mats.sootConcrete, 0, true, 10);
+      const hAbut = Math.max(2.0, yEnd - 0.15 - pierBotY);
+      addBox(sEnd, pierBotY + hAbut * 0.5, 0, 4.4, hAbut, span.totalHalfW * 2.0 + 0.6, mats.sootConcrete, 0, true, 10);
     }
 
     // Central cutwater stone pier(s) for long multi-arch bridges (canal, beaux_arts, country_stone)
@@ -707,10 +781,10 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       for (const side of [-1, 1] as const) {
         const cutPerp = side * (span.totalHalfW + 2.0);
         addBox(sPier, pierBotY + pierH * 0.42, cutPerp, 3.0, pierH * 0.84, 2.2, mats.sootConcrete, 0, true, 6);
-        // Beaux-Arts projecting scenic overlook balcony perched over each pier!
-        if (span.style === 'beaux_arts') {
-          addBox(sPier, deckY - 0.14, side * (span.totalHalfW + 1.05), 5.2, 0.55, 2.1, mats.limestone, 0, true, 6);
-          addBox(sPier, deckY + 0.65, side * (span.totalHalfW + 1.95), 5.2, 1.05, 0.36, mats.limestone, 0, true, 6);
+        // Beaux-Arts projecting scenic overlook balcony perched over each pier (outside outer rail!)
+        if (span.style === 'beaux_arts' && isInsideGuardSegs(side, sPier, 2.5)) {
+          addBox(sPier, deckY - 0.14, side * (span.totalHalfW + 1.25), 5.2, 0.55, 2.1, mats.limestone, 0, true, 6);
+          addBox(sPier, deckY + 0.65, side * (span.totalHalfW + 2.15), 5.2, 1.05, 0.32, mats.limestone, 0, true, 6);
         }
       }
     }
@@ -721,21 +795,23 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       span.style === 'beaux_arts' ||
       span.style === 'country_stone'
     ) {
+      const archStartS = Math.max(4.0, span.guardMin - span.spanMin);
+      const archEndS = Math.min(spanLen - 4.0, span.guardMax - span.spanMin);
       const archSpans: Array<[number, number]> =
         pierFracs.length === 0
-          ? [[4.0, spanLen - 4.0]]
+          ? [[archStartS, archEndS]]
           : pierFracs.length === 1
             ? [
-                [4.0, spanLen * 0.5 - 2.3],
-                [spanLen * 0.5 + 2.3, spanLen - 4.0],
+                [archStartS, spanLen * 0.5 - 2.3],
+                [spanLen * 0.5 + 2.3, archEndS],
               ]
             : [
-                [4.0, spanLen * 0.333 - 2.3],
+                [archStartS, spanLen * 0.333 - 2.3],
                 [spanLen * 0.333 + 2.3, spanLen * 0.667 - 2.3],
-                [spanLen * 0.667 + 2.3, spanLen - 4.0],
+                [spanLen * 0.667 + 2.3, archEndS],
               ];
       const archMat = span.style === 'art_deco_canal' ? bridgeSteelMat : deckTrimMat;
-      const ribOffsets = [-span.totalHalfW + 0.55, 0, span.totalHalfW - 0.55];
+      const ribOffsets = [-span.totalHalfW + 0.45, 0, span.totalHalfW - 0.45];
 
       for (let ai = 0; ai < archSpans.length; ai++) {
         const [a0, a1] = archSpans[ai];
@@ -765,7 +841,6 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             const perp = ribOffsets[ri];
             const isOuter = ri !== 1;
             addBox(sM, yM, perp, segL, isOuter ? 0.68 : 0.52, isOuter ? 0.62 : 0.45, archMat, ang, isOuter, 6);
-            // Vertical spandrel struts linking arch rib up to bridge deck
             if (isOuter && k > 0 && k < steps - 1 && k % 2 === 0) {
               const strutTop = (deckA + deckB) * 0.5 - 0.55;
               const strutH = strutTop - yM;
@@ -778,14 +853,35 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       }
     }
 
-    // 4. Overhead Signature Superstructure for Midtown Tied-Arch & Country Steel Pratt Truss Bridges!
-    if (span.style === 'tied_arch') {
-      const a0 = 6.0;
-      const a1 = spanLen - 6.0;
+    // 4. Overhead Signature Superstructure for Midtown Tied-Arch & Country Steel Pratt Truss Bridges:
+    // Positioned strictly OUTSIDE the pedestrian sidewalks (totalHalfW + 0.24) and spanning strictly
+    // over the guarded river chasm clear of ALL open cross-street gaps on both sides, with overhead
+    // sway bracing >= 7.5m above deck to clear streetcars and overhead trolley contact/span wires cleanly!
+    const pickLongestSeg = (segs: ReadonlyArray<[number, number]>): [number, number] | null => {
+      let best: [number, number] | null = null;
+      for (let i = 0; i < segs.length; i++) {
+        if (!best || segs[i][1] - segs[i][0] > best[1] - best[0]) best = segs[i];
+      }
+      return best;
+    };
+    const longMinus = pickLongestSeg(guardSegsBySide[-1]);
+    const longPlus = pickLongestSeg(guardSegsBySide[1]);
+    const superMinS =
+      longMinus && longPlus
+        ? Math.max(4.0, longMinus[0], longPlus[0])
+        : Math.max(4.0, span.guardMin - span.spanMin);
+    const superMaxS =
+      longMinus && longPlus
+        ? Math.min(spanLen - 4.0, longMinus[1], longPlus[1])
+        : Math.min(spanLen - 4.0, span.guardMax - span.spanMin);
+
+    if (span.style === 'tied_arch' && superMaxS - superMinS >= 22.0) {
+      const a0 = superMinS;
+      const a1 = superMaxS;
       const aLen = a1 - a0;
-      const archPeakRise = Math.min(13.5, Math.max(8.0, aLen * 0.12));
+      const archPeakRise = Math.min(14.5, Math.max(9.2, aLen * 0.13));
       const steps = 14;
-      const ribPerp = span.roadHalfW + 0.35;
+      const ribPerp = span.totalHalfW + 0.24;
 
       for (let k = 0; k < steps; k++) {
         const t0 = k / steps;
@@ -805,28 +901,27 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         const deckM = (dA + dB) * 0.5;
 
         for (const side of [-1, 1] as const) {
-          addBox(sM, yM, side * ribPerp, segL, 0.88, 0.72, bridgeSteelMat, ang, true, 6);
-          // Vertical steel suspender hanger rods from arch rib down to deck
-          if (k > 0 && k < steps) {
+          addBox(sM, yM, side * ribPerp, segL, 0.88, 0.64, bridgeSteelMat, ang, true, 6);
+          if (k > 0 && k < steps && isInsideGuardSegs(side, sM, 0.5)) {
             const hHanger = yM - deckM - 0.3;
             if (hHanger > 1.0) {
               addBox(sM, deckM + 0.25 + hHanger * 0.5, side * ribPerp, 0.16, hHanger, 0.16, mats.rustedIron, 0, true, 4);
             }
           }
         }
-        // Overhead transverse sway-bracing struts linking the twin arches above traffic clearance (y > deck + 6.5m)
-        if (yM - deckM >= 6.8 && k % 2 === 1) {
+        // Overhead transverse sway-bracing struts strictly above 7.5m (clears 5.85m trolley wire & 6.50m span wire!)
+        if (yM - deckM >= 7.5 && k % 2 === 1) {
           addBox(sM, yM - 0.1, 0, 0.45, 0.45, ribPerp * 2.0, bridgeSteelMat, 0, true, 6);
         }
       }
-    } else if (span.style === 'country_truss') {
-      const t0 = 5.0;
-      const t1 = spanLen - 5.0;
+    } else if (span.style === 'country_truss' && superMaxS - superMinS >= 22.0) {
+      const t0 = superMinS;
+      const t1 = superMaxS;
       const tLen = t1 - t0;
       const bays = Math.max(4, Math.round(tLen / 9.0));
       const bayLen = tLen / bays;
-      const trussH = 6.8;
-      const ribPerp = span.roadHalfW + 0.32;
+      const trussH = 7.6;
+      const ribPerp = span.totalHalfW + 0.24;
 
       for (let b = 0; b < bays; b++) {
         const sA = t0 + b * bayLen;
@@ -840,7 +935,6 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
 
         for (const side of [-1, 1] as const) {
           const p = side * ribPerp;
-          // Top chord (sloped end portals at first & last bays)
           if (isFirst) {
             const dL = Math.hypot(bayLen, trussH);
             const ang = Math.atan2(trussH, bayLen);
@@ -852,45 +946,49 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           } else {
             const dy = yB - yA;
             addBox(sM, yM + trussH, p, Math.hypot(bayLen, dy) + 0.1, 0.46, 0.44, bridgeTrussMat, Math.atan2(dy, bayLen), true, 6);
-            // Diagonal Pratt web brace
             const diagDir = b < bays * 0.5 ? -1 : 1;
             const dL = Math.hypot(bayLen, trussH);
             addBox(sM, yM + trussH * 0.5, p, dL, 0.24, 0.24, bridgeTrussMat, Math.atan2(diagDir * trussH, bayLen), true, 4);
           }
-          // Vertical post at sB (except very last end)
-          if (!isLast) {
+          if (!isLast && isInsideGuardSegs(side, sB, 0.2)) {
             addBox(sB, yB + trussH * 0.5, p, 0.34, trussH, 0.34, bridgeTrussMat, 0, true, 4);
           }
         }
-        // Overhead crossportal bracing strut
         if (!isFirst && !isLast) {
           addBox(sA, yA + trussH, 0, 0.36, 0.36, ribPerp * 2.0, bridgeTrussMat, 0, true, 6);
         }
       }
     }
 
-    // 5. Monumental Art Deco Corner Obelisk Pylons & Illuminated Bridge Lamps
+    // 5. Monumental Art Deco Obelisk Pylons & Bridge Lamps:
+    // Mounted on projecting stone corbel pedestals STRICTLY OUTSIDE the outer guard rail
+    // (totalHalfW + 0.72) at the actual chasm guard ends so sidewalks & cross-streets stay 100% clear!
     const pylonH =
       span.style === 'art_deco_canal'
-        ? 7.2
+        ? 6.8
         : span.style === 'beaux_arts' || span.style === 'tied_arch'
-          ? 5.6
-          : 3.4;
+          ? 5.2
+          : 3.2;
 
-    for (const endIdx of [0, 1] as const) {
-      const sEnd = endIdx === 0 ? 2.4 : spanLen - 2.4;
-      const yBase = endIdx === 0 ? baseYMin : baseYMax;
-      for (const side of [-1, 1] as const) {
-        const p = side * (span.totalHalfW - 0.1);
+    for (const side of [-1, 1] as const) {
+      const segs = guardSegsBySide[side];
+      if (segs.length === 0) continue;
+      const pylonEnds = [segs[0][0], segs[segs.length - 1][1]];
+      const pOut = side * (span.totalHalfW + 0.72);
+      for (let ei = 0; ei < pylonEnds.length; ei++) {
+        const sEnd = pylonEnds[ei];
+        const yBase = evalBridgeProfileY(span, span.spanMin + sEnd, baseYMin, baseYMax).y;
+        // Projecting granite pedestal supporting the obelisk outside the sidewalk
+        addBox(sEnd, yBase - 0.55, pOut, 1.45, 1.35, 1.35, mats.sootConcrete, 0, true, 6);
         // Stepped Art Deco stone obelisk pylon
-        addBox(sEnd, yBase + pylonH * 0.42, p, 1.55, pylonH * 0.84, 1.55, mats.limestone, 0, true, 6);
-        addBox(sEnd, yBase + pylonH * 0.88, p, 1.12, pylonH * 0.24, 1.12, mats.limestone, 0, true, 6);
+        addBox(sEnd, yBase + pylonH * 0.42, pOut, 1.18, pylonH * 0.84, 1.18, mats.limestone, 0, true, 6);
+        addBox(sEnd, yBase + pylonH * 0.88, pOut, 0.86, pylonH * 0.24, 0.86, mats.limestone, 0, true, 6);
         // Glowing frosted-amber Art Deco crown lantern
-        const crownY = yBase + pylonH + 0.55;
-        addBox(sEnd, crownY, p, 0.72, 1.05, 0.72, bridgeLanternMat, 0, false, 4);
-        addBox(sEnd, crownY + 0.62, p, 0.42, 0.32, 0.42, mats.agedBrass, 0, true, 4);
+        const crownY = yBase + pylonH + 0.50;
+        addBox(sEnd, crownY, pOut, 0.62, 0.92, 0.62, bridgeLanternMat, 0, false, 4);
+        addBox(sEnd, crownY + 0.54, pOut, 0.36, 0.28, 0.36, mats.agedBrass, 0, true, 4);
 
-        const [lx, lz] = toLocalXZ(sEnd, p);
+        const [lx, lz] = toLocalXZ(sEnd, pOut);
         pushLightAnchor(
           lightAnchors,
           blockCx,
@@ -909,15 +1007,16 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       }
     }
 
-    // Intermediate ornate bridge lamp standards along both sidewalks
+    // Intermediate ornate bridge lamp standards mounted strictly on the outer rail rim (never blocking sidewalks!)
     const lampCount = Math.max(2, Math.floor(spanLen / 28.0));
     for (let li = 1; li < lampCount; li++) {
       const sLamp = (spanLen * li) / lampCount;
       const yDeck = evalBridgeProfileY(span, span.spanMin + sLamp, baseYMin, baseYMax).y + 0.14;
       for (const side of [-1, 1] as const) {
-        const p = side * (span.totalHalfW - 0.24);
-        addBox(sLamp, yDeck + 2.4, p, 0.2, 4.4, 0.2, mats.rustedIron, 0, true, 4);
-        addBox(sLamp, yDeck + 4.75, p, 0.44, 0.58, 0.44, bridgeLanternMat, 0, false, 4);
+        if (!isInsideGuardSegs(side, sLamp, 2.2)) continue;
+        const p = side * (span.totalHalfW + 0.18);
+        addBox(sLamp, yDeck + 2.4, p, 0.18, 4.4, 0.18, mats.rustedIron, 0, true, 4);
+        addBox(sLamp, yDeck + 4.75, p, 0.42, 0.56, 0.42, bridgeLanternMat, 0, false, 4);
         if (li % 2 === 1) {
           const [lx, lz] = toLocalXZ(sLamp, p);
           pushLightAnchor(
@@ -1474,6 +1573,105 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       colliders.push(
         localBoxToWorldAABB(cx, cz, 0, lx, lz, trunkR + 0.22, trunkR + 0.22, gy + trunkH, gy - 0.6)
       );
+    }
+
+    // 3b. Midtown Dry-Shoulder Approach Roadways & Sidewalks:
+    // Connect every Midtown bridge landing seamlessly to adjacent paved Midtown streets & sidewalks
+    // wherever a natural river block has dry bank shoulder outside the bridge span.
+    if (isMidtown) {
+      const emitDryRoadRuns = (
+        isEWEdge: boolean,
+        edgeSign: -1 | 1,
+        bridges: readonly RiverBridgeSpan[],
+        trimMin: number,
+        trimMax: number
+      ) => {
+        const stepM = 2.0;
+        const nSteps = Math.round((trimMax - trimMin) / stepM);
+        let runStart: number | null = null;
+        const flushRun = (a: number, b: number) => {
+          const len = b - a;
+          if (len < 0.8) return;
+          const mid = (a + b) * 0.5;
+          // Flush asphalt half-roadway (top at y = 0.0, buried -0.36m into terrain so zero floating)
+          const rGeo = regTmp(
+            applyBoxWorldUVs(
+              new THREE.BoxGeometry(isEWEdge ? len : 6.0, 0.36, isEWEdge ? 6.0 : len),
+              isEWEdge ? len : 6.0,
+              0.36,
+              isEWEdge ? 6.0 : len,
+              16
+            )
+          );
+          const rMesh = new THREE.Mesh(rGeo, mats.asphalt);
+          rMesh.position.set(
+            isEWEdge ? mid : edgeSign * 32.0,
+            -0.18,
+            isEWEdge ? edgeSign * 32.0 : mid
+          );
+          rMesh.receiveShadow = true;
+          staticBakeGroup.add(rMesh);
+
+          // Raised bankside sidewalk strip (top at y = 0.14) trimmed cleanly inside open cross-street mouths (±29m)
+          const sA = Math.max(a, -29.0);
+          const sB = Math.min(b, 29.0);
+          const sLen = sB - sA;
+          if (sLen >= 0.8) {
+            const sMid = (sA + sB) * 0.5;
+            const sGeo = regTmp(
+              applyBoxWorldUVs(
+                new THREE.BoxGeometry(isEWEdge ? sLen : 2.4, 0.5, isEWEdge ? 2.4 : sLen),
+                isEWEdge ? sLen : 2.4,
+                0.5,
+                isEWEdge ? 2.4 : sLen,
+                10
+              )
+            );
+            const sMesh = new THREE.Mesh(sGeo, mats.sidewalk);
+            sMesh.position.set(
+              isEWEdge ? sMid : edgeSign * 27.8,
+              -0.11,
+              isEWEdge ? edgeSign * 27.8 : sMid
+            );
+            sMesh.receiveShadow = true;
+            staticBakeGroup.add(sMesh);
+          }
+        };
+
+        for (let si = 0; si < nSteps; si++) {
+          const l0 = trimMin + si * stepM;
+          const lMid = l0 + stepM * 0.5;
+          const wx = isEWEdge ? cx + lMid : cx + edgeSign * 32.0;
+          const wz = isEWEdge ? cz + edgeSign * 32.0 : cz + lMid;
+          const alongW = isEWEdge ? wx : wz;
+          const edgeDry = sampleRiverTerrainY(seed, wx, wz) >= -0.06;
+          let onBridge = false;
+          for (let bi = 0; bi < bridges.length; bi++) {
+            if (alongW >= bridges[bi].spanMin + 0.15 && alongW <= bridges[bi].spanMax - 0.15) {
+              onBridge = true;
+              break;
+            }
+          }
+          if (edgeDry && !onBridge) {
+            if (runStart === null) runStart = l0;
+          } else if (runStart !== null) {
+            flushRun(runStart, l0);
+            runStart = null;
+          }
+        }
+        if (runStart !== null) {
+          flushRun(runStart, trimMax);
+        }
+      };
+
+      for (const edgeSign of [-1, 1] as const) {
+        const szEdge = edgeSign < 0 ? bz : bz + 1;
+        emitDryRoadRuns(true, edgeSign, getEWBridgesOnStreet(szEdge), -35.0, 35.0);
+        const sxEdge = edgeSign < 0 ? bx : bx + 1;
+        if (!isRiverBlockingNSStreet(sxEdge, bz)) {
+          emitDryRoadRuns(false, edgeSign, getNSBridgesOnStreet(sxEdge), -29.0, 29.0);
+        }
+      }
     }
 
     // 4. Attach any Fancy Road Bridges owned by this block (EW or NS)

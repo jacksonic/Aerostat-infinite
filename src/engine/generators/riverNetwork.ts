@@ -126,6 +126,15 @@ export interface RiverBridgeSpan {
   /** Water channel bounds under the bridge (for piers & arch springing). */
   waterMin: number;
   waterMax: number;
+  /** Chasm bounds where protective guard rails & superstructures are permitted (never blocking land sidewalks!). */
+  guardMin: number;
+  guardMax: number;
+  /** Gradual approach ramp length (m) at each end for smooth streetcar & vehicle grades. */
+  rampLen: number;
+  /** World-coordinate [min, max] clearance cutouts along the North/West (-perp) side for open streets & turning tracks. */
+  openMinusGaps: Array<[number, number]>;
+  /** World-coordinate [min, max] clearance cutouts along the South/East (+perp) side for open streets & turning tracks. */
+  openPlusGaps: Array<[number, number]>;
   /** Base abutment elevation at spanMin and spanMax. */
   baseYMin: number;
   baseYMax: number;
@@ -133,7 +142,7 @@ export interface RiverBridgeSpan {
   archRise: number;
   /** Roadway half-width (6.0m). */
   roadHalfW: number;
-  /** Outer sidewalk/parapet half-width (8.4m in city, 7.6m in country). */
+  /** Outer sidewalk half-width (8.4m in city, 7.4m in country). */
   totalHalfW: number;
   style: RiverBridgeStyle;
   isCanal: boolean;
@@ -495,7 +504,82 @@ function ensureRiverNetworkInit(): void {
     }
   }
 
-  // 3. Precompute all E-W road bridges across the river (from waterfront sz = 1 up to wilderness border r < 70)
+  // 3. Precompute blocked longitudinal N-S streets and crossing N-S bridges FIRST
+  // so E-W bridges know every open intersecting N-S street & T-junction!
+  for (let bz = WATERFRONT_BZ; bz >= -74; bz--) {
+    const cz = bz * GRID_STEP;
+    for (let sx = -52; sx <= -5; sx++) {
+      const wx = (sx - 0.5) * GRID_STEP;
+      if (Math.hypot(wx, cz) / GRID_STEP >= COUNTRY_WILDERNESS_BLOCKS) continue;
+
+      const bothRiver = RIVER_BLOCK_KEYS.has(`${sx - 1},${bz}`) && RIVER_BLOCK_KEYS.has(`${sx},${bz}`);
+      if (bothRiver) {
+        const sMid = evalRiverFieldAtInternal(wx, cz, scanSample);
+        if (!sMid.inInfluence || Math.abs(sMid.flowZ) > 0.52 || sMid.isCanal) {
+          BLOCKED_NS_STREETS.add(`${sx},${bz}`);
+          continue;
+        }
+      }
+      let wetCount = 0;
+      let avgAbsFlowZ = 0;
+      for (let k = -3; k <= 3; k++) {
+        const s = evalRiverFieldAtInternal(wx, cz + k * 9.0, scanSample);
+        if (s.inInfluence && s.distFromCenter <= s.halfWidth + 5.5) {
+          wetCount++;
+          avgAbsFlowZ += Math.abs(s.flowZ);
+        }
+      }
+      if (wetCount >= 3) {
+        const meanFlowZ = avgAbsFlowZ / wetCount;
+        if (meanFlowZ > 0.55) {
+          BLOCKED_NS_STREETS.add(`${sx},${bz}`);
+        } else {
+          const z0 = cz - 35.0;
+          const z1 = cz + 35.0;
+          const style = pickBridgeStyle(false, wx, cz, sx);
+          const rMid = Math.hypot(wx, cz) / GRID_STEP;
+          const span: RiverBridgeSpan = {
+            axis: 'NS',
+            streetIdx: sx,
+            centerPerp: wx,
+            spanMin: z0,
+            spanMax: z1,
+            waterMin: cz - 22.0,
+            waterMax: cz + 22.0,
+            guardMin: cz - 24.0,
+            guardMax: cz + 24.0,
+            rampLen: 26.0,
+            openMinusGaps: [],
+            openPlusGaps: [],
+            baseYMin: 0,
+            baseYMax: 0,
+            archRise: rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 1.25 : 1.15,
+            roadHalfW: STREET_WIDTH * 0.5,
+            totalHalfW: rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 8.4 : 7.4,
+            style,
+            isCanal: false,
+          };
+          let list = NS_BRIDGES_BY_SX.get(sx);
+          if (!list) {
+            list = [];
+            NS_BRIDGES_BY_SX.set(sx, list);
+          }
+          list.push(span);
+          const owner = getRiverBridgeOwnerBlock(span);
+          const ownerKey = `${owner.bx},${owner.bz}`;
+          let owned = OWNED_BRIDGES_BY_BLOCK.get(ownerKey);
+          if (!owned) {
+            owned = [];
+            OWNED_BRIDGES_BY_BLOCK.set(ownerKey, owned);
+          }
+          owned.push(span);
+          NS_BRIDGE_BLOCK_KEYS.add(`${sx},${bz}`);
+        }
+      }
+    }
+  }
+
+  // 4. Precompute all E-W road bridges across the river (from waterfront sz = 1 up to wilderness border r < 70)
   for (let sz = WATERFRONT_BZ; sz >= -74; sz--) {
     const wz = (sz - 0.5) * GRID_STEP;
     if (wz < RIVER_GLOBAL_MIN_Z) break;
@@ -511,19 +595,68 @@ function ensureRiverNetworkInit(): void {
       const midX = (wMin + wMax) * 0.5;
       if (Math.hypot(midX, wz) / GRID_STEP >= COUNTRY_WILDERNESS_BLOCKS - 0.5) return;
 
-      const westEdgeBx = Math.floor((wMin - 12.0 + GRID_STEP * 0.5) / GRID_STEP);
-      const eastEdgeBx = Math.floor((wMax + 12.0 + GRID_STEP * 0.5) / GRID_STEP);
-      const spanMin = canal
-        ? RIVER_CANAL_CENTER_X - RIVER_CANAL_WATER_HALF_W - 14.0
-        : Math.min(wMin - 14.0, (westEdgeBx - 0.5) * GRID_STEP + 6.0);
-      const spanMax = canal
-        ? RIVER_CANAL_CENTER_X + RIVER_CANAL_WATER_HALF_W + 14.0
-        : Math.max(wMax + 14.0, (eastEdgeBx + 0.5) * GRID_STEP - 6.0);
-
-      const style = pickBridgeStyle(canal, midX, wz, sz);
       const rMid = Math.hypot(midX, wz) / GRID_STEP;
-      const archRise = canal ? 1.95 : rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 1.85 : 1.45;
-      const totalHalfW = rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 8.4 : 7.4;
+      const isCity = rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5;
+
+      let spanMin: number;
+      let spanMax: number;
+      let guardMin: number;
+      let guardMax: number;
+
+      if (canal) {
+        // Canal roadway spans cleanly from outer avenue curb (-589) to outer avenue curb (-461),
+        // while guard rails & pylons stay strictly over the canal chasm (-580.5 .. -469.5) so both
+        // 8.5m N-S canal esplanade sidewalks remain 100% unobstructed!
+        spanMin = RIVER_CANAL_CENTER_X - RIVER_CANAL_WATER_HALF_W - 14.0;
+        spanMax = RIVER_CANAL_CENTER_X + RIVER_CANAL_WATER_HALF_W + 14.0;
+        guardMin = RIVER_CANAL_CENTER_X - RIVER_CANAL_WATER_HALF_W - 5.5;
+        guardMax = RIVER_CANAL_CENTER_X + RIVER_CANAL_WATER_HALF_W + 5.5;
+      } else {
+        // Extend landings strictly to the exact dry bank edge where riverbank carving returns to y = 0,
+        // so zero abutments float over carved ditches while never overshooting past dry bank frontages.
+        let dryW = wMin;
+        while (dryW > wMin - 36.0) {
+          const sf = evalRiverFieldAtInternal(dryW, wz, scanSample);
+          if (!sf.inInfluence || sf.distFromCenter - sf.halfWidth >= sf.bankWidth - 0.35) break;
+          dryW -= 1.0;
+        }
+        let dryE = wMax;
+        while (dryE < wMax + 36.0) {
+          const sf = evalRiverFieldAtInternal(dryE, wz, scanSample);
+          if (!sf.inInfluence || sf.distFromCenter - sf.halfWidth >= sf.bankWidth - 0.35) break;
+          dryE += 1.0;
+        }
+        spanMin = dryW - 2.0;
+        spanMax = dryE + 2.0;
+
+        // Guard rails ONLY span over the actual river chasm (wMin - 2.0 .. wMax + 2.0), never blocking
+        // land-block sidewalks, house frontages, or intersecting bankside walkways!
+        guardMin = Math.max(spanMin + 2.0, wMin - 2.0);
+        guardMax = Math.min(spanMax - 2.0, wMax + 2.0);
+      }
+
+      // Record per-side clearance cutouts for any open N-S street (full intersection or T-junction)
+      // within 14m of the span so NO side wall, guard rail, pylon, or truss post ever blocks turning streetcars or sidewalks!
+      const openMinusGaps: Array<[number, number]> = []; // North (-Z) side
+      const openPlusGaps: Array<[number, number]> = []; // South (+Z) side
+      const gapSxMin = Math.floor((spanMin - 16.0) / GRID_STEP + 0.5);
+      const gapSxMax = Math.ceil((spanMax + 16.0) / GRID_STEP + 0.5);
+      for (let sx = gapSxMin; sx <= gapSxMax; sx++) {
+        const sxX = (sx - 0.5) * GRID_STEP;
+        if (sxX < spanMin - 14.5 || sxX > spanMax + 14.5) continue;
+        const openN = !BLOCKED_NS_STREETS.has(`${sx},${sz - 1}`);
+        const openS = !BLOCKED_NS_STREETS.has(`${sx},${sz}`);
+        // ±13.5m around street centerline clears 12m road + 2.4m sidewalks + 10m streetcar curve sweep!
+        if (openN) openMinusGaps.push([sxX - 13.5, sxX + 13.5]);
+        if (openS) openPlusGaps.push([sxX - 13.5, sxX + 13.5]);
+      }
+
+      const spanLen = Math.max(24.0, spanMax - spanMin);
+      const style = pickBridgeStyle(canal, midX, wz, sz);
+      // Gentle arch rise + long C2-smooth quintic ramps keep track grades <= ~4.0% and Midtown landing inclines tiny!
+      const archRise = canal ? 1.30 : isCity ? 1.24 : 1.12;
+      const rampLen = Math.min(spanLen * 0.48, spanLen >= 135.0 ? 56.0 : 46.0);
+      const totalHalfW = isCity ? 8.4 : 7.4;
 
       const span: RiverBridgeSpan = {
         axis: 'EW',
@@ -533,6 +666,11 @@ function ensureRiverNetworkInit(): void {
         spanMax,
         waterMin: wMin,
         waterMax: wMax,
+        guardMin,
+        guardMax,
+        rampLen,
+        openMinusGaps,
+        openPlusGaps,
         baseYMin: 0,
         baseYMax: 0,
         archRise,
@@ -586,75 +724,6 @@ function ensureRiverNetworkInit(): void {
     }
     if (inWaterRun && waterMaxX - waterMinX >= 10.0) {
       commitEWBridge(waterMinX, waterMaxX, runIsCanal);
-    }
-  }
-
-  // 4. Precompute blocked longitudinal N-S streets and crossing N-S bridges
-  for (let bz = WATERFRONT_BZ; bz >= -74; bz--) {
-    const cz = bz * GRID_STEP;
-    for (let sx = -52; sx <= -5; sx++) {
-      const wx = (sx - 0.5) * GRID_STEP;
-      if (Math.hypot(wx, cz) / GRID_STEP >= COUNTRY_WILDERNESS_BLOCKS) continue;
-
-      const bothRiver = RIVER_BLOCK_KEYS.has(`${sx - 1},${bz}`) && RIVER_BLOCK_KEYS.has(`${sx},${bz}`);
-      if (bothRiver) {
-        const sMid = evalRiverFieldAtInternal(wx, cz, scanSample);
-        if (!sMid.inInfluence || Math.abs(sMid.flowZ) > 0.52 || sMid.isCanal) {
-          BLOCKED_NS_STREETS.add(`${sx},${bz}`);
-          continue;
-        }
-      }
-      let wetCount = 0;
-      let avgAbsFlowZ = 0;
-      for (let k = -3; k <= 3; k++) {
-        const s = evalRiverFieldAtInternal(wx, cz + k * 9.0, scanSample);
-        if (s.inInfluence && s.distFromCenter <= s.halfWidth + 5.5) {
-          wetCount++;
-          avgAbsFlowZ += Math.abs(s.flowZ);
-        }
-      }
-      if (wetCount >= 3) {
-        const meanFlowZ = avgAbsFlowZ / wetCount;
-        if (meanFlowZ > 0.55) {
-          BLOCKED_NS_STREETS.add(`${sx},${bz}`);
-        } else {
-          const z0 = cz - 35.0;
-          const z1 = cz + 35.0;
-          const style = pickBridgeStyle(false, wx, cz, sx);
-          const rMid = Math.hypot(wx, cz) / GRID_STEP;
-          const span: RiverBridgeSpan = {
-            axis: 'NS',
-            streetIdx: sx,
-            centerPerp: wx,
-            spanMin: z0,
-            spanMax: z1,
-            waterMin: cz - 24.0,
-            waterMax: cz + 24.0,
-            baseYMin: 0,
-            baseYMax: 0,
-            archRise: rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 1.75 : 1.35,
-            roadHalfW: STREET_WIDTH * 0.5,
-            totalHalfW: rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 8.4 : 7.4,
-            style,
-            isCanal: false,
-          };
-          let list = NS_BRIDGES_BY_SX.get(sx);
-          if (!list) {
-            list = [];
-            NS_BRIDGES_BY_SX.set(sx, list);
-          }
-          list.push(span);
-          const owner = getRiverBridgeOwnerBlock(span);
-          const ownerKey = `${owner.bx},${owner.bz}`;
-          let owned = OWNED_BRIDGES_BY_BLOCK.get(ownerKey);
-          if (!owned) {
-            owned = [];
-            OWNED_BRIDGES_BY_BLOCK.set(ownerKey, owned);
-          }
-          owned.push(span);
-          NS_BRIDGE_BLOCK_KEYS.add(`${sx},${bz}`);
-        }
-      }
     }
   }
 }
@@ -955,9 +1024,10 @@ export function getRiverBridgeOwnerBlock(span: RiverBridgeSpan): { bx: number; b
 }
 
 /**
- * Evaluates the smooth arched bridge deck height `Y` and slope at world `(wx, wz)`,
+ * Evaluates the smooth gradual-ramp + gentle-crown bridge deck height `Y` and slope at world `(wx, wz)`,
  * given a base abutment height lookup (0 in Downtown/Midtown, terrain road height in Country).
- * Uses a smooth raised-cosine arch profile: C1-continuous with flat `slope = 0` at both abutments!
+ * Uses C1-continuous cubic eased ramps (`slope = 0` at both abutments, max track grade <= ~4%)
+ * transitioning smoothly onto a shallow central crown over the water.
  */
 export function evalBridgeProfileY(
   span: RiverBridgeSpan,
@@ -966,11 +1036,38 @@ export function evalBridgeProfileY(
   baseYMax: number
 ): { y: number; slopeAlong: number } {
   const len = Math.max(1.0, span.spanMax - span.spanMin);
-  const u = THREE.MathUtils.clamp((alongCoord - span.spanMin) / len, 0, 1);
-  const arch = 0.5 * (1.0 - Math.cos(Math.PI * 2.0 * u));
-  const dArchDu = Math.PI * Math.sin(Math.PI * 2.0 * u);
+  const s = THREE.MathUtils.clamp(alongCoord - span.spanMin, 0, len);
+  const u = s / len;
+  const rampL = Math.min(len * 0.48, Math.max(12.0, span.rampLen));
+  const plateauRatio = 0.85;
+
+  let arch: number;
+  let dArchDs: number;
+
+  if (s < rampL) {
+    const t = s / rampL;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    arch = plateauRatio * (t3 * (10.0 - 15.0 * t + 6.0 * t2));
+    const om = 1.0 - t;
+    dArchDs = (plateauRatio * 30.0 * t2 * om * om) / rampL;
+  } else if (s > len - rampL) {
+    const t = (len - s) / rampL;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    arch = plateauRatio * (t3 * (10.0 - 15.0 * t + 6.0 * t2));
+    const om = 1.0 - t;
+    dArchDs = -(plateauRatio * 30.0 * t2 * om * om) / rampL;
+  } else {
+    const midSpan = Math.max(1.0, len - 2.0 * rampL);
+    const m = (s - rampL) / midSpan;
+    const crownAmp = 1.0 - plateauRatio;
+    arch = plateauRatio + crownAmp * 0.5 * (1.0 - Math.cos(Math.PI * 2.0 * m));
+    dArchDs = (crownAmp * Math.PI * Math.sin(Math.PI * 2.0 * m)) / midSpan;
+  }
+
   const y = THREE.MathUtils.lerp(baseYMin, baseYMax, u) + span.archRise * arch;
-  const slopeAlong = (baseYMax - baseYMin) / len + (span.archRise * dArchDu) / len;
+  const slopeAlong = (baseYMax - baseYMin) / len + span.archRise * dArchDs;
   return { y, slopeAlong };
 }
 
