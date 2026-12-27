@@ -36,6 +36,7 @@ const WATERFALL_VERT = /* glsl */ `
 attribute float aFlowDist;
 attribute float aSteepness;
 attribute float aEdge;
+attribute float aAcross;
 
 uniform float uTime;
 
@@ -43,17 +44,19 @@ varying vec3 vWorldPos;
 varying float vFlowDist;
 varying float vSteepness;
 varying float vEdge;
+varying float vAcross;
 
 void main() {
   vec3 pos = position;
-  // Subtle turbulent cascade heave on rushing chutes & plunge ledges
-  float heave = sin(aFlowDist * 0.28 - uTime * (4.2 + aSteepness * 4.5)) * (0.14 + aSteepness * 0.24) * (1.0 - aEdge * 0.8);
+  // Subtle turbulent cascade heave traveling strictly downhill (constant angular speed prevents phase scrambling)
+  float heave = sin(aFlowDist * 0.24 - uTime * 5.0) * (0.14 + aSteepness * 0.24) * (1.0 - aEdge * 0.8);
   pos.y += heave;
   vec4 wp = modelMatrix * vec4(pos, 1.0);
   vWorldPos = wp.xyz;
   vFlowDist = aFlowDist;
   vSteepness = aSteepness;
   vEdge = aEdge;
+  vAcross = aAcross;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -69,6 +72,7 @@ varying vec3 vWorldPos;
 varying float vFlowDist;
 varying float vSteepness;
 varying float vEdge;
+varying float vAcross;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(127.1, 311.7));
@@ -88,26 +92,38 @@ float noise2(vec2 p) {
 }
 
 void main() {
-  float speed = mix(7.5, 19.0, vSteepness);
-  float along = vFlowDist * 0.14 - uTime * speed * 0.18;
-  float across = vEdge * 6.5;
+  // Never multiply uTime by spatially-varying vSteepness (which scrambles/reverses flow on cliff tiers!).
+  // Instead blend two constant-speed downward-scrolling flow layers so the entire cliff tumbles vertically.
+  float rapidsAlongA = vFlowDist * 0.14 - uTime * 2.1;
+  float rapidsAlongB = vFlowDist * 0.26 - uTime * 3.4;
+  float rapidsA = noise2(vec2(vAcross * 1.3, rapidsAlongA));
+  float rapidsB = noise2(vec2(vAcross * 2.7 + 4.3, rapidsAlongB));
+  float rapidsPattern = rapidsA * 0.56 + rapidsB * 0.44;
 
-  float streakA = noise2(vec2(across * 1.4, along * 1.6));
-  float streakB = noise2(vec2(across * 3.1 + 4.3, along * 2.8 - uTime * 1.6));
-  float curtain = streakA * 0.58 + streakB * 0.42;
+  // Vertically elongated cascading ribbons & tumbling foam plumes falling briskly down steep mountain drops
+  float fallAlongA = vFlowDist * 0.075 - uTime * 3.2;
+  float fallAlongB = vFlowDist * 0.155 - uTime * 4.8;
+  float fallAlongC = vFlowDist * 0.26 - uTime * 6.2;
+  float fallRibbon = noise2(vec2(vAcross * 2.3, fallAlongA));
+  float fallPlume = noise2(vec2(vAcross * 4.5 + 3.7, fallAlongB));
+  float fallSpray = noise2(vec2(vAcross * 7.8 + 1.9, fallAlongC));
+  float fallPattern = fallRibbon * 0.46 + fallPlume * 0.36 + fallSpray * 0.18;
 
-  // Deep glacial teal-slate base shifting to frothy moonlit silver-white foam on drops & rapids
-  vec3 waterBase = vec3(0.08, 0.19, 0.27);
+  float steepMix = smoothstep(0.12, 0.72, vSteepness);
+  float curtain = mix(rapidsPattern, fallPattern, steepMix);
+
+  // Deep glacial teal-slate troughs shifting to frothy moonlit silver-white foam (unclamped contrast on steep cliffs!)
+  vec3 waterBase = vec3(0.07, 0.17, 0.25);
   vec3 rapidFoam = vec3(0.56, 0.72, 0.86);
-  vec3 fallWhite = vec3(0.84, 0.92, 0.99);
+  vec3 fallWhite = vec3(0.86, 0.93, 0.99);
 
   float foamAmt = clamp(
-    0.34 + vSteepness * 0.48 + smoothstep(0.35, 0.85, curtain) * 0.42 + smoothstep(0.7, 1.0, vEdge) * 0.22,
+    0.14 + steepMix * 0.14 + smoothstep(0.24, 0.82, curtain) * 0.72 + smoothstep(0.74, 1.0, vEdge) * 0.16,
     0.0,
     1.0
   );
-  vec3 albedo = mix(waterBase, mix(rapidFoam, fallWhite, vSteepness), foamAmt);
-  vec3 lit = albedo * (uHemiSky * 0.72 + uMoonTint * (0.58 + vSteepness * 0.34));
+  vec3 albedo = mix(waterBase, mix(rapidFoam, fallWhite, steepMix), foamAmt);
+  vec3 lit = albedo * (uHemiSky * 0.72 + uMoonTint * (0.58 + steepMix * 0.34));
 
   // Softly fade ragged lateral edges onto the mountain granite
   float edgeAlpha = 1.0 - smoothstep(0.76, 1.0, vEdge);
@@ -115,7 +131,7 @@ void main() {
   // Match mountain aerial perspective so distant waterfalls sit naturally in the alpine horizon
   float camDist = length(vWorldPos - uCameraPos);
   float farFactor = smoothstep(700.0, 6500.0, camDist);
-  float hazeAmount = clamp(farFactor * (0.34 - vSteepness * 0.12), 0.0, 0.76);
+  float hazeAmount = clamp(farFactor * (0.34 - steepMix * 0.12), 0.0, 0.76);
   vec3 hazeColor = mix(uSkyColor, uHemiSky * 0.52 + uSkyColor * 0.48, 0.32);
   vec3 finalCol = mix(lit, hazeColor, hazeAmount);
 
@@ -220,6 +236,7 @@ export function createRiverWaterfallsSystem(seed: number): RiverWaterfallsSystem
   const flowDists: number[] = [];
   const steepnesses: number[] = [];
   const edges: number[] = [];
+  const acrossCoords: number[] = [];
   const indices: number[] = [];
 
   const mistPositions: number[] = [];
@@ -327,6 +344,7 @@ export function createRiverWaterfallsSystem(seed: number): RiverWaterfallsSystem
         flowDists.push(cumFlow);
         steepnesses.push(steepness);
         edges.push(edge);
+        acrossCoords.push(lat * 0.16 + wi * 11.3);
       }
 
       // Emit rising mist particles at steep waterfall drop bases and the main plunge pool!
@@ -377,6 +395,7 @@ export function createRiverWaterfallsSystem(seed: number): RiverWaterfallsSystem
   wfGeo.setAttribute('aFlowDist', new THREE.Float32BufferAttribute(flowDists, 1));
   wfGeo.setAttribute('aSteepness', new THREE.Float32BufferAttribute(steepnesses, 1));
   wfGeo.setAttribute('aEdge', new THREE.Float32BufferAttribute(edges, 1));
+  wfGeo.setAttribute('aAcross', new THREE.Float32BufferAttribute(acrossCoords, 1));
   wfGeo.setIndex(indices);
   wfGeo.computeVertexNormals();
   wfGeo.computeBoundingSphere();
