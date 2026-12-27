@@ -114,6 +114,19 @@ export interface RiverFieldSample {
   branchId: RiverBranchId;
 }
 
+export interface RiverBridgeJunction {
+  /** Centerline coordinate of the intersecting street along the bridge axis (worldX for EW bridge, worldZ for NS bridge). */
+  alongCenter: number;
+  /** Which side of the bridge the intersecting street enters from (-1 = North/-Z or West/-X, +1 = South/+Z or East/+X). */
+  side: -1 | 1;
+  /** Smooth lateral approach ramp length outward from the bridge roadway edge (0 = flush roadway mouth only, no ramp needed). */
+  rampLen: number;
+  /** Roadway half-width of the intersecting street (6.0m). */
+  roadHalfW: number;
+  /** Outer sidewalk half-width of the intersecting street (8.4m in city, 7.4m in country). */
+  totalHalfW: number;
+}
+
 export interface RiverBridgeSpan {
   axis: 'EW' | 'NS';
   /** Street index (sz for EW bridge, sx for NS bridge). */
@@ -135,6 +148,8 @@ export interface RiverBridgeSpan {
   openMinusGaps: Array<[number, number]>;
   /** World-coordinate [min, max] clearance cutouts along the South/East (+perp) side for open streets & turning tracks. */
   openPlusGaps: Array<[number, number]>;
+  /** Open cross-street junctions along the bridge with flush roadway mouths and smooth lateral approach ramps. */
+  junctions: RiverBridgeJunction[];
   /** Base abutment elevation at spanMin and spanMax. */
   baseYMin: number;
   baseYMax: number;
@@ -551,6 +566,7 @@ function ensureRiverNetworkInit(): void {
             rampLen: 26.0,
             openMinusGaps: [],
             openPlusGaps: [],
+            junctions: [],
             baseYMin: 0,
             baseYMax: 0,
             archRise: rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 1.25 : 1.15,
@@ -658,6 +674,7 @@ function ensureRiverNetworkInit(): void {
       const rampLen = Math.min(spanLen * 0.48, spanLen >= 135.0 ? 56.0 : 46.0);
       const totalHalfW = isCity ? 8.4 : 7.4;
 
+      const junctions: RiverBridgeJunction[] = [];
       const span: RiverBridgeSpan = {
         axis: 'EW',
         streetIdx: sz,
@@ -671,6 +688,7 @@ function ensureRiverNetworkInit(): void {
         rampLen,
         openMinusGaps,
         openPlusGaps,
+        junctions,
         baseYMin: 0,
         baseYMax: 0,
         archRise,
@@ -679,6 +697,45 @@ function ensureRiverNetworkInit(): void {
         style,
         isCanal: canal,
       };
+
+      // Populate open cross-street junctions so intersecting roadways cut bridge sidewalks flush
+      // and gain gentle C1-smooth lateral approach ramps whenever the bridge is elevated at the junction.
+      for (let sx = gapSxMin; sx <= gapSxMax; sx++) {
+        const sxX = (sx - 0.5) * GRID_STEP;
+        if (sxX < spanMin - 6.8 || sxX > spanMax + 6.8) continue;
+        const openN = !BLOCKED_NS_STREETS.has(`${sx},${sz - 1}`);
+        const openS = !BLOCKED_NS_STREETS.has(`${sx},${sz}`);
+        if (!openN && !openS) continue;
+
+        const xLo = THREE.MathUtils.clamp(sxX - STREET_WIDTH * 0.5, spanMin, spanMax);
+        const xHi = THREE.MathUtils.clamp(sxX + STREET_WIDTH * 0.5, spanMin, spanMax);
+        const maxEdgeRise = Math.max(
+          evalBridgeProfileY(span, xLo, 0, 0).y,
+          evalBridgeProfileY(span, xHi, 0, 0).y,
+          evalBridgeProfileY(span, THREE.MathUtils.clamp(sxX, spanMin, spanMax), 0, 0).y
+        );
+        const juncRampLen =
+          maxEdgeRise >= 0.025 ? THREE.MathUtils.clamp(maxEdgeRise / 0.025, 14.0, 25.0) : 0.0;
+
+        if (openN) {
+          junctions.push({
+            alongCenter: sxX,
+            side: -1,
+            rampLen: juncRampLen,
+            roadHalfW: STREET_WIDTH * 0.5,
+            totalHalfW,
+          });
+        }
+        if (openS) {
+          junctions.push({
+            alongCenter: sxX,
+            side: 1,
+            rampLen: juncRampLen,
+            roadHalfW: STREET_WIDTH * 0.5,
+            totalHalfW,
+          });
+        }
+      }
       let list = EW_BRIDGES_BY_SZ.get(sz);
       if (!list) {
         list = [];
@@ -1099,28 +1156,98 @@ export function evalRiverBridgeDeckAt(
     };
   }
 
+  const evalSpanAt = (
+    b: RiverBridgeSpan,
+    alongVal: number,
+    perpSigned: number
+  ): RiverBridgeDeckEval | null => {
+    const isEW = b.axis === 'EW';
+    const perpAbs = Math.abs(perpSigned);
+    const side: -1 | 1 = perpSigned < 0 ? -1 : 1;
+
+    // 1. Check open cross-street junction mouths & smooth lateral approach ramps
+    let inJunctionRoadMouth = false;
+    if (b.junctions.length > 0 && perpAbs > b.roadHalfW) {
+      for (let ji = 0; ji < b.junctions.length; ji++) {
+        const j = b.junctions[ji];
+        if (j.side !== side) continue;
+        const dAlong = Math.abs(alongVal - j.alongCenter);
+        if (dAlong > j.totalHalfW + extraSidePad) continue;
+        const dOut = perpAbs - b.roadHalfW;
+        if (dAlong <= j.roadHalfW && dOut <= b.totalHalfW - b.roadHalfW + extraSidePad + 0.5) {
+          inJunctionRoadMouth = true;
+        }
+        if (j.rampLen > 0.5 && dOut <= j.rampLen) {
+          const yMin = getAbutmentY
+            ? isEW
+              ? getAbutmentY(b.spanMin, b.centerPerp)
+              : getAbutmentY(b.centerPerp, b.spanMin)
+            : 0;
+          const yMax = getAbutmentY
+            ? isEW
+              ? getAbutmentY(b.spanMax, b.centerPerp)
+              : getAbutmentY(b.centerPerp, b.spanMax)
+            : 0;
+          const clampedAlong = THREE.MathUtils.clamp(alongVal, b.spanMin, b.spanMax);
+          const spanLen = Math.max(1.0, b.spanMax - b.spanMin);
+          const prof = evalBridgeProfileY(b, clampedAlong, yMin, yMax);
+          const baseY = THREE.MathUtils.lerp(yMin, yMax, (clampedAlong - b.spanMin) / spanLen);
+          const t = THREE.MathUtils.clamp(1.0 - dOut / j.rampLen, 0, 1);
+          const ease = t * t * (3.0 - 2.0 * t);
+          const dEaseDdOut = -(6.0 * t * (1.0 - t)) / j.rampLen;
+          const rampY = baseY + (prof.y - baseY) * ease;
+          const onRoadway = dAlong <= j.roadHalfW;
+          const onSidewalk = !onRoadway;
+          const slopeAlong = prof.slopeAlong * ease;
+          const slopePerp = side * (prof.y - baseY) * dEaseDdOut;
+          return {
+            onBridge: true,
+            onRoadway,
+            onSidewalk,
+            deckY: onSidewalk ? rampY + 0.14 : rampY,
+            slopeX: isEW ? slopeAlong : slopePerp,
+            slopeZ: isEW ? slopePerp : slopeAlong,
+            bridge: b,
+          };
+        }
+      }
+    }
+
+    // 2. Main bridge span (roadway + sidewalks, with flush roadway cutout across open junction mouths)
+    if (perpAbs <= b.totalHalfW + extraSidePad && alongVal >= b.spanMin - 0.4 && alongVal <= b.spanMax + 0.4) {
+      const yMin = getAbutmentY
+        ? isEW
+          ? getAbutmentY(b.spanMin, b.centerPerp)
+          : getAbutmentY(b.centerPerp, b.spanMin)
+        : 0;
+      const yMax = getAbutmentY
+        ? isEW
+          ? getAbutmentY(b.spanMax, b.centerPerp)
+          : getAbutmentY(b.centerPerp, b.spanMax)
+        : 0;
+      const prof = evalBridgeProfileY(b, alongVal, yMin, yMax);
+      const onRoadway = perpAbs <= b.roadHalfW || inJunctionRoadMouth;
+      const onSidewalk = !onRoadway && perpAbs <= b.totalHalfW + extraSidePad;
+      return {
+        onBridge: true,
+        onRoadway,
+        onSidewalk,
+        deckY: onSidewalk ? prof.y + 0.14 : prof.y,
+        slopeX: isEW ? prof.slopeAlong : 0,
+        slopeZ: isEW ? 0 : prof.slopeAlong,
+        bridge: b,
+      };
+    }
+
+    return null;
+  };
+
   const sz = Math.round(wz / GRID_STEP + 0.5);
   const ewList = EW_BRIDGES_BY_SZ.get(sz);
   if (ewList) {
     for (let i = 0; i < ewList.length; i++) {
-      const b = ewList[i];
-      const dz = Math.abs(wz - b.centerPerp);
-      if (dz <= b.totalHalfW + extraSidePad && wx >= b.spanMin - 0.4 && wx <= b.spanMax + 0.4) {
-        const yMin = getAbutmentY ? getAbutmentY(b.spanMin, b.centerPerp) : 0;
-        const yMax = getAbutmentY ? getAbutmentY(b.spanMax, b.centerPerp) : 0;
-        const prof = evalBridgeProfileY(b, wx, yMin, yMax);
-        const onRoadway = dz <= b.roadHalfW;
-        const onSidewalk = !onRoadway && dz <= b.totalHalfW + extraSidePad;
-        return {
-          onBridge: true,
-          onRoadway,
-          onSidewalk,
-          deckY: onSidewalk ? prof.y + 0.14 : prof.y,
-          slopeX: prof.slopeAlong,
-          slopeZ: 0,
-          bridge: b,
-        };
-      }
+      const hit = evalSpanAt(ewList[i], wx, wz - ewList[i].centerPerp);
+      if (hit) return hit;
     }
   }
 
@@ -1128,24 +1255,8 @@ export function evalRiverBridgeDeckAt(
   const nsList = NS_BRIDGES_BY_SX.get(sx);
   if (nsList) {
     for (let i = 0; i < nsList.length; i++) {
-      const b = nsList[i];
-      const dx = Math.abs(wx - b.centerPerp);
-      if (dx <= b.totalHalfW + extraSidePad && wz >= b.spanMin - 0.4 && wz <= b.spanMax + 0.4) {
-        const yMin = getAbutmentY ? getAbutmentY(b.centerPerp, b.spanMin) : 0;
-        const yMax = getAbutmentY ? getAbutmentY(b.centerPerp, b.spanMax) : 0;
-        const prof = evalBridgeProfileY(b, wz, yMin, yMax);
-        const onRoadway = dx <= b.roadHalfW;
-        const onSidewalk = !onRoadway && dx <= b.totalHalfW + extraSidePad;
-        return {
-          onBridge: true,
-          onRoadway,
-          onSidewalk,
-          deckY: onSidewalk ? prof.y + 0.14 : prof.y,
-          slopeX: 0,
-          slopeZ: prof.slopeAlong,
-          bridge: b,
-        };
-      }
+      const hit = evalSpanAt(nsList[i], wz, wx - nsList[i].centerPerp);
+      if (hit) return hit;
     }
   }
 

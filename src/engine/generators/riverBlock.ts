@@ -678,14 +678,200 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       // Asphalt/concrete roadway slab + deep structural deck belly
       addBox(sMid, yMid - 0.36, 0, segLen, 0.72, roadW, deckRoadMat, pitch, true, 12);
 
-      // Raised pedestrian sidewalks on both sides (full unobstructed 2.4m width!)
-      for (const side of [-1, 1] as const) {
-        addBox(sMid, yMid - 0.24, side * sideMid, segLen, 0.76, sideW + 0.1, deckTrimMat, pitch, true, 8);
-      }
-
       // Dashed golden road centerline (downtown & midtown)
       if (!isCountry && i % 2 === 0) {
         addBox(sMid, yMid + 0.015, 0, segLen * 0.52, 0.02, 0.18, roadStripeMat, pitch, false, 4);
+      }
+    }
+
+    // 1a. Raised Pedestrian Sidewalks (trimmed cleanly at open cross-street mouths) + Smooth Lateral Approach Ramps
+    for (const side of [-1, 1] as const) {
+      const sideCutouts: Array<[number, number]> = [];
+      for (let ji = 0; ji < span.junctions.length; ji++) {
+        const j = span.junctions[ji];
+        if (j.side !== side) continue;
+        const cutHalf = j.rampLen > 0.5 ? j.totalHalfW : j.roadHalfW;
+        sideCutouts.push([j.alongCenter - cutHalf, j.alongCenter + cutHalf]);
+      }
+      const walkSegs = computeSideIntervals(span.spanMin, span.spanMax, sideCutouts);
+      for (let wi = 0; wi < walkSegs.length; wi++) {
+        const [w0, w1] = walkSegs[wi];
+        const wLen = w1 - w0;
+        const wSteps = Math.max(1, Math.round(wLen / 7.5));
+        const wDs = wLen / wSteps;
+        for (let k = 0; k < wSteps; k++) {
+          const sa = w0 + k * wDs;
+          const sb = sa + wDs;
+          const sm = (sa + sb) * 0.5;
+          const pa = evalBridgeProfileY(span, span.spanMin + sa, baseYMin, baseYMax);
+          const pb = evalBridgeProfileY(span, span.spanMin + sb, baseYMin, baseYMax);
+          const ym = (pa.y + pb.y) * 0.5;
+          const dy = pb.y - pa.y;
+          const sLen = Math.hypot(wDs, dy) + 0.06;
+          const pitch = Math.atan2(dy, wDs);
+          addBox(sm, ym - 0.24, side * sideMid, sLen, 0.76, sideW + 0.1, deckTrimMat, pitch, true, 8);
+        }
+      }
+
+      // Emit flush roadway mouths (for flat junctions) and smooth C1-curved lateral approach ramps (for elevated junctions)
+      const emitSmoothRampSurface = (
+        alongMinW: number,
+        alongMaxW: number,
+        rampL: number,
+        yOff: number,
+        mat: THREE.Material,
+        nu: number,
+        nv: number
+      ) => {
+        const positions: number[] = [];
+        const uvs: number[] = [];
+        const indices: number[] = [];
+        const flipWinding = isEW ? side > 0 : side < 0;
+        const yBot = Math.min(baseYMin, baseYMax) - 0.38;
+
+        const evalPt = (uFrac: number, vFrac: number): [number, number, number] => {
+          const alongW = THREE.MathUtils.lerp(alongMinW, alongMaxW, uFrac);
+          const dOut = rampL * vFrac;
+          const perpW = span.centerPerp + side * (span.roadHalfW + dOut);
+          const clampedAlong = THREE.MathUtils.clamp(alongW, span.spanMin, span.spanMax);
+          const profY = evalBridgeProfileY(span, clampedAlong, baseYMin, baseYMax).y;
+          const bY = THREE.MathUtils.lerp(baseYMin, baseYMax, (clampedAlong - span.spanMin) / spanLen);
+          const t = THREE.MathUtils.clamp(1.0 - vFrac, 0, 1);
+          const ease = t * t * (3.0 - 2.0 * t);
+          const y = bY + (profY - bY) * ease + yOff + (ease > 0.001 ? 0.002 * ease : 0);
+          const lx = (isEW ? alongW : perpW) - blockCx;
+          const lz = (isEW ? perpW : alongW) - blockCz;
+          return [lx, y, lz];
+        };
+
+        // Top surface vertices
+        for (let iv = 0; iv <= nv; iv++) {
+          const vf = iv / nv;
+          for (let iu = 0; iu <= nu; iu++) {
+            const uf = iu / nu;
+            const [lx, y, lz] = evalPt(uf, vf);
+            positions.push(lx, y, lz);
+            uvs.push((lx + blockCx) / 10.0, (lz + blockCz) / 10.0);
+          }
+        }
+        const stride = nu + 1;
+        for (let iv = 0; iv < nv; iv++) {
+          for (let iu = 0; iu < nu; iu++) {
+            const i00 = iv * stride + iu;
+            const i10 = i00 + 1;
+            const i01 = i00 + stride;
+            const i11 = i01 + 1;
+            if (flipWinding) {
+              indices.push(i00, i01, i11, i00, i11, i10);
+            } else {
+              indices.push(i00, i10, i11, i00, i11, i01);
+            }
+          }
+        }
+
+        // Solid vertical side skirts along u = 0 and u = 1 down to yBot so zero floating gap
+        const pushQuad = (a: [number, number, number], b: [number, number, number], c: [number, number, number], d: [number, number, number]) => {
+          const base = positions.length / 3;
+          positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+          uvs.push(0, 1, 1, 1, 1, 0, 0, 0);
+          indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        };
+        for (const edgeU of [0, 1] as const) {
+          for (let iv = 0; iv < nv; iv++) {
+            const pA = evalPt(edgeU, iv / nv);
+            const pB = evalPt(edgeU, (iv + 1) / nv);
+            const bA: [number, number, number] = [pA[0], yBot, pA[2]];
+            const bB: [number, number, number] = [pB[0], yBot, pB[2]];
+            const flipEdge = (edgeU === 0) !== flipWinding;
+            if (flipEdge) {
+              pushQuad(pA, pB, bB, bA);
+            } else {
+              pushQuad(pB, pA, bA, bB);
+            }
+          }
+        }
+
+        const geo = regTmp(new THREE.BufferGeometry());
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.receiveShadow = true;
+        targetGroup.add(mesh);
+      };
+
+      for (let ji = 0; ji < span.junctions.length; ji++) {
+        const j = span.junctions[ji];
+        if (j.side !== side) continue;
+        if (j.rampLen > 0.5) {
+          // Smooth triangulated roadway ramp (exact match to evalRiverBridgeDeckAt!)
+          emitSmoothRampSurface(
+            j.alongCenter - j.roadHalfW,
+            j.alongCenter + j.roadHalfW,
+            j.rampLen,
+            0.0,
+            deckRoadMat,
+            4,
+            10
+          );
+          // Smooth raised sidewalks flanking both sides of the lateral approach ramp
+          emitSmoothRampSurface(
+            j.alongCenter - j.totalHalfW,
+            j.alongCenter - j.roadHalfW,
+            j.rampLen,
+            0.14,
+            deckTrimMat,
+            1,
+            10
+          );
+          emitSmoothRampSurface(
+            j.alongCenter + j.roadHalfW,
+            j.alongCenter + j.totalHalfW,
+            j.rampLen,
+            0.14,
+            deckTrimMat,
+            1,
+            10
+          );
+          // Shadow caster for the elevated ramp prism
+          const midPerp = side * (span.roadHalfW + j.rampLen * 0.35);
+          const midAlongS = THREE.MathUtils.clamp(j.alongCenter - span.spanMin, 0, spanLen);
+          const [rlx, rlz] = toLocalXZ(midAlongS, midPerp);
+          const rDeckY = evalBridgeProfileY(
+            span,
+            THREE.MathUtils.clamp(j.alongCenter, span.spanMin, span.spanMax),
+            baseYMin,
+            baseYMax
+          ).y;
+          if (rDeckY > 0.08) {
+            pushStaticBoxCaster(
+              casters,
+              blockCx,
+              blockCz,
+              0,
+              rlx,
+              rDeckY * 0.3 - 0.25,
+              rlz,
+              isEW ? j.totalHalfW * 2.0 : j.rampLen * 0.7,
+              rDeckY * 0.6 + 0.5,
+              isEW ? j.rampLen * 0.7 : j.totalHalfW * 2.0
+            );
+          }
+        } else {
+          // Flat cross-street mouth: emit flush asphalt roadway slab replacing the +0.14m bridge sidewalk
+          const m0 = Math.max(0, j.alongCenter - j.roadHalfW - span.spanMin);
+          const m1 = Math.min(spanLen, j.alongCenter + j.roadHalfW - span.spanMin);
+          if (m1 > m0 + 0.3) {
+            const sm = (m0 + m1) * 0.5;
+            const pa = evalBridgeProfileY(span, span.spanMin + m0, baseYMin, baseYMax);
+            const pb = evalBridgeProfileY(span, span.spanMin + m1, baseYMin, baseYMax);
+            const ym = (pa.y + pb.y) * 0.5;
+            const dy = pb.y - pa.y;
+            const pitch = Math.atan2(dy, m1 - m0);
+            addBox(sm, ym - 0.36, side * sideMid, Math.hypot(m1 - m0, dy) + 0.06, 0.72, sideW + 0.1, deckRoadMat, pitch, false, 12);
+          }
+        }
       }
     }
 
@@ -1680,8 +1866,19 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     // 5. Bake static geometry
     const bakedParts = bakeGroupToParts(staticBakeGroup, regGeo);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    const blockOrigin = new THREE.Vector3(cx, 0, cz);
+    const partBox = new THREE.Box3();
+    const recBox = new THREE.Box3(
+      new THREE.Vector3(cx - 46, Math.min(-10, minY - 4), cz - 46),
+      new THREE.Vector3(cx + 46, Math.max(22, maxY + 18), cz + 46)
+    );
     for (let i = 0; i < bakedParts.length; i++) {
       const p = bakedParts[i];
+      p.geo.computeBoundingBox();
+      if (p.geo.boundingBox) {
+        partBox.copy(p.geo.boundingBox).translate(blockOrigin);
+        recBox.union(partBox);
+      }
       const m = new THREE.Mesh(p.geo, p.mat);
       m.receiveShadow = p.receiveShadow;
       m.renderOrder = p.renderOrder;
@@ -1702,10 +1899,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       name: getRiverZoneLabel(bx, bz),
       group: blockGroup,
       surfaceGroup,
-      boundingBox: new THREE.Box3(
-        new THREE.Vector3(cx - 46, Math.min(-10, minY - 4), cz - 46),
-        new THREE.Vector3(cx + 46, Math.max(22, maxY + 18), cz + 46)
-      ),
+      boundingBox: recBox,
       colliders,
       skyObstacles,
       artifacts: [],
@@ -1767,8 +1961,15 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
 
     const baked = bakeGroupToParts(bridgeBakeGroup, regGeo);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    const bridgeOrigin = new THREE.Vector3(cx, 0, cz);
+    const bridgePartBox = new THREE.Box3();
     for (let i = 0; i < baked.length; i++) {
       const p = baked[i];
+      p.geo.computeBoundingBox();
+      if (p.geo.boundingBox) {
+        bridgePartBox.copy(p.geo.boundingBox).translate(bridgeOrigin);
+        rec.boundingBox.union(bridgePartBox);
+      }
       const m = new THREE.Mesh(p.geo, p.mat);
       m.receiveShadow = p.receiveShadow;
       m.renderOrder = p.renderOrder;

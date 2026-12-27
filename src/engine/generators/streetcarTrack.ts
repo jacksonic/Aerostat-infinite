@@ -556,7 +556,6 @@ export function createStreetcarTrackGenerator(
       }
 
       // Otherwise erect a fluted cast-iron traction pole on the sidewalk/quay (skipping intersections, lamps & Union platforms)
-      const poleGroundY = 0.14;
       const curbOffsets = [curbOff, curbOff + 0.35];
       const tryOffsets = [0, 2.8, -2.8, 6.2, -6.2, 9.5, -9.5, 12.5, -12.5];
       for (const cOff of curbOffsets) {
@@ -564,6 +563,8 @@ export function createStreetcarTrackGenerator(
           const px = wx + tx * alongShift + dirX * cOff;
           const pz = wz + tz * alongShift + dirZ * cOff;
           if (!isPointOnSidewalkOrQuay(px, pz)) continue;
+          const brPoleCheck = evalRiverBridgeDeckAt(px, pz, undefined, 0.25);
+          const poleGroundY = brPoleCheck.onBridge ? Math.max(0.14, brPoleCheck.deckY) : 0.14;
           const poleTop = addTractionPole(px, poleGroundY, pz);
           if (poleTop) {
             addLocalCylinderBetween(
@@ -681,6 +682,23 @@ export function createStreetcarTrackGenerator(
           return br.onBridge ? Math.max(baseY, br.deckY) : baseY;
         };
 
+        const hasBridgeAlongNS = (wx: number, za: number, zb: number): boolean => {
+          const probes = Math.max(2, Math.ceil((zb - za) / 10.0));
+          for (let p = 0; p <= probes; p++) {
+            const z = za + ((zb - za) * p) / probes;
+            if (evalRiverBridgeDeckAt(wx, z).onBridge) return true;
+          }
+          return false;
+        };
+        const hasBridgeAlongEW = (wz: number, xa: number, xb: number): boolean => {
+          const probes = Math.max(2, Math.ceil((xb - xa) / 10.0));
+          for (let p = 0; p <= probes; p++) {
+            const x = xa + ((xb - xa) * p) / probes;
+            if (evalRiverBridgeDeckAt(x, wz).onBridge) return true;
+          }
+          return false;
+        };
+
         if (isAxisNS) {
           if (seg.x0 >= bMinX && seg.x0 < bMaxX) {
             const zLo = Math.max(bMinZ, Math.min(seg.z0, seg.z1));
@@ -689,12 +707,8 @@ export function createStreetcarTrackGenerator(
               const key = `ns:${Math.round(seg.x0 * 100)}:${Math.round(seg.y0 * 100)}`;
               const uncovered = claimUncoveredIntervals(key, zLo, zHi);
               for (const [za, zb] of uncovered) {
-                const hasBr =
-                  evalRiverBridgeDeckAt(seg.x0, za).onBridge ||
-                  evalRiverBridgeDeckAt(seg.x0, (za + zb) * 0.5).onBridge ||
-                  evalRiverBridgeDeckAt(seg.x0, zb).onBridge;
-                if (hasBr) {
-                  const steps = Math.max(2, Math.ceil((zb - za) / 5.0));
+                if (hasBridgeAlongNS(seg.x0, za, zb)) {
+                  const steps = Math.max(2, Math.ceil((zb - za) / 2.5));
                   for (let si = 0; si < steps; si++) {
                     const zA = za + ((zb - za) * si) / steps;
                     const zB = za + ((zb - za) * (si + 1)) / steps;
@@ -723,12 +737,8 @@ export function createStreetcarTrackGenerator(
               const key = `ew:${Math.round(seg.z0 * 100)}:${Math.round(seg.y0 * 100)}`;
               const uncovered = claimUncoveredIntervals(key, xLo, xHi);
               for (const [xa, xb] of uncovered) {
-                const hasBr =
-                  evalRiverBridgeDeckAt(xa, seg.z0).onBridge ||
-                  evalRiverBridgeDeckAt((xa + xb) * 0.5, seg.z0).onBridge ||
-                  evalRiverBridgeDeckAt(xb, seg.z0).onBridge;
-                if (hasBr) {
-                  const steps = Math.max(2, Math.ceil((xb - xa) / 5.0));
+                if (hasBridgeAlongEW(seg.z0, xa, xb)) {
+                  const steps = Math.max(2, Math.ceil((xb - xa) / 2.5));
                   for (let si = 0; si < steps; si++) {
                     const xA = xa + ((xb - xa) * si) / steps;
                     const xB = xa + ((xb - xa) * (si + 1)) / steps;
@@ -998,7 +1008,9 @@ export function createStreetcarTrackGenerator(
               for (const radStep of radSteps) {
                 const ox = seg.cx + radDirX * (poleBaseRad + radStep) + tanX * tanShift;
                 const oz = seg.cz + radDirZ * (poleBaseRad + radStep) + tanZ * tanShift;
-                const pole = addTractionPole(ox, 0.14, oz);
+                const brCurvePole = evalRiverBridgeDeckAt(ox, oz, undefined, 0.25);
+                const curveGroundY = brCurvePole.onBridge ? Math.max(0.14, brCurvePole.deckY) : 0.14;
+                const pole = addTractionPole(ox, curveGroundY, oz);
                 if (pole) {
                   anchorPos = pole;
                   break outerPlace;
