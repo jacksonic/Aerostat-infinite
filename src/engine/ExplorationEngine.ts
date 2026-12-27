@@ -2018,7 +2018,8 @@ export class ExplorationEngine {
     this.zeppelins.computeFlagshipEyeWorld(this.airshipLocalPos, 0, 0, this.playerPos);
     this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
     this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
-    this.setFlightLodActive(true);
+    this.setFlightLodActive(false, true);
+    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
     this.emitTelemetryNow();
   }
 
@@ -5849,9 +5850,11 @@ export class ExplorationEngine {
         this.camera.matrixWorldInverse
       );
       _frustum.setFromProjectionMatrix(_projScreenMatrix);
-      const spruceFlying =
-        spruceStatus.phase === 'FLIGHT_CIRCUIT' || spruceStatus.altitudeM > 2.5;
-      this.setFlightLodActive(spruceFlying);
+      // Use 30-block low-LOD flying mode only at Spruce Goose flight altitudes (above low airship gondola height)
+      const spruceHighAltitude = this.flightLodActive
+        ? spruceStatus.altitudeM > 45.0
+        : spruceStatus.altitudeM > 52.0;
+      this.setFlightLodActive(spruceHighAltitude);
       if (this.flightLodActive) {
         this.city.updateFlightLod(this.playerPos.x, this.playerPos.z);
       } else {
@@ -5905,8 +5908,9 @@ export class ExplorationEngine {
         this.camera.matrixWorldInverse
       );
       _frustum.setFromProjectionMatrix(_projScreenMatrix);
-      this.setFlightLodActive(true);
-      this.city.updateFlightLod(this.playerPos.x, this.playerPos.z);
+      if (this.flightLodActive) {
+        this.setFlightLodActive(false);
+      }
       this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
       this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
     } else if (!this.ridingSpruceGoose && this.flightLodActive) {
