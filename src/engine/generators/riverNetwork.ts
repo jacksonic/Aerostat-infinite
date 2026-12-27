@@ -403,43 +403,43 @@ function ensureRiverNetworkInit(): void {
 
   // East-Central Fork: Scrub Confluence #2 -> Country Confluence #1
   const eastCentralCtrl: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [SCRUB_CONFLUENCE_X, SCRUB_CONFLUENCE_Z, 30.0, 18.0, 0.52],
-    [-980.0, -4655.0, 32.0, 18.0, 0.44],
-    [-1120.0, -4270.0, 34.0, 19.0, 0.36],
-    [-920.0, -3920.0, 37.0, 19.0, 0.32],
-    [COUNTRY_CONFLUENCE_X, COUNTRY_CONFLUENCE_Z, 41.0, 20.0, 0.28],
+    [SCRUB_CONFLUENCE_X, SCRUB_CONFLUENCE_Z, 30.0, 24.0, 0.52],
+    [-980.0, -4655.0, 32.0, 23.0, 0.44],
+    [-1120.0, -4270.0, 34.0, 22.0, 0.36],
+    [-920.0, -3920.0, 37.0, 22.0, 0.32],
+    [COUNTRY_CONFLUENCE_X, COUNTRY_CONFLUENCE_Z, 41.0, 22.0, 0.28],
   ];
 
   // Tributary 1 (West Fork - Cascade Gorge): Mountain Foot -> Country Confluence #1
   const tribWestCtrl: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [westFoot.x, westFoot.z, 16.5, 16.0, 1.0],
-    [westFoot.x + 280, westFoot.z + 420, 18.0, 16.0, 0.88],
-    [-2480.0, -5620.0, 20.0, 17.0, 0.78],
-    [-2120.0, -5140.0, 21.5, 17.0, 0.68],
-    [-1680.0, -4720.0, 23.0, 17.0, 0.58],
-    [-1420.0, -4240.0, 24.5, 18.0, 0.48],
-    [-1130.0, -3900.0, 26.0, 18.0, 0.38],
-    [COUNTRY_CONFLUENCE_X, COUNTRY_CONFLUENCE_Z, 28.0, 19.0, 0.30],
+    [westFoot.x, westFoot.z, 16.5, 22.0, 1.0],
+    [westFoot.x + 280, westFoot.z + 420, 18.0, 22.0, 0.88],
+    [-2480.0, -5620.0, 20.0, 23.0, 0.78],
+    [-2120.0, -5140.0, 21.5, 23.0, 0.68],
+    [-1680.0, -4720.0, 23.0, 24.0, 0.58],
+    [-1420.0, -4240.0, 24.5, 24.0, 0.48],
+    [-1130.0, -3900.0, 26.0, 23.0, 0.38],
+    [COUNTRY_CONFLUENCE_X, COUNTRY_CONFLUENCE_Z, 28.0, 22.0, 0.30],
   ];
 
   // Tributary 2 (Center Fork - Granite Falls): Mountain Foot -> Scrub Confluence #2
   const tribCenterCtrl: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [centerFoot.x, centerFoot.z, 15.5, 15.0, 1.0],
-    [centerFoot.x + 60, centerFoot.z + 360, 17.0, 15.0, 0.90],
-    [-1480.0, -6160.0, 18.5, 16.0, 0.78],
-    [-1560.0, -5680.0, 20.0, 16.0, 0.68],
-    [-1310.0, -5340.0, 22.0, 17.0, 0.58],
-    [SCRUB_CONFLUENCE_X, SCRUB_CONFLUENCE_Z, 24.0, 18.0, 0.52],
+    [centerFoot.x, centerFoot.z, 15.5, 22.0, 1.0],
+    [centerFoot.x + 60, centerFoot.z + 360, 17.0, 22.0, 0.90],
+    [-1480.0, -6160.0, 18.5, 23.0, 0.78],
+    [-1560.0, -5680.0, 20.0, 23.0, 0.68],
+    [-1310.0, -5340.0, 22.0, 24.0, 0.58],
+    [SCRUB_CONFLUENCE_X, SCRUB_CONFLUENCE_Z, 24.0, 24.0, 0.52],
   ];
 
   // Tributary 3 (East Fork - Silverhead Falls): Mountain Foot -> Scrub Confluence #2
   const tribEastCtrl: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [eastFoot.x, eastFoot.z, 15.0, 15.0, 1.0],
-    [eastFoot.x - 90, eastFoot.z + 360, 16.5, 15.0, 0.88],
-    [-860.0, -6220.0, 18.0, 16.0, 0.76],
-    [-780.0, -5760.0, 19.5, 16.0, 0.66],
-    [-1030.0, -5360.0, 21.5, 17.0, 0.58],
-    [SCRUB_CONFLUENCE_X, SCRUB_CONFLUENCE_Z, 24.0, 18.0, 0.52],
+    [eastFoot.x, eastFoot.z, 15.0, 22.0, 1.0],
+    [eastFoot.x - 90, eastFoot.z + 360, 16.5, 22.0, 0.88],
+    [-860.0, -6220.0, 18.0, 23.0, 0.76],
+    [-780.0, -5760.0, 19.5, 23.0, 0.66],
+    [-1030.0, -5360.0, 21.5, 24.0, 0.58],
+    [SCRUB_CONFLUENCE_X, SCRUB_CONFLUENCE_Z, 24.0, 24.0, 0.52],
   ];
 
   pushPolylineSegments(
@@ -486,6 +486,8 @@ function ensureRiverNetworkInit(): void {
 
   // 2. Scan Midtown, Country & Scrub/Wilderness blocks touched by the meandering river & 3 tributaries
   const scanSample: RiverFieldSample = { ..._defaultSample };
+  const midtownOffsets = [-24, 0, 24] as const;
+  const outerOffsets = [-35, -24, -12, 0, 12, 24, 35] as const;
   for (let bz = RIVER_CANAL_NORTH_BZ - 1; bz >= -106; bz--) {
     const cz = bz * GRID_STEP;
     if (cz < RIVER_GLOBAL_MIN_Z - GRID_STEP) break;
@@ -498,11 +500,17 @@ function ensureRiverNetworkInit(): void {
       const cx = bx * GRID_STEP;
       if (cx < RIVER_GLOBAL_MIN_X - GRID_STEP || cx > RIVER_GLOBAL_MAX_X + GRID_STEP) continue;
 
+      const isOuter = Math.hypot(bx, bz) > MIDTOWN_RADIUS_BLOCKS + 1.5;
+      const offs = isOuter ? outerOffsets : midtownOffsets;
+      const edgePad = isOuter ? 6.5 : 3.5;
+
       let touchesWater = false;
-      for (const ox of [-24, 0, 24]) {
-        for (const oz of [-24, 0, 24]) {
+      for (let oi = 0; oi < offs.length; oi++) {
+        const ox = offs[oi];
+        for (let oj = 0; oj < offs.length; oj++) {
+          const oz = offs[oj];
           const s = evalRiverFieldAtInternal(cx + ox, cz + oz, scanSample);
-          if (s.inInfluence && s.distFromCenter - s.halfWidth <= 3.5) {
+          if (s.inInfluence && s.distFromCenter - s.halfWidth <= edgePad) {
             touchesWater = true;
             break;
           }
@@ -813,19 +821,25 @@ export function evalRiverWaterSurfaceYAt(wx: number, wz: number): number {
   if (rBlocks <= MIDTOWN_RADIUS_BLOCKS) return RIVER_WATER_BASE_Y;
 
   const rBoundBlocks = getMountainBoundaryRadiusM(wx, wz) / GRID_STEP;
+  // Track true country -> low scrubland basin (rawY >= 1.8m) -> steepening alpine foothills (rawY 5..21m)
+  // so the river stays naturally incised inside a valley and NEVER floats above scrubland ground!
   const tCountry = smoothstep01((rBlocks - MIDTOWN_RADIUS_BLOCKS) / 22.0);
-  const tScrub = smoothstep01((rBlocks - 58.0) / Math.max(12.0, rBoundBlocks - 58.0));
+  const tBasin = smoothstep01((rBlocks - 60.0) / 26.0);
+  const tFoothill = smoothstep01((rBlocks - 82.0) / Math.max(10.0, rBoundBlocks - 82.0));
 
-  // Smooth upstream grade: -2.2m at r=40 -> +0.2m at r=60 -> +7.4m at mountain foot
-  let y = RIVER_WATER_BASE_Y + tCountry * 2.4 + Math.pow(tScrub, 1.35) * 7.6;
+  let y =
+    RIVER_WATER_BASE_Y +
+    tCountry * 1.95 +
+    tBasin * 0.75 +
+    Math.pow(tFoothill, 1.65) * 8.2;
 
-  // Subtle natural riffle cascade terraces in the upper scrub/foothill rapids (r > 72)
-  if (rBlocks > 72.0) {
-    const riffleMask = smoothstep01((rBlocks - 72.0) / 8.0);
-    const stepPhase = (rBlocks - 72.0) * 0.42;
+  // Subtle natural riffle cascade terraces climbing the upper mountain foothills (r > 84)
+  if (rBlocks > 84.0) {
+    const riffleMask = smoothstep01((rBlocks - 84.0) / 6.0);
+    const stepPhase = (rBlocks - 84.0) * 0.45;
     const stepFrac = stepPhase - Math.floor(stepPhase);
     const stairWave = smoothstep01((stepFrac - 0.65) / 0.35);
-    y += riffleMask * (Math.floor(stepPhase) * 0.22 + stairWave * 0.22);
+    y += riffleMask * (Math.floor(stepPhase) * 0.24 + stairWave * 0.24);
   }
 
   return y;
@@ -918,19 +932,18 @@ function evalRiverFieldAtInternal(
 
   if (bestScore === Infinity) return out;
 
-  // Add deterministic multi-octave rocky shoreline jagginess on natural (non-canal) reaches.
+  // Add smooth multi-octave rocky shoreline jagginess on natural (non-canal) reaches.
   // Adjusting halfW by +jag and bankW by -jag keeps (halfW + bankW === totalW) strictly invariant
-  // so the outer bank boundary stays 100% seamless while the waterline carves organic coves & notches.
+  // so the outer bank boundary stays 100% seamless while the waterline carves natural coves & points.
   if (!bestIsCanal) {
     const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
-    const jagAmp = rBlocks > 56.0 ? 5.6 : rBlocks > 40.5 ? 3.8 : 1.6;
-    const w1 = Math.sin(wx * 0.056 + wz * 0.049 + 1.3) * 0.46;
-    const w2 = Math.cos(wx * 0.131 - wz * 0.117 + 2.7) * 0.30;
-    const w3 = Math.sin(wx * 0.263 + wz * 0.229 - 0.9) * 0.16;
-    const w4 = Math.cos(wx * 0.431 - wz * 0.389 + 4.1) * 0.08;
-    const rawJag = (w1 + w2 + w3 + w4) * jagAmp;
-    const minHalf = bestHalfW * 0.58;
-    const maxExtra = Math.max(0.0, bestBankW - 8.0);
+    const jagAmp = rBlocks > 56.0 ? 4.2 : rBlocks > 40.5 ? 3.2 : 1.5;
+    const w1 = Math.sin(wx * 0.048 + wz * 0.041 + 1.3) * 0.54;
+    const w2 = Math.cos(wx * 0.105 - wz * 0.093 + 2.7) * 0.30;
+    const w3 = Math.sin(wx * 0.215 + wz * 0.189 - 0.9) * 0.16;
+    const rawJag = (w1 + w2 + w3) * jagAmp;
+    const minHalf = bestHalfW * 0.64;
+    const maxExtra = Math.max(0.0, bestBankW - 12.0);
     const jag = THREE.MathUtils.clamp(rawJag, minHalf - bestHalfW, maxExtra);
     bestHalfW += jag;
     bestBankW -= jag;

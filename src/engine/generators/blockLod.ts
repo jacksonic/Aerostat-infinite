@@ -1644,8 +1644,8 @@ export function createBlockLodGenerator(
                 ? COL_MEADOW
                 : COL_SCRUB_GRASS;
           pushCountryHeightfield(b, cx, cz, bankHex, bankHex, Math.max(4, terrainSteps));
-          // Overlay river water quads across wet cells of this block
-          const wSteps = 5;
+          // Overlay river water quads across wet cells of this block (7m smooth cells tucked cleanly inside banks)
+          const wSteps = 10;
           const step = GRID_STEP / wSteps;
           for (let iz = 0; iz < wSteps; iz++) {
             for (let ix = 0; ix < wSteps; ix++) {
@@ -1656,7 +1656,7 @@ export function createBlockLodGenerator(
               const midWx = cx + (x0 + x1) * 0.5;
               const midWz = cz + (z0 + z1) * 0.5;
               const s = evalRiverFieldAt(midWx, midWz);
-              if (s.inInfluence && s.distFromCenter <= s.halfWidth + 5.0) {
+              if (s.inInfluence && s.distFromCenter <= s.halfWidth + 0.8) {
                 const wy = evalRiverWaterSurfaceYAt(midWx, midWz);
                 b.pushGroundQuad(
                   x0,
@@ -1664,7 +1664,7 @@ export function createBlockLodGenerator(
                   z0,
                   z1,
                   wy,
-                  s.rapids > 0.55 ? COL_RIVER_FOAM : COL_RIVER_WATER
+                  s.rapids > 0.62 ? COL_RIVER_FOAM : COL_RIVER_WATER
                 );
               }
             }

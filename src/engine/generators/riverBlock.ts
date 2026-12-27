@@ -189,10 +189,10 @@ void main() {
   float rapMask = smoothstep(0.05, 0.85, vRapids);
   float ripple = mix(calmRip * 0.65 + calmDetail * 0.35, rapRip, rapMask);
 
-  // Organic ripple-feathered jagged shoreline edge
-  float shoreD = vWaterDepth + (ripple - 0.5) * 0.16;
-  float shoreAlpha = smoothstep(-0.04, 0.24, shoreD);
-  if (shoreAlpha < 0.01) discard;
+  // Organic ripple-feathered jagged shoreline edge (silky translucent blend into wet shoreline rocks)
+  float shoreD = vWaterDepth + (ripple - 0.5) * 0.14;
+  float shoreAlpha = smoothstep(-0.02, 0.36, shoreD);
+  if (shoreAlpha < 0.005) discard;
 
   // Deep moonlit teal-navy river palette matching oceanWater seamlessly at harbor mouth
   vec3 deepCol = vec3(0.032, 0.095, 0.148);
@@ -384,7 +384,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       fog: true,
       toneMapped: true,
       transparent: true,
-      depthWrite: true,
+      depthWrite: false,
     })
   );
 
@@ -2015,7 +2015,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       surfaceGroup.add(terrainMesh);
     }
 
-    // 2. High-Resolution Flowing River Water Sheet (28×28 = 2.5m grid matching jagged coves + alpha-feathered shore!)
+    // 2. High-Resolution Flowing River Water Sheet (28×28 = 2.5m grid matching terrain diagonals & border stitching!)
     const wSegs = 28;
     const wStep = GRID_STEP / wSegs;
     const wPositions: number[] = [];
@@ -2026,13 +2026,26 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     const wIndices: number[] = [];
     const vMap = new Int32Array((wSegs + 1) * (wSegs + 1)).fill(-1);
 
+    const sampleExactTerrainY = (wx: number, wz: number): number => {
+      if (!isScrub) return sampleRiverTerrainY(seed, wx, wz);
+      const drM = getSignedMountainDistM(wx, wz);
+      let tuck = 0;
+      if (drM > 0) {
+        const tt = Math.min(1, drM / 18.0);
+        tuck = tt * tt * (3 - 2 * tt) * 2.8;
+      }
+      return Math.max(getCountryTerrainHeightAt(seed, wx, wz), getMountainHeightAt(seed, wx, wz)) - tuck;
+    };
+
     const gridWet = new Uint8Array((wSegs + 1) * (wSegs + 1));
     for (let iz = 0; iz <= wSegs; iz++) {
       for (let ix = 0; ix <= wSegs; ix++) {
         const lx = -35 + ix * wStep;
         const lz = -35 + iz * wStep;
-        const s = evalRiverFieldAt(cx + lx, cz + lz, _sampleScratch);
-        if (s.inInfluence && s.distFromCenter <= s.halfWidth + 5.5) {
+        const wx = cx + lx;
+        const wz = cz + lz;
+        const s = evalRiverFieldAt(wx, wz, _sampleScratch);
+        if (s.inInfluence && s.distFromCenter <= s.halfWidth + 6.5) {
           gridWet[iz * (wSegs + 1) + ix] = 1;
         }
       }
@@ -2046,8 +2059,20 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       const wx = cx + lx;
       const wz = cz + lz;
       const s = evalRiverFieldAt(wx, wz, _sampleScratch);
-      const wy = evalRiverWaterSurfaceYAt(wx, wz);
-      const gy = sampleRiverTerrainY(seed, wx, wz);
+      let wy = evalRiverWaterSurfaceYAt(wx, wz);
+      let gy = sampleExactTerrainY(wx, wz);
+      // Stitch odd perimeter vertices linearly between adjacent even (5.0m) vertices so water matches stitched terrain edges bit-for-bit!
+      if ((iz === 0 || iz === wSegs) && (ix & 1) === 1) {
+        const wxA = wx - wStep;
+        const wxB = wx + wStep;
+        wy = 0.5 * (evalRiverWaterSurfaceYAt(wxA, wz) + evalRiverWaterSurfaceYAt(wxB, wz));
+        gy = 0.5 * (sampleExactTerrainY(wxA, wz) + sampleExactTerrainY(wxB, wz));
+      } else if ((ix === 0 || ix === wSegs) && (iz & 1) === 1) {
+        const wzA = wz - wStep;
+        const wzB = wz + wStep;
+        wy = 0.5 * (evalRiverWaterSurfaceYAt(wx, wzA) + evalRiverWaterSurfaceYAt(wx, wzB));
+        gy = 0.5 * (sampleExactTerrainY(wx, wzA) + sampleExactTerrainY(wx, wzB));
+      }
       const vId = wPositions.length / 3;
       wPositions.push(lx, wy, lz);
       wFlows.push(s.inInfluence ? s.flowX : 0, s.inInfluence ? s.flowZ : 1);
@@ -2072,7 +2097,12 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           const v10 = ensureWaterVert(ix + 1, iz);
           const v01 = ensureWaterVert(ix, iz + 1);
           const v11 = ensureWaterVert(ix + 1, iz + 1);
-          wIndices.push(v00, v01, v11, v00, v11, v10);
+          // Match exact alternating terrain diagonal orientation to eliminate 2.5m shoreline sawtooth notches!
+          if ((ix + iz) % 2 === 0) {
+            wIndices.push(v00, v01, v11, v00, v11, v10);
+          } else {
+            wIndices.push(v00, v01, v10, v10, v01, v11);
+          }
         }
       }
     }
