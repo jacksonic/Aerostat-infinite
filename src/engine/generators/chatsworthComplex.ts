@@ -305,6 +305,438 @@ function buildVerticalGraniteTextures(
   };
 }
 
+function buildReginaldChatsworthPortraitTexture(
+  regTex: <T extends THREE.Texture>(t: T) => T
+): THREE.CanvasTexture {
+  const w = 512;
+  const h = 640;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Rich oil-painting dark crimson & midnight-navy vignette backdrop
+    const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.36, 30, w * 0.5, h * 0.46, w * 0.85);
+    bgGrad.addColorStop(0, '#4a2128');
+    bgGrad.addColorStop(0.55, '#251520');
+    bgGrad.addColorStop(1, '#100c14');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle Art Deco golden sunburst halo radiating behind Reginald Chatsworth
+    ctx.save();
+    ctx.translate(w * 0.5, h * 0.37);
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, 290, ang - 0.045, ang + 0.045);
+      ctx.closePath();
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(218, 178, 92, 0.11)' : 'rgba(180, 130, 58, 0.04)';
+      ctx.fill();
+    }
+    // Concentric gilded Deco rings
+    ctx.strokeStyle = 'rgba(222, 184, 98, 0.28)';
+    ctx.lineWidth = 2.5;
+    for (const r of [140, 178, 214]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Stylized silhouette of The Chatsworth Spire rising in background left
+    ctx.fillStyle = 'rgba(206, 170, 92, 0.16)';
+    ctx.fillRect(58, 240, 52, 230);
+    ctx.fillRect(66, 195, 36, 48);
+    ctx.beginPath();
+    ctx.moveTo(68, 195);
+    ctx.quadraticCurveTo(84, 140, 84, 108);
+    ctx.quadraticCurveTo(84, 140, 100, 195);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(82.5, 68, 3, 46);
+
+    // Broad-shouldered tailored 1930s black tuxedo torso
+    const coatGrad = ctx.createLinearGradient(w * 0.18, h * 0.58, w * 0.82, h * 0.96);
+    coatGrad.addColorStop(0, '#23262e');
+    coatGrad.addColorStop(0.5, '#13161c');
+    coatGrad.addColorStop(1, '#090a0e');
+    ctx.fillStyle = coatGrad;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.11, h * 0.94);
+    ctx.quadraticCurveTo(w * 0.14, h * 0.62, w * 0.34, h * 0.57);
+    ctx.lineTo(w * 0.66, h * 0.57);
+    ctx.quadraticCurveTo(w * 0.86, h * 0.62, w * 0.89, h * 0.94);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp starched white tuxedo dress shirt V-front & waistcoat
+    ctx.fillStyle = '#ede5d2';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.42, h * 0.56);
+    ctx.lineTo(w * 0.58, h * 0.56);
+    ctx.lineTo(w * 0.50, h * 0.77);
+    ctx.closePath();
+    ctx.fill();
+
+    // Satin peak lapels with subtle sheen
+    ctx.fillStyle = '#2e3340';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.42, h * 0.56);
+    ctx.lineTo(w * 0.33, h * 0.63);
+    ctx.lineTo(w * 0.37, h * 0.68);
+    ctx.lineTo(w * 0.50, h * 0.78);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(w * 0.58, h * 0.56);
+    ctx.lineTo(w * 0.67, h * 0.63);
+    ctx.lineTo(w * 0.63, h * 0.68);
+    ctx.lineTo(w * 0.50, h * 0.78);
+    ctx.closePath();
+    ctx.fill();
+
+    // White pocket square & crimson carnation boutonniere
+    ctx.fillStyle = '#f2ead8';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.64, h * 0.73);
+    ctx.lineTo(w * 0.72, h * 0.71);
+    ctx.lineTo(w * 0.71, h * 0.76);
+    ctx.lineTo(w * 0.64, h * 0.76);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#a8222a';
+    ctx.beginPath();
+    ctx.arc(w * 0.61, h * 0.645, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Draped gold pocket-watch chain across waistcoat
+    ctx.strokeStyle = '#dfb556';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.37, h * 0.81);
+    ctx.quadraticCurveTo(w * 0.49, h * 0.88, w * 0.62, h * 0.82);
+    ctx.stroke();
+    ctx.fillStyle = '#f0cc6e';
+    ctx.beginPath();
+    ctx.arc(w * 0.495, h * 0.865, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Wing collar & black silk bow tie
+    ctx.fillStyle = '#f5efe0';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.43, h * 0.54);
+    ctx.lineTo(w * 0.50, h * 0.585);
+    ctx.lineTo(w * 0.57, h * 0.54);
+    ctx.lineTo(w * 0.54, h * 0.595);
+    ctx.lineTo(w * 0.46, h * 0.595);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#101218';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.50, h * 0.585);
+    ctx.lineTo(w * 0.445, h * 0.562);
+    ctx.lineTo(w * 0.445, h * 0.608);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(w * 0.50, h * 0.585);
+    ctx.lineTo(w * 0.555, h * 0.562);
+    ctx.lineTo(w * 0.555, h * 0.608);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(w * 0.49, h * 0.574, w * 0.02, 14);
+
+    // Neck & warm oil-painted sculpted head
+    const skinGrad = ctx.createRadialGradient(w * 0.48, h * 0.36, 12, w * 0.50, h * 0.40, 105);
+    skinGrad.addColorStop(0, '#ebc29a');
+    skinGrad.addColorStop(0.55, '#cf9970');
+    skinGrad.addColorStop(1, '#8d5b3e');
+    ctx.fillStyle = '#b9835e';
+    ctx.fillRect(w * 0.445, h * 0.48, w * 0.11, h * 0.085);
+
+    // Ears
+    ctx.fillStyle = '#bf8964';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.355, h * 0.39, 12, 24, -0.1, 0, Math.PI * 2);
+    ctx.ellipse(w * 0.645, h * 0.39, 12, 24, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Face oval with chiseled jawline
+    ctx.fillStyle = skinGrad;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.36, h * 0.34);
+    ctx.quadraticCurveTo(w * 0.36, h * 0.47, w * 0.44, h * 0.52);
+    ctx.quadraticCurveTo(w * 0.50, h * 0.545, w * 0.56, h * 0.52);
+    ctx.quadraticCurveTo(w * 0.64, h * 0.47, w * 0.64, h * 0.34);
+    ctx.quadraticCurveTo(w * 0.64, h * 0.22, w * 0.50, h * 0.215);
+    ctx.quadraticCurveTo(w * 0.36, h * 0.22, w * 0.36, h * 0.34);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cheekbone & brow highlight shading
+    ctx.fillStyle = 'rgba(255, 224, 192, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.45, h * 0.32, 34, 18, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Distinguished silver-streaked slicked-back 1930s hair
+    const hairGrad = ctx.createLinearGradient(w * 0.34, h * 0.19, w * 0.66, h * 0.35);
+    hairGrad.addColorStop(0, '#5a524c');
+    hairGrad.addColorStop(0.35, '#8c867e');
+    hairGrad.addColorStop(0.6, '#3c3632');
+    hairGrad.addColorStop(1, '#7a756f');
+    ctx.fillStyle = hairGrad;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.348, h * 0.37);
+    ctx.quadraticCurveTo(w * 0.335, h * 0.23, w * 0.44, h * 0.195);
+    ctx.quadraticCurveTo(w * 0.52, h * 0.18, w * 0.60, h * 0.21);
+    ctx.quadraticCurveTo(w * 0.665, h * 0.245, w * 0.652, h * 0.37);
+    ctx.quadraticCurveTo(w * 0.625, h * 0.285, w * 0.57, h * 0.265);
+    ctx.quadraticCurveTo(w * 0.48, h * 0.248, w * 0.40, h * 0.28);
+    ctx.quadraticCurveTo(w * 0.37, h * 0.30, w * 0.348, h * 0.37);
+    ctx.closePath();
+    ctx.fill();
+    // Silver temple streaks
+    ctx.strokeStyle = 'rgba(222, 222, 226, 0.55)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.36, h * 0.31);
+    ctx.quadraticCurveTo(w * 0.42, h * 0.22, w * 0.54, h * 0.22);
+    ctx.stroke();
+
+    // Expressive eyebrows, eyes, nose bridge & confident mouth
+    ctx.strokeStyle = '#38302a';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.405, h * 0.348);
+    ctx.quadraticCurveTo(w * 0.44, h * 0.334, w * 0.475, h * 0.348);
+    ctx.moveTo(w * 0.525, h * 0.348);
+    ctx.quadraticCurveTo(w * 0.56, h * 0.330, w * 0.595, h * 0.345);
+    ctx.stroke();
+
+    // Eyes
+    for (const ex of [w * 0.442, w * 0.558]) {
+      ctx.fillStyle = '#f3ece0';
+      ctx.beginPath();
+      ctx.ellipse(ex, h * 0.375, 13, 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#293545';
+      ctx.beginPath();
+      ctx.arc(ex, h * 0.375, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0d1016';
+      ctx.beginPath();
+      ctx.arc(ex, h * 0.375, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex - 2, h * 0.372, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Gold-rimmed monocle over Reginald's right eye (viewer's right) + delicate chain
+    ctx.strokeStyle = '#eac264';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(w * 0.558, h * 0.375, 21, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(235, 245, 255, 0.14)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(234, 194, 100, 0.78)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.599, h * 0.382);
+    ctx.quadraticCurveTo(w * 0.635, h * 0.49, w * 0.60, h * 0.585);
+    ctx.stroke();
+
+    // Sculpted nose
+    ctx.strokeStyle = '#8b593c';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.50, h * 0.355);
+    ctx.lineTo(w * 0.492, h * 0.432);
+    ctx.quadraticCurveTo(w * 0.505, h * 0.442, w * 0.522, h * 0.432);
+    ctx.stroke();
+
+    // Distinguished silver-brown Art Deco handlebar mustache!
+    const stacheGrad = ctx.createLinearGradient(w * 0.42, h * 0.455, w * 0.58, h * 0.455);
+    stacheGrad.addColorStop(0, '#7c7670');
+    stacheGrad.addColorStop(0.5, '#463d37');
+    stacheGrad.addColorStop(1, '#7c7670');
+    ctx.fillStyle = stacheGrad;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.50, h * 0.452);
+    ctx.quadraticCurveTo(w * 0.45, h * 0.442, w * 0.415, h * 0.468);
+    ctx.quadraticCurveTo(w * 0.455, h * 0.476, w * 0.50, h * 0.465);
+    ctx.quadraticCurveTo(w * 0.545, h * 0.476, w * 0.585, h * 0.468);
+    ctx.quadraticCurveTo(w * 0.55, h * 0.442, w * 0.50, h * 0.452);
+    ctx.closePath();
+    ctx.fill();
+
+    // Confident slight smile below mustache
+    ctx.strokeStyle = '#7b4136';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.468, h * 0.483);
+    ctx.quadraticCurveTo(w * 0.50, h * 0.494, w * 0.532, h * 0.483);
+    ctx.stroke();
+
+    // Gold Art Deco double-line inner canvas border & stepped corner ornaments
+    ctx.strokeStyle = '#d4aa52';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(18, 18, w - 36, h - 36);
+    ctx.strokeStyle = 'rgba(212, 170, 82, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(27, 27, w - 54, h - 54);
+
+    // Bottom gilded portrait inscription band
+    ctx.fillStyle = 'rgba(14, 10, 14, 0.84)';
+    ctx.fillRect(28, h - 88, w - 56, 60);
+    ctx.strokeStyle = '#d4aa52';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(28, h - 88);
+    ctx.lineTo(w - 28, h - 88);
+    ctx.stroke();
+
+    ctx.fillStyle = '#edd086';
+    ctx.font = 'bold 26px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('REGINALD CHATSWORTH', w * 0.5, h - 66);
+    ctx.fillStyle = '#bfa05b';
+    ctx.font = '14px Georgia, serif';
+    ctx.fillText('FOUNDER  ·  THE CHATSWORTH SPIRE  ·  1929', w * 0.5, h - 41);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return regTex(tex);
+}
+
+function buildReginaldPlaqueTexture(
+  regTex: <T extends THREE.Texture>(t: T) => T
+): THREE.CanvasTexture {
+  const w = 512;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const g = ctx.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#8d6d2e');
+    g.addColorStop(0.5, '#c8a24f');
+    g.addColorStop(1, '#7c5d24');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#2a1d0c';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.strokeStyle = '#f2d98d';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(15, 15, w - 30, h - 30);
+
+    ctx.fillStyle = '#1b1207';
+    ctx.font = 'bold 28px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('REGINALD CHATSWORTH', w * 0.5, h * 0.42);
+    ctx.font = 'bold 14px Georgia, serif';
+    ctx.fillText('VISIONARY  ·  METROPOLIS  ·  EST. 1929', w * 0.5, h * 0.72);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return regTex(tex);
+}
+
+function buildDecoLobbyMuralTexture(
+  regTex: <T extends THREE.Texture>(t: T) => T
+): THREE.CanvasTexture {
+  const w = 512;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Deep obsidian-emerald Art Deco lacquer field
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#0d181a');
+    bg.addColorStop(0.5, '#132225');
+    bg.addColorStop(1, '#0b1114');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Radiating golden Art Deco sunburst fan from bottom center
+    ctx.save();
+    ctx.translate(w * 0.5, h * 0.88);
+    for (let i = -8; i <= 8; i++) {
+      const a0 = -Math.PI * 0.5 + i * 0.105;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, 480, a0 - 0.032, a0 + 0.032);
+      ctx.closePath();
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(222, 182, 88, 0.34)' : 'rgba(195, 152, 68, 0.14)';
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Stepped Art Deco skyscraper ziggurat relief silhouette in brushed gold & silver
+    const spireGrad = ctx.createLinearGradient(w * 0.3, 40, w * 0.7, h);
+    spireGrad.addColorStop(0, '#f2d98e');
+    spireGrad.addColorStop(0.5, '#c69943');
+    spireGrad.addColorStop(1, '#7e5d22');
+    ctx.fillStyle = spireGrad;
+    ctx.fillRect(w * 0.36, h * 0.42, w * 0.28, h * 0.50);
+    ctx.fillRect(w * 0.41, h * 0.28, w * 0.18, h * 0.16);
+    ctx.fillRect(w * 0.45, h * 0.18, w * 0.10, h * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(w * 0.46, h * 0.18);
+    ctx.lineTo(w * 0.50, h * 0.05);
+    ctx.lineTo(w * 0.54, h * 0.18);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dark stepped interior fluting cutouts inside the gilded spire
+    ctx.fillStyle = '#0e191c';
+    for (const fx of [w * 0.40, w * 0.45, w * 0.50, w * 0.55, w * 0.60]) {
+      ctx.fillRect(fx - 4, h * 0.46, 8, h * 0.44);
+    }
+
+    // Flanking geometric Art Deco chevrons & concentric diamond arches
+    ctx.strokeStyle = '#dfb85c';
+    ctx.lineWidth = 4;
+    for (let cy = 96; cy < h - 70; cy += 64) {
+      ctx.beginPath();
+      ctx.moveTo(40, cy + 28);
+      ctx.lineTo(w * 0.24, cy);
+      ctx.lineTo(w * 0.32, cy + 20);
+      ctx.moveTo(w - 40, cy + 28);
+      ctx.lineTo(w * 0.76, cy);
+      ctx.lineTo(w * 0.68, cy + 20);
+      ctx.stroke();
+    }
+
+    // Double stepped gilded border frame
+    ctx.strokeStyle = '#e5c168';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(16, 16, w - 32, h - 32);
+    ctx.strokeStyle = 'rgba(229, 193, 104, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(28, 28, w - 56, h - 56);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return regTex(tex);
+}
+
 export function createChatsworthComplexGenerator(
   ctx: CityBuilderContext,
   streetProps: StreetPropsGenerator,
@@ -332,6 +764,73 @@ export function createChatsworthComplexGenerator(
   // =========================================================================
   // SHARED ART DECO MATERIALS (never mutate shared mats.* instances)
   // =========================================================================
+  const reginaldPortraitTex = buildReginaldChatsworthPortraitTexture(regTex);
+  const reginaldPlaqueTex = buildReginaldPlaqueTexture(regTex);
+  const decoMuralTex = buildDecoLobbyMuralTexture(regTex);
+
+  const shinyColumnChromeMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xe6eaf2,
+        metalness: 0.94,
+        roughness: 0.10,
+      })
+    )
+  );
+  const shinyColumnBrassMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xe6be63,
+        metalness: 0.92,
+        roughness: 0.14,
+      })
+    )
+  );
+  const lobbyOnyxMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x151d1c,
+        metalness: 0.28,
+        roughness: 0.16,
+      })
+    )
+  );
+  const reginaldPortraitMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        map: reginaldPortraitTex,
+        emissiveMap: reginaldPortraitTex,
+        emissive: new THREE.Color(0xfff0d4),
+        emissiveIntensity: 0.26,
+        roughness: 0.42,
+        metalness: 0.08,
+      })
+    )
+  );
+  const reginaldPlaqueMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        map: reginaldPlaqueTex,
+        emissiveMap: reginaldPlaqueTex,
+        emissive: new THREE.Color(0xffe4a8),
+        emissiveIntensity: 0.18,
+        metalness: 0.72,
+        roughness: 0.28,
+      })
+    )
+  );
+  const decoMuralMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        map: decoMuralTex,
+        emissiveMap: decoMuralTex,
+        emissive: new THREE.Color(0xffe09c),
+        emissiveIntensity: 0.16,
+        metalness: 0.56,
+        roughness: 0.26,
+      })
+    )
+  );
   const stainlessMat = regMat(
     mats.applyDistanceFade(
       new THREE.MeshStandardMaterial({
@@ -1100,7 +1599,8 @@ export function createChatsworthComplexGenerator(
     floorYs: number[],
     enclosedTopY: number,
     getHalfExtentForFloor: (k: number) => number,
-    pipeRng: () => number
+    pipeRng: () => number,
+    minStartFloor = 0
   ) {
     const pushCyl = (
       r: number,
@@ -1191,11 +1691,14 @@ export function createChatsworthComplexGenerator(
       const startSlot = shuffled[runIdx];
       const mat = pipeMaterials[Math.floor(pipeRng() * pipeMaterials.length)];
       const radius = 0.085 + pipeRng() * 0.11;
-      const startFloor = pipeRng() < 0.65 ? 0 : 1 + Math.floor(pipeRng() * 2);
+      const startFloor = Math.max(
+        minStartFloor,
+        pipeRng() < 0.65 ? minStartFloor : minStartFloor + 1 + Math.floor(pipeRng() * 2)
+      );
       const endFloor =
         pipeRng() < 0.72
           ? maxPipeFloor
-          : Math.min(maxPipeFloor, startFloor + 3 + Math.floor(pipeRng() * (maxPipeFloor - startFloor)));
+          : Math.min(maxPipeFloor, startFloor + 3 + Math.floor(pipeRng() * Math.max(1, maxPipeFloor - startFloor)));
 
       let curX = startSlot.x + (pipeRng() - 0.5) * 0.25;
       let curZ = startSlot.z + (pipeRng() - 0.5) * 0.25;
@@ -2507,10 +3010,12 @@ export function createChatsworthComplexGenerator(
     }
 
     // -----------------------------------------------------------------------
-    // 5. FULL WALKABLE INTERIOR: LOBBY, FLOORS, ELEVATOR, STAIRS, OFFICES, TYPEWRITERS, PIPES
+    // 5. FULL WALKABLE INTERIOR: 4-STORY GRAND LOBBY (CENTER), FLOORS, ELEVATOR, STAIRS, OFFICES
     // -----------------------------------------------------------------------
     const F0 = floorYs[0]; // 0.18 m
     const lobbyHalf = getIntHalfForFloor(0);
+    const firstOfficeFloorIdx = isCenter ? 4 : 1; // Main Chatsworth Spire Grand Lobby spans Floors 1–4 (0.18..18.78 m)!
+    const grandLobbyCeilY = floorYs[firstOfficeFloorIdx];
 
     // Grand Art Deco Marble Lobby Floor (strictly inside perimeter walls, non-overlapping with street/sidewalk)
     const lobbyFloor = new THREE.Mesh(
@@ -2522,16 +3027,16 @@ export function createChatsworthComplexGenerator(
     hotelInteriorGroup.add(lobbyFloor);
     floors.push({ minX: -lobbyHalf, maxX: lobbyHalf, minZ: -lobbyHalf, maxZ: lobbyHalf + 0.7, y: F0 });
 
-    // Lobby Art Deco Concierge Desk & Brass Building Directory (placed off to West side so South entrance -> Elevator is wide open!)
-    const deskLobbyX = isCenter ? -9.4 : -7.6;
-    const deskLobbyZ = 7.4;
-    addIntBox(3.8, 1.08, 1.3, deskLobbyX, F0 + 0.54, deskLobbyZ, darkGraniteMat);
-    addIntBox(3.92, 0.10, 1.42, deskLobbyX, F0 + 1.12, deskLobbyZ, mats.agedBrass);
+    // Lobby Art Deco Concierge Desk & Brass Building Directory (tucked outside the shiny colonnade on Center)
+    const deskLobbyX = isCenter ? -12.0 : -7.6;
+    const deskLobbyZ = isCenter ? 6.4 : 7.4;
+    addIntBox(3.8, 1.08, 1.3, deskLobbyX, F0 + 0.54, deskLobbyZ, lobbyOnyxMat);
+    addIntBox(3.92, 0.10, 1.42, deskLobbyX, F0 + 1.12, deskLobbyZ, shinyColumnBrassMat);
     colliders.push(localBoxToWorldAABB(cx, cz, 0, deskLobbyX, deskLobbyZ, 2.0, 0.75, F0 + 1.5, F0));
     // Illuminated brass lobby directory plaque on East side of lobby
-    const dirSignX = isCenter ? 9.4 : 7.6;
-    addIntBox(0.32, 2.4, 2.6, dirSignX, F0 + 1.2, deskLobbyZ, darkGraniteMat);
-    addIntBox(0.36, 1.8, 2.2, dirSignX, F0 + 1.4, deskLobbyZ, mats.agedBrass);
+    const dirSignX = isCenter ? 12.0 : 7.6;
+    addIntBox(0.32, 2.4, 2.6, dirSignX, F0 + 1.2, deskLobbyZ, lobbyOnyxMat);
+    addIntBox(0.36, 1.8, 2.2, dirSignX, F0 + 1.4, deskLobbyZ, shinyColumnBrassMat);
     colliders.push(localBoxToWorldAABB(cx, cz, 0, dirSignX, deskLobbyZ, 0.35, 1.4, F0 + 2.6, F0));
 
     // Disjoint upper floor slabs (Floors 2..enclosedFloors) + Observation Platform walkable floor records
@@ -2539,44 +3044,104 @@ export function createChatsworthComplexGenerator(
       const fy = floorYs[k];
       const half = getIntHalfForFloor(k);
       const isObsDeck = isCenter && k === CHATSWORTH_OBS_FLOOR_IDX;
+      const isGrandLobbyLanding = isCenter && k < firstOfficeFloorIdx;
       const slabMat =
-        k === CHATSWORTH_SKYBRIDGE_FLOOR_IDX || k === CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX
+        isGrandLobbyLanding ||
+        k === CHATSWORTH_SKYBRIDGE_FLOOR_IDX ||
+        k === CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX
           ? mats.lobbyMarble
           : officeFloorMat;
 
-      // Register walkable floor slabs (4 perimeter quads around core + elevator front threshold)
-      floors.push({ minX: -half, maxX: half, minZ: -half, maxZ: -5.05, y: fy });
-      floors.push({ minX: -half, maxX: half, minZ: 2.25, maxZ: half, y: fy });
-      floors.push({ minX: -half, maxX: -4.45, minZ: -5.05, maxZ: 2.25, y: fy });
-      floors.push({ minX: 4.45, maxX: half, minZ: -5.05, maxZ: 2.25, y: fy });
-      floors.push({ minX: -1.95, maxX: 1.95, minZ: -1.8, maxZ: 2.25, y: fy });
+      if (isGrandLobbyLanding) {
+        // Inside the soaring 4-story Grand Lobby (Floors 2–4), keep ONLY compact cantilevered Art Deco
+        // stair-transfer landings hugging the central elevator/stair core so the entire surrounding hall
+        // rises uninterrupted 4 full stories (18.6 m) to Floor 5!
+        const nLandMinZ = -7.00;
+        const sLandMaxZ = 4.05;
+        const nLen = -5.05 - nLandMinZ; // 1.95 m
+        const nMidZ = (nLandMinZ - 5.05) * 0.5;
+        const sLen = sLandMaxZ - 2.25; // 1.80 m
+        const sMidZ = (2.25 + sLandMaxZ) * 0.5;
 
-      // Cap the unused stairwell bay on the very top floor
-      if (k === numFloors - 1) {
-        const unusedIsLeft = (k - 1) % 2 === 1;
-        if (unusedIsLeft) {
-          floors.push({ minX: -4.45, maxX: -1.95, minZ: -5.05, maxZ: 2.25, y: fy });
-        } else {
-          floors.push({ minX: 1.95, maxX: 4.45, minZ: -5.05, maxZ: 2.25, y: fy });
-        }
-      }
+        floors.push({ minX: -4.45, maxX: 4.45, minZ: nLandMinZ, maxZ: -5.05, y: fy });
+        floors.push({ minX: -4.45, maxX: 4.45, minZ: 2.25, maxZ: sLandMaxZ, y: fy });
+        floors.push({ minX: -1.95, maxX: 1.95, minZ: -1.8, maxZ: 2.25, y: fy });
 
-      if (!isObsDeck) {
         const thick = 0.24;
         const smY = fy - thick * 0.5;
-        addIntBox(half * 2, thick, half - 5.05, 0, smY, -(half + 5.05) * 0.5, slabMat);
-        addIntBox(half * 2, thick, half - 2.25, 0, smY, (half + 2.25) * 0.5, slabMat);
-        addIntBox(half - 4.45, thick, 7.3, -(half + 4.45) * 0.5, smY, -1.4, slabMat);
-        addIntBox(half - 4.45, thick, 7.3, (half + 4.45) * 0.5, smY, -1.4, slabMat);
+        addIntBox(8.9, thick, nLen, 0, smY, nMidZ, slabMat);
+        addIntBox(8.9, thick, sLen, 0, smY, sMidZ, slabMat);
         addIntBox(3.9, thick, 4.05, 0, smY, 0.225, slabMat);
-        if (k === numFloors - 1) {
-          const unusedIsLeft = (k - 1) % 2 === 1;
-          addIntBox(2.5, thick, 7.3, unusedIsLeft ? -3.2 : 3.2, smY, -1.4, slabMat);
+        // Gleaming Art Deco brass & onyx cantilevered fascia trim around landing edges
+        addIntBox(9.06, 0.14, 0.10, 0, fy - 0.10, nLandMinZ - 0.02, shinyColumnBrassMat);
+        addIntBox(9.06, 0.14, 0.10, 0, fy - 0.10, sLandMaxZ + 0.02, shinyColumnBrassMat);
+        addIntBox(0.10, 0.14, nLen + 0.08, -4.48, fy - 0.10, nMidZ, shinyColumnBrassMat);
+        addIntBox(0.10, 0.14, nLen + 0.08, 4.48, fy - 0.10, nMidZ, shinyColumnBrassMat);
+        addIntBox(0.10, 0.14, sLen + 0.08, -4.48, fy - 0.10, sMidZ, shinyColumnBrassMat);
+        addIntBox(0.10, 0.14, sLen + 0.08, 4.48, fy - 0.10, sMidZ, shinyColumnBrassMat);
+
+        // Safety balustrades & colliders enclosing the cantilevered North & South stair transfer landings
+        const railY = fy + 0.54;
+        const railTopY = fy + 1.06;
+        // North outer railing (z = -6.95)
+        addIntBox(8.96, 0.08, 0.08, 0, railTopY, nLandMinZ + 0.05, shinyColumnBrassMat);
+        for (const px of [-4.44, -2.2, 0, 2.2, 4.44]) {
+          addIntBox(0.05, 0.96, 0.05, px, railY, nLandMinZ + 0.05, darkIronMat);
+        }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, nLandMinZ + 0.05, 4.48, 0.06, fy + 1.25, fy));
+
+        // South outer railing (z = +4.00)
+        addIntBox(8.96, 0.08, 0.08, 0, railTopY, sLandMaxZ - 0.05, shinyColumnBrassMat);
+        for (const px of [-4.44, -2.2, 0, 2.2, 4.44]) {
+          addIntBox(0.05, 0.96, 0.05, px, railY, sLandMaxZ - 0.05, darkIronMat);
+        }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, sLandMaxZ - 0.05, 4.48, 0.06, fy + 1.25, fy));
+
+        // West & East landing side rails flush with stairwell outer rails (x = ±4.46)
+        for (const rx of [-4.46, 4.46]) {
+          addIntBox(0.08, 0.08, nLen, rx, railTopY, nMidZ, shinyColumnBrassMat);
+          addIntBox(0.05, 0.96, 0.05, rx, railY, nMidZ, darkIronMat);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, nMidZ, 0.05, nLen * 0.5, fy + 1.25, fy));
+
+          addIntBox(0.08, 0.08, sLen, rx, railTopY, sMidZ, shinyColumnBrassMat);
+          addIntBox(0.05, 0.96, 0.05, rx, railY, sMidZ, darkIronMat);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, sMidZ, 0.05, sLen * 0.5, fy + 1.25, fy));
         }
       } else {
-        // Cap unused stairwell bay on Observation Platform too
-        const unusedIsLeft = (k - 1) % 2 === 1;
-        addExtBox(2.5, 0.06, 7.3, unusedIsLeft ? -3.2 : 3.2, fy - 0.03, -1.4, mats.lobbyMarble);
+        // Register walkable floor slabs (4 perimeter quads around core + elevator front threshold)
+        floors.push({ minX: -half, maxX: half, minZ: -half, maxZ: -5.05, y: fy });
+        floors.push({ minX: -half, maxX: half, minZ: 2.25, maxZ: half, y: fy });
+        floors.push({ minX: -half, maxX: -4.45, minZ: -5.05, maxZ: 2.25, y: fy });
+        floors.push({ minX: 4.45, maxX: half, minZ: -5.05, maxZ: 2.25, y: fy });
+        floors.push({ minX: -1.95, maxX: 1.95, minZ: -1.8, maxZ: 2.25, y: fy });
+
+        // Cap the unused stairwell bay on the very top floor
+        if (k === numFloors - 1) {
+          const unusedIsLeft = (k - 1) % 2 === 1;
+          if (unusedIsLeft) {
+            floors.push({ minX: -4.45, maxX: -1.95, minZ: -5.05, maxZ: 2.25, y: fy });
+          } else {
+            floors.push({ minX: 1.95, maxX: 4.45, minZ: -5.05, maxZ: 2.25, y: fy });
+          }
+        }
+
+        if (!isObsDeck) {
+          const thick = 0.24;
+          const smY = fy - thick * 0.5;
+          addIntBox(half * 2, thick, half - 5.05, 0, smY, -(half + 5.05) * 0.5, slabMat);
+          addIntBox(half * 2, thick, half - 2.25, 0, smY, (half + 2.25) * 0.5, slabMat);
+          addIntBox(half - 4.45, thick, 7.3, -(half + 4.45) * 0.5, smY, -1.4, slabMat);
+          addIntBox(half - 4.45, thick, 7.3, (half + 4.45) * 0.5, smY, -1.4, slabMat);
+          addIntBox(3.9, thick, 4.05, 0, smY, 0.225, slabMat);
+          if (k === numFloors - 1) {
+            const unusedIsLeft = (k - 1) % 2 === 1;
+            addIntBox(2.5, thick, 7.3, unusedIsLeft ? -3.2 : 3.2, smY, -1.4, slabMat);
+          }
+        } else {
+          // Cap unused stairwell bay on Observation Platform too
+          const unusedIsLeft = (k - 1) % 2 === 1;
+          addExtBox(2.5, 0.06, 7.3, unusedIsLeft ? -3.2 : 3.2, fy - 0.03, -1.4, mats.lobbyMarble);
+        }
       }
 
       // Stairwell safety railings on outer/inner flanks and closed well ends (zero snagging at openings!)
@@ -2860,7 +3425,7 @@ export function createChatsworthComplexGenerator(
     colliders.push(cabFrontCollider);
 
     // -----------------------------------------------------------------------
-    // 7. INTERIOR STRUCTURAL COLUMNS, OPEN OFFICE DESKS, TYPEWRITERS & FILING CABINETS
+    // 7. SHINY 4-STORY GRAND LOBBY COLUMNS, ART DECO ART, REGINALD CHATSWORTH PORTRAIT & OFFICES
     // -----------------------------------------------------------------------
     const colRing = isCenter ? 8.6 : 7.4;
     const colPositions: Array<[number, number]> = [
@@ -2872,23 +3437,358 @@ export function createChatsworthComplexGenerator(
       [colRing, -1.4],
     ];
     const colTopY = enclosedTopY - 0.26;
-    const colTotalH = colTopY - F0;
+    const officeColBotY = isCenter ? grandLobbyCeilY : F0;
+    const colTotalH = colTopY - officeColBotY;
     const colCylGeo = new THREE.CylinderGeometry(0.36, 0.40, colTotalH, 10);
     const colBaseGeo = new THREE.BoxGeometry(0.96, 0.42, 0.96);
     for (let ci = 0; ci < colPositions.length; ci++) {
       const [px, pz] = colPositions[ci];
       const shaft = new THREE.Mesh(colCylGeo, creamStoneMat);
-      shaft.position.set(px, F0 + colTotalH * 0.5, pz);
+      shaft.position.set(px, officeColBotY + colTotalH * 0.5, pz);
       shaft.receiveShadow = true;
-      const base = new THREE.Mesh(colBaseGeo, darkGraniteMat);
-      base.position.set(px, F0 + 0.21, pz);
-      hotelInteriorGroup.add(shaft, base);
+      hotelInteriorGroup.add(shaft);
+      if (!isCenter) {
+        const base = new THREE.Mesh(colBaseGeo, darkGraniteMat);
+        base.position.set(px, F0 + 0.21, pz);
+        hotelInteriorGroup.add(base);
+      }
 
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.46, 0.46, colTopY, F0));
-      pushStaticPrismCaster(interiorCasters, colOccluder, cx, cz, 0, px, F0 + colTotalH * 0.5, pz, 1.0, colTotalH);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.46, 0.46, colTopY, officeColBotY));
+      pushStaticPrismCaster(
+        interiorCasters,
+        colOccluder,
+        cx,
+        cz,
+        0,
+        px,
+        officeColBotY + colTotalH * 0.5,
+        pz,
+        1.0,
+        colTotalH
+      );
     }
 
-    // Rich Per-Floor Office Interiors (k = 1..enclosedFloors - 1):
+    if (isCenter) {
+      // =====================================================================
+      // GRAND 4-STORY ART DECO LOBBY (FLOORS 1–4, y = 0.18..18.78 m)
+      // Shiny fluted chrome & brass colonnade, coffered ceiling, multi-tier
+      // chandeliers, gilded Art Deco wall reliefs & murals, floor starburst
+      // medallion, and monumental portrait of Reginald Chatsworth behind elevator!
+      // =====================================================================
+      const lobbyDecoTmp = new THREE.Group();
+      const lobbyDecoGeos: THREE.BufferGeometry[] = [];
+      const addLobbyBox = (
+        bw: number,
+        bh: number,
+        bd: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const g = new THREE.BoxGeometry(bw, bh, bd);
+        lobbyDecoGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(px, py, pz);
+        m.rotation.set(rx, ry, rz);
+        lobbyDecoTmp.add(m);
+      };
+      const addLobbyCyl = (
+        rt: number,
+        rb: number,
+        h: number,
+        seg: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const g = new THREE.CylinderGeometry(rt, rb, h, seg);
+        lobbyDecoGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(px, py, pz);
+        m.rotation.set(rx, ry, rz);
+        lobbyDecoTmp.add(m);
+      };
+
+      const lobbyCeilUnderY = grandLobbyCeilY - 0.24; // 18.54 m (underside of Floor 5 slab)
+
+      // 1. 10 Monumental Shiny Fluted Chrome & Polished Brass 4-Story Columns
+      const lobbyColCoords: Array<[number, number]> = [
+        [-8.6, -12.4],
+        [8.6, -12.4],
+        [-8.6, -8.6],
+        [8.6, -8.6],
+        [-8.6, -1.4],
+        [8.6, -1.4],
+        [-8.6, 8.6],
+        [8.6, 8.6],
+        [-8.6, 12.4],
+        [8.6, 12.4],
+      ];
+      const lobbyShaftBotY = F0 + 1.68;
+      const lobbyShaftTopY = lobbyCeilUnderY - 1.18;
+      const lobbyShaftH = lobbyShaftTopY - lobbyShaftBotY;
+      const lobbyShaftMidY = lobbyShaftBotY + lobbyShaftH * 0.5;
+
+      for (let ci = 0; ci < lobbyColCoords.length; ci++) {
+        const [px, pz] = lobbyColCoords[ci];
+        // Stepped black-onyx & gleaming brass Art Deco plinth base
+        addLobbyBox(1.38, 0.85, 1.38, px, F0 + 0.425, pz, lobbyOnyxMat);
+        addLobbyBox(1.18, 0.70, 1.18, px, F0 + 1.20, pz, lobbyOnyxMat);
+        addLobbyBox(1.26, 0.14, 1.26, px, F0 + 1.62, pz, shinyColumnBrassMat);
+        // Mirror-shiny chrome 16-sided fluted shaft rising 4 full stories
+        addLobbyCyl(0.45, 0.48, lobbyShaftH, 16, px, lobbyShaftMidY, pz, shinyColumnChromeMat);
+        // 8 Vertical gleaming brass Art Deco fluting ribs
+        for (let fi = 0; fi < 8; fi++) {
+          const ang = (fi / 8) * Math.PI * 2;
+          addLobbyBox(
+            0.075,
+            lobbyShaftH,
+            0.075,
+            px + Math.sin(ang) * 0.46,
+            lobbyShaftMidY,
+            pz + Math.cos(ang) * 0.46,
+            shinyColumnBrassMat,
+            0,
+            ang,
+            0
+          );
+        }
+        // 3 Gleaming brass decorative collar bands dividing the 4-story shaft
+        for (const ringY of [6.1, 11.2, 15.6]) {
+          addLobbyCyl(0.55, 0.55, 0.20, 16, px, ringY, pz, shinyColumnBrassMat);
+          addLobbyCyl(0.51, 0.51, 0.34, 16, px, ringY, pz, lobbyOnyxMat);
+        }
+        // Flared stepped Art Deco gilded brass lotus capital meeting the coffered ceiling
+        addLobbyBox(1.16, 0.36, 1.16, px, lobbyShaftTopY + 0.18, pz, shinyColumnBrassMat);
+        addLobbyBox(1.44, 0.42, 1.44, px, lobbyShaftTopY + 0.57, pz, lobbyOnyxMat);
+        addLobbyBox(1.68, 0.40, 1.68, px, lobbyShaftTopY + 0.98, pz, shinyColumnBrassMat);
+
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.66, 0.66, grandLobbyCeilY, F0));
+        pushStaticPrismCaster(
+          interiorCasters,
+          colOccluder,
+          cx,
+          cz,
+          0,
+          px,
+          F0 + (grandLobbyCeilY - F0) * 0.5,
+          pz,
+          1.25,
+          grandLobbyCeilY - F0
+        );
+      }
+
+      // 2. Inlaid Art Deco Starburst Compass Medallion on South Foyer Marble Floor
+      const medZ = 10.2;
+      addLobbyCyl(3.32, 3.32, 0.007, 24, 0, F0 + 0.0035, medZ, shinyColumnBrassMat);
+      addLobbyCyl(3.12, 3.12, 0.010, 16, 0, F0 + 0.005, medZ, lobbyOnyxMat);
+      for (let ri = 0; ri < 8; ri++) {
+        const ang = (ri / 8) * Math.PI;
+        addLobbyBox(5.7, 0.012, ri % 2 === 0 ? 0.24 : 0.14, 0, F0 + 0.008, medZ, shinyColumnBrassMat, 0, ang, 0);
+      }
+      addLobbyCyl(1.12, 1.12, 0.016, 16, 0, F0 + 0.008, medZ, mats.lobbyMarble);
+      addLobbyCyl(0.56, 0.56, 0.020, 12, 0, F0 + 0.010, medZ, shinyColumnBrassMat);
+
+      // 3. Black-Onyx & Brass Dado Wainscoting + Speed-Line Pilasters on All 4 Soaring Walls
+      const dadoH = 2.20;
+      const dadoMidY = F0 + dadoH * 0.5;
+      const wallFace = lobbyHalf; // 16.44 m
+      const dadoOff = wallFace - 0.06;
+      // North wall dado
+      addLobbyBox(wallFace * 2 - 0.12, dadoH, 0.10, 0, dadoMidY, -dadoOff, lobbyOnyxMat);
+      addLobbyBox(wallFace * 2 - 0.10, 0.14, 0.14, 0, F0 + dadoH + 0.07, -dadoOff, shinyColumnBrassMat);
+      // South wall dado (split cleanly around South entrance doorway [-3.05, +3.05])
+      const sDadoLen = wallFace - 3.05;
+      const sDadoCtr = 3.05 + sDadoLen * 0.5;
+      for (const sx of [-1, 1]) {
+        addLobbyBox(sDadoLen, dadoH, 0.10, sx * sDadoCtr, dadoMidY, dadoOff, lobbyOnyxMat);
+        addLobbyBox(sDadoLen, 0.14, 0.14, sx * sDadoCtr, F0 + dadoH + 0.07, dadoOff, shinyColumnBrassMat);
+      }
+      // West & East wall dados
+      for (const sx of [-1, 1]) {
+        addLobbyBox(0.10, dadoH, wallFace * 2 - 0.24, sx * dadoOff, dadoMidY, 0, lobbyOnyxMat);
+        addLobbyBox(0.14, 0.14, wallFace * 2 - 0.20, sx * dadoOff, F0 + dadoH + 0.07, 0, shinyColumnBrassMat);
+      }
+      // Full-height gleaming chrome & brass Art Deco speed-line wall pilasters (y = 2.4..18.54 m)
+      const pilBotY = F0 + dadoH + 0.14;
+      const pilH = lobbyCeilUnderY - pilBotY;
+      const pilMidY = pilBotY + pilH * 0.5;
+      for (const off of [-12.2, -8.6, -4.4, 4.4, 8.6, 12.2]) {
+        for (const sz of [-1, 1]) {
+          addLobbyBox(0.46, pilH, 0.18, off, pilMidY, sz * (wallFace - 0.10), shinyColumnChromeMat);
+          addLobbyBox(0.14, pilH, 0.24, off, pilMidY, sz * (wallFace - 0.12), shinyColumnBrassMat);
+        }
+      }
+      for (const off of [-12.4, -8.6, -1.4, 1.4, 8.6, 12.4]) {
+        for (const sx of [-1, 1]) {
+          addLobbyBox(0.18, pilH, 0.46, sx * (wallFace - 0.10), pilMidY, off, shinyColumnChromeMat);
+          addLobbyBox(0.24, pilH, 0.14, sx * (wallFace - 0.12), pilMidY, off, shinyColumnBrassMat);
+        }
+      }
+      // Continuous upper gilded Art Deco frieze band beneath the 4-story coffered ceiling
+      addLobbyBox(wallFace * 2 - 0.10, 0.42, 0.18, 0, lobbyCeilUnderY - 0.26, -(wallFace - 0.10), shinyColumnBrassMat);
+      addLobbyBox(wallFace * 2 - 0.10, 0.42, 0.18, 0, lobbyCeilUnderY - 0.26, wallFace - 0.10, shinyColumnBrassMat);
+      addLobbyBox(0.18, 0.42, wallFace * 2 - 0.28, -(wallFace - 0.10), lobbyCeilUnderY - 0.26, 0, shinyColumnBrassMat);
+      addLobbyBox(0.18, 0.42, wallFace * 2 - 0.28, wallFace - 0.10, lobbyCeilUnderY - 0.26, 0, shinyColumnBrassMat);
+
+      // 4. 4 Giant Framed Gilded Art Deco Relief Murals on East & West Soaring Walls
+      const muralGeo = new THREE.PlaneGeometry(4.9, 7.7);
+      for (const sx of [-1, 1]) {
+        for (const mz of [-5.2, 5.2]) {
+          const mx = sx * (wallFace - 0.14);
+          // Stepped dark-onyx & mirror-brass Deco frame
+          addLobbyBox(0.16, 8.2, 5.4, mx, 7.6, mz, lobbyOnyxMat);
+          addLobbyBox(0.20, 0.26, 5.6, mx - sx * 0.03, 11.75, mz, shinyColumnBrassMat);
+          addLobbyBox(0.20, 0.26, 5.6, mx - sx * 0.03, 3.45, mz, shinyColumnBrassMat);
+          addLobbyBox(0.20, 8.4, 0.26, mx - sx * 0.03, 7.6, mz - 2.68, shinyColumnBrassMat);
+          addLobbyBox(0.20, 8.4, 0.26, mx - sx * 0.03, 7.6, mz + 2.68, shinyColumnBrassMat);
+          // Stepped Art Deco crown crest above each mural
+          addLobbyBox(0.18, 0.55, 3.2, mx - sx * 0.02, 12.15, mz, shinyColumnBrassMat);
+          addLobbyBox(0.18, 0.45, 1.6, mx - sx * 0.02, 12.62, mz, shinyColumnChromeMat);
+          // Gilded mural canvas plane cleanly proud of backing (zero Z-fighting)
+          const muralMesh = new THREE.Mesh(muralGeo, decoMuralMat);
+          muralMesh.position.set(mx - sx * 0.10, 7.6, mz);
+          muralMesh.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+          hotelInteriorGroup.add(muralMesh);
+        }
+      }
+
+      // 5. Grand Gilded Art Deco Sunburst Fan Arch Above South Entrance Doorway (z = +wallFace)
+      const southArtZ = wallFace - 0.14;
+      addLobbyBox(7.2, 0.32, 0.22, 0, 5.65, southArtZ, shinyColumnBrassMat);
+      addLobbyBox(6.8, 4.4, 0.12, 0, 8.0, southArtZ + 0.04, lobbyOnyxMat);
+      for (let ri = -4; ri <= 4; ri++) {
+        const ang = ri * 0.18;
+        const rayLen = 4.6 - Math.abs(ri) * 0.35;
+        addLobbyBox(
+          0.18,
+          rayLen,
+          0.18,
+          Math.sin(ang) * (rayLen * 0.5),
+          6.0 + Math.cos(ang) * (rayLen * 0.5),
+          southArtZ - 0.04,
+          ri % 2 === 0 ? shinyColumnBrassMat : shinyColumnChromeMat,
+          0,
+          0,
+          -ang
+        );
+      }
+      addLobbyCyl(1.1, 1.1, 0.22, 16, 0, 6.0, southArtZ - 0.06, shinyColumnBrassMat, Math.PI / 2, 0, 0);
+
+      // 6. Monumental Framed Oil Painting of Reginald Chatsworth on North Wall Behind the Elevator!
+      const portZ = -(wallFace - 0.14); // -16.30 m (cleanly proud of North wall at -16.44 m)
+      const portCtrY = 6.55; // Spans y = 3.05..10.05 m (visible over/behind open birdcage elevator & up close!)
+      const portW = 5.6;
+      const portH = 7.0;
+      // Heavy stepped mahogany, black-onyx & mirror-brass museum frame
+      addLobbyBox(portW + 0.72, portH + 0.72, 0.18, 0, portCtrY, portZ, lobbyOnyxMat);
+      addLobbyBox(portW + 0.92, 0.34, 0.28, 0, portCtrY + portH * 0.5 + 0.24, portZ + 0.05, shinyColumnBrassMat);
+      addLobbyBox(portW + 0.92, 0.34, 0.28, 0, portCtrY - portH * 0.5 - 0.24, portZ + 0.05, shinyColumnBrassMat);
+      addLobbyBox(0.34, portH + 0.82, 0.28, -(portW * 0.5 + 0.24), portCtrY, portZ + 0.05, shinyColumnBrassMat);
+      addLobbyBox(0.34, portH + 0.82, 0.28, portW * 0.5 + 0.24, portCtrY, portZ + 0.05, shinyColumnBrassMat);
+      // Radiating Art Deco gilded sunburst crest crowning the portrait frame
+      for (let ri = -3; ri <= 3; ri++) {
+        const ang = ri * 0.22;
+        const rLen = 1.65 - Math.abs(ri) * 0.18;
+        addLobbyBox(
+          0.16,
+          rLen,
+          0.18,
+          Math.sin(ang) * (rLen * 0.5),
+          portCtrY + portH * 0.5 + 0.42 + Math.cos(ang) * (rLen * 0.48),
+          portZ + 0.06,
+          ri % 2 === 0 ? shinyColumnBrassMat : shinyColumnChromeMat,
+          0,
+          0,
+          -ang
+        );
+      }
+      // Oil painting canvas of Reginald Chatsworth (facing South +Z, cleanly proud of onyx backing)
+      const portraitMesh = new THREE.Mesh(new THREE.PlaneGeometry(portW, portH), reginaldPortraitMat);
+      portraitMesh.position.set(0, portCtrY, portZ + 0.12);
+      hotelInteriorGroup.add(portraitMesh);
+
+      // Commemorative black-onyx pedestal & engraved brass nameplate plaque directly beneath portrait
+      addLobbyBox(3.6, 2.35, 0.36, 0, F0 + 1.175, -(wallFace - 0.18), lobbyOnyxMat);
+      addLobbyBox(3.8, 0.12, 0.44, 0, F0 + 2.38, -(wallFace - 0.18), shinyColumnBrassMat);
+      const plaqueMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.70), reginaldPlaqueMat);
+      plaqueMesh.position.set(0, F0 + 1.55, -(wallFace - 0.39));
+      hotelInteriorGroup.add(plaqueMesh);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, -(wallFace - 0.18), 1.9, 0.24, F0 + 2.5, F0));
+
+      // Twin angled brass museum picture-lights above Reginald Chatsworth's portrait
+      for (const lx of [-1.6, 1.6]) {
+        addLobbyBox(0.08, 0.08, 0.72, lx, portCtrY + portH * 0.5 + 0.52, portZ + 0.42, shinyColumnBrassMat);
+        addLobbyBox(0.95, 0.14, 0.22, lx, portCtrY + portH * 0.5 + 0.48, portZ + 0.78, shinyColumnBrassMat, 0.35, 0, 0);
+        addLobbyBox(0.84, 0.08, 0.14, lx, portCtrY + portH * 0.5 + 0.42, portZ + 0.75, mats.chandelierCrystal, 0.35, 0, 0);
+      }
+      // Twin tall Art Deco chrome & brass standing floor torchères flanking the portrait
+      for (const tx of [-4.0, 4.0]) {
+        const tz = -(wallFace - 1.15);
+        addLobbyCyl(0.32, 0.42, 0.45, 8, tx, F0 + 0.225, tz, lobbyOnyxMat);
+        addLobbyCyl(0.08, 0.11, 2.55, 10, tx, F0 + 1.72, tz, shinyColumnChromeMat);
+        addLobbyCyl(0.16, 0.16, 0.14, 10, tx, F0 + 2.95, tz, shinyColumnBrassMat);
+        addLobbyCyl(0.36, 0.16, 0.52, 10, tx, F0 + 3.28, tz, mats.chandelierCrystal);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, tx, tz, 0.42, 0.42, F0 + 3.6, F0));
+      }
+
+      // 7. Deep Stepped Art Deco Coffered 4-Story Ceiling (y = 18.08..18.54 m) + 4 Grand Multi-Tier Chandeliers
+      for (const bxC of [-8.6, 8.6]) {
+        addLobbyBox(1.15, 0.46, wallFace * 2 - 0.2, bxC, lobbyCeilUnderY - 0.23, 0, lobbyOnyxMat);
+        addLobbyBox(1.26, 0.10, wallFace * 2 - 0.2, bxC, lobbyCeilUnderY - 0.48, 0, shinyColumnBrassMat);
+      }
+      for (const bzC of [-12.4, -8.6, 8.6, 12.4]) {
+        addLobbyBox(wallFace * 2 - 0.2, 0.46, 1.15, 0, lobbyCeilUnderY - 0.23, bzC, lobbyOnyxMat);
+        addLobbyBox(wallFace * 2 - 0.2, 0.10, 1.26, 0, lobbyCeilUnderY - 0.48, bzC, shinyColumnBrassMat);
+      }
+
+      const grandChandelierCoords: Array<[number, number]> = [
+        [0, 10.2],
+        [0, -11.4],
+        [-12.4, -1.4],
+        [12.4, -1.4],
+      ];
+      for (let chi = 0; chi < grandChandelierCoords.length; chi++) {
+        const [chx, chz] = grandChandelierCoords[chi];
+        const chBotY = 14.0;
+        const rodH = lobbyCeilUnderY - chBotY;
+        // Ceiling medallion rosette + brass suspension rod
+        addLobbyCyl(1.45, 1.45, 0.14, 16, chx, lobbyCeilUnderY - 0.07, chz, shinyColumnBrassMat);
+        addLobbyCyl(0.08, 0.08, rodH, 8, chx, chBotY + rodH * 0.5, chz, shinyColumnBrassMat);
+        // 3 Stepped Art Deco glowing crystal & gilded brass chandelier tiers
+        const tiers: Array<[number, number, number]> = [
+          [1.65, 0.55, chBotY + 1.45],
+          [1.18, 0.52, chBotY + 0.86],
+          [0.68, 0.46, chBotY + 0.34],
+        ];
+        for (let ti = 0; ti < tiers.length; ti++) {
+          const [tr, th, ty] = tiers[ti];
+          addLobbyCyl(tr, tr * 0.88, th, 14, chx, ty, chz, mats.chandelierCrystal);
+          addLobbyCyl(tr + 0.08, tr + 0.08, 0.09, 14, chx, ty + th * 0.5, chz, shinyColumnBrassMat);
+          addLobbyCyl(tr * 0.92, tr * 0.92, 0.08, 14, chx, ty - th * 0.5, chz, shinyColumnBrassMat);
+        }
+        // Brass Art Deco finial spike at chandelier bottom
+        addLobbyCyl(0.24, 0.02, 0.48, 8, chx, chBotY - 0.14, chz, shinyColumnBrassMat);
+      }
+
+      const bakedLobbyDeco = bakeGroupToParts(lobbyDecoTmp, (g) => g);
+      for (let i = 0; i < lobbyDecoGeos.length; i++) lobbyDecoGeos[i].dispose();
+      for (let i = 0; i < bakedLobbyDeco.length; i++) {
+        const m = new THREE.Mesh(bakedLobbyDeco[i].geo, bakedLobbyDeco[i].mat);
+        m.receiveShadow = true;
+        hotelInteriorGroup.add(m);
+      }
+    }
+
+    // Rich Per-Floor Office Interiors (k = firstOfficeFloorIdx..enclosedFloors - 1):
     // Varied layouts per floor (glazed private offices, dense bullpen/typing-pool desks, typewriters,
     // Art Deco coffee stations, filing cabinet banks with open drawers, desk inbox stacks & scattered papers).
     // Each floor is isolated in its own THREE.Group inside floorDetailGroups so cityGenerator only renders
@@ -2897,7 +3797,7 @@ export function createChatsworthComplexGenerator(
     const floorDetailGroups: Array<{ floorIdx: number; floorY: number; group: THREE.Group }> = [];
     const mDummy = new THREE.Object3D();
 
-    for (let k = 1; k < enclosedFloors; k++) {
+    for (let k = firstOfficeFloorIdx; k < enclosedFloors; k++) {
       const fy = floorYs[k];
       const half = getIntHalfForFloor(k);
       const isBridgeFloor =
@@ -3390,7 +4290,8 @@ export function createChatsworthComplexGenerator(
       floorYs,
       enclosedTopY,
       getIntHalfForFloor,
-      pipeRng
+      pipeRng,
+      firstOfficeFloorIdx
     );
     const bakedPipes = bakeGroupToParts(pipeGroupTmp, (g) => g);
     for (let i = 0; i < pipeTmpGeos.length; i++) pipeTmpGeos[i].dispose();
@@ -3414,6 +4315,10 @@ export function createChatsworthComplexGenerator(
     const pendantBulbGeo = new THREE.SphereGeometry(0.18, 8, 6);
 
     for (let k = 0; k < enclosedFloors; k++) {
+      // On the main Chatsworth Spire, Floors 2–4 (k = 1..3) are open 4-story Grand Lobby atrium galleries
+      // illuminated by the 4 monumental multi-tier chandeliers below instead of low elevator pendants.
+      if (isCenter && k >= 1 && k < firstOfficeFloorIdx) continue;
+
       const nextY = k + 1 < floorYs.length ? floorYs[k + 1] : enclosedTopY;
       const lampY = nextY - 0.56;
       const lampZ = 0.6; // Directly in front of elevator door & lobby aisle
@@ -3473,6 +4378,84 @@ export function createChatsworthComplexGenerator(
         }
       }
       interiorLights.push(cone);
+    }
+
+    // 4-Story Grand Art Deco Lobby Chandelier Lights & Reginald Chatsworth Portrait Museum Picture-Light
+    if (isCenter) {
+      const grandLobbyLightCoords: Array<[number, number]> = [
+        [0, 10.2],
+        [0, -11.4],
+        [-12.4, -1.4],
+        [12.4, -1.4],
+      ];
+      for (let chi = 0; chi < grandLobbyLightCoords.length; chi++) {
+        const [chx, chz] = grandLobbyLightCoords[chi];
+        const lightY = 13.7;
+        pushLightAnchor(
+          lightAnchors,
+          cx,
+          cz,
+          0,
+          chx,
+          lightY,
+          chz,
+          0xffcf82,
+          2.05,
+          30,
+          1.45,
+          0.9 + chi * 0.55,
+          false,
+          CHATSWORTH_COMPLEX_HOTEL_KEY,
+          true
+        );
+
+        const grandCone: ConeLightData = {
+          id: `chatsworth_${key}_grand_chandelier_${chi}`,
+          origin: new THREE.Vector3(cx + chx, lightY, cz + chz),
+          direction: new THREE.Vector3(0, -1, 0),
+          cosInner: Math.cos(Math.PI * 0.35),
+          cosOuter: Math.cos(Math.PI * 0.49),
+          sinOuter: Math.sin(Math.PI * 0.49),
+          range: 24.0,
+          color: 0xffcf82,
+          intensity: 0.36,
+          isUnderground: false,
+          includeDynamicDoors: true,
+        };
+        if (interiorOccluders.length > 0) {
+          const bakedGeo = buildStaticPerspectiveShadowVolumeGeometry(
+            interiorOccluders,
+            grandCone,
+            25.0,
+            -1,
+            -1,
+            0.03
+          );
+          if (bakedGeo) {
+            grandCone.staticShadowGeometry = bakedGeo;
+          }
+        }
+        interiorLights.push(grandCone);
+      }
+
+      // Dedicated dim warm museum picture-light softly illuminating Reginald Chatsworth's oil portrait
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        0,
+        10.35,
+        -14.95,
+        0xffdca0,
+        1.35,
+        14,
+        1.5,
+        2.4,
+        false,
+        CHATSWORTH_COMPLEX_HOTEL_KEY,
+        true
+      );
     }
 
     // Moving dim warm elevator cab spotlight (casts real folding lattice shadows as cab moves!)
