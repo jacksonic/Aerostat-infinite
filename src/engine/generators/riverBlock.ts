@@ -969,18 +969,168 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       }
     }
 
-    // 2. Massive Rusticated Stone Abutments at Both Ends + Mid-River Cutwater Piers
+    // 2. Massive Rusticated Stone Abutments, Decorative Landing Skirting, Skewback Piers & Mid-River Cutwater Piers
     const waterY = evalRiverWaterSurfaceYAt(
       isEW ? (span.spanMin + span.spanMax) * 0.5 : span.centerPerp,
       isEW ? span.centerPerp : (span.spanMin + span.spanMax) * 0.5
     );
     const pierBotY = waterY - 4.2;
 
+    // Precompute overhead superstructure span bounds (used both for skewback piers & overhead arch/truss!)
+    const pickLongestSeg = (segs: ReadonlyArray<[number, number]>): [number, number] | null => {
+      let best: [number, number] | null = null;
+      for (let i = 0; i < segs.length; i++) {
+        if (!best || segs[i][1] - segs[i][0] > best[1] - best[0]) best = segs[i];
+      }
+      return best;
+    };
+    const longMinus = pickLongestSeg(guardSegsBySide[-1]);
+    const longPlus = pickLongestSeg(guardSegsBySide[1]);
+    const superMinS =
+      longMinus && longPlus
+        ? Math.max(4.0, longMinus[0], longPlus[0])
+        : Math.max(4.0, span.guardMin - span.spanMin);
+    const superMaxS =
+      longMinus && longPlus
+        ? Math.min(spanLen - 4.0, longMinus[1], longPlus[1])
+        : Math.min(spanLen - 4.0, span.guardMax - span.spanMin);
+
+    const archStartS = Math.max(4.0, span.guardMin - span.spanMin);
+    const archEndS = Math.min(spanLen - 4.0, span.guardMax - span.spanMin);
+
+    // Helper: check if an outward ornamental projection on `side` would overlap an open cross-street junction/ramp
+    const isInJunctionProjectionZone = (side: -1 | 1, sLocal: number, pad = 0.65): boolean => {
+      const alongW = span.spanMin + sLocal;
+      for (let ji = 0; ji < span.junctions.length; ji++) {
+        const j = span.junctions[ji];
+        if (j.side !== side) continue;
+        if (Math.abs(alongW - j.alongCenter) <= j.totalHalfW + pad) return true;
+      }
+      return false;
+    };
+
+    // End abutments anchoring spanMin & spanMax deep below riverbed
     for (const endIdx of [0, 1] as const) {
       const sEnd = endIdx === 0 ? 1.8 : spanLen - 1.8;
       const yEnd = endIdx === 0 ? baseYMin : baseYMax;
       const hAbut = Math.max(2.0, yEnd - 0.15 - pierBotY);
-      addBox(sEnd, pierBotY + hAbut * 0.5, 0, 4.4, hAbut, span.totalHalfW * 2.0 + 0.6, mats.sootConcrete, 0, true, 10);
+      addBox(sEnd, pierBotY + hAbut * 0.5, 0, 4.4, hAbut, span.totalHalfW * 2.0 + 0.4, mats.sootConcrete, 0, true, 10);
+    }
+
+    // 2a. Decorative Masonry Landing Skirting & Monumental Arch-Springing Skewback Piers (Midtown & Country):
+    // Encloses the entire space under landing approaches and buries all under-deck arch toes & tied-arch
+    // springing shoes cleanly inside solid rusticated masonry with pilasters, molded cornices & blind-arch relief.
+    if (!span.isCanal) {
+      const springStartS =
+        span.style === 'tied_arch' || span.style === 'country_truss' ? superMinS : archStartS;
+      const springEndS =
+        span.style === 'tied_arch' || span.style === 'country_truss' ? superMaxS : archEndS;
+      const skirtRanges: Array<[number, number, number]> = [
+        [0.0, Math.min(spanLen * 0.44, springStartS + 1.6), springStartS],
+        [Math.max(spanLen * 0.56, springEndS - 1.6), spanLen, springEndS],
+      ];
+
+      for (let rIdx = 0; rIdx < skirtRanges.length; rIdx++) {
+        const [r0, r1, springS] = skirtRanges[rIdx];
+        const rLen = r1 - r0;
+        if (rLen < 3.5) continue;
+
+        // Solid recessed masonry core wall following the gradual ramp profile down to pierBotY
+        const skirtSteps = Math.max(2, Math.round(rLen / 6.5));
+        const skirtDs = rLen / skirtSteps;
+        const coreHalfW = span.totalHalfW - 0.06;
+
+        for (let k = 0; k < skirtSteps; k++) {
+          const sa = r0 + k * skirtDs;
+          const sb = sa + skirtDs;
+          const sm = (sa + sb) * 0.5;
+          const pa = evalBridgeProfileY(span, span.spanMin + sa, baseYMin, baseYMax);
+          const pb = evalBridgeProfileY(span, span.spanMin + sb, baseYMin, baseYMax);
+          const ym = (pa.y + pb.y) * 0.5;
+          const dy = pb.y - pa.y;
+          const pitch = Math.atan2(dy, skirtDs);
+          const segLen = Math.hypot(skirtDs, dy) + 0.08;
+          const topY = Math.min(pa.y, pb.y) - 0.34;
+          const coreH = Math.max(1.5, topY - pierBotY);
+
+          // Main recessed dark-masonry spandrel core wall beneath the bridge deck
+          addBox(sm, pierBotY + coreH * 0.5, 0, skirtDs + 0.14, coreH, coreHalfW * 2.0, mats.sootConcrete, 0, true, 10);
+
+          // Decorative fascia cornice molding, rusticated base plinth & blind-arch voussoir relief on each exposed side
+          for (const side of [-1, 1] as const) {
+            if (isInJunctionProjectionZone(side, sm, 0.8)) continue;
+            const facePerp = side * (span.totalHalfW + 0.08);
+            // Sloped limestone cornice belt directly below sidewalk edge
+            addBox(sm, ym - 0.44, facePerp, segLen, 0.28, 0.34, deckTrimMat, pitch, false, 6);
+            // Decorative recessed limestone spandrel blind-arch lintel + keystone accent between pilasters
+            if (!isCountry && skirtDs >= 4.2) {
+              addBox(sm, ym - 0.88, side * (span.totalHalfW + 0.02), skirtDs * 0.68, 0.32, 0.22, deckTrimMat, pitch, false, 6);
+              addBox(sm, ym - 0.78, side * (span.totalHalfW + 0.10), 0.54, 0.54, 0.26, mats.limestone, 0, false, 4);
+              // Subtle lower horizontal stone stringcourse band
+              const bandY = Math.max(pierBotY + 1.2, ym - 1.95);
+              addBox(sm, bandY, side * (span.totalHalfW + 0.06), skirtDs + 0.06, 0.24, 0.28, deckTrimMat, 0, false, 6);
+            }
+            // Rusticated granite water-table base plinth along the lower bank/waterline
+            const plinthTop = Math.min(topY - 0.4, waterY + 1.45);
+            const plinthH = plinthTop - pierBotY;
+            if (plinthH > 0.6) {
+              addBox(sm, pierBotY + plinthH * 0.5, side * (span.totalHalfW + 0.14), skirtDs + 0.1, plinthH, 0.44, mats.sootConcrete, 0, false, 8);
+            }
+          }
+        }
+
+        // Rhythmic projecting vertical limestone pilasters along the landing skirt (every ~6.5m)
+        for (let k = 0; k <= skirtSteps; k++) {
+          const sp = r0 + k * skirtDs;
+          // Skip pilaster right on top of the monumental skewback pier (drawn separately below)
+          if (Math.abs(sp - springS) < 2.6) continue;
+          const deckP = evalBridgeProfileY(span, span.spanMin + sp, baseYMin, baseYMax).y;
+          const pilTop = deckP - 0.26;
+          const pilH = Math.max(1.5, pilTop - pierBotY);
+          for (const side of [-1, 1] as const) {
+            if (isInJunctionProjectionZone(side, sp, 0.8)) continue;
+            const pilPerp = side * (span.totalHalfW + 0.14);
+            addBox(sp, pierBotY + pilH * 0.5, pilPerp, 0.92, pilH, 0.42, deckTrimMat, 0, true, 6);
+            // Stepped Art Deco corbel capital right beneath the cornice
+            addBox(sp, pilTop - 0.18, side * (span.totalHalfW + 0.20), 1.18, 0.34, 0.52, mats.limestone, 0, false, 4);
+            if (!isCountry) {
+              addBox(sp, pilTop - 0.52, side * (span.totalHalfW + 0.22), 0.72, 0.14, 0.46, mats.agedBrass, 0, false, 4);
+            }
+          }
+        }
+
+        // Monumental Arch-Springing Skewback Pier enclosing raw arch endings & thrust shoes
+        const pierCenterS = rIdx === 0 ? springS - 0.7 : springS + 0.7;
+        const pierDeckY = evalBridgeProfileY(span, span.spanMin + pierCenterS, baseYMin, baseYMax).y;
+        const skewTopY = pierDeckY - 0.18;
+        const skewH = Math.max(2.2, skewTopY - pierBotY);
+        const skewW = 4.8;
+
+        // Solid full-width pier core burying all 3 under-deck arch toes cleanly inside masonry
+        addBox(pierCenterS, pierBotY + skewH * 0.5, 0, skewW, skewH, span.totalHalfW * 2.0 + 0.4, deckTrimMat, 0, true, 8);
+
+        for (const side of [-1, 1] as const) {
+          if (isInJunctionProjectionZone(side, pierCenterS, 1.4)) continue;
+          // Projecting stepped granite/limestone buttress pier + cornice cap + cutwater base
+          const butPerp = side * (span.totalHalfW + 0.52);
+          addBox(pierCenterS, pierBotY + skewH * 0.5, butPerp, skewW + 0.4, skewH, 1.15, deckTrimMat, 0, true, 6);
+          addBox(pierCenterS, skewTopY - 0.14, side * (span.totalHalfW + 0.62), skewW + 0.9, 0.42, 1.38, mats.limestone, 0, true, 6);
+          // Stepped rusticated waterline cutwater footing
+          const footH = Math.max(1.2, Math.min(skewTopY - 0.6, waterY + 1.85) - pierBotY);
+          addBox(pierCenterS, pierBotY + footH * 0.5, side * (span.totalHalfW + 0.78), skewW + 1.1, footH, 1.55, mats.sootConcrete, 0, true, 8);
+          if (!isCountry) {
+            // Decorative recessed Art Deco fluted vertical medallion on pier cheek
+            addBox(pierCenterS, skewTopY - 1.15, side * (span.totalHalfW + 1.12), 1.45, 1.35, 0.18, mats.sootConcrete, 0, false, 4);
+            addBox(pierCenterS, skewTopY - 0.58, side * (span.totalHalfW + 1.16), 1.85, 0.18, 0.22, mats.agedBrass, 0, false, 4);
+          }
+          // Heavy cast-steel skewback thrust housing anchoring tied_arch & country_truss end shoes (outside sidewalk!)
+          if (span.style === 'tied_arch' || span.style === 'country_truss') {
+            const shoeDeckY = evalBridgeProfileY(span, span.spanMin + springS, baseYMin, baseYMax).y;
+            addBox(springS, shoeDeckY + 0.42, side * (span.totalHalfW + 0.40), 2.1, 1.35, 0.80, bridgeSteelMat, 0, true, 4);
+            addBox(springS, shoeDeckY - 0.12, side * (span.totalHalfW + 0.44), 2.6, 0.42, 0.88, mats.limestone, 0, true, 4);
+          }
+        }
+      }
     }
 
     // Central cutwater stone pier(s) for long multi-arch bridges (canal, beaux_arts, country_stone)
@@ -1018,20 +1168,22 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       span.style === 'beaux_arts' ||
       span.style === 'country_stone'
     ) {
-      const archStartS = Math.max(4.0, span.guardMin - span.spanMin);
-      const archEndS = Math.min(spanLen - 4.0, span.guardMax - span.spanMin);
+      // Tuck arch toes 0.6m into skewback & mid-river piers so zero raw arch geometry endings ever show!
+      const tuck = span.isCanal ? 0.0 : 0.65;
+      const aMin = Math.max(2.5, archStartS - tuck);
+      const aMax = Math.min(spanLen - 2.5, archEndS + tuck);
       const archSpans: Array<[number, number]> =
         pierFracs.length === 0
-          ? [[archStartS, archEndS]]
+          ? [[aMin, aMax]]
           : pierFracs.length === 1
             ? [
-                [archStartS, spanLen * 0.5 - 2.3],
-                [spanLen * 0.5 + 2.3, archEndS],
+                [aMin, spanLen * 0.5 - 1.75],
+                [spanLen * 0.5 + 1.75, aMax],
               ]
             : [
-                [archStartS, spanLen * 0.333 - 2.3],
-                [spanLen * 0.333 + 2.3, spanLen * 0.667 - 2.3],
-                [spanLen * 0.667 + 2.3, archEndS],
+                [aMin, spanLen * 0.333 - 1.75],
+                [spanLen * 0.333 + 1.75, spanLen * 0.667 - 1.75],
+                [spanLen * 0.667 + 1.75, aMax],
               ];
       const archMat = span.style === 'art_deco_canal' ? bridgeSteelMat : deckTrimMat;
       const ribOffsets = [-span.totalHalfW + 0.45, 0, span.totalHalfW - 0.45];
@@ -1080,24 +1232,6 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     // Positioned strictly OUTSIDE the pedestrian sidewalks (totalHalfW + 0.24) and spanning strictly
     // over the guarded river chasm clear of ALL open cross-street gaps on both sides, with overhead
     // sway bracing >= 7.5m above deck to clear streetcars and overhead trolley contact/span wires cleanly!
-    const pickLongestSeg = (segs: ReadonlyArray<[number, number]>): [number, number] | null => {
-      let best: [number, number] | null = null;
-      for (let i = 0; i < segs.length; i++) {
-        if (!best || segs[i][1] - segs[i][0] > best[1] - best[0]) best = segs[i];
-      }
-      return best;
-    };
-    const longMinus = pickLongestSeg(guardSegsBySide[-1]);
-    const longPlus = pickLongestSeg(guardSegsBySide[1]);
-    const superMinS =
-      longMinus && longPlus
-        ? Math.max(4.0, longMinus[0], longPlus[0])
-        : Math.max(4.0, span.guardMin - span.spanMin);
-    const superMaxS =
-      longMinus && longPlus
-        ? Math.min(spanLen - 4.0, longMinus[1], longPlus[1])
-        : Math.min(spanLen - 4.0, span.guardMax - span.spanMin);
-
     if (span.style === 'tied_arch' && superMaxS - superMinS >= 22.0) {
       const a0 = superMinS;
       const a1 = superMaxS;
