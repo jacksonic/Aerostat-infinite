@@ -106,6 +106,17 @@ export interface HotelStairFlight {
   yHigh: number;
 }
 
+export interface HotelSpiralStair {
+  centerX: number;
+  centerZ: number;
+  innerR: number;
+  outerR: number;
+  startAngle: number;
+  totalAngle: number;
+  yLow: number;
+  yHigh: number;
+}
+
 export interface HotelElevatorZone {
   minX: number;
   maxX: number;
@@ -141,6 +152,7 @@ export interface HotelInteriorZone {
   maxZ?: number;
   floors: HotelFloorSlab[];
   stairs: HotelStairFlight[];
+  spiralStairs?: HotelSpiralStair[];
   elevator?: HotelElevatorZone;
   isVisible: boolean;
   leftDoorPivot?: THREE.Group;

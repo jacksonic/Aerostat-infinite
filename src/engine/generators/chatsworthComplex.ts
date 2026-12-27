@@ -6,6 +6,7 @@ import {
   HotelElevatorZone,
   HotelFloorSlab,
   HotelInteriorZone,
+  HotelSpiralStair,
   HotelStairFlight,
   LightAnchor,
   RainShelterBox,
@@ -33,6 +34,7 @@ import {
   bakeGroupToParts,
   getChatsworthRole,
   localBoxToWorldAABB,
+  localRotatedBoxToWorldOBB,
   pushLightAnchor,
   pushRectCornerSpouts,
 } from './shared';
@@ -2724,6 +2726,7 @@ export function createChatsworthComplexGenerator(
     // -----------------------------------------------------------------------
     const floors: HotelFloorSlab[] = [];
     const stairs: HotelStairFlight[] = [];
+    const spiralStairs: HotelSpiralStair[] = [];
     const bridgeZones: Array<{
       minX: number;
       maxX: number;
@@ -3041,72 +3044,103 @@ export function createChatsworthComplexGenerator(
 
     // Disjoint upper floor slabs (Floors 2..enclosedFloors) + Observation Platform walkable floor records
     for (let k = 1; k < numFloors; k++) {
+      // On the main Chatsworth Spire, Floors 2–4 (k = 1..3) are completely open 4-story Grand Lobby atrium;
+      // the sweeping Art Deco spiral staircase around the elevator shaft connects Ground Floor directly to Floor 5!
+      if (isCenter && k < firstOfficeFloorIdx) continue;
+
       const fy = floorYs[k];
       const half = getIntHalfForFloor(k);
       const isObsDeck = isCenter && k === CHATSWORTH_OBS_FLOOR_IDX;
-      const isGrandLobbyLanding = isCenter && k < firstOfficeFloorIdx;
+      const isSpiralTopFloor = isCenter && k === firstOfficeFloorIdx;
       const slabMat =
-        isGrandLobbyLanding ||
-        k === CHATSWORTH_SKYBRIDGE_FLOOR_IDX ||
-        k === CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX
+        k === CHATSWORTH_SKYBRIDGE_FLOOR_IDX || k === CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX
           ? mats.lobbyMarble
           : officeFloorMat;
 
-      if (isGrandLobbyLanding) {
-        // Inside the soaring 4-story Grand Lobby (Floors 2–4), keep ONLY compact cantilevered Art Deco
-        // stair-transfer landings hugging the central elevator/stair core so the entire surrounding hall
-        // rises uninterrupted 4 full stories (18.6 m) to Floor 5!
-        const nLandMinZ = -7.00;
-        const sLandMaxZ = 4.05;
-        const nLen = -5.05 - nLandMinZ; // 1.95 m
-        const nMidZ = (nLandMinZ - 5.05) * 0.5;
-        const sLen = sLandMaxZ - 2.25; // 1.80 m
-        const sMidZ = (2.25 + sLandMaxZ) * 0.5;
+      if (isSpiralTopFloor) {
+        // Floor 5 (y = 18.78 m) above the 4-story Grand Lobby:
+        // Disjoint 7-quad slab leaving open:
+        //   - Elevator shaft [-1.85, +1.85] × [-5.00, -1.80]
+        //   - Left Flight 4 bay [-4.45, -1.95] × [-5.05, +2.25] (climbs up to Floor 6)
+        //   - Spiral L-well: NE bay [0.0, +4.55] × [-7.95, -5.05] ∪ East bay [+1.85, +4.55] × [-5.05, +0.20]
+        //   - Top spiral arrival steps cleanly West across x = 0 (z ∈ [-7.88, -5.98]) onto solid Floor 5 NW landing!
+        const spWellMinZ = -7.95;
+        const spWellMaxX = 4.55;
+        const spWellMaxZ = 0.20;
 
-        floors.push({ minX: -4.45, maxX: 4.45, minZ: nLandMinZ, maxZ: -5.05, y: fy });
-        floors.push({ minX: -4.45, maxX: 4.45, minZ: 2.25, maxZ: sLandMaxZ, y: fy });
-        floors.push({ minX: -1.95, maxX: 1.95, minZ: -1.8, maxZ: 2.25, y: fy });
+        floors.push(
+          { minX: -half, maxX: half, minZ: -half, maxZ: spWellMinZ, y: fy },
+          { minX: -half, maxX: 0.0, minZ: spWellMinZ, maxZ: -5.05, y: fy },
+          { minX: -half, maxX: half, minZ: 2.25, maxZ: half, y: fy },
+          { minX: -half, maxX: -4.45, minZ: -5.05, maxZ: 2.25, y: fy },
+          { minX: spWellMaxX, maxX: half, minZ: spWellMinZ, maxZ: 2.25, y: fy },
+          { minX: -1.95, maxX: 1.85, minZ: -1.8, maxZ: 2.25, y: fy },
+          { minX: 1.85, maxX: spWellMaxX, minZ: spWellMaxZ, maxZ: 2.25, y: fy }
+        );
 
         const thick = 0.24;
         const smY = fy - thick * 0.5;
-        addIntBox(8.9, thick, nLen, 0, smY, nMidZ, slabMat);
-        addIntBox(8.9, thick, sLen, 0, smY, sMidZ, slabMat);
-        addIntBox(3.9, thick, 4.05, 0, smY, 0.225, slabMat);
-        // Gleaming Art Deco brass & onyx cantilevered fascia trim around landing edges
-        addIntBox(9.06, 0.14, 0.10, 0, fy - 0.10, nLandMinZ - 0.02, shinyColumnBrassMat);
-        addIntBox(9.06, 0.14, 0.10, 0, fy - 0.10, sLandMaxZ + 0.02, shinyColumnBrassMat);
-        addIntBox(0.10, 0.14, nLen + 0.08, -4.48, fy - 0.10, nMidZ, shinyColumnBrassMat);
-        addIntBox(0.10, 0.14, nLen + 0.08, 4.48, fy - 0.10, nMidZ, shinyColumnBrassMat);
-        addIntBox(0.10, 0.14, sLen + 0.08, -4.48, fy - 0.10, sMidZ, shinyColumnBrassMat);
-        addIntBox(0.10, 0.14, sLen + 0.08, 4.48, fy - 0.10, sMidZ, shinyColumnBrassMat);
+        addIntBox(half * 2, thick, half + spWellMinZ, 0, smY, (-half + spWellMinZ) * 0.5, slabMat);
+        addIntBox(half, thick, -5.05 - spWellMinZ, -half * 0.5, smY, (spWellMinZ - 5.05) * 0.5, slabMat);
+        addIntBox(half * 2, thick, half - 2.25, 0, smY, (2.25 + half) * 0.5, slabMat);
+        addIntBox(half - 4.45, thick, 7.3, -(half + 4.45) * 0.5, smY, -1.4, slabMat);
+        addIntBox(half - spWellMaxX, thick, 2.25 - spWellMinZ, (spWellMaxX + half) * 0.5, smY, (spWellMinZ + 2.25) * 0.5, slabMat);
+        addIntBox(3.8, thick, 4.05, -0.05, smY, 0.225, slabMat);
+        addIntBox(spWellMaxX - 1.85, thick, 2.25 - spWellMaxZ, (1.85 + spWellMaxX) * 0.5, smY, (spWellMaxZ + 2.25) * 0.5, slabMat);
 
-        // Safety balustrades & colliders enclosing the cantilevered North & South stair transfer landings
-        const railY = fy + 0.54;
-        const railTopY = fy + 1.06;
-        // North outer railing (z = -6.95)
-        addIntBox(8.96, 0.08, 0.08, 0, railTopY, nLandMinZ + 0.05, shinyColumnBrassMat);
-        for (const px of [-4.44, -2.2, 0, 2.2, 4.44]) {
-          addIntBox(0.05, 0.96, 0.05, px, railY, nLandMinZ + 0.05, darkIronMat);
+        // Gleaming Art Deco brass fascia trim framing the Floor 5 spiral atrium opening
+        const fasciaY = fy - 0.12;
+        addIntBox(spWellMaxX + 0.12, 0.20, 0.10, spWellMaxX * 0.5, fasciaY, spWellMinZ - 0.03, shinyColumnBrassMat);
+        addIntBox(0.10, 0.20, spWellMaxZ - spWellMinZ + 0.12, spWellMaxX + 0.03, fasciaY, (spWellMinZ + spWellMaxZ) * 0.5, shinyColumnBrassMat);
+        addIntBox(spWellMaxX - 1.85 + 0.12, 0.20, 0.10, (1.85 + spWellMaxX) * 0.5, fasciaY, spWellMaxZ + 0.03, shinyColumnBrassMat);
+        addIntBox(0.10, 0.20, spWellMaxZ + 1.80 + 0.08, 1.82, fasciaY, (-1.80 + spWellMaxZ) * 0.5, shinyColumnBrassMat);
+        addIntBox(0.10, 0.20, -5.05 - spWellMinZ, -0.03, fasciaY, (spWellMinZ - 5.05) * 0.5, shinyColumnBrassMat);
+
+        // Art Deco brass & dark-iron safety balustrades + colliders enclosing all 5 closed sides of Spiral L-well
+        // (West throat x = 0, z ∈ [-7.95, -5.98] remains wide open for smooth top spiral arrival!)
+        const spRailY = fy + 0.54;
+        const spRailTopY = fy + 1.06;
+        // 1) North well rail (z = -7.95, x ∈ [0, 4.55])
+        addIntBox(spWellMaxX + 0.08, 0.08, 0.08, spWellMaxX * 0.5, spRailTopY, spWellMinZ, shinyColumnBrassMat);
+        for (const px of [0.02, 1.52, 3.04, spWellMaxX]) {
+          addIntBox(0.05, 0.96, 0.05, px, spRailY, spWellMinZ, darkIronMat);
         }
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, nLandMinZ + 0.05, 4.48, 0.06, fy + 1.25, fy));
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, spWellMaxX * 0.5, spWellMinZ, spWellMaxX * 0.5 + 0.04, 0.06, fy + 1.25, fy));
 
-        // South outer railing (z = +4.00)
-        addIntBox(8.96, 0.08, 0.08, 0, railTopY, sLandMaxZ - 0.05, shinyColumnBrassMat);
-        for (const px of [-4.44, -2.2, 0, 2.2, 4.44]) {
-          addIntBox(0.05, 0.96, 0.05, px, railY, sLandMaxZ - 0.05, darkIronMat);
+        // 2) East well rail (x = +4.55, z ∈ [-7.95, +0.20])
+        const eastRailLen = spWellMaxZ - spWellMinZ;
+        const eastRailMidZ = (spWellMinZ + spWellMaxZ) * 0.5;
+        addIntBox(0.08, 0.08, eastRailLen + 0.08, spWellMaxX, spRailTopY, eastRailMidZ, shinyColumnBrassMat);
+        for (let pi = 0; pi <= 5; pi++) {
+          const pz = THREE.MathUtils.lerp(spWellMinZ, spWellMaxZ, pi / 5);
+          addIntBox(0.05, 0.96, 0.05, spWellMaxX, spRailY, pz, darkIronMat);
         }
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, sLandMaxZ - 0.05, 4.48, 0.06, fy + 1.25, fy));
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, spWellMaxX, eastRailMidZ, 0.06, eastRailLen * 0.5 + 0.04, fy + 1.25, fy));
 
-        // West & East landing side rails flush with stairwell outer rails (x = ±4.46)
-        for (const rx of [-4.46, 4.46]) {
-          addIntBox(0.08, 0.08, nLen, rx, railTopY, nMidZ, shinyColumnBrassMat);
-          addIntBox(0.05, 0.96, 0.05, rx, railY, nMidZ, darkIronMat);
-          colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, nMidZ, 0.05, nLen * 0.5, fy + 1.25, fy));
-
-          addIntBox(0.08, 0.08, sLen, rx, railTopY, sMidZ, shinyColumnBrassMat);
-          addIntBox(0.05, 0.96, 0.05, rx, railY, sMidZ, darkIronMat);
-          colliders.push(localBoxToWorldAABB(cx, cz, 0, rx, sMidZ, 0.05, sLen * 0.5, fy + 1.25, fy));
+        // 3) South well rail (z = +0.20, x ∈ [+1.85, +4.55])
+        const southRailLen = spWellMaxX - 1.85;
+        const southRailMidX = (1.85 + spWellMaxX) * 0.5;
+        addIntBox(southRailLen + 0.08, 0.08, 0.08, southRailMidX, spRailTopY, spWellMaxZ, shinyColumnBrassMat);
+        for (const px of [1.85, 3.20, spWellMaxX]) {
+          addIntBox(0.05, 0.96, 0.05, px, spRailY, spWellMaxZ, darkIronMat);
         }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, southRailMidX, spWellMaxZ, southRailLen * 0.5 + 0.04, 0.06, fy + 1.25, fy));
+
+        // 4) Inner-SW well rail along elevator front threshold (x = +1.85, z ∈ [-1.80, +0.20])
+        const swRailLen = spWellMaxZ - CORE_ELEV_FRONT_Z;
+        const swRailMidZ = (CORE_ELEV_FRONT_Z + spWellMaxZ) * 0.5;
+        addIntBox(0.08, 0.08, swRailLen + 0.08, 1.85, spRailTopY, swRailMidZ, shinyColumnBrassMat);
+        addIntBox(0.05, 0.96, 0.05, 1.85, spRailY, CORE_ELEV_FRONT_Z + 0.04, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, 1.85, spRailY, swRailMidZ, darkIronMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, 1.85, swRailMidZ, 0.06, swRailLen * 0.5 + 0.04, fy + 1.25, fy));
+
+        // 5) Short NW inner return rail sealing gap between spiral inner curve (z = -5.98) and elevator back (z = -5.05)
+        const nwStubLen = -5.05 - -5.98;
+        const nwStubMidZ = (-5.98 + -5.05) * 0.5;
+        addIntBox(0.08, 0.08, nwStubLen + 0.06, 0.0, spRailTopY, nwStubMidZ, shinyColumnBrassMat);
+        addIntBox(0.05, 0.96, 0.05, 0.0, spRailY, -5.98, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, 0.0, spRailY, -5.05, darkIronMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, 0.0, nwStubMidZ, 0.06, nwStubLen * 0.5 + 0.04, fy + 1.25, fy));
       } else {
         // Register walkable floor slabs (4 perimeter quads around core + elevator front threshold)
         floors.push({ minX: -half, maxX: half, minZ: -half, maxZ: -5.05, y: fy });
@@ -3154,16 +3188,18 @@ export function createChatsworthComplexGenerator(
       const innerLen = CORE_STAIR_MAX_Z - CORE_ELEV_FRONT_Z; // 4.05 m
       const innerMidZ = (CORE_ELEV_FRONT_Z + CORE_STAIR_MAX_Z) * 0.5; // +0.225 m
 
-      // Outer stairwell visual balustrades (skip capped unused bay on top floor)
+      // Outer stairwell visual balustrades (skip capped unused bay on top floor & skip Right bay on Floor 5 spiral top)
       for (const rx of [-4.46, 4.46]) {
+        if (isSpiralTopFloor && rx > 0) continue;
         if (isTopFloor && (rx < 0) === topUnusedIsLeft) continue;
         addIntBox(0.08, 0.08, wellLen, rx, railTopY, wellMidZ, mats.agedBrass);
         addIntBox(0.05, 0.96, 0.05, rx, railY, CORE_STAIR_MIN_Z, darkIronMat);
         addIntBox(0.05, 0.96, 0.05, rx, railY, wellMidZ, darkIronMat);
         addIntBox(0.05, 0.96, 0.05, rx, railY, CORE_STAIR_MAX_Z, darkIronMat);
       }
-      // Inner stairwell visual balustrades along elevator front lobby (skip capped unused bay on top floor)
+      // Inner stairwell visual balustrades along elevator front lobby
       for (const rx of [-1.91, 1.91]) {
+        if (isSpiralTopFloor && rx > 0) continue;
         if (isTopFloor && (rx < 0) === topUnusedIsLeft) continue;
         addIntBox(0.08, 0.08, innerLen, rx, railTopY, innerMidZ, mats.agedBrass);
         addIntBox(0.05, 0.96, 0.05, rx, railY, CORE_ELEV_FRONT_Z + 0.06, darkIronMat);
@@ -3172,9 +3208,11 @@ export function createChatsworthComplexGenerator(
       }
       // Guardrails across the closed non-entry ends of left & right stairwell openings (strictly outside opening Z)
       const closedEndZ = k % 2 === 1 ? CORE_STAIR_MAX_Z + 0.06 : CORE_STAIR_MIN_Z - 0.06;
-      const guardBays: number[] = isTopFloor
-        ? [(k - 1) % 2 === 0 ? -3.2 : 3.2]
-        : [-3.2, 3.2];
+      const guardBays: number[] = isSpiralTopFloor
+        ? [-3.2]
+        : isTopFloor
+          ? [(k - 1) % 2 === 0 ? -3.2 : 3.2]
+          : [-3.2, 3.2];
       for (let gi = 0; gi < guardBays.length; gi++) {
         const bxPos = guardBays[gi];
         addIntBox(2.36, 0.08, 0.08, bxPos, railTopY, closedEndZ, mats.agedBrass);
@@ -3184,46 +3222,351 @@ export function createChatsworthComplexGenerator(
       }
     }
 
-    // Ground-floor visual side balustrades & North under-stair guardrail for Flight 0 (Left bay)
+    // Ground-floor straight-stair balustrades (Annexes only) + continuous vertical stairwell containment colliders
     {
       const wellLen = CORE_STAIR_MAX_Z - CORE_STAIR_MIN_Z;
       const wellMidZ = (CORE_STAIR_MIN_Z + CORE_STAIR_MAX_Z) * 0.5;
       const innerLen = CORE_STAIR_MAX_Z - CORE_ELEV_FRONT_Z;
       const innerMidZ = (CORE_ELEV_FRONT_Z + CORE_STAIR_MAX_Z) * 0.5;
-      const railY0 = F0 + 0.54;
-      const railTopY0 = F0 + 1.06;
-      addIntBox(0.08, 0.08, wellLen, -4.46, railTopY0, wellMidZ, mats.agedBrass);
-      addIntBox(0.05, 0.96, 0.05, -4.46, railY0, CORE_STAIR_MIN_Z, darkIronMat);
-      addIntBox(0.05, 0.96, 0.05, -4.46, railY0, wellMidZ, darkIronMat);
-      addIntBox(0.05, 0.96, 0.05, -4.46, railY0, CORE_STAIR_MAX_Z, darkIronMat);
-      addIntBox(0.08, 0.08, innerLen, -1.91, railTopY0, innerMidZ, mats.agedBrass);
-      addIntBox(0.05, 0.96, 0.05, -1.91, railY0, CORE_ELEV_FRONT_Z + 0.06, darkIronMat);
-      addIntBox(0.05, 0.96, 0.05, -1.91, railY0, innerMidZ, darkIronMat);
-      addIntBox(0.05, 0.96, 0.05, -1.91, railY0, CORE_STAIR_MAX_Z, darkIronMat);
-      // Guardrail closing North underside of Flight 0 at Ground Floor
-      const northCloseZ = CORE_STAIR_MIN_Z - 0.06;
-      addIntBox(2.36, 0.08, 0.08, -3.2, railTopY0, northCloseZ, mats.agedBrass);
-      addIntBox(0.05, 0.96, 0.05, -3.9, railY0, northCloseZ, darkIronMat);
-      addIntBox(0.05, 0.96, 0.05, -2.5, railY0, northCloseZ, darkIronMat);
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, -3.2, northCloseZ, 1.18, 0.06, F0 + 1.25, F0));
 
-      // Continuous vertical stairwell containment colliders:
+      if (!isCenter) {
+        const railY0 = F0 + 0.54;
+        const railTopY0 = F0 + 1.06;
+        addIntBox(0.08, 0.08, wellLen, -4.46, railTopY0, wellMidZ, mats.agedBrass);
+        addIntBox(0.05, 0.96, 0.05, -4.46, railY0, CORE_STAIR_MIN_Z, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, -4.46, railY0, wellMidZ, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, -4.46, railY0, CORE_STAIR_MAX_Z, darkIronMat);
+        addIntBox(0.08, 0.08, innerLen, -1.91, railTopY0, innerMidZ, mats.agedBrass);
+        addIntBox(0.05, 0.96, 0.05, -1.91, railY0, CORE_ELEV_FRONT_Z + 0.06, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, -1.91, railY0, innerMidZ, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, -1.91, railY0, CORE_STAIR_MAX_Z, darkIronMat);
+        // Guardrail closing North underside of Flight 0 at Ground Floor
+        const northCloseZ = CORE_STAIR_MIN_Z - 0.06;
+        addIntBox(2.36, 0.08, 0.08, -3.2, railTopY0, northCloseZ, mats.agedBrass);
+        addIntBox(0.05, 0.96, 0.05, -3.9, railY0, northCloseZ, darkIronMat);
+        addIntBox(0.05, 0.96, 0.05, -2.5, railY0, northCloseZ, darkIronMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, -3.2, northCloseZ, 1.18, 0.06, F0 + 1.25, F0));
+      }
+
+      // Continuous vertical stairwell containment colliders for upper straight flights:
       // - Outer rails at x = ±4.46 (inner face ±4.41) eliminate mid-flight snap-in gaps between floors
       // - Inner rails at x = ±1.80 (outer face ±1.85) sit flush with elevator shaft sides (±1.85) so zero corner lip at z = -1.75
+      // - On Center Spire, start at Floor 5 (Left bay) & Floor 6 (Right bay) above the 4-story spiral Grand Lobby!
+      const leftBotY = isCenter ? floorYs[firstOfficeFloorIdx] : F0;
+      const rightBotY = isCenter ? floorYs[firstOfficeFloorIdx + 1] : floorYs[1];
       const topFloorY = floorYs[numFloors - 1];
       const topBayUnusedIsLeft = (numFloors - 2) % 2 === 1;
       const leftTopY = topBayUnusedIsLeft ? topFloorY - 0.10 : topFloorY + 1.25;
       const rightTopY = topBayUnusedIsLeft ? topFloorY + 1.25 : topFloorY - 0.10;
       colliders.push(
-        localBoxToWorldAABB(cx, cz, 0, -4.46, wellMidZ, 0.05, wellLen * 0.5, leftTopY, F0),
-        localBoxToWorldAABB(cx, cz, 0, 4.46, wellMidZ, 0.05, wellLen * 0.5, rightTopY, floorYs[1]),
-        localBoxToWorldAABB(cx, cz, 0, -1.80, innerMidZ, 0.05, innerLen * 0.5, leftTopY, F0),
-        localBoxToWorldAABB(cx, cz, 0, 1.80, innerMidZ, 0.05, innerLen * 0.5, rightTopY, floorYs[1])
+        localBoxToWorldAABB(cx, cz, 0, -4.46, wellMidZ, 0.05, wellLen * 0.5, leftTopY, leftBotY),
+        localBoxToWorldAABB(cx, cz, 0, 4.46, wellMidZ, 0.05, wellLen * 0.5, rightTopY, rightBotY),
+        localBoxToWorldAABB(cx, cz, 0, -1.80, innerMidZ, 0.05, innerLen * 0.5, leftTopY, leftBotY),
+        localBoxToWorldAABB(cx, cz, 0, 1.80, innerMidZ, 0.05, innerLen * 0.5, rightTopY, rightBotY)
       );
     }
 
-    // Alternating Open Art Deco Staircases connecting every floor (0 -> numFloors - 1)
-    for (let k = 0; k < numFloors - 1; k++) {
+    // Monumental 4-Story Art Deco Helical Spiral Staircase wrapping around the open birdcage elevator shaft (Center Spire)
+    if (isCenter) {
+      const spiralCenterX = 0;
+      const spiralCenterZ = CORE_ELEV_CENTER_Z; // -3.40 m
+      const spiralInnerR = 2.58; // cleanly clears all 4 elevator shaft corner columns (r = 2.53 m)
+      const spiralOuterR = 4.48; // 1.90 m wide grand marble staircase
+      const spiralStartAngle = Math.PI / 4; // +45° SE off South Foyer (clear of South elevator doorway!)
+      const spiralTurns = 2.375; // 855° CCW sweep -> arrives due North (-90°, x = 0, z ∈ [-7.88, -5.98]) on Floor 5!
+      const spiralTotalAngle = -spiralTurns * Math.PI * 2;
+      const spiralDir = -1;
+
+      spiralStairs.push({
+        centerX: spiralCenterX,
+        centerZ: spiralCenterZ,
+        innerR: spiralInnerR,
+        outerR: spiralOuterR,
+        startAngle: spiralStartAngle,
+        totalAngle: spiralTotalAngle,
+        yLow: F0,
+        yHigh: grandLobbyCeilY,
+      });
+
+      const spiralTmp = new THREE.Group();
+      const spiralTmpGeos: THREE.BufferGeometry[] = [];
+      const addSpiralBox = (
+        bw: number,
+        bh: number,
+        bd: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        ry = 0
+      ) => {
+        const g = new THREE.BoxGeometry(bw, bh, bd);
+        spiralTmpGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(px, py, pz);
+        m.rotation.y = ry;
+        spiralTmp.add(m);
+      };
+      const addSpiralSlopedSeg = (
+        w: number,
+        h: number,
+        p0x: number,
+        p0y: number,
+        p0z: number,
+        p1x: number,
+        p1y: number,
+        p1z: number,
+        mat: THREE.Material,
+        pad = 0.04
+      ) => {
+        const len = Math.hypot(p1x - p0x, p1y - p0y, p1z - p0z);
+        const g = new THREE.BoxGeometry(w, h, len + pad);
+        spiralTmpGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set((p0x + p1x) * 0.5, (p0y + p1y) * 0.5, (p0z + p1z) * 0.5);
+        m.lookAt(p1x, p1y, p1z);
+        spiralTmp.add(m);
+      };
+
+      const treadCount = 95; // 40 steps per full turn (9° per tread, 0.194 m riser)
+      const absTotalAng = Math.abs(spiralTotalAngle);
+      const stepAng = absTotalAng / treadCount;
+      const treadLen = spiralOuterR - spiralInnerR; // 1.90 m
+      const treadMidR = (spiralInnerR + spiralOuterR) * 0.5; // 3.53 m
+      const treadThick = 0.16;
+      const outerRailR = spiralOuterR - 0.06;
+      const innerRailR = spiralInnerR + 0.06;
+      const spandrelCutSteps = 11; // Lower ~99° grounded with Art Deco onyx/brass spandrel (clears head above 2.15 m!)
+
+      for (let i = 0; i < treadCount; i++) {
+        const th0 = spiralStartAngle + i * stepAng * spiralDir;
+        const th1 = spiralStartAngle + (i + 1) * stepAng * spiralDir;
+        const thMid = (th0 + th1) * 0.5;
+        // Step tops span strictly between F0 and grandLobbyCeilY (zero coplanar overlap with Ground Floor or Floor 5!)
+        const yPrev = THREE.MathUtils.lerp(F0, grandLobbyCeilY, i / (treadCount + 1));
+        const yTop = THREE.MathUtils.lerp(F0, grandLobbyCeilY, (i + 1) / (treadCount + 1));
+        const yNext = THREE.MathUtils.lerp(F0, grandLobbyCeilY, (i + 2) / (treadCount + 1));
+        const chordW = spiralOuterR * stepAng * 1.16;
+
+        // Carved Art Deco marble tread
+        const tx = spiralCenterX + Math.cos(thMid) * treadMidR;
+        const tz = spiralCenterZ + Math.sin(thMid) * treadMidR;
+        addSpiralBox(treadLen, treadThick, chordW, tx, yTop - treadThick * 0.5, tz, mats.lobbyMarble, -thMid);
+
+        // Gleaming polished brass leading-edge tread nosing strip
+        const noseTh = th0 + 0.08 * stepAng * spiralDir;
+        addSpiralBox(
+          treadLen - 0.04,
+          0.018,
+          0.075,
+          spiralCenterX + Math.cos(noseTh) * treadMidR,
+          yTop + 0.009,
+          spiralCenterZ + Math.sin(noseTh) * treadMidR,
+          shinyColumnBrassMat,
+          -noseTh
+        );
+
+        // Sculpted black-onyx & brass base spandrel grounding the lower ~100° steps solidly to the lobby floor
+        if (i < spandrelCutSteps) {
+          const spH = Math.max(0.08, yTop - treadThick - F0);
+          if (spH > 0.09) {
+            addSpiralBox(
+              treadLen - 0.10,
+              spH,
+              chordW * 0.96,
+              tx,
+              F0 + spH * 0.5,
+              tz,
+              lobbyOnyxMat,
+              -thMid
+            );
+            // Gleaming brass architectural accent band on outer spandrel fascia
+            addSpiralBox(
+              0.08,
+              0.10,
+              chordW * 0.98,
+              spiralCenterX + Math.cos(thMid) * (spiralOuterR - 0.04),
+              F0 + Math.min(spH * 0.5, 0.22),
+              spiralCenterZ + Math.sin(thMid) * (spiralOuterR - 0.04),
+              shinyColumnBrassMat,
+              -thMid
+            );
+          }
+        }
+
+        // Continuous sweeping helical outer & inner stringer beams, balusters, chrome mid-rails & brass handrails
+        const o0x = spiralCenterX + Math.cos(th0) * outerRailR;
+        const o0z = spiralCenterZ + Math.sin(th0) * outerRailR;
+        const o1x = spiralCenterX + Math.cos(th1) * outerRailR;
+        const o1z = spiralCenterZ + Math.sin(th1) * outerRailR;
+        const i0x = spiralCenterX + Math.cos(th0) * innerRailR;
+        const i0z = spiralCenterZ + Math.sin(th0) * innerRailR;
+        const i1x = spiralCenterX + Math.cos(th1) * innerRailR;
+        const i1z = spiralCenterZ + Math.sin(th1) * innerRailR;
+
+        // Outer & inner helical onyx stringer beams + brass lower fascia trim
+        const oStr0x = spiralCenterX + Math.cos(th0) * (spiralOuterR + 0.02);
+        const oStr0z = spiralCenterZ + Math.sin(th0) * (spiralOuterR + 0.02);
+        const oStr1x = spiralCenterX + Math.cos(th1) * (spiralOuterR + 0.02);
+        const oStr1z = spiralCenterZ + Math.sin(th1) * (spiralOuterR + 0.02);
+        addSpiralSlopedSeg(0.11, 0.34, oStr0x, yPrev - 0.06, oStr0z, oStr1x, yTop - 0.06, oStr1z, lobbyOnyxMat, 0.06);
+        addSpiralSlopedSeg(0.14, 0.08, oStr0x, yPrev - 0.23, oStr0z, oStr1x, yTop - 0.23, oStr1z, shinyColumnBrassMat, 0.06);
+
+        const iStr0x = spiralCenterX + Math.cos(th0) * (spiralInnerR - 0.02);
+        const iStr0z = spiralCenterZ + Math.sin(th0) * (spiralInnerR - 0.02);
+        const iStr1x = spiralCenterX + Math.cos(th1) * (spiralInnerR - 0.02);
+        const iStr1z = spiralCenterZ + Math.sin(th1) * (spiralInnerR - 0.02);
+        addSpiralSlopedSeg(0.10, 0.30, iStr0x, yPrev - 0.06, iStr0z, iStr1x, yTop - 0.06, iStr1z, lobbyOnyxMat, 0.06);
+        addSpiralSlopedSeg(0.13, 0.07, iStr0x, yPrev - 0.21, iStr0z, iStr1x, yTop - 0.21, iStr1z, shinyColumnBrassMat, 0.06);
+
+        // Alternating chrome & dark-iron Art Deco vertical balusters
+        const postMat = i % 3 === 0 ? shinyColumnChromeMat : darkIronMat;
+        const postW = i % 3 === 0 ? 0.055 : 0.042;
+        addSpiralBox(
+          postW,
+          1.02,
+          postW,
+          spiralCenterX + Math.cos(thMid) * outerRailR,
+          yTop + 0.51,
+          spiralCenterZ + Math.sin(thMid) * outerRailR,
+          postMat,
+          -thMid
+        );
+        if (i % 2 === 0) {
+          addSpiralBox(
+            postW,
+            1.02,
+            postW,
+            spiralCenterX + Math.cos(thMid) * innerRailR,
+            yTop + 0.51,
+            spiralCenterZ + Math.sin(thMid) * innerRailR,
+            postMat,
+            -thMid
+          );
+        }
+
+        // Continuous sweeping polished brass handrails + Art Deco chrome speed-line mid-rails
+        addSpiralSlopedSeg(0.085, 0.075, o0x, yTop + 1.02, o0z, o1x, yNext + 1.02, o1z, shinyColumnBrassMat, 0.05);
+        addSpiralSlopedSeg(0.045, 0.045, o0x, yTop + 0.54, o0z, o1x, yNext + 0.54, o1z, shinyColumnChromeMat, 0.05);
+        addSpiralSlopedSeg(0.075, 0.07, i0x, yTop + 1.02, i0z, i1x, yNext + 1.02, i1z, shinyColumnBrassMat, 0.05);
+        addSpiralSlopedSeg(0.04, 0.04, i0x, yTop + 0.54, i0z, i1x, yNext + 0.54, i1z, shinyColumnChromeMat, 0.05);
+      }
+
+      // Twin Grand Art Deco Onyx, Brass & Glowing Crystal Newel Pedestals flanking the SE Ground Floor spiral entry
+      for (const [nr, nw] of [
+        [spiralOuterR, 0.34],
+        [spiralInnerR, 0.26],
+      ] as Array<[number, number]>) {
+        const nx = spiralCenterX + Math.cos(spiralStartAngle) * nr;
+        const nz = spiralCenterZ + Math.sin(spiralStartAngle) * nr;
+        addSpiralBox(nw, 1.18, nw, nx, F0 + 0.59, nz, lobbyOnyxMat, -spiralStartAngle);
+        addSpiralBox(nw + 0.08, 0.10, nw + 0.08, nx, F0 + 1.22, nz, shinyColumnBrassMat, -spiralStartAngle);
+        addSpiralBox(nw * 0.56, 0.32, nw * 0.56, nx, F0 + 1.43, nz, mats.chandelierCrystal, -spiralStartAngle);
+        addSpiralBox(nw * 0.64, 0.06, nw * 0.64, nx, F0 + 1.62, nz, shinyColumnBrassMat, -spiralStartAngle);
+      }
+
+      // Smooth tangential OBB guardrail colliders along outer & inner spiral rails (57 segments @ 15° each)
+      const colSegCount = 57;
+      const colSegAng = absTotalAng / colSegCount;
+      const spandrelEndAng = spandrelCutSteps * stepAng;
+      for (let si = 0; si < colSegCount; si++) {
+        const s0 = si * colSegAng;
+        const s1 = (si + 1) * colSegAng;
+        const thMid = spiralStartAngle + (s0 + s1) * 0.5 * spiralDir;
+        const y0 = THREE.MathUtils.lerp(F0, grandLobbyCeilY, s0 / absTotalAng);
+        const y1 = THREE.MathUtils.lerp(F0, grandLobbyCeilY, s1 / absTotalAng);
+        const isSpandrel = s0 < spandrelEndAng;
+
+        const outColR = spiralOuterR + 0.04;
+        const outChordHalf = outColR * colSegAng * 0.5 + 0.04;
+        colliders.push(
+          localRotatedBoxToWorldOBB(
+            cx + spiralCenterX + Math.cos(thMid) * outColR,
+            cz + spiralCenterZ + Math.sin(thMid) * outColR,
+            -thMid,
+            0,
+            0,
+            0.07,
+            outChordHalf,
+            y1 + 1.35,
+            isSpandrel ? F0 : y0 - 0.16
+          )
+        );
+
+        const inColR = spiralInnerR - 0.04;
+        const inChordHalf = inColR * colSegAng * 0.5 + 0.04;
+        colliders.push(
+          localRotatedBoxToWorldOBB(
+            cx + spiralCenterX + Math.cos(thMid) * inColR,
+            cz + spiralCenterZ + Math.sin(thMid) * inColR,
+            -thMid,
+            0,
+            0,
+            0.07,
+            inChordHalf,
+            y1 + 1.35,
+            isSpandrel ? F0 : y0 - 0.16
+          )
+        );
+      }
+      // Radial spandrel end-cap OBB closing the low-headroom under-stair pocket at s = ~99°
+      {
+        const endTh = spiralStartAngle + spandrelEndAng * spiralDir;
+        const endY = THREE.MathUtils.lerp(F0, grandLobbyCeilY, spandrelEndAng / absTotalAng);
+        colliders.push(
+          localRotatedBoxToWorldOBB(
+            cx + spiralCenterX + Math.cos(endTh) * treadMidR,
+            cz + spiralCenterZ + Math.sin(endTh) * treadMidR,
+            -endTh,
+            0,
+            0,
+            treadLen * 0.5,
+            0.12,
+            endY - 0.12,
+            F0
+          )
+        );
+      }
+
+      // Watertight rotated shadow casters along the helical spiral ribbon (24 coarse chords for crisp chandelier shadows)
+      const shadowSegCount = 24;
+      const shadowSegAng = absTotalAng / shadowSegCount;
+      for (let si = 0; si < shadowSegCount; si++) {
+        const sMid = (si + 0.5) * shadowSegAng;
+        const thMid = spiralStartAngle + sMid * spiralDir;
+        const sy = THREE.MathUtils.lerp(F0, grandLobbyCeilY, sMid / absTotalAng);
+        const isSpandrel = sMid < spandrelEndAng;
+        const casterH = isSpandrel ? Math.max(0.26, sy - F0) : 0.24;
+        const casterMidY = isSpandrel ? F0 + casterH * 0.5 : sy - 0.12;
+        pushStaticBoxCaster(
+          interiorCasters,
+          cx,
+          cz,
+          0,
+          spiralCenterX + Math.cos(thMid) * treadMidR,
+          casterMidY,
+          spiralCenterZ + Math.sin(thMid) * treadMidR,
+          treadLen,
+          casterH,
+          treadMidR * shadowSegAng * 1.12,
+          0,
+          -thMid,
+          0
+        );
+      }
+
+      const bakedSpiral = bakeGroupToParts(spiralTmp, (g) => g);
+      for (let i = 0; i < spiralTmpGeos.length; i++) spiralTmpGeos[i].dispose();
+      for (let i = 0; i < bakedSpiral.length; i++) {
+        const sm = new THREE.Mesh(bakedSpiral[i].geo, bakedSpiral[i].mat);
+        sm.receiveShadow = true;
+        hotelInteriorGroup.add(sm);
+      }
+    }
+
+    // Alternating Open Art Deco Staircases connecting every office floor (Floors 5..36 on Center, Floors 1..19 on Annexes)
+    const firstStraightStairIdx = isCenter ? firstOfficeFloorIdx : 0;
+    for (let k = firstStraightStairIdx; k < numFloors - 1; k++) {
       const yLow = floorYs[k];
       const yHigh = floorYs[k + 1];
       const isLeft = k % 2 === 0;
@@ -3315,10 +3658,6 @@ export function createChatsworthComplexGenerator(
     const floorGateColliders: CollisionBox[] = [];
     for (let k = 0; k < numFloors; k++) {
       const fy = floorYs[k];
-      const doorGrp = createBiPartingElevatorDoorGroup(false);
-      doorGrp.position.set(0, fy + 0.04, CORE_ELEV_FRONT_Z + 0.04);
-      hotelInteriorGroup.add(doorGrp);
-
       const gateCol = localBoxToWorldAABB(
         cx,
         cz,
@@ -3331,6 +3670,18 @@ export function createChatsworthComplexGenerator(
         fy
       );
       colliders.push(gateCol);
+
+      // Inside the 4-story spiral Grand Lobby (k = 1..3 on Center Spire), keep the South shaft face open
+      // with sleek Art Deco brass birdcage cross-bars instead of floating closed floor doors!
+      if (isCenter && k >= 1 && k < firstOfficeFloorIdx) {
+        addIntBox(3.18, 0.06, 0.05, 0, fy + 1.05, CORE_ELEV_FRONT_Z, shinyColumnBrassMat);
+        addIntBox(3.18, 0.06, 0.05, 0, fy + 2.00, CORE_ELEV_FRONT_Z, shinyColumnBrassMat);
+        continue;
+      }
+
+      const doorGrp = createBiPartingElevatorDoorGroup(false);
+      doorGrp.position.set(0, fy + 0.04, CORE_ELEV_FRONT_Z + 0.04);
+      hotelInteriorGroup.add(doorGrp);
 
       if (elevStopSet.has(k)) {
         floorDoorGroups.push(doorGrp);
@@ -3837,8 +4188,12 @@ export function createChatsworthComplexGenerator(
         partTmp.add(m);
       };
 
-      // Reserve central stairwell/elevator core & North/South landings
-      occupied.push({ minX: -5.8, maxX: 5.8, minZ: -7.2, maxZ: 4.6 });
+      // Reserve central stairwell/elevator core & North/South landings (plus Floor 5 spiral well & arrival throat)
+      if (isCenter && k === firstOfficeFloorIdx) {
+        occupied.push({ minX: -5.8, maxX: 6.2, minZ: -9.5, maxZ: 4.6 });
+      } else {
+        occupied.push({ minX: -5.8, maxX: 5.8, minZ: -7.2, maxZ: 4.6 });
+      }
       // Reserve structural columns
       for (let ci = 0; ci < colPositions.length; ci++) {
         const [cpx, cpz] = colPositions[ci];
@@ -4315,9 +4670,9 @@ export function createChatsworthComplexGenerator(
     const pendantBulbGeo = new THREE.SphereGeometry(0.18, 8, 6);
 
     for (let k = 0; k < enclosedFloors; k++) {
-      // On the main Chatsworth Spire, Floors 2–4 (k = 1..3) are open 4-story Grand Lobby atrium galleries
-      // illuminated by the 4 monumental multi-tier chandeliers below instead of low elevator pendants.
-      if (isCenter && k >= 1 && k < firstOfficeFloorIdx) continue;
+      // On the main Chatsworth Spire, Floors 1–4 (k = 0..3) are an open 4-story spiral Grand Lobby atrium
+      // illuminated by the 4 monumental multi-tier chandeliers and elevator transom sconce below (zero floating pendants!).
+      if (isCenter && k < firstOfficeFloorIdx) continue;
 
       const nextY = k + 1 < floorYs.length ? floorYs[k + 1] : enclosedTopY;
       const lampY = nextY - 0.56;
@@ -4380,7 +4735,7 @@ export function createChatsworthComplexGenerator(
       interiorLights.push(cone);
     }
 
-    // 4-Story Grand Art Deco Lobby Chandelier Lights & Reginald Chatsworth Portrait Museum Picture-Light
+    // 4-Story Grand Art Deco Lobby Chandelier Lights, Elevator Archway Sconce & Portrait Picture-Light
     if (isCenter) {
       const grandLobbyLightCoords: Array<[number, number]> = [
         [0, 10.2],
@@ -4437,6 +4792,56 @@ export function createChatsworthComplexGenerator(
         }
         interiorLights.push(grandCone);
       }
+
+      // Ground-floor elevator archway transom sconce (mounted flush on South shaft transom beam at y = F0 + 2.94)
+      const transomY = F0 + 2.94;
+      const transomZ = CORE_ELEV_FRONT_Z + 0.16;
+      addIntBox(0.92, 0.14, 0.16, 0, transomY, transomZ, shinyColumnBrassMat);
+      addIntBox(0.76, 0.10, 0.12, 0, transomY - 0.10, transomZ + 0.02, mats.chandelierCrystal);
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        0,
+        transomY - 0.16,
+        transomZ + 0.35,
+        0xffce84,
+        1.45,
+        16,
+        1.5,
+        0.35,
+        false,
+        CHATSWORTH_COMPLEX_HOTEL_KEY,
+        true
+      );
+      const elevArchCone: ConeLightData = {
+        id: `chatsworth_${key}_elev_arch`,
+        origin: new THREE.Vector3(cx, transomY - 0.14, cz + transomZ + 0.35),
+        direction: new THREE.Vector3(0, -1, 0),
+        cosInner: Math.cos(Math.PI * 0.34),
+        cosOuter: Math.cos(Math.PI * 0.48),
+        sinOuter: Math.sin(Math.PI * 0.48),
+        range: 14.0,
+        color: 0xffce84,
+        intensity: 0.34,
+        isUnderground: false,
+        includeDynamicDoors: true,
+      };
+      if (interiorOccluders.length > 0) {
+        const bakedGeo = buildStaticPerspectiveShadowVolumeGeometry(
+          interiorOccluders,
+          elevArchCone,
+          15.0,
+          -1,
+          -1,
+          0.03
+        );
+        if (bakedGeo) {
+          elevArchCone.staticShadowGeometry = bakedGeo;
+        }
+      }
+      interiorLights.push(elevArchCone);
 
       // Dedicated dim warm museum picture-light softly illuminating Reginald Chatsworth's oil portrait
       pushLightAnchor(
@@ -4625,6 +5030,7 @@ export function createChatsworthComplexGenerator(
       maxZ: podiumHalf + 0.15,
       floors,
       stairs,
+      spiralStairs: spiralStairs.length > 0 ? spiralStairs : undefined,
       elevator,
       isVisible: false,
       leftDoorPivot: doors.leftDoorPivot,

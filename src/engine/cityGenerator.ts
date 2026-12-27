@@ -2990,6 +2990,38 @@ export function createCityGenerator(
         }
       }
 
+      // Helical spiral staircases (e.g. Chatsworth Spire 4-story Grand Lobby spiral around elevator shaft)
+      if (hi.spiralStairs && hi.spiralStairs.length > 0) {
+        let spiralY: number | null = null;
+        let spiralDiff = Infinity;
+        for (let i = 0; i < hi.spiralStairs.length; i++) {
+          const sp = hi.spiralStairs[i];
+          const dx = lx - sp.centerX;
+          const dz = lz - sp.centerZ;
+          const r = Math.hypot(dx, dz);
+          if (r >= sp.innerR - 0.18 && r <= sp.outerR + 0.18) {
+            const phi = Math.atan2(dz, dx);
+            const dir = sp.totalAngle >= 0 ? 1 : -1;
+            const absTotal = Math.abs(sp.totalAngle);
+            const maxTurns = Math.ceil(absTotal / (Math.PI * 2)) + 1;
+            let base = (phi - sp.startAngle) * dir;
+            base = ((base % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+            for (let turn = -1; turn <= maxTurns; turn++) {
+              const s = base + turn * Math.PI * 2;
+              if (s < -0.10 || s > absTotal + 0.10) continue;
+              const t = THREE.MathUtils.clamp(s / absTotal, 0, 1);
+              const sy = THREE.MathUtils.lerp(sp.yLow, sp.yHigh, t);
+              const deltaY = sy - currentFootY;
+              if (deltaY >= -1.05 && deltaY <= 1.05 && Math.abs(deltaY) < spiralDiff) {
+                spiralDiff = Math.abs(deltaY);
+                spiralY = sy;
+              }
+            }
+          }
+        }
+        if (spiralY !== null) return spiralY;
+      }
+
       // Prefer any stair ramp whose elevation smoothly matches player's current foot height
       let stairY: number | null = null;
       let stairDiff = Infinity;
