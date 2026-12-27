@@ -98,6 +98,7 @@ import {
   evalBlueTrackPoint,
   evalBlueTrainById,
 } from './blueLinePath';
+import { isRiverBlock } from './riverNetwork';
 
 export interface SubwayAudioStatus {
   nearestTrainDist: number;
@@ -1929,7 +1930,9 @@ export function evalLocalTrainById(
   out.sideX = 0;
   out.sideZ = 1;
   out.stationSpacing = STATION_SPACING;
-  out.doorOpen = doorOpen;
+  const ewBx = Math.round(out.worldX / GRID_STEP);
+  const ewBz = Math.round(lineZ / GRID_STEP);
+  out.doorOpen = isRiverBlock(ewBx, ewBz) ? 0 : doorOpen;
   out.speedNorm = speedNorm;
   out.accelNorm = accelNorm;
   out.rollRad = rock.rollRad;
@@ -2104,7 +2107,9 @@ export function evalDiagTrainById(
   out.sideX = -_redTrackPtScratch.tz;
   out.sideZ = _redTrackPtScratch.tx;
   out.stationSpacing = DIAG_STATION_SPACING;
-  out.doorOpen = doorOpen;
+  const diagBx = Math.round(out.worldX / GRID_STEP);
+  const diagBz = Math.round(out.worldZ / GRID_STEP);
+  out.doorOpen = isRiverBlock(diagBx, diagBz) ? 0 : doorOpen;
   out.speedNorm = speedNorm;
   out.accelNorm = accelNorm;
   out.rollRad = rock.rollRad;

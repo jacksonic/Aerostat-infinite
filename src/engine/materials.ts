@@ -4021,8 +4021,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        // Soft seafoam wash right along downtown/midtown seawall edge (z ~ 105), masked off in country beaches
-        float hasSeawall = 1.0 - smoothstep(2768.0, 2774.0, abs(vOceanWorldPos.x));
+        // Soft seafoam wash right along downtown/midtown seawall edge (z ~ 105), masked off in country beaches & open river canal mouth
+        float hasSeawall = (1.0 - smoothstep(2768.0, 2774.0, abs(vOceanWorldPos.x))) * smoothstep(48.0, 54.0, abs(vOceanWorldPos.x + 525.0));
         float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0)) * hasSeawall;
         float foamPulse = 0.65 + 0.35 * sin(vOceanWorldPos.x * 0.32 - uOceanTime * 1.9);
         float foam = seawallBand * foamPulse * 0.28;
@@ -4105,7 +4105,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         vec3 halfV = normalize(moonDirW + viewDirW);
         float moonGlint = pow(max(dot(microN, halfV), 0.0), 42.0) * 0.42;
         float glintSparkle = smoothstep(0.62, 0.98, facet) * pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 10.0) * 0.24;
-        float hasSeawall = 1.0 - smoothstep(2768.0, 2774.0, abs(vOceanWorldPos.x));
+        float hasSeawall = (1.0 - smoothstep(2768.0, 2774.0, abs(vOceanWorldPos.x))) * smoothstep(48.0, 54.0, abs(vOceanWorldPos.x + 525.0));
         float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0)) * hasSeawall;
         float foamPulse = 0.65 + 0.35 * sin(vOceanWorldPos.x * 0.32 - uOceanTime * 1.9);
         float foam = seawallBand * foamPulse * 0.28;

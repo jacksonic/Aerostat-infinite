@@ -24,6 +24,7 @@ import {
   localBoxToWorldAABB,
   pushLightAnchor,
 } from './shared';
+import { getAllRiverSegments } from './riverNetwork';
 
 /**
  * Renders a high-resolution 1930s Art Deco illuminated transit map of Metropolis
@@ -206,6 +207,33 @@ function createMetropolisTransitMapMaterial(ctx: CityBuilderContext): THREE.Mesh
     c.lineTo(mapR, wy);
     c.stroke();
   }
+
+  // Layer B2: Metropolis River & Downtown West Canal (flowing south from northern valleys into the Harbor)
+  const riverSegs = getAllRiverSegments();
+  c.save();
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < riverSegs.length; i++) {
+      const seg = riverSegs[i];
+      const wPx = ((seg.halfW0 + seg.halfW1) / GRID_STEP) * scale;
+      c.strokeStyle = pass === 0 ? '#7999a4' : '#245266';
+      c.lineWidth = Math.max(2.5, wPx + (pass === 0 ? 4.0 : 0.0));
+      c.beginPath();
+      c.moveTo(worldToX(seg.x0), worldToY(seg.z0));
+      c.lineTo(worldToX(seg.x1), worldToY(seg.z1));
+      c.stroke();
+    }
+  }
+  c.save();
+  c.translate(toX(-7.5), toY(-10.0));
+  c.rotate(-Math.PI / 2);
+  c.font = 'bold 14px Georgia, serif';
+  c.fillStyle = '#d8eef4';
+  c.textAlign = 'center';
+  c.fillText('METROPOLIS  RIVER  CANAL', 0, 1);
+  c.restore();
+  c.restore();
 
   // Waterfront promenade / piers / parkland / beach strip along bz = 1
   c.fillStyle = '#c5b898';

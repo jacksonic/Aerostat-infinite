@@ -1,0 +1,1721 @@
+import * as THREE from 'three';
+import {
+  CityBlockRecord,
+  CollisionBox,
+  ConeLightData,
+  LightAnchor,
+  StaticOccluderRecord,
+  WaterShaderMode,
+} from '../../types/world';
+import {
+  StaticShadowCaster,
+  buildStaticOccluderRecord,
+  buildStaticPerspectiveShadowVolumeGeometry,
+} from '../shadowVolumes';
+import {
+  CityBuilderContext,
+  COUNTRY_WILDERNESS_BLOCKS,
+  GRID_STEP,
+  MIDTOWN_RADIUS_BLOCKS,
+  applyBoxWorldUVs,
+  bakeGroupToParts,
+  getCountryTerrainHeightAt,
+  getUncarvedCountryTerrainHeightAt,
+  isGreenLineSubwayBlock,
+  localBoxToWorldAABB,
+  pushLightAnchor,
+} from './shared';
+import {
+  RIVER_CANAL_CENTER_X,
+  RIVER_CANAL_NORTH_BZ,
+  RIVER_CANAL_PROMENADE_Y,
+  RIVER_CANAL_WATER_HALF_W,
+  RIVER_CANAL_WEST_BX,
+  RIVER_WATER_BASE_Y,
+  RiverBridgeSpan,
+  RiverFieldSample,
+  evalBridgeProfileY,
+  evalRiverBridgeDeckAt,
+  evalRiverFieldAt,
+  evalRiverWaterSurfaceYAt,
+  getOwnedRiverBridgesForBlock,
+  getRiverZoneLabel,
+  isRiverBlock,
+  isRiverCanalBlock,
+  isRiverWaterfrontMouthBlock,
+} from './riverNetwork';
+
+export interface RiverBlockGenerator {
+  buildRiverBlock: (
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ) => CityBlockRecord;
+  attachOwnedBridgesToBlock: (rec: CityBlockRecord, rng: () => number) => void;
+  setWaterShaderMode: (mode: WaterShaderMode) => void;
+  setSpecularEnabled: (enabled: boolean) => void;
+  update: (elapsed: number) => void;
+  dispose: () => void;
+}
+
+const _sampleScratch: RiverFieldSample = {
+  inInfluence: false,
+  inWater: false,
+  distFromCenter: Infinity,
+  signedLateral: 0,
+  halfWidth: 0,
+  bankWidth: 0,
+  waterY: RIVER_WATER_BASE_Y,
+  bedY: RIVER_WATER_BASE_Y - 2.6,
+  flowX: 0,
+  flowZ: 1,
+  isCanal: false,
+  rapids: 0,
+  branchId: 'main',
+};
+
+const RIVER_WATER_VERT = /* glsl */ `
+attribute vec2 aFlowDir;
+attribute float aRapids;
+attribute float aBankFactor;
+
+uniform float uTime;
+uniform float uWaterFxEnabled;
+
+varying vec3 vWorldPos;
+varying vec2 vFlowDir;
+varying float vRapids;
+varying float vBankFactor;
+varying float vWaveCrest;
+
+#include <fog_pars_vertex>
+
+void main() {
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  float flowPhase = dot(wp.xz, aFlowDir) * 0.22 - uTime * (1.35 + aRapids * 2.8);
+  float crossPhase = dot(wp.xz, vec2(-aFlowDir.y, aFlowDir.x)) * 0.34;
+  float waveAmp = (0.045 + aRapids * 0.14) * (1.0 - aBankFactor * 0.65) * uWaterFxEnabled;
+  float swell = (sin(flowPhase + sin(crossPhase) * 0.6) * 0.65 + cos(flowPhase * 1.9 - crossPhase * 1.4) * 0.35) * waveAmp;
+  vec3 pos = position;
+  pos.y += swell;
+  vec4 worldFinal = modelMatrix * vec4(pos, 1.0);
+  vWorldPos = worldFinal.xyz;
+  vFlowDir = aFlowDir;
+  vRapids = aRapids;
+  vBankFactor = aBankFactor;
+  vWaveCrest = clamp(swell / max(0.03, waveAmp) * 0.5 + 0.5, 0.0, 1.0);
+
+  vec4 mvPosition = viewMatrix * worldFinal;
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}
+`;
+
+const RIVER_WATER_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uWaterFxEnabled;
+uniform float uSpecularEnabled;
+
+varying vec3 vWorldPos;
+varying vec2 vFlowDir;
+varying float vRapids;
+varying float vBankFactor;
+varying float vWaveCrest;
+
+#include <fog_pars_fragment>
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.53);
+  return fract(p.x * p.y);
+}
+
+float noise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+void main() {
+  vec2 fDir = normalize(vFlowDir + vec2(0.0, 1e-4));
+  vec2 fPerp = vec2(-fDir.y, fDir.x);
+  float along = dot(vWorldPos.xz, fDir);
+  float across = dot(vWorldPos.xz, fPerp);
+
+  float flowSpeed = (1.6 + vRapids * 4.4) * uWaterFxEnabled;
+  vec2 uv1 = vec2(across * 0.16, along * 0.11 - uTime * flowSpeed * 0.24);
+  vec2 uv2 = vec2(across * 0.31 + 3.7, along * 0.23 - uTime * flowSpeed * 0.42);
+  float n1 = noise2(uv1);
+  float n2 = noise2(uv2);
+  float ripple = n1 * 0.6 + n2 * 0.4;
+
+  // Deep moonlit teal-navy river palette matching oceanWater seamlessly at harbor mouth
+  vec3 deepCol = vec3(0.032, 0.095, 0.148);
+  vec3 shallowCol = vec3(0.068, 0.155, 0.205);
+  vec3 waterCol = mix(deepCol, shallowCol, vBankFactor * 0.65 + vRapids * 0.35);
+
+  // Subtle moonlight normal perturbation & glint
+  vec3 microN = normalize(vec3((n1 - 0.5) * (0.28 + vRapids * 0.32), 1.0, (n2 - 0.5) * (0.28 + vRapids * 0.32)));
+  vec3 moonDir = normalize(vec3(-0.36, 0.84, 0.41));
+  vec3 viewDir = normalize(cameraPosition - vWorldPos);
+  vec3 halfV = normalize(moonDir + viewDir);
+
+  float ndl = max(dot(microN, moonDir), 0.0);
+  vec3 lit = waterCol * (0.62 + ndl * 0.68);
+
+  float specPow = mix(38.0, 18.0, vRapids);
+  float glint = pow(max(dot(microN, halfV), 0.0), specPow) * (0.22 + 0.58 * uSpecularEnabled) * uWaterFxEnabled;
+  float streakGlint = smoothstep(0.68, 0.96, ripple) * pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 8.0) * 0.18 * uWaterFxEnabled;
+
+  // Bank foam & whitewater rapids foam streaks
+  float bankFoam = smoothstep(0.74, 0.98, vBankFactor) * smoothstep(0.36, 0.72, ripple) * (0.35 + vRapids * 0.55);
+  float rapidStreak = smoothstep(0.56 - vRapids * 0.26, 0.86 - vRapids * 0.16, ripple) * vRapids * 0.82;
+  float crestFoam = smoothstep(0.65, 0.95, vWaveCrest) * vRapids * 0.38;
+  float totalFoam = clamp(bankFoam + rapidStreak + crestFoam, 0.0, 0.92);
+  vec3 foamCol = vec3(0.62, 0.74, 0.84);
+
+  vec3 col = mix(lit + vec3(0.24, 0.34, 0.44) * (glint + streakGlint), foamCol, totalFoam);
+
+  gl_FragColor = vec4(col, 1.0);
+  #include <fog_fragment>
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+/**
+ * Returns the height of the riverbank/bed terrain at world (wx, wz) for natural Midtown/Country/Scrub river blocks.
+ */
+function sampleRiverTerrainY(seed: number, wx: number, wz: number): number {
+  const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
+  if (rBlocks <= MIDTOWN_RADIUS_BLOCKS - 0.5) {
+    // Midtown flat land at y = 0 smoothly carved down into river channel
+    const s = evalRiverFieldAt(wx, wz, _sampleScratch);
+    if (!s.inInfluence) return 0.0;
+    const bankDist = s.distFromCenter - s.halfWidth;
+    if (bankDist <= 0) {
+      const u = Math.min(1.0, s.distFromCenter / Math.max(1.0, s.halfWidth));
+      return s.waterY - (0.35 + 2.5 * (1.0 - u * u));
+    }
+    const t = THREE.MathUtils.clamp(bankDist / Math.max(1.0, s.bankWidth), 0, 1);
+    const st = t * t * (3 - 2 * t);
+    return THREE.MathUtils.lerp(s.waterY - 0.35, 0.0, st);
+  }
+  return getCountryTerrainHeightAt(seed, wx, wz);
+}
+
+/**
+ * Computes exact abutment ground elevation for bridge endpoints.
+ */
+function sampleBridgeAbutmentY(seed: number, wx: number, wz: number): number {
+  const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
+  if (rBlocks <= MIDTOWN_RADIUS_BLOCKS + 0.5) return 0.0;
+  return getUncarvedCountryTerrainHeightAt(seed, wx, wz);
+}
+
+/**
+ * Evaluates walkable surface height on any fancy river bridge, Downtown canal promenade/stairs,
+ * or natural Midtown/Country/Scrub riverbank. Returns null when not on a river structure/block.
+ */
+export function getRiverGroundHeightAt(
+  seed: number,
+  wx: number,
+  wz: number,
+  currentFootY: number
+): number | null {
+  // Underground subways (Green -6m, Red -16m, Blue -24m) pass freely beneath river & bridges
+  if (currentFootY < -3.4) return null;
+
+  // 1. Check arched fancy road bridges (roadway + raised pedestrian sidewalks)
+  const br = evalRiverBridgeDeckAt(
+    wx,
+    wz,
+    (ax, az) => sampleBridgeAbutmentY(seed, ax, az),
+    0.25
+  );
+  if (br.onBridge) {
+    // Allow walking beneath high bridge spans along the lower canal promenade (y = -1.15m)
+    if (currentFootY < br.deckY - 1.35 && isRiverCanalBlock(Math.round(wx / GRID_STEP), Math.round(wz / GRID_STEP))) {
+      return RIVER_CANAL_PROMENADE_Y;
+    }
+    return br.deckY;
+  }
+
+  const bx = Math.round(wx / GRID_STEP);
+  const bz = Math.round(wz / GRID_STEP);
+  if (!isRiverBlock(bx, bz)) return null;
+
+  // 2. Downtown Canal blocks: upper avenue, upper esplanade, stepped stone stairs, lower waterside promenade
+  if (isRiverCanalBlock(bx, bz)) {
+    const cx = bx * GRID_STEP;
+    const cz = bz * GRID_STEP;
+    const lx = wx - cx;
+    const lz = wz - cz;
+    const isWestHalf = bx === RIVER_CANAL_WEST_BX;
+    const bankCoord = isWestHalf ? -lx : lx; // +35 = outer avenue, +20.6 = upper wall, +15.2 = water edge
+    if (bankCoord >= 29.0) return 0.0; // Outer canal-side avenue road
+    if (bankCoord >= 20.6) return 0.14; // Upper canal esplanade sidewalk
+    if (bankCoord >= 18.0 && Math.abs(lz) <= 4.7) {
+      // Stepped stone staircase connecting upper esplanade (0.14) to lower canal promenade (-1.15)
+      const t = THREE.MathUtils.clamp((20.6 - bankCoord) / 2.6, 0, 1);
+      return THREE.MathUtils.lerp(0.14, RIVER_CANAL_PROMENADE_Y, t);
+    }
+    if (bankCoord >= 15.0) return RIVER_CANAL_PROMENADE_Y; // Lower stone canal promenade
+    return RIVER_WATER_BASE_Y;
+  }
+
+  // 3. Natural Midtown / Country / Scrub river blocks: follow sculpted riverbank smoothly down to waterline
+  const ty = sampleRiverTerrainY(seed, wx, wz);
+  const wy = evalRiverWaterSurfaceYAt(wx, wz);
+  return Math.max(wy - 0.15, ty);
+}
+
+export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGenerator {
+  const {
+    seed,
+    mats,
+    regGeo,
+    regMat,
+    pushStaticBoxCaster,
+    finalizeBlockShadowMesh,
+  } = ctx;
+
+  const uTime = { value: 0 };
+  const uWaterFxEnabled = { value: 1.0 };
+  const uSpecularEnabled = { value: 1.0 };
+
+  let currentMode: WaterShaderMode = 'waves';
+  let specularEnabled = true;
+
+  const syncWaterUniforms = () => {
+    uWaterFxEnabled.value = currentMode === 'flat' ? 0.0 : 1.0;
+    uSpecularEnabled.value = currentMode === 'specular' && specularEnabled ? 1.0 : 0.0;
+  };
+
+  const riverWaterMat = regMat(
+    new THREE.ShaderMaterial({
+      vertexShader: RIVER_WATER_VERT,
+      fragmentShader: RIVER_WATER_FRAG,
+      uniforms: THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        {
+          uTime,
+          uWaterFxEnabled,
+          uSpecularEnabled,
+        },
+      ]),
+      fog: true,
+      toneMapped: true,
+    })
+  );
+
+  const riverTerrainMat = regMat(
+    new THREE.MeshLambertMaterial({
+      vertexColors: true,
+    })
+  );
+
+  const bridgeSteelMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2c363f,
+      roughness: 0.48,
+      metalness: 0.72,
+    })
+  );
+
+  const bridgeTrussMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38434a,
+      roughness: 0.56,
+      metalness: 0.64,
+    })
+  );
+
+  const bridgeLanternMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffe4aa,
+      emissive: new THREE.Color(0xffc76e),
+      emissiveIntensity: 1.35,
+      roughness: 0.25,
+      metalness: 0.05,
+    })
+  );
+
+  const canalBeaconRedMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xff6b52,
+      emissive: new THREE.Color(0xe63b24),
+      emissiveIntensity: 1.5,
+      roughness: 0.3,
+    })
+  );
+
+  const canalBeaconGreenMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x70f0a8,
+      emissive: new THREE.Color(0x28b86a),
+      emissiveIntensity: 1.5,
+      roughness: 0.3,
+    })
+  );
+
+  const roadStripeMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xc9a84a,
+    })
+  );
+
+  const tunnelCastIronMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2a2f36,
+      roughness: 0.74,
+      metalness: 0.48,
+    })
+  );
+
+  const rockBoulderMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x52575e,
+      roughness: 0.92,
+      metalness: 0.06,
+    })
+  );
+
+  const wetBoulderMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2e353d,
+      roughness: 0.42,
+      metalness: 0.14,
+    })
+  );
+
+  const foamRingMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x9ab4c7,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+    })
+  );
+
+  const foliageMat = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0x263f27,
+    })
+  );
+
+  const scrubFoliageMat = regMat(
+    new THREE.MeshLambertMaterial({
+      color: 0x3b4a2e,
+    })
+  );
+
+  const riverSignMat = regMat(mats.createSubwaySignMaterial('UNDER RIVER TUNNEL · METROPOLIS RIVER'));
+
+  // Shared boulder dodecahedron geometry for rapids
+  const boulderGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 1));
+  const foliageGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 1));
+  const foamRingGeo = regGeo(new THREE.RingGeometry(0.85, 1.48, 12));
+  foamRingGeo.rotateX(-Math.PI / 2);
+
+  // Pre-baked watertight cast-iron underwater Green Line subway tunnel (y = -7.40 .. -2.36, submerged below -2.20 water!)
+  const bakedRiverTunnelParts = (() => {
+    const proto = new THREE.Group();
+    const tmp: THREE.BufferGeometry[] = [];
+    const rTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      tmp.push(g);
+      return g;
+    };
+
+    // Track ballast & ties & rails (exact flush match with subwayStation.ts bakedEastWestTunnelParts!)
+    const ballast = new THREE.Mesh(
+      rTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70.0, 0.3, 10.65), 70.0, 0.3, 10.65, 48, 10.65)),
+      mats.gravelBallast
+    );
+    ballast.position.set(0, -7.4, 9.4);
+    proto.add(ballast);
+
+    const railGeo = rTmp(new THREE.BoxGeometry(70.0, 0.16, 0.14));
+    for (const rz of [6.0, 7.4, 11.4, 12.8]) {
+      const rail = new THREE.Mesh(railGeo, mats.agedBrass);
+      rail.position.set(0, -7.12, rz);
+      proto.add(rail);
+    }
+
+    const tieGeo = rTmp(new THREE.BoxGeometry(0.24, 0.16, 2.2));
+    for (let i = 0; i < 46; i++) {
+      const tx = -34.2 + i * 1.5;
+      const tN = new THREE.Mesh(tieGeo, mats.mahoganyWood);
+      tN.position.set(tx, -7.2, 6.7);
+      const tS = new THREE.Mesh(tieGeo, mats.mahoganyWood);
+      tS.position.set(tx, -7.2, 12.1);
+      proto.add(tN, tS);
+    }
+
+    // Center cast-iron steel stanchions
+    const colGeo = rTmp(new THREE.BoxGeometry(0.36, 4.75, 0.36));
+    for (let i = 0; i < 14; i++) {
+      const col = new THREE.Mesh(colGeo, tunnelCastIronMat);
+      col.position.set(-32.5 + i * 5.0, -4.92, 9.4);
+      proto.add(col);
+    }
+
+    // Submerged watertight armored tunnel roof (bottom -2.68 clears train roof -2.86; top -2.36 submerged under -2.20 water!)
+    const roof = new THREE.Mesh(
+      rTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70.0, 0.32, 12.6), 70.0, 0.32, 12.6, 12)),
+      tunnelCastIronMat
+    );
+    roof.position.set(0, -2.52, 9.4);
+    proto.add(roof);
+
+    // Side cast-iron tube walls (y = -7.50 .. -2.52)
+    const sideWallGeo = rTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70.0, 5.0, 0.52), 70.0, 5.0, 0.52, 10));
+    const sideN = new THREE.Mesh(sideWallGeo, tunnelCastIronMat);
+    sideN.position.set(0, -5.0, 3.85);
+    const sideS = new THREE.Mesh(sideWallGeo, tunnelCastIronMat);
+    sideS.position.set(0, -5.0, 14.95);
+    proto.add(sideN, sideS);
+
+    // Cast-iron segmented ring ribs every 5m for unmistakable underwater tube atmosphere
+    const ribTopGeo = rTmp(new THREE.BoxGeometry(0.38, 0.24, 11.1));
+    const ribSideGeo = rTmp(new THREE.BoxGeometry(0.38, 4.75, 0.26));
+    for (let x = -32.5; x <= 32.5; x += 5.0) {
+      const rt = new THREE.Mesh(ribTopGeo, mats.rustedIron);
+      rt.position.set(x, -2.74, 9.4);
+      const rn = new THREE.Mesh(ribSideGeo, mats.rustedIron);
+      rn.position.set(x, -5.0, 4.18);
+      const rs = new THREE.Mesh(ribSideGeo, mats.rustedIron);
+      rs.position.set(x, -5.0, 14.62);
+      proto.add(rt, rn, rs);
+    }
+
+    // Emergency narrow concrete maintenance walkway ledges along both outer walls
+    const walkGeo = rTmp(new THREE.BoxGeometry(70.0, 0.85, 0.65));
+    const wN = new THREE.Mesh(walkGeo, mats.sootConcrete);
+    wN.position.set(0, -6.95, 4.45);
+    const wS = new THREE.Mesh(walkGeo, mats.sootConcrete);
+    wS.position.set(0, -6.95, 14.35);
+    proto.add(wN, wS);
+
+    // Waterproof amber bulkhead sconce housings along both walls
+    const sconceGeo = rTmp(new THREE.BoxGeometry(0.34, 0.42, 0.22));
+    for (const sx of [-24, -8, 8, 24]) {
+      for (const sz of [4.22, 14.58]) {
+        const lamp = new THREE.Mesh(sconceGeo, bridgeLanternMat);
+        lamp.position.set(sx, -3.55, sz);
+        proto.add(lamp);
+      }
+    }
+
+    const parts = bakeGroupToParts(proto, regGeo);
+    for (let i = 0; i < tmp.length; i++) tmp[i].dispose();
+    return parts;
+  })();
+
+  /**
+   * Builds a high-detail fancy road bridge mesh + watertight shadow casters + walkable parapet colliders + bridge lamps.
+   */
+  function buildFancyBridge(
+    span: RiverBridgeSpan,
+    blockCx: number,
+    blockCz: number,
+    targetGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    casters: StaticShadowCaster[],
+    colliders: CollisionBox[],
+    lightAnchors: LightAnchor[],
+    rng: () => number
+  ): void {
+    const regTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      tmpGeos.push(g);
+      return g;
+    };
+
+    const isEW = span.axis === 'EW';
+    const spanLen = span.spanMax - span.spanMin;
+    const baseYMin = isEW
+      ? sampleBridgeAbutmentY(seed, span.spanMin, span.centerPerp)
+      : sampleBridgeAbutmentY(seed, span.centerPerp, span.spanMin);
+    const baseYMax = isEW
+      ? sampleBridgeAbutmentY(seed, span.spanMax, span.centerPerp)
+      : sampleBridgeAbutmentY(seed, span.centerPerp, span.spanMax);
+
+    // Helper: bridge-frame (alongS in [0, spanLen], perpT in [-totalHalfW, +totalHalfW]) -> block-local (lx, lz)
+    const toLocalXZ = (alongS: number, perpT: number): [number, number] => {
+      const alongWorld = span.spanMin + alongS;
+      if (isEW) {
+        return [alongWorld - blockCx, span.centerPerp + perpT - blockCz];
+      }
+      return [span.centerPerp + perpT - blockCx, alongWorld - blockCz];
+    };
+
+    const yawAlign = isEW ? 0 : -Math.PI / 2;
+    const addBox = (
+      alongS: number,
+      y: number,
+      perpT: number,
+      lenAlong: number,
+      h: number,
+      widPerp: number,
+      mat: THREE.Material,
+      pitchRad = 0,
+      castShadow = true,
+      uvRef = 10
+    ) => {
+      const [lx, lz] = toLocalXZ(alongS, perpT);
+      const geo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(lenAlong, h, widPerp), lenAlong, h, widPerp, uvRef));
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(lx, y, lz);
+      mesh.rotation.order = 'YXZ';
+      mesh.rotation.y = yawAlign;
+      mesh.rotation.z = pitchRad;
+      mesh.receiveShadow = true;
+      targetGroup.add(mesh);
+      if (castShadow) {
+        pushStaticBoxCaster(
+          casters,
+          blockCx,
+          blockCz,
+          0,
+          lx,
+          y,
+          lz,
+          lenAlong,
+          h,
+          widPerp,
+          0,
+          yawAlign,
+          pitchRad
+        );
+      }
+    };
+
+    // 1. Segmented Arched Roadway Deck, Sidewalks, Curbs, Centerline & Structural Girder Belly
+    const segCount = Math.max(8, Math.round(spanLen / 7.5));
+    const ds = spanLen / segCount;
+    const roadW = span.roadHalfW * 2.0;
+    const sideW = span.totalHalfW - span.roadHalfW;
+    const sideMid = span.roadHalfW + sideW * 0.5;
+    const isCountry = span.style === 'country_stone' || span.style === 'country_truss';
+    const deckRoadMat = isCountry ? mats.countryTextures.gravelPath.map ? mats.sootConcrete : mats.asphalt : mats.asphalt;
+    const deckTrimMat = span.style === 'country_stone' ? mats.sootConcrete : mats.limestone;
+    const railMat =
+      span.style === 'art_deco_canal' || span.style === 'tied_arch'
+        ? bridgeSteelMat
+        : span.style === 'country_truss'
+          ? bridgeTrussMat
+          : deckTrimMat;
+
+    for (let i = 0; i < segCount; i++) {
+      const s0 = i * ds;
+      const s1 = (i + 1) * ds;
+      const sMid = (s0 + s1) * 0.5;
+      const p0 = evalBridgeProfileY(span, span.spanMin + s0, baseYMin, baseYMax);
+      const p1 = evalBridgeProfileY(span, span.spanMin + s1, baseYMin, baseYMax);
+      const yMid = (p0.y + p1.y) * 0.5;
+      const dy = p1.y - p0.y;
+      const segLen = Math.hypot(ds, dy) + 0.08;
+      const pitch = Math.atan2(dy, ds);
+
+      // Asphalt/concrete roadway slab + deep structural deck belly
+      addBox(sMid, yMid - 0.36, 0, segLen, 0.72, roadW, deckRoadMat, pitch, true, 12);
+
+      // Raised pedestrian sidewalks on both sides
+      for (const side of [-1, 1] as const) {
+        addBox(sMid, yMid - 0.24, side * sideMid, segLen, 0.76, sideW + 0.1, deckTrimMat, pitch, true, 8);
+        // Ornate protective bridge parapet / balustrade rail
+        const paraPerp = side * (span.totalHalfW - 0.22);
+        const railH = span.style === 'country_stone' || span.style === 'beaux_arts' ? 1.05 : 1.12;
+        if (span.style === 'beaux_arts' || span.style === 'country_stone') {
+          // Solid carved stone parapet with coping
+          addBox(sMid, yMid + 0.14 + railH * 0.5, paraPerp, segLen, railH, 0.42, deckTrimMat, pitch, true, 6);
+          addBox(sMid, yMid + 0.14 + railH + 0.08, paraPerp, segLen + 0.04, 0.16, 0.54, mats.limestone, pitch, false, 6);
+        } else {
+          // Low stone curb wall + top cast-iron handrail + vertical balustrade posts
+          addBox(sMid, yMid + 0.14 + 0.24, paraPerp, segLen, 0.48, 0.36, deckTrimMat, pitch, true, 6);
+          addBox(sMid, yMid + 0.14 + railH, paraPerp, segLen, 0.12, 0.24, railMat, pitch, true, 6);
+          addBox(sMid, yMid + 0.14 + railH * 0.62, paraPerp, segLen, 0.08, 0.14, railMat, pitch, false, 6);
+          // Vertical Art Deco stanchion at segment midpoint
+          addBox(sMid, yMid + 0.14 + railH * 0.55, paraPerp, 0.24, railH * 0.9, 0.26, railMat, 0, true, 4);
+        }
+      }
+
+      // Dashed golden road centerline (downtown & midtown)
+      if (!isCountry && i % 2 === 0) {
+        addBox(sMid, yMid + 0.015, 0, segLen * 0.52, 0.02, 0.18, roadStripeMat, pitch, false, 4);
+      }
+    }
+
+    // Continuous protective parapet colliders along both outer edges of the bridge (keeps players from walking off into water!)
+    const colliderMinY = Math.min(baseYMin, baseYMax) - 1.0;
+    const colliderMaxY = Math.max(baseYMin, baseYMax) + span.archRise + 2.4;
+    for (const side of [-1, 1] as const) {
+      const paraPerp = side * (span.totalHalfW - 0.18);
+      if (isEW) {
+        const [lx, lz] = toLocalXZ(spanLen * 0.5, paraPerp);
+        colliders.push(
+          localBoxToWorldAABB(blockCx, blockCz, 0, lx, lz, spanLen * 0.5, 0.34, colliderMaxY, colliderMinY)
+        );
+      } else {
+        const [lx, lz] = toLocalXZ(spanLen * 0.5, paraPerp);
+        colliders.push(
+          localBoxToWorldAABB(blockCx, blockCz, 0, lx, lz, 0.34, spanLen * 0.5, colliderMaxY, colliderMinY)
+        );
+      }
+    }
+
+    // 2. Massive Rusticated Stone Abutments at Both Ends + Mid-River Cutwater Piers
+    const waterY = evalRiverWaterSurfaceYAt(
+      isEW ? (span.spanMin + span.spanMax) * 0.5 : span.centerPerp,
+      isEW ? span.centerPerp : (span.spanMin + span.spanMax) * 0.5
+    );
+    const pierBotY = waterY - 4.2;
+
+    for (const endIdx of [0, 1] as const) {
+      const sEnd = endIdx === 0 ? 1.8 : spanLen - 1.8;
+      const yEnd = endIdx === 0 ? baseYMin : baseYMax;
+      const hAbut = Math.max(2.0, yEnd - pierBotY);
+      addBox(sEnd, pierBotY + hAbut * 0.5, 0, 4.4, hAbut, span.totalHalfW * 2.0 + 1.4, mats.sootConcrete, 0, true, 10);
+    }
+
+    // Central cutwater stone pier(s) for long multi-arch bridges (canal, beaux_arts, country_stone)
+    const pierFracs: number[] =
+      span.style === 'art_deco_canal'
+        ? [0.5]
+        : span.style === 'beaux_arts'
+          ? [0.333, 0.667]
+          : span.style === 'country_stone' && spanLen > 60
+            ? [0.5]
+            : [];
+
+    for (let pi = 0; pi < pierFracs.length; pi++) {
+      const f = pierFracs[pi];
+      const sPier = spanLen * f;
+      const deckY = evalBridgeProfileY(span, span.spanMin + sPier, baseYMin, baseYMax).y;
+      const pierH = Math.max(2.5, deckY - 0.45 - pierBotY);
+      // Main pier shaft
+      addBox(sPier, pierBotY + pierH * 0.5, 0, 4.6, pierH, span.totalHalfW * 2.0 + 2.4, mats.limestone, 0, true, 8);
+      // Boat-prow triangular cutwaters projecting upstream & downstream
+      for (const side of [-1, 1] as const) {
+        const cutPerp = side * (span.totalHalfW + 2.0);
+        addBox(sPier, pierBotY + pierH * 0.42, cutPerp, 3.0, pierH * 0.84, 2.2, mats.sootConcrete, 0, true, 6);
+        // Beaux-Arts projecting scenic overlook balcony perched over each pier!
+        if (span.style === 'beaux_arts') {
+          addBox(sPier, deckY - 0.14, side * (span.totalHalfW + 1.05), 5.2, 0.55, 2.1, mats.limestone, 0, true, 6);
+          addBox(sPier, deckY + 0.65, side * (span.totalHalfW + 1.95), 5.2, 1.05, 0.36, mats.limestone, 0, true, 6);
+        }
+      }
+    }
+
+    // 3. Under-Deck Structural Arches (Canal Twin Arches, Beaux-Arts Triple Arches, Country Stone Arches)
+    if (
+      span.style === 'art_deco_canal' ||
+      span.style === 'beaux_arts' ||
+      span.style === 'country_stone'
+    ) {
+      const archSpans: Array<[number, number]> =
+        pierFracs.length === 0
+          ? [[4.0, spanLen - 4.0]]
+          : pierFracs.length === 1
+            ? [
+                [4.0, spanLen * 0.5 - 2.3],
+                [spanLen * 0.5 + 2.3, spanLen - 4.0],
+              ]
+            : [
+                [4.0, spanLen * 0.333 - 2.3],
+                [spanLen * 0.333 + 2.3, spanLen * 0.667 - 2.3],
+                [spanLen * 0.667 + 2.3, spanLen - 4.0],
+              ];
+      const archMat = span.style === 'art_deco_canal' ? bridgeSteelMat : deckTrimMat;
+      const ribOffsets = [-span.totalHalfW + 0.55, 0, span.totalHalfW - 0.55];
+
+      for (let ai = 0; ai < archSpans.length; ai++) {
+        const [a0, a1] = archSpans[ai];
+        const aLen = a1 - a0;
+        if (aLen < 8.0) continue;
+        const steps = 10;
+        for (let k = 0; k < steps; k++) {
+          const t0 = k / steps;
+          const t1 = (k + 1) / steps;
+          const sA = a0 + aLen * t0;
+          const sB = a0 + aLen * t1;
+          const sM = (sA + sB) * 0.5;
+          const deckA = evalBridgeProfileY(span, span.spanMin + sA, baseYMin, baseYMax).y;
+          const deckB = evalBridgeProfileY(span, span.spanMin + sB, baseYMin, baseYMax).y;
+          const springY = waterY + 0.55;
+          const crownA = deckA - 0.72;
+          const crownB = deckB - 0.72;
+          const yA = springY + (crownA - springY) * Math.sin(t0 * Math.PI);
+          const yB = springY + (crownB - springY) * Math.sin(t1 * Math.PI);
+          const dS = sB - sA;
+          const dY = yB - yA;
+          const segL = Math.hypot(dS, dY) + 0.12;
+          const ang = Math.atan2(dY, dS);
+          const yM = (yA + yB) * 0.5;
+
+          for (let ri = 0; ri < ribOffsets.length; ri++) {
+            const perp = ribOffsets[ri];
+            const isOuter = ri !== 1;
+            addBox(sM, yM, perp, segL, isOuter ? 0.68 : 0.52, isOuter ? 0.62 : 0.45, archMat, ang, isOuter, 6);
+            // Vertical spandrel struts linking arch rib up to bridge deck
+            if (isOuter && k > 0 && k < steps - 1 && k % 2 === 0) {
+              const strutTop = (deckA + deckB) * 0.5 - 0.55;
+              const strutH = strutTop - yM;
+              if (strutH > 0.35) {
+                addBox(sM, yM + strutH * 0.5, perp, 0.34, strutH, 0.38, archMat, 0, true, 4);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Overhead Signature Superstructure for Midtown Tied-Arch & Country Steel Pratt Truss Bridges!
+    if (span.style === 'tied_arch') {
+      const a0 = 6.0;
+      const a1 = spanLen - 6.0;
+      const aLen = a1 - a0;
+      const archPeakRise = Math.min(13.5, Math.max(8.0, aLen * 0.12));
+      const steps = 14;
+      const ribPerp = span.roadHalfW + 0.35;
+
+      for (let k = 0; k < steps; k++) {
+        const t0 = k / steps;
+        const t1 = (k + 1) / steps;
+        const sA = a0 + aLen * t0;
+        const sB = a0 + aLen * t1;
+        const sM = (sA + sB) * 0.5;
+        const dA = evalBridgeProfileY(span, span.spanMin + sA, baseYMin, baseYMax).y;
+        const dB = evalBridgeProfileY(span, span.spanMin + sB, baseYMin, baseYMax).y;
+        const yA = dA + 0.35 + archPeakRise * Math.sin(t0 * Math.PI);
+        const yB = dB + 0.35 + archPeakRise * Math.sin(t1 * Math.PI);
+        const dS = sB - sA;
+        const dY = yB - yA;
+        const segL = Math.hypot(dS, dY) + 0.14;
+        const ang = Math.atan2(dY, dS);
+        const yM = (yA + yB) * 0.5;
+        const deckM = (dA + dB) * 0.5;
+
+        for (const side of [-1, 1] as const) {
+          addBox(sM, yM, side * ribPerp, segL, 0.88, 0.72, bridgeSteelMat, ang, true, 6);
+          // Vertical steel suspender hanger rods from arch rib down to deck
+          if (k > 0 && k < steps) {
+            const hHanger = yM - deckM - 0.3;
+            if (hHanger > 1.0) {
+              addBox(sM, deckM + 0.25 + hHanger * 0.5, side * ribPerp, 0.16, hHanger, 0.16, mats.rustedIron, 0, true, 4);
+            }
+          }
+        }
+        // Overhead transverse sway-bracing struts linking the twin arches above traffic clearance (y > deck + 6.5m)
+        if (yM - deckM >= 6.8 && k % 2 === 1) {
+          addBox(sM, yM - 0.1, 0, 0.45, 0.45, ribPerp * 2.0, bridgeSteelMat, 0, true, 6);
+        }
+      }
+    } else if (span.style === 'country_truss') {
+      const t0 = 5.0;
+      const t1 = spanLen - 5.0;
+      const tLen = t1 - t0;
+      const bays = Math.max(4, Math.round(tLen / 9.0));
+      const bayLen = tLen / bays;
+      const trussH = 6.8;
+      const ribPerp = span.roadHalfW + 0.32;
+
+      for (let b = 0; b < bays; b++) {
+        const sA = t0 + b * bayLen;
+        const sB = sA + bayLen;
+        const sM = (sA + sB) * 0.5;
+        const yA = evalBridgeProfileY(span, span.spanMin + sA, baseYMin, baseYMax).y;
+        const yB = evalBridgeProfileY(span, span.spanMin + sB, baseYMin, baseYMax).y;
+        const yM = (yA + yB) * 0.5;
+        const isFirst = b === 0;
+        const isLast = b === bays - 1;
+
+        for (const side of [-1, 1] as const) {
+          const p = side * ribPerp;
+          // Top chord (sloped end portals at first & last bays)
+          if (isFirst) {
+            const dL = Math.hypot(bayLen, trussH);
+            const ang = Math.atan2(trussH, bayLen);
+            addBox(sM, yM + trussH * 0.5, p, dL, 0.46, 0.44, bridgeTrussMat, ang, true, 6);
+          } else if (isLast) {
+            const dL = Math.hypot(bayLen, trussH);
+            const ang = Math.atan2(-trussH, bayLen);
+            addBox(sM, yM + trussH * 0.5, p, dL, 0.46, 0.44, bridgeTrussMat, ang, true, 6);
+          } else {
+            const dy = yB - yA;
+            addBox(sM, yM + trussH, p, Math.hypot(bayLen, dy) + 0.1, 0.46, 0.44, bridgeTrussMat, Math.atan2(dy, bayLen), true, 6);
+            // Diagonal Pratt web brace
+            const diagDir = b < bays * 0.5 ? -1 : 1;
+            const dL = Math.hypot(bayLen, trussH);
+            addBox(sM, yM + trussH * 0.5, p, dL, 0.24, 0.24, bridgeTrussMat, Math.atan2(diagDir * trussH, bayLen), true, 4);
+          }
+          // Vertical post at sB (except very last end)
+          if (!isLast) {
+            addBox(sB, yB + trussH * 0.5, p, 0.34, trussH, 0.34, bridgeTrussMat, 0, true, 4);
+          }
+        }
+        // Overhead crossportal bracing strut
+        if (!isFirst && !isLast) {
+          addBox(sA, yA + trussH, 0, 0.36, 0.36, ribPerp * 2.0, bridgeTrussMat, 0, true, 6);
+        }
+      }
+    }
+
+    // 5. Monumental Art Deco Corner Obelisk Pylons & Illuminated Bridge Lamps
+    const pylonH =
+      span.style === 'art_deco_canal'
+        ? 7.2
+        : span.style === 'beaux_arts' || span.style === 'tied_arch'
+          ? 5.6
+          : 3.4;
+
+    for (const endIdx of [0, 1] as const) {
+      const sEnd = endIdx === 0 ? 2.4 : spanLen - 2.4;
+      const yBase = endIdx === 0 ? baseYMin : baseYMax;
+      for (const side of [-1, 1] as const) {
+        const p = side * (span.totalHalfW - 0.1);
+        // Stepped Art Deco stone obelisk pylon
+        addBox(sEnd, yBase + pylonH * 0.42, p, 1.55, pylonH * 0.84, 1.55, mats.limestone, 0, true, 6);
+        addBox(sEnd, yBase + pylonH * 0.88, p, 1.12, pylonH * 0.24, 1.12, mats.limestone, 0, true, 6);
+        // Glowing frosted-amber Art Deco crown lantern
+        const crownY = yBase + pylonH + 0.55;
+        addBox(sEnd, crownY, p, 0.72, 1.05, 0.72, bridgeLanternMat, 0, false, 4);
+        addBox(sEnd, crownY + 0.62, p, 0.42, 0.32, 0.42, mats.agedBrass, 0, true, 4);
+
+        const [lx, lz] = toLocalXZ(sEnd, p);
+        pushLightAnchor(
+          lightAnchors,
+          blockCx,
+          blockCz,
+          0,
+          lx,
+          crownY,
+          lz,
+          0xffd590,
+          9.5,
+          28,
+          1.45,
+          rng() * Math.PI * 2,
+          false
+        );
+      }
+    }
+
+    // Intermediate ornate bridge lamp standards along both sidewalks
+    const lampCount = Math.max(2, Math.floor(spanLen / 28.0));
+    for (let li = 1; li < lampCount; li++) {
+      const sLamp = (spanLen * li) / lampCount;
+      const yDeck = evalBridgeProfileY(span, span.spanMin + sLamp, baseYMin, baseYMax).y + 0.14;
+      for (const side of [-1, 1] as const) {
+        const p = side * (span.totalHalfW - 0.24);
+        addBox(sLamp, yDeck + 2.4, p, 0.2, 4.4, 0.2, mats.rustedIron, 0, true, 4);
+        addBox(sLamp, yDeck + 4.75, p, 0.44, 0.58, 0.44, bridgeLanternMat, 0, false, 4);
+        if (li % 2 === 1) {
+          const [lx, lz] = toLocalXZ(sLamp, p);
+          pushLightAnchor(
+            lightAnchors,
+            blockCx,
+            blockCz,
+            0,
+            lx,
+            yDeck + 4.75,
+            lz,
+            0xffcf80,
+            7.5,
+            24,
+            1.45,
+            rng() * Math.PI * 2,
+            false
+          );
+        }
+      }
+    }
+  }
+
+  /**
+   * Builds a Downtown Stone Canal block (bx ∈ {-8, -7}, bz ∈ [-18, +1]).
+   */
+  function buildCanalBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ): CityBlockRecord {
+    const blockGroup = new THREE.Group();
+    blockGroup.position.set(cx, 0, cz);
+    const surfaceGroup = new THREE.Group();
+    blockGroup.add(surfaceGroup);
+
+    const staticBakeGroup = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const regTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      tmpGeos.push(g);
+      return g;
+    };
+
+    const colliders: CollisionBox[] = [];
+    const skyObstacles: CollisionBox[] = [];
+    const lightAnchors: LightAnchor[] = [];
+    const staticCasters: StaticShadowCaster[] = [];
+
+    const isWestHalf = bx === RIVER_CANAL_WEST_BX; // bx = -8 (cx = -560); canal center = -525 (+35 local)
+    const isHarborMouth = isRiverWaterfrontMouthBlock(bx, bz);
+    const isNorthLock = bz === RIVER_CANAL_NORTH_BZ;
+
+    // Local X bounds of canal water vs stone embankment/promenade/boulevard
+    // West block (-8, cx=-560): street sx=-8 at lx=-35..-29; upper walkway -29..-21; lower promenade -21..-15; water -15..+35
+    // East block (-7, cx=-490): water -35..+15; lower promenade +15..+21; upper walkway +21..+29; street sx=-6 at +29..+35
+    const bankSign = isWestHalf ? -1 : 1; // -1 on west bank, +1 on east bank
+    const waterMinX = isWestHalf ? -15.5 : -35.0;
+    const waterMaxX = isWestHalf ? 35.0 : 15.5;
+    const waterSpanX = waterMaxX - waterMinX;
+    const waterMidX = (waterMinX + waterMaxX) * 0.5;
+    const waterMinZ = -35.0;
+    const waterMaxZ = 35.0;
+    const waterSpanZ = waterMaxZ - waterMinZ;
+    const waterMidZ = (waterMinZ + waterMaxZ) * 0.5;
+
+    // 1. Flowing Canal Water Surface Grid (y = -2.20 m, matching ocean seamlessly!)
+    const segX = 12;
+    const segZ = 14;
+    const waterGeo = new THREE.PlaneGeometry(waterSpanX, waterSpanZ, segX, segZ);
+    waterGeo.rotateX(-Math.PI / 2);
+    waterGeo.translate(waterMidX, RIVER_WATER_BASE_Y, waterMidZ);
+    const wPos = waterGeo.attributes.position;
+    const wCount = wPos.count;
+    const flowDirs = new Float32Array(wCount * 2);
+    const rapidsArr = new Float32Array(wCount);
+    const bankFactors = new Float32Array(wCount);
+    for (let i = 0; i < wCount; i++) {
+      const lx = wPos.getX(i);
+      const wx = cx + lx;
+      const distCenter = Math.abs(wx - RIVER_CANAL_CENTER_X);
+      flowDirs[i * 2] = 0;
+      flowDirs[i * 2 + 1] = 1; // Flowing south (+Z) into harbor ocean
+      rapidsArr[i] = 0.0;
+      bankFactors[i] = THREE.MathUtils.clamp((distCenter - (RIVER_CANAL_WATER_HALF_W - 7.0)) / 7.5, 0, 1);
+    }
+    waterGeo.setAttribute('aFlowDir', new THREE.BufferAttribute(flowDirs, 2));
+    waterGeo.setAttribute('aRapids', new THREE.BufferAttribute(rapidsArr, 1));
+    waterGeo.setAttribute('aBankFactor', new THREE.BufferAttribute(bankFactors, 1));
+    const waterMesh = new THREE.Mesh(waterGeo, riverWaterMat);
+    waterMesh.receiveShadow = false;
+    waterMesh.castShadow = false;
+    surfaceGroup.add(waterMesh);
+
+    // 2. Dark Submerged Canal Bed Floor (y = -5.0 m)
+    const bedMesh = new THREE.Mesh(
+      regTmp(new THREE.BoxGeometry(waterSpanX + 2.0, 0.4, waterSpanZ)),
+      mats.sootConcrete
+    );
+    bedMesh.position.set(waterMidX, -5.0, waterMidZ);
+    staticBakeGroup.add(bedMesh);
+
+    const addBox = (
+      lx: number,
+      ly: number,
+      lz: number,
+      w: number,
+      h: number,
+      d: number,
+      mat: THREE.Material,
+      castShadow = true,
+      uvRef = 10
+    ) => {
+      const geo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(w, h, d), w, h, d, uvRef));
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(lx, ly, lz);
+      mesh.receiveShadow = true;
+      staticBakeGroup.add(mesh);
+      if (castShadow) {
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, ly, lz, w, h, d);
+      }
+    };
+
+    // 3. Bankside Boulevard Asphalt Strip, Upper Sidewalk Promenade, Stepped Granite Canal Wall & Lower Waterside Walk
+    // Outer avenue strip: lx in [-35, -29] (west) or [+29, +35] (east)
+    const roadX = bankSign * 32.0;
+    addBox(roadX, -0.15, 0, 6.0, 0.3, GRID_STEP, mats.asphalt, false, 16);
+
+    // Upper stone esplanade sidewalk: lx in [-29, -20.5] (west) or [+20.5, +29] (east)
+    const upperX = bankSign * 24.75;
+    addBox(upperX, -2.53, 0, 8.5, 5.34, GRID_STEP, mats.sidewalk, true, 12);
+
+    // Lower waterside stone promenade at y = RIVER_CANAL_PROMENADE_Y (-1.15m), width 5.5m (lx 15..20.5)
+    const lowerX = bankSign * 17.75;
+    addBox(lowerX, -3.18, 0, 5.5, 4.06, GRID_STEP, mats.limestone, true, 10);
+
+    // Heavy granite coping lip & protective wrought-iron water railing along the lower canal edge (lx = ±15.2)
+    const edgeX = bankSign * 15.22;
+    addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 0.08, 0, 0.56, 0.16, GRID_STEP, mats.limestone, false, 6);
+    addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 1.02, 0, 0.14, 0.1, GRID_STEP, bridgeSteelMat, true, 4);
+    addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 0.58, 0, 0.1, 0.08, GRID_STEP, bridgeSteelMat, false, 4);
+    for (let lz = -31.5; lz <= 31.5; lz += 7.0) {
+      addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 0.55, lz, 0.22, 1.08, 0.22, bridgeSteelMat, true, 4);
+      // Bronze mooring bollards along canal wall
+      if (Math.abs(lz) < 26) {
+        addBox(bankSign * 15.85, RIVER_CANAL_PROMENADE_Y + 0.34, lz + 3.5, 0.34, 0.68, 0.34, mats.agedBrass, true, 3);
+      }
+    }
+
+    // Protective collider along lower canal water edge (maxY = -0.05 blocks lower promenade at -1.15 while staying cleanly below bridge decks >= +0.15!)
+    colliders.push(
+      localBoxToWorldAABB(cx, cz, 0, edgeX, 0, 0.35, 35.0, -0.05, -5.0)
+    );
+
+    // Upper promenade balustrade wall trimmed strictly between E-W bridge abutments (±26.2) and central stair gap (±5.0)
+    const wallX = bankSign * 20.65;
+    for (const segZ of [
+      [-26.2, -5.0],
+      [5.0, 26.2],
+    ] as const) {
+      const len = segZ[1] - segZ[0];
+      const midZ = (segZ[0] + segZ[1]) * 0.5;
+      addBox(wallX, 0.58, midZ, 0.42, 0.92, len, mats.limestone, true, 8);
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, wallX, midZ, 0.32, len * 0.5, 2.2, RIVER_CANAL_PROMENADE_Y)
+      );
+    }
+
+    // Stepped stone staircase connecting Upper Esplanade (y = 0.14) down to Lower Canal Promenade (y = -1.15) at lz ∈ [-4.5, +4.5]
+    const stairSteps = 8;
+    for (let st = 0; st < stairSteps; st++) {
+      const t = (st + 0.5) / stairSteps;
+      const sx = bankSign * THREE.MathUtils.lerp(20.6, 18.2, t);
+      const sy = THREE.MathUtils.lerp(0.14, RIVER_CANAL_PROMENADE_Y, t);
+      addBox(sx, sy - 0.18, 0, 0.36, 0.36, 9.2, mats.limestone, false, 4);
+    }
+
+    // Ornate Art Deco Canal Streetlamps along Upper Promenade
+    for (const lz of [-16.0, 16.0]) {
+      const lampX = bankSign * 22.0;
+      addBox(lampX, 2.7, lz, 0.24, 5.1, 0.24, mats.rustedIron, true, 4);
+      addBox(lampX, 5.45, lz, 0.46, 0.62, 0.46, bridgeLanternMat, false, 4);
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        lampX,
+        5.45,
+        lz,
+        0xffd28a,
+        8.0,
+        24,
+        1.45,
+        rng() * Math.PI * 2,
+        false
+      );
+    }
+
+    // 4. Special Canal Landmarks: Harbor Mouth Breakwater Beacons (bz = 1) & North Canal Lock Gatehouse (bz = -18)
+    if (isHarborMouth) {
+      // Twin Art Deco Harbor Mouth Breakwater Obelisks at south canal entrance (lz = 33.2)
+      const pierX = bankSign * 17.5;
+      addBox(pierX, 4.6, 33.2, 4.8, 12.2, 4.8, mats.limestone, true, 8);
+      addBox(pierX, 11.4, 33.2, 3.2, 1.8, 3.2, mats.limestone, true, 6);
+      const beaconMat = isWestHalf ? canalBeaconRedMat : canalBeaconGreenMat;
+      const beaconColor = isWestHalf ? 0xff6244 : 0x4ae890;
+      addBox(pierX, 13.0, 33.2, 1.7, 1.6, 1.7, beaconMat, false, 4);
+      addBox(pierX, 14.3, 33.2, 0.9, 1.1, 0.9, mats.agedBrass, true, 4);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, pierX, 33.2, 2.5, 2.5, 14.0, -2.0));
+      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, pierX, 33.2, 3.5, 3.5, 16.0, 0));
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        pierX,
+        13.0,
+        33.2,
+        beaconColor,
+        16.0,
+        48,
+        1.35,
+        rng() * Math.PI * 2,
+        false,
+        undefined,
+        false,
+        true
+      );
+    }
+
+    if (isNorthLock) {
+      // Grand Art Deco Canal Head Lock Gatehouse Pylons (lz = -22.5, cleanly south of the sz = -18 bridge at -35..-26.6)
+      const gateX = bankSign * 17.8;
+      addBox(gateX, 3.8, -22.5, 4.4, 10.6, 5.2, mats.limestone, true, 8);
+      addBox(gateX, 9.6, -22.5, 2.8, 1.4, 3.4, mats.agedBrass, true, 6);
+      addBox(gateX, 11.0, -22.5, 1.4, 1.5, 1.4, bridgeLanternMat, false, 4);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, gateX, -22.5, 2.3, 2.7, 12.0, -2.0));
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        gateX,
+        11.0,
+        -22.5,
+        0xffd690,
+        14.0,
+        42,
+        1.4,
+        rng() * Math.PI * 2,
+        false
+      );
+    }
+
+    // 5. Attach any Fancy Road Bridges owned by this block (canal bridges on sz = bz!)
+    attachOwnedBridgesForBlock(bx, bz, cx, cz, staticBakeGroup, tmpGeos, staticCasters, colliders, lightAnchors, rng);
+
+    // 6. Bake static canal geometry
+    const bakedParts = bakeGroupToParts(staticBakeGroup, regGeo);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    for (let i = 0; i < bakedParts.length; i++) {
+      const p = bakedParts[i];
+      const m = new THREE.Mesh(p.geo, p.mat);
+      m.receiveShadow = p.receiveShadow;
+      m.renderOrder = p.renderOrder;
+      surfaceGroup.add(m);
+    }
+
+    const staticShadow = finalizeBlockShadowMesh(staticCasters);
+    const surfaceOccluders: StaticOccluderRecord[] = [];
+    for (let i = 0; i < staticCasters.length; i++) {
+      surfaceOccluders.push(buildStaticOccluderRecord(staticCasters[i]));
+    }
+
+    const rec: CityBlockRecord = {
+      key,
+      bx,
+      bz,
+      kind: 'river',
+      name: getRiverZoneLabel(bx, bz),
+      group: blockGroup,
+      surfaceGroup,
+      boundingBox: new THREE.Box3(
+        new THREE.Vector3(cx - 42, -8, cz - 42),
+        new THREE.Vector3(cx + 42, 22, cz + 42)
+      ),
+      colliders,
+      skyObstacles,
+      artifacts: [],
+      lightAnchors,
+      shadowVolumeMesh: staticShadow.mesh,
+      shadowVolumeBounds: staticShadow.bounds,
+      surfaceOccluders,
+      undergroundOccluders: [],
+    };
+
+    // 7. Attach Submerged Green Line Under-River Cast-Iron Tunnel if even bz
+    if (bz <= 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz)) {
+      attachRiverGreenTunnel(rec, rng);
+    }
+
+    return rec;
+  }
+
+  /**
+   * Builds a Natural Zigzagging River / Tributary block in Midtown, Country, or Scrub/Wilderness.
+   */
+  function buildNaturalRiverBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ): CityBlockRecord {
+    const blockGroup = new THREE.Group();
+    blockGroup.position.set(cx, 0, cz);
+    const surfaceGroup = new THREE.Group();
+    blockGroup.add(surfaceGroup);
+
+    const staticBakeGroup = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const regTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      tmpGeos.push(g);
+      return g;
+    };
+
+    const colliders: CollisionBox[] = [];
+    const skyObstacles: CollisionBox[] = [];
+    const lightAnchors: LightAnchor[] = [];
+    const staticCasters: StaticShadowCaster[] = [];
+
+    const rBlocks = Math.hypot(bx, bz);
+    const isMidtown = rBlocks <= MIDTOWN_RADIUS_BLOCKS + 0.5;
+    const isScrub = rBlocks >= COUNTRY_WILDERNESS_BLOCKS - 10;
+
+    // 1. Continuous Sculpted Riverbank + Riverbed Terrain Mesh (14×14 grid, exact boundary stitching at ±35)
+    const segs = 14;
+    const terrainGeo = new THREE.PlaneGeometry(GRID_STEP, GRID_STEP, segs, segs);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const tPos = terrainGeo.attributes.position;
+    const tColors = new Float32Array(tPos.count * 3);
+
+    const colMidtownGrass = new THREE.Color(0x283e26);
+    const colCountryGrass = new THREE.Color(0x324628);
+    const colScrubSoil = new THREE.Color(0x5a523e);
+    const colCobbleBank = new THREE.Color(0x4b4a46);
+    const colWetShore = new THREE.Color(0x2b302f);
+    const colBed = new THREE.Color(0x192023);
+    const colTmp = new THREE.Color();
+
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (let i = 0; i < tPos.count; i++) {
+      const lx = tPos.getX(i);
+      const lz = tPos.getZ(i);
+      const wx = cx + lx;
+      const wz = cz + lz;
+      const y = sampleRiverTerrainY(seed, wx, wz);
+      tPos.setY(i, y);
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+
+      const s = evalRiverFieldAt(wx, wz, _sampleScratch);
+      const landCol = isMidtown ? colMidtownGrass : isScrub ? colScrubSoil : colCountryGrass;
+      if (!s.inInfluence) {
+        colTmp.copy(landCol);
+      } else {
+        const bankDist = s.distFromCenter - s.halfWidth;
+        if (bankDist <= -3.5) {
+          colTmp.copy(colBed);
+        } else if (bankDist <= 1.2) {
+          const t = THREE.MathUtils.clamp((bankDist + 3.5) / 4.7, 0, 1);
+          colTmp.copy(colBed).lerp(colWetShore, t);
+        } else if (bankDist <= 5.5) {
+          const t = THREE.MathUtils.clamp((bankDist - 1.2) / 4.3, 0, 1);
+          colTmp.copy(colWetShore).lerp(colCobbleBank, t);
+        } else {
+          const t = THREE.MathUtils.clamp((bankDist - 5.5) / Math.max(4.0, s.bankWidth - 5.5), 0, 1);
+          colTmp.copy(colCobbleBank).lerp(landCol, t);
+        }
+      }
+      tColors[i * 3] = colTmp.r;
+      tColors[i * 3 + 1] = colTmp.g;
+      tColors[i * 3 + 2] = colTmp.b;
+    }
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(tColors, 3));
+    terrainGeo.computeVertexNormals();
+    const terrainMesh = new THREE.Mesh(terrainGeo, riverTerrainMat);
+    terrainMesh.receiveShadow = true;
+    surfaceGroup.add(terrainMesh);
+
+    // 2. Flowing River Water Sheet (only triangles touching water channel + 3.5m shoreline tuck!)
+    const wSegs = 14;
+    const step = GRID_STEP / wSegs;
+    const wPositions: number[] = [];
+    const wFlows: number[] = [];
+    const wRapids: number[] = [];
+    const wBanks: number[] = [];
+    const wIndices: number[] = [];
+    const vMap = new Int32Array((wSegs + 1) * (wSegs + 1)).fill(-1);
+
+    const gridWet = new Uint8Array((wSegs + 1) * (wSegs + 1));
+    for (let iz = 0; iz <= wSegs; iz++) {
+      for (let ix = 0; ix <= wSegs; ix++) {
+        const lx = -35 + ix * step;
+        const lz = -35 + iz * step;
+        const s = evalRiverFieldAt(cx + lx, cz + lz, _sampleScratch);
+        if (s.inInfluence && s.distFromCenter <= s.halfWidth + 4.5) {
+          gridWet[iz * (wSegs + 1) + ix] = 1;
+        }
+      }
+    }
+
+    const ensureWaterVert = (ix: number, iz: number): number => {
+      const idx = iz * (wSegs + 1) + ix;
+      if (vMap[idx] !== -1) return vMap[idx];
+      const lx = -35 + ix * step;
+      const lz = -35 + iz * step;
+      const wx = cx + lx;
+      const wz = cz + lz;
+      const s = evalRiverFieldAt(wx, wz, _sampleScratch);
+      const wy = evalRiverWaterSurfaceYAt(wx, wz);
+      const vId = wPositions.length / 3;
+      wPositions.push(lx, wy, lz);
+      wFlows.push(s.inInfluence ? s.flowX : 0, s.inInfluence ? s.flowZ : 1);
+      wRapids.push(s.inInfluence ? s.rapids : 0);
+      const bf = s.inInfluence
+        ? THREE.MathUtils.clamp((s.distFromCenter - (s.halfWidth - 6.5)) / 7.5, 0, 1)
+        : 1.0;
+      wBanks.push(bf);
+      vMap[idx] = vId;
+      return vId;
+    };
+
+    for (let iz = 0; iz < wSegs; iz++) {
+      for (let ix = 0; ix < wSegs; ix++) {
+        const i00 = iz * (wSegs + 1) + ix;
+        const i10 = i00 + 1;
+        const i01 = i00 + (wSegs + 1);
+        const i11 = i01 + 1;
+        if (gridWet[i00] || gridWet[i10] || gridWet[i01] || gridWet[i11]) {
+          const v00 = ensureWaterVert(ix, iz);
+          const v10 = ensureWaterVert(ix + 1, iz);
+          const v01 = ensureWaterVert(ix, iz + 1);
+          const v11 = ensureWaterVert(ix + 1, iz + 1);
+          wIndices.push(v00, v01, v11, v00, v11, v10);
+        }
+      }
+    }
+
+    if (wIndices.length > 0) {
+      const waterGeo = new THREE.BufferGeometry();
+      waterGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPositions, 3));
+      waterGeo.setAttribute('aFlowDir', new THREE.Float32BufferAttribute(wFlows, 2));
+      waterGeo.setAttribute('aRapids', new THREE.Float32BufferAttribute(wRapids, 1));
+      waterGeo.setAttribute('aBankFactor', new THREE.Float32BufferAttribute(wBanks, 1));
+      waterGeo.setIndex(wIndices);
+      waterGeo.computeVertexNormals();
+      const waterMesh = new THREE.Mesh(waterGeo, riverWaterMat);
+      surfaceGroup.add(waterMesh);
+    }
+
+    // 3. Natural Riverbank Boulders, Rapids Mid-Stream Rocks + Foam Rings, & Bankside Trees
+    const boulderCount = isScrub ? 14 : isMidtown ? 7 : 10;
+    for (let bi = 0; bi < boulderCount; bi++) {
+      const lx = (rng() - 0.5) * 58.0;
+      const lz = (rng() - 0.5) * 58.0;
+      const wx = cx + lx;
+      const wz = cz + lz;
+      const s = evalRiverFieldAt(wx, wz, _sampleScratch);
+      if (!s.inInfluence) continue;
+
+      const bankDist = s.distFromCenter - s.halfWidth;
+      // Place either on shoreline riprap (bankDist in [-2, +6]) OR mid-stream rapid rocks (in Country/Scrub rapids!)
+      const isRapidRock = s.rapids > 0.25 && bankDist < -2.0 && rng() < 0.55;
+      const isShoreRock = bankDist >= -1.8 && bankDist <= 6.2;
+      if (!isRapidRock && !isShoreRock) continue;
+
+      // Stay clear of E-W / N-S street crossings
+      if (Math.abs(lx) > 25.0 || Math.abs(lz) > 25.0) continue;
+
+      const rx = (isRapidRock ? 1.15 : 0.95) + rng() * 1.45;
+      const ry = (isRapidRock ? 0.85 : 0.65) + rng() * 0.95;
+      const rz = (isRapidRock ? 1.15 : 0.95) + rng() * 1.45;
+      const yaw = rng() * Math.PI * 2;
+      const yBase = isRapidRock ? s.waterY - ry * 0.12 : sampleRiverTerrainY(seed, wx, wz) + ry * 0.25;
+
+      const rockMesh = new THREE.Mesh(boulderGeo, isRapidRock ? wetBoulderMat : rockBoulderMat);
+      rockMesh.position.set(lx, yBase, lz);
+      rockMesh.scale.set(rx, ry, rz);
+      rockMesh.rotation.set((rng() - 0.5) * 0.3, yaw, (rng() - 0.5) * 0.3);
+      rockMesh.receiveShadow = true;
+      staticBakeGroup.add(rockMesh);
+
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, yBase, lz, rx * 1.4, ry * 1.4, rz * 1.4, 0, yaw, 0);
+
+      if (isRapidRock) {
+        // Whitewater foam ring swirling around mid-stream rapids boulder
+        const ring = new THREE.Mesh(foamRingGeo, foamRingMat);
+        ring.position.set(lx, s.waterY + 0.04, lz);
+        ring.scale.set(rx * 1.25, 1, rz * 1.25);
+        surfaceGroup.add(ring);
+      } else {
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, lx, lz, rx * 0.85, rz * 0.85, yBase + ry, yBase - 1.0)
+        );
+      }
+    }
+
+    // Bankside trees & scrub bushes safely outside roadways and above waterline
+    const treeCount = isScrub ? 6 : 8;
+    for (let ti = 0; ti < treeCount; ti++) {
+      const lx = (rng() - 0.5) * 52.0;
+      const lz = (rng() - 0.5) * 52.0;
+      if (Math.abs(lx) > 25.5 || Math.abs(lz) > 25.5) continue;
+      const wx = cx + lx;
+      const wz = cz + lz;
+      const s = evalRiverFieldAt(wx, wz, _sampleScratch);
+      if (s.inInfluence && s.distFromCenter < s.halfWidth + 4.5) continue;
+
+      const gy = sampleRiverTerrainY(seed, wx, wz);
+      const trunkH = (isScrub ? 2.4 : 3.6) + rng() * 2.2;
+      const trunkR = 0.22 + rng() * 0.1;
+      const trunk = new THREE.Mesh(
+        regTmp(new THREE.CylinderGeometry(trunkR * 0.72, trunkR, trunkH, 7)),
+        mats.weatheredWood
+      );
+      trunk.position.set(lx, gy + trunkH * 0.5 - 0.2, lz);
+      staticBakeGroup.add(trunk);
+
+      const crownR = (isScrub ? 1.5 : 2.3) + rng() * 1.1;
+      const crown = new THREE.Mesh(foliageGeo, isScrub ? scrubFoliageMat : foliageMat);
+      crown.position.set(lx, gy + trunkH + crownR * 0.35, lz);
+      crown.scale.set(crownR, crownR * 0.88, crownR * (0.85 + rng() * 0.3));
+      staticBakeGroup.add(crown);
+
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, gy + trunkH * 0.5, lz, trunkR * 2.2, trunkH, trunkR * 2.2);
+      pushStaticBoxCaster(
+        staticCasters,
+        cx,
+        cz,
+        0,
+        lx,
+        gy + trunkH + crownR * 0.35,
+        lz,
+        crownR * 1.65,
+        crownR * 1.45,
+        crownR * 1.65
+      );
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, lx, lz, trunkR + 0.22, trunkR + 0.22, gy + trunkH, gy - 0.6)
+      );
+    }
+
+    // 4. Attach any Fancy Road Bridges owned by this block (EW or NS)
+    attachOwnedBridgesForBlock(bx, bz, cx, cz, staticBakeGroup, tmpGeos, staticCasters, colliders, lightAnchors, rng);
+
+    // 5. Bake static geometry
+    const bakedParts = bakeGroupToParts(staticBakeGroup, regGeo);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    for (let i = 0; i < bakedParts.length; i++) {
+      const p = bakedParts[i];
+      const m = new THREE.Mesh(p.geo, p.mat);
+      m.receiveShadow = p.receiveShadow;
+      m.renderOrder = p.renderOrder;
+      surfaceGroup.add(m);
+    }
+
+    const staticShadow = finalizeBlockShadowMesh(staticCasters);
+    const surfaceOccluders: StaticOccluderRecord[] = [];
+    for (let i = 0; i < staticCasters.length; i++) {
+      surfaceOccluders.push(buildStaticOccluderRecord(staticCasters[i]));
+    }
+
+    const rec: CityBlockRecord = {
+      key,
+      bx,
+      bz,
+      kind: 'river',
+      name: getRiverZoneLabel(bx, bz),
+      group: blockGroup,
+      surfaceGroup,
+      boundingBox: new THREE.Box3(
+        new THREE.Vector3(cx - 46, Math.min(-10, minY - 4), cz - 46),
+        new THREE.Vector3(cx + 46, Math.max(22, maxY + 18), cz + 46)
+      ),
+      colliders,
+      skyObstacles,
+      artifacts: [],
+      lightAnchors,
+      shadowVolumeMesh: staticShadow.mesh,
+      shadowVolumeBounds: staticShadow.bounds,
+      surfaceOccluders,
+      undergroundOccluders: [],
+    };
+
+    // 6. Attach Submerged Green Line Under-River Cast-Iron Tunnel if even bz inside Green Line radius
+    if (bz <= 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz)) {
+      attachRiverGreenTunnel(rec, rng);
+    }
+
+    return rec;
+  }
+
+  function attachOwnedBridgesForBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    targetGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    casters: StaticShadowCaster[],
+    colliders: CollisionBox[],
+    lightAnchors: LightAnchor[],
+    rng: () => number
+  ): void {
+    const owned = getOwnedRiverBridgesForBlock(bx, bz);
+    for (let i = 0; i < owned.length; i++) {
+      buildFancyBridge(owned[i], cx, cz, targetGroup, tmpGeos, casters, colliders, lightAnchors, rng);
+    }
+  }
+
+  function attachOwnedBridgesToBlock(rec: CityBlockRecord, rng: () => number): void {
+    const owned = getOwnedRiverBridgesForBlock(rec.bx, rec.bz);
+    if (owned.length === 0) return;
+
+    const cx = rec.bx * GRID_STEP;
+    const cz = rec.bz * GRID_STEP;
+    const bridgeBakeGroup = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const bridgeCasters: StaticShadowCaster[] = [];
+    for (let i = 0; i < owned.length; i++) {
+      buildFancyBridge(
+        owned[i],
+        cx,
+        cz,
+        bridgeBakeGroup,
+        tmpGeos,
+        bridgeCasters,
+        rec.colliders,
+        rec.lightAnchors,
+        rng
+      );
+    }
+
+    const baked = bakeGroupToParts(bridgeBakeGroup, regGeo);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    for (let i = 0; i < baked.length; i++) {
+      const p = baked[i];
+      const m = new THREE.Mesh(p.geo, p.mat);
+      m.receiveShadow = p.receiveShadow;
+      m.renderOrder = p.renderOrder;
+      rec.surfaceGroup.add(m);
+    }
+
+    if (bridgeCasters.length > 0) {
+      if (!rec.surfaceOccluders) rec.surfaceOccluders = [];
+      for (let i = 0; i < bridgeCasters.length; i++) {
+        rec.surfaceOccluders.push(buildStaticOccluderRecord(bridgeCasters[i]));
+      }
+      // Also bake shadow volume for bridge on non-river bank block (reusing westRailShadowMesh slot if unused, else attach directly)
+      const bridgeShadow = finalizeBlockShadowMesh(bridgeCasters);
+      if (!rec.westRailShadowMesh) {
+        rec.westRailShadowMesh = bridgeShadow.mesh;
+        rec.westRailShadowBounds = bridgeShadow.bounds;
+      } else {
+        rec.group.add(bridgeShadow.mesh);
+      }
+    }
+  }
+
+  function attachRiverGreenTunnel(rec: CityBlockRecord, rng: () => number): void {
+    const cx = rec.bx * GRID_STEP;
+    const cz = rec.bz * GRID_STEP;
+    if (!rec.undergroundGroup) {
+      const ug = new THREE.Group();
+      rec.group.add(ug);
+      rec.undergroundGroup = ug;
+    }
+
+    for (let i = 0; i < bakedRiverTunnelParts.length; i++) {
+      const p = bakedRiverTunnelParts[i];
+      const m = new THREE.Mesh(p.geo, p.mat);
+      m.receiveShadow = p.receiveShadow;
+      rec.undergroundGroup.add(m);
+    }
+
+    // "UNDER RIVER TUNNEL" ceramic plaques along both walls
+    const signGeo = regGeo(new THREE.PlaneGeometry(5.6, 0.92));
+    const sN = new THREE.Mesh(signGeo, riverSignMat);
+    sN.position.set(0, -3.55, 4.18);
+    const sS = new THREE.Mesh(signGeo, riverSignMat);
+    sS.position.set(0, -3.55, 14.62);
+    sS.rotation.y = Math.PI;
+    rec.undergroundGroup.add(sN, sS);
+
+    const ugCasters: StaticShadowCaster[] = [];
+    for (let i = 0; i < 14; i++) {
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, -32.5 + i * 5.0, -4.92, 9.4, 0.36, 4.75, 0.36);
+    }
+    pushStaticBoxCaster(ugCasters, cx, cz, 0, 0, -5.0, 3.85, 70.0, 5.0, 0.52);
+    pushStaticBoxCaster(ugCasters, cx, cz, 0, 0, -5.0, 14.95, 70.0, 5.0, 0.52);
+
+    if (!rec.undergroundOccluders) rec.undergroundOccluders = [];
+    const tubeOccs: StaticOccluderRecord[] = [];
+    for (let i = 0; i < ugCasters.length; i++) {
+      const occ = buildStaticOccluderRecord(ugCasters[i]);
+      tubeOccs.push(occ);
+      rec.undergroundOccluders.push(occ);
+    }
+
+    if (!rec.tunnelLights) rec.tunnelLights = [];
+    const cosInner = Math.cos(0.45);
+    const cosOuter = Math.cos(1.18);
+    const sinOuter = Math.sin(1.18);
+    for (const sx of [-24, 0, 24]) {
+      for (const sz of [4.26, 14.54]) {
+        pushLightAnchor(
+          rec.lightAnchors,
+          cx,
+          cz,
+          0,
+          sx,
+          -3.55,
+          sz,
+          0xffb662,
+          9.0,
+          20,
+          1.45,
+          rng() * Math.PI * 2,
+          true,
+          undefined,
+          true
+        );
+        const isNorth = sz < 9.4;
+        const cone: ConeLightData = {
+          id: `${rec.key}_riv_tube_${isNorth ? 'n' : 's'}_${sx}`,
+          origin: new THREE.Vector3(cx + sx, -3.55, cz + sz),
+          direction: new THREE.Vector3(0, -0.42, isNorth ? 0.907 : -0.907).normalize(),
+          cosInner,
+          cosOuter,
+          sinOuter,
+          range: 18.0,
+          color: 0xffb662,
+          intensity: 0.45,
+          isUnderground: true,
+        };
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          tubeOccs,
+          cone,
+          22.0,
+          -1,
+          -1,
+          0.035
+        );
+        rec.tunnelLights.push(cone);
+      }
+    }
+
+    rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -12);
+    rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 38);
+    rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 38);
+  }
+
+  function buildRiverBlock(
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    rng: () => number,
+    key: string
+  ): CityBlockRecord {
+    if (isRiverCanalBlock(bx, bz)) {
+      return buildCanalBlock(bx, bz, cx, cz, rng, key);
+    }
+    return buildNaturalRiverBlock(bx, bz, cx, cz, rng, key);
+  }
+
+  return {
+    buildRiverBlock,
+    attachOwnedBridgesToBlock,
+    setWaterShaderMode: (mode) => {
+      currentMode = mode;
+      syncWaterUniforms();
+    },
+    setSpecularEnabled: (enabled) => {
+      specularEnabled = enabled;
+      syncWaterUniforms();
+    },
+    update: (elapsed) => {
+      uTime.value = elapsed;
+    },
+    dispose: () => {
+      // Geometries and materials registered via ctx.regGeo / ctx.regMat are disposed by builderCtx.dispose()
+    },
+  };
+}

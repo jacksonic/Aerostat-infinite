@@ -39,6 +39,16 @@ import {
 } from './shared';
 import { getMountainHeightAt } from './mountains';
 import { doesBoxIntersectMonorailTunnel } from './yellowMonorail';
+import {
+  RIVER_CANAL_CENTER_X,
+  RIVER_CANAL_WATER_HALF_W,
+  RIVER_CANAL_WEST_BX,
+  RIVER_WATER_BASE_Y,
+  evalRiverFieldAt,
+  evalRiverWaterSurfaceYAt,
+  getOwnedRiverBridgesForBlock,
+  isRiverCanalBlock,
+} from './riverNetwork';
 
 /**
  * Dynamic Level-of-Detail (LOD1) generator for city blocks.
@@ -111,6 +121,8 @@ const COL_ROCK_GRANITE = 0x7a818b;
 const COL_ROCK_SANDSTONE = 0x8d7b64;
 const COL_ROCK_SLATE = 0x565d67;
 const COL_SCRUB_JUNIPER = 0x33442e;
+const COL_RIVER_WATER = 0x123244;
+const COL_RIVER_FOAM = 0x628094;
 
 const HOUSE_COLORS = [COL_HOUSE_CREAM, COL_HOUSE_SAGE, COL_HOUSE_BLUE, COL_LIMESTONE];
 
@@ -1612,7 +1624,95 @@ export function createBlockLodGenerator(
             }
           }
         }
+      } else if (kind === 'river') {
+        if (isRiverCanalBlock(bx, bz)) {
+          // Downtown 2-block-wide stone canal: dark blue-teal water + stepped granite embankment & avenue
+          const isWest = bx === RIVER_CANAL_WEST_BX;
+          const bankSign = isWest ? -1 : 1;
+          const wMinX = isWest ? -15.5 : -35.0;
+          const wMaxX = isWest ? 35.0 : 15.5;
+          b.pushGroundQuad(wMinX, wMaxX, -35, 35, RIVER_WATER_BASE_Y, COL_RIVER_WATER);
+          b.pushBox(6.0, 0.3, GRID_STEP, bankSign * 32.0, -0.15, 0, COL_ASPHALT);
+          b.pushBox(8.5, 2.4, GRID_STEP, bankSign * 24.75, -1.06, 0, COL_SIDEWALK);
+          b.pushBox(5.5, 1.3, GRID_STEP, bankSign * 17.75, -1.8, 0, COL_LIMESTONE);
+        } else {
+          const rBlocks = Math.hypot(bx, bz);
+          const bankHex =
+            rBlocks <= 40.5
+              ? COL_LAWN
+              : rBlocks < COUNTRY_WILDERNESS_BLOCKS
+                ? COL_MEADOW
+                : COL_SCRUB_GRASS;
+          pushCountryHeightfield(b, cx, cz, bankHex, bankHex, Math.max(4, terrainSteps));
+          // Overlay river water quads across wet cells of this block
+          const wSteps = 5;
+          const step = GRID_STEP / wSteps;
+          for (let iz = 0; iz < wSteps; iz++) {
+            for (let ix = 0; ix < wSteps; ix++) {
+              const x0 = -35 + ix * step;
+              const x1 = x0 + step;
+              const z0 = -35 + iz * step;
+              const z1 = z0 + step;
+              const midWx = cx + (x0 + x1) * 0.5;
+              const midWz = cz + (z0 + z1) * 0.5;
+              const s = evalRiverFieldAt(midWx, midWz);
+              if (s.inInfluence && s.distFromCenter <= s.halfWidth + 5.0) {
+                const wy = evalRiverWaterSurfaceYAt(midWx, midWz);
+                b.pushGroundQuad(
+                  x0,
+                  x1,
+                  z0,
+                  z1,
+                  wy,
+                  s.rapids > 0.55 ? COL_RIVER_FOAM : COL_RIVER_WATER
+                );
+              }
+            }
+          }
+        }
       }
+
+      // Emit crisp LOD silhouettes for any fancy river bridge owned by this block
+      const ownedBridges = getOwnedRiverBridgesForBlock(bx, bz);
+      if (ownedBridges.length > 0) {
+        for (let bi = 0; bi < ownedBridges.length; bi++) {
+          const br = ownedBridges[bi];
+          const spanLen = br.spanMax - br.spanMin;
+          const midAlong = (br.spanMin + br.spanMax) * 0.5;
+          const deckW = br.totalHalfW * 2.0;
+          const deckY =
+            Math.hypot(br.axis === 'EW' ? midAlong : br.centerPerp, br.axis === 'EW' ? br.centerPerp : midAlong) /
+              GRID_STEP <=
+            40.5
+              ? br.archRise * 0.65
+              : getCountryTerrainHeightAt(
+                  seed,
+                  br.axis === 'EW' ? br.spanMin : br.centerPerp,
+                  br.axis === 'EW' ? br.centerPerp : br.spanMin
+                ) +
+                br.archRise * 0.65;
+          if (br.axis === 'EW') {
+            const lx = midAlong - cx;
+            const lz = br.centerPerp - cz;
+            b.pushBox(spanLen, 1.4, deckW, lx, deckY - 0.5, lz, COL_LIMESTONE);
+            if (br.style === 'tied_arch' || br.style === 'country_truss') {
+              b.pushBox(spanLen * 0.85, 6.2, 1.0, lx, deckY + 3.4, lz - br.roadHalfW, COL_STEEL);
+              b.pushBox(spanLen * 0.85, 6.2, 1.0, lx, deckY + 3.4, lz + br.roadHalfW, COL_STEEL);
+            }
+          } else {
+            const lx = br.centerPerp - cx;
+            const lz = midAlong - cz;
+            b.pushBox(deckW, 1.4, spanLen, lx, deckY - 0.5, lz, COL_LIMESTONE);
+            if (br.style === 'tied_arch' || br.style === 'country_truss') {
+              b.pushBox(1.0, 6.2, spanLen * 0.85, lx - br.roadHalfW, deckY + 3.4, lz, COL_STEEL);
+              b.pushBox(1.0, 6.2, spanLen * 0.85, lx + br.roadHalfW, deckY + 3.4, lz, COL_STEEL);
+            }
+          }
+        }
+      }
+
+      void RIVER_CANAL_CENTER_X;
+      void RIVER_CANAL_WATER_HALF_W;
 
       if (hasMono) {
         pushMonorailViaductLod(b);

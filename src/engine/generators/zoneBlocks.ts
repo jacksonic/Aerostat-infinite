@@ -71,6 +71,7 @@ import {
   buildWalkableMidtownHouse,
   createMidtownHouseInteriorMaterials,
 } from './midtownHouseInterior';
+import { isPointInRiverChannel } from './riverNetwork';
 
 const _instDummy = new THREE.Object3D();
 
@@ -6212,6 +6213,7 @@ export function createZoneBlocksGenerator(
       const wx = cx + lx;
       const wz = cz + lz;
       if (isPointInWestRailClearance(wx, wz, pad)) return false;
+      if (isPointInRiverChannel(wx, wz, pad + 3.5)) return false;
       // Keep Ski Chalet base station, footpath & lower cable launch corridor completely clear
       if (wx >= -196.0 - pad && wx <= -124.0 + pad && wz >= -7075.0 - pad && wz <= -6960.0 + pad) {
         return false;

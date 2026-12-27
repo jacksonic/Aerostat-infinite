@@ -29,6 +29,7 @@ import {
 } from './streetcarNetwork';
 import { CarParkingBay, getBrownstoneCarBays } from './truckYards';
 import { isPointInWestRailClearance } from './westRailNetwork';
+import { evalRiverBridgeDeckAt, isPointInRiverChannel } from './riverNetwork';
 
 export interface StreetcarTrackGenerator {
   attachStreetcarInfrastructure: (rec: CityBlockRecord) => void;
@@ -296,6 +297,9 @@ export function createStreetcarTrackGenerator(
         return false;
       }
       if (isInFrontOfAlleyMouth(wx, wz)) {
+        return false;
+      }
+      if (isPointInRiverChannel(wx, wz, 2.5)) {
         return false;
       }
       return true;
@@ -588,6 +592,11 @@ export function createStreetcarTrackGenerator(
         const nx = -seg.tz;
         const nz = seg.tx;
 
+        const sampleBridgeY = (wx: number, wz: number, baseY: number): number => {
+          const br = evalRiverBridgeDeckAt(wx, wz);
+          return br.onBridge ? Math.max(baseY, br.deckY) : baseY;
+        };
+
         if (isAxisNS) {
           if (seg.x0 >= bMinX && seg.x0 < bMaxX) {
             const zLo = Math.max(bMinZ, Math.min(seg.z0, seg.z1));
@@ -596,7 +605,29 @@ export function createStreetcarTrackGenerator(
               const key = `ns:${Math.round(seg.x0 * 100)}:${Math.round(seg.y0 * 100)}`;
               const uncovered = claimUncoveredIntervals(key, zLo, zHi);
               for (const [za, zb] of uncovered) {
-                emitStraightRailsAndWire(seg.x0, seg.y0, za, seg.x0, seg.y0, zb, nx, nz);
+                const hasBr =
+                  evalRiverBridgeDeckAt(seg.x0, za).onBridge ||
+                  evalRiverBridgeDeckAt(seg.x0, (za + zb) * 0.5).onBridge ||
+                  evalRiverBridgeDeckAt(seg.x0, zb).onBridge;
+                if (hasBr) {
+                  const steps = Math.max(2, Math.ceil((zb - za) / 5.0));
+                  for (let si = 0; si < steps; si++) {
+                    const zA = za + ((zb - za) * si) / steps;
+                    const zB = za + ((zb - za) * (si + 1)) / steps;
+                    emitStraightRailsAndWire(
+                      seg.x0,
+                      sampleBridgeY(seg.x0, zA, seg.y0),
+                      zA,
+                      seg.x0,
+                      sampleBridgeY(seg.x0, zB, seg.y0),
+                      zB,
+                      nx,
+                      nz
+                    );
+                  }
+                } else {
+                  emitStraightRailsAndWire(seg.x0, seg.y0, za, seg.x0, seg.y0, zb, nx, nz);
+                }
               }
             }
           }
@@ -608,7 +639,29 @@ export function createStreetcarTrackGenerator(
               const key = `ew:${Math.round(seg.z0 * 100)}:${Math.round(seg.y0 * 100)}`;
               const uncovered = claimUncoveredIntervals(key, xLo, xHi);
               for (const [xa, xb] of uncovered) {
-                emitStraightRailsAndWire(xa, seg.y0, seg.z0, xb, seg.y0, seg.z0, nx, nz);
+                const hasBr =
+                  evalRiverBridgeDeckAt(xa, seg.z0).onBridge ||
+                  evalRiverBridgeDeckAt((xa + xb) * 0.5, seg.z0).onBridge ||
+                  evalRiverBridgeDeckAt(xb, seg.z0).onBridge;
+                if (hasBr) {
+                  const steps = Math.max(2, Math.ceil((xb - xa) / 5.0));
+                  for (let si = 0; si < steps; si++) {
+                    const xA = xa + ((xb - xa) * si) / steps;
+                    const xB = xa + ((xb - xa) * (si + 1)) / steps;
+                    emitStraightRailsAndWire(
+                      xA,
+                      sampleBridgeY(xA, seg.z0, seg.y0),
+                      seg.z0,
+                      xB,
+                      sampleBridgeY(xB, seg.z0, seg.y0),
+                      seg.z0,
+                      nx,
+                      nz
+                    );
+                  }
+                } else {
+                  emitStraightRailsAndWire(xa, seg.y0, seg.z0, xb, seg.y0, seg.z0, nx, nz);
+                }
               }
             }
           }

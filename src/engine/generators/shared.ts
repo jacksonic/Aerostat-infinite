@@ -16,6 +16,11 @@ import {
 } from '../shadowVolumes';
 import { isGreenYardBlock } from './greenYardPath';
 import { isBlueLineStationBlock } from './blueLinePath';
+import {
+  applyRiverTerrainCarve,
+  isRiverBlock,
+  isRiverWaterfrontMouthBlock,
+} from './riverNetwork';
 
 export const WATERFRONT_BZ = 1;
 export const OCEAN_START_BZ = 2;
@@ -179,11 +184,11 @@ export function isRedLineSwitchingYardBlock(bx: number, bz: number): boolean {
 }
 
 export function isDiagonalRedLineStation(bx: number, bz: number): boolean {
-  return bx === bz && bx % 2 === 0 && bz <= 0 && bx >= RED_LINE_MAX_STATION_B;
+  return bx === bz && bx % 2 === 0 && bz <= 0 && bx >= RED_LINE_MAX_STATION_B && !isRiverBlock(bx, bz);
 }
 
 export function isDiagonalRedLineTunnel(bx: number, bz: number): boolean {
-  return bx === bz && bx % 2 !== 0 && bz < 0 && bx > RED_LINE_MAX_STATION_B;
+  return bx === bz && (bx % 2 !== 0 || isRiverBlock(bx, bz)) && bz < 0 && bx > RED_LINE_MAX_STATION_B;
 }
 
 export function isDiagonalRedLineTerminusStub(bx: number, bz: number): boolean {
@@ -762,7 +767,8 @@ export type CityBlockKind =
   | 'mountain'
   | 'scrub_grass'
   | 'rocky_dirt'
-  | 'rock_formation';
+  | 'rock_formation'
+  | 'river';
 
 export function isWildernessBlockKind(kind: CityBlockKind): boolean {
   return kind === 'scrub_grass' || kind === 'rocky_dirt' || kind === 'rock_formation';
@@ -843,8 +849,12 @@ export function getLowriseRotSteps(seed: number, bx: number, bz: number): number
 
 export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlockKind {
   if (bz >= OCEAN_START_BZ) return 'ocean';
-  if (bz === WATERFRONT_BZ) return 'waterfront';
+  if (bz === WATERFRONT_BZ) {
+    if (isRiverWaterfrontMouthBlock(bx, bz)) return 'river';
+    return 'waterfront';
+  }
   if (isMountainBlock(bx, bz)) return 'mountain';
+  if (isRiverBlock(bx, bz)) return 'river';
   if (bx === 0 && bz === -1) return 'hotel';
   if (bx === 0 && bz === 0) return 'union';
   if (bx === -1 && bz === 0) return 'west_terminal';
@@ -963,7 +973,8 @@ function isCountryElevatedBlock(seed: number, bx: number, bz: number): boolean {
     kind === 'scrub_grass' ||
     kind === 'rocky_dirt' ||
     kind === 'rock_formation' ||
-    kind === 'mountain'
+    kind === 'mountain' ||
+    (kind === 'river' && Math.hypot(bx, bz) > MIDTOWN_RADIUS_BLOCKS)
   );
 }
 
@@ -1112,14 +1123,10 @@ export function getCountryCornerHeight(seed: number, ix: number, iz: number): nu
 }
 
 /**
- * Continuous C1 country & wilderness terrain height at any world (wx, wz):
- * - Inner country & farm-mix band (r <= 70.6 blocks): flat block plateaus inside [-29, +29],
- *   smooth embankment hills across [29.0 .. 32.2], and flat roads at neighbor averages.
- * - Outer wilderness (r >= 70.6 .. 100 blocks): smoothly transitions into pure continuous 10m
- *   rolling terrain that curves seamlessly into the mountain foothills at r = 100 blocks.
- * Guaranteed bit-for-bit continuous across every ±35 block boundary!
+ * Uncarved country & wilderness terrain height (used for bridge abutment elevation endpoints
+ * so country bridges spring smoothly from the surrounding bank level).
  */
-export function getCountryTerrainHeightAt(seed: number, wx: number, wz: number): number {
+export function getUncarvedCountryTerrainHeightAt(seed: number, wx: number, wz: number): number {
   const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
   const smoothBlend = smoothstep01((rBlocks - (COUNTRY_WILDERNESS_BLOCKS + 0.6)) / 3.0);
   if (smoothBlend >= 1.0) {
@@ -1185,6 +1192,19 @@ export function getCountryTerrainHeightAt(seed: number, wx: number, wz: number):
   }
   const hSmooth = evalWildernessBaseHeightAt(seed, wx, wz);
   return THREE.MathUtils.lerp(hBlocky, hSmooth, smoothBlend);
+}
+
+/**
+ * Continuous C1 country & wilderness terrain height at any world (wx, wz),
+ * with smooth river & tributary valley carving along the West River network.
+ * Guaranteed bit-for-bit continuous across every ±35 block boundary!
+ */
+export function getCountryTerrainHeightAt(seed: number, wx: number, wz: number): number {
+  const raw = getUncarvedCountryTerrainHeightAt(seed, wx, wz);
+  if (Math.hypot(wx, wz) / GRID_STEP <= MIDTOWN_RADIUS_BLOCKS - 0.5) {
+    return raw;
+  }
+  return applyRiverTerrainCarve(wx, wz, raw);
 }
 
 /**

@@ -184,6 +184,11 @@ import {
   SalvageMarketSystem,
   createSalvageMarketSystem,
 } from './generators/salvageMarket';
+import {
+  createRiverBlockGenerator,
+  getRiverGroundHeightAt,
+} from './generators/riverBlock';
+import { isRiverBlock } from './generators/riverNetwork';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -345,6 +350,7 @@ export function createCityGenerator(
   const botanicalGardens = createBotanicalGardensGenerator(builderCtx, subway);
   const empireState = createEmpireStateGenerator(builderCtx, streetProps);
   const chatsworthComplex = createChatsworthComplexGenerator(builderCtx, streetProps, subway);
+  const riverBlock = createRiverBlockGenerator(builderCtx);
 
   const { buildUnionStationBlock } = unionStation;
   const { buildHotelBlock } = hotel;
@@ -711,9 +717,27 @@ export function createCityGenerator(
       return buildMountainBlock(bx, bz, cx, cz, key);
     }
 
+    if (kind === 'river') {
+      const rec = riverBlock.buildRiverBlock(bx, bz, cx, cz, rng, key);
+      if (isDiagonalRedLineTunnel(bx, bz)) {
+        attachDiagonalRedLineTunnel(rec, rng, false);
+      }
+      if (hasBlueTunnelAtBlock(bx, bz)) {
+        blueLineBuilder.attachBlueLineTunnel(rec, rng);
+      }
+      if (isYellowMonorailBlock(bx, bz)) {
+        yellowMonorail.attachYellowMonorailViaduct(rec, kind, rng);
+      }
+      streetcarTrack.attachStreetcarInfrastructure(rec);
+      return rec;
+    }
+
     if (kind === 'waterfront') {
       const hasSouthSubwayEntry =
-        bx % 2 === 0 && !isGreenYardBlock(bx, bz - 1) && isGreenLineSubwayBlock(bx, bz - 1);
+        bx % 2 === 0 &&
+        !isGreenYardBlock(bx, bz - 1) &&
+        !isRiverBlock(bx, bz - 1) &&
+        isGreenLineSubwayBlock(bx, bz - 1);
       const rec = buildWaterfrontTerminalBlock(
         bx,
         bz,
@@ -794,12 +818,15 @@ export function createCityGenerator(
     const isNSConnector =
       bx % 2 === 0 &&
       bz % 2 !== 0 &&
+      !isRiverBlock(bx, bz - 1) &&
+      !isRiverBlock(bx, bz + 1) &&
       isGreenLineSubwayBlock(bx, bz - 1) &&
       isGreenLineSubwayBlock(bx, bz + 1);
     const hasSouthSubwayEntry =
       bx % 2 === 0 &&
       (bz - 1) % 2 === 0 &&
       !isGreenYardBlock(bx, bz - 1) &&
+      !isRiverBlock(bx, bz - 1) &&
       isGreenLineSubwayBlock(bx, bz - 1);
 
     if (kind === 'garden') {
@@ -946,6 +973,7 @@ export function createCityGenerator(
     if (isWestRailCorridorBlock(bx, bz)) {
       westRailTrack.attachWestRailInfrastructure(rec);
     }
+    riverBlock.attachOwnedBridgesToBlock(rec, rng);
     streetcarTrack.attachStreetcarInfrastructure(rec);
     return rec;
   }
@@ -2655,6 +2683,11 @@ export function createCityGenerator(
       return harborGroundY;
     }
 
+    const riverGroundY = getRiverGroundHeightAt(seed, x, z, currentFootY);
+    if (riverGroundY !== null) {
+      return riverGroundY;
+    }
+
     // World-space lookup for 45° Diagonal Red Line transfer stairs, mezzanine, and lower island platform
     if (currentFootY < -5.2) {
       const uWorld = (x + z) * Math.SQRT1_2;
@@ -3542,12 +3575,14 @@ export function createCityGenerator(
   const setWaterShaderMode = (mode: WaterShaderMode): void => {
     currentWaterMode = mode;
     titanicHarbor.setWaterShaderMode(mode);
+    riverBlock.setWaterShaderMode(mode);
     syncBeachWaterMaterials();
   };
 
   const setSpecularEnabled = (enabled: boolean): void => {
     specularLightingEnabled = enabled;
     titanicHarbor.setSpecularEnabled(enabled);
+    riverBlock.setSpecularEnabled(enabled);
     syncBeachWaterMaterials();
   };
 
@@ -3568,6 +3603,7 @@ export function createCityGenerator(
     fogDensity: number,
     highlightsEnabled: boolean
   ): void => {
+    riverBlock.update(elapsed);
     builderCtx.fountainParticles.update(
       elapsed,
       pointScale,
@@ -3752,6 +3788,7 @@ export function createCityGenerator(
       titanicHarbor.dispose();
       skiChalet.dispose();
       salvageMarket.dispose();
+      riverBlock.dispose();
       builderCtx.dispose();
     },
   };

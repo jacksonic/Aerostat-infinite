@@ -15,7 +15,13 @@ import {
   extrudeTemplateIntoBuffer,
   sphereIntersectsCone,
 } from '../shadowVolumes';
-import { GRID_STEP, WATERFRONT_BZ, getCountryTerrainHeightAt } from './shared';
+import {
+  GRID_STEP,
+  WATERFRONT_BZ,
+  getCountryTerrainHeightAt,
+  getUncarvedCountryTerrainHeightAt,
+} from './shared';
+import { evalRiverBridgeDeckAt } from './riverNetwork';
 import { StreetcarNetwork } from './streetcarNetwork';
 import {
   HotelCarBay,
@@ -2240,10 +2246,17 @@ export function createDrivingCarSystem(
         }
       }
       actor.x = nextX;
-      const wrCross = evalWestRailRoadCrossingY(seed, nextX, nextZ, 0.3);
-      actor.y =
-        (wrCross ? Math.max(_sampleScratch.y, wrCross.y) : _sampleScratch.y) +
-        getCountryTerrainHeightAt(seed, nextX, nextZ);
+      const riverBr = evalRiverBridgeDeckAt(nextX, nextZ, (ax, az) =>
+        getUncarvedCountryTerrainHeightAt(seed, ax, az)
+      );
+      if (riverBr.onBridge) {
+        actor.y = riverBr.deckY;
+      } else {
+        const wrCross = evalWestRailRoadCrossingY(seed, nextX, nextZ, 0.3);
+        actor.y =
+          (wrCross ? Math.max(_sampleScratch.y, wrCross.y) : _sampleScratch.y) +
+          getCountryTerrainHeightAt(seed, nextX, nextZ);
+      }
       actor.z = nextZ;
       const baseYaw = Math.atan2(_sampleScratch.fwdX, _sampleScratch.fwdZ);
       const targetYaw = baseYaw + actor.evadeYawOffset + actor.bumpYawOffset;

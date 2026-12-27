@@ -1,0 +1,1078 @@
+import * as THREE from 'three';
+import {
+  COUNTRY_WILDERNESS_BLOCKS,
+  DOWNTOWN_RADIUS_BLOCKS,
+  GRID_STEP,
+  MIDTOWN_RADIUS_BLOCKS,
+  MOUNTAIN_START_RADIUS,
+  STREET_WIDTH,
+  WATERFRONT_BZ,
+  getMountainBoundaryRadiusM,
+} from './shared';
+
+/**
+ * Metropolis West River Network ("Metropolis River" / "West Canal & Three Alpine Forks").
+ *
+ * Single deterministic source of truth for:
+ * - Downtown 2-block-wide Art Deco Stone Canal along bx ∈ {-8, -7} (x = -525 m, bz ∈ [-18, +1]),
+ *   opening cleanly into the harbor ocean at bz = 1 (WATER_LEVEL_Y = -2.20 m), completely clear
+ *   of Union West Terminal, Chatsworth Complex, Yellow Monorail Harbor Loop, Titanic Pier,
+ *   all Blue Line stations, and all downtown streetcar home routes (sx = -7 is a buffer street!).
+ * - Midtown 2-block-wide naturally zigzagging river (bz ∈ [-39, -19]), weaving between
+ *   bx ∈ [-11, -6] completely clear of every Blue Line & Red Line station.
+ * - Country 2-block-wide naturally zigzagging river (bz ∈ [-52, -40]) up to Country Confluence #1
+ *   at (-910, -3640) (bx = -13, bz = -52).
+ * - East-Central Fork winding from Country Confluence #1 into Scrub/Wilderness Confluence #2
+ *   at (-1190, -5040) (bx = -17, bz = -72).
+ * - Three Alpine Tributaries rising from mountain waterfalls & whitewater rapids:
+ *   1. West Fork ("Cascade Gorge"): NW from Country Confluence #1 to mountain foot ~(-3080, -6460).
+ *   2. Center Fork ("Granite Falls"): NNW from Scrub Confluence #2 to mountain foot ~(-1680, -6790).
+ *   3. East Fork ("Silverhead Falls"): NNE from Scrub Confluence #2 to mountain foot ~(-640, -6965),
+ *      safely west of the Ski Chalet (-276) and Silver Zephyr (-105).
+ */
+
+export const RIVER_WATER_BASE_Y = -2.2; // Exact match with ocean WATER_LEVEL_Y
+export const RIVER_CANAL_CENTER_X = -525.0; // Midpoint between bx = -8 (-560) and bx = -7 (-490)
+export const RIVER_CANAL_WEST_BX = -8;
+export const RIVER_CANAL_EAST_BX = -7;
+export const RIVER_CANAL_NORTH_BZ = -18;
+export const RIVER_CANAL_NORTH_Z = (RIVER_CANAL_NORTH_BZ - 0.5) * GRID_STEP; // -1295.0
+export const RIVER_CANAL_WATER_HALF_W = 50.0; // 100m wide stone canal water channel (leaves 14m promenade+road each bank)
+export const RIVER_CANAL_PROMENADE_Y = -1.15;
+
+export type RiverBranchId = 'main' | 'east_central' | 'trib_west' | 'trib_center' | 'trib_east';
+
+export type RiverBridgeStyle =
+  | 'art_deco_canal'
+  | 'tied_arch'
+  | 'beaux_arts'
+  | 'country_stone'
+  | 'country_truss';
+
+export interface RiverSegment {
+  branchId: RiverBranchId;
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  dx: number;
+  dz: number;
+  len: number;
+  invLenSq: number;
+  /** Downstream unit flow vector (pointing toward ocean / +Z). */
+  flowX: number;
+  flowZ: number;
+  halfW0: number;
+  halfW1: number;
+  bankW0: number;
+  bankW1: number;
+  rapids0: number;
+  rapids1: number;
+  isCanal: boolean;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface RiverWaterfallSpec {
+  id: 'trib_west' | 'trib_center' | 'trib_east';
+  name: string;
+  /** Direction angle from Union Station (theta = atan2(-wz, wx)). */
+  theta: number;
+  /** Mountain foot world coordinates (at exact jagged mountain boundary). */
+  footX: number;
+  footZ: number;
+  /** Upper source point high up on the alpine ridge (dr ~ +500m into massif). */
+  topX: number;
+  topZ: number;
+  /** Downstream unit vector from mountain top to foot. */
+  downX: number;
+  downZ: number;
+  /** Gorge / cascade half-width in meters. */
+  cascadeHalfW: number;
+  /** Total length along the mountain slope from top to foot (m). */
+  slopeLen: number;
+  /** Number of major waterfall cliff tiers along the chute. */
+  tierCount: number;
+}
+
+export interface RiverFieldSample {
+  inInfluence: boolean;
+  inWater: boolean;
+  distFromCenter: number;
+  /** Signed lateral coordinate (- = west/left bank looking downstream, + = east/right bank). */
+  signedLateral: number;
+  halfWidth: number;
+  bankWidth: number;
+  waterY: number;
+  bedY: number;
+  flowX: number;
+  flowZ: number;
+  isCanal: boolean;
+  rapids: number;
+  branchId: RiverBranchId;
+}
+
+export interface RiverBridgeSpan {
+  axis: 'EW' | 'NS';
+  /** Street index (sz for EW bridge, sx for NS bridge). */
+  streetIdx: number;
+  /** Centerline coordinate on the perpendicular axis (worldZ for EW, worldX for NS). */
+  centerPerp: number;
+  /** Span start/end along the bridge roadway (worldX for EW, worldZ for NS). */
+  spanMin: number;
+  spanMax: number;
+  /** Water channel bounds under the bridge (for piers & arch springing). */
+  waterMin: number;
+  waterMax: number;
+  /** Base abutment elevation at spanMin and spanMax. */
+  baseYMin: number;
+  baseYMax: number;
+  /** Peak arch rise above linear abutment interpolation at mid-span (m). */
+  archRise: number;
+  /** Roadway half-width (6.0m). */
+  roadHalfW: number;
+  /** Outer sidewalk/parapet half-width (8.4m in city, 7.6m in country). */
+  totalHalfW: number;
+  style: RiverBridgeStyle;
+  isCanal: boolean;
+}
+
+export interface RiverBridgeDeckEval {
+  onBridge: boolean;
+  onRoadway: boolean;
+  onSidewalk: boolean;
+  deckY: number;
+  slopeX: number;
+  slopeZ: number;
+  bridge: RiverBridgeSpan | null;
+}
+
+function smoothstep01(t: number): number {
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Catmull-Rom spline interpolation for natural river bends and meanders.
+ */
+function samplePolylineCatmullRom(
+  pts: ReadonlyArray<readonly [number, number, number, number, number]>, // [x, z, halfW, bankW, rapids]
+  substepsPerSpan: number
+): Array<{ x: number; z: number; halfW: number; bankW: number; rapids: number }> {
+  const out: Array<{ x: number; z: number; halfW: number; bankW: number; rapids: number }> = [];
+  const n = pts.length;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(n - 1, i + 2)];
+    const steps = i === n - 2 ? substepsPerSpan : substepsPerSpan;
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const cr = (v0: number, v1: number, v2: number, v3: number) =>
+        0.5 *
+        (2 * v1 +
+          (-v0 + v2) * t +
+          (2 * v0 - 5 * v1 + 4 * v2 - v3) * t2 +
+          (-v0 + 3 * v1 - 3 * v2 + v3) * t3);
+      out.push({
+        x: cr(p0[0], p1[0], p2[0], p3[0]),
+        z: cr(p0[1], p1[1], p2[1], p3[1]),
+        halfW: THREE.MathUtils.lerp(p1[2], p2[2], t),
+        bankW: THREE.MathUtils.lerp(p1[3], p2[3], t),
+        rapids: THREE.MathUtils.lerp(p1[4], p2[4], t),
+      });
+    }
+  }
+  const last = pts[n - 1];
+  out.push({ x: last[0], z: last[1], halfW: last[2], bankW: last[3], rapids: last[4] });
+  return out;
+}
+
+// Snap a mountain foot coordinate cleanly onto the jagged mountain boundary contour (dr = -18m)
+function resolveMountainFootPoint(approxX: number, approxZ: number): { x: number; z: number; theta: number } {
+  const theta = Math.atan2(-approxZ, approxX);
+  const rBound = getMountainBoundaryRadiusM(
+    MOUNTAIN_START_RADIUS * Math.cos(theta),
+    -MOUNTAIN_START_RADIUS * Math.sin(theta)
+  );
+  const rFoot = rBound - 18.0;
+  return {
+    x: rFoot * Math.cos(theta),
+    z: -rFoot * Math.sin(theta),
+    theta,
+  };
+}
+
+function buildWaterfallSpec(
+  id: 'trib_west' | 'trib_center' | 'trib_east',
+  name: string,
+  foot: { x: number; z: number; theta: number },
+  slopeLen: number,
+  cascadeHalfW: number,
+  tierCount: number
+): RiverWaterfallSpec {
+  const ux = Math.cos(foot.theta);
+  const uz = -Math.sin(foot.theta);
+  const topX = foot.x + ux * slopeLen;
+  const topZ = foot.z + uz * slopeLen;
+  return {
+    id,
+    name,
+    theta: foot.theta,
+    footX: foot.x,
+    footZ: foot.z,
+    topX,
+    topZ,
+    downX: -ux,
+    downZ: -uz,
+    cascadeHalfW,
+    slopeLen,
+    tierCount,
+  };
+}
+
+// Confluence anchor coordinates (Country zone & Scrub zone)
+export const COUNTRY_CONFLUENCE_X = -910.0; // bx = -13
+export const COUNTRY_CONFLUENCE_Z = -3640.0; // bz = -52 (r = 53.6 blocks -> Country Zone)
+export const SCRUB_CONFLUENCE_X = -1190.0; // bx = -17
+export const SCRUB_CONFLUENCE_Z = -5040.0; // bz = -72 (r = 74.0 blocks -> Scrub/Wilderness Zone)
+
+const RIVER_WATERFALL_SPECS_LIST: RiverWaterfallSpec[] = [];
+const ALL_RIVER_SEGMENTS: RiverSegment[] = [];
+
+// Spatial Z-band index (200m buckets) for O(1) river field queries on any world coordinate
+const Z_BUCKET_SIZE = 200.0;
+const Z_BUCKET_MIN = -7400.0;
+const Z_BUCKET_MAX = 400.0;
+const Z_BUCKET_COUNT = Math.ceil((Z_BUCKET_MAX - Z_BUCKET_MIN) / Z_BUCKET_SIZE);
+const SEGMENTS_BY_Z_BUCKET: RiverSegment[][] = Array.from({ length: Z_BUCKET_COUNT }, () => []);
+
+// Global bounding box for ultra-fast rejection of points east of the river or south of ocean
+let RIVER_GLOBAL_MIN_X = Infinity;
+let RIVER_GLOBAL_MAX_X = -Infinity;
+let RIVER_GLOBAL_MIN_Z = Infinity;
+let RIVER_GLOBAL_MAX_Z = -Infinity;
+
+const RIVER_BLOCK_KEYS = new Set<string>();
+const RIVER_CANAL_KEYS = new Set<string>();
+const RIVER_ROW_BOUNDS = new Map<number, { minBx: number; maxBx: number }>();
+const EW_BRIDGES_BY_SZ = new Map<number, RiverBridgeSpan[]>();
+const NS_BRIDGES_BY_SX = new Map<number, RiverBridgeSpan[]>();
+const OWNED_BRIDGES_BY_BLOCK = new Map<string, RiverBridgeSpan[]>();
+const EW_BRIDGE_BLOCK_KEYS = new Set<string>();
+const NS_BRIDGE_BLOCK_KEYS = new Set<string>();
+const BLOCKED_NS_STREETS = new Set<string>();
+
+let _riverNetworkInitialized = false;
+
+function pushPolylineSegments(
+  branchId: RiverBranchId,
+  pts: ReadonlyArray<{ x: number; z: number; halfW: number; bankW: number; rapids: number }>,
+  isCanal: boolean
+): void {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lenSq = dx * dx + dz * dz;
+    if (lenSq < 1e-4) continue;
+    const len = Math.sqrt(lenSq);
+    const pad = Math.max(a.halfW + a.bankW, b.halfW + b.bankW) + 4.0;
+    ALL_RIVER_SEGMENTS.push({
+      branchId,
+      x0: a.x,
+      z0: a.z,
+      x1: b.x,
+      z1: b.z,
+      dx,
+      dz,
+      len,
+      invLenSq: 1.0 / lenSq,
+      flowX: dx / len,
+      flowZ: dz / len,
+      halfW0: a.halfW,
+      halfW1: b.halfW,
+      bankW0: a.bankW,
+      bankW1: b.bankW,
+      rapids0: a.rapids,
+      rapids1: b.rapids,
+      isCanal,
+      minX: Math.min(a.x, b.x) - pad,
+      maxX: Math.max(a.x, b.x) + pad,
+      minZ: Math.min(a.z, b.z) - pad,
+      maxZ: Math.max(a.z, b.z) + pad,
+    });
+  }
+}
+
+function registerRiverBlock(bx: number, bz: number, isCanal = false): void {
+  const key = `${bx},${bz}`;
+  RIVER_BLOCK_KEYS.add(key);
+  if (isCanal) {
+    RIVER_CANAL_KEYS.add(key);
+  }
+  const existing = RIVER_ROW_BOUNDS.get(bz);
+  if (!existing) {
+    RIVER_ROW_BOUNDS.set(bz, { minBx: bx, maxBx: bx });
+  } else {
+    if (bx < existing.minBx) existing.minBx = bx;
+    if (bx > existing.maxBx) existing.maxBx = bx;
+  }
+}
+
+function pickBridgeStyle(
+  isCanal: boolean,
+  midX: number,
+  midZ: number,
+  idx: number
+): RiverBridgeStyle {
+  if (isCanal) return 'art_deco_canal';
+  const rBlocks = Math.hypot(midX, midZ) / GRID_STEP;
+  if (rBlocks <= MIDTOWN_RADIUS_BLOCKS + 0.5) {
+    return Math.abs(idx) % 2 === 0 ? 'tied_arch' : 'beaux_arts';
+  }
+  return Math.abs(idx) % 2 === 0 ? 'country_stone' : 'country_truss';
+}
+
+function ensureRiverNetworkInit(): void {
+  if (_riverNetworkInitialized) return;
+  _riverNetworkInitialized = true;
+
+  const westFoot = resolveMountainFootPoint(-3080, -6460);
+  const centerFoot = resolveMountainFootPoint(-1680, -6790);
+  const eastFoot = resolveMountainFootPoint(-640, -6965);
+
+  RIVER_WATERFALL_SPECS_LIST.push(
+    buildWaterfallSpec('trib_west', 'Cascade Gorge Falls', westFoot, 520, 14.5, 4),
+    buildWaterfallSpec('trib_center', 'Granite Falls', centerFoot, 540, 13.5, 4),
+    buildWaterfallSpec('trib_east', 'Silverhead Falls', eastFoot, 500, 13.0, 3)
+  );
+
+  // Control points ordered from UPSTREAM (north) to DOWNSTREAM (south) so flow vector points downstream (+Z)
+  const mainCanalPts: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [RIVER_CANAL_CENTER_X, RIVER_CANAL_NORTH_Z, RIVER_CANAL_WATER_HALF_W, 9.0, 0.0],
+    [RIVER_CANAL_CENTER_X, -910.0, RIVER_CANAL_WATER_HALF_W, 9.0, 0.0],
+    [RIVER_CANAL_CENTER_X, -420.0, RIVER_CANAL_WATER_HALF_W, 9.0, 0.0],
+    [RIVER_CANAL_CENTER_X, 0.0, RIVER_CANAL_WATER_HALF_W, 9.0, 0.0],
+    [RIVER_CANAL_CENTER_X, 112.0, RIVER_CANAL_WATER_HALF_W + 4.0, 9.0, 0.0],
+  ];
+
+  // Midtown & Country 2-block-wide natural zigzagging river (100% clear of all Blue Line & Red Line stations!)
+  const mainMeanderCtrl: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [COUNTRY_CONFLUENCE_X, COUNTRY_CONFLUENCE_Z, 44.0, 20.0, 0.28], // bz = -52 Country Confluence #1
+    [-670.0, -3360.0, 45.0, 19.0, 0.22], // bz = -48 zigzag East
+    [-860.0, -3045.0, 46.0, 18.0, 0.18], // bz = -43.5 zigzag West
+    [-560.0, -2765.0, 47.0, 17.0, 0.14], // bz = -39.5 Midtown/Country border
+    [-525.0, -2625.0, 47.0, 16.0, 0.10], // bz = -37.5 between (-10,-38) and (-4,-38)
+    [-735.0, -2380.0, 47.0, 16.0, 0.08], // bz = -34 zigzag West
+    [-525.0, -2100.0, 47.0, 15.0, 0.06], // bz = -30 zigzag East
+    [-665.0, -1820.0, 48.0, 15.0, 0.05], // bz = -26 zigzag West
+    [-455.0, -1540.0, 48.0, 15.0, 0.04], // bz = -22 zigzag East
+    [RIVER_CANAL_CENTER_X, RIVER_CANAL_NORTH_Z, RIVER_CANAL_WATER_HALF_W, 12.0, 0.02], // bz = -18.5 enters Downtown Canal!
+  ];
+
+  // East-Central Fork: Scrub Confluence #2 -> Country Confluence #1
+  const eastCentralCtrl: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [SCRUB_CONFLUENCE_X, SCRUB_CONFLUENCE_Z, 30.0, 18.0, 0.52],
+    [-980.0, -4655.0, 32.0, 18.0, 0.44],
+    [-1120.0, -4270.0, 34.0, 19.0, 0.36],
+    [-920.0, -3920.0, 37.0, 19.0, 0.32],
+    [COUNTRY_CONFLUENCE_X, COUNTRY_CONFLUENCE_Z, 41.0, 20.0, 0.28],
+  ];
+
+  // Tributary 1 (West Fork - Cascade Gorge): Mountain Foot -> Country Confluence #1
+  const tribWestCtrl: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [westFoot.x, westFoot.z, 16.5, 16.0, 1.0],
+    [westFoot.x + 280, westFoot.z + 420, 18.0, 16.0, 0.88],
+    [-2480.0, -5620.0, 20.0, 17.0, 0.78],
+    [-2120.0, -5140.0, 21.5, 17.0, 0.68],
+    [-1680.0, -4720.0, 23.0, 17.0, 0.58],
+    [-1420.0, -4240.0, 24.5, 18.0, 0.48],
+    [-1130.0, -3900.0, 26.0, 18.0, 0.38],
+    [COUNTRY_CONFLUENCE_X, COUNTRY_CONFLUENCE_Z, 28.0, 19.0, 0.30],
+  ];
+
+  // Tributary 2 (Center Fork - Granite Falls): Mountain Foot -> Scrub Confluence #2
+  const tribCenterCtrl: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [centerFoot.x, centerFoot.z, 15.5, 15.0, 1.0],
+    [centerFoot.x + 60, centerFoot.z + 360, 17.0, 15.0, 0.90],
+    [-1480.0, -6160.0, 18.5, 16.0, 0.78],
+    [-1560.0, -5680.0, 20.0, 16.0, 0.68],
+    [-1310.0, -5340.0, 22.0, 17.0, 0.58],
+    [SCRUB_CONFLUENCE_X, SCRUB_CONFLUENCE_Z, 24.0, 18.0, 0.52],
+  ];
+
+  // Tributary 3 (East Fork - Silverhead Falls): Mountain Foot -> Scrub Confluence #2
+  const tribEastCtrl: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [eastFoot.x, eastFoot.z, 15.0, 15.0, 1.0],
+    [eastFoot.x - 90, eastFoot.z + 360, 16.5, 15.0, 0.88],
+    [-860.0, -6220.0, 18.0, 16.0, 0.76],
+    [-780.0, -5760.0, 19.5, 16.0, 0.66],
+    [-1030.0, -5360.0, 21.5, 17.0, 0.58],
+    [SCRUB_CONFLUENCE_X, SCRUB_CONFLUENCE_Z, 24.0, 18.0, 0.52],
+  ];
+
+  pushPolylineSegments(
+    'main',
+    mainCanalPts.map(([x, z, halfW, bankW, rapids]) => ({ x, z, halfW, bankW, rapids })),
+    true
+  );
+  pushPolylineSegments('main', samplePolylineCatmullRom(mainMeanderCtrl, 6), false);
+  pushPolylineSegments('east_central', samplePolylineCatmullRom(eastCentralCtrl, 5), false);
+  pushPolylineSegments('trib_west', samplePolylineCatmullRom(tribWestCtrl, 5), false);
+  pushPolylineSegments('trib_center', samplePolylineCatmullRom(tribCenterCtrl, 5), false);
+  pushPolylineSegments('trib_east', samplePolylineCatmullRom(tribEastCtrl, 5), false);
+
+  for (let i = 0; i < ALL_RIVER_SEGMENTS.length; i++) {
+    const seg = ALL_RIVER_SEGMENTS[i];
+    if (seg.minX < RIVER_GLOBAL_MIN_X) RIVER_GLOBAL_MIN_X = seg.minX;
+    if (seg.maxX > RIVER_GLOBAL_MAX_X) RIVER_GLOBAL_MAX_X = seg.maxX;
+    if (seg.minZ < RIVER_GLOBAL_MIN_Z) RIVER_GLOBAL_MIN_Z = seg.minZ;
+    if (seg.maxZ > RIVER_GLOBAL_MAX_Z) RIVER_GLOBAL_MAX_Z = seg.maxZ;
+    const b0 = Math.max(0, Math.floor((seg.minZ - Z_BUCKET_MIN) / Z_BUCKET_SIZE));
+    const b1 = Math.min(Z_BUCKET_COUNT - 1, Math.floor((seg.maxZ - Z_BUCKET_MIN) / Z_BUCKET_SIZE));
+    for (let b = b0; b <= b1; b++) {
+      SEGMENTS_BY_Z_BUCKET[b].push(seg);
+    }
+  }
+
+  // 1. Downtown Canal: exact 2-block-wide straight column bx ∈ {-8, -7}, bz ∈ [-18, +1]
+  for (let bz = WATERFRONT_BZ; bz >= RIVER_CANAL_NORTH_BZ; bz--) {
+    registerRiverBlock(RIVER_CANAL_WEST_BX, bz, true);
+    registerRiverBlock(RIVER_CANAL_EAST_BX, bz, true);
+  }
+
+  // Protected Blue Line station blocks that must never become river blocks
+  const protectedBlueStations = new Set<string>([
+    '-4,-6',
+    '-6,-12',
+    '-10,-18',
+    '-12,-24',
+    '-16,-30',
+    '-16,-36',
+    '-10,-38',
+    '-4,-38',
+  ]);
+
+  // 2. Scan Midtown, Country & Scrub/Wilderness blocks touched by the meandering river & 3 tributaries
+  const scanSample: RiverFieldSample = { ..._defaultSample };
+  for (let bz = RIVER_CANAL_NORTH_BZ - 1; bz >= -106; bz--) {
+    const cz = bz * GRID_STEP;
+    if (cz < RIVER_GLOBAL_MIN_Z - GRID_STEP) break;
+
+    for (let bx = -54; bx <= -5; bx++) {
+      if (bx >= -4) continue;
+      if (protectedBlueStations.has(`${bx},${bz}`)) continue;
+      if (bz === -29 && bx <= -29 && bx >= -34) continue;
+
+      const cx = bx * GRID_STEP;
+      if (cx < RIVER_GLOBAL_MIN_X - GRID_STEP || cx > RIVER_GLOBAL_MAX_X + GRID_STEP) continue;
+
+      let touchesWater = false;
+      for (const ox of [-24, 0, 24]) {
+        for (const oz of [-24, 0, 24]) {
+          const s = evalRiverFieldAtInternal(cx + ox, cz + oz, scanSample);
+          if (s.inInfluence && s.distFromCenter - s.halfWidth <= 3.5) {
+            touchesWater = true;
+            break;
+          }
+        }
+        if (touchesWater) break;
+      }
+
+      if (touchesWater) {
+        const rBound = getMountainBoundaryRadiusM(cx, cz);
+        if (Math.hypot(cx, cz) < rBound + 14.0) {
+          registerRiverBlock(bx, bz, false);
+        }
+      }
+    }
+  }
+
+  // 3. Precompute all E-W road bridges across the river (from waterfront sz = 1 up to wilderness border r < 70)
+  for (let sz = WATERFRONT_BZ; sz >= -74; sz--) {
+    const wz = (sz - 0.5) * GRID_STEP;
+    if (wz < RIVER_GLOBAL_MIN_Z) break;
+
+    const xStart = Math.floor(RIVER_GLOBAL_MIN_X / GRID_STEP) * GRID_STEP - GRID_STEP;
+    const xEnd = -350.0;
+    let inWaterRun = false;
+    let waterMinX = 0;
+    let waterMaxX = 0;
+    let runIsCanal = false;
+
+    const commitEWBridge = (wMin: number, wMax: number, canal: boolean) => {
+      const midX = (wMin + wMax) * 0.5;
+      if (Math.hypot(midX, wz) / GRID_STEP >= COUNTRY_WILDERNESS_BLOCKS - 0.5) return;
+
+      const westEdgeBx = Math.floor((wMin - 12.0 + GRID_STEP * 0.5) / GRID_STEP);
+      const eastEdgeBx = Math.floor((wMax + 12.0 + GRID_STEP * 0.5) / GRID_STEP);
+      const spanMin = canal
+        ? RIVER_CANAL_CENTER_X - RIVER_CANAL_WATER_HALF_W - 14.0
+        : Math.min(wMin - 14.0, (westEdgeBx - 0.5) * GRID_STEP + 6.0);
+      const spanMax = canal
+        ? RIVER_CANAL_CENTER_X + RIVER_CANAL_WATER_HALF_W + 14.0
+        : Math.max(wMax + 14.0, (eastEdgeBx + 0.5) * GRID_STEP - 6.0);
+
+      const style = pickBridgeStyle(canal, midX, wz, sz);
+      const rMid = Math.hypot(midX, wz) / GRID_STEP;
+      const archRise = canal ? 1.95 : rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 1.85 : 1.45;
+      const totalHalfW = rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 8.4 : 7.4;
+
+      const span: RiverBridgeSpan = {
+        axis: 'EW',
+        streetIdx: sz,
+        centerPerp: wz,
+        spanMin,
+        spanMax,
+        waterMin: wMin,
+        waterMax: wMax,
+        baseYMin: 0,
+        baseYMax: 0,
+        archRise,
+        roadHalfW: STREET_WIDTH * 0.5,
+        totalHalfW,
+        style,
+        isCanal: canal,
+      };
+      let list = EW_BRIDGES_BY_SZ.get(sz);
+      if (!list) {
+        list = [];
+        EW_BRIDGES_BY_SZ.set(sz, list);
+      }
+      list.push(span);
+
+      const owner = getRiverBridgeOwnerBlock(span);
+      const ownerKey = `${owner.bx},${owner.bz}`;
+      let owned = OWNED_BRIDGES_BY_BLOCK.get(ownerKey);
+      if (!owned) {
+        owned = [];
+        OWNED_BRIDGES_BY_BLOCK.set(ownerKey, owned);
+      }
+      owned.push(span);
+
+      const bMin = Math.floor((spanMin + GRID_STEP * 0.5) / GRID_STEP);
+      const bMax = Math.floor((spanMax + GRID_STEP * 0.5) / GRID_STEP);
+      for (let bx = bMin; bx <= bMax; bx++) {
+        EW_BRIDGE_BLOCK_KEYS.add(`${bx},${sz}`);
+      }
+    };
+
+    for (let wx = xStart; wx <= xEnd; wx += 4.0) {
+      const s = evalRiverFieldAtInternal(wx, wz, scanSample);
+      const wet = s.inInfluence && s.distFromCenter <= s.halfWidth + 2.0;
+      if (wet) {
+        if (!inWaterRun) {
+          inWaterRun = true;
+          waterMinX = wx;
+          waterMaxX = wx;
+          runIsCanal = s.isCanal;
+        } else {
+          waterMaxX = wx;
+          if (s.isCanal) runIsCanal = true;
+        }
+      } else if (inWaterRun) {
+        inWaterRun = false;
+        if (waterMaxX - waterMinX >= 10.0) {
+          commitEWBridge(waterMinX, waterMaxX, runIsCanal);
+        }
+      }
+    }
+    if (inWaterRun && waterMaxX - waterMinX >= 10.0) {
+      commitEWBridge(waterMinX, waterMaxX, runIsCanal);
+    }
+  }
+
+  // 4. Precompute blocked longitudinal N-S streets and crossing N-S bridges
+  for (let bz = WATERFRONT_BZ; bz >= -74; bz--) {
+    const cz = bz * GRID_STEP;
+    for (let sx = -52; sx <= -5; sx++) {
+      const wx = (sx - 0.5) * GRID_STEP;
+      if (Math.hypot(wx, cz) / GRID_STEP >= COUNTRY_WILDERNESS_BLOCKS) continue;
+
+      const bothRiver = RIVER_BLOCK_KEYS.has(`${sx - 1},${bz}`) && RIVER_BLOCK_KEYS.has(`${sx},${bz}`);
+      if (bothRiver) {
+        const sMid = evalRiverFieldAtInternal(wx, cz, scanSample);
+        if (!sMid.inInfluence || Math.abs(sMid.flowZ) > 0.52 || sMid.isCanal) {
+          BLOCKED_NS_STREETS.add(`${sx},${bz}`);
+          continue;
+        }
+      }
+      let wetCount = 0;
+      let avgAbsFlowZ = 0;
+      for (let k = -3; k <= 3; k++) {
+        const s = evalRiverFieldAtInternal(wx, cz + k * 9.0, scanSample);
+        if (s.inInfluence && s.distFromCenter <= s.halfWidth + 5.5) {
+          wetCount++;
+          avgAbsFlowZ += Math.abs(s.flowZ);
+        }
+      }
+      if (wetCount >= 3) {
+        const meanFlowZ = avgAbsFlowZ / wetCount;
+        if (meanFlowZ > 0.55) {
+          BLOCKED_NS_STREETS.add(`${sx},${bz}`);
+        } else {
+          const z0 = cz - 35.0;
+          const z1 = cz + 35.0;
+          const style = pickBridgeStyle(false, wx, cz, sx);
+          const rMid = Math.hypot(wx, cz) / GRID_STEP;
+          const span: RiverBridgeSpan = {
+            axis: 'NS',
+            streetIdx: sx,
+            centerPerp: wx,
+            spanMin: z0,
+            spanMax: z1,
+            waterMin: cz - 24.0,
+            waterMax: cz + 24.0,
+            baseYMin: 0,
+            baseYMax: 0,
+            archRise: rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 1.75 : 1.35,
+            roadHalfW: STREET_WIDTH * 0.5,
+            totalHalfW: rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 8.4 : 7.4,
+            style,
+            isCanal: false,
+          };
+          let list = NS_BRIDGES_BY_SX.get(sx);
+          if (!list) {
+            list = [];
+            NS_BRIDGES_BY_SX.set(sx, list);
+          }
+          list.push(span);
+          const owner = getRiverBridgeOwnerBlock(span);
+          const ownerKey = `${owner.bx},${owner.bz}`;
+          let owned = OWNED_BRIDGES_BY_BLOCK.get(ownerKey);
+          if (!owned) {
+            owned = [];
+            OWNED_BRIDGES_BY_BLOCK.set(ownerKey, owned);
+          }
+          owned.push(span);
+          NS_BRIDGE_BLOCK_KEYS.add(`${sx},${bz}`);
+        }
+      }
+    }
+  }
+}
+
+export function getOwnedRiverBridgesForBlock(bx: number, bz: number): readonly RiverBridgeSpan[] {
+  if (bz > WATERFRONT_BZ || bx > -4 || bx < -56 || bz < -76) return [];
+  ensureRiverNetworkInit();
+  return OWNED_BRIDGES_BY_BLOCK.get(`${bx},${bz}`) ?? [];
+}
+
+export function getRiverWaterfallSpecs(): readonly RiverWaterfallSpec[] {
+  ensureRiverNetworkInit();
+  return RIVER_WATERFALL_SPECS_LIST;
+}
+
+export function getAllRiverSegments(): readonly RiverSegment[] {
+  ensureRiverNetworkInit();
+  return ALL_RIVER_SEGMENTS;
+}
+
+/**
+ * Evaluates smooth monotonic river water surface elevation (meters) at world (wx, wz).
+ * - Downtown & Midtown (r <= 40 blocks): flat at WATER_LEVEL_Y (-2.20 m) matching the harbor ocean.
+ * - Country & Scrub/Wilderness (r = 40..100 blocks): gently rises up into the foothill valleys
+ *   with subtle rapid riffle steps approaching the mountain foot (~+7.5 m at r = 100 blocks).
+ */
+export function evalRiverWaterSurfaceYAt(wx: number, wz: number): number {
+  if (wz >= RIVER_CANAL_NORTH_Z) return RIVER_WATER_BASE_Y;
+  const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
+  if (rBlocks <= MIDTOWN_RADIUS_BLOCKS) return RIVER_WATER_BASE_Y;
+
+  const rBoundBlocks = getMountainBoundaryRadiusM(wx, wz) / GRID_STEP;
+  const tCountry = smoothstep01((rBlocks - MIDTOWN_RADIUS_BLOCKS) / 22.0);
+  const tScrub = smoothstep01((rBlocks - 58.0) / Math.max(12.0, rBoundBlocks - 58.0));
+
+  // Smooth upstream grade: -2.2m at r=40 -> +0.2m at r=60 -> +7.4m at mountain foot
+  let y = RIVER_WATER_BASE_Y + tCountry * 2.4 + Math.pow(tScrub, 1.35) * 7.6;
+
+  // Subtle natural riffle cascade terraces in the upper scrub/foothill rapids (r > 72)
+  if (rBlocks > 72.0) {
+    const riffleMask = smoothstep01((rBlocks - 72.0) / 8.0);
+    const stepPhase = (rBlocks - 72.0) * 0.42;
+    const stepFrac = stepPhase - Math.floor(stepPhase);
+    const stairWave = smoothstep01((stepFrac - 0.65) / 0.35);
+    y += riffleMask * (Math.floor(stepPhase) * 0.22 + stairWave * 0.22);
+  }
+
+  return y;
+}
+
+const _defaultSample: RiverFieldSample = {
+  inInfluence: false,
+  inWater: false,
+  distFromCenter: Infinity,
+  signedLateral: 0,
+  halfWidth: 0,
+  bankWidth: 0,
+  waterY: RIVER_WATER_BASE_Y,
+  bedY: RIVER_WATER_BASE_Y - 2.6,
+  flowX: 0,
+  flowZ: 1,
+  isCanal: false,
+  rapids: 0,
+  branchId: 'main',
+};
+
+function evalRiverFieldAtInternal(
+  wx: number,
+  wz: number,
+  out: RiverFieldSample
+): RiverFieldSample {
+  out.inInfluence = false;
+  out.inWater = false;
+  out.distFromCenter = Infinity;
+
+  if (
+    wx < RIVER_GLOBAL_MIN_X ||
+    wx > RIVER_GLOBAL_MAX_X ||
+    wz < RIVER_GLOBAL_MIN_Z ||
+    wz > RIVER_GLOBAL_MAX_Z
+  ) {
+    return out;
+  }
+
+  const bIdx = Math.floor((wz - Z_BUCKET_MIN) / Z_BUCKET_SIZE);
+  if (bIdx < 0 || bIdx >= Z_BUCKET_COUNT) return out;
+  const bucket = SEGMENTS_BY_Z_BUCKET[bIdx];
+  if (bucket.length === 0) return out;
+
+  let bestScore = Infinity;
+  let bestDist = Infinity;
+  let bestSigned = 0;
+  let bestHalfW = 0;
+  let bestBankW = 0;
+  let bestFlowX = 0;
+  let bestFlowZ = 1;
+  let bestRapids = 0;
+  let bestIsCanal = false;
+  let bestBranch: RiverBranchId = 'main';
+
+  for (let i = 0; i < bucket.length; i++) {
+    const seg = bucket[i];
+    if (wx < seg.minX || wx > seg.maxX || wz < seg.minZ || wz > seg.maxZ) continue;
+
+    const px = wx - seg.x0;
+    const pz = wz - seg.z0;
+    let t = (px * seg.dx + pz * seg.dz) * seg.invLenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+
+    const cx = seg.x0 + seg.dx * t;
+    const cz = seg.z0 + seg.dz * t;
+    const ox = wx - cx;
+    const oz = wz - cz;
+    const dist = Math.hypot(ox, oz);
+    const halfW = seg.halfW0 + (seg.halfW1 - seg.halfW0) * t;
+    const bankW = seg.bankW0 + (seg.bankW1 - seg.bankW0) * t;
+    const totalW = halfW + bankW;
+    if (dist > totalW) continue;
+
+    const score = (dist - halfW) / Math.max(1.0, bankW);
+    if (score < bestScore) {
+      bestScore = score;
+      bestDist = dist;
+      bestSigned = ox * seg.flowZ - oz * seg.flowX;
+      bestHalfW = halfW;
+      bestBankW = bankW;
+      bestFlowX = seg.flowX;
+      bestFlowZ = seg.flowZ;
+      bestRapids = seg.rapids0 + (seg.rapids1 - seg.rapids0) * t;
+      bestIsCanal = seg.isCanal;
+      bestBranch = seg.branchId;
+    }
+  }
+
+  if (bestScore === Infinity) return out;
+
+  const waterY = evalRiverWaterSurfaceYAt(wx, wz);
+  const maxDepth = bestIsCanal ? 2.8 : bestBranch === 'main' ? 2.6 : 1.9;
+  const centerRatio = Math.min(1.0, bestDist / Math.max(1.0, bestHalfW));
+  const bedProfile = 1.0 - centerRatio * centerRatio;
+  const bedY = waterY - maxDepth * (0.25 + 0.75 * bedProfile);
+
+  out.inInfluence = true;
+  out.inWater = bestDist <= bestHalfW;
+  out.distFromCenter = bestDist;
+  out.signedLateral = bestSigned;
+  out.halfWidth = bestHalfW;
+  out.bankWidth = bestBankW;
+  out.waterY = waterY;
+  out.bedY = bedY;
+  out.flowX = bestFlowX;
+  out.flowZ = bestFlowZ;
+  out.isCanal = bestIsCanal;
+  out.rapids = bestRapids;
+  out.branchId = bestBranch;
+  return out;
+}
+
+/**
+ * Evaluates the river channel distance field at any world (wx, wz) in O(1) time.
+ * Smoothly blends junctions at confluences using minimum normalized distance.
+ */
+export function evalRiverFieldAt(
+  wx: number,
+  wz: number,
+  out: RiverFieldSample = { ..._defaultSample }
+): RiverFieldSample {
+  ensureRiverNetworkInit();
+  return evalRiverFieldAtInternal(wx, wz, out);
+}
+
+const _carveScratch: RiverFieldSample = { ..._defaultSample };
+
+/**
+ * Smoothly carves the country / scrub / wilderness terrain height down into the river & tributary
+ * valleys so banks, water, and adjacent land blocks meet with zero seams or floating lips.
+ */
+export function applyRiverTerrainCarve(wx: number, wz: number, rawTerrainY: number): number {
+  ensureRiverNetworkInit();
+  const sample = evalRiverFieldAtInternal(wx, wz, _carveScratch);
+  if (!sample.inInfluence) return rawTerrainY;
+
+  const bankDist = sample.distFromCenter - sample.halfWidth;
+  if (bankDist <= 0) {
+    const u = Math.min(1.0, sample.distFromCenter / Math.max(1.0, sample.halfWidth));
+    const depthFactor = 1.0 - u * u;
+    const maxDepth = sample.isCanal ? 2.8 : sample.branchId === 'main' ? 2.6 : 1.95;
+    return sample.waterY - (0.35 + maxDepth * depthFactor);
+  }
+
+  const t = smoothstep01(bankDist / Math.max(1.0, sample.bankWidth));
+  const bankEdgeY = sample.waterY - 0.35;
+  return THREE.MathUtils.lerp(bankEdgeY, rawTerrainY, t);
+}
+
+/**
+ * Mountain waterfall gorge carving mask [0, 1] for `mountains.ts` (`getMountainCliffRiseAt`):
+ * Carves crisp alpine gorges along each of the 3 mountain waterfall chutes so the cascades sit
+ * recessed inside rocky canyons rather than poking in front of smooth mountain slopes.
+ */
+export function evalRiverMountainGorgeCarveMask(wx: number, wz: number): number {
+  if (wx > -360.0 || wz > -5800.0) return 1.0;
+  ensureRiverNetworkInit();
+
+  let keep = 1.0;
+  for (let i = 0; i < RIVER_WATERFALL_SPECS_LIST.length; i++) {
+    const wf = RIVER_WATERFALL_SPECS_LIST[i];
+    const upX = -wf.downX;
+    const upZ = -wf.downZ;
+    const rx = wx - wf.footX;
+    const rz = wz - wf.footZ;
+    const along = rx * upX + rz * upZ;
+    if (along < -60.0 || along > wf.slopeLen + 120.0) continue;
+    const lat = Math.abs(rx * wf.downZ - rz * wf.downX);
+    const outerLat = wf.cascadeHalfW + 46.0;
+    if (lat >= outerLat) continue;
+
+    const latT = smoothstep01((lat - wf.cascadeHalfW * 0.65) / (outerLat - wf.cascadeHalfW * 0.65));
+    const alongEndT = smoothstep01((along - wf.slopeLen * 0.72) / (wf.slopeLen * 0.42));
+    const alongStartT = along < 0 ? smoothstep01(-along / 60.0) : 0.0;
+    const baseCarve = THREE.MathUtils.lerp(0.62, 0.92, alongEndT);
+    const mask = Math.max(alongStartT, THREE.MathUtils.lerp(baseCarve, 1.0, latT));
+    if (mask < keep) keep = mask;
+  }
+  return keep;
+}
+
+export function isRiverBlock(bx: number, bz: number): boolean {
+  if (bz > WATERFRONT_BZ || bx > -5 || bx < -56 || bz < -108) return false;
+  ensureRiverNetworkInit();
+  return RIVER_BLOCK_KEYS.has(`${bx},${bz}`);
+}
+
+export function isRiverCanalBlock(bx: number, bz: number): boolean {
+  if (bz > WATERFRONT_BZ || bz < RIVER_CANAL_NORTH_BZ) return false;
+  ensureRiverNetworkInit();
+  return RIVER_CANAL_KEYS.has(`${bx},${bz}`);
+}
+
+export function isRiverWaterfrontMouthBlock(bx: number, bz: number): boolean {
+  return bz === WATERFRONT_BZ && (bx === RIVER_CANAL_WEST_BX || bx === RIVER_CANAL_EAST_BX);
+}
+
+/**
+ * True if a world point (wx, wz) sits inside the river/tributary water channel (plus optional pad).
+ * Used to keep wilderness/farm/park props, trees, boulders, and parked cars cleanly out of the water.
+ */
+export function isPointInRiverChannel(wx: number, wz: number, pad = 0): boolean {
+  ensureRiverNetworkInit();
+  const s = evalRiverFieldAtInternal(wx, wz, _carveScratch);
+  return s.inInfluence && s.distFromCenter <= s.halfWidth + pad;
+}
+
+/**
+ * Determines if N-S street `sx` across row `bz` is blocked because it lies longitudinally inside
+ * the river water channel (e.g., `sx = -7` straight down the middle of the Downtown Canal).
+ */
+export function isRiverBlockingNSStreet(sx: number, bz: number): boolean {
+  if (bz > WATERFRONT_BZ || sx > -5 || sx < -56 || bz < -108) return false;
+  ensureRiverNetworkInit();
+  return BLOCKED_NS_STREETS.has(`${sx},${bz}`);
+}
+
+export function getEWBridgesOnStreet(sz: number): readonly RiverBridgeSpan[] {
+  ensureRiverNetworkInit();
+  return EW_BRIDGES_BY_SZ.get(sz) ?? [];
+}
+
+export function getNSBridgesOnStreet(sx: number): readonly RiverBridgeSpan[] {
+  ensureRiverNetworkInit();
+  return NS_BRIDGES_BY_SX.get(sx) ?? [];
+}
+
+export function hasRiverBridgeOnEWBlock(bx: number, sz: number): boolean {
+  ensureRiverNetworkInit();
+  return EW_BRIDGE_BLOCK_KEYS.has(`${bx},${sz}`);
+}
+
+export function hasRiverBridgeOnNSBlock(sx: number, bz: number): boolean {
+  ensureRiverNetworkInit();
+  return NS_BRIDGE_BLOCK_KEYS.has(`${sx},${bz}`);
+}
+
+/**
+ * Returns the exact owning block `(bx, bz)` responsible for rendering a bridge span once
+ * (so bridge geometry is never duplicated across blocks and streams cleanly with its river span).
+ */
+export function getRiverBridgeOwnerBlock(span: RiverBridgeSpan): { bx: number; bz: number } {
+  if (span.axis === 'EW') {
+    const midX = (span.spanMin + span.spanMax) * 0.5;
+    const bx = Math.round(midX / GRID_STEP);
+    return { bx, bz: span.streetIdx };
+  }
+  const midZ = (span.spanMin + span.spanMax) * 0.5;
+  const bz = Math.round(midZ / GRID_STEP);
+  return { bx: span.streetIdx, bz };
+}
+
+/**
+ * Evaluates the smooth arched bridge deck height `Y` and slope at world `(wx, wz)`,
+ * given a base abutment height lookup (0 in Downtown/Midtown, terrain road height in Country).
+ * Uses a smooth raised-cosine arch profile: C1-continuous with flat `slope = 0` at both abutments!
+ */
+export function evalBridgeProfileY(
+  span: RiverBridgeSpan,
+  alongCoord: number,
+  baseYMin: number,
+  baseYMax: number
+): { y: number; slopeAlong: number } {
+  const len = Math.max(1.0, span.spanMax - span.spanMin);
+  const u = THREE.MathUtils.clamp((alongCoord - span.spanMin) / len, 0, 1);
+  const arch = 0.5 * (1.0 - Math.cos(Math.PI * 2.0 * u));
+  const dArchDu = Math.PI * Math.sin(Math.PI * 2.0 * u);
+  const y = THREE.MathUtils.lerp(baseYMin, baseYMax, u) + span.archRise * arch;
+  const slopeAlong = (baseYMax - baseYMin) / len + (span.archRise * dArchDu) / len;
+  return { y, slopeAlong };
+}
+
+/**
+ * Evaluates whether world position `(wx, wz)` is on any river road bridge (roadway or sidewalk)
+ * and computes its exact deck elevation & slope. Fast O(1) lookup via nearest street index.
+ */
+export function evalRiverBridgeDeckAt(
+  wx: number,
+  wz: number,
+  getAbutmentY?: (ax: number, az: number) => number,
+  extraSidePad = 0.0
+): RiverBridgeDeckEval {
+  ensureRiverNetworkInit();
+  if (
+    wx < RIVER_GLOBAL_MIN_X - 40.0 ||
+    wx > RIVER_GLOBAL_MAX_X + 40.0 ||
+    wz < RIVER_GLOBAL_MIN_Z - 40.0 ||
+    wz > WATERFRONT_BZ * GRID_STEP + 40.0
+  ) {
+    return {
+      onBridge: false,
+      onRoadway: false,
+      onSidewalk: false,
+      deckY: 0,
+      slopeX: 0,
+      slopeZ: 0,
+      bridge: null,
+    };
+  }
+
+  const sz = Math.round(wz / GRID_STEP + 0.5);
+  const ewList = EW_BRIDGES_BY_SZ.get(sz);
+  if (ewList) {
+    for (let i = 0; i < ewList.length; i++) {
+      const b = ewList[i];
+      const dz = Math.abs(wz - b.centerPerp);
+      if (dz <= b.totalHalfW + extraSidePad && wx >= b.spanMin - 0.4 && wx <= b.spanMax + 0.4) {
+        const yMin = getAbutmentY ? getAbutmentY(b.spanMin, b.centerPerp) : 0;
+        const yMax = getAbutmentY ? getAbutmentY(b.spanMax, b.centerPerp) : 0;
+        const prof = evalBridgeProfileY(b, wx, yMin, yMax);
+        const onRoadway = dz <= b.roadHalfW;
+        const onSidewalk = !onRoadway && dz <= b.totalHalfW + extraSidePad;
+        return {
+          onBridge: true,
+          onRoadway,
+          onSidewalk,
+          deckY: onSidewalk ? prof.y + 0.14 : prof.y,
+          slopeX: prof.slopeAlong,
+          slopeZ: 0,
+          bridge: b,
+        };
+      }
+    }
+  }
+
+  const sx = Math.round(wx / GRID_STEP + 0.5);
+  const nsList = NS_BRIDGES_BY_SX.get(sx);
+  if (nsList) {
+    for (let i = 0; i < nsList.length; i++) {
+      const b = nsList[i];
+      const dx = Math.abs(wx - b.centerPerp);
+      if (dx <= b.totalHalfW + extraSidePad && wz >= b.spanMin - 0.4 && wz <= b.spanMax + 0.4) {
+        const yMin = getAbutmentY ? getAbutmentY(b.centerPerp, b.spanMin) : 0;
+        const yMax = getAbutmentY ? getAbutmentY(b.centerPerp, b.spanMax) : 0;
+        const prof = evalBridgeProfileY(b, wz, yMin, yMax);
+        const onRoadway = dx <= b.roadHalfW;
+        const onSidewalk = !onRoadway && dx <= b.totalHalfW + extraSidePad;
+        return {
+          onBridge: true,
+          onRoadway,
+          onSidewalk,
+          deckY: onSidewalk ? prof.y + 0.14 : prof.y,
+          slopeX: 0,
+          slopeZ: prof.slopeAlong,
+          bridge: b,
+        };
+      }
+    }
+  }
+
+  return {
+    onBridge: false,
+    onRoadway: false,
+    onSidewalk: false,
+    deckY: 0,
+    slopeX: 0,
+    slopeZ: 0,
+    bridge: null,
+  };
+}
+
+/**
+ * Helper to determine if a city block lies inside the Downtown Canal zone (r <= DOWNTOWN_RADIUS_BLOCKS)
+ * vs Midtown vs Country vs Scrub.
+ */
+export function getRiverZoneLabel(bx: number, bz: number): string {
+  if (isRiverWaterfrontMouthBlock(bx, bz)) return 'West Canal Harbor Mouth';
+  if (isRiverCanalBlock(bx, bz)) return 'Metropolis West Canal';
+  const r = Math.hypot(bx, bz);
+  if (r <= DOWNTOWN_RADIUS_BLOCKS) return 'Metropolis West Canal';
+  if (r <= MIDTOWN_RADIUS_BLOCKS) return 'Metropolis River · Midtown Bend';
+  if (r < COUNTRY_WILDERNESS_BLOCKS) return 'Metropolis River · Country Reach';
+  return 'Metropolis River · Highland Tributary';
+}

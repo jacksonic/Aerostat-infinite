@@ -23,6 +23,7 @@ import {
   isStreetcarRouteActive,
   isWildernessBlock,
 } from './shared';
+import { evalRiverBridgeDeckAt, isRiverBlockingNSStreet } from './riverNetwork';
 
 export const STREETCAR_ROUTE_SPACING = 3; // Perpendicular N-S routes every 3 blocks (south home = 3k, north home = 3k + 1)
 export const STREETCAR_TRACK_HALF_SEP = 2.9; // Half center-to-center track separation (5.8m total) for safe opposing corner sweeps
@@ -87,6 +88,7 @@ export function isNSStreetOpen(seed: number, sx: number, bz: number): boolean {
   if (bz > WATERFRONT_BZ) return false;
   if (bz === WATERFRONT_BZ) return true;
   if (sx === WEST_RAIL_SX && bz <= 0) return false;
+  if (isRiverBlockingNSStreet(sx, bz)) return false;
   const aNoRoad = isMountainBlock(sx - 1, bz) || isWildernessBlock(sx - 1, bz);
   const bNoRoad = isMountainBlock(sx, bz) || isWildernessBlock(sx, bz);
   if (aNoRoad && bNoRoad) return false;
@@ -1339,6 +1341,10 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
             ? STREETCAR_QUAY_ELEV_Y * (1 - THREE.MathUtils.smoothstep(u, 0.55, 1.0))
             : THREE.MathUtils.lerp(seg.y0, seg.y1, u);
       out.curvature = -dirSgn / seg.radius;
+    }
+    const brEval = evalRiverBridgeDeckAt(out.x, out.z);
+    if (brEval.onBridge && brEval.deckY > out.y) {
+      out.y = brEval.deckY;
     }
     out.segmentIdx = lo;
     return out;

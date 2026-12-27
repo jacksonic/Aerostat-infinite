@@ -8,6 +8,7 @@ import {
   getSignedMountainDistM,
 } from './shared';
 import { WEST_RAIL_X } from './westRailNetwork';
+import { evalRiverMountainGorgeCarveMask } from './riverNetwork';
 
 /**
  * Distant Snow-Capped Alpine Mountain Range ("Northern Cordillera")
@@ -219,6 +220,9 @@ export function getMountainCliffRiseAt(seed: number, wx: number, wz: number): nu
 
   // Carve the funneling alpine railway cutting along the Silver Zephyr corridor up to the tunnel mouth
   h *= evalWestRailCanyonCarveMask(wx, wz);
+
+  // Carve dramatic rocky mountain gorges for the three alpine river tributary waterfalls
+  h *= evalRiverMountainGorgeCarveMask(wx, wz);
 
   return h;
 }

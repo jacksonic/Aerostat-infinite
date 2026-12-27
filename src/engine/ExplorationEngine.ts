@@ -131,6 +131,10 @@ import {
   getMountainCliffRiseAt,
 } from './generators/mountains';
 import {
+  RiverWaterfallsSystem,
+  createRiverWaterfallsSystem,
+} from './generators/riverWaterfalls';
+import {
   WEST_RAIL_CAB_FLOOR_STEP,
   WEST_RAIL_FLOOR_Y,
   WEST_RAIL_INTER_CAR_GAP,
@@ -290,6 +294,7 @@ export class ExplorationEngine {
   private moonSky: MoonSkySystem;
   private rainSystem: RainSystem;
   private distantMountains: DistantMountainsSystem;
+  private riverWaterfalls: RiverWaterfallsSystem;
   private flashlight: THREE.SpotLight;
   private flashlightTarget: THREE.Object3D;
   private shadowVolumes: ShadowVolumeSystem;
@@ -897,6 +902,9 @@ export class ExplorationEngine {
 
     this.distantMountains = createDistantMountainsSystem(this.seed, KEY_LIGHT_DIR);
     this.scene.add(this.distantMountains.group);
+
+    this.riverWaterfalls = createRiverWaterfallsSystem(this.seed);
+    this.scene.add(this.riverWaterfalls.group);
 
     // Handheld warm brass flashlight attached to camera view (starts off on load)
     this.flashlight = new THREE.SpotLight(0xffe0ad, 0, 48, Math.PI / 5.4, 0.48, 1.45);
@@ -1744,9 +1752,13 @@ export class ExplorationEngine {
     this.drivingCars.dispose();
     this.scene.remove(this.distantMountains.group);
     this.distantMountains.dispose();
+    this.scene.remove(this.riverWaterfalls.group);
+    this.riverWaterfalls.dispose();
 
     this.distantMountains = createDistantMountainsSystem(this.seed, KEY_LIGHT_DIR);
     this.scene.add(this.distantMountains.group);
+    this.riverWaterfalls = createRiverWaterfallsSystem(this.seed);
+    this.scene.add(this.riverWaterfalls.group);
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setWaterShaderMode(this.waterShaderMode);
     this.city.setSpecularEnabled(this.appliedHighlightsEnabled);
@@ -6478,13 +6490,22 @@ export class ExplorationEngine {
         Boolean(this.ridingTruck && this.ridingTruckScratch.isVan);
       this.audio.updateRainAmbience(this.rainIntensity, playerOpenAirFactor, rainSheltered);
 
+      const showMountains = !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4);
       this.distantMountains.update(
-        !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4),
+        showMountains,
         this.camera.position,
         skyBg,
         this.keyLight.color,
         this.hemiLight.color,
         this.keyLight.intensity
+      );
+      this.riverWaterfalls.update(
+        showMountains,
+        elapsed,
+        this.camera.position,
+        skyBg,
+        this.keyLight.color,
+        this.hemiLight.color
       );
     } else {
       this.rainSystem.group.visible = false;
@@ -6496,6 +6517,14 @@ export class ExplorationEngine {
         this.keyLight.color,
         this.hemiLight.color,
         this.keyLight.intensity
+      );
+      this.riverWaterfalls.update(
+        false,
+        elapsed,
+        this.camera.position,
+        _targetSkyColor,
+        this.keyLight.color,
+        this.hemiLight.color
       );
     }
 
@@ -7229,6 +7258,7 @@ export class ExplorationEngine {
     this.moonSky.dispose();
     this.rainSystem.dispose();
     this.distantMountains.dispose();
+    this.riverWaterfalls.dispose();
     this.city.dispose();
     this.zeppelins.dispose();
     this.spruceGoose.dispose();

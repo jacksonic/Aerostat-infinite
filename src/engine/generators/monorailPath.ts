@@ -623,6 +623,9 @@ export function getStraightMonorailBentUs(
       ? [-MONO_STRAIGHT_OUTER_BENT_U, MONO_STRAIGHT_OUTER_BENT_U]
       : [-MONO_STRAIGHT_OUTER_BENT_U, -16.5, 16.5, MONO_STRAIGHT_OUTER_BENT_U];
   }
+  if (kind === 'river') {
+    return [-MONO_STRAIGHT_OUTER_BENT_U, MONO_STRAIGHT_OUTER_BENT_U];
+  }
   if (kind === 'storefront' || kind === 'brownstone') {
     return [-MONO_STRAIGHT_OUTER_BENT_U, 0.0, MONO_STRAIGHT_OUTER_BENT_U];
   }
