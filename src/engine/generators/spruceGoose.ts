@@ -2486,7 +2486,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   // ==========================================================================
   // Takeoff run: (175, -2.2, 378) -> liftoff at (595, 5.0, 588) heading ESE (dx=+420, dz=+210 -> yaw ≈ 1.107 rad)
   // Landing touchdown: (335, -1.0, 472) heading WNW toward (156, -2.2, 386) (dx=-179, dz=-86 -> yaw ≈ -2.018 rad)
-  // Every waypoint stays well clear of Empire State ((70,-210), maxY=329m), Chrysler ((-210,-210), maxY=142m),
+  // Every waypoint stays well clear of Empire State ((70,-210), maxY=329m), Chatsworth ((-210,-210), maxY=236m),
   // circling airships (y=41m & 118m), and the Ocean Colossus ((0,300,1650), halfLen=380m)!
   const circuitWaypoints: THREE.Vector3[] = [
     new THREE.Vector3(595, 5.0, 588), // 0: Liftoff over open harbor
@@ -2495,7 +2495,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     new THREE.Vector3(780, 196.0, -290), // 3: East Metropolis skyline & Crystal Palace flyby
     new THREE.Vector3(440, 224.0, -680), // 4: Northeast downtown panorama
     new THREE.Vector3(-120, 238.0, -760), // 5: North Metropolis skyline crest (clear of Empire State!)
-    new THREE.Vector3(-590, 220.0, -440), // 6: Northwest sweep past Chrysler Complex
+    new THREE.Vector3(-590, 220.0, -440), // 6: Northwest sweep past Chatsworth Complex
     new THREE.Vector3(-680, 198.0, 140), // 7: West harbor & Titanic aerial overlook
     new THREE.Vector3(-560, 232.0, 960), // 8: Heading south over moonlit ocean toward Colossus
     new THREE.Vector3(-490, 295.0, 1660), // 9: Passing illuminated port flank of Ocean Colossus!

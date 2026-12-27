@@ -5229,7 +5229,7 @@ export class ExplorationEngine {
             ? `${hInfo.hotelName} · ${flStr} · Guest Suite`
             : `${hInfo.hotelName} · ${flStr}`;
       }
-    } else if (block?.kind === 'chrysler' && this.playerPos.y >= -1.0) {
+    } else if (block?.kind === 'chatsworth' && this.playerPos.y >= -1.0) {
       const hInfo = this.city.getHotelLocationInfo(
         this.playerPos.x,
         this.playerPos.y,

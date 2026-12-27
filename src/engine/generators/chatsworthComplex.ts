@@ -21,17 +21,17 @@ import {
   createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
 import {
-  CHRYSLER_CENTER_X,
-  CHRYSLER_CENTER_Z,
-  CHRYSLER_COMPLEX_HOTEL_KEY,
-  ChryslerRole,
+  CHATSWORTH_CENTER_X,
+  CHATSWORTH_CENTER_Z,
+  CHATSWORTH_COMPLEX_HOTEL_KEY,
+  ChatsworthRole,
   CityBuilderContext,
   GRID_STEP,
   WindowBatch,
   addWindowsGrid,
   applyBoxWorldUVs,
   bakeGroupToParts,
-  getChryslerRole,
+  getChatsworthRole,
   localBoxToWorldAABB,
   pushLightAnchor,
   pushRectCornerSpouts,
@@ -41,26 +41,26 @@ import { StreetPropsGenerator } from './streetProps';
 import { SubwayStationGenerator } from './subwayStation';
 import { isPointInWestRailClearance } from './westRailNetwork';
 
-// Shared vertical elevation table across all 5 buildings in the Chrysler Complex
+// Shared vertical elevation table across all 5 buildings in the Chatsworth Complex
 // so the Floor 6 elevated Art Deco skybridges align cleanly at y = 23.18 m.
-export const CHRYSLER_LOBBY_Y = 0.18;
-export const CHRYSLER_LOBBY_H = 5.4;
-export const CHRYSLER_FLOOR_H = 4.4;
-export const CHRYSLER_SKYBRIDGE_FLOOR_IDX = 5; // Floor 6 (y = 23.18 m)
-export const CHRYSLER_CENTER_FLOORS = 36; // Floors 1..35 enclosed offices + Floor 36 Crown Observation Platform
-export const CHRYSLER_ANNEX_FLOORS = 19; // Floors 1..19 enclosed offices
-export const CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX = CHRYSLER_ANNEX_FLOORS - 1; // Floor 19 (index 18, y = 80.38 m)
-export const CHRYSLER_OBS_FLOOR_IDX = CHRYSLER_CENTER_FLOORS - 1; // Floor 36 (index 35)
+export const CHATSWORTH_LOBBY_Y = 0.18;
+export const CHATSWORTH_LOBBY_H = 5.4;
+export const CHATSWORTH_FLOOR_H = 4.4;
+export const CHATSWORTH_SKYBRIDGE_FLOOR_IDX = 5; // Floor 6 (y = 23.18 m)
+export const CHATSWORTH_CENTER_FLOORS = 36; // Floors 1..35 enclosed offices + Floor 36 Crown Observation Platform
+export const CHATSWORTH_ANNEX_FLOORS = 19; // Floors 1..19 enclosed offices
+export const CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX = CHATSWORTH_ANNEX_FLOORS - 1; // Floor 19 (index 18, y = 80.38 m)
+export const CHATSWORTH_OBS_FLOOR_IDX = CHATSWORTH_CENTER_FLOORS - 1; // Floor 36 (index 35)
 
-export function getChryslerFloorY(floorIdx: number): number {
-  if (floorIdx <= 0) return CHRYSLER_LOBBY_Y;
-  return CHRYSLER_LOBBY_Y + CHRYSLER_LOBBY_H + (floorIdx - 1) * CHRYSLER_FLOOR_H;
+export function getChatsworthFloorY(floorIdx: number): number {
+  if (floorIdx <= 0) return CHATSWORTH_LOBBY_Y;
+  return CHATSWORTH_LOBBY_Y + CHATSWORTH_LOBBY_H + (floorIdx - 1) * CHATSWORTH_FLOOR_H;
 }
 
-export const CHRYSLER_SKYBRIDGE_Y = getChryslerFloorY(CHRYSLER_SKYBRIDGE_FLOOR_IDX); // 23.18 m
-export const CHRYSLER_UPPER_SKYBRIDGE_Y = getChryslerFloorY(CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX); // 80.38 m
-export const CHRYSLER_OBS_FLOOR_Y = getChryslerFloorY(CHRYSLER_OBS_FLOOR_IDX); // 155.18 m
-export const CHRYSLER_OBS_OPEN_AIR_Y = CHRYSLER_OBS_FLOOR_Y - 0.35; // 154.83 m (render outside world above this Y)
+export const CHATSWORTH_SKYBRIDGE_Y = getChatsworthFloorY(CHATSWORTH_SKYBRIDGE_FLOOR_IDX); // 23.18 m
+export const CHATSWORTH_UPPER_SKYBRIDGE_Y = getChatsworthFloorY(CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX); // 80.38 m
+export const CHATSWORTH_OBS_FLOOR_Y = getChatsworthFloorY(CHATSWORTH_OBS_FLOOR_IDX); // 155.18 m
+export const CHATSWORTH_OBS_OPEN_AIR_Y = CHATSWORTH_OBS_FLOOR_Y - 0.35; // 154.83 m (render outside world above this Y)
 
 // Central core coordinates (identical in all 5 towers; matches shadowVolumes.ts elevator occluder dims)
 const CORE_ELEV_BACK_Z = -5.0;
@@ -80,30 +80,30 @@ const BRIDGE_FLOOR_THICK = 0.24;
 const BRIDGE_CEIL_CLEAR_H = 4.16;
 
 // Sky obstacles for circling airships & shuttle:
-// 1. Central Chrysler Spire envelope (up to 236m, obR = 28.3m) — protects upper shaft, crown & 230m needle spire
+// 1. Central Chatsworth Spire envelope (up to 236m, obR = 28.3m) — protects upper shaft, crown & 230m needle spire
 // 2. Unified 5-tower + 8-walkway complex envelope (up to 114m, obR = 90.5m > max outer tower corner 85.2m) —
 //    ensures low/mid airships glide cleanly around all five towers and Floor 6/19 skywalks with zero trapping gaps
-export const CHRYSLER_SKY_OBSTACLES: readonly CollisionBox[] = [
+export const CHATSWORTH_SKY_OBSTACLES: readonly CollisionBox[] = [
   {
-    minX: CHRYSLER_CENTER_X - 20,
-    maxX: CHRYSLER_CENTER_X + 20,
-    minZ: CHRYSLER_CENTER_Z - 20,
-    maxZ: CHRYSLER_CENTER_Z + 20,
+    minX: CHATSWORTH_CENTER_X - 20,
+    maxX: CHATSWORTH_CENTER_X + 20,
+    minZ: CHATSWORTH_CENTER_Z - 20,
+    maxZ: CHATSWORTH_CENTER_Z + 20,
     maxY: 236,
   },
   {
-    minX: CHRYSLER_CENTER_X - 64,
-    maxX: CHRYSLER_CENTER_X + 64,
-    minZ: CHRYSLER_CENTER_Z - 64,
-    maxZ: CHRYSLER_CENTER_Z + 64,
+    minX: CHATSWORTH_CENTER_X - 64,
+    maxX: CHATSWORTH_CENTER_X + 64,
+    minZ: CHATSWORTH_CENTER_Z - 64,
+    maxZ: CHATSWORTH_CENTER_Z + 64,
     maxY: 114,
   },
 ];
 
 type CardinalDir = 'north' | 'east' | 'south' | 'west';
 
-export interface ChryslerComplexGenerator {
-  buildChryslerBlock: (
+export interface ChatsworthComplexGenerator {
+  buildChatsworthBlock: (
     bx: number,
     bz: number,
     cx: number,
@@ -114,23 +114,23 @@ export interface ChryslerComplexGenerator {
   ) => CityBlockRecord;
 }
 
-const ROLE_DISPLAY_NAME: Record<ChryslerRole, string> = {
-  center: 'Chrysler Spire',
-  north: 'Chrysler North Annex',
-  east: 'Chrysler East Annex',
-  south: 'Chrysler South Annex',
-  west: 'Chrysler West Annex',
+const ROLE_DISPLAY_NAME: Record<ChatsworthRole, string> = {
+  center: 'Chatsworth Spire',
+  north: 'Chatsworth North Annex',
+  east: 'Chatsworth East Annex',
+  south: 'Chatsworth South Annex',
+  west: 'Chatsworth West Annex',
 };
 
-const ROLE_MARQUEE_TITLE: Record<ChryslerRole, string> = {
-  center: 'THE CHRYSLER SPIRE',
-  north: 'CHRYSLER NORTH TOWER',
-  east: 'CHRYSLER EAST TOWER',
-  south: 'CHRYSLER SOUTH TOWER',
-  west: 'CHRYSLER WEST TOWER',
+const ROLE_MARQUEE_TITLE: Record<ChatsworthRole, string> = {
+  center: 'THE CHATSWORTH SPIRE',
+  north: 'CHATSWORTH NORTH TOWER',
+  east: 'CHATSWORTH EAST TOWER',
+  south: 'CHATSWORTH SOUTH TOWER',
+  west: 'CHATSWORTH WEST TOWER',
 };
 
-const ROLE_CROWN_EXTRA_H: Record<ChryslerRole, number> = {
+const ROLE_CROWN_EXTRA_H: Record<ChatsworthRole, number> = {
   center: 0,
   north: 2.0,
   east: 0.0,
@@ -138,7 +138,7 @@ const ROLE_CROWN_EXTRA_H: Record<ChryslerRole, number> = {
   west: 1.2,
 };
 
-function getBridgeDirsForRole(role: ChryslerRole): CardinalDir[] {
+function getBridgeDirsForRole(role: ChatsworthRole): CardinalDir[] {
   switch (role) {
     case 'center':
       return ['north', 'east', 'south', 'west'];
@@ -305,11 +305,11 @@ function buildVerticalGraniteTextures(
   };
 }
 
-export function createChryslerComplexGenerator(
+export function createChatsworthComplexGenerator(
   ctx: CityBuilderContext,
   streetProps: StreetPropsGenerator,
   subway: SubwayStationGenerator
-): ChryslerComplexGenerator {
+): ChatsworthComplexGenerator {
   const {
     seed,
     mats,
@@ -470,6 +470,33 @@ export function createChryslerComplexGenerator(
         color: 0xebe3ce,
         roughness: 0.86,
         metalness: 0.0,
+      })
+    )
+  );
+  const manilaFolderMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xd6b97c,
+        roughness: 0.82,
+        metalness: 0.0,
+      })
+    )
+  );
+  const ceramicCupMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xf1ece1,
+        roughness: 0.28,
+        metalness: 0.05,
+      })
+    )
+  );
+  const coffeeDarkMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x26150b,
+        roughness: 0.18,
+        metalness: 0.1,
       })
     )
   );
@@ -788,6 +815,100 @@ export function createChryslerComplexGenerator(
     }
   });
 
+  // 4-Drawer Steel Filing Cabinet — Drawer 3 pulled partway open with manila folders & papers peeking out!
+  const openFilingCabinetParts = bakeMultiMatTemplate((addBox) => {
+    addBox(0.52, 1.38, 0.64, 0, 0.69, 0, fileCabinetMat);
+    for (let d = 0; d < 4; d++) {
+      const dy = 0.20 + d * 0.33;
+      const pull = d === 2 ? 0.24 : 0;
+      if (pull > 0) {
+        // Pulled drawer sides, floor, and packed manila/cream folders
+        addBox(0.44, 0.22, pull + 0.06, 0, dy - 0.02, 0.32 + pull * 0.5 - 0.03, darkIronMat);
+        for (let f = 0; f < 5; f++) {
+          const fz = 0.33 + f * 0.042;
+          const fMat = f % 2 === 0 ? manilaFolderMat : paperCreamMat;
+          addBox(0.38, 0.24, 0.016, (f - 2) * 0.008, dy + 0.03 + (f % 2) * 0.015, fz, fMat, 0.08, 0, (f - 2) * 0.02);
+        }
+      }
+      addBox(0.46, 0.28, 0.02, 0, dy, 0.325 + pull, fileCabinetMat);
+      addBox(0.11, 0.04, 0.035, 0, dy + 0.05, 0.34 + pull, mats.agedBrass);
+      addBox(0.14, 0.025, 0.04, 0, dy - 0.04, 0.345 + pull, stainlessMat);
+    }
+    // Stacked folder pile resting on top of the filing cabinet
+    addBox(0.30, 0.032, 0.24, -0.04, 1.398, 0.02, manilaFolderMat, 0, 0.14, 0);
+    addBox(0.24, 0.018, 0.30, 0.03, 1.424, -0.02, paperCreamMat, 0, -0.22, 0);
+  });
+
+  // 1930s Art Deco Office Coffee Station (1.50 x 1.45 x 0.62 credenza + stainless urn + mugs + wastebasket)
+  const coffeeStationParts = bakeMultiMatTemplate((addBox, addCyl) => {
+    // Mahogany credenza body + dark granite counter top + brass rail trim
+    addBox(1.44, 0.80, 0.58, 0, 0.40, 0, mats.mahoganyWood);
+    addBox(1.52, 0.06, 0.64, 0, 0.83, 0, darkGraniteMat);
+    addBox(1.54, 0.03, 0.03, 0, 0.85, 0.325, mats.agedBrass);
+    // Cabinet doors & brass pulls
+    for (const dx of [-0.34, 0.34]) {
+      addBox(0.62, 0.64, 0.02, dx, 0.42, 0.295, deskOakMat);
+      addBox(0.03, 0.14, 0.04, dx > 0 ? 0.09 : -0.09, 0.46, 0.315, mats.agedBrass);
+    }
+    // Tall polished stainless-steel 1930s Art Deco coffee urn / percolator on left side
+    addCyl(0.15, 0.17, 0.06, 10, -0.44, 0.89, -0.02, darkIronMat);
+    addCyl(0.14, 0.14, 0.44, 12, -0.44, 1.14, -0.02, stainlessMat);
+    addCyl(0.07, 0.14, 0.09, 12, -0.44, 1.40, -0.02, stainlessMat);
+    addCyl(0.032, 0.032, 0.05, 8, -0.44, 1.47, -0.02, darkIronMat);
+    // Brass spigot + side handles on coffee urn
+    addBox(0.035, 0.035, 0.10, -0.44, 0.99, 0.14, mats.agedBrass);
+    addBox(0.05, 0.02, 0.02, -0.44, 1.02, 0.17, darkIronMat);
+    addBox(0.04, 0.14, 0.03, -0.60, 1.16, -0.02, darkIronMat);
+    addBox(0.04, 0.14, 0.03, -0.28, 1.16, -0.02, darkIronMat);
+    // Second smaller hot-water / decaf carafe beside urn
+    addCyl(0.075, 0.095, 0.24, 10, -0.08, 0.98, -0.05, brushedSteelMat);
+    addCyl(0.085, 0.085, 0.025, 10, -0.08, 1.11, -0.05, darkIronMat);
+    // Brass serving tray + ceramic coffee mugs + sugar & creamer pots on right side
+    addBox(0.62, 0.02, 0.40, 0.36, 0.87, 0.02, mats.agedBrass);
+    const mugCoords: Array<[number, number]> = [
+      [0.16, 0.10],
+      [0.30, 0.12],
+      [0.44, 0.08],
+      [0.56, 0.11],
+      [0.22, -0.06],
+    ];
+    for (let mi = 0; mi < mugCoords.length; mi++) {
+      const [mx, mz] = mugCoords[mi];
+      addCyl(0.042, 0.038, 0.095, 8, mx, 0.928, mz, ceramicCupMat);
+      addCyl(0.034, 0.034, 0.008, 8, mx, 0.972, mz, coffeeDarkMat);
+    }
+    // Sugar canister & creamer pitcher
+    addCyl(0.055, 0.055, 0.11, 8, 0.42, 0.935, -0.08, ceramicCupMat);
+    addCyl(0.045, 0.052, 0.13, 8, 0.56, 0.945, -0.07, stainlessMat);
+    // Tucked dark-iron wastebasket with crumpled paper peeking out on right flank
+    addCyl(0.15, 0.12, 0.38, 8, 0.94, 0.19, 0.04, darkIronMat);
+    addBox(0.14, 0.10, 0.12, 0.93, 0.36, 0.03, paperCreamMat, 0.25, 0.4, -0.2);
+  });
+
+  // Desk Inbox Tray + Crooked Stacks of Papers & Manila Folders (rests on desk top y = 0.78)
+  const paperStackParts = bakeMultiMatTemplate((addBox) => {
+    // Oak inbox tray
+    addBox(0.30, 0.018, 0.36, 0, 0.009, 0, deskOakMat);
+    addBox(0.02, 0.075, 0.36, -0.14, 0.042, 0, deskOakMat);
+    addBox(0.02, 0.075, 0.36, 0.14, 0.042, 0, deskOakMat);
+    addBox(0.30, 0.075, 0.02, 0, 0.042, -0.17, deskOakMat);
+    // Stacked cream & manila paper reams inside tray
+    addBox(0.24, 0.028, 0.30, 0.005, 0.032, 0.01, manilaFolderMat, 0, 0.06, 0);
+    addBox(0.22, 0.022, 0.28, -0.008, 0.057, 0.015, paperCreamMat, 0, -0.11, 0);
+    addBox(0.21, 0.014, 0.27, 0.01, 0.076, 0.02, paperCreamMat, 0, 0.19, 0);
+    // Loose spillover sheet beside tray
+    addBox(0.22, 0.008, 0.28, 0.28, 0.006, 0.06, paperCreamMat, 0, -0.34, 0);
+    addBox(0.23, 0.010, 0.29, 0.29, 0.015, 0.04, manilaFolderMat, 0, 0.22, 0);
+  });
+
+  // Scattered Loose Floor/Desk Papers Cluster (raised cleanly 0.008..0.015 m above surface — zero Z-fighting!)
+  const scatteredPapersParts = bakeMultiMatTemplate((addBox) => {
+    addBox(0.22, 0.006, 0.29, -0.18, 0.009, -0.10, paperCreamMat, 0, 0.42, 0);
+    addBox(0.23, 0.007, 0.30, 0.14, 0.010, 0.12, manilaFolderMat, 0, -0.68, 0);
+    addBox(0.21, 0.006, 0.28, 0.02, 0.013, -0.04, paperCreamMat, 0, 1.18, 0);
+    addBox(0.21, 0.006, 0.27, -0.08, 0.015, 0.22, paperCreamMat, 0, -0.18, 0);
+  });
+
   // Vintage Coin-Operated Observation Telescope (for Observation Platform)
   const telescopeParts = bakeMultiMatTemplate((addBox, addCyl) => {
     addCyl(0.16, 0.24, 0.10, 8, 0, 0.05, 0, darkIronMat);
@@ -815,7 +936,7 @@ export function createChryslerComplexGenerator(
   };
 
   // Entrance Doors Builder (exact match for hotel.ts + shadowVolumes.ts)
-  function buildChryslerEntranceDoors(
+  function buildChatsworthEntranceDoors(
     localShellGroup: THREE.Group,
     doorZ: number
   ): { leftDoorPivot: THREE.Group; rightDoorPivot: THREE.Group } {
@@ -1176,9 +1297,9 @@ export function createChryslerComplexGenerator(
   }
 
   // =========================================================================
-  // MAIN BLOCK BUILDER (CENTER CHRYSLER SPIRE + 4 NESW ART DECO ANNEX TOWERS)
+  // MAIN BLOCK BUILDER (CENTER CHATSWORTH SPIRE + 4 NESW ART DECO ANNEX TOWERS)
   // =========================================================================
-  function buildChryslerBlock(
+  function buildChatsworthBlock(
     bx: number,
     bz: number,
     cx: number,
@@ -1187,7 +1308,7 @@ export function createChryslerComplexGenerator(
     key: string,
     hasSouthSubwayEntry = false
   ): CityBlockRecord {
-    const role: ChryslerRole = getChryslerRole(bx, bz) ?? 'center';
+    const role: ChatsworthRole = getChatsworthRole(bx, bz) ?? 'center';
     const isCenter = role === 'center';
     const bridgeDirs = getBridgeDirsForRole(role);
 
@@ -1215,16 +1336,16 @@ export function createChryslerComplexGenerator(
     const interiorOccluders: StaticOccluderRecord[] = [];
     const interiorLights: ConeLightData[] = [];
 
-    const numFloors = isCenter ? CHRYSLER_CENTER_FLOORS : CHRYSLER_ANNEX_FLOORS;
+    const numFloors = isCenter ? CHATSWORTH_CENTER_FLOORS : CHATSWORTH_ANNEX_FLOORS;
     const floorYs: number[] = [];
     for (let k = 0; k < numFloors; k++) {
-      floorYs.push(getChryslerFloorY(k));
+      floorYs.push(getChatsworthFloorY(k));
     }
-    const enclosedFloors = isCenter ? CHRYSLER_CENTER_FLOORS - 1 : CHRYSLER_ANNEX_FLOORS;
+    const enclosedFloors = isCenter ? CHATSWORTH_CENTER_FLOORS - 1 : CHATSWORTH_ANNEX_FLOORS;
     const enclosedTopY = isCenter
-      ? CHRYSLER_OBS_FLOOR_Y // 155.18 m (Floor 35 ceiling = Floor 36 Observation Platform deck)
+      ? CHATSWORTH_OBS_FLOOR_Y // 155.18 m (Floor 35 ceiling = Floor 36 Observation Platform deck)
       : floorYs[numFloors - 1] + 4.8; // 85.18 m
-    const elevCeilY = isCenter ? CHRYSLER_OBS_FLOOR_Y + 6.1 : enclosedTopY; // Center elevator penthouse reaches 161.28 m!
+    const elevCeilY = isCenter ? CHATSWORTH_OBS_FLOOR_Y + 6.1 : enclosedTopY; // Center elevator penthouse reaches 161.28 m!
 
     // Footprint extents by floor index
     const wallThick = 0.56;
@@ -1455,7 +1576,7 @@ export function createChryslerComplexGenerator(
     buildPerimeterBand(midHalf, floorYs[5], floorYs[6], verticalGraniteMat, false, bridgeDirs);
 
     // Tier 3: Floors 7..18 (y = 27.58..80.38 m) on both Center & Annexes
-    const tier2TopY = floorYs[CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX]; // 80.38 m
+    const tier2TopY = floorYs[CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX]; // 80.38 m
     buildPerimeterBand(midHalf, floorYs[6], tier2TopY, verticalGraniteMat, false, []);
 
     if (isCenter) {
@@ -1646,10 +1767,10 @@ export function createChryslerComplexGenerator(
           }
           // Trim around Floor 6 & Floor 19 open-air walkway portals so piers never cross doorway openings
           if (bridgeDirs.includes(dir) && Math.abs(off) < BRIDGE_HALF_OUTER_W + pw * 0.5 + 0.15) {
-            cutouts.push([CHRYSLER_SKYBRIDGE_Y - 0.5, CHRYSLER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.35]);
+            cutouts.push([CHATSWORTH_SKYBRIDGE_Y - 0.5, CHATSWORTH_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.35]);
             cutouts.push([
-              CHRYSLER_UPPER_SKYBRIDGE_Y - 0.5,
-              CHRYSLER_UPPER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.35,
+              CHATSWORTH_UPPER_SKYBRIDGE_Y - 0.5,
+              CHATSWORTH_UPPER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.35,
             ]);
           }
           emitPier(dir, off, pw, pd, cutouts);
@@ -1695,9 +1816,9 @@ export function createChryslerComplexGenerator(
         0,
         skipBridgeRows
           ? (_px, py, _pz) =>
-              (py >= CHRYSLER_SKYBRIDGE_Y - 0.6 && py <= CHRYSLER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.6) ||
-              (py >= CHRYSLER_UPPER_SKYBRIDGE_Y - 0.6 &&
-                py <= CHRYSLER_UPPER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.6)
+              (py >= CHATSWORTH_SKYBRIDGE_Y - 0.6 && py <= CHATSWORTH_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.6) ||
+              (py >= CHATSWORTH_UPPER_SKYBRIDGE_Y - 0.6 &&
+                py <= CHATSWORTH_UPPER_SKYBRIDGE_Y + BRIDGE_CEIL_CLEAR_H + 0.6)
           : undefined
       );
     };
@@ -1726,11 +1847,11 @@ export function createChryslerComplexGenerator(
     pushLightAnchor(lightAnchors, cx, cz, 0, 0, 4.9, marqueeZ + 0.8, 0xffd28c, 2.2, 18, 1.6, bx + bz, false);
 
     // -----------------------------------------------------------------------
-    // 3. CROWN OBSERVATION PLATFORM (FLOOR 36) + ICONIC CHRYSLER CROWN & SPIRE
+    // 3. CROWN OBSERVATION PLATFORM (FLOOR 36) + ICONIC CHATSWORTH CROWN & SPIRE
     //    OR COMPLEMENTARY ART DECO ANNEX STEPPED CROWN
     // -----------------------------------------------------------------------
     if (isCenter) {
-      const obsY = CHRYSLER_OBS_FLOOR_Y; // 155.18 m
+      const obsY = CHATSWORTH_OBS_FLOOR_Y; // 155.18 m
       const obsDeckHalf = upperHalf - wallThick; // 13.44 m (strictly inside outer granite wall)
       const obsHalf = upperHalf; // 14.0 m outer parapet/pier face flush with shaft below
 
@@ -1859,7 +1980,7 @@ export function createChryslerComplexGenerator(
       }
 
       // =====================================================================
-      // ROUNDED, DETAILED 7-TIER CHRYSLER SUNBURST STAINLESS-STEEL CROWN + SPIRE
+      // ROUNDED, DETAILED 7-TIER CHATSWORTH SUNBURST STAINLESS-STEEL CROWN + SPIRE
       // =====================================================================
       const crownBaseY = obsArchTopY; // 161.58 m
       let curCrownY = crownBaseY;
@@ -2131,14 +2252,14 @@ export function createChryslerComplexGenerator(
 
     const walkwayLevels: Array<{ floorIdx: number; floorY: number; startWall: number; isUpper: boolean }> = [
       {
-        floorIdx: CHRYSLER_SKYBRIDGE_FLOOR_IDX,
-        floorY: CHRYSLER_SKYBRIDGE_Y,
+        floorIdx: CHATSWORTH_SKYBRIDGE_FLOOR_IDX,
+        floorY: CHATSWORTH_SKYBRIDGE_Y,
         startWall: midHalf,
         isUpper: false,
       },
       {
-        floorIdx: CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX,
-        floorY: CHRYSLER_UPPER_SKYBRIDGE_Y,
+        floorIdx: CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX,
+        floorY: CHATSWORTH_UPPER_SKYBRIDGE_Y,
         startWall: isCenter ? upperHalf : midHalf,
         isUpper: true,
       },
@@ -2417,9 +2538,9 @@ export function createChryslerComplexGenerator(
     for (let k = 1; k < numFloors; k++) {
       const fy = floorYs[k];
       const half = getIntHalfForFloor(k);
-      const isObsDeck = isCenter && k === CHRYSLER_OBS_FLOOR_IDX;
+      const isObsDeck = isCenter && k === CHATSWORTH_OBS_FLOOR_IDX;
       const slabMat =
-        k === CHRYSLER_SKYBRIDGE_FLOOR_IDX || k === CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX
+        k === CHATSWORTH_SKYBRIDGE_FLOOR_IDX || k === CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX
           ? mats.lobbyMarble
           : officeFloorMat;
 
@@ -2618,8 +2739,8 @@ export function createChryslerComplexGenerator(
     // Express elevator stops ONLY at Lobby (Floor 1), Lower Bridge (Floor 6), Upper Bridge (Floor 19),
     // and Top Floor (Floor 36 Observation Deck on Center; Floor 19 is already Top Floor on Annexes).
     const elevStopIndices: number[] = isCenter
-      ? [0, CHRYSLER_SKYBRIDGE_FLOOR_IDX, CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX, CHRYSLER_OBS_FLOOR_IDX]
-      : [0, CHRYSLER_SKYBRIDGE_FLOOR_IDX, CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX];
+      ? [0, CHATSWORTH_SKYBRIDGE_FLOOR_IDX, CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX, CHATSWORTH_OBS_FLOOR_IDX]
+      : [0, CHATSWORTH_SKYBRIDGE_FLOOR_IDX, CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX];
     const elevStopSet = new Set<number>(elevStopIndices);
     const elevStopYs: number[] = elevStopIndices.map((idx) => floorYs[idx]);
 
@@ -2767,142 +2888,491 @@ export function createChryslerComplexGenerator(
       pushStaticPrismCaster(interiorCasters, colOccluder, cx, cz, 0, px, F0 + colTotalH * 0.5, pz, 1.0, colTotalH);
     }
 
-    // Open Office Desks, Typewriters, Banker's Lamps & Filing Cabinets across all office floors (k = 1..enclosedFloors - 1)
+    // Rich Per-Floor Office Interiors (k = 1..enclosedFloors - 1):
+    // Varied layouts per floor (glazed private offices, dense bullpen/typing-pool desks, typewriters,
+    // Art Deco coffee stations, filing cabinet banks with open drawers, desk inbox stacks & scattered papers).
+    // Each floor is isolated in its own THREE.Group inside floorDetailGroups so cityGenerator only renders
+    // floors within ±2 stories vertically of the player!
     const officeRng = mulberry32(hashCoords(seed, bx, bz, 6431));
-    const deskMatrices: THREE.Matrix4[] = [];
-    const typewriterMatrices: THREE.Matrix4[] = [];
-    const lampMatrices: THREE.Matrix4[] = [];
-    const cabinetMatrices: THREE.Matrix4[] = [];
+    const floorDetailGroups: Array<{ floorIdx: number; floorY: number; group: THREE.Group }> = [];
     const mDummy = new THREE.Object3D();
 
     for (let k = 1; k < enclosedFloors; k++) {
       const fy = floorYs[k];
       const half = getIntHalfForFloor(k);
       const isBridgeFloor =
-        k === CHRYSLER_SKYBRIDGE_FLOOR_IDX || k === CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX;
+        k === CHATSWORTH_SKYBRIDGE_FLOOR_IDX || k === CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX;
 
-      // Candidate desk slots arranged cleanly in the 4 open office quadrants around the central core
-      // (all strictly outside core [-5.4, +5.4] × [-6.2, +3.6] and clear of columns & bridge aisles!)
-      const eastX = Math.min(half - 2.6, isCenter ? 10.6 : 9.4);
-      const westX = -eastX;
-      const northZ = -(Math.min(half - 2.6, isCenter ? 10.4 : 9.2));
-      const southZ = Math.min(half - 2.6, isCenter ? 10.2 : 9.0);
+      const floorGroup = new THREE.Group();
+      floorGroup.visible = false;
+      hotelInteriorGroup.add(floorGroup);
+      floorDetailGroups.push({ floorIdx: k, floorY: fy, group: floorGroup });
 
-      const slots: Array<{ x: number; z: number; rotY: number }> = [
-        // West office wing
-        { x: westX, z: -5.4, rotY: Math.PI / 2 },
-        { x: westX, z: 3.4, rotY: Math.PI / 2 },
-        { x: westX, z: 6.8, rotY: Math.PI / 2 },
-        // East office wing
-        { x: eastX, z: -5.4, rotY: -Math.PI / 2 },
-        { x: eastX, z: 3.4, rotY: -Math.PI / 2 },
-        { x: eastX, z: 6.8, rotY: -Math.PI / 2 },
-        // North office wing
-        { x: -5.6, z: northZ, rotY: 0 },
-        { x: 5.6, z: northZ, rotY: 0 },
-        // South office wing
-        { x: -5.6, z: southZ, rotY: Math.PI },
-        { x: 5.6, z: southZ, rotY: Math.PI },
-      ];
-      // Add extra mid-wing desks when not blocking a bridge corridor
-      if (!isBridgeFloor || !bridgeDirs.includes('north')) {
-        slots.push({ x: 0, z: northZ, rotY: 0 });
+      const deskMatrices: THREE.Matrix4[] = [];
+      const typewriterMatrices: THREE.Matrix4[] = [];
+      const lampMatrices: THREE.Matrix4[] = [];
+      const paperStackMatrices: THREE.Matrix4[] = [];
+      const scatteredPaperMatrices: THREE.Matrix4[] = [];
+      const cabinetMatrices: THREE.Matrix4[] = [];
+      const openCabinetMatrices: THREE.Matrix4[] = [];
+      const coffeeStationMatrices: THREE.Matrix4[] = [];
+
+      // Per-floor occupied footprints + partition wall/doorway clearance boxes (local XZ)
+      const occupied: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+      const partTmp = new THREE.Group();
+      const partTmpGeos: THREE.BufferGeometry[] = [];
+      const addPartBox = (
+        bw: number,
+        bh: number,
+        bd: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material
+      ) => {
+        const g = new THREE.BoxGeometry(bw, bh, bd);
+        partTmpGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(px, py, pz);
+        partTmp.add(m);
+      };
+
+      // Reserve central stairwell/elevator core & North/South landings
+      occupied.push({ minX: -5.8, maxX: 5.8, minZ: -7.2, maxZ: 4.6 });
+      // Reserve structural columns
+      for (let ci = 0; ci < colPositions.length; ci++) {
+        const [cpx, cpz] = colPositions[ci];
+        occupied.push({ minX: cpx - 0.85, maxX: cpx + 0.85, minZ: cpz - 0.85, maxZ: cpz + 0.85 });
       }
-      if (!isBridgeFloor || !bridgeDirs.includes('south')) {
-        slots.push({ x: 0, z: southZ, rotY: Math.PI });
-      }
-      if (!isBridgeFloor || !bridgeDirs.includes('west')) {
-        slots.push({ x: westX, z: -1.4, rotY: Math.PI / 2 });
-      }
-      if (!isBridgeFloor || !bridgeDirs.includes('east')) {
-        slots.push({ x: eastX, z: -1.4, rotY: -Math.PI / 2 });
+      // Reserve open bridge corridors on Floor 6 & Floor 19
+      if (isBridgeFloor) {
+        if (bridgeDirs.includes('north')) {
+          occupied.push({ minX: -3.5, maxX: 3.5, minZ: -half, maxZ: -5.0 });
+        }
+        if (bridgeDirs.includes('south')) {
+          occupied.push({ minX: -3.5, maxX: 3.5, minZ: 2.2, maxZ: half });
+        }
+        if (bridgeDirs.includes('west')) {
+          occupied.push({ minX: -half, maxX: -4.4, minZ: -3.5, maxZ: 3.5 });
+        }
+        if (bridgeDirs.includes('east')) {
+          occupied.push({ minX: 4.4, maxX: half, minZ: -3.5, maxZ: 3.5 });
+        }
       }
 
-      for (let si = 0; si < slots.length; si++) {
-        // Keep ~82% of slots populated for organic, varied open-office layouts
-        if (officeRng() > 0.82) continue;
-        const sl = slots[si];
-        // Skip if too close to any structural column
-        let nearCol = false;
-        for (let ci = 0; ci < colPositions.length; ci++) {
-          if (Math.hypot(sl.x - colPositions[ci][0], sl.z - colPositions[ci][1]) < 1.55) {
-            nearCol = true;
-            break;
+      const isRectClear = (
+        px: number,
+        pz: number,
+        hx: number,
+        hz: number,
+        wallPad = 0.25
+      ): boolean => {
+        if (
+          px - hx < -(half - wallPad) ||
+          px + hx > half - wallPad ||
+          pz - hz < -(half - wallPad) ||
+          pz + hz > half - wallPad
+        ) {
+          return false;
+        }
+        for (let oi = 0; oi < occupied.length; oi++) {
+          const o = occupied[oi];
+          if (px + hx > o.minX && px - hx < o.maxX && pz + hz > o.minZ && pz - hz < o.maxZ) {
+            return false;
           }
         }
-        if (nearCol) continue;
+        return true;
+      };
 
-        const jitterYaw = (officeRng() - 0.5) * 0.14;
-        const rotY = sl.rotY + jitterYaw;
-        mDummy.position.set(sl.x, fy, sl.z);
+      const reserveRect = (px: number, pz: number, hx: number, hz: number) => {
+        occupied.push({ minX: px - hx, maxX: px + hx, minZ: pz - hz, maxZ: pz + hz });
+      };
+
+      // Helper: builds an Art Deco mahogany, brass & frosted-glass interior partition wall with optional open doorway
+      const addGlazedPartitionWall = (
+        alongX: boolean,
+        fixedCoord: number,
+        startC: number,
+        endC: number,
+        doorCenter: number | null
+      ) => {
+        const cMin = Math.min(startC, endC);
+        const cMax = Math.max(startC, endC);
+        const wallT = 0.14;
+        const doorHalf = 0.95; // 1.90 m wide walkable open office doorway!
+        const segments: Array<[number, number]> =
+          doorCenter !== null
+            ? [
+                [cMin, Math.max(cMin, doorCenter - doorHalf)],
+                [Math.min(cMax, doorCenter + doorHalf), cMax],
+              ]
+            : [[cMin, cMax]];
+
+        for (let si = 0; si < segments.length; si++) {
+          const [a, b] = segments[si];
+          const segLen = b - a;
+          if (segLen < 0.22) continue;
+          const mid = (a + b) * 0.5;
+          const px = alongX ? mid : fixedCoord;
+          const pz = alongX ? fixedCoord : mid;
+          const sx = alongX ? segLen : wallT;
+          const sz = alongX ? wallT : segLen;
+          const glassSx = alongX ? segLen - 0.04 : 0.04;
+          const glassSz = alongX ? 0.04 : segLen - 0.04;
+
+          // Mahogany lower wainscot (0..1.04) + brass chair rail (1.04..1.10) + frosted glass (1.10..2.74) + top transom
+          addPartBox(sx, 1.04, sz, px, fy + 0.52, pz, mats.mahoganyWood);
+          addPartBox(sx + 0.02, 0.06, sz + 0.02, px, fy + 1.07, pz, mats.agedBrass);
+          addPartBox(glassSx, 1.64, glassSz, px, fy + 1.92, pz, mats.hotelDoorFrostedGlass);
+          addPartBox(sx, 0.22, sz, px, fy + 2.85, pz, mats.mahoganyWood);
+          addPartBox(sx + 0.03, 0.05, sz + 0.03, px, fy + 2.98, pz, mats.agedBrass);
+
+          // Vertical dark-iron glazing mullions
+          const mCount = Math.max(1, Math.floor(segLen / 1.35));
+          for (let mi = 0; mi <= mCount; mi++) {
+            const mc = a + (mi / mCount) * segLen;
+            const mx = alongX ? mc : fixedCoord;
+            const mz = alongX ? fixedCoord : mc;
+            addPartBox(0.06, 1.66, 0.06, mx, fy + 1.92, mz, darkIronMat);
+          }
+
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, sx * 0.5 + 0.04, sz * 0.5 + 0.04, fy + 2.95, fy));
+          reserveRect(px, pz, sx * 0.5 + 0.22, sz * 0.5 + 0.22);
+        }
+
+        // Open doorway transom header & clear entry threshold reservation (no collider blocking walking through!)
+        if (doorCenter !== null) {
+          const dPx = alongX ? doorCenter : fixedCoord;
+          const dPz = alongX ? fixedCoord : doorCenter;
+          const hdrW = doorHalf * 2;
+          addPartBox(alongX ? hdrW : wallT, 0.54, alongX ? wallT : hdrW, dPx, fy + 2.69, dPz, mats.mahoganyWood);
+          addPartBox(
+            alongX ? hdrW + 0.04 : wallT + 0.03,
+            0.05,
+            alongX ? wallT + 0.03 : hdrW + 0.04,
+            dPx,
+            fy + 2.98,
+            dPz,
+            mats.agedBrass
+          );
+          // Keep doorway swing/entry path clear of desks and cabinets
+          reserveRect(dPx, dPz, alongX ? doorHalf + 0.25 : 1.15, alongX ? 1.15 : doorHalf + 0.25);
+        }
+      };
+
+      // Helper: places a desk with typewriter, banker's lamp & inbox paper stack variation
+      const tryPlaceDesk = (
+        dx: number,
+        dz: number,
+        baseRotY: number,
+        typewriterProb: number,
+        lampProb: number,
+        paperProb: number,
+        allowJitter = true
+      ): boolean => {
+        const rotY = baseRotY + (allowJitter ? (officeRng() - 0.5) * 0.14 : 0);
+        const hx = Math.abs(Math.cos(rotY)) * 0.90 + Math.abs(Math.sin(rotY)) * 0.88;
+        const hz = Math.abs(Math.sin(rotY)) * 0.90 + Math.abs(Math.cos(rotY)) * 0.88;
+        if (!isRectClear(dx, dz, hx, hz, 0.45)) return false;
+
+        mDummy.position.set(dx, fy, dz);
         mDummy.rotation.set(0, rotY, 0);
         mDummy.scale.set(1, 1, 1);
         mDummy.updateMatrix();
         deskMatrices.push(mDummy.matrix.clone());
 
-        // Desk collision box (oriented bounds approximated tightly around desk body)
-        const hx = Math.abs(Math.cos(rotY)) * 0.85 + Math.abs(Math.sin(rotY)) * 0.52;
-        const hz = Math.abs(Math.sin(rotY)) * 0.85 + Math.abs(Math.cos(rotY)) * 0.52;
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, sl.x, sl.z, hx, hz, fy + 1.15, fy));
+        const colHx = Math.abs(Math.cos(rotY)) * 0.84 + Math.abs(Math.sin(rotY)) * 0.50;
+        const colHz = Math.abs(Math.sin(rotY)) * 0.84 + Math.abs(Math.cos(rotY)) * 0.50;
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, dx, dz, colHx, colHz, fy + 1.15, fy));
+        reserveRect(dx, dz, hx + 0.15, hz + 0.15);
 
-        // ~48% of desks have a crisp 1930s mechanical typewriter sitting on the blotter!
-        if (officeRng() < 0.48) {
-          const twOffX = (officeRng() - 0.5) * 0.18;
-          const twOffZ = -0.04;
-          const cosR = Math.cos(rotY);
-          const sinR = Math.sin(rotY);
-          mDummy.position.set(
-            sl.x + twOffX * cosR + twOffZ * sinR,
-            fy + 0.78,
-            sl.z - twOffX * sinR + twOffZ * cosR
-          );
-          mDummy.rotation.set(0, rotY + (officeRng() - 0.5) * 0.18, 0);
+        const cosR = Math.cos(rotY);
+        const sinR = Math.sin(rotY);
+        const placeOnDesk = (
+          ox: number,
+          oz: number,
+          yawOff: number,
+          target: THREE.Matrix4[],
+          extraY = 0
+        ) => {
+          mDummy.position.set(dx + ox * cosR + oz * sinR, fy + 0.78 + extraY, dz - ox * sinR + oz * cosR);
+          mDummy.rotation.set(0, rotY + yawOff, 0);
           mDummy.scale.set(1, 1, 1);
           mDummy.updateMatrix();
-          typewriterMatrices.push(mDummy.matrix.clone());
-        }
+          target.push(mDummy.matrix.clone());
+        };
 
-        // ~35% of desks have a glowing green Art Deco banker's desk lamp!
-        if (officeRng() < 0.35) {
-          const lxOff = 0.54;
-          const lzOff = -0.18;
-          const cosR = Math.cos(rotY);
-          const sinR = Math.sin(rotY);
-          mDummy.position.set(
-            sl.x + lxOff * cosR + lzOff * sinR,
-            fy + 0.78,
-            sl.z - lxOff * sinR + lzOff * cosR
-          );
-          mDummy.rotation.set(0, rotY - 0.35, 0);
-          mDummy.scale.set(1, 1, 1);
-          mDummy.updateMatrix();
-          lampMatrices.push(mDummy.matrix.clone());
+        const hasTypewriter = officeRng() < typewriterProb;
+        if (hasTypewriter) {
+          placeOnDesk((officeRng() - 0.5) * 0.18, -0.04, (officeRng() - 0.5) * 0.22, typewriterMatrices);
         }
-      }
+        if (officeRng() < lampProb) {
+          placeOnDesk(0.55, -0.20, -0.35 + (officeRng() - 0.5) * 0.25, lampMatrices);
+        }
+        if (officeRng() < paperProb) {
+          // Place oak inbox + crooked stacks on left side (or center-left if no typewriter)
+          placeOnDesk(hasTypewriter ? -0.56 : -0.34, -0.10, (officeRng() - 0.5) * 0.35, paperStackMatrices);
+        }
+        if (officeRng() < 0.38) {
+          // Scattered loose sheets on the desk corner
+          placeOnDesk(hasTypewriter ? 0.34 : 0.08, 0.14, officeRng() * Math.PI * 2, scatteredPaperMatrices, 0.002);
+        }
+        return true;
+      };
 
-      // 2–4 Steel Filing Cabinets tucked cleanly against perimeter wall corners on each office floor
-      const cabSpots: Array<[number, number, number]> = [
-        [-(half - 0.9), -4.2, Math.PI / 2],
-        [half - 0.9, -4.2, -Math.PI / 2],
-        [-4.2, -(half - 0.9), 0],
-        [4.2, half - 0.9, Math.PI],
-      ];
-      for (let ci = 0; ci < cabSpots.length; ci++) {
-        if (officeRng() > 0.65) continue;
-        const [fx, fz, fry] = cabSpots[ci];
+      // Helper: places a closed or open-drawer steel filing cabinet
+      const tryPlaceCabinet = (fx: number, fz: number, rotY: number, openProb = 0.34): boolean => {
+        if (!isRectClear(fx, fz, 0.42, 0.42, 0.28)) return false;
         mDummy.position.set(fx, fy, fz);
-        mDummy.rotation.set(0, fry, 0);
+        mDummy.rotation.set(0, rotY, 0);
         mDummy.scale.set(1, 1, 1);
         mDummy.updateMatrix();
-        cabinetMatrices.push(mDummy.matrix.clone());
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, fx, fz, 0.38, 0.38, fy + 1.45, fy));
-      }
-    }
+        if (officeRng() < openProb) {
+          openCabinetMatrices.push(mDummy.matrix.clone());
+        } else {
+          cabinetMatrices.push(mDummy.matrix.clone());
+        }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, fx, fz, 0.36, 0.36, fy + 1.45, fy));
+        reserveRect(fx, fz, 0.38, 0.38);
+        return true;
+      };
 
-    buildInstancedParts(hotelInteriorGroup, deskUnitParts, deskMatrices);
-    buildInstancedParts(hotelInteriorGroup, typewriterParts, typewriterMatrices);
-    buildInstancedParts(hotelInteriorGroup, bankerLampParts, lampMatrices);
-    buildInstancedParts(hotelInteriorGroup, filingCabinetParts, cabinetMatrices);
+      // Helper: places a bank of N side-by-side steel filing cabinets facing rotY
+      const placeCabinetBank = (
+        startX: number,
+        startZ: number,
+        stepX: number,
+        stepZ: number,
+        count: number,
+        rotY: number
+      ) => {
+        for (let bi = 0; bi < count; bi++) {
+          const fx = startX + stepX * bi;
+          const fz = startZ + stepZ * bi;
+          if (tryPlaceCabinet(fx, fz, rotY, 0.36) && officeRng() < 0.35) {
+            // Loose papers dropped in front of the filing bank!
+            const frontX = fx + Math.sin(rotY) * 0.72 + (officeRng() - 0.5) * 0.25;
+            const frontZ = fz + Math.cos(rotY) * 0.72 + (officeRng() - 0.5) * 0.25;
+            if (isRectClear(frontX, frontZ, 0.22, 0.22, 0.35)) {
+              mDummy.position.set(frontX, fy, frontZ);
+              mDummy.rotation.set(0, officeRng() * Math.PI * 2, 0);
+              mDummy.scale.set(1, 1, 1);
+              mDummy.updateMatrix();
+              scatteredPaperMatrices.push(mDummy.matrix.clone());
+            }
+          }
+        }
+      };
+
+      // Helper: places an Art Deco office coffee station credenza + mugs + wastebasket
+      const tryPlaceCoffeeStation = (sx: number, sz: number, rotY: number): boolean => {
+        const alongX = Math.abs(Math.cos(rotY)) > 0.5;
+        const hx = alongX ? 1.15 : 0.48;
+        const hz = alongX ? 0.48 : 1.15;
+        if (!isRectClear(sx, sz, hx, hz, 0.30)) return false;
+        mDummy.position.set(sx, fy, sz);
+        mDummy.rotation.set(0, rotY, 0);
+        mDummy.scale.set(1, 1, 1);
+        mDummy.updateMatrix();
+        coffeeStationMatrices.push(mDummy.matrix.clone());
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, sx, sz, alongX ? 0.96 : 0.38, alongX ? 0.38 : 0.96, fy + 1.48, fy)
+        );
+        reserveRect(sx, sz, hx + 0.18, hz + 0.18);
+        return true;
+      };
+
+      // 4 distinct architectural office floor archetypes rotated deterministically across floors & towers
+      const archetype = (k + Math.abs(bx * 3 + bz * 5)) % 4;
+      const partXAbs = isCenter ? 7.2 : 6.2;
+      const partZNorth = isCenter ? -7.4 : -6.6;
+      const partZSouth = isCenter ? 6.4 : 5.8;
+
+      // Determine which corners get enclosed glazed private offices on this floor
+      const allCorners: Array<[number, number]> = [
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ];
+      // Deterministic Fisher-Yates shuffle of corners per floor
+      for (let i = allCorners.length - 1; i > 0; i--) {
+        const j = Math.floor(officeRng() * (i + 1));
+        const tmp = allCorners[i];
+        allCorners[i] = allCorners[j];
+        allCorners[j] = tmp;
+      }
+      const numPrivateOffices =
+        archetype === 0 ? 3 : archetype === 1 ? 1 : archetype === 2 ? (half >= 12.2 ? 4 : 3) : 2;
+      const officeCornerSet = new Set<string>();
+
+      for (let ci = 0; ci < numPrivateOffices; ci++) {
+        const [sx, sz] = allCorners[ci];
+        const pxWall = sx * partXAbs;
+        const pzWall = sz > 0 ? partZSouth : partZNorth;
+        // Doorway on the X-facing partition wall (opens into the N/S main corridor cleanly!)
+        const doorOnXWall = officeRng() < 0.55;
+        const doorZ = sz > 0 ? pzWall + 1.55 : pzWall - 1.55;
+        const doorX = sx * (partXAbs + 1.55);
+
+        addGlazedPartitionWall(false, pxWall, pzWall, sz * half, doorOnXWall ? doorZ : null);
+        addGlazedPartitionWall(true, pzWall, pxWall, sx * half, doorOnXWall ? null : doorX);
+        officeCornerSet.add(`${sx},${sz}`);
+
+        // Furnish inside the private glazed corner office: executive desk, typewriter, lamp, papers & filing cabinets
+        const execX = sx * (partXAbs + (half - partXAbs) * 0.52);
+        const execZ = sz > 0 ? pzWall + (half - pzWall) * 0.52 : pzWall - (half + pzWall) * 0.52;
+        const execRotY = doorOnXWall ? (sx > 0 ? -Math.PI / 2 : Math.PI / 2) : sz > 0 ? Math.PI : 0;
+        tryPlaceDesk(execX, execZ, execRotY, 0.72, 0.82, 0.90, true);
+
+        // Side cabinet pair tucked against the outer wall inside the office
+        const cabWallX = sx * (half - 0.52);
+        const cabStartZ = sz > 0 ? half - 1.4 : -(half - 1.4);
+        placeCabinetBank(cabWallX, cabStartZ, 0, sz > 0 ? -0.62 : 0.62, 2 + Math.floor(officeRng() * 2), sx > 0 ? -Math.PI / 2 : Math.PI / 2);
+      }
+
+      // Place 1–2 Art Deco Coffee Stations in varied open break nooks around the floor
+      const coffeeCandidates: Array<[number, number, number]> = [
+        [-(half - 0.58), -2.4, Math.PI / 2],
+        [half - 0.58, -2.4, -Math.PI / 2],
+        [-(half - 0.58), 2.8, Math.PI / 2],
+        [half - 0.58, 2.8, -Math.PI / 2],
+        [0.0, -(half - 0.58), 0],
+        [0.0, half - 0.58, Math.PI],
+        [-2.8, -(half - 0.58), 0],
+        [2.8, half - 0.58, Math.PI],
+      ];
+      for (let i = coffeeCandidates.length - 1; i > 0; i--) {
+        const j = Math.floor(officeRng() * (i + 1));
+        const tmp = coffeeCandidates[i];
+        coffeeCandidates[i] = coffeeCandidates[j];
+        coffeeCandidates[j] = tmp;
+      }
+      const targetCoffeeStations = archetype === 1 || half >= 13.8 ? 2 : 1;
+      let coffeePlaced = 0;
+      for (let ci = 0; ci < coffeeCandidates.length && coffeePlaced < targetCoffeeStations; ci++) {
+        const [cxP, czP, cRot] = coffeeCandidates[ci];
+        if (tryPlaceCoffeeStation(cxP, czP, cRot)) {
+          coffeePlaced++;
+        }
+      }
+
+      // Dedicated Filing Cabinet Banks along open perimeter walls & archive zones (varied per floor!)
+      const wallCabinetBanks: Array<{
+        x: number;
+        z: number;
+        sx: number;
+        sz: number;
+        count: number;
+        rotY: number;
+      }> = [
+        { x: -(half - 0.52), z: -5.4, sx: 0, sz: 0.62, count: 3 + (archetype === 2 ? 2 : 0), rotY: Math.PI / 2 },
+        { x: half - 0.52, z: -5.4, sx: 0, sz: 0.62, count: 3 + (archetype === 3 ? 2 : 0), rotY: -Math.PI / 2 },
+        { x: -(half - 0.52), z: 4.8, sx: 0, sz: 0.62, count: 2 + Math.floor(officeRng() * 2), rotY: Math.PI / 2 },
+        { x: half - 0.52, z: 4.8, sx: 0, sz: 0.62, count: 2 + Math.floor(officeRng() * 2), rotY: -Math.PI / 2 },
+        { x: -5.0, z: -(half - 0.52), sx: 0.62, sz: 0, count: 3, rotY: 0 },
+        { x: 3.4, z: -(half - 0.52), sx: 0.62, sz: 0, count: 3, rotY: 0 },
+        { x: -5.0, z: half - 0.52, sx: 0.62, sz: 0, count: 3, rotY: Math.PI },
+        { x: 3.4, z: half - 0.52, sx: 0.62, sz: 0, count: 3, rotY: Math.PI },
+      ];
+      for (let bi = 0; bi < wallCabinetBanks.length; bi++) {
+        if (officeRng() > (archetype >= 2 ? 0.78 : 0.62)) continue;
+        const b = wallCabinetBanks[bi];
+        placeCabinetBank(b.x, b.z, b.sx, b.sz, b.count, b.rotY);
+      }
+
+      // Dense Open Bullpen / Typing Pool / Accounting Desk Grids filling all open floor space!
+      const twRate = archetype === 1 ? 0.74 : archetype === 3 ? 0.56 : 0.64;
+      const lampRate = archetype === 3 ? 0.62 : 0.44;
+      const paperRate = archetype === 3 ? 0.88 : 0.76;
+      const densityKeep = archetype === 1 ? 0.90 : archetype === 0 ? 0.84 : 0.80;
+
+      // West & East open bullpen columns (double rows on larger Center floors, single/staggered on Annex)
+      const wingXs: number[] =
+        half >= 13.8
+          ? [-(half - 2.2), -(half - 5.2), half - 5.2, half - 2.2]
+          : [-(half - 2.3), half - 2.3];
+      const wingZMin = -(half - 2.3);
+      const wingZMax = half - 2.3;
+      const wingZStep = archetype === 1 ? 2.55 : 2.85;
+
+      for (let wi = 0; wi < wingXs.length; wi++) {
+        const wx = wingXs[wi];
+        const baseRot =
+          archetype === 1
+            ? wx < 0
+              ? Math.PI / 2
+              : -Math.PI / 2
+            : archetype === 3
+              ? wi % 2 === 0
+                ? 0
+                : Math.PI
+              : wx < 0
+                ? Math.PI / 2
+                : -Math.PI / 2;
+        for (let wz = wingZMin; wz <= wingZMax + 0.05; wz += wingZStep) {
+          if (officeRng() > densityKeep) continue;
+          // Skip interior of enclosed corner offices (already furnished with an executive desk!)
+          const inCornerX = Math.abs(wx) > partXAbs - 0.4;
+          const inCornerZ = wz < partZNorth + 0.4 || wz > partZSouth - 0.4;
+          if (inCornerX && inCornerZ && officeCornerSet.has(`${wx > 0 ? 1 : -1},${wz > 0 ? 1 : -1}`)) {
+            continue;
+          }
+          tryPlaceDesk(wx, wz, baseRot, twRate, lampRate, paperRate, true);
+        }
+      }
+
+      // North & South mid-wing bullpen rows (x ∈ [-5.2, +5.2], clear of bridge corridors!)
+      const midXs = [-4.6, -1.6, 1.6, 4.6];
+      const northZs = half >= 13.8 ? [-(half - 2.2), -(half - 5.1)] : [-(half - 2.2)];
+      const southZs = half >= 13.8 ? [half - 2.2, half - 5.1] : [half - 2.2];
+      for (let ni = 0; ni < northZs.length; ni++) {
+        for (let xi = 0; xi < midXs.length; xi++) {
+          if (officeRng() > densityKeep) continue;
+          tryPlaceDesk(midXs[xi], northZs[ni], 0, twRate, lampRate, paperRate, true);
+        }
+      }
+      for (let si = 0; si < southZs.length; si++) {
+        for (let xi = 0; xi < midXs.length; xi++) {
+          if (officeRng() > densityKeep) continue;
+          tryPlaceDesk(midXs[xi], southZs[si], Math.PI, twRate, lampRate, paperRate, true);
+        }
+      }
+
+      // Scattered loose paper clusters across open floor aisles, near desks, cabinets & break nooks
+      const targetPaperClusters = 14 + Math.floor(officeRng() * 12);
+      for (let pi = 0; pi < targetPaperClusters * 2 && scatteredPaperMatrices.length < targetPaperClusters + 10; pi++) {
+        const px = (officeRng() * 2 - 1) * (half - 1.1);
+        const pz = (officeRng() * 2 - 1) * (half - 1.1);
+        // Keep papers off the open stairwell holes & elevator shaft
+        if (Math.abs(px) < 4.8 && pz > -5.3 && pz < 2.5) continue;
+        mDummy.position.set(px, fy, pz);
+        mDummy.rotation.set(0, officeRng() * Math.PI * 2, 0);
+        const sc = 0.78 + officeRng() * 0.45;
+        mDummy.scale.set(sc, 1, sc);
+        mDummy.updateMatrix();
+        scatteredPaperMatrices.push(mDummy.matrix.clone());
+      }
+
+      // Bake per-floor glazed office partitions & attach per-floor InstancedMeshes into floorGroup
+      if (partTmpGeos.length > 0) {
+        const bakedParts = bakeGroupToParts(partTmp, (g) => g);
+        for (let gi = 0; gi < partTmpGeos.length; gi++) partTmpGeos[gi].dispose();
+        for (let bi = 0; bi < bakedParts.length; bi++) {
+          const pm = new THREE.Mesh(bakedParts[bi].geo, bakedParts[bi].mat);
+          pm.receiveShadow = true;
+          floorGroup.add(pm);
+        }
+      }
+      buildInstancedParts(floorGroup, deskUnitParts, deskMatrices);
+      buildInstancedParts(floorGroup, typewriterParts, typewriterMatrices);
+      buildInstancedParts(floorGroup, bankerLampParts, lampMatrices);
+      buildInstancedParts(floorGroup, paperStackParts, paperStackMatrices);
+      buildInstancedParts(floorGroup, scatteredPapersParts, scatteredPaperMatrices);
+      buildInstancedParts(floorGroup, filingCabinetParts, cabinetMatrices);
+      buildInstancedParts(floorGroup, openFilingCabinetParts, openCabinetMatrices);
+      buildInstancedParts(floorGroup, coffeeStationParts, coffeeStationMatrices);
+    }
 
     // -----------------------------------------------------------------------
     // 8. RANDOM DECORATIVE PIPES FLOWING FROM FLOOR TO FLOOR
@@ -2956,7 +3426,7 @@ export function createChryslerComplexGenerator(
       bulb.position.set(0, lampY - 0.08, lampZ);
       hotelInteriorGroup.add(stem, shade, bulb);
 
-      // Pooled warm PointLight anchor (dim & atmospheric, tagged to CHRYSLER_COMPLEX_HOTEL_KEY)
+      // Pooled warm PointLight anchor (dim & atmospheric, tagged to CHATSWORTH_COMPLEX_HOTEL_KEY)
       pushLightAnchor(
         lightAnchors,
         cx,
@@ -2971,13 +3441,13 @@ export function createChryslerComplexGenerator(
         1.5,
         k * 0.65,
         false,
-        CHRYSLER_COMPLEX_HOTEL_KEY,
+        CHATSWORTH_COMPLEX_HOTEL_KEY,
         true
       );
 
       // Shadow-casting ConeLightData (includes dynamic elevator doors & entrance doors!)
       const cone: ConeLightData = {
-        id: `chrysler_${key}_f${k}`,
+        id: `chatsworth_${key}_f${k}`,
         origin: new THREE.Vector3(cx, lampY - 0.12, cz + lampZ),
         direction: new THREE.Vector3(0, -1, 0),
         cosInner: Math.cos(Math.PI * 0.34),
@@ -3007,7 +3477,7 @@ export function createChryslerComplexGenerator(
 
     // Moving dim warm elevator cab spotlight (casts real folding lattice shadows as cab moves!)
     const cabLight: ConeLightData = {
-      id: `chrysler_${key}_elev_cab`,
+      id: `chatsworth_${key}_elev_cab`,
       origin: new THREE.Vector3(cx, F0 + 2.46, cz + CORE_ELEV_CENTER_Z + 0.10),
       direction: new THREE.Vector3(0, -1, 0),
       cosInner: Math.cos(Math.PI * 0.32),
@@ -3051,7 +3521,7 @@ export function createChryslerComplexGenerator(
     flushWindowBatch(surfaceGroup, windowBatch);
 
     // Opening & Closing Art Deco Entrance Doors on ALL FIVE buildings!
-    const doors = buildChryslerEntranceDoors(hotelShellGroup, doorLocalZ);
+    const doors = buildChatsworthEntranceDoors(hotelShellGroup, doorLocalZ);
     const doorCollider = localBoxToWorldAABB(cx, cz, 0, 0, doorLocalZ, 2.95, 0.35, 5.0, 0);
     colliders.push(doorCollider);
 
@@ -3179,13 +3649,14 @@ export function createChryslerComplexGenerator(
       doorOpenAmount: 0,
       doorLocalZ,
       doorCollider,
-      openAirAboveY: isCenter ? CHRYSLER_OBS_OPEN_AIR_Y : undefined,
+      openAirAboveY: isCenter ? CHATSWORTH_OBS_OPEN_AIR_Y : undefined,
       bridgeZones,
-      isChryslerComplex: true,
-      chryslerRole: role,
-      skybridgeFloorIdx: CHRYSLER_SKYBRIDGE_FLOOR_IDX,
-      upperSkybridgeFloorIdx: CHRYSLER_UPPER_SKYBRIDGE_FLOOR_IDX,
-      observationFloorIdx: isCenter ? CHRYSLER_OBS_FLOOR_IDX : undefined,
+      isChatsworthComplex: true,
+      chatsworthRole: role,
+      skybridgeFloorIdx: CHATSWORTH_SKYBRIDGE_FLOOR_IDX,
+      upperSkybridgeFloorIdx: CHATSWORTH_UPPER_SKYBRIDGE_FLOOR_IDX,
+      observationFloorIdx: isCenter ? CHATSWORTH_OBS_FLOOR_IDX : undefined,
+      floorDetailGroups,
       extraDoors,
       interiorOccluders,
       interiorLights,
@@ -3203,7 +3674,7 @@ export function createChryslerComplexGenerator(
       bx,
       bz,
       name: `${ROLE_DISPLAY_NAME[role]} (${formatStreetAddress(bx, bz)})`,
-      kind: 'chrysler',
+      kind: 'chatsworth',
       group: blockGroup,
       surfaceGroup,
       hotelShellGroup,
@@ -3224,6 +3695,6 @@ export function createChryslerComplexGenerator(
   }
 
   return {
-    buildChryslerBlock,
+    buildChatsworthBlock,
   };
 }

@@ -22,14 +22,14 @@ import {
   RED_YARD_STORAGE_BX,
   RED_YARD_THROAT_BX,
   classifyBlockKind,
-  getChryslerRole,
+  getChatsworthRole,
   getCityZone,
   getCountryBlockElevation,
   getCountryTerrainHeightAt,
   getLowriseRotSteps,
   getSignedMountainDistM,
   isBotanicalBlock,
-  isChryslerComplexBlock,
+  isChatsworthComplexBlock,
   isEmpireBlock,
   isGardenBlock,
   isGreenLineSubwayBlock,
@@ -1071,16 +1071,16 @@ export function createBlockLodGenerator(
         b.pushCylinder(2.6, 3.2, 5.2, 8, toLX(0), 52.0, toLZ(0), COL_CRYSTAL_IRON);
         b.pushCylinder(0.2, 2.6, 3.2, 8, toLX(0), 56.2, toLZ(0), COL_COPPER);
       }
-    } else if (kind === 'chrysler') {
+    } else if (kind === 'chatsworth') {
       pushStandardGround(b, COL_SIDEWALK);
-      const role = getChryslerRole(bx, bz) ?? 'center';
+      const role = getChatsworthRole(bx, bz) ?? 'center';
       const lowerBridgeY = 23.2;
       const upperBridgeY = 80.4;
       const bridgeDeckH = 2.4;
       const bridgeW = 5.3;
       const colGraniteWall = 0x6f737a;
       if (role === 'center') {
-        // Center Art Deco Chrysler Spire (36 floors): podium (0..23.2), mid shaft (23.2..80.4),
+        // Center Art Deco Chatsworth Spire (36 floors): podium (0..23.2), mid shaft (23.2..80.4),
         // upper shaft (80.4..155.2), observation gallery (155.2..161.6), rounded 7-tier crown (161.6..205.5) & spire (230.3)
         b.pushBox(34.0, 23.2, 34.0, 0, 11.6, 0, colGraniteWall);
         b.pushBox(30.0, 57.2, 30.0, 0, 51.8, 0, colGraniteWall);
@@ -1092,7 +1092,7 @@ export function createBlockLodGenerator(
           }
         }
         b.pushCylinder(12.95, 13.55, 1.4, 12, 0, 162.1, 0, COL_CRYSTAL_IRON);
-        // Rounded 7-tier terraced stainless-steel Chrysler sunburst crown (161.6..205.5)
+        // Rounded 7-tier terraced stainless-steel Chatsworth sunburst crown (161.6..205.5)
         const tiers: Array<[number, number, number]> = [
           [10.7, 12.6, 6.2],
           [8.8, 10.6, 6.4],
@@ -1252,7 +1252,7 @@ export function createBlockLodGenerator(
         (bx === 2 && bz === 0) ||
         isBotanicalBlock(bx, bz) ||
         isEmpireBlock(bx, bz) ||
-        isChryslerComplexBlock(bx, bz);
+        isChatsworthComplexBlock(bx, bz);
       if (!isFixedBlock) {
         rng();
       }

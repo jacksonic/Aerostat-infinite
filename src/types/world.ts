@@ -157,11 +157,12 @@ export interface HotelInteriorZone {
     minY: number;
     maxY: number;
   }>;
-  isChryslerComplex?: boolean;
-  chryslerRole?: 'center' | 'north' | 'east' | 'south' | 'west';
+  isChatsworthComplex?: boolean;
+  chatsworthRole?: 'center' | 'north' | 'east' | 'south' | 'west';
   skybridgeFloorIdx?: number;
   upperSkybridgeFloorIdx?: number;
   observationFloorIdx?: number;
+  floorDetailGroups?: Array<{ floorIdx: number; floorY: number; group: THREE.Group }>;
   extraDoors?: Array<{
     localX: number;
     localZ: number;
@@ -466,7 +467,7 @@ export interface CityBlockRecord {
     | 'red_yard'
     | 'botanical'
     | 'empire'
-    | 'chrysler'
+    | 'chatsworth'
     | 'mountain'
     | 'scrub_grass'
     | 'rocky_dirt'
