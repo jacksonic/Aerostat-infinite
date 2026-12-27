@@ -608,6 +608,9 @@ export class ExplorationEngine {
         ptr = this.city
           .getSkiChaletSystem()
           .appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+        ptr = this.city
+          .getScienceInstallationSystem()
+          .appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
       }
     }
     return ptr;
@@ -670,6 +673,9 @@ export class ExplorationEngine {
     );
     ptr = this.city
       .getSkiChaletSystem()
+      .appendDirectionalShadowOccluders(lightDir, extrudeDist, bias, cameraPos, getBuffer, ptr);
+    ptr = this.city
+      .getScienceInstallationSystem()
       .appendDirectionalShadowOccluders(lightDir, extrudeDist, bias, cameraPos, getBuffer, ptr);
     return ptr;
   };
@@ -4964,6 +4970,13 @@ export class ExplorationEngine {
       .getLandmarkLabelAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
     if (chaletLandmark) {
       landmarkLabel = chaletLandmark;
+    } else {
+      const scienceLandmark = this.city
+        .getScienceInstallationSystem()
+        .getLandmarkLabelAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+      if (scienceLandmark) {
+        landmarkLabel = scienceLandmark;
+      }
     }
     if (this.ridingAirship) {
       landmarkLabel = this.airshipZoneLabel;
@@ -6013,6 +6026,9 @@ export class ExplorationEngine {
     this.city
       .getSalvageMarketSystem()
       .update(delta, elapsed, this.playerPos, surfaceLandmarkVisible);
+    this.city
+      .getScienceInstallationSystem()
+      .update(delta, elapsed, this.playerPos, surfaceLandmarkVisible);
     this.streetcars.getActiveVehicleObstacles(this.vehicleObstacleScratch);
     this.city.getNearbyParkedCarObstacles(
       this.playerPos.x,
@@ -6920,7 +6936,8 @@ export class ExplorationEngine {
             hasVisibleWestRail ||
             hasVisibleTrucks ||
             hasVisibleCars ||
-            this.city.getSkiChaletSystem().hasVisibleCars()),
+            this.city.getSkiChaletSystem().hasVisibleCars() ||
+            this.city.getScienceInstallationSystem().hasVisibleDynamicCasters()),
         shadowTintHex: p.shadowTint,
         shadowOpacity: p.shadowOpacity * (1.0 - this.overcastAmount * 0.58),
         fogDensity,

@@ -1122,6 +1122,33 @@ export function getCountryCornerHeight(seed: number, ix: number, iz: number): nu
   );
 }
 
+// Secret Science Installation ("Metropolis Proving Ground · Sector IX") deep in the NE scrubland:
+// Centered at block (60, -60) -> world (4200, -4200), r = 84.85 blocks (~5.94 km NE of Union Station),
+// safely deep inside pure roadless scrubland (70 <= r < 100) and clear of rivers, rail, and mountains.
+export const SCIENCE_BASE_BX = 60;
+export const SCIENCE_BASE_BZ = -60;
+export const SCIENCE_BASE_CENTER_X = SCIENCE_BASE_BX * GRID_STEP; // 4200.0
+export const SCIENCE_BASE_CENTER_Z = SCIENCE_BASE_BZ * GRID_STEP; // -4200.0
+export const SCIENCE_BASE_PAD_HALF_X = 104.0;
+export const SCIENCE_BASE_PAD_HALF_Z = 94.0;
+export const SCIENCE_BASE_BLEND_M = 28.0;
+export const SCIENCE_BASE_CLEAR_MIN_X = SCIENCE_BASE_CENTER_X - 118.0;
+export const SCIENCE_BASE_CLEAR_MAX_X = SCIENCE_BASE_CENTER_X + 118.0;
+export const SCIENCE_BASE_CLEAR_MIN_Z = SCIENCE_BASE_CENTER_Z - 108.0;
+export const SCIENCE_BASE_CLEAR_MAX_Z = SCIENCE_BASE_CENTER_Z + 108.0;
+
+let _cachedScienceSeed = Number.NaN;
+let _cachedSciencePadY = 0;
+
+export function getScienceBasePlateauY(seed: number): number {
+  if (seed !== _cachedScienceSeed) {
+    _cachedScienceSeed = seed;
+    const raw = evalWildernessBaseHeightAt(seed, SCIENCE_BASE_CENTER_X, SCIENCE_BASE_CENTER_Z);
+    _cachedSciencePadY = Math.round(raw * 20) / 20;
+  }
+  return _cachedSciencePadY;
+}
+
 /**
  * Uncarved country & wilderness terrain height (used for bridge abutment elevation endpoints
  * so country bridges spring smoothly from the surrounding bank level).
@@ -1130,7 +1157,22 @@ export function getUncarvedCountryTerrainHeightAt(seed: number, wx: number, wz: 
   const rBlocks = Math.hypot(wx, wz) / GRID_STEP;
   const smoothBlend = smoothstep01((rBlocks - (COUNTRY_WILDERNESS_BLOCKS + 0.6)) / 3.0);
   if (smoothBlend >= 1.0) {
-    return evalWildernessBaseHeightAt(seed, wx, wz);
+    const rawH = evalWildernessBaseHeightAt(seed, wx, wz);
+    const sdx = Math.abs(wx - SCIENCE_BASE_CENTER_X) - SCIENCE_BASE_PAD_HALF_X;
+    const sdz = Math.abs(wz - SCIENCE_BASE_CENTER_Z) - SCIENCE_BASE_PAD_HALF_Z;
+    if (sdx < SCIENCE_BASE_BLEND_M && sdz < SCIENCE_BASE_BLEND_M) {
+      const ex = Math.max(0, sdx);
+      const ez = Math.max(0, sdz);
+      const distOut = Math.hypot(ex, ez);
+      if (distOut <= 0) {
+        return getScienceBasePlateauY(seed);
+      }
+      if (distOut < SCIENCE_BASE_BLEND_M) {
+        const t = smoothstep01(distOut / SCIENCE_BASE_BLEND_M);
+        return THREE.MathUtils.lerp(getScienceBasePlateauY(seed), rawH, t);
+      }
+    }
+    return rawH;
   }
 
   const bx = Math.round(wx / GRID_STEP);

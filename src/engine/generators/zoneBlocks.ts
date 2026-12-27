@@ -27,6 +27,10 @@ import {
   COUNTRY_WILDERNESS_BLOCKS,
   CityBuilderContext,
   GRID_STEP,
+  SCIENCE_BASE_CLEAR_MAX_X,
+  SCIENCE_BASE_CLEAR_MAX_Z,
+  SCIENCE_BASE_CLEAR_MIN_X,
+  SCIENCE_BASE_CLEAR_MIN_Z,
   WindowBatch,
   applyBoxWorldUVs,
   bakeGroupToParts,
@@ -6173,6 +6177,15 @@ export function createZoneBlocksGenerator(
       ) {
         return false;
       }
+      // Keep Sector IX Secret Science Installation plateau & proving yard completely clear
+      if (
+        wx >= SCIENCE_BASE_CLEAR_MIN_X - pad &&
+        wx <= SCIENCE_BASE_CLEAR_MAX_X + pad &&
+        wz >= SCIENCE_BASE_CLEAR_MIN_Z - pad &&
+        wz <= SCIENCE_BASE_CLEAR_MAX_Z + pad
+      ) {
+        return false;
+      }
       // Keep vegetation off rising mountain cliffs while allowing occasional foothill boulders at the jagged toe
       const maxMtnDist = allowMountainToe ? 10.0 : 3.0;
       if (getSignedMountainDistM(wx, wz) > maxMtnDist) return false;
@@ -6448,6 +6461,14 @@ export function createZoneBlocksGenerator(
         if (wx >= -198.0 - rBot && wx <= -122.0 + rBot && wz >= -7080.0 - rBot && wz <= -6958.0 + rBot) {
           return;
         }
+        if (
+          wx >= SCIENCE_BASE_CLEAR_MIN_X - rBot &&
+          wx <= SCIENCE_BASE_CLEAR_MAX_X + rBot &&
+          wz >= SCIENCE_BASE_CLEAR_MIN_Z - rBot &&
+          wz <= SCIENCE_BASE_CLEAR_MAX_Z + rBot
+        ) {
+          return;
+        }
         if (getSignedMountainDistM(wx, wz) > 12.0) return;
         const gy = sampleGroundY(lx, lz);
         const embed = baseOffsetY > 0.2 ? 0.0 : 2.2;
@@ -6569,7 +6590,14 @@ export function createZoneBlocksGenerator(
 
         // Massive natural stone bridge spanning cleanly overhead (walkable clearance underneath!)
         const [blx, blz] = toBlockXZ(0, 0);
-        if (!isPointInWestRailClearance(cx + blx, cz + blz, pillarSep + 3.0)) {
+        const archWx = cx + blx;
+        const archWz = cz + blz;
+        const archInScienceBase =
+          archWx >= SCIENCE_BASE_CLEAR_MIN_X - (pillarSep + 4.0) &&
+          archWx <= SCIENCE_BASE_CLEAR_MAX_X + (pillarSep + 4.0) &&
+          archWz >= SCIENCE_BASE_CLEAR_MIN_Z - (pillarSep + 4.0) &&
+          archWz <= SCIENCE_BASE_CLEAR_MAX_Z + (pillarSep + 4.0);
+        if (!archInScienceBase && !isPointInWestRailClearance(archWx, archWz, pillarSep + 3.0)) {
           const bridgeGy = Math.max(
             sampleGroundY(...toBlockXZ(-pillarSep, 0)),
             sampleGroundY(...toBlockXZ(pillarSep, 0)),

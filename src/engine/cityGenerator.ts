@@ -84,6 +84,10 @@ import {
   RED_YARD_PORTAL_WORLD_X,
   RED_YARD_ROW_BZ,
   RED_YARD_ROW_Z,
+  SCIENCE_BASE_CLEAR_MAX_X,
+  SCIENCE_BASE_CLEAR_MAX_Z,
+  SCIENCE_BASE_CLEAR_MIN_X,
+  SCIENCE_BASE_CLEAR_MIN_Z,
   STREET_WIDTH,
   WATERFRONT_BZ,
   WEST_RAIL_TUNNEL_PORTAL_Z,
@@ -185,6 +189,10 @@ import {
   createSalvageMarketSystem,
 } from './generators/salvageMarket';
 import {
+  ScienceInstallationSystem,
+  createScienceInstallationSystem,
+} from './generators/scienceInstallation';
+import {
   createRiverBlockGenerator,
   getRiverGroundHeightAt,
 } from './generators/riverBlock';
@@ -281,6 +289,7 @@ export interface CityGenerator {
   getStreetcarNetwork: () => StreetcarNetwork;
   getSkiChaletSystem: () => SkiChaletCableCarSystem;
   getSalvageMarketSystem: () => SalvageMarketSystem;
+  getScienceInstallationSystem: () => ScienceInstallationSystem;
   getBlockAt: (x: number, z: number) => CityBlockRecord | undefined;
   findNearestHotelEntrance: (x: number, z: number) => THREE.Vector3 | null;
   findNearestSubwayEntrance: (
@@ -394,6 +403,10 @@ export function createCityGenerator(
   rootGroup.add(salvageMarket.group);
   shadowVolumeRoot.add(salvageMarket.shadowVolumeGroup);
 
+  const scienceInstallation = createScienceInstallationSystem(mats, seed);
+  rootGroup.add(scienceInstallation.group);
+  shadowVolumeRoot.add(scienceInstallation.shadowVolumeGroup);
+
   const empireLandmark = createEmpireLandmarkSystem(mats);
   rootGroup.add(empireLandmark.group);
   rootGroup.add(botanicalGardens.lighthouseGroup);
@@ -458,6 +471,9 @@ export function createCityGenerator(
     for (let i = 0; i < salvageMarket.surfaceOccluders.length; i++) {
       cachedSurfaceOccluders.push(salvageMarket.surfaceOccluders[i]);
     }
+    for (let i = 0; i < scienceInstallation.surfaceOccluders.length; i++) {
+      cachedSurfaceOccluders.push(scienceInstallation.surfaceOccluders[i]);
+    }
     const blockOccStartMap = new Map<string, number>();
     for (const rec of activeBlocks.values()) {
       blockOccStartMap.set(rec.key, cachedSurfaceOccluders.length);
@@ -495,6 +511,9 @@ export function createCityGenerator(
     for (let i = 0; i < salvageMarket.skyObstacles.length; i++) {
       cachedSkyObstacles.push(salvageMarket.skyObstacles[i]);
     }
+    for (let i = 0; i < scienceInstallation.skyObstacles.length; i++) {
+      cachedSkyObstacles.push(scienceInstallation.skyObstacles[i]);
+    }
     for (let i = 0; i < empireLandmark.skyObstacles.length; i++) {
       cachedSkyObstacles.push(empireLandmark.skyObstacles[i]);
     }
@@ -509,6 +528,9 @@ export function createCityGenerator(
     }
     for (let i = 0; i < salvageMarket.lightAnchors.length; i++) {
       cachedLightAnchors.push(salvageMarket.lightAnchors[i]);
+    }
+    for (let i = 0; i < scienceInstallation.lightAnchors.length; i++) {
+      cachedLightAnchors.push(scienceInstallation.lightAnchors[i]);
     }
     const blockOccStartMap = rebuildSurfaceOccluders();
     for (const rec of activeBlocks.values()) {
@@ -1695,6 +1717,16 @@ export function createCityGenerator(
         considerBox(salvageMarket.rainShelters[i]);
       }
     }
+    if (
+      px >= SCIENCE_BASE_CLEAR_MIN_X - 24.0 &&
+      px <= SCIENCE_BASE_CLEAR_MAX_X + 24.0 &&
+      pz >= SCIENCE_BASE_CLEAR_MIN_Z - 24.0 &&
+      pz <= SCIENCE_BASE_CLEAR_MAX_Z + 24.0
+    ) {
+      for (let i = 0; i < scienceInstallation.rainShelters.length; i++) {
+        considerBox(scienceInstallation.rainShelters[i]);
+      }
+    }
 
     const cbx = Math.round(px / GRID_STEP);
     const cbz = Math.round(pz / GRID_STEP);
@@ -1867,6 +1899,8 @@ export function createCityGenerator(
       skiChalet.shadowVolumeGroup.visible = false;
       salvageMarket.group.visible = false;
       salvageMarket.shadowVolumeGroup.visible = false;
+      scienceInstallation.group.visible = false;
+      scienceInstallation.shadowVolumeGroup.visible = false;
       empireLandmark.update(false);
       botanicalGardens.updateLighthouse(elapsed, false, playerPos);
       lodRootGroup.visible = false;
@@ -2515,6 +2549,16 @@ export function createCityGenerator(
         out.push(salvageMarket.colliders[i]);
       }
     }
+    if (
+      x >= SCIENCE_BASE_CLEAR_MIN_X - 8.0 &&
+      x <= SCIENCE_BASE_CLEAR_MAX_X + 8.0 &&
+      z >= SCIENCE_BASE_CLEAR_MIN_Z - 8.0 &&
+      z <= SCIENCE_BASE_CLEAR_MAX_Z + 8.0
+    ) {
+      for (let i = 0; i < scienceInstallation.colliders.length; i++) {
+        out.push(scienceInstallation.colliders[i]);
+      }
+    }
     return out;
   };
 
@@ -2534,6 +2578,17 @@ export function createCityGenerator(
       const salvageY = salvageMarket.getGroundHeightAt(x, z, currentFootY);
       if (salvageY !== null) {
         return salvageY;
+      }
+    }
+    if (
+      x >= SCIENCE_BASE_CLEAR_MIN_X &&
+      x <= SCIENCE_BASE_CLEAR_MAX_X &&
+      z >= SCIENCE_BASE_CLEAR_MIN_Z &&
+      z <= SCIENCE_BASE_CLEAR_MAX_Z
+    ) {
+      const scienceY = scienceInstallation.getGroundHeightAt(x, z, currentFootY);
+      if (scienceY !== null) {
+        return scienceY;
       }
     }
     const yardY = getGreenYardGroundHeightAt(x, z, currentFootY);
@@ -3490,6 +3545,16 @@ export function createCityGenerator(
         out.push(cl);
       }
     }
+    if (scienceInstallation.isNearRegion()) {
+      for (let i = 0; i < scienceInstallation.coneLights.length; i++) {
+        const cl = scienceInstallation.coneLights[i];
+        if (cl.intensity <= 0.005) continue;
+        if (cl.origin.distanceToSquared(camPos) > maxDistSq) continue;
+        carSphereScratch.set(cl.origin, cl.range);
+        if (!frustum.intersectsSphere(carSphereScratch)) continue;
+        out.push(cl);
+      }
+    }
     if (out.length > 1) {
       out.sort(
         (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
@@ -3757,6 +3822,7 @@ export function createCityGenerator(
     getStreetcarNetwork: () => streetcarNetwork,
     getSkiChaletSystem: () => skiChalet,
     getSalvageMarketSystem: () => salvageMarket,
+    getScienceInstallationSystem: () => scienceInstallation,
     getBlockAt,
     findNearestHotelEntrance,
     findNearestSubwayEntrance,
@@ -3788,6 +3854,7 @@ export function createCityGenerator(
       titanicHarbor.dispose();
       skiChalet.dispose();
       salvageMarket.dispose();
+      scienceInstallation.dispose();
       riverBlock.dispose();
       builderCtx.dispose();
     },

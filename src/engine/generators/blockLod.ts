@@ -21,12 +21,19 @@ import {
   MONO_TUNNEL_MAX_Y,
   RED_YARD_STORAGE_BX,
   RED_YARD_THROAT_BX,
+  SCIENCE_BASE_BX,
+  SCIENCE_BASE_BZ,
+  SCIENCE_BASE_CLEAR_MAX_X,
+  SCIENCE_BASE_CLEAR_MAX_Z,
+  SCIENCE_BASE_CLEAR_MIN_X,
+  SCIENCE_BASE_CLEAR_MIN_Z,
   classifyBlockKind,
   getChatsworthRole,
   getCityZone,
   getCountryBlockElevation,
   getCountryTerrainHeightAt,
   getLowriseRotSteps,
+  getScienceBasePlateauY,
   getSignedMountainDistM,
   isBotanicalBlock,
   isChatsworthComplexBlock,
@@ -1577,8 +1584,45 @@ export function createBlockLodGenerator(
           const wx = cx + lx;
           const wz = cz + lz;
           if (wx >= -198.0 && wx <= -122.0 && wz >= -7080.0 && wz <= -6958.0) return false;
+          if (
+            wx >= SCIENCE_BASE_CLEAR_MIN_X &&
+            wx <= SCIENCE_BASE_CLEAR_MAX_X &&
+            wz >= SCIENCE_BASE_CLEAR_MIN_Z &&
+            wz <= SCIENCE_BASE_CLEAR_MAX_Z
+          ) {
+            return false;
+          }
           return getSignedMountainDistM(wx, wz) <= maxDr;
         };
+
+        if (bx === SCIENCE_BASE_BX && bz === SCIENCE_BASE_BZ) {
+          // Distant aerial/horizon LOD silhouette of Metropolis Proving Ground · Sector IX
+          const py = getScienceBasePlateauY(seed);
+          // Bunker Alpha, Bunker Beta, Bunker Gamma concrete masses
+          b.pushBox(44.0, 5.2, 30.0, -34.0, py + 2.6, 3.0, 0x8e8c82);
+          b.pushBox(36.0, 6.2, 30.0, 34.0, py + 3.1, -33.0, 0x7c8286);
+          b.pushBox(28.0, 4.2, 20.0, 48.0, py + 2.1, 44.0, 0x8a887e);
+          // Radar Pedestal Tower & 19m Dish silhouette
+          b.pushCylinder(6.5, 8.0, 10.6, 8, -11.0, py + 5.3, -48.0, 0x8e8c82);
+          b.pushCylinder(9.2, 4.5, 6.0, 10, -11.0, py + 18.0, -48.0, 0xa8b0b4);
+          // Astronomical Observatory rotunda & silver dome
+          b.pushCylinder(12.2, 12.2, 10.2, 12, -62.0, py + 5.1, -52.0, 0x94928a);
+          b.pushCylinder(5.0, 12.2, 10.5, 12, -62.0, py + 15.2, -52.0, 0xc2c8cc);
+          // Three towering red-and-ivory radio antenna masts (78m, 62m, 56m)
+          for (const [mx, mz, mh, br] of [
+            [72.0, -56.0, 78.0, 3.6],
+            [24.0, -68.0, 62.0, 2.8],
+            [76.0, -6.0, 56.0, 2.6],
+          ] as const) {
+            b.pushCylinder(br * 0.55, br, mh * 0.5, 4, mx, py + mh * 0.25, mz, 0x963c2d);
+            b.pushCylinder(0.8, br * 0.55, mh * 0.5, 4, mx, py + mh * 0.75, mz, 0xc8c2b4);
+            b.pushBox(16.0, 1.2, 1.2, mx, py + mh * 0.82, mz, 0xa8aeb2);
+          }
+          // Broken WW1 tank silhouettes in the South Proving Yard
+          b.pushBox(4.4, 2.6, 7.8, -38.0, py + 1.3, 46.0, 0x5c6048);
+          b.pushBox(4.4, 2.6, 7.8, 8.5, py + 1.3, 56.0, 0x746246);
+          b.pushBox(4.4, 2.6, 7.8, 72.0, py + 1.3, 28.0, 0x746246);
+        }
 
         if (kind === 'scrub_grass') {
           // Coarse windswept juniper & boulder silhouettes
