@@ -38,8 +38,6 @@ import {
   evalRiverBridgeDeckAt,
   evalRiverFieldAt,
   evalRiverWaterSurfaceYAt,
-  getEWBridgesOnStreet,
-  getNSBridgesOnStreet,
   getOwnedRiverBridgesForBlock,
   getRiverZoneLabel,
   isRiverBlock,
@@ -275,8 +273,33 @@ export function getRiverGroundHeightAt(
     return RIVER_WATER_BASE_Y;
   }
 
-  // 3. Natural Midtown / Country / Scrub river blocks: follow sculpted riverbank smoothly down to waterline
+  // 3. Natural Midtown / Country / Scrub river blocks:
+  // On Midtown river-edge blocks, open N-S streets and paved E-W street shoulders sit on solid retaining embankments.
   const ty = sampleRiverTerrainY(seed, wx, wz);
+  if (Math.hypot(bx, bz) <= MIDTOWN_RADIUS_BLOCKS + 0.5) {
+    const lx = wx - bx * GRID_STEP;
+    const lz = wz - bz * GRID_STEP;
+    const westOpen = !isRiverBlockingNSStreet(bx, bz);
+    const eastOpen = !isRiverBlockingNSStreet(bx + 1, bz);
+    const northPaved = !isRiverBlock(bx, bz - 1) || ty >= -0.08;
+    const southPaved = !isRiverBlock(bx, bz + 1) || ty >= -0.08;
+    if (
+      (lx <= -29.0 && westOpen) ||
+      (lx >= 29.0 && eastOpen) ||
+      (lz <= -29.0 && northPaved) ||
+      (lz >= 29.0 && southPaved)
+    ) {
+      return 0.0;
+    }
+    if (
+      (((lx <= -26.6 && lx > -29.0 && westOpen) || (lx >= 26.6 && lx < 29.0 && eastOpen)) &&
+        Math.abs(lz) <= 29.0) ||
+      (((lz <= -26.6 && lz > -29.0 && northPaved) || (lz >= 26.6 && lz < 29.0 && southPaved)) &&
+        Math.abs(lx) <= 29.0)
+    ) {
+      return 0.14;
+    }
+  }
   const wy = evalRiverWaterSurfaceYAt(wx, wz);
   return Math.max(wy - 0.15, ty);
 }
@@ -727,7 +750,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         const uvs: number[] = [];
         const indices: number[] = [];
         const flipWinding = isEW ? side > 0 : side < 0;
-        const yBot = Math.min(baseYMin, baseYMax) - 0.38;
+        const yBot = Math.min(baseYMin, baseYMax) - 4.2;
 
         const evalPt = (uFrac: number, vFrac: number): [number, number, number] => {
           const alongW = THREE.MathUtils.lerp(alongMinW, alongMaxW, uFrac);
@@ -769,7 +792,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           }
         }
 
-        // Solid vertical side skirts along u = 0 and u = 1 down to yBot so zero floating gap
+        // Solid vertical retaining skirts along all 4 sides down to yBot (-4.2m riverbed) so zero floating gap
         const pushQuad = (a: [number, number, number], b: [number, number, number], c: [number, number, number], d: [number, number, number]) => {
           const base = positions.length / 3;
           positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
@@ -783,6 +806,20 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             const bA: [number, number, number] = [pA[0], yBot, pA[2]];
             const bB: [number, number, number] = [pB[0], yBot, pB[2]];
             const flipEdge = (edgeU === 0) !== flipWinding;
+            if (flipEdge) {
+              pushQuad(pA, pB, bB, bA);
+            } else {
+              pushQuad(pB, pA, bA, bB);
+            }
+          }
+        }
+        for (const edgeV of [0, 1] as const) {
+          for (let iu = 0; iu < nu; iu++) {
+            const pA = evalPt(iu / nu, edgeV);
+            const pB = evalPt((iu + 1) / nu, edgeV);
+            const bA: [number, number, number] = [pA[0], yBot, pA[2]];
+            const bB: [number, number, number] = [pB[0], yBot, pB[2]];
+            const flipEdge = (edgeV === 1) !== flipWinding;
             if (flipEdge) {
               pushQuad(pA, pB, bB, bA);
             } else {
@@ -1761,25 +1798,37 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       );
     }
 
-    // 3b. Midtown Dry-Shoulder Approach Roadways & Sidewalks:
-    // Connect every Midtown bridge landing seamlessly to adjacent paved Midtown streets & sidewalks
-    // wherever a natural river block has dry bank shoulder outside the bridge span.
+    // 3b. Midtown River-Edge Approach Roadways, Retaining Embankments & Sidewalks:
+    // Ensure EVERY open Midtown N-S street and every dry/city-bordering E-W street on a Midtown river block
+    // meets bridge abutments and lateral streetcar ramps seamlessly with zero gaps, supported by solid
+    // stone retaining foundations plunging to -4.2m whenever the natural riverbank drops beneath the street.
     if (isMidtown) {
-      const emitDryRoadRuns = (
+      const westOpen = !isRiverBlockingNSStreet(bx, bz);
+      const eastOpen = !isRiverBlockingNSStreet(bx + 1, bz);
+
+      const emitStreetEdgeRuns = (
         isEWEdge: boolean,
         edgeSign: -1 | 1,
-        bridges: readonly RiverBridgeSpan[],
+        alwaysPave: boolean,
         trimMin: number,
         trimMax: number
       ) => {
-        const stepM = 2.0;
+        const stepM = 0.5;
         const nSteps = Math.round((trimMax - trimMin) / stepM);
         let runStart: number | null = null;
-        const flushRun = (a: number, b: number) => {
-          const len = b - a;
-          if (len < 0.8) return;
-          const mid = (a + b) * 0.5;
-          // Flush asphalt half-roadway (top at y = 0.0, buried -0.36m into terrain so zero floating)
+        let runMinTy = 0;
+
+        const flushRun = (a: number, b: number, minTy: number) => {
+          // Slight 0.25m end tuck seals cleanly against bridge abutments and lateral ramp feet
+          const aExt = Math.max(trimMin, a - 0.25);
+          const bExt = Math.min(trimMax, b + 0.25);
+          const len = bExt - aExt;
+          if (len < 0.35) return;
+          const mid = (aExt + bExt) * 0.5;
+          const needsRetaining = minTy < -0.10;
+          const roadDepth = needsRetaining ? 4.2 : 0.36;
+
+          // Flush asphalt half-roadway (top at y = 0.0) + deep retaining foundation when over riverbank slope
           const rGeo = regTmp(
             applyBoxWorldUVs(
               new THREE.BoxGeometry(isEWEdge ? len : 6.0, 0.36, isEWEdge ? 6.0 : len),
@@ -1798,17 +1847,39 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           rMesh.receiveShadow = true;
           staticBakeGroup.add(rMesh);
 
-          // Raised bankside sidewalk strip (top at y = 0.14) trimmed cleanly inside open cross-street mouths (±29m)
-          const sA = Math.max(a, -29.0);
-          const sB = Math.min(b, 29.0);
+          if (needsRetaining) {
+            const fH = roadDepth - 0.32;
+            const fGeo = regTmp(
+              applyBoxWorldUVs(
+                new THREE.BoxGeometry(isEWEdge ? len : 6.0, fH, isEWEdge ? 6.0 : len),
+                isEWEdge ? len : 6.0,
+                fH,
+                isEWEdge ? 6.0 : len,
+                10
+              )
+            );
+            const fMesh = new THREE.Mesh(fGeo, mats.sootConcrete);
+            fMesh.position.set(
+              isEWEdge ? mid : edgeSign * 32.0,
+              -0.32 - fH * 0.5,
+              isEWEdge ? edgeSign * 32.0 : mid
+            );
+            fMesh.receiveShadow = true;
+            staticBakeGroup.add(fMesh);
+          }
+
+          // Raised bankside sidewalk strip (top at y = 0.14) trimmed cleanly inside cross-street mouths (±29m)
+          const sA = Math.max(aExt, -29.0);
+          const sB = Math.min(bExt, 29.0);
           const sLen = sB - sA;
-          if (sLen >= 0.8) {
+          if (sLen >= 0.45) {
             const sMid = (sA + sB) * 0.5;
+            const sideH = needsRetaining ? 4.34 : 0.5;
             const sGeo = regTmp(
               applyBoxWorldUVs(
-                new THREE.BoxGeometry(isEWEdge ? sLen : 2.4, 0.5, isEWEdge ? 2.4 : sLen),
+                new THREE.BoxGeometry(isEWEdge ? sLen : 2.4, sideH, isEWEdge ? 2.4 : sLen),
                 isEWEdge ? sLen : 2.4,
-                0.5,
+                sideH,
                 isEWEdge ? 2.4 : sLen,
                 10
               )
@@ -1816,11 +1887,73 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             const sMesh = new THREE.Mesh(sGeo, mats.sidewalk);
             sMesh.position.set(
               isEWEdge ? sMid : edgeSign * 27.8,
-              -0.11,
+              0.14 - sideH * 0.5,
               isEWEdge ? edgeSign * 27.8 : sMid
             );
             sMesh.receiveShadow = true;
             staticBakeGroup.add(sMesh);
+
+            if (needsRetaining) {
+              pushStaticBoxCaster(
+                staticCasters,
+                cx,
+                cz,
+                0,
+                isEWEdge ? sMid : edgeSign * 27.8,
+                0.14 - sideH * 0.5,
+                isEWEdge ? edgeSign * 27.8 : sMid,
+                isEWEdge ? sLen : 2.4,
+                sideH,
+                isEWEdge ? 2.4 : sLen
+              );
+            }
+
+            // Protective stone/iron riverfront curb railing strictly on inner river-facing edge when riverbank drops > 0.55m
+            if (minTy < -0.55 && sLen >= 2.0) {
+              const railOff = edgeSign * 26.68;
+              const railGeo = regTmp(
+                applyBoxWorldUVs(
+                  new THREE.BoxGeometry(isEWEdge ? sLen : 0.22, 0.92, isEWEdge ? 0.22 : sLen),
+                  isEWEdge ? sLen : 0.22,
+                  0.92,
+                  isEWEdge ? 0.22 : sLen,
+                  6
+                )
+              );
+              const railMesh = new THREE.Mesh(railGeo, mats.limestone);
+              railMesh.position.set(
+                isEWEdge ? sMid : railOff,
+                0.14 + 0.46,
+                isEWEdge ? railOff : sMid
+              );
+              railMesh.receiveShadow = true;
+              staticBakeGroup.add(railMesh);
+              pushStaticBoxCaster(
+                staticCasters,
+                cx,
+                cz,
+                0,
+                isEWEdge ? sMid : railOff,
+                0.14 + 0.46,
+                isEWEdge ? railOff : sMid,
+                isEWEdge ? sLen : 0.22,
+                0.92,
+                isEWEdge ? 0.22 : sLen
+              );
+              colliders.push(
+                localBoxToWorldAABB(
+                  cx,
+                  cz,
+                  0,
+                  isEWEdge ? sMid : railOff,
+                  isEWEdge ? railOff : sMid,
+                  isEWEdge ? sLen * 0.5 : 0.18,
+                  isEWEdge ? 0.18 : sLen * 0.5,
+                  1.8,
+                  -1.0
+                )
+              );
+            }
           }
         };
 
@@ -1829,33 +1962,39 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           const lMid = l0 + stepM * 0.5;
           const wx = isEWEdge ? cx + lMid : cx + edgeSign * 32.0;
           const wz = isEWEdge ? cz + edgeSign * 32.0 : cz + lMid;
-          const alongW = isEWEdge ? wx : wz;
-          const edgeDry = sampleRiverTerrainY(seed, wx, wz) >= -0.06;
-          let onBridge = false;
-          for (let bi = 0; bi < bridges.length; bi++) {
-            if (alongW >= bridges[bi].spanMin + 0.15 && alongW <= bridges[bi].spanMax - 0.15) {
-              onBridge = true;
-              break;
+          const tyRoad = sampleRiverTerrainY(seed, wx, wz);
+          const wxSide = isEWEdge ? cx + lMid : cx + edgeSign * 26.8;
+          const wzSide = isEWEdge ? cz + edgeSign * 26.8 : cz + lMid;
+          const tySide = sampleRiverTerrainY(seed, wxSide, wzSide);
+          const localMinTy = Math.min(tyRoad, tySide);
+          const isOpenNSCorner =
+            isEWEdge && ((lMid <= -29.0 && westOpen) || (lMid >= 29.0 && eastOpen));
+          const shouldPave = alwaysPave || isOpenNSCorner || tyRoad >= -0.08;
+          const coveredByBridge = evalRiverBridgeDeckAt(wx, wz).onBridge;
+
+          if (shouldPave && !coveredByBridge) {
+            if (runStart === null) {
+              runStart = l0;
+              runMinTy = localMinTy;
+            } else if (localMinTy < runMinTy) {
+              runMinTy = localMinTy;
             }
-          }
-          if (edgeDry && !onBridge) {
-            if (runStart === null) runStart = l0;
           } else if (runStart !== null) {
-            flushRun(runStart, l0);
+            flushRun(runStart, l0, runMinTy);
             runStart = null;
           }
         }
         if (runStart !== null) {
-          flushRun(runStart, trimMax);
+          flushRun(runStart, trimMax, runMinTy);
         }
       };
 
       for (const edgeSign of [-1, 1] as const) {
-        const szEdge = edgeSign < 0 ? bz : bz + 1;
-        emitDryRoadRuns(true, edgeSign, getEWBridgesOnStreet(szEdge), -35.0, 35.0);
-        const sxEdge = edgeSign < 0 ? bx : bx + 1;
-        if (!isRiverBlockingNSStreet(sxEdge, bz)) {
-          emitDryRoadRuns(false, edgeSign, getNSBridgesOnStreet(sxEdge), -29.0, 29.0);
+        const ewBordersCity = !isRiverBlock(bx, bz + edgeSign);
+        emitStreetEdgeRuns(true, edgeSign, ewBordersCity, -35.0, 35.0);
+        const nsOpen = edgeSign < 0 ? westOpen : eastOpen;
+        if (nsOpen) {
+          emitStreetEdgeRuns(false, edgeSign, true, -29.0, 29.0);
         }
       }
     }

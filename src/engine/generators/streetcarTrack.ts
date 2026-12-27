@@ -7,6 +7,7 @@ import {
 import {
   CityBuilderContext,
   GRID_STEP,
+  MIDTOWN_RADIUS_BLOCKS,
   OCEAN_START_BZ,
   applyBoxWorldUVs,
   bakeGroupToParts,
@@ -29,7 +30,12 @@ import {
 } from './streetcarNetwork';
 import { CarParkingBay, getBrownstoneCarBays } from './truckYards';
 import { isPointInWestRailClearance } from './westRailNetwork';
-import { evalRiverBridgeDeckAt, isPointInRiverChannel } from './riverNetwork';
+import {
+  evalRiverBridgeDeckAt,
+  isPointInRiverChannel,
+  isRiverBlock,
+  isRiverBlockingNSStreet,
+} from './riverNetwork';
 
 export interface StreetcarTrackGenerator {
   attachStreetcarInfrastructure: (rec: CityBlockRecord) => void;
@@ -300,7 +306,21 @@ export function createStreetcarTrackGenerator(
         return false;
       }
       if (isPointInRiverChannel(wx, wz, 2.5)) {
-        return false;
+        const brSide = evalRiverBridgeDeckAt(wx, wz, undefined, 0.25);
+        const onRampSidewalk = brSide.onBridge && brSide.onSidewalk;
+        const mbx = Math.round(wx / GRID_STEP);
+        const mbz = Math.round(wz / GRID_STEP);
+        const lx = wx - mbx * GRID_STEP;
+        const lz = wz - mbz * GRID_STEP;
+        const onRetainingSidewalk =
+          Math.hypot(mbx, mbz) <= MIDTOWN_RADIUS_BLOCKS + 0.5 &&
+          isRiverBlock(mbx, mbz) &&
+          Math.abs(lz) <= 29.0 &&
+          ((lx <= -26.6 && lx > -29.0 && !isRiverBlockingNSStreet(mbx, mbz)) ||
+            (lx >= 26.6 && lx < 29.0 && !isRiverBlockingNSStreet(mbx + 1, mbz)));
+        if (!onRampSidewalk && !onRetainingSidewalk) {
+          return false;
+        }
       }
       return true;
     };
