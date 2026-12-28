@@ -98,7 +98,11 @@ import {
   evalBlueTrackPoint,
   evalBlueTrainById,
 } from './blueLinePath';
-import { isRiverBlock } from './riverNetwork';
+import {
+  evalGreenRiverTunnelDip,
+  getGreenRiverTunnelSpanAtBz,
+  isRiverBlock,
+} from './riverNetwork';
 
 export interface SubwayAudioStatus {
   nearestTrainDist: number;
@@ -1851,6 +1855,96 @@ export function evalGreenLoopCarPose(
   return out;
 }
 
+const _ewCorridorMotionScratch = {
+  worldX: 0,
+  speedNorm: 0,
+  doorOpen: 0,
+  accelNorm: 0,
+  shudderAlong: 0,
+  shudderY: 0,
+  shudderRollRad: 0,
+  shudderPitchRad: 0,
+};
+
+const _ewDipScratchA = { dipY: 0, slopeX: 0, ceilY: -1.1, inRiverTube: false, distFromPortal: 0 };
+const _ewDipScratchB = { dipY: 0, slopeX: 0, ceilY: -1.1, inRiverTube: false, distFromPortal: 0 };
+
+/**
+ * Evaluates Green Line mainline motion along a row `lineBz`.
+ * Across any river-crossing span between opposite-bank stations, trains run express non-stop
+ * (smooth accelerate -> steady cruise straight through the curved under-river tube -> decelerate)
+ * while preserving the exact global LOCAL_RUN_DUR arrival/departure schedule at all stations.
+ */
+function evalGreenLineCorridorMotion(
+  lineBz: number,
+  dirSign: 1 | -1,
+  tOrigin: number,
+  phaseSeed: number,
+  out = _ewCorridorMotionScratch
+) {
+  const span = getGreenRiverTunnelSpanAtBz(lineBz);
+  if (span) {
+    const gStart = dirSign > 0 ? span.westStationBx * 0.5 : -span.eastStationBx * 0.5;
+    const gEnd = dirSign > 0 ? span.eastStationBx * 0.5 : -span.westStationBx * 0.5;
+    const tDepart = (gStart + 0.68) * LOCAL_RUN_DUR;
+    const tArrive = (gEnd + 0.32) * LOCAL_RUN_DUR;
+    if (tOrigin > tDepart && tOrigin < tArrive) {
+      const dur = tArrive - tDepart;
+      const totalDist = (gEnd - gStart) * STATION_SPACING;
+      const p = (tOrigin - tDepart) / dur;
+      const a = 0.2;
+      const invSpan = 1 / (1 - a);
+      const vCruise = totalDist / ((1 - a) * dur);
+      let along: number;
+      let v: number;
+      let accelNorm = 0;
+
+      if (p < a) {
+        const r = p / a;
+        const r2 = r * r;
+        along = totalDist * a * (r2 * r - 0.5 * r2 * r2) * invSpan;
+        v = vCruise * r2 * (3 - 2 * r);
+        accelNorm = 0.7 * (6 * r * (1 - r));
+      } else if (p <= 1 - a) {
+        along = totalDist * (0.5 * a + (p - a)) * invSpan;
+        v = vCruise;
+      } else {
+        const r = (1 - p) / a;
+        const r2 = r * r;
+        along = totalDist * (1 - a * (r2 * r - 0.5 * r2 * r2) * invSpan);
+        v = vCruise * r2 * (3 - 2 * r);
+        accelNorm = -0.7 * (6 * r * (1 - r));
+      }
+
+      out.worldX = (gStart * STATION_SPACING + along) * dirSign;
+      out.speedNorm = THREE.MathUtils.clamp(v / LOCAL_MAX_SPEED, 0, 1);
+      out.doorOpen = 0;
+      out.accelNorm = accelNorm;
+      out.shudderAlong = 0;
+      out.shudderY = 0;
+      out.shudderRollRad = 0;
+      out.shudderPitchRad = 0;
+      return out;
+    }
+  }
+
+  const g = Math.floor(tOrigin / LOCAL_RUN_DUR);
+  const u = (tOrigin - g * LOCAL_RUN_DUR) / LOCAL_RUN_DUR;
+  const { s, speedNorm, doorOpen } = evalLocalSAndSpeed(u);
+  const accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
+  const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
+
+  out.worldX = (g * STATION_SPACING + s) * dirSign;
+  out.speedNorm = speedNorm;
+  out.doorOpen = doorOpen;
+  out.accelNorm = accelNorm;
+  out.shudderAlong = shudder.along;
+  out.shudderY = shudder.y;
+  out.shudderRollRad = shudder.rollRad;
+  out.shudderPitchRad = shudder.pitchRad;
+  return out;
+}
+
 export function evalLocalTrainById(
   lineZ: number,
   track: 0 | 1,
@@ -1909,21 +2003,19 @@ export function evalLocalTrainById(
     }
   }
 
-  const g = Math.floor(tOrigin / LOCAL_RUN_DUR);
-  const u = (tOrigin - g * LOCAL_RUN_DUR) / LOCAL_RUN_DUR;
-  const { s, speedNorm, doorOpen } = evalLocalSAndSpeed(u);
-  const accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
-  const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
-  const rock = evalTrainRocking(elapsed, speedNorm, phaseSeed, shudder.rollRad);
+  const ewBz = Math.round(lineZ / GRID_STEP);
+  const motion = evalGreenLineCorridorMotion(ewBz, dirSign, tOrigin, phaseSeed, _ewCorridorMotionScratch);
+  const rock = evalTrainRocking(elapsed, motion.speedNorm, phaseSeed, motion.shudderRollRad);
+  const dip = evalGreenRiverTunnelDip(motion.worldX, ewBz, _ewDipScratchA);
 
   out.lineType = 'ew';
   out.lineZ = lineZ;
   out.track = track;
   out.dirSign = dirSign;
   out.trainId = trainId;
-  out.worldX = (g * STATION_SPACING + s) * dirSign;
+  out.worldX = motion.worldX;
   out.worldZ = lineZ + (track === 0 ? SUBWAY_TRACK_LOCAL_Z : SUBWAY_SOUTH_TRACK_LOCAL_Z);
-  out.floorY = SUBWAY_TRAIN_FLOOR_WORLD_Y;
+  out.floorY = SUBWAY_TRAIN_FLOOR_WORLD_Y + dip.dipY;
   out.pivotYOffset = -1.02;
   out.fwdX = 1;
   out.fwdZ = 0;
@@ -1931,17 +2023,16 @@ export function evalLocalTrainById(
   out.sideZ = 1;
   out.stationSpacing = STATION_SPACING;
   const ewBx = Math.round(out.worldX / GRID_STEP);
-  const ewBz = Math.round(lineZ / GRID_STEP);
-  out.doorOpen = isRiverBlock(ewBx, ewBz) ? 0 : doorOpen;
-  out.speedNorm = speedNorm;
-  out.accelNorm = accelNorm;
+  out.doorOpen = isRiverBlock(ewBx, ewBz) ? 0 : motion.doorOpen;
+  out.speedNorm = motion.speedNorm;
+  out.accelNorm = motion.accelNorm;
   out.rollRad = rock.rollRad;
   out.lateralOffset = rock.lateralOffset;
   out.phaseSeed = phaseSeed;
-  out.brakeRollRad = shudder.rollRad;
-  out.shudderAlong = shudder.along;
-  out.shudderY = shudder.y;
-  out.shudderPitchRad = shudder.pitchRad;
+  out.brakeRollRad = motion.shudderRollRad;
+  out.shudderAlong = motion.shudderAlong;
+  out.shudderY = motion.shudderY;
+  out.shudderPitchRad = motion.shudderPitchRad;
   out.q = undefined;
   out.yaw = dirSign > 0 ? 0 : Math.PI;
   return out;
@@ -4633,12 +4724,14 @@ export function createSubwayTrainSystem(
   const rankedStations: Array<{ zone: SubwayStationZone; distSq: number }> = [];
   interface EwTrainCandidate {
     lineZ: number;
+    lineBz: number;
     track: 0 | 1;
     dirSign: 1 | -1;
     trainId: number;
     trainX: number;
     trainY: number;
     trainZ: number;
+    centerDipY: number;
     distSq: number;
     speedNorm: number;
     doorOpen: number;
@@ -4651,12 +4744,14 @@ export function createSubwayTrainSystem(
   const activeEwLineZs: number[] = [];
   const ewCandidatePool: EwTrainCandidate[] = Array.from({ length: 24 }, () => ({
     lineZ: 0,
+    lineBz: 0,
     track: 0,
     dirSign: 1,
     trainId: 0,
     trainX: 0,
     trainY: -7.02,
     trainZ: SUBWAY_TRACK_LOCAL_Z,
+    centerDipY: 0,
     distSq: 0,
     speedNorm: 0,
     doorOpen: 0,
@@ -5184,21 +5279,12 @@ export function createSubwayTrainSystem(
         const maxId = Math.ceil(idCenter) + 2;
 
         for (let trainId = minId; trainId <= maxId; trainId++) {
-          const tOrigin = elapsed + stationSeedPhase + phaseOffset - trainId * LOCAL_HEADWAY;
-          const g = Math.floor(tOrigin / LOCAL_RUN_DUR);
-          const u = (tOrigin - g * LOCAL_RUN_DUR) / LOCAL_RUN_DUR;
-          const evalRes = evalLocalSAndSpeed(u);
-          const accelNorm = evalBrakeStopAccelNorm(u, 0.32, 0.68, LOCAL_RUN_DUR);
-          const phaseSeed = getTrainRockPhaseSeed('ew', lineZ, track as 0 | 1, trainId);
-          const shudder = evalTrainBrakeShudder(u, 0.32, LOCAL_RUN_DUR, phaseSeed);
-          const trainX = (g * STATION_SPACING + evalRes.s + shudder.along) * dirSign;
-          const trainY = -7.02 + shudder.y;
-
           const lineBz = Math.round(lineZ / GRID_STEP);
           const maxAbsBx = getGreenLineMaxAbsBx(lineBz);
           if (maxAbsBx < 0) {
             continue;
           }
+          const tOrigin = elapsed + stationSeedPhase + phaseOffset - trainId * LOCAL_HEADWAY;
           const gMax = maxAbsBx / 2;
           if (
             tOrigin < (-gMax + 0.32) * LOCAL_RUN_DUR ||
@@ -5206,6 +5292,18 @@ export function createSubwayTrainSystem(
           ) {
             continue;
           }
+
+          const phaseSeed = getTrainRockPhaseSeed('ew', lineZ, track as 0 | 1, trainId);
+          const motion = evalGreenLineCorridorMotion(
+            lineBz,
+            dirSign,
+            tOrigin,
+            phaseSeed,
+            _ewCorridorMotionScratch
+          );
+          const trainX = motion.worldX + motion.shudderAlong * dirSign;
+          const centerDipY = evalGreenRiverTunnelDip(trainX, lineBz, _ewDipScratchA).dipY;
+          const trainY = -7.02 + centerDipY + motion.shudderY;
 
           if (
             lineZ === 0 &&
@@ -5222,9 +5320,9 @@ export function createSubwayTrainSystem(
           if (distSqT <= 185 * 185) {
             _trainPos.set(trainX, trainY, trainZ);
             recordTrainAudioAndWind(
-              evalRes.speedNorm,
+              motion.speedNorm,
               dirSign,
-              -4.4,
+              -4.4 + centerDipY,
               1,
               0
             );
@@ -5254,27 +5352,29 @@ export function createSubwayTrainSystem(
           }
           if (!canRender) continue;
 
-          _trainSphere.center.set(trainX, -5.4, trainZ);
+          _trainSphere.center.set(trainX, -5.4 + centerDipY, trainZ);
           _trainSphere.radius = 52;
           if (distSqT > 85 * 85 && !frustum.intersectsSphere(_trainSphere)) continue;
 
           if (ewCandCount >= ewCandidatePool.length) continue;
           const cand = ewCandidatePool[ewCandCount++];
           cand.lineZ = lineZ;
+          cand.lineBz = lineBz;
           cand.track = track as 0 | 1;
           cand.dirSign = dirSign;
           cand.trainId = trainId;
           cand.trainX = trainX;
           cand.trainY = trainY;
           cand.trainZ = trainZ;
+          cand.centerDipY = centerDipY;
           cand.distSq = distSqT;
-          cand.speedNorm = evalRes.speedNorm;
-          cand.doorOpen = evalRes.doorOpen;
-          cand.accelNorm = accelNorm;
+          cand.speedNorm = motion.speedNorm;
+          cand.doorOpen = motion.doorOpen;
+          cand.accelNorm = motion.accelNorm;
           cand.phaseSeed = phaseSeed;
-          cand.shudderRollRad = shudder.rollRad;
-          cand.shudderAlong = shudder.along;
-          cand.shudderPitchRad = shudder.pitchRad;
+          cand.shudderRollRad = motion.shudderRollRad;
+          cand.shudderAlong = motion.shudderAlong;
+          cand.shudderPitchRad = motion.shudderPitchRad;
           ewVisibleCandidates.push(cand);
         }
       }
@@ -5302,9 +5402,22 @@ export function createSubwayTrainSystem(
         );
         const localRoll = carRock.rollRad * c.dirSign;
         const localLat = carRock.lateralOffset * c.dirSign;
+        const carWorldX = c.trainX + SUBWAY_CAR_OFFSETS[cIdx] * c.dirSign;
+        const rearDipY = evalGreenRiverTunnelDip(
+          carWorldX - SUBWAY_BOGIE_HALF_BASE * c.dirSign,
+          c.lineBz,
+          _ewDipScratchA
+        ).dipY;
+        const frontDipY = evalGreenRiverTunnelDip(
+          carWorldX + SUBWAY_BOGIE_HALF_BASE * c.dirSign,
+          c.lineBz,
+          _ewDipScratchB
+        ).dipY;
+        const carMidDipY = 0.5 * (rearDipY + frontDipY);
+        const carPitch = Math.atan2(frontDipY - rearDipY, SUBWAY_BOGIE_HALF_BASE * 2);
         const car = slot.cars[cIdx];
-        car.position.set(SUBWAY_CAR_OFFSETS[cIdx], 0, localLat);
-        car.rotation.set(localRoll, 0, 0);
+        car.position.set(SUBWAY_CAR_OFFSETS[cIdx], carMidDipY - c.centerDipY, localLat);
+        car.rotation.set(localRoll, 0, carPitch);
         // Pivot overhead strap hangers against car sway and longitudinal accel
         updateCarStrapSet(
           slot.carStraps[cIdx],
@@ -6588,7 +6701,7 @@ export function createSubwayTrainSystem(
     }
 
     // B. Mainline E-W Green Line trains ('ew')
-    if (headY > -6.9 && footY < -3.3) {
+    if (headY > -10.5 && footY < -3.3) {
       const lineZ = Math.round(pz / STATION_SPACING) * STATION_SPACING;
       const distNorth = Math.abs(pz - (lineZ + SUBWAY_TRACK_LOCAL_Z));
       const distSouth = Math.abs(pz - (lineZ + SUBWAY_SOUTH_TRACK_LOCAL_Z));
@@ -6601,18 +6714,16 @@ export function createSubwayTrainSystem(
         const dirSign: 1 | -1 = track === 0 ? lineDir : (lineDir === 1 ? -1 : 1);
         const phaseOffset = track === 0 ? NORTH_TRACK_PHASE_OFFSET : SOUTH_TRACK_PHASE_OFFSET;
         const seedPhase = getLineSeedPhase(lineZ);
-        const baseGridIdx = Math.round(px / STATION_SPACING);
+        const gCenter = (px * dirSign) / STATION_SPACING;
+        const idCenter =
+          (elapsed + seedPhase + phaseOffset - gCenter * LOCAL_RUN_DUR) / LOCAL_HEADWAY;
+        const minId = Math.floor(idCenter) - 2;
+        const maxId = Math.ceil(idCenter) + 2;
 
-        for (let dIdx = -1; dIdx <= 1; dIdx++) {
-          const stationGridIdx = baseGridIdx + dIdx;
-          const dirStationIdx = dirSign * stationGridIdx;
-          const rawPhase = elapsed + seedPhase + phaseOffset - dirStationIdx * LOCAL_RUN_DUR;
-          const trainId = Math.floor(rawPhase / LOCAL_HEADWAY);
-          const cyclePos = rawPhase - trainId * LOCAL_HEADWAY;
-          if (cyclePos >= LOCAL_RUN_DUR) continue;
-
+        for (let trainId = minId; trainId <= maxId; trainId++) {
           const st = evalLocalTrainById(lineZ, track, trainId, elapsed, _hitStateScratch);
           if (st.speedNorm <= 0.03) continue;
+          if (headY <= st.floorY - 0.9 || footY >= st.floorY + 2.7) continue;
           if (
             lineZ === 0 &&
             ((st.worldX > 490.0 && st.worldX < 910.0) ||
@@ -6623,12 +6734,18 @@ export function createSubwayTrainSystem(
           if (Math.abs(px - st.worldX) <= 22.53 && Math.abs(pz - st.worldZ) <= 1.52) {
             const relAlong = THREE.MathUtils.clamp((px - st.worldX) * st.dirSign, -19.6, 19.6);
             const relLat = THREE.MathUtils.clamp((pz - st.worldZ) * st.dirSign, -0.72, 0.72);
+            const hitX = st.worldX + relAlong * st.dirSign;
+            const hitDipY = evalGreenRiverTunnelDip(
+              hitX,
+              Math.round(lineZ / GRID_STEP),
+              _ewDipScratchA
+            ).dipY;
             res.lineType = 'ew';
             res.lineZ = lineZ;
             res.track = track;
             res.trainId = trainId;
-            res.worldX = st.worldX + relAlong * st.dirSign;
-            res.worldY = st.floorY;
+            res.worldX = hitX;
+            res.worldY = SUBWAY_TRAIN_FLOOR_WORLD_Y + hitDipY;
             res.worldZ = st.worldZ + relLat * st.dirSign;
             res.relAlong = relAlong;
             res.relLat = relLat;

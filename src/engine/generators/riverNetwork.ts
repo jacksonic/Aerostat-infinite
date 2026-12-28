@@ -8,6 +8,7 @@ import {
   STREET_WIDTH,
   WATERFRONT_BZ,
   getMountainBoundaryRadiusM,
+  isGreenLineSubwayBlock,
 } from './shared';
 
 /**
@@ -39,6 +40,38 @@ export const RIVER_CANAL_NORTH_BZ = -18;
 export const RIVER_CANAL_NORTH_Z = (RIVER_CANAL_NORTH_BZ - 0.5) * GRID_STEP; // -1295.0
 export const RIVER_CANAL_WATER_HALF_W = 50.0; // 100m wide stone canal water channel (leaves 14m promenade+road each bank)
 export const RIVER_CANAL_PROMENADE_Y = -1.15;
+
+/**
+ * Green Line under-river cast-iron tube vertical curve parameters:
+ * - Standard station/tunnel ceiling underside = -1.10m, ballast bottom = -7.55m, train roof = -2.86m.
+ * - River tube curves smoothly down by -3.00m so at bottom of dip:
+ *   - Ballast bottom (-10.55m) clears Red Line lower roof top (-10.75m) at (-8, -8) by +0.20m.
+ *   - Tube roof top (-5.26m) stays buried below deepest canal & natural riverbed (-5.05m).
+ *   - Tube ceiling underside (-5.60m) clears train roof (-5.86m) by +0.26m.
+ */
+export const RIVER_TUNNEL_DIP_Y = -3.0;
+export const RIVER_TUNNEL_RAMP_LEN = 34.0;
+export const RIVER_TUNNEL_BASE_CEIL_Y = -2.6;
+export const RIVER_TUNNEL_PORTAL_CEIL_Y = -1.1;
+
+export interface GreenRiverTunnelSpan {
+  bz: number;
+  minBx: number;
+  maxBx: number;
+  dipMinX: number;
+  dipMaxX: number;
+  rampLen: number;
+  westStationBx: number;
+  eastStationBx: number;
+}
+
+export interface GreenRiverTunnelDipSample {
+  dipY: number;
+  slopeX: number;
+  ceilY: number;
+  inRiverTube: boolean;
+  distFromPortal: number;
+}
 
 export type RiverBranchId = 'main' | 'east_central' | 'trib_west' | 'trib_center' | 'trib_east';
 
@@ -285,6 +318,7 @@ let RIVER_GLOBAL_MAX_Z = -Infinity;
 const RIVER_BLOCK_KEYS = new Set<string>();
 const RIVER_CANAL_KEYS = new Set<string>();
 const RIVER_ROW_BOUNDS = new Map<number, { minBx: number; maxBx: number }>();
+const GREEN_RIVER_SPANS_BY_BZ = new Map<number, GreenRiverTunnelSpan>();
 const EW_BRIDGES_BY_SZ = new Map<number, RiverBridgeSpan[]>();
 const NS_BRIDGES_BY_SX = new Map<number, RiverBridgeSpan[]>();
 const OWNED_BRIDGES_BY_BLOCK = new Map<string, RiverBridgeSpan[]>();
@@ -791,6 +825,102 @@ function ensureRiverNetworkInit(): void {
       commitEWBridge(waterMinX, waterMaxX, runIsCanal);
     }
   }
+
+  // 5. Precompute Green Line under-river tunnel spans (even bz <= 0 within Midtown radius)
+  for (let bz = 0; bz >= -MIDTOWN_RADIUS_BLOCKS; bz -= 2) {
+    const rowBounds = RIVER_ROW_BOUNDS.get(bz);
+    if (!rowBounds) continue;
+    let minBx = Infinity;
+    let maxBx = -Infinity;
+    for (let bx = rowBounds.minBx; bx <= rowBounds.maxBx; bx++) {
+      if (RIVER_BLOCK_KEYS.has(`${bx},${bz}`) && isGreenLineSubwayBlock(bx, bz)) {
+        if (bx < minBx) minBx = bx;
+        if (bx > maxBx) maxBx = bx;
+      }
+    }
+    if (minBx <= maxBx) {
+      const dipMinX = minBx * GRID_STEP - GRID_STEP * 0.5;
+      const dipMaxX = maxBx * GRID_STEP + GRID_STEP * 0.5;
+      const spanLen = dipMaxX - dipMinX;
+      const rampLen = Math.min(RIVER_TUNNEL_RAMP_LEN, spanLen * 0.36);
+      const westAdj = minBx - 1;
+      const eastAdj = maxBx + 1;
+      const westStationBx = westAdj % 2 === 0 ? westAdj : westAdj - 1;
+      const eastStationBx = eastAdj % 2 === 0 ? eastAdj : eastAdj + 1;
+      GREEN_RIVER_SPANS_BY_BZ.set(bz, {
+        bz,
+        minBx,
+        maxBx,
+        dipMinX,
+        dipMaxX,
+        rampLen,
+        westStationBx,
+        eastStationBx,
+      });
+    }
+  }
+}
+
+export function getGreenRiverTunnelSpanAtBz(bz: number): GreenRiverTunnelSpan | null {
+  if (bz > 0 || bz % 2 !== 0 || bz < -MIDTOWN_RADIUS_BLOCKS) return null;
+  ensureRiverNetworkInit();
+  return GREEN_RIVER_SPANS_BY_BZ.get(bz) ?? null;
+}
+
+const _greenDipDefaultOut: GreenRiverTunnelDipSample = {
+  dipY: 0,
+  slopeX: 0,
+  ceilY: RIVER_TUNNEL_PORTAL_CEIL_Y,
+  inRiverTube: false,
+  distFromPortal: 0,
+};
+
+/**
+ * Evaluates the smooth C1 vertical curve dip of a Green Line under-river tunnel at world X on row bz.
+ * Outside the river span, returns dipY = 0, slopeX = 0, ceilY = -1.10m (flush with standard stations & tunnels).
+ */
+export function evalGreenRiverTunnelDip(
+  wx: number,
+  bz: number,
+  out: GreenRiverTunnelDipSample = _greenDipDefaultOut
+): GreenRiverTunnelDipSample {
+  const span = getGreenRiverTunnelSpanAtBz(bz);
+  if (!span || wx <= span.dipMinX || wx >= span.dipMaxX) {
+    out.dipY = 0;
+    out.slopeX = 0;
+    out.ceilY = RIVER_TUNNEL_PORTAL_CEIL_Y;
+    out.inRiverTube = false;
+    out.distFromPortal = 0;
+    return out;
+  }
+
+  const sW = wx - span.dipMinX;
+  const sE = span.dipMaxX - wx;
+  const R = span.rampLen;
+  let dipY: number;
+  let slopeX: number;
+
+  if (sW < R) {
+    const t = sW / R;
+    const ease = t * t * (3 - 2 * t);
+    dipY = RIVER_TUNNEL_DIP_Y * ease;
+    slopeX = (RIVER_TUNNEL_DIP_Y * 6 * t * (1 - t)) / R;
+  } else if (sE < R) {
+    const t = sE / R;
+    const ease = t * t * (3 - 2 * t);
+    dipY = RIVER_TUNNEL_DIP_Y * ease;
+    slopeX = -(RIVER_TUNNEL_DIP_Y * 6 * t * (1 - t)) / R;
+  } else {
+    dipY = RIVER_TUNNEL_DIP_Y;
+    slopeX = 0;
+  }
+
+  out.dipY = dipY;
+  out.slopeX = slopeX;
+  out.ceilY = RIVER_TUNNEL_BASE_CEIL_Y + dipY;
+  out.inRiverTube = true;
+  out.distFromPortal = Math.min(sW, sE);
+  return out;
 }
 
 export function getOwnedRiverBridgesForBlock(bx: number, bz: number): readonly RiverBridgeSpan[] {

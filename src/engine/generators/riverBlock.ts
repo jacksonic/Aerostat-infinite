@@ -34,14 +34,17 @@ import {
   RIVER_CANAL_PROMENADE_Y,
   RIVER_CANAL_WATER_HALF_W,
   RIVER_CANAL_WEST_BX,
+  RIVER_TUNNEL_BASE_CEIL_Y,
   RIVER_WATER_BASE_Y,
   RiverBridgeSpan,
   RiverFieldSample,
   evalBridgeProfileY,
+  evalGreenRiverTunnelDip,
   evalRiverBridgeDeckAt,
   evalRiverFieldAt,
   evalRiverShoreWetnessAt,
   evalRiverWaterSurfaceYAt,
+  getGreenRiverTunnelSpanAtBz,
   getOwnedRiverBridgesForBlock,
   getRiverZoneLabel,
   isRiverBlock,
@@ -558,106 +561,14 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
   );
 
   const riverSignMat = regMat(mats.createSubwaySignMaterial('UNDER RIVER TUNNEL · METROPOLIS RIVER'));
+  const riverPortalSignMat = regMat(mats.createSubwaySignMaterial('METROPOLIS RIVER TUBE · EXPRESS'));
+  const riverTunnelSignGeo = regGeo(new THREE.PlaneGeometry(5.6, 0.92));
 
   // Shared boulder dodecahedron geometry for rapids
   const boulderGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 1));
   const foliageGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 1));
   const foamRingGeo = regGeo(new THREE.RingGeometry(0.85, 1.48, 12));
   foamRingGeo.rotateX(-Math.PI / 2);
-
-  // Pre-baked watertight cast-iron underwater Green Line subway tunnel (y = -7.40 .. -2.36, submerged below -2.20 water!)
-  const bakedRiverTunnelParts = (() => {
-    const proto = new THREE.Group();
-    const tmp: THREE.BufferGeometry[] = [];
-    const rTmp = <T extends THREE.BufferGeometry>(g: T): T => {
-      tmp.push(g);
-      return g;
-    };
-
-    // Track ballast & ties & rails (exact flush match with subwayStation.ts bakedEastWestTunnelParts!)
-    const ballast = new THREE.Mesh(
-      rTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70.0, 0.3, 10.65), 70.0, 0.3, 10.65, 48, 10.65)),
-      mats.gravelBallast
-    );
-    ballast.position.set(0, -7.4, 9.4);
-    proto.add(ballast);
-
-    const railGeo = rTmp(new THREE.BoxGeometry(70.0, 0.16, 0.14));
-    for (const rz of [6.0, 7.4, 11.4, 12.8]) {
-      const rail = new THREE.Mesh(railGeo, mats.agedBrass);
-      rail.position.set(0, -7.12, rz);
-      proto.add(rail);
-    }
-
-    const tieGeo = rTmp(new THREE.BoxGeometry(0.24, 0.16, 2.2));
-    for (let i = 0; i < 46; i++) {
-      const tx = -34.2 + i * 1.5;
-      const tN = new THREE.Mesh(tieGeo, mats.mahoganyWood);
-      tN.position.set(tx, -7.2, 6.7);
-      const tS = new THREE.Mesh(tieGeo, mats.mahoganyWood);
-      tS.position.set(tx, -7.2, 12.1);
-      proto.add(tN, tS);
-    }
-
-    // Center cast-iron steel stanchions
-    const colGeo = rTmp(new THREE.BoxGeometry(0.36, 4.75, 0.36));
-    for (let i = 0; i < 14; i++) {
-      const col = new THREE.Mesh(colGeo, tunnelCastIronMat);
-      col.position.set(-32.5 + i * 5.0, -4.92, 9.4);
-      proto.add(col);
-    }
-
-    // Submerged watertight armored tunnel roof (bottom -2.68 clears train roof -2.86; top -2.36 submerged under -2.20 water!)
-    const roof = new THREE.Mesh(
-      rTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70.0, 0.32, 12.6), 70.0, 0.32, 12.6, 12)),
-      tunnelCastIronMat
-    );
-    roof.position.set(0, -2.52, 9.4);
-    proto.add(roof);
-
-    // Side cast-iron tube walls (y = -7.50 .. -2.52)
-    const sideWallGeo = rTmp(applyBoxWorldUVs(new THREE.BoxGeometry(70.0, 5.0, 0.52), 70.0, 5.0, 0.52, 10));
-    const sideN = new THREE.Mesh(sideWallGeo, tunnelCastIronMat);
-    sideN.position.set(0, -5.0, 3.85);
-    const sideS = new THREE.Mesh(sideWallGeo, tunnelCastIronMat);
-    sideS.position.set(0, -5.0, 14.95);
-    proto.add(sideN, sideS);
-
-    // Cast-iron segmented ring ribs every 5m for unmistakable underwater tube atmosphere
-    const ribTopGeo = rTmp(new THREE.BoxGeometry(0.38, 0.24, 11.1));
-    const ribSideGeo = rTmp(new THREE.BoxGeometry(0.38, 4.75, 0.26));
-    for (let x = -32.5; x <= 32.5; x += 5.0) {
-      const rt = new THREE.Mesh(ribTopGeo, mats.rustedIron);
-      rt.position.set(x, -2.74, 9.4);
-      const rn = new THREE.Mesh(ribSideGeo, mats.rustedIron);
-      rn.position.set(x, -5.0, 4.18);
-      const rs = new THREE.Mesh(ribSideGeo, mats.rustedIron);
-      rs.position.set(x, -5.0, 14.62);
-      proto.add(rt, rn, rs);
-    }
-
-    // Emergency narrow concrete maintenance walkway ledges along both outer walls
-    const walkGeo = rTmp(new THREE.BoxGeometry(70.0, 0.85, 0.65));
-    const wN = new THREE.Mesh(walkGeo, mats.sootConcrete);
-    wN.position.set(0, -6.95, 4.45);
-    const wS = new THREE.Mesh(walkGeo, mats.sootConcrete);
-    wS.position.set(0, -6.95, 14.35);
-    proto.add(wN, wS);
-
-    // Waterproof amber bulkhead sconce housings along both walls
-    const sconceGeo = rTmp(new THREE.BoxGeometry(0.34, 0.42, 0.22));
-    for (const sx of [-24, -8, 8, 24]) {
-      for (const sz of [4.22, 14.58]) {
-        const lamp = new THREE.Mesh(sconceGeo, bridgeLanternMat);
-        lamp.position.set(sx, -3.55, sz);
-        proto.add(lamp);
-      }
-    }
-
-    const parts = bakeGroupToParts(proto, regGeo);
-    for (let i = 0; i < tmp.length; i++) tmp[i].dispose();
-    return parts;
-  })();
 
   /**
    * Builds a high-detail fancy road bridge mesh + watertight shadow casters + walkable parapet colliders + bridge lamps.
@@ -1582,13 +1493,39 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     waterMesh.castShadow = false;
     surfaceGroup.add(waterMesh);
 
-    // 2. Dark Submerged Canal Bed Floor (y = -5.0 m)
-    const bedMesh = new THREE.Mesh(
-      regTmp(new THREE.BoxGeometry(waterSpanX + 2.0, 0.4, waterSpanZ)),
-      mats.sootConcrete
-    );
-    bedMesh.position.set(waterMidX, -5.0, waterMidZ);
-    staticBakeGroup.add(bedMesh);
+    const hasGreenSubway = bz <= 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
+
+    // 2. Dark Submerged Canal Bed Floor (y = -5.0 m), split clear of Green Line under-river ramp
+    if (!hasGreenSubway) {
+      const bedMesh = new THREE.Mesh(
+        regTmp(new THREE.BoxGeometry(waterSpanX + 2.0, 0.4, waterSpanZ)),
+        mats.sootConcrete
+      );
+      bedMesh.position.set(waterMidX, -5.0, waterMidZ);
+      staticBakeGroup.add(bedMesh);
+    } else {
+      for (const [z0, z1] of [
+        [-35.0, 3.4],
+        [15.4, 35.0],
+      ] as const) {
+        const dZ = z1 - z0;
+        const bedStrip = new THREE.Mesh(
+          regTmp(new THREE.BoxGeometry(waterSpanX + 2.0, 0.4, dZ)),
+          mats.sootConcrete
+        );
+        bedStrip.position.set(waterMidX, -5.0, (z0 + z1) * 0.5);
+        staticBakeGroup.add(bedStrip);
+      }
+      // Deep center channel over the bottom of the tunnel dip (s >= 36m where tunnel roof top is -5.26m <= -5.20m)
+      const deepBedW = 34.0;
+      const deepBedX = -bankSign * 18.0;
+      const bedDeep = new THREE.Mesh(
+        regTmp(new THREE.BoxGeometry(deepBedW, 0.4, 12.0)),
+        mats.sootConcrete
+      );
+      bedDeep.position.set(deepBedX, -5.0, 9.4);
+      staticBakeGroup.add(bedDeep);
+    }
 
     const addBox = (
       lx: number,
@@ -1618,11 +1555,25 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
 
     // Upper stone esplanade sidewalk: lx in [-29, -20.5] (west) or [+20.5, +29] (east)
     const upperX = bankSign * 24.75;
-    addBox(upperX, -2.53, 0, 8.5, 5.34, GRID_STEP, mats.sidewalk, true, 12);
-
     // Lower waterside stone promenade at y = RIVER_CANAL_PROMENADE_Y (-1.15m), width 5.5m (lx 15..20.5)
     const lowerX = bankSign * 17.75;
-    addBox(lowerX, -3.18, 0, 5.5, 4.06, GRID_STEP, mats.limestone, true, 10);
+    if (!hasGreenSubway) {
+      addBox(upperX, -2.53, 0, 8.5, 5.34, GRID_STEP, mats.sidewalk, true, 12);
+      addBox(lowerX, -3.18, 0, 5.5, 4.06, GRID_STEP, mats.limestone, true, 10);
+    } else {
+      for (const [z0, z1] of [
+        [-35.0, 3.4],
+        [15.4, 35.0],
+      ] as const) {
+        const dZ = z1 - z0;
+        const mZ = (z0 + z1) * 0.5;
+        addBox(upperX, -2.53, mZ, 8.5, 5.34, dZ, mats.sidewalk, true, 12);
+        addBox(lowerX, -3.18, mZ, 5.5, 4.06, dZ, mats.limestone, true, 10);
+      }
+      // Over the curved Green Line tunnel (lz ∈ [3.4, 15.4]): trim soffit cleanly above the cast-iron tunnel roof
+      addBox(upperX, -0.605, 9.4, 8.5, 1.49, 12.0, mats.sidewalk, true, 12);
+      addBox(lowerX, -2.2, 9.4, 5.5, 2.1, 12.0, mats.limestone, true, 10);
+    }
 
     // Heavy granite coping lip & protective wrought-iron water railing along the lower canal edge (lx = ±15.2)
     const edgeX = bankSign * 15.22;
@@ -2578,34 +2529,234 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
   function attachRiverGreenTunnel(rec: CityBlockRecord, rng: () => number): void {
     const cx = rec.bx * GRID_STEP;
     const cz = rec.bz * GRID_STEP;
+    const bz = rec.bz;
     if (!rec.undergroundGroup) {
       const ug = new THREE.Group();
       rec.group.add(ug);
       rec.undergroundGroup = ug;
     }
 
-    for (let i = 0; i < bakedRiverTunnelParts.length; i++) {
-      const p = bakedRiverTunnelParts[i];
+    const proto = new THREE.Group();
+    const tmp: THREE.BufferGeometry[] = [];
+    const rTmp = <T extends THREE.BufferGeometry>(g: T): T => {
+      tmp.push(g);
+      return g;
+    };
+
+    const ugCasters: StaticShadowCaster[] = [];
+    const segCount = 14;
+    const segDx = GRID_STEP / segCount; // 5.0m segments across lx ∈ [-35, +35]
+    const tieGeo = rTmp(new THREE.BoxGeometry(0.24, 0.16, 2.2));
+    const colGeo = rTmp(new THREE.BoxGeometry(0.36, 4.85, 0.36));
+    const ribTopGeo = rTmp(new THREE.BoxGeometry(0.38, 0.24, 11.1));
+    const ribSideGeo = rTmp(new THREE.BoxGeometry(0.38, 4.75, 0.26));
+    const sconceGeo = rTmp(new THREE.BoxGeometry(0.34, 0.42, 0.22));
+    const dipScratch0 = { dipY: 0, slopeX: 0, ceilY: -1.1, inRiverTube: false, distFromPortal: 0 };
+    const dipScratch1 = { dipY: 0, slopeX: 0, ceilY: -1.1, inRiverTube: false, distFromPortal: 0 };
+
+    for (let i = 0; i < segCount; i++) {
+      const lx0 = -35.0 + i * segDx;
+      const lx1 = lx0 + segDx;
+      const lxMid = lx0 + segDx * 0.5;
+      evalGreenRiverTunnelDip(cx + lx0, bz, dipScratch0);
+      evalGreenRiverTunnelDip(cx + lx1, bz, dipScratch1);
+      const y0 = dipScratch0.dipY;
+      const y1 = dipScratch1.dipY;
+      const yMid = 0.5 * (y0 + y1);
+      const dy = y1 - y0;
+      const segLen = Math.hypot(segDx, dy);
+      const pitchZ = Math.atan2(dy, segDx);
+
+      // Sloped gravel ballast (overlapped 0.08m at hinges so no micro-cracks appear on vertical curves)
+      const ballast = new THREE.Mesh(
+        rTmp(
+          applyBoxWorldUVs(
+            new THREE.BoxGeometry(segLen + 0.08, 0.36, 10.8),
+            segLen + 0.08,
+            0.36,
+            10.8,
+            12
+          )
+        ),
+        mats.gravelBallast
+      );
+      ballast.position.set(lxMid, -7.42 + yMid, 9.4);
+      ballast.rotation.z = pitchZ;
+      proto.add(ballast);
+
+      // Sloped brass running rails
+      const railGeo = rTmp(new THREE.BoxGeometry(segLen + 0.06, 0.16, 0.14));
+      for (const rz of [6.0, 7.4, 11.4, 12.8]) {
+        const rail = new THREE.Mesh(railGeo, mats.agedBrass);
+        rail.position.set(lxMid, -7.12 + yMid, rz);
+        rail.rotation.z = pitchZ;
+        proto.add(rail);
+      }
+
+      // Wooden ties pitched along the vertical curve (3 per 5m segment)
+      for (let tIdx = 0; tIdx < 3; tIdx++) {
+        const frac = (tIdx + 0.5) / 3;
+        const tx = lx0 + frac * segDx;
+        const ty = -7.2 + THREE.MathUtils.lerp(y0, y1, frac);
+        const tN = new THREE.Mesh(tieGeo, mats.mahoganyWood);
+        tN.position.set(tx, ty, 6.7);
+        tN.rotation.z = pitchZ;
+        const tS = new THREE.Mesh(tieGeo, mats.mahoganyWood);
+        tS.position.set(tx, ty, 12.1);
+        tS.rotation.z = pitchZ;
+        proto.add(tN, tS);
+      }
+
+      // Armored cast-iron roof slab (underside = -2.60 + dipY, top = -2.26 + dipY; deep center = -5.26m below riverbed)
+      const roof = new THREE.Mesh(
+        rTmp(
+          applyBoxWorldUVs(
+            new THREE.BoxGeometry(segLen + 0.12, 0.34, 12.8),
+            segLen + 0.12,
+            0.34,
+            12.8,
+            12
+          )
+        ),
+        tunnelCastIronMat
+      );
+      roof.position.set(lxMid, RIVER_TUNNEL_BASE_CEIL_Y + 0.17 + yMid, 9.4);
+      roof.rotation.z = pitchZ;
+      proto.add(roof);
+
+      // Cast-iron side tube walls (y = -7.675 .. -2.425 + dipY, overlapping both ballast and roof slab watertight!)
+      const sideGeo = rTmp(
+        applyBoxWorldUVs(
+          new THREE.BoxGeometry(segLen + 0.12, 5.25, 0.54),
+          segLen + 0.12,
+          5.25,
+          0.54,
+          10
+        )
+      );
+      const sideN = new THREE.Mesh(sideGeo, tunnelCastIronMat);
+      sideN.position.set(lxMid, -5.05 + yMid, 3.85);
+      sideN.rotation.z = pitchZ;
+      const sideS = new THREE.Mesh(sideGeo, tunnelCastIronMat);
+      sideS.position.set(lxMid, -5.05 + yMid, 14.95);
+      sideS.rotation.z = pitchZ;
+      proto.add(sideN, sideS);
+
+      // Emergency concrete maintenance walkway ledges along both outer walls
+      const walkGeo = rTmp(new THREE.BoxGeometry(segLen + 0.08, 0.85, 0.65));
+      const wN = new THREE.Mesh(walkGeo, mats.sootConcrete);
+      wN.position.set(lxMid, -6.95 + yMid, 4.45);
+      wN.rotation.z = pitchZ;
+      const wS = new THREE.Mesh(walkGeo, mats.sootConcrete);
+      wS.position.set(lxMid, -6.95 + yMid, 14.35);
+      wS.rotation.z = pitchZ;
+      proto.add(wN, wS);
+
+      // Center steel stanchion & segmented cast-iron ring ribs
+      const col = new THREE.Mesh(colGeo, tunnelCastIronMat);
+      col.position.set(lxMid, -5.0 + yMid, 9.4);
+      const rt = new THREE.Mesh(ribTopGeo, mats.rustedIron);
+      rt.position.set(lxMid, RIVER_TUNNEL_BASE_CEIL_Y - 0.12 + yMid, 9.4);
+      rt.rotation.z = pitchZ;
+      const rn = new THREE.Mesh(ribSideGeo, mats.rustedIron);
+      rn.position.set(lxMid, -5.0 + yMid, 4.18);
+      const rs = new THREE.Mesh(ribSideGeo, mats.rustedIron);
+      rs.position.set(lxMid, -5.0 + yMid, 14.62);
+      proto.add(col, rt, rn, rs);
+
+      // Underground shadow occluders matching each curved segment
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, lxMid, -5.0 + yMid, 9.4, 0.36, 4.85, 0.36);
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, lxMid, -5.05 + yMid, 3.85, segDx + 0.1, 5.25, 0.54);
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, lxMid, -5.05 + yMid, 14.95, segDx + 0.1, 5.25, 0.54);
+    }
+
+    // Watertight cast-iron portal bulkhead collars at river-to-station / river-to-tunnel seams (x = dipMinX / dipMaxX)
+    const span = getGreenRiverTunnelSpanAtBz(bz);
+    const portalSides: Array<-1 | 1> = [];
+    if (span) {
+      if (Math.abs(cx - 35.0 - span.dipMinX) < 0.5) portalSides.push(-1);
+      if (Math.abs(cx + 35.0 - span.dipMaxX) < 0.5) portalSides.push(1);
+    }
+    for (let pIdx = 0; pIdx < portalSides.length; pIdx++) {
+      const side = portalSides[pIdx];
+      // Outer face sits 4cm past ±35m seam so zero hairline gap can ever open between station/tunnel and river tube
+      const portalX = side * 34.64;
+
+      // Upper bulkhead headwall sealing station/tunnel roof (-1.10..-0.65) cleanly down to river tube roof (-2.60)
+      const headwall = new THREE.Mesh(
+        rTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.8, 2.2, 13.0), 0.8, 2.2, 13.0, 10)),
+        tunnelCastIronMat
+      );
+      headwall.position.set(portalX, -1.62, 9.4);
+      proto.add(headwall);
+
+      // Riveted iron lintel beam along the portal arch soffit
+      const lintel = new THREE.Mesh(rTmp(new THREE.BoxGeometry(0.92, 0.22, 11.5)), mats.rustedIron);
+      lintel.position.set(portalX, -2.66, 9.4);
+      proto.add(lintel);
+
+      // Full-height cast-iron side pilasters bridging concrete station/tunnel walls (0.45m) to river tube walls (0.54m)
+      const pilasterGeo = rTmp(
+        applyBoxWorldUVs(new THREE.BoxGeometry(0.8, 7.25, 0.74), 0.8, 7.25, 0.74, 10)
+      );
+      const pilN = new THREE.Mesh(pilasterGeo, tunnelCastIronMat);
+      pilN.position.set(portalX, -4.145, 3.85);
+      const pilS = new THREE.Mesh(pilasterGeo, tunnelCastIronMat);
+      pilS.position.set(portalX, -4.145, 14.95);
+      proto.add(pilN, pilS);
+
+      // Sub-ballast sill sealing under the tracks at the vertical curve hinge
+      const sill = new THREE.Mesh(rTmp(new THREE.BoxGeometry(0.8, 0.65, 11.6)), tunnelCastIronMat);
+      sill.position.set(portalX, -7.65, 9.4);
+      proto.add(sill);
+
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, portalX, -1.62, 9.4, 0.8, 2.2, 13.0);
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, portalX, -4.145, 3.85, 0.8, 7.25, 0.74);
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, portalX, -4.145, 14.95, 0.8, 7.25, 0.74);
+
+      // Station/tunnel-facing portal header plaque mounted cleanly proud of the bulkhead face
+      const pSign = new THREE.Mesh(riverTunnelSignGeo, riverPortalSignMat);
+      pSign.position.set(side * 35.07, -1.92, 9.4);
+      pSign.rotation.y = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      rec.undergroundGroup.add(pSign);
+    }
+
+    // Waterproof amber bulkhead sconce housings along both curved walls
+    for (const sx of [-24, -8, 8, 24]) {
+      const dipY = evalGreenRiverTunnelDip(cx + sx, bz, dipScratch0).dipY;
+      for (const sz of [4.24, 14.56]) {
+        const lamp = new THREE.Mesh(sconceGeo, bridgeLanternMat);
+        lamp.position.set(sx, -3.55 + dipY, sz);
+        proto.add(lamp);
+      }
+    }
+
+    const bakedParts = bakeGroupToParts(proto, regGeo);
+    for (let i = 0; i < tmp.length; i++) tmp[i].dispose();
+    for (let i = 0; i < bakedParts.length; i++) {
+      const p = bakedParts[i];
       const m = new THREE.Mesh(p.geo, p.mat);
       m.receiveShadow = p.receiveShadow;
       rec.undergroundGroup.add(m);
     }
 
-    // "UNDER RIVER TUNNEL" ceramic plaques along both walls
-    const signGeo = regGeo(new THREE.PlaneGeometry(5.6, 0.92));
-    const sN = new THREE.Mesh(signGeo, riverSignMat);
-    sN.position.set(0, -3.55, 4.18);
-    const sS = new THREE.Mesh(signGeo, riverSignMat);
-    sS.position.set(0, -3.55, 14.62);
+    // "UNDER RIVER TUNNEL" ceramic plaques along both walls (pitched to match local tunnel grade)
+    const centerDip = evalGreenRiverTunnelDip(cx, bz, dipScratch0);
+    const centerPitch = Math.atan(centerDip.slopeX);
+    const sN = new THREE.Mesh(riverTunnelSignGeo, riverSignMat);
+    sN.position.set(0, -3.65 + centerDip.dipY, 4.17);
+    sN.rotation.z = centerPitch;
+    const sS = new THREE.Mesh(riverTunnelSignGeo, riverSignMat);
+    sS.position.set(0, -3.65 + centerDip.dipY, 14.63);
     sS.rotation.y = Math.PI;
+    sS.rotation.z = -centerPitch;
     rec.undergroundGroup.add(sN, sS);
 
-    const ugCasters: StaticShadowCaster[] = [];
-    for (let i = 0; i < 14; i++) {
-      pushStaticBoxCaster(ugCasters, cx, cz, 0, -32.5 + i * 5.0, -4.92, 9.4, 0.36, 4.75, 0.36);
-    }
-    pushStaticBoxCaster(ugCasters, cx, cz, 0, 0, -5.0, 3.85, 70.0, 5.0, 0.52);
-    pushStaticBoxCaster(ugCasters, cx, cz, 0, 0, -5.0, 14.95, 70.0, 5.0, 0.52);
+    // Side wall colliders keeping underground track walkers inside the river tube
+    rec.colliders.push(
+      localBoxToWorldAABB(cx, cz, 0, 0, 3.85, 35.0, 0.35, -0.5, -12.0),
+      localBoxToWorldAABB(cx, cz, 0, 0, 14.95, 35.0, 0.35, -0.5, -12.0)
+    );
 
     if (!rec.undergroundOccluders) rec.undergroundOccluders = [];
     const tubeOccs: StaticOccluderRecord[] = [];
@@ -2620,14 +2771,16 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     const cosOuter = Math.cos(1.18);
     const sinOuter = Math.sin(1.18);
     for (const sx of [-24, 0, 24]) {
-      for (const sz of [4.26, 14.54]) {
+      const dipY = evalGreenRiverTunnelDip(cx + sx, bz, dipScratch0).dipY;
+      const ly = -3.55 + dipY;
+      for (const sz of [4.28, 14.52]) {
         pushLightAnchor(
           rec.lightAnchors,
           cx,
           cz,
           0,
           sx,
-          -3.55,
+          ly,
           sz,
           0xffb662,
           9.0,
@@ -2641,7 +2794,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         const isNorth = sz < 9.4;
         const cone: ConeLightData = {
           id: `${rec.key}_riv_tube_${isNorth ? 'n' : 's'}_${sx}`,
-          origin: new THREE.Vector3(cx + sx, -3.55, cz + sz),
+          origin: new THREE.Vector3(cx + sx, ly, cz + sz),
           direction: new THREE.Vector3(0, -0.42, isNorth ? 0.907 : -0.907).normalize(),
           cosInner,
           cosOuter,
@@ -2663,7 +2816,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       }
     }
 
-    rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -12);
+    rec.boundingBox.min.y = Math.min(rec.boundingBox.min.y, -12.5);
     rec.boundingBox.min.x = Math.min(rec.boundingBox.min.x, cx - 38);
     rec.boundingBox.max.x = Math.max(rec.boundingBox.max.x, cx + 38);
   }

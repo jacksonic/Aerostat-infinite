@@ -65,6 +65,7 @@ import {
   evalSubwayCarRockAtLocalX,
 } from './generators/subwayTrain';
 import { BLUE_FLOOR_Y, BLUE_LINE_STATIONS } from './generators/blueLinePath';
+import { evalGreenRiverTunnelDip } from './generators/riverNetwork';
 import {
   GREEN_YARD_OFFICE_BOUNDS,
   GREEN_YARD_PLAT_MAX_X,
@@ -3841,8 +3842,12 @@ export class ExplorationEngine {
         }
 
         if (this.ridingTrain) {
-          const targetEyeY = state.floorY + 1.72;
-          this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 18, delta);
+          const riderDipY = evalGreenRiverTunnelDip(
+            this.playerPos.x,
+            Math.round(state.lineZ / GRID_STEP)
+          ).dipY;
+          const targetEyeY = SUBWAY_TRAIN_FLOOR_WORLD_Y + riderDipY + 1.72;
+          this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, targetEyeY, 22, delta);
           if (
             state.lineZ === 0 &&
             ((state.dirSign > 0 && state.worldX >= 490.0 && state.worldX < 525.0) ||
@@ -6138,6 +6143,10 @@ export class ExplorationEngine {
         Math.abs(st.shudderY) > 1e-6 ||
         Math.abs(st.shudderPitchRad) > 1e-6
       ) {
+        const ewDip =
+          st.lineType === 'ew'
+            ? evalGreenRiverTunnelDip(this.camera.position.x, Math.round(st.lineZ / GRID_STEP))
+            : null;
         const relDx = this.camera.position.x - st.worldX;
         const relDz = this.camera.position.z - st.worldZ;
         const relAlong = relDx * st.fwdX + relDz * st.fwdZ;
@@ -6153,7 +6162,8 @@ export class ExplorationEngine {
         const carRoll = carRock.rollRad;
         const carLat = carRock.lateralOffset;
         if (Math.abs(carRoll) > 1e-6 || Math.abs(carLat) > 1e-6) {
-          const hPivot = this.camera.position.y - (st.floorY + st.pivotYOffset);
+          const floorYAtCam = ewDip ? SUBWAY_TRAIN_FLOOR_WORLD_Y + ewDip.dipY : st.floorY;
+          const hPivot = this.camera.position.y - (floorYAtCam + st.pivotYOffset);
           const cosR = Math.cos(carRoll);
           const sinR = Math.sin(carRoll);
           const dLat = relLat * (cosR - 1) + hPivot * sinR + carLat;
@@ -6176,6 +6186,11 @@ export class ExplorationEngine {
         if (Math.abs(st.shudderPitchRad) > 1e-6) {
           _trainRollAxis.set(st.sideX * st.dirSign, 0, st.sideZ * st.dirSign);
           _trainRollQuat.setFromAxisAngle(_trainRollAxis, -st.shudderPitchRad);
+          this.camera.quaternion.premultiply(_trainRollQuat);
+        }
+        if (ewDip && Math.abs(ewDip.slopeX) > 1e-6) {
+          _trainRollAxis.set(0, 0, 1);
+          _trainRollQuat.setFromAxisAngle(_trainRollAxis, Math.atan(ewDip.slopeX));
           this.camera.quaternion.premultiply(_trainRollQuat);
         }
       }

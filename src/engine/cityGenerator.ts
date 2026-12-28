@@ -196,7 +196,7 @@ import {
   createRiverBlockGenerator,
   getRiverGroundHeightAt,
 } from './generators/riverBlock';
-import { isRiverBlock } from './generators/riverNetwork';
+import { evalGreenRiverTunnelDip, isRiverBlock } from './generators/riverNetwork';
 
 export { BLOCK_SIZE, STREET_WIDTH, GRID_STEP };
 
@@ -2741,6 +2741,22 @@ export function createCityGenerator(
     const riverGroundY = getRiverGroundHeightAt(seed, x, z, currentFootY);
     if (riverGroundY !== null) {
       return riverGroundY;
+    }
+
+    // Underground Green Line under-river curved cast-iron tunnel trackbed & maintenance walkways
+    if (
+      currentFootY < -3.4 &&
+      bz <= 0 &&
+      bz % 2 === 0 &&
+      isRiverBlock(bx, bz) &&
+      isGreenLineSubwayBlock(bx, bz)
+    ) {
+      const lz = z - bz * GRID_STEP;
+      if (lz >= 3.8 && lz <= 15.0) {
+        const dipY = evalGreenRiverTunnelDip(x, bz).dipY;
+        const onWalkway = lz <= 4.82 || lz >= 13.98;
+        return (onWalkway ? -6.52 : -7.12) + dipY;
+      }
     }
 
     // World-space lookup for 45° Diagonal Red Line transfer stairs, mezzanine, and lower island platform
