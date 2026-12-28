@@ -1149,6 +1149,35 @@ export function getScienceBasePlateauY(seed: number): number {
   return _cachedSciencePadY;
 }
 
+// Sector IX <-> Sector 60 Silver Line Station Jeep trail centerline across the roadless scrubland
+export const SCIENCE_JEEP_ROAD_Z = -4165.0; // Existing E-W country dirt street (sz = -59) just south of Sector 60 Station
+export const SCIENCE_JEEP_SCRUB_START_X = 2480.0; // Where roadless scrubland begins east of farm-mix band
+export const SCIENCE_JEEP_GATE_APPROACH_Z = SCIENCE_BASE_CENTER_Z + 98.0; // -4102.0 (just outside South Gate at -4114)
+
+export function evalScienceJeepScrubTrailZ(wx: number): number {
+  if (wx <= SCIENCE_JEEP_SCRUB_START_X) return SCIENCE_JEEP_ROAD_Z;
+  const endX = SCIENCE_BASE_CENTER_X - 4.0;
+  if (wx >= endX) return SCIENCE_JEEP_GATE_APPROACH_Z;
+  const t = (wx - SCIENCE_JEEP_SCRUB_START_X) / (endX - SCIENCE_JEEP_SCRUB_START_X);
+  const s = t * t * (3 - 2 * t);
+  const baseZ = SCIENCE_JEEP_ROAD_Z + (SCIENCE_JEEP_GATE_APPROACH_Z - SCIENCE_JEEP_ROAD_Z) * s;
+  const wander = 18.0 * Math.sin(Math.PI * t) * Math.sin(Math.PI * 2.0 * t);
+  return baseZ + wander;
+}
+
+export function isPointNearScienceJeepTrail(wx: number, wz: number, pad = 0): boolean {
+  if (
+    wx < SCIENCE_JEEP_SCRUB_START_X - 24.0 - pad ||
+    wx > SCIENCE_BASE_CENTER_X + 24.0 + pad ||
+    wz < SCIENCE_JEEP_ROAD_Z - 32.0 - pad ||
+    wz > SCIENCE_JEEP_GATE_APPROACH_Z + 32.0 + pad
+  ) {
+    return false;
+  }
+  const trailZ = evalScienceJeepScrubTrailZ(wx);
+  return Math.abs(wz - trailZ) <= 9.0 + pad;
+}
+
 /**
  * Uncarved country & wilderness terrain height (used for bridge abutment elevation endpoints
  * so country bridges spring smoothly from the surrounding bank level).

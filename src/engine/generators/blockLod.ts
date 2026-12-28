@@ -41,6 +41,7 @@ import {
   isGardenBlock,
   isGreenLineSubwayBlock,
   isPlazaBlock,
+  isPointNearScienceJeepTrail,
   isYellowMonorailBlock,
   isYellowMonorailNorthLoop,
 } from './shared';
@@ -1590,6 +1591,9 @@ export function createBlockLodGenerator(
             wz >= SCIENCE_BASE_CLEAR_MIN_Z &&
             wz <= SCIENCE_BASE_CLEAR_MAX_Z
           ) {
+            return false;
+          }
+          if (isPointNearScienceJeepTrail(wx, wz, 2.0)) {
             return false;
           }
           return getSignedMountainDistM(wx, wz) <= maxDr;

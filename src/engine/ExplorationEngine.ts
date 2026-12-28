@@ -148,6 +148,13 @@ import {
   createWestRailSystem,
 } from './generators/westRailVehicle';
 import { CableCarRiderState } from './generators/skiChaletCableCar';
+import {
+  JEEP_HALF_WIDTH,
+  JEEP_SEAT_MAX_LAT,
+  JeepRiderState,
+  ScienceJeepSystem,
+  createScienceJeepSystem,
+} from './generators/scienceJeep';
 
 interface PresetConfig {
   skyHex: number;
@@ -287,6 +294,7 @@ export class ExplorationEngine {
   private westRail: WestRailSystem;
   private drivingTrucks: DrivingTruckSystem;
   private drivingCars: DrivingCarSystem;
+  private scienceJeep: ScienceJeepSystem;
 
   private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
@@ -530,6 +538,22 @@ export class ExplorationEngine {
     relLat: number;
     lastYaw: number;
   } | null = null;
+  private ridingJeep: {
+    seatSide: -1 | 1;
+    relLat: number;
+    lastYaw: number;
+  } | null = null;
+  private ridingJeepScratch: JeepRiderState = {
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    fwdX: 0,
+    fwdZ: -1,
+    speed: 0,
+    atStop: null,
+    statusLabel: 'Sector IX Recon Jeep',
+  };
   private ridePrompt: string | null = null;
   private ridingTruckScratch: TruckRiderState = {
     truckId: 0,
@@ -611,6 +635,7 @@ export class ExplorationEngine {
         ptr = this.city
           .getScienceInstallationSystem()
           .appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+        ptr = this.scienceJeep.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
       }
     }
     return ptr;
@@ -677,6 +702,14 @@ export class ExplorationEngine {
     ptr = this.city
       .getScienceInstallationSystem()
       .appendDirectionalShadowOccluders(lightDir, extrudeDist, bias, cameraPos, getBuffer, ptr);
+    ptr = this.scienceJeep.appendDirectionalShadowOccluders(
+      lightDir,
+      extrudeDist,
+      bias,
+      cameraPos,
+      getBuffer,
+      ptr
+    );
     return ptr;
   };
   private ridingTrain: {
@@ -966,6 +999,9 @@ export class ExplorationEngine {
       this.city.getStreetcarNetwork()
     );
     this.scene.add(this.drivingCars.group);
+
+    this.scienceJeep = createScienceJeepSystem(this.mats, this.seed);
+    this.scene.add(this.scienceJeep.group);
 
     // World-stationary atmospheric dust/soot particles that fade with distance from player
     const dustPos = new Float32Array(DUST_COUNT * 3);
@@ -1318,6 +1354,42 @@ export class ExplorationEngine {
     const colliders = this.city.getCollidersNear(this.playerPos.x, this.playerPos.z);
     const radius = 0.55;
 
+    if (this.ridingJeep) {
+      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+      const prefSide = this.ridingJeep.seatSide;
+      this.ridingJeep = null;
+      this.ridePrompt = null;
+      this.velocity.set(0, 0, 0);
+      const sideX = -st.fwdZ;
+      const sideZ = st.fwdX;
+      const exitCandidates: Array<{ x: number; z: number }> = [
+        {
+          x: st.x + sideX * prefSide * (JEEP_HALF_WIDTH + 0.95),
+          z: st.z + sideZ * prefSide * (JEEP_HALF_WIDTH + 0.95),
+        },
+        {
+          x: st.x - sideX * prefSide * (JEEP_HALF_WIDTH + 0.95),
+          z: st.z - sideZ * prefSide * (JEEP_HALF_WIDTH + 0.95),
+        },
+        {
+          x: st.x - st.fwdX * 3.0,
+          z: st.z - st.fwdZ * 3.0,
+        },
+      ];
+      for (const cand of exitCandidates) {
+        const gy = this.city.getGroundHeightAt(cand.x, cand.z, st.y);
+        if (!this.collidesXZ(cand.x, cand.z, radius, colliders, gy, gy + 1.84)) {
+          this.playerPos.set(cand.x, gy + 1.72, cand.z);
+          this.emitTelemetryNow();
+          return true;
+        }
+      }
+      const fallbackGy = this.city.getGroundHeightAt(exitCandidates[0].x, exitCandidates[0].z, st.y);
+      this.playerPos.set(exitCandidates[0].x, fallbackGy + 1.72, exitCandidates[0].z);
+      this.emitTelemetryNow();
+      return true;
+    }
+
     if (this.ridingCar) {
       const st = this.drivingCars.getCarRiderStateById(
         this.ridingCar.carId,
@@ -1453,6 +1525,13 @@ export class ExplorationEngine {
       return true;
     }
 
+    const jeepCand = this.scienceJeep.findBoardableJeepNear(
+      this.playerPos.x,
+      this.playerPos.z,
+      footY
+    );
+    if (jeepCand && this.boardJeep(jeepCand.seatSide)) return true;
+
     const carCand = this.drivingCars.findBoardableCarNear(
       this.playerPos.x,
       this.playerPos.z,
@@ -1471,6 +1550,21 @@ export class ExplorationEngine {
       return true;
     }
     return false;
+  }
+
+  private boardJeep(seatSide: -1 | 1): boolean {
+    const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+    const relLat = seatSide * JEEP_SEAT_MAX_LAT;
+    this.ridingJeep = { seatSide, relLat, lastYaw: st.yaw };
+    this.ridePrompt = 'Riding Sector IX Recon Jeep · Press E to Exit';
+    this.scienceJeep.computeRiderEyeWorld(relLat, this.playerPos);
+    this.yaw = st.yaw + Math.PI;
+    this.targetYaw = this.yaw;
+    this.pitch = -0.04;
+    this.targetPitch = -0.04;
+    this.velocity.set(0, 0, 0);
+    this.emitTelemetryNow();
+    return true;
   }
 
   private boardCar(carId: number, seatSide: -1 | 1): boolean {
@@ -1505,19 +1599,28 @@ export class ExplorationEngine {
   }
 
   /**
-   * HUD button: exits the current car/truck if riding one, otherwise boards the
-   * nearest car or truck (regardless of whether it is moving or the player is at a door).
+   * HUD button: exits the current car/truck/jeep if riding one, otherwise boards the
+   * nearest car, truck, or Sector IX Jeep (regardless of whether it is moving or the player is at a door).
    */
   public toggleNearestVehicleRide(): boolean {
-    if (this.ridingCar || this.ridingTruck) return this.tryToggleVehicleRide();
+    if (this.ridingJeep || this.ridingCar || this.ridingTruck) return this.tryToggleVehicleRide();
     if (this.ridingAirship || this.ridingSpruceGoose || this.ridingTrain || this.ridingStreetcar) {
       return false;
     }
     const maxDist = 400;
+    const jeepSt = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+    const jeepDist = Math.hypot(jeepSt.x - this.playerPos.x, jeepSt.z - this.playerPos.z);
     const car = this.drivingCars.findNearestCar(this.playerPos.x, this.playerPos.z, maxDist);
     const truck = this.drivingTrucks.findNearestTruck(this.playerPos.x, this.playerPos.z, maxDist);
     let boarded = false;
-    if (car && (!truck || car.distance <= truck.distance)) {
+    if (
+      jeepDist <= maxDist &&
+      (!car || jeepDist <= car.distance) &&
+      (!truck || jeepDist <= truck.distance)
+    ) {
+      boarded = this.boardJeep(1);
+    }
+    if (!boarded && car && (!truck || car.distance <= truck.distance)) {
       boarded = this.boardCar(car.carId, car.seatSide);
     }
     if (!boarded && truck) {
@@ -1687,6 +1790,7 @@ export class ExplorationEngine {
       this.ridingCableCar = null;
       this.ridingTruck = null;
       this.ridingCar = null;
+      this.ridingJeep = null;
       this.ridePrompt = null;
     } else {
       if (this.scene.fog instanceof THREE.FogExp2) {
@@ -1756,6 +1860,8 @@ export class ExplorationEngine {
     this.drivingTrucks.dispose();
     this.scene.remove(this.drivingCars.group);
     this.drivingCars.dispose();
+    this.scene.remove(this.scienceJeep.group);
+    this.scienceJeep.dispose();
     this.scene.remove(this.distantMountains.group);
     this.distantMountains.dispose();
     this.scene.remove(this.riverWaterfalls.group);
@@ -1785,6 +1891,8 @@ export class ExplorationEngine {
       this.city.getStreetcarNetwork()
     );
     this.scene.add(this.drivingCars.group);
+    this.scienceJeep = createScienceJeepSystem(this.mats, this.seed);
+    this.scene.add(this.scienceJeep.group);
 
     this.playerPos.set(0, 1.72, -32);
     this.velocity.set(0, 0, 0);
@@ -1794,6 +1902,7 @@ export class ExplorationEngine {
     this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
+    this.ridingJeep = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -1827,6 +1936,7 @@ export class ExplorationEngine {
     this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
+      this.ridingJeep = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -1848,6 +1958,7 @@ export class ExplorationEngine {
       this.ridingCableCar = null;
       this.ridingTruck = null;
       this.ridingCar = null;
+      this.ridingJeep = null;
       this.ridingAirship = false;
       this.ridingSpruceGoose = false;
       this.setFlightLodActive(false, true);
@@ -1871,6 +1982,7 @@ export class ExplorationEngine {
       this.ridingCableCar = null;
       this.ridingTruck = null;
       this.ridingCar = null;
+      this.ridingJeep = null;
       this.ridingAirship = false;
       this.ridingSpruceGoose = false;
       this.setFlightLodActive(false, true);
@@ -1896,6 +2008,7 @@ export class ExplorationEngine {
     this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
+      this.ridingJeep = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -1949,6 +2062,7 @@ export class ExplorationEngine {
     this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
+      this.ridingJeep = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -2011,6 +2125,7 @@ export class ExplorationEngine {
     this.ridingCableCar = null;
     this.ridingTruck = null;
     this.ridingCar = null;
+      this.ridingJeep = null;
     this.ridingSpruceGoose = false;
     this.ridingAirship = true;
     this.velocity.set(0, 0, 0);
@@ -2656,6 +2771,22 @@ export class ExplorationEngine {
         this.ridePrompt = sgSt.phaseLabel;
       }
       return Math.hypot(this.velocity.x, this.velocity.z);
+    }
+
+    if (this.ridingJeep) {
+      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+      const sideX = -st.fwdZ;
+      const sideZ = st.fwdX;
+      const velLat = this.velocity.x * sideX + this.velocity.z * sideZ;
+      this.ridingJeep.relLat = THREE.MathUtils.clamp(
+        this.ridingJeep.relLat + velLat * delta * 0.35,
+        -JEEP_SEAT_MAX_LAT,
+        JEEP_SEAT_MAX_LAT
+      );
+      this.ridingJeep.seatSide = this.ridingJeep.relLat >= 0 ? 1 : -1;
+      this.scienceJeep.computeRiderEyeWorld(this.ridingJeep.relLat, this.playerPos);
+      this.ridePrompt = `${st.statusLabel} · Press E to Exit`;
+      return 0;
     }
 
     if (this.ridingCar) {
@@ -4500,6 +4631,22 @@ export class ExplorationEngine {
         }
       }
 
+      const nearJeep = this.scienceJeep.findBoardableJeepNear(
+        this.playerPos.x,
+        this.playerPos.z,
+        footY
+      );
+      const jeepCol = this.scienceJeep.resolvePlayerCollision(
+        this.playerPos.x,
+        this.playerPos.z,
+        footY,
+        radius
+      );
+      if (jeepCol && !this.collidesXZ(jeepCol.x, jeepCol.z, radius, colliders, footY, headY)) {
+        this.playerPos.x = jeepCol.x;
+        this.playerPos.z = jeepCol.z;
+      }
+
       const nearCar = this.drivingCars.findBoardableCarNear(
         this.playerPos.x,
         this.playerPos.z,
@@ -4510,7 +4657,9 @@ export class ExplorationEngine {
         this.playerPos.z,
         footY
       );
-      if (nearCar && (!nearTruck || nearCar.distance <= nearTruck.distance)) {
+      if (nearJeep) {
+        this.ridePrompt = `Press E to Ride ${nearJeep.vehicleLabel}`;
+      } else if (nearCar && (!nearTruck || nearCar.distance <= nearTruck.distance)) {
         this.ridePrompt = `Press E to Ride in ${nearCar.vehicleLabel} Rear Seat`;
       } else if (nearTruck) {
         this.ridePrompt = nearTruck.isVan
@@ -4810,6 +4959,21 @@ export class ExplorationEngine {
     const obb = this.rainVehicleShelterScratch;
     this.rainVehicleHasSecondary = false;
 
+    if (this.ridingJeep) {
+      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+      obb.center.set(st.x, st.y + 1.25, st.z);
+      obb.forward.set(st.fwdX, 0, st.fwdZ).normalize();
+      obb.right.set(-obb.forward.z, 0, obb.forward.x);
+      obb.up.set(0, 1, 0);
+      if (this.scienceJeep.getBodyTiltQuaternion(_trainRollQuat)) {
+        obb.forward.applyQuaternion(_trainRollQuat).normalize();
+        obb.right.applyQuaternion(_trainRollQuat).normalize();
+        obb.up.applyQuaternion(_trainRollQuat).normalize();
+      }
+      obb.halfExtents.set(JEEP_HALF_WIDTH + 0.12, 0.96, 1.15);
+      return obb;
+    }
+
     if (this.ridingCar) {
       const st = this.drivingCars.getCarRiderStateById(
         this.ridingCar.carId,
@@ -4987,6 +5151,9 @@ export class ExplorationEngine {
         .getSkiChaletSystem()
         .getCarRiderState(this.ridingCableCar.carIdx, this.ridingCableCarScratch);
       landmarkLabel = ok ? this.ridingCableCarScratch.phaseLabel : 'Alpine Cable Car';
+    } else if (this.ridingJeep) {
+      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+      landmarkLabel = st.statusLabel;
     } else if (this.ridingCar) {
       const st = this.drivingCars.getCarRiderStateById(
         this.ridingCar.carId,
@@ -5437,7 +5604,7 @@ export class ExplorationEngine {
       renderTriangles: this.lastRenderTriangles,
       ridingAirship: this.ridingAirship,
       ridingSpruceGoose: this.ridingSpruceGoose,
-      ridingVehicle: this.ridingCar ? 'car' : this.ridingTruck ? 'truck' : null,
+      ridingVehicle: this.ridingJeep || this.ridingCar ? 'car' : this.ridingTruck ? 'truck' : null,
       ridePrompt: this.ridePrompt,
       isPointerLocked: this.isPointerLocked,
       hoveredArtifact: this.hoveredArtifact,
@@ -5487,11 +5654,12 @@ export class ExplorationEngine {
       speed = this.resolveMovement(delta, elapsed);
 
       // Subtle head-bob when walking
-      if (speed > 0.4 && !this.ridingCar) {
+      const seatedInSmallVehicle = Boolean(this.ridingCar || this.ridingJeep);
+      if (speed > 0.4 && !seatedInSmallVehicle) {
         this.headBobPhase += delta * (speed * 1.45);
       }
-      const bobY = speed > 0.4 && !this.ridingCar ? Math.sin(this.headBobPhase) * 0.042 : 0;
-      const bobX = speed > 0.4 && !this.ridingCar ? Math.cos(this.headBobPhase * 0.5) * 0.02 : 0;
+      const bobY = speed > 0.4 && !seatedInSmallVehicle ? Math.sin(this.headBobPhase) * 0.042 : 0;
+      const bobX = speed > 0.4 && !seatedInSmallVehicle ? Math.cos(this.headBobPhase * 0.5) * 0.02 : 0;
 
       // Slight extra floor height inside hotel lobbies (y = 0.18)
       this.camera.position.set(
@@ -6061,11 +6229,38 @@ export class ExplorationEngine {
       this.carObstacleScratch,
       { hideForHotel: insideHotel }
     );
+    this.scienceJeep.update(
+      delta,
+      elapsed,
+      this.playerPos,
+      Boolean(this.ridingJeep),
+      insideHotel
+    );
 
     // Lock player position, camera, frustum & flashlight to exact Frame-N vehicle bodyPivot.matrixWorld (zero 1-frame lag or relative cabin jitter!)
-    if (this.isExploring && (this.ridingCar || this.ridingTruck || this.ridingCableCar)) {
+    if (
+      this.isExploring &&
+      (this.ridingJeep || this.ridingCar || this.ridingTruck || this.ridingCableCar)
+    ) {
       let lockedVehicle = false;
-      if (this.ridingCar) {
+      if (this.ridingJeep) {
+        const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+        const deltaYaw = Math.atan2(
+          Math.sin(st.yaw - this.ridingJeep.lastYaw),
+          Math.cos(st.yaw - this.ridingJeep.lastYaw)
+        );
+        this.ridingJeep.lastYaw = st.yaw;
+        this.yaw += deltaYaw;
+        this.targetYaw += deltaYaw;
+        this.scienceJeep.computeRiderEyeWorld(this.ridingJeep.relLat, this.playerPos);
+        this.camera.position.copy(this.playerPos);
+        _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+        this.camera.quaternion.setFromEuler(_euler);
+        if (this.scienceJeep.getBodyTiltQuaternion(_trainRollQuat)) {
+          this.camera.quaternion.premultiply(_trainRollQuat);
+        }
+        lockedVehicle = true;
+      } else if (this.ridingCar) {
         const st = this.drivingCars.getCarRiderStateById(
           this.ridingCar.carId,
           this.ridingCarScratch
@@ -6458,6 +6653,7 @@ export class ExplorationEngine {
         this.streetcars.getActiveVehicleObstacles(this.rainVehicleScratch);
         this.drivingTrucks.getActiveVehicleObstacles(this.rainVehicleScratch);
         this.drivingCars.getActiveVehicleObstacles(this.rainVehicleScratch);
+        this.scienceJeep.appendVehicleObstacle(this.rainVehicleScratch);
         this.city.getNearbyRainSpouts(
           this.playerPos.x,
           this.playerPos.z,
@@ -6502,6 +6698,7 @@ export class ExplorationEngine {
         hasShelter ||
         this.ridingAirship ||
         this.ridingSpruceGoose ||
+        Boolean(this.ridingJeep) ||
         Boolean(this.ridingCar) ||
         Boolean(this.ridingStreetcar) ||
         Boolean(this.ridingWestRail) ||
@@ -6705,6 +6902,7 @@ export class ExplorationEngine {
         this.westRail.getHeadlights(this.westRailHeadlightScratch);
         this.drivingTrucks.getHeadlights(this.truckHeadlightScratch);
         this.drivingCars.getHeadlights(this.carHeadlightDynamicScratch);
+        this.scienceJeep.getHeadlights(this.carHeadlightDynamicScratch);
       } else {
         this.streetcarHeadlightScratch.length = 0;
         this.streetcarInteriorLightScratch.length = 0;
@@ -6937,7 +7135,8 @@ export class ExplorationEngine {
             hasVisibleTrucks ||
             hasVisibleCars ||
             this.city.getSkiChaletSystem().hasVisibleCars() ||
-            this.city.getScienceInstallationSystem().hasVisibleDynamicCasters()),
+            this.city.getScienceInstallationSystem().hasVisibleDynamicCasters() ||
+            this.scienceJeep.isVisible()),
         shadowTintHex: p.shadowTint,
         shadowOpacity: p.shadowOpacity * (1.0 - this.overcastAmount * 0.58),
         fogDensity,
@@ -6961,7 +7160,7 @@ export class ExplorationEngine {
         appendDirectionalTrainOccluders: this.appendCombinedDirectionalTrainOccluders,
         appendAirshipGondolaOccluders: this.appendCombinedAirshipInteriorOccluders,
         playerInsideAirship: this.ridingAirship,
-        playerShadowActive: this.isExploring && !this.ridingCar,
+        playerShadowActive: this.isExploring && !this.ridingCar && !this.ridingJeep,
         playerShadowPos: this.playerPos,
         playerShadowYaw: this.yaw,
         maxConeLights: this.isSoftwareGl ? 8 : 14,
@@ -7288,6 +7487,7 @@ export class ExplorationEngine {
     this.westRail.dispose();
     this.drivingTrucks.dispose();
     this.drivingCars.dispose();
+    this.scienceJeep.dispose();
     this.mats.dispose();
     this.dustPoints.geometry.dispose();
     (this.dustPoints.material as THREE.Material).dispose();

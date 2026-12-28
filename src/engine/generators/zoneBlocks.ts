@@ -42,6 +42,7 @@ import {
   getSignedMountainDistM,
   isYellowMonorailBlock,
   isYellowMonorailNorthLoop,
+  isPointNearScienceJeepTrail,
   localBoxToWorldAABB,
   localDirToWorld,
   localToWorldXZ,
@@ -6177,13 +6178,16 @@ export function createZoneBlocksGenerator(
       ) {
         return false;
       }
-      // Keep Sector IX Secret Science Installation plateau & proving yard completely clear
+      // Keep Sector IX Secret Science Installation plateau, proving yard & scrubland Jeep trail clear
       if (
         wx >= SCIENCE_BASE_CLEAR_MIN_X - pad &&
         wx <= SCIENCE_BASE_CLEAR_MAX_X + pad &&
         wz >= SCIENCE_BASE_CLEAR_MIN_Z - pad &&
         wz <= SCIENCE_BASE_CLEAR_MAX_Z + pad
       ) {
+        return false;
+      }
+      if (isPointNearScienceJeepTrail(wx, wz, pad)) {
         return false;
       }
       // Keep vegetation off rising mountain cliffs while allowing occasional foothill boulders at the jagged toe
@@ -6469,6 +6473,9 @@ export function createZoneBlocksGenerator(
         ) {
           return;
         }
+        if (isPointNearScienceJeepTrail(wx, wz, rBot + 1.5)) {
+          return;
+        }
         if (getSignedMountainDistM(wx, wz) > 12.0) return;
         const gy = sampleGroundY(lx, lz);
         const embed = baseOffsetY > 0.2 ? 0.0 : 2.2;
@@ -6593,10 +6600,11 @@ export function createZoneBlocksGenerator(
         const archWx = cx + blx;
         const archWz = cz + blz;
         const archInScienceBase =
-          archWx >= SCIENCE_BASE_CLEAR_MIN_X - (pillarSep + 4.0) &&
-          archWx <= SCIENCE_BASE_CLEAR_MAX_X + (pillarSep + 4.0) &&
-          archWz >= SCIENCE_BASE_CLEAR_MIN_Z - (pillarSep + 4.0) &&
-          archWz <= SCIENCE_BASE_CLEAR_MAX_Z + (pillarSep + 4.0);
+          (archWx >= SCIENCE_BASE_CLEAR_MIN_X - (pillarSep + 4.0) &&
+            archWx <= SCIENCE_BASE_CLEAR_MAX_X + (pillarSep + 4.0) &&
+            archWz >= SCIENCE_BASE_CLEAR_MIN_Z - (pillarSep + 4.0) &&
+            archWz <= SCIENCE_BASE_CLEAR_MAX_Z + (pillarSep + 4.0)) ||
+          isPointNearScienceJeepTrail(archWx, archWz, pillarSep + 3.0);
         if (!archInScienceBase && !isPointInWestRailClearance(archWx, archWz, pillarSep + 3.0)) {
           const bridgeGy = Math.max(
             sampleGroundY(...toBlockXZ(-pillarSep, 0)),
