@@ -178,6 +178,96 @@ export function createWestRailTrackGenerator(
   const signalAmberMat = ctx.regMat(new THREE.MeshBasicMaterial({ color: 0xffb84d }));
   const signalRedMat = ctx.regMat(new THREE.MeshBasicMaterial({ color: 0xff3b3b }));
 
+  const createNoSecretRadarSignMat = (): THREE.MeshStandardMaterial => {
+    const w = 1024;
+    const h = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const c = canvas.getContext('2d')!;
+
+    // Weathered cream enamel notice plate with bold hazard border stripes
+    c.fillStyle = '#e8e0ca';
+    c.fillRect(0, 0, w, h);
+
+    // Top & bottom crimson/charcoal border bands
+    c.fillStyle = '#9a2c22';
+    c.fillRect(0, 0, w, 20);
+    c.fillRect(0, h - 20, w, 20);
+    c.fillStyle = '#1f211e';
+    for (let x = -28; x < w + 28; x += 48) {
+      c.beginPath();
+      c.moveTo(x, 0);
+      c.lineTo(x + 20, 0);
+      c.lineTo(x + 6, 20);
+      c.lineTo(x - 14, 20);
+      c.closePath();
+      c.fill();
+
+      c.beginPath();
+      c.moveTo(x, h - 20);
+      c.lineTo(x + 20, h - 20);
+      c.lineTo(x + 6, h);
+      c.lineTo(x - 14, h);
+      c.closePath();
+      c.fill();
+    }
+
+    c.strokeStyle = '#252722';
+    c.lineWidth = 4;
+    c.strokeRect(16, 28, w - 32, h - 56);
+
+    const maxTextW = w - 84;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+
+    // Main deadpan notice headline (auto-fitted cleanly within frame)
+    const headline = 'NO SECRET RADAR BASE HERE';
+    let titleSize = 62;
+    c.font = `bold ${titleSize}px "Courier New", monospace`;
+    const measuredTitle = c.measureText(headline).width;
+    if (measuredTitle > maxTextW) {
+      titleSize = Math.max(28, Math.floor((titleSize * maxTextW) / measuredTitle));
+      c.font = `bold ${titleSize}px "Courier New", monospace`;
+    }
+    c.fillStyle = '#1b1c19';
+    c.fillText(headline, w * 0.5, 112, maxTextW);
+
+    const subtitle = 'OFFICIAL METROPOLIS TRANSIT NOTICE · SECTOR 60';
+    let subSize = 26;
+    c.font = `bold ${subSize}px "Courier New", monospace`;
+    const measuredSub = c.measureText(subtitle).width;
+    if (measuredSub > maxTextW) {
+      subSize = Math.max(16, Math.floor((subSize * maxTextW) / measuredSub));
+      c.font = `bold ${subSize}px "Courier New", monospace`;
+    }
+    c.fillStyle = '#7e241b';
+    c.fillText(subtitle, w * 0.5, 182, maxTextW);
+
+    // Subtle weathering patina flecks
+    for (let i = 0; i < 42; i++) {
+      const fx = ((i * 197 + 43) % (w - 40)) + 20;
+      const fy = ((i * 89 + 29) % (h - 56)) + 28;
+      c.fillStyle = i % 2 === 0 ? 'rgba(92, 64, 34, 0.14)' : 'rgba(28, 28, 24, 0.10)';
+      c.fillRect(fx, fy, 10 + (i % 18), 3 + (i % 7));
+    }
+
+    const tex = ctx.regTex(new THREE.CanvasTexture(canvas));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+
+    return ctx.regMat(
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.72,
+        metalness: 0.12,
+      })
+    );
+  };
+  let noSecretRadarSignMat: THREE.MeshStandardMaterial | null = null;
+
   function attachWestRailInfrastructure(rec: CityBlockRecord) {
     const { bx, bz } = rec;
     if (!isWestRailCorridorBlock(bx, bz)) return;
@@ -405,6 +495,50 @@ export function createWestRailTrackGenerator(
       );
       sigLamp.position.set(colX - cx, topY + 3.3, 25.5);
       bakeGroup.add(sigLamp);
+
+      // Sector 60 (Jeep stop): standing double-sided "NO SECRET RADAR BASE HERE" notice board on both platforms
+      if (sectorNum === 60) {
+        if (!noSecretRadarSignMat) noSecretRadarSignMat = createNoSecretRadarSignMat();
+        const noticeLz = 21.6;
+        const boardY = topY + 2.58;
+        // Twin dark steel support posts cleanly aligned on the outer column line (leaving inner walkway wide open)
+        for (const postOff of [-1.42, 1.42]) {
+          addWorldBox(0.12, 3.12, 0.12, colX, topY + 1.56, cz + noticeLz + postOff, parapetSteelMat, 4, true);
+          rec.colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, colX - cx, noticeLz + postOff, 0.14, 0.14, topY + 3.15, topY)
+          );
+        }
+        // Steel framed backing board (casts crisp shadow under moonlight)
+        addWorldBox(0.10, 1.04, 3.56, colX, boardY, cz + noticeLz, parapetSteelMat, 4, true);
+        // Double-sided high-contrast sign faces offset cleanly proud (+/- 0.06m) of the 0.10m frame
+        const noticeGeo = regTmp(new THREE.PlaneGeometry(3.42, 0.92));
+        const faceWest = new THREE.Mesh(noticeGeo, noSecretRadarSignMat);
+        faceWest.position.set(colX - cx - 0.06, boardY, noticeLz);
+        faceWest.rotation.y = -Math.PI * 0.5;
+        faceWest.receiveShadow = true;
+        bakeGroup.add(faceWest);
+        const faceEast = new THREE.Mesh(noticeGeo, noSecretRadarSignMat);
+        faceEast.position.set(colX - cx + 0.06, boardY, noticeLz);
+        faceEast.rotation.y = Math.PI * 0.5;
+        faceEast.receiveShadow = true;
+        bakeGroup.add(faceEast);
+        // Warm notice lamp anchor illuminating the sign clearly at night
+        pushLightAnchor(
+          anchors,
+          cx,
+          cz,
+          0,
+          colX - cx + (side === 'east' ? -0.45 : 0.45),
+          topY + 3.45,
+          noticeLz,
+          0xffdfa8,
+          10,
+          16,
+          0.9,
+          0,
+          false
+        );
+      }
     };
 
     // -------------------------------------------------------------------------

@@ -539,6 +539,7 @@ export class ExplorationEngine {
     lastYaw: number;
   } | null = null;
   private ridingJeep: {
+    jeepId: number;
     seatSide: -1 | 1;
     relLat: number;
     lastYaw: number;
@@ -1355,7 +1356,7 @@ export class ExplorationEngine {
     const radius = 0.55;
 
     if (this.ridingJeep) {
-      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch, this.ridingJeep.jeepId);
       const prefSide = this.ridingJeep.seatSide;
       this.ridingJeep = null;
       this.ridePrompt = null;
@@ -1530,7 +1531,7 @@ export class ExplorationEngine {
       this.playerPos.z,
       footY
     );
-    if (jeepCand && this.boardJeep(jeepCand.seatSide)) return true;
+    if (jeepCand && this.boardJeep(jeepCand.jeepId, jeepCand.seatSide)) return true;
 
     const carCand = this.drivingCars.findBoardableCarNear(
       this.playerPos.x,
@@ -1552,12 +1553,12 @@ export class ExplorationEngine {
     return false;
   }
 
-  private boardJeep(seatSide: -1 | 1): boolean {
-    const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+  private boardJeep(jeepId: number, seatSide: -1 | 1): boolean {
+    const st = this.scienceJeep.getRiderState(this.ridingJeepScratch, jeepId);
     const relLat = seatSide * JEEP_SEAT_MAX_LAT;
-    this.ridingJeep = { seatSide, relLat, lastYaw: st.yaw };
-    this.ridePrompt = 'Riding Sector IX Recon Jeep · Press E to Exit';
-    this.scienceJeep.computeRiderEyeWorld(relLat, this.playerPos);
+    this.ridingJeep = { jeepId, seatSide, relLat, lastYaw: st.yaw };
+    this.ridePrompt = `${st.statusLabel} · Press E to Exit`;
+    this.scienceJeep.computeRiderEyeWorld(relLat, this.playerPos, jeepId);
     this.yaw = st.yaw + Math.PI;
     this.targetYaw = this.yaw;
     this.pitch = -0.04;
@@ -1608,17 +1609,16 @@ export class ExplorationEngine {
       return false;
     }
     const maxDist = 400;
-    const jeepSt = this.scienceJeep.getRiderState(this.ridingJeepScratch);
-    const jeepDist = Math.hypot(jeepSt.x - this.playerPos.x, jeepSt.z - this.playerPos.z);
+    const jeep = this.scienceJeep.findNearestJeep(this.playerPos.x, this.playerPos.z, maxDist);
     const car = this.drivingCars.findNearestCar(this.playerPos.x, this.playerPos.z, maxDist);
     const truck = this.drivingTrucks.findNearestTruck(this.playerPos.x, this.playerPos.z, maxDist);
     let boarded = false;
     if (
-      jeepDist <= maxDist &&
-      (!car || jeepDist <= car.distance) &&
-      (!truck || jeepDist <= truck.distance)
+      jeep &&
+      (!car || jeep.distance <= car.distance) &&
+      (!truck || jeep.distance <= truck.distance)
     ) {
-      boarded = this.boardJeep(1);
+      boarded = this.boardJeep(jeep.jeepId, jeep.seatSide);
     }
     if (!boarded && car && (!truck || car.distance <= truck.distance)) {
       boarded = this.boardCar(car.carId, car.seatSide);
@@ -2774,7 +2774,7 @@ export class ExplorationEngine {
     }
 
     if (this.ridingJeep) {
-      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch, this.ridingJeep.jeepId);
       const sideX = -st.fwdZ;
       const sideZ = st.fwdX;
       const velLat = this.velocity.x * sideX + this.velocity.z * sideZ;
@@ -2784,7 +2784,11 @@ export class ExplorationEngine {
         JEEP_SEAT_MAX_LAT
       );
       this.ridingJeep.seatSide = this.ridingJeep.relLat >= 0 ? 1 : -1;
-      this.scienceJeep.computeRiderEyeWorld(this.ridingJeep.relLat, this.playerPos);
+      this.scienceJeep.computeRiderEyeWorld(
+        this.ridingJeep.relLat,
+        this.playerPos,
+        this.ridingJeep.jeepId
+      );
       this.ridePrompt = `${st.statusLabel} · Press E to Exit`;
       return 0;
     }
@@ -4960,12 +4964,12 @@ export class ExplorationEngine {
     this.rainVehicleHasSecondary = false;
 
     if (this.ridingJeep) {
-      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch, this.ridingJeep.jeepId);
       obb.center.set(st.x, st.y + 1.25, st.z);
       obb.forward.set(st.fwdX, 0, st.fwdZ).normalize();
       obb.right.set(-obb.forward.z, 0, obb.forward.x);
       obb.up.set(0, 1, 0);
-      if (this.scienceJeep.getBodyTiltQuaternion(_trainRollQuat)) {
+      if (this.scienceJeep.getBodyTiltQuaternion(_trainRollQuat, this.ridingJeep.jeepId)) {
         obb.forward.applyQuaternion(_trainRollQuat).normalize();
         obb.right.applyQuaternion(_trainRollQuat).normalize();
         obb.up.applyQuaternion(_trainRollQuat).normalize();
@@ -5152,7 +5156,7 @@ export class ExplorationEngine {
         .getCarRiderState(this.ridingCableCar.carIdx, this.ridingCableCarScratch);
       landmarkLabel = ok ? this.ridingCableCarScratch.phaseLabel : 'Alpine Cable Car';
     } else if (this.ridingJeep) {
-      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+      const st = this.scienceJeep.getRiderState(this.ridingJeepScratch, this.ridingJeep.jeepId);
       landmarkLabel = st.statusLabel;
     } else if (this.ridingCar) {
       const st = this.drivingCars.getCarRiderStateById(
@@ -6233,7 +6237,7 @@ export class ExplorationEngine {
       delta,
       elapsed,
       this.playerPos,
-      Boolean(this.ridingJeep),
+      this.ridingJeep ? this.ridingJeep.jeepId : null,
       insideHotel
     );
 
@@ -6244,7 +6248,7 @@ export class ExplorationEngine {
     ) {
       let lockedVehicle = false;
       if (this.ridingJeep) {
-        const st = this.scienceJeep.getRiderState(this.ridingJeepScratch);
+        const st = this.scienceJeep.getRiderState(this.ridingJeepScratch, this.ridingJeep.jeepId);
         const deltaYaw = Math.atan2(
           Math.sin(st.yaw - this.ridingJeep.lastYaw),
           Math.cos(st.yaw - this.ridingJeep.lastYaw)
@@ -6252,11 +6256,15 @@ export class ExplorationEngine {
         this.ridingJeep.lastYaw = st.yaw;
         this.yaw += deltaYaw;
         this.targetYaw += deltaYaw;
-        this.scienceJeep.computeRiderEyeWorld(this.ridingJeep.relLat, this.playerPos);
+        this.scienceJeep.computeRiderEyeWorld(
+          this.ridingJeep.relLat,
+          this.playerPos,
+          this.ridingJeep.jeepId
+        );
         this.camera.position.copy(this.playerPos);
         _euler.set(this.pitch, this.yaw, 0, 'YXZ');
         this.camera.quaternion.setFromEuler(_euler);
-        if (this.scienceJeep.getBodyTiltQuaternion(_trainRollQuat)) {
+        if (this.scienceJeep.getBodyTiltQuaternion(_trainRollQuat, this.ridingJeep.jeepId)) {
           this.camera.quaternion.premultiply(_trainRollQuat);
         }
         lockedVehicle = true;

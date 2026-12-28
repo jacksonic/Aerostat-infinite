@@ -62,6 +62,7 @@ export interface JeepRiderState {
 }
 
 export interface JeepBoardCandidate {
+  jeepId: number;
   distance: number;
   seatSide: -1 | 1;
   vehicleLabel: string;
@@ -73,18 +74,23 @@ export interface ScienceJeepSystem {
     delta: number,
     elapsed: number,
     playerPos: THREE.Vector3,
-    isRidden: boolean,
+    riddenJeepId: number | null,
     hideForHotel: boolean
   ) => void;
   isVisible: () => boolean;
-  getRiderState: (out: JeepRiderState) => JeepRiderState;
-  computeRiderEyeWorld: (relLat: number, out: THREE.Vector3) => THREE.Vector3;
-  getBodyTiltQuaternion: (out: THREE.Quaternion) => boolean;
+  getRiderState: (out: JeepRiderState, jeepId?: number) => JeepRiderState;
+  computeRiderEyeWorld: (relLat: number, out: THREE.Vector3, jeepId?: number) => THREE.Vector3;
+  getBodyTiltQuaternion: (out: THREE.Quaternion, jeepId?: number) => boolean;
   findBoardableJeepNear: (
     px: number,
     pz: number,
     footY: number,
     maxDist?: number
+  ) => JeepBoardCandidate | null;
+  findNearestJeep: (
+    px: number,
+    pz: number,
+    maxDist: number
   ) => JeepBoardCandidate | null;
   resolvePlayerCollision: (
     px: number,
@@ -271,8 +277,8 @@ function buildJeepOccluderTemplate(): OccluderTemplate {
   return buildOccluderTemplate(pos, idx);
 }
 
-/** Stenciled olive-drab military hood side plate ("SECTOR IX · 09"). */
-function createJeepStencilTexture(): THREE.CanvasTexture {
+/** Stenciled olive-drab military hood side plate ("SECTOR IX · 09" / "SECTOR IX · 10"). */
+function createJeepStencilTexture(unitCode: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 64;
@@ -283,7 +289,7 @@ function createJeepStencilTexture(): THREE.CanvasTexture {
   ctx.font = 'bold 26px "Courier New", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('SECTOR IX · 09', 128, 34);
+  ctx.fillText(`SECTOR IX · ${unitCode}`, 128, 34);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
@@ -415,14 +421,16 @@ export function createScienceJeepSystem(
       metalness: 0.2,
     })
   );
-  const stencilTex = regTex(createJeepStencilTexture());
-  const stencilMat = regMat(
-    new THREE.MeshStandardMaterial({
-      map: stencilTex,
-      roughness: 0.78,
-      metalness: 0.18,
-    })
-  );
+  const stencilMats = ['09', '10'].map((code) => {
+    const tex = regTex(createJeepStencilTexture(code));
+    return regMat(
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.78,
+        metalness: 0.18,
+      })
+    );
+  });
   const dashTex = regTex(createJeepDashTexture());
   const dashMat = regMat(
     new THREE.MeshStandardMaterial({
@@ -450,15 +458,10 @@ export function createScienceJeepSystem(
   );
 
   // =========================================================================
-  // 2. Build 1930s Military Recon Jeep Hierarchy
+  // 2. Build Shared 1930s Military Recon Jeep Geometries & 2 Staggered Units
   //    Local +Z = forward (hood/grille), +Y = up, +X = right (passenger side)
   // =========================================================================
-  const jeepRoot = new THREE.Group();
-  const bodyPivot = new THREE.Group();
-  jeepRoot.add(bodyPivot);
-  group.add(jeepRoot);
-
-  // Bake static body parts into minimal draw calls inside bodyPivot
+  // Bake static body parts once and share across both Jeeps!
   const bodyTmp = new THREE.Group();
   const tmpGeos: THREE.BufferGeometry[] = [];
   const addB = (
@@ -491,9 +494,6 @@ export function createScienceJeepSystem(
   // Flat-fender Willys-style hood & iconic vertical-slotted front military grille!
   addB(new THREE.BoxGeometry(1.26, 0.58, 1.38), oliveBodyMat, 0, 0.88, 1.05);
   addB(new THREE.BoxGeometry(1.30, 0.08, 1.40), oliveBodyMat, 0, 1.18, 1.04); // hood lid
-  // Stenciled "SECTOR IX · 09" plates on left & right hood flanks
-  addB(new THREE.BoxGeometry(0.02, 0.22, 0.92), stencilMat, 0.64, 1.02, 1.06);
-  addB(new THREE.BoxGeometry(0.02, 0.22, 0.92), stencilMat, -0.64, 1.02, 1.06);
   // Vertical slotted grille face at z = 1.75
   addB(new THREE.BoxGeometry(1.34, 0.58, 0.08), darkOliveMat, 0, 0.88, 1.74);
   for (let s = -3; s <= 3; s++) {
@@ -571,53 +571,18 @@ export function createScienceJeepSystem(
   }
 
   const bodyParts = bakeGroupToParts(bodyTmp, regGeo);
-  for (let i = 0; i < bodyParts.length; i++) {
-    const m = new THREE.Mesh(bodyParts[i].geo, bodyParts[i].mat);
-    m.receiveShadow = true;
-    bodyPivot.add(m);
-  }
   for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
 
-  // Animated Steering Wheel (turns visibly into every bend!)
-  const steeringPivot = new THREE.Group();
-  steeringPivot.position.set(-0.38, 1.12, 0.16);
-  steeringPivot.rotation.x = 0.62;
-  const colMesh = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.032, 0.036, 0.44, 8)), steelMat);
-  colMesh.rotation.x = Math.PI * 0.5;
-  colMesh.position.z = 0.22;
-  steeringPivot.add(colMesh);
-  const rimMesh = new THREE.Mesh(regGeo(new THREE.TorusGeometry(0.20, 0.022, 6, 16)), steelMat);
-  steeringPivot.add(rimMesh);
-  for (let sp = 0; sp < 3; sp++) {
-    const spoke = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.022, 0.38, 0.018)), brassMat);
-    spoke.rotation.z = (sp / 3) * Math.PI;
-    steeringPivot.add(spoke);
-  }
-  bodyPivot.add(steeringPivot);
-
-  // Flexible 2.5m Rear Whip Radio Antenna (sways gently with speed & bumps!)
-  const antennaPivot = new THREE.Group();
-  antennaPivot.position.set(-0.78, 1.18, -1.72);
-  const antRod = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.008, 0.022, 2.45, 6)), steelMat);
-  antRod.position.y = 1.225;
-  antennaPivot.add(antRod);
-  const antTip = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.045, 8, 6)), antennaTipMat);
-  antTip.position.y = 2.46;
-  antennaPivot.add(antTip);
-  bodyPivot.add(antennaPivot);
-
-  // Volumetric headlight glow cones attached to front lamps (identical to vintage cars!)
+  // Shared per-unit animated sub-part geometries
+  const stencilPlateGeo = regGeo(new THREE.BoxGeometry(0.02, 0.22, 0.92));
+  const steerColGeo = regGeo(new THREE.CylinderGeometry(0.032, 0.036, 0.44, 8));
+  const steerRimGeo = regGeo(new THREE.TorusGeometry(0.20, 0.022, 6, 16));
+  const steerSpokeGeo = regGeo(new THREE.BoxGeometry(0.022, 0.38, 0.018));
+  const antRodGeo = regGeo(new THREE.CylinderGeometry(0.008, 0.022, 2.45, 6));
+  const antTipGeo = regGeo(new THREE.SphereGeometry(0.045, 8, 6));
   const beamGeo = regGeo(new THREE.ConeGeometry(2.6, 15.0, 12, 1, true));
   beamGeo.translate(0, -7.5, 0);
   beamGeo.rotateX(-Math.PI * 0.5);
-  for (const sx of [-0.54, 0.54]) {
-    const beam = new THREE.Mesh(beamGeo, mats.carHeadlightBeam);
-    beam.position.set(sx, 0.95, 1.88);
-    beam.renderOrder = 3;
-    bodyPivot.add(beam);
-  }
-
-  // 4 Rugged Knobby Off-Road Wheels (front pair steer, all 4 spin cleanly!)
   const wheelGeo = regGeo(new THREE.CylinderGeometry(JEEP_WHEEL_RADIUS, JEEP_WHEEL_RADIUS, 0.28, 16));
   wheelGeo.rotateZ(Math.PI * 0.5);
   const rimGeo = regGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.295, 10));
@@ -625,55 +590,52 @@ export function createScienceJeepSystem(
   const hubGeo = regGeo(new THREE.CylinderGeometry(0.08, 0.08, 0.32, 8));
   hubGeo.rotateZ(Math.PI * 0.5);
 
-  const wheelSteerPivots: THREE.Group[] = [];
-  const wheelSpinMeshes: THREE.Group[] = [];
   const wheelOffsets: Array<[number, number, boolean]> = [
-    [-0.84, 1.24, true],  // FL
-    [0.84, 1.24, true],   // FR
+    [-0.84, 1.24, true],   // FL
+    [0.84, 1.24, true],    // FR
     [-0.84, -1.18, false], // RL
     [0.84, -1.18, false],  // RR
   ];
-  for (const [wx, wz, isFront] of wheelOffsets) {
-    const steerGrp = new THREE.Group();
-    steerGrp.position.set(wx, JEEP_WHEEL_RADIUS, wz);
-    const spinGrp = new THREE.Group();
-    spinGrp.add(new THREE.Mesh(wheelGeo, tireMat));
-    spinGrp.add(new THREE.Mesh(rimGeo, oliveBodyMat));
-    spinGrp.add(new THREE.Mesh(hubGeo, brassMat));
-    steerGrp.add(spinGrp);
-    jeepRoot.add(steerGrp);
-    if (isFront) wheelSteerPivots.push(steerGrp);
-    wheelSpinMeshes.push(spinGrp);
-  }
 
   // =========================================================================
-  // 3. Circuit Simulation State
+  // 3. Circuit Simulation State (2 Staggered Recon Jeeps: Unit 09 & Unit 10)
   // =========================================================================
   const circuit = buildJeepCircuit();
   const { samples, totalLen, stationStopS, baseStopS } = circuit;
   const jeepOccluderTemplate = buildJeepOccluderTemplate();
 
-  // Start right at Sector IX Courtyard Stop dwelling for 14s so visitors at the base can board immediately!
-  let curS = baseStopS;
-  let dwellRemaining = 14.0;
-  let currentStop: 'station' | 'installation' | null = 'installation';
-  let lastStopVisited: 'station' | 'installation' = 'installation';
-  let curSpeed = 0;
-  let wheelSpinRad = 0;
-  let steerAngle = 0;
-  let curX = SCIENCE_BASE_CENTER_X + 2.5;
-  let curY = getCountryTerrainHeightAt(seed, curX, SCIENCE_BASE_CENTER_Z + 10.0);
-  let curZ = SCIENCE_BASE_CENTER_Z + 10.0;
-  let curYaw = Math.PI;
-  let curFwdX = 0;
-  let curFwdZ = -1;
-  let smoothPitch = 0;
-  let smoothRoll = 0;
-  let visibleCached = false;
+  interface JeepUnit {
+    id: number;
+    unitCode: string;
+    vehicleLabel: string;
+    jeepRoot: THREE.Group;
+    bodyPivot: THREE.Group;
+    steeringPivot: THREE.Group;
+    antennaPivot: THREE.Group;
+    wheelSteerPivots: THREE.Group[];
+    wheelSpinMeshes: THREE.Group[];
+    curS: number;
+    dwellRemaining: number;
+    currentStop: 'station' | 'installation' | null;
+    lastStopVisited: 'station' | 'installation';
+    curSpeed: number;
+    wheelSpinRad: number;
+    steerAngle: number;
+    curX: number;
+    curY: number;
+    curZ: number;
+    curYaw: number;
+    curFwdX: number;
+    curFwdZ: number;
+    smoothPitch: number;
+    smoothRoll: number;
+    visibleCached: boolean;
+    headlightL: ConeLightData;
+    headlightR: ConeLightData;
+  }
 
   const sampleAtS = (sRaw: number, out: { x: number; z: number; tx: number; tz: number; speedCap: number }) => {
     const s = ((sRaw % totalLen) + totalLen) % totalLen;
-    // Binary search samples by s
     let lo = 0;
     let hi = samples.length - 1;
     while (lo < hi) {
@@ -703,32 +665,144 @@ export function createScienceJeepSystem(
     return d < 0 ? d + totalLen : d;
   };
 
+  const _initSample = { x: 0, z: 0, tx: 0, tz: -1, speedCap: 10 };
+
+  const spawnJeepUnit = (
+    id: number,
+    unitCode: string,
+    startStop: 'station' | 'installation',
+    startDwellS: number
+  ): JeepUnit => {
+    const jeepRoot = new THREE.Group();
+    const bodyPivot = new THREE.Group();
+    jeepRoot.add(bodyPivot);
+    group.add(jeepRoot);
+
+    for (let i = 0; i < bodyParts.length; i++) {
+      const m = new THREE.Mesh(bodyParts[i].geo, bodyParts[i].mat);
+      m.receiveShadow = true;
+      bodyPivot.add(m);
+    }
+
+    // Per-unit stenciled hood side plates ("SECTOR IX · 09" / "SECTOR IX · 10")
+    const sMat = stencilMats[id % stencilMats.length];
+    for (const sx of [0.64, -0.64]) {
+      const plate = new THREE.Mesh(stencilPlateGeo, sMat);
+      plate.position.set(sx, 1.02, 1.06);
+      plate.receiveShadow = true;
+      bodyPivot.add(plate);
+    }
+
+    // Animated Steering Wheel
+    const steeringPivot = new THREE.Group();
+    steeringPivot.position.set(-0.38, 1.12, 0.16);
+    steeringPivot.rotation.x = 0.62;
+    const colMesh = new THREE.Mesh(steerColGeo, steelMat);
+    colMesh.rotation.x = Math.PI * 0.5;
+    colMesh.position.z = 0.22;
+    steeringPivot.add(colMesh);
+    steeringPivot.add(new THREE.Mesh(steerRimGeo, steelMat));
+    for (let sp = 0; sp < 3; sp++) {
+      const spoke = new THREE.Mesh(steerSpokeGeo, brassMat);
+      spoke.rotation.z = (sp / 3) * Math.PI;
+      steeringPivot.add(spoke);
+    }
+    bodyPivot.add(steeringPivot);
+
+    // Flexible 2.5m Rear Whip Radio Antenna
+    const antennaPivot = new THREE.Group();
+    antennaPivot.position.set(-0.78, 1.18, -1.72);
+    const antRod = new THREE.Mesh(antRodGeo, steelMat);
+    antRod.position.y = 1.225;
+    antennaPivot.add(antRod);
+    const antTip = new THREE.Mesh(antTipGeo, antennaTipMat);
+    antTip.position.y = 2.46;
+    antennaPivot.add(antTip);
+    bodyPivot.add(antennaPivot);
+
+    // Volumetric headlight glow cones attached to front lamps
+    for (const sx of [-0.54, 0.54]) {
+      const beam = new THREE.Mesh(beamGeo, mats.carHeadlightBeam);
+      beam.position.set(sx, 0.95, 1.88);
+      beam.renderOrder = 3;
+      bodyPivot.add(beam);
+    }
+
+    // 4 Rugged Knobby Off-Road Wheels
+    const wheelSteerPivots: THREE.Group[] = [];
+    const wheelSpinMeshes: THREE.Group[] = [];
+    for (const [wx, wz, isFront] of wheelOffsets) {
+      const steerGrp = new THREE.Group();
+      steerGrp.position.set(wx, JEEP_WHEEL_RADIUS, wz);
+      const spinGrp = new THREE.Group();
+      spinGrp.add(new THREE.Mesh(wheelGeo, tireMat));
+      spinGrp.add(new THREE.Mesh(rimGeo, oliveBodyMat));
+      spinGrp.add(new THREE.Mesh(hubGeo, brassMat));
+      steerGrp.add(spinGrp);
+      jeepRoot.add(steerGrp);
+      if (isFront) wheelSteerPivots.push(steerGrp);
+      wheelSpinMeshes.push(spinGrp);
+    }
+
+    const startS = startStop === 'installation' ? baseStopS : stationStopS;
+    sampleAtS(startS, _initSample);
+    const startY = getCountryTerrainHeightAt(seed, _initSample.x, _initSample.z);
+
+    const makeHeadlight = (lampIdx: number): ConeLightData => ({
+      id: `science_jeep_${id}_hl_${lampIdx}`,
+      origin: new THREE.Vector3(),
+      direction: new THREE.Vector3(0, -0.1, 1),
+      cosInner: Math.cos(0.32),
+      cosOuter: Math.cos(0.58),
+      sinOuter: Math.sin(0.58),
+      range: 46.0,
+      color: 0xffebb8,
+      intensity: 1.65,
+      isUnderground: false,
+    });
+
+    return {
+      id,
+      unitCode,
+      vehicleLabel: `Sector IX Recon Jeep · ${unitCode}`,
+      jeepRoot,
+      bodyPivot,
+      steeringPivot,
+      antennaPivot,
+      wheelSteerPivots,
+      wheelSpinMeshes,
+      curS: startS,
+      dwellRemaining: startDwellS,
+      currentStop: startStop,
+      lastStopVisited: startStop,
+      curSpeed: 0,
+      wheelSpinRad: 0,
+      steerAngle: 0,
+      curX: _initSample.x,
+      curY: startY,
+      curZ: _initSample.z,
+      curYaw: Math.atan2(_initSample.tx, _initSample.tz),
+      curFwdX: _initSample.tx,
+      curFwdZ: _initSample.tz,
+      smoothPitch: 0,
+      smoothRoll: 0,
+      visibleCached: false,
+      headlightL: makeHeadlight(0),
+      headlightR: makeHeadlight(1),
+    };
+  };
+
+  // Start Unit 09 at Sector IX Courtyard and Unit 10 at Sector 60 Silver Line Station (180° apart!)
+  // so boarding is immediately available at both termini and service frequency is doubled!
+  const units: JeepUnit[] = [
+    spawnJeepUnit(0, '09', 'installation', 14.0),
+    spawnJeepUnit(1, '10', 'station', 14.0),
+  ];
+
+  let anyVisibleCached = false;
+
   const _sCur = { x: 0, z: 0, tx: 0, tz: -1, speedCap: 10 };
   const _sAhead = { x: 0, z: 0, tx: 0, tz: -1, speedCap: 10 };
-  const _headlightL: ConeLightData = {
-    id: 'science_jeep_hl_0',
-    origin: new THREE.Vector3(),
-    direction: new THREE.Vector3(0, -0.1, 1),
-    cosInner: Math.cos(0.32),
-    cosOuter: Math.cos(0.58),
-    sinOuter: Math.sin(0.58),
-    range: 46.0,
-    color: 0xffebb8,
-    intensity: 1.65,
-    isUnderground: false,
-  };
-  const _headlightR: ConeLightData = {
-    id: 'science_jeep_hl_1',
-    origin: new THREE.Vector3(),
-    direction: new THREE.Vector3(0, -0.1, 1),
-    cosInner: Math.cos(0.32),
-    cosOuter: Math.cos(0.58),
-    sinOuter: Math.sin(0.58),
-    range: 46.0,
-    color: 0xffebb8,
-    intensity: 1.65,
-    isUnderground: false,
-  };
   const _hlLocal = new THREE.Vector3();
   const _hlDirLocal = new THREE.Vector3(0, -0.12, 1).normalize();
   const _hlRotMat = new THREE.Matrix3();
@@ -736,171 +810,188 @@ export function createScienceJeepSystem(
   const _bodyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const _yAxis = new THREE.Vector3(0, 1, 0);
 
+  const getUnit = (jeepId = 0): JeepUnit => units[jeepId] ?? units[0];
+
   const update = (
     delta: number,
     elapsed: number,
     playerPos: THREE.Vector3,
-    isRidden: boolean,
+    riddenJeepId: number | null,
     hideForHotel: boolean
   ) => {
     const dt = Math.min(delta, 0.1);
+    let anyVis = false;
 
-    // 1. Advance along the closed circuit with smooth stops at Sector 60 Station & Sector IX Courtyard
-    if (dwellRemaining > 0) {
-      dwellRemaining = Math.max(0, dwellRemaining - dt);
-      curSpeed = 0;
-      if (dwellRemaining <= 0) {
-        currentStop = null;
-      }
-    } else {
-      sampleAtS(curS, _sCur);
-      const nextStopS = lastStopVisited === 'installation' ? stationStopS : baseStopS;
-      const distToStop = forwardDist(curS, nextStopS);
-      const distFromPrev = forwardDist(
-        lastStopVisited === 'installation' ? baseStopS : stationStopS,
-        curS
-      );
-
-      // Smooth accel leaving stop & smooth braking approaching next stop
-      const accelFactor = THREE.MathUtils.clamp(Math.sqrt((distFromPrev + 2.0) / JEEP_ACCEL_DIST), 0.18, 1.0);
-      const brakeFactor = THREE.MathUtils.clamp(Math.sqrt(distToStop / JEEP_ACCEL_DIST), 0.12, 1.0);
-      const targetSpeed = _sCur.speedCap * Math.min(accelFactor, brakeFactor);
-      const maxAccel = targetSpeed > curSpeed ? 9.5 : 14.0;
-      curSpeed += THREE.MathUtils.clamp(targetSpeed - curSpeed, -maxAccel * dt, maxAccel * dt);
-      const step = Math.max(0, curSpeed * dt);
-
-      if (step >= distToStop - 0.15 && distToStop < 18.0) {
-        curS = nextStopS;
-        curSpeed = 0;
-        dwellRemaining = JEEP_STOP_DWELL_S;
-        currentStop = lastStopVisited === 'installation' ? 'station' : 'installation';
-        lastStopVisited = currentStop;
-      } else {
-        curS = (curS + step) % totalLen;
-      }
-    }
-
-    // 2. Sample exact position, heading, curvature & 4-wheel terrain heights
-    sampleAtS(curS, _sCur);
-    sampleAtS(curS + 4.5, _sAhead);
-    curX = _sCur.x;
-    curZ = _sCur.z;
-    curFwdX = _sCur.tx;
-    curFwdZ = _sCur.tz;
-    curYaw = Math.atan2(curFwdX, curFwdZ);
-
-    const sideX = -curFwdZ;
-    const sideZ = curFwdX;
-
-    // Sample terrain height under all 4 wheel contact patches for authentic terrain-following suspension!
-    const hFL = getCountryTerrainHeightAt(seed, curX + curFwdX * 1.24 - sideX * 0.84, curZ + curFwdZ * 1.24 - sideZ * 0.84);
-    const hFR = getCountryTerrainHeightAt(seed, curX + curFwdX * 1.24 + sideX * 0.84, curZ + curFwdZ * 1.24 + sideZ * 0.84);
-    const hRL = getCountryTerrainHeightAt(seed, curX - curFwdX * 1.18 - sideX * 0.84, curZ - curFwdZ * 1.18 - sideZ * 0.84);
-    const hRR = getCountryTerrainHeightAt(seed, curX - curFwdX * 1.18 + sideX * 0.84, curZ - curFwdZ * 1.18 + sideZ * 0.84);
-    curY = 0.25 * (hFL + hFR + hRL + hRR) + 0.025;
-
-    const frontY = 0.5 * (hFL + hFR);
-    const rearY = 0.5 * (hRL + hRR);
-    const leftY = 0.5 * (hFL + hRL);
-    const rightY = 0.5 * (hFR + hRR);
-    const targetPitch = -Math.atan2(frontY - rearY, 2.42);
-    const targetRoll = Math.atan2(rightY - leftY, 1.68);
-
-    // Steering curvature from lookahead tangent
-    const yawAhead = Math.atan2(_sAhead.tx, _sAhead.tz);
-    const dYaw = Math.atan2(Math.sin(yawAhead - curYaw), Math.cos(yawAhead - curYaw));
-    const targetSteer = THREE.MathUtils.clamp(dYaw * 2.2, -0.52, 0.52);
-    steerAngle = THREE.MathUtils.lerp(steerAngle, targetSteer, Math.min(1, dt * 8.0));
-
-    // Gentle off-road suspension bounce & engine idle vibration
-    const speedNorm = THREE.MathUtils.clamp(curSpeed / JEEP_OPEN_CRUISE_SPEED, 0, 1);
-    const bumpRoll =
-      speedNorm * (0.014 * Math.sin(elapsed * 9.2) + 0.009 * Math.cos(elapsed * 15.6)) -
-      steerAngle * speedNorm * 0.06;
-    const bumpPitch = speedNorm * 0.011 * Math.sin(elapsed * 11.4);
-    const idleHeave =
-      0.005 * Math.sin(elapsed * 26.0) + speedNorm * 0.024 * Math.sin(elapsed * 13.2);
-
-    smoothPitch = THREE.MathUtils.lerp(smoothPitch, targetPitch + bumpPitch, Math.min(1, dt * 10.0));
-    smoothRoll = THREE.MathUtils.lerp(smoothRoll, targetRoll + bumpRoll, Math.min(1, dt * 10.0));
-
-    // 3. Visibility & transform updates
-    const distSq = (curX - playerPos.x) ** 2 + (curZ - playerPos.z) ** 2;
-    const vis = !hideForHotel && (isRidden || distSq <= JEEP_MAX_VISIBLE_DIST * JEEP_MAX_VISIBLE_DIST);
-    visibleCached = vis;
-    group.visible = vis;
-    if (!vis) return;
-
-    jeepRoot.position.set(curX, curY, curZ);
-    jeepRoot.rotation.set(0, curYaw, 0);
-    bodyPivot.position.set(0, idleHeave, 0);
-    bodyPivot.rotation.set(smoothPitch, 0, smoothRoll, 'YXZ');
-
-    // Spin wheels & steer front wheels + steering wheel + whip antenna sway
-    wheelSpinRad += (curSpeed * dt) / JEEP_WHEEL_RADIUS;
-    for (let i = 0; i < wheelSpinMeshes.length; i++) {
-      wheelSpinMeshes[i].rotation.x = wheelSpinRad;
-    }
-    for (let i = 0; i < wheelSteerPivots.length; i++) {
-      wheelSteerPivots[i].rotation.y = steerAngle;
-    }
-    steeringPivot.rotation.z = -steerAngle * 2.4;
-    antennaPivot.rotation.x = -speedNorm * 0.32 + Math.sin(elapsed * 7.5) * (0.04 + speedNorm * 0.09);
-    antennaPivot.rotation.z = Math.cos(elapsed * 5.8) * (0.03 + speedNorm * 0.06) + steerAngle * 0.25;
-
-    // Pulse tiny amber/red whip antenna beacon
+    // Pulse tiny amber/red whip antenna beacon shared across fleet
     const tipPulse = 0.55 + 0.45 * Math.sin(elapsed * 3.8);
     antennaTipMat.color.setRGB(1.0 * tipPulse, 0.48 * tipPulse, 0.14 * tipPulse);
 
-    jeepRoot.updateMatrixWorld(true);
+    for (let uIdx = 0; uIdx < units.length; uIdx++) {
+      const u = units[uIdx];
+      const isRidden = riddenJeepId === u.id;
 
-    // 4. Update world-space headlight cones from bodyPivot.matrixWorld
-    _hlRotMat.setFromMatrix4(bodyPivot.matrixWorld);
-    const updateHl = (hl: ConeLightData, sx: number) => {
-      _hlLocal.set(sx, 0.96, 1.92).applyMatrix4(bodyPivot.matrixWorld);
-      hl.origin.copy(_hlLocal);
-      hl.direction.copy(_hlDirLocal).applyMatrix3(_hlRotMat).normalize();
-    };
-    updateHl(_headlightL, -0.54);
-    updateHl(_headlightR, 0.54);
+      // 1. Advance along the closed circuit with smooth stops at Sector 60 Station & Sector IX Courtyard
+      if (u.dwellRemaining > 0) {
+        u.dwellRemaining = Math.max(0, u.dwellRemaining - dt);
+        u.curSpeed = 0;
+        if (u.dwellRemaining <= 0) {
+          u.currentStop = null;
+        }
+      } else {
+        sampleAtS(u.curS, _sCur);
+        const nextStopS = u.lastStopVisited === 'installation' ? stationStopS : baseStopS;
+        const distToStop = forwardDist(u.curS, nextStopS);
+        const distFromPrev = forwardDist(
+          u.lastStopVisited === 'installation' ? baseStopS : stationStopS,
+          u.curS
+        );
+
+        const accelFactor = THREE.MathUtils.clamp(Math.sqrt((distFromPrev + 2.0) / JEEP_ACCEL_DIST), 0.18, 1.0);
+        const brakeFactor = THREE.MathUtils.clamp(Math.sqrt(distToStop / JEEP_ACCEL_DIST), 0.12, 1.0);
+        const targetSpeed = _sCur.speedCap * Math.min(accelFactor, brakeFactor);
+        const maxAccel = targetSpeed > u.curSpeed ? 9.5 : 14.0;
+        u.curSpeed += THREE.MathUtils.clamp(targetSpeed - u.curSpeed, -maxAccel * dt, maxAccel * dt);
+        const step = Math.max(0, u.curSpeed * dt);
+
+        if (step >= distToStop - 0.15 && distToStop < 18.0) {
+          u.curS = nextStopS;
+          u.curSpeed = 0;
+          u.dwellRemaining = JEEP_STOP_DWELL_S;
+          u.currentStop = u.lastStopVisited === 'installation' ? 'station' : 'installation';
+          u.lastStopVisited = u.currentStop;
+        } else {
+          u.curS = (u.curS + step) % totalLen;
+        }
+      }
+
+      // 2. Sample exact position, heading, curvature & 4-wheel terrain heights
+      sampleAtS(u.curS, _sCur);
+      sampleAtS(u.curS + 4.5, _sAhead);
+      u.curX = _sCur.x;
+      u.curZ = _sCur.z;
+      u.curFwdX = _sCur.tx;
+      u.curFwdZ = _sCur.tz;
+      u.curYaw = Math.atan2(u.curFwdX, u.curFwdZ);
+
+      const sideX = -u.curFwdZ;
+      const sideZ = u.curFwdX;
+
+      const hFL = getCountryTerrainHeightAt(seed, u.curX + u.curFwdX * 1.24 - sideX * 0.84, u.curZ + u.curFwdZ * 1.24 - sideZ * 0.84);
+      const hFR = getCountryTerrainHeightAt(seed, u.curX + u.curFwdX * 1.24 + sideX * 0.84, u.curZ + u.curFwdZ * 1.24 + sideZ * 0.84);
+      const hRL = getCountryTerrainHeightAt(seed, u.curX - u.curFwdX * 1.18 - sideX * 0.84, u.curZ - u.curFwdZ * 1.18 - sideZ * 0.84);
+      const hRR = getCountryTerrainHeightAt(seed, u.curX - u.curFwdX * 1.18 + sideX * 0.84, u.curZ - u.curFwdZ * 1.18 + sideZ * 0.84);
+      u.curY = 0.25 * (hFL + hFR + hRL + hRR) + 0.025;
+
+      const frontY = 0.5 * (hFL + hFR);
+      const rearY = 0.5 * (hRL + hRR);
+      const leftY = 0.5 * (hFL + hRL);
+      const rightY = 0.5 * (hFR + hRR);
+      const targetPitch = -Math.atan2(frontY - rearY, 2.42);
+      const targetRoll = Math.atan2(rightY - leftY, 1.68);
+
+      const yawAhead = Math.atan2(_sAhead.tx, _sAhead.tz);
+      const dYaw = Math.atan2(Math.sin(yawAhead - u.curYaw), Math.cos(yawAhead - u.curYaw));
+      const targetSteer = THREE.MathUtils.clamp(dYaw * 2.2, -0.52, 0.52);
+      u.steerAngle = THREE.MathUtils.lerp(u.steerAngle, targetSteer, Math.min(1, dt * 8.0));
+
+      const speedNorm = THREE.MathUtils.clamp(u.curSpeed / JEEP_OPEN_CRUISE_SPEED, 0, 1);
+      const phase = u.id * 1.7;
+      const bumpRoll =
+        speedNorm * (0.014 * Math.sin(elapsed * 9.2 + phase) + 0.009 * Math.cos(elapsed * 15.6 + phase)) -
+        u.steerAngle * speedNorm * 0.06;
+      const bumpPitch = speedNorm * 0.011 * Math.sin(elapsed * 11.4 + phase);
+      const idleHeave =
+        0.005 * Math.sin(elapsed * 26.0 + phase) + speedNorm * 0.024 * Math.sin(elapsed * 13.2 + phase);
+
+      u.smoothPitch = THREE.MathUtils.lerp(u.smoothPitch, targetPitch + bumpPitch, Math.min(1, dt * 10.0));
+      u.smoothRoll = THREE.MathUtils.lerp(u.smoothRoll, targetRoll + bumpRoll, Math.min(1, dt * 10.0));
+
+      // 3. Visibility & transform updates
+      const distSq = (u.curX - playerPos.x) ** 2 + (u.curZ - playerPos.z) ** 2;
+      const vis = !hideForHotel && (isRidden || distSq <= JEEP_MAX_VISIBLE_DIST * JEEP_MAX_VISIBLE_DIST);
+      u.visibleCached = vis;
+      u.jeepRoot.visible = vis;
+      if (!vis) continue;
+      anyVis = true;
+
+      u.jeepRoot.position.set(u.curX, u.curY, u.curZ);
+      u.jeepRoot.rotation.set(0, u.curYaw, 0);
+      u.bodyPivot.position.set(0, idleHeave, 0);
+      u.bodyPivot.rotation.set(u.smoothPitch, 0, u.smoothRoll, 'YXZ');
+
+      // Spin wheels & steer front wheels + steering wheel + whip antenna sway
+      u.wheelSpinRad += (u.curSpeed * dt) / JEEP_WHEEL_RADIUS;
+      for (let i = 0; i < u.wheelSpinMeshes.length; i++) {
+        u.wheelSpinMeshes[i].rotation.x = u.wheelSpinRad;
+      }
+      for (let i = 0; i < u.wheelSteerPivots.length; i++) {
+        u.wheelSteerPivots[i].rotation.y = u.steerAngle;
+      }
+      u.steeringPivot.rotation.z = -u.steerAngle * 2.4;
+      u.antennaPivot.rotation.x = -speedNorm * 0.32 + Math.sin(elapsed * 7.5 + phase) * (0.04 + speedNorm * 0.09);
+      u.antennaPivot.rotation.z = Math.cos(elapsed * 5.8 + phase) * (0.03 + speedNorm * 0.06) + u.steerAngle * 0.25;
+
+      u.jeepRoot.updateMatrixWorld(true);
+
+      // 4. Update world-space headlight cones from bodyPivot.matrixWorld
+      _hlRotMat.setFromMatrix4(u.bodyPivot.matrixWorld);
+      const updateHl = (hl: ConeLightData, sx: number) => {
+        _hlLocal.set(sx, 0.96, 1.92).applyMatrix4(u.bodyPivot.matrixWorld);
+        hl.origin.copy(_hlLocal);
+        hl.direction.copy(_hlDirLocal).applyMatrix3(_hlRotMat).normalize();
+      };
+      updateHl(u.headlightL, -0.54);
+      updateHl(u.headlightR, 0.54);
+    }
+
+    anyVisibleCached = anyVis;
+    group.visible = anyVis;
   };
 
-  const getStatusLabel = (): string => {
-    if (currentStop === 'station') {
-      return 'Sector IX Recon Jeep · At Sector 60 Silver Line Station';
+  const getStatusLabel = (u: JeepUnit): string => {
+    if (u.currentStop === 'station') {
+      return `${u.vehicleLabel} · At Sector 60 Silver Line Station`;
     }
-    if (currentStop === 'installation') {
-      return 'Sector IX Recon Jeep · At Sector IX Installation';
+    if (u.currentStop === 'installation') {
+      return `${u.vehicleLabel} · At Sector IX Installation`;
     }
-    return lastStopVisited === 'installation'
-      ? 'Sector IX Recon Jeep · Bound for Sector 60 Silver Line'
-      : 'Sector IX Recon Jeep · Bound for Sector IX Installation';
+    return u.lastStopVisited === 'installation'
+      ? `${u.vehicleLabel} · Bound for Sector 60 Silver Line`
+      : `${u.vehicleLabel} · Bound for Sector IX Installation`;
   };
 
-  const getRiderState = (out: JeepRiderState): JeepRiderState => {
-    out.x = curX;
-    out.y = curY;
-    out.z = curZ;
-    out.yaw = curYaw;
-    out.fwdX = curFwdX;
-    out.fwdZ = curFwdZ;
-    out.speed = curSpeed;
-    out.atStop = currentStop;
-    out.statusLabel = getStatusLabel();
+  const getRiderState = (out: JeepRiderState, jeepId = 0): JeepRiderState => {
+    const u = getUnit(jeepId);
+    out.x = u.curX;
+    out.y = u.curY;
+    out.z = u.curZ;
+    out.yaw = u.curYaw;
+    out.fwdX = u.curFwdX;
+    out.fwdZ = u.curFwdZ;
+    out.speed = u.curSpeed;
+    out.atStop = u.currentStop;
+    out.statusLabel = getStatusLabel(u);
     return out;
   };
 
-  const computeRiderEyeWorld = (relLat: number, out: THREE.Vector3): THREE.Vector3 => {
-    // Open passenger bench eye height cleanly above the hood & framed by the split windshield!
+  const computeRiderEyeWorld = (relLat: number, out: THREE.Vector3, jeepId = 0): THREE.Vector3 => {
+    const u = getUnit(jeepId);
+    if (!u.visibleCached) {
+      u.jeepRoot.position.set(u.curX, u.curY, u.curZ);
+      u.jeepRoot.rotation.set(0, u.curYaw, 0);
+      u.bodyPivot.position.set(0, 0, 0);
+      u.bodyPivot.rotation.set(u.smoothPitch, 0, u.smoothRoll, 'YXZ');
+      u.jeepRoot.updateMatrixWorld(true);
+    }
     out.set(THREE.MathUtils.clamp(relLat, -JEEP_SEAT_MAX_LAT, JEEP_SEAT_MAX_LAT), 1.56, -0.22);
-    out.applyMatrix4(bodyPivot.matrixWorld);
+    out.applyMatrix4(u.bodyPivot.matrixWorld);
     return out;
   };
 
-  const getBodyTiltQuaternion = (out: THREE.Quaternion): boolean => {
-    // Local chassis pitch & roll around the vehicle's current heading
-    _bodyEuler.set(smoothPitch * 0.72, 0, smoothRoll * 0.72, 'YXZ');
-    _bodyWorldQuat.setFromAxisAngle(_yAxis, curYaw);
+  const getBodyTiltQuaternion = (out: THREE.Quaternion, jeepId = 0): boolean => {
+    const u = getUnit(jeepId);
+    _bodyEuler.set(u.smoothPitch * 0.72, 0, u.smoothRoll * 0.72, 'YXZ');
+    _bodyWorldQuat.setFromAxisAngle(_yAxis, u.curYaw);
     out.setFromEuler(_bodyEuler);
     out.premultiply(_bodyWorldQuat);
     _bodyWorldQuat.invert();
@@ -914,20 +1005,55 @@ export function createScienceJeepSystem(
     footY: number,
     maxDist = 4.6
   ): JeepBoardCandidate | null => {
-    if (!visibleCached) return null;
-    if (Math.abs(footY - curY) > 2.4) return null;
-    const dx = px - curX;
-    const dz = pz - curZ;
-    const dist = Math.hypot(dx, dz);
-    if (dist > maxDist) return null;
-    const sideX = -curFwdZ;
-    const sideZ = curFwdX;
-    const lat = dx * sideX + dz * sideZ;
-    return {
-      distance: dist,
-      seatSide: lat >= 0 ? 1 : -1,
-      vehicleLabel: 'Sector IX Recon Jeep',
-    };
+    let best: JeepBoardCandidate | null = null;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.visibleCached) continue;
+      if (Math.abs(footY - u.curY) > 2.4) continue;
+      const dx = px - u.curX;
+      const dz = pz - u.curZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > maxDist) continue;
+      if (!best || dist < best.distance) {
+        const sideX = -u.curFwdZ;
+        const sideZ = u.curFwdX;
+        const lat = dx * sideX + dz * sideZ;
+        best = {
+          jeepId: u.id,
+          distance: dist,
+          seatSide: lat >= 0 ? 1 : -1,
+          vehicleLabel: u.vehicleLabel,
+        };
+      }
+    }
+    return best;
+  };
+
+  const findNearestJeep = (
+    px: number,
+    pz: number,
+    maxDist: number
+  ): JeepBoardCandidate | null => {
+    let best: JeepBoardCandidate | null = null;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      const dx = px - u.curX;
+      const dz = pz - u.curZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > maxDist) continue;
+      if (!best || dist < best.distance) {
+        const sideX = -u.curFwdZ;
+        const sideZ = u.curFwdX;
+        const lat = dx * sideX + dz * sideZ;
+        best = {
+          jeepId: u.id,
+          distance: dist,
+          seatSide: lat >= 0 ? 1 : -1,
+          vehicleLabel: u.vehicleLabel,
+        };
+      }
+    }
+    return best;
   };
 
   const resolvePlayerCollision = (
@@ -936,46 +1062,63 @@ export function createScienceJeepSystem(
     footY: number,
     radius: number
   ): { x: number; z: number } | null => {
-    if (!visibleCached) return null;
-    if (footY > curY + 2.1 || footY + 1.8 < curY - 0.2) return null;
-    const dx = px - curX;
-    const dz = pz - curZ;
-    const sideX = -curFwdZ;
-    const sideZ = curFwdX;
-    const along = dx * curFwdX + dz * curFwdZ;
-    const lat = dx * sideX + dz * sideZ;
-    const limA = JEEP_HALF_LENGTH + radius;
-    const limL = JEEP_HALF_WIDTH + radius;
-    if (Math.abs(along) >= limA || Math.abs(lat) >= limL) return null;
-    const penA = limA - Math.abs(along);
-    const penL = limL - Math.abs(lat);
-    if (penL <= penA) {
-      const sgn = lat >= 0 ? 1 : -1;
-      return { x: px + sideX * sgn * penL, z: pz + sideZ * sgn * penL };
+    let curPx = px;
+    let curPz = pz;
+    let collided = false;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.visibleCached) continue;
+      if (footY > u.curY + 2.1 || footY + 1.8 < u.curY - 0.2) continue;
+      const dx = curPx - u.curX;
+      const dz = curPz - u.curZ;
+      const sideX = -u.curFwdZ;
+      const sideZ = u.curFwdX;
+      const along = dx * u.curFwdX + dz * u.curFwdZ;
+      const lat = dx * sideX + dz * sideZ;
+      const limA = JEEP_HALF_LENGTH + radius;
+      const limL = JEEP_HALF_WIDTH + radius;
+      if (Math.abs(along) >= limA || Math.abs(lat) >= limL) continue;
+      const penA = limA - Math.abs(along);
+      const penL = limL - Math.abs(lat);
+      if (penL <= penA) {
+        const sgn = lat >= 0 ? 1 : -1;
+        curPx += sideX * sgn * penL;
+        curPz += sideZ * sgn * penL;
+      } else {
+        const sgn = along >= 0 ? 1 : -1;
+        curPx += u.curFwdX * sgn * penA;
+        curPz += u.curFwdZ * sgn * penA;
+      }
+      collided = true;
     }
-    const sgn = along >= 0 ? 1 : -1;
-    return { x: px + curFwdX * sgn * penA, z: pz + curFwdZ * sgn * penA };
+    return collided ? { x: curPx, z: curPz } : null;
   };
 
   const getHeadlights = (out: ConeLightData[]): void => {
-    if (!visibleCached) return;
-    out.push(_headlightL, _headlightR);
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.visibleCached) continue;
+      out.push(u.headlightL, u.headlightR);
+    }
   };
 
   const appendVehicleObstacle = (out: TrafficVehicleObstacle[]): void => {
-    if (!visibleCached) return;
-    out.push({
-      id: 'science_jeep_09',
-      kind: 'car',
-      x: curX,
-      z: curZ,
-      fwdX: curFwdX,
-      fwdZ: curFwdZ,
-      halfLen: JEEP_HALF_LENGTH,
-      halfWidth: JEEP_HALF_WIDTH,
-      speedMps: curSpeed,
-      priority: 1,
-    });
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.visibleCached) continue;
+      out.push({
+        id: `science_jeep_${u.unitCode}`,
+        kind: 'car',
+        x: u.curX,
+        z: u.curZ,
+        fwdX: u.curFwdX,
+        fwdZ: u.curFwdZ,
+        halfLen: JEEP_HALF_LENGTH,
+        halfWidth: JEEP_HALF_WIDTH,
+        speedMps: u.curSpeed,
+        priority: 1,
+      });
+    }
   };
 
   const appendShadowOccluders: DynamicTrainOccluderAppender = (
@@ -985,19 +1128,24 @@ export function createScienceJeepSystem(
     getBuffer,
     ptr
   ) => {
-    if (!visibleCached) return ptr;
-    if (cone.id === _headlightL.id || cone.id === _headlightR.id) return ptr;
-    if (!sphereIntersectsCone(curX, curY + 1.0, curZ, 2.6, cone)) return ptr;
-    const buf = getBuffer(ptr + jeepOccluderTemplate.maxOutputTriangles * 9);
-    return extrudePerspectiveIntoBuffer(
-      jeepOccluderTemplate,
-      bodyPivot.matrixWorld,
-      cone.origin,
-      extrudeDist,
-      bias,
-      buf,
-      ptr
-    );
+    if (!anyVisibleCached) return ptr;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.visibleCached) continue;
+      if (cone.id === u.headlightL.id || cone.id === u.headlightR.id) continue;
+      if (!sphereIntersectsCone(u.curX, u.curY + 1.0, u.curZ, 2.6, cone)) continue;
+      const buf = getBuffer(ptr + jeepOccluderTemplate.maxOutputTriangles * 9);
+      ptr = extrudePerspectiveIntoBuffer(
+        jeepOccluderTemplate,
+        u.bodyPivot.matrixWorld,
+        cone.origin,
+        extrudeDist,
+        bias,
+        buf,
+        ptr
+      );
+    }
+    return ptr;
   };
 
   const appendDirectionalShadowOccluders: DynamicTrainDirectionalOccluderAppender = (
@@ -1008,20 +1156,25 @@ export function createScienceJeepSystem(
     getBuffer,
     ptr
   ) => {
-    if (!visibleCached) return ptr;
-    const dx = curX - cameraPos.x;
-    const dz = curZ - cameraPos.z;
-    if (dx * dx + dz * dz > JEEP_MAX_SHADOW_DIST_SQ) return ptr;
-    const buf = getBuffer(ptr + jeepOccluderTemplate.maxOutputTriangles * 9);
-    return extrudeTemplateIntoBuffer(
-      jeepOccluderTemplate,
-      bodyPivot.matrixWorld,
-      lightDir,
-      extrudeDist,
-      bias,
-      buf,
-      ptr
-    );
+    if (!anyVisibleCached) return ptr;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.visibleCached) continue;
+      const dx = u.curX - cameraPos.x;
+      const dz = u.curZ - cameraPos.z;
+      if (dx * dx + dz * dz > JEEP_MAX_SHADOW_DIST_SQ) continue;
+      const buf = getBuffer(ptr + jeepOccluderTemplate.maxOutputTriangles * 9);
+      ptr = extrudeTemplateIntoBuffer(
+        jeepOccluderTemplate,
+        u.bodyPivot.matrixWorld,
+        lightDir,
+        extrudeDist,
+        bias,
+        buf,
+        ptr
+      );
+    }
+    return ptr;
   };
 
   const dispose = () => {
@@ -1033,11 +1186,12 @@ export function createScienceJeepSystem(
   return {
     group,
     update,
-    isVisible: () => visibleCached,
+    isVisible: () => anyVisibleCached,
     getRiderState,
     computeRiderEyeWorld,
     getBodyTiltQuaternion,
     findBoardableJeepNear,
+    findNearestJeep,
     resolvePlayerCollision,
     getHeadlights,
     appendVehicleObstacle,
