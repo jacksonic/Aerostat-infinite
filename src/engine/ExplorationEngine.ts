@@ -134,6 +134,7 @@ import {
   RiverWaterfallsSystem,
   createRiverWaterfallsSystem,
 } from './generators/riverWaterfalls';
+import { ObservatoryTelescopeState } from './generators/scienceInstallation';
 import {
   WEST_RAIL_CAB_FLOOR_STEP,
   WEST_RAIL_FLOOR_Y,
@@ -555,6 +556,24 @@ export class ExplorationEngine {
     atStop: null,
     statusLabel: 'Sector IX Recon Jeep',
   };
+  private ridingTelescope = false;
+  private telescopeEyepiece = false;
+  private telescopeEyepieceFov = 18;
+  private telescopeCurrentFov = 64;
+  private telescopeModeBlend = 0;
+  private telescopeZoomBlend = 0;
+  private telescopeTargetLabel: string | null = null;
+  private telescopeStateScratch: ObservatoryTelescopeState = {
+    azimuth: 2.38,
+    altitude: 0.54,
+    compassDeg: 44,
+    altDeg: 31,
+    dirX: 0,
+    dirY: 0.51,
+    dirZ: -0.85,
+    slewSpeed: 0,
+  };
+  private telescopeDirScratch = new THREE.Vector3();
   private ridePrompt: string | null = null;
   private ridingTruckScratch: TruckRiderState = {
     truckId: 0,
@@ -1104,6 +1123,7 @@ export class ExplorationEngine {
     document.addEventListener('visibilitychange', this.onVisibilityChange);
 
     canvas.addEventListener('mousedown', this.onCanvasMouseDown);
+    canvas.addEventListener('wheel', this.onCanvasWheel, { passive: false });
     window.addEventListener('mousemove', this.onWindowMouseMove);
     window.addEventListener('mouseup', this.onWindowMouseUp);
     canvas.addEventListener('touchstart', this.onCanvasTouchStart, { passive: false });
@@ -1163,8 +1183,31 @@ export class ExplorationEngine {
     this.lastPointerY = e.clientY;
   };
 
+  private onCanvasWheel = (e: WheelEvent): void => {
+    if (!this.isExploring || this.isPausedByModal || !this.ridingTelescope) return;
+    e.preventDefault();
+    if (e.deltaY < 0) {
+      if (!this.telescopeEyepiece) {
+        this.telescopeEyepiece = true;
+        this.telescopeEyepieceFov = 24;
+      } else {
+        this.telescopeEyepieceFov = THREE.MathUtils.clamp(this.telescopeEyepieceFov * 0.84, 6.0, 34.0);
+      }
+      this.emitTelemetryNow();
+    } else if (e.deltaY > 0 && this.telescopeEyepiece) {
+      const nextFov = this.telescopeEyepieceFov * 1.19;
+      if (nextFov > 34.5) {
+        this.telescopeEyepiece = false;
+      } else {
+        this.telescopeEyepieceFov = THREE.MathUtils.clamp(nextFov, 6.0, 34.0);
+      }
+      this.emitTelemetryNow();
+    }
+  };
+
   private onWindowMouseMove = (e: MouseEvent): void => {
     if (!this.isExploring || this.isPausedByModal) return;
+    if (this.ridingTelescope && this.telescopeEyepiece) return;
 
     if (this.isPointerLocked) {
       const sens = 0.0021;
@@ -1224,6 +1267,7 @@ export class ExplorationEngine {
   private onCanvasTouchMove = (e: TouchEvent): void => {
     if (!this.isExploring || this.isPausedByModal || this.lookTouchId === null) return;
     e.preventDefault();
+    if (this.ridingTelescope && this.telescopeEyepiece) return;
 
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
@@ -1298,10 +1342,40 @@ export class ExplorationEngine {
     if (!this.isExploring || this.isPausedByModal) return;
 
     if (
-      this.wireframeMode &&
+      (this.wireframeMode || this.ridingTelescope) &&
       (e.code === 'Space' || e.code === 'PageUp' || e.code === 'PageDown')
     ) {
       e.preventDefault();
+    }
+
+    if (this.ridingTelescope) {
+      if (e.code === 'Space' || e.code === 'KeyZ') {
+        this.telescopeEyepiece = !this.telescopeEyepiece;
+        this.emitTelemetryNow();
+        return;
+      }
+      if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.code === 'BracketRight') {
+        if (!this.telescopeEyepiece) {
+          this.telescopeEyepiece = true;
+          this.telescopeEyepieceFov = 22;
+        } else {
+          this.telescopeEyepieceFov = THREE.MathUtils.clamp(this.telescopeEyepieceFov * 0.80, 6.0, 34.0);
+        }
+        this.emitTelemetryNow();
+        return;
+      }
+      if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.code === 'BracketLeft') {
+        if (this.telescopeEyepiece) {
+          const nextFov = this.telescopeEyepieceFov * 1.24;
+          if (nextFov > 34.5) {
+            this.telescopeEyepiece = false;
+          } else {
+            this.telescopeEyepieceFov = THREE.MathUtils.clamp(nextFov, 6.0, 34.0);
+          }
+          this.emitTelemetryNow();
+        }
+        return;
+      }
     }
 
     if (e.code === 'KeyF') {
@@ -1323,8 +1397,35 @@ export class ExplorationEngine {
     }
   };
 
+  private exitTelescopeSeatState(): void {
+    this.ridingTelescope = false;
+    this.telescopeEyepiece = false;
+    this.telescopeTargetLabel = null;
+    this.telescopeCurrentFov = 64;
+    if (Math.abs(this.camera.fov - 64) > 0.01) {
+      this.camera.fov = 64;
+      this.camera.updateProjectionMatrix();
+    }
+    this.audio.updateTelescopeMotor(0);
+  }
+
   public tryToggleVehicleRide(): boolean {
     if (this.ridingAirship || this.ridingTrain || this.ridingStreetcar) return false;
+
+    if (this.ridingTelescope) {
+      const scienceSys = this.city.getScienceInstallationSystem();
+      const st = scienceSys.getTelescopeState(this.telescopeStateScratch);
+      scienceSys.computeTelescopeExitWorldPos(this.playerPos);
+      this.exitTelescopeSeatState();
+      this.ridePrompt = null;
+      this.velocity.set(0, 0, 0);
+      this.yaw = st.azimuth + Math.PI;
+      this.targetYaw = this.yaw;
+      this.pitch = 0.08;
+      this.targetPitch = 0.08;
+      this.emitTelemetryNow();
+      return true;
+    }
 
     if (this.ridingSpruceGoose) {
       if (!this.spruceGoose.isBoardable()) return false;
@@ -1526,6 +1627,22 @@ export class ExplorationEngine {
       return true;
     }
 
+    const scienceSys = this.city.getScienceInstallationSystem();
+    if (scienceSys.isNearTelescopeSeat(this.playerPos.x, footY, this.playerPos.z)) {
+      this.ridingTelescope = true;
+      this.telescopeEyepiece = false;
+      this.telescopeEyepieceFov = 18;
+      const st = scienceSys.getTelescopeState(this.telescopeStateScratch);
+      scienceSys.computeTelescopeSeatEyeWorld(this.playerPos);
+      this.yaw = st.azimuth + Math.PI;
+      this.targetYaw = this.yaw;
+      this.pitch = THREE.MathUtils.clamp(st.altitude, -1.2, 1.36);
+      this.targetPitch = this.pitch;
+      this.velocity.set(0, 0, 0);
+      this.emitTelemetryNow();
+      return true;
+    }
+
     const jeepCand = this.scienceJeep.findBoardableJeepNear(
       this.playerPos.x,
       this.playerPos.z,
@@ -1604,7 +1721,9 @@ export class ExplorationEngine {
    * nearest car, truck, or Sector IX Jeep (regardless of whether it is moving or the player is at a door).
    */
   public toggleNearestVehicleRide(): boolean {
-    if (this.ridingJeep || this.ridingCar || this.ridingTruck) return this.tryToggleVehicleRide();
+    if (this.ridingTelescope || this.ridingJeep || this.ridingCar || this.ridingTruck) {
+      return this.tryToggleVehicleRide();
+    }
     if (this.ridingAirship || this.ridingSpruceGoose || this.ridingTrain || this.ridingStreetcar) {
       return false;
     }
@@ -1791,6 +1910,7 @@ export class ExplorationEngine {
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingJeep = null;
+      this.exitTelescopeSeatState();
       this.ridePrompt = null;
     } else {
       if (this.scene.fog instanceof THREE.FogExp2) {
@@ -1903,6 +2023,7 @@ export class ExplorationEngine {
     this.ridingTruck = null;
     this.ridingCar = null;
     this.ridingJeep = null;
+    this.exitTelescopeSeatState();
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -1937,6 +2058,7 @@ export class ExplorationEngine {
     this.ridingTruck = null;
     this.ridingCar = null;
       this.ridingJeep = null;
+      this.exitTelescopeSeatState();
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -1959,6 +2081,7 @@ export class ExplorationEngine {
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingJeep = null;
+      this.exitTelescopeSeatState();
       this.ridingAirship = false;
       this.ridingSpruceGoose = false;
       this.setFlightLodActive(false, true);
@@ -1983,6 +2106,7 @@ export class ExplorationEngine {
       this.ridingTruck = null;
       this.ridingCar = null;
       this.ridingJeep = null;
+      this.exitTelescopeSeatState();
       this.ridingAirship = false;
       this.ridingSpruceGoose = false;
       this.setFlightLodActive(false, true);
@@ -2009,6 +2133,7 @@ export class ExplorationEngine {
     this.ridingTruck = null;
     this.ridingCar = null;
       this.ridingJeep = null;
+      this.exitTelescopeSeatState();
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -2063,6 +2188,7 @@ export class ExplorationEngine {
     this.ridingTruck = null;
     this.ridingCar = null;
       this.ridingJeep = null;
+      this.exitTelescopeSeatState();
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -2126,6 +2252,7 @@ export class ExplorationEngine {
     this.ridingTruck = null;
     this.ridingCar = null;
       this.ridingJeep = null;
+      this.exitTelescopeSeatState();
     this.ridingSpruceGoose = false;
     this.ridingAirship = true;
     this.velocity.set(0, 0, 0);
@@ -2771,6 +2898,41 @@ export class ExplorationEngine {
         this.ridePrompt = sgSt.phaseLabel;
       }
       return Math.hypot(this.velocity.x, this.velocity.z);
+    }
+
+    if (this.ridingTelescope) {
+      const scienceSys = this.city.getScienceInstallationSystem();
+      const azInput = -moveRight; // A / Left rotates dome & telescope CCW (left across sky); D / Right rotates CW
+      const altInput = moveForward; // W / Up raises altitude; S / Down lowers altitude
+      const slew = scienceSys.slewTelescope(azInput, altInput, isBrisk, delta);
+      if (!this.telescopeEyepiece) {
+        this.yaw += slew.dAz;
+        this.targetYaw += slew.dAz;
+        if (Math.abs(slew.dAlt) > 1e-6) {
+          this.pitch = THREE.MathUtils.clamp(this.pitch + slew.dAlt, -1.32, 1.38);
+          this.targetPitch = THREE.MathUtils.clamp(this.targetPitch + slew.dAlt, -1.32, 1.38);
+        }
+      }
+      this.velocity.set(0, 0, 0);
+      this.audio.updateTelescopeMotor(THREE.MathUtils.clamp(slew.slewSpeed / 0.24, 0, 1));
+
+      const st = scienceSys.getTelescopeState(this.telescopeStateScratch);
+      this.telescopeDirScratch.set(st.dirX, st.dirY, st.dirZ);
+      const celTarget = this.moonSky.findCelestialTarget(this.telescopeDirScratch);
+      this.telescopeTargetLabel = celTarget ? celTarget.name : null;
+
+      const azStr = String(Math.round(st.compassDeg) % 360).padStart(3, '0');
+      const altStr = String(Math.round(st.altDeg)).padStart(2, '0');
+      const targetSuffix = celTarget ? ` · ${celTarget.name}` : '';
+      if (this.telescopeEyepiece) {
+        const mag = 64 / Math.max(4, this.telescopeEyepieceFov);
+        scienceSys.computeTelescopeEyepieceWorld(this.playerPos);
+        this.ridePrompt = `Eyepiece ${mag.toFixed(1)}× · Az ${azStr}° Alt ${altStr}°${targetSuffix} · WASD Slew · Scroll Zoom · Space Seat · E Exit`;
+      } else {
+        scienceSys.computeTelescopeSeatEyeWorld(this.playerPos);
+        this.ridePrompt = `Telescope · Az ${azStr}° Alt ${altStr}°${targetSuffix} · WASD Slew · Space Eyepiece · E Exit`;
+      }
+      return 0;
     }
 
     if (this.ridingJeep) {
@@ -4661,7 +4823,12 @@ export class ExplorationEngine {
         this.playerPos.z,
         footY
       );
-      if (nearJeep) {
+      const nearTelescopeSeat = this.city
+        .getScienceInstallationSystem()
+        .isNearTelescopeSeat(this.playerPos.x, footY, this.playerPos.z);
+      if (nearTelescopeSeat) {
+        this.ridePrompt = 'Press E to Ride Observatory Telescope';
+      } else if (nearJeep) {
         this.ridePrompt = `Press E to Ride ${nearJeep.vehicleLabel}`;
       } else if (nearCar && (!nearTruck || nearCar.distance <= nearTruck.distance)) {
         this.ridePrompt = `Press E to Ride in ${nearCar.vehicleLabel} Rear Seat`;
@@ -5155,6 +5322,10 @@ export class ExplorationEngine {
         .getSkiChaletSystem()
         .getCarRiderState(this.ridingCableCar.carIdx, this.ridingCableCarScratch);
       landmarkLabel = ok ? this.ridingCableCarScratch.phaseLabel : 'Alpine Cable Car';
+    } else if (this.ridingTelescope) {
+      landmarkLabel = this.telescopeTargetLabel
+        ? `Sector IX Observatory · ${this.telescopeTargetLabel}`
+        : 'Sector IX · Observatory Telescope Seat';
     } else if (this.ridingJeep) {
       const st = this.scienceJeep.getRiderState(this.ridingJeepScratch, this.ridingJeep.jeepId);
       landmarkLabel = st.statusLabel;
@@ -5609,6 +5780,8 @@ export class ExplorationEngine {
       ridingAirship: this.ridingAirship,
       ridingSpruceGoose: this.ridingSpruceGoose,
       ridingVehicle: this.ridingJeep || this.ridingCar ? 'car' : this.ridingTruck ? 'truck' : null,
+      ridingTelescope: this.ridingTelescope,
+      telescopeEyepieceActive: this.ridingTelescope && this.telescopeEyepiece,
       ridePrompt: this.ridePrompt,
       isPointerLocked: this.isPointerLocked,
       hoveredArtifact: this.hoveredArtifact,
@@ -5658,7 +5831,9 @@ export class ExplorationEngine {
       speed = this.resolveMovement(delta, elapsed);
 
       // Subtle head-bob when walking
-      const seatedInSmallVehicle = Boolean(this.ridingCar || this.ridingJeep);
+      const seatedInSmallVehicle = Boolean(
+        this.ridingCar || this.ridingJeep || this.ridingTelescope
+      );
       if (speed > 0.4 && !seatedInSmallVehicle) {
         this.headBobPhase += delta * (speed * 1.45);
       }
@@ -6241,13 +6416,66 @@ export class ExplorationEngine {
       insideHotel
     );
 
+    // Smoothly blend sky starfield reveal & optical eyepiece FOV when riding the observatory telescope
+    this.telescopeModeBlend = THREE.MathUtils.damp(
+      this.telescopeModeBlend,
+      this.ridingTelescope ? 1 : 0,
+      4.5,
+      delta
+    );
+    const targetZoomNorm =
+      this.ridingTelescope && this.telescopeEyepiece
+        ? THREE.MathUtils.clamp((36 - this.telescopeEyepieceFov) / 30, 0.28, 1.0)
+        : this.ridingTelescope
+          ? 0.22
+          : 0;
+    this.telescopeZoomBlend = THREE.MathUtils.damp(
+      this.telescopeZoomBlend,
+      targetZoomNorm,
+      6.0,
+      delta
+    );
+    const desiredFov = this.ridingTelescope && this.telescopeEyepiece ? this.telescopeEyepieceFov : 64;
+    this.telescopeCurrentFov = THREE.MathUtils.damp(this.telescopeCurrentFov, desiredFov, 9.5, delta);
+    if (Math.abs(this.camera.fov - this.telescopeCurrentFov) > 0.01) {
+      this.camera.fov = this.telescopeCurrentFov;
+      this.camera.updateProjectionMatrix();
+    }
+    if (!this.ridingTelescope) {
+      this.audio.updateTelescopeMotor(0);
+    }
+
     // Lock player position, camera, frustum & flashlight to exact Frame-N vehicle bodyPivot.matrixWorld (zero 1-frame lag or relative cabin jitter!)
     if (
       this.isExploring &&
-      (this.ridingJeep || this.ridingCar || this.ridingTruck || this.ridingCableCar)
+      (this.ridingTelescope ||
+        this.ridingJeep ||
+        this.ridingCar ||
+        this.ridingTruck ||
+        this.ridingCableCar)
     ) {
       let lockedVehicle = false;
-      if (this.ridingJeep) {
+      if (this.ridingTelescope) {
+        const scienceSys = this.city.getScienceInstallationSystem();
+        const st = scienceSys.getTelescopeState(this.telescopeStateScratch);
+        if (this.telescopeEyepiece) {
+          scienceSys.computeTelescopeEyepieceWorld(this.playerPos);
+          this.camera.position.copy(this.playerPos);
+          const optYaw = st.azimuth + Math.PI;
+          this.yaw = optYaw;
+          this.targetYaw = optYaw;
+          this.pitch = st.altitude;
+          this.targetPitch = st.altitude;
+          _euler.set(st.altitude, optYaw, 0, 'YXZ');
+          this.camera.quaternion.setFromEuler(_euler);
+        } else {
+          scienceSys.computeTelescopeSeatEyeWorld(this.playerPos);
+          this.camera.position.copy(this.playerPos);
+          _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+          this.camera.quaternion.setFromEuler(_euler);
+        }
+        lockedVehicle = true;
+      } else if (this.ridingJeep) {
         const st = this.scienceJeep.getRiderState(this.ridingJeepScratch, this.ridingJeep.jeepId);
         const deltaYaw = Math.atan2(
           Math.sin(st.yaw - this.ridingJeep.lastYaw),
@@ -6647,7 +6875,9 @@ export class ExplorationEngine {
         this.camera.position,
         skyBg,
         this.keyLight.color,
-        this.overcastAmount
+        this.overcastAmount,
+        this.telescopeModeBlend,
+        this.telescopeZoomBlend
       );
 
       let hasShelter = false;
@@ -6706,6 +6936,7 @@ export class ExplorationEngine {
         hasShelter ||
         this.ridingAirship ||
         this.ridingSpruceGoose ||
+        this.ridingTelescope ||
         Boolean(this.ridingJeep) ||
         Boolean(this.ridingCar) ||
         Boolean(this.ridingStreetcar) ||
@@ -7174,7 +7405,8 @@ export class ExplorationEngine {
         appendDirectionalTrainOccluders: this.appendCombinedDirectionalTrainOccluders,
         appendAirshipGondolaOccluders: this.appendCombinedAirshipInteriorOccluders,
         playerInsideAirship: this.ridingAirship,
-        playerShadowActive: this.isExploring && !this.ridingCar && !this.ridingJeep,
+        playerShadowActive:
+          this.isExploring && !this.ridingCar && !this.ridingJeep && !this.ridingTelescope,
         playerShadowPos: this.playerPos,
         playerShadowYaw: this.yaw,
         maxConeLights: this.isSoftwareGl ? 8 : 14,
@@ -7478,6 +7710,7 @@ export class ExplorationEngine {
 
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('mousedown', this.onCanvasMouseDown);
+    canvas.removeEventListener('wheel', this.onCanvasWheel);
     window.removeEventListener('mousemove', this.onWindowMouseMove);
     window.removeEventListener('mouseup', this.onWindowMouseUp);
     canvas.removeEventListener('touchstart', this.onCanvasTouchStart);

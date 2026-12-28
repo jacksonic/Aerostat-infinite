@@ -586,6 +586,8 @@ export interface ExplorerTelemetry {
   ridingAirship: boolean;
   ridingSpruceGoose?: boolean;
   ridingVehicle?: 'truck' | 'car' | null;
+  ridingTelescope?: boolean;
+  telescopeEyepieceActive?: boolean;
   ridePrompt?: string | null;
   isPointerLocked: boolean;
   hoveredArtifact: WorldArtifact | null;

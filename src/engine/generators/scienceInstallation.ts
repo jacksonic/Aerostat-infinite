@@ -84,6 +84,17 @@ const BUNKER_FLOOR_Y = 0.14;
 const BUNKER_A_ROOF_Y = 4.90;
 const OBS_GALLERY_Y = 5.60;
 
+export interface ObservatoryTelescopeState {
+  azimuth: number;
+  altitude: number;
+  compassDeg: number;
+  altDeg: number;
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  slewSpeed: number;
+}
+
 export interface ScienceInstallationSystem {
   group: THREE.Group;
   shadowVolumeGroup: THREE.Group;
@@ -103,6 +114,17 @@ export interface ScienceInstallationSystem {
   hasVisibleDynamicCasters: () => boolean;
   getGroundHeightAt: (x: number, z: number, currentFootY: number) => number | null;
   getLandmarkLabelAt: (x: number, y: number, z: number) => string | null;
+  isNearTelescopeSeat: (x: number, footY: number, z: number) => boolean;
+  slewTelescope: (
+    azInput: number,
+    altInput: number,
+    brisk: boolean,
+    delta: number
+  ) => { dAz: number; dAlt: number; slewSpeed: number };
+  getTelescopeState: (out: ObservatoryTelescopeState) => ObservatoryTelescopeState;
+  computeTelescopeSeatEyeWorld: (out: THREE.Vector3) => void;
+  computeTelescopeEyepieceWorld: (out: THREE.Vector3) => void;
+  computeTelescopeExitWorldPos: (out: THREE.Vector3) => void;
   appendShadowOccluders: DynamicTrainOccluderAppender;
   appendDirectionalShadowOccluders: DynamicTrainDirectionalOccluderAppender;
   dispose: () => void;
@@ -1123,6 +1145,341 @@ function buildRadarDishOccluderTemplate(): OccluderTemplate {
   return buildOccluderTemplate(pos, idx);
 }
 
+/**
+ * Exact parallel-slit hemisphere dome shell for one side (`side = +1` or `-1`),
+ * carving a constant-width vertical observing slot `|x| >= halfSlitW` from horizon
+ * cleanly past zenith so high-altitude telescope slews are 100% unobstructed.
+ */
+function buildParallelSlitDomeGeo(
+  radius: number,
+  halfSlitW: number,
+  side: -1 | 1,
+  flipInward: boolean,
+  uTile: number,
+  vTile: number,
+  nAlpha = 12,
+  nBeta = 20
+): THREE.BufferGeometry {
+  const alphaMin = Math.asin(THREE.MathUtils.clamp(halfSlitW / radius, 0.01, 0.98));
+  const alphaMax = Math.PI * 0.5;
+  const cols = nBeta + 1;
+  const rows = nAlpha + 1;
+  const positions = new Float32Array(rows * cols * 3);
+  const normals = new Float32Array(rows * cols * 3);
+  const uvs = new Float32Array(rows * cols * 2);
+  const indices: number[] = [];
+
+  const nSign = flipInward ? -1 : 1;
+  for (let ia = 0; ia <= nAlpha; ia++) {
+    const fa = ia / nAlpha;
+    const a = alphaMin + (alphaMax - alphaMin) * fa;
+    const sinA = Math.sin(a);
+    const cosA = Math.cos(a);
+    const rSlice = radius * cosA;
+    const x = side * radius * sinA;
+    for (let ib = 0; ib <= nBeta; ib++) {
+      const fb = ib / nBeta;
+      const b = fb * Math.PI;
+      const y = rSlice * Math.sin(b);
+      const z = rSlice * Math.cos(b);
+      const vi = ia * cols + ib;
+      positions[vi * 3] = x;
+      positions[vi * 3 + 1] = y;
+      positions[vi * 3 + 2] = z;
+      normals[vi * 3] = (x / radius) * nSign;
+      normals[vi * 3 + 1] = (y / radius) * nSign;
+      normals[vi * 3 + 2] = (z / radius) * nSign;
+      uvs[vi * 2] = fb * uTile;
+      uvs[vi * 2 + 1] = fa * vTile;
+    }
+  }
+
+  // Verify CCW outward winding: for side=+1 outward, (i00, i10, i11) & (i00, i11, i01)
+  const normalOrder = (side === 1) !== flipInward;
+  for (let ia = 0; ia < nAlpha; ia++) {
+    for (let ib = 0; ib < nBeta; ib++) {
+      const i00 = ia * cols + ib;
+      const i10 = (ia + 1) * cols + ib;
+      const i01 = ia * cols + (ib + 1);
+      const i11 = (ia + 1) * cols + (ib + 1);
+      if (normalOrder) {
+        indices.push(i00, i10, i11, i00, i11, i01);
+      } else {
+        indices.push(i00, i11, i10, i00, i01, i11);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/**
+ * Curved riveted-steel rear dome shutter bridging `x in [-halfSlitW, +halfSlitW]`
+ * from `betaStart` (past zenith on the rear side) down to the rear horizon (`beta = PI`).
+ */
+function buildRearSlitShutterGeo(
+  radius: number,
+  halfSlitW: number,
+  betaStart: number,
+  flipInward: boolean,
+  uTile: number,
+  vTile: number,
+  nX = 4,
+  nBeta = 8
+): THREE.BufferGeometry {
+  const cols = nX + 1;
+  const rows = nBeta + 1;
+  const positions = new Float32Array(rows * cols * 3);
+  const normals = new Float32Array(rows * cols * 3);
+  const uvs = new Float32Array(rows * cols * 2);
+  const indices: number[] = [];
+  const nSign = flipInward ? -1 : 1;
+
+  for (let ib = 0; ib <= nBeta; ib++) {
+    const fb = ib / nBeta;
+    const b = betaStart + (Math.PI - betaStart) * fb;
+    const sinB = Math.sin(b);
+    const cosB = Math.cos(b);
+    for (let ix = 0; ix <= nX; ix++) {
+      const fx = ix / nX;
+      const x = THREE.MathUtils.lerp(-halfSlitW, halfSlitW, fx);
+      const rSlice = Math.sqrt(Math.max(0.01, radius * radius - x * x));
+      const y = rSlice * sinB;
+      const z = rSlice * cosB;
+      const vi = ib * cols + ix;
+      positions[vi * 3] = x;
+      positions[vi * 3 + 1] = y;
+      positions[vi * 3 + 2] = z;
+      normals[vi * 3] = (x / radius) * nSign;
+      normals[vi * 3 + 1] = (y / radius) * nSign;
+      normals[vi * 3 + 2] = (z / radius) * nSign;
+      uvs[vi * 2] = fx * uTile;
+      uvs[vi * 2 + 1] = fb * vTile;
+    }
+  }
+
+  // dP/db = (0, r cos b, -r sin b), dP/dx = (1, ~0, ~0) -> dP/db x dP/dx = (0, -r sin b, -r cos b) = -outward!
+  // So outward CCW uses (i00, i11, i10) and (i00, i01, i11) when !flipInward.
+  for (let ib = 0; ib < nBeta; ib++) {
+    for (let ix = 0; ix < nX; ix++) {
+      const i00 = ib * cols + ix;
+      const i10 = (ib + 1) * cols + ix;
+      const i01 = ib * cols + (ix + 1);
+      const i11 = (ib + 1) * cols + (ix + 1);
+      if (!flipInward) {
+        indices.push(i00, i11, i10, i00, i01, i11);
+      } else {
+        indices.push(i00, i10, i11, i00, i11, i01);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/**
+ * Watertight CCW-outward occluder for the rotating slotted observatory dome.
+ * Built from overlapping closed curved box facets so moonlight casts accurate live rotating
+ * shadows while beaming cleanly straight through the open front-to-zenith observing slit.
+ */
+function buildObservatoryDomeOccluderTemplate(
+  domeR: number,
+  halfSlitW: number,
+  rearBetaStart: number
+): OccluderTemplate {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const boxTris = [
+    4, 5, 6, 4, 6, 7, // +F
+    1, 0, 3, 1, 3, 2, // -F
+    5, 1, 2, 5, 2, 6, // +U
+    0, 4, 7, 0, 7, 3, // -U
+    7, 6, 2, 7, 2, 3, // +V
+    0, 1, 5, 0, 5, 4, // -V
+  ];
+  const cornerSigns: [number, number, number][] = [
+    [-1, -1, -1],
+    [1, -1, -1],
+    [1, 1, -1],
+    [-1, 1, -1],
+    [-1, -1, 1],
+    [1, -1, 1],
+    [1, 1, 1],
+    [-1, 1, 1],
+  ];
+
+  const appendShellSlab = (
+    cx: number,
+    cy: number,
+    cz: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    tx: number,
+    ty: number,
+    tz: number,
+    halfU: number,
+    halfV: number,
+    halfThick: number
+  ) => {
+    // Basis: U = tangent1, V = N x U, F = N (outward) -> det([U, V, F]) = +1
+    const uLen = Math.hypot(tx, ty, tz);
+    if (uLen < 1e-4) return;
+    const ux = tx / uLen;
+    const uy = ty / uLen;
+    const uz = tz / uLen;
+    // Orthogonalize U against N
+    const dotUN = ux * nx + uy * ny + uz * nz;
+    let ox = ux - dotUN * nx;
+    let oy = uy - dotUN * ny;
+    let oz = uz - dotUN * nz;
+    const oLen = Math.hypot(ox, oy, oz);
+    if (oLen < 1e-4) return;
+    ox /= oLen;
+    oy /= oLen;
+    oz /= oLen;
+    // V = N x O -> det([O, V, N]) = +1
+    const vx = ny * oz - nz * oy;
+    const vy = nz * ox - nx * oz;
+    const vz = nx * oy - ny * ox;
+
+    const base = pos.length / 3;
+    for (let c = 0; c < 8; c++) {
+      const [sx, sy, sz] = cornerSigns[c];
+      pos.push(
+        cx + sx * halfU * ox + sy * halfV * vx + sz * halfThick * nx,
+        cy + sx * halfU * oy + sy * halfV * vy + sz * halfThick * ny,
+        cz + sx * halfU * oz + sy * halfV * vz + sz * halfThick * nz
+      );
+    }
+    for (let t = 0; t < boxTris.length; t++) {
+      idx.push(base + boxTris[t]);
+    }
+  };
+
+  const midR = domeR - 0.35;
+  const alphaMin = Math.asin(THREE.MathUtils.clamp((halfSlitW + 0.12) / midR, 0.01, 0.95));
+  const alphaMax = Math.PI * 0.48;
+  const nA = 3;
+  const nB = 5;
+
+  for (const side of [-1, 1] as const) {
+    for (let ia = 0; ia < nA; ia++) {
+      const a0 = alphaMin + ((alphaMax - alphaMin) * ia) / nA;
+      const a1 = alphaMin + ((alphaMax - alphaMin) * (ia + 1)) / nA;
+      const aMid = (a0 + a1) * 0.5;
+      const halfArcA = midR * (a1 - a0) * 0.54;
+      const rSlice = midR * Math.cos(aMid);
+      for (let ib = 0; ib < nB; ib++) {
+        const b0 = (Math.PI * ib) / nB;
+        const b1 = (Math.PI * (ib + 1)) / nB;
+        const bMid = (b0 + b1) * 0.5;
+        const halfArcB = Math.max(0.55, rSlice * (b1 - b0) * 0.55);
+        const nx = side * Math.sin(aMid);
+        const ny = Math.cos(aMid) * Math.sin(bMid);
+        const nz = Math.cos(aMid) * Math.cos(bMid);
+        // Tangent along beta
+        const tx = 0;
+        const ty = Math.cos(bMid);
+        const tz = -Math.sin(bMid);
+        appendShellSlab(
+          nx * midR,
+          ny * midR,
+          nz * midR,
+          nx,
+          ny,
+          nz,
+          tx,
+          ty,
+          tz,
+          halfArcB,
+          halfArcA,
+          0.36
+        );
+      }
+    }
+  }
+
+  // Closed rear shutter cap slabs behind the open zenith slit
+  const nRear = 2;
+  for (let ib = 0; ib < nRear; ib++) {
+    const b0 = rearBetaStart + ((Math.PI - rearBetaStart) * ib) / nRear;
+    const b1 = rearBetaStart + ((Math.PI - rearBetaStart) * (ib + 1)) / nRear;
+    const bMid = (b0 + b1) * 0.5;
+    const nx = 0;
+    const ny = Math.sin(bMid);
+    const nz = Math.cos(bMid);
+    appendShellSlab(
+      0,
+      ny * midR,
+      nz * midR,
+      nx,
+      ny,
+      nz,
+      1,
+      0,
+      0,
+      halfSlitW + 0.35,
+      midR * (b1 - b0) * 0.55,
+      0.36
+    );
+  }
+
+  return buildOccluderTemplate(pos, idx);
+}
+
+/**
+ * Watertight CCW-outward octagonal prism occluder for the 17.5m refracting telescope barrel
+ * in `obsTubeGroup` local space (pointing along +Z from s = -4.6 to s = +13.1).
+ */
+function buildObservatoryTubeOccluderTemplate(): OccluderTemplate {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const segs = 8;
+  const z0 = -4.6;
+  const z1 = 13.1;
+  const r0 = 0.68;
+  const r1 = 0.72;
+  const base = 0;
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    pos.push(Math.cos(a) * r0, Math.sin(a) * r0, z0);
+  }
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    pos.push(Math.cos(a) * r1, Math.sin(a) * r1, z1);
+  }
+  const c0 = base + segs * 2;
+  const c1 = c0 + 1;
+  pos.push(0, 0, z0);
+  pos.push(0, 0, z1);
+  for (let i = 0; i < segs; i++) {
+    const ni = (i + 1) % segs;
+    const b0 = base + i;
+    const b1 = base + ni;
+    const t0 = base + segs + i;
+    const t1 = base + segs + ni;
+    // Outward radial normal is (+cos a, +sin a, 0); b0 -> b1 is +theta, b0 -> t0 is +Z,
+    // (+theta) x (+Z) = +radial -> CCW outward: (b0, b1, t1) and (b0, t1, t0)
+    idx.push(b0, b1, t1, b0, t1, t0);
+    // -Z cap: (c0, b1, b0) -> outward -Z
+    idx.push(c0, b1, b0);
+    // +Z cap: (c1, t0, t1) -> outward +Z
+    idx.push(c1, t0, t1);
+  }
+  return buildOccluderTemplate(pos, idx);
+}
+
 export function createScienceInstallationSystem(
   mats: MaterialLibrary,
   seed: number
@@ -1170,6 +1527,8 @@ export function createScienceInstallationSystem(
   const prism12Occluder = createClosedPrismOccluderTemplate(1, 1, 1, 12);
   const triPrismOccluder = createTriangularPrismOccluderTemplate();
   const radarDishOccluderTemplate = buildRadarDishOccluderTemplate();
+  const obsDomeOccluderTemplate = buildObservatoryDomeOccluderTemplate(12.45, 2.24, Math.PI * 0.64);
+  const obsTubeOccluderTemplate = buildObservatoryTubeOccluderTemplate();
 
   const _occlQuat = new THREE.Quaternion();
   const _occlEuler = new THREE.Euler();
@@ -1332,6 +1691,22 @@ export function createScienceInstallationSystem(
       color: 0xd6d0c0,
       roughness: 0.42,
       metalness: 0.26,
+    })
+  );
+  const obsLeatherMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c1f1b,
+      roughness: 0.62,
+      metalness: 0.08,
+    })
+  );
+  const obsDialMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf4dca4,
+      emissive: 0xc9923a,
+      emissiveIntensity: 0.72,
+      roughness: 0.28,
+      metalness: 0.18,
     })
   );
   const copperCoilMat = regMat(
@@ -3637,6 +4012,33 @@ export function createScienceInstallationSystem(
   const OBS_LZ = -52.0;
   const OBS_R = 12.2;
   const OBS_WALL_H = 10.2;
+  const OBS_DOME_R = OBS_R + 0.25;
+  const OBS_INNER_DOME_R = OBS_DOME_R - 0.38;
+  const OBS_SLIT_HALF_W = 2.24;
+  const OBS_REAR_SHUTTER_BETA = Math.PI * 0.64;
+  const OBS_PIVOT_Y = 12.90;
+  const OBS_PIVOT_Z = -1.80;
+  const OBS_SEAT_S = -6.05;
+  const OBS_SEAT_RUP = -0.30;
+  const OBS_MIN_ALT = 0.14; // ~8.0 deg above horizon
+  const OBS_MAX_ALT = 1.34; // ~76.8 deg near zenith (clean pier & dome clearance)
+
+  // Live rotatable dome & alt-azimuth telescope state (starts pointing NE near the bright moon)
+  let obsAzimuth = 2.38;
+  let obsAltitude = 0.54;
+  let obsAzVel = 0;
+  let obsAltVel = 0;
+  let obsSlewSpeedCached = 0;
+  let obsAzimuthGroup: THREE.Group | null = null;
+  let obsDomeGroup: THREE.Group | null = null;
+  let obsTubeGroup: THREE.Group | null = null;
+  let obsSeatGroup: THREE.Group | null = null;
+  let obsAzWheelGroup: THREE.Group | null = null;
+  let obsAltWheelGroup: THREE.Group | null = null;
+  const obsDomeWorldMat = new THREE.Matrix4();
+  const obsTubeWorldMat = new THREE.Matrix4();
+  const obsWorldCenter = new THREE.Vector3(CX + OBS_LX, PAD_Y + OBS_WALL_H + 5.0, CZ + OBS_LZ);
+  let obsVisibleCached = false;
 
   {
     const ctx = makeChunkCtx();
@@ -3944,355 +4346,14 @@ export function createScienceInstallationSystem(
     addCageLamp(ctx, OBS_LX + 5.2, OBS_GALLERY_Y + 3.4, OBS_LZ - 6.2, 0xa8d4ff, 11.0, 26.0, false, true);
     addCageLamp(ctx, OBS_LX - 5.2, OBS_GALLERY_Y + 3.4, OBS_LZ + 6.2, 0xffcf8a, 10.0, 24.0, false, true);
 
-    // DOUBLE-WALLED SLOTTED HEMISPHERICAL RIVETED-STEEL OBSERVATORY DOME
-    // (radius = 12.45m exterior, 12.07m explicit inward-normal interior shell, base y = 10.2m, peak y = 22.65m)
-    const slitYaw = 0.55;
-    const domeR = OBS_R + 0.25;
-    const innerDomeR = domeR - 0.38;
-    const tileDomeUVs = (geo: THREE.BufferGeometry, uMul: number, vMul: number) => {
-      const uv = geo.attributes.uv as THREE.BufferAttribute;
-      for (let k = 0; k < uv.count; k++) {
-        uv.setXY(k, uv.getX(k) * uMul, uv.getY(k) * vMul);
-      }
-    };
-    const flipGeometryInward = (geo: THREE.BufferGeometry) => {
-      const idx = geo.index;
-      if (idx) {
-        for (let k = 0; k < idx.count; k += 3) {
-          const b = idx.getX(k + 1);
-          const c = idx.getX(k + 2);
-          idx.setX(k + 1, c);
-          idx.setX(k + 2, b);
-        }
-        idx.needsUpdate = true;
-      }
-      const norm = geo.attributes.normal as THREE.BufferAttribute | undefined;
-      if (norm) {
-        for (let k = 0; k < norm.count; k++) {
-          norm.setXYZ(k, -norm.getX(k), -norm.getY(k), -norm.getZ(k));
-        }
-        norm.needsUpdate = true;
-      }
-    };
-
-    for (const side of [-1, 1] as const) {
-      // Carve a ~0.42 rad wedge along the viewing meridian (+Z in local dome space)
-      const phiStart = side === 1 ? -Math.PI * 0.5 + 0.21 : Math.PI * 0.5 + 0.21;
-      const phiLen = Math.PI - 0.42;
-
-      // 1. Exterior silver riveted dome shell (outward-facing FrontSide)
-      const outerGeo = new THREE.SphereGeometry(domeR, 22, 14, phiStart, phiLen, 0, Math.PI * 0.5);
-      tileDomeUVs(outerGeo, 6.0, 3.0);
-      ctx.tmpGeos.push(outerGeo);
-      const outerMesh = new THREE.Mesh(outerGeo, domeSilverMat);
-      outerMesh.position.set(CX + OBS_LX, PAD_Y + OBS_WALL_H, CZ + OBS_LZ);
-      outerMesh.rotation.y = slitYaw;
-      ctx.tmpGroup.add(outerMesh);
-
-      // 2. Interior dark riveted architectural-steel dome ceiling shell (explicitly flipped inward normals!)
-      const innerGeo = new THREE.SphereGeometry(innerDomeR, 22, 14, phiStart, phiLen, 0, Math.PI * 0.5);
-      tileDomeUVs(innerGeo, 8.0, 4.0);
-      flipGeometryInward(innerGeo);
-      ctx.tmpGeos.push(innerGeo);
-      const innerMesh = new THREE.Mesh(innerGeo, domeInteriorMat);
-      innerMesh.position.set(CX + OBS_LX, PAD_Y + OBS_WALL_H, CZ + OBS_LZ);
-      innerMesh.rotation.y = slitYaw;
-      ctx.tmpGroup.add(innerMesh);
-
-      // 3. Thick arched steel shutter box-girders capping the 0.38m double-wall thickness along both slit edges
-      const ribGeo = new THREE.TorusGeometry(domeR - 0.04, 0.38, 8, 22, Math.PI);
-      ctx.tmpGeos.push(ribGeo);
-      const ribMesh = new THREE.Mesh(ribGeo, blastSteelMat);
-      const sideOff = side * 2.28;
-      ribMesh.position.set(
-        CX + OBS_LX + Math.cos(slitYaw) * sideOff,
-        PAD_Y + OBS_WALL_H,
-        CZ + OBS_LZ - Math.sin(slitYaw) * sideOff
-      );
-      ribMesh.rotation.y = slitYaw + Math.PI * 0.5;
-      ctx.tmpGroup.add(ribMesh);
-
-      // 4. Curved interior steel meridian structural ribs visible when looking up inside the dome
-      for (const ribFrac of [0.22, 0.46, 0.70, 0.90]) {
-        const ribPhi = phiStart + phiLen * ribFrac;
-        const archR = innerDomeR - 0.08;
-        const mRibGeo = new THREE.TorusGeometry(archR, 0.14, 6, 16, Math.PI * 0.5);
-        ctx.tmpGeos.push(mRibGeo);
-        const mRib = new THREE.Mesh(mRibGeo, darkIronMat);
-        mRib.position.set(CX + OBS_LX, PAD_Y + OBS_WALL_H, CZ + OBS_LZ);
-        mRib.rotation.y = slitYaw - ribPhi;
-        ctx.tmpGroup.add(mRib);
-      }
-    }
-
-    // Interior horizontal steel purlin rings & dome rotation gear track inside the dome base
-    for (const elev of [0.06, 0.42, 0.84]) {
-      const rRing = (innerDomeR - 0.10) * Math.cos(elev);
-      const yRing = OBS_WALL_H + (innerDomeR - 0.10) * Math.sin(elev);
-      const purlGeo = new THREE.TorusGeometry(rRing, elev < 0.1 ? 0.24 : 0.13, 6, 28);
-      ctx.tmpGeos.push(purlGeo);
-      const purl = new THREE.Mesh(purlGeo, elev < 0.1 ? brassTrimMat : darkIronMat);
-      purl.position.set(CX + OBS_LX, PAD_Y + yRing, CZ + OBS_LZ);
-      purl.rotation.x = Math.PI * 0.5;
-      ctx.tmpGroup.add(purl);
-    }
-
-    // Watertight shadow caster volume for the observatory dome (octagonal tapered cap so shadows match cleanly)
-    ctx.addCasterTemplate(
-      prism12Occluder,
-      OBS_LX,
-      OBS_WALL_H + domeR * 0.38,
-      OBS_LZ,
-      domeR * 0.92,
-      domeR * 0.78,
-      domeR * 0.92,
-      0,
-      0,
-      0,
-      true
-    );
-
-    // GIANT 17.5m EQUATORIAL-MOUNTED REFRACTING TELESCOPE with full Mount Wilson / Lick craftsmanship!
+    // Fixed brass dome-rotation gear track bolted to the concrete rotunda cornice at y = 10.2m
     {
-      const mountY = 9.50;
-      const scopeElev = 0.66; // ~38 deg elevation aimed up out through the open dome slit
-      const sinSlit = Math.sin(slitYaw);
-      const cosSlit = Math.cos(slitYaw);
-
-      // Bolted cast-iron pier head base flange + hex bolt heads around the concrete pier top
-      ctx.addCyl(darkIronMat, OBS_LX, mountY, OBS_LZ, 2.15, 2.35, 0.46, 16, { castShadow: true });
-      for (let b = 0; b < 12; b++) {
-        const ba = (b / 12) * Math.PI * 2;
-        ctx.addCyl(
-          brassTrimMat,
-          OBS_LX + Math.cos(ba) * 1.98,
-          mountY + 0.26,
-          OBS_LZ + Math.sin(ba) * 1.98,
-          0.08,
-          0.08,
-          0.12,
-          6
-        );
-      }
-
-      // Clock-drive mechanical governor box bolted to the concrete pier (visible from the upper gallery!)
-      ctx.addBox(blastSteelMat, OBS_LX - cosSlit * 1.85, 7.6, OBS_LZ + sinSlit * 1.85, 1.05, 1.85, 1.15, {
-        ry: slitYaw,
-        castShadow: true,
-      });
-      ctx.addCyl(brassTrimMat, OBS_LX - cosSlit * 2.42, 7.9, OBS_LZ + sinSlit * 2.42, 0.38, 0.38, 0.14, 14, {
-        rz: Math.PI * 0.5,
-        ry: slitYaw,
-      });
-      ctx.addCyl(brassTrimMat, OBS_LX - cosSlit * 2.42, 7.15, OBS_LZ + sinSlit * 2.42, 0.26, 0.26, 0.14, 12, {
-        rz: Math.PI * 0.5,
-        ry: slitYaw,
-      });
-
-      // Sloped cast-iron German equatorial polar axis housing + large engraved brass Right-Ascension setting circle
-      ctx.addCyl(darkIronMat, OBS_LX, mountY + 1.15, OBS_LZ, 0.88, 1.18, 2.45, 14, {
-        rx: -0.58,
-        ry: slitYaw,
-        castShadow: true,
-      });
-      ctx.addCyl(brassTrimMat, OBS_LX, mountY + 1.85, OBS_LZ, 1.68, 1.68, 0.16, 24, {
-        rx: -0.58,
-        ry: slitYaw,
-      });
-      ctx.addCyl(darkIronMat, OBS_LX, mountY + 1.92, OBS_LZ, 1.32, 1.32, 0.18, 20, {
-        rx: -0.58,
-        ry: slitYaw,
-      });
-
-      // Compute tube axis unit vector pointing skyward out the open dome slit (slitYaw = +0.55)
-      const dirX = sinSlit * Math.cos(scopeElev);
-      const dirY = Math.sin(scopeElev);
-      const dirZ = cosSlit * Math.cos(scopeElev);
-      // Right-hand perpendicular vector across the tube (horizontal) and upward normal to the tube
-      const sideUX = cosSlit;
-      const sideUZ = -sinSlit;
-      const upUX = -sinSlit * Math.sin(scopeElev);
-      const upUY = Math.cos(scopeElev);
-      const upUZ = -cosSlit * Math.sin(scopeElev);
-
-      const pivotX = OBS_LX + sideUX * 1.15;
-      const pivotY = mountY + 2.60;
-      const pivotZ = OBS_LZ + sideUZ * 1.15;
-
-      // Declination cross-axle connecting polar head to optical cradle + brass Declination setting circle
-      ctx.addLineBar(
-        darkIronMat,
-        OBS_LX - sideUX * 2.9,
-        pivotY - 0.15,
-        OBS_LZ - sideUZ * 2.9,
-        pivotX + sideUX * 0.45,
-        pivotY,
-        pivotZ + sideUZ * 0.45,
-        0.34,
-        12,
-        true
-      );
-      ctx.addLineBar(
-        brassTrimMat,
-        OBS_LX + sideUX * 0.42,
-        pivotY - 0.04,
-        OBS_LZ + sideUZ * 0.42,
-        OBS_LX + sideUX * 0.56,
-        pivotY - 0.04,
-        OBS_LZ + sideUZ * 0.56,
-        1.38,
-        22
-      );
-
-      // 4 Stacked beveled cast-iron counterweight discs on the counterweight end of the declination shaft
-      for (let cw = 0; cw < 4; cw++) {
-        const dOff = 1.65 + cw * 0.34;
-        ctx.addLineBar(
-          cw % 2 === 0 ? darkIronMat : blastSteelMat,
-          OBS_LX - sideUX * dOff,
-          pivotY - 0.12,
-          OBS_LZ - sideUZ * dOff,
-          OBS_LX - sideUX * (dOff + 0.26),
-          pivotY - 0.12,
-          OBS_LZ - sideUZ * (dOff + 0.26),
-          0.74 - cw * 0.03,
-          14,
-          cw === 0
-        );
-      }
-      ctx.addLineBar(
-        brassTrimMat,
-        OBS_LX - sideUX * 2.95,
-        pivotY - 0.15,
-        OBS_LZ - sideUZ * 2.95,
-        OBS_LX - sideUX * 3.15,
-        pivotY - 0.15,
-        OBS_LZ - sideUZ * 3.15,
-        0.26,
-        10
-      );
-
-      // Helper to evaluate a point at distance `s` along tube, `rSide` laterally, `rUp` perpendicularly
-      const tubePt = (s: number, rSide = 0, rUp = 0): [number, number, number] => [
-        pivotX + dirX * s + sideUX * rSide + upUX * rUp,
-        pivotY + dirY * s + upUY * rUp,
-        pivotZ + dirZ * s + sideUZ * rSide + upUZ * rUp,
-      ];
-
-      // Heavy cast-iron central Declination Cradle Sleeve gripping the optical tube around s in [-1.5, +1.5]
-      {
-        const [aX, aY, aZ] = tubePt(-1.55);
-        const [bX, bY, bZ] = tubePt(1.55);
-        ctx.addLineBar(blastSteelMat, aX, aY, aZ, bX, bY, bZ, 0.84, 16, true);
-      }
-
-      // Stepped/tapered 17.5m ivory-enamel main optical tube (thick center -> sleek forward & rear sections)
-      const sections: Array<[number, number, number, THREE.Material]> = [
-        [-6.2, -3.4, 0.56, telescopeIvoryMat],
-        [-3.4, -1.5, 0.72, telescopeIvoryMat],
-        [1.5, 5.2, 0.74, telescopeIvoryMat],
-        [5.2, 8.8, 0.68, telescopeIvoryMat],
-        [8.8, 11.4, 0.64, telescopeIvoryMat],
-      ];
-      for (const [s0, s1, rad, mat] of sections) {
-        const [p0x, p0y, p0z] = tubePt(s0);
-        const [p1x, p1y, p1z] = tubePt(s1);
-        ctx.addLineBar(mat, p0x, p0y, p0z, p1x, p1y, p1z, rad, 16, true);
-      }
-
-      // Riveted brass reinforcing cradle bands & clamping rings along the entire optical barrel
-      for (const [s, rad] of [
-        [-6.1, 0.61],
-        [-3.4, 0.77],
-        [-1.55, 0.89],
-        [1.55, 0.89],
-        [5.2, 0.79],
-        [8.8, 0.73],
-        [11.35, 0.75],
-      ] as const) {
-        const [p0x, p0y, p0z] = tubePt(s - 0.14);
-        const [p1x, p1y, p1z] = tubePt(s + 0.14);
-        ctx.addLineBar(brassTrimMat, p0x, p0y, p0z, p1x, p1y, p1z, rad, 16);
-      }
-
-      // 4 Longitudinal steel anti-flexure tension truss rods hugging the optical barrel (classic Lick/Yerkes detail!)
-      for (const [rs, ru] of [
-        [0.82, 0],
-        [-0.82, 0],
-        [0, 0.82],
-        [0, -0.82],
-      ] as const) {
-        const [p0x, p0y, p0z] = tubePt(-5.8, rs * 0.86, ru * 0.86);
-        const [p1x, p1y, p1z] = tubePt(11.2, rs * 0.88, ru * 0.88);
-        ctx.addLineBar(darkIronMat, p0x, p0y, p0z, p1x, p1y, p1z, 0.045, 6);
-      }
-
-      // Flared dark-steel Objective Dew Shield, brass lens cell collar & recessed doublet glass objective lens
-      {
-        const [d0x, d0y, d0z] = tubePt(11.35);
-        const [d1x, d1y, d1z] = tubePt(13.35);
-        ctx.addLineBar(blastSteelMat, d0x, d0y, d0z, d1x, d1y, d1z, 0.74, 16, true);
-        const [r0x, r0y, r0z] = tubePt(13.25);
-        const [r1x, r1y, r1z] = tubePt(13.42);
-        ctx.addLineBar(brassTrimMat, r0x, r0y, r0z, r1x, r1y, r1z, 0.78, 16);
-        const [l0x, l0y, l0z] = tubePt(11.65);
-        const [l1x, l1y, l1z] = tubePt(11.82);
-        ctx.addLineBar(lensGlassMat, l0x, l0y, l0z, l1x, l1y, l1z, 0.62, 16);
-      }
-
-      // Parallel Brass Guide Refractor Scope (+side) & Wide-Field Finder Scope (+up) with brass mounting rings!
-      {
-        // 5.8m Guide Refractor mounted along the right flank of the main tube
-        const [g0x, g0y, g0z] = tubePt(-5.2, 1.04, 0.12);
-        const [g1x, g1y, g1z] = tubePt(1.2, 1.04, 0.12);
-        ctx.addLineBar(brassTrimMat, g0x, g0y, g0z, g1x, g1y, g1z, 0.17, 10);
-        const [gd0x, gd0y, gd0z] = tubePt(1.15, 1.04, 0.12);
-        const [gd1x, gd1y, gd1z] = tubePt(1.75, 1.04, 0.12);
-        ctx.addLineBar(darkIronMat, gd0x, gd0y, gd0z, gd1x, gd1y, gd1z, 0.19, 10);
-        for (const bs of [-4.2, -1.6, 0.6]) {
-          const [b0x, b0y, b0z] = tubePt(bs, 0.65, 0.06);
-          const [b1x, b1y, b1z] = tubePt(bs, 1.04, 0.12);
-          ctx.addLineBar(brassTrimMat, b0x, b0y, b0z, b1x, b1y, b1z, 0.055, 6);
-        }
-        // Wide-field Finder Scope perched on top of the breech
-        const [f0x, f0y, f0z] = tubePt(-5.6, 0, 0.96);
-        const [f1x, f1y, f1z] = tubePt(-2.4, 0, 0.96);
-        ctx.addLineBar(brassTrimMat, f0x, f0y, f0z, f1x, f1y, f1z, 0.11, 8);
-        for (const fs of [-5.0, -3.0]) {
-          const [b0x, b0y, b0z] = tubePt(fs, 0, 0.56);
-          const [b1x, b1y, b1z] = tubePt(fs, 0, 0.96);
-          ctx.addLineBar(darkIronMat, b0x, b0y, b0z, b1x, b1y, b1z, 0.04, 6);
-        }
-      }
-
-      // Ornate Observer Breech: brass focuser drawtube, twin spoked focusing handwheels,
-      // star-diagonal prism housing, brass ocular eyepiece, glass-plate astrograph camera & slow-motion rod!
-      {
-        const [t0x, t0y, t0z] = tubePt(-6.2);
-        const [t1x, t1y, t1z] = tubePt(-7.15);
-        ctx.addLineBar(brassTrimMat, t0x, t0y, t0z, t1x, t1y, t1z, 0.34, 12);
-        const [e0x, e0y, e0z] = tubePt(-7.15);
-        const [e1x, e1y, e1z] = tubePt(-8.05);
-        ctx.addLineBar(brassTrimMat, e0x, e0y, e0z, e1x, e1y, e1z, 0.16, 10);
-        // Brass ocular cup at very end
-        const [o0x, o0y, o0z] = tubePt(-8.02);
-        const [o1x, o1y, o1z] = tubePt(-8.36);
-        ctx.addLineBar(darkIronMat, o0x, o0y, o0z, o1x, o1y, o1z, 0.11, 10);
-        // Twin brass focusing handwheels on left & right of focuser drawtube
-        for (const fs of [-1, 1] as const) {
-          const [w0x, w0y, w0z] = tubePt(-7.05, fs * 0.36, 0);
-          const [w1x, w1y, w1z] = tubePt(-7.05, fs * 0.44, 0);
-          ctx.addLineBar(brassTrimMat, w0x, w0y, w0z, w1x, w1y, w1z, 0.24, 12);
-        }
-        // Rectangular brass-and-mahogany glass-plate astrograph camera box bolted under the breech
-        const [camX, camY, camZ] = tubePt(-6.55, 0, -0.58);
-        ctx.addBox(crateWoodMat, camX, camY, camZ, 0.62, 0.46, 0.56, { ry: slitYaw, rx: -scopeElev });
-        ctx.addBox(brassTrimMat, camX, camY, camZ, 0.66, 0.08, 0.60, { ry: slitYaw, rx: -scopeElev });
-        // Long brass slow-motion declination control rod hanging down toward observer reach
-        const [r0x, r0y, r0z] = tubePt(-1.4, -0.78, -0.42);
-        const [r1x, r1y, r1z] = tubePt(-6.9, -0.52, -0.62);
-        ctx.addLineBar(brassTrimMat, r0x, r0y, r0z, r1x, r1y, r1z, 0.032, 6);
-      }
+      const gearTrackGeo = new THREE.TorusGeometry(OBS_INNER_DOME_R - 0.10, 0.24, 6, 28);
+      ctx.tmpGeos.push(gearTrackGeo);
+      const gearTrack = new THREE.Mesh(gearTrackGeo, brassTrimMat);
+      gearTrack.position.set(CX + OBS_LX, PAD_Y + OBS_WALL_H + 0.18, CZ + OBS_LZ);
+      gearTrack.rotation.x = Math.PI * 0.5;
+      ctx.tmpGroup.add(gearTrack);
     }
 
     skyObstacles.push({
@@ -4305,6 +4366,427 @@ export function createScienceInstallationSystem(
     });
 
     finalizeChunk(ctx, OBS_LX, OBS_LZ, 26.0, MAX_TOWER_VISIBLE_DIST);
+
+    // =========================================================================
+    // LIVE ARTICULATED ROTATING DOME, ALT-AZIMUTH TELESCOPE & RIDEABLE SEAT
+    // =========================================================================
+    const obsUp = new THREE.Vector3(0, 1, 0);
+    const obsA = new THREE.Vector3();
+    const obsB = new THREE.Vector3();
+    const obsMid = new THREE.Vector3();
+    const obsDir = new THREE.Vector3();
+    const obsQ = new THREE.Quaternion();
+
+    const makeBuilder = () => {
+      const tmp = new THREE.Group();
+      const geos: THREE.BufferGeometry[] = [];
+      const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+        geos.push(g);
+        return g;
+      };
+      const addBox = (
+        mat: THREE.Material,
+        x: number,
+        y: number,
+        z: number,
+        w: number,
+        h: number,
+        d: number,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        tmp.add(m);
+      };
+      const addCyl = (
+        mat: THREE.Material,
+        x: number,
+        y: number,
+        z: number,
+        rt: number,
+        rb: number,
+        h: number,
+        segs: number,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        const m = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rt, rb, h, segs)), mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        tmp.add(m);
+      };
+      const addBar = (
+        mat: THREE.Material,
+        ax: number,
+        ay: number,
+        az: number,
+        bx: number,
+        by: number,
+        bz: number,
+        rad: number,
+        segs = 8
+      ) => {
+        obsA.set(ax, ay, az);
+        obsB.set(bx, by, bz);
+        obsDir.subVectors(obsB, obsA);
+        const len = obsDir.length();
+        if (len < 1e-4) return;
+        obsMid.addVectors(obsA, obsB).multiplyScalar(0.5);
+        obsDir.divideScalar(len);
+        obsQ.setFromUnitVectors(obsUp, obsDir);
+        const m = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rad, rad, len, segs)), mat);
+        m.position.copy(obsMid);
+        m.quaternion.copy(obsQ);
+        tmp.add(m);
+      };
+      const bakeInto = (target: THREE.Group) => {
+        tmp.updateMatrixWorld(true);
+        const parts = bakeGroupToParts(tmp, regGeo);
+        for (let i = 0; i < parts.length; i++) {
+          const m = new THREE.Mesh(parts[i].geo, parts[i].mat);
+          m.receiveShadow = true;
+          target.add(m);
+        }
+        for (let i = 0; i < geos.length; i++) geos[i].dispose();
+      };
+      return { tmp, trackGeo, addBox, addCyl, addBar, bakeInto };
+    };
+
+    // Root azimuth turntable group (rotates smoothly 360° around the central pier)
+    obsAzimuthGroup = new THREE.Group();
+    obsAzimuthGroup.position.set(CX + OBS_LX, PAD_Y, CZ + OBS_LZ);
+    obsAzimuthGroup.rotation.y = obsAzimuth;
+    group.add(obsAzimuthGroup);
+
+    // 1. LIVE ROTATING PARALLEL-SLIT DOUBLE-WALLED HEMISPHERICAL DOME
+    obsDomeGroup = new THREE.Group();
+    obsDomeGroup.position.set(0, OBS_WALL_H, 0);
+    obsAzimuthGroup.add(obsDomeGroup);
+    {
+      const b = makeBuilder();
+      const archR = Math.sqrt(OBS_DOME_R * OBS_DOME_R - OBS_SLIT_HALF_W * OBS_SLIT_HALF_W);
+
+      for (const side of [-1, 1] as const) {
+        // Exterior silver riveted parallel-slit dome shell
+        const outerGeo = b.trackGeo(
+          buildParallelSlitDomeGeo(OBS_DOME_R, OBS_SLIT_HALF_W, side, false, 6.0, 3.0)
+        );
+        b.tmp.add(new THREE.Mesh(outerGeo, domeSilverMat));
+
+        // Interior dark riveted architectural-steel dome ceiling shell (inward normals)
+        const innerGeo = b.trackGeo(
+          buildParallelSlitDomeGeo(OBS_INNER_DOME_R, OBS_SLIT_HALF_W, side, true, 8.0, 4.0)
+        );
+        b.tmp.add(new THREE.Mesh(innerGeo, domeInteriorMat));
+
+        // Thick arched steel shutter box-girders capping the 0.38m double-wall along both slit edges
+        const ribGeo = b.trackGeo(new THREE.TorusGeometry(archR - 0.04, 0.36, 8, 28, Math.PI));
+        const ribMesh = new THREE.Mesh(ribGeo, blastSteelMat);
+        ribMesh.position.set(side * OBS_SLIT_HALF_W, 0, 0);
+        ribMesh.rotation.y = Math.PI * 0.5;
+        b.tmp.add(ribMesh);
+
+        // Curved interior steel structural arch ribs parallel to the observing slit
+        for (const aFrac of [0.22, 0.48, 0.74]) {
+          const alphaMin = Math.asin(OBS_SLIT_HALF_W / OBS_INNER_DOME_R);
+          const alpha = alphaMin + (Math.PI * 0.5 - alphaMin) * aFrac;
+          const rSlice = (OBS_INNER_DOME_R - 0.08) * Math.cos(alpha);
+          const mRibGeo = b.trackGeo(new THREE.TorusGeometry(rSlice, 0.13, 6, 20, Math.PI));
+          const mRib = new THREE.Mesh(mRibGeo, darkIronMat);
+          mRib.position.set(side * (OBS_INNER_DOME_R - 0.08) * Math.sin(alpha), 0, 0);
+          mRib.rotation.y = Math.PI * 0.5;
+          b.tmp.add(mRib);
+        }
+
+        // Split horizontal steel purlin arcs along each side half (never crossing the open slit!)
+        for (const elev of [0.36, 0.76]) {
+          const rRing = (OBS_INNER_DOME_R - 0.10) * Math.cos(elev);
+          const yRing = (OBS_INNER_DOME_R - 0.10) * Math.sin(elev);
+          if (rRing <= OBS_SLIT_HALF_W + 0.35) continue;
+          const cutAng = Math.asin(THREE.MathUtils.clamp((OBS_SLIT_HALF_W + 0.12) / rRing, 0, 0.96));
+          const arcSpan = Math.PI - 2 * cutAng;
+          if (arcSpan <= 0.15) continue;
+          const purlGeo = b.trackGeo(new THREE.TorusGeometry(rRing, 0.12, 6, 18, arcSpan));
+          const purl = new THREE.Mesh(purlGeo, darkIronMat);
+          purl.position.set(0, yRing, 0);
+          purl.rotation.x = Math.PI * 0.5;
+          purl.rotation.y = side === 1 ? Math.PI * 0.5 - cutAng : -Math.PI * 0.5 - cutAng;
+          b.tmp.add(purl);
+        }
+      }
+
+      // Curved riveted-steel rear dome shutter arch behind zenith (beta in [0.64*PI, PI])
+      b.tmp.add(
+        new THREE.Mesh(
+          b.trackGeo(
+            buildRearSlitShutterGeo(OBS_DOME_R, OBS_SLIT_HALF_W, OBS_REAR_SHUTTER_BETA, false, 1.5, 2.0)
+          ),
+          domeSilverMat
+        )
+      );
+      b.tmp.add(
+        new THREE.Mesh(
+          b.trackGeo(
+            buildRearSlitShutterGeo(OBS_INNER_DOME_R, OBS_SLIT_HALF_W, OBS_REAR_SHUTTER_BETA, true, 1.8, 2.4)
+          ),
+          domeInteriorMat
+        )
+      );
+      // Heavy riveted crossbar beam framing the top edge of the rear shutter behind zenith
+      const rearTopR = Math.sqrt(OBS_DOME_R * OBS_DOME_R - OBS_SLIT_HALF_W * OBS_SLIT_HALF_W) - 0.14;
+      b.addBox(
+        blastSteelMat,
+        0,
+        rearTopR * Math.sin(OBS_REAR_SHUTTER_BETA),
+        rearTopR * Math.cos(OBS_REAR_SHUTTER_BETA),
+        OBS_SLIT_HALF_W * 2.04,
+        0.34,
+        0.42,
+        OBS_REAR_SHUTTER_BETA - Math.PI * 0.5,
+        0,
+        0
+      );
+
+      // Rotating brass gallery boarding marker lantern suspended via overhead L-bracket strictly inside the inner rail (r = 7.96m)
+      // so the gallery walkway has full 4.6m overhead clearance while marking the live telescope boarding station!
+      const lanternY = OBS_GALLERY_Y - OBS_WALL_H + 1.15;
+      const lanternZ = -(galInnerR - 0.24);
+      const domeRimZ = -(OBS_INNER_DOME_R - 0.32);
+      for (const sx of [-0.45, 0.45] as const) {
+        b.addBar(darkIronMat, sx, 0.08, domeRimZ, sx, 0.08, lanternZ, 0.04, 6);
+        b.addBar(darkIronMat, sx, 0.08, lanternZ, sx, lanternY + 0.13, lanternZ, 0.036, 6);
+      }
+      b.addBox(brassTrimMat, 0, lanternY, lanternZ, 1.18, 0.26, 0.16);
+      b.addBox(obsDialMat, 0, lanternY, lanternZ - 0.08, 0.96, 0.16, 0.04);
+
+      b.bakeInto(obsDomeGroup);
+    }
+
+    // 2. ALT-AZIMUTH TURNTABLE & SWEEPING CAST-IRON FORK YOKE MOUNT (in obsAzimuthGroup)
+    {
+      const b = makeBuilder();
+      const mountY = 9.50;
+
+      // Bolted cast-iron azimuth turntable base + 12 brass hex bolts + engraved brass Azimuth Setting Circle
+      b.addCyl(darkIronMat, 0, mountY, 0, 2.15, 2.35, 0.48, 16);
+      b.addCyl(brassTrimMat, 0, mountY + 0.34, 0, 2.02, 2.02, 0.16, 24);
+      b.addCyl(darkIronMat, 0, mountY + 0.52, 0, 1.72, 1.92, 0.24, 16);
+      for (let k = 0; k < 12; k++) {
+        const ba = (k / 12) * Math.PI * 2;
+        b.addCyl(brassTrimMat, Math.cos(ba) * 1.98, mountY + 0.26, Math.sin(ba) * 1.98, 0.075, 0.075, 0.12, 6);
+      }
+
+      // Clock-drive mechanical governor box & brass flywheels bolted to the azimuth turntable flank
+      b.addBox(blastSteelMat, -1.85, mountY - 1.2, 0.15, 0.95, 1.65, 1.10);
+      b.addCyl(brassTrimMat, -2.36, mountY - 0.9, 0.15, 0.36, 0.36, 0.12, 14, 0, 0, Math.PI * 0.5);
+      b.addCyl(brassTrimMat, -2.36, mountY - 1.55, 0.15, 0.24, 0.24, 0.12, 12, 0, 0, Math.PI * 0.5);
+
+      // Heavy cast-iron fork saddle platform & forward cast-iron counterweight pack balancing rear-swept yoke
+      b.addBox(darkIronMat, 0, mountY + 0.92, -0.15, 3.25, 0.62, 3.20);
+      for (let cw = 0; cw < 4; cw++) {
+        b.addBox(
+          cw % 2 === 0 ? darkIronMat : blastSteelMat,
+          0,
+          mountY + 0.95 + cw * 0.28,
+          1.55,
+          2.25 - cw * 0.12,
+          0.22,
+          0.88
+        );
+      }
+
+      // Twin sweeping Art Deco cast-iron Alt-Azimuth Fork Yoke Arms rising to trunnions at (±1.48, 12.90, -1.80)
+      for (const side of [-1, 1] as const) {
+        const sx = side * 1.48;
+        b.addBar(darkIronMat, sx, mountY + 0.95, -0.35, sx, OBS_PIVOT_Y, OBS_PIVOT_Z, 0.44, 10);
+        b.addBar(blastSteelMat, sx, mountY + 1.05, 0.55, sx, OBS_PIVOT_Y - 0.45, OBS_PIVOT_Z + 0.25, 0.22, 8);
+        // Trunnion bearing cap housing + large engraved brass Altitude Setting Circle
+        b.addCyl(darkIronMat, sx, OBS_PIVOT_Y, OBS_PIVOT_Z, 0.68, 0.68, 0.54, 14, 0, 0, Math.PI * 0.5);
+        b.addCyl(brassTrimMat, side * 1.12, OBS_PIVOT_Y, OBS_PIVOT_Z, 1.24, 1.24, 0.12, 22, 0, 0, Math.PI * 0.5);
+      }
+      // Structural fork yoke cross-tie beam behind pier top
+      b.addBar(darkIronMat, -1.48, mountY + 1.65, -0.95, 1.48, mountY + 1.65, -0.95, 0.24, 8);
+
+      b.bakeInto(obsAzimuthGroup);
+    }
+
+    // 3. GIANT 17.5m ALT-AZIMUTH REFRACTING TELESCOPE OPTICAL TUBE (pivots in altitude around X!)
+    obsTubeGroup = new THREE.Group();
+    obsTubeGroup.position.set(0, OBS_PIVOT_Y, OBS_PIVOT_Z);
+    obsTubeGroup.rotation.x = -obsAltitude;
+    obsAzimuthGroup.add(obsTubeGroup);
+    {
+      const b = makeBuilder();
+
+      // Horizontal altitude trunnion cross-axle + heavy central cast-iron cradle sleeve
+      b.addBar(darkIronMat, -1.78, 0, 0, 1.78, 0, 0, 0.30, 12);
+      b.addBar(blastSteelMat, 0, 0, -1.45, 0, 0, 1.45, 0.84, 16);
+
+      // Stepped/tapered 17.5m ivory-enamel main optical tube (along +Z in local tube space)
+      const sections: Array<[number, number, number, THREE.Material]> = [
+        [-4.5, -2.5, 0.58, telescopeIvoryMat],
+        [-2.5, -1.45, 0.72, telescopeIvoryMat],
+        [1.45, 5.0, 0.74, telescopeIvoryMat],
+        [5.0, 8.4, 0.68, telescopeIvoryMat],
+        [8.4, 11.2, 0.64, telescopeIvoryMat],
+      ];
+      for (const [s0, s1, rad, mat] of sections) {
+        b.addBar(mat, 0, 0, s0, 0, 0, s1, rad, 16);
+      }
+
+      // Riveted brass reinforcing cradle bands & clamping rings along the entire optical barrel
+      for (const [s, rad] of [
+        [-4.45, 0.63],
+        [-2.5, 0.77],
+        [-1.45, 0.89],
+        [1.45, 0.89],
+        [5.0, 0.79],
+        [8.4, 0.73],
+        [11.15, 0.75],
+      ] as const) {
+        b.addBar(brassTrimMat, 0, 0, s - 0.13, 0, 0, s + 0.13, rad, 16);
+      }
+
+      // 4 Longitudinal steel anti-flexure tension truss rods hugging the optical barrel
+      for (const [rx, ry] of [
+        [0.82, 0],
+        [-0.82, 0],
+        [0, 0.82],
+        [0, -0.82],
+      ] as const) {
+        b.addBar(darkIronMat, rx * 0.86, ry * 0.86, -4.3, rx * 0.88, ry * 0.88, 11.0, 0.045, 6);
+      }
+
+      // Flared dark-steel Objective Dew Shield, brass lens cell collar & recessed doublet glass objective lens
+      b.addBar(blastSteelMat, 0, 0, 11.15, 0, 0, 13.20, 0.74, 16);
+      b.addBar(brassTrimMat, 0, 0, 13.10, 0, 0, 13.28, 0.78, 16);
+      b.addBar(lensGlassMat, 0, 0, 11.55, 0, 0, 11.72, 0.62, 16);
+
+      // Parallel 5.8m Brass Guide Refractor Scope (+X flank) & Wide-Field Finder Scope (+Y top)
+      b.addBar(brassTrimMat, 1.04, 0.12, -4.2, 1.04, 0.12, 1.6, 0.17, 10);
+      b.addBar(darkIronMat, 1.04, 0.12, 1.55, 1.04, 0.12, 2.15, 0.19, 10);
+      for (const bs of [-3.4, -1.2, 0.9]) {
+        b.addBar(brassTrimMat, 0.64, 0.06, bs, 1.04, 0.12, bs, 0.055, 6);
+      }
+      b.addBar(brassTrimMat, 0, 0.96, -4.3, 0, 0.96, -1.3, 0.11, 8);
+      for (const fs of [-3.9, -1.9]) {
+        b.addBar(darkIronMat, 0, 0.56, fs, 0, 0.96, fs, 0.04, 6);
+      }
+
+      // Ornate Observer Breech: brass focuser drawtube, ocular eyepiece, astrograph camera & seat yoke pins
+      b.addBar(brassTrimMat, 0, 0, -4.5, 0, 0, -5.25, 0.34, 12);
+      b.addBar(brassTrimMat, 0, 0, -5.25, 0, 0, -5.65, 0.16, 10);
+      b.addBar(darkIronMat, 0, 0, -5.62, 0, 0, -5.88, 0.11, 10);
+      // Mahogany-and-brass glass-plate astrograph camera bolted beneath the breech
+      b.addBox(crateWoodMat, 0, -0.60, -4.85, 0.60, 0.42, 0.54);
+      b.addBox(brassTrimMat, 0, -0.60, -4.85, 0.64, 0.08, 0.58);
+      // Sturdy rear steel gimbal yoke arms extending cleanly back to the rideable observer seat hinge!
+      for (const side of [-1, 1] as const) {
+        b.addBar(darkIronMat, side * 0.44, -0.22, -4.55, side * 0.48, OBS_SEAT_RUP, OBS_SEAT_S, 0.065, 8);
+        b.addBar(brassTrimMat, side * 0.36, 0.08, -4.60, side * 0.48, OBS_SEAT_RUP, OBS_SEAT_S, 0.04, 6);
+      }
+      b.addBar(brassTrimMat, -0.54, OBS_SEAT_RUP, OBS_SEAT_S, 0.54, OBS_SEAT_RUP, OBS_SEAT_S, 0.055, 8);
+
+      b.bakeInto(obsTubeGroup);
+    }
+
+    // 4. RIDEABLE GRAVITY-LEVELED ASTRONOMER'S OBSERVING CHAIR (stays upright in world Y!)
+    obsSeatGroup = new THREE.Group();
+    obsAzimuthGroup.add(obsSeatGroup);
+    {
+      const b = makeBuilder();
+
+      // Twin vertical steel & brass gimbal suspension frames hanging down from hinge pins (±0.48, 0, 0)
+      for (const side of [-1, 1] as const) {
+        const sx = side * 0.46;
+        // Upper yoke trunnion cuff
+        b.addCyl(brassTrimMat, sx, 0, 0, 0.09, 0.09, 0.14, 10, 0, 0, Math.PI * 0.5);
+        // Side suspension frame down to seat cradle & footrest
+        b.addBar(darkIronMat, sx, 0, 0, sx, -0.34, -0.34, 0.045, 6);
+        b.addBar(darkIronMat, sx, 0, 0, sx, -0.78, 0.04, 0.04, 6);
+        b.addBar(darkIronMat, sx, -0.34, -0.34, sx, -0.78, 0.04, 0.04, 6);
+        b.addBar(brassTrimMat, sx, -0.34, -0.66, sx, 0.36, -0.68, 0.038, 6);
+        // Padded leather armrests
+        b.addBox(obsLeatherMat, side * 0.39, -0.05, -0.34, 0.12, 0.08, 0.58);
+        b.addBar(brassTrimMat, side * 0.39, -0.34, -0.08, side * 0.39, -0.08, -0.08, 0.03, 6);
+      }
+
+      // Plush tufted oxblood-leather seat cushion & curved upholstered backrest + riveted brass trim
+      b.addBox(darkIronMat, 0, -0.40, -0.35, 0.86, 0.08, 0.68);
+      b.addBox(obsLeatherMat, 0, -0.31, -0.34, 0.76, 0.14, 0.62);
+      b.addBox(obsLeatherMat, 0, 0.08, -0.66, 0.74, 0.74, 0.14, -0.10, 0, 0);
+      b.addBox(brassTrimMat, 0, 0.45, -0.70, 0.78, 0.06, 0.06);
+
+      // Cast-iron & brass footrest stirrup bar
+      b.addBox(darkIronMat, 0, -0.78, 0.04, 0.84, 0.06, 0.24);
+      b.addBar(brassTrimMat, -0.44, -0.78, 0.14, 0.44, -0.78, 0.14, 0.032, 8);
+
+      // Forward brass slow-motion instrument crossbar & illuminated alt-azimuth vernier dial plate
+      b.addBar(brassTrimMat, -0.46, 0.08, 0.12, 0.46, 0.08, 0.12, 0.032, 8);
+      b.addBar(darkIronMat, -0.46, 0, 0, -0.46, 0.08, 0.12, 0.032, 6);
+      b.addBar(darkIronMat, 0.46, 0, 0, 0.46, 0.08, 0.12, 0.032, 6);
+      b.addBox(darkIronMat, 0, 0.07, 0.16, 0.34, 0.18, 0.06, -0.52, 0, 0);
+      b.addBox(obsDialMat, 0, 0.08, 0.13, 0.28, 0.13, 0.02, -0.52, 0, 0);
+
+      b.bakeInto(obsSeatGroup);
+
+      // Twin live-spinning spoked brass handwheels (Left = Azimuth Drive, Right = Altitude Drive)
+      const buildHandwheel = (): THREE.Group => {
+        const wg = new THREE.Group();
+        const wb = makeBuilder();
+        const rimGeo = wb.trackGeo(new THREE.TorusGeometry(0.16, 0.022, 6, 16));
+        const rim = new THREE.Mesh(rimGeo, brassTrimMat);
+        rim.rotation.y = Math.PI * 0.5;
+        wb.tmp.add(rim);
+        wb.addCyl(darkIronMat, 0, 0, 0, 0.045, 0.045, 0.08, 8, 0, 0, Math.PI * 0.5);
+        for (let sp = 0; sp < 4; sp++) {
+          const sa = (sp / 4) * Math.PI;
+          wb.addBar(
+            brassTrimMat,
+            0,
+            Math.cos(sa) * -0.15,
+            Math.sin(sa) * -0.15,
+            0,
+            Math.cos(sa) * 0.15,
+            Math.sin(sa) * 0.15,
+            0.015,
+            5
+          );
+        }
+        wb.bakeInto(wg);
+        return wg;
+      };
+
+      obsAzWheelGroup = buildHandwheel();
+      obsAzWheelGroup.position.set(-0.36, 0.08, 0.12);
+      obsSeatGroup.add(obsAzWheelGroup);
+
+      obsAltWheelGroup = buildHandwheel();
+      obsAltWheelGroup.position.set(0.36, 0.08, 0.12);
+      obsSeatGroup.add(obsAltWheelGroup);
+    }
+
+    // Initialize exact seat position & world matrices
+    const syncObservatoryTransforms = () => {
+      if (!obsAzimuthGroup || !obsTubeGroup || !obsSeatGroup || !obsDomeGroup) return;
+      obsAzimuthGroup.rotation.y = obsAzimuth;
+      obsTubeGroup.rotation.x = -obsAltitude;
+      const sinAlt = Math.sin(obsAltitude);
+      const cosAlt = Math.cos(obsAltitude);
+      obsSeatGroup.position.set(
+        0,
+        OBS_PIVOT_Y + OBS_SEAT_S * sinAlt + OBS_SEAT_RUP * cosAlt,
+        OBS_PIVOT_Z + OBS_SEAT_S * cosAlt - OBS_SEAT_RUP * sinAlt
+      );
+      obsAzimuthGroup.updateMatrixWorld(true);
+      obsDomeWorldMat.copy(obsDomeGroup.matrixWorld);
+      obsTubeWorldMat.copy(obsTubeGroup.matrixWorld);
+    };
+    syncObservatoryTransforms();
   }
 
   // =========================================================================
@@ -5630,13 +6112,30 @@ export function createScienceInstallationSystem(
   }
 
   // =========================================================================
-  // 10. Runtime Update (Rotating Radar Dish, Pulsing Beacons & Chunk Culling)
+  // 10. Runtime Update (Rotating Radar Dish, Observatory Dome/Telescope & Chunk Culling)
   // =========================================================================
   let nearRegionCached = false;
   let radarDishVisibleCached = false;
+  let obsSlewSteppedThisFrame = false;
+
+  const syncObservatoryLiveTransforms = () => {
+    if (!obsAzimuthGroup || !obsTubeGroup || !obsSeatGroup || !obsDomeGroup) return;
+    obsAzimuthGroup.rotation.y = obsAzimuth;
+    obsTubeGroup.rotation.x = -obsAltitude;
+    const sinAlt = Math.sin(obsAltitude);
+    const cosAlt = Math.cos(obsAltitude);
+    obsSeatGroup.position.set(
+      0,
+      OBS_PIVOT_Y + OBS_SEAT_S * sinAlt + OBS_SEAT_RUP * cosAlt,
+      OBS_PIVOT_Z + OBS_SEAT_S * cosAlt - OBS_SEAT_RUP * sinAlt
+    );
+    obsAzimuthGroup.updateMatrixWorld(true);
+    obsDomeWorldMat.copy(obsDomeGroup.matrixWorld);
+    obsTubeWorldMat.copy(obsTubeGroup.matrixWorld);
+  };
 
   const update = (
-    _delta: number,
+    delta: number,
     elapsed: number,
     playerPos: THREE.Vector3,
     visibleOnSurface: boolean
@@ -5651,6 +6150,8 @@ export function createScienceInstallationSystem(
     shadowVolumeGroup.visible = nearRegion;
     if (!nearRegion) {
       radarDishVisibleCached = false;
+      obsVisibleCached = false;
+      obsSlewSteppedThisFrame = false;
       return;
     }
 
@@ -5669,6 +6170,33 @@ export function createScienceInstallationSystem(
     if (radarDriveShaftGroup) {
       radarDriveShaftGroup.rotation.y = radarYaw;
       radarDriveShaftGroup.visible = radarDishVisibleCached;
+    }
+
+    // 1B. Sync Live Rotating Observatory Dome, Alt-Azimuth Telescope & Rideable Seat
+    if (!obsSlewSteppedThisFrame && (Math.abs(obsAzVel) > 1e-4 || Math.abs(obsAltVel) > 1e-4)) {
+      obsAzVel = THREE.MathUtils.damp(obsAzVel, 0, 5.5, delta);
+      obsAltVel = THREE.MathUtils.damp(obsAltVel, 0, 6.0, delta);
+      const dAz = obsAzVel * delta;
+      const prevAlt = obsAltitude;
+      obsAzimuth += dAz;
+      obsAltitude = THREE.MathUtils.clamp(obsAltitude + obsAltVel * delta, OBS_MIN_ALT, OBS_MAX_ALT);
+      const dAlt = obsAltitude - prevAlt;
+      if (obsAzWheelGroup) obsAzWheelGroup.rotation.x += dAz * 26.0;
+      if (obsAltWheelGroup) obsAltWheelGroup.rotation.x += dAlt * 28.0;
+      obsSlewSpeedCached = Math.hypot(obsAzVel, obsAltVel);
+    } else if (!obsSlewSteppedThisFrame) {
+      obsSlewSpeedCached = 0;
+    }
+    obsSlewSteppedThisFrame = false;
+
+    if (obsAzimuthGroup) {
+      const odx = CX + OBS_LX - px;
+      const odz = CZ + OBS_LZ - pz;
+      obsVisibleCached = Math.hypot(odx, odz) <= MAX_TOWER_VISIBLE_DIST;
+      obsAzimuthGroup.visible = obsVisibleCached;
+      if (obsVisibleCached) {
+        syncObservatoryLiveTransforms();
+      }
     }
 
     // 2. Pulsing crimson aviation warning beacons atop the 3 giant radio masts
@@ -5710,6 +6238,123 @@ export function createScienceInstallationSystem(
         ch.shadowMesh.visible = d <= MAX_SHADOW_DIST;
       }
     }
+  };
+
+  // =========================================================================
+  // 10B. Observatory Telescope Riding, Slewing & Boarding Helpers
+  // =========================================================================
+  const _obsSeatLocalScratch = new THREE.Vector3();
+
+  const isNearTelescopeSeat = (x: number, footY: number, z: number): boolean => {
+    if (!nearRegionCached || !obsSeatGroup) return false;
+    const relFootY = footY - PAD_Y;
+    if (relFootY < OBS_GALLERY_Y - 1.35 || relFootY > OBS_GALLERY_Y + 3.6) return false;
+    const lx = x - CX - OBS_LX;
+    const lz = z - CZ - OBS_LZ;
+    if (Math.hypot(lx, lz) > OBS_R + 0.6) return false;
+
+    // Distance to the rotating brass boarding marker lantern on the inner gallery rail (r = 8.2m behind tube)
+    const sinAz = Math.sin(obsAzimuth);
+    const cosAz = Math.cos(obsAzimuth);
+    const lanternX = -sinAz * 8.2;
+    const lanternZ = -cosAz * 8.2;
+    if (Math.hypot(lx - lanternX, lz - lanternZ) <= 4.8) return true;
+
+    // Also allow boarding whenever standing close to the suspended observer chair itself
+    const seatLocalZ = obsSeatGroup.position.z;
+    const seatX = sinAz * seatLocalZ;
+    const seatZ = cosAz * seatLocalZ;
+    return Math.hypot(lx - seatX, lz - seatZ) <= 5.4;
+  };
+
+  const slewTelescope = (
+    azInput: number,
+    altInput: number,
+    brisk: boolean,
+    delta: number
+  ): { dAz: number; dAlt: number; slewSpeed: number } => {
+    const azMax = brisk ? 0.30 : 0.15;
+    const altMax = brisk ? 0.25 : 0.13;
+    obsAzVel = THREE.MathUtils.damp(obsAzVel, THREE.MathUtils.clamp(azInput, -1, 1) * azMax, 5.2, delta);
+    obsAltVel = THREE.MathUtils.damp(obsAltVel, THREE.MathUtils.clamp(altInput, -1, 1) * altMax, 5.8, delta);
+
+    const prevAz = obsAzimuth;
+    const prevAlt = obsAltitude;
+    obsAzimuth += obsAzVel * delta;
+    const nextAlt = obsAltitude + obsAltVel * delta;
+    obsAltitude = THREE.MathUtils.clamp(nextAlt, OBS_MIN_ALT, OBS_MAX_ALT);
+    if (
+      (obsAltitude <= OBS_MIN_ALT + 1e-5 && obsAltVel < 0) ||
+      (obsAltitude >= OBS_MAX_ALT - 1e-5 && obsAltVel > 0)
+    ) {
+      obsAltVel = 0;
+    }
+
+    const dAz = obsAzimuth - prevAz;
+    const dAlt = obsAltitude - prevAlt;
+    if (obsAzWheelGroup) obsAzWheelGroup.rotation.x += dAz * 26.0;
+    if (obsAltWheelGroup) obsAltWheelGroup.rotation.x += dAlt * 28.0;
+
+    obsSlewSpeedCached = Math.hypot(obsAzVel, obsAltVel);
+    obsSlewSteppedThisFrame = true;
+    syncObservatoryLiveTransforms();
+    return { dAz, dAlt, slewSpeed: obsSlewSpeedCached };
+  };
+
+  const getTelescopeState = (out: ObservatoryTelescopeState): ObservatoryTelescopeState => {
+    const cosAlt = Math.cos(obsAltitude);
+    const dirX = Math.sin(obsAzimuth) * cosAlt;
+    const dirY = Math.sin(obsAltitude);
+    const dirZ = Math.cos(obsAzimuth) * cosAlt;
+    const compassDeg = (((Math.atan2(dirX, -dirZ) * 180) / Math.PI) % 360 + 360) % 360;
+    const altDeg = (obsAltitude * 180) / Math.PI;
+    out.azimuth = obsAzimuth;
+    out.altitude = obsAltitude;
+    out.compassDeg = compassDeg;
+    out.altDeg = altDeg;
+    out.dirX = dirX;
+    out.dirY = dirY;
+    out.dirZ = dirZ;
+    out.slewSpeed = obsSlewSpeedCached;
+    return out;
+  };
+
+  const computeTelescopeSeatEyeWorld = (out: THREE.Vector3): void => {
+    if (!obsSeatGroup) {
+      out.set(CX + OBS_LX, PAD_Y + OBS_GALLERY_Y + 3.0, CZ + OBS_LZ);
+      return;
+    }
+    _obsSeatLocalScratch.set(0, 0.56, -0.24);
+    out.copy(_obsSeatLocalScratch).applyMatrix4(obsSeatGroup.matrixWorld);
+  };
+
+  const computeTelescopeEyepieceWorld = (out: THREE.Vector3): void => {
+    if (!obsTubeGroup) {
+      out.set(CX + OBS_LX, PAD_Y + OBS_PIVOT_Y, CZ + OBS_LZ);
+      return;
+    }
+    // Place optical eyepiece camera right outside the objective lens exit pupil (s = +13.35)
+    // so zero tube or dome geometry obstructs the magnified starfield & bright moon view!
+    _obsSeatLocalScratch.set(0, 0, 13.35);
+    out.copy(_obsSeatLocalScratch).applyMatrix4(obsTubeGroup.matrixWorld);
+  };
+
+  const computeTelescopeExitWorldPos = (out: THREE.Vector3): void => {
+    // Disembark onto the solid Upper Observation Gallery directly behind the telescope,
+    // snapping cleanly outside the stairwell cutout [3.35, 4.46] and desk [4.94, 5.44].
+    let ang = Math.atan2(-Math.cos(obsAzimuth), -Math.sin(obsAzimuth));
+    if (ang < 0) ang += Math.PI * 2;
+    if (ang >= 3.35 && ang <= 4.46) {
+      ang = Math.abs(ang - 3.35) <= Math.abs(ang - 4.46) ? 3.28 : 4.54;
+    } else if (ang >= 4.94 && ang <= 5.44) {
+      ang = Math.abs(ang - 4.94) <= Math.abs(ang - 5.44) ? 4.88 : 5.50;
+    }
+    const exitR = 9.65;
+    out.set(
+      CX + OBS_LX + Math.cos(ang) * exitR,
+      PAD_Y + OBS_GALLERY_Y + 1.72,
+      CZ + OBS_LZ + Math.sin(ang) * exitR
+    );
   };
 
   // =========================================================================
@@ -5847,7 +6492,7 @@ export function createScienceInstallationSystem(
     if (Math.hypot(lx - OBS_LX, lz - OBS_LZ) <= OBS_R + 1.5) {
       return relY >= OBS_GALLERY_Y - 0.5
         ? 'Sector IX · Observatory Telescope Gallery'
-        : 'Sector IX · Equatorial Telescope Observatory';
+        : 'Sector IX · Alt-Azimuth Telescope Observatory';
     }
     if (lx >= 16 && lx <= 52 && lz >= -48 && lz <= -18) {
       return 'Sector IX · Bunker Beta (High-Voltage Radio)';
@@ -5865,7 +6510,7 @@ export function createScienceInstallationSystem(
   };
 
   // =========================================================================
-  // 13. Dynamic Shadow Volume Appenders for Live Rotating Radar Dish
+  // 13. Dynamic Shadow Volume Appenders (Rotating Radar Dish + Observatory Dome & Telescope)
   // =========================================================================
   const appendShadowOccluders: DynamicTrainOccluderAppender = (
     cone: ConeLightData,
@@ -5874,9 +6519,10 @@ export function createScienceInstallationSystem(
     getBuffer,
     ptr
   ) => {
-    if (!group.visible || !radarDishVisibleCached) return ptr;
+    if (!group.visible) return ptr;
     if (
-      !sphereIntersectsCone(
+      radarDishVisibleCached &&
+      sphereIntersectsCone(
         radarDishWorldCenter.x,
         radarDishWorldCenter.y,
         radarDishWorldCenter.z,
@@ -5884,18 +6530,43 @@ export function createScienceInstallationSystem(
         cone
       )
     ) {
-      return ptr;
+      const buf = getBuffer(ptr + radarDishOccluderTemplate.maxOutputTriangles * 9);
+      ptr = extrudePerspectiveIntoBuffer(
+        radarDishOccluderTemplate,
+        radarDishWorldMat,
+        cone.origin,
+        extrudeDist,
+        bias,
+        buf,
+        ptr
+      );
     }
-    const buf = getBuffer(ptr + radarDishOccluderTemplate.maxOutputTriangles * 9);
-    return extrudePerspectiveIntoBuffer(
-      radarDishOccluderTemplate,
-      radarDishWorldMat,
-      cone.origin,
-      extrudeDist,
-      bias,
-      buf,
-      ptr
-    );
+    if (
+      obsVisibleCached &&
+      sphereIntersectsCone(obsWorldCenter.x, obsWorldCenter.y, obsWorldCenter.z, 15.5, cone)
+    ) {
+      const buf1 = getBuffer(ptr + obsDomeOccluderTemplate.maxOutputTriangles * 9);
+      ptr = extrudePerspectiveIntoBuffer(
+        obsDomeOccluderTemplate,
+        obsDomeWorldMat,
+        cone.origin,
+        extrudeDist,
+        bias,
+        buf1,
+        ptr
+      );
+      const buf2 = getBuffer(ptr + obsTubeOccluderTemplate.maxOutputTriangles * 9);
+      ptr = extrudePerspectiveIntoBuffer(
+        obsTubeOccluderTemplate,
+        obsTubeWorldMat,
+        cone.origin,
+        extrudeDist,
+        bias,
+        buf2,
+        ptr
+      );
+    }
+    return ptr;
   };
 
   const appendDirectionalShadowOccluders: DynamicTrainDirectionalOccluderAppender = (
@@ -5906,20 +6577,50 @@ export function createScienceInstallationSystem(
     getBuffer,
     ptr
   ) => {
-    if (!group.visible || !radarDishVisibleCached) return ptr;
-    const dx = radarDishWorldCenter.x - cameraPos.x;
-    const dz = radarDishWorldCenter.z - cameraPos.z;
-    if (dx * dx + dz * dz > MAX_SHADOW_DIST_SQ) return ptr;
-    const buf = getBuffer(ptr + radarDishOccluderTemplate.maxOutputTriangles * 9);
-    return extrudeTemplateIntoBuffer(
-      radarDishOccluderTemplate,
-      radarDishWorldMat,
-      lightDir,
-      extrudeDist,
-      bias,
-      buf,
-      ptr
-    );
+    if (!group.visible) return ptr;
+    if (radarDishVisibleCached) {
+      const dx = radarDishWorldCenter.x - cameraPos.x;
+      const dz = radarDishWorldCenter.z - cameraPos.z;
+      if (dx * dx + dz * dz <= MAX_SHADOW_DIST_SQ) {
+        const buf = getBuffer(ptr + radarDishOccluderTemplate.maxOutputTriangles * 9);
+        ptr = extrudeTemplateIntoBuffer(
+          radarDishOccluderTemplate,
+          radarDishWorldMat,
+          lightDir,
+          extrudeDist,
+          bias,
+          buf,
+          ptr
+        );
+      }
+    }
+    if (obsVisibleCached) {
+      const dx = obsWorldCenter.x - cameraPos.x;
+      const dz = obsWorldCenter.z - cameraPos.z;
+      if (dx * dx + dz * dz <= MAX_SHADOW_DIST_SQ) {
+        const buf1 = getBuffer(ptr + obsDomeOccluderTemplate.maxOutputTriangles * 9);
+        ptr = extrudeTemplateIntoBuffer(
+          obsDomeOccluderTemplate,
+          obsDomeWorldMat,
+          lightDir,
+          extrudeDist,
+          bias,
+          buf1,
+          ptr
+        );
+        const buf2 = getBuffer(ptr + obsTubeOccluderTemplate.maxOutputTriangles * 9);
+        ptr = extrudeTemplateIntoBuffer(
+          obsTubeOccluderTemplate,
+          obsTubeWorldMat,
+          lightDir,
+          extrudeDist,
+          bias,
+          buf2,
+          ptr
+        );
+      }
+    }
+    return ptr;
   };
 
   const dispose = () => {
@@ -5939,9 +6640,15 @@ export function createScienceInstallationSystem(
     rainShelters,
     update,
     isNearRegion: () => nearRegionCached,
-    hasVisibleDynamicCasters: () => radarDishVisibleCached,
+    hasVisibleDynamicCasters: () => radarDishVisibleCached || obsVisibleCached,
     getGroundHeightAt,
     getLandmarkLabelAt,
+    isNearTelescopeSeat,
+    slewTelescope,
+    getTelescopeState,
+    computeTelescopeSeatEyeWorld,
+    computeTelescopeEyepieceWorld,
+    computeTelescopeExitWorldPos,
     appendShadowOccluders,
     appendDirectionalShadowOccluders,
     dispose,

@@ -247,6 +247,11 @@ export class AtmosphericAudioEngine {
   private rainGain: GainNode | null = null;
   private rainHighFilter: BiquadFilterNode | null = null;
 
+  // Observatory dome & alt-azimuth gear-motor hum nodes
+  private telescopeMotorGain: GainNode | null = null;
+  private telescopeMotorOsc: OscillatorNode | null = null;
+  private telescopeMotorFilter: BiquadFilterNode | null = null;
+
   // Subway train rumble & rail-clack nodes
   private trainGain: GainNode | null = null;
   private trainFilter: BiquadFilterNode | null = null;
@@ -401,6 +406,7 @@ export class AtmosphericAudioEngine {
       this.setupCurveSquealAndGrind(ctx, ambienceGain);
       this.setupTruckAudio(ctx, ambienceGain);
       this.setupSpruceGooseAudio(ctx, ambienceGain);
+      this.setupTelescopeDriveAudio(ctx, ambienceGain);
       this.setupTitanicPiano(ctx, master);
       this.setupChurchOrgan(ctx, master);
       this.startSoundtrackLoops();
@@ -523,6 +529,77 @@ export class AtmosphericAudioEngine {
       : 2200 + clampedRain * 2200;
     this.rainGain.gain.setTargetAtTime(targetGain, now, 0.18);
     this.rainHighFilter.frequency.setTargetAtTime(targetCutoff, now, 0.2);
+  }
+
+  private setupTelescopeDriveAudio(ctx: AudioContext, dest: AudioNode): void {
+    // Low warm 1930s electric worm-gear & steel dome-roller rumble
+    const bufferSize = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.04 * white) / 1.04;
+      data[i] = last * 1.9;
+    }
+    this.smoothLoopEdge(data, ctx.sampleRate);
+
+    const rollerSrc = ctx.createBufferSource();
+    rollerSrc.buffer = buffer;
+    rollerSrc.loop = true;
+
+    const motorOsc = ctx.createOscillator();
+    motorOsc.type = 'sawtooth';
+    motorOsc.frequency.value = 58;
+    this.telescopeMotorOsc = motorOsc;
+
+    const motorSub = ctx.createOscillator();
+    motorSub.type = 'triangle';
+    motorSub.frequency.value = 87;
+
+    const motorFilter = ctx.createBiquadFilter();
+    motorFilter.type = 'lowpass';
+    motorFilter.frequency.value = 185;
+    motorFilter.Q.value = 1.1;
+    this.telescopeMotorFilter = motorFilter;
+
+    const oscMix = ctx.createGain();
+    oscMix.gain.value = 0.22;
+
+    const now = ctx.currentTime;
+    const motorGain = ctx.createGain();
+    motorGain.gain.setValueAtTime(0.0001, now);
+    this.telescopeMotorGain = motorGain;
+
+    rollerSrc.connect(motorFilter);
+    motorOsc.connect(oscMix);
+    motorSub.connect(oscMix);
+    oscMix.connect(motorFilter);
+    motorFilter.connect(motorGain);
+    motorGain.connect(dest);
+
+    rollerSrc.start();
+    motorOsc.start();
+    motorSub.start();
+  }
+
+  public updateTelescopeMotor(slewNorm: number): void {
+    if (
+      !this.ctx ||
+      !this.telescopeMotorGain ||
+      !this.telescopeMotorOsc ||
+      !this.telescopeMotorFilter
+    ) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0, Math.min(1, slewNorm));
+    const targetGain = clamped <= 0.01 ? 0.0001 : 0.018 + clamped * 0.095;
+    const targetFreq = 54 + clamped * 22;
+    const targetCutoff = 140 + clamped * 190;
+    this.telescopeMotorGain.gain.setTargetAtTime(targetGain, now, 0.12);
+    this.telescopeMotorOsc.frequency.setTargetAtTime(targetFreq, now, 0.12);
+    this.telescopeMotorFilter.frequency.setTargetAtTime(targetCutoff, now, 0.12);
   }
 
   private setupSubwayRumble(ctx: AudioContext, dest: AudioNode): void {

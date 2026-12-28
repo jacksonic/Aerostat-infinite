@@ -208,6 +208,26 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
         </div>
       )}
 
+      {/* Subtle Diegetic Brass Optical Ocular Aperture when Peering Through Observatory Telescope */}
+      {telemetry.telescopeEyepieceActive && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-[5] select-none"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 50%, transparent 0%, transparent min(41vh, 41vw), rgba(14, 11, 8, 0.28) min(43.2vh, 43.2vw), rgba(5, 6, 9, 0.96) min(45.5vh, 45.5vw), rgba(3, 4, 6, 0.995) 100%)',
+          }}
+        >
+          <div
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#C89B54]/45 shadow-[inset_0_0_24px_rgba(0,0,0,0.65)]"
+            style={{
+              width: 'min(87vh, 87vw)',
+              height: 'min(87vh, 87vw)',
+            }}
+          />
+        </div>
+      )}
+
       {/* Center Artifact & Ride Prompt */}
       <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center select-none">
         <div className="relative flex flex-col items-center">
@@ -225,6 +245,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           ) : telemetry.ridePrompt &&
             !telemetry.ridingVehicle &&
             !telemetry.ridingSpruceGoose &&
+            !telemetry.ridingTelescope &&
             !telemetry.ridePrompt.includes('Spruce Goose') ? (
             <div className="mt-4 border border-[#C89B54]/35 bg-[#0B0D12]/88 px-3.5 py-1.5 text-center max-w-[300px]">
               <div className="text-[11px] text-[#E6D5B3] font-mono-tabular">
@@ -235,10 +256,11 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
         </div>
       </div>
 
-      {/* Bottom-Left Active Vehicle / Spruce Goose Info Notification */}
+      {/* Bottom-Left Active Vehicle / Spruce Goose / Observatory Telescope Info Notification */}
       {telemetry.ridePrompt &&
         (telemetry.ridingVehicle ||
           telemetry.ridingSpruceGoose ||
+          telemetry.ridingTelescope ||
           telemetry.ridePrompt.includes('Spruce Goose')) && (
         <div
           className={`pointer-events-none fixed left-4 sm:left-6 z-20 select-none transition-[bottom] duration-200 ${
@@ -251,7 +273,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
                 : 'bottom-28 sm:bottom-24 min-[1720px]:bottom-5'
           }`}
         >
-          <div className="border border-[#C89B54]/40 bg-[#0B0D12]/90 px-3.5 py-2 shadow-lg max-w-[min(380px,88vw)]">
+          <div className="border border-[#C89B54]/40 bg-[#0B0D12]/90 px-3.5 py-2 shadow-lg max-w-[min(440px,88vw)]">
             <div className="text-[11px] sm:text-xs text-[#E6D5B3] font-mono-tabular">
               {telemetry.ridePrompt}
             </div>
