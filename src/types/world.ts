@@ -561,6 +561,32 @@ export interface PlayerPose {
   pitch: number;
 }
 
+export interface WorldLadder {
+  id: string;
+  label: string;
+  /** World-space standing spot at the base of the ladder */
+  bottomX: number;
+  bottomY: number;
+  bottomZ: number;
+  /** World-space standing spot safely inside the upper walkable platform */
+  topX: number;
+  topY: number;
+  topZ: number;
+  /** World-space climb-axis position directly in front of the rungs */
+  climbX: number;
+  climbZ: number;
+  /** Camera yaw (rad) looking directly into the ladder rungs */
+  faceYaw: number;
+}
+
+export interface LadderPromptState {
+  ladderId: string;
+  label: string;
+  action: 'ascend' | 'descend';
+  climbing: boolean;
+  progress: number;
+}
+
 export interface ExplorerTelemetry {
   intersection: string;
   districtLabel: string;
@@ -589,6 +615,7 @@ export interface ExplorerTelemetry {
   ridingTelescope?: boolean;
   telescopeEyepieceActive?: boolean;
   ridePrompt?: string | null;
+  ladderPrompt?: LadderPromptState | null;
   isPointerLocked: boolean;
   hoveredArtifact: WorldArtifact | null;
 }

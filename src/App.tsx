@@ -406,6 +406,9 @@ export default function App() {
           onRidePromptAction={handleRidePromptAction}
           onToggleTelescopeEyepiece={handleToggleTelescopeEyepiece}
           onAdjustTelescopeZoom={handleAdjustTelescopeZoom}
+          onTriggerLadder={() => {
+            engineRef.current?.triggerNearbyLadder();
+          }}
         />
       )}
 

@@ -8,6 +8,7 @@ import {
   FidelityLevel,
   FidelityMode,
   HighlightsMode,
+  LadderPromptState,
   LightAnchor,
   PlayerPose,
   RainSpoutPoint,
@@ -16,6 +17,7 @@ import {
   WaterShaderMode,
   WeatherMode,
   WorldArtifact,
+  WorldLadder,
 } from '../types/world';
 import { formatStreetAddress, getCompassBearing } from '../utils/prng';
 import { AtmosphericAudioEngine } from './audioEngine';
@@ -576,6 +578,23 @@ export class ExplorationEngine {
   };
   private telescopeDirScratch = new THREE.Vector3();
   private ridePrompt: string | null = null;
+  private nearbyLadder: {
+    ladder: WorldLadder;
+    action: 'ascend' | 'descend';
+  } | null = null;
+  private activeLadderClimb: {
+    ladder: WorldLadder;
+    action: 'ascend' | 'descend';
+    elapsed: number;
+    duration: number;
+    startX: number;
+    startY: number;
+    startZ: number;
+    startYaw: number;
+    startPitch: number;
+  } | null = null;
+  private ladderPrompt: LadderPromptState | null = null;
+  private ladderTelemetryAccum = 0;
   private ridingTruckScratch: TruckRiderState = {
     truckId: 0,
     isVan: false,
@@ -1392,6 +1411,22 @@ export class ExplorationEngine {
     } else if (e.code === 'KeyE') {
       if (this.hoveredArtifact) {
         this.inspectHoveredArtifact();
+      } else if (this.activeLadderClimb) {
+        // Already animating along a ladder
+      } else if (
+        this.nearbyLadder &&
+        !this.ridingAirship &&
+        !this.ridingSpruceGoose &&
+        !this.ridingTelescope &&
+        !this.ridingTrain &&
+        !this.ridingStreetcar &&
+        !this.ridingWestRail &&
+        !this.ridingCableCar &&
+        !this.ridingJeep &&
+        !this.ridingCar &&
+        !this.ridingTruck
+      ) {
+        this.triggerNearbyLadder();
       } else {
         this.tryToggleVehicleRide();
       }
@@ -1435,6 +1470,91 @@ export class ExplorationEngine {
       }
       this.emitTelemetryNow();
     }
+  }
+
+  private findNearbyLadder(
+    px: number,
+    pz: number,
+    footY: number
+  ): { ladder: WorldLadder; action: 'ascend' | 'descend' } | null {
+    const sci = this.city.getScienceInstallationSystem();
+    if (!sci.isNearRegion()) return null;
+    const ladders = sci.ladders;
+    let best: { ladder: WorldLadder; action: 'ascend' | 'descend'; dist: number } | null = null;
+    for (let i = 0; i < ladders.length; i++) {
+      const lad = ladders[i];
+      // Bottom mount zone (in front of rungs on ground)
+      if (Math.abs(footY - lad.bottomY) <= 1.85) {
+        const dBot = Math.min(
+          Math.hypot(px - lad.bottomX, pz - lad.bottomZ),
+          Math.hypot(px - lad.climbX, pz - lad.climbZ)
+        );
+        if (dBot <= 2.65 && (!best || dBot < best.dist)) {
+          best = { ladder: lad, action: 'ascend', dist: dBot };
+        }
+      }
+      // Top dismount/descend zone (inside walkable watchtower platform near ladder gate)
+      if (Math.abs(footY - lad.topY) <= 1.65) {
+        const dTop = Math.min(
+          Math.hypot(px - lad.topX, pz - lad.topZ),
+          Math.hypot(px - lad.climbX, pz - lad.climbZ)
+        );
+        if (dTop <= 2.35 && (!best || dTop < best.dist)) {
+          best = { ladder: lad, action: 'descend', dist: dTop };
+        }
+      }
+    }
+    return best ? { ladder: best.ladder, action: best.action } : null;
+  }
+
+  /** Automatically animate ascending or descending the nearby watchtower ladder (triggered by E or Ladder UI button). */
+  public triggerNearbyLadder(): boolean {
+    if (
+      this.activeLadderClimb ||
+      this.wireframeMode ||
+      this.ridingAirship ||
+      this.ridingSpruceGoose ||
+      this.ridingTelescope ||
+      this.ridingTrain ||
+      this.ridingStreetcar ||
+      this.ridingWestRail ||
+      this.ridingCableCar ||
+      this.ridingJeep ||
+      this.ridingCar ||
+      this.ridingTruck
+    ) {
+      return false;
+    }
+    const footY = this.playerPos.y - 1.72;
+    const candidate = this.nearbyLadder ?? this.findNearbyLadder(this.playerPos.x, this.playerPos.z, footY);
+    if (!candidate) return false;
+
+    const { ladder, action } = candidate;
+    const heightDelta = Math.abs(ladder.topY - ladder.bottomY);
+    const duration = Math.max(2.4, heightDelta / 2.75 + 0.85);
+    this.activeLadderClimb = {
+      ladder,
+      action,
+      elapsed: 0,
+      duration,
+      startX: this.playerPos.x,
+      startY: this.playerPos.y,
+      startZ: this.playerPos.z,
+      startYaw: this.yaw,
+      startPitch: this.pitch,
+    };
+    this.ladderTelemetryAccum = 0;
+    this.ridePrompt = null;
+    this.velocity.set(0, 0, 0);
+    this.ladderPrompt = {
+      ladderId: ladder.id,
+      label: ladder.label,
+      action,
+      climbing: true,
+      progress: 0,
+    };
+    this.emitTelemetryNow();
+    return true;
   }
 
   public tryToggleVehicleRide(): boolean {
@@ -1939,6 +2059,9 @@ export class ExplorationEngine {
       this.ridingCar = null;
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
+      this.activeLadderClimb = null;
+      this.nearbyLadder = null;
+      this.ladderPrompt = null;
       this.ridePrompt = null;
     } else {
       if (this.scene.fog instanceof THREE.FogExp2) {
@@ -2052,6 +2175,9 @@ export class ExplorationEngine {
     this.ridingCar = null;
     this.ridingJeep = null;
     this.exitTelescopeSeatState();
+    this.activeLadderClimb = null;
+    this.nearbyLadder = null;
+    this.ladderPrompt = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -2087,6 +2213,9 @@ export class ExplorationEngine {
     this.ridingCar = null;
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
+      this.activeLadderClimb = null;
+      this.nearbyLadder = null;
+      this.ladderPrompt = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -2110,6 +2239,9 @@ export class ExplorationEngine {
       this.ridingCar = null;
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
+      this.activeLadderClimb = null;
+      this.nearbyLadder = null;
+      this.ladderPrompt = null;
       this.ridingAirship = false;
       this.ridingSpruceGoose = false;
       this.setFlightLodActive(false, true);
@@ -2135,6 +2267,9 @@ export class ExplorationEngine {
       this.ridingCar = null;
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
+      this.activeLadderClimb = null;
+      this.nearbyLadder = null;
+      this.ladderPrompt = null;
       this.ridingAirship = false;
       this.ridingSpruceGoose = false;
       this.setFlightLodActive(false, true);
@@ -2162,6 +2297,9 @@ export class ExplorationEngine {
     this.ridingCar = null;
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
+      this.activeLadderClimb = null;
+      this.nearbyLadder = null;
+      this.ladderPrompt = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -2217,6 +2355,9 @@ export class ExplorationEngine {
     this.ridingCar = null;
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
+      this.activeLadderClimb = null;
+      this.nearbyLadder = null;
+      this.ladderPrompt = null;
     this.ridingAirship = false;
     this.ridingSpruceGoose = false;
     this.setFlightLodActive(false, true);
@@ -2281,6 +2422,9 @@ export class ExplorationEngine {
     this.ridingCar = null;
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
+      this.activeLadderClimb = null;
+      this.nearbyLadder = null;
+      this.ladderPrompt = null;
     this.ridingSpruceGoose = false;
     this.ridingAirship = true;
     this.velocity.set(0, 0, 0);
@@ -2879,7 +3023,103 @@ export class ExplorationEngine {
       this.playerPos.y += this.velocity.y * delta;
       this.playerPos.z += this.velocity.z * delta;
       this.ridePrompt = null;
+      this.nearbyLadder = null;
+      this.ladderPrompt = null;
       return 0;
+    }
+
+    if (this.activeLadderClimb) {
+      const c = this.activeLadderClimb;
+      c.elapsed = Math.min(c.duration, c.elapsed + delta);
+      const p = THREE.MathUtils.clamp(c.elapsed / c.duration, 0, 1);
+      const { ladder, action } = c;
+      const eyeH = 1.72;
+      const mountEnd = 0.16;
+      const dismountStart = 0.84;
+
+      const fromFootY = action === 'ascend' ? ladder.bottomY : ladder.topY;
+      const toFootY = action === 'ascend' ? ladder.topY : ladder.bottomY;
+      const endX = action === 'ascend' ? ladder.topX : ladder.bottomX;
+      const endZ = action === 'ascend' ? ladder.topZ : ladder.bottomZ;
+      const targetClimbPitch = action === 'ascend' ? 0.24 : -0.32;
+      const smoothstep = (t: number) => t * t * (3 - 2 * t);
+      const yawDiff = Math.atan2(
+        Math.sin(ladder.faceYaw - c.startYaw),
+        Math.cos(ladder.faceYaw - c.startYaw)
+      );
+
+      if (p < mountEnd) {
+        // Phase 1: Glide smoothly onto the ladder climb line and turn to face the rungs
+        const t = smoothstep(p / mountEnd);
+        this.playerPos.set(
+          THREE.MathUtils.lerp(c.startX, ladder.climbX, t),
+          THREE.MathUtils.lerp(c.startY, fromFootY + eyeH, t),
+          THREE.MathUtils.lerp(c.startZ, ladder.climbZ, t)
+        );
+        this.yaw = c.startYaw + yawDiff * t;
+        this.targetYaw = this.yaw;
+        this.pitch = THREE.MathUtils.lerp(c.startPitch, targetClimbPitch, t);
+        this.targetPitch = this.pitch;
+      } else if (p < dismountStart) {
+        // Phase 2: Rhythmic vertical climb/descent synced to the 0.36m steel rungs with subtle shoulder sway
+        const tRaw = (p - mountEnd) / (dismountStart - mountEnd);
+        const t = THREE.MathUtils.lerp(tRaw, smoothstep(tRaw), 0.3);
+        const curFootY = THREE.MathUtils.lerp(fromFootY, toFootY, t);
+        const rungHeight = Math.abs(toFootY - fromFootY);
+        const rungCycles = (rungHeight / 0.72) * tRaw;
+        const rungBobY = Math.sin(rungCycles * Math.PI * 2) * 0.055;
+        const swayLat = Math.sin(rungCycles * Math.PI) * 0.045;
+        const rightX = Math.cos(ladder.faceYaw);
+        const rightZ = -Math.sin(ladder.faceYaw);
+        this.playerPos.set(
+          ladder.climbX + rightX * swayLat,
+          curFootY + eyeH + rungBobY,
+          ladder.climbZ + rightZ * swayLat
+        );
+      } else {
+        // Phase 3: Crest the top parapet (or step off the bottom) onto the landing cleanly
+        const t = smoothstep((p - dismountStart) / (1 - dismountStart));
+        const crestLift = action === 'ascend' ? Math.sin(t * Math.PI) * 0.14 : 0;
+        this.playerPos.set(
+          THREE.MathUtils.lerp(ladder.climbX, endX, t),
+          toFootY + eyeH + crestLift,
+          THREE.MathUtils.lerp(ladder.climbZ, endZ, t)
+        );
+        this.pitch = THREE.MathUtils.lerp(this.pitch, 0, Math.min(1, delta * 6.5));
+        this.targetPitch = this.pitch;
+      }
+
+      this.velocity.set(0, 0, 0);
+      this.ridePrompt = null;
+      this.ladderPrompt = {
+        ladderId: ladder.id,
+        label: ladder.label,
+        action,
+        climbing: true,
+        progress: p,
+      };
+      this.ladderTelemetryAccum += delta;
+      if (this.ladderTelemetryAccum >= 0.06) {
+        this.ladderTelemetryAccum = 0;
+        this.emitTelemetryNow();
+      }
+
+      if (p >= 1) {
+        this.playerPos.set(endX, toFootY + eyeH, endZ);
+        this.activeLadderClimb = null;
+        const nextAction = action === 'ascend' ? 'descend' : 'ascend';
+        this.nearbyLadder = { ladder, action: nextAction };
+        this.ladderPrompt = {
+          ladderId: ladder.id,
+          label: ladder.label,
+          action: nextAction,
+          climbing: false,
+          progress: 0,
+        };
+        this.emitTelemetryNow();
+        return 0;
+      }
+      return p >= mountEnd && p < dismountStart ? 2.6 : 0.8;
     }
 
     if (this.ridingAirship) {
@@ -4866,8 +5106,36 @@ export class ExplorationEngine {
       } else {
         this.ridePrompt = null;
       }
+
+      // Check proximity to watchtower ladders (bottom mount or top platform entry)
+      const prevLadderId = this.ladderPrompt?.ladderId ?? null;
+      const prevLadderAction = this.ladderPrompt?.action ?? null;
+      const nearLad = this.findNearbyLadder(this.playerPos.x, this.playerPos.z, footY);
+      this.nearbyLadder = nearLad;
+      if (nearLad) {
+        this.ladderPrompt = {
+          ladderId: nearLad.ladder.id,
+          label: nearLad.ladder.label,
+          action: nearLad.action,
+          climbing: false,
+          progress: 0,
+        };
+      } else {
+        this.ladderPrompt = null;
+      }
+      if (
+        (this.ladderPrompt?.ladderId ?? null) !== prevLadderId ||
+        (this.ladderPrompt?.action ?? null) !== prevLadderAction
+      ) {
+        this.emitTelemetryNow();
+      }
     } else {
       this.ridePrompt = null;
+      if (this.ladderPrompt !== null) {
+        this.nearbyLadder = null;
+        this.ladderPrompt = null;
+        this.emitTelemetryNow();
+      }
     }
 
     // Sector IX Observatory Telescope boarding prompt on Upper Observation Gallery (elevated above y = 5.6m)
@@ -5829,6 +6097,7 @@ export class ExplorationEngine {
       ridingTelescope: this.ridingTelescope,
       telescopeEyepieceActive: this.ridingTelescope && this.telescopeEyepiece,
       ridePrompt: this.ridePrompt,
+      ladderPrompt: this.ladderPrompt,
       isPointerLocked: this.isPointerLocked,
       hoveredArtifact: this.hoveredArtifact,
     });
@@ -5876,9 +6145,9 @@ export class ExplorationEngine {
 
       speed = this.resolveMovement(delta, elapsed);
 
-      // Subtle head-bob when walking
+      // Subtle head-bob when walking (suppressed inside small vehicles, telescope seat, and during ladder climb animation)
       const seatedInSmallVehicle = Boolean(
-        this.ridingCar || this.ridingJeep || this.ridingTelescope
+        this.ridingCar || this.ridingJeep || this.ridingTelescope || this.activeLadderClimb
       );
       if (speed > 0.4 && !seatedInSmallVehicle) {
         this.headBobPhase += delta * (speed * 1.45);

@@ -5,6 +5,7 @@ import {
   LightAnchor,
   RainShelterBox,
   StaticOccluderRecord,
+  WorldLadder,
 } from '../../types/world';
 import { mulberry32 } from '../../utils/prng';
 import { MaterialLibrary } from '../materials';
@@ -83,6 +84,7 @@ const FLOOR_PAD_Y = 0.03;
 const BUNKER_FLOOR_Y = 0.14;
 const BUNKER_A_ROOF_Y = 4.90;
 const OBS_GALLERY_Y = 5.60;
+const WATCHTOWER_DECK_Y = 8.70;
 
 export interface ObservatoryTelescopeState {
   azimuth: number;
@@ -104,6 +106,7 @@ export interface ScienceInstallationSystem {
   coneLights: ConeLightData[];
   surfaceOccluders: StaticOccluderRecord[];
   rainShelters: RainShelterBox[];
+  ladders: WorldLadder[];
   update: (
     delta: number,
     elapsed: number,
@@ -1521,6 +1524,7 @@ export function createScienceInstallationSystem(
   const coneLights: ConeLightData[] = [];
   const surfaceOccluders: StaticOccluderRecord[] = [];
   const rainShelters: RainShelterBox[] = [];
+  const ladders: WorldLadder[] = [];
   const spatialChunks: SpatialChunk[] = [];
 
   const prism8Occluder = createClosedPrismOccluderTemplate(1, 1, 1, 8);
@@ -2934,76 +2938,233 @@ export function createScienceInstallationSystem(
       addRainShelter(gx0, gx1, gz0, gz1, 3.5);
     }
 
-    // 4 Corner Guard Watchtowers (NW, NE, SE, SW inside fence corners)
-    const watchtowers: Array<[number, number, number]> = [
-      [-90.5, -80.5, Math.PI * 0.25],
-      [90.5, -80.5, -Math.PI * 0.25],
-      [90.5, 80.5, -Math.PI * 0.75],
-      [-90.5, 80.5, Math.PI * 0.75],
+    // 4 Corner Guard Watchtowers (NW, NE, SE, SW inside fence corners) with vertical steel ladders & walkable lookout platforms!
+    const watchtowers: Array<{
+      id: string;
+      label: string;
+      wx: number;
+      wz: number;
+      lookYaw: number;
+      ladderDirZ: 1 | -1;
+    }> = [
+      { id: 'watchtower_nw', label: 'NW Watchtower', wx: -90.5, wz: -80.5, lookYaw: Math.PI * 0.25, ladderDirZ: 1 },
+      { id: 'watchtower_ne', label: 'NE Watchtower', wx: 90.5, wz: -80.5, lookYaw: -Math.PI * 0.25, ladderDirZ: 1 },
+      { id: 'watchtower_se', label: 'SE Watchtower', wx: 90.5, wz: 80.5, lookYaw: -Math.PI * 0.75, ladderDirZ: -1 },
+      { id: 'watchtower_sw', label: 'SW Watchtower', wx: -90.5, wz: 80.5, lookYaw: Math.PI * 0.75, ladderDirZ: -1 },
     ];
-    for (const [wx, wz, lookYaw] of watchtowers) {
-      // Concrete foundation pad
+    for (const wt of watchtowers) {
+      const { wx, wz, lookYaw, ladderDirZ } = wt;
+      // Concrete foundation pad (y = 0..0.44) + lower approach step apron in front of the ladder
       ctx.addBox(bunkerDarkConcreteMat, wx, 0.22, wz, 4.8, 0.44, 4.8, { uvTile: 4, castShadow: true });
-      // 4 tall steel corner stilts rising to y = 8.4m
-      const sOff = 1.85;
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
+      ctx.addBox(bunkerDarkConcreteMat, wx, 0.11, wz + ladderDirZ * 2.82, 2.2, 0.22, 0.92, { uvTile: 3 });
+
+      // 4 tall steel corner stilts rising to deck underside (y = 8.40m) with ground-level stilt colliders
+      const sOffBot = 1.92;
+      const sOffTop = 1.78;
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
           ctx.addLineBar(
             darkIronMat,
-            wx + sx * sOff,
+            wx + sx * sOffBot,
             0.4,
-            wz + sz * sOff,
-            wx + sx * 1.45,
+            wz + sz * sOffBot,
+            wx + sx * sOffTop,
             8.4,
-            wz + sz * 1.45,
+            wz + sz * sOffTop,
             0.12,
             6,
             true
           );
+          addCollider(wx + sx * 1.86, wz + sz * 1.86, 0.24, 0.24, 8.35, -0.5);
         }
       }
-      // X-bracing cross struts at mid-height
+      // Horizontal perimeter girt ties & X-bracing cross struts (keep bottom bay of ladder side clear!)
       for (const h0 of [0.8, 4.4]) {
         const h1 = h0 + 3.6;
-        const r0 = h0 < 2 ? 1.8 : 1.62;
-        const r1 = h0 < 2 ? 1.62 : 1.46;
-        ctx.addLineBar(rustSteelMat, wx - r0, h0, wz - r0, wx + r1, h1, wz - r1, 0.05, 4);
-        ctx.addLineBar(rustSteelMat, wx + r0, h0, wz + r0, wx - r1, h1, wz + r1, 0.05, 4);
+        const r0 = h0 < 2 ? 1.9 : 1.84;
+        const r1 = h0 < 2 ? 1.84 : 1.78;
+        const northFaceZ0 = wz - r0;
+        const northFaceZ1 = wz - r1;
+        const southFaceZ0 = wz + r0;
+        const southFaceZ1 = wz + r1;
+        // East & West sides always X-braced
         ctx.addLineBar(rustSteelMat, wx - r0, h0, wz + r0, wx - r1, h1, wz - r1, 0.05, 4);
+        ctx.addLineBar(rustSteelMat, wx - r0, h0, wz - r0, wx - r1, h1, wz + r1, 0.05, 4);
         ctx.addLineBar(rustSteelMat, wx + r0, h0, wz - r0, wx + r1, h1, wz + r1, 0.05, 4);
-      }
-      // Observation cabin deck (y = 8.4..11.2m) + pitched corrugated roof
-      ctx.addBox(bunkerDarkConcreteMat, wx, 8.55, wz, 4.2, 0.30, 4.2, { castShadow: true });
-      ctx.addBox(blastSteelMat, wx, 9.25, wz, 3.6, 1.15, 3.6, { uvTile: 3, castShadow: true });
-      // 4 cabin corner mullions
-      for (const sx of [-1.62, 1.62]) {
-        for (const sz of [-1.62, 1.62]) {
-          ctx.addBox(darkIronMat, wx + sx, 10.45, wz + sz, 0.16, 1.35, 0.16);
+        ctx.addLineBar(rustSteelMat, wx + r0, h0, wz + r0, wx + r1, h1, wz - r1, 0.05, 4);
+        // Outer (non-ladder) Z face always X-braced; ladder side braced on upper bay only so ladder base stays clean
+        if (ladderDirZ === 1) {
+          ctx.addLineBar(rustSteelMat, wx - r0, h0, northFaceZ0, wx + r1, h1, northFaceZ1, 0.05, 4);
+          ctx.addLineBar(rustSteelMat, wx + r0, h0, northFaceZ0, wx - r1, h1, northFaceZ1, 0.05, 4);
+          if (h0 > 2) {
+            ctx.addLineBar(rustSteelMat, wx + r0, h0, southFaceZ0, wx - r1, h1, southFaceZ1, 0.05, 4);
+            ctx.addLineBar(rustSteelMat, wx - r0, h0, southFaceZ0, wx + r1, h1, southFaceZ1, 0.05, 4);
+          }
+        } else {
+          ctx.addLineBar(rustSteelMat, wx + r0, h0, southFaceZ0, wx - r1, h1, southFaceZ1, 0.05, 4);
+          ctx.addLineBar(rustSteelMat, wx - r0, h0, southFaceZ0, wx + r1, h1, southFaceZ1, 0.05, 4);
+          if (h0 > 2) {
+            ctx.addLineBar(rustSteelMat, wx - r0, h0, northFaceZ0, wx + r1, h1, northFaceZ1, 0.05, 4);
+            ctx.addLineBar(rustSteelMat, wx + r0, h0, northFaceZ0, wx - r1, h1, northFaceZ1, 0.05, 4);
+          }
         }
       }
-      ctx.addCyl(blastSteelMat, wx, 11.65, wz, 0.35, 3.3, 1.25, 4, {
-        ry: Math.PI * 0.25,
+
+      // Walkable Observation Platform Deck (4.8m x 4.8m, top walkable floor at WATCHTOWER_DECK_Y = 8.70m!)
+      ctx.addBox(bunkerDarkConcreteMat, wx, WATCHTOWER_DECK_Y - 0.15, wz, 4.8, 0.30, 4.8, {
+        uvTile: 4,
+        castShadow: true,
+        occluder: true,
+      });
+
+      // Hollow waist-high riveted steel parapet walls around the 4.8m x 4.8m walkable platform (y = 8.70..9.82m)
+      const paraH = 1.12;
+      const paraY = WATCHTOWER_DECK_Y + paraH * 0.5;
+      const wallOff = 2.26;
+      const railTopY = WATCHTOWER_DECK_Y + paraH + 0.05;
+      // West & East full parapet walls + dark-iron sill caps
+      ctx.addBox(blastSteelMat, wx - wallOff, paraY, wz, 0.18, paraH, 4.68, { uvTile: 3, castShadow: true });
+      ctx.addBox(blastSteelMat, wx + wallOff, paraY, wz, 0.18, paraH, 4.68, { uvTile: 3, castShadow: true });
+      ctx.addBox(darkIronMat, wx - wallOff, railTopY, wz, 0.24, 0.08, 4.74);
+      ctx.addBox(darkIronMat, wx + wallOff, railTopY, wz, 0.24, 0.08, 4.74);
+      // Outer (non-ladder) parapet wall + sill cap
+      ctx.addBox(blastSteelMat, wx, paraY, wz - ladderDirZ * wallOff, 4.34, paraH, 0.18, {
+        uvTile: 3,
         castShadow: true,
       });
-      // Dim glowing lookout bulb inside watchtower booth
-      ctx.addCyl(warmLampBulbMat, wx, 10.85, wz, 0.14, 0.14, 0.22, 6);
-      // Small spotlight mounted on tower parapet aimed inward/downward
+      ctx.addBox(darkIronMat, wx, railTopY, wz - ladderDirZ * wallOff, 4.42, 0.08, 0.24);
+      // Ladder-side parapet split around a clean 1.24m wide open ladder entry gate (x in [wx - 0.62, wx + 0.62])
+      for (const side of [-1, 1] as const) {
+        ctx.addBox(blastSteelMat, wx + side * 1.48, paraY, wz + ladderDirZ * wallOff, 1.56, paraH, 0.18, {
+          uvTile: 2,
+          castShadow: true,
+        });
+        ctx.addBox(darkIronMat, wx + side * 1.48, railTopY, wz + ladderDirZ * wallOff, 1.62, 0.08, 0.24);
+      }
+      // Subtle yellow-striped floor caution edge marking the ladder entry gate on the upper deck
+      ctx.addBox(hazardYellowMat, wx, WATCHTOWER_DECK_Y + 0.015, wz + ladderDirZ * 2.18, 1.22, 0.03, 0.22);
+
+      // Upper-level perimeter parapet colliders (minY = 8.55 -> keeps player safely on the walkable deck!)
+      addCollider(wx - wallOff, wz, 0.22, 2.42, 12.4, WATCHTOWER_DECK_Y - 0.15);
+      addCollider(wx + wallOff, wz, 0.22, 2.42, 12.4, WATCHTOWER_DECK_Y - 0.15);
+      addCollider(wx, wz - ladderDirZ * wallOff, 2.42, 0.22, 12.4, WATCHTOWER_DECK_Y - 0.15);
+      addCollider(wx, wz + ladderDirZ * wallOff, 2.42, 0.22, 12.4, WATCHTOWER_DECK_Y - 0.15);
+
+      // 4 open cabin corner roof mullions (y = 9.82..11.42m -> 2.72m clear headroom!) + pitched roof
+      for (const sx of [-2.22, 2.22]) {
+        for (const sz of [-2.22, 2.22]) {
+          ctx.addBox(darkIronMat, wx + sx, 10.62, wz + sz, 0.18, 1.60, 0.18, { castShadow: true });
+        }
+      }
+      // Roof eaves beam ring + pitched corrugated steel pyramid roof
+      ctx.addBox(darkIronMat, wx, 11.44, wz, 4.72, 0.14, 4.72, { castShadow: true });
+      ctx.addCyl(blastSteelMat, wx, 12.15, wz, 0.38, 3.85, 1.35, 4, {
+        ry: Math.PI * 0.25,
+        castShadow: true,
+        occluder: true,
+      });
+      // Overhead caged warm lookout light inside walkable cabin + rain shelter
+      addCageLamp(ctx, wx, 11.12, wz, 0xffd288, 9.0, 18.0, false, true);
+      addRainShelter(wx - 2.45, wx + 2.45, wz - 2.45, wz + 2.45, 12.2);
+
+      // Mounted brass/iron swivel searchlight housing on the inward parapet corner + volumetric spotlight cone
       const lxDir = Math.sin(lookYaw) * 0.68;
       const lzDir = Math.cos(lookYaw) * 0.68;
+      const lampPx = wx + (lxDir >= 0 ? 1.85 : -1.85);
+      const lampPz = wz + (lzDir >= 0 ? 1.85 : -1.85);
+      ctx.addCyl(darkIronMat, lampPx, railTopY + 0.20, lampPz, 0.06, 0.09, 0.34, 6);
+      ctx.addCyl(brassTrimMat, lampPx, railTopY + 0.44, lampPz, 0.22, 0.18, 0.38, 10, {
+        rx: Math.PI * 0.5 + 0.35,
+        ry: lookYaw,
+      });
       addSpotCone(
-        wx + lxDir * 2.2,
-        9.2,
-        wz + lzDir * 2.2,
+        wx + lxDir * 2.4,
+        10.0,
+        wz + lzDir * 2.4,
         lxDir,
         -0.73,
         lzDir,
         0.42,
         0.45,
-        42.0,
+        44.0,
         0xffd288,
         1.35
       );
-      addCollider(wx, wz, 2.3, 2.3, 12.0);
+
+      // Vertical Steel Ladder with Safety Cage mounted on the inward face (z = wz + ladderDirZ * 2.50)
+      const ladZ = wz + ladderDirZ * 2.50;
+      const railHalfX = 0.30;
+      // Twin vertical steel ladder rails rising from ground (y = 0) up 1.05m above the platform deck as entry grab handles
+      for (const side of [-1, 1] as const) {
+        const rx = wx + side * railHalfX;
+        ctx.addCyl(darkIronMat, rx, (WATCHTOWER_DECK_Y + 1.05) * 0.5, ladZ, 0.036, 0.036, WATCHTOWER_DECK_Y + 1.05, 6, {
+          castShadow: true,
+        });
+        // Curved return top grab-bars bridging over the parapet entry into the deck edge
+        ctx.addLineBar(
+          darkIronMat,
+          rx,
+          WATCHTOWER_DECK_Y + 1.05,
+          ladZ,
+          rx,
+          WATCHTOWER_DECK_Y + 1.05,
+          wz + ladderDirZ * 2.12,
+          0.032,
+          5
+        );
+        ctx.addCyl(
+          darkIronMat,
+          rx,
+          WATCHTOWER_DECK_Y + 0.52,
+          wz + ladderDirZ * 2.12,
+          0.032,
+          0.032,
+          1.05,
+          5
+        );
+        // Horizontal wall standoff brackets tying ladder rails cleanly to the steel stilts/deck
+        for (const tieY of [2.4, 5.4, 8.55]) {
+          ctx.addLineBar(darkIronMat, rx, tieY, ladZ, rx, tieY, wz + ladderDirZ * 1.92, 0.028, 4);
+        }
+      }
+      // Steel ladder rungs every 0.36m from y = 0.40 up to WATCHTOWER_DECK_Y - 0.04
+      for (let ry = 0.40; ry <= WATCHTOWER_DECK_Y - 0.02; ry += 0.36) {
+        ctx.addBox(galvSteelMat, wx, ry, ladZ, railHalfX * 2 + 0.04, 0.04, 0.04);
+      }
+      // Industrial steel safety cage hoops (y = 2.65..8.65, leaving lower 2.4m wide open to step onto!)
+      const cageDepth = 0.78;
+      const cageOuterZ = ladZ + ladderDirZ * cageDepth;
+      const cageHalfX = 0.44;
+      for (let hy = 2.65; hy <= WATCHTOWER_DECK_Y + 0.05; hy += 1.20) {
+        ctx.addLineBar(rustSteelMat, wx - railHalfX, hy, ladZ, wx - cageHalfX, hy, ladZ + ladderDirZ * 0.42, 0.024, 4);
+        ctx.addLineBar(rustSteelMat, wx - cageHalfX, hy, ladZ + ladderDirZ * 0.42, wx - 0.24, hy, cageOuterZ, 0.024, 4);
+        ctx.addLineBar(rustSteelMat, wx - 0.24, hy, cageOuterZ, wx + 0.24, hy, cageOuterZ, 0.024, 4);
+        ctx.addLineBar(rustSteelMat, wx + 0.24, hy, cageOuterZ, wx + cageHalfX, hy, ladZ + ladderDirZ * 0.42, 0.024, 4);
+        ctx.addLineBar(rustSteelMat, wx + cageHalfX, hy, ladZ + ladderDirZ * 0.42, wx + railHalfX, hy, ladZ, 0.024, 4);
+      }
+      // 3 vertical steel cage spine straps connecting the safety hoops
+      for (const [cxOff, czPos] of [
+        [-cageHalfX, ladZ + ladderDirZ * 0.42],
+        [0, cageOuterZ],
+        [cageHalfX, ladZ + ladderDirZ * 0.42],
+      ] as const) {
+        ctx.addCyl(rustSteelMat, wx + cxOff, 5.65, czPos, 0.022, 0.022, 6.1, 4);
+      }
+
+      // Register climbable WorldLadder for smooth automatic ascend/descend UI animation!
+      ladders.push({
+        id: wt.id,
+        label: wt.label,
+        bottomX: CX + wx,
+        bottomY: PAD_Y + 0.03,
+        bottomZ: CZ + wz + ladderDirZ * 3.55,
+        topX: CX + wx,
+        topY: PAD_Y + WATCHTOWER_DECK_Y,
+        topZ: CZ + wz + ladderDirZ * 1.15,
+        climbX: CX + wx,
+        climbZ: CZ + ladZ + ladderDirZ * 0.44,
+        faceYaw: ladderDirZ === 1 ? 0 : Math.PI,
+      });
     }
 
     // Courtyard floodlight poles along central boulevard
@@ -6437,6 +6598,21 @@ export function createScienceInstallationSystem(
       return PAD_Y + BUNKER_FLOOR_Y;
     }
 
+    // 7b. 4 Corner Guard Watchtowers: Foundation Pad (0.44) & Elevated Walkable Lookout Platform (8.70)
+    for (const [wx, wz] of [
+      [-90.5, -80.5],
+      [90.5, -80.5],
+      [90.5, 80.5],
+      [-90.5, 80.5],
+    ] as const) {
+      if (Math.abs(lx - wx) <= 2.45 && Math.abs(lz - wz) <= 2.45) {
+        if (relFootY >= WATCHTOWER_DECK_Y - 1.35) {
+          return PAD_Y + WATCHTOWER_DECK_Y;
+        }
+        return PAD_Y + 0.44;
+      }
+    }
+
     // 8. Compound concrete aprons & roads
     if (
       (lx >= -6.2 && lx <= 6.2 && lz >= -37.0 && lz <= 89.0) ||
@@ -6465,6 +6641,17 @@ export function createScienceInstallationSystem(
     const lx = x - CX;
     const lz = z - CZ;
     const relY = y - PAD_Y;
+
+    for (const [wx, wz, wtName] of [
+      [-90.5, -80.5, 'NW Guard Watchtower'],
+      [90.5, -80.5, 'NE Guard Watchtower'],
+      [90.5, 80.5, 'SE Guard Watchtower'],
+      [-90.5, 80.5, 'SW Guard Watchtower'],
+    ] as const) {
+      if (Math.abs(lx - wx) <= 3.6 && Math.abs(lz - wz) <= 3.6 && relY >= WATCHTOWER_DECK_Y - 1.0) {
+        return `Sector IX · ${wtName}`;
+      }
+    }
 
     if (lx >= -56 && lx <= -12 && lz >= -12 && lz <= 18) {
       return relY >= BUNKER_A_ROOF_Y - 0.5
@@ -6626,6 +6813,7 @@ export function createScienceInstallationSystem(
     coneLights,
     surfaceOccluders,
     rainShelters,
+    ladders,
     update,
     isNearRegion: () => nearRegionCached,
     hasVisibleDynamicCasters: () => radarDishVisibleCached || obsVisibleCached,
