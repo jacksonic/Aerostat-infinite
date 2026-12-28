@@ -900,6 +900,7 @@ interface TrainPoolSlot {
   cars: THREE.Group[];
   carDoors: TrainDoorSet[];
   carStraps: CarStrapSet[];
+  bogies: THREE.Group[];
   gangways: DynamicTrainBellows[];
   lastDoorOpen: number;
   lastPlatformOnPlusZ: boolean;
@@ -4054,6 +4055,7 @@ function instantiateTrainSlot(
   cars: THREE.Group[];
   carDoors: TrainDoorSet[];
   carStraps: CarStrapSet[];
+  bogies: THREE.Group[];
   gangways: DynamicTrainBellows[];
   beamOriginLocalX: number;
   beamOriginY: number;
@@ -4062,11 +4064,29 @@ function instantiateTrainSlot(
   const cars: THREE.Group[] = [];
   const carDoors: TrainDoorSet[] = [];
   const carStraps: CarStrapSet[] = [];
+  const bogies: THREE.Group[] = [];
   const gangways: DynamicTrainBellows[] = [];
 
-  for (let i = 0; i < proto.bogieStaticParts.length; i++) {
-    const part = proto.bogieStaticParts[i];
-    train.add(new THREE.Mesh(part.geo, part.mat));
+  const bogieSingleParts = proto.bogieSingleParts;
+  if (bogieSingleParts && bogieSingleParts.length > 0) {
+    for (let c = 0; c < 4; c++) {
+      for (const offset of [-SUBWAY_BOGIE_HALF_BASE, SUBWAY_BOGIE_HALF_BASE]) {
+        const bogieGroup = new THREE.Group();
+        bogieGroup.rotation.order = 'YXZ';
+        bogieGroup.position.set(SUBWAY_CAR_OFFSETS[c] + offset, 0, 0);
+        for (let i = 0; i < bogieSingleParts.length; i++) {
+          const part = bogieSingleParts[i];
+          bogieGroup.add(new THREE.Mesh(part.geo, part.mat));
+        }
+        train.add(bogieGroup);
+        bogies.push(bogieGroup);
+      }
+    }
+  } else {
+    for (let i = 0; i < proto.bogieStaticParts.length; i++) {
+      const part = proto.bogieStaticParts[i];
+      train.add(new THREE.Mesh(part.geo, part.mat));
+    }
   }
 
   const carPartSets = [
@@ -4080,6 +4100,7 @@ function instantiateTrainSlot(
 
   for (let c = 0; c < 4; c++) {
     const carGroup = new THREE.Group();
+    carGroup.rotation.order = 'YXZ';
     carGroup.position.set(SUBWAY_CAR_OFFSETS[c], 0, 0);
     const parts = carPartSets[c];
     for (let i = 0; i < parts.length; i++) {
@@ -4114,6 +4135,7 @@ function instantiateTrainSlot(
     cars,
     carDoors,
     carStraps,
+    bogies,
     gangways,
     beamOriginLocalX,
     beamOriginY,
@@ -4585,7 +4607,15 @@ export function createSubwayTrainSystem(
   const sinOuter = Math.sin(outerAng);
 
   const commonMats = createTrainCommonMaterials(sharedMats);
-  const greenProto = createTrainPrototype(mats, commonMats, sharedGeos, sharedMats, sharedTexs, 'green');
+  const greenProto = createTrainPrototype(
+    mats,
+    commonMats,
+    sharedGeos,
+    sharedMats,
+    sharedTexs,
+    'green',
+    { articulated: true }
+  );
   const greenYardProto = createTrainPrototype(
     mats,
     commonMats,
@@ -4622,6 +4652,7 @@ export function createSubwayTrainSystem(
         cars: built.cars,
         carDoors: built.carDoors,
         carStraps: built.carStraps,
+        bogies: built.bogies,
         gangways: built.gangways,
         lastDoorOpen: 0,
         lastPlatformOnPlusZ: false,
@@ -5402,22 +5433,32 @@ export function createSubwayTrainSystem(
         );
         const localRoll = carRock.rollRad * c.dirSign;
         const localLat = carRock.lateralOffset * c.dirSign;
-        const carWorldX = c.trainX + SUBWAY_CAR_OFFSETS[cIdx] * c.dirSign;
-        const rearDipY = evalGreenRiverTunnelDip(
-          carWorldX - SUBWAY_BOGIE_HALF_BASE * c.dirSign,
+        const carLocalX = SUBWAY_CAR_OFFSETS[cIdx];
+        const rearLocalX = carLocalX - SUBWAY_BOGIE_HALF_BASE;
+        const frontLocalX = carLocalX + SUBWAY_BOGIE_HALF_BASE;
+        const rearDip = evalGreenRiverTunnelDip(
+          c.trainX + rearLocalX * c.dirSign,
           c.lineBz,
           _ewDipScratchA
-        ).dipY;
-        const frontDipY = evalGreenRiverTunnelDip(
-          carWorldX + SUBWAY_BOGIE_HALF_BASE * c.dirSign,
+        );
+        const frontDip = evalGreenRiverTunnelDip(
+          c.trainX + frontLocalX * c.dirSign,
           c.lineBz,
           _ewDipScratchB
-        ).dipY;
-        const carMidDipY = 0.5 * (rearDipY + frontDipY);
-        const carPitch = Math.atan2(frontDipY - rearDipY, SUBWAY_BOGIE_HALF_BASE * 2);
+        );
+        const carMidDipY = 0.5 * (rearDip.dipY + frontDip.dipY);
+        const carPitch = Math.atan2(frontDip.dipY - rearDip.dipY, SUBWAY_BOGIE_HALF_BASE * 2);
         const car = slot.cars[cIdx];
-        car.position.set(SUBWAY_CAR_OFFSETS[cIdx], carMidDipY - c.centerDipY, localLat);
+        car.position.set(carLocalX, carMidDipY - c.centerDipY, localLat);
         car.rotation.set(localRoll, 0, carPitch);
+        if (slot.bogies.length === 8) {
+          const rearBogie = slot.bogies[cIdx * 2];
+          rearBogie.position.set(rearLocalX, rearDip.dipY - c.centerDipY, 0);
+          rearBogie.rotation.set(0, 0, Math.atan(rearDip.slopeX * c.dirSign));
+          const frontBogie = slot.bogies[cIdx * 2 + 1];
+          frontBogie.position.set(frontLocalX, frontDip.dipY - c.centerDipY, 0);
+          frontBogie.rotation.set(0, 0, Math.atan(frontDip.slopeX * c.dirSign));
+        }
         // Pivot overhead strap hangers against car sway and longitudinal accel
         updateCarStrapSet(
           slot.carStraps[cIdx],
