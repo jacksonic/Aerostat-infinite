@@ -2068,6 +2068,107 @@ export function createScienceInstallationSystem(
     }
   };
 
+  /** Add a detailed swung-open riveted steel bunker blast door (ribs, forged hinges, locking dog-wheel). */
+  const addBlastDoorLeaf = (
+    ctx: ChunkCtx,
+    lx: number,
+    ly: number,
+    lz: number,
+    width: number,
+    height: number,
+    thick: number,
+    yaw: number,
+    hingeSign: -1 | 1 = -1
+  ) => {
+    const doorGrp = new THREE.Group();
+    doorGrp.position.set(CX + lx, PAD_Y + ly, CZ + lz);
+    doorGrp.rotation.y = yaw;
+    const addDP = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      ctx.tmpGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      doorGrp.add(m);
+    };
+    // Main armored steel door leaf (width along X, height along Y, thickness along Z)
+    addDP(new THREE.BoxGeometry(width, height, thick), blastSteelMat, 0, 0, 0);
+    // Heavy perimeter bolted angle-iron frame & 3 horizontal blast stiffening ribs
+    addDP(new THREE.BoxGeometry(width + 0.04, 0.12, thick + 0.06), darkIronMat, 0, height * 0.5 - 0.06, 0);
+    addDP(new THREE.BoxGeometry(width + 0.04, 0.12, thick + 0.06), darkIronMat, 0, -height * 0.5 + 0.06, 0);
+    for (const ryF of [-0.26, 0.0, 0.26]) {
+      addDP(new THREE.BoxGeometry(width - 0.14, 0.11, thick + 0.07), darkIronMat, 0, height * ryF, 0);
+    }
+    // 3 heavy forged hinge pintles along the hinge edge
+    const hx = hingeSign * (width * 0.5 - 0.04);
+    for (const hyF of [-0.34, 0.0, 0.34]) {
+      addDP(new THREE.CylinderGeometry(0.085, 0.085, 0.34, 8), darkIronMat, hx, height * hyF, 0);
+      addDP(
+        new THREE.BoxGeometry(0.52, 0.12, thick + 0.09),
+        rustSteelMat,
+        hx - hingeSign * 0.24,
+        height * hyF,
+        0
+      );
+    }
+    // Central submarine-style circular locking dog-wheel on both faces
+    const wx = -hingeSign * (width * 0.16);
+    for (const wzSign of [-1, 1] as const) {
+      const wz = wzSign * (thick * 0.5 + 0.09);
+      addDP(new THREE.TorusGeometry(0.24, 0.028, 6, 12), brassTrimMat, wx, -0.05, wz);
+      addDP(new THREE.CylinderGeometry(0.04, 0.04, 0.16, 6), darkIronMat, wx, -0.05, wzSign * (thick * 0.5 + 0.04), Math.PI * 0.5);
+      addDP(new THREE.BoxGeometry(0.46, 0.032, 0.032), brassTrimMat, wx, -0.05, wz);
+      addDP(new THREE.BoxGeometry(0.032, 0.46, 0.032), brassTrimMat, wx, -0.05, wz);
+    }
+    // Subtle hazard caution stripe on the latch edge
+    addDP(
+      new THREE.BoxGeometry(0.08, height * 0.62, thick + 0.02),
+      hazardYellowMat,
+      -hingeSign * (width * 0.5 - 0.07),
+      0,
+      0
+    );
+    ctx.tmpGroup.add(doorGrp);
+    ctx.addCasterBox(lx, ly, lz, width, height, thick, 0, yaw, 0, false);
+  };
+
+  /** Add a stepped brutalist concrete wall buttress / blast pilaster with shadow caster. */
+  const addConcreteButtress = (
+    ctx: ChunkCtx,
+    lx: number,
+    lz: number,
+    width: number,
+    height: number,
+    depth: number,
+    yaw = 0
+  ) => {
+    // Lower wider plinth + main concrete pilaster + dark concrete sloped cap
+    ctx.addBox(bunkerDarkConcreteMat, lx, 0.32, lz, width + 0.16, 0.64, depth + 0.16, {
+      ry: yaw,
+      uvTile: 2,
+      castShadow: true,
+    });
+    ctx.addBox(bunkerConcreteMat, lx, height * 0.5, lz, width, height, depth, {
+      ry: yaw,
+      uvTile: 3,
+      castShadow: true,
+      occluder: true,
+    });
+    ctx.addBox(bunkerDarkConcreteMat, lx, height + 0.1, lz, width + 0.1, 0.2, depth + 0.1, {
+      ry: yaw,
+      uvTile: 2,
+      castShadow: true,
+    });
+  };
+
   /** Add a wooden crate or stacked crate cluster. */
   const addCrate = (
     ctx: ChunkCtx,
@@ -2597,7 +2698,7 @@ export function createScienceInstallationSystem(
     addCollider(x1 - 0.25, -6.4, 0.32, 5.65, 6.4, BUNKER_A_ROOF_Y - 0.2);
     addCollider(x1 - 0.25, 9.9, 0.32, 8.15, 6.4, BUNKER_A_ROOF_Y - 0.2);
 
-    // Rooftop armored ventilation cowls, steel periscope mast & observation table
+    // Rooftop armored ventilation cowls with steel intake louvers, steel periscope mast, weather mast & observation desk
     for (const [vx, vz] of [
       [-48, -4],
       [-48, 8],
@@ -2608,13 +2709,39 @@ export function createScienceInstallationSystem(
         castShadow: true,
       });
       ctx.addBox(blastSteelMat, vx, BUNKER_A_ROOF_Y + 1.62, vz, 2.6, 0.34, 2.6, { castShadow: true });
+      // Recessed louver fins along all 4 sides of each armored vent hood
+      for (const lvY of [0.42, 0.74, 1.06]) {
+        ctx.addBox(darkIronMat, vx, BUNKER_A_ROOF_Y + lvY, vz + 1.13, 1.55, 0.08, 0.06);
+        ctx.addBox(darkIronMat, vx, BUNKER_A_ROOF_Y + lvY, vz - 1.13, 1.55, 0.08, 0.06);
+        ctx.addBox(darkIronMat, vx + 1.13, BUNKER_A_ROOF_Y + lvY, vz, 0.06, 0.08, 1.55);
+        ctx.addBox(darkIronMat, vx - 1.13, BUNKER_A_ROOF_Y + lvY, vz, 0.06, 0.08, 1.55);
+      }
       addCollider(vx, vz, 1.25, 1.25, BUNKER_A_ROOF_Y + 2.0, BUNKER_A_ROOF_Y - 0.2);
     }
-    // Armored roof observation cupola / periscope turret
+    // Armored roof observation cupola / periscope turret with riveted vision ring & hood
     ctx.addCyl(blastSteelMat, -32, BUNKER_A_ROOF_Y + 0.72, 6, 1.65, 1.85, 1.44, 10, { castShadow: true });
+    ctx.addCyl(darkIronMat, -32, BUNKER_A_ROOF_Y + 1.48, 6, 1.72, 1.72, 0.14, 10);
     ctx.addCyl(darkIronMat, -32, BUNKER_A_ROOF_Y + 2.25, 6, 0.22, 0.26, 2.1, 8, { castShadow: true });
     ctx.addBox(darkIronMat, -32, BUNKER_A_ROOF_Y + 3.25, 6.3, 0.42, 0.42, 0.9, { castShadow: true });
+    ctx.addCyl(lensGlassMat, -32, BUNKER_A_ROOF_Y + 3.25, 6.76, 0.15, 0.15, 0.06, 8, { rx: Math.PI * 0.5 });
     addCollider(-32, 6, 1.9, 1.9, BUNKER_A_ROOF_Y + 3.5, BUNKER_A_ROOF_Y - 0.2);
+    // Rooftop armored bulkhead escape hatch & brass alidade spotting stand
+    ctx.addBox(bunkerDarkConcreteMat, -22.5, BUNKER_A_ROOF_Y + 0.34, -5.5, 2.2, 0.68, 2.2, { castShadow: true });
+    ctx.addBox(blastSteelMat, -22.5, BUNKER_A_ROOF_Y + 0.72, -5.5, 1.9, 0.12, 1.9);
+    ctx.addBox(darkIronMat, -22.5, BUNKER_A_ROOF_Y + 0.84, -5.5, 0.45, 0.10, 0.45);
+    addCollider(-22.5, -5.5, 1.15, 1.15, BUNKER_A_ROOF_Y + 1.2, BUNKER_A_ROOF_Y - 0.2);
+    // Rooftop anemometer / meteorological mast (SW corner)
+    ctx.addCyl(darkIronMat, -52.5, BUNKER_A_ROOF_Y + 2.6, 13.5, 0.08, 0.12, 5.2, 6, { castShadow: true });
+    ctx.addBox(galvSteelMat, -52.5, BUNKER_A_ROOF_Y + 4.95, 13.5, 1.35, 0.05, 0.05);
+    ctx.addBox(galvSteelMat, -52.5, BUNKER_A_ROOF_Y + 4.95, 13.5, 0.05, 0.05, 1.35);
+    for (const [cx, cz] of [[-0.68, 0], [0.68, 0], [0, -0.68], [0, 0.68]] as const) {
+      ctx.addCyl(brassTrimMat, -52.5 + cx, BUNKER_A_ROOF_Y + 4.95, 13.5 + cz, 0.10, 0.04, 0.14, 6);
+    }
+    // Rooftop concrete observation parapet table with mounted brass spotting binoculars (SE corner)
+    ctx.addCyl(bunkerDarkConcreteMat, -18.5, BUNKER_A_ROOF_Y + 0.55, 13.5, 0.35, 0.48, 1.1, 8, { castShadow: true });
+    ctx.addCyl(brassTrimMat, -18.5, BUNKER_A_ROOF_Y + 1.14, 13.5, 0.55, 0.55, 0.08, 12);
+    ctx.addCyl(darkIronMat, -18.5, BUNKER_A_ROOF_Y + 1.42, 13.7, 0.09, 0.09, 0.72, 8, { rx: Math.PI * 0.5 - 0.12 });
+    addCollider(-18.5, 13.5, 0.6, 0.6, BUNKER_A_ROOF_Y + 1.8, BUNKER_A_ROOF_Y - 0.2);
 
     // West wall (solid concrete, earth-bermed outside)
     ctx.addBox(bunkerConcreteMat, x0 + wallT * 0.5, wallY, czA, wallT, wallH, dA, {
@@ -2646,7 +2773,14 @@ export function createScienceInstallationSystem(
       occluder: true,
     });
     addCollider(-46.5, z1 - wallT * 0.5, 9.55, wallT * 0.55, 4.9);
-    // Overhead blast lintel + sign above South Main Entrance
+    // Exterior stepped brutalist concrete buttresses along Bunker Alpha South & East flanks
+    for (const bxP of [-54.8, -47.2, -40.2, -27.2, -13.0]) {
+      addConcreteButtress(ctx, bxP, z1 + 0.34, 1.15, 4.25, 0.72);
+    }
+    for (const bzP of [-11.2, 3.5, 10.5, 16.8]) {
+      addConcreteButtress(ctx, x1 + 0.34, bzP, 0.72, 4.25, 1.15);
+    }
+    // Overhead blast lintel, concrete canopy with support corbels, steel edge trim & sign above South Main Entrance
     ctx.addBox(bunkerConcreteMat, -34.0, 3.84, z1 - wallT * 0.5, 6.2, 1.05, wallT, {
       uvTile: 4,
       castShadow: true,
@@ -2655,18 +2789,18 @@ export function createScienceInstallationSystem(
       uvTile: 4,
       castShadow: true,
     });
-    ctx.addBox(bunkerASignMat, -34.0, 4.18, z1 + 3.16, 7.8, 1.26, 0.08);
-    // Flanking heavy steel blast doors swung wide open outward
-    ctx.addBox(blastSteelMat, -37.8, 1.88, z1 + 1.45, 0.28, 3.42, 2.75, {
-      ry: -0.32,
-      uvTile: 3,
-      castShadow: true,
-    });
-    ctx.addBox(blastSteelMat, -30.2, 1.88, z1 + 1.45, 0.28, 3.42, 2.75, {
-      ry: 0.32,
-      uvTile: 3,
-      castShadow: true,
-    });
+    ctx.addBox(darkIronMat, -34.0, 4.15, z1 + 3.12, 8.86, 0.22, 0.08);
+    // Angled reinforced concrete canopy corbel brackets flanking the entrance
+    for (const side of [-1, 1] as const) {
+      ctx.addBox(bunkerDarkConcreteMat, -34.0 + side * 4.15, 3.35, z1 + 0.85, 0.55, 1.15, 1.65, {
+        rx: 0.42,
+        castShadow: true,
+      });
+    }
+    ctx.addBox(bunkerASignMat, -34.0, 4.18, z1 + 3.18, 7.8, 1.26, 0.08);
+    // Flanking heavy riveted steel blast doors swung wide open outward (with ribs, hinges & locking wheels)
+    addBlastDoorLeaf(ctx, -37.8, 1.88, z1 + 1.45, 2.75, 3.42, 0.28, Math.PI * 0.5 + 0.32, 1);
+    addBlastDoorLeaf(ctx, -30.2, 1.88, z1 + 1.45, 2.75, 3.42, 0.28, Math.PI * 0.5 - 0.32, 1);
     addCollider(-37.8, z1 + 1.45, 0.55, 1.45, 3.8);
     addCollider(-30.2, z1 + 1.45, 0.55, 1.45, 3.8);
 
@@ -2676,7 +2810,7 @@ export function createScienceInstallationSystem(
       castShadow: true,
       occluder: true,
     });
-    // Observation slit sill + header (lx in [-25, -14], open viewing slit ly in [1.35, 2.15])
+    // Observation slit sill + header + stepped concrete blast visor hood & armored steel mullions (lx in [-25, -14])
     ctx.addBox(bunkerConcreteMat, -19.5, 0.74, z1 - wallT * 0.5, 11.0, 1.24, wallT, {
       uvTile: 5,
       castShadow: true,
@@ -2687,6 +2821,12 @@ export function createScienceInstallationSystem(
       castShadow: true,
       occluder: true,
     });
+    // Stepped concrete ricochet deflector visor above & sloped sill apron below South observation slit
+    ctx.addBox(bunkerDarkConcreteMat, -19.5, 2.42, z1 + 0.28, 11.4, 0.34, 0.68, { castShadow: true });
+    ctx.addBox(bunkerDarkConcreteMat, -19.5, 1.26, z1 + 0.16, 11.2, 0.18, 0.42);
+    for (const mx of [-22.4, -19.5, -16.6]) {
+      ctx.addBox(blastSteelMat, mx, 1.76, z1 - 0.18, 0.24, 0.88, 0.52, { castShadow: true });
+    }
     ctx.addBox(bunkerConcreteMat, -13.0, wallY, z1 - wallT * 0.5, 2.0, wallH, wallT, {
       uvTile: 4,
       castShadow: true,
@@ -2706,12 +2846,9 @@ export function createScienceInstallationSystem(
       occluder: true,
     });
     ctx.addBox(bunkerConcreteMat, x1 - wallT * 0.5, 3.84, -6.0, wallT, 1.05, 4.6, { castShadow: true });
-    // Open steel blast door on East entrance
-    ctx.addBox(blastSteelMat, x1 + 1.1, 1.88, -3.3, 2.2, 3.35, 0.24, {
-      ry: -0.25,
-      uvTile: 3,
-      castShadow: true,
-    });
+    // Cantilevered concrete blast canopy & detailed swung-open steel blast door on East entrance
+    ctx.addBox(bunkerDarkConcreteMat, x1 + 0.85, 4.12, -6.0, 1.9, 0.42, 5.4, { castShadow: true });
+    addBlastDoorLeaf(ctx, x1 + 1.1, 1.88, -3.3, 2.2, 3.35, 0.24, -0.25, -1);
     addCollider(x1 - wallT * 0.5, -10.1, wallT * 0.55, 1.95, 4.9);
     addCollider(x1 - wallT * 0.5, 7.1, wallT * 0.55, 10.95, 4.9);
 
@@ -2766,6 +2903,11 @@ export function createScienceInstallationSystem(
       occluder: true,
     });
     ctx.addBox(hazardYellowMat, -34.0, 1.18, 13.86, 7.4, 0.24, 0.04);
+    // Steel electrical breaker cabinet & fire-extinguisher cylinder mounted on North face of South blast baffle
+    ctx.addBox(blastSteelMat, -35.8, BUNKER_FLOOR_Y + 1.55, 12.88, 1.15, 1.35, 0.26);
+    ctx.addBox(darkIronMat, -35.8, BUNKER_FLOOR_Y + 1.55, 12.73, 0.92, 1.12, 0.04);
+    ctx.addCyl(towerSteelRedMat, -31.8, BUNKER_FLOOR_Y + 1.25, 12.84, 0.11, 0.11, 0.68, 8);
+    ctx.addCyl(brassTrimMat, -31.8, BUNKER_FLOOR_Y + 1.65, 12.84, 0.05, 0.07, 0.14, 6);
     addCollider(-34.0, 13.4, 3.85, 0.48, 4.6);
 
     // Interior dividing concrete wall separating Operations Hall (West) & Archive Vault (East)
@@ -2783,7 +2925,7 @@ export function createScienceInstallationSystem(
     addCollider(-25.8, -7.4, 0.42, 4.65, 4.6);
     addCollider(-25.8, 11.1, 0.42, 6.95, 4.6);
 
-    // 4 Concrete interior structural columns in Operations Hall (registered as interior shadow occluders)
+    // 4 Concrete interior structural columns in Operations Hall with chamfered plinths, capitals & overhead concrete beams
     for (const [colX, colZ] of [
       [-47.5, -4.5],
       [-47.5, 7.5],
@@ -2795,8 +2937,23 @@ export function createScienceInstallationSystem(
         castShadow: true,
         occluder: true,
       });
+      ctx.addBox(bunkerConcreteMat, colX, BUNKER_FLOOR_Y + 0.18, colZ, 1.38, 0.36, 1.38);
+      ctx.addBox(bunkerConcreteMat, colX, BUNKER_FLOOR_Y + wallH - 0.18, colZ, 1.46, 0.36, 1.46);
+      // Riveted iron corner bumper angles on lower half of column
+      ctx.addBox(darkIronMat, colX, BUNKER_FLOOR_Y + 0.95, colZ, 1.20, 0.12, 1.20);
       addCollider(colX, colZ, 0.65, 0.65, 4.6);
     }
+    // Exposed reinforced concrete ceiling beams & overhead copper cable raceways (y = 4.10 .. 4.30)
+    for (const bzBeam of [-4.5, 7.5]) {
+      ctx.addBox(bunkerDarkConcreteMat, -40.8, 4.16, bzBeam, 29.2, 0.34, 0.56);
+    }
+    for (const bxBeam of [-47.5, -34.5]) {
+      ctx.addBox(bunkerDarkConcreteMat, bxBeam, 4.16, 3.0, 0.56, 0.34, 28.4);
+    }
+    // Overhead steel cable tray & twin copper telemetry conduits from West consoles to center plotting table
+    ctx.addBox(darkIronMat, -47.2, 3.92, 1.5, 12.6, 0.08, 0.48);
+    ctx.addCyl(copperCoilMat, -47.2, 3.98, 1.38, 0.04, 0.04, 12.6, 6, { rz: Math.PI * 0.5 });
+    ctx.addCyl(copperCoilMat, -47.2, 3.98, 1.62, 0.04, 0.04, 12.6, 6, { rz: Math.PI * 0.5 });
 
     // Center Illuminated Circular Radar Plotting Table (lx = -41.0, lz = +1.5)
     ctx.addCyl(darkIronMat, -41.0, BUNKER_FLOOR_Y + 0.48, 1.5, 2.2, 2.5, 0.96, 16, {
@@ -2805,7 +2962,25 @@ export function createScienceInstallationSystem(
     });
     ctx.addCyl(brassTrimMat, -41.0, BUNKER_FLOOR_Y + 0.98, 1.5, 3.25, 3.32, 0.14, 24);
     ctx.addCyl(radarMapMat, -41.0, BUNKER_FLOOR_Y + 1.07, 1.5, 3.04, 3.04, 0.04, 24);
-    // Miniature wooden/brass marker blocks on the plotting map
+    // Suspended industrial green-enamel ring lamp shade hanging over the plotting table (well above head height at y = 3.45)
+    const plotShade = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.11, 6, 20), darkIronMat);
+    ctx.tmpGeos.push(plotShade.geometry);
+    plotShade.position.set(CX - 41.0, PAD_Y + 3.45, CZ + 1.5);
+    plotShade.rotation.x = Math.PI * 0.5;
+    ctx.tmpGroup.add(plotShade);
+    for (let r = 0; r < 4; r++) {
+      const ra = (r / 4) * Math.PI * 2 + Math.PI * 0.25;
+      ctx.addCyl(darkIronMat, -41.0 + Math.cos(ra) * 2.15, 3.88, 1.5 + Math.sin(ra) * 2.15, 0.025, 0.025, 0.88, 5);
+    }
+    // 4 steel operator stools tucked neatly around the plotting table rim
+    for (let s = 0; s < 4; s++) {
+      const sa = (s / 4) * Math.PI * 2 + 0.4;
+      const sx = -41.0 + Math.cos(sa) * 3.55;
+      const sz = 1.5 + Math.sin(sa) * 3.55;
+      ctx.addCyl(darkIronMat, sx, BUNKER_FLOOR_Y + 0.32, sz, 0.05, 0.22, 0.64, 6);
+      ctx.addCyl(crateWoodMat, sx, BUNKER_FLOOR_Y + 0.66, sz, 0.26, 0.26, 0.06, 8);
+    }
+    // Miniature wooden/brass marker blocks & brass plotter ruler on the plotting map
     for (const [mx, mz] of [
       [-40.1, 0.6],
       [-42.2, 1.9],
@@ -2813,6 +2988,7 @@ export function createScienceInstallationSystem(
     ] as const) {
       ctx.addBox(hazardYellowMat, mx, BUNKER_FLOOR_Y + 1.16, mz, 0.24, 0.14, 0.14, { ry: mx });
     }
+    ctx.addBox(brassTrimMat, -41.3, BUNKER_FLOOR_Y + 1.11, 0.7, 1.35, 0.025, 0.09, { ry: 0.48 });
     addCollider(-41.0, 1.5, 3.25, 3.25, 1.5, 0);
     addLightAnchor(-41.0, 2.1, 1.5, 0x72f0ad, 9.5, 15.0, 0.12);
 
@@ -2826,6 +3002,10 @@ export function createScienceInstallationSystem(
         ry: Math.PI * 0.5,
       });
       ctx.addBox(darkIronMat, -52.85, BUNKER_FLOOR_Y + 0.44, cz, 0.65, 0.88, 3.5);
+      // Top ceramic insulators & brass tuning dials rising above each radio rack
+      ctx.addCyl(porcelainMat, -53.8, BUNKER_FLOOR_Y + 2.32, cz - 0.9, 0.07, 0.10, 0.34, 6);
+      ctx.addCyl(porcelainMat, -53.8, BUNKER_FLOOR_Y + 2.32, cz + 0.9, 0.07, 0.10, 0.34, 6);
+      ctx.addLineBar(copperCoilMat, -53.8, BUNKER_FLOOR_Y + 2.48, cz - 0.9, -53.8, BUNKER_FLOOR_Y + 2.48, cz + 0.9, 0.025, 5);
     }
     addCollider(-53.4, 2.0, 1.2, 11.2, 2.6, 0);
 
@@ -2835,6 +3015,9 @@ export function createScienceInstallationSystem(
         occluder: true,
       });
       ctx.addBox(consolePanelMat, cxN, BUNKER_FLOOR_Y + 1.32, -9.44, 4.1, 1.24, 0.06);
+      // Vertical steel conduit risers feeding ceiling raceway
+      ctx.addCyl(rustSteelMat, cxN - 1.4, BUNKER_FLOOR_Y + 3.18, -10.35, 0.045, 0.045, 2.05, 6);
+      ctx.addCyl(rustSteelMat, cxN + 1.4, BUNKER_FLOOR_Y + 3.18, -10.35, 0.045, 0.045, 2.05, 6);
     }
     addCollider(-40.5, -10.0, 8.6, 0.85, 2.6, 0);
 
@@ -2854,15 +3037,32 @@ export function createScienceInstallationSystem(
     addBrokenRadarScopeUnit(ctx, -28.4, BUNKER_FLOOR_Y, 5.8, -1.78, 'shattered_dead', { askew: 0.11 });
 
     // Archive & Specimen Vault furnishings (East Room: lx in [-25, -13])
-    // Steel filing cabinets along dividing wall & crates/workbench along South observation slit
+    // Steel filing cabinets along dividing wall with brass drawer pulls + specimen rack along East wall
     for (let i = 0; i < 4; i++) {
-      ctx.addBox(blastSteelMat, -24.7, BUNKER_FLOOR_Y + 0.85, 6.2 + i * 1.45, 0.9, 1.7, 1.2, {
+      const fz = 6.2 + i * 1.45;
+      ctx.addBox(blastSteelMat, -24.7, BUNKER_FLOOR_Y + 0.85, fz, 0.9, 1.7, 1.2, {
         uvTile: 2,
         castShadow: true,
       });
+      for (const dy of [0.35, 0.72, 1.09, 1.46]) {
+        ctx.addBox(brassTrimMat, -24.22, BUNKER_FLOOR_Y + dy, fz, 0.04, 0.04, 0.24);
+      }
     }
     addCollider(-24.7, 8.4, 0.55, 3.0, 2.0, 0);
-    // Lab workbench under South observation slit with Leyden-jar capacitor array + broken benchtop circular radar scope
+    // Steel archive specimen shelving along East Archive wall (lx = -13.6, lz in [1.0, 6.2])
+    for (const sy of [0.55, 1.25, 1.95]) {
+      ctx.addBox(darkIronMat, -13.6, BUNKER_FLOOR_Y + sy, 3.6, 0.78, 0.06, 4.8);
+    }
+    for (const szP of [1.25, 3.6, 5.95]) {
+      ctx.addBox(darkIronMat, -13.6, BUNKER_FLOOR_Y + 1.12, szP, 0.78, 2.24, 0.08);
+    }
+    for (let k = 0; k < 5; k++) {
+      const kz = 1.6 + k * 0.95;
+      ctx.addCyl(lensGlassMat, -13.6, BUNKER_FLOOR_Y + 1.48, kz, 0.12, 0.13, 0.36, 8);
+      ctx.addCyl(brassTrimMat, -13.6, BUNKER_FLOOR_Y + 2.12, kz, 0.18, 0.18, 0.22, 8);
+    }
+    addCollider(-13.6, 3.6, 0.48, 2.5, 2.3, 0);
+    // Lab workbench under South observation slit with Leyden-jar capacitor array + brass coil + broken radar scope
     ctx.addBox(crateWoodMat, -19.5, BUNKER_FLOOR_Y + 0.48, 15.6, 7.6, 0.96, 1.15, { castShadow: true });
     for (let j = 0; j < 3; j++) {
       const jx = -22.2 + j * 1.8;
@@ -2905,7 +3105,7 @@ export function createScienceInstallationSystem(
         castShadow: true,
         occluder: true,
       });
-      // West & East concrete walls with narrow slotted vision vents
+      // West & East concrete walls with narrow slotted vision vents, blast portal ribs & power conduit pipes
       for (const side of [-1, 1] as const) {
         const wx = txC + side * 2.05;
         ctx.addBox(bunkerConcreteMat, wx, BUNKER_FLOOR_Y + 0.85, tzC, 0.50, 1.70, tLen, {
@@ -2918,13 +3118,27 @@ export function createScienceInstallationSystem(
           castShadow: true,
           occluder: true,
         });
-        // Solid piers between vision slits every 4.5m
+        // Solid piers between vision slits + exterior concrete buttress fins every 4.5m
         for (let z = tz0 + 1.4; z <= tz1 - 1.2; z += 4.5) {
           ctx.addBox(bunkerConcreteMat, wx, BUNKER_FLOOR_Y + 2.05, z, 0.52, 0.72, 1.8, {
             castShadow: true,
           });
+          ctx.addBox(bunkerDarkConcreteMat, wx + side * 0.42, BUNKER_FLOOR_Y + 1.8, z, 0.44, 3.55, 0.52, {
+            castShadow: true,
+          });
         }
+        // Interior wall-mounted heavy copper/steel conduit pipes linking Bunker Alpha to Radar Bunker
+        ctx.addCyl(rustSteelMat, wx - side * 0.30, BUNKER_FLOOR_Y + 2.95, tzC, 0.05, 0.05, tLen - 0.6, 6, {
+          rx: Math.PI * 0.5,
+        });
+        ctx.addCyl(copperCoilMat, wx - side * 0.30, BUNKER_FLOOR_Y + 3.16, tzC, 0.04, 0.04, tLen - 0.6, 6, {
+          rx: Math.PI * 0.5,
+        });
         addCollider(wx, tzC, 0.30, tLen * 0.5, 4.3);
+      }
+      // Transverse interior concrete blast ceiling ribs every 4.5m (clear height 3.40m)
+      for (let z = tz0 + 1.4; z <= tz1 - 1.2; z += 4.5) {
+        ctx.addBox(bunkerDarkConcreteMat, txC, BUNKER_FLOOR_Y + tH - 0.14, z, 3.65, 0.26, 0.38);
       }
       addRainShelter(txC - 2.3, txC + 2.3, tz0, tz1, 4.3);
       // Dim caged lamps down the blast corridor
@@ -3004,12 +3218,38 @@ export function createScienceInstallationSystem(
       castShadow: true,
       occluder: true,
     });
+    // 4 armored steel pressure-relief ventilator mushrooms tucked into the 4 filled roof corners (y = 5.10)
+    for (const sx of [-1, 1] as const) {
+      for (const sz of [-1, 1] as const) {
+        const vx = RADAR_LX + sx * 6.35;
+        const vz = RADAR_LZ + sz * 6.35;
+        ctx.addCyl(bunkerDarkConcreteMat, vx, roofTopY + 0.36, vz, 0.56, 0.64, 0.72, 8, { castShadow: true });
+        ctx.addCyl(blastSteelMat, vx, roofTopY + 0.86, vz, 0.42, 0.42, 0.32, 8);
+        ctx.addCyl(darkIronMat, vx, roofTopY + 1.06, vz, 0.72, 0.78, 0.16, 8, { castShadow: true });
+      }
+    }
     // Tapered octagonal upper concrete radar pedestal rising from the roof deck (y = 5.06 .. 10.60)
     ctx.addCyl(bunkerConcreteMat, RADAR_LX, upperBotY + upperH * 0.5, RADAR_LZ, 6.2, 8.2, upperH, 8, {
       ry: Math.PI / 8,
       castShadow: true,
       occluder: true,
     });
+    // Exterior armored high-voltage & telemetry cable bus climbing the West face of the octagonal tower
+    const rWestBot = 8.2 * Math.cos(Math.PI / 8) + 0.14;
+    const rWestTop = 6.2 * Math.cos(Math.PI / 8) + 0.14;
+    for (const zOff of [-0.28, 0.0, 0.28]) {
+      ctx.addLineBar(
+        zOff === 0 ? copperCoilMat : darkIronMat,
+        RADAR_LX - rWestBot,
+        roofTopY,
+        RADAR_LZ + zOff,
+        RADAR_LX - rWestTop,
+        RADAR_DECK_Y - 0.2,
+        RADAR_LZ + zOff,
+        zOff === 0 ? 0.09 : 0.065,
+        6
+      );
+    }
     // Flared concrete turntable ring collar at deck level
     ctx.addCyl(bunkerDarkConcreteMat, RADAR_LX, RADAR_DECK_Y - 0.35, RADAR_LZ, 6.8, 6.4, 0.72, 16, {
       castShadow: true,
@@ -3088,6 +3328,16 @@ export function createScienceInstallationSystem(
       castShadow: true,
       occluder: true,
     });
+    // Stepped brutalist corner buttresses anchoring all 4 square corners of the Radar Pedestal Bunker
+    for (const sx of [-1, 1] as const) {
+      for (const sz of [-1, 1] as const) {
+        addConcreteButtress(ctx, RADAR_LX + sx * 7.85, RADAR_LZ + sz * 7.85, 1.15, baseH, 1.15, Math.PI * 0.25);
+      }
+    }
+    // Cantilevered concrete blast canopy & detailed swung-open riveted steel blast door at East doorway
+    ctx.addBox(bunkerDarkConcreteMat, rx1 + 0.92, 4.12, RADAR_LZ, 2.0, 0.44, 5.6, { castShadow: true });
+    addBlastDoorLeaf(ctx, rx1 + 1.12, 1.84, RADAR_LZ + 2.55, 2.25, 3.32, 0.24, -0.22, -1);
+    addCollider(rx1 + 1.12, RADAR_LZ + 2.55, 1.15, 0.35, 3.6);
 
     // Colliders & rain shelter for Radar Pedestal Bunker
     addCollider(RADAR_LX, rz0 + 0.5, 8.0, 0.55, 11.0);
@@ -3107,11 +3357,37 @@ export function createScienceInstallationSystem(
     });
     addRainShelter(rx0, rx1, rz0, rz1, 10.6);
 
-    // Interior Radar Drive Gearbox Housing + Electric Motor Consoles + Broken Circular Radar Scopes
+    // Interior Radar Drive Gearbox Housing + Reduction Spur Gear + Electric Motor Busbars + Safety Handrail + Ceiling Beams
     ctx.addCyl(blastSteelMat, RADAR_LX, BUNKER_FLOOR_Y + 0.52, RADAR_LZ, 1.85, 2.1, 1.04, 12, { castShadow: true });
+    ctx.addCyl(brassTrimMat, RADAR_LX, BUNKER_FLOOR_Y + 1.12, RADAR_LZ, 1.48, 1.54, 0.18, 16);
+    ctx.addCyl(darkIronMat, RADAR_LX, BUNKER_FLOOR_Y + 4.02, RADAR_LZ, 1.15, 1.35, 0.38, 12);
+    // Steel safety guardrail stanchions & top rail encircling the central rotating azimuth drive shaft
+    for (let g = 0; g < 8; g++) {
+      const a0 = (g / 8) * Math.PI * 2;
+      const a1 = ((g + 1) / 8) * Math.PI * 2;
+      const rG = 2.08;
+      ctx.addCyl(hazardYellowMat, RADAR_LX + Math.cos(a0) * rG, BUNKER_FLOOR_Y + 0.56, RADAR_LZ + Math.sin(a0) * rG, 0.035, 0.035, 1.12, 5);
+      ctx.addLineBar(
+        hazardYellowMat,
+        RADAR_LX + Math.cos(a0) * rG,
+        BUNKER_FLOOR_Y + 1.10,
+        RADAR_LZ + Math.sin(a0) * rG,
+        RADAR_LX + Math.cos(a1) * rG,
+        BUNKER_FLOOR_Y + 1.10,
+        RADAR_LZ + Math.sin(a1) * rG,
+        0.032,
+        5
+      );
+    }
+    // Overhead steel radial ceiling I-beams anchored cleanly into the solid concrete roof slab (y = 4.22)
+    ctx.addBox(darkIronMat, RADAR_LX, roofBottomY - 0.12, RADAR_LZ, 14.2, 0.24, 0.34);
+    ctx.addBox(darkIronMat, RADAR_LX, roofBottomY - 0.12, RADAR_LZ, 0.34, 0.24, 14.2);
     ctx.addBox(darkIronMat, RADAR_LX - 4.8, BUNKER_FLOOR_Y + 1.05, RADAR_LZ - 5.2, 3.6, 2.1, 1.2, { castShadow: true });
     ctx.addBox(consolePanelMat, RADAR_LX - 4.8, BUNKER_FLOOR_Y + 1.25, RADAR_LZ - 4.56, 3.3, 1.2, 0.06);
     ctx.addBox(copperCoilMat, RADAR_LX + 3.2, BUNKER_FLOOR_Y + 0.9, RADAR_LZ - 5.2, 1.8, 1.8, 1.4, { castShadow: true });
+    // Overhead copper drive power busbars feeding from the NE motor cabinet to the central azimuth gearbox
+    ctx.addLineBar(copperCoilMat, RADAR_LX + 3.2, BUNKER_FLOOR_Y + 1.82, RADAR_LZ - 5.2, RADAR_LX + 3.2, 3.65, RADAR_LZ - 5.2, 0.055, 6);
+    ctx.addLineBar(copperCoilMat, RADAR_LX + 3.2, 3.65, RADAR_LZ - 5.2, RADAR_LX + 0.7, 3.65, RADAR_LZ - 0.7, 0.055, 6);
     addBrokenRadarScopeUnit(ctx, RADAR_LX - 5.4, BUNKER_FLOOR_Y, RADAR_LZ + 0.6, Math.PI * 0.5 - 0.15, 'cracked_lit');
     addBrokenRadarScopeUnit(ctx, RADAR_LX + 4.2, BUNKER_FLOOR_Y, RADAR_LZ + 4.4, -2.55, 'shattered_dead', {
       askew: -0.09,
@@ -4070,6 +4346,12 @@ export function createScienceInstallationSystem(
         castShadow: true,
         occluder: s === 4 || s === 5,
       });
+      // Structural exterior arched steel expansion ribs spanning the Quonset barrel vault every 6m
+      for (const ribX of [19.0, 26.5, 34.0, 41.5, 49.0]) {
+        ctx.addBox(darkIronMat, ribX, (yA + yB) * 0.5 + 0.14, (zA + zB) * 0.5, 0.34, 0.24, segLen, {
+          rx: -tilt,
+        });
+      }
     }
     // Concrete end gable spandrels closing the barrel vault at West & East ends
     ctx.addBox(bunkerConcreteMat, bx0 + 0.45, BUNKER_FLOOR_Y + bWallH + 1.15, bcz, 0.9, 2.3, bD * 0.78, {
@@ -4080,6 +4362,13 @@ export function createScienceInstallationSystem(
       uvTile: 5,
       castShadow: true,
     });
+    // High-gable louvered steel exhaust vent grilles centered in the West & East concrete spandrels
+    for (const gx of [bx0 - 0.04, bx1 + 0.04]) {
+      ctx.addBox(darkIronMat, gx, BUNKER_FLOOR_Y + bWallH + 1.35, bcz, 0.12, 1.45, 4.4);
+      for (let lv = -0.5; lv <= 0.55; lv += 0.26) {
+        ctx.addBox(blastSteelMat, gx, BUNKER_FLOOR_Y + bWallH + 1.35 + lv, bcz, 0.16, 0.08, 4.1);
+      }
+    }
     addRainShelter(bx0 - 0.4, bx1 + 0.4, bz0 - 0.4, bz1 + 0.4, 7.6);
     void archR;
 
@@ -4117,6 +4406,35 @@ export function createScienceInstallationSystem(
       occluder: true,
     });
     ctx.addBox(bunkerBSignMat, 34.0, 4.22, bz1 + 0.22, 7.6, 1.24, 0.08);
+    // Exterior stepped concrete buttresses along South, West & East walls of Bunker Beta
+    for (const bxP of [17.0, 29.8, 38.2, 45.2, 51.0]) {
+      addConcreteButtress(ctx, bxP, bz1 + 0.34, 1.05, bWallH, 0.72);
+    }
+    for (const bzP of [-46.8, -37.2, -28.8, -19.2]) {
+      addConcreteButtress(ctx, bx0 - 0.34, bzP, 0.72, bWallH, 1.05);
+      addConcreteButtress(ctx, bx1 + 0.34, bzP, 0.72, bWallH, 1.05);
+    }
+    // Detailed swung-open steel blast doors & concrete blast hoods flanking South & West entrances
+    ctx.addBox(bunkerDarkConcreteMat, bx0 - 0.85, 3.92, bcz, 1.9, 0.42, 6.2, { castShadow: true });
+    addBlastDoorLeaf(ctx, bx0 - 1.15, 1.88, -36.2, 2.35, 3.45, 0.26, 0.24, 1);
+    addBlastDoorLeaf(ctx, 37.3, 1.88, bz1 + 1.25, 2.35, 3.45, 0.26, Math.PI * 0.5 - 0.28, 1);
+    addCollider(bx0 - 1.15, -36.2, 1.2, 0.38, 3.8);
+    addCollider(37.3, bz1 + 1.25, 0.38, 1.2, 3.8);
+
+    // Exterior twin horizontal steel diesel fuel storage tanks on concrete cradles (South-West flank)
+    for (const tzOff of [-16.6, -14.8]) {
+      ctx.addBox(bunkerDarkConcreteMat, 20.6, 0.42, tzOff, 0.55, 0.84, 1.5, { castShadow: true });
+      ctx.addBox(bunkerDarkConcreteMat, 24.4, 0.42, tzOff, 0.55, 0.84, 1.5, { castShadow: true });
+      ctx.addCyl(rustSteelMat, 22.5, 1.22, tzOff, 0.76, 0.76, 5.2, 12, {
+        rz: Math.PI * 0.5,
+        castShadow: true,
+        occluder: true,
+      });
+      ctx.addCyl(darkIronMat, 22.5, 2.04, tzOff, 0.16, 0.18, 0.26, 8);
+    }
+    // Steel diesel supply pipe manifold running from storage tanks into Bunker Beta South wall
+    ctx.addLineBar(darkIronMat, 22.5, 1.15, -14.8, 22.5, 1.15, bz1, 0.065, 6);
+    addCollider(22.5, -15.7, 2.8, 1.7, 2.3);
 
     // Colliders for Bunker Beta walls
     addCollider(bcx, bz0 + 0.5, bW * 0.5, 0.55, 7.6);
@@ -4129,21 +4447,44 @@ export function createScienceInstallationSystem(
     // Earth berm along the North outer wall of Bunker Beta
     addEarthBerm(ctx, bcx, bz0 - 3.4, 32.0, 6.8, 3.8, 0);
 
-    // Interior Heavy Diesel-Electric Generators (North-West bay of Bunker Beta)
+    // Interior Heavy Diesel-Electric Generators (North-West bay of Bunker Beta) with cylinder heads, manifolds & flywheel guards
     for (const gz of [-41.0, -35.5]) {
       ctx.addBox(bunkerDarkConcreteMat, 24.5, BUNKER_FLOOR_Y + 0.25, gz, 8.6, 0.5, 2.8);
       ctx.addBox(blastSteelMat, 22.8, BUNKER_FLOOR_Y + 1.38, gz, 4.6, 1.8, 1.9, { uvTile: 3, castShadow: true });
+      // 6 distinct cast-iron diesel cylinder head covers & brass valve caps along the top of the engine block
+      for (let cyl = 0; cyl < 6; cyl++) {
+        const cxCyl = 20.95 + cyl * 0.72;
+        ctx.addBox(darkIronMat, cxCyl, BUNKER_FLOOR_Y + 2.42, gz, 0.52, 0.34, 1.18);
+        ctx.addCyl(brassTrimMat, cxCyl, BUNKER_FLOOR_Y + 2.66, gz + 0.28, 0.08, 0.08, 0.14, 6);
+      }
+      // Curved steel exhaust manifold pipe feeding the vertical roof exhaust stack
+      ctx.addCyl(rustSteelMat, 22.8, BUNKER_FLOOR_Y + 2.52, gz - 0.78, 0.15, 0.15, 3.8, 8, { rz: Math.PI * 0.5 });
       ctx.addCyl(copperCoilMat, 26.8, BUNKER_FLOOR_Y + 1.38, gz, 0.95, 0.95, 2.2, 12, {
         rz: Math.PI * 0.5,
         castShadow: true,
       });
+      // Cast-iron alternator end-bell housing & brass brush commutator ring
+      ctx.addCyl(darkIronMat, 28.0, BUNKER_FLOOR_Y + 1.38, gz, 0.65, 0.85, 0.42, 10, { rz: Math.PI * 0.5 });
       ctx.addCyl(darkIronMat, 25.4, BUNKER_FLOOR_Y + 1.45, gz, 1.18, 1.18, 0.28, 14, {
         rz: Math.PI * 0.5,
       });
-      // Vertical steel exhaust stack rising through roof
+      // Safety yellow flywheel guard rail on the aisle side
+      ctx.addLineBar(hazardYellowMat, 24.8, BUNKER_FLOOR_Y + 1.12, gz + 1.36, 26.2, BUNKER_FLOOR_Y + 1.12, gz + 1.36, 0.032, 5);
+      ctx.addCyl(hazardYellowMat, 24.8, BUNKER_FLOOR_Y + 0.80, gz + 1.36, 0.03, 0.03, 0.66, 5);
+      ctx.addCyl(hazardYellowMat, 26.2, BUNKER_FLOOR_Y + 0.80, gz + 1.36, 0.03, 0.03, 0.66, 5);
+      // Vertical steel exhaust stack rising through roof with rain cap above vault
       ctx.addCyl(rustSteelMat, 21.4, 5.2, gz, 0.26, 0.28, 6.8, 8, { castShadow: true });
+      ctx.addCyl(darkIronMat, 21.4, 8.72, gz, 0.42, 0.36, 0.12, 8);
       addCollider(24.5, gz, 4.4, 1.5, 2.6, 0);
     }
+
+    // Overhead Yellow-and-Iron Travelling Bridge Crane spanning Bunker Beta at y = 5.55m (well above head height!)
+    for (const czRail of [-38.2, -37.1]) {
+      ctx.addBox(hazardYellowMat, 29.0, 5.58, czRail, 24.4, 0.42, 0.26);
+    }
+    ctx.addBox(darkIronMat, 25.2, 5.28, -37.65, 1.65, 0.52, 1.45);
+    ctx.addLineBar(darkIronMat, 25.2, 5.02, -37.65, 25.2, 3.35, -37.65, 0.035, 5);
+    ctx.addCyl(brassTrimMat, 25.2, 3.28, -37.65, 0.16, 0.12, 0.22, 8);
 
     // Interior High-Voltage Copper Tesla/Spark-Gap Transmitter Array (East bay of Bunker Beta)
     for (const tz of [-41.5, -33.0, -24.5]) {
@@ -4153,6 +4494,12 @@ export function createScienceInstallationSystem(
         castShadow: true,
         occluder: true,
       });
+      // Helical primary copper drive ring around the base of each secondary coil
+      const priRing = new THREE.Mesh(new THREE.TorusGeometry(1.36, 0.075, 6, 16), copperCoilMat);
+      ctx.tmpGeos.push(priRing.geometry);
+      priRing.position.set(CX + 45.2, PAD_Y + BUNKER_FLOOR_Y + 1.72, CZ + tz);
+      priRing.rotation.x = Math.PI * 0.5;
+      ctx.tmpGroup.add(priRing);
       // Top spun-brass toroid corona terminal
       const tor = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.28, 8, 16), brassTrimMat);
       ctx.tmpGeos.push(tor.geometry);
@@ -4161,19 +4508,29 @@ export function createScienceInstallationSystem(
       ctx.tmpGroup.add(tor);
       addCollider(45.2, tz, 1.9, 1.9, 4.6, 0);
     }
-    // Overhead copper busbar linking the 3 transmitter coils
+    // Overhead copper busbar linking the 3 transmitter coils + diagonal feeder risers to roof bushings
     ctx.addLineBar(copperCoilMat, 45.2, 4.65, -41.5, 45.2, 4.65, -24.5, 0.08, 6);
+    for (const bzF of [-40.0, -33.0, -26.0]) {
+      ctx.addLineBar(copperCoilMat, 45.2, 4.65, bzF, 47.0, 5.75, bzF, 0.055, 6);
+    }
 
-    // High-voltage slate switchboard wall along South-West interior
+    // High-voltage slate switchboard wall along South-West interior with overhead copper knife-switches & busbars
     ctx.addBox(darkIronMat, 24.5, BUNKER_FLOOR_Y + 1.25, -20.2, 9.4, 2.5, 1.0);
     ctx.addBox(consolePanelMat, 24.5, BUNKER_FLOOR_Y + 1.45, -20.74, 8.8, 1.4, 0.06, { ry: Math.PI });
+    for (let sw = 0; sw < 5; sw++) {
+      const swX = 20.9 + sw * 1.8;
+      ctx.addCyl(porcelainMat, swX, BUNKER_FLOOR_Y + 2.74, -20.2, 0.08, 0.12, 0.44, 6);
+      ctx.addBox(copperCoilMat, swX, BUNKER_FLOOR_Y + 3.04, -20.2, 0.06, 0.48, 0.12, { rx: 0.35 });
+    }
+    ctx.addLineBar(copperCoilMat, 20.4, BUNKER_FLOOR_Y + 3.22, -20.2, 28.6, BUNKER_FLOOR_Y + 3.22, -20.2, 0.045, 5);
     addCollider(24.5, -20.2, 4.8, 0.65, 2.8, 0);
 
-    // Roof porcelain high-voltage feed-through bushings & copper feeder drop-lines to the Radio Masts!
+    // Roof porcelain high-voltage feed-through bushings & exterior steel support gantry
     for (const bzB of [-40.0, -33.0, -26.0]) {
       ctx.addCyl(porcelainMat, 47.0, 6.8, bzB, 0.22, 0.36, 2.2, 8, { castShadow: true });
       ctx.addCyl(copperCoilMat, 47.0, 8.1, bzB, 0.08, 0.08, 0.65, 6);
     }
+    ctx.addLineBar(darkIronMat, 47.0, 7.6, -40.8, 47.0, 7.6, -25.2, 0.07, 6);
 
     // Bunker Beta dim interior lights + pulsing violet-blue arc corona on center coil
     addCageLamp(ctx, 25.0, 6.1, -28.0, 0xffc670, 9.0, 18.0, false, true);
@@ -4436,12 +4793,20 @@ export function createScienceInstallationSystem(
     ctx.addBox(bunkerDarkConcreteMat, gcx, BUNKER_FLOOR_Y * 0.5, gcz, gW, BUNKER_FLOOR_Y, gD, {
       uvTile: 6,
     });
-    // Heavy chamfered concrete blast roof slab (y = 3.69..4.35)
+    // Heavy chamfered concrete blast roof slab (y = 3.69..4.35) + rooftop armored rangefinder cupola & blast vent stack
     ctx.addBox(bunkerConcreteMat, gcx, 4.02, gcz, gW + 0.9, 0.66, gD + 0.9, {
       uvTile: 6,
       castShadow: true,
       occluder: true,
     });
+    // Rooftop armored steel observation cupola overlooking the WW1 tank proving field
+    ctx.addCyl(bunkerDarkConcreteMat, 39.5, 4.72, gcz, 2.05, 2.25, 0.74, 10, { castShadow: true, occluder: true });
+    ctx.addCyl(blastSteelMat, 39.5, 5.42, gcz, 1.55, 1.75, 0.78, 10, { castShadow: true, occluder: true });
+    ctx.addCyl(darkIronMat, 39.5, 5.84, gcz, 1.48, 1.60, 0.16, 10);
+    ctx.addBox(darkIronMat, 38.05, 5.42, gcz, 0.35, 0.18, 1.35); // West viewing slit hood
+    // Rooftop armored blast-proof ventilator mushroom stack
+    ctx.addCyl(bunkerDarkConcreteMat, 55.5, 4.78, 40.0, 0.52, 0.62, 0.86, 8, { castShadow: true });
+    ctx.addCyl(darkIronMat, 55.5, 5.34, 40.0, 0.88, 0.92, 0.20, 8, { castShadow: true });
     addRainShelter(gx0 - 0.5, gx1 + 0.5, gz0 - 0.5, gz1 + 0.5, 4.5);
 
     // East & South solid concrete walls (earth-bermed outside)
@@ -4467,6 +4832,13 @@ export function createScienceInstallationSystem(
       occluder: true,
     });
     ctx.addBox(bunkerCSignMat, 48.0, 4.02, gz0 - 0.51, 7.4, 1.22, 0.08, { ry: Math.PI });
+    // Stepped concrete buttresses on exposed NW/North/West faces & swung-open riveted steel North blast door
+    for (const bxG of [35.0, 44.6, 51.4, 60.8]) {
+      addConcreteButtress(ctx, bxG, gz0 - 0.34, 1.0, gWallH, 0.72);
+    }
+    addConcreteButtress(ctx, gx0 - 0.34, gz1 - 0.9, 0.72, gWallH, 1.0);
+    addBlastDoorLeaf(ctx, 51.35, 1.78, gz0 - 1.2, 2.3, 3.22, 0.24, Math.PI * 0.5 + 0.32, -1);
+    addCollider(51.35, gz0 - 1.2, 0.38, 1.2, 3.6);
     // West front wall overlooking the WW1 Tank Proving Field with twin long armored observation slits!
     ctx.addBox(bunkerConcreteMat, gx0 + 0.55, BUNKER_FLOOR_Y + 0.68, gcz, 1.1, 1.36, gD, {
       uvTile: 5,
@@ -4478,6 +4850,13 @@ export function createScienceInstallationSystem(
       castShadow: true,
       occluder: true,
     });
+    // Stepped concrete blast-deflector visor hood, sloped sill apron & armored steel shutter tracks on West slits
+    ctx.addBox(bunkerDarkConcreteMat, gx0 - 0.42, BUNKER_FLOOR_Y + 2.48, gcz, 0.92, 0.44, gD - 1.2, {
+      castShadow: true,
+    });
+    ctx.addBox(bunkerDarkConcreteMat, gx0 - 0.22, BUNKER_FLOOR_Y + 1.30, gcz, 0.52, 0.20, gD - 1.2);
+    ctx.addBox(darkIronMat, gx0 + 0.02, BUNKER_FLOOR_Y + 2.26, gcz, 0.14, 0.10, gD - 1.6);
+    ctx.addBox(darkIronMat, gx0 + 0.02, BUNKER_FLOOR_Y + 1.38, gcz, 0.14, 0.10, gD - 1.6);
     // Thick concrete mullions dividing the West observation slits
     for (const mz of [35.4, 44.0, 52.6]) {
       ctx.addBox(bunkerConcreteMat, gx0 + 0.55, BUNKER_FLOOR_Y + 1.80, mz, 1.12, 0.96, 2.8, {
@@ -4495,28 +4874,59 @@ export function createScienceInstallationSystem(
     addEarthBerm(ctx, gx1 + 3.2, gcz, 19.0, 6.4, 3.6, -Math.PI * 0.5);
     addEarthBerm(ctx, gcx, gz1 + 3.2, 26.0, 6.4, 3.6, Math.PI);
 
-    // Interior furnishings: brass optical rangefinder on tripod peering out West observation slit,
-    // ordnance/telemetry crates, workbench with salvaged tank gears, and dim hanging lamps
+    // Interior concrete ceiling beams, observation ledge + brass azimuth bearing rail & stereo optical rangefinders
+    for (const bxB of [41.0, 48.0, 55.0]) {
+      ctx.addBox(bunkerDarkConcreteMat, bxB, 3.55, gcz, 0.52, 0.28, gD - 2.2);
+    }
+    // Interior concrete sill shelf & brass azimuth bearing scale plate under the West slits
+    ctx.addBox(bunkerDarkConcreteMat, gx0 + 1.38, BUNKER_FLOOR_Y + 0.62, gcz, 0.64, 1.24, gD - 2.4);
+    ctx.addBox(brassTrimMat, gx0 + 1.42, BUNKER_FLOOR_Y + 1.26, gcz, 0.34, 0.04, gD - 3.6);
     for (const tz of [39.6, 48.4]) {
-      // Tripod legs + horizontal stereo optical rangefinder bar aimed west at the WW1 tanks
+      // Tripod legs + horizontal stereo optical rangefinder bar with brass handwheels & lens hoods aimed west
       ctx.addLineBar(darkIronMat, 36.8, BUNKER_FLOOR_Y, tz - 0.45, 36.8, BUNKER_FLOOR_Y + 1.55, tz, 0.032, 5);
       ctx.addLineBar(darkIronMat, 36.8, BUNKER_FLOOR_Y, tz + 0.45, 36.8, BUNKER_FLOOR_Y + 1.55, tz, 0.032, 5);
       ctx.addLineBar(darkIronMat, 37.35, BUNKER_FLOOR_Y, tz, 36.8, BUNKER_FLOOR_Y + 1.55, tz, 0.032, 5);
       ctx.addCyl(brassTrimMat, 36.65, BUNKER_FLOOR_Y + 1.62, tz, 0.09, 0.09, 1.55, 8, {
         rx: Math.PI * 0.5,
       });
+      ctx.addCyl(darkIronMat, 36.65, BUNKER_FLOOR_Y + 1.62, tz - 0.78, 0.12, 0.12, 0.18, 8, { rx: Math.PI * 0.5 });
+      ctx.addCyl(darkIronMat, 36.65, BUNKER_FLOOR_Y + 1.62, tz + 0.78, 0.12, 0.12, 0.18, 8, { rx: Math.PI * 0.5 });
       ctx.addCyl(darkIronMat, 36.35, BUNKER_FLOOR_Y + 1.62, tz, 0.08, 0.08, 0.55, 8, {
         rz: Math.PI * 0.5,
       });
+      ctx.addCyl(brassTrimMat, 36.92, BUNKER_FLOOR_Y + 1.48, tz, 0.12, 0.12, 0.05, 8, { rz: Math.PI * 0.5 });
     }
+    // Metallurgy & ordnance workbench (South-East) with bench vise, spare tank track links, gears & cracked radar scope
     ctx.addBox(crateWoodMat, 52.5, BUNKER_FLOOR_Y + 0.48, 50.8, 6.2, 0.96, 1.2, { castShadow: true });
     ctx.addCyl(rustSteelMat, 51.2, BUNKER_FLOOR_Y + 1.06, 50.8, 0.42, 0.42, 0.18, 10);
     ctx.addCyl(rustSteelMat, 53.6, BUNKER_FLOOR_Y + 1.12, 50.8, 0.30, 0.30, 0.32, 8);
+    // Cast-iron bench vise + copper spool + stacked spare tank track grouser plates on bench
+    ctx.addBox(darkIronMat, 54.8, BUNKER_FLOOR_Y + 1.12, 50.45, 0.34, 0.32, 0.46);
+    ctx.addCyl(copperCoilMat, 52.3, BUNKER_FLOOR_Y + 1.14, 51.0, 0.22, 0.22, 0.36, 8);
+    ctx.addBox(rustSteelMat, 54.4, BUNKER_FLOOR_Y + 1.01, 51.05, 0.68, 0.09, 0.38, { ry: 0.22 });
     addBrokenRadarScopeUnit(ctx, 50.2, BUNKER_FLOOR_Y + 0.96, 50.7, Math.PI + 0.25, 'cracked_lit', {
       benchtop: true,
       askew: 0.07,
     });
     addCollider(52.5, 50.8, 3.15, 0.65, 1.6, 0);
+    // East-wall steel ordnance & armor-plate test rack with brass WW1 artillery shells
+    for (const sy of [0.55, 1.35, 2.15]) {
+      ctx.addBox(darkIronMat, 60.1, BUNKER_FLOOR_Y + sy, 48.2, 0.85, 0.06, 5.2);
+    }
+    for (const szR of [45.7, 48.2, 50.7]) {
+      ctx.addBox(darkIronMat, 60.1, BUNKER_FLOOR_Y + 1.22, szR, 0.85, 2.44, 0.08);
+    }
+    for (let sh = 0; sh < 7; sh++) {
+      const shz = 46.1 + sh * 0.68;
+      ctx.addCyl(brassTrimMat, 60.1, BUNKER_FLOOR_Y + 0.88, shz, 0.07, 0.085, 0.58, 8);
+      ctx.addCyl(darkIronMat, 60.1, BUNKER_FLOOR_Y + 1.22, shz, 0.015, 0.07, 0.18, 8);
+      // Horizontal stacked shells on middle shelf
+      ctx.addCyl(brassTrimMat, 60.1, BUNKER_FLOOR_Y + 1.48, shz, 0.075, 0.075, 0.62, 8, { rz: Math.PI * 0.5 });
+    }
+    // Leaning steel armor test plates beside the ordnance rack
+    ctx.addBox(blastSteelMat, 59.8, BUNKER_FLOOR_Y + 0.72, 37.2, 0.14, 1.45, 1.85, { rz: -0.14, castShadow: true });
+    ctx.addBox(tankOliveArmorMat, 59.4, BUNKER_FLOOR_Y + 0.66, 37.4, 0.12, 1.32, 1.55, { rz: -0.22 });
+    addCollider(60.0, 48.2, 0.55, 2.7, 2.5, 0);
     addCrate(ctx, 57.5, BUNKER_FLOOR_Y, 40.2, 2.0, 1.35, 1.8, 0.12);
     addCrate(ctx, 57.2, BUNKER_FLOOR_Y, 43.2, 1.8, 1.25, 1.8, -0.18);
     addCrate(ctx, 57.5, BUNKER_FLOOR_Y + 1.35, 40.2, 1.3, 0.95, 1.2, 0.45, false);
@@ -4619,10 +5029,13 @@ export function createScienceInstallationSystem(
         skirtGeo.rotateY(-Math.PI * 0.5);
         pushPart(skirtGeo, spec.armorMat, tx + side * 0.42, 0.04, 0);
 
-        // Distinct individual steel track grouser cleats wrapping the top & front ramp
+        // Distinct individual steel track grouser cleats wrapping top, front upper/lower ramps & rear slope
         for (let g = 0; g < 11; g++) {
           const gz = -2.3 + g * 0.50;
           pushPart(new THREE.BoxGeometry(0.80, 0.07, 0.14), darkIronMat, tx, 2.52, gz);
+          if (g % 2 === 0) {
+            pushPart(new THREE.BoxGeometry(0.84, 0.05, 0.06), rustSteelMat, tx, 2.57, gz);
+          }
         }
         for (let g = 0; g < 5; g++) {
           const t = g / 4;
@@ -4630,15 +5043,74 @@ export function createScienceInstallationSystem(
           const gy = THREE.MathUtils.lerp(2.50, 1.36, t);
           pushPart(new THREE.BoxGeometry(0.80, 0.07, 0.14), darkIronMat, tx, gy, gz, 0.72);
         }
+        // Front lower climbing ramp & rear tail slope grouser cleats
+        for (let g = 0; g < 4; g++) {
+          const t = (g + 0.5) / 4;
+          pushPart(
+            new THREE.BoxGeometry(0.80, 0.07, 0.14),
+            darkIronMat,
+            tx,
+            THREE.MathUtils.lerp(0.10, 1.24, t),
+            THREE.MathUtils.lerp(2.35, 4.04, t),
+            -0.64
+          );
+          pushPart(
+            new THREE.BoxGeometry(0.80, 0.07, 0.14),
+            darkIronMat,
+            tx,
+            THREE.MathUtils.lerp(2.38, 0.82, t),
+            THREE.MathUtils.lerp(-2.50, -4.02, t),
+            -0.80
+          );
+        }
+        // Exposed drive sprocket, front idler hub bosses, lower roller axle caps & bolted inspection hatches on outer skirt
+        const skirtOutX = tx + side * 0.49;
+        pushPart(new THREE.CylinderGeometry(0.32, 0.36, 0.14, 10), darkIronMat, skirtOutX, 0.76, -3.52, 0, 0, Math.PI * 0.5);
+        pushPart(new THREE.CylinderGeometry(0.28, 0.32, 0.14, 10), darkIronMat, skirtOutX, 1.32, 3.56, 0, 0, Math.PI * 0.5);
+        for (let r = 0; r < 5; r++) {
+          pushPart(
+            new THREE.CylinderGeometry(0.12, 0.14, 0.10, 8),
+            darkIronMat,
+            skirtOutX,
+            0.34,
+            -2.05 + r * 0.96,
+            0,
+            0,
+            Math.PI * 0.5
+          );
+        }
+        // Riveted track-skirt inspection door & mud-chute louver plate
+        pushPart(new THREE.BoxGeometry(0.06, 0.62, 0.88), rustSteelMat, skirtOutX - side * 0.01, 1.35, -1.65);
+        pushPart(new THREE.BoxGeometry(0.08, 0.08, 0.72), darkIronMat, skirtOutX, 0.62, -1.65);
+        // Authentic WW1 White-Red-White vertical tactical recognition stripes on the front track horn
+        pushPart(new THREE.BoxGeometry(0.03, 0.76, 0.19), towerSteelIvoryMat, skirtOutX, 1.56, 2.78);
+        pushPart(new THREE.BoxGeometry(0.03, 0.76, 0.19), towerSteelRedMat, skirtOutX, 1.56, 2.98);
+        pushPart(new THREE.BoxGeometry(0.03, 0.76, 0.19), towerSteelIvoryMat, skirtOutX, 1.56, 3.18);
+        // Heavy forged steel towing shackles bolted to front nose & rear tail track horns
+        pushPart(new THREE.TorusGeometry(0.14, 0.035, 5, 10), darkIronMat, tx, 1.30, 4.18, Math.PI * 0.5);
+        pushPart(new THREE.TorusGeometry(0.14, 0.035, 5, 10), darkIronMat, tx, 0.72, -4.14, Math.PI * 0.5);
 
-        // Armored Side Sponsons (iconic protruding Mark IV gun casemates!)
+        // Armored Side Sponsons (iconic protruding Mark IV gun casemates with overhanging lips, recoil cradles & MG ports!)
         if (side === 1 && spec.missingRightSponson) {
-          // Torn-open dark sponson mounting bay (removed for Sector IX metallurgy testing)
+          // Torn-open dark sponson mounting bay (removed for Sector IX metallurgy testing) with exposed brackets & conduit
           pushPart(new THREE.BoxGeometry(0.24, 1.25, 1.75), darkIronMat, side * 1.82, 1.26, 0.35);
+          pushPart(new THREE.BoxGeometry(0.32, 0.10, 1.92), rustSteelMat, side * 1.90, 1.90, 0.35);
+          pushPart(new THREE.BoxGeometry(0.32, 0.10, 1.92), rustSteelMat, side * 1.90, 0.62, 0.35);
+          for (const bz of [-0.42, 0.08, 0.58, 1.08]) {
+            pushPart(new THREE.CylinderGeometry(0.04, 0.04, 0.18, 6), brassTrimMat, side * 1.96, 1.78, bz, 0, 0, Math.PI * 0.5);
+            pushPart(new THREE.CylinderGeometry(0.04, 0.04, 0.18, 6), brassTrimMat, side * 1.96, 0.74, bz, 0, 0, Math.PI * 0.5);
+          }
+          // Hanging cut copper wiring/oil pipe dangling out of open bay
+          pushPart(new THREE.CylinderGeometry(0.035, 0.035, 0.95, 6), copperCoilMat, side * 1.96, 0.92, 0.22, 0.25, 0, -0.35);
         } else {
           pushPart(new THREE.BoxGeometry(0.95, 1.32, 1.92), spec.armorMat, side * 2.18, 1.24, 0.32);
-          pushPart(new THREE.CylinderGeometry(0.32, 0.38, 1.26, 8), darkIronMat, side * 2.48, 1.24, 1.15);
-          // 6-pounder cannon barrel protruding from sponson (drooping if damaged!)
+          // Overhanging top & bottom bolted sponson armor flanges + side Lewis MG ball-mount
+          pushPart(new THREE.BoxGeometry(1.06, 0.11, 2.04), darkIronMat, side * 2.20, 1.91, 0.32);
+          pushPart(new THREE.BoxGeometry(1.06, 0.11, 2.04), darkIronMat, side * 2.20, 0.57, 0.32);
+          pushPart(new THREE.SphereGeometry(0.16, 7, 6), darkIronMat, side * 2.66, 1.26, -0.08);
+          pushPart(new THREE.CylinderGeometry(0.035, 0.045, 0.65, 6), darkIronMat, side * 2.94, 1.26, -0.08, 0, 0, Math.PI * 0.5);
+          // Cylindrical armored 6-pounder naval gun shield drum + recoil cradle + barrel + muzzle collar
+          pushPart(new THREE.CylinderGeometry(0.34, 0.40, 1.28, 10), darkIronMat, side * 2.48, 1.24, 1.15);
           const droop = side === -1 && spec.droopLeftGun ? 0.34 : 0.05;
           pushPart(
             new THREE.CylinderGeometry(0.068, 0.10, 2.35, 8),
@@ -4650,30 +5122,80 @@ export function createScienceInstallationSystem(
             0,
             0
           );
+          // Recoil recuperator cylinder slung below the 6-pounder barrel + brass breech collar + muzzle band
+          pushPart(
+            new THREE.CylinderGeometry(0.065, 0.075, 0.92, 6),
+            rustSteelMat,
+            side * 2.46,
+            1.14 - droop * 0.6,
+            1.78,
+            Math.PI * 0.5 + droop,
+            0,
+            0
+          );
+          pushPart(
+            new THREE.CylinderGeometry(0.10, 0.10, 0.16, 8),
+            rustSteelMat,
+            side * 2.46,
+            1.28 - droop * 2.05,
+            3.35,
+            Math.PI * 0.5 + droop,
+            0,
+            0
+          );
         }
       }
 
-      // Raised forward Armored Commander's Cab Cupola + vision slits + open rusted top hatch
+      // Forward bow armored glacis details: driver & commander vision hoods + front hull Lewis-gun ball mount
+      for (const vx of [-0.46, 0.46]) {
+        pushPart(new THREE.BoxGeometry(0.46, 0.14, 0.24), darkIronMat, vx, 2.02, 3.16, 0.69);
+        pushPart(new THREE.BoxGeometry(0.40, 0.05, 0.10), rustSteelMat, vx, 2.08, 3.24, 0.35);
+      }
+      pushPart(new THREE.SphereGeometry(0.18, 7, 6), darkIronMat, 0.0, 1.72, 3.44);
+      pushPart(new THREE.CylinderGeometry(0.036, 0.048, 0.72, 6), darkIronMat, 0.0, 1.72, 3.80, Math.PI * 0.5);
+
+      // Raised forward Armored Commander's Cab Cupola + armored periscope + vision flaps + recessed open top hatch
       pushPart(new THREE.BoxGeometry(1.88, 0.62, 1.85), spec.armorMat, 0, 2.68, 1.05);
       pushPart(new THREE.BoxGeometry(1.94, 0.12, 0.35), darkIronMat, 0, 2.74, 1.82);
-      // Hinged top hatch blown/left open
+      pushPart(new THREE.BoxGeometry(1.94, 0.08, 1.92), darkIronMat, 0, 2.98, 1.05);
+      // Dark interior hatch opening + blown-open hinged steel hatch lid + periscope hood
+      pushPart(new THREE.BoxGeometry(0.76, 0.05, 0.72), darkIronMat, -0.22, 3.01, 0.85);
       pushPart(new THREE.BoxGeometry(0.88, 0.08, 0.82), rustSteelMat, -0.35, 3.24, 0.45, 0.65, 0.12, 0.45);
+      pushPart(new THREE.BoxGeometry(0.28, 0.24, 0.34), darkIronMat, 0.52, 3.12, 1.45);
 
-      // Rear steel exhaust silencer box & pipe
+      // Twin longitudinal roof I-beam ditching-beam carrier rails + rear radiator intake louvers
+      for (const rx of [-0.94, 0.94]) {
+        pushPart(new THREE.BoxGeometry(0.12, 0.14, 4.75), darkIronMat, rx, 2.50, 0.02);
+      }
+      for (let lv = 0; lv < 5; lv++) {
+        pushPart(new THREE.BoxGeometry(1.32, 0.08, 0.12), darkIronMat, 0, 2.42, -0.20 - lv * 0.24, 0.32);
+      }
+
+      // Rear steel exhaust silencer box, curved manifold pipe & external rear armored petrol tank between tail horns
       pushPart(new THREE.BoxGeometry(1.35, 0.44, 0.58), rustSteelMat, 0, 2.52, -1.75);
       pushPart(new THREE.CylinderGeometry(0.09, 0.09, 1.5, 6), rustSteelMat, 0.55, 2.46, -2.55, Math.PI * 0.5);
+      pushPart(new THREE.CylinderGeometry(0.08, 0.08, 1.5, 6), rustSteelMat, -0.55, 2.46, -2.55, Math.PI * 0.5);
+      // External rear armored fuel tank nestled between rear track horns
+      pushPart(new THREE.BoxGeometry(1.48, 0.62, 0.74), rustSteelMat, 0, 1.06, -3.38);
+      pushPart(new THREE.CylinderGeometry(0.09, 0.09, 0.14, 6), brassTrimMat, 0.38, 1.42, -3.38);
 
       // Iconic WW1 wooden & iron-strapped trench-crossing Ditching Beam strapped across roof rails
-      pushPart(
-        new THREE.BoxGeometry(3.85, 0.30, 0.30),
-        crateWoodMat,
-        spec.askewDitchingBeam ? 0.25 : 0,
-        2.72,
-        -0.75,
-        0,
-        spec.askewDitchingBeam ? 0.28 : 0,
-        spec.askewDitchingBeam ? -0.10 : 0
-      );
+      const beamX = spec.askewDitchingBeam ? 0.25 : 0;
+      const beamRy = spec.askewDitchingBeam ? 0.28 : 0;
+      const beamRz = spec.askewDitchingBeam ? -0.10 : 0;
+      const beamGrp = new THREE.Group();
+      beamGrp.position.set(beamX, 2.74, -0.75);
+      beamGrp.rotation.set(0, beamRy, beamRz);
+      const beamWood = new THREE.Mesh(new THREE.BoxGeometry(3.85, 0.30, 0.30), crateWoodMat);
+      ctx.tmpGeos.push(beamWood.geometry);
+      beamGrp.add(beamWood);
+      for (const bxStrap of [-1.86, -0.95, 0.0, 0.95, 1.86]) {
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.34), darkIronMat);
+        ctx.tmpGeos.push(strap.geometry);
+        strap.position.x = bxStrap;
+        beamGrp.add(strap);
+      }
+      tankGroup.add(beamGrp);
 
       ctx.tmpGroup.add(tankGroup);
 
@@ -4690,6 +5212,12 @@ export function createScienceInstallationSystem(
           lm.position.set(s * 1.40 + k * 0.04 * s, 0.0, -3.75 - k * 0.54);
           lm.rotation.set(0.04 * (k % 2), 0.08 * s * k, 0);
           tailGrp.add(lm);
+          const ribGeo = new THREE.BoxGeometry(0.78, 0.05, 0.08);
+          ctx.tmpGeos.push(ribGeo);
+          const rm = new THREE.Mesh(ribGeo, darkIronMat);
+          rm.position.set(s * 1.40 + k * 0.04 * s, 0.05, -3.75 - k * 0.54);
+          rm.rotation.set(0.04 * (k % 2), 0.08 * s * k, 0);
+          tailGrp.add(rm);
         }
         ctx.tmpGroup.add(tailGrp);
       }
@@ -4707,26 +5235,38 @@ export function createScienceInstallationSystem(
         ctx.tmpGroup.add(craterRing);
       }
 
-      // Watertight shadow caster & rotated collider for the sunken Mark IV hull + sponsons
+      // Stepped watertight shadow casters (main hull + raised commander cupola) & rotated collider
       ctx.addCasterBox(
         spec.lx,
         1.26 - sinkY,
         spec.lz,
         spec.missingRightSponson ? 3.8 : 4.6,
-        2.52,
+        2.44,
         7.8,
         spec.pitch,
         spec.yaw,
         spec.roll,
         true
       );
+      ctx.addCasterBox(
+        spec.lx + Math.sin(spec.yaw) * 1.05,
+        2.74 - sinkY,
+        spec.lz + Math.cos(spec.yaw) * 1.05,
+        1.92,
+        0.72,
+        1.92,
+        spec.pitch,
+        spec.yaw,
+        spec.roll,
+        false
+      );
       addRotatedCollider(spec.lx, spec.lz, 2.35, 4.05, spec.yaw, 3.1 - sinkY, -0.5);
     };
 
     /**
      * Build a weathered WW1 Renault FT-17 Light Tank wreck (~5.0m long x 1.8m wide x 2.25m tall)
-     * with narrow riveted hull, curved trench-crossing skid tail, wrap-around track frames,
-     * and octagonal riveted turret twisted askew with 37mm stub gun.
+     * with narrow riveted hull, curved trench-crossing skid tail, bogie roadwheel suspension,
+     * articulated track plates, stowed trench tools, and octagonal riveted turret twisted askew with 37mm cannon.
      */
     const addBrokenWW1FT17 = (spec: {
       lx: number;
@@ -4763,19 +5303,57 @@ export function createScienceInstallationSystem(
         tankGroup.add(m);
       };
 
-      // Narrow riveted FT-17 body & sloping nose glacis
+      // Narrow riveted FT-17 body, sloping nose glacis, driver's visor hood & rear engine louvers
       pushPart(new THREE.BoxGeometry(1.18, 1.05, 3.15), spec.armorMat, 0, 0.92, 0.05);
       pushPart(new THREE.BoxGeometry(1.12, 0.65, 1.05), spec.armorMat, 0, 0.88, 1.85, 0.42);
-      // Iconic curved rear trench-crossing steel skid tail!
-      pushPart(new THREE.BoxGeometry(1.05, 0.16, 1.25), rustSteelMat, 0, 0.48, -2.02, -0.35);
-      pushPart(new THREE.BoxGeometry(0.14, 0.82, 0.18), darkIronMat, -0.44, 0.92, -1.78, 0.35);
-      pushPart(new THREE.BoxGeometry(0.14, 0.82, 0.18), darkIronMat, 0.44, 0.92, -1.78, 0.35);
+      // Three-piece driver's folding armored visor & dark vision slit + ajar upper driver flap
+      pushPart(new THREE.BoxGeometry(0.76, 0.24, 0.32), darkIronMat, 0, 1.24, 1.62, 0.22);
+      pushPart(new THREE.BoxGeometry(0.68, 0.06, 0.46), rustSteelMat, 0, 1.44, 1.42, -0.45);
+      // Sloped rear engine intake louver slats & external right-flank exhaust muffler + pipe
+      for (let lv = 0; lv < 4; lv++) {
+        pushPart(new THREE.BoxGeometry(0.92, 0.06, 0.14), darkIronMat, 0, 1.47, -0.45 - lv * 0.26, 0.24);
+      }
+      pushPart(new THREE.CylinderGeometry(0.11, 0.11, 0.92, 8), rustSteelMat, 0.66, 1.28, -0.82, Math.PI * 0.5);
+      pushPart(new THREE.CylinderGeometry(0.045, 0.045, 0.72, 6), rustSteelMat, 0.66, 1.28, -1.52, Math.PI * 0.5);
+      // Stowed wooden-handled trench pickaxe/shovel strapped to left hull flank + front forged towing hook
+      pushPart(new THREE.CylinderGeometry(0.025, 0.025, 1.25, 5), crateWoodMat, -0.64, 1.22, -0.62, Math.PI * 0.5);
+      pushPart(new THREE.BoxGeometry(0.05, 0.18, 0.26), darkIronMat, -0.65, 1.22, -1.24);
+      pushPart(new THREE.TorusGeometry(0.11, 0.028, 5, 10), darkIronMat, 0, 0.66, 2.38, Math.PI * 0.5);
 
-      // Left & Right high-front wrap-around bogie track frames
+      // Iconic curved rear trench-crossing steel skid tail with diagonal gussets & ground skid shoe!
+      pushPart(new THREE.BoxGeometry(1.05, 0.16, 1.28), rustSteelMat, 0, 0.48, -2.02, -0.35);
+      pushPart(new THREE.BoxGeometry(1.08, 0.08, 0.36), darkIronMat, 0, 0.24, -2.56, 0.15);
+      pushPart(new THREE.BoxGeometry(0.14, 0.86, 0.18), darkIronMat, -0.44, 0.92, -1.78, 0.35);
+      pushPart(new THREE.BoxGeometry(0.14, 0.86, 0.18), darkIronMat, 0.44, 0.92, -1.78, 0.35);
+      pushPart(new THREE.BoxGeometry(0.88, 0.10, 0.12), darkIronMat, 0, 0.84, -1.86);
+
+      // Left & Right high-front wrap-around bogie track frames with roadwheels, coil springs & articulated track plates
       for (const side of [-1, 1] as const) {
         const tx = side * 0.78;
+        const tOutX = tx + side * 0.20;
         pushPart(new THREE.BoxGeometry(0.38, 1.15, 3.65), rustSteelMat, tx, 0.58, 0.15);
-        // Large signature front wooden/iron idler wheel
+        // Individual steel track grouser plates along top run & front climb
+        for (let g = 0; g < 11; g++) {
+          pushPart(new THREE.BoxGeometry(0.42, 0.055, 0.14), darkIronMat, tx, 1.18, -1.52 + g * 0.34);
+        }
+        // 7 lower steel bogie roadwheels + oscillating bogie carrier rails + vertical coil suspension housing
+        pushPart(new THREE.BoxGeometry(0.08, 0.14, 2.92), darkIronMat, tOutX, 0.44, 0.12);
+        for (let w = 0; w < 7; w++) {
+          pushPart(
+            new THREE.CylinderGeometry(0.15, 0.15, 0.12, 8),
+            darkIronMat,
+            tOutX,
+            0.22,
+            -1.15 + w * 0.42,
+            0,
+            0,
+            Math.PI * 0.5
+          );
+        }
+        // Coil suspension spring drum & front track-tensioning screw rod
+        pushPart(new THREE.CylinderGeometry(0.12, 0.12, 0.46, 8), rustSteelMat, tOutX, 0.76, 0.18);
+        pushPart(new THREE.CylinderGeometry(0.035, 0.035, 0.88, 6), darkIronMat, tOutX, 0.94, 1.38, Math.PI * 0.5);
+        // Large signature front wooden/iron spoked idler wheel + outer hub boss
         pushPart(
           new THREE.CylinderGeometry(0.56, 0.56, 0.40, 12),
           darkIronMat,
@@ -4786,7 +5364,27 @@ export function createScienceInstallationSystem(
           0,
           Math.PI * 0.5
         );
-        // Rear drive sprocket
+        pushPart(
+          new THREE.CylinderGeometry(0.42, 0.42, 0.43, 12),
+          crateWoodMat,
+          tx,
+          0.64,
+          1.92,
+          0,
+          0,
+          Math.PI * 0.5
+        );
+        pushPart(
+          new THREE.CylinderGeometry(0.16, 0.18, 0.48, 8),
+          rustSteelMat,
+          tx,
+          0.64,
+          1.92,
+          0,
+          0,
+          Math.PI * 0.5
+        );
+        // Rear drive sprocket & bolted hub flange
         pushPart(
           new THREE.CylinderGeometry(0.42, 0.42, 0.40, 10),
           darkIronMat,
@@ -4797,52 +5395,84 @@ export function createScienceInstallationSystem(
           0,
           Math.PI * 0.5
         );
+        pushPart(
+          new THREE.CylinderGeometry(0.18, 0.20, 0.46, 8),
+          rustSteelMat,
+          tx,
+          0.52,
+          -1.56,
+          0,
+          0,
+          Math.PI * 0.5
+        );
       }
 
-      // Octagonal riveted rotating turret (knocked askew!) + open cupola hatch + 37mm stub cannon
+      // Exposed armored turret bearing race ring beneath the jammed turret
+      pushPart(new THREE.CylinderGeometry(0.68, 0.72, 0.12, 12), darkIronMat, 0, 1.48, 0.32);
+
+      // Octagonal riveted rotating turret (knocked askew!) + mantlet + recoil cylinder + open cupola + 37mm cannon
       const turGrp = new THREE.Group();
       turGrp.position.set(0, 1.52, 0.32);
       turGrp.rotation.y = spec.turretYaw;
       turGrp.rotation.z = 0.09; // slightly jammed off its race ring!
-      const turBody = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.54, 0.68, 0.76, 8),
-        spec.armorMat
-      );
-      ctx.tmpGeos.push(turBody.geometry);
-      turBody.position.y = 0.36;
-      turGrp.add(turBody);
-      const cupola = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.34, 0.24, 8),
-        rustSteelMat
-      );
-      ctx.tmpGeos.push(cupola.geometry);
-      cupola.position.set(0, 0.84, -0.04);
-      cupola.rotation.x = -0.35; // blown open hatch
-      turGrp.add(cupola);
-      const gun = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.055, 0.085, 1.22, 8),
-        darkIronMat
-      );
-      ctx.tmpGeos.push(gun.geometry);
-      gun.rotation.x = Math.PI * 0.5 + 0.16;
-      gun.position.set(0, 0.36, 0.94);
-      turGrp.add(gun);
+      const addTP = (
+        geo: THREE.BufferGeometry,
+        mat: THREE.Material,
+        x: number,
+        y: number,
+        z: number,
+        rx = 0,
+        ry = 0,
+        rz = 0
+      ) => {
+        ctx.tmpGeos.push(geo);
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        turGrp.add(m);
+      };
+      addTP(new THREE.CylinderGeometry(0.54, 0.68, 0.76, 8), spec.armorMat, 0, 0.36, 0);
+      // Turret top rim ring + vision slit bars + rear lifting eye
+      addTP(new THREE.CylinderGeometry(0.56, 0.56, 0.07, 8), darkIronMat, 0, 0.74, 0);
+      addTP(new THREE.BoxGeometry(0.32, 0.07, 0.08), darkIronMat, 0, 0.48, -0.62);
+      addTP(new THREE.BoxGeometry(0.08, 0.07, 0.32), darkIronMat, 0.60, 0.48, 0.0);
+      addTP(new THREE.BoxGeometry(0.08, 0.07, 0.32), darkIronMat, -0.60, 0.48, 0.0);
+      // Dark interior cupola opening + blown-open mushroom cupola lid
+      addTP(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 8), darkIronMat, 0, 0.77, -0.02);
+      addTP(new THREE.CylinderGeometry(0.28, 0.34, 0.24, 8), rustSteelMat, 0, 0.88, -0.10, -0.42);
+      // Cast armored 37mm Puteaux gun mantlet + cannon barrel + lower recoil recuperator + muzzle band
+      addTP(new THREE.BoxGeometry(0.38, 0.40, 0.28), darkIronMat, 0, 0.36, 0.62);
+      addTP(new THREE.CylinderGeometry(0.055, 0.085, 1.28, 8), darkIronMat, 0, 0.36, 0.96, Math.PI * 0.5 + 0.16);
+      addTP(new THREE.CylinderGeometry(0.048, 0.055, 0.52, 6), rustSteelMat, 0, 0.25, 0.82, Math.PI * 0.5 + 0.16);
+      addTP(new THREE.CylinderGeometry(0.072, 0.072, 0.10, 8), rustSteelMat, 0, 0.27, 1.54, Math.PI * 0.5 + 0.16);
       tankGroup.add(turGrp);
 
       ctx.tmpGroup.add(tankGroup);
 
-      // Watertight shadow caster & rotated collider for the sunken FT-17
+      // Stepped watertight shadow casters (hull + askew octagonal turret) & rotated collider
       ctx.addCasterBox(
         spec.lx,
-        1.05 - sinkY,
+        0.92 - sinkY,
         spec.lz,
         1.95,
-        2.15,
+        1.55,
         4.6,
         spec.pitch,
         spec.yaw,
         spec.roll,
         true
+      );
+      ctx.addCasterBox(
+        spec.lx + Math.sin(spec.yaw) * 0.32,
+        1.94 - sinkY,
+        spec.lz + Math.cos(spec.yaw) * 0.32,
+        1.25,
+        0.95,
+        1.25,
+        spec.pitch,
+        spec.yaw + spec.turretYaw,
+        spec.roll,
+        false
       );
       addRotatedCollider(spec.lx, spec.lz, 1.08, 2.35, spec.yaw, 2.4 - sinkY, -0.5);
     };
@@ -4898,16 +5528,25 @@ export function createScienceInstallationSystem(
       missingRightSponson: true,
       askewDitchingBeam: true,
     });
-    // Rusted steel A-frame gantry hoist straddling Wreck #4 + removed sponson resting on timber cribbing
+    // Rusted steel A-frame gantry hoist straddling Wreck #4 + chain pulley trolley + removed sponson on timber cribbing
     ctx.addLineBar(rustSteelMat, 66.5, 0, 24.5, 68.0, 6.2, 27.8, 0.16, 6, true);
     ctx.addLineBar(rustSteelMat, 66.5, 0, 31.2, 68.0, 6.2, 27.8, 0.16, 6, true);
     ctx.addLineBar(rustSteelMat, 77.5, 0, 24.5, 76.0, 6.2, 27.8, 0.16, 6, true);
     ctx.addLineBar(rustSteelMat, 77.5, 0, 31.2, 76.0, 6.2, 27.8, 0.16, 6, true);
+    // Horizontal A-frame cross-ties & overhead I-beam girder with travelling chain block & hook
+    ctx.addLineBar(rustSteelMat, 67.2, 3.1, 26.1, 67.2, 3.1, 29.5, 0.10, 5);
+    ctx.addLineBar(rustSteelMat, 76.8, 3.1, 26.1, 76.8, 3.1, 29.5, 0.10, 5);
     ctx.addLineBar(darkIronMat, 67.6, 6.2, 27.8, 76.4, 6.2, 27.8, 0.20, 6, true);
-    // Hanging steel hoist chain & hook
-    ctx.addLineBar(darkIronMat, 72.0, 6.1, 27.8, 72.0, 3.6, 27.8, 0.055, 5);
-    // Removed Mark IV side sponson resting on timber blocks nearby
-    ctx.addBox(tankOchreArmorMat, 71.5, 0.72, 34.0, 1.85, 1.25, 0.95, { ry: 0.35, castShadow: true });
+    ctx.addBox(darkIronMat, 72.0, 5.92, 27.8, 0.72, 0.48, 0.56);
+    ctx.addLineBar(darkIronMat, 72.0, 5.75, 27.8, 72.0, 3.45, 27.8, 0.055, 5);
+    ctx.addCyl(brassTrimMat, 72.0, 3.35, 27.8, 0.20, 0.14, 0.28, 8);
+    // Removed Mark IV side sponson resting on heavy wooden cribbing sleepers with gun shield & stub barrel
+    ctx.addBox(crateWoodMat, 70.9, 0.12, 33.8, 0.34, 0.24, 1.35, { ry: 0.35 });
+    ctx.addBox(crateWoodMat, 72.1, 0.12, 34.2, 0.34, 0.24, 1.35, { ry: 0.35 });
+    ctx.addBox(tankOchreArmorMat, 71.5, 0.86, 34.0, 1.85, 1.25, 0.95, { ry: 0.35, castShadow: true });
+    ctx.addBox(darkIronMat, 71.5, 1.50, 34.0, 1.94, 0.10, 1.04, { ry: 0.35 });
+    ctx.addCyl(darkIronMat, 72.35, 0.88, 33.7, 0.30, 0.36, 1.18, 8, { ry: 0.35 });
+    ctx.addCyl(darkIronMat, 73.1, 0.88, 33.4, 0.07, 0.095, 1.55, 8, { rz: Math.PI * 0.5, ry: 0.35 });
     addCrate(ctx, 76.2, 0, 34.4, 1.8, 1.2, 1.5, -0.2);
 
     // 5. Renault FT-17 Wreck #5 — abandoned in the far SW proving field near shell craters & obstacles
