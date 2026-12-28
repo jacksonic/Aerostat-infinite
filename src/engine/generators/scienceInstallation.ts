@@ -337,10 +337,11 @@ function createStenciledSignTexture(
   title: string,
   subtitle: string,
   accentHex = '#d8a63e',
-  bgHex = '#2a2d28'
+  bgHex = '#2a2d28',
+  canvasW = 1024
 ): THREE.CanvasTexture {
-  const w = 512;
-  const h = 160;
+  const w = canvasW;
+  const h = 192;
   const [c, ctx] = makeCanvas(w, h);
   const rng = mulberry32(title.length * 131 + subtitle.length * 53);
 
@@ -349,46 +350,60 @@ function createStenciledSignTexture(
 
   // Hazard border stripes top & bottom
   ctx.fillStyle = accentHex;
-  ctx.fillRect(0, 0, w, 12);
-  ctx.fillRect(0, h - 12, w, 12);
+  ctx.fillRect(0, 0, w, 14);
+  ctx.fillRect(0, h - 14, w, 14);
   ctx.fillStyle = '#1d1e1b';
-  for (let x = -20; x < w + 20; x += 34) {
+  for (let x = -24; x < w + 24; x += 38) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x + 14, 0);
-    ctx.lineTo(x + 4, 12);
-    ctx.lineTo(x - 10, 12);
+    ctx.lineTo(x + 16, 0);
+    ctx.lineTo(x + 4, 14);
+    ctx.lineTo(x - 12, 14);
     ctx.closePath();
     ctx.fill();
 
     ctx.beginPath();
-    ctx.moveTo(x, h - 12);
-    ctx.lineTo(x + 14, h - 12);
+    ctx.moveTo(x, h - 14);
+    ctx.lineTo(x + 16, h - 14);
     ctx.lineTo(x + 4, h);
-    ctx.lineTo(x - 10, h);
+    ctx.lineTo(x - 12, h);
     ctx.closePath();
     ctx.fill();
   }
 
   ctx.strokeStyle = 'rgba(218, 212, 192, 0.45)';
   ctx.lineWidth = 3;
-  ctx.strokeRect(10, 18, w - 20, h - 36);
+  ctx.strokeRect(14, 22, w - 28, h - 44);
 
-  ctx.fillStyle = '#e8e2cc';
+  const maxTextW = w - 84;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = 'bold 34px "Courier New", monospace';
-  ctx.fillText(title, w * 0.5, 64);
 
+  let titleSize = 54;
+  ctx.font = `bold ${titleSize}px "Courier New", monospace`;
+  const measuredTitle = ctx.measureText(title).width;
+  if (measuredTitle > maxTextW) {
+    titleSize = Math.max(24, Math.floor((titleSize * maxTextW) / measuredTitle));
+    ctx.font = `bold ${titleSize}px "Courier New", monospace`;
+  }
+  ctx.fillStyle = '#e8e2cc';
+  ctx.fillText(title, w * 0.5, 76, maxTextW);
+
+  let subSize = 30;
+  ctx.font = `bold ${subSize}px "Courier New", monospace`;
+  const measuredSub = ctx.measureText(subtitle).width;
+  if (measuredSub > maxTextW) {
+    subSize = Math.max(16, Math.floor((subSize * maxTextW) / measuredSub));
+    ctx.font = `bold ${subSize}px "Courier New", monospace`;
+  }
   ctx.fillStyle = accentHex;
-  ctx.font = 'bold 21px "Courier New", monospace';
-  ctx.fillText(subtitle, w * 0.5, 108);
+  ctx.fillText(subtitle, w * 0.5, 130, maxTextW);
 
   // Weathering rust & grit flecks
-  for (let i = 0; i < 45; i++) {
+  for (let i = 0; i < 65; i++) {
     ctx.fillStyle =
       rng() > 0.45 ? 'rgba(98, 48, 24, 0.28)' : 'rgba(20, 20, 18, 0.24)';
-    ctx.fillRect(rng() * w, rng() * h, 6 + rng() * 24, 3 + rng() * 14);
+    ctx.fillRect(rng() * w, rng() * h, 8 + rng() * 32, 3 + rng() * 14);
   }
 
   return regTex(makeClampTex(c, true));
@@ -1256,7 +1271,8 @@ export function createScienceInstallationSystem(
         'METROPOLIS PROVING GROUND',
         'SECTOR IX · RESTRICTED SCIENCE INSTALLATION',
         '#d9a438',
-        '#252924'
+        '#252924',
+        1280
       ),
       roughness: 0.78,
       metalness: 0.28,
@@ -2091,7 +2107,7 @@ export function createScienceInstallationSystem(
         for (let d = signInterval * 0.5; d < len - 6; d += signInterval) {
           const sx = x0 + ux * d + nx * 0.12;
           const sz = z0 + uz * d + nz * 0.12;
-          ctx.addBox(dangerFenceSignMat, sx, 2.05, sz, 1.9, 0.66, 0.05, {
+          ctx.addBox(dangerFenceSignMat, sx, 2.05, sz, 2.8, 0.68, 0.05, {
             ry: yaw + Math.PI * 0.5,
           });
         }
@@ -2133,10 +2149,10 @@ export function createScienceInstallationSystem(
       addCollider(leafX, 82.2, 0.25, 3.25, 3.1);
     }
     // Overhead steel sign truss spanning the Main Gate (clear height 5.3m -> cleanly walkable!)
-    ctx.addBox(darkIronMat, 0, 5.55, 86, 17.8, 0.42, 0.65, { castShadow: true });
-    ctx.addBox(darkIronMat, 0, 6.95, 86, 17.8, 0.32, 0.55, { castShadow: true });
-    ctx.addBox(mainGateSignMat, 0, 6.26, 86.26, 13.8, 1.56, 0.12, { castShadow: true });
-    ctx.addBox(mainGateSignMat, 0, 6.26, 85.74, 13.8, 1.56, 0.12, { ry: Math.PI });
+    ctx.addBox(darkIronMat, 0, 5.52, 86, 17.8, 0.42, 0.65, { castShadow: true });
+    ctx.addBox(darkIronMat, 0, 7.12, 86, 17.8, 0.32, 0.55, { castShadow: true });
+    ctx.addBox(mainGateSignMat, 0, 6.32, 86.39, 15.4, 1.72, 0.12, { castShadow: true });
+    ctx.addBox(mainGateSignMat, 0, 6.32, 85.61, 15.4, 1.72, 0.12, { ry: Math.PI });
     // Raised counterweighted black-and-yellow security barrier arm (angled up at 68 deg!)
     ctx.addBox(darkIronMat, -6.9, 0.72, 84.8, 0.65, 1.44, 0.65, { castShadow: true });
     addCollider(-6.9, 84.8, 0.42, 0.42, 1.5);
@@ -2408,7 +2424,7 @@ export function createScienceInstallationSystem(
       uvTile: 4,
       castShadow: true,
     });
-    ctx.addBox(bunkerASignMat, -34.0, 4.15, z1 + 3.16, 6.2, 1.12, 0.08);
+    ctx.addBox(bunkerASignMat, -34.0, 4.18, z1 + 3.16, 7.8, 1.26, 0.08);
     // Flanking heavy steel blast doors swung wide open outward
     ctx.addBox(blastSteelMat, -37.8, 1.88, z1 + 1.45, 0.28, 3.42, 2.75, {
       ry: -0.32,
@@ -3076,11 +3092,11 @@ export function createScienceInstallationSystem(
         });
         ctx.addBox(
           obsSignMat,
-          OBS_LX + Math.cos(ang) * (OBS_R + 0.14),
+          OBS_LX + Math.cos(ang) * (OBS_R + 0.16),
           4.45,
-          OBS_LZ + Math.sin(ang) * (OBS_R + 0.14),
-          4.6,
-          1.05,
+          OBS_LZ + Math.sin(ang) * (OBS_R + 0.16),
+          6.0,
+          1.16,
           0.08,
           { ry: wallYaw }
         );
@@ -3805,7 +3821,7 @@ export function createScienceInstallationSystem(
       castShadow: true,
       occluder: true,
     });
-    ctx.addBox(bunkerBSignMat, 34.0, 4.35, bz1 + 0.14, 5.8, 1.10, 0.08);
+    ctx.addBox(bunkerBSignMat, 34.0, 4.22, bz1 + 0.22, 7.6, 1.24, 0.08);
 
     // Colliders for Bunker Beta walls
     addCollider(bcx, bz0 + 0.5, bW * 0.5, 0.55, 7.6);
@@ -4155,7 +4171,7 @@ export function createScienceInstallationSystem(
       castShadow: true,
       occluder: true,
     });
-    ctx.addBox(bunkerCSignMat, 48.0, 3.85, gz0 - 0.12, 5.4, 1.02, 0.08, { ry: Math.PI });
+    ctx.addBox(bunkerCSignMat, 48.0, 4.02, gz0 - 0.51, 7.4, 1.22, 0.08, { ry: Math.PI });
     // West front wall overlooking the WW1 Tank Proving Field with twin long armored observation slits!
     ctx.addBox(bunkerConcreteMat, gx0 + 0.55, BUNKER_FLOOR_Y + 0.68, gcz, 1.1, 1.36, gD, {
       uvTile: 5,
