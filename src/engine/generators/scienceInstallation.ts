@@ -6781,6 +6781,17 @@ export function createScienceInstallationSystem(
     const lx = x - CX;
     const lz = z - CZ;
     const relFootY = currentFootY - PAD_Y;
+
+    // 0. 78m Master Radio Tower Walkable Top Observation Platform (checked before low-altitude relFootY > 12m guard!)
+    if (
+      Math.abs(lx - MASTER_TOWER_LX) <= MASTER_TOWER_DECK_HALF + 0.35 &&
+      Math.abs(lz - MASTER_TOWER_LZ) <= MASTER_TOWER_DECK_HALF + 0.35 &&
+      relFootY >= MASTER_TOWER_TOP_Y - 2.2 &&
+      relFootY <= MASTER_TOWER_TOP_Y + 4.5
+    ) {
+      return PAD_Y + MASTER_TOWER_TOP_Y;
+    }
+
     if (relFootY < -1.5 || relFootY > 12.0) return null;
 
     // 1. Bunker Alpha: Floor (0.14), Exterior East Staircase (0.03 -> 4.90), Top Landing & Walkable Rooftop Deck (4.90)
@@ -6871,15 +6882,6 @@ export function createScienceInstallationSystem(
         }
         return PAD_Y + 0.44;
       }
-    }
-
-    // 7c. 78m Master Radio Tower Walkable Top Observation Platform (78.0m)
-    if (
-      Math.abs(lx - MASTER_TOWER_LX) <= MASTER_TOWER_DECK_HALF + 0.15 &&
-      Math.abs(lz - MASTER_TOWER_LZ) <= MASTER_TOWER_DECK_HALF + 0.15 &&
-      relFootY >= MASTER_TOWER_TOP_Y - 1.6
-    ) {
-      return PAD_Y + MASTER_TOWER_TOP_Y;
     }
 
     // 8. Compound concrete aprons & roads
