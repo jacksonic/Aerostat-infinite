@@ -208,16 +208,9 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
         </div>
       )}
 
-      {/* Center Minimal Precision Crosshair & Artifact Prompt */}
+      {/* Center Artifact & Ride Prompt */}
       <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center select-none">
         <div className="relative flex flex-col items-center">
-          <div
-            className={`rounded-full transition-transform duration-150 ${
-              hovered
-                ? 'w-3.5 h-3.5 border-2 border-[#C89B54] bg-[#C89B54]/25 scale-110'
-                : 'w-1.5 h-1.5 bg-[#E6E0D4]/75'
-            }`}
-          />
           {hovered ? (
             <div className="mt-4 border border-[#C89B54]/40 bg-[#0B0D12]/90 px-3.5 py-1.5 text-center max-w-[260px]">
               <div className="text-xs font-medium text-[#F3ECE0] truncate">
