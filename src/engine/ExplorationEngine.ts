@@ -3051,11 +3051,18 @@ export class ExplorationEngine {
       if (p < mountEnd) {
         // Phase 1: Glide smoothly onto the ladder climb line and turn to face the rungs
         const t = smoothstep(p / mountEnd);
-        this.playerPos.set(
-          THREE.MathUtils.lerp(c.startX, ladder.climbX, t),
-          THREE.MathUtils.lerp(c.startY, fromFootY + eyeH, t),
-          THREE.MathUtils.lerp(c.startZ, ladder.climbZ, t)
-        );
+        let px: number;
+        let pz: number;
+        if (action === 'descend') {
+          // Route cleanly through the center of the open parapet ladder gate before backing onto rungs
+          const u = 1 - t;
+          px = u * u * c.startX + 2 * u * t * ladder.topX + t * t * ladder.climbX;
+          pz = u * u * c.startZ + 2 * u * t * ladder.topZ + t * t * ladder.climbZ;
+        } else {
+          px = THREE.MathUtils.lerp(c.startX, ladder.climbX, t);
+          pz = THREE.MathUtils.lerp(c.startZ, ladder.climbZ, t);
+        }
+        this.playerPos.set(px, THREE.MathUtils.lerp(c.startY, fromFootY + eyeH, t), pz);
         this.yaw = c.startYaw + yawDiff * t;
         this.targetYaw = this.yaw;
         this.pitch = THREE.MathUtils.lerp(c.startPitch, targetClimbPitch, t);
@@ -5106,10 +5113,26 @@ export class ExplorationEngine {
       } else {
         this.ridePrompt = null;
       }
+    } else {
+      this.ridePrompt = null;
+    }
 
-      // Check proximity to watchtower ladders (bottom mount or top platform entry)
+    // Sector IX Watchtower ladders (ground mount and elevated ~8.7m platform descend)
+    if (
+      !this.ridingTrain &&
+      !this.ridingStreetcar &&
+      !this.ridingWestRail &&
+      !this.ridingCableCar &&
+      !this.ridingSpruceGoose &&
+      !this.ridingTelescope &&
+      !this.ridingAirship &&
+      !this.ridingJeep &&
+      !this.ridingCar &&
+      !this.ridingTruck
+    ) {
       const prevLadderId = this.ladderPrompt?.ladderId ?? null;
       const prevLadderAction = this.ladderPrompt?.action ?? null;
+      const prevLadderClimbing = this.ladderPrompt?.climbing ?? false;
       const nearLad = this.findNearbyLadder(this.playerPos.x, this.playerPos.z, footY);
       this.nearbyLadder = nearLad;
       if (nearLad) {
@@ -5125,17 +5148,15 @@ export class ExplorationEngine {
       }
       if (
         (this.ladderPrompt?.ladderId ?? null) !== prevLadderId ||
-        (this.ladderPrompt?.action ?? null) !== prevLadderAction
+        (this.ladderPrompt?.action ?? null) !== prevLadderAction ||
+        (this.ladderPrompt?.climbing ?? false) !== prevLadderClimbing
       ) {
         this.emitTelemetryNow();
       }
-    } else {
-      this.ridePrompt = null;
-      if (this.ladderPrompt !== null) {
-        this.nearbyLadder = null;
-        this.ladderPrompt = null;
-        this.emitTelemetryNow();
-      }
+    } else if (this.ladderPrompt !== null) {
+      this.nearbyLadder = null;
+      this.ladderPrompt = null;
+      this.emitTelemetryNow();
     }
 
     // Sector IX Observatory Telescope boarding prompt on Upper Observation Gallery (elevated above y = 5.6m)

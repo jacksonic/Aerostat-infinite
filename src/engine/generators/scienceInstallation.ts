@@ -3067,28 +3067,68 @@ export function createScienceInstallationSystem(
       addCageLamp(ctx, wx, 11.12, wz, 0xffd288, 9.0, 18.0, false, true);
       addRainShelter(wx - 2.45, wx + 2.45, wz - 2.45, wz + 2.45, 12.2);
 
-      // Mounted brass/iron swivel searchlight housing on the inward parapet corner + volumetric spotlight cone
-      const lxDir = Math.sin(lookYaw) * 0.68;
-      const lzDir = Math.cos(lookYaw) * 0.68;
-      const lampPx = wx + (lxDir >= 0 ? 1.85 : -1.85);
-      const lampPz = wz + (lzDir >= 0 ? 1.85 : -1.85);
-      ctx.addCyl(darkIronMat, lampPx, railTopY + 0.20, lampPz, 0.06, 0.09, 0.34, 6);
-      ctx.addCyl(brassTrimMat, lampPx, railTopY + 0.44, lampPz, 0.22, 0.18, 0.38, 10, {
-        rx: Math.PI * 0.5 + 0.35,
+      // Mounted brass/iron swivel searchlight on cantilevered bracket outside the inward corner mullion + aligned spotlight cone
+      const cornerSX = Math.sin(lookYaw) >= 0 ? 1 : -1;
+      const cornerSZ = Math.cos(lookYaw) >= 0 ? 1 : -1;
+      const postX = wx + cornerSX * 2.22;
+      const postZ = wz + cornerSZ * 2.22;
+      const spotDownAngle = 0.56; // ~32 deg downward pitch into compound yard
+      const spotHoriz = Math.cos(spotDownAngle);
+      const spotDirX = Math.sin(lookYaw) * spotHoriz;
+      const spotDirY = -Math.sin(spotDownAngle);
+      const spotDirZ = Math.cos(lookYaw) * spotHoriz;
+      const bracketY = railTopY + 0.16;
+      const lampPx = postX + Math.sin(lookYaw) * 0.48;
+      const lampPy = railTopY + 0.42;
+      const lampPz = postZ + Math.cos(lookYaw) * 0.48;
+      // Iron mounting arm + diagonal support brace anchored cleanly to the corner mullion and parapet sill
+      ctx.addLineBar(darkIronMat, postX, bracketY, postZ, lampPx, bracketY, lampPz, 0.055, 6);
+      ctx.addLineBar(darkIronMat, postX, railTopY - 0.18, postZ, lampPx, bracketY - 0.02, lampPz, 0.04, 5);
+      // Vertical swivel yoke post from bracket arm into searchlight underside
+      ctx.addCyl(darkIronMat, lampPx, bracketY + 0.12, lampPz, 0.052, 0.072, 0.28, 6);
+      // Tapered brass searchlight housing (+Y local maps exactly to spotDir under YXZ Euler(pi/2 + downAngle, lookYaw, 0))
+      const spotRx = Math.PI * 0.5 + spotDownAngle;
+      ctx.addCyl(brassTrimMat, lampPx, lampPy, lampPz, 0.24, 0.15, 0.42, 12, {
+        rx: spotRx,
         ry: lookYaw,
       });
+      // Dark-iron rear lamp cap
+      ctx.addCyl(
+        darkIronMat,
+        lampPx - spotDirX * 0.23,
+        lampPy - spotDirY * 0.23,
+        lampPz - spotDirZ * 0.23,
+        0.155,
+        0.12,
+        0.08,
+        10,
+        { rx: spotRx, ry: lookYaw }
+      );
+      // Glowing glass lens face proud of the brass searchlight front bezel (zero coplanar)
+      ctx.addCyl(
+        warmLampBulbMat,
+        lampPx + spotDirX * 0.205,
+        lampPy + spotDirY * 0.205,
+        lampPz + spotDirZ * 0.205,
+        0.215,
+        0.215,
+        0.03,
+        12,
+        { rx: spotRx, ry: lookYaw }
+      );
+      // Perspective spotlight cone starting cleanly in front of the glowing lens outside the deck occluder
       addSpotCone(
-        wx + lxDir * 2.4,
-        10.0,
-        wz + lzDir * 2.4,
-        lxDir,
-        -0.73,
-        lzDir,
-        0.42,
+        lampPx + spotDirX * 0.26,
+        lampPy + spotDirY * 0.26,
+        lampPz + spotDirZ * 0.26,
+        spotDirX,
+        spotDirY,
+        spotDirZ,
+        0.44,
         0.45,
-        44.0,
+        46.0,
         0xffd288,
-        1.35
+        1.45
       );
 
       // Vertical Steel Ladder with Safety Cage mounted on the inward face (z = wz + ladderDirZ * 2.50)
@@ -3175,11 +3215,37 @@ export function createScienceInstallationSystem(
       [-14.5, 28.5, 0.15, 0.55],
     ];
     for (const [fx, fz, dirX, dirZ] of floodPoles) {
+      const horiz = Math.hypot(dirX, dirZ);
+      const vLen = Math.hypot(horiz, -0.84);
+      const uX = dirX / vLen;
+      const uY = -0.84 / vLen;
+      const uZ = dirZ / vLen;
+      const floodYaw = Math.atan2(dirX, dirZ);
+      const floodTilt = Math.atan2(horiz, 0.84);
       ctx.addCyl(darkIronMat, fx, 4.6, fz, 0.11, 0.16, 9.2, 6, { castShadow: true });
-      ctx.addBox(darkIronMat, fx, 9.2, fz, 1.3, 0.22, 0.36, { castShadow: true });
-      ctx.addBox(warmLampBulbMat, fx, 9.05, fz, 0.95, 0.18, 0.24);
-      addLightAnchor(fx, 8.8, fz, 0xffd082, 14.0, 32.0, 0.18);
-      addSpotCone(fx, 9.0, fz, dirX, -0.84, dirZ, 0.64, 0.45, 34.0, 0xffd48c, 1.45);
+      ctx.addBox(darkIronMat, fx, 9.22, fz, 1.3, 0.22, 0.40, {
+        rx: -floodTilt,
+        ry: floodYaw,
+        castShadow: true,
+      });
+      ctx.addBox(warmLampBulbMat, fx + uX * 0.115, 9.22 + uY * 0.115, fz + uZ * 0.115, 0.96, 0.06, 0.26, {
+        rx: -floodTilt,
+        ry: floodYaw,
+      });
+      addLightAnchor(fx + uX * 0.45, 9.22 + uY * 0.45, fz + uZ * 0.45, 0xffd082, 14.0, 32.0, 0.18);
+      addSpotCone(
+        fx + uX * 0.20,
+        9.22 + uY * 0.20,
+        fz + uZ * 0.20,
+        uX,
+        uY,
+        uZ,
+        0.64,
+        0.45,
+        34.0,
+        0xffd48c,
+        1.45
+      );
       addCollider(fx, fz, 0.35, 0.35, 9.4);
     }
 
