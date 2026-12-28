@@ -209,7 +209,15 @@ export function getMountainCliffRiseAt(seed: number, wx: number, wz: number): nu
     smoothstep01(dr / 140.0) * (1.0 - smoothstep01((dr - 220.0) / 380.0)) * (8.0 + ridgeSecondary * 22.0);
   const baseSlope = (Math.min(dr * 0.36 * toeSmooth, 124.0) + spurRelief) * outerFall;
 
-  let h = Math.max(frontHeight, mainHeight, baseSlope) * shoreTaper;
+  // Smooth polynomial maximum (zero-preserving at a=b=0) eliminates sharp horizontal creases where envelopes meet
+  const smax = (a: number, b: number, k: number): number => {
+    const hi = Math.max(a, b);
+    const ke = Math.min(k, hi * 0.8);
+    if (ke <= 1e-4) return hi;
+    const d = Math.max(ke - Math.abs(a - b), 0.0) / ke;
+    return hi + d * d * ke * 0.25;
+  };
+  let h = smax(smax(frontHeight, mainHeight, 52.0), baseSlope, 28.0) * shoreTaper;
 
   // Guarantee a dramatic, continuous rocky cliff face crowning & wrapping the Silver Zephyr tunnel portal
   // and completely burying the 90m dark tunnel bore (roof at y = 10.0m, z = -7130..-7220),
@@ -336,24 +344,35 @@ varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying float vCliffRise;
 
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
+vec2 hash22(vec2 p) {
+  p = mod(p, 289.0);
+  vec2 q = vec2(
+    dot(p, vec2(127.1, 311.7)),
+    dot(p, vec2(269.5, 183.3))
+  );
+  float a = fract(sin(q.x) * 43758.5453) * 6.2831853 + fract(sin(q.y) * 19134.1731) * 1.37;
+  return vec2(cos(a), sin(a));
 }
 
+// C2-continuous quintic gradient (Perlin) noise in [0, 1]:
+// Zero axis-aligned derivative grid lines and full precision even at ±11,000m world coords!
 float noise2(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+  float a = dot(hash22(i), f);
+  float b = dot(hash22(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
+  float c = dot(hash22(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
+  float d = dot(hash22(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
+
+  return 0.5 + 0.5 * mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
 float fbm3(vec2 p) {
+  // Initial irrational rotation prevents any residual world-X/Z alignment
+  mat2 rot0 = mat2(0.866025, -0.5, 0.5, 0.866025);
+  p = rot0 * p;
   float sum = 0.0;
   float amp = 0.55;
   mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
@@ -383,20 +402,20 @@ void main() {
   float nearDetailFade = 1.0 - smoothstep(45.0, 220.0, camDist);
   float detailMed = fbm3(vWorldPos.xz * 0.085);
   float detailFine = noise2(vWorldPos.xz * 0.42);
-  float grainMod = 1.0 + nearDetailFade * ((detailMed - 0.5) * 0.34 + (detailFine - 0.5) * 0.22);
+  float grainMod = 1.0 + nearDetailFade * ((detailMed - 0.5) * 0.30 + (detailFine - 0.5) * 0.18);
 
-  // Continuous procedural micro-normal perturbation in world space (100% seamless across triangles)
+  // Continuous C2 gradient-noise micro-normal perturbation (zero square-grid derivative artifacts)
   float eps = 18.0;
   float hC = fbm3(vWorldPos.xz * 0.0065);
   float hX = fbm3((vWorldPos.xz + vec2(eps, 0.0)) * 0.0065);
   float hZ = fbm3((vWorldPos.xz + vec2(0.0, eps)) * 0.0065);
-  vec2 microGrad = vec2(hX - hC, hZ - hC) * 1.15;
+  vec2 microGrad = vec2(hX - hC, hZ - hC) * 0.95;
   // Subtle close-range rock relief bump matching wilderness bumpMap
   float nearEps = 1.4;
   float nC = fbm3(vWorldPos.xz * 0.14);
   float nX = fbm3((vWorldPos.xz + vec2(nearEps, 0.0)) * 0.14);
   float nZ = fbm3((vWorldPos.xz + vec2(0.0, nearEps)) * 0.14);
-  vec2 nearGrad = vec2(nX - nC, nZ - nC) * (0.65 * nearDetailFade);
+  vec2 nearGrad = vec2(nX - nC, nZ - nC) * (0.42 * nearDetailFade);
   vec3 N = normalize(smoothN + vec3(-(microGrad.x + nearGrad.x), 0.0, -(microGrad.y + nearGrad.y)));
 
   float slopeUp = clamp(N.y, 0.0, 1.0);

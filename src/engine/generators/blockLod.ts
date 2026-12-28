@@ -44,6 +44,7 @@ import {
   isPointNearScienceJeepTrail,
   isYellowMonorailBlock,
   isYellowMonorailNorthLoop,
+  sampleWildernessBiomeWeights,
 } from './shared';
 import { getMountainHeightAt } from './mountains';
 import { doesBoxIntersectMonorailTunnel } from './yellowMonorail';
@@ -169,6 +170,44 @@ interface LodMeshBuilder {
     ny: number,
     nz: number,
     hex: number
+  ) => void;
+  pushSmoothQuad: (
+    ax: number,
+    ay: number,
+    az: number,
+    anx: number,
+    any: number,
+    anz: number,
+    ar: number,
+    ag: number,
+    ab: number,
+    bx: number,
+    by: number,
+    bz: number,
+    bnx: number,
+    bny: number,
+    bnz: number,
+    br: number,
+    bg: number,
+    bb: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    cnx: number,
+    cny: number,
+    cnz: number,
+    cr: number,
+    cg: number,
+    cb: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    dnx: number,
+    dny: number,
+    dnz: number,
+    dr: number,
+    dg: number,
+    db: number
   ) => void;
   pushGroundQuad: (
     x0: number,
@@ -350,6 +389,52 @@ function createLodMeshBuilder(): LodMeshBuilder {
     emitVert(ax, ay, az, nx, ny, nz, r, g, b);
     emitVert(cx, cy, cz, nx, ny, nz, r, g, b);
     emitVert(dx, dy, dz, nx, ny, nz, r, g, b);
+  };
+
+  const pushSmoothQuad: LodMeshBuilder['pushSmoothQuad'] = (
+    ax,
+    ay,
+    az,
+    anx,
+    any,
+    anz,
+    ar,
+    ag,
+    ab,
+    bx,
+    by,
+    bz,
+    bnx,
+    bny,
+    bnz,
+    br,
+    bg,
+    bb,
+    cx,
+    cy,
+    cz,
+    cnx,
+    cny,
+    cnz,
+    cr,
+    cg,
+    cb,
+    dx,
+    dy,
+    dz,
+    dnx,
+    dny,
+    dnz,
+    dr,
+    dg,
+    db
+  ) => {
+    emitVert(ax, ay, az, anx, any, anz, ar, ag, ab);
+    emitVert(bx, by, bz, bnx, bny, bnz, br, bg, bb);
+    emitVert(cx, cy, cz, cnx, cny, cnz, cr, cg, cb);
+    emitVert(ax, ay, az, anx, any, anz, ar, ag, ab);
+    emitVert(cx, cy, cz, cnx, cny, cnz, cr, cg, cb);
+    emitVert(dx, dy, dz, dnx, dny, dnz, dr, dg, db);
   };
 
   const pushGroundQuad = (
@@ -866,6 +951,7 @@ function createLodMeshBuilder(): LodMeshBuilder {
   return {
     pushTri,
     pushQuad,
+    pushSmoothQuad,
     pushGroundQuad,
     pushBox,
     pushGableRoof,
@@ -877,6 +963,12 @@ function createLodMeshBuilder(): LodMeshBuilder {
     finalize,
   };
 }
+
+const _lodScrubCol = new THREE.Color(COL_SCRUB_GRASS);
+const _lodDirtCol = new THREE.Color(COL_ROCKY_DIRT);
+const _lodRockCol = new THREE.Color(COL_ROCK_SLATE);
+const _lodMeadowTmp = new THREE.Color();
+const _lodRoadTmp = new THREE.Color();
 
 export function createBlockLodGenerator(
   seed: number,
@@ -911,60 +1003,116 @@ export function createBlockLodGenerator(
   ): void {
     const half = GRID_STEP * 0.5;
     const stepSize = GRID_STEP / steps;
-    const gridH: number[][] = [];
-    const gridDr: number[][] = [];
+    const isWildernessZone = Math.hypot(cx, cz) / GRID_STEP >= COUNTRY_WILDERNESS_BLOCKS - 0.5;
+    _lodMeadowTmp.setHex(meadowHex);
+    _lodRoadTmp.setHex(roadHex);
+
+    const sampleRawH = (wx: number, wz: number) =>
+      Math.max(getCountryTerrainHeightAt(seed, wx, wz), getMountainHeightAt(seed, wx, wz));
+
+    const stride = steps + 1;
+    const gridH = new Float32Array(stride * stride);
+    const gridDr = new Float32Array(stride * stride);
+    const gridN = new Float32Array(stride * stride * 3);
+    const gridC = new Float32Array(stride * stride * 3);
+
     for (let iz = 0; iz <= steps; iz++) {
-      const row: number[] = [];
-      const drRow: number[] = [];
       const lz = -half + iz * stepSize;
+      const wz = cz + lz;
       for (let ix = 0; ix <= steps; ix++) {
         const lx = -half + ix * stepSize;
         const wx = cx + lx;
-        const wz = cz + lz;
         const drM = getSignedMountainDistM(wx, wz);
         let tuck = 0;
         if (drM > 1.0) {
           const tt = Math.min(1, (drM - 1.0) / 16.0);
           tuck = tt * tt * (3 - 2 * tt) * 2.8;
         }
-        row.push(
-          Math.max(getCountryTerrainHeightAt(seed, wx, wz), getMountainHeightAt(seed, wx, wz)) - tuck
-        );
-        drRow.push(drM);
+        const h = sampleRawH(wx, wz) - tuck;
+
+        // Continuous world-space analytic normal shared bit-for-bit across adjacent 70m block edges
+        const eps = 2.0;
+        const dYdX = (sampleRawH(wx + eps, wz) - sampleRawH(wx - eps, wz)) / (2 * eps);
+        const dYdZ = (sampleRawH(wx, wz + eps) - sampleRawH(wx, wz - eps)) / (2 * eps);
+        const inv = 1 / Math.hypot(-dYdX, 1, -dYdZ);
+        const nx = -dYdX * inv;
+        const ny = inv;
+        const nz = -dYdZ * inv;
+
+        const idx = iz * stride + ix;
+        gridH[idx] = h;
+        gridDr[idx] = drM;
+        gridN[idx * 3] = nx;
+        gridN[idx * 3 + 1] = ny;
+        gridN[idx * 3 + 2] = nz;
+
+        if (isWildernessZone) {
+          // Continuous world-space biome vertex color matching zoneBlocks.ts (eliminates 70m checkerboard grid!)
+          const [wS, wD, wR] = sampleWildernessBiomeWeights(seed, wx, wz, ny);
+          gridC[idx * 3] = _lodScrubCol.r * wS + _lodDirtCol.r * wD + _lodRockCol.r * wR;
+          gridC[idx * 3 + 1] = _lodScrubCol.g * wS + _lodDirtCol.g * wD + _lodRockCol.g * wR;
+          gridC[idx * 3 + 2] = _lodScrubCol.b * wS + _lodDirtCol.b * wD + _lodRockCol.b * wR;
+        } else {
+          const isEdgeVert = ix === 0 || ix === steps || iz === 0 || iz === steps;
+          const cRef = isEdgeVert ? _lodRoadTmp : _lodMeadowTmp;
+          gridC[idx * 3] = cRef.r;
+          gridC[idx * 3 + 1] = cRef.g;
+          gridC[idx * 3 + 2] = cRef.b;
+        }
       }
-      gridH.push(row);
-      gridDr.push(drRow);
     }
 
     for (let iz = 0; iz < steps; iz++) {
       const z0 = -half + iz * stepSize;
       const z1 = z0 + stepSize;
       for (let ix = 0; ix < steps; ix++) {
-        const dr00 = gridDr[iz][ix];
-        const dr10 = gridDr[iz][ix + 1];
-        const dr01 = gridDr[iz + 1][ix];
-        const dr11 = gridDr[iz + 1][ix + 1];
-        if (dr00 > 28.0 && dr10 > 28.0 && dr01 > 28.0 && dr11 > 28.0) {
+        const i00 = iz * stride + ix;
+        const i10 = iz * stride + (ix + 1);
+        const i01 = (iz + 1) * stride + ix;
+        const i11 = (iz + 1) * stride + (ix + 1);
+        if (gridDr[i00] > 28.0 && gridDr[i10] > 28.0 && gridDr[i01] > 28.0 && gridDr[i11] > 28.0) {
           continue;
         }
         const x0 = -half + ix * stepSize;
         const x1 = x0 + stepSize;
-        const y00 = gridH[iz][ix];
-        const y10 = gridH[iz][ix + 1];
-        const y01 = gridH[iz + 1][ix];
-        const y11 = gridH[iz + 1][ix + 1];
-        const isEdge = ix === 0 || ix === steps - 1 || iz === 0 || iz === steps - 1;
-        const avgDr = 0.25 * (dr00 + dr10 + dr01 + dr11);
-        const hex = avgDr > -140.0 ? COL_ROCK_SLATE : isEdge ? roadHex : meadowHex;
-
-        // Approximate face normal from slopes
-        const dx = ((y10 - y00) + (y11 - y01)) * 0.5 / stepSize;
-        const dz = ((y01 - y00) + (y11 - y10)) * 0.5 / stepSize;
-        const inv = 1 / Math.hypot(-dx, 1, -dz);
-        const nx = -dx * inv;
-        const ny = inv;
-        const nz = -dz * inv;
-        b.pushQuad(x0, y00, z0, x0, y01, z1, x1, y11, z1, x1, y10, z0, nx, ny, nz, hex);
+        b.pushSmoothQuad(
+          x0,
+          gridH[i00],
+          z0,
+          gridN[i00 * 3],
+          gridN[i00 * 3 + 1],
+          gridN[i00 * 3 + 2],
+          gridC[i00 * 3],
+          gridC[i00 * 3 + 1],
+          gridC[i00 * 3 + 2],
+          x0,
+          gridH[i01],
+          z1,
+          gridN[i01 * 3],
+          gridN[i01 * 3 + 1],
+          gridN[i01 * 3 + 2],
+          gridC[i01 * 3],
+          gridC[i01 * 3 + 1],
+          gridC[i01 * 3 + 2],
+          x1,
+          gridH[i11],
+          z1,
+          gridN[i11 * 3],
+          gridN[i11 * 3 + 1],
+          gridN[i11 * 3 + 2],
+          gridC[i11 * 3],
+          gridC[i11 * 3 + 1],
+          gridC[i11 * 3 + 2],
+          x1,
+          gridH[i10],
+          z0,
+          gridN[i10 * 3],
+          gridN[i10 * 3 + 1],
+          gridN[i10 * 3 + 2],
+          gridC[i10 * 3],
+          gridC[i10 * 3 + 1],
+          gridC[i10 * 3 + 2]
+        );
       }
     }
   }
