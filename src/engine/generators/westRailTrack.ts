@@ -500,24 +500,31 @@ export function createWestRailTrackGenerator(
         if (!noSecretRadarSignMat) noSecretRadarSignMat = createNoSecretRadarSignMat();
         const noticeLz = 21.6;
         const boardY = topY + 2.58;
-        // Twin dark steel support posts cleanly aligned on the outer column line (leaving inner walkway wide open)
+        const frameThickX = 0.26;
+        const faceOffsetX = 0.12; // 0.24m separation between opposite faces, recessed 1cm inside the hollow steel frame
+        // Twin dark steel support posts cleanly terminating at the underside of the bottom frame bar (y = topY..topY+2.04)
         for (const postOff of [-1.42, 1.42]) {
-          addWorldBox(0.12, 3.12, 0.12, colX, topY + 1.56, cz + noticeLz + postOff, parapetSteelMat, 4, true);
+          addWorldBox(0.12, 2.04, 0.12, colX, topY + 1.02, cz + noticeLz + postOff, parapetSteelMat, 4, true);
           rec.colliders.push(
             localBoxToWorldAABB(cx, cz, 0, colX - cx, noticeLz + postOff, 0.14, 0.14, topY + 3.15, topY)
           );
         }
-        // Steel framed backing board (casts crisp shadow under moonlight)
-        addWorldBox(0.10, 1.04, 3.56, colX, boardY, cz + noticeLz, parapetSteelMat, 4, true);
-        // Double-sided high-contrast sign faces offset cleanly proud (+/- 0.06m) of the 0.10m frame
+        // Thick 0.26m hollow perimeter steel frame around the sign faces (no backing slab behind faces => zero coplanars!)
+        addWorldBox(frameThickX, 0.08, 3.58, colX, boardY + 0.50, cz + noticeLz, parapetSteelMat, 4, false);
+        addWorldBox(frameThickX, 0.08, 3.58, colX, boardY - 0.50, cz + noticeLz, parapetSteelMat, 4, false);
+        addWorldBox(frameThickX, 0.92, 0.08, colX, boardY, cz + noticeLz - 1.75, parapetSteelMat, 4, false);
+        addWorldBox(frameThickX, 0.92, 0.08, colX, boardY, cz + noticeLz + 1.75, parapetSteelMat, 4, false);
+        // Single watertight shadow caster covering the full thickened 3D signboard housing
+        pushStaticBoxCaster(casters, cx, cz, 0, colX - cx, boardY, noticeLz, frameThickX, 1.08, 3.58);
+        // Double-sided high-contrast sign faces spaced 0.24m apart inside the frame (zero z-fighting at any distance)
         const noticeGeo = regTmp(new THREE.PlaneGeometry(3.42, 0.92));
         const faceWest = new THREE.Mesh(noticeGeo, noSecretRadarSignMat);
-        faceWest.position.set(colX - cx - 0.06, boardY, noticeLz);
+        faceWest.position.set(colX - cx - faceOffsetX, boardY, noticeLz);
         faceWest.rotation.y = -Math.PI * 0.5;
         faceWest.receiveShadow = true;
         bakeGroup.add(faceWest);
         const faceEast = new THREE.Mesh(noticeGeo, noSecretRadarSignMat);
-        faceEast.position.set(colX - cx + 0.06, boardY, noticeLz);
+        faceEast.position.set(colX - cx + faceOffsetX, boardY, noticeLz);
         faceEast.rotation.y = Math.PI * 0.5;
         faceEast.receiveShadow = true;
         bakeGroup.add(faceEast);
