@@ -6246,25 +6246,13 @@ export function createScienceInstallationSystem(
   const _obsSeatLocalScratch = new THREE.Vector3();
 
   const isNearTelescopeSeat = (x: number, footY: number, z: number): boolean => {
-    if (!nearRegionCached || !obsSeatGroup) return false;
+    if (!obsSeatGroup) return false;
     const relFootY = footY - PAD_Y;
     if (relFootY < OBS_GALLERY_Y - 1.35 || relFootY > OBS_GALLERY_Y + 3.6) return false;
     const lx = x - CX - OBS_LX;
     const lz = z - CZ - OBS_LZ;
-    if (Math.hypot(lx, lz) > OBS_R + 0.6) return false;
-
-    // Distance to the rotating brass boarding marker lantern on the inner gallery rail (r = 8.2m behind tube)
-    const sinAz = Math.sin(obsAzimuth);
-    const cosAz = Math.cos(obsAzimuth);
-    const lanternX = -sinAz * 8.2;
-    const lanternZ = -cosAz * 8.2;
-    if (Math.hypot(lx - lanternX, lz - lanternZ) <= 4.8) return true;
-
-    // Also allow boarding whenever standing close to the suspended observer chair itself
-    const seatLocalZ = obsSeatGroup.position.z;
-    const seatX = sinAz * seatLocalZ;
-    const seatZ = cosAz * seatLocalZ;
-    return Math.hypot(lx - seatX, lz - seatZ) <= 5.4;
+    const oDist = Math.hypot(lx, lz);
+    return oDist <= OBS_R + 0.6;
   };
 
   const slewTelescope = (

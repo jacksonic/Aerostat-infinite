@@ -328,6 +328,18 @@ export default function App() {
     engineRef.current?.inspectHoveredArtifact();
   }, []);
 
+  const handleRidePromptAction = useCallback(() => {
+    engineRef.current?.tryToggleVehicleRide();
+  }, []);
+
+  const handleToggleTelescopeEyepiece = useCallback(() => {
+    engineRef.current?.toggleTelescopeEyepiece();
+  }, []);
+
+  const handleAdjustTelescopeZoom = useCallback((dir: -1 | 1) => {
+    engineRef.current?.adjustTelescopeZoom(dir);
+  }, []);
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0B0D12] touch-none-viewport">
       {/* Isolated WebGL Viewport Container */}
@@ -391,6 +403,9 @@ export default function App() {
           onLockPointer={() => engineRef.current?.requestPointerLock()}
           onTouchMove={handleTouchMove}
           onInspectHovered={handleInspectHovered}
+          onRidePromptAction={handleRidePromptAction}
+          onToggleTelescopeEyepiece={handleToggleTelescopeEyepiece}
+          onAdjustTelescopeZoom={handleAdjustTelescopeZoom}
         />
       )}
 

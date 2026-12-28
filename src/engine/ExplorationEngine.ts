@@ -1409,6 +1409,33 @@ export class ExplorationEngine {
     this.audio.updateTelescopeMotor(0);
   }
 
+  public toggleTelescopeEyepiece(): void {
+    if (!this.ridingTelescope) return;
+    this.telescopeEyepiece = !this.telescopeEyepiece;
+    this.emitTelemetryNow();
+  }
+
+  public adjustTelescopeZoom(dir: -1 | 1): void {
+    if (!this.ridingTelescope) return;
+    if (dir > 0) {
+      if (!this.telescopeEyepiece) {
+        this.telescopeEyepiece = true;
+        this.telescopeEyepieceFov = 22;
+      } else {
+        this.telescopeEyepieceFov = THREE.MathUtils.clamp(this.telescopeEyepieceFov * 0.78, 6.0, 34.0);
+      }
+      this.emitTelemetryNow();
+    } else if (this.telescopeEyepiece) {
+      const nextFov = this.telescopeEyepieceFov * 1.26;
+      if (nextFov > 34.5) {
+        this.telescopeEyepiece = false;
+      } else {
+        this.telescopeEyepieceFov = THREE.MathUtils.clamp(nextFov, 6.0, 34.0);
+      }
+      this.emitTelemetryNow();
+    }
+  }
+
   public tryToggleVehicleRide(): boolean {
     if (this.ridingAirship || this.ridingTrain || this.ridingStreetcar) return false;
 
@@ -4823,12 +4850,7 @@ export class ExplorationEngine {
         this.playerPos.z,
         footY
       );
-      const nearTelescopeSeat = this.city
-        .getScienceInstallationSystem()
-        .isNearTelescopeSeat(this.playerPos.x, footY, this.playerPos.z);
-      if (nearTelescopeSeat) {
-        this.ridePrompt = 'Press E to Ride Observatory Telescope';
-      } else if (nearJeep) {
+      if (nearJeep) {
         this.ridePrompt = `Press E to Ride ${nearJeep.vehicleLabel}`;
       } else if (nearCar && (!nearTruck || nearCar.distance <= nearTruck.distance)) {
         this.ridePrompt = `Press E to Ride in ${nearCar.vehicleLabel} Rear Seat`;
@@ -4841,6 +4863,25 @@ export class ExplorationEngine {
       }
     } else {
       this.ridePrompt = null;
+    }
+
+    // Sector IX Observatory Telescope boarding prompt on Upper Observation Gallery (elevated above y = 5.6m)
+    if (
+      !this.ridingTrain &&
+      !this.ridingStreetcar &&
+      !this.ridingWestRail &&
+      !this.ridingCableCar &&
+      !this.ridingSpruceGoose &&
+      !this.ridingTelescope &&
+      !this.ridePrompt
+    ) {
+      if (
+        this.city
+          .getScienceInstallationSystem()
+          .isNearTelescopeSeat(this.playerPos.x, footY, this.playerPos.z)
+      ) {
+        this.ridePrompt = 'Press E to Ride Observatory Telescope';
+      }
     }
 
     // Alpine Aerial Cable Car walk-in boarding, exterior collision & E-prompt at Base and Summit Stations

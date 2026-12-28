@@ -10,6 +10,7 @@ import {
   ChevronUp,
   CloudLightning,
   CloudRain,
+  Eye,
   Flashlight,
   Gamepad2,
   Grid3x3,
@@ -26,9 +27,29 @@ import {
   Volume2,
   VolumeX,
   Waves,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { AtmospherePreset, ExplorerTelemetry, FidelityMode } from '../types/world';
 import { TouchControls } from './TouchControls';
+
+function isRidePromptActionable(prompt: string | null | undefined): boolean {
+  if (!prompt) return false;
+  return /\b(?:Press E|E Exit)\b/.test(prompt);
+}
+
+function formatRidePromptForTouch(prompt: string): string {
+  return prompt
+    .replace(/\s*·\s*WASD Slew\s*·\s*Scroll Zoom\s*·\s*Space Seat\s*·\s*E Exit\b/, ' · Tap to Exit')
+    .replace(/\s*·\s*WASD Slew\s*·\s*Space Eyepiece\s*·\s*E Exit\b/, ' · Tap to Exit')
+    .replace(/\bWalk In or Press E to\b/g, 'Walk In or Tap to')
+    .replace(/\bWalk On or Press E to\b/g, 'Walk On or Tap to')
+    .replace(/\bWalk Out or Press E to\b/g, 'Walk Out or Tap to')
+    .replace(/\bWalk Out or Press E at Station\b/g, 'Walk Out or Tap at Station')
+    .replace(/\bWalk Out or Press E\b/g, 'Walk Out or Tap to Exit')
+    .replace(/\bPress E to\b/g, 'Tap to')
+    .replace(/\bE Exit\b/g, 'Tap to Exit');
+}
 
 interface ExplorerHudProps {
   telemetry: ExplorerTelemetry;
@@ -61,6 +82,9 @@ interface ExplorerHudProps {
   onLockPointer: () => void;
   onTouchMove: (x: number, y: number) => void;
   onInspectHovered: () => void;
+  onRidePromptAction: () => void;
+  onToggleTelescopeEyepiece: () => void;
+  onAdjustTelescopeZoom: (dir: -1 | 1) => void;
 }
 
 export const ExplorerHud: React.FC<ExplorerHudProps> = ({
@@ -94,6 +118,9 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onLockPointer,
   onTouchMove,
   onInspectHovered,
+  onRidePromptAction,
+  onToggleTelescopeEyepiece,
+  onAdjustTelescopeZoom,
 }) => {
   const hovered = telemetry.hoveredArtifact;
   const [shareState, setShareState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -229,57 +256,159 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
       )}
 
       {/* Center Artifact & Ride Prompt */}
-      <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center select-none">
-        <div className="relative flex flex-col items-center">
-          {hovered ? (
-            <div className="mt-4 border border-[#C89B54]/40 bg-[#0B0D12]/90 px-3.5 py-1.5 text-center max-w-[260px]">
-              <div className="text-xs font-medium text-[#F3ECE0] truncate">
-                {hovered.template.title}
-              </div>
-              <div className="mt-0.5 text-[11px] text-[#C89B54] font-mono-tabular">
-                {touchControlsVisible
-                  ? 'Tap Relic or Examine'
-                  : 'Press E or Click to Examine'}
-              </div>
-            </div>
-          ) : telemetry.ridePrompt &&
-            !telemetry.ridingVehicle &&
-            !telemetry.ridingSpruceGoose &&
-            !telemetry.ridingTelescope &&
-            !telemetry.ridePrompt.includes('Spruce Goose') ? (
-            <div className="mt-4 border border-[#C89B54]/35 bg-[#0B0D12]/88 px-3.5 py-1.5 text-center max-w-[300px]">
-              <div className="text-[11px] text-[#E6D5B3] font-mono-tabular">
-                {telemetry.ridePrompt}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </div>
+      {(() => {
+        const rawRidePrompt = telemetry.ridePrompt ?? null;
+        const rideActionable = isRidePromptActionable(rawRidePrompt);
+        const displayRidePrompt =
+          rawRidePrompt && touchControlsVisible
+            ? formatRidePromptForTouch(rawRidePrompt)
+            : rawRidePrompt;
+        const showBottomLeftPrompt = Boolean(
+          rawRidePrompt &&
+            (telemetry.ridingVehicle ||
+              telemetry.ridingSpruceGoose ||
+              telemetry.ridingTelescope ||
+              rawRidePrompt.includes('Spruce Goose'))
+        );
 
-      {/* Bottom-Left Active Vehicle / Spruce Goose / Observatory Telescope Info Notification */}
-      {telemetry.ridePrompt &&
-        (telemetry.ridingVehicle ||
-          telemetry.ridingSpruceGoose ||
-          telemetry.ridingTelescope ||
-          telemetry.ridePrompt.includes('Spruce Goose')) && (
-        <div
-          className={`pointer-events-none fixed left-4 sm:left-6 z-20 select-none transition-[bottom] duration-200 ${
-            touchControlsVisible
-              ? dockCollapsed
-                ? 'bottom-44'
-                : 'bottom-60 sm:bottom-56'
-              : dockCollapsed
-                ? 'bottom-4 sm:bottom-5'
-                : 'bottom-28 sm:bottom-24 min-[1720px]:bottom-5'
-          }`}
-        >
-          <div className="border border-[#C89B54]/40 bg-[#0B0D12]/90 px-3.5 py-2 shadow-lg max-w-[min(440px,88vw)]">
-            <div className="text-[11px] sm:text-xs text-[#E6D5B3] font-mono-tabular">
-              {telemetry.ridePrompt}
+        return (
+          <>
+            <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center select-none">
+              <div className="relative flex flex-col items-center">
+                {hovered ? (
+                  <div className="mt-4 border border-[#C89B54]/40 bg-[#0B0D12]/90 px-3.5 py-1.5 text-center max-w-[260px]">
+                    <div className="text-xs font-medium text-[#F3ECE0] truncate">
+                      {hovered.template.title}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#C89B54] font-mono-tabular">
+                      {touchControlsVisible
+                        ? 'Tap Relic or Examine'
+                        : 'Press E or Click to Examine'}
+                    </div>
+                  </div>
+                ) : displayRidePrompt && !showBottomLeftPrompt ? (
+                  touchControlsVisible && rideActionable ? (
+                    <button
+                      type="button"
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRidePromptAction();
+                      }}
+                      className="pointer-events-auto mt-4 min-h-[44px] border border-[#C89B54]/80 bg-[#0B0D12]/92 px-4 py-2 text-center max-w-[min(320px,84vw)] shadow-xl active:scale-[0.97] active:bg-[#C89B54]/20 transition-all cursor-pointer touch-manipulation"
+                    >
+                      <div className="text-xs font-medium text-[#F3E2BE] font-mono-tabular">
+                        {displayRidePrompt}
+                      </div>
+                    </button>
+                  ) : (
+                    <div className="mt-4 border border-[#C89B54]/35 bg-[#0B0D12]/88 px-3.5 py-1.5 text-center max-w-[300px]">
+                      <div className="text-[11px] text-[#E6D5B3] font-mono-tabular">
+                        {displayRidePrompt}
+                      </div>
+                    </div>
+                  )
+                ) : null}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+
+            {/* Bottom-Left Active Vehicle / Spruce Goose / Observatory Telescope Info Notification */}
+            {displayRidePrompt && showBottomLeftPrompt && (
+              <div
+                className={`fixed left-4 sm:left-6 z-20 select-none transition-[bottom] duration-200 ${
+                  touchControlsVisible && rideActionable
+                    ? 'pointer-events-auto'
+                    : 'pointer-events-none'
+                } ${
+                  touchControlsVisible
+                    ? dockCollapsed
+                      ? 'bottom-44'
+                      : 'bottom-60 sm:bottom-56'
+                    : dockCollapsed
+                      ? 'bottom-4 sm:bottom-5'
+                      : 'bottom-28 sm:bottom-24 min-[1720px]:bottom-5'
+                }`}
+              >
+                {touchControlsVisible && rideActionable ? (
+                  <button
+                    type="button"
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRidePromptAction();
+                    }}
+                    className="min-h-[44px] border border-[#C89B54]/80 bg-[#0B0D12]/92 px-3.5 py-2 text-left shadow-xl max-w-[min(440px,88vw)] active:scale-[0.98] active:bg-[#C89B54]/20 transition-all cursor-pointer touch-manipulation"
+                  >
+                    <div className="text-[11px] sm:text-xs font-medium text-[#F3E2BE] font-mono-tabular">
+                      {displayRidePrompt}
+                    </div>
+                  </button>
+                ) : (
+                  <div className="border border-[#C89B54]/40 bg-[#0B0D12]/90 px-3.5 py-2 shadow-lg max-w-[min(440px,88vw)]">
+                    <div className="text-[11px] sm:text-xs text-[#E6D5B3] font-mono-tabular">
+                      {displayRidePrompt}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Right-Thumb Touch Eyepiece & Zoom Controls while Riding Observatory Telescope */}
+            {touchControlsVisible && telemetry.ridingTelescope && (
+              <div
+                className={`fixed right-4 sm:right-6 z-20 flex flex-col items-end gap-2 select-none transition-[bottom] duration-200 ${
+                  dockCollapsed ? 'bottom-12' : 'bottom-28 sm:bottom-24'
+                }`}
+                style={{ touchAction: 'none' }}
+                onTouchStart={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleTelescopeEyepiece();
+                  }}
+                  className={`min-h-[48px] min-w-[116px] inline-flex items-center justify-center gap-1.5 border px-4 py-2 text-xs font-semibold shadow-xl active:scale-[0.97] transition-all cursor-pointer touch-manipulation ${
+                    telemetry.telescopeEyepieceActive
+                      ? 'border-[#C89B54] bg-[#C89B54] text-[#0B0D12]'
+                      : 'border-[#C89B54]/75 bg-[#0B0D12]/92 text-[#F3ECE0]'
+                  }`}
+                >
+                  <Eye className="w-4 h-4" />
+                  <span>{telemetry.telescopeEyepieceActive ? 'Seat View' : 'Eyepiece'}</span>
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Zoom out telescope"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onAdjustTelescopeZoom(-1);
+                    }}
+                    className="min-h-[44px] min-w-[54px] inline-flex items-center justify-center border border-[#C89B54]/60 bg-[#0B0D12]/92 px-3 py-2 text-[#F3ECE0] shadow-lg active:scale-[0.96] active:bg-[#C89B54]/20 transition-all cursor-pointer touch-manipulation"
+                  >
+                    <ZoomOut className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Zoom in telescope"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onAdjustTelescopeZoom(1);
+                    }}
+                    className="min-h-[44px] min-w-[54px] inline-flex items-center justify-center border border-[#C89B54]/60 bg-[#0B0D12]/92 px-3 py-2 text-[#F3ECE0] shadow-lg active:scale-[0.96] active:bg-[#C89B54]/20 transition-all cursor-pointer touch-manipulation"
+                  >
+                    <ZoomIn className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       {/* Wireframe Noclip Height Controls (Up / Down) */}
       {telemetry.wireframeMode && (
