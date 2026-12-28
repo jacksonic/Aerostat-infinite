@@ -1493,11 +1493,13 @@ export class ExplorationEngine {
           best = { ladder: lad, action: 'ascend', dist: dBot };
         }
       }
-      // Top dismount/descend zone (inside walkable watchtower platform near ladder gate)
+      // Top dismount/descend zone (inside walkable watchtower/tower platform near ladder gate)
       if (Math.abs(footY - lad.topY) <= 1.65) {
+        const topClimbX = lad.climbTopX ?? lad.climbX;
+        const topClimbZ = lad.climbTopZ ?? lad.climbZ;
         const dTop = Math.min(
           Math.hypot(px - lad.topX, pz - lad.topZ),
-          Math.hypot(px - lad.climbX, pz - lad.climbZ)
+          Math.hypot(px - topClimbX, pz - topClimbZ)
         );
         if (dTop <= 2.35 && (!best || dTop < best.dist)) {
           best = { ladder: lad, action: 'descend', dist: dTop };
@@ -1507,7 +1509,7 @@ export class ExplorationEngine {
     return best ? { ladder: best.ladder, action: best.action } : null;
   }
 
-  /** Automatically animate ascending or descending the nearby watchtower ladder (triggered by E or Ladder UI button). */
+  /** Automatically animate ascending or descending the nearby ladder (triggered by E or Ladder UI button). */
   public triggerNearbyLadder(): boolean {
     if (
       this.activeLadderClimb ||
@@ -1531,7 +1533,8 @@ export class ExplorationEngine {
 
     const { ladder, action } = candidate;
     const heightDelta = Math.abs(ladder.topY - ladder.bottomY);
-    const duration = Math.max(2.4, heightDelta / 2.75 + 0.85);
+    const climbSpeed = ladder.climbSpeed ?? 2.75;
+    const duration = Math.max(2.4, heightDelta / climbSpeed + 0.85);
     this.activeLadderClimb = {
       ladder,
       action,
@@ -3034,8 +3037,15 @@ export class ExplorationEngine {
       const p = THREE.MathUtils.clamp(c.elapsed / c.duration, 0, 1);
       const { ladder, action } = c;
       const eyeH = 1.72;
-      const mountEnd = 0.16;
-      const dismountStart = 0.84;
+      const mountEnd = Math.min(0.16, 0.65 / c.duration);
+      const dismountStart = 1 - mountEnd;
+
+      const topClimbX = ladder.climbTopX ?? ladder.climbX;
+      const topClimbZ = ladder.climbTopZ ?? ladder.climbZ;
+      const startClimbX = action === 'ascend' ? ladder.climbX : topClimbX;
+      const startClimbZ = action === 'ascend' ? ladder.climbZ : topClimbZ;
+      const endClimbX = action === 'ascend' ? topClimbX : ladder.climbX;
+      const endClimbZ = action === 'ascend' ? topClimbZ : ladder.climbZ;
 
       const fromFootY = action === 'ascend' ? ladder.bottomY : ladder.topY;
       const toFootY = action === 'ascend' ? ladder.topY : ladder.bottomY;
@@ -3056,11 +3066,11 @@ export class ExplorationEngine {
         if (action === 'descend') {
           // Route cleanly through the center of the open parapet ladder gate before backing onto rungs
           const u = 1 - t;
-          px = u * u * c.startX + 2 * u * t * ladder.topX + t * t * ladder.climbX;
-          pz = u * u * c.startZ + 2 * u * t * ladder.topZ + t * t * ladder.climbZ;
+          px = u * u * c.startX + 2 * u * t * ladder.topX + t * t * startClimbX;
+          pz = u * u * c.startZ + 2 * u * t * ladder.topZ + t * t * startClimbZ;
         } else {
-          px = THREE.MathUtils.lerp(c.startX, ladder.climbX, t);
-          pz = THREE.MathUtils.lerp(c.startZ, ladder.climbZ, t);
+          px = THREE.MathUtils.lerp(c.startX, startClimbX, t);
+          pz = THREE.MathUtils.lerp(c.startZ, startClimbZ, t);
         }
         this.playerPos.set(px, THREE.MathUtils.lerp(c.startY, fromFootY + eyeH, t), pz);
         this.yaw = c.startYaw + yawDiff * t;
@@ -3068,29 +3078,32 @@ export class ExplorationEngine {
         this.pitch = THREE.MathUtils.lerp(c.startPitch, targetClimbPitch, t);
         this.targetPitch = this.pitch;
       } else if (p < dismountStart) {
-        // Phase 2: Rhythmic vertical climb/descent synced to the 0.36m steel rungs with subtle shoulder sway
+        // Phase 2: Rhythmic vertical/tapered climb/descent synced to the steel rungs with subtle shoulder sway
         const tRaw = (p - mountEnd) / (dismountStart - mountEnd);
         const t = THREE.MathUtils.lerp(tRaw, smoothstep(tRaw), 0.3);
         const curFootY = THREE.MathUtils.lerp(fromFootY, toFootY, t);
+        const curClimbX = THREE.MathUtils.lerp(startClimbX, endClimbX, t);
+        const curClimbZ = THREE.MathUtils.lerp(startClimbZ, endClimbZ, t);
         const rungHeight = Math.abs(toFootY - fromFootY);
-        const rungCycles = (rungHeight / 0.72) * tRaw;
+        const climbPhaseSec = c.duration * (dismountStart - mountEnd);
+        const rungCycles = Math.min(rungHeight / 0.72, climbPhaseSec * 2.1) * tRaw;
         const rungBobY = Math.sin(rungCycles * Math.PI * 2) * 0.055;
         const swayLat = Math.sin(rungCycles * Math.PI) * 0.045;
         const rightX = Math.cos(ladder.faceYaw);
         const rightZ = -Math.sin(ladder.faceYaw);
         this.playerPos.set(
-          ladder.climbX + rightX * swayLat,
+          curClimbX + rightX * swayLat,
           curFootY + eyeH + rungBobY,
-          ladder.climbZ + rightZ * swayLat
+          curClimbZ + rightZ * swayLat
         );
       } else {
         // Phase 3: Crest the top parapet (or step off the bottom) onto the landing cleanly
         const t = smoothstep((p - dismountStart) / (1 - dismountStart));
         const crestLift = action === 'ascend' ? Math.sin(t * Math.PI) * 0.14 : 0;
         this.playerPos.set(
-          THREE.MathUtils.lerp(ladder.climbX, endX, t),
+          THREE.MathUtils.lerp(endClimbX, endX, t),
           toFootY + eyeH + crestLift,
-          THREE.MathUtils.lerp(ladder.climbZ, endZ, t)
+          THREE.MathUtils.lerp(endClimbZ, endZ, t)
         );
         this.pitch = THREE.MathUtils.lerp(this.pitch, 0, Math.min(1, delta * 6.5));
         this.targetPitch = this.pitch;

@@ -572,9 +572,14 @@ export interface WorldLadder {
   topX: number;
   topY: number;
   topZ: number;
-  /** World-space climb-axis position directly in front of the rungs */
+  /** World-space climb-axis position directly in front of the rungs (bottom) */
   climbX: number;
   climbZ: number;
+  /** Optional top climb-axis position for tapered/sloped tower ladders (defaults to climbX/climbZ) */
+  climbTopX?: number;
+  climbTopZ?: number;
+  /** Optional vertical climb speed in m/s (defaults to 2.75 m/s) */
+  climbSpeed?: number;
   /** Camera yaw (rad) looking directly into the ladder rungs */
   faceYaw: number;
 }

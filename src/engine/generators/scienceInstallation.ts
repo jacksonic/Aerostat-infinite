@@ -85,6 +85,10 @@ const BUNKER_FLOOR_Y = 0.14;
 const BUNKER_A_ROOF_Y = 4.90;
 const OBS_GALLERY_Y = 5.60;
 const WATCHTOWER_DECK_Y = 8.70;
+const MASTER_TOWER_LX = 72.0;
+const MASTER_TOWER_LZ = -56.0;
+const MASTER_TOWER_TOP_Y = 78.0;
+const MASTER_TOWER_DECK_HALF = 2.10;
 
 export interface ObservatoryTelescopeState {
   azimuth: number;
@@ -5266,7 +5270,8 @@ export function createScienceInstallationSystem(
       topHalf: number,
       bays: number,
       crossArmHeights: number[],
-      guyAnchorRadius: number
+      guyAnchorRadius: number,
+      climbableCorner = false
     ) => {
       // Heavy stepped concrete pier foundation + giant porcelain base insulators
       ctx.addBox(bunkerDarkConcreteMat, tx, 0.55, tz, baseHalf * 2.45, 1.1, baseHalf * 2.45, {
@@ -5343,7 +5348,10 @@ export function createScienceInstallationSystem(
       for (let ci = 0; ci < crossArmHeights.length; ci++) {
         const ay = crossArmHeights[ci];
         const span = 18.0 - ci * 3.5;
-        const armYaw = ci * (Math.PI * 0.5) + 0.35;
+        // On climbable corner tower, fan booms cleanly NW-SE so SW corner climbing corridor stays 100% clear
+        const armYaw = climbableCorner
+          ? -Math.PI * 0.25 + (ci - 1) * 0.24
+          : ci * (Math.PI * 0.5) + 0.35;
         const ax = Math.cos(armYaw) * span * 0.5;
         const az = Math.sin(armYaw) * span * 0.5;
         ctx.addLineBar(galvSteelMat, tx - ax, ay, tz - az, tx + ax, ay, tz + az, 0.14, 6, true);
@@ -5352,7 +5360,9 @@ export function createScienceInstallationSystem(
         const pz = Math.cos(armYaw);
         for (let e = -3; e <= 3; e++) {
           if (e === 0) continue;
-          const f = e / 3;
+          const f = climbableCorner
+            ? Math.sign(e) * (0.48 + (Math.abs(e) - 1) * 0.26)
+            : e / 3;
           const ex = tx + ax * f;
           const ez = tz + az * f;
           const elemHalf = 4.6 - Math.abs(f) * 1.4;
@@ -5370,9 +5380,9 @@ export function createScienceInstallationSystem(
         }
       }
 
-      // 4 taut diagonal steel guy cables anchored to concrete deadman blocks
+      // 4 taut diagonal (or cardinal on climbable corner tower) steel guy cables anchored to concrete deadman blocks
       for (let g = 0; g < 4; g++) {
-        const ga = (g / 4) * Math.PI * 2 + Math.PI * 0.25;
+        const ga = (g / 4) * Math.PI * 2 + (climbableCorner ? 0 : Math.PI * 0.25);
         const gx = tx + Math.cos(ga) * guyAnchorRadius;
         const gz = tz + Math.sin(ga) * guyAnchorRadius;
         // Keep anchors strictly inside perimeter fence
@@ -5407,6 +5417,190 @@ export function createScienceInstallationSystem(
         );
       }
 
+      // Climbable SW Corner Steel Ladder + Walkable Top Observation Crow's-Nest Platform (78m Master Tower)
+      if (climbableCorner) {
+        const deckH = MASTER_TOWER_DECK_HALF; // 2.10m -> 4.2m x 4.2m walkable top deck
+        const railOff = deckH - 0.06; // 2.04m
+        const gateOff = 1.12; // Open SW corner ladder gate from -2.04..-1.12 on South & +1.12..+2.04 on West
+
+        // Walkable riveted steel top observation platform at y = height (78.0m) + 4 underside cantilever struts
+        ctx.addBox(blastSteelMat, tx, height - 0.12, tz, deckH * 2, 0.24, deckH * 2, {
+          uvTile: 4,
+          castShadow: true,
+        });
+        for (const sx of [-1, 1] as const) {
+          for (const sz of [-1, 1] as const) {
+            ctx.addLineBar(
+              darkIronMat,
+              tx + sx * (topHalf + 0.06),
+              height - 1.85,
+              tz + sz * (topHalf + 0.06),
+              tx + sx * (deckH - 0.10),
+              height - 0.22,
+              tz + sz * (deckH - 0.10),
+              0.085,
+              5
+            );
+          }
+        }
+
+        // Helper for steel safety railing spans along the top observation deck perimeter
+        const addDeckRailing = (x0: number, z0: number, x1: number, z1: number, posts: number) => {
+          const spanLen = Math.hypot(x1 - x0, z1 - z0);
+          const midX = (x0 + x1) * 0.5;
+          const midZ = (z0 + z1) * 0.5;
+          const ang = Math.atan2(x1 - x0, z1 - z0);
+          // Steel toe kick-plate
+          ctx.addBox(darkIronMat, midX, height + 0.07, midZ, 0.05, 0.14, spanLen, { ry: ang });
+          // Mid and top tubular guardrails
+          ctx.addLineBar(darkIronMat, x0, height + 0.56, z0, x1, height + 0.56, z1, 0.032, 5);
+          ctx.addLineBar(galvSteelMat, x0, height + 1.12, z0, x1, height + 1.12, z1, 0.04, 6);
+          for (let i = 0; i <= posts; i++) {
+            const f = i / posts;
+            const px = THREE.MathUtils.lerp(x0, x1, f);
+            const pz = THREE.MathUtils.lerp(z0, z1, f);
+            ctx.addCyl(darkIronMat, px, height + 0.56, pz, 0.034, 0.038, 1.12, 5);
+          }
+        };
+        // North full rail, East full rail, South rail (stopping at SW ladder gate), West rail (stopping at SW ladder gate)
+        addDeckRailing(tx - railOff, tz - railOff, tx + railOff, tz - railOff, 3);
+        addDeckRailing(tx + railOff, tz - railOff, tx + railOff, tz + railOff, 3);
+        addDeckRailing(tx + railOff, tz + railOff, tx - gateOff, tz + railOff, 2);
+        addDeckRailing(tx - railOff, tz - railOff, tx - railOff, tz + gateOff, 2);
+
+        // Yellow caution stripe marking the SW corner ladder entrance on the top deck (zero coplanar)
+        ctx.addBox(hazardYellowMat, tx - 1.62, height + 0.015, tz + 1.62, 1.32, 0.03, 0.22, {
+          ry: -Math.PI * 0.25,
+        });
+
+        // Subtle warm overhead service cage lamp on a corner post at the NE deck corner
+        ctx.addCyl(darkIronMat, tx + 1.88, height + 1.05, tz - 1.88, 0.035, 0.042, 2.1, 6);
+        addCageLamp(ctx, tx + 1.88, height + 2.02, tz - 1.88, 0xffd288, 8.5, 16.0, false, true);
+
+        // Upper-level perimeter railing colliders & central lightning mast collar collider (safe 360 walkaround at 78m!)
+        addCollider(tx - railOff, tz, 0.18, deckH + 0.06, height + 4.0, height - 0.30);
+        addCollider(tx + railOff, tz, 0.18, deckH + 0.06, height + 4.0, height - 0.30);
+        addCollider(tx, tz - railOff, deckH + 0.06, 0.18, height + 4.0, height - 0.30);
+        addCollider(tx, tz + railOff, deckH + 0.06, 0.18, height + 4.0, height - 0.30);
+        addCollider(tx, tz, 0.28, 0.28, height + 4.0, height - 0.30);
+
+        // SW Corner Tapered Steel Ladder running cleanly outside the concrete pier, maintenance decks, and SW lattice leg
+        const diagX = -Math.SQRT1_2;
+        const diagZ = Math.SQRT1_2;
+        const tanX = Math.SQRT1_2;
+        const tanZ = Math.SQRT1_2;
+        const cBot = 4.92;
+        const cTop = deckH + 0.05; // 2.15m -> flush against the SW corner of the 4.2m top deck
+        const railHalf = 0.30;
+        const ladCenterAt = (y: number): [number, number] => {
+          const frac = y / height;
+          const c = THREE.MathUtils.lerp(cBot, cTop, frac);
+          return [tx - c, tz + c];
+        };
+        const legCornerAt = (y: number): [number, number] => {
+          const frac = THREE.MathUtils.clamp((y - yStart) / (height - yStart), 0, 1);
+          const h = THREE.MathUtils.lerp(baseHalf, topHalf, frac);
+          return [tx - h, tz + h];
+        };
+
+        // Concrete entry approach apron at ground level directly in front of the SW corner ladder base
+        ctx.addBox(bunkerDarkConcreteMat, tx - 5.28, 0.09, tz + 5.28, 1.85, 0.18, 0.96, {
+          ry: -Math.PI * 0.25,
+          uvTile: 3,
+        });
+
+        // Twin continuous tapered steel side rails (y = 0 .. height + 1.08) + curved top entry grab handles
+        const [bxC, bzC] = ladCenterAt(0);
+        const [txC, tzC] = ladCenterAt(height);
+        const topRailY = height + 1.08;
+        const [txTopR, tzTopR] = ladCenterAt(topRailY);
+        for (const side of [-1, 1] as const) {
+          const ox = side * railHalf * tanX;
+          const oz = side * railHalf * tanZ;
+          ctx.addLineBar(
+            darkIronMat,
+            bxC + ox,
+            0.0,
+            bzC + oz,
+            txTopR + ox,
+            topRailY,
+            tzTopR + oz,
+            0.038,
+            6,
+            true
+          );
+          // Curved return top grab-bars bridging over the SW deck corner down into the platform floor
+          const deckGrabX = tx - 1.74 + ox;
+          const deckGrabZ = tz + 1.74 + oz;
+          ctx.addLineBar(darkIronMat, txTopR + ox, topRailY, tzTopR + oz, deckGrabX, topRailY, deckGrabZ, 0.034, 5);
+          ctx.addCyl(darkIronMat, deckGrabX, height + 0.54, deckGrabZ, 0.034, 0.034, 1.08, 5);
+
+          // Pier base standoff bracket at y = 0.75 + periodic standoff ties to the SW tower corner leg every 4.0m
+          ctx.addLineBar(darkIronMat, bxC + ox, 0.75, bzC + oz, tx - 4.55 + ox, 0.75, tz + 4.55 + oz, 0.03, 4);
+          for (let ty = 3.2; ty <= height - 0.4; ty += 4.0) {
+            const [lcx, lcz] = ladCenterAt(ty);
+            const [lgx, lgz] = legCornerAt(ty);
+            ctx.addLineBar(darkIronMat, lcx + ox, ty, lcz + oz, lgx, ty, lgz, 0.03, 4);
+          }
+        }
+
+        // Galvanized steel ladder rungs every 0.40m from y = 0.40 up to y = height - 0.05
+        for (let ry = 0.40; ry <= height - 0.05; ry += 0.40) {
+          const [rcx, rcz] = ladCenterAt(ry);
+          ctx.addBox(galvSteelMat, rcx, ry, rcz, railHalf * 2 + 0.04, 0.042, 0.042, {
+            ry: -Math.PI * 0.25,
+          });
+        }
+
+        // Industrial safety cage hoops (y = 3.0..height, leaving bottom 3.0m open) + 3 continuous tapered spine straps
+        const cageDepth = 0.78;
+        const cageHalf = 0.44;
+        const cagePt = (y: number, alongTan: number, outDiag: number): [number, number] => {
+          const [cx0, cz0] = ladCenterAt(y);
+          return [cx0 + tanX * alongTan + diagX * outDiag, cz0 + tanZ * alongTan + diagZ * outDiag];
+        };
+        for (let hy = 3.0; hy <= height + 0.05; hy += 2.4) {
+          const p0 = cagePt(hy, -railHalf, 0);
+          const p1 = cagePt(hy, -cageHalf, 0.42);
+          const p2 = cagePt(hy, -0.24, cageDepth);
+          const p3 = cagePt(hy, 0.24, cageDepth);
+          const p4 = cagePt(hy, cageHalf, 0.42);
+          const p5 = cagePt(hy, railHalf, 0);
+          ctx.addLineBar(rustSteelMat, p0[0], hy, p0[1], p1[0], hy, p1[1], 0.024, 4);
+          ctx.addLineBar(rustSteelMat, p1[0], hy, p1[1], p2[0], hy, p2[1], 0.024, 4);
+          ctx.addLineBar(rustSteelMat, p2[0], hy, p2[1], p3[0], hy, p3[1], 0.024, 4);
+          ctx.addLineBar(rustSteelMat, p3[0], hy, p3[1], p4[0], hy, p4[1], 0.024, 4);
+          ctx.addLineBar(rustSteelMat, p4[0], hy, p4[1], p5[0], hy, p5[1], 0.024, 4);
+        }
+        for (const [tOff, dOff] of [
+          [-cageHalf, 0.42],
+          [0, cageDepth],
+          [cageHalf, 0.42],
+        ] as const) {
+          const sb = cagePt(3.0, tOff, dOff);
+          const st = cagePt(height, tOff, dOff);
+          ctx.addLineBar(rustSteelMat, sb[0], 3.0, sb[1], st[0], height, st[1], 0.024, 4);
+        }
+
+        // Register tapered corner ladder for smooth automatic ascend/descend UI animation
+        ladders.push({
+          id: 'radio_tower_middle',
+          label: 'Master Radio Tower (78m)',
+          bottomX: CX + bxC + diagX * 1.15,
+          bottomY: PAD_Y + FLOOR_PAD_Y,
+          bottomZ: CZ + bzC + diagZ * 1.15,
+          topX: CX + tx - 1.18,
+          topY: PAD_Y + height,
+          topZ: CZ + tz + 1.18,
+          climbX: CX + bxC + diagX * 0.44,
+          climbZ: CZ + bzC + diagZ * 0.44,
+          climbTopX: CX + txC + diagX * 0.44,
+          climbTopZ: CZ + tzC + diagZ * 0.44,
+          climbSpeed: 6.8,
+          faceYaw: -Math.PI * 0.25,
+        });
+      }
+
       // Tapered shadow volume column so the towering mast casts a crisp long moonlight shadow
       ctx.addCasterTemplate(
         prism8Occluder,
@@ -5431,8 +5625,8 @@ export function createScienceInstallationSystem(
       });
     };
 
-    // Primary 78m Master Radio Mast (NE), 62m North Array Mast, 56m East Array Mast
-    addRadioLatticeTower(72.0, -56.0, 78.0, 3.8, 0.95, 11, [48.0, 62.0, 72.5], 21.0);
+    // Primary 78m Master Radio Mast (middle hub, NE) with SW corner ladder & walkable top platform, plus 62m North & 56m East masts
+    addRadioLatticeTower(MASTER_TOWER_LX, MASTER_TOWER_LZ, MASTER_TOWER_TOP_Y, 3.8, 0.95, 11, [48.0, 62.0, 72.5], 20.0, true);
     addRadioLatticeTower(24.0, -68.0, 62.0, 3.0, 0.82, 9, [42.0, 56.0], 17.5);
     addRadioLatticeTower(76.0, -6.0, 56.0, 2.8, 0.78, 8, [38.0, 50.5], 16.5);
 
@@ -5470,9 +5664,9 @@ export function createScienceInstallationSystem(
     addCatenaryWire(72, 48, -56, 24, 46, -68, 3.8);
     addCatenaryWire(72, 52, -56, 76, 48, -6, 4.4);
     addCatenaryWire(72, 46, -56, 76, 42, -6, 3.9);
-    // Feeder drop cables descending from the Master Aerial directly onto Bunker Beta's porcelain roof bushings!
-    addCatenaryWire(72, 48, -56, 47, 8.3, -40, 2.2, 6);
-    addCatenaryWire(72, 46, -56, 47, 8.3, -33, 2.4, 6);
+    // Feeder drop cables descending off the Master Aerial West face (clear of SW corner ladder) onto Bunker Beta's porcelain bushings!
+    addCatenaryWire(69.8, 48, -57.2, 47, 8.3, -40, 2.2, 6);
+    addCatenaryWire(69.8, 46, -56.4, 47, 8.3, -33, 2.4, 6);
     addCatenaryWire(76, 42, -6, 47, 8.3, -26, 2.2, 6);
 
     finalizeChunk(ctx, 50, -40, 62.0, MAX_TOWER_VISIBLE_DIST);
@@ -6679,6 +6873,15 @@ export function createScienceInstallationSystem(
       }
     }
 
+    // 7c. 78m Master Radio Tower Walkable Top Observation Platform (78.0m)
+    if (
+      Math.abs(lx - MASTER_TOWER_LX) <= MASTER_TOWER_DECK_HALF + 0.15 &&
+      Math.abs(lz - MASTER_TOWER_LZ) <= MASTER_TOWER_DECK_HALF + 0.15 &&
+      relFootY >= MASTER_TOWER_TOP_Y - 1.6
+    ) {
+      return PAD_Y + MASTER_TOWER_TOP_Y;
+    }
+
     // 8. Compound concrete aprons & roads
     if (
       (lx >= -6.2 && lx <= 6.2 && lz >= -37.0 && lz <= 89.0) ||
@@ -6707,6 +6910,14 @@ export function createScienceInstallationSystem(
     const lx = x - CX;
     const lz = z - CZ;
     const relY = y - PAD_Y;
+
+    if (
+      Math.abs(lx - MASTER_TOWER_LX) <= 4.0 &&
+      Math.abs(lz - MASTER_TOWER_LZ) <= 4.0 &&
+      relY >= MASTER_TOWER_TOP_Y - 2.0
+    ) {
+      return 'Sector IX · Master Radio Tower Crown (78m)';
+    }
 
     for (const [wx, wz, wtName] of [
       [-90.5, -80.5, 'NW Guard Watchtower'],
