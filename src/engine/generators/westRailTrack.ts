@@ -33,7 +33,6 @@ import {
   isWestRailSidingTrackBz,
   isWestRailViaductAtBz,
 } from './westRailNetwork';
-import { getMountainHeightAt } from './mountains';
 
 /**
  * Creates a wide shallow segmental stone arch spandrel for the Roman Garden West Rail viaduct.
@@ -148,7 +147,7 @@ export function createWestRailTrackGenerator(
   );
   const alpineRockDarkMat = ctx.regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2c3440,
+      color: 0x3b4452,
       roughness: 0.94,
       metalness: 0.04,
       bumpMap: mats.limestone.bumpMap,
@@ -157,7 +156,7 @@ export function createWestRailTrackGenerator(
   );
   const alpineRockSlateMat = ctx.regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x3f4854,
+      color: 0x4f5a69,
       roughness: 0.92,
       metalness: 0.05,
       bumpMap: mats.limestone.bumpMap,
@@ -1015,26 +1014,25 @@ export function createWestRailTrackGenerator(
           );
         }
 
-        // 4. Portal-block flank talus boulders (within bz = -102, z in [-7112, -7105.5], clear of wing walls & apron)
+        // 4. Portal-block flank talus boulders (within bz = -102, deeply rooted at the floor-to-cliff toe)
         const portalTalus: [number, number, number, number, number, number, boolean][] = [
-          [-18.4, 19.5, 2.4, 1.6, 2.1, 0.5, true],
-          [-16.8, 23.5, 1.8, 1.2, 1.7, 1.3, false],
-          [16.0, 23.2, 2.3, 1.5, 2.0, -0.6, false],
+          [-14.8, 19.8, 2.3, 1.4, 2.0, 0.5, true],
+          [-13.6, 23.6, 1.7, 1.1, 1.6, 1.3, false],
+          [14.8, 23.2, 2.2, 1.3, 1.9, -0.6, false],
         ];
         for (const [dxT, dzT, rx, ry, rz, rotY, useSlate] of portalTalus) {
           const wx = WEST_RAIL_X + dxT;
           const wz = portalZ + dzT;
-          const gy = Math.max(0.0, getMountainHeightAt(seed, wx, wz));
           addAlpineCrag(
             wx,
-            gy + ry * 0.35,
+            ry * 0.25,
             wz,
             rx,
             ry,
             rz,
             rotY,
-            0.12 * Math.sin(dzT * 0.3),
-            0.12 * Math.cos(dxT * 0.3),
+            0.08 * Math.sin(dzT * 0.3),
+            0.08 * Math.cos(dxT * 0.3),
             useSlate,
             true,
             true
@@ -1146,23 +1144,22 @@ export function createWestRailTrackGenerator(
       }
 
       // Canyon approach flank scree boulders on block bz = -101 (z in [-7105, -7035]),
-      // blending the flat railway cutting naturally into the rising East & West alpine slopes
+      // deeply rooted along the flat gravel-to-cliff toe so zero boulders float on steep slopes
       if (bz === WEST_RAIL_TUNNEL_BZ + 1) {
         const approachTalus: [number, number, number, number, number, number, boolean][] = [
           // [dxFromRail, wz, rx, ry, rz, rotY, slate]
-          [-19.5, -7099.0, 2.7, 1.8, 2.4, -0.8, false],
-          [-18.8, -7088.5, 2.2, 1.5, 2.0, 0.9, true],
-          [-21.2, -7077.5, 2.9, 1.9, 2.5, -0.4, false],
-          [-22.0, -7064.0, 2.5, 1.6, 2.2, 1.1, true],
-          [17.6, -7100.0, 2.8, 1.9, 2.4, 0.8, true],
-          [17.0, -7091.5, 2.1, 1.4, 1.9, -1.2, false],
-          [19.4, -7082.0, 2.6, 1.8, 2.3, 0.4, true],
-          [20.8, -7071.0, 3.0, 2.0, 2.6, -0.9, false],
-          [21.8, -7058.0, 2.4, 1.5, 2.1, 1.4, true],
+          [-14.2, -7099.0, 2.4, 1.4, 2.2, -0.8, false],
+          [-15.0, -7089.5, 2.1, 1.2, 1.9, 0.9, true],
+          [-16.4, -7078.0, 2.6, 1.5, 2.3, -0.4, false],
+          [-17.8, -7065.0, 2.3, 1.3, 2.0, 1.1, true],
+          [15.2, -7100.0, 2.4, 1.4, 2.2, 0.8, true],
+          [15.8, -7091.0, 2.0, 1.2, 1.8, -1.2, false],
+          [17.0, -7081.0, 2.5, 1.4, 2.2, 0.4, true],
+          [18.2, -7070.0, 2.6, 1.5, 2.3, -0.9, false],
+          [19.2, -7058.0, 2.2, 1.3, 2.0, 1.4, true],
         ];
         for (const [dxT, wz, rx, ry, rz, rotY, useSlate] of approachTalus) {
           const wx = WEST_RAIL_X + dxT;
-          const gy = Math.max(0.0, getMountainHeightAt(seed, wx, wz));
           const geo = regTmp(new THREE.DodecahedronGeometry(1.0, 1));
           const pos = geo.attributes.position as THREE.BufferAttribute;
           for (let i = 0; i < pos.count; i++) {
@@ -1177,9 +1174,9 @@ export function createWestRailTrackGenerator(
           }
           geo.computeVertexNormals();
           const mesh = new THREE.Mesh(geo, useSlate ? alpineRockSlateMat : alpineRockDarkMat);
-          const wy = gy + ry * 0.35;
+          const wy = ry * 0.25;
           mesh.position.set(wx - cx, wy, wz - cz);
-          mesh.rotation.set(0.12 * Math.sin(wz * 0.3), rotY, 0.12 * Math.cos(dxT * 0.3));
+          mesh.rotation.set(0.08 * Math.sin(wz * 0.3), rotY, 0.08 * Math.cos(dxT * 0.3));
           mesh.receiveShadow = true;
           bakeGroup.add(mesh);
           pushStaticBoxCaster(

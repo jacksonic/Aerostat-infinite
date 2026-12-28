@@ -181,15 +181,16 @@ export function getMountainCliffRiseAt(seed: number, wx: number, wz: number): nu
   if (u >= 1.0) return 0;
 
   // Dual-tier alpine envelope: crisp front range rising smoothly out of foothills + towering inner cordillera
+  // Both envelopes taper smoothly to 0 well before the outer mesh edge (u <= 0.85) so no vertical back-cliff cutoff ever appears.
   const frontRise = smoothstep01(u / 0.24);
-  const frontFall = 1.0 - smoothstep01((u - 0.34) / 0.30);
-  const frontEnv = frontRise * (0.45 + 0.55 * frontFall);
+  const frontFall = 1.0 - smoothstep01((u - 0.32) / 0.28);
+  const frontEnv = frontRise * (0.45 + 0.55 * frontFall) * (1.0 - smoothstep01((u - 0.62) / 0.22));
 
-  const mainRise = smoothstep01((u - 0.14) / 0.36);
-  const mainFall = 1.0 - smoothstep01((u - 0.66) / 0.34);
+  const mainRise = smoothstep01((u - 0.14) / 0.34);
+  const mainFall = 1.0 - smoothstep01((u - 0.54) / 0.30);
   const mainEnv = mainRise * mainFall;
 
-  const outerFall = 1.0 - smoothstep01((u - 0.78) / 0.22);
+  const outerFall = 1.0 - smoothstep01((u - 0.64) / 0.20);
 
   // Broad iconic peak groupings + serrated ridged alpine crags
   const nx = wx * 0.00058;
@@ -211,13 +212,16 @@ export function getMountainCliffRiseAt(seed: number, wx: number, wz: number): nu
   let h = Math.max(frontHeight, mainHeight, baseSlope) * shoreTaper;
 
   // Guarantee a dramatic, continuous rocky cliff face crowning & wrapping the Silver Zephyr tunnel portal
-  // and completely burying the 90m dark tunnel bore (roof at y = 10.0m, z = -7130..-7220)
+  // and completely burying the 90m dark tunnel bore (roof at y = 10.0m, z = -7130..-7220),
+  // fading cleanly back into the natural alpine range beyond the bore so no artificial back-wall wedge forms.
   const dxRail = Math.abs(wx - WEST_RAIL_X);
-  if (dxRail < 220.0 && wz <= WEST_RAIL_TUNNEL_PORTAL_Z + 4.0) {
+  if (dxRail < 220.0 && wz <= WEST_RAIL_TUNNEL_PORTAL_Z + 4.0 && wz >= WEST_RAIL_TUNNEL_PORTAL_Z - 320.0) {
     const portalLat = 1.0 - smoothstep01((dxRail - 48.0) / 172.0);
     const portalDepth = smoothstep01((WEST_RAIL_TUNNEL_PORTAL_Z + 0.8 - wz) / 8.0);
     const depthBeyond = Math.max(0, WEST_RAIL_TUNNEL_PORTAL_Z - wz);
-    const minPortalCliff = portalLat * portalDepth * (24.0 + depthBeyond * 0.62);
+    const boreFadeOut = 1.0 - smoothstep01((depthBeyond - 110.0) / 190.0);
+    const minPortalCliff =
+      portalLat * portalDepth * boreFadeOut * (24.0 + Math.min(depthBeyond, 120.0) * 0.62);
     if (h < minPortalCliff) h = minPortalCliff;
   }
 
@@ -304,13 +308,16 @@ export function getMountainHeightAt(seed: number, wx: number, wz: number): numbe
 }
 
 const MOUNTAIN_VERT = /* glsl */ `
+attribute float aCliffRise;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
+varying float vCliffRise;
 
 void main() {
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
   vWorldPos = worldPos.xyz;
   vNormal = normalize(mat3(modelMatrix) * normal);
+  vCliffRise = aCliffRise;
   gl_Position = projectionMatrix * viewMatrix * worldPos;
 }
 `;
@@ -327,6 +334,7 @@ uniform vec3 uCameraPos;
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
+varying float vCliffRise;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -362,6 +370,7 @@ void main() {
   vec3 smoothN = normalize(vNormal);
 
   float elev = vWorldPos.y;
+  float cliffRise = max(vCliffRise, 0.0);
   float camDist = length(vWorldPos - uCameraPos);
 
   // Continuous world-space rocky strata, close-up scree grain & alpine snowline variation
@@ -392,80 +401,84 @@ void main() {
 
   float slopeUp = clamp(N.y, 0.0, 1.0);
 
-  // Biome albedos calibrated in linear space to match wildernessTerrainMat (rockyDirt + tinted alpine rock)
-  // at the jagged foot (~0.146, 0.150, 0.157), transitioning smoothly into alpine granite & moonlit snow.
-  vec3 scrubDirtBase = mix(vec3(0.148, 0.144, 0.142), vec3(0.138, 0.148, 0.164), detailA);
-  vec3 foothillCol = mix(vec3(0.118, 0.134, 0.158), vec3(0.155, 0.174, 0.205), detailB);
-  float baseBlend = smoothstep(14.0, 82.0, elev + (detailB - 0.5) * 26.0);
-  vec3 lowerCol = mix(scrubDirtBase, foothillCol, baseBlend);
-  vec3 graniteDark = vec3(0.135, 0.158, 0.198);
-  vec3 graniteLight = vec3(0.235, 0.272, 0.332);
+  // Biome albedos calibrated in linear space to match wildernessTerrainMat & canyon gravel floor
+  // right at vCliffRise = 0 (regardless of 0..24m foothill elevation!), rising into cool granite & snow.
+  vec3 canyonEarthBase = mix(vec3(0.188, 0.168, 0.134), vec3(0.156, 0.152, 0.136), detailA);
+  vec3 foothillCol = mix(vec3(0.132, 0.150, 0.178), vec3(0.172, 0.194, 0.228), detailB);
+  float baseBlend = smoothstep(2.0, 44.0, cliffRise + (detailB - 0.5) * 14.0);
+  vec3 lowerCol = mix(canyonEarthBase, foothillCol, baseBlend);
+  vec3 graniteDark = vec3(0.148, 0.172, 0.214);
+  vec3 graniteLight = vec3(0.248, 0.285, 0.345);
   vec3 rockCol = mix(graniteDark, graniteLight, clamp(detailB * 0.65 + strata * 0.35, 0.0, 1.0));
   vec3 snowCol = mix(vec3(0.76, 0.84, 0.94), vec3(0.95, 0.97, 1.0), detailA * 0.6 + 0.4);
 
-  // Transition wilderness earth/foothills -> granite rock (and expose crisp granite on steep low canyon walls)
-  float rockMask = smoothstep(55.0, 210.0, elev + (detailA - 0.5) * 70.0);
-  float steepCliffRock = smoothstep(0.84, 0.46, slopeUp) * smoothstep(2.0, 12.0, elev);
-  vec3 albedo = mix(lowerCol, rockCol, max(rockMask, steepCliffRock * 0.88)) * grainMod;
+  // Transition ground earth/foothills -> granite rock (exposing granite cleanly on steep canyon cliffs above toe)
+  float rockMask = smoothstep(48.0, 195.0, cliffRise + (detailA - 0.5) * 65.0);
+  float steepCliffRock = smoothstep(0.80, 0.42, slopeUp) * smoothstep(5.0, 24.0, cliffRise);
+  vec3 albedo = mix(lowerCol, rockCol, max(rockMask, steepCliffRock * 0.85)) * grainMod;
 
-  // Snow cap accumulation above snowline, exposing dark granite ribs on sheer vertical cliffs
+  // Snow cap accumulation above snowline with soft slope blending (prevents triangle-edge snow creasing)
   float snowline = 310.0 + (detailA - 0.5) * 145.0 + (detailB - 0.5) * 55.0;
-  float elevSnow = smoothstep(snowline - 65.0, snowline + 135.0, elev);
+  float elevSnow = smoothstep(snowline - 75.0, snowline + 145.0, elev);
   // Higher summits hold wind-packed snow even on steeper faces
   float highSummitBoost = smoothstep(740.0, 1180.0, elev) * 0.30;
-  float slopeSnow = smoothstep(0.28 - highSummitBoost, 0.68 - highSummitBoost * 0.5, slopeUp);
+  float slopeSnow = smoothstep(0.22 - highSummitBoost, 0.74 - highSummitBoost * 0.45, slopeUp);
   float snowMask = clamp(elevSnow * slopeSnow, 0.0, 1.0);
   // Light snow dusting in alpine gullies just below the main snowline
-  float gullyDust = smoothstep(snowline - 140.0, snowline + 25.0, elev) * smoothstep(0.65, 0.88, slopeUp) * 0.35;
+  float gullyDust = smoothstep(snowline - 140.0, snowline + 25.0, elev) * smoothstep(0.62, 0.88, slopeUp) * 0.32;
   snowMask = clamp(max(snowMask, gullyDust), 0.0, 1.0);
 
   albedo = mix(albedo, snowCol, snowMask);
 
-  // Moonlight directional key + hemisphere ambient + cool rim light:
-  // Match Three.js MeshStandardMaterial PBR diffuse (1/PI) at low ground/foothill elevation so the
-  // mountain-to-wilderness seam has ZERO brightness step, while gently boosting high alpine peaks & snow.
-  float alpineLift = smoothstep(25.0, 240.0, elev);
+  // Moonlight directional key + rim light + hemisphere + RoomEnvironment IBL ambient:
+  // Matches Three.js MeshStandardMaterial PBR lighting (including scene.environmentIntensity = 0.20 IBL!)
+  // so moon-shadowed canyon walls & foothills never collapse into pitch black and match adjacent terrain/masonry.
+  float alpineLift = smoothstep(32.0, 250.0, cliffRise);
   vec3 L = normalize(uMoonDir);
   vec3 V = normalize(uCameraPos - vWorldPos);
   float ndl = max(dot(N, L), 0.0);
-  float rockWrap = max((dot(N, L) + 0.10) / 1.10, 0.0);
-  float snowWrap = max((dot(N, L) + 0.24) / 1.24, 0.0);
-  float diffuseTerm = mix(ndl, mix(mix(ndl, rockWrap, 0.45), snowWrap, snowMask * 0.6), alpineLift);
+  float rockWrap = max((dot(N, L) + 0.14) / 1.14, 0.0);
+  float snowWrap = max((dot(N, L) + 0.26) / 1.26, 0.0);
+  float diffuseTerm = mix(mix(ndl, rockWrap, 0.25), mix(mix(ndl, rockWrap, 0.45), snowWrap, snowMask * 0.6), alpineLift);
 
-  float keyGain = mix(0.32, 0.78, alpineLift);
+  float keyGain = mix(0.33, 0.74, alpineLift);
   vec3 keyLit = uMoonTint * (diffuseTerm * uKeyIntensity * keyGain);
 
-  vec3 rimDir = normalize(vec3(-L.x, 0.45, -L.z));
+  vec3 rimDir = normalize(vec3(-L.x, 0.68, -L.z));
   float rimNdl = max(dot(N, rimDir), 0.0);
-  float rimGain = mix(0.12, 0.22, alpineLift);
-  vec3 rimLit = mix(uHemiSky, uMoonTint, 0.35) * (rimNdl * rimGain);
+  float rimWrap = max((dot(N, rimDir) + 0.18) / 1.18, 0.0);
+  float rimGain = mix(0.18, 0.26, alpineLift);
+  vec3 rimLit = mix(uHemiSky, uMoonTint, 0.30) * (mix(rimNdl, rimWrap, 0.45) * rimGain);
 
   float hemiBlend = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
   vec3 hemiGroundCol = uSkyColor * 0.55;
-  vec3 pbrHemi = mix(hemiGroundCol, uHemiSky, hemiBlend) * (uHemiIntensity * 0.95);
-  vec3 alpineHemi = mix(hemiGroundCol, uHemiSky * 0.95, hemiBlend) * 0.58;
+  vec3 pbrHemi = mix(hemiGroundCol, uHemiSky, hemiBlend) * (uHemiIntensity * 1.05);
+  vec3 alpineHemi = mix(hemiGroundCol, uHemiSky * 0.95, hemiBlend) * 0.56;
   vec3 hemiLit = mix(pbrHemi, alpineHemi, alpineLift);
+
+  // Match Three.js RoomEnvironment studio IBL (environmentIntensity = 0.20) on PBR terrain & granite masonry
+  vec3 iblAmbient = mix(vec3(0.20, 0.195, 0.19), vec3(0.08, 0.095, 0.125), alpineLift);
 
   // Soft icy moonlight specular shimmer on moon-facing snow caps
   vec3 H = normalize(L + V);
   float spec = pow(max(dot(N, H), 0.0), 22.0) * snowMask * 0.28 * uKeyIntensity;
 
-  vec3 lit = albedo * (hemiLit + keyLit + rimLit) + uMoonTint * spec;
+  vec3 lit = albedo * (iblAmbient + hemiLit + keyLit + rimLit) + uMoonTint * spec;
 
-  // Seamless fog transition:
-  // - At foothill/ground elevation (elev <= 25m), match the exact scene FogExp2 equation so the
-  //   jagged mountain border dissolves identically to wilderness & LOD1 terrain at every distance.
-  // - Above the valley floor (elev > 155m), transition smoothly to subtle nocturnal aerial perspective
-  //   so towering snow-capped summits cut crisply against the night sky from downtown & airships.
+  // Smooth nocturnal atmospheric perspective without creating a jet-black band between wilderness & peaks:
+  // - Right at the toe (cliffRise <= 18m), blend gently with scene FogExp2 so the seam dissolves seamlessly.
+  // - Above the toe, transition smoothly into soft nocturnal blue-slate valley mist capped below 0.56.
   float fogD = uFogDensity * camDist;
   float sceneFog = 1.0 - exp(-(fogD * fogD));
-  float lowGroundWeight = 1.0 - smoothstep(14.0, 155.0, elev);
-  float farFactor = smoothstep(550.0, 6200.0, camDist);
-  float upperAerial = farFactor * (0.22 - snowMask * 0.10);
-  float hazeAmount = mix(upperAerial, min(sceneFog, 0.985), lowGroundWeight);
+  float groundSeamWeight = (1.0 - smoothstep(2.0, 24.0, cliffRise)) * (1.0 - smoothstep(140.0, 340.0, camDist));
+  float farFactor = smoothstep(380.0, 5600.0, camDist);
+  float valleyMist = (1.0 - smoothstep(20.0, 320.0, cliffRise)) * 0.54 * farFactor;
+  float upperAerial = farFactor * (0.20 - snowMask * 0.09);
+  float distHaze = max(valleyMist, upperAerial);
+  float hazeAmount = mix(distHaze, min(sceneFog, 0.78), groundSeamWeight);
 
-  vec3 distantHazeCol = mix(uSkyColor, uHemiSky * 0.52 + uSkyColor * 0.48, 0.32);
-  vec3 hazeColor = mix(distantHazeCol, uSkyColor, lowGroundWeight);
+  vec3 mistTint = mix(uSkyColor, uHemiSky * 0.45 + uSkyColor * 0.55, 0.36);
+  vec3 hazeColor = mix(mistTint, uSkyColor, groundSeamWeight * 0.65);
   vec3 finalColor = mix(lit, hazeColor, hazeAmount);
 
   gl_FragColor = vec4(finalColor, 1.0);
@@ -483,8 +496,8 @@ export function createDistantMountainsSystem(
   // Build radial offset rings measured from the jagged mountain boundary contour `rBound(theta)`:
   // tight spacing across the front foothill, bottom cableway trench & tunnel portal face,
   // widening smoothly across the towering alpine ridges out to the back slope.
-  const portalFloorRingIdx = 9;
-  const portalTopRingIdx = 10;
+  const portalFloorRingIdx = 11;
+  const portalTopRingIdx = 12;
   const drOffsets: number[] = [
     -20, // 0: Underground skirt tucked cleanly beneath wilderness terrain (zero seam gap)
     0, // 1: Exact jagged mountain foot contour (matches wilderness height bit-for-bit)
@@ -492,33 +505,37 @@ export function createDistantMountainsSystem(
     20, // 3
     36, // 4
     54, // 5
-    76, // 6
-    102, // 7
-    124, // 8: Approach floor ring just south of the tunnel portal (z ≈ -7123.2)
-    131.2, // 9: portalFloorRingIdx (r = 7131.2 -> z ≈ -7130.4, seated behind granite headwall face)
-    134.2, // 10: portalTopRingIdx   (r = 7134.2 -> z ≈ -7133.4, seated deep inside 5.4m granite headwall)
-    139.0, // 11: Lower brow slope rising cleanly behind the granite parapet
-    148.0, // 12: Mid cliff slope over tunnel bore entrance
-    166, // 13
-    198, // 14
-    245, // 15
-    295, // 16
-    345, // 17
-    395, // 18
-    425, // 19
-    449, // 20: Ski Chalet shelf center
-    472, // 21
-    515, // 22
-    585, // 23
-    690, // 24
-    940, // 25
-    1280, // 26
-    1680, // 27
-    2120, // 28
-    2580, // 29
-    3060, // 30
-    3550, // 31
-    MOUNTAIN_DEPTH_M, // 32: Outer backslope skirt (4000m)
+    72, // 6
+    88, // 7: Smooth canyon approach ring
+    102, // 8
+    114, // 9: Smooth canyon approach ring
+    124, // 10: Approach floor ring just south of the tunnel portal (z ≈ -7123.2)
+    131.2, // 11: portalFloorRingIdx (r = 7131.2 -> z ≈ -7130.4, seated behind granite headwall face)
+    134.2, // 12: portalTopRingIdx   (r = 7134.2 -> z ≈ -7133.4, seated deep inside 5.4m granite headwall)
+    139.0, // 13: Lower brow slope rising cleanly behind the granite parapet
+    148.0, // 14: Mid cliff slope over tunnel bore entrance
+    166, // 15
+    198, // 16
+    245, // 17
+    295, // 18
+    345, // 19
+    395, // 20
+    425, // 21
+    449, // 22: Ski Chalet shelf center
+    472, // 23
+    515, // 24
+    585, // 25
+    690, // 26
+    900, // 27
+    1180, // 28
+    1520, // 29
+    1900, // 30
+    2320, // 31
+    2760, // 32
+    3200, // 33
+    3600, // 34
+    3920, // 35: Backslope foot at y = 0 (zero sheer cliff cutoff!)
+    MOUNTAIN_DEPTH_M + 350, // 36: Outer backslope skirt
   ];
 
   // Build angular samples from just south of East shoreline (-0.032 rad) around North to just south of West shoreline (PI + 0.032 rad),
@@ -553,6 +570,7 @@ export function createDistantMountainsSystem(
   const numA = thetas.length;
   const positions = new Float32Array(numR * numA * 3);
   const normals = new Float32Array(numR * numA * 3);
+  const cliffRises = new Float32Array(numR * numA);
   const indices: number[] = [];
 
   // Precompute jagged boundary radius per angular ray so rings align seamlessly with every rocky spur & cove
@@ -565,10 +583,21 @@ export function createDistantMountainsSystem(
     );
   }
 
-  // Analytic central-difference normal directly from continuous terrain heightfield:
-  // guarantees 0° seam error between wilderness and mountain and zero skirt/diagonal shading creases!
-  const sampleAnalyticNormal = (wx: number, wz: number, dxRail: number, out: Float32Array, vIdx: number) => {
-    const eps = dxRail < 90.0 && wz < -6940.0 && wz > -7260.0 ? 2.2 : 5.5;
+  // Analytic central-difference normal scaled to local ring spacing:
+  // - Guarantees 0° seam error between wilderness and mountain at dr = 0
+  // - Avoids sub-vertex noise aliasing on coarse distant alpine rings!
+  const sampleAnalyticNormal = (
+    wx: number,
+    wz: number,
+    dxRail: number,
+    ringStepM: number,
+    out: Float32Array,
+    vIdx: number
+  ) => {
+    const eps =
+      dxRail < 90.0 && wz < -6940.0 && wz > -7260.0
+        ? 3.0
+        : THREE.MathUtils.clamp(ringStepM * 0.42, 5.5, 65.0);
     const hAt = (px: number, pz: number) =>
       Math.max(evalWildernessBaseHeightAt(seed, px, pz), getMountainHeightAt(seed, px, pz));
     const dYdX = (hAt(wx + eps, wz) - hAt(wx - eps, wz)) / (2 * eps);
@@ -583,6 +612,10 @@ export function createDistantMountainsSystem(
     const drOff = drOffsets[ri];
     const isInnerSkirt = ri === 0;
     const isOuterSkirt = ri === numR - 1;
+    const ringStepM =
+      ri > 0 && ri < numR - 1
+        ? 0.5 * (drOffsets[ri + 1] - drOffsets[ri - 1])
+        : 12.0;
     // Follow jagged contour cleanly across the front foothills (dr <= 240m), then relax smoothly
     // back to a shear-free polar grid across the towering inner peaks (240m .. 2400m).
     const relaxT = smoothstep01((drOff - 240.0) / 2160.0);
@@ -592,9 +625,11 @@ export function createDistantMountainsSystem(
       const wx = r * Math.cos(th);
       const wz = -r * Math.sin(th);
       const dxRail = Math.abs(wx - WEST_RAIL_X);
-      const vIdx = (ri * numA + ai) * 3;
+      const vSlot = ri * numA + ai;
+      const vIdx = vSlot * 3;
 
       let wy: number;
+      let cRise = 0;
       if (isInnerSkirt) {
         wy =
           wz >= SHORE_BLUFF_Z
@@ -617,6 +652,7 @@ export function createDistantMountainsSystem(
         normals[vIdx + 2] = 0;
       } else {
         wy = getMountainHeightAt(seed, wx, wz);
+        cRise = Math.max(0, getMountainCliffRiseAt(seed, wx, wz));
         // Seat the mountain slope directly inside the 12.2m..13.8m granite portal headwall & parapet
         // across |dx| <= 8.4 (zero sky gap above the portal, zero arch overhang), then blend smoothly
         // into the rising rocky canyon shoulders across |dx| = 8.4..15.0!
@@ -628,9 +664,10 @@ export function createDistantMountainsSystem(
             const seatedTarget = THREE.MathUtils.lerp(13.0, Math.max(wy, 14.2), shoulderT);
             wy = THREE.MathUtils.lerp(seatedTarget, Math.max(wy, 12.6), shoulderT);
           }
-          sampleAnalyticNormal(wx, wz - 2.2, dxRail, normals, vIdx);
+          cRise = Math.max(cRise, wy);
+          sampleAnalyticNormal(wx, wz - 2.5, dxRail, 6.0, normals, vIdx);
         } else {
-          sampleAnalyticNormal(wx, wz, dxRail, normals, vIdx);
+          sampleAnalyticNormal(wx, wz, dxRail, ringStepM, normals, vIdx);
         }
         // Tuck flat canyon floor & Sector 100 / Base Station gravel floor well below y = 0 so ballast/gravel never Z-fights
         const inCanyonFloor =
@@ -639,12 +676,14 @@ export function createDistantMountainsSystem(
             (wx >= -192.0 && wx <= -34.0 && wz > -7045.0 && wy < 0.35));
         if (inCanyonFloor) {
           wy = -1.4;
+          cRise = 0;
         }
       }
 
       positions[vIdx] = wx;
       positions[vIdx + 1] = wy;
       positions[vIdx + 2] = wz;
+      cliffRises[vSlot] = cRise;
     }
   }
 
@@ -655,6 +694,39 @@ export function createDistantMountainsSystem(
     normals[dst] = normals[src];
     normals[dst + 1] = normals[src + 1];
     normals[dst + 2] = normals[src + 2];
+  }
+
+  // Gentle 2-pass normal relaxation strictly on interior alpine rings (ri >= 3, excluding the tunnel cutout seam)
+  // eliminates grid/Mach shading stripes on coarse snowy slopes while keeping ring 1's exact 0° wilderness seam normal!
+  const smoothBuf = new Float32Array(normals.length);
+  for (let pass = 0; pass < 2; pass++) {
+    const read = pass === 0 ? normals : smoothBuf;
+    const write = pass === 0 ? smoothBuf : normals;
+    write.set(read);
+    for (let ri = 3; ri < numR - 2; ri++) {
+      for (let ai = 1; ai < numA - 1; ai++) {
+        const idx = (ri * numA + ai) * 3;
+        const wx = positions[idx];
+        // Don't smear across the tunnel portal cutout gap
+        if (
+          (ri === portalFloorRingIdx || ri === portalTopRingIdx) &&
+          Math.abs(wx - WEST_RAIL_X) <= 16.0
+        ) {
+          continue;
+        }
+        const iL = (ri * numA + (ai - 1)) * 3;
+        const iR = (ri * numA + (ai + 1)) * 3;
+        const iD = ((ri - 1) * numA + ai) * 3;
+        const iU = ((ri + 1) * numA + ai) * 3;
+        const nx = read[idx] * 0.48 + (read[iL] + read[iR] + read[iD] + read[iU]) * 0.13;
+        const ny = read[idx + 1] * 0.48 + (read[iL + 1] + read[iR + 1] + read[iD + 1] + read[iU + 1]) * 0.13;
+        const nz = read[idx + 2] * 0.48 + (read[iL + 2] + read[iR + 2] + read[iD + 2] + read[iU + 2]) * 0.13;
+        const invLen = 1 / Math.max(1e-5, Math.hypot(nx, ny, nz));
+        write[idx] = nx * invLen;
+        write[idx + 1] = ny * invLen;
+        write[idx + 2] = nz * invLen;
+      }
+    }
   }
 
   // CCW outward (upward-facing) triangle winding using shorter-3D-diagonal quad triangulation
@@ -697,6 +769,7 @@ export function createDistantMountainsSystem(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('aCliffRise', new THREE.BufferAttribute(cliffRises, 1));
   geo.setIndex(indices);
   geo.computeBoundingSphere();
 
