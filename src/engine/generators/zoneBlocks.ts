@@ -1153,54 +1153,74 @@ export function createZoneBlocksGenerator(
     rings.push(outerRing);
 
     const totalRing = outerRing.length;
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const uvs: number[] = [];
+    const ringCount = rings.length;
+    const ringVertCount = ringCount * totalRing;
+    const vertCount = ringVertCount + 4;
+    const positions = new Float32Array(vertCount * 3);
+    const normals = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
     const uvDiv = 14.0;
 
-    const pushVert = (lx: number, lz: number) => {
+    const writeVert = (idx: number, lx: number, lz: number) => {
       const wx = cx + lx;
       const wz = cz + lz;
       const y = getCountryTerrainHeightAt(seed, wx, wz);
       const [nx, ny, nz] = sampleCountryTerrainNormal(wx, wz);
-      positions.push(lx, y, lz);
-      normals.push(nx, ny, nz);
-      uvs.push(wx / uvDiv, wz / uvDiv);
+      const p3 = idx * 3;
+      positions[p3] = lx;
+      positions[p3 + 1] = y;
+      positions[p3 + 2] = lz;
+      normals[p3] = nx;
+      normals[p3 + 1] = ny;
+      normals[p3 + 2] = nz;
+      const p2 = idx * 2;
+      uvs[p2] = wx / uvDiv;
+      uvs[p2 + 1] = wz / uvDiv;
     };
 
-    const pushTri = (
-      ax: number, az: number,
-      bxp: number, bzp: number,
-      cxp: number, czp: number
-    ) => {
-      pushVert(ax, az);
-      pushVert(bxp, bzp);
-      pushVert(cxp, czp);
-    };
-
-    for (let ri = 0; ri < rings.length - 1; ri++) {
-      const innerR = rings[ri];
-      const outerR = rings[ri + 1];
+    for (let ri = 0; ri < ringCount; ri++) {
+      const ring = rings[ri];
+      const base = ri * totalRing;
       for (let i = 0; i < totalRing; i++) {
-        const j = (i + 1) % totalRing;
-        const [oax, oaz] = outerR[i];
-        const [obx, obz] = outerR[j];
-        const [iax, iaz] = innerR[i];
-        const [ibx, ibz] = innerR[j];
-        pushTri(oax, oaz, obx, obz, ibx, ibz);
-        pushTri(oax, oaz, ibx, ibz, iax, iaz);
+        const [lx, lz] = ring[i];
+        writeVert(base + i, lx, lz);
       }
     }
 
     // Center inner quad [-26.5, +26.5] at flat block elevation
     const ih = fixedRingHalves[0];
-    pushTri(-ih, -ih, -ih, ih, ih, ih);
-    pushTri(-ih, -ih, ih, ih, ih, -ih);
+    writeVert(ringVertCount, -ih, -ih);
+    writeVert(ringVertCount + 1, -ih, ih);
+    writeVert(ringVertCount + 2, ih, ih);
+    writeVert(ringVertCount + 3, ih, -ih);
+
+    const indices: number[] = [];
+    for (let ri = 0; ri < ringCount - 1; ri++) {
+      const innerBase = ri * totalRing;
+      const outerBase = (ri + 1) * totalRing;
+      for (let i = 0; i < totalRing; i++) {
+        const j = (i + 1) % totalRing;
+        const ia = innerBase + i;
+        const ib = innerBase + j;
+        const oa = outerBase + i;
+        const ob = outerBase + j;
+        indices.push(oa, ob, ib, oa, ib, ia);
+      }
+    }
+    indices.push(
+      ringVertCount,
+      ringVertCount + 1,
+      ringVertCount + 2,
+      ringVertCount,
+      ringVertCount + 2,
+      ringVertCount + 3
+    );
 
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
     return geo;
   };
 
@@ -1273,57 +1293,73 @@ export function createZoneBlocksGenerator(
     }
 
     const totalRing = outerPts.length;
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const uvs: number[] = [];
+    const ringVertCount = totalRing * 3;
+    const vertCount = ringVertCount + 4;
+    const positions = new Float32Array(vertCount * 3);
+    const normals = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
     const uvDiv = 14.0;
 
-    const pushVert = (lx: number, lz: number, yOff: number) => {
+    const writeVert = (idx: number, lx: number, lz: number, yOff: number) => {
       const wx = cx + lx;
       const wz = cz + lz;
       const y = getCountryTerrainHeightAt(seed, wx, wz) + yOff;
       const [nx, ny, nz] = sampleCountryTerrainNormal(wx, wz);
-      positions.push(lx, y, lz);
-      normals.push(nx, ny, nz);
-      uvs.push(wx / uvDiv, wz / uvDiv);
+      const p3 = idx * 3;
+      positions[p3] = lx;
+      positions[p3 + 1] = y;
+      positions[p3 + 2] = lz;
+      normals[p3] = nx;
+      normals[p3 + 1] = ny;
+      normals[p3 + 2] = nz;
+      const p2 = idx * 2;
+      uvs[p2] = wx / uvDiv;
+      uvs[p2 + 1] = wz / uvDiv;
     };
 
-    const pushTri = (
-      ax: number, az: number, ayOff: number,
-      bxp: number, bzp: number, byOff: number,
-      cxp: number, czp: number, cyOff: number
-    ) => {
-      pushVert(ax, az, ayOff);
-      pushVert(bxp, bzp, byOff);
-      pushVert(cxp, czp, cyOff);
-    };
-
+    const outerBase = totalRing;
+    const skirtBase = totalRing * 2;
     for (let i = 0; i < totalRing; i++) {
-      const j = (i + 1) % totalRing;
-      const [oax, oaz] = outerPts[i];
-      const [obx, obz] = outerPts[j];
-      const [sax, saz] = skirtPts[i];
-      const [sbx, sbz] = skirtPts[j];
-      const [iax, iaz] = innerPts[i];
-      const [ibx, ibz] = innerPts[j];
-
-      // Flat/draped meadow top ring at terrain + 0.045
-      pushTri(oax, oaz, topOff, obx, obz, topOff, ibx, ibz, topOff);
-      pushTri(oax, oaz, topOff, ibx, ibz, topOff, iax, iaz, topOff);
-
-      // Gentle sloped grass lip down to terrain + 0.002 above the dirt road
-      pushTri(sax, saz, skirtOff, sbx, sbz, skirtOff, obx, obz, topOff);
-      pushTri(sax, saz, skirtOff, obx, obz, topOff, oax, oaz, topOff);
+      writeVert(i, innerPts[i][0], innerPts[i][1], topOff);
+      writeVert(outerBase + i, outerPts[i][0], outerPts[i][1], topOff);
+      writeVert(skirtBase + i, skirtPts[i][0], skirtPts[i][1], skirtOff);
     }
 
     // Center meadow quad [-25, +25] at plateau + 0.045
-    pushTri(-innerHalf, -innerHalf, topOff, -innerHalf, innerHalf, topOff, innerHalf, innerHalf, topOff);
-    pushTri(-innerHalf, -innerHalf, topOff, innerHalf, innerHalf, topOff, innerHalf, -innerHalf, topOff);
+    writeVert(ringVertCount, -innerHalf, -innerHalf, topOff);
+    writeVert(ringVertCount + 1, -innerHalf, innerHalf, topOff);
+    writeVert(ringVertCount + 2, innerHalf, innerHalf, topOff);
+    writeVert(ringVertCount + 3, innerHalf, -innerHalf, topOff);
+
+    const indices: number[] = [];
+    for (let i = 0; i < totalRing; i++) {
+      const j = (i + 1) % totalRing;
+      const ia = i;
+      const ib = j;
+      const oa = outerBase + i;
+      const ob = outerBase + j;
+      const sa = skirtBase + i;
+      const sb = skirtBase + j;
+
+      // Flat/draped meadow top ring at terrain + 0.045
+      indices.push(oa, ob, ib, oa, ib, ia);
+      // Gentle sloped grass lip down to terrain + 0.002 above the dirt road
+      indices.push(sa, sb, ob, sa, ob, oa);
+    }
+    indices.push(
+      ringVertCount,
+      ringVertCount + 1,
+      ringVertCount + 2,
+      ringVertCount,
+      ringVertCount + 2,
+      ringVertCount + 3
+    );
 
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
     return geo;
   };
   const treeTrunkOccluder = createClosedPrismOccluderTemplate(0.28, 0.36, 1.0, 6);

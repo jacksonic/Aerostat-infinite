@@ -2033,16 +2033,31 @@ export function createDrivingTruckSystem(
     return true;
   };
 
-  const relocateDistantActor = (actor: TruckActorState, playerPos: THREE.Vector3): void => {
-    const pbx = Math.round(playerPos.x / GRID_STEP);
-    const pbz = Math.min(WATERFRONT_BZ, Math.round(playerPos.z / GRID_STEP));
-    const bays = getYardBaysInRange(
+  let relocCacheBx = Number.NaN;
+  let relocCacheBz = Number.NaN;
+  let relocCachedBays: TruckYardBay[] = [];
+
+  const getRelocationBaysAround = (pbx: number, pbz: number): TruckYardBay[] => {
+    if (Math.abs(pbx - relocCacheBx) <= 2 && Math.abs(pbz - relocCacheBz) <= 2) {
+      return relocCachedBays;
+    }
+    relocCacheBx = pbx;
+    relocCacheBz = pbz;
+    relocCachedBays = getYardBaysInRange(
       seed,
       pbx - 7,
       pbx + 7,
       pbz - 7,
       Math.min(WATERFRONT_BZ, pbz + 7)
     );
+    return relocCachedBays;
+  };
+
+  const relocateDistantActor = (actor: TruckActorState, playerPos: THREE.Vector3): void => {
+    const pbx = Math.round(playerPos.x / GRID_STEP);
+    const pbz = Math.min(WATERFRONT_BZ, Math.round(playerPos.z / GRID_STEP));
+    const bays = getRelocationBaysAround(pbx, pbz);
+    if (bays.length === 0) return;
     let bestBay: TruckYardBay | null = null;
     for (let i = 0; i < bays.length; i++) {
       const cand = bays[i];

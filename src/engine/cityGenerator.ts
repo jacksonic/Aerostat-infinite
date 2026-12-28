@@ -212,7 +212,7 @@ export interface CityGenerator {
   rootGroup: THREE.Group;
   shadowVolumeRoot: THREE.Group;
   activeBlocks: Map<string, CityBlockRecord>;
-  updateAroundPlayer: (playerX: number, playerZ: number) => void;
+  updateAroundPlayer: (playerX: number, playerZ: number, budgetMs?: number) => void;
   cullBlocks: (
     frustum: THREE.Frustum,
     playerPos: THREE.Vector3,
@@ -414,8 +414,15 @@ export function createCityGenerator(
   const blockLod = createBlockLodGenerator(seed, mats);
   const lodRootGroup = new THREE.Group();
   rootGroup.add(lodRootGroup);
-  const lodBlocks = new Map<string, BlockLodRecord>();
+  const lodBlocks = new Map<string, BlockLodRecord | null>();
   const cachedLodBlocks: BlockLodRecord[] = [];
+  let lastGroundStreamBx = Number.NaN;
+  let lastGroundStreamBz = Number.NaN;
+  let groundStreamComplete = false;
+  const groundPendingFullScratch: Array<{ bx: number; bz: number; key: string; distSq: number }> = [];
+  const groundPendingLodScratch: Array<{ bx: number; bz: number; key: string; distSq: number }> = [];
+  const groundNeededFullScratch = new Set<string>();
+  const groundNeededLodScratch = new Set<string>();
 
   // Dedicated 5x5 super-chunk low-LOD layer covering a 30-block radius when flying
   const flightLodRootGroup = new THREE.Group();
@@ -1119,6 +1126,9 @@ export function createCityGenerator(
     flightLodMode = active;
     if (!active) {
       disposeFlightLodChunks();
+      lastGroundStreamBx = Number.NaN;
+      lastGroundStreamBz = Number.NaN;
+      groundStreamComplete = false;
     } else {
       lastFlightStreamBx = Number.NaN;
       lastFlightStreamBz = Number.NaN;
@@ -1239,14 +1249,31 @@ export function createCityGenerator(
     }
   };
 
-  const updateAroundPlayer = (playerX: number, playerZ: number) => {
+  const updateAroundPlayer = (playerX: number, playerZ: number, budgetMs?: number) => {
     if (flightLodMode) {
       return;
     }
     const centerBx = Math.round(playerX / GRID_STEP);
     const centerBz = Math.round(playerZ / GRID_STEP);
-    const needed = new Set<string>();
-    const neededLod = new Set<string>();
+    if (
+      groundStreamComplete &&
+      centerBx === lastGroundStreamBx &&
+      centerBz === lastGroundStreamBz
+    ) {
+      return;
+    }
+    lastGroundStreamBx = centerBx;
+    lastGroundStreamBz = centerBz;
+
+    const isBudgeted = budgetMs !== undefined && budgetMs > 0;
+    const startMs = isBudgeted ? performance.now() : 0;
+    const wireOn = mats.isWireframeEnabled();
+
+    groundNeededFullScratch.clear();
+    groundNeededLodScratch.clear();
+    groundPendingFullScratch.length = 0;
+    groundPendingLodScratch.length = 0;
+
     let changed = false;
     let lodChanged = false;
 
@@ -1255,16 +1282,29 @@ export function createCityGenerator(
         const bx = centerBx + dx;
         const bz = centerBz + dz;
         const key = `${bx},${bz}`;
-        needed.add(key);
+        groundNeededFullScratch.add(key);
         if (!activeBlocks.has(key)) {
-          const rec = createBlock(bx, bz);
-          if (mats.isWireframeEnabled()) {
-            mats.applyWireframeToObject(rec.group, true);
-          }
-          expandBlockBoundsToContents(rec);
-          activeBlocks.set(key, rec);
-          rootGroup.add(rec.group);
-          changed = true;
+          groundPendingFullScratch.push({ bx, bz, key, distSq: dx * dx + dz * dz });
+        }
+      }
+    }
+
+    // Keep the full 80-story Empire State Building loaded for 20 blocks (+1 margin for smooth fade-out)
+    if (
+      Math.hypot(centerBx - EMPIRE_BX, centerBz - EMPIRE_BZ) <=
+      EMPIRE_FULL_VISIBLE_BLOCKS + 1
+    ) {
+      if (!groundNeededFullScratch.has(EMPIRE_BLOCK_KEY)) {
+        groundNeededFullScratch.add(EMPIRE_BLOCK_KEY);
+        if (!activeBlocks.has(EMPIRE_BLOCK_KEY)) {
+          const edx = EMPIRE_BX - centerBx;
+          const edz = EMPIRE_BZ - centerBz;
+          groundPendingFullScratch.push({
+            bx: EMPIRE_BX,
+            bz: EMPIRE_BZ,
+            key: EMPIRE_BLOCK_KEY,
+            distSq: edx * edx + edz * edz,
+          });
         }
       }
     }
@@ -1281,41 +1321,71 @@ export function createCityGenerator(
         const bx = centerBx + dx;
         const bz = centerBz + dz;
         const key = `${bx},${bz}`;
-        neededLod.add(key);
+        groundNeededLodScratch.add(key);
         if (!lodBlocks.has(key)) {
-          const lodRec = blockLod.buildLodBlock(bx, bz);
-          if (lodRec) {
-            if (mats.isWireframeEnabled()) {
-              mats.applyWireframeToObject(lodRec.mesh, true);
-            }
-            lodBlocks.set(key, lodRec);
-            lodRootGroup.add(lodRec.mesh);
-            lodChanged = true;
-          }
+          groundPendingLodScratch.push({ bx, bz, key, distSq: dx * dx + dz * dz });
         }
       }
     }
 
-    // Keep the full 80-story Empire State Building loaded for 20 blocks (+1 margin for smooth fade-out)
-    if (
-      Math.hypot(centerBx - EMPIRE_BX, centerBz - EMPIRE_BZ) <=
-      EMPIRE_FULL_VISIBLE_BLOCKS + 1
-    ) {
-      needed.add(EMPIRE_BLOCK_KEY);
-      if (!activeBlocks.has(EMPIRE_BLOCK_KEY)) {
-        const rec = createBlock(EMPIRE_BX, EMPIRE_BZ);
-        if (mats.isWireframeEnabled()) {
+    let builtFullCount = 0;
+    if (groundPendingFullScratch.length > 0) {
+      if (isBudgeted && groundPendingFullScratch.length > 1) {
+        groundPendingFullScratch.sort((a, b) => a.distSq - b.distSq);
+      }
+      for (let i = 0; i < groundPendingFullScratch.length; i++) {
+        const item = groundPendingFullScratch[i];
+        // Always ensure the player's immediate 3x3 neighborhood (distSq <= 2) is loaded;
+        // throttle outer ring blocks to stay within the per-frame budget.
+        if (
+          isBudgeted &&
+          item.distSq > 2 &&
+          builtFullCount > 0 &&
+          performance.now() - startMs >= budgetMs!
+        ) {
+          break;
+        }
+        const rec = createBlock(item.bx, item.bz);
+        if (wireOn) {
           mats.applyWireframeToObject(rec.group, true);
         }
         expandBlockBoundsToContents(rec);
-        activeBlocks.set(EMPIRE_BLOCK_KEY, rec);
+        activeBlocks.set(item.key, rec);
         rootGroup.add(rec.group);
         changed = true;
+        builtFullCount++;
+      }
+    }
+
+    let builtLodCount = 0;
+    if (groundPendingLodScratch.length > 0) {
+      if (isBudgeted && groundPendingLodScratch.length > 1) {
+        groundPendingLodScratch.sort((a, b) => a.distSq - b.distSq);
+      }
+      for (let i = 0; i < groundPendingLodScratch.length; i++) {
+        if (
+          isBudgeted &&
+          (builtFullCount > 0 || builtLodCount > 0) &&
+          performance.now() - startMs >= budgetMs!
+        ) {
+          break;
+        }
+        const item = groundPendingLodScratch[i];
+        const lodRec = blockLod.buildLodBlock(item.bx, item.bz);
+        lodBlocks.set(item.key, lodRec);
+        if (lodRec) {
+          if (wireOn) {
+            mats.applyWireframeToObject(lodRec.mesh, true);
+          }
+          lodRootGroup.add(lodRec.mesh);
+          lodChanged = true;
+        }
+        builtLodCount++;
       }
     }
 
     for (const [key, rec] of activeBlocks.entries()) {
-      if (!needed.has(key)) {
+      if (!groundNeededFullScratch.has(key)) {
         disposeBlockRecord(rec);
         activeBlocks.delete(key);
         changed = true;
@@ -1323,18 +1393,26 @@ export function createCityGenerator(
     }
 
     for (const [key, lodRec] of lodBlocks.entries()) {
-      if (!neededLod.has(key)) {
-        lodRootGroup.remove(lodRec.mesh);
-        lodRec.mesh.geometry.dispose();
+      if (!groundNeededLodScratch.has(key)) {
+        if (lodRec) {
+          lodRootGroup.remove(lodRec.mesh);
+          lodRec.mesh.geometry.dispose();
+          lodChanged = true;
+        }
         lodBlocks.delete(key);
-        lodChanged = true;
       }
     }
+
+    groundStreamComplete =
+      builtFullCount >= groundPendingFullScratch.length &&
+      builtLodCount >= groundPendingLodScratch.length;
 
     if (lodChanged) {
       cachedLodBlocks.length = 0;
       for (const lodRec of lodBlocks.values()) {
-        cachedLodBlocks.push(lodRec);
+        if (lodRec) {
+          cachedLodBlocks.push(lodRec);
+        }
       }
     }
 
@@ -3858,11 +3936,16 @@ export function createCityGenerator(
       }
       activeBlocks.clear();
       for (const lodRec of lodBlocks.values()) {
-        lodRootGroup.remove(lodRec.mesh);
-        lodRec.mesh.geometry.dispose();
+        if (lodRec) {
+          lodRootGroup.remove(lodRec.mesh);
+          lodRec.mesh.geometry.dispose();
+        }
       }
       lodBlocks.clear();
       cachedLodBlocks.length = 0;
+      lastGroundStreamBx = Number.NaN;
+      lastGroundStreamBz = Number.NaN;
+      groundStreamComplete = false;
       disposeFlightLodChunks();
       blockLod.dispose();
       rebuildCaches();

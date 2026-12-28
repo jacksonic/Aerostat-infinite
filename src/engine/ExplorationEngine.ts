@@ -5893,14 +5893,13 @@ export class ExplorationEngine {
         this.playerPos.z
       );
 
-      // Stream city blocks around player when crossing block boundaries
+      // Stream city blocks incrementally around player within a per-frame CPU budget
+      // (returns immediately in O(1) once all blocks and LODs for the current cell are ready)
       const curBx = Math.round(this.playerPos.x / GRID_STEP);
       const curBz = Math.round(this.playerPos.z / GRID_STEP);
-      if (curBx !== this.lastStreamBx || curBz !== this.lastStreamBz) {
-        this.lastStreamBx = curBx;
-        this.lastStreamBz = curBz;
-        this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
-      }
+      this.lastStreamBx = curBx;
+      this.lastStreamBz = curBz;
+      this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z, 5.5);
     } else {
       this.city.updateHotelDoors(this.playerPos, delta, elapsed);
       const pausedHotelInfo = this.city.getHotelLocationInfo(
@@ -6274,13 +6273,9 @@ export class ExplorationEngine {
       if (this.flightLodActive) {
         this.city.updateFlightLod(this.playerPos.x, this.playerPos.z);
       } else {
-        const currBx = Math.round(this.playerPos.x / GRID_STEP);
-        const currBz = Math.round(this.playerPos.z / GRID_STEP);
-        if (currBx !== this.lastStreamBx || currBz !== this.lastStreamBz) {
-          this.lastStreamBx = currBx;
-          this.lastStreamBz = currBz;
-          this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
-        }
+        this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+        this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+        this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z, 5.5);
       }
       this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
       this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
@@ -6327,6 +6322,9 @@ export class ExplorationEngine {
       if (this.flightLodActive) {
         this.setFlightLodActive(false);
       }
+      this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+      this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+      this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z, 5.5);
       this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
       this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
     } else if (!this.ridingSpruceGoose && this.flightLodActive) {
@@ -6676,13 +6674,9 @@ export class ExplorationEngine {
           this.playerFlashlightData.direction.copy(_handDir);
         }
 
-        const curBx = Math.round(this.playerPos.x / GRID_STEP);
-        const curBz = Math.round(this.playerPos.z / GRID_STEP);
-        if (curBx !== this.lastStreamBx || curBz !== this.lastStreamBz) {
-          this.lastStreamBx = curBx;
-          this.lastStreamBz = curBz;
-          this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
-        }
+        this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+        this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+        this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z, 5.5);
         this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
         this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
       }

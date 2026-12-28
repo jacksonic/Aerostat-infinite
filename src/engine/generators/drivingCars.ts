@@ -1379,8 +1379,7 @@ export function createDrivingCarSystem(
   const refreshNearbyBays = (centerBx: number, centerBz: number) => {
     if (
       Math.abs(centerBx - initializedCenterBx) <= 2 &&
-      Math.abs(centerBz - initializedCenterBz) <= 2 &&
-      cachedNearbyBays.length > 0
+      Math.abs(centerBz - initializedCenterBz) <= 2
     ) {
       return;
     }

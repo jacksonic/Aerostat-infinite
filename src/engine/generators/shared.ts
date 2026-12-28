@@ -1049,29 +1049,71 @@ export function evalWildernessBaseHeightAt(seed: number, wx: number, wz: number)
   return baseH + footH;
 }
 
+const COUNTRY_ELEV_CACHE_BIAS = 32768;
+const COUNTRY_ELEV_CACHE_STRIDE = 65536;
+const COUNTRY_ELEV_CACHE_MAX = 16384;
+let _countryElevCacheSeed = Number.NaN;
+const _countryElevCache = new Map<number, number>();
+
+/**
+ * Returns the deterministic block elevation (>= 0) for elevated country/wilderness blocks,
+ * or -1 if `(bx, bz)` is not an elevated country block. Cached by packed `(bx, bz)` integer
+ * key to avoid redundant trig/PRNG evaluations during country terrain mesh generation.
+ */
+function getCountryBlockElevOrNeg1(seed: number, bx: number, bz: number): number {
+  if (seed !== _countryElevCacheSeed) {
+    _countryElevCacheSeed = seed;
+    _countryElevCache.clear();
+  }
+  const canCache =
+    bx >= -COUNTRY_ELEV_CACHE_BIAS &&
+    bx < COUNTRY_ELEV_CACHE_BIAS &&
+    bz >= -COUNTRY_ELEV_CACHE_BIAS &&
+    bz < COUNTRY_ELEV_CACHE_BIAS;
+  let cacheKey = 0;
+  if (canCache) {
+    cacheKey = (bx + COUNTRY_ELEV_CACHE_BIAS) * COUNTRY_ELEV_CACHE_STRIDE + (bz + COUNTRY_ELEV_CACHE_BIAS);
+    const cached = _countryElevCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+  }
+
+  let val = -1;
+  if (isCountryElevatedBlock(seed, bx, bz)) {
+    const r = Math.hypot(bx, bz);
+    const h = evalWildernessBaseHeightAt(seed, bx * GRID_STEP, bz * GRID_STEP);
+    // Preserve strict 0.19m/block boundary cap across inner farm/village blocks (r < 60)
+    if (r < COUNTRY_SCRUB_MIX_BLOCKS) {
+      const railDist = bx < -2 ? -2 - bx : bx > -1 ? bx + 1 : 0;
+      const beachDist = Math.max(0, WATERFRONT_BZ - 1 - bz);
+      const capped = Math.min(
+        h,
+        Math.max(0, r - MIDTOWN_RADIUS_BLOCKS) * 0.19,
+        railDist * 0.19,
+        beachDist * 0.19
+      );
+      val = Math.max(0, Math.round(capped * 1000) / 1000);
+    } else {
+      val = Math.max(0, Math.round(h * 1000) / 1000);
+    }
+  }
+
+  if (canCache) {
+    if (_countryElevCache.size >= COUNTRY_ELEV_CACHE_MAX) {
+      _countryElevCache.clear();
+    }
+    _countryElevCache.set(cacheKey, val);
+  }
+  return val;
+}
+
 /**
  * Deterministic elevation offset for country blocks (0..4m in inner country <= 0.2m/block step,
  * smoothly varying up to 10m across scrub/rocky-dirt/rock-formation wilderness and rising into
  * the mountain foothills at r = 100 blocks).
  */
 export function getCountryBlockElevation(seed: number, bx: number, bz: number): number {
-  if (!isCountryElevatedBlock(seed, bx, bz)) return 0;
-
-  const r = Math.hypot(bx, bz);
-  const h = evalWildernessBaseHeightAt(seed, bx * GRID_STEP, bz * GRID_STEP);
-  // Preserve strict 0.19m/block boundary cap across inner farm/village blocks (r < 60)
-  if (r < COUNTRY_SCRUB_MIX_BLOCKS) {
-    const railDist = bx < -2 ? -2 - bx : bx > -1 ? bx + 1 : 0;
-    const beachDist = Math.max(0, WATERFRONT_BZ - 1 - bz);
-    const capped = Math.min(
-      h,
-      Math.max(0, r - MIDTOWN_RADIUS_BLOCKS) * 0.19,
-      railDist * 0.19,
-      beachDist * 0.19
-    );
-    return Math.round(capped * 1000) / 1000;
-  }
-  return Math.round(h * 1000) / 1000;
+  const v = getCountryBlockElevOrNeg1(seed, bx, bz);
+  return v >= 0 ? v : 0;
 }
 
 /**
@@ -1086,21 +1128,17 @@ export function getCountryEdgeRoadHeight(
   blockIdx: number
 ): number {
   if (axis === 'NS') {
-    const aCountry = isCountryElevatedBlock(seed, edgeIdx - 1, blockIdx);
-    const bCountry = isCountryElevatedBlock(seed, edgeIdx, blockIdx);
-    if (!aCountry || !bCountry) return 0;
-    return 0.5 * (
-      getCountryBlockElevation(seed, edgeIdx - 1, blockIdx) +
-      getCountryBlockElevation(seed, edgeIdx, blockIdx)
-    );
+    const ea = getCountryBlockElevOrNeg1(seed, edgeIdx - 1, blockIdx);
+    if (ea < 0) return 0;
+    const eb = getCountryBlockElevOrNeg1(seed, edgeIdx, blockIdx);
+    if (eb < 0) return 0;
+    return 0.5 * (ea + eb);
   }
-  const aCountry = isCountryElevatedBlock(seed, blockIdx, edgeIdx - 1);
-  const bCountry = isCountryElevatedBlock(seed, blockIdx, edgeIdx);
-  if (!aCountry || !bCountry) return 0;
-  return 0.5 * (
-    getCountryBlockElevation(seed, blockIdx, edgeIdx - 1) +
-    getCountryBlockElevation(seed, blockIdx, edgeIdx)
-  );
+  const ea = getCountryBlockElevOrNeg1(seed, blockIdx, edgeIdx - 1);
+  if (ea < 0) return 0;
+  const eb = getCountryBlockElevOrNeg1(seed, blockIdx, edgeIdx);
+  if (eb < 0) return 0;
+  return 0.5 * (ea + eb);
 }
 
 /**
@@ -1108,20 +1146,15 @@ export function getCountryEdgeRoadHeight(
  * equals the average of all 4 blocks when all 4 are country blocks, or 0 if any is non-country.
  */
 export function getCountryCornerHeight(seed: number, ix: number, iz: number): number {
-  if (
-    !isCountryElevatedBlock(seed, ix - 1, iz - 1) ||
-    !isCountryElevatedBlock(seed, ix, iz - 1) ||
-    !isCountryElevatedBlock(seed, ix - 1, iz) ||
-    !isCountryElevatedBlock(seed, ix, iz)
-  ) {
-    return 0;
-  }
-  return 0.25 * (
-    getCountryBlockElevation(seed, ix - 1, iz - 1) +
-    getCountryBlockElevation(seed, ix, iz - 1) +
-    getCountryBlockElevation(seed, ix - 1, iz) +
-    getCountryBlockElevation(seed, ix, iz)
-  );
+  const e00 = getCountryBlockElevOrNeg1(seed, ix - 1, iz - 1);
+  if (e00 < 0) return 0;
+  const e10 = getCountryBlockElevOrNeg1(seed, ix, iz - 1);
+  if (e10 < 0) return 0;
+  const e01 = getCountryBlockElevOrNeg1(seed, ix - 1, iz);
+  if (e01 < 0) return 0;
+  const e11 = getCountryBlockElevOrNeg1(seed, ix, iz);
+  if (e11 < 0) return 0;
+  return 0.25 * (e00 + e10 + e01 + e11);
 }
 
 // Secret Science Installation ("Metropolis Proving Ground · Sector IX") deep in the NE scrubland:
@@ -1208,42 +1241,32 @@ export function getUncarvedCountryTerrainHeightAt(seed: number, wx: number, wz: 
 
   const bx = Math.round(wx / GRID_STEP);
   const bz = Math.round(wz / GRID_STEP);
-  const hBlock = getCountryBlockElevation(seed, bx, bz);
-  const hW = getCountryEdgeRoadHeight(seed, 'NS', bx, bz);
-  const hE = getCountryEdgeRoadHeight(seed, 'NS', bx + 1, bz);
-  const hN = getCountryEdgeRoadHeight(seed, 'EW', bz, bx);
-  const hS = getCountryEdgeRoadHeight(seed, 'EW', bz + 1, bx);
-  const hNW = getCountryCornerHeight(seed, bx, bz);
-  const hNE = getCountryCornerHeight(seed, bx + 1, bz);
-  const hSW = getCountryCornerHeight(seed, bx, bz + 1);
-  const hSE = getCountryCornerHeight(seed, bx + 1, bz + 1);
+  const lx = wx - bx * GRID_STEP;
+  const lz = wz - bz * GRID_STEP;
+  const ax = Math.abs(lx);
+  const az = Math.abs(lz);
 
+  const eC = getCountryBlockElevOrNeg1(seed, bx, bz);
   let hBlocky: number;
-  if (
-    hBlock === 0 &&
-    hW === 0 &&
-    hE === 0 &&
-    hN === 0 &&
-    hS === 0 &&
-    hNW === 0 &&
-    hNE === 0 &&
-    hSW === 0 &&
-    hSE === 0
-  ) {
+  if (eC < 0) {
+    // Non-country block: center plateau, all 4 shared edges, and all 4 corners are identically 0.
     hBlocky = 0;
+  } else if (ax <= 29.0 && az <= 29.0) {
+    hBlocky = eC;
   } else {
-    const lx = wx - bx * GRID_STEP;
-    const lz = wz - bz * GRID_STEP;
-    const ax = Math.abs(lx);
-    const az = Math.abs(lz);
+    const nxOff = lx < 0 ? -1 : 1;
+    const nzOff = lz < 0 ? -1 : 1;
+    const eX = getCountryBlockElevOrNeg1(seed, bx + nxOff, bz);
+    const eZ = getCountryBlockElevOrNeg1(seed, bx, bz + nzOff);
+    const eXZ = getCountryBlockElevOrNeg1(seed, bx + nxOff, bz + nzOff);
 
-    if (ax <= 29.0 && az <= 29.0) {
-      hBlocky = hBlock;
+    const hRoadX = eX >= 0 ? 0.5 * (eC + eX) : 0;
+    const hRoadZ = eZ >= 0 ? 0.5 * (eC + eZ) : 0;
+    const hCorner = eX >= 0 && eZ >= 0 && eXZ >= 0 ? 0.25 * (eC + eX + eZ + eXZ) : 0;
+
+    if (eC === 0 && hRoadX === 0 && hRoadZ === 0 && hCorner === 0) {
+      hBlocky = 0;
     } else {
-      const hRoadX = lx < 0 ? hW : hE;
-      const hRoadZ = lz < 0 ? hN : hS;
-      const hCorner = lx < 0 ? (lz < 0 ? hNW : hSW) : (lz < 0 ? hNE : hSE);
-
       const tx = smoothstep01((ax - 29.0) / 3.2);
       const tz = smoothstep01((az - 29.0) / 3.2);
       const ixT = smoothstep01((ax - 26.0) / 9.0);
@@ -1253,7 +1276,7 @@ export function getUncarvedCountryTerrainHeightAt(seed: number, wx: number, wz: 
       const hEdgeZ = hRoadZ + (hCorner - hRoadZ) * ixT;
 
       hBlocky =
-        (1 - tx) * (1 - tz) * hBlock +
+        (1 - tx) * (1 - tz) * eC +
         tx * (1 - tz) * hEdgeX +
         (1 - tx) * tz * hEdgeZ +
         tx * tz * hCorner;
