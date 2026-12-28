@@ -846,17 +846,58 @@ function buildRadarDishOccluderTemplate(): OccluderTemplate {
   const pos: number[] = [];
   const idx: number[] = [];
 
-  // Turntable ring hub + trunnion yoke + counterweight box (in turntable local space, y = 0 at deck)
-  appendBoxToRaw(pos, idx, 4.4, 1.0, 4.4, 0, 0.5, 0);
-  appendBoxToRaw(pos, idx, 1.1, 7.6, 2.2, -3.2, 4.4, 0);
-  appendBoxToRaw(pos, idx, 1.1, 7.6, 2.2, 3.2, 4.4, 0);
-  appendBoxToRaw(pos, idx, 7.4, 1.4, 1.8, 0, 7.8, 0);
+  // Closed tapered prism along +Y (strictly CCW outward) in turntable local space
+  const appendPrismY = (
+    rBot: number,
+    rTop: number,
+    yBot: number,
+    yTop: number,
+    segs: number
+  ) => {
+    const base = pos.length / 3;
+    pos.push(0, yBot, 0); // base + 0: bottom center
+    pos.push(0, yTop, 0); // base + 1: top center
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      pos.push(rBot * ca, yBot, -rBot * sa);
+    }
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      pos.push(rTop * ca, yTop, -rTop * sa);
+    }
+    const botStart = base + 2;
+    const topStart = base + 2 + segs;
+    for (let i = 0; i < segs; i++) {
+      const next = (i + 1) % segs;
+      // Top cap (+Y) & bottom cap (-Y)
+      idx.push(base + 1, topStart + i, topStart + next);
+      idx.push(base + 0, botStart + next, botStart + i);
+      // Outward side quad
+      idx.push(botStart + i, botStart + next, topStart + next);
+      idx.push(botStart + i, topStart + next, topStart + i);
+    }
+  };
 
-  // Tilted parabolic dish shell approximated by thick faceted watertight slabs (tilted 22° upward around X)
-  // Dish center at (0, 8.4, 0), tilted so +Z face points skyward by 22°
+  // Turntable circular ring gear & angled steel A-frame trunnion yoke (y = 0 at RADAR_DECK_Y)
+  appendPrismY(4.5, 4.3, 0.0, 0.92, 12);
+  appendBoxToRaw(pos, idx, 1.05, 7.6, 2.2, -3.1, 4.3, 0, 0, -0.08);
+  appendBoxToRaw(pos, idx, 1.05, 7.6, 2.2, 3.1, 4.3, 0, 0, 0.08);
+  appendBoxToRaw(pos, idx, 1.2, 1.35, 1.45, -3.55, 8.15, 0);
+  appendBoxToRaw(pos, idx, 1.2, 1.35, 1.45, 3.55, 8.15, 0);
+  appendBoxToRaw(pos, idx, 6.8, 1.1, 1.5, 0, 7.85, 0);
+
+  // Parabolic dish sub-group tilted 22° upward around X (dish center at (0, 8.4, 0))
   const tilt = -0.38; // rotateX(-0.38): +Z tilts UP (+Y)
   const ct = Math.cos(tilt);
   const st = Math.sin(tilt);
+  const pushDishVertex = (x: number, y: number, z: number) => {
+    pos.push(x, y * ct - z * st + 8.4, y * st + z * ct);
+  };
+
   const appendTiltedBox = (
     w: number,
     h: number,
@@ -868,26 +909,216 @@ function buildRadarDishOccluderTemplate(): OccluderTemplate {
     const baseVert = pos.length / 3;
     appendBoxToRaw(pos, idx, w, h, d, lx, ly, lz);
     for (let v = baseVert; v < pos.length / 3; v++) {
-      const x = pos[v * 3];
       const y = pos[v * 3 + 1];
       const z = pos[v * 3 + 2];
-      const ry = y * ct - z * st + 8.4;
-      const rz = y * st + z * ct;
-      pos[v * 3] = x;
-      pos[v * 3 + 1] = ry;
-      pos[v * 3 + 2] = rz;
+      pos[v * 3 + 1] = y * ct - z * st + 8.4;
+      pos[v * 3 + 2] = y * st + z * ct;
     }
   };
 
-  // Rear steel counterweight block behind dish
-  appendTiltedBox(4.8, 2.8, 2.6, 0, 0, -3.4);
-  // Central parabolic dish core + 4 angled quadrant wing slabs forming a crisp concave bowl silhouette
-  appendTiltedBox(9.2, 9.2, 0.9, 0, 0, -0.4);
-  appendTiltedBox(16.8, 7.4, 0.75, 0, 0, 0.35);
-  appendTiltedBox(7.4, 16.8, 0.75, 0, 0, 0.35);
-  // Forward feed-horn boom + emitter head
-  appendTiltedBox(0.95, 0.95, 7.2, 0, 0, 4.0);
-  appendTiltedBox(1.8, 1.8, 1.4, 0, 0, 7.6);
+  // Closed tapered prism along dishLocal +Z (strictly CCW outward)
+  const appendTiltedPrismZ = (
+    r0: number,
+    r1: number,
+    z0: number,
+    z1: number,
+    segs: number
+  ) => {
+    const base = pos.length / 3;
+    pushDishVertex(0, 0, z0); // base + 0: back center (-Z)
+    pushDishVertex(0, 0, z1); // base + 1: front center (+Z)
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pushDishVertex(r0 * Math.cos(a), r0 * Math.sin(a), z0);
+    }
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pushDishVertex(r1 * Math.cos(a), r1 * Math.sin(a), z1);
+    }
+    const bStart = base + 2;
+    const fStart = base + 2 + segs;
+    for (let i = 0; i < segs; i++) {
+      const next = (i + 1) % segs;
+      idx.push(base + 1, fStart + i, fStart + next);
+      idx.push(base + 0, bStart + next, bStart + i);
+      idx.push(bStart + i, bStart + next, fStart + next);
+      idx.push(bStart + i, fStart + next, fStart + i);
+    }
+  };
+
+  // Watertight oriented beam between two dishLocal endpoints (right-handed basis => strictly CCW outward)
+  const boxTris = [
+    4, 5, 6, 4, 6, 7, // +F
+    1, 0, 3, 1, 3, 2, // -F
+    5, 1, 2, 5, 2, 6, // +U
+    0, 4, 7, 0, 7, 3, // -U
+    7, 6, 2, 7, 2, 3, // +V
+    0, 1, 5, 0, 5, 4, // -V
+  ];
+  const cornerSigns: [number, number, number][] = [
+    [-1, -1, -1],
+    [1, -1, -1],
+    [1, 1, -1],
+    [-1, 1, -1],
+    [-1, -1, 1],
+    [1, -1, 1],
+    [1, 1, 1],
+    [-1, 1, 1],
+  ];
+  const appendTiltedBeam = (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    halfW: number,
+    halfH: number,
+    extend = 0
+  ) => {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-4) return;
+    const fx = dx / len;
+    const fy = dy / len;
+    const fz = dz / len;
+    // Reference vector not collinear with F
+    let rx = 0;
+    let ry = 0;
+    let rz = 1;
+    if (Math.abs(fz) > 0.9) {
+      rx = 1;
+      ry = 0;
+      rz = 0;
+    }
+    // U = normalize(R x F)
+    let ux = ry * fz - rz * fy;
+    let uy = rz * fx - rx * fz;
+    let uz = rx * fy - ry * fx;
+    const uLen = Math.hypot(ux, uy, uz);
+    ux /= uLen;
+    uy /= uLen;
+    uz /= uLen;
+    // V = F x U => det([U, V, F]) = +1
+    const vx = fy * uz - fz * uy;
+    const vy = fz * ux - fx * uz;
+    const vz = fx * uy - fy * ux;
+
+    const mx = (ax + bx) * 0.5;
+    const my = (ay + by) * 0.5;
+    const mz = (az + bz) * 0.5;
+    const hl = len * 0.5 + extend;
+
+    const base = pos.length / 3;
+    for (let c = 0; c < 8; c++) {
+      const [sx, sy, sz] = cornerSigns[c];
+      const ox = sx * halfW;
+      const oy = sy * halfH;
+      const oz = sz * hl;
+      pushDishVertex(
+        mx + ox * ux + oy * vx + oz * fx,
+        my + ox * uy + oy * vy + oz * fy,
+        mz + ox * uz + oy * vz + oz * fz
+      );
+    }
+    for (let t = 0; t < boxTris.length; t++) {
+      idx.push(base + boxTris[t]);
+    }
+  };
+
+  const dishRadius = 9.5;
+  const dishDepth = 2.65;
+  const focalZ = 7.45;
+
+  // Rear counterweight housing & central cylindrical spider hub
+  appendTiltedBox(4.6, 2.6, 2.4, 0, 0, -3.2);
+  appendTiltedPrismZ(2.35, 2.1, -1.3, -0.1, 10);
+
+  // 16 curved radial parabolic truss ribs (3 parabolic segments each) + 8 rear diagonal backing struts
+  const numRibs = 16;
+  const ribFracs = [0.2, 0.48, 0.75, 1.0];
+  for (let i = 0; i < numRibs; i++) {
+    const ang = (i / numRibs) * Math.PI * 2;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    for (let s = 0; s < ribFracs.length - 1; s++) {
+      const f0 = ribFracs[s];
+      const f1 = ribFracs[s + 1];
+      appendTiltedBeam(
+        ca * f0 * dishRadius,
+        sa * f0 * dishRadius,
+        f0 * f0 * dishDepth,
+        ca * f1 * dishRadius,
+        sa * f1 * dishRadius,
+        f1 * f1 * dishDepth,
+        0.13,
+        0.13,
+        0.05
+      );
+    }
+    if (i % 2 === 0) {
+      appendTiltedBeam(
+        ca * 1.9,
+        sa * 1.9,
+        -2.2,
+        ca * (dishRadius * 0.78),
+        sa * (dishRadius * 0.78),
+        0.78 * 0.78 * dishDepth,
+        0.11,
+        0.11,
+        0.04
+      );
+    }
+  }
+
+  // 5 concentric circular steel reflector rings (aligned with the 16 radial ribs)
+  const ringSpecs: [number, number][] = [
+    [0.24, 0.11],
+    [0.44, 0.11],
+    [0.64, 0.11],
+    [0.84, 0.12],
+    [1.0, 0.18],
+  ];
+  for (let rIdx = 0; rIdx < ringSpecs.length; rIdx++) {
+    const [frac, halfR] = ringSpecs[rIdx];
+    const rr = frac * dishRadius;
+    const rz = frac * frac * dishDepth;
+    for (let i = 0; i < numRibs; i++) {
+      const a0 = (i / numRibs) * Math.PI * 2;
+      const a1 = ((i + 1) / numRibs) * Math.PI * 2;
+      appendTiltedBeam(
+        Math.cos(a0) * rr,
+        Math.sin(a0) * rr,
+        rz,
+        Math.cos(a1) * rr,
+        Math.sin(a1) * rr,
+        rz,
+        halfR,
+        halfR,
+        0.06
+      );
+    }
+  }
+
+  // 4 converging quadrupod feed-horn struts + flared brass feed horn & copper emitter assembly
+  for (let q = 0; q < 4; q++) {
+    const qa = (q / 4) * Math.PI * 2 + Math.PI * 0.25;
+    appendTiltedBeam(
+      Math.cos(qa) * 5.6,
+      Math.sin(qa) * 5.6,
+      0.35 * dishDepth,
+      Math.cos(qa) * 0.42,
+      Math.sin(qa) * 0.42,
+      focalZ,
+      0.12,
+      0.12,
+      0.06
+    );
+  }
+  appendTiltedPrismZ(0.52, 1.15, focalZ - 1.21, focalZ - 0.49, 8);
+  appendTiltedPrismZ(0.88, 0.65, focalZ - 0.675, focalZ + 0.72, 8);
 
   return buildOccluderTemplate(pos, idx);
 }
@@ -2727,13 +2958,54 @@ export function createScienceInstallationSystem(
     const rz0 = RADAR_LZ - 8.0; // -56
     const rz1 = RADAR_LZ + 8.0; // -40
     const baseH = 4.2;
-    const upperH = RADAR_DECK_Y - (BUNKER_FLOOR_Y + baseH); // 6.26m
+    const roofBottomY = BUNKER_FLOOR_Y + baseH; // 4.34m
+    const roofThick = 0.76;
+    const roofTopY = roofBottomY + roofThick; // 5.10m
+    const upperBotY = roofTopY - 0.04; // Tucked 4cm into roof slab to avoid any coplanar seam
+    const upperH = RADAR_DECK_Y - upperBotY; // 5.54m
 
     ctx.addBox(bunkerDarkConcreteMat, RADAR_LX, BUNKER_FLOOR_Y * 0.5, RADAR_LZ, 16.0, BUNKER_FLOOR_Y, 16.0, {
       uvTile: 6,
     });
-    // Interior ceiling / upper concrete tower mass (y = 4.34 .. 10.60)
-    ctx.addCyl(bunkerConcreteMat, RADAR_LX, BUNKER_FLOOR_Y + baseH + upperH * 0.5, RADAR_LZ, 6.2, 8.2, upperH, 8, {
+    // Full-footprint reinforced concrete bunker roof slab sealing all 4 square corners (y = 4.34 .. 5.10)
+    ctx.addBox(
+      bunkerConcreteMat,
+      RADAR_LX,
+      roofBottomY + roofThick * 0.5,
+      RADAR_LZ,
+      16.5,
+      roofThick,
+      16.5,
+      {
+        uvTile: 6,
+        castShadow: true,
+        occluder: true,
+      }
+    );
+    // Low perimeter concrete roof parapet coping framing the 4 filled roof corners (y = 5.10 .. 5.46)
+    const paraY = roofTopY + 0.18;
+    ctx.addBox(bunkerDarkConcreteMat, RADAR_LX, paraY, RADAR_LZ - 8.01, 16.5, 0.36, 0.48, {
+      uvTile: 6,
+      castShadow: true,
+      occluder: true,
+    });
+    ctx.addBox(bunkerDarkConcreteMat, RADAR_LX, paraY, RADAR_LZ + 8.01, 16.5, 0.36, 0.48, {
+      uvTile: 6,
+      castShadow: true,
+      occluder: true,
+    });
+    ctx.addBox(bunkerDarkConcreteMat, RADAR_LX - 8.01, paraY, RADAR_LZ, 0.48, 0.36, 15.54, {
+      uvTile: 6,
+      castShadow: true,
+      occluder: true,
+    });
+    ctx.addBox(bunkerDarkConcreteMat, RADAR_LX + 8.01, paraY, RADAR_LZ, 0.48, 0.36, 15.54, {
+      uvTile: 6,
+      castShadow: true,
+      occluder: true,
+    });
+    // Tapered octagonal upper concrete radar pedestal rising from the roof deck (y = 5.06 .. 10.60)
+    ctx.addCyl(bunkerConcreteMat, RADAR_LX, upperBotY + upperH * 0.5, RADAR_LZ, 6.2, 8.2, upperH, 8, {
       ry: Math.PI / 8,
       castShadow: true,
       occluder: true,
@@ -2785,7 +3057,7 @@ export function createScienceInstallationSystem(
       castShadow: true,
       occluder: true,
     });
-    // South wall split around tunnel mouth (-17.4 .. -13.6)
+    // South wall split around tunnel mouth (-17.4 .. -13.6) + header lintel above blast tunnel ceiling
     ctx.addBox(bunkerConcreteMat, -18.2, wY, rz1 - 0.5, 1.6, baseH, 1.0, {
       uvTile: 4,
       castShadow: true,
@@ -2793,6 +3065,11 @@ export function createScienceInstallationSystem(
     });
     ctx.addBox(bunkerConcreteMat, -8.3, wY, rz1 - 0.5, 10.6, baseH, 1.0, {
       uvTile: 6,
+      castShadow: true,
+      occluder: true,
+    });
+    ctx.addBox(bunkerConcreteMat, -15.5, 4.06, rz1 - 0.5, 4.0, 0.56, 1.0, {
+      uvTile: 4,
       castShadow: true,
       occluder: true,
     });
@@ -2807,7 +3084,10 @@ export function createScienceInstallationSystem(
       castShadow: true,
       occluder: true,
     });
-    ctx.addBox(bunkerConcreteMat, rx1 - 0.5, 3.82, RADAR_LZ, 1.0, 0.96, 4.6, { castShadow: true });
+    ctx.addBox(bunkerConcreteMat, rx1 - 0.5, 3.84, RADAR_LZ, 1.0, 1.0, 4.6, {
+      castShadow: true,
+      occluder: true,
+    });
 
     // Colliders & rain shelter for Radar Pedestal Bunker
     addCollider(RADAR_LX, rz0 + 0.5, 8.0, 0.55, 11.0);
@@ -2841,9 +3121,24 @@ export function createScienceInstallationSystem(
     addCageLamp(ctx, RADAR_LX - 3.6, 4.18, RADAR_LZ + 3.0, 0x8ef0b2, 8.0, 15.0, true, true);
     addCageLamp(ctx, RADAR_LX + 3.8, 4.18, RADAR_LZ - 2.0, 0xffc674, 7.5, 15.0, false, true);
 
-    // Exterior steel service ladder climbing the North-East face of the concrete tower
-    for (let y = 0.6; y <= RADAR_DECK_Y; y += 0.45) {
-      ctx.addBox(darkIronMat, RADAR_LX + 4.8, y, RADAR_LZ - 5.2, 0.56, 0.04, 0.04, { ry: -Math.PI * 0.25 });
+    // Exterior steel service ladder: lower flight outside the North bunker wall + upper flight on the NE tower face
+    const lowerLadX = RADAR_LX + 5.6;
+    const lowerLadZ = rz0 - 0.34;
+    for (const side of [-0.28, 0.28] as const) {
+      ctx.addCyl(darkIronMat, lowerLadX + side, 2.95, lowerLadZ, 0.025, 0.025, 5.1, 5);
+    }
+    for (let y = 0.6; y <= roofTopY + 0.35; y += 0.45) {
+      ctx.addBox(darkIronMat, lowerLadX, y, lowerLadZ, 0.56, 0.04, 0.04);
+    }
+    const neDiag = Math.SQRT1_2;
+    const rFaceBot = 8.2 * Math.cos(Math.PI / 8) + 0.18;
+    const rFaceTop = 6.2 * Math.cos(Math.PI / 8) + 0.18;
+    for (let y = roofTopY + 0.45; y <= RADAR_DECK_Y; y += 0.45) {
+      const t = Math.max(0, Math.min(1, (y - upperBotY) / upperH));
+      const rFace = rFaceBot + (rFaceTop - rFaceBot) * t;
+      ctx.addBox(darkIronMat, RADAR_LX + neDiag * rFace, y, RADAR_LZ - neDiag * rFace, 0.56, 0.04, 0.04, {
+        ry: -Math.PI * 0.25,
+      });
     }
 
     finalizeChunk(ctx, RADAR_LX, RADAR_LZ, 26.0, MAX_TOWER_VISIBLE_DIST);
