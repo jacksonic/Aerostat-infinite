@@ -852,6 +852,8 @@ export function createZoneBlocksGenerator(
           vec4 texScrub = texture2D( uScrubMap, vMapUv );
           vec4 texDirt = texture2D( map, vMapUv );
           vec4 texRock = texture2D( uRockMap, vMapUv * 0.85 );
+          // Calibrate bright linear coastalRock texture (~0.57) to nocturnal alpine granite (~0.15) matching mountain foothills
+          texRock.rgb *= vec3(0.25, 0.27, 0.31);
           vec3 bw = vBiomeWeights;
           float bSum = max(0.001, bw.x + bw.y + bw.z);
           bw /= bSum;
@@ -980,8 +982,8 @@ export function createZoneBlocksGenerator(
         const wx = cx + lx;
         const drM = getSignedMountainDistM(wx, wz);
         let tuck = 0;
-        if (drM > 0) {
-          const tt = Math.min(1, drM / 18.0);
+        if (drM > 1.0) {
+          const tt = Math.min(1, (drM - 1.0) / 16.0);
           tuck = tt * tt * (3 - 2 * tt) * 2.8;
         }
         const y = evalWildernessSurfaceHeight(wx, wz) - tuck;
@@ -1015,10 +1017,10 @@ export function createZoneBlocksGenerator(
         const i11 = (iz + 1) * stride + (ix + 1);
         // Skip quads well inside the mountain massif (covered 100% by distantMountains)
         if (
-          signedDist[i00] > 20.0 &&
-          signedDist[i10] > 20.0 &&
-          signedDist[i01] > 20.0 &&
-          signedDist[i11] > 20.0
+          signedDist[i00] > 26.0 &&
+          signedDist[i10] > 26.0 &&
+          signedDist[i01] > 26.0 &&
+          signedDist[i11] > 26.0
         ) {
           continue;
         }

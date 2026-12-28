@@ -59,18 +59,21 @@ export function getCityZone(bx: number, bz: number): CityZone {
   return 'country';
 }
 
-/** Triangle wave in [-1, 1] with period 2*PI — creates sharp angular spurs & valley notches. */
+/** Soft-cornered triangle wave in [-1, 1] with period 2*PI — creates crisp angular spurs & notches without C0 mesh kinks. */
 function jaggedTriWave(x: number): number {
   const t = (((x / (Math.PI * 2)) % 1) + 1) % 1;
-  return 1.0 - 4.0 * Math.abs(t - 0.5);
+  const d = t - 0.5;
+  // Slightly rounded corner avoids razor-sharp non-differentiable spikes while staying centered around 0
+  return 1.05 - 4.0 * Math.sqrt(d * d + 0.0045);
 }
 
 /**
  * Deterministic jagged radial distance (meters from Union Station) where the snow-capped
  * mountain range meets the outer wilderness foothills.
- * - Varies organically by roughly -380m .. +440m (~5.5-6 blocks) around MOUNTAIN_START_RADIUS (7000m)
- *   using domain-warped multi-scale triangle & ridged promontory waves so the mountain front
- *   never forms a straight line or smooth circular arc.
+ * - Pure function of polar angle `theta` so polar mountain rings align exactly along every ray.
+ * - Varies organically by roughly -360m .. +420m (~5-6 blocks) around MOUNTAIN_START_RADIUS (7000m)
+ *   using domain-warped multi-scale angular spurs & valleys so the mountain front never forms
+ *   a straight line or smooth circular arc, while remaining cleanly resolvable by the polar mesh.
  * - Smoothly anchors to exact MOUNTAIN_START_RADIUS (7000m) across the Silver Zephyr & Alpine
  *   Ski Chalet northern corridor (x in [-340, +60]) so Sector 100 station, tunnel portal,
  *   cableway base station, and summit chalet remain at their exact engineered coordinates.
@@ -78,31 +81,30 @@ function jaggedTriWave(x: number): number {
 export function getMountainBoundaryRadiusM(wx: number, wz: number): number {
   const theta = Math.atan2(-wz, wx); // 0 = East, PI/2 = North, PI = West
 
-  // Suppress jag cleanly across West Rail (-105) + Ski Chalet (-158 .. -276) northern corridor
-  let corridorSuppress = 1.0;
-  if (wz < -4500.0) {
-    const dxCorridor = Math.abs(wx + 140.0);
-    const t = THREE.MathUtils.clamp((dxCorridor - 200.0) / 260.0, 0, 1);
-    corridorSuppress = t * t * (3 - 2 * t);
-  }
+  // Pure-angle suppression across West Rail (-105) + Ski Chalet (-158 .. -276) northern corridor
+  const thetaCorridor = Math.atan2(MOUNTAIN_START_RADIUS, -140.0);
+  const arcDistFromCorridor = Math.abs(theta - thetaCorridor) * MOUNTAIN_START_RADIUS;
+  const supT = THREE.MathUtils.clamp((arcDistFromCorridor - 200.0) / 260.0, 0, 1);
+  const corridorSuppress = supT * supT * (3 - 2 * supT);
 
   // Domain-warped polar angle breaks symmetry and creates irregular headlands & coves
-  const warp = 0.042 * Math.sin(theta * 7.0 + 0.6) + 0.022 * Math.cos(theta * 13.0 - 1.1);
+  const warp = 0.038 * Math.sin(theta * 7.0 + 0.6) + 0.018 * Math.cos(theta * 13.0 - 1.1);
   const tw = theta + warp;
 
-  // Multi-scale jagged spurs & indented wilderness coves (angular triangle + ridged waves)
-  const broadSpurs = jaggedTriWave(tw * 11.0 + 0.4) * 195.0;
-  const midSpurs = jaggedTriWave(tw * 23.0 - 1.3) * 135.0;
-  const fineTeeth = jaggedTriWave(tw * 47.0 + 2.1) * 68.0;
-  const microJag = jaggedTriWave(tw * 83.0 - 0.8) * 32.0;
+  // Multi-scale jagged spurs & indented wilderness coves (well-resolved angular frequencies k <= 37)
+  const broadSpurs = jaggedTriWave(tw * 11.0 + 0.4) * 200.0;
+  const midSpurs = jaggedTriWave(tw * 21.0 - 1.3) * 130.0;
+  const fineTeeth = jaggedTriWave(tw * 37.0 + 2.1) * 60.0;
 
   // Sharp rocky promontories jutting further south/inward into the wilderness
-  const ridgeA = 1.0 - Math.abs(jaggedTriWave(tw * 17.0 + 1.7));
-  const ridgeB = 1.0 - Math.abs(jaggedTriWave(tw * 35.0 - 2.4));
-  const promontoryPush = -(Math.pow(ridgeA, 1.8) * 125.0 + Math.pow(ridgeB, 2.0) * 65.0) + 55.0;
+  const rA = jaggedTriWave(tw * 15.0 + 1.7);
+  const rB = jaggedTriWave(tw * 29.0 - 2.4);
+  const ridgeA = Math.max(0, 1.0 - Math.sqrt(rA * rA + 0.02));
+  const ridgeB = Math.max(0, 1.0 - Math.sqrt(rB * rB + 0.02));
+  const promontoryPush = -(Math.pow(ridgeA, 1.6) * 125.0 + Math.pow(ridgeB, 1.7) * 60.0) + 55.0;
 
-  const rawOffset = broadSpurs + midSpurs + fineTeeth + microJag + promontoryPush;
-  const clampedOffset = THREE.MathUtils.clamp(rawOffset, -380.0, 440.0);
+  const rawOffset = broadSpurs + midSpurs + fineTeeth + promontoryPush;
+  const clampedOffset = THREE.MathUtils.clamp(rawOffset, -380.0, 420.0);
   return MOUNTAIN_START_RADIUS + clampedOffset * corridorSuppress;
 }
 

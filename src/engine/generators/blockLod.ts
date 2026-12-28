@@ -923,8 +923,8 @@ export function createBlockLodGenerator(
         const wz = cz + lz;
         const drM = getSignedMountainDistM(wx, wz);
         let tuck = 0;
-        if (drM > 0) {
-          const tt = Math.min(1, drM / 18.0);
+        if (drM > 1.0) {
+          const tt = Math.min(1, (drM - 1.0) / 16.0);
           tuck = tt * tt * (3 - 2 * tt) * 2.8;
         }
         row.push(
@@ -940,12 +940,11 @@ export function createBlockLodGenerator(
       const z0 = -half + iz * stepSize;
       const z1 = z0 + stepSize;
       for (let ix = 0; ix < steps; ix++) {
-        if (
-          gridDr[iz][ix] > 24.0 &&
-          gridDr[iz][ix + 1] > 24.0 &&
-          gridDr[iz + 1][ix] > 24.0 &&
-          gridDr[iz + 1][ix + 1] > 24.0
-        ) {
+        const dr00 = gridDr[iz][ix];
+        const dr10 = gridDr[iz][ix + 1];
+        const dr01 = gridDr[iz + 1][ix];
+        const dr11 = gridDr[iz + 1][ix + 1];
+        if (dr00 > 28.0 && dr10 > 28.0 && dr01 > 28.0 && dr11 > 28.0) {
           continue;
         }
         const x0 = -half + ix * stepSize;
@@ -955,7 +954,8 @@ export function createBlockLodGenerator(
         const y01 = gridH[iz + 1][ix];
         const y11 = gridH[iz + 1][ix + 1];
         const isEdge = ix === 0 || ix === steps - 1 || iz === 0 || iz === steps - 1;
-        const hex = isEdge ? roadHex : meadowHex;
+        const avgDr = 0.25 * (dr00 + dr10 + dr01 + dr11);
+        const hex = avgDr > -140.0 ? COL_ROCK_SLATE : isEdge ? roadHex : meadowHex;
 
         // Approximate face normal from slopes
         const dx = ((y10 - y00) + (y11 - y01)) * 0.5 / stepSize;

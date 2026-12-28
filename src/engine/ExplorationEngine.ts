@@ -6708,13 +6708,17 @@ export class ExplorationEngine {
       this.audio.updateRainAmbience(this.rainIntensity, playerOpenAirFactor, rainSheltered);
 
       const showMountains = !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4);
+      const activeFogDensity =
+        this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.density : 0.0102;
       this.distantMountains.update(
         showMountains,
         this.camera.position,
         skyBg,
         this.keyLight.color,
         this.hemiLight.color,
-        this.keyLight.intensity
+        this.keyLight.intensity,
+        this.hemiLight.intensity,
+        activeFogDensity
       );
       this.riverWaterfalls.update(
         showMountains,
@@ -6733,7 +6737,9 @@ export class ExplorationEngine {
         _targetSkyColor,
         this.keyLight.color,
         this.hemiLight.color,
-        this.keyLight.intensity
+        this.keyLight.intensity,
+        this.hemiLight.intensity,
+        0.0102
       );
       this.riverWaterfalls.update(
         false,
