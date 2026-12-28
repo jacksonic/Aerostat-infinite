@@ -3919,18 +3919,23 @@ export function createScienceInstallationSystem(
     // Upper-gallery astronomer's log desk & rolling observing step-platform near the telescope eyepiece!
     {
       // Eyepiece descends toward (-sin(0.55), -cos(0.55)) = NW direction (ang ~ 4.16 rad);
-      // place astronomer's desk on the gallery nearby at ang = 5.15 rad
+      // place astronomer's desk tucked cleanly against the outer wall at ang = 5.18 rad
       const deskAng = 5.18;
-      const deskX = OBS_LX + Math.cos(deskAng) * (galOuterR - 1.1);
-      const deskZ = OBS_LZ + Math.sin(deskAng) * (galOuterR - 1.1);
-      ctx.addBox(crateWoodMat, deskX, OBS_GALLERY_Y + 0.44, deskZ, 2.1, 0.88, 0.95, {
-        ry: -deskAng + Math.PI * 0.5,
+      const deskYaw = -deskAng + Math.PI * 0.5;
+      const deskR = galOuterR - 0.82;
+      const deskX = OBS_LX + Math.cos(deskAng) * deskR;
+      const deskZ = OBS_LZ + Math.sin(deskAng) * deskR;
+      const tanX = -Math.sin(deskAng);
+      const tanZ = Math.cos(deskAng);
+      ctx.addBox(crateWoodMat, deskX, OBS_GALLERY_Y + 0.44, deskZ, 1.95, 0.88, 0.84, {
+        ry: deskYaw,
       });
       ctx.addBox(porcelainMat, deskX, OBS_GALLERY_Y + 0.91, deskZ, 0.72, 0.05, 0.52, {
-        ry: -deskAng + Math.PI * 0.5 + 0.12,
+        ry: deskYaw + 0.12,
       });
-      ctx.addCyl(brassTrimMat, deskX + 0.45, OBS_GALLERY_Y + 1.12, deskZ, 0.08, 0.14, 0.42, 8);
-      addCollider(deskX, deskZ, 0.95, 0.95, OBS_GALLERY_Y + 1.4, OBS_GALLERY_Y - 0.15);
+      ctx.addCyl(brassTrimMat, deskX + tanX * 0.62, OBS_GALLERY_Y + 1.12, deskZ + tanZ * 0.62, 0.08, 0.14, 0.42, 8);
+      // Tight oriented OBB matching the desk footprint so ~2.0m of clear walkway remains past the inner railing
+      addRotatedCollider(deskX, deskZ, 0.96, 0.40, deskYaw, OBS_GALLERY_Y + 1.35, OBS_GALLERY_Y - 0.15);
     }
 
     // Warm brass interior sconces (ground floor + upper gallery illuminating the ribbed dome interior!)
