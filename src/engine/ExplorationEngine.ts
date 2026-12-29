@@ -620,6 +620,7 @@ export class ExplorationEngine {
     startPos: THREE.Vector3;
   } | null = null;
   private industrialRideScratch = new THREE.Vector3();
+  private industrialBoardCooldown = 0;
   private ridingTruckScratch: TruckRiderState = {
     truckId: 0,
     isVan: false,
@@ -1621,6 +1622,7 @@ export class ExplorationEngine {
         return false;
       }
       this.ridingIndustrialTrain = null;
+      this.industrialBoardCooldown = 2.5;
       this.ridePrompt = null;
       this.velocity.set(0, 0, 0);
       this.playerPos.copy(exitOut);
@@ -1861,7 +1863,7 @@ export class ExplorationEngine {
 
     const indHopper = this.city
       .getIndustrialPierSystem()
-      .findBoardableHopperNear(this.playerPos.x, footY, this.playerPos.z, 6.2);
+      .findBoardableHopperNear(this.playerPos.x, footY, this.playerPos.z, 6.8);
     if (indHopper) {
       this.ridingIndustrialTrain = {
         hopperIdx: indHopper.hopperIdx,
@@ -5374,7 +5376,11 @@ export class ExplorationEngine {
       this.emitTelemetryNow();
     }
 
-    // Sector IX Observatory Telescope boarding prompt on Upper Observation Gallery (elevated above y = 5.6m)
+    if (this.industrialBoardCooldown > 0) {
+      this.industrialBoardCooldown = Math.max(0, this.industrialBoardCooldown - delta);
+    }
+
+    // Sector IX Observatory Telescope & Industrial Coal Hopper Train walk-in / E-key boarding prompts
     if (
       !this.ridingTrain &&
       !this.ridingStreetcar &&
@@ -5382,20 +5388,45 @@ export class ExplorationEngine {
       !this.ridingCableCar &&
       !this.ridingSpruceGoose &&
       !this.ridingTelescope &&
-      !this.ridePrompt
+      !this.ridingIndustrialTrain &&
+      !this.industrialDumpDrop
     ) {
-      if (
-        this.city
-          .getScienceInstallationSystem()
-          .isNearTelescopeSeat(this.playerPos.x, footY, this.playerPos.z)
-      ) {
-        this.ridePrompt = 'Press E to Ride Observatory Telescope';
-      } else if (
-        this.city
-          .getIndustrialPierSystem()
-          .findBoardableHopperNear(this.playerPos.x, footY, this.playerPos.z, 6.2)
-      ) {
-        this.ridePrompt = 'Press E to Ride Coal Hopper Train';
+      const indPier = this.city.getIndustrialPierSystem();
+      const walkInHopper =
+        this.industrialBoardCooldown <= 0
+          ? indPier.isWalkInBoardable(this.playerPos.x, footY, this.playerPos.z)
+          : null;
+      if (walkInHopper) {
+        this.ridingIndustrialTrain = {
+          hopperIdx: walkInHopper.hopperIdx,
+          relX: 0,
+          relZ: 0,
+        };
+        this.velocity.set(0, 0, 0);
+        const st = indPier.getHopperRiderState(walkInHopper.hopperIdx, 0, 0, this.playerPos);
+        this.ridePrompt = st?.statusLabel ?? 'Riding Coal Hopper Train';
+        this.emitTelemetryNow();
+        return 0;
+      }
+      if (!this.ridePrompt) {
+        if (
+          this.city
+            .getScienceInstallationSystem()
+            .isNearTelescopeSeat(this.playerPos.x, footY, this.playerPos.z)
+        ) {
+          this.ridePrompt = 'Press E to Ride Observatory Telescope';
+        } else if (indPier.findBoardableHopperNear(this.playerPos.x, footY, this.playerPos.z, 6.8)) {
+          this.ridePrompt = 'Walk In or Press E to Board Coal Hopper Train';
+        } else {
+          const loadingPrompt = indPier.getLoadingStationPrompt(
+            this.playerPos.x,
+            footY,
+            this.playerPos.z
+          );
+          if (loadingPrompt) {
+            this.ridePrompt = loadingPrompt;
+          }
+        }
       }
     }
 

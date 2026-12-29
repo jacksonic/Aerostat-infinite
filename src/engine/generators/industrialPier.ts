@@ -138,6 +138,12 @@ export interface IndustrialPierSystem {
     pz: number,
     maxDist?: number
   ) => IndustrialHopperCandidate | null;
+  isWalkInBoardable: (
+    px: number,
+    footY: number,
+    pz: number
+  ) => IndustrialHopperCandidate | null;
+  getLoadingStationPrompt: (px: number, footY: number, pz: number) => string | null;
   getHopperRiderState: (
     hopperIdx: number,
     relX: number,
@@ -470,31 +476,32 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   // Support bents under conveyor
   addBox(0.45, 4.6, 2.2, -2040.2, 2.4, loaderZ, steelDarkMat, 4);
 
-  // Overhead Steel Coal-Loading Tipple / Surge Hopper straddling the ground-level tracks at z = loaderZ (-540.0)
-  // Leaves generous vertical clearance y < 5.2m for the 4.2m locomotive & 3.4m coal hoppers!
+  // Overhead Steel Coal-Loading Tipple / Surge Hopper straddling the ground-level tracks & boarding platform at z = loaderZ (-540.0)
+  // Leaves generous vertical clearance y < 5.2m for the 4.2m locomotive & 3.4m coal hoppers, and keeps the platform edge 100% open!
   addBox(5.6, 3.6, 7.6, railX, 7.6, loaderZ, steelRustMat, 8);
+  addBox(9.8, 1.1, 7.4, railX + 1.8, 8.65, loaderZ, steelDarkMat, 8);
   addBox(2.6, 1.35, 3.2, railX, 5.45, loaderZ, steelDarkMat, 4); // Tapered discharge nozzle at y = 4.78..6.12m
   pushBoxCaster(railX, 7.4, loaderZ, 5.6, 3.9, 7.6);
-  // 4 Steel portal legs flanking the track (strictly clear of train envelope x ∈ [-2037.5, -2033.5])
-  for (const sx of [-2.85, 2.85]) {
+  // 4 Steel portal legs flanking tracks (west at railX - 2.95) & boarding platform (east at railX + 6.45)
+  for (const sx of [-2.95, 6.45]) {
     for (const sz of [-3.4, 3.4]) {
-      addBox(0.55, 8.8, 0.55, railX + sx, 4.54, loaderZ + sz, steelDarkMat, 4);
-      pushBoxCaster(railX + sx, 4.54, loaderZ + sz, 0.55, 8.8, 0.55);
+      addBox(0.55, 9.1, 0.55, railX + sx, 4.69, loaderZ + sz, steelDarkMat, 4);
+      pushBoxCaster(railX + sx, 4.69, loaderZ + sz, 0.55, 9.1, 0.55);
       colliders.push({
         minX: railX + sx - 0.35,
         maxX: railX + sx + 0.35,
         minZ: loaderZ + sz - 0.35,
         maxZ: loaderZ + sz + 0.35,
         minY: 0,
-        maxY: 9.0,
+        maxY: 9.2,
       });
     }
   }
-  // Bold Coal Loader Sign facing East toward the boarding platform & yard
-  addBox(0.18, 1.9, 7.2, railX + 2.92, 7.8, loaderZ, coalSignMat, 8);
+  // Bold Coal Loader Sign facing East toward the yard
+  addBox(0.18, 1.9, 7.2, railX + 6.72, 7.8, loaderZ, coalSignMat, 8);
   // Dim overhead loading lamp under tipple
   lightAnchors.push({
-    worldPos: new THREE.Vector3(railX + 1.8, 5.3, loaderZ),
+    worldPos: new THREE.Vector3(railX + 2.2, 5.5, loaderZ),
     color: 0xd9a868,
     baseIntensity: 0.42,
     distance: 20,
@@ -503,21 +510,29 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     isUnderground: false,
   });
 
-  // Walkable Ground-Level Coal Train Boarding Platform on East side of siding (x ∈ [-2032.8, -2029.6], z ∈ [-584, -536], y = 1.05m)
+  // Walkable Ground-Level Coal Train Boarding Platform on East side of siding (x ∈ [-2032.8, -2029.6], z ∈ [-584, -534], y = 1.05m)
   const coalPlatY = 1.05;
-  addBox(3.2, coalPlatY - 0.14, 48.0, -2031.2, 0.14 + (coalPlatY - 0.14) * 0.5, -560.0, pierTimberMat, 10);
-  addBox(0.16, 0.1, 48.0, -2032.72, coalPlatY + 0.04, -560.0, safetyYellowMat, 8); // Yellow platform edge strip
-  pushBoxCaster(-2031.2, 0.6, -560.0, 3.2, 0.92, 48.0);
-  floors.push({ minX: -2032.8, maxX: -2029.6, minZ: -584.0, maxZ: -536.0, y: coalPlatY });
+  addBox(3.2, coalPlatY - 0.14, 50.0, -2031.2, 0.14 + (coalPlatY - 0.14) * 0.5, -559.0, pierTimberMat, 10);
+  addBox(0.18, 0.08, 50.0, -2032.71, coalPlatY + 0.03, -559.0, safetyYellowMat, 8); // Yellow platform edge strip
+  pushBoxCaster(-2031.2, 0.6, -559.0, 3.2, 0.92, 50.0);
+  floors.push({ minX: -2032.8, maxX: -2029.6, minZ: -584.0, maxZ: -534.0, y: coalPlatY });
   // North & South access ramps down to yard ground (y = 0.14m)
-  addBox(3.2, 0.22, 4.6, -2031.2, 0.55, -586.2, pierTimberMat, 6, -0.2, 0, 0);
+  addBox(3.2, 0.22, 4.6, -2031.2, 0.55, -586.25, pierTimberMat, 6, -0.2, 0, 0);
   stairs.push({ minX: -2032.8, maxX: -2029.6, minZ: -588.5, maxZ: -584.0, axis: 'z', dir: 1, yLow: 0.14, yHigh: coalPlatY });
-  addBox(3.2, 0.22, 4.6, -2031.2, 0.55, -533.8, pierTimberMat, 6, 0.2, 0, 0);
-  stairs.push({ minX: -2032.8, maxX: -2029.6, minZ: -536.0, maxZ: -531.5, axis: 'z', dir: -1, yLow: 0.14, yHigh: coalPlatY });
+  addBox(3.2, 0.22, 4.6, -2031.2, 0.55, -531.75, pierTimberMat, 6, 0.2, 0, 0);
+  stairs.push({ minX: -2032.8, maxX: -2029.6, minZ: -534.0, maxZ: -529.5, axis: 'z', dir: -1, yLow: 0.14, yHigh: coalPlatY });
 
   // Heavy North Buffer Stop at ground siding end (z = -593.5)
   addBox(3.2, 1.4, 1.2, railX, INDUSTRIAL_COAL_GROUND_Y + 0.7, -593.5, safetyYellowMat, 4);
   pushBoxCaster(railX, INDUSTRIAL_COAL_GROUND_Y + 0.7, -593.5, 3.2, 1.4, 1.2);
+  colliders.push({
+    minX: railX - 1.7,
+    maxX: railX + 1.7,
+    minZ: -594.2,
+    maxZ: -592.8,
+    minY: 0,
+    maxY: 1.9,
+  });
 
   // Animated Moving Coal Lumps riding up the inclined conveyor belt + Vertical Loading Cascade!
   const convChunkGeo = regGeo(new THREE.DodecahedronGeometry(0.46, 0));
@@ -545,7 +560,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
 
   addBox(pierW, 1.35, pierLen, INDUSTRIAL_PIER_CENTER_X, INDUSTRIAL_PIER_DECK_Y - 0.675, pierMidZ, pierDeckMat, 18);
   pushBoxCaster(INDUSTRIAL_PIER_CENTER_X, INDUSTRIAL_PIER_DECK_Y - 0.675, pierMidZ, pierW, 1.35, pierLen);
-  addBox(pierW, 0.22, 2.8, INDUSTRIAL_PIER_CENTER_X, 0.08, INDUSTRIAL_PIER_MIN_Z + 1.2, pierTimberMat, 8, -0.04, 0, 0);
+  addBox(pierW, 0.16, 2.9, INDUSTRIAL_PIER_CENTER_X, 0.115, INDUSTRIAL_PIER_MIN_Z + 1.4, pierTimberMat, 8, -0.039, 0, 0);
   floors.push({
     minX: INDUSTRIAL_PIER_MIN_X + 0.35,
     maxX: INDUSTRIAL_PIER_MAX_X - 0.35,
@@ -604,6 +619,8 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     maxY: 1.5,
   });
   for (let pz = 122; pz <= 430; pz += 26) {
+    // Keep gangway ramp footprints (z ∈ [136, 163] and [349, 376]) completely free of bollards!
+    if ((pz >= 136 && pz <= 163) || (pz >= 349 && pz <= 376)) continue;
     addBox(0.95, 0.22, 1.85, INDUSTRIAL_PIER_MIN_X + 1.15, INDUSTRIAL_PIER_DECK_Y + 0.11, pz, steelDarkMat, 4);
     addCyl(0.24, 0.28, 0.72, 8, INDUSTRIAL_PIER_MIN_X + 1.15, INDUSTRIAL_PIER_DECK_Y + 0.54, pz - 0.46, steelDarkMat);
     addCyl(0.24, 0.28, 0.72, 8, INDUSTRIAL_PIER_MIN_X + 1.15, INDUSTRIAL_PIER_DECK_Y + 0.54, pz + 0.46, steelDarkMat);
@@ -678,9 +695,10 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   }
 
   // ===========================================================================
-  // 3. CONTINUOUS COAL-SHUNTING RAIL LINE: GROUND SIDING -> SHUNTING RAMP ->
+  // 3. CONTINUOUS WALKABLE COAL-SHUNTING RAIL LINE: GROUND SIDING -> SHUNTING RAMP ->
   //    ELEVATED FOUNDRY VIADUCT -> PIER 84 ORE-DUMPING HIGH-LINE
   // ===========================================================================
+  const catX = railX + 3.25; // Pier elevated catwalk centerline (x ∈ [railX + 2.15, railX + 4.35])
   const spanStep = 14.0;
   for (let z0 = INDUSTRIAL_VIADUCT_NORTH_Z; z0 < INDUSTRIAL_VIADUCT_SOUTH_Z - 0.5; z0 += spanStep) {
     const z1 = Math.min(INDUSTRIAL_VIADUCT_SOUTH_Z, z0 + spanStep);
@@ -693,64 +711,117 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     const segLen = Math.hypot(len, y1 - y0) + 0.08;
 
     if (ym > 1.2) {
-      // Elevated plate girders & shadow caster
+      // Elevated plate girders + continuous walkable steel track deck + shadow caster
       for (const gx of [-girderHalfSep, girderHalfSep]) {
         addBox(0.52, 1.38, segLen, railX + gx, ym - 0.88, zm, steelDarkMat, 10, pitchX, 0, 0);
       }
-      addBox(3.6, 0.36, segLen, railX, ym - 0.34, zm, steelRustMat, 8, pitchX, 0, 0);
-      pushBoxCaster(railX, ym - 0.82, zm, 3.9, 1.45, segLen, pitchX, 0, 0);
+      addBox(4.0, 0.34, segLen, railX, ym - 0.33, zm, steelRustMat, 8, pitchX, 0, 0);
+      pushBoxCaster(railX, ym - 0.82, zm, 4.0, 1.45, segLen, pitchX, 0, 0);
+      // Low west-edge & inland east-edge viaduct safety rails so players can walk the elevated tracks safely!
+      addBox(0.1, 0.08, segLen, railX - 2.02, ym + 0.86, zm, steelDarkMat, 8, pitchX, 0, 0);
+      addBox(0.08, 0.07, segLen, railX - 2.02, ym + 0.44, zm, steelDarkMat, 8, pitchX, 0, 0);
+      if (z1 <= INDUSTRIAL_PIER_MIN_Z + 1.0) {
+        addBox(0.1, 0.08, segLen, railX + 2.02, ym + 0.86, zm, steelDarkMat, 8, pitchX, 0, 0);
+        addBox(0.08, 0.07, segLen, railX + 2.02, ym + 0.44, zm, steelDarkMat, 8, pitchX, 0, 0);
+      }
+    } else if (ym > 0.32) {
+      // Solid sloped concrete & gravel ramp embankment from ground siding (0.25m) up into steel viaduct (1.2m+)
+      const embH = Math.max(0.22, ym - 0.24);
+      addBox(4.1, embH, segLen, railX, 0.14 + embH * 0.5, zm, pierDeckMat, 8, pitchX * 0.5, 0, 0);
+      addBox(4.0, 0.24, segLen, railX, ym - 0.26, zm, mats.gravelBallast, 8, pitchX, 0, 0);
+      pushBoxCaster(railX, 0.14 + embH * 0.5, zm, 4.1, embH, segLen);
     } else {
       // Ground-level ballast bed & timber ties inside the Coal Heap loading siding
-      addBox(4.0, 0.14, segLen, railX, 0.18, zm, mats.gravelBallast, 8, pitchX, 0, 0);
+      addBox(4.1, 0.16, segLen, railX, 0.18, zm, mats.gravelBallast, 8, pitchX, 0, 0);
     }
 
     // Twin gleaming steel running rails
     addBox(0.14, 0.16, segLen, railX - railHalfGauge, ym - 0.08, zm, railSteelMat, 8, pitchX, 0, 0);
     addBox(0.14, 0.16, segLen, railX + railHalfGauge, ym - 0.08, zm, railSteelMat, 8, pitchX, 0, 0);
 
-    // Walkable east-side elevated catwalk & handrail along the entire pier section (z >= 105)
+    // Walkable east-side elevated catwalk along the entire pier section (z >= 105)
     if (z1 > INDUSTRIAL_PIER_MIN_Z) {
-      const catX = railX + 3.05;
       addBox(2.2, 0.18, segLen, catX, ym - 0.24, zm, pierTimberMat, 8, pitchX, 0, 0);
-      addBox(0.1, 0.08, segLen, catX + 1.02, ym + 0.92, zm, steelDarkMat, 8, pitchX, 0, 0);
-      addBox(0.08, 0.07, segLen, catX + 1.02, ym + 0.48, zm, steelDarkMat, 8, pitchX, 0, 0);
-      addBox(0.1, 0.08, segLen, catX - 0.95, ym + 0.92, zm, safetyYellowMat, 8, pitchX, 0, 0);
+      // Low yellow toe-curb between catwalk and elevated tracks so stepping across onto the tracks is seamless!
+      addBox(0.14, 0.16, segLen, catX - 1.02, ym - 0.08, zm, safetyYellowMat, 8, pitchX, 0, 0);
+    }
+  }
+  // East catwalk outer handrail — split cleanly around the switchback stair Top Landing gate (z ∈ [110.4, 114.2])!
+  for (const [rz0, rz1] of [
+    [INDUSTRIAL_PIER_MIN_Z, 110.4],
+    [114.2, INDUSTRIAL_VIADUCT_SOUTH_Z],
+  ] as const) {
+    const rLen = rz1 - rz0;
+    const rMid = (rz0 + rz1) * 0.5;
+    addBox(0.1, 0.08, rLen, catX + 1.04, INDUSTRIAL_VIADUCT_PIER_Y + 0.92, rMid, steelDarkMat, 8);
+    addBox(0.08, 0.07, rLen, catX + 1.04, INDUSTRIAL_VIADUCT_PIER_Y + 0.48, rMid, steelDarkMat, 8);
+    colliders.push({
+      minX: catX + 0.95,
+      maxX: catX + 1.28,
+      minZ: rz0,
+      maxZ: rz1,
+      minY: INDUSTRIAL_VIADUCT_PIER_Y - 0.3,
+      maxY: INDUSTRIAL_VIADUCT_PIER_Y + 1.4,
+    });
+  }
+  // Elevated track outer safety colliders (west edge along entire elevated viaduct + east edge on inland viaduct)
+  for (let ez = -495.0; ez < INDUSTRIAL_VIADUCT_SOUTH_Z - 1.0; ez += 28.0) {
+    const ez1 = Math.min(INDUSTRIAL_VIADUCT_SOUTH_Z, ez + 28.0);
+    const yMid = evalIndustrialRailY((ez + ez1) * 0.5);
+    if (yMid <= 2.2) continue;
+    colliders.push({
+      minX: railX - 2.35,
+      maxX: railX - 2.02,
+      minZ: ez,
+      maxZ: ez1,
+      minY: yMid - 0.4,
+      maxY: yMid + 1.25,
+    });
+    if (ez1 <= INDUSTRIAL_PIER_MIN_Z + 1.0) {
+      colliders.push({
+        minX: railX + 2.02,
+        maxX: railX + 2.35,
+        minZ: ez,
+        maxZ: ez1,
+        minY: yMid - 0.4,
+        maxY: yMid + 1.25,
+      });
     }
   }
   floors.push({
-    minX: railX + 1.95,
-    maxX: railX + 4.15,
-    minZ: INDUSTRIAL_PIER_MIN_Z + 1.0,
-    maxZ: INDUSTRIAL_VIADUCT_SOUTH_Z - 1.0,
+    minX: railX + 2.05,
+    maxX: railX + 4.35,
+    minZ: INDUSTRIAL_PIER_MIN_Z + 0.4,
+    maxZ: INDUSTRIAL_VIADUCT_SOUTH_Z - 0.5,
     y: INDUSTRIAL_VIADUCT_PIER_Y - 0.15,
   });
-  colliders.push({
-    minX: railX + 4.02,
-    maxX: railX + 4.35,
-    minZ: INDUSTRIAL_PIER_MIN_Z,
-    maxZ: INDUSTRIAL_VIADUCT_SOUTH_Z,
-    minY: INDUSTRIAL_VIADUCT_PIER_Y - 0.3,
-    maxY: INDUSTRIAL_VIADUCT_PIER_Y + 1.4,
-  });
-  // Pierhead buffer stop
+  // Pierhead buffer stop + collider
   addBox(3.4, 1.65, 1.4, railX, INDUSTRIAL_VIADUCT_PIER_Y + 0.72, INDUSTRIAL_VIADUCT_SOUTH_Z - 0.6, safetyYellowMat, 4);
   pushBoxCaster(railX, INDUSTRIAL_VIADUCT_PIER_Y + 0.72, INDUSTRIAL_VIADUCT_SOUTH_Z - 0.6, 3.4, 1.65, 1.4);
+  colliders.push({
+    minX: railX - 2.2,
+    maxX: railX + 4.4,
+    minZ: INDUSTRIAL_VIADUCT_SOUTH_Z - 1.3,
+    maxZ: INDUSTRIAL_VIADUCT_SOUTH_Z + 0.4,
+    minY: INDUSTRIAL_VIADUCT_PIER_Y - 0.4,
+    maxY: INDUSTRIAL_VIADUCT_PIER_Y + 1.9,
+  });
 
-  // Shunting ramp solid concrete abutment piers (z ∈ [-528, -400]) & standard elevated viaduct bents
-  for (let rz = -528.0; rz <= -400.0; rz += 16.0) {
+  // Shunting ramp solid concrete abutment piers (z ∈ [-512, -400]) — strictly capped below track deck!
+  for (let rz = -512.0; rz <= -400.0; rz += 16.0) {
     const ry = evalIndustrialRailY(rz);
-    if (ry <= 1.2) continue;
-    const hPier = ry - 1.4 - 0.14;
+    if (ry <= 1.5) continue;
+    const hPier = ry - 1.45 - 0.14;
     if (hPier > 0.3) {
-      addBox(4.4, hPier, 1.1, railX, 0.14 + hPier * 0.5, rz, pierDeckMat, 8);
-      pushBoxCaster(railX, 0.14 + hPier * 0.5, rz, 4.4, hPier, 1.1);
+      addBox(4.2, hPier, 1.1, railX, 0.14 + hPier * 0.5, rz, pierDeckMat, 8);
+      pushBoxCaster(railX, 0.14 + hPier * 0.5, rz, 4.2, hPier, 1.1);
       colliders.push({
-        minX: railX - 2.3,
-        maxX: railX + 2.3,
-        minZ: rz - 0.65,
-        maxZ: rz + 0.65,
+        minX: railX - 2.2,
+        maxX: railX + 2.2,
+        minZ: rz - 0.6,
+        maxZ: rz + 0.6,
         minY: 0,
-        maxY: ry,
+        maxY: ry - 1.35,
       });
     }
   }
@@ -772,7 +843,8 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     const colH = railY - 1.5 - baseY;
     if (colH <= 0.6) continue;
     const colCy = baseY + colH * 0.5;
-    const colOff = bzPos >= INDUSTRIAL_PIER_MIN_Z ? 2.85 : 2.35;
+    // Keep pier bent columns cleanly under the steel plate girders (colOff = 2.0) so catwalk & stairs stay 100% clear!
+    const colOff = bzPos >= INDUSTRIAL_PIER_MIN_Z ? 2.0 : 2.15;
 
     for (const sgn of [-1, 1]) {
       const bxCol = railX + sgn * colOff;
@@ -780,18 +852,18 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       addBox(1.25, 0.9, 1.25, bxCol, baseY + 0.45, bzPos, pierDeckMat, 4);
       pushBoxCaster(bxCol, colCy, bzPos, 0.72, colH, 0.72);
       colliders.push({
-        minX: bxCol - 0.62,
-        maxX: bxCol + 0.62,
-        minZ: bzPos - 0.62,
-        maxZ: bzPos + 0.62,
+        minX: bxCol - 0.52,
+        maxX: bxCol + 0.52,
+        minZ: bzPos - 0.52,
+        maxZ: bzPos + 0.52,
         minY: baseY,
-        maxY: railY,
+        maxY: railY - 1.4,
       });
     }
     addBox(colOff * 2 + 1.4, 0.78, 0.78, railX, railY - 1.45, bzPos, steelDarkMat, 6);
     if (bzPos >= INDUSTRIAL_PIER_MIN_Z) {
       addBox(colOff * 2, 0.36, 0.36, railX, baseY + colH * 0.48, bzPos, steelDarkMat, 6);
-      addBox(2.4, 0.42, 0.42, railX + colOff + 1.1, railY - 0.62, bzPos, steelDarkMat, 4);
+      addBox(2.8, 0.42, 0.42, railX + colOff + 1.2, railY - 0.58, bzPos, steelDarkMat, 4);
     }
   }
   skyObstacles.push({
@@ -804,10 +876,16 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   });
 
   // Walkable 2-flight industrial steel switchback stairs climbing Pier Deck (0.25m) -> Elevated Catwalk (13.65m)
-  const stairX1 = railX + 4.95;
-  const stairX2 = railX + 3.05;
+  // Positioned cleanly EAST of the elevated catwalk (railX + 4.35..8.15) with a Top Landing feeding west through the open catwalk gate!
+  const catDeckY = INDUSTRIAL_VIADUCT_PIER_Y - 0.15; // 13.65
   const midLandingY = 6.95;
-  addBox(1.8, 0.28, 17.5, stairX1, (INDUSTRIAL_PIER_DECK_Y + midLandingY) * 0.5, 122.0, steelDarkMat, 6, -0.39, 0, 0);
+  const stairX1 = railX + 7.15; // Flight 1: Pier Deck (114) -> Mid Landing (130)
+  const stairX2 = railX + 5.25; // Flight 2: Mid Landing (130) -> Top Landing (114)
+  const fl1Pitch = -Math.atan2(midLandingY - INDUSTRIAL_PIER_DECK_Y, 16.0);
+  const fl2Pitch = Math.atan2(catDeckY - midLandingY, 16.0);
+  const flLen = Math.hypot(16.0, midLandingY - INDUSTRIAL_PIER_DECK_Y);
+  addBox(1.8, 0.28, flLen, stairX1, (INDUSTRIAL_PIER_DECK_Y + midLandingY) * 0.5, 122.0, steelDarkMat, 6, fl1Pitch, 0, 0);
+  addBox(0.09, 0.08, flLen, stairX1 + 0.85, (INDUSTRIAL_PIER_DECK_Y + midLandingY) * 0.5 + 0.98, 122.0, safetyYellowMat, 6, fl1Pitch, 0, 0);
   stairs.push({
     minX: stairX1 - 0.9,
     maxX: stairX1 + 0.9,
@@ -818,9 +896,14 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     yLow: INDUSTRIAL_PIER_DECK_Y,
     yHigh: midLandingY,
   });
-  addBox(4.0, 0.28, 3.6, railX + 4.0, midLandingY - 0.14, 131.8, pierTimberMat, 6);
-  floors.push({ minX: railX + 2.0, maxX: railX + 6.0, minZ: 130.0, maxZ: 133.6, y: midLandingY });
-  addBox(1.8, 0.28, 17.5, stairX2, (midLandingY + INDUSTRIAL_VIADUCT_PIER_Y - 0.15) * 0.5, 122.0, steelDarkMat, 6, 0.39, 0, 0);
+  // Mid Landing (z ∈ [130.0, 133.8], x ∈ [railX + 4.35, railX + 8.05])
+  addBox(3.8, 0.28, 3.8, railX + 6.2, midLandingY - 0.14, 131.9, pierTimberMat, 6);
+  addBox(3.8, 0.1, 0.1, railX + 6.2, midLandingY + 0.98, 133.7, safetyYellowMat, 4);
+  addBox(0.1, 0.1, 3.8, railX + 8.05, midLandingY + 0.98, 131.9, safetyYellowMat, 4);
+  floors.push({ minX: railX + 4.3, maxX: railX + 8.1, minZ: 130.0, maxZ: 133.8, y: midLandingY });
+  // Flight 2 (Mid Landing 130 -> Top Landing 114)
+  addBox(1.8, 0.28, flLen, stairX2, (midLandingY + catDeckY) * 0.5, 122.0, steelDarkMat, 6, fl2Pitch, 0, 0);
+  addBox(0.09, 0.08, flLen, stairX2 - 0.85, (midLandingY + catDeckY) * 0.5 + 0.98, 122.0, safetyYellowMat, 6, fl2Pitch, 0, 0);
   stairs.push({
     minX: stairX2 - 0.9,
     maxX: stairX2 + 0.9,
@@ -829,12 +912,18 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     axis: 'z',
     dir: -1,
     yLow: midLandingY,
-    yHigh: INDUSTRIAL_VIADUCT_PIER_Y - 0.15,
+    yHigh: catDeckY,
   });
-  for (const sx of [railX + 2.2, railX + 5.8]) {
-    addBox(0.36, midLandingY, 0.36, sx, midLandingY * 0.5, 133.2, steelDarkMat, 4);
+  // Top Landing connecting Flight 2 seamlessly west into the open Elevated Catwalk gate (z ∈ [110.4, 114.2])
+  addBox(2.2, 0.28, 3.8, railX + 5.25, catDeckY - 0.14, 112.3, pierTimberMat, 6);
+  addBox(2.2, 0.1, 0.1, railX + 5.25, catDeckY + 0.98, 110.48, safetyYellowMat, 4);
+  addBox(0.1, 0.1, 3.8, railX + 6.28, catDeckY + 0.98, 112.3, safetyYellowMat, 4);
+  floors.push({ minX: railX + 4.1, maxX: railX + 6.3, minZ: 110.4, maxZ: 114.2, y: catDeckY });
+  for (const sx of [railX + 4.5, railX + 7.9]) {
+    addBox(0.36, midLandingY, 0.36, sx, midLandingY * 0.5, 133.4, steelDarkMat, 4);
   }
-  pushBoxCaster(railX + 4.0, midLandingY * 0.5, 123.5, 4.0, midLandingY, 19.0);
+  addBox(0.36, catDeckY - INDUSTRIAL_PIER_DECK_Y, 0.36, railX + 6.15, (INDUSTRIAL_PIER_DECK_Y + catDeckY) * 0.5, 110.7, steelDarkMat, 4);
+  pushBoxCaster(railX + 6.2, midLandingY * 0.5, 123.5, 4.0, midLandingY, 22.0);
 
   // 8 Giant Gravity Ore-Dumping Pocket Hoppers & Hinged Steel Chutes overhanging the Bulk Hauler's holds
   const chuteBeaconMeshes: THREE.Mesh[] = [];
@@ -881,40 +970,43 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   const sternZ = shipCz + halfLen; // 408.0
 
   // Watertight lower hull (below cargo hold floor y = -3.0..3.2m) + upper sculpted bow & stern sections
+  // Reaches full beam ±16.0m cleanly at z = 154.0 (-118) and tapers smoothly past z = 386.0 (+114)!
   const fullHullPolyXZ: Array<[number, number]> = [
     [0.0, -halfLen],
-    [6.8, -halfLen + 11.0],
-    [13.2, -halfLen + 26.0],
-    [halfBeam, -halfLen + 44.0],
-    [halfBeam, halfLen - 34.0],
-    [13.0, halfLen - 16.0],
-    [6.4, halfLen - 4.0],
+    [7.5, -halfLen + 7.0],
+    [13.5, -halfLen + 13.0],
+    [halfBeam, -halfLen + 18.0],
+    [halfBeam, halfLen - 22.0],
+    [13.0, halfLen - 12.0],
+    [6.5, halfLen - 4.0],
     [0.0, halfLen],
-    [-6.4, halfLen - 4.0],
-    [-13.0, halfLen - 16.0],
-    [-halfBeam, halfLen - 34.0],
-    [-halfBeam, -halfLen + 44.0],
-    [-13.2, -halfLen + 26.0],
-    [-6.8, -halfLen + 11.0],
+    [-6.5, halfLen - 4.0],
+    [-13.0, halfLen - 12.0],
+    [-halfBeam, halfLen - 22.0],
+    [-halfBeam, -halfLen + 18.0],
+    [-13.5, -halfLen + 13.0],
+    [-7.5, -halfLen + 7.0],
   ];
   const bowUpperPolyXZ: Array<[number, number]> = [
     [0.0, -halfLen],
-    [6.8, -halfLen + 11.0],
-    [13.2, -halfLen + 26.0],
+    [7.5, -halfLen + 7.0],
+    [13.5, -halfLen + 13.0],
+    [halfBeam, 154.0 - shipCz],
     [halfBeam, 158.0 - shipCz],
     [-halfBeam, 158.0 - shipCz],
-    [-13.2, -halfLen + 26.0],
-    [-6.8, -halfLen + 11.0],
+    [-halfBeam, 154.0 - shipCz],
+    [-13.5, -halfLen + 13.0],
+    [-7.5, -halfLen + 7.0],
   ];
   const sternUpperPolyXZ: Array<[number, number]> = [
     [halfBeam, 342.0 - shipCz],
-    [halfBeam, halfLen - 34.0],
-    [13.0, halfLen - 16.0],
-    [6.4, halfLen - 4.0],
+    [halfBeam, halfLen - 22.0],
+    [13.0, halfLen - 12.0],
+    [6.5, halfLen - 4.0],
     [0.0, halfLen],
-    [-6.4, halfLen - 4.0],
-    [-13.0, halfLen - 16.0],
-    [-halfBeam, halfLen - 34.0],
+    [-6.5, halfLen - 4.0],
+    [-13.0, halfLen - 12.0],
+    [-halfBeam, halfLen - 22.0],
     [-halfBeam, 342.0 - shipCz],
   ];
 
@@ -958,6 +1050,10 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   // Upper solid Bow (z=136..158) & Aft/Stern (z=342..408) from holdFloorY (3.2m) up to deckY (9.2m)
   addExtrudedPolyBand(bowUpperPolyXZ, holdFloorY, deckY, 1.0, shipHullBlackMat, true);
   addExtrudedPolyBand(sternUpperPolyXZ, holdFloorY, deckY, 1.0, shipHullBlackMat, true);
+  // Main deck planking over fore apron (z = 153.5..158.2) & aft/stern fantail (z = 342..404)
+  addBox(halfBeam * 2 - 0.4, 0.12, 4.9, shipCx, deckY - 0.04, 155.8, shipDeckMat, 12);
+  addBox(halfBeam * 2 - 0.4, 0.12, 44.0, shipCx, deckY - 0.04, 364.0, shipDeckMat, 14);
+  addBox(22.0, 0.12, 16.0, shipCx, deckY - 0.04, 394.0, shipDeckMat, 10);
 
   // Midship Port & Starboard Hollow Hull Wing Tanks (x ∈ [-2075, -2067.8] and [-2050.2, -2043], y = 3.2..9.2m)
   // This leaves all 8 cargo holds genuinely 6.0m DEEP & OPEN inside the ship!
@@ -977,8 +1073,8 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   pushBoxCaster(shipCx, 0.4, midCenterZ, halfBeam * 2, 5.6, midLen);
 
   // Sheer trim & painted ship nameplates
-  addBox(0.18, 0.36, 198.0, shipCx + halfBeam + 0.08, deckY - 0.5, shipCz + 4.0, shipSuperMat, 10);
-  addBox(0.18, 0.36, 198.0, shipCx - halfBeam - 0.08, deckY - 0.5, shipCz + 4.0, shipSuperMat, 10);
+  addBox(0.18, 0.36, 224.0, shipCx + halfBeam + 0.08, deckY - 0.5, 268.0, shipSuperMat, 10);
+  addBox(0.18, 0.36, 224.0, shipCx - halfBeam - 0.08, deckY - 0.5, 268.0, shipSuperMat, 10);
   addBox(0.18, 2.2, 14.0, shipCx + halfBeam + 0.12, deckY - 2.4, 188.0, shipNameMat, 14);
   addBox(0.18, 2.2, 14.0, shipCx - halfBeam - 0.12, deckY - 2.4, 188.0, shipNameMat, 14);
   addBox(0.18, 2.2, 14.0, shipCx + halfBeam + 0.12, deckY - 2.4, 362.0, shipNameMat, 14);
@@ -986,27 +1082,29 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     addBox(0.85, 2.8, 1.8, shipCx + sgn * 10.6, 5.8, bowZ + 20.0, steelRustMat, 4);
   }
 
-  // Main Cargo Deck Side Walkways & Fore/Aft Aprons
+  // Main Cargo Deck Side Walkways, Wide Fore/Aft Aprons & Stern Fantail
   floors.push(
-    { minX: shipCx - halfBeam + 0.5, maxX: shipCx - 8.8, minZ: 156.0, maxZ: 362.0, y: deckY },
-    { minX: shipCx + 8.8, maxX: shipCx + halfBeam - 0.5, minZ: 156.0, maxZ: 362.0, y: deckY },
-    { minX: shipCx - 12.5, maxX: shipCx + 12.5, minZ: 154.0, maxZ: 158.6, y: deckY },
-    { minX: shipCx - 14.8, maxX: shipCx + 14.8, minZ: 341.8, maxZ: 362.0, y: deckY }
+    { minX: shipCx - halfBeam + 0.4, maxX: shipCx - 8.6, minZ: 153.5, maxZ: 392.0, y: deckY },
+    { minX: shipCx + 8.6, maxX: shipCx + halfBeam - 0.4, minZ: 153.5, maxZ: 392.0, y: deckY },
+    { minX: shipCx - halfBeam + 0.4, maxX: shipCx + halfBeam - 0.4, minZ: 153.5, maxZ: 158.6, y: deckY },
+    { minX: shipCx - halfBeam + 0.4, maxX: shipCx + halfBeam - 0.4, minZ: 341.4, maxZ: 362.0, y: deckY },
+    { minX: shipCx - 12.2, maxX: shipCx + 12.2, minZ: 391.2, maxZ: 403.5, y: deckY }
   );
 
-  // Outer Deck Bulwarks & Safety Rails (open at the 2 starboard gangway landing gates z = 152..156 and 350..354)
-  addBox(0.32, 1.15, 206.0, shipCx - halfBeam + 0.2, deckY + 0.58, 259.0, shipSuperMat, 10);
+  // Outer Deck Bulwarks & Safety Rails (cleanly OPEN at the 2 starboard gangway landing gates z = 158..162 and 350..354!)
+  addBox(0.32, 1.15, 238.5, shipCx - halfBeam + 0.2, deckY + 0.58, 272.75, shipSuperMat, 10);
   colliders.push({
     minX: shipCx - halfBeam - 0.2,
     maxX: shipCx - halfBeam + 0.55,
-    minZ: 156.0,
-    maxZ: 364.0,
+    minZ: 153.5,
+    maxZ: 392.5,
     minY: deckY - 0.4,
     maxY: deckY + 1.6,
   });
   for (const [z0, z1] of [
-    [157.0, 349.0],
-    [355.0, 364.0],
+    [153.5, 158.0],
+    [162.0, 350.0],
+    [354.0, 392.5],
   ] as const) {
     const len = z1 - z0;
     addBox(0.32, 1.15, len, shipCx + halfBeam - 0.2, deckY + 0.58, (z0 + z1) * 0.5, shipSuperMat, 10);
@@ -1019,6 +1117,13 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       maxY: deckY + 1.6,
     });
   }
+  // Stern fantail perimeter safety bulwark & colliders
+  addBox(24.4, 1.15, 0.32, shipCx, deckY + 0.58, 403.4, shipSuperMat, 8);
+  colliders.push(
+    { minX: shipCx - 12.6, maxX: shipCx + 12.6, minZ: 403.1, maxZ: 403.8, minY: deckY - 0.4, maxY: deckY + 1.6 },
+    { minX: shipCx - 12.6, maxX: shipCx - 12.0, minZ: 392.0, maxZ: 403.5, minY: deckY - 0.4, maxY: deckY + 1.6 },
+    { minX: shipCx + 12.0, maxX: shipCx + 12.6, minZ: 392.0, maxZ: 403.5, minY: deckY - 0.4, maxY: deckY + 1.6 }
+  );
 
   // 8 Cavernous Open Walkable Bulk Cargo Holds + Sculpted Coal/Ore Piles + Vertical Steel Ladders Out!
   interface CargoHoldSpec {
@@ -1144,37 +1249,51 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       addBox(hW + 0.2, 0.14, bulkD, shipCx, deckY - 0.04, bridgeZ, shipDeckMat, 10);
       pushBoxCaster(shipCx, holdFloorY + wingH * 0.5, bridgeZ, hW + 0.4, wingH, bulkD);
       floors.push({
-        minX: shipCx - halfBeam + 0.5,
-        maxX: shipCx + halfBeam - 0.5,
-        minZ: bridgeZ - 4.1,
-        maxZ: bridgeZ + 4.1,
+        minX: shipCx - halfBeam + 0.4,
+        maxX: shipCx + halfBeam - 0.4,
+        minZ: bridgeZ - 4.2,
+        maxZ: bridgeZ + 4.2,
         y: deckY,
       });
     }
   }
 
-  // Raised Forecastle Bow Deck (z = 138..158, y = 11.4m) + Winches + Forward Mast + Access Stairs
+  // Raised Forecastle Bow Deck (z = 139..153.5, y = 11.4m) — leaves a clean 4.7m fore-deck apron clear of Hold 1 (z = 158.2)!
   const fcY = INDUSTRIAL_SHIP_FORECASTLE_Y;
-  addBox(16.0, fcY - deckY, 18.0, shipCx, (deckY + fcY) * 0.5, 149.0, shipHullBlackMat, 10);
-  addBox(16.4, 0.25, 18.4, shipCx, fcY - 0.12, 149.0, shipDeckMat, 10);
-  pushBoxCaster(shipCx, (deckY + fcY) * 0.5, 149.0, 16.0, fcY - deckY, 18.0);
-  floors.push({ minX: shipCx - 7.8, maxX: shipCx + 7.8, minZ: 140.5, maxZ: 158.0, y: fcY });
-  addBox(2.2, 0.24, 4.6, shipCx + 5.0, (deckY + fcY) * 0.5, 159.8, steelDarkMat, 4, 0.48, 0, 0);
+  addBox(16.0, fcY - deckY, 14.5, shipCx, (deckY + fcY) * 0.5, 146.25, shipHullBlackMat, 10);
+  addBox(16.4, 0.25, 14.9, shipCx, fcY - 0.12, 146.25, shipDeckMat, 10);
+  pushBoxCaster(shipCx, (deckY + fcY) * 0.5, 146.25, 16.0, fcY - deckY, 14.5);
+  colliders.push(
+    // Solid forecastle bulkhead below fcY
+    { minX: shipCx - 8.2, maxX: shipCx + 8.2, minZ: 139.0, maxZ: 153.5, minY: deckY - 0.2, maxY: fcY - 0.15 },
+    // Bow perimeter safety rail colliders up on forecastle deck
+    { minX: shipCx - 8.4, maxX: shipCx + 8.4, minZ: 138.8, maxZ: 139.4, minY: fcY - 0.2, maxY: fcY + 1.4 },
+    { minX: shipCx - 8.4, maxX: shipCx - 7.8, minZ: 139.0, maxZ: 153.6, minY: fcY - 0.2, maxY: fcY + 1.4 },
+    { minX: shipCx + 7.8, maxX: shipCx + 8.4, minZ: 139.0, maxZ: 153.6, minY: fcY - 0.2, maxY: fcY + 1.4 }
+  );
+  // Forecastle perimeter safety rails (open at starboard access stairs x ∈ [shipCx + 5.0, shipCx + 7.2])
+  addBox(16.4, 1.0, 0.14, shipCx, fcY + 0.5, 139.05, shipSuperMat, 8);
+  addBox(0.14, 1.0, 14.8, shipCx - 8.05, fcY + 0.5, 146.25, shipSuperMat, 8);
+  addBox(0.14, 1.0, 14.8, shipCx + 8.05, fcY + 0.5, 146.25, shipSuperMat, 8);
+  floors.push({ minX: shipCx - 8.0, maxX: shipCx + 8.0, minZ: 139.2, maxZ: 153.6, y: fcY });
+  // Forecastle Access Stairs cleanly on the fore-deck apron (z ∈ [153.4, 157.8], completely clear of Hold 1!)
+  const fcStPitch = Math.atan2(fcY - deckY, 4.4);
+  addBox(2.2, 0.24, Math.hypot(4.4, fcY - deckY), shipCx + 6.1, (deckY + fcY) * 0.5, 155.6, steelDarkMat, 4, fcStPitch, 0, 0);
   stairs.push({
-    minX: shipCx + 3.9,
-    maxX: shipCx + 6.1,
-    minZ: 157.8,
-    maxZ: 162.0,
+    minX: shipCx + 5.0,
+    maxX: shipCx + 7.2,
+    minZ: 153.4,
+    maxZ: 157.8,
     axis: 'z',
     dir: -1,
     yLow: deckY,
     yHigh: fcY,
   });
-  addBox(5.2, 1.4, 2.2, shipCx, fcY + 0.7, 147.0, steelDarkMat, 4);
-  addCyl(0.28, 0.52, 22.0, 8, shipCx, fcY + 11.0, 153.5, shipSuperMat);
-  addBox(12.0, 0.26, 0.26, shipCx, fcY + 17.5, 153.5, shipSuperMat, 6);
-  addBox(0.55, 0.55, 0.55, shipCx, fcY + 22.3, 153.5, amberBeaconMat, 2);
-  pushTemplateCaster(cyl8Occluder, shipCx, fcY + 11.0, 153.5, 0.48, 22.0, 0.48);
+  addBox(5.2, 1.4, 2.2, shipCx, fcY + 0.7, 144.0, steelDarkMat, 4);
+  addCyl(0.28, 0.52, 22.0, 8, shipCx, fcY + 11.0, 149.5, shipSuperMat);
+  addBox(12.0, 0.26, 0.26, shipCx, fcY + 17.5, 149.5, shipSuperMat, 6);
+  addBox(0.55, 0.55, 0.55, shipCx, fcY + 22.3, 149.5, amberBeaconMat, 2);
+  pushTemplateCaster(cyl8Occluder, shipCx, fcY + 11.0, 149.5, 0.48, 22.0, 0.48);
 
   // Multi-Tier Aft Superstructure, Navigation Bridge & Giant Smokestack Funnel
   const aftZ = 376.0;
@@ -1192,10 +1311,20 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
 
   const brY = INDUSTRIAL_SHIP_BRIDGE_Y; // 21.0
   addBox(32.0, 0.35, 6.2, shipCx, brY - 0.15, aftZ - 5.5, shipDeckMat, 12);
+  // Starboard bridge stair landing apron connecting Flight 3 seamlessly onto the bridge wing!
+  addBox(3.4, 0.35, 2.5, shipCx + 14.1, brY - 0.15, aftZ - 9.75, shipDeckMat, 6);
   addBox(14.5, 3.2, 5.8, shipCx, brY + 1.6, aftZ - 5.2, shipSuperMat, 10);
+  colliders.push({ minX: shipCx - 7.3, maxX: shipCx + 7.3, minZ: aftZ - 8.2, maxZ: aftZ - 2.3, minY: brY, maxY: brY + 3.4 });
   addBox(15.2, 0.35, 6.4, shipCx, brY + 3.35, aftZ - 5.2, shipDeckMat, 10);
   addBox(13.2, 1.35, 0.16, shipCx, brY + 1.9, aftZ - 8.16, warmWinMat, 10);
-  addBox(32.0, 1.15, 0.24, shipCx, brY + 0.58, aftZ - 8.55, shipSuperMat, 10);
+  // Front bridge dodger rail — stops cleanly at shipCx + 12.4 so Flight 3 walks straight onto the starboard bridge wing!
+  addBox(28.4, 1.15, 0.24, shipCx - 1.8, brY + 0.58, aftZ - 8.55, shipSuperMat, 10);
+  colliders.push(
+    { minX: shipCx - halfBeam, maxX: shipCx + 12.4, minZ: aftZ - 8.75, maxZ: aftZ - 8.35, minY: brY - 0.2, maxY: brY + 1.4 },
+    { minX: shipCx - halfBeam - 0.2, maxX: shipCx - halfBeam + 0.4, minZ: aftZ - 8.7, maxZ: aftZ - 2.3, minY: brY - 0.2, maxY: brY + 1.4 },
+    { minX: shipCx + halfBeam - 0.4, maxX: shipCx + halfBeam + 0.2, minZ: aftZ - 11.0, maxZ: aftZ - 2.3, minY: brY - 0.2, maxY: brY + 1.4 },
+    { minX: shipCx - halfBeam, maxX: shipCx + halfBeam, minZ: aftZ - 2.5, maxZ: aftZ - 2.1, minY: brY - 0.2, maxY: brY + 1.4 }
+  );
   addBox(0.55, 0.55, 0.55, shipCx - halfBeam + 0.3, brY + 1.35, aftZ - 8.4, navRedMat, 2);
   addBox(0.55, 0.55, 0.55, shipCx + halfBeam - 0.3, brY + 1.35, aftZ - 8.4, navGreenMat, 2);
   pushBoxCaster(shipCx, brY + 1.6, aftZ - 5.2, 14.8, 3.4, 6.0);
@@ -1207,17 +1336,22 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     if (Math.abs(wx) <= 6.0) addBox(1.2, 0.9, 0.16, shipCx + wx, 19.2, aftZ - 10.08, warmWinMat, 4);
   }
 
+  // Full walkable Tier 1, Tier 2, Navigation Bridge Wing & Flight 3 Top Landing floors!
   floors.push(
-    { minX: shipCx - 13.2, maxX: shipCx + 13.2, minZ: aftZ - 16.2, maxZ: aftZ - 11.0, y: 13.3 },
-    { minX: shipCx - 10.6, maxX: shipCx + 10.6, minZ: aftZ - 11.2, maxZ: aftZ - 9.2, y: 17.1 },
-    { minX: shipCx - halfBeam + 0.3, maxX: shipCx + halfBeam - 0.3, minZ: aftZ - 8.4, maxZ: aftZ - 2.5, y: brY }
+    { minX: shipCx - 13.2, maxX: shipCx + 13.2, minZ: aftZ - 16.2, maxZ: aftZ + 16.0, y: 13.3 },
+    { minX: shipCx - 10.6, maxX: shipCx + 10.6, minZ: aftZ - 11.2, maxZ: aftZ + 13.0, y: 17.1 },
+    { minX: shipCx - halfBeam + 0.3, maxX: shipCx + halfBeam - 0.3, minZ: aftZ - 8.6, maxZ: aftZ - 2.3, y: brY },
+    { minX: shipCx + 12.4, maxX: shipCx + halfBeam - 0.3, minZ: aftZ - 10.9, maxZ: aftZ - 8.4, y: brY }
   );
-  addBox(2.0, 0.24, 7.6, shipCx + 11.5, (deckY + 13.3) * 0.5, aftZ - 19.2, steelDarkMat, 4, -0.52, 0, 0);
+  const aftP1 = -Math.atan2(13.3 - deckY, 7.0);
+  addBox(2.0, 0.24, Math.hypot(7.0, 13.3 - deckY), shipCx + 11.5, (deckY + 13.3) * 0.5, aftZ - 19.3, steelDarkMat, 4, aftP1, 0, 0);
   stairs.push({ minX: shipCx + 10.5, maxX: shipCx + 12.5, minZ: aftZ - 22.8, maxZ: aftZ - 15.8, axis: 'z', dir: 1, yLow: deckY, yHigh: 13.3 });
-  addBox(2.0, 0.24, 6.2, shipCx + 8.5, (13.3 + 17.1) * 0.5, aftZ - 13.6, steelDarkMat, 4, -0.58, 0, 0);
+  const aftP2 = -Math.atan2(17.1 - 13.3, 5.4);
+  addBox(2.0, 0.24, Math.hypot(5.4, 17.1 - 13.3), shipCx + 8.5, (13.3 + 17.1) * 0.5, aftZ - 13.3, steelDarkMat, 4, aftP2, 0, 0);
   stairs.push({ minX: shipCx + 7.5, maxX: shipCx + 9.5, minZ: aftZ - 16.0, maxZ: aftZ - 10.6, axis: 'z', dir: 1, yLow: 13.3, yHigh: 17.1 });
-  addBox(5.6, 0.24, 2.0, shipCx + 11.5, (17.1 + brY) * 0.5, aftZ - 9.8, steelDarkMat, 4, 0, 0, 0.62);
-  stairs.push({ minX: shipCx + 8.8, maxX: shipCx + 14.2, minZ: aftZ - 10.8, maxZ: aftZ - 8.6, axis: 'x', dir: 1, yLow: 17.1, yHigh: brY });
+  const aftP3 = Math.atan2(brY - 17.1, 4.6);
+  addBox(Math.hypot(4.6, brY - 17.1), 0.24, 2.0, shipCx + 11.1, (17.1 + brY) * 0.5, aftZ - 9.7, steelDarkMat, 4, 0, 0, aftP3);
+  stairs.push({ minX: shipCx + 8.8, maxX: shipCx + 13.4, minZ: aftZ - 10.8, maxZ: aftZ - 8.6, axis: 'x', dir: 1, yLow: 17.1, yHigh: brY });
 
   const funZ = aftZ + 6.5;
   addCyl(2.6, 3.1, 13.5, 12, shipCx, 23.8, funZ, shipHullBlackMat, 0.14, 0, 0);
@@ -1255,20 +1389,26 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
 
   // ===========================================================================
   // 5. TWO WALKABLE STEEL BOARDING GANGWAYS (Pier Deck 0.25m -> Ship Main Deck 9.2m)
+  //    Aligned cleanly to full-beam ship starboard gates at z = 160.0 and z = 352.0!
   // ===========================================================================
-  const gangwayZs: readonly number[] = [154.0, 352.0];
+  const gangwayZs: readonly number[] = [160.0, 352.0];
   for (let gi = 0; gi < gangwayZs.length; gi++) {
     const gz = gangwayZs[gi];
-    const rampStartZ = gi === 0 ? gz - 21.0 : gz + 21.0;
     const dirZ: 1 | -1 = gi === 0 ? 1 : -1;
-    const rampMinZ = Math.min(rampStartZ, gz - dirZ * 1.5);
-    const rampMaxZ = Math.max(rampStartZ, gz - dirZ * 1.5);
+    const rampStartZ = gz - dirZ * 22.0; // gi=0: 138.0 -> 158.3; gi=1: 374.0 -> 353.7
+    const rampEndZ = gz - dirZ * 1.7;
+    const rampMinZ = Math.min(rampStartZ, rampEndZ);
+    const rampMaxZ = Math.max(rampStartZ, rampEndZ);
     const rampMidZ = (rampMinZ + rampMaxZ) * 0.5;
     const rampLen = rampMaxZ - rampMinZ;
+    const rampHyp = Math.hypot(rampLen, deckY - INDUSTRIAL_PIER_DECK_Y);
     const rampPitch = Math.atan2(deckY - INDUSTRIAL_PIER_DECK_Y, rampLen) * -dirZ;
-    const rampX = INDUSTRIAL_PIER_MIN_X + 1.55;
+    const rampX = INDUSTRIAL_PIER_MIN_X + 1.85; // -2040.15 (cleanly clear of west pier rail!)
 
-    addBox(2.4, 0.26, Math.hypot(rampLen, deckY - INDUSTRIAL_PIER_DECK_Y), rampX, (INDUSTRIAL_PIER_DECK_Y + deckY) * 0.5, rampMidZ, steelDarkMat, 8, rampPitch, 0, 0);
+    // Inclined ramp deck + side handrails + support trestles
+    addBox(2.4, 0.26, rampHyp, rampX, (INDUSTRIAL_PIER_DECK_Y + deckY) * 0.5, rampMidZ, steelDarkMat, 8, rampPitch, 0, 0);
+    addBox(0.09, 0.08, rampHyp, rampX - 1.15, (INDUSTRIAL_PIER_DECK_Y + deckY) * 0.5 + 0.96, rampMidZ, safetyYellowMat, 6, rampPitch, 0, 0);
+    addBox(0.09, 0.08, rampHyp, rampX + 1.15, (INDUSTRIAL_PIER_DECK_Y + deckY) * 0.5 + 0.96, rampMidZ, safetyYellowMat, 6, rampPitch, 0, 0);
     for (let t = 0.25; t <= 0.95; t += 0.25) {
       const sz = rampStartZ + dirZ * rampLen * t;
       const sy = THREE.MathUtils.lerp(INDUSTRIAL_PIER_DECK_Y, deckY, t);
@@ -1285,11 +1425,24 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       yLow: INDUSTRIAL_PIER_DECK_Y,
       yHigh: deckY,
     });
-    addBox(5.2, 0.28, 3.4, -2041.6, deckY - 0.14, gz, pierTimberMat, 6);
-    addBox(5.2, 1.05, 0.14, -2041.6, deckY + 0.52, gz - 1.65, safetyYellowMat, 4);
-    addBox(5.2, 1.05, 0.14, -2041.6, deckY + 0.52, gz + 1.65, safetyYellowMat, 4);
+
+    // Upper cross-bridge spanning pier ramp top (-2038.9) seamlessly west onto Ship Starboard Deck (-2044.4)!
+    addBox(5.6, 0.28, 3.6, -2041.65, deckY - 0.14, gz, pierTimberMat, 6);
+    // Outer closed rail (opposite the ramp entry side)
+    const closedSideZ = gz + dirZ * 1.72;
+    const entrySideZ = gz - dirZ * 1.72;
+    addBox(5.6, 1.02, 0.14, -2041.65, deckY + 0.51, closedSideZ, safetyYellowMat, 4);
+    // Entry-side rail ONLY over the water gap (x ∈ [-2044.4, -2041.4]), leaving ramp entry x ∈ [-2041.35, -2038.95] 100% OPEN!
+    addBox(3.0, 1.02, 0.14, -2042.9, deckY + 0.51, entrySideZ, safetyYellowMat, 4);
+    // East outer safety rail closing off the outer edge of the 9.2m landing
+    addBox(0.14, 1.02, 3.6, -2038.9, deckY + 0.51, gz, safetyYellowMat, 4);
+    colliders.push(
+      { minX: -2044.4, maxX: -2038.8, minZ: closedSideZ - 0.18, maxZ: closedSideZ + 0.18, minY: deckY - 0.2, maxY: deckY + 1.4 },
+      { minX: -2044.4, maxX: -2041.4, minZ: entrySideZ - 0.18, maxZ: entrySideZ + 0.18, minY: deckY - 0.2, maxY: deckY + 1.4 },
+      { minX: -2039.05, maxX: -2038.7, minZ: gz - 1.85, maxZ: gz + 1.85, minY: deckY - 0.2, maxY: deckY + 1.4 }
+    );
     pushBoxCaster(-2041.6, deckY * 0.5, rampMidZ, 3.2, deckY, rampLen);
-    floors.push({ minX: -2044.2, maxX: -2039.0, minZ: gz - 1.7, maxZ: gz + 1.7, y: deckY });
+    floors.push({ minX: -2044.6, maxX: -2038.8, minZ: gz - 1.8, maxZ: gz + 1.8, y: deckY });
   }
 
   // Bake static geometry
@@ -1511,18 +1664,21 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     chuteFxList.push({ holdIdx: hi, group: g, streamMesh, spoutMesh, plumes });
   }
 
-  // --- Ground height resolution: Coal Boarding Platform, Pier 84, Gangways, Catwalk, Ship Decks & Recessed Holds! ---
+  // --- Ground height resolution: Full Rail Corridor (Coal Siding -> Shunting Ramp -> Viaduct -> Pier 84), Gangways, Catwalk, Ship Decks & Holds! ---
   const getGroundHeightAt = (x: number, z: number, currentFootY = 0): number | null => {
-    // Fast-reject outside Coal Heap siding (z ∈ [-592, -528]) and Pier/Ship (z ∈ [103, 448])
-    const inCoalZone = x >= -2035.0 && x <= -2028.0 && z >= -590.0 && z <= -530.0;
+    const inRailCorridor =
+      x >= railX - 2.35 &&
+      x <= railX + 8.5 &&
+      z >= INDUSTRIAL_VIADUCT_NORTH_Z - 1.5 &&
+      z <= INDUSTRIAL_VIADUCT_SOUTH_Z + 1.5;
     const inPierShipZone =
       x >= INDUSTRIAL_SHIP_CENTER_X - INDUSTRIAL_SHIP_HALF_BEAM - 3.0 &&
       x <= INDUSTRIAL_PIER_MAX_X + 2.0 &&
       z >= INDUSTRIAL_PIER_MIN_Z - 2.0 &&
       z <= INDUSTRIAL_PIER_MAX_Z + 2.0;
-    if (!inCoalZone && !inPierShipZone) return null;
+    if (!inRailCorridor && !inPierShipZone) return null;
 
-    // 1. Check Recessed Walkable Cargo Holds (floor at y = 3.2m + walkable coal mound up to ~5.8m!)
+    // 1. Check Recessed Walkable Cargo Holds (floor at y = 3.2m + walkable coal mound up to ~6.5m!)
     if (inPierShipZone && x >= shipCx - 9.0 && x <= shipCx + 9.0 && z >= 157.0 && z <= 343.0) {
       for (let hi = 0; hi < holdSpecs.length; hi++) {
         const hs = holdSpecs[hi];
@@ -1540,7 +1696,21 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       }
     }
 
-    // 2. Stairs / Ramps (strictly within ±1.65m of currentFootY so upper catwalks never snap to lower stairs!)
+    // 2. Continuous Walkable Coal Rail Track Deck (Coal Siding -> Shunting Ramp -> Elevated Foundry Viaduct -> Pier 84 High-Line!)
+    if (
+      x >= railX - 2.15 &&
+      x <= railX + 2.15 &&
+      z >= INDUSTRIAL_VIADUCT_NORTH_Z &&
+      z <= INDUSTRIAL_VIADUCT_SOUTH_Z
+    ) {
+      const trackDeckY = Math.max(0.16, evalIndustrialRailY(z) - 0.16);
+      const trackDiff = Math.abs(trackDeckY - currentFootY);
+      if (trackDiff <= 1.65 || (trackDeckY <= 1.1 && currentFootY <= 1.45)) {
+        return trackDeckY;
+      }
+    }
+
+    // 3. Stairs / Ramps (strictly within ±1.65m of currentFootY so upper catwalks/decks never snap to lower stairs!)
     let bestStairY: number | null = null;
     let bestStairDiff = Infinity;
     for (let i = 0; i < stairs.length; i++) {
@@ -1561,7 +1731,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     }
     if (bestStairY !== null) return bestStairY;
 
-    // 3. Floors / Platforms / Ship Decks (nearest floor at or within +1.5m above currentFootY)
+    // 4. Floors / Platforms / Ship Decks (nearest floor at or within +1.5m above currentFootY)
     let bestFloorY: number | null = null;
     let bestFloorDiff = Infinity;
     for (let i = 0; i < floors.length; i++) {
@@ -1575,7 +1745,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       }
     }
     if (bestFloorY !== null) {
-      // Smooth seawall entry ramp at Pier 84 root (z ∈ [105, 108])
+      // Smooth seawall entry ramp at Pier 84 root (z ∈ [105, 107.8])
       if (
         Math.abs(bestFloorY - INDUSTRIAL_PIER_DECK_Y) < 0.05 &&
         z >= INDUSTRIAL_PIER_MIN_Z - 0.6 &&
@@ -1593,11 +1763,14 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     if (z >= -594 && z <= -526 && x >= -2062 && x <= -2024) {
       return 'Metropolis Coal Heap · Conveyor Loading Station';
     }
+    if (z > -526 && z < INDUSTRIAL_PIER_MIN_Z && Math.abs(x - railX) <= 3.5 && y > 2.2) {
+      return 'Metropolis Steel · Elevated Coal Shunting Viaduct';
+    }
     if (z >= INDUSTRIAL_PIER_MIN_Z - 1 && z <= INDUSTRIAL_PIER_MAX_Z + 2) {
       if (x >= shipCx - halfBeam - 2 && x <= shipCx + halfBeam + 1.5 && z >= bowZ - 2 && z <= sternZ + 2) {
         if (y >= brY - 0.8) return 'SS Metropolis Titan · Navigation Bridge';
         if (z >= aftZ - 16) return 'SS Metropolis Titan · Aft Deckhouse';
-        if (z <= 159) return 'SS Metropolis Titan · Forecastle Bow';
+        if (z <= 155) return 'SS Metropolis Titan · Forecastle Bow';
         if (y < deckY - 0.5) return 'SS Metropolis Titan · Inside Bulk Cargo Hold';
         return 'SS Metropolis Titan · Bulk Cargo Deck';
       }
@@ -1640,12 +1813,12 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   // ===========================================================================
   // 7. COAL HEAP CONVEYOR LOADING -> SHUNT UP RAMP -> PIER DUMP STATE MACHINE
   // ===========================================================================
-  // Full loop duration = 128s:
-  //   0..28s  : CONVEYOR_LOADING — step Hoppers 0, 1, 2, 3 under Coal Conveyor at z = -540
-  //   28..66s : SHUNT_TO_PIER — switcher shunts loaded hoppers south up shunting ramp & out onto Pier 84!
-  //   66..94s : DUMPING_INTO_SHIP — Dump Step 1 (Hoppers 0 & 2 over Holds 7 & 6), then Dump Step 2 (Hoppers 1 & 3 over Holds 7 & 6)!
-  //   94..128s: RETURN_TO_COAL_HEAP — reverse empty hoppers back down ramp to Coal Heap!
-  const CYCLE_DUR = 128.0;
+  // Full loop duration = 108s:
+  //   0..28s  : CONVEYOR_LOADING — step Hoppers 0, 1, 2, 3 under Coal Conveyor (4 × 6s + 4s All-Aboard dwell!)
+  //   28..60s : SHUNT_TO_PIER — switcher shunts loaded hoppers south up shunting ramp & out onto Pier 84!
+  //   60..84s : DUMPING_INTO_SHIP — Dump Step 1 (Hoppers 0 & 2 over Holds 7 & 6), then Dump Step 2 (Hoppers 1 & 3)!
+  //   84..108s: RETURN_TO_COAL_HEAP — reverse empty hoppers back down ramp to Coal Heap!
+  const CYCLE_DUR = 108.0;
   const Z_LOAD_BASE = loaderZ; // -540.0
   const Z_DUMP_STEP_1 = INDUSTRIAL_HOLD_ZS[6]; // 310.0 (Hopper 0 -> Hold 7 [idx 6], Hopper 2 -> Hold 6 [idx 5])
   const Z_DUMP_STEP_2 = INDUSTRIAL_HOLD_ZS[6] + HOPPER_PITCH; // 322.0 (Hopper 1 -> Hold 7 [idx 6], Hopper 3 -> Hold 6 [idx 5])
@@ -1657,6 +1830,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
 
   let curPhase: IndustrialTrainPhase = 'CONVEYOR_LOADING';
   let curTrainSpeed = 0;
+  let lastCycleSec = 0;
   let activeDumpingHoldByHopper: [number | null, number | null, number | null, number | null] = [
     null,
     null,
@@ -1686,6 +1860,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     if (!nearComplex) return;
 
     const cyc = ((elapsed % CYCLE_DUR) + CYCLE_DUR) % CYCLE_DUR;
+    lastCycleSec = cyc;
     let leadZ = Z_LOAD_BASE;
     let conveyorPouring = false;
     activeDumpingHoldByHopper = [null, null, null, null];
@@ -1693,45 +1868,52 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     const prevLeadZ = hopperRigs[0].curZ;
 
     if (cyc < 28.0) {
-      // Phase 1: CONVEYOR_LOADING (4 slots of 7s each: 5.2s filling under conveyor + 1.8s stepping +12m south)
+      // Phase 1: CONVEYOR_LOADING (4 slots × 6.0s [4.4s pour + 1.6s step] + 4.0s final boarding dwell!)
       curPhase = 'CONVEYOR_LOADING';
-      const slot = Math.min(NUM_HOPPERS - 1, Math.floor(cyc / 7.0));
-      const inSlot = cyc - slot * 7.0;
-      const fillFrac = Math.min(1.0, inSlot / 5.2);
-      const stepFrac = inSlot > 5.2 && slot < NUM_HOPPERS - 1 ? smooth01((inSlot - 5.2) / 1.8) : 0;
-      leadZ = Z_LOAD_BASE + (slot + stepFrac) * HOPPER_PITCH;
-      conveyorPouring = inSlot <= 5.2;
+      if (cyc < 24.0) {
+        const slot = Math.min(NUM_HOPPERS - 1, Math.floor(cyc / 6.0));
+        const inSlot = cyc - slot * 6.0;
+        const fillFrac = Math.min(1.0, inSlot / 4.4);
+        const stepFrac = inSlot > 4.4 && slot < NUM_HOPPERS - 1 ? smooth01((inSlot - 4.4) / 1.6) : 0;
+        leadZ = Z_LOAD_BASE + (slot + stepFrac) * HOPPER_PITCH;
+        conveyorPouring = inSlot <= 4.4;
 
-      for (let i = 0; i < NUM_HOPPERS; i++) {
-        if (i < slot) hopperRigs[i].loadFrac = 1.0;
-        else if (i === slot) hopperRigs[i].loadFrac = THREE.MathUtils.lerp(0.12, 1.0, fillFrac);
-        else hopperRigs[i].loadFrac = 0.12;
+        for (let i = 0; i < NUM_HOPPERS; i++) {
+          if (i < slot) hopperRigs[i].loadFrac = 1.0;
+          else if (i === slot) hopperRigs[i].loadFrac = THREE.MathUtils.lerp(0.12, 1.0, fillFrac);
+          else hopperRigs[i].loadFrac = 0.12;
+        }
+      } else {
+        // 4s final dwell with Hopper 3 parked dead-center beside the boarding platform before departure!
+        leadZ = Z_LOAD_BASE + (NUM_HOPPERS - 1) * HOPPER_PITCH;
+        conveyorPouring = false;
+        for (let i = 0; i < NUM_HOPPERS; i++) hopperRigs[i].loadFrac = 1.0;
       }
-    } else if (cyc < 66.0) {
+    } else if (cyc < 60.0) {
       // Phase 2: SHUNT_TO_PIER — Switcher shunts all 4 loaded hoppers up the ramp & out along Pier 84!
       curPhase = 'SHUNT_TO_PIER';
-      const t = smooth01((cyc - 28.0) / 38.0);
+      const t = smooth01((cyc - 28.0) / 32.0);
       leadZ = THREE.MathUtils.lerp(Z_LOAD_BASE + (NUM_HOPPERS - 1) * HOPPER_PITCH, Z_DUMP_STEP_1, t);
       for (let i = 0; i < NUM_HOPPERS; i++) hopperRigs[i].loadFrac = 1.0;
-    } else if (cyc < 94.0) {
+    } else if (cyc < 84.0) {
       // Phase 3: DUMPING_INTO_SHIP
       curPhase = 'DUMPING_INTO_SHIP';
-      const dtDump = cyc - 66.0;
-      if (dtDump < 11.5) {
+      const dtDump = cyc - 60.0;
+      if (dtDump < 10.0) {
         // Dump Step 1: Hopper 0 over Hold 7 (idx 6, z=310), Hopper 2 over Hold 6 (idx 5, z=286)
         leadZ = Z_DUMP_STEP_1;
-        const f = THREE.MathUtils.clamp(dtDump / 9.5, 0, 1);
+        const f = THREE.MathUtils.clamp(dtDump / 8.5, 0, 1);
         hopperRigs[0].loadFrac = THREE.MathUtils.lerp(1.0, 0.12, f);
         hopperRigs[2].loadFrac = THREE.MathUtils.lerp(1.0, 0.12, f);
         hopperRigs[1].loadFrac = 1.0;
         hopperRigs[3].loadFrac = 1.0;
-        if (dtDump >= 0.8 && dtDump <= 10.5) {
+        if (dtDump >= 0.7 && dtDump <= 9.2) {
           activeDumpingHoldByHopper[0] = 6; // Hold 7 (z=310)
           activeDumpingHoldByHopper[2] = 5; // Hold 6 (z=286)
         }
-      } else if (dtDump < 15.5) {
+      } else if (dtDump < 13.5) {
         // Step forward +12m to align Hoppers 1 & 3 over Holds 7 & 6
-        const s = smooth01((dtDump - 11.5) / 4.0);
+        const s = smooth01((dtDump - 10.0) / 3.5);
         leadZ = THREE.MathUtils.lerp(Z_DUMP_STEP_1, Z_DUMP_STEP_2, s);
         hopperRigs[0].loadFrac = 0.12;
         hopperRigs[2].loadFrac = 0.12;
@@ -1740,12 +1922,12 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       } else {
         // Dump Step 2: Hopper 1 over Hold 7 (idx 6, z=310), Hopper 3 over Hold 6 (idx 5, z=286)
         leadZ = Z_DUMP_STEP_2;
-        const f = THREE.MathUtils.clamp((dtDump - 15.5) / 10.0, 0, 1);
+        const f = THREE.MathUtils.clamp((dtDump - 13.5) / 8.5, 0, 1);
         hopperRigs[0].loadFrac = 0.12;
         hopperRigs[2].loadFrac = 0.12;
         hopperRigs[1].loadFrac = THREE.MathUtils.lerp(1.0, 0.12, f);
         hopperRigs[3].loadFrac = THREE.MathUtils.lerp(1.0, 0.12, f);
-        if (dtDump >= 16.3 && dtDump <= 26.5) {
+        if (dtDump >= 14.2 && dtDump <= 22.8) {
           activeDumpingHoldByHopper[1] = 6; // Hold 7 (z=310)
           activeDumpingHoldByHopper[3] = 5; // Hold 6 (z=286)
         }
@@ -1753,7 +1935,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     } else {
       // Phase 4: RETURN_TO_COAL_HEAP — Switcher pulls empty hoppers back down the ramp to the Coal Heap
       curPhase = 'RETURN_TO_COAL_HEAP';
-      const t = smooth01((cyc - 94.0) / 34.0);
+      const t = smooth01((cyc - 84.0) / 24.0);
       leadZ = THREE.MathUtils.lerp(Z_DUMP_STEP_2, Z_LOAD_BASE, t);
       for (let i = 0; i < NUM_HOPPERS; i++) hopperRigs[i].loadFrac = 0.12;
     }
@@ -1842,21 +2024,70 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     px: number,
     footY: number,
     pz: number,
-    maxDist = 6.2
+    maxDist = 6.8
   ): IndustrialHopperCandidate | null => {
     if (!nearComplex) return null;
     let best: IndustrialHopperCandidate | null = null;
     for (let i = 0; i < hopperRigs.length; i++) {
       const h = hopperRigs[i];
-      if (Math.abs(footY - h.curY) > 3.2) continue;
+      if (Math.abs(footY - h.curY) > 3.5) continue;
       const dx = px - railX;
-      const dz = Math.max(0, Math.abs(pz - h.curZ) - 4.8);
+      const dz = Math.max(0, Math.abs(pz - h.curZ) - 5.3);
       const dist = Math.hypot(dx, dz);
       if (dist <= maxDist && (!best || dist < best.distance)) {
         best = { hopperIdx: i, distance: dist, carZ: h.curZ, carY: h.curY };
       }
     }
+    // Also allow boarding Hopper 4 if player presses E beside the Switcher Locomotive at the loading end!
+    if (!best && Math.abs(footY - switcherRig.curY) <= 3.5 && switcherRig.curZ <= -510.0) {
+      const dx = px - railX;
+      const dz = Math.max(0, Math.abs(pz - switcherRig.curZ) - 5.2);
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 6.0) {
+        const lastHopper = hopperRigs[NUM_HOPPERS - 1];
+        best = { hopperIdx: NUM_HOPPERS - 1, distance: dist, carZ: lastHopper.curZ, carY: lastHopper.curY };
+      }
+    }
     return best;
+  };
+
+  const isWalkInBoardable = (
+    px: number,
+    footY: number,
+    pz: number
+  ): IndustrialHopperCandidate | null => {
+    if (!nearComplex || curTrainSpeed > 8.0) return null;
+    for (let i = 0; i < hopperRigs.length; i++) {
+      const h = hopperRigs[i];
+      if (Math.abs(footY - h.curY) > 3.2) continue;
+      if (Math.abs(px - railX) <= 2.3 && Math.abs(pz - h.curZ) <= 5.1) {
+        return {
+          hopperIdx: i,
+          distance: Math.abs(px - railX),
+          carZ: h.curZ,
+          carY: h.curY,
+        };
+      }
+    }
+    return null;
+  };
+
+  const getLoadingStationPrompt = (px: number, footY: number, pz: number): string | null => {
+    if (!nearComplex) return null;
+    if (px < -2042.0 || px > -2026.0 || pz < -592.0 || pz > -526.0 || footY > 4.2) return null;
+    if (curPhase === 'CONVEYOR_LOADING') {
+      return 'Coal Train Loading · Walk In or Press E Beside Any Hopper Car';
+    }
+    const secsLeft = Math.max(1, Math.ceil(CYCLE_DUR - lastCycleSec));
+    const mm = Math.floor(secsLeft / 60);
+    const ss = String(secsLeft % 60).padStart(2, '0');
+    if (curPhase === 'SHUNT_TO_PIER') {
+      return `Coal Train Shunting to Pier 84 · Next Loading in ${mm}:${ss}`;
+    }
+    if (curPhase === 'DUMPING_INTO_SHIP') {
+      return `Coal Train Dumping into Ship · Next Loading in ${mm}:${ss}`;
+    }
+    return `Coal Train Returning to Loading Station · Arrives in ${mm}:${ss}`;
   };
 
   const getHopperRiderState = (
@@ -1875,9 +2106,9 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     const coalFootY = wyRail + 1.42 + 1.42 * Math.max(0.12, h.loadFrac);
     outEyePos.set(railX + clampedX, coalFootY + 1.72, wz);
 
-    const onCoalPlatform = h.curZ >= -588.0 && h.curZ <= -532.0;
-    const onPierCatwalk = h.curZ >= INDUSTRIAL_PIER_MIN_Z + 2.0 && h.curZ <= INDUSTRIAL_VIADUCT_SOUTH_Z - 4.0;
-    const canExitSafely = (onCoalPlatform || onPierCatwalk) && curTrainSpeed < 4.5;
+    const onCoalSiding = h.curZ >= -590.0 && h.curZ <= -498.0;
+    const onPierCatwalk = h.curZ >= INDUSTRIAL_PIER_MIN_Z + 1.0 && h.curZ <= INDUSTRIAL_VIADUCT_SOUTH_Z - 2.0;
+    const canExitSafely = (onCoalSiding || onPierCatwalk) && curTrainSpeed < 6.0;
 
     let statusLabel: string;
     if (curPhase === 'CONVEYOR_LOADING') {
@@ -1909,12 +2140,16 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   const getHopperExitWorldPos = (hopperIdx: number, outPos: THREE.Vector3): boolean => {
     const h = hopperRigs[hopperIdx];
     if (!h) return false;
-    if (h.curZ >= -588.0 && h.curZ <= -532.0) {
-      outPos.set(-2031.2, coalPlatY + 1.72, THREE.MathUtils.clamp(h.curZ, -583.0, -537.0));
+    if (h.curZ >= -590.0 && h.curZ <= -528.0) {
+      outPos.set(-2031.2, coalPlatY + 1.72, THREE.MathUtils.clamp(h.curZ, -583.0, -535.0));
       return true;
     }
-    if (h.curZ >= INDUSTRIAL_PIER_MIN_Z + 2.0 && h.curZ <= INDUSTRIAL_VIADUCT_SOUTH_Z - 4.0) {
-      outPos.set(railX + 3.05, INDUSTRIAL_VIADUCT_PIER_Y - 0.15 + 1.72, h.curZ);
+    if (h.curZ > -528.0 && h.curZ <= -498.0) {
+      outPos.set(railX + 3.2, 0.14 + 1.72, h.curZ);
+      return true;
+    }
+    if (h.curZ >= INDUSTRIAL_PIER_MIN_Z + 1.0 && h.curZ <= INDUSTRIAL_VIADUCT_SOUTH_Z - 2.0) {
+      outPos.set(catX, INDUSTRIAL_VIADUCT_PIER_Y - 0.15 + 1.72, h.curZ);
       return true;
     }
     return false;
@@ -2049,6 +2284,8 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     getGroundHeightAt,
     getLocationLabel,
     findBoardableHopperNear,
+    isWalkInBoardable,
+    getLoadingStationPrompt,
     getHopperRiderState,
     getHopperExitWorldPos,
     evalDumpChutePosition,
