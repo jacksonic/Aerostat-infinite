@@ -195,7 +195,11 @@ export interface SubwayTrainSystem {
     playerYaw: number,
     frustum: THREE.Frustum,
     stations: SubwayStationZone[],
-    options?: { hideMonorails?: boolean; disableSurfaceHeadlights?: boolean }
+    options?: {
+      hideMonorails?: boolean;
+      disableSurfaceHeadlights?: boolean;
+      isOpenAirAt?: (x: number, y: number, z: number) => boolean;
+    }
   ) => SubwayAudioStatus;
   syncGreenYardSimulation: (elapsed: number) => void;
   stepGreenYardSimulation: (dt: number) => void;
@@ -906,6 +910,7 @@ interface TrainPoolSlot {
   lastPlatformOnPlusZ: boolean;
   beamOriginLocalX: number;
   beamOriginY: number;
+  beamMesh?: THREE.Mesh | null;
 }
 
 interface ArticulatedSubwayPoolSlot {
@@ -4060,6 +4065,7 @@ function instantiateTrainSlot(
   gangways: DynamicTrainBellows[];
   beamOriginLocalX: number;
   beamOriginY: number;
+  beamMesh: THREE.Mesh | null;
 } {
   const train = new THREE.Group();
   const cars: THREE.Group[] = [];
@@ -4067,6 +4073,7 @@ function instantiateTrainSlot(
   const carStraps: CarStrapSet[] = [];
   const bogies: THREE.Group[] = [];
   const gangways: DynamicTrainBellows[] = [];
+  let beamMesh: THREE.Mesh | null = null;
 
   const bogieSingleParts = proto.bogieSingleParts;
   if (bogieSingleParts && bogieSingleParts.length > 0) {
@@ -4114,6 +4121,7 @@ function instantiateTrainSlot(
       const beam = new THREE.Mesh(proto.beamGeo, proto.beamMat);
       beam.position.set(beamOriginLocalX, beamOriginY, 0);
       carGroup.add(beam);
+      beamMesh = beam;
     }
     train.add(carGroup);
     cars.push(carGroup);
@@ -4140,6 +4148,7 @@ function instantiateTrainSlot(
     gangways,
     beamOriginLocalX,
     beamOriginY,
+    beamMesh,
   };
 }
 
@@ -4663,6 +4672,7 @@ export function createSubwayTrainSystem(
         lastPlatformOnPlusZ: false,
         beamOriginLocalX: built.beamOriginLocalX,
         beamOriginY: built.beamOriginY,
+        beamMesh: built.beamMesh,
       });
       targetLights.push({
         id: `${idPrefix}${i}`,
@@ -5101,10 +5111,28 @@ export function createSubwayTrainSystem(
     playerYaw: number,
     frustum: THREE.Frustum,
     stations: SubwayStationZone[],
-    options?: { hideMonorails?: boolean; disableSurfaceHeadlights?: boolean }
+    options?: {
+      hideMonorails?: boolean;
+      disableSurfaceHeadlights?: boolean;
+      isOpenAirAt?: (x: number, y: number, z: number) => boolean;
+    }
   ): SubwayAudioStatus => {
     const hideMonorails = Boolean(options?.hideMonorails);
     const disableSurfaceHeadlights = Boolean(options?.disableSurfaceHeadlights);
+    const isOpenAirAt = options?.isOpenAirAt;
+    const isSlotHeadlightOpenAir = (
+      cabGroup: THREE.Group,
+      beamOriginLocalX: number,
+      beamOriginY: number,
+      fallbackOpenAir: boolean
+    ): boolean => {
+      if (!isOpenAirAt) return fallbackOpenAir;
+      const m = cabGroup.matrixWorld.elements;
+      const hx = m[0] * beamOriginLocalX + m[4] * beamOriginY + m[12];
+      const hy = m[1] * beamOriginLocalX + m[5] * beamOriginY + m[13];
+      const hz = m[2] * beamOriginLocalX + m[6] * beamOriginY + m[14];
+      return isOpenAirAt(hx, hy, hz);
+    };
     activeTrainWinds.length = 0;
     for (let i = 0; i < POOL_SIZE; i++) {
       pool[i].group.visible = false;
@@ -5424,7 +5452,8 @@ export function createSubwayTrainSystem(
     const ewRenderCount = Math.min(POOL_SIZE, ewVisibleCandidates.length);
     for (let i = 0; i < ewRenderCount; i++) {
       const c = ewVisibleCandidates[i];
-      const slot = pool[slotIdx++];
+      const mySlotIdx = slotIdx++;
+      const slot = pool[mySlotIdx];
       slot.group.visible = true;
       slot.group.position.set(c.trainX, c.trainY, c.trainZ);
       slot.group.rotation.set(0, c.dirSign < 0 ? Math.PI : 0, 0);
@@ -5495,6 +5524,17 @@ export function createSubwayTrainSystem(
       const platformOnPlusZ = c.track === 0 ? c.dirSign < 0 : c.dirSign > 0;
       updateSlotDoors(slot, c.doorOpen, platformOnPlusZ);
       slot.group.updateMatrixWorld();
+      const inOpenAir = isSlotHeadlightOpenAir(
+        slot.cars[3],
+        slot.beamOriginLocalX,
+        slot.beamOriginY,
+        false
+      );
+      const showHeadlight = !disableSurfaceHeadlights || !inOpenAir;
+      headlightPool[mySlotIdx].intensity = showHeadlight ? 2.65 : 0;
+      if (slot.beamMesh) {
+        slot.beamMesh.visible = showHeadlight;
+      }
     }
 
     // 2. 45° Diagonal Red Line Trains + Harbourfront Loop + NW Curved Ramp & Surface Turnaround Yard
@@ -5563,7 +5603,8 @@ export function createSubwayTrainSystem(
         _trainSphere.radius = 32;
         if (distSqR > 85 * 85 && !frustum.intersectsSphere(_trainSphere)) return;
 
-        const slot = redPool[redSlotIdx++];
+        const myRedSlotIdx = redSlotIdx++;
+        const slot = redPool[myRedSlotIdx];
         slot.group.visible = true;
 
         for (let cIdx = 0; cIdx < 4; cIdx++) {
@@ -5647,10 +5688,19 @@ export function createSubwayTrainSystem(
             updateDoorSetMatrices(slot.carDoors[cIdx], nearSlide, 0);
           }
         }
-        if (slot.beamMesh) {
-          slot.beamMesh.visible = !disableSurfaceHeadlights || slot.cars[3].position.y < -1.2;
-        }
         slot.group.updateMatrixWorld();
+        const redInOpenAir = isSlotHeadlightOpenAir(
+          slot.cars[3],
+          slot.beamOriginLocalX,
+          slot.beamOriginY,
+          slot.cars[3].position.y >= -1.2
+        );
+        const showRedHeadlight = !disableSurfaceHeadlights || !redInOpenAir;
+        redHeadlightPool[myRedSlotIdx].isUnderground = slot.cars[3].position.y < -1.2;
+        redHeadlightPool[myRedSlotIdx].intensity = showRedHeadlight ? 2.65 : 0;
+        if (slot.beamMesh) {
+          slot.beamMesh.visible = showRedHeadlight;
+        }
       };
 
       for (let id = 0; id < RED_TRAIN_COUNT; id++) {
@@ -6022,8 +6072,6 @@ export function createSubwayTrainSystem(
         );
       }
 
-      const yardUnderground = slot.cars[3].position.y < -1.2;
-      const showYardHeadlight = yt.lightsOn && (!disableSurfaceHeadlights || yardUnderground);
       if (slot.lastLightsOn !== yt.lightsOn) {
         slot.lastLightsOn = yt.lightsOn;
         if (slot.litMeshes) {
@@ -6031,9 +6079,6 @@ export function createSubwayTrainSystem(
             slot.litMeshes[li].visible = yt.lightsOn;
           }
         }
-      }
-      if (slot.beamMesh) {
-        slot.beamMesh.visible = showYardHeadlight;
       }
 
       const slide = yt.doorOpen * 0.64;
@@ -6053,6 +6098,17 @@ export function createSubwayTrainSystem(
 
       slot.group.updateMatrixWorld();
 
+      const yardInOpenAir = isSlotHeadlightOpenAir(
+        slot.cars[3],
+        slot.beamOriginLocalX,
+        slot.beamOriginY,
+        slot.cars[3].position.y >= -1.2
+      );
+      const showYardHeadlight = yt.lightsOn && (!disableSurfaceHeadlights || !yardInOpenAir);
+      if (slot.beamMesh) {
+        slot.beamMesh.visible = showYardHeadlight;
+      }
+
       const hl = yardHeadlightPool[mySlotIdx];
       if (showYardHeadlight) {
         const cabM = slot.cars[3].matrixWorld.elements;
@@ -6064,9 +6120,10 @@ export function createSubwayTrainSystem(
           cabM[2] * bx + cabM[6] * by + cabM[14]
         );
         hl.direction.set(cabM[0], cabM[1], cabM[2]).normalize();
-        hl.isUnderground = yardUnderground;
+        hl.isUnderground = slot.cars[3].position.y < -1.2;
         hl.intensity = 2.65;
       } else {
+        hl.isUnderground = slot.cars[3].position.y < -1.2;
         hl.intensity = 0;
       }
     }
@@ -6324,12 +6381,12 @@ export function createSubwayTrainSystem(
   ) => {
     for (let i = 0; i < targetPool.length; i++) {
       const slot = targetPool[i];
-      if (!slot.group.visible) continue;
+      const hl = targetLights[i];
+      if (!slot.group.visible || hl.intensity <= 0.01) continue;
       const cabGroup = slot.cars[3];
       const m = cabGroup.matrixWorld.elements;
       const bx = slot.beamOriginLocalX;
       const by = slot.beamOriginY;
-      const hl = targetLights[i];
       hl.origin.set(
         m[0] * bx + m[4] * by + m[12],
         m[1] * bx + m[5] * by + m[13],
@@ -6343,19 +6400,18 @@ export function createSubwayTrainSystem(
   const pushArticulatedRedHeadlights = (out: ConeLightData[]) => {
     for (let i = 0; i < redPool.length; i++) {
       const slot = redPool[i];
-      if (!slot.group.visible) continue;
+      const hl = redHeadlightPool[i];
+      if (!slot.group.visible || hl.intensity <= 0.01) continue;
       const cabGroup = slot.cars[3];
       const m = cabGroup.matrixWorld.elements;
       const bx = slot.beamOriginLocalX;
       const by = slot.beamOriginY;
-      const hl = redHeadlightPool[i];
       hl.origin.set(
         m[0] * bx + m[4] * by + m[12],
         m[1] * bx + m[5] * by + m[13],
         m[2] * bx + m[6] * by + m[14]
       );
       hl.direction.set(m[0], m[1], m[2]).normalize();
-      hl.isUnderground = cabGroup.position.y < -1.2;
       out.push(hl);
     }
   };

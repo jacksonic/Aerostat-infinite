@@ -6768,7 +6768,11 @@ export class ExplorationEngine {
       this.yaw,
       _frustum,
       this.city.getActiveSubwayZones(),
-      { hideMonorails: insideHotel, disableSurfaceHeadlights: disableSurfaceLights }
+      {
+        hideMonorails: insideHotel,
+        disableSurfaceHeadlights: disableSurfaceLights,
+        isOpenAirAt: this.city.isOpenAirAt,
+      }
     );
     const streetcarStatus = this.streetcars.update(
       elapsed,
