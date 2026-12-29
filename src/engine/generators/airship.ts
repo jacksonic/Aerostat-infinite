@@ -2984,7 +2984,20 @@ function buildDistantOceanColossus(
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh || !mesh.material) return;
       const processMat = (m: THREE.Material): THREE.Material => {
-        if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+        if (!(m instanceof THREE.MeshStandardMaterial)) {
+          if ('fog' in m && (m as THREE.MeshBasicMaterial).fog === true) {
+            let c = clonedMap.get(m);
+            if (!c) {
+              const otherClone = m.clone();
+              (otherClone as THREE.MeshBasicMaterial).fog = false;
+              sharedMats.push(otherClone);
+              clonedMap.set(m, otherClone);
+              c = otherClone;
+            }
+            return c;
+          }
+          return m;
+        }
         let c = clonedMap.get(m);
         if (!c) {
           const stdClone = m.clone();
@@ -3681,14 +3694,21 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   const ownedMatSet = new Set<THREE.Material>(sharedMats);
   const clonedGlobalMats = new Map<THREE.Material, THREE.Material>();
   const fleetUniqueMats = new Set<THREE.Material>();
+  const disableMaterialFog = (mat: THREE.Material): void => {
+    if ('fog' in mat && typeof (mat as THREE.MeshStandardMaterial).fog === 'boolean') {
+      (mat as THREE.MeshStandardMaterial).fog = false;
+    }
+  };
   const ensureOwnedMat = (mat: THREE.Material): THREE.Material => {
     if (ownedMatSet.has(mat)) {
+      disableMaterialFog(mat);
       fleetUniqueMats.add(mat);
       return mat;
     }
     let cloned = clonedGlobalMats.get(mat);
     if (!cloned) {
       cloned = mat.clone();
+      disableMaterialFog(cloned);
       clonedGlobalMats.set(mat, cloned);
       ownedMatSet.add(cloned);
       sharedMats.push(cloned);

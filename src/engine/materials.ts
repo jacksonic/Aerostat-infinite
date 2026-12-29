@@ -3429,6 +3429,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       emissiveIntensity: 0.58,
       roughness: 0.64,
       metalness: 0.28,
+      fog: false,
     })
   );
 
@@ -3441,6 +3442,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       emissiveIntensity: 0.45,
       roughness: 0.68,
       metalness: 0.22,
+      fog: false,
     })
   );
 
