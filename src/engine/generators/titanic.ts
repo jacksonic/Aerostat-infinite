@@ -6129,6 +6129,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       color: sp.color,
       intensity: sp.intensity,
       isUnderground: false,
+      isOutdoorSpotlight: true,
     };
     let bakePool = shoreOccluderPool;
     if (sp.skipSamePole) {

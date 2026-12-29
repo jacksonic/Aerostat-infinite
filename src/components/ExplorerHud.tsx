@@ -31,7 +31,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { AtmospherePreset, ExplorerTelemetry, FidelityMode } from '../types/world';
+import {
+  AtmospherePreset,
+  ExplorerTelemetry,
+  FidelityMode,
+  isDaytimePreset,
+} from '../types/world';
 import { TouchControls } from './TouchControls';
 
 function isRidePromptActionable(prompt: string | null | undefined): boolean {
@@ -702,7 +707,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
               <CloudLightning className="w-3.5 h-3.5 text-[#8AB4E8]" />
             ) : telemetry.weatherMode === 'rain' ? (
               <CloudRain className="w-3.5 h-3.5 text-[#8AB4E8]" />
-            ) : preset === 'dawn' ? (
+            ) : isDaytimePreset(preset) ? (
               <Sun className="w-3.5 h-3.5 text-[#E8B86B]" />
             ) : (
               <Moon className="w-3.5 h-3.5 text-[#9A9284]" />

@@ -2069,6 +2069,7 @@ export function createScienceInstallationSystem(
       color,
       intensity,
       isUnderground: false,
+      isOutdoorSpotlight: true,
     });
   };
 

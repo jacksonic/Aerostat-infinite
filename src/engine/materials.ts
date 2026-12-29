@@ -4310,6 +4310,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   const _oceanDawnColor = new THREE.Color(0x164462);
   const _oceanNightEmissive = new THREE.Color(0x051420);
   const _oceanDawnEmissive = new THREE.Color(0x173146);
+  const SEARCHLIGHT_BEAM_BASE_OPACITY = 0.14;
+  const CAR_HEADLIGHT_BEAM_BASE_OPACITY = 0.085;
   let lastAtmosphereSun = -1;
   const setAtmosphereSun = (sunAmount: number): void => {
     const clamped = THREE.MathUtils.clamp(sunAmount, 0, 1);
@@ -4322,6 +4324,11 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     oceanWaterSpecular.emissive.copy(oceanWater.emissive);
     oceanWaterFlat.color.copy(oceanWater.color);
     oceanWaterFlat.emissive.copy(oceanWater.emissive);
+    // Disable above-ground volumetric searchlight & car/truck/jeep headlight cones in Dawn/daytime
+    // (trainHeadlightBeam stays active so underground subway trains keep their beams)
+    const surfaceNightFactor = THREE.MathUtils.clamp(1.0 - clamped * 2.2, 0, 1);
+    searchlightBeam.uniforms.uOpacity.value = SEARCHLIGHT_BEAM_BASE_OPACITY * surfaceNightFactor;
+    carHeadlightBeam.uniforms.uOpacity.value = CAR_HEADLIGHT_BEAM_BASE_OPACITY * surfaceNightFactor;
   };
 
   const marqueeCache = new Map<string, THREE.MeshStandardMaterial>();

@@ -1584,7 +1584,7 @@ export function createSkiChaletCableCarSystem(
     const bulb = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.11, 8, 6)), warmLampMat);
     bulb.position.set(r, y + 0.02, -u);
     parent.add(bulb);
-    return addShadowedConeLight(
+    const cone = addShadowedConeLight(
       occPool,
       r,
       y,
@@ -1600,6 +1600,8 @@ export function createSkiChaletCableCarSystem(
       0.55,
       true
     );
+    cone.isOutdoorSpotlight = true;
+    return cone;
   };
 
   const addPineTree = (

@@ -61,6 +61,7 @@ export interface ZeppelinFleet {
     openAirFactor?: number
   ) => { nearestDistance: number; pan: number; elevationFactor: number };
   setRenderEnabled: (enabled: boolean) => void;
+  setAtmosphereSun: (sunAmount: number) => void;
   getRelocationState: () => {
     phase: ZeppelinRelocationPhase;
     opacity: number;
@@ -2717,6 +2718,8 @@ interface DistantOceanColossus {
     uColCenterPos: { value: THREE.Vector3 };
     uColRightAxis: { value: THREE.Vector3 };
     uColInvMatrix: { value: THREE.Matrix4 };
+    uColSpotColor: { value: THREE.Color };
+    uBeamStrength: { value: number };
   };
   applySpotLightingToShuttle: (shuttleGroup: THREE.Group) => void;
   escorts: Array<{
@@ -2769,6 +2772,7 @@ function buildDistantOceanColossus(
     uColRightAxis: { value: new THREE.Vector3(1, 0, 0) },
     uColInvMatrix: { value: new THREE.Matrix4() },
     uColSpotColor: { value: new THREE.Color(0xfff0cc) },
+    uBeamStrength: { value: 1.0 },
     uColSpotCosOuter: { value: spotCosOuter },
     uColSpotCosInner: { value: spotCosInner },
     uColSpotOccMin: { value: spotOccMins },
@@ -3009,6 +3013,7 @@ function buildDistantOceanColossus(
         uColInvMatrix: spotUniforms.uColInvMatrix,
         uSideSign: { value: sideSign },
         uBeamLength: { value: spotBeamLength },
+        uBeamStrength: spotUniforms.uBeamStrength,
       },
       vertexShader: `
         varying vec2 vUv;
@@ -3029,11 +3034,13 @@ function buildDistantOceanColossus(
         uniform mat4 uColInvMatrix;
         uniform float uSideSign;
         uniform float uBeamLength;
+        uniform float uBeamStrength;
         varying vec2 vUv;
         varying vec3 vNormalView;
         varying vec3 vViewPos;
         varying vec3 vWorldPos;
         void main() {
+          if (uBeamStrength <= 0.002) discard;
           // Cut off volumetric beam strictly at the Colossus centerline plane (x = 0) along the Colossus's hull span
           // so beams never project through the Colossus, while still reaching forward to track the shuttle airship.
           vec3 colLocal = (uColInvMatrix * vec4(vWorldPos, 1.0)).xyz;
@@ -3052,7 +3059,7 @@ function buildDistantOceanColossus(
           float distFade = 1.0 / (1.0 + 0.000072 * distFromLamp * distFromLamp);
           float airExtinction = smoothstep(260.0, 40.0, distFromLamp);
           float lampFade = smoothstep(1.0, 0.988, vUv.y);
-          float alpha = edge * centerFade * distFade * airExtinction * lampFade * 0.14;
+          float alpha = edge * centerFade * distFade * airExtinction * lampFade * 0.14 * uBeamStrength;
           if (alpha <= 0.002) discard;
           vec3 col = vec3(0.95, 0.90, 0.74);
           gl_FragColor = vec4(col, alpha);
@@ -3589,6 +3596,8 @@ function buildDistantOceanColossus(
       uColCenterPos: spotUniforms.uColCenterPos,
       uColRightAxis: spotUniforms.uColRightAxis,
       uColInvMatrix: spotUniforms.uColInvMatrix,
+      uColSpotColor: spotUniforms.uColSpotColor,
+      uBeamStrength: spotUniforms.uBeamStrength,
     },
     applySpotLightingToShuttle,
     escorts,
@@ -5109,9 +5118,29 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     return { nearestDistance, pan, elevationFactor };
   };
 
+  const _colossusBaseSpotColor = new THREE.Color(0xfff0cc);
+  let surfaceSpotlightFactor = 1.0;
+
+  const setAtmosphereSun = (sunAmount: number): void => {
+    const nightFactor = THREE.MathUtils.clamp(1.0 - sunAmount * 2.2, 0, 1);
+    if (Math.abs(nightFactor - surfaceSpotlightFactor) < 0.0005) return;
+    surfaceSpotlightFactor = nightFactor;
+    const showSpots = nightFactor > 0.005;
+    for (let i = 0; i < actors.length; i++) {
+      actors[i].searchlightGroup.visible = showSpots;
+    }
+    oceanColossus.spotUniforms.uBeamStrength.value = nightFactor;
+    oceanColossus.spotUniforms.uColSpotColor.value
+      .copy(_colossusBaseSpotColor)
+      .multiplyScalar(nightFactor);
+    for (let i = 0; i < oceanColossus.escorts.length; i++) {
+      oceanColossus.escorts[i].beamMesh.visible = showSpots;
+    }
+  };
+
   const getSearchlights = (out: ConeLightData[]): void => {
     out.length = 0;
-    if (!renderEnabled) return;
+    if (!renderEnabled || surfaceSpotlightFactor <= 0.005) return;
     for (let i = 0; i < actors.length; i++) {
       const a = actors[i];
       if (!a.group.visible) continue;
@@ -5121,7 +5150,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       const sl = searchlightPool[i];
       sl.origin.set(m[12], m[13], m[14]);
       sl.direction.set(-m[4], -m[5], -m[6]).normalize();
-      sl.intensity = baseSearchlightIntensities[i] * actorOpacity;
+      sl.intensity = baseSearchlightIntensities[i] * actorOpacity * surfaceSpotlightFactor;
       out.push(sl);
     }
   };
@@ -5369,6 +5398,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     actors,
     update,
     setRenderEnabled,
+    setAtmosphereSun,
     getRelocationState: () => ({
       phase: relocPhase,
       opacity: fleetOpacity,

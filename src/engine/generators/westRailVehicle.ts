@@ -72,7 +72,12 @@ export interface WestRailSystem {
   group: THREE.Group;
   setTrainsEnabled: (enabled: boolean) => void;
   isTrainsEnabled: () => boolean;
-  update: (elapsed: number, focusPos: THREE.Vector3, frustum?: THREE.Frustum) => void;
+  update: (
+    elapsed: number,
+    focusPos: THREE.Vector3,
+    frustum?: THREE.Frustum,
+    disableSurfaceHeadlights?: boolean
+  ) => void;
   getTrainStateById: (trainId: number, elapsed: number, out?: WestRailTrainState) => WestRailTrainState;
   getCarPoseById: (trainId: number, carIdx: number, elapsed: number, out?: WestRailCarPose) => WestRailCarPose;
   findBoardableCarNear: (
@@ -2806,7 +2811,12 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
   const MAX_TRAIN_RENDER_DIST = 3 * GRID_STEP;
   const MAX_TRAIN_RENDER_DIST_SQ = MAX_TRAIN_RENDER_DIST * MAX_TRAIN_RENDER_DIST;
 
-  function update(elapsed: number, focusPos: THREE.Vector3, _frustum?: THREE.Frustum) {
+  function update(
+    elapsed: number,
+    focusPos: THREE.Vector3,
+    _frustum?: THREE.Frustum,
+    disableSurfaceHeadlights = false
+  ) {
     const focusQ = Math.max(0, -focusPos.z);
     activeHeadlights.length = 0;
 
@@ -2865,15 +2875,19 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
             d.group.position.z = d.baseZ + d.dir * slot.state.doorOpen * 1.66;
           }
 
+          const carInTunnel = car.pose.centerZ < WEST_RAIL_TUNNEL_PORTAL_Z;
+          const allowHeadlightLens = !disableSurfaceHeadlights || carInTunnel;
           if (car.loco) {
-            car.loco.headlightLens.material = locoLeading ? headlightOnMat : headlightDimMat;
-            car.loco.marsLens.material = locoLeading ? headlightOnMat : headlightDimMat;
+            const lit = locoLeading && allowHeadlightLens;
+            car.loco.headlightLens.material = lit ? headlightOnMat : headlightDimMat;
+            car.loco.marsLens.material = lit ? headlightOnMat : headlightDimMat;
             for (const mm of car.loco.markerMeshes) {
               mm.visible = !locoLeading;
             }
           }
           if (car.obs) {
-            car.obs.headlightLens.material = !locoLeading ? headlightOnMat : headlightDimMat;
+            const lit = !locoLeading && allowHeadlightLens;
+            car.obs.headlightLens.material = lit ? headlightOnMat : headlightDimMat;
             for (const mm of car.obs.markerMeshes) {
               mm.visible = locoLeading;
             }
@@ -2910,7 +2924,7 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
               range: 56,
               color: 0xfff0cc,
               intensity: 3.6,
-              isUnderground: false,
+              isUnderground: hz < WEST_RAIL_TUNNEL_PORTAL_Z,
             });
           }
         }

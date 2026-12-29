@@ -18,6 +18,7 @@ import {
   WeatherMode,
   WorldArtifact,
   WorldLadder,
+  isDaytimePreset,
 } from '../types/world';
 import { formatStreetAddress, getCompassBearing } from '../utils/prng';
 import { AtmosphericAudioEngine } from './audioEngine';
@@ -2136,7 +2137,7 @@ export class ExplorationEngine {
     this.currentPreset = preset;
     if (immediate) {
       const p = PRESETS[preset];
-      this.sunAmount = preset === 'dawn' ? 1 : 0;
+      this.sunAmount = isDaytimePreset(preset) ? 1 : 0;
       if (this.scene.background instanceof THREE.Color) {
         this.scene.background.setHex(p.skyHex);
       }
@@ -2155,6 +2156,7 @@ export class ExplorationEngine {
       this.currentShadowOpacity = p.shadowOpacity;
       this.mats.setAtmosphereSun(this.sunAmount);
       this.city.setAtmosphereSun(this.sunAmount);
+      this.zeppelins.setAtmosphereSun(this.sunAmount);
     }
   }
 
@@ -5420,7 +5422,7 @@ export class ExplorationEngine {
       this.weatherMode === 'storm' ? 1.0 : this.weatherMode === 'rain' ? 0.78 : 0.0;
     const targetOvercast =
       this.weatherMode === 'storm' ? 1.0 : this.weatherMode === 'rain' ? 0.88 : 0.0;
-    const targetSun = this.currentPreset === 'dawn' ? 1.0 : 0.0;
+    const targetSun = isDaytimePreset(this.currentPreset) ? 1.0 : 0.0;
     this.rainIntensity = THREE.MathUtils.damp(this.rainIntensity, targetRain, 2.2, delta);
     this.overcastAmount = THREE.MathUtils.damp(this.overcastAmount, targetOvercast, 1.8, delta);
     this.sunAmount = THREE.MathUtils.damp(this.sunAmount, targetSun, 2.6, delta);
@@ -5442,7 +5444,7 @@ export class ExplorationEngine {
       const overcastSkyHex =
         this.currentPreset === 'midnight'
           ? 0x0f141d
-          : this.currentPreset === 'dawn'
+          : isDaytimePreset(this.currentPreset)
             ? 0x6f7989
             : 0x161c26;
       _overcastSkyColor.setHex(overcastSkyHex);
@@ -5526,6 +5528,7 @@ export class ExplorationEngine {
     );
     this.mats.setAtmosphereSun(sun);
     this.city.setAtmosphereSun(sun);
+    this.zeppelins.setAtmosphereSun(sun);
   }
 
   /**
@@ -6757,13 +6760,15 @@ export class ExplorationEngine {
     const insideHotel =
       !this.wireframeMode &&
       this.city.isInsideHotelAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+    const disableSurfaceLights =
+      isDaytimePreset(this.currentPreset) || this.sunAmount >= 0.45;
     const trainStatus = this.subwayTrains.update(
       elapsed,
       this.playerPos,
       this.yaw,
       _frustum,
       this.city.getActiveSubwayZones(),
-      { hideMonorails: insideHotel }
+      { hideMonorails: insideHotel, disableSurfaceHeadlights: disableSurfaceLights }
     );
     const streetcarStatus = this.streetcars.update(
       elapsed,
@@ -6774,7 +6779,7 @@ export class ExplorationEngine {
     );
     this.westRail.group.visible = !insideHotel;
     if (!insideHotel) {
-      this.westRail.update(elapsed, this.playerPos, _frustum);
+      this.westRail.update(elapsed, this.playerPos, _frustum, disableSurfaceLights);
     }
     const skiChaletSys = this.city.getSkiChaletSystem();
     const surfaceLandmarkVisible =
@@ -7414,9 +7419,13 @@ export class ExplorationEngine {
         this.searchlightScratch.length = 0;
         this.airshipLightScratch.length = 0;
       } else {
-        this.zeppelins.getSearchlights(this.searchlightScratch);
-        this.spruceGoose.appendSearchlights(this.searchlightScratch);
-        this.city.appendLandmarkSearchlights(this.camera.position, this.searchlightScratch);
+        if (disableSurfaceLights) {
+          this.searchlightScratch.length = 0;
+        } else {
+          this.zeppelins.getSearchlights(this.searchlightScratch);
+          this.spruceGoose.appendSearchlights(this.searchlightScratch);
+          this.city.appendLandmarkSearchlights(this.camera.position, this.searchlightScratch);
+        }
         this.zeppelins.getFlagshipWorldPosition(this.flagshipWorldPosScratch);
         if (
           this.ridingAirship ||
@@ -7444,7 +7453,7 @@ export class ExplorationEngine {
         this.hotelInteriorLightScratch.length = 0;
         this.shoreLightScratch.length = 0;
       } else {
-        if (!isolatedInClosedHotel) {
+        if (!isolatedInClosedHotel && !disableSurfaceLights) {
           this.city.getVisibleCarHeadlights(
             this.camera.position,
             _frustum,
@@ -7459,6 +7468,14 @@ export class ExplorationEngine {
             _frustum,
             this.shoreLightScratch
           );
+          if (disableSurfaceLights) {
+            for (let i = this.shoreLightScratch.length - 1; i >= 0; i--) {
+              const sl = this.shoreLightScratch[i];
+              if (sl.isOutdoorSpotlight && !sl.isUnderground) {
+                this.shoreLightScratch.splice(i, 1);
+              }
+            }
+          }
         } else {
           this.shoreLightScratch.length = 0;
         }
@@ -7584,6 +7601,10 @@ export class ExplorationEngine {
           this.subwayTrains.getHeadlights(this.trainHeadlightScratch);
           for (let i = this.trainHeadlightScratch.length - 1; i >= 0; i--) {
             const hl = this.trainHeadlightScratch[i];
+            if (disableSurfaceLights && !hl.isUnderground) {
+              this.trainHeadlightScratch.splice(i, 1);
+              continue;
+            }
             if (hl.isUnderground && this.playerPos.y >= -2.2 && !nearSubwayGarden && !nearGreenYard) {
               this.trainHeadlightScratch.splice(i, 1);
               continue;
@@ -7669,22 +7690,24 @@ export class ExplorationEngine {
 
       if (!insideHotel && this.playerPos.y >= -2.5 && hasVisibleStreetcars) {
         const camPos = this.camera.position;
-        const scCandidates: ConeLightData[] = [];
-        for (let i = 0; i < this.streetcarHeadlightScratch.length; i++) {
-          const hl = this.streetcarHeadlightScratch[i];
-          if (hl.origin.distanceToSquared(camPos) > 85 * 85) continue;
-          _lightSphere.radius = computeConeBoundingSphere(hl, _lightSphere.center);
-          if (!_frustum.intersectsSphere(_lightSphere)) continue;
-          scCandidates.push(hl);
-        }
-        if (scCandidates.length > 1) {
-          scCandidates.sort(
-            (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
-          );
-        }
-        const maxScHl = this.isSoftwareGl ? 1 : 2;
-        for (let i = 0; i < Math.min(maxScHl, scCandidates.length); i++) {
-          this.trainHeadlightScratch.push(scCandidates[i]);
+        if (!disableSurfaceLights) {
+          const scCandidates: ConeLightData[] = [];
+          for (let i = 0; i < this.streetcarHeadlightScratch.length; i++) {
+            const hl = this.streetcarHeadlightScratch[i];
+            if (hl.origin.distanceToSquared(camPos) > 85 * 85) continue;
+            _lightSphere.radius = computeConeBoundingSphere(hl, _lightSphere.center);
+            if (!_frustum.intersectsSphere(_lightSphere)) continue;
+            scCandidates.push(hl);
+          }
+          if (scCandidates.length > 1) {
+            scCandidates.sort(
+              (a, b) => a.origin.distanceToSquared(camPos) - b.origin.distanceToSquared(camPos)
+            );
+          }
+          const maxScHl = this.isSoftwareGl ? 1 : 2;
+          for (let i = 0; i < Math.min(maxScHl, scCandidates.length); i++) {
+            this.trainHeadlightScratch.push(scCandidates[i]);
+          }
         }
 
         for (let i = this.streetcarInteriorLightScratch.length - 1; i >= 0; i--) {
@@ -7718,12 +7741,18 @@ export class ExplorationEngine {
         const camPos = this.camera.position;
         for (let i = 0; i < this.westRailHeadlightScratch.length; i++) {
           const hl = this.westRailHeadlightScratch[i];
+          if (disableSurfaceLights && !hl.isUnderground) continue;
           if (hl.origin.distanceToSquared(camPos) > 140 * 140) continue;
           this.trainHeadlightScratch.push(hl);
         }
       }
 
-      if (!insideHotel && this.playerPos.y >= -2.5 && (hasVisibleTrucks || hasVisibleCars)) {
+      if (
+        !insideHotel &&
+        !disableSurfaceLights &&
+        this.playerPos.y >= -2.5 &&
+        (hasVisibleTrucks || hasVisibleCars)
+      ) {
         const camPos = this.camera.position;
         const trkCandidates = this.trkCandidateScratch;
         trkCandidates.length = 0;
@@ -7860,12 +7889,14 @@ export class ExplorationEngine {
       const maxUndergroundSurfaceDistSq =
         LIGHT_UNDERGROUND_SURFACE_DIST * LIGHT_UNDERGROUND_SURFACE_DIST;
 
+      const disableSurfaceSpots =
+        isDaytimePreset(this.currentPreset) || this.sunAmount >= 0.45;
       for (let i = 0; i < anchors.length; i++) {
         const a = anchors[i];
         if (a.baseIntensity <= 0.005) continue;
         if (closedHotelKey !== null && a.hotelKey !== closedHotelKey) continue;
         if (playerInsideHotel && a.isMonorailLight) continue;
-        if (this.shadowVolumesOn && a.isShoreLight && a.hasConeShadow) continue;
+        if (a.isShoreLight && !a.isUnderground && (disableSurfaceSpots || (this.shadowVolumesOn && a.hasConeShadow))) continue;
         const dx = a.worldPos.x - px;
         const dy = a.worldPos.y - py;
         const dz = a.worldPos.z - pz;

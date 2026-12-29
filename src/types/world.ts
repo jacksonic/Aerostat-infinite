@@ -4,6 +4,11 @@ import type { OccluderTemplate } from '../engine/shadowVolumes';
 export type AtmospherePreset = 'dusk' | 'midnight' | 'dawn';
 export type WeatherMode = 'clear' | 'rain' | 'storm';
 
+/** Returns true for Dawn and any future daytime atmosphere presets where the sun is up. */
+export function isDaytimePreset(preset: AtmospherePreset): boolean {
+  return preset === 'dawn';
+}
+
 export interface RainSpoutPoint {
   x: number;
   y: number;
@@ -247,6 +252,7 @@ export interface ConeLightData {
   intensity: number;
   isUnderground: boolean;
   isAirshipLight?: boolean;
+  isOutdoorSpotlight?: boolean;
   includeDynamicDoors?: boolean;
   includeDynamicMonorail?: boolean;
   includeDynamicStreetcarDoors?: boolean;
