@@ -551,7 +551,7 @@ export function createWaterfrontGenerator(
         const foundH = 0.64;
         const porchW = hw - 0.8;
         const porchD = 2.4;
-        const porchStartZ = hd * 0.5 + 0.12;
+        const porchStartZ = hd * 0.5 + 0.14; // strictly outside limestone foundation (hd*0.5 + 0.12) -> zero coplanar!
         const porchZ = porchStartZ + porchD * 0.5;
         const porchFrontZ = porchStartZ + porchD;
         const houseHash = hashCoords(seed, bx * 29 + hi, bz * 17, 733);
@@ -581,10 +581,10 @@ export function createWaterfrontGenerator(
           hasBackDoor: true,
         });
 
-        // Corner trim pilasters & roof cornice fascia
+        // Corner trim pilasters (strictly clear of pierced inner wall face half - 0.16) & roof cornice fascia
         for (const sx of [-1, 1] as const) {
           for (const sz of [-1, 1] as const) {
-            addBox(0.24, hh - 0.04, 0.24, lx + sx * (hw * 0.5 - 0.04), baseY + foundH + hh * 0.5, hz + sz * (hd * 0.5 - 0.04), coastWhiteTrimMat);
+            addBox(0.20, hh - 0.04, 0.20, lx + sx * (hw * 0.5 - 0.01), baseY + foundH + hh * 0.5, hz + sz * (hd * 0.5 - 0.01), coastWhiteTrimMat);
           }
         }
         const roofBaseY = baseY + foundH + hh;
@@ -604,9 +604,8 @@ export function createWaterfrontGenerator(
         addBox(2.05, 0.14, 2.0, lx, roofBaseY + 1.65, hz + 2.2, coastRoofMat, 0, 0, 0, 4);
         addBox(0.95, 0.78, 0.12, lx, roofBaseY + 0.95, hz + 3.12, mats.windowWarmLit);
 
-        // Ocean-facing covered front veranda (+Z side) with steps, threshold, columns & railings
+        // Ocean-facing covered front veranda (+Z side) with steps, columns & railings (threshold built in midtownHouseInterior!)
         addBox(porchW, foundH, porchD, lx, baseY + foundH * 0.5, hz + porchZ, mats.weatheredWood);
-        addBox(1.80, 0.02, 0.20, lx, baseY + foundH + 0.01, hz + hd * 0.5 + 0.06, mats.limestone);
         for (let st = 0; st < 3; st++) {
           const stepH = (foundH / 3) * (3 - st);
           addBox(

@@ -997,8 +997,21 @@ export function createBrownstoneGenerator(
           pushWin(stoopX, attWinY, frontWallZ + outZ * 0.05, streetWinRotY, 0.72, 0.40, true);
         }
 
-        // 2. Rusticated Water-Table Belt Course (y = 1.78 .. 1.94)
-        pushFrontBox(houseW - 0.10, 0.16, hx, 1.86, 0.13, 0.115, accentMat, 8);
+        // 2. Rusticated Water-Table Belt Course (y = 1.78 .. 1.94, cleanly split clear of open Parlor Front Door!)
+        if (!overlapsSouthSubway) {
+          const beltMinX = hx - (houseW - 0.10) * 0.5;
+          const beltMaxX = hx + (houseW - 0.10) * 0.5;
+          const doorGapMin = stoopX - 0.90;
+          const doorGapMax = stoopX + 0.90;
+          if (doorGapMin - beltMinX > 0.08) {
+            pushFrontBox(doorGapMin - beltMinX, 0.16, (beltMinX + doorGapMin) * 0.5, 1.86, 0.13, 0.115, accentMat, 8);
+          }
+          if (beltMaxX - doorGapMax > 0.08) {
+            pushFrontBox(beltMaxX - doorGapMax, 0.16, (doorGapMax + beltMaxX) * 0.5, 1.86, 0.13, 0.115, accentMat, 8);
+          }
+        } else {
+          pushFrontBox(houseW - 0.10, 0.16, hx, 1.86, 0.13, 0.115, accentMat, 8);
+        }
 
         // 3. Walkable Exterior 6-Step Carved Brownstone Front Stoop & Forecourt (strictly skipped over south subway stairs)
         if (!overlapsSouthSubway) {
@@ -1093,13 +1106,16 @@ export function createBrownstoneGenerator(
             y: BS_F1_FLOOR_Y,
           });
 
-          // Parlor Entrance Door Surround Jambs, Warm Leaded Transom & Carved Pediment Hood (doorway open!)
-          pushFrontBox(0.14, 2.84, stoopX - 0.82, 1.80 + 1.42, 0.16, 0.045, accentMat, 4);
-          pushFrontBox(0.14, 2.84, stoopX + 0.82, 1.80 + 1.42, 0.16, 0.045, accentMat, 4);
-          pushFrontBox(1.54, 0.12, stoopX, 4.18, 0.16, 0.045, accentMat, 4);
-          pushBox(1.54, 0.03, wallT + 0.06, stoopX, BS_F1_FLOOR_Y - 0.015, frontWallMidZ, mats.agedBrass, 2);
+          // Parlor Entrance Door Surround Jambs (stopped cleanly between landing & header), Brass Threshold & Transom
+          const jambBotY = BS_F1_SLAB_TOP + 0.004;
+          const jambTopY = 4.12;
+          pushFrontBox(0.14, jambTopY - jambBotY, stoopX - 0.82, (jambBotY + jambTopY) * 0.5, 0.16, 0.045, accentMat, 4);
+          pushFrontBox(0.14, jambTopY - jambBotY, stoopX + 0.82, (jambBotY + jambTopY) * 0.5, 0.16, 0.045, accentMat, 4);
+          pushFrontBox(1.78, 0.12, stoopX, 4.18, 0.16, 0.045, accentMat, 4);
+          // Beveled brass sill plate (+3mm above slab/stoop, +7mm proud of hardwood -> zero floor-door coplanar!)
+          pushBox(1.53, 0.024, wallT + 0.014, stoopX, BS_F1_SLAB_TOP + 0.015, frontWallMidZ, mats.agedBrass, 2);
           // Warm leaded parlor transom & carved stone pediment cap
-          pushFrontBox(1.36, 0.32, stoopX, 4.38, 0.16, 0.02, imats.transomGlass, 4);
+          pushFrontBox(1.36, 0.32, stoopX, 4.40, 0.16, 0.02, imats.transomGlass, 4);
           pushFrontBox(2.12, 0.24, stoopX, 4.75, 0.30, 0.060, mats.brownstoneDark, 6);
 
           // Brass parlor coach lantern beside doorway

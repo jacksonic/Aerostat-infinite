@@ -1639,8 +1639,11 @@ export function createZoneBlocksGenerator(
 
     for (const sx of [-1, 1] as const) {
       for (const sz of [-1, 1] as const) {
-        // Inset pilaster height by 0.04 so top/bottom never coplanar with main wall inside cornice/ledge
-        addPart(0.24, wallH - 0.04, 0.24, sx * (width * 0.5 - 0.04), foundH + wallH * 0.5, sz * (depth * 0.5 - 0.04), whiteTrimMat);
+        // Inset pilaster height by 0.04 so top/bottom never coplanar with main wall inside cornice/ledge;
+        // on walkable pierced houses keep pilaster strictly clear of interior wall inner face (half - 0.16)!
+        const pilSize = walkableInterior ? 0.20 : 0.24;
+        const pilOff = walkableInterior ? 0.01 : 0.04;
+        addPart(pilSize, wallH - 0.04, pilSize, sx * (width * 0.5 - pilOff), foundH + wallH * 0.5, sz * (depth * 0.5 - pilOff), whiteTrimMat);
       }
     }
     // Roof cornice fascia
@@ -1696,13 +1699,14 @@ export function createZoneBlocksGenerator(
     addPart(0.28, 0.38, 0.28, chimX + 0.18, chimTopY + 0.32, chimZ, mats.terracotta);
 
     // 6. Covered Front Porch (+Z side) with steps, columns, railings, sloped roof & front door
-    // Porch deck & base skirt
-    addPart(porchW, foundH, porchD, 0, foundH * 0.5, porchZ, mats.weatheredWood);
+    // Porch deck & base skirt (stacked cleanly without overlapping the stone foundation, water-table ledge, or doorway threshold!)
     if (walkableInterior) {
-      addPart(porchW + 0.16, 0.06, porchD + 0.10, 0, foundH - 0.01, porchZ + 0.02, whiteTrimMat);
-      // Seamless doorway threshold bridging foundation gap to porch deck
-      addPart(1.76, 0.02, 0.22, 0, foundH + 0.01, depth * 0.5 + 0.07, mats.limestone);
+      const porchBaseH = foundH - 0.06;
+      addPart(porchW, porchBaseH, porchD, 0, porchBaseH * 0.5, porchZ, mats.weatheredWood);
+      // Porch trim deck cap starts strictly at porchStartZ (halfD + 0.14) -> zero overlap with threshold or foundation!
+      addPart(porchW + 0.16, 0.066, porchD + 0.06, 0, foundH - 0.027, porchZ + 0.03, whiteTrimMat);
     } else {
+      addPart(porchW, foundH, porchD, 0, foundH * 0.5, porchZ, mats.weatheredWood);
       addPart(porchW + 0.16, 0.1, porchD + 0.10, 0, foundH + 0.04, porchZ + 0.02, whiteTrimMat);
     }
     // Front entry steps (non-overlapping depth & subtly stepped width -> zero side/back coplanars!)

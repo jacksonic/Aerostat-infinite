@@ -435,13 +435,13 @@ export function buildSingleBrownstoneInterior(
     pushUVCollider(trU - 0.52, trU + 0.52, trV - 0.84, trV + 0.84, BS_BASEMENT_SLAB_BOT, BS_BASEMENT_FLOOR_Y + 0.9);
   }
 
-  // Swung-open rear garden basement door tucked inside +u jamb (clear of opening u in [1.10, 2.46])
+  // Swung-open rear garden basement door tucked inside +u jamb (+2cm floor undercut, clear of opening u in [1.10, 2.46])
   pushIntBox(
     0.07,
-    2.04,
+    2.02,
     1.04,
     uToX(2.48),
-    BS_BASEMENT_FLOOR_Y + 1.02,
+    BS_BASEMENT_FLOOR_Y + 1.03,
     vToZ(5.76),
     mats.storefrontWoodDark,
     3,
@@ -738,14 +738,14 @@ export function buildSingleBrownstoneInterior(
 
   addRoomWallLiners(BS_F1_FLOOR_Y, BS_F1_CEIL_Y, true);
 
-  // Swung-open mahogany double parlor entrance doors tucked inside front foyer jambs (if front stoop exists)
+  // Swung-open mahogany double parlor entrance doors tucked inside front foyer jambs (+2cm floor undercut, if front stoop exists)
   if (!p.overlapsSouthSubway) {
     pushIntBox(
       0.07,
-      2.26,
+      2.24,
       0.72,
       uToX(2.58),
-      BS_F1_FLOOR_Y + 1.13,
+      BS_F1_FLOOR_Y + 1.14,
       vToZ(-5.90),
       mats.mahoganyWood,
       3,
@@ -756,10 +756,10 @@ export function buildSingleBrownstoneInterior(
     );
     pushIntBox(
       0.07,
-      2.26,
+      2.24,
       0.72,
       uToX(0.98),
-      BS_F1_FLOOR_Y + 1.13,
+      BS_F1_FLOOR_Y + 1.14,
       vToZ(-5.90),
       mats.mahoganyWood,
       3,

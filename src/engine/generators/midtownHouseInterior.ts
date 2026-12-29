@@ -781,22 +781,35 @@ export function buildWalkableMidtownHouse(
   const trimStrip = (bw: number, bh: number, bd: number, hx: number, hyRel: number, hz: number, mat: THREE.Material) => {
     pushHouseBox('ext', bw, bh, bd, hx, hyRel, hz, mat, 6, 0, 0, 0, 'none');
   };
-  // Water-table ledge outside foundation (interrupted at front & back doors!)
-  trimStrip(halfW - frontDoorHalfW + 0.12, 0.11, 0.14, -(halfW + frontDoorHalfW + 0.12) * 0.5, foundH + 0.02, halfD + 0.075, mats.limestone);
-  trimStrip(halfW - frontDoorHalfW + 0.12, 0.11, 0.14, (halfW + frontDoorHalfW + 0.12) * 0.5, foundH + 0.02, halfD + 0.075, mats.limestone);
-  if (hasBackDoor) {
-    trimStrip(halfW - backDoorHalfW + 0.12, 0.11, 0.14, -(halfW + backDoorHalfW + 0.12) * 0.5, foundH + 0.02, -halfD - 0.075, mats.limestone);
-    trimStrip(halfW - backDoorHalfW + 0.12, 0.11, 0.14, (halfW + backDoorHalfW + 0.12) * 0.5, foundH + 0.02, -halfD - 0.075, mats.limestone);
-  } else {
-    trimStrip(width + 0.30, 0.11, 0.14, 0, foundH + 0.02, -halfD - 0.075, mats.limestone);
+  // Water-table ledge outside foundation (proud of foundation corners, clear of front/back doors & porch/stoop!)
+  const wtYMid = foundH + 0.049; // y in [foundH + 0.004, foundH + 0.094] -> cleanly above foundation top!
+  const wtH = 0.09;
+  const wtD = 0.125; // outer face at halfD + 0.130 -> strictly inside porchStartZ (halfD + 0.14)!
+  const wtZ = halfD + 0.0675;
+  const wtOuterX = halfW + 0.145; // strictly proud of stone foundation (halfW + 0.12) -> zero side coplanar!
+  const fDoorClear = frontDoorHalfW + 0.11;
+  if (wtOuterX - fDoorClear > 0.05) {
+    const segW = wtOuterX - fDoorClear;
+    trimStrip(segW, wtH, wtD, -(fDoorClear + segW * 0.5), wtYMid, wtZ, mats.limestone);
+    trimStrip(segW, wtH, wtD, fDoorClear + segW * 0.5, wtYMid, wtZ, mats.limestone);
   }
-  trimStrip(0.14, 0.11, depth + 0.02, -halfW - 0.075, foundH + 0.02, 0, mats.limestone);
-  trimStrip(0.14, 0.11, depth + 0.02, halfW + 0.075, foundH + 0.02, 0, mats.limestone);
+  if (hasBackDoor) {
+    const bDoorClear = backDoorHalfW + 0.11;
+    if (wtOuterX - bDoorClear > 0.05) {
+      const segW = wtOuterX - bDoorClear;
+      trimStrip(segW, wtH, wtD, -(bDoorClear + segW * 0.5), wtYMid, -wtZ, mats.limestone);
+      trimStrip(segW, wtH, wtD, bDoorClear + segW * 0.5, wtYMid, -wtZ, mats.limestone);
+    }
+  } else {
+    trimStrip(wtOuterX * 2, wtH, wtD, 0, wtYMid, -wtZ, mats.limestone);
+  }
+  trimStrip(0.14, wtH, depth + 0.01, -halfW - 0.075, wtYMid, 0, mats.limestone);
+  trimStrip(0.14, wtH, depth + 0.01, halfW + 0.075, wtYMid, 0, mats.limestone);
 
   if (stories === 2) {
     const beltY = f2SlabTopRel - 0.06;
-    trimStrip(width + 0.22, 0.14, 0.11, 0, beltY, halfD + 0.06, whiteTrimMat);
-    trimStrip(width + 0.22, 0.14, 0.11, 0, beltY, -halfD - 0.06, whiteTrimMat);
+    trimStrip(width + 0.24, 0.14, 0.11, 0, beltY, halfD + 0.06, whiteTrimMat);
+    trimStrip(width + 0.24, 0.14, 0.11, 0, beltY, -halfD - 0.06, whiteTrimMat);
     trimStrip(0.11, 0.14, depth, -halfW - 0.06, beltY, 0, whiteTrimMat);
     trimStrip(0.11, 0.14, depth, halfW + 0.06, beltY, 0, whiteTrimMat);
   }
@@ -812,28 +825,28 @@ export function buildWalkableMidtownHouse(
     const zMid = zFace - normSign * (wallTotalT * 0.5);
     const zOut = zFace + normSign * 0.035;
 
-    // Exterior casing jambs, head, limestone sill & flanking shutters
-    pushHouseBox('ext', 0.08, h + 0.14, 0.06, op.a0 - 0.03, my, zOut, whiteTrimMat, 3);
-    pushHouseBox('ext', 0.08, h + 0.14, 0.06, op.a1 + 0.03, my, zOut, whiteTrimMat, 3);
+    // Exterior casing jambs, head, limestone sill & flanking shutters (non-overlapping vertical/horizontal joints!)
+    pushHouseBox('ext', 0.08, h, 0.06, op.a0 - 0.04, my, zOut, whiteTrimMat, 3);
+    pushHouseBox('ext', 0.08, h, 0.06, op.a1 + 0.04, my, zOut, whiteTrimMat, 3);
     pushHouseBox('ext', w + 0.22, 0.09, 0.07, mx, op.y1 + 0.045, zOut, whiteTrimMat, 3);
     pushHouseBox('ext', w + 0.28, 0.11, 0.16, mx, op.y0 - 0.055, zFace + normSign * 0.08, mats.limestone, 3);
-    pushHouseBox('ext', 0.34, h + 0.04, 0.055, op.a0 - 0.24, my, zFace + normSign * 0.032, shutterMat, 3);
-    pushHouseBox('ext', 0.34, h + 0.04, 0.055, op.a1 + 0.24, my, zFace + normSign * 0.032, shutterMat, 3);
+    pushHouseBox('ext', 0.34, h, 0.055, op.a0 - 0.25, my, zFace + normSign * 0.032, shutterMat, 3);
+    pushHouseBox('ext', 0.34, h, 0.055, op.a1 + 0.25, my, zFace + normSign * 0.032, shutterMat, 3);
 
-    // Full-depth sash jamb liner + shadow-casting cross-mullions + transparent glass
+    // Full-depth sash jamb liner (horizontal rails trimmed strictly between jambs -> zero corner coplanars!)
     pushHouseBox('ext', 0.05, h, wallTotalT + 0.02, op.a0 + 0.025, my, zMid, whiteTrimMat, 2);
     pushHouseBox('ext', 0.05, h, wallTotalT + 0.02, op.a1 - 0.025, my, zMid, whiteTrimMat, 2);
-    pushHouseBox('ext', w, 0.05, wallTotalT + 0.02, mx, op.y0 + 0.025, zMid, whiteTrimMat, 2);
-    pushHouseBox('ext', w, 0.05, wallTotalT + 0.02, mx, op.y1 - 0.025, zMid, whiteTrimMat, 2);
-    pushHouseBox('ext', 0.045, h - 0.06, 0.06, mx, my, zMid, whiteTrimMat, 2, 0, 0, 0, 'static');
-    pushHouseBox('ext', w - 0.06, 0.05, 0.045, mx, my + 0.04, zMid, whiteTrimMat, 2, 0, 0, 0, 'static');
-    pushHouseBox('ext', w - 0.06, h - 0.06, 0.018, mx, my, zMid, imats.glass, 2);
+    pushHouseBox('ext', w - 0.10, 0.05, wallTotalT + 0.02, mx, op.y0 + 0.025, zMid, whiteTrimMat, 2);
+    pushHouseBox('ext', w - 0.10, 0.05, wallTotalT + 0.02, mx, op.y1 - 0.025, zMid, whiteTrimMat, 2);
+    pushHouseBox('ext', 0.045, h - 0.10, 0.06, mx, my, zMid, whiteTrimMat, 2, 0, 0, 0, 'static');
+    pushHouseBox('ext', w - 0.10, 0.05, 0.045, mx, my + 0.04, zMid, whiteTrimMat, 2, 0, 0, 0, 'static');
+    pushHouseBox('ext', w - 0.11, h - 0.11, 0.016, mx, my, zMid, imats.glass, 2);
 
     // Interior curtain rod & tucked linen side curtains
     const zIn = zFace - normSign * (wallTotalT + 0.04);
     pushHouseBox('int', w + 0.34, 0.035, 0.035, mx, op.y1 + 0.08, zIn, mats.agedBrass, 2);
-    pushHouseBox('int', 0.20, h + 0.22, 0.045, op.a0 - 0.04, my - 0.04, zIn, imats.linen, 3);
-    pushHouseBox('int', 0.20, h + 0.22, 0.045, op.a1 + 0.04, my - 0.04, zIn, imats.linen, 3);
+    pushHouseBox('int', 0.20, h + 0.12, 0.045, op.a0 - 0.04, my, zIn, imats.linen, 3);
+    pushHouseBox('int', 0.20, h + 0.12, 0.045, op.a1 + 0.04, my, zIn, imats.linen, 3);
   };
 
   const addPiercedWindowZ = (op: WallOpening, xFace: number, normSign: -1 | 1) => {
@@ -844,25 +857,25 @@ export function buildWalkableMidtownHouse(
     const xMid = xFace - normSign * (wallTotalT * 0.5);
     const xOut = xFace + normSign * 0.035;
 
-    pushHouseBox('ext', 0.06, h + 0.14, 0.08, xOut, my, op.a0 - 0.03, whiteTrimMat, 3);
-    pushHouseBox('ext', 0.06, h + 0.14, 0.08, xOut, my, op.a1 + 0.03, whiteTrimMat, 3);
+    pushHouseBox('ext', 0.06, h, 0.08, xOut, my, op.a0 - 0.04, whiteTrimMat, 3);
+    pushHouseBox('ext', 0.06, h, 0.08, xOut, my, op.a1 + 0.04, whiteTrimMat, 3);
     pushHouseBox('ext', 0.07, 0.09, w + 0.22, xOut, op.y1 + 0.045, mz, whiteTrimMat, 3);
     pushHouseBox('ext', 0.16, 0.11, w + 0.28, xFace + normSign * 0.08, op.y0 - 0.055, mz, mats.limestone, 3);
-    pushHouseBox('ext', 0.055, h + 0.04, 0.34, xFace + normSign * 0.032, my, op.a0 - 0.24, shutterMat, 3);
-    pushHouseBox('ext', 0.055, h + 0.04, 0.34, xFace + normSign * 0.032, my, op.a1 + 0.24, shutterMat, 3);
+    pushHouseBox('ext', 0.055, h, 0.34, xFace + normSign * 0.032, my, op.a0 - 0.25, shutterMat, 3);
+    pushHouseBox('ext', 0.055, h, 0.34, xFace + normSign * 0.032, my, op.a1 + 0.25, shutterMat, 3);
 
     pushHouseBox('ext', wallTotalT + 0.02, h, 0.05, xMid, my, op.a0 + 0.025, whiteTrimMat, 2);
     pushHouseBox('ext', wallTotalT + 0.02, h, 0.05, xMid, my, op.a1 - 0.025, whiteTrimMat, 2);
-    pushHouseBox('ext', wallTotalT + 0.02, 0.05, w, xMid, op.y0 + 0.025, mz, whiteTrimMat, 2);
-    pushHouseBox('ext', wallTotalT + 0.02, 0.05, w, xMid, op.y1 - 0.025, mz, whiteTrimMat, 2);
-    pushHouseBox('ext', 0.06, h - 0.06, 0.045, xMid, my, mz, whiteTrimMat, 2, 0, 0, 0, 'static');
-    pushHouseBox('ext', 0.045, 0.05, w - 0.06, xMid, my + 0.04, mz, whiteTrimMat, 2, 0, 0, 0, 'static');
-    pushHouseBox('ext', 0.018, h - 0.06, w - 0.06, xMid, my, mz, imats.glass, 2);
+    pushHouseBox('ext', wallTotalT + 0.02, 0.05, w - 0.10, xMid, op.y0 + 0.025, mz, whiteTrimMat, 2);
+    pushHouseBox('ext', wallTotalT + 0.02, 0.05, w - 0.10, xMid, op.y1 - 0.025, mz, whiteTrimMat, 2);
+    pushHouseBox('ext', 0.06, h - 0.10, 0.045, xMid, my, mz, whiteTrimMat, 2, 0, 0, 0, 'static');
+    pushHouseBox('ext', 0.045, 0.05, w - 0.10, xMid, my + 0.04, mz, whiteTrimMat, 2, 0, 0, 0, 'static');
+    pushHouseBox('ext', 0.016, h - 0.11, w - 0.11, xMid, my, mz, imats.glass, 2);
 
-    const xIn = xFace - normSign * (wallTotalT + 0.04);
+    const xIn = xFace - normSign * (wallTotalT + 0.032);
     pushHouseBox('int', 0.035, 0.035, w + 0.34, xIn, op.y1 + 0.08, mz, mats.agedBrass, 2);
-    pushHouseBox('int', 0.045, h + 0.22, 0.20, xIn, my - 0.04, op.a0 - 0.04, imats.linen, 3);
-    pushHouseBox('int', 0.045, h + 0.22, 0.20, xIn, my - 0.04, op.a1 + 0.04, imats.linen, 3);
+    pushHouseBox('int', 0.040, h + 0.04, 0.18, xIn, my + 0.02, op.a0 - 0.04, imats.linen, 3);
+    pushHouseBox('int', 0.040, h + 0.04, 0.18, xIn, my + 0.02, op.a1 + 0.04, imats.linen, 3);
   };
 
   for (const op of frontOpenings) if (!op.isDoor) addPiercedWindowX(op, halfD, 1);
@@ -871,22 +884,58 @@ export function buildWalkableMidtownHouse(
   for (const op of rightWallOpenings) if (!op.isDoor) addPiercedWindowZ(op, halfW, 1);
 
   // =========================================================================
-  // 3. FRONT & BACK DOOR CASINGS, SWUNG-OPEN DOORS & PORCH / STOOP NAVIGATION
+  // 3. FRONT & BACK DOOR CASINGS, THRESHOLDS, SWUNG-OPEN DOORS & PORCH / STOOP
   // =========================================================================
-  // Front door trim & transom (strictly framing opening [-frontDoorHalfW, +frontDoorHalfW]!)
-  const fDoorH = frontDoorTopRel - f1SlabTopRel;
-  pushHouseBox('ext', 0.10, fDoorH + 0.12, wallTotalT + 0.06, -frontDoorHalfW - 0.04, f1SlabTopRel + fDoorH * 0.5, halfD - wallTotalT * 0.5, whiteTrimMat, 3);
-  pushHouseBox('ext', 0.10, fDoorH + 0.12, wallTotalT + 0.06, frontDoorHalfW + 0.04, f1SlabTopRel + fDoorH * 0.5, halfD - wallTotalT * 0.5, whiteTrimMat, 3);
-  pushHouseBox('ext', frontDoorHalfW * 2 + 0.24, 0.10, wallTotalT + 0.08, 0, frontDoorTopRel + 0.05, halfD - wallTotalT * 0.5, whiteTrimMat, 3);
-  // Warm backlit decorative transom bar above front door header
-  pushHouseBox('ext', 1.24, 0.22, 0.05, 0, frontDoorTopRel + 0.18, halfD + 0.03, imats.transomGlass, 2);
+  // Full-depth beveled limestone front doorway threshold bridging cleanly from interior floor (halfID) to porchStartZ!
+  // Strictly between door jambs (width = frontDoorHalfW*2 - 0.01) & +2mm above foundation / +5mm above floor -> ZERO coplanars!
+  const threshBotRel = f1SlabTopRel + 0.002;
+  const threshTopRel = f1FloorRel + 0.005;
+  const threshH = threshTopRel - threshBotRel;
+  const threshYMid = (threshBotRel + threshTopRel) * 0.5;
+  const frontThreshD = Math.max(0.10, porchStartZ - halfID - 0.004);
+  pushHouseBox(
+    'ext',
+    frontDoorHalfW * 2 - 0.01,
+    threshH,
+    frontThreshD,
+    0,
+    threshYMid,
+    (halfID + porchStartZ) * 0.5,
+    mats.limestone,
+    3
+  );
+
+  // Front door jamb liners (strictly inside opening, resting cleanly on threshold -> ZERO floor/wall/casing coplanars!)
+  const fDoorY0 = threshTopRel + 0.001;
+  const fDoorClearH = frontDoorTopRel - fDoorY0;
+  const fDoorMidY = fDoorY0 + fDoorClearH * 0.5;
+  const fWallMidZ = halfD - wallTotalT * 0.5;
+  // Inner full-depth jamb liners inside opening [-frontDoorHalfW, +frontDoorHalfW]
+  pushHouseBox('ext', 0.04, fDoorClearH, wallTotalT + 0.01, -frontDoorHalfW + 0.02, fDoorMidY, fWallMidZ, whiteTrimMat, 3);
+  pushHouseBox('ext', 0.04, fDoorClearH, wallTotalT + 0.01, frontDoorHalfW - 0.02, fDoorMidY, fWallMidZ, whiteTrimMat, 3);
+  // Exterior & interior decorative casing trim proud of wall faces (never penetrating siding/plaster!)
+  pushHouseBox('ext', 0.09, fDoorClearH, 0.036, -frontDoorHalfW - 0.045, fDoorMidY, halfD + 0.020, whiteTrimMat, 3);
+  pushHouseBox('ext', 0.09, fDoorClearH, 0.036, frontDoorHalfW + 0.045, fDoorMidY, halfD + 0.020, whiteTrimMat, 3);
+  pushHouseBox('int', 0.08, fDoorClearH, 0.032, -frontDoorHalfW - 0.04, fDoorMidY, halfID - 0.018, whiteTrimMat, 3);
+  pushHouseBox('int', 0.08, fDoorClearH, 0.032, frontDoorHalfW + 0.04, fDoorMidY, halfID - 0.018, whiteTrimMat, 3);
+  // Top header casing resting cleanly atop jambs
+  pushHouseBox('ext', frontDoorHalfW * 2 + 0.22, 0.09, wallTotalT + 0.075, 0, frontDoorTopRel + 0.046, fWallMidZ, whiteTrimMat, 3);
+  // Warm backlit decorative transom bar above front door header (cleanly clear of 2nd-story belt course!)
+  const fTransomY0 = frontDoorTopRel + 0.095;
+  const fTransomMaxY1 = stories === 2 ? f2SlabTopRel - 0.14 : f1CeilRel - 0.02;
+  const fTransomH = Math.min(0.20, fTransomMaxY1 - fTransomY0);
+  if (fTransomH >= 0.06) {
+    pushHouseBox('ext', 1.24, fTransomH, 0.05, 0, fTransomY0 + fTransomH * 0.5, halfD + 0.03, imats.transomGlass, 2);
+  }
   // Brass porch lantern beside front door (clear of doorway!)
   pushHouseBox('ext', 0.16, 0.26, 0.16, frontDoorHalfW + 0.26, f1SlabTopRel + 1.92, halfD + 0.14, mats.windowWarmLit, 2);
 
-  // Swung-open mahogany front door leaf tucked cleanly inside +u jamb (ZERO collider -> zero blockage!)
-  const frontLeafX = uToHx(frontDoorHalfW - 0.04);
-  pushHouseBox('int', 0.06, fDoorH - 0.06, 0.88, frontLeafX, f1FloorRel + (fDoorH - 0.06) * 0.5, halfID - 0.46, woodDarkMat, 3, 0, mirror * 0.14, 0, 'interior');
-  pushHouseBox('int', 0.09, 0.06, 0.08, frontLeafX - mirror * 0.04, f1FloorRel + 1.02, halfID - 0.78, mats.agedBrass, 2);
+  // Swung-open mahogany front door leaf tucked cleanly inside +u jamb (+18mm floor undercut -> ZERO floor/doormat/jamb coplanar!)
+  const fLeafBotRel = f1FloorRel + 0.018;
+  const fLeafH = frontDoorTopRel - fLeafBotRel - 0.04;
+  const frontLeafX = uToHx(frontDoorHalfW - 0.11);
+  pushHouseBox('int', 0.06, fLeafH, 0.84, frontLeafX, fLeafBotRel + fLeafH * 0.5, halfID - 0.49, woodDarkMat, 3, 0, mirror * 0.14, 0, 'interior');
+  pushHouseBox('int', 0.09, 0.06, 0.08, frontLeafX - mirror * 0.04, f1FloorRel + 1.02, halfID - 0.80, mats.agedBrass, 2);
 
   // Porch walkable floor slab (seamlessly connects porch deck to interior doorway threshold)
   const porchFrontZ = porchStartZ + porchD;
@@ -902,24 +951,50 @@ export function buildWalkableMidtownHouse(
   pushHouseCollider(-porchW * 0.49, -porchW * 0.43, porchStartZ, porchFrontZ - 0.10, foundH - 0.05, foundH + 1.15);
   pushHouseCollider(porchW * 0.43, porchW * 0.49, porchStartZ, porchFrontZ - 0.10, foundH - 0.05, foundH + 1.15);
 
-  // Back Kitchen/Garden Door + Rear Stoop & Steps (-Z side)
+  // Back Kitchen/Garden Door + Threshold + Rear Stoop & Steps (-Z side)
   if (hasBackDoor) {
-    const bDoorH = backDoorTopRel - f1SlabTopRel;
-    pushHouseBox('ext', 0.10, bDoorH + 0.10, wallTotalT + 0.06, -backDoorHalfW - 0.04, f1SlabTopRel + bDoorH * 0.5, -halfD + wallTotalT * 0.5, whiteTrimMat, 3);
-    pushHouseBox('ext', 0.10, bDoorH + 0.10, wallTotalT + 0.06, backDoorHalfW + 0.04, f1SlabTopRel + bDoorH * 0.5, -halfD + wallTotalT * 0.5, whiteTrimMat, 3);
-    pushHouseBox('ext', backDoorHalfW * 2 + 0.22, 0.10, wallTotalT + 0.08, 0, backDoorTopRel + 0.05, -halfD + wallTotalT * 0.5, whiteTrimMat, 3);
-    // Swung-open back door tucked inside -u jamb (ZERO collider!)
-    const backLeafX = uToHx(-backDoorHalfW + 0.04);
-    pushHouseBox('int', 0.06, bDoorH - 0.06, 0.84, backLeafX, f1FloorRel + (bDoorH - 0.06) * 0.5, -halfID + 0.44, whiteTrimMat, 3, 0, -mirror * 0.14, 0, 'interior');
-    pushHouseBox('int', 0.09, 0.06, 0.08, backLeafX + mirror * 0.04, f1FloorRel + 1.00, -halfID + 0.76, mats.agedBrass, 2);
-
-    // Compact rear garden stoop deck + 3 limestone steps down to backyard
     const stoopD = 1.04;
     const stoopStartZ = -halfD - 0.14;
     const stoopMidZ = stoopStartZ - stoopD * 0.5;
     const stoopBackZ = stoopStartZ - stoopD;
-    pushHouseBox('ext', 2.04, foundH, stoopD, 0, foundH * 0.5, stoopMidZ, mats.weatheredWood, 4, 0, 0, 0, 'static');
-    pushHouseBox('ext', 2.16, 0.08, stoopD + 0.08, 0, foundH + 0.02, stoopMidZ - 0.02, whiteTrimMat, 4);
+
+    // Full-depth beveled limestone back doorway threshold bridging cleanly from stoopStartZ to interior floor (-halfID)!
+    const backThreshD = Math.max(0.10, -halfID - stoopStartZ - 0.004);
+    pushHouseBox(
+      'ext',
+      backDoorHalfW * 2 - 0.01,
+      threshH,
+      backThreshD,
+      0,
+      threshYMid,
+      (stoopStartZ + -halfID) * 0.5,
+      mats.limestone,
+      3
+    );
+
+    const bDoorY0 = threshTopRel + 0.001;
+    const bDoorClearH = backDoorTopRel - bDoorY0;
+    const bDoorMidY = bDoorY0 + bDoorClearH * 0.5;
+    const bWallMidZ = -halfD + wallTotalT * 0.5;
+    pushHouseBox('ext', 0.04, bDoorClearH, wallTotalT + 0.01, -backDoorHalfW + 0.02, bDoorMidY, bWallMidZ, whiteTrimMat, 3);
+    pushHouseBox('ext', 0.04, bDoorClearH, wallTotalT + 0.01, backDoorHalfW - 0.02, bDoorMidY, bWallMidZ, whiteTrimMat, 3);
+    pushHouseBox('ext', 0.09, bDoorClearH, 0.036, -backDoorHalfW - 0.045, bDoorMidY, -halfD - 0.020, whiteTrimMat, 3);
+    pushHouseBox('ext', 0.09, bDoorClearH, 0.036, backDoorHalfW + 0.045, bDoorMidY, -halfD - 0.020, whiteTrimMat, 3);
+    pushHouseBox('int', 0.04, bDoorClearH, 0.030, -backDoorHalfW - 0.02, bDoorMidY, -halfID + 0.017, whiteTrimMat, 3);
+    pushHouseBox('int', 0.04, bDoorClearH, 0.030, backDoorHalfW + 0.02, bDoorMidY, -halfID + 0.017, whiteTrimMat, 3);
+    pushHouseBox('ext', backDoorHalfW * 2 + 0.22, 0.09, wallTotalT + 0.075, 0, backDoorTopRel + 0.046, bWallMidZ, whiteTrimMat, 3);
+
+    // Swung-open back door tucked cleanly inside -u jamb (+18mm floor undercut, ZERO collider!)
+    const bLeafBotRel = f1FloorRel + 0.018;
+    const bLeafH = backDoorTopRel - bLeafBotRel - 0.04;
+    const backLeafX = uToHx(-backDoorHalfW + 0.11);
+    pushHouseBox('int', 0.06, bLeafH, 0.80, backLeafX, bLeafBotRel + bLeafH * 0.5, -halfID + 0.48, whiteTrimMat, 3, 0, -mirror * 0.14, 0, 'interior');
+    pushHouseBox('int', 0.09, 0.06, 0.08, backLeafX + mirror * 0.04, f1FloorRel + 1.00, -halfID + 0.78, mats.agedBrass, 2);
+
+    // Compact rear garden stoop deck (non-overlapping base + top cap stopping strictly at stoopStartZ!) + 3 limestone steps
+    const stoopBaseH = foundH - 0.06;
+    pushHouseBox('ext', 2.04, stoopBaseH, stoopD, 0, stoopBaseH * 0.5, stoopMidZ, mats.weatheredWood, 4, 0, 0, 0, 'static');
+    pushHouseBox('ext', 2.16, 0.066, stoopD + 0.05, 0, foundH - 0.027, stoopMidZ - 0.025, whiteTrimMat, 4);
     for (let st = 0; st < 3; st++) {
       const stepH = (foundH / 3) * (3 - st);
       pushHouseBox(
@@ -973,9 +1048,10 @@ export function buildWalkableMidtownHouse(
     }
   }
 
-  // Baseboards along Floor 1 walls
-  pushUVBox(-halfIW, -halfIW + 0.03, f1FloorRel, f1FloorRel + 0.12, -halfID + 0.02, halfID - 0.02, imats.wainscot, 3);
-  pushUVBox(halfIW - 0.03, halfIW, f1FloorRel, f1FloorRel + 0.12, -halfID + 0.02, halfID - 0.02, imats.wainscot, 3);
+  // Baseboards along Floor 1 walls (split cleanly clear of fireplace hearth & slightly above floor -> zero coplanars!)
+  pushUVBox(-halfIW + 0.002, -halfIW + 0.028, f1FloorRel + 0.002, f1FloorRel + 0.12, -halfID + 0.02, 0.50, imats.wainscot, 3);
+  pushUVBox(-halfIW + 0.002, -halfIW + 0.028, f1FloorRel + 0.002, f1FloorRel + 0.12, 2.46, halfID - 0.02, imats.wainscot, 3);
+  pushUVBox(halfIW - 0.028, halfIW - 0.002, f1FloorRel + 0.002, f1FloorRel + 0.12, 0.10, halfID - 0.02, imats.wainscot, 3);
 
   // Stairwell constants for 2-story houses (generous 1.48m wide open chute along +u wall!)
   const stairW = 1.48;
@@ -1033,15 +1109,15 @@ export function buildWalkableMidtownHouse(
     // 1-story bungalow ceiling + exposed Craftsman wood ceiling beams!
     pushUVBox(-halfIW, halfIW, f1CeilRel, f1CeilRel + 0.04, -halfID, halfID, imats.plasterCream, 6);
     for (const bv of [-1.8, 0.0, 1.8]) {
-      pushUVBox(-halfIW, halfIW, f1CeilRel - 0.14, f1CeilRel, bv - 0.08, bv + 0.08, imats.wainscot, 4, true);
+      pushUVBox(-halfIW + 0.02, halfIW - 0.02, f1CeilRel - 0.14, f1CeilRel - 0.002, bv - 0.08, bv + 0.08, imats.wainscot, 4, true);
     }
   }
 
   // =========================================================================
   // 5. FLOOR 1: ENTRY FOYER, LIVING ROOM, DINING ROOM, KITCHEN & PERSONAL EFFECTS
   // =========================================================================
-  // Welcome doormat inside front door
-  pushUVBox(-0.56, 0.56, f1FloorRel, f1FloorRel + 0.016, halfID - 0.68, halfID - 0.16, imats.fabricOchre, 2);
+  // Welcome doormat inside front door (+2mm clear of floor -> zero bottom coplanar!)
+  pushUVBox(-0.56, 0.56, f1FloorRel + 0.002, f1FloorRel + 0.018, halfID - 0.68, halfID - 0.16, imats.fabricOchre, 2);
 
   // Entry Foyer Hall Tree / Coat Rack & Umbrella Stand (tucked right of front door, strictly clear of stairs & doorway!)
   const hallU = stories === 2 ? Math.min(stairU0 - 0.52, 1.58) : 1.52;
@@ -1342,15 +1418,16 @@ export function buildWalkableMidtownHouse(
     // Register smooth walkable stair ramp
     pushHouseStairZ(uToHx(stairU0 + 0.04), uToHx(halfIW), stairVLow, stairVHigh, f1FloorRel, f2FloorRel);
 
-    // Floor 2 stairwell guard balustrade along u = stairU0 - 0.02 (from stairVHigh to +1.65)
-    const balLen = 1.65 - stairVHigh;
-    const balVMid = (stairVHigh + 1.65) * 0.5;
+    // Floor 2 stairwell guard balustrade along u = stairU0 - 0.02 (from stairVHigh + 0.06 to +1.65 -> clears top stair newel!)
+    const balV0 = stairVHigh + 0.06;
+    const balLen = 1.65 - balV0;
+    const balVMid = (balV0 + 1.65) * 0.5;
     const balHx = uToHx(stairU0 - 0.02);
     pushHouseBox('int', 0.075, 0.07, balLen, balHx, f2FloorRel + 0.90, balVMid, woodDarkMat, 3, 0, 0, 0, 'interior');
     pushHouseBox('int', 0.055, 0.05, balLen, balHx, f2FloorRel + 0.08, balVMid, imats.wainscot, 3);
     const nBal = Math.max(4, Math.round(balLen / 0.34));
     for (let bi = 0; bi <= nBal; bi++) {
-      const bv = THREE.MathUtils.lerp(stairVHigh, 1.65, bi / nBal);
+      const bv = THREE.MathUtils.lerp(balV0, 1.65, bi / nBal);
       const pw = bi === 0 || bi === nBal ? 0.095 : 0.036;
       pushHouseBox('int', pw, 0.86, pw, balHx, f2FloorRel + 0.45, bv, woodDarkMat, 2, 0, 0, 0, bi === 0 || bi === nBal ? 'interior' : 'none');
     }
@@ -1370,9 +1447,10 @@ export function buildWalkableMidtownHouse(
     pushUVBox(-halfIW, mbDoorU0, f2FloorRel, f2CeilRel, f2PartV - 0.07, f2PartV + 0.07, upperWallMat, 5, true);
     pushUVBox(mbDoorU0, mbDoorU1, f2DoorTopRel, f2CeilRel, f2PartV - 0.07, f2PartV + 0.07, upperWallMat, 4, true);
     pushUVBox(mbDoorU1, stairU0 - 0.04, f2FloorRel, f2CeilRel, f2PartV - 0.07, f2PartV + 0.07, upperWallMat, 4, true);
-    // Wooden doorway casing
-    pushUVBox(mbDoorU0 - 0.05, mbDoorU0 + 0.02, f2FloorRel, f2DoorTopRel + 0.04, f2PartV - 0.09, f2PartV + 0.09, whiteTrimMat, 2);
-    pushUVBox(mbDoorU1 - 0.02, mbDoorU1 + 0.05, f2FloorRel, f2DoorTopRel + 0.04, f2PartV - 0.09, f2PartV + 0.09, whiteTrimMat, 2);
+    // Wooden doorway casing strictly inside opening & +4mm above floor -> zero wall/floor coplanars!
+    pushUVBox(mbDoorU0, mbDoorU0 + 0.04, f2FloorRel + 0.004, f2DoorTopRel, f2PartV - 0.088, f2PartV + 0.088, whiteTrimMat, 2);
+    pushUVBox(mbDoorU1 - 0.04, mbDoorU1, f2FloorRel + 0.004, f2DoorTopRel, f2PartV - 0.088, f2PartV + 0.088, whiteTrimMat, 2);
+    pushUVBox(mbDoorU0 + 0.04, mbDoorU1 - 0.04, f2DoorTopRel - 0.035, f2DoorTopRel, f2PartV - 0.088, f2PartV + 0.088, whiteTrimMat, 2);
     pushUVCollider(-halfIW, mbDoorU0, f2PartV - 0.09, f2PartV + 0.09, f2FloorRel - 0.05, f2CeilRel);
     pushUVCollider(mbDoorU1, stairU0 - 0.02, f2PartV - 0.09, f2PartV + 0.09, f2FloorRel - 0.05, f2CeilRel);
 
@@ -1387,8 +1465,9 @@ export function buildWalkableMidtownHouse(
     pushUVBox(sbWallU - 0.07, sbWallU + 0.07, f2FloorRel, f2CeilRel, -halfID, sbDoorV0, upperWallMat, 4, true);
     pushUVBox(sbWallU - 0.07, sbWallU + 0.07, f2DoorTopRel, f2CeilRel, sbDoorV0, sbDoorV1, upperWallMat, 4, true);
     pushUVBox(sbWallU - 0.07, sbWallU + 0.07, f2FloorRel, f2CeilRel, sbDoorV1, f2PartV - 0.07, upperWallMat, 4, true);
-    pushUVBox(sbWallU - 0.09, sbWallU + 0.09, f2FloorRel, f2DoorTopRel + 0.04, sbDoorV0 - 0.05, sbDoorV0 + 0.02, whiteTrimMat, 2);
-    pushUVBox(sbWallU - 0.09, sbWallU + 0.09, f2FloorRel, f2DoorTopRel + 0.04, sbDoorV1 - 0.02, sbDoorV1 + 0.05, whiteTrimMat, 2);
+    pushUVBox(sbWallU - 0.088, sbWallU + 0.088, f2FloorRel + 0.004, f2DoorTopRel, sbDoorV0, sbDoorV0 + 0.04, whiteTrimMat, 2);
+    pushUVBox(sbWallU - 0.088, sbWallU + 0.088, f2FloorRel + 0.004, f2DoorTopRel, sbDoorV1 - 0.04, sbDoorV1, whiteTrimMat, 2);
+    pushUVBox(sbWallU - 0.088, sbWallU + 0.088, f2DoorTopRel - 0.035, f2DoorTopRel, sbDoorV0 + 0.04, sbDoorV1 - 0.04, whiteTrimMat, 2);
     pushUVCollider(sbWallU - 0.09, sbWallU + 0.09, -halfID, sbDoorV0, f2FloorRel - 0.05, f2CeilRel);
     pushUVCollider(sbWallU - 0.09, sbWallU + 0.09, sbDoorV1, f2PartV, f2FloorRel - 0.05, f2CeilRel);
 
@@ -1518,27 +1597,28 @@ export function buildWalkableMidtownHouse(
     buildDiningSet(halfIW - 1.56, 1.48, 'right');
 
     // Rear-Left Master Bedroom (u in [-halfIW, brWallU], v in [-halfID, -0.18])
-    const brWallU = halfIW < 3.92 ? -0.78 : -0.88;
+    const brWallU = halfIW < 3.92 ? -0.88 : -0.90;
     const brWallV = -0.18;
     const brDoorV0 = Math.max(-halfID + 0.42, -2.55);
     const brDoorV1 = brDoorV0 + 1.60; // 1.60m wide open doorway!
     const brDoorTopRel = Math.min(f1CeilRel - 0.14, f1FloorRel + 2.22);
 
-    // Partition walls around bungalow bedroom
-    pushUVBox(-halfIW, brWallU, f1FloorRel, f1CeilRel, brWallV - 0.07, brWallV + 0.07, livingWallMat, 5, true);
+    // Partition walls around bungalow bedroom (cross-wall trimmed at brWallU - 0.07 -> zero T-junction corner overlap!)
+    pushUVBox(-halfIW, brWallU - 0.07, f1FloorRel, f1CeilRel, brWallV - 0.07, brWallV + 0.07, livingWallMat, 5, true);
     pushUVCollider(-halfIW, brWallU, brWallV - 0.09, brWallV + 0.09, f1FloorRel - 0.05, f1CeilRel);
 
     pushUVBox(brWallU - 0.07, brWallU + 0.07, f1FloorRel, f1CeilRel, -halfID, brDoorV0, livingWallMat, 4, true);
     pushUVBox(brWallU - 0.07, brWallU + 0.07, brDoorTopRel, f1CeilRel, brDoorV0, brDoorV1, livingWallMat, 4, true);
     pushUVBox(brWallU - 0.07, brWallU + 0.07, f1FloorRel, f1CeilRel, brDoorV1, brWallV + 0.07, livingWallMat, 4, true);
-    pushUVBox(brWallU - 0.09, brWallU + 0.09, f1FloorRel, brDoorTopRel + 0.04, brDoorV0 - 0.05, brDoorV0 + 0.02, whiteTrimMat, 2);
-    pushUVBox(brWallU - 0.09, brWallU + 0.09, f1FloorRel, brDoorTopRel + 0.04, brDoorV1 - 0.02, brDoorV1 + 0.05, whiteTrimMat, 2);
+    pushUVBox(brWallU - 0.088, brWallU + 0.088, f1FloorRel + 0.004, brDoorTopRel, brDoorV0, brDoorV0 + 0.04, whiteTrimMat, 2);
+    pushUVBox(brWallU - 0.088, brWallU + 0.088, f1FloorRel + 0.004, brDoorTopRel, brDoorV1 - 0.04, brDoorV1, whiteTrimMat, 2);
+    pushUVBox(brWallU - 0.088, brWallU + 0.088, brDoorTopRel - 0.035, brDoorTopRel, brDoorV0 + 0.04, brDoorV1 - 0.04, whiteTrimMat, 2);
     pushUVCollider(brWallU - 0.09, brWallU + 0.09, -halfID, brDoorV0, f1FloorRel - 0.05, f1CeilRel);
     pushUVCollider(brWallU - 0.09, brWallU + 0.09, brDoorV1, brWallV + 0.07, f1FloorRel - 0.05, f1CeilRel);
 
     // Bungalow Bedroom Rug, Double Bed, Nightstand with Lamp & Alarm Clock, Dresser & Mirror!
     const bBedV = -halfID + 1.25;
-    const bBedLen = Math.min(1.94, halfIW - 1.98);
+    const bBedLen = Math.min(1.94, halfIW - 2.08);
     pushUVBox(-halfIW + 0.45, -halfIW + bBedLen + 0.44, f1FloorRel, f1FloorRel + 0.016, bBedV - 0.96, bBedV + 0.96, primaryFabric, 4);
     pushUVBox(-halfIW + 0.06, -halfIW + bBedLen, f1FloorRel + 0.14, f1FloorRel + 0.38, bBedV - 0.72, bBedV + 0.72, woodDarkMat, 3, true);
     pushUVBox(-halfIW + 0.12, -halfIW + bBedLen - 0.06, f1FloorRel + 0.38, f1FloorRel + 0.58, bBedV - 0.67, bBedV + 0.67, imats.linen, 3);
