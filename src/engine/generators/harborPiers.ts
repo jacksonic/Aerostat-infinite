@@ -1020,23 +1020,23 @@ export function createHarborPiersGenerator(
 
       if (typeof document !== 'undefined') {
         const canvas = document.createElement('canvas');
-        canvas.width = 1024;
-        canvas.height = 192;
+        canvas.width = 1536;
+        canvas.height = 160;
         const c2d = canvas.getContext('2d');
         if (c2d) {
           c2d.fillStyle = '#111923';
-          c2d.fillRect(0, 0, 1024, 192);
+          c2d.fillRect(0, 0, 1536, 160);
           c2d.strokeStyle = '#d8b46a';
           c2d.lineWidth = 6;
-          c2d.strokeRect(10, 10, 1004, 172);
+          c2d.strokeRect(12, 10, 1512, 140);
           c2d.fillStyle = '#f2dca0';
           c2d.textAlign = 'center';
           c2d.textBaseline = 'middle';
-          c2d.font = 'bold 54px Georgia, serif';
-          c2d.fillText('PIER 58 · HUGHES FLYING BOAT BERTH', 512, 70);
+          c2d.font = 'bold 36px Georgia, serif';
+          c2d.fillText('PIER 58 · HUGHES FLYING BOAT BERTH', 768, 58, 1320);
           c2d.fillStyle = '#c9d7e4';
-          c2d.font = '600 30px Georgia, serif';
-          c2d.fillText('H-4 HERCULES "SPRUCE GOOSE" · DEPARTS EVERY 5 MINUTES', 512, 134);
+          c2d.font = '600 22px Georgia, serif';
+          c2d.fillText('H-4 HERCULES "SPRUCE GOOSE" · DEPARTS EVERY 5 MINUTES', 768, 112, 1320);
         }
         const signTex = ctx.regTex(new THREE.CanvasTexture(canvas));
         signTex.colorSpace = THREE.SRGBColorSpace;
