@@ -17,6 +17,33 @@ import {
   localDirToWorld,
   localToWorldXZ,
 } from './shared';
+import {
+  HouseholdPropMaterials,
+  HouseholdPropPlacer,
+  addAlarmClock,
+  addBankersLamp,
+  addBookStack,
+  addBreadBoard,
+  addCandelabrum,
+  addCandlestick,
+  addCathedralRadio,
+  addCeramicVase,
+  addCopperKettle,
+  addDeskGlobe,
+  addFloorLamp,
+  addFramedArtwork,
+  addFruitBowl,
+  addKitchenCanisters,
+  addMantelClock,
+  addOpenBook,
+  addPlaceSetting,
+  addPottedPlant,
+  addSculptedPillow,
+  addTableLamp,
+  addTeaService,
+  addVanitySet,
+  createHouseholdPropMaterials,
+} from './householdProps';
 
 export interface MidtownHouseInteriorMaterials {
   hardwood: THREE.MeshLambertMaterial;
@@ -51,6 +78,7 @@ export interface MidtownHouseInteriorMaterials {
   glass: THREE.MeshStandardMaterial;
   transomGlass: THREE.MeshStandardMaterial;
   dimBulb: THREE.MeshBasicMaterial;
+  props: HouseholdPropMaterials;
 }
 
 export function createMidtownHouseInteriorMaterials(
@@ -134,6 +162,7 @@ export function createMidtownHouseInteriorMaterials(
       })
     ),
     dimBulb: regMat(new THREE.MeshBasicMaterial({ color: 0xdca158 })),
+    props: createHouseholdPropMaterials(regMat),
   };
 }
 
@@ -345,7 +374,6 @@ export function buildWalkableMidtownHouse(
         : houseHash % 4 === 2
           ? imats.fabricBurgundy
           : imats.fabricNavy;
-  const quiltMat = houseHash % 2 === 0 ? imats.quiltCoral : accentFabric;
   const woodDarkMat = houseHash % 2 === 0 ? mats.mahoganyWood : imats.wainscot;
 
   const _qRot = new THREE.Quaternion();
@@ -449,6 +477,38 @@ export function buildWalkableMidtownHouse(
       castShadow ? 'interior' : 'none'
     );
   };
+
+  // Sculpted 3D knick-knack placer in (u, yRel, v) interior space (handles mirror = ±1 & house yaw cleanly!)
+  const pm = imats.props;
+  const propPlacer: HouseholdPropPlacer = {
+    addMesh: (geo, u, yRel, v, mat, rotX = 0, rotY = 0, rotZ = 0) => {
+      tmpIntGeos.push(geo);
+      const hx = uToHx(u);
+      const blkX = toBlkX(hx, v);
+      const blkZ = toBlkZ(hx, v);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(blkX, baseY + yRel, blkZ);
+      m.rotation.order = 'YXZ';
+      const mappedRotY = mirror === -1 ? Math.atan2(-Math.sin(rotY), Math.cos(rotY)) : rotY;
+      const mappedRotZ = mirror === -1 ? -rotZ : rotZ;
+      m.rotation.set(rotX, yaw + mappedRotY, mappedRotZ);
+      intGroup.add(m);
+    },
+  };
+  const livingRugMat = houseHash % 2 === 0 ? pm.rugPersianCrimson : pm.rugPersianEmerald;
+  const diningRugMat = houseHash % 2 === 0 ? pm.rugPersianEmerald : pm.rugPersianCrimson;
+  const throwPillowA =
+    houseHash % 3 === 0
+      ? pm.pillowDamaskBurgundy
+      : houseHash % 3 === 1
+        ? pm.pillowDamaskForest
+        : pm.pillowTartanOchre;
+  const throwPillowB =
+    houseHash % 3 === 0
+      ? pm.pillowTartanOchre
+      : houseHash % 3 === 1
+        ? pm.pillowDamaskBurgundy
+        : pm.pillowDamaskForest;
 
   // Helper: push world AABB collider from house-local (hx0..hx1, hz0..hz1, yMinRel..yMaxRel)
   const pushHouseCollider = (
@@ -1129,10 +1189,15 @@ export function buildWalkableMidtownHouse(
       pushUVBox(hallU + lu - 0.03, hallU + lu + 0.03, f1FloorRel, f1FloorRel + 0.72, hallV + lv - 0.03, hallV + lv + 0.03, woodDarkMat, 2);
     }
   }
-  // Personal effects on foyer table: brass key dish, stack of envelopes, framed hallway mirror above
-  pushUVBox(hallU - 0.28, hallU - 0.08, f1FloorRel + 0.77, f1FloorRel + 0.80, hallV - 0.08, hallV + 0.06, imats.linen, 2);
-  pushUVBox(hallU + 0.12, hallU + 0.24, f1FloorRel + 0.77, f1FloorRel + 0.82, hallV - 0.06, hallV + 0.06, mats.agedBrass, 2);
-  pushUVBox(hallU - 0.32, hallU + 0.32, f1FloorRel + 1.15, f1FloorRel + 1.82, halfID - 0.05, halfID - 0.01, mats.agedBrass, 2);
+  // Personal effects on foyer table: turned brass candlestick, ceramic vase with greenery, envelopes & framed hallway mirror
+  pushUVBox(hallU - 0.30, hallU - 0.14, f1FloorRel + 0.771, f1FloorRel + 0.796, hallV - 0.06, hallV + 0.05, pm.bookPages, 2);
+  addCandlestick(propPlacer, pm, hallU + 0.04, f1FloorRel + 0.77, hallV + 0.02, { candleH: 0.13, scale: 0.92 });
+  addCeramicVase(propPlacer, pm, hallU + 0.24, f1FloorRel + 0.77, hallV - 0.02, {
+    mat: pm.porcelainFloral,
+    scale: 0.85,
+    withFoliage: true,
+  });
+  pushUVBox(hallU - 0.32, hallU + 0.32, f1FloorRel + 1.15, f1FloorRel + 1.82, halfID - 0.05, halfID - 0.01, pm.polishedBrass, 2);
   pushUVBox(hallU - 0.25, hallU + 0.25, f1FloorRel + 1.22, f1FloorRel + 1.75, halfID - 0.07, halfID - 0.04, imats.glass, 2);
   // Brass umbrella stand with 2 umbrellas beside foyer console
   const umbU = hallU - 0.56;
@@ -1152,24 +1217,44 @@ export function buildWalkableMidtownHouse(
   pushUVBox(-halfIW, -halfIW + 0.68, f1FloorRel, f1FloorRel + 0.06, fpV - 0.96, fpV + 0.96, imats.hearthStone, 3);
   pushUVBox(-halfIW, -halfIW + 0.12, f1FloorRel + 0.06, f1FloorRel + 0.82, fpV - 0.44, fpV + 0.44, imats.castIron, 2);
   pushUVBox(-halfIW + 0.16, -halfIW + 0.36, f1FloorRel + 0.08, f1FloorRel + 0.22, fpV - 0.30, fpV + 0.30, mats.weatheredWood, 2);
-  pushUVBox(-halfIW + 0.38, -halfIW + 0.44, f1FloorRel + 0.06, f1FloorRel + 0.24, fpV - 0.40, fpV + 0.40, mats.agedBrass, 2);
+  pushUVBox(-halfIW + 0.38, -halfIW + 0.44, f1FloorRel + 0.06, f1FloorRel + 0.24, fpV - 0.40, fpV + 0.40, pm.polishedBrass, 2);
   // Chimney breast above mantel rising to ceiling
   pushUVBox(-halfIW, -halfIW + 0.32, f1FloorRel + 1.32, f1CeilRel, fpV - 0.78, fpV + 0.78, livingWallMat, 4, true);
-  // Personal effects on mantelpiece: vintage mantel clock, brass candlesticks, ceramic vase & framed landscape painting!
-  pushUVBox(-halfIW + 0.34, -halfIW + 0.48, f1FloorRel + 1.32, f1FloorRel + 1.56, fpV - 0.18, fpV + 0.18, woodDarkMat, 2);
-  pushUVBox(-halfIW + 0.46, -halfIW + 0.50, f1FloorRel + 1.38, f1FloorRel + 1.50, fpV - 0.07, fpV + 0.07, imats.linen, 2);
-  pushUVBox(-halfIW + 0.38, -halfIW + 0.46, f1FloorRel + 1.32, f1FloorRel + 1.54, fpV - 0.68, fpV - 0.60, mats.agedBrass, 2);
-  pushUVBox(-halfIW + 0.38, -halfIW + 0.46, f1FloorRel + 1.32, f1FloorRel + 1.54, fpV + 0.60, fpV + 0.68, mats.agedBrass, 2);
-  pushUVBox(-halfIW + 0.36, -halfIW + 0.48, f1FloorRel + 1.32, f1FloorRel + 1.58, fpV + 0.34, fpV + 0.46, imats.ceramicBlue, 2);
-  // Framed living-room artwork above mantel
-  pushUVBox(-halfIW + 0.32, -halfIW + 0.38, f1FloorRel + 1.66, f1FloorRel + 2.32, fpV - 0.54, fpV + 0.54, mats.agedBrass, 2);
-  pushUVBox(-halfIW + 0.36, -halfIW + 0.40, f1FloorRel + 1.72, f1FloorRel + 2.26, fpV - 0.48, fpV + 0.48, houseHash % 2 === 0 ? imats.pictureArtA : imats.pictureArtB, 2);
+  // Personal effects on mantelpiece: arched Roman-numeral mantel clock, twin lit brass candlesticks, glazed cobalt vase & framed artwork!
+  const mantelY = f1FloorRel + 1.32;
+  addMantelClock(propPlacer, pm, -halfIW + 0.42, mantelY, fpV, woodDarkMat, '+u');
+  addCandlestick(propPlacer, pm, -halfIW + 0.43, mantelY, fpV - 0.64, { candleH: 0.16 });
+  addCandlestick(propPlacer, pm, -halfIW + 0.43, mantelY, fpV + 0.64, { candleH: 0.16 });
+  addCeramicVase(propPlacer, pm, -halfIW + 0.42, mantelY, fpV + 0.38, {
+    mat: pm.ceramicCobalt,
+    scale: 0.95,
+    withFoliage: true,
+  });
+  addPottedPlant(propPlacer, pm, -halfIW + 0.42, mantelY, fpV - 0.38, 0.56, false);
+  // Framed living-room oil painting above mantel (Metropolis skyline or countryside pastoral!)
+  addFramedArtwork(
+    propPlacer,
+    pm,
+    -halfIW + 0.345,
+    f1FloorRel + 1.99,
+    fpV,
+    1.04,
+    0.66,
+    houseHash % 3 === 0 ? pm.paintingMetropolis : houseHash % 3 === 1 ? pm.paintingPastoral : pm.paintingStillLife,
+    '+u'
+  );
   pushUVCollider(-halfIW, -halfIW + 0.56, fpV - 0.96, fpV + 0.96, f1FloorRel - 0.05, f1CeilRel);
 
-  // Living Room Woven Area Rug
-  pushUVBox(-halfIW + 0.68, -halfIW + 2.86, f1FloorRel, f1FloorRel + 0.016, fpV - 1.15, fpV + 1.22, primaryFabric, 4);
+  // Living Room Ornate Woven Persian Area Rug (+2mm clear of floor, exact [0..1] medallion UVs -> zero bottom coplanar!)
+  propPlacer.addMesh(
+    new THREE.BoxGeometry(2.18, 0.016, 2.37),
+    -halfIW + 1.77,
+    f1FloorRel + 0.010,
+    fpV + 0.035,
+    livingRugMat
+  );
 
-  // Carved Coffee Table with personal effects (open book, porcelain teacup & saucer, ceramic bowl)
+  // Carved Coffee Table with personal effects (open book, Delft floral teacup & saucer, lit candle & glazed ceramic vase)
   const cofU = -halfIW + 1.36;
   pushUVBox(cofU - 0.26, cofU + 0.26, f1FloorRel + 0.40, f1FloorRel + 0.46, fpV - 0.56, fpV + 0.56, woodDarkMat, 3, true);
   for (const lu of [-0.21, 0.21]) {
@@ -1177,43 +1262,37 @@ export function buildWalkableMidtownHouse(
       pushUVBox(cofU + lu - 0.03, cofU + lu + 0.03, f1FloorRel, f1FloorRel + 0.40, fpV + lv - 0.03, fpV + lv + 0.03, woodDarkMat, 2);
     }
   }
-  // Open hardcover book + teacup & saucer + blue ceramic vase on coffee table
-  pushUVBox(cofU - 0.14, cofU + 0.14, f1FloorRel + 0.46, f1FloorRel + 0.49, fpV - 0.34, fpV - 0.12, imats.bookBlue, 2);
-  pushUVBox(cofU - 0.12, cofU + 0.12, f1FloorRel + 0.49, f1FloorRel + 0.51, fpV - 0.32, fpV - 0.14, imats.linen, 2);
-  pushUVBox(cofU - 0.08, cofU + 0.08, f1FloorRel + 0.46, f1FloorRel + 0.48, fpV + 0.14, fpV + 0.30, imats.enamelWhite, 2);
-  pushUVBox(cofU - 0.04, cofU + 0.04, f1FloorRel + 0.48, f1FloorRel + 0.56, fpV + 0.18, fpV + 0.26, imats.enamelWhite, 2);
-  pushUVBox(cofU - 0.07, cofU + 0.07, f1FloorRel + 0.46, f1FloorRel + 0.64, fpV + 0.36, fpV + 0.48, imats.ceramicBlue, 2);
+  addOpenBook(propPlacer, pm, cofU - 0.02, f1FloorRel + 0.46, fpV - 0.24, imats.bookBlue, 0.22);
+  addTeaService(propPlacer, pm, cofU + 0.04, f1FloorRel + 0.46, fpV + 0.16, false);
+  addCandlestick(propPlacer, pm, cofU - 0.08, f1FloorRel + 0.46, fpV + 0.38, { candleH: 0.11, scale: 0.82 });
+  addCeramicVase(propPlacer, pm, cofU + 0.09, f1FloorRel + 0.46, fpV + 0.41, { mat: pm.ceramicCobalt, scale: 0.72 });
   pushUVCollider(cofU - 0.29, cofU + 0.29, fpV - 0.59, fpV + 0.59, f1FloorRel - 0.05, f1FloorRel + 0.68);
 
-  // 1930s Upholstered Living Room Sofa facing fireplace with throw pillows (leaves wide central corridor!)
+  // 1930s Upholstered Living Room Sofa facing fireplace with sculpted woven throw pillows (leaves wide central corridor!)
   const sofaU = -halfIW + 2.28; // <= -1.68 even at min width -> >= 3.2m wide open center!
   pushUVBox(sofaU - 0.38, sofaU + 0.38, f1FloorRel + 0.14, f1FloorRel + 0.44, fpV - 0.94, fpV + 0.94, primaryFabric, 3, true);
   pushUVBox(sofaU + 0.18, sofaU + 0.40, f1FloorRel + 0.44, f1FloorRel + 0.88, fpV - 0.94, fpV + 0.94, primaryFabric, 3, true);
   for (const aSgn of [-1, 1] as const) {
     pushUVBox(sofaU - 0.38, sofaU + 0.40, f1FloorRel + 0.44, f1FloorRel + 0.68, fpV + aSgn * 0.82 - 0.12, fpV + aSgn * 0.82 + 0.12, primaryFabric, 2, true);
   }
-  // Cozy contrasting throw pillows on sofa ends
-  pushUVBox(sofaU - 0.12, sofaU + 0.16, f1FloorRel + 0.44, f1FloorRel + 0.68, fpV - 0.70, fpV - 0.44, imats.linen, 2);
-  pushUVBox(sofaU - 0.12, sofaU + 0.16, f1FloorRel + 0.44, f1FloorRel + 0.68, fpV + 0.44, fpV + 0.70, accentFabric, 2);
+  // Sculpted plush woven damask & tartan throw pillows leaning comfortably against sofa back & corners!
+  addSculptedPillow(propPlacer, sofaU + 0.04, f1FloorRel + 0.44, fpV - 0.56, 0.24, 0.30, 0.34, throwPillowA, 0.18, 0.24, 0.28);
+  addSculptedPillow(propPlacer, sofaU + 0.06, f1FloorRel + 0.44, fpV + 0.04, 0.20, 0.26, 0.32, pm.pillowLinen, 0, -0.08, 0.32);
+  addSculptedPillow(propPlacer, sofaU + 0.04, f1FloorRel + 0.44, fpV + 0.56, 0.24, 0.30, 0.34, throwPillowB, -0.18, -0.24, 0.28);
   pushUVCollider(sofaU - 0.42, sofaU + 0.44, fpV - 0.98, fpV + 0.98, f1FloorRel - 0.05, f1FloorRel + 0.95);
 
-  // Front-Left Corner: Vintage 1930s Cathedral Tabletop Radio on Side Table + Brass Floor Lamp + Armchair
+  // Front-Left Corner: Vintage 1930s Arched Cathedral Tabletop Radio on Side Table + Standing Brass Floor Lamp + Armchair
   const radU = -halfIW + 0.34;
   const radV = halfID - 0.34;
   pushUVBox(radU - 0.28, radU + 0.28, f1FloorRel, f1FloorRel + 0.68, radV - 0.28, radV + 0.28, woodDarkMat, 2, true);
-  // Cathedral wooden radio body, glowing dial & woven grille
-  pushUVBox(radU - 0.18, radU + 0.18, f1FloorRel + 0.68, f1FloorRel + 1.06, radV - 0.16, radV + 0.16, mats.mahoganyWood, 2, true);
-  pushUVBox(radU + 0.15, radU + 0.19, f1FloorRel + 0.84, f1FloorRel + 1.00, radV - 0.10, radV + 0.10, imats.lampShadeWarm, 2);
-  pushUVBox(radU + 0.16, radU + 0.20, f1FloorRel + 0.72, f1FloorRel + 0.80, radV - 0.06, radV + 0.06, imats.dimBulb, 2);
-  // Standing brass reading lamp next to radio table
+  addCathedralRadio(propPlacer, pm, radU, f1FloorRel + 0.68, radV, mats.mahoganyWood, '+u');
+  // Standing brass reading lamp with pleated silk lampshade next to radio table
   const flU = -halfIW + 0.92;
   const flV = halfID - 0.34;
-  pushUVBox(flU - 0.12, flU + 0.12, f1FloorRel, f1FloorRel + 0.05, flV - 0.12, flV + 0.12, mats.agedBrass, 2);
-  pushUVBox(flU - 0.03, flU + 0.03, f1FloorRel + 0.05, f1FloorRel + 1.54, flV - 0.03, flV + 0.03, mats.agedBrass, 2, true);
-  pushUVBox(flU - 0.18, flU + 0.18, f1FloorRel + 1.44, f1FloorRel + 1.72, flV - 0.18, flV + 0.18, imats.lampShadeWarm, 2);
+  addFloorLamp(propPlacer, pm, flU, f1FloorRel, flV);
   pushUVCollider(-halfIW, flU + 0.20, radV - 0.34, halfID, f1FloorRel - 0.05, f1FloorRel + 1.75);
 
-  // Reading Armchair angled subtly near front window (clear of front door & sofa!)
+  // Reading Armchair angled subtly near front window with plush woven accent pillow!
   const chU = -halfIW + 1.78;
   const chV = halfID - 0.56;
   pushUVBox(chU - 0.36, chU + 0.36, f1FloorRel + 0.12, f1FloorRel + 0.42, chV - 0.36, chV + 0.36, accentFabric, 3, true);
@@ -1221,12 +1300,19 @@ export function buildWalkableMidtownHouse(
   for (const aSgn of [-1, 1] as const) {
     pushUVBox(chU + aSgn * 0.28 - 0.08, chU + aSgn * 0.28 + 0.08, f1FloorRel + 0.42, f1FloorRel + 0.66, chV - 0.34, chV + 0.34, accentFabric, 2, true);
   }
+  addSculptedPillow(propPlacer, chU, f1FloorRel + 0.42, chV + 0.04, 0.32, 0.26, 0.20, throwPillowA, -0.32, 0.08, 0);
   pushUVCollider(chU - 0.40, chU + 0.40, chV - 0.40, chV + 0.40, f1FloorRel - 0.05, f1FloorRel + 1.00);
 
   // --- DINING ROOM & KITCHEN (Layout adapts cleanly for 2-Story vs 1-Story) ---
   const buildDiningSet = (dinU: number, dinV: number, hutchSide: 'rear' | 'right') => {
-    // Dining woven rug
-    pushUVBox(dinU - 1.05, dinU + 1.05, f1FloorRel, f1FloorRel + 0.016, dinV - 0.92, dinV + 0.92, accentFabric, 4);
+    // Dining woven Persian rug (+2mm clear of floor, exact [0..1] medallion UVs -> zero bottom coplanar!)
+    propPlacer.addMesh(
+      new THREE.BoxGeometry(2.10, 0.016, 1.84),
+      dinU,
+      f1FloorRel + 0.010,
+      dinV,
+      diningRugMat
+    );
     // Solid Oak/Mahogany Dining Table
     pushUVBox(dinU - 0.72, dinU + 0.72, f1FloorRel + 0.72, f1FloorRel + 0.78, dinV - 0.46, dinV + 0.46, woodDarkMat, 3, true);
     for (const lu of [-0.62, 0.62]) {
@@ -1234,16 +1320,15 @@ export function buildWalkableMidtownHouse(
         pushUVBox(dinU + lu - 0.04, dinU + lu + 0.04, f1FloorRel, f1FloorRel + 0.72, dinV + lv - 0.04, dinV + lv + 0.04, woodDarkMat, 2, true);
       }
     }
-    // Personal effects on dining table: lace/linen runner, 4 porcelain place settings, brass candlestick & fruit bowl!
-    pushUVBox(dinU - 0.64, dinU + 0.64, f1FloorRel + 0.78, f1FloorRel + 0.795, dinV - 0.16, dinV + 0.16, imats.linen, 2);
+    // Embroidered lace runner, 4 Delft porcelain place settings, 3-branch brass candelabrum & ceramic fruit bowl!
+    pushUVBox(dinU - 0.64, dinU + 0.64, f1FloorRel + 0.781, f1FloorRel + 0.795, dinV - 0.16, dinV + 0.16, pm.laceDoily, 2);
     for (const pu of [-0.42, 0.42]) {
       for (const pv of [-0.28, 0.28]) {
-        pushUVBox(dinU + pu - 0.11, dinU + pu + 0.11, f1FloorRel + 0.78, f1FloorRel + 0.805, dinV + pv - 0.11, dinV + pv + 0.11, imats.enamelWhite, 2);
+        addPlaceSetting(propPlacer, pm, dinU + pu, f1FloorRel + 0.78, dinV + pv);
       }
     }
-    // Centerpiece brass candlestick & ceramic teapot/bowl
-    pushUVBox(dinU - 0.04, dinU + 0.04, f1FloorRel + 0.795, f1FloorRel + 1.04, dinV - 0.04, dinV + 0.04, mats.agedBrass, 2);
-    pushUVBox(dinU + 0.14, dinU + 0.28, f1FloorRel + 0.795, f1FloorRel + 0.92, dinV - 0.07, dinV + 0.07, imats.ceramicBlue, 2);
+    addCandelabrum(propPlacer, pm, dinU - 0.12, f1FloorRel + 0.795, dinV, true, true);
+    addFruitBowl(propPlacer, pm, dinU + 0.24, f1FloorRel + 0.795, dinV, 0.88);
 
     // 4 Carved Dining Chairs (2 along north & south sides of table)
     for (const sgn of [-1, 1] as const) {
@@ -1258,21 +1343,22 @@ export function buildWalkableMidtownHouse(
     }
     pushUVCollider(dinU - 0.78, dinU + 0.78, dinV - 0.82, dinV + 0.82, f1FloorRel - 0.05, f1FloorRel + 1.05);
 
-    // China Hutch / Sideboard with stacked porcelain plates & silver pitcher
+    // China Hutch / Sideboard with Delft porcelain tea service, lit candlestick & potted parlor fern!
     if (hutchSide === 'rear') {
       const hU0 = dinU - 0.82;
       const hU1 = dinU + 0.82;
       pushUVBox(hU0, hU1, f1FloorRel, f1FloorRel + 0.88, -halfID, -halfID + 0.44, imats.wainscot, 3, true);
-      pushUVBox(hU0 + 0.12, hU0 + 0.44, f1FloorRel + 0.88, f1FloorRel + 0.98, -halfID + 0.12, -halfID + 0.34, imats.enamelWhite, 2);
-      pushUVBox(hU1 - 0.34, hU1 - 0.18, f1FloorRel + 0.88, f1FloorRel + 1.14, -halfID + 0.14, -halfID + 0.30, mats.agedBrass, 2);
-      pushUVBox(hU0 + 0.62, hU0 + 0.96, f1FloorRel + 0.88, f1FloorRel + 1.06, -halfID + 0.14, -halfID + 0.32, imats.ceramicBlue, 2);
+      addTeaService(propPlacer, pm, hU0 + 0.36, f1FloorRel + 0.88, -halfID + 0.22, true, false);
+      addCandlestick(propPlacer, pm, hU0 + 0.88, f1FloorRel + 0.88, -halfID + 0.22, { candleH: 0.14, redWax: false });
+      addPottedPlant(propPlacer, pm, hU1 - 0.24, f1FloorRel + 0.88, -halfID + 0.22, 0.78, true);
       pushUVCollider(hU0 - 0.04, hU1 + 0.04, -halfID, -halfID + 0.48, f1FloorRel - 0.05, f1FloorRel + 1.20);
     } else {
       const hV0 = dinV - 0.74;
       const hV1 = dinV + 0.74;
       pushUVBox(halfIW - 0.44, halfIW, f1FloorRel, f1FloorRel + 0.88, hV0, hV1, imats.wainscot, 3, true);
-      pushUVBox(halfIW - 0.34, halfIW - 0.12, f1FloorRel + 0.88, f1FloorRel + 0.98, hV0 + 0.14, hV0 + 0.46, imats.enamelWhite, 2);
-      pushUVBox(halfIW - 0.30, halfIW - 0.14, f1FloorRel + 0.88, f1FloorRel + 1.14, hV1 - 0.34, hV1 - 0.18, mats.agedBrass, 2);
+      addTeaService(propPlacer, pm, halfIW - 0.22, f1FloorRel + 0.88, hV0 + 0.34, true, true);
+      addCandlestick(propPlacer, pm, halfIW - 0.22, f1FloorRel + 0.88, hV0 + 0.82, { candleH: 0.14 });
+      addPottedPlant(propPlacer, pm, halfIW - 0.22, f1FloorRel + 0.88, hV1 - 0.24, 0.76, false);
       pushUVCollider(halfIW - 0.48, halfIW, hV0 - 0.04, hV1 + 0.04, f1FloorRel - 0.05, f1FloorRel + 1.20);
     }
   };
@@ -1291,21 +1377,19 @@ export function buildWalkableMidtownHouse(
       const sinkU = (cntU0 + cntU1) * 0.5;
       pushUVBox(sinkU - 0.34, sinkU + 0.34, f1FloorRel + 0.82, f1FloorRel + 0.93, -halfID + 0.08, cntV1 + 0.02, imats.enamelWhite, 2);
       pushUVBox(sinkU - 0.28, sinkU + 0.28, f1FloorRel + 0.91, f1FloorRel + 0.94, -halfID + 0.14, cntV1 - 0.06, imats.bathTile, 2);
-      pushUVBox(sinkU - 0.03, sinkU + 0.03, f1FloorRel + 0.93, f1FloorRel + 1.14, -halfID + 0.08, -halfID + 0.14, mats.agedBrass, 2);
-      pushUVBox(sinkU - 0.03, sinkU + 0.03, f1FloorRel + 1.10, f1FloorRel + 1.15, -halfID + 0.12, -halfID + 0.24, mats.agedBrass, 2);
-      // Personal kitchen effects on counter: ceramic flour/sugar canisters, cutting board with loaf of bread, dish rack with plates!
-      pushUVBox(cntU0 + 0.08, cntU0 + 0.22, f1FloorRel + 0.89, f1FloorRel + 1.07, -halfID + 0.12, -halfID + 0.26, imats.ceramicBlue, 2);
-      pushUVBox(cntU0 + 0.25, cntU0 + 0.37, f1FloorRel + 0.89, f1FloorRel + 1.04, -halfID + 0.14, -halfID + 0.26, imats.enamelWhite, 2);
-      pushUVBox(cntU1 - 0.42, cntU1 - 0.10, f1FloorRel + 0.89, f1FloorRel + 0.92, -halfID + 0.26, -halfID + 0.50, mats.weatheredWood, 2);
-      pushUVBox(cntU1 - 0.34, cntU1 - 0.16, f1FloorRel + 0.92, f1FloorRel + 1.02, -halfID + 0.31, -halfID + 0.45, imats.fabricOchre, 2);
-      // Wall-mounted dish/spice shelf beside rear window
+      pushUVBox(sinkU - 0.03, sinkU + 0.03, f1FloorRel + 0.93, f1FloorRel + 1.14, -halfID + 0.08, -halfID + 0.14, pm.polishedBrass, 2);
+      pushUVBox(sinkU - 0.03, sinkU + 0.03, f1FloorRel + 1.10, f1FloorRel + 1.15, -halfID + 0.12, -halfID + 0.24, pm.polishedBrass, 2);
+      // Personal kitchen effects on counter: trio of glazed ceramic canisters, breadboard with sourdough loaf & spice shelf!
+      addKitchenCanisters(propPlacer, pm, cntU0 + 0.10, f1FloorRel + 0.89, -halfID + 0.18);
+      addBreadBoard(propPlacer, pm, cntU1 - 0.26, f1FloorRel + 0.89, -halfID + 0.38, mats.weatheredWood);
+      // Wall-mounted dish/spice shelf beside rear window with glazed crock & floral pitcher
       pushUVBox(cntU0 + 0.04, cntU0 + 0.56, f1FloorRel + 1.54, f1FloorRel + 1.60, -halfID, -halfID + 0.24, imats.whiteWood, 2);
-      pushUVBox(cntU0 + 0.10, cntU0 + 0.22, f1FloorRel + 1.60, f1FloorRel + 1.76, -halfID + 0.04, -halfID + 0.18, imats.copper, 2);
-      pushUVBox(cntU0 + 0.28, cntU0 + 0.46, f1FloorRel + 1.60, f1FloorRel + 1.78, -halfID + 0.04, -halfID + 0.18, imats.enamelWhite, 2);
+      addCeramicVase(propPlacer, pm, cntU0 + 0.18, f1FloorRel + 1.60, -halfID + 0.12, { mat: pm.ceramicTerracotta, scale: 0.72 });
+      addCeramicVase(propPlacer, pm, cntU0 + 0.39, f1FloorRel + 1.60, -halfID + 0.12, { mat: pm.porcelainFloral, scale: 0.78 });
       pushUVCollider(cntU0 - 0.04, cntU1 + 0.04, -halfID, cntV1 + 0.04, f1FloorRel - 0.05, f1FloorRel + 1.25);
     }
 
-    // 2. 1930s Enamel Gas Stove / Range in Rear-Right Corner + Copper Kettle & Cast-Iron Skillet!
+    // 2. 1930s Enamel Gas Stove / Range in Rear-Right Corner + Hammered Copper Tea Kettle & Cast-Iron Skillet!
     const stvU0 = halfIW - 0.82;
     const stvU1 = halfIW;
     const stvV1 = -halfID + 0.72;
@@ -1317,12 +1401,12 @@ export function buildWalkableMidtownHouse(
       }
     }
     pushUVBox(stvU0 + 0.06, stvU1 - 0.06, f1FloorRel + 0.88, f1FloorRel + 0.92, -halfID + 0.08, stvV1 - 0.06, imats.castIron, 2);
-    pushUVBox(stvU0 + 0.10, stvU1 - 0.10, f1FloorRel + 0.68, f1FloorRel + 0.73, stvV1, stvV1 + 0.04, mats.agedBrass, 2);
+    pushUVBox(stvU0 + 0.10, stvU1 - 0.10, f1FloorRel + 0.68, f1FloorRel + 0.73, stvV1, stvV1 + 0.04, pm.polishedBrass, 2);
     pushUVBox(stvU0, stvU1, f1FloorRel + 0.88, f1FloorRel + 1.22, -halfID, -halfID + 0.10, imats.enamelWhite, 2);
-    // Copper tea kettle & cast-iron skillet simmering on stove burners!
-    pushUVBox(stvU0 + 0.12, stvU0 + 0.34, f1FloorRel + 0.92, f1FloorRel + 1.09, -halfID + 0.24, -halfID + 0.46, imats.copper, 2);
-    pushUVBox(stvU0 + 0.42, stvU0 + 0.68, f1FloorRel + 0.92, f1FloorRel + 0.98, -halfID + 0.34, -halfID + 0.60, imats.castIron, 2);
-    pushUVBox(stvU0 + 0.50, stvU0 + 0.56, f1FloorRel + 0.95, f1FloorRel + 0.98, -halfID + 0.60, -halfID + 0.76, imats.castIron, 2);
+    // Hammered copper tea kettle & cast-iron skillet simmering on stove burners!
+    addCopperKettle(propPlacer, pm, stvU0 + 0.22, f1FloorRel + 0.92, -halfID + 0.34);
+    propPlacer.addMesh(new THREE.CylinderGeometry(0.125, 0.115, 0.038, 10), stvU0 + 0.56, f1FloorRel + 0.94, -halfID + 0.46, imats.castIron);
+    pushUVBox(stvU0 + 0.53, stvU0 + 0.59, f1FloorRel + 0.94, f1FloorRel + 0.965, -halfID + 0.58, -halfID + 0.74, imats.castIron, 2);
     pushUVCollider(stvU0 - 0.04, stvU1, -halfID, stvV1 + 0.04, f1FloorRel - 0.05, f1FloorRel + 1.28);
 
     // 3. 1930s Rounded White Monitor-Top Refrigerator / Icebox + Milk Bottles & Breadbox!
@@ -1350,8 +1434,9 @@ export function buildWalkableMidtownHouse(
       const panV0 = -0.78;
       const panV1 = 0.04;
       pushUVBox(halfIW - 0.44, halfIW, f1FloorRel, f1FloorRel + 1.78, panV0, panV1, imats.whiteWood, 3, true);
-      pushUVBox(halfIW - 0.36, halfIW - 0.14, f1FloorRel + 0.92, f1FloorRel + 1.12, panV0 + 0.12, panV0 + 0.46, imats.copper, 2);
-      pushUVBox(halfIW - 0.34, halfIW - 0.16, f1FloorRel + 1.32, f1FloorRel + 1.50, panV0 + 0.48, panV1 - 0.12, imats.ceramicBlue, 2);
+      pushUVBox(halfIW - 0.36, halfIW - 0.14, f1FloorRel + 0.92, f1FloorRel + 1.12, panV0 + 0.12, panV0 + 0.46, pm.burnishedCopper, 2);
+      propPlacer.addMesh(new THREE.CylinderGeometry(0.052, 0.052, 0.16, 8), halfIW - 0.25, f1FloorRel + 1.40, panV0 + 0.52, pm.porcelainFloral);
+      propPlacer.addMesh(new THREE.CylinderGeometry(0.044, 0.044, 0.14, 8), halfIW - 0.25, f1FloorRel + 1.39, panV1 - 0.14, pm.ceramicCobalt);
       pushUVCollider(frU0 - 0.04, halfIW, frV0 - 0.04, panV1 + 0.04, f1FloorRel - 0.05, f1FloorRel + 1.88);
     }
   };
@@ -1474,46 +1559,53 @@ export function buildWalkableMidtownHouse(
     // --- MASTER BEDROOM (Front-Left & Center) ---
     const mbBedU = -halfIW + 1.04;
     const mbBedV = 2.00;
-    // Bedroom area rug
-    pushUVBox(-halfIW + 0.45, mbBedU + 1.45, f2FloorRel, f2FloorRel + 0.016, mbBedV - 1.15, mbBedV + 1.15, primaryFabric, 4);
+    // Woven Persian Bedroom Area Rug (+2mm clear of floor, exact [0..1] UVs -> zero bottom coplanar!)
+    const mbRugW = mbBedU + 1.45 - (-halfIW + 0.45);
+    propPlacer.addMesh(
+      new THREE.BoxGeometry(mbRugW, 0.016, 2.30),
+      -halfIW + 0.45 + mbRugW * 0.5,
+      f2FloorRel + 0.010,
+      mbBedV,
+      livingRugMat
+    );
     // Double Bed (sleek 1930s Art Deco low headboard stays cleanly below side window sill!)
     pushUVBox(-halfIW + 0.06, mbBedU + 0.96, f2FloorRel + 0.14, f2FloorRel + 0.38, mbBedV - 0.78, mbBedV + 0.78, woodDarkMat, 3, true);
-    pushUVBox(-halfIW + 0.12, mbBedU + 0.90, f2FloorRel + 0.38, f2FloorRel + 0.58, mbBedV - 0.73, mbBedV + 0.73, imats.linen, 3);
-    pushUVBox(-halfIW + 0.68, mbBedU + 0.93, f2FloorRel + 0.55, f2FloorRel + 0.63, mbBedV - 0.75, mbBedV + 0.75, quiltMat, 3);
-    pushUVBox(-halfIW + 0.16, -halfIW + 0.56, f2FloorRel + 0.58, f2FloorRel + 0.72, mbBedV - 0.60, mbBedV - 0.08, imats.linen, 2);
-    pushUVBox(-halfIW + 0.16, -halfIW + 0.56, f2FloorRel + 0.58, f2FloorRel + 0.72, mbBedV + 0.08, mbBedV + 0.60, imats.linen, 2);
+    pushUVBox(-halfIW + 0.12, mbBedU + 0.90, f2FloorRel + 0.38, f2FloorRel + 0.58, mbBedV - 0.73, mbBedV + 0.73, pm.pillowLinen, 3);
+    // Patchwork quilted bedspread draped cleanly over lower bed
+    pushUVBox(-halfIW + 0.68, mbBedU + 0.93, f2FloorRel + 0.56, f2FloorRel + 0.63, mbBedV - 0.75, mbBedV + 0.75, pm.quiltPatchwork, 2);
+    // Sculpted puffed linen sleeping pillows + plush damask accent throw pillow!
+    addSculptedPillow(propPlacer, -halfIW + 0.34, f2FloorRel + 0.58, mbBedV - 0.34, 0.36, 0.17, 0.54, pm.pillowLinen, 0, 0.05, 0.16);
+    addSculptedPillow(propPlacer, -halfIW + 0.34, f2FloorRel + 0.58, mbBedV + 0.34, 0.36, 0.17, 0.54, pm.pillowLinen, 0, -0.05, 0.16);
+    addSculptedPillow(propPlacer, -halfIW + 0.56, f2FloorRel + 0.59, mbBedV, 0.24, 0.22, 0.34, throwPillowA, 0, 0.04, 0.30);
     pushUVBox(-halfIW + 0.02, -halfIW + 0.12, f2FloorRel, f2FloorRel + 0.78, mbBedV - 0.82, mbBedV + 0.82, woodDarkMat, 3, true);
     pushUVBox(mbBedU + 0.92, mbBedU + 1.00, f2FloorRel, f2FloorRel + 0.68, mbBedV - 0.80, mbBedV + 0.80, woodDarkMat, 2, true);
     pushUVCollider(-halfIW, mbBedU + 1.04, mbBedV - 0.84, mbBedV + 0.84, f2FloorRel - 0.05, f2FloorRel + 0.92);
 
-    // Pair of Bedside Nightstands with bedside lamps, brass alarm clock & paperback stack
+    // Pair of Bedside Nightstands with pleated table lamps, twin-bell brass alarm clock, bedtime books & lit candle
     for (const nsSgn of [-1, 1] as const) {
       const nsV = mbBedV + nsSgn * 1.08;
       if (nsV - 0.24 < f2PartV + 0.10 || nsV + 0.24 > halfID - 0.06) continue;
       pushUVBox(-halfIW + 0.04, -halfIW + 0.50, f2FloorRel, f2FloorRel + 0.58, nsV - 0.22, nsV + 0.22, imats.wainscot, 2, true);
-      // Warm bedside lamp
-      pushUVBox(-halfIW + 0.22, -halfIW + 0.30, f2FloorRel + 0.58, f2FloorRel + 0.78, nsV - 0.04, nsV + 0.04, mats.agedBrass, 2);
-      pushUVBox(-halfIW + 0.16, -halfIW + 0.36, f2FloorRel + 0.76, f2FloorRel + 0.94, nsV - 0.10, nsV + 0.10, imats.lampShadeWarm, 2);
+      addTableLamp(propPlacer, pm, -halfIW + 0.22, f2FloorRel + 0.58, nsV - nsSgn * 0.05, {
+        ceramicBase: houseHash % 2 === 0,
+        scale: 0.92,
+      });
       if (nsSgn < 0) {
-        // Brass twin-bell alarm clock
-        pushUVBox(-halfIW + 0.34, -halfIW + 0.44, f2FloorRel + 0.58, f2FloorRel + 0.70, nsV + 0.06, nsV + 0.16, mats.agedBrass, 2);
+        addAlarmClock(propPlacer, pm, -halfIW + 0.38, f2FloorRel + 0.58, nsV + 0.11, '+u');
       } else {
-        // Stack of bedtime books
-        pushUVBox(-halfIW + 0.30, -halfIW + 0.46, f2FloorRel + 0.58, f2FloorRel + 0.65, nsV - 0.18, nsV - 0.02, imats.bookRed, 2);
-        pushUVBox(-halfIW + 0.32, -halfIW + 0.44, f2FloorRel + 0.65, f2FloorRel + 0.70, nsV - 0.16, nsV - 0.04, imats.bookGold, 2);
+        addBookStack(propPlacer, pm, -halfIW + 0.35, f2FloorRel + 0.58, nsV - 0.11, [imats.bookRed, imats.bookGold], 0.72);
+        addCandlestick(propPlacer, pm, -halfIW + 0.40, f2FloorRel + 0.58, nsV + 0.12, { candleH: 0.10, scale: 0.78 });
       }
       pushUVCollider(-halfIW, -halfIW + 0.54, nsV - 0.26, nsV + 0.26, f2FloorRel - 0.05, f2FloorRel + 0.98);
     }
 
-    // Vanity Dresser with Framed Mirror, Jewelry Box & Perfume Bottles cleanly between front-left & center windows!
+    // Vanity Dresser with Brass-Framed Mirror, Carved Jewelry Box, Amber/Emerald Perfume Bottles & Lit Candlestick!
     const vanU = -1.36;
     pushUVBox(vanU - 0.56, vanU + 0.56, f2FloorRel, f2FloorRel + 0.80, halfID - 0.48, halfID - 0.02, woodDarkMat, 3, true);
-    pushUVBox(vanU - 0.34, vanU + 0.34, f2FloorRel + 0.88, f2FloorRel + 1.60, halfID - 0.08, halfID - 0.02, mats.agedBrass, 2);
+    pushUVBox(vanU - 0.34, vanU + 0.34, f2FloorRel + 0.88, f2FloorRel + 1.60, halfID - 0.08, halfID - 0.02, pm.polishedBrass, 2);
     pushUVBox(vanU - 0.28, vanU + 0.28, f2FloorRel + 0.94, f2FloorRel + 1.54, halfID - 0.10, halfID - 0.06, imats.glass, 2);
-    // Personal vanity effects: wooden jewelry box, perfume bottles, hairbrush
-    pushUVBox(vanU - 0.46, vanU - 0.24, f2FloorRel + 0.80, f2FloorRel + 0.92, halfID - 0.34, halfID - 0.16, imats.bookRed, 2);
-    pushUVBox(vanU + 0.20, vanU + 0.28, f2FloorRel + 0.80, f2FloorRel + 0.94, halfID - 0.32, halfID - 0.24, imats.ceramicBlue, 2);
-    pushUVBox(vanU + 0.34, vanU + 0.40, f2FloorRel + 0.80, f2FloorRel + 0.91, halfID - 0.28, halfID - 0.22, imats.lampShadeWarm, 2);
+    addVanitySet(propPlacer, pm, vanU, f2FloorRel + 0.80, halfID - 0.25, imats.bookRed);
+    addCandlestick(propPlacer, pm, vanU + 0.02, f2FloorRel + 0.80, halfID - 0.24, { candleH: 0.12, scale: 0.82 });
     pushUVCollider(vanU - 0.60, vanU + 0.60, halfID - 0.52, halfID, f2FloorRel - 0.05, f2FloorRel + 1.64);
 
     // Tall Wardrobe / Armoire against Master Bedroom partition wall (strictly clear of doorway!)
@@ -1527,68 +1619,98 @@ export function buildWalkableMidtownHouse(
     const tubV1 = Math.min(halfID - 0.14, tubV0 + 1.52);
     pushUVBox(halfIW - 0.74, halfIW - 0.04, f2FloorRel + 0.10, f2FloorRel + 0.62, tubV0, tubV1, imats.enamelWhite, 3, true);
     pushUVBox(halfIW - 0.64, halfIW - 0.14, f2FloorRel + 0.58, f2FloorRel + 0.64, tubV0 + 0.10, tubV1 - 0.10, imats.bathTile, 2);
-    // Brass faucet & claw feet
-    pushUVBox(halfIW - 0.44, halfIW - 0.34, f2FloorRel + 0.62, f2FloorRel + 0.78, tubV0 + 0.06, tubV0 + 0.16, mats.agedBrass, 2);
+    // Brass faucet & bath candle accent on tub ledge
+    pushUVBox(halfIW - 0.44, halfIW - 0.34, f2FloorRel + 0.62, f2FloorRel + 0.78, tubV0 + 0.06, tubV0 + 0.16, pm.polishedBrass, 2);
+    addCandlestick(propPlacer, pm, halfIW - 0.14, f2FloorRel + 0.62, tubV1 - 0.14, { candleH: 0.08, scale: 0.72 });
     pushUVCollider(halfIW - 0.78, halfIW, tubV0 - 0.04, tubV1 + 0.04, f2FloorRel - 0.05, f2FloorRel + 0.85);
 
-    // Porcelain Pedestal Sink + Medicine Mirror Cabinet + Folded Towels neatly on stair-head wall (leaves >= 1.35m entry!)
+    // Porcelain Pedestal Sink + Medicine Mirror Cabinet + Folded Linen Towels neatly on stair-head wall (leaves >= 1.35m entry!)
     const bSinkU = halfIW - 1.16;
     pushUVBox(bSinkU - 0.09, bSinkU + 0.09, f2FloorRel, f2FloorRel + 0.74, bathV0 + 0.10, bathV0 + 0.28, imats.enamelWhite, 2);
     pushUVBox(bSinkU - 0.24, bSinkU + 0.24, f2FloorRel + 0.74, f2FloorRel + 0.86, bathV0 + 0.08, bathV0 + 0.39, imats.enamelWhite, 2, true);
-    pushUVBox(bSinkU - 0.03, bSinkU + 0.03, f2FloorRel + 0.86, f2FloorRel + 0.98, bathV0 + 0.10, bathV0 + 0.17, mats.agedBrass, 2);
+    pushUVBox(bSinkU - 0.03, bSinkU + 0.03, f2FloorRel + 0.86, f2FloorRel + 0.98, bathV0 + 0.10, bathV0 + 0.17, pm.polishedBrass, 2);
+    // Small porcelain soap cup & emerald bath bottle on sink rim
+    propPlacer.addMesh(new THREE.CylinderGeometry(0.026, 0.022, 0.055, 7), bSinkU + 0.15, f2FloorRel + 0.89, bathV0 + 0.20, pm.porcelainFloral);
+    propPlacer.addMesh(new THREE.CylinderGeometry(0.020, 0.022, 0.068, 6), bSinkU - 0.15, f2FloorRel + 0.895, bathV0 + 0.18, pm.perfumeEmerald);
     // Mirror cabinet & folded bath towels
     pushUVBox(bSinkU - 0.22, bSinkU + 0.22, f2FloorRel + 1.18, f2FloorRel + 1.72, bathV0 + 0.08, bathV0 + 0.17, imats.whiteWood, 2);
     pushUVBox(bSinkU - 0.18, bSinkU + 0.18, f2FloorRel + 1.23, f2FloorRel + 1.67, bathV0 + 0.16, bathV0 + 0.19, imats.glass, 2);
-    pushUVBox(bSinkU - 0.56, bSinkU - 0.28, f2FloorRel + 1.04, f2FloorRel + 1.18, bathV0 + 0.08, bathV0 + 0.21, imats.linen, 2);
+    pushUVBox(bSinkU - 0.56, bSinkU - 0.28, f2FloorRel + 1.04, f2FloorRel + 1.18, bathV0 + 0.08, bathV0 + 0.21, pm.pillowLinen, 2);
     pushUVCollider(bSinkU - 0.26, bSinkU + 0.26, bathV0 + 0.06, bathV0 + 0.42, f2FloorRel - 0.05, f2FloorRel + 1.05);
 
     // --- SECOND / GUEST & STUDY BEDROOM (Rear-Left: u in [-halfIW, -0.55], v in [-halfID, +0.20]) ---
     const sbBedV = -halfID + 0.76;
     const sbBedLen = Math.min(1.94, halfIW - 2.04);
-    pushUVBox(-halfIW + 0.24, -halfIW + sbBedLen + 0.31, f2FloorRel, f2FloorRel + 0.016, sbBedV - 0.58, sbBedV + 0.95, accentFabric, 4);
-    // Twin Brass-Rail Bed
+    const sbRugW = sbBedLen + 0.07;
+    propPlacer.addMesh(
+      new THREE.BoxGeometry(sbRugW, 0.016, 1.53),
+      -halfIW + 0.24 + sbRugW * 0.5,
+      f2FloorRel + 0.010,
+      sbBedV + 0.185,
+      diningRugMat
+    );
+    // Twin Brass-Rail Bed with sculpted linen & woven accent pillows
     pushUVBox(-halfIW + 0.08, -halfIW + sbBedLen, f2FloorRel + 0.14, f2FloorRel + 0.38, sbBedV - 0.52, sbBedV + 0.52, woodDarkMat, 3, true);
-    pushUVBox(-halfIW + 0.14, -halfIW + sbBedLen - 0.06, f2FloorRel + 0.38, f2FloorRel + 0.56, sbBedV - 0.47, sbBedV + 0.47, imats.linen, 3);
-    pushUVBox(-halfIW + 0.62, -halfIW + sbBedLen - 0.04, f2FloorRel + 0.52, f2FloorRel + 0.60, sbBedV - 0.49, sbBedV + 0.49, imats.fabricNavy, 3);
-    pushUVBox(-halfIW + 0.18, -halfIW + 0.54, f2FloorRel + 0.56, f2FloorRel + 0.69, sbBedV - 0.34, sbBedV + 0.34, imats.linen, 2);
-    pushUVBox(-halfIW + 0.04, -halfIW + 0.10, f2FloorRel, f2FloorRel + 1.16, sbBedV - 0.54, sbBedV + 0.54, mats.agedBrass, 2, true);
-    pushUVBox(-halfIW + sbBedLen - 0.02, -halfIW + sbBedLen + 0.04, f2FloorRel, f2FloorRel + 0.80, sbBedV - 0.54, sbBedV + 0.54, mats.agedBrass, 2, true);
+    pushUVBox(-halfIW + 0.14, -halfIW + sbBedLen - 0.06, f2FloorRel + 0.38, f2FloorRel + 0.56, sbBedV - 0.47, sbBedV + 0.47, pm.pillowLinen, 3);
+    pushUVBox(-halfIW + 0.62, -halfIW + sbBedLen - 0.04, f2FloorRel + 0.54, f2FloorRel + 0.61, sbBedV - 0.49, sbBedV + 0.49, pm.quiltPatchwork, 2);
+    addSculptedPillow(propPlacer, -halfIW + 0.34, f2FloorRel + 0.56, sbBedV, 0.34, 0.16, 0.62, pm.pillowLinen, 0, 0, 0.15);
+    addSculptedPillow(propPlacer, -halfIW + 0.54, f2FloorRel + 0.57, sbBedV + 0.10, 0.22, 0.20, 0.30, throwPillowB, 0, -0.14, 0.28);
+    pushUVBox(-halfIW + 0.04, -halfIW + 0.10, f2FloorRel, f2FloorRel + 1.16, sbBedV - 0.54, sbBedV + 0.54, pm.polishedBrass, 2, true);
+    pushUVBox(-halfIW + sbBedLen - 0.02, -halfIW + sbBedLen + 0.04, f2FloorRel, f2FloorRel + 0.80, sbBedV - 0.54, sbBedV + 0.54, pm.polishedBrass, 2, true);
     pushUVCollider(-halfIW, -halfIW + sbBedLen + 0.08, -halfID, sbBedV + 0.58, f2FloorRel - 0.05, f2FloorRel + 1.22);
 
-    // Writing Desk, Chair, Banker's Lamp, Open Notebook & Bookshelf along partition wall (v = +0.12)
+    // Writing Desk, Chair, Emerald Banker's Lamp, Open Journal, Stacked Books & Brass Terrestrial Globe!
     const dskU0 = -halfIW + 0.36;
     const dskU1 = -halfIW + 1.72;
     const dskU = (dskU0 + dskU1) * 0.5;
     pushUVBox(dskU0, dskU1, f2FloorRel + 0.70, f2FloorRel + 0.76, f2PartV - 0.62, f2PartV - 0.08, woodDarkMat, 3, true);
     pushUVBox(dskU0 + 0.04, dskU0 + 0.36, f2FloorRel, f2FloorRel + 0.70, f2PartV - 0.58, f2PartV - 0.10, imats.wainscot, 2, true);
     pushUVBox(dskU1 - 0.36, dskU1 - 0.04, f2FloorRel, f2FloorRel + 0.70, f2PartV - 0.58, f2PartV - 0.10, imats.wainscot, 2, true);
-    // Personal effects on study desk: green banker's lamp, open journal, stacked books & brass globe!
-    pushUVBox(dskU1 - 0.28, dskU1 - 0.20, f2FloorRel + 0.76, f2FloorRel + 0.98, f2PartV - 0.30, f2PartV - 0.22, mats.agedBrass, 2);
-    pushUVBox(dskU1 - 0.36, dskU1 - 0.12, f2FloorRel + 0.96, f2FloorRel + 1.07, f2PartV - 0.34, f2PartV - 0.18, imats.lampShadeGreen, 2);
-    pushUVBox(dskU - 0.22, dskU + 0.10, f2FloorRel + 0.76, f2FloorRel + 0.79, f2PartV - 0.46, f2PartV - 0.26, imats.linen, 2);
-    pushUVBox(dskU0 + 0.10, dskU0 + 0.28, f2FloorRel + 0.76, f2FloorRel + 0.94, f2PartV - 0.34, f2PartV - 0.16, imats.ceramicBlue, 2);
+    addBankersLamp(propPlacer, pm, dskU1 - 0.24, f2FloorRel + 0.76, f2PartV - 0.26, 0.15);
+    addOpenBook(propPlacer, pm, dskU - 0.04, f2FloorRel + 0.76, f2PartV - 0.38, imats.bookGreen, -0.08);
+    addDeskGlobe(propPlacer, pm, dskU0 + 0.22, f2FloorRel + 0.76, f2PartV - 0.24);
+    addBookStack(propPlacer, pm, dskU0 + 0.22, f2FloorRel + 0.76, f2PartV - 0.46, [imats.bookRed, imats.bookBlue, imats.bookGold], 0.74);
     // Desk chair tucked slightly out
     pushUVBox(dskU - 0.22, dskU + 0.22, f2FloorRel + 0.42, f2FloorRel + 0.47, f2PartV - 0.98, f2PartV - 0.58, accentFabric, 2, true);
     pushUVBox(dskU - 0.22, dskU + 0.22, f2FloorRel, f2FloorRel + 0.92, f2PartV - 1.00, f2PartV - 0.93, woodDarkMat, 2, true);
     pushUVCollider(dskU0 - 0.04, dskU1 + 0.04, f2PartV - 1.02, f2PartV - 0.06, f2FloorRel - 0.05, f2FloorRel + 1.12);
 
-    // Bookcase with colorful books & framed photo on -v rear wall (clear of bed & doorway!)
+    // Bookcase with gold-stamped multi-spine vintage volumes & potted plant / ceramic vase on top!
     const bkU0 = -halfIW + 2.18;
     const bkU1 = Math.min(sbWallU - 0.18, bkU0 + 1.05);
     if (bkU1 - bkU0 > 0.55) {
       pushUVBox(bkU0, bkU1, f2FloorRel, f2FloorRel + 1.72, -halfID, -halfID + 0.36, imats.wainscot, 3, true);
-      const bookMats = [imats.bookRed, imats.bookBlue, imats.bookGold, imats.bookGreen];
       for (let s = 0; s < 3; s++) {
         const sy = f2FloorRel + 0.30 + s * 0.42;
-        pushUVBox(bkU0 + 0.08, bkU1 - 0.08, sy, sy + 0.24, -halfID + 0.08, -halfID + 0.32, bookMats[(s + houseHash) % 4], 2);
+        pushUVBox(bkU0 + 0.08, bkU1 - 0.08, sy, sy + 0.25, -halfID + 0.08, -halfID + 0.33, (s + houseHash) % 2 === 0 ? pm.bookSpinesA : pm.bookSpinesB, 1.2);
       }
+      addPottedPlant(propPlacer, pm, (bkU0 + bkU1) * 0.5 - 0.16, f2FloorRel + 1.72, -halfID + 0.18, 0.58, false);
+      addCeramicVase(propPlacer, pm, (bkU0 + bkU1) * 0.5 + 0.18, f2FloorRel + 1.72, -halfID + 0.18, { mat: pm.ceramicCobalt, scale: 0.80 });
       pushUVCollider(bkU0 - 0.04, bkU1 + 0.04, -halfID, -halfID + 0.40, f2FloorRel - 0.05, f2FloorRel + 1.76);
     }
 
-    // Upstairs Hallway Framed Picture & Linen Runner along stair landing
-    pushUVBox(sbWallU + 0.18, stairU0 - 0.24, f2FloorRel, f2FloorRel + 0.016, -halfID + 0.40, -halfID + 1.15, primaryFabric, 3);
-    pushUVBox(-0.42, 0.42, f2FloorRel + 1.24, f2FloorRel + 1.84, -halfID + 0.02, -halfID + 0.07, mats.agedBrass, 2);
-    pushUVBox(-0.36, 0.36, f2FloorRel + 1.30, f2FloorRel + 1.78, -halfID + 0.06, -halfID + 0.09, imats.pictureArtA, 2);
+    // Upstairs Hallway Framed Metropolis Painting & Woven Persian Runner along stair landing
+    const hallRugW = stairU0 - 0.24 - (sbWallU + 0.18);
+    if (hallRugW > 0.4) {
+      propPlacer.addMesh(
+        new THREE.BoxGeometry(hallRugW, 0.016, 0.75),
+        sbWallU + 0.18 + hallRugW * 0.5,
+        f2FloorRel + 0.010,
+        -halfID + 0.775,
+        livingRugMat
+      );
+    }
+    addFramedArtwork(
+      propPlacer,
+      pm,
+      0.0,
+      f2FloorRel + 1.54,
+      -halfID + 0.04,
+      0.86,
+      0.62,
+      houseHash % 2 === 0 ? pm.paintingMetropolis : pm.paintingStillLife,
+      '+v'
+    );
   } else {
     // =========================================================================
     // 1-STORY BUNGALOW: FRONT-RIGHT DINING ROOM & REAR-LEFT MASTER BEDROOM
@@ -1616,37 +1738,45 @@ export function buildWalkableMidtownHouse(
     pushUVCollider(brWallU - 0.09, brWallU + 0.09, -halfID, brDoorV0, f1FloorRel - 0.05, f1CeilRel);
     pushUVCollider(brWallU - 0.09, brWallU + 0.09, brDoorV1, brWallV + 0.07, f1FloorRel - 0.05, f1CeilRel);
 
-    // Bungalow Bedroom Rug, Double Bed, Nightstand with Lamp & Alarm Clock, Dresser & Mirror!
+    // Bungalow Bedroom Persian Rug, Quilted Double Bed with Sculpted Pillows, Nightstand & Vanity Dresser!
     const bBedV = -halfID + 1.25;
     const bBedLen = Math.min(1.94, halfIW - 2.08);
-    pushUVBox(-halfIW + 0.45, -halfIW + bBedLen + 0.44, f1FloorRel, f1FloorRel + 0.016, bBedV - 0.96, bBedV + 0.96, primaryFabric, 4);
+    const bRugW = bBedLen - 0.01;
+    propPlacer.addMesh(
+      new THREE.BoxGeometry(bRugW, 0.016, 1.92),
+      -halfIW + 0.45 + bRugW * 0.5,
+      f1FloorRel + 0.010,
+      bBedV,
+      livingRugMat
+    );
     pushUVBox(-halfIW + 0.06, -halfIW + bBedLen, f1FloorRel + 0.14, f1FloorRel + 0.38, bBedV - 0.72, bBedV + 0.72, woodDarkMat, 3, true);
-    pushUVBox(-halfIW + 0.12, -halfIW + bBedLen - 0.06, f1FloorRel + 0.38, f1FloorRel + 0.58, bBedV - 0.67, bBedV + 0.67, imats.linen, 3);
-    pushUVBox(-halfIW + 0.66, -halfIW + bBedLen - 0.03, f1FloorRel + 0.55, f1FloorRel + 0.63, bBedV - 0.69, bBedV + 0.69, quiltMat, 3);
-    pushUVBox(-halfIW + 0.16, -halfIW + 0.54, f1FloorRel + 0.58, f1FloorRel + 0.71, bBedV - 0.54, bBedV - 0.06, imats.linen, 2);
-    pushUVBox(-halfIW + 0.16, -halfIW + 0.54, f1FloorRel + 0.58, f1FloorRel + 0.71, bBedV + 0.06, bBedV + 0.54, imats.linen, 2);
+    pushUVBox(-halfIW + 0.12, -halfIW + bBedLen - 0.06, f1FloorRel + 0.38, f1FloorRel + 0.58, bBedV - 0.67, bBedV + 0.67, pm.pillowLinen, 3);
+    pushUVBox(-halfIW + 0.66, -halfIW + bBedLen - 0.03, f1FloorRel + 0.56, f1FloorRel + 0.63, bBedV - 0.69, bBedV + 0.69, pm.quiltPatchwork, 2);
+    addSculptedPillow(propPlacer, -halfIW + 0.33, f1FloorRel + 0.58, bBedV - 0.30, 0.34, 0.16, 0.48, pm.pillowLinen, 0, 0.04, 0.16);
+    addSculptedPillow(propPlacer, -halfIW + 0.33, f1FloorRel + 0.58, bBedV + 0.30, 0.34, 0.16, 0.48, pm.pillowLinen, 0, -0.04, 0.16);
+    addSculptedPillow(propPlacer, -halfIW + 0.54, f1FloorRel + 0.59, bBedV, 0.22, 0.20, 0.32, throwPillowA, 0, 0.06, 0.28);
     pushUVBox(-halfIW + 0.02, -halfIW + 0.11, f1FloorRel, f1FloorRel + 1.24, bBedV - 0.76, bBedV + 0.76, woodDarkMat, 3, true);
     pushUVCollider(-halfIW, -halfIW + bBedLen + 0.04, bBedV - 0.76, bBedV + 0.76, f1FloorRel - 0.05, f1FloorRel + 1.28);
 
-    // Bedside nightstand + lamp + alarm clock
+    // Bedside nightstand + pleated silk table lamp + brass twin-bell alarm clock
     const bNsV = bBedV + 1.02;
     if (bNsV + 0.24 < brWallV - 0.12) {
       pushUVBox(-halfIW + 0.04, -halfIW + 0.50, f1FloorRel, f1FloorRel + 0.58, bNsV - 0.22, bNsV + 0.22, imats.wainscot, 2, true);
-      pushUVBox(-halfIW + 0.22, -halfIW + 0.30, f1FloorRel + 0.58, f1FloorRel + 0.78, bNsV - 0.04, bNsV + 0.04, mats.agedBrass, 2);
-      pushUVBox(-halfIW + 0.16, -halfIW + 0.36, f1FloorRel + 0.76, f1FloorRel + 0.94, bNsV - 0.10, bNsV + 0.10, imats.lampShadeWarm, 2);
-      pushUVBox(-halfIW + 0.34, -halfIW + 0.44, f1FloorRel + 0.58, f1FloorRel + 0.69, bNsV + 0.06, bNsV + 0.16, mats.agedBrass, 2);
+      addTableLamp(propPlacer, pm, -halfIW + 0.22, f1FloorRel + 0.58, bNsV - 0.04, { ceramicBase: true, scale: 0.90 });
+      addAlarmClock(propPlacer, pm, -halfIW + 0.38, f1FloorRel + 0.58, bNsV + 0.11, '+u');
       pushUVCollider(-halfIW, -halfIW + 0.54, bNsV - 0.26, bNsV + 0.26, f1FloorRel - 0.05, f1FloorRel + 0.98);
     }
 
-    // Chest of Drawers with Framed Mirror, Jewelry Box & Books against bedroom partition wall
+    // Chest of Drawers with Brass-Framed Mirror, Vanity Jewelry Box, Perfume Bottles, Lit Candle & Books!
     const drU0 = -halfIW + 0.55;
     const drU1 = -halfIW + 1.75;
     const drU = (drU0 + drU1) * 0.5;
     pushUVBox(drU0, drU1, f1FloorRel, f1FloorRel + 0.84, brWallV - 0.52, brWallV - 0.08, woodDarkMat, 3, true);
-    pushUVBox(drU - 0.34, drU + 0.34, f1FloorRel + 0.94, f1FloorRel + 1.62, brWallV - 0.14, brWallV - 0.08, mats.agedBrass, 2);
+    pushUVBox(drU - 0.34, drU + 0.34, f1FloorRel + 0.94, f1FloorRel + 1.62, brWallV - 0.14, brWallV - 0.08, pm.polishedBrass, 2);
     pushUVBox(drU - 0.28, drU + 0.28, f1FloorRel + 1.00, f1FloorRel + 1.56, brWallV - 0.16, brWallV - 0.12, imats.glass, 2);
-    pushUVBox(drU0 + 0.10, drU0 + 0.32, f1FloorRel + 0.84, f1FloorRel + 0.96, brWallV - 0.36, brWallV - 0.18, imats.bookRed, 2);
-    pushUVBox(drU1 - 0.34, drU1 - 0.12, f1FloorRel + 0.84, f1FloorRel + 0.96, brWallV - 0.36, brWallV - 0.18, imats.bookBlue, 2);
+    addVanitySet(propPlacer, pm, drU, f1FloorRel + 0.84, brWallV - 0.30, imats.bookRed);
+    addCandlestick(propPlacer, pm, drU + 0.02, f1FloorRel + 0.84, brWallV - 0.30, { candleH: 0.12, scale: 0.80 });
+    addBookStack(propPlacer, pm, drU1 - 0.14, f1FloorRel + 0.84, brWallV - 0.32, [imats.bookBlue, imats.bookGold], 0.72);
     pushUVCollider(drU0 - 0.04, drU1 + 0.04, brWallV - 0.56, brWallV - 0.06, f1FloorRel - 0.05, f1FloorRel + 1.66);
   }
 

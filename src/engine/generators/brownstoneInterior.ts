@@ -7,6 +7,29 @@ import {
 import { StaticShadowCaster } from '../shadowVolumes';
 import { MaterialLibrary } from '../materials';
 import { applyBoxWorldUVs, localBoxToWorldAABB } from './shared';
+import {
+  HouseholdPropMaterials,
+  HouseholdPropPlacer,
+  addAlarmClock,
+  addBankersLamp,
+  addBookStack,
+  addCandelabrum,
+  addCandlestick,
+  addCeramicVase,
+  addDeskGlobe,
+  addFloorLamp,
+  addFramedArtwork,
+  addFruitBowl,
+  addMantelClock,
+  addOpenBook,
+  addPlaceSetting,
+  addPottedPlant,
+  addSculptedPillow,
+  addTableLamp,
+  addTeaService,
+  addVanitySet,
+  createHouseholdPropMaterials,
+} from './householdProps';
 
 export const BS_BASEMENT_SLAB_BOT = -0.62; // Strictly above subway ceiling top (-0.65)
 export const BS_BASEMENT_FLOOR_Y = -0.56;
@@ -88,6 +111,7 @@ export interface BrownstoneInteriorMaterials {
   glass: THREE.MeshStandardMaterial;
   transomGlass: THREE.MeshStandardMaterial;
   dimBulb: THREE.MeshBasicMaterial;
+  props: HouseholdPropMaterials;
 }
 
 export function createBrownstoneInteriorMaterials(
@@ -167,6 +191,7 @@ export function createBrownstoneInteriorMaterials(
       })
     ),
     dimBulb: regMat(new THREE.MeshBasicMaterial({ color: 0xd99b52 })),
+    props: createHouseholdPropMaterials(regMat),
   };
 }
 
@@ -373,6 +398,37 @@ export function buildSingleBrownstoneInterior(
         : imats.velvetCrimson;
 
   const f2CeilY = numFloors === 3 ? BS_F2_CEIL_3F : BS_F2_CEIL_2F;
+  const pm = imats.props;
+  const parlorRugMat = houseHash % 2 === 0 ? pm.rugPersianCrimson : pm.rugPersianEmerald;
+  const diningRugMat = houseHash % 2 === 0 ? pm.rugPersianEmerald : pm.rugPersianCrimson;
+  const throwPillowA =
+    houseHash % 3 === 0
+      ? pm.pillowDamaskBurgundy
+      : houseHash % 3 === 1
+        ? pm.pillowDamaskForest
+        : pm.pillowTartanOchre;
+  const throwPillowB =
+    houseHash % 3 === 0
+      ? pm.pillowTartanOchre
+      : houseHash % 3 === 1
+        ? pm.pillowDamaskBurgundy
+        : pm.pillowDamaskForest;
+
+  // (doorSide, inZ)-aware sculpted prop placer mapping brownstone-local (u, y, v) cleanly to block-local (x, y, z)
+  const propPlacer: HouseholdPropPlacer = {
+    addMesh: (geo, u, y, v, mat, rotX = 0, rotY = 0, rotZ = 0) => {
+      bctx.tmpIntGeos.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(uToX(u), y, vToZ(v));
+      const mappedRotX = inZ * rotX;
+      const mappedRotY = Math.atan2(doorSide * Math.sin(rotY), inZ * Math.cos(rotY));
+      const mappedRotZ = doorSide * inZ < 0 ? -rotZ : rotZ;
+      if (mappedRotX !== 0 || mappedRotY !== 0 || mappedRotZ !== 0) {
+        m.rotation.set(mappedRotX, mappedRotY, mappedRotZ);
+      }
+      bctx.intGroup.add(m);
+    },
+  };
 
   // =========================================================================
   // 1. BASEMENT INTERIOR (y = -0.56 .. 1.66)
@@ -770,10 +826,13 @@ export function buildSingleBrownstoneInterior(
     );
   }
 
-  // Carved Bay Window Seat inside Front Parlor bay alcove (when hasBay)
+  // Carved Bay Window Seat inside Front Parlor bay alcove (when hasBay) with sculpted damask throw pillows
   if (p.hasBay) {
     pushUVBox(-2.52, -0.36, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 0.44, -6.34 - p.bayProj + 0.28, -6.30, imats.wainscot, 4, true);
     pushUVBox(-2.44, -0.44, BS_F1_FLOOR_Y + 0.44, BS_F1_FLOOR_Y + 0.50, -6.34 - p.bayProj + 0.32, -6.34, velvetPrimary, 3);
+    const baySeatV = -6.34 - p.bayProj * 0.48;
+    addSculptedPillow(propPlacer, -2.14, BS_F1_FLOOR_Y + 0.50, baySeatV, 0.26, 0.24, 0.32, throwPillowA, -0.18, 0.35, 0.22);
+    addSculptedPillow(propPlacer, -0.74, BS_F1_FLOOR_Y + 0.50, baySeatV, 0.26, 0.24, 0.32, throwPillowB, -0.18, -0.35, -0.22);
     pushUVCollider(-2.56, -0.32, -6.36 - p.bayProj + 0.26, -6.28, BS_F1_FLOOR_Y - 0.05, BS_F1_FLOOR_Y + 0.7);
   }
 
@@ -784,7 +843,7 @@ export function buildSingleBrownstoneInterior(
   pushUVCollider(-3.28, -2.50, 0.40, 0.70, BS_F1_FLOOR_Y - 0.05, BS_F1_CEIL_Y);
   pushUVCollider(1.46, 1.72, 0.40, 0.70, BS_F1_FLOOR_Y - 0.05, BS_F1_CEIL_Y);
 
-  // Carved Marble Fireplace & Gilded Mirror on -doorSide parlor wall (u = -3.02, v = -2.35)
+  // Carved Marble Fireplace, Gilded Mirror & Mantel Knick-Knacks on -doorSide parlor wall (u = -3.02, v = -2.35)
   const fpV = -2.35;
   pushUVBox(-3.26, -2.82, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 1.24, fpV - 0.96, fpV - 0.50, imats.marbleHearth, 3, true);
   pushUVBox(-3.26, -2.82, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 1.24, fpV + 0.50, fpV + 0.96, imats.marbleHearth, 3, true);
@@ -793,17 +852,30 @@ export function buildSingleBrownstoneInterior(
   // Hearth slab, dark firebox back, brass fender & framed gilded mirror above mantel
   pushUVBox(-3.26, -2.54, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 0.05, fpV - 1.06, fpV + 1.06, imats.marbleHearth, 3);
   pushUVBox(-3.26, -3.14, BS_F1_FLOOR_Y + 0.05, BS_F1_FLOOR_Y + 0.86, fpV - 0.50, fpV + 0.50, mats.sootConcrete, 2);
-  pushUVBox(-2.90, -2.82, BS_F1_FLOOR_Y + 0.05, BS_F1_FLOOR_Y + 0.22, fpV - 0.54, fpV + 0.54, mats.agedBrass, 2);
-  pushUVBox(-3.24, -3.14, BS_F1_FLOOR_Y + 1.46, BS_F1_FLOOR_Y + 2.48, fpV - 0.68, fpV + 0.68, mats.agedBrass, 3);
+  pushUVBox(-2.90, -2.82, BS_F1_FLOOR_Y + 0.05, BS_F1_FLOOR_Y + 0.22, fpV - 0.54, fpV + 0.54, pm.polishedBrass, 2);
+  pushUVBox(-3.24, -3.14, BS_F1_FLOOR_Y + 1.46, BS_F1_FLOOR_Y + 2.48, fpV - 0.68, fpV + 0.68, pm.polishedBrass, 3);
   pushUVBox(-3.16, -3.12, BS_F1_FLOOR_Y + 1.54, BS_F1_FLOOR_Y + 2.40, fpV - 0.58, fpV + 0.58, imats.glass, 2);
+  // Mantelpiece knick-knacks: arched mahogany clock, twin lit brass candlesticks, cobalt vase & potted parlor fern
+  const mantelY = BS_F1_FLOOR_Y + 1.34;
+  addMantelClock(propPlacer, pm, -2.92, mantelY, fpV, mats.mahoganyWood, '+u');
+  addCandlestick(propPlacer, pm, -2.88, mantelY, fpV - 0.82, { redWax: true, candleH: 0.17 });
+  addCandlestick(propPlacer, pm, -2.88, mantelY, fpV + 0.82, { redWax: true, candleH: 0.17 });
+  addCeramicVase(propPlacer, pm, -2.88, mantelY, fpV - 0.46, { mat: pm.ceramicCobalt, scale: 0.92, withFoliage: true });
+  addPottedPlant(propPlacer, pm, -2.88, mantelY, fpV + 0.46, 0.54, false);
   // Chimney breast rising to ceiling
   pushUVBox(-3.28, -2.96, BS_F1_FLOOR_Y + 1.34, BS_F1_CEIL_Y, fpV - 0.92, fpV + 0.92, plasterMat, 4, true);
   pushUVCollider(-3.28, -2.72, fpV - 1.06, fpV + 1.06, BS_F1_FLOOR_Y - 0.05, BS_F1_CEIL_Y);
 
-  // Parlor Oriental Rug
-  pushUVBox(-2.45, 0.45, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 0.018, -4.15, -0.75, velvetPrimary, 4);
+  // Parlor Woven Persian Rug (+2mm clear of floor, exact [0..1] medallion UVs -> zero bottom coplanar!)
+  propPlacer.addMesh(
+    new THREE.BoxGeometry(2.90, 0.016, 3.40),
+    -1.00,
+    BS_F1_FLOOR_Y + 0.010,
+    -2.45,
+    parlorRugMat
+  );
 
-  // Chesterfield Velvet Sofa facing fireplace (u = -0.35, v = -2.35; leaves 1.65m wide hallway beside stairs!)
+  // Chesterfield Velvet Sofa facing fireplace with sculpted woven throw pillows (leaves 1.65m wide hallway beside stairs!)
   const sofaU = -0.35;
   pushUVBox(sofaU - 0.42, sofaU + 0.42, BS_F1_FLOOR_Y + 0.14, BS_F1_FLOOR_Y + 0.46, fpV - 1.06, fpV + 1.06, velvetPrimary, 3, true);
   pushUVBox(sofaU + 0.22, sofaU + 0.44, BS_F1_FLOOR_Y + 0.46, BS_F1_FLOOR_Y + 0.90, fpV - 1.06, fpV + 1.06, velvetPrimary, 3, true);
@@ -815,9 +887,12 @@ export function buildSingleBrownstoneInterior(
       pushUVBox(sofaU + lu - 0.04, sofaU + lu + 0.04, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 0.14, fpV + lv - 0.04, fpV + lv + 0.04, mats.mahoganyWood, 2);
     }
   }
+  addSculptedPillow(propPlacer, sofaU + 0.04, BS_F1_FLOOR_Y + 0.46, fpV - 0.62, 0.24, 0.30, 0.36, throwPillowA, 0.16, 0.24, -0.26);
+  addSculptedPillow(propPlacer, sofaU + 0.06, BS_F1_FLOOR_Y + 0.46, fpV + 0.02, 0.22, 0.26, 0.32, pm.pillowLinen, 0, -0.06, -0.28);
+  addSculptedPillow(propPlacer, sofaU + 0.04, BS_F1_FLOOR_Y + 0.46, fpV + 0.62, 0.24, 0.30, 0.36, throwPillowB, -0.16, -0.24, -0.26);
   pushUVCollider(sofaU - 0.46, sofaU + 0.46, fpV - 1.10, fpV + 1.10, BS_F1_FLOOR_Y - 0.05, BS_F1_FLOOR_Y + 1.05);
 
-  // Carved Mahogany Coffee Table between sofa & fireplace (u = -1.45, v = -2.35)
+  // Carved Mahogany Coffee Table between sofa & fireplace with brass tea service, lit candle & open hardcover book!
   const cofU = -1.45;
   pushUVBox(cofU - 0.30, cofU + 0.30, BS_F1_FLOOR_Y + 0.42, BS_F1_FLOOR_Y + 0.48, fpV - 0.62, fpV + 0.62, mats.mahoganyWood, 3, true);
   for (const lu of [-0.24, 0.24]) {
@@ -825,12 +900,12 @@ export function buildSingleBrownstoneInterior(
       pushUVBox(cofU + lu - 0.035, cofU + lu + 0.035, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 0.42, fpV + lv - 0.035, fpV + lv + 0.035, mats.mahoganyWood, 2, true);
     }
   }
-  // Brass tea tray & candlesticks on coffee table
-  pushUVBox(cofU - 0.15, cofU + 0.15, BS_F1_FLOOR_Y + 0.48, BS_F1_FLOOR_Y + 0.51, fpV - 0.24, fpV + 0.24, mats.agedBrass, 2);
-  pushUVBox(cofU - 0.05, cofU + 0.05, BS_F1_FLOOR_Y + 0.51, BS_F1_FLOOR_Y + 0.68, fpV - 0.05, fpV + 0.05, mats.agedBrass, 2);
+  addTeaService(propPlacer, pm, cofU - 0.02, BS_F1_FLOOR_Y + 0.48, fpV - 0.16, true, true);
+  addCandlestick(propPlacer, pm, cofU + 0.11, BS_F1_FLOOR_Y + 0.48, fpV + 0.38, { candleH: 0.13, scale: 0.88 });
+  addOpenBook(propPlacer, pm, cofU - 0.07, BS_F1_FLOOR_Y + 0.48, fpV + 0.30, imats.bookBlue, 0.24);
   pushUVCollider(cofU - 0.34, cofU + 0.34, fpV - 0.66, fpV + 0.66, BS_F1_FLOOR_Y - 0.05, BS_F1_FLOOR_Y + 0.72);
 
-  // Wingback Reading Armchair near front bay (u = -1.55, v = -4.55)
+  // Wingback Reading Armchair near front bay with sculpted damask accent pillow (u = -1.55, v = -4.55)
   const armU = -1.55;
   const armV = -4.55;
   pushUVBox(armU - 0.40, armU + 0.40, BS_F1_FLOOR_Y + 0.12, BS_F1_FLOOR_Y + 0.44, armV - 0.38, armV + 0.38, velvetAccent, 3, true);
@@ -838,47 +913,89 @@ export function buildSingleBrownstoneInterior(
   for (const aSgn of [-1, 1] as const) {
     pushUVBox(armU + aSgn * 0.32 - 0.08, armU + aSgn * 0.32 + 0.08, BS_F1_FLOOR_Y + 0.44, BS_F1_FLOOR_Y + 0.72, armV - 0.36, armV + 0.36, velvetAccent, 2, true);
   }
+  addSculptedPillow(propPlacer, armU, BS_F1_FLOOR_Y + 0.44, armV - 0.06, 0.34, 0.28, 0.20, throwPillowA, -0.26, 0.10, 0);
   pushUVCollider(armU - 0.44, armU + 0.44, armV - 0.42, armV + 0.42, BS_F1_FLOOR_Y - 0.05, BS_F1_FLOOR_Y + 1.1);
 
-  // Tall Mahogany Grandfather Clock in Front Parlor (u = +0.52, v = -5.92, clear of front door!)
+  // Tall Mahogany Grandfather Clock in Front Parlor with Roman-numeral dial & brass pendulum (u = +0.52, v = -5.92)
   const clkU = 0.52;
   const clkV = -5.92;
   pushUVBox(clkU - 0.24, clkU + 0.24, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 2.18, clkV - 0.20, clkV + 0.20, mats.mahoganyWood, 3, true);
-  pushUVBox(clkU - 0.17, clkU + 0.17, BS_F1_FLOOR_Y + 1.68, BS_F1_FLOOR_Y + 2.02, clkV + 0.18, clkV + 0.22, imats.linen, 2);
-  pushUVBox(clkU - 0.12, clkU + 0.12, BS_F1_FLOOR_Y + 0.62, BS_F1_FLOOR_Y + 1.50, clkV + 0.18, clkV + 0.22, mats.agedBrass, 2);
+  const gfBezelGeo = new THREE.CylinderGeometry(0.155, 0.155, 0.016, 14);
+  gfBezelGeo.rotateX(Math.PI * 0.5);
+  propPlacer.addMesh(gfBezelGeo, clkU, BS_F1_FLOOR_Y + 1.85, clkV + 0.204, pm.polishedBrass);
+  propPlacer.addMesh(new THREE.CircleGeometry(0.140, 14), clkU, BS_F1_FLOOR_Y + 1.85, clkV + 0.215, pm.clockFace);
+  // Pendulum rod & polished brass bob inside lower case window
+  pushUVBox(clkU - 0.11, clkU + 0.11, BS_F1_FLOOR_Y + 0.62, BS_F1_FLOOR_Y + 1.50, clkV + 0.19, clkV + 0.21, mats.sootConcrete, 2);
+  propPlacer.addMesh(new THREE.CylinderGeometry(0.008, 0.008, 0.64, 6), clkU, BS_F1_FLOOR_Y + 1.12, clkV + 0.216, pm.polishedBrass);
+  const pendBob = new THREE.CylinderGeometry(0.056, 0.056, 0.014, 12);
+  pendBob.rotateX(Math.PI * 0.5);
+  propPlacer.addMesh(pendBob, clkU, BS_F1_FLOOR_Y + 0.78, clkV + 0.218, pm.polishedBrass);
   pushUVCollider(clkU - 0.28, clkU + 0.28, clkV - 0.24, clkV + 0.24, BS_F1_FLOOR_Y - 0.05, BS_F1_FLOOR_Y + 2.25);
 
   // Upright Parlor Piano OR Glass-Fronted China Curio Cabinet against -doorSide wall (v = -0.35)
   if (houseHash % 2 === 0) {
-    // Upright Mahogany Parlor Piano with ivory keybed & piano bench
+    // Upright Mahogany Parlor Piano with ivory & ebony keybed, candelabra candle, floral vase & framed painting above!
     const pV = -0.38;
     pushUVBox(-3.24, -2.58, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 1.32, pV - 0.72, pV + 0.72, mats.mahoganyWood, 4, true);
     pushUVBox(-2.58, -2.26, BS_F1_FLOOR_Y + 0.68, BS_F1_FLOOR_Y + 0.78, pV - 0.68, pV + 0.68, mats.mahoganyWood, 3, true);
-    pushUVBox(-2.54, -2.30, BS_F1_FLOOR_Y + 0.78, BS_F1_FLOOR_Y + 0.82, pV - 0.60, pV + 0.60, imats.linen, 2);
+    propPlacer.addMesh(
+      new THREE.BoxGeometry(1.18, 0.036, 0.22),
+      -2.42,
+      BS_F1_FLOOR_Y + 0.80,
+      pV,
+      pm.pianoKeys,
+      0,
+      Math.PI * 0.5,
+      0
+    );
+    addCandlestick(propPlacer, pm, -2.84, BS_F1_FLOOR_Y + 1.32, pV - 0.50, { candleH: 0.14 });
+    addCeramicVase(propPlacer, pm, -2.86, BS_F1_FLOOR_Y + 1.32, pV + 0.48, { mat: pm.porcelainFloral, scale: 0.88, withFoliage: true });
+    addBookStack(propPlacer, pm, -2.86, BS_F1_FLOOR_Y + 1.32, pV, [imats.bookRed, imats.bookGold], 0.80);
+    addFramedArtwork(propPlacer, pm, -3.23, BS_F1_FLOOR_Y + 1.98, pV, 0.96, 0.64, pm.paintingMetropolis, '+u');
     // Piano bench
     pushUVBox(-2.06, -1.68, BS_F1_FLOOR_Y + 0.44, BS_F1_FLOOR_Y + 0.50, pV - 0.42, pV + 0.42, mats.mahoganyWood, 2, true);
     pushUVCollider(-3.26, -1.64, pV - 0.76, pV + 0.76, BS_F1_FLOOR_Y - 0.05, BS_F1_FLOOR_Y + 1.40);
   } else {
-    // Mahogany Curio / Bookcase Cabinet
+    // Mahogany Curio / Bookcase Cabinet with multi-spine vintage volumes & top ceramic vase
     const cV = -0.38;
     pushUVBox(-3.24, -2.74, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 2.15, cV - 0.76, cV + 0.76, imats.wainscot, 4, true);
     for (let s = 0; s < 4; s++) {
       const sy = BS_F1_FLOOR_Y + 0.36 + s * 0.44;
-      pushUVBox(-3.04, -2.78, sy, sy + 0.24, cV - 0.64, cV + 0.64, s % 2 === 0 ? imats.bookGold : imats.bookRed, 2);
+      pushUVBox(-3.04, -2.76, sy, sy + 0.25, cV - 0.64, cV + 0.64, s % 2 === 0 ? pm.bookSpinesA : pm.bookSpinesB, 1.2);
     }
+    addCeramicVase(propPlacer, pm, -2.96, BS_F1_FLOOR_Y + 2.15, cV - 0.26, { mat: pm.ceramicCobalt, scale: 0.90 });
+    addCandlestick(propPlacer, pm, -2.96, BS_F1_FLOOR_Y + 2.15, cV + 0.32, { candleH: 0.13, scale: 0.90 });
     pushUVCollider(-3.26, -2.70, cV - 0.80, cV + 0.80, BS_F1_FLOOR_Y - 0.05, BS_F1_FLOOR_Y + 2.20);
   }
 
   // Formal Rear Dining Room (v in [+1.2, +5.8], u in [-3.2, +1.5])
   const dinU = -0.85;
   const dinV = 3.55;
-  pushUVBox(-2.48, 0.92, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 0.018, 1.75, 5.35, velvetAccent, 4);
-  // Long Mahogany Dining Table with twin carved pedestals & linen runner
+  // Woven Persian Dining Rug (+2mm clear of floor, exact [0..1] medallion UVs -> zero bottom coplanar!)
+  propPlacer.addMesh(
+    new THREE.BoxGeometry(3.40, 0.016, 3.60),
+    -0.78,
+    BS_F1_FLOOR_Y + 0.010,
+    3.55,
+    diningRugMat
+  );
+  // Long Mahogany Dining Table with embroidered lace runner, 3-branch brass candelabrum, fruit bowl & 4 Delft place settings!
   pushUVBox(dinU - 0.58, dinU + 0.58, BS_F1_FLOOR_Y + 0.74, BS_F1_FLOOR_Y + 0.81, dinV - 1.18, dinV + 1.18, mats.mahoganyWood, 4, true);
-  pushUVBox(dinU - 0.22, dinU + 0.22, BS_F1_FLOOR_Y + 0.81, BS_F1_FLOOR_Y + 0.825, dinV - 1.06, dinV + 1.06, imats.linen, 3);
-  // Twin brass candelabrum centerpiece
-  pushUVBox(dinU - 0.06, dinU + 0.06, BS_F1_FLOOR_Y + 0.82, BS_F1_FLOOR_Y + 1.12, dinV - 0.06, dinV + 0.06, mats.agedBrass, 2, true);
-  pushUVBox(dinU - 0.16, dinU + 0.16, BS_F1_FLOOR_Y + 1.02, BS_F1_FLOOR_Y + 1.06, dinV - 0.03, dinV + 0.03, mats.agedBrass, 2);
+  propPlacer.addMesh(
+    new THREE.BoxGeometry(0.46, 0.008, 2.12),
+    dinU,
+    BS_F1_FLOOR_Y + 0.816,
+    dinV,
+    pm.laceDoily
+  );
+  addCandelabrum(propPlacer, pm, dinU, BS_F1_FLOOR_Y + 0.820, dinV, false, true);
+  addFruitBowl(propPlacer, pm, dinU, BS_F1_FLOOR_Y + 0.820, dinV + 0.62, 1.05);
+  addCeramicVase(propPlacer, pm, dinU, BS_F1_FLOOR_Y + 0.820, dinV - 0.64, { mat: pm.ceramicCobalt, scale: 0.86, withFoliage: true });
+  for (const sgn of [-1, 1] as const) {
+    for (const cv of [-0.58, 0.58]) {
+      addPlaceSetting(propPlacer, pm, dinU + sgn * 0.36, BS_F1_FLOOR_Y + 0.812, dinV + cv);
+    }
+  }
   for (const pv of [-0.66, 0.66]) {
     pushUVBox(dinU - 0.14, dinU + 0.14, BS_F1_FLOOR_Y + 0.08, BS_F1_FLOOR_Y + 0.74, dinV + pv - 0.14, dinV + pv + 0.14, mats.mahoganyWood, 2, true);
     pushUVBox(dinU - 0.34, dinU + 0.34, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 0.08, dinV + pv - 0.22, dinV + pv + 0.22, mats.mahoganyWood, 2);
@@ -906,10 +1023,14 @@ export function buildSingleBrownstoneInterior(
   }
   pushUVCollider(dinU - 1.00, dinU + 1.00, dinV - 1.22, dinV + 1.22, BS_F1_FLOOR_Y - 0.05, BS_F1_FLOOR_Y + 1.15);
 
-  // Mahogany Sideboard / Credenza against -doorSide dining wall (u = -2.96, v = +3.55)
+  // Mahogany Sideboard / Credenza with marble top, porcelain tea service, twin candles, fern & framed still life!
   pushUVBox(-3.24, -2.66, BS_F1_FLOOR_Y, BS_F1_FLOOR_Y + 0.92, dinV - 1.10, dinV + 1.10, imats.wainscot, 4, true);
   pushUVBox(-3.24, -2.62, BS_F1_FLOOR_Y + 0.92, BS_F1_FLOOR_Y + 0.97, dinV - 1.14, dinV + 1.14, imats.marbleHearth, 3);
-  pushUVBox(-2.96, -2.84, BS_F1_FLOOR_Y + 0.97, BS_F1_FLOOR_Y + 1.26, dinV - 0.40, dinV - 0.28, mats.agedBrass, 2);
+  addTeaService(propPlacer, pm, -2.92, BS_F1_FLOOR_Y + 0.97, dinV - 0.06, true, true);
+  addCandlestick(propPlacer, pm, -2.92, BS_F1_FLOOR_Y + 0.97, dinV - 0.82, { redWax: houseHash % 2 === 0, candleH: 0.15 });
+  addCandlestick(propPlacer, pm, -2.92, BS_F1_FLOOR_Y + 0.97, dinV + 0.82, { redWax: houseHash % 2 === 0, candleH: 0.15 });
+  addPottedPlant(propPlacer, pm, -2.92, BS_F1_FLOOR_Y + 0.97, dinV + 0.46, 0.62, true);
+  addFramedArtwork(propPlacer, pm, -3.23, BS_F1_FLOOR_Y + 1.82, dinV, 1.18, 0.72, pm.paintingStillLife, '+u');
   pushUVCollider(-3.26, -2.62, dinV - 1.14, dinV + 1.14, BS_F1_FLOOR_Y - 0.05, BS_F1_FLOOR_Y + 1.30);
 
   // Brass Parlor Chandelier (very dim warm light casting shadows off sofa, coffee table, fireplace & dining table!)
@@ -948,14 +1069,23 @@ export function buildSingleBrownstoneInterior(
   // Front Master Bedroom: Four-Poster Mahogany Canopy Bed (u = -2.02, v = -2.60)
   const bedU = -2.02;
   const bedV = -2.60;
-  pushUVBox(-2.95, 0.55, BS_F2_FLOOR_Y, BS_F2_FLOOR_Y + 0.018, -4.35, -0.85, velvetPrimary, 4);
-  // Mattress, mahogany base & velvet bedspread
+  // Woven Persian Bedroom Rug (+2mm clear of floor, exact [0..1] medallion UVs -> zero bottom coplanar!)
+  propPlacer.addMesh(
+    new THREE.BoxGeometry(3.50, 0.016, 3.50),
+    -1.20,
+    BS_F2_FLOOR_Y + 0.010,
+    -2.60,
+    parlorRugMat
+  );
+  // Mattress, mahogany base & quilted patchwork bedspread
   pushUVBox(bedU - 1.12, bedU + 1.02, BS_F2_FLOOR_Y + 0.16, BS_F2_FLOOR_Y + 0.42, bedV - 0.88, bedV + 0.88, mats.mahoganyWood, 3, true);
-  pushUVBox(bedU - 1.06, bedU + 0.96, BS_F2_FLOOR_Y + 0.42, BS_F2_FLOOR_Y + 0.64, bedV - 0.82, bedV + 0.82, imats.linen, 3);
-  pushUVBox(bedU - 0.46, bedU + 0.98, BS_F2_FLOOR_Y + 0.60, BS_F2_FLOOR_Y + 0.68, bedV - 0.84, bedV + 0.84, velvetPrimary, 3);
-  // Pillows & tall headboard against -doorSide wall
-  pushUVBox(bedU - 1.02, bedU - 0.56, BS_F2_FLOOR_Y + 0.64, BS_F2_FLOOR_Y + 0.78, bedV - 0.66, bedV - 0.08, imats.linen, 2);
-  pushUVBox(bedU - 1.02, bedU - 0.56, BS_F2_FLOOR_Y + 0.64, BS_F2_FLOOR_Y + 0.78, bedV + 0.08, bedV + 0.66, imats.linen, 2);
+  pushUVBox(bedU - 1.06, bedU + 0.96, BS_F2_FLOOR_Y + 0.42, BS_F2_FLOOR_Y + 0.64, bedV - 0.82, bedV + 0.82, pm.pillowLinen, 3);
+  pushUVBox(bedU - 0.46, bedU + 0.98, BS_F2_FLOOR_Y + 0.62, BS_F2_FLOOR_Y + 0.69, bedV - 0.84, bedV + 0.84, pm.quiltPatchwork, 2);
+  // Sculpted puffed linen sleeping pillows + plush damask accent throw pillows!
+  addSculptedPillow(propPlacer, bedU - 0.78, BS_F2_FLOOR_Y + 0.64, bedV - 0.37, 0.38, 0.18, 0.58, pm.pillowLinen, 0, 0.04, 0.16);
+  addSculptedPillow(propPlacer, bedU - 0.78, BS_F2_FLOOR_Y + 0.64, bedV + 0.37, 0.38, 0.18, 0.58, pm.pillowLinen, 0, -0.04, 0.16);
+  addSculptedPillow(propPlacer, bedU - 0.54, BS_F2_FLOOR_Y + 0.65, bedV - 0.18, 0.24, 0.22, 0.34, throwPillowA, 0, 0.12, 0.30);
+  addSculptedPillow(propPlacer, bedU - 0.54, BS_F2_FLOOR_Y + 0.65, bedV + 0.20, 0.24, 0.22, 0.34, throwPillowB, 0, -0.12, 0.30);
   pushUVBox(bedU - 1.18, bedU - 1.08, BS_F2_FLOOR_Y, BS_F2_FLOOR_Y + 1.48, bedV - 0.92, bedV + 0.92, mats.mahoganyWood, 3, true);
   // 4 Tall Carved Canopy Posts + Overhead Tester Frame (casts dramatic vertical shadows!)
   for (const pu of [-1.14, 1.00]) {
@@ -968,53 +1098,66 @@ export function buildSingleBrownstoneInterior(
   pushUVBox(bedU + 0.96, bedU + 1.04, BS_F2_FLOOR_Y + 1.96, BS_F2_FLOOR_Y + 2.04, bedV - 0.84, bedV + 0.84, mats.mahoganyWood, 3, true);
   pushUVCollider(bedU - 1.20, bedU + 1.06, bedV - 0.94, bedV + 0.94, BS_F2_FLOOR_Y - 0.05, BS_F2_FLOOR_Y + 2.10);
 
-  // Pair of Bedside Nightstands with small brass lamps
+  // Pair of Bedside Nightstands with pleated silk table lamps, twin-bell alarm clock, bedtime books & lit candlestick
   for (const nsSgn of [-1, 1] as const) {
     const nsV = bedV + nsSgn * 1.24;
     pushUVBox(-3.22, -2.68, BS_F2_FLOOR_Y, BS_F2_FLOOR_Y + 0.62, nsV - 0.24, nsV + 0.24, imats.wainscot, 2, true);
-    pushUVBox(-3.00, -2.90, BS_F2_FLOOR_Y + 0.62, BS_F2_FLOOR_Y + 0.86, nsV - 0.05, nsV + 0.05, mats.agedBrass, 2);
-    pushUVBox(-3.06, -2.84, BS_F2_FLOOR_Y + 0.86, BS_F2_FLOOR_Y + 1.02, nsV - 0.11, nsV + 0.11, imats.dimBulb, 2);
+    addTableLamp(propPlacer, pm, -2.98, BS_F2_FLOOR_Y + 0.62, nsV - nsSgn * 0.06, {
+      ceramicBase: houseHash % 2 === 0,
+      scale: 0.95,
+    });
+    if (nsSgn < 0) {
+      addAlarmClock(propPlacer, pm, -2.80, BS_F2_FLOOR_Y + 0.62, nsV + 0.12, '+u');
+    } else {
+      addBookStack(propPlacer, pm, -2.84, BS_F2_FLOOR_Y + 0.62, nsV - 0.11, [imats.bookRed, imats.bookGold], 0.74);
+      addCandlestick(propPlacer, pm, -2.78, BS_F2_FLOOR_Y + 0.62, nsV + 0.12, { candleH: 0.11, scale: 0.80 });
+    }
     pushUVCollider(-3.24, -2.66, nsV - 0.28, nsV + 0.28, BS_F2_FLOOR_Y - 0.05, BS_F2_FLOOR_Y + 1.05);
   }
 
-  // Tall Mahogany Armoire / Wardrobe (u = -2.88, v = -5.25) + Vanity Dresser near front wall (u = -0.15, v = -5.88)
+  // Tall Mahogany Armoire / Wardrobe (u = -2.88, v = -5.25) + Vanity Dresser with Jewelry Box, Perfumes & Lit Candle!
   pushUVBox(-3.24, -2.52, BS_F2_FLOOR_Y, BS_F2_FLOOR_Y + 2.12, -5.92, -4.62, mats.mahoganyWood, 4, true);
   pushUVBox(-3.24, -2.48, BS_F2_FLOOR_Y + 2.08, BS_F2_FLOOR_Y + 2.18, -5.96, -4.58, imats.wainscot, 3);
   pushUVCollider(-3.26, -2.50, -5.96, -4.58, BS_F2_FLOOR_Y - 0.05, BS_F2_FLOOR_Y + 2.20);
 
   pushUVBox(-0.85, 0.55, BS_F2_FLOOR_Y, BS_F2_FLOOR_Y + 0.78, -6.26, -5.70, mats.mahoganyWood, 3, true);
-  pushUVBox(-0.55, 0.25, BS_F2_FLOOR_Y + 0.86, BS_F2_FLOOR_Y + 1.68, -6.26, -6.18, mats.agedBrass, 2);
+  pushUVBox(-0.55, 0.25, BS_F2_FLOOR_Y + 0.86, BS_F2_FLOOR_Y + 1.68, -6.26, -6.18, pm.polishedBrass, 2);
+  pushUVBox(-0.49, 0.19, BS_F2_FLOOR_Y + 0.92, BS_F2_FLOOR_Y + 1.62, -6.18, -6.15, imats.glass, 2);
+  addVanitySet(propPlacer, pm, -0.15, BS_F2_FLOOR_Y + 0.78, -5.96, imats.bookRed);
+  addCandlestick(propPlacer, pm, -0.13, BS_F2_FLOOR_Y + 0.78, -5.95, { candleH: 0.13, scale: 0.86 });
   pushUVCollider(-0.88, 0.58, -6.28, -5.66, BS_F2_FLOOR_Y - 0.05, BS_F2_FLOOR_Y + 1.70);
 
   // Rear Library / Study (v in [+1.0, +6.2])
-  // Floor-to-ceiling Mahogany Library Bookcase along -doorSide wall (v = +2.15 .. +4.85)
+  // Floor-to-ceiling Mahogany Library Bookcase with multi-spine vintage leatherbound rows!
   pushUVBox(-3.24, -2.76, BS_F2_FLOOR_Y, BS_F2_FLOOR_Y + 2.24, 2.15, 4.85, imats.wainscot, 4, true);
   for (let s = 0; s < 4; s++) {
     const sy = BS_F2_FLOOR_Y + 0.34 + s * 0.46;
-    const bMat = s === 0 ? imats.bookRed : s === 1 ? imats.bookBlue : s === 2 ? imats.bookGold : imats.bookRed;
-    pushUVBox(-3.04, -2.80, sy, sy + 0.26, 2.30, 4.70, bMat, 3);
+    pushUVBox(-3.04, -2.78, sy, sy + 0.27, 2.30, 4.70, (s + houseHash) % 2 === 0 ? pm.bookSpinesA : pm.bookSpinesB, 1.3);
   }
   pushUVCollider(-3.26, -2.72, 2.12, 4.88, BS_F2_FLOOR_Y - 0.05, BS_F2_FLOOR_Y + 2.28);
 
-  // Executive Writing Desk with green banker's lamp & desk chair (u = -1.15, v = +4.65)
+  // Executive Writing Desk with emerald banker's lamp, open book, brass terrestrial globe, book stack & candle!
   const dskU = -1.15;
   const dskV = 4.65;
   pushUVBox(dskU - 0.82, dskU + 0.82, BS_F2_FLOOR_Y + 0.72, BS_F2_FLOOR_Y + 0.78, dskV - 0.44, dskV + 0.44, mats.mahoganyWood, 3, true);
   pushUVBox(dskU - 0.78, dskU - 0.40, BS_F2_FLOOR_Y, BS_F2_FLOOR_Y + 0.72, dskV - 0.40, dskV + 0.40, imats.wainscot, 3, true);
   pushUVBox(dskU + 0.40, dskU + 0.78, BS_F2_FLOOR_Y, BS_F2_FLOOR_Y + 0.72, dskV - 0.40, dskV + 0.40, imats.wainscot, 3, true);
-  // Green banker's lamp on desk corner
-  pushUVBox(dskU + 0.46, dskU + 0.56, BS_F2_FLOOR_Y + 0.78, BS_F2_FLOOR_Y + 1.06, dskV + 0.14, dskV + 0.24, mats.agedBrass, 2);
-  pushUVBox(dskU + 0.38, dskU + 0.64, BS_F2_FLOOR_Y + 1.04, BS_F2_FLOOR_Y + 1.16, dskV + 0.10, dskV + 0.28, imats.lampShadeGreen, 2);
+  addBankersLamp(propPlacer, pm, dskU + 0.52, BS_F2_FLOOR_Y + 0.78, dskV + 0.16, -0.22);
+  addOpenBook(propPlacer, pm, dskU - 0.04, BS_F2_FLOOR_Y + 0.78, dskV - 0.06, imats.bookBlue, 0.10);
+  addDeskGlobe(propPlacer, pm, dskU - 0.56, BS_F2_FLOOR_Y + 0.78, dskV + 0.18);
+  addBookStack(propPlacer, pm, dskU - 0.54, BS_F2_FLOOR_Y + 0.78, dskV - 0.18, [imats.bookRed, imats.bookGold, imats.bookBlue], 0.80);
+  addCandlestick(propPlacer, pm, dskU + 0.48, BS_F2_FLOOR_Y + 0.78, dskV - 0.20, { candleH: 0.12, scale: 0.84 });
   // Desk chair behind desk
   pushUVBox(dskU - 0.26, dskU + 0.26, BS_F2_FLOOR_Y + 0.44, BS_F2_FLOOR_Y + 0.50, dskV - 0.88, dskV - 0.44, velvetAccent, 2, true);
   pushUVBox(dskU - 0.26, dskU + 0.26, BS_F2_FLOOR_Y, BS_F2_FLOOR_Y + 0.96, dskV - 0.90, dskV - 0.82, mats.mahoganyWood, 2, true);
   pushUVCollider(dskU - 0.86, dskU + 0.86, dskV - 0.92, dskV + 0.48, BS_F2_FLOOR_Y - 0.05, BS_F2_FLOOR_Y + 1.18);
 
-  // Reading Armchair & Brass Floor Lamp in study corner (u = +2.35, v = +4.85)
+  // Reading Armchair with sculpted throw pillow + Standing Brass Floor Lamp + Framed Metropolis Artwork in study corner!
   pushUVBox(1.90, 2.74, BS_F2_FLOOR_Y + 0.14, BS_F2_FLOOR_Y + 0.46, 4.42, 5.24, velvetAccent, 3, true);
   pushUVBox(1.90, 2.74, BS_F2_FLOOR_Y + 0.46, BS_F2_FLOOR_Y + 0.96, 5.06, 5.24, velvetAccent, 3, true);
-  pushUVBox(2.90, 2.98, BS_F2_FLOOR_Y, BS_F2_FLOOR_Y + 1.56, 5.10, 5.18, mats.agedBrass, 2, true);
-  pushUVBox(2.80, 3.08, BS_F2_FLOOR_Y + 1.50, BS_F2_FLOOR_Y + 1.72, 5.00, 5.28, imats.dimBulb, 2);
+  addSculptedPillow(propPlacer, 2.32, BS_F2_FLOOR_Y + 0.46, 4.86, 0.34, 0.28, 0.20, throwPillowB, 0.28, -0.10, 0);
+  addFloorLamp(propPlacer, pm, 2.94, BS_F2_FLOOR_Y, 5.14);
+  addFramedArtwork(propPlacer, pm, 3.23, BS_F2_FLOOR_Y + 1.62, 3.45, 0.92, 0.62, pm.paintingMetropolis, '-u');
   pushUVCollider(1.86, 3.10, 4.38, 5.30, BS_F2_FLOOR_Y - 0.05, BS_F2_FLOOR_Y + 1.75);
 
   // Dim Bedroom/Hall Ceiling Pendant (Floor 2)
@@ -1050,30 +1193,48 @@ export function buildSingleBrownstoneInterior(
     pushUVBox(1.54, 1.74, BS_F3_FLOOR_Y, BS_F3_CEIL_Y, 0.46, 0.64, plasterMat, 4, true);
     pushUVCollider(-3.28, -0.26, 0.44, 0.66, BS_F3_FLOOR_Y - 0.05, BS_F3_CEIL_Y);
 
-    // Front Guest Room: Brass-Rail Double Bed (u = -2.02, v = -2.75)
+    // Front Guest Room: Brass-Rail Double Bed with quilted bedspread & sculpted puffed pillows (u = -2.02, v = -2.75)
     const gBedU = -2.02;
     const gBedV = -2.75;
-    pushUVBox(-2.90, 0.45, BS_F3_FLOOR_Y, BS_F3_FLOOR_Y + 0.018, -4.25, -1.15, velvetAccent, 4);
+    propPlacer.addMesh(
+      new THREE.BoxGeometry(3.35, 0.016, 3.10),
+      -1.225,
+      BS_F3_FLOOR_Y + 0.010,
+      -2.70,
+      diningRugMat
+    );
     pushUVBox(gBedU - 1.06, gBedU + 0.96, BS_F3_FLOOR_Y + 0.14, BS_F3_FLOOR_Y + 0.40, gBedV - 0.80, gBedV + 0.80, mats.mahoganyWood, 3, true);
-    pushUVBox(gBedU - 1.00, gBedU + 0.90, BS_F3_FLOOR_Y + 0.40, BS_F3_FLOOR_Y + 0.60, gBedV - 0.74, gBedV + 0.74, imats.linen, 3);
-    pushUVBox(gBedU - 0.35, gBedU + 0.92, BS_F3_FLOOR_Y + 0.56, BS_F3_FLOOR_Y + 0.64, gBedV - 0.76, gBedV + 0.76, velvetAccent, 3);
+    pushUVBox(gBedU - 1.00, gBedU + 0.90, BS_F3_FLOOR_Y + 0.40, BS_F3_FLOOR_Y + 0.60, gBedV - 0.74, gBedV + 0.74, pm.pillowLinen, 3);
+    pushUVBox(gBedU - 0.35, gBedU + 0.92, BS_F3_FLOOR_Y + 0.58, BS_F3_FLOOR_Y + 0.65, gBedV - 0.76, gBedV + 0.76, pm.quiltPatchwork, 2);
+    addSculptedPillow(propPlacer, gBedU - 0.76, BS_F3_FLOOR_Y + 0.60, gBedV - 0.34, 0.36, 0.17, 0.54, pm.pillowLinen, 0, 0.05, 0.16);
+    addSculptedPillow(propPlacer, gBedU - 0.76, BS_F3_FLOOR_Y + 0.60, gBedV + 0.34, 0.36, 0.17, 0.54, pm.pillowLinen, 0, -0.05, 0.16);
+    addSculptedPillow(propPlacer, gBedU - 0.52, BS_F3_FLOOR_Y + 0.61, gBedV, 0.24, 0.22, 0.34, throwPillowB, 0, 0.04, 0.28);
     // Brass headboard & footboard rails
-    pushUVBox(gBedU - 1.10, gBedU - 1.04, BS_F3_FLOOR_Y, BS_F3_FLOOR_Y + 1.24, gBedV - 0.82, gBedV + 0.82, mats.agedBrass, 2, true);
-    pushUVBox(gBedU + 0.94, gBedU + 1.00, BS_F3_FLOOR_Y, BS_F3_FLOOR_Y + 0.86, gBedV - 0.82, gBedV + 0.82, mats.agedBrass, 2, true);
+    pushUVBox(gBedU - 1.10, gBedU - 1.04, BS_F3_FLOOR_Y, BS_F3_FLOOR_Y + 1.24, gBedV - 0.82, gBedV + 0.82, pm.polishedBrass, 2, true);
+    pushUVBox(gBedU + 0.94, gBedU + 1.00, BS_F3_FLOOR_Y, BS_F3_FLOOR_Y + 0.86, gBedV - 0.82, gBedV + 0.82, pm.polishedBrass, 2, true);
     pushUVCollider(gBedU - 1.14, gBedU + 1.02, gBedV - 0.86, gBedV + 0.86, BS_F3_FLOOR_Y - 0.05, BS_F3_FLOOR_Y + 1.30);
 
-    // Highboy Chest of Drawers (u = -2.86, v = -5.15) & Upholstered Chaise Lounge near front windows
+    // Highboy Chest of Drawers with vase, lit candle & books + Upholstered Chaise Lounge with sculpted bolster pillow!
     pushUVBox(-3.24, -2.54, BS_F3_FLOOR_Y, BS_F3_FLOOR_Y + 1.44, -5.82, -4.68, mats.mahoganyWood, 3, true);
+    addCeramicVase(propPlacer, pm, -2.88, BS_F3_FLOOR_Y + 1.44, -5.54, { mat: pm.ceramicCobalt, scale: 0.86, withFoliage: true });
+    addCandlestick(propPlacer, pm, -2.88, BS_F3_FLOOR_Y + 1.44, -4.96, { candleH: 0.13, scale: 0.84 });
+    addBookStack(propPlacer, pm, -2.88, BS_F3_FLOOR_Y + 1.44, -5.24, [imats.bookGold, imats.bookBlue], 0.72);
+    addFramedArtwork(propPlacer, pm, -3.23, BS_F3_FLOOR_Y + 1.66, gBedV, 0.96, 0.64, pm.paintingPastoral, '+u');
     pushUVCollider(-3.26, -2.52, -5.86, -4.64, BS_F3_FLOOR_Y - 0.05, BS_F3_FLOOR_Y + 1.48);
 
     pushUVBox(-0.98, 0.68, BS_F3_FLOOR_Y + 0.14, BS_F3_FLOOR_Y + 0.44, -5.98, -5.24, velvetPrimary, 3, true);
     pushUVBox(-0.98, -0.68, BS_F3_FLOOR_Y + 0.44, BS_F3_FLOOR_Y + 0.84, -5.98, -5.24, velvetPrimary, 3, true);
+    addSculptedPillow(propPlacer, -0.52, BS_F3_FLOOR_Y + 0.44, -5.60, 0.24, 0.26, 0.42, throwPillowA, 0, 0.08, 0.28);
     pushUVCollider(-1.02, 0.72, -6.02, -5.20, BS_F3_FLOOR_Y - 0.05, BS_F3_FLOOR_Y + 0.90);
 
-    // Rear Sitting Room: Card / Tea Table + 2 Carved Chairs + Secretary Desk + Steamer Trunk
+    // Rear Sitting Room: Card / Tea Table with lace mat, porcelain tea service, lit candle & book stack!
     const tU = -1.10;
     const tV = 3.85;
     pushUVBox(tU - 0.56, tU + 0.56, BS_F3_FLOOR_Y + 0.72, BS_F3_FLOOR_Y + 0.78, tV - 0.56, tV + 0.56, mats.mahoganyWood, 3, true);
+    propPlacer.addMesh(new THREE.BoxGeometry(0.68, 0.008, 0.68), tU, BS_F3_FLOOR_Y + 0.786, tV, pm.laceDoily);
+    addTeaService(propPlacer, pm, tU - 0.06, BS_F3_FLOOR_Y + 0.790, tV - 0.08, true, false);
+    addCandlestick(propPlacer, pm, tU + 0.26, BS_F3_FLOOR_Y + 0.790, tV + 0.22, { candleH: 0.13, scale: 0.86 });
+    addBookStack(propPlacer, pm, tU - 0.22, BS_F3_FLOOR_Y + 0.790, tV + 0.24, [imats.bookRed, imats.bookGold], 0.76);
     pushUVBox(tU - 0.12, tU + 0.12, BS_F3_FLOOR_Y, BS_F3_FLOOR_Y + 0.72, tV - 0.12, tV + 0.12, mats.mahoganyWood, 2, true);
     for (const cSgn of [-1, 1] as const) {
       const cu = tU + cSgn * 0.76;
@@ -1082,11 +1243,13 @@ export function buildSingleBrownstoneInterior(
     }
     pushUVCollider(tU - 0.98, tU + 0.98, tV - 0.62, tV + 0.62, BS_F3_FLOOR_Y - 0.05, BS_F3_FLOOR_Y + 1.00);
 
-    // Antique Secretary Desk against -doorSide wall & brass-bound steamer trunk in rear corner
+    // Antique Secretary Desk with potted parlor fern & porcelain vase + brass-bound steamer trunk in rear corner
     pushUVBox(-3.24, -2.66, BS_F3_FLOOR_Y, BS_F3_FLOOR_Y + 1.98, 2.35, 3.65, imats.wainscot, 3, true);
+    addPottedPlant(propPlacer, pm, -2.94, BS_F3_FLOOR_Y + 1.98, 2.72, 0.56, false);
+    addCeramicVase(propPlacer, pm, -2.94, BS_F3_FLOOR_Y + 1.98, 3.28, { mat: pm.porcelainFloral, scale: 0.85 });
     pushUVCollider(-3.26, -2.64, 2.32, 3.68, BS_F3_FLOOR_Y - 0.05, BS_F3_FLOOR_Y + 2.02);
     pushUVBox(1.82, 2.86, BS_F3_FLOOR_Y, BS_F3_FLOOR_Y + 0.62, 5.16, 5.96, mats.mahoganyWood, 3, true);
-    pushUVBox(1.80, 2.88, BS_F3_FLOOR_Y + 0.62, BS_F3_FLOOR_Y + 0.68, 5.14, 5.98, mats.agedBrass, 2);
+    pushUVBox(1.80, 2.88, BS_F3_FLOOR_Y + 0.62, BS_F3_FLOOR_Y + 0.68, 5.14, 5.98, pm.polishedBrass, 2);
     pushUVCollider(1.78, 2.90, 5.12, 6.00, BS_F3_FLOOR_Y - 0.05, BS_F3_FLOOR_Y + 0.75);
 
     // Very Dim Floor 3 Ceiling Pendant

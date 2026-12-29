@@ -48,6 +48,22 @@ import {
 } from './subwayStation';
 import { getStorefrontYardBay } from './truckYards';
 import { VAN_HEADLIGHT_Y, VAN_HEADLIGHT_Z } from './streamlinerVan';
+import {
+  HouseholdPropPlacer,
+  addAlarmClock,
+  addBreadBoard,
+  addCandlestick,
+  addCeramicVase,
+  addCopperKettle,
+  addFruitBowl,
+  addOpenBook,
+  addPlaceSetting,
+  addPottedPlant,
+  addSculptedPillow,
+  addTableLamp,
+  addTeaService,
+  createHouseholdPropMaterials,
+} from './householdProps';
 
 const STOREFRONT_SHOPS: ReadonlyArray<{ name: string; subtitle: string }> = [
   { name: 'H. Vance & Sons', subtitle: 'Clothiers · Tailors' },
@@ -157,13 +173,13 @@ export function createStorefrontGenerator(
   );
   const aptRugBurgundyMat = regMat(new THREE.MeshLambertMaterial({ color: 0x6b2f2a }));
   const aptRugOliveMat = regMat(new THREE.MeshLambertMaterial({ color: 0x3b4d3e }));
-  const aptLinenMat = regMat(new THREE.MeshLambertMaterial({ color: 0xcbc2b0 }));
   const aptEnamelMat = regMat(new THREE.MeshLambertMaterial({ color: 0xbfc5c2 }));
   const shopShelfWoodMat = regMat(new THREE.MeshLambertMaterial({ color: 0x5c3c28 }));
   const shopGoodsRedMat = regMat(new THREE.MeshLambertMaterial({ color: 0x8e3b2e }));
   const shopGoodsBlueMat = regMat(new THREE.MeshLambertMaterial({ color: 0x3c5a6a }));
   const shopGoodsGoldMat = regMat(new THREE.MeshLambertMaterial({ color: 0xc29548 }));
   const shopBulbMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffcf88 }));
+  const propMats = createHouseholdPropMaterials(regMat);
 
   function buildStorefrontBlock(
     bx: number,
@@ -920,34 +936,57 @@ export function createStorefrontGenerator(
 
         // Living Area (Street-facing half of apartment, near the 3 street windows)
         const rugMat = (shopHash & 1) === 0 ? aptRugBurgundyMat : aptRugOliveMat;
+        const persianRugMat = (shopHash & 1) === 0 ? propMats.rugPersianCrimson : propMats.rugPersianEmerald;
+        const aptThrowA = (shopHash & 1) === 0 ? propMats.pillowDamaskBurgundy : propMats.pillowDamaskForest;
+        const aptThrowB = propMats.pillowTartanOchre;
+        const aptPlacer: HouseholdPropPlacer = {
+          addMesh: (geo, x, y, z, mat, rotX = 0, rotY = 0, rotZ = 0) => {
+            intTmpGeos.push(geo);
+            const m = new THREE.Mesh(geo, mat);
+            m.position.set(x, y, z);
+            if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
+            intGroup.add(m);
+          },
+        };
         const livingZ = row.zCenter + outZ * 2.95;
-        pushIntBox(4.6, 0.022, 3.1, sx, aptFloorY + 0.011, livingZ, rugMat, 4);
-        // 1930s upholstered sofa facing the front street windows + coffee table + reading armchair
+        // Woven Persian Area Rug (+2mm clear of floor, exact [0..1] medallion UVs -> zero bottom coplanar!)
+        aptPlacer.addMesh(new THREE.BoxGeometry(4.6, 0.016, 3.1), sx, aptFloorY + 0.010, livingZ, persianRugMat);
+        // 1930s upholstered sofa facing the front street windows with sculpted woven throw pillows + coffee table
+        const sofaX = sx - feDir * 0.35;
         const sofaZ = row.zCenter + outZ * 1.95;
-        pushIntBox(2.25, 0.44, 0.86, sx - feDir * 0.35, aptFloorY + 0.22, sofaZ, rugMat, 3, 0, 0, 0, true);
-        pushIntBox(2.25, 0.52, 0.22, sx - feDir * 0.35, aptFloorY + 0.66, sofaZ - outZ * 0.32, rugMat, 3, 0, 0, 0, true);
+        pushIntBox(2.25, 0.44, 0.86, sofaX, aptFloorY + 0.22, sofaZ, rugMat, 3, 0, 0, 0, true);
+        pushIntBox(2.25, 0.52, 0.22, sofaX, aptFloorY + 0.66, sofaZ - outZ * 0.32, rugMat, 3, 0, 0, 0, true);
         for (const aSgn of [-1, 1] as const) {
-          pushIntBox(0.20, 0.34, 0.86, sx - feDir * 0.35 + aSgn * 1.02, aptFloorY + 0.56, sofaZ, rugMat, 2);
+          pushIntBox(0.20, 0.34, 0.86, sofaX + aSgn * 1.02, aptFloorY + 0.56, sofaZ, rugMat, 2);
         }
+        addSculptedPillow(aptPlacer, sofaX - 0.64, aptFloorY + 0.44, sofaZ - outZ * 0.10, 0.34, 0.28, 0.22, aptThrowA, -outZ * 0.24, 0.20, 0.12);
+        addSculptedPillow(aptPlacer, sofaX, aptFloorY + 0.44, sofaZ - outZ * 0.12, 0.32, 0.25, 0.20, propMats.pillowLinen, -outZ * 0.26, 0, 0);
+        addSculptedPillow(aptPlacer, sofaX + 0.64, aptFloorY + 0.44, sofaZ - outZ * 0.10, 0.34, 0.28, 0.22, aptThrowB, -outZ * 0.24, -0.20, -0.12);
         colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sx - feDir * 0.35, sofaZ, 1.18, 0.48, aptFloorY + 1.1, aptFloorY - 0.1)
+          localBoxToWorldAABB(cx, cz, rotSteps, sofaX, sofaZ, 1.18, 0.48, aptFloorY + 1.1, aptFloorY - 0.1)
         );
         const coffeeZ = row.zCenter + outZ * 3.35;
-        pushIntBox(1.36, 0.07, 0.68, sx - feDir * 0.35, aptFloorY + 0.44, coffeeZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+        pushIntBox(1.36, 0.07, 0.68, sofaX, aptFloorY + 0.44, coffeeZ, shopShelfWoodMat, 3, 0, 0, 0, true);
         for (const lx of [-0.58, 0.58] as const) {
           for (const lz of [-0.26, 0.26] as const) {
-            pushIntBox(0.06, 0.42, 0.06, sx - feDir * 0.35 + lx, aptFloorY + 0.21, coffeeZ + lz, shopShelfWoodMat, 2);
+            pushIntBox(0.06, 0.42, 0.06, sofaX + lx, aptFloorY + 0.21, coffeeZ + lz, shopShelfWoodMat, 2);
           }
         }
+        addOpenBook(aptPlacer, propMats, sofaX - 0.32, aptFloorY + 0.475, coffeeZ, shopGoodsBlueMat, 0.18);
+        addTeaService(aptPlacer, propMats, sofaX + 0.14, aptFloorY + 0.475, coffeeZ + 0.04, false);
+        addCandlestick(aptPlacer, propMats, sofaX + 0.44, aptFloorY + 0.475, coffeeZ - 0.10, { candleH: 0.12, scale: 0.85 });
+        addCeramicVase(aptPlacer, propMats, sofaX + 0.42, aptFloorY + 0.475, coffeeZ + 0.14, { mat: propMats.ceramicCobalt, scale: 0.78 });
         colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sx - feDir * 0.35, coffeeZ, 0.72, 0.38, aptFloorY + 0.7, aptFloorY - 0.1)
+          localBoxToWorldAABB(cx, cz, rotSteps, sofaX, coffeeZ, 0.72, 0.38, aptFloorY + 0.7, aptFloorY - 0.1)
         );
-        // Bookshelf against the -feDir party wall (stocked with colorful vintage spines!)
+        // Bookshelf against the -feDir party wall (stocked with gold-stamped multi-spine vintage books + fern on top!)
         const bookWallX = sx - feDir * (innerW * 0.5 - 0.28);
         pushIntBox(0.42, 2.04, 2.35, bookWallX, aptFloorY + 1.02, livingZ, shopShelfWoodMat, 4, 0, 0, 0, true);
         for (let r = 0; r < 4; r++) {
-          pushIntBox(0.22, 0.24, 2.05, bookWallX + feDir * 0.12, aptFloorY + 0.38 + r * 0.44, livingZ, r % 2 === 0 ? primaryGoods : accentGoods, 2);
+          pushIntBox(0.24, 0.25, 2.05, bookWallX + feDir * 0.11, aptFloorY + 0.38 + r * 0.44, livingZ, (r + shopHash) % 2 === 0 ? propMats.bookSpinesA : propMats.bookSpinesB, 1.2);
         }
+        addPottedPlant(aptPlacer, propMats, bookWallX, aptFloorY + 2.04, livingZ - 0.55, 0.58, false);
+        addCeramicVase(aptPlacer, propMats, bookWallX, aptFloorY + 2.04, livingZ + 0.55, { mat: propMats.porcelainFloral, scale: 0.86 });
         colliders.push(
           localBoxToWorldAABB(cx, cz, rotSteps, bookWallX, livingZ, 0.28, 1.24, aptFloorY + 2.1, aptFloorY - 0.1)
         );
@@ -956,37 +995,48 @@ export function createStorefrontGenerator(
         const bedX = sx - feDir * 3.35;
         const bedZ = row.zCenter + inZ * 3.55;
         pushIntBox(1.56, 0.34, 2.14, bedX, aptFloorY + 0.17, bedZ, shopShelfWoodMat, 3, 0, 0, 0, true);
-        pushIntBox(1.48, 0.22, 2.04, bedX, aptFloorY + 0.45, bedZ, aptLinenMat, 3);
-        pushIntBox(1.48, 0.08, 1.32, bedX, aptFloorY + 0.58, bedZ - inZ * 0.32, rugMat, 3);
-        pushIntBox(0.92, 0.14, 0.42, bedX, aptFloorY + 0.62, bedZ + inZ * 0.74, aptLinenMat, 2);
+        pushIntBox(1.48, 0.22, 2.04, bedX, aptFloorY + 0.45, bedZ, propMats.pillowLinen, 3);
+        pushIntBox(1.48, 0.08, 1.32, bedX, aptFloorY + 0.59, bedZ - inZ * 0.32, propMats.quiltPatchwork, 2);
+        addSculptedPillow(aptPlacer, bedX - 0.34, aptFloorY + 0.56, bedZ + inZ * 0.72, 0.54, 0.17, 0.36, propMats.pillowLinen, inZ * 0.16, 0.04, 0);
+        addSculptedPillow(aptPlacer, bedX + 0.34, aptFloorY + 0.56, bedZ + inZ * 0.72, 0.54, 0.17, 0.36, propMats.pillowLinen, inZ * 0.16, -0.04, 0);
+        addSculptedPillow(aptPlacer, bedX, aptFloorY + 0.57, bedZ + inZ * 0.46, 0.34, 0.21, 0.24, aptThrowA, inZ * 0.28, 0.06, 0);
         pushIntBox(1.60, 1.06, 0.10, bedX, aptFloorY + 0.53, bedZ + inZ * 1.04, shopShelfWoodMat, 3, 0, 0, 0, true);
         colliders.push(
           localBoxToWorldAABB(cx, cz, rotSteps, bedX, bedZ, 0.84, 1.14, aptFloorY + 1.2, aptFloorY - 0.1)
         );
-        // Bedside nightstand with tiny warm brass table lamp
+        // Bedside nightstand with pleated silk table lamp & brass twin-bell alarm clock
         const standX = sx - feDir * 2.05;
         const standZ = bedZ + inZ * 0.72;
         pushIntBox(0.50, 0.56, 0.46, standX, aptFloorY + 0.28, standZ, shopShelfWoodMat, 2, 0, 0, 0, true);
-        pushIntBox(0.10, 0.24, 0.10, standX, aptFloorY + 0.68, standZ, mats.agedBrass, 2);
-        pushIntBox(0.24, 0.18, 0.24, standX, aptFloorY + 0.86, standZ, shopBulbMat, 2);
+        addTableLamp(aptPlacer, propMats, standX - feDir * 0.04, aptFloorY + 0.56, standZ + inZ * 0.05, { ceramicBase: (shopHash & 1) === 0, scale: 0.90 });
+        addAlarmClock(aptPlacer, propMats, standX + feDir * 0.13, aptFloorY + 0.56, standZ - inZ * 0.11, inZ > 0 ? '-v' : '+v');
         colliders.push(
           localBoxToWorldAABB(cx, cz, rotSteps, standX, standZ, 0.30, 0.28, aptFloorY + 1.0, aptFloorY - 0.1)
         );
 
-        // Kitchenette Counter & Enamel Stove along +feDir party wall + Dining Table & 2 Chairs near center
+        // Kitchenette Counter & Enamel Stove along +feDir party wall with copper kettle, ceramic canisters & breadboard!
         const kitchX = sx + feDir * (innerW * 0.5 - 0.38);
         const kitchZ = row.zCenter + outZ * 0.25;
         pushIntBox(0.64, 0.86, 3.30, kitchX, aptFloorY + 0.43, kitchZ, shopShelfWoodMat, 4, 0, 0, 0, true);
         pushIntBox(0.68, 0.06, 3.36, kitchX, aptFloorY + 0.89, kitchZ, aptEnamelMat, 3);
         pushIntBox(0.66, 0.92, 0.86, kitchX, aptFloorY + 0.46, kitchZ + outZ * 2.15, aptEnamelMat, 3, 0, 0, 0, true);
         pushIntBox(0.38, 0.68, 2.60, kitchX + feDir * 0.13, aptFloorY + 1.88, kitchZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+        addCopperKettle(aptPlacer, propMats, kitchX, aptFloorY + 0.92, kitchZ + outZ * 2.12);
+        addBreadBoard(aptPlacer, propMats, kitchX - feDir * 0.04, aptFloorY + 0.92, kitchZ - outZ * 0.65, shopShelfWoodMat);
+        aptPlacer.addMesh(new THREE.CylinderGeometry(0.052, 0.052, 0.15, 8), kitchX + feDir * 0.10, aptFloorY + 0.996, kitchZ + outZ * 0.85, propMats.ceramicCobalt);
+        aptPlacer.addMesh(new THREE.CylinderGeometry(0.044, 0.044, 0.12, 8), kitchX + feDir * 0.10, aptFloorY + 0.981, kitchZ + outZ * 0.68, propMats.porcelainFloral);
         colliders.push(
           localBoxToWorldAABB(cx, cz, rotSteps, kitchX, kitchZ + outZ * 0.45, 0.40, 2.25, aptFloorY + 2.2, aptFloorY - 0.1)
         );
-        // Dining table + 2 chairs positioned cleanly in central apartment (casting crisp shadows under pendant lamp!)
+        // Dining table + 2 chairs with embroidered lace runner, lit candle, fruit bowl & porcelain place settings!
         const dinX = sx + feDir * 1.45;
         const dinZ = row.zCenter + inZ * 0.95;
         pushIntBox(1.30, 0.07, 0.88, dinX, aptFloorY + 0.74, dinZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+        aptPlacer.addMesh(new THREE.BoxGeometry(1.06, 0.008, 0.36), dinX, aptFloorY + 0.781, dinZ, propMats.laceDoily);
+        addCandlestick(aptPlacer, propMats, dinX - 0.24, aptFloorY + 0.785, dinZ, { redWax: true, candleH: 0.14 });
+        addFruitBowl(aptPlacer, propMats, dinX + 0.26, aptFloorY + 0.785, dinZ, 0.88);
+        addPlaceSetting(aptPlacer, propMats, dinX, aptFloorY + 0.777, dinZ - 0.28);
+        addPlaceSetting(aptPlacer, propMats, dinX, aptFloorY + 0.777, dinZ + 0.28);
         for (const lx of [-0.55, 0.55] as const) {
           for (const lz of [-0.34, 0.34] as const) {
             pushIntBox(0.06, 0.72, 0.06, dinX + lx, aptFloorY + 0.36, dinZ + lz, shopShelfWoodMat, 2);
