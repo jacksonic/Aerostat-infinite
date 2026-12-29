@@ -490,7 +490,9 @@ export interface CityBlockRecord {
     | 'scrub_grass'
     | 'rocky_dirt'
     | 'rock_formation'
-    | 'river';
+    | 'river'
+    | 'industrial'
+    | 'industrial_yard';
   name: string;
   group: THREE.Group;
   surfaceGroup: THREE.Group;

@@ -688,6 +688,9 @@ export class ExplorationEngine {
         ptr = this.city
           .getScienceInstallationSystem()
           .appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+        ptr = this.city
+          .getIndustrialPierSystem()
+          .appendDynamicShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
         ptr = this.scienceJeep.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
       }
     }
@@ -754,6 +757,9 @@ export class ExplorationEngine {
       .appendDirectionalShadowOccluders(lightDir, extrudeDist, bias, cameraPos, getBuffer, ptr);
     ptr = this.city
       .getScienceInstallationSystem()
+      .appendDirectionalShadowOccluders(lightDir, extrudeDist, bias, cameraPos, getBuffer, ptr);
+    ptr = this.city
+      .getIndustrialPierSystem()
       .appendDirectionalShadowOccluders(lightDir, extrudeDist, bias, cameraPos, getBuffer, ptr);
     ptr = this.scienceJeep.appendDirectionalShadowOccluders(
       lightDir,
@@ -6146,6 +6152,16 @@ export class ExplorationEngine {
       } else {
         landmarkLabel = 'Pier 54 · RMS Titanic Stern';
       }
+    } else if (
+      this.city.getIndustrialPierSystem().isNearComplex() &&
+      this.city
+        .getIndustrialPierSystem()
+        .getLocationLabel(this.playerPos.x, this.playerPos.y, this.playerPos.z) !== null
+    ) {
+      landmarkLabel =
+        this.city
+          .getIndustrialPierSystem()
+          .getLocationLabel(this.playerPos.x, this.playerPos.y, this.playerPos.z) ?? landmarkLabel;
     } else if (block?.kind === 'hotel' && this.city.isHotelInteriorVisible(block.key)) {
       if (this.playerPos.y >= 16.8) {
         landmarkLabel = `${block.name} · Floor 4 · Penthouse`;
@@ -7828,6 +7844,7 @@ export class ExplorationEngine {
             hasVisibleCars ||
             this.city.getSkiChaletSystem().hasVisibleCars() ||
             this.city.getScienceInstallationSystem().hasVisibleDynamicCasters() ||
+            this.city.getIndustrialPierSystem().isNearComplex() ||
             this.scienceJeep.isVisible()),
         shadowTintHex: this.currentShadowTint.getHex(),
         shadowOpacity: this.currentShadowOpacity,

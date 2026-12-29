@@ -23,6 +23,8 @@ import {
   BLOCK_SIZE,
   CityBuilderContext,
   GRID_STEP,
+  INDUSTRIAL_PIER_BX,
+  INDUSTRIAL_PIER_HALF_W,
   MONO_TUNNEL_MAX_Y,
   MONO_TUNNEL_MIN_Y,
   WATERFRONT_BZ,
@@ -35,6 +37,7 @@ import {
   getCityZone,
   isDiagonalRedLineTerminusStub,
   isGreenLineSubwayBlock,
+  isIndustrialWaterfrontBlock,
   isYellowMonorailBlock,
   localBoxToWorldAABB,
   localToWorldXZ,
@@ -403,6 +406,150 @@ export function createWaterfrontGenerator(
     const staticCasters: StaticShadowCaster[] = [];
 
     const zone = getCityZone(bx, bz);
+    if (isIndustrialWaterfrontBlock(bx, bz)) {
+      // WEST MIDTOWN INDUSTRIAL WHARF & ORE TERMINAL QUAY (bx ∈ [-34, -25], bz = 1)
+      const isPierRoot = bx === INDUSTRIAL_PIER_BX;
+      if (hasSouthSubwayEntry) {
+        addGroundWithSubwayCutout(surfaceGroup, 7.6, 18.6, -24.6, -20.2);
+        pushSouthSubwaySurfaceCasters(staticCasters, cx, cz);
+      } else {
+        const street = new THREE.Mesh(streetPlaneGeo, mats.asphalt);
+        street.receiveShadow = true;
+        surfaceGroup.add(street);
+
+        const quayPad = new THREE.Mesh(sidewalkGeo, mats.sootConcrete);
+        quayPad.position.y = 0.07;
+        quayPad.receiveShadow = true;
+        surfaceGroup.add(quayPad);
+      }
+
+      const bakeGroup = new THREE.Group();
+      const tmpGeos: THREE.BufferGeometry[] = [];
+      const addBox = (
+        bw: number,
+        bh: number,
+        bd: number,
+        px: number,
+        py: number,
+        pz: number,
+        mat: THREE.Material,
+        uvRef = 16
+      ) => {
+        const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
+        tmpGeos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(px, py, pz);
+        m.receiveShadow = true;
+        bakeGroup.add(m);
+      };
+
+      // Continuous Heavy Concrete Wharf Apron & Seawall (matches SEAWALL_Z = 105.0 at local z = +35.0)
+      addBox(GRID_STEP, 0.16, 7.2, 0, 0.08, 31.4, mats.sootConcrete, 18);
+      addBox(GRID_STEP, 5.4, 1.45, 0, -2.55, 34.4, mats.sootConcrete, 16);
+      addBox(GRID_STEP, 0.24, 0.85, 0, 0.28, 34.55, mats.limestone, 16);
+
+      // Seawall Safety Railing & Heavy Mooring Bollards — cleanly OPEN across Pier 84 root (x ∈ [-12, +12])!
+      const railSpans: ReadonlyArray<[number, number]> = isPierRoot
+        ? [
+            [-GRID_STEP * 0.5, -INDUSTRIAL_PIER_HALF_W],
+            [INDUSTRIAL_PIER_HALF_W, GRID_STEP * 0.5],
+          ]
+        : [[-GRID_STEP * 0.5, GRID_STEP * 0.5]];
+
+      for (const [rx0, rx1] of railSpans) {
+        const rw = rx1 - rx0;
+        const rmx = (rx0 + rx1) * 0.5;
+        if (rw <= 0.5) continue;
+        addBox(rw, 0.1, 0.14, rmx, 1.04, 34.6, coastIronMat, 8);
+        addBox(rw, 0.07, 0.1, rmx, 0.56, 34.6, coastIronMat, 8);
+        for (let px = rx0 + 1.5; px <= rx1 - 1.0; px += 3.2) {
+          addBox(0.11, 0.86, 0.11, px, 0.66, 34.6, coastIronMat, 4);
+        }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, rmx, 34.65, rw * 0.5, 0.45, 1.4, 0.0));
+      }
+
+      // Heavy Wharf Bollards along seawall coping
+      for (const bxBol of [-26.0, -14.5, 14.5, 26.0]) {
+        addBox(0.95, 0.22, 0.95, bxBol, 0.46, 33.8, coastIronMat, 4);
+        addBox(0.45, 0.65, 0.45, bxBol, 0.82, 33.8, coastIronMat, 4);
+      }
+
+      // Dockside Industrial Transit Sheds / Crate Stacks / Wharf Cranes (strictly north of streetcar quay z <= 18.0!)
+      if (isPierRoot) {
+        // Keep central Elevated Freight Rail Viaduct & Pier 84 entrance corridor (x ∈ [-13, +12]) wide open!
+        // East wharf harbormaster & scale cabin (x ∈ [+16, +26], z ∈ [-10, +8])
+        addBox(9.5, 5.2, 16.0, 21.0, 0.14 + 2.6, -1.0, mats.darkBrick, 12);
+        addBox(10.0, 0.35, 16.5, 21.0, 0.14 + 5.35, -1.0, mats.tarPaperRoof, 10);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 21.0, 0.14 + 2.6, -1.0, 9.5, 5.2, 16.0);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, 21.0, -1.0, 4.8, 8.0, 5.5, 0.14));
+        // West crate staging stack
+        addBox(9.0, 3.2, 12.0, -21.5, 0.14 + 1.6, 2.0, mats.crateWood, 6);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, -21.5, 0.14 + 1.6, 2.0, 9.0, 3.2, 12.0);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, -21.5, 2.0, 4.5, 6.0, 3.4, 0.14));
+      } else {
+        // Brick & steel dockside transit shed strictly clear of south subway stairs (NE) and streetcar tracks (z > 20)!
+        const shedX = hasSouthSubwayEntry ? -12.0 : -11.0;
+        const shedW = 24.0;
+        const shedD = 18.0;
+        const shedH = 8.4 + (Math.abs(bx) % 2) * 2.2;
+        addBox(shedW, shedH, shedD, shedX, 0.14 + shedH * 0.5, 2.5, mats.darkBrick, 14);
+        addBox(shedW + 0.6, 0.4, shedD + 0.6, shedX, 0.14 + shedH + 0.2, 2.5, mats.tarPaperRoof, 12);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, shedX, 0.14 + shedH * 0.5, 2.5, shedW, shedH, shedD);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, shedX, 2.5, shedW * 0.5, shedD * 0.5, 0.14 + shedH, 0.14));
+        skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, shedX, 2.5, shedW * 0.5 + 0.4, shedD * 0.5 + 0.4, 0.14 + shedH + 0.6, 0.14));
+        addWindowsGrid(windowBatch, shedW, shedH, shedD, 0.14, rng, false, shedX, 2.5);
+
+        // Freight crate stacks & dockside gantry on east side (z ∈ [-2, +14], safely south of subway stairs!)
+        addBox(12.0, 3.2, 10.0, 14.0, 0.14 + 1.6, 5.5, mats.crateWood, 6);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, 14.0, 0.14 + 1.6, 5.5, 12.0, 3.2, 10.0);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, 14.0, 5.5, 6.0, 5.0, 3.4, 0.14));
+      }
+
+      // Tall Industrial Wharf Floodlight Poles (clear of streetcar clearance)
+      for (const lx of [-24.0, 24.0]) {
+        if (isPointInStreetcarClearance(cx + lx, cz + 21.0, 1.4)) continue;
+        addBox(0.32, 10.5, 0.32, lx, 0.14 + 5.25, 21.0, coastIronMat, 4);
+        addBox(1.8, 0.28, 0.35, lx, 10.6, 21.0, coastIronMat, 4);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 0.14 + 5.25, 21.0, 0.35, 10.5, 0.35);
+        pushLightAnchor(lightAnchors, cx, cz, 0, lx, 10.2, 21.0, 0xffd28c, 1.1, 28, 1.7, bx * 5 + lx, false, undefined, false, true);
+      }
+
+      const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);
+      for (let i = 0; i < bakedParts.length; i++) {
+        const part = bakedParts[i];
+        const m = new THREE.Mesh(part.geo, part.mat);
+        m.renderOrder = part.renderOrder;
+        m.receiveShadow = part.receiveShadow;
+        surfaceGroup.add(m);
+      }
+      for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+      flushWindowBatch(surfaceGroup, windowBatch);
+
+      const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } = finalizeBlockShadowMesh(staticCasters);
+      const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
+      const boundingBox = new THREE.Box3(
+        new THREE.Vector3(cx - 38, -6, cz - 38),
+        new THREE.Vector3(cx + 38, 18, cz + 38)
+      );
+      return {
+        key,
+        bx,
+        bz,
+        kind: 'waterfront',
+        name: isPierRoot ? 'Pier 84 · Metropolis Ore Terminal Approach' : 'Metropolis Industrial Wharf',
+        group: blockGroup,
+        surfaceGroup,
+        boundingBox,
+        colliders,
+        skyObstacles,
+        artifacts,
+        lightAnchors,
+        shadowVolumeMesh,
+        shadowVolumeBounds,
+        surfaceOccluders,
+      };
+    }
+
     if (zone === 'midtown') {
       // MIDTOWN SHORELINE: Green coastal parkland + detailed seaside houses + esplanade railing (NO warehouses, NO piers!)
       if (hasSouthSubwayEntry) {

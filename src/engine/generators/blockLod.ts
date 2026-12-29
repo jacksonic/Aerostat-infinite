@@ -17,6 +17,9 @@ import {
   COUNTRY_WILDERNESS_BLOCKS,
   CityBlockKind,
   GRID_STEP,
+  INDUSTRIAL_MIN_BX,
+  INDUSTRIAL_MIN_BZ,
+  INDUSTRIAL_PIER_BX,
   MONO_ROT_Y,
   MONO_TUNNEL_MAX_Y,
   RED_YARD_STORAGE_BX,
@@ -32,6 +35,7 @@ import {
   getCityZone,
   getCountryBlockElevation,
   getCountryTerrainHeightAt,
+  getIndustrialRole,
   getLowriseRotSteps,
   getScienceBasePlateauY,
   getSignedMountainDistM,
@@ -40,6 +44,7 @@ import {
   isEmpireBlock,
   isGardenBlock,
   isGreenLineSubwayBlock,
+  isIndustrialWaterfrontBlock,
   isPlazaBlock,
   isPointNearScienceJeepTrail,
   isYellowMonorailBlock,
@@ -1343,9 +1348,59 @@ export function createBlockLodGenerator(
         b.pushBox(34.0, 7.2, 8.8, -6.0, 3.6, -13.0, COL_DARK_BRICK);
         b.pushBox(34.8, 0.8, 9.4, -6.0, 7.6, -13.0, COL_SLATE_ROOF);
       }
+    } else if (kind === 'industrial') {
+      pushStandardGround(b, COL_SIDEWALK);
+      const role = getIndustrialRole(bx, bz) ?? 'warehouse';
+      const col = bx - INDUSTRIAL_MIN_BX;
+      const row = bz - INDUSTRIAL_MIN_BZ;
+      if (role === 'foundry') {
+        if (bx === INDUSTRIAL_PIER_BX) {
+          b.pushBox(12.2, 10.5, 38.0, -20.0, 5.4, 1.0, COL_DARK_BRICK);
+          b.pushBox(17.5, 25.0, 44.0, 16.0, 12.6, 0.0, COL_LIMESTONE);
+        } else if (col >= 1 && col <= 2 && row <= 1) {
+          b.pushCylinder(3.8, 5.8, 38.0, 8, -9.0, 19.2, 6.5, COL_SLATE_ROOF);
+          b.pushCylinder(2.9, 2.9, 24.5, 8, 14.0, 12.4, 13.5, COL_TERRACOTTA);
+          b.pushCylinder(1.5, 2.4, 48.0, 8, 20.5, 24.1, 2.0, COL_DARK_BRICK);
+          b.pushBox(18.0, 10.5, 16.0, -16.5, 5.4, -15.5, COL_DARK_BRICK);
+        } else {
+          b.pushBox(48.0, 16.0, 24.0, 0.0, 8.1, 12.0, COL_DARK_BRICK);
+          b.pushBox(46.0, 3.8, 9.6, 0.0, 18.0, 12.0, COL_SLATE_ROOF);
+          b.pushCylinder(1.3, 2.0, 42.0, 8, -24.5, 21.1, -23.0, COL_DARK_BRICK);
+        }
+      } else if (role === 'car_plant') {
+        const isMain = col >= 5 && col <= 6 && row >= 1 && row <= 4;
+        if (isMain) {
+          b.pushBox(48.0, 13.6, 40.0, 0.0, 6.9, 2.0, COL_LIMESTONE);
+          b.pushBox(48.0, 2.8, 38.0, 0.0, 15.1, 2.0, COL_SLATE_ROOF);
+        } else {
+          b.pushBox(14.0, 5.0, 38.0, -17.0, 2.6, 2.0, COL_SLATE_ROOF);
+          b.pushBox(6.4, 3.6, 5.2, -23.0, 1.9, 24.5, COL_DARK_BRICK);
+        }
+      } else {
+        if (bx === INDUSTRIAL_PIER_BX) {
+          b.pushBox(12.5, 9.5, 42.0, -20.0, 4.9, 0.0, COL_DARK_BRICK);
+          b.pushBox(19.0, 12.2, 42.0, 16.5, 6.2, 0.0, COL_SLATE_ROOF);
+        } else {
+          b.pushBox(48.0, 13.0, 21.0, 0.0, 6.6, 13.5, COL_DARK_BRICK);
+          b.pushBox(24.0, 11.0, 18.0, -13.0, 5.6, -14.5, COL_DARK_BRICK);
+        }
+      }
+    } else if (kind === 'industrial_yard') {
+      pushStandardGround(b, COL_BALLAST);
+      b.pushBox(18.0, 6.0, 14.0, -11.0, 3.1, -12.0, COL_SLATE_ROOF);
+      b.pushBox(14.0, 4.5, 14.0, 12.0, 2.4, 12.0, COL_WOOD_WEATH);
+      b.pushBox(6.2, 3.4, 4.8, -21.5, 1.8, 21.5, COL_DARK_BRICK);
     } else if (kind === 'waterfront') {
       const zone = getCityZone(bx, bz);
-      if (zone === 'country') {
+      if (isIndustrialWaterfrontBlock(bx, bz)) {
+        pushStandardGround(b, COL_SIDEWALK);
+        b.pushBox(GRID_STEP, 5.4, 1.4, 0, -2.55, 34.45, COL_LIMESTONE);
+        if (bx !== INDUSTRIAL_PIER_BX) {
+          b.pushBox(24.0, 9.0, 18.0, -11.0, 4.6, 2.5, COL_DARK_BRICK);
+        } else {
+          b.pushBox(9.5, 5.2, 16.0, 21.0, 2.7, -1.0, COL_DARK_BRICK);
+        }
+      } else if (zone === 'country') {
         // Sloping natural bluff & beach down to ocean level
         const h = GRID_STEP * 0.5;
         b.pushGroundQuad(-h, h, -h, -2.0, 0.18, COL_MEADOW);

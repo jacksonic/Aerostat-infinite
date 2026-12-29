@@ -3005,7 +3005,16 @@ export function createStreetcarNetwork(seed: number): StreetcarNetwork {
     dirZ: number
   ): WallAnchorPoint | null {
     const kind: CityBlockKind = classifyBlockKind(seed, bx, bz);
-    if (kind === 'ocean' || kind === 'garden' || kind === 'plaza' || kind === 'green_yard') return null;
+    if (
+      kind === 'ocean' ||
+      kind === 'garden' ||
+      kind === 'plaza' ||
+      kind === 'green_yard' ||
+      kind === 'industrial' ||
+      kind === 'industrial_yard'
+    ) {
+      return null;
+    }
 
     const cx = bx * GRID_STEP;
     const cz = bz * GRID_STEP;

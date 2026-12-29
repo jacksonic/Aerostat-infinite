@@ -50,6 +50,11 @@ import {
   createEmpireStateGenerator,
 } from './generators/empireState';
 import { createHotelGenerator, evalHotelElevatorState } from './generators/hotel';
+import { createIndustrialComplexGenerator } from './generators/industrialComplex';
+import {
+  IndustrialPierSystem,
+  createIndustrialPierSystem,
+} from './generators/industrialPier';
 import { createPlazaGenerator, getPlazaSurfaceY } from './generators/plaza';
 import { createStorefrontGenerator } from './generators/storefront';
 import {
@@ -103,6 +108,8 @@ import {
   isGardenBlock as isGardenBlockShared,
   isGreenLineSubwayBlock,
   isGreenLineTerminusLoop,
+  isIndustrialComplexBlock,
+  isIndustrialYardBlock,
   isPlazaBlock as isPlazaBlockShared,
   isRedLineCurvedTunnelBlock,
   isWildernessBlockKind,
@@ -290,6 +297,7 @@ export interface CityGenerator {
   getSkiChaletSystem: () => SkiChaletCableCarSystem;
   getSalvageMarketSystem: () => SalvageMarketSystem;
   getScienceInstallationSystem: () => ScienceInstallationSystem;
+  getIndustrialPierSystem: () => IndustrialPierSystem;
   getBlockAt: (x: number, z: number) => CityBlockRecord | undefined;
   findNearestHotelEntrance: (x: number, z: number) => THREE.Vector3 | null;
   findNearestSubwayEntrance: (
@@ -360,6 +368,7 @@ export function createCityGenerator(
   const botanicalGardens = createBotanicalGardensGenerator(builderCtx, subway);
   const empireState = createEmpireStateGenerator(builderCtx, streetProps);
   const chatsworthComplex = createChatsworthComplexGenerator(builderCtx, streetProps, subway);
+  const industrialComplex = createIndustrialComplexGenerator(builderCtx, streetProps, subway);
   const riverBlock = createRiverBlockGenerator(builderCtx);
 
   const { buildUnionStationBlock } = unionStation;
@@ -382,6 +391,7 @@ export function createCityGenerator(
   const { buildBotanicalBlock } = botanicalGardens;
   const { buildEmpireBlock } = empireState;
   const { buildChatsworthBlock } = chatsworthComplex;
+  const { buildIndustrialBlock } = industrialComplex;
   const { buildWaterfrontTerminalBlock, buildOceanBlock } = waterfront;
   const {
     attachNorthSouthTransferCorridor,
@@ -395,6 +405,10 @@ export function createCityGenerator(
   rootGroup.add(titanicHarbor.group);
   shadowVolumeRoot.add(titanicHarbor.shadowVolumeMesh);
   shadowVolumeRoot.add(titanicHarbor.interiorShadowVolumeMesh);
+
+  const industrialPier = createIndustrialPierSystem(mats);
+  rootGroup.add(industrialPier.group);
+  shadowVolumeRoot.add(industrialPier.shadowVolumeMesh);
 
   const skiChalet = createSkiChaletCableCarSystem(mats, seed);
   rootGroup.add(skiChalet.group);
@@ -473,6 +487,9 @@ export function createCityGenerator(
     for (let i = 0; i < titanicHarbor.surfaceOccluders.length; i++) {
       cachedSurfaceOccluders.push(titanicHarbor.surfaceOccluders[i]);
     }
+    for (let i = 0; i < industrialPier.surfaceOccluders.length; i++) {
+      cachedSurfaceOccluders.push(industrialPier.surfaceOccluders[i]);
+    }
     for (let i = 0; i < skiChalet.surfaceOccluders.length; i++) {
       cachedSurfaceOccluders.push(skiChalet.surfaceOccluders[i]);
     }
@@ -513,6 +530,9 @@ export function createCityGenerator(
     for (let i = 0; i < titanicHarbor.skyObstacles.length; i++) {
       cachedSkyObstacles.push(titanicHarbor.skyObstacles[i]);
     }
+    for (let i = 0; i < industrialPier.skyObstacles.length; i++) {
+      cachedSkyObstacles.push(industrialPier.skyObstacles[i]);
+    }
     for (let i = 0; i < skiChalet.skyObstacles.length; i++) {
       cachedSkyObstacles.push(skiChalet.skyObstacles[i]);
     }
@@ -530,6 +550,9 @@ export function createCityGenerator(
     }
     for (let i = 0; i < titanicHarbor.lightAnchors.length; i++) {
       cachedLightAnchors.push(titanicHarbor.lightAnchors[i]);
+    }
+    for (let i = 0; i < industrialPier.lightAnchors.length; i++) {
+      cachedLightAnchors.push(industrialPier.lightAnchors[i]);
     }
     for (let i = 0; i < skiChalet.lightAnchors.length; i++) {
       cachedLightAnchors.push(skiChalet.lightAnchors[i]);
@@ -838,7 +861,9 @@ export function createCityGenerator(
       (bx === 2 && bz === 0) ||
       isBotanicalBlock(bx, bz) ||
       isEmpireBlock(bx, bz) ||
-      isChatsworthComplexBlock(bx, bz);
+      isChatsworthComplexBlock(bx, bz) ||
+      isIndustrialComplexBlock(bx, bz) ||
+      isIndustrialYardBlock(bx, bz);
     if (!isFixedBlock) {
       rng();
     }
@@ -941,6 +966,8 @@ export function createCityGenerator(
         ? buildEmpireBlock(bx, bz, cx, cz, rng, key)
         : kind === 'chatsworth'
         ? buildChatsworthBlock(bx, bz, cx, cz, rng, key, hasSouthSubwayEntry)
+        : kind === 'industrial' || kind === 'industrial_yard'
+        ? buildIndustrialBlock(bx, bz, cx, cz, rng, key, isSubwayGrid, hasSouthSubwayEntry)
         : kind === 'hotel'
         ? buildHotelBlock(bx, bz, cx, cz, rng, key, hasSouthSubwayEntry)
         : kind === 'plaza'
@@ -1974,6 +2001,8 @@ export function createCityGenerator(
       titanicHarbor.group.visible = false;
       titanicHarbor.shadowVolumeMesh.visible = false;
       titanicHarbor.interiorShadowVolumeMesh.visible = false;
+      industrialPier.group.visible = false;
+      industrialPier.shadowVolumeMesh.visible = false;
       skiChalet.group.visible = false;
       skiChalet.shadowVolumeGroup.visible = false;
       salvageMarket.group.visible = false;
@@ -2041,6 +2070,7 @@ export function createCityGenerator(
     const playerDiagU = (px + pz) * Math.SQRT1_2;
     const playerDiagV = (-px + pz) * Math.SQRT1_2;
     titanicHarbor.update(playerPos, true, elapsed, flightLodMode);
+    industrialPier.update(playerPos, true, elapsed, flightLodMode);
     const showDistantSurface = (playerOpenAir || py >= -2.4) && !playerInsideHotel;
     empireLandmark.update(showDistantSurface);
     botanicalGardens.updateLighthouse(elapsed, showDistantSurface, playerPos);
@@ -2663,6 +2693,11 @@ export function createCityGenerator(
         out.push(scienceInstallation.colliders[i]);
       }
     }
+    if (x >= -2090.0 && x <= -2010.0 && z >= -590.0 && z <= 455.0) {
+      for (let i = 0; i < industrialPier.colliders.length; i++) {
+        out.push(industrialPier.colliders[i]);
+      }
+    }
     return out;
   };
 
@@ -2840,6 +2875,11 @@ export function createCityGenerator(
     const harborGroundY = titanicHarbor.getGroundHeightAt(x, z, currentFootY);
     if (harborGroundY !== null) {
       return harborGroundY;
+    }
+
+    const industrialGroundY = industrialPier.getGroundHeightAt(x, z, currentFootY);
+    if (industrialGroundY !== null) {
+      return industrialGroundY;
     }
 
     const riverGroundY = getRiverGroundHeightAt(seed, x, z, currentFootY);
@@ -3645,6 +3685,16 @@ export function createCityGenerator(
         out.push(sl);
       }
     }
+    if (industrialPier.isNearComplex()) {
+      for (let i = 0; i < industrialPier.shoreLights.length; i++) {
+        const sl = industrialPier.shoreLights[i];
+        if (sl.intensity <= 0.005) continue;
+        if (sl.origin.distanceToSquared(camPos) > maxDistSq) continue;
+        carSphereScratch.set(sl.origin, sl.range);
+        if (!frustum.intersectsSphere(carSphereScratch)) continue;
+        out.push(sl);
+      }
+    }
     if (skiChalet.isNearRegion()) {
       for (let i = 0; i < skiChalet.coneLights.length; i++) {
         const cl = skiChalet.coneLights[i];
@@ -3767,6 +3817,7 @@ export function createCityGenerator(
   const setSpecularEnabled = (enabled: boolean): void => {
     specularLightingEnabled = enabled;
     titanicHarbor.setSpecularEnabled(enabled);
+    industrialPier.setSpecularEnabled(enabled);
     riverBlock.setSpecularEnabled(enabled);
     syncBeachWaterMaterials();
   };
@@ -3947,6 +3998,7 @@ export function createCityGenerator(
     getSkiChaletSystem: () => skiChalet,
     getSalvageMarketSystem: () => salvageMarket,
     getScienceInstallationSystem: () => scienceInstallation,
+    getIndustrialPierSystem: () => industrialPier,
     getBlockAt,
     findNearestHotelEntrance,
     findNearestSubwayEntrance,
@@ -3982,6 +4034,7 @@ export function createCityGenerator(
       rebuildCaches();
       empireLandmark.dispose();
       titanicHarbor.dispose();
+      industrialPier.dispose();
       skiChalet.dispose();
       salvageMarket.dispose();
       scienceInstallation.dispose();

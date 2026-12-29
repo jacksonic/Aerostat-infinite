@@ -770,7 +770,9 @@ export type CityBlockKind =
   | 'scrub_grass'
   | 'rocky_dirt'
   | 'rock_formation'
-  | 'river';
+  | 'river'
+  | 'industrial'
+  | 'industrial_yard';
 
 export function isWildernessBlockKind(kind: CityBlockKind): boolean {
   return kind === 'scrub_grass' || kind === 'rocky_dirt' || kind === 'rock_formation';
@@ -836,6 +838,73 @@ export function isChatsworthComplexBlock(bx: number, bz: number): boolean {
   return getChatsworthRole(bx, bz) !== null;
 }
 
+// West Midtown Industrial Complex (8×8 core + surrounding outer storage yard ring + industrial waterfront & pier):
+// - Core 8×8 complex: bx ∈ [-33, -26], bz ∈ [-7, 0] (Steel Foundry, Car Plant, Heavy Warehouses)
+// - Outer storage yard ring (West, North, East): bx = -34, bx = -25, bz = -8 (26 storage yard blocks)
+// - Industrial waterfront quay: bz = 1, bx ∈ [-34, -25]
+// - Long Industrial Pier & Elevated Ore Rail Spine along odd column bx = -29 (x = -2030.0, clear of subway stairs)
+// Every block sits strictly inside Midtown (r ∈ [25.0, 34.93] ⊂ (20, 40]), completely clear of River, Red/Blue/Yellow/West Rail.
+export const INDUSTRIAL_MIN_BX = -33;
+export const INDUSTRIAL_MAX_BX = -26;
+export const INDUSTRIAL_MIN_BZ = -7;
+export const INDUSTRIAL_MAX_BZ = 0;
+
+export const INDUSTRIAL_YARD_MIN_BX = INDUSTRIAL_MIN_BX - 1; // -34
+export const INDUSTRIAL_YARD_MAX_BX = INDUSTRIAL_MAX_BX + 1; // -25
+export const INDUSTRIAL_YARD_MIN_BZ = INDUSTRIAL_MIN_BZ - 1; // -8
+
+export const INDUSTRIAL_PIER_BX = -29;
+export const INDUSTRIAL_PIER_CENTER_X = INDUSTRIAL_PIER_BX * GRID_STEP; // -2030.0
+export const INDUSTRIAL_PIER_HALF_W = 12.0;
+export const INDUSTRIAL_PIER_MIN_X = INDUSTRIAL_PIER_CENTER_X - INDUSTRIAL_PIER_HALF_W; // -2042.0
+export const INDUSTRIAL_PIER_MAX_X = INDUSTRIAL_PIER_CENTER_X + INDUSTRIAL_PIER_HALF_W; // -2018.0
+export const INDUSTRIAL_PIER_MIN_Z = 105.0; // SEAWALL_Z
+export const INDUSTRIAL_PIER_MAX_Z = 445.0; // 340m long industrial pier
+export const INDUSTRIAL_PIER_DECK_Y = 0.25;
+export const INDUSTRIAL_RAIL_WORLD_X = INDUSTRIAL_PIER_CENTER_X - 5.5; // -2035.5 (west side of pier above bulk hauler holds)
+export const INDUSTRIAL_SHIP_CENTER_X = -2059.0; // Moored along west side of pier (beam 32m -> [-2075, -2043])
+export const INDUSTRIAL_SHIP_CENTER_Z = 272.0; // 272m LOA Titanic-sized bulk hauler (z ∈ [136, 408])
+export const INDUSTRIAL_SHIP_HALF_LEN = 136.0;
+export const INDUSTRIAL_SHIP_HALF_BEAM = 16.0;
+
+export type IndustrialDistrictRole = 'foundry' | 'car_plant' | 'warehouse' | 'yard';
+
+export function isIndustrialComplexBlock(bx: number, bz: number): boolean {
+  return (
+    bx >= INDUSTRIAL_MIN_BX &&
+    bx <= INDUSTRIAL_MAX_BX &&
+    bz >= INDUSTRIAL_MIN_BZ &&
+    bz <= INDUSTRIAL_MAX_BZ
+  );
+}
+
+export function isIndustrialYardBlock(bx: number, bz: number): boolean {
+  if (
+    bx < INDUSTRIAL_YARD_MIN_BX ||
+    bx > INDUSTRIAL_YARD_MAX_BX ||
+    bz < INDUSTRIAL_YARD_MIN_BZ ||
+    bz > INDUSTRIAL_MAX_BZ
+  ) {
+    return false;
+  }
+  return !isIndustrialComplexBlock(bx, bz);
+}
+
+export function isIndustrialWaterfrontBlock(bx: number, bz: number): boolean {
+  return bz === WATERFRONT_BZ && bx >= INDUSTRIAL_YARD_MIN_BX && bx <= INDUSTRIAL_YARD_MAX_BX;
+}
+
+export function getIndustrialRole(bx: number, bz: number): IndustrialDistrictRole | null {
+  if (isIndustrialYardBlock(bx, bz)) return 'yard';
+  if (!isIndustrialComplexBlock(bx, bz)) return null;
+  // Steel Foundry & Blast Furnaces: NW & North-Central 5×4 blocks (bx ∈ [-33, -29], bz ∈ [-7, -4])
+  if (bx <= -29 && bz <= -4) return 'foundry';
+  // Metropolis Motor Works (Car Plant): East 3×6 blocks (bx ∈ [-28, -26], bz ∈ [-7, -2])
+  if (bx >= -28 && bz <= -2) return 'car_plant';
+  // Heavy Port Warehouses & Freight Transfer Depots: South waterfront-facing band
+  return 'warehouse';
+}
+
 export function getLowriseRotSteps(seed: number, bx: number, bz: number): number {
   const isSubwayGrid = bx % 2 === 0 && bz % 2 === 0 && isGreenLineSubwayBlock(bx, bz);
   const hasSouthSubwayEntry =
@@ -876,6 +945,12 @@ export function classifyBlockKind(seed: number, bx: number, bz: number): CityBlo
   }
   if (isChatsworthComplexBlock(bx, bz)) {
     return 'chatsworth';
+  }
+  if (isIndustrialComplexBlock(bx, bz)) {
+    return 'industrial';
+  }
+  if (isIndustrialYardBlock(bx, bz)) {
+    return 'industrial_yard';
   }
   if (isGreenYardBlock(bx, bz)) {
     return 'green_yard';
