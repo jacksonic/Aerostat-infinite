@@ -127,6 +127,7 @@ export interface MaterialLibrary {
   applyWireframeToObject: (root: THREE.Object3D, enabled?: boolean) => void;
   updateFountainWater: (elapsed: number) => void;
   updateOceanWater: (elapsed: number) => void;
+  setAtmosphereSun: (sunAmount: number) => void;
   updateDistanceFade: (camX: number, camZ: number) => void;
   applyDistanceFade: <T extends THREE.Material>(mat: T) => T;
   applyLodDistanceFade: <T extends THREE.Material>(mat: T) => T;
@@ -3960,6 +3961,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   regTex(oceanBumpTex);
 
   const oceanTimeUniform = { value: 0 };
+  const oceanSunUniform = { value: 0 };
   const oceanWater = regMat(
     new THREE.MeshLambertMaterial({
       color: 0x071a28,
@@ -3970,9 +3972,10 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       emissiveIntensity: 0.52,
     })
   );
-  oceanWater.customProgramCacheKey = () => 'atlanticOceanWaterDiffuse';
+  oceanWater.customProgramCacheKey = () => 'atlanticOceanWaterDiffuse_v2';
   oceanWater.onBeforeCompile = (shader) => {
     shader.uniforms.uOceanTime = oceanTimeUniform;
+    shader.uniforms.uOceanSun = oceanSunUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -4015,6 +4018,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         '#include <common>',
         `#include <common>
         uniform float uOceanTime;
+        uniform float uOceanSun;
         varying vec3 vOceanWorldPos;
         varying float vOceanCrest;`
       )
@@ -4026,12 +4030,14 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0)) * hasSeawall;
         float foamPulse = 0.65 + 0.35 * sin(vOceanWorldPos.x * 0.32 - uOceanTime * 1.9);
         float foam = seawallBand * foamPulse * 0.28;
-        totalEmissiveRadiance += vec3(0.18, 0.26, 0.34) * (vOceanCrest * 0.08) + vec3(0.24, 0.32, 0.38) * foam;`
+        vec3 crestTint = mix(vec3(0.18, 0.26, 0.34), vec3(0.46, 0.36, 0.28), uOceanSun);
+        vec3 foamTint = mix(vec3(0.24, 0.32, 0.38), vec3(0.48, 0.44, 0.40), uOceanSun);
+        totalEmissiveRadiance += crestTint * (vOceanCrest * (0.08 + 0.04 * uOceanSun)) + foamTint * foam;`
       )
       .replace('#include <envmap_fragment>', '');
   };
 
-  // Full moonlit specular Atlantic Ocean surface (MeshPhysicalMaterial + clearcoat + moonlight glint)
+  // Full moonlit/sunlit specular Atlantic Ocean surface (MeshPhysicalMaterial + clearcoat + celestial glint)
   const oceanWaterSpecular = regMat(
     new THREE.MeshPhysicalMaterial({
       color: 0x071a28,
@@ -4046,9 +4052,10 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       emissiveIntensity: 0.52,
     })
   );
-  oceanWaterSpecular.customProgramCacheKey = () => 'atlanticOceanWaterSpecular';
+  oceanWaterSpecular.customProgramCacheKey = () => 'atlanticOceanWaterSpecular_v2';
   oceanWaterSpecular.onBeforeCompile = (shader) => {
     shader.uniforms.uOceanTime = oceanTimeUniform;
+    shader.uniforms.uOceanSun = oceanSunUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -4090,6 +4097,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         '#include <common>',
         `#include <common>
         uniform float uOceanTime;
+        uniform float uOceanSun;
         varying vec3 vOceanWorldPos;
         varying float vOceanCrest;`
       )
@@ -4100,16 +4108,18 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         float chopB = cos(vOceanWorldPos.x * 1.45 - vOceanWorldPos.z * 0.92 + uOceanTime * 1.35);
         float facet = clamp(chopA * 0.5 + chopB * 0.5, -1.0, 1.0);
         vec3 viewDirW = normalize(cameraPosition - vOceanWorldPos);
-        vec3 moonDirW = normalize(vec3(-0.36, 0.84, 0.41));
+        vec3 moonDirW = normalize(mix(vec3(-0.36, 0.84, 0.41), vec3(0.486, 0.562, -0.670), uOceanSun));
         vec3 microN = normalize(vec3(chopA * 0.075, 1.0, chopB * 0.075));
         vec3 halfV = normalize(moonDirW + viewDirW);
-        float moonGlint = pow(max(dot(microN, halfV), 0.0), 42.0) * 0.42;
-        float glintSparkle = smoothstep(0.62, 0.98, facet) * pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 10.0) * 0.24;
+        float moonGlint = pow(max(dot(microN, halfV), 0.0), mix(42.0, 28.0, uOceanSun)) * mix(0.42, 0.72, uOceanSun);
+        float glintSparkle = smoothstep(0.62, 0.98, facet) * pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 10.0) * mix(0.24, 0.42, uOceanSun);
         float hasSeawall = (1.0 - smoothstep(2768.0, 2774.0, abs(vOceanWorldPos.x))) * smoothstep(48.0, 54.0, abs(vOceanWorldPos.x + 525.0));
         float seawallBand = exp(-pow((vOceanWorldPos.z - 105.6) * 0.85, 2.0)) * hasSeawall;
         float foamPulse = 0.65 + 0.35 * sin(vOceanWorldPos.x * 0.32 - uOceanTime * 1.9);
         float foam = seawallBand * foamPulse * 0.28;
-        totalEmissiveRadiance += vec3(0.18, 0.26, 0.34) * (moonGlint + glintSparkle + vOceanCrest * 0.06) + vec3(0.24, 0.32, 0.38) * foam;`
+        vec3 glintTint = mix(vec3(0.18, 0.26, 0.34), vec3(0.76, 0.54, 0.32), uOceanSun);
+        vec3 foamTint = mix(vec3(0.24, 0.32, 0.38), vec3(0.48, 0.44, 0.40), uOceanSun);
+        totalEmissiveRadiance += glintTint * (moonGlint + glintSparkle + vOceanCrest * 0.06) + foamTint * foam;`
       );
   };
 
@@ -4143,6 +4153,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
           uOceanTime: { value: 0 },
           uWaterFxEnabled: { value: 1.0 },
           uOceanSpecular: { value: 0.0 },
+          uOceanSun: { value: 0.0 },
         },
       ]),
       vertexShader: `
@@ -4175,6 +4186,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
         uniform float uOceanTime;
         uniform float uWaterFxEnabled;
         uniform float uOceanSpecular;
+        uniform float uOceanSun;
         varying vec2 vSurfUv;
         varying vec3 vSurfWorldPos;
 
@@ -4213,7 +4225,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
           float waterMask = smoothstep(waveFront - 0.03, waveFront + 0.04, t);
           float deepDepth = smoothstep(0.42, 0.94, t);
 
-          // Crisp lacy moonlit sea-foam crest along the leading lapping edge
+          // Crisp lacy sea-foam crest along the leading lapping edge
           float fineFoam = surfNoise(vec2(wx * 1.6, t * 14.0 - uOceanTime * 1.1));
           float foamBand = exp(-pow((t - (waveFront + 0.025)) / 0.062, 2.0));
           float foamLace = foamBand * smoothstep(0.18, 0.72, fineFoam + incomingA * 0.35);
@@ -4223,17 +4235,18 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
           float ripple2 = exp(-pow((t - wave2Pos) / 0.042, 2.0)) *
             smoothstep(0.32, 0.80, surfNoise(vec2(wx * 1.25, t * 11.0 + uOceanTime * 0.75))) * 0.68;
 
-          // Moonlit shallow-to-deep coastal teal water matching oceanWater tone + mode-matched glint
-          vec3 shallowCol = vec3(0.11, 0.25, 0.34);
-          vec3 deepCol = vec3(0.035, 0.10, 0.16);
+          // Shallow-to-deep coastal teal water matching oceanWater tone + mode-matched glint
+          vec3 shallowCol = mix(vec3(0.11, 0.25, 0.34), vec3(0.24, 0.42, 0.48), uOceanSun);
+          vec3 deepCol = mix(vec3(0.035, 0.10, 0.16), vec3(0.095, 0.23, 0.33), uOceanSun);
           vec3 waterCol = mix(shallowCol, deepCol, deepDepth);
 
           float glint = pow(max(0.0, sin(wx * 0.85 + vSurfWorldPos.z * 1.15 - uOceanTime * 2.0)), 5.0) *
             0.22 * waterMask * uWaterFxEnabled * (0.25 + 0.75 * uOceanSpecular);
-          vec3 foamCol = vec3(0.84, 0.92, 0.98);
+          vec3 glintCol = mix(vec3(0.85, 0.92, 1.0), vec3(1.0, 0.82, 0.56), uOceanSun);
+          vec3 foamCol = mix(vec3(0.84, 0.92, 0.98), vec3(0.98, 0.94, 0.88), uOceanSun);
 
           float totalFoam = clamp(foamLace * (0.68 + 0.32 * incomingA) + ripple2, 0.0, 0.96);
-          vec3 col = mix(waterCol + vec3(glint * 0.85, glint * 0.92, glint), foamCol, totalFoam);
+          vec3 col = mix(waterCol + glintCol * glint, foamCol, totalFoam);
 
           // Fade smoothly to 0 at seaward edge so swash blends seamlessly onto the real oceanWater plane
           float seaFade = 1.0 - smoothstep(0.58, 1.0, t);
@@ -4251,6 +4264,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   beachSurf.uniforms.uOceanTime = oceanTimeUniform;
   beachSurf.uniforms.uWaterFxEnabled = waterFxEnabledUniform;
   beachSurf.uniforms.uOceanSpecular = oceanSpecularUniform;
+  beachSurf.uniforms.uOceanSun = oceanSunUniform;
 
   const syncOceanSpecularUniform = (): void => {
     oceanSpecularUniform.value =
@@ -4290,6 +4304,24 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
       (elapsed * 0.012) % 1,
       (elapsed * 0.018) % 1
     );
+  };
+
+  const _oceanNightColor = new THREE.Color(0x071a28);
+  const _oceanDawnColor = new THREE.Color(0x164462);
+  const _oceanNightEmissive = new THREE.Color(0x051420);
+  const _oceanDawnEmissive = new THREE.Color(0x173146);
+  let lastAtmosphereSun = -1;
+  const setAtmosphereSun = (sunAmount: number): void => {
+    const clamped = THREE.MathUtils.clamp(sunAmount, 0, 1);
+    if (Math.abs(clamped - lastAtmosphereSun) < 0.0005) return;
+    lastAtmosphereSun = clamped;
+    oceanSunUniform.value = clamped;
+    oceanWater.color.copy(_oceanNightColor).lerp(_oceanDawnColor, clamped);
+    oceanWater.emissive.copy(_oceanNightEmissive).lerp(_oceanDawnEmissive, clamped);
+    oceanWaterSpecular.color.copy(oceanWater.color);
+    oceanWaterSpecular.emissive.copy(oceanWater.emissive);
+    oceanWaterFlat.color.copy(oceanWater.color);
+    oceanWaterFlat.emissive.copy(oceanWater.emissive);
   };
 
   const marqueeCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -6493,6 +6525,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     applyWireframeToObject,
     updateFountainWater,
     updateOceanWater,
+    setAtmosphereSun,
     updateDistanceFade,
     applyDistanceFade,
     applyLodDistanceFade,

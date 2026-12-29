@@ -23,6 +23,7 @@ import {
   RefreshCw,
   Ship,
   Sparkles,
+  Sun,
   TrainFront,
   Volume2,
   VolumeX,
@@ -701,6 +702,8 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
               <CloudLightning className="w-3.5 h-3.5 text-[#8AB4E8]" />
             ) : telemetry.weatherMode === 'rain' ? (
               <CloudRain className="w-3.5 h-3.5 text-[#8AB4E8]" />
+            ) : preset === 'dawn' ? (
+              <Sun className="w-3.5 h-3.5 text-[#E8B86B]" />
             ) : (
               <Moon className="w-3.5 h-3.5 text-[#9A9284]" />
             )}

@@ -65,6 +65,7 @@ export interface RiverBlockGenerator {
   attachOwnedBridgesToBlock: (rec: CityBlockRecord, rng: () => number) => void;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   setSpecularEnabled: (enabled: boolean) => void;
+  setAtmosphereSun: (sunAmount: number) => void;
   update: (elapsed: number) => void;
   dispose: () => void;
 }
@@ -131,6 +132,7 @@ const RIVER_WATER_FRAG = /* glsl */ `
 uniform float uTime;
 uniform float uWaterFxEnabled;
 uniform float uSpecularEnabled;
+uniform float uSunAmount;
 
 varying vec3 vWorldPos;
 varying vec2 vFlowDir;
@@ -197,24 +199,24 @@ void main() {
   float shoreAlpha = smoothstep(-0.02, 0.36, shoreD);
   if (shoreAlpha < 0.005) discard;
 
-  // Deep moonlit teal-navy river palette matching oceanWater seamlessly at harbor mouth
-  vec3 deepCol = vec3(0.032, 0.095, 0.148);
-  vec3 shallowCol = vec3(0.068, 0.155, 0.205);
+  // Deep moonlit teal-navy river palette shifting to sunlit morning teal-cobalt at dawn
+  vec3 deepCol = mix(vec3(0.032, 0.095, 0.148), vec3(0.075, 0.205, 0.295), uSunAmount);
+  vec3 shallowCol = mix(vec3(0.068, 0.155, 0.205), vec3(0.145, 0.305, 0.365), uSunAmount);
   float shallowMask = max(vBankFactor * 0.65, 1.0 - smoothstep(0.1, 1.2, shoreD));
   vec3 waterCol = mix(deepCol, shallowCol, clamp(shallowMask + rapMask * 0.28, 0.0, 1.0));
 
-  // Smooth moonlight normal perturbation & glint
+  // Smooth moonlight/sunlight normal perturbation & glint
   vec3 microN = normalize(vec3(
     (calmRip - 0.5) * (0.22 + rapMask * 0.24),
     1.0,
     (calmDetail - 0.5) * (0.22 + rapMask * 0.24)
   ));
-  vec3 moonDir = normalize(vec3(-0.36, 0.84, 0.41));
+  vec3 moonDir = normalize(mix(vec3(-0.36, 0.84, 0.41), vec3(0.486, 0.562, -0.670), uSunAmount));
   vec3 viewDir = normalize(cameraPosition - vWorldPos);
   vec3 halfV = normalize(moonDir + viewDir);
 
   float ndl = max(dot(microN, moonDir), 0.0);
-  vec3 lit = waterCol * (0.62 + ndl * 0.68);
+  vec3 lit = waterCol * (0.62 + ndl * (0.68 + 0.24 * uSunAmount));
 
   float specPow = mix(38.0, 18.0, rapMask);
   float glint = pow(max(dot(microN, halfV), 0.0), specPow) * (0.22 + 0.58 * uSpecularEnabled) * uWaterFxEnabled;
@@ -227,9 +229,10 @@ void main() {
   float rapidStreak = smoothstep(0.56 - rapMask * 0.22, 0.86 - rapMask * 0.14, rapRip) * rapMask * 0.68;
   float crestFoam = smoothstep(0.65, 0.95, vWaveCrest) * rapMask * 0.26;
   float totalFoam = clamp(shoreFoam + bankFoam + rapidStreak + crestFoam, 0.0, 0.88);
-  vec3 foamCol = vec3(0.64, 0.76, 0.86);
+  vec3 glintTint = mix(vec3(0.24, 0.34, 0.44), vec3(0.78, 0.58, 0.34), uSunAmount);
+  vec3 foamCol = mix(vec3(0.64, 0.76, 0.86), vec3(0.95, 0.92, 0.88), uSunAmount);
 
-  vec3 col = mix(lit + vec3(0.24, 0.34, 0.44) * (glint + streakGlint), foamCol, totalFoam);
+  vec3 col = mix(lit + glintTint * (glint + streakGlint), foamCol, totalFoam);
 
   gl_FragColor = vec4(col, shoreAlpha);
   #include <fog_fragment>
@@ -363,6 +366,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
   const uTime = { value: 0 };
   const uWaterFxEnabled = { value: 1.0 };
   const uSpecularEnabled = { value: 1.0 };
+  const uSunAmount = { value: 0.0 };
 
   let currentMode: WaterShaderMode = 'waves';
   let specularEnabled = true;
@@ -382,6 +386,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           uTime,
           uWaterFxEnabled,
           uSpecularEnabled,
+          uSunAmount,
         },
       ]),
       fog: true,
@@ -390,6 +395,11 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       depthWrite: false,
     })
   );
+  // Share live uniform wrappers directly (UniformsUtils.merge deep-clones uniform objects)
+  riverWaterMat.uniforms.uTime = uTime;
+  riverWaterMat.uniforms.uWaterFxEnabled = uWaterFxEnabled;
+  riverWaterMat.uniforms.uSpecularEnabled = uSpecularEnabled;
+  riverWaterMat.uniforms.uSunAmount = uSunAmount;
 
   const riverTerrainMat = regMat(
     new THREE.MeshLambertMaterial({
@@ -2845,6 +2855,9 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     setSpecularEnabled: (enabled) => {
       specularEnabled = enabled;
       syncWaterUniforms();
+    },
+    setAtmosphereSun: (sunAmount) => {
+      uSunAmount.value = THREE.MathUtils.clamp(sunAmount, 0, 1);
     },
     update: (elapsed) => {
       uTime.value = elapsed;

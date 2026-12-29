@@ -22,7 +22,8 @@ export interface MoonSkySystem {
     moonTint: THREE.Color,
     overcast?: number,
     telescopeMode?: number,
-    telescopeZoom?: number
+    telescopeZoom?: number,
+    sunAmount?: number
   ) => void;
   dispose: () => void;
 }
@@ -35,6 +36,68 @@ function celestialDirFromAltAz(compassDeg: number, altDeg: number): THREE.Vector
   return new THREE.Vector3(Math.sin(az) * ca, Math.sin(alt), -Math.cos(az) * ca).normalize();
 }
 
+const SKY_DOME_VERT = /* glsl */ `
+varying vec3 vLocalDir;
+void main() {
+  vLocalDir = normalize(position);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const SKY_DOME_FRAG = /* glsl */ `
+uniform vec3 uMoonDir;
+uniform vec3 uSkyColor;
+uniform float uSunAmount;
+uniform float uOvercast;
+
+varying vec3 vLocalDir;
+
+void main() {
+  if (uSunAmount <= 0.002) discard;
+
+  vec3 dir = normalize(vLocalDir);
+  vec3 sunDir = normalize(uMoonDir);
+  float y = clamp(dir.y, 0.0, 1.0);
+  float sunCos = dot(dir, sunDir);
+  float sunAmt = max(sunCos, 0.0);
+
+  // Azimuth alignment with the rising sun along the horizon
+  vec2 sunHoriz = normalize(sunDir.xz);
+  vec2 dirHoriz = normalize(dir.xz + vec2(1e-5, 0.0));
+  float azAlign = clamp(dot(dirHoriz, sunHoriz), -1.0, 1.0);
+  float sunSide = smoothstep(-0.35, 0.95, azAlign);
+
+  // Clear dawn Rayleigh gradient: warm rose-apricot horizon -> soft morning blue -> deep cerulean zenith
+  vec3 horizonRose = uSkyColor;
+  vec3 lowWarm = mix(vec3(0.46, 0.36, 0.45), vec3(0.92, 0.56, 0.34), sunSide);
+  vec3 midBlue = mix(vec3(0.16, 0.30, 0.56), vec3(0.28, 0.44, 0.68), sunSide * 0.65);
+  vec3 zenithBlue = vec3(0.068, 0.165, 0.375);
+
+  vec3 clearSky = mix(horizonRose, lowWarm, smoothstep(0.015, 0.16, y));
+  clearSky = mix(clearSky, midBlue, smoothstep(0.11, 0.42, y));
+  clearSky = mix(clearSky, zenithBlue, smoothstep(0.36, 0.88, y));
+
+  // Warm golden-apricot horizon sunrise blush + atmospheric Mie solar aureole
+  float horizonBand = exp(-y * 5.2) * smoothstep(-0.02, 0.06, dir.y);
+  clearSky += vec3(0.74, 0.38, 0.16) * pow(max(azAlign, 0.0), 2.1) * horizonBand;
+  clearSky += vec3(0.48, 0.32, 0.17) * pow(sunAmt, 4.0) * smoothstep(-0.04, 0.14, dir.y);
+  clearSky += vec3(0.58, 0.44, 0.25) * pow(sunAmt, 18.0) * smoothstep(-0.02, 0.10, dir.y);
+
+  // Lock seamlessly to uSkyColor right at/below horizon so distant city fog & ocean blend cleanly
+  clearSky = mix(uSkyColor, clearSky, smoothstep(0.0, 0.055, dir.y));
+
+  // Overcast morning sky: moody warm-pewter horizon lifting to cool morning slate zenith
+  vec3 overcastZenith = uSkyColor * 0.64 + vec3(0.055, 0.072, 0.098);
+  vec3 overcastSky = mix(uSkyColor, overcastZenith, smoothstep(0.04, 0.72, y));
+  overcastSky += vec3(0.15, 0.13, 0.10) * pow(sunAmt, 2.8) * smoothstep(0.0, 0.20, dir.y);
+
+  vec3 col = mix(clearSky, overcastSky, uOvercast);
+  gl_FragColor = vec4(col, clamp(uSunAmount, 0.0, 1.0));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
 const DEEP_SKY_VERT = /* glsl */ `
 varying vec3 vLocalDir;
 void main() {
@@ -46,6 +109,7 @@ void main() {
 const DEEP_SKY_FRAG = /* glsl */ `
 uniform float uTime;
 uniform float uOvercast;
+uniform float uSunAmount;
 uniform float uTelescopeMode;
 uniform float uTelescopeZoom;
 uniform vec3 uMoonDir;
@@ -110,8 +174,10 @@ void main() {
   float horizonMask = smoothstep(-0.01, 0.14, dir.y);
   if (horizonMask <= 0.002) discard;
 
-  // Keep stars/deep sky subtly visible when peering through telescope even in light mist
-  float clearMask = 1.0 - smoothstep(0.08, 0.82, uOvercast * (1.0 - uTelescopeMode * 0.42));
+  // Keep stars/deep sky subtly visible when peering through telescope even in light mist,
+  // and wash out cleanly as the dawn sun brightens the sky
+  float nightMask = 1.0 - smoothstep(0.0, 0.65, uSunAmount);
+  float clearMask = (1.0 - smoothstep(0.08, 0.82, uOvercast * (1.0 - uTelescopeMode * 0.42))) * nightMask;
   if (clearMask <= 0.002) discard;
 
   // Avoid rendering deep-sky glow directly behind the solid lunar disc
@@ -327,6 +393,7 @@ attribute float aMag;
 uniform float uTime;
 uniform float uPixelRatio;
 uniform float uOvercast;
+uniform float uSunAmount;
 uniform float uTelescopeMode;
 uniform float uTelescopeZoom;
 uniform vec3 uMoonDir;
@@ -338,9 +405,10 @@ varying float vSpike;
 void main() {
   vec3 dir = normalize(position);
 
-  // Horizon extinction & overcast fade
+  // Horizon extinction, overcast fade & dawn sky washout
   float horizonMask = smoothstep(-0.01, 0.10, dir.y);
-  float clearMask = 1.0 - smoothstep(0.06, 0.78, uOvercast * (1.0 - uTelescopeMode * 0.45));
+  float nightMask = 1.0 - smoothstep(0.0, 0.62, uSunAmount);
+  float clearMask = (1.0 - smoothstep(0.06, 0.78, uOvercast * (1.0 - uTelescopeMode * 0.45))) * nightMask;
 
   // Hide stars directly behind the solid full moon disc
   float moonCos = dot(dir, uMoonDir);
@@ -405,11 +473,13 @@ void main() {
 const CORONA_FRAG = /* glsl */ `
 uniform vec3 uMoonTint;
 uniform float uOvercast;
+uniform float uSunAmount;
 uniform float uTelescopeMode;
 varying vec2 vUv;
 
 void main() {
-  float clearMask = 1.0 - smoothstep(0.05, 0.85, uOvercast * (1.0 - uTelescopeMode * 0.35));
+  float nightMask = 1.0 - smoothstep(0.0, 0.55, uSunAmount);
+  float clearMask = (1.0 - smoothstep(0.05, 0.85, uOvercast * (1.0 - uTelescopeMode * 0.35))) * nightMask;
   if (clearMask <= 0.002) discard;
 
   vec2 p = vUv * 2.0 - 1.0;
@@ -442,6 +512,7 @@ void main() {
 const MOON_FRAG = /* glsl */ `
 uniform vec3 uMoonTint;
 uniform float uOvercast;
+uniform float uSunAmount;
 uniform float uTelescopeMode;
 uniform float uTelescopeZoom;
 varying vec2 vUv;
@@ -520,7 +591,8 @@ float craterLayer(vec3 p, float scale) {
 }
 
 void main() {
-  float clearMask = 1.0 - smoothstep(0.10, 0.78, uOvercast * (1.0 - uTelescopeMode * 0.35));
+  float nightMask = 1.0 - smoothstep(0.0, 0.50, uSunAmount);
+  float clearMask = (1.0 - smoothstep(0.10, 0.78, uOvercast * (1.0 - uTelescopeMode * 0.35))) * nightMask;
   if (clearMask <= 0.002) discard;
 
   vec2 p = vUv * 2.0 - 1.0;
@@ -592,6 +664,109 @@ void main() {
 }
 `;
 
+const SUN_CORONA_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uOvercast;
+uniform float uSunAmount;
+varying vec2 vUv;
+
+void main() {
+  float sunVis = smoothstep(0.18, 0.85, uSunAmount) * (1.0 - smoothstep(0.06, 0.86, uOvercast));
+  if (sunVis <= 0.002) discard;
+
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r >= 1.0) discard;
+
+  float edgeFade = smoothstep(1.0, 0.16, r);
+  float innerBloom = exp(-r * 7.6) * 1.25;
+  float midAureole = exp(-r * 3.1) * 0.44;
+  float outerScatter = exp(-r * 1.55) * 0.14;
+
+  // Subtle breathing crepuscular sunrise rays
+  float ang = atan(p.y, p.x);
+  float rayWaveA = 0.5 + 0.5 * sin(ang * 8.0 + uTime * 0.06);
+  float rayWaveB = 0.5 + 0.5 * sin(ang * 13.0 - uTime * 0.04 + 1.7);
+  float rays = pow(rayWaveA * 0.58 + rayWaveB * 0.42, 3.0) * exp(-r * 4.2) * smoothstep(0.06, 0.20, r) * 0.15;
+
+  float glow = (innerBloom + midAureole + outerScatter + rays) * edgeFade * sunVis;
+  if (glow <= 0.001) discard;
+
+  vec3 innerCol = vec3(1.0, 0.94, 0.78);
+  vec3 midCol = vec3(1.0, 0.73, 0.38);
+  vec3 outerCol = vec3(0.96, 0.52, 0.32);
+  vec3 tint = mix(innerCol, midCol, smoothstep(0.05, 0.34, r));
+  tint = mix(tint, outerCol, smoothstep(0.32, 0.82, r));
+
+  vec3 col = tint * glow;
+  gl_FragColor = vec4(col, clamp(glow, 0.0, 1.0));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+const SUN_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uOvercast;
+uniform float uSunAmount;
+uniform float uTelescopeZoom;
+varying vec2 vUv;
+
+float sunHash(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.53);
+  return fract(p.x * p.y);
+}
+
+float sunNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = sunHash(i);
+  float b = sunHash(i + vec2(1.0, 0.0));
+  float c = sunHash(i + vec2(0.0, 1.0));
+  float d = sunHash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+void main() {
+  float sunVis = smoothstep(0.28, 0.90, uSunAmount) * (1.0 - smoothstep(0.14, 0.84, uOvercast));
+  if (sunVis <= 0.002) discard;
+
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r >= 1.0) discard;
+
+  // Crisp solar photosphere core inside r <= 0.64 surrounded by fiery chromospheric bloom
+  float rDisc = r / 0.64;
+  float discMask = 1.0 - smoothstep(0.955, 1.02, rDisc);
+  float mu = sqrt(max(0.0, 1.0 - min(rDisc * rDisc, 1.0)));
+
+  // Subtle photospheric granulation (sharper when peering through the observatory telescope)
+  float granA = sunNoise(p * (14.0 + 14.0 * uTelescopeZoom) + vec2(uTime * 0.08, -uTime * 0.05));
+  float granB = sunNoise(p * (28.0 + 22.0 * uTelescopeZoom) - vec2(uTime * 0.06, uTime * 0.09));
+  float gran = (granA * 0.6 + granB * 0.4 - 0.5) * (0.06 + 0.14 * uTelescopeZoom);
+
+  // Astrophysical limb darkening: blinding white-cream core warming to golden-orange at the solar limb
+  float limb = pow(clamp(mu, 0.02, 1.0), 0.44);
+  vec3 coreCol = vec3(3.4, 2.98, 2.28);
+  vec3 limbCol = vec3(2.35, 1.24, 0.36);
+  vec3 photosphere = mix(limbCol, coreCol, limb) * (1.0 + gran);
+
+  // Soft incandescent chromosphere bloom right outside the disc edge
+  float rimBloom = exp(-max(0.0, rDisc - 0.90) * 5.2) * (1.0 - smoothstep(0.64, 1.0, r));
+  vec3 bloomCol = vec3(1.85, 1.05, 0.42) * rimBloom * 0.72;
+
+  float alpha = clamp(max(discMask, rimBloom * 0.85) * sunVis, 0.0, 1.0);
+  if (alpha <= 0.002) discard;
+
+  vec3 col = mix(bloomCol, photosphere, discMask);
+  gl_FragColor = vec4(col, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
 const CLOUDS_VERT = /* glsl */ `
 varying vec3 vLocalDir;
 void main() {
@@ -606,6 +781,7 @@ uniform vec3 uMoonDir;
 uniform vec3 uSkyColor;
 uniform vec3 uMoonTint;
 uniform float uOvercast;
+uniform float uSunAmount;
 uniform float uTelescopeMode;
 uniform float uTelescopeZoom;
 
@@ -738,25 +914,38 @@ void main() {
 
   vec3 nightCloudDark = uSkyColor * 0.58 + vec3(0.024, 0.032, 0.050);
   vec3 nightCloudRim = uSkyColor * 1.12 + uMoonTint * 0.14;
-  vec3 clearCloudBase = mix(nightCloudRim, nightCloudDark, belly);
+  vec3 nightClearBase = mix(nightCloudRim, nightCloudDark, belly);
 
-  // Overcast brooding slate-gray stratus shading with subtle lower-deck contrast & city light scatter near horizon
-  vec3 overcastDark = uSkyColor * 0.62 + vec3(0.032, 0.038, 0.048);
-  vec3 overcastLight = uSkyColor * 1.28 + vec3(0.088, 0.098, 0.115);
+  // Dawn-lit clouds: warm peach-gold rims facing the rising sun, rosy-mauve bellies away from sun
+  float sunFacing = pow(0.5 + 0.5 * cosMoon, 1.55);
+  vec3 dawnCloudDark = mix(vec3(0.24, 0.24, 0.34), vec3(0.46, 0.33, 0.36), sunFacing * 0.65);
+  vec3 dawnCloudRim = mix(vec3(0.76, 0.58, 0.56), vec3(1.08, 0.78, 0.52), sunFacing);
+  vec3 dawnClearBase = mix(dawnCloudRim, dawnCloudDark, belly);
+  vec3 clearCloudBase = mix(nightClearBase, dawnClearBase, uSunAmount);
+
+  // Overcast brooding slate-gray stratus shading (brighter pewter-warm morning stratus at dawn)
+  vec3 nightOvercastDark = uSkyColor * 0.62 + vec3(0.032, 0.038, 0.048);
+  vec3 nightOvercastLight = uSkyColor * 1.28 + vec3(0.088, 0.098, 0.115);
+  vec3 dawnOvercastDark = uSkyColor * 0.72 + vec3(0.055, 0.060, 0.072);
+  vec3 dawnOvercastLight = uSkyColor * 1.18 + vec3(0.15, 0.14, 0.13);
+  vec3 overcastDark = mix(nightOvercastDark, dawnOvercastDark, uSunAmount);
+  vec3 overcastLight = mix(nightOvercastLight, dawnOvercastLight, uSunAmount);
   float overcastShade = smoothstep(0.22, 0.82, overcastBillow);
   vec3 overcastBase = mix(overcastLight, overcastDark, overcastShade);
   float horizonCityGlow = (1.0 - smoothstep(0.05, 0.48, dir.y)) * uOvercast;
-  overcastBase += vec3(0.048, 0.052, 0.062) * horizonCityGlow;
+  overcastBase += mix(vec3(0.048, 0.052, 0.062), vec3(0.075, 0.068, 0.064), uSunAmount) * horizonCityGlow;
 
   vec3 cloudBase = mix(clearCloudBase, overcastBase, uOvercast);
 
   float scatterAtten = 1.0 - uOvercast * 0.88;
-  vec3 silverScatter = uMoonTint * (
+  vec3 scatterTint = mix(uMoonTint, vec3(1.22, 0.84, 0.46), uSunAmount);
+  vec3 silverScatter = scatterTint * (
     nearMoon * (0.28 + 0.72 * softFringe) +
     wideHalo * (0.08 + 0.18 * softFringe)
-  ) * scatterAtten;
-  vec3 moonTranslucency = uMoonTint * nearMoon * exp(-cloudCover * 1.75) * 0.34 * scatterAtten;
-  vec3 overcastGlow = vec3(0.58, 0.64, 0.74) * overcastDiffuseGlow * (1.15 - overcastShade * 0.5);
+  ) * scatterAtten * (1.0 + 0.35 * uSunAmount);
+  vec3 moonTranslucency = scatterTint * nearMoon * exp(-cloudCover * 1.75) * (0.34 + 0.24 * uSunAmount) * scatterAtten;
+  vec3 overcastGlowTint = mix(vec3(0.58, 0.64, 0.74), vec3(0.95, 0.86, 0.72), uSunAmount);
+  vec3 overcastGlow = overcastGlowTint * overcastDiffuseGlow * (1.15 - overcastShade * 0.5) * (1.0 + 0.75 * uSunAmount);
 
   vec3 finalColor = cloudBase + silverScatter + moonTranslucency + overcastGlow;
   finalColor = mix(uSkyColor, finalColor, horizonMask);
@@ -857,11 +1046,22 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
     },
   ];
 
+  const sunTarget: CelestialTarget = {
+    id: 'sun',
+    name: 'Morning Sun',
+    subtitle: 'Solar Photosphere & Dawn Corona',
+    dir: normDir.clone(),
+    compassDeg: moonCompassDeg,
+    altDeg: moonAltDeg,
+    detectRadiusRad: 0.085,
+  };
+
   const uMoonTint = { value: new THREE.Color(0xd2e4ff) };
   const uSkyColor = { value: new THREE.Color(0x070b14) };
   const uTime = { value: 0 };
   const uMoonDir = { value: normDir.clone() };
   const uOvercast = { value: 0 };
+  const uSunAmount = { value: 0 };
   const uTelescopeMode = { value: 0 };
   const uTelescopeZoom = { value: 0 };
   const uPixelRatio = {
@@ -872,6 +1072,30 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
   // (up to 11km radius / ~19km across-map view) always render cleanly in front of clouds, moon & stars
   const SKY_SCALE = 42;
 
+  // 0. Atmospheric Dawn Sky Dome (warm sunrise gradient behind clouds & sun; hidden at night)
+  const skyDomeGeo = new THREE.SphereGeometry(605 * SKY_SCALE, 48, 28);
+  const skyDomeMat = new THREE.ShaderMaterial({
+    vertexShader: SKY_DOME_VERT,
+    fragmentShader: SKY_DOME_FRAG,
+    uniforms: {
+      uMoonDir,
+      uSkyColor,
+      uSunAmount,
+      uOvercast,
+    },
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    toneMapped: true,
+  });
+  const skyDomeMesh = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+  skyDomeMesh.frustumCulled = false;
+  skyDomeMesh.renderOrder = -50;
+  skyDomeMesh.visible = false;
+  group.add(skyDomeMesh);
+
   // 0A. Deep-Sky Celestial Dome (Milky Way, Nebulae, Galaxies, Saturn & Jupiter)
   const deepSkyGeo = new THREE.SphereGeometry(595 * SKY_SCALE, 56, 32);
   const deepSkyMat = new THREE.ShaderMaterial({
@@ -880,6 +1104,7 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
     uniforms: {
       uTime,
       uOvercast,
+      uSunAmount,
       uTelescopeMode,
       uTelescopeZoom,
       uMoonDir,
@@ -1061,6 +1286,7 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
       uTime,
       uPixelRatio,
       uOvercast,
+      uSunAmount,
       uTelescopeMode,
       uTelescopeZoom,
       uMoonDir,
@@ -1085,6 +1311,7 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
     uniforms: {
       uMoonTint,
       uOvercast,
+      uSunAmount,
       uTelescopeMode,
     },
     transparent: true,
@@ -1101,6 +1328,31 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
   coronaMesh.renderOrder = -30;
   group.add(coronaMesh);
 
+  // 1B. Atmospheric Golden Solar Corona & Crepuscular Rays (dawn preset)
+  const sunCoronaGeo = new THREE.PlaneGeometry(310 * SKY_SCALE, 310 * SKY_SCALE);
+  const sunCoronaMat = new THREE.ShaderMaterial({
+    vertexShader: CORONA_VERT,
+    fragmentShader: SUN_CORONA_FRAG,
+    uniforms: {
+      uTime,
+      uOvercast,
+      uSunAmount,
+    },
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    toneMapped: true,
+  });
+  const sunCoronaMesh = new THREE.Mesh(sunCoronaGeo, sunCoronaMat);
+  sunCoronaMesh.position.copy(normDir).multiplyScalar(556 * SKY_SCALE);
+  sunCoronaMesh.lookAt(0, 0, 0);
+  sunCoronaMesh.frustumCulled = false;
+  sunCoronaMesh.renderOrder = -28;
+  sunCoronaMesh.visible = false;
+  group.add(sunCoronaMesh);
+
   // 2. Bright Full Moon Disc with procedural lunar maria, high-res craters & Tycho/Copernicus rays
   const moonGeo = new THREE.PlaneGeometry(54 * SKY_SCALE, 54 * SKY_SCALE);
   const moonMat = new THREE.ShaderMaterial({
@@ -1109,6 +1361,7 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
     uniforms: {
       uMoonTint,
       uOvercast,
+      uSunAmount,
       uTelescopeMode,
       uTelescopeZoom,
     },
@@ -1125,7 +1378,32 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
   moonMesh.renderOrder = -20;
   group.add(moonMesh);
 
-  // 3. Drifting Celestial Cloud Dome (inside moon radius so clouds pass in front & partly obscure it)
+  // 2B. Radiant Morning Sun Disc with limb darkening & chromosphere bloom (replaces moon at dawn)
+  const sunGeo = new THREE.PlaneGeometry(42 * SKY_SCALE, 42 * SKY_SCALE);
+  const sunMat = new THREE.ShaderMaterial({
+    vertexShader: MOON_VERT,
+    fragmentShader: SUN_FRAG,
+    uniforms: {
+      uTime,
+      uOvercast,
+      uSunAmount,
+      uTelescopeZoom,
+    },
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    toneMapped: true,
+  });
+  const sunMesh = new THREE.Mesh(sunGeo, sunMat);
+  sunMesh.position.copy(normDir).multiplyScalar(553 * SKY_SCALE);
+  sunMesh.lookAt(0, 0, 0);
+  sunMesh.frustumCulled = false;
+  sunMesh.renderOrder = -18;
+  sunMesh.visible = false;
+  group.add(sunMesh);
+
+  // 3. Drifting Celestial Cloud Dome (inside moon/sun radius so clouds pass in front & partly obscure it)
   const cloudGeo = new THREE.SphereGeometry(525 * SKY_SCALE, 64, 36);
   const cloudMat = new THREE.ShaderMaterial({
     vertexShader: CLOUDS_VERT,
@@ -1136,6 +1414,7 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
       uSkyColor,
       uMoonTint,
       uOvercast,
+      uSunAmount,
       uTelescopeMode,
       uTelescopeZoom,
     },
@@ -1152,6 +1431,10 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
   group.add(cloudMesh);
 
   const findCelestialTarget = (dir: THREE.Vector3): CelestialTarget | null => {
+    if (uSunAmount.value > 0.5) {
+      const dot = THREE.MathUtils.clamp(dir.dot(sunTarget.dir), -1, 1);
+      return Math.acos(dot) <= sunTarget.detectRadiusRad ? sunTarget : null;
+    }
     let best: CelestialTarget | null = null;
     let bestAngle = Infinity;
     for (let i = 0; i < celestialTargets.length; i++) {
@@ -1177,13 +1460,15 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
       moonTint,
       overcast = 0,
       telescopeMode = 0,
-      telescopeZoom = 0
+      telescopeZoom = 0,
+      sunAmount = 0
     ) => {
       group.position.copy(cameraPos);
       uTime.value = elapsed;
       uSkyColor.value.copy(skyColor);
       uMoonTint.value.copy(moonTint);
       uOvercast.value = THREE.MathUtils.clamp(overcast, 0, 1);
+      uSunAmount.value = THREE.MathUtils.clamp(sunAmount, 0, 1);
       uTelescopeMode.value = THREE.MathUtils.clamp(telescopeMode, 0, 1);
       uTelescopeZoom.value = THREE.MathUtils.clamp(telescopeZoom, 0, 1);
       if (typeof window !== 'undefined') {
@@ -1191,20 +1476,31 @@ export function createMoonSky(moonDirection: THREE.Vector3): MoonSkySystem {
       }
       const effectiveOvercast = uOvercast.value * (1 - uTelescopeMode.value * 0.35);
       const showCelestial = effectiveOvercast < 0.88;
-      moonMesh.visible = showCelestial;
-      coronaMesh.visible = showCelestial;
-      starPoints.visible = showCelestial;
-      deepSkyMesh.visible = showCelestial;
+      const sunVal = uSunAmount.value;
+      skyDomeMesh.visible = sunVal > 0.002;
+      moonMesh.visible = showCelestial && sunVal < 0.52;
+      coronaMesh.visible = showCelestial && sunVal < 0.57;
+      starPoints.visible = showCelestial && sunVal < 0.65;
+      deepSkyMesh.visible = showCelestial && sunVal < 0.68;
+      const showSun = uOvercast.value < 0.88 && sunVal > 0.18;
+      sunCoronaMesh.visible = showSun;
+      sunMesh.visible = showSun && sunVal > 0.28;
     },
     dispose: () => {
+      skyDomeGeo.dispose();
+      skyDomeMat.dispose();
       deepSkyGeo.dispose();
       deepSkyMat.dispose();
       starGeo.dispose();
       starMat.dispose();
       coronaGeo.dispose();
       coronaMat.dispose();
+      sunCoronaGeo.dispose();
+      sunCoronaMat.dispose();
       moonGeo.dispose();
       moonMat.dispose();
+      sunGeo.dispose();
+      sunMat.dispose();
       cloudGeo.dispose();
       cloudMat.dispose();
     },

@@ -202,17 +202,17 @@ const PRESETS: Record<AtmospherePreset, PresetConfig> = {
     shadowOpacity: 0.42,
   },
   dawn: {
-    skyHex: 0x11121d,
-    fogDensity: 0.0092,
-    hemiSky: 0x3f435e,
-    hemiGround: 0x0f0d12,
-    hemiIntensity: 0.28,
-    keyColor: 0xd6e0fa,
-    keyIntensity: 1.50,
-    rimColor: 0x4b5c80,
-    rimIntensity: 0.44,
-    shadowTint: 0x080814,
-    shadowOpacity: 0.44,
+    skyHex: 0xb09288,
+    fogDensity: 0.0064,
+    hemiSky: 0x9ec0e8,
+    hemiGround: 0x5a463d,
+    hemiIntensity: 0.95,
+    keyColor: 0xffcfa0,
+    keyIntensity: 2.65,
+    rimColor: 0x8fb0de,
+    rimIntensity: 0.55,
+    shadowTint: 0x1e2b4a,
+    shadowOpacity: 0.42,
   },
 };
 
@@ -243,11 +243,20 @@ const _targetHemiSky = new THREE.Color();
 const _targetHemiGround = new THREE.Color();
 const _targetKeyColor = new THREE.Color();
 const _targetRimColor = new THREE.Color();
+const _targetShadowTint = new THREE.Color();
 const _overcastSkyColor = new THREE.Color();
 const _overcastHemiSky = new THREE.Color(0x4b5769);
 const _overcastHemiGround = new THREE.Color(0x0c0f14);
 const _overcastKeyColor = new THREE.Color(0x9fb0c8);
 const _overcastRimColor = new THREE.Color(0x4a5b72);
+const _dawnOvercastHemiSky = new THREE.Color(0x8e9bb0);
+const _dawnOvercastHemiGround = new THREE.Color(0x3a3f48);
+const _dawnOvercastKeyColor = new THREE.Color(0xd2d9e4);
+const _dawnOvercastRimColor = new THREE.Color(0x7c8a9e);
+const _blendedOvercastHemiSky = new THREE.Color();
+const _blendedOvercastHemiGround = new THREE.Color();
+const _blendedOvercastKeyColor = new THREE.Color();
+const _blendedOvercastRimColor = new THREE.Color();
 const EMPTY_AIRSHIP_GROUPS: THREE.Group[] = [];
 const _dustDrawSize = new THREE.Vector2();
 
@@ -359,6 +368,9 @@ export class ExplorationEngine {
   private dustBaseOffsets: Float32Array;
 
   private currentPreset: AtmospherePreset = 'dusk';
+  private sunAmount = 0;
+  private currentShadowTint = new THREE.Color(PRESETS.dusk.shadowTint);
+  private currentShadowOpacity = PRESETS.dusk.shadowOpacity;
   private seed: number;
 
   // Player & Camera state
@@ -2111,15 +2123,39 @@ export class ExplorationEngine {
     if (enabled !== this.appliedHighlightsEnabled) {
       this.appliedHighlightsEnabled = enabled;
       this.scene.environment = enabled ? this.pmremTexture : null;
-      this.scene.environmentIntensity = enabled ? 0.20 : 0;
+      this.scene.environmentIntensity = enabled
+        ? THREE.MathUtils.lerp(0.20, 0.46, this.sunAmount)
+        : 0;
       this.mats.setHighlightsEnabled(enabled);
       this.city.setSpecularEnabled(enabled);
     }
     this.emitTelemetryNow();
   }
 
-  public setAtmospherePreset(preset: AtmospherePreset): void {
+  public setAtmospherePreset(preset: AtmospherePreset, immediate = false): void {
     this.currentPreset = preset;
+    if (immediate) {
+      const p = PRESETS[preset];
+      this.sunAmount = preset === 'dawn' ? 1 : 0;
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.setHex(p.skyHex);
+      }
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.color.setHex(p.skyHex);
+        this.scene.fog.density = this.wireframeMode ? 0 : p.fogDensity;
+      }
+      this.hemiLight.color.setHex(p.hemiSky);
+      this.hemiLight.groundColor.setHex(p.hemiGround);
+      this.hemiLight.intensity = p.hemiIntensity;
+      this.keyLight.color.setHex(p.keyColor);
+      this.keyLight.intensity = p.keyIntensity;
+      this.rimLight.color.setHex(p.rimColor);
+      this.rimLight.intensity = p.rimIntensity;
+      this.currentShadowTint.setHex(p.shadowTint);
+      this.currentShadowOpacity = p.shadowOpacity;
+      this.mats.setAtmosphereSun(this.sunAmount);
+      this.city.setAtmosphereSun(this.sunAmount);
+    }
   }
 
   public regenerateCity(newSeed: number): void {
@@ -2148,6 +2184,7 @@ export class ExplorationEngine {
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setWaterShaderMode(this.waterShaderMode);
     this.city.setSpecularEnabled(this.appliedHighlightsEnabled);
+    this.city.setAtmosphereSun(this.sunAmount);
     this.perfMonitor.resetWarmup();
     this.scene.add(this.city.rootGroup);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
@@ -5383,40 +5420,52 @@ export class ExplorationEngine {
       this.weatherMode === 'storm' ? 1.0 : this.weatherMode === 'rain' ? 0.78 : 0.0;
     const targetOvercast =
       this.weatherMode === 'storm' ? 1.0 : this.weatherMode === 'rain' ? 0.88 : 0.0;
+    const targetSun = this.currentPreset === 'dawn' ? 1.0 : 0.0;
     this.rainIntensity = THREE.MathUtils.damp(this.rainIntensity, targetRain, 2.2, delta);
     this.overcastAmount = THREE.MathUtils.damp(this.overcastAmount, targetOvercast, 1.8, delta);
+    this.sunAmount = THREE.MathUtils.damp(this.sunAmount, targetSun, 2.6, delta);
+    if (Math.abs(this.sunAmount - targetSun) < 0.0005) {
+      this.sunAmount = targetSun;
+    }
     const ov = this.overcastAmount;
+    const sun = this.sunAmount;
 
     _targetSkyColor.setHex(p.skyHex);
     _targetHemiSky.setHex(p.hemiSky);
     _targetHemiGround.setHex(p.hemiGround);
     _targetKeyColor.setHex(p.keyColor);
     _targetRimColor.setHex(p.rimColor);
+    _targetShadowTint.setHex(p.shadowTint);
 
     if (ov > 0.001) {
-      // Overcast slate-gray cloud sky & diffused damp atmosphere
+      // Overcast slate-gray cloud sky & diffused damp atmosphere (brighter pewter-slate at dawn)
       const overcastSkyHex =
         this.currentPreset === 'midnight'
           ? 0x0f141d
           : this.currentPreset === 'dawn'
-            ? 0x1e2430
+            ? 0x6f7989
             : 0x161c26;
       _overcastSkyColor.setHex(overcastSkyHex);
+      _blendedOvercastHemiSky.copy(_overcastHemiSky).lerp(_dawnOvercastHemiSky, sun);
+      _blendedOvercastHemiGround.copy(_overcastHemiGround).lerp(_dawnOvercastHemiGround, sun);
+      _blendedOvercastKeyColor.copy(_overcastKeyColor).lerp(_dawnOvercastKeyColor, sun);
+      _blendedOvercastRimColor.copy(_overcastRimColor).lerp(_dawnOvercastRimColor, sun);
       _targetSkyColor.lerp(_overcastSkyColor, ov);
-      _targetHemiSky.lerp(_overcastHemiSky, ov * 0.85);
-      _targetHemiGround.lerp(_overcastHemiGround, ov * 0.7);
-      _targetKeyColor.lerp(_overcastKeyColor, ov * 0.8);
-      _targetRimColor.lerp(_overcastRimColor, ov * 0.75);
+      _targetHemiSky.lerp(_blendedOvercastHemiSky, ov * 0.85);
+      _targetHemiGround.lerp(_blendedOvercastHemiGround, ov * 0.7);
+      _targetKeyColor.lerp(_blendedOvercastKeyColor, ov * 0.8);
+      _targetRimColor.lerp(_blendedOvercastRimColor, ov * 0.75);
     }
 
     const targetFogDensity = p.fogDensity * (1.0 + ov * (this.weatherMode === 'storm' ? 0.45 : 0.30));
 
     const lambda = 2.6;
+    const lerpAlpha = 1 - Math.exp(-lambda * delta);
     if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.lerp(_targetSkyColor, 1 - Math.exp(-lambda * delta));
+      this.scene.background.lerp(_targetSkyColor, lerpAlpha);
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.lerp(_targetSkyColor, 1 - Math.exp(-lambda * delta));
+      this.scene.fog.color.lerp(_targetSkyColor, lerpAlpha);
       this.scene.fog.density = this.wireframeMode
         ? 0
         : THREE.MathUtils.damp(this.scene.fog.density, targetFogDensity, lambda, delta);
@@ -5427,16 +5476,17 @@ export class ExplorationEngine {
       this.playerPos.y,
       this.playerPos.z
     );
-    const hemiFloor = 0.14;
+    const hemiFloor = THREE.MathUtils.lerp(0.14, 0.05, sun);
     const envFloor = 0.055;
+    const outdoorEnv = THREE.MathUtils.lerp(0.20, 0.46, sun) * (1.0 - ov * 0.30 * sun);
 
-    // Overcast cloud blanket diffuses harsh moonlight into softer ambient sky light
-    const overcastHemiBoost = 1.0 + ov * 0.55;
-    const overcastKeyAtten = 1.0 - ov * 0.56;
+    // Overcast clouds diffuse harsh moonlight softly at night and dampen direct morning brightness at dawn
+    const overcastHemiBoost = 1.0 + ov * THREE.MathUtils.lerp(0.55, -0.22, sun);
+    const overcastKeyAtten = 1.0 - ov * THREE.MathUtils.lerp(0.56, 0.68, sun);
     const overcastRimAtten = 1.0 - ov * 0.30;
 
-    this.hemiLight.color.lerp(_targetHemiSky, 1 - Math.exp(-lambda * delta));
-    this.hemiLight.groundColor.lerp(_targetHemiGround, 1 - Math.exp(-lambda * delta));
+    this.hemiLight.color.lerp(_targetHemiSky, lerpAlpha);
+    this.hemiLight.groundColor.lerp(_targetHemiGround, lerpAlpha);
     this.hemiLight.intensity = THREE.MathUtils.damp(
       this.hemiLight.intensity,
       p.hemiIntensity * overcastHemiBoost * (hemiFloor + (1 - hemiFloor) * exteriorLightScale),
@@ -5444,14 +5494,14 @@ export class ExplorationEngine {
       delta
     );
 
-    this.keyLight.color.lerp(_targetKeyColor, 1 - Math.exp(-lambda * delta));
+    this.keyLight.color.lerp(_targetKeyColor, lerpAlpha);
     this.keyLight.intensity = THREE.MathUtils.damp(
       this.keyLight.intensity,
       p.keyIntensity * overcastKeyAtten * exteriorLightScale,
       lambda,
       delta
     );
-    this.rimLight.color.lerp(_targetRimColor, 1 - Math.exp(-lambda * delta));
+    this.rimLight.color.lerp(_targetRimColor, lerpAlpha);
     this.rimLight.intensity = THREE.MathUtils.damp(
       this.rimLight.intensity,
       p.rimIntensity * overcastRimAtten * exteriorLightScale,
@@ -5461,11 +5511,21 @@ export class ExplorationEngine {
     this.scene.environmentIntensity = this.appliedHighlightsEnabled
       ? THREE.MathUtils.damp(
           this.scene.environmentIntensity,
-          envFloor + (0.20 - envFloor) * exteriorLightScale,
+          envFloor + (outdoorEnv - envFloor) * exteriorLightScale,
           lambda,
           delta
         )
       : 0;
+
+    this.currentShadowTint.lerp(_targetShadowTint, lerpAlpha);
+    this.currentShadowOpacity = THREE.MathUtils.damp(
+      this.currentShadowOpacity,
+      p.shadowOpacity * (1.0 - ov * 0.58),
+      lambda,
+      delta
+    );
+    this.mats.setAtmosphereSun(sun);
+    this.city.setAtmosphereSun(sun);
   }
 
   /**
@@ -7230,7 +7290,8 @@ export class ExplorationEngine {
         this.keyLight.color,
         this.overcastAmount,
         this.telescopeModeBlend,
-        this.telescopeZoomBlend
+        this.telescopeZoomBlend,
+        this.sunAmount
       );
 
       let hasShelter = false;
@@ -7735,8 +7796,8 @@ export class ExplorationEngine {
             this.city.getSkiChaletSystem().hasVisibleCars() ||
             this.city.getScienceInstallationSystem().hasVisibleDynamicCasters() ||
             this.scienceJeep.isVisible()),
-        shadowTintHex: p.shadowTint,
-        shadowOpacity: p.shadowOpacity * (1.0 - this.overcastAmount * 0.58),
+        shadowTintHex: this.currentShadowTint.getHex(),
+        shadowOpacity: this.currentShadowOpacity,
         fogDensity,
         searchlights: this.searchlightScratch,
         trainHeadlights: this.trainHeadlightScratch,

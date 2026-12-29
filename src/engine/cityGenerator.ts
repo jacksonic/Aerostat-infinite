@@ -300,6 +300,7 @@ export interface CityGenerator {
   areCargoShipsVisible: () => boolean;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
   setSpecularEnabled: (enabled: boolean) => void;
+  setAtmosphereSun: (sunAmount: number) => void;
   setFountainParticleScale: (scale: number) => void;
   getFountainParticleStats: () => {
     scale: number;
@@ -3745,6 +3746,10 @@ export function createCityGenerator(
     syncBeachWaterMaterials();
   };
 
+  const setAtmosphereSun = (sunAmount: number): void => {
+    riverBlock.setAtmosphereSun(sunAmount);
+  };
+
   const setFountainParticleScale = (scale: number): void => {
     builderCtx.fountainParticles.setParticleScale(scale);
   };
@@ -3924,6 +3929,7 @@ export function createCityGenerator(
     areCargoShipsVisible,
     setWaterShaderMode,
     setSpecularEnabled,
+    setAtmosphereSun,
     setFountainParticleScale,
     getFountainParticleStats,
     updateFountainParticles,

@@ -145,7 +145,7 @@ export default function App() {
     engineRef.current = engine;
 
     if (initialLocation?.pose) engine.setPlayerPose(initialLocation.pose);
-    if (initialLocation?.preset) engine.setAtmospherePreset(initialLocation.preset);
+    if (initialLocation?.preset) engine.setAtmospherePreset(initialLocation.preset, true);
     if (initialLocation?.weatherMode) engine.setWeatherMode(initialLocation.weatherMode);
     if (initialLocation?.fidelityMode) engine.setFidelityMode(initialLocation.fidelityMode);
     // The link has been consumed; later reloads resume from the auto-save.
