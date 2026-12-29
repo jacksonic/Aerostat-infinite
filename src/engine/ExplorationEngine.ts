@@ -204,7 +204,7 @@ const PRESETS: Record<AtmospherePreset, PresetConfig> = {
   },
   dawn: {
     skyHex: 0xb09288,
-    fogDensity: 0.0064,
+    fogDensity: 0.0030,
     hemiSky: 0x9ec0e8,
     hemiGround: 0x5a463d,
     hemiIntensity: 0.95,
