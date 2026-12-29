@@ -3147,14 +3147,114 @@ function buildDistantOceanColossus(
   ringMesh.position.set(0, 0, ringZ);
   root.add(ringMesh);
 
-  // Aged brass nose cap & mooring cone at +Z
-  const noseCapGeo = new THREE.ConeGeometry(colossusMaxR * 0.34, 34, 12);
+  // Compact aged brass nose cap & mooring cone at +Z
+  const noseCapGeo = new THREE.ConeGeometry(colossusMaxR * 0.16, 14, 12);
   noseCapGeo.rotateX(Math.PI / 2);
   scaleGeoUV(noseCapGeo, 2, 2);
   sharedGeos.push(noseCapGeo);
   const noseCap = registerMesh(new THREE.Mesh(noseCapGeo, brassMat));
-  noseCap.position.set(0, 0, colossusHalfLen - 6);
+  noseCap.position.set(0, 0, colossusHalfLen - 3);
   root.add(noseCap);
+
+  // Monumental brass Art Deco Trident protruding forward from the Colossus nose tip (single merged draw call)
+  const tridentParts: THREE.BufferGeometry[] = [];
+  const tridentMat4 = new THREE.Matrix4();
+  const tridentQuat = new THREE.Quaternion();
+  const tridentPos = new THREE.Vector3();
+  const tridentScale = new THREE.Vector3(1, 1, 1);
+  const tridentUp = new THREE.Vector3(0, 1, 0);
+  const tridentDir = new THREE.Vector3();
+
+  const pushTridentGeo = (
+    raw: THREE.BufferGeometry,
+    px: number,
+    py: number,
+    pz: number,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ) => {
+    const g = raw.index ? raw.toNonIndexed() : raw;
+    if (raw.index) raw.dispose();
+    tridentQuat.setFromEuler(new THREE.Euler(rx, ry, rz));
+    tridentPos.set(px, py, pz);
+    tridentMat4.compose(tridentPos, tridentQuat, tridentScale);
+    g.applyMatrix4(tridentMat4);
+    tridentParts.push(g);
+  };
+
+  const pushTridentSeg = (
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    rBot: number,
+    rTop: number,
+    radialSegs = 8
+  ) => {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.01) return;
+    tridentDir.set(dx / len, dy / len, dz / len);
+    tridentQuat.setFromUnitVectors(tridentUp, tridentDir);
+    tridentPos.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+    tridentMat4.compose(tridentPos, tridentQuat, tridentScale);
+    const raw = new THREE.CylinderGeometry(rTop, rBot, len, radialSegs);
+    const g = raw.toNonIndexed();
+    raw.dispose();
+    g.applyMatrix4(tridentMat4);
+    tridentParts.push(g);
+  };
+
+  const tridentBaseZ = colossusHalfLen + 1;
+  const tridentForkZ = colossusHalfLen + 24;
+  const tridentOuterX = 11.5;
+  const tridentOuterStartZ = tridentForkZ + 10;
+  const tridentCenterTipZ = colossusHalfLen + 58;
+  const tridentOuterTipZ = colossusHalfLen + 50;
+
+  // Main central shaft + base & fork collars
+  pushTridentSeg(0, 0, tridentBaseZ, 0, 0, tridentCenterTipZ - 11, 1.35, 0.9, 8);
+  pushTridentGeo(new THREE.CylinderGeometry(2.1, 2.3, 2.2, 10), 0, 0, tridentBaseZ + 4, Math.PI / 2);
+  pushTridentGeo(new THREE.CylinderGeometry(2.0, 2.0, 2.6, 10), 0, 0, tridentForkZ, Math.PI / 2);
+  // Central spearhead + twin swept barbs
+  pushTridentSeg(0, 0, tridentCenterTipZ - 11, 0, 0, tridentCenterTipZ, 1.95, 0.08, 8);
+  for (const sgn of [-1, 1] as const) {
+    pushTridentSeg(sgn * 0.9, 0, tridentCenterTipZ - 9.5, sgn * 3.1, 0, tridentCenterTipZ - 14.5, 0.55, 0.14, 6);
+  }
+  // Swept Art Deco fork arms + outer barbed prongs
+  for (const sgn of [-1, 1] as const) {
+    // Swept shoulder from central fork collar out to outer prong base
+    pushTridentSeg(0, 0, tridentForkZ, sgn * 7.2, 0, tridentForkZ + 3.2, 1.15, 0.95, 8);
+    pushTridentSeg(sgn * 7.2, 0, tridentForkZ + 3.2, sgn * tridentOuterX, 0, tridentOuterStartZ, 0.95, 0.82, 8);
+    // Outer prong shaft
+    pushTridentSeg(sgn * tridentOuterX, 0, tridentOuterStartZ, sgn * tridentOuterX, 0, tridentOuterTipZ - 9.5, 0.82, 0.68, 8);
+    // Outer spearhead + outward barb
+    pushTridentSeg(sgn * tridentOuterX, 0, tridentOuterTipZ - 9.5, sgn * tridentOuterX, 0, tridentOuterTipZ, 1.55, 0.08, 8);
+    pushTridentSeg(
+      sgn * (tridentOuterX + 0.6),
+      0,
+      tridentOuterTipZ - 8.2,
+      sgn * (tridentOuterX + 2.6),
+      0,
+      tridentOuterTipZ - 12.6,
+      0.46,
+      0.12,
+      6
+    );
+  }
+
+  const mergedTridentGeo = mergeGeometries(tridentParts, false);
+  for (let i = 0; i < tridentParts.length; i++) tridentParts[i].dispose();
+  if (mergedTridentGeo) {
+    scaleGeoUV(mergedTridentGeo, 2, 2);
+    sharedGeos.push(mergedTridentGeo);
+    root.add(registerMesh(new THREE.Mesh(mergedTridentGeo, brassMat)));
+  }
 
   // 4 low-detail swept cruciform tail fins near stern (matching core zeppelinFin material)
   const finShape = new THREE.Shape();
@@ -3455,7 +3555,7 @@ function buildDistantOceanColossus(
     }
   }
   const occNosePole = colOccPos.length / 3;
-  colOccPos.push(0, 0, colossusHalfLen + 10);
+  colOccPos.push(0, 0, colossusHalfLen + 4);
   for (let s = 0; s < occRadial; s++) {
     const next = (s + 1) % occRadial;
     colOccIdx.push(0, 1 + next, 1 + s);
@@ -3476,6 +3576,30 @@ function buildDistantOceanColossus(
   for (let s = 0; s < occRadial; s++) {
     const next = (s + 1) % occRadial;
     colOccIdx.push(occLastRing + s, occLastRing + next, occNosePole);
+  }
+  // Watertight shadow occluders for the nose Trident (central shaft, fork crossbar, and outer prongs)
+  appendBoxToRaw(
+    colOccPos,
+    colOccIdx,
+    2.2,
+    2.2,
+    tridentCenterTipZ - tridentBaseZ,
+    0,
+    0,
+    (tridentBaseZ + tridentCenterTipZ) * 0.5
+  );
+  appendBoxToRaw(colOccPos, colOccIdx, tridentOuterX * 2 + 1.6, 1.8, 3.0, 0, 0, tridentForkZ + 4.5);
+  for (const sgn of [-1, 1] as const) {
+    appendBoxToRaw(
+      colOccPos,
+      colOccIdx,
+      1.6,
+      1.6,
+      tridentOuterTipZ - tridentOuterStartZ,
+      sgn * tridentOuterX,
+      0,
+      (tridentOuterStartZ + tridentOuterTipZ) * 0.5
+    );
   }
   for (let i = 0; i < colossusGondolaSlots.length; i++) {
     const slot = colossusGondolaSlots[i];
