@@ -2487,7 +2487,8 @@ export function createUnionSubwayVaultGenerator(
         undergroundRotGroup,
         colliders,
         lightAnchors,
-        undergroundLights
+        undergroundLights,
+        undergroundOccluders
       );
     }
 

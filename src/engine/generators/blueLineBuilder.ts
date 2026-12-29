@@ -9,7 +9,13 @@ import {
   LightAnchor,
   RotatedFloorSlab,
   RotatedStairFlight,
+  StaticOccluderRecord,
 } from '../../types/world';
+import {
+  StaticShadowCaster,
+  buildStaticOccluderRecord,
+  buildStaticPerspectiveShadowVolumeGeometry,
+} from '../shadowVolumes';
 import {
   BLUE_CEIL_Y,
   BLUE_CENTER_SEG_BREAKS,
@@ -39,6 +45,7 @@ import {
   getBlueLineStationAtBlock,
   getBlueTunnelSlicesForBlock,
 } from './blueLinePath';
+import { createBlueLineEgyptianKit } from './blueLineEgyptian';
 import {
   CityBuilderContext,
   DIAG_FLOOR_Y,
@@ -293,12 +300,14 @@ export interface BlueLineBuilder {
     undergroundGroup: THREE.Group,
     colliders: CollisionBox[],
     lightAnchors: LightAnchor[],
-    undergroundLights: ConeLightData[]
+    undergroundLights: ConeLightData[],
+    undergroundOccluders?: StaticOccluderRecord[]
   ) => void;
 }
 
 export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder {
-  const { mats, regMat, blueSigMat } = ctx;
+  const { mats, regMat, blueSigMat, pushStaticBoxCaster } = ctx;
+  const egypt = createBlueLineEgyptianKit(ctx);
 
   // Royal sapphire-blue ceramic mosaic accent material for Blue Line walls, ribs & trim
   const blueMosaicMat = regMat(
@@ -856,6 +865,19 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     const rotFloors: RotatedFloorSlab[] = [];
     const rotStairs: RotatedStairFlight[] = [];
     const ugLights: ConeLightData[] = [];
+    const ugCasters: StaticShadowCaster[] = [];
+
+    const pushRotCaster = (
+      lu: number,
+      ly: number,
+      lv: number,
+      w: number,
+      h: number,
+      d: number
+    ) => {
+      const [wx, wz] = localRotatedToWorldXZ(lu, lv, cx, cz, yaw);
+      pushStaticBoxCaster(ugCasters, wx, wz, 0, 0, ly, 0, w, h, d, 0, yaw, 0);
+    };
 
     // -------------------------------------------------------------------------
     // A. Upper Transfer Pit & Mezzanine (-6.0 Green Platform -> -10.5 -> -15.0)
@@ -874,13 +896,28 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     bluePitSide.position.set(-13.1, -2.25, -7.15);
     ug.add(bluePitGantry, bluePitSide);
 
-    // Pit guardrails on Green Level (-6.0)
-    addLocalBox(bakeGroup, mats.agedBrass, 7.2, 0.10, 0.14, -13.1, -4.95, -10.56, 6);
-    addLocalBox(bakeGroup, mats.agedBrass, 7.2, 0.10, 0.14, -13.1, -4.95, -7.04, 6);
-    addLocalBox(bakeGroup, mats.agedBrass, 0.14, 0.10, 3.66, -9.55, -4.95, -8.8, 6);
+    // Egyptian Revival Pit Guardrails & Gilded Lotus Finials on Green Level (-6.0)
+    addLocalBox(bakeGroup, egypt.goldMat, 7.2, 0.10, 0.16, -13.1, -4.95, -10.56, 6);
+    addLocalBox(bakeGroup, egypt.goldMat, 7.2, 0.10, 0.16, -13.1, -4.95, -7.04, 6);
+    addLocalBox(bakeGroup, egypt.goldMat, 0.16, 0.10, 3.66, -9.55, -4.95, -8.8, 6);
     addLocalBox(bakeGroup, blueMosaicMat, 7.2, 0.95, 0.12, -13.1, -5.52, -10.56, 8);
     addLocalBox(bakeGroup, blueMosaicMat, 7.2, 0.95, 0.12, -13.1, -5.52, -7.04, 8);
     addLocalBox(bakeGroup, blueMosaicMat, 0.12, 0.95, 3.66, -9.55, -5.52, -8.8, 8);
+    egypt.addFriezeBand(bakeGroup, regTmp, 7.0, 0.34, 0.04, -13.1, -5.36, -6.96, 'z', 2.2);
+    egypt.addFriezeBand(bakeGroup, regTmp, 7.0, 0.34, 0.04, -13.1, -5.36, -10.64, 'z', 2.2);
+    // Corner miniature gilded pyramidion finials marking the Egyptian Blue Line descent
+    for (const [fx, fz] of [
+      [-16.6, -10.56],
+      [-16.6, -7.04],
+      [-9.55, -10.56],
+      [-9.55, -7.04],
+    ] as Array<[number, number]>) {
+      addLocalBox(bakeGroup, egypt.basaltMat, 0.24, 1.12, 0.24, fx, -5.44, fz, 4);
+      const fin = new THREE.Mesh(regTmp(new THREE.ConeGeometry(0.16, 0.28, 4)), egypt.goldMat);
+      fin.position.set(fx, -4.74, fz);
+      fin.rotation.y = Math.PI / 4;
+      bakeGroup.add(fin);
+    }
 
     rec.colliders.push(
       // North pit guardrail & shaft wall flush at z = -10.50 across Flight 1 + Landing 1 (x ∈ [-16.6, -5.8])
@@ -932,7 +969,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       yLow: BLUE_MEZZ_Y,
       yHigh: -10.5,
     });
-    // Spacious Sapphire Transfer Mezzanine (y = -15.0, x ∈ [-14.0, +14.0], z ∈ [-14.0, +14.0])
+    // Spacious Egyptian Revival Transfer Mezzanine (y = -15.0, x ∈ [-14.0, +14.0], z ∈ [-14.0, +14.0])
     const mezzHalf = 14.0;
     const mezzCeilY = BLUE_MEZZ_Y + 3.65; // -11.35
 
@@ -951,17 +988,93 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     addLocalBox(bakeGroup, mats.sootConcrete, 3.6, 0.34, 6.8, -7.8, mezzCeilY, -10.6, 8); // North of F2: z ∈ [-14.0, -7.2]
     addLocalBox(bakeGroup, mats.sootConcrete, 3.6, 0.34, 14.0, -7.8, mezzCeilY, 7.0, 10); // South of F2: z ∈ [0.0, +14.0]
 
-    // Mezzanine perimeter walls at x = ±14.0, z = ±14.0 (y = -15.0 .. -11.3) + cleanly offset sapphire mosaic trim bands
+    // Mezzanine perimeter walls at x = ±14.0, z = ±14.0 (y = -15.0 .. -11.3) + Egyptian frieze, cavetto cornice & pilasters
     const mezzWallH = 3.7;
     const mezzWallMidY = BLUE_MEZZ_Y + mezzWallH * 0.5;
     addLocalBox(bakeGroup, mats.subwayTileWall, mezzHalf * 2 + 0.4, mezzWallH, 0.36, 0, mezzWallMidY, mezzHalf, 12);
     addLocalBox(bakeGroup, mats.subwayTileWall, mezzHalf * 2 + 0.4, mezzWallH, 0.36, 0, mezzWallMidY, -mezzHalf, 12);
     addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, mezzWallH, mezzHalf * 2 + 0.4, mezzHalf, mezzWallMidY, 0, 12);
     addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, mezzWallH, mezzHalf * 2 + 0.4, -mezzHalf, mezzWallMidY, 0, 12);
-    // Offset 0.04m proud of the ±13.82 inner wall faces so zero coplanar faces ever occur
+    // Offset cleanly proud of ±13.82 inner wall faces so zero coplanar faces ever occur
     for (const sgn of [-1, 1] as const) {
-      addLocalBox(bakeGroup, blueMosaicMat, mezzHalf * 2 - 0.6, 0.38, 0.06, 0, BLUE_MEZZ_Y + 2.35, sgn * (mezzHalf - 0.25), 10);
-      addLocalBox(bakeGroup, blueMosaicMat, 0.06, 0.38, mezzHalf * 2 - 0.6, sgn * (mezzHalf - 0.25), BLUE_MEZZ_Y + 2.35, 0, 10);
+      addLocalBox(bakeGroup, blueMosaicMat, mezzHalf * 2 - 0.6, 0.38, 0.06, 0, BLUE_MEZZ_Y + 2.25, sgn * (mezzHalf - 0.25), 10);
+      addLocalBox(bakeGroup, blueMosaicMat, 0.06, 0.38, mezzHalf * 2 - 0.6, sgn * (mezzHalf - 0.25), BLUE_MEZZ_Y + 2.25, 0, 10);
+      // Egyptian Hieroglyphic Frieze Band + Gold Cavetto Cornice around Mezzanine perimeter
+      egypt.addFriezeBand(bakeGroup, regTmp, mezzHalf * 2 - 0.8, 0.46, 0.05, 0, BLUE_MEZZ_Y + 2.74, sgn * (mezzHalf - 0.255), 'z', 2.4);
+      egypt.addFriezeBand(bakeGroup, regTmp, 0.05, 0.46, mezzHalf * 2 - 0.8, sgn * (mezzHalf - 0.255), BLUE_MEZZ_Y + 2.74, 0, 'x', 2.4);
+      addLocalBox(bakeGroup, egypt.goldMat, mezzHalf * 2 - 0.4, 0.14, 0.18, 0, mezzCeilY - 0.24, sgn * (mezzHalf - 0.26), 8);
+      addLocalBox(bakeGroup, egypt.goldMat, 0.18, 0.14, mezzHalf * 2 - 0.4, sgn * (mezzHalf - 0.26), mezzCeilY - 0.24, 0, 8);
+      addLocalBox(bakeGroup, egypt.basaltMat, mezzHalf * 2 - 0.6, 0.72, 0.08, 0, BLUE_MEZZ_Y + 0.36, sgn * (mezzHalf - 0.24), 8);
+      addLocalBox(bakeGroup, egypt.basaltMat, 0.08, 0.72, mezzHalf * 2 - 0.6, sgn * (mezzHalf - 0.24), BLUE_MEZZ_Y + 0.36, 0, 8);
+
+      // Wall pilasters & glowing lotus torch sconces along East/West and South/North Mezzanine walls
+      for (const mp of [-6.0, 0.0, 6.0]) {
+        if (sgn < 0 && mp === -6.0) continue; // clear of Flight 2 north tie-in
+        egypt.addWallPilaster(
+          bakeGroup,
+          regTmp,
+          mp,
+          BLUE_MEZZ_Y,
+          mezzCeilY - 0.16,
+          sgn * (mezzHalf - 0.18),
+          sgn > 0 ? Math.PI : 0,
+          0.54,
+          0.20,
+          true
+        );
+        egypt.addLotusWallSconce(
+          bakeGroup,
+          regTmp,
+          mp,
+          BLUE_MEZZ_Y + 2.18,
+          sgn * (mezzHalf - 0.39),
+          sgn > 0 ? Math.PI : 0
+        );
+      }
+      for (const mp of [-6.0, 0.0, 6.0]) {
+        egypt.addWallPilaster(
+          bakeGroup,
+          regTmp,
+          sgn * (mezzHalf - 0.18),
+          BLUE_MEZZ_Y,
+          mezzCeilY - 0.16,
+          mp,
+          sgn > 0 ? -Math.PI / 2 : Math.PI / 2,
+          0.54,
+          0.20,
+          true
+        );
+        egypt.addLotusWallSconce(
+          bakeGroup,
+          regTmp,
+          sgn * (mezzHalf - 0.39),
+          BLUE_MEZZ_Y + 2.18,
+          mp,
+          sgn > 0 ? -Math.PI / 2 : Math.PI / 2
+        );
+      }
+    }
+
+    // Winged Sun Disk crowning the Flight 2 Mezzanine Arrival Arch (z = +0.26, x = -7.8) + twin flanking braziers
+    egypt.addWingedSunDisk(bakeGroup, regTmp, -7.8, mezzCeilY - 0.42, 0.24, 3.4, 0, 0.78);
+    egypt.addEgyptianBrazier(bakeGroup, regTmp, -10.25, BLUE_MEZZ_Y, 0.45, 0.92);
+    egypt.addEgyptianBrazier(bakeGroup, regTmp, -5.35, BLUE_MEZZ_Y, 0.45, 0.92);
+
+    // 4 Corner Mezzanine Guardians (strictly at ±12.35, >5m clear of the rotated lower stairwell at every yaw!)
+    egypt.addAnubisStatue(bakeGroup, regTmp, 12.35, BLUE_MEZZ_Y, -12.35, -Math.PI * 0.25, 0.90);
+    egypt.addEgyptianObelisk(bakeGroup, regTmp, 12.35, BLUE_MEZZ_Y, 12.35, 3.05, Math.PI * 0.25, 0.86);
+    egypt.addAnubisStatue(bakeGroup, regTmp, -12.35, BLUE_MEZZ_Y, 12.35, Math.PI * 0.75, 0.90);
+    egypt.addEgyptianObelisk(bakeGroup, regTmp, -12.35, BLUE_MEZZ_Y, -12.35, 3.05, Math.PI * 0.25, 0.86);
+    for (const [gx, gz] of [
+      [12.35, -12.35],
+      [12.35, 12.35],
+      [-12.35, 12.35],
+      [-12.35, -12.35],
+    ] as Array<[number, number]>) {
+      rec.colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, gx, gz, 0.52, 0.52, BLUE_MEZZ_Y + 3.0, BLUE_MEZZ_Y - 0.1)
+      );
+      pushStaticBoxCaster(ugCasters, cx, cz, 0, gx, BLUE_MEZZ_Y + 1.4, gz, 0.72, 2.8, 0.72);
     }
 
     // Mezzanine & Flight 2 wall colliders (strictly between y = -15.3 and -11.3 so lower -24.0 hall is completely clear!)
@@ -978,13 +1091,10 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       localBoxToWorldAABB(cx, cz, 0, -5.80, -7.05, 0.20, 6.95, -6.2, BLUE_MEZZ_Y - 0.2)
     );
 
-    // Dim Mezzanine ceiling Edison lamps (west landing & center)
+    // Dim Mezzanine Egyptian Lotus-Chalice Pendant Lamps
     for (const [mxL, mzL] of [[-7.8, 2.2], [0.0, 0.0], [6.5, 0.0]] as Array<[number, number]>) {
-      addLocalBox(bakeGroup, mats.agedBrass, 0.34, 0.12, 0.34, mxL, BLUE_MEZZ_Y + 3.42, mzL, 4);
-      const mezzBulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.18, 8, 8)), mats.windowWarmLit);
-      mezzBulb.position.set(mxL, BLUE_MEZZ_Y + 3.18, mzL);
-      bakeGroup.add(mezzBulb);
-      pushLightAnchor(rec.lightAnchors, cx, cz, 0, mxL, BLUE_MEZZ_Y + 2.85, mzL, 0xffe4c2, 0.50, 16, 1.6, 0, true);
+      egypt.addLotusPendantLamp(bakeGroup, regTmp, mxL, mezzCeilY - 0.17, mzL, 0.44);
+      pushLightAnchor(rec.lightAnchors, cx, cz, 0, mxL, BLUE_MEZZ_Y + 2.85, mzL, 0xffe4c2, 0.55, 16, 1.6, 0, true);
     }
 
     // -------------------------------------------------------------------------
@@ -1018,10 +1128,75 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         addLocalBox(stGrp, mats.weatheredWood, 0.24, 0.10, 2.45, tu, BLUE_RAIL_Y - 0.08, tv, 4);
       }
 
-      // Outer tiled station walls + Royal Sapphire Mosaic band & dark navy dado (exact vertical match with tunnels!)
+      // Outer tiled station walls + Royal Sapphire Mosaic band, Egyptian Hieroglyphic Frieze, Cavetto Cornice & Basalt/Gold Dado!
       addLocalBox(stGrp, mats.subwayTileWall, hallLen, wallH, 0.45, 0, wallMidY, side * hallHalfV, 16);
       addLocalBox(stGrp, blueMosaicMat, hallLen, 0.50, 0.08, 0, BLUE_FLOOR_Y + 2.60, side * (hallHalfV - 0.25), 12);
-      addLocalBox(stGrp, blueDarkTrimMat, hallLen, 0.95, 0.08, 0, BLUE_FLOOR_Y + 0.48, side * (hallHalfV - 0.25), 10);
+      addLocalBox(stGrp, egypt.goldMat, hallLen, 0.06, 0.09, 0, BLUE_FLOOR_Y + 2.88, side * (hallHalfV - 0.255), 10);
+      addLocalBox(stGrp, egypt.goldMat, hallLen, 0.06, 0.09, 0, BLUE_FLOOR_Y + 2.32, side * (hallHalfV - 0.255), 10);
+      // Repeating Hieroglyphic & Lotus Frieze Band cleanly above the wall plaques (top of plaques is +3.125!)
+      egypt.addFriezeBand(
+        stGrp,
+        regTmp,
+        hallLen - 0.4,
+        0.54,
+        0.06,
+        0,
+        BLUE_FLOOR_Y + 3.50,
+        side * (hallHalfV - 0.255),
+        'z',
+        2.4
+      );
+      // Basalt, turquoise & gold Egyptian dado base
+      addLocalBox(stGrp, egypt.basaltMat, hallLen, 0.96, 0.08, 0, BLUE_FLOOR_Y + 0.48, side * (hallHalfV - 0.25), 10);
+      addLocalBox(stGrp, egypt.turquoiseMat, hallLen, 0.10, 0.09, 0, BLUE_FLOOR_Y + 0.90, side * (hallHalfV - 0.255), 10);
+      addLocalBox(stGrp, egypt.goldMat, hallLen, 0.06, 0.11, 0, BLUE_FLOOR_Y + 0.98, side * (hallHalfV - 0.26), 10);
+      // Upper Sandstone & Gold Cavetto Ceiling Cornice along full station hall
+      addLocalBox(stGrp, egypt.sandstoneMat, hallLen, 0.30, 0.26, 0, ceilY - 0.15, side * (hallHalfV - 0.32), 12);
+      addLocalBox(stGrp, egypt.goldMat, hallLen, 0.08, 0.32, 0, ceilY - 0.33, side * (hallHalfV - 0.34), 10);
+
+      // Battered Egyptian Wall Pilasters with Vertical Cartouches & Glowing Lotus Wall Sconces (clear of plaques at ±16, 0 & stairs!)
+      const pilUs = [-20, -12, -4, 4, 12, 20];
+      for (const pu of pilUs) {
+        if (!isIsland && ((stairDir === 1 && pu >= -4 && pu <= 8) || (stairDir === -1 && pu >= -8 && pu <= 4))) {
+          continue; // Keep narrowed outer side-platform staircases 100% flush and unobstructed
+        }
+        const pilY0 = isIsland ? BLUE_RAIL_Y - 0.16 : BLUE_FLOOR_Y;
+        egypt.addWallPilaster(
+          stGrp,
+          regTmp,
+          pu,
+          pilY0,
+          ceilY - 0.28,
+          side * (hallHalfV - 0.22),
+          side > 0 ? Math.PI : 0,
+          0.66,
+          0.22,
+          true
+        );
+        egypt.addLotusWallSconce(
+          stGrp,
+          regTmp,
+          pu,
+          BLUE_FLOOR_Y + 2.65,
+          side * (hallHalfV - 0.45),
+          side > 0 ? Math.PI : 0
+        );
+      }
+      // On tall side-platform vaults, add upper-clerestory Winged Sun Disk medallions high on the walls!
+      if (!isIsland) {
+        for (const mu of [-16, 0, 16]) {
+          egypt.addWingedSunDisk(
+            stGrp,
+            regTmp,
+            mu,
+            -17.25,
+            side * (hallHalfV - 0.23),
+            3.2,
+            side > 0 ? Math.PI : 0,
+            0.85
+          );
+        }
+      }
 
       // Outer station wall OBB colliders
       rec.colliders.push(
@@ -1030,9 +1205,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     }
 
     // End portal headwalls sealing wider station hall back down to standard ±8.75 tunnel mouth at u = ±24.5
-    // + Walkable steel-framed Tunnel Service Doors & 3-step tunnel access stairs at BOTH ends of outside platforms!
+    // + Walkable steel-framed Tunnel Service Doors, Egyptian Winged Portal Headers & Floor-to-Ceiling Water Features!
     for (const endSgn of [-1, 1] as const) {
       const eu = endSgn * (hallHalfU + 0.18);
+      const inwardRotY = -endSgn * (Math.PI / 2);
+
       if (!isIsland) {
         // Side cheeks sealing |v| ∈ [8.75, 11.1] on side-platform stations
         for (const side of [-1, 1] as const) {
@@ -1040,6 +1217,31 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
           rec.colliders.push(
             localRotatedBoxToWorldOBB(cx, cz, yaw, eu, side * 9.95, 0.32, 1.3, ceilY, BLUE_FLOOR_Y - 0.5)
           );
+
+          // Floor-to-Ceiling Egyptian Cheek Water Feature (8.74m tall: BLUE_FLOOR_Y -> ceilY = -15.26!)
+          // Mounted cleanly on |v| ∈ [8.80, 10.84], leaving service door |v| ∈ [7.32, 8.60] 100% open & walkable!
+          const wfU = endSgn * (hallHalfU - 0.14);
+          const wfV = side * 9.82;
+          egypt.addTunnelWaterFeature({
+            parent: stGrp,
+            fxParent: signGrp,
+            regTmp,
+            x: wfU,
+            yFloor: BLUE_FLOOR_Y,
+            yCeil: ceilY,
+            z: wfV,
+            rotY: inwardRotY,
+            waterWidth: 1.32,
+            basinDepth: 0.54,
+            doubleSided: false,
+            includeWingedCrown: true,
+          });
+          rec.colliders.push(
+            localRotatedBoxToWorldOBB(cx, cz, yaw, wfU - endSgn * 0.32, wfV, 0.38, 1.02, BLUE_FLOOR_Y + 0.72, BLUE_FLOOR_Y - 0.1)
+          );
+          pushRotCaster(wfU - endSgn * 0.25, (BLUE_FLOOR_Y + ceilY) * 0.5, wfV, 0.54, ceilY - BLUE_FLOOR_Y, 2.0);
+          const [wfWx, wfWz] = localRotatedToWorldXZ(wfU - endSgn * 0.95, wfV, cx, cz, yaw);
+          pushLightAnchor(rec.lightAnchors, wfWx, wfWz, 0, 0, BLUE_FLOOR_Y + 2.2, 0, 0x62dce8, 0.52, 13, 1.6, rng() * 6, true);
 
           // Steel-framed Tunnel Service Doorway at |v| ∈ [7.35, 8.55] leading directly into the tunnel!
           const doorU = endSgn * (hallHalfU - 0.06);
@@ -1086,11 +1288,89 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
             yHigh: BLUE_FLOOR_Y,
           });
         }
-        // Upper lintel sealing high side-platform vault (-15.26) down to tunnel roof (-18.85)
-        addLocalBox(stGrp, mats.limestone, 0.48, ceilY - BLUE_CEIL_Y + 0.3, BLUE_TUNNEL_HALF_V * 2 + 0.4, eu, (ceilY + BLUE_CEIL_Y) * 0.5, 0, 12);
+        // Central Track-Divider Double-Sided Floor-to-Ceiling Portal Water Feature (v = 0, trackbed -25.18 -> tunnel lintel -18.85!)
+        // Clear of BOTH tracks (|v| <= 1.45 vs train envelope |v| >= 3.55!)
+        const midWfU = endSgn * 23.70;
+        egypt.addTunnelWaterFeature({
+          parent: stGrp,
+          fxParent: signGrp,
+          regTmp,
+          x: midWfU,
+          yFloor: BLUE_RAIL_Y - 0.16,
+          yCeil: BLUE_CEIL_Y,
+          z: 0,
+          rotY: inwardRotY,
+          waterWidth: 2.20,
+          basinDepth: 0.50,
+          doubleSided: true,
+          includeWingedCrown: true,
+        });
+        pushRotCaster(midWfU, (BLUE_RAIL_Y - 0.16 + BLUE_CEIL_Y) * 0.5, 0, 1.24, BLUE_CEIL_Y - (BLUE_RAIL_Y - 0.16), 2.86);
+
+        // Upper lintel sealing high side-platform vault (-15.26) down to tunnel roof (-18.85) + Egyptian Spandrel Frieze & Winged Sun Disk!
+        addLocalBox(stGrp, egypt.sandstoneMat, 0.48, ceilY - BLUE_CEIL_Y + 0.3, BLUE_TUNNEL_HALF_V * 2 + 0.4, eu, (ceilY + BLUE_CEIL_Y) * 0.5, 0, 12);
+        egypt.addFriezeBand(
+          stGrp,
+          regTmp,
+          0.06,
+          0.56,
+          BLUE_TUNNEL_HALF_V * 2 - 0.4,
+          eu - endSgn * 0.27,
+          BLUE_CEIL_Y + 0.58,
+          0,
+          'x',
+          2.4
+        );
+        egypt.addWingedSunDisk(stGrp, regTmp, eu - endSgn * 0.28, -16.85, 0, 6.8, inwardRotY, 1.25);
+      } else {
+        // Island Station Tunnel Entrances:
+        // 1. Centerpiece Double-Sided Floor-to-Ceiling Island-Tip Water Feature (BLUE_FLOOR_Y -> BLUE_CEIL_Y!)
+        //    Spans |v| <= 1.82, leaving 1.63m clear walkway margins on BOTH sides of the 6.9m center island!
+        const endWfU = endSgn * 23.62;
+        egypt.addTunnelWaterFeature({
+          parent: stGrp,
+          fxParent: signGrp,
+          regTmp,
+          x: endWfU,
+          yFloor: BLUE_FLOOR_Y,
+          yCeil: ceilY,
+          z: 0,
+          rotY: inwardRotY,
+          waterWidth: 2.75,
+          basinDepth: 0.50,
+          doubleSided: true,
+          includeWingedCrown: true,
+        });
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, yaw, endWfU, 0, 0.68, 1.82, ceilY, BLUE_FLOOR_Y - 0.1)
+        );
+        pushRotCaster(endWfU, (BLUE_FLOOR_Y + ceilY) * 0.5, 0, 1.26, ceilY - BLUE_FLOOR_Y, 3.55);
+        const [wfWx, wfWz] = localRotatedToWorldXZ(endWfU - endSgn * 1.1, 0, cx, cz, yaw);
+        pushLightAnchor(rec.lightAnchors, wfWx, wfWz, 0, 0, BLUE_FLOOR_Y + 2.1, 0, 0x62dce8, 0.58, 14, 1.6, rng() * 6, true);
+
+        // 2. Twin Flanking Outer Track-Wall Floor-to-Ceiling Water Features right at BOTH sides of the tunnel mouth!
+        //    Projects inward to |v| = 7.89, leaving > 1.04m clear of the ±6.85 train envelope!
+        for (const side of [-1, 1] as const) {
+          egypt.addTunnelWaterFeature({
+            parent: stGrp,
+            fxParent: signGrp,
+            regTmp,
+            x: endSgn * 22.85,
+            yFloor: BLUE_RAIL_Y - 0.16,
+            yCeil: ceilY,
+            z: side * 8.42,
+            rotY: side > 0 ? Math.PI : 0,
+            waterWidth: 2.15,
+            basinDepth: 0.42,
+            doubleSided: false,
+            includeWingedCrown: true,
+          });
+        }
       }
-      // Ornate aged-brass tunnel portal arch bar
-      addLocalBox(stGrp, mats.agedBrass, 0.54, 0.22, BLUE_TUNNEL_HALF_V * 2, eu, BLUE_CEIL_Y - 0.06, 0, 10);
+
+      // Ornate gold & sandstone tunnel portal arch bar crowned with a Winged Sun Disk
+      addLocalBox(stGrp, egypt.goldMat, 0.54, 0.24, BLUE_TUNNEL_HALF_V * 2, eu, BLUE_CEIL_Y - 0.06, 0, 10);
+      egypt.addWingedSunDisk(stGrp, regTmp, eu - endSgn * 0.28, BLUE_CEIL_Y - 0.18, 0, 5.2, inwardRotY, 0.78);
     }
 
     // Helper: add a rotated Mezzanine floor slab piece (visual + walkable rotFloors at y = BLUE_MEZZ_Y)
@@ -1104,9 +1384,10 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     // Helper: wall-mounted station plaque cleanly proud of the wall & mosaic band (ZERO coplanars!)
     const addWallPlaque = (pu: number, side: -1 | 1, mat: THREE.Material) => {
       // Wall inner face = hallHalfV - 0.225; mosaic band front = hallHalfV - 0.29; plaque sits cleanly at hallHalfV - 0.37!
-      addLocalBox(stGrp, blueDarkTrimMat, 4.32, 1.15, 0.05, pu, BLUE_FLOOR_Y + 2.55, side * (hallHalfV - 0.335), 4);
+      addLocalBox(stGrp, egypt.goldMat, 4.38, 1.22, 0.04, pu, BLUE_FLOOR_Y + 2.55, side * (hallHalfV - 0.325), 4);
+      addLocalBox(stGrp, blueDarkTrimMat, 4.30, 1.14, 0.04, pu, BLUE_FLOOR_Y + 2.55, side * (hallHalfV - 0.345), 4);
       const p = new THREE.Mesh(plaqueGeo, mat);
-      p.position.set(pu, BLUE_FLOOR_Y + 2.55, side * (hallHalfV - 0.365));
+      p.position.set(pu, BLUE_FLOOR_Y + 2.55, side * (hallHalfV - 0.372));
       if (side > 0) p.rotation.y = Math.PI;
       signGrp.add(p);
     };
@@ -1130,7 +1411,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       addLocalBox(stGrp, mats.sootConcrete, hallLen, 0.96, BLUE_ISLAND_HALF_V * 2 - 0.06, 0, BLUE_FLOOR_Y - 0.76, 0, 12);
       for (const side of [-1, 1] as const) {
         addLocalBox(stGrp, mats.subwaySafetyYellow, hallLen, 0.28, 0.26, 0, BLUE_FLOOR_Y - 0.14, side * (BLUE_ISLAND_HALF_V - 0.13), 8);
-        addLocalBox(stGrp, mats.agedBrass, hallLen, 0.08, 0.10, 0, BLUE_FLOOR_Y - 0.04, side * (BLUE_ISLAND_HALF_V + 0.05), 8);
+        addLocalBox(stGrp, egypt.goldMat, hallLen, 0.08, 0.10, 0, BLUE_FLOOR_Y - 0.04, side * (BLUE_ISLAND_HALF_V + 0.05), 8);
       }
       rotFloors.push({
         minU: -hallHalfU,
@@ -1172,7 +1453,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       const shaftMidY = (BLUE_MEZZ_Y + ceilY) * 0.5;
       for (const side of [-1, 1] as const) {
         addLocalBox(stGrp, mats.subwayTileWall, pitLenU + 0.36, shaftH, 0.28, pitMidU, shaftMidY, side * (pitHalfV + 0.14), 10);
-        addLocalBox(stGrp, blueMosaicMat, pitLenU + 0.10, 0.36, 0.06, pitMidU, BLUE_MEZZ_Y - 1.25, side * (pitHalfV - 0.02), 8);
+        egypt.addFriezeBand(stGrp, regTmp, pitLenU + 0.08, 0.42, 0.05, pitMidU, BLUE_MEZZ_Y - 1.25, side * (pitHalfV - 0.02), 'z', 2.4);
       }
       // Head & foot vertical shaft walls (both strictly between ceilY and BLUE_MEZZ_Y so walkers enter at -15.0 and pass under -18.85!)
       addLocalBox(stGrp, mats.subwayTileWall, 0.28, shaftH, pitHalfV * 2 + 0.56, uTop - stairDir * 0.14, shaftMidY, 0, 10);
@@ -1182,23 +1463,25 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       addStairSteps(stGrp, uTop, 0, BLUE_MEZZ_Y, uBot, 0, BLUE_FLOOR_Y, stairW, 34, 'x');
       addSlopedStairRailings(stGrp, regTmp, uTop, 0, BLUE_MEZZ_Y, uBot, 0, BLUE_FLOOR_Y, stairW, 'x');
 
-      // Mezzanine pit guardrails (open at uTop, closed on sides & far end uPitFar!)
+      // Mezzanine pit guardrails with Egyptian frieze trim & Winged Sun Disk portal arch (open at uTop!)
       for (const side of [-1, 1] as const) {
         addLocalBox(stGrp, blueMosaicMat, pitLenU + 0.1, 0.96, 0.14, pitMidU, BLUE_MEZZ_Y + 0.48, side * (pitHalfV + 0.05), 8);
-        addLocalBox(stGrp, mats.agedBrass, pitLenU + 0.2, 0.10, 0.20, pitMidU, BLUE_MEZZ_Y + 1.00, side * (pitHalfV + 0.05), 6);
+        addLocalBox(stGrp, egypt.goldMat, pitLenU + 0.2, 0.10, 0.20, pitMidU, BLUE_MEZZ_Y + 1.00, side * (pitHalfV + 0.05), 6);
+        egypt.addFriezeBand(stGrp, regTmp, pitLenU, 0.34, 0.04, pitMidU, BLUE_MEZZ_Y + 0.54, side * (pitHalfV + 0.14), 'z', 2.2);
         // Mezzanine & upper-stair side collider (keeps riders safely inside rails while leaving platform walkways around bottom completely clear!)
         rec.colliders.push(
           localRotatedBoxToWorldOBB(cx, cz, yaw, pitMidU, side * (pitHalfV + 0.12), pitLenU * 0.5, 0.16, BLUE_MEZZ_Y + 1.15, BLUE_FLOOR_Y + 0.85)
         );
       }
       addLocalBox(stGrp, blueMosaicMat, 0.14, 0.96, pitHalfV * 2 + 0.2, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 0.48, 0, 6);
-      addLocalBox(stGrp, mats.agedBrass, 0.20, 0.10, pitHalfV * 2 + 0.3, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 1.00, 0, 6);
+      addLocalBox(stGrp, egypt.goldMat, 0.20, 0.10, pitHalfV * 2 + 0.3, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 1.00, 0, 6);
       rec.colliders.push(
         localRotatedBoxToWorldOBB(cx, cz, yaw, uPitFar + stairDir * 0.05, 0, 0.16, pitHalfV + 0.1, BLUE_MEZZ_Y + 1.15, BLUE_MEZZ_Y - 0.2)
       );
-      // Glowing sapphire portal sign right at the Mezzanine head of the stairs (u = uTop)
+      // Egyptian Winged Sun Disk Portal Arch framing the Mezzanine stair head
+      egypt.addWingedSunDisk(stGrp, regTmp, uTop, BLUE_MEZZ_Y + 3.30, 0, 2.8, -stairDir * (Math.PI / 2), 0.72);
       const mezzPortalSign = new THREE.Mesh(regTmp(new THREE.BoxGeometry(0.18, 0.68, 2.8)), blueDownPlatMat);
-      mezzPortalSign.position.set(uTop, BLUE_MEZZ_Y + 2.85, 0);
+      mezzPortalSign.position.set(uTop, BLUE_MEZZ_Y + 2.75, 0);
       signGrp.add(mezzPortalSign);
 
       rotStairs.push({
@@ -1212,24 +1495,64 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         yHigh: BLUE_MEZZ_Y,
       });
 
-      // Art Deco cast-iron columns, mahogany benches, hanging lights & non-coplanar royal-blue wall plaques
+      // Sculpted Egyptian Fluted Papyrus Columns + Transverse Sandstone & Gold Ceiling Beams + Occluders!
       const colUs = stairDir === 1 ? [-20, -12, -4, 19] : [-19, 4, 12, 20];
       for (const cu of colUs) {
+        // Transverse gilded Egyptian temple beam spanning across ceiling above each column pair
+        addLocalBox(stGrp, egypt.sandstoneMat, 0.44, 0.26, hallHalfV * 2 - 0.6, cu, ceilY - 0.13, 0, 10);
+        addLocalBox(stGrp, egypt.goldMat, 0.20, 0.08, hallHalfV * 2 - 0.8, cu, ceilY - 0.29, 0, 8);
         for (const cv of [-2.45, 2.45]) {
-          addLocalBox(stGrp, blueDarkTrimMat, 0.34, ceilY - BLUE_FLOOR_Y, 0.34, cu, (ceilY + BLUE_FLOOR_Y) * 0.5, cv, 6);
-          addLocalBox(stGrp, mats.agedBrass, 0.44, 0.18, 0.44, cu, BLUE_FLOOR_Y + 0.1, cv, 4);
-          addLocalBox(stGrp, mats.agedBrass, 0.44, 0.18, 0.44, cu, ceilY - 0.12, cv, 4);
+          egypt.addPapyrusColumn(stGrp, regTmp, cu, BLUE_FLOOR_Y, ceilY, cv, 0.23);
           rec.colliders.push(
-            localRotatedBoxToWorldOBB(cx, cz, yaw, cu, cv, 0.22, 0.22, ceilY, BLUE_FLOOR_Y)
+            localRotatedBoxToWorldOBB(cx, cz, yaw, cu, cv, 0.28, 0.28, ceilY, BLUE_FLOOR_Y)
           );
+          pushRotCaster(cu, (ceilY + BLUE_FLOOR_Y) * 0.5, cv, 0.46, ceilY - BLUE_FLOOR_Y, 0.46);
         }
       }
-      const benchUs = stairDir === 1 ? [-16, -8, 20] : [-20, 8, 16];
+
+      // Carved Egyptian Revival Platform Benches
+      const benchUs = stairDir === 1 ? [-16, -8, 20.3] : [-20.3, 8, 16];
       for (const bu of benchUs) {
-        addLocalBox(stGrp, mats.mahoganyWood, 2.8, 0.12, 0.65, bu, BLUE_FLOOR_Y + 0.48, 0, 4);
-        addLocalBox(stGrp, mats.mahoganyWood, 2.8, 0.52, 0.10, bu, BLUE_FLOOR_Y + 0.78, 0, 4);
-        addLocalBox(stGrp, mats.rustedIron, 0.14, 0.46, 0.58, bu - 1.1, BLUE_FLOOR_Y + 0.23, 0, 4);
-        addLocalBox(stGrp, mats.rustedIron, 0.14, 0.46, 0.58, bu + 1.1, BLUE_FLOOR_Y + 0.23, 0, 4);
+        egypt.addEgyptianBench(stGrp, regTmp, bu, BLUE_FLOOR_Y, 0, 2.75, 0, 0);
+        pushRotCaster(bu, BLUE_FLOOR_Y + 0.45, 0, 2.75, 0.90, 0.66);
+      }
+
+      // Monumental Centerline Egyptian Statues & Obelisk (all strictly |v| <= 0.54, leaving 2.9m walkways on BOTH sides!)
+      // 1. Recumbent Egyptian Sphinx at u = -stairDir * 2.0 (facing away from stair down the grand island colonnade)
+      const sphinxU = -stairDir * 2.0;
+      egypt.addSphinxStatue(stGrp, regTmp, sphinxU, BLUE_FLOOR_Y, 0, -stairDir * (Math.PI / 2), 1.0);
+      rec.colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, yaw, sphinxU, 0, 1.08, 0.55, BLUE_FLOOR_Y + 1.85, BLUE_FLOOR_Y)
+      );
+      pushRotCaster(sphinxU, BLUE_FLOOR_Y + 0.88, 0, 2.08, 1.76, 1.02);
+
+      // 2. Carved Granite Obelisk with Gold Pyramidion at u = -stairDir * 12.0 (between -16 and -8 benches!)
+      const obeliskU = -stairDir * 12.0;
+      egypt.addEgyptianObelisk(stGrp, regTmp, obeliskU, BLUE_FLOOR_Y, 0, 4.45, 0, 0.96);
+      rec.colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, yaw, obeliskU, 0, 0.48, 0.48, BLUE_FLOOR_Y + 4.45, BLUE_FLOOR_Y)
+      );
+      pushRotCaster(obeliskU, BLUE_FLOOR_Y + 2.1, 0, 0.68, 4.2, 0.68);
+
+      // 3. Standing Anubis Jackal Guardian at u = -stairDir * 20.0 (facing inward toward platform center!)
+      const anubisU = -stairDir * 20.0;
+      egypt.addAnubisStatue(stGrp, regTmp, anubisU, BLUE_FLOOR_Y, 0, stairDir * (Math.PI / 2), 1.02);
+      rec.colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, yaw, anubisU, 0, 0.48, 0.48, BLUE_FLOOR_Y + 3.1, BLUE_FLOOR_Y)
+      );
+      pushRotCaster(anubisU, BLUE_FLOOR_Y + 1.52, 0, 0.78, 3.04, 0.78);
+
+      // 4. Seated Pharaoh Guardian at u = stairDir * 16.6 (welcoming riders stepping off the grand stairs!)
+      const pharaohU = stairDir * 16.6;
+      egypt.addPharaohStatue(stGrp, regTmp, pharaohU, BLUE_FLOOR_Y, 0, -stairDir * (Math.PI / 2), 1.0);
+      rec.colliders.push(
+        localRotatedBoxToWorldOBB(cx, cz, yaw, pharaohU, 0, 0.54, 0.48, BLUE_FLOOR_Y + 2.95, BLUE_FLOOR_Y)
+      );
+      pushRotCaster(pharaohU, BLUE_FLOOR_Y + 1.45, 0, 0.96, 2.90, 0.84);
+
+      // Twin Glowing Offering Braziers flanking the grand stair arrival on the island
+      for (const side of [-1, 1] as const) {
+        egypt.addEgyptianBrazier(stGrp, regTmp, uBot + stairDir * 0.25, BLUE_FLOOR_Y, side * 1.45, 0.96);
       }
 
       // Station wall plaques cleanly proud of mosaic wall band + double-sided hanging directional signs
@@ -1247,23 +1570,20 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       dUp.rotation.y = Math.PI / 2;
       signGrp.add(d0, d1, dUp);
 
-      // Dim overhead pendant lamps & shadow cones (matching Union/Red Line mood)
+      // Dim Egyptian Lotus-Chalice Pendant Lamps & Shadow Cones
       const lampUs = stairDir === 1 ? [-18, -9, 0, 19] : [-19, 0, 9, 18];
       for (const lu of lampUs) {
-        addLocalBox(stGrp, mats.agedBrass, 0.24, 0.12, 0.24, lu, ceilY - 0.08, 0, 4);
-        const bulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.18, 8, 8)), mats.windowWarmLit);
-        bulb.position.set(lu, ceilY - 0.30, 0);
-        stGrp.add(bulb);
+        egypt.addLotusPendantLamp(stGrp, regTmp, lu, ceilY, 0, 0.48);
         const [wxL, wzL] = localRotatedToWorldXZ(lu, 0, cx, cz, yaw);
-        pushLightAnchor(rec.lightAnchors, wxL, wzL, 0, 0, ceilY - 0.55, 0, 0xffe2be, 0.65, 18, 1.6, rng() * 6, true, undefined, true);
+        pushLightAnchor(rec.lightAnchors, wxL, wzL, 0, 0, ceilY - 0.55, 0, 0xffe2be, 0.68, 18, 1.6, rng() * 6, true, undefined, true);
         ugLights.push(makeBlueConeLight(`blue_st_${rec.key}_${lu}`, wxL, ceilY - 0.35, wzL, 0, -1, 0, 0.68, 1.32, 18, 0xffe2be, 0.20));
       }
     } else {
       // =======================================================================
       // STYLE 2: DUAL OUTSIDE SIDE PLATFORMS (v ∈ [-10.75,-6.95] & [+6.95,+10.75])
-      //          with Central Riveted Iron Colonnade, Over-Track Crosswalk Bridge,
+      //          with Central Egyptian Papyrus Colonnade, Over-Track Crosswalk Bridge,
       //          Narrowed Outer Platform Stairs (1.90m wide -> 1.85m clear walk-around!),
-      //          and Walkable Tunnel Service Doors at Both Ends!
+      //          10 Wall-Flanking Egyptian Statues/Obelisks, and Walkable Tunnel Service Doors!
       // =======================================================================
       const sidePlatW = BLUE_SIDE_PLAT_OUTER_V - BLUE_SIDE_PLAT_INNER_V; // 3.80m
       const sidePlatMidV = (BLUE_SIDE_PLAT_INNER_V + BLUE_SIDE_PLAT_OUTER_V) * 0.5; // 8.85m
@@ -1271,7 +1591,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         addLocalBox(stGrp, mats.subwayFloor, hallLen, 0.28, sidePlatW - 0.26, 0, BLUE_FLOOR_Y - 0.14, side * (sidePlatMidV + 0.13), 12);
         addLocalBox(stGrp, mats.sootConcrete, hallLen, 0.96, sidePlatW - 0.04, 0, BLUE_FLOOR_Y - 0.76, side * sidePlatMidV, 12);
         addLocalBox(stGrp, mats.subwaySafetyYellow, hallLen, 0.28, 0.26, 0, BLUE_FLOOR_Y - 0.14, side * (BLUE_SIDE_PLAT_INNER_V + 0.13), 8);
-        addLocalBox(stGrp, mats.agedBrass, hallLen, 0.08, 0.10, 0, BLUE_FLOOR_Y - 0.04, side * (BLUE_SIDE_PLAT_INNER_V - 0.05), 8);
+        addLocalBox(stGrp, egypt.goldMat, hallLen, 0.08, 0.10, 0, BLUE_FLOOR_Y - 0.04, side * (BLUE_SIDE_PLAT_INNER_V - 0.05), 8);
 
         rotFloors.push({
           minU: -hallHalfU,
@@ -1281,15 +1601,53 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
           y: BLUE_FLOOR_Y,
         });
 
-        // Side platform mahogany benches (placed clear of the narrowed stairs) & non-coplanar wall plaques
+        // Side platform Egyptian Revival benches (placed clear of the narrowed stairs) & non-coplanar wall plaques
         const sideBenchUs = stairDir === 1 ? [-17, -11, 12, 18] : [-18, -12, 11, 17];
         for (const bu of sideBenchUs) {
-          addLocalBox(stGrp, mats.mahoganyWood, 2.8, 0.12, 0.56, bu, BLUE_FLOOR_Y + 0.48, side * (BLUE_SIDE_PLAT_OUTER_V - 0.48), 4);
-          addLocalBox(stGrp, mats.mahoganyWood, 2.8, 0.50, 0.10, bu, BLUE_FLOOR_Y + 0.76, side * (BLUE_SIDE_PLAT_OUTER_V - 0.24), 4);
+          egypt.addEgyptianBench(
+            stGrp,
+            regTmp,
+            bu,
+            BLUE_FLOOR_Y,
+            side * (BLUE_SIDE_PLAT_OUTER_V - 0.48),
+            2.75,
+            side * 0.24,
+            0
+          );
+          pushRotCaster(bu, BLUE_FLOOR_Y + 0.45, side * (BLUE_SIDE_PLAT_OUTER_V - 0.48), 2.75, 0.90, 0.64);
         }
         for (const pu of [-16, 0, 16]) {
           addWallPlaque(pu, side, blueStationPlaqueMat);
         }
+
+        // 5 Heroic Egyptian Statues & Tall Obelisks nestled against each side platform's outer wall
+        // (|v| = 10.16, leaving > 2.75m unobstructed boarding & walking aisle along |v| ∈ [6.95, 9.70]!)
+        const faceTracksYaw = side > 0 ? Math.PI : 0;
+        const statueV = side * 10.16;
+
+        // Anubis Guardians flanking BOTH approaches to the towering tunnel-entrance waterfalls
+        for (const au of [-stairDir * 20.5, stairDir * 20.8]) {
+          egypt.addAnubisStatue(stGrp, regTmp, au, BLUE_FLOOR_Y, statueV, faceTracksYaw, 1.0);
+          rec.colliders.push(
+            localRotatedBoxToWorldOBB(cx, cz, yaw, au, statueV, 0.48, 0.48, BLUE_FLOOR_Y + 3.05, BLUE_FLOOR_Y)
+          );
+          pushRotCaster(au, BLUE_FLOOR_Y + 1.5, statueV, 0.78, 3.0, 0.78);
+        }
+        // Seated Pharaoh Guardians enthroned between the platform benches
+        for (const phu of [-stairDir * 14.0, stairDir * 15.0]) {
+          egypt.addPharaohStatue(stGrp, regTmp, phu, BLUE_FLOOR_Y, statueV, faceTracksYaw, 1.0);
+          rec.colliders.push(
+            localRotatedBoxToWorldOBB(cx, cz, yaw, phu, statueV, 0.48, 0.54, BLUE_FLOOR_Y + 2.95, BLUE_FLOOR_Y)
+          );
+          pushRotCaster(phu, BLUE_FLOOR_Y + 1.45, statueV, 0.84, 2.9, 0.96);
+        }
+        // Towering 5.6m Carved Granite Obelisk rising into the high 8.74m side-platform cathedral vault!
+        const sideObU = -stairDir * 6.5;
+        egypt.addEgyptianObelisk(stGrp, regTmp, sideObU, BLUE_FLOOR_Y, statueV, 5.6, 0, 1.0);
+        rec.colliders.push(
+          localRotatedBoxToWorldOBB(cx, cz, yaw, sideObU, statueV, 0.50, 0.50, BLUE_FLOOR_Y + 5.6, BLUE_FLOOR_Y)
+        );
+        pushRotCaster(sideObU, BLUE_FLOOR_Y + 2.6, statueV, 0.72, 5.2, 0.72);
       }
 
       // Upper-Bridge Stair pit coordinates (oriented away from Flight 2 via stairDir!)
@@ -1313,10 +1671,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       addLocalBox(stGrp, mats.sootConcrete, 4.6, 0.28, hallHalfV * 2 + 0.6, -22.5, BLUE_MEZZ_Y - 0.14, 0, 12);
       addLocalBox(stGrp, mats.sootConcrete, 4.6, 0.28, hallHalfV * 2 + 0.6, 22.5, BLUE_MEZZ_Y - 0.14, 0, 12);
 
-      // Mezzanine guardrails around the Upper-Bridge Stair pit (open at u = uTop!)
+      // Mezzanine guardrails around the Upper-Bridge Stair pit (open at u = uTop!) + Egyptian Frieze & Winged Sun Disk
       for (const side of [-1, 1] as const) {
         addLocalBox(stGrp, blueMosaicMat, pitLenU + 0.1, 0.96, 0.14, pitMidU, BLUE_MEZZ_Y + 0.48, side * (upperPitHalfV + 0.05), 6);
-        addLocalBox(stGrp, mats.agedBrass, pitLenU + 0.2, 0.10, 0.20, pitMidU, BLUE_MEZZ_Y + 1.00, side * (upperPitHalfV + 0.05), 6);
+        addLocalBox(stGrp, egypt.goldMat, pitLenU + 0.2, 0.10, 0.20, pitMidU, BLUE_MEZZ_Y + 1.00, side * (upperPitHalfV + 0.05), 6);
+        egypt.addFriezeBand(stGrp, regTmp, pitLenU, 0.34, 0.04, pitMidU, BLUE_MEZZ_Y + 0.54, side * (upperPitHalfV + 0.14), 'z', 2.2);
         const upperRailMidU = (uTop + uBridgeNear) * 0.5;
         const upperRailHalfU = Math.abs(uBridgeNear - uTop) * 0.5;
         rec.colliders.push(
@@ -1324,19 +1683,31 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         );
       }
       addLocalBox(stGrp, blueMosaicMat, 0.14, 0.96, upperPitHalfV * 2 + 0.2, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 0.48, 0, 6);
-      addLocalBox(stGrp, mats.agedBrass, 0.20, 0.10, upperPitHalfV * 2 + 0.3, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 1.00, 0, 6);
+      addLocalBox(stGrp, egypt.goldMat, 0.20, 0.10, upperPitHalfV * 2 + 0.3, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 1.00, 0, 6);
       rec.colliders.push(
         localRotatedBoxToWorldOBB(cx, cz, yaw, uPitFar + stairDir * 0.05, 0, 0.16, upperPitHalfV + 0.1, BLUE_MEZZ_Y + 1.15, BLUE_MEZZ_Y - 0.2)
       );
+      egypt.addWingedSunDisk(stGrp, regTmp, uTop, BLUE_MEZZ_Y + 3.30, 0, 3.0, -stairDir * (Math.PI / 2), 0.72);
       const mezzPortalSign = new THREE.Mesh(regTmp(new THREE.BoxGeometry(0.18, 0.68, 3.0)), blueDownPlatMat);
-      mezzPortalSign.position.set(uTop, BLUE_MEZZ_Y + 2.85, 0);
+      mezzPortalSign.position.set(uTop, BLUE_MEZZ_Y + 2.75, 0);
       signGrp.add(mezzPortalSign);
 
-      // Ornate Central Riveted Iron & Sapphire-Trimmed Track Divider Colonnade (v = 0, every 6m!)
-      addLocalBox(stGrp, blueDarkTrimMat, hallLen, 0.52, 0.42, 0, BLUE_CEIL_Y - 0.2, 0, 12);
+      // Grand Central Egyptian Papyrus Track-Divider Colonnade & Hieroglyphic Architrave Beam (v = 0, every 6m!)
+      addLocalBox(stGrp, egypt.sandstoneMat, hallLen - 2.0, 0.56, 0.50, 0, BLUE_CEIL_Y - 0.22, 0, 12);
+      addLocalBox(stGrp, egypt.goldMat, hallLen - 2.0, 0.08, 0.58, 0, BLUE_CEIL_Y + 0.08, 0, 10);
+      addLocalBox(stGrp, egypt.goldMat, hallLen - 2.0, 0.08, 0.58, 0, BLUE_CEIL_Y - 0.52, 0, 10);
+      egypt.addFriezeBand(stGrp, regTmp, hallLen - 2.4, 0.42, 0.05, 0, BLUE_CEIL_Y - 0.22, 0.27, 'z', 2.4);
+      egypt.addFriezeBand(stGrp, regTmp, hallLen - 2.4, 0.42, 0.05, 0, BLUE_CEIL_Y - 0.22, -0.27, 'z', 2.4);
       for (let cu = -21; cu <= 21; cu += 6) {
-        addLocalBox(stGrp, mats.rustedIron, 0.36, BLUE_CEIL_Y - BLUE_RAIL_Y, 0.36, cu, (BLUE_CEIL_Y + BLUE_RAIL_Y) * 0.5, 0, 6);
-        addLocalBox(stGrp, mats.agedBrass, 0.46, 0.20, 0.46, cu, BLUE_CEIL_Y - 0.56, 0, 4);
+        egypt.addPapyrusColumn(stGrp, regTmp, cu, BLUE_RAIL_Y - 0.16, BLUE_CEIL_Y - 0.50, 0, 0.24);
+        pushRotCaster(cu, (BLUE_CEIL_Y + BLUE_RAIL_Y) * 0.5, 0, 0.48, BLUE_CEIL_Y - BLUE_RAIL_Y, 0.48);
+        // Decorative gilded pyramidion finial perched atop the architrave (clear of crosswalk bridge!)
+        if (Math.abs(cu - (uBridgeNear + uBridgeFar) * 0.5) > 2.6) {
+          const fin = new THREE.Mesh(regTmp(new THREE.ConeGeometry(0.24, 0.48, 4)), egypt.goldMat);
+          fin.position.set(cu, BLUE_CEIL_Y + 0.36, 0);
+          fin.rotation.y = Math.PI / 4;
+          stGrp.add(fin);
+        }
       }
 
       // Short Upper-Bridge Stair (-15.0 -> -18.2) + sloped brass handrails & balusters
@@ -1353,11 +1724,33 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         yHigh: BLUE_MEZZ_Y,
       });
 
-      // Over-Track Crosswalk Bridge Deck (y = -18.2, 2.1m clear above Blue trains!)
+      // Over-Track Crosswalk Bridge Deck (y = -18.2, 2.1m clear above Blue trains!) + Egyptian Frieze & Winged Sun Disk!
       const bridgeMidU = (uBridgeNear + uBridgeFar) * 0.5;
       addLocalBox(stGrp, mats.romanTravertine, 3.5, 0.34, 21.4, bridgeMidU, BLUE_SIDE_BRIDGE_Y - 0.17, 0, 12);
       addLocalBox(stGrp, blueMosaicMat, 0.16, 1.05, 21.3, uBridgeFar + stairDir * 0.02, BLUE_SIDE_BRIDGE_Y + 0.52, 0, 10);
-      addLocalBox(stGrp, mats.agedBrass, 0.22, 0.10, 21.4, uBridgeFar + stairDir * 0.02, BLUE_SIDE_BRIDGE_Y + 1.08, 0, 10);
+      addLocalBox(stGrp, egypt.goldMat, 0.22, 0.10, 21.4, uBridgeFar + stairDir * 0.02, BLUE_SIDE_BRIDGE_Y + 1.08, 0, 10);
+      egypt.addFriezeBand(
+        stGrp,
+        regTmp,
+        0.05,
+        0.48,
+        21.0,
+        uBridgeFar + stairDir * 0.13,
+        BLUE_SIDE_BRIDGE_Y + 0.52,
+        0,
+        'x',
+        2.4
+      );
+      egypt.addWingedSunDisk(
+        stGrp,
+        regTmp,
+        uBridgeFar + stairDir * 0.14,
+        BLUE_SIDE_BRIDGE_Y - 0.14,
+        0,
+        4.6,
+        stairDir * (Math.PI / 2),
+        0.78
+      );
       // Inner bridge railings leaving center upper stair (|v| <= 1.42) & narrowed outer platform stairs (|v| >= 8.80) open!
       const innerRailMinV = upperPitHalfV; // 1.42
       const innerRailMaxV = 8.75; // leaves |v| ∈ [8.80, 10.70] open for outer platform stairs!
@@ -1365,7 +1758,21 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       const innerRailMidV = (innerRailMinV + innerRailMaxV) * 0.5; // 5.085m
       for (const side of [-1, 1] as const) {
         addLocalBox(stGrp, blueMosaicMat, 0.16, 1.05, innerRailLen, uBridgeNear - stairDir * 0.02, BLUE_SIDE_BRIDGE_Y + 0.52, side * innerRailMidV, 8);
-        addLocalBox(stGrp, mats.agedBrass, 0.22, 0.10, innerRailLen + 0.1, uBridgeNear - stairDir * 0.02, BLUE_SIDE_BRIDGE_Y + 1.08, side * innerRailMidV, 8);
+        addLocalBox(stGrp, egypt.goldMat, 0.22, 0.10, innerRailLen + 0.1, uBridgeNear - stairDir * 0.02, BLUE_SIDE_BRIDGE_Y + 1.08, side * innerRailMidV, 8);
+        egypt.addFriezeBand(
+          stGrp,
+          regTmp,
+          0.05,
+          0.46,
+          innerRailLen - 0.1,
+          uBridgeNear - stairDir * 0.13,
+          BLUE_SIDE_BRIDGE_Y + 0.52,
+          side * innerRailMidV,
+          'x',
+          2.2
+        );
+        // Glowing brass & alabaster lotus braziers seated atop the bridge stair-mouth balustrade coping
+        egypt.addEgyptianBrazier(stGrp, regTmp, uBridgeNear - stairDir * 0.02, BLUE_SIDE_BRIDGE_Y + 1.13, side * 1.56, 0.56);
         rec.colliders.push(
           localRotatedBoxToWorldOBB(cx, cz, yaw, uBridgeNear - stairDir * 0.02, side * innerRailMidV, 0.18, innerRailLen * 0.5, BLUE_SIDE_BRIDGE_Y + 1.2, BLUE_SIDE_BRIDGE_Y - 0.2)
         );
@@ -1427,20 +1834,37 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       dUp.rotation.y = Math.PI / 2;
       signGrp.add(d0, d1, dUp);
 
-      // Dim platform & bridge pendant lights
+      // Dim Egyptian Lotus-Chalice Pendant Lights
       for (const lu of [-17, -6, 6, 16]) {
         for (const side of [-1, 1] as const) {
           const lv = side * 8.4;
-          addLocalBox(stGrp, mats.agedBrass, 0.22, 0.12, 0.22, lu, ceilY - 0.08, lv, 4);
-          const bulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.17, 8, 8)), mats.windowWarmLit);
-          bulb.position.set(lu, ceilY - 0.30, lv);
-          stGrp.add(bulb);
+          egypt.addLotusPendantLamp(stGrp, regTmp, lu, ceilY, lv, 0.72);
           const [wxL, wzL] = localRotatedToWorldXZ(lu, lv, cx, cz, yaw);
-          pushLightAnchor(rec.lightAnchors, wxL, wzL, 0, 0, ceilY - 0.65, 0, 0xffe2be, 0.55, 18, 1.6, rng() * 6, true, undefined, true);
+          pushLightAnchor(rec.lightAnchors, wxL, wzL, 0, 0, ceilY - 0.85, 0, 0xffe2be, 0.60, 18, 1.6, rng() * 6, true, undefined, true);
           if (lu === -6 || lu === 16) {
-            ugLights.push(makeBlueConeLight(`blue_sst_${rec.key}_${lu}_${side}`, wxL, ceilY - 0.4, wzL, 0, -1, 0, 0.72, 1.35, 18, 0xffe2be, 0.18));
+            ugLights.push(makeBlueConeLight(`blue_sst_${rec.key}_${lu}_${side}`, wxL, ceilY - 0.6, wzL, 0, -1, 0, 0.72, 1.35, 18, 0xffe2be, 0.18));
           }
         }
+      }
+    }
+
+    // Build watertight shadow occluders for Egyptian statues, papyrus columns, benches & water feature pylons
+    if (ugCasters.length > 0) {
+      const ugOccs = ugCasters.map(buildStaticOccluderRecord);
+      if (!rec.undergroundOccluders) rec.undergroundOccluders = [];
+      for (let i = 0; i < ugOccs.length; i++) {
+        rec.undergroundOccluders.push(ugOccs[i]);
+      }
+      for (let i = 0; i < ugLights.length; i++) {
+        const cone = ugLights[i];
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          ugOccs,
+          cone,
+          cone.range + 4,
+          -1,
+          -1,
+          0.04
+        );
       }
     }
 
@@ -1483,13 +1907,29 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     undergroundGroup: THREE.Group,
     colliders: CollisionBox[],
     lightAnchors: LightAnchor[],
-    undergroundLights: ConeLightData[]
+    undergroundLights: ConeLightData[],
+    undergroundOccluders?: StaticOccluderRecord[]
   ): void {
     const bakeGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
     const regTmp = <T extends THREE.BufferGeometry>(g: T): T => {
       tmpGeos.push(g);
       return g;
+    };
+    const unionBlueCasters: StaticShadowCaster[] = [];
+    const unionBlueCones: ConeLightData[] = [];
+
+    const pushPolarCaster = (
+      a: number,
+      r: number,
+      ly: number,
+      w: number,
+      h: number,
+      d: number
+    ) => {
+      const wx = cx + BLUE_UNION_ARC_CX + r * Math.sin(a);
+      const wz = cz + BLUE_UNION_ARC_CZ + r * Math.cos(a);
+      pushStaticBoxCaster(unionBlueCasters, wx, wz, 0, 0, ly, 0, w, h, d, 0, a, 0);
     };
 
     const addBox = (
@@ -1615,7 +2055,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       mats.sootConcrete
     );
 
-    // 2. Curved Center Island Platform (R ∈ [30.75, 37.25]) with curved yellow safety edges & brass coping!
+    // 2. Curved Center Island Platform (R ∈ [30.75, 37.25]) with curved yellow safety edges & gilded coping!
     addCurvedArcSlab(
       BLUE_UNION_ISLAND_R_MIN + 0.26,
       BLUE_UNION_ISLAND_R_MAX - 0.26,
@@ -1636,11 +2076,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       24,
       mats.sootConcrete
     );
-    // Curved Yellow Safety Strips + Curved Aged-Brass Coping on BOTH inner & outer island edges
+    // Curved Yellow Safety Strips + Curved Pharaonic Gold Coping on BOTH inner & outer island edges
     addCurvedArcSlab(BLUE_UNION_ISLAND_R_MIN, BLUE_UNION_ISLAND_R_MIN + 0.26, BLUE_FLOOR_Y - 0.26, BLUE_FLOOR_Y, -platHalfA, platHalfA, 28, mats.subwaySafetyYellow);
     addCurvedArcSlab(BLUE_UNION_ISLAND_R_MAX - 0.26, BLUE_UNION_ISLAND_R_MAX, BLUE_FLOOR_Y - 0.26, BLUE_FLOOR_Y, -platHalfA, platHalfA, 28, mats.subwaySafetyYellow);
-    addCurvedArcSlab(BLUE_UNION_ISLAND_R_MIN - 0.08, BLUE_UNION_ISLAND_R_MIN, BLUE_FLOOR_Y - 0.09, BLUE_FLOOR_Y, -platHalfA, platHalfA, 28, mats.agedBrass);
-    addCurvedArcSlab(BLUE_UNION_ISLAND_R_MAX, BLUE_UNION_ISLAND_R_MAX + 0.08, BLUE_FLOOR_Y - 0.09, BLUE_FLOOR_Y, -platHalfA, platHalfA, 28, mats.agedBrass);
+    addCurvedArcSlab(BLUE_UNION_ISLAND_R_MIN - 0.08, BLUE_UNION_ISLAND_R_MIN, BLUE_FLOOR_Y - 0.09, BLUE_FLOOR_Y, -platHalfA, platHalfA, 28, egypt.goldMat);
+    addCurvedArcSlab(BLUE_UNION_ISLAND_R_MAX, BLUE_UNION_ISLAND_R_MAX + 0.08, BLUE_FLOOR_Y - 0.09, BLUE_FLOOR_Y, -platHalfA, platHalfA, 28, egypt.goldMat);
 
     // 3. Curved Outer Gallery Side Platforms hugging BOTH curved vault walls!
     addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN, BLUE_UNION_INNER_GALLERY_R_MAX - 0.26, BLUE_FLOOR_Y - 0.26, BLUE_FLOOR_Y, -platHalfA, platHalfA, 24, mats.subwayFloor);
@@ -1651,12 +2091,39 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MIN, BLUE_UNION_OUTER_GALLERY_R_MIN + 0.26, BLUE_FLOOR_Y - 0.26, BLUE_FLOOR_Y, -platHalfA, platHalfA, 24, mats.subwaySafetyYellow);
     addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MIN + 0.04, BLUE_UNION_OUTER_GALLERY_R_MAX, BLUE_RAIL_Y - 0.16, BLUE_FLOOR_Y - 0.26, -platHalfA, platHalfA, 20, mats.sootConcrete);
 
-    // 4. Curved Vault Outer Walls (R = 23.35 & R = 44.65) with Offset Royal Sapphire Mosaic Bands & Wall Colliders
+    // 4. Curved Vault Outer Walls (R = 23.35 & R = 44.65) with Royal Sapphire Mosaic, Egyptian Dado, Gold Cavetto Cornice & Curved Hieroglyphic Frieze!
     addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN - 0.45, BLUE_UNION_INNER_GALLERY_R_MIN, BLUE_RAIL_Y - 0.35, vaultCeilY, -vaultHalfA, vaultHalfA, 28, mats.subwayTileWall);
     addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX, BLUE_UNION_OUTER_GALLERY_R_MAX + 0.45, BLUE_RAIL_Y - 0.35, vaultCeilY, -vaultHalfA, vaultHalfA, 28, mats.subwayTileWall);
     // Offset 0.01m proud of curved wall faces to prevent back-face coplanarity (exact vertical match with tunnels!)
     addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.09, BLUE_FLOOR_Y + 2.35, BLUE_FLOOR_Y + 2.85, -vaultHalfA, vaultHalfA, 28, blueMosaicMat);
     addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.09, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, BLUE_FLOOR_Y + 2.35, BLUE_FLOOR_Y + 2.85, -vaultHalfA, vaultHalfA, 28, blueMosaicMat);
+    // Curved gold & turquoise Egyptian wall moldings + basalt dado + sandstone/gold ceiling cornice
+    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.10, BLUE_FLOOR_Y, BLUE_FLOOR_Y + 0.94, -platHalfA, platHalfA, 28, egypt.basaltMat);
+    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.10, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, BLUE_FLOOR_Y, BLUE_FLOOR_Y + 0.94, -platHalfA, platHalfA, 28, egypt.basaltMat);
+    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.12, BLUE_FLOOR_Y + 0.94, BLUE_FLOOR_Y + 1.02, -platHalfA, platHalfA, 28, egypt.goldMat);
+    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.12, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, BLUE_FLOOR_Y + 0.94, BLUE_FLOOR_Y + 1.02, -platHalfA, platHalfA, 28, egypt.goldMat);
+    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.24, vaultCeilY - 0.30, vaultCeilY, -vaultHalfA, vaultHalfA, 28, egypt.sandstoneMat);
+    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.24, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, vaultCeilY - 0.30, vaultCeilY, -vaultHalfA, vaultHalfA, 28, egypt.sandstoneMat);
+    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.30, vaultCeilY - 0.38, vaultCeilY - 0.30, -vaultHalfA, vaultHalfA, 28, egypt.goldMat);
+    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.30, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, vaultCeilY - 0.38, vaultCeilY - 0.30, -vaultHalfA, vaultHalfA, 28, egypt.goldMat);
+
+    // Segmented Curved Hieroglyphic & Lotus Frieze Band cleanly above the curved plaques (ZERO concave chord clipping!)
+    const friezeSegs = 16;
+    for (let i = 0; i < friezeSegs; i++) {
+      const a0 = -platHalfA + ((2 * platHalfA) * i) / friezeSegs;
+      const a1 = -platHalfA + ((2 * platHalfA) * (i + 1)) / friezeSegs;
+      const am = (a0 + a1) * 0.5;
+      const da = a1 - a0;
+      const fGrp = new THREE.Group();
+      fGrp.position.set(BLUE_UNION_ARC_CX, 0, BLUE_UNION_ARC_CZ);
+      fGrp.rotation.y = am;
+      bakeGroup.add(fGrp);
+
+      const inChord = BLUE_UNION_INNER_GALLERY_R_MIN * da + 0.04;
+      const outChord = BLUE_UNION_OUTER_GALLERY_R_MAX * da + 0.04;
+      egypt.addFriezeBand(fGrp, regTmp, inChord, 0.54, 0.05, 0, BLUE_FLOOR_Y + 3.60, BLUE_UNION_INNER_GALLERY_R_MIN + 0.09, 'z', 2.2);
+      egypt.addFriezeBand(fGrp, regTmp, outChord, 0.54, 0.05, 0, BLUE_FLOOR_Y + 3.60, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.14, 'z', 2.2);
+    }
 
     // Segmented OBB colliders along curved vault walls
     const wallColSegs = 12;
@@ -1692,7 +2159,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       }
     }
 
-    // 6. Radial Art Deco Vault Ribs, Fluted Sapphire Columns, Curved Benches, Plaques & Chandeliers!
+    // 6. Radial Egyptian Vault Ribs, Fluted Papyrus Columns, Twin Sphinxes, 8 Wall Statues, Curved Benches, Plaques & Lotus Lanterns!
     const unionBluePlaqueMat = mats.createBlueLineSignMaterial('Union Station', 'BLUE LINE · CURVED VAULT');
     const unionNwDirMat = mats.createBlueLineSignMaterial('BLUE LOOP · 30° NW →');
     const unionNeDirMat = mats.createBlueLineSignMaterial('← BLUE LOOP · 30° NE');
@@ -1708,76 +2175,165 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       rGrp.rotation.y = a;
       bakeGroup.add(rGrp);
 
-      // Overhead radial coffered sapphire & brass ceiling arch rib spanning full curved vault width!
+      // Overhead radial Egyptian sandstone & gold coffered ceiling arch rib spanning full curved vault width!
       const isStairGap = a > -0.32 && a < 0.22;
       if (!isStairGap) {
-        addBox(rGrp, blueDarkTrimMat, 0.42, 0.36, 20.8, 0, vaultCeilY - 0.18, BLUE_UNION_ARC_R, 10);
-        addBox(rGrp, mats.agedBrass, 0.18, 0.08, 20.6, 0, vaultCeilY - 0.38, BLUE_UNION_ARC_R, 8);
+        addBox(rGrp, egypt.sandstoneMat, 0.44, 0.34, 20.8, 0, vaultCeilY - 0.17, BLUE_UNION_ARC_R, 10);
+        addBox(rGrp, egypt.goldMat, 0.22, 0.08, 20.6, 0, vaultCeilY - 0.38, BLUE_UNION_ARC_R, 8);
       }
 
-      // Fluted Art Deco columns along the curved island center (skip stair landing zone!)
+      // Fluted Egyptian Papyrus Columns along the curved island (skip stair landing zone & waterfall end tips i=0, 8!)
       if (!isStairGap) {
-        for (const cr of [BLUE_UNION_ISLAND_R_MIN + 1.0, BLUE_UNION_ISLAND_R_MAX - 1.0]) {
-          addBox(rGrp, blueDarkTrimMat, 0.36, vaultCeilY - BLUE_FLOOR_Y, 0.36, 0, (vaultCeilY + BLUE_FLOOR_Y) * 0.5, cr, 6);
-          addBox(rGrp, mats.agedBrass, 0.48, 0.20, 0.48, 0, BLUE_FLOOR_Y + 0.10, cr, 4);
-          addBox(rGrp, mats.agedBrass, 0.48, 0.20, 0.48, 0, vaultCeilY - 0.44, cr, 4);
-          const colWx = cx + BLUE_UNION_ARC_CX + cr * Math.sin(a);
-          const colWz = cz + BLUE_UNION_ARC_CZ + cr * Math.cos(a);
-          colliders.push(localBoxToWorldAABB(colWx, colWz, 0, 0, 0, 0.24, 0.24, vaultCeilY, BLUE_FLOOR_Y));
+        if (i !== 0 && i !== ribCount - 1) {
+          for (const cr of [BLUE_UNION_ISLAND_R_MIN + 1.0, BLUE_UNION_ISLAND_R_MAX - 1.0]) {
+            egypt.addPapyrusColumn(rGrp, regTmp, 0, BLUE_FLOOR_Y, vaultCeilY - 0.36, cr, 0.24);
+            const colWx = cx + BLUE_UNION_ARC_CX + cr * Math.sin(a);
+            const colWz = cz + BLUE_UNION_ARC_CZ + cr * Math.cos(a);
+            colliders.push(localBoxToWorldAABB(colWx, colWz, 0, 0, 0, 0.28, 0.28, vaultCeilY, BLUE_FLOOR_Y));
+            pushPolarCaster(a, cr, (vaultCeilY + BLUE_FLOOR_Y) * 0.5, 0.48, vaultCeilY - BLUE_FLOOR_Y, 0.48);
+          }
         }
-        // Curved-aligned mahogany island bench between columns
-        if (i % 2 === 1) {
-          addBox(rGrp, mats.mahoganyWood, 2.6, 0.12, 0.68, 0, BLUE_FLOOR_Y + 0.48, BLUE_UNION_ARC_R, 4);
-          addBox(rGrp, mats.mahoganyWood, 2.6, 0.50, 0.10, 0, BLUE_FLOOR_Y + 0.76, BLUE_UNION_ARC_R, 4);
+        // Curved-aligned Egyptian Revival island bench between columns at i=1, 7
+        if (i === 1 || i === 7) {
+          egypt.addEgyptianBench(rGrp, regTmp, 0, BLUE_FLOOR_Y, BLUE_UNION_ARC_R, 2.7, 0, 0);
+          pushPolarCaster(a, BLUE_UNION_ARC_R, BLUE_FLOOR_Y + 0.45, 2.7, 0.90, 0.66);
         }
-        // Dim Art Deco pendant lantern on every rib
-        addBox(rGrp, mats.agedBrass, 0.28, 0.14, 0.28, 0, vaultCeilY - 0.46, BLUE_UNION_ARC_R, 4);
-        const globe = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.20, 8, 8)), mats.windowWarmLit);
-        globe.position.set(0, vaultCeilY - 0.70, BLUE_UNION_ARC_R);
-        rGrp.add(globe);
+        // Twin Monumental Recumbent Egyptian Sphinxes welcoming riders onto the curved island at i=2 (-0.36) & i=6 (+0.36)!
+        if (i === 2 || i === 6) {
+          egypt.addSphinxStatue(rGrp, regTmp, 0, BLUE_FLOOR_Y, BLUE_UNION_ARC_R, i === 2 ? Math.PI / 2 : -Math.PI / 2, 1.05);
+          const spWx = cx + BLUE_UNION_ARC_CX + BLUE_UNION_ARC_R * Math.sin(a);
+          const spWz = cz + BLUE_UNION_ARC_CZ + BLUE_UNION_ARC_R * Math.cos(a);
+          colliders.push(
+            localRotatedBoxToWorldOBB(spWx, spWz, a, 0, 0, 1.12, 0.58, BLUE_FLOOR_Y + 1.9, BLUE_FLOOR_Y)
+          );
+          pushPolarCaster(a, BLUE_UNION_ARC_R, BLUE_FLOOR_Y + 0.90, 2.15, 1.80, 1.05);
+        }
+
+        // Dim Egyptian Lotus-Chalice Pendant Lantern on every rib
+        egypt.addLotusPendantLamp(rGrp, regTmp, 0, vaultCeilY - 0.36, BLUE_UNION_ARC_R, 0.50);
 
         const lxW = cx + BLUE_UNION_ARC_CX + BLUE_UNION_ARC_R * Math.sin(a);
         const lzW = cz + BLUE_UNION_ARC_CZ + BLUE_UNION_ARC_R * Math.cos(a);
-        pushLightAnchor(lightAnchors, lxW, lzW, 0, 0, vaultCeilY - 0.9, 0, 0xffe2be, 0.75, 20, 1.55, i * 0.7, true, undefined, true);
+        pushLightAnchor(lightAnchors, lxW, lzW, 0, 0, vaultCeilY - 0.9, 0, 0xffe2be, 0.78, 20, 1.55, i * 0.7, true, undefined, true);
         if (i % 2 === 0) {
-          undergroundLights.push(
-            makeBlueConeLight(`union_blue_vault_${i}`, lxW, vaultCeilY - 0.6, lzW, 0, -1, 0, 0.72, 1.36, 20, 0xffe2be, 0.20)
-          );
+          const vCone = makeBlueConeLight(`union_blue_vault_${i}`, lxW, vaultCeilY - 0.6, lzW, 0, -1, 0, 0.72, 1.36, 20, 0xffe2be, 0.20);
+          undergroundLights.push(vCone);
+          unionBlueCones.push(vCone);
         }
       }
 
-      // Curved Union Station sapphire wall plaques cleanly offset proud of curved walls & concave sagitta (ZERO coplanars!)
+      // Curved Union Station sapphire & gold wall plaques (even i) alternating with Egyptian Wall Pilasters, Lotus Sconces & Guardian Statues (odd i)!
       if (i % 2 === 0) {
-        addBox(rGrp, blueDarkTrimMat, 4.72, 1.24, 0.05, 0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_INNER_GALLERY_R_MIN + 0.17, 4);
-        addBox(rGrp, blueDarkTrimMat, 4.72, 1.24, 0.05, 0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.25, 4);
+        addBox(rGrp, egypt.goldMat, 4.78, 1.30, 0.04, 0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_INNER_GALLERY_R_MIN + 0.16, 4);
+        addBox(rGrp, blueDarkTrimMat, 4.70, 1.22, 0.04, 0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_INNER_GALLERY_R_MIN + 0.18, 4);
+        addBox(rGrp, egypt.goldMat, 4.78, 1.30, 0.04, 0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.24, 4);
+        addBox(rGrp, blueDarkTrimMat, 4.70, 1.22, 0.04, 0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.26, 4);
         const sGrp = new THREE.Group();
         sGrp.position.set(BLUE_UNION_ARC_CX, 0, BLUE_UNION_ARC_CZ);
         sGrp.rotation.y = a;
         const pIn = new THREE.Mesh(uPlaqueGeo, unionBluePlaqueMat);
-        pIn.position.set(0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_INNER_GALLERY_R_MIN + 0.205);
+        pIn.position.set(0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_INNER_GALLERY_R_MIN + 0.21);
         const pOut = new THREE.Mesh(uPlaqueGeo, unionBluePlaqueMat);
-        // 0.285m inward from outer wall clears the concave R=44.31m chord sagitta across full 4.6m width!
-        pOut.position.set(0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.285);
+        // 0.288m inward from outer wall clears the concave R=44.31m chord sagitta across full 4.6m width!
+        pOut.position.set(0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.288);
         pOut.rotation.y = Math.PI;
         sGrp.add(pIn, pOut);
         undergroundGroup.add(sGrp);
+      } else {
+        // Wall pilasters + lotus torch sconces flanking inner & outer curved gallery walls
+        egypt.addWallPilaster(rGrp, regTmp, 0, BLUE_FLOOR_Y, vaultCeilY - 0.34, BLUE_UNION_INNER_GALLERY_R_MIN + 0.02, 0, 0.68, 0.22, true);
+        egypt.addLotusWallSconce(rGrp, regTmp, 0, BLUE_FLOOR_Y + 2.65, BLUE_UNION_INNER_GALLERY_R_MIN + 0.26, 0);
+        egypt.addWallPilaster(rGrp, regTmp, 0, BLUE_FLOOR_Y, vaultCeilY - 0.34, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.02, Math.PI, 0.68, 0.22, true);
+        egypt.addLotusWallSconce(rGrp, regTmp, 0, BLUE_FLOOR_Y + 2.65, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.26, Math.PI);
+
+        // 8 Heroic Guardian Statues (Anubis at i=1,7; Seated Pharaoh at i=3,5) nestled cleanly along BOTH curved gallery walls!
+        const isAnubis = i === 1 || i === 7;
+        const rInStat = BLUE_UNION_INNER_GALLERY_R_MIN + 0.80;
+        const rOutStat = BLUE_UNION_OUTER_GALLERY_R_MAX - 0.80;
+        if (isAnubis) {
+          egypt.addAnubisStatue(rGrp, regTmp, 0, BLUE_FLOOR_Y, rInStat, 0, 1.0);
+          egypt.addAnubisStatue(rGrp, regTmp, 0, BLUE_FLOOR_Y, rOutStat, Math.PI, 1.0);
+        } else {
+          egypt.addPharaohStatue(rGrp, regTmp, 0, BLUE_FLOOR_Y, rInStat, 0, 1.0);
+          egypt.addPharaohStatue(rGrp, regTmp, 0, BLUE_FLOOR_Y, rOutStat, Math.PI, 1.0);
+        }
+        for (const rStat of [rInStat, rOutStat]) {
+          const swx = cx + BLUE_UNION_ARC_CX + rStat * Math.sin(a);
+          const swz = cz + BLUE_UNION_ARC_CZ + rStat * Math.cos(a);
+          colliders.push(localRotatedBoxToWorldOBB(swx, swz, a, 0, 0, 0.48, 0.50, BLUE_FLOOR_Y + 3.05, BLUE_FLOOR_Y));
+          pushPolarCaster(a, rStat, BLUE_FLOOR_Y + 1.5, 0.82, 3.0, 0.88);
+        }
       }
     }
 
-    // End-of-vault arched stone & brass portal headwalls at ±vaultHalfA + Tunnel Service Doors at BOTH ends of curved outside platforms!
+    // End-of-vault arched stone & gold portal headwalls at ±vaultHalfA + 6 Floor-to-Ceiling Water Features + Tunnel Service Doors!
     for (const sgn of [-1, 1] as const) {
       const a = sgn * vaultHalfA;
+      const inwardRotY = -sgn * (Math.PI / 2);
+
       const pGrp = new THREE.Group();
       pGrp.position.set(BLUE_UNION_ARC_CX, 0, BLUE_UNION_ARC_CZ);
       pGrp.rotation.y = a;
       // Seal outer gallery ends beyond ±8.75m track envelope + ceiling step spandrel (-18.85..-18.55) so tunnel mouths frame cleanly
       addBox(pGrp, mats.subwayTileWall, 0.48, wallH, 1.75, 0, (vaultCeilY + BLUE_RAIL_Y - 0.3) * 0.5, BLUE_UNION_INNER_GALLERY_R_MIN + 0.85, 8);
       addBox(pGrp, mats.subwayTileWall, 0.48, wallH, 1.75, 0, (vaultCeilY + BLUE_RAIL_Y - 0.3) * 0.5, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.85, 8);
-      addBox(pGrp, mats.limestone, 0.48, vaultCeilY - BLUE_CEIL_Y + 0.10, 17.8, 0, (vaultCeilY + BLUE_CEIL_Y) * 0.5, BLUE_UNION_ARC_R, 10);
-      addBox(pGrp, mats.agedBrass, 0.56, 0.22, 17.6, 0, BLUE_CEIL_Y - 0.06, BLUE_UNION_ARC_R, 10);
+      addBox(pGrp, egypt.sandstoneMat, 0.48, vaultCeilY - BLUE_CEIL_Y + 0.10, 17.8, 0, (vaultCeilY + BLUE_CEIL_Y) * 0.5, BLUE_UNION_ARC_R, 10);
+      addBox(pGrp, egypt.goldMat, 0.56, 0.22, 17.6, 0, BLUE_CEIL_Y - 0.06, BLUE_UNION_ARC_R, 10);
+      // Gilded Winged Sun Disk Portal Header crowning each curved tunnel entrance!
+      egypt.addWingedSunDisk(pGrp, regTmp, -sgn * 0.29, BLUE_CEIL_Y - 0.16, BLUE_UNION_ARC_R, 5.4, inwardRotY, 0.80);
       bakeGroup.add(pGrp);
 
-      // Walkable Steel-Framed Tunnel Service Doors at the ends (a = ±platHalfA) of BOTH curved outside gallery platforms!
+      // Twin Monumental Double-Sided Floor-to-Ceiling Curved Island-End Water Features (a = ±0.688, R = 34.0)!
+      // Spans R ∈ [32.20, 35.80] inside the R ∈ [30.75, 37.25] island (1.45m clear margins on BOTH sides!)
+      const islWfAng = sgn * 0.688;
+      const islWfGrp = new THREE.Group();
+      islWfGrp.position.set(BLUE_UNION_ARC_CX, 0, BLUE_UNION_ARC_CZ);
+      islWfGrp.rotation.y = islWfAng;
+      bakeGroup.add(islWfGrp);
+
+      const islWfFxGrp = new THREE.Group();
+      islWfFxGrp.position.set(BLUE_UNION_ARC_CX, 0, BLUE_UNION_ARC_CZ);
+      islWfFxGrp.rotation.y = islWfAng;
+      undergroundGroup.add(islWfFxGrp);
+
+      egypt.addTunnelWaterFeature({
+        parent: islWfGrp,
+        fxParent: islWfFxGrp,
+        regTmp,
+        x: 0,
+        yFloor: BLUE_FLOOR_Y,
+        yCeil: vaultCeilY,
+        z: BLUE_UNION_ARC_R,
+        rotY: inwardRotY,
+        waterWidth: 2.75,
+        basinDepth: 0.52,
+        doubleSided: true,
+        includeWingedCrown: true,
+      });
+      const islWfWx = cx + BLUE_UNION_ARC_CX + BLUE_UNION_ARC_R * Math.sin(islWfAng);
+      const islWfWz = cz + BLUE_UNION_ARC_CZ + BLUE_UNION_ARC_R * Math.cos(islWfAng);
+      colliders.push(
+        localRotatedBoxToWorldOBB(islWfWx, islWfWz, islWfAng, 0, 0, 0.70, 1.80, vaultCeilY, BLUE_FLOOR_Y - 0.1)
+      );
+      pushPolarCaster(islWfAng, BLUE_UNION_ARC_R, (BLUE_FLOOR_Y + vaultCeilY) * 0.5, 1.28, vaultCeilY - BLUE_FLOOR_Y, 3.55);
+      const islLitAng = sgn * 0.645;
+      pushLightAnchor(
+        lightAnchors,
+        cx + BLUE_UNION_ARC_CX + BLUE_UNION_ARC_R * Math.sin(islLitAng),
+        cz + BLUE_UNION_ARC_CZ + BLUE_UNION_ARC_R * Math.cos(islLitAng),
+        0,
+        0,
+        BLUE_FLOOR_Y + 2.2,
+        0,
+        0x62dce8,
+        0.62,
+        14,
+        1.6,
+        sgn > 0 ? 1.2 : 3.8,
+        true
+      );
+
+      // Walkable Steel-Framed Tunnel Service Doors + 4 Floor-to-Ceiling Gallery-Cheek Water Features at a = ±platHalfA!
       const doorAng = sgn * platHalfA;
       const doorH = 2.38;
       const dPortalGrp = new THREE.Group();
@@ -1823,11 +2379,48 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         const cheekH = vaultCeilY - BLUE_FLOOR_Y;
         addBox(dPortalGrp, mats.subwayTileWall, 0.26, cheekH, gd.cheekW, 0, BLUE_FLOOR_Y + cheekH * 0.5, gd.cheekMidR, 8);
         addBox(dPortalGrp, blueDarkTrimMat, 0.14, 1.05, gd.edgeBarW, 0, BLUE_FLOOR_Y + 0.525, gd.edgeBarR, 4);
-        addBox(dPortalGrp, mats.agedBrass, 0.18, 0.08, gd.edgeBarW + 0.04, 0, BLUE_FLOOR_Y + 1.07, gd.edgeBarR, 4);
+        addBox(dPortalGrp, egypt.goldMat, 0.18, 0.08, gd.edgeBarW + 0.04, 0, BLUE_FLOOR_Y + 1.07, gd.edgeBarR, 4);
         const cheekWx = cx + BLUE_UNION_ARC_CX + gd.cheekMidR * Math.sin(doorAng);
         const cheekWz = cz + BLUE_UNION_ARC_CZ + gd.cheekMidR * Math.cos(doorAng);
         colliders.push(
           localRotatedBoxToWorldOBB(cheekWx, cheekWz, doorAng, 0, 0, 0.18, gd.cheekW * 0.5, vaultCeilY, BLUE_FLOOR_Y - 0.2)
+        );
+
+        // Floor-to-Ceiling Egyptian Cheek Water Feature mounted flush on the platform side of each gallery cheek
+        // Fits cleanly within gd.cheekW (1.70m inside 1.75m), leaving the service door 100% open & walkable!
+        egypt.addTunnelWaterFeature({
+          parent: dPortalGrp,
+          fxParent: dSignGrp,
+          regTmp,
+          x: -sgn * 0.24,
+          yFloor: BLUE_FLOOR_Y,
+          yCeil: vaultCeilY,
+          z: gd.cheekMidR,
+          rotY: inwardRotY,
+          waterWidth: 1.04,
+          basinDepth: 0.48,
+          doubleSided: false,
+          includeWingedCrown: true,
+        });
+        colliders.push(
+          localRotatedBoxToWorldOBB(cheekWx, cheekWz, doorAng, -sgn * 0.46, 0, 0.34, 0.84, BLUE_FLOOR_Y + 0.72, BLUE_FLOOR_Y - 0.1)
+        );
+        pushPolarCaster(doorAng, gd.cheekMidR, (BLUE_FLOOR_Y + vaultCeilY) * 0.5, 0.62, vaultCeilY - BLUE_FLOOR_Y, 1.68);
+        const chLitAng = doorAng - sgn * 0.03;
+        pushLightAnchor(
+          lightAnchors,
+          cx + BLUE_UNION_ARC_CX + gd.cheekMidR * Math.sin(chLitAng),
+          cz + BLUE_UNION_ARC_CZ + gd.cheekMidR * Math.cos(chLitAng),
+          0,
+          0,
+          BLUE_FLOOR_Y + 2.1,
+          0,
+          0x62dce8,
+          0.46,
+          12,
+          1.6,
+          gd.cheekMidR * 0.1,
+          true
         );
 
         // Steel jambs & lintel
@@ -1880,7 +2473,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       undergroundGroup.add(dGrp);
     }
 
-    // 7. Grand Two-Flight Sapphire & Brass Transfer Staircase: Union Red Island (-16.0) <-> Curved Blue Island (-24.0)
+    // 7. Grand Two-Flight Egyptian Revival Transfer Staircase: Union Red Island (-16.0) <-> Curved Blue Island (-24.0)
     // Flight 1 in 45° diagonal frame (u = 10.2 -> 3.4, v ∈ [-1.72, +1.72], -16.0 -> -20.0)
     const diagF1Grp = new THREE.Group();
     diagF1Grp.rotation.y = DIAG_ROT_Y;
@@ -1895,7 +2488,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       const su = UNION_BLUE_F1_U_TOP - t * f1Run;
       const sy = DIAG_FLOOR_Y - t * (DIAG_FLOOR_Y - UNION_BLUE_MID_Y) - f1Rise * 0.5;
       addBox(diagF1Grp, mats.romanTravertine, f1StepU + 0.04, f1Rise + 0.24, 3.36, su, sy, 0, 8);
-      addBox(diagF1Grp, mats.agedBrass, 0.09, 0.04, 3.30, su, sy + f1Rise * 0.5 + 0.13, 0, 4);
+      addBox(diagF1Grp, egypt.goldMat, 0.09, 0.04, 3.30, su, sy + f1Rise * 0.5 + 0.13, 0, 4);
     }
     // Sloped Art Deco brass handrails & balusters along Flight 1 + sealed pit cheek walls down to vault ceiling (-18.55)!
     addSlopedStairRailings(diagF1Grp, regTmp, UNION_BLUE_F1_U_TOP, 0, DIAG_FLOOR_Y, UNION_BLUE_F1_U_BOT, 0, UNION_BLUE_MID_Y, 3.24, 'x');
@@ -1904,7 +2497,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     for (const side of [-1, 1] as const) {
       addBox(diagF1Grp, mats.subwayTileWall, f1Run + 0.5, pitWallH, 0.22, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, pitWallMidY, side * 1.88, 10);
       addBox(diagF1Grp, blueMosaicMat, f1Run + 0.4, 0.96, 0.14, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 0.48, side * 1.82, 8);
-      addBox(diagF1Grp, mats.agedBrass, f1Run + 0.5, 0.10, 0.20, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 1.00, side * 1.82, 6);
+      addBox(diagF1Grp, egypt.goldMat, f1Run + 0.5, 0.10, 0.20, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 1.00, side * 1.82, 6);
+      egypt.addFriezeBand(diagF1Grp, regTmp, f1Run + 0.2, 0.34, 0.04, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 0.54, side * 1.91, 'z', 2.2);
       colliders.push(
         localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, 7.1, side * 1.86, 3.3, 0.16, DIAG_FLOOR_Y + 1.15, UNION_BLUE_MID_Y + 0.6)
       );
@@ -1913,17 +2507,18 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     addBox(diagF1Grp, mats.subwayTileWall, 0.24, pitWallH, 3.96, UNION_BLUE_PIT_U_MAX + 0.08, pitWallMidY, 0, 8);
     // Closed NW pit end balustrade at u = 3.2 (ONLY above Red Island -16.25 so Flight 1 walkers pass freely beneath!)
     addBox(diagF1Grp, blueMosaicMat, 0.14, 0.96, 3.76, UNION_BLUE_PIT_U_MIN - 0.04, DIAG_FLOOR_Y + 0.48, 0, 6);
-    addBox(diagF1Grp, mats.agedBrass, 0.20, 0.10, 3.84, UNION_BLUE_PIT_U_MIN - 0.04, DIAG_FLOOR_Y + 1.00, 0, 6);
+    addBox(diagF1Grp, egypt.goldMat, 0.20, 0.10, 3.84, UNION_BLUE_PIT_U_MIN - 0.04, DIAG_FLOOR_Y + 1.00, 0, 6);
     colliders.push(
       localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, UNION_BLUE_PIT_U_MIN - 0.04, 0, 0.18, 1.92, DIAG_FLOOR_Y + 1.15, DIAG_FLOOR_Y - 0.25)
     );
-    // Twin brass gantry posts & glowing sapphire-blue arch marquee on Red Island welcoming passengers down to Blue Line!
+    // Twin Egyptian Papyrus Gantry Columns & Winged Sun Disk Arch on Red Island welcoming passengers down to Blue Line!
     for (const side of [-1, 1] as const) {
-      addBox(diagF1Grp, mats.agedBrass, 0.20, 3.4, 0.20, UNION_BLUE_PIT_U_MAX + 0.1, DIAG_FLOOR_Y + 1.7, side * 1.82, 4);
+      egypt.addPapyrusColumn(diagF1Grp, regTmp, UNION_BLUE_PIT_U_MAX + 0.1, DIAG_FLOOR_Y, DIAG_FLOOR_Y + 3.45, side * 1.84, 0.15);
       const bGlobe = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.18, 8, 8)), blueSigMat);
-      bGlobe.position.set(UNION_BLUE_PIT_U_MAX + 0.1, DIAG_FLOOR_Y + 3.55, side * 1.82);
+      bGlobe.position.set(UNION_BLUE_PIT_U_MAX + 0.1, DIAG_FLOOR_Y + 3.62, side * 1.84);
       diagF1Grp.add(bGlobe);
     }
+    egypt.addWingedSunDisk(diagF1Grp, regTmp, UNION_BLUE_PIT_U_MAX + 0.12, DIAG_FLOOR_Y + 3.68, 0, 3.8, Math.PI / 2, 0.72);
     const unionRedToBlueSign = new THREE.Mesh(
       regTmp(new THREE.BoxGeometry(0.22, 0.78, 3.9)),
       mats.createBlueLineSignMaterial('BLUE LINE · CURVED VAULT', 'DOWN TO PLATFORMS ↓')
@@ -1947,14 +2542,16 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     addBox(bakeGroup, mats.romanTravertine, landW, 0.30, landD, landCx, UNION_BLUE_MID_Y - 0.15, landCz, 8);
     // North guardrail along z = 1.0, SW corner guardrail x ∈ [-1.4, 1.4] at z = 4.8, and west-end wings flanking narrowed Flight 2 (z ∈ [2.2, 4.4])
     addBox(bakeGroup, blueMosaicMat, landW, 0.96, 0.14, landCx, UNION_BLUE_MID_Y + 0.48, UNION_BLUE_LANDING.minZ + 0.04, 6);
-    addBox(bakeGroup, mats.agedBrass, landW + 0.1, 0.10, 0.20, landCx, UNION_BLUE_MID_Y + 1.00, UNION_BLUE_LANDING.minZ + 0.04, 6);
+    addBox(bakeGroup, egypt.goldMat, landW + 0.1, 0.10, 0.20, landCx, UNION_BLUE_MID_Y + 1.00, UNION_BLUE_LANDING.minZ + 0.04, 6);
+    egypt.addFriezeBand(bakeGroup, regTmp, landW - 0.1, 0.34, 0.04, landCx, UNION_BLUE_MID_Y + 0.54, UNION_BLUE_LANDING.minZ - 0.05, 'z', 2.2);
     addBox(bakeGroup, blueMosaicMat, 2.8, 0.96, 0.14, 0.0, UNION_BLUE_MID_Y + 0.48, UNION_BLUE_LANDING.maxZ - 0.04, 6);
-    addBox(bakeGroup, mats.agedBrass, 2.9, 0.10, 0.20, 0.0, UNION_BLUE_MID_Y + 1.00, UNION_BLUE_LANDING.maxZ - 0.04, 6);
+    addBox(bakeGroup, egypt.goldMat, 2.9, 0.10, 0.20, 0.0, UNION_BLUE_MID_Y + 1.00, UNION_BLUE_LANDING.maxZ - 0.04, 6);
+    egypt.addFriezeBand(bakeGroup, regTmp, 2.7, 0.34, 0.04, 0.0, UNION_BLUE_MID_Y + 0.54, UNION_BLUE_LANDING.maxZ + 0.05, 'z', 2.2);
     // West-end landing balustrade wings sealing z ∈ [1.0, 2.2] and z ∈ [4.4, 4.8] outside narrowed Flight 2
     addBox(bakeGroup, blueMosaicMat, 0.14, 0.96, 1.2, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 0.48, 1.6, 4);
-    addBox(bakeGroup, mats.agedBrass, 0.20, 0.10, 1.28, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 1.00, 1.6, 4);
+    addBox(bakeGroup, egypt.goldMat, 0.20, 0.10, 1.28, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 1.00, 1.6, 4);
     addBox(bakeGroup, blueMosaicMat, 0.14, 0.96, 0.4, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 0.48, 4.6, 4);
-    addBox(bakeGroup, mats.agedBrass, 0.20, 0.10, 0.48, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 1.00, 4.6, 4);
+    addBox(bakeGroup, egypt.goldMat, 0.20, 0.10, 0.48, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 1.00, 4.6, 4);
     colliders.push(
       localBoxToWorldAABB(cx, cz, 0, landCx, UNION_BLUE_LANDING.minZ + 0.04, landW * 0.5, 0.14, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2),
       localBoxToWorldAABB(cx, cz, 0, 0.0, UNION_BLUE_LANDING.maxZ - 0.04, 1.4, 0.14, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2),
@@ -1973,9 +2570,13 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       const sx = UNION_BLUE_F2.maxX - t * f2Run;
       const sy = UNION_BLUE_MID_Y - t * (UNION_BLUE_MID_Y - BLUE_FLOOR_Y) - f2Rise * 0.5;
       addBox(bakeGroup, mats.romanTravertine, f2StepX + 0.04, f2Rise + 0.24, f2W, sx, sy, f2MidZ, 8);
-      addBox(bakeGroup, mats.agedBrass, 0.09, 0.04, f2W - 0.06, sx, sy + f2Rise * 0.5 + 0.13, f2MidZ, 4);
+      addBox(bakeGroup, egypt.goldMat, 0.09, 0.04, f2W - 0.06, sx, sy + f2Rise * 0.5 + 0.13, f2MidZ, 4);
     }
     addSlopedStairRailings(bakeGroup, regTmp, UNION_BLUE_F2.maxX, f2MidZ, UNION_BLUE_MID_Y, UNION_BLUE_F2.minX, f2MidZ, BLUE_FLOOR_Y, f2W, 'x');
+    // Twin Glowing Egyptian Offering Braziers welcoming riders stepping off Flight 2 onto the curved island!
+    egypt.addEgyptianBrazier(bakeGroup, regTmp, UNION_BLUE_F2.minX - 0.25, BLUE_FLOOR_Y, UNION_BLUE_F2.minZ - 0.35, 0.96);
+    egypt.addEgyptianBrazier(bakeGroup, regTmp, UNION_BLUE_F2.minX - 0.25, BLUE_FLOOR_Y, UNION_BLUE_F2.maxZ + 0.35, 0.96);
+
     // Elevated side rail colliders along Flight 2 (strictly above platform +0.85m so riders walk freely around stairs on the island!)
     for (const side of [-1, 1] as const) {
       colliders.push(
@@ -1997,6 +2598,27 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     exitSign.position.set(UNION_BLUE_F2.minX - 0.15, BLUE_FLOOR_Y + 3.65, f2MidZ);
     exitSign.rotation.y = Math.PI / 2;
     undergroundGroup.add(exitSign);
+
+    // Register watertight shadow occluders for Union Curved Blue Vault statues, papyrus columns & tunnel water features
+    if (unionBlueCasters.length > 0) {
+      const unionBlueOccs = unionBlueCasters.map(buildStaticOccluderRecord);
+      if (undergroundOccluders) {
+        for (let i = 0; i < unionBlueOccs.length; i++) {
+          undergroundOccluders.push(unionBlueOccs[i]);
+        }
+      }
+      for (let i = 0; i < unionBlueCones.length; i++) {
+        const cone = unionBlueCones[i];
+        cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+          unionBlueOccs,
+          cone,
+          cone.range + 4,
+          -1,
+          -1,
+          0.04
+        );
+      }
+    }
 
     const baked = bakeGroupToParts(bakeGroup, (g) => g);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();

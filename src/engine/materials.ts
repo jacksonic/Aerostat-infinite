@@ -4628,64 +4628,118 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     const [canvas, ctx] = makeCanvas(512, 128);
     const [bCanvas, bCtx] = makeCanvas(512, 128);
 
-    // Royal sapphire-blue & gold Blue Line Loop vitreous enamel mosaic plaque
-    ctx.fillStyle = '#0c2347';
+    // Royal lapis-blue, turquoise faience & gold Egyptian Revival Blue Line Loop vitreous enamel mosaic plaque
+    ctx.fillStyle = '#0c2142';
     ctx.fillRect(0, 0, 512, 128);
     bCtx.fillStyle = '#484848';
     bCtx.fillRect(0, 0, 512, 128);
 
-    ctx.strokeStyle = '#d8b062';
-    ctx.lineWidth = 5;
-    ctx.strokeRect(8, 8, 496, 112);
+    // Outer stepped gold & turquoise Egyptian mosaic border
+    ctx.strokeStyle = '#dca94c';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(7, 7, 498, 114);
 
-    ctx.strokeStyle = '#e6eef8';
+    // Alternating turquoise & lapis Egyptian block border along top & bottom rails
+    for (let bx = 18; bx < 494; bx += 20) {
+      ctx.fillStyle = (bx / 20) % 2 === 0 ? '#1d8a88' : '#184b96';
+      ctx.fillRect(bx, 12, 14, 5);
+      ctx.fillRect(bx, 111, 14, 5);
+    }
+
+    ctx.strokeStyle = '#e8c474';
     ctx.lineWidth = 2;
-    ctx.strokeRect(16, 16, 480, 96);
+    ctx.strokeRect(16, 19, 480, 90);
 
     bCtx.strokeStyle = '#f2f2f2';
     bCtx.lineWidth = 7;
-    bCtx.strokeRect(8, 8, 496, 112);
+    bCtx.strokeRect(7, 7, 498, 114);
 
-    ctx.fillStyle = '#1957b0';
-    ctx.fillRect(22, 22, 46, 84);
-    ctx.fillRect(444, 22, 46, 84);
-    bCtx.fillStyle = '#bcbcbc';
-    bCtx.fillRect(22, 22, 46, 84);
-    bCtx.fillRect(444, 22, 46, 84);
+    // Left & right lapis-and-gold Egyptian Lotus blossom cartouche end panels
+    for (const px of [22, 444]) {
+      ctx.fillStyle = '#15448c';
+      ctx.fillRect(px, 24, 46, 80);
+      ctx.strokeStyle = '#d8a64c';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px + 2, 26, 42, 76);
+      bCtx.fillStyle = '#bcbcbc';
+      bCtx.fillRect(px, 24, 46, 80);
+
+      // Stylized gold & turquoise lotus blossom icon
+      const cxL = px + 23;
+      const cyL = 68;
+      ctx.fillStyle = '#e2b65a';
+      ctx.fillRect(cxL - 3, cyL + 10, 6, 18); // stem
+      ctx.fillStyle = '#259e98';
+      ctx.beginPath();
+      ctx.moveTo(cxL, cyL - 22);
+      ctx.lineTo(cxL - 15, cyL + 8);
+      ctx.lineTo(cxL + 15, cyL + 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ecc268';
+      ctx.beginPath();
+      ctx.moveTo(cxL, cyL - 24);
+      ctx.lineTo(cxL - 8, cyL + 8);
+      ctx.lineTo(cxL + 8, cyL + 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#f5d88e';
+      ctx.beginPath();
+      ctx.arc(cxL, cyL - 28, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle miniature gold winged-sun emblem at top center
+    ctx.fillStyle = '#e5b85c';
+    ctx.beginPath();
+    ctx.arc(256, 26, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#d8aa50';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(222, 26);
+    ctx.lineTo(250, 26);
+    ctx.moveTo(262, 26);
+    ctx.lineTo(290, 26);
+    ctx.moveTo(230, 29);
+    ctx.lineTo(250, 28);
+    ctx.moveTo(262, 28);
+    ctx.lineTo(282, 29);
+    ctx.stroke();
 
     if (subtitle) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#f2f6fc';
+      ctx.fillStyle = '#f5f0e2';
       ctx.font = 'bold 23px "Playfair Display", Georgia, serif';
-      ctx.fillText(label.toUpperCase(), 256, 46, 368);
+      ctx.fillText(label.toUpperCase(), 256, 54, 360);
       ctx.fillStyle = '#f0cc84';
-      ctx.font = 'bold 18px monospace';
-      ctx.fillText(subtitle.toUpperCase(), 256, 88, 368);
+      ctx.font = 'bold 17px monospace';
+      ctx.fillText(subtitle.toUpperCase(), 256, 89, 360);
 
       bCtx.textAlign = 'center';
       bCtx.textBaseline = 'middle';
       bCtx.fillStyle = '#e2e2e2';
       bCtx.font = 'bold 23px "Playfair Display", Georgia, serif';
-      bCtx.fillText(label.toUpperCase(), 256, 46, 368);
-      bCtx.font = 'bold 18px monospace';
-      bCtx.fillText(subtitle.toUpperCase(), 256, 88, 368);
+      bCtx.fillText(label.toUpperCase(), 256, 54, 360);
+      bCtx.font = 'bold 17px monospace';
+      bCtx.fillText(subtitle.toUpperCase(), 256, 89, 360);
     } else {
       ctx.fillStyle = '#f0cc84';
-      ctx.font = 'bold 14px monospace';
+      ctx.font = 'bold 13px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('IRT · BLUE LINE LOOP', 256, 36);
+      ctx.fillText('IRT · BLUE LINE LOOP', 256, 45);
 
-      ctx.fillStyle = '#f2f6fc';
-      ctx.font = 'bold 28px "Playfair Display", Georgia, serif';
+      ctx.fillStyle = '#f5f0e2';
+      ctx.font = 'bold 27px "Playfair Display", Georgia, serif';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label.toUpperCase(), 256, 76, 360);
+      ctx.fillText(label.toUpperCase(), 256, 79, 356);
 
       bCtx.fillStyle = '#e2e2e2';
-      bCtx.font = 'bold 28px "Playfair Display", Georgia, serif';
+      bCtx.font = 'bold 27px "Playfair Display", Georgia, serif';
       bCtx.textAlign = 'center';
       bCtx.textBaseline = 'middle';
-      bCtx.fillText(label.toUpperCase(), 256, 76, 360);
+      bCtx.fillText(label.toUpperCase(), 256, 79, 356);
     }
 
     const tex = regTex(configureColorTexture(canvas, maxAniso, 1, 1));

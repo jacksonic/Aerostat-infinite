@@ -7,7 +7,8 @@ export type FountainParticlePreset =
   | 'garden_column'
   | 'vault'
   | 'botanical_wing'
-  | 'botanical_pond';
+  | 'botanical_pond'
+  | 'blue_waterwall';
 
 export const FOUNTAIN_PARTICLE_LIMITS: Record<
   FountainParticlePreset,
@@ -19,6 +20,7 @@ export const FOUNTAIN_PARTICLE_LIMITS: Record<
   vault: { minCount: 64, maxCount: 640 },
   botanical_wing: { minCount: 166, maxCount: 1660 },
   botanical_pond: { minCount: 131, maxCount: 1310 },
+  blue_waterwall: { minCount: 36, maxCount: 220 },
 };
 
 const GRAVITY = 9.81;
@@ -798,6 +800,47 @@ function buildPresetGeometry(
         rng
       );
     }
+  } else if (preset === 'blue_waterwall') {
+    const rng = mulberry32(404219);
+    // Normalized across X in [-0.46, +0.46] at basin water level y=0 (scaled by curtain width in X, scale.y = 1)
+    // 1. Frothy impact bounce droplets arching gently forward (+Z) out of the waterfall plunge line (130 pts)
+    for (let p = 0; p < 130; p++) {
+      const x0 = (rng() - 0.5) * 0.92;
+      const z0 = (rng() - 0.5) * 0.08;
+      const x1 = x0 + (rng() - 0.5) * 0.14;
+      const z1 = 0.10 + rng() * 0.34;
+      pushArcParticle(
+        list,
+        x0,
+        0.02,
+        z0,
+        x1,
+        0.0,
+        z1,
+        0.24 + rng() * 0.62,
+        0.075 + rng() * 0.045,
+        0,
+        rng
+      );
+    }
+    // 2. Rising aerated basin mist plumes along the impact line (90 pts)
+    for (let p = 0; p < 90; p++) {
+      const x0 = (rng() - 0.5) * 0.94;
+      const z0 = 0.04 + rng() * 0.16;
+      list.push({
+        x: x0,
+        y: 0.03,
+        z: z0,
+        vx: (rng() - 0.5) * 0.18,
+        vy: 0.72 + rng() * 0.95,
+        vz: 0.14 + rng() * 0.32,
+        life: 0.34 + rng() * 0.32,
+        phase: rng(),
+        size: 0.13 + rng() * 0.09,
+        kind: 2,
+        rand: rng(),
+      });
+    }
   }
 
   // Deterministic Fisher-Yates shuffle so any prefix [0..drawCount) preserves full emitter coverage
@@ -812,7 +855,9 @@ function buildPresetGeometry(
             ? 912347
             : preset === 'botanical_pond'
               ? 654323
-              : 65537
+              : preset === 'blue_waterwall'
+                ? 442913
+                : 65537
   );
   for (let i = list.length - 1; i > 0; i--) {
     const j = Math.floor(shuffleRng() * (i + 1));
@@ -883,6 +928,12 @@ function buildPresetGeometry(
       new THREE.Vector3(4.0, 6.5, 4.0)
     );
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 3.2, 0), 5.2);
+  } else if (preset === 'blue_waterwall') {
+    geo.boundingBox = new THREE.Box3(
+      new THREE.Vector3(-0.75, -0.1, -0.3),
+      new THREE.Vector3(0.75, 1.4, 0.75)
+    );
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.55, 0.2), 1.2);
   } else {
     geo.boundingBox = new THREE.Box3(
       new THREE.Vector3(-2.1, -0.1, -2.1),
@@ -920,6 +971,7 @@ export interface FountainParticleLibrary {
   material: THREE.ShaderMaterial;
   createFountainPoints: (preset: FountainParticlePreset) => THREE.Points;
   createBotanicalWaterEffects: (variant: 'wing' | 'pond') => THREE.Group;
+  createBlueWaterwallEffects: (width: number, height: number, basinDepth?: number) => THREE.Group;
   setParticleScale: (scale: number) => void;
   getParticleScale: () => number;
   getDrawCounts: () => Record<FountainParticlePreset, number>;
@@ -1236,6 +1288,169 @@ export function createFountainParticleLibrary(
     return grp;
   };
 
+  // Floor-to-ceiling vertical cascading waterwall curtain shader (meter-scaled via modelMatrix so every height flows identically!)
+  const waterCurtainMaterial = regMat(
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTime,
+        uHighlights,
+        uFogColor,
+        uFogDensity,
+      },
+      vertexShader: `
+        uniform float uTime;
+        uniform float uFogDensity;
+        varying vec2 vUv;
+        varying vec2 vMeters;
+        varying float vFogFactor;
+        void main() {
+          vUv = uv;
+          float sx = length(vec3(modelMatrix[0][0], modelMatrix[0][1], modelMatrix[0][2]));
+          float sy = length(vec3(modelMatrix[1][0], modelMatrix[1][1], modelMatrix[1][2]));
+          vMeters = vec2(position.x * sx, position.y * sy);
+          vec3 p = position;
+          // Gentle continuous downward ripple heave along the falling sheet (zero at top weir & basin plunge)
+          float edgePin = sin(uv.y * 3.14159265) * sin(uv.x * 3.14159265);
+          p.z += (sin(vMeters.y * 2.6 + uTime * 8.2 + vMeters.x * 3.1) * 0.018
+                + cos(vMeters.x * 5.4 - uTime * 3.6 + vMeters.y * 1.4) * 0.010) * edgePin;
+          vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mvPos;
+          float depth = max(0.35, -mvPos.z);
+          vFogFactor = clamp(1.0 - exp(-uFogDensity * uFogDensity * depth * depth), 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uHighlights;
+        uniform vec3 uFogColor;
+        varying vec2 vUv;
+        varying vec2 vMeters;
+        varying float vFogFactor;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.53);
+          return fract(p.x * p.y);
+        }
+        float noise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+
+        void main() {
+          // Physical downward-scrolling water ribbons (+uTime shifts crests strictly downward in -Y)
+          float xM = vMeters.x;
+          float yM = vMeters.y;
+          float nA = noise2(vec2(xM * 2.4, yM * 0.95 + uTime * 3.8));
+          float nB = noise2(vec2(xM * 5.2 + 3.7, yM * 1.65 + uTime * 5.6));
+          float nC = noise2(vec2(xM * 9.5 + 1.3, yM * 2.85 + uTime * 7.8));
+          float rib = 0.5 + 0.5 * sin(xM * 11.5 + sin(yM * 1.6 + uTime * 4.2) * 1.1);
+          float sheet = nA * 0.44 + nB * 0.34 + nC * 0.22;
+          float streaks = pow(clamp(sheet * 0.72 + rib * 0.28, 0.0, 1.0), 1.35);
+
+          // Frothy white crest right under ceiling weir (vUv.y -> 1) and churning plunge foam at basin (vUv.y -> 0)
+          float topWeirFoam = smoothstep(0.90, 0.995, vUv.y);
+          float botPlungeFoam = smoothstep(0.16, 0.015, vUv.y);
+          float sideFade = smoothstep(0.0, 0.045, vUv.x) * smoothstep(1.0, 0.955, vUv.x);
+          float vertMask = smoothstep(0.0, 0.025, vUv.y) * smoothstep(1.0, 0.98, vUv.y);
+
+          // Egyptian Nile turquoise-sapphire water shifting to luminous aerated silver-white foam
+          vec3 deepTurquoise = vec3(0.11, 0.44, 0.58);
+          vec3 brightAqua = vec3(0.36, 0.78, 0.88);
+          vec3 foamWhite = vec3(0.92, 0.98, 1.00);
+
+          float foamMix = clamp(streaks * 0.62 + topWeirFoam * 0.58 + botPlungeFoam * 0.78, 0.0, 1.0);
+          vec3 col = mix(deepTurquoise, brightAqua, clamp(streaks * 1.15, 0.0, 1.0));
+          col = mix(col, foamWhite, smoothstep(0.35, 0.96, foamMix));
+          // Sparkling golden-cyan specular glints catching station temple lamps
+          float glint = pow(clamp(nB * nC * 2.1, 0.0, 1.0), 3.0) * uHighlights;
+          col += vec3(0.24, 0.34, 0.36) * glint;
+
+          float alpha = clamp((0.34 + 0.38 * streaks + 0.24 * topWeirFoam + 0.32 * botPlungeFoam) * sideFade * vertMask, 0.0, 0.88);
+          col = mix(col, uFogColor, vFogFactor);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  // Horizontal aerated basin foam strip sitting just above catch-basin water where the curtain plunges
+  const splashStripMaterial = regMat(
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTime,
+        uHighlights,
+        uFogColor,
+        uFogDensity,
+      },
+      vertexShader: `
+        uniform float uFogDensity;
+        varying vec2 vUv;
+        varying float vWidthM;
+        varying float vFogFactor;
+        void main() {
+          vUv = uv;
+          float sx = length(vec3(modelMatrix[0][0], modelMatrix[0][1], modelMatrix[0][2]));
+          vWidthM = position.x * sx;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mvPos;
+          float depth = max(0.35, -mvPos.z);
+          vFogFactor = clamp(1.0 - exp(-uFogDensity * uFogDensity * depth * depth), 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uHighlights;
+        uniform vec3 uFogColor;
+        varying vec2 vUv;
+        varying float vWidthM;
+        varying float vFogFactor;
+        void main() {
+          // vUv.y = 0 at back impact line, 1 at front basin edge (after rotateX(-PI/2), +Z maps to vUv.y=0..1)
+          float distFromImpact = 1.0 - vUv.y;
+          float w1 = 0.5 + 0.5 * sin(distFromImpact * 22.0 - uTime * 6.4 + sin(vWidthM * 4.2) * 0.8);
+          float w2 = 0.5 + 0.5 * sin(distFromImpact * 36.0 - uTime * 9.2 - cos(vWidthM * 7.6) * 0.6);
+          float ripple = pow(w1 * 0.6 + w2 * 0.4, 1.9);
+
+          float impactBand = exp(-pow((distFromImpact - 0.18) * 5.2, 2.0));
+          float sideFade = smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x);
+          float depthFade = smoothstep(0.0, 0.08, distFromImpact) * smoothstep(1.0, 0.35, distFromImpact);
+
+          float foam = (impactBand * (0.68 + 0.32 * ripple) + ripple * 0.45 * depthFade) * sideFade;
+          float alpha = clamp(foam * 0.68, 0.0, 0.72);
+          if (alpha < 0.01) discard;
+
+          vec3 aqua = vec3(0.34, 0.78, 0.86);
+          vec3 white = vec3(0.95, 0.99, 1.0);
+          vec3 col = mix(aqua, white, clamp(0.45 + foam * 0.6, 0.0, 1.0));
+          col += vec3(0.14, 0.18, 0.20) * ripple * uHighlights;
+          col = mix(col, uFogColor, vFogFactor);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  // Shared unit geometries for Blue Line tunnel floor-to-ceiling waterwalls (registered in sharedGeos so block unload never disposes them!)
+  const unitWaterCurtainGeo = regGeo(new THREE.PlaneGeometry(1, 1, 8, 16));
+  unitWaterCurtainGeo.translate(0, 0.5, 0);
+  const unitSplashStripGeo = regGeo(new THREE.PlaneGeometry(1, 1, 6, 2));
+  unitSplashStripGeo.rotateX(-Math.PI / 2);
+
   const presetGeos: Record<FountainParticlePreset, THREE.BufferGeometry> = {
     grand: buildPresetGeometry('grand', regGeo),
     garden: buildPresetGeometry('garden', regGeo),
@@ -1243,6 +1458,7 @@ export function createFountainParticleLibrary(
     vault: buildPresetGeometry('vault', regGeo),
     botanical_wing: buildPresetGeometry('botanical_wing', regGeo),
     botanical_pond: buildPresetGeometry('botanical_pond', regGeo),
+    blue_waterwall: buildPresetGeometry('blue_waterwall', regGeo),
   };
 
   let particleScale = 1.0;
@@ -1253,6 +1469,7 @@ export function createFountainParticleLibrary(
     vault: FOUNTAIN_PARTICLE_LIMITS.vault.maxCount,
     botanical_wing: FOUNTAIN_PARTICLE_LIMITS.botanical_wing.maxCount,
     botanical_pond: FOUNTAIN_PARTICLE_LIMITS.botanical_pond.maxCount,
+    blue_waterwall: FOUNTAIN_PARTICLE_LIMITS.blue_waterwall.maxCount,
   };
 
   const setParticleScale = (scale: number): void => {
@@ -1276,6 +1493,7 @@ export function createFountainParticleLibrary(
     vault: drawCounts.vault,
     botanical_wing: drawCounts.botanical_wing,
     botanical_pond: drawCounts.botanical_pond,
+    blue_waterwall: drawCounts.blue_waterwall,
   });
 
   const createFountainPoints = (preset: FountainParticlePreset): THREE.Points => {
@@ -1283,6 +1501,36 @@ export function createFountainParticleLibrary(
     pts.name = `fountain_particles_${preset}`;
     pts.renderOrder = 2;
     return pts;
+  };
+
+  const createBlueWaterwallEffects = (
+    width: number,
+    height: number,
+    basinDepth = 0.48
+  ): THREE.Group => {
+    const grp = new THREE.Group();
+    grp.name = 'blue_waterwall_fx';
+
+    // 1. Primary falling water curtain (local y ∈ [0, height], x ∈ [-width/2, +width/2], facing +Z)
+    const curtain = new THREE.Mesh(unitWaterCurtainGeo, waterCurtainMaterial);
+    curtain.scale.set(width, height, 1);
+    curtain.renderOrder = 1;
+    grp.add(curtain);
+
+    // 2. Aerated churning foam strip on the catch-basin water surface (0.016m proud of fountainWater!)
+    const splashStrip = new THREE.Mesh(unitSplashStripGeo, splashStripMaterial);
+    splashStrip.scale.set(width * 0.98, 1, basinDepth);
+    splashStrip.position.set(0, 0.016, basinDepth * 0.42);
+    splashStrip.renderOrder = 1;
+    grp.add(splashStrip);
+
+    // 3. Ballistic mist & bouncing splash droplets along the plunge line (scale.y = 1 keeps exact gravity!)
+    const splashPts = createFountainPoints('blue_waterwall');
+    splashPts.scale.set(width, 1, 1);
+    splashPts.position.set(0, 0.02, 0.04);
+    grp.add(splashPts);
+
+    return grp;
   };
 
   const update = (
@@ -1305,6 +1553,7 @@ export function createFountainParticleLibrary(
     material,
     createFountainPoints,
     createBotanicalWaterEffects,
+    createBlueWaterwallEffects,
     setParticleScale,
     getParticleScale,
     getDrawCounts,
