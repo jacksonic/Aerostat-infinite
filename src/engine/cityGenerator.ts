@@ -2259,6 +2259,27 @@ export function createCityGenerator(
           if (rec.hotelInteriorShadowMesh) {
             rec.hotelInteriorShadowMesh.visible = showInterior;
           }
+          // Every 10 seconds, country church lights flicker out for 5 seconds (15s cycle: 0..10s lit, 10..15s out).
+          // Only flicker the church lights [0 .. interiorLightBaseIntensities.length), leaving cottage lights steady.
+          if (
+            rec.kind === 'village' &&
+            showInterior &&
+            hi.organWorldPos &&
+            hi.interiorLights &&
+            hi.interiorLightBaseIntensities
+          ) {
+            const flicker = computeChurchLightFlicker(elapsed);
+            const churchLightCount = Math.min(
+              hi.interiorLights.length,
+              hi.interiorLightBaseIntensities.length
+            );
+            for (let li = 0; li < churchLightCount; li++) {
+              hi.interiorLights[li].intensity = hi.interiorLightBaseIntensities[li] * flicker;
+            }
+            if (hi.interiorLightBulbMat) {
+              hi.interiorLightBulbMat.emissiveIntensity = 0.95 * flicker;
+            }
+          }
         } else if (rec.hotelInterior && rec.kind === 'village') {
           const hi = rec.hotelInterior;
           const [lx, lz] = worldToLocalXZ(px, pz, hi.worldX, hi.worldZ, hi.rotSteps);
@@ -2274,7 +2295,11 @@ export function createCityGenerator(
           // Every 10 seconds, church lights flicker out for 5 seconds (15s cycle: 0..10s lit, 10..15s out)
           if (nearChurch && hi.organWorldPos && hi.interiorLights && hi.interiorLightBaseIntensities) {
             const flicker = computeChurchLightFlicker(elapsed);
-            for (let li = 0; li < hi.interiorLights.length; li++) {
+            const churchLightCount = Math.min(
+              hi.interiorLights.length,
+              hi.interiorLightBaseIntensities.length
+            );
+            for (let li = 0; li < churchLightCount; li++) {
               hi.interiorLights[li].intensity = hi.interiorLightBaseIntensities[li] * flicker;
             }
             if (hi.interiorLightBulbMat) {

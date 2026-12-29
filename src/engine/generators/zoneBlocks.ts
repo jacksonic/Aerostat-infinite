@@ -4076,7 +4076,35 @@ export function createZoneBlocksGenerator(
       colliders.push(localBoxToWorldAABB(cx, cz, 0, 0, 0, 1.65, 1.65, 3.8, 0));
     }
 
-    // 4-5 Detailed Country Cottages facing the central village lanes
+    // 3-4 Detailed Country Cottages facing the central village lanes (all with walkable furnished interiors!)
+    const cottageIntRoot = new THREE.Group();
+    const cottageIntBake = new THREE.Group();
+    cottageIntBake.position.y = blockY;
+    cottageIntRoot.add(cottageIntBake);
+    const cottageIntTmpGeos: THREE.BufferGeometry[] = [];
+    const cottageInteriorCasters: StaticShadowCaster[] = [];
+    const cottageFloors: HotelFloorSlab[] = [];
+    const cottageStairs: HotelStairFlight[] = [];
+    const cottageLightSpecs: MidtownHouseLightSpec[] = [];
+    const cottageBctx: MidtownHouseInteriorCtx = {
+      cx,
+      cz,
+      rotSteps: 0,
+      mats,
+      imats: midtownImats,
+      extGroup: bakeGroup,
+      tmpExtGeos: tmpGeos,
+      intGroup: cottageIntBake,
+      tmpIntGeos: cottageIntTmpGeos,
+      colliders,
+      staticCasters,
+      interiorCasters: cottageInteriorCasters,
+      floors: cottageFloors,
+      stairs: cottageStairs,
+      lightSpecs: cottageLightSpecs,
+      pushStaticBoxCaster,
+    };
+
     const cottageLots: Array<{ x: number; z: number; yaw: number }> = [
       { x: 15.0, z: -15.0, yaw: 0 },
       { x: -15.0, z: 15.0, yaw: Math.PI },
@@ -4096,6 +4124,7 @@ export function createZoneBlocksGenerator(
 
     for (let i = 0; i < activeLots.length; i++) {
       const lot = activeLots[i];
+      const cottageHash = hashCoords(seed, bx * 23 + i, bz * 19 + (lot.z > 0 ? 1 : 0), 751);
       appendDetailedHouse(
         bakeGroup,
         tmpGeos,
@@ -4110,8 +4139,8 @@ export function createZoneBlocksGenerator(
         lot.yaw,
         0.045,
         {
-          width: 7.4 + rng() * 2.0,
-          depth: 6.6 + rng() * 1.4,
+          width: 8.2 + rng() * 1.4,
+          depth: 7.3 + rng() * 0.9,
           stories: rng() > 0.65 ? 2 : 1,
           sidingMat: houseSidings[Math.floor(rng() * houseSidings.length)],
           roofMat: roofShingles[Math.floor(rng() * roofShingles.length)],
@@ -4121,6 +4150,11 @@ export function createZoneBlocksGenerator(
           addPorchLight: true,
           rainSpouts,
           rainShelters,
+          walkableInterior: {
+            bctx: cottageBctx,
+            houseHash: cottageHash,
+            hasBackDoor: true,
+          },
           rng,
         }
       );
@@ -4203,6 +4237,21 @@ export function createZoneBlocksGenerator(
       for (let i = 0; i < staticCasters.length; i++) {
         staticCasters[i].matrix.elements[13] += blockY;
       }
+      for (let i = 0; i < cottageInteriorCasters.length; i++) {
+        cottageInteriorCasters[i].matrix.elements[13] += blockY;
+      }
+      for (let i = 0; i < cottageFloors.length; i++) {
+        cottageFloors[i].y += blockY;
+      }
+      for (let i = 0; i < cottageStairs.length; i++) {
+        cottageStairs[i].yLow += blockY;
+        cottageStairs[i].yHigh += blockY;
+      }
+      for (let i = 0; i < cottageLightSpecs.length; i++) {
+        cottageLightSpecs[i].y += blockY;
+        cottageLightSpecs[i].floorMinY += blockY;
+        cottageLightSpecs[i].floorMaxY += blockY;
+      }
       for (let i = 0; i < lightAnchors.length; i++) {
         lightAnchors[i].worldPos.y += blockY;
       }
@@ -4227,6 +4276,20 @@ export function createZoneBlocksGenerator(
       surfaceGroup.add(mesh);
     }
 
+    const villageInteriorGroup = storeInteriorGroup ?? new THREE.Group();
+    if (!storeInteriorGroup) {
+      villageInteriorGroup.visible = false;
+      blockGroup.add(villageInteriorGroup);
+    }
+    const bakedCottageIntParts = bakeGroupToParts(cottageIntRoot, (g) => g);
+    for (let i = 0; i < cottageIntTmpGeos.length; i++) cottageIntTmpGeos[i].dispose();
+    for (let i = 0; i < bakedCottageIntParts.length; i++) {
+      const mesh = new THREE.Mesh(bakedCottageIntParts[i].geo, bakedCottageIntParts[i].mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      villageInteriorGroup.add(mesh);
+    }
+
     const addInst = (mesh: THREE.InstancedMesh) => {
       mesh.position.y = blockY;
       surfaceGroup.add(mesh);
@@ -4238,6 +4301,56 @@ export function createZoneBlocksGenerator(
     const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
       finalizeBlockShadowMesh(staticCasters);
     const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
+
+    const cottageInteriorShadow = finalizeBlockShadowMesh(cottageInteriorCasters, 22);
+    cottageInteriorShadow.mesh.visible = false;
+    const cottageInteriorOccs = cottageInteriorCasters.map(buildStaticOccluderRecord);
+    const cottageLights = bakeMidtownHouseInteriorLights(
+      key,
+      cx,
+      cz,
+      0,
+      cottageLightSpecs,
+      surfaceOccluders,
+      cottageInteriorOccs
+    );
+
+    if (churchInterior) {
+      churchInterior.minX = -26.0;
+      churchInterior.maxX = 26.0;
+      churchInterior.minZ = -26.0;
+      churchInterior.maxZ = 26.0;
+      churchInterior.ceilY = Math.max(churchInterior.ceilY ?? 14.0, 11.0 + blockY);
+      churchInterior.floors.push(...cottageFloors);
+      churchInterior.stairs.push(...cottageStairs);
+      if (churchInterior.interiorOccluders) {
+        churchInterior.interiorOccluders.push(...cottageInteriorOccs);
+      } else {
+        churchInterior.interiorOccluders = cottageInteriorOccs;
+      }
+      if (churchInterior.interiorLights) {
+        churchInterior.interiorLights.push(...cottageLights);
+      } else {
+        churchInterior.interiorLights = cottageLights;
+      }
+    } else {
+      churchInterior = {
+        worldX: cx,
+        worldZ: cz,
+        rotSteps: 0,
+        minX: -26.0,
+        maxX: 26.0,
+        minZ: -26.0,
+        maxZ: 26.0,
+        ceilY: 11.0 + blockY,
+        floors: cottageFloors,
+        stairs: cottageStairs,
+        isVisible: false,
+        doorOpenAmount: 1,
+        interiorOccluders: cottageInteriorOccs,
+        interiorLights: cottageLights,
+      };
+    }
 
     const boundingBox = new THREE.Box3(
       new THREE.Vector3(cx - 38, -1, cz - 38),
@@ -4252,7 +4365,7 @@ export function createZoneBlocksGenerator(
       name: centerVariant === 0 ? 'Countryside Parish Village' : 'Countryside Village',
       group: blockGroup,
       surfaceGroup,
-      hotelInteriorGroup: storeInteriorGroup,
+      hotelInteriorGroup: villageInteriorGroup,
       boundingBox,
       colliders,
       skyObstacles,
@@ -4260,6 +4373,7 @@ export function createZoneBlocksGenerator(
       hotelInterior: churchInterior,
       shadowVolumeMesh,
       shadowVolumeBounds,
+      hotelInteriorShadowMesh: cottageInteriorShadow.mesh,
       surfaceOccluders,
       rainSpouts,
       rainShelters,

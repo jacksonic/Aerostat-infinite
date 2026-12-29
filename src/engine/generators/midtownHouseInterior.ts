@@ -612,7 +612,7 @@ export function buildWalkableMidtownHouse(
     );
     posUOpenings.push(
       { a0: -2.35, a1: -1.35, y0: f2WinY0, y1: f2WinY1 },
-      { a0: 1.95, a1: 2.85, y0: f2WinY0 + 0.14, y1: f2WinY1 }
+      { a0: 1.95, a1: Math.min(2.85, halfID - 0.24), y0: f2WinY0 + 0.14, y1: f2WinY1 }
     );
   }
 
@@ -1465,15 +1465,16 @@ export function buildWalkableMidtownHouse(
 
     // --- SECOND / GUEST & STUDY BEDROOM (Rear-Left: u in [-halfIW, -0.55], v in [-halfID, +0.20]) ---
     const sbBedV = -halfID + 0.76;
-    pushUVBox(-halfIW + 0.24, -halfIW + 2.25, f2FloorRel, f2FloorRel + 0.016, sbBedV - 0.58, sbBedV + 0.95, accentFabric, 4);
+    const sbBedLen = Math.min(1.94, halfIW - 2.04);
+    pushUVBox(-halfIW + 0.24, -halfIW + sbBedLen + 0.31, f2FloorRel, f2FloorRel + 0.016, sbBedV - 0.58, sbBedV + 0.95, accentFabric, 4);
     // Twin Brass-Rail Bed
-    pushUVBox(-halfIW + 0.08, -halfIW + 1.94, f2FloorRel + 0.14, f2FloorRel + 0.38, sbBedV - 0.52, sbBedV + 0.52, woodDarkMat, 3, true);
-    pushUVBox(-halfIW + 0.14, -halfIW + 1.88, f2FloorRel + 0.38, f2FloorRel + 0.56, sbBedV - 0.47, sbBedV + 0.47, imats.linen, 3);
-    pushUVBox(-halfIW + 0.62, -halfIW + 1.90, f2FloorRel + 0.52, f2FloorRel + 0.60, sbBedV - 0.49, sbBedV + 0.49, imats.fabricNavy, 3);
+    pushUVBox(-halfIW + 0.08, -halfIW + sbBedLen, f2FloorRel + 0.14, f2FloorRel + 0.38, sbBedV - 0.52, sbBedV + 0.52, woodDarkMat, 3, true);
+    pushUVBox(-halfIW + 0.14, -halfIW + sbBedLen - 0.06, f2FloorRel + 0.38, f2FloorRel + 0.56, sbBedV - 0.47, sbBedV + 0.47, imats.linen, 3);
+    pushUVBox(-halfIW + 0.62, -halfIW + sbBedLen - 0.04, f2FloorRel + 0.52, f2FloorRel + 0.60, sbBedV - 0.49, sbBedV + 0.49, imats.fabricNavy, 3);
     pushUVBox(-halfIW + 0.18, -halfIW + 0.54, f2FloorRel + 0.56, f2FloorRel + 0.69, sbBedV - 0.34, sbBedV + 0.34, imats.linen, 2);
     pushUVBox(-halfIW + 0.04, -halfIW + 0.10, f2FloorRel, f2FloorRel + 1.16, sbBedV - 0.54, sbBedV + 0.54, mats.agedBrass, 2, true);
-    pushUVBox(-halfIW + 1.92, -halfIW + 1.98, f2FloorRel, f2FloorRel + 0.80, sbBedV - 0.54, sbBedV + 0.54, mats.agedBrass, 2, true);
-    pushUVCollider(-halfIW, -halfIW + 2.02, -halfID, sbBedV + 0.58, f2FloorRel - 0.05, f2FloorRel + 1.22);
+    pushUVBox(-halfIW + sbBedLen - 0.02, -halfIW + sbBedLen + 0.04, f2FloorRel, f2FloorRel + 0.80, sbBedV - 0.54, sbBedV + 0.54, mats.agedBrass, 2, true);
+    pushUVCollider(-halfIW, -halfIW + sbBedLen + 0.08, -halfID, sbBedV + 0.58, f2FloorRel - 0.05, f2FloorRel + 1.22);
 
     // Writing Desk, Chair, Banker's Lamp, Open Notebook & Bookshelf along partition wall (v = +0.12)
     const dskU0 = -halfIW + 0.36;
@@ -1516,10 +1517,10 @@ export function buildWalkableMidtownHouse(
     // Front-Right Dining Set (clear of front foyer walkway u in [-0.85, +0.95]!)
     buildDiningSet(halfIW - 1.56, 1.48, 'right');
 
-    // Rear-Left Master Bedroom (u in [-halfIW, -0.88], v in [-halfID, -0.18])
-    const brWallU = -0.88;
+    // Rear-Left Master Bedroom (u in [-halfIW, brWallU], v in [-halfID, -0.18])
+    const brWallU = halfIW < 3.92 ? -0.78 : -0.88;
     const brWallV = -0.18;
-    const brDoorV0 = Math.max(-halfID + 0.45, -2.55);
+    const brDoorV0 = Math.max(-halfID + 0.42, -2.55);
     const brDoorV1 = brDoorV0 + 1.60; // 1.60m wide open doorway!
     const brDoorTopRel = Math.min(f1CeilRel - 0.14, f1FloorRel + 2.22);
 
@@ -1537,14 +1538,15 @@ export function buildWalkableMidtownHouse(
 
     // Bungalow Bedroom Rug, Double Bed, Nightstand with Lamp & Alarm Clock, Dresser & Mirror!
     const bBedV = -halfID + 1.25;
-    pushUVBox(-halfIW + 0.45, -halfIW + 2.38, f1FloorRel, f1FloorRel + 0.016, bBedV - 0.96, bBedV + 0.96, primaryFabric, 4);
-    pushUVBox(-halfIW + 0.06, -halfIW + 1.94, f1FloorRel + 0.14, f1FloorRel + 0.38, bBedV - 0.72, bBedV + 0.72, woodDarkMat, 3, true);
-    pushUVBox(-halfIW + 0.12, -halfIW + 1.88, f1FloorRel + 0.38, f1FloorRel + 0.58, bBedV - 0.67, bBedV + 0.67, imats.linen, 3);
-    pushUVBox(-halfIW + 0.66, -halfIW + 1.91, f1FloorRel + 0.55, f1FloorRel + 0.63, bBedV - 0.69, bBedV + 0.69, quiltMat, 3);
+    const bBedLen = Math.min(1.94, halfIW - 1.98);
+    pushUVBox(-halfIW + 0.45, -halfIW + bBedLen + 0.44, f1FloorRel, f1FloorRel + 0.016, bBedV - 0.96, bBedV + 0.96, primaryFabric, 4);
+    pushUVBox(-halfIW + 0.06, -halfIW + bBedLen, f1FloorRel + 0.14, f1FloorRel + 0.38, bBedV - 0.72, bBedV + 0.72, woodDarkMat, 3, true);
+    pushUVBox(-halfIW + 0.12, -halfIW + bBedLen - 0.06, f1FloorRel + 0.38, f1FloorRel + 0.58, bBedV - 0.67, bBedV + 0.67, imats.linen, 3);
+    pushUVBox(-halfIW + 0.66, -halfIW + bBedLen - 0.03, f1FloorRel + 0.55, f1FloorRel + 0.63, bBedV - 0.69, bBedV + 0.69, quiltMat, 3);
     pushUVBox(-halfIW + 0.16, -halfIW + 0.54, f1FloorRel + 0.58, f1FloorRel + 0.71, bBedV - 0.54, bBedV - 0.06, imats.linen, 2);
     pushUVBox(-halfIW + 0.16, -halfIW + 0.54, f1FloorRel + 0.58, f1FloorRel + 0.71, bBedV + 0.06, bBedV + 0.54, imats.linen, 2);
     pushUVBox(-halfIW + 0.02, -halfIW + 0.11, f1FloorRel, f1FloorRel + 1.24, bBedV - 0.76, bBedV + 0.76, woodDarkMat, 3, true);
-    pushUVCollider(-halfIW, -halfIW + 1.98, bBedV - 0.76, bBedV + 0.76, f1FloorRel - 0.05, f1FloorRel + 1.28);
+    pushUVCollider(-halfIW, -halfIW + bBedLen + 0.04, bBedV - 0.76, bBedV + 0.76, f1FloorRel - 0.05, f1FloorRel + 1.28);
 
     // Bedside nightstand + lamp + alarm clock
     const bNsV = bBedV + 1.02;
