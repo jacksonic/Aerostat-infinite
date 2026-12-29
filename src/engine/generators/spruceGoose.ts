@@ -3202,34 +3202,60 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   );
 
   // --------------------------------------------------------------------------
-  // 2D. TIGHTLY-SEALING ANIMATED STARBOARD BOARDING DOOR & GANGWAY BRIDGE
+  // 2D. TIGHTLY-SEALING DRAWBRIDGE STARBOARD BOARDING DOOR & SUPPORT CABLES
   // --------------------------------------------------------------------------
+  // Bottom-hinged drawbridge door: seals flush in the starboard hull opening when closed (rotZ = 0)
+  // and hinges smoothly downward (+91.2 deg around +Z) onto Pier 58's finger dock as the boarding ramp!
+  const DRAWBRIDGE_PIVOT_X = -3.62;
+  const DRAWBRIDGE_PIVOT_Y = CARGO_DECK_LOCAL_Y - 0.11; // 2.44 -> inner ramp deck (+0.11) sits flush at CARGO_DECK_LOCAL_Y (2.55)!
+  const DRAWBRIDGE_OPEN_ANGLE = 1.592; // ~91.2 deg: lowers outer lip cleanly onto Pier 58 (worldX=146.06, worldY=0.30)
   const boardingDoorPivot = new THREE.Group();
-  boardingDoorPivot.position.set(-3.55, CARGO_DECK_LOCAL_Y + 1.17, 18.3);
-  // Slightly oversized door slab (2.48 x 3.00) with birchwood inner face seals the 2.34 x 2.90 opening with ZERO cracks!
-  const doorSlab = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.24, 2.48, 3.0)), duramoldMat);
-  doorSlab.position.set(-0.04, 0, 1.5);
-  const doorInnerFace = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.08, 2.44, 2.96)), birchMat);
-  doorInnerFace.position.set(0.11, 0, 1.5);
-  const doorTrim = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.28, 2.42, 0.12)), mats.agedBrass);
-  doorTrim.position.set(0, 0, 2.94);
+  boardingDoorPivot.position.set(DRAWBRIDGE_PIVOT_X, DRAWBRIDGE_PIVOT_Y, BOARDING_DOOR_LOCAL_Z);
+
+  // Outer Duramold hull skin (x: -0.12..+0.02 -> flush at hullOuterX = -3.74 when closed; y: 0..2.46 -> 2.44..4.90)
+  const doorSlab = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.14, 2.46, 2.98)), duramoldMat);
+  doorSlab.position.set(-0.05, 1.23, 0);
+  // Inner walkable laminated birchwood ramp face (butts cleanly at x=+0.02 -> +0.11, ZERO coplanar overlap!)
+  const doorInnerFace = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.09, 2.42, 2.92)), birchMat);
+  doorInnerFace.position.set(0.065, 1.21, 0);
+  // Brass outer threshold lip along top/outer edge of drawbridge
+  const doorTrim = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.16, 0.07, 2.96)), mats.agedBrass);
+  doorTrim.position.set(0.01, 2.455, 0);
   boardingDoorPivot.add(doorSlab, doorInnerFace, doorTrim);
+
+  // Non-slip wooden ramp tread cleats mounted cleanly proud of the inner walkable face (+0.11)
+  const treadGeo = regGeo(new THREE.BoxGeometry(0.022, 0.07, 2.66));
+  for (let ti = 0; ti < 6; ti++) {
+    const tread = new THREE.Mesh(treadGeo, birchRibMat);
+    tread.position.set(0.121, 0.34 + ti * 0.38, 0);
+    boardingDoorPivot.add(tread);
+  }
+  // Heavy brass lower piano-hinge barrels along the bottom sill hinge axis
+  const hingeBarrelGeo = regGeo(new THREE.CylinderGeometry(0.045, 0.045, 0.34, 8));
+  hingeBarrelGeo.rotateX(Math.PI * 0.5);
+  for (const hz of [-1.15, 0, 1.15]) {
+    const barrel = new THREE.Mesh(hingeBarrelGeo, mats.agedBrass);
+    barrel.position.set(0, 0, hz);
+    boardingDoorPivot.add(barrel);
+  }
+  // Twin brass cable attachment cleats near the outer corners of the drawbridge ramp
+  const cleatGeo = regGeo(new THREE.BoxGeometry(0.06, 0.1, 0.1));
+  for (const zSide of [-1, 1] as const) {
+    const cleat = new THREE.Mesh(cleatGeo, mats.agedBrass);
+    cleat.position.set(0.14, 2.15, zSide * 1.38);
+    boardingDoorPivot.add(cleat);
+  }
   rootGroup.add(boardingDoorPivot);
 
-  // Fold-down boarding bridge spanning from hull sill (x=-3.65) onto Pier 58 finger dock (x=-4.65 -> world x=144.65!)
-  const gangwayPivot = new THREE.Group();
-  gangwayPivot.position.set(-3.45, CARGO_DECK_LOCAL_Y - 0.04, BOARDING_DOOR_LOCAL_Z);
-  const gangwayDeck = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.38, 0.12, 2.55)), mats.weatheredWood);
-  gangwayDeck.position.set(-0.69, 0, 0);
-  gangwayPivot.add(gangwayDeck);
-  for (const gz of [-1.22, 1.22]) {
-    const gRail = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.34, 0.08, 0.08)), mats.agedBrass);
-    gRail.position.set(-0.67, 0.92, gz);
-    const gPost = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.08, 0.92, 0.08)), mats.rustedIron);
-    gPost.position.set(-1.26, 0.46, gz);
-    gangwayPivot.add(gRail, gPost);
+  // Twin animated steel drawbridge suspension cables connecting upper doorway jambs to the lowering door corners
+  const drawbridgeCableGeo = regGeo(new THREE.CylinderGeometry(0.022, 0.022, 1.0, 6));
+  const drawbridgeCables: THREE.Mesh[] = [];
+  for (let ci = 0; ci < 2; ci++) {
+    const cable = new THREE.Mesh(drawbridgeCableGeo, mats.rustedIron);
+    cable.visible = false;
+    rootGroup.add(cable);
+    drawbridgeCables.push(cable);
   }
-  rootGroup.add(gangwayPivot);
 
   // --------------------------------------------------------------------------
   // 2E. ANIMATED WATER WAKE & PLANING SPRAY RIBBONS (on harbor takeoff/landing)
@@ -3724,10 +3750,34 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
       ? -0.34
       : THREE.MathUtils.lerp(-0.18, 0.42, powerLoad);
 
-    // Animate starboard boarding door & fold-down pier gangway bridge
-    boardingDoorPivot.rotation.y = doorOpen * 1.48;
-    gangwayPivot.rotation.z = (1.0 - doorOpen) * (Math.PI * 0.49);
-    gangwayPivot.visible = doorOpen > 0.04;
+    // Animate starboard boarding door hinging down like a drawbridge onto Pier 58 + taut suspension cables
+    const doorAngle = doorOpen * DRAWBRIDGE_OPEN_ANGLE;
+    boardingDoorPivot.rotation.z = doorAngle;
+    const showCables = doorOpen > 0.03;
+    const cosD = Math.cos(doorAngle);
+    const sinD = Math.sin(doorAngle);
+    const attachX = DRAWBRIDGE_PIVOT_X + 0.14 * cosD - 2.15 * sinD;
+    const attachY = DRAWBRIDGE_PIVOT_Y + 0.14 * sinD + 2.15 * cosD;
+    const anchorX = DRAWBRIDGE_PIVOT_X;
+    const anchorY = 4.72;
+    const cableDx = attachX - anchorX;
+    const cableDy = attachY - anchorY;
+    const cableLen = Math.hypot(cableDx, cableDy);
+    const cableAngleZ = Math.atan2(cableDy, cableDx) - Math.PI * 0.5;
+    for (let ci = 0; ci < 2; ci++) {
+      const cable = drawbridgeCables[ci];
+      cable.visible = showCables && cableLen > 0.08;
+      if (cable.visible) {
+        const zSide = ci === 0 ? -1 : 1;
+        cable.position.set(
+          (anchorX + attachX) * 0.5,
+          (anchorY + attachY) * 0.5,
+          BOARDING_DOOR_LOCAL_Z + zSide * 1.38
+        );
+        cable.scale.set(1, cableLen, 1);
+        cable.rotation.set(0, 0, cableAngleZ);
+      }
+    }
 
     // Animate tail red anti-collision strobe beacon
     const beaconFlash = Math.sin(elapsed * 5.2) > 0.35 ? 1.0 : 0.25;
