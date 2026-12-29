@@ -10,6 +10,7 @@ import {
   BLOCK_SIZE,
   CityBlockKind,
   GRID_STEP,
+  INDUSTRIAL_PIER_BX,
   STREET_WIDTH,
   WATERFRONT_BZ,
   classifyBlockKind,
@@ -109,6 +110,8 @@ export function isEWStreetOpen(seed: number, bx: number, sz: number): boolean {
   const bNoRoad = isMountainBlock(bx, sz) || isWildernessBlock(bx, sz);
   if (aNoRoad && bNoRoad) return false;
   if (isBotanicalBlock(bx, sz - 1) && isBotanicalBlock(bx, sz)) return false;
+  // Industrial Coal Train Shunting Ramp climbs from ground level (bz=-8) to elevated viaduct across sz=-7..-6 on bx=-29
+  if (bx === INDUSTRIAL_PIER_BX && (sz === -7 || sz === -6)) return false;
   if (isGardenBlock(seed, bx, sz - 1) && isGardenBlock(seed, bx, sz)) return false;
   if (isPlazaBlock(seed, bx, sz - 1) && isPlazaBlock(seed, bx, sz)) return false;
   return true;

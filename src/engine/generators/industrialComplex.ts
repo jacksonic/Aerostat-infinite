@@ -194,10 +194,10 @@ export function createIndustrialComplexGenerator(
   const furnaceGlowMat = regMat(
     mats.applyDistanceFade(
       new THREE.MeshStandardMaterial({
-        color: 0xff8a30,
-        emissive: 0xff5a12,
-        emissiveIntensity: 1.55,
-        roughness: 0.4,
+        color: 0xd96b24,
+        emissive: 0xd9420e,
+        emissiveIntensity: 0.62,
+        roughness: 0.45,
         metalness: 0.0,
       })
     )
@@ -205,11 +205,40 @@ export function createIndustrialComplexGenerator(
   const factorySkylightMat = regMat(
     mats.applyDistanceFade(
       new THREE.MeshStandardMaterial({
-        color: 0x3b4d5a,
-        emissive: 0x5c482a,
-        emissiveIntensity: 0.34,
-        roughness: 0.32,
+        color: 0x2d3a44,
+        emissive: 0x45351e,
+        emissiveIntensity: 0.12,
+        roughness: 0.36,
         metalness: 0.25,
+      })
+    )
+  );
+  const dimBulbMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0xc9a870,
+        emissive: 0xc48b3c,
+        emissiveIntensity: 0.55,
+        roughness: 0.35,
+        metalness: 0.0,
+      })
+    )
+  );
+  const primerBodyMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x6f757b,
+        roughness: 0.64,
+        metalness: 0.48,
+      })
+    )
+  );
+  const toolRedMat = regMat(
+    mats.applyDistanceFade(
+      new THREE.MeshStandardMaterial({
+        color: 0x6e2620,
+        roughness: 0.66,
+        metalness: 0.32,
       })
     )
   );
@@ -264,11 +293,11 @@ export function createIndustrialComplexGenerator(
       mats.applyDistanceFade(
         new THREE.MeshStandardMaterial({
           map: tex,
-          roughness: 0.72,
+          roughness: 0.76,
           metalness: 0.14,
-          emissive: 0x352a1b,
+          emissive: 0x261d12,
           emissiveMap: tex,
-          emissiveIntensity: 0.28,
+          emissiveIntensity: 0.1,
         })
       )
     );
@@ -633,8 +662,8 @@ export function createIndustrialComplexGenerator(
       if (hasSubwayExclusion && px > 2.5 && pz < -5.0) return;
       addCyl(0.14, 0.24, h, 6, px, 0.14 + h * 0.5, pz, structSteelMat);
       addBox(2.2, 0.28, 0.4, px, 0.14 + h, pz, structSteelMat, 4);
-      addBox(0.55, 0.28, 0.35, px - 0.7, 0.14 + h - 0.16, pz, mats.windowWarmLit, 2);
-      addBox(0.55, 0.28, 0.35, px + 0.7, 0.14 + h - 0.16, pz, mats.windowWarmLit, 2);
+      addBox(0.55, 0.28, 0.35, px - 0.7, 0.14 + h - 0.16, pz, dimBulbMat, 2);
+      addBox(0.55, 0.28, 0.35, px + 0.7, 0.14 + h - 0.16, pz, dimBulbMat, 2);
       pushStaticPrismCaster(staticCasters, unitCyl8Occluder, cx, cz, 0, px, 0.14 + h * 0.5, pz, 0.2, h, 0.2);
       colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.32, 0.32, 0.14 + h, 0.14));
       pushLightAnchor(
@@ -645,10 +674,10 @@ export function createIndustrialComplexGenerator(
         px,
         0.14 + h - 0.4,
         pz,
-        0xffd28a,
-        1.15,
-        28,
-        1.7,
+        0xd9a868,
+        0.42,
+        22,
+        1.85,
         (bx * 7 + bz * 13) * 0.37,
         false
       );
@@ -662,8 +691,8 @@ export function createIndustrialComplexGenerator(
     if (role === 'foundry') {
       if (isRailSpine) {
         // bx = -29: Ore Tipple, Coke Ovens & Elevated Rail High-Line Loading Spine
-        // Leaves clean viaduct corridor x ∈ [-11.5, +0.5] (viaduct rail centerline at local x = -5.5, y >= 10.6m)
-        blockName = row <= 1 ? 'Metropolis Steel · Coke Battery & Silos' : 'Metropolis Steel · Ore Tipple Spine';
+        // Leaves clean viaduct corridor x ∈ [-11.5, +0.5] (viaduct rail centerline at local x = -5.5)
+        blockName = row <= 1 ? 'Metropolis Steel · Coal Shunt Ramp & Coke Battery' : 'Metropolis Steel · Ore Tipple Spine';
 
         // West side: Brick Coke Oven Battery & Quench Tower (x ∈ [-26.5, -13.5])
         addSolidBox(12.2, 7.6, 38.0, -20.0, 0.14, 1.0, mats.darkBrick, { refU: 12, addSky: true });
@@ -695,22 +724,22 @@ export function createIndustrialComplexGenerator(
         }
         // Penthouse conveyor headhouse spanning across silo tops
         addSolidBox(17.5, 3.8, 44.0, 16.0, 22.14, 0.0, corrugatedSteelMat, { refU: 10, addSky: true });
-        // Overhead enclosed conveyor bridge feeding west from silos straight over the freight rail tipple (y = 16.4m)
-        addBox(23.5, 3.2, 4.4, 3.5, 17.6, -4.0, corrugatedSteelMat, 8);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, 3.5, 17.6, -4.0, 23.5, 3.2, 4.4);
-        skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, 3.5, -4.0, 11.75, 2.2, 19.2, 16.0));
-        // Overhead ore-loading hopper bin straddling the rail line at y = 15.2..20.4m (clears train height ~14.8m!)
-        addBox(7.2, 4.2, 14.0, -5.5, 18.0, -4.0, blastSteelMat, 8);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, -5.5, 18.0, -4.0, 7.2, 4.2, 14.0);
-        // Support legs flanking the rail line (strictly clear of train envelope x ∈ [-8.5, -2.5])
-        for (const sx of [-10.0, -1.0]) {
-          for (const sz of [-10.0, 2.0]) {
-            addSolidBox(0.85, 16.0, 0.85, sx, 0.14, sz, structSteelMat, { refU: 4 });
+        // Overhead enclosed conveyor bridge & hopper bin (on elevated blocks row >= 2, cleanly clear of ramp!)
+        if (row >= 2) {
+          addBox(23.5, 3.2, 4.4, 3.5, 17.6, -4.0, corrugatedSteelMat, 8);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, 3.5, 17.6, -4.0, 23.5, 3.2, 4.4);
+          skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, 3.5, -4.0, 11.75, 2.2, 19.2, 16.0));
+          addBox(7.2, 4.2, 14.0, -5.5, 18.0, -4.0, blastSteelMat, 8);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, -5.5, 18.0, -4.0, 7.2, 4.2, 14.0);
+          for (const sx of [-10.0, -1.0]) {
+            for (const sz of [-10.0, 2.0]) {
+              addSolidBox(0.85, 16.0, 0.85, sx, 0.14, sz, structSteelMat, { refU: 4 });
+            }
           }
         }
 
-        // Foundry warm hearth glow & yard lights
-        pushLightAnchor(lightAnchors, cx, cz, 0, -12.5, 3.2, 0.0, 0xff6b22, 1.3, 24, 1.8, bx + bz, false);
+        // Dim foundry hearth glow & yard light
+        pushLightAnchor(lightAnchors, cx, cz, 0, -12.5, 3.2, 0.0, 0xd9561a, 0.52, 20, 1.9, bx + bz, false);
         addYardLightPole(2.5, 23.0, 10.5);
       } else if (col >= 1 && col <= 2 && row <= 1) {
         // Blast Furnace & Cowper Hot-Blast Stove Complex (4 monumental blocks!)
@@ -769,9 +798,9 @@ export function createIndustrialComplexGenerator(
         // Towering Brick Smokestack
         addSmokestack(20.5, 2.0, 2.4, 1.55, 48.0 + (furnaceNum % 2) * 5.0, true);
 
-        // Molten furnace glow light + warm work lights
-        pushLightAnchor(lightAnchors, cx, cz, 0, fx + 7.4, 3.4, fz, 0xff6218, 1.65, 30, 1.7, furnaceNum * 1.1, false);
-        pushLightAnchor(lightAnchors, cx, cz, 0, fx, 3.4, fz - 7.6, 0xff7528, 1.35, 26, 1.8, furnaceNum * 1.9, false);
+        // Molten furnace glow light + dim work lights
+        pushLightAnchor(lightAnchors, cx, cz, 0, fx + 7.4, 3.4, fz, 0xd95014, 0.65, 22, 1.9, furnaceNum * 1.1, false);
+        pushLightAnchor(lightAnchors, cx, cz, 0, fx, 3.4, fz - 7.6, 0xd95c1e, 0.52, 20, 1.95, furnaceNum * 1.9, false);
         addYardLightPole(-24.0, 23.0, 11.0);
       } else if (col === 0 && row <= 1) {
         // Foundry Powerhouse, Turbine Hall & Cooling Towers
@@ -860,7 +889,7 @@ export function createIndustrialComplexGenerator(
         if (!hasSubwayExclusion) {
           addBulkMound(15.0, -14.5, 13.5, 5.2, 11.5, col % 2 === 0 ? coalPileMat : ironOreMat, 0);
         }
-        pushLightAnchor(lightAnchors, cx, cz, 0, -6.0, 3.6, -2.5, 0xff6e24, 1.35, 28, 1.75, col * 2.1 + row, false);
+        pushLightAnchor(lightAnchors, cx, cz, 0, -6.0, 3.6, -2.5, 0xd9561a, 0.55, 22, 1.9, col * 2.1 + row, false);
         addYardLightPole(24.0, -2.0, 11.0);
       }
     }
@@ -888,7 +917,7 @@ export function createIndustrialComplexGenerator(
         const hallW = 48.0;
         const hallH = 13.6;
 
-        // Ground floor: Leave a walkable 12m wide open-front Final Assembly / Shipping Drive-Through Bay on the East side!
+        // Ground floor: Leave a walkable 14m wide open-front Final Assembly Line Bay on the East side!
         // Solid main factory body (west 34m)
         addSolidBox(34.0, hallH, hallD, -7.0, 0.14, hallZ, industrialConcreteMat, { refU: 14, addSky: true });
         // Red brick corner & bay pilasters for classic 1930s automotive plant look
@@ -898,7 +927,7 @@ export function createIndustrialComplexGenerator(
         }
         addWindowsGrid(windowBatch, 34.0, hallH, hallD, 0.14, rng, false, -7.0, hallZ);
 
-        // East Open Walkable Assembly & Dispatch Bay (x ∈ [+10, +24], upper story from y = 5.4..13.6m, open walkable floor below!)
+        // East Open Walkable Assembly Line Bay (x ∈ [+10, +24], upper story from y = 5.4..13.6m, open walkable floor below!)
         addSolidBox(14.0, hallH - 5.2, hallD, 17.0, 0.14 + 5.2, hallZ, industrialConcreteMat, {
           refU: 12,
           addCollider: false,
@@ -910,20 +939,115 @@ export function createIndustrialComplexGenerator(
         }
         pushRainShelterBox(rainShelters, cx, cz, 0, 17.0, hallZ, 7.2, hallD * 0.5, 0.14, 0.14 + 5.2);
 
-        // Assembly line rails & newly assembled 1930s cars rolling through the walkable bay!
-        addBox(0.16, 0.08, hallD - 3.0, 14.2, 0.18, hallZ, structSteelMat, 4);
-        addBox(0.16, 0.08, hallD - 3.0, 15.8, 0.18, hallZ, structSteelMat, 4);
-        addBox(0.16, 0.08, hallD - 3.0, 18.8, 0.18, hallZ, structSteelMat, 4);
-        addBox(0.16, 0.08, hallD - 3.0, 20.4, 0.18, hallZ, structSteelMat, 4);
-        const carRows = hasSubwayExclusion ? 3 : 4;
-        for (let ci = 0; ci < carRows; ci++) {
-          const czCar = hallZ - hallD * 0.34 + ci * 8.2;
-          addStaticVintageCar(15.0, czCar, 0, (bx + bz + ci) % CAR_VARIANT_COUNT, 0.16);
-          addStaticVintageCar(19.6, czCar + 1.8, 0, (bx + bz + ci + 2) % CAR_VARIANT_COUNT, 0.16);
+        // --- Detailed 1930s Automotive Assembly Line (Conveyor Chain Track, Overhead Monorail Hoists, Presses & Workstations) ---
+        const lineX = 16.2; // Main assembly conveyor centerline (leaves wide walkable aisle x ∈ [19.0, 23.0]!)
+        const lineLen = hallD - 3.6;
+        // Steel conveyor floor grate, haul chain channel & yellow safety boundary curbs
+        addBox(2.8, 0.04, lineLen, lineX, 0.16, hallZ, blastSteelMat, 8);
+        addBox(0.18, 0.08, lineLen, lineX - 0.85, 0.18, hallZ, structSteelMat, 4);
+        addBox(0.18, 0.08, lineLen, lineX + 0.85, 0.18, hallZ, structSteelMat, 4);
+        addBox(0.24, 0.06, lineLen, lineX, 0.18, hallZ, corrugatedRustMat, 4); // Central haul chain trough
+        addBox(0.14, 0.04, lineLen, lineX + 1.85, 0.16, hallZ, mats.subwaySafetyYellow, 8);
+        addBox(0.14, 0.04, lineLen, lineX - 1.85, 0.16, hallZ, mats.subwaySafetyYellow, 8);
+
+        // Overhead I-beam trolley monorail & hanging stamped-parts conveyor running full length of bay (y = 4.95m)
+        addBox(0.32, 0.42, lineLen, lineX, 4.95, hallZ, mats.subwaySafetyYellow, 8);
+        addBox(0.22, 0.28, lineLen, 12.2, 4.85, hallZ, structSteelMat, 8);
+        // Hanging painted/primer car doors & fenders suspended from the west overhead parts rail
+        for (let pz = hallZ - lineLen * 0.4; pz <= hallZ + lineLen * 0.4; pz += 4.2) {
+          addBox(0.08, 1.35, 0.08, 12.2, 4.1, pz, structSteelMat, 2);
+          addBox(0.14, 1.15, 1.25, 12.2, 3.05, pz, primerBodyMat, 4);
         }
-        // Warm overhead assembly bay lights
-        pushLightAnchor(lightAnchors, cx, cz, 0, 17.0, 4.7, hallZ - 7.0, 0xffe0a8, 1.0, 22, 1.8, bx + bz, false);
-        pushLightAnchor(lightAnchors, cx, cz, 0, 17.0, 4.7, hallZ + 7.0, 0xffe0a8, 1.0, 22, 1.8, bx + bz + 1.4, false);
+
+        // West wall heavy cast-iron body-stamping press frames & mechanic workbenches (x ∈ [10.4, 12.6])
+        for (let pi = 0; pi < (hasSubwayExclusion ? 2 : 3); pi++) {
+          const pzPress = hallZ - lineLen * 0.34 + pi * 11.5;
+          // Stamping press uprights + heavy crown + die bed
+          addSolidBox(1.8, 4.2, 2.8, 11.1, 0.14, pzPress, blastSteelMat, { refU: 6 });
+          addBox(1.4, 0.65, 2.2, 11.4, 1.45, pzPress, primerBodyMat, 4);
+          addBox(1.2, 0.55, 1.8, 11.4, 2.55, pzPress, toolRedMat, 4);
+          // Steel mechanic workbench + red tool chest beside press
+          addSolidBox(1.3, 0.92, 3.6, 11.2, 0.14, pzPress + 4.4, mats.weatheredWood, { refU: 4 });
+          addBox(0.85, 1.1, 1.1, 11.0, 0.14 + 0.55, pzPress + 6.9, toolRedMat, 4);
+        }
+
+        // Progressive 4-Stage Assembly Stations along the conveyor line (North -> South):
+        const stZs = hasSubwayExclusion
+          ? [hallZ - 9.5, hallZ, hallZ + 9.5]
+          : [hallZ - 14.5, hallZ - 4.8, hallZ + 4.9, hallZ + 14.6];
+
+        // Station 0: Bare Riveted Steel Ladder Chassis Frame + Axles + Mounted Engine Block on Dolly
+        if (stZs.length >= 1) {
+          const sz0 = stZs[0];
+          // Wheeled assembly dolly
+          addBox(1.6, 0.24, 4.2, lineX, 0.42, sz0, mats.subwaySafetyYellow, 4);
+          // Twin ladder frame rails & 4 crossmembers
+          addBox(0.14, 0.18, 4.1, lineX - 0.58, 0.68, sz0, blastSteelMat, 4);
+          addBox(0.14, 0.18, 4.1, lineX + 0.58, 0.68, sz0, blastSteelMat, 4);
+          for (const czOff of [-1.6, -0.5, 0.6, 1.6]) {
+            addBox(1.3, 0.16, 0.18, lineX, 0.68, sz0 + czOff, blastSteelMat, 4);
+          }
+          // Front & rear axles + brake drums + inline-6 cast-iron engine block + chrome radiator!
+          addCyl(0.08, 0.08, 1.8, 6, lineX, 0.55, sz0 + 1.35, structSteelMat, 0, 0, Math.PI * 0.5);
+          addCyl(0.08, 0.08, 1.8, 6, lineX, 0.55, sz0 - 1.35, structSteelMat, 0, 0, Math.PI * 0.5);
+          addBox(0.68, 0.68, 1.05, lineX, 1.05, sz0 + 1.15, toolRedMat, 4);
+          addBox(0.75, 0.72, 0.22, lineX, 1.06, sz0 + 1.82, mats.chromeTrim, 2);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, lineX, sz0, 0.95, 2.2, 1.5, 0.14));
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, lineX, 0.78, sz0, 1.5, 1.1, 4.2);
+        }
+
+        // Station 1: Body-Drop Station! Unpainted Primer Chassis + Overhead Chain Hoist Lowering Stamped Car Body Shell!
+        if (stZs.length >= 2) {
+          const sz1 = stZs[1];
+          // Lower chassis + primer fenders on dolly
+          addBox(1.85, 0.58, 4.3, lineX, 0.68, sz1, primerBodyMat, 6);
+          addBox(0.65, 0.62, 1.0, lineX, 1.1, sz1 + 1.15, toolRedMat, 4);
+          // Overhead chain hoist trolley on yellow I-beam + twin vertical lift chains + spreader bar
+          addBox(0.95, 0.55, 1.35, lineX, 4.55, sz1, toolRedMat, 4);
+          addBox(1.85, 0.18, 2.4, lineX, 3.25, sz1, mats.subwaySafetyYellow, 4);
+          for (const cxCh of [-0.72, 0.72]) {
+            addBox(0.07, 1.35, 0.07, lineX + cxCh, 3.9, sz1, structSteelMat, 2);
+            addBox(0.06, 0.95, 0.06, lineX + cxCh, 2.72, sz1 - 0.8, structSteelMat, 2);
+            addBox(0.06, 0.95, 0.06, lineX + cxCh, 2.72, sz1 + 0.8, structSteelMat, 2);
+          }
+          // Suspended primer-steel car body shell mid-descent onto the chassis!
+          addBox(1.72, 0.62, 3.6, lineX, 2.02, sz1, primerBodyMat, 6);
+          addBox(1.52, 0.56, 1.95, lineX, 2.55, sz1 - 0.25, primerBodyMat, 6);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, lineX, sz1, 1.0, 2.25, 2.9, 0.14));
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, lineX, 1.55, sz1, 1.85, 2.6, 4.3);
+        }
+
+        // Station 2: Trim & Wheel-Mount Station — Painted Sedan flanked by Stacked Whitewall Tire Racks & Engine Crates!
+        if (stZs.length >= 3) {
+          const sz2 = stZs[2];
+          addStaticVintageCar(lineX, sz2, 0, (bx + bz + 1) % CAR_VARIANT_COUNT, 0.18);
+          // Stacked whitewall tire rack on east side of station
+          for (let ti = 0; ti < 4; ti++) {
+            addCyl(0.36, 0.36, 0.24, 10, 19.6, 0.26 + ti * 0.25, sz2 - 1.1, coalPileMat);
+            addCyl(0.36, 0.36, 0.24, 10, 19.6, 0.26 + ti * 0.25, sz2 + 0.4, coalPileMat);
+          }
+          // Wooden engine-block parts crate & steel hoist jig
+          addSolidBox(1.4, 1.1, 1.4, 19.8, 0.14, sz2 + 2.1, mats.crateWood, { refU: 4 });
+        }
+
+        // Station 3: Final Inspection & Roll-Off Station — Finished 1930s Art Deco Sedan!
+        if (stZs.length >= 4) {
+          const sz3 = stZs[3];
+          addStaticVintageCar(lineX, sz3, 0, (bx + bz + 3) % CAR_VARIANT_COUNT, 0.18);
+          // Inspection arch gantry framing the end of the assembly line
+          addBox(0.24, 3.6, 0.24, lineX - 1.75, 1.94, sz3 + 2.6, mats.subwaySafetyYellow, 4);
+          addBox(0.24, 3.6, 0.24, lineX + 1.75, 1.94, sz3 + 2.6, mats.subwaySafetyYellow, 4);
+          addBox(3.75, 0.32, 0.36, lineX, 3.74, sz3 + 2.6, mats.subwaySafetyYellow, 4);
+        }
+
+        // Dim hanging industrial green-enamel pendant lamps along the assembly line (low atmospheric wattage!)
+        for (const lzLamp of [hallZ - 8.5, hallZ, hallZ + 8.5]) {
+          addBox(0.06, 0.85, 0.06, lineX, 4.78, lzLamp, structSteelMat, 2);
+          addCyl(0.14, 0.46, 0.26, 8, lineX, 4.28, lzLamp, blastSteelMat);
+          addCyl(0.12, 0.12, 0.12, 6, lineX, 4.12, lzLamp, dimBulbMat);
+        }
+        pushLightAnchor(lightAnchors, cx, cz, 0, lineX, 4.0, hallZ - 7.5, 0xe0b678, 0.38, 17, 1.95, bx + bz, false);
+        pushLightAnchor(lightAnchors, cx, cz, 0, lineX, 4.0, hallZ + 7.5, 0xe0b678, 0.38, 17, 1.95, bx + bz + 1.4, false);
 
         // Iconic Sawtooth North-Light Roof Ridges (4 parallel pitched bays across the roof!)
         const numBays = 4;
@@ -1163,9 +1287,14 @@ export function createIndustrialComplexGenerator(
           addBox(0.32, fenceH + 0.35, 0.32, x0 + dx * t, 0.14 + (fenceH + 0.35) * 0.5, z0 + dz * t, structSteelMat, 4);
         }
       };
-      // South fence (with central 14m wide truck gate)
-      addFenceSeg(-fHalf, fHalf, -7.0, fHalf);
-      addFenceSeg(7.0, fHalf, fHalf, fHalf);
+      // South fence (with wide truck gate; keep coal rail corridor open on bx=-29 bz=-8!)
+      if (side === 'north' && isRailSpine) {
+        addFenceSeg(-fHalf, fHalf, -12.0, fHalf);
+        addFenceSeg(6.0, fHalf, fHalf, fHalf);
+      } else {
+        addFenceSeg(-fHalf, fHalf, -7.0, fHalf);
+        addFenceSeg(7.0, fHalf, fHalf, fHalf);
+      }
       // North fence (skipping NE subway plaza when present, plus central 14m gate)
       addFenceSeg(-fHalf, -fHalf, -7.0, -fHalf);
       if (!hasSubwayExclusion) {
@@ -1180,20 +1309,22 @@ export function createIndustrialComplexGenerator(
       }
       addFenceSeg(fHalf, 7.0, fHalf, fHalf);
 
-      // Gatehouse / Weighbridge Shack on SW corner
-      addSolidBox(6.2, 3.4, 4.8, -21.5, 0.14, 21.5, mats.darkBrick, { refU: 8 });
-      addBox(6.8, 0.32, 5.4, -21.5, 3.7, 21.5, mats.sootConcrete, 8);
-      addBox(1.8, 1.2, 0.14, -21.5, 2.0, 23.95, mats.windowWarmLit, 4);
-      addBox(
-        6.0,
-        1.1,
-        0.16,
-        -21.5,
-        3.2,
-        23.98,
-        getFactorySignMat('STORAGE YARD', side.toUpperCase() + ' DEPOT', '#282522', '#e8dfc8', '#b85c2a'),
-        8
-      );
+      // Gatehouse / Weighbridge Shack on SW corner (skip on Coal Heap rail spine so coal heap has full room!)
+      if (!(side === 'north' && isRailSpine)) {
+        addSolidBox(6.2, 3.4, 4.8, -21.5, 0.14, 21.5, mats.darkBrick, { refU: 8 });
+        addBox(6.8, 0.32, 5.4, -21.5, 3.7, 21.5, mats.sootConcrete, 8);
+        addBox(1.8, 1.2, 0.14, -21.5, 2.0, 23.95, dimBulbMat, 4);
+        addBox(
+          6.0,
+          1.1,
+          0.16,
+          -21.5,
+          3.2,
+          23.98,
+          getFactorySignMat('STORAGE YARD', side.toUpperCase() + ' DEPOT', '#282522', '#e8dfc8', '#b85c2a'),
+          8
+        );
+      }
 
       const variant = Math.abs(hashCoords(seed, bx, bz, 919)) % 3;
 
@@ -1237,15 +1368,13 @@ export function createIndustrialComplexGenerator(
           addSteelCoilAndBeamStack(13.0, -13.5, corrugatedRustMat);
         }
       } else {
-        // North Yards (bz = -8): Keep bx = -29 clear along x ∈ [-11.5, +0.5] for elevated rail high-line terminal!
+        // North Yards (bz = -8): Keep bx = -29 west/center clear for Ground-Level Coal Heap & Conveyor Station!
         if (isRailSpine) {
-          blockName = 'Metropolis Storage Yard · High-Line Ore Terminal';
-          // Giant Coal & Ore Reserve Mounds flanking the rail head!
-          addBulkMound(-19.5, -10.0, 14.0, 6.8, 26.0, coalPileMat, Math.PI * 0.5);
-          addBulkMound(-19.5, 13.0, 14.0, 5.8, 16.0, ironOreMat, Math.PI * 0.5);
-          addBulkMound(14.5, 10.0, 18.0, 7.2, 22.0, coalPileMat, 0);
-          addOverheadGantry(14.5, -13.5, 18.0, 18.0, 10.5, 0);
-          addSteelCoilAndBeamStack(14.5, -13.5, structSteelMat);
+          blockName = 'Metropolis Coal Heap · Conveyor Loading Station';
+          // East side reserve coal mound & steel gantry cleanly clear of boarding platform (x <= +3.5)!
+          addBulkMound(16.5, 11.5, 16.0, 6.4, 20.0, coalPileMat, 0);
+          addOverheadGantry(16.0, -13.5, 16.0, 16.0, 10.0, 0);
+          addSteelCoilAndBeamStack(16.0, -13.5, structSteelMat);
         } else {
           // Lumber Stacks, Aggregate Concrete Bunkers, Pipe Racks & Storage Silos
           for (let li = 0; li < 3; li++) {
@@ -1286,7 +1415,7 @@ export function createIndustrialComplexGenerator(
       lamp.position.set(lx, 0.14, lz);
       surfaceGroup.add(lamp);
       pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, lz);
-      pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.8, lz, 0xffd28c, 0.88, 22, 1.85, bx * 3 + bz * 5 + li, false);
+      pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.8, lz, 0xd9a868, 0.42, 18, 1.95, bx * 3 + bz * 5 + li, false);
     }
 
     // Subway surface shadow casters

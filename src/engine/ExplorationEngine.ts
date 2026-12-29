@@ -608,6 +608,18 @@ export class ExplorationEngine {
   } | null = null;
   private ladderPrompt: LadderPromptState | null = null;
   private ladderTelemetryAccum = 0;
+  private ridingIndustrialTrain: {
+    hopperIdx: number;
+    relX: number;
+    relZ: number;
+  } | null = null;
+  private industrialDumpDrop: {
+    holdIdx: number;
+    elapsed: number;
+    duration: number;
+    startPos: THREE.Vector3;
+  } | null = null;
+  private industrialRideScratch = new THREE.Vector3();
   private ridingTruckScratch: TruckRiderState = {
     truckId: 0,
     isVan: false,
@@ -1443,7 +1455,9 @@ export class ExplorationEngine {
         !this.ridingCableCar &&
         !this.ridingJeep &&
         !this.ridingCar &&
-        !this.ridingTruck
+        !this.ridingTruck &&
+        !this.ridingIndustrialTrain &&
+        !this.industrialDumpDrop
       ) {
         this.triggerNearbyLadder();
       } else {
@@ -1497,31 +1511,38 @@ export class ExplorationEngine {
     footY: number
   ): { ladder: WorldLadder; action: 'ascend' | 'descend' } | null {
     const sci = this.city.getScienceInstallationSystem();
-    if (!sci.isNearRegion()) return null;
-    const ladders = sci.ladders;
+    const indPier = this.city.getIndustrialPierSystem();
+    const pools: Array<WorldLadder[]> = [];
+    if (sci.isNearRegion()) pools.push(sci.ladders);
+    if (indPier.isNearComplex()) pools.push(indPier.ladders);
+    if (pools.length === 0) return null;
+
     let best: { ladder: WorldLadder; action: 'ascend' | 'descend'; dist: number } | null = null;
-    for (let i = 0; i < ladders.length; i++) {
-      const lad = ladders[i];
-      // Bottom mount zone (in front of rungs on ground)
-      if (Math.abs(footY - lad.bottomY) <= 1.85) {
-        const dBot = Math.min(
-          Math.hypot(px - lad.bottomX, pz - lad.bottomZ),
-          Math.hypot(px - lad.climbX, pz - lad.climbZ)
-        );
-        if (dBot <= 2.65 && (!best || dBot < best.dist)) {
-          best = { ladder: lad, action: 'ascend', dist: dBot };
+    for (let p = 0; p < pools.length; p++) {
+      const ladders = pools[p];
+      for (let i = 0; i < ladders.length; i++) {
+        const lad = ladders[i];
+        // Bottom mount zone (in front of rungs on ground or cargo hold floor)
+        if (Math.abs(footY - lad.bottomY) <= 2.4) {
+          const dBot = Math.min(
+            Math.hypot(px - lad.bottomX, pz - lad.bottomZ),
+            Math.hypot(px - lad.climbX, pz - lad.climbZ)
+          );
+          if (dBot <= 2.95 && (!best || dBot < best.dist)) {
+            best = { ladder: lad, action: 'ascend', dist: dBot };
+          }
         }
-      }
-      // Top dismount/descend zone (inside walkable watchtower/tower platform near ladder gate)
-      if (Math.abs(footY - lad.topY) <= 1.65) {
-        const topClimbX = lad.climbTopX ?? lad.climbX;
-        const topClimbZ = lad.climbTopZ ?? lad.climbZ;
-        const dTop = Math.min(
-          Math.hypot(px - lad.topX, pz - lad.topZ),
-          Math.hypot(px - topClimbX, pz - topClimbZ)
-        );
-        if (dTop <= 2.35 && (!best || dTop < best.dist)) {
-          best = { ladder: lad, action: 'descend', dist: dTop };
+        // Top dismount/descend zone (inside walkable platform or ship main deck near ladder gate)
+        if (Math.abs(footY - lad.topY) <= 1.65) {
+          const topClimbX = lad.climbTopX ?? lad.climbX;
+          const topClimbZ = lad.climbTopZ ?? lad.climbZ;
+          const dTop = Math.min(
+            Math.hypot(px - lad.topX, pz - lad.topZ),
+            Math.hypot(px - topClimbX, pz - topClimbZ)
+          );
+          if (dTop <= 2.45 && (!best || dTop < best.dist)) {
+            best = { ladder: lad, action: 'descend', dist: dTop };
+          }
         }
       }
     }
@@ -1542,7 +1563,9 @@ export class ExplorationEngine {
       this.ridingCableCar ||
       this.ridingJeep ||
       this.ridingCar ||
-      this.ridingTruck
+      this.ridingTruck ||
+      this.ridingIndustrialTrain ||
+      this.industrialDumpDrop
     ) {
       return false;
     }
@@ -1580,7 +1603,30 @@ export class ExplorationEngine {
   }
 
   public tryToggleVehicleRide(): boolean {
-    if (this.ridingAirship || this.ridingTrain || this.ridingStreetcar) return false;
+    if (this.ridingAirship || this.ridingTrain || this.ridingStreetcar || this.industrialDumpDrop) {
+      return false;
+    }
+
+    if (this.ridingIndustrialTrain) {
+      const indPier = this.city.getIndustrialPierSystem();
+      const st = indPier.getHopperRiderState(
+        this.ridingIndustrialTrain.hopperIdx,
+        this.ridingIndustrialTrain.relX,
+        this.ridingIndustrialTrain.relZ,
+        this.industrialRideScratch
+      );
+      if (!st || !st.canExitSafely) return false;
+      const exitOut = new THREE.Vector3();
+      if (!indPier.getHopperExitWorldPos(this.ridingIndustrialTrain.hopperIdx, exitOut)) {
+        return false;
+      }
+      this.ridingIndustrialTrain = null;
+      this.ridePrompt = null;
+      this.velocity.set(0, 0, 0);
+      this.playerPos.copy(exitOut);
+      this.emitTelemetryNow();
+      return true;
+    }
 
     if (this.ridingTelescope) {
       const scienceSys = this.city.getScienceInstallationSystem();
@@ -1809,6 +1855,24 @@ export class ExplorationEngine {
       this.pitch = THREE.MathUtils.clamp(st.altitude, -1.2, 1.36);
       this.targetPitch = this.pitch;
       this.velocity.set(0, 0, 0);
+      this.emitTelemetryNow();
+      return true;
+    }
+
+    const indHopper = this.city
+      .getIndustrialPierSystem()
+      .findBoardableHopperNear(this.playerPos.x, footY, this.playerPos.z, 6.2);
+    if (indHopper) {
+      this.ridingIndustrialTrain = {
+        hopperIdx: indHopper.hopperIdx,
+        relX: 0,
+        relZ: 0,
+      };
+      this.velocity.set(0, 0, 0);
+      const st = this.city
+        .getIndustrialPierSystem()
+        .getHopperRiderState(indHopper.hopperIdx, 0, 0, this.playerPos);
+      this.ridePrompt = st?.statusLabel ?? 'Riding Coal Hopper Train';
       this.emitTelemetryNow();
       return true;
     }
@@ -2082,6 +2146,8 @@ export class ExplorationEngine {
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
       this.activeLadderClimb = null;
+      this.ridingIndustrialTrain = null;
+      this.industrialDumpDrop = null;
       this.nearbyLadder = null;
       this.ladderPrompt = null;
       this.ridePrompt = null;
@@ -2224,6 +2290,8 @@ export class ExplorationEngine {
     this.ridingJeep = null;
     this.exitTelescopeSeatState();
     this.activeLadderClimb = null;
+    this.ridingIndustrialTrain = null;
+    this.industrialDumpDrop = null;
     this.nearbyLadder = null;
     this.ladderPrompt = null;
     this.ridingAirship = false;
@@ -2262,6 +2330,8 @@ export class ExplorationEngine {
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
       this.activeLadderClimb = null;
+      this.ridingIndustrialTrain = null;
+      this.industrialDumpDrop = null;
       this.nearbyLadder = null;
       this.ladderPrompt = null;
     this.ridingAirship = false;
@@ -2288,6 +2358,8 @@ export class ExplorationEngine {
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
       this.activeLadderClimb = null;
+      this.ridingIndustrialTrain = null;
+      this.industrialDumpDrop = null;
       this.nearbyLadder = null;
       this.ladderPrompt = null;
       this.ridingAirship = false;
@@ -2316,6 +2388,8 @@ export class ExplorationEngine {
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
       this.activeLadderClimb = null;
+      this.ridingIndustrialTrain = null;
+      this.industrialDumpDrop = null;
       this.nearbyLadder = null;
       this.ladderPrompt = null;
       this.ridingAirship = false;
@@ -2346,6 +2420,8 @@ export class ExplorationEngine {
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
       this.activeLadderClimb = null;
+      this.ridingIndustrialTrain = null;
+      this.industrialDumpDrop = null;
       this.nearbyLadder = null;
       this.ladderPrompt = null;
     this.ridingAirship = false;
@@ -2404,6 +2480,8 @@ export class ExplorationEngine {
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
       this.activeLadderClimb = null;
+      this.ridingIndustrialTrain = null;
+      this.industrialDumpDrop = null;
       this.nearbyLadder = null;
       this.ladderPrompt = null;
     this.ridingAirship = false;
@@ -2471,6 +2549,8 @@ export class ExplorationEngine {
       this.ridingJeep = null;
       this.exitTelescopeSeatState();
       this.activeLadderClimb = null;
+      this.ridingIndustrialTrain = null;
+      this.industrialDumpDrop = null;
       this.nearbyLadder = null;
       this.ladderPrompt = null;
     this.ridingSpruceGoose = false;
@@ -3231,6 +3311,83 @@ export class ExplorationEngine {
         this.ridePrompt = sgSt.phaseLabel;
       }
       return Math.hypot(this.velocity.x, this.velocity.z);
+    }
+
+    if (this.industrialDumpDrop) {
+      const indPier = this.city.getIndustrialPierSystem();
+      const dd = this.industrialDumpDrop;
+      dd.elapsed += delta;
+      const t = Math.min(1, dd.elapsed / dd.duration);
+      const landing = indPier.evalDumpChutePosition(dd.holdIdx, t, dd.startPos, this.playerPos);
+      this.velocity.set(0, 0, 0);
+      this.ridePrompt = `Dumping into SS Metropolis Titan · Hold ${dd.holdIdx + 1}!`;
+      // Gently tilt camera slightly downward as you slide down the ore chute into the hold
+      const targetLookPitch = t < 0.72 ? -0.36 : -0.18;
+      this.pitch = THREE.MathUtils.lerp(this.pitch, targetLookPitch, Math.min(1, delta * 3.5));
+      this.targetPitch = this.pitch;
+      if (t >= 1) {
+        this.playerPos.set(landing.landX, landing.landY, landing.landZ);
+        this.industrialDumpDrop = null;
+        this.ridePrompt = null;
+        this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
+        this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
+        this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+        this.emitTelemetryNow();
+      }
+      return 3.5;
+    }
+
+    if (this.ridingIndustrialTrain) {
+      const indPier = this.city.getIndustrialPierSystem();
+      // Allow walking around inside the open coal hopper bed!
+      this.ridingIndustrialTrain.relX = THREE.MathUtils.clamp(
+        this.ridingIndustrialTrain.relX + this.velocity.x * delta * 0.65,
+        -0.82,
+        0.82
+      );
+      this.ridingIndustrialTrain.relZ = THREE.MathUtils.clamp(
+        this.ridingIndustrialTrain.relZ + this.velocity.z * delta * 0.65,
+        -4.1,
+        4.1
+      );
+      const st = indPier.getHopperRiderState(
+        this.ridingIndustrialTrain.hopperIdx,
+        this.ridingIndustrialTrain.relX,
+        this.ridingIndustrialTrain.relZ,
+        this.industrialRideScratch
+      );
+      if (!st) {
+        this.ridingIndustrialTrain = null;
+        this.ridePrompt = null;
+      } else {
+        this.playerPos.copy(this.industrialRideScratch);
+        this.ridePrompt = st.statusLabel;
+
+        // Keep surrounding city blocks streamed as the coal train shunts from Coal Heap -> Pier 84!
+        const curBx = Math.round(this.playerPos.x / GRID_STEP);
+        const curBz = Math.round(this.playerPos.z / GRID_STEP);
+        if (curBx !== this.lastStreamBx || curBz !== this.lastStreamBz) {
+          this.lastStreamBx = curBx;
+          this.lastStreamBz = curBz;
+          this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+        }
+
+        // Trigger the dump chute drop straight into SS Metropolis Titan's cargo hold!
+        if (st.dumpHoldIdx !== null) {
+          this.industrialDumpDrop = {
+            holdIdx: st.dumpHoldIdx,
+            elapsed: 0,
+            duration: 2.65,
+            startPos: this.playerPos.clone(),
+          };
+          this.ridingIndustrialTrain = null;
+          this.velocity.set(0, 0, 0);
+          this.ridePrompt = `Dumping into SS Metropolis Titan · Hold ${st.dumpHoldIdx + 1}!`;
+          this.emitTelemetryNow();
+          return 3.5;
+        }
+        return Math.hypot(this.velocity.x, this.velocity.z) * 0.4;
+      }
     }
 
     if (this.ridingTelescope) {
@@ -5233,6 +5390,12 @@ export class ExplorationEngine {
           .isNearTelescopeSeat(this.playerPos.x, footY, this.playerPos.z)
       ) {
         this.ridePrompt = 'Press E to Ride Observatory Telescope';
+      } else if (
+        this.city
+          .getIndustrialPierSystem()
+          .findBoardableHopperNear(this.playerPos.x, footY, this.playerPos.z, 6.2)
+      ) {
+        this.ridePrompt = 'Press E to Ride Coal Hopper Train';
       }
     }
 

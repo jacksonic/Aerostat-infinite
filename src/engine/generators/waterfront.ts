@@ -511,7 +511,7 @@ export function createWaterfrontGenerator(
         addBox(0.32, 10.5, 0.32, lx, 0.14 + 5.25, 21.0, coastIronMat, 4);
         addBox(1.8, 0.28, 0.35, lx, 10.6, 21.0, coastIronMat, 4);
         pushStaticBoxCaster(staticCasters, cx, cz, 0, lx, 0.14 + 5.25, 21.0, 0.35, 10.5, 0.35);
-        pushLightAnchor(lightAnchors, cx, cz, 0, lx, 10.2, 21.0, 0xffd28c, 1.1, 28, 1.7, bx * 5 + lx, false, undefined, false, true);
+        pushLightAnchor(lightAnchors, cx, cz, 0, lx, 10.2, 21.0, 0xd9a868, 0.42, 22, 1.85, bx * 5 + lx, false, undefined, false, true);
       }
 
       const bakedParts = bakeGroupToParts(bakeGroup, (g) => g);

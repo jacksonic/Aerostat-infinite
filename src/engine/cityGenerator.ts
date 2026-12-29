@@ -2693,7 +2693,7 @@ export function createCityGenerator(
         out.push(scienceInstallation.colliders[i]);
       }
     }
-    if (x >= -2090.0 && x <= -2010.0 && z >= -590.0 && z <= 455.0) {
+    if (x >= -2090.0 && x <= -2010.0 && z >= -600.0 && z <= 455.0) {
       for (let i = 0; i < industrialPier.colliders.length; i++) {
         out.push(industrialPier.colliders[i]);
       }
