@@ -215,8 +215,12 @@ interface WingStation {
 function buildWatertightWingHalfGeometry(
   stations: WingStation[],
   side: 1 | -1,
-  highDetail = true
+  highDetail = true,
+  opts?: { capRoot?: boolean; capTip?: boolean; invertWinding?: boolean }
 ): THREE.BufferGeometry {
+  const capRoot = opts?.capRoot ?? true;
+  const capTip = opts?.capTip ?? true;
+  const invert = opts?.invertWinding ?? false;
   // NACA 2415-inspired cambered airfoil: smooth 20-point cosine-spaced ring for visuals, 8-point for shadow occluders
   const profile: Array<[number, number]> = highDetail
     ? [
@@ -254,7 +258,7 @@ function buildWatertightWingHalfGeometry(
 
   // Append smoothly rounded elliptical wingtip stations for visual meshes
   const effectiveStations: WingStation[] = [...stations];
-  if (highDetail && stations.length >= 2) {
+  if (highDetail && !invert && stations.length >= 2) {
     const tip = stations[stations.length - 1];
     const prev = stations[stations.length - 2];
     const chord = tip.zLead - tip.zTrail;
@@ -298,7 +302,7 @@ function buildWatertightWingHalfGeometry(
     }
   }
 
-  // Side quads — verified strictly CCW outward for both side = +1 and side = -1
+  // Side quads — verified strictly CCW outward for both side = +1 and side = -1 (or inward when invert = true)
   for (let i = 0; i < cols - 1; i++) {
     const baseA = i * ringPts;
     const baseB = (i + 1) * ringPts;
@@ -308,7 +312,8 @@ function buildWatertightWingHalfGeometry(
       const b = baseA + kNext;
       const c = baseB + kNext;
       const d = baseB + k;
-      if (side > 0) {
+      const flip = invert ? side < 0 : side > 0;
+      if (flip) {
         indices.push(a, c, b, a, d, c);
       } else {
         indices.push(a, b, c, a, c, d);
@@ -330,17 +335,18 @@ function buildWatertightWingHalfGeometry(
     const centerIdx = positions.length / 3;
     positions.push(cx / ringPts, cy / ringPts, cz / ringPts);
     uvs.push(0.5, 0.5);
+    const dirSign = invert ? -outwardAlongX : outwardAlongX;
     for (let k = 0; k < ringPts; k++) {
       const kNext = (k + 1) % ringPts;
-      if (outwardAlongX > 0) {
+      if (dirSign > 0) {
         indices.push(centerIdx, base + kNext, base + k);
       } else {
         indices.push(centerIdx, base + k, base + kNext);
       }
     }
   };
-  addCap(0, -side);
-  addCap(cols - 1, side);
+  if (capRoot) addCap(0, -side);
+  if (capTip) addCap(cols - 1, side);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -366,8 +372,18 @@ interface HullStation {
 
 function buildWatertightHullLoftGeometry(
   stations: HullStation[],
-  highDetail = true
+  highDetail = true,
+  opts?: {
+    capBack?: boolean;
+    capFront?: boolean;
+    invertWinding?: boolean;
+    skipPortalRange?: { zMin: number; zMax: number; kRightMin: number; kRightMax: number };
+  }
 ): THREE.BufferGeometry {
+  const capBack = opts?.capBack ?? true;
+  const capFront = opts?.capFront ?? true;
+  const invert = opts?.invertWinding ?? false;
+  const skipPortal = opts?.skipPortalRange;
   const ringPts = highDetail ? 24 : 8;
   const cols = stations.length;
   const positions: number[] = [];
@@ -433,14 +449,30 @@ function buildWatertightHullLoftGeometry(
   for (let i = 0; i < cols - 1; i++) {
     const baseA = i * ringPts;
     const baseB = (i + 1) * ringPts;
+    const zMid = (stations[i].z + stations[i + 1].z) * 0.5;
     for (let k = 0; k < ringPts; k++) {
+      // Leave clean side doorway cutouts into Port & Starboard Wing Tunnels
+      if (
+        skipPortal &&
+        highDetail &&
+        zMid >= skipPortal.zMin &&
+        zMid <= skipPortal.zMax &&
+        ((k >= skipPortal.kRightMin && k <= skipPortal.kRightMax) ||
+          (k >= 23 - skipPortal.kRightMax && k <= 23 - skipPortal.kRightMin))
+      ) {
+        continue;
+      }
       const kNext = (k + 1) % ringPts;
       const a = baseA + k;
       const b = baseA + kNext;
       const c = baseB + kNext;
       const d = baseB + k;
-      // Verified strictly CCW outward for stations increasing in +Z and CCW ring in XY
-      indices.push(a, b, c, a, c, d);
+      // Verified strictly CCW outward for stations increasing in +Z and CCW ring in XY (or inward when invert = true)
+      if (invert) {
+        indices.push(a, c, b, a, d, c);
+      } else {
+        indices.push(a, b, c, a, c, d);
+      }
     }
   }
 
@@ -454,17 +486,18 @@ function buildWatertightHullLoftGeometry(
     const centerIdx = positions.length / 3;
     positions.push(0, cy / ringPts, cz);
     uvs.push(0.5, 0.5);
+    const frontWinding = invert ? !isFront : isFront;
     for (let k = 0; k < ringPts; k++) {
       const kNext = (k + 1) % ringPts;
-      if (isFront) {
+      if (frontWinding) {
         indices.push(centerIdx, base + k, base + kNext);
       } else {
         indices.push(centerIdx, base + kNext, base + k);
       }
     }
   };
-  addCap(0, false);
-  addCap(cols - 1, true);
+  if (capBack) addCap(0, false);
+  if (capFront) addCap(cols - 1, true);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -1480,6 +1513,43 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     }
   };
 
+  const _intStrutUp = new THREE.Vector3(0, 1, 0);
+  const _intStrutDir = new THREE.Vector3();
+  const _intStrutQuat = new THREE.Quaternion();
+  const _intStrutMid = new THREE.Vector3();
+  const _intStrutScale = new THREE.Vector3(1, 1, 1);
+  const _intStrutMat = new THREE.Matrix4();
+
+  const addInteriorStrut = (
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    thickW: number,
+    thickD: number,
+    mat: THREE.Material,
+    withLightOcc = false
+  ) => {
+    _intStrutDir.set(x1 - x0, y1 - y0, z1 - z0);
+    const len = _intStrutDir.length();
+    if (len < 0.05) return;
+    _intStrutDir.multiplyScalar(1 / len);
+    _intStrutQuat.setFromUnitVectors(_intStrutUp, _intStrutDir);
+    _intStrutMid.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+    _intStrutMat.compose(_intStrutMid, _intStrutQuat, _intStrutScale);
+    const g = trackTmp(new THREE.BoxGeometry(thickW, len, thickD));
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.applyMatrix4(_intStrutMat);
+    staticIntBuilder.add(mesh);
+    if (withLightOcc) {
+      const occM = new THREE.Matrix4();
+      occM.compose(_intStrutMid, _intStrutQuat, new THREE.Vector3(thickW, len, thickD));
+      interiorBoxMatrices.push(occM);
+    }
+  };
+
   // --------------------------------------------------------------------------
   // 1A. FULL-SCALE SMOOTH SCULPTED FLYING-BOAT HULL (Length 66.65 m: z in [-33.32, +33.32])
   // --------------------------------------------------------------------------
@@ -1509,7 +1579,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   appendGeometryToRaw(intOccPos, intOccIdx, lowerHullOccGeo);
 
   // 2) Smooth elliptical lower bow loft (z: 25.20..33.32, strictly above dark lowerHull & below nose coaming y=3.95 at tip)
-  //    Forms the sole smooth rounded Duramold nose tip below y=3.95 so there are ZERO coplanar caps at z=33.32!
+  //    Open at z=25.20 on visual mesh + matched inward laminated birchwood liner for the walkable Bow Mooring Bay!
   const bowZSamples = [25.2, 26.2, 27.3, 28.4, 29.5, 30.6, 31.6, 32.45, 33.02, 33.22, 33.32];
   const forwardBowStations: HullStation[] = bowZSamples.map((z) => {
     const t = Math.min(1, Math.max(0, (z - AERO_Z_ARC) / AERO_BOW_LEN));
@@ -1531,13 +1601,41 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
       yCrown: Math.max(yChine + 0.14, yBowTop + crownMargin),
     };
   });
-  const forwardBowGeo = trackTmp(buildWatertightHullLoftGeometry(forwardBowStations, true));
+  const forwardBowGeo = trackTmp(
+    buildWatertightHullLoftGeometry(forwardBowStations, true, { capBack: false, capFront: true })
+  );
+  const forwardBowInnerStations: HullStation[] = forwardBowStations
+    .slice(0, -2) // Stop cleanly inside rounded nose tip at z=33.02 -> zero tip protrusion!
+    .map((s) => {
+      const inset = Math.min(0.18, s.halfW * 0.25);
+      const yBot = Math.min(s.yCrown - 0.16, s.yKeel + 0.08);
+      const yCh = Math.min(s.yCrown - 0.12, Math.max(yBot + 0.04, s.yChine + 0.04));
+      const ySh = Math.max(yCh + 0.05, s.yShoulder - 0.12);
+      const yCr = Math.max(ySh + 0.04, s.yCrown - 0.14);
+      return {
+        z: s.z,
+        halfW: Math.max(0.08, s.halfW - inset),
+        yKeel: yBot,
+        yChine: yCh,
+        yShoulder: ySh,
+        yCrown: yCr,
+      };
+    });
+  const forwardBowInnerGeo = trackTmp(
+    buildWatertightHullLoftGeometry(forwardBowInnerStations, true, {
+      capBack: false,
+      capFront: true,
+      invertWinding: true,
+    })
+  );
   const forwardBowOccGeo = trackTmp(buildWatertightHullLoftGeometry(forwardBowStations, false));
   staticExtBuilder.add(new THREE.Mesh(forwardBowGeo, duramoldMat));
+  staticIntBuilder.add(new THREE.Mesh(forwardBowInnerGeo, birchMat));
   appendGeometryToRaw(extOccPos, extOccIdx, forwardBowOccGeo);
   appendGeometryToRaw(intOccPos, intOccIdx, forwardBowOccGeo);
 
   // 3) Smooth swept aft tailboom fuselage (z in [-33.32, -9.8], matches mid-fuselage beam 3.74 & vaulted crown 9.25 seamlessly!)
+  //    Open at z=-9.8 on visual mesh + matched inward laminated birchwood liner for the walkable Aft Tailboom Cavern!
   const aftHullStations: HullStation[] = [
     { z: -33.32, halfW: 0.14, yKeel: 4.88, yChine: 5.12, yShoulder: 5.52, yCrown: 5.74 },
     { z: -32.2, halfW: 0.36, yKeel: 4.62, yChine: 5.0, yShoulder: 5.82, yCrown: 6.22 },
@@ -1550,9 +1648,30 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     { z: -10.2, halfW: 3.74, yKeel: -0.76, yChine: 0.62, yShoulder: 7.82, yCrown: 9.18 },
     { z: -9.8, halfW: 3.74, yKeel: -0.82, yChine: 0.56, yShoulder: 7.84, yCrown: 9.2 },
   ];
-  const aftHullGeo = trackTmp(buildWatertightHullLoftGeometry(aftHullStations, true));
+  const aftHullInnerStations: HullStation[] = aftHullStations.slice(1).map((s) => {
+    const inset = Math.min(0.18, s.halfW * 0.25);
+    return {
+      z: s.z,
+      halfW: Math.max(0.12, s.halfW - inset),
+      yKeel: s.yKeel + 0.14,
+      yChine: s.yChine + 0.14,
+      yShoulder: s.yShoulder - 0.14,
+      yCrown: s.yCrown - 0.16,
+    };
+  });
+  const aftHullGeo = trackTmp(
+    buildWatertightHullLoftGeometry(aftHullStations, true, { capBack: true, capFront: false })
+  );
+  const aftHullInnerGeo = trackTmp(
+    buildWatertightHullLoftGeometry(aftHullInnerStations, true, {
+      capBack: true,
+      capFront: false,
+      invertWinding: true,
+    })
+  );
   const aftHullOccGeo = trackTmp(buildWatertightHullLoftGeometry(aftHullStations, false));
   staticExtBuilder.add(new THREE.Mesh(aftHullGeo, duramoldMat));
+  staticIntBuilder.add(new THREE.Mesh(aftHullInnerGeo, birchMat));
   appendGeometryToRaw(extOccPos, extOccIdx, aftHullOccGeo);
   appendGeometryToRaw(intOccPos, intOccIdx, aftHullOccGeo);
 
@@ -1651,16 +1770,42 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
 
   // Smooth sculpted mid-upper hull body behind Flight Deck (z in [-10.4, +14.05], y in [5.25, 9.28])
   // Gently tapers forward shoulder into the Flight Deck greenhouse (shoulderW = 3.26 * 0.84 = 2.74 == AERO_BROW_W!)
+  // Includes crisp z=6.1 & z=9.9 breakpoints for unobstructed Port & Starboard Wing Tunnel portals!
   const midUpperHullStations: HullStation[] = [
     { z: -10.4, halfW: 3.74, yKeel: 5.25, yChine: 5.55, yShoulder: 7.82, yCrown: 9.18 },
     { z: -2.0, halfW: 3.76, yKeel: 5.25, yChine: 5.55, yShoulder: 7.9, yCrown: 9.28 },
-    { z: 6.5, halfW: 3.76, yKeel: 5.25, yChine: 5.55, yShoulder: 7.94, yCrown: 9.32 },
+    { z: 6.1, halfW: 3.76, yKeel: 5.25, yChine: 5.55, yShoulder: 7.94, yCrown: 9.32 },
+    { z: 8.0, halfW: 3.72, yKeel: 5.25, yChine: 5.55, yShoulder: 7.95, yCrown: 9.32 },
+    { z: 9.9, halfW: 3.63, yKeel: 5.25, yChine: 5.56, yShoulder: 7.97, yCrown: 9.31 },
     { z: 10.8, halfW: 3.58, yKeel: 5.25, yChine: 5.56, yShoulder: 7.98, yCrown: 9.3 },
     { z: 14.05, halfW: 3.26, yKeel: 5.25, yChine: 5.56, yShoulder: 8.0, yCrown: 9.27 },
   ];
-  const midUpperGeo = trackTmp(buildWatertightHullLoftGeometry(midUpperHullStations, true));
+  const midUpperInnerStations: HullStation[] = midUpperHullStations.map((s) => ({
+    z: s.z,
+    halfW: s.halfW - 0.18,
+    yKeel: 5.38,
+    yChine: 5.62,
+    yShoulder: s.yShoulder - 0.14,
+    yCrown: s.yCrown - 0.16,
+  }));
+  const midUpperGeo = trackTmp(
+    buildWatertightHullLoftGeometry(midUpperHullStations, true, {
+      capBack: false,
+      capFront: false,
+      skipPortalRange: { zMin: 6.1, zMax: 9.9, kRightMin: 7, kRightMax: 9 },
+    })
+  );
+  const midUpperInnerGeo = trackTmp(
+    buildWatertightHullLoftGeometry(midUpperInnerStations, true, {
+      capBack: false,
+      capFront: false,
+      invertWinding: true,
+      skipPortalRange: { zMin: 6.1, zMax: 9.9, kRightMin: 7, kRightMax: 10 },
+    })
+  );
   const midUpperOccGeo = trackTmp(buildWatertightHullLoftGeometry(midUpperHullStations, false));
   staticExtBuilder.add(new THREE.Mesh(midUpperGeo, duramoldMat));
+  staticIntBuilder.add(new THREE.Mesh(midUpperInnerGeo, birchMat));
   appendGeometryToRaw(extOccPos, extOccIdx, midUpperOccGeo);
   appendGeometryToRaw(intOccPos, intOccIdx, midUpperOccGeo);
 
@@ -1793,14 +1938,21 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   );
 
   // Sculpted smooth Wing-Root Dorsal Carry-Through Fairing (replaces boxy wing root box!)
+  // Belly sits strictly above midUpperInnerGeo's ceiling (y>=9.18) with portal cutouts at z in [6.1, 9.9] so wing entrances stay wide open!
   const wingFairingStations: HullStation[] = [
-    { z: -2.6, halfW: 2.4, yKeel: 8.4, yChine: 8.65, yShoulder: 9.15, yCrown: 9.35 },
-    { z: 0.5, halfW: 3.55, yKeel: 8.3, yChine: 8.75, yShoulder: 9.85, yCrown: 10.32 },
-    { z: 6.2, halfW: 3.85, yKeel: 8.3, yChine: 8.85, yShoulder: 10.15, yCrown: 10.62 },
-    { z: 11.8, halfW: 3.55, yKeel: 8.3, yChine: 8.75, yShoulder: 9.9, yCrown: 10.35 },
-    { z: 14.8, halfW: 2.2, yKeel: 8.4, yChine: 8.65, yShoulder: 9.15, yCrown: 9.38 },
+    { z: -2.6, halfW: 2.1, yKeel: 8.8, yChine: 8.9, yShoulder: 9.2, yCrown: 9.36 },
+    { z: 0.5, halfW: 3.55, yKeel: 9.18, yChine: 9.22, yShoulder: 9.85, yCrown: 10.32 },
+    { z: 6.1, halfW: 3.85, yKeel: 9.2, yChine: 9.24, yShoulder: 10.15, yCrown: 10.62 },
+    { z: 8.0, halfW: 3.85, yKeel: 9.2, yChine: 9.24, yShoulder: 10.15, yCrown: 10.62 },
+    { z: 9.9, halfW: 3.7, yKeel: 9.2, yChine: 9.24, yShoulder: 10.02, yCrown: 10.48 },
+    { z: 11.8, halfW: 3.55, yKeel: 9.18, yChine: 9.22, yShoulder: 9.9, yCrown: 10.35 },
+    { z: 14.8, halfW: 1.9, yKeel: 8.8, yChine: 8.9, yShoulder: 9.2, yCrown: 9.38 },
   ];
-  const wingFairingGeo = trackTmp(buildWatertightHullLoftGeometry(wingFairingStations, true));
+  const wingFairingGeo = trackTmp(
+    buildWatertightHullLoftGeometry(wingFairingStations, true, {
+      skipPortalRange: { zMin: 6.1, zMax: 9.9, kRightMin: 3, kRightMax: 8 },
+    })
+  );
   const wingFairingOccGeo = trackTmp(buildWatertightHullLoftGeometry(wingFairingStations, false));
   staticExtBuilder.add(new THREE.Mesh(wingFairingGeo, duramoldMat));
   appendGeometryToRaw(extOccPos, extOccIdx, wingFairingOccGeo);
@@ -1820,10 +1972,31 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     { x: 43.2, yCenter: 10.26, zLead: 9.8, zTrail: 2.62, thickness: 1.02 },
     { x: 47.4, yCenter: 10.43, zLead: 8.75, zTrail: 3.75, thickness: 0.68 }, // Rounded tip extends smoothly to 48.77 m!
   ];
+  // Hollow inward laminated birchwood wing tunnel liner (x in [3.25, 36.2], strictly inset inside NACA 2415 skin!)
+  const wingInnerStations: WingStation[] = [
+    { x: 3.25, yCenter: 8.674, zLead: 13.14, zTrail: -1.44, thickness: 3.45 },
+    ...mainWingStations.slice(1, 7).map((st) => ({
+      x: st.x === 37.2 ? 36.2 : st.x,
+      yCenter: st.x === 37.2 ? 9.98 : st.yCenter,
+      zLead: st.zLead - 0.44,
+      zTrail: st.zTrail + 0.44,
+      thickness: Math.max(0.5, st.thickness - 0.24),
+    })),
+  ];
   for (const side of [-1, 1] as const) {
-    const wingGeo = trackTmp(buildWatertightWingHalfGeometry(mainWingStations, side, true));
+    const wingGeo = trackTmp(
+      buildWatertightWingHalfGeometry(mainWingStations, side, true, { capRoot: false, capTip: true })
+    );
+    const wingInnerGeo = trackTmp(
+      buildWatertightWingHalfGeometry(wingInnerStations, side, true, {
+        capRoot: false,
+        capTip: true,
+        invertWinding: true,
+      })
+    );
     const wingOccGeo = trackTmp(buildWatertightWingHalfGeometry(mainWingStations, side, false));
     staticExtBuilder.add(new THREE.Mesh(wingGeo, duramoldMat));
+    staticIntBuilder.add(new THREE.Mesh(wingInnerGeo, birchMat));
     appendGeometryToRaw(extOccPos, extOccIdx, wingOccGeo);
     appendGeometryToRaw(intOccPos, intOccIdx, wingOccGeo);
 
@@ -1986,10 +2159,11 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   // 1E. TOWERING 24.18 m SMOOTH VERTICAL TAIL FIN & 34.6 m DIHEDRAL STABILIZER
   // --------------------------------------------------------------------------
   const vFinStations: FinStation[] = [
-    { y: 5.4, zLead: -15.2, zTrail: -33.2, halfThick: 1.05 }, // Long sweeping dorsal fillet
-    { y: 6.8, zLead: -18.4, zTrail: -33.25, halfThick: 0.98 },
-    { y: 8.6, zLead: -20.8, zTrail: -33.25, halfThick: 0.92 },
-    { y: 10.5, zLead: -21.9, zTrail: -33.18, halfThick: 0.84 },
+    { y: 5.55, zLead: -30.8, zTrail: -33.2, halfThick: 0.28 }, // Anchors inside aft tail cone tip
+    { y: 6.6, zLead: -27.2, zTrail: -33.25, halfThick: 0.56 }, // Clears walkable tailboom ceiling
+    { y: 7.6, zLead: -21.2, zTrail: -33.25, halfThick: 0.78 }, // Nested in dorsal skin above inner vault
+    { y: 8.45, zLead: -15.8, zTrail: -33.25, halfThick: 0.92 }, // Long sweeping dorsal fillet
+    { y: 10.2, zLead: -21.4, zTrail: -33.2, halfThick: 0.86 },
     { y: 12.2, zLead: -22.6, zTrail: -33.1, halfThick: 0.78 }, // Horizontal stabilizer junction
     { y: 15.2, zLead: -23.85, zTrail: -32.9, halfThick: 0.66 },
     { y: 18.2, zLead: -25.1, zTrail: -32.65, halfThick: 0.54 },
@@ -2108,21 +2282,104 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     addIntBox(0.06, 0.34, 35.2, px, 5.04, 7.6, birchMat);
   }
 
-  // Aft Cargo Hold Bulkhead (z = -10.0, buried cleanly inside walls +/-3.54 & height 2.42..5.40 -> ZERO leaks or poking!)
-  addIntBox(7.08, 2.98, 0.34, 0, 3.91, -10.0, birchMat, 0, 0, 0, true);
-  appendBoxToRaw(intOccPos, intOccIdx, 7.08, 2.98, 0.34, 0, 3.91, -10.0);
-  addIntBox(1.5, 2.15, 0.14, 0, CARGO_DECK_LOCAL_Y + 1.12, -9.8, birchRibMat);
-  addIntBox(0.18, 0.18, 0.12, 0.48, CARGO_DECK_LOCAL_Y + 1.1, -9.7, mats.agedBrass);
+  // --------------------------------------------------------------------------
+  // Helper samplers for exact flush interior frames & crossing struts
+  // --------------------------------------------------------------------------
+  const sampleHullStations = (stations: HullStation[], z: number): HullStation => {
+    if (z <= stations[0].z) return stations[0];
+    const last = stations[stations.length - 1];
+    if (z >= last.z) return last;
+    for (let i = 0; i < stations.length - 1; i++) {
+      const a = stations[i];
+      const b = stations[i + 1];
+      if (z >= a.z && z <= b.z) {
+        const t = (z - a.z) / Math.max(0.0001, b.z - a.z);
+        return {
+          z,
+          halfW: THREE.MathUtils.lerp(a.halfW, b.halfW, t),
+          yKeel: THREE.MathUtils.lerp(a.yKeel, b.yKeel, t),
+          yChine: THREE.MathUtils.lerp(a.yChine, b.yChine, t),
+          yShoulder: THREE.MathUtils.lerp(a.yShoulder, b.yShoulder, t),
+          yCrown: THREE.MathUtils.lerp(a.yCrown, b.yCrown, t),
+        };
+      }
+    }
+    return last;
+  };
 
-  // Forward Lower Bulkhead under Nose (z = +25.25, buried cleanly inside walls +/-3.53 & height 2.42..5.40 -> ZERO poking!)
-  addIntBox(7.06, 2.98, 0.34, 0, 3.91, 25.25, birchMat, 0, 0, 0, true);
-  appendBoxToRaw(intOccPos, intOccIdx, 7.06, 2.98, 0.34, 0, 3.91, 25.25);
+  const sampleWingInnerProfileY = (absX: number, z: number): { yBot: number; yTop: number; valid: boolean } => {
+    let st = wingInnerStations[0];
+    const last = wingInnerStations[wingInnerStations.length - 1];
+    if (absX >= last.x) {
+      st = last;
+    } else {
+      for (let i = 0; i < wingInnerStations.length - 1; i++) {
+        const a = wingInnerStations[i];
+        const b = wingInnerStations[i + 1];
+        if (absX >= a.x && absX <= b.x) {
+          const t = (absX - a.x) / Math.max(0.0001, b.x - a.x);
+          st = {
+            x: absX,
+            yCenter: THREE.MathUtils.lerp(a.yCenter, b.yCenter, t),
+            zLead: THREE.MathUtils.lerp(a.zLead, b.zLead, t),
+            zTrail: THREE.MathUtils.lerp(a.zTrail, b.zTrail, t),
+            thickness: THREE.MathUtils.lerp(a.thickness, b.thickness, t),
+          };
+          break;
+        }
+      }
+    }
+    const chord = st.zLead - st.zTrail;
+    const tc = (st.zLead - z) / Math.max(0.01, chord);
+    if (tc <= 0.04 || tc >= 0.94) {
+      return { yBot: st.yCenter, yTop: st.yCenter, valid: false };
+    }
+    // Smooth analytical fit matching our NACA 2415 inner liner (safely recessed 0.06 m inside liner skin)
+    const upperF =
+      tc < 0.36
+        ? 0.52 * Math.sin((tc / 0.36) * Math.PI * 0.5)
+        : 0.52 * Math.cos(((tc - 0.36) / 0.64) * Math.PI * 0.5);
+    const lowerF =
+      tc < 0.28
+        ? -0.42 * Math.sin((tc / 0.28) * Math.PI * 0.5)
+        : -0.42 * Math.pow(1 - (tc - 0.28) / 0.72, 1.35);
+    return {
+      yBot: st.yCenter + lowerF * st.thickness + 0.06,
+      yTop: st.yCenter + upperF * st.thickness - 0.06,
+      valid: true,
+    };
+  };
+
+  // Aft Cargo Hold Bulkhead (z = -10.0) with OPEN 2.5 m framed archway into Aft Tailboom Cavern!
+  for (const side of [-1, 1] as const) {
+    const wallW = 2.29;
+    const wallX = side * (1.25 + wallW * 0.5);
+    addIntBox(wallW, 2.98, 0.34, wallX, 3.91, -10.0, birchMat, 0, 0, 0, true);
+    appendBoxToRaw(intOccPos, intOccIdx, wallW, 2.98, 0.34, wallX, 3.91, -10.0);
+    // Brass doorway jambs
+    addIntBox(0.1, 2.34, 0.42, side * 1.25, CARGO_DECK_LOCAL_Y + 1.17, -10.0, mats.agedBrass);
+  }
+  addIntBox(2.54, 0.56, 0.34, 0, 5.12, -10.0, birchMat, 0, 0, 0, true);
+  appendBoxToRaw(intOccPos, intOccIdx, 2.54, 0.56, 0.34, 0, 5.12, -10.0);
+  addIntBox(2.64, 0.1, 0.42, 0, 4.86, -10.0, mats.agedBrass);
+
+  // Forward Lower Bulkhead under Nose (z = +25.25) with OPEN 2.2 m framed archway into Bow Mooring Bay!
+  for (const side of [-1, 1] as const) {
+    const wallW = 2.43;
+    const wallX = side * (1.1 + wallW * 0.5);
+    addIntBox(wallW, 2.98, 0.34, wallX, 3.91, 25.25, birchMat, 0, 0, 0, true);
+    appendBoxToRaw(intOccPos, intOccIdx, wallW, 2.98, 0.34, wallX, 3.91, 25.25);
+    addIntBox(0.1, 2.28, 0.42, side * 1.1, CARGO_DECK_LOCAL_Y + 1.14, 25.25, mats.agedBrass);
+  }
+  addIntBox(2.24, 0.62, 0.34, 0, 5.09, 25.25, birchMat, 0, 0, 0, true);
+  appendBoxToRaw(intOccPos, intOccIdx, 2.24, 0.62, 0.34, 0, 5.09, 25.25);
+  addIntBox(2.34, 0.1, 0.42, 0, 4.82, 25.25, mats.agedBrass);
 
   // Wooden passenger/crew bench seating along port & starboard cargo flanks (clear center aisle!)
   for (const side of [-1, 1] as const) {
     const bx = side * 2.58;
     const benchSpans: Array<[number, number]> =
-      side > 0 ? [[-7.2, 1.2], [5.2, 16.4]] : [[-7.2, 1.2], [5.2, 15.8]];
+      side > 0 ? [[-7.0, 1.2], [5.2, 16.4]] : [[-7.0, 1.2], [5.2, 15.8]];
     for (const [z0, z1] of benchSpans) {
       const len = z1 - z0;
       const mz = (z0 + z1) * 0.5;
@@ -2142,11 +2399,11 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     }
   }
 
-  // Stowed wooden aviation cargo crates & spare radial parts neatly tucked aft-port
+  // Stowed wooden aviation cargo crates neatly tucked along aft flanks (clear of center tailboom archway!)
   const crateSpecs = [
-    { x: 1.95, z: -8.6, w: 1.25, h: 1.05, d: 1.15 },
-    { x: -2.05, z: -8.5, w: 1.1, h: 0.92, d: 1.2 },
-    { x: 1.85, z: -8.6, w: 0.78, h: 0.68, d: 0.78, yOff: 1.05 },
+    { x: 2.38, z: -8.65, w: 1.15, h: 1.05, d: 1.15 },
+    { x: -2.4, z: -8.55, w: 1.05, h: 0.92, d: 1.18 },
+    { x: 2.32, z: -8.65, w: 0.74, h: 0.66, d: 0.74, yOff: 1.05 },
   ];
   for (const c of crateSpecs) {
     const cy = CARGO_DECK_LOCAL_Y + (c.yOff ?? 0) + c.h * 0.5;
@@ -2160,6 +2417,260 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
         minY: CARGO_DECK_LOCAL_Y - 0.1,
         maxY: CARGO_DECK_LOCAL_Y + 2.0,
       });
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 2B-BOW. WALKABLE FORWARD BOW & MOORING BAY (z: 25.1..28.9) + NOSE STRUTS
+  // --------------------------------------------------------------------------
+  const BOW_PLATFORM_Y = 2.82;
+  // Aft bow entry floor flush with cargo deck (z: 25.1..27.2) + raised bow mooring platform (z: 27.4..29.1) clearing lowerHull!
+  addIntBox(6.2, 0.22, 2.2, 0, CARGO_DECK_LOCAL_Y - 0.11, 26.2, cargoDeckMat);
+  addIntBox(5.2, 0.22, 1.85, 0, BOW_PLATFORM_Y - 0.11, 28.25, cargoDeckMat);
+  // Subtle single step riser at z=27.32
+  addIntBox(5.4, 0.14, 0.36, 0, CARGO_DECK_LOCAL_Y + 0.07, 27.25, birchRibMat);
+  interiorFloors.push({ minX: -2.75, maxX: 2.75, minZ: 25.0, maxZ: 27.35, y: CARGO_DECK_LOCAL_Y });
+  interiorFloors.push({ minX: -2.25, maxX: 2.25, minZ: 27.25, maxZ: 28.9, y: BOW_PLATFORM_Y });
+
+  // Brass bow overlook guardrail & twin bronze mooring bollards
+  addIntBox(4.4, 0.07, 0.07, 0, BOW_PLATFORM_Y + 0.92, 28.88, mats.agedBrass);
+  for (const bx of [-2.1, -0.8, 0.8, 2.1]) {
+    addIntBox(0.07, 0.92, 0.07, bx, BOW_PLATFORM_Y + 0.46, 28.88, mats.agedBrass);
+  }
+  for (const side of [-1, 1] as const) {
+    addIntBox(0.42, 0.34, 0.42, side * 1.75, BOW_PLATFORM_Y + 0.17, 28.35, mats.rustedIron);
+    addIntBox(0.48, 0.08, 0.48, side * 1.75, BOW_PLATFORM_Y + 0.36, 28.35, mats.agedBrass);
+  }
+
+  // Forward nose cone laminated birch ribs & crossing X-struts (z: 26.4..32.3, strictly inside forwardBowInnerStations!)
+  const bowRibZs = [26.6, 28.0, 29.4, 30.6, 31.7, 32.45];
+  for (let i = 0; i < bowRibZs.length; i++) {
+    const bz = bowRibZs[i];
+    const st = sampleHullStations(forwardBowInnerStations, bz);
+    const rw = Math.max(0.2, st.halfW - 0.12);
+    const yLo = Math.max(st.yChine + 0.14, bz < 29.2 ? BOW_PLATFORM_Y : st.yChine + 0.18);
+    const yHi = Math.max(yLo + 0.25, st.yShoulder - 0.1);
+    for (const side of [-1, 1] as const) {
+      addInteriorStrut(side * rw, yLo, bz, side * rw * 0.84, yHi, bz, 0.12, 0.12, birchRibMat, i >= 2);
+    }
+    addInteriorStrut(-rw * 0.82, yHi, bz, rw * 0.82, yHi, bz, 0.12, 0.12, birchRibMat);
+    // Crossing X-struts inside nose bay forward of overlook rail
+    if (bz >= 29.2 && rw > 0.32 && yHi - yLo > 0.45) {
+      addInteriorStrut(-rw * 0.78, yLo + 0.06, bz, rw * 0.74, yHi - 0.06, bz, 0.1, 0.1, birchRibMat, true);
+      addInteriorStrut(rw * 0.78, yLo + 0.06, bz, -rw * 0.74, yHi - 0.06, bz, 0.1, 0.1, birchRibMat, true);
+    }
+  }
+  // Bow perimeter colliders
+  interiorColliders.push(
+    { minX: 2.72, maxX: 3.9, minZ: 25.1, maxZ: 29.3, minY: 2.2, maxY: 5.2 },
+    { minX: -3.9, maxX: -2.72, minZ: 25.1, maxZ: 29.3, minY: 2.2, maxY: 5.2 },
+    { minX: 2.22, maxX: 3.5, minZ: 27.1, maxZ: 29.3, minY: 2.2, maxY: 5.2 },
+    { minX: -3.5, maxX: -2.22, minZ: 27.1, maxZ: 29.3, minY: 2.2, maxY: 5.2 },
+    { minX: -3.2, maxX: 3.2, minZ: 28.82, maxZ: 29.5, minY: 2.2, maxY: 5.2 }
+  );
+
+  // --------------------------------------------------------------------------
+  // 2B-TAIL. WALKABLE AFT TAILBOOM CAVERN (z: -10.0..-26.0) + CROSSING TAIL STRUTS
+  // --------------------------------------------------------------------------
+  const TAIL_RAMP_START_Z = -18.5;
+  const TAIL_RAMP_END_Z = -26.0;
+  const TAIL_RAMP_END_Y = 4.15;
+
+  // Lower flat birchwood tailboom catwalk (z: -10.0..-18.5, y = 2.55, width 2.2 m)
+  addIntBox(2.24, 0.2, 8.7, 0, CARGO_DECK_LOCAL_Y - 0.1, -14.25, cargoDeckMat, 0, 0, 0, true);
+  interiorFloors.push({
+    minX: -1.06,
+    maxX: 1.06,
+    minZ: TAIL_RAMP_START_Z - 0.1,
+    maxZ: -9.8,
+    y: CARGO_DECK_LOCAL_Y,
+  });
+
+  // Ascending birchwood tailboom ramp (z: -18.5 -> -26.0, y: 2.55 -> 4.15, width 1.64 m)
+  const tailRampRise = TAIL_RAMP_END_Y - CARGO_DECK_LOCAL_Y;
+  const tailRampRun = TAIL_RAMP_START_Z - TAIL_RAMP_END_Z; // 7.5 m
+  const tailRampLen = Math.hypot(tailRampRise, tailRampRun);
+  const tailRampPitch = Math.atan2(tailRampRise, tailRampRun);
+  addIntBox(
+    1.68,
+    0.16,
+    tailRampLen,
+    0,
+    (CARGO_DECK_LOCAL_Y + TAIL_RAMP_END_Y) * 0.5 - 0.08,
+    (TAIL_RAMP_START_Z + TAIL_RAMP_END_Z) * 0.5,
+    cargoDeckMat,
+    tailRampPitch,
+    0,
+    0,
+    true
+  );
+  interiorStairs.push({
+    minX: -0.8,
+    maxX: 0.8,
+    minZ: TAIL_RAMP_END_Z,
+    maxZ: TAIL_RAMP_START_Z,
+    axis: 'z',
+    dir: -1,
+    yLow: CARGO_DECK_LOCAL_Y,
+    yHigh: TAIL_RAMP_END_Y,
+  });
+
+  // Brass guardrails along lower tailboom walkway & ascending ramp + aft overlook rail
+  for (const side of [-1, 1] as const) {
+    // Flat section rail (z: -10.0..-18.5)
+    addIntBox(0.07, 0.07, 8.5, side * 1.08, CARGO_DECK_LOCAL_Y + 0.92, -14.25, mats.agedBrass);
+    addIntBox(0.07, 0.07, 8.5, side * 1.08, CARGO_DECK_LOCAL_Y + 0.46, -14.25, mats.agedBrass);
+    for (let pz = -10.6; pz >= -18.4; pz -= 1.95) {
+      addIntBox(0.07, 0.94, 0.07, side * 1.08, CARGO_DECK_LOCAL_Y + 0.47, pz, mats.agedBrass);
+    }
+    // Transition return rail at z = -18.5 (x = +/-1.08 -> +/-0.80)
+    addIntBox(0.32, 0.07, 0.07, side * 0.94, CARGO_DECK_LOCAL_Y + 0.92, TAIL_RAMP_START_Z, mats.agedBrass);
+    // Sloped ramp rail (z: -18.5..-26.0)
+    addIntBox(
+      0.07,
+      0.07,
+      tailRampLen,
+      side * 0.82,
+      (CARGO_DECK_LOCAL_Y + TAIL_RAMP_END_Y) * 0.5 + 0.92,
+      (TAIL_RAMP_START_Z + TAIL_RAMP_END_Z) * 0.5,
+      mats.agedBrass,
+      tailRampPitch
+    );
+    addIntBox(
+      0.07,
+      0.07,
+      tailRampLen,
+      side * 0.82,
+      (CARGO_DECK_LOCAL_Y + TAIL_RAMP_END_Y) * 0.5 + 0.46,
+      (TAIL_RAMP_START_Z + TAIL_RAMP_END_Z) * 0.5,
+      mats.agedBrass,
+      tailRampPitch
+    );
+    for (let ri = 0; ri <= 4; ri++) {
+      const f = ri / 4;
+      const pz = THREE.MathUtils.lerp(TAIL_RAMP_START_Z, TAIL_RAMP_END_Z, f);
+      const py = THREE.MathUtils.lerp(CARGO_DECK_LOCAL_Y, TAIL_RAMP_END_Y, f);
+      addIntBox(0.07, 0.94, 0.07, side * 0.82, py + 0.47, pz, mats.agedBrass);
+    }
+  }
+  // Aft lower overlook rail at z = -26.0
+  addIntBox(1.7, 0.07, 0.07, 0, TAIL_RAMP_END_Y + 0.92, TAIL_RAMP_END_Z, mats.agedBrass);
+  addIntBox(1.7, 0.07, 0.07, 0, TAIL_RAMP_END_Y + 0.46, TAIL_RAMP_END_Z, mats.agedBrass);
+
+  // Lower tailboom colliders (strictly below Upper Tail Catwalk y = 5.45 where they overlap!)
+  interiorColliders.push(
+    { minX: 1.06, maxX: 3.6, minZ: -18.6, maxZ: -9.85, minY: 2.2, maxY: 5.15 },
+    { minX: -3.6, maxX: -1.06, minZ: -18.6, maxZ: -9.85, minY: 2.2, maxY: 5.15 },
+    { minX: 0.8, maxX: 2.8, minZ: -26.4, maxZ: -18.35, minY: 2.2, maxY: 5.15 },
+    { minX: -2.8, maxX: -0.8, minZ: -26.4, maxZ: -18.35, minY: 2.2, maxY: 5.15 },
+    { minX: 0.8, maxX: 2.4, minZ: -26.4, maxZ: -20.6, minY: 5.15, maxY: 6.4 },
+    { minX: -2.4, maxX: -0.8, minZ: -26.4, maxZ: -20.6, minY: 5.15, maxY: 6.4 },
+    { minX: -1.6, maxX: 1.6, minZ: -26.55, maxZ: -25.95, minY: 3.6, maxY: 6.8 }
+  );
+
+  // Suspended Upper Tail Catwalk (z: -10.0..-20.5, y = 5.45, width 1.9 m) overlooking the tailboom cavern!
+  const UPPER_TAIL_END_Z = -20.5;
+  addIntBox(1.94, 0.18, 10.6, 0, FLIGHT_DECK_LOCAL_Y - 0.09, -15.25, cargoDeckMat, 0, 0, 0, true);
+  interiorFloors.push({
+    minX: -0.92,
+    maxX: 0.92,
+    minZ: UPPER_TAIL_END_Z,
+    maxZ: -9.85,
+    y: FLIGHT_DECK_LOCAL_Y,
+  });
+  for (const side of [-1, 1] as const) {
+    addIntBox(0.07, 0.07, 10.5, side * 0.94, FLIGHT_DECK_LOCAL_Y + 0.94, -15.25, mats.agedBrass);
+    addIntBox(0.07, 0.07, 10.5, side * 0.94, FLIGHT_DECK_LOCAL_Y + 0.48, -15.25, mats.agedBrass);
+    for (let pz = -10.5; pz >= -20.4; pz -= 2.0) {
+      addIntBox(0.07, 0.96, 0.07, side * 0.94, FLIGHT_DECK_LOCAL_Y + 0.48, pz, mats.agedBrass);
+    }
+    interiorColliders.push({
+      minX: side > 0 ? 0.9 : -3.4,
+      maxX: side > 0 ? 3.4 : -0.9,
+      minZ: UPPER_TAIL_END_Z - 0.2,
+      maxZ: -9.95,
+      minY: FLIGHT_DECK_LOCAL_Y - 0.1,
+      maxY: FLIGHT_DECK_LOCAL_Y + 2.8,
+    });
+  }
+  // Aft overlook brass rail on Upper Tail Catwalk
+  addIntBox(1.94, 0.07, 0.07, 0, FLIGHT_DECK_LOCAL_Y + 0.94, UPPER_TAIL_END_Z, mats.agedBrass);
+  addIntBox(1.94, 0.07, 0.07, 0, FLIGHT_DECK_LOCAL_Y + 0.48, UPPER_TAIL_END_Z, mats.agedBrass);
+  interiorColliders.push({
+    minX: -1.4,
+    maxX: 1.4,
+    minZ: UPPER_TAIL_END_Z - 0.35,
+    maxZ: UPPER_TAIL_END_Z + 0.05,
+    minY: FLIGHT_DECK_LOCAL_Y - 0.1,
+    maxY: FLIGHT_DECK_LOCAL_Y + 2.6,
+  });
+
+  // Prominent Laminated Birchwood Tail Ring Frames & Crossing Diagonal X-Struts (z: -11.2..-31.4)!
+  const tailFrameZs = [-11.2, -14.0, -16.8, -19.6, -22.4, -25.2, -26.8, -28.4, -30.0, -31.3];
+  for (let i = 0; i < tailFrameZs.length; i++) {
+    const fz = tailFrameZs[i];
+    const st = sampleHullStations(aftHullInnerStations, fz);
+    const xFlank = Math.max(0.14, st.halfW * 0.93 - 0.08);
+    const xSh = Math.max(0.12, st.halfW * 0.78 - 0.06);
+    const yLo = st.yChine + 0.22;
+    const yHi = st.yShoulder - 0.18;
+    const yTopArch = st.yCrown - 0.16;
+
+    // Ring frame ribs (left/right curved wall ribs + overhead crown arch tie + keel floor cross-beam)
+    for (const side of [-1, 1] as const) {
+      addInteriorStrut(side * xFlank, yLo, fz, side * xSh, yHi, fz, 0.16, 0.16, birchRibMat, i < 6);
+      addInteriorStrut(side * xSh, yHi, fz, 0, yTopArch, fz, 0.14, 0.14, birchRibMat);
+      // Under-catwalk diagonal knee-brace struts supporting Upper Tail Catwalk from hull flanks
+      if (fz >= -20.2 && xFlank > 1.35) {
+        addInteriorStrut(side * 0.9, FLIGHT_DECK_LOCAL_Y - 0.12, fz, side * xFlank, Math.max(yLo + 0.4, 3.65), fz, 0.14, 0.14, birchRibMat, true);
+      }
+      // Lower walkway keel support struts
+      if (fz >= -25.6) {
+        const deckY = fz >= TAIL_RAMP_START_Z
+          ? CARGO_DECK_LOCAL_Y - 0.12
+          : THREE.MathUtils.lerp(CARGO_DECK_LOCAL_Y, TAIL_RAMP_END_Y, (TAIL_RAMP_START_Z - fz) / tailRampRun) - 0.1;
+        const deckHalfW = fz >= TAIL_RAMP_START_Z ? 1.02 : 0.76;
+        if (deckY > st.yKeel + 0.35) {
+          addInteriorStrut(side * deckHalfW, deckY, fz, side * xFlank * 0.65, Math.min(deckY - 0.2, st.yChine + 0.18), fz, 0.13, 0.13, birchRibMat);
+        }
+      }
+    }
+    // Overhead cross-tie beam (strictly above standing headroom!)
+    if (yHi > 6.55 || fz < -26.2) {
+      addInteriorStrut(-xSh, yHi, fz, xSh, yHi, fz, 0.14, 0.14, birchRibMat, i < 6);
+    }
+
+    // FULL-WIDTH CROSSING TAIL X-STRUTS aft of walkable overlook rail (z <= -26.6) supporting vertical tail fin!
+    if (fz <= -26.6 && xSh > 0.22 && yHi - yLo > 0.4) {
+      addInteriorStrut(-xFlank * 0.92, yLo, fz, xSh * 0.92, yHi, fz, 0.14, 0.14, birchRibMat, true);
+      addInteriorStrut(xFlank * 0.92, yLo, fz, -xSh * 0.92, yHi, fz, 0.14, 0.14, birchRibMat, true);
+      // Central brass steel gusset hub where crossing X-struts intersect
+      addIntBox(0.24, 0.24, 0.2, 0, (yLo + yHi) * 0.5, fz, mats.rustedIron);
+    }
+
+    // Longitudinal bay crossing X-struts along BOTH flanks + overhead vault between adjacent frames!
+    if (i < tailFrameZs.length - 1) {
+      const nz = tailFrameZs[i + 1];
+      const nst = sampleHullStations(aftHullInnerStations, nz);
+      const nxFlank = Math.max(0.14, nst.halfW * 0.93 - 0.08);
+      const nxSh = Math.max(0.12, nst.halfW * 0.78 - 0.06);
+      const nyLo = nst.yChine + 0.22;
+      const nyHi = nst.yShoulder - 0.18;
+      const castShadow = i < 6;
+
+      for (const side of [-1, 1] as const) {
+        // Side-wall crossing X-struts spanning the full tailboom bay height!
+        addInteriorStrut(side * xFlank, yLo, fz, side * nxSh, nyHi, nz, 0.12, 0.12, birchRibMat, castShadow);
+        addInteriorStrut(side * xSh, yHi, fz, side * nxFlank, nyLo, nz, 0.12, 0.12, birchRibMat, castShadow);
+      }
+      // Overhead dorsal vault crossing X-struts
+      addInteriorStrut(-xSh * 0.85, yHi + 0.12, fz, nxSh * 0.85, nyHi + 0.12, nz, 0.11, 0.11, birchRibMat);
+      addInteriorStrut(xSh * 0.85, yHi + 0.12, fz, -nxSh * 0.85, nyHi + 0.12, nz, 0.11, 0.11, birchRibMat);
+      // Full-interior longitudinal crossing struts aft of the overlook rail rising toward the tail fin root!
+      if (fz <= -26.5) {
+        addInteriorStrut(-xFlank * 0.7, yLo, fz, nxSh * 0.7, nyHi, nz, 0.11, 0.11, birchRibMat);
+        addInteriorStrut(xFlank * 0.7, yLo, fz, -nxSh * 0.7, nyHi, nz, 0.11, 0.11, birchRibMat);
+      }
     }
   }
 
@@ -2234,14 +2745,323 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   });
   // Safety rail across aft edge of stairwell opening (z = 20.6)
   addIntBox(2.42, 0.96, 0.07, 0, FLIGHT_DECK_LOCAL_Y + 0.48, 20.62, mats.agedBrass);
-  // Aft Flight Deck Bulkhead (z = 13.95, stepped cleanly inside the vaulted dorsal roof dome -> ZERO protruding roof corners!)
-  addIntBox(5.42, 2.74, 0.3, 0, 6.73, 13.95, birchMat, 0, 0, 0, true);
-  appendBoxToRaw(intOccPos, intOccIdx, 5.42, 2.74, 0.3, 0, 6.73, 13.95);
-  addIntBox(4.1, 0.68, 0.3, 0, 8.38, 13.95, birchMat, 0, 0, 0, true);
-  appendBoxToRaw(intOccPos, intOccIdx, 4.1, 0.68, 0.3, 0, 8.38, 13.95);
-  // Wing-root internal inspection hatch detail on aft Flight Deck bulkhead
-  addIntBox(1.15, 1.85, 0.1, 0, FLIGHT_DECK_LOCAL_Y + 0.96, 14.12, birchRibMat);
-  addIntBox(0.14, 0.14, 0.12, 0.38, FLIGHT_DECK_LOCAL_Y + 0.96, 14.18, mats.agedBrass);
+
+  // Aft Flight Deck Bulkhead (z = 13.95) with OPEN 2.2 m framed archway into Upper Wing-Root Truss Gallery!
+  for (const side of [-1, 1] as const) {
+    const bw = 1.66;
+    const bx = side * (1.1 + bw * 0.5);
+    addIntBox(bw, 2.74, 0.3, bx, 6.73, 13.95, birchMat, 0, 0, 0, true);
+    appendBoxToRaw(intOccPos, intOccIdx, bw, 2.74, 0.3, bx, 6.73, 13.95);
+    addIntBox(0.1, 2.38, 0.38, side * 1.1, FLIGHT_DECK_LOCAL_Y + 1.19, 13.95, mats.agedBrass);
+  }
+  addIntBox(4.1, 0.92, 0.3, 0, 8.28, 13.95, birchMat, 0, 0, 0, true);
+  appendBoxToRaw(intOccPos, intOccIdx, 4.1, 0.92, 0.3, 0, 8.28, 13.95);
+  addIntBox(2.3, 0.1, 0.38, 0, 7.82, 13.95, mats.agedBrass);
+
+  // --------------------------------------------------------------------------
+  // 2C-GALLERY. UPPER WING-ROOT TRUSS GALLERY (z: -10.2..+14.0, y = 5.45)
+  // --------------------------------------------------------------------------
+  interiorFloors.push({
+    minX: -2.95,
+    maxX: 2.95,
+    minZ: -10.15,
+    maxZ: 14.1,
+    y: FLIGHT_DECK_LOCAL_Y,
+  });
+
+  // Aft gallery overlook rails flanking the entrance onto the Suspended Upper Tail Catwalk (z = -10.0)
+  for (const side of [-1, 1] as const) {
+    const rx = side * 2.02;
+    addIntBox(2.05, 0.07, 0.07, rx, FLIGHT_DECK_LOCAL_Y + 0.94, -10.0, mats.agedBrass);
+    addIntBox(2.05, 0.07, 0.07, rx, FLIGHT_DECK_LOCAL_Y + 0.48, -10.0, mats.agedBrass);
+    for (const px of [1.02, 1.95, 2.88]) {
+      addIntBox(0.07, 0.96, 0.07, side * px, FLIGHT_DECK_LOCAL_Y + 0.48, -10.0, mats.agedBrass);
+    }
+    interiorColliders.push({
+      minX: side > 0 ? 0.94 : -3.5,
+      maxX: side > 0 ? 3.5 : -0.94,
+      minZ: -10.25,
+      maxZ: -9.85,
+      minY: FLIGHT_DECK_LOCAL_Y - 0.1,
+      maxY: FLIGHT_DECK_LOCAL_Y + 2.8,
+    });
+  }
+
+  // Massive Wing-Carry-Through Spars, Diagonal Compression Struts & Overhead Crossing X-Braces (z: -9.6..+13.4)
+  const gallerySparZs = [13.2, 10.6, 5.4, 1.6, -2.4, -6.2, -9.6];
+  for (let i = 0; i < gallerySparZs.length; i++) {
+    const gz = gallerySparZs[i];
+    const st = sampleHullStations(midUpperInnerStations, gz);
+    const isMainWingSpar = gz === 10.6 || gz === 5.4;
+    const beamH = isMainWingSpar ? 0.44 : 0.24;
+    const beamD = isMainWingSpar ? 0.36 : 0.22;
+    const beamY = isMainWingSpar ? 8.62 : 8.68;
+    const spanW = st.halfW * 1.66;
+    // Heavy laminated birch overhead carry-through spar beam
+    addIntBox(spanW, beamH, beamD, 0, beamY, gz, birchRibMat, 0, 0, 0, true);
+    // Flanking curved wall ribs & diagonal compression knee-struts (keeps center 2.7 m aisle wide open!)
+    for (const side of [-1, 1] as const) {
+      const xWall = st.halfW * 0.92;
+      const xSh = st.halfW * 0.78;
+      addInteriorStrut(side * xWall, FLIGHT_DECK_LOCAL_Y, gz, side * xSh, st.yShoulder - 0.1, gz, 0.2, 0.2, birchRibMat, true);
+      addInteriorStrut(side * (xWall - 0.08), FLIGHT_DECK_LOCAL_Y + 0.05, gz, side * 1.48, beamY - 0.12, gz, 0.18, 0.18, birchRibMat, true);
+      if (isMainWingSpar) {
+        // Steel gusset plates at main wing carry-through spar joints
+        addIntBox(0.32, 0.32, 0.42, side * 1.48, beamY - 0.1, gz, mats.rustedIron);
+      }
+    }
+    // Overhead ceiling crossing X-struts + side-wall crossing X-struts between adjacent gallery frames
+    if (i < gallerySparZs.length - 1) {
+      const ngz = gallerySparZs[i + 1];
+      const nst = sampleHullStations(midUpperInnerStations, ngz);
+      const midZ = (gz + ngz) * 0.5;
+      // Overhead crossing X-braces
+      addInteriorStrut(-1.85, 8.56, gz, 1.85, 8.56, ngz, 0.13, 0.13, birchRibMat, true);
+      addInteriorStrut(1.85, 8.56, gz, -1.85, 8.56, ngz, 0.13, 0.13, birchRibMat, true);
+      // Side-wall crossing X-struts (skip the open Port & Starboard Wing Tunnel portals z in [6.0, 10.0]!)
+      if (midZ < 5.8 || midZ > 10.2) {
+        for (const side of [-1, 1] as const) {
+          const x0 = side * (st.halfW * 0.89);
+          const x1 = side * (nst.halfW * 0.89);
+          addInteriorStrut(x0, FLIGHT_DECK_LOCAL_Y + 0.25, gz, x1, st.yShoulder - 0.2, ngz, 0.13, 0.13, birchRibMat, true);
+          addInteriorStrut(x0, st.yShoulder - 0.2, gz, x1, FLIGHT_DECK_LOCAL_Y + 0.25, ngz, 0.13, 0.13, birchRibMat, true);
+        }
+      }
+    }
+  }
+
+  // Gallery perimeter wall colliders (leaves Port & Starboard Wing Companionway entrances at z in [6.95, 9.05] wide open!)
+  for (const side of [-1, 1] as const) {
+    const cMinX = side > 0 ? 2.86 : -3.9;
+    const cMaxX = side > 0 ? 3.9 : -2.86;
+    interiorColliders.push(
+      { minX: cMinX, maxX: cMaxX, minZ: -10.2, maxZ: 6.95, minY: FLIGHT_DECK_LOCAL_Y - 0.1, maxY: FLIGHT_DECK_LOCAL_Y + 3.2 },
+      { minX: cMinX, maxX: cMaxX, minZ: 9.05, maxZ: 14.0, minY: FLIGHT_DECK_LOCAL_Y - 0.1, maxY: FLIGHT_DECK_LOCAL_Y + 3.2 }
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // 2C-WINGS. HOLLOW WALKABLE PORT & STARBOARD MAIN WING TUNNELS + CROSSING WING STRUTS
+  // --------------------------------------------------------------------------
+  const WING_STAIR_INNER_X = 1.45;
+  const WING_STAIR_OUTER_X = 3.65;
+  const WING_PORTAL_Y = 7.65;
+  const WING_CATWALK_END_X = 20.0;
+  const WING_CATWALK_END_Y = 8.46;
+  const WING_TUNNEL_Z = 8.0;
+
+  const wingStairRun = WING_STAIR_OUTER_X - WING_STAIR_INNER_X; // 2.20 m
+  const wingStairRise = WING_PORTAL_Y - FLIGHT_DECK_LOCAL_Y; // 2.20 m
+  const wingStairDiag = Math.hypot(wingStairRun, wingStairRise);
+  const wingStairSlope = Math.atan2(wingStairRise, wingStairRun);
+
+  const wingWalkRun = WING_CATWALK_END_X - WING_STAIR_OUTER_X; // 16.35 m
+  const wingWalkRise = WING_CATWALK_END_Y - WING_PORTAL_Y; // 0.81 m
+  const wingWalkLen = Math.hypot(wingWalkRun, wingWalkRise);
+  const wingWalkAngle = Math.atan2(wingWalkRise, wingWalkRun);
+  const wingRibXs = [4.4, 7.05, 9.7, 12.35, 15.0, 17.65, 20.3, 22.95, 25.6, 28.25, 30.9, 33.55];
+
+  for (const side of [-1, 1] as const) {
+    // 1) Hermetic birchwood wing-root portal collar bridging fuselage wall (|x|=2.8..3.9, z=6.02..9.98)
+    addIntBox(1.25, 3.05, 0.28, side * 3.35, 8.62, 9.96, birchMat, 0, 0, 0, true);
+    addIntBox(1.25, 3.05, 0.28, side * 3.35, 8.62, 6.04, birchMat, 0, 0, 0, true);
+    addIntBox(1.25, 0.42, 4.18, side * 3.35, 9.95, WING_TUNNEL_Z, birchMat, 0, 0, 0, true);
+    addIntBox(1.25, 0.56, 4.18, side * 3.35, WING_PORTAL_Y - 0.28, WING_TUNNEL_Z, cargoDeckMat, 0, 0, 0, true);
+    // Brass portal threshold arch trim
+    addIntBox(0.14, 2.24, 0.12, side * 3.2, 8.74, 9.8, mats.agedBrass);
+    addIntBox(0.14, 2.24, 0.12, side * 3.2, 8.74, 6.2, mats.agedBrass);
+    addIntBox(0.14, 0.12, 3.72, side * 3.2, 9.8, WING_TUNNEL_Z, mats.agedBrass);
+
+    // 2) Wing Companionway Stairs climbing from Wing-Root Gallery (|x|=1.45, y=5.45) to Wing Portal (|x|=3.65, y=7.65)
+    const wingSteps = 10;
+    for (let s = 0; s < wingSteps; s++) {
+      const f0 = s / wingSteps;
+      const f1 = (s + 1) / wingSteps;
+      const sx = side * THREE.MathUtils.lerp(WING_STAIR_INNER_X, WING_STAIR_OUTER_X, (f0 + f1) * 0.5);
+      const sy = THREE.MathUtils.lerp(FLIGHT_DECK_LOCAL_Y, WING_PORTAL_Y, f1);
+      addIntBox(wingStairRun / wingSteps + 0.04, 0.1, 2.02, sx, sy - 0.05, WING_TUNNEL_Z, birchRibMat);
+    }
+    for (const zSide of [-1, 1] as const) {
+      const rz = WING_TUNNEL_Z + zSide * 1.05;
+      addIntBox(
+        wingStairDiag,
+        0.22,
+        0.1,
+        side * ((WING_STAIR_INNER_X + WING_STAIR_OUTER_X) * 0.5),
+        (FLIGHT_DECK_LOCAL_Y + WING_PORTAL_Y) * 0.5 - 0.06,
+        rz,
+        birchRibMat,
+        0,
+        0,
+        side * wingStairSlope
+      );
+      addIntBox(
+        wingStairDiag,
+        0.07,
+        0.07,
+        side * ((WING_STAIR_INNER_X + WING_STAIR_OUTER_X) * 0.5),
+        (FLIGHT_DECK_LOCAL_Y + WING_PORTAL_Y) * 0.5 + 0.92,
+        rz,
+        mats.agedBrass,
+        0,
+        0,
+        side * wingStairSlope
+      );
+      interiorColliders.push({
+        minX: side > 0 ? WING_STAIR_INNER_X + 0.08 : -WING_STAIR_OUTER_X,
+        maxX: side > 0 ? WING_STAIR_OUTER_X : -(WING_STAIR_INNER_X + 0.08),
+        minZ: zSide > 0 ? WING_TUNNEL_Z + 0.92 : WING_TUNNEL_Z - 1.25,
+        maxZ: zSide > 0 ? WING_TUNNEL_Z + 1.25 : WING_TUNNEL_Z - 0.92,
+        minY: FLIGHT_DECK_LOCAL_Y - 0.05,
+        maxY: WING_PORTAL_Y + 2.2,
+      });
+    }
+    interiorStairs.push({
+      minX: side > 0 ? WING_STAIR_INNER_X : -WING_STAIR_OUTER_X,
+      maxX: side > 0 ? WING_STAIR_OUTER_X : -WING_STAIR_INNER_X,
+      minZ: WING_TUNNEL_Z - 0.95,
+      maxZ: WING_TUNNEL_Z + 0.95,
+      axis: 'x',
+      dir: side,
+      yLow: FLIGHT_DECK_LOCAL_Y,
+      yHigh: WING_PORTAL_Y,
+    });
+
+    // 3) Sloped Dihedral Mechanics' Wing Catwalk (|x|: 3.65..20.0, z: 7.30..8.70, y: 7.65..8.46)
+    const cwMidX = side * ((WING_STAIR_OUTER_X + WING_CATWALK_END_X) * 0.5);
+    const cwMidY = (WING_PORTAL_Y + WING_CATWALK_END_Y) * 0.5;
+    addIntBox(wingWalkLen, 0.1, 1.44, cwMidX, cwMidY - 0.05, WING_TUNNEL_Z, cargoDeckMat, 0, 0, side * wingWalkAngle, true);
+    for (const zSide of [-1, 1] as const) {
+      const rz = WING_TUNNEL_Z + zSide * 0.7;
+      // Birch catwalk side stringers + twin brass safety rails
+      addIntBox(wingWalkLen, 0.16, 0.08, cwMidX, cwMidY - 0.09, rz, birchRibMat, 0, 0, side * wingWalkAngle);
+      addIntBox(wingWalkLen, 0.06, 0.06, cwMidX, cwMidY + 0.88, rz, mats.agedBrass, 0, 0, side * wingWalkAngle);
+      addIntBox(wingWalkLen, 0.05, 0.05, cwMidX, cwMidY + 0.44, rz, mats.agedBrass, 0, 0, side * wingWalkAngle);
+      for (let rx = 4.2; rx <= 20.0; rx += 2.63) {
+        const f = (rx - WING_STAIR_OUTER_X) / wingWalkRun;
+        const py = THREE.MathUtils.lerp(WING_PORTAL_Y, WING_CATWALK_END_Y, f);
+        addIntBox(0.06, 0.9, 0.06, side * rx, py + 0.45, rz, mats.agedBrass);
+      }
+      // Catwalk side colliders
+      interiorColliders.push({
+        minX: side > 0 ? WING_STAIR_OUTER_X - 0.1 : -(WING_CATWALK_END_X + 0.3),
+        maxX: side > 0 ? WING_CATWALK_END_X + 0.3 : -(WING_STAIR_OUTER_X - 0.1),
+        minZ: zSide > 0 ? WING_TUNNEL_Z + 0.64 : WING_TUNNEL_Z - 1.35,
+        maxZ: zSide > 0 ? WING_TUNNEL_Z + 1.35 : WING_TUNNEL_Z - 0.64,
+        minY: WING_PORTAL_Y - 0.4,
+        maxY: WING_CATWALK_END_Y + 2.4,
+      });
+    }
+    // End overlook rail at |x| = 20.0 overlooking the outboard crossing wing-box trusses!
+    addIntBox(0.07, 0.07, 1.46, side * WING_CATWALK_END_X, WING_CATWALK_END_Y + 0.88, WING_TUNNEL_Z, mats.agedBrass);
+    addIntBox(0.07, 0.07, 1.46, side * WING_CATWALK_END_X, WING_CATWALK_END_Y + 0.44, WING_TUNNEL_Z, mats.agedBrass);
+    interiorColliders.push({
+      minX: side > 0 ? WING_CATWALK_END_X - 0.06 : -(WING_CATWALK_END_X + 0.5),
+      maxX: side > 0 ? WING_CATWALK_END_X + 0.5 : -(WING_CATWALK_END_X - 0.06),
+      minZ: WING_TUNNEL_Z - 1.1,
+      maxZ: WING_TUNNEL_Z + 1.1,
+      minY: WING_PORTAL_Y - 0.2,
+      maxY: WING_CATWALK_END_Y + 2.4,
+    });
+    interiorStairs.push({
+      minX: side > 0 ? WING_STAIR_OUTER_X - 0.12 : -WING_CATWALK_END_X,
+      maxX: side > 0 ? WING_CATWALK_END_X : -(WING_STAIR_OUTER_X - 0.12),
+      minZ: WING_TUNNEL_Z - 0.72,
+      maxZ: WING_TUNNEL_Z + 0.72,
+      axis: 'x',
+      dir: side,
+      yLow: WING_PORTAL_Y,
+      yHigh: WING_CATWALK_END_Y,
+    });
+
+    // 4) Spanwise Laminated Birch Front & Rear Main Wing Spars + Rib Frames + CROSSING WING X-STRUTS (|x|: 4.4..33.55)
+    const zFrontSpar = 9.65;
+    const zRearSpar = 6.35;
+    const zLeadBay = 11.15;
+    const zTrailBay = 3.65;
+
+    for (let i = 0; i < wingRibXs.length; i++) {
+      const rx = wingRibXs[i];
+      const fSec = sampleWingInnerProfileY(rx, zFrontSpar);
+      const rSec = sampleWingInnerProfileY(rx, zRearSpar);
+      if (!fSec.valid || !rSec.valid) continue;
+      const castShadow = rx <= 23.2;
+
+      // Vertical front & rear wing-spar rib posts
+      addInteriorStrut(side * rx, fSec.yBot, zFrontSpar, side * rx, fSec.yTop, zFrontSpar, 0.16, 0.16, birchRibMat, castShadow);
+      addInteriorStrut(side * rx, rSec.yBot, zRearSpar, side * rx, rSec.yTop, zRearSpar, 0.16, 0.16, birchRibMat, castShadow);
+      // Overhead wing rib chord beam spanning across the catwalk roof
+      addInteriorStrut(side * rx, fSec.yTop - 0.04, zFrontSpar, side * rx, rSec.yTop - 0.04, zRearSpar, 0.14, 0.14, birchRibMat, castShadow);
+      // Lower wing rib floor tie beneath the catwalk
+      addInteriorStrut(side * rx, fSec.yBot + 0.04, zFrontSpar, side * rx, rSec.yBot + 0.04, zRearSpar, 0.14, 0.14, birchRibMat);
+
+      // Transverse diagonal crossing struts radiating into the hollow leading-edge & trailing-edge wing cavities!
+      const lSec = sampleWingInnerProfileY(rx, zLeadBay);
+      if (lSec.valid && lSec.yTop - lSec.yBot > 0.35) {
+        addInteriorStrut(side * rx, lSec.yBot, zLeadBay, side * rx, lSec.yTop, zLeadBay, 0.12, 0.12, birchRibMat);
+        addInteriorStrut(side * rx, fSec.yBot, zFrontSpar, side * rx, lSec.yTop, zLeadBay, 0.11, 0.11, birchRibMat);
+        addInteriorStrut(side * rx, fSec.yTop, zFrontSpar, side * rx, lSec.yBot, zLeadBay, 0.11, 0.11, birchRibMat);
+      }
+      const tSec = sampleWingInnerProfileY(rx, zTrailBay);
+      if (tSec.valid && tSec.yTop - tSec.yBot > 0.35) {
+        addInteriorStrut(side * rx, tSec.yBot, zTrailBay, side * rx, tSec.yTop, zTrailBay, 0.12, 0.12, birchRibMat);
+        addInteriorStrut(side * rx, rSec.yBot, zRearSpar, side * rx, tSec.yTop, zTrailBay, 0.11, 0.11, birchRibMat);
+        addInteriorStrut(side * rx, rSec.yTop, zRearSpar, side * rx, tSec.yBot, zTrailBay, 0.11, 0.11, birchRibMat);
+      }
+
+      // FULL-WIDTH OUTBOARD CROSSING WING X-STRUTS past the catwalk overlook rail (|x| >= 20.3)!
+      if (rx >= 20.25) {
+        addInteriorStrut(side * rx, fSec.yBot, zFrontSpar, side * rx, rSec.yTop, zRearSpar, 0.14, 0.14, birchRibMat, castShadow);
+        addInteriorStrut(side * rx, fSec.yTop, zFrontSpar, side * rx, rSec.yBot, zRearSpar, 0.14, 0.14, birchRibMat, castShadow);
+        addIntBox(0.2, 0.24, 0.24, side * rx, (fSec.yBot + fSec.yTop + rSec.yBot + rSec.yTop) * 0.25, WING_TUNNEL_Z, mats.rustedIron);
+      }
+
+      // Spanwise Front/Rear Spar Chords & CRISS-CROSSING DIAGONAL X-STRUTS in every wing bay (rx -> nrx)!
+      if (i < wingRibXs.length - 1) {
+        const nrx = wingRibXs[i + 1];
+        const nfSec = sampleWingInnerProfileY(nrx, zFrontSpar);
+        const nrSec = sampleWingInnerProfileY(nrx, zRearSpar);
+        if (!nfSec.valid || !nrSec.valid) continue;
+
+        // Top & bottom laminated birch spar chords (front & rear)
+        addInteriorStrut(side * rx, fSec.yTop - 0.04, zFrontSpar, side * nrx, nfSec.yTop - 0.04, zFrontSpar, 0.16, 0.16, birchRibMat);
+        addInteriorStrut(side * rx, fSec.yBot + 0.04, zFrontSpar, side * nrx, nfSec.yBot + 0.04, zFrontSpar, 0.16, 0.16, birchRibMat);
+        addInteriorStrut(side * rx, rSec.yTop - 0.04, zRearSpar, side * nrx, nrSec.yTop - 0.04, zRearSpar, 0.16, 0.16, birchRibMat);
+        addInteriorStrut(side * rx, rSec.yBot + 0.04, zRearSpar, side * nrx, nrSec.yBot + 0.04, zRearSpar, 0.16, 0.16, birchRibMat);
+
+        // Front Spar Bay Crossing X-Struts (leading side of catwalk)
+        addInteriorStrut(side * rx, fSec.yBot + 0.06, zFrontSpar, side * nrx, nfSec.yTop - 0.06, zFrontSpar, 0.12, 0.12, birchRibMat, castShadow);
+        addInteriorStrut(side * rx, fSec.yTop - 0.06, zFrontSpar, side * nrx, nfSec.yBot + 0.06, zFrontSpar, 0.12, 0.12, birchRibMat, castShadow);
+
+        // Rear Spar Bay Crossing X-Struts (trailing side of catwalk)
+        addInteriorStrut(side * rx, rSec.yBot + 0.06, zRearSpar, side * nrx, nrSec.yTop - 0.06, zRearSpar, 0.12, 0.12, birchRibMat, castShadow);
+        addInteriorStrut(side * rx, rSec.yTop - 0.06, zRearSpar, side * nrx, nrSec.yBot + 0.06, zRearSpar, 0.12, 0.12, birchRibMat, castShadow);
+
+        // Overhead Roof Crossing X-Struts directly above the mechanics' catwalk!
+        addInteriorStrut(side * rx, fSec.yTop - 0.06, zFrontSpar, side * nrx, nrSec.yTop - 0.06, zRearSpar, 0.11, 0.11, birchRibMat);
+        addInteriorStrut(side * rx, rSec.yTop - 0.06, zRearSpar, side * nrx, nfSec.yTop - 0.06, zFrontSpar, 0.11, 0.11, birchRibMat);
+
+        // Full-bay 3D diagonal crossing struts outboard of the catwalk!
+        if (rx >= 20.25) {
+          addInteriorStrut(side * rx, fSec.yBot + 0.08, zFrontSpar, side * nrx, nrSec.yTop - 0.08, zRearSpar, 0.11, 0.11, birchRibMat);
+          addInteriorStrut(side * rx, rSec.yBot + 0.08, zRearSpar, side * nrx, nfSec.yTop - 0.08, zFrontSpar, 0.11, 0.11, birchRibMat);
+        }
+      }
+    }
+
+    // 5) In-Flight Engine Mechanics' Inspection Stations behind Engines #4/#5 (|x|=10.6) & #3/#6 (|x|=17.5)
+    for (const engX of [10.6, 17.5]) {
+      const f = (engX - WING_STAIR_OUTER_X) / wingWalkRun;
+      const py = THREE.MathUtils.lerp(WING_PORTAL_Y, WING_CATWALK_END_Y, f);
+      addIntBox(1.5, 0.92, 0.16, side * engX, py + 1.15, zFrontSpar - 0.16, duramoldTrimMat);
+      const engGauge = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(1.32, 0.62)), instPanelMat);
+      engGauge.position.set(side * engX, py + 1.18, zFrontSpar - 0.26);
+      engGauge.rotation.y = Math.PI;
+      staticIntBuilder.add(engGauge);
+      // Brass fuel shutoff valve wheel
+      addIntBox(0.24, 0.24, 0.08, side * engX, py + 0.56, zFrontSpar - 0.16, mats.agedBrass);
+    }
+  }
 
   // Pilot & Co-Pilot Instruments, Twin Control Yokes & 8 Animated Brass Throttle Levers!
   addIntBox(3.16, 0.9, 0.56, 0, FLIGHT_DECK_LOCAL_Y + 0.45, 27.72, duramoldTrimMat, 0, 0, 0, true);
@@ -2313,90 +3133,44 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   });
 
   // Cabin ceiling lamp globes (visual fixtures mounted cleanly below the birch ceilings; dimmed to 33%)
+  // Update() dynamically activates only the closest <= 4 lamps to the player to stay lean in LIGHT_POOL_SIZE!
   const cabinLightLocals = [
     { x: 0, y: CARGO_DECK_LOCAL_Y + 2.55, z: 2.0, color: 0xffcf88, range: 18, intensity: 0.54 },
     { x: 0, y: CARGO_DECK_LOCAL_Y + 2.55, z: 16.8, color: 0xffd28c, range: 16, intensity: 0.56 },
     { x: 0, y: FLIGHT_DECK_LOCAL_Y + 2.88, z: 20.2, color: 0xffc676, range: 16, intensity: 0.5 },
+    { x: 0, y: 4.82, z: 27.1, color: 0xffcc80, range: 13, intensity: 0.44 }, // Bow Mooring Bay
+    { x: 0, y: 7.35, z: -17.8, color: 0xffc97d, range: 19, intensity: 0.5 }, // Aft Tailboom Cavern
+    { x: 0, y: 8.38, z: 4.2, color: 0xffce84, range: 18, intensity: 0.52 }, // Upper Wing-Root Gallery
+    { x: 12.2, y: 10.16, z: WING_TUNNEL_Z, color: 0xffcb7e, range: 18, intensity: 0.46 }, // Port Wing Tunnel
+    { x: -12.2, y: 10.16, z: WING_TUNNEL_Z, color: 0xffcb7e, range: 18, intensity: 0.46 }, // Starboard Wing Tunnel
   ];
   for (const cl of cabinLightLocals) {
-    const bulb = new THREE.Mesh(trackTmp(new THREE.SphereGeometry(0.16, 10, 8)), cabinBulbMat);
+    const bulb = new THREE.Mesh(trackTmp(new THREE.SphereGeometry(0.15, 10, 8)), cabinBulbMat);
     bulb.position.set(cl.x, cl.y, cl.z);
     staticIntBuilder.add(bulb);
   }
 
-  // Interior perimeter wall colliders (Lower Cargo Hold & Upper Flight Deck)
-  interiorColliders.push({
-    minX: 3.12,
-    maxX: 4.1,
-    minZ: -10.5,
-    maxZ: 26.0,
-    minY: CARGO_DECK_LOCAL_Y - 0.2,
-    maxY: FLIGHT_DECK_LOCAL_Y - 0.1,
-  });
-  interiorColliders.push({
-    minX: -4.1,
-    maxX: -3.12,
-    minZ: -10.5,
-    maxZ: 18.35,
-    minY: CARGO_DECK_LOCAL_Y - 0.2,
-    maxY: FLIGHT_DECK_LOCAL_Y - 0.1,
-  });
-  interiorColliders.push({
-    minX: -4.1,
-    maxX: -3.12,
-    minZ: 21.25,
-    maxZ: 26.0,
-    minY: CARGO_DECK_LOCAL_Y - 0.2,
-    maxY: FLIGHT_DECK_LOCAL_Y - 0.1,
-  });
-  interiorColliders.push({
-    minX: -4.0,
-    maxX: 4.0,
-    minZ: -10.6,
-    maxZ: -9.75,
-    minY: CARGO_DECK_LOCAL_Y - 0.2,
-    maxY: FLIGHT_DECK_LOCAL_Y - 0.1,
-  });
-  interiorColliders.push({
-    minX: -4.0,
-    maxX: 4.0,
-    minZ: 25.15,
-    maxZ: 26.2,
-    minY: CARGO_DECK_LOCAL_Y - 0.2,
-    maxY: FLIGHT_DECK_LOCAL_Y - 0.1,
-  });
-  interiorColliders.push({
-    minX: 2.52,
-    maxX: 3.4,
-    minZ: 13.5,
-    maxZ: 29.0,
-    minY: FLIGHT_DECK_LOCAL_Y - 0.15,
-    maxY: FLIGHT_DECK_LOCAL_Y + 3.2,
-  });
-  interiorColliders.push({
-    minX: -3.4,
-    maxX: -2.52,
-    minZ: 13.5,
-    maxZ: 29.0,
-    minY: FLIGHT_DECK_LOCAL_Y - 0.15,
-    maxY: FLIGHT_DECK_LOCAL_Y + 3.2,
-  });
-  interiorColliders.push({
-    minX: -3.2,
-    maxX: 3.2,
-    minZ: 13.4,
-    maxZ: 14.12,
-    minY: FLIGHT_DECK_LOCAL_Y - 0.15,
-    maxY: FLIGHT_DECK_LOCAL_Y + 3.2,
-  });
-  interiorColliders.push({
-    minX: -1.18,
-    maxX: 1.18,
-    minZ: 20.48,
-    maxZ: 20.72,
-    minY: FLIGHT_DECK_LOCAL_Y - 0.05,
-    maxY: FLIGHT_DECK_LOCAL_Y + 1.3,
-  });
+  // Interior perimeter wall colliders (Lower Cargo Hold, Upper Flight Deck & Open Archway Bulkheads)
+  interiorColliders.push(
+    // Lower Cargo Hold port & starboard walls
+    { minX: 3.12, maxX: 4.1, minZ: -10.3, maxZ: 25.5, minY: CARGO_DECK_LOCAL_Y - 0.2, maxY: FLIGHT_DECK_LOCAL_Y - 0.1 },
+    { minX: -4.1, maxX: -3.12, minZ: -10.3, maxZ: 18.35, minY: CARGO_DECK_LOCAL_Y - 0.2, maxY: FLIGHT_DECK_LOCAL_Y - 0.1 },
+    { minX: -4.1, maxX: -3.12, minZ: 21.25, maxZ: 25.5, minY: CARGO_DECK_LOCAL_Y - 0.2, maxY: FLIGHT_DECK_LOCAL_Y - 0.1 },
+    // Aft Cargo Bulkhead flanking the open 2.5 m tailboom archway (x in [-1.22, +1.22] open!)
+    { minX: -4.0, maxX: -1.22, minZ: -10.22, maxZ: -9.78, minY: CARGO_DECK_LOCAL_Y - 0.2, maxY: FLIGHT_DECK_LOCAL_Y - 0.1 },
+    { minX: 1.22, maxX: 4.0, minZ: -10.22, maxZ: -9.78, minY: CARGO_DECK_LOCAL_Y - 0.2, maxY: FLIGHT_DECK_LOCAL_Y - 0.1 },
+    // Forward Lower Bulkhead flanking the open 2.2 m bow bay archway (x in [-1.08, +1.08] open!)
+    { minX: -4.0, maxX: -1.08, minZ: 25.05, maxZ: 25.45, minY: CARGO_DECK_LOCAL_Y - 0.2, maxY: FLIGHT_DECK_LOCAL_Y - 0.1 },
+    { minX: 1.08, maxX: 4.0, minZ: 25.05, maxZ: 25.45, minY: CARGO_DECK_LOCAL_Y - 0.2, maxY: FLIGHT_DECK_LOCAL_Y - 0.1 },
+    // Upper Flight Deck side walls (z: 13.8..29.0)
+    { minX: 2.52, maxX: 3.4, minZ: 13.8, maxZ: 29.0, minY: FLIGHT_DECK_LOCAL_Y - 0.15, maxY: FLIGHT_DECK_LOCAL_Y + 3.2 },
+    { minX: -3.4, maxX: -2.52, minZ: 13.8, maxZ: 29.0, minY: FLIGHT_DECK_LOCAL_Y - 0.15, maxY: FLIGHT_DECK_LOCAL_Y + 3.2 },
+    // Aft Flight Deck Bulkhead flanking the open 2.2 m Wing-Root Gallery archway (x in [-1.08, +1.08] open!)
+    { minX: -3.2, maxX: -1.08, minZ: 13.78, maxZ: 14.12, minY: FLIGHT_DECK_LOCAL_Y - 0.15, maxY: FLIGHT_DECK_LOCAL_Y + 3.2 },
+    { minX: 1.08, maxX: 3.2, minZ: 13.78, maxZ: 14.12, minY: FLIGHT_DECK_LOCAL_Y - 0.15, maxY: FLIGHT_DECK_LOCAL_Y + 3.2 },
+    // Safety rail across aft edge of stairwell opening on Flight Deck
+    { minX: -1.18, maxX: 1.18, minZ: 20.48, maxZ: 20.72, minY: FLIGHT_DECK_LOCAL_Y - 0.05, maxY: FLIGHT_DECK_LOCAL_Y + 1.3 }
+  );
 
   // --------------------------------------------------------------------------
   // 2D. TIGHTLY-SEALING ANIMATED STARBOARD BOARDING DOOR & GANGWAY BRIDGE
@@ -2941,21 +3715,51 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
       searchlightPool[i].intensity = showBeams ? 4.2 * landingLightStrength : 0;
     }
 
-    // Update interior cabin cone lights when player is aboard or close by
+    // Update interior cabin cone lights when player is aboard (closest <= 4 lamps) or close by outside (windowed rooms only)
     const distSqToPlayer =
       (playerPos.x - wx) * (playerPos.x - wx) +
       (playerPos.y - wy) * (playerPos.y - wy) +
       (playerPos.z - wz) * (playerPos.z - wz);
     const cabinLightsActive = renderEnabled && (playerAboard || distSqToPlayer < 95 * 95);
-    for (let i = 0; i < cabinLightLocals.length; i++) {
-      const cl = cabinLightLocals[i];
-      const pool = interiorLightPool[i];
-      if (cabinLightsActive) {
+    if (!cabinLightsActive) {
+      for (let i = 0; i < cabinLightLocals.length; i++) {
+        interiorLightPool[i].intensity = 0;
+      }
+    } else if (!playerAboard) {
+      // Outside view: only illuminate the 3 windowed Cargo Hold & Flight Deck globes
+      for (let i = 0; i < cabinLightLocals.length; i++) {
+        const pool = interiorLightPool[i];
+        if (i < 3) {
+          const cl = cabinLightLocals[i];
+          pool.origin.set(cl.x, cl.y, cl.z).applyMatrix4(rootGroup.matrixWorld);
+          pool.direction.set(0, -1, 0).transformDirection(rootGroup.matrixWorld).normalize();
+          pool.intensity = cl.intensity * (shadowVolumesOn ? 1.0 : 0.75);
+        } else {
+          pool.intensity = 0;
+        }
+      }
+    } else {
+      // Aboard: activate up to 4 closest interior lamps within 30 m to stay lean inside LIGHT_POOL_SIZE
+      const activeIndices: number[] = [];
+      const lightDists: number[] = [];
+      for (let i = 0; i < cabinLightLocals.length; i++) {
+        const cl = cabinLightLocals[i];
+        const pool = interiorLightPool[i];
         pool.origin.set(cl.x, cl.y, cl.z).applyMatrix4(rootGroup.matrixWorld);
         pool.direction.set(0, -1, 0).transformDirection(rootGroup.matrixWorld).normalize();
-        pool.intensity = cl.intensity * (shadowVolumesOn ? 1.0 : 0.75);
-      } else {
+        const dSq = pool.origin.distanceToSquared(playerPos);
+        lightDists.push(dSq);
         pool.intensity = 0;
+        if (dSq <= 30 * 30) {
+          activeIndices.push(i);
+        }
+      }
+      activeIndices.sort((a, b) => lightDists[a] - lightDists[b]);
+      const maxActive = Math.min(4, activeIndices.length);
+      for (let k = 0; k < maxActive; k++) {
+        const idx = activeIndices[k];
+        interiorLightPool[idx].intensity =
+          cabinLightLocals[idx].intensity * (shadowVolumesOn ? 1.0 : 0.75);
       }
     }
 
@@ -3090,7 +3894,9 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   };
 
   const getLocalGroundY = (lx: number, lz: number, currentFootY: number): number => {
-    // Check companionway stairs first
+    // Check companionway stairs, aft tailboom ramp, wing companionway stairs & sloped wing catwalks first
+    let bestStairY = currentFootY;
+    let bestStairDiff = Infinity;
     for (let i = 0; i < interiorStairs.length; i++) {
       const st = interiorStairs[i];
       if (
@@ -3099,16 +3905,22 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
         lz >= st.minZ - 0.14 &&
         lz <= st.maxZ + 0.14
       ) {
-        const span = st.maxZ - st.minZ;
-        const rawT = THREE.MathUtils.clamp((lz - st.minZ) / span, 0, 1);
+        const span = st.axis === 'x' ? st.maxX - st.minX : st.maxZ - st.minZ;
+        const coord = st.axis === 'x' ? lx - st.minX : lz - st.minZ;
+        const rawT = THREE.MathUtils.clamp(coord / Math.max(0.01, span), 0, 1);
         const t = st.dir === 1 ? rawT : 1 - rawT;
         const sy = THREE.MathUtils.lerp(st.yLow, st.yHigh, t);
-        if (Math.abs(sy - currentFootY) <= 1.05) {
-          return sy;
+        const diff = Math.abs(sy - currentFootY);
+        if (diff <= 1.05 && diff < bestStairDiff) {
+          bestStairDiff = diff;
+          bestStairY = sy;
         }
       }
     }
-    // Check Cargo Deck & Flight Deck floor slabs
+    if (bestStairDiff < Infinity) {
+      return bestStairY;
+    }
+    // Check Cargo Deck, Bow Bay, Aft Tailboom, Flight Deck & Wing-Root Gallery floor slabs
     let bestY = currentFootY;
     let bestDiff = Infinity;
     for (let i = 0; i < interiorFloors.length; i++) {
@@ -3190,11 +4002,25 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     computeEyeWorld(localFootPos, 0, 0, outEyeWorld);
 
     let zoneLabel = 'Spruce Goose · Birchwood Cargo Hold';
-    if (localFootPos.y >= FLIGHT_DECK_LOCAL_Y - 0.65) {
+    if (localFootPos.y >= FLIGHT_DECK_LOCAL_Y + 0.75) {
       zoneLabel =
-        localFootPos.z >= 24.5
-          ? 'Spruce Goose · Panoramic Flight Deck'
-          : 'Spruce Goose · Flight Engineer & Navigator Deck';
+        localFootPos.x >= 0
+          ? "Spruce Goose · Port Wing Mechanics' Tunnel"
+          : "Spruce Goose · Starboard Wing Mechanics' Tunnel";
+    } else if (localFootPos.y >= FLIGHT_DECK_LOCAL_Y - 0.65) {
+      if (localFootPos.z >= 24.5) {
+        zoneLabel = 'Spruce Goose · Panoramic Flight Deck';
+      } else if (localFootPos.z >= 14.0) {
+        zoneLabel = 'Spruce Goose · Flight Engineer & Navigator Deck';
+      } else if (localFootPos.z >= -10.0) {
+        zoneLabel = 'Spruce Goose · Wing-Root Truss Gallery';
+      } else {
+        zoneLabel = 'Spruce Goose · Upper Tail Catwalk';
+      }
+    } else if (localFootPos.z >= 25.15) {
+      zoneLabel = 'Spruce Goose · Forward Bow & Mooring Bay';
+    } else if (localFootPos.z <= -9.95) {
+      zoneLabel = 'Spruce Goose · Aft Tailboom Cavern';
     } else if (localFootPos.z >= 20.5 && localFootPos.y > CARGO_DECK_LOCAL_Y + 0.35) {
       zoneLabel = 'Spruce Goose · Companionway Stairs';
     }
@@ -3225,8 +4051,8 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     out.right.normalize();
     out.up.normalize();
     out.forward.normalize();
-    out.center.set(0, 5.6, 9.2).applyMatrix4(mat);
-    out.halfExtents.set(4.0, 3.85, 20.6);
+    out.center.set(0, 6.2, 2.0).applyMatrix4(mat);
+    out.halfExtents.set(25.0, 4.8, 30.0);
     return true;
   };
 
