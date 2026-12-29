@@ -500,21 +500,29 @@ export function createWaterfrontGenerator(
           pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, ym, wz, bw, bh, bd);
           colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, bw * 0.5, bd * 0.5, y0 + bh, y0));
         };
-        // Concrete interior floor slab
-        addBox(shedW - 0.3, 0.06, shedD - 0.3, shedX, 0.17, shedZ, mats.sootConcrete, 12);
+        // Concrete interior floor slab cleanly nested inside structural walls (ZERO wall/sidewalk coplanar!)
+        addBox(shedW - thick * 1.4, 0.06, shedD - thick * 1.4, shedX, 0.17, shedZ, mats.sootConcrete, 12);
         // North & West solid walls
         addShedSeg(shedW, shedH, thick, shedX, 0.14, shedZ - shedD * 0.5 + thick * 0.5);
         addShedSeg(thick, shedH, shedD - thick * 2, shedX - shedW * 0.5 + thick * 0.5, 0.14, shedZ);
-        // South wharf-facing wall with wide 4.8m × 4.0m central doorway
+        // South wharf-facing wall with wide 4.8m × 4.0m central doorway, steel jambs, proud roller track & slid-open bay door
         addShedSeg(9.6, shedH, thick, shedX - 7.2, 0.14, shedZ + shedD * 0.5 - thick * 0.5);
         addShedSeg(9.6, shedH, thick, shedX + 7.2, 0.14, shedZ + shedD * 0.5 - thick * 0.5);
         addShedSeg(4.8, shedH - 4.0, thick, shedX, 4.14, shedZ + shedD * 0.5 - thick * 0.5);
-        addBox(5.2, 0.32, thick + 0.12, shedX, 4.24, shedZ + shedD * 0.5 - thick * 0.5, coastIronMat, 6);
-        // East wall with 4.4m × 4.0m doorway opening toward the freight yard
+        addBox(5.2, 0.32, thick + 0.16, shedX, 4.26, shedZ + shedD * 0.5 - thick * 0.5, coastIronMat, 6);
+        addBox(0.14, 3.94, thick + 0.08, shedX - 2.34, 2.17, shedZ + shedD * 0.5 - thick * 0.5, coastIronMat, 4);
+        addBox(0.14, 3.94, thick + 0.08, shedX + 2.34, 2.17, shedZ + shedD * 0.5 - thick * 0.5, coastIronMat, 4);
+        addBox(9.4, 0.16, 0.14, shedX + 2.3, 4.34, shedZ + shedD * 0.5 + 0.2, coastIronMat, 6); // Overhead roller track
+        addBox(4.3, 3.85, 0.14, shedX + 4.75, 2.12, shedZ + shedD * 0.5 + 0.18, coastIronMat, 6); // Slid-open bay door
+        // East wall with 4.4m × 4.0m doorway, steel jambs, proud roller track & slid-open bay door
         addShedSeg(thick, shedH, 6.28, shedX + shedW * 0.5 - thick * 0.5, 0.14, shedZ - 5.34);
         addShedSeg(thick, shedH, 6.28, shedX + shedW * 0.5 - thick * 0.5, 0.14, shedZ + 5.34);
         addShedSeg(thick, shedH - 4.0, 4.4, shedX + shedW * 0.5 - thick * 0.5, 4.14, shedZ);
-        addBox(thick + 0.12, 0.32, 4.8, shedX + shedW * 0.5 - thick * 0.5, 4.24, shedZ, coastIronMat, 6);
+        addBox(thick + 0.16, 0.32, 4.8, shedX + shedW * 0.5 - thick * 0.5, 4.26, shedZ, coastIronMat, 6);
+        addBox(thick + 0.08, 3.94, 0.14, shedX + shedW * 0.5 - thick * 0.5, 2.17, shedZ - 2.14, coastIronMat, 4);
+        addBox(thick + 0.08, 3.94, 0.14, shedX + shedW * 0.5 - thick * 0.5, 2.17, shedZ + 2.14, coastIronMat, 4);
+        addBox(0.14, 0.16, 8.6, shedX + shedW * 0.5 + 0.2, 4.34, shedZ + 2.1, coastIronMat, 6);
+        addBox(0.14, 3.85, 4.0, shedX + shedW * 0.5 + 0.18, 2.12, shedZ + 4.35, coastIronMat, 6);
         // Roof slab + exposed overhead steel roof trusses
         addBox(shedW + 0.6, 0.4, shedD + 0.6, shedX, 0.14 + shedH + 0.2, shedZ, mats.tarPaperRoof, 12);
         pushStaticBoxCaster(staticCasters, cx, cz, 0, shedX, 0.14 + shedH + 0.2, shedZ, shedW + 0.4, 0.45, shedD + 0.4);
@@ -523,13 +531,17 @@ export function createWaterfrontGenerator(
         }
         skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, shedX, shedZ, shedW * 0.5 + 0.4, shedD * 0.5 + 0.4, 0.14 + shedH + 0.6, 0.14));
         addWindowsGrid(windowBatch, shedW, shedH, shedD, 0.14, rng, false, shedX, shedZ, (_px, py) => py < 4.9);
-        // Interior cargo crates & dim overhead industrial pendant light
+        // Interior cargo crates, tally desk, oil drums, safety aisle stripes & dim overhead industrial pendant light
         addBox(6.4, 2.4, 3.2, shedX - 6.8, 0.2 + 1.2, shedZ - 4.5, mats.crateWood, 6);
         colliders.push(localBoxToWorldAABB(cx, cz, 0, shedX - 6.8, shedZ - 4.5, 3.2, 1.6, 2.6, 0.2));
         addBox(4.8, 2.1, 3.4, shedX - 7.2, 0.2 + 1.05, shedZ + 3.5, mats.weatheredWood, 6);
         colliders.push(localBoxToWorldAABB(cx, cz, 0, shedX - 7.2, shedZ + 3.5, 2.4, 1.7, 2.3, 0.2));
         addBox(5.2, 2.2, 2.8, shedX + 4.8, 0.2 + 1.1, shedZ - 5.2, mats.crateWood, 6);
         colliders.push(localBoxToWorldAABB(cx, cz, 0, shedX + 4.8, shedZ - 5.2, 2.6, 1.4, 2.4, 0.2));
+        // Shipping tally desk & oil drum cluster inside transit shed
+        addBox(2.2, 0.9, 1.1, shedX + 5.8, 0.2 + 0.45, shedZ + 5.8, mats.weatheredWood, 4);
+        addBox(14.0, 0.02, 0.14, shedX, 0.215, shedZ - 1.6, mats.subwaySafetyYellow, 6);
+        addBox(14.0, 0.02, 0.14, shedX, 0.215, shedZ + 1.6, mats.subwaySafetyYellow, 6);
         pushLightAnchor(lightAnchors, cx, cz, 0, shedX, 5.8, shedZ, 0xdfb272, 0.34, 16, 1.95, bx * 7, false);
 
         // Freight crate stacks & dockside gantry on east side (z ∈ [-2, +14], safely south of subway stairs!)
