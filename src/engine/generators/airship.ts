@@ -2710,6 +2710,8 @@ function buildZeppelinModel(
 interface DistantOceanColossus {
   group: THREE.Group;
   shadowProxy: THREE.Group;
+  halfLen: number;
+  dockClamps: Array<{ z: number; y: number }>;
   spotUniforms: {
     uColSpotPos0: { value: THREE.Vector3 };
     uColSpotDir0: { value: THREE.Vector3 };
@@ -2746,6 +2748,11 @@ const _colossusTargetPos = new THREE.Vector3();
 const _colossusShuttleLocal = new THREE.Vector3();
 const _colossusBeamDir = new THREE.Vector3();
 const _colossusZAxis = new THREE.Vector3(0, 0, 1);
+const _shuttleDockWorld = new THREE.Vector3();
+const _shuttleStageWorld = new THREE.Vector3();
+const _shuttleAlignWorld = new THREE.Vector3();
+const _shuttleUndockWorld = new THREE.Vector3();
+const _shuttleColFwd = new THREE.Vector3();
 
 function buildDistantOceanColossus(
   mats: MaterialLibrary,
@@ -3391,11 +3398,14 @@ function buildDistantOceanColossus(
     }
   }
 
-  // 4. Compact dark-gray hoist davits slung beside alternating gondolas
+  // 4. Compact dark-gray hoist davits / underbelly docking clamps slung beside alternating gondolas
+  const dockClamps: Array<{ z: number; y: number }> = [];
   for (let c = 0; c < craneZs.length; c++) {
     const czDav = craneZs[c];
     const r = evalColossusRadius((czDav / colossusHalfLen + 1) * 0.5);
     const gy = -r - 1.1;
+    // Cradle center for a docked shuttle (clears crossbeam at gy - 2.2 while framed by twin hanging clamp blocks at gy - 14.1)
+    dockClamps.push({ z: czDav, y: gy - 15.0 });
     // Transverse hoist crossbeam under gondola + twin angled davit booms with hanging blocks
     pushGantryBox(14.5, 1.0, 1.2, 0, gy - 1.7, czDav);
     for (const side of [-1, 1] as const) {
@@ -3588,6 +3598,8 @@ function buildDistantOceanColossus(
   return {
     group: root,
     shadowProxy,
+    halfLen: colossusHalfLen,
+    dockClamps,
     spotUniforms: {
       uColSpotPos0: spotUniforms.uColSpotPos0,
       uColSpotDir0: spotUniforms.uColSpotDir0,
@@ -3955,7 +3967,16 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   let shuttleSpeed = 12.0;
   let shuttleVelY = 0;
   let shuttleRoll = 0;
-  let shuttleLeg: 'toPlayer' | 'toColossusApproach' | 'behindColossus' = 'toPlayer';
+  let shuttleLeg:
+    | 'toPlayer'
+    | 'toColossusApproach'
+    | 'alignDock'
+    | 'approachDock'
+    | 'docked'
+    | 'undocking' = 'toPlayer';
+  let shuttleDockTimer = 0;
+  let shuttleDockClampIdx = 2; // Central forward belly docking clamp (z = 70), alternates with index 1 (z = -30)
+  const SHUTTLE_DOCK_DURATION = 10.0; // Seconds clamped beneath Colossus before departing
 
   const SHUTTLE_MAX_SPEED = WEST_RAIL_MAX_SPEED; // Matches Silver Zephyr (17.5 m/s)
   const SHUTTLE_TURN_SPEED = 7.5;
@@ -4400,6 +4421,20 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     }
     const colossusY = 300 + Math.sin(elapsed * 0.14) * 3.5;
 
+    // Update Colossus world transform before actors so the shuttle tracks the exact Frame-N docking clamp pose.
+    // Pointing toward the city (-Z = Math.PI) and turning slowly from +25 deg to -25 deg over 3 minutes (180s).
+    const turnOffset = ((25 * Math.PI) / 180) * Math.cos((elapsed / 180) * Math.PI);
+    oceanColossus.group.position.set(colossusX, colossusY, colossusZ);
+    oceanColossus.group.rotation.set(
+      Math.sin(elapsed * 0.09) * 0.008,
+      Math.PI + turnOffset,
+      Math.sin(elapsed * 0.11) * 0.012
+    );
+    oceanColossus.group.updateMatrixWorld(false);
+    const colossusWorldMatrix = oceanColossus.group.matrixWorld;
+    _shuttleColFwd.set(0, 0, 1).transformDirection(colossusWorldMatrix).normalize();
+    const colossusFwdYaw = Math.atan2(_shuttleColFwd.x, _shuttleColFwd.z);
+
     for (let i = 0; i < actors.length; i++) {
       const a = actors[i];
       let x = 0;
@@ -4662,11 +4697,20 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         ny = y;
         nz = z + lowFwdZ * 4.0;
       } else if (a.isColossusShuttle) {
-        // Approach east flank, then pass behind the Colossus's stern (+Z far ocean side) before returning to player
-        const colApproachX = colossusX + 220;
-        const colApproachZ = colossusZ + 120;
-        const colBehindX = colossusX - 200;
-        const colBehindZ = colossusZ + 430;
+        // Compute live world-space docking clamp and approach/departure waypoints in Colossus local space
+        const clamp =
+          oceanColossus.dockClamps[shuttleDockClampIdx % oceanColossus.dockClamps.length];
+        const bellyClearY = clamp.y - 14.0; // Clears lower tail fin (-46m) and hull by >12m
+        _shuttleDockWorld.set(0, clamp.y, clamp.z).applyMatrix4(colossusWorldMatrix);
+        _shuttleStageWorld
+          .set(165, bellyClearY, -oceanColossus.halfLen - 220)
+          .applyMatrix4(colossusWorldMatrix);
+        _shuttleAlignWorld
+          .set(0, bellyClearY, -oceanColossus.halfLen - 125)
+          .applyMatrix4(colossusWorldMatrix);
+        _shuttleUndockWorld
+          .set(0, bellyClearY, oceanColossus.halfLen + 110)
+          .applyMatrix4(colossusWorldMatrix);
 
         const shuttleHalfLen = 38 * a.scaleFactor;
         const shuttleClearR = 8.4 * a.scaleFactor + 5.0;
@@ -4675,8 +4719,8 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
 
         if (!shuttleInit) {
           shuttleInit = true;
-          const toColX = colApproachX - playerPos.x;
-          const toColZ = colApproachZ - playerPos.z;
+          const toColX = _shuttleStageWorld.x - playerPos.x;
+          const toColZ = _shuttleStageWorld.z - playerPos.z;
           const toColLen = Math.max(1, Math.hypot(toColX, toColZ));
           const startDist = Math.min(440, toColLen * 0.45);
           const safeStart = pushOutsideTallTowers(
@@ -4697,6 +4741,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
           shuttleVelY = 0;
           shuttleRoll = 0;
           shuttleLeg = 'toPlayer';
+          shuttleDockTimer = 0;
         }
 
         // Keep the player rendezvous waypoint outside supertall towers reaching shuttle altitude
@@ -4715,209 +4760,300 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
           safePlayerGoal.x - shuttlePosX,
           safePlayerGoal.z - shuttlePosZ
         );
-        const distToApproach = Math.hypot(colApproachX - shuttlePosX, colApproachZ - shuttlePosZ);
-        const distToBehind = Math.hypot(colBehindX - shuttlePosX, colBehindZ - shuttlePosZ);
+        const distToStage = Math.hypot(
+          _shuttleStageWorld.x - shuttlePosX,
+          _shuttleStageWorld.z - shuttlePosZ
+        );
+        const distToAlign = Math.hypot(
+          _shuttleAlignWorld.x - shuttlePosX,
+          _shuttleAlignWorld.z - shuttlePosZ
+        );
+        const distToDock = Math.hypot(
+          _shuttleDockWorld.x - shuttlePosX,
+          _shuttleDockWorld.z - shuttlePosZ
+        );
+        const distToUndock = Math.hypot(
+          _shuttleUndockWorld.x - shuttlePosX,
+          _shuttleUndockWorld.z - shuttlePosZ
+        );
         const distToColossus = Math.hypot(colossusX - shuttlePosX, colossusZ - shuttlePosZ);
 
         if (shuttleLeg === 'toPlayer' && (distToPlayer < 85 || distToSafePlayer < 85)) {
           shuttleLeg = 'toColossusApproach';
-        } else if (shuttleLeg === 'toColossusApproach' && distToApproach < 145) {
-          shuttleLeg = 'behindColossus';
-        } else if (shuttleLeg === 'behindColossus' && distToBehind < 155) {
+        } else if (shuttleLeg === 'toColossusApproach' && distToStage < 135) {
+          shuttleLeg = 'alignDock';
+        } else if (shuttleLeg === 'alignDock' && distToAlign < 95) {
+          shuttleLeg = 'approachDock';
+        } else if (
+          shuttleLeg === 'approachDock' &&
+          distToDock < 8.5 &&
+          Math.abs(_shuttleDockWorld.y - shuttlePosY) < 5.5
+        ) {
+          shuttleLeg = 'docked';
+          shuttleDockTimer = SHUTTLE_DOCK_DURATION;
+        } else if (shuttleLeg === 'docked') {
+          shuttleDockTimer -= dt;
+          if (shuttleDockTimer <= 0) {
+            shuttleLeg = 'undocking';
+            shuttleDockClampIdx = shuttleDockClampIdx === 2 ? 1 : 2;
+          }
+        } else if (shuttleLeg === 'undocking' && distToUndock < 105) {
           shuttleLeg = 'toPlayer';
         }
 
-        const goalX =
-          shuttleLeg === 'toPlayer'
-            ? safePlayerGoal.x
-            : shuttleLeg === 'toColossusApproach'
-              ? colApproachX
-              : colBehindX;
-        const goalZ =
-          shuttleLeg === 'toPlayer'
-            ? safePlayerGoal.z
-            : shuttleLeg === 'toColossusApproach'
-              ? colApproachZ
-              : colBehindZ;
+        if (shuttleLeg === 'docked') {
+          // Ride rigidly in the Colossus's underbelly docking clamp (smoothly settling on entry)
+          shuttlePosX = THREE.MathUtils.damp(shuttlePosX, _shuttleDockWorld.x, 4.5, dt);
+          shuttlePosY = THREE.MathUtils.damp(shuttlePosY, _shuttleDockWorld.y, 4.5, dt);
+          shuttlePosZ = THREE.MathUtils.damp(shuttlePosZ, _shuttleDockWorld.z, 4.5, dt);
+          const dockYawErr = Math.atan2(
+            Math.sin(colossusFwdYaw - shuttleYaw),
+            Math.cos(colossusFwdYaw - shuttleYaw)
+          );
+          shuttleYaw += dockYawErr * (1 - Math.exp(-4.5 * dt));
+          shuttleYawVel = 0;
+          shuttleSpeed = THREE.MathUtils.damp(shuttleSpeed, 0, 4.0, dt);
+          shuttleVelY = THREE.MathUtils.damp(shuttleVelY, 0, 4.0, dt);
+          shuttleRoll = THREE.MathUtils.damp(shuttleRoll, 0, 4.0, dt);
+          bankAngle = shuttleRoll;
 
-        const toGoalX = goalX - shuttlePosX;
-        const toGoalZ = goalZ - shuttlePosZ;
-        const distToGoal = Math.max(1, Math.hypot(toGoalX, toGoalZ));
-        const goalDirX = toGoalX / distToGoal;
-        const goalDirZ = toGoalZ / distToGoal;
-        let desiredYaw = Math.atan2(toGoalX, toGoalZ);
+          const fwdX = Math.sin(shuttleYaw);
+          const fwdZ = Math.cos(shuttleYaw);
+          x = shuttlePosX;
+          y = shuttlePosY;
+          z = shuttlePosZ;
+          nx = x + fwdX * 8.0;
+          ny = y;
+          nz = z + fwdZ * 8.0;
+        } else {
+          const goalX =
+            shuttleLeg === 'toPlayer'
+              ? safePlayerGoal.x
+              : shuttleLeg === 'toColossusApproach'
+                ? _shuttleStageWorld.x
+                : shuttleLeg === 'alignDock'
+                  ? _shuttleAlignWorld.x
+                  : shuttleLeg === 'approachDock'
+                    ? _shuttleDockWorld.x
+                    : _shuttleUndockWorld.x;
+          const goalZ =
+            shuttleLeg === 'toPlayer'
+              ? safePlayerGoal.z
+              : shuttleLeg === 'toColossusApproach'
+                ? _shuttleStageWorld.z
+                : shuttleLeg === 'alignDock'
+                  ? _shuttleAlignWorld.z
+                  : shuttleLeg === 'approachDock'
+                    ? _shuttleDockWorld.z
+                    : _shuttleUndockWorld.z;
 
-        // Predictive horizontal steering around supertall towers (wide turn radius requires ~220 m lookahead)
-        const curFwdX = Math.sin(shuttleYaw);
-        const curFwdZ = Math.cos(shuttleYaw);
-        let avoidingTower = false;
-        let bestBlockDist = Infinity;
-        let bestAvoidYaw = desiredYaw;
-        for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
-          const b = skyObstacles[bIdx];
-          if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + shuttleDrop + 12.0 <= shuttlePosY) continue;
-          const obCx = (b.minX + b.maxX) * 0.5;
-          const obCz = (b.minZ + b.maxZ) * 0.5;
-          const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
-          const avoidR = obR + shuttleHalfLen + 30.0;
-          const toObX = obCx - shuttlePosX;
-          const toObZ = obCz - shuttlePosZ;
-          const distToOb = Math.hypot(toObX, toObZ);
-          if (distToOb > avoidR + 220.0) continue;
+          const toGoalX = goalX - shuttlePosX;
+          const toGoalZ = goalZ - shuttlePosZ;
+          const distToGoal = Math.max(1, Math.hypot(toGoalX, toGoalZ));
+          const goalDirX = toGoalX / distToGoal;
+          const goalDirZ = toGoalZ / distToGoal;
+          let desiredYaw = Math.atan2(toGoalX, toGoalZ);
 
-          // Check whether either our current heading or the direct line to goal intersects the clearance cylinder
-          const projGoal = toObX * goalDirX + toObZ * goalDirZ;
-          const perpGoal = Math.abs(toObX * goalDirZ - toObZ * goalDirX);
-          const projFwd = toObX * curFwdX + toObZ * curFwdZ;
-          const perpFwd = Math.abs(toObX * curFwdZ - toObZ * curFwdX);
-          const blocksGoal = projGoal > -shuttleHalfLen && projGoal < distToGoal + avoidR && perpGoal < avoidR;
-          const blocksFwd = projFwd > -shuttleHalfLen && projFwd < 220.0 && perpFwd < avoidR;
-
-          if (blocksGoal || blocksFwd || distToOb < avoidR * 1.15) {
-            const clearanceDist = distToOb - avoidR;
-            if (clearanceDist < bestBlockDist) {
-              bestBlockDist = clearanceDist;
-              avoidingTower = true;
-              const obBearing = Math.atan2(toObX, toObZ);
-              // Commit to the side our current nose (when close) or goal direction already favors
-              const refYaw = distToOb < avoidR * 1.6 ? shuttleYaw : desiredYaw;
-              const signedAng = Math.atan2(
-                Math.sin(refYaw - obBearing),
-                Math.cos(refYaw - obBearing)
-              );
-              const side = signedAng >= 0 ? 1 : -1;
-              const alpha =
-                distToOb <= avoidR
-                  ? Math.PI * 0.58
-                  : Math.asin(Math.min(0.99, avoidR / distToOb)) + 0.08;
-              bestAvoidYaw = obBearing + side * alpha;
-            }
+          if (shuttleLeg === 'approachDock' && distToDock < 48) {
+            // Smoothly square up with the Colossus centerline as the shuttle enters the clamp cradle
+            const alignT = THREE.MathUtils.clamp(1 - distToDock / 48, 0, 1);
+            const deltaToCol = Math.atan2(
+              Math.sin(colossusFwdYaw - desiredYaw),
+              Math.cos(colossusFwdYaw - desiredYaw)
+            );
+            desiredYaw += deltaToCol * alignT * 0.75;
           }
-        }
-        if (avoidingTower) {
-          desiredYaw = bestAvoidYaw;
-        }
 
-        const yawErr = Math.atan2(
-          Math.sin(desiredYaw - shuttleYaw),
-          Math.cos(desiredYaw - shuttleYaw)
-        );
-
-        // Slow rudder response & gradual wide turning
-        const desYawVel = THREE.MathUtils.clamp(
-          yawErr * 0.48,
-          -SHUTTLE_MAX_YAW_RATE,
-          SHUTTLE_MAX_YAW_RATE
-        );
-        shuttleYawVel += THREE.MathUtils.clamp(
-          desYawVel - shuttleYawVel,
-          -SHUTTLE_MAX_YAW_ACC * dt,
-          SHUTTLE_MAX_YAW_ACC * dt
-        );
-        shuttleYaw += shuttleYawVel * dt;
-
-        // Slow acceleration up to Silver Zephyr top speed (17.5 m/s) on straight runs; eases gently for turns
-        const align = Math.max(0, Math.cos(yawErr));
-        const rawTargetSpeed =
-          SHUTTLE_TURN_SPEED + (SHUTTLE_MAX_SPEED - SHUTTLE_TURN_SPEED) * (align * align);
-        const targetSpeed = avoidingTower
-          ? Math.min(rawTargetSpeed, SHUTTLE_TURN_SPEED + 2.5)
-          : rawTargetSpeed;
-        shuttleSpeed += THREE.MathUtils.clamp(
-          targetSpeed - shuttleSpeed,
-          -SHUTTLE_MAX_ACCEL * dt,
-          SHUTTLE_MAX_ACCEL * dt
-        );
-
-        const fwdX = Math.sin(shuttleYaw);
-        const fwdZ = Math.cos(shuttleYaw);
-        shuttlePosX += fwdX * shuttleSpeed * dt;
-        shuttlePosZ += fwdZ * shuttleSpeed * dt;
-
-        // Hard horizontal safety envelope around supertall towers so shuttle can never clip into them
-        for (let pass = 0; pass < 3; pass++) {
-          let moved = false;
+          // Predictive horizontal steering around supertall towers (wide turn radius requires ~220 m lookahead)
+          const curFwdX = Math.sin(shuttleYaw);
+          const curFwdZ = Math.cos(shuttleYaw);
+          let avoidingTower = false;
+          let bestBlockDist = Infinity;
+          let bestAvoidYaw = desiredYaw;
           for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
             const b = skyObstacles[bIdx];
-            if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + shuttleDrop + 6.0 <= shuttlePosY) continue;
+            if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + shuttleDrop + 12.0 <= shuttlePosY) continue;
             const obCx = (b.minX + b.maxX) * 0.5;
             const obCz = (b.minZ + b.maxZ) * 0.5;
             const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
-            const hardR = obR + shuttleHalfLen + 12.0;
-            const vx = shuttlePosX - obCx;
-            const vz = shuttlePosZ - obCz;
-            const dist = Math.hypot(vx, vz);
-            if (dist < hardR) {
-              const nx = dist > 1e-3 ? vx / dist : 0;
-              const nz = dist > 1e-3 ? vz / dist : 1;
-              shuttlePosX = obCx + nx * hardR;
-              shuttlePosZ = obCz + nz * hardR;
-              moved = true;
+            const avoidR = obR + shuttleHalfLen + 30.0;
+            const toObX = obCx - shuttlePosX;
+            const toObZ = obCz - shuttlePosZ;
+            const distToOb = Math.hypot(toObX, toObZ);
+            if (distToOb > avoidR + 220.0) continue;
+
+            // Check whether either our current heading or the direct line to goal intersects the clearance cylinder
+            const projGoal = toObX * goalDirX + toObZ * goalDirZ;
+            const perpGoal = Math.abs(toObX * goalDirZ - toObZ * goalDirX);
+            const projFwd = toObX * curFwdX + toObZ * curFwdZ;
+            const perpFwd = Math.abs(toObX * curFwdZ - toObZ * curFwdX);
+            const blocksGoal = projGoal > -shuttleHalfLen && projGoal < distToGoal + avoidR && perpGoal < avoidR;
+            const blocksFwd = projFwd > -shuttleHalfLen && projFwd < 220.0 && perpFwd < avoidR;
+
+            if (blocksGoal || blocksFwd || distToOb < avoidR * 1.15) {
+              const clearanceDist = distToOb - avoidR;
+              if (clearanceDist < bestBlockDist) {
+                bestBlockDist = clearanceDist;
+                avoidingTower = true;
+                const obBearing = Math.atan2(toObX, toObZ);
+                // Commit to the side our current nose (when close) or goal direction already favors
+                const refYaw = distToOb < avoidR * 1.6 ? shuttleYaw : desiredYaw;
+                const signedAng = Math.atan2(
+                  Math.sin(refYaw - obBearing),
+                  Math.cos(refYaw - obBearing)
+                );
+                const side = signedAng >= 0 ? 1 : -1;
+                const alpha =
+                  distToOb <= avoidR
+                    ? Math.PI * 0.58
+                    : Math.asin(Math.min(0.99, avoidR / distToOb)) + 0.08;
+                bestAvoidYaw = obBearing + side * alpha;
+              }
             }
           }
-          if (!moved) break;
-        }
+          if (avoidingTower) {
+            desiredYaw = bestAvoidYaw;
+          }
 
-        // Smooth altitude profile: 155m over the city/player, climbing to 228m near the Colossus
-        const tCol = THREE.MathUtils.clamp(
-          distToPlayer / Math.max(200, distToPlayer + distToColossus),
-          0,
-          1
-        );
-        const smoothCol = tCol * tCol * (3 - 2 * tCol);
-        let desiredAlt = THREE.MathUtils.lerp(
-          SHUTTLE_PLAYER_ALT,
-          SHUTTLE_COLOSSUS_ALT,
-          smoothCol
-        );
+          const yawErr = Math.atan2(
+            Math.sin(desiredYaw - shuttleYaw),
+            Math.cos(desiredYaw - shuttleYaw)
+          );
 
-        // Ensure clearance above normal city spires along the shuttle's track (supertall towers are steered around horizontally)
-        for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
-          const b = skyObstacles[bIdx];
-          if (b.maxY >= TALL_TOWER_MIN_Y || b.maxY + shuttleDrop + 8.0 <= desiredAlt) continue;
-          const cxBox =
-            shuttlePosX < b.minX ? b.minX : shuttlePosX > b.maxX ? b.maxX : shuttlePosX;
-          const czBox =
-            shuttlePosZ < b.minZ ? b.minZ : shuttlePosZ > b.maxZ ? b.maxZ : shuttlePosZ;
-          const dSq =
-            (shuttlePosX - cxBox) * (shuttlePosX - cxBox) +
-            (shuttlePosZ - czBox) * (shuttlePosZ - czBox);
-          if (dSq < (shuttleHalfLen + shuttleClearR) * (shuttleHalfLen + shuttleClearR)) {
-            const needed = b.maxY + shuttleDrop + 10.0;
-            if (needed > desiredAlt && dSq < shuttleClearSq * 9.0) {
-              desiredAlt = needed;
+          // Slow rudder response & gradual wide turning
+          const yawGain = shuttleLeg === 'approachDock' ? 0.58 : 0.48;
+          const desYawVel = THREE.MathUtils.clamp(
+            yawErr * yawGain,
+            -SHUTTLE_MAX_YAW_RATE,
+            SHUTTLE_MAX_YAW_RATE
+          );
+          shuttleYawVel += THREE.MathUtils.clamp(
+            desYawVel - shuttleYawVel,
+            -SHUTTLE_MAX_YAW_ACC * dt,
+            SHUTTLE_MAX_YAW_ACC * dt
+          );
+          shuttleYaw += shuttleYawVel * dt;
+
+          // Slow acceleration up to Silver Zephyr top speed (17.5 m/s) on straight runs; eases gently for turns & docking
+          const align = Math.max(0, Math.cos(yawErr));
+          const rawTargetSpeed =
+            SHUTTLE_TURN_SPEED + (SHUTTLE_MAX_SPEED - SHUTTLE_TURN_SPEED) * (align * align);
+          let targetSpeed = avoidingTower
+            ? Math.min(rawTargetSpeed, SHUTTLE_TURN_SPEED + 2.5)
+            : rawTargetSpeed;
+          if (shuttleLeg === 'approachDock') {
+            const dockCap = THREE.MathUtils.clamp(distToDock * 0.145, 2.2, SHUTTLE_MAX_SPEED);
+            targetSpeed = Math.min(targetSpeed, dockCap);
+          }
+          const accelLimit = shuttleLeg === 'approachDock' ? SHUTTLE_MAX_ACCEL * 1.45 : SHUTTLE_MAX_ACCEL;
+          shuttleSpeed += THREE.MathUtils.clamp(
+            targetSpeed - shuttleSpeed,
+            -accelLimit * dt,
+            accelLimit * dt
+          );
+
+          const fwdX = Math.sin(shuttleYaw);
+          const fwdZ = Math.cos(shuttleYaw);
+          shuttlePosX += fwdX * shuttleSpeed * dt;
+          shuttlePosZ += fwdZ * shuttleSpeed * dt;
+
+          // Hard horizontal safety envelope around supertall towers so shuttle can never clip into them
+          for (let pass = 0; pass < 3; pass++) {
+            let moved = false;
+            for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+              const b = skyObstacles[bIdx];
+              if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + shuttleDrop + 6.0 <= shuttlePosY) continue;
+              const obCx = (b.minX + b.maxX) * 0.5;
+              const obCz = (b.minZ + b.maxZ) * 0.5;
+              const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
+              const hardR = obR + shuttleHalfLen + 12.0;
+              const vx = shuttlePosX - obCx;
+              const vz = shuttlePosZ - obCz;
+              const dist = Math.hypot(vx, vz);
+              if (dist < hardR) {
+                const nx = dist > 1e-3 ? vx / dist : 0;
+                const nz = dist > 1e-3 ? vz / dist : 1;
+                shuttlePosX = obCx + nx * hardR;
+                shuttlePosZ = obCz + nz * hardR;
+                moved = true;
+              }
+            }
+            if (!moved) break;
+          }
+
+          // Altitude profile: 155m over the city/player, climbing to Colossus underbelly altitude and rising cleanly into the clamp
+          let desiredAlt: number;
+          if (shuttleLeg === 'approachDock') {
+            const liftT = THREE.MathUtils.clamp((185 - distToDock) / 160, 0, 1);
+            const smoothLift = liftT * liftT * (3 - 2 * liftT);
+            desiredAlt = THREE.MathUtils.lerp(_shuttleAlignWorld.y, _shuttleDockWorld.y, smoothLift);
+          } else if (shuttleLeg === 'alignDock') {
+            desiredAlt = _shuttleAlignWorld.y;
+          } else if (shuttleLeg === 'undocking') {
+            desiredAlt = _shuttleUndockWorld.y;
+          } else {
+            const tCol = THREE.MathUtils.clamp(
+              distToPlayer / Math.max(200, distToPlayer + distToColossus),
+              0,
+              1
+            );
+            const smoothCol = tCol * tCol * (3 - 2 * tCol);
+            desiredAlt = THREE.MathUtils.lerp(
+              SHUTTLE_PLAYER_ALT,
+              Math.min(SHUTTLE_COLOSSUS_ALT, _shuttleStageWorld.y),
+              smoothCol
+            );
+          }
+
+          // Ensure clearance above normal city spires along the shuttle's track (supertall towers are steered around horizontally)
+          for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+            const b = skyObstacles[bIdx];
+            if (b.maxY >= TALL_TOWER_MIN_Y || b.maxY + shuttleDrop + 8.0 <= desiredAlt) continue;
+            const cxBox =
+              shuttlePosX < b.minX ? b.minX : shuttlePosX > b.maxX ? b.maxX : shuttlePosX;
+            const czBox =
+              shuttlePosZ < b.minZ ? b.minZ : shuttlePosZ > b.maxZ ? b.maxZ : shuttlePosZ;
+            const dSq =
+              (shuttlePosX - cxBox) * (shuttlePosX - cxBox) +
+              (shuttlePosZ - czBox) * (shuttlePosZ - czBox);
+            if (dSq < (shuttleHalfLen + shuttleClearR) * (shuttleHalfLen + shuttleClearR)) {
+              const needed = b.maxY + shuttleDrop + 10.0;
+              if (needed > desiredAlt && dSq < shuttleClearSq * 9.0) {
+                desiredAlt = needed;
+              }
             }
           }
+
+          const bobScale = shuttleLeg === 'approachDock' ? THREE.MathUtils.clamp(distToDock / 120, 0, 1) : 1.0;
+          const targetAlt = desiredAlt + Math.sin(elapsed * 0.27 + a.bobPhase) * 2.1 * bobScale;
+          const desVy = THREE.MathUtils.clamp(
+            (targetAlt - shuttlePosY) * 0.26,
+            -SHUTTLE_MAX_VY,
+            SHUTTLE_MAX_VY
+          );
+          shuttleVelY += THREE.MathUtils.clamp(
+            desVy - shuttleVelY,
+            -SHUTTLE_MAX_AY * dt,
+            SHUTTLE_MAX_AY * dt
+          );
+          shuttlePosY += shuttleVelY * dt;
+
+          const targetRoll = THREE.MathUtils.clamp(-shuttleYawVel * 1.35, -0.11, 0.11);
+          shuttleRoll = THREE.MathUtils.damp(shuttleRoll, targetRoll, 1.8, dt);
+          bankAngle = shuttleRoll;
+
+          x = shuttlePosX;
+          y = shuttlePosY;
+          z = shuttlePosZ;
+          const pitchSlope = THREE.MathUtils.clamp(
+            shuttleVelY / Math.max(shuttleSpeed, 4.0),
+            -0.14,
+            0.14
+          );
+          nx = x + fwdX * 8.0;
+          ny = y + pitchSlope * 8.0;
+          nz = z + fwdZ * 8.0;
         }
-
-        const targetAlt = desiredAlt + Math.sin(elapsed * 0.27 + a.bobPhase) * 2.1;
-        const desVy = THREE.MathUtils.clamp(
-          (targetAlt - shuttlePosY) * 0.22,
-          -SHUTTLE_MAX_VY,
-          SHUTTLE_MAX_VY
-        );
-        shuttleVelY += THREE.MathUtils.clamp(
-          desVy - shuttleVelY,
-          -SHUTTLE_MAX_AY * dt,
-          SHUTTLE_MAX_AY * dt
-        );
-        shuttlePosY += shuttleVelY * dt;
-
-        const targetRoll = THREE.MathUtils.clamp(-shuttleYawVel * 1.35, -0.11, 0.11);
-        shuttleRoll = THREE.MathUtils.damp(shuttleRoll, targetRoll, 1.8, dt);
-        bankAngle = shuttleRoll;
-
-        x = shuttlePosX;
-        y = shuttlePosY;
-        z = shuttlePosZ;
-        const pitchSlope = THREE.MathUtils.clamp(
-          shuttleVelY / Math.max(shuttleSpeed, 4.0),
-          -0.14,
-          0.14
-        );
-        nx = x + fwdX * 8.0;
-        ny = y + pitchSlope * 8.0;
-        nz = z + fwdZ * 8.0;
       } else {
         const ang = a.phase + elapsed * a.angularSpeed;
         const nextAng = ang + a.angularSpeed * 0.25;
@@ -4984,7 +5120,11 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         a.group.lookAt(_nextPos);
         a.group.rotateZ(bankAngle);
 
-        const propSpinRate = a.isColossusShuttle ? 10 + shuttleSpeed * 0.85 : 18;
+        const propSpinRate = a.isColossusShuttle
+          ? shuttleLeg === 'docked'
+            ? 2.5
+            : 10 + shuttleSpeed * 0.85
+          : 18;
         for (let p = 0; p < a.propellers.length; p++) {
           a.propellers[p].rotation.z += delta * propSpinRate;
         }
@@ -5019,17 +5159,6 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
       oceanColossus.escorts[e].group.userData.airshipEnabled = showOceanColossus;
     }
     if (showOceanColossus) {
-      oceanColossus.group.position.set(colossusX, colossusY, colossusZ);
-
-      // Pointing toward the city (-Z = Math.PI) and turning slowly from +25 deg to -25 deg over 3 minutes (180s)
-      const turnOffset = ((25 * Math.PI) / 180) * Math.cos((elapsed / 180) * Math.PI);
-      oceanColossus.group.rotation.set(
-        Math.sin(elapsed * 0.09) * 0.008,
-        Math.PI + turnOffset,
-        Math.sin(elapsed * 0.11) * 0.012
-      );
-      oceanColossus.group.updateMatrixWorld(false);
-      const colossusWorldMatrix = oceanColossus.group.matrixWorld;
       const cm = colossusWorldMatrix.elements;
       oceanColossus.spotUniforms.uColCenterPos.value.set(cm[12], cm[13], cm[14]);
       oceanColossus.spotUniforms.uColRightAxis.value.set(cm[0], cm[1], cm[2]).normalize();
