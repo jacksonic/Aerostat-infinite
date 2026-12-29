@@ -2872,14 +2872,14 @@ export function createCityGenerator(
       }
     }
 
-    const harborGroundY = titanicHarbor.getGroundHeightAt(x, z, currentFootY);
-    if (harborGroundY !== null) {
-      return harborGroundY;
-    }
-
     const industrialGroundY = industrialPier.getGroundHeightAt(x, z, currentFootY);
     if (industrialGroundY !== null) {
       return industrialGroundY;
+    }
+
+    const harborGroundY = titanicHarbor.getGroundHeightAt(x, z, currentFootY);
+    if (harborGroundY !== null) {
+      return harborGroundY;
     }
 
     const riverGroundY = getRiverGroundHeightAt(seed, x, z, currentFootY);
@@ -3318,6 +3318,61 @@ export function createCityGenerator(
     if (rec.empireSite) {
       const empireY = empireState.getEmpireGroundHeightAt(rec.empireSite, x, z, currentFootY);
       if (empireY !== null) return empireY;
+    }
+
+    if (rec.harborWalkable && currentFootY >= -1.0) {
+      const hw = rec.harborWalkable;
+      const lx = x - hw.worldX;
+      const lz = z - hw.worldZ;
+      if (
+        lx >= hw.minX - 0.5 &&
+        lx <= hw.maxX + 0.5 &&
+        lz >= hw.minZ - 0.5 &&
+        lz <= hw.maxZ + 0.5
+      ) {
+        let stairY: number | null = null;
+        let stairDiff = Infinity;
+        for (let i = 0; i < hw.stairs.length; i++) {
+          const st = hw.stairs[i];
+          if (
+            lx >= st.minX - 0.16 &&
+            lx <= st.maxX + 0.16 &&
+            lz >= st.minZ - 0.16 &&
+            lz <= st.maxZ + 0.16
+          ) {
+            const span = st.axis === 'z' ? st.maxZ - st.minZ : st.maxX - st.minX;
+            const coord = st.axis === 'z' ? lz - st.minZ : lx - st.minX;
+            const rawT = THREE.MathUtils.clamp(coord / span, 0, 1);
+            const t = st.dir === 1 ? rawT : 1 - rawT;
+            const sy = THREE.MathUtils.lerp(st.yLow, st.yHigh, t);
+            const deltaY = sy - currentFootY;
+            if (deltaY >= -1.25 && deltaY <= 1.25 && Math.abs(deltaY) < stairDiff) {
+              stairDiff = Math.abs(deltaY);
+              stairY = sy;
+            }
+          }
+        }
+        if (stairY !== null) return stairY;
+
+        let floorY: number | null = null;
+        let floorDiff = Infinity;
+        for (let i = 0; i < hw.floors.length; i++) {
+          const fl = hw.floors[i];
+          if (
+            lx >= fl.minX - 0.16 &&
+            lx <= fl.maxX + 0.16 &&
+            lz >= fl.minZ - 0.16 &&
+            lz <= fl.maxZ + 0.16
+          ) {
+            const deltaY = fl.y - currentFootY;
+            if (deltaY <= 1.45 && Math.abs(deltaY) < floorDiff) {
+              floorDiff = Math.abs(deltaY);
+              floorY = fl.y;
+            }
+          }
+        }
+        if (floorY !== null) return floorY;
+      }
     }
 
     if (rec.plazaSunken && currentFootY >= -1.0) {

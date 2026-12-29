@@ -487,17 +487,50 @@ export function createWaterfrontGenerator(
         pushStaticBoxCaster(staticCasters, cx, cz, 0, -21.5, 0.14 + 1.6, 2.0, 9.0, 3.2, 12.0);
         colliders.push(localBoxToWorldAABB(cx, cz, 0, -21.5, 2.0, 4.5, 6.0, 3.4, 0.14));
       } else {
-        // Brick & steel dockside transit shed strictly clear of south subway stairs (NE) and streetcar tracks (z > 20)!
+        // Walkable brick & steel dockside transit shed strictly clear of south subway stairs (NE) and streetcar tracks (z > 20)!
         const shedX = hasSouthSubwayEntry ? -12.0 : -11.0;
+        const shedZ = 2.5;
         const shedW = 24.0;
         const shedD = 18.0;
         const shedH = 8.4 + (Math.abs(bx) % 2) * 2.2;
-        addBox(shedW, shedH, shedD, shedX, 0.14 + shedH * 0.5, 2.5, mats.darkBrick, 14);
-        addBox(shedW + 0.6, 0.4, shedD + 0.6, shedX, 0.14 + shedH + 0.2, 2.5, mats.tarPaperRoof, 12);
-        pushStaticBoxCaster(staticCasters, cx, cz, 0, shedX, 0.14 + shedH * 0.5, 2.5, shedW, shedH, shedD);
-        colliders.push(localBoxToWorldAABB(cx, cz, 0, shedX, 2.5, shedW * 0.5, shedD * 0.5, 0.14 + shedH, 0.14));
-        skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, shedX, 2.5, shedW * 0.5 + 0.4, shedD * 0.5 + 0.4, 0.14 + shedH + 0.6, 0.14));
-        addWindowsGrid(windowBatch, shedW, shedH, shedD, 0.14, rng, false, shedX, 2.5);
+        const thick = 0.52;
+        const addShedSeg = (bw: number, bh: number, bd: number, wx: number, y0: number, wz: number) => {
+          const ym = y0 + bh * 0.5;
+          addBox(bw, bh, bd, wx, ym, wz, mats.darkBrick, 12);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, ym, wz, bw, bh, bd);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, bw * 0.5, bd * 0.5, y0 + bh, y0));
+        };
+        // Concrete interior floor slab
+        addBox(shedW - 0.3, 0.06, shedD - 0.3, shedX, 0.17, shedZ, mats.sootConcrete, 12);
+        // North & West solid walls
+        addShedSeg(shedW, shedH, thick, shedX, 0.14, shedZ - shedD * 0.5 + thick * 0.5);
+        addShedSeg(thick, shedH, shedD - thick * 2, shedX - shedW * 0.5 + thick * 0.5, 0.14, shedZ);
+        // South wharf-facing wall with wide 4.8m × 4.0m central doorway
+        addShedSeg(9.6, shedH, thick, shedX - 7.2, 0.14, shedZ + shedD * 0.5 - thick * 0.5);
+        addShedSeg(9.6, shedH, thick, shedX + 7.2, 0.14, shedZ + shedD * 0.5 - thick * 0.5);
+        addShedSeg(4.8, shedH - 4.0, thick, shedX, 4.14, shedZ + shedD * 0.5 - thick * 0.5);
+        addBox(5.2, 0.32, thick + 0.12, shedX, 4.24, shedZ + shedD * 0.5 - thick * 0.5, coastIronMat, 6);
+        // East wall with 4.4m × 4.0m doorway opening toward the freight yard
+        addShedSeg(thick, shedH, 6.28, shedX + shedW * 0.5 - thick * 0.5, 0.14, shedZ - 5.34);
+        addShedSeg(thick, shedH, 6.28, shedX + shedW * 0.5 - thick * 0.5, 0.14, shedZ + 5.34);
+        addShedSeg(thick, shedH - 4.0, 4.4, shedX + shedW * 0.5 - thick * 0.5, 4.14, shedZ);
+        addBox(thick + 0.12, 0.32, 4.8, shedX + shedW * 0.5 - thick * 0.5, 4.24, shedZ, coastIronMat, 6);
+        // Roof slab + exposed overhead steel roof trusses
+        addBox(shedW + 0.6, 0.4, shedD + 0.6, shedX, 0.14 + shedH + 0.2, shedZ, mats.tarPaperRoof, 12);
+        pushStaticBoxCaster(staticCasters, cx, cz, 0, shedX, 0.14 + shedH + 0.2, shedZ, shedW + 0.4, 0.45, shedD + 0.4);
+        for (const tx of [shedX - 6.0, shedX, shedX + 6.0]) {
+          addBox(0.32, 0.38, shedD - 1.2, tx, 0.14 + shedH - 0.6, shedZ, coastIronMat, 8);
+        }
+        skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, shedX, shedZ, shedW * 0.5 + 0.4, shedD * 0.5 + 0.4, 0.14 + shedH + 0.6, 0.14));
+        addWindowsGrid(windowBatch, shedW, shedH, shedD, 0.14, rng, false, shedX, shedZ, (_px, py) => py < 4.9);
+        // Interior cargo crates & dim overhead industrial pendant light
+        addBox(6.4, 2.4, 3.2, shedX - 6.8, 0.2 + 1.2, shedZ - 4.5, mats.crateWood, 6);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, shedX - 6.8, shedZ - 4.5, 3.2, 1.6, 2.6, 0.2));
+        addBox(4.8, 2.1, 3.4, shedX - 7.2, 0.2 + 1.05, shedZ + 3.5, mats.weatheredWood, 6);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, shedX - 7.2, shedZ + 3.5, 2.4, 1.7, 2.3, 0.2));
+        addBox(5.2, 2.2, 2.8, shedX + 4.8, 0.2 + 1.1, shedZ - 5.2, mats.crateWood, 6);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, shedX + 4.8, shedZ - 5.2, 2.6, 1.4, 2.4, 0.2));
+        pushLightAnchor(lightAnchors, cx, cz, 0, shedX, 5.8, shedZ, 0xdfb272, 0.34, 16, 1.95, bx * 7, false);
 
         // Freight crate stacks & dockside gantry on east side (z ∈ [-2, +14], safely south of subway stairs!)
         addBox(12.0, 3.2, 10.0, 14.0, 0.14 + 1.6, 5.5, mats.crateWood, 6);

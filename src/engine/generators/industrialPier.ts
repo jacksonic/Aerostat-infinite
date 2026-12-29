@@ -592,25 +592,17 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     maxY: 1.6,
   });
 
-  // West-side pier mooring bollards & curbs (open at the 2 ship gangway roots z = 152..156 and 350..354)
-  for (const [z0, z1] of [
-    [INDUSTRIAL_PIER_MIN_Z, 151.0],
-    [157.0, 349.0],
-    [355.0, INDUSTRIAL_PIER_MAX_Z],
-  ] as const) {
-    const len = z1 - z0;
-    const zm = (z0 + z1) * 0.5;
-    addBox(0.5, 0.36, len, INDUSTRIAL_PIER_MIN_X + 0.25, INDUSTRIAL_PIER_DECK_Y + 0.18, zm, safetyYellowMat, 8);
-    addBox(0.11, 0.09, len, INDUSTRIAL_PIER_MIN_X + 0.25, INDUSTRIAL_PIER_DECK_Y + 1.05, zm, steelDarkMat, 8);
-    colliders.push({
-      minX: INDUSTRIAL_PIER_MIN_X - 0.2,
-      maxX: INDUSTRIAL_PIER_MIN_X + 0.55,
-      minZ: z0,
-      maxZ: z1,
-      minY: 0,
-      maxY: 1.5,
-    });
-  }
+  // Continuous west-side pier mooring curb & safety rail at deck level (gangway bridges cross overhead at y = 9.2m!)
+  addBox(0.5, 0.36, pierLen, INDUSTRIAL_PIER_MIN_X + 0.25, INDUSTRIAL_PIER_DECK_Y + 0.18, pierMidZ, safetyYellowMat, 8);
+  addBox(0.11, 0.09, pierLen, INDUSTRIAL_PIER_MIN_X + 0.25, INDUSTRIAL_PIER_DECK_Y + 1.05, pierMidZ, steelDarkMat, 8);
+  colliders.push({
+    minX: INDUSTRIAL_PIER_MIN_X - 0.2,
+    maxX: INDUSTRIAL_PIER_MIN_X + 0.52,
+    minZ: INDUSTRIAL_PIER_MIN_Z,
+    maxZ: INDUSTRIAL_PIER_MAX_Z,
+    minY: 0,
+    maxY: 1.5,
+  });
   for (let pz = 122; pz <= 430; pz += 26) {
     addBox(0.95, 0.22, 1.85, INDUSTRIAL_PIER_MIN_X + 1.15, INDUSTRIAL_PIER_DECK_Y + 0.11, pz, steelDarkMat, 4);
     addCyl(0.24, 0.28, 0.72, 8, INDUSTRIAL_PIER_MIN_X + 1.15, INDUSTRIAL_PIER_DECK_Y + 0.54, pz - 0.46, steelDarkMat);
@@ -1535,7 +1527,6 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       for (let hi = 0; hi < holdSpecs.length; hi++) {
         const hs = holdSpecs[hi];
         if (x >= hs.minX && x <= hs.maxX && z >= hs.minZ && z <= hs.maxZ) {
-          // Evaluate sloped triangular-prism coal pile surface inside the hold
           let y = holdFloorY;
           const dxPile = Math.abs(x - hs.pileCx);
           const dzPile = Math.abs(z - hs.hz);
@@ -1549,12 +1540,12 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       }
     }
 
-    // 2. Stairs / Ramps
+    // 2. Stairs / Ramps (strictly within ±1.65m of currentFootY so upper catwalks never snap to lower stairs!)
     let bestStairY: number | null = null;
     let bestStairDiff = Infinity;
     for (let i = 0; i < stairs.length; i++) {
       const st = stairs[i];
-      if (x >= st.minX - 0.22 && x <= st.maxX + 0.22 && z >= st.minZ - 0.22 && z <= st.maxZ + 0.22) {
+      if (x >= st.minX - 0.25 && x <= st.maxX + 0.25 && z >= st.minZ - 0.25 && z <= st.maxZ + 0.25) {
         const tRaw =
           st.axis === 'z'
             ? (z - st.minZ) / Math.max(0.01, st.maxZ - st.minZ)
@@ -1562,7 +1553,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
         const t = THREE.MathUtils.clamp(st.dir === 1 ? tRaw : 1 - tRaw, 0, 1);
         const y = THREE.MathUtils.lerp(st.yLow, st.yHigh, t);
         const diff = Math.abs(y - currentFootY);
-        if (y - currentFootY <= 1.6 && diff < bestStairDiff) {
+        if (diff <= 1.65 && diff < bestStairDiff) {
           bestStairDiff = diff;
           bestStairY = y;
         }
@@ -1570,12 +1561,12 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     }
     if (bestStairY !== null) return bestStairY;
 
-    // 3. Floors / Platforms / Ship Decks
+    // 3. Floors / Platforms / Ship Decks (nearest floor at or within +1.5m above currentFootY)
     let bestFloorY: number | null = null;
     let bestFloorDiff = Infinity;
     for (let i = 0; i < floors.length; i++) {
       const fl = floors[i];
-      if (x >= fl.minX - 0.2 && x <= fl.maxX + 0.2 && z >= fl.minZ - 0.2 && z <= fl.maxZ + 0.2) {
+      if (x >= fl.minX - 0.35 && x <= fl.maxX + 0.35 && z >= fl.minZ - 0.35 && z <= fl.maxZ + 0.35) {
         const delta = fl.y - currentFootY;
         if (delta <= 1.5 && Math.abs(delta) < bestFloorDiff) {
           bestFloorDiff = Math.abs(delta);
@@ -1583,7 +1574,19 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
         }
       }
     }
-    return bestFloorY;
+    if (bestFloorY !== null) {
+      // Smooth seawall entry ramp at Pier 84 root (z ∈ [105, 108])
+      if (
+        Math.abs(bestFloorY - INDUSTRIAL_PIER_DECK_Y) < 0.05 &&
+        z >= INDUSTRIAL_PIER_MIN_Z - 0.6 &&
+        z <= INDUSTRIAL_PIER_MIN_Z + 2.8
+      ) {
+        const t = THREE.MathUtils.clamp((z - INDUSTRIAL_PIER_MIN_Z) / 2.8, 0, 1);
+        return THREE.MathUtils.lerp(0.14, INDUSTRIAL_PIER_DECK_Y, t);
+      }
+      return bestFloorY;
+    }
+    return null;
   };
 
   const getLocationLabel = (x: number, y: number, z: number): string | null => {

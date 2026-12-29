@@ -508,6 +508,246 @@ export function createIndustrialComplexGenerator(
       }
     };
 
+    interface HallDoorSpec {
+      face: 'N' | 'S' | 'E' | 'W';
+      offset: number; // along wall tangent (X for N/S, Z for E/W) relative to hall center
+      width: number;
+      height: number;
+    }
+
+    /**
+     * Builds a hollow, walkable factory or warehouse hall with 4 structural walls pierced by
+     * real open doorways (with steel lintels, slid-aside bay doors, matching colliders & watertight
+     * shadow casters), exposed overhead steel roof trusses, concrete interior floor & rain shelter.
+     */
+    const addHollowIndustrialHall = (
+      w: number,
+      h: number,
+      d: number,
+      px: number,
+      yBase: number,
+      pz: number,
+      wallMat: THREE.Material,
+      doors: HallDoorSpec[],
+      opts?: { floorY?: number; refU?: number; trussCount?: number }
+    ) => {
+      const thick = 0.56;
+      const floorY = opts?.floorY ?? 0.16;
+      const refU = opts?.refU ?? 14;
+      const halfW = w * 0.5;
+      const halfD = d * 0.5;
+
+      // Solid raised foundation/floor slab inside the hall (never coplanar with 0.14 sidewalk!)
+      const slabH = Math.max(0.06, floorY - 0.14);
+      addBox(w - 0.2, slabH, d - 0.2, px, 0.14 + slabH * 0.5, pz, industrialConcreteMat, 14);
+      floors.push({
+        minX: px - halfW + thick * 0.5,
+        maxX: px + halfW - thick * 0.5,
+        minZ: pz - halfD + thick * 0.5,
+        maxZ: pz + halfD - thick * 0.5,
+        y: floorY,
+      });
+
+      const buildPiercedWall = (face: 'N' | 'S' | 'E' | 'W') => {
+        const isNS = face === 'N' || face === 'S';
+        const span = isNS ? w : d - thick * 2;
+        const wallDoors = doors
+          .filter((dr) => dr.face === face)
+          .sort((a, b) => a.offset - b.offset);
+
+        const emitSeg = (t0: number, t1: number, segY0: number, segY1: number) => {
+          const segLen = t1 - t0;
+          const segH = segY1 - segY0;
+          if (segLen <= 0.08 || segH <= 0.08) return;
+          const tm = (t0 + t1) * 0.5;
+          const ym = (segY0 + segY1) * 0.5;
+          const wx = isNS ? px + tm : px + (face === 'E' ? halfW - thick * 0.5 : -halfW + thick * 0.5);
+          const wz = isNS ? pz + (face === 'S' ? halfD - thick * 0.5 : -halfD + thick * 0.5) : pz + tm;
+          const bw = isNS ? segLen : thick;
+          const bd = isNS ? thick : segLen;
+          addBox(bw, segH, bd, wx, ym, wz, wallMat, refU);
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, wx, ym, wz, bw, segH, bd);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, wx, wz, bw * 0.5, bd * 0.5, segY1, segY0));
+        };
+
+        let cursor = -span * 0.5;
+        for (let i = 0; i < wallDoors.length; i++) {
+          const dr = wallDoors[i];
+          const d0 = Math.max(-span * 0.5 + 0.35, dr.offset - dr.width * 0.5);
+          const d1 = Math.min(span * 0.5 - 0.35, dr.offset + dr.width * 0.5);
+          if (d0 > cursor) emitSeg(cursor, d0, yBase, yBase + h);
+          const doorTop = Math.min(yBase + h - 0.6, floorY + dr.height);
+          // Solid wall header above doorway
+          emitSeg(d0, d1, doorTop, yBase + h);
+          // Foundation sill below elevated warehouse dock doors (0.14 -> floorY)
+          if (floorY > yBase + 0.15) {
+            emitSeg(d0, d1, yBase, floorY - 0.02);
+          }
+          // Steel door lintel + slid-aside corrugated steel bay door leaf flanking the opening
+          const dm = (d0 + d1) * 0.5;
+          const lintelX = isNS ? px + dm : px + (face === 'E' ? halfW - thick * 0.5 : -halfW + thick * 0.5);
+          const lintelZ = isNS ? pz + (face === 'S' ? halfD - thick * 0.5 : -halfD + thick * 0.5) : pz + dm;
+          addBox(
+            isNS ? dr.width + 0.5 : thick + 0.14,
+            0.34,
+            isNS ? thick + 0.14 : dr.width + 0.5,
+            lintelX,
+            doorTop + 0.12,
+            lintelZ,
+            structSteelMat,
+            6
+          );
+          // Slid-open steel door panel mounted proud on the outside wall next to the doorway
+          const panelOff = d1 + dr.width * 0.45;
+          if (panelOff + dr.width * 0.42 < span * 0.5) {
+            const pOut = face === 'E' || face === 'S' ? 0.36 : -0.36;
+            const pwx = isNS ? px + panelOff : px + (face === 'E' ? halfW : -halfW) + pOut * 0.5;
+            const pwz = isNS ? pz + (face === 'S' ? halfD : -halfD) + pOut * 0.5 : pz + panelOff;
+            addBox(
+              isNS ? dr.width * 0.85 : 0.16,
+              dr.height - 0.15,
+              isNS ? 0.16 : dr.width * 0.85,
+              pwx,
+              floorY + (dr.height - 0.15) * 0.5,
+              pwz,
+              corrugatedRustMat,
+              4
+            );
+          }
+          cursor = Math.max(cursor, d1);
+        }
+        if (cursor < span * 0.5) emitSeg(cursor, span * 0.5, yBase, yBase + h);
+      };
+
+      buildPiercedWall('N');
+      buildPiercedWall('S');
+      buildPiercedWall('E');
+      buildPiercedWall('W');
+
+      // Solid roof slab with watertight shadow caster + rain shelter + sky obstacle
+      const roofY = yBase + h;
+      addBox(w + 0.6, 0.48, d + 0.6, px, roofY + 0.24, pz, mats.tarPaperRoof, 12);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, px, roofY + 0.24, pz, w + 0.4, 0.55, d + 0.4);
+      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, px, pz, halfW + 0.4, halfD + 0.4, roofY + 0.6, yBase));
+      pushRainShelterBox(rainShelters, cx, cz, 0, px, pz, halfW, halfD, yBase, roofY + 0.4);
+
+      // Exposed interior steel roof trusses spanning across the ceiling
+      const trussCount = opts?.trussCount ?? Math.max(2, Math.floor(Math.max(w, d) / 9.5));
+      const spanAlongX = w <= d;
+      for (let ti = 0; ti < trussCount; ti++) {
+        const frac = (ti + 1) / (trussCount + 1) - 0.5;
+        if (spanAlongX) {
+          const tz = pz + frac * (d - 2.0);
+          addBox(w - 1.2, 0.42, 0.34, px, roofY - 0.7, tz, structSteelMat, 8);
+          addBox(w - 1.2, 0.24, 0.22, px, roofY - 1.65, tz, structSteelMat, 8);
+        } else {
+          const tx = px + frac * (w - 2.0);
+          addBox(0.34, 0.42, d - 1.2, tx, roofY - 0.7, pz, structSteelMat, 8);
+          addBox(0.22, 0.24, d - 1.2, tx, roofY - 1.65, pz, structSteelMat, 8);
+        }
+      }
+    };
+
+    const addInteriorPendantLamp = (px: number, py: number, pz: number, intensity = 0.35, range = 17) => {
+      addBox(0.06, 1.4, 0.06, px, py + 0.85, pz, structSteelMat, 2);
+      addCyl(0.14, 0.44, 0.24, 8, px, py + 0.14, pz, blastSteelMat);
+      addCyl(0.11, 0.11, 0.11, 6, px, py, pz, dimBulbMat);
+      pushLightAnchor(lightAnchors, cx, cz, 0, px, py - 0.15, pz, 0xdfb272, intensity, range, 1.95, px * 0.3 + pz * 0.2, false);
+    };
+
+    /** Walkable interior steel/timber mezzanine gallery + steel access stairs inside factories & warehouses. */
+    const addInteriorMezzanine = (
+      px: number,
+      pz: number,
+      w: number,
+      d: number,
+      baseY: number,
+      mezY: number,
+      stairAxis: 'x' | 'z',
+      stairDir: 1 | -1,
+      openSide: 'N' | 'S' | 'E' | 'W' = stairAxis === 'z' ? 'W' : 'S'
+    ) => {
+      addBox(w, 0.24, d, px, mezY - 0.12, pz, mats.weatheredWood, 8);
+      floors.push({ minX: px - w * 0.5, maxX: px + w * 0.5, minZ: pz - d * 0.5, maxZ: pz + d * 0.5, y: mezY });
+      // Support steel columns at corners
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addSolidBox(0.32, mezY - baseY, 0.32, px + sx * (w * 0.5 - 0.25), baseY, pz + sz * (d * 0.5 - 0.25), structSteelMat, {
+            refU: 4,
+            castShadow: false,
+          });
+        }
+      }
+      // Yellow safety guardrail along open interior edges (leaving 2.2m landing gap at top of stairs!)
+      const railH = 1.02;
+      if (stairAxis === 'z') {
+        const railX = openSide === 'W' ? px - w * 0.5 + 0.1 : px + w * 0.5 - 0.1;
+        addBox(0.08, 0.08, d, railX, mezY + railH, pz, mats.subwaySafetyYellow, 6);
+        // Rail along the stair-entry edge stops short of the 2.2m stair opening on the +X side
+        const endZ = stairDir === 1 ? pz - d * 0.5 + 0.1 : pz + d * 0.5 - 0.1;
+        const railSpanW = Math.max(1.0, w - 2.3);
+        addBox(railSpanW, 0.08, 0.08, px - w * 0.5 + railSpanW * 0.5, mezY + railH, endZ, mats.subwaySafetyYellow, 6);
+        // Steel stairs running along Z at east edge of mezzanine
+        const stRun = 5.0;
+        const stX = px + w * 0.5 - 1.1;
+        const stZ0 = stairDir === 1 ? pz - d * 0.5 - stRun : pz + d * 0.5;
+        const stZ1 = stZ0 + stRun;
+        const stZm = (stZ0 + stZ1) * 0.5;
+        const pitch = Math.atan2(mezY - baseY, stRun) * (stairDir === 1 ? -1 : 1);
+        addBox(1.8, 0.2, Math.hypot(stRun, mezY - baseY), stX, (baseY + mezY) * 0.5, stZm, structSteelMat, 6, pitch, 0, 0);
+        stairs.push({ minX: stX - 0.9, maxX: stX + 0.9, minZ: stZ0, maxZ: stZ1, axis: 'z', dir: stairDir, yLow: baseY, yHigh: mezY });
+      } else {
+        const railZ = openSide === 'N' ? pz - d * 0.5 + 0.1 : pz + d * 0.5 - 0.1;
+        addBox(w, 0.08, 0.08, px, mezY + railH, railZ, mats.subwaySafetyYellow, 6);
+        const stRun = 5.2;
+        const stZ = openSide === 'N' ? pz - d * 0.5 + 1.1 : pz + d * 0.5 - 1.1;
+        const stX0 = stairDir === 1 ? px - w * 0.5 - stRun : px + w * 0.5;
+        const stX1 = stX0 + stRun;
+        const stXm = (stX0 + stX1) * 0.5;
+        const pitch = Math.atan2(mezY - baseY, stRun) * (stairDir === 1 ? 1 : -1);
+        addBox(Math.hypot(stRun, mezY - baseY), 0.2, 1.8, stXm, (baseY + mezY) * 0.5, stZ, structSteelMat, 6, 0, 0, pitch);
+        stairs.push({ minX: stX0, maxX: stX1, minZ: stZ - 0.9, maxZ: stZ + 0.9, axis: 'x', dir: stairDir, yLow: baseY, yHigh: mezY });
+      }
+      // Foreman's wooden shipping desk & ledger cabinet up on the mezzanine (away from stair landing)
+      addBox(2.2, 0.88, 1.05, px - w * 0.18, mezY + 0.44, pz, mats.weatheredWood, 4);
+      addBox(0.95, 1.4, 0.72, px - w * 0.18 - 1.7, mezY + 0.7, pz, toolRedMat, 4);
+    };
+
+    /** Heavy multi-tier warehouse industrial timber/steel racking loaded with shipping crates & oil drums. */
+    const addWarehouseShelfRack = (px: number, pz: number, len: number, alongZ: boolean, baseY: number) => {
+      const w = alongZ ? 2.1 : len;
+      const d = alongZ ? len : 2.1;
+      const rackH = 4.6;
+      // Steel vertical uprights & 3 shelf decks
+      const bays = Math.max(2, Math.floor(len / 3.4));
+      for (let i = 0; i <= bays; i++) {
+        const off = -len * 0.5 + (i / bays) * len;
+        for (const sgn of [-0.95, 0.95]) {
+          const ux = alongZ ? px + sgn : px + off;
+          const uz = alongZ ? pz + off : pz + sgn;
+          addBox(0.14, rackH, 0.14, ux, baseY + rackH * 0.5, uz, structSteelMat, 4);
+        }
+      }
+      for (const shY of [1.55, 3.1, 4.5]) {
+        addBox(w, 0.14, d, px, baseY + shY, pz, mats.weatheredWood, 6);
+      }
+      // Crates & oil drums stocked across all 3 shelf tiers
+      for (let i = 0; i < bays; i++) {
+        const off = -len * 0.5 + ((i + 0.5) / bays) * len;
+        const bxPos = alongZ ? px : px + off;
+        const bzPos = alongZ ? pz + off : pz;
+        addBox(1.5, 1.25, 1.5, bxPos, baseY + 0.625, bzPos, i % 2 === 0 ? mats.crateWood : mats.weatheredWood, 4);
+        addBox(1.4, 1.18, 1.4, bxPos, baseY + 1.62 + 0.59, bzPos, i % 3 === 0 ? corrugatedRustMat : mats.crateWood, 4);
+        if (i % 2 === 0) {
+          addCyl(0.36, 0.36, 0.98, 8, bxPos - 0.35, baseY + 3.18 + 0.49, bzPos, toolRedMat);
+          addCyl(0.36, 0.36, 0.98, 8, bxPos + 0.35, baseY + 3.18 + 0.49, bzPos, blastSteelMat);
+        } else {
+          addBox(1.35, 1.05, 1.35, bxPos, baseY + 3.18 + 0.525, bzPos, mats.crateWood, 4);
+        }
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, w * 0.5, d * 0.5, baseY + rackH, baseY));
+    };
+
     const addSmokestack = (px: number, pz: number, rBot: number, rTop: number, h: number, brick: boolean) => {
       // Heavy concrete/brick octagonal-feeling plinth
       const baseH = 3.2;
@@ -790,10 +1030,19 @@ export function createIndustrialComplexGenerator(
         addBox(3.4, 2.6, 30.0, fx - 2.0, 19.2, fz - 12.5, structSteelMat, 8, -0.78, 0, 0);
         pushStaticBoxCaster(staticCasters, cx, cz, 0, fx - 2.0, 19.2, fz - 12.5, 3.4, 2.6, 28.0, -0.78, 0, 0);
 
-        // Cast-House Brick Shed (NW / West, clear of NE subway plaza!)
-        addSolidBox(18.0, 10.5, 16.0, -16.5, 0.14, -15.5, mats.darkBrick, { refU: 12, addSky: true });
-        addBox(18.8, 0.5, 16.8, -16.5, 10.89, -15.5, mats.tarPaperRoof, 10);
-        addWindowsGrid(windowBatch, 18.0, 10.5, 16.0, 0.14, rng, false, -16.5, -15.5);
+        // Cast-House Brick Shed (NW / West, walkable interior with molten-iron runners & slag ladle!)
+        addHollowIndustrialHall(18.0, 10.5, 16.0, -16.5, 0.14, -15.5, mats.darkBrick, [
+          { face: 'E', offset: 0.0, width: 4.4, height: 4.0 },
+          { face: 'N', offset: 0.0, width: 4.0, height: 4.0 },
+        ]);
+        addWindowsGrid(windowBatch, 18.0, 10.5, 16.0, 0.14, rng, false, -16.5, -15.5, (_px, py) => py < 4.9);
+        // Interior refractory molten-iron runner channels & slag ladle car inside cast-house
+        addBox(12.0, 0.24, 1.4, -16.5, 0.28, -14.0, mats.sootConcrete, 6);
+        addBox(11.4, 0.12, 0.55, -16.5, 0.42, -14.0, furnaceGlowMat, 4);
+        addCyl(1.4, 1.15, 2.2, 8, -21.0, 1.6, -18.5, blastSteelMat);
+        addCyl(1.25, 1.25, 0.22, 8, -21.0, 2.75, -18.5, furnaceGlowMat);
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, -21.0, -18.5, 1.5, 1.5, 3.0, 0.16));
+        addInteriorPendantLamp(-16.5, 6.2, -15.5, 0.36, 16);
 
         // Towering Brick Smokestack
         addSmokestack(20.5, 2.0, 2.4, 1.55, 48.0 + (furnaceNum % 2) * 5.0, true);
@@ -803,20 +1052,40 @@ export function createIndustrialComplexGenerator(
         pushLightAnchor(lightAnchors, cx, cz, 0, fx, 3.4, fz - 7.6, 0xd95c1e, 0.52, 20, 1.95, furnaceNum * 1.9, false);
         addYardLightPole(-24.0, 23.0, 11.0);
       } else if (col === 0 && row <= 1) {
-        // Foundry Powerhouse, Turbine Hall & Cooling Towers
+        // Foundry Powerhouse, Turbine Hall & Cooling Towers (walkable Turbine Hall interior!)
         blockName = row === 0 ? 'Metropolis Steel · Central Powerhouse' : 'Metropolis Steel · Turbine & Cooling Works';
 
-        // Brick Powerhouse Hall on west side (x ∈ [-26, -2])
         const hallW = 24.0;
         const hallD = 42.0;
         const hallH = 17.5;
-        addSolidBox(hallW, hallH, hallD, -14.0, 0.14, 2.0, mats.darkBrick, { refU: 14, addSky: true });
-        addBox(hallW + 0.8, 0.55, hallD + 0.8, -14.0, 0.14 + hallH + 0.25, 2.0, mats.sootConcrete, 12);
+        addHollowIndustrialHall(hallW, hallH, hallD, -14.0, 0.14, 2.0, mats.darkBrick, [
+          { face: 'E', offset: -10.0, width: 4.8, height: 4.4 },
+          { face: 'E', offset: 10.0, width: 4.8, height: 4.4 },
+          { face: 'S', offset: 0.0, width: 5.2, height: 4.4 },
+        ]);
         // Rooftop clerestory monitor
         addSolidBox(11.0, 3.6, 36.0, -14.0, 0.14 + hallH + 0.5, 2.0, corrugatedSteelMat, { refU: 10, addSky: true });
-        addWindowsGrid(windowBatch, hallW, hallH, hallD, 0.14, rng, false, -14.0, 2.0);
-        // Painted sign on west/south wall
+        addWindowsGrid(windowBatch, hallW, hallH, hallD, 0.14, rng, false, -14.0, 2.0, (_px, py) => py < 5.2);
         addBox(16.0, 3.4, 0.18, -14.0, 13.8, 23.14, getFactorySignMat('METROPOLIS STEEL', 'POWERHOUSE & TURBINES'), 16);
+
+        // Interior: Two massive 1930s Steam Turbo-Generator Units on concrete pedestals + Switchboards + Bridge Crane!
+        for (const tz of [-8.0, 11.0]) {
+          addSolidBox(6.4, 1.4, 13.5, -14.5, 0.16, tz, industrialConcreteMat, { refU: 8, castShadow: false });
+          // Cylindrical steam turbine casing + copper-wound generator drum
+          addCyl(1.75, 2.15, 6.2, 10, -14.5, 3.2, tz - 2.6, blastSteelMat, Math.PI * 0.5, 0, 0);
+          addCyl(2.05, 2.05, 4.6, 10, -14.5, 3.2, tz + 3.1, toolRedMat, Math.PI * 0.5, 0, 0);
+          addCyl(0.45, 0.45, 8.5, 8, -17.4, 5.2, tz - 2.0, structSteelMat);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, -14.5, tz, 3.3, 6.8, 5.2, 0.16));
+        }
+        // West wall electrical control switchboard gallery with dim gauge lamps
+        addSolidBox(1.8, 3.2, 28.0, -24.2, 0.16, 2.0, blastSteelMat, { refU: 8, castShadow: false });
+        for (let gz = -10.0; gz <= 14.0; gz += 4.0) {
+          addBox(0.14, 0.85, 1.8, -23.22, 2.1, gz, dimBulbMat, 2);
+        }
+        // Interior overhead yellow service bridge crane (y = 12.2m)
+        addBox(22.2, 1.1, 1.4, -14.0, 12.2, 1.5, mats.subwaySafetyYellow, 8);
+        addInteriorPendantLamp(-14.0, 9.5, -8.0, 0.36, 20);
+        addInteriorPendantLamp(-14.0, 9.5, 11.0, 0.36, 20);
 
         // Twin tapered cooling towers on SE quadrant (strictly clear of NE subway plaza!)
         for (const sz of [4.0, 18.5]) {
@@ -828,28 +1097,53 @@ export function createIndustrialComplexGenerator(
           skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, 13.5, sz, 6.2, 6.2, 0.14 + ctH + 1.0, 0.14));
         }
 
-        // Tall twin brick smokestacks
         addSmokestack(-21.0, -23.5, 2.1, 1.35, 45.0, true);
         if (!hasSubwayExclusion) {
           addSmokestack(14.0, -16.0, 2.1, 1.35, 42.0, true);
         }
         addYardLightPole(2.0, 24.0, 11.5);
       } else {
-        // Open-Hearth Steel Foundry Halls & Rolling Mills (bz ∈ [-5, -4], bx ∈ [-33, -30])
+        // Open-Hearth Steel Foundry Halls & Rolling Mills (walkable hollow hall connecting into East casting bay!)
         blockName = row === 2 ? 'Metropolis Steel · Open-Hearth Foundry' : 'Metropolis Steel · Structural Rolling Mill';
 
-        // Massive Foundry Hall across southern 2/3 of block (z ∈ [-2, +25]) -> always clear of NE subway plaza!
-        const hallW = 50.0;
         const hallD = 24.0;
         const hallH = 14.8 + (col % 2) * 2.4;
-        // Walkable open-bay eastern portico (west 34m solid hall, east 16m open steel-column casting bay!)
-        addSolidBox(34.0, hallH, hallD, -8.0, 0.14, 12.0, mats.darkBrick, { refU: 14, addSky: true });
-        addBox(34.8, 0.55, hallD + 0.8, -8.0, 0.14 + hallH + 0.25, 12.0, mats.tarPaperRoof, 12);
-        addWindowsGrid(windowBatch, 34.0, hallH, hallD, 0.14, rng, false, -8.0, 12.0);
-        // Glowing hearth vents along north facade of hall
-        for (let hx = -20.0; hx <= 4.0; hx += 8.0) {
-          addBox(3.4, 2.6, 0.24, hx, 0.14 + 2.4, -0.08, furnaceGlowMat, 4);
+        // Walkable hollow Foundry Hall (west 34m, x ∈ [-25, +9], z ∈ [0, +24]) with wide open North & East doorways!
+        addHollowIndustrialHall(34.0, hallH, hallD, -8.0, 0.14, 12.0, mats.darkBrick, [
+          { face: 'N', offset: -6.0, width: 5.2, height: 4.4 },
+          { face: 'E', offset: 0.0, width: 6.4, height: 4.8 }, // Opens straight into the East casting portico!
+          { face: 'W', offset: -2.0, width: 4.6, height: 4.2 },
+        ]);
+        addWindowsGrid(windowBatch, 34.0, hallH, hallD, 0.14, rng, false, -8.0, 12.0, (_px, py) => py < 5.2);
+
+        // Interior: 3 Brick Open-Hearth Furnaces along south interior wall (z = 20.6) with recessed glowing hearths!
+        for (const hx of [-18.5, -8.0, 2.5]) {
+          addSolidBox(6.6, 5.4, 3.8, hx, 0.16, 20.6, mats.darkBrick, { refU: 8, castShadow: false });
+          addBox(3.2, 2.1, 0.24, hx, 2.1, 18.65, furnaceGlowMat, 4);
+          addBox(3.6, 0.35, 0.45, hx, 3.25, 18.65, blastSteelMat, 4);
+          // Brick exhaust uptake rising to ceiling
+          addBox(2.4, hallH - 5.4, 2.2, hx, 5.56 + (hallH - 5.4) * 0.5, 21.2, mats.darkBrick, 8);
         }
+        // Interior Overhead Bridge Crane suspending a glowing Molten-Iron Pouring Ladle over cast-iron Ingot Molds!
+        addBox(32.0, 1.15, 1.5, -8.0, 10.6, 12.0, mats.subwaySafetyYellow, 8);
+        addBox(0.12, 4.6, 0.12, -9.2, 8.2, 12.0, structSteelMat, 2);
+        addBox(0.12, 4.6, 0.12, -6.8, 8.2, 12.0, structSteelMat, 2);
+        addCyl(1.45, 1.2, 2.4, 10, -8.0, 5.2, 12.0, blastSteelMat); // Suspended pouring ladle
+        addCyl(1.3, 1.3, 0.18, 10, -8.0, 6.45, 12.0, furnaceGlowMat);
+        // Row of cast-iron ingot molds & rolling mill roller table with glowing billet
+        for (let im = -2; im <= 2; im++) {
+          addSolidBox(1.1, 1.4, 1.1, -8.0 + im * 2.1, 0.16, 12.0, blastSteelMat, { refU: 4, castShadow: false });
+        }
+        // Rolling mill stand on west floor (x = -19.5, z = 11.0)
+        addSolidBox(3.4, 3.8, 2.4, -19.5, 0.16, 11.0, structSteelMat, { refU: 6, castShadow: false });
+        addBox(7.0, 0.95, 1.6, -19.5, 0.64, 6.2, blastSteelMat, 6);
+        addBox(0.45, 0.35, 5.8, -19.5, 1.25, 6.2, furnaceGlowMat, 4); // Glowing hot rolled steel billet!
+        // Walkable Interior Steel Catwalk Mezzanine along north-east interior corner
+        addInteriorMezzanine(2.5, 4.2, 10.0, 5.2, 0.16, 4.6, 'x', 1);
+        addInteriorPendantLamp(-15.0, 8.8, 11.0, 0.36, 19);
+        addInteriorPendantLamp(-1.0, 8.8, 11.0, 0.36, 19);
+        pushLightAnchor(lightAnchors, cx, cz, 0, -8.0, 2.8, 17.5, 0xd95014, 0.52, 18, 1.95, col + row, false);
+
         // Monitor roof clerestory spanning full 50m hall + open bay
         addSolidBox(48.0, 3.8, 9.6, 0.0, 0.14 + hallH + 0.5, 12.0, corrugatedSteelMat, { refU: 10, addSky: true });
         addBox(48.2, 1.6, 0.18, 0.0, 0.14 + hallH + 2.4, 7.1, factorySkylightMat, 12);
@@ -862,12 +1156,12 @@ export function createIndustrialComplexGenerator(
           addSky: true,
         });
         for (const sx of [9.6, 24.4]) {
-          for (const sz of [0.6, 12.0, 23.4]) {
+          for (const sz of [0.6, 7.4, 16.6, 23.4]) {
             addSolidBox(0.75, hallH, 0.75, sx, 0.14, sz, structSteelMat, { refU: 4 });
           }
         }
         pushRainShelterBox(rainShelters, cx, cz, 0, 17.0, 12.0, 8.2, 12.2, 0.14, 0.14 + hallH);
-        addSteelCoilAndBeamStack(17.0, 12.0, structSteelMat);
+        addSteelCoilAndBeamStack(17.0, 18.0, structSteelMat);
 
         // Factory wall fascia sign
         addBox(
@@ -917,15 +1211,50 @@ export function createIndustrialComplexGenerator(
         const hallW = 48.0;
         const hallH = 13.6;
 
-        // Ground floor: Leave a walkable 14m wide open-front Final Assembly Line Bay on the East side!
-        // Solid main factory body (west 34m)
-        addSolidBox(34.0, hallH, hallD, -7.0, 0.14, hallZ, industrialConcreteMat, { refU: 14, addSky: true });
+        // Ground floor: Walkable hollow Main Manufacturing Hall (west 34m) opening straight into the East Assembly Line Bay!
+        addHollowIndustrialHall(34.0, hallH, hallD, -7.0, 0.14, hallZ, industrialConcreteMat, [
+          { face: 'E', offset: -6.0, width: 5.4, height: 4.4 },
+          { face: 'E', offset: 8.0, width: 5.4, height: 4.4 },
+          { face: 'S', offset: 4.5, width: 5.2, height: 4.4 },
+          { face: 'N', offset: -4.0, width: 4.8, height: 4.2 },
+        ]);
         // Red brick corner & bay pilasters for classic 1930s automotive plant look
         for (let px = -23.4; px <= 9.6; px += 8.2) {
           addBox(1.1, hallH, 0.45, px, 0.14 + hallH * 0.5, hallZ + hallD * 0.5 + 0.12, mats.darkBrick, 8);
           addBox(1.1, hallH, 0.45, px, 0.14 + hallH * 0.5, hallZ - hallD * 0.5 - 0.12, mats.darkBrick, 8);
         }
-        addWindowsGrid(windowBatch, 34.0, hallH, hallD, 0.14, rng, false, -7.0, hallZ);
+        addWindowsGrid(windowBatch, 34.0, hallH, hallD, 0.14, rng, false, -7.0, hallZ, (_px, py) => py < 5.2);
+
+        // --- Interior of Main Car Plant Manufacturing Hall (x ∈ [-23, +9], z ∈ [hallZ - hallD/2, hallZ + hallD/2]) ---
+        // Row of towering cast-iron double-column hydraulic body-stamping presses along the interior West wall!
+        for (let pi = 0; pi < (hasSubwayExclusion ? 2 : 3); pi++) {
+          const pzPr = hallZ - hallD * 0.3 + pi * 11.5;
+          addSolidBox(3.4, 5.6, 3.8, -20.5, 0.16, pzPr, blastSteelMat, { refU: 6, castShadow: false });
+          addBox(2.4, 1.0, 2.8, -19.8, 2.2, pzPr, toolRedMat, 4); // Hydraulic press die ram
+          addBox(2.2, 0.55, 2.6, -19.8, 1.15, pzPr, primerBodyMat, 4); // Stamped steel fender blank
+          // Stacked sheet-steel blank pallets beside press
+          addSolidBox(2.4, 0.9, 2.6, -15.5, 0.16, pzPr + 3.2, primerBodyMat, { refU: 4, castShadow: false });
+        }
+        // Interior Center Sub-Assembly Track running N-S down center of the hall (x = -7.0)
+        const intLineLen = hallD - 8.0;
+        addBox(2.6, 0.04, intLineLen, -7.0, 0.18, hallZ, blastSteelMat, 8);
+        addBox(0.3, 0.38, intLineLen, -7.0, 7.6, hallZ, mats.subwaySafetyYellow, 8); // Overhead engine-drop rail
+        // Staged bare chassis & freshly painted 1930s sedans inside the plant floor
+        addBox(1.5, 0.28, 4.1, -7.0, 0.52, hallZ - 9.0, blastSteelMat, 4);
+        addBox(0.68, 0.68, 1.0, -7.0, 1.05, hallZ - 7.8, toolRedMat, 4); // Engine block on chassis
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, -7.0, hallZ - 9.0, 0.9, 2.1, 1.5, 0.16));
+        // Overhead chain hoist dropping an inline-6 engine block above chassis!
+        addBox(0.1, 3.8, 0.1, -7.0, 5.5, hallZ - 7.8, structSteelMat, 2);
+        addBox(0.72, 0.68, 1.1, -7.0, 3.4, hallZ - 7.8, toolRedMat, 4);
+        addStaticVintageCar(-7.0, hallZ + 1.5, 0, (bx + bz) % CAR_VARIANT_COUNT, 0.18);
+        if (!hasSubwayExclusion) {
+          addStaticVintageCar(-7.0, hallZ + 11.5, 0, (bx + bz + 2) % CAR_VARIANT_COUNT, 0.18);
+        }
+        // Interior parts shelving & Foreman's Walkable Steel Mezzanine Deck (y = 4.6m)
+        addWarehouseShelfRack(2.5, hallZ - 1.0, 10.0, true, 0.16);
+        addInteriorMezzanine(-16.5, hallZ + hallD * 0.5 - 4.2, 11.0, 5.4, 0.16, 4.6, 'x', -1, 'N');
+        addInteriorPendantLamp(-14.0, 8.2, hallZ - 8.0, 0.35, 19);
+        addInteriorPendantLamp(-4.0, 8.2, hallZ + 6.0, 0.35, 19);
 
         // East Open Walkable Assembly Line Bay (x ∈ [+10, +24], upper story from y = 5.4..13.6m, open walkable floor below!)
         addSolidBox(14.0, hallH - 5.2, hallD, 17.0, 0.14 + 5.2, hallZ, industrialConcreteMat, {
@@ -959,16 +1288,19 @@ export function createIndustrialComplexGenerator(
           addBox(0.14, 1.15, 1.25, 12.2, 3.05, pz, primerBodyMat, 4);
         }
 
-        // West wall heavy cast-iron body-stamping press frames & mechanic workbenches (x ∈ [10.4, 12.6])
-        for (let pi = 0; pi < (hasSubwayExclusion ? 2 : 3); pi++) {
-          const pzPress = hallZ - lineLen * 0.34 + pi * 11.5;
+        // West wall heavy cast-iron body-stamping press frames & mechanic workbenches (strictly clear of East doorways at -6.0 and +8.0!)
+        const pressOffsets = hasSubwayExclusion ? [-12.2, 1.2] : [-15.2, 1.2, 16.0];
+        for (const pzOff of pressOffsets) {
+          const pzPress = hallZ + pzOff;
           // Stamping press uprights + heavy crown + die bed
           addSolidBox(1.8, 4.2, 2.8, 11.1, 0.14, pzPress, blastSteelMat, { refU: 6 });
           addBox(1.4, 0.65, 2.2, 11.4, 1.45, pzPress, primerBodyMat, 4);
           addBox(1.2, 0.55, 1.8, 11.4, 2.55, pzPress, toolRedMat, 4);
-          // Steel mechanic workbench + red tool chest beside press
-          addSolidBox(1.3, 0.92, 3.6, 11.2, 0.14, pzPress + 4.4, mats.weatheredWood, { refU: 4 });
-          addBox(0.85, 1.1, 1.1, 11.0, 0.14 + 0.55, pzPress + 6.9, toolRedMat, 4);
+        }
+        const benchOffsets = hasSubwayExclusion ? [-12.2 + 2.7] : [-11.5, 12.8];
+        for (const bzOff of benchOffsets) {
+          addSolidBox(1.3, 0.92, 2.4, 11.2, 0.14, hallZ + bzOff, mats.weatheredWood, { refU: 4 });
+          addBox(0.85, 1.1, 0.95, 11.0, 0.14 + 0.55, hallZ + bzOff + 1.8, toolRedMat, 4);
         }
 
         // Progressive 4-Stage Assembly Stations along the conveyor line (North -> South):
@@ -1152,37 +1484,57 @@ export function createIndustrialComplexGenerator(
     // =========================================================================
     else if (role === 'warehouse') {
       if (isRailSpine) {
-        // bx = -29, bz ∈ [-3, 0]: Flanking Freight Transfer Warehouses straddling the Elevated Rail Viaduct!
-        // Viaduct runs overhead along local x = -5.5 (corridor x ∈ [-11.5, +0.5]) -> keep clear below!
+        // bx = -29, bz ∈ [-3, 0]: Walkable Flanking Freight Transfer Warehouses straddling the Elevated Rail Viaduct!
         blockName = `Metropolis Freight · High-Line Depot ${row - 3}`;
 
-        // West narrow brick freight shed (x ∈ [-26.5, -13.5])
+        // West narrow brick freight shed (x ∈ [-26.25, -13.75], walkable ground interior y = 0.16m)
         const wH = 9.4;
-        addSolidBox(12.5, wH, 42.0, -20.0, 0.14, 0.0, mats.darkBrick, { refU: 12, addSky: true });
-        addBox(13.1, 0.45, 42.6, -20.0, 0.14 + wH + 0.2, 0.0, mats.tarPaperRoof, 10);
-        addWindowsGrid(windowBatch, 12.5, wH, 42.0, 0.14, rng, false, -20.0, 0.0);
+        addHollowIndustrialHall(12.5, wH, 42.0, -20.0, 0.14, 0.0, mats.darkBrick, [
+          { face: 'E', offset: -10.0, width: 4.4, height: 3.8 },
+          { face: 'E', offset: 10.0, width: 4.4, height: 3.8 },
+        ]);
+        addWindowsGrid(windowBatch, 12.5, wH, 42.0, 0.14, rng, false, -20.0, 0.0, (_px, py) => py < 4.8);
+        addWarehouseShelfRack(-23.6, -8.0, 14.0, true, 0.16);
+        addWarehouseShelfRack(-23.6, 10.0, 12.0, true, 0.16);
+        addCrateStack(-17.8, 0.0, 2, 2, 2, 0.16);
+        addInteriorPendantLamp(-20.0, 6.4, -8.0, 0.34, 16);
+        addInteriorPendantLamp(-20.0, 6.4, 10.0, 0.34, 16);
 
-        // East wide port transit warehouse (x ∈ [+4.5, +26.5]) with raised loading dock along west face
+        // East wide port transit warehouse (x ∈ [+7.0, +26.0], raised dock-height floor y = 1.04m flush with exterior loading dock!)
         const eH = 12.2;
-        addSolidBox(19.0, eH, 42.0, 16.5, 0.14, 0.0, row % 2 === 0 ? corrugatedSteelMat : mats.darkBrick, {
-          refU: 14,
-          addSky: true,
-        });
-        addBox(19.6, 0.45, 42.6, 16.5, 0.14 + eH + 0.2, 0.0, mats.tarPaperRoof, 12);
-        addWindowsGrid(windowBatch, 19.0, eH, 42.0, 0.14, rng, false, 16.5, 0.0);
-        // Walkable timber loading platform (x ∈ [+4.2, +7.0], y = 1.04m) + south access ramp
+        addHollowIndustrialHall(
+          19.0,
+          eH,
+          42.0,
+          16.5,
+          0.14,
+          0.0,
+          row % 2 === 0 ? corrugatedSteelMat : mats.darkBrick,
+          [
+            { face: 'W', offset: -12.0, width: 4.4, height: 3.8 },
+            { face: 'W', offset: 0.0, width: 4.4, height: 3.8 },
+            { face: 'W', offset: 12.0, width: 4.4, height: 3.8 },
+          ],
+          { floorY: 1.04 }
+        );
+        addWindowsGrid(windowBatch, 19.0, eH, 42.0, 0.14, rng, false, 16.5, 0.0, (_px, py) => py < 5.6);
+        // Interior warehouse shelving racks & shipping crates along east wall + central freight aisle
+        addWarehouseShelfRack(23.2, -9.0, 14.0, true, 1.04);
+        addWarehouseShelfRack(23.2, 9.0, 14.0, true, 1.04);
+        addCrateStack(15.5, -13.0, 2, 2, 2, 1.04);
+        addCrateStack(15.5, 13.0, 2, 2, 2, 1.04);
+        addInteriorPendantLamp(16.5, 7.8, -10.0, 0.34, 18);
+        addInteriorPendantLamp(16.5, 7.8, 10.0, 0.34, 18);
+
+        // Walkable timber loading platform (x ∈ [+4.2, +7.0], y = 1.04m) + south access ramp straight into the 3 West doorways!
         addSolidBox(2.8, 0.9, 36.0, 5.6, 0.14, -1.0, mats.weatheredWood, { refU: 6, addCollider: false });
-        floors.push({ minX: 4.2, maxX: 7.0, minZ: -19.0, maxZ: 17.0, y: 1.04 });
+        floors.push({ minX: 4.2, maxX: 7.4, minZ: -19.0, maxZ: 17.0, y: 1.04 });
         addBox(2.8, 0.22, 4.4, 5.6, 0.52, 19.0, mats.weatheredWood, 6, 0.21, 0, 0);
         stairs.push({ minX: 4.2, maxX: 7.0, minZ: 17.0, maxZ: 21.2, axis: 'z', dir: -1, yLow: 0.14, yHigh: 1.04 });
-        // Sliding steel freight doors along dock
-        for (let dz = -14.0; dz <= 14.0; dz += 9.3) {
-          addBox(0.24, 3.6, 4.2, 6.92, 1.04 + 1.8, dz, corrugatedRustMat, 4);
-        }
-        addCrateStack(5.6, -12.0, 1, 2, 2, 1.04);
+        addCrateStack(5.6, -16.5, 1, 1, 2, 1.04);
         addYardLightPole(2.0, 23.0, 10.5);
       } else {
-        // Heavy Multi-Story Brick & Corrugated Steel Port Warehouses
+        // Heavy Multi-Story Brick & Corrugated Steel Port Warehouses (fully walkable furnished interiors!)
         const whNum = (col + 1) * 10 + (row - 3);
         const isAutoExport = col >= 5;
         blockName = isAutoExport
@@ -1192,25 +1544,59 @@ export function createIndustrialComplexGenerator(
         const whWallMat = (col + row) % 3 === 0 ? corrugatedSteelMat : mats.darkBrick;
         const whH = 11.4 + ((col + row) % 3) * 2.8;
 
-        // Primary South Warehouse Building (spans x ∈ [-25, +25], z ∈ [+2, +24])
-        addSolidBox(48.0, whH, 21.0, 0.0, 0.14, 13.5, whWallMat, { refU: 14, addSky: true });
-        addBox(48.8, 0.5, 21.8, 0.0, 0.14 + whH + 0.25, 13.5, mats.tarPaperRoof, 12);
+        // Primary South Warehouse Building (spans x ∈ [-24, +24], z ∈ [+3, +24], raised floor y = 1.04m flush with north loading dock!)
+        addHollowIndustrialHall(
+          48.0,
+          whH,
+          21.0,
+          0.0,
+          0.14,
+          13.5,
+          whWallMat,
+          [
+            { face: 'N', offset: -14.0, width: 4.6, height: 3.8 },
+            { face: 'N', offset: 0.0, width: 4.6, height: 3.8 },
+            { face: 'N', offset: 14.0, width: 4.6, height: 3.8 },
+            { face: 'S', offset: 0.0, width: 4.8, height: 3.8 },
+          ],
+          { floorY: 1.04 }
+        );
         addSolidBox(36.0, 2.8, 7.6, 0.0, 0.14 + whH + 0.5, 13.5, corrugatedSteelMat, { refU: 10, addSky: true });
-        addWindowsGrid(windowBatch, 48.0, whH, 21.0, 0.14, rng, false, 0.0, 13.5);
+        addWindowsGrid(windowBatch, 48.0, whH, 21.0, 0.14, rng, false, 0.0, 13.5, (_px, py) => py < 5.6);
 
-        // Raised walkable loading platform along the north face (z ∈ [0.2, 3.0], y = 1.04m)
+        // South doorway access ramp so player can enter from the south avenue as well as the north loading dock!
+        addBox(4.8, 0.24, 4.0, 0.0, 0.54, 25.5, mats.weatheredWood, 6, 0.23, 0, 0);
+        stairs.push({ minX: -2.4, maxX: 2.4, minZ: 23.5, maxZ: 27.5, axis: 'z', dir: -1, yLow: 0.14, yHigh: 1.04 });
+
+        // Interior of Main Port Warehouse / Export Packing Hall (y = 1.04m floor):
+        // Multi-tier industrial storage shelving racks flanking the freight aisles
+        addWarehouseShelfRack(-15.5, 21.2, 13.5, false, 1.04);
+        addWarehouseShelfRack(15.5, 21.2, 13.5, false, 1.04);
+        addWarehouseShelfRack(-21.2, 12.5, 12.0, true, 1.04);
+        if (isAutoExport) {
+          // Export Packing Shed interior: Brand-new 1930s sedans staged inside for export crating + timber frames!
+          addStaticVintageCar(-8.0, 14.5, Math.PI * 0.5, (col + row) % CAR_VARIANT_COUNT, 1.06);
+          addStaticVintageCar(7.5, 14.5, -Math.PI * 0.5, (col + row + 2) % CAR_VARIANT_COUNT, 1.06);
+          addCrateStack(11.5, 10.5, 2, 2, 2, 1.04);
+        } else {
+          // Port Freight Warehouse interior: Heavy crate pallets, rolled steel coils & oil drums!
+          addCrateStack(-8.5, 14.0, 3, 2, 2, 1.04);
+          addCrateStack(8.5, 14.0, 3, 2, 2, 1.04);
+        }
+        // Walkable Interior Loft Mezzanine Gallery along East bay (y = 4.9m) with stairs strictly inside north wall (z = 4.5..9.5)!
+        addInteriorMezzanine(19.2, 14.0, 7.2, 9.0, 1.04, 4.9, 'z', 1, 'W');
+        addInteriorPendantLamp(-12.0, 7.6, 13.5, 0.34, 18);
+        addInteriorPendantLamp(6.0, 7.6, 13.5, 0.34, 18);
+
+        // Raised walkable loading platform along the north face (z ∈ [0.2, 3.2], y = 1.04m)
         addSolidBox(40.0, 0.9, 2.8, 0.0, 0.14, 1.6, mats.weatheredWood, { refU: 6, addCollider: false });
-        floors.push({ minX: -20.0, maxX: 20.0, minZ: 0.2, maxZ: 3.0, y: 1.04 });
+        floors.push({ minX: -20.0, maxX: 20.0, minZ: 0.2, maxZ: 3.5, y: 1.04 });
         addBox(4.4, 0.22, 2.8, -22.2, 0.52, 1.6, mats.weatheredWood, 6, 0, 0, 0.21);
         stairs.push({ minX: -24.4, maxX: -20.0, minZ: 0.2, maxZ: 3.0, axis: 'x', dir: 1, yLow: 0.14, yHigh: 1.04 });
         // Corrugated steel canopy overhanging the loading dock
         addBox(44.0, 0.35, 4.2, 0.0, 4.9, 1.1, corrugatedRustMat, 8);
         pushStaticBoxCaster(staticCasters, cx, cz, 0, 0.0, 4.9, 1.1, 44.0, 0.35, 4.2);
         pushRainShelterBox(rainShelters, cx, cz, 0, 0.0, 1.1, 22.0, 2.1, 0.14, 4.9);
-        // Sliding steel freight bay doors
-        for (let dx = -16.0; dx <= 16.0; dx += 8.0) {
-          addBox(4.4, 3.6, 0.24, dx, 1.04 + 1.8, 2.94, corrugatedRustMat, 4);
-        }
 
         // Bold warehouse painted fascia sign
         addBox(
@@ -1227,10 +1613,16 @@ export function createIndustrialComplexGenerator(
           16
         );
 
-        // North half: Secondary Brick Annex (West, clear of NE subway plaza!) + Freight Crate Staging Courtyard
-        addSolidBox(24.0, whH - 2.0, 18.0, -13.0, 0.14, -14.5, mats.darkBrick, { refU: 12, addSky: true });
-        addBox(24.6, 0.45, 18.6, -13.0, 0.14 + whH - 1.75, -14.5, mats.tarPaperRoof, 10);
-        addWindowsGrid(windowBatch, 24.0, whH - 2.0, 18.0, 0.14, rng, false, -13.0, -14.5);
+        // North half: Walkable Secondary Brick Annex (West, clear of NE subway plaza!) + Freight Courtyard
+        addHollowIndustrialHall(24.0, whH - 2.0, 18.0, -13.0, 0.14, -14.5, mats.darkBrick, [
+          { face: 'S', offset: 0.0, width: 4.6, height: 3.8 },
+          { face: 'E', offset: 0.0, width: 4.4, height: 3.8 },
+        ]);
+        addWindowsGrid(windowBatch, 24.0, whH - 2.0, 18.0, 0.14, rng, false, -13.0, -14.5, (_px, py) => py < 4.8);
+        // Furnished interior inside North Brick Annex
+        addWarehouseShelfRack(-16.5, -21.2, 13.0, false, 0.16);
+        addCrateStack(-19.5, -13.0, 2, 2, 2, 0.16);
+        addInteriorPendantLamp(-13.0, 6.2, -14.5, 0.34, 16);
         addWaterTank(-17.0, 0.14 + whH - 1.5, -15.0);
 
         if (!hasSubwayExclusion) {
