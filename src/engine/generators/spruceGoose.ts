@@ -1571,19 +1571,19 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     const wx = side * wallMidX;
     const fullLowerLen = lowerWallEndZ - -10.4; // 35.75 m
     const fullLowerMidZ = (-10.4 + lowerWallEndZ) * 0.5;
-    // Lower skirt below portholes (y: 2.38..3.64) — overlaps deeply into lower hull (2.52) to guarantee ZERO bottom seam leaks!
+    // Lower skirt below portholes (y: 2.38..3.63) — butts cleanly against pier bottoms (y=3.63) with ZERO coplanar overlap!
     if (side > 0) {
-      addExtBox(wallThick, 1.28, fullLowerLen, wx, 3.01, fullLowerMidZ, duramoldMat, 0, 0, 0, true, true);
+      addExtBox(wallThick, 1.25, fullLowerLen, wx, 3.005, fullLowerMidZ, duramoldMat, 0, 0, 0, true, true);
     } else {
-      addExtBox(wallThick, 1.28, 28.8, wx, 3.01, 4.0, duramoldMat, 0, 0, 0, true, true);
+      addExtBox(wallThick, 1.25, 28.8, wx, 3.005, 4.0, duramoldMat, 0, 0, 0, true, true);
       const aftBowSkirtLen = lowerWallEndZ - 21.2;
-      addExtBox(wallThick, 1.28, aftBowSkirtLen, wx, 3.01, (21.2 + lowerWallEndZ) * 0.5, duramoldMat, 0, 0, 0, true, true);
+      addExtBox(wallThick, 1.25, aftBowSkirtLen, wx, 3.005, (21.2 + lowerWallEndZ) * 0.5, duramoldMat, 0, 0, 0, true, true);
     }
 
-    // Upper header above lower portholes (y: 4.82..5.21) — meets curved coaming bottom (y=5.20) cleanly with zero overlap!
-    addExtBox(wallThick, 0.39, fullLowerLen, wx, 5.015, fullLowerMidZ, duramoldMat, 0, 0, 0, true, true);
+    // Upper header above lower portholes (y: 4.87..5.21) — butts cleanly against pier tops (y=4.87) & coaming bottom (y=5.20)!
+    addExtBox(wallThick, 0.34, fullLowerLen, wx, 5.04, fullLowerMidZ, duramoldMat, 0, 0, 0, true, true);
 
-    // Wall piers between porthole cutouts (y: 3.62..4.88)
+    // Wall piers between porthole cutouts (y: 3.63..4.87, exact butt joints -> ZERO outer/inner face coplanars!)
     let prevZ = -10.4;
     for (let pi = 0; pi < portholeZs.length; pi++) {
       const pz = portholeZs[pi];
@@ -1593,36 +1593,39 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
       const segEnd = pz - halfOpen;
       if (segEnd > segStart + 0.05) {
         const segLen = segEnd - segStart;
-        addExtBox(wallThick, 1.3, segLen, wx, 4.25, (segStart + segEnd) * 0.5, duramoldMat, 0, 0, 0, true, true);
-        // Matching warm birchwood interior wall pier cladding (flush inside at +/-3.22)
-        addIntBox(0.06, 1.3, segLen + 0.02, side * 3.22, 4.25, (segStart + segEnd) * 0.5, birchMat);
+        addExtBox(wallThick, 1.24, segLen, wx, 4.25, (segStart + segEnd) * 0.5, duramoldMat, 0, 0, 0, true, true);
+        // Matching warm birchwood interior wall pier cladding (flush inside at +/-3.22, recessed 0.01 from jamb edges)
+        addIntBox(0.06, 1.24, Math.max(0.04, segLen - 0.02), side * 3.22, 4.25, (segStart + segEnd) * 0.5, birchMat);
       }
-      // Window glass & crisp 4-sided brass porthole surround (skip for open boarding door)
+      // Window glass & crisp 4-sided brass porthole surround (proud of +/-3.19 birch inner face, non-overlapping corners!)
       if (!isBoardingDoor) {
-        const pGlass = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(1.52, 1.3)), glassMat);
+        const pGlass = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(1.42, 1.18)), glassMat);
         pGlass.position.set(side * (hullOuterX - 0.16), 4.25, pz);
         pGlass.rotation.y = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
         staticExtBuilder.add(pGlass);
-        // 4-sided brass porthole frame (sill, lintel, left & right jambs — zero edge gaps!)
-        addExtBox(wallThick + 0.1, 0.09, 1.56, wx, 3.64, pz, mats.agedBrass);
-        addExtBox(wallThick + 0.1, 0.09, 1.56, wx, 4.86, pz, mats.agedBrass);
-        addExtBox(wallThick + 0.1, 1.24, 0.09, wx, 4.25, pz - 0.73, mats.agedBrass);
-        addExtBox(wallThick + 0.1, 1.24, 0.09, wx, 4.25, pz + 0.73, mats.agedBrass);
+        // 4-sided brass porthole frame: sill & lintel full width, jambs fitted cleanly between them (ZERO corner coplanars!)
+        const brassD = wallThick + 0.14; // +/-3.17 inner .. +/-3.81 outer (proud of both outer skin & inner birch!)
+        addExtBox(brassD, 0.09, 1.56, wx, 3.64, pz, mats.agedBrass);
+        addExtBox(brassD, 0.09, 1.56, wx, 4.86, pz, mats.agedBrass);
+        addExtBox(brassD, 1.13, 0.09, wx, 4.25, pz - 0.735, mats.agedBrass);
+        addExtBox(brassD, 1.13, 0.09, wx, 4.25, pz + 0.735, mats.agedBrass);
       } else {
-        // 4-sided brass & birch boarding doorway jambs (threshold, header, fore & aft jambs)
-        addExtBox(wallThick + 0.12, 0.08, 3.04, wx, CARGO_DECK_LOCAL_Y - 0.02, pz, mats.agedBrass);
-        addExtBox(wallThick + 0.12, 0.1, 3.04, wx, 4.89, pz, mats.agedBrass);
-        addExtBox(wallThick + 0.12, 2.42, 0.1, wx, 3.72, pz - 1.47, mats.agedBrass);
-        addExtBox(wallThick + 0.12, 2.42, 0.1, wx, 3.72, pz + 1.47, mats.agedBrass);
+        // 4-sided brass boarding doorway jambs (proud of birch cladding, vertical jambs fitted between threshold & header!)
+        const doorBrassD = wallThick + 0.16;
+        addExtBox(doorBrassD, 0.08, 3.04, wx, CARGO_DECK_LOCAL_Y - 0.02, pz, mats.agedBrass);
+        addExtBox(doorBrassD, 0.1, 3.04, wx, 4.89, pz, mats.agedBrass);
+        addExtBox(doorBrassD, 2.27, 0.1, wx, 3.705, pz - 1.47, mats.agedBrass);
+        addExtBox(doorBrassD, 2.27, 0.1, wx, 3.705, pz + 1.47, mats.agedBrass);
       }
       prevZ = pz + halfOpen;
     }
     // Final lower pier aft of nose bow transition (z: prevZ..25.35)
     if (lowerWallEndZ > prevZ + 0.05) {
+      const endSegLen = lowerWallEndZ - prevZ;
       addExtBox(
         wallThick,
-        1.3,
-        lowerWallEndZ - prevZ,
+        1.24,
+        endSegLen,
         wx,
         4.25,
         (prevZ + lowerWallEndZ) * 0.5,
@@ -1633,11 +1636,11 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
         true,
         true
       );
-      addIntBox(0.06, 1.3, lowerWallEndZ - prevZ, side * 3.22, 4.25, (prevZ + lowerWallEndZ) * 0.5, birchMat);
+      addIntBox(0.06, 1.24, Math.max(0.04, endSegLen - 0.02), side * 3.22, 4.25, (prevZ + lowerWallEndZ) * 0.5, birchMat);
     }
 
-    // Warm birchwood interior lower-sill lining along Flight Deck flanks (recessed cleanly inside curved coaming wall!)
-    addIntBox(0.06, 0.94, 11.2, side * 2.63, 5.91, 19.6, birchMat);
+    // Warm birchwood interior lower-sill lining along Flight Deck flanks (cleanly clear of coaming inner face +/-2.66 & floor 5.45)
+    addIntBox(0.05, 0.9, 10.95, side * 2.615, 5.91, 19.62, birchMat);
 
     // Classic Hughes navy-blue hull livery plaque on port & starboard flanks (offset proud to prevent coplanars)
     const livMesh = new THREE.Mesh(trackTmp(new THREE.PlaneGeometry(16.8, 2.2)), liveryMat);
@@ -1727,23 +1730,25 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     staticExtBuilder.add(new THREE.Mesh(qGeo, glassMat));
   };
 
-  // Straight Flight Deck side panoramic windows (tumblehome-raked smoothly from x=±3.00 to ±2.68)
-  const sideWinZStart = 13.95;
+  // Straight Flight Deck side panoramic windows (tumblehome-raked smoothly; mullions straddle the glass symmetrically -> ZERO glass/mullion coplanars!)
+  const sideWinZStart = 14.02;
   const sideWinZEnd = AERO_Z_ARC;
+  const winInsetBot = 0.16; // Centerline of window & mullions (inside coaming rim 3.08, outside inner wall 2.66)
+  const winInsetTop = 0.13; // Centerline of window & mullions (inside brow rim 2.74, outside inner brow 2.42)
   for (const side of [-1, 1] as const) {
-    const sb0 = new THREE.Vector3(side * (AERO_SILL_W - 0.1), AERO_SILL_Y - 0.03, sideWinZStart);
-    const sb1 = new THREE.Vector3(side * (AERO_SILL_W - 0.1), AERO_SILL_Y - 0.03, sideWinZEnd);
-    const st1 = new THREE.Vector3(side * (AERO_BROW_W - 0.08), AERO_BROW_Y + 0.03, sideWinZEnd);
-    const st0 = new THREE.Vector3(side * (AERO_BROW_W - 0.08), AERO_BROW_Y + 0.03, sideWinZStart);
+    const sb0 = new THREE.Vector3(side * (AERO_SILL_W - winInsetBot), AERO_SILL_Y - 0.02, sideWinZStart);
+    const sb1 = new THREE.Vector3(side * (AERO_SILL_W - winInsetBot), AERO_SILL_Y - 0.02, sideWinZEnd);
+    const st1 = new THREE.Vector3(side * (AERO_BROW_W - winInsetTop), AERO_BROW_Y + 0.02, sideWinZEnd);
+    const st0 = new THREE.Vector3(side * (AERO_BROW_W - winInsetTop), AERO_BROW_Y + 0.02, sideWinZStart);
     if (side > 0) {
       addRakedGlassQuad(sb0, sb1, st1, st0);
     } else {
       addRakedGlassQuad(sb1, sb0, st0, st1);
     }
-    for (const mz of [14.05, 16.85, 19.65, 22.45]) {
+    for (const mz of [14.18, 16.92, 19.68, 22.44]) {
       addFlushRakedMullion(
-        new THREE.Vector3(side * (AERO_SILL_W - 0.18), AERO_SILL_Y - 0.04, mz),
-        new THREE.Vector3(side * (AERO_BROW_W - 0.14), AERO_BROW_Y + 0.04, mz),
+        new THREE.Vector3(side * (AERO_SILL_W - winInsetBot), AERO_SILL_Y - 0.02, mz),
+        new THREE.Vector3(side * (AERO_BROW_W - winInsetTop), AERO_BROW_Y + 0.02, mz),
         0.16,
         0.16,
         duramoldTrimMat
@@ -1752,51 +1757,36 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   }
 
   // 8-panel wraparound aerodynamic raked cockpit windshield (theta: 0 -> PI)
+  // Glass sits along exact centerline of the 0.14m mullions so mullions frame the glass cleanly on both sides with ZERO coplanars!
   const windshieldPanels = 8;
   const wsBotPts: THREE.Vector3[] = [];
   const wsTopPts: THREE.Vector3[] = [];
-  const wsMulBotPts: THREE.Vector3[] = [];
-  const wsMulTopPts: THREE.Vector3[] = [];
   for (let wi = 0; wi <= windshieldPanels; wi++) {
     const theta = (wi / windshieldPanels) * Math.PI;
     const cosT = Math.cos(theta);
     const sinT = Math.sin(theta);
     wsBotPts.push(
       new THREE.Vector3(
-        (AERO_SILL_W - 0.1) * cosT,
-        AERO_SILL_Y - 0.03,
-        AERO_Z_ARC + (AERO_SILL_L - 0.1) * sinT
+        (AERO_SILL_W - winInsetBot) * cosT,
+        AERO_SILL_Y - 0.02,
+        AERO_Z_ARC + (AERO_SILL_L - winInsetBot) * sinT
       )
     );
     wsTopPts.push(
       new THREE.Vector3(
-        (AERO_BROW_W - 0.08) * cosT,
-        AERO_BROW_Y + 0.03,
-        AERO_Z_ARC + (AERO_BROW_L - 0.08) * sinT
-      )
-    );
-    wsMulBotPts.push(
-      new THREE.Vector3(
-        (AERO_SILL_W - 0.18) * cosT,
-        AERO_SILL_Y - 0.04,
-        AERO_Z_ARC + (AERO_SILL_L - 0.18) * sinT
-      )
-    );
-    wsMulTopPts.push(
-      new THREE.Vector3(
-        (AERO_BROW_W - 0.14) * cosT,
-        AERO_BROW_Y + 0.04,
-        AERO_Z_ARC + (AERO_BROW_L - 0.14) * sinT
+        (AERO_BROW_W - winInsetTop) * cosT,
+        AERO_BROW_Y + 0.02,
+        AERO_Z_ARC + (AERO_BROW_L - winInsetTop) * sinT
       )
     );
   }
   for (let wi = 0; wi < windshieldPanels; wi++) {
     addRakedGlassQuad(wsBotPts[wi], wsBotPts[wi + 1], wsTopPts[wi + 1], wsTopPts[wi]);
-    addFlushRakedMullion(wsMulBotPts[wi], wsMulTopPts[wi], 0.14, 0.14, duramoldTrimMat);
+    addFlushRakedMullion(wsBotPts[wi], wsTopPts[wi], 0.14, 0.14, duramoldTrimMat);
   }
   addFlushRakedMullion(
-    wsMulBotPts[windshieldPanels],
-    wsMulTopPts[windshieldPanels],
+    wsBotPts[windshieldPanels],
+    wsTopPts[windshieldPanels],
     0.14,
     0.14,
     duramoldTrimMat
@@ -1939,10 +1929,30 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   ];
   const floatGeoBase = trackTmp(buildWatertightHullLoftGeometry(floatHullStations, true));
   const floatOccBase = trackTmp(buildWatertightHullLoftGeometry(floatHullStations, false));
-  const floatStrutGeo = trackTmp(new THREE.CylinderGeometry(0.28, 0.32, 8.2, 16));
+  const floatStrutGeo = trackTmp(new THREE.CylinderGeometry(0.28, 0.32, 8.3, 16));
   floatStrutGeo.scale(0.85, 1, 3.6); // Smooth streamlined teardrop vertical strut!
-  const braceStrutGeo = trackTmp(new THREE.CylinderGeometry(0.14, 0.14, 9.2, 12));
-  braceStrutGeo.scale(0.9, 1, 2.2);
+  const braceStrutUnitGeo = trackTmp(new THREE.CylinderGeometry(0.14, 0.14, 1.0, 12));
+  braceStrutUnitGeo.scale(0.9, 1, 2.2);
+
+  const _strutUp = new THREE.Vector3(0, 1, 0);
+  const _strutDir = new THREE.Vector3();
+  const _strutQuat = new THREE.Quaternion();
+  const _strutMid = new THREE.Vector3();
+  const _strutScale = new THREE.Vector3();
+  const _strutMat = new THREE.Matrix4();
+
+  const addOrientedBraceStrut = (bot: THREE.Vector3, top: THREE.Vector3) => {
+    _strutDir.subVectors(top, bot);
+    const len = _strutDir.length();
+    _strutDir.normalize();
+    _strutQuat.setFromUnitVectors(_strutUp, _strutDir);
+    _strutMid.addVectors(bot, top).multiplyScalar(0.5);
+    _strutScale.set(1, len, 1);
+    _strutMat.compose(_strutMid, _strutQuat, _strutScale);
+    const mesh = new THREE.Mesh(braceStrutUnitGeo, duramoldTrimMat);
+    mesh.applyMatrix4(_strutMat);
+    staticExtBuilder.add(mesh);
+  };
 
   for (const side of [-1, 1] as const) {
     const fx = side * 36.8;
@@ -1953,21 +1963,23 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     staticExtBuilder.add(fMesh);
     appendGeometryToRaw(extOccPos, extOccIdx, floatOccBase, fMat);
 
-    // Smooth streamlined teardrop main strut + twin diagonal bracing struts
+    // Smooth streamlined teardrop main vertical strut + V-shaped bipod bracing struts (pontoon crown -> wing underside!)
     const mainStrut = new THREE.Mesh(floatStrutGeo, duramoldMat);
-    mainStrut.position.set(fx, 5.55, fzOff + 1.2);
+    mainStrut.position.set(fx, 5.6, fzOff + 1.2);
     staticExtBuilder.add(mainStrut);
-    appendBoxToRaw(extOccPos, extOccIdx, 0.52, 8.1, 2.0, fx, 5.55, fzOff + 1.2);
+    appendBoxToRaw(extOccPos, extOccIdx, 0.52, 8.2, 2.0, fx, 5.6, fzOff + 1.2);
 
-    const braceIn = new THREE.Mesh(braceStrutGeo, duramoldTrimMat);
-    braceIn.position.set(fx - side * 2.1, 5.65, fzOff + 1.1);
-    braceIn.rotation.z = -side * 0.44;
-    staticExtBuilder.add(braceIn);
-
-    const braceOut = new THREE.Mesh(braceStrutGeo, duramoldTrimMat);
-    braceOut.position.set(fx + side * 1.9, 5.75, fzOff + 1.1);
-    braceOut.rotation.z = side * 0.4;
-    staticExtBuilder.add(braceOut);
+    const braceZ = fzOff + 1.1;
+    // Inboard V-strut: anchors inside pontoon crown -> fans upward & inboard into wing underside
+    addOrientedBraceStrut(
+      new THREE.Vector3(fx - side * 0.22, 1.5, braceZ),
+      new THREE.Vector3(fx - side * 4.1, 9.6, braceZ)
+    );
+    // Outboard V-strut: anchors inside pontoon crown -> fans upward & outboard into wing underside
+    addOrientedBraceStrut(
+      new THREE.Vector3(fx + side * 0.22, 1.5, braceZ),
+      new THREE.Vector3(fx + side * 3.8, 9.9, braceZ)
+    );
   }
 
   // --------------------------------------------------------------------------
@@ -2083,17 +2095,17 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     }
   }
 
-  // Interior birchwood wall paneling along lower hold (skirt below portholes + continuous upper header above portholes)
+  // Interior birchwood wall paneling along lower hold (butts cleanly at y=3.63 & y=4.87 -> ZERO pier coplanars!)
   for (const side of [-1, 1] as const) {
     const px = side * 3.22;
     if (side > 0) {
-      addIntBox(0.06, 1.12, 35.2, px, CARGO_DECK_LOCAL_Y + 0.56, 7.6, birchMat);
+      addIntBox(0.06, 1.08, 35.2, px, 3.09, 7.6, birchMat);
     } else {
-      addIntBox(0.06, 1.12, 28.6, px, CARGO_DECK_LOCAL_Y + 0.56, 4.0, birchMat);
-      addIntBox(0.06, 1.12, 4.0, px, CARGO_DECK_LOCAL_Y + 0.56, 23.25, birchMat);
+      addIntBox(0.06, 1.08, 28.6, px, 3.09, 4.0, birchMat);
+      addIntBox(0.06, 1.08, 4.0, px, 3.09, 23.25, birchMat);
     }
-    // Continuous birchwood interior upper frieze above portholes & boarding door (y: 4.86..5.35)
-    addIntBox(0.06, 0.52, 35.2, px, 5.12, 7.6, birchMat);
+    // Continuous birchwood interior upper frieze above portholes & boarding door (y: 4.87..5.21)
+    addIntBox(0.06, 0.34, 35.2, px, 5.04, 7.6, birchMat);
   }
 
   // Aft Cargo Hold Bulkhead (z = -10.0, buried cleanly inside walls +/-3.54 & height 2.42..5.40 -> ZERO leaks or poking!)
