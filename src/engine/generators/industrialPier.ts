@@ -584,6 +584,9 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       midMat?: THREE.Material;
       toeBoard?: boolean;
       addCollider?: boolean;
+      colliderHalfThick?: number;
+      colliderMinYOffset?: number;
+      finialMat?: THREE.Material;
     }
   ) => {
     const isAlongZ = Math.abs(bz - az) >= Math.abs(bx - ax);
@@ -646,10 +649,17 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       const px = THREE.MathUtils.lerp(x0, x1, t);
       const py = THREE.MathUtils.lerp(y0, y1, t);
       const pz = THREE.MathUtils.lerp(z0, z1, t);
-      addBox(0.08, railH, 0.08, px, py + railH * 0.5, pz, postMat, 4);
+      const isEnd = pi === 0 || pi === postCount - 1;
+      const pSize = isEnd && opts?.finialMat ? 0.11 : 0.08;
+      addBox(pSize, railH, pSize, px, py + railH * 0.5, pz, postMat, 4);
+      if (isEnd && opts?.finialMat) {
+        addCyl(0.065, 0.065, 0.11, 8, px, py + railH + 0.07, pz, opts.finialMat);
+      }
     }
 
     if (opts?.addCollider) {
+      const halfT = opts.colliderHalfThick ?? 0.14;
+      const minYOff = opts.colliderMinYOffset ?? -0.2;
       const segs = Math.max(1, Math.ceil(horizLen / 5.5));
       for (let si = 0; si < segs; si++) {
         const t0 = si / segs;
@@ -661,15 +671,176 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
         const sy1 = THREE.MathUtils.lerp(y0, y1, t1);
         const sz1 = THREE.MathUtils.lerp(z0, z1, t1);
         colliders.push({
-          minX: Math.min(sx0, sx1) - (isAlongZ ? 0.16 : 0.04),
-          maxX: Math.max(sx0, sx1) + (isAlongZ ? 0.16 : 0.04),
-          minZ: Math.min(sz0, sz1) - (isAlongZ ? 0.04 : 0.16),
-          maxZ: Math.max(sz0, sz1) + (isAlongZ ? 0.04 : 0.16),
-          minY: Math.min(sy0, sy1) - 0.2,
+          minX: Math.min(sx0, sx1) - (isAlongZ ? halfT : 0.04),
+          maxX: Math.max(sx0, sx1) + (isAlongZ ? halfT : 0.04),
+          minZ: Math.min(sz0, sz1) - (isAlongZ ? 0.04 : halfT),
+          maxZ: Math.max(sz0, sz1) + (isAlongZ ? 0.04 : halfT),
+          minY: Math.min(sy0, sy1) + minYOff,
           maxY: Math.max(sy0, sy1) + railH + 0.35,
         });
       }
     }
+  };
+
+  /**
+   * Builds a properly oriented stepped ship companionway flight with sloped carriage soffit,
+   * twin side stringers, individual horizontal treads with anti-slip nosing, matched handrails,
+   * and exact `stairs` walkability registration.
+   */
+  const addShipStairFlight = (spec: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    axis: 'x' | 'z';
+    dir: 1 | -1;
+    yLow: number;
+    yHigh: number;
+    isInterior?: boolean;
+    steps?: number;
+    leftRail?: boolean;
+    rightRail?: boolean;
+  }) => {
+    const { minX, maxX, minZ, maxZ, axis, dir, yLow, yHigh } = spec;
+    const isInt = spec.isInterior ?? false;
+    const cxSt = (minX + maxX) * 0.5;
+    const czSt = (minZ + maxZ) * 0.5;
+    const rise = yHigh - yLow;
+    const run = axis === 'z' ? maxZ - minZ : maxX - minX;
+    const width = axis === 'z' ? maxX - minX : maxZ - minZ;
+    const hyp = Math.hypot(run, rise);
+    const angle = Math.atan2(rise, run);
+    // Exact right-handed Three.js pitch:
+    //   axis === 'z', dir === 1 (+Z rises) -> rx = -angle
+    //   axis === 'z', dir === -1 (-Z rises) -> rx = +angle
+    //   axis === 'x', dir === 1 (+X rises) -> rz = +angle
+    //   axis === 'x', dir === -1 (-X rises) -> rz = -angle
+    const rx = axis === 'z' ? (dir === 1 ? -angle : angle) : 0;
+    const rz = axis === 'x' ? (dir === 1 ? angle : -angle) : 0;
+
+    const carriageMat = isInt ? mahoganyMat : steelDarkMat;
+    const treadMat = isInt ? cabinFloorMat : steelDarkMat;
+    const nosingMat = isInt ? brassMat : safetyYellowMat;
+    const postMat = isInt ? mahoganyMat : shipSuperMat;
+    const topMat = isInt ? brassMat : mahoganyMat;
+    const midMat = isInt ? mahoganyMat : shipSuperMat;
+
+    // Solid carriage soffit + twin side stringer beams
+    const midY = (yLow + yHigh) * 0.5;
+    addBox(
+      axis === 'z' ? width - 0.14 : hyp,
+      0.18,
+      axis === 'z' ? hyp : width - 0.14,
+      cxSt,
+      midY - 0.14,
+      czSt,
+      carriageMat,
+      6,
+      rx,
+      0,
+      rz
+    );
+    const strOff = width * 0.5 - 0.06;
+    for (const sgn of [-1, 1]) {
+      addBox(
+        axis === 'z' ? 0.11 : hyp,
+        0.3,
+        axis === 'z' ? hyp : 0.11,
+        axis === 'z' ? cxSt + sgn * strOff : cxSt,
+        midY - 0.05,
+        axis === 'z' ? czSt : czSt + sgn * strOff,
+        carriageMat,
+        6,
+        rx,
+        0,
+        rz
+      );
+    }
+
+    // Individual horizontal stair treads + gleaming front anti-slip nosing strips
+    const stepCount = spec.steps ?? Math.max(8, Math.min(18, Math.round(rise / 0.28)));
+    const treadRun = run / stepCount;
+    for (let si = 0; si < stepCount; si++) {
+      const f = (si + 0.5) / stepCount;
+      const ty = THREE.MathUtils.lerp(yLow, yHigh, (si + 1) / stepCount) - 0.04;
+      const tPos = dir === 1 ? f : 1 - f;
+      const tx = axis === 'x' ? THREE.MathUtils.lerp(minX, maxX, tPos) : cxSt;
+      const tz = axis === 'z' ? THREE.MathUtils.lerp(minZ, maxZ, tPos) : czSt;
+      addBox(
+        axis === 'z' ? width - 0.16 : treadRun + 0.06,
+        0.07,
+        axis === 'z' ? treadRun + 0.06 : width - 0.16,
+        tx,
+        ty,
+        tz,
+        treadMat,
+        4
+      );
+      const noseLead = -dir * (treadRun * 0.48);
+      addBox(
+        axis === 'z' ? width - 0.2 : 0.05,
+        0.03,
+        axis === 'z' ? 0.05 : width - 0.2,
+        axis === 'x' ? tx + noseLead : tx,
+        ty + 0.035,
+        axis === 'z' ? tz + noseLead : tz,
+        nosingMat,
+        2
+      );
+    }
+
+    // Organized paired handrails (visual guides along stringers, zero shoulder-snag colliders inside stair width)
+    const railH = isInt ? 0.96 : 1.02;
+    const yStart = dir === 1 ? yLow : yHigh;
+    const yEnd = dir === 1 ? yHigh : yLow;
+    if (spec.leftRail !== false) {
+      if (axis === 'z') {
+        addDetailedRailing(minX + 0.06, yStart, minZ, minX + 0.06, yEnd, maxZ, {
+          railH,
+          postStep: 1.6,
+          postMat,
+          topMat,
+          midMat,
+          toeBoard: false,
+          finialMat: isInt ? brassMat : undefined,
+        });
+      } else {
+        addDetailedRailing(minX, yStart, minZ + 0.06, maxX, yEnd, minZ + 0.06, {
+          railH,
+          postStep: 1.6,
+          postMat,
+          topMat,
+          midMat,
+          toeBoard: false,
+          finialMat: isInt ? brassMat : undefined,
+        });
+      }
+    }
+    if (spec.rightRail !== false) {
+      if (axis === 'z') {
+        addDetailedRailing(maxX - 0.06, yStart, minZ, maxX - 0.06, yEnd, maxZ, {
+          railH,
+          postStep: 1.6,
+          postMat,
+          topMat,
+          midMat,
+          toeBoard: false,
+          finialMat: isInt ? brassMat : undefined,
+        });
+      } else {
+        addDetailedRailing(minX, yStart, maxZ - 0.06, maxX, yEnd, maxZ - 0.06, {
+          railH,
+          postStep: 1.6,
+          postMat,
+          topMat,
+          midMat,
+          toeBoard: false,
+          finialMat: isInt ? brassMat : undefined,
+        });
+      }
+    }
+
+    stairs.push({ minX, maxX, minZ, maxZ, axis, dir, yLow, yHigh });
   };
 
   /** Builds a rectangular deck/ceiling slab with a clean rectangular stairwell opening cut out visually and in `floors`. */
@@ -1713,11 +1884,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   addDetailedRailing(shipCx - 8.05, fcY, 153.5, shipCx + 4.9, fcY, 153.5, { railH: 1.02, postStep: 2.2, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
   floors.push({ minX: shipCx - 8.0, maxX: shipCx + 8.0, minZ: 139.2, maxZ: 153.6, y: fcY });
   // Forecastle Access Stairs cleanly on the fore-deck apron (z ∈ [153.4, 157.8], completely clear of Hold 1 & North ladder!)
-  const fcStPitch = Math.atan2(fcY - deckY, 4.4);
-  addBox(2.2, 0.24, Math.hypot(4.4, fcY - deckY), shipCx + 6.1, (deckY + fcY) * 0.5, 155.6, steelDarkMat, 4, fcStPitch, 0, 0);
-  addDetailedRailing(shipCx + 5.04, fcY, 153.4, shipCx + 5.04, deckY, 157.8, { railH: 1.0, postStep: 1.5, postMat: steelDarkMat, topMat: brassMat, toeBoard: false });
-  addDetailedRailing(shipCx + 7.16, fcY, 153.4, shipCx + 7.16, deckY, 157.8, { railH: 1.0, postStep: 1.5, postMat: steelDarkMat, topMat: brassMat, toeBoard: false });
-  stairs.push({
+  addShipStairFlight({
     minX: shipCx + 5.0,
     maxX: shipCx + 7.2,
     minZ: 153.4,
@@ -1726,7 +1893,13 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     dir: -1,
     yLow: deckY,
     yHigh: fcY,
+    steps: 9,
   });
+  // Coiled hemp mooring hawsers resting neatly on port & starboard forecastle deck
+  for (const sgn of [-1, 1]) {
+    addCyl(0.58, 0.62, 0.22, 10, shipCx + sgn * 5.4, fcY + 0.11, 148.0, pierTimberMat);
+    addCyl(0.28, 0.28, 0.24, 8, shipCx + sgn * 5.4, fcY + 0.12, 148.0, steelDarkMat);
+  }
   // Detailed Steam Anchor Windlass, Twin Anchor Chains, Hawsepipes, Brass Ship's Bell & Forward Derrick Mast with Crow's Nest!
   addBox(5.2, 1.15, 2.2, shipCx, fcY + 0.58, 144.2, steelDarkMat, 4);
   addCyl(0.68, 0.68, 6.2, 10, shipCx, fcY + 1.05, 144.2, steelRustMat, 0, 0, Math.PI * 0.5);
@@ -1816,18 +1989,33 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       addCyl(0.26, 0.26, 0.18, 10, shipCx + sgn * 13.06, deckY + 2.15, pzPort, warmWinMat, 0, 0, Math.PI * 0.5);
     }
   }
-  // Tier 1 ceiling / Boat Deck roof slab (y = 13.3m) with clean stairwell opening for Interior Stair #1 (x ∈ [shipCx+0.45, shipCx+2.55], z ∈ [368.3, 375.5])!
-  const st1Hx0 = shipCx + 0.45;
-  const st1Hx1 = shipCx + 2.55;
-  const st1Hz0 = 368.3;
-  const st1Hz1 = 375.5;
-  addSlabWithOpening(shipCx - 13.3, shipCx + 13.3, aftZ - 16.3, aftZ + 16.3, 13.42, 0.28, st1Hx0, st1Hx1, st1Hz0, st1Hz1, shipDeckMat, 13.3, true);
+  // Tier 1 ceiling / Boat Deck roof slab (topY = 13.30m — cleanly below Tier 2's 13.34m teak floor!) with stairwell opening for Interior Stair #1!
+  const st1Hx0 = shipCx + 0.4;
+  const st1Hx1 = shipCx + 2.6;
+  const st1Hz0 = 367.8;
+  const st1Hz1 = 375.6;
+  addSlabWithOpening(shipCx - 13.3, shipCx + 13.3, aftZ - 16.3, aftZ + 16.3, 13.3, 0.24, st1Hx0, st1Hx1, st1Hz0, st1Hz1, shipDeckMat, 13.3, true);
   // Interior Staircase #1 (Tier 1 9.24m -> Tier 2 13.34m, climbing SOUTH along Z inside central-starboard foyer!)
-  const inSt1Pitch = -Math.atan2(13.34 - cabFloorY, 7.0);
-  addBox(1.85, 0.22, Math.hypot(7.0, 13.34 - cabFloorY), shipCx + 1.5, (cabFloorY + 13.34) * 0.5, 372.0, mahoganyMat, 6, inSt1Pitch, 0, 0);
-  addDetailedRailing(shipCx + 0.62, cabFloorY, 368.5, shipCx + 0.62, 13.34, 375.5, { railH: 0.96, postStep: 1.6, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false });
-  addDetailedRailing(shipCx + 2.38, cabFloorY, 368.5, shipCx + 2.38, 13.34, 375.5, { railH: 0.96, postStep: 1.6, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false });
-  stairs.push({ minX: shipCx + 0.55, maxX: shipCx + 2.45, minZ: 368.5, maxZ: 375.5, axis: 'z', dir: 1, yLow: cabFloorY, yHigh: 13.34 });
+  addShipStairFlight({
+    minX: shipCx + 0.5,
+    maxX: shipCx + 2.5,
+    minZ: 368.0,
+    maxZ: 375.6,
+    axis: 'z',
+    dir: 1,
+    yLow: cabFloorY,
+    yHigh: 13.34,
+    isInterior: true,
+    steps: 15,
+  });
+  // Exposed white-painted marine steel deckhead ceiling beams & brass wall sconces flanking North entrance!
+  for (const bzBeam of [363.8, 368.8, 375.0, 381.0, 387.2]) {
+    addBox(25.2, 0.22, 0.26, shipCx, cabTopY - 0.22, bzBeam, shipSuperMat, 8);
+  }
+  for (const sgn of [-1, 1]) {
+    addBox(0.18, 0.32, 0.14, shipCx + sgn * 2.15, cabFloorY + 2.1, aftZ - 15.5, brassMat, 2);
+    addCyl(0.08, 0.08, 0.16, 6, shipCx + sgn * 2.15, cabFloorY + 2.28, aftZ - 15.44, warmWinMat);
+  }
   // Interior cream wainscoting trim & mahogany dado rail along forward interior walls
   addBox(11.0, 1.05, 0.08, shipCx - 7.3, cabFloorY + 0.52, aftZ - 15.52, mahoganyMat, 8);
   addBox(11.0, 1.05, 0.08, shipCx + 7.3, cabFloorY + 0.52, aftZ - 15.52, mahoganyMat, 8);
@@ -1853,12 +2041,18 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       maxY: cabFloorY + 1.2,
     });
   }
-  // Ship's Galley Cast-Iron Coal Range, Glowing Firebox, Flue & Prep Counter along Port bulkhead (z = 363.2)
+  // Ship's Galley Cast-Iron Coal Range, Glowing Firebox, Overhead Copper Pot Rack & Prep Counter along Port bulkhead (z = 363.2)
   addBox(1.5, 0.95, 4.4, shipCx - 11.7, cabFloorY + 0.48, 363.2, steelDarkMat, 6);
   addBox(0.14, 0.42, 1.3, shipCx - 10.92, cabFloorY + 0.46, 363.2, galleyFireMat, 2); // Warm glowing coal stove firebox!
   addCyl(0.24, 0.28, 3.0, 8, shipCx - 11.8, cabFloorY + 2.4, 363.2, steelDarkMat); // Stove exhaust chimney
   addCyl(0.26, 0.24, 0.34, 8, shipCx - 11.5, cabFloorY + 1.12, 362.2, brassMat); // Copper galley stockpot
   addCyl(0.2, 0.22, 0.26, 8, shipCx - 11.5, cabFloorY + 1.08, 364.1, brassMat); // Copper kettle
+  // Overhead hanging copper saucepan rack & oak butcher prep block
+  addBox(0.12, 0.1, 3.2, shipCx - 11.2, cabFloorY + 2.75, 363.2, steelDarkMat, 2);
+  for (const pzPan of [362.1, 362.8, 363.5, 364.2]) {
+    addCyl(0.16, 0.16, 0.08, 8, shipCx - 11.2, cabFloorY + 2.45, pzPan, brassMat, 0, 0, Math.PI * 0.5);
+  }
+  addBox(1.1, 0.88, 1.4, shipCx - 11.7, cabFloorY + 0.44, 372.4, pierTimberMat, 4);
   colliders.push({ minX: shipCx - 12.6, maxX: shipCx - 10.8, minZ: 360.9, maxZ: 365.6, minY: cabFloorY, maxY: cabFloorY + 1.6 });
 
   // --- ROOM 2 (Starboard-Forward): OFFICERS' WARDROOM & LOUNGE (x ∈ [shipCx + 3.2, shipCx + 12.0], z ∈ [361.5, 374.5]) ---
@@ -1876,9 +2070,11 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     }
   }
   colliders.push({ minX: shipCx + 4.8, maxX: shipCx + 9.6, minZ: 366.6, maxZ: 369.4, minY: cabFloorY, maxY: cabFloorY + 1.3 });
-  // Starboard-forward built-in Ship's Log Bookcase & Brass Clock/Barometer
+  // Starboard-forward built-in Ship's Log Bookcase, Brass Clock/Barometer & Sideboard Cabinet
   addBox(1.1, 2.2, 3.6, shipCx + 11.9, cabFloorY + 1.1, 363.2, mahoganyMat, 6);
+  addBox(3.2, 0.96, 0.85, shipCx + 7.2, cabFloorY + 0.48, aftZ - 15.1, mahoganyMat, 4); // Mahogany sideboard credenza
   addCyl(0.28, 0.28, 0.12, 10, shipCx + 7.2, cabFloorY + 2.25, aftZ - 15.5, brassMat, Math.PI * 0.5, 0, 0); // Ship's clock
+  addCyl(0.22, 0.22, 0.12, 10, shipCx + 8.3, cabFloorY + 2.25, aftZ - 15.5, brassMat, Math.PI * 0.5, 0, 0); // Aneroid barometer
   colliders.push({ minX: shipCx + 11.3, maxX: shipCx + 12.6, minZ: 361.3, maxZ: 365.1, minY: cabFloorY, maxY: cabFloorY + 2.3 });
 
   // --- ROOM 3 (Aft-Port & Aft-Starboard): CREW BERTHING BUNK CABINS (z ∈ [376.0, 390.0]) ---
@@ -1922,6 +2118,10 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     addCyl(0.18, 0.18, 0.08, 8, shipCx + gx, cabFloorY + 1.9, 377.9, brassMat, Math.PI * 0.5, 0, 0);
     addCyl(0.14, 0.14, 0.1, 8, shipCx + gx, cabFloorY + 1.9, 377.88, gaugeGlowMat, Math.PI * 0.5, 0, 0);
   }
+  // Brass Builder's Plaque & Red Fire-Hose Reel mounted on Engine Trunk casing!
+  addBox(1.85, 0.44, 0.08, shipCx, cabFloorY + 2.85, 377.98, brassMat, 4);
+  addCyl(0.36, 0.36, 0.22, 10, shipCx - 3.14, cabFloorY + 1.55, 380.2, lifeRingMat, 0, 0, Math.PI * 0.5);
+  addCyl(0.16, 0.2, 0.34, 8, shipCx - 3.24, cabFloorY + 0.42, 381.4, lifeRingMat); // Red fire bucket
 
   // Dim atmospheric warm brass bulkhead/ceiling cage lamps inside the Tier 1 ship cabin
   for (const [lxCab, lzCab] of [
@@ -1952,18 +2152,24 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   const t2MaxZ = aftZ + 13.0; // 389.0
   const t2T = 0.38;
 
-  // Tier 2 warm teak interior floor (cut cleanly around Stair #1 stairwell!)
-  addSlabWithOpening(t2MinX + 0.25, t2MaxX - 0.25, t2MinZ + 0.25, t2MaxZ - 0.25, t2Y, 0.08, st1Hx0, st1Hx1, st1Hz0, st1Hz1, cabinFloorMat, t2Y);
-  // Stair #1 safety railing up on Tier 2 (open on South landing z = st1Hz1!)
-  addDetailedRailing(st1Hx0, t2Y, st1Hz0, st1Hx0, t2Y, st1Hz1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true });
-  addDetailedRailing(st1Hx1, t2Y, st1Hz0, st1Hx1, t2Y, st1Hz1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true });
-  addDetailedRailing(st1Hx0, t2Y, st1Hz0, st1Hx1, t2Y, st1Hz0, { railH: 0.96, postStep: 1.2, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true });
+  // Tier 2 warm teak interior floor (topY = 13.34m sits 4cm proud of 13.30m Boat Deck, cut cleanly around Stair #1!)
+  addSlabWithOpening(t2MinX + 0.25, t2MaxX - 0.25, t2MinZ + 0.25, t2MaxZ - 0.25, t2Y, 0.06, st1Hx0, st1Hx1, st1Hz0, st1Hz1, cabinFloorMat, t2Y);
+  // Organized Stair #1 stairwell guardrails placed 10cm OUTSIDE opening with elevated minY so climbing never snags shoulders!
+  addDetailedRailing(st1Hx0 - 0.1, t2Y, st1Hz0 - 0.1, st1Hx0 - 0.1, t2Y, st1Hz1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
+  addDetailedRailing(st1Hx1 + 0.1, t2Y, st1Hz0 - 0.1, st1Hx1 + 0.1, t2Y, st1Hz1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
+  addDetailedRailing(st1Hx0 - 0.1, t2Y, st1Hz0 - 0.1, st1Hx1 + 0.1, t2Y, st1Hz0 - 0.1, { railH: 0.96, postStep: 1.2, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
 
-  // Tier 2 Pierced Exterior Walls: North promenade door (x=shipCx), Port & Starboard boat-deck doors (z=372.0), solid South wall
+  // Tier 2 Pierced Exterior Walls: North promenade door (x=shipCx), Port & Starboard boat-deck doors (z=372.1), solid South wall
   addCabinWallSeg(9.1, t2H, t2T, shipCx - 5.95, 13.3, t2MinZ + t2T * 0.5);
   addCabinWallSeg(9.1, t2H, t2T, shipCx + 5.95, 13.3, t2MinZ + t2T * 0.5);
   addCabinWallSeg(2.8, t2H - 2.6, t2T, shipCx, 13.3 + 2.6, t2MinZ + t2T * 0.5);
   addCabinWallSeg(21.0, t2H, t2T, shipCx, 13.3, t2MaxZ - t2T * 0.5);
+  // Mahogany interior wainscoting & white ceiling deck beams inside Tier 2
+  addBox(8.6, 0.98, 0.08, shipCx - 5.95, t2Y + 0.49, t2MinZ + t2T + 0.04, mahoganyMat, 6);
+  addBox(8.6, 0.98, 0.08, shipCx + 5.95, t2Y + 0.49, t2MinZ + t2T + 0.04, mahoganyMat, 6);
+  for (const bzT2 of [367.8, 373.0, 378.5, 384.5]) {
+    addBox(20.2, 0.2, 0.24, shipCx, 16.86, bzT2, shipSuperMat, 8);
+  }
   for (const sgn of [-1, 1]) {
     const wxT2 = shipCx + sgn * (10.5 - t2T * 0.5);
     addCabinWallSeg(t2T, t2H, 5.8, wxT2, 13.3, 368.1); // z = 365.2..371.0
@@ -1975,14 +2181,24 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     }
   }
   // Tier 2 Interior Furnishings: Captain's Saloon (Port), Officers' Staterooms (Starboard) & Engine Uptake Casing (Aft)
-  // Captain's Mahogany Writing Desk, Armchair & Lounge Sofa (Port: x ∈ [shipCx - 9.8, shipCx - 3.6], z ∈ [366..377])
+  // Crimson woven saloon rug, Captain's Mahogany Writing Desk, Coffee Table, Brass Globe & Lounge Settee (Port)
+  addBox(4.2, 0.02, 7.6, shipCx - 7.6, t2Y + 0.015, 372.0, bunkWoolMat, 6);
   addBox(2.4, 0.84, 1.15, shipCx - 7.8, t2Y + 0.42, 368.2, mahoganyMat, 6);
   addBox(1.4, 0.03, 0.85, shipCx - 7.8, t2Y + 0.86, 368.2, chartMat, 4);
   addCyl(0.06, 0.1, 0.38, 6, shipCx - 8.6, t2Y + 1.03, 368.0, brassMat);
   addCyl(0.12, 0.2, 0.14, 8, shipCx - 8.6, t2Y + 1.24, 368.0, gaugeGlowMat);
+  // Mahogany coffee table & brass ship's globe in front of Captain's settee
+  addBox(1.6, 0.48, 0.78, shipCx - 7.4, t2Y + 0.24, 373.8, mahoganyMat, 4);
+  addCyl(0.18, 0.18, 0.32, 8, shipCx - 7.4, t2Y + 0.64, 373.8, brassMat);
   addBox(3.2, 0.46, 1.0, shipCx - 7.4, t2Y + 0.23, 375.6, bunkWoolMat, 4); // Captain's leather/wool settee
   addBox(3.2, 0.58, 0.24, shipCx - 7.4, t2Y + 0.68, 376.0, bunkWoolMat, 4);
-  colliders.push({ minX: shipCx - 9.2, maxX: shipCx - 6.4, minZ: 367.5, maxZ: 368.9, minY: t2Y, maxY: t2Y + 1.4 });
+  // Port-aft mahogany wardrobe cabinet & nautical wall chart
+  addBox(1.2, 2.25, 2.6, shipCx - 9.4, t2Y + 1.12, 383.5, mahoganyMat, 4);
+  colliders.push(
+    { minX: shipCx - 9.2, maxX: shipCx - 6.4, minZ: 367.5, maxZ: 368.9, minY: t2Y, maxY: t2Y + 1.4 },
+    { minX: shipCx - 9.1, maxX: shipCx - 5.7, minZ: 375.0, maxZ: 376.2, minY: t2Y, maxY: t2Y + 1.1 },
+    { minX: shipCx - 10.1, maxX: shipCx - 8.7, minZ: 382.1, maxZ: 384.9, minY: t2Y, maxY: t2Y + 2.3 }
+  );
   // First Mate & Chief Engineer Single Berths & Desks (Starboard: x ∈ [shipCx + 5.2, shipCx + 9.8], z ∈ [367..386])
   for (const bzOff of [368.2, 377.5, 383.8]) {
     addBox(1.35, 0.58, 2.35, shipCx + 9.0, t2Y + 0.29, bzOff, mahoganyMat, 4);
@@ -1990,26 +2206,42 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     addBox(0.9, 0.12, 0.45, shipCx + 9.0, t2Y + 0.78, bzOff - 0.8, pillowMat, 2);
     colliders.push({ minX: shipCx + 8.2, maxX: shipCx + 9.8, minZ: bzOff - 1.25, maxZ: bzOff + 1.25, minY: t2Y, maxY: t2Y + 1.2 });
   }
-  // Tier 2 Aft Engine Uptake Trunk (z = 378.5..386.0)
+  // Tier 2 Aft Engine Uptake Trunk (z = 378.5..386.0) + Hanging Brass Ceiling Lamps
   addBox(5.6, t2H, 7.4, shipCx, 13.3 + t2H * 0.5, 382.2, steelDarkMat, 10);
   colliders.push({ minX: shipCx - 2.9, maxX: shipCx + 2.9, minZ: 378.4, maxZ: 386.0, minY: t2Y, maxY: 17.1 });
+  for (const [lxT2, lzT2] of [
+    [shipCx - 6.8, 371.5],
+    [shipCx + 5.6, 372.5],
+    [shipCx - 5.8, 382.5],
+    [shipCx + 5.6, 382.5],
+  ] as const) {
+    addCyl(0.14, 0.2, 0.16, 8, lxT2, 16.82, lzT2, brassMat);
+    addCyl(0.09, 0.09, 0.12, 6, lxT2, 16.7, lzT2, warmWinMat);
+  }
   lightAnchors.push(
     { worldPos: new THREE.Vector3(shipCx - 5.2, 16.5, 371.5), color: 0xe2b878, baseIntensity: 0.32, distance: 15, decay: 1.95, phase: 1.8, isUnderground: false },
     { worldPos: new THREE.Vector3(shipCx + 5.2, 16.5, 373.0), color: 0xe2b878, baseIntensity: 0.32, distance: 15, decay: 1.95, phase: 2.9, isUnderground: false }
   );
 
-  // Tier 2 Ceiling / Tier 3 Deck Roof Slab (y = 17.1m) with clean stairwell opening for Interior Stair #2 (x ∈ [shipCx-5.2, shipCx-3.1], z ∈ [369.0, 375.6])!
+  // Tier 2 Ceiling / Tier 3 Deck Roof Slab (topY = 17.10m — cleanly below Tier 3's 17.14m teak floor!) with stairwell opening for Interior Stair #2!
   const st2Hx0 = shipCx - 5.2;
-  const st2Hx1 = shipCx - 3.1;
-  const st2Hz0 = 369.0;
-  const st2Hz1 = 375.6;
-  addSlabWithOpening(shipCx - 10.8, shipCx + 10.8, aftZ - 11.3, aftZ + 13.3, 17.22, 0.26, st2Hx0, st2Hx1, st2Hz0, st2Hz1, shipDeckMat, 17.1, true);
+  const st2Hx1 = shipCx - 3.0;
+  const st2Hz0 = 368.6;
+  const st2Hz1 = 375.8;
+  addSlabWithOpening(shipCx - 10.8, shipCx + 10.8, aftZ - 11.3, aftZ + 13.3, 17.1, 0.24, st2Hx0, st2Hx1, st2Hz0, st2Hz1, shipDeckMat, 17.1, true);
   // Interior Staircase #2 (Tier 2 13.34m -> Tier 3 17.14m, climbing NORTH along Z, cleanly west of Stair #3 foot!)
-  const inSt2Pitch = Math.atan2(17.14 - t2Y, 6.4);
-  addBox(1.85, 0.22, Math.hypot(6.4, 17.14 - t2Y), shipCx - 4.15, (t2Y + 17.14) * 0.5, 372.2, mahoganyMat, 6, inSt2Pitch, 0, 0);
-  addDetailedRailing(shipCx - 5.03, 17.14, 369.0, shipCx - 5.03, t2Y, 375.4, { railH: 0.96, postStep: 1.6, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false });
-  addDetailedRailing(shipCx - 3.27, 17.14, 369.0, shipCx - 3.27, t2Y, 375.4, { railH: 0.96, postStep: 1.6, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false });
-  stairs.push({ minX: shipCx - 5.1, maxX: shipCx - 3.2, minZ: 369.0, maxZ: 375.4, axis: 'z', dir: -1, yLow: t2Y, yHigh: 17.14 });
+  addShipStairFlight({
+    minX: shipCx - 5.1,
+    maxX: shipCx - 3.1,
+    minZ: 368.6,
+    maxZ: 375.6,
+    axis: 'z',
+    dir: -1,
+    yLow: t2Y,
+    yHigh: 17.14,
+    isInterior: true,
+    steps: 14,
+  });
 
   // ===========================================================================
   // TIER 3 HOLLOW WALKABLE CAPTAIN'S SEA CABIN & RADIO/CHART ROOM (y = 17.14..21.0m)
@@ -2023,11 +2255,11 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   const t3MaxZ = aftZ + 7.0; // 383.0
   const t3T = 0.36;
 
-  addSlabWithOpening(t3MinX + 0.25, t3MaxX - 0.25, t3MinZ + 0.25, t3MaxZ - 0.25, t3Y, 0.08, st2Hx0, st2Hx1, st2Hz0, st2Hz1, cabinFloorMat, t3Y);
-  // Stair #2 safety railing up on Tier 3 (open on North landing z = st2Hz0!)
-  addDetailedRailing(st2Hx0, t3Y, st2Hz0, st2Hx0, t3Y, st2Hz1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true });
-  addDetailedRailing(st2Hx1, t3Y, st2Hz0, st2Hx1, t3Y, st2Hz1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true });
-  addDetailedRailing(st2Hx0, t3Y, st2Hz1, st2Hx1, t3Y, st2Hz1, { railH: 0.96, postStep: 1.2, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true });
+  addSlabWithOpening(t3MinX + 0.25, t3MaxX - 0.25, t3MinZ + 0.25, t3MaxZ - 0.25, t3Y, 0.06, st2Hx0, st2Hx1, st2Hz0, st2Hz1, cabinFloorMat, t3Y);
+  // Organized Stair #2 stairwell guardrails placed 10cm OUTSIDE opening (open on North landing z = st2Hz0!)
+  addDetailedRailing(st2Hx0 - 0.1, t3Y, st2Hz0, st2Hx0 - 0.1, t3Y, st2Hz1 + 0.1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
+  addDetailedRailing(st2Hx1 + 0.1, t3Y, st2Hz0, st2Hx1 + 0.1, t3Y, st2Hz1 + 0.1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
+  addDetailedRailing(st2Hx0 - 0.1, t3Y, st2Hz1 + 0.1, st2Hx1 + 0.1, t3Y, st2Hz1 + 0.1, { railH: 0.96, postStep: 1.2, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
 
   // Tier 3 Pierced Exterior Walls: North door (x=shipCx), Starboard door (z=370.5), Port & South walls
   addCabinWallSeg(6.95, t3H, t3T, shipCx - 4.78, 17.1, t3MinZ + t3T * 0.5);
@@ -2038,18 +2270,34 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   addCabinWallSeg(t3T, t3H, 3.3, t3MaxX - t3T * 0.5, 17.1, 367.85);
   addCabinWallSeg(t3T, t3H, 11.2, t3MaxX - t3T * 0.5, 17.1, 377.2);
   addCabinWallSeg(t3T, t3H - 2.5, 2.2, t3MaxX - t3T * 0.5, 17.1 + 2.5, 370.5);
+  // Tier 3 Interior Wainscoting, Ceiling Beams, Brass Voice-Tube Pipe & Wall Chart!
+  for (const bzT3 of [369.0, 374.5, 379.5]) {
+    addBox(15.6, 0.2, 0.22, shipCx, 20.68, bzT3, shipSuperMat, 8);
+  }
+  addBox(15.5, 0.92, 0.08, shipCx, t3Y + 0.46, t3MaxZ - t3T - 0.04, mahoganyMat, 8);
+  addBox(3.4, 1.6, 0.08, shipCx - 0.5, t3Y + 1.85, t3MaxZ - t3T - 0.06, chartMat, 4); // Framed Atlantic wall chart
+  addCyl(0.08, 0.08, 3.6, 8, shipCx + 3.2, t3Y + 1.8, 368.4, brassMat); // Brass voice-tube pipe up to Wheelhouse!
+  addCyl(0.14, 0.2, 0.16, 8, shipCx, 20.65, 370.2, brassMat);
+  addCyl(0.09, 0.09, 0.12, 6, shipCx, 20.53, 370.2, warmWinMat);
   // Tier 3 Furnishings: Captain's Night Sea Berth (Aft-Port) + Large Chart/Plotting Table & Shortwave Radio Racks (Starboard)
   addBox(1.4, 0.58, 2.4, shipCx - 6.8, t3Y + 0.29, 378.5, mahoganyMat, 4);
   addBox(1.3, 0.16, 2.3, shipCx - 6.8, t3Y + 0.66, 378.5, bunkWoolMat, 4);
   addBox(0.95, 0.12, 0.45, shipCx - 6.8, t3Y + 0.78, 377.7, pillowMat, 2);
-  colliders.push({ minX: shipCx - 7.6, maxX: shipCx - 6.0, minZ: 377.2, maxZ: 379.8, minY: t3Y, maxY: t3Y + 1.2 });
+  addBox(0.62, 0.68, 0.62, shipCx - 6.8, t3Y + 0.34, 380.4, mahoganyMat, 2); // Sea nightstand
+  colliders.push({ minX: shipCx - 7.6, maxX: shipCx - 6.0, minZ: 377.2, maxZ: 380.8, minY: t3Y, maxY: t3Y + 1.2 });
   // Starboard Radio & Weather Plotting Room
   addBox(2.8, 0.92, 1.5, shipCx + 5.2, t3Y + 0.46, 368.4, mahoganyMat, 6);
   addBox(2.3, 0.03, 1.15, shipCx + 5.2, t3Y + 0.94, 368.4, chartMat, 4);
   addBox(2.6, 2.0, 0.85, shipCx + 5.2, t3Y + 1.0, 376.4, steelDarkMat, 6); // Shortwave radio rack
   addBox(0.6, 0.35, 0.08, shipCx + 4.6, t3Y + 1.45, 375.94, gaugeGlowMat, 2);
   addBox(0.6, 0.35, 0.08, shipCx + 5.8, t3Y + 1.45, 375.94, warmWinMat, 2);
-  colliders.push({ minX: shipCx + 3.7, maxX: shipCx + 6.7, minZ: 367.6, maxZ: 369.2, minY: t3Y, maxY: t3Y + 1.3 });
+  addBox(2.4, 0.08, 0.55, shipCx + 5.2, t3Y + 0.82, 375.7, mahoganyMat, 4); // Radio operator key desk ledge
+  addBox(0.24, 0.08, 0.14, shipCx + 5.2, t3Y + 0.9, 375.65, brassMat, 2); // Brass Morse telegraph key
+  addCyl(0.24, 0.24, 0.54, 8, shipCx + 5.2, t3Y + 0.27, 374.8, steelDarkMat); // Radio operator swivel stool
+  colliders.push(
+    { minX: shipCx + 3.7, maxX: shipCx + 6.7, minZ: 367.6, maxZ: 369.2, minY: t3Y, maxY: t3Y + 1.3 },
+    { minX: shipCx + 3.8, maxX: shipCx + 6.6, minZ: 375.4, maxZ: 377.0, minY: t3Y, maxY: t3Y + 2.1 }
+  );
   lightAnchors.push(
     { worldPos: new THREE.Vector3(shipCx, 20.3, 370.2), color: 0xe2b878, baseIntensity: 0.3, distance: 14, decay: 1.95, phase: 0.9, isUnderground: false }
   );
@@ -2063,15 +2311,25 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     if (Math.abs(wx) > 2.0 && Math.abs(wx) <= 8.0) addBox(1.2, 0.9, 0.16, shipCx + wx, 15.3, aftZ - 11.08, warmWinMat, 4);
     if (Math.abs(wx) > 2.0 && Math.abs(wx) <= 6.0) addBox(1.2, 0.9, 0.16, shipCx + wx, 19.2, aftZ - 10.08, warmWinMat, 4);
   }
-  // Tier 1 Boat Deck & Tier 2 Promenade detailed white maritime railings with stanchions!
-  addDetailedRailing(shipCx - 13.1, 13.3, aftZ - 16.1, shipCx + 10.3, 13.3, aftZ - 16.1, { railH: 1.04, postStep: 2.2, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+
+  // Organized Tier 1 Boat Deck Perimeter Railings (cleanly open at Exterior Flight 1 top x ∈ [shipCx + 10.45, shipCx + 12.55]!)
+  addDetailedRailing(shipCx - 13.1, 13.3, aftZ - 16.1, shipCx + 10.42, 13.3, aftZ - 16.1, { railH: 1.04, postStep: 2.2, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx + 12.58, 13.3, aftZ - 16.1, shipCx + 13.1, 13.3, aftZ - 16.1, { railH: 1.04, postStep: 1.0, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
   addDetailedRailing(shipCx - 13.1, 13.3, aftZ - 16.1, shipCx - 13.1, 13.3, aftZ + 16.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
   addDetailedRailing(shipCx + 13.1, 13.3, aftZ - 16.1, shipCx + 13.1, 13.3, aftZ + 16.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
   addDetailedRailing(shipCx - 13.1, 13.3, aftZ + 16.0, shipCx + 13.1, 13.3, aftZ + 16.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  // Tier 2 promenade railings (open at Flight 2 top landing x ∈ [shipCx + 7.4, shipCx + 9.6])
-  addDetailedRailing(shipCx - 10.6, 17.1, aftZ - 11.1, shipCx + 7.3, 17.1, aftZ - 11.1, { railH: 1.04, postStep: 2.2, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  addDetailedRailing(shipCx - 10.6, 17.1, aftZ - 11.1, shipCx - 10.6, 17.1, aftZ + 13.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  addDetailedRailing(shipCx + 10.6, 17.1, aftZ - 8.5, shipCx + 10.6, 17.1, aftZ + 13.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+
+  // Tier 2 NE Balcony Landing (grounded on structural steel column!) connecting reoriented Exterior Flight 2 -> Tier 2 Promenade & Flight 3!
+  addBox(1.8, 0.24, 3.0, shipCx + 10.1, 17.0, 363.5, shipDeckMat, 6);
+  addBox(0.28, 3.7, 0.28, shipCx + 10.72, 15.15, 362.18, shipSuperMat, 4); // Structural corner stanchion down to Boat Deck!
+  floors.push({ minX: shipCx + 9.2, maxX: shipCx + 10.9, minZ: 362.0, maxZ: 365.2, y: 17.1 });
+  // Organized Tier 2 Promenade & NE Balcony Railings (cleanly open at Flight 2 west entry & Flight 3 east exit!)
+  addDetailedRailing(shipCx - 10.6, 17.1, 364.85, shipCx + 9.15, 17.1, 364.85, { railH: 1.04, postStep: 2.2, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx + 9.3, 17.1, 362.05, shipCx + 10.8, 17.1, 362.05, { railH: 1.04, postStep: 1.5, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx + 10.8, 17.1, 362.05, shipCx + 10.8, 17.1, 365.05, { railH: 1.04, postStep: 1.5, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx - 10.6, 17.1, 364.85, shipCx - 10.6, 17.1, 389.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx + 10.6, 17.1, 367.25, shipCx + 10.6, 17.1, 389.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx - 10.6, 17.1, 389.0, shipCx + 10.6, 17.1, 389.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
 
   // --- WALKABLE PANORAMIC NAVIGATION BRIDGE & WHEELHOUSE INTERIOR (y = 21.0..24.3m) ---
   const brY = INDUSTRIAL_SHIP_BRIDGE_Y; // 21.0
@@ -2080,27 +2338,36 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   const whMinX = shipCx - 7.25;
   const whMaxX = shipCx + 7.25;
   const whMinZ = aftZ - 8.1; // 367.9
-  const whMaxZ = aftZ - 2.3; // 373.7
-  const whMidZ = (whMinZ + whMaxZ) * 0.5; // 370.8
+  const whMaxZ = aftZ - 1.5; // 374.5 (generous 6.6m depth for spacious Interior Stair #3 & helm!)
+  const whMidZ = (whMinZ + whMaxZ) * 0.5; // 371.2
   const whT = 0.32;
 
-  // Interior Staircase #3 (Tier 3 17.14m -> Navigation Bridge Wheelhouse 21.04m, climbing EAST along X right behind the helm!)
-  const st3Hx0 = shipCx - 2.65;
-  const st3Hx1 = shipCx + 2.35;
-  const st3Hz0 = 371.55;
-  const st3Hz1 = 373.32;
-  const inSt3Pitch = Math.atan2(whFloorY - t3Y, 4.9);
-  addBox(Math.hypot(4.9, whFloorY - t3Y), 0.22, 1.55, shipCx - 0.15, (t3Y + whFloorY) * 0.5, 372.44, mahoganyMat, 6, 0, 0, inSt3Pitch);
-  addDetailedRailing(shipCx - 2.6, t3Y, 371.65, shipCx + 2.3, whFloorY, 371.65, { railH: 0.96, postStep: 1.4, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false });
-  stairs.push({ minX: shipCx - 2.65, maxX: shipCx + 2.35, minZ: 371.55, maxZ: 373.3, axis: 'x', dir: 1, yLow: t3Y, yHigh: whFloorY });
+  // Interior Staircase #3 (Tier 3 17.14m -> Navigation Bridge Wheelhouse 21.04m, climbing EAST flush along aft mahogany wall!)
+  const st3Hx0 = shipCx - 2.7;
+  const st3Hx1 = shipCx + 2.8;
+  const st3Hz0 = 371.95;
+  const st3Hz1 = 374.1;
+  addShipStairFlight({
+    minX: shipCx - 2.6,
+    maxX: shipCx + 2.8,
+    minZ: 372.05,
+    maxZ: 373.95,
+    axis: 'x',
+    dir: 1,
+    yLow: t3Y,
+    yHigh: whFloorY,
+    isInterior: true,
+    steps: 14,
+    rightRail: false, // South edge sits cleanly flush against the solid Aft Wheelhouse mahogany bulkhead!
+  });
 
   // Full 32m Bridge Wing Deck + Starboard Flight 3 Landing Apron + Teak Wheelhouse Floor (cut cleanly around Interior Stair #3!)
-  addSlabWithOpening(shipCx - halfBeam, shipCx + halfBeam, aftZ - 8.6, aftZ - 2.4, brY - 0.02, 0.32, st3Hx0, st3Hx1, st3Hz0, st3Hz1, shipDeckMat, undefined, true);
-  addBox(3.4, 0.35, 2.5, shipCx + 14.1, brY - 0.15, aftZ - 9.75, shipDeckMat, 6);
-  addSlabWithOpening(whMinX + 0.2, whMaxX - 0.2, whMinZ + 0.2, whMaxZ - 0.2, whFloorY, 0.08, st3Hx0, st3Hx1, st3Hz0, st3Hz1, cabinFloorMat, whFloorY);
-  // Brass stairwell safety guardrails inside Wheelhouse around Stair #3 opening (open on East top exit x = st3Hx1!)
-  addDetailedRailing(st3Hx0, whFloorY, st3Hz0, st3Hx1, whFloorY, st3Hz0, { railH: 0.96, postStep: 1.4, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true });
-  addDetailedRailing(st3Hx0, whFloorY, st3Hz0, st3Hx0, whFloorY, st3Hz1, { railH: 0.96, postStep: 1.0, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true });
+  addSlabWithOpening(shipCx - halfBeam, shipCx + halfBeam, aftZ - 8.6, whMaxZ + 0.1, brY - 0.02, 0.32, st3Hx0, st3Hx1, st3Hz0, st3Hz1, shipDeckMat, undefined, true);
+  addBox(2.4, 0.32, 2.7, shipCx + 14.8, brY - 0.16, 366.15, shipDeckMat, 6);
+  addSlabWithOpening(whMinX + 0.2, whMaxX - 0.2, whMinZ + 0.2, whMaxZ - 0.2, whFloorY, 0.06, st3Hx0, st3Hx1, st3Hz0, st3Hz1, cabinFloorMat, whFloorY);
+  // Organized Stair #3 brass guardrails inside Wheelhouse placed 10cm OUTSIDE opening (open on East top exit x = st3Hx1!)
+  addDetailedRailing(st3Hx0 - 0.1, whFloorY, st3Hz0 - 0.1, st3Hx1, whFloorY, st3Hz0 - 0.1, { railH: 0.96, postStep: 1.4, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
+  addDetailedRailing(st3Hx0 - 0.1, whFloorY, st3Hz0 - 0.1, st3Hx0 - 0.1, whFloorY, st3Hz1, { railH: 0.96, postStep: 1.0, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
 
   // Forward Panoramic Pilothouse Wall (z = 368.06): Waist bulkhead + Upper header + 6 teak window mullions + clear glass!
   addCabinWallSeg(14.5, 1.15, whT, shipCx, brY, whMinZ + whT * 0.5, shipSuperMat); // Lower waist (21.0..22.15)
@@ -2112,22 +2379,28 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   }
   addBox(13.8, 1.4, 0.05, shipCx, brY + 1.86, whMinZ + whT * 0.5, bridgeGlassMat, 8);
 
-  // Aft Wheelhouse Wall (z = 373.54) — solid mahogany-lined bulkhead
+  // Aft Wheelhouse Wall (z = 374.34) — solid mahogany-lined bulkhead with brass barometer & deckhead ceiling beams
   addCabinWallSeg(14.5, whH, whT, shipCx, brY, whMaxZ - whT * 0.5, shipSuperMat);
   addBox(13.8, whH - 0.15, 0.08, shipCx, brY + whH * 0.5, whMaxZ - whT - 0.04, mahoganyMat, 10);
+  addCyl(0.24, 0.24, 0.1, 10, shipCx + 3.4, whFloorY + 2.05, whMaxZ - whT - 0.1, brassMat, Math.PI * 0.5, 0, 0);
+  for (const bxWh of [-4.4, -1.5, 1.5, 4.4]) {
+    addBox(0.18, 0.18, 6.0, shipCx + bxWh, brY + whH - 0.18, whMidZ, mahoganyMat, 4);
+  }
+  addCyl(0.14, 0.2, 0.16, 8, shipCx, brY + whH - 0.26, whMinZ + 2.2, brassMat);
+  addCyl(0.08, 0.08, 0.12, 6, shipCx, brY + whH - 0.38, whMinZ + 2.2, warmWinMat);
 
   // Port & Starboard Wheelhouse Side Walls with OPEN 2.0m × 2.5m Wing Doors (z ∈ [369.8, 371.8])!
   for (const sgn of [-1, 1]) {
     const wxWh = shipCx + sgn * (7.25 - whT * 0.5);
-    addCabinWallSeg(whT, whH, 1.75, wxWh, brY, whMinZ + 0.88, shipSuperMat);
-    addCabinWallSeg(whT, whH, 1.75, wxWh, brY, whMaxZ - 0.88, shipSuperMat);
-    addCabinWallSeg(whT, whH - 2.5, 2.0, wxWh, brY + 2.5, whMidZ, shipSuperMat);
-    addBox(whT + 0.1, 0.14, 2.15, wxWh, brY + 2.54, whMidZ, mahoganyMat, 4);
+    addCabinWallSeg(whT, whH, 1.9, wxWh, brY, whMinZ + 0.95, shipSuperMat);
+    addCabinWallSeg(whT, whH, 2.7, wxWh, brY, whMaxZ - 1.35, shipSuperMat);
+    addCabinWallSeg(whT, whH - 2.5, 2.0, wxWh, brY + 2.5, 370.8, shipSuperMat);
+    addBox(whT + 0.1, 0.14, 2.15, wxWh, brY + 2.54, 370.8, mahoganyMat, 4);
   }
 
   // Wheelhouse Roof Slab ("Monkey Island") + Watertight Shadow Casters + Rooftop Harbor Searchlight!
-  addBox(15.2, 0.35, 6.4, shipCx, brY + whH + 0.12, whMidZ, shipDeckMat, 10);
-  pushBoxCaster(shipCx, brY + whH + 0.12, whMidZ, 15.0, 0.4, 6.2);
+  addBox(15.2, 0.35, 7.2, shipCx, brY + whH + 0.12, whMidZ, shipDeckMat, 10);
+  pushBoxCaster(shipCx, brY + whH + 0.12, whMidZ, 15.0, 0.4, 7.0);
   addCyl(0.22, 0.32, 0.95, 8, shipCx, brY + whH + 0.78, whMinZ + 1.2, brassMat);
   addCyl(0.36, 0.36, 0.82, 10, shipCx, brY + whH + 1.38, whMinZ + 1.2, brassMat, Math.PI * 0.5, 0, 0);
   addCyl(0.3, 0.3, 0.08, 10, shipCx, brY + whH + 1.38, whMinZ + 0.78, warmWinMat, Math.PI * 0.5, 0, 0);
@@ -2159,71 +2432,109 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     addBox(0.26, 0.44, 0.44, tx, whFloorY + 1.24, helmZ, telegraphDialMat, 2);
     addBox(0.06, 0.42, 0.05, tx + sgn * 0.16, whFloorY + 1.46, helmZ - 0.08, brassMat, 2, 0.35, 0, 0);
   }
+  // Captain's helmsman chair, brass speaking tube & mahogany binocular box
   addCyl(0.08, 0.22, 0.72, 8, shipCx - 3.2, whFloorY + 0.36, helmZ + 0.25, steelDarkMat);
   addBox(0.62, 0.12, 0.58, shipCx - 3.2, whFloorY + 0.74, helmZ + 0.25, mahoganyMat, 2);
   addBox(0.62, 0.56, 0.12, shipCx - 3.2, whFloorY + 1.06, helmZ + 0.52, mahoganyMat, 2);
   addCyl(0.07, 0.07, 1.38, 8, shipCx + 3.0, whFloorY + 0.69, helmZ - 0.1, brassMat);
   addCyl(0.14, 0.06, 0.18, 8, shipCx + 3.0, whFloorY + 1.42, helmZ - 0.02, brassMat, 0.45, 0, 0);
+  addBox(0.45, 0.34, 0.24, shipCx + 3.9, whFloorY + 0.92, whMinZ + whT + 0.16, mahoganyMat, 2); // Binocular box
   addBox(1.3, 0.28, 0.14, shipCx, brY + 2.75, whMinZ + whT + 0.08, brassMat, 2);
   addBox(0.95, 0.14, 0.08, shipCx, brY + 2.75, whMinZ + whT + 0.14, gaugeGlowMat, 2);
 
-  // Aft-Starboard Nautical Chart Table & Aft-Port Wireless Radio Desk (flanking Interior Stair #3 cleanly!)
-  const chartX = shipCx + 4.85;
-  const chartZ = whMaxZ - 1.05;
-  addBox(2.4, 0.96, 1.3, chartX, whFloorY + 0.48, chartZ, mahoganyMat, 6);
-  addBox(2.05, 0.03, 1.08, chartX, whFloorY + 0.98, chartZ, chartMat, 4);
+  // Aft-Starboard Nautical Chart Table & Aft-Port Wireless Radio Desk (flanking Interior Stair #3 cleanly with generous landing!)
+  const chartX = shipCx + 5.2;
+  const chartZ = whMaxZ - 1.1;
+  addBox(2.3, 0.96, 1.25, chartX, whFloorY + 0.48, chartZ, mahoganyMat, 6);
+  addBox(1.95, 0.03, 1.02, chartX, whFloorY + 0.98, chartZ, chartMat, 4);
   addBox(0.55, 0.02, 0.08, chartX - 0.4, whFloorY + 1.0, chartZ + 0.2, brassMat, 2, 0, 0.28, 0);
-  addCyl(0.04, 0.08, 0.42, 6, chartX + 0.9, whFloorY + 1.18, chartZ - 0.32, brassMat);
-  addCyl(0.12, 0.2, 0.14, 8, chartX + 0.9, whFloorY + 1.4, chartZ - 0.32, gaugeGlowMat);
-  colliders.push({ minX: chartX - 1.25, maxX: chartX + 1.25, minZ: chartZ - 0.68, maxZ: chartZ + 0.68, minY: whFloorY, maxY: whFloorY + 1.4 });
+  addCyl(0.04, 0.08, 0.42, 6, chartX + 0.85, whFloorY + 1.18, chartZ - 0.32, brassMat);
+  addCyl(0.12, 0.2, 0.14, 8, chartX + 0.85, whFloorY + 1.4, chartZ - 0.32, gaugeGlowMat);
+  colliders.push({ minX: chartX - 1.2, maxX: chartX + 1.2, minZ: chartZ - 0.65, maxZ: chartZ + 0.65, minY: whFloorY, maxY: whFloorY + 1.4 });
 
-  const radX = shipCx - 4.85;
-  const radZ = whMaxZ - 1.05;
-  addBox(2.4, 0.86, 1.15, radX, whFloorY + 0.43, radZ, mahoganyMat, 6);
-  addBox(1.65, 0.82, 0.55, radX, whFloorY + 1.27, radZ + 0.22, steelDarkMat, 4);
-  addBox(0.36, 0.26, 0.08, radX - 0.42, whFloorY + 1.32, radZ - 0.06, gaugeGlowMat, 2);
-  addBox(0.36, 0.26, 0.08, radX + 0.4, whFloorY + 1.32, radZ - 0.06, warmWinMat, 2);
+  const radX = shipCx - 5.2;
+  const radZ = whMaxZ - 1.1;
+  addBox(2.3, 0.86, 1.15, radX, whFloorY + 0.43, radZ, mahoganyMat, 6);
+  addBox(1.6, 0.82, 0.55, radX, whFloorY + 1.27, radZ + 0.22, steelDarkMat, 4);
+  addBox(0.36, 0.26, 0.08, radX - 0.4, whFloorY + 1.32, radZ - 0.06, gaugeGlowMat, 2);
+  addBox(0.36, 0.26, 0.08, radX + 0.38, whFloorY + 1.32, radZ - 0.06, warmWinMat, 2);
   addBox(0.24, 0.08, 0.14, radX + 0.1, whFloorY + 0.9, radZ - 0.28, brassMat, 2);
-  colliders.push({ minX: radX - 1.25, maxX: radX + 1.25, minZ: radZ - 0.62, maxZ: radZ + 0.62, minY: whFloorY, maxY: whFloorY + 1.7 });
+  colliders.push({ minX: radX - 1.2, maxX: radX + 1.2, minZ: radZ - 0.62, maxZ: radZ + 0.62, minY: whFloorY, maxY: whFloorY + 1.7 });
 
-  // Front bridge dodger rail & detailed bridge-wing perimeter railings (open at Flight 3 landing x ∈ [shipCx+12.4, shipCx+15.6]!)
-  addBox(28.4, 1.15, 0.24, shipCx - 1.8, brY + 0.58, aftZ - 8.55, shipSuperMat, 10);
-  addBox(28.4, 0.08, 0.3, shipCx - 1.8, brY + 1.18, aftZ - 8.55, mahoganyMat, 10);
-  addDetailedRailing(shipCx - halfBeam + 0.2, brY, aftZ - 8.55, shipCx - halfBeam + 0.2, brY, aftZ - 2.35, { railH: 1.06, postStep: 1.6, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  addDetailedRailing(shipCx + halfBeam - 0.2, brY, aftZ - 10.8, shipCx + halfBeam - 0.2, brY, aftZ - 2.35, { railH: 1.06, postStep: 1.8, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  addDetailedRailing(shipCx - halfBeam + 0.2, brY, aftZ - 2.35, shipCx + halfBeam - 0.2, brY, aftZ - 2.35, { railH: 1.06, postStep: 2.2, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  // Organized Front Bridge Dodger & Bridge-Wing Perimeter Railings (split cleanly around Wheelhouse & open at Flight 3 landing!)
+  addBox(29.8, 1.15, 0.24, shipCx - 1.1, brY + 0.58, aftZ - 8.55, shipSuperMat, 10);
+  addBox(29.8, 0.08, 0.3, shipCx - 1.1, brY + 1.18, aftZ - 8.55, mahoganyMat, 10);
+  addDetailedRailing(shipCx - halfBeam + 0.2, brY, aftZ - 8.55, shipCx - halfBeam + 0.2, brY, whMaxZ + 0.05, { railH: 1.06, postStep: 1.6, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx + halfBeam - 0.2, brY, 364.85, shipCx + halfBeam - 0.2, brY, whMaxZ + 0.05, { railH: 1.06, postStep: 1.8, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx + 14.0, brY, 364.85, shipCx + halfBeam - 0.2, brY, 364.85, { railH: 1.06, postStep: 1.2, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  // South Bridge-Wing railings cleanly split on Port & Starboard wings (never clipping through Aft Wheelhouse wall!)
+  addDetailedRailing(shipCx - halfBeam + 0.2, brY, whMaxZ + 0.05, whMinX - 0.05, brY, whMaxZ + 0.05, { railH: 1.06, postStep: 2.0, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(whMaxX + 0.05, brY, whMaxZ + 0.05, shipCx + halfBeam - 0.2, brY, whMaxZ + 0.05, { railH: 1.06, postStep: 2.0, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
   for (const sgn of [-1, 1]) {
-    const wxWing = shipCx + sgn * 13.6;
+    const wxWing = shipCx + sgn * 13.4;
     addCyl(0.11, 0.18, 1.1, 8, wxWing, brY + 0.55, aftZ - 7.3, brassMat);
     addCyl(0.24, 0.24, 0.18, 10, wxWing, brY + 1.18, aftZ - 7.3, brassMat);
     addCyl(0.42, 0.42, 0.14, 10, shipCx + sgn * 10.6, brY + 0.68, aftZ - 8.38, lifeRingMat, Math.PI * 0.5, 0, 0);
   }
-  colliders.push({ minX: shipCx - halfBeam, maxX: shipCx + 12.4, minZ: aftZ - 8.75, maxZ: aftZ - 8.35, minY: brY - 0.2, maxY: brY + 1.4 });
+  colliders.push({ minX: shipCx - halfBeam, maxX: shipCx + 13.8, minZ: aftZ - 8.75, maxZ: aftZ - 8.35, minY: brY - 0.2, maxY: brY + 1.4 });
   addBox(0.55, 0.55, 0.55, shipCx - halfBeam + 0.3, brY + 1.35, aftZ - 8.4, navRedMat, 2);
   addBox(0.55, 0.55, 0.55, shipCx + halfBeam - 0.3, brY + 1.35, aftZ - 8.4, navGreenMat, 2);
 
-  // Port & Starboard Navigation Bridge Wings & Flight 3 Top Landing floors (Tier 1/2/3 roofs already registered via addSlabWithOpening!)
+  // Port & Starboard Navigation Bridge Wings & Flight 3 Top Landing floors
   floors.push(
-    { minX: shipCx - halfBeam + 0.3, maxX: whMinX + 0.35, minZ: aftZ - 8.6, maxZ: aftZ - 2.3, y: brY },
-    { minX: whMaxX - 0.35, maxX: shipCx + halfBeam - 0.3, minZ: aftZ - 8.6, maxZ: aftZ - 2.3, y: brY },
-    { minX: shipCx + 12.4, maxX: shipCx + halfBeam - 0.3, minZ: aftZ - 10.9, maxZ: aftZ - 8.4, y: brY }
+    { minX: shipCx - halfBeam + 0.3, maxX: whMinX + 0.35, minZ: aftZ - 8.6, maxZ: whMaxZ + 0.1, y: brY },
+    { minX: whMaxX - 0.35, maxX: shipCx + halfBeam - 0.3, minZ: aftZ - 8.6, maxZ: whMaxZ + 0.1, y: brY },
+    { minX: shipCx + 13.8, maxX: shipCx + halfBeam - 0.3, minZ: 364.8, maxZ: aftZ - 8.4, y: brY }
   );
-  // Exterior Starboard Companionway Stairs (Flights 1, 2, 3) with full detailed stanchion railings!
-  const aftP1 = -Math.atan2(13.3 - deckY, 7.0);
-  addBox(2.0, 0.24, Math.hypot(7.0, 13.3 - deckY), shipCx + 11.5, (deckY + 13.3) * 0.5, aftZ - 19.3, steelDarkMat, 4, aftP1, 0, 0);
-  addDetailedRailing(shipCx + 10.55, deckY, aftZ - 22.8, shipCx + 10.55, 13.3, aftZ - 15.8, { railH: 1.0, postStep: 1.8, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, toeBoard: false });
-  addDetailedRailing(shipCx + 12.45, deckY, aftZ - 22.8, shipCx + 12.45, 13.3, aftZ - 15.8, { railH: 1.0, postStep: 1.8, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, toeBoard: false });
-  stairs.push({ minX: shipCx + 10.5, maxX: shipCx + 12.5, minZ: aftZ - 22.8, maxZ: aftZ - 15.8, axis: 'z', dir: 1, yLow: deckY, yHigh: 13.3 });
-  const aftP2 = -Math.atan2(17.1 - 13.3, 5.4);
-  addBox(2.0, 0.24, Math.hypot(5.4, 17.1 - 13.3), shipCx + 8.5, (13.3 + 17.1) * 0.5, aftZ - 13.3, steelDarkMat, 4, aftP2, 0, 0);
-  addDetailedRailing(shipCx + 7.55, 13.3, aftZ - 16.0, shipCx + 7.55, 17.1, aftZ - 10.6, { railH: 1.0, postStep: 1.6, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, toeBoard: false });
-  addDetailedRailing(shipCx + 9.45, 13.3, aftZ - 16.0, shipCx + 9.45, 17.1, aftZ - 10.6, { railH: 1.0, postStep: 1.6, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, toeBoard: false });
-  stairs.push({ minX: shipCx + 7.5, maxX: shipCx + 9.5, minZ: aftZ - 16.0, maxZ: aftZ - 10.6, axis: 'z', dir: 1, yLow: 13.3, yHigh: 17.1 });
-  const aftP3 = Math.atan2(brY - 17.1, 4.6);
-  addBox(Math.hypot(4.6, brY - 17.1), 0.24, 2.0, shipCx + 11.1, (17.1 + brY) * 0.5, aftZ - 9.7, steelDarkMat, 4, 0, 0, aftP3);
-  addDetailedRailing(shipCx + 8.8, 17.1, aftZ - 10.68, shipCx + 13.4, brY, aftZ - 10.68, { railH: 1.0, postStep: 1.5, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, toeBoard: false });
-  addDetailedRailing(shipCx + 8.8, 17.1, aftZ - 8.72, shipCx + 13.4, brY, aftZ - 8.72, { railH: 1.0, postStep: 1.5, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, toeBoard: false });
-  stairs.push({ minX: shipCx + 8.8, maxX: shipCx + 13.4, minZ: aftZ - 10.8, maxZ: aftZ - 8.6, axis: 'x', dir: 1, yLow: 17.1, yHigh: brY });
+
+  // Reoriented, Zero-Collision Exterior Starboard Companionway Stairs (Flights 1, 2, 3) with real treads, nosings & clean handrails!
+  // Flight 1: Main Deck (9.2m) -> Tier 1 Boat Deck (13.3m), climbing South (+Z) into NE Boat Deck opening
+  addShipStairFlight({
+    minX: shipCx + 10.5,
+    maxX: shipCx + 12.5,
+    minZ: aftZ - 23.0,
+    maxZ: aftZ - 16.0,
+    axis: 'z',
+    dir: 1,
+    yLow: deckY,
+    yHigh: 13.3,
+    steps: 15,
+  });
+  // Flight 2: Tier 1 Boat Deck (13.3m) -> Tier 2 NE Balcony Landing (17.1m), climbing EAST (+X) parallel to & 0.9m clear of Tier 2 North Wall!
+  addShipStairFlight({
+    minX: shipCx + 3.4,
+    maxX: shipCx + 9.4,
+    minZ: 362.1,
+    maxZ: 364.1,
+    axis: 'x',
+    dir: 1,
+    yLow: 13.3,
+    yHigh: 17.1,
+    steps: 14,
+  });
+  // Flight 3: Tier 2 Starboard Promenade (17.1m) -> Starboard Bridge Wing Landing (21.0m), climbing EAST (+X) clear of Tier 3 wall!
+  addShipStairFlight({
+    minX: shipCx + 9.2,
+    maxX: shipCx + 14.2,
+    minZ: 365.1,
+    maxZ: 367.1,
+    axis: 'x',
+    dir: 1,
+    yLow: 17.1,
+    yHigh: brY,
+    steps: 14,
+  });
+
+  // Aft Fantail Deck Details: Steam Docking Capstan, Mooring Bitts & Coiled Hemp Lines (z = 396..401, clear of aft cabin doorway!)
+  addCyl(0.42, 0.5, 1.05, 10, shipCx, deckY + 0.52, 398.8, steelDarkMat);
+  addCyl(0.56, 0.56, 0.14, 10, shipCx, deckY + 1.08, 398.8, brassMat);
+  colliders.push({ minX: shipCx - 0.6, maxX: shipCx + 0.6, minZ: 398.2, maxZ: 399.4, minY: deckY, maxY: deckY + 1.3 });
+  for (const sgn of [-1, 1]) {
+    addBox(1.3, 0.18, 0.65, shipCx + sgn * 7.4, deckY + 0.09, 401.6, steelDarkMat, 4);
+    addCyl(0.18, 0.2, 0.58, 8, shipCx + sgn * 7.05, deckY + 0.42, 401.6, steelDarkMat);
+    addCyl(0.18, 0.2, 0.58, 8, shipCx + sgn * 7.75, deckY + 0.42, 401.6, steelDarkMat);
+    addCyl(0.55, 0.58, 0.2, 10, shipCx + sgn * 5.2, deckY + 0.1, 400.4, pierTimberMat); // Coiled mooring hawser
+  }
 
   // Giant Smokestack Funnel with Twin Gleaming Brass Steam Whistles & Top Exhaust Rim!
   const funZ = aftZ + 6.5;
@@ -2343,8 +2654,8 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       toeBoard: true,
       addCollider: true,
     });
-    // Cross-braced steel support trestle bents (cleanly flanking railX = -2035.5 at t = 0.22, 0.48, 0.80!)
-    for (const t of [0.22, 0.48, 0.8]) {
+    // Cross-braced steel support trestle bents (cleanly flanking railX = -2035.5 and solidly grounded on Pier 84 deck!)
+    for (const t of [0.24, 0.5, 0.76]) {
       const bxSup = THREE.MathUtils.lerp(gEastX, gWestX, t);
       const bySup = THREE.MathUtils.lerp(INDUSTRIAL_PIER_DECK_Y, deckY, t);
       const hSup = bySup - INDUSTRIAL_PIER_DECK_Y;
