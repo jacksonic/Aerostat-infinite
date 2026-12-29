@@ -936,10 +936,10 @@ function buildWatertightAeroRoofCapGeometry(highDetail = true): THREE.BufferGeom
 function buildStreamlinedNacelleGeometry(): THREE.BufferGeometry {
   // Lathe profile around +Y axis, then rotated +PI/2 around X so +Y maps to +Z (forward)!
   const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.05, -5.8), // Tapered aft tail fairing inside wing
-    new THREE.Vector2(0.85, -4.6),
-    new THREE.Vector2(1.26, -3.1),
-    new THREE.Vector2(1.38, -1.6),
+    new THREE.Vector2(0.05, -3.25), // Anchors inside outer wing leading edge without poking into hollow wing tunnel
+    new THREE.Vector2(0.95, -2.85),
+    new THREE.Vector2(1.28, -2.2),
+    new THREE.Vector2(1.38, -1.4),
     new THREE.Vector2(1.4, -0.35), // Max cowling diameter over R-4360 cylinders
     new THREE.Vector2(1.36, 0.55),
     new THREE.Vector2(1.27, 1.15),
@@ -1792,7 +1792,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     buildWatertightHullLoftGeometry(midUpperHullStations, true, {
       capBack: false,
       capFront: false,
-      skipPortalRange: { zMin: 6.1, zMax: 9.9, kRightMin: 7, kRightMax: 9 },
+      skipPortalRange: { zMin: 6.1, zMax: 9.9, kRightMin: 7, kRightMax: 11 },
     })
   );
   const midUpperInnerGeo = trackTmp(
@@ -1800,7 +1800,7 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
       capBack: false,
       capFront: false,
       invertWinding: true,
-      skipPortalRange: { zMin: 6.1, zMax: 9.9, kRightMin: 7, kRightMax: 10 },
+      skipPortalRange: { zMin: 6.1, zMax: 9.9, kRightMin: 7, kRightMax: 11 },
     })
   );
   const midUpperOccGeo = trackTmp(buildWatertightHullLoftGeometry(midUpperHullStations, false));
@@ -1937,24 +1937,39 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
     duramoldTrimMat
   );
 
-  // Sculpted smooth Wing-Root Dorsal Carry-Through Fairing (replaces boxy wing root box!)
-  // Belly sits strictly above midUpperInnerGeo's ceiling (y>=9.18) with portal cutouts at z in [6.1, 9.9] so wing entrances stay wide open!
+  // Sculpted smooth Wing-Root Dorsal Carry-Through Hump (raised to y=11.52 so player head has generous clearance on wing stairs!)
+  // Belly sits strictly above midUpperInnerGeo's ceiling (y>=9.18) with portal cutouts at z in [6.1, 9.9] into the wing tunnels.
   const wingFairingStations: HullStation[] = [
-    { z: -2.6, halfW: 2.1, yKeel: 8.8, yChine: 8.9, yShoulder: 9.2, yCrown: 9.36 },
-    { z: 0.5, halfW: 3.55, yKeel: 9.18, yChine: 9.22, yShoulder: 9.85, yCrown: 10.32 },
-    { z: 6.1, halfW: 3.85, yKeel: 9.2, yChine: 9.24, yShoulder: 10.15, yCrown: 10.62 },
-    { z: 8.0, halfW: 3.85, yKeel: 9.2, yChine: 9.24, yShoulder: 10.15, yCrown: 10.62 },
-    { z: 9.9, halfW: 3.7, yKeel: 9.2, yChine: 9.24, yShoulder: 10.02, yCrown: 10.48 },
-    { z: 11.8, halfW: 3.55, yKeel: 9.18, yChine: 9.22, yShoulder: 9.9, yCrown: 10.35 },
-    { z: 14.8, halfW: 1.9, yKeel: 8.8, yChine: 8.9, yShoulder: 9.2, yCrown: 9.38 },
+    { z: -3.4, halfW: 1.9, yKeel: 9.14, yChine: 9.18, yShoulder: 9.26, yCrown: 9.36 },
+    { z: 0.5, halfW: 3.55, yKeel: 9.18, yChine: 9.22, yShoulder: 10.28, yCrown: 10.92 },
+    { z: 6.1, halfW: 3.85, yKeel: 9.2, yChine: 9.24, yShoulder: 10.78, yCrown: 11.48 },
+    { z: 8.0, halfW: 3.85, yKeel: 9.2, yChine: 9.24, yShoulder: 10.82, yCrown: 11.52 },
+    { z: 9.9, halfW: 3.72, yKeel: 9.2, yChine: 9.24, yShoulder: 10.68, yCrown: 11.38 },
+    { z: 11.8, halfW: 3.55, yKeel: 9.18, yChine: 9.22, yShoulder: 10.35, yCrown: 10.95 },
+    { z: 15.0, halfW: 1.75, yKeel: 9.14, yChine: 9.18, yShoulder: 9.28, yCrown: 9.38 },
   ];
   const wingFairingGeo = trackTmp(
     buildWatertightHullLoftGeometry(wingFairingStations, true, {
-      skipPortalRange: { zMin: 6.1, zMax: 9.9, kRightMin: 3, kRightMax: 8 },
+      skipPortalRange: { zMin: 6.1, zMax: 9.9, kRightMin: 0, kRightMax: 5 },
+    })
+  );
+  // Inward-facing laminated birchwood cupola liner inside the raised fuselage hump (z: 6.06..9.94, yCrown: 11.26)
+  const wingFairingInnerStations: HullStation[] = [
+    { z: 6.06, halfW: 3.65, yKeel: 8.95, yChine: 9.0, yShoulder: 10.52, yCrown: 11.22 },
+    { z: 8.0, halfW: 3.65, yKeel: 8.95, yChine: 9.0, yShoulder: 10.56, yCrown: 11.26 },
+    { z: 9.94, halfW: 3.52, yKeel: 8.95, yChine: 9.0, yShoulder: 10.42, yCrown: 11.12 },
+  ];
+  const wingFairingInnerGeo = trackTmp(
+    buildWatertightHullLoftGeometry(wingFairingInnerStations, true, {
+      capBack: true,
+      capFront: true,
+      invertWinding: true,
+      skipPortalRange: { zMin: 6.0, zMax: 10.0, kRightMin: 0, kRightMax: 5 },
     })
   );
   const wingFairingOccGeo = trackTmp(buildWatertightHullLoftGeometry(wingFairingStations, false));
   staticExtBuilder.add(new THREE.Mesh(wingFairingGeo, duramoldMat));
+  staticIntBuilder.add(new THREE.Mesh(wingFairingInnerGeo, birchMat));
   appendGeometryToRaw(extOccPos, extOccIdx, wingFairingOccGeo);
   appendGeometryToRaw(intOccPos, intOccIdx, wingFairingOccGeo);
 
@@ -2815,9 +2830,12 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
       const ngz = gallerySparZs[i + 1];
       const nst = sampleHullStations(midUpperInnerStations, ngz);
       const midZ = (gz + ngz) * 0.5;
-      // Overhead crossing X-braces
-      addInteriorStrut(-1.85, 8.56, gz, 1.85, 8.56, ngz, 0.13, 0.13, birchRibMat, true);
-      addInteriorStrut(1.85, 8.56, gz, -1.85, 8.56, ngz, 0.13, 0.13, birchRibMat, true);
+      // Overhead crossing X-braces (raised up inside the wing-root cupola over the wing stairs so headroom stays wide open!)
+      const xBraceY = midZ >= 5.8 && midZ <= 10.2 ? 10.42 : 8.56;
+      const xBraceZ0 = midZ >= 5.8 && midZ <= 10.2 ? 9.85 : gz;
+      const xBraceZ1 = midZ >= 5.8 && midZ <= 10.2 ? 6.15 : ngz;
+      addInteriorStrut(-1.85, xBraceY, xBraceZ0, 1.85, xBraceY, xBraceZ1, 0.13, 0.13, birchRibMat, true);
+      addInteriorStrut(1.85, xBraceY, xBraceZ0, -1.85, xBraceY, xBraceZ1, 0.13, 0.13, birchRibMat, true);
       // Side-wall crossing X-struts (skip the open Port & Starboard Wing Tunnel portals z in [6.0, 10.0]!)
       if (midZ < 5.8 || midZ > 10.2) {
         for (const side of [-1, 1] as const) {
@@ -2861,16 +2879,27 @@ export function createSpruceGooseSystem(mats: MaterialLibrary): SpruceGooseSyste
   const wingWalkAngle = Math.atan2(wingWalkRise, wingWalkRun);
   const wingRibXs = [4.4, 7.05, 9.7, 12.35, 15.0, 17.65, 20.3, 22.95, 25.6, 28.25, 30.9, 33.55];
 
+  // Solid 2-sided birchwood header beams at fore & aft cupola transitions (z=6.06 & z=9.94, strictly overhead at y=8.72..9.32)
+  addIntBox(6.7, 0.62, 0.24, 0, 9.03, 9.94, birchMat, 0, 0, 0, true);
+  addIntBox(6.7, 0.62, 0.24, 0, 9.03, 6.06, birchMat, 0, 0, 0, true);
+
   for (const side of [-1, 1] as const) {
-    // 1) Hermetic birchwood wing-root portal collar bridging fuselage wall (|x|=2.8..3.9, z=6.02..9.98)
-    addIntBox(1.25, 3.05, 0.28, side * 3.35, 8.62, 9.96, birchMat, 0, 0, 0, true);
-    addIntBox(1.25, 3.05, 0.28, side * 3.35, 8.62, 6.04, birchMat, 0, 0, 0, true);
-    addIntBox(1.25, 0.42, 4.18, side * 3.35, 9.95, WING_TUNNEL_Z, birchMat, 0, 0, 0, true);
-    addIntBox(1.25, 0.56, 4.18, side * 3.35, WING_PORTAL_Y - 0.28, WING_TUNNEL_Z, cargoDeckMat, 0, 0, 0, true);
-    // Brass portal threshold arch trim
-    addIntBox(0.14, 2.24, 0.12, side * 3.2, 8.74, 9.8, mats.agedBrass);
-    addIntBox(0.14, 2.24, 0.12, side * 3.2, 8.74, 6.2, mats.agedBrass);
-    addIntBox(0.14, 0.12, 3.72, side * 3.2, 9.8, WING_TUNNEL_Z, mats.agedBrass);
+    // 1) Full sealed birchwood wing-root portal collar bridging the raised cupola into the hollow NACA wing interior
+    // Outer portal jamb walls (|x|=2.70..3.95, y=7.48..10.42 — strictly above mainWingGeo underside at |x|>3.76!)
+    addIntBox(1.26, 2.94, 0.28, side * 3.32, 8.95, 9.96, birchMat, 0, 0, 0, true);
+    addIntBox(1.26, 2.94, 0.28, side * 3.32, 8.95, 6.04, birchMat, 0, 0, 0, true);
+    // Overhead triangular-cheek seals closing the corner between cupola header (y=8.72) and midUpperInnerGeo shoulder (y=8.25)
+    addIntBox(0.95, 0.8, 0.24, side * 2.38, 8.62, 9.94, birchMat, 0, 0, 0, true);
+    addIntBox(0.95, 0.8, 0.24, side * 2.38, 8.62, 6.06, birchMat, 0, 0, 0, true);
+    // Upper portal ceiling soffit bridging cupola lower shoulder (|x|=3.55, y=10.18) cleanly into wing inner ceiling (y=10.35)
+    addIntBox(0.95, 0.24, 4.16, side * 3.62, 10.34, WING_TUNNEL_Z, birchMat, 0, 0, 0, true);
+    // Deep inner threshold seal (strictly inside fuselage |x|=2.55..3.58) + thin outer bridge above mainWingGeo underside
+    addIntBox(1.04, 0.58, 4.18, side * 3.06, WING_PORTAL_Y - 0.29, WING_TUNNEL_Z, cargoDeckMat, 0, 0, 0, true);
+    addIntBox(1.38, 0.17, 4.14, side * 3.24, WING_PORTAL_Y - 0.085, WING_TUNNEL_Z, cargoDeckMat, 0, 0, 0, true);
+    // Tall brass portal threshold arch trim (y: 7.65..10.22 -> 2.57 m tall doorway clearance!)
+    addIntBox(0.14, 2.58, 0.12, side * 3.2, 8.94, 9.8, mats.agedBrass);
+    addIntBox(0.14, 2.58, 0.12, side * 3.2, 8.94, 6.2, mats.agedBrass);
+    addIntBox(0.14, 0.12, 3.72, side * 3.2, 10.2, WING_TUNNEL_Z, mats.agedBrass);
 
     // 2) Wing Companionway Stairs climbing from Wing-Root Gallery (|x|=1.45, y=5.45) to Wing Portal (|x|=3.65, y=7.65)
     const wingSteps = 10;
