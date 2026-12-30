@@ -14,13 +14,13 @@ export const PORCELAIN_SKIN_HEX = 0xd8bea7;
 export const PORCELAIN_SKIN_CSS = '#d8bea7';
 
 // Shared vertical parameterization domain:
-// yNorm = -0.34 (lower neck socket overlapping torso collar)
+// yNorm = -0.46 (clavicle & trapezius base merging seamlessly into torso shoulders)
 // yNorm =  0.00 (bottom of chin)
 // yNorm =  0.50 (exact eye centerline!)
 // yNorm =  1.00 (crown of skull)
-export const FACE_YNORM_MIN = -0.34;
+export const FACE_YNORM_MIN = -0.46;
 export const FACE_YNORM_MAX = 1.0;
-export const FACE_YNORM_SPAN = FACE_YNORM_MAX - FACE_YNORM_MIN; // 1.34
+export const FACE_YNORM_SPAN = FACE_YNORM_MAX - FACE_YNORM_MIN; // 1.46
 
 export interface FaceLandmarks {
   headH: number; // total chin-to-crown height in meters (0.216 fem / 0.226 masc)
@@ -426,18 +426,38 @@ export function createMannequinFaceTextures(feminine: boolean): {
       }
     }
 
-    // Soft lower lash margin
+    // Subtle wet lower-lid waterline highlight & soft lower lash margin
+    ctx.strokeStyle = 'rgba(246, 224, 212, 0.42)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(ex - side * rx * 0.78, ey + ry * 0.24);
+    ctx.quadraticCurveTo(ex, ey + ry * 0.88, ex + side * rx * 0.86, ey + ry * 0.08);
+    ctx.stroke();
+
     ctx.strokeStyle = 'rgba(56, 38, 32, 0.38)';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(ex - side * rx * 0.86, ey + ry * 0.22);
-    ctx.quadraticCurveTo(ex, ey + ry * 0.98, ex + side * rx * 0.94, ey + ry * 0.06);
+    ctx.moveTo(ex - side * rx * 0.86, ey + ry * 0.28);
+    ctx.quadraticCurveTo(ex, ey + ry * 1.02, ex + side * rx * 0.94, ey + ry * 0.1);
     ctx.stroke();
 
     // Multi-stroke feathered 1930s eyebrows matching evalBrowYN and aligned to eye width
     const browStartAz = lm.eyeAz - lm.eyeHalfAz * 1.02;
     const browSpanAz = lm.eyeHalfAz * 2.28;
-    const browStrokes = feminine ? 34 : 44;
+    // Soft brow bone under-tint so individual strokes sit naturally in porcelain skin
+    ctx.strokeStyle = feminine ? 'rgba(64, 44, 34, 0.24)' : 'rgba(58, 42, 34, 0.28)';
+    ctx.lineWidth = feminine ? 5.0 : 8.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let bi = 0; bi <= 12; bi++) {
+      const absAz = browStartAz + (bi / 12) * browSpanAz;
+      const [bx, by] = toXY(side * absAz, evalBrowYN(absAz, lm));
+      if (bi === 0) ctx.moveTo(bx, by);
+      else ctx.lineTo(bx, by);
+    }
+    ctx.stroke();
+
+    const browStrokes = feminine ? 38 : 48;
     ctx.strokeStyle = feminine ? 'rgba(38, 25, 20, 0.86)' : 'rgba(42, 30, 24, 0.80)';
     for (let bi = 0; bi < browStrokes; bi++) {
       const bt = bi / (browStrokes - 1);
@@ -446,7 +466,7 @@ export function createMannequinFaceTextures(feminine: boolean): {
       const [bx, by] = toXY(side * absAz, bYN);
       const taper = Math.sin(bt * Math.PI);
       const thick = (feminine ? 4.2 : 7.4) * (0.32 + 0.68 * taper);
-      ctx.lineWidth = Math.max(1.2, thick * 0.42);
+      ctx.lineWidth = Math.max(1.1, thick * 0.4);
       ctx.beginPath();
       ctx.moveTo(bx - side * 2.2, by + thick * 0.42);
       ctx.lineTo(bx + side * 3.8, by - thick * 0.38);
@@ -489,7 +509,7 @@ export function createMannequinFaceTextures(feminine: boolean): {
   ctx.fillStyle = lipGrad;
   ctx.fill();
 
-  // Satin sheen highlight on central lower lip pillow
+  // Satin sheen highlight on central lower lip pillow & Cupid's bow ridge
   drawRadial(
     ctx,
     size,
@@ -497,8 +517,18 @@ export function createMannequinFaceTextures(feminine: boolean): {
     lm.mouthYN - lm.lowerLipH * 0.46,
     0.105,
     0.013,
-    feminine ? 'rgba(255, 226, 222, 0.32)' : 'rgba(255, 232, 222, 0.14)',
+    feminine ? 'rgba(255, 226, 222, 0.34)' : 'rgba(255, 232, 222, 0.15)',
     'rgba(255, 226, 222, 0.0)'
+  );
+  drawRadial(
+    ctx,
+    size,
+    0,
+    lm.mouthYN + lm.upperLipH * 1.05,
+    0.08,
+    0.008,
+    'rgba(255, 244, 236, 0.22)',
+    'rgba(255, 244, 236, 0.0)'
   );
 
   // Crisp mouth parting line & subtle corner shade
@@ -516,7 +546,7 @@ export function createMannequinFaceTextures(feminine: boolean): {
   ctx.stroke();
   ctx.restore();
 
-  // --- 4. 512x512 MICRO-BUMP MAP (crisp eyelid margins, brow relief, lip vermilion edge) ---
+  // --- 4. 512x512 MICRO-BUMP MAP (eyelid margins, alar crease, philtrum, lip vermilion micro-lines) ---
   const bCanvas = document.createElement('canvas');
   bCanvas.width = auxSize;
   bCanvas.height = auxSize;
@@ -529,27 +559,50 @@ export function createMannequinFaceTextures(feminine: boolean): {
     const rx = (lm.eyeHalfAz / (Math.PI * 2)) * auxSize;
     const ry = (lm.eyeHalfYN / FACE_YNORM_SPAN) * auxSize;
     // Recessed supratarsal crease
-    bCtx.strokeStyle = '#525252';
+    bCtx.strokeStyle = '#4c4c4c';
     bCtx.lineWidth = 2.0;
     bCtx.beginPath();
     bCtx.moveTo(ex - side * rx * 0.84, ey - ry * 0.86);
     bCtx.quadraticCurveTo(ex + side * rx * 0.08, ey - ry * 1.7, ex + side * rx * 1.04, ey - ry * 0.58);
     bCtx.stroke();
     // Raised upper & lower eyelid margin rims
-    bCtx.strokeStyle = '#a8a8a8';
+    bCtx.strokeStyle = '#acacac';
     bCtx.lineWidth = 2.2;
     bCtx.beginPath();
     bCtx.moveTo(ex - side * rx * 0.92, ey + ry * 0.12);
     bCtx.quadraticCurveTo(ex, ey - ry * 1.15, ex + side * rx * 0.98, ey - ry * 0.08);
     bCtx.stroke();
-    // Recessed nostril pits
-    drawRadial(bCtx, auxSize, side * lm.nostrilAz, lm.nostrilYN, 0.055, 0.017, 'rgba(30,30,30,0.9)', 'rgba(128,128,128,0)');
+    bCtx.strokeStyle = '#9a9a9a';
+    bCtx.lineWidth = 1.4;
+    bCtx.beginPath();
+    bCtx.moveTo(ex - side * rx * 0.82, ey + ry * 0.24);
+    bCtx.quadraticCurveTo(ex, ey + ry * 0.96, ex + side * rx * 0.9, ey + ry * 0.08);
+    bCtx.stroke();
+    // Recessed nostril pits & alar nasal wing crease
+    drawRadial(bCtx, auxSize, side * lm.nostrilAz, lm.nostrilYN, 0.055, 0.017, 'rgba(26,26,26,0.92)', 'rgba(128,128,128,0)');
+    drawRadial(bCtx, auxSize, side * (lm.alarAz + 0.036), lm.alarYN - 0.005, 0.048, 0.022, 'rgba(72,72,72,0.72)', 'rgba(128,128,128,0)');
+    // Subtle raised philtrum columns
+    drawRadial(bCtx, auxSize, side * 0.075, 0.255, 0.032, 0.028, 'rgba(156,156,156,0.55)', 'rgba(128,128,128,0)');
   }
-  // Raised vermilion lip border & recessed mouth parting crease
+  // Raised vermilion lip border, delicate vertical lip texture lines & recessed mouth parting crease
+  bCtx.save();
   traceLipPath(bCtx, auxSize);
-  bCtx.fillStyle = '#9a9a9a';
+  bCtx.fillStyle = '#9c9c9c';
   bCtx.fill();
-  bCtx.strokeStyle = '#484848';
+  bCtx.clip();
+  bCtx.strokeStyle = 'rgba(104, 104, 104, 0.45)';
+  bCtx.lineWidth = 0.8;
+  for (let li = -7; li <= 7; li++) {
+    const az = (li / 8) * lm.mouthHalfAz * 0.9;
+    const [lx1, ly1] = toXY(az, lm.mouthYN + lm.upperLipH * 0.85, auxSize);
+    const [lx2, ly2] = toXY(az * 1.04, lm.mouthYN - lm.lowerLipH * 0.88, auxSize);
+    bCtx.beginPath();
+    bCtx.moveTo(lx1, ly1);
+    bCtx.lineTo(lx2, ly2);
+    bCtx.stroke();
+  }
+  bCtx.restore();
+  bCtx.strokeStyle = '#444444';
   bCtx.lineWidth = 1.6;
   bCtx.beginPath();
   for (let i = 0; i <= 14; i++) {
@@ -614,27 +667,28 @@ export function createMannequinFaceTextures(feminine: boolean): {
 }
 
 /**
- * High-fidelity non-primitive sculpted continuous Head + Face + Jaw + Anatomical Neck mesh.
+ * High-fidelity non-primitive sculpted continuous Head + Face + Jaw + Anatomical Neck +
+ * Trapezius/Clavicle Collar mesh (closed & strictly watertight at both crown and chest base).
  *
- * Uses a single strictly monotonic vertical parameterization (`yNorm ∈ [-0.34, +1.00]`,
- * zero throat fold-back!) on a face-concentrated `44×38` grid:
+ * Uses a single strictly monotonic vertical parameterization (`yNorm ∈ [-0.46, +1.00]`,
+ * zero throat fold-back!) on a face-concentrated `44×42` grid:
  * - Classical portrait proportions: eyes at exact 50% chin-to-crown height, vertical facial plane
- *   (forehead, lips, and chin cleanly aligned; natural 23-25mm nose projection; realistic mouth & eye widths).
+ *   (forehead, lips, and chin cleanly aligned; natural 22-24mm nose projection; realistic mouth & eye widths).
  * - Multi-feature 3D sculpting: brow arch, recessed orbits, convex eyeballs, sculpted eyelids & creases,
  *   nose dorsum/tip/wings/nostrils/columella, philtrum, Cupid's-bow lips, zygomatic cheekbones,
- *   mandibular jaw contour, under-chin submental shelf, and smooth anatomical neck descending deep
- *   into the torso collar socket so tilting the head NEVER opens a gap!
+ *   mandibular jaw contour, under-chin submental shelf, sternocleidomastoid tendons, suprasternal notch,
+ *   clavicle ridges, and flared trapezius collar designed for smooth cervical SLERP pose skinning!
  * - 2-pass volume-preserving Taubin (λ/μ) smoothing + stitched back-seam normals.
  */
 export function createSculptedMannequinHeadGeo(feminine: boolean): THREE.BufferGeometry {
   const lm = getFaceLandmarks(feminine);
   const Nu = 44;
-  const Nv = 38;
-  const neckRows = 7; // yNorm in [-0.34, 0.00] smoothly joining upper throat & neck socket
+  const Nv = 42;
+  const neckRows = 11; // j=0 closed chest pole; j=1..11 spans yNorm in [-0.46, 0.00]
 
   // Classical cranial half-dimensions
   const headH = lm.headH; // 0.216 fem, 0.226 masc
-  const chinY = lm.chinY; // -0.022 fem, -0.020 masc (so neck extends down to -0.095 below headPivot!)
+  const chinY = lm.chinY; // -0.022 fem, -0.020 masc
   const rxCranium = feminine ? 0.075 : 0.081;
   const rzFrontBase = feminine ? 0.091 : 0.097;
   const rzBackBase = feminine ? 0.104 : 0.111;
@@ -647,12 +701,14 @@ export function createSculptedMannequinHeadGeo(feminine: boolean): THREE.BufferG
     azTable.push(Math.PI * (0.52 * s + 0.48 * s * s * s));
   }
 
-  // Strictly monotonic endpoint-anchored yNorm table giving dense rows across chin, lips, nose, eyes & brows
+  // Strictly monotonic endpoint-anchored yNorm table giving dense rows across neck, chin, lips, nose, eyes & brows
   const yNormTable: number[] = [];
   for (let j = 0; j <= Nv; j++) {
-    if (j <= neckRows) {
-      const nt = j / neckRows;
-      yNormTable.push(THREE.MathUtils.lerp(FACE_YNORM_MIN, 0.0, nt));
+    if (j === 0) {
+      yNormTable.push(FACE_YNORM_MIN);
+    } else if (j <= neckRows) {
+      const nt = (j - 1) / (neckRows - 1);
+      yNormTable.push(THREE.MathUtils.lerp(FACE_YNORM_MIN + 0.012, 0.0, nt));
     } else {
       const ht = (j - neckRows) / (Nv - neckRows); // (0..1]
       // Smooth normalized density concentrating rows in lower-to-mid face (yN in [0.02, 0.65])
@@ -662,8 +718,8 @@ export function createSculptedMannequinHeadGeo(feminine: boolean): THREE.BufferG
   }
   yNormTable[Nv] = 1.0;
 
-  // Ensure strict monotonicity just in case
-  for (let j = 1; j < Nv; j++) {
+  // Ensure strict monotonicity just in case (j >= 2; j=0 is closed bottom pole)
+  for (let j = 2; j < Nv; j++) {
     if (yNormTable[j] <= yNormTable[j - 1] + 0.004) {
       yNormTable[j] = yNormTable[j - 1] + 0.004;
     }
@@ -692,29 +748,65 @@ export function createSculptedMannequinHeadGeo(feminine: boolean): THREE.BufferG
       let yOut = y;
       let sw = 0.68;
 
-      if (j === Nv) {
+      if (j === 0) {
+        // Closed bottom chest-cavity pole (strictly watertight!)
+        x = 0;
+        yOut = chinY + FACE_YNORM_MIN * headH;
+        z = -0.015;
+        sw = 0.0;
+      } else if (j === Nv) {
         // Closed crown pole
         x = 0;
         yOut = chinY + headH;
         z = -0.012;
         sw = 0.0;
       } else {
-        // 1. Evaluate smooth anatomical neck profile (active below chin & blending seamlessly at throat)
-        const neckT = smoothstep(FACE_YNORM_MIN, 0.06, yN); // 0 = base inside torso socket, 1 = upper throat
-        const flare = Math.pow(1 - neckT, 1.55);
-        let rNeckX = (0.0445 + 0.02 * flare) * neckScale;
-        let rNeckZ = (0.0465 + 0.014 * flare) * neckScale;
-        // Subtle sternocleidomastoid tendons & front throat hollow
-        const scmAz = THREE.MathUtils.lerp(0.28, 0.92, neckT);
-        const scm = gaussian(absAz, scmAz, 0.25) * (1 - 0.3 * neckT);
-        rNeckZ += 0.003 * scm;
+        // 1. Evaluate smooth anatomical neck -> trapezius -> clavicle collar profile
+        const neckT = smoothstep(-0.34, 0.06, yN); // 0 = base of neck column, 1 = upper throat
+        const colFlare = Math.pow(1 - neckT, 1.45);
+        // Smooth outward trapezius & upper-chest flare below yN = -0.16 merging seamlessly into shoulders
+        const trapT = smoothstep(-0.14, FACE_YNORM_MIN + 0.012, yN);
+        const trapFlare = Math.pow(trapT, 1.55);
+
+        let rNeckX = (0.0445 + 0.014 * colFlare + 0.068 * trapFlare) * neckScale;
+        let rNeckZ = (0.0465 + 0.01 * colFlare + 0.021 * trapFlare) * neckScale;
+
+        // Diagonal sternocleidomastoid (SCM) muscle tendons climbing from sternum to behind ears
+        const scmAz = THREE.MathUtils.lerp(0.26, 1.05, smoothstep(-0.36, 0.02, yN));
+        const scmEnv = smoothstep(FACE_YNORM_MIN + 0.02, -0.34, yN) * smoothstep(0.06, -0.06, yN);
+        const scm = gaussian(absAz, scmAz, 0.22) * scmEnv;
+        rNeckZ += 0.0038 * scm;
+
+        // Subtle suprasternal (jugular) notch hollow between collarbones at front base of throat
+        if (cosAz > 0.35 && yN < -0.22) {
+          const notch =
+            gaussian(az, 0, 0.26) *
+            gaussian(yN, -0.34, 0.075) *
+            smoothstep(0.35, 0.85, cosAz);
+          rNeckZ -= 0.0085 * notch;
+        }
+        // Subtle collarbone (clavicle) ridges fanning laterally out from the sternum
+        if (cosAz > 0.2 && yN < -0.24) {
+          const clav =
+            gaussian(yN, -0.36, 0.048) *
+            gaussian(absAz, 0.72, 0.36) *
+            smoothstep(0.2, 0.65, cosAz);
+          rNeckZ += 0.0055 * clav;
+        }
+        // Subtle laryngeal prominence (Adam's apple) on masculine throat
+        if (!feminine && cosAz > 0.5 && yN > -0.24 && yN < -0.06) {
+          const larynx = gaussian(az, 0, 0.2) * gaussian(yN, -0.15, 0.048);
+          rNeckZ += 0.0032 * larynx;
+        }
+
         const neckX = sinAz * rNeckX;
-        const neckZ = cosAz * rNeckZ - 0.015;
+        const neckZCenter = THREE.MathUtils.lerp(-0.015, -0.006, trapFlare);
+        const neckZ = cosAz * rNeckZ + neckZCenter;
 
         if (yN <= -0.045) {
           x = neckX;
           z = neckZ;
-          sw = j === 0 ? 0.0 : 0.6;
+          sw = j <= 1 ? 0.0 : 0.58;
         } else {
           // 2. True Classical Head & Vertical Facial Plane Profile (yN in (-0.045, 1))
           const yClamped = Math.max(0.0, yN);
@@ -964,9 +1056,13 @@ export function createSculptedMannequinHeadGeo(feminine: boolean): THREE.BufferG
       const b = j * cols + (i + 1);
       const c = (j + 1) * cols + (i + 1);
       const d = (j + 1) * cols + i;
-      if (j < Nv - 1) {
+      if (j === 0) {
+        // Bottom cap fan pointing -Y outward
+        indices.push(a, c, d);
+      } else if (j < Nv - 1) {
         indices.push(a, b, c, a, c, d);
       } else {
+        // Crown cap fan pointing +Y outward
         indices.push(a, b, d);
       }
     }
@@ -977,10 +1073,12 @@ export function createSculptedMannequinHeadGeo(feminine: boolean): THREE.BufferG
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  geo.userData.gridNu = Nu;
+  geo.userData.gridNv = Nv;
 
   // Stitch smooth normals across the back-of-skull UV seam (i = 0 and i = Nu)
   const norm = geo.attributes.normal;
-  for (let j = 0; j < Nv; j++) {
+  for (let j = 1; j < Nv; j++) {
     const a = j * cols;
     const b = j * cols + Nu;
     let nx = norm.getX(a) + norm.getX(b);
@@ -997,11 +1095,75 @@ export function createSculptedMannequinHeadGeo(feminine: boolean): THREE.BufferG
 }
 
 /**
- * Non-primitive sculpted anatomical ear (raised helix rim, antihelix fold, recessed concha bowl,
- * tragus, and rounded earlobe) with strictly CCW outward winding for both left (+1) and right (-1) sides.
+ * Pose-skins the continuous Head + Face + Neck + Trapezius/Clavicle mesh directly into
+ * `torsoPivot` space via smooth quaternionic SLERP cervical spine blending:
+ * - Skull/jaw/face (`yNorm >= -0.02`): 100% rigid `headPivot` rotation (locks 1:1 with ears, hair & hats).
+ * - Cervical neck (`yNorm ∈ [-0.38, -0.02]`): smooth volume-preserving SLERP twist & pitch.
+ * - Clavicle/trapezius base (`yNorm <= -0.38`): 100% stationary in `torsoPivot`, merging invisibly
+ *   into the sculpted anatomical shoulders and collar with ZERO neck intersection seam!
+ */
+export function createPosedMannequinHeadGeo(
+  baseHeadGeo: THREE.BufferGeometry,
+  headPosInTorso: THREE.Vector3,
+  headEuler: THREE.Euler
+): THREE.BufferGeometry {
+  const geo = baseHeadGeo.clone();
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+
+  const qHead = new THREE.Quaternion().setFromEuler(headEuler);
+  const qId = new THREE.Quaternion();
+  const qBlend = new THREE.Quaternion();
+  const v = new THREE.Vector3();
+
+  for (let i = 0; i < pos.count; i++) {
+    const yN = FACE_YNORM_MIN + uv.getY(i) * FACE_YNORM_SPAN;
+    const w = smoothstep(-0.38, -0.02, yN);
+    v.fromBufferAttribute(pos, i);
+    if (w >= 0.9999) {
+      v.applyQuaternion(qHead);
+    } else if (w > 0.0001) {
+      qBlend.copy(qId).slerp(qHead, w);
+      v.applyQuaternion(qBlend);
+    }
+    v.add(headPosInTorso);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+
+  // Re-stitch smooth normals across the back-of-skull UV seam after cervical twist
+  const Nu = (baseHeadGeo.userData.gridNu as number | undefined) ?? 44;
+  const Nv = (baseHeadGeo.userData.gridNv as number | undefined) ?? 42;
+  const cols = Nu + 1;
+  const norm = geo.attributes.normal as THREE.BufferAttribute;
+  if (norm && norm.count >= cols * (Nv + 1)) {
+    for (let j = 1; j < Nv; j++) {
+      const a = j * cols;
+      const b = j * cols + Nu;
+      let nx = norm.getX(a) + norm.getX(b);
+      let ny = norm.getY(a) + norm.getY(b);
+      let nz = norm.getZ(a) + norm.getZ(b);
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+      norm.setXYZ(a, nx, ny, nz);
+      norm.setXYZ(b, nx, ny, nz);
+    }
+    norm.needsUpdate = true;
+  }
+
+  return geo;
+}
+
+/**
+ * Non-primitive sculpted anatomical ear (rolled helix rim, Y-shaped antihelix fold, deep concha bowl,
+ * tragus + antitragus, rounded earlobe, and recessed retroauricular attachment root) with strictly
+ * CCW outward winding for both left (+1) and right (-1) sides.
  */
 export function createSculptedEarGeo(side: 1 | -1): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1, 14, 12);
+  const geo = new THREE.SphereGeometry(1, 18, 14);
   const pos = geo.attributes.position;
 
   for (let i = 0; i < pos.count; i++) {
@@ -1011,27 +1173,48 @@ export function createSculptedEarGeo(side: 1 | -1): THREE.BufferGeometry {
 
     const out = ux * side;
     let x = ux * 0.0085;
-    let y = uy * 0.028;
-    let z = uz * 0.017;
+    let y = uy * 0.029;
+    let z = uz * 0.0175;
 
-    const upperFlare = smoothstep(-0.2, 0.85, uy);
-    z -= 0.004 * upperFlare;
-    if (uy < -0.25) {
-      const lobeT = smoothstep(-0.25, -0.95, uy);
-      z *= 1.0 - 0.28 * lobeT;
-      x += side * 0.0018 * lobeT;
+    // Natural anatomical backward cant of upper pinna (~14 deg)
+    const upperFlare = smoothstep(-0.25, 0.88, uy);
+    z -= 0.0048 * upperFlare;
+
+    // Fleshy pendulous earlobe tapering inward cleanly toward jaw
+    if (uy < -0.22) {
+      const lobeT = smoothstep(-0.22, -0.95, uy);
+      z *= 1.0 - 0.3 * lobeT;
+      x += side * 0.0016 * lobeT;
     }
 
-    if (out > 0.1) {
-      const rEdge = Math.hypot(uy * 0.92, uz * 1.15);
-      const helix = gaussian(rEdge, 0.86, 0.22) * smoothstep(-0.45, 0.15, uy - uz * 0.3);
-      const concha = gaussian(rEdge, 0.25, 0.38) * smoothstep(-0.55, 0.45, uy);
-      const tragus = gaussian(uz, 0.58, 0.25) * gaussian(uy, -0.1, 0.26);
+    if (out > 0.08) {
+      // Lateral sculpted auricle anatomy
+      const rEdge = Math.hypot(uy * 0.9, uz * 1.12);
+      const helix = gaussian(rEdge, 0.86, 0.19) * smoothstep(-0.48, 0.12, uy - uz * 0.25);
+      const scapha = gaussian(rEdge, 0.66, 0.14) * smoothstep(-0.2, 0.45, uy);
+      const antihelix = gaussian(rEdge, 0.5, 0.14) * smoothstep(-0.35, 0.55, uy) * smoothstep(0.38, -0.3, uz);
+      const concha = gaussian(rEdge, 0.24, 0.34) * smoothstep(-0.55, 0.42, uy);
+      const tragus = gaussian(uz, 0.62, 0.22) * gaussian(uy, -0.08, 0.24);
+      const antitragus = gaussian(uz, -0.05, 0.22) * gaussian(uy, -0.42, 0.18);
 
-      x += side * (0.0048 * helix - 0.0052 * concha + 0.0038 * tragus);
+      x +=
+        side *
+        (0.0052 * helix -
+          0.0022 * scapha +
+          0.003 * antihelix -
+          0.0058 * concha +
+          0.0042 * tragus +
+          0.0022 * antitragus);
+    } else {
+      // Medial retroauricular attachment flange extending cleanly into the temporal skull (zero ear gap!)
+      const rootMask = smoothstep(-0.08, -0.75, out) * smoothstep(-0.65, 0.55, uy);
+      x -= side * 0.0055 * rootMask;
+      y *= 1.0 - 0.12 * rootMask;
+      z *= 1.0 - 0.14 * rootMask;
     }
 
-    x += side * smoothstep(0.4, -0.8, uz) * 0.0052;
+    // Natural outward pinna cup toward posterior helix rim
+    x += side * smoothstep(0.45, -0.82, uz) * 0.0058;
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();

@@ -7,6 +7,7 @@ import {
 } from '../shadowVolumes';
 import { BakedStaticPart, bakeGroupToParts } from './shared';
 import {
+  createPosedMannequinHeadGeo,
   createSculptedEarGeo,
   createSculptedMannequinHeadGeo,
 } from './peopleFace';
@@ -200,6 +201,8 @@ function loftClosedSplineTube(
   radiusFn: (t: number) => [number, number],
   options?: {
     refNormal?: THREE.Vector3;
+    targetEndNormal?: THREE.Vector3;
+    twistStartU?: number;
     profileFn?: (t: number, theta: number) => number;
     tStart?: number;
     tEnd?: number;
@@ -254,6 +257,39 @@ function loftClosedSplineTube(
     }
     normals.push(nj);
     binormals.push(bj);
+  }
+
+  // Optional smooth pronation/supination twist alignment to match a target end cross-section frame
+  if (options?.targetEndNormal) {
+    const TEnd = tangents[lengthSegs];
+    const projEnd = options.targetEndNormal
+      .clone()
+      .addScaledVector(TEnd, -options.targetEndNormal.dot(TEnd));
+    if (projEnd.lengthSq() > 1e-6) {
+      projEnd.normalize();
+      const twistTotal = Math.atan2(
+        projEnd.dot(binormals[lengthSegs]),
+        projEnd.dot(normals[lengthSegs])
+      );
+      const twistStart = options.twistStartU ?? 0.42;
+      for (let j = 1; j <= lengthSegs; j++) {
+        const tGlobal = THREE.MathUtils.lerp(tStart, tEnd, j / lengthSegs);
+        const tw = smoothstep(twistStart, 1.0, tGlobal) * twistTotal;
+        if (Math.abs(tw) > 1e-5) {
+          const cTw = Math.cos(tw);
+          const sTw = Math.sin(tw);
+          const nOld = normals[j];
+          const bOld = binormals[j];
+          const nNew = nOld.clone().multiplyScalar(cTw).addScaledVector(bOld, sTw).normalize();
+          const bNew = new THREE.Vector3().crossVectors(tangents[j], nNew).normalize();
+          if (new THREE.Vector3().crossVectors(nNew, bNew).dot(tangents[j]) < 0) {
+            bNew.negate();
+          }
+          normals[j] = nNew;
+          binormals[j] = bNew;
+        }
+      }
+    }
   }
 
   const ringCols = radialSegs + 1;
@@ -335,7 +371,8 @@ function loftClosedSplineTube(
 
 /**
  * Builds a seamless posed anatomical arm (or split sleeve + bare forearm / opera glove)
- * lofted directly along the posed 3D shoulder -> elbow -> wrist spline (zero ball joints!).
+ * lofted directly along the posed 3D shoulder -> elbow -> wrist spline with smooth
+ * forearm pronation/supination twist alignment directly into the posed hand wrist collar!
  */
 function buildSculptedPosedArmMeshes(
   parent: THREE.Group,
@@ -343,6 +380,8 @@ function buildSculptedPosedArmMeshes(
   shoulderPos: THREE.Vector3,
   elbowPos: THREE.Vector3,
   wristPos: THREE.Vector3,
+  handDownDir: THREE.Vector3,
+  handOutDir: THREE.Vector3,
   feminine: boolean,
   upperMat: THREE.Material,
   lowerMat: THREE.Material,
@@ -352,70 +391,85 @@ function buildSculptedPosedArmMeshes(
   isTailoredSleeve = false
 ): THREE.BufferGeometry[] {
   const created: THREE.BufferGeometry[] = [];
-  // Anchor arm root 3.2cm inside the sculpted torso shoulder socket for a completely seamless deltoid blend!
+  // Anchor arm root deep inside the sloped anatomical shoulder dome for a completely seamless deltoid blend!
   const shoulderAnchor = shoulderPos.clone();
-  shoulderAnchor.x -= side * (feminine ? 0.03 : 0.036);
-  shoulderAnchor.y -= 0.006;
+  shoulderAnchor.x -= side * (feminine ? 0.036 : 0.044);
+  shoulderAnchor.y += 0.004;
 
-  // Extend forearm 1.2cm past wrist pivot directly into the sculpted hand wrist base (zero wrist seam!)
+  // Steer forearm wrist collar along the posed hand axis (eliminates wrist kink & twist pinch!)
   const foreDir = wristPos.clone().sub(elbowPos).normalize();
-  const wristAnchor = wristPos.clone().addScaledVector(foreDir, 0.012);
+  const wristBlendDir = foreDir.clone().lerp(handDownDir, 0.72).normalize();
+  const wristAnchor = wristPos.clone().addScaledVector(wristBlendDir, 0.015);
 
-  const upperMid = shoulderPos.clone().lerp(elbowPos, 0.5);
-  const foreMid = elbowPos.clone().lerp(wristPos, 0.48);
+  const upperMid = shoulderPos.clone().lerp(elbowPos, 0.48);
+  const foreMid = elbowPos.clone().lerp(wristPos, 0.46);
   upperMid.x += side * (feminine ? 0.007 : 0.011);
-  const pts = [shoulderAnchor, shoulderPos, upperMid, elbowPos, foreMid, wristAnchor];
+  const pts = [shoulderAnchor, shoulderPos, upperMid, elbowPos, foreMid, wristPos, wristAnchor];
   const refNormal = new THREE.Vector3(side, 0, 0);
+  const handScale = feminine ? 0.92 : 1.05;
 
   const armRadius = (t: number): [number, number] => {
     const s = feminine ? 1.0 : 1.24;
     let rx: number;
     let rz: number;
     if (isTailoredSleeve) {
-      rx = THREE.MathUtils.lerp(0.058, 0.036, Math.pow(t, 0.85)) * (feminine ? 0.82 : 1.04);
+      rx = THREE.MathUtils.lerp(0.06, 0.036, Math.pow(t, 0.85)) * (feminine ? 0.82 : 1.04);
       rz = rx * (0.94 + 0.08 * gaussian(t, 0.52, 0.16));
-      if (t < 0.14) {
-        const cap = smoothstep(0, 0.14, t);
-        rx *= 0.92 + 0.12 * cap;
-        rz *= 0.88 + 0.14 * cap;
+      if (t < 0.16) {
+        // Rounded tailored sleeve head cap seating smoothly into the sloped shoulder dome
+        const cap = smoothstep(0, 0.16, t);
+        rx *= 0.94 + 0.12 * cap;
+        rz *= 0.9 + 0.14 * cap;
       }
       return [rx, rz];
     }
 
-    const deltoid = gaussian(t, 0.12, 0.12) * 0.0135 * s;
-    const puff = isPuffSleeve ? gaussian(t, 0.18, 0.13) * 0.024 : 0;
-    const bicep = gaussian(t, 0.32, 0.14) * 0.0055 * s;
-    const elbow = gaussian(t, 0.54, 0.08) * 0.003 * s;
-    const fore = gaussian(t, 0.68, 0.13) * 0.006 * s;
+    // Anatomical arm muscle landmarks: rounded deltoid cap -> bicep/tricep -> elbow -> brachioradialis -> wrist
+    const deltoid = gaussian(t, 0.13, 0.115) * 0.015 * s;
+    const puff = isPuffSleeve ? gaussian(t, 0.18, 0.13) * 0.025 : 0;
+    const bicep = gaussian(t, 0.33, 0.13) * 0.006 * s;
+    const elbow = gaussian(t, 0.52, 0.07) * 0.0028 * s;
+    const brachio = gaussian(t, 0.65, 0.12) * 0.007 * s;
 
-    const base = THREE.MathUtils.lerp(0.04, 0.0215, Math.pow(t, 0.9)) * s;
-    rx = base + deltoid + puff + bicep * 0.7 + elbow + fore * 0.82;
-    rz = base * (1.08 - 0.12 * smoothstep(0.68, 1.0, t)) + deltoid + puff + bicep + elbow + fore;
+    const base = THREE.MathUtils.lerp(0.039, 0.021, Math.pow(t, 0.88)) * s;
+    rx = base + deltoid + puff + bicep * 0.72 + elbow + brachio * 0.82;
+    rz = base * (1.08 - 0.08 * smoothstep(0.68, 1.0, t)) + deltoid + puff + bicep + elbow + brachio;
     if (t < 0.1) {
       const k = smoothstep(0, 0.1, t);
-      rx *= 0.9 + 0.1 * k;
-      rz *= 0.88 + 0.12 * k;
+      rx *= 0.92 + 0.08 * k;
+      rz *= 0.9 + 0.1 * k;
+    }
+    // At the wrist end (t > 0.88), match the sculpted hand's exact oval wrist collar (0.0205 × 0.0245 * handScale)!
+    if (t > 0.86) {
+      const wk = smoothstep(0.86, 1.0, t);
+      rx = THREE.MathUtils.lerp(rx, 0.0208 * handScale, wk);
+      rz = THREE.MathUtils.lerp(rz, 0.0248 * handScale, wk);
     }
     return [rx, rz];
   };
 
-  // Subtle fabric fold around inner elbow on tailored sleeves
+  // Subtle fabric fold around inner elbow on tailored sleeves, or anatomical deltoid/olecranon contour on bare arms
   const profileFn = isTailoredSleeve
     ? (t: number, theta: number) => 1.0 + Math.sin(theta * 3 + t * 8) * 0.032 * gaussian(t, 0.54, 0.14)
-    : undefined;
+    : (t: number, theta: number) =>
+        1.0 +
+        0.045 * Math.cos(theta) * gaussian(t, 0.12, 0.09) + // rounded outer deltoid fullness
+        0.035 * Math.sin(theta) * gaussian(t, 0.32, 0.12);  // subtle anterior bicep peak
 
   if (splitT <= 0.02 || splitT >= 0.98 || upperMat === lowerMat) {
     const mat = splitT >= 0.98 ? upperMat : lowerMat;
-    const geo = loftClosedSplineTube(pts, 16, 10, armRadius, {
+    const geo = loftClosedSplineTube(pts, 18, 12, armRadius, {
       refNormal,
+      targetEndNormal: handOutDir,
+      twistStartU: 0.48,
       profileFn,
       capBulgeStart: 0.3,
-      capBulgeEnd: 0.18,
+      capBulgeEnd: 0.16,
     });
     created.push(geo);
     parent.add(new THREE.Mesh(geo, mat));
   } else {
-    const upperGeo = loftClosedSplineTube(pts, 9, 10, armRadius, {
+    const upperGeo = loftClosedSplineTube(pts, 10, 12, armRadius, {
       refNormal,
       profileFn,
       tStart: 0,
@@ -423,23 +477,28 @@ function buildSculptedPosedArmMeshes(
       capBulgeStart: 0.3,
       capBulgeEnd: 0.12,
     });
-    const lowerGeo = loftClosedSplineTube(pts, 9, 10, (t) => {
+    const lowerGeo = loftClosedSplineTube(pts, 10, 12, (t) => {
       const [rx, rz] = armRadius(t);
-      const shrink = cuffMat === upperMat ? 0.88 : 0.97;
-      return [rx * shrink, rz * shrink];
+      const shrink = cuffMat === upperMat ? 0.89 : 0.97;
+      // Preserve exact wrist radius at t -> 1 so bare/gloved forearm locks 1:1 with hand collar
+      const endMatch = smoothstep(0.84, 1.0, t);
+      const eff = THREE.MathUtils.lerp(shrink, 1.0, endMatch);
+      return [rx * eff, rz * eff];
     }, {
       refNormal,
+      targetEndNormal: handOutDir,
+      twistStartU: Math.max(0.45, splitT),
       tStart: Math.max(0.02, splitT - 0.02),
       tEnd: 1.0,
       capBulgeStart: 0.12,
-      capBulgeEnd: 0.18,
+      capBulgeEnd: 0.16,
     });
     created.push(upperGeo, lowerGeo);
     parent.add(new THREE.Mesh(upperGeo, upperMat));
     parent.add(new THREE.Mesh(lowerGeo, lowerMat));
 
     if (cuffMat) {
-      const cuffGeo = loftClosedSplineTube(pts, 3, 10, (t) => {
+      const cuffGeo = loftClosedSplineTube(pts, 3, 12, (t) => {
         const [rx, rz] = armRadius(t);
         const swell = 1.08 + 0.08 * Math.sin(((t - (splitT - 0.035)) / 0.07) * Math.PI);
         return [rx * swell, rz * swell];
@@ -455,13 +514,15 @@ function buildSculptedPosedArmMeshes(
     }
   }
 
-  // Optional crisp white French shirt cuff at tailored men's wrist
+  // Optional crisp white French shirt cuff peeking cleanly out of tailored men's sleeve onto wrist
   if (isTailoredSleeve && cuffMat && upperMat === lowerMat) {
-    const cuffGeo = loftClosedSplineTube(pts, 3, 10, (t) => {
+    const cuffGeo = loftClosedSplineTube(pts, 3, 12, (t) => {
       const [rx, rz] = armRadius(t);
-      return [rx * 0.9, rz * 0.9];
+      return [rx * 0.88, rz * 0.88];
     }, {
       refNormal,
+      targetEndNormal: handOutDir,
+      twistStartU: 0.85,
       tStart: 0.9,
       tEnd: 0.995,
       capBulgeStart: 0.05,
@@ -490,9 +551,10 @@ function buildSculptedPosedLegMesh(
   trouserCuff = false
 ): THREE.BufferGeometry[] {
   const created: THREE.BufferGeometry[] = [];
-  // Anchor top of thigh 4.2cm inside pelvis/skirt & extend bottom 3.8cm cleanly into shoe/boot collar!
+  // Anchor top of thigh seamlessly inside sculpted pelvis/skirt (inward bias on men's trousers eliminates groin V-seam!)
   const hipAnchor = hipPos.clone();
-  hipAnchor.y += 0.042;
+  hipAnchor.y += feminine ? 0.048 : 0.058;
+  if (!feminine) hipAnchor.x -= side * 0.018;
   const shinDir = anklePos.clone().sub(kneePos).normalize();
   // Seat ankle cleanly inside shoe heel cup (above sole at ~-0.020..-0.022 from anklePos)
   const ankleAnchor = anklePos.clone().addScaledVector(shinDir, feminine ? 0.008 : 0.011);
@@ -501,35 +563,46 @@ function buildSculptedPosedLegMesh(
   const calfUpper = kneePos.clone().lerp(anklePos, 0.34);
   const calfLower = kneePos.clone().lerp(anklePos, 0.72);
   if (feminine) {
-    thighMid.z += 0.008;
-    calfUpper.z -= 0.014;
-    calfLower.z -= 0.004;
+    thighMid.z += 0.009;
+    calfUpper.z -= 0.015;
+    calfLower.z -= 0.005;
   }
   const pts = [hipAnchor, hipPos, thighMid, kneePos, calfUpper, calfLower, ankleAnchor];
   const refNormal = new THREE.Vector3(side, 0, 0);
 
   const legRadius = (t: number): [number, number] => {
     if (feminine) {
-      const thigh = THREE.MathUtils.lerp(0.072, 0.044, smoothstep(0, 0.48, t));
-      const kneeDip = -gaussian(t, 0.48, 0.085) * 0.0055;
-      const calfSwell = gaussian(t, 0.64, 0.12) * 0.0135;
-      const ankleTaper = THREE.MathUtils.lerp(0.044, 0.0285, smoothstep(0.5, 0.96, t));
+      const thigh = THREE.MathUtils.lerp(0.073, 0.0435, smoothstep(0, 0.48, t));
+      const kneeDip = -gaussian(t, 0.48, 0.08) * 0.0052;
+      const calfSwell = gaussian(t, 0.64, 0.115) * 0.0145;
+      const malleolus = gaussian(t, 0.93, 0.04) * 0.0022;
+      const ankleTaper = THREE.MathUtils.lerp(0.0435, 0.0275, smoothstep(0.5, 0.96, t));
       const base = t < 0.48 ? thigh : ankleTaper;
-      const rx = base + kneeDip + calfSwell * 0.85;
-      const rz = base * (1.05 - 0.08 * smoothstep(0.75, 1.0, t)) + kneeDip + calfSwell * 1.15;
+      const rx = base + kneeDip + calfSwell * 0.82 + malleolus;
+      const rz = base * (1.06 - 0.08 * smoothstep(0.75, 1.0, t)) + kneeDip + calfSwell * 1.18;
       return [rx, rz];
     }
-    const rx = THREE.MathUtils.lerp(0.084, 0.052, Math.pow(t, 0.9));
+    // Tailored trouser drape with subtle fullness at upper hip/thigh merging into pelvis seat
+    const hipBlend = gaussian(t, 0.06, 0.1) * 0.007;
+    const rx = THREE.MathUtils.lerp(0.085, 0.052, Math.pow(t, 0.88)) + hipBlend;
     const rz = rx * (1.06 + 0.05 * gaussian(t, 0.5, 0.16));
     return [rx, rz];
   };
 
+  // Anatomical feminine knee patella + popliteal hollow + gastrocnemius calf vs crisp men's trouser front/back crease
   const profileFn = feminine
-    ? undefined
+    ? (t: number, theta: number) => {
+        // sin(theta) > 0 is anterior (+Z), < 0 is posterior (-Z)
+        const st = Math.sin(theta);
+        const patella = gaussian(t, 0.48, 0.045) * Math.max(0, st) * 0.065;
+        const popliteal = gaussian(t, 0.49, 0.05) * Math.max(0, -st) * 0.055;
+        const achilles = gaussian(t, 0.87, 0.07) * Math.max(0, -st) * 0.06;
+        return 1.0 + patella - popliteal - achilles;
+      }
     : (t: number, theta: number) =>
-        1.0 + Math.cos(theta * 2) * (-0.042 * smoothstep(0.15, 0.85, t));
+        1.0 + Math.cos(theta * 2) * (-0.045 * smoothstep(0.15, 0.85, t));
 
-  const geo = loftClosedSplineTube(pts, 16, 12, legRadius, {
+  const geo = loftClosedSplineTube(pts, 18, 12, legRadius, {
     refNormal,
     profileFn,
     capBulgeStart: 0.25,
@@ -558,9 +631,10 @@ function buildSculptedPosedLegMesh(
 
 /**
  * Non-primitive sculpted organic mannequin hand:
- * - Lofted anatomical palm with flush wrist collar seamlessly joining forearm wrist
- * - 4 individually spline-lofted tapered 3-phalanx curved fingers
- * - Spline-lofted curved opposable thumb
+ * - Lofted anatomical palm with flush oval wrist collar seamlessly joining twist-aligned forearm
+ * - Sculpted thenar eminence (fleshy thumb base mound) & dorsal metacarpal knuckle arch
+ * - 4 individually spline-lofted 3-phalanx curved fingers with MCP/PIP/DIP joint swells & staggered arch
+ * - Spline-lofted curved opposable thumb emerging organically from the thenar pad
  * Built cleanly with positive winding for both left (+1) and right (-1) hands.
  */
 function createSculptedOrganicHandGeo(side: 1 | -1, scale = 1.0): THREE.BufferGeometry {
@@ -569,88 +643,121 @@ function createSculptedOrganicHandGeo(side: 1 | -1, scale = 1.0): THREE.BufferGe
   const mat = new THREE.MeshBasicMaterial();
   const tmpGeos: THREE.BufferGeometry[] = [];
 
-  // 1. Lofted anatomical palm extending smoothly up into the wrist joint (y = +0.018*s -> -0.078*s)
+  // 1. Lofted anatomical palm extending smoothly up into the wrist joint (y = +0.020*s -> -0.078*s)
   const palmPts = [
-    new THREE.Vector3(0, 0.018 * s, 0),
+    new THREE.Vector3(0, 0.02 * s, 0),
     new THREE.Vector3(0, 0.0, 0.001 * s),
     new THREE.Vector3(-side * 0.002 * s, -0.026 * s, 0.004 * s),
     new THREE.Vector3(-side * 0.004 * s, -0.056 * s, 0.005 * s),
-    new THREE.Vector3(-side * 0.007 * s, -0.078 * s, 0.003 * s),
+    new THREE.Vector3(-side * 0.007 * s, -0.077 * s, 0.003 * s),
   ];
   const palmGeo = loftClosedSplineTube(
     palmPts,
-    7,
-    10,
+    8,
+    12,
     (t) => {
-      // Seamless wrist oval matching arm end radius -> flattened anatomical palm -> knuckle arch
-      const rx = THREE.MathUtils.lerp(0.0205, 0.0125, Math.pow(t, 0.78)) * s;
+      // Exact wrist oval matching arm end radius -> sculpted palm -> knuckle bridge
+      const rx = THREE.MathUtils.lerp(0.0205, 0.0128, Math.pow(t, 0.78)) * s;
       const rz =
-        (THREE.MathUtils.lerp(0.0245, 0.0365, smoothstep(0.1, 0.76, t)) -
-          0.003 * smoothstep(0.78, 1.0, t)) *
+        (THREE.MathUtils.lerp(0.0245, 0.037, smoothstep(0.1, 0.76, t)) -
+          0.0025 * smoothstep(0.78, 1.0, t)) *
         s;
       return [rx, rz];
     },
-    { refNormal: new THREE.Vector3(side, 0, 0), capBulgeStart: 0.35, capBulgeEnd: 0.2 }
+    {
+      refNormal: new THREE.Vector3(side, 0, 0),
+      // Subtle concave hollow in palm center & gentle dorsal convexity
+      profileFn: (t, theta) => {
+        const palmSide = Math.cos(theta) < 0 ? -1 : 1; // -side is inner palm
+        const cup = palmSide < 0 ? -0.075 * gaussian(t, 0.56, 0.24) : 0.035 * gaussian(t, 0.58, 0.25);
+        return 1.0 + cup;
+      },
+      capBulgeStart: 0.35,
+      capBulgeEnd: 0.22,
+    }
   );
   tmpGeos.push(palmGeo);
   g.add(new THREE.Mesh(palmGeo, mat));
 
-  // 2. 4 individually lofted, tapered, naturally curved 3-phalanx mannequin fingers
-  const fingerSpecs: Array<[number, number, number, number]> = [
-    [0.024, 0.068, 0.0082, 0.28],   // index (gracefully poised)
-    [0.008, 0.076, 0.0085, 0.36],   // middle
-    [-0.008, 0.07, 0.008, 0.44],    // ring
-    [-0.023, 0.055, 0.0068, 0.52],  // pinky (softly curled)
+  // 2. Sculpted fleshy thenar eminence (thumb muscle pad blending wrist/palm into thumb base!)
+  const thenarPts = [
+    new THREE.Vector3(-side * 0.004 * s, -0.008 * s, 0.014 * s),
+    new THREE.Vector3(-side * 0.01 * s, -0.03 * s, 0.024 * s),
+    new THREE.Vector3(-side * 0.013 * s, -0.052 * s, 0.032 * s),
+  ];
+  const thenarGeo = loftClosedSplineTube(
+    thenarPts,
+    4,
+    8,
+    (t) => {
+      const env = 0.65 + 0.35 * Math.sin(t * Math.PI);
+      return [0.0125 * env * s, 0.0155 * env * s];
+    },
+    { refNormal: new THREE.Vector3(side, 0, 0), capBulgeStart: 0.45, capBulgeEnd: 0.45 }
+  );
+  tmpGeos.push(thenarGeo);
+  g.add(new THREE.Mesh(thenarGeo, mat));
+
+  // 3. 4 individually lofted, tapered, naturally arched 3-phalanx fingers with anatomical MCP/PIP/DIP swells
+  // [zPos, mcpY, length, baseRadius, curl, splayZ]
+  const fingerSpecs: Array<[number, number, number, number, number, number]> = [
+    [0.025, -0.068, 0.072, 0.0083, 0.26, 0.003],   // index (gracefully poised)
+    [0.0085, -0.071, 0.08, 0.0086, 0.34, 0.0005],  // middle (longest, crown of knuckle arch)
+    [-0.008, -0.068, 0.074, 0.0081, 0.42, -0.001], // ring
+    [-0.0235, -0.061, 0.059, 0.0069, 0.5, -0.003], // pinky (shorter, naturally stepped higher & curled)
   ];
   for (let i = 0; i < fingerSpecs.length; i++) {
-    const [fz, len, rBase, curl] = fingerSpecs[i];
-    const p0 = new THREE.Vector3(-side * 0.006 * s, -0.073 * s, fz * s);
+    const [fz, mcpY, len, rBase, curl, splayZ] = fingerSpecs[i];
+    const p0 = new THREE.Vector3(-side * 0.005 * s, mcpY * s, fz * s);
     const p1 = new THREE.Vector3(
       -side * (0.008 + curl * 0.014) * s,
-      (-0.073 - len * 0.42) * s,
-      (fz + 0.001) * s
+      (mcpY - len * 0.42) * s,
+      (fz + splayZ * 0.45) * s
     );
     const p2 = new THREE.Vector3(
       -side * (0.015 + curl * 0.036) * s,
-      (-0.073 - len * 0.78) * s,
-      (fz + 0.001) * s
+      (mcpY - len * 0.76) * s,
+      (fz + splayZ * 0.85) * s
     );
     const p3 = new THREE.Vector3(
       -side * (0.022 + curl * 0.052) * s,
-      (-0.073 - len) * s,
-      fz * s
+      (mcpY - len) * s,
+      (fz + splayZ) * s
     );
     const fGeo = loftClosedSplineTube(
       [p0, p1, p2, p3],
-      5,
-      6,
+      7,
+      7,
       (t) => {
-        const knuckle = gaussian(t, 0.42, 0.12) * 0.0008 * s;
-        const r = THREE.MathUtils.lerp(rBase, rBase * 0.54, Math.pow(t, 0.85)) * s + knuckle;
-        return [r * 0.92, r * 1.04];
+        // Subtle anatomical PIP & DIP knuckle joint swells + gentle distal fingertip pad
+        const pip = gaussian(t, 0.42, 0.085) * 0.00095 * s;
+        const dip = gaussian(t, 0.76, 0.075) * 0.00055 * s;
+        const r = THREE.MathUtils.lerp(rBase, rBase * 0.54, Math.pow(t, 0.85)) * s + pip + dip;
+        return [r * 0.9, r * 1.05];
       },
-      { refNormal: new THREE.Vector3(side, 0, 0), capBulgeStart: 0.2, capBulgeEnd: 0.65 }
+      { refNormal: new THREE.Vector3(side, 0, 0), capBulgeStart: 0.25, capBulgeEnd: 0.65 }
     );
     tmpGeos.push(fGeo);
     g.add(new THREE.Mesh(fGeo, mat));
   }
 
-  // 3. Spline-lofted opposing thumb emerging smoothly from thenar pad
+  // 4. Spline-lofted opposing thumb emerging smoothly out of the thenar eminence pad
   const thumbPts = [
-    new THREE.Vector3(-side * 0.005 * s, -0.026 * s, 0.02 * s),
-    new THREE.Vector3(-side * 0.012 * s, -0.052 * s, 0.035 * s),
-    new THREE.Vector3(-side * 0.02 * s, -0.078 * s, 0.044 * s),
-    new THREE.Vector3(-side * 0.026 * s, -0.098 * s, 0.043 * s),
+    new THREE.Vector3(-side * 0.009 * s, -0.026 * s, 0.02 * s),
+    new THREE.Vector3(-side * 0.014 * s, -0.052 * s, 0.035 * s),
+    new THREE.Vector3(-side * 0.021 * s, -0.078 * s, 0.044 * s),
+    new THREE.Vector3(-side * 0.027 * s, -0.098 * s, 0.043 * s),
   ];
   const thumbGeo = loftClosedSplineTube(
     thumbPts,
-    5,
     6,
+    7,
     (t) => {
-      const r = THREE.MathUtils.lerp(0.0115, 0.0062, Math.pow(t, 0.8)) * s;
-      return [r * 0.95, r * 1.08];
+      const ip = gaussian(t, 0.58, 0.1) * 0.0008 * s;
+      const r = THREE.MathUtils.lerp(0.0118, 0.0064, Math.pow(t, 0.82)) * s + ip;
+      return [r * 0.92, r * 1.08];
     },
-    { refNormal: new THREE.Vector3(side, 0, 0), capBulgeStart: 0.2, capBulgeEnd: 0.65 }
+    { refNormal: new THREE.Vector3(side, 0, 0), capBulgeStart: 0.25, capBulgeEnd: 0.65 }
   );
   tmpGeos.push(thumbGeo);
   g.add(new THREE.Mesh(thumbGeo, mat));
@@ -662,8 +769,9 @@ function createSculptedOrganicHandGeo(side: 1 | -1, scale = 1.0): THREE.BufferGe
 }
 
 /**
- * Non-primitive lofted anatomical shoe last (sculpted heel counter, arched instep,
- * contoured toe box, sole welt, and curved French/Cuban heel or work-boot shaft).
+ * Non-primitive lofted anatomical shoe last (sculpted heel counter, low-cut vamp throat for pumps,
+ * raised lacing quarters for oxfords/boots, contoured toe box, stitched sole welt, and curved
+ * French/kitten heel or stacked leather heel + rolled boot collar).
  */
 function createSculptedShoeLastGeo(
   kind: 'heel' | 'pump' | 'oxford' | 'boot'
@@ -676,22 +784,22 @@ function createSculptedShoeLastGeo(
   const heelH = kind === 'heel' ? 0.064 : kind === 'pump' ? 0.038 : kind === 'oxford' ? 0.02 : 0.026;
   const lenZ = isFem ? 0.165 : kind === 'oxford' ? 0.188 : 0.196;
 
-  // 1. Lofted anatomical shoe body from heel counter (-0.055) through arched instep to toe (+lenZ)
+  // 1. Lofted anatomical shoe body from heel counter (-0.052) through arched instep to toe (+lenZ)
   const bodyPts = [
-    new THREE.Vector3(0, heelH + (isFem ? 0.032 : 0.044), -0.052),
-    new THREE.Vector3(0, heelH + (isFem ? 0.024 : 0.04), -0.012),
-    new THREE.Vector3(0, heelH * 0.45 + 0.024, 0.035),
-    new THREE.Vector3(0, 0.028, lenZ * 0.56),
+    new THREE.Vector3(0, heelH + (isFem ? 0.028 : 0.044), -0.052),
+    new THREE.Vector3(0, heelH + (isFem ? 0.017 : 0.04), -0.012),
+    new THREE.Vector3(0, heelH * 0.42 + (isFem ? 0.016 : 0.025), 0.035),
+    new THREE.Vector3(0, isFem ? 0.024 : 0.029, lenZ * 0.56),
     new THREE.Vector3(0, 0.022, lenZ * 0.84),
     new THREE.Vector3(0, 0.014, lenZ),
   ];
   const lastGeo = loftClosedSplineTube(
     bodyPts,
-    10,
     12,
+    14,
     (t) => {
-      const wScale = isFem ? 0.82 : kind === 'oxford' ? 0.98 : 1.1;
-      const hScale = isFem ? 0.72 : kind === 'oxford' ? 0.95 : 1.12;
+      const wScale = isFem ? 0.84 : kind === 'oxford' ? 0.98 : 1.1;
+      const hScale = isFem ? 0.66 : kind === 'oxford' ? 0.95 : 1.12;
       // Heel cup -> narrow waist/arch -> ball of foot -> refined almond/pointed toe
       const width =
         (0.034 -
@@ -699,11 +807,14 @@ function createSculptedShoeLastGeo(
           0.012 * gaussian(t, 0.64, 0.18) -
           0.028 * Math.pow(smoothstep(0.68, 1.0, t), 1.35)) *
         wScale;
+      // Sculpt low-cut scooped vamp throat on women's pumps/heels so bare arched instep shows cleanly!
+      const vampScoop = isFem ? -0.006 * gaussian(t, 0.34, 0.16) : 0;
       const height =
         (0.032 -
           0.004 * gaussian(t, 0.45, 0.2) -
           0.02 * Math.pow(smoothstep(0.55, 1.0, t), 1.15)) *
-        hScale;
+          hScale +
+        vampScoop;
       return [Math.max(0.006, width), Math.max(0.005, height)];
     },
     {
@@ -738,8 +849,29 @@ function createSculptedShoeLastGeo(
     );
     tmpGeos.push(hGeo);
     g.add(new THREE.Mesh(hGeo, mat));
+
+    // Curved rear heel counter rim embracing the Achilles tendon smoothly
+    const counterPts = [
+      new THREE.Vector3(-0.026, heelH + 0.028, 0.006),
+      new THREE.Vector3(-0.028, heelH + 0.042, -0.036),
+      new THREE.Vector3(0, heelH + 0.048, -0.054),
+      new THREE.Vector3(0.028, heelH + 0.042, -0.036),
+      new THREE.Vector3(0.026, heelH + 0.028, 0.006),
+    ];
+    const counterGeo = loftClosedSplineTube(
+      counterPts,
+      8,
+      6,
+      (t) => {
+        const m = 0.55 + 0.45 * Math.sin(t * Math.PI);
+        return [0.0055 * m, 0.014 * m];
+      },
+      { refNormal: new THREE.Vector3(0, 1, 0), capBulgeStart: 0.3, capBulgeEnd: 0.3 }
+    );
+    tmpGeos.push(counterGeo);
+    g.add(new THREE.Mesh(counterGeo, mat));
   } else {
-    // Stacked contoured leather heel + sole welt
+    // Stacked contoured leather heel + raised oxford/boot lacing vamp placket
     const heelPts = [
       new THREE.Vector3(0, heelH + 0.012, -0.03),
       new THREE.Vector3(0, 0.002, -0.032),
@@ -753,6 +885,22 @@ function createSculptedShoeLastGeo(
     );
     tmpGeos.push(hGeo);
     g.add(new THREE.Mesh(hGeo, mat));
+
+    // Sculpted raised vamp lacing ridge & tongue contour along upper instep
+    const lacePts = [
+      new THREE.Vector3(0, heelH + 0.068, 0.018),
+      new THREE.Vector3(0, heelH + 0.046, 0.058),
+      new THREE.Vector3(0, 0.038, 0.098),
+    ];
+    const laceGeo = loftClosedSplineTube(
+      lacePts,
+      5,
+      8,
+      (t) => [THREE.MathUtils.lerp(0.022, 0.014, t), THREE.MathUtils.lerp(0.011, 0.007, t)],
+      { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.25, capBulgeEnd: 0.3 }
+    );
+    tmpGeos.push(laceGeo);
+    g.add(new THREE.Mesh(laceGeo, mat));
   }
 
   // 3. Contoured sole welt under forefoot (touches y = 0.0 cleanly)
@@ -774,7 +922,7 @@ function createSculptedShoeLastGeo(
   tmpGeos.push(soleGeo);
   g.add(new THREE.Mesh(soleGeo, mat));
 
-  // 4. Sculpted boot ankle shaft for country leather boots
+  // 4. Sculpted boot ankle shaft + rolled padded collar cuff for country leather boots
   if (kind === 'boot') {
     const shaftPts = [
       new THREE.Vector3(0, 0.035, -0.006),
@@ -783,12 +931,15 @@ function createSculptedShoeLastGeo(
     ];
     const shaftGeo = loftClosedSplineTube(
       shaftPts,
-      5,
+      6,
       10,
-      (t) => [
-        THREE.MathUtils.lerp(0.048, 0.045, t),
-        THREE.MathUtils.lerp(0.055, 0.049, t),
-      ],
+      (t) => {
+        const collarRoll = gaussian(t, 0.95, 0.08) * 0.0045;
+        return [
+          THREE.MathUtils.lerp(0.048, 0.045, t) + collarRoll,
+          THREE.MathUtils.lerp(0.055, 0.049, t) + collarRoll,
+        ];
+      },
       { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.1, capBulgeEnd: 0.1 }
     );
     tmpGeos.push(shaftGeo);
@@ -799,6 +950,31 @@ function createSculptedShoeLastGeo(
   for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
   mat.dispose();
   return baked[0].geo;
+}
+
+/**
+ * Sculpted anatomical bare feminine instep & arched foot dorsum rising cleanly out of a low-cut
+ * pump or evening heel and bridging seamlessly into the bare sculpted ankle (zero ankle-into-block seam!).
+ */
+function createSculptedInstepGeo(kind: 'heel' | 'pump'): THREE.BufferGeometry {
+  const heelH = kind === 'heel' ? 0.064 : 0.038;
+  const pts = [
+    new THREE.Vector3(0, heelH + 0.058, -0.006), // blends seamlessly up into lower bare ankle!
+    new THREE.Vector3(0, heelH + 0.036, 0.006),  // anterior ankle / talus curve
+    new THREE.Vector3(0, heelH * 0.62 + 0.028, 0.044), // graceful arched foot dorsum
+    new THREE.Vector3(0, 0.028, 0.095),          // tucks smoothly inside the shoe vamp/toe box!
+  ];
+  return loftClosedSplineTube(
+    pts,
+    8,
+    10,
+    (t) => {
+      const rx = THREE.MathUtils.lerp(0.0255, 0.022, t) + gaussian(t, 0.52, 0.22) * 0.003;
+      const rz = THREE.MathUtils.lerp(0.027, 0.0155, Math.pow(t, 0.85));
+      return [rx, rz];
+    },
+    { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.2, capBulgeEnd: 0.25 }
+  );
 }
 
 /**
@@ -961,17 +1137,39 @@ function createSculptedHairWithWavesGeo(
     }
     addLock(coilPts, 0.019, 0.016, 14);
   } else {
-    // Gentleman's sculpted pomade sweep wave on top-left & crisp temple taper
+    // Gentleman's sculpted pomade sweep wave on top-left, right temple flow & natural sideburns
     addLock(
       [
-        new THREE.Vector3(-0.032, 0.112, 0.052),
-        new THREE.Vector3(0.025, 0.118, 0.068),
-        new THREE.Vector3(0.075, 0.095, 0.036),
+        new THREE.Vector3(-0.032, 0.11, 0.052),
+        new THREE.Vector3(0.025, 0.116, 0.068),
+        new THREE.Vector3(0.074, 0.094, 0.036),
         new THREE.Vector3(0.088, 0.048, -0.028),
       ],
       0.018,
       0.012
     );
+    addLock(
+      [
+        new THREE.Vector3(-0.056, 0.094, 0.032),
+        new THREE.Vector3(-0.082, 0.062, 0.008),
+        new THREE.Vector3(-0.084, 0.018, -0.042),
+      ],
+      0.014,
+      0.01
+    );
+    // Crisp sculpted sideburns framing temples just ahead of ears
+    for (const side of [-1, 1] as const) {
+      addLock(
+        [
+          new THREE.Vector3(side * 0.076, 0.032, 0.018),
+          new THREE.Vector3(side * 0.077, 0.002, 0.015),
+          new THREE.Vector3(side * 0.072, -0.022, 0.01),
+        ],
+        0.0085,
+        0.0065,
+        5
+      );
+    }
   }
 
   const baked = bakeGroupToParts(g, (geo) => geo);
@@ -981,8 +1179,9 @@ function createSculptedHairWithWavesGeo(
 }
 
 /**
- * Anatomically sculpted feminine bodice/torso with distinct dual bust mounds, sternum valley,
- * clavicles/collarbone contour, narrow natural waist, and lumbar curve.
+ * Anatomically sculpted feminine bodice/torso with domed sloped shoulders (no flat cylinder top!),
+ * distinct dual bust mounds, sternum valley, delto-pectoral groove, clavicles/collarbone contour,
+ * narrow natural waist, back scapulae, and lumbar curve.
  */
 function createSculptedFeminineBodiceGeo(
   yBot: number,
@@ -992,8 +1191,8 @@ function createSculptedFeminineBodiceGeo(
   shoulderR: number,
   sweetheartCut = false
 ): THREE.BufferGeometry {
-  const segsR = 20;
-  const segsH = 12;
+  const segsR = 24;
+  const segsH = 14;
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
   const pos = geo.attributes.position;
@@ -1003,10 +1202,14 @@ function createSculptedFeminineBodiceGeo(
     const py = pos.getY(i);
     const pz = pos.getZ(i);
     const r = Math.hypot(px, pz);
-    if (r < 1e-4) continue;
+    const t = Math.max(0, Math.min(1, (py - yBot) / (yTop - yBot)));
+    if (r < 1e-4) {
+      // Gently crown the top neck-root center slightly so the upper shoulder dome stays convex
+      if (t > 0.99) pos.setXYZ(i, 0, py + (sweetheartCut ? -0.004 : 0.012), -0.004);
+      continue;
+    }
     const ux = px / r;
     const uz = pz / r;
-    const t = Math.max(0, Math.min(1, (py - yBot) / (yTop - yBot)));
 
     let rx: number;
     let rz: number;
@@ -1028,7 +1231,18 @@ function createSculptedFeminineBodiceGeo(
     let y = py;
     let z = uz * rz * r;
 
-    // Anatomical dual-mound bust contour + gentle sternum valley (+Z)
+    // Anatomical domed shoulder slope: high at trapezius/neck root, sloping smoothly downward to deltoid sockets!
+    if (t > 0.74) {
+      const topMask = smoothstep(0.74, 1.0, t);
+      const shoulderDrop = (0.036 * ux * ux + 0.013 * uz * uz) * topMask * r;
+      y -= shoulderDrop;
+      // Gently round the shoulder corner inward at very top rim so sleeves/arms blend seamlessly
+      const rimRound = smoothstep(0.88, 1.0, t);
+      x *= 1.0 - 0.08 * rimRound;
+      z *= 1.0 - 0.09 * rimRound;
+    }
+
+    // Anatomical dual-mound bust contour + sternum valley + delto-pectoral hollow (+Z)
     if (uz > 0.1) {
       const bustY = gaussian(t, 0.62, 0.15);
       const mound = gaussian(Math.abs(ux), 0.42, 0.28);
@@ -1037,23 +1251,25 @@ function createSculptedFeminineBodiceGeo(
       z += (0.044 * bustY * mound - 0.011 * sternum) * fMask * r;
       // Subtle ribcage taper under bust
       const underBust = gaussian(t, 0.36, 0.1) * fMask;
-      z -= 0.008 * underBust * r;
+      z -= 0.0085 * underBust * r;
 
-      // Subtle collarbone ridge near top
-      const clav = gaussian(t, 0.92, 0.06) * gaussian(Math.abs(ux), 0.44, 0.3) * fMask;
-      z += 0.006 * clav * r;
+      // Subtle collarbone (clavicle) ridge & delto-pectoral hollow near upper chest
+      const clav = gaussian(t, 0.9, 0.055) * gaussian(Math.abs(ux), 0.44, 0.28) * fMask;
+      const deltoPec = gaussian(t, 0.82, 0.075) * gaussian(Math.abs(ux), 0.78, 0.16) * fMask;
+      z += (0.007 * clav - 0.0045 * deltoPec) * r;
 
       // Curved sweetheart neckline dip on evening gown bodice
-      if (sweetheartCut && t > 0.78) {
-        const dip = smoothstep(0.78, 1.0, t) * fMask * (0.055 * gaussian(ux, 0, 0.35) + 0.025);
+      if (sweetheartCut && t > 0.76) {
+        const dip = smoothstep(0.76, 1.0, t) * fMask * (0.056 * gaussian(ux, 0, 0.35) + 0.024);
         y -= dip;
       }
     } else if (uz < -0.1) {
-      // Natural lumbar curve & subtle spinal furrow down back
+      // Natural lumbar curve, subtle scapula contours & spinal furrow down back
       const bMask = smoothstep(-0.1, -0.7, uz);
       const lumbar = gaussian(t, 0.3, 0.18) * bMask;
+      const scap = gaussian(t, 0.74, 0.13) * gaussian(Math.abs(ux), 0.42, 0.24) * bMask;
       const spine = gaussian(ux, 0, 0.14) * smoothstep(0.15, 0.85, t) * bMask;
-      z += (0.017 * lumbar + 0.0065 * spine) * r;
+      z += (0.017 * lumbar - 0.0075 * scap + 0.0075 * spine) * r;
     }
 
     pos.setXYZ(i, x, y, z);
@@ -1120,8 +1336,9 @@ function createSculptedSkirtGeo(
 }
 
 /**
- * Anatomically sculpted masculine tailored jacket/vest/overcoat torso with broad shoulders,
- * sculpted pectoral chest, tapered waist, shoulder blades, and flared coat hem.
+ * Anatomically sculpted masculine tailored jacket/vest/overcoat torso with domed sloped shoulders
+ * (no flat cylinder top!), sculpted pectoral chest, sternum valley, tapered waist, back scapulae,
+ * and naturally flared coat hem.
  */
 function createSculptedMensTorsoGeo(
   yBot: number,
@@ -1131,8 +1348,8 @@ function createSculptedMensTorsoGeo(
   chestRx: number,
   isOvercoat: boolean
 ): THREE.BufferGeometry {
-  const segsR = 20;
-  const segsH = 12;
+  const segsR = 24;
+  const segsH = 14;
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
   const pos = geo.attributes.position;
@@ -1142,10 +1359,13 @@ function createSculptedMensTorsoGeo(
     const py = pos.getY(i);
     const pz = pos.getZ(i);
     const r = Math.hypot(px, pz);
-    if (r < 1e-4) continue;
+    const t = Math.max(0, Math.min(1, (py - yBot) / (yTop - yBot)));
+    if (r < 1e-4) {
+      if (t > 0.99) pos.setXYZ(i, 0, py + 0.014, -0.005);
+      continue;
+    }
     const ux = px / r;
     const uz = pz / r;
-    const t = Math.max(0, Math.min(1, (py - yBot) / (yTop - yBot)));
 
     const waistT = isOvercoat ? 0.56 : 0.34;
     let rx: number;
@@ -1154,30 +1374,42 @@ function createSculptedMensTorsoGeo(
       const k = smoothstep(0, waistT, t);
       rx = THREE.MathUtils.lerp(hemRx, waistRx, k);
       rz = THREE.MathUtils.lerp(hemRx * 0.78, waistRx * 0.71, k);
-    } else if (t < 0.86) {
-      const k = smoothstep(waistT, 0.86, t);
+    } else if (t < 0.85) {
+      const k = smoothstep(waistT, 0.85, t);
       rx = THREE.MathUtils.lerp(waistRx, chestRx, k);
-      rz = THREE.MathUtils.lerp(waistRx * 0.71, chestRx * 0.65, k);
+      rz = THREE.MathUtils.lerp(waistRx * 0.71, chestRx * 0.66, k);
     } else {
-      const k = smoothstep(0.86, 1.0, t);
-      rx = THREE.MathUtils.lerp(chestRx, chestRx * 0.72, k);
-      rz = THREE.MathUtils.lerp(chestRx * 0.65, chestRx * 0.46, k);
+      const k = smoothstep(0.85, 1.0, t);
+      rx = THREE.MathUtils.lerp(chestRx, chestRx * 0.76, k);
+      rz = THREE.MathUtils.lerp(chestRx * 0.66, chestRx * 0.48, k);
     }
 
     let x = ux * rx * r;
+    let y = py;
     let z = uz * rz * r;
+
+    // Anatomical domed shoulder slope: high at trapezius/collar root, sloping smoothly out to deltoids!
+    if (t > 0.78) {
+      const topMask = smoothstep(0.78, 1.0, t);
+      const shoulderDrop = (0.04 * ux * ux + 0.014 * uz * uz) * topMask * r;
+      y -= shoulderDrop;
+    }
+
     if (uz > 0.15) {
+      const fMask = smoothstep(0.15, 0.75, uz);
       const pec =
         gaussian(t, isOvercoat ? 0.76 : 0.7, 0.15) *
-        gaussian(Math.abs(ux), 0.4, 0.35) *
-        smoothstep(0.15, 0.75, uz);
-      z += 0.017 * pec * r;
+        gaussian(Math.abs(ux), 0.4, 0.32) *
+        fMask;
+      const sternum = gaussian(ux, 0, 0.14) * gaussian(t, isOvercoat ? 0.75 : 0.7, 0.14) * fMask;
+      z += (0.019 * pec - 0.005 * sternum) * r;
     } else if (uz < -0.15) {
-      // Subtle scapula fullness & back waist taper
+      // Subtle scapula fullness, dorsal spine hollow & back waist taper
       const backMask = smoothstep(-0.15, -0.7, uz);
-      const scap = gaussian(t, 0.74, 0.14) * gaussian(Math.abs(ux), 0.45, 0.28) * backMask;
+      const scap = gaussian(t, 0.74, 0.14) * gaussian(Math.abs(ux), 0.44, 0.26) * backMask;
+      const spine = gaussian(ux, 0, 0.15) * smoothstep(waistT, 0.88, t) * backMask;
       const lumbar = gaussian(t, waistT, 0.15) * backMask;
-      z += (-0.008 * scap + 0.012 * lumbar) * r;
+      z += (-0.009 * scap + 0.005 * spine + 0.012 * lumbar) * r;
     }
     if (isOvercoat && t < 0.48) {
       const ang = Math.atan2(pz, px);
@@ -1185,10 +1417,183 @@ function createSculptedMensTorsoGeo(
       x *= drape;
       z *= drape;
     }
-    pos.setXYZ(i, x, py, z);
+    pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
   return geo;
+}
+
+/**
+ * Anatomically sculpted masculine pelvis / tailored trouser hip & seat (replaces primitive cylinder!).
+ * Features natural hip taper matching the torso waist, rounded posterior gluteal contour, tailored
+ * flat front rise, and an arched saddle/crotch bridging seamlessly into both upper trouser legs.
+ */
+function createSculptedMensPelvisGeo(): THREE.BufferGeometry {
+  const segsR = 22;
+  const segsH = 10;
+  const h = 0.24;
+  const geo = new THREE.CylinderGeometry(1, 1, h, segsR, segsH, false);
+  geo.translate(0, 0.005, 0); // local y in [-0.115, +0.125]
+  const pos = geo.attributes.position;
+
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const pz = pos.getZ(i);
+    const r = Math.hypot(px, pz);
+    const t = Math.max(0, Math.min(1, (py + 0.115) / h));
+    if (r < 1e-4) {
+      // Arch the central saddle bottom cap cleanly upward so no flat shelf hangs between legs
+      if (t < 0.02) pos.setXYZ(i, 0, py + 0.026, -0.006);
+      continue;
+    }
+    const ux = px / r;
+    const uz = pz / r;
+
+    // Smooth hip profile: rounded thigh-socket bottom -> full iliac hip -> tapered waist matching jacket
+    const rx =
+      t < 0.5
+        ? THREE.MathUtils.lerp(0.168, 0.176, smoothstep(0, 0.5, t))
+        : THREE.MathUtils.lerp(0.176, 0.158, smoothstep(0.5, 1.0, t));
+    const rz =
+      t < 0.5
+        ? THREE.MathUtils.lerp(0.114, 0.126, smoothstep(0, 0.5, t))
+        : THREE.MathUtils.lerp(0.126, 0.114, smoothstep(0.5, 1.0, t));
+
+    let x = ux * rx * r;
+    let y = py;
+    let z = uz * rz * r;
+
+    // Sculpted posterior gluteal fullness & subtle median cleft
+    if (uz < -0.1) {
+      const bMask = smoothstep(-0.1, -0.65, uz);
+      const glute = gaussian(t, 0.42, 0.24) * gaussian(Math.abs(ux), 0.44, 0.32) * bMask;
+      const cleft = gaussian(ux, 0, 0.14) * gaussian(t, 0.36, 0.22) * bMask;
+      z += (-0.018 * glute + 0.007 * cleft) * r;
+    }
+    // Arched anatomical saddle curve rising between the legs at the bottom
+    if (t < 0.32) {
+      const botMask = smoothstep(0.32, 0.0, t);
+      const centerArch = gaussian(ux, 0, 0.38);
+      y += 0.024 * centerArch * botMask * r;
+      // Gently taper front/back saddle thickness between thighs
+      z *= 1.0 - 0.18 * centerArch * botMask;
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Body-hugging sculpted leather belt or tailored satin waist sash (flat beveled strap conforming
+ * smoothly to the torso/skirt waist oval — replaces round primitive TorusGeometry rings).
+ */
+function createBodyHuggingBandGeo(
+  rx: number,
+  rz: number,
+  bandH: number,
+  thickness: number
+): THREE.BufferGeometry {
+  const geo = new THREE.TorusGeometry(1, 1, 8, 24);
+  geo.rotateX(Math.PI / 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const pz = pos.getZ(i);
+    const r = Math.hypot(px, pz) || 1;
+    const ux = px / r;
+    const uz = pz / r;
+    // Distance from major unit circle ring (in [-1, +1])
+    const dr = r - 1;
+    // Flatten outer/inner face slightly into a crisp tailored strap cross-section
+    const flatR = Math.sign(dr) * Math.pow(Math.abs(dr), 0.72) * thickness;
+    const flatY = Math.sign(py) * Math.pow(Math.abs(py), 0.72) * (bandH * 0.5);
+    pos.setXYZ(i, ux * (rx + flatR), flatY, uz * (rz + flatR));
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Curved beveled chest panel (tuxedo shirt bib or tailored waistcoat front) bent seamlessly
+ * to hug the pectoral chest cylinder and upper sternum slope with zero flat protruding corners.
+ */
+function createCurvedChestPanelGeo(
+  w: number,
+  h: number,
+  thickness: number,
+  bendX: number,
+  topTiltBack: number
+): THREE.BufferGeometry {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const cr = Math.min(0.016, hw * 0.35, hh * 0.25);
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + cr, -hh);
+  shape.lineTo(hw - cr, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + cr);
+  shape.lineTo(hw * 0.88, hh - cr);
+  shape.quadraticCurveTo(hw * 0.88, hh, hw * 0.88 - cr, hh);
+  shape.lineTo(-hw * 0.88 + cr, hh);
+  shape.quadraticCurveTo(-hw * 0.88, hh, -hw * 0.88, hh - cr);
+  shape.lineTo(-hw, -hh + cr);
+  shape.quadraticCurveTo(-hw, -hh, -hw + cr, -hh);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    curveSegments: 4,
+    bevelEnabled: true,
+    bevelThickness: 0.0035,
+    bevelSize: 0.0035,
+    bevelSegments: 1,
+  });
+  geo.center();
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const pz = pos.getZ(i);
+    const yn = (py + hh) / Math.max(0.01, h); // 0 bottom -> 1 top
+    const curveBack = px * px * bendX + Math.max(0, yn - 0.45) * topTiltBack;
+    pos.setXYZ(i, px, py, pz - curveBack);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Draped catenary pearl necklace composed of individual sculpted lustrous pearls hugging the
+ * clavicle and décolletage curve (replaces floating rigid TorusGeometry rings!).
+ */
+function createDrapedPearlNecklaceGeo(
+  neckRx: number,
+  dropY: number,
+  frontZ: number,
+  backZ: number,
+  beadCount: number,
+  beadR: number
+): THREE.BufferGeometry {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial();
+  const beadGeo = new THREE.SphereGeometry(beadR, 7, 6);
+  for (let i = 0; i < beadCount; i++) {
+    const a = (i / beadCount) * Math.PI * 2; // 0 = front center (+Z), PI = back nape (-Z)
+    const frontFactor = 0.5 + 0.5 * Math.cos(a); // 1 at front, 0 at back
+    const x = Math.sin(a) * (neckRx * (0.92 + 0.14 * Math.sin(frontFactor * Math.PI)));
+    const z = Math.cos(a) >= 0 ? Math.cos(a) * frontZ : Math.cos(a) * backZ;
+    // Smooth catenary drape hanging naturally below collarbones in front & resting on nape behind
+    const y = -dropY * Math.pow(frontFactor, 1.45);
+    const bead = new THREE.Mesh(beadGeo, mat);
+    bead.position.set(x, y, z);
+    g.add(bead);
+  }
+  const baked = bakeGroupToParts(g, (geo) => geo);
+  beadGeo.dispose();
+  mat.dispose();
+  return baked[0].geo;
 }
 
 /** Non-primitive beveled ExtrudeGeometry tailored lapel (peak or notched), curved slightly to hug chest. */
@@ -1313,48 +1718,6 @@ function createSculptedCollarGeo(feminine: boolean): THREE.BufferGeometry {
     },
     { refNormal: new THREE.Vector3(0, 1, 0), capBulgeStart: 0.3, capBulgeEnd: 0.3 }
   );
-}
-
-/**
- * Seamless stationary lower-neck + trapezius + clavicle bust socket mounted on torsoPivot.
- * Smoothly bridges the upper torso shoulders/collarbones into the pivoting upper neck column
- * so tilting or turning the head NEVER creates a gap or sharp step!
- */
-function createNeckBaseTransitionGeo(feminine: boolean): THREE.BufferGeometry {
-  const s = feminine ? 1.0 : 1.18;
-  const h = feminine ? 0.145 : 0.155;
-  const segsR = 18;
-  const segsH = 8;
-  const geo = new THREE.CylinderGeometry(1, 1, h, segsR, segsH, false);
-  geo.translate(0, h * 0.5, 0);
-  const pos = geo.attributes.position;
-
-  for (let i = 0; i < pos.count; i++) {
-    const px = pos.getX(i);
-    const py = pos.getY(i);
-    const pz = pos.getZ(i);
-    const r = Math.hypot(px, pz);
-    if (r < 1e-4) continue;
-    const ux = px / r;
-    const uz = pz / r;
-    const t = Math.max(0, Math.min(1, py / h)); // 0 = inside torso shoulder/chest, 1 = mid-neck socket
-
-    // Smooth anatomical flare: wide trapezius/clavicle base -> cylindrical-oval neck matching head neck column
-    const flare = Math.pow(1 - t, 1.75);
-    const rx = (0.047 + 0.088 * flare) * s;
-    const rz = (0.0485 + 0.044 * flare) * s;
-
-    let x = ux * rx * r;
-    let z = uz * rz * r;
-    // Gentle suprasternal notch hollow between collarbones at front base
-    if (uz > 0.3) {
-      const notch = gaussian(ux, 0, 0.32) * smoothstep(0.65, 0.05, t) * smoothstep(0.3, 0.85, uz);
-      z -= 0.009 * notch * r;
-    }
-    pos.setXYZ(i, x, py, z);
-  }
-  geo.computeVertexNormals();
-  return geo;
 }
 
 /**
@@ -1764,11 +2127,9 @@ export function createPeopleGenerator(
   const staffPrismOccluder = createClosedPrismOccluderTemplate(0.022, 0.02, 1.32, 6);
   const basketOccluder = createClosedPrismOccluderTemplate(0.135, 0.105, 0.22, 8);
 
-  // Non-primitive sculpted continuous Head + Face + Jaw + Neck/Clavicle & sculpted anatomical Ears
+  // Non-primitive sculpted continuous Head + Face + Jaw + Neck/Trapezius/Clavicle & sculpted anatomical Ears
   const headFemGeo = regGeo(createSculptedMannequinHeadGeo(true));
   const headMascGeo = regGeo(createSculptedMannequinHeadGeo(false));
-  const neckBaseFemGeo = regGeo(createNeckBaseTransitionGeo(true));
-  const neckBaseMascGeo = regGeo(createNeckBaseTransitionGeo(false));
   const earLGeo = regGeo(createSculptedEarGeo(1));
   const earRGeo = regGeo(createSculptedEarGeo(-1));
 
@@ -1778,25 +2139,22 @@ export function createPeopleGenerator(
   const mensHairGeo = regGeo(createSculptedHairWithWavesGeo('mens'));
 
   // Non-primitive sculpted feminine torsos, décolletage & pleated skirts (deepened waist overlap -> zero twist seam!)
-  const gownDecolletageGeo = regGeo(createSculptedFeminineBodiceGeo(1.16, 1.43, 0.112, 0.15, 0.152, false));
+  const gownDecolletageGeo = regGeo(createSculptedFeminineBodiceGeo(1.16, 1.435, 0.112, 0.15, 0.156, false));
   const gownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.98, 1.39, 0.115, 0.158, 0.152, true));
   const gownSkirtGeo = regGeo(createSculptedSkirtGeo(0.005, 1.045, 0.33, 0.195, 0.118, 12, 0.04, 0.78));
-  const gownSashGeo = regGeo(new THREE.TorusGeometry(0.119, 0.017, 6, 18));
-  gownSashGeo.rotateX(Math.PI / 2);
-  gownSashGeo.scale(1.02, 1.0, 0.75);
+  const gownSashGeo = regGeo(createBodyHuggingBandGeo(0.119, 0.088, 0.044, 0.013));
 
-  const midtownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.955, 1.415, 0.122, 0.162, 0.168, false));
+  const midtownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.955, 1.42, 0.122, 0.162, 0.17, false));
   const midtownSkirtGeo = regGeo(createSculptedSkirtGeo(0.35, 1.03, 0.26, 0.198, 0.124, 14, 0.034, 0.74));
-  const countryBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.945, 1.415, 0.125, 0.164, 0.17, false));
+  const countryBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.945, 1.42, 0.125, 0.164, 0.172, false));
   const countrySkirtGeo = regGeo(createSculptedSkirtGeo(0.24, 1.015, 0.3, 0.205, 0.128, 12, 0.042, 0.75));
   const countryApronGeo = regGeo(createSculptedCountryApronGeo());
 
-  // Sculpted masculine torsos
-  const mensJacketTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.82, 1.45, 0.192, 0.162, 0.208, false));
-  const mensOvercoatTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.46, 1.46, 0.266, 0.178, 0.218, true));
-  const mensShirtTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.88, 1.44, 0.166, 0.156, 0.194, false));
-  const mensPelvisGeo = regGeo(new THREE.CylinderGeometry(0.162, 0.172, 0.2, 14));
-  mensPelvisGeo.scale(1.06, 1.0, 0.74);
+  // Sculpted masculine torsos & contoured anatomical trouser pelvis/seat
+  const mensJacketTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.82, 1.455, 0.192, 0.162, 0.208, false));
+  const mensOvercoatTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.46, 1.465, 0.266, 0.178, 0.218, true));
+  const mensShirtTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.88, 1.445, 0.166, 0.156, 0.194, false));
+  const mensPelvisGeo = regGeo(createSculptedMensPelvisGeo());
 
   // Non-primitive beveled extruded & lofted tailoring details
   const peakLapelLGeo = regGeo(createExtrudedLapelGeo(1, true));
@@ -1805,26 +2163,22 @@ export function createPeopleGenerator(
   const notchLapelRGeo = regGeo(createExtrudedLapelGeo(-1, false));
   const collarFemGeo = regGeo(createSculptedCollarGeo(true));
   const collarMascGeo = regGeo(createSculptedCollarGeo(false));
-  const shirtBibGeo = regGeo(createRoundedBagGeo(0.118, 0.33, 0.024, 0.012));
+  const shirtBibGeo = regGeo(createCurvedChestPanelGeo(0.12, 0.33, 0.02, 2.2, 0.032));
   const bowTieGeo = regGeo(createSculptedBowTieGeo());
   const neckTieGeo = regGeo(createSculptedNecktieGeo());
   const pocketSquareGeo = regGeo(createRoundedBagGeo(0.048, 0.034, 0.012, 0.005));
   const buttonGeo = regGeo(new THREE.SphereGeometry(0.0085, 8, 6));
   buttonGeo.scale(1, 1, 0.52);
-  const beltGeo = regGeo(new THREE.TorusGeometry(0.168, 0.016, 6, 18));
-  beltGeo.rotateX(Math.PI / 2);
-  beltGeo.scale(1.02, 1.0, 0.75);
-  const femBeltGeo = regGeo(new THREE.TorusGeometry(0.125, 0.014, 6, 18));
-  femBeltGeo.rotateX(Math.PI / 2);
-  femBeltGeo.scale(1.03, 1.0, 0.76);
+  const beltGeo = regGeo(createBodyHuggingBandGeo(0.164, 0.119, 0.036, 0.013));
+  const femBeltGeo = regGeo(createBodyHuggingBandGeo(0.125, 0.093, 0.032, 0.012));
   const beltBuckleGeo = regGeo(createRoundedBagGeo(0.044, 0.034, 0.016, 0.006));
   const overallBibGeo = regGeo(createSculptedOverallBibGeo());
-  const vestFrontGeo = regGeo(createRoundedBagGeo(0.175, 0.37, 0.028, 0.018));
+  const vestFrontGeo = regGeo(createCurvedChestPanelGeo(0.178, 0.37, 0.022, 2.0, 0.024));
 
-  // Sculpted glamour accessories
+  // Sculpted glamour accessories (catenary-draped multi-bead pearl strands hugging clavicles)
   const furStoleGeo = regGeo(createSculptedFurStoleGeo());
-  const pearlStrandGeo = regGeo(new THREE.TorusGeometry(0.088, 0.0115, 6, 18));
-  const pearlStrandLowerGeo = regGeo(new THREE.TorusGeometry(0.108, 0.01, 6, 18));
+  const pearlStrandGeo = regGeo(createDrapedPearlNecklaceGeo(0.084, 0.048, 0.095, 0.068, 22, 0.0082));
+  const pearlStrandLowerGeo = regGeo(createDrapedPearlNecklaceGeo(0.096, 0.084, 0.11, 0.072, 26, 0.0076));
   const earringGeo = regGeo(new THREE.SphereGeometry(0.008, 6, 5));
   earringGeo.scale(0.85, 1.3, 0.85);
   const hairPinGeo = regGeo(createRoundedBagGeo(0.068, 0.018, 0.014, 0.005));
@@ -1835,9 +2189,11 @@ export function createPeopleGenerator(
   const handMLGeo = regGeo(createSculptedOrganicHandGeo(1, 1.05));
   const handMRGeo = regGeo(createSculptedOrganicHandGeo(-1, 1.05));
 
-  // Non-primitive lofted anatomical footwear lasts
+  // Non-primitive lofted anatomical footwear lasts & sculpted bare feminine foot insteps
   const heelShoeGeo = regGeo(createSculptedShoeLastGeo('heel'));
+  const heelInstepGeo = regGeo(createSculptedInstepGeo('heel'));
   const pumpShoeGeo = regGeo(createSculptedShoeLastGeo('pump'));
+  const pumpInstepGeo = regGeo(createSculptedInstepGeo('pump'));
   const oxfordShoeGeo = regGeo(createSculptedShoeLastGeo('oxford'));
   const workBootGeo = regGeo(createSculptedShoeLastGeo('boot'));
 
@@ -1933,19 +2289,13 @@ export function createPeopleGenerator(
   const _invTorsoMat = new THREE.Matrix4();
   const _invBodyMat = new THREE.Matrix4();
 
-  /** Attaches the continuous sculpted mannequin head+neck (with 1:1 UV face texture), sculpted ears, and flowing hair. */
+  /** Attaches sculpted anatomical ears and flowing hair to headPivot (head+neck+trapezius is SLERP-skinned in Step 2). */
   function populateSculptedMannequinHead(
     headPivot: THREE.Group,
     feminine: boolean,
     hairStyle: 'marcel' | 'bun' | 'mens',
     hairMat: THREE.Material
   ): void {
-    const head = new THREE.Mesh(
-      feminine ? headFemGeo : headMascGeo,
-      feminine ? mats.porcelainFaceFem : mats.porcelainFaceMasc
-    );
-    headPivot.add(head);
-
     // Sculpted anatomical ears aligned to classical canon (brow down to nose base)
     const earY = feminine ? 0.067 : 0.073;
     const earX = feminine ? 0.073 : 0.079;
@@ -2048,12 +2398,15 @@ export function createPeopleGenerator(
       torsoPivot.add(decolletage, bodice, sash);
       bodyRoot.add(torsoPivot);
 
-      // Sculpted satin evening heels peeking gracefully from gown hem
+      // Sculpted satin evening heels with arched bare insteps peeking gracefully from gown hem
       for (const side of [-1, 1] as const) {
         const heel = new THREE.Mesh(heelShoeGeo, gownMat);
         heel.position.set(side * 0.082, 0, side > 0 ? 0.095 : -0.01);
         heel.rotation.y = side * 0.12;
-        bodyRoot.add(heel);
+        const instep = new THREE.Mesh(heelInstepGeo, mats.porcelainSkin);
+        instep.position.copy(heel.position);
+        instep.rotation.copy(heel.rotation);
+        bodyRoot.add(heel, instep);
         shoeMeshes.push(heel);
       }
 
@@ -2061,19 +2414,12 @@ export function createPeopleGenerator(
       const stole = new THREE.Mesh(furStoleGeo, mats.furStole);
       torsoPivot.add(stole);
 
-      // Double-strand pearl necklace hugging clavicles
+      // Catenary-draped double-strand pearl necklace hugging clavicles & décolletage
       const pearls1 = new THREE.Mesh(pearlStrandGeo, mats.silkIvory);
-      pearls1.position.set(0, 0.39, 0.012);
-      pearls1.rotation.set(Math.PI / 2 + 0.15, 0, 0);
+      pearls1.position.set(0, 0.422, -0.002);
       const pearls2 = new THREE.Mesh(pearlStrandLowerGeo, mats.silkIvory);
-      pearls2.position.set(0, 0.36, 0.022);
-      pearls2.rotation.set(Math.PI / 2 + 0.28, 0, 0);
+      pearls2.position.set(0, 0.412, 0.002);
       torsoPivot.add(pearls1, pearls2);
-
-      // Seamless lower-neck & trapezius-clavicle bust socket overlapping the pivoting head neck column
-      const neckBase = new THREE.Mesh(neckBaseFemGeo, mats.porcelainSkin);
-      neckBase.position.set(0, 0.34, -0.003);
-      torsoPivot.add(neckBase);
 
       headPivot.position.set(0, 0.482, 0.012);
       populateSculptedMannequinHead(headPivot, true, 'marcel', hairMatFem);
@@ -2188,7 +2534,7 @@ export function createPeopleGenerator(
       armTailoredSleeve = isMidtown;
       legMat = mats.porcelainSkin;
 
-      // Leg skeleton (seamless sculpted calves lofted after pose!) + sculpted shoe lasts
+      // Leg skeleton (seamless sculpted calves lofted after pose!) + sculpted shoe lasts & bare pump insteps
       for (const [side, tPivot, sPivot, ankPivot] of [
         [1, thighLPivot, shinLPivot, ankleLPivot],
         [-1, thighRPivot, shinRPivot, ankleRPivot],
@@ -2199,6 +2545,11 @@ export function createPeopleGenerator(
         const shoe = new THREE.Mesh(isMidtown ? pumpShoeGeo : workBootGeo, shoeMat);
         shoe.position.set(0, -0.02, 0);
         ankPivot.add(shoe);
+        if (isMidtown) {
+          const instep = new THREE.Mesh(pumpInstepGeo, mats.porcelainSkin);
+          instep.position.copy(shoe.position);
+          ankPivot.add(instep);
+        }
         sPivot.add(ankPivot);
         tPivot.add(sPivot);
         bodyRoot.add(tPivot);
@@ -2255,11 +2606,6 @@ export function createPeopleGenerator(
         bodyRoot.add(apron);
       }
 
-      // Seamless lower-neck & trapezius socket overlapping pivoting upper neck column
-      const neckBase = new THREE.Mesh(neckBaseFemGeo, mats.porcelainSkin);
-      neckBase.position.set(0, 0.345, -0.003);
-      torsoPivot.add(neckBase);
-
       headPivot.position.set(0, 0.488, 0.012);
       populateSculptedMannequinHead(
         headPivot,
@@ -2288,7 +2634,7 @@ export function createPeopleGenerator(
           const band = new THREE.Mesh(clocheBandGeo, mats.leatherBlack);
           band.position.y = 0.026;
           hatG.add(crown, brim, band);
-          hatG.position.set(0.006, 0.116, -0.012);
+          hatG.position.set(0.006, 0.128, -0.012);
           hatG.rotation.set(-0.1, 0, 0.16);
           headPivot.add(hatG);
           rawSpecs.push({
@@ -2306,8 +2652,8 @@ export function createPeopleGenerator(
         ribbon.scale.set(0.96, 0.82, 0.96);
         ribbon.position.y = 0.02;
         hatG.add(brim, crown, ribbon);
-        hatG.position.set(0, 0.132, -0.014);
-        hatG.rotation.set(-0.14, 0, 0.06);
+        hatG.position.set(0, 0.14, -0.014);
+        hatG.rotation.set(-0.12, 0, 0.06);
         headPivot.add(hatG);
         rawSpecs.push(
           { parent: hatG, template: strawBrimOccluder, offset: new THREE.Vector3(0, 0.0, 0) },
@@ -2470,11 +2816,6 @@ export function createPeopleGenerator(
       torso.position.y = -0.96;
       torsoPivot.add(torso);
 
-      // Stationary lower-neck + trapezius/clavicle socket on torsoPivot so head tilts never expose a gap
-      const neckBase = new THREE.Mesh(neckBaseMascGeo, mats.porcelainSkin);
-      neckBase.position.set(0, 0.405, -0.003);
-      torsoPivot.add(neckBase);
-
       // Sculpted wrap-around shirt collar
       const collar = new THREE.Mesh(collarMascGeo, isCountry ? jacketMat : mats.silkIvory);
       collar.position.set(0, 0.478, -0.002);
@@ -2482,8 +2823,7 @@ export function createPeopleGenerator(
 
       if (isTux) {
         const shirtBib = new THREE.Mesh(shirtBibGeo, mats.silkIvory);
-        shirtBib.position.set(0, 0.305, 0.124);
-        shirtBib.rotation.x = -0.11;
+        shirtBib.position.set(0, 0.308, 0.132);
         torsoPivot.add(shirtBib);
 
         // Beveled curved extruded satin peak lapels
@@ -2512,9 +2852,8 @@ export function createPeopleGenerator(
         }
       } else if (isMidtown) {
         const shirtBib = new THREE.Mesh(shirtBibGeo, mats.silkIvory);
-        shirtBib.scale.set(0.92, 0.94, 0.9);
-        shirtBib.position.set(0, 0.31, 0.124);
-        shirtBib.rotation.x = -0.11;
+        shirtBib.scale.set(0.92, 0.94, 0.92);
+        shirtBib.position.set(0, 0.312, 0.132);
         const tieMat = vb % 2 === 0 ? mats.midtownClaret : mats.midtownNavy;
         const tie = new THREE.Mesh(neckTieGeo, tieMat);
         tie.position.set(0, 0.448, 0.124);
@@ -2531,10 +2870,10 @@ export function createPeopleGenerator(
         torsoPivot.add(lapL, lapR);
 
         const belt = new THREE.Mesh(beltGeo, isOvercoat ? jacketMat : shoeMat);
-        belt.scale.set(isOvercoat ? 1.1 : 1.0, 1.0, isOvercoat ? 0.8 : 0.74);
+        belt.scale.set(isOvercoat ? 1.1 : 1.0, 1.0, isOvercoat ? 1.12 : 1.0);
         belt.position.set(0, 0.045, 0);
         const buckle = new THREE.Mesh(beltBuckleGeo, mats.agedBrass);
-        buckle.position.set(0, 0.045, isOvercoat ? 0.144 : 0.134);
+        buckle.position.set(0, 0.045, isOvercoat ? 0.144 : 0.13);
         torsoPivot.add(belt, buckle);
 
         if (isOvercoat) {
@@ -2803,9 +3142,20 @@ export function createPeopleGenerator(
       shinRPivot.rotation.set(pose.shinRRot[0] * legScale, pose.shinRRot[1], pose.shinRRot[2]);
     }
 
-    // 2. Loft seamless organic posed arms & legs directly along the posed 3D joint positions!
+    // 2. Skin continuous Head+Neck+Trapezius via cervical SLERP & loft twist-aligned posed arms & legs!
+    const posedHeadGeo = createPosedMannequinHeadGeo(
+      isFeminine ? headFemGeo : headMascGeo,
+      headPivot.position,
+      headPivot.rotation
+    );
+    tmpPoseGeos.push(posedHeadGeo);
+    torsoPivot.add(
+      new THREE.Mesh(posedHeadGeo, isFeminine ? mats.porcelainFaceFem : mats.porcelainFaceMasc)
+    );
+
     root.updateMatrixWorld(true);
     _invTorsoMat.copy(torsoPivot.matrixWorld).invert();
+    const _handInTorsoMat = new THREE.Matrix4();
     for (const [side, aPivot, fPivot, hPivot] of [
       [1, armLPivot, forearmLPivot, handLPivot],
       [-1, armRPivot, forearmRPivot, handRPivot],
@@ -2813,6 +3163,9 @@ export function createPeopleGenerator(
       const pShoulder = new THREE.Vector3().setFromMatrixPosition(aPivot.matrixWorld).applyMatrix4(_invTorsoMat);
       const pElbow = new THREE.Vector3().setFromMatrixPosition(fPivot.matrixWorld).applyMatrix4(_invTorsoMat);
       const pWrist = new THREE.Vector3().setFromMatrixPosition(hPivot.matrixWorld).applyMatrix4(_invTorsoMat);
+      _handInTorsoMat.multiplyMatrices(_invTorsoMat, hPivot.matrixWorld);
+      const handDownDir = new THREE.Vector3(0, -1, 0).transformDirection(_handInTorsoMat).normalize();
+      const handOutDir = new THREE.Vector3(side, 0, 0).transformDirection(_handInTorsoMat).normalize();
       tmpPoseGeos.push(
         ...buildSculptedPosedArmMeshes(
           torsoPivot,
@@ -2820,6 +3173,8 @@ export function createPeopleGenerator(
           pShoulder,
           pElbow,
           pWrist,
+          handDownDir,
+          handOutDir,
           isFeminine,
           armUpperMat,
           armLowerMat,
