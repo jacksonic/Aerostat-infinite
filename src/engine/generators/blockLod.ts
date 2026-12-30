@@ -1958,9 +1958,9 @@ export function createBlockLodGenerator(
               b.pushBox(guardLen, 6.2, 0.9, gLx, deckY + 3.4, lz + ribOff, COL_STEEL);
             } else if (br.style === 'country_wood_covered') {
               const gLx = guardMid - cx;
-              b.pushBox(guardLen, 5.5, 0.6, gLx, deckY + 2.85, lz - ribOff, COL_BARN_RED);
-              b.pushBox(guardLen, 5.5, 0.6, gLx, deckY + 2.85, lz + ribOff, COL_BARN_RED);
-              b.pushBox(guardLen + 0.8, 2.2, deckW + 2.2, gLx, deckY + 6.7, lz, COL_SLATE_ROOF);
+              b.pushBox(guardLen, 4.85, 0.55, gLx, deckY + 2.55, lz - ribOff, COL_BARN_RED);
+              b.pushBox(guardLen, 4.85, 0.55, gLx, deckY + 2.55, lz + ribOff, COL_BARN_RED);
+              b.pushBox(guardLen + 0.8, 1.95, deckW + 1.8, gLx, deckY + 5.95, lz, COL_SLATE_ROOF);
             }
           } else {
             const lx = br.centerPerp - cx;
@@ -1972,9 +1972,9 @@ export function createBlockLodGenerator(
               b.pushBox(0.9, 6.2, guardLen, lx + ribOff, deckY + 3.4, gLz, COL_STEEL);
             } else if (br.style === 'country_wood_covered') {
               const gLz = guardMid - cz;
-              b.pushBox(0.6, 5.5, guardLen, lx - ribOff, deckY + 2.85, gLz, COL_BARN_RED);
-              b.pushBox(0.6, 5.5, guardLen, lx + ribOff, deckY + 2.85, gLz, COL_BARN_RED);
-              b.pushBox(deckW + 2.2, 2.2, guardLen + 0.8, lx, deckY + 6.7, gLz, COL_SLATE_ROOF);
+              b.pushBox(0.55, 4.85, guardLen, lx - ribOff, deckY + 2.55, gLz, COL_BARN_RED);
+              b.pushBox(0.55, 4.85, guardLen, lx + ribOff, deckY + 2.55, gLz, COL_BARN_RED);
+              b.pushBox(deckW + 1.8, 1.95, guardLen + 0.8, lx, deckY + 5.95, gLz, COL_SLATE_ROOF);
             }
           }
         }

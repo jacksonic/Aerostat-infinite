@@ -839,8 +839,10 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
 
       // Heavy longitudinal timber stringer girders underneath rustic wood bridges
       if (isRusticWood) {
-        for (const strPerp of [-5.8, -2.9, 0, 2.9, 5.8]) {
-          addBox(sMid, yMid - 0.86, strPerp, segLen + 0.04, 0.44, 0.36, rusticDarkBeamMat, pitch, Math.abs(strPerp) > 4.0, 6);
+        const strOuter = Math.max(1.2, span.roadHalfW - 0.35);
+        const strInner = strOuter * 0.34;
+        for (const strPerp of [-strOuter, -strInner, strInner, strOuter]) {
+          addBox(sMid, yMid - 0.86, strPerp, segLen + 0.04, 0.44, 0.34, rusticDarkBeamMat, pitch, Math.abs(strPerp) > strInner + 0.2, 6);
         }
       }
 
@@ -1213,7 +1215,8 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       const chasmLen = Math.max(10.0, archEndS - archStartS);
       const bentCount = Math.max(2, Math.round(chasmLen / 12.5));
       const bentDs = chasmLen / bentCount;
-      const pilePerps = [-6.4, -3.2, 0, 3.2, 6.4];
+      const pileOuter = Math.max(2.0, span.totalHalfW - 0.55);
+      const pilePerps = [-pileOuter, 0, pileOuter];
 
       for (let bi = 0; bi <= bentCount; bi++) {
         const sBent = archStartS + bi * bentDs;
@@ -1222,32 +1225,32 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         const pileTopY = capY - 0.22;
         const pileH = Math.max(2.0, pileTopY - pierBotY);
 
-        // Heavy transverse timber cap beam spanning all 5 pilings under the deck stringers
-        addBox(sBent, capY, 0, 0.52, 0.46, span.totalHalfW * 2.0 + 0.9, rusticDarkBeamMat, 0, true, 6);
+        // Heavy transverse timber cap beam spanning all 3 pilings under the deck stringers
+        addBox(sBent, capY, 0, 0.50, 0.46, span.totalHalfW * 2.0 + 0.8, rusticDarkBeamMat, 0, true, 6);
 
-        // 5 stout vertical creosote timber pilings driven deep into the riverbed
+        // 3 stout vertical creosote timber pilings driven deep into the riverbed
         for (let pi = 0; pi < pilePerps.length; pi++) {
           const pp = pilePerps[pi];
-          addBox(sBent, pierBotY + pileH * 0.5, pp, 0.42, pileH, 0.42, rusticDarkBeamMat, 0, pi === 0 || pi === 4 || pi === 2, 6);
+          addBox(sBent, pierBotY + pileH * 0.5, pp, 0.42, pileH, 0.42, rusticDarkBeamMat, 0, true, 6);
         }
 
         // Fieldstone rock-filled timber crib footing protecting piling bases at waterline
         const cribTopY = Math.min(capY - 1.1, waterY + 0.55);
         const cribH = cribTopY - pierBotY;
         if (cribH > 0.8) {
-          addBox(sBent, pierBotY + cribH * 0.5, 0, 1.75, cribH, span.totalHalfW * 2.0 + 1.5, rusticFieldStoneMat, 0, true, 8);
-          addBox(sBent, cribTopY + 0.1, 0, 1.92, 0.24, span.totalHalfW * 2.0 + 1.65, rusticDarkBeamMat, 0, false, 6);
+          addBox(sBent, pierBotY + cribH * 0.5, 0, 1.65, cribH, span.totalHalfW * 2.0 + 1.3, rusticFieldStoneMat, 0, true, 8);
+          addBox(sBent, cribTopY + 0.1, 0, 1.82, 0.24, span.totalHalfW * 2.0 + 1.45, rusticDarkBeamMat, 0, false, 6);
         }
 
-        // Transverse diagonal timber X-bracing between outer & middle pilings above waterline
+        // Transverse diagonal timber X-bracing between outer & center pilings above waterline
         const braceBotY = Math.max(pierBotY + 0.8, cribTopY + 0.12);
         const braceTopY = capY - 0.22;
         const braceH = braceTopY - braceBotY;
         if (braceH > 0.85) {
           const braceMidY = (braceBotY + braceTopY) * 0.5;
-          for (const bayMidP of [-4.8, -1.6, 1.6, 4.8]) {
-            const diagLen = Math.hypot(3.2, braceH);
-            const diagAng = Math.atan2(braceH, 3.2);
+          for (const bayMidP of [-pileOuter * 0.5, pileOuter * 0.5]) {
+            const diagLen = Math.hypot(pileOuter, braceH);
+            const diagAng = Math.atan2(braceH, pileOuter);
             addBox(sBent + 0.22, braceMidY, bayMidP, 0.16, 0.22, diagLen, rusticTimberMat, 0, false, 4, diagAng);
             addBox(sBent - 0.22, braceMidY, bayMidP, 0.16, 0.22, diagLen, rusticTimberMat, 0, false, 4, -diagAng);
           }
@@ -1256,7 +1259,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         // Longitudinal diagonal timber knee-braces rising from outer pilings to deck stringers
         if (braceH > 0.8) {
           for (const side of [-1, 1] as const) {
-            const kp = side * 6.4;
+            const kp = side * pileOuter;
             for (const dir of [-1, 1] as const) {
               if ((bi === 0 && dir < 0) || (bi === bentCount && dir > 0)) continue;
               addBox(
@@ -1575,16 +1578,16 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       }
     } else if (isCoveredWood) {
       // Classic Rural Timber Covered Bridge House:
-      // Barn-red board-and-batten siding with scenic river-view windows, exposed interior timber lattice
-      // trusses, overhead tie-beams & knee-braces (clear headroom >= 5.3m for trucks/vans!), pitched
-      // cedar-shingle gable roof with deep eaves, cream portal trim, and warm hanging barn lanterns.
+      // Snug two-lane barn-red board-and-batten house (7.68m wall-to-wall, 4.60m clear tie-beam headroom
+      // clearing all cars, cargo trucks & vans), scenic river-view moonlight windows, exposed interior
+      // timber lattice trusses, pitched cedar-shingle gable roof, cream portal trim, and hanging barn lanterns.
       const c0 = superMinS;
       const c1 = superMaxS;
       const cLen = c1 - c0;
-      const wallPerp = span.totalHalfW + 0.24; // 7.64m -> clears 12m road + both 1.4m walkways completely!
-      const eaveH = 5.65;
-      const roofRise = 3.15;
-      const roofHalfSpan = wallPerp + 0.92;
+      const wallPerp = span.totalHalfW + 0.24; // 3.84m -> snug two-lane drive-through clearing cars & trucks!
+      const eaveH = 4.95;
+      const roofRise = 2.45;
+      const roofHalfSpan = wallPerp + 0.72;
       const roofSlopeW = Math.hypot(roofHalfSpan, roofRise);
       const roofAng = Math.atan2(roofRise, roofHalfSpan);
       const bayCount = Math.max(4, Math.round(cLen / 5.2));
@@ -1603,37 +1606,37 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
 
         for (const side of [-1, 1] as const) {
           const wp = side * wallPerp;
-          const innerP = side * (wallPerp - 0.20);
+          const innerP = side * (wallPerp - 0.18);
 
-          // Lower solid barn-red board-and-batten wainscot wall (yDeck + 0.14 .. yDeck + 2.60)
-          addBox(sM, yM + 1.37, wp, bLen, 2.46, 0.24, coveredBarnRedMat, pitch, true, 6);
-          // Upper barn-red frieze cladding below eaves (yDeck + 4.05 .. yDeck + eaveH)
-          addBox(sM, yM + 4.85, wp, bLen, 1.60, 0.24, coveredBarnRedMat, pitch, true, 6);
+          // Lower solid barn-red board-and-batten wainscot wall (yDeck + 0.14 .. yDeck + 2.38)
+          addBox(sM, yM + 1.26, wp, bLen, 2.24, 0.24, coveredBarnRedMat, pitch, true, 6);
+          // Upper barn-red frieze cladding below eaves (yDeck + 3.65 .. yDeck + eaveH)
+          addBox(sM, yM + 4.30, wp, bLen, 1.30, 0.24, coveredBarnRedMat, pitch, true, 6);
 
-          // Scenic river-view window bay (yDeck + 2.60 .. 4.05) framed by dark timber sill, header & center mullion
-          addBox(sM, yM + 2.62, wp, bLen, 0.14, 0.30, rusticDarkBeamMat, pitch, false, 4);
-          addBox(sM, yM + 4.03, wp, bLen, 0.14, 0.30, rusticDarkBeamMat, pitch, false, 4);
-          addBox(sM, yM + 3.32, wp, 0.22, 1.44, 0.24, rusticDarkBeamMat, 0, true, 4);
+          // Scenic river-view window bay (yDeck + 2.38 .. 3.65) framed by dark timber sill, header & center mullion
+          addBox(sM, yM + 2.40, wp, bLen, 0.14, 0.30, rusticDarkBeamMat, pitch, false, 4);
+          addBox(sM, yM + 3.63, wp, bLen, 0.14, 0.30, rusticDarkBeamMat, pitch, false, 4);
+          addBox(sM, yM + 3.015, wp, 0.22, 1.26, 0.24, rusticDarkBeamMat, 0, true, 4);
 
           // Narrow barn-red corner/bay wall piers flanking each post so moonlight streams through crisp window bays
-          addBox(sA + 0.34, yA + 3.32, wp, 0.68, 1.46, 0.24, coveredBarnRedMat, 0, true, 4);
-          addBox(sB - 0.34, yB + 3.32, wp, 0.68, 1.46, 0.24, coveredBarnRedMat, 0, true, 4);
+          addBox(sA + 0.34, yA + 3.015, wp, 0.68, 1.28, 0.24, coveredBarnRedMat, 0, true, 4);
+          addBox(sB - 0.34, yB + 3.015, wp, 0.68, 1.28, 0.24, coveredBarnRedMat, 0, true, 4);
 
           // Exposed interior timber lattice truss chords & diagonal X-bracing
-          addBox(sM, yM + 0.32, innerP, bLen, 0.32, 0.26, rusticDarkBeamMat, pitch, false, 6);
-          addBox(sM, yM + eaveH - 0.18, innerP, bLen, 0.34, 0.28, rusticDarkBeamMat, pitch, true, 6);
-          const trussDiagL = Math.hypot(bayDs, eaveH - 0.6);
-          const trussDiagAng = Math.atan2(eaveH - 0.6, bayDs);
-          addBox(sM, yM + eaveH * 0.5, innerP, trussDiagL, 0.20, 0.18, rusticTimberMat, trussDiagAng, false, 4);
-          addBox(sM, yM + eaveH * 0.5, innerP, trussDiagL, 0.20, 0.18, rusticTimberMat, -trussDiagAng, false, 4);
+          addBox(sM, yM + 0.30, innerP, bLen, 0.30, 0.22, rusticDarkBeamMat, pitch, false, 6);
+          addBox(sM, yM + eaveH - 0.16, innerP, bLen, 0.32, 0.24, rusticDarkBeamMat, pitch, true, 6);
+          const trussDiagL = Math.hypot(bayDs, eaveH - 0.55);
+          const trussDiagAng = Math.atan2(eaveH - 0.55, bayDs);
+          addBox(sM, yM + eaveH * 0.5, innerP, trussDiagL, 0.18, 0.16, rusticTimberMat, trussDiagAng, false, 4);
+          addBox(sM, yM + eaveH * 0.5, innerP, trussDiagL, 0.18, 0.16, rusticTimberMat, -trussDiagAng, false, 4);
 
-          // Pitched cedar-shingle gable roof slope (left & right halves, overhanging deep eaves!)
+          // Pitched cedar-shingle gable roof slope (left & right halves, overhanging eaves)
           addBox(
             sM,
             yM + eaveH + roofRise * 0.5 + 0.08,
             side * (roofHalfSpan * 0.5),
             bLen + 0.06,
-            0.26,
+            0.24,
             roofSlopeW,
             coveredShingleRoofMat,
             pitch,
@@ -1647,8 +1650,8 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             yM + eaveH + 0.04,
             side * (roofHalfSpan - 0.06),
             bLen + 0.06,
-            0.28,
-            0.16,
+            0.26,
+            0.14,
             coveredTrimCreamMat,
             pitch,
             false,
@@ -1657,14 +1660,14 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         }
 
         // Continuous dark timber ridge cap sealing the gable roof peak watertight
-        addBox(sM, yM + eaveH + roofRise + 0.16, 0, bLen + 0.06, 0.30, 0.44, rusticDarkBeamMat, pitch, true, 6);
+        addBox(sM, yM + eaveH + roofRise + 0.14, 0, bLen + 0.06, 0.28, 0.40, rusticDarkBeamMat, pitch, true, 6);
 
         // Interior hanging barn lantern every 3 bays along the overhead tie-beams (high above trucks!)
         if (b % 3 === 1) {
-          const lanY = yM + eaveH - 0.78;
-          addBox(sM, yM + eaveH - 0.42, 0, 0.06, 0.46, 0.06, mats.rustedIron, 0, false, 2);
-          addBox(sM, lanY, 0, 0.34, 0.44, 0.34, bridgeLanternMat, 0, false, 4);
-          addBox(sM, lanY + 0.25, 0, 0.46, 0.10, 0.46, mats.rustedIron, 0, false, 2);
+          const lanY = yM + eaveH - 0.68;
+          addBox(sM, yM + eaveH - 0.36, 0, 0.06, 0.40, 0.06, mats.rustedIron, 0, false, 2);
+          addBox(sM, lanY, 0, 0.32, 0.42, 0.32, bridgeLanternMat, 0, false, 4);
+          addBox(sM, lanY + 0.24, 0, 0.44, 0.10, 0.44, mats.rustedIron, 0, false, 2);
           const [lx, lz] = toLocalXZ(sM, 0);
           pushLightAnchor(
             lightAnchors,
@@ -1690,22 +1693,22 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         const yP = evalBridgeProfileY(span, span.spanMin + sP, baseYMin, baseYMax).y;
         const tieY = yP + eaveH - 0.16;
 
-        // Overhead transverse timber tie-beam (underside at yP + 5.30m -> clears all trucks & vans!)
-        addBox(sP, tieY, 0, 0.32, 0.38, wallPerp * 2.0 + 0.12, rusticDarkBeamMat, 0, true, 6);
+        // Overhead transverse timber tie-beam (underside at yP + 4.62m -> clears all trucks & vans!)
+        addBox(sP, tieY, 0, 0.30, 0.34, wallPerp * 2.0 + 0.12, rusticDarkBeamMat, 0, true, 6);
         // Central gable king-post rising from tie-beam up to ridge beam
-        addBox(sP, tieY + roofRise * 0.5, 0, 0.26, roofRise - 0.12, 0.26, rusticDarkBeamMat, 0, false, 4);
+        addBox(sP, tieY + roofRise * 0.5, 0, 0.24, roofRise - 0.12, 0.24, rusticDarkBeamMat, 0, false, 4);
 
         for (const side of [-1, 1] as const) {
           // Vertical interior wall king-post
-          addBox(sP, yP + eaveH * 0.5, side * (wallPerp - 0.14), 0.34, eaveH, 0.34, rusticDarkBeamMat, 0, true, 6);
-          // Upper-corner 45° timber knee-brace (kept above yP + 4.2m well clear of traffic)
+          addBox(sP, yP + eaveH * 0.5, side * (wallPerp - 0.12), 0.30, eaveH, 0.30, rusticDarkBeamMat, 0, true, 6);
+          // Upper-corner 45° timber knee-brace tucked cleanly above yP + 3.9m outside the two-lane envelope
           addBox(
             sP,
-            tieY - 0.68,
-            side * (wallPerp - 0.82),
-            0.22,
-            0.22,
-            1.65,
+            tieY - 0.50,
+            side * (wallPerp - 0.56),
+            0.20,
+            0.20,
+            1.15,
             rusticDarkBeamMat,
             0,
             false,
@@ -1726,7 +1729,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         const courseH = roofRise / gableCourses;
         for (let ci = 0; ci < gableCourses; ci++) {
           const frac = (ci + 0.5) / gableCourses;
-          const cw = Math.max(0.9, roofHalfSpan * 2.0 * (1.0 - (ci + 0.85) / gableCourses));
+          const cw = Math.max(0.8, roofHalfSpan * 2.0 * (1.0 - (ci + 0.85) / gableCourses));
           addBox(
             sEnd + outDir * 0.08,
             yEnd + eaveH + frac * roofRise - 0.06,
@@ -1742,16 +1745,16 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         }
 
         // Cream rural portal header lintel & vertical side jamb trim boards
-        addBox(sEnd + outDir * 0.22, yEnd + eaveH - 0.16, 0, 0.24, 0.44, wallPerp * 2.0 + 0.46, coveredTrimCreamMat, 0, true, 6);
+        addBox(sEnd + outDir * 0.22, yEnd + eaveH - 0.16, 0, 0.24, 0.40, wallPerp * 2.0 + 0.42, coveredTrimCreamMat, 0, true, 6);
         for (const side of [-1, 1] as const) {
-          addBox(sEnd + outDir * 0.22, yEnd + eaveH * 0.5, side * (wallPerp + 0.08), 0.28, eaveH, 0.38, coveredTrimCreamMat, 0, true, 6);
+          addBox(sEnd + outDir * 0.22, yEnd + eaveH * 0.5, side * (wallPerp + 0.08), 0.28, eaveH, 0.34, coveredTrimCreamMat, 0, true, 6);
           // Sloped cream gable bargeboard fascia framing the overhanging eaves
           addBox(
             sEnd + outDir * 0.32,
             yEnd + eaveH + roofRise * 0.5 + 0.06,
             side * (roofHalfSpan * 0.5),
-            0.34,
             0.32,
+            0.28,
             roofSlopeW + 0.14,
             coveredTrimCreamMat,
             0,
@@ -1760,10 +1763,10 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             side * roofAng
           );
           // Flanking warm portal barn lanterns mounted on timber brackets outside the drive-through mouth
-          const lanY = yEnd + 3.55;
-          const lanPerp = side * (wallPerp + 0.42);
-          addBox(sEnd + outDir * 0.32, lanY + 0.28, side * (wallPerp + 0.24), 0.14, 0.12, 0.42, mats.rustedIron, 0, false, 2);
-          addBox(sEnd + outDir * 0.32, lanY, lanPerp, 0.36, 0.48, 0.36, bridgeLanternMat, 0, false, 4);
+          const lanY = yEnd + 3.25;
+          const lanPerp = side * (wallPerp + 0.38);
+          addBox(sEnd + outDir * 0.32, lanY + 0.26, side * (wallPerp + 0.22), 0.14, 0.12, 0.38, mats.rustedIron, 0, false, 2);
+          addBox(sEnd + outDir * 0.32, lanY, lanPerp, 0.34, 0.44, 0.34, bridgeLanternMat, 0, false, 4);
           const [lx, lz] = toLocalXZ(sEnd + outDir * 0.32, lanPerp);
           pushLightAnchor(
             lightAnchors,
@@ -1783,8 +1786,8 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         }
 
         // Centered decorative timber diamond louver vent on the gable pediment
-        addBox(sEnd + outDir * 0.26, yEnd + eaveH + roofRise * 0.44, 0, 0.14, 1.05, 1.05, coveredTrimCreamMat, 0, false, 4, Math.PI * 0.25);
-        addBox(sEnd + outDir * 0.30, yEnd + eaveH + roofRise * 0.44, 0, 0.10, 0.72, 0.72, rusticDarkBeamMat, 0, false, 4, Math.PI * 0.25);
+        addBox(sEnd + outDir * 0.26, yEnd + eaveH + roofRise * 0.44, 0, 0.14, 0.86, 0.86, coveredTrimCreamMat, 0, false, 4, Math.PI * 0.25);
+        addBox(sEnd + outDir * 0.30, yEnd + eaveH + roofRise * 0.44, 0, 0.10, 0.58, 0.58, rusticDarkBeamMat, 0, false, 4, Math.PI * 0.25);
       }
     }
 
@@ -1797,18 +1800,18 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           const segs = guardSegsBySide[side];
           if (segs.length === 0) continue;
           const postEnds = [segs[0][0], segs[segs.length - 1][1]];
-          const pOut = side * (span.totalHalfW + 0.46);
+          const pOut = side * (span.totalHalfW + 0.44);
           for (let ei = 0; ei < postEnds.length; ei++) {
             const sEnd = postEnds[ei];
             const yBase = evalBridgeProfileY(span, span.spanMin + sEnd, baseYMin, baseYMax).y;
             // Heavy chamfered timber portal post seated on fieldstone base
-            addBox(sEnd, yBase - 0.15, pOut, 0.76, 0.85, 0.76, rusticFieldStoneMat, 0, true, 4);
-            addBox(sEnd, yBase + 1.25, pOut, 0.40, 2.35, 0.40, rusticDarkBeamMat, 0, true, 4);
-            addBox(sEnd, yBase + 2.48, pOut, 0.56, 0.16, 0.56, rusticTimberMat, 0, true, 4);
+            addBox(sEnd, yBase - 0.15, pOut, 0.72, 0.85, 0.72, rusticFieldStoneMat, 0, true, 4);
+            addBox(sEnd, yBase + 1.25, pOut, 0.38, 2.35, 0.38, rusticDarkBeamMat, 0, true, 4);
+            addBox(sEnd, yBase + 2.48, pOut, 0.52, 0.16, 0.52, rusticTimberMat, 0, true, 4);
             // Warm rustic amber barn lantern perched on iron post cap
             const crownY = yBase + 2.78;
-            addBox(sEnd, crownY, pOut, 0.36, 0.46, 0.36, bridgeLanternMat, 0, false, 4);
-            addBox(sEnd, crownY + 0.28, pOut, 0.46, 0.10, 0.46, mats.rustedIron, 0, false, 2);
+            addBox(sEnd, crownY, pOut, 0.34, 0.44, 0.34, bridgeLanternMat, 0, false, 4);
+            addBox(sEnd, crownY + 0.26, pOut, 0.44, 0.10, 0.44, mats.rustedIron, 0, false, 2);
 
             const [lx, lz] = toLocalXZ(sEnd, pOut);
             pushLightAnchor(
@@ -1829,7 +1832,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           }
         }
 
-        // Sparse rustic timber lantern posts along the outer guard rail rim
+        // Sparse rustic timber lantern posts along the outer guard rail rim (cleanly outside the two-lane envelope)
         const lampCount = Math.max(2, Math.floor(spanLen / 38.0));
         for (let li = 1; li < lampCount; li++) {
           const sLamp = (spanLen * li) / lampCount;
@@ -1837,11 +1840,11 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           for (const side of [-1, 1] as const) {
             if (!isInsideGuardSegs(side, sLamp, 2.5)) continue;
             const p = side * (span.totalHalfW + 0.18);
-            addBox(sLamp, yDeck + 1.9, p, 0.22, 3.6, 0.22, rusticDarkBeamMat, 0, true, 4);
-            addBox(sLamp, yDeck + 3.62, side * (span.totalHalfW - 0.04), 0.14, 0.14, 0.55, rusticDarkBeamMat, 0, false, 4);
+            addBox(sLamp, yDeck + 1.9, p, 0.20, 3.6, 0.20, rusticDarkBeamMat, 0, true, 4);
+            addBox(sLamp, yDeck + 3.62, side * (span.totalHalfW + 0.08), 0.12, 0.12, 0.36, rusticDarkBeamMat, 0, false, 4);
             const lanY = yDeck + 3.36;
-            const lanPerp = side * (span.totalHalfW - 0.22);
-            addBox(sLamp, lanY, lanPerp, 0.34, 0.44, 0.34, bridgeLanternMat, 0, false, 4);
+            const lanPerp = side * (span.totalHalfW + 0.02);
+            addBox(sLamp, lanY, lanPerp, 0.32, 0.42, 0.32, bridgeLanternMat, 0, false, 4);
             if (li % 2 === 1) {
               const [lx, lz] = toLocalXZ(sLamp, lanPerp);
               pushLightAnchor(

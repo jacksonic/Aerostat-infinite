@@ -606,6 +606,8 @@ function ensureRiverNetworkInit(): void {
             sx,
             rMid > MIDTOWN_RADIUS_BLOCKS + 0.5 ? rusticBridgeOrdinal++ : 0
           );
+          const isRusticBridge =
+            style === 'country_wood' || style === 'country_wood_covered';
           const span: RiverBridgeSpan = {
             axis: 'NS',
             streetIdx: sx,
@@ -623,8 +625,8 @@ function ensureRiverNetworkInit(): void {
             baseYMin: 0,
             baseYMax: 0,
             archRise: rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 1.25 : 1.15,
-            roadHalfW: STREET_WIDTH * 0.5,
-            totalHalfW: rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 8.4 : 7.4,
+            roadHalfW: isRusticBridge ? 3.25 : STREET_WIDTH * 0.5,
+            totalHalfW: isRusticBridge ? 3.6 : rMid <= MIDTOWN_RADIUS_BLOCKS + 0.5 ? 8.4 : 7.4,
             style,
             isCanal: false,
           };
@@ -728,10 +730,14 @@ function ensureRiverNetworkInit(): void {
         sz,
         !canal && !isCity ? rusticBridgeOrdinal++ : 0
       );
+      const isRusticBridge =
+        style === 'country_wood' || style === 'country_wood_covered';
       // Gentle arch rise + long C2-smooth quintic ramps keep track grades <= ~4.0% and Midtown landing inclines tiny!
       const archRise = canal ? 1.30 : isCity ? 1.24 : 1.12;
       const rampLen = Math.min(spanLen * 0.48, spanLen >= 135.0 ? 56.0 : 46.0);
-      const totalHalfW = isCity ? 8.4 : 7.4;
+      // Rustic country/farm-scrub wood bridges are snug two-lane timber spans (6.5m roadway + 0.35m wheel-guard shoulders)
+      const roadHalfW = isRusticBridge ? 3.25 : STREET_WIDTH * 0.5;
+      const totalHalfW = isRusticBridge ? 3.6 : isCity ? 8.4 : 7.4;
 
       const junctions: RiverBridgeJunction[] = [];
       const span: RiverBridgeSpan = {
@@ -751,7 +757,7 @@ function ensureRiverNetworkInit(): void {
         baseYMin: 0,
         baseYMax: 0,
         archRise,
-        roadHalfW: STREET_WIDTH * 0.5,
+        roadHalfW,
         totalHalfW,
         style,
         isCanal: canal,
@@ -759,6 +765,8 @@ function ensureRiverNetworkInit(): void {
 
       // Populate open cross-street junctions so intersecting roadways cut bridge sidewalks flush
       // and gain gentle C1-smooth lateral approach ramps whenever the bridge is elevated at the junction.
+      const juncRoadHalfW = isRusticBridge ? 4.0 : STREET_WIDTH * 0.5;
+      const juncTotalHalfW = isRusticBridge ? 4.4 : totalHalfW;
       for (let sx = gapSxMin; sx <= gapSxMax; sx++) {
         const sxX = (sx - 0.5) * GRID_STEP;
         if (sxX < spanMin - 6.8 || sxX > spanMax + 6.8) continue;
@@ -766,8 +774,8 @@ function ensureRiverNetworkInit(): void {
         const openS = !BLOCKED_NS_STREETS.has(`${sx},${sz}`);
         if (!openN && !openS) continue;
 
-        const xLo = THREE.MathUtils.clamp(sxX - STREET_WIDTH * 0.5, spanMin, spanMax);
-        const xHi = THREE.MathUtils.clamp(sxX + STREET_WIDTH * 0.5, spanMin, spanMax);
+        const xLo = THREE.MathUtils.clamp(sxX - juncRoadHalfW, spanMin, spanMax);
+        const xHi = THREE.MathUtils.clamp(sxX + juncRoadHalfW, spanMin, spanMax);
         const maxEdgeRise = Math.max(
           evalBridgeProfileY(span, xLo, 0, 0).y,
           evalBridgeProfileY(span, xHi, 0, 0).y,
@@ -781,8 +789,8 @@ function ensureRiverNetworkInit(): void {
             alongCenter: sxX,
             side: -1,
             rampLen: juncRampLen,
-            roadHalfW: STREET_WIDTH * 0.5,
-            totalHalfW,
+            roadHalfW: juncRoadHalfW,
+            totalHalfW: juncTotalHalfW,
           });
         }
         if (openS) {
@@ -790,8 +798,8 @@ function ensureRiverNetworkInit(): void {
             alongCenter: sxX,
             side: 1,
             rampLen: juncRampLen,
-            roadHalfW: STREET_WIDTH * 0.5,
-            totalHalfW,
+            roadHalfW: juncRoadHalfW,
+            totalHalfW: juncTotalHalfW,
           });
         }
       }
