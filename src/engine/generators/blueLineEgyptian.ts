@@ -759,14 +759,14 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     const grp = new THREE.Group();
     grp.position.set(x, y, z);
     grp.rotation.y = rotY;
-    // Outer basalt & gold frame
+    // Outer basalt & gold frame (staggered in Z so zero coplanars occur at medium/long range)
     addBox(grp, regTmp, basaltMat, w + 0.08, h + 0.08, d, 0, 0, 0, 4);
-    addBox(grp, regTmp, goldMat, w + 0.14, 0.05, d + 0.04, 0, h * 0.5 + 0.05, 0.01, 4);
-    addBox(grp, regTmp, goldMat, w + 0.14, 0.05, d + 0.04, 0, -h * 0.5 - 0.05, 0.01, 4);
-    // Front cartouche face cleanly proud by +0.015m
+    addBox(grp, regTmp, goldMat, w + 0.14, 0.05, d + 0.05, 0, h * 0.5 + 0.055, 0.012, 4);
+    addBox(grp, regTmp, goldMat, w + 0.14, 0.05, d + 0.05, 0, -h * 0.5 - 0.055, 0.012, 4);
+    // Front cartouche face cleanly 10mm+ proud of basalt frame to avoid depth-buffer z-fighting
     const faceGeo = regTmp(new THREE.BoxGeometry(w, h, 0.02));
     const face = new THREE.Mesh(faceGeo, cartoucheMat);
-    face.position.set(0, 0, d * 0.5 + 0.012);
+    face.position.set(0, 0, d * 0.5 + 0.020);
     face.receiveShadow = true;
     grp.add(face);
     parent.add(grp);
@@ -788,12 +788,12 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     const grp = new THREE.Group();
     grp.position.set(x, yFloor, z);
 
-    // 1. Stepped basalt & sandstone plinth drum
-    addCyl(grp, regTmp, basaltMat, radius * 1.48, radius * 1.56, 0.14, 12, 0, 0.07, 0);
-    addCyl(grp, regTmp, sandstoneMat, radius * 1.24, radius * 1.40, 0.16, 12, 0, 0.22, 0);
-    addCyl(grp, regTmp, goldMat, radius * 1.16, radius * 1.20, 0.06, 12, 0, 0.33, 0);
+    // 1. Stepped basalt & sandstone plinth drum (embedded 1cm into floor to prevent floor coplanar)
+    addCyl(grp, regTmp, basaltMat, radius * 1.48, radius * 1.56, 0.16, 12, 0, 0.07, 0);
+    addCyl(grp, regTmp, sandstoneMat, radius * 1.24, radius * 1.40, 0.18, 12, 0, 0.22, 0);
+    addCyl(grp, regTmp, goldMat, radius * 1.16, radius * 1.20, 0.07, 12, 0, 0.33, 0);
 
-    // 2. Main tapered sandstone shaft with subtle vertical lapis flutes (4 thin raised ribs around shaft)
+    // 2. Main tapered sandstone shaft
     const capH = Math.min(0.82, totalH * 0.18);
     const abacusH = 0.18;
     const neckH = 0.24;
@@ -801,40 +801,40 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     const shaftY1 = totalH - abacusH - capH - neckH;
     const shaftH = Math.max(0.8, shaftY1 - shaftY0);
     const rTop = radius * 0.86;
-    addCyl(grp, regTmp, sandstoneMat, rTop, radius * 1.04, shaftH, 12, 0, shaftY0 + shaftH * 0.5, 0);
+    addCyl(grp, regTmp, sandstoneMat, rTop, radius * 1.04, shaftH + 0.04, 12, 0, shaftY0 + shaftH * 0.5, 0);
 
-    // Lower lotus-leaf petal base wrap in turquoise & gold
-    addCyl(grp, regTmp, turquoiseMat, radius * 1.07, radius * 1.12, 0.28, 12, 0, shaftY0 + 0.14, 0);
-    addCyl(grp, regTmp, goldMat, radius * 1.08, radius * 1.08, 0.05, 12, 0, shaftY0 + 0.30, 0);
+    // Lower lotus-leaf petal base wrap in turquoise & gold (generous radial clearance from shaft!)
+    addCyl(grp, regTmp, turquoiseMat, radius * 1.12, radius * 1.18, 0.28, 12, 0, shaftY0 + 0.15, 0);
+    addCyl(grp, regTmp, goldMat, radius * 1.15, radius * 1.15, 0.055, 12, 0, shaftY0 + 0.32, 0);
 
     // 3. 5-band Egyptian Necking Collar (gold / lapis / turquoise / gold) directly under capital
-    addCyl(grp, regTmp, goldMat, rTop * 1.08, rTop * 1.08, 0.05, 12, 0, shaftY1 + 0.025, 0);
-    addCyl(grp, regTmp, lapisMat, rTop * 1.06, rTop * 1.06, 0.07, 12, 0, shaftY1 + 0.085, 0);
-    addCyl(grp, regTmp, turquoiseMat, rTop * 1.06, rTop * 1.06, 0.06, 12, 0, shaftY1 + 0.15, 0);
-    addCyl(grp, regTmp, goldMat, rTop * 1.10, rTop * 1.08, 0.06, 12, 0, shaftY1 + 0.21, 0);
+    addCyl(grp, regTmp, goldMat, rTop * 1.12, rTop * 1.12, 0.055, 12, 0, shaftY1 + 0.025, 0);
+    addCyl(grp, regTmp, lapisMat, rTop * 1.09, rTop * 1.09, 0.075, 12, 0, shaftY1 + 0.085, 0);
+    addCyl(grp, regTmp, turquoiseMat, rTop * 1.09, rTop * 1.09, 0.065, 12, 0, shaftY1 + 0.15, 0);
+    addCyl(grp, regTmp, goldMat, rTop * 1.14, rTop * 1.11, 0.065, 12, 0, shaftY1 + 0.21, 0);
 
     // 4. Flared Open Papyrus / Lotus Bell Capital
     const capY0 = shaftY1 + neckH;
     const capRTop = radius * 1.72;
     addCyl(grp, regTmp, sandstoneMat, capRTop, rTop * 1.02, capH, 12, 0, capY0 + capH * 0.5, 0);
-    // Decorative turquoise inner lotus collar + gold rim band
+    // Decorative turquoise inner lotus collar + gold rim band (offset below cap top so zero coplanar with abacus!)
     addCyl(
       grp,
       regTmp,
       turquoiseMat,
       capRTop * 0.96,
-      rTop * 1.15,
+      rTop * 1.18,
       capH * 0.62,
       12,
       0,
       capY0 + capH * 0.36,
       0
     );
-    addCyl(grp, regTmp, goldMat, capRTop * 1.04, capRTop * 0.98, 0.08, 12, 0, capY0 + capH - 0.04, 0);
+    addCyl(grp, regTmp, goldMat, capRTop * 1.05, capRTop * 0.99, 0.08, 12, 0, capY0 + capH - 0.055, 0);
     // 6 sculpted gold lotus-rib brackets radiating up the flared bell
     const ribTilt = Math.atan2(capRTop - rTop, capH);
-    const ribLen = Math.hypot(capRTop - rTop, capH) * 0.92;
-    const ribMidR = (capRTop + rTop) * 0.5 + 0.015;
+    const ribLen = Math.hypot(capRTop - rTop, capH) * 0.90;
+    const ribMidR = (capRTop + rTop) * 0.5 + 0.022;
     for (let k = 0; k < 6; k++) {
       const ang = (k / 6) * Math.PI * 2;
       const ribG = new THREE.Group();
@@ -844,18 +844,18 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
       grp.add(ribG);
     }
 
-    // 5. Square Abacus Block meeting ceiling flush
+    // 5. Square Abacus Block embedded +2cm into ceiling beam/slab so top never z-fights with ceiling
     const abacusW = radius * 2.55;
-    addBox(grp, regTmp, basaltMat, abacusW, abacusH * 0.55, abacusW, 0, totalH - abacusH + abacusH * 0.275, 0, 4);
+    addBox(grp, regTmp, basaltMat, abacusW, abacusH * 0.58, abacusW, 0, totalH - abacusH + abacusH * 0.27, 0, 4);
     addBox(
       grp,
       regTmp,
       goldMat,
       abacusW + 0.08,
-      abacusH * 0.45,
+      abacusH * 0.48 + 0.02,
       abacusW + 0.08,
       0,
-      totalH - abacusH * 0.225,
+      totalH - abacusH * 0.21 + 0.01,
       0,
       4
     );
@@ -884,23 +884,37 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     grp.position.set(x, yFloor, z);
     grp.rotation.y = rotY;
 
-    // Stepped basalt plinth
-    addBox(grp, regTmp, basaltMat, width + 0.14, 0.46, depth + 0.08, 0, 0.23, depth * 0.5, 4);
-    addBox(grp, regTmp, goldMat, width + 0.18, 0.07, depth + 0.10, 0, 0.495, depth * 0.5, 4);
-    // Main sandstone pilaster pier
+    // Stepped basalt plinth (embedded 2cm back into wall and 1cm into floor -> zero back/bottom coplanars)
+    addBox(grp, regTmp, basaltMat, width + 0.14, 0.47, depth + 0.10, 0, 0.225, depth * 0.5 + 0.01, 4);
+    addBox(grp, regTmp, goldMat, width + 0.18, 0.07, depth + 0.13, 0, 0.495, depth * 0.5 + 0.015, 4);
+    // Main sandstone pilaster pier (embedded 2cm back into wall)
     const pierH = totalH - 0.96;
-    addBox(grp, regTmp, sandstoneMat, width, pierH, depth, 0, 0.53 + pierH * 0.5, depth * 0.5, 6);
-    // Twin vertical gold edge fillets
+    addBox(grp, regTmp, sandstoneMat, width, pierH + 0.02, depth + 0.02, 0, 0.53 + pierH * 0.5, depth * 0.5 - 0.01, 6);
+    // Twin vertical gold edge fillets cleanly proud of BOTH side and front faces (zero coplanar!)
     for (const s of [-1, 1] as const) {
-      addBox(grp, regTmp, goldMat, 0.05, pierH, 0.04, s * (width * 0.5 - 0.025), 0.53 + pierH * 0.5, depth + 0.01, 4);
+      addBox(
+        grp,
+        regTmp,
+        goldMat,
+        0.055,
+        pierH - 0.06,
+        0.045,
+        s * (width * 0.5 - 0.012),
+        0.53 + pierH * 0.5,
+        depth + 0.016,
+        4
+      );
     }
-    // Flared cavetto capital at ceiling
-    addBox(grp, regTmp, turquoiseMat, width + 0.08, 0.12, depth + 0.06, 0, totalH - 0.38, depth * 0.5 + 0.02, 4);
-    addBox(grp, regTmp, goldMat, width + 0.16, 0.09, depth + 0.10, 0, totalH - 0.27, depth * 0.5 + 0.04, 4);
-    addBox(grp, regTmp, lapisMat, width + 0.24, 0.22, depth + 0.14, 0, totalH - 0.11, depth * 0.5 + 0.06, 4);
+    // Flared cavetto capital meeting ceiling cornice cleanly
+    addBox(grp, regTmp, turquoiseMat, width + 0.08, 0.13, depth + 0.08, 0, totalH - 0.38, depth * 0.5 + 0.02, 4);
+    addBox(grp, regTmp, goldMat, width + 0.16, 0.09, depth + 0.12, 0, totalH - 0.27, depth * 0.5 + 0.04, 4);
+    addBox(grp, regTmp, lapisMat, width + 0.24, 0.24, depth + 0.16, 0, totalH - 0.10, depth * 0.5 + 0.06, 4);
 
-    if (withCartouche && totalH >= 3.2) {
-      addCartoucheStele(grp, regTmp, width * 0.68, Math.min(1.55, totalH * 0.34), 0.05, 0, 1.95, depth + 0.02, 0);
+    if (withCartouche && totalH >= 3.0) {
+      // Positioned cleanly below upper lotus sconce height so cartouche and wall sconce never collide
+      const cartH = totalH < 4.0 ? 0.92 : Math.min(1.28, totalH * 0.28);
+      const cartY = totalH < 4.0 ? 1.46 : 1.72;
+      addCartoucheStele(grp, regTmp, width * 0.66, cartH, 0.05, 0, cartY, depth + 0.035, 0);
     }
 
     parent.add(grp);
@@ -926,10 +940,10 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     const wingHalf = spanW * 0.5;
     const h = 0.42 * scaleY;
 
-    // Backing sandstone & gold torus bar
+    // Backing basalt & gold torus bar
     addBox(grp, regTmp, basaltMat, spanW + 0.22, h * 1.15, 0.12, 0, 0, 0.06, 6);
-    addBox(grp, regTmp, goldMat, spanW + 0.32, h * 0.18, 0.18, 0, h * 0.62, 0.08, 6);
-    addBox(grp, regTmp, goldMat, spanW + 0.28, h * 0.15, 0.16, 0, -h * 0.60, 0.08, 6);
+    addBox(grp, regTmp, goldMat, spanW + 0.32, h * 0.18, 0.18, 0, h * 0.63, 0.085, 6);
+    addBox(grp, regTmp, goldMat, spanW + 0.28, h * 0.15, 0.16, 0, -h * 0.61, 0.085, 6);
 
     // 3 stepped outstretched falcon wing tiers (distinct Z depths so zero coplanars!)
     for (const side of [-1, 1] as const) {
@@ -943,7 +957,7 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
         0.04,
         side * (wingHalf * 0.52),
         h * 0.24,
-        0.135,
+        0.145,
         4,
         0,
         0,
@@ -959,7 +973,7 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
         0.04,
         side * (wingHalf * 0.47),
         0.0,
-        0.155,
+        0.175,
         4,
         0,
         0,
@@ -975,19 +989,19 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
         0.04,
         side * (wingHalf * 0.42),
         -h * 0.24,
-        0.175,
+        0.205,
         4,
         0,
         0,
         -side * 0.11
       );
       // Tiny flanking Uraeus cobras curling beside solar disk
-      addCyl(grp, regTmp, goldMat, 0.025, 0.045, h * 0.62, 7, side * (h * 0.72), -h * 0.02, 0.19, 0, 0, side * 0.28);
-      addSphere(grp, regTmp, goldMat, h * 0.14, 7, 6, side * (h * 0.66), h * 0.28, 0.20, 1.1, 0.9, 1.3);
+      addCyl(grp, regTmp, goldMat, 0.025, 0.045, h * 0.62, 7, side * (h * 0.72), -h * 0.02, 0.215, 0, 0, side * 0.28);
+      addSphere(grp, regTmp, goldMat, h * 0.14, 7, 6, side * (h * 0.66), h * 0.28, 0.225, 1.1, 0.9, 1.3);
     }
 
     // Central gleaming Gold Solar Disk
-    addSphere(grp, regTmp, goldMat, h * 0.46, 12, 10, 0, 0.02, 0.19, 1.0, 1.0, 0.55);
+    addSphere(grp, regTmp, goldMat, h * 0.46, 12, 10, 0, 0.02, 0.215, 1.0, 1.0, 0.55);
 
     parent.add(grp);
   };
@@ -1010,51 +1024,51 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     grp.rotation.y = rotY;
     if (scale !== 1.0) grp.scale.setScalar(scale);
 
-    // 1. Stepped basalt & sandstone pedestal (y: 0..0.90)
-    addBox(grp, regTmp, basaltMat, 0.86, 0.14, 0.86, 0, 0.07, 0, 4);
+    // 1. Stepped basalt & sandstone pedestal (y: -0.01..0.90)
+    addBox(grp, regTmp, basaltMat, 0.86, 0.16, 0.86, 0, 0.07, 0, 4);
     addBox(grp, regTmp, sandstoneMat, 0.72, 0.64, 0.72, 0, 0.46, 0, 4);
-    addBox(grp, regTmp, turquoiseMat, 0.74, 0.10, 0.74, 0, 0.24, 0, 4);
+    addBox(grp, regTmp, turquoiseMat, 0.76, 0.09, 0.76, 0, 0.215, 0, 4);
     addBox(grp, regTmp, goldMat, 0.78, 0.06, 0.78, 0, 0.81, 0, 4);
     addBox(grp, regTmp, basaltMat, 0.68, 0.06, 0.68, 0, 0.87, 0, 4);
-    addCartoucheStele(grp, regTmp, 0.34, 0.44, 0.03, 0, 0.48, 0.37, 0);
+    // Cartouche stele strictly between turquoise band (top 0.26) and gold cap (bot 0.78), proud of sandstone (+0.36)
+    addCartoucheStele(grp, regTmp, 0.34, 0.33, 0.03, 0, 0.525, 0.382, 0);
 
     const bY = 0.90;
     // 2. Striding black-basalt legs & gold anklets (left foot forward)
-    addBox(grp, regTmp, basaltMat, 0.14, 0.08, 0.26, -0.13, bY + 0.04, 0.14, 4);
-    addBox(grp, regTmp, basaltMat, 0.14, 0.08, 0.26, 0.13, bY + 0.04, -0.10, 4);
+    addBox(grp, regTmp, basaltMat, 0.14, 0.09, 0.26, -0.13, bY + 0.04, 0.14, 4);
+    addBox(grp, regTmp, basaltMat, 0.14, 0.09, 0.26, 0.13, bY + 0.04, -0.10, 4);
     addCyl(grp, regTmp, basaltMat, 0.08, 0.065, 0.78, 8, -0.13, bY + 0.46, 0.09, -0.12, 0, 0);
     addCyl(grp, regTmp, basaltMat, 0.08, 0.065, 0.78, 8, 0.13, bY + 0.46, -0.07, 0.10, 0, 0);
-    addCyl(grp, regTmp, goldMat, 0.078, 0.078, 0.06, 8, -0.13, bY + 0.12, 0.12);
-    addCyl(grp, regTmp, goldMat, 0.078, 0.078, 0.06, 8, 0.13, bY + 0.12, -0.10);
+    addCyl(grp, regTmp, goldMat, 0.082, 0.082, 0.06, 8, -0.13, bY + 0.12, 0.12);
+    addCyl(grp, regTmp, goldMat, 0.082, 0.082, 0.06, 8, 0.13, bY + 0.12, -0.10);
 
     // 3. Pleated Gold & Lapis Shendyt Kilt + central golden apron tab
     addCyl(grp, regTmp, goldMat, 0.21, 0.24, 0.34, 10, 0, bY + 0.92, 0.01);
-    addBox(grp, regTmp, lapisMat, 0.14, 0.38, 0.05, 0, bY + 0.88, 0.22, 4);
+    addBox(grp, regTmp, lapisMat, 0.14, 0.38, 0.05, 0, bY + 0.88, 0.23, 4);
     addBox(grp, regTmp, goldMat, 0.44, 0.07, 0.30, 0, bY + 1.11, 0.01, 4);
 
     // 4. Broad muscular basalt torso & Usekh gold/turquoise broad collar
     addCyl(grp, regTmp, basaltMat, 0.26, 0.17, 0.56, 10, 0, bY + 1.40, 0);
-    addCyl(grp, regTmp, turquoiseMat, 0.27, 0.22, 0.12, 10, 0, bY + 1.60, 0.01);
-    addCyl(grp, regTmp, goldMat, 0.28, 0.25, 0.06, 10, 0, bY + 1.66, 0.01);
+    addCyl(grp, regTmp, turquoiseMat, 0.275, 0.225, 0.12, 10, 0, bY + 1.60, 0.01);
+    addCyl(grp, regTmp, goldMat, 0.288, 0.258, 0.06, 10, 0, bY + 1.67, 0.01);
 
     // 5. Arms + Vertical Golden Was Scepter (right hand) & Golden Ankh (left hand)
     // Right arm extended slightly forward holding scepter
     addCyl(grp, regTmp, basaltMat, 0.07, 0.06, 0.46, 8, -0.30, bY + 1.42, 0.04, -0.25, 0, 0.14);
     addCyl(grp, regTmp, basaltMat, 0.06, 0.05, 0.34, 8, -0.34, bY + 1.18, 0.20, -1.05, 0, 0);
-    addCyl(grp, regTmp, goldMat, 0.072, 0.072, 0.05, 8, -0.30, bY + 1.46, 0.03);
+    addCyl(grp, regTmp, goldMat, 0.076, 0.076, 0.05, 8, -0.30, bY + 1.46, 0.03);
     // Tall Golden Was Scepter grounded on plinth
     addCyl(grp, regTmp, goldMat, 0.028, 0.028, 1.98, 8, -0.35, bY + 1.00, 0.30);
     addBox(grp, regTmp, goldMat, 0.06, 0.12, 0.18, -0.35, bY + 2.02, 0.34, 4, 0.25, 0, 0);
 
-    // Left arm at side gripping a crisp Golden Ankh
+    // Left arm at side gripping a crisp Golden Ankh (distinct crossbar thickness -> zero coplanar!)
     addCyl(grp, regTmp, basaltMat, 0.07, 0.055, 0.58, 8, 0.30, bY + 1.34, 0.0, 0, 0, -0.10);
-    addCyl(grp, regTmp, goldMat, 0.072, 0.072, 0.05, 8, 0.29, bY + 1.46, 0.0);
-    // Ankh held in left hand
+    addCyl(grp, regTmp, goldMat, 0.076, 0.076, 0.05, 8, 0.29, bY + 1.46, 0.0);
     addBox(grp, regTmp, goldMat, 0.04, 0.26, 0.04, 0.34, bY + 0.88, 0.06, 4);
-    addBox(grp, regTmp, goldMat, 0.04, 0.04, 0.16, 0.34, bY + 0.96, 0.06, 4);
-    addCyl(grp, regTmp, goldMat, 0.06, 0.06, 0.04, 8, 0.34, bY + 1.05, 0.06, 0, 0, Math.PI / 2);
+    addBox(grp, regTmp, goldMat, 0.054, 0.044, 0.16, 0.34, bY + 0.96, 0.06, 4);
+    addCyl(grp, regTmp, goldMat, 0.06, 0.06, 0.048, 8, 0.34, bY + 1.05, 0.06, 0, 0, Math.PI / 2);
 
-    // 6. Iconic Sculpted Jackal Head, Lapis-Gold Nemes Lappets, Snout & Upright Twin Ears!
+    // 6. Iconic Sculpted Jackal Head, Coaxial Lapis-Gold Nemes Lappets, Snout & Upright Twin Ears!
     const headY = bY + 1.84;
     addCyl(grp, regTmp, basaltMat, 0.09, 0.11, 0.14, 8, 0, headY - 0.12, 0); // neck
     addSphere(grp, regTmp, basaltMat, 0.15, 10, 8, 0, headY, 0.01, 0.92, 1.0, 1.15); // cranium
@@ -1063,17 +1077,21 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     // Glinting golden jackal eyes
     for (const s of [-1, 1] as const) {
       addSphere(grp, regTmp, goldMat, 0.022, 6, 6, s * 0.082, headY + 0.02, 0.12);
-      // Tall sharp upright triangular jackal ears!
+      // Tall sharp upright triangular jackal ears (gold inner ear offset cleanly forward!)
       addCyl(grp, regTmp, basaltMat, 0.012, 0.055, 0.34, 4, s * 0.085, headY + 0.27, -0.02, -0.06, 0, -s * 0.08);
-      addCyl(grp, regTmp, goldMat, 0.008, 0.032, 0.24, 4, s * 0.085, headY + 0.24, 0.005, -0.06, 0, -s * 0.08);
-      // Striped Lapis & Gold Nemes headdress lappets draping down shoulders
-      addBox(grp, regTmp, lapisMat, 0.09, 0.42, 0.14, s * 0.165, headY - 0.14, 0.04, 4, 0.08, 0, -s * 0.12);
-      addBox(grp, regTmp, goldMat, 0.095, 0.05, 0.145, s * 0.165, headY - 0.04, 0.045, 4, 0.08, 0, -s * 0.12);
-      addBox(grp, regTmp, goldMat, 0.095, 0.05, 0.145, s * 0.165, headY - 0.18, 0.055, 4, 0.08, 0, -s * 0.12);
+      addCyl(grp, regTmp, goldMat, 0.008, 0.030, 0.22, 4, s * 0.085, headY + 0.24, 0.018, -0.06, 0, -s * 0.08);
+      // Coaxial Striped Lapis & Gold Nemes headdress lappets (shared local frame -> ZERO coplanar drift!)
+      const lappetGrp = new THREE.Group();
+      lappetGrp.position.set(s * 0.165, headY - 0.14, 0.04);
+      lappetGrp.rotation.set(0.08, 0, -s * 0.12);
+      addBox(lappetGrp, regTmp, lapisMat, 0.09, 0.42, 0.14, 0, 0, 0, 4);
+      addBox(lappetGrp, regTmp, goldMat, 0.108, 0.05, 0.158, 0, 0.10, 0, 4);
+      addBox(lappetGrp, regTmp, goldMat, 0.108, 0.05, 0.158, 0, -0.04, 0, 4);
+      grp.add(lappetGrp);
     }
-    // Back Nemes crown & tail
+    // Back Nemes crown & coaxial gold band
     addBox(grp, regTmp, lapisMat, 0.26, 0.28, 0.16, 0, headY - 0.04, -0.10, 4);
-    addBox(grp, regTmp, goldMat, 0.28, 0.05, 0.18, 0, headY + 0.06, -0.08, 4);
+    addBox(grp, regTmp, goldMat, 0.285, 0.05, 0.185, 0, headY + 0.05, -0.10, 4);
 
     parent.add(grp);
   };
@@ -1096,11 +1114,12 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     grp.rotation.y = rotY;
     if (scale !== 1.0) grp.scale.setScalar(scale);
 
-    // 1. Stepped sandstone & basalt throne plinth (y: 0..0.66)
-    addBox(grp, regTmp, basaltMat, 0.90, 0.14, 1.02, 0, 0.07, 0, 4);
+    // 1. Stepped sandstone & basalt throne plinth (y: -0.01..0.66)
+    addBox(grp, regTmp, basaltMat, 0.90, 0.16, 1.02, 0, 0.07, 0, 4);
     addBox(grp, regTmp, sandstoneMat, 0.78, 0.44, 0.90, 0, 0.36, 0, 4);
     addBox(grp, regTmp, goldMat, 0.84, 0.08, 0.96, 0, 0.62, 0, 4);
-    addCartoucheStele(grp, regTmp, 0.38, 0.32, 0.03, 0, 0.36, 0.46, 0);
+    // Cartouche strictly inside sandstone band (y ∈ [0.16, 0.56]) & cleanly proud of z = +0.45
+    addCartoucheStele(grp, regTmp, 0.36, 0.24, 0.03, 0, 0.36, 0.472, 0);
 
     const bY = 0.66;
     // 2. Carved Basalt Royal Throne seat + tall throne back with gold cavetto cornice
@@ -1108,7 +1127,7 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     addBox(grp, regTmp, goldMat, 0.74, 0.05, 0.70, 0, bY + 0.64, -0.08, 4);
     // Tall throne back slab behind shoulders
     addBox(grp, regTmp, basaltMat, 0.68, 1.62, 0.14, 0, bY + 1.15, -0.36, 4);
-    addBox(grp, regTmp, lapisMat, 0.56, 1.44, 0.04, 0, bY + 1.18, -0.28, 4);
+    addBox(grp, regTmp, lapisMat, 0.56, 1.44, 0.04, 0, bY + 1.18, -0.275, 4);
     addBox(grp, regTmp, goldMat, 0.76, 0.10, 0.22, 0, bY + 2.00, -0.34, 4);
 
     // 3. Seated Pharaoh legs, feet & pleated gold-and-lapis royal kilt
@@ -1118,34 +1137,38 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
       addCyl(grp, regTmp, sandstoneMat, 0.10, 0.09, 0.44, 8, s * 0.14, bY + 0.66, 0.08, Math.PI / 2, 0, 0);
     }
     addBox(grp, regTmp, goldMat, 0.52, 0.22, 0.46, 0, bY + 0.68, 0.06, 4);
-    addBox(grp, regTmp, lapisMat, 0.16, 0.44, 0.06, 0, bY + 0.50, 0.30, 4);
+    addBox(grp, regTmp, lapisMat, 0.16, 0.44, 0.06, 0, bY + 0.50, 0.31, 4);
 
     // 4. Broad sandstone/basalt torso, Usekh turquoise-gold collar & arms resting on knees
     addCyl(grp, regTmp, sandstoneMat, 0.27, 0.19, 0.62, 10, 0, bY + 1.06, -0.10);
-    addCyl(grp, regTmp, turquoiseMat, 0.28, 0.23, 0.13, 10, 0, bY + 1.28, -0.09);
-    addCyl(grp, regTmp, goldMat, 0.29, 0.26, 0.06, 10, 0, bY + 1.35, -0.09);
+    addCyl(grp, regTmp, turquoiseMat, 0.285, 0.235, 0.13, 10, 0, bY + 1.28, -0.09);
+    addCyl(grp, regTmp, goldMat, 0.298, 0.268, 0.06, 10, 0, bY + 1.36, -0.09);
     for (const s of [-1, 1] as const) {
       addCyl(grp, regTmp, sandstoneMat, 0.072, 0.062, 0.42, 8, s * 0.30, bY + 1.08, -0.06, -0.18, 0, -s * 0.08);
       addCyl(grp, regTmp, sandstoneMat, 0.065, 0.055, 0.36, 8, s * 0.24, bY + 0.84, 0.12, Math.PI / 2 + 0.12, 0, s * 0.16);
-      addCyl(grp, regTmp, goldMat, 0.075, 0.075, 0.05, 8, s * 0.30, bY + 1.15, -0.06);
+      addCyl(grp, regTmp, goldMat, 0.078, 0.078, 0.05, 8, s * 0.30, bY + 1.15, -0.06);
     }
-    // Crossed Golden Crook & Flail emblems across chest
-    addBox(grp, regTmp, goldMat, 0.04, 0.46, 0.04, 0, bY + 1.06, 0.14, 4, 0, 0, 0.58);
-    addBox(grp, regTmp, goldMat, 0.04, 0.46, 0.04, 0, bY + 1.06, 0.15, 4, 0, 0, -0.58);
+    // Crossed Golden Crook & Flail emblems across chest (staggered in Z -> zero coplanar!)
+    addBox(grp, regTmp, goldMat, 0.04, 0.46, 0.04, 0, bY + 1.06, 0.135, 4, 0, 0, 0.58);
+    addBox(grp, regTmp, goldMat, 0.04, 0.46, 0.04, 0, bY + 1.06, 0.165, 4, 0, 0, -0.58);
 
-    // 5. Regal Pharaoh Head, Wide Striped Nemes Headdress, False Beard & Gold Uraeus Cobra!
+    // 5. Regal Pharaoh Head, Coaxial Striped Nemes Headdress, False Beard & Gold Uraeus Cobra!
     const headY = bY + 1.56;
     addSphere(grp, regTmp, sandstoneMat, 0.155, 10, 8, 0, headY, -0.06, 0.92, 1.08, 0.96);
     // Ceremonial tapered gold-banded Pharaoh beard
     addCyl(grp, regTmp, goldMat, 0.032, 0.022, 0.18, 6, 0, headY - 0.18, 0.05, -0.15, 0, 0);
-    // Wide flared Nemes headdress crown & side lappets (lapis blue with bold gold stripes!)
+    // Wide flared Nemes headdress crown & coaxial gold stripes (centered at z = -0.11, proud on all 4 sides!)
     addBox(grp, regTmp, lapisMat, 0.52, 0.30, 0.26, 0, headY + 0.05, -0.11, 4);
-    addBox(grp, regTmp, goldMat, 0.54, 0.055, 0.27, 0, headY + 0.14, -0.10, 4);
-    addBox(grp, regTmp, goldMat, 0.54, 0.055, 0.27, 0, headY + 0.02, -0.10, 4);
+    addBox(grp, regTmp, goldMat, 0.545, 0.055, 0.285, 0, headY + 0.14, -0.11, 4);
+    addBox(grp, regTmp, goldMat, 0.545, 0.055, 0.285, 0, headY + 0.02, -0.11, 4);
     for (const s of [-1, 1] as const) {
-      addBox(grp, regTmp, lapisMat, 0.12, 0.38, 0.14, s * 0.21, headY - 0.14, -0.02, 4, 0.10, 0, -s * 0.10);
-      addBox(grp, regTmp, goldMat, 0.125, 0.045, 0.145, s * 0.21, headY - 0.08, -0.015, 4, 0.10, 0, -s * 0.10);
-      addBox(grp, regTmp, goldMat, 0.125, 0.045, 0.145, s * 0.21, headY - 0.22, 0.0, 4, 0.10, 0, -s * 0.10);
+      const lappetGrp = new THREE.Group();
+      lappetGrp.position.set(s * 0.21, headY - 0.14, -0.02);
+      lappetGrp.rotation.set(0.10, 0, -s * 0.10);
+      addBox(lappetGrp, regTmp, lapisMat, 0.12, 0.38, 0.14, 0, 0, 0, 4);
+      addBox(lappetGrp, regTmp, goldMat, 0.138, 0.045, 0.158, 0, 0.06, 0, 4);
+      addBox(lappetGrp, regTmp, goldMat, 0.138, 0.045, 0.158, 0, -0.08, 0, 4);
+      grp.add(lappetGrp);
     }
     // Forehead Uraeus gold cobra hood & double crown finial
     addCyl(grp, regTmp, goldMat, 0.024, 0.038, 0.14, 6, 0, headY + 0.16, 0.07);
@@ -1173,10 +1196,10 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     grp.rotation.y = rotY;
     if (scale !== 1.0) grp.scale.setScalar(scale);
 
-    // 1. Stepped rectangular basalt & sandstone plinth (y: 0..0.52, z ∈ [-1.05, +1.05])
-    addBox(grp, regTmp, basaltMat, 1.06, 0.14, 2.16, 0, 0.07, 0, 6);
+    // 1. Stepped rectangular basalt & sandstone plinth (y: -0.01..0.52, z ∈ [-1.05, +1.05])
+    addBox(grp, regTmp, basaltMat, 1.06, 0.16, 2.16, 0, 0.07, 0, 6);
     addBox(grp, regTmp, sandstoneMat, 0.94, 0.30, 2.02, 0, 0.29, 0, 6);
-    addFriezeBand(grp, regTmp, 0.97, 0.22, 1.94, 0, 0.29, 0, 'x', 1.8);
+    addFriezeBand(grp, regTmp, 0.98, 0.22, 1.94, 0, 0.29, 0, 'x', 1.8);
     addBox(grp, regTmp, goldMat, 1.00, 0.08, 2.08, 0, 0.48, 0, 6);
 
     const bY = 0.52;
@@ -1197,23 +1220,27 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     addCyl(grp, regTmp, goldMat, 0.035, 0.04, 0.42, 6, 0.36, bY + 0.14, -0.70, Math.PI / 2, 0.35, 0);
 
     // 3. Gold & Turquoise Royal Broad Collar across chest
-    addCyl(grp, regTmp, turquoiseMat, 0.30, 0.34, 0.14, 10, 0, bY + 0.68, 0.25, -0.15, 0, 0);
-    addCyl(grp, regTmp, goldMat, 0.31, 0.32, 0.06, 10, 0, bY + 0.75, 0.26, -0.15, 0, 0);
+    addCyl(grp, regTmp, turquoiseMat, 0.305, 0.345, 0.14, 10, 0, bY + 0.68, 0.25, -0.15, 0, 0);
+    addCyl(grp, regTmp, goldMat, 0.318, 0.328, 0.06, 10, 0, bY + 0.76, 0.26, -0.15, 0, 0);
 
-    // 4. Regal Royal Head with Striped Lapis & Gold Nemes Headdress & Uraeus!
+    // 4. Regal Royal Head with Coaxial Striped Lapis & Gold Nemes Headdress & Uraeus!
     const headY = bY + 1.02;
     const headZ = 0.28;
     addSphere(grp, regTmp, sandstoneMat, 0.18, 10, 8, 0, headY, headZ + 0.04, 0.92, 1.05, 0.98);
     // Ceremonial gold Pharaoh beard
     addCyl(grp, regTmp, goldMat, 0.035, 0.024, 0.20, 6, 0, headY - 0.20, headZ + 0.17, -0.18, 0, 0);
-    // Wide flared striped Nemes headdress
+    // Wide flared striped Nemes headdress crown & coaxial gold stripes (proud on all 4 sides!)
     addBox(grp, regTmp, lapisMat, 0.62, 0.34, 0.32, 0, headY + 0.05, headZ - 0.04, 4);
-    addBox(grp, regTmp, goldMat, 0.64, 0.06, 0.33, 0, headY + 0.16, headZ - 0.03, 4);
-    addBox(grp, regTmp, goldMat, 0.64, 0.06, 0.33, 0, headY + 0.02, headZ - 0.03, 4);
+    addBox(grp, regTmp, goldMat, 0.648, 0.06, 0.348, 0, headY + 0.16, headZ - 0.04, 4);
+    addBox(grp, regTmp, goldMat, 0.648, 0.06, 0.348, 0, headY + 0.02, headZ - 0.04, 4);
     for (const s of [-1, 1] as const) {
-      addBox(grp, regTmp, lapisMat, 0.14, 0.44, 0.16, s * 0.25, headY - 0.18, headZ + 0.08, 4, 0.14, 0, -s * 0.10);
-      addBox(grp, regTmp, goldMat, 0.145, 0.05, 0.165, s * 0.25, headY - 0.10, headZ + 0.09, 4, 0.14, 0, -s * 0.10);
-      addBox(grp, regTmp, goldMat, 0.145, 0.05, 0.165, s * 0.25, headY - 0.26, headZ + 0.11, 4, 0.14, 0, -s * 0.10);
+      const lappetGrp = new THREE.Group();
+      lappetGrp.position.set(s * 0.25, headY - 0.18, headZ + 0.08);
+      lappetGrp.rotation.set(0.14, 0, -s * 0.10);
+      addBox(lappetGrp, regTmp, lapisMat, 0.14, 0.44, 0.16, 0, 0, 0, 4);
+      addBox(lappetGrp, regTmp, goldMat, 0.160, 0.05, 0.180, 0, 0.08, 0, 4);
+      addBox(lappetGrp, regTmp, goldMat, 0.160, 0.05, 0.180, 0, -0.08, 0, 4);
+      grp.add(lappetGrp);
     }
     // Forehead gold Uraeus cobra
     addCyl(grp, regTmp, goldMat, 0.026, 0.042, 0.16, 6, 0, headY + 0.18, headZ + 0.17);
@@ -1242,8 +1269,8 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     const pyrH = Math.min(0.62, totalHeight * 0.14);
     const shaftH = Math.max(1.2, totalHeight - plinthH - pyrH);
 
-    // 1. Stepped double basalt & sandstone plinth
-    addBox(grp, regTmp, basaltMat, 0.92 * baseScale, 0.16, 0.92 * baseScale, 0, 0.08, 0, 4);
+    // 1. Stepped double basalt & sandstone plinth (embedded 1cm into floor)
+    addBox(grp, regTmp, basaltMat, 0.92 * baseScale, 0.18, 0.92 * baseScale, 0, 0.08, 0, 4);
     addBox(
       grp,
       regTmp,
@@ -1265,11 +1292,11 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     const topR = topHalf * Math.SQRT2;
     addCyl(grp, regTmp, sandstoneMat, topR, botR, shaftH, 4, 0, plinthH + shaftH * 0.5, 0, 0, Math.PI / 4, 0);
 
-    // Sloped vertical cartouche inscription bands hugging all 4 faces cleanly!
+    // Sloped vertical cartouche inscription bands cleanly 13mm+ proud of shaft faces (zero z-fighting at distance!)
     const slopeAng = Math.atan2(botHalf - topHalf, shaftH);
-    const midHalf = (botHalf + topHalf) * 0.5 + 0.012;
-    const panelH = shaftH * 0.72;
-    const panelW = topHalf * 1.45;
+    const midHalf = (botHalf + topHalf) * 0.5 + 0.022;
+    const panelH = shaftH * 0.70;
+    const panelW = topHalf * 1.42;
     for (let f = 0; f < 4; f++) {
       const fGrp = new THREE.Group();
       fGrp.rotation.y = (f * Math.PI) / 2;
@@ -1282,13 +1309,13 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
       grp.add(fGrp);
     }
 
-    // Gold collar band just below pyramidion
-    addBox(grp, regTmp, goldMat, topHalf * 2.16, 0.06, topHalf * 2.16, 0, plinthH + shaftH - 0.03, 0, 4);
+    // Gold collar band slightly below shaft top + Pyramidion embedded 1.5cm so no shared horizontal coplanar plane exists
+    addBox(grp, regTmp, goldMat, topHalf * 2.20, 0.06, topHalf * 2.20, 0, plinthH + shaftH - 0.05, 0, 4);
 
     // 3. Burnished Gold Pyramidion apex
-    const pyrGeo = regTmp(new THREE.ConeGeometry(topR * 1.02, pyrH, 4));
+    const pyrGeo = regTmp(new THREE.ConeGeometry(topR * 1.03, pyrH + 0.015, 4));
     const pyr = new THREE.Mesh(pyrGeo, goldMat);
-    pyr.position.set(0, plinthH + shaftH + pyrH * 0.5, 0);
+    pyr.position.set(0, plinthH + shaftH - 0.015 + (pyrH + 0.015) * 0.5, 0);
     pyr.rotation.y = Math.PI / 4;
     pyr.receiveShadow = true;
     grp.add(pyr);
@@ -1318,18 +1345,18 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     addBox(grp, regTmp, goldMat, len + 0.06, 0.04, 0.66, 0, 0.43, 0, 4);
     addBox(grp, regTmp, turquoiseMat, len - 0.36, 0.06, 0.54, 0, 0.38, 0, 4);
 
-    // Carved basalt & gold stepped leg pedestals
+    // Carved basalt & gold stepped leg pedestals (stacked cleanly, zero bottom/side coplanar!)
     for (const s of [-1, 1] as const) {
       const lx = s * (len * 0.5 - 0.24);
-      addBox(grp, regTmp, basaltMat, 0.22, 0.36, 0.62, lx, 0.18, 0, 4);
-      addBox(grp, regTmp, goldMat, 0.26, 0.07, 0.68, lx, 0.035, 0, 4);
+      addBox(grp, regTmp, goldMat, 0.26, 0.08, 0.68, lx, 0.035, 0, 4);
+      addBox(grp, regTmp, basaltMat, 0.22, 0.33, 0.62, lx, 0.24, 0, 4);
       addBox(grp, regTmp, goldMat, 0.14, 0.12, 0.64, lx, 0.58, 0, 4); // low gilded arm scroll
     }
 
     // Carved backrest with lapis inlay & gold lotus finials
     addBox(grp, regTmp, mats.mahoganyWood, len - 0.12, 0.46, 0.09, 0, 0.76, backOffsetZ, 4);
-    addBox(grp, regTmp, lapisMat, len - 0.32, 0.26, 0.11, 0, 0.76, backOffsetZ, 4);
-    addBox(grp, regTmp, goldMat, len - 0.04, 0.06, 0.13, 0, 1.01, backOffsetZ, 4);
+    addBox(grp, regTmp, lapisMat, len - 0.32, 0.26, 0.115, 0, 0.76, backOffsetZ, 4);
+    addBox(grp, regTmp, goldMat, len - 0.04, 0.06, 0.135, 0, 1.01, backOffsetZ, 4);
     for (const s of [-1, 1] as const) {
       addSphere(grp, regTmp, goldMat, 0.065, 7, 6, s * (len * 0.5 - 0.10), 1.06, backOffsetZ);
     }
@@ -1383,15 +1410,15 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     grp.position.set(x, y, z);
     grp.rotation.y = rotY;
 
-    // Lapis & gold wall backplate
-    addBox(grp, regTmp, goldMat, 0.22, 0.50, 0.04, 0, 0, 0.02, 4);
-    addBox(grp, regTmp, lapisMat, 0.16, 0.42, 0.03, 0, 0, 0.045, 4);
+    // Lapis & gold wall backplate (cleanly offset forward so zero coplanar with supporting pilaster!)
+    addBox(grp, regTmp, goldMat, 0.22, 0.50, 0.04, 0, 0, 0.026, 4);
+    addBox(grp, regTmp, lapisMat, 0.16, 0.42, 0.03, 0, 0, 0.056, 4);
     // Projecting torch bracket arm
-    addBox(grp, regTmp, goldMat, 0.05, 0.05, 0.22, 0, -0.04, 0.15, 4);
+    addBox(grp, regTmp, goldMat, 0.05, 0.05, 0.22, 0, -0.04, 0.16, 4);
     // Flared gold & turquoise lotus cup + warm alabaster flame globe
-    addCyl(grp, regTmp, goldMat, 0.11, 0.04, 0.18, 8, 0, 0.04, 0.24);
-    addCyl(grp, regTmp, turquoiseMat, 0.115, 0.07, 0.06, 8, 0, 0.08, 0.24);
-    addSphere(grp, regTmp, brazierGlowMat, 0.10, 8, 8, 0, 0.20, 0.24, 0.88, 1.35, 0.88);
+    addCyl(grp, regTmp, goldMat, 0.11, 0.04, 0.18, 8, 0, 0.04, 0.25);
+    addCyl(grp, regTmp, turquoiseMat, 0.12, 0.075, 0.06, 8, 0, 0.08, 0.25);
+    addSphere(grp, regTmp, brazierGlowMat, 0.10, 8, 8, 0, 0.20, 0.25, 0.88, 1.35, 0.88);
 
     parent.add(grp);
   };
@@ -1411,9 +1438,9 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     grp.position.set(x, yFloor, z);
     if (scale !== 1.0) grp.scale.setScalar(scale);
 
-    addCyl(grp, regTmp, basaltMat, 0.22, 0.28, 0.14, 10, 0, 0.07, 0);
+    addCyl(grp, regTmp, basaltMat, 0.22, 0.28, 0.15, 10, 0, 0.07, 0);
     addCyl(grp, regTmp, sandstoneMat, 0.11, 0.15, 0.78, 10, 0, 0.52, 0);
-    addCyl(grp, regTmp, turquoiseMat, 0.13, 0.13, 0.09, 10, 0, 0.84, 0);
+    addCyl(grp, regTmp, turquoiseMat, 0.14, 0.14, 0.09, 10, 0, 0.84, 0);
     addCyl(grp, regTmp, goldMat, 0.26, 0.12, 0.20, 10, 0, 0.99, 0);
     addSphere(grp, regTmp, brazierGlowMat, 0.17, 10, 8, 0, 1.13, 0, 1.0, 0.72, 1.0);
 
@@ -1466,61 +1493,62 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
     fxGrp.rotation.y = rotY;
     fxParent.add(fxGrp);
 
-    // 1. Dark fluted basalt core wet backwall spanning floor to ceiling
-    addBox(grp, regTmp, basaltMat, waterWidth + 0.06, totalH, coreThick, 0, totalH * 0.5, 0, 6);
+    // 1. Dark fluted basalt core wet backwall spanning floor to ceiling (stopped below cornice to avoid top coplanar!)
+    addBox(grp, regTmp, basaltMat, waterWidth + 0.06, totalH - 0.20, coreThick, 0, (totalH - 0.20) * 0.5, 0, 6);
 
     // 2. Flanking Battered Egyptian Pylon Pilasters rising cleanly from yFloor to yCeil
     const pilDepth = doubleSided ? coreThick + 0.24 : coreThick + 0.28;
     const pilZ = doubleSided ? 0 : 0.09;
     for (const side of [-1, 1] as const) {
       const px = side * (waterWidth * 0.5 + pilasterW * 0.5);
-      // Basalt footing
-      addBox(grp, regTmp, basaltMat, pilasterW + 0.10, basinH + 0.08, pilDepth + 0.10, px, (basinH + 0.08) * 0.5, pilZ, 4);
+      // Basalt footing (embedded 1cm into floor)
+      addBox(grp, regTmp, basaltMat, pilasterW + 0.10, basinH + 0.10, pilDepth + 0.10, px, (basinH + 0.08) * 0.5, pilZ, 4);
       // Warm sandstone pilaster body
       addBox(grp, regTmp, sandstoneMat, pilasterW, totalH - basinH - 0.34, pilDepth, px, basinH + (totalH - basinH - 0.34) * 0.5, pilZ, 6);
-      // Repeating gold & turquoise Egyptian horizontal collar bands every ~1.8m
+      // Repeating gold & turquoise Egyptian horizontal collar bands every ~1.8m (staggered vertically -> zero coplanar!)
       for (let by = 1.65; by < totalH - 0.75; by += 1.85) {
-        addBox(grp, regTmp, goldMat, pilasterW + 0.06, 0.07, pilDepth + 0.05, px, by, pilZ, 4);
-        addBox(grp, regTmp, turquoiseMat, pilasterW + 0.04, 0.09, pilDepth + 0.03, px, by + 0.08, pilZ, 4);
+        addBox(grp, regTmp, goldMat, pilasterW + 0.07, 0.07, pilDepth + 0.06, px, by, pilZ, 4);
+        addBox(grp, regTmp, turquoiseMat, pilasterW + 0.045, 0.09, pilDepth + 0.035, px, by + 0.09, pilZ, 4);
       }
-      // Flared cavetto capital meeting yCeil flush
-      addBox(grp, regTmp, goldMat, pilasterW + 0.10, 0.08, pilDepth + 0.08, px, totalH - 0.32, pilZ, 4);
-      addBox(grp, regTmp, lapisMat, pilasterW + 0.16, 0.26, pilDepth + 0.14, px, totalH - 0.13, pilZ, 4);
+      // Flared cavetto capital cleanly meeting ceiling cornice (lapis slightly shorter than cornice top -> zero coplanar!)
+      addBox(grp, regTmp, goldMat, pilasterW + 0.10, 0.08, pilDepth + 0.08, px, totalH - 0.33, pilZ, 4);
+      addBox(grp, regTmp, lapisMat, pilasterW + 0.16, 0.24, pilDepth + 0.14, px, totalH - 0.15, pilZ, 4);
     }
 
-    // 3. Ceiling Cavetto Cornice Header spanning full width flush with yCeil
+    // 3. Ceiling Cavetto Cornice Header spanning full width (embedded +2cm into ceiling -> zero coplanar with ceiling slab!)
     const corniceDepth = doubleSided ? coreThick + 0.44 : coreThick + 0.38;
     const corniceZ = doubleSided ? 0 : 0.14;
-    addBox(grp, regTmp, sandstoneMat, totalW + 0.20, 0.22, corniceDepth, 0, totalH - 0.11, corniceZ, 6);
-    addBox(grp, regTmp, goldMat, totalW + 0.28, 0.07, corniceDepth + 0.06, 0, totalH - 0.24, corniceZ, 6);
+    addBox(grp, regTmp, sandstoneMat, totalW + 0.20, 0.24, corniceDepth, 0, totalH - 0.10, corniceZ, 6);
+    addBox(grp, regTmp, goldMat, totalW + 0.28, 0.07, corniceDepth + 0.06, 0, totalH - 0.245, corniceZ, 6);
 
     // 4. Build cascade face(s): +1 (front/+Z) and optionally -1 (rear/-Z for double-sided portals)
     const faceDirs: readonly (-1 | 1)[] = doubleSided ? [1, -1] : [1];
     for (let fi = 0; fi < faceDirs.length; fi++) {
       const fDir = faceDirs[fi];
       const backFaceZ = fDir * (coreThick * 0.5);
-      const curtainZ = backFaceZ + fDir * 0.14;
+      const curtainZ = backFaceZ + fDir * 0.15;
       const outerCurbZ = backFaceZ + fDir * basinDepth;
       const curbThick = 0.12;
       const innerDepth = Math.max(0.24, basinDepth - curbThick);
       const innerMidZ = backFaceZ + fDir * (innerDepth * 0.5);
 
-      // Carved Basalt & Gold Catch Basin (grounded solidly at yFloor!)
-      addBox(grp, regTmp, basaltMat, totalW + 0.14, 0.14, basinDepth + 0.06, 0, 0.07, backFaceZ + fDir * (basinDepth * 0.5), 4);
-      // Front curb wall
-      addBox(grp, regTmp, basaltMat, totalW + 0.08, basinH, curbThick, 0, basinH * 0.5, outerCurbZ - fDir * (curbThick * 0.5), 4);
-      addBox(grp, regTmp, goldMat, totalW + 0.16, 0.07, curbThick + 0.06, 0, basinH + 0.02, outerCurbZ - fDir * (curbThick * 0.5), 4);
-      // Decorative Egyptian turquoise & gold frieze strip on front face of basin curb
+      // Carved Basalt & Gold Catch Basin (grounded solidly at yFloor, non-overlapping front & side walls!)
+      addBox(grp, regTmp, basaltMat, totalW + 0.14, 0.15, basinDepth + 0.06, 0, 0.065, backFaceZ + fDir * (basinDepth * 0.5), 4);
+      // Front curb wall (starts at y = 0.14 cleanly atop the bottom plinth!)
+      const wallOnlyH = basinH - 0.14;
+      addBox(grp, regTmp, basaltMat, totalW + 0.08, wallOnlyH, curbThick, 0, 0.14 + wallOnlyH * 0.5, outerCurbZ - fDir * (curbThick * 0.5), 4);
+      addBox(grp, regTmp, goldMat, totalW + 0.16, 0.07, curbThick + 0.06, 0, basinH + 0.035, outerCurbZ - fDir * (curbThick * 0.5), 4);
+      // Decorative Egyptian turquoise & gold frieze strip cleanly proud of front curb face (zero coplanar!)
       addBox(
         grp,
         regTmp,
         turquoiseMat,
         waterWidth + 0.12,
-        0.16,
-        0.03,
+        0.15,
+        0.024,
         0,
-        basinH * 0.52,
-        outerCurbZ + fDir * 0.015,
+        basinH * 0.54,
+        outerCurbZ + fDir * 0.022,
         4
       );
       addBox(
@@ -1529,24 +1557,24 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
         goldMat,
         waterWidth + 0.20,
         0.04,
-        0.035,
+        0.028,
         0,
-        basinH * 0.52 + 0.10,
-        outerCurbZ + fDir * 0.016,
+        basinH * 0.54 + 0.105,
+        outerCurbZ + fDir * 0.026,
         4
       );
-      // Basin side cheek walls connecting back pilasters to front curb
+      // Basin side cheek walls trimmed strictly to innerDepth behind the front curb (ZERO corner coplanar!)
       for (const side of [-1, 1] as const) {
         addBox(
           grp,
           regTmp,
           basaltMat,
           pilasterW + 0.04,
-          basinH,
-          basinDepth,
+          wallOnlyH,
+          innerDepth,
           side * (waterWidth * 0.5 + pilasterW * 0.5),
-          basinH * 0.5,
-          backFaceZ + fDir * (basinDepth * 0.5),
+          0.14 + wallOnlyH * 0.5,
+          innerMidZ,
           4
         );
         addBox(
@@ -1555,10 +1583,10 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
           goldMat,
           pilasterW + 0.10,
           0.07,
-          basinDepth + 0.06,
+          Math.max(0.10, innerDepth - 0.04),
           side * (waterWidth * 0.5 + pilasterW * 0.5),
-          basinH + 0.02,
-          backFaceZ + fDir * (basinDepth * 0.5),
+          basinH + 0.035,
+          backFaceZ + fDir * (Math.max(0.10, innerDepth - 0.04) * 0.5),
           4
         );
       }
@@ -1568,9 +1596,9 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
         grp,
         regTmp,
         mats.fountainWater,
-        waterWidth + 0.04,
+        waterWidth + 0.02,
         0.06,
-        innerDepth,
+        innerDepth - 0.02,
         0,
         poolY - 0.03,
         innerMidZ,
@@ -1582,43 +1610,44 @@ export function createBlueLineEgyptianKit(ctx: CityBuilderContext): BlueLineEgyp
         grp,
         regTmp,
         mats.agedBrass,
-        waterWidth + 0.06,
+        waterWidth + 0.04,
         0.08,
         0.22,
         0,
         weirY + 0.02,
-        backFaceZ + fDir * 0.11,
+        backFaceZ + fDir * 0.12,
         4
       );
 
-      // Stepped gleaming gold horizontal ripple weir ribs recessed behind the falling water sheet
+      // Stepped gleaming gold horizontal ripple weir ribs cleanly proud of wet backwall & clear of side cove strips!
       for (let ry = poolY + 0.85; ry < weirY - 0.45; ry += 1.12) {
-        addBox(grp, regTmp, goldMat, waterWidth - 0.04, 0.045, 0.06, 0, ry, backFaceZ + fDir * 0.03, 4);
+        addBox(grp, regTmp, goldMat, waterWidth - 0.14, 0.045, 0.055, 0, ry, backFaceZ + fDir * 0.04, 4);
       }
-      // Slender backlit turquoise-aqua recessed cove strips along both inner pilaster edges
+      // Slender backlit turquoise-aqua recessed cove strips cleanly inset from pilasters & proud of backwall
       for (const side of [-1, 1] as const) {
         addBox(
           grp,
           regTmp,
           waterWeirGlowMat,
-          0.045,
-          curtainH - 0.10,
-          0.035,
-          side * (waterWidth * 0.5 - 0.025),
+          0.042,
+          curtainH - 0.12,
+          0.032,
+          side * (waterWidth * 0.5 - 0.045),
           poolY + curtainH * 0.5,
-          backFaceZ + fDir * 0.04,
+          backFaceZ + fDir * 0.045,
           4
         );
       }
 
-      // Optional Sculpted Winged Sun Disk Crown on the ceiling header
+      // Optional Sculpted Winged Sun Disk Crown mounted cleanly proud of the ceiling cornice front face!
       if (includeWingedCrown) {
+        const corniceFrontZ = corniceZ + fDir * (corniceDepth * 0.5 + 0.035);
         addWingedSunDisk(
           grp,
           regTmp,
           0,
-          totalH - 0.24,
-          backFaceZ + fDir * 0.16,
+          totalH - 0.22,
+          corniceFrontZ,
           Math.min(waterWidth * 0.92, 2.5),
           fDir > 0 ? 0 : Math.PI,
           0.72

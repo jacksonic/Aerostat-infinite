@@ -364,7 +364,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     const midX = (x0 + x1) * 0.5;
     const midZ = (z0 + z1) * 0.5;
     const midY = (y0 + y1) * 0.5;
-    const halfOff = width * 0.5 + 0.05;
+    const halfOff = width * 0.5 + 0.065;
     const balCount = Math.max(3, Math.round(run / 0.85));
 
     const sgnX = dx >= 0 ? 1 : -1;
@@ -379,8 +379,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     );
     const midBarGeo = regTmp(
       axis === 'x'
-        ? new THREE.BoxGeometry(slopeLen, 0.05, 0.06)
-        : new THREE.BoxGeometry(0.06, 0.05, slopeLen)
+        ? new THREE.BoxGeometry(slopeLen, 0.05, 0.07)
+        : new THREE.BoxGeometry(0.07, 0.05, slopeLen)
     );
     const stringerGeo = regTmp(
       axis === 'x'
@@ -389,7 +389,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     );
     const postGeo = regTmp(new THREE.BoxGeometry(0.12, 1.06, 0.12));
     const capGeo = regTmp(new THREE.BoxGeometry(0.16, 0.07, 0.16));
-    const balGeo = regTmp(new THREE.BoxGeometry(0.055, 0.96, 0.055));
+    const balGeo = regTmp(new THREE.BoxGeometry(0.05, 0.96, 0.05));
 
     for (let si = 0; si < sides.length; si++) {
       const side = sides[si];
@@ -535,17 +535,18 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         const ua = uAtT(ta);
         const ub = uAtT(tb);
         const topY = yAtT(tb) - 0.12;
-        const h = topY - yLow;
-        if (h <= 0.08) continue;
+        const h = topY - (yLow - 0.02);
+        if (h <= 0.10) continue;
         const lenU = Math.abs(ub - ua) + 0.02;
         const midU = (ua + ub) * 0.5;
-        const geo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(lenU, h, bulkW), lenU, h, bulkW, 6));
+        const sliceW = bulkW - (bi % 2) * 0.012;
+        const geo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(lenU, h, sliceW), lenU, h, sliceW, 6));
         const m = new THREE.Mesh(geo, egypt.basaltMat);
-        m.position.set(midU, yLow + h * 0.5, vCenter);
+        m.position.set(midU, yLow - 0.02 + h * 0.5, vCenter);
         m.receiveShadow = true;
         parent.add(m);
         if (bi < 4) {
-          pushCaster(midU, yLow + h * 0.5, vCenter, lenU, h, bulkW);
+          pushCaster(midU, yLow - 0.02 + h * 0.5, vCenter, lenU, h, sliceW);
         }
       }
 
@@ -1111,12 +1112,14 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         const sx = x0 + dx * t;
         const sz = z0 + dz * t;
         const sy = y0 + dy * t - riseStep * 0.5;
+        // Alternate step width slightly so overlapping adjacent steps never share coplanar side cheek faces
+        const stepW = width - (i % 2) * 0.012;
         if (axis === 'x') {
-          addLocalBox(parent, mats.romanTravertine, runStep + 0.04, riseStep + 0.24, width, sx, sy, sz, 8);
-          addLocalBox(parent, mats.agedBrass, 0.09, 0.04, width - 0.06, sx, sy + riseStep * 0.5 + 0.13, sz, 4);
+          addLocalBox(parent, mats.romanTravertine, runStep + 0.04, riseStep + 0.24, stepW, sx, sy, sz, 8);
+          addLocalBox(parent, mats.agedBrass, 0.09, 0.04, stepW - 0.06, sx, sy + riseStep * 0.5 + 0.13, sz, 4);
         } else {
-          addLocalBox(parent, mats.romanTravertine, width, riseStep + 0.24, runStep + 0.04, sx, sy, sz, 8);
-          addLocalBox(parent, mats.agedBrass, width - 0.06, 0.04, 0.09, sx, sy + riseStep * 0.5 + 0.13, sz, 4);
+          addLocalBox(parent, mats.romanTravertine, stepW, riseStep + 0.24, runStep + 0.04, sx, sy, sz, 8);
+          addLocalBox(parent, mats.agedBrass, stepW - 0.06, 0.04, 0.09, sx, sy + riseStep * 0.5 + 0.13, sz, 4);
         }
       }
     };
@@ -1158,14 +1161,15 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     ug.add(bluePitGantry, bluePitSide);
 
     // Egyptian Revival Pit Guardrails & Gilded Lotus Finials on Green Level (-6.0)
-    addLocalBox(bakeGroup, egypt.goldMat, 7.2, 0.10, 0.16, -13.1, -4.95, -10.56, 6);
-    addLocalBox(bakeGroup, egypt.goldMat, 7.2, 0.10, 0.16, -13.1, -4.95, -7.04, 6);
-    addLocalBox(bakeGroup, egypt.goldMat, 0.16, 0.10, 3.66, -9.55, -4.95, -8.8, 6);
-    addLocalBox(bakeGroup, blueMosaicMat, 7.2, 0.95, 0.12, -13.1, -5.52, -10.56, 8);
-    addLocalBox(bakeGroup, blueMosaicMat, 7.2, 0.95, 0.12, -13.1, -5.52, -7.04, 8);
-    addLocalBox(bakeGroup, blueMosaicMat, 0.12, 0.95, 3.66, -9.55, -5.52, -8.8, 8);
-    egypt.addFriezeBand(bakeGroup, regTmp, 7.0, 0.34, 0.04, -13.1, -5.36, -6.96, 'z', 2.2);
-    egypt.addFriezeBand(bakeGroup, regTmp, 7.0, 0.34, 0.04, -13.1, -5.36, -10.64, 'z', 2.2);
+    // Trimmed strictly between the 4 corner basalt posts (x ∈ [-16.48, -9.67], z ∈ [-10.44, -7.16]) so ZERO corner coplanars occur!
+    addLocalBox(bakeGroup, egypt.goldMat, 6.81, 0.10, 0.16, -13.075, -5.00, -10.56, 6);
+    addLocalBox(bakeGroup, egypt.goldMat, 6.81, 0.10, 0.16, -13.075, -5.00, -7.04, 6);
+    addLocalBox(bakeGroup, egypt.goldMat, 0.16, 0.10, 3.28, -9.55, -5.00, -8.8, 6);
+    addLocalBox(bakeGroup, blueMosaicMat, 6.81, 0.98, 0.12, -13.075, -5.53, -10.56, 8);
+    addLocalBox(bakeGroup, blueMosaicMat, 6.81, 0.98, 0.12, -13.075, -5.53, -7.04, 8);
+    addLocalBox(bakeGroup, blueMosaicMat, 0.12, 0.98, 3.28, -9.55, -5.53, -8.8, 8);
+    egypt.addFriezeBand(bakeGroup, regTmp, 6.76, 0.34, 0.04, -13.075, -5.36, -6.965, 'z', 2.2);
+    egypt.addFriezeBand(bakeGroup, regTmp, 6.76, 0.34, 0.04, -13.075, -5.36, -10.635, 'z', 2.2);
     // Corner miniature gilded pyramidion finials marking the Egyptian Blue Line descent
     for (const [fx, fz] of [
       [-16.6, -10.56],
@@ -1173,9 +1177,9 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       [-9.55, -10.56],
       [-9.55, -7.04],
     ] as Array<[number, number]>) {
-      addLocalBox(bakeGroup, egypt.basaltMat, 0.24, 1.12, 0.24, fx, -5.44, fz, 4);
+      addLocalBox(bakeGroup, egypt.basaltMat, 0.24, 1.14, 0.24, fx, -5.45, fz, 4);
       const fin = new THREE.Mesh(regTmp(new THREE.ConeGeometry(0.16, 0.28, 4)), egypt.goldMat);
-      fin.position.set(fx, -4.74, fz);
+      fin.position.set(fx, -4.75, fz);
       fin.rotation.y = Math.PI / 4;
       bakeGroup.add(fin);
     }
@@ -1190,8 +1194,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     );
 
     // Flight 1 (-6.0 -> -10.5 along +X, x = -16.6 -> -9.6, z ∈ [-10.5, -7.1]) + sloped brass handrails
-    addStairSteps(bakeGroup, -16.6, -8.8, -6.0, -9.6, -8.8, -10.5, 3.25, 18, 'x');
-    addSlopedStairRailings(bakeGroup, regTmp, -16.6, -8.8, -6.0, -9.6, -8.8, -10.5, 3.05, 'x');
+    addStairSteps(bakeGroup, -16.6, -8.8, -6.0, -9.6, -8.8, -10.5, 3.10, 18, 'x');
+    addSlopedStairRailings(bakeGroup, regTmp, -16.6, -8.8, -6.0, -9.6, -8.8, -10.5, 3.10, 'x');
     transferStairs.push({
       minX: -16.6,
       maxX: -9.6,
@@ -1202,24 +1206,25 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       yLow: -10.5,
       yHigh: -6.0,
     });
-    // Watertight shaft walls enclosing Flight 1, Landing 1 & Flight 2 (ZERO void gaps!)
-    // West end wall closing under Flight 1 top step (x = -16.68, y ∈ [-11.0, -6.0])
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 5.1, 4.1, -16.68, -8.55, -8.8, 10);
-    // North & South Flight 1 shaft walls
-    addLocalBox(bakeGroup, mats.subwayTileWall, 11.2, 5.1, 0.36, -11.2, -8.45, -10.68, 10);
-    addLocalBox(bakeGroup, mats.subwayTileWall, 7.2, 5.1, 0.36, -13.2, -8.45, -6.92, 10);
-    // Ceiling ONLY covers Landing 1 (x ∈ [-9.8, -5.8], z ∈ [-10.8, -7.0]), leaving Flight 1 open to Green platform
-    addLocalBox(bakeGroup, mats.sootConcrete, 4.1, 0.32, 4.0, -7.8, -6.28, -8.85, 10);
-    // Vertical fascia header sealing ceiling step from Landing 1 (-6.28) down to Flight 2 (-8.2) at z = -7.05
-    addLocalBox(bakeGroup, mats.subwayTileWall, 4.2, 2.25, 0.32, -7.8, -7.22, -7.05, 8);
+    // Watertight shaft walls enclosing Flight 1, Landing 1 & Flight 2 (ZERO void gaps, ZERO Green-platform coplanars!)
+    // Top stays strictly at y = -6.04 (4cm below Green platform floor y = -6.00) and corners butt edge-to-edge!
+    // West end wall closing under Flight 1 top step (x ∈ [-16.86, -16.50], y ∈ [-11.10, -6.04])
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 5.06, 4.12, -16.68, -8.57, -8.8, 10);
+    // North & South Flight 1 shaft walls cleanly trimmed between West wall (-16.50) and Flight 2 walls (-6.00 / -9.60)
+    addLocalBox(bakeGroup, mats.subwayTileWall, 10.50, 4.96, 0.36, -11.25, -8.52, -10.68, 10);
+    addLocalBox(bakeGroup, mats.subwayTileWall, 6.90, 4.96, 0.36, -13.05, -8.52, -6.92, 10);
+    // Ceiling ONLY covers Landing 1 (x ∈ [-9.60, -6.00], z ∈ [-10.50, -7.10]), leaving Flight 1 open to Green platform
+    addLocalBox(bakeGroup, mats.sootConcrete, 3.60, 0.32, 3.40, -7.8, -6.28, -8.80, 10);
+    // Vertical fascia header sealing ceiling step from Landing 1 (-6.12) down to Flight 2 (-8.20) at z = -7.05
+    addLocalBox(bakeGroup, mats.subwayTileWall, 3.60, 2.08, 0.32, -7.8, -7.16, -7.05, 8);
 
     // Landing 1 (x ∈ [-9.6, -6.0], z ∈ [-10.5, -7.1], y = -10.5)
-    addLocalBox(bakeGroup, mats.subwayFloor, 3.7, 0.28, 3.5, -7.8, -10.64, -8.8, 8);
+    addLocalBox(bakeGroup, mats.subwayFloor, 3.60, 0.28, 3.40, -7.8, -10.64, -8.8, 8);
     transferFloors.push({ minX: -9.6, maxX: -6.0, minZ: -10.5, maxZ: -7.1, y: -10.5 });
 
     // Flight 2 (-10.5 -> -15.0 along +Z, x ∈ [-9.6, -6.0], z = -7.1 -> 0.0) + sloped brass handrails
-    addStairSteps(bakeGroup, -7.8, -7.1, -10.5, -7.8, 0.0, BLUE_MEZZ_Y, 3.4, 18, 'z');
-    addSlopedStairRailings(bakeGroup, regTmp, -7.8, -7.1, -10.5, -7.8, 0.0, BLUE_MEZZ_Y, 3.15, 'z');
+    addStairSteps(bakeGroup, -7.8, -7.1, -10.5, -7.8, 0.0, BLUE_MEZZ_Y, 3.30, 18, 'z');
+    addSlopedStairRailings(bakeGroup, regTmp, -7.8, -7.1, -10.5, -7.8, 0.0, BLUE_MEZZ_Y, 3.30, 'z');
     transferStairs.push({
       minX: -9.6,
       maxX: -6.0,
@@ -1234,14 +1239,14 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     const mezzHalf = 14.0;
     const mezzCeilY = BLUE_MEZZ_Y + 3.65; // -11.35
 
-    // Flight 2 full-height West & East enclosure walls (extending north to z = -14.0 to seal under Landing 1 completely!)
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 7.25, 7.3, -9.78, -11.62, -3.6, 10); // West of F2: y ∈ [-15.25, -8.0]
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 4.7, 7.0, -9.78, -12.9, -10.6, 10); // West under Landing 1: z ∈ [-14.1, -7.1]
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 9.2, 10.9, -5.82, -10.65, -5.4, 10); // East of Landing 1 + F2: y ∈ [-15.25, -6.05]
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 4.1, 3.5, -5.82, -13.2, -12.35, 10); // East tie to Mezz North wall
-    // Flight 2 ceiling slab at y = -8.2 + vertical fascia wall at z = +0.05 sealing y ∈ [-11.35, -8.0]!
-    addLocalBox(bakeGroup, mats.sootConcrete, 4.3, 0.36, 7.5, -7.8, -8.2, -3.55, 10);
-    addLocalBox(bakeGroup, mats.subwayTileWall, 4.3, 3.4, 0.32, -7.8, -9.68, 0.08, 10);
+    // Flight 2 full-height West & East enclosure walls (split cleanly at z = -7.10 / -10.86 with ZERO overlap!)
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 7.25, 7.15, -9.78, -11.62, -3.525, 10); // West of F2: z ∈ [-7.10, +0.05]
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 4.70, 6.72, -9.78, -12.90, -10.46, 10); // West under Landing 1: z ∈ [-13.82, -7.10]
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 9.20, 10.91, -5.82, -10.65, -5.405, 10); // East of Landing 1 + F2: z ∈ [-10.86, +0.05]
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, 4.10, 2.96, -5.82, -13.20, -12.34, 10); // East tie to Mezz North wall: z ∈ [-13.82, -10.86]
+    // Flight 2 ceiling slab at y = -8.2 + vertical fascia wall at z = +0.08 sealing y ∈ [-11.52, -8.02]!
+    addLocalBox(bakeGroup, mats.sootConcrete, 3.60, 0.36, 7.15, -7.8, -8.2, -3.525, 10);
+    addLocalBox(bakeGroup, mats.subwayTileWall, 4.32, 3.50, 0.32, -7.8, -9.77, 0.08, 10);
 
     // Mezzanine ceiling at y = -11.35 split cleanly into 4 non-overlapping slabs around Flight 2 (x ∈ [-9.6, -6.0], z ∈ [-7.2, 0.0])!
     addLocalBox(bakeGroup, mats.sootConcrete, 4.4, 0.34, mezzHalf * 2, -11.8, mezzCeilY, 0, 10); // West of F2: [-14.0, -9.6]
@@ -1249,26 +1254,26 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     addLocalBox(bakeGroup, mats.sootConcrete, 3.6, 0.34, 6.8, -7.8, mezzCeilY, -10.6, 8); // North of F2: z ∈ [-14.0, -7.2]
     addLocalBox(bakeGroup, mats.sootConcrete, 3.6, 0.34, 14.0, -7.8, mezzCeilY, 7.0, 10); // South of F2: z ∈ [0.0, +14.0]
 
-    // Mezzanine perimeter walls at x = ±14.0, z = ±14.0 (y = -15.0 .. -11.3) + Egyptian frieze, cavetto cornice & pilasters
+    // Mezzanine perimeter walls at x = ±14.0, z = ±14.0 (East/West trimmed between North/South inner faces -> ZERO corner overlap!)
     const mezzWallH = 3.7;
     const mezzWallMidY = BLUE_MEZZ_Y + mezzWallH * 0.5;
-    addLocalBox(bakeGroup, mats.subwayTileWall, mezzHalf * 2 + 0.4, mezzWallH, 0.36, 0, mezzWallMidY, mezzHalf, 12);
-    addLocalBox(bakeGroup, mats.subwayTileWall, mezzHalf * 2 + 0.4, mezzWallH, 0.36, 0, mezzWallMidY, -mezzHalf, 12);
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, mezzWallH, mezzHalf * 2 + 0.4, mezzHalf, mezzWallMidY, 0, 12);
-    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, mezzWallH, mezzHalf * 2 + 0.4, -mezzHalf, mezzWallMidY, 0, 12);
-    // Offset cleanly proud of ±13.82 inner wall faces so zero coplanar faces ever occur
+    addLocalBox(bakeGroup, mats.subwayTileWall, mezzHalf * 2 + 0.36, mezzWallH, 0.36, 0, mezzWallMidY, mezzHalf, 12);
+    addLocalBox(bakeGroup, mats.subwayTileWall, mezzHalf * 2 + 0.36, mezzWallH, 0.36, 0, mezzWallMidY, -mezzHalf, 12);
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, mezzWallH, mezzHalf * 2 - 0.36, mezzHalf, mezzWallMidY, 0, 12);
+    addLocalBox(bakeGroup, mats.subwayTileWall, 0.36, mezzWallH, mezzHalf * 2 - 0.36, -mezzHalf, mezzWallMidY, 0, 12);
+    // Offset cleanly proud of ±13.82 inner wall faces with mitered E/W lengths so zero corner or wall coplanars ever occur
     for (const sgn of [-1, 1] as const) {
-      addLocalBox(bakeGroup, blueMosaicMat, mezzHalf * 2 - 0.6, 0.38, 0.06, 0, BLUE_MEZZ_Y + 2.25, sgn * (mezzHalf - 0.25), 10);
-      addLocalBox(bakeGroup, blueMosaicMat, 0.06, 0.38, mezzHalf * 2 - 0.6, sgn * (mezzHalf - 0.25), BLUE_MEZZ_Y + 2.25, 0, 10);
+      addLocalBox(bakeGroup, blueMosaicMat, mezzHalf * 2 - 0.44, 0.38, 0.06, 0, BLUE_MEZZ_Y + 2.25, sgn * (mezzHalf - 0.25), 10);
+      addLocalBox(bakeGroup, blueMosaicMat, 0.06, 0.38, mezzHalf * 2 - 0.56, sgn * (mezzHalf - 0.25), BLUE_MEZZ_Y + 2.25, 0, 10);
       // Egyptian Hieroglyphic Frieze Band + Gold Cavetto Cornice around Mezzanine perimeter
-      egypt.addFriezeBand(bakeGroup, regTmp, mezzHalf * 2 - 0.8, 0.46, 0.05, 0, BLUE_MEZZ_Y + 2.74, sgn * (mezzHalf - 0.255), 'z', 2.4);
-      egypt.addFriezeBand(bakeGroup, regTmp, 0.05, 0.46, mezzHalf * 2 - 0.8, sgn * (mezzHalf - 0.255), BLUE_MEZZ_Y + 2.74, 0, 'x', 2.4);
-      addLocalBox(bakeGroup, egypt.goldMat, mezzHalf * 2 - 0.4, 0.14, 0.18, 0, mezzCeilY - 0.24, sgn * (mezzHalf - 0.26), 8);
-      addLocalBox(bakeGroup, egypt.goldMat, 0.18, 0.14, mezzHalf * 2 - 0.4, sgn * (mezzHalf - 0.26), mezzCeilY - 0.24, 0, 8);
-      addLocalBox(bakeGroup, egypt.basaltMat, mezzHalf * 2 - 0.6, 0.72, 0.08, 0, BLUE_MEZZ_Y + 0.36, sgn * (mezzHalf - 0.24), 8);
-      addLocalBox(bakeGroup, egypt.basaltMat, 0.08, 0.72, mezzHalf * 2 - 0.6, sgn * (mezzHalf - 0.24), BLUE_MEZZ_Y + 0.36, 0, 8);
+      egypt.addFriezeBand(bakeGroup, regTmp, mezzHalf * 2 - 0.46, 0.46, 0.05, 0, BLUE_MEZZ_Y + 2.74, sgn * (mezzHalf - 0.255), 'z', 2.4);
+      egypt.addFriezeBand(bakeGroup, regTmp, 0.05, 0.46, mezzHalf * 2 - 0.56, sgn * (mezzHalf - 0.255), BLUE_MEZZ_Y + 2.74, 0, 'x', 2.4);
+      addLocalBox(bakeGroup, egypt.goldMat, mezzHalf * 2 - 0.36, 0.14, 0.18, 0, mezzCeilY - 0.24, sgn * (mezzHalf - 0.26), 8);
+      addLocalBox(bakeGroup, egypt.goldMat, 0.18, 0.14, mezzHalf * 2 - 0.72, sgn * (mezzHalf - 0.26), mezzCeilY - 0.24, 0, 8);
+      addLocalBox(bakeGroup, egypt.basaltMat, mezzHalf * 2 - 0.40, 0.72, 0.08, 0, BLUE_MEZZ_Y + 0.36, sgn * (mezzHalf - 0.24), 8);
+      addLocalBox(bakeGroup, egypt.basaltMat, 0.08, 0.72, mezzHalf * 2 - 0.56, sgn * (mezzHalf - 0.24), BLUE_MEZZ_Y + 0.36, 0, 8);
 
-      // Wall pilasters & glowing lotus torch sconces along East/West and South/North Mezzanine walls
+      // Wall pilasters & glowing lotus torch sconces (sconces placed cleanly above pilaster cartouche top!)
       for (const mp of [-6.0, 0.0, 6.0]) {
         if (sgn < 0 && mp === -6.0) continue; // clear of Flight 2 north tie-in
         egypt.addWallPilaster(
@@ -1287,8 +1292,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
           bakeGroup,
           regTmp,
           mp,
-          BLUE_MEZZ_Y + 2.18,
-          sgn * (mezzHalf - 0.39),
+          BLUE_MEZZ_Y + 2.48,
+          sgn * (mezzHalf - 0.38),
           sgn > 0 ? Math.PI : 0
         );
       }
@@ -1308,16 +1313,18 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         egypt.addLotusWallSconce(
           bakeGroup,
           regTmp,
-          sgn * (mezzHalf - 0.39),
-          BLUE_MEZZ_Y + 2.18,
+          sgn * (mezzHalf - 0.38),
+          BLUE_MEZZ_Y + 2.48,
           mp,
           sgn > 0 ? -Math.PI / 2 : Math.PI / 2
         );
       }
     }
 
-    // Winged Sun Disk crowning the Flight 2 Mezzanine Arrival Arch (z = +0.26, x = -7.8) + twin flanking braziers
-    egypt.addWingedSunDisk(bakeGroup, regTmp, -7.8, mezzCeilY - 0.42, 0.24, 3.4, 0, 0.78);
+    // Grounded Egyptian Sandstone Arch Header + Winged Sun Disk crowning the Flight 2 Mezzanine Arrival Arch + twin flanking braziers
+    addLocalBox(bakeGroup, egypt.sandstoneMat, 4.32, 0.38, 0.24, -7.8, mezzCeilY - 0.35, 0.14, 8);
+    addLocalBox(bakeGroup, egypt.goldMat, 4.40, 0.07, 0.28, -7.8, mezzCeilY - 0.56, 0.14, 6);
+    egypt.addWingedSunDisk(bakeGroup, regTmp, -7.8, mezzCeilY - 0.35, 0.275, 3.4, 0, 0.72);
     egypt.addEgyptianBrazier(bakeGroup, regTmp, -10.25, BLUE_MEZZ_Y, 0.45, 0.92);
     egypt.addEgyptianBrazier(bakeGroup, regTmp, -5.35, BLUE_MEZZ_Y, 0.45, 0.92);
 
@@ -1392,8 +1399,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       // Outer tiled station walls + Royal Sapphire Mosaic band, Egyptian Hieroglyphic Frieze, Cavetto Cornice & Basalt/Gold Dado!
       addLocalBox(stGrp, mats.subwayTileWall, hallLen, wallH, 0.45, 0, wallMidY, side * hallHalfV, 16);
       addLocalBox(stGrp, blueMosaicMat, hallLen, 0.50, 0.08, 0, BLUE_FLOOR_Y + 2.60, side * (hallHalfV - 0.25), 12);
-      addLocalBox(stGrp, egypt.goldMat, hallLen, 0.06, 0.09, 0, BLUE_FLOOR_Y + 2.88, side * (hallHalfV - 0.255), 10);
-      addLocalBox(stGrp, egypt.goldMat, hallLen, 0.06, 0.09, 0, BLUE_FLOOR_Y + 2.32, side * (hallHalfV - 0.255), 10);
+      addLocalBox(stGrp, egypt.goldMat, hallLen, 0.06, 0.10, 0, BLUE_FLOOR_Y + 2.87, side * (hallHalfV - 0.255), 10);
+      addLocalBox(stGrp, egypt.goldMat, hallLen, 0.06, 0.10, 0, BLUE_FLOOR_Y + 2.33, side * (hallHalfV - 0.255), 10);
       // Repeating Hieroglyphic & Lotus Frieze Band cleanly above the wall plaques (top of plaques is +3.125!)
       egypt.addFriezeBand(
         stGrp,
@@ -1409,10 +1416,10 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       );
       // Basalt, turquoise & gold Egyptian dado base
       addLocalBox(stGrp, egypt.basaltMat, hallLen, 0.96, 0.08, 0, BLUE_FLOOR_Y + 0.48, side * (hallHalfV - 0.25), 10);
-      addLocalBox(stGrp, egypt.turquoiseMat, hallLen, 0.10, 0.09, 0, BLUE_FLOOR_Y + 0.90, side * (hallHalfV - 0.255), 10);
-      addLocalBox(stGrp, egypt.goldMat, hallLen, 0.06, 0.11, 0, BLUE_FLOOR_Y + 0.98, side * (hallHalfV - 0.26), 10);
-      // Upper Sandstone & Gold Cavetto Ceiling Cornice along full station hall
-      addLocalBox(stGrp, egypt.sandstoneMat, hallLen, 0.30, 0.26, 0, ceilY - 0.15, side * (hallHalfV - 0.32), 12);
+      addLocalBox(stGrp, egypt.turquoiseMat, hallLen, 0.10, 0.10, 0, BLUE_FLOOR_Y + 0.89, side * (hallHalfV - 0.255), 10);
+      addLocalBox(stGrp, egypt.goldMat, hallLen, 0.08, 0.12, 0, BLUE_FLOOR_Y + 0.97, side * (hallHalfV - 0.265), 10);
+      // Upper Sandstone & Gold Cavetto Ceiling Cornice along full station hall (embedded 2cm into ceiling)
+      addLocalBox(stGrp, egypt.sandstoneMat, hallLen, 0.32, 0.26, 0, ceilY - 0.14, side * (hallHalfV - 0.32), 12);
       addLocalBox(stGrp, egypt.goldMat, hallLen, 0.08, 0.32, 0, ceilY - 0.33, side * (hallHalfV - 0.34), 10);
 
       // Battered Egyptian Wall Pilasters with Vertical Cartouches & Glowing Lotus Wall Sconces (clear of plaques at ±16, 0 & stairs!)
@@ -1438,8 +1445,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
           stGrp,
           regTmp,
           pu,
-          BLUE_FLOOR_Y + 2.65,
-          side * (hallHalfV - 0.45),
+          BLUE_FLOOR_Y + 3.22,
+          side * (hallHalfV - 0.44),
           side > 0 ? Math.PI : 0
         );
       }
@@ -1644,11 +1651,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
 
     // Helper: wall-mounted station plaque cleanly proud of the wall & mosaic band (ZERO coplanars!)
     const addWallPlaque = (pu: number, side: -1 | 1, mat: THREE.Material) => {
-      // Wall inner face = hallHalfV - 0.225; mosaic band front = hallHalfV - 0.29; plaque sits cleanly at hallHalfV - 0.37!
+      // Wall inner face = hallHalfV - 0.225; mosaic band front = hallHalfV - 0.29; plaque sits cleanly at hallHalfV - 0.380!
       addLocalBox(stGrp, egypt.goldMat, 4.38, 1.22, 0.04, pu, BLUE_FLOOR_Y + 2.55, side * (hallHalfV - 0.325), 4);
       addLocalBox(stGrp, blueDarkTrimMat, 4.30, 1.14, 0.04, pu, BLUE_FLOOR_Y + 2.55, side * (hallHalfV - 0.345), 4);
       const p = new THREE.Mesh(plaqueGeo, mat);
-      p.position.set(pu, BLUE_FLOOR_Y + 2.55, side * (hallHalfV - 0.372));
+      p.position.set(pu, BLUE_FLOOR_Y + 2.55, side * (hallHalfV - 0.380));
       if (side > 0) p.rotation.y = Math.PI;
       signGrp.add(p);
     };
@@ -1699,26 +1706,26 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       addMezzSlabUV(pitMinU, pitMaxU, -mezzSpan, -pitHalfV);
       addMezzSlabUV(pitMinU, pitMaxU, pitHalfV, mezzSpan);
 
-      // Station ceiling at BLUE_CEIL_Y cut cleanly around the stairwell opening (pitMinU .. pitMaxU, |v| <= pitHalfV)
+      // Station ceiling at BLUE_CEIL_Y cut cleanly around the stairwell opening (exact non-overlapping spans!)
       const ceilMinSpan = pitMinU + hallHalfU + 0.3;
       const ceilMaxSpan = hallHalfU + 0.3 - pitMaxU;
       addLocalBox(stGrp, mats.sootConcrete, ceilMinSpan, 0.42, hallHalfV * 2 + 0.6, -hallHalfU - 0.3 + ceilMinSpan * 0.5, ceilY + 0.21, 0, 12);
       addLocalBox(stGrp, mats.sootConcrete, ceilMaxSpan, 0.42, hallHalfV * 2 + 0.6, pitMaxU + ceilMaxSpan * 0.5, ceilY + 0.21, 0, 12);
       for (const side of [-1, 1] as const) {
         const flankW = hallHalfV + 0.3 - pitHalfV;
-        addLocalBox(stGrp, mats.sootConcrete, pitLenU + 0.2, 0.42, flankW, pitMidU, ceilY + 0.21, side * (pitHalfV + flankW * 0.5), 12);
+        addLocalBox(stGrp, mats.sootConcrete, pitLenU, 0.42, flankW, pitMidU, ceilY + 0.21, side * (pitHalfV + flankW * 0.5), 12);
       }
 
       // Watertight 4-wall vertical stairwell shaft sealing Mezzanine (-15.0) down to Island Vault ceiling (-18.85)!
       const shaftH = BLUE_MEZZ_Y - ceilY + 0.10; // 3.95m
       const shaftMidY = (BLUE_MEZZ_Y + ceilY) * 0.5;
       for (const side of [-1, 1] as const) {
-        addLocalBox(stGrp, mats.subwayTileWall, pitLenU + 0.36, shaftH, 0.28, pitMidU, shaftMidY, side * (pitHalfV + 0.14), 10);
-        egypt.addFriezeBand(stGrp, regTmp, pitLenU + 0.08, 0.42, 0.05, pitMidU, BLUE_MEZZ_Y - 1.25, side * (pitHalfV - 0.02), 'z', 2.4);
+        addLocalBox(stGrp, mats.subwayTileWall, pitLenU + 0.56, shaftH, 0.28, pitMidU, shaftMidY, side * (pitHalfV + 0.14), 10);
+        egypt.addFriezeBand(stGrp, regTmp, pitLenU - 0.04, 0.42, 0.04, pitMidU, BLUE_MEZZ_Y - 1.25, side * (pitHalfV - 0.015), 'z', 2.4);
       }
-      // Head & foot vertical shaft walls (both strictly between ceilY and BLUE_MEZZ_Y so walkers enter at -15.0 and pass under -18.85!)
-      addLocalBox(stGrp, mats.subwayTileWall, 0.28, shaftH, pitHalfV * 2 + 0.56, uTop - stairDir * 0.14, shaftMidY, 0, 10);
-      addLocalBox(stGrp, mats.subwayTileWall, 0.28, shaftH, pitHalfV * 2 + 0.56, uPitFar + stairDir * 0.14, shaftMidY, 0, 10);
+      // Head & foot vertical shaft walls trimmed strictly between side shaft inner faces (|v| <= pitHalfV -> ZERO corner overlap!)
+      addLocalBox(stGrp, mats.subwayTileWall, 0.28, shaftH, pitHalfV * 2, uTop - stairDir * 0.14, shaftMidY, 0, 10);
+      addLocalBox(stGrp, mats.subwayTileWall, 0.28, shaftH, pitHalfV * 2, uPitFar + stairDir * 0.14, shaftMidY, 0, 10);
 
       // Grand Center Staircase steps + sloped Art Deco brass handrails & balusters on BOTH sides!
       addStairSteps(stGrp, uTop, 0, BLUE_MEZZ_Y, uBot, 0, BLUE_FLOOR_Y, stairW, 34, 'x');
@@ -1740,18 +1747,18 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         railSides: [-1, 1],
       });
 
-      // Mezzanine pit guardrails with Egyptian frieze trim & Winged Sun Disk portal arch (open at uTop!)
+      // Mezzanine pit guardrails with Egyptian frieze trim & Winged Sun Disk portal arch (open at uTop, zero corner overlap at uPitFar!)
       for (const side of [-1, 1] as const) {
-        addLocalBox(stGrp, blueMosaicMat, pitLenU + 0.1, 0.96, 0.14, pitMidU, BLUE_MEZZ_Y + 0.48, side * (pitHalfV + 0.05), 8);
-        addLocalBox(stGrp, egypt.goldMat, pitLenU + 0.2, 0.10, 0.20, pitMidU, BLUE_MEZZ_Y + 1.00, side * (pitHalfV + 0.05), 6);
-        egypt.addFriezeBand(stGrp, regTmp, pitLenU, 0.34, 0.04, pitMidU, BLUE_MEZZ_Y + 0.54, side * (pitHalfV + 0.14), 'z', 2.2);
+        addLocalBox(stGrp, blueMosaicMat, pitLenU - 0.02, 0.96, 0.14, pitMidU - stairDir * 0.01, BLUE_MEZZ_Y + 0.48, side * (pitHalfV + 0.05), 8);
+        addLocalBox(stGrp, egypt.goldMat, pitLenU - 0.02, 0.10, 0.20, pitMidU - stairDir * 0.04, BLUE_MEZZ_Y + 1.00, side * (pitHalfV + 0.05), 6);
+        egypt.addFriezeBand(stGrp, regTmp, pitLenU - 0.08, 0.34, 0.04, pitMidU - stairDir * 0.04, BLUE_MEZZ_Y + 0.54, side * (pitHalfV + 0.135), 'z', 2.2);
         // Mezzanine pit & vertical shaft side collider (strictly above vault ceiling ceilY so platform below stays 100% clear!)
         rec.colliders.push(
           localRotatedBoxToWorldOBB(cx, cz, yaw, pitMidU, side * (pitHalfV + 0.12), pitLenU * 0.5, 0.16, BLUE_MEZZ_Y + 1.15, ceilY)
         );
       }
-      addLocalBox(stGrp, blueMosaicMat, 0.14, 0.96, pitHalfV * 2 + 0.2, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 0.48, 0, 6);
-      addLocalBox(stGrp, egypt.goldMat, 0.20, 0.10, pitHalfV * 2 + 0.3, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 1.00, 0, 6);
+      addLocalBox(stGrp, blueMosaicMat, 0.14, 0.96, pitHalfV * 2 + 0.24, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 0.48, 0, 6);
+      addLocalBox(stGrp, egypt.goldMat, 0.20, 0.10, pitHalfV * 2 + 0.30, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 1.00, 0, 6);
       rec.colliders.push(
         localRotatedBoxToWorldOBB(cx, cz, yaw, uPitFar + stairDir * 0.05, 0, 0.16, pitHalfV + 0.1, BLUE_MEZZ_Y + 1.15, BLUE_MEZZ_Y - 0.2)
       );
@@ -1775,11 +1782,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       // Sculpted Egyptian Fluted Papyrus Columns + Transverse Sandstone & Gold Ceiling Beams + Occluders!
       const colUs = stairDir === 1 ? [-20, -12, -4, 19] : [-19, 4, 12, 20];
       for (const cu of colUs) {
-        // Transverse gilded Egyptian temple beam spanning across ceiling above each column pair
-        addLocalBox(stGrp, egypt.sandstoneMat, 0.44, 0.26, hallHalfV * 2 - 0.6, cu, ceilY - 0.13, 0, 10);
+        // Transverse gilded Egyptian temple beam spanning across ceiling above each column pair (embedded 2cm into ceiling)
+        addLocalBox(stGrp, egypt.sandstoneMat, 0.44, 0.28, hallHalfV * 2 - 0.6, cu, ceilY - 0.12, 0, 10);
         addLocalBox(stGrp, egypt.goldMat, 0.20, 0.08, hallHalfV * 2 - 0.8, cu, ceilY - 0.29, 0, 8);
         for (const cv of [-2.45, 2.45]) {
-          egypt.addPapyrusColumn(stGrp, regTmp, cu, BLUE_FLOOR_Y, ceilY, cv, 0.23);
+          egypt.addPapyrusColumn(stGrp, regTmp, cu, BLUE_FLOOR_Y, ceilY - 0.26, cv, 0.23);
           rec.colliders.push(
             localRotatedBoxToWorldOBB(cx, cz, yaw, cu, cv, 0.28, 0.28, ceilY, BLUE_FLOOR_Y)
           );
@@ -1948,19 +1955,19 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       addLocalBox(stGrp, mats.sootConcrete, 4.6, 0.28, hallHalfV * 2 + 0.6, -22.5, BLUE_MEZZ_Y - 0.14, 0, 12);
       addLocalBox(stGrp, mats.sootConcrete, 4.6, 0.28, hallHalfV * 2 + 0.6, 22.5, BLUE_MEZZ_Y - 0.14, 0, 12);
 
-      // Mezzanine guardrails around the Upper-Bridge Stair pit (open at u = uTop!) + Egyptian Frieze & Winged Sun Disk
+      // Mezzanine guardrails around the Upper-Bridge Stair pit (open at u = uTop, zero corner overlap at uPitFar!) + Egyptian Frieze & Winged Sun Disk
       for (const side of [-1, 1] as const) {
-        addLocalBox(stGrp, blueMosaicMat, pitLenU + 0.1, 0.96, 0.14, pitMidU, BLUE_MEZZ_Y + 0.48, side * (upperPitHalfV + 0.05), 6);
-        addLocalBox(stGrp, egypt.goldMat, pitLenU + 0.2, 0.10, 0.20, pitMidU, BLUE_MEZZ_Y + 1.00, side * (upperPitHalfV + 0.05), 6);
-        egypt.addFriezeBand(stGrp, regTmp, pitLenU, 0.34, 0.04, pitMidU, BLUE_MEZZ_Y + 0.54, side * (upperPitHalfV + 0.14), 'z', 2.2);
+        addLocalBox(stGrp, blueMosaicMat, pitLenU - 0.02, 0.96, 0.14, pitMidU - stairDir * 0.01, BLUE_MEZZ_Y + 0.48, side * (upperPitHalfV + 0.05), 6);
+        addLocalBox(stGrp, egypt.goldMat, pitLenU - 0.02, 0.10, 0.20, pitMidU - stairDir * 0.04, BLUE_MEZZ_Y + 1.00, side * (upperPitHalfV + 0.05), 6);
+        egypt.addFriezeBand(stGrp, regTmp, pitLenU - 0.08, 0.34, 0.04, pitMidU - stairDir * 0.04, BLUE_MEZZ_Y + 0.54, side * (upperPitHalfV + 0.135), 'z', 2.2);
         const upperRailMidU = (uTop + uBridgeNear) * 0.5;
         const upperRailHalfU = Math.abs(uBridgeNear - uTop) * 0.5;
         rec.colliders.push(
           localRotatedBoxToWorldOBB(cx, cz, yaw, upperRailMidU, side * (upperPitHalfV + 0.08), upperRailHalfU, 0.16, BLUE_MEZZ_Y + 1.15, BLUE_SIDE_BRIDGE_Y + 0.1)
         );
       }
-      addLocalBox(stGrp, blueMosaicMat, 0.14, 0.96, upperPitHalfV * 2 + 0.2, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 0.48, 0, 6);
-      addLocalBox(stGrp, egypt.goldMat, 0.20, 0.10, upperPitHalfV * 2 + 0.3, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 1.00, 0, 6);
+      addLocalBox(stGrp, blueMosaicMat, 0.14, 0.96, upperPitHalfV * 2 + 0.24, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 0.48, 0, 6);
+      addLocalBox(stGrp, egypt.goldMat, 0.20, 0.10, upperPitHalfV * 2 + 0.30, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 1.00, 0, 6);
       rec.colliders.push(
         localRotatedBoxToWorldOBB(cx, cz, yaw, uPitFar + stairDir * 0.05, 0, 0.16, upperPitHalfV + 0.1, BLUE_MEZZ_Y + 1.15, BLUE_MEZZ_Y - 0.2)
       );
@@ -2012,7 +2019,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         0.05,
         0.48,
         21.0,
-        uBridgeFar + stairDir * 0.13,
+        uBridgeFar + stairDir * 0.12,
         BLUE_SIDE_BRIDGE_Y + 0.52,
         0,
         'x',
@@ -2021,7 +2028,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       egypt.addWingedSunDisk(
         stGrp,
         regTmp,
-        uBridgeFar + stairDir * 0.14,
+        uBridgeFar + stairDir * 0.15,
         BLUE_SIDE_BRIDGE_Y - 0.14,
         0,
         4.6,
@@ -2042,7 +2049,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
           0.05,
           0.46,
           innerRailLen - 0.1,
-          uBridgeNear - stairDir * 0.13,
+          uBridgeNear - stairDir * 0.12,
           BLUE_SIDE_BRIDGE_Y + 0.52,
           side * innerRailMidV,
           'x',
@@ -2313,8 +2320,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       mats.sootConcrete
     );
     addCurvedArcSlab(
-      BLUE_UNION_ISLAND_R_MIN + 0.3,
-      BLUE_UNION_ISLAND_R_MAX - 0.3,
+      BLUE_UNION_ISLAND_R_MIN + 0.4,
+      BLUE_UNION_ISLAND_R_MAX - 0.4,
       vaultCeilY,
       vaultCeilY + 0.42,
       -vaultHalfA,
@@ -2323,8 +2330,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       mats.sootConcrete
     );
     addCurvedArcSlab(
-      BLUE_UNION_ISLAND_R_MIN + 0.3,
-      BLUE_UNION_ISLAND_R_MAX - 0.3,
+      BLUE_UNION_ISLAND_R_MIN + 0.4,
+      BLUE_UNION_ISLAND_R_MAX - 0.4,
       vaultCeilY,
       vaultCeilY + 0.42,
       0.22,
@@ -2375,15 +2382,15 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     // Offset 0.01m proud of curved wall faces to prevent back-face coplanarity (exact vertical match with tunnels!)
     addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.09, BLUE_FLOOR_Y + 2.35, BLUE_FLOOR_Y + 2.85, -vaultHalfA, vaultHalfA, 28, blueMosaicMat);
     addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.09, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, BLUE_FLOOR_Y + 2.35, BLUE_FLOOR_Y + 2.85, -vaultHalfA, vaultHalfA, 28, blueMosaicMat);
-    // Curved gold & turquoise Egyptian wall moldings + basalt dado + sandstone/gold ceiling cornice
-    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.10, BLUE_FLOOR_Y, BLUE_FLOOR_Y + 0.94, -platHalfA, platHalfA, 28, egypt.basaltMat);
-    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.10, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, BLUE_FLOOR_Y, BLUE_FLOOR_Y + 0.94, -platHalfA, platHalfA, 28, egypt.basaltMat);
-    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.12, BLUE_FLOOR_Y + 0.94, BLUE_FLOOR_Y + 1.02, -platHalfA, platHalfA, 28, egypt.goldMat);
-    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.12, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, BLUE_FLOOR_Y + 0.94, BLUE_FLOOR_Y + 1.02, -platHalfA, platHalfA, 28, egypt.goldMat);
-    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.24, vaultCeilY - 0.30, vaultCeilY, -vaultHalfA, vaultHalfA, 28, egypt.sandstoneMat);
-    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.24, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, vaultCeilY - 0.30, vaultCeilY, -vaultHalfA, vaultHalfA, 28, egypt.sandstoneMat);
-    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.30, vaultCeilY - 0.38, vaultCeilY - 0.30, -vaultHalfA, vaultHalfA, 28, egypt.goldMat);
-    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.30, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, vaultCeilY - 0.38, vaultCeilY - 0.30, -vaultHalfA, vaultHalfA, 28, egypt.goldMat);
+    // Curved gold & turquoise Egyptian wall moldings + basalt dado + sandstone/gold ceiling cornice (overlapped cleanly -> zero coplanars!)
+    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.10, BLUE_FLOOR_Y, BLUE_FLOOR_Y + 0.95, -platHalfA, platHalfA, 28, egypt.basaltMat);
+    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.10, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, BLUE_FLOOR_Y, BLUE_FLOOR_Y + 0.95, -platHalfA, platHalfA, 28, egypt.basaltMat);
+    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.12, BLUE_FLOOR_Y + 0.93, BLUE_FLOOR_Y + 1.02, -platHalfA, platHalfA, 28, egypt.goldMat);
+    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.12, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, BLUE_FLOOR_Y + 0.93, BLUE_FLOOR_Y + 1.02, -platHalfA, platHalfA, 28, egypt.goldMat);
+    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.24, vaultCeilY - 0.30, vaultCeilY + 0.02, -vaultHalfA, vaultHalfA, 28, egypt.sandstoneMat);
+    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.24, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, vaultCeilY - 0.30, vaultCeilY + 0.02, -vaultHalfA, vaultHalfA, 28, egypt.sandstoneMat);
+    addCurvedArcSlab(BLUE_UNION_INNER_GALLERY_R_MIN + 0.01, BLUE_UNION_INNER_GALLERY_R_MIN + 0.30, vaultCeilY - 0.38, vaultCeilY - 0.29, -vaultHalfA, vaultHalfA, 28, egypt.goldMat);
+    addCurvedArcSlab(BLUE_UNION_OUTER_GALLERY_R_MAX - 0.30, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.01, vaultCeilY - 0.38, vaultCeilY - 0.29, -vaultHalfA, vaultHalfA, 28, egypt.goldMat);
 
     // Segmented Curved Hieroglyphic & Lotus Frieze Band cleanly above the curved plaques (ZERO concave chord clipping!)
     const friezeSegs = 16;
@@ -2463,11 +2470,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       rGrp.rotation.y = a;
       bakeGroup.add(rGrp);
 
-      // Overhead radial Egyptian sandstone & gold coffered ceiling arch rib spanning full curved vault width!
+      // Overhead radial Egyptian sandstone & gold coffered ceiling arch rib spanning full curved vault width (embedded 2cm into ceiling)!
       const isStairGap = a > -0.32 && a < 0.22;
       if (!isStairGap) {
-        addBox(rGrp, egypt.sandstoneMat, 0.44, 0.34, 20.8, 0, vaultCeilY - 0.17, BLUE_UNION_ARC_R, 10);
-        addBox(rGrp, egypt.goldMat, 0.22, 0.08, 20.6, 0, vaultCeilY - 0.38, BLUE_UNION_ARC_R, 8);
+        addBox(rGrp, egypt.sandstoneMat, 0.44, 0.36, 20.8, 0, vaultCeilY - 0.16, BLUE_UNION_ARC_R, 10);
+        addBox(rGrp, egypt.goldMat, 0.22, 0.08, 20.6, 0, vaultCeilY - 0.37, BLUE_UNION_ARC_R, 8);
       }
 
       // Fluted Egyptian Papyrus Columns along the curved island (skip stair landing zone & waterfall end tips i=0, 8!)
@@ -2520,19 +2527,19 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         sGrp.position.set(BLUE_UNION_ARC_CX, 0, BLUE_UNION_ARC_CZ);
         sGrp.rotation.y = a;
         const pIn = new THREE.Mesh(uPlaqueGeo, unionBluePlaqueMat);
-        pIn.position.set(0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_INNER_GALLERY_R_MIN + 0.21);
+        pIn.position.set(0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_INNER_GALLERY_R_MIN + 0.215);
         const pOut = new THREE.Mesh(uPlaqueGeo, unionBluePlaqueMat);
-        // 0.288m inward from outer wall clears the concave R=44.31m chord sagitta across full 4.6m width!
-        pOut.position.set(0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.288);
+        // 0.295m inward from outer wall clears the concave R=44.31m chord sagitta across full 4.6m width!
+        pOut.position.set(0, BLUE_FLOOR_Y + 2.62, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.295);
         pOut.rotation.y = Math.PI;
         sGrp.add(pIn, pOut);
         undergroundGroup.add(sGrp);
       } else {
-        // Wall pilasters + lotus torch sconces flanking inner & outer curved gallery walls
+        // Wall pilasters + lotus torch sconces (sconces cleanly above pilaster cartouches!)
         egypt.addWallPilaster(rGrp, regTmp, 0, BLUE_FLOOR_Y, vaultCeilY - 0.34, BLUE_UNION_INNER_GALLERY_R_MIN + 0.02, 0, 0.68, 0.22, true);
-        egypt.addLotusWallSconce(rGrp, regTmp, 0, BLUE_FLOOR_Y + 2.65, BLUE_UNION_INNER_GALLERY_R_MIN + 0.26, 0);
+        egypt.addLotusWallSconce(rGrp, regTmp, 0, BLUE_FLOOR_Y + 3.22, BLUE_UNION_INNER_GALLERY_R_MIN + 0.24, 0);
         egypt.addWallPilaster(rGrp, regTmp, 0, BLUE_FLOOR_Y, vaultCeilY - 0.34, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.02, Math.PI, 0.68, 0.22, true);
-        egypt.addLotusWallSconce(rGrp, regTmp, 0, BLUE_FLOOR_Y + 2.65, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.26, Math.PI);
+        egypt.addLotusWallSconce(rGrp, regTmp, 0, BLUE_FLOOR_Y + 3.22, BLUE_UNION_OUTER_GALLERY_R_MAX - 0.24, Math.PI);
 
         // 8 Heroic Guardian Statues (Anubis at i=1,7; Seated Pharaoh at i=3,5) nestled cleanly along BOTH curved gallery walls!
         const isAnubis = i === 1 || i === 7;
@@ -2775,26 +2782,32 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       const t = (i + 0.5) / f1Steps;
       const su = UNION_BLUE_F1_U_TOP - t * f1Run;
       const sy = DIAG_FLOOR_Y - t * (DIAG_FLOOR_Y - UNION_BLUE_MID_Y) - f1Rise * 0.5;
-      addBox(diagF1Grp, mats.romanTravertine, f1StepU + 0.04, f1Rise + 0.24, 3.36, su, sy, 0, 8);
-      addBox(diagF1Grp, egypt.goldMat, 0.09, 0.04, 3.30, su, sy + f1Rise * 0.5 + 0.13, 0, 4);
+      const f1StepW = 3.24 - (i % 2) * 0.012;
+      addBox(diagF1Grp, mats.romanTravertine, f1StepU + 0.04, f1Rise + 0.24, f1StepW, su, sy, 0, 8);
+      addBox(diagF1Grp, egypt.goldMat, 0.09, 0.04, f1StepW - 0.06, su, sy + f1Rise * 0.5 + 0.13, 0, 4);
     }
     // Sloped Art Deco brass handrails & balusters along Flight 1 + sealed pit cheek walls down to vault ceiling (-18.55)!
     addSlopedStairRailings(diagF1Grp, regTmp, UNION_BLUE_F1_U_TOP, 0, DIAG_FLOOR_Y, UNION_BLUE_F1_U_BOT, 0, UNION_BLUE_MID_Y, 3.24, 'x');
     const pitWallH = DIAG_FLOOR_Y - vaultCeilY; // 2.55m sealing Red Island (-16.0) to Blue Vault ceiling (-18.55)
     const pitWallMidY = (DIAG_FLOOR_Y + vaultCeilY) * 0.5;
+    // Side pit guardrails start cleanly at the inner face of the NW end balustrade (u = UNION_BLUE_PIT_U_MIN + 0.03 / +0.06) -> ZERO corner overlap!
+    const f1RailMinU = UNION_BLUE_PIT_U_MIN + 0.03;
+    const f1RailMaxU = UNION_BLUE_F1_U_TOP + 0.20;
+    const f1GoldMinU = UNION_BLUE_PIT_U_MIN + 0.06;
+    const f1GoldMaxU = UNION_BLUE_F1_U_TOP + 0.25;
     for (const side of [-1, 1] as const) {
       addBox(diagF1Grp, mats.subwayTileWall, f1Run + 0.5, pitWallH, 0.22, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, pitWallMidY, side * 1.88, 10);
-      addBox(diagF1Grp, blueMosaicMat, f1Run + 0.4, 0.96, 0.14, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 0.48, side * 1.82, 8);
-      addBox(diagF1Grp, egypt.goldMat, f1Run + 0.5, 0.10, 0.20, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 1.00, side * 1.82, 6);
-      egypt.addFriezeBand(diagF1Grp, regTmp, f1Run + 0.2, 0.34, 0.04, (UNION_BLUE_F1_U_TOP + UNION_BLUE_F1_U_BOT) * 0.5, DIAG_FLOOR_Y + 0.54, side * 1.91, 'z', 2.2);
+      addBox(diagF1Grp, blueMosaicMat, f1RailMaxU - f1RailMinU, 0.96, 0.14, (f1RailMinU + f1RailMaxU) * 0.5, DIAG_FLOOR_Y + 0.48, side * 1.82, 8);
+      addBox(diagF1Grp, egypt.goldMat, f1GoldMaxU - f1GoldMinU, 0.10, 0.20, (f1GoldMinU + f1GoldMaxU) * 0.5, DIAG_FLOOR_Y + 1.00, side * 1.82, 6);
+      egypt.addFriezeBand(diagF1Grp, regTmp, f1RailMaxU - f1RailMinU - 0.06, 0.34, 0.04, (f1RailMinU + f1RailMaxU) * 0.5, DIAG_FLOOR_Y + 0.54, side * 1.905, 'z', 2.2);
       colliders.push(
         localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, 7.1, side * 1.86, 3.3, 0.16, DIAG_FLOOR_Y + 1.15, UNION_BLUE_MID_Y + 0.6)
       );
     }
-    // Seal under the top SE end of Flight 1 (u = 10.4) between -16.0 and -18.55
-    addBox(diagF1Grp, mats.subwayTileWall, 0.24, pitWallH, 3.96, UNION_BLUE_PIT_U_MAX + 0.08, pitWallMidY, 0, 8);
+    // Seal under the top SE end of Flight 1 (trimmed strictly between side cheek inner faces |v| <= 1.77 -> ZERO corner overlap!)
+    addBox(diagF1Grp, mats.subwayTileWall, 0.24, pitWallH, 3.54, UNION_BLUE_PIT_U_MAX + 0.08, pitWallMidY, 0, 8);
     // Closed NW pit end balustrade at u = 3.2 (ONLY above Red Island -16.25 so Flight 1 walkers pass freely beneath!)
-    addBox(diagF1Grp, blueMosaicMat, 0.14, 0.96, 3.76, UNION_BLUE_PIT_U_MIN - 0.04, DIAG_FLOOR_Y + 0.48, 0, 6);
+    addBox(diagF1Grp, blueMosaicMat, 0.14, 0.96, 3.78, UNION_BLUE_PIT_U_MIN - 0.04, DIAG_FLOOR_Y + 0.48, 0, 6);
     addBox(diagF1Grp, egypt.goldMat, 0.20, 0.10, 3.84, UNION_BLUE_PIT_U_MIN - 0.04, DIAG_FLOOR_Y + 1.00, 0, 6);
     colliders.push(
       localRotatedBoxToWorldOBB(cx, cz, DIAG_ROT_Y, UNION_BLUE_PIT_U_MIN - 0.04, 0, 0.18, 1.92, DIAG_FLOOR_Y + 1.15, DIAG_FLOOR_Y - 0.25)
@@ -2828,18 +2841,18 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     const landCx = (UNION_BLUE_LANDING.minX + UNION_BLUE_LANDING.maxX) * 0.5;
     const landCz = (UNION_BLUE_LANDING.minZ + UNION_BLUE_LANDING.maxZ) * 0.5;
     addBox(bakeGroup, mats.romanTravertine, landW, 0.30, landD, landCx, UNION_BLUE_MID_Y - 0.15, landCz, 8);
-    // North guardrail along z = 1.0, SW corner guardrail x ∈ [-1.4, 1.4] at z = 4.8, and west-end wings flanking narrowed Flight 2 (z ∈ [2.2, 4.4])
+    // North guardrail along z = 1.0, SW corner guardrail x ∈ [-1.4, 1.4] at z = 4.8, and west-end wings trimmed strictly between N/S rails!
     addBox(bakeGroup, blueMosaicMat, landW, 0.96, 0.14, landCx, UNION_BLUE_MID_Y + 0.48, UNION_BLUE_LANDING.minZ + 0.04, 6);
     addBox(bakeGroup, egypt.goldMat, landW + 0.1, 0.10, 0.20, landCx, UNION_BLUE_MID_Y + 1.00, UNION_BLUE_LANDING.minZ + 0.04, 6);
-    egypt.addFriezeBand(bakeGroup, regTmp, landW - 0.1, 0.34, 0.04, landCx, UNION_BLUE_MID_Y + 0.54, UNION_BLUE_LANDING.minZ - 0.05, 'z', 2.2);
+    egypt.addFriezeBand(bakeGroup, regTmp, landW - 0.1, 0.34, 0.04, landCx, UNION_BLUE_MID_Y + 0.54, UNION_BLUE_LANDING.minZ - 0.045, 'z', 2.2);
     addBox(bakeGroup, blueMosaicMat, 2.8, 0.96, 0.14, 0.0, UNION_BLUE_MID_Y + 0.48, UNION_BLUE_LANDING.maxZ - 0.04, 6);
     addBox(bakeGroup, egypt.goldMat, 2.9, 0.10, 0.20, 0.0, UNION_BLUE_MID_Y + 1.00, UNION_BLUE_LANDING.maxZ - 0.04, 6);
-    egypt.addFriezeBand(bakeGroup, regTmp, 2.7, 0.34, 0.04, 0.0, UNION_BLUE_MID_Y + 0.54, UNION_BLUE_LANDING.maxZ + 0.05, 'z', 2.2);
-    // West-end landing balustrade wings sealing z ∈ [1.0, 2.2] and z ∈ [4.4, 4.8] outside narrowed Flight 2
-    addBox(bakeGroup, blueMosaicMat, 0.14, 0.96, 1.2, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 0.48, 1.6, 4);
-    addBox(bakeGroup, egypt.goldMat, 0.20, 0.10, 1.28, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 1.00, 1.6, 4);
-    addBox(bakeGroup, blueMosaicMat, 0.14, 0.96, 0.4, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 0.48, 4.6, 4);
-    addBox(bakeGroup, egypt.goldMat, 0.20, 0.10, 0.48, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 1.00, 4.6, 4);
+    egypt.addFriezeBand(bakeGroup, regTmp, 2.7, 0.34, 0.04, 0.0, UNION_BLUE_MID_Y + 0.54, UNION_BLUE_LANDING.maxZ + 0.045, 'z', 2.2);
+    // West-end landing balustrade wings trimmed strictly between North (z=1.11/1.14) and South (z=4.69/4.66) inner faces -> ZERO corner overlap!
+    addBox(bakeGroup, blueMosaicMat, 0.14, 0.96, 1.09, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 0.48, 1.655, 4);
+    addBox(bakeGroup, egypt.goldMat, 0.20, 0.10, 1.06, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 1.00, 1.67, 4);
+    addBox(bakeGroup, blueMosaicMat, 0.14, 0.96, 0.29, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 0.48, 4.545, 4);
+    addBox(bakeGroup, egypt.goldMat, 0.20, 0.10, 0.26, UNION_BLUE_LANDING.minX + 0.04, UNION_BLUE_MID_Y + 1.00, 4.53, 4);
     colliders.push(
       localBoxToWorldAABB(cx, cz, 0, landCx, UNION_BLUE_LANDING.minZ + 0.04, landW * 0.5, 0.14, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2),
       localBoxToWorldAABB(cx, cz, 0, 0.0, UNION_BLUE_LANDING.maxZ - 0.04, 1.4, 0.14, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2),
@@ -2858,8 +2871,9 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       const t = (i + 0.5) / f2Steps;
       const sx = UNION_BLUE_F2.maxX - t * f2Run;
       const sy = UNION_BLUE_MID_Y - t * (UNION_BLUE_MID_Y - BLUE_FLOOR_Y) - f2Rise * 0.5;
-      addBox(bakeGroup, mats.romanTravertine, f2StepX + 0.04, f2Rise + 0.24, f2W, sx, sy, f2MidZ, 8);
-      addBox(bakeGroup, egypt.goldMat, 0.09, 0.04, f2W - 0.06, sx, sy + f2Rise * 0.5 + 0.13, f2MidZ, 4);
+      const stepW = f2W - (i % 2) * 0.012;
+      addBox(bakeGroup, mats.romanTravertine, f2StepX + 0.04, f2Rise + 0.24, stepW, sx, sy, f2MidZ, 8);
+      addBox(bakeGroup, egypt.goldMat, 0.09, 0.04, stepW - 0.06, sx, sy + f2Rise * 0.5 + 0.13, f2MidZ, 4);
     }
     addSlopedStairRailings(bakeGroup, regTmp, UNION_BLUE_F2.maxX, f2MidZ, UNION_BLUE_MID_Y, UNION_BLUE_F2.minX, f2MidZ, BLUE_FLOOR_Y, f2W, 'x');
     addPlatformStairEnclosureAndColliders({
