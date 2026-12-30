@@ -66,6 +66,7 @@ export interface MaterialLibrary {
   gownGold: THREE.MeshPhysicalMaterial;
   gownSapphire: THREE.MeshPhysicalMaterial;
   tuxedoWool: THREE.MeshStandardMaterial;
+  tuxedoSatin: THREE.MeshPhysicalMaterial;
   silkIvory: THREE.MeshPhysicalMaterial;
   furStole: THREE.MeshStandardMaterial;
   porcelainSkin: THREE.MeshStandardMaterial;
@@ -3763,6 +3764,17 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  const tuxedoSatin = regMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x1b1e28,
+      roughness: 0.24,
+      metalness: 0.08,
+      sheen: 0.92,
+      sheenRoughness: 0.28,
+      sheenColor: new THREE.Color(0x5e6c8c),
+    })
+  );
+
   const silkIvory = regMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xded6c5,
@@ -6754,6 +6766,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     gownGold,
     gownSapphire,
     tuxedoWool,
+    tuxedoSatin,
     silkIvory,
     furStole,
     porcelainSkin,
