@@ -825,14 +825,20 @@ export function createMannequinFaceTextures(feminine: boolean): {
  *   clavicle ridges, and flared trapezius collar designed for smooth cervical SLERP pose skinning!
  * - 2-pass volume-preserving Taubin (λ/μ) smoothing + stitched back-seam normals.
  */
+export type MannequinHeadDetail = 'high' | 'mid' | 'low';
+
 export function createSculptedMannequinHeadGeo(
   feminine: boolean,
-  lowPoly = false
+  detail: MannequinHeadDetail | boolean = 'high'
 ): THREE.BufferGeometry {
+  const mode: MannequinHeadDetail =
+    typeof detail === 'boolean' ? (detail ? 'low' : 'high') : detail;
+  const lowPoly = mode === 'low';
+  const midPoly = mode === 'mid';
   const lm = getFaceLandmarks(feminine);
-  const Nu = lowPoly ? 14 : 58;
-  const Nv = lowPoly ? 12 : 50;
-  const neckRows = lowPoly ? 3 : 12; // j=0 closed chest pole; j=1..neckRows spans yNorm in [-0.46, 0.00]
+  const Nu = lowPoly ? 14 : midPoly ? 24 : 58;
+  const Nv = lowPoly ? 12 : midPoly ? 20 : 50;
+  const neckRows = lowPoly ? 3 : midPoly ? 5 : 12; // j=0 closed chest pole; j=1..neckRows spans yNorm in [-0.46, 0.00]
 
   // Classical cranial half-dimensions
   const headH = lm.headH; // 0.216 fem, 0.226 masc
@@ -846,7 +852,7 @@ export function createSculptedMannequinHeadGeo(
   const azTable: number[] = [];
   for (let i = 0; i <= Nu; i++) {
     const s = (i / Nu) * 2 - 1;
-    azTable.push(Math.PI * (lowPoly ? s : 0.50 * s + 0.50 * s * s * s));
+    azTable.push(Math.PI * (lowPoly ? s : midPoly ? 0.62 * s + 0.38 * s * s * s : 0.50 * s + 0.50 * s * s * s));
   }
 
   // Strictly monotonic endpoint-anchored yNorm table giving dense rows across neck, chin, lips, nose, eyes & brows

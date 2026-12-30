@@ -63,6 +63,7 @@ export interface PersonShadowSpec {
 export interface BuiltPerson {
   group: THREE.Group;
   highDetailGroup: THREE.Group;
+  midLodGroup: THREE.Group;
   lodGroup: THREE.Group;
   letterOffset: THREE.Vector3;
   shadowSpecs: PersonShadowSpec[];
@@ -70,6 +71,7 @@ export interface BuiltPerson {
 
 interface CachedPersonTemplate {
   parts: BakedStaticPart[];
+  midLodParts: BakedStaticPart[];
   lodParts: BakedStaticPart[];
   shadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }>;
   letterOffset: THREE.Vector3;
@@ -419,7 +421,8 @@ function buildSculptedPosedArmMeshes(
   splitT: number, // 0 = full lowerMat, 1 = full upperMat, e.g. 0.48 = elbow sleeve/glove transition
   cuffMat?: THREE.Material,
   isPuffSleeve = false,
-  isTailoredSleeve = false
+  isTailoredSleeve = false,
+  lowDetail = false
 ): THREE.BufferGeometry[] {
   const created: THREE.BufferGeometry[] = [];
   // Smooth 3-point curved anatomical shoulder arch (eliminates abrupt 90-deg arm-root kink & armpit pinch!)
@@ -511,9 +514,10 @@ function buildSculptedPosedArmMeshes(
         0.03 * Math.cos(theta * 2) * gaussian(t, 0.14, 0.09) + // anterior & posterior deltoid fullness
         0.035 * Math.sin(theta) * gaussian(t, 0.35, 0.12); // anterior bicep peak
 
+  const radialSegs = lowDetail ? 8 : 12;
   if (splitT <= 0.02 || splitT >= 0.98 || upperMat === lowerMat) {
     const mat = splitT >= 0.98 ? upperMat : lowerMat;
-    const geo = loftClosedSplineTube(pts, 20, 12, armRadius, {
+    const geo = loftClosedSplineTube(pts, lowDetail ? 9 : 20, radialSegs, armRadius, {
       refNormal,
       targetEndNormal: handOutDir,
       twistStartU: 0.48,
@@ -524,7 +528,7 @@ function buildSculptedPosedArmMeshes(
     created.push(geo);
     parent.add(new THREE.Mesh(geo, mat));
   } else {
-    const upperGeo = loftClosedSplineTube(pts, 11, 12, armRadius, {
+    const upperGeo = loftClosedSplineTube(pts, lowDetail ? 5 : 11, radialSegs, armRadius, {
       refNormal,
       profileFn,
       tStart: 0,
@@ -532,7 +536,7 @@ function buildSculptedPosedArmMeshes(
       capBulgeStart: 0.38,
       capBulgeEnd: 0.12,
     });
-    const lowerGeo = loftClosedSplineTube(pts, 10, 12, (t) => {
+    const lowerGeo = loftClosedSplineTube(pts, lowDetail ? 5 : 10, radialSegs, (t) => {
       const [rx, rz] = armRadius(t);
       const shrink = cuffMat === upperMat ? 0.89 : 0.97;
       // Preserve exact wrist radius at t -> 1 so bare/gloved forearm locks 1:1 with hand collar
@@ -552,7 +556,7 @@ function buildSculptedPosedArmMeshes(
     parent.add(new THREE.Mesh(upperGeo, upperMat));
     parent.add(new THREE.Mesh(lowerGeo, lowerMat));
 
-    if (cuffMat) {
+    if (cuffMat && !lowDetail) {
       const cuffGeo = loftClosedSplineTube(pts, 3, 12, (t) => {
         const [rx, rz] = armRadius(t);
         const swell = 1.08 + 0.08 * Math.sin(((t - (splitT - 0.035)) / 0.07) * Math.PI);
@@ -570,7 +574,7 @@ function buildSculptedPosedArmMeshes(
   }
 
   // Optional crisp white French shirt cuff peeking cleanly out of tailored men's sleeve onto wrist
-  if (isTailoredSleeve && cuffMat && upperMat === lowerMat) {
+  if (!lowDetail && isTailoredSleeve && cuffMat && upperMat === lowerMat) {
     const cuffGeo = loftClosedSplineTube(pts, 3, 12, (t) => {
       const [rx, rz] = armRadius(t);
       return [rx * 0.88, rz * 0.88];
@@ -604,7 +608,8 @@ function buildSculptedPosedLegMesh(
   feminine: boolean,
   mat: THREE.Material,
   trouserCuff = false,
-  stripeMat?: THREE.Material
+  stripeMat?: THREE.Material,
+  lowDetail = false
 ): THREE.BufferGeometry[] {
   const created: THREE.BufferGeometry[] = [];
   // Anchor top of thigh seamlessly inside sculpted pelvis/skirt (inward bias on men's trousers eliminates groin V-seam!)
@@ -658,7 +663,7 @@ function buildSculptedPosedLegMesh(
     : (t: number, theta: number) =>
         1.0 + Math.cos(theta * 2) * (-0.045 * smoothstep(0.15, 0.85, t));
 
-  const geo = loftClosedSplineTube(pts, 18, 12, legRadius, {
+  const geo = loftClosedSplineTube(pts, lowDetail ? 8 : 18, lowDetail ? 8 : 12, legRadius, {
     refNormal,
     profileFn,
     capBulgeStart: 0.25,
@@ -667,7 +672,7 @@ function buildSculptedPosedLegMesh(
   created.push(geo);
   parent.add(new THREE.Mesh(geo, mat));
 
-  if (trouserCuff) {
+  if (trouserCuff && !lowDetail) {
     const cuffGeo = loftClosedSplineTube(pts, 3, 12, (t) => {
       const [rx, rz] = legRadius(t);
       return [rx * 1.08, rz * 1.08];
@@ -683,7 +688,7 @@ function buildSculptedPosedLegMesh(
   }
 
   // Authentic formal tuxedo satin side-braid stripe (galon) running down outer trouser seam
-  if (stripeMat && !feminine) {
+  if (!lowDetail && stripeMat && !feminine) {
     const legCurve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
     const stripePts: THREE.Vector3[] = [];
     for (let k = 0; k <= 7; k++) {
@@ -853,7 +858,8 @@ function createSculptedOrganicHandGeo(side: 1 | -1, scale = 1.0): THREE.BufferGe
  * French/kitten heel or stacked leather heel + rolled boot collar).
  */
 function createSculptedShoeLastGeo(
-  kind: 'heel' | 'pump' | 'oxford' | 'boot'
+  kind: 'heel' | 'pump' | 'oxford' | 'boot',
+  lowDetail = false
 ): THREE.BufferGeometry {
   const g = new THREE.Group();
   const mat = new THREE.MeshBasicMaterial();
@@ -874,8 +880,8 @@ function createSculptedShoeLastGeo(
   ];
   const lastGeo = loftClosedSplineTube(
     bodyPts,
-    12,
-    14,
+    lowDetail ? 6 : 12,
+    lowDetail ? 7 : 14,
     (t) => {
       const wScale = isFem ? 0.84 : kind === 'oxford' ? 0.98 : 1.1;
       const hScale = isFem ? 0.66 : kind === 'oxford' ? 0.95 : 1.12;
@@ -916,8 +922,8 @@ function createSculptedShoeLastGeo(
     ];
     const hGeo = loftClosedSplineTube(
       heelPts,
-      5,
-      8,
+      lowDetail ? 2 : 5,
+      lowDetail ? 6 : 8,
       (t) => {
         const topR = kind === 'heel' ? 0.017 : 0.022;
         const botR = kind === 'heel' ? 0.0085 : 0.015;
@@ -929,26 +935,28 @@ function createSculptedShoeLastGeo(
     tmpGeos.push(hGeo);
     g.add(new THREE.Mesh(hGeo, mat));
 
-    // Curved rear heel counter rim embracing the Achilles tendon smoothly
-    const counterPts = [
-      new THREE.Vector3(-0.026, heelH + 0.028, 0.006),
-      new THREE.Vector3(-0.028, heelH + 0.042, -0.036),
-      new THREE.Vector3(0, heelH + 0.048, -0.054),
-      new THREE.Vector3(0.028, heelH + 0.042, -0.036),
-      new THREE.Vector3(0.026, heelH + 0.028, 0.006),
-    ];
-    const counterGeo = loftClosedSplineTube(
-      counterPts,
-      8,
-      6,
-      (t) => {
-        const m = 0.55 + 0.45 * Math.sin(t * Math.PI);
-        return [0.0055 * m, 0.014 * m];
-      },
-      { refNormal: new THREE.Vector3(0, 1, 0), capBulgeStart: 0.3, capBulgeEnd: 0.3 }
-    );
-    tmpGeos.push(counterGeo);
-    g.add(new THREE.Mesh(counterGeo, mat));
+    if (!lowDetail) {
+      // Curved rear heel counter rim embracing the Achilles tendon smoothly
+      const counterPts = [
+        new THREE.Vector3(-0.026, heelH + 0.028, 0.006),
+        new THREE.Vector3(-0.028, heelH + 0.042, -0.036),
+        new THREE.Vector3(0, heelH + 0.048, -0.054),
+        new THREE.Vector3(0.028, heelH + 0.042, -0.036),
+        new THREE.Vector3(0.026, heelH + 0.028, 0.006),
+      ];
+      const counterGeo = loftClosedSplineTube(
+        counterPts,
+        8,
+        6,
+        (t) => {
+          const m = 0.55 + 0.45 * Math.sin(t * Math.PI);
+          return [0.0055 * m, 0.014 * m];
+        },
+        { refNormal: new THREE.Vector3(0, 1, 0), capBulgeStart: 0.3, capBulgeEnd: 0.3 }
+      );
+      tmpGeos.push(counterGeo);
+      g.add(new THREE.Mesh(counterGeo, mat));
+    }
   } else {
     // Stacked contoured leather heel + raised oxford/boot lacing vamp placket
     const heelPts = [
@@ -957,49 +965,53 @@ function createSculptedShoeLastGeo(
     ];
     const hGeo = loftClosedSplineTube(
       heelPts,
-      3,
-      10,
+      lowDetail ? 2 : 3,
+      lowDetail ? 6 : 10,
       () => [kind === 'boot' ? 0.044 : 0.039, kind === 'boot' ? 0.044 : 0.038],
       { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.05, capBulgeEnd: 0.05 }
     );
     tmpGeos.push(hGeo);
     g.add(new THREE.Mesh(hGeo, mat));
 
-    // Sculpted raised vamp lacing ridge & tongue contour along upper instep
-    const lacePts = [
-      new THREE.Vector3(0, heelH + 0.068, 0.018),
-      new THREE.Vector3(0, heelH + 0.046, 0.058),
-      new THREE.Vector3(0, 0.038, 0.098),
-    ];
-    const laceGeo = loftClosedSplineTube(
-      lacePts,
-      5,
-      8,
-      (t) => [THREE.MathUtils.lerp(0.022, 0.014, t), THREE.MathUtils.lerp(0.011, 0.007, t)],
-      { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.25, capBulgeEnd: 0.3 }
-    );
-    tmpGeos.push(laceGeo);
-    g.add(new THREE.Mesh(laceGeo, mat));
+    if (!lowDetail) {
+      // Sculpted raised vamp lacing ridge & tongue contour along upper instep
+      const lacePts = [
+        new THREE.Vector3(0, heelH + 0.068, 0.018),
+        new THREE.Vector3(0, heelH + 0.046, 0.058),
+        new THREE.Vector3(0, 0.038, 0.098),
+      ];
+      const laceGeo = loftClosedSplineTube(
+        lacePts,
+        5,
+        8,
+        (t) => [THREE.MathUtils.lerp(0.022, 0.014, t), THREE.MathUtils.lerp(0.011, 0.007, t)],
+        { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.25, capBulgeEnd: 0.3 }
+      );
+      tmpGeos.push(laceGeo);
+      g.add(new THREE.Mesh(laceGeo, mat));
+    }
   }
 
   // 3. Contoured sole welt under forefoot (touches y = 0.0 cleanly)
-  const solePts = [
-    new THREE.Vector3(0, 0.007, 0.035),
-    new THREE.Vector3(0, 0.007, lenZ * 0.65),
-    new THREE.Vector3(0, 0.008, lenZ * 0.96),
-  ];
-  const soleGeo = loftClosedSplineTube(
-    solePts,
-    5,
-    8,
-    (t) => {
-      const w = (isFem ? 0.032 : kind === 'boot' ? 0.048 : 0.042) * (1 - 0.55 * Math.pow(t, 1.8));
-      return [w, kind === 'boot' ? 0.01 : 0.007];
-    },
-    { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.12, capBulgeEnd: 0.25 }
-  );
-  tmpGeos.push(soleGeo);
-  g.add(new THREE.Mesh(soleGeo, mat));
+  if (!lowDetail) {
+    const solePts = [
+      new THREE.Vector3(0, 0.007, 0.035),
+      new THREE.Vector3(0, 0.007, lenZ * 0.65),
+      new THREE.Vector3(0, 0.008, lenZ * 0.96),
+    ];
+    const soleGeo = loftClosedSplineTube(
+      solePts,
+      5,
+      8,
+      (t) => {
+        const w = (isFem ? 0.032 : kind === 'boot' ? 0.048 : 0.042) * (1 - 0.55 * Math.pow(t, 1.8));
+        return [w, kind === 'boot' ? 0.01 : 0.007];
+      },
+      { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.12, capBulgeEnd: 0.25 }
+    );
+    tmpGeos.push(soleGeo);
+    g.add(new THREE.Mesh(soleGeo, mat));
+  }
 
   // 4. Sculpted boot ankle shaft + rolled padded collar cuff for country leather boots
   if (kind === 'boot') {
@@ -1010,8 +1022,8 @@ function createSculptedShoeLastGeo(
     ];
     const shaftGeo = loftClosedSplineTube(
       shaftPts,
-      6,
-      10,
+      lowDetail ? 3 : 6,
+      lowDetail ? 7 : 10,
       (t) => {
         const collarRoll = gaussian(t, 0.95, 0.08) * 0.0045;
         return [
@@ -1061,14 +1073,15 @@ function createSculptedInstepGeo(kind: 'heel' | 'pump'): THREE.BufferGeometry {
  * coiled chignon braid, or side-parted pomade waves.
  */
 function createSculptedHairWithWavesGeo(
-  style: 'marcel' | 'bun' | 'mens'
+  style: 'marcel' | 'bun' | 'mens',
+  lowDetail = false
 ): THREE.BufferGeometry {
   const g = new THREE.Group();
   const mat = new THREE.MeshBasicMaterial();
   const tmpGeos: THREE.BufferGeometry[] = [];
 
   // 1. Base contoured cranial hair shell (strictly clearing the sculpted face!)
-  const base = new THREE.SphereGeometry(1, 22, 16);
+  const base = new THREE.SphereGeometry(1, lowDetail ? 12 : 22, lowDetail ? 9 : 16);
   const pos = base.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const ux = pos.getX(i);
@@ -1133,6 +1146,21 @@ function createSculptedHairWithWavesGeo(
   base.computeVertexNormals();
   tmpGeos.push(base);
   g.add(new THREE.Mesh(base, mat));
+
+  if (lowDetail) {
+    if (style === 'bun') {
+      const bunBall = new THREE.SphereGeometry(0.044, 8, 6);
+      bunBall.scale(1.05, 0.92, 0.88);
+      tmpGeos.push(bunBall);
+      const bunMesh = new THREE.Mesh(bunBall, mat);
+      bunMesh.position.set(0, -0.024, -0.112);
+      g.add(bunMesh);
+    }
+    const baked = bakeGroupToParts(g, (geo) => geo);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    mat.dispose();
+    return baked[0].geo;
+  }
 
   // 2. Sculpted spline-swept 3D hair wave locks & curls!
   const addLock = (pts: THREE.Vector3[], rxMax: number, rzMax: number, segs = 8) => {
@@ -1268,10 +1296,10 @@ function createSculptedFeminineBodiceGeo(
   waistR: number,
   bustR: number,
   shoulderR: number,
-  sweetheartCut = false
+  sweetheartCut = false,
+  segsR = 28,
+  segsH = 20
 ): THREE.BufferGeometry {
-  const segsR = 28;
-  const segsH = 20;
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
   const pos = geo.attributes.position;
@@ -1380,10 +1408,10 @@ function createSculptedSkirtGeo(
   waistRx: number,
   pleats: number,
   pleatDepth: number,
-  hipT = 0.78
+  hipT = 0.78,
+  segsR = 30,
+  segsH = 16
 ): THREE.BufferGeometry {
-  const segsR = 30;
-  const segsH = 16;
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
   const pos = geo.attributes.position;
@@ -1441,10 +1469,10 @@ function createSculptedMensTorsoGeo(
   waistRx: number,
   chestRx: number,
   isOvercoat: boolean,
-  isTuxedo = false
+  isTuxedo = false,
+  segsR = 28,
+  segsH = 22
 ): THREE.BufferGeometry {
-  const segsR = 28;
-  const segsH = 22;
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
   const pos = geo.attributes.position;
@@ -1560,9 +1588,7 @@ function createSculptedMensTorsoGeo(
  * Features natural hip taper matching the torso waist, rounded posterior gluteal contour, tailored
  * flat front rise, and an arched saddle/crotch bridging seamlessly into both upper trouser legs.
  */
-function createSculptedMensPelvisGeo(): THREE.BufferGeometry {
-  const segsR = 22;
-  const segsH = 10;
+function createSculptedMensPelvisGeo(segsR = 22, segsH = 10): THREE.BufferGeometry {
   const h = 0.24;
   const geo = new THREE.CylinderGeometry(1, 1, h, segsR, segsH, false);
   geo.translate(0, 0.005, 0); // local y in [-0.115, +0.125]
@@ -2782,8 +2808,35 @@ export function createPeopleGenerator(
   // Non-primitive sculpted continuous Head + Face + Jaw + Neck/Trapezius/Clavicle & sculpted anatomical Ears
   const headFemGeo = regGeo(createSculptedMannequinHeadGeo(true));
   const headMascGeo = regGeo(createSculptedMannequinHeadGeo(false));
-  const headFemLodGeo = regGeo(createSculptedMannequinHeadGeo(true, true));
-  const headMascLodGeo = regGeo(createSculptedMannequinHeadGeo(false, true));
+  const headFemLodGeo = regGeo(createSculptedMannequinHeadGeo(true, 'low'));
+  const headMascLodGeo = regGeo(createSculptedMannequinHeadGeo(false, 'low'));
+  const headFemMidGeo = regGeo(createSculptedMannequinHeadGeo(true, 'mid'));
+  const headMascMidGeo = regGeo(createSculptedMannequinHeadGeo(false, 'mid'));
+  const midMarcelBobGeo = regGeo(createSculptedHairWithWavesGeo('marcel', true));
+  const midBunHairGeo = regGeo(createSculptedHairWithWavesGeo('bun', true));
+  const midMensHairGeo = regGeo(createSculptedHairWithWavesGeo('mens', true));
+  const midGownDecolletageGeo = regGeo(createSculptedFeminineBodiceGeo(1.16, 1.435, 0.112, 0.15, 0.156, false, 16, 8));
+  const midGownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.98, 1.39, 0.115, 0.158, 0.152, true, 16, 10));
+  const midGownSkirtGeo = regGeo(createSculptedSkirtGeo(0.005, 1.045, 0.33, 0.195, 0.118, 12, 0.04, 0.78, 18, 8));
+  const midMidtownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.955, 1.42, 0.122, 0.162, 0.17, false, 16, 10));
+  const midMidtownSkirtGeo = regGeo(createSculptedSkirtGeo(0.35, 1.03, 0.26, 0.198, 0.124, 14, 0.034, 0.74, 16, 8));
+  const midCountryBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.945, 1.42, 0.125, 0.164, 0.172, false, 16, 10));
+  const midCountrySkirtGeo = regGeo(createSculptedSkirtGeo(0.24, 1.015, 0.3, 0.205, 0.128, 12, 0.042, 0.75, 16, 8));
+  const midMensTuxedoTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.81, 1.455, 0.188, 0.155, 0.21, false, true, 16, 10));
+  const midMensJacketTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.82, 1.455, 0.192, 0.162, 0.208, false, false, 16, 10));
+  const midMensOvercoatTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.46, 1.465, 0.266, 0.178, 0.218, true, false, 16, 10));
+  const midMensShirtTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.88, 1.445, 0.166, 0.156, 0.194, false, false, 16, 10));
+  const midMensPelvisGeo = regGeo(createSculptedMensPelvisGeo(14, 5));
+  const midHeelShoeGeo = regGeo(createSculptedShoeLastGeo('heel', true));
+  const midPumpShoeGeo = regGeo(createSculptedShoeLastGeo('pump', true));
+  const midOxfordShoeGeo = regGeo(createSculptedShoeLastGeo('oxford', true));
+  const midWorkBootGeo = regGeo(createSculptedShoeLastGeo('boot', true));
+  const midHandFGeo = regGeo(new THREE.SphereGeometry(0.032, 8, 6));
+  midHandFGeo.scale(0.74, 2.2, 0.96);
+  midHandFGeo.translate(0, -0.068, 0.006);
+  const midHandMGeo = regGeo(new THREE.SphereGeometry(0.036, 8, 6));
+  midHandMGeo.scale(0.78, 2.25, 0.98);
+  midHandMGeo.translate(0, -0.075, 0.008);
   const lodHairCapGeo = regGeo(new THREE.SphereGeometry(0.088, 10, 7));
   const lodFemTorsoGeo = regGeo(new THREE.CylinderGeometry(0.145, 0.115, 0.42, 10, 1));
   const lodMascTorsoGeo = regGeo(new THREE.CylinderGeometry(0.195, 0.155, 0.56, 10, 1));
@@ -4620,17 +4673,942 @@ export function createPeopleGenerator(
     const parts = bakeGroupToParts(root, regGeo);
     for (let i = 0; i < tmpPoseGeos.length; i++) tmpPoseGeos[i].dispose();
 
-    // 6. Build ultra-lightweight (~750-950 tri) pose- and wardrobe-matched 1-block distance LOD
+    // 6. Build sculpted half-block medium-detail LOD (~3.0k-4.6k tris, 35 m - 70 m)
+    const midLodParts = buildMidLodParts(style, poseNum, vb);
+
+    // 7. Build ultra-lightweight (~600-900 tri) pose- and wardrobe-matched 1-block distance LOD (>= 70 m)
     const lodParts = buildLodParts(style, poseNum, vb);
 
     const template: CachedPersonTemplate = {
       parts,
+      midLodParts,
       lodParts,
       shadowSpecs: bakedShadowSpecs,
       letterOffset: new THREE.Vector3(...pose.letterOffset),
     };
     cache.set(cacheKey, template);
     return template;
+  }
+
+  /**
+   * Builds a sculpted half-block medium-detail LOD (~3,000–4,600 triangles) used when a standing
+   * person is between half a city block (35 m) and 1 city block (70 m) from the camera.
+   * Preserves sculpted 3D Loomis face (`24×20`), curved shoulders, posed spline-lofted arms & legs,
+   * tailored torsos/skirts, hats, lapels/aprons/stoles/belts, and major props while omitting
+   * close-up micro-details (individual fingers, ears, buttons, studs, pearls, earrings, clasps).
+   */
+  function buildMidLodParts(
+    style: PersonStyle,
+    poseNum: number,
+    vb: number
+  ): BakedStaticPart[] {
+    const pose = POSES[poseNum];
+    const root = new THREE.Group();
+    const bodyRoot = new THREE.Group();
+    root.add(bodyRoot);
+
+    const torsoPivot = new THREE.Group();
+    const headPivot = new THREE.Group();
+
+    const armLPivot = new THREE.Group();
+    const forearmLPivot = new THREE.Group();
+    const handLPivot = new THREE.Group();
+    const armRPivot = new THREE.Group();
+    const forearmRPivot = new THREE.Group();
+    const handRPivot = new THREE.Group();
+
+    const thighLPivot = new THREE.Group();
+    const shinLPivot = new THREE.Group();
+    const ankleLPivot = new THREE.Group();
+    const thighRPivot = new THREE.Group();
+    const shinRPivot = new THREE.Group();
+    const ankleRPivot = new THREE.Group();
+
+    const shoeMeshes: THREE.Mesh[] = [];
+    const tmpGeos: THREE.BufferGeometry[] = [];
+
+    const hairPaletteFem = [mats.hairDark, mats.hairBlonde, mats.hairChestnut, mats.hairDark];
+    const hairPaletteMasc = [mats.hairDark, mats.hairChestnut, mats.hairDark, mats.hairBlonde];
+    const hairMatFem = hairPaletteFem[vb];
+    const hairMatMasc = hairPaletteMasc[vb];
+
+    const isFeminine =
+      style === 'gown' ||
+      style === 'midtown_woman' ||
+      style === 'country_woman' ||
+      style === 'industrial_woman';
+
+    let armUpperMat: THREE.Material = mats.porcelainSkin;
+    let armLowerMat: THREE.Material = mats.porcelainSkin;
+    let armSplitT = 0;
+    let armPuffSleeve = false;
+    let armTailoredSleeve = false;
+    let legMat: THREE.Material = mats.porcelainSkin;
+
+    const addMidHair = (hairStyle: 'marcel' | 'bun' | 'mens', hairMat: THREE.Material) => {
+      const hairY = isFeminine ? 0.088 : 0.095;
+      const hairGeo =
+        hairStyle === 'marcel'
+          ? midMarcelBobGeo
+          : hairStyle === 'bun'
+            ? midBunHairGeo
+            : midMensHairGeo;
+      const hair = new THREE.Mesh(hairGeo, hairMat);
+      hair.position.set(0, hairY, -0.011);
+      headPivot.add(hair);
+    };
+
+    const addMidIndustrialProp = (hPivot: THREE.Group, propIdx: number) => {
+      if (propIdx === 0) {
+        const body = new THREE.Mesh(wrenchGeo, mats.industrialHelmetSteel);
+        body.position.set(-0.014, -0.045, 0.025);
+        body.rotation.set(0.28, 0.12, -0.08);
+        hPivot.add(body);
+      } else if (propIdx === 1) {
+        const body = new THREE.Mesh(toolboxBodyGeo, mats.industrialSafetyRed);
+        body.position.set(-0.032, -0.215, 0.01);
+        hPivot.add(body);
+      } else if (propIdx === 2) {
+        const clipG = new THREE.Group();
+        const board = new THREE.Mesh(clipboardGeo, mats.mahoganyWood);
+        const scroll = new THREE.Mesh(blueprintScrollGeo, mats.countryChambray);
+        scroll.position.set(-0.024, -0.02, 0.015);
+        clipG.add(board, scroll);
+        clipG.position.set(-0.024, -0.08, 0.025);
+        clipG.rotation.set(0.18, 0.1, -0.08);
+        hPivot.add(clipG);
+      } else {
+        const lunchG = new THREE.Group();
+        const body = new THREE.Mesh(lunchboxBodyGeo, mats.industrialCharcoal);
+        body.position.y = -0.165;
+        const dome = new THREE.Mesh(lunchboxDomeGeo, mats.industrialHelmetSteel);
+        dome.position.y = -0.098;
+        lunchG.add(body, dome);
+        lunchG.position.set(-0.028, -0.04, 0.012);
+        hPivot.add(lunchG);
+      }
+    };
+
+    if (style === 'gown') {
+      const gownMats = [
+        mats.gownEmerald,
+        mats.gownGold,
+        mats.gownSapphire,
+        mats.velvetCrimson,
+      ];
+      const gownMat = gownMats[vb];
+      const gloveMat = vb % 2 === 0 ? mats.silkIvory : mats.tuxedoWool;
+
+      armUpperMat = mats.porcelainSkin;
+      armLowerMat = gloveMat;
+      armSplitT = 0.44;
+
+      bodyRoot.add(new THREE.Mesh(midGownSkirtGeo, gownMat));
+
+      torsoPivot.position.set(0, 1.02, 0);
+      const decolletage = new THREE.Mesh(midGownDecolletageGeo, mats.porcelainSkin);
+      decolletage.position.y = -1.02;
+      const bodice = new THREE.Mesh(midGownBodiceGeo, gownMat);
+      bodice.position.y = -1.02;
+      const sash = new THREE.Mesh(gownSashGeo, vb === 1 ? mats.velvetCrimson : mats.gownGold);
+      sash.position.set(0, 0.012, 0);
+      const stole = new THREE.Mesh(furStoleGeo, mats.furStole);
+      torsoPivot.add(decolletage, bodice, sash, stole);
+      bodyRoot.add(torsoPivot);
+
+      for (const side of [-1, 1] as const) {
+        const heel = new THREE.Mesh(midHeelShoeGeo, gownMat);
+        heel.position.set(side * 0.082, 0, side > 0 ? 0.095 : -0.01);
+        heel.rotation.y = side * 0.12;
+        bodyRoot.add(heel);
+        shoeMeshes.push(heel);
+      }
+
+      headPivot.position.set(0, 0.482, 0.012);
+      addMidHair('marcel', hairMatFem);
+
+      if (vb % 2 === 0) {
+        const hatG = new THREE.Group();
+        const crown = new THREE.Mesh(clocheCrownGeo, gownMat);
+        const brim = new THREE.Mesh(clocheBrimGeo, gownMat);
+        brim.position.y = 0.016;
+        hatG.add(crown, brim);
+        hatG.position.set(0.006, 0.12, -0.012);
+        hatG.rotation.set(-0.14, 0, 0.18);
+        headPivot.add(hatG);
+      }
+      torsoPivot.add(headPivot);
+
+      for (const [side, aPivot, fPivot, hPivot] of [
+        [1, armLPivot, forearmLPivot, handLPivot],
+        [-1, armRPivot, forearmRPivot, handRPivot],
+      ] as const) {
+        aPivot.position.set(side * 0.172, 0.355, 0);
+        fPivot.position.set(0, -0.265, 0);
+        hPivot.position.set(0, -0.235, 0);
+        hPivot.add(new THREE.Mesh(midHandFGeo, gloveMat));
+
+        if (side === -1) {
+          const clutch = new THREE.Mesh(
+            clutchBodyGeo,
+            vb % 2 === 0 ? mats.gownGold : mats.agedBrass
+          );
+          clutch.position.set(-0.022, -0.088, 0.028);
+          clutch.rotation.set(0.18, 0.32, 0.12);
+          hPivot.add(clutch);
+        }
+
+        fPivot.add(hPivot);
+        aPivot.add(fPivot);
+        torsoPivot.add(aPivot);
+      }
+    } else if (style === 'midtown_woman' || style === 'country_woman') {
+      const isMidtown = style === 'midtown_woman';
+      const midtownDressMats = [
+        mats.midtownClaret,
+        mats.midtownSage,
+        mats.midtownNavy,
+        mats.midtownCamel,
+      ];
+      const countryDressMats = [
+        mats.countryChambray,
+        mats.countryCalico,
+        mats.midtownClaret,
+        mats.midtownSage,
+      ];
+      const dressMat = isMidtown ? midtownDressMats[vb] : countryDressMats[vb];
+      const blouseMat = isMidtown
+        ? vb % 2 === 0
+          ? dressMat
+          : mats.silkIvory
+        : vb % 2 === 0
+          ? dressMat
+          : mats.countryApron;
+      const shoeMat = isMidtown
+        ? vb % 2 === 0
+          ? mats.leatherBlack
+          : mats.leatherBrown
+        : mats.leatherBrown;
+
+      armUpperMat = blouseMat;
+      armLowerMat = isMidtown ? blouseMat : mats.porcelainSkin;
+      armSplitT = isMidtown ? 1.0 : 0.48;
+      armPuffSleeve = !isMidtown;
+      armTailoredSleeve = isMidtown;
+      legMat = mats.porcelainSkin;
+
+      for (const [side, tPivot, sPivot, ankPivot] of [
+        [1, thighLPivot, shinLPivot, ankleLPivot],
+        [-1, thighRPivot, shinRPivot, ankleRPivot],
+      ] as const) {
+        tPivot.position.set(side * 0.088, 0.87, 0);
+        sPivot.position.set(0, -0.42, 0);
+        ankPivot.position.set(0, -0.41, 0);
+        const shoe = new THREE.Mesh(isMidtown ? midPumpShoeGeo : midWorkBootGeo, shoeMat);
+        shoe.position.set(0, -0.02, 0);
+        ankPivot.add(shoe);
+        sPivot.add(ankPivot);
+        tPivot.add(sPivot);
+        bodyRoot.add(tPivot);
+        shoeMeshes.push(shoe);
+      }
+
+      bodyRoot.add(new THREE.Mesh(isMidtown ? midMidtownSkirtGeo : midCountrySkirtGeo, dressMat));
+
+      torsoPivot.position.set(0, 1.0, 0);
+      const bodice = new THREE.Mesh(isMidtown ? midMidtownBodiceGeo : midCountryBodiceGeo, blouseMat);
+      bodice.position.y = -1.0;
+      torsoPivot.add(bodice);
+
+      if (isMidtown) {
+        const belt = new THREE.Mesh(femBeltGeo, shoeMat);
+        belt.position.set(0, 0.018, 0);
+        torsoPivot.add(belt);
+        if (vb % 2 === 0) {
+          const lapL = new THREE.Mesh(notchLapelLGeo, dressMat);
+          lapL.scale.set(0.76, 0.76, 0.85);
+          lapL.position.set(0.014, 0.16, 0.132);
+          const lapR = new THREE.Mesh(notchLapelRGeo, dressMat);
+          lapR.scale.set(0.76, 0.76, 0.85);
+          lapR.position.set(-0.014, 0.16, 0.132);
+          torsoPivot.add(lapL, lapR);
+        }
+      } else {
+        bodyRoot.add(new THREE.Mesh(countryApronGeo, mats.countryApron));
+      }
+
+      headPivot.position.set(0, 0.488, 0.012);
+      addMidHair(isMidtown ? (vb % 3 === 0 ? 'bun' : 'marcel') : 'bun', hairMatFem);
+
+      if (isMidtown) {
+        if (vb % 2 === 0) {
+          const beret = new THREE.Mesh(beretGeo, dressMat);
+          beret.position.set(0.016, 0.17, -0.016);
+          beret.rotation.set(-0.14, 0, -0.28);
+          headPivot.add(beret);
+        } else {
+          const hatG = new THREE.Group();
+          const crown = new THREE.Mesh(clocheCrownGeo, dressMat);
+          const brim = new THREE.Mesh(dayHatBrimGeo, dressMat);
+          brim.position.y = 0.014;
+          hatG.add(crown, brim);
+          hatG.position.set(0.006, 0.128, -0.012);
+          hatG.rotation.set(-0.1, 0, 0.16);
+          headPivot.add(hatG);
+        }
+      } else if (vb !== 3) {
+        const hatG = new THREE.Group();
+        const brim = new THREE.Mesh(strawSunBrimGeo, mats.countryStraw);
+        const crown = new THREE.Mesh(strawCrownGeo, mats.countryStraw);
+        crown.position.y = 0.052;
+        hatG.add(brim, crown);
+        hatG.position.set(0, 0.14, -0.014);
+        hatG.rotation.set(-0.12, 0, 0.06);
+        headPivot.add(hatG);
+      }
+
+      torsoPivot.add(headPivot);
+      bodyRoot.add(torsoPivot);
+
+      for (const [side, aPivot, fPivot, hPivot] of [
+        [1, armLPivot, forearmLPivot, handLPivot],
+        [-1, armRPivot, forearmRPivot, handRPivot],
+      ] as const) {
+        aPivot.position.set(side * 0.178, 0.365, 0);
+        fPivot.position.set(0, -0.265, 0);
+        hPivot.position.set(0, -0.235, 0);
+        hPivot.add(new THREE.Mesh(midHandFGeo, mats.porcelainSkin));
+
+        if (side === -1) {
+          if (isMidtown) {
+            const bagG = new THREE.Group();
+            const body = new THREE.Mesh(handbagBodyGeo, shoeMat);
+            body.position.y = -0.145;
+            const handle = new THREE.Mesh(handbagHandleGeo, shoeMat);
+            handle.position.y = -0.06;
+            bagG.add(body, handle);
+            bagG.position.set(-0.022, -0.04, 0.02);
+            bagG.rotation.y = Math.PI * 0.5;
+            hPivot.add(bagG);
+          } else if (vb % 2 === 0) {
+            const baskG = new THREE.Group();
+            const bBody = new THREE.Mesh(basketBodyGeo, mats.countryStraw);
+            bBody.position.y = -0.21;
+            const bHandle = new THREE.Mesh(basketHandleGeo, mats.countryStraw);
+            bHandle.position.y = -0.115;
+            baskG.add(bBody, bHandle);
+            baskG.position.set(-0.03, -0.02, 0.02);
+            hPivot.add(baskG);
+          }
+        }
+
+        fPivot.add(hPivot);
+        aPivot.add(fPivot);
+        torsoPivot.add(aPivot);
+      }
+    } else if (style === 'industrial_woman') {
+      const coverallMats = [
+        mats.industrialCoverall,
+        mats.industrialOlive,
+        mats.industrialCharcoal,
+        mats.countryDenim,
+      ];
+      const workMat = coverallMats[vb];
+      const shirtMats = [
+        mats.countryChambray,
+        mats.industrialOlive,
+        mats.countryApron,
+        mats.industrialCoverall,
+      ];
+      const topMat = shirtMats[vb];
+      const shoeMat = vb % 2 === 0 ? mats.leatherBlack : mats.leatherBrown;
+      const wearsTrousers = vb !== 2;
+      const wearsGloves = vb === 1;
+
+      armUpperMat = topMat;
+      armLowerMat = wearsGloves ? mats.leatherBrown : mats.porcelainSkin;
+      armSplitT = wearsGloves ? 0.62 : 0.44;
+      legMat = wearsTrousers ? workMat : mats.tuxedoWool;
+
+      for (const [side, tPivot, sPivot, ankPivot] of [
+        [1, thighLPivot, shinLPivot, ankleLPivot],
+        [-1, thighRPivot, shinRPivot, ankleRPivot],
+      ] as const) {
+        tPivot.position.set(side * (wearsTrousers ? 0.094 : 0.088), wearsTrousers ? 0.88 : 0.87, 0);
+        sPivot.position.set(0, -0.42, 0);
+        ankPivot.position.set(0, -0.41, 0);
+        const shoe = new THREE.Mesh(midWorkBootGeo, shoeMat);
+        shoe.position.set(0, -0.02, 0);
+        ankPivot.add(shoe);
+        sPivot.add(ankPivot);
+        tPivot.add(sPivot);
+        bodyRoot.add(tPivot);
+        shoeMeshes.push(shoe);
+      }
+
+      if (wearsTrousers) {
+        const pelvis = new THREE.Mesh(midMensPelvisGeo, workMat);
+        pelvis.scale.set(0.93, 0.96, 0.93);
+        pelvis.position.y = 0.9;
+        bodyRoot.add(pelvis);
+      } else {
+        bodyRoot.add(new THREE.Mesh(midMidtownSkirtGeo, workMat));
+        bodyRoot.add(new THREE.Mesh(foundryApronFemGeo, mats.leatherBrown));
+      }
+
+      torsoPivot.position.set(0, 1.0, 0);
+      const bodice = new THREE.Mesh(midCountryBodiceGeo, topMat);
+      bodice.position.y = -1.0;
+      const belt = new THREE.Mesh(femBeltGeo, shoeMat);
+      belt.position.set(0, 0.018, 0);
+      torsoPivot.add(bodice, belt);
+
+      if (vb === 3) {
+        const bib = new THREE.Mesh(overallBibGeo, workMat);
+        bib.scale.set(0.88, 0.92, 0.92);
+        torsoPivot.add(bib);
+      }
+
+      headPivot.position.set(0, 0.488, 0.012);
+      addMidHair(vb === 0 || vb === 2 ? 'marcel' : 'bun', hairMatFem);
+
+      if (vb === 0 || vb === 2) {
+        const kerchiefMat = vb === 0 ? mats.industrialSafetyRed : mats.industrialCoverall;
+        const wrap = new THREE.Mesh(kerchiefWrapGeo, kerchiefMat);
+        wrap.position.set(0, 0.118, -0.014);
+        headPivot.add(wrap);
+      } else if (vb === 1) {
+        const shell = new THREE.Mesh(hardHatGeo, mats.industrialHelmetAmber);
+        shell.position.set(0, 0.128, -0.01);
+        shell.rotation.set(-0.06, 0, 0.03);
+        headPivot.add(shell);
+      } else {
+        const capG = new THREE.Group();
+        const crown = new THREE.Mesh(flatCapCrownGeo, mats.industrialCoverall);
+        const peak = new THREE.Mesh(flatCapPeakGeo, mats.industrialCharcoal);
+        peak.position.set(0, -0.016, 0.088);
+        peak.rotation.x = 0.18;
+        capG.add(crown, peak);
+        capG.position.set(0, 0.178, -0.012);
+        capG.rotation.set(-0.04, 0, 0.05);
+        headPivot.add(capG);
+      }
+
+      torsoPivot.add(headPivot);
+      bodyRoot.add(torsoPivot);
+
+      for (const [side, aPivot, fPivot, hPivot] of [
+        [1, armLPivot, forearmLPivot, handLPivot],
+        [-1, armRPivot, forearmRPivot, handRPivot],
+      ] as const) {
+        aPivot.position.set(side * 0.178, 0.365, 0);
+        fPivot.position.set(0, -0.265, 0);
+        hPivot.position.set(0, -0.235, 0);
+        hPivot.add(new THREE.Mesh(midHandFGeo, wearsGloves ? mats.leatherBrown : mats.porcelainSkin));
+        if (side === -1) addMidIndustrialProp(hPivot, vb);
+        fPivot.add(hPivot);
+        aPivot.add(fPivot);
+        torsoPivot.add(aPivot);
+      }
+    } else if (style === 'industrial_man') {
+      const coverallMats = [
+        mats.industrialCoverall,
+        mats.industrialCharcoal,
+        mats.industrialOlive,
+        mats.countryDenim,
+      ];
+      const topMats = [
+        mats.industrialCoverall,
+        mats.countryChambray,
+        mats.industrialOlive,
+        mats.industrialCharcoal,
+      ];
+      const topMat = topMats[vb];
+      const trouserMat = coverallMats[vb];
+      const shoeMat = vb % 2 === 0 ? mats.leatherBlack : mats.leatherBrown;
+      const wearsFoundryApron = vb === 0 || vb === 3;
+      const wearsGloves = vb === 0 || vb === 2;
+      const isForeman = vb === 2;
+
+      armUpperMat = topMat;
+      armLowerMat = wearsGloves
+        ? mats.leatherBrown
+        : isForeman
+          ? topMat
+          : mats.porcelainSkin;
+      armSplitT = wearsGloves ? 0.64 : isForeman ? 1.0 : 0.44;
+      armTailoredSleeve = isForeman;
+      legMat = trouserMat;
+
+      for (const [side, tPivot, sPivot, ankPivot] of [
+        [1, thighLPivot, shinLPivot, ankleLPivot],
+        [-1, thighRPivot, shinRPivot, ankleRPivot],
+      ] as const) {
+        tPivot.position.set(side * 0.1, 0.89, 0);
+        sPivot.position.set(0, -0.43, 0);
+        ankPivot.position.set(0, -0.42, 0);
+        const shoe = new THREE.Mesh(midWorkBootGeo, shoeMat);
+        shoe.position.set(0, -0.022, 0);
+        ankPivot.add(shoe);
+        sPivot.add(ankPivot);
+        tPivot.add(sPivot);
+        bodyRoot.add(tPivot);
+        shoeMeshes.push(shoe);
+      }
+
+      const pelvis = new THREE.Mesh(midMensPelvisGeo, trouserMat);
+      pelvis.position.y = 0.91;
+      bodyRoot.add(pelvis);
+
+      torsoPivot.position.set(0, 0.96, 0);
+      const torso = new THREE.Mesh(
+        isForeman ? midMensJacketTorsoGeo : midMensShirtTorsoGeo,
+        topMat
+      );
+      torso.position.y = -0.96;
+      const belt = new THREE.Mesh(beltGeo, mats.leatherBlack);
+      belt.position.set(0, 0.038, 0);
+      torsoPivot.add(torso, belt);
+
+      if (isForeman) {
+        const tie = new THREE.Mesh(neckTieGeo, mats.industrialSafetyRed);
+        tie.position.set(0, 0.445, 0.132);
+        const lapL = new THREE.Mesh(notchLapelLGeo, topMat);
+        lapL.position.set(0.012, 0.19, 0.145);
+        const lapR = new THREE.Mesh(notchLapelRGeo, topMat);
+        lapR.position.set(-0.012, 0.19, 0.145);
+        torsoPivot.add(tie, lapL, lapR);
+      }
+      if (wearsFoundryApron) {
+        bodyRoot.add(
+          new THREE.Mesh(foundryApronMascGeo, vb === 0 ? mats.leatherBrown : mats.leatherBlack)
+        );
+      } else if (vb === 1) {
+        torsoPivot.add(new THREE.Mesh(overallBibGeo, trouserMat));
+      }
+
+      headPivot.position.set(0, 0.542, 0.012);
+      addMidHair('mens', hairMatMasc);
+
+      if (vb === 0 || vb === 2) {
+        const shell = new THREE.Mesh(
+          hardHatGeo,
+          vb === 0 ? mats.industrialHelmetSteel : mats.industrialHelmetAmber
+        );
+        shell.position.set(0, 0.135, -0.01);
+        shell.rotation.set(-0.05, 0, 0.04);
+        headPivot.add(shell);
+      } else if (vb === 1) {
+        const capG = new THREE.Group();
+        const crown = new THREE.Mesh(flatCapCrownGeo, mats.industrialCharcoal);
+        const peak = new THREE.Mesh(flatCapPeakGeo, mats.leatherBlack);
+        peak.position.set(0, -0.016, 0.088);
+        peak.rotation.x = 0.18;
+        capG.add(crown, peak);
+        capG.position.set(0, 0.184, -0.012);
+        capG.rotation.set(-0.04, 0, 0.05);
+        headPivot.add(capG);
+      } else {
+        const beanie = new THREE.Mesh(watchCapGeo, mats.industrialCoverall);
+        beanie.position.set(0, 0.132, -0.012);
+        beanie.rotation.set(-0.1, 0, 0.04);
+        headPivot.add(beanie);
+      }
+
+      torsoPivot.add(headPivot);
+      bodyRoot.add(torsoPivot);
+
+      for (const [side, aPivot, fPivot, hPivot] of [
+        [1, armLPivot, forearmLPivot, handLPivot],
+        [-1, armRPivot, forearmRPivot, handRPivot],
+      ] as const) {
+        aPivot.position.set(side * 0.215, 0.425, 0);
+        fPivot.position.set(0, -0.285, 0);
+        hPivot.position.set(0, -0.255, 0);
+        hPivot.add(new THREE.Mesh(midHandMGeo, wearsGloves ? mats.leatherBrown : mats.porcelainSkin));
+        if (side === -1) addMidIndustrialProp(hPivot, vb);
+        fPivot.add(hPivot);
+        aPivot.add(fPivot);
+        torsoPivot.add(aPivot);
+      }
+    } else {
+      const isTux = style === 'tuxedo';
+      const isMidtown = style === 'midtown_man';
+      const isCountry = style === 'country_man';
+      const isOvercoat = isMidtown && vb % 2 === 1;
+      const isOveralls = isCountry && vb % 2 === 0;
+
+      const midtownSuitMats = [mats.midtownTweed, mats.midtownCamel, mats.midtownNavy, mats.midtownTweed];
+      const countryShirtMats = [mats.countryFlannel, mats.countryChambray, mats.countryApron, mats.countryFlannel];
+
+      const jacketMat = isTux
+        ? vb % 2 === 0
+          ? mats.tuxedoWool
+          : mats.carSedanDark
+        : isMidtown
+          ? midtownSuitMats[vb]
+          : countryShirtMats[vb];
+
+      const trouserMat = isTux
+        ? jacketMat
+        : isMidtown
+          ? vb === 1
+            ? mats.midtownTweed
+            : jacketMat
+          : isOveralls
+            ? mats.countryDenim
+            : mats.midtownTweed;
+
+      const shoeMat = isTux
+        ? mats.leatherBlack
+        : isMidtown
+          ? vb % 2 === 0
+            ? mats.leatherBlack
+            : mats.leatherBrown
+          : mats.leatherBrown;
+
+      armUpperMat = jacketMat;
+      armLowerMat = isCountry ? mats.porcelainSkin : jacketMat;
+      armSplitT = isCountry ? 0.48 : 1.0;
+      armTailoredSleeve = !isCountry;
+      legMat = trouserMat;
+
+      for (const [side, tPivot, sPivot, ankPivot] of [
+        [1, thighLPivot, shinLPivot, ankleLPivot],
+        [-1, thighRPivot, shinRPivot, ankleRPivot],
+      ] as const) {
+        tPivot.position.set(side * 0.1, 0.89, 0);
+        sPivot.position.set(0, -0.43, 0);
+        ankPivot.position.set(0, -0.42, 0);
+        const shoe = new THREE.Mesh(isCountry ? midWorkBootGeo : midOxfordShoeGeo, shoeMat);
+        shoe.position.set(0, -0.022, 0);
+        ankPivot.add(shoe);
+        sPivot.add(ankPivot);
+        tPivot.add(sPivot);
+        bodyRoot.add(tPivot);
+        shoeMeshes.push(shoe);
+      }
+
+      const pelvis = new THREE.Mesh(midMensPelvisGeo, trouserMat);
+      pelvis.position.y = 0.91;
+      bodyRoot.add(pelvis);
+
+      torsoPivot.position.set(0, 0.96, 0);
+      const torsoGeo = isTux
+        ? midMensTuxedoTorsoGeo
+        : isOvercoat
+          ? midMensOvercoatTorsoGeo
+          : isCountry
+            ? midMensShirtTorsoGeo
+            : midMensJacketTorsoGeo;
+      const torso = new THREE.Mesh(torsoGeo, jacketMat);
+      torso.position.y = -0.96;
+      torsoPivot.add(torso);
+
+      if (isTux) {
+        const shirtFront = new THREE.Mesh(shirtBibGeo, mats.silkIvory);
+        shirtFront.scale.set(0.92, 0.94, 0.92);
+        shirtFront.position.set(0, 0.312, 0.136);
+        const lapL = new THREE.Mesh(peakLapelLGeo, mats.tuxedoSatin);
+        lapL.position.set(0.008, 0.155, 0.145);
+        const lapR = new THREE.Mesh(peakLapelRGeo, mats.tuxedoSatin);
+        lapR.position.set(-0.008, 0.155, 0.145);
+        const bowMat =
+          vb === 1
+            ? mats.silkIvory
+            : vb === 3
+              ? mats.velvetCrimson
+              : mats.tuxedoSatin;
+        const bow = new THREE.Mesh(bowTieGeo, bowMat);
+        bow.position.set(0, 0.464, 0.084);
+        torsoPivot.add(shirtFront, lapL, lapR, bow);
+
+        if (vb % 2 === 0) {
+          const cummer = new THREE.Mesh(beltGeo, vb === 0 ? mats.tuxedoSatin : mats.velvetCrimson);
+          cummer.scale.set(1.01, 2.2, 1.01);
+          cummer.position.set(0, 0.088, 0.004);
+          torsoPivot.add(cummer);
+        } else {
+          const vest = new THREE.Mesh(eveningWaistcoatGeo, vb === 1 ? mats.silkIvory : mats.tuxedoSatin);
+          vest.position.set(0, 0.095, 0.136);
+          torsoPivot.add(vest);
+        }
+      } else if (isMidtown) {
+        const shirtBib = new THREE.Mesh(shirtBibGeo, mats.silkIvory);
+        shirtBib.scale.set(0.92, 0.94, 0.92);
+        shirtBib.position.set(0, 0.312, 0.132);
+        const tieMat = vb % 2 === 0 ? mats.midtownClaret : mats.midtownNavy;
+        const tie = new THREE.Mesh(neckTieGeo, tieMat);
+        tie.position.set(0, 0.448, 0.124);
+        tie.rotation.x = -0.07;
+        const lapL = new THREE.Mesh(notchLapelLGeo, jacketMat);
+        const lapR = new THREE.Mesh(notchLapelRGeo, jacketMat);
+        const lScale = isOvercoat ? 1.12 : 0.96;
+        lapL.scale.set(lScale, lScale, 1);
+        lapR.scale.set(lScale, lScale, 1);
+        lapL.position.set(0.015, 0.16, isOvercoat ? 0.148 : 0.14);
+        lapR.position.set(-0.015, 0.16, isOvercoat ? 0.148 : 0.14);
+        const belt = new THREE.Mesh(beltGeo, isOvercoat ? jacketMat : shoeMat);
+        belt.scale.set(isOvercoat ? 1.1 : 1.0, 1.0, isOvercoat ? 1.12 : 1.0);
+        belt.position.set(0, 0.045, 0);
+        torsoPivot.add(shirtBib, tie, lapL, lapR, belt);
+      } else {
+        if (isOveralls) {
+          torsoPivot.add(new THREE.Mesh(overallBibGeo, mats.countryDenim));
+        } else {
+          const vestMat = vb === 1 ? mats.midtownTweed : mats.leatherBrown;
+          const vest = new THREE.Mesh(vestFrontGeo, vestMat);
+          vest.position.set(0, 0.22, 0.126);
+          const belt = new THREE.Mesh(beltGeo, mats.leatherBrown);
+          belt.position.set(0, 0.035, 0);
+          torsoPivot.add(vest, belt);
+        }
+      }
+
+      headPivot.position.set(0, 0.548, 0.012);
+      addMidHair('mens', hairMatMasc);
+
+      if (isTux) {
+        if (vb % 2 === 0) {
+          const hatG = new THREE.Group();
+          const brim = new THREE.Mesh(topHatBrimGeo, mats.tuxedoSatin);
+          const crown = new THREE.Mesh(topHatCrownGeo, mats.tuxedoSatin);
+          crown.position.y = 0.002;
+          hatG.add(brim, crown);
+          hatG.position.set(0, 0.164, -0.011);
+          hatG.rotation.set(-0.04, 0, 0.045);
+          headPivot.add(hatG);
+        } else {
+          const hatG = new THREE.Group();
+          const brim = new THREE.Mesh(homburgBrimGeo, mats.tuxedoWool);
+          const crown = new THREE.Mesh(homburgCrownGeo, mats.tuxedoWool);
+          hatG.add(brim, crown);
+          hatG.position.set(0, 0.158, -0.01);
+          hatG.rotation.set(-0.05, 0, 0.05);
+          headPivot.add(hatG);
+        }
+      } else if (isMidtown) {
+        if (vb !== 2) {
+          const hatMat = vb === 1 ? mats.midtownTweed : jacketMat;
+          const hatG = new THREE.Group();
+          const brim = new THREE.Mesh(fedoraBrimGeo, hatMat);
+          const crown = new THREE.Mesh(fedoraCrownGeo, hatMat);
+          hatG.add(brim, crown);
+          hatG.position.set(0, 0.156, -0.01);
+          hatG.rotation.set(-0.06, 0, 0.07);
+          headPivot.add(hatG);
+        } else {
+          const capG = new THREE.Group();
+          const crown = new THREE.Mesh(flatCapCrownGeo, mats.midtownTweed);
+          const peak = new THREE.Mesh(flatCapPeakGeo, mats.midtownTweed);
+          peak.position.set(0, -0.016, 0.088);
+          peak.rotation.x = 0.18;
+          capG.add(crown, peak);
+          capG.position.set(0, 0.184, -0.012);
+          capG.rotation.set(-0.04, 0, 0.06);
+          headPivot.add(capG);
+        }
+      } else {
+        if (vb !== 3) {
+          const hatG = new THREE.Group();
+          const brim = new THREE.Mesh(strawFarmBrimGeo, mats.countryStraw);
+          const crown = new THREE.Mesh(strawCrownGeo, mats.countryStraw);
+          crown.position.y = 0.052;
+          hatG.add(brim, crown);
+          hatG.position.set(0, 0.156, -0.012);
+          hatG.rotation.set(-0.08, 0, 0.05);
+          headPivot.add(hatG);
+        } else {
+          const capG = new THREE.Group();
+          const crown = new THREE.Mesh(flatCapCrownGeo, mats.countryDenim);
+          const peak = new THREE.Mesh(flatCapPeakGeo, mats.countryDenim);
+          peak.position.set(0, -0.016, 0.088);
+          peak.rotation.x = 0.18;
+          capG.add(crown, peak);
+          capG.position.set(0, 0.184, -0.012);
+          capG.rotation.set(-0.04, 0, 0.06);
+          headPivot.add(capG);
+        }
+      }
+
+      torsoPivot.add(headPivot);
+      bodyRoot.add(torsoPivot);
+
+      for (const [side, aPivot, fPivot, hPivot] of [
+        [1, armLPivot, forearmLPivot, handLPivot],
+        [-1, armRPivot, forearmRPivot, handRPivot],
+      ] as const) {
+        aPivot.position.set(side * 0.215, 0.425, 0);
+        fPivot.position.set(0, -0.285, 0);
+        hPivot.position.set(0, -0.255, 0);
+        hPivot.add(new THREE.Mesh(midHandMGeo, mats.porcelainSkin));
+
+        if (isMidtown && side === -1 && vb % 2 === 0) {
+          const caseG = new THREE.Group();
+          const cBody = new THREE.Mesh(briefcaseBodyGeo, mats.leatherBrown);
+          cBody.position.y = -0.21;
+          const cHandle = new THREE.Mesh(briefcaseHandleGeo, mats.leatherBrown);
+          cHandle.position.y = -0.068;
+          caseG.add(cBody, cHandle);
+          caseG.position.set(-0.025, -0.045, 0.01);
+          hPivot.add(caseG);
+        } else if (isMidtown && side === 1 && vb === 3) {
+          const paper = new THREE.Mesh(newspaperGeo, mats.letterParchment);
+          paper.position.set(0.035, -0.08, 0.02);
+          paper.rotation.set(0.25, 0.15, 0.18);
+          hPivot.add(paper);
+        }
+
+        fPivot.add(hPivot);
+        aPivot.add(fPivot);
+        torsoPivot.add(aPivot);
+      }
+
+      if (isTux) {
+        const cane = new THREE.Mesh(caneCrookFullGeo, mats.mahoganyWood);
+        cane.position.set(-0.295, 0, 0.16);
+        cane.rotation.set(0.05, 0, 0.04);
+        root.add(cane);
+      } else if (isCountry && vb === 1) {
+        const staff = new THREE.Mesh(staffShaftGeo, mats.weatheredWood);
+        staff.position.set(-0.3, 0, 0.14);
+        staff.rotation.set(0.05, 0, 0.06);
+        root.add(staff);
+      }
+    }
+
+    // 1. Apply articulated pose matching LOD0 exactly
+    if (style === 'gown') {
+      bodyRoot.rotation.set(0, 0, 0);
+      torsoPivot.rotation.set(pose.bodyTiltX, pose.torsoTwistY, pose.bodyTiltZ);
+    } else {
+      bodyRoot.rotation.set(pose.bodyTiltX, 0, pose.bodyTiltZ);
+      torsoPivot.rotation.set(0, pose.torsoTwistY, 0);
+    }
+    headPivot.rotation.set(...pose.headRot);
+    armLPivot.rotation.set(...pose.armLRot);
+    forearmLPivot.rotation.set(...pose.forearmLRot);
+    handLPivot.rotation.set(...pose.handLRot);
+    armRPivot.rotation.set(...pose.armRRot);
+    forearmRPivot.rotation.set(...pose.forearmRRot);
+    handRPivot.rotation.set(...pose.handRRot);
+
+    const usesTrouserLegs = !isFeminine || (style === 'industrial_woman' && vb !== 2);
+    if (style !== 'gown') {
+      const legScale = usesTrouserLegs ? 1.0 : 0.65;
+      thighLPivot.rotation.set(
+        pose.thighLRot[0] * legScale,
+        pose.thighLRot[1],
+        pose.thighLRot[2] * legScale
+      );
+      shinLPivot.rotation.set(pose.shinLRot[0] * legScale, pose.shinLRot[1], pose.shinLRot[2]);
+      thighRPivot.rotation.set(
+        pose.thighRRot[0] * legScale,
+        pose.thighRRot[1],
+        pose.thighRRot[2] * legScale
+      );
+      shinRPivot.rotation.set(pose.shinRRot[0] * legScale, pose.shinRRot[1], pose.shinRRot[2]);
+    }
+
+    // 2. Skin mid-poly 24x20 sculpted head & loft low-detail spline arms & legs
+    const posedMidHead = createPosedMannequinHeadGeo(
+      isFeminine ? headFemMidGeo : headMascMidGeo,
+      headPivot.position,
+      headPivot.rotation
+    );
+    tmpGeos.push(posedMidHead);
+    torsoPivot.add(
+      new THREE.Mesh(posedMidHead, isFeminine ? mats.porcelainFaceFem : mats.porcelainFaceMasc)
+    );
+
+    root.updateMatrixWorld(true);
+    _invTorsoMat.copy(torsoPivot.matrixWorld).invert();
+    const _handInTorsoMat = new THREE.Matrix4();
+    for (const [side, aPivot, fPivot, hPivot] of [
+      [1, armLPivot, forearmLPivot, handLPivot],
+      [-1, armRPivot, forearmRPivot, handRPivot],
+    ] as const) {
+      const pShoulder = new THREE.Vector3().setFromMatrixPosition(aPivot.matrixWorld).applyMatrix4(_invTorsoMat);
+      const pElbow = new THREE.Vector3().setFromMatrixPosition(fPivot.matrixWorld).applyMatrix4(_invTorsoMat);
+      const pWrist = new THREE.Vector3().setFromMatrixPosition(hPivot.matrixWorld).applyMatrix4(_invTorsoMat);
+      _handInTorsoMat.multiplyMatrices(_invTorsoMat, hPivot.matrixWorld);
+      const handDownDir = new THREE.Vector3(0, -1, 0).transformDirection(_handInTorsoMat).normalize();
+      const handOutDir = new THREE.Vector3(side, 0, 0).transformDirection(_handInTorsoMat).normalize();
+      tmpGeos.push(
+        ...buildSculptedPosedArmMeshes(
+          torsoPivot,
+          side,
+          pShoulder,
+          pElbow,
+          pWrist,
+          handDownDir,
+          handOutDir,
+          isFeminine,
+          armUpperMat,
+          armLowerMat,
+          armSplitT,
+          undefined,
+          armPuffSleeve,
+          armTailoredSleeve,
+          true
+        )
+      );
+    }
+
+    if (style !== 'gown') {
+      _invBodyMat.copy(bodyRoot.matrixWorld).invert();
+      for (const [side, tPivot, sPivot, ankPivot] of [
+        [1, thighLPivot, shinLPivot, ankleLPivot],
+        [-1, thighRPivot, shinRPivot, ankleRPivot],
+      ] as const) {
+        const pHip = new THREE.Vector3().setFromMatrixPosition(tPivot.matrixWorld).applyMatrix4(_invBodyMat);
+        const pKnee = new THREE.Vector3().setFromMatrixPosition(sPivot.matrixWorld).applyMatrix4(_invBodyMat);
+        const pAnkle = new THREE.Vector3().setFromMatrixPosition(ankPivot.matrixWorld).applyMatrix4(_invBodyMat);
+        tmpGeos.push(
+          ...buildSculptedPosedLegMesh(
+            bodyRoot,
+            side,
+            pHip,
+            pKnee,
+            pAnkle,
+            !usesTrouserLegs,
+            legMat,
+            false,
+            undefined,
+            true
+          )
+        );
+      }
+    }
+
+    // 3. Precision foot grounding identical to LOD0 so switching at 35 m never shifts vertical alignment
+    root.updateMatrixWorld(true);
+    if (shoeMeshes.length > 0 && style !== 'gown') {
+      let minFootY = Infinity;
+      for (let i = 0; i < shoeMeshes.length; i++) {
+        const mesh = shoeMeshes[i];
+        const posAttr = mesh.geometry.attributes.position;
+        if (!posAttr) continue;
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          _footVert.fromBufferAttribute(posAttr, vi).applyMatrix4(mesh.matrixWorld);
+          if (_footVert.y < minFootY) minFootY = _footVert.y;
+        }
+      }
+      if (Number.isFinite(minFootY)) {
+        bodyRoot.position.y -= minFootY;
+        root.updateMatrixWorld(true);
+      }
+    } else {
+      const box = new THREE.Box3().setFromObject(root);
+      if (Number.isFinite(box.min.y)) {
+        bodyRoot.position.y -= box.min.y;
+        root.updateMatrixWorld(true);
+      }
+    }
+
+    const midLodParts = bakeGroupToParts(root, regGeo);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    return midLodParts;
   }
 
   /**
@@ -5141,6 +6119,15 @@ export function createPeopleGenerator(
       highDetailGroup.add(mesh);
     }
 
+    const midLodGroup = new THREE.Group();
+    midLodGroup.visible = false;
+    for (let i = 0; i < tpl.midLodParts.length; i++) {
+      const part = tpl.midLodParts[i];
+      const mesh = new THREE.Mesh(part.geo, part.mat);
+      mesh.receiveShadow = true;
+      midLodGroup.add(mesh);
+    }
+
     const lodGroup = new THREE.Group();
     lodGroup.visible = false;
     for (let i = 0; i < tpl.lodParts.length; i++) {
@@ -5150,7 +6137,7 @@ export function createPeopleGenerator(
       lodGroup.add(mesh);
     }
 
-    group.add(highDetailGroup, lodGroup);
+    group.add(highDetailGroup, midLodGroup, lodGroup);
 
     const shadowSpecs: PersonShadowSpec[] = tpl.shadowSpecs.map((s) => ({
       parent: group,
@@ -5162,6 +6149,7 @@ export function createPeopleGenerator(
     return {
       group,
       highDetailGroup,
+      midLodGroup,
       lodGroup,
       letterOffset: tpl.letterOffset.clone(),
       shadowSpecs,

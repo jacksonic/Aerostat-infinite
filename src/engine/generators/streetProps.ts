@@ -105,6 +105,7 @@ export interface StreetPropsGenerator {
   ) => {
     group: THREE.Group;
     highDetailGroup: THREE.Group;
+    midLodGroup: THREE.Group;
     lodGroup: THREE.Group;
     letterOffset: THREE.Vector3;
     shadowSpecs: PersonShadowSpec[];
@@ -1197,6 +1198,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   ): {
     group: THREE.Group;
     highDetailGroup: THREE.Group;
+    midLodGroup: THREE.Group;
     lodGroup: THREE.Group;
     letterOffset: THREE.Vector3;
     shadowSpecs: PersonShadowSpec[];
@@ -1533,6 +1535,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         variantSeed,
         group: built.group,
         highDetailGroup: built.highDetailGroup,
+        midLodGroup: built.midLodGroup,
         lodGroup: built.lodGroup,
         shadowSpecs: worldShadowSpecs,
       });
