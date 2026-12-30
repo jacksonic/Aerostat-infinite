@@ -1989,19 +1989,19 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       addCyl(0.26, 0.26, 0.18, 10, shipCx + sgn * 13.06, deckY + 2.15, pzPort, warmWinMat, 0, 0, Math.PI * 0.5);
     }
   }
-  // Tier 1 ceiling / Boat Deck roof slab (topY = 13.30m — cleanly below Tier 2's 13.34m teak floor!) with stairwell opening for Interior Stair #1!
-  const st1Hx0 = shipCx + 0.4;
-  const st1Hx1 = shipCx + 2.6;
-  const st1Hz0 = 367.8;
-  const st1Hz1 = 375.6;
+  // Tier 1 ceiling / Boat Deck roof slab (topY = 13.30m — cleanly below Tier 2's 13.34m teak floor!) with stairwell opening aligned beneath Stair #3!
+  const st1Hx0 = shipCx - 0.9;
+  const st1Hx1 = shipCx + 2.8;
+  const st1Hz0 = 371.95;
+  const st1Hz1 = 374.1;
   addSlabWithOpening(shipCx - 13.3, shipCx + 13.3, aftZ - 16.3, aftZ + 16.3, 13.3, 0.24, st1Hx0, st1Hx1, st1Hz0, st1Hz1, shipDeckMat, 13.3, true);
-  // Interior Staircase #1 (Tier 1 9.24m -> Tier 2 13.34m, climbing SOUTH along Z inside central-starboard foyer!)
+  // Interior Staircase #1 (Tier 1 9.24m -> Tier 2 13.34m, climbing EAST directly aligned below Stair #2 & Bridge Stair #3!)
   addShipStairFlight({
-    minX: shipCx + 0.5,
-    maxX: shipCx + 2.5,
-    minZ: 368.0,
-    maxZ: 375.6,
-    axis: 'z',
+    minX: shipCx - 2.6,
+    maxX: shipCx + 2.8,
+    minZ: 372.05,
+    maxZ: 373.95,
+    axis: 'x',
     dir: 1,
     yLow: cabFloorY,
     yHigh: 13.34,
@@ -2152,22 +2152,21 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   const t2MaxZ = aftZ + 13.0; // 389.0
   const t2T = 0.38;
 
-  // Tier 2 warm teak interior floor (topY = 13.34m sits 4cm proud of 13.30m Boat Deck, cut cleanly around Stair #1!)
+  // Tier 2 warm teak interior floor (topY = 13.34m sits 4cm proud of 13.30m Boat Deck, cut cleanly around aligned Stair #1!)
   addSlabWithOpening(t2MinX + 0.25, t2MaxX - 0.25, t2MinZ + 0.25, t2MaxZ - 0.25, t2Y, 0.06, st1Hx0, st1Hx1, st1Hz0, st1Hz1, cabinFloorMat, t2Y);
-  // Organized Stair #1 stairwell guardrails placed 10cm OUTSIDE opening with elevated minY so climbing never snags shoulders!
-  addDetailedRailing(st1Hx0 - 0.1, t2Y, st1Hz0 - 0.1, st1Hx0 - 0.1, t2Y, st1Hz1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
-  addDetailedRailing(st1Hx1 + 0.1, t2Y, st1Hz0 - 0.1, st1Hx1 + 0.1, t2Y, st1Hz1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
-  addDetailedRailing(st1Hx0 - 0.1, t2Y, st1Hz0 - 0.1, st1Hx1 + 0.1, t2Y, st1Hz0 - 0.1, { railH: 0.96, postStep: 1.2, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
+  // Organized Stair #1 stairwell guardrails placed 10cm OUTSIDE opening (North & South sides; East top exit x = st1Hx1 open; West tucked under Stair #2!)
+  addDetailedRailing(st1Hx0, t2Y, st1Hz0 - 0.1, st1Hx1, t2Y, st1Hz0 - 0.1, { railH: 0.96, postStep: 1.4, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
+  addDetailedRailing(st1Hx0, t2Y, st1Hz1 + 0.1, st1Hx1, t2Y, st1Hz1 + 0.1, { railH: 0.96, postStep: 1.4, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
 
   // Tier 2 Pierced Exterior Walls: North promenade door (x=shipCx), Port & Starboard boat-deck doors (z=372.1), solid South wall
   addCabinWallSeg(9.1, t2H, t2T, shipCx - 5.95, 13.3, t2MinZ + t2T * 0.5);
   addCabinWallSeg(9.1, t2H, t2T, shipCx + 5.95, 13.3, t2MinZ + t2T * 0.5);
   addCabinWallSeg(2.8, t2H - 2.6, t2T, shipCx, 13.3 + 2.6, t2MinZ + t2T * 0.5);
   addCabinWallSeg(21.0, t2H, t2T, shipCx, 13.3, t2MaxZ - t2T * 0.5);
-  // Mahogany interior wainscoting & white ceiling deck beams inside Tier 2
+  // Mahogany interior wainscoting & white ceiling deck beams inside Tier 2 (clear of aligned Stair #2 opening z ∈ [371.95, 374.1]!)
   addBox(8.6, 0.98, 0.08, shipCx - 5.95, t2Y + 0.49, t2MinZ + t2T + 0.04, mahoganyMat, 6);
   addBox(8.6, 0.98, 0.08, shipCx + 5.95, t2Y + 0.49, t2MinZ + t2T + 0.04, mahoganyMat, 6);
-  for (const bzT2 of [367.8, 373.0, 378.5, 384.5]) {
+  for (const bzT2 of [367.8, 371.4, 374.8, 379.5, 384.5]) {
     addBox(20.2, 0.2, 0.24, shipCx, 16.86, bzT2, shipSuperMat, 8);
   }
   for (const sgn of [-1, 1]) {
@@ -2223,20 +2222,20 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     { worldPos: new THREE.Vector3(shipCx + 5.2, 16.5, 373.0), color: 0xe2b878, baseIntensity: 0.32, distance: 15, decay: 1.95, phase: 2.9, isUnderground: false }
   );
 
-  // Tier 2 Ceiling / Tier 3 Deck Roof Slab (topY = 17.10m — cleanly below Tier 3's 17.14m teak floor!) with stairwell opening for Interior Stair #2!
-  const st2Hx0 = shipCx - 5.2;
-  const st2Hx1 = shipCx - 3.0;
-  const st2Hz0 = 370.0;
-  const st2Hz1 = 377.2;
+  // Tier 2 Ceiling / Tier 3 Deck Roof Slab (topY = 17.10m — cleanly below Tier 3's 17.14m teak floor!) with stairwell opening aligned beneath Stair #3!
+  const st2Hx0 = shipCx - 0.9;
+  const st2Hx1 = shipCx + 2.8;
+  const st2Hz0 = 371.95;
+  const st2Hz1 = 374.1;
   addSlabWithOpening(shipCx - 10.8, shipCx + 10.8, aftZ - 11.3, aftZ + 13.3, 17.1, 0.24, st2Hx0, st2Hx1, st2Hz0, st2Hz1, shipDeckMat, 17.1, true);
-  // Interior Staircase #2 (Tier 2 13.34m -> Tier 3 17.14m, climbing NORTH along Z, cleanly west of Stair #3 foot!)
+  // Interior Staircase #2 (Tier 2 13.34m -> Tier 3 17.14m, climbing EAST directly aligned below Bridge Stair #3 & above Stair #1!)
   addShipStairFlight({
-    minX: shipCx - 5.1,
-    maxX: shipCx - 3.1,
-    minZ: 370.0,
-    maxZ: 377.0,
-    axis: 'z',
-    dir: -1,
+    minX: shipCx - 2.6,
+    maxX: shipCx + 2.8,
+    minZ: 372.05,
+    maxZ: 373.95,
+    axis: 'x',
+    dir: 1,
     yLow: t2Y,
     yHigh: 17.14,
     isInterior: true,
@@ -2257,10 +2256,9 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   const t3T = 0.36;
 
   addSlabWithOpening(t3MinX + 0.25, t3MaxX - 0.25, t3MinZ + 0.25, t3MaxZ - 0.25, t3Y, 0.06, st2Hx0, st2Hx1, st2Hz0, st2Hz1, cabinFloorMat, t3Y);
-  // Organized Stair #2 stairwell guardrails placed 10cm OUTSIDE opening (open on North landing z = st2Hz0!)
-  addDetailedRailing(st2Hx0 - 0.1, t3Y, st2Hz0, st2Hx0 - 0.1, t3Y, st2Hz1 + 0.1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
-  addDetailedRailing(st2Hx1 + 0.1, t3Y, st2Hz0, st2Hx1 + 0.1, t3Y, st2Hz1 + 0.1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
-  addDetailedRailing(st2Hx0 - 0.1, t3Y, st2Hz1 + 0.1, st2Hx1 + 0.1, t3Y, st2Hz1 + 0.1, { railH: 0.96, postStep: 1.2, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
+  // Organized Stair #2 stairwell guardrails placed 10cm OUTSIDE opening (North & South sides; East top exit x = st2Hx1 open; West tucked under Stair #3!)
+  addDetailedRailing(st2Hx0, t3Y, st2Hz0 - 0.1, st2Hx1, t3Y, st2Hz0 - 0.1, { railH: 0.96, postStep: 1.4, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
+  addDetailedRailing(st2Hx0, t3Y, st2Hz1 + 0.1, st2Hx1, t3Y, st2Hz1 + 0.1, { railH: 0.96, postStep: 1.4, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
 
   // Tier 3 Pierced Exterior Walls: North door (x=shipCx, flush under Bridge ceiling), Starboard door (z=370.5), Port & South walls
   addCabinWallSeg(6.95, t3NorthH, t3T, shipCx - 4.78, 17.1, t3MinZ + t3T * 0.5);
