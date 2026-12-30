@@ -56,6 +56,21 @@ import {
   populateStreamlinerVanBody,
   populateStreamlinerVanRearDoor,
 } from './streamlinerVan';
+import {
+  BumpRecoverStage,
+  CLOTHOID_LEN_PER_OFFSET,
+  CLOTHOID_PEAK_CURV_TIMES_OFFSET,
+  ClothoidTurnSample,
+  computeBackupRecoverySteer,
+  computeClothoidTurnSpeedLimit,
+  computePurePursuitSteer,
+  evalC2SwerveBump,
+  projectPointOntoPathWindow,
+  sampleClothoidQuarterTurn,
+  slewSteerAngle,
+  stepAckermannPose,
+  wrapAngleRad,
+} from './vehicleKinematics';
 
 export const TRUCK_MIN_YARD_DWELL_SEC = 120;
 export const TRUCK_SCALE = 1.2;
@@ -67,6 +82,8 @@ export const TRUCK_BED_MIN_ALONG = -3.02;
 export const TRUCK_BED_MAX_ALONG = -1.1;
 export const TRUCK_BED_HALF_LAT = 0.96;
 export const TRUCK_POOL_SIZE = 10;
+const TRUCK_MAX_TURN_LAT_ACCEL = 1.5; // m/s^2 (~0.15g realistic heavy truck / van cornering)
+const TRUCK_MAX_STEER_RAD = 0.58; // ~33 deg front-wheel lock
 
 export type TruckPhase =
   | 'PARKED_IN_YARD'
@@ -223,6 +240,8 @@ interface TruckPathSegment {
   y1: number;
   tx: number;
   tz: number;
+  t1x: number;
+  t1z: number;
   cx: number;
   cz: number;
   radius: number;
@@ -282,6 +301,8 @@ interface TruckActorState {
   wheelRotFront: number;
   wheelRotRear: number;
   signedSpeed: number;
+  smoothCurvature: number;
+  smoothLatAccel: number;
   gear: 0 | 1 | 2 | 3; // 0 = reverse / neutral
   shifting: boolean;
   clutchPauseTimer: number;
@@ -297,6 +318,8 @@ interface TruckActorState {
   yieldBlockedTimer: number;
   yieldJerkPulse: number;
   lateralOffset: number;
+  lateralVel: number;
+  lateralYawOffset: number;
   cabPitchRad: number;
   cabRollRad: number;
   cabBounceY: number;
@@ -312,6 +335,12 @@ interface TruckActorState {
   bumpRollImpulse: number;
   bumpPitchImpulse: number;
   bumpStunTimer: number;
+  bumpRecoverStage: BumpRecoverStage;
+  bumpRecoverTimer: number;
+  bumpRecoverBackupDist: number;
+  bumpRecoverTargetBackup: number;
+  bumpRecoverSteerTarget: number;
+  bumpRecoverRetries: number;
   bumpCount: number;
   engineRpm: number;
   engineLurch: number;
@@ -360,6 +389,15 @@ function dirIndexOf(dx: number, dz: number): number {
   return 3;
 }
 
+const _truckClothoidScratch: ClothoidTurnSample = {
+  x: 0,
+  z: 0,
+  tx: 0,
+  tz: 1,
+  curvature: 0,
+};
+const _truckSwerveScratch = { val: 0, dVal: 0, d2Val: 0 };
+
 function appendLineSegment(
   segs: TruckPathSegment[],
   x0: number,
@@ -390,6 +428,8 @@ function appendLineSegment(
     y1,
     tx: dx / len,
     tz: dz / len,
+    t1x: dx / len,
+    t1z: dz / len,
     cx: 0,
     cz: 0,
     radius: 0,
@@ -419,27 +459,16 @@ function appendQuarterArc(
   t0z: number,
   t1x: number,
   t1z: number,
-  radius: number,
+  turnOffset: number,
   speedLimit: number,
   isReverse: boolean
 ): void {
-  // Center is at start + radius * turnNormal, where turnNormal points along t1!
-  const cx = x0 + radius * t1x;
-  const cz = z0 + radius * t1z;
-  const rx0 = x0 - cx;
-  const rz0 = z0 - cz;
-  const rx1 = radius * t0x;
-  const rz1 = radius * t0z;
-  const startAngle = Math.atan2(rz0, rx0);
-  const endAngle = Math.atan2(rz1, rx1);
-  let sweep = endAngle - startAngle;
-  while (sweep > Math.PI) sweep -= Math.PI * 2;
-  while (sweep < -Math.PI) sweep += Math.PI * 2;
-  const len = Math.abs(sweep) * radius;
+  const len = turnOffset * CLOTHOID_LEN_PER_OFFSET;
   const sStart = segs.length > 0 ? segs[segs.length - 1].sEnd : 0;
   // Cross product (t0 x t1) in XZ: negative = +yaw left turn (+steer), positive = -yaw right turn (-steer)
   const cross = t0x * t1z - t0z * t1x;
-  const curvature = (cross >= 0 ? -1 : 1) / radius;
+  const peakSignedCurvature =
+    ((cross >= 0 ? -1 : 1) * CLOTHOID_PEAK_CURV_TIMES_OFFSET) / Math.max(0.5, turnOffset);
   segs.push({
     type: 'arc',
     sStart,
@@ -447,18 +476,20 @@ function appendQuarterArc(
     len,
     x0,
     z0,
-    x1: cx + rx1,
-    z1: cz + rz1,
+    x1: x0 + turnOffset * (t0x + t1x),
+    z1: z0 + turnOffset * (t0z + t1z),
     y0: y,
     y1: y,
     tx: t0x,
     tz: t0z,
-    cx,
-    cz,
-    radius,
-    startAngle,
-    sweepAngle: sweep,
-    curvature,
+    t1x,
+    t1z,
+    cx: x0 + turnOffset * t1x,
+    cz: z0 + turnOffset * t1z,
+    radius: turnOffset,
+    startAngle: 0,
+    sweepAngle: cross >= 0 ? -Math.PI * 0.5 : Math.PI * 0.5,
+    curvature: peakSignedCurvature,
     speedLimit,
     isReverse,
   });
@@ -503,13 +534,10 @@ function sampleTruckPath(
         const ds = clampedS - sw.centerS;
         const w = ds <= 0 ? sw.leadLen : sw.trailLen;
         if (w > 0.5 && Math.abs(ds) < w) {
-          const theta = (Math.PI * ds) / w;
-          const bump = 0.5 * (1 + Math.cos(theta));
-          const dBump = (-0.5 * Math.PI * Math.sin(theta)) / w;
-          const ddBump = (-0.5 * Math.PI * Math.PI * Math.cos(theta)) / (w * w);
-          totalOffset += sw.peak * bump;
-          totalSlope += sw.peak * dBump;
-          totalCurv += sw.peak * ddBump;
+          evalC2SwerveBump(ds, w, _truckSwerveScratch);
+          totalOffset += sw.peak * _truckSwerveScratch.val;
+          totalSlope += sw.peak * _truckSwerveScratch.dVal;
+          totalCurv += sw.peak * _truckSwerveScratch.d2Val;
         }
       }
       if (Math.abs(totalOffset) > 1e-6 || Math.abs(totalSlope) > 1e-6) {
@@ -518,7 +546,8 @@ function sampleTruckPath(
         const tanNorm = 1 / Math.hypot(1, totalSlope);
         tx = (seg.tx + rx * totalSlope) * tanNorm;
         tz = (seg.tz + rz * totalSlope) * tanNorm;
-        curv = totalCurv;
+        // Shifting along right normal (rx, rz) curves clockwise -> negative curvature (right steer)
+        curv = -totalCurv * tanNorm * tanNorm * tanNorm;
       }
     }
 
@@ -533,19 +562,24 @@ function sampleTruckPath(
     return out;
   }
 
-  const ang = seg.startAngle + seg.sweepAngle * u;
-  const cosA = Math.cos(ang);
-  const sinA = Math.sin(ang);
-  const signSweep = seg.sweepAngle >= 0 ? 1 : -1;
-  const tx = -sinA * signSweep;
-  const tz = cosA * signSweep;
-
-  out.x = seg.cx + seg.radius * cosA;
+  sampleClothoidQuarterTurn(
+    seg.x0,
+    seg.z0,
+    seg.tx,
+    seg.tz,
+    seg.t1x,
+    seg.t1z,
+    seg.radius,
+    seg.curvature,
+    u,
+    _truckClothoidScratch
+  );
+  out.x = _truckClothoidScratch.x;
   out.y = THREE.MathUtils.lerp(seg.y0, seg.y1, u);
-  out.z = seg.cz + seg.radius * sinA;
-  out.fwdX = seg.isReverse ? -tx : tx;
-  out.fwdZ = seg.isReverse ? -tz : tz;
-  out.curvature = seg.curvature;
+  out.z = _truckClothoidScratch.z;
+  out.fwdX = seg.isReverse ? -_truckClothoidScratch.tx : _truckClothoidScratch.tx;
+  out.fwdZ = seg.isReverse ? -_truckClothoidScratch.tz : _truckClothoidScratch.tz;
+  out.curvature = _truckClothoidScratch.curvature;
   out.speedLimit = seg.speedLimit;
   out.isReverse = seg.isReverse;
   return out;
@@ -1537,9 +1571,9 @@ export function createDrivingTruckSystem(
         }
         nodes.reverse();
 
-        // Now assemble C1-continuous leaveSegments, roadSegments, enterSegments!
-        const R_RIGHT = 5.2;
-        const R_LEFT = 7.4;
+        // Now assemble G2-continuous clothoid leaveSegments, roadSegments, enterSegments!
+        const R_RIGHT = 6.2;
+        const R_LEFT = 8.4;
 
         // 1) Departure reverse maneuver from originBay onto nodes[0]'s outgoing lane
         const depDir = DIRS[startOpt.dirIdx];
@@ -1573,7 +1607,7 @@ export function createDrivingTruckSystem(
           depApronSplitX,
           depApronSplitZ,
           originBay.parkY,
-          2.6,
+          2.4,
           true
         );
         appendLineSegment(
@@ -1584,10 +1618,10 @@ export function createDrivingTruckSystem(
           depTurnStartX,
           depTurnStartZ,
           0.0,
-          2.6,
+          2.4,
           true
         );
-        // Reverse 90 deg arc: tail travels from outward -> -depDir, so nose ends facing +depDir!
+        // Reverse 90 deg clothoid turn: tail travels from outward -> -depDir, so nose ends facing +depDir!
         appendQuarterArc(
           leaveSegments,
           depTurnStartX,
@@ -1598,7 +1632,7 @@ export function createDrivingTruckSystem(
           -depDir.dx,
           -depDir.dz,
           depTurnR,
-          2.5,
+          Math.min(2.3, computeClothoidTurnSpeedLimit(depTurnR, 1.35)),
           true
         );
 
@@ -1741,7 +1775,7 @@ export function createDrivingTruckSystem(
             outDir.dx,
             outDir.dz,
             turnR,
-            4.8,
+            computeClothoidTurnSpeedLimit(turnR, TRUCK_MAX_TURN_LAT_ACCEL),
             false
           );
           const arcEnd = roadSegments[roadSegments.length - 1];
@@ -1799,7 +1833,7 @@ export function createDrivingTruckSystem(
           dInfo.inwardX,
           dInfo.inwardZ,
           arrTurnR,
-          4.2,
+          computeClothoidTurnSpeedLimit(arrTurnR, 1.4),
           false
         );
         appendLineSegment(
@@ -1904,6 +1938,8 @@ export function createDrivingTruckSystem(
       wheelRotFront: 0,
       wheelRotRear: 0,
       signedSpeed: 0,
+      smoothCurvature: 0,
+      smoothLatAccel: 0,
       gear: 1,
       shifting: false,
       clutchPauseTimer: 0,
@@ -1919,6 +1955,8 @@ export function createDrivingTruckSystem(
       yieldBlockedTimer: 0,
       yieldJerkPulse: 0,
       lateralOffset: 0,
+      lateralVel: 0,
+      lateralYawOffset: 0,
       cabPitchRad: 0,
       cabRollRad: 0,
       cabBounceY: 0,
@@ -1934,6 +1972,12 @@ export function createDrivingTruckSystem(
       bumpRollImpulse: 0,
       bumpPitchImpulse: 0,
       bumpStunTimer: 0,
+      bumpRecoverStage: 'none',
+      bumpRecoverTimer: 0,
+      bumpRecoverBackupDist: 0,
+      bumpRecoverTargetBackup: 0,
+      bumpRecoverSteerTarget: 0,
+      bumpRecoverRetries: 0,
       bumpCount: 0,
       engineRpm: 0.12,
       engineLurch: 0,
@@ -1971,6 +2015,18 @@ export function createDrivingTruckSystem(
     speedLimit: 8.6,
     isReverse: false,
   };
+  const _projSampleScratch: PathSample = {
+    x: 0,
+    y: 0,
+    z: 0,
+    fwdX: 0,
+    fwdZ: 1,
+    curvature: 0,
+    speedLimit: 8.6,
+    isReverse: false,
+  };
+  const _roadClampScratch = { x: 0, z: 0, hitCurb: false };
+  const _behindCheckScratch = { blocked: false, moving: false };
   const _combinedObstacles: TrafficVehicleObstacle[] = [];
   const _actorObstacles: TrafficVehicleObstacle[] = Array.from(
     { length: TRUCK_POOL_SIZE },
@@ -2025,11 +2081,31 @@ export function createDrivingTruckSystem(
     actor.phase = 'LEAVING_YARD';
     actor.pathS = 0;
     actor.signedSpeed = 0;
+    actor.smoothCurvature = 0;
+    actor.smoothLatAccel = 0;
+    actor.lateralOffset = 0;
+    actor.lateralVel = 0;
+    actor.lateralYawOffset = 0;
     actor.gear = 0;
     actor.shifting = false;
     actor.clutchPauseTimer = 0;
     actor.shiftEngageTimer = 0;
     actor.yieldBlockedTimer = 0;
+    actor.bumpOffsetX = 0;
+    actor.bumpOffsetZ = 0;
+    actor.bumpVelX = 0;
+    actor.bumpVelZ = 0;
+    actor.bumpYawOffset = 0;
+    actor.bumpYawVel = 0;
+    actor.bumpRollImpulse = 0;
+    actor.bumpPitchImpulse = 0;
+    actor.bumpStunTimer = 0;
+    actor.bumpRecoverStage = 'none';
+    actor.bumpRecoverTimer = 0;
+    actor.bumpRecoverBackupDist = 0;
+    actor.bumpRecoverTargetBackup = 0;
+    actor.bumpRecoverSteerTarget = 0;
+    actor.bumpRecoverRetries = 0;
     return true;
   };
 
@@ -2083,6 +2159,11 @@ export function createDrivingTruckSystem(
     actor.fwdZ = bestBay.parkFwdZ;
     actor.yaw = Math.atan2(bestBay.parkFwdX, bestBay.parkFwdZ);
     actor.signedSpeed = 0;
+    actor.smoothCurvature = 0;
+    actor.smoothLatAccel = 0;
+    actor.lateralOffset = 0;
+    actor.lateralVel = 0;
+    actor.lateralYawOffset = 0;
     actor.gear = 1;
     actor.shifting = false;
     actor.clutchPauseTimer = 0;
@@ -2092,6 +2173,19 @@ export function createDrivingTruckSystem(
     actor.cabPitchRad = 0;
     actor.cabRollRad = 0;
     actor.cabBounceY = 0;
+    actor.bumpOffsetX = 0;
+    actor.bumpOffsetZ = 0;
+    actor.bumpVelX = 0;
+    actor.bumpVelZ = 0;
+    actor.bumpYawOffset = 0;
+    actor.bumpYawVel = 0;
+    actor.bumpStunTimer = 0;
+    actor.bumpRecoverStage = 'none';
+    actor.bumpRecoverTimer = 0;
+    actor.bumpRecoverBackupDist = 0;
+    actor.bumpRecoverTargetBackup = 0;
+    actor.bumpRecoverSteerTarget = 0;
+    actor.bumpRecoverRetries = 0;
     // Keep strictly >= 120s if already moved previously
     if (actor.hasMoved) {
       actor.dwellRemaining = Math.max(actor.dwellRemaining, TRUCK_MIN_YARD_DWELL_SEC);
@@ -2099,6 +2193,90 @@ export function createDrivingTruckSystem(
       actor.dwellRemaining = 3.0 + rng() * 14.0;
     }
   };
+
+  const computeTruckGroundY = (wx: number, wz: number, sampleY: number): number => {
+    const riverBr = evalRiverBridgeDeckAt(wx, wz, (ax, az) =>
+      getUncarvedCountryTerrainHeightAt(seed, ax, az)
+    );
+    if (riverBr.onBridge) return riverBr.deckY;
+    const wrCross = evalWestRailRoadCrossingY(seed, wx, wz, 0.3);
+    return (
+      (wrCross ? Math.max(sampleY, wrCross.y) : sampleY) +
+      getCountryTerrainHeightAt(seed, wx, wz)
+    );
+  };
+
+  const truckRoadEdgeExcess = (wx: number, wz: number, maxRoadLat: number): number => {
+    const nearestStreetX = (Math.round(wx / GRID_STEP + 0.5) - 0.5) * GRID_STEP;
+    const nearestStreetZ = (Math.round(wz / GRID_STEP + 0.5) - 0.5) * GRID_STEP;
+    const minDist = Math.min(Math.abs(wx - nearestStreetX), Math.abs(wz - nearestStreetZ));
+    return Math.max(0, minDist - maxRoadLat);
+  };
+
+  const clampTruckToRoadCorridor = (
+    wx: number,
+    wz: number,
+    _sample: PathSample,
+    phase: TruckPhase,
+    maxRoadLat: number,
+    out: { x: number; z: number; hitCurb: boolean }
+  ): void => {
+    let cx = wx;
+    let cz = wz;
+    let hitCurb = false;
+    if (phase === 'DRIVING_ROAD') {
+      const nearestStreetX = (Math.round(cx / GRID_STEP + 0.5) - 0.5) * GRID_STEP;
+      const nearestStreetZ = (Math.round(cz / GRID_STEP + 0.5) - 0.5) * GRID_STEP;
+      const dx = cx - nearestStreetX;
+      const dz = cz - nearestStreetZ;
+      if (Math.abs(dx) > maxRoadLat && Math.abs(dz) > maxRoadLat) {
+        hitCurb = true;
+        if (Math.abs(dx) <= Math.abs(dz)) {
+          cx = nearestStreetX + Math.sign(dx) * maxRoadLat;
+        } else {
+          cz = nearestStreetZ + Math.sign(dz) * maxRoadLat;
+        }
+      }
+    }
+    out.x = cx;
+    out.z = cz;
+    out.hitCurb = hitCurb;
+  };
+
+  const checkTruckBlockedInDir = (
+    truckId: number,
+    x: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    obstacles: readonly TrafficVehicleObstacle[],
+    out: { blocked: boolean; moving: boolean }
+  ): void => {
+    out.blocked = false;
+    out.moving = false;
+    const sideX = -dirZ;
+    const sideZ = dirX;
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      if (obs.id === `trk_${truckId}`) continue;
+      const dx = obs.x - x;
+      const dz = obs.z - z;
+      if (dx * dx + dz * dz > 16.0 * 16.0) continue;
+      const relAlong = dx * dirX + dz * dirZ;
+      const relLat = dx * sideX + dz * sideZ;
+      const extraDist = obs.kind === 'streetcar' && obs.speedMps > 0.4 ? 5.6 : 2.1;
+      if (
+        relAlong > 0.2 &&
+        relAlong < TRUCK_HALF_LEN + obs.halfLen + extraDist &&
+        Math.abs(relLat) < TRUCK_HALF_WIDTH + obs.halfWidth + 0.46
+      ) {
+        out.blocked = true;
+        if (obs.speedMps > 0.4) out.moving = true;
+      }
+    }
+  };
+
+  const TRUCK_LOOK_DISTS = [2.0, 4.5, 8.0, 12.5, 18.0, 24.5, 30.0] as const;
 
   function stepPhysics(
     delta: number,
@@ -2163,13 +2341,15 @@ export function createDrivingTruckSystem(
       if (actor.phase === 'PARKED_IN_YARD') {
         actor.dwellRemaining = Math.max(0, actor.dwellRemaining - dt);
         actor.signedSpeed = 0;
+        actor.smoothCurvature = 0;
+        actor.smoothLatAccel = 0;
         actor.engineRpm = 0.08;
-        actor.engineLurch = THREE.MathUtils.lerp(actor.engineLurch, 0, Math.min(1, dt * 8));
-        actor.brakeSqueal = THREE.MathUtils.lerp(actor.brakeSqueal, 0, Math.min(1, dt * 12));
+        actor.engineLurch = THREE.MathUtils.damp(actor.engineLurch, 0, 8, dt);
+        actor.brakeSqueal = THREE.MathUtils.damp(actor.brakeSqueal, 0, 12, dt);
         actor.yielding = false;
         actor.yieldJerkPulse = 0;
         actor.isBraking = false;
-        actor.steerAngle = THREE.MathUtils.lerp(actor.steerAngle, 0, Math.min(1, dt * 6));
+        actor.steerAngle = THREE.MathUtils.damp(actor.steerAngle, 0, 6, dt);
 
         // Damped suspension settle / brake-slip shudder right after coming to a stop in the bay
         if (actor.haltReboundTimer > 0) {
@@ -2180,9 +2360,9 @@ export function createDrivingTruckSystem(
           actor.cabRollRad = 0.014 * decay * Math.sin(u * Math.PI * 4.0);
           actor.cabBounceY = -0.012 * decay * Math.sin(u * Math.PI * 2.5);
         } else {
-          actor.cabPitchRad = THREE.MathUtils.lerp(actor.cabPitchRad, 0, Math.min(1, dt * 8));
-          actor.cabRollRad = THREE.MathUtils.lerp(actor.cabRollRad, 0, Math.min(1, dt * 8));
-          actor.cabBounceY = THREE.MathUtils.lerp(actor.cabBounceY, 0, Math.min(1, dt * 8));
+          actor.cabPitchRad = THREE.MathUtils.damp(actor.cabPitchRad, 0, 8, dt);
+          actor.cabRollRad = THREE.MathUtils.damp(actor.cabRollRad, 0, 8, dt);
+          actor.cabBounceY = THREE.MathUtils.damp(actor.cabBounceY, 0, 8, dt);
         }
 
         if (actor.dwellRemaining <= 0) {
@@ -2208,6 +2388,7 @@ export function createDrivingTruckSystem(
 
       sampleTruckPath(activeSegs, actor.pathS, _sampleScratch);
       const isRevPhase = actor.phase === 'LEAVING_YARD';
+      const travelSign: 1 | -1 = isRevPhase ? -1 : 1;
       const motionDirX = isRevPhase ? -_sampleScratch.fwdX : _sampleScratch.fwdX;
       const motionDirZ = isRevPhase ? -_sampleScratch.fwdZ : _sampleScratch.fwdZ;
 
@@ -2216,27 +2397,21 @@ export function createDrivingTruckSystem(
         actor.id,
         actor.x,
         actor.z,
-        _sampleScratch.fwdX,
-        _sampleScratch.fwdZ,
-        motionDirX,
-        motionDirZ,
+        actor.bumpRecoverStage !== 'none' ? actor.fwdX : _sampleScratch.fwdX,
+        actor.bumpRecoverStage !== 'none' ? actor.fwdZ : _sampleScratch.fwdZ,
+        actor.bumpRecoverStage !== 'none' ? actor.fwdX * travelSign : motionDirX,
+        actor.bumpRecoverStage !== 'none' ? actor.fwdZ * travelSign : motionDirZ,
         actor.signedSpeed,
         _combinedObstacles,
         actor.yieldBlockedTimer
       );
 
-      actor.yielding = yieldDecision.mustYield;
-      if (yieldDecision.mustYield && Math.abs(actor.signedSpeed) < 0.8) {
+      actor.yielding = actor.bumpRecoverStage === 'none' && yieldDecision.mustYield;
+      if (actor.yielding && Math.abs(actor.signedSpeed) < 0.8) {
         actor.yieldBlockedTimer += dt;
       } else {
         actor.yieldBlockedTimer = Math.max(0, actor.yieldBlockedTimer - dt * 1.5);
       }
-
-      actor.lateralOffset = THREE.MathUtils.lerp(
-        actor.lateralOffset,
-        yieldDecision.desiredLateralShift,
-        Math.min(1, dt * 2.4)
-      );
 
       // Compute path stopping distance cap (reverse stopping into street lane or parking in yard bay)
       const remS = Math.max(0, activeTotalLen - actor.pathS);
@@ -2246,24 +2421,45 @@ export function createDrivingTruckSystem(
         ? Math.sqrt(Math.max(0, 2 * baseBrakeDecel * Math.max(0, remS - 0.06)))
         : 99;
 
-      // Also cap speed cleanly before upcoming tight corners in roadSegments
-      let lookaheadLimit = _sampleScratch.speedLimit;
+      // Multi-point curvature-aware braking lookahead envelope so heavy trucks slow early before every turn
+      const localCurvCap = Math.sqrt(
+        TRUCK_MAX_TURN_LAT_ACCEL / Math.max(Math.abs(_sampleScratch.curvature), 1e-4)
+      );
+      let lookaheadLimit = Math.min(_sampleScratch.speedLimit, localCurvCap);
+      const A_COMFORT_TRUCK = 1.55;
       if (!isRevPhase) {
-        const probeS = Math.min(activeTotalLen, actor.pathS + 14.0);
-        const probeOut = sampleTruckPath(activeSegs, probeS, _probeSampleScratch);
-        const distToProbe = probeS - actor.pathS;
-        if (probeOut.speedLimit < lookaheadLimit && distToProbe > 0.1) {
-          const brakeReach = Math.sqrt(
-            probeOut.speedLimit * probeOut.speedLimit + 2 * 2.1 * distToProbe
-          );
-          lookaheadLimit = Math.min(lookaheadLimit, brakeReach);
+        for (let li = 0; li < TRUCK_LOOK_DISTS.length; li++) {
+          const ld = TRUCK_LOOK_DISTS[li];
+          const probeS = actor.pathS + ld;
+          let sampled = false;
+          if (probeS <= activeTotalLen) {
+            sampleTruckPath(activeSegs, probeS, _probeSampleScratch);
+            sampled = true;
+          } else if (actor.phase === 'DRIVING_ROAD' && actor.enterSegments.length > 0) {
+            sampleTruckPath(
+              actor.enterSegments,
+              Math.min(actor.enterTotalLen, probeS - activeTotalLen),
+              _probeSampleScratch
+            );
+            sampled = true;
+          }
+          if (sampled) {
+            const curvLim = Math.sqrt(
+              TRUCK_MAX_TURN_LAT_ACCEL / Math.max(Math.abs(_probeSampleScratch.curvature), 1e-4)
+            );
+            const vLim = Math.min(_probeSampleScratch.speedLimit, curvLim);
+            if (vLim < lookaheadLimit) {
+              const brakeReach = Math.sqrt(vLim * vLim + 2 * A_COMFORT_TRUCK * ld);
+              if (brakeReach < lookaheadLimit) lookaheadLimit = brakeReach;
+            }
+          }
         }
       }
 
       const railGateCap = !isRevPhase
         ? evalWestRailCrossingVehicleCap(seed, actor.x, actor.z, actor.fwdX, elapsed, TRUCK_HALF_LEN)
         : null;
-      if (railGateCap) {
+      if (railGateCap && actor.bumpRecoverStage === 'none') {
         actor.yielding = true;
       }
 
@@ -2275,6 +2471,8 @@ export function createDrivingTruckSystem(
       );
       if (yieldDecision.urgentStop || railGateCap?.urgentStop) desiredSpeedMag = 0;
 
+      if (actor.bumpStunTimer > 0) actor.bumpStunTimer = Math.max(0, actor.bumpStunTimer - dt);
+
       const curSpeedMag = Math.abs(actor.signedSpeed);
       let accelMag = 0;
       let pitchTarget = 0;
@@ -2283,180 +2481,547 @@ export function createDrivingTruckSystem(
       let targetSqueal = 0;
       let brakingNow = false;
       let jerkyPulse = 0;
+      let poseManagedByRecovery = false;
+      let effectiveCurvature = _sampleScratch.curvature;
+      let nextSpeedMag = curSpeedMag;
 
-      if (isRevPhase) {
-        actor.gear = 0;
+      if (actor.bumpRecoverStage !== 'none') {
+        // World-space impact slide + non-holonomic Ackermann backup/turn repositioning
+        poseManagedByRecovery = true;
         actor.shifting = false;
-        if (curSpeedMag > desiredSpeedMag + 0.08) {
+        actor.clutchPauseTimer = 0;
+        actor.shiftEngageTimer = 0;
+
+        if (actor.bumpRecoverStage === 'stun') {
           brakingNow = true;
-          actor.brakePhase += dt;
-          const grabWave =
-            1.0 +
-            0.34 * Math.sin(actor.brakePhase * 15.5) +
-            0.22 * Math.sin(actor.brakePhase * 26.0);
-          const yieldMod = actor.yielding
-            ? THREE.MathUtils.clamp(
-                0.55 + 0.55 * Math.sin(actor.yieldPhase * 11.5) + 0.25 * Math.sin(actor.yieldPhase * 19.0),
-                0.15,
-                1.35
-              )
-            : 1.0;
-          jerkyPulse = actor.yielding ? yieldMod : 0;
-          accelMag = -baseBrakeDecel * grabWave * yieldMod;
-          pitchTarget = -0.026 * (0.7 + 0.4 * Math.sin(actor.brakePhase * 14));
-          if (curSpeedMag > 0.12 && curSpeedMag < 5.6) {
-            targetSqueal = THREE.MathUtils.clamp(
-              (1 - curSpeedMag / 5.6) * 0.85 * Math.max(0.2, grabWave * 0.7),
-              0.2,
-              1.0
+          const dampLambda = actor.signedSpeed < 0 ? 4.2 : 5.5;
+          const nextSigned = THREE.MathUtils.damp(actor.signedSpeed, 0, dampLambda, dt);
+          actor.signedSpeed = Math.abs(nextSigned) < 0.03 ? 0 : nextSigned;
+          nextSpeedMag = Math.abs(actor.signedSpeed);
+          pitchTarget = actor.signedSpeed < -0.2 ? -0.026 : 0.028;
+          const slideSpeed = Math.hypot(actor.bumpVelX, actor.bumpVelZ);
+          targetSqueal = slideSpeed > 0.3 || nextSpeedMag > 0.3 ? 0.78 : 0.25;
+
+          actor.x += (actor.bumpVelX + actor.fwdX * actor.signedSpeed) * dt;
+          actor.z += (actor.bumpVelZ + actor.fwdZ * actor.signedSpeed) * dt;
+          actor.yaw = wrapAngleRad(actor.yaw + actor.bumpYawVel * dt);
+          actor.fwdX = Math.sin(actor.yaw);
+          actor.fwdZ = Math.cos(actor.yaw);
+          const velDamp = Math.exp(-5.0 * dt);
+          actor.bumpVelX *= velDamp;
+          actor.bumpVelZ *= velDamp;
+          actor.bumpYawVel *= Math.exp(-5.8 * dt);
+
+          clampTruckToRoadCorridor(
+            actor.x,
+            actor.z,
+            _sampleScratch,
+            actor.phase,
+            4.65,
+            _roadClampScratch
+          );
+          actor.x = _roadClampScratch.x;
+          actor.z = _roadClampScratch.z;
+          effectiveCurvature = 0;
+
+          if (
+            actor.bumpStunTimer <= 0 &&
+            Math.hypot(actor.bumpVelX, actor.bumpVelZ) < 0.22 &&
+            Math.abs(actor.bumpYawVel) < 0.14 &&
+            nextSpeedMag < 0.1
+          ) {
+            actor.bumpVelX = 0;
+            actor.bumpVelZ = 0;
+            actor.bumpYawVel = 0;
+            actor.signedSpeed = 0;
+            nextSpeedMag = 0;
+
+            // If bumped right near the end of reversing out of a yard, transition onto DRIVING_ROAD cleanly
+            if (
+              actor.phase === 'LEAVING_YARD' &&
+              actor.pathS >= actor.leaveTotalLen - 3.5 &&
+              actor.roadSegments.length > 0
+            ) {
+              actor.phase = 'DRIVING_ROAD';
+              actor.pathS = 0;
+            }
+            const recSegs =
+              actor.phase === 'LEAVING_YARD'
+                ? actor.leaveSegments
+                : actor.phase === 'DRIVING_ROAD'
+                  ? actor.roadSegments
+                  : actor.enterSegments;
+            const recLen =
+              actor.phase === 'LEAVING_YARD'
+                ? actor.leaveTotalLen
+                : actor.phase === 'DRIVING_ROAD'
+                  ? actor.roadTotalLen
+                  : actor.enterTotalLen;
+
+            const projS = projectPointOntoPathWindow(
+              actor.x,
+              actor.z,
+              Math.max(0, actor.pathS - 14.0),
+              Math.min(recLen - 0.3, actor.pathS + 16.0),
+              (s, out) => sampleTruckPath(recSegs, s, out),
+              _projSampleScratch
             );
+            actor.pathS = projS;
+            sampleTruckPath(recSegs, projS, _projSampleScratch);
+            const pathRightX = -_projSampleScratch.fwdZ;
+            const pathRightZ = _projSampleScratch.fwdX;
+            const latErr =
+              (actor.x - _projSampleScratch.x) * pathRightX +
+              (actor.z - _projSampleScratch.z) * pathRightZ;
+            const baseYaw = Math.atan2(_projSampleScratch.fwdX, _projSampleScratch.fwdZ);
+            const yawErr = wrapAngleRad(actor.yaw - baseYaw);
+
+            if (Math.abs(latErr) < 0.24 && Math.abs(yawErr) < 0.1) {
+              actor.bumpRecoverStage = 'none';
+              actor.bumpOffsetX = actor.x - _projSampleScratch.x;
+              actor.bumpOffsetZ = actor.z - _projSampleScratch.z;
+              actor.bumpYawOffset = yawErr;
+            } else {
+              actor.bumpRecoverStage = 'backup';
+              actor.bumpRecoverBackupDist = 0;
+              actor.bumpRecoverTargetBackup = THREE.MathUtils.clamp(
+                2.4 + Math.abs(latErr) * 1.0 + Math.abs(yawErr) * 1.8,
+                2.6,
+                5.2
+              );
+              actor.bumpRecoverTimer = 4.6;
+            }
           }
-        } else if (curSpeedMag < desiredSpeedMag - 0.05) {
-          accelMag = 1.1; // underpowered reverse gear
-          pitchTarget = 0.016;
-        }
-      } else {
-        // Forward 3-speed manual transmission (underpowered 1920s engine!)
-        const gearIdx: 1 | 2 | 3 =
-          curSpeedMag < 3.0 ? 1 : curSpeedMag < 6.0 ? 2 : 3;
+        } else if (actor.bumpRecoverStage === 'backup') {
+          const projS = projectPointOntoPathWindow(
+            actor.x,
+            actor.z,
+            Math.max(0, actor.pathS - 7.0),
+            Math.min(activeTotalLen - 0.25, actor.pathS + 7.0),
+            (s, out) => sampleTruckPath(activeSegs, s, out),
+            _projSampleScratch
+          );
+          actor.pathS = projS;
+          sampleTruckPath(activeSegs, projS, _projSampleScratch);
+          const pathRightX = -_projSampleScratch.fwdZ;
+          const pathRightZ = _projSampleScratch.fwdX;
+          const latErr =
+            (actor.x - _projSampleScratch.x) * pathRightX +
+            (actor.z - _projSampleScratch.z) * pathRightZ;
+          const baseYaw = Math.atan2(_projSampleScratch.fwdX, _projSampleScratch.fwdZ);
+          const yawErr = wrapAngleRad(actor.yaw - baseYaw);
 
-        // Detect upshift into next higher gear while accelerating
-        if (
-          !actor.shifting &&
-          desiredSpeedMag > curSpeedMag + 0.45 &&
-          gearIdx > actor.gear &&
-          actor.gear >= 1
-        ) {
-          actor.shifting = true;
-          actor.clutchPauseTimer = 0.44;
-          actor.shiftEngageTimer = 0;
-          actor.shiftDir = 1;
-          actor.pendingGear = gearIdx;
-        } else if (!actor.shifting && gearIdx < actor.gear) {
-          actor.gear = gearIdx;
-        } else if (actor.gear === 0) {
-          actor.gear = 1;
-        }
+          const backupDirX = -actor.fwdX * travelSign;
+          const backupDirZ = -actor.fwdZ * travelSign;
+          const rearX = actor.x + backupDirX * TRUCK_HALF_LEN;
+          const rearZ = actor.z + backupDirZ * TRUCK_HALF_LEN;
+          clampTruckToRoadCorridor(
+            rearX,
+            rearZ,
+            _projSampleScratch,
+            actor.phase,
+            4.45,
+            _roadClampScratch
+          );
+          const nearCurb = _roadClampScratch.hitCurb;
 
-        if (actor.shifting && desiredSpeedMag <= curSpeedMag - 0.15) {
-          // Cancel shift if driver slams brakes
-          actor.shifting = false;
-          actor.clutchPauseTimer = 0;
-          actor.shiftEngageTimer = 0;
-        }
+          const targetSteer = computeBackupRecoverySteer(
+            latErr,
+            yawErr,
+            travelSign,
+            TRUCK_MAX_STEER_RAD,
+            nearCurb
+          );
+          actor.steerAngle = slewSteerAngle(actor.steerAngle, targetSteer, 1.45, dt);
 
-        if (curSpeedMag > desiredSpeedMag + 0.08) {
-          // Braking (either stopping into yard, slowing for turn, or jerky yielding to another vehicle)
-          brakingNow = true;
-          actor.brakePhase += dt;
-          const grabWave =
-            1.0 +
-            0.34 * Math.sin(actor.brakePhase * 15.0) +
-            0.22 * Math.sin(actor.brakePhase * 27.0);
-          const rawYieldMod = actor.yielding
-            ? THREE.MathUtils.clamp(
-                0.55 +
-                  0.55 * Math.sin(actor.yieldPhase * 11.5) +
-                  0.25 * Math.sin(actor.yieldPhase * 19.0),
-                0.15,
-                1.38
-              )
-            : 1.0;
-          // At an active railroad crossing gate, hold steady firm brake pressure without low-pressure dips
-          const yieldMod = railGateCap ? Math.max(0.92, rawYieldMod) : rawYieldMod;
-          jerkyPulse = actor.yielding ? yieldMod : 0;
-          if (railGateCap?.urgentStop) {
-            accelMag = -Math.max(baseBrakeDecel * 2.5, 8.2);
+          checkTruckBlockedInDir(
+            actor.id,
+            actor.x,
+            actor.z,
+            backupDirX,
+            backupDirZ,
+            _combinedObstacles,
+            _behindCheckScratch
+          );
+          if (!railGateCap && !(_behindCheckScratch.blocked && _behindCheckScratch.moving)) {
+            actor.bumpRecoverTimer = Math.max(0, actor.bumpRecoverTimer - dt);
+          }
+
+          const remBackup = Math.max(0, actor.bumpRecoverTargetBackup - actor.bumpRecoverBackupDist);
+          const wheelsReady =
+            Math.abs(actor.steerAngle - targetSteer) < 0.28 || actor.bumpRecoverBackupDist > 0.15;
+          let targetBackupSigned = 0;
+          if (!railGateCap && !_behindCheckScratch.blocked && wheelsReady) {
+            const taper = THREE.MathUtils.clamp(Math.sqrt(remBackup * 2.4), 0.32, 1.65);
+            targetBackupSigned = -travelSign * Math.min(1.65, taper);
           } else {
-            const decelStrength =
-              yieldDecision.urgentStop || railGateCap || remS < 4.5
-                ? baseBrakeDecel * 1.35
-                : baseBrakeDecel;
-            accelMag = -decelStrength * grabWave * yieldMod;
+            brakingNow = true;
           }
-          // Nose-down pitch dive during rough braking (negative rotation.x tilts +Z hood DOWN)
-          pitchTarget = (0.036 + (actor.yielding ? 0.012 : 0)) * (0.65 + 0.45 * Math.sin(actor.brakePhase * 16));
-          rollTarget = 0.008 * Math.sin(actor.brakePhase * 21);
-          bounceTarget = -0.009 * Math.abs(Math.sin(actor.brakePhase * 19));
 
-          if (curSpeedMag > 0.12 && curSpeedMag < 8.8) {
-            targetSqueal = THREE.MathUtils.clamp(
-              (0.28 + 0.72 * Math.sin(Math.min(1, curSpeedMag / 8.8) * Math.PI)) *
-                THREE.MathUtils.clamp(grabWave * 0.78, 0.25, 1.0),
-              0.2,
-              1.0
+          const spdDiff = targetBackupSigned - actor.signedSpeed;
+          const maxAcc = 2.0;
+          actor.signedSpeed += THREE.MathUtils.clamp(spdDiff * 2.8, -maxAcc, maxAcc) * dt;
+          if (Math.abs(targetBackupSigned) < 0.02 && Math.abs(actor.signedSpeed) < 0.05) {
+            actor.signedSpeed = 0;
+          }
+          nextSpeedMag = Math.abs(actor.signedSpeed);
+          actor.gear = travelSign > 0 ? 0 : 1;
+
+          const prevX = actor.x;
+          const prevZ = actor.z;
+          const prevYaw = actor.yaw;
+          const prevExcess = actor.phase === 'DRIVING_ROAD' ? truckRoadEdgeExcess(prevX, prevZ, 4.6) : 0;
+          const wheelCurv = stepAckermannPose(
+            actor,
+            actor.signedSpeed,
+            actor.steerAngle,
+            TRUCK_WHEELBASE,
+            dt
+          );
+          const nextExcess = actor.phase === 'DRIVING_ROAD' ? truckRoadEdgeExcess(actor.x, actor.z, 4.6) : 0;
+          let hitCurb = false;
+          if (nextExcess > prevExcess + 1e-4) {
+            actor.x = prevX;
+            actor.z = prevZ;
+            actor.yaw = prevYaw;
+            actor.fwdX = Math.sin(prevYaw);
+            actor.fwdZ = Math.cos(prevYaw);
+            actor.signedSpeed = 0;
+            nextSpeedMag = 0;
+            hitCurb = true;
+          }
+          actor.bumpRecoverBackupDist += Math.hypot(actor.x - prevX, actor.z - prevZ);
+          effectiveCurvature = wheelCurv;
+          pitchTarget = travelSign > 0 ? 0.014 : -0.012;
+
+          const finishBackup =
+            remBackup <= 0.08 ||
+            actor.bumpRecoverTimer <= 0 ||
+            hitCurb ||
+            (_behindCheckScratch.blocked &&
+              !_behindCheckScratch.moving &&
+              actor.bumpRecoverBackupDist >= 0.4) ||
+            actor.pathS <= 0.5;
+          if (finishBackup) {
+            const lookS = Math.min(activeTotalLen, actor.pathS + 7.5);
+            sampleTruckPath(activeSegs, lookS, _probeSampleScratch);
+            actor.bumpRecoverSteerTarget = computePurePursuitSteer(
+              actor.x,
+              actor.z,
+              actor.fwdX,
+              actor.fwdZ,
+              _probeSampleScratch.x,
+              _probeSampleScratch.z,
+              TRUCK_WHEELBASE,
+              TRUCK_MAX_STEER_RAD
             );
+            actor.bumpRecoverStage = 'pause';
+            actor.bumpRecoverTimer = 0.5;
           }
-        } else if (actor.shifting) {
-          if (actor.clutchPauseTimer > 0) {
-            // Clutch pressed in: underpowered truck briefly loses drive & lurches forward slightly
-            actor.clutchPauseTimer = Math.max(0, actor.clutchPauseTimer - dt);
-            accelMag = -0.52;
-            pitchTarget = 0.022;
-            actor.engineRpm = Math.max(0.2, actor.engineRpm - dt * 1.4);
-            actor.engineLurch = THREE.MathUtils.lerp(actor.engineLurch, 0.25, dt * 8);
-            if (actor.clutchPauseTimer <= 0) {
-              actor.gear = actor.pendingGear;
-              actor.shiftEngageTimer = 0.38;
-            }
-          } else if (actor.shiftEngageTimer > 0) {
-            // Clutch released! Underpowered drivetrain snaps torque in -> cab pitches backward (-X)
-            actor.shiftEngageTimer = Math.max(0, actor.shiftEngageTimer - dt);
-            const u = 1 - actor.shiftEngageTimer / 0.38;
-            const snapCurve = Math.sin(u * Math.PI);
-            const gearAccel = actor.gear === 2 ? 1.15 : 0.74;
-            accelMag = gearAccel * (1.55 * snapCurve + 0.45);
-            pitchTarget = -0.034 * snapCurve;
-            rollTarget = 0.014 * snapCurve;
-            bounceTarget = 0.01 * snapCurve;
-            actor.engineLurch = Math.max(actor.engineLurch, snapCurve);
-            actor.engineRpm = THREE.MathUtils.lerp(actor.engineRpm, 0.48 + u * 0.28, dt * 10);
-            if (actor.shiftEngageTimer <= 0) {
-              actor.shifting = false;
-            }
+        } else if (actor.bumpRecoverStage === 'pause') {
+          // Heavy manual gearbox shift pause while driver cranks steering wheel toward the lane
+          actor.bumpRecoverTimer = Math.max(0, actor.bumpRecoverTimer - dt);
+          brakingNow = true;
+          const nextSigned = THREE.MathUtils.damp(actor.signedSpeed, 0, 8.0, dt);
+          actor.signedSpeed = Math.abs(nextSigned) < 0.04 ? 0 : nextSigned;
+          nextSpeedMag = Math.abs(actor.signedSpeed);
+          actor.steerAngle = slewSteerAngle(actor.steerAngle, actor.bumpRecoverSteerTarget, 1.55, dt);
+          if (nextSpeedMag > 0.02) {
+            stepAckermannPose(actor, actor.signedSpeed, actor.steerAngle, TRUCK_WHEELBASE, dt);
           }
-        } else if (curSpeedMag < desiredSpeedMag - 0.05) {
-          // Underpowered steady acceleration in current gear
-          const gearAccel = actor.gear === 1 ? 1.55 : actor.gear === 2 ? 1.12 : 0.72;
-          const speedGap = THREE.MathUtils.clamp((desiredSpeedMag - curSpeedMag) / 1.5, 0.2, 1.0);
-          accelMag = gearAccel * speedGap;
-          // Heavy underpowered 4-cylinder chug + nose-up squat
-          const chug = Math.sin(actor.enginePhase * (actor.gear === 1 ? 14 : 18));
-          pitchTarget = -(0.012 + (actor.gear === 1 ? 0.008 : 0.004)) - 0.005 * chug;
-          rollTarget = 0.006 * Math.sin(actor.enginePhase * 11);
-          bounceTarget = 0.005 * chug;
-          actor.engineLurch = THREE.MathUtils.lerp(actor.engineLurch, 0.18 + 0.1 * Math.abs(chug), dt * 6);
-        } else {
-          // Cruising smoothly
-          accelMag = THREE.MathUtils.clamp((desiredSpeedMag - curSpeedMag) * 2.0, -0.5, 0.5);
-          actor.engineLurch = THREE.MathUtils.lerp(actor.engineLurch, 0, Math.min(1, dt * 6));
+          effectiveCurvature = 0;
+          if (actor.bumpRecoverTimer <= 0 && nextSpeedMag < 0.06) {
+            actor.bumpRecoverStage = 'forward';
+            actor.bumpRecoverTimer = 10.0;
+          }
+        } else if (actor.bumpRecoverStage === 'forward') {
+          if (!railGateCap && !(yieldDecision.mustYield && curSpeedMag < 0.3)) {
+            actor.bumpRecoverTimer = Math.max(0, actor.bumpRecoverTimer - dt);
+          }
+          const projS = projectPointOntoPathWindow(
+            actor.x,
+            actor.z,
+            Math.max(0, actor.pathS - 4.0),
+            Math.min(activeTotalLen, actor.pathS + 14.0),
+            (s, out) => sampleTruckPath(activeSegs, s, out),
+            _projSampleScratch
+          );
+          actor.pathS = projS;
+          sampleTruckPath(activeSegs, projS, _projSampleScratch);
+          const pathRightX = -_projSampleScratch.fwdZ;
+          const pathRightZ = _projSampleScratch.fwdX;
+          const latErr =
+            (actor.x - _projSampleScratch.x) * pathRightX +
+            (actor.z - _projSampleScratch.z) * pathRightZ;
+
+          const lookDist = THREE.MathUtils.clamp(
+            5.8 + Math.abs(latErr) * 1.25 + curSpeedMag * 1.0,
+            5.8,
+            12.5
+          );
+          const rawLookS = actor.pathS + lookDist;
+          let lookX: number;
+          let lookZ: number;
+          if (rawLookS <= activeTotalLen) {
+            sampleTruckPath(activeSegs, rawLookS, _probeSampleScratch);
+            lookX = _probeSampleScratch.x;
+            lookZ = _probeSampleScratch.z;
+          } else {
+            sampleTruckPath(activeSegs, activeTotalLen, _probeSampleScratch);
+            const extra = rawLookS - activeTotalLen;
+            const endDirX = _probeSampleScratch.fwdX * travelSign;
+            const endDirZ = _probeSampleScratch.fwdZ * travelSign;
+            lookX = _probeSampleScratch.x + endDirX * extra;
+            lookZ = _probeSampleScratch.z + endDirZ * extra;
+          }
+
+          const targetSteer = computePurePursuitSteer(
+            actor.x,
+            actor.z,
+            actor.fwdX,
+            actor.fwdZ,
+            lookX,
+            lookZ,
+            TRUCK_WHEELBASE,
+            TRUCK_MAX_STEER_RAD
+          );
+          actor.steerAngle = slewSteerAngle(actor.steerAngle, targetSteer, 1.6, dt);
+
+          const wheelCurv = Math.tan(actor.steerAngle) / TRUCK_WHEELBASE;
+          const latAccelSpeedCap = Math.sqrt(
+            TRUCK_MAX_TURN_LAT_ACCEL / Math.max(Math.abs(wheelCurv), 1e-4)
+          );
+          let targetMag = Math.min(
+            desiredSpeedMag,
+            isRevPhase ? 2.2 : 3.8,
+            latAccelSpeedCap
+          );
+          if (yieldDecision.mustYield) {
+            targetMag = Math.min(targetMag, yieldDecision.targetMaxSpeed);
+            if (yieldDecision.urgentStop) targetMag = 0;
+            brakingNow = curSpeedMag > targetMag + 0.2 || targetMag <= 0.05;
+          }
+          const targetSigned = travelSign * targetMag;
+          const spdDiff = targetSigned - actor.signedSpeed;
+          const maxAcc = brakingNow ? 3.2 : 1.45;
+          actor.signedSpeed += THREE.MathUtils.clamp(spdDiff * 2.2, -maxAcc, maxAcc) * dt;
+          if (targetMag <= 0.05 && Math.abs(actor.signedSpeed) < 0.05) {
+            actor.signedSpeed = 0;
+          }
+          nextSpeedMag = Math.abs(actor.signedSpeed);
+          actor.gear = isRevPhase ? 0 : nextSpeedMag < 3.0 ? 1 : 2;
+
+          const prevX = actor.x;
+          const prevZ = actor.z;
+          const prevYaw = actor.yaw;
+          const prevExcess = actor.phase === 'DRIVING_ROAD' ? truckRoadEdgeExcess(prevX, prevZ, 4.6) : 0;
+          stepAckermannPose(actor, actor.signedSpeed, actor.steerAngle, TRUCK_WHEELBASE, dt);
+          const nextExcess = actor.phase === 'DRIVING_ROAD' ? truckRoadEdgeExcess(actor.x, actor.z, 4.6) : 0;
+          let hitCurb = false;
+          if (nextExcess > prevExcess + 1e-4) {
+            actor.x = prevX;
+            actor.z = prevZ;
+            actor.yaw = prevYaw;
+            actor.fwdX = Math.sin(prevYaw);
+            actor.fwdZ = Math.cos(prevYaw);
+            actor.signedSpeed = 0;
+            nextSpeedMag = 0;
+            hitCurb = true;
+          }
+          effectiveCurvature = wheelCurv;
+          pitchTarget = brakingNow ? 0.022 : -0.012;
+
+          const postS = projectPointOntoPathWindow(
+            actor.x,
+            actor.z,
+            Math.max(0, actor.pathS - 2.0),
+            Math.min(activeTotalLen, actor.pathS + 6.0),
+            (s, out) => sampleTruckPath(activeSegs, s, out),
+            _projSampleScratch
+          );
+          actor.pathS = postS;
+          sampleTruckPath(activeSegs, postS, _projSampleScratch);
+          const postLatErr =
+            (actor.x - _projSampleScratch.x) * -_projSampleScratch.fwdZ +
+            (actor.z - _projSampleScratch.z) * _projSampleScratch.fwdX;
+          const postYawErr = wrapAngleRad(
+            actor.yaw - Math.atan2(_projSampleScratch.fwdX, _projSampleScratch.fwdZ)
+          );
+
+          if (
+            hitCurb &&
+            Math.abs(postLatErr) > 0.7 &&
+            Math.abs(postYawErr) > 0.3 &&
+            actor.bumpRecoverRetries < 2
+          ) {
+            // Execute one more short K-turn backup pass if still pinched at an awkward angle
+            actor.bumpRecoverRetries++;
+            actor.bumpRecoverStage = 'backup';
+            actor.bumpRecoverBackupDist = 0;
+            actor.bumpRecoverTargetBackup = 2.8;
+            actor.bumpRecoverTimer = 3.8;
+          } else if (
+            (Math.abs(postLatErr) < 0.12 && Math.abs(postYawErr) < 0.07) ||
+            actor.bumpRecoverTimer <= 0 ||
+            actor.pathS >= activeTotalLen - 0.25
+          ) {
+            actor.bumpRecoverStage = 'none';
+            actor.bumpOffsetX = actor.x - _projSampleScratch.x;
+            actor.bumpOffsetZ = actor.z - _projSampleScratch.z;
+            actor.bumpYawOffset = postYawErr;
+          }
         }
-      }
-
-      actor.enginePhase += dt * (1.2 + curSpeedMag * 0.28);
-      if (actor.yielding) actor.yieldPhase += dt;
-      if (actor.bumpStunTimer > 0) actor.bumpStunTimer = Math.max(0, actor.bumpStunTimer - dt);
-      actor.yieldJerkPulse = jerkyPulse;
-      actor.isBraking = brakingNow || actor.bumpStunTimer > 0;
-      actor.brakeSqueal = THREE.MathUtils.lerp(
-        actor.brakeSqueal,
-        actor.bumpStunTimer > 0 ? Math.max(targetSqueal, 0.55) : targetSqueal,
-        Math.min(1, dt * 14)
-      );
-
-      // Integrate speed & position along path (preserve reverse bounce-back velocity while stunned!)
-      const bouncingBack = actor.bumpStunTimer > 0 && !isRevPhase && actor.signedSpeed < 0;
-      let nextSpeedMag: number;
-      if (bouncingBack) {
-        const nextSigned = THREE.MathUtils.damp(actor.signedSpeed, 0, 4.2, dt);
-        actor.signedSpeed = Math.abs(nextSigned) < 0.03 ? 0 : nextSigned;
-        nextSpeedMag = Math.abs(actor.signedSpeed);
-        actor.pathS = Math.max(0, actor.pathS + actor.signedSpeed * dt);
       } else {
-        nextSpeedMag =
-          actor.bumpStunTimer > 0
-            ? THREE.MathUtils.lerp(curSpeedMag, 0, Math.min(1, dt * 5.5))
-            : THREE.MathUtils.clamp(curSpeedMag + accelMag * dt, 0, 9.2);
+        if (isRevPhase) {
+          actor.gear = 0;
+          actor.shifting = false;
+          if (curSpeedMag > desiredSpeedMag + 0.08) {
+            brakingNow = true;
+            actor.brakePhase += dt;
+            const grabWave =
+              1.0 +
+              0.34 * Math.sin(actor.brakePhase * 15.5) +
+              0.22 * Math.sin(actor.brakePhase * 26.0);
+            const yieldMod = actor.yielding
+              ? THREE.MathUtils.clamp(
+                  0.55 + 0.55 * Math.sin(actor.yieldPhase * 11.5) + 0.25 * Math.sin(actor.yieldPhase * 19.0),
+                  0.15,
+                  1.35
+                )
+              : 1.0;
+            jerkyPulse = actor.yielding ? yieldMod : 0;
+            accelMag = -baseBrakeDecel * grabWave * yieldMod;
+            pitchTarget = -0.026 * (0.7 + 0.4 * Math.sin(actor.brakePhase * 14));
+            if (curSpeedMag > 0.12 && curSpeedMag < 5.6) {
+              targetSqueal = THREE.MathUtils.clamp(
+                (1 - curSpeedMag / 5.6) * 0.85 * Math.max(0.2, grabWave * 0.7),
+                0.2,
+                1.0
+              );
+            }
+          } else if (curSpeedMag < desiredSpeedMag - 0.05) {
+            accelMag = 1.1; // underpowered reverse gear
+            pitchTarget = 0.016;
+          }
+        } else {
+          // Forward 3-speed manual transmission (underpowered 1920s engine!)
+          const gearIdx: 1 | 2 | 3 =
+            curSpeedMag < 3.0 ? 1 : curSpeedMag < 6.0 ? 2 : 3;
+
+          // Detect upshift into next higher gear while accelerating
+          if (
+            !actor.shifting &&
+            desiredSpeedMag > curSpeedMag + 0.45 &&
+            gearIdx > actor.gear &&
+            actor.gear >= 1
+          ) {
+            actor.shifting = true;
+            actor.clutchPauseTimer = 0.44;
+            actor.shiftEngageTimer = 0;
+            actor.shiftDir = 1;
+            actor.pendingGear = gearIdx;
+          } else if (!actor.shifting && gearIdx < actor.gear) {
+            actor.gear = gearIdx;
+          } else if (actor.gear === 0) {
+            actor.gear = 1;
+          }
+
+          if (actor.shifting && desiredSpeedMag <= curSpeedMag - 0.15) {
+            // Cancel shift if driver slams brakes
+            actor.shifting = false;
+            actor.clutchPauseTimer = 0;
+            actor.shiftEngageTimer = 0;
+          }
+
+          if (curSpeedMag > desiredSpeedMag + 0.08) {
+            // Braking (either stopping into yard, slowing for turn, or jerky yielding to another vehicle)
+            brakingNow = true;
+            actor.brakePhase += dt;
+            const grabWave =
+              1.0 +
+              0.34 * Math.sin(actor.brakePhase * 15.0) +
+              0.22 * Math.sin(actor.brakePhase * 27.0);
+            const rawYieldMod = actor.yielding
+              ? THREE.MathUtils.clamp(
+                  0.55 +
+                    0.55 * Math.sin(actor.yieldPhase * 11.5) +
+                    0.25 * Math.sin(actor.yieldPhase * 19.0),
+                  0.15,
+                  1.38
+                )
+              : 1.0;
+            // At an active railroad crossing gate, hold steady firm brake pressure without low-pressure dips
+            const yieldMod = railGateCap ? Math.max(0.92, rawYieldMod) : rawYieldMod;
+            jerkyPulse = actor.yielding ? yieldMod : 0;
+            if (railGateCap?.urgentStop) {
+              accelMag = -Math.max(baseBrakeDecel * 2.5, 8.2);
+            } else {
+              const decelStrength =
+                yieldDecision.urgentStop || railGateCap || remS < 4.5
+                  ? baseBrakeDecel * 1.35
+                  : baseBrakeDecel;
+              accelMag = -decelStrength * grabWave * yieldMod;
+            }
+            // Nose-down pitch dive during rough braking (negative rotation.x tilts +Z hood DOWN)
+            pitchTarget = (0.036 + (actor.yielding ? 0.012 : 0)) * (0.65 + 0.45 * Math.sin(actor.brakePhase * 16));
+            rollTarget = 0.008 * Math.sin(actor.brakePhase * 21);
+            bounceTarget = -0.009 * Math.abs(Math.sin(actor.brakePhase * 19));
+
+            if (curSpeedMag > 0.12 && curSpeedMag < 8.8) {
+              targetSqueal = THREE.MathUtils.clamp(
+                (0.28 + 0.72 * Math.sin(Math.min(1, curSpeedMag / 8.8) * Math.PI)) *
+                  THREE.MathUtils.clamp(grabWave * 0.78, 0.25, 1.0),
+                0.2,
+                1.0
+              );
+            }
+          } else if (actor.shifting) {
+            if (actor.clutchPauseTimer > 0) {
+              // Clutch pressed in: underpowered truck briefly loses drive & lurches forward slightly
+              actor.clutchPauseTimer = Math.max(0, actor.clutchPauseTimer - dt);
+              accelMag = -0.52;
+              pitchTarget = 0.022;
+              actor.engineRpm = Math.max(0.2, actor.engineRpm - dt * 1.4);
+              actor.engineLurch = THREE.MathUtils.damp(actor.engineLurch, 0.25, 8, dt);
+              if (actor.clutchPauseTimer <= 0) {
+                actor.gear = actor.pendingGear;
+                actor.shiftEngageTimer = 0.38;
+              }
+            } else if (actor.shiftEngageTimer > 0) {
+              // Clutch released! Underpowered drivetrain snaps torque in -> cab pitches backward (-X)
+              actor.shiftEngageTimer = Math.max(0, actor.shiftEngageTimer - dt);
+              const u = 1 - actor.shiftEngageTimer / 0.38;
+              const snapCurve = Math.sin(u * Math.PI);
+              const gearAccel = actor.gear === 2 ? 1.15 : 0.74;
+              accelMag = gearAccel * (1.55 * snapCurve + 0.45);
+              pitchTarget = -0.034 * snapCurve;
+              rollTarget = 0.014 * snapCurve;
+              bounceTarget = 0.01 * snapCurve;
+              actor.engineLurch = Math.max(actor.engineLurch, snapCurve);
+              actor.engineRpm = THREE.MathUtils.damp(actor.engineRpm, 0.48 + u * 0.28, 10, dt);
+              if (actor.shiftEngageTimer <= 0) {
+                actor.shifting = false;
+              }
+            }
+          } else if (curSpeedMag < desiredSpeedMag - 0.05) {
+            // Underpowered steady acceleration in current gear
+            const gearAccel = actor.gear === 1 ? 1.55 : actor.gear === 2 ? 1.12 : 0.72;
+            const speedGap = THREE.MathUtils.clamp((desiredSpeedMag - curSpeedMag) / 1.5, 0.2, 1.0);
+            accelMag = gearAccel * speedGap;
+            // Heavy underpowered 4-cylinder chug + nose-up squat
+            const chug = Math.sin(actor.enginePhase * (actor.gear === 1 ? 14 : 18));
+            pitchTarget = -(0.012 + (actor.gear === 1 ? 0.008 : 0.004)) - 0.005 * chug;
+            rollTarget = 0.006 * Math.sin(actor.enginePhase * 11);
+            bounceTarget = 0.005 * chug;
+            actor.engineLurch = THREE.MathUtils.damp(actor.engineLurch, 0.18 + 0.1 * Math.abs(chug), 6, dt);
+          } else {
+            // Cruising smoothly
+            accelMag = THREE.MathUtils.clamp((desiredSpeedMag - curSpeedMag) * 2.0, -0.5, 0.5);
+            actor.engineLurch = THREE.MathUtils.damp(actor.engineLurch, 0, 6, dt);
+          }
+        }
+
+        nextSpeedMag = THREE.MathUtils.clamp(curSpeedMag + accelMag * dt, 0, 9.2);
         if (
           (yieldDecision.urgentStop || railGateCap?.urgentStop) &&
           nextSpeedMag < 0.45 &&
@@ -2466,7 +3031,45 @@ export function createDrivingTruckSystem(
         }
         actor.signedSpeed = isRevPhase ? -nextSpeedMag : nextSpeedMag;
         actor.pathS += nextSpeedMag * dt;
+
+        // Speed-coupled smooth lateral offset nudge (zero lateral slip when stationary)
+        const latErr = yieldDecision.desiredLateralShift - actor.lateralOffset;
+        const maxLatVel = Math.min(nextSpeedMag * 0.2, 0.9);
+        const targetLatVel = THREE.MathUtils.clamp(latErr * 1.4, -maxLatVel, maxLatVel);
+        const prevLatVel = actor.lateralVel;
+        actor.lateralVel += THREE.MathUtils.clamp(
+          targetLatVel - actor.lateralVel,
+          -0.95 * dt,
+          0.95 * dt
+        );
+        actor.lateralOffset += actor.lateralVel * dt;
+        const latAccelShift = (actor.lateralVel - prevLatVel) / Math.max(dt, 1e-3);
+        const desiredLatYaw =
+          nextSpeedMag > 0.25
+            ? THREE.MathUtils.clamp(
+                -Math.atan2(actor.lateralVel, nextSpeedMag) * travelSign,
+                -0.18,
+                0.18
+              )
+            : 0;
+        actor.lateralYawOffset = THREE.MathUtils.damp(actor.lateralYawOffset, desiredLatYaw, 5.0, dt);
+        const shiftCurv =
+          nextSpeedMag > 0.4
+            ? THREE.MathUtils.clamp(-latAccelShift / Math.max(nextSpeedMag * nextSpeedMag, 1.0), -0.1, 0.1)
+            : 0;
+        effectiveCurvature = _sampleScratch.curvature + shiftCurv;
       }
+
+      actor.enginePhase += dt * (1.2 + curSpeedMag * 0.28);
+      if (actor.yielding) actor.yieldPhase += dt;
+      actor.yieldJerkPulse = jerkyPulse;
+      actor.isBraking = brakingNow || actor.bumpStunTimer > 0;
+      actor.brakeSqueal = THREE.MathUtils.damp(
+        actor.brakeSqueal,
+        actor.bumpStunTimer > 0 ? Math.max(targetSqueal, 0.55) : targetSqueal,
+        14,
+        dt
+      );
 
       actor.swayPhase += dt * (1.55 + nextSpeedMag * 0.34);
       actor.roadJigglePhase += dt * (4.9 + nextSpeedMag * 2.25);
@@ -2480,7 +3083,7 @@ export function createDrivingTruckSystem(
           0.14,
           0.96
         );
-        actor.engineRpm = THREE.MathUtils.lerp(actor.engineRpm, rpmNorm, Math.min(1, dt * 7));
+        actor.engineRpm = THREE.MathUtils.damp(actor.engineRpm, rpmNorm, 7, dt);
       }
 
       // Wheel roll rotation (1.2x tire radii: 0.516m front, 0.60m rear)
@@ -2501,19 +3104,26 @@ export function createDrivingTruckSystem(
       );
       if (trainHit) {
         bumpedThisStep = true;
+        actor.lateralOffset = 0;
+        actor.lateralVel = 0;
+        actor.lateralYawOffset = 0;
+        actor.bumpOffsetX = 0;
+        actor.bumpOffsetZ = 0;
+        actor.bumpYawOffset = 0;
+        actor.bumpRecoverStage = 'stun';
+        actor.bumpRecoverRetries = 0;
         const alongPush = actor.fwdX * trainHit.pushDirX;
         if (!isRevPhase && alongPush < 0) {
           // Front hit into the Silver Zephyr: halt immediately and bounce backward!
-          actor.pathS = Math.max(0, actor.pathS - (trainHit.overlapX + 0.48));
+          actor.x += trainHit.pushDirX * (trainHit.overlapX + 0.48);
           actor.signedSpeed = -THREE.MathUtils.clamp(2.8 + trainHit.trainSpeed * 0.2, 2.8, 4.8);
-          actor.bumpOffsetX += trainHit.pushDirX * 0.18;
           actor.bumpVelX =
             trainHit.pushDirX * THREE.MathUtils.clamp(2.2 + trainHit.trainSpeed * 0.18, 2.2, 4.6);
           actor.bumpVelZ = -trainHit.trainDir * Math.min(2.4, trainHit.trainSpeed * 0.14);
           actor.bumpPitchImpulse = -0.095;
         } else {
           // Clipped while clearing or reversing: shove clear off the tracks and halt!
-          actor.bumpOffsetX += trainHit.pushDirX * (trainHit.overlapX + 0.5);
+          actor.x += trainHit.pushDirX * (trainHit.overlapX + 0.5);
           actor.bumpVelX =
             trainHit.pushDirX * THREE.MathUtils.clamp(4.6 + trainHit.trainSpeed * 0.28, 4.6, 8.8);
           actor.bumpVelZ = -trainHit.trainDir * Math.min(2.8, trainHit.trainSpeed * 0.16);
@@ -2528,6 +3138,7 @@ export function createDrivingTruckSystem(
         actor.shiftEngageTimer = 0;
         actor.brakeSqueal = 1.0;
         actor.bumpCount++;
+        poseManagedByRecovery = true;
       }
 
       for (let oi = 0; !bumpedThisStep && oi < _combinedObstacles.length; oi++) {
@@ -2550,10 +3161,28 @@ export function createDrivingTruckSystem(
         const overlapLat = obs.halfWidth + trkHalfLat + 0.2 - Math.abs(relLat);
         if (overlapAlong > 0 && overlapLat > 0) {
           bumpedThisStep = true;
+          actor.lateralOffset = 0;
+          actor.lateralVel = 0;
+          actor.lateralYawOffset = 0;
+          actor.bumpOffsetX = 0;
+          actor.bumpOffsetZ = 0;
+          actor.bumpYawOffset = 0;
+          actor.bumpRecoverStage = 'stun';
+          actor.bumpRecoverRetries = 0;
           const pushSide = relLat >= -0.05 ? 1 : -1;
           const sep = overlapLat + 0.34;
-          actor.bumpOffsetX += scSideX * pushSide * sep;
-          actor.bumpOffsetZ += scSideZ * pushSide * sep;
+          actor.x += scSideX * pushSide * sep;
+          actor.z += scSideZ * pushSide * sep;
+          clampTruckToRoadCorridor(
+            actor.x,
+            actor.z,
+            _sampleScratch,
+            actor.phase,
+            4.65,
+            _roadClampScratch
+          );
+          actor.x = _roadClampScratch.x;
+          actor.z = _roadClampScratch.z;
           const shoveSpeed = THREE.MathUtils.clamp(4.6 + obs.speedMps * 0.6, 5.2, 10.2);
           actor.bumpVelX = scSideX * pushSide * shoveSpeed + scFwdX * obs.speedMps * 0.32;
           actor.bumpVelZ = scSideZ * pushSide * shoveSpeed + scFwdZ * obs.speedMps * 0.32;
@@ -2562,34 +3191,31 @@ export function createDrivingTruckSystem(
           actor.bumpPitchImpulse = 0.05;
           actor.bumpStunTimer = 0.85;
           actor.signedSpeed *= 0.35;
+          actor.shifting = false;
+          actor.clutchPauseTimer = 0;
+          actor.shiftEngageTimer = 0;
           actor.brakeSqueal = Math.max(actor.brakeSqueal, 0.94);
           actor.bumpCount++;
+          poseManagedByRecovery = true;
           break;
         }
       }
 
-      // Integrate & damp streetcar bump displacement and recovery
-      actor.bumpOffsetX += actor.bumpVelX * dt;
-      actor.bumpOffsetZ += actor.bumpVelZ * dt;
-      actor.bumpYawOffset += actor.bumpYawVel * dt;
-      const velDamp = Math.exp(-5.0 * dt);
-      actor.bumpVelX *= velDamp;
-      actor.bumpVelZ *= velDamp;
-      actor.bumpYawVel *= Math.exp(-5.8 * dt);
-      const bumpDist = Math.hypot(actor.bumpOffsetX, actor.bumpOffsetZ);
-      if (bumpDist > 4.0) {
-        const s = 4.0 / bumpDist;
-        actor.bumpOffsetX *= s;
-        actor.bumpOffsetZ *= s;
-      }
-      actor.bumpYawOffset = THREE.MathUtils.clamp(actor.bumpYawOffset, -0.58, 0.58);
       actor.bumpRollImpulse *= Math.exp(-4.2 * dt);
       actor.bumpPitchImpulse *= Math.exp(-4.8 * dt);
-      if (!bumpedThisStep && actor.bumpStunTimer <= 0) {
-        const recRate = Math.min(1, dt * (0.7 + nextSpeedMag * 0.18));
-        actor.bumpOffsetX = THREE.MathUtils.lerp(actor.bumpOffsetX, 0, recRate);
-        actor.bumpOffsetZ = THREE.MathUtils.lerp(actor.bumpOffsetZ, 0, recRate);
-        actor.bumpYawOffset = THREE.MathUtils.lerp(actor.bumpYawOffset, 0, Math.min(1, dt * 1.6));
+      // Tiny post-recovery residual (< 0.12m) damps strictly proportional to rolling speed (zero stationary crab-walk)
+      if (!poseManagedByRecovery && !bumpedThisStep) {
+        if (nextSpeedMag > 0.05) {
+          const recLambda = nextSpeedMag * 1.4;
+          actor.bumpOffsetX = THREE.MathUtils.damp(actor.bumpOffsetX, 0, recLambda, dt);
+          actor.bumpOffsetZ = THREE.MathUtils.damp(actor.bumpOffsetZ, 0, recLambda, dt);
+          actor.bumpYawOffset = THREE.MathUtils.damp(actor.bumpYawOffset, 0, recLambda * 1.4, dt);
+          if (Math.hypot(actor.bumpOffsetX, actor.bumpOffsetZ) < 0.004) {
+            actor.bumpOffsetX = 0;
+            actor.bumpOffsetZ = 0;
+          }
+          if (Math.abs(actor.bumpYawOffset) < 0.003) actor.bumpYawOffset = 0;
+        }
       }
 
       // Heavy 1920s leaf-spring driving sway & cobblestone jiggle
@@ -2614,32 +3240,40 @@ export function createDrivingTruckSystem(
         0.002 * Math.sin(actor.enginePhase * 17);
       const latJiggleTarget = 0.022 * Math.sin(actor.swayPhase * 1.65 + 0.3) * moveNorm;
 
-      // Damped cab suspension smoothing
-      const smooth = Math.min(1, dt * 11);
-      actor.cabPitchRad = THREE.MathUtils.lerp(
+      // Smooth centripetal lateral acceleration a_lat = v^2 * kappa -> realistic outward cab body roll
+      actor.smoothCurvature = THREE.MathUtils.damp(
+        actor.smoothCurvature,
+        effectiveCurvature,
+        5.2,
+        dt
+      );
+      // Ackermann wheel curvature ICR is always on the steer side regardless of forward/reverse;
+      // path curvature in LEAVING_YARD is defined along travel direction (-fwd), so flip sign by travelSign.
+      const latSign = poseManagedByRecovery ? 1 : travelSign;
+      const rawLatAccel = nextSpeedMag * nextSpeedMag * actor.smoothCurvature * latSign;
+      actor.smoothLatAccel = THREE.MathUtils.damp(actor.smoothLatAccel, rawLatAccel, 4.5, dt);
+      const cornerRoll = THREE.MathUtils.clamp(actor.smoothLatAccel * 0.03, -0.072, 0.072);
+
+      // Frame-rate-independent damped cab suspension smoothing
+      actor.cabPitchRad = THREE.MathUtils.damp(
         actor.cabPitchRad,
         pitchTarget + jigglePitch + actor.bumpPitchImpulse,
-        smooth
+        9.5,
+        dt
       );
-      actor.cabRollRad = THREE.MathUtils.lerp(
+      actor.cabRollRad = THREE.MathUtils.damp(
         actor.cabRollRad,
-        rollTarget -
-          THREE.MathUtils.clamp(_sampleScratch.curvature * nextSpeedMag * 0.042, -0.052, 0.052) +
-          swayRoll +
-          jiggleRoll +
-          actor.bumpRollImpulse,
-        smooth
+        rollTarget + cornerRoll + swayRoll + jiggleRoll + actor.bumpRollImpulse,
+        7.5,
+        dt
       );
-      actor.cabBounceY = THREE.MathUtils.lerp(
+      actor.cabBounceY = THREE.MathUtils.damp(
         actor.cabBounceY,
         bounceTarget + jiggleY,
-        Math.min(1, dt * 13)
+        11.0,
+        dt
       );
-      actor.cabLatJiggle = THREE.MathUtils.lerp(
-        actor.cabLatJiggle,
-        latJiggleTarget,
-        Math.min(1, dt * 11)
-      );
+      actor.cabLatJiggle = THREE.MathUtils.damp(actor.cabLatJiggle, latJiggleTarget, 9.5, dt);
 
       const wasMoving = actor.wasMovingLastStep;
       actor.wasMovingLastStep = nextSpeedMag > 0.25;
@@ -2648,7 +3282,7 @@ export function createDrivingTruckSystem(
       }
 
       // Transition phases at segment end
-      if (actor.pathS >= activeTotalLen - 0.05) {
+      if (!poseManagedByRecovery && actor.pathS >= activeTotalLen - 0.05) {
         if (actor.phase === 'LEAVING_YARD') {
           actor.phase = 'DRIVING_ROAD';
           actor.pathS = 0;
@@ -2660,6 +3294,9 @@ export function createDrivingTruckSystem(
         } else if (actor.phase === 'DRIVING_ROAD') {
           actor.phase = 'ENTERING_YARD';
           actor.pathS = 0;
+          actor.lateralOffset = 0;
+          actor.lateralVel = 0;
+          actor.lateralYawOffset = 0;
         } else if (actor.phase === 'ENTERING_YARD') {
           const arrivedBay = actor.destBay ?? actor.originBay;
           targetedBayIds.delete(arrivedBay.id);
@@ -2675,6 +3312,11 @@ export function createDrivingTruckSystem(
           actor.fwdZ = arrivedBay.parkFwdZ;
           actor.yaw = Math.atan2(arrivedBay.parkFwdX, arrivedBay.parkFwdZ);
           actor.signedSpeed = 0;
+          actor.smoothCurvature = 0;
+          actor.smoothLatAccel = 0;
+          actor.lateralOffset = 0;
+          actor.lateralVel = 0;
+          actor.lateralYawOffset = 0;
           actor.hasMoved = true;
           actor.completedTrips++;
           actor.bumpOffsetX = 0;
@@ -2683,6 +3325,12 @@ export function createDrivingTruckSystem(
           actor.bumpVelZ = 0;
           actor.bumpYawOffset = 0;
           actor.bumpYawVel = 0;
+          actor.bumpRecoverStage = 'none';
+          actor.bumpRecoverTimer = 0;
+          actor.bumpRecoverBackupDist = 0;
+          actor.bumpRecoverTargetBackup = 0;
+          actor.bumpRecoverSteerTarget = 0;
+          actor.bumpRecoverRetries = 0;
           // STRICTLY >= 120 seconds (2 minutes) yard dwell after every completed move!
           const dwellDur = TRUCK_MIN_YARD_DWELL_SEC + rng() * 60.0;
           actor.dwellRemaining = dwellDur;
@@ -2692,55 +3340,48 @@ export function createDrivingTruckSystem(
         }
       }
 
-      // Update world pose from current phase path
       const postSegs =
         actor.phase === 'LEAVING_YARD'
           ? actor.leaveSegments
           : actor.phase === 'DRIVING_ROAD'
             ? actor.roadSegments
             : actor.enterSegments;
-      sampleTruckPath(postSegs, actor.pathS, _sampleScratch);
-      const latShiftX = -_sampleScratch.fwdZ * actor.lateralOffset;
-      const latShiftZ = _sampleScratch.fwdX * actor.lateralOffset;
-      let nextX = _sampleScratch.x + latShiftX + actor.bumpOffsetX;
-      let nextZ = _sampleScratch.z + latShiftZ + actor.bumpOffsetZ;
-      if (
-        actor.phase === 'DRIVING_ROAD' &&
-        Math.abs(actor.bumpOffsetX) + Math.abs(actor.bumpOffsetZ) > 0.01 &&
-        Math.abs(_sampleScratch.curvature) < 0.02
-      ) {
-        const maxRoadLat = 4.6;
-        if (Math.abs(_sampleScratch.fwdZ) >= Math.abs(_sampleScratch.fwdX)) {
-          const streetCenterX = (Math.round(_sampleScratch.x / GRID_STEP + 0.5) - 0.5) * GRID_STEP;
-          nextX = THREE.MathUtils.clamp(nextX, streetCenterX - maxRoadLat, streetCenterX + maxRoadLat);
-        } else {
-          const streetCenterZ = (Math.round(_sampleScratch.z / GRID_STEP + 0.5) - 0.5) * GRID_STEP;
-          nextZ = THREE.MathUtils.clamp(nextZ, streetCenterZ - maxRoadLat, streetCenterZ + maxRoadLat);
-        }
-      }
-      actor.x = nextX;
-      const riverBr = evalRiverBridgeDeckAt(nextX, nextZ, (ax, az) =>
-        getUncarvedCountryTerrainHeightAt(seed, ax, az)
-      );
-      if (riverBr.onBridge) {
-        actor.y = riverBr.deckY;
+      if (poseManagedByRecovery) {
+        sampleTruckPath(postSegs, actor.pathS, _sampleScratch);
+        actor.y = computeTruckGroundY(actor.x, actor.z, _sampleScratch.y);
       } else {
-        const wrCross = evalWestRailRoadCrossingY(seed, nextX, nextZ, 0.3);
-        actor.y =
-          (wrCross ? Math.max(_sampleScratch.y, wrCross.y) : _sampleScratch.y) +
-          getCountryTerrainHeightAt(seed, nextX, nextZ);
+        // Update world pose from current phase path
+        sampleTruckPath(postSegs, actor.pathS, _sampleScratch);
+        const latShiftX = -_sampleScratch.fwdZ * actor.lateralOffset;
+        const latShiftZ = _sampleScratch.fwdX * actor.lateralOffset;
+        let nextX = _sampleScratch.x + latShiftX + actor.bumpOffsetX;
+        let nextZ = _sampleScratch.z + latShiftZ + actor.bumpOffsetZ;
+        if (
+          actor.phase === 'DRIVING_ROAD' &&
+          Math.abs(actor.bumpOffsetX) + Math.abs(actor.bumpOffsetZ) > 0.01 &&
+          Math.abs(_sampleScratch.curvature) < 0.02
+        ) {
+          clampTruckToRoadCorridor(nextX, nextZ, _sampleScratch, actor.phase, 4.6, _roadClampScratch);
+          nextX = _roadClampScratch.x;
+          nextZ = _roadClampScratch.z;
+        }
+        actor.x = nextX;
+        actor.y = computeTruckGroundY(nextX, nextZ, _sampleScratch.y);
+        actor.z = nextZ;
+        const baseYaw = Math.atan2(_sampleScratch.fwdX, _sampleScratch.fwdZ);
+        const targetYaw = baseYaw + actor.lateralYawOffset + actor.bumpYawOffset;
+        const yawDiff = wrapAngleRad(targetYaw - actor.yaw);
+        actor.yaw = wrapAngleRad(actor.yaw + yawDiff * (1 - Math.exp(-11.5 * dt)));
+        actor.fwdX = Math.sin(actor.yaw);
+        actor.fwdZ = Math.cos(actor.yaw);
+        const targetSteer = THREE.MathUtils.clamp(
+          Math.atan(TRUCK_WHEELBASE * actor.smoothCurvature) * (isRevPhase ? -1 : 1) +
+            actor.lateralYawOffset * 0.4,
+          -TRUCK_MAX_STEER_RAD,
+          TRUCK_MAX_STEER_RAD
+        );
+        actor.steerAngle = slewSteerAngle(actor.steerAngle, targetSteer, 1.85, dt);
       }
-      actor.z = nextZ;
-      const baseYaw = Math.atan2(_sampleScratch.fwdX, _sampleScratch.fwdZ);
-      actor.yaw = baseYaw + actor.bumpYawOffset;
-      actor.fwdX = Math.sin(actor.yaw);
-      actor.fwdZ = Math.cos(actor.yaw);
-      const targetSteer = THREE.MathUtils.clamp(
-        Math.atan(TRUCK_WHEELBASE * _sampleScratch.curvature) * (isRevPhase ? -1 : 1),
-        -0.64,
-        0.64
-      );
-      actor.steerAngle = THREE.MathUtils.lerp(actor.steerAngle, targetSteer, Math.min(1, dt * 8));
     }
   }
 
