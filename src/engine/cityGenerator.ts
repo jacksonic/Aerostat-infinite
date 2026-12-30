@@ -463,6 +463,7 @@ export function createCityGenerator(
   let blueTunnelOnlyMode = false;
   let blueExitRampActive = false;
   let blueExitCooldownFrames = 0;
+  let blueExitNextWorkMs = 0;
   let blueExitStartBx = 0;
   let blueExitStartBz = 0;
   let surfaceOccludersDirty = false;
@@ -1437,28 +1438,32 @@ export function createCityGenerator(
         // LOD1, surface occluder, and parked-car shadow loading across the stairwell climb.
         blueExitRampActive = true;
         blueExitCooldownFrames = 0;
+        blueExitNextWorkMs = 0;
         blueExitStartBx = centerBx;
         blueExitStartBz = centerBz;
       } else {
         blueExitRampActive = false;
         blueExitCooldownFrames = 0;
+        blueExitNextWorkMs = 0;
       }
     }
 
+    const nowMs = isBudgeted ? performance.now() : 0;
     if (blueExitRampActive) {
-      // If the player teleports (unbudgeted), reaches the surface stairs, or travels horizontally
-      // away from the station block (e.g. boarding a Green/Red train), end gentle throttling immediately.
+      // Only end gentle throttling early on unbudgeted teleports or if the player leaves the
+      // station vicinity horizontally (e.g. boarding a Green/Red train). Near street level we
+      // smoothly step up cadence instead of abruptly dumping remaining blocks in a single frame.
       if (
         !isBudgeted ||
-        (playerY !== undefined && playerY >= -2.4) ||
         Math.abs(centerBx - blueExitStartBx) > 1 ||
         Math.abs(centerBz - blueExitStartBz) > 1
       ) {
         blueExitRampActive = false;
         blueExitCooldownFrames = 0;
+        blueExitNextWorkMs = 0;
         groundStreamComplete = false;
-      } else if (blueExitCooldownFrames > 0) {
-        blueExitCooldownFrames--;
+      } else if (blueExitCooldownFrames > 0 || nowMs < blueExitNextWorkMs) {
+        if (blueExitCooldownFrames > 0) blueExitCooldownFrames--;
         return;
       }
     }
@@ -1474,11 +1479,15 @@ export function createCityGenerator(
     lastGroundStreamBx = centerBx;
     lastGroundStreamBz = centerBz;
 
-    const startMs = isBudgeted ? performance.now() : 0;
+    const startMs = nowMs;
+    const isDeepExitClimb = playerY !== undefined && playerY < -9.0;
+    const isMidExitClimb = playerY !== undefined && playerY >= -9.0 && playerY < -3.0;
     const effectiveBudgetMs =
-      blueExitRampActive && isBudgeted ? Math.min(budgetMs!, 2.5) : budgetMs;
+      blueExitRampActive && isBudgeted
+        ? Math.min(budgetMs!, isDeepExitClimb ? 1.5 : 2.0)
+        : budgetMs;
     const maxFullPerFrame = blueExitRampActive && isBudgeted ? 1 : Infinity;
-    const maxLodPerFrame = blueExitRampActive && isBudgeted ? 2 : Infinity;
+    const maxLodPerFrame = blueExitRampActive && isBudgeted ? 1 : Infinity;
     const wireOn = mats.isWireframeEnabled();
 
     groundNeededFullScratch.clear();
@@ -1550,20 +1559,28 @@ export function createCityGenerator(
       }
 
       // Stream dynamic LOD1 large-geometry blocks covering all corner/handoff blocks & +4 blocks past the fog cutoff
-      for (let dz = -LOD_RADIUS; dz <= LOD_RADIUS; dz++) {
-        for (let dx = -LOD_RADIUS; dx <= LOD_RADIUS; dx++) {
-          const adx = Math.abs(dx);
-          const adz = Math.abs(dz);
-          const minDx = Math.max(0, (adx - 1) * GRID_STEP);
-          const minDz = Math.max(0, (adz - 1) * GRID_STEP);
-          if (minDx * minDx + minDz * minDz >= LOD_MIN_DIST_CUTOFF_SQ) continue;
+      // Skip scanning the 15x15 LOD ring while full blocks are still trickling in during a Blue exit climb.
+      const deferLodScan =
+        blueExitRampActive &&
+        isBudgeted &&
+        groundPendingFullScratch.length > 0 &&
+        lodBlocks.size === 0;
+      if (!deferLodScan) {
+        for (let dz = -LOD_RADIUS; dz <= LOD_RADIUS; dz++) {
+          for (let dx = -LOD_RADIUS; dx <= LOD_RADIUS; dx++) {
+            const adx = Math.abs(dx);
+            const adz = Math.abs(dz);
+            const minDx = Math.max(0, (adx - 1) * GRID_STEP);
+            const minDz = Math.max(0, (adz - 1) * GRID_STEP);
+            if (minDx * minDx + minDz * minDz >= LOD_MIN_DIST_CUTOFF_SQ) continue;
 
-          const bx = centerBx + dx;
-          const bz = centerBz + dz;
-          const key = `${bx},${bz}`;
-          groundNeededLodScratch.add(key);
-          if (!lodBlocks.has(key)) {
-            groundPendingLodScratch.push({ bx, bz, key, distSq: dx * dx + dz * dz });
+            const bx = centerBx + dx;
+            const bz = centerBz + dz;
+            const key = `${bx},${bz}`;
+            groundNeededLodScratch.add(key);
+            if (!lodBlocks.has(key)) {
+              groundPendingLodScratch.push({ bx, bz, key, distSq: dx * dx + dz * dz });
+            }
           }
         }
       }
@@ -1575,11 +1592,11 @@ export function createCityGenerator(
         groundPendingFullScratch.sort((a, b) => a.distSq - b.distSq);
       }
       // On the surface, keep the immediate 3x3 (distSq <= 2) synchronous.
-      // Underground (or in Blue tunnel-only mode), only the immediate block(s) bypass the frame budget
-      // so ascending out of a Blue station or cruising the tunnel never freezes a frame.
+      // Underground, during Blue exit ramp, or in Blue tunnel-only mode, only the immediate
+      // block(s) bypass the frame budget so ascending out of a Blue station never freezes a frame.
       const syncDistLimitSq = blueTunnelOnlyMode
         ? 1
-        : playerY !== undefined && playerY < -2.4
+        : blueExitRampActive || (playerY !== undefined && playerY < -2.4)
           ? 0
           : 2;
       for (let i = 0; i < groundPendingFullScratch.length; i++) {
@@ -1610,10 +1627,21 @@ export function createCityGenerator(
         changed = true;
         builtFullCount++;
         if (blueExitRampActive && isBudgeted) {
-          const blockBuildMs = performance.now() - blockStartMs;
-          // Insert 1–4 breathing frames after each full block during the Blue exit climb
-          // (longer cooldown after heavy blocks like hotels/Union Station) to keep frame times flat.
-          blueExitCooldownFrames = Math.max(1, Math.min(4, Math.ceil(blockBuildMs / 6)));
+          const finishMs = performance.now();
+          const blockBuildMs = finishMs - blockStartMs;
+          // Depth-staged ultra-gentle pacing: generous breathing frames & wall-clock spacing
+          // while deep on the stairs, smoothly tightening only as the player approaches street level.
+          const minFrames = isDeepExitClimb ? 5 : isMidExitClimb ? 3 : 1;
+          const maxFrames = isDeepExitClimb ? 14 : isMidExitClimb ? 10 : 5;
+          const msPerFrameStep = isDeepExitClimb ? 2.2 : isMidExitClimb ? 3.0 : 5.0;
+          const minGapMs = isDeepExitClimb ? 95 : isMidExitClimb ? 65 : 34;
+          const maxGapMs = isDeepExitClimb ? 260 : isMidExitClimb ? 180 : 90;
+          blueExitCooldownFrames = Math.max(
+            minFrames,
+            Math.min(maxFrames, Math.ceil(blockBuildMs / msPerFrameStep))
+          );
+          blueExitNextWorkMs =
+            finishMs + Math.max(minGapMs, Math.min(maxGapMs, blockBuildMs * 3.5));
           if (builtFullCount >= maxFullPerFrame) {
             break;
           }
@@ -1649,8 +1677,13 @@ export function createCityGenerator(
         }
         builtLodCount++;
       }
-      if (blueExitRampActive && isBudgeted && builtLodCount > 0 && performance.now() - startMs > 2.2) {
-        blueExitCooldownFrames = Math.max(blueExitCooldownFrames, 1);
+      if (blueExitRampActive && isBudgeted && builtLodCount > 0) {
+        const finishMs = performance.now();
+        blueExitCooldownFrames = Math.max(blueExitCooldownFrames, isDeepExitClimb ? 2 : 1);
+        blueExitNextWorkMs = Math.max(
+          blueExitNextWorkMs,
+          finishMs + (isDeepExitClimb ? 42 : isMidExitClimb ? 32 : 20)
+        );
       }
     }
 
@@ -1686,7 +1719,7 @@ export function createCityGenerator(
           }
         }
       }
-    } else {
+    } else if (groundNeededLodScratch.size > 0) {
       for (const [key, lodRec] of lodBlocks.entries()) {
         if (!groundNeededLodScratch.has(key)) {
           if (lodRec) {
@@ -1700,7 +1733,9 @@ export function createCityGenerator(
     }
 
     const allFullBuilt = builtFullCount >= groundPendingFullScratch.length;
-    const allLodBuilt = builtLodCount >= groundPendingLodScratch.length;
+    const allLodBuilt =
+      builtLodCount >= groundPendingLodScratch.length &&
+      !(blueExitRampActive && isBudgeted && groundPendingFullScratch.length > 0 && lodBlocks.size === 0);
 
     if (lodChanged) {
       cachedLodBlocks.length = 0;
@@ -1712,17 +1747,28 @@ export function createCityGenerator(
     }
 
     const deferSurfaceCaches =
-      blueTunnelOnlyMode || (blueExitRampActive && isBudgeted && !allFullBuilt);
+      blueTunnelOnlyMode ||
+      (blueExitRampActive &&
+        isBudgeted &&
+        (playerY === undefined || playerY < -2.4) &&
+        !allFullBuilt);
     if (changed) {
       rebuildCaches(deferSurfaceCaches);
     }
 
-    if (!blueTunnelOnlyMode && (!blueExitRampActive || (allFullBuilt && allLodBuilt))) {
+    if (
+      !blueTunnelOnlyMode &&
+      (!blueExitRampActive ||
+        (allFullBuilt && allLodBuilt) ||
+        (playerY !== undefined && playerY >= -2.4))
+    ) {
       if (surfaceOccludersDirty) {
-        if (!isBudgeted || builtFullCount === 0) {
+        if (!isBudgeted || (builtFullCount === 0 && builtLodCount === 0)) {
           rebuildCaches(false);
           if (blueExitRampActive && isBudgeted) {
-            blueExitCooldownFrames = Math.max(blueExitCooldownFrames, 1);
+            const finishMs = performance.now();
+            blueExitCooldownFrames = Math.max(blueExitCooldownFrames, 2);
+            blueExitNextWorkMs = Math.max(blueExitNextWorkMs, finishMs + 50);
           }
         }
       } else if (carHeadlightsDirty) {
@@ -1731,13 +1777,18 @@ export function createCityGenerator(
           carHeadlightsDirty = false;
         } else if (builtFullCount === 0 && builtLodCount === 0) {
           const allBaked = bakePendingCarHeadlights(
-            blueExitRampActive ? 2 : 4,
+            blueExitRampActive ? 1 : 4,
             effectiveBudgetMs,
             startMs
           );
           carHeadlightsDirty = !allBaked;
           if (blueExitRampActive && !allBaked) {
-            blueExitCooldownFrames = Math.max(blueExitCooldownFrames, 1);
+            const finishMs = performance.now();
+            blueExitCooldownFrames = Math.max(blueExitCooldownFrames, isDeepExitClimb ? 2 : 1);
+            blueExitNextWorkMs = Math.max(
+              blueExitNextWorkMs,
+              finishMs + (isDeepExitClimb ? 45 : 30)
+            );
           }
         }
       }
@@ -1751,6 +1802,7 @@ export function createCityGenerator(
     if (blueExitRampActive && groundStreamComplete) {
       blueExitRampActive = false;
       blueExitCooldownFrames = 0;
+      blueExitNextWorkMs = 0;
     }
   };
 
@@ -4464,6 +4516,7 @@ export function createCityGenerator(
       blueTunnelOnlyMode = false;
       blueExitRampActive = false;
       blueExitCooldownFrames = 0;
+      blueExitNextWorkMs = 0;
       surfaceOccludersDirty = false;
       carHeadlightsDirty = false;
       disposeFlightLodChunks();
