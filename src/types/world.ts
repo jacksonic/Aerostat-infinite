@@ -553,6 +553,7 @@ export interface CityBlockRecord {
   parkedCars?: TrafficVehicleObstacle[];
   rainSpouts?: RainSpoutPoint[];
   rainShelters?: RainShelterBox[];
+  ladders?: WorldLadder[];
   lightAnchors: LightAnchor[];
 }
 

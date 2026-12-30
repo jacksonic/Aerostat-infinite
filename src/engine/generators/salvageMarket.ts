@@ -5,6 +5,7 @@ import {
   LightAnchor,
   RainShelterBox,
   StaticOccluderRecord,
+  WorldLadder,
 } from '../../types/world';
 import { mulberry32 } from '../../utils/prng';
 import { MaterialLibrary } from '../materials';
@@ -89,6 +90,7 @@ export interface SalvageMarketSystem {
   coneLights: ConeLightData[];
   surfaceOccluders: StaticOccluderRecord[];
   rainShelters: RainShelterBox[];
+  ladders: WorldLadder[];
   update: (
     delta: number,
     elapsed: number,
@@ -453,6 +455,7 @@ export function createSalvageMarketSystem(
   const coneLights: ConeLightData[] = [];
   const surfaceOccluders: StaticOccluderRecord[] = [];
   const rainShelters: RainShelterBox[] = [];
+  const ladders: WorldLadder[] = [];
 
   const ownedGeos: THREE.BufferGeometry[] = [];
   const ownedMats: THREE.Material[] = [];
@@ -2880,7 +2883,7 @@ export function createSalvageMarketSystem(
       addWorldAabbCollider(-46.50, Z0 + spZ, 0.20, 0.20, BARN_LOFT_Y, BARN_FLOOR_Y - 0.1);
     }
 
-    // Grounded Loft Guardrails along west edge (x = -46.52), leaving clean 1.85m opening at dz in [-1.62, +0.22] for ramp landing!
+    // Grounded Loft Guardrails along west edge (x = -46.52), leaving clean openings for the ladder (dz in [-4.40, -3.20]) & ramp landing (dz in [-1.62, +0.22])!
     const addLoftRailSpan = (z0: number, z1: number) => {
       const span = z1 - z0;
       const zMid = (z0 + z1) * 0.5;
@@ -2893,7 +2896,8 @@ export function createSalvageMarketSystem(
       }
       addWorldAabbCollider(-46.52, Z0 + zMid, 0.14, span * 0.5, BARN_LOFT_Y + 1.35, BARN_LOFT_Y - 0.1);
     };
-    addLoftRailSpan(-11.68, -1.62);
+    addLoftRailSpan(-11.68, -4.40);
+    addLoftRailSpan(-3.20, -1.62);
     addLoftRailSpan(0.22, 11.68);
 
     // Walkable Wooden Hayloft Ramp & Top Landing (x in [-48.65, -47.00], climbing South dz=+7.60 -> North dz=+0.20, landing dz in [-1.60, +0.20])
@@ -2953,7 +2957,7 @@ export function createSalvageMarketSystem(
     addWorldAabbCollider(-48.62, Z0 - 0.70, 0.10, 0.92, BARN_LOFT_Y + 1.35, BARN_LOFT_Y - 0.1);
     addWorldAabbCollider(-47.55, Z0 - 1.60, 1.06, 0.10, BARN_LOFT_Y + 1.35, BARN_LOFT_Y - 0.1);
 
-    // Exact-Alignment Leaning Wooden Access Ladder on North loft bay (dz = -3.8, clear of ramp & doorway!)
+    // Exact-Alignment Climbable Leaning Wooden Access Ladder on North loft bay (dz = -3.8, clear of ramp & doorway!)
     const ladZ = Z0 - 3.8;
     const ladBotX = -47.58;
     const ladBotY = BARN_FLOOR_Y;
@@ -2963,15 +2967,52 @@ export function createSalvageMarketSystem(
     const ladDy = ladTopY - ladBotY;
     const ladLen = Math.hypot(ladDx, ladDy);
     const ladRotZ = -Math.atan2(ladDx, ladDy); // exact +X lean matching rung trajectory!
+    const ladRailExt = 0.44; // Side rails rise cleanly as handholds flush with the west loft guardrail line
+    const ladRailLen = ladLen + ladRailExt;
+    const ladUx = ladDx / ladLen;
+    const ladUy = ladDy / ladLen;
     for (const lzOff of [-0.34, 0.34]) {
-      addWorldBox(bake, tmpGeos, casters, occs, (ladBotX + ladTopX) * 0.5, (ladBotY + ladTopY) * 0.5, ladZ + lzOff, 0.08, ladLen, 0.08, agedWoodMat, 3, true, 0, 0, ladRotZ);
+      addWorldBox(
+        bake,
+        tmpGeos,
+        casters,
+        occs,
+        ladBotX + ladUx * (ladRailLen * 0.5),
+        ladBotY + ladUy * (ladRailLen * 0.5),
+        ladZ + lzOff,
+        0.08,
+        ladRailLen,
+        0.08,
+        agedWoodMat,
+        3,
+        true,
+        0,
+        0,
+        ladRotZ
+      );
     }
     const ladRungs = 11;
     for (let r = 0; r < ladRungs; r++) {
       const f = (r + 0.5) / ladRungs;
       addWorldBox(bake, tmpGeos, casters, occs, ladBotX + f * ladDx, ladBotY + f * ladDy, ladZ, 0.055, 0.055, 0.68, agedWoodMat, 2, false);
     }
-    addWorldAabbCollider((ladBotX + ladTopX) * 0.5, ladZ, 0.45, 0.42, BARN_LOFT_Y, BARN_FLOOR_Y - 0.1);
+    addWorldAabbCollider((ladBotX + ladTopX) * 0.5, ladZ, 0.42, 0.40, BARN_LOFT_Y - 0.16, BARN_FLOOR_Y - 0.1);
+    ladders.push({
+      id: 'salvage_barn_ladder',
+      label: 'Salvage Barn Hayloft Ladder',
+      bottomX: -48.35,
+      bottomY: BARN_FLOOR_Y,
+      bottomZ: ladZ,
+      topX: -45.55,
+      topY: BARN_LOFT_Y,
+      topZ: ladZ,
+      climbX: ladBotX - 0.42,
+      climbZ: ladZ,
+      climbTopX: ladTopX - 0.36,
+      climbTopZ: ladZ,
+      climbSpeed: 2.4,
+      faceYaw: -Math.PI * 0.5,
+    });
 
     // Grounded Hay Bales & Salvaged Tires neatly stacked along the East half of the loft (zero floating bales, wide walkable promenade!)
     const loftBales: Array<[number, number, number, number]> = [
@@ -3050,7 +3091,7 @@ export function createSalvageMarketSystem(
     // North flea-market browsing rows (radios/gramophones, glassware, books/suitcases, auto bric-a-brac, antiques)
     addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -60.4, BARN_FLOOR_Y, Z0 - 4.6, 3.8, 0.04, 0x7c342b, 'radios_music');
     addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -55.4, BARN_FLOOR_Y, Z0 - 5.0, 3.2, -0.05, 0x3c5d5c, 'glass_kitchen');
-    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -49.2, BARN_FLOOR_Y, Z0 - 4.6, 3.4, 0.05, null, 'auto_bricabrac');
+    addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -50.6, BARN_FLOOR_Y, Z0 - 5.0, 3.0, 0.05, null, 'auto_bricabrac');
     addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -49.4, BARN_FLOOR_Y, Z0 - 9.5, 4.2, 0.03, 0x9b793c, 'books_luggage');
     addFleaMarketTable(bake, tmpGeos, props, propGeos, casters, occs, -43.6, BARN_FLOOR_Y, Z0 - 9.6, 4.4, -0.03, 0x5c4637, 'antiques');
 
@@ -5384,6 +5425,7 @@ export function createSalvageMarketSystem(
     coneLights,
     surfaceOccluders,
     rainShelters,
+    ladders,
     update,
     isNearRegion: () => nearRegionCached,
     getGroundHeightAt,

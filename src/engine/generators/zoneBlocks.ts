@@ -13,6 +13,7 @@ import {
   SubwayStationZone,
   TrafficVehicleObstacle,
   WorldArtifact,
+  WorldLadder,
 } from '../../types/world';
 import { hashCoords } from '../../utils/prng';
 import {
@@ -4430,6 +4431,7 @@ export function createZoneBlocksGenerator(
       hangH: number;
     }> = [];
     const windmillRotors: Array<{ rotor: THREE.Object3D; phase: number }> = [];
+    const ladders: WorldLadder[] = [];
 
     const isMonoLoopBlock = isYellowMonorailNorthLoop(bx, bz);
     const farmType = isMonoLoopBlock ? 3 : hashCoords(seed, bx, bz, 331) % 4;
@@ -5178,25 +5180,31 @@ export function createZoneBlocksGenerator(
         yHigh: loftTopY + blockY,
       });
 
-      // Grounded Loft Guardrail along south loft edge (leaving a clean 1.60m opening on the silo side for the ramp!)
+      // Grounded Loft Guardrail along south loft edge (clean openings for the silo-side ramp & the leaning hayloft ladder!)
+      const ladX = bxp - siloSide * (backDoorHalf + 1.15);
+      const ladGateHalf = 0.56;
       const railStartX = bxp - siloSide * (halfW - 0.24);
       const railEndX = rampX - siloSide * (rampW * 0.5);
       const railMinX = Math.min(railStartX, railEndX);
       const railMaxX = Math.max(railStartX, railEndX);
-      const railSpan = railMaxX - railMinX;
-      const railMidX = (railMinX + railMaxX) * 0.5;
       const railZ = loftEdgeZ - 0.09;
-      addIntBox(railSpan, 0.10, 0.10, railMidX, loftTopY + 0.94, railZ, darkTimberMat, true, 0, 0, 0, 4);
-      addIntBox(railSpan, 0.08, 0.08, railMidX, loftTopY + 0.48, railZ, darkTimberMat, false, 0, 0, 0, 4);
-      const railPosts = Math.max(3, Math.round(railSpan / 1.85));
-      for (let pi = 0; pi <= railPosts; pi++) {
-        const pxR = THREE.MathUtils.lerp(railMinX + 0.06, railMaxX - 0.06, pi / railPosts);
-        addIntBox(0.10, 0.94, 0.10, pxR, loftTopY + 0.47, railZ, darkTimberMat, true, 0, 0, 0, 3);
-      }
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, railMidX, railZ, railSpan * 0.5, 0.12, loftTopY + 1.35, loftTopY - 0.1));
+      const addLoftRailSegment = (segMinX: number, segMaxX: number) => {
+        const segSpan = segMaxX - segMinX;
+        if (segSpan < 0.25) return;
+        const segMidX = (segMinX + segMaxX) * 0.5;
+        addIntBox(segSpan, 0.10, 0.10, segMidX, loftTopY + 0.94, railZ, darkTimberMat, true, 0, 0, 0, 4);
+        addIntBox(segSpan, 0.08, 0.08, segMidX, loftTopY + 0.48, railZ, darkTimberMat, false, 0, 0, 0, 4);
+        const segPosts = Math.max(2, Math.round(segSpan / 1.85));
+        for (let pi = 0; pi <= segPosts; pi++) {
+          const pxR = THREE.MathUtils.lerp(segMinX + 0.06, segMaxX - 0.06, pi / segPosts);
+          addIntBox(0.10, 0.94, 0.10, pxR, loftTopY + 0.47, railZ, darkTimberMat, true, 0, 0, 0, 3);
+        }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, segMidX, railZ, segSpan * 0.5, 0.12, loftTopY + 1.35, loftTopY - 0.1));
+      };
+      addLoftRailSegment(railMinX, ladX - ladGateHalf);
+      addLoftRailSegment(ladX + ladGateHalf, railMaxX);
 
-      // Exact-Alignment Leaning Wooden Hayloft Ladder (opposite side of north doorway from ramp; rungs locked into rails!)
-      const ladX = bxp - siloSide * (backDoorHalf + 1.15);
+      // Exact-Alignment Climbable Leaning Wooden Hayloft Ladder (opposite side of north doorway from ramp; rungs locked into rails!)
       const ladBotZ = loftEdgeZ + 0.90;
       const ladBotY = floorY;
       const ladTopZ = loftEdgeZ + 0.02;
@@ -5205,15 +5213,48 @@ export function createZoneBlocksGenerator(
       const ladDy = ladTopY - ladBotY;
       const ladLen = Math.hypot(ladDz, ladDy);
       const ladRotX = Math.atan2(ladDz, ladDy); // Negative X rotation leans vertical rails North (-Z) into the loft!
+      const ladRailExt = 0.44; // Side rails rise cleanly as handholds flush with the loft guardrail line
+      const ladRailLen = ladLen + ladRailExt;
+      const ladUz = ladDz / ladLen;
+      const ladUy = ladDy / ladLen;
       for (const lxOff of [-0.30, 0.30]) {
-        addIntBox(0.08, ladLen, 0.08, ladX + lxOff, (ladBotY + ladTopY) * 0.5, (ladBotZ + ladTopZ) * 0.5, mats.weatheredWood, true, 0, ladRotX, 0, 3);
+        addIntBox(
+          0.08,
+          ladRailLen,
+          0.08,
+          ladX + lxOff,
+          ladBotY + ladUy * (ladRailLen * 0.5),
+          ladBotZ + ladUz * (ladRailLen * 0.5),
+          mats.weatheredWood,
+          true,
+          0,
+          ladRotX,
+          0,
+          3
+        );
       }
       const ladRungs = 10;
       for (let r = 0; r < ladRungs; r++) {
         const f = (r + 0.5) / ladRungs;
         addIntBox(0.62, 0.055, 0.055, ladX, ladBotY + f * ladDy, ladBotZ + f * ladDz, mats.weatheredWood, false, 0, 0, 0, 2);
       }
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, ladX, (ladBotZ + ladTopZ) * 0.5, 0.38, 0.48, loftTopY, floorY - 0.1));
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, ladX, (ladBotZ + ladTopZ) * 0.5, 0.36, 0.44, loftTopY - 0.16, floorY - 0.1));
+      ladders.push({
+        id: `farm_barn_ladder_${bx}_${bz}`,
+        label: theme === 'wheat' ? 'Barn Hayloft Ladder' : 'Cider Barn Hayloft Ladder',
+        bottomX: cx + ladX,
+        bottomY: floorY + blockY,
+        bottomZ: cz + ladBotZ + 0.72,
+        topX: cx + ladX,
+        topY: loftTopY + blockY,
+        topZ: cz + loftEdgeZ - 0.95,
+        climbX: cx + ladX,
+        climbZ: cz + ladBotZ + 0.42,
+        climbTopX: cx + ladX,
+        climbTopZ: cz + ladTopZ + 0.38,
+        climbSpeed: 2.4,
+        faceYaw: 0,
+      });
 
       // Grounded Hay Bales along the North half of the mezzanine loft (zero floating bales, wide walkable loft promenade!)
       const loftBaleZ = loftMinZ + 0.92;
@@ -6211,6 +6252,7 @@ export function createZoneBlocksGenerator(
       shadowVolumeBounds,
       surfaceOccluders,
       rainShelters,
+      ladders: ladders.length > 0 ? ladders : undefined,
       lightAnchors,
     };
   }

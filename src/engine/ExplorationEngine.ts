@@ -1560,9 +1560,13 @@ export class ExplorationEngine {
   ): { ladder: WorldLadder; action: 'ascend' | 'descend' } | null {
     const sci = this.city.getScienceInstallationSystem();
     const indPier = this.city.getIndustrialPierSystem();
+    const salvage = this.city.getSalvageMarketSystem();
+    const curBlock = this.city.getBlockAt(px, pz);
     const pools: Array<WorldLadder[]> = [];
     if (sci.isNearRegion()) pools.push(sci.ladders);
     if (indPier.isNearComplex()) pools.push(indPier.ladders);
+    if (salvage.isNearRegion() && salvage.ladders.length > 0) pools.push(salvage.ladders);
+    if (curBlock?.ladders && curBlock.ladders.length > 0) pools.push(curBlock.ladders);
     if (pools.length === 0) return null;
 
     let best: { ladder: WorldLadder; action: 'ascend' | 'descend'; dist: number } | null = null;

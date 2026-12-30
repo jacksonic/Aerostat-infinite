@@ -10,6 +10,7 @@ import {
   StaticOccluderRecord,
   SubwayStationZone,
   WorldArtifact,
+  WorldLadder,
 } from '../../types/world';
 import { hashCoords } from '../../utils/prng';
 import {
@@ -32,6 +33,7 @@ import {
   bakeGroupToParts,
   getIndustrialRole,
   localBoxToWorldAABB,
+  localRotatedBoxToWorldOBB,
   pushLightAnchor,
   pushRainShelterBox,
 } from './shared';
@@ -717,6 +719,7 @@ export function createIndustrialComplexGenerator(
     const staticCasters: StaticShadowCaster[] = [];
     const floors: HotelFloorSlab[] = [];
     const stairs: HotelStairFlight[] = [];
+    const ladders: WorldLadder[] = [];
 
     const localRotGroup = new THREE.Group();
     surfaceGroup.add(localRotGroup);
@@ -1487,6 +1490,185 @@ export function createIndustrialComplexGenerator(
       }
     };
 
+    /**
+     * Climbable exterior vertical steel silo ladder with open-back safety cage hoops,
+     * step-over top grab rails, wall standoff brackets, shadow caster, and native WorldLadder.
+     */
+    const addClimbableSiloLadder = (
+      id: string,
+      label: string,
+      px: number,
+      pz: number,
+      yBase: number,
+      yTop: number,
+      face: 'N' | 'S' | 'E' | 'W',
+      standoffWallDist: number,
+      standoffMidY?: number,
+      upperWallDist?: number,
+      climbSpeed = 3.8
+    ) => {
+      const h = yTop - yBase;
+      if (h < 3.0) return;
+      const isNS = face === 'N' || face === 'S';
+      const out = face === 'E' || face === 'S' ? 1 : -1;
+      const nx = isNS ? 0 : out;
+      const nz = isNS ? out : 0;
+      const tx = isNS ? 1 : 0;
+      const tz = isNS ? 0 : 1;
+      const railHalf = 0.28;
+      const railTopY = yTop + 1.05;
+      const railH = railTopY - yBase;
+
+      // Twin vertical steel side rails + top step-over grab-rail loops onto the silo deck/roof
+      for (const sgn of [-1, 1] as const) {
+        const rx = px + tx * sgn * railHalf;
+        const rz = pz + tz * sgn * railHalf;
+        addBox(0.065, railH, 0.065, rx, yBase + railH * 0.5, rz, structSteelMat, 2);
+        // Step-over horizontal grab bar extending 0.62m inward onto the top deck + vertical return post
+        addBox(
+          isNS ? 0.06 : 0.62,
+          0.06,
+          isNS ? 0.62 : 0.06,
+          rx - nx * 0.31,
+          railTopY,
+          rz - nz * 0.31,
+          structSteelMat,
+          2
+        );
+        addBox(0.06, 1.05, 0.06, rx - nx * 0.62, yTop + 0.525, rz - nz * 0.62, structSteelMat, 2);
+      }
+
+      // Horizontal steel wall standoff brackets tying rails cleanly into the concrete/steel wall
+      for (let by = yBase + 1.8; by <= yTop - 0.2; by += 3.2) {
+        const dWall =
+          standoffMidY !== undefined && upperWallDist !== undefined && by >= standoffMidY
+            ? upperWallDist
+            : standoffWallDist;
+        const bLen = dWall + 0.12;
+        for (const sgn of [-1, 1] as const) {
+          const rx = px + tx * sgn * railHalf - nx * (bLen * 0.5);
+          const rz = pz + tz * sgn * railHalf - nz * (bLen * 0.5);
+          addBox(isNS ? 0.055 : bLen, 0.055, isNS ? bLen : 0.055, rx, by, rz, structSteelMat, 2);
+        }
+      }
+
+      // Steel ladder rungs every 0.38m from ground pad up to top edge
+      for (let ry = yBase + 0.40; ry <= yTop - 0.06; ry += 0.38) {
+        addBox(isNS ? railHalf * 2 : 0.045, 0.045, isNS ? 0.045 : railHalf * 2, px, ry, pz, structSteelMat, 2);
+      }
+
+      // Open-back steel safety cage hoops + 3 vertical stringers (starting at head clearance yBase + 2.60m)
+      const cageHalf = 0.44;
+      const cageDepth = 0.72;
+      const cageBotY = yBase + 2.60;
+      const cageTopY = yTop + 0.85;
+      if (cageTopY > cageBotY + 0.5) {
+        for (let hy = cageBotY; hy <= cageTopY + 0.05; hy += 1.55) {
+          for (const sgn of [-1, 1] as const) {
+            addBox(
+              isNS ? 0.045 : cageDepth,
+              0.045,
+              isNS ? cageDepth : 0.045,
+              px + tx * sgn * cageHalf + nx * (cageDepth * 0.5),
+              hy,
+              pz + tz * sgn * cageHalf + nz * (cageDepth * 0.5),
+              mats.subwaySafetyYellow,
+              2
+            );
+          }
+          addBox(
+            isNS ? cageHalf * 2 + 0.045 : 0.045,
+            0.045,
+            isNS ? 0.045 : cageHalf * 2 + 0.045,
+            px + nx * cageDepth,
+            hy,
+            pz + nz * cageDepth,
+            mats.subwaySafetyYellow,
+            2
+          );
+        }
+        const cageH = cageTopY - cageBotY;
+        for (const tOff of [-cageHalf, 0, cageHalf]) {
+          addBox(
+            0.04,
+            cageH,
+            0.04,
+            px + tx * tOff + nx * cageDepth,
+            cageBotY + cageH * 0.5,
+            pz + tz * tOff + nz * cageDepth,
+            structSteelMat,
+            2
+          );
+        }
+      }
+
+      // Watertight shadow caster for ladder rails column
+      pushStaticBoxCaster(
+        staticCasters,
+        cx,
+        cz,
+        0,
+        px,
+        yBase + h * 0.5,
+        pz,
+        isNS ? 0.64 : 0.14,
+        h,
+        isNS ? 0.14 : 0.64
+      );
+
+      ladders.push({
+        id,
+        label,
+        bottomX: cx + px + nx * 1.15,
+        bottomY: yBase,
+        bottomZ: cz + pz + nz * 1.15,
+        topX: cx + px - nx * 1.45,
+        topY: yTop,
+        topZ: cz + pz - nz * 1.45,
+        climbX: cx + px + nx * 0.44,
+        climbZ: cz + pz + nz * 0.44,
+        climbSpeed,
+        faceYaw: Math.atan2(nx, nz),
+      });
+    };
+
+    /** Industrial steel safety handrail span along X or Z on an elevated silo roof / catwalk with matching collider. */
+    const addRoofRailSpan = (
+      x0: number,
+      z0: number,
+      x1: number,
+      z1: number,
+      deckY: number
+    ) => {
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const span = Math.hypot(dx, dz);
+      if (span < 0.25) return;
+      const alongX = Math.abs(dx) >= Math.abs(dz);
+      const mx = (x0 + x1) * 0.5;
+      const mz = (z0 + z1) * 0.5;
+      addBox(alongX ? span : 0.06, 0.06, alongX ? 0.06 : span, mx, deckY + 1.02, mz, structSteelMat, 4);
+      addBox(alongX ? span : 0.045, 0.045, alongX ? 0.045 : span, mx, deckY + 0.52, mz, structSteelMat, 4);
+      const posts = Math.max(2, Math.round(span / 2.6));
+      for (let pi = 0; pi <= posts; pi++) {
+        const t = pi / posts;
+        addBox(0.06, 1.02, 0.06, THREE.MathUtils.lerp(x0, x1, t), deckY + 0.51, THREE.MathUtils.lerp(z0, z1, t), structSteelMat, 2);
+      }
+      colliders.push(
+        localBoxToWorldAABB(
+          cx,
+          cz,
+          0,
+          mx,
+          mz,
+          alongX ? span * 0.5 : 0.12,
+          alongX ? 0.12 : span * 0.5,
+          deckY + 1.35,
+          deckY - 0.1
+        )
+      );
+    };
+
     /** Stacked industrial concrete culvert pipes, oversized timber cable spools & banded oil drum cluster. */
     const addCableSpoolsAndCulverts = (px: number, pz: number) => {
       // 3 concrete culvert pipes (2 bottom + 1 pyramid top)
@@ -1629,8 +1811,48 @@ export function createIndustrialComplexGenerator(
             skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, sx, sz, 4.6, 4.6, 0.14 + siloH + 1.0, 0.14));
           }
         }
-        // Penthouse conveyor headhouse spanning across silo tops
-        addSolidBox(17.5, 3.8, 44.0, 16.0, 22.14, 0.0, corrugatedSteelMat, { refU: 10, addSky: true });
+        // Penthouse conveyor headhouse spanning across silo tops (walkable roof at y = 25.94 with perimeter guardrails & twin silo ladders!)
+        const penthouseDeckY = 25.94;
+        addSolidBox(17.5, 3.8, 44.0, 16.0, 22.14, 0.0, corrugatedSteelMat, { refU: 10, addCollider: false, addSky: true });
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, 16.0, 0.0, 8.75, 22.0, penthouseDeckY - 0.14, 22.14));
+        floors.push({ minX: 7.30, maxX: 24.70, minZ: -21.95, maxZ: 21.95, y: penthouseDeckY });
+        // Perimeter steel safety guardrails around the silo headhouse roof (open 1.30m ladder gates at South x=10.5 and North x=21.5)
+        addRoofRailSpan(7.37, -21.88, 7.37, 21.88, penthouseDeckY);
+        addRoofRailSpan(24.63, -21.88, 24.63, 21.88, penthouseDeckY);
+        addRoofRailSpan(7.37, 21.88, 9.85, 21.88, penthouseDeckY);
+        addRoofRailSpan(11.15, 21.88, 24.63, 21.88, penthouseDeckY);
+        addRoofRailSpan(7.37, -21.88, 20.85, -21.88, penthouseDeckY);
+        addRoofRailSpan(22.15, -21.88, 24.63, -21.88, penthouseDeckY);
+        // Yellow step-off caution strips at both silo roof ladder gates (proud of roof -> zero coplanar)
+        addBox(1.26, 0.03, 0.22, 10.5, penthouseDeckY + 0.015, 21.74, mats.subwaySafetyYellow, 2);
+        addBox(1.26, 0.03, 0.22, 21.5, penthouseDeckY + 0.015, -21.74, mats.subwaySafetyYellow, 2);
+        // Climbable caged steel vertical ladders on South face (SW silo) & North face (NE silo)
+        addClimbableSiloLadder(
+          `ind_ore_silo_s_${bx}_${bz}`,
+          'Ore Silo Headhouse · South Ladder',
+          10.5,
+          22.18,
+          0.14,
+          penthouseDeckY,
+          'S',
+          0.78,
+          22.14,
+          0.18,
+          4.2
+        );
+        addClimbableSiloLadder(
+          `ind_ore_silo_n_${bx}_${bz}`,
+          'Ore Silo Headhouse · North Ladder',
+          21.5,
+          -22.18,
+          0.14,
+          penthouseDeckY,
+          'N',
+          0.78,
+          22.14,
+          0.18,
+          4.2
+        );
         // Overhead enclosed conveyor bridge & hopper bin (on elevated blocks row >= 2, cleanly clear of ramp!)
         if (row >= 2) {
           addBox(23.5, 3.2, 4.4, 3.5, 17.6, -4.0, corrugatedSteelMat, 8);
@@ -2637,13 +2859,74 @@ export function createIndustrialComplexGenerator(
           addCrateStack(13.5, 12.5, 4, 3, 3);
           if (!hasSubwayExclusion) {
             addCableSpoolsAndCulverts(1.0, -21.0);
-            // Pair of vertical grain/cement/flux storage silos
-            for (const sx of [9.5, 18.5]) {
-              addCyl(3.4, 3.4, 15.0, 10, sx, 0.14 + 7.5, -14.5, tankWhiteMat);
-              pushStaticPrismCaster(staticCasters, unitCyl10Occluder, cx, cz, 0, sx, 0.14 + 7.5, -14.5, 3.4, 15.0, 3.4);
-              colliders.push(localBoxToWorldAABB(cx, cz, 0, sx, -14.5, 3.5, 3.5, 15.5, 0.14));
-              skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, sx, -14.5, 3.6, 3.6, 16.0, 0.14));
+            // Pair of vertical grain/cement/flux storage silos with climbable caged ladders, walkable top decks & connecting catwalk!
+            const siloTopY = 15.14;
+            const siloZ = -14.5;
+            const siloXs = [9.5, 18.5] as const;
+            for (let si = 0; si < siloXs.length; si++) {
+              const sx = siloXs[si];
+              addCyl(3.4, 3.4, 14.92, 12, sx, 0.14 + 7.46, siloZ, tankWhiteMat);
+              // Steel top deck cap plate (y = 15.06..15.14 -> zero coplanar with cylinder top at 15.06!)
+              addCyl(3.48, 3.48, 0.08, 12, sx, siloTopY - 0.04, siloZ, structSteelMat);
+              pushStaticPrismCaster(staticCasters, unitCyl10Occluder, cx, cz, 0, sx, 0.14 + 7.5, siloZ, 3.4, 15.0, 3.4);
+              // Body collider stops cleanly below the walkable roof deck (15.00 < 15.14 + 0.38)
+              colliders.push(localBoxToWorldAABB(cx, cz, 0, sx, siloZ, 3.5, 3.5, siloTopY - 0.14, 0.14));
+              skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, sx, siloZ, 3.6, 3.6, siloTopY + 1.2, 0.14));
+              floors.push({ minX: sx - 3.25, maxX: sx + 3.25, minZ: siloZ - 3.25, maxZ: siloZ + 3.25, y: siloTopY });
+
+              // 12-sided steel perimeter safety railing around silo top (leaving open gates at South ladder & inner catwalk bridge!)
+              const rRail = 3.24;
+              const bridgeSeg = si === 0 ? 0 : 6; // East (+X) on West silo, West (-X) on East silo
+              for (let k = 0; k < 12; k++) {
+                if (k === 3 || k === bridgeSeg) continue; // k=3 is South (+Z) ladder gate
+                const a0 = (k - 0.5) * (Math.PI / 6);
+                const a1 = (k + 0.5) * (Math.PI / 6);
+                const x0 = sx + rRail * Math.cos(a0);
+                const z0 = siloZ + rRail * Math.sin(a0);
+                const x1 = sx + rRail * Math.cos(a1);
+                const z1 = siloZ + rRail * Math.sin(a1);
+                const mx = (x0 + x1) * 0.5;
+                const mz = (z0 + z1) * 0.5;
+                const segLen = Math.hypot(x1 - x0, z1 - z0);
+                const ry = Math.atan2(-(z1 - z0), x1 - x0);
+                addBox(segLen, 0.055, 0.055, mx, siloTopY + 1.02, mz, structSteelMat, 2, 0, ry, 0);
+                addBox(segLen, 0.045, 0.045, mx, siloTopY + 0.52, mz, structSteelMat, 2, 0, ry, 0);
+                addBox(0.055, 1.02, 0.055, x0, siloTopY + 0.51, z0, structSteelMat, 2);
+                const nextK = (k + 1) % 12;
+                if (nextK === 3 || nextK === bridgeSeg) {
+                  addBox(0.055, 1.02, 0.055, x1, siloTopY + 0.51, z1, structSteelMat, 2);
+                }
+                colliders.push(
+                  localRotatedBoxToWorldOBB(cx + mx, cz + mz, ry, 0, 0, segLen * 0.5, 0.12, siloTopY + 1.35, siloTopY - 0.1)
+                );
+              }
+              // Yellow step-off caution strip at South ladder gate
+              addBox(1.20, 0.03, 0.22, sx, siloTopY + 0.015, siloZ + 3.00, mats.subwaySafetyYellow, 2);
+
+              // Climbable caged steel ladder mounted on the South face of each storage silo
+              addClimbableSiloLadder(
+                `ind_yard_silo_${bx}_${bz}_${si}`,
+                si === 0 ? 'West Storage Silo Ladder' : 'East Storage Silo Ladder',
+                sx,
+                siloZ + 3.60,
+                0.14,
+                siloTopY,
+                'S',
+                0.20,
+                undefined,
+                undefined,
+                3.6
+              );
             }
+            // Connecting steel catwalk bridge spanning between the two storage silo tops (0.02m proud of silo caps -> zero coplanar!)
+            const bridgeLen = 2.90;
+            const bridgeW = 1.68;
+            const bridgeX = 14.0;
+            addBox(bridgeLen, 0.14, bridgeW, bridgeX, siloTopY - 0.05, siloZ, structSteelMat, 4);
+            pushStaticBoxCaster(staticCasters, cx, cz, 0, bridgeX, siloTopY - 0.05, siloZ, bridgeLen, 0.14, bridgeW);
+            floors.push({ minX: 12.25, maxX: 15.75, minZ: siloZ - 0.86, maxZ: siloZ + 0.86, y: siloTopY + 0.02 });
+            addRoofRailSpan(12.63, siloZ - 0.84, 15.37, siloZ - 0.84, siloTopY + 0.02);
+            addRoofRailSpan(12.63, siloZ + 0.84, 15.37, siloZ + 0.84, siloTopY + 0.02);
           }
         }
       }
@@ -2734,6 +3017,7 @@ export function createIndustrialComplexGenerator(
       subwayStation,
       southSubwayEntrance: hasSouthSubwayEntry ? new THREE.Vector3(cx + 13.1, 0, cz - 22.4) : undefined,
       harborWalkable,
+      ladders: ladders.length > 0 ? ladders : undefined,
       lightAnchors,
       rainShelters: rainShelters.length > 0 ? rainShelters : undefined,
       shadowVolumeMesh,
