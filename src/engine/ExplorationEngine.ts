@@ -6491,7 +6491,10 @@ export class ExplorationEngine {
     } else if (!this.isPausedByModal) {
       // Advance hotel doors, elevators, and the Empire State crane BEFORE player movement
       // so moving vertical platforms, their colliders, and player/camera elevation lock to exact Frame-N height.
-      if (!this.city.isBlueTunnelOnlyMode()) {
+      if (
+        !this.city.isBlueTunnelOnlyMode() &&
+        !(this.city.isBlueExitRamping() && this.playerPos.y < -4.0)
+      ) {
         this.city.updateHotelDoors(this.playerPos, delta, elapsed);
       }
 
@@ -6526,7 +6529,10 @@ export class ExplorationEngine {
       this.lastStreamBz = curBz;
       this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z, 5.5, this.playerPos.y);
     } else {
-      if (!this.city.isBlueTunnelOnlyMode()) {
+      if (
+        !this.city.isBlueTunnelOnlyMode() &&
+        !(this.city.isBlueExitRamping() && this.playerPos.y < -4.0)
+      ) {
         this.city.updateHotelDoors(this.playerPos, delta, elapsed);
       }
       const pausedHotelInfo = this.city.getHotelLocationInfo(
@@ -6833,8 +6839,14 @@ export class ExplorationEngine {
     this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
     const closedHotelKey = this.city.getActiveClosedHotelKey();
     const isolatedInClosedHotel = closedHotelKey !== null;
-    const isolatedInBlueTunnel =
+    const blueTunnelOnly =
       !isolatedInClosedHotel && !this.wireframeMode && this.city.isBlueTunnelOnlyMode();
+    const isolatedInBlueTunnel =
+      blueTunnelOnly ||
+      (!isolatedInClosedHotel &&
+        !this.wireframeMode &&
+        this.city.isBlueExitRamping() &&
+        this.playerPos.y < -4.0);
     const hideSurfaceGroups = isolatedInClosedHotel || isolatedInBlueTunnel;
     this.moonSky.group.visible = !hideSurfaceGroups;
     this.zeppelins.group.visible = !hideSurfaceGroups;
@@ -7049,7 +7061,7 @@ export class ExplorationEngine {
         hideMonorails: insideHotel || isolatedInBlueTunnel,
         disableSurfaceHeadlights: disableSurfaceLights,
         isOpenAirAt: this.city.isOpenAirAt,
-        blueOnly: isolatedInBlueTunnel,
+        blueOnly: blueTunnelOnly,
       }
     );
     const skiChaletSys = this.city.getSkiChaletSystem();
