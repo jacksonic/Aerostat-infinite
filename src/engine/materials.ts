@@ -89,6 +89,12 @@ export interface MaterialLibrary {
   countryCalico: THREE.MeshStandardMaterial;
   countryApron: THREE.MeshStandardMaterial;
   countryStraw: THREE.MeshStandardMaterial;
+  industrialCoverall: THREE.MeshStandardMaterial;
+  industrialOlive: THREE.MeshStandardMaterial;
+  industrialCharcoal: THREE.MeshStandardMaterial;
+  industrialHelmetSteel: THREE.MeshStandardMaterial;
+  industrialHelmetAmber: THREE.MeshStandardMaterial;
+  industrialSafetyRed: THREE.MeshStandardMaterial;
   leatherBrown: THREE.MeshStandardMaterial;
   leatherBlack: THREE.MeshStandardMaterial;
   letterParchment: THREE.MeshStandardMaterial;
@@ -3996,6 +4002,62 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     })
   );
 
+  const industrialCoverall = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2a394b,
+      bumpMap: fabricBump,
+      bumpScale: 1.9,
+      roughness: 0.86,
+      metalness: 0.03,
+    })
+  );
+
+  const industrialOlive = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x4c543c,
+      bumpMap: fabricBump,
+      bumpScale: 1.85,
+      roughness: 0.88,
+      metalness: 0.02,
+    })
+  );
+
+  const industrialCharcoal = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2d3036,
+      bumpMap: fabricBump,
+      bumpScale: 1.95,
+      roughness: 0.89,
+      metalness: 0.04,
+    })
+  );
+
+  const industrialHelmetSteel = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x626972,
+      roughness: 0.42,
+      metalness: 0.64,
+    })
+  );
+
+  const industrialHelmetAmber = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xbc882b,
+      roughness: 0.4,
+      metalness: 0.14,
+    })
+  );
+
+  const industrialSafetyRed = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x912b26,
+      bumpMap: fabricBump,
+      bumpScale: 1.2,
+      roughness: 0.58,
+      metalness: 0.1,
+    })
+  );
+
   const leatherBrown = regMat(
     new THREE.MeshStandardMaterial({
       color: 0x4f321e,
@@ -6789,6 +6851,12 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     countryCalico,
     countryApron,
     countryStraw,
+    industrialCoverall,
+    industrialOlive,
+    industrialCharcoal,
+    industrialHelmetSteel,
+    industrialHelmetAmber,
+    industrialSafetyRed,
     leatherBrown,
     leatherBlack,
     letterParchment,

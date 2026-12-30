@@ -19,9 +19,11 @@ export type PersonStyle =
   | 'midtown_woman'
   | 'midtown_man'
   | 'country_woman'
-  | 'country_man';
+  | 'country_man'
+  | 'industrial_woman'
+  | 'industrial_man';
 
-export type PersonZone = 'downtown' | 'midtown' | 'country';
+export type PersonZone = 'downtown' | 'midtown' | 'country' | 'industrial';
 
 export type PersonPieceKind =
   | 'head'
@@ -2491,6 +2493,183 @@ function createSculptedBeretGeo(): THREE.BufferGeometry {
   return geo;
 }
 
+/** Sculpted 1930s riveted Machine Age steel/bakelite safety hard hat with central crown rib & curved safety brim. */
+function createSculptedHardHatGeo(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.114, 24, 14);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const ang = Math.atan2(z, x);
+
+    // Flatten underside cleanly into a snug hollow-edge rim while keeping the geometry 100% closed
+    if (y < -0.012) {
+      y = -0.012 + (y + 0.012) * 0.12;
+    }
+
+    // Elongate oval skull front-to-back & flare rolled safety brim around the lower edge
+    x *= 0.96;
+    z *= 1.09;
+    const brimZone = smoothstep(0.032, -0.012, y);
+    const frontPeak = smoothstep(-0.02, 0.11, z);
+    const brimFlare = 1.0 + brimZone * (0.21 + frontPeak * 0.15);
+    x *= brimFlare;
+    z *= brimFlare;
+    // Slight downward dip at the front visor lip and gentle upward curl along the sides
+    y += brimZone * (-0.008 * frontPeak + 0.006 * Math.abs(Math.cos(ang)));
+
+    // Iconic central structural crown rib running front-to-back + twin lateral ribs
+    const crownMask = smoothstep(0.012, 0.068, y);
+    const centerRib = gaussian(x, 0, 0.018) * 0.015 * crownMask;
+    const sideRibs =
+      (gaussian(x, 0.056, 0.011) + gaussian(x, -0.056, 0.011)) * 0.0055 * crownMask;
+    y += centerRib + sideRibs;
+
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Sculpted dockworker/boilermaker ribbed knit watch cap with rolled folded cuff band. */
+function createSculptedWatchCapGeo(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.104, 22, 12);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i) * 0.96;
+    let y = pos.getY(i);
+    let z = pos.getZ(i) * 1.06;
+    const ang = Math.atan2(z, x);
+
+    if (y < -0.022) {
+      y = -0.022 + (y + 0.022) * 0.12;
+    }
+    const cuffMask = smoothstep(0.032, 0.006, y) * smoothstep(-0.032, -0.012, y);
+    const rib = Math.sin(ang * 24) * 0.0022 * (0.35 + 0.65 * cuffMask);
+    const cuffBulge = 1.0 + cuffMask * 0.095 + rib;
+    x *= cuffBulge;
+    z *= cuffBulge;
+    // Slight slouchy crown height at top-back
+    y += smoothstep(0.03, 0.104, y) * (0.016 - z * 0.06);
+
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Sculpted 1930s factory woman's knotted head-kerchief / bandana wrapping the crown. */
+function createSculptedKerchiefWrapGeo(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.106, 22, 12);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i) * 0.97;
+    let y = pos.getY(i);
+    let z = pos.getZ(i) * 1.08;
+    const ang = Math.atan2(z, x);
+
+    if (y < -0.026) {
+      y = -0.026 + (y + 0.026) * 0.1;
+    }
+    // Diagonal fabric gathering creases toward front-top knot
+    const gather = Math.sin(ang * 6 + y * 28) * 0.003 * smoothstep(-0.02, 0.08, y);
+    // Open slightly over brow & frame crown neatly
+    const knotLift = gaussian(x, 0, 0.036) * gaussian(z, 0.075, 0.038) * 0.012;
+    x *= 1.0 + gather;
+    z *= 1.0 + gather;
+    y += knotLift;
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Sculpted heavy leather/canvas foundry & machinist work apron wrapping from chest bib to mid-thigh. */
+function createSculptedFoundryApronGeo(feminine: boolean): THREE.BufferGeometry {
+  const yBot = feminine ? 0.56 : 0.54;
+  const yTop = feminine ? 1.3 : 1.36;
+  const h = yTop - yBot;
+  const geo = new THREE.CylinderGeometry(1, 1, h, 24, 16, false);
+  geo.translate(0, yBot + h * 0.5, 0);
+  const pos = geo.attributes.position;
+
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const pz = pos.getZ(i);
+    const r = Math.hypot(px, pz);
+    if (r < 1e-4) continue;
+
+    const u = (py - yBot) / h; // 0 = hem, 1 = chest bib top
+    const ang = Math.atan2(pz, px);
+    // Front arc spans roughly -72°..+72° around +Z (ang = π/2)
+    const dFront = Math.atan2(Math.sin(ang - Math.PI * 0.5), Math.cos(ang - Math.PI * 0.5));
+    const bibNarrow = THREE.MathUtils.lerp(1.0, 0.56, smoothstep(0.54, 0.96, u));
+    const frontArc = Math.abs(dFront) <= Math.PI * 0.56 * bibNarrow;
+
+    const baseRx = feminine
+      ? THREE.MathUtils.lerp(0.205, 0.145, smoothstep(0.25, 0.95, u))
+      : THREE.MathUtils.lerp(0.215, 0.175, smoothstep(0.25, 0.95, u));
+    const baseRz = feminine
+      ? THREE.MathUtils.lerp(0.162, 0.156, smoothstep(0.3, 0.9, u))
+      : THREE.MathUtils.lerp(0.158, 0.166, smoothstep(0.3, 0.9, u));
+
+    // Tuck back vertices cleanly inside torso so only the proud thick leather apron front is exposed
+    const shellScale = frontArc ? 1.0 : 0.62;
+    const drapeFold = frontArc
+      ? Math.sin(dFront * 5.0) * 0.0045 * smoothstep(0.65, 0.05, u)
+      : 0;
+    const x = (px / r) * baseRx * shellScale * r;
+    const z = (pz / r) * (baseRz + drapeFold) * shellScale * r + (frontArc ? 0.012 : -0.01);
+    pos.setXYZ(i, x, py, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Sculpted heavy 1930s steel pipe/monkey wrench (forged handle + offset jaw head). */
+function createSculptedWrenchGeo(): THREE.BufferGeometry {
+  return loftClosedSplineTube(
+    [
+      new THREE.Vector3(0, 0.06, 0),
+      new THREE.Vector3(0, -0.08, 0.005),
+      new THREE.Vector3(0, -0.22, 0.008),
+      new THREE.Vector3(0, -0.33, 0.014),
+      new THREE.Vector3(0, -0.37, 0.036),
+    ],
+    12,
+    8,
+    (t) => {
+      if (t > 0.76) {
+        const jawT = smoothstep(0.76, 0.96, t);
+        return [THREE.MathUtils.lerp(0.012, 0.022, jawT), THREE.MathUtils.lerp(0.018, 0.036, jawT)];
+      }
+      return [0.0095, 0.016];
+    },
+    { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.2, capBulgeEnd: 0.25 }
+  );
+}
+
+/** Sculpted 1930s domed-top industrial worker's steel lunch pail dome lid. */
+function createSculptedLunchboxDomeGeo(): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(0.058, 0.058, 0.23, 14, 1, false, 0, Math.PI);
+  geo.rotateZ(Math.PI * 0.5);
+  geo.rotateY(Math.PI * 0.5);
+  // Close flat bottom cleanly by using a full cylinder compressed on -Y
+  geo.dispose();
+  const closed = new THREE.CylinderGeometry(0.058, 0.058, 0.23, 14, 2, false);
+  closed.rotateZ(Math.PI * 0.5);
+  closed.rotateY(Math.PI * 0.5);
+  const pos = closed.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y < 0) pos.setY(i, y * 0.08);
+  }
+  closed.computeVertexNormals();
+  return closed;
+}
+
 export interface PeopleGenerator {
   buildPerson: (
     style: PersonStyle,
@@ -2520,6 +2699,8 @@ export function createPeopleGenerator(
   const strawBrimOccluder = createClosedPrismOccluderTemplate(0.245, 0.245, 0.024, 10);
   const strawCrownOccluder = createClosedPrismOccluderTemplate(0.11, 0.115, 0.11, 10);
   const beretOccluder = createClosedPrismOccluderTemplate(0.145, 0.125, 0.065, 10);
+  const hardHatOccluder = createClosedPrismOccluderTemplate(0.115, 0.148, 0.11, 10);
+  const watchCapOccluder = createClosedPrismOccluderTemplate(0.096, 0.112, 0.098, 10);
 
   const gownSkirtOccluder = createClosedPrismOccluderTemplate(0.145, 0.31, 1.03, 10);
   const midtownSkirtOccluder = createClosedPrismOccluderTemplate(0.138, 0.26, 0.68, 10);
@@ -2708,6 +2889,29 @@ export function createPeopleGenerator(
     )
   );
 
+  // Sculpted 1930s Industrial Zone headgear, leather foundry apron, utility belt pouches & work tools
+  const hardHatGeo = regGeo(createSculptedHardHatGeo());
+  const watchCapGeo = regGeo(createSculptedWatchCapGeo());
+  const kerchiefWrapGeo = regGeo(createSculptedKerchiefWrapGeo());
+  const kerchiefKnotGeo = regGeo(createRoundedBagGeo(0.056, 0.026, 0.026, 0.008));
+  const goggleCupGeo = regGeo(new THREE.CylinderGeometry(0.021, 0.023, 0.018, 12));
+  goggleCupGeo.rotateX(Math.PI * 0.5);
+  const goggleLensGeo = regGeo(new THREE.CylinderGeometry(0.0165, 0.0165, 0.006, 12));
+  goggleLensGeo.rotateX(Math.PI * 0.5);
+  const goggleStrapGeo = regGeo(createBodyHuggingBandGeo(0.111, 0.123, 0.014, 0.004));
+  const foundryApronFemGeo = regGeo(createSculptedFoundryApronGeo(true));
+  const foundryApronMascGeo = regGeo(createSculptedFoundryApronGeo(false));
+  const wrenchGeo = regGeo(createSculptedWrenchGeo());
+  const toolboxBodyGeo = regGeo(createRoundedBagGeo(0.135, 0.185, 0.34, 0.016));
+  const toolboxHandleGeo = regGeo(new THREE.TorusGeometry(0.055, 0.0085, 6, 14, Math.PI));
+  toolboxHandleGeo.rotateY(Math.PI * 0.5);
+  const lunchboxBodyGeo = regGeo(createRoundedBagGeo(0.115, 0.135, 0.23, 0.014));
+  const lunchboxDomeGeo = regGeo(createSculptedLunchboxDomeGeo());
+  const blueprintScrollGeo = regGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.34, 12));
+  blueprintScrollGeo.rotateX(Math.PI * 0.5);
+  const clipboardGeo = regGeo(createRoundedBagGeo(0.016, 0.28, 0.21, 0.004));
+  const toolPouchGeo = regGeo(createRoundedBagGeo(0.052, 0.115, 0.088, 0.014));
+
   const cache = new Map<string, CachedPersonTemplate>();
   const pieceCache = new Map<string, PersonShatterPieceTemplate[]>();
   const _offsetMat = new THREE.Matrix4();
@@ -2716,6 +2920,101 @@ export function createPeopleGenerator(
   const _footVert = new THREE.Vector3();
   const _invTorsoMat = new THREE.Matrix4();
   const _invBodyMat = new THREE.Matrix4();
+
+  /** Attaches brass-rimmed 1930s industrial safety goggles resting on a hard hat or machinist cap brow. */
+  function attachSafetyGoggles(parent: THREE.Group, yOffset: number, zOffset: number): void {
+    const gogG = new THREE.Group();
+    const strap = new THREE.Mesh(goggleStrapGeo, mats.leatherBlack);
+    strap.position.set(0, yOffset, -0.008);
+    gogG.add(strap);
+    for (const side of [-1, 1] as const) {
+      const cup = new THREE.Mesh(goggleCupGeo, mats.agedBrass);
+      cup.position.set(side * 0.031, yOffset, zOffset);
+      cup.rotation.y = side * 0.22;
+      const lens = new THREE.Mesh(goggleLensGeo, mats.tuxedoSatin);
+      lens.position.set(side * 0.031, yOffset, zOffset + 0.007);
+      lens.rotation.y = side * 0.22;
+      gogG.add(cup, lens);
+    }
+    parent.add(gogG);
+  }
+
+  /** Attaches a sculpted 1930s industrial work prop (wrench, toolbox, blueprint/clipboard, or lunchbox) to a hand pivot. */
+  function attachIndustrialHandProp(
+    hPivot: THREE.Group,
+    propIdx: number,
+    rawSpecs: PersonShadowSpec[]
+  ): void {
+    if (propIdx === 0) {
+      // Heavy forged steel pipe/monkey wrench
+      const wrenchG = new THREE.Group();
+      const body = new THREE.Mesh(wrenchGeo, mats.industrialHelmetSteel);
+      const collar = new THREE.Mesh(shirtStudGeo, mats.agedBrass);
+      collar.scale.set(2.4, 2.4, 2.4);
+      collar.position.set(0, -0.31, 0.022);
+      wrenchG.add(body, collar);
+      wrenchG.position.set(-0.014, -0.045, 0.025);
+      wrenchG.rotation.set(0.28, 0.12, -0.08);
+      hPivot.add(wrenchG);
+    } else if (propIdx === 1) {
+      // Enamel mechanic's steel toolbox with brass clasps
+      const boxG = new THREE.Group();
+      const body = new THREE.Mesh(toolboxBodyGeo, mats.industrialSafetyRed);
+      body.position.y = -0.17;
+      const handle = new THREE.Mesh(toolboxHandleGeo, mats.industrialHelmetSteel);
+      handle.position.y = -0.068;
+      const clasp1 = new THREE.Mesh(briefcaseClaspGeo, mats.agedBrass);
+      clasp1.position.set(0, -0.095, -0.09);
+      const clasp2 = new THREE.Mesh(briefcaseClaspGeo, mats.agedBrass);
+      clasp2.position.set(0, -0.095, 0.09);
+      boxG.add(body, handle, clasp1, clasp2);
+      boxG.position.set(-0.032, -0.045, 0.01);
+      hPivot.add(boxG);
+      rawSpecs.push({
+        parent: boxG,
+        template: UNIT_BOX_OCCLUDER,
+        offset: new THREE.Vector3(0, -0.17, 0),
+        scale: new THREE.Vector3(0.14, 0.19, 0.34),
+      });
+    } else if (propIdx === 2) {
+      // Foreman/inspector clipboard + rolled blueprint scroll
+      const clipG = new THREE.Group();
+      const board = new THREE.Mesh(clipboardGeo, mats.mahoganyWood);
+      const sheet = new THREE.Mesh(clipboardGeo, mats.letterParchment);
+      sheet.scale.set(0.6, 0.88, 0.86);
+      sheet.position.set(0.008, -0.01, 0);
+      const clip = new THREE.Mesh(briefcaseClaspGeo, mats.agedBrass);
+      clip.position.set(0.01, 0.12, 0);
+      const scroll = new THREE.Mesh(blueprintScrollGeo, mats.countryChambray);
+      scroll.position.set(-0.024, -0.02, 0.015);
+      clipG.add(board, sheet, clip, scroll);
+      clipG.position.set(-0.024, -0.08, 0.025);
+      clipG.rotation.set(0.18, 0.1, -0.08);
+      hPivot.add(clipG);
+    } else {
+      // Iconic 1930s domed-top industrial worker's steel lunch pail
+      const lunchG = new THREE.Group();
+      const body = new THREE.Mesh(lunchboxBodyGeo, mats.industrialCharcoal);
+      body.position.y = -0.165;
+      const dome = new THREE.Mesh(lunchboxDomeGeo, mats.industrialHelmetSteel);
+      dome.position.y = -0.098;
+      const handle = new THREE.Mesh(toolboxHandleGeo, mats.leatherBlack);
+      handle.scale.set(0.85, 0.85, 0.85);
+      handle.position.y = -0.048;
+      const latch = new THREE.Mesh(briefcaseClaspGeo, mats.agedBrass);
+      latch.scale.set(0.7, 0.7, 0.7);
+      latch.position.set(-0.056, -0.105, 0);
+      lunchG.add(body, dome, handle, latch);
+      lunchG.position.set(-0.028, -0.04, 0.012);
+      hPivot.add(lunchG);
+      rawSpecs.push({
+        parent: lunchG,
+        template: UNIT_BOX_OCCLUDER,
+        offset: new THREE.Vector3(0, -0.15, 0),
+        scale: new THREE.Vector3(0.12, 0.19, 0.24),
+      });
+    }
+  }
 
   /** Attaches sculpted anatomical ears and flowing hair to headPivot (head+neck+trapezius is SLERP-skinned in Step 2). */
   function populateSculptedMannequinHead(
@@ -2791,7 +3090,10 @@ export function createPeopleGenerator(
     const hairMatMasc = hairPaletteMasc[vb];
 
     const isFeminine =
-      style === 'gown' || style === 'midtown_woman' || style === 'country_woman';
+      style === 'gown' ||
+      style === 'midtown_woman' ||
+      style === 'country_woman' ||
+      style === 'industrial_woman';
 
     // Arm & leg material parameters (lofted seamlessly after skeleton pose transforms are evaluated!)
     let armUpperMat: THREE.Material = mats.porcelainSkin;
@@ -3165,6 +3467,446 @@ export function createPeopleGenerator(
         },
         { parent: torsoPivot, template: gownBodiceOccluder, offset: new THREE.Vector3(0, 0.21, 0) },
         { parent: headPivot, template: personHeadOccluder, offset: new THREE.Vector3(0, 0.095, 0) }
+      );
+    } else if (style === 'industrial_woman') {
+      // 1930s Metropolis Industrial Zone Woman: Factory Machinist, Assembly Inspector, Shop Drafter
+      const coverallMats = [
+        mats.industrialCoverall,
+        mats.industrialOlive,
+        mats.industrialCharcoal,
+        mats.countryDenim,
+      ];
+      const workMat = coverallMats[vb];
+      const shirtMats = [
+        mats.countryChambray,
+        mats.industrialOlive,
+        mats.countryApron,
+        mats.industrialCoverall,
+      ];
+      const topMat = shirtMats[vb];
+      const shoeMat = vb % 2 === 0 ? mats.leatherBlack : mats.leatherBrown;
+      const wearsTrousers = vb !== 2;
+      const wearsGloves = vb === 1;
+
+      armUpperMat = topMat;
+      armLowerMat = wearsGloves ? mats.leatherBrown : mats.porcelainSkin;
+      armSplitT = wearsGloves ? 0.62 : 0.44;
+      armCuffMat = topMat;
+      legMat = wearsTrousers ? workMat : mats.tuxedoWool;
+      legTrouserCuff = wearsTrousers;
+
+      for (const [side, tPivot, sPivot, ankPivot] of [
+        [1, thighLPivot, shinLPivot, ankleLPivot],
+        [-1, thighRPivot, shinRPivot, ankleRPivot],
+      ] as const) {
+        tPivot.position.set(side * (wearsTrousers ? 0.094 : 0.088), wearsTrousers ? 0.88 : 0.87, 0);
+        sPivot.position.set(0, -0.42, 0);
+        ankPivot.position.set(0, -0.41, 0);
+        const shoe = new THREE.Mesh(workBootGeo, shoeMat);
+        shoe.position.set(0, -0.02, 0);
+        ankPivot.add(shoe);
+        sPivot.add(ankPivot);
+        tPivot.add(sPivot);
+        bodyRoot.add(tPivot);
+        shoeMeshes.push(shoe);
+
+        rawSpecs.push(
+          {
+            parent: tPivot,
+            template: legPrismOccluder,
+            offset: new THREE.Vector3(0, -0.21, 0),
+          },
+          {
+            parent: sPivot,
+            template: wearsTrousers ? shinPrismOccluder : calfFOccluder,
+            offset: new THREE.Vector3(0, -0.21, 0),
+          },
+          {
+            parent: sPivot,
+            template: UNIT_BOX_OCCLUDER,
+            offset: new THREE.Vector3(0, -0.39, 0.048),
+            scale: new THREE.Vector3(0.09, 0.068, 0.21),
+          }
+        );
+      }
+
+      if (wearsTrousers) {
+        const pelvis = new THREE.Mesh(mensPelvisGeo, workMat);
+        pelvis.scale.set(0.93, 0.96, 0.93);
+        pelvis.position.y = 0.9;
+        bodyRoot.add(pelvis);
+      } else {
+        const skirt = new THREE.Mesh(midtownSkirtGeo, workMat);
+        bodyRoot.add(skirt);
+        const shopApron = new THREE.Mesh(foundryApronFemGeo, mats.leatherBrown);
+        bodyRoot.add(shopApron);
+      }
+
+      torsoPivot.position.set(0, 1.0, 0);
+      const bodice = new THREE.Mesh(countryBodiceGeo, topMat);
+      bodice.position.y = -1.0;
+      torsoPivot.add(bodice);
+
+      // Practical open-neck work collar + buttoned boiler-suit placket
+      const collar = new THREE.Mesh(collarFemGeo, topMat);
+      collar.position.set(0, 0.415, -0.002);
+      torsoPivot.add(collar);
+      for (let bi = 0; bi < 3; bi++) {
+        const btn = new THREE.Mesh(buttonGeo, mats.agedBrass);
+        btn.position.set(0, 0.305 - bi * 0.085, 0.145 - bi * 0.012);
+        torsoPivot.add(btn);
+      }
+
+      // Utility leather shop belt with brass buckle & side leather tool pouch
+      const belt = new THREE.Mesh(femBeltGeo, shoeMat);
+      belt.position.set(0, 0.018, 0);
+      const buckle = new THREE.Mesh(beltBuckleGeo, mats.agedBrass);
+      buckle.position.set(0, 0.018, 0.106);
+      const pouch = new THREE.Mesh(toolPouchGeo, mats.leatherBrown);
+      pouch.position.set(0.132, -0.025, 0.025);
+      pouch.rotation.y = 0.28;
+      torsoPivot.add(belt, buckle, pouch);
+
+      // Bib overalls with integrated shoulder straps & brass rivets on vb === 3
+      if (vb === 3) {
+        const bib = new THREE.Mesh(overallBibGeo, workMat);
+        bib.scale.set(0.88, 0.92, 0.92);
+        torsoPivot.add(bib);
+        for (const side of [-1, 1] as const) {
+          const stud = new THREE.Mesh(buttonGeo, mats.agedBrass);
+          stud.position.set(side * 0.072, 0.29, 0.138);
+          torsoPivot.add(stud);
+        }
+      }
+
+      headPivot.position.set(0, 0.488, 0.012);
+      populateSculptedMannequinHead(
+        headPivot,
+        true,
+        vb === 0 || vb === 2 ? 'marcel' : 'bun',
+        hairMatFem
+      );
+
+      if (vb === 0 || vb === 2) {
+        // Iconic 1930s knotted factory head-kerchief with sculpted crown bow knot
+        const kerchiefMat = vb === 0 ? mats.industrialSafetyRed : mats.industrialCoverall;
+        const kerchiefG = new THREE.Group();
+        const wrap = new THREE.Mesh(kerchiefWrapGeo, kerchiefMat);
+        const knotL = new THREE.Mesh(kerchiefKnotGeo, kerchiefMat);
+        knotL.position.set(0.022, 0.088, 0.068);
+        knotL.rotation.set(-0.22, 0.3, 0.45);
+        const knotR = new THREE.Mesh(kerchiefKnotGeo, kerchiefMat);
+        knotR.position.set(-0.022, 0.088, 0.068);
+        knotR.rotation.set(-0.22, -0.3, -0.45);
+        kerchiefG.add(wrap, knotL, knotR);
+        kerchiefG.position.set(0, 0.118, -0.014);
+        headPivot.add(kerchiefG);
+        rawSpecs.push({
+          parent: kerchiefG,
+          template: watchCapOccluder,
+          offset: new THREE.Vector3(0, 0.04, 0),
+        });
+      } else if (vb === 1) {
+        // Ribbed 1930s amber safety hard hat with pushed-up brass goggles
+        const helmetG = new THREE.Group();
+        const shell = new THREE.Mesh(hardHatGeo, mats.industrialHelmetAmber);
+        helmetG.add(shell);
+        attachSafetyGoggles(helmetG, 0.042, 0.118);
+        helmetG.position.set(0, 0.128, -0.01);
+        helmetG.rotation.set(-0.06, 0, 0.03);
+        headPivot.add(helmetG);
+        rawSpecs.push({
+          parent: helmetG,
+          template: hardHatOccluder,
+          offset: new THREE.Vector3(0, 0.045, 0),
+        });
+      } else {
+        // Machinist cloth visor cap with brass safety goggles
+        const capG = new THREE.Group();
+        const crown = new THREE.Mesh(flatCapCrownGeo, mats.industrialCoverall);
+        const peak = new THREE.Mesh(flatCapPeakGeo, mats.industrialCharcoal);
+        peak.position.set(0, -0.016, 0.088);
+        peak.rotation.x = 0.18;
+        capG.add(crown, peak);
+        capG.position.set(0, 0.178, -0.012);
+        capG.rotation.set(-0.04, 0, 0.05);
+        headPivot.add(capG);
+        rawSpecs.push({
+          parent: capG,
+          template: beretOccluder,
+          offset: new THREE.Vector3(0, 0, 0.01),
+        });
+      }
+
+      torsoPivot.add(headPivot);
+      bodyRoot.add(torsoPivot);
+
+      for (const [side, aPivot, fPivot, hPivot] of [
+        [1, armLPivot, forearmLPivot, handLPivot],
+        [-1, armRPivot, forearmRPivot, handRPivot],
+      ] as const) {
+        aPivot.position.set(side * 0.178, 0.365, 0);
+        fPivot.position.set(0, -0.265, 0);
+        hPivot.position.set(0, -0.235, 0);
+        const hand = new THREE.Mesh(
+          side === 1 ? handFLGeo : handFRGeo,
+          wearsGloves ? mats.leatherBrown : mats.porcelainSkin
+        );
+        hPivot.add(hand);
+
+        if (side === -1) {
+          attachIndustrialHandProp(hPivot, vb, rawSpecs);
+        }
+
+        fPivot.add(hPivot);
+        aPivot.add(fPivot);
+        torsoPivot.add(aPivot);
+
+        rawSpecs.push(
+          { parent: aPivot, template: upperArmF_Occ, offset: new THREE.Vector3(0, -0.135, 0) },
+          { parent: fPivot, template: forearmF_Occ, offset: new THREE.Vector3(0, -0.13, 0) }
+        );
+      }
+
+      rawSpecs.push(
+        {
+          parent: bodyRoot,
+          template: wearsTrousers ? tuxWaistOccluder : midtownSkirtOccluder,
+          offset: new THREE.Vector3(0, wearsTrousers ? 0.89 : 0.68, 0),
+        },
+        { parent: torsoPivot, template: gownBodiceOccluder, offset: new THREE.Vector3(0, 0.21, 0) },
+        { parent: headPivot, template: personHeadOccluder, offset: new THREE.Vector3(0, 0.095, 0) }
+      );
+    } else if (style === 'industrial_man') {
+      // 1930s Metropolis Industrial Zone Man: Steelworker/Riveter, Machinist, Foreman, Dockworker
+      const coverallMats = [
+        mats.industrialCoverall,
+        mats.industrialCharcoal,
+        mats.industrialOlive,
+        mats.countryDenim,
+      ];
+      const topMats = [
+        mats.industrialCoverall,
+        mats.countryChambray,
+        mats.industrialOlive,
+        mats.industrialCharcoal,
+      ];
+      const topMat = topMats[vb];
+      const trouserMat = coverallMats[vb];
+      const shoeMat = vb % 2 === 0 ? mats.leatherBlack : mats.leatherBrown;
+      const wearsFoundryApron = vb === 0 || vb === 3;
+      const wearsGloves = vb === 0 || vb === 2;
+      const isForeman = vb === 2;
+
+      armUpperMat = topMat;
+      armLowerMat = wearsGloves
+        ? mats.leatherBrown
+        : isForeman
+          ? topMat
+          : mats.porcelainSkin;
+      armSplitT = wearsGloves ? 0.64 : isForeman ? 1.0 : 0.44;
+      armCuffMat = topMat;
+      armTailoredSleeve = isForeman;
+      legMat = trouserMat;
+      legTrouserCuff = true;
+
+      for (const [side, tPivot, sPivot, ankPivot] of [
+        [1, thighLPivot, shinLPivot, ankleLPivot],
+        [-1, thighRPivot, shinRPivot, ankleRPivot],
+      ] as const) {
+        tPivot.position.set(side * 0.1, 0.89, 0);
+        sPivot.position.set(0, -0.43, 0);
+        ankPivot.position.set(0, -0.42, 0);
+        const shoe = new THREE.Mesh(workBootGeo, shoeMat);
+        shoe.position.set(0, -0.022, 0);
+        ankPivot.add(shoe);
+        sPivot.add(ankPivot);
+        tPivot.add(sPivot);
+        bodyRoot.add(tPivot);
+        shoeMeshes.push(shoe);
+
+        rawSpecs.push(
+          { parent: tPivot, template: legPrismOccluder, offset: new THREE.Vector3(0, -0.215, 0) },
+          { parent: sPivot, template: shinPrismOccluder, offset: new THREE.Vector3(0, -0.215, 0) },
+          {
+            parent: sPivot,
+            template: UNIT_BOX_OCCLUDER,
+            offset: new THREE.Vector3(0, -0.405, 0.055),
+            scale: new THREE.Vector3(0.098, 0.072, 0.235),
+          }
+        );
+      }
+
+      const pelvis = new THREE.Mesh(mensPelvisGeo, trouserMat);
+      pelvis.position.y = 0.91;
+      bodyRoot.add(pelvis);
+
+      torsoPivot.position.set(0, 0.96, 0);
+      const torso = new THREE.Mesh(
+        isForeman ? mensJacketTorsoGeo : mensShirtTorsoGeo,
+        topMat
+      );
+      torso.position.y = -0.96;
+      torsoPivot.add(torso);
+
+      // Work collar, brass buttons & foreman tie or machinist overalls
+      const collar = new THREE.Mesh(
+        collarMascGeo,
+        isForeman ? mats.countryApron : topMat
+      );
+      collar.position.set(0, 0.478, -0.002);
+      torsoPivot.add(collar);
+
+      if (isForeman) {
+        const tie = new THREE.Mesh(neckTieGeo, mats.industrialSafetyRed);
+        tie.position.set(0, 0.445, 0.132);
+        const lapL = new THREE.Mesh(notchLapelLGeo, topMat);
+        lapL.position.set(0.012, 0.19, 0.145);
+        const lapR = new THREE.Mesh(notchLapelRGeo, topMat);
+        lapR.position.set(-0.012, 0.19, 0.145);
+        torsoPivot.add(tie, lapL, lapR);
+      } else {
+        for (let bi = 0; bi < 4; bi++) {
+          const btn = new THREE.Mesh(buttonGeo, mats.agedBrass);
+          btn.position.set(0, 0.38 - bi * 0.088, 0.145 - bi * 0.008);
+          torsoPivot.add(btn);
+        }
+      }
+
+      if (wearsFoundryApron) {
+        // Heavy scarred leather foundry / boilermaker work apron + brass bib rivets
+        const apron = new THREE.Mesh(
+          foundryApronMascGeo,
+          vb === 0 ? mats.leatherBrown : mats.leatherBlack
+        );
+        bodyRoot.add(apron);
+        for (const side of [-1, 1] as const) {
+          const rivet = new THREE.Mesh(buttonGeo, mats.agedBrass);
+          rivet.position.set(side * 0.072, 0.36, 0.168);
+          torsoPivot.add(rivet);
+        }
+      } else if (vb === 1) {
+        // Heavy canvas machinist bib overalls (integrated shoulder straps) + brass clasps
+        const bib = new THREE.Mesh(overallBibGeo, trouserMat);
+        torsoPivot.add(bib);
+        for (const side of [-1, 1] as const) {
+          const stud = new THREE.Mesh(buttonGeo, mats.agedBrass);
+          stud.position.set(side * 0.082, 0.315, 0.144);
+          torsoPivot.add(stud);
+        }
+      }
+
+      // Heavy industrial leather tool belt with brass buckle & twin side utility pouches
+      const belt = new THREE.Mesh(beltGeo, mats.leatherBlack);
+      belt.position.set(0, 0.038, 0);
+      const buckle = new THREE.Mesh(beltBuckleGeo, mats.agedBrass);
+      buckle.position.set(0, 0.038, 0.134);
+      const pouchL = new THREE.Mesh(toolPouchGeo, mats.leatherBrown);
+      pouchL.position.set(0.168, 0.0, 0.02);
+      pouchL.rotation.y = 0.22;
+      const pouchR = new THREE.Mesh(toolPouchGeo, mats.leatherBrown);
+      pouchR.position.set(-0.168, 0.0, 0.02);
+      pouchR.rotation.y = -0.22;
+      torsoPivot.add(belt, buckle, pouchL, pouchR);
+
+      headPivot.position.set(0, 0.542, 0.012);
+      populateSculptedMannequinHead(headPivot, false, 'mens', hairMatMasc);
+
+      if (vb === 0 || vb === 2) {
+        // Sculpted ribbed 1930s industrial hard hat (riveted steel for steelworker, amber bakelite for foreman)
+        const helmetG = new THREE.Group();
+        const shell = new THREE.Mesh(
+          hardHatGeo,
+          vb === 0 ? mats.industrialHelmetSteel : mats.industrialHelmetAmber
+        );
+        helmetG.add(shell);
+        if (vb === 0) {
+          attachSafetyGoggles(helmetG, 0.044, 0.12);
+        }
+        helmetG.position.set(0, 0.135, -0.01);
+        helmetG.rotation.set(-0.05, 0, 0.04);
+        headPivot.add(helmetG);
+        rawSpecs.push({
+          parent: helmetG,
+          template: hardHatOccluder,
+          offset: new THREE.Vector3(0, 0.045, 0),
+        });
+      } else if (vb === 1) {
+        // Waxed-canvas machinist flat cap with pushed-up brass safety goggles
+        const capG = new THREE.Group();
+        const crown = new THREE.Mesh(flatCapCrownGeo, mats.industrialCharcoal);
+        const peak = new THREE.Mesh(flatCapPeakGeo, mats.leatherBlack);
+        peak.position.set(0, -0.016, 0.088);
+        peak.rotation.x = 0.18;
+        capG.add(crown, peak);
+        attachSafetyGoggles(capG, -0.014, 0.112);
+        capG.position.set(0, 0.184, -0.012);
+        capG.rotation.set(-0.04, 0, 0.05);
+        headPivot.add(capG);
+        rawSpecs.push({
+          parent: capG,
+          template: beretOccluder,
+          offset: new THREE.Vector3(0, 0, 0.01),
+        });
+      } else {
+        // Dockworker / boilermaker ribbed knit watch cap
+        const beanieG = new THREE.Group();
+        const beanie = new THREE.Mesh(watchCapGeo, mats.industrialCoverall);
+        beanieG.add(beanie);
+        beanieG.position.set(0, 0.132, -0.012);
+        beanieG.rotation.set(-0.1, 0, 0.04);
+        headPivot.add(beanieG);
+        rawSpecs.push({
+          parent: beanieG,
+          template: watchCapOccluder,
+          offset: new THREE.Vector3(0, 0.04, 0),
+        });
+      }
+
+      torsoPivot.add(headPivot);
+      bodyRoot.add(torsoPivot);
+
+      for (const [side, aPivot, fPivot, hPivot] of [
+        [1, armLPivot, forearmLPivot, handLPivot],
+        [-1, armRPivot, forearmRPivot, handRPivot],
+      ] as const) {
+        aPivot.position.set(side * 0.215, 0.425, 0);
+        fPivot.position.set(0, -0.285, 0);
+        hPivot.position.set(0, -0.255, 0);
+        const hand = new THREE.Mesh(
+          side === 1 ? handMLGeo : handMRGeo,
+          wearsGloves ? mats.leatherBrown : mats.porcelainSkin
+        );
+        hPivot.add(hand);
+
+        if (side === -1) {
+          attachIndustrialHandProp(hPivot, vb, rawSpecs);
+        }
+
+        fPivot.add(hPivot);
+        aPivot.add(fPivot);
+        torsoPivot.add(aPivot);
+
+        rawSpecs.push(
+          { parent: aPivot, template: upperArmM_Occ, offset: new THREE.Vector3(0, -0.145, 0) },
+          { parent: fPivot, template: forearmM_Occ, offset: new THREE.Vector3(0, -0.14, 0) }
+        );
+      }
+
+      rawSpecs.push(
+        {
+          parent: bodyRoot,
+          template: tuxWaistOccluder,
+          offset: new THREE.Vector3(0, 0.9, 0),
+          scale: new THREE.Vector3(1.08, 1.0, 0.74),
+        },
+        {
+          parent: torsoPivot,
+          template: tuxTorsoOccluder,
+          offset: new THREE.Vector3(0, 0.22, 0),
+          scale: new THREE.Vector3(1.06, 1.0, 0.72),
+        },
+        { parent: headPivot, template: personHeadOccluder, offset: new THREE.Vector3(0, 0.105, 0) }
       );
     } else {
       const isTux = style === 'tuxedo';
@@ -3647,8 +4389,9 @@ export function createPeopleGenerator(
     forearmRPivot.rotation.set(...pose.forearmRRot);
     handRPivot.rotation.set(...pose.handRRot);
 
+    const usesTrouserLegs = !isFeminine || (style === 'industrial_woman' && vb !== 2);
     if (style !== 'gown') {
-      const legScale = isFeminine ? 0.65 : 1.0;
+      const legScale = usesTrouserLegs ? 1.0 : 0.65;
       thighLPivot.rotation.set(
         pose.thighLRot[0] * legScale,
         pose.thighLRot[1],
@@ -3732,7 +4475,7 @@ export function createPeopleGenerator(
             pHip,
             pKnee,
             pAnkle,
-            isFeminine,
+            !usesTrouserLegs,
             legMat,
             legTrouserCuff,
             legStripeMat
@@ -4038,6 +4781,9 @@ export function createPeopleGenerator(
     idx: number
   ): PersonStyle {
     const parity = Math.abs(bx + bz + idx) % 2;
+    if (zone === 'industrial') {
+      return Math.abs(bx * 3 + bz * 5 + idx) % 3 === 0 ? 'industrial_woman' : 'industrial_man';
+    }
     if (zone === 'midtown') {
       return parity === 0 ? 'midtown_woman' : 'midtown_man';
     }

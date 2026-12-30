@@ -93,7 +93,7 @@ export function createIndustrialComplexGenerator(
     isPointInStreetcarClearance,
   } = ctx;
 
-  const { buildStreetlamp } = streetProps;
+  const { buildStreetlamp, placeStreetCrowdAndLetters } = streetProps;
   const {
     addGroundWithSubwayCutout,
     buildSubwayStation,
@@ -3232,6 +3232,72 @@ export function createIndustrialComplexGenerator(
       surfaceGroup.add(lamp);
       pushStaticPrismCaster(staticCasters, lampPoleOccluder, cx, cz, 0, lx, 2.94, lz);
       pushLightAnchor(lightAnchors, cx, cz, 0, lx, 5.8, lz, 0xd9a868, 0.42, 18, 1.95, bx * 3 + bz * 5 + li, false);
+    }
+
+    // Industrial Zone Workers (Steelworkers, Machinists, Foremen, Dockworkers) on open sidewalks & yard aprons
+    const rawIndustrialSpots =
+      role === 'yard'
+        ? [
+            { x: -27.2, z: -12.0, y: 0.14, rotY: 1.35 + rng() * 0.5, withLetter: false },
+            { x: 27.2, z: 12.0, y: 0.14, rotY: -1.65 + rng() * 0.5, withLetter: false },
+            { x: -12.0, z: 27.2, y: 0.14, rotY: 2.9 + rng() * 0.5, withLetter: false },
+            { x: 12.0, z: -27.2, y: 0.14, rotY: -0.25 + rng() * 0.5, withLetter: false },
+            { x: -4.0, z: 24.5, y: 0.2, rotY: 0.15 + rng() * 0.6, withLetter: false },
+            { x: 24.5, z: -3.5, y: 0.2, rotY: -1.4 + rng() * 0.6, withLetter: false },
+          ]
+        : [
+            { x: -27.2, z: -10.5, y: 0.14, rotY: 1.3 + rng() * 0.6, withLetter: false },
+            { x: 27.2, z: 10.5, y: 0.14, rotY: -1.6 + rng() * 0.6, withLetter: false },
+            { x: -17.5, z: 27.2, y: 0.14, rotY: 2.85 + rng() * 0.6, withLetter: false },
+            { x: 17.5, z: 27.2, y: 0.14, rotY: 3.15 + rng() * 0.5, withLetter: false },
+            { x: -17.5, z: -27.2, y: 0.14, rotY: -0.2 + rng() * 0.6, withLetter: false },
+            { x: 17.5, z: -27.2, y: 0.14, rotY: 0.2 + rng() * 0.5, withLetter: false },
+            { x: -27.2, z: 16.0, y: 0.14, rotY: 1.65 + rng() * 0.5, withLetter: false },
+            { x: 27.2, z: -16.0, y: 0.14, rotY: -1.25 + rng() * 0.5, withLetter: false },
+          ];
+    const filteredIndustrialSpots = rawIndustrialSpots.filter((s) => {
+      if (isRailSpine && Math.abs(s.x) < 14.5) return false;
+      if (
+        hasSubway &&
+        s.x >= MAIN_STAIR_MIN_X - 1.5 &&
+        s.x <= MAIN_STAIR_MAX_X + 1.5 &&
+        s.z >= MAIN_STAIR_TOP_Z - 1.5 &&
+        s.z <= MAIN_STAIR_BOT_Z + 1.5
+      ) {
+        return false;
+      }
+      if (hasSouthSubwayEntry && s.x >= 6.0 && s.x <= 20.5 && s.z >= -26.5 && s.z <= -18.5) {
+        return false;
+      }
+      return true;
+    });
+    if (filteredIndustrialSpots.length > 0) {
+      const startIdx = Math.abs(hashCoords(seed, bx, bz, 947)) % filteredIndustrialSpots.length;
+      const orderedIndustrialSpots = [
+        ...filteredIndustrialSpots.slice(startIdx),
+        ...filteredIndustrialSpots.slice(0, startIdx),
+      ];
+      placeStreetCrowdAndLetters(
+        surfaceGroup,
+        orderedIndustrialSpots,
+        bx,
+        bz,
+        cx,
+        cz,
+        0,
+        key,
+        blockName,
+        rng,
+        artifacts,
+        lightAnchors,
+        staticCasters,
+        {
+          zone: 'industrial',
+          maxCount: role === 'yard' ? 1 : 2,
+          colliders,
+          colliderPad: 0.85,
+        }
+      );
     }
 
     // Subway surface shadow casters

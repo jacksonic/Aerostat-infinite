@@ -571,6 +571,42 @@ export function createWaterfrontGenerator(
       for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
       flushWindowBatch(surfaceGroup, windowBatch);
 
+      // Industrial Wharf Dockworkers & Foremen along the concrete quay apron (clear of Pier 84 rail corridor & seawall)
+      const rawIndWharfSpots = isPierRoot
+        ? [
+            { x: -19.5, z: 29.6, y: 0.16, rotY: 0.25 + rng() * 0.6, withLetter: false },
+            { x: 19.5, z: 29.6, y: 0.16, rotY: -0.4 + rng() * 0.6, withLetter: false },
+            { x: -24.5, z: 14.5, y: 0.14, rotY: 1.1 + rng() * 0.6, withLetter: false },
+            { x: 15.0, z: 12.0, y: 0.14, rotY: -1.3 + rng() * 0.6, withLetter: false },
+          ]
+        : [
+            { x: -11.5, z: 29.6, y: 0.16, rotY: 0.2 + rng() * 0.6, withLetter: false },
+            { x: 11.5, z: 29.6, y: 0.16, rotY: -0.35 + rng() * 0.6, withLetter: false },
+            { x: -21.0, z: 29.6, y: 0.16, rotY: 0.45 + rng() * 0.6, withLetter: false },
+            { x: 21.0, z: 29.6, y: 0.16, rotY: -0.5 + rng() * 0.6, withLetter: false },
+          ];
+      const indWharfStart = Math.abs(hashCoords(seed, bx, bz, 953)) % rawIndWharfSpots.length;
+      const orderedIndWharfSpots = [
+        ...rawIndWharfSpots.slice(indWharfStart),
+        ...rawIndWharfSpots.slice(0, indWharfStart),
+      ];
+      placeStreetCrowdAndLetters(
+        surfaceGroup,
+        orderedIndWharfSpots,
+        bx,
+        bz,
+        cx,
+        cz,
+        0,
+        key,
+        isPierRoot ? 'Pier 84 · Metropolis Ore Terminal Approach' : 'Metropolis Industrial Wharf',
+        rng,
+        artifacts,
+        lightAnchors,
+        staticCasters,
+        { zone: 'industrial', maxCount: 1, colliders, colliderPad: 0.85 }
+      );
+
       const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } = finalizeBlockShadowMesh(staticCasters);
       const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
       const boundingBox = new THREE.Box3(
