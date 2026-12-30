@@ -2319,16 +2319,15 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   addDetailedRailing(shipCx + 13.1, 13.3, aftZ - 16.1, shipCx + 13.1, 13.3, aftZ + 16.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
   addDetailedRailing(shipCx - 13.1, 13.3, aftZ + 16.0, shipCx + 13.1, 13.3, aftZ + 16.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
 
-  // Tier 2 NE Balcony Landing (grounded on structural steel column!) connecting reoriented Exterior Flight 2 -> Tier 2 Promenade & Flight 3!
-  addBox(1.8, 0.24, 3.0, shipCx + 10.1, 17.0, 363.5, shipDeckMat, 6);
-  addBox(0.28, 3.7, 0.28, shipCx + 10.72, 15.15, 362.18, shipSuperMat, 4); // Structural corner stanchion down to Boat Deck!
-  floors.push({ minX: shipCx + 9.2, maxX: shipCx + 10.9, minZ: 362.0, maxZ: 365.2, y: 17.1 });
-  // Organized Tier 2 Promenade & NE Balcony Railings (cleanly open at Flight 2 west entry & Flight 3 east exit!)
+  // Tier 2 NE Balcony Landing (grounded on structural steel column!) connecting Exterior Flight 2 -> Tier 2 Promenade!
+  addBox(1.6, 0.24, 3.0, shipCx + 10.0, 17.0, 363.5, shipDeckMat, 6);
+  addBox(0.28, 3.7, 0.28, shipCx + 10.6, 15.15, 362.18, shipSuperMat, 4); // Structural corner stanchion down to Boat Deck!
+  floors.push({ minX: shipCx + 9.2, maxX: shipCx + 10.8, minZ: 362.0, maxZ: 365.2, y: 17.1 });
+  // Organized Tier 2 Promenade & NE Balcony Railings (closed continuously along Starboard; open on Port z ∈ [365.0, 367.25] for Bridge Flight 3!)
   addDetailedRailing(shipCx - 10.6, 17.1, 364.85, shipCx + 9.15, 17.1, 364.85, { railH: 1.04, postStep: 2.2, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  addDetailedRailing(shipCx + 9.3, 17.1, 362.05, shipCx + 10.8, 17.1, 362.05, { railH: 1.04, postStep: 1.5, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  addDetailedRailing(shipCx + 10.8, 17.1, 362.05, shipCx + 10.8, 17.1, 365.05, { railH: 1.04, postStep: 1.5, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  addDetailedRailing(shipCx - 10.6, 17.1, 364.85, shipCx - 10.6, 17.1, 389.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  addDetailedRailing(shipCx + 10.6, 17.1, 367.25, shipCx + 10.6, 17.1, 389.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx + 9.3, 17.1, 362.05, shipCx + 10.6, 17.1, 362.05, { railH: 1.04, postStep: 1.5, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx + 10.6, 17.1, 362.05, shipCx + 10.6, 17.1, 389.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx - 10.6, 17.1, 367.25, shipCx - 10.6, 17.1, 389.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
   addDetailedRailing(shipCx - 10.6, 17.1, 389.0, shipCx + 10.6, 17.1, 389.0, { railH: 1.04, postStep: 2.4, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
 
   // --- WALKABLE PANORAMIC NAVIGATION BRIDGE & WHEELHOUSE INTERIOR (y = 21.0..24.3m) ---
@@ -2361,9 +2360,9 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     rightRail: false, // South edge sits cleanly flush against the solid Aft Wheelhouse mahogany bulkhead!
   });
 
-  // Full 32m Bridge Wing Deck + Starboard Flight 3 Landing Apron + Teak Wheelhouse Floor (cut cleanly around Interior Stair #3!)
+  // Full 32m Bridge Wing Deck + Port Flight 3 Landing Apron + Teak Wheelhouse Floor (cut cleanly around Interior Stair #3!)
   addSlabWithOpening(shipCx - halfBeam, shipCx + halfBeam, aftZ - 8.6, whMaxZ + 0.1, brY - 0.02, 0.32, st3Hx0, st3Hx1, st3Hz0, st3Hz1, shipDeckMat, undefined, true);
-  addBox(2.4, 0.32, 2.7, shipCx + 14.8, brY - 0.16, 366.15, shipDeckMat, 6);
+  addBox(2.4, 0.32, 2.7, shipCx - 14.8, brY - 0.16, 366.15, shipDeckMat, 6);
   addSlabWithOpening(whMinX + 0.2, whMaxX - 0.2, whMinZ + 0.2, whMaxZ - 0.2, whFloorY, 0.06, st3Hx0, st3Hx1, st3Hz0, st3Hz1, cabinFloorMat, whFloorY);
   // Organized Stair #3 brass guardrails inside Wheelhouse placed 10cm OUTSIDE opening (open on East top exit x = st3Hx1!)
   addDetailedRailing(st3Hx0 - 0.1, whFloorY, st3Hz0 - 0.1, st3Hx1, whFloorY, st3Hz0 - 0.1, { railH: 0.96, postStep: 1.4, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
@@ -2461,12 +2460,12 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   addBox(0.24, 0.08, 0.14, radX + 0.1, whFloorY + 0.9, radZ - 0.28, brassMat, 2);
   colliders.push({ minX: radX - 1.2, maxX: radX + 1.2, minZ: radZ - 0.62, maxZ: radZ + 0.62, minY: whFloorY, maxY: whFloorY + 1.7 });
 
-  // Organized Front Bridge Dodger & Bridge-Wing Perimeter Railings (split cleanly around Wheelhouse & open at Flight 3 landing!)
-  addBox(29.8, 1.15, 0.24, shipCx - 1.1, brY + 0.58, aftZ - 8.55, shipSuperMat, 10);
-  addBox(29.8, 0.08, 0.3, shipCx - 1.1, brY + 1.18, aftZ - 8.55, mahoganyMat, 10);
-  addDetailedRailing(shipCx - halfBeam + 0.2, brY, aftZ - 8.55, shipCx - halfBeam + 0.2, brY, whMaxZ + 0.05, { railH: 1.06, postStep: 1.6, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  addDetailedRailing(shipCx + halfBeam - 0.2, brY, 364.85, shipCx + halfBeam - 0.2, brY, whMaxZ + 0.05, { railH: 1.06, postStep: 1.8, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
-  addDetailedRailing(shipCx + 14.0, brY, 364.85, shipCx + halfBeam - 0.2, brY, 364.85, { railH: 1.06, postStep: 1.2, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  // Organized Front Bridge Dodger & Bridge-Wing Perimeter Railings (split cleanly around Wheelhouse & open at PORT Flight 3 landing!)
+  addBox(29.8, 1.15, 0.24, shipCx + 1.1, brY + 0.58, aftZ - 8.55, shipSuperMat, 10);
+  addBox(29.8, 0.08, 0.3, shipCx + 1.1, brY + 1.18, aftZ - 8.55, mahoganyMat, 10);
+  addDetailedRailing(shipCx - halfBeam + 0.2, brY, 364.85, shipCx - halfBeam + 0.2, brY, whMaxZ + 0.05, { railH: 1.06, postStep: 1.8, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx - halfBeam + 0.2, brY, 364.85, shipCx - 14.0, brY, 364.85, { railH: 1.06, postStep: 1.2, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
+  addDetailedRailing(shipCx + halfBeam - 0.2, brY, aftZ - 8.55, shipCx + halfBeam - 0.2, brY, whMaxZ + 0.05, { railH: 1.06, postStep: 1.6, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
   // South Bridge-Wing railings cleanly split on Port & Starboard wings (never clipping through Aft Wheelhouse wall!)
   addDetailedRailing(shipCx - halfBeam + 0.2, brY, whMaxZ + 0.05, whMinX - 0.05, brY, whMaxZ + 0.05, { railH: 1.06, postStep: 2.0, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
   addDetailedRailing(whMaxX + 0.05, brY, whMaxZ + 0.05, shipCx + halfBeam - 0.2, brY, whMaxZ + 0.05, { railH: 1.06, postStep: 2.0, postMat: shipSuperMat, topMat: mahoganyMat, midMat: shipSuperMat, addCollider: true });
@@ -2476,18 +2475,18 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     addCyl(0.24, 0.24, 0.18, 10, wxWing, brY + 1.18, aftZ - 7.3, brassMat);
     addCyl(0.42, 0.42, 0.14, 10, shipCx + sgn * 10.6, brY + 0.68, aftZ - 8.38, lifeRingMat, Math.PI * 0.5, 0, 0);
   }
-  colliders.push({ minX: shipCx - halfBeam, maxX: shipCx + 13.8, minZ: aftZ - 8.75, maxZ: aftZ - 8.35, minY: brY - 0.2, maxY: brY + 1.4 });
+  colliders.push({ minX: shipCx - 13.8, maxX: shipCx + halfBeam, minZ: aftZ - 8.75, maxZ: aftZ - 8.35, minY: brY - 0.2, maxY: brY + 1.4 });
   addBox(0.55, 0.55, 0.55, shipCx - halfBeam + 0.3, brY + 1.35, aftZ - 8.4, navRedMat, 2);
   addBox(0.55, 0.55, 0.55, shipCx + halfBeam - 0.3, brY + 1.35, aftZ - 8.4, navGreenMat, 2);
 
-  // Port & Starboard Navigation Bridge Wings & Flight 3 Top Landing floors
+  // Port & Starboard Navigation Bridge Wings & Port Flight 3 Top Landing floors
   floors.push(
     { minX: shipCx - halfBeam + 0.3, maxX: whMinX + 0.35, minZ: aftZ - 8.6, maxZ: whMaxZ + 0.1, y: brY },
     { minX: whMaxX - 0.35, maxX: shipCx + halfBeam - 0.3, minZ: aftZ - 8.6, maxZ: whMaxZ + 0.1, y: brY },
-    { minX: shipCx + 13.8, maxX: shipCx + halfBeam - 0.3, minZ: 364.8, maxZ: aftZ - 8.4, y: brY }
+    { minX: shipCx - halfBeam + 0.3, maxX: shipCx - 13.8, minZ: 364.8, maxZ: aftZ - 8.4, y: brY }
   );
 
-  // Reoriented, Zero-Collision Exterior Starboard Companionway Stairs (Flights 1, 2, 3) with real treads, nosings & clean handrails!
+  // Reoriented, Zero-Collision Exterior Companionway Stairs (Flights 1 & 2 Starboard, Flight 3 moved to Port side!)
   // Flight 1: Main Deck (9.2m) -> Tier 1 Boat Deck (13.3m), climbing South (+Z) into NE Boat Deck opening
   addShipStairFlight({
     minX: shipCx + 10.5,
@@ -2512,14 +2511,14 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     yHigh: 17.1,
     steps: 14,
   });
-  // Flight 3: Tier 2 Starboard Promenade (17.1m) -> Starboard Bridge Wing Landing (21.0m), climbing EAST (+X) clear of Tier 3 wall!
+  // Flight 3: Tier 2 Port Promenade (17.1m) -> Port Bridge Wing Landing (21.0m), climbing WEST (-X) completely clear of starboard stairs & pier!
   addShipStairFlight({
-    minX: shipCx + 9.2,
-    maxX: shipCx + 14.2,
+    minX: shipCx - 14.2,
+    maxX: shipCx - 9.2,
     minZ: 365.1,
     maxZ: 367.1,
     axis: 'x',
-    dir: 1,
+    dir: -1,
     yLow: 17.1,
     yHigh: brY,
     steps: 14,
