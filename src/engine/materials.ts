@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { WaterShaderMode } from '../types/world';
 import { mulberry32 } from '../utils/prng';
 import { CountryTextureSet, createCountryTextures } from './countryTextures';
+import { PORCELAIN_SKIN_HEX, createMannequinFaceTextures } from './generators/peopleFace';
 
 export const CITY_FADE_START = 118;
 export const CITY_FADE_END = 206;
@@ -68,6 +69,8 @@ export interface MaterialLibrary {
   silkIvory: THREE.MeshPhysicalMaterial;
   furStole: THREE.MeshStandardMaterial;
   porcelainSkin: THREE.MeshStandardMaterial;
+  porcelainFaceFem: THREE.MeshStandardMaterial;
+  porcelainFaceMasc: THREE.MeshStandardMaterial;
   mannequinLip: THREE.MeshStandardMaterial;
   mannequinBrow: THREE.MeshStandardMaterial;
   mannequinBlush: THREE.MeshStandardMaterial;
@@ -3785,8 +3788,34 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
 
   const porcelainSkin = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd5baa3,
-      roughness: 0.44,
+      color: PORCELAIN_SKIN_HEX,
+      roughness: 0.45,
+      metalness: 0.03,
+    })
+  );
+
+  const femFaceTex = createMannequinFaceTextures(true);
+  if (femFaceTex.map) regTex(femFaceTex.map);
+  if (femFaceTex.roughnessMap) regTex(femFaceTex.roughnessMap);
+  const porcelainFaceFem = regMat(
+    new THREE.MeshStandardMaterial({
+      color: femFaceTex.map ? 0xffffff : PORCELAIN_SKIN_HEX,
+      map: femFaceTex.map ?? undefined,
+      roughnessMap: femFaceTex.roughnessMap ?? undefined,
+      roughness: femFaceTex.roughnessMap ? 1.0 : 0.45,
+      metalness: 0.03,
+    })
+  );
+
+  const mascFaceTex = createMannequinFaceTextures(false);
+  if (mascFaceTex.map) regTex(mascFaceTex.map);
+  if (mascFaceTex.roughnessMap) regTex(mascFaceTex.roughnessMap);
+  const porcelainFaceMasc = regMat(
+    new THREE.MeshStandardMaterial({
+      color: mascFaceTex.map ? 0xffffff : PORCELAIN_SKIN_HEX,
+      map: mascFaceTex.map ?? undefined,
+      roughnessMap: mascFaceTex.roughnessMap ?? undefined,
+      roughness: mascFaceTex.roughnessMap ? 1.0 : 0.45,
       metalness: 0.03,
     })
   );
@@ -6722,6 +6751,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     silkIvory,
     furStole,
     porcelainSkin,
+    porcelainFaceFem,
+    porcelainFaceMasc,
     mannequinLip,
     mannequinBrow,
     mannequinBlush,
