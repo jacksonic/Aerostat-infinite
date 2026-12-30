@@ -210,26 +210,30 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     c.strokeStyle = '#8a4226';
     c.lineWidth = 6;
     c.strokeRect(5, 5, w - 10, h - 10);
+    c.strokeStyle = 'rgba(232,223,200,0.35)';
+    c.lineWidth = 1.5;
+    c.strokeRect(12, 12, w - 24, h - 24);
     c.fillStyle = fgHex;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.font = `bold ${Math.round(h * 0.34)}px "Cinzel", Georgia, serif`;
-    c.fillText(text, w * 0.5, sub ? h * 0.38 : h * 0.52);
+    c.fillText(text, w * 0.5, sub ? h * 0.38 : h * 0.52, w - 40);
     if (sub) {
-      c.fillStyle = '#bfb39a';
+      c.fillStyle = '#d0c4ab';
       c.font = `600 ${Math.round(h * 0.17)}px sans-serif`;
-      c.fillText(sub, w * 0.5, h * 0.74);
+      c.fillText(sub, w * 0.5, h * 0.74, w - 40);
     }
     const tex = regTex(new THREE.CanvasTexture(canvas));
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
     return regMat(
       new THREE.MeshStandardMaterial({
         map: tex,
-        roughness: 0.76,
+        roughness: 0.68,
         metalness: 0.14,
-        emissive: 0x241c12,
+        emissive: 0x453928,
         emissiveMap: tex,
-        emissiveIntensity: 0.11,
+        emissiveIntensity: 0.3,
       })
     );
   };
@@ -538,6 +542,28 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     rz = 0
   ) => {
     const g = applyBoxWorldUVs(new THREE.BoxGeometry(w, h, d), w, h, d, refU);
+    tmpGeos.push(g);
+    const m = new THREE.Mesh(g, mat);
+    m.position.set(wx, wy, wz);
+    m.rotation.set(rx, ry, rz);
+    m.receiveShadow = true;
+    bakeGroup.add(m);
+  };
+
+  // Unit-UV box helper (0..1 per face) for non-tiling pier/ship signage, charts & instrument dials
+  const addSignBox = (
+    w: number,
+    h: number,
+    d: number,
+    wx: number,
+    wy: number,
+    wz: number,
+    mat: THREE.Material,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ) => {
+    const g = new THREE.BoxGeometry(w, h, d);
     tmpGeos.push(g);
     const m = new THREE.Mesh(g, mat);
     m.position.set(wx, wy, wz);
@@ -969,7 +995,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     }
   }
   // Bold Coal Loader Sign facing East toward the yard
-  addBox(0.18, 1.9, 7.2, railX + 6.72, 7.8, loaderZ, coalSignMat, 8);
+  addSignBox(0.18, 1.9, 7.2, railX + 6.72, 7.8, loaderZ, coalSignMat);
   // Dim overhead loading lamp under tipple
   lightAnchors.push({
     worldPos: new THREE.Vector3(railX + 2.2, 5.5, loaderZ),
@@ -1142,7 +1168,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   addBox(0.8, 8.4, 0.8, INDUSTRIAL_PIER_MAX_X - 1.0, INDUSTRIAL_PIER_DECK_Y + 4.2, 109.0, steelDarkMat, 6);
   addBox(pierW - 1.2, 1.3, 0.85, INDUSTRIAL_PIER_CENTER_X, INDUSTRIAL_PIER_DECK_Y + 7.9, 109.0, steelDarkMat, 10);
   addBox(pierW - 1.2, 0.25, 0.88, INDUSTRIAL_PIER_CENTER_X, INDUSTRIAL_PIER_DECK_Y + 7.25, 109.0, safetyYellowMat, 10);
-  addBox(12.5, 2.5, 0.24, INDUSTRIAL_PIER_CENTER_X + 3.2, INDUSTRIAL_PIER_DECK_Y + 8.0, 108.52, pierSignMat, 12);
+  addSignBox(12.5, 2.5, 0.24, INDUSTRIAL_PIER_CENTER_X + 3.2, INDUSTRIAL_PIER_DECK_Y + 8.0, 108.52, pierSignMat);
   addBox(0.45, 0.45, 0.45, INDUSTRIAL_PIER_MIN_X + 1.0, INDUSTRIAL_PIER_DECK_Y + 8.65, 109.0, amberBeaconMat, 2);
   addBox(0.45, 0.45, 0.45, INDUSTRIAL_PIER_MAX_X - 1.0, INDUSTRIAL_PIER_DECK_Y + 8.65, 109.0, amberBeaconMat, 2);
   pushBoxCaster(INDUSTRIAL_PIER_CENTER_X, INDUSTRIAL_PIER_DECK_Y + 7.9, 109.0, pierW - 1.2, 1.5, 0.85);
@@ -1670,9 +1696,9 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   // Sheer trim & painted ship nameplates
   addBox(0.18, 0.36, 224.0, shipCx + halfBeam + 0.08, deckY - 0.5, 268.0, shipSuperMat, 10);
   addBox(0.18, 0.36, 224.0, shipCx - halfBeam - 0.08, deckY - 0.5, 268.0, shipSuperMat, 10);
-  addBox(0.18, 2.2, 14.0, shipCx + halfBeam + 0.12, deckY - 2.4, 188.0, shipNameMat, 14);
-  addBox(0.18, 2.2, 14.0, shipCx - halfBeam - 0.12, deckY - 2.4, 188.0, shipNameMat, 14);
-  addBox(0.18, 2.2, 14.0, shipCx + halfBeam + 0.12, deckY - 2.4, 362.0, shipNameMat, 14);
+  addSignBox(0.18, 2.2, 14.0, shipCx + halfBeam + 0.12, deckY - 2.4, 188.0, shipNameMat);
+  addSignBox(0.18, 2.2, 14.0, shipCx - halfBeam - 0.12, deckY - 2.4, 188.0, shipNameMat);
+  addSignBox(0.18, 2.2, 14.0, shipCx + halfBeam + 0.12, deckY - 2.4, 362.0, shipNameMat);
   for (const sgn of [-1, 1]) {
     addBox(0.85, 2.8, 1.8, shipCx + sgn * 10.6, 5.8, bowZ + 20.0, steelRustMat, 4);
   }
@@ -2183,7 +2209,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   // Crimson woven saloon rug, Captain's Mahogany Writing Desk, Coffee Table, Brass Globe & Lounge Settee (Port)
   addBox(4.2, 0.02, 7.6, shipCx - 7.6, t2Y + 0.015, 372.0, bunkWoolMat, 6);
   addBox(2.4, 0.84, 1.15, shipCx - 7.8, t2Y + 0.42, 368.2, mahoganyMat, 6);
-  addBox(1.4, 0.03, 0.85, shipCx - 7.8, t2Y + 0.86, 368.2, chartMat, 4);
+  addSignBox(1.4, 0.03, 0.85, shipCx - 7.8, t2Y + 0.86, 368.2, chartMat);
   addCyl(0.06, 0.1, 0.38, 6, shipCx - 8.6, t2Y + 1.03, 368.0, brassMat);
   addCyl(0.12, 0.2, 0.14, 8, shipCx - 8.6, t2Y + 1.24, 368.0, gaugeGlowMat);
   // Mahogany coffee table & brass ship's globe in front of Captain's settee
@@ -2274,7 +2300,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     addBox(15.6, 0.2, 0.22, shipCx, 20.68, bzT3, shipSuperMat, 8);
   }
   addBox(15.5, 0.92, 0.08, shipCx, t3Y + 0.46, t3MaxZ - t3T - 0.04, mahoganyMat, 8);
-  addBox(3.4, 1.6, 0.08, shipCx - 0.5, t3Y + 1.85, t3MaxZ - t3T - 0.06, chartMat, 4); // Framed Atlantic wall chart
+  addSignBox(3.4, 1.6, 0.08, shipCx - 0.5, t3Y + 1.85, t3MaxZ - t3T - 0.06, chartMat); // Framed Atlantic wall chart
   addCyl(0.08, 0.08, 3.6, 8, shipCx + 3.0, t3Y + 1.8, 369.15, brassMat); // Brass voice-tube pipe aligned up to Wheelhouse!
   addCyl(0.14, 0.2, 0.16, 8, shipCx, 20.65, 370.2, brassMat);
   addCyl(0.09, 0.09, 0.12, 6, shipCx, 20.53, 370.2, warmWinMat);
@@ -2286,7 +2312,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   colliders.push({ minX: shipCx - 7.6, maxX: shipCx - 6.0, minZ: 377.2, maxZ: 380.8, minY: t3Y, maxY: t3Y + 1.2 });
   // Starboard Radio & Weather Plotting Room (plotting table aft-starboard, clear of North & Starboard doorways!)
   addBox(2.8, 0.92, 1.5, shipCx + 5.2, t3Y + 0.46, 379.5, mahoganyMat, 6);
-  addBox(2.3, 0.03, 1.15, shipCx + 5.2, t3Y + 0.94, 379.5, chartMat, 4);
+  addSignBox(2.3, 0.03, 1.15, shipCx + 5.2, t3Y + 0.94, 379.5, chartMat);
   addBox(2.6, 2.0, 0.85, shipCx + 5.2, t3Y + 1.0, 376.4, steelDarkMat, 6); // Shortwave radio rack
   addBox(0.6, 0.35, 0.08, shipCx + 4.6, t3Y + 1.45, 375.94, gaugeGlowMat, 2);
   addBox(0.6, 0.35, 0.08, shipCx + 5.8, t3Y + 1.45, 375.94, warmWinMat, 2);
@@ -2427,7 +2453,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     const tx = shipCx + sgn * 1.65;
     addCyl(0.11, 0.22, 1.08, 8, tx, whFloorY + 0.54, helmZ, brassMat);
     addCyl(0.3, 0.3, 0.22, 12, tx, whFloorY + 1.24, helmZ, brassMat, 0, 0, Math.PI * 0.5);
-    addBox(0.26, 0.44, 0.44, tx, whFloorY + 1.24, helmZ, telegraphDialMat, 2);
+    addSignBox(0.26, 0.44, 0.44, tx, whFloorY + 1.24, helmZ, telegraphDialMat);
     addBox(0.06, 0.42, 0.05, tx + sgn * 0.16, whFloorY + 1.46, helmZ - 0.08, brassMat, 2, 0.35, 0, 0);
   }
   // Captain's helmsman chair, brass speaking tube & mahogany binocular box
@@ -2444,7 +2470,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   const chartX = shipCx + 5.2;
   const chartZ = whMaxZ - 1.1;
   addBox(2.3, 0.96, 1.25, chartX, whFloorY + 0.48, chartZ, mahoganyMat, 6);
-  addBox(1.95, 0.03, 1.02, chartX, whFloorY + 0.98, chartZ, chartMat, 4);
+  addSignBox(1.95, 0.03, 1.02, chartX, whFloorY + 0.98, chartZ, chartMat);
   addBox(0.55, 0.02, 0.08, chartX - 0.4, whFloorY + 1.0, chartZ + 0.2, brassMat, 2, 0, 0.28, 0);
   addCyl(0.04, 0.08, 0.42, 6, chartX + 0.85, whFloorY + 1.18, chartZ - 0.32, brassMat);
   addCyl(0.12, 0.2, 0.14, 8, chartX + 0.85, whFloorY + 1.4, chartZ - 0.32, gaugeGlowMat);

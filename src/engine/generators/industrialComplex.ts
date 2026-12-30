@@ -579,43 +579,56 @@ export function createIndustrialComplexGenerator(
     )
   );
 
-  // Cached painted factory fascia signage
+  // Cached painted factory & warehouse fascia signage
   const signCache = new Map<string, THREE.MeshStandardMaterial>();
   const getFactorySignMat = (
     title: string,
     subtitle: string,
     bg = '#242930',
-    fg = '#e6dec8',
+    fg = '#ece4ce',
     accent = '#c45b2c'
   ): THREE.MeshStandardMaterial => {
-    const k = `${title}|${subtitle}|${bg}`;
+    const k = `${title}|${subtitle}|${bg}|${accent}`;
     const existing = signCache.get(k);
     if (existing) return existing;
-    const [canvas, c] = makeCanvas(512, 128);
+    const [canvas, c] = makeCanvas(768, 192);
     c.fillStyle = bg;
-    c.fillRect(0, 0, 512, 128);
+    c.fillRect(0, 0, 768, 192);
+    // Double industrial painted border & corner rivet bolts
     c.strokeStyle = accent;
-    c.lineWidth = 6;
-    c.strokeRect(6, 6, 500, 116);
+    c.lineWidth = 8;
+    c.strokeRect(8, 8, 752, 176);
+    c.strokeStyle = 'rgba(236,228,206,0.38)';
+    c.lineWidth = 2;
+    c.strokeRect(19, 19, 730, 154);
+    c.fillStyle = 'rgba(20,22,26,0.65)';
+    for (const rx of [28, 740]) {
+      for (const ry of [28, 164]) {
+        c.beginPath();
+        c.arc(rx, ry, 4.5, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
     c.fillStyle = fg;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.font = 'bold 34px "Cinzel", Georgia, serif';
-    c.fillText(title, 256, 48);
-    c.fillStyle = '#c8bca2';
-    c.font = '600 18px sans-serif';
-    c.fillText(subtitle, 256, 92);
+    c.font = 'bold 52px "Cinzel", Georgia, serif';
+    c.fillText(title, 384, 72, 688);
+    c.fillStyle = '#d4c8ae';
+    c.font = '600 26px sans-serif';
+    c.fillText(subtitle, 384, 136, 688);
     const tex = regTex(new THREE.CanvasTexture(canvas));
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
     const mat = regMat(
       mats.applyDistanceFade(
         new THREE.MeshStandardMaterial({
           map: tex,
-          roughness: 0.76,
+          roughness: 0.68,
           metalness: 0.14,
-          emissive: 0x261d12,
+          emissive: 0x453928,
           emissiveMap: tex,
-          emissiveIntensity: 0.1,
+          emissiveIntensity: 0.3,
         })
       )
     );
@@ -773,6 +786,28 @@ export function createIndustrialComplexGenerator(
       rz = 0
     ) => {
       const g = applyBoxWorldUVs(new THREE.BoxGeometry(w, h, d), w, h, d, refU);
+      tmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      m.rotation.set(rx, ry, rz);
+      m.receiveShadow = true;
+      bakeGroup.add(m);
+    };
+
+    // Unit-UV box helper (0..1 per face) for non-tiling painted signage & instrument panels
+    const addSignBox = (
+      w: number,
+      h: number,
+      d: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g = new THREE.BoxGeometry(w, h, d);
       tmpGeos.push(g);
       const m = new THREE.Mesh(g, mat);
       m.position.set(px, py, pz);
@@ -1547,7 +1582,7 @@ export function createIndustrialComplexGenerator(
       // Cast-iron beam platform scale
       addBox(1.15, 0.14, 1.35, px, baseY + 0.07, pz, blastSteelMat, 4);
       addBox(0.16, 1.32, 0.16, px, baseY + 0.72, pz - 0.55, structSteelMat, 2);
-      addBox(0.55, 0.18, 0.24, px, baseY + 1.35, pz - 0.55, gaugePanelMat, 2);
+      addSignBox(0.55, 0.18, 0.24, px, baseY + 1.35, pz - 0.55, gaugePanelMat);
       // Slanted wooden two-wheel sack hand-truck beside the scale
       addBox(0.58, 1.25, 0.1, px + 1.15, baseY + 0.65, pz, mats.weatheredWood, 2, -0.25, 0, 0);
       addBox(0.62, 0.06, 0.46, px + 1.15, baseY + 0.08, pz + 0.3, structSteelMat, 2);
@@ -1681,7 +1716,7 @@ export function createIndustrialComplexGenerator(
         // Interior refractory molten-iron runner channels, slag ladle car, aisle striping, gauge panel, workbench & oil spills!
         addFloorAisleStripes(-14.5, -10.6, 10.5, 2.1, false, 0.2);
         addBox(0.28, 1.35, 1.5, -24.72, 1.75, -11.5, blastSteelMat, 4);
-        addBox(0.08, 0.95, 1.25, -24.54, 1.85, -11.5, gaugePanelMat, 2);
+        addSignBox(0.08, 0.95, 1.25, -24.54, 1.85, -11.5, gaugePanelMat);
         addBox(12.0, 0.24, 1.4, -16.5, 0.32, -14.0, mats.sootConcrete, 6);
         addBox(11.4, 0.12, 0.55, -16.5, 0.46, -14.0, furnaceGlowMat, 4);
         addCyl(1.4, 1.15, 2.2, 8, -21.0, 1.65, -18.5, blastSteelMat);
@@ -1716,12 +1751,13 @@ export function createIndustrialComplexGenerator(
           { face: 'E', offset: 10.0, width: 4.8, height: 4.4 },
           { face: 'S', offset: 0.0, width: 5.2, height: 4.4 },
         ]);
-        // Rooftop clerestory monitor + exhaust turbine cowls + exterior caged ladder
+        // Rooftop clerestory monitor + exhaust turbine cowls + exterior caged ladder (clear of fascia sign!)
         addSolidBox(11.0, 3.6, 36.0, -14.0, 0.14 + hallH + 0.5, 2.0, corrugatedSteelMat, { refU: 10, addSky: true });
         addRoofVentRow(-14.0, 0.14 + hallH + 4.1, 2.0, 5, 6.8, true);
-        addWallCagedLadder(-21.5, 0.14, 0.14 + hallH, 23.18, 'S');
+        addWallCagedLadder(-23.6, 0.14, 0.14 + hallH, 23.18, 'S');
         addWindowsGrid(windowBatch, hallW, hallH, hallD, 0.14, rng, false, -14.0, 2.0, (_px, py) => py < 5.2);
-        addBox(16.0, 3.4, 0.18, -14.0, 13.8, 23.22, getFactorySignMat('METROPOLIS STEEL', 'POWERHOUSE & TURBINES'), 16);
+        addBox(16.5, 3.8, 0.1, -14.0, 13.8, 23.13, structSteelMat, 8);
+        addSignBox(16.0, 3.4, 0.1, -14.0, 13.8, 23.24, getFactorySignMat('METROPOLIS STEEL', 'POWERHOUSE & TURBINES'));
 
         // Interior: Two massive 1930s Steam Turbo-Generator Units on hazard-trimmed pedestals, Lube Pumps, Switchboards & Oil Spills!
         addFloorAisleStripes(-7.8, 2.0, 33.0, 2.4, true, 0.2);
@@ -1741,7 +1777,7 @@ export function createIndustrialComplexGenerator(
         // West wall electrical control switchboard gallery with textured analog gauge panels & overhead copper conduits
         addSolidBox(1.8, 3.2, 28.0, -24.2, 0.2, 2.0, blastSteelMat, { refU: 8, castShadow: false });
         for (let gz = -10.0; gz <= 14.0; gz += 4.0) {
-          addBox(0.1, 1.15, 2.4, -23.22, 2.15, gz, gaugePanelMat, 2);
+          addSignBox(0.1, 1.15, 2.4, -23.22, 2.15, gz, gaugePanelMat);
           addCyl(0.08, 0.08, 5.2, 6, -24.2, 6.0, gz, corrugatedRustMat); // Rising vertical busbar conduit
         }
         addOilSpill(-19.5, 1.8, 2.6, 2.0, 0.2, 0.7, true);
@@ -1802,7 +1838,7 @@ export function createIndustrialComplexGenerator(
         // Interior: 3 Brick Open-Hearth Furnaces, Gauge Consoles, Workbench, Stacked Ingots & Glossy Hydraulic Oil Spills!
         addFloorAisleStripes(-8.0, 7.6, 26.0, 2.3, false, 0.2);
         addBox(0.28, 1.35, 1.6, -24.22, 1.75, 16.5, blastSteelMat, 4);
-        addBox(0.08, 0.95, 1.35, -24.04, 1.85, 16.5, gaugePanelMat, 2); // Furnace pressure & pyrometer gauge panel
+        addSignBox(0.08, 0.95, 1.35, -24.04, 1.85, 16.5, gaugePanelMat); // Furnace pressure & pyrometer gauge panel
         addFactoryWorkbench(-13.8, 2.6, 0.2, false);
         // Stacked cast-iron billet pallet along north-west interior wall
         for (let st = 0; st < 3; st++) {
@@ -1859,16 +1895,16 @@ export function createIndustrialComplexGenerator(
         addSteelCoilAndBeamStack(17.0, 18.0, structSteelMat);
         addOilSpill(16.5, 9.0, 2.5, 2.0, 0.14, 1.2);
 
-        // Factory wall fascia sign cleanly proud of brick wall
-        addBox(
+        // Factory wall fascia sign cleanly proud of brick wall & windows (0..1 unit UVs!)
+        addBox(20.5, 3.6, 0.1, -8.0, 0.14 + hallH - 2.2, 24.13, structSteelMat, 8);
+        addSignBox(
           20.0,
           3.2,
-          0.18,
+          0.1,
           -8.0,
           0.14 + hallH - 2.2,
-          24.22,
-          getFactorySignMat('METROPOLIS STEEL WORKS', row === 2 ? 'OPEN-HEARTH FOUNDRY' : 'ROLLING MILL NO. 2'),
-          16
+          24.24,
+          getFactorySignMat('METROPOLIS STEEL WORKS', row === 2 ? 'OPEN-HEARTH FOUNDRY' : 'ROLLING MILL NO. 2')
         );
 
         // North half: Outdoor Overhead Travelling Gantry Crane + Steel Stockyard + North Pipe Rack + Tall Smokestack
@@ -1946,7 +1982,7 @@ export function createIndustrialComplexGenerator(
           const pzPr = hallZ - hallD * 0.3 + pi * 11.5;
           addSolidBox(3.4, 5.6, 3.8, -20.5, 0.2, pzPr, blastSteelMat, { refU: 6, castShadow: false });
           addBox(0.12, 0.28, 3.82, -18.75, 0.34, pzPr, hazardStripeMat, 4); // Press base safety stripe
-          addBox(0.1, 0.72, 1.05, -18.76, 1.65, pzPr + 1.25, gaugePanelMat, 2); // Press hydraulic control panel
+          addSignBox(0.1, 0.72, 1.05, -18.76, 1.65, pzPr + 1.25, gaugePanelMat); // Press hydraulic control panel
           addBox(2.4, 1.0, 2.8, -19.8, 2.24, pzPr, toolRedMat, 4); // Hydraulic press die ram
           addBox(2.2, 0.55, 2.6, -19.8, 1.19, pzPr, primerBodyMat, 4); // Stamped steel fender blank
           // Stacked sheet-steel blank pallets beside press + glossy cutting-oil spill
@@ -1964,7 +2000,7 @@ export function createIndustrialComplexGenerator(
           addBox(0.28, 0.28, 0.28, -5.2, 4.25, hz, toolRedMat, 2);
         }
         addBox(0.3, 1.15, 0.72, 9.25, 1.68, hallZ + 1.0, toolRedMat, 4);
-        addBox(0.1, 0.95, 1.4, 9.36, 1.85, hallZ - 1.2, gaugePanelMat, 2);
+        addSignBox(0.1, 0.95, 1.4, 9.36, 1.85, hallZ - 1.2, gaugePanelMat);
         addFactoryWorkbench(2.4, hallZ + 9.2, 0.2, true);
         // Exterior paint-shop cyclone dust collectors, caged roof ladder & South loading-bay safety bollards
         addCycloneCollector(-25.35, 3.4, hallZ - 7.5, -1);
@@ -2135,8 +2171,8 @@ export function createIndustrialComplexGenerator(
           pushStaticBoxCaster(staticCasters, cx, cz, 0, 0.0, sawBaseY + sawH * 0.35, bzc, hallW, sawH * 0.7, bayD * 0.85);
         }
 
-        // Bold rooftop factory sign & water tower
-        addBox(24.0, 3.8, 0.35, -4.0, sawBaseY + sawH + 2.2, hallZ + hallD * 0.5 - 1.2, getFactorySignMat(title, sub, '#1d2633', '#f0e8d0', '#d49a38'), 24);
+        // Bold rooftop factory sign & water tower (0..1 unit UVs readable from both South & North!)
+        addSignBox(24.0, 3.8, 0.35, -4.0, sawBaseY + sawH + 2.2, hallZ + hallD * 0.5 - 1.2, getFactorySignMat(title, sub, '#1d2633', '#f0e8d0', '#d49a38'));
         pushStaticBoxCaster(staticCasters, cx, cz, 0, -4.0, sawBaseY + sawH + 2.2, hallZ + hallD * 0.5 - 1.2, 24.0, 3.8, 0.4);
         // Sign truss legs
         for (const sx of [-13.5, -4.0, 5.5]) {
@@ -2180,15 +2216,14 @@ export function createIndustrialComplexGenerator(
           }
         }
         pushRainShelterBox(rainShelters, cx, cz, 0, -17.0, 2.0, 7.2, canD * 0.5, 0.14, 5.2);
-        addBox(
+        addSignBox(
           13.6,
           1.8,
           0.18,
           -17.0,
           5.3,
           21.18,
-          getFactorySignMat('MOTOR WORKS', 'FINISHED CAR DISPATCH', '#1d2633', '#efe6cf', '#d49a38'),
-          14
+          getFactorySignMat('MOTOR WORKS', 'FINISHED CAR DISPATCH', '#1d2633', '#efe6cf', '#d49a38')
         );
 
         // Neat factory rows of brand-new 1930s sedans ready for shipment + scattered motor-oil drips!
@@ -2272,6 +2307,12 @@ export function createIndustrialComplexGenerator(
         addWindowsGrid(windowBatch, 19.0, eH, 42.0, 0.14, rng, false, 16.5, 0.0, (_px, py) => py < 5.6);
         addRoofVentRow(16.5, 0.14 + eH + 0.48, 0.0, 4, 9.5, true);
         addWallCagedLadder(26.18, 0.14, 0.14 + eH, 16.0, 'E');
+        // High-Line Freight Transit Depot fascia signs (South street & West rail-dock faces, 0..1 unit UVs!)
+        const depotSignMat = getFactorySignMat(`HIGH-LINE DEPOT ${row - 3}`, 'METROPOLIS RAIL & PORT FREIGHT');
+        addBox(14.5, 3.0, 0.1, 16.5, 0.14 + eH - 2.0, 21.13, structSteelMat, 8);
+        addSignBox(14.0, 2.6, 0.1, 16.5, 0.14 + eH - 2.0, 21.24, depotSignMat);
+        addBox(0.1, 3.0, 16.5, 6.87, 0.14 + eH - 2.0, 0.0, structSteelMat, 8);
+        addSignBox(0.1, 2.6, 16.0, 6.76, 0.14 + eH - 2.0, 0.0, depotSignMat);
         // Overhead yellow warehouse sack-hoist jib beams protruding above all 3 West dock doors!
         for (const dzHoist of [-12.0, 0.0, 12.0]) {
           addDockHoistJib(7.0, 6.4, dzHoist, -1, 0);
@@ -2346,7 +2387,7 @@ export function createIndustrialComplexGenerator(
         addSolidBox(2.2, 0.92, 1.2, -17.5, 1.04, 17.6, mats.weatheredWood, { refU: 4, castShadow: false });
         addFreightScaleAndCart(-14.0, 17.6, 1.04);
         addBox(0.32, 1.15, 0.72, -23.25, 2.45, 7.5, toolRedMat, 4); // Interior fire cabinet
-        addBox(0.1, 0.95, 1.35, -23.38, 2.45, 10.2, gaugePanelMat, 2); // Warehouse crane/lighting control panel
+        addSignBox(0.1, 0.95, 1.35, -23.38, 2.45, 10.2, gaugePanelMat); // Warehouse crane/lighting control panel
         // Multi-tier industrial storage shelving racks flanking the freight aisles
         addWarehouseShelfRack(-15.5, 21.2, 13.5, false, 1.04);
         addWarehouseShelfRack(15.5, 21.2, 13.5, false, 1.04);
@@ -2390,20 +2431,15 @@ export function createIndustrialComplexGenerator(
         pushStaticBoxCaster(staticCasters, cx, cz, 0, 0.0, 4.9, 1.1, 44.0, 0.35, 4.2);
         pushRainShelterBox(rainShelters, cx, cz, 0, 0.0, 1.1, 22.0, 2.1, 0.14, 4.9);
 
-        // Bold warehouse painted fascia sign cleanly proud of wall
-        addBox(
-          20.0,
-          3.0,
-          0.18,
-          0.0,
-          0.14 + whH - 2.0,
-          24.22,
-          getFactorySignMat(
-            isAutoExport ? 'EXPORT CRATING' : `WAREHOUSE ${whNum}`,
-            isAutoExport ? 'METROPOLIS MOTOR SHIPPING' : 'METROPOLIS IRON & FREIGHT'
-          ),
-          16
+        // Bold warehouse painted fascia signs on both South (harbor) & North (loading dock) faces (0..1 unit UVs!)
+        const whSignMat = getFactorySignMat(
+          isAutoExport ? 'EXPORT CRATING' : `WAREHOUSE ${whNum}`,
+          isAutoExport ? 'METROPOLIS MOTOR SHIPPING' : 'METROPOLIS IRON & FREIGHT'
         );
+        addBox(20.5, 3.4, 0.1, 0.0, 0.14 + whH - 2.0, 24.13, structSteelMat, 8);
+        addSignBox(20.0, 3.0, 0.1, 0.0, 0.14 + whH - 2.0, 24.24, whSignMat);
+        addBox(20.5, 3.4, 0.1, 0.0, 0.14 + whH - 2.0, 2.87, structSteelMat, 8);
+        addSignBox(20.0, 3.0, 0.1, 0.0, 0.14 + whH - 2.0, 2.76, whSignMat);
 
         // North half: Walkable Secondary Brick Annex (West, clear of NE subway plaza!) + Freight Courtyard
         addHollowIndustrialHall(24.0, whH - 2.0, 18.0, -13.0, 0.14, -14.5, mats.darkBrick, [
@@ -2513,15 +2549,14 @@ export function createIndustrialComplexGenerator(
         addSolidBox(6.2, 3.4, 4.8, -21.5, 0.14, 21.5, mats.darkBrick, { refU: 8 });
         addBox(6.8, 0.32, 5.4, -21.5, 3.7, 21.5, mats.sootConcrete, 8);
         addBox(1.8, 1.2, 0.14, -21.5, 2.0, 23.95, dimBulbMat, 4);
-        addBox(
+        addSignBox(
           6.0,
-          1.1,
-          0.16,
+          0.96,
+          0.14,
           -21.5,
-          3.2,
-          24.02,
-          getFactorySignMat('STORAGE YARD', side.toUpperCase() + ' DEPOT', '#282522', '#e8dfc8', '#b85c2a'),
-          8
+          3.72,
+          24.3,
+          getFactorySignMat('STORAGE YARD', side.toUpperCase() + ' DEPOT', '#282522', '#e8dfc8', '#b85c2a')
         );
         // Walkable concrete truck weighbridge scale platform right alongside SW gatehouse!
         addBox(7.2, 0.08, 3.8, -13.2, yardY + 0.04, 21.5, blastSteelMat, 8);

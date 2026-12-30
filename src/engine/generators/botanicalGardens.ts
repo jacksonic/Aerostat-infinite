@@ -260,13 +260,14 @@ function createCrystalPalaceSignMaterial(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = 'bold 34px Georgia, serif';
-    ctx.fillText(title, 256, 50);
+    ctx.fillText(title, 256, 50, 456);
     ctx.fillStyle = '#dfca8a';
     ctx.font = '600 20px Georgia, serif';
-    ctx.fillText(subtitle, 256, 90);
+    ctx.fillText(subtitle, 256, 90, 456);
   }
   const tex = regTex(new THREE.CanvasTexture(canvas));
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return regMat(
     new THREE.MeshStandardMaterial({
       map: tex,
@@ -663,6 +664,26 @@ export function createBotanicalGardensGenerator(
       bakeGroup.add(m);
     };
 
+    // Unit-UV box helper (0..1 per face) for non-tiling canvas plaques & signage
+    const addSignBox = (
+      bw: number,
+      bh: number,
+      bd: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g = regTmp(new THREE.BoxGeometry(bw, bh, bd));
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(toLX(px), py, toLZ(pz));
+      m.rotation.set(rx, ry, rz);
+      bakeGroup.add(m);
+    };
+
     const addCyl = (
       rt: number,
       rb: number,
@@ -1027,7 +1048,7 @@ export function createBotanicalGardensGenerator(
       addBox(0.24, 0.26, sL + 0.66, sCx, FLOOR_Y + 4.58, sCz, whiteIronMat);
       // Illuminated Botanical Gardens Subway sign facing North toward the entry steps & Dome!
       addBox(4.8, 1.18, 0.18, sCx, FLOOR_Y + 3.55, cutMinZ + 0.18, whiteIronMat);
-      addBox(4.4, 1.05, 0.06, sCx, FLOOR_Y + 3.55, cutMinZ + 0.06, subwaySignMat);
+      addSignBox(4.4, 1.05, 0.06, sCx, FLOOR_Y + 3.55, cutMinZ + 0.05, subwaySignMat);
       pushPalaceBoxCaster(4.8, 1.18, 0.22, sCx, FLOOR_Y + 3.55, cutMinZ + 0.16);
       // Warm twin brass globe lamps flanking the stair entrance
       for (const lxLamp of [cutMinX - 0.14, cutMaxX + 0.14]) {
@@ -1285,7 +1306,7 @@ export function createBotanicalGardensGenerator(
 
       if (qX === -1) {
         addBox(9.8, 1.95, 0.28, 0, 15.6, nsZ + qZ * 0.36, whiteIronMat);
-        addBox(9.3, 1.72, 0.08, 0, 15.6, nsZ + qZ * 0.55, mainSignMat);
+        addSignBox(9.3, 1.72, 0.08, 0, 15.6, nsZ + qZ * 0.55, mainSignMat);
         pushPalaceBoxCaster(9.8, 1.95, 0.32, 0, 15.6, nsZ + qZ * 0.38);
       }
 
@@ -1353,7 +1374,7 @@ export function createBotanicalGardensGenerator(
     addPalaceCollider(ewX, qZ * 6.0, 0.58, 0.55, WALL_EAVE_Y);
     if (qZ === -1) {
       addBox(0.28, 1.85, 9.2, ewX + qX * 0.36, 12.6, 0, whiteIronMat);
-      addBox(0.08, 1.62, 8.7, ewX + qX * 0.55, 12.6, 0, mainSignMat);
+      addSignBox(0.08, 1.62, 8.7, ewX + qX * 0.55, 12.6, 0, mainSignMat);
       pushPalaceBoxCaster(0.32, 1.85, 9.2, ewX + qX * 0.38, 12.6, 0);
     }
 
