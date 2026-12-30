@@ -1255,8 +1255,8 @@ export function createIndustrialComplexGenerator(
       const deckY = yBase + h - 2.2;
       const fDeck = THREE.MathUtils.clamp((deckY - shaftBotY) / shaftH, 0, 1);
       const rShaftDeck = THREE.MathUtils.lerp(rBot, rTop, fDeck);
-      const rDeckOut = rShaftDeck + 1.48;
-      const rRail = rDeckOut - 0.06;
+      const rDeckOut = rShaftDeck + 2.05;
+      const rRail = rDeckOut - 0.05;
 
       const isNS = ladderFace === 'N' || ladderFace === 'S';
       const out = ladderFace === 'E' || ladderFace === 'S' ? 1 : -1;
@@ -1296,7 +1296,7 @@ export function createIndustrialComplexGenerator(
         const brIn = rShaftDeck - 0.06;
         const brOut = rDeckOut - 0.14;
         const brSpan = brOut - brIn;
-        const brDrop = 1.05;
+        const brDrop = 1.25;
         const brLen = Math.hypot(brSpan, brDrop);
         const brMidR = (brIn + brOut) * 0.5;
         const brPitch = Math.atan2(brDrop, brSpan);
@@ -1347,7 +1347,7 @@ export function createIndustrialComplexGenerator(
         addBox(segLen, 0.045, 0.045, mx, deckY + 0.52, mz, structSteelMat, 2, 0, ry, 0);
         addBox(0.055, 1.02, 0.055, x0, deckY + 0.51, z0, structSteelMat, 2);
         colliders.push(
-          localRotatedBoxToWorldOBB(cx + mx, cz + mz, ry, 0, 0, segLen * 0.5, 0.12, deckY + 1.35, deckY - 0.1)
+          localRotatedBoxToWorldOBB(cx + mx, cz + mz, ry, 0, 0, segLen * 0.5, 0.06, deckY + 1.35, deckY - 0.1)
         );
       }
 
@@ -1494,10 +1494,10 @@ export function createIndustrialComplexGenerator(
         }
       }
 
-      // Walkable catwalk floor & tapered two-tier shaft colliders (narrow octagonal core at deckY so player walks 360° freely!)
+      // Walkable catwalk floor & tapered two-tier shaft colliders (inscribed core at deckY so corners never protrude past brick!)
       floors.push({ minX: px - rDeckOut, maxX: px + rDeckOut, minZ: pz - rDeckOut, maxZ: pz + rDeckOut, y: deckY });
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, rBot * 1.05, rBot * 1.05, deckY - 0.14, yBase));
-      const upperCoreHalf = rShaftDeck * 0.96;
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, rBot * 1.05, rBot * 1.05, deckY - 0.35, yBase));
+      const upperCoreHalf = rShaftDeck * 0.70; // corner radius = 0.70 * sqrt(2) = 0.99 * rShaftDeck (strictly inside brick!)
       colliders.push(localRotatedBoxToWorldOBB(cx + px, cz + pz, 0, 0, 0, upperCoreHalf, upperCoreHalf, yBase + h + 0.5, deckY - 0.14));
       colliders.push(localRotatedBoxToWorldOBB(cx + px, cz + pz, Math.PI * 0.25, 0, 0, upperCoreHalf, upperCoreHalf, yBase + h + 0.5, deckY - 0.14));
 
@@ -1507,9 +1507,9 @@ export function createIndustrialComplexGenerator(
       skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, px, pz, rBot * 1.15, rBot * 1.15, yBase + h, yBase));
       skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, px, pz, rDeckOut + 0.25, rDeckOut + 0.25, yBase + h + 0.5, deckY - 1.2));
 
-      // Register climbable tapered chimney WorldLadder (dismounting 32° tangentially onto the solid steel gallery!)
-      const aTop = kGate * (Math.PI / 6) + (32 * Math.PI) / 180;
-      const rTopSpot = rShaftDeck + 0.78;
+      // Register climbable tapered chimney WorldLadder (dismounting 30° tangentially into the center of the solid steel gallery!)
+      const aTop = kGate * (Math.PI / 6) + (30 * Math.PI) / 180;
+      const rTopSpot = rShaftDeck + 0.92;
       ladders.push({
         id: `ind_chimney_${bx}_${bz}_${stackTag}`,
         label: `Industrial Smokestack (${Math.round(h)}m)`,
@@ -1945,8 +1945,8 @@ export function createIndustrialComplexGenerator(
           0,
           mx,
           mz,
-          alongX ? span * 0.5 : 0.12,
-          alongX ? 0.12 : span * 0.5,
+          alongX ? span * 0.5 : 0.06,
+          alongX ? 0.06 : span * 0.5,
           deckY + 1.35,
           deckY - 0.1
         )
@@ -3181,7 +3181,7 @@ export function createIndustrialComplexGenerator(
                   addBox(0.055, 1.02, 0.055, x1, siloTopY + 0.51, z1, structSteelMat, 2);
                 }
                 colliders.push(
-                  localRotatedBoxToWorldOBB(cx + mx, cz + mz, ry, 0, 0, segLen * 0.5, 0.12, siloTopY + 1.35, siloTopY - 0.1)
+                  localRotatedBoxToWorldOBB(cx + mx, cz + mz, ry, 0, 0, segLen * 0.5, 0.06, siloTopY + 1.35, siloTopY - 0.1)
                 );
               }
               // Yellow step-off caution strip at South ladder gate
