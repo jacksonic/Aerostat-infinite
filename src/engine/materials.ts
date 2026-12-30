@@ -3796,11 +3796,14 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
 
   const femFaceTex = createMannequinFaceTextures(true);
   if (femFaceTex.map) regTex(femFaceTex.map);
+  if (femFaceTex.bumpMap) regTex(femFaceTex.bumpMap);
   if (femFaceTex.roughnessMap) regTex(femFaceTex.roughnessMap);
   const porcelainFaceFem = regMat(
     new THREE.MeshStandardMaterial({
       color: femFaceTex.map ? 0xffffff : PORCELAIN_SKIN_HEX,
       map: femFaceTex.map ?? undefined,
+      bumpMap: femFaceTex.bumpMap ?? undefined,
+      bumpScale: 0.0022,
       roughnessMap: femFaceTex.roughnessMap ?? undefined,
       roughness: femFaceTex.roughnessMap ? 1.0 : 0.45,
       metalness: 0.03,
@@ -3809,11 +3812,14 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
 
   const mascFaceTex = createMannequinFaceTextures(false);
   if (mascFaceTex.map) regTex(mascFaceTex.map);
+  if (mascFaceTex.bumpMap) regTex(mascFaceTex.bumpMap);
   if (mascFaceTex.roughnessMap) regTex(mascFaceTex.roughnessMap);
   const porcelainFaceMasc = regMat(
     new THREE.MeshStandardMaterial({
       color: mascFaceTex.map ? 0xffffff : PORCELAIN_SKIN_HEX,
       map: mascFaceTex.map ?? undefined,
+      bumpMap: mascFaceTex.bumpMap ?? undefined,
+      bumpScale: 0.0024,
       roughnessMap: mascFaceTex.roughnessMap ?? undefined,
       roughness: mascFaceTex.roughnessMap ? 1.0 : 0.45,
       metalness: 0.03,
