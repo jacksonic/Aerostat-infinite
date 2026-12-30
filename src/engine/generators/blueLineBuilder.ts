@@ -122,8 +122,8 @@ export function getUnionBlueVaultGroundHeightAt(
   if (
     x >= UNION_BLUE_F2.minX - 0.18 &&
     x <= UNION_BLUE_F2.maxX + 0.18 &&
-    z >= UNION_BLUE_F2.minZ - 0.18 &&
-    z <= UNION_BLUE_F2.maxZ + 0.18
+    z >= UNION_BLUE_F2.minZ - 0.02 &&
+    z <= UNION_BLUE_F2.maxZ + 0.02
   ) {
     const t = THREE.MathUtils.clamp(
       (x - UNION_BLUE_F2.minX) / (UNION_BLUE_F2.maxX - UNION_BLUE_F2.minX),
@@ -254,11 +254,13 @@ export function getBlueStationGroundHeightAt(
 
   for (let i = 0; i < bs.stairs.length; i++) {
     const st = bs.stairs[i];
+    const padU = st.axis === 'u' ? 0.18 : 0.02;
+    const padV = st.axis === 'v' ? 0.18 : 0.02;
     if (
-      u >= st.minU - 0.18 &&
-      u <= st.maxU + 0.18 &&
-      v >= st.minV - 0.18 &&
-      v <= st.maxV + 0.18
+      u >= st.minU - padU &&
+      u <= st.maxU + padU &&
+      v >= st.minV - padV &&
+      v <= st.maxV + padV
     ) {
       const span = st.axis === 'u' ? st.maxU - st.minU : st.maxV - st.minV;
       const coord = st.axis === 'u' ? u - st.minU : v - st.minV;
@@ -432,6 +434,152 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         const bal = new THREE.Mesh(balGeo, mats.rustedIron);
         bal.position.set(bx, by + 0.50, bz);
         parent.add(bal);
+      }
+    }
+  };
+
+  /**
+   * Builds sloped stepped side-rail colliders (keeping platform headroom completely open under
+   * the upper span while sealing the full stair down to the bottom step) plus a solid carved
+   * Egyptian basalt under-stair bulkhead & stepped colliders where headroom drops below 2.25m,
+   * preventing riders from passing through the steps or becoming trapped underneath.
+   */
+  const addPlatformStairEnclosureAndColliders = (opts: {
+    parent: THREE.Object3D;
+    regTmp: <T extends THREE.BufferGeometry>(g: T) => T;
+    colliders: CollisionBox[];
+    casters: StaticShadowCaster[];
+    cx: number;
+    cz: number;
+    yaw: number;
+    uTop: number;
+    uBot: number;
+    vCenter: number;
+    yHigh: number;
+    yLow: number;
+    stairW: number;
+    railSides: readonly (-1 | 1)[];
+  }) => {
+    const {
+      parent,
+      regTmp,
+      colliders,
+      casters,
+      cx,
+      cz,
+      yaw,
+      uTop,
+      uBot,
+      vCenter,
+      yHigh,
+      yLow,
+      stairW,
+      railSides,
+    } = opts;
+
+    const runLen = Math.abs(uBot - uTop);
+    const rise = yHigh - yLow;
+    if (runLen <= 0.1 || rise <= 0.1) return;
+
+    const uAtT = (t: number) => THREE.MathUtils.lerp(uTop, uBot, t);
+    const yAtT = (t: number) => THREE.MathUtils.lerp(yHigh, yLow, t);
+    const pushCol = (u: number, v: number, halfU: number, halfV: number, maxY: number, minY: number) => {
+      if (Math.abs(yaw) < 1e-6) {
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, u, v, halfU, halfV, maxY, minY));
+      } else {
+        colliders.push(localRotatedBoxToWorldOBB(cx, cz, yaw, u, v, halfU, halfV, maxY, minY));
+      }
+    };
+    const pushCaster = (u: number, ly: number, v: number, w: number, h: number, d: number) => {
+      const [wx, wz] = Math.abs(yaw) < 1e-6 ? [cx + u, cz + v] : localRotatedToWorldXZ(u, v, cx, cz, yaw);
+      pushStaticBoxCaster(casters, wx, wz, 0, 0, ly, 0, w, h, d, 0, yaw, 0);
+    };
+
+    // 1. Stepped sloped side-rail colliders spanning 100% of [uTop, uBot], split cleanly at tHead
+    //    so overhead headroom stays 100% open up to the exact rear face of the basalt bulkhead,
+    //    while the lower span seals flush to the floor all the way down to uBot.
+    const tHead = THREE.MathUtils.clamp((yHigh - (yLow + 2.25)) / rise, 0, 1);
+    const addRailSpan = (tStart: number, tEnd: number, sealToFloor: boolean) => {
+      const spanLen = Math.abs(uAtT(tEnd) - uAtT(tStart));
+      if (spanLen <= 0.05) return;
+      const segs = Math.max(2, Math.ceil(spanLen / 1.4));
+      for (let k = 0; k < segs; k++) {
+        const t0 = THREE.MathUtils.lerp(tStart, tEnd, k / segs);
+        const t1 = THREE.MathUtils.lerp(tStart, tEnd, (k + 1) / segs);
+        const u0 = uAtT(t0);
+        const u1 = uAtT(t1);
+        const segMidU = (u0 + u1) * 0.5;
+        const segHalfU = Math.abs(u1 - u0) * 0.5 + 0.04;
+        const segYHigh = yAtT(t0);
+        const segYLow = yAtT(t1);
+        const segMinY = sealToFloor ? yLow - 0.10 : segYLow - 0.10;
+        const segMaxY = segYHigh + 1.15;
+        for (let ri = 0; ri < railSides.length; ri++) {
+          const s = railSides[ri];
+          const vRail = vCenter + s * (stairW * 0.5 + 0.10);
+          pushCol(segMidU, vRail, segHalfU, 0.10, segMaxY, segMinY);
+        }
+      }
+    };
+    addRailSpan(0, tHead, false);
+    addRailSpan(tHead, 1, true);
+
+    // 2. Carved Egyptian basalt under-stair enclosure & stepped solid colliders where headroom < 2.25m
+    const tToe = THREE.MathUtils.clamp((yHigh - (yLow + 0.18)) / rise, tHead, 1);
+    if (tToe > tHead + 0.01) {
+      const bulkW = Math.max(0.4, stairW - 0.08); // slightly recessed inside side rails (zero coplanars)
+      const bulkSteps = 7;
+      for (let bi = 0; bi < bulkSteps; bi++) {
+        const ta = THREE.MathUtils.lerp(tHead, tToe, bi / bulkSteps);
+        const tb = THREE.MathUtils.lerp(tHead, tToe, (bi + 1) / bulkSteps);
+        const ua = uAtT(ta);
+        const ub = uAtT(tb);
+        const topY = yAtT(tb) - 0.12;
+        const h = topY - yLow;
+        if (h <= 0.08) continue;
+        const lenU = Math.abs(ub - ua) + 0.02;
+        const midU = (ua + ub) * 0.5;
+        const geo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(lenU, h, bulkW), lenU, h, bulkW, 6));
+        const m = new THREE.Mesh(geo, egypt.basaltMat);
+        m.position.set(midU, yLow + h * 0.5, vCenter);
+        m.receiveShadow = true;
+        parent.add(m);
+        if (bi < 4) {
+          pushCaster(midU, yLow + h * 0.5, vCenter, lenU, h, bulkW);
+        }
+      }
+
+      // Gilded Egyptian plinth trim framing the vertical rear face of the under-stair bulkhead
+      const uBack = uAtT(tHead);
+      const backDir = uTop < uBot ? -1 : 1;
+      const backH = Math.max(0.4, yAtT(tHead) - 0.16 - yLow);
+      const trimGeo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(0.06, 0.10, bulkW + 0.06), 0.06, 0.10, bulkW + 0.06, 4));
+      const trimTop = new THREE.Mesh(trimGeo, egypt.goldMat);
+      trimTop.position.set(uBack + backDir * 0.03, yLow + backH - 0.05, vCenter);
+      trimTop.receiveShadow = true;
+      const trimBase = new THREE.Mesh(trimGeo, egypt.goldMat);
+      trimBase.position.set(uBack + backDir * 0.03, yLow + 0.06, vCenter);
+      trimBase.receiveShadow = true;
+      parent.add(trimTop, trimBase);
+
+      // Stepped solid under-stair colliders: maxY = yb - 0.18 clears uphill stair walkers (r*slope <= 0.38)
+      // while remaining strictly > yLow + 0.38 to block platform players from walking under the low steps.
+      const tColStop = THREE.MathUtils.clamp((yHigh - (yLow + 0.65)) / rise, tHead, 1);
+      if (tColStop > tHead + 0.005) {
+        const colSlices = 6;
+        const halfV = stairW * 0.5 + 0.04;
+        for (let ci = 0; ci < colSlices; ci++) {
+          const ta = THREE.MathUtils.lerp(tHead, tColStop, ci / colSlices);
+          const tb = THREE.MathUtils.lerp(tHead, tColStop, (ci + 1) / colSlices);
+          const ua = uAtT(ta);
+          const ub = uAtT(tb);
+          const midU = (ua + ub) * 0.5;
+          const halfU = Math.abs(ub - ua) * 0.5 + 0.04;
+          const maxY = yAtT(tb) - 0.18;
+          if (maxY > yLow + 0.40) {
+            pushCol(midU, vCenter, halfU, halfV, maxY, yLow - 0.10);
+          }
+        }
       }
     }
   };
@@ -1575,15 +1723,31 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       // Grand Center Staircase steps + sloped Art Deco brass handrails & balusters on BOTH sides!
       addStairSteps(stGrp, uTop, 0, BLUE_MEZZ_Y, uBot, 0, BLUE_FLOOR_Y, stairW, 34, 'x');
       addSlopedStairRailings(stGrp, regTmp, uTop, 0, BLUE_MEZZ_Y, uBot, 0, BLUE_FLOOR_Y, stairW, 'x');
+      addPlatformStairEnclosureAndColliders({
+        parent: stGrp,
+        regTmp,
+        colliders: rec.colliders,
+        casters: ugCasters,
+        cx,
+        cz,
+        yaw,
+        uTop,
+        uBot,
+        vCenter: 0,
+        yHigh: BLUE_MEZZ_Y,
+        yLow: BLUE_FLOOR_Y,
+        stairW,
+        railSides: [-1, 1],
+      });
 
       // Mezzanine pit guardrails with Egyptian frieze trim & Winged Sun Disk portal arch (open at uTop!)
       for (const side of [-1, 1] as const) {
         addLocalBox(stGrp, blueMosaicMat, pitLenU + 0.1, 0.96, 0.14, pitMidU, BLUE_MEZZ_Y + 0.48, side * (pitHalfV + 0.05), 8);
         addLocalBox(stGrp, egypt.goldMat, pitLenU + 0.2, 0.10, 0.20, pitMidU, BLUE_MEZZ_Y + 1.00, side * (pitHalfV + 0.05), 6);
         egypt.addFriezeBand(stGrp, regTmp, pitLenU, 0.34, 0.04, pitMidU, BLUE_MEZZ_Y + 0.54, side * (pitHalfV + 0.14), 'z', 2.2);
-        // Mezzanine & upper-stair side collider (keeps riders safely inside rails while leaving platform walkways around bottom completely clear!)
+        // Mezzanine pit & vertical shaft side collider (strictly above vault ceiling ceilY so platform below stays 100% clear!)
         rec.colliders.push(
-          localRotatedBoxToWorldOBB(cx, cz, yaw, pitMidU, side * (pitHalfV + 0.12), pitLenU * 0.5, 0.16, BLUE_MEZZ_Y + 1.15, BLUE_FLOOR_Y + 0.85)
+          localRotatedBoxToWorldOBB(cx, cz, yaw, pitMidU, side * (pitHalfV + 0.12), pitLenU * 0.5, 0.16, BLUE_MEZZ_Y + 1.15, ceilY)
         );
       }
       addLocalBox(stGrp, blueMosaicMat, 0.14, 0.96, pitHalfV * 2 + 0.2, uPitFar + stairDir * 0.05, BLUE_MEZZ_Y + 0.48, 0, 6);
@@ -1600,8 +1764,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       rotStairs.push({
         minU: Math.min(uTop, uBot),
         maxU: Math.max(uTop, uBot),
-        minV: -stairW * 0.5 - 0.04,
-        maxV: stairW * 0.5 + 0.04,
+        minV: -stairW * 0.5,
+        maxV: stairW * 0.5,
         axis: 'u',
         dir: stairDir === 1 ? -1 : 1,
         yLow: BLUE_FLOOR_Y,
@@ -1908,26 +2072,27 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         const svMid = side * 9.75; // spans |v| ∈ [8.80, 10.70], leaving |v| ∈ [6.95, 8.80] = 1.85m wide walkable aisle!
         addStairSteps(stGrp, uBridgeNear, svMid, BLUE_SIDE_BRIDGE_Y, uSideBot, svMid, BLUE_FLOOR_Y, sideStairW, 22, 'x');
         addSlopedStairRailings(stGrp, regTmp, uBridgeNear, svMid, BLUE_SIDE_BRIDGE_Y, uSideBot, svMid, BLUE_FLOOR_Y, sideStairW, 'x');
-        // Elevated trackside stair rail collider (strictly above platform level +0.9m so riders walk freely beside the stairs!)
-        const stairMidU = (uBridgeNear + uSideBot) * 0.5;
-        rec.colliders.push(
-          localRotatedBoxToWorldOBB(
-            cx,
-            cz,
-            yaw,
-            stairMidU,
-            side * 8.74,
-            Math.abs(uBridgeNear - uSideBot) * 0.5,
-            0.12,
-            BLUE_SIDE_BRIDGE_Y + 1.15,
-            BLUE_FLOOR_Y + 0.9
-          )
-        );
+        addPlatformStairEnclosureAndColliders({
+          parent: stGrp,
+          regTmp,
+          colliders: rec.colliders,
+          casters: ugCasters,
+          cx,
+          cz,
+          yaw,
+          uTop: uBridgeNear,
+          uBot: uSideBot,
+          vCenter: svMid,
+          yHigh: BLUE_SIDE_BRIDGE_Y,
+          yLow: BLUE_FLOOR_Y,
+          stairW: sideStairW,
+          railSides: [side > 0 ? -1 : 1],
+        });
         rotStairs.push({
           minU: Math.min(uSideBot, uBridgeNear),
           maxU: Math.max(uSideBot, uBridgeNear),
-          minV: side < 0 ? -10.72 : 8.78,
-          maxV: side < 0 ? -8.78 : 10.72,
+          minV: side < 0 ? -10.70 : 8.80,
+          maxV: side < 0 ? -8.80 : 10.70,
           axis: 'u',
           dir: stairDir === 1 ? 1 : -1,
           yLow: BLUE_FLOOR_Y,
@@ -2678,7 +2843,8 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     colliders.push(
       localBoxToWorldAABB(cx, cz, 0, landCx, UNION_BLUE_LANDING.minZ + 0.04, landW * 0.5, 0.14, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2),
       localBoxToWorldAABB(cx, cz, 0, 0.0, UNION_BLUE_LANDING.maxZ - 0.04, 1.4, 0.14, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2),
-      localBoxToWorldAABB(cx, cz, 0, UNION_BLUE_LANDING.minX + 0.04, 1.6, 0.14, 0.6, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2)
+      localBoxToWorldAABB(cx, cz, 0, UNION_BLUE_LANDING.minX + 0.04, 1.6, 0.14, 0.6, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2),
+      localBoxToWorldAABB(cx, cz, 0, UNION_BLUE_LANDING.minX + 0.04, 4.6, 0.14, 0.2, UNION_BLUE_MID_Y + 1.15, UNION_BLUE_MID_Y - 0.2)
     );
 
     // Narrowed Flight 2 (2.20m wide: z ∈ [2.2, 4.4], x = -1.4 -> -7.8, -20.0 -> -24.0) + sloped brass handrails & balusters!
@@ -2696,26 +2862,26 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       addBox(bakeGroup, egypt.goldMat, 0.09, 0.04, f2W - 0.06, sx, sy + f2Rise * 0.5 + 0.13, f2MidZ, 4);
     }
     addSlopedStairRailings(bakeGroup, regTmp, UNION_BLUE_F2.maxX, f2MidZ, UNION_BLUE_MID_Y, UNION_BLUE_F2.minX, f2MidZ, BLUE_FLOOR_Y, f2W, 'x');
+    addPlatformStairEnclosureAndColliders({
+      parent: bakeGroup,
+      regTmp,
+      colliders,
+      casters: unionBlueCasters,
+      cx,
+      cz,
+      yaw: 0,
+      uTop: UNION_BLUE_F2.maxX,
+      uBot: UNION_BLUE_F2.minX,
+      vCenter: f2MidZ,
+      yHigh: UNION_BLUE_MID_Y,
+      yLow: BLUE_FLOOR_Y,
+      stairW: f2W,
+      railSides: [-1, 1],
+    });
     // Twin Glowing Egyptian Offering Braziers welcoming riders stepping off Flight 2 onto the curved island!
     egypt.addEgyptianBrazier(bakeGroup, regTmp, UNION_BLUE_F2.minX - 0.25, BLUE_FLOOR_Y, UNION_BLUE_F2.minZ - 0.35, 0.96);
     egypt.addEgyptianBrazier(bakeGroup, regTmp, UNION_BLUE_F2.minX - 0.25, BLUE_FLOOR_Y, UNION_BLUE_F2.maxZ + 0.35, 0.96);
 
-    // Elevated side rail colliders along Flight 2 (strictly above platform +0.85m so riders walk freely around stairs on the island!)
-    for (const side of [-1, 1] as const) {
-      colliders.push(
-        localBoxToWorldAABB(
-          cx,
-          cz,
-          0,
-          (UNION_BLUE_F2.minX + UNION_BLUE_F2.maxX) * 0.5,
-          f2MidZ + side * (f2W * 0.5 + 0.06),
-          f2Run * 0.5,
-          0.12,
-          UNION_BLUE_MID_Y + 1.15,
-          BLUE_FLOOR_Y + 0.85
-        )
-      );
-    }
     // Double-sided exit sign over bottom of Flight 2 guiding Blue Line riders up to Union Station
     const exitSign = new THREE.Mesh(uDirBoxGeo, unionUpMat);
     exitSign.position.set(UNION_BLUE_F2.minX - 0.15, BLUE_FLOOR_Y + 3.65, f2MidZ);
