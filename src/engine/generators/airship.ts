@@ -4041,7 +4041,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   const FLEET_CATCHUP_FLAGSHIP_DIST = 210;
   const FLEET_FAST_PLAYER_SPEED = 10.5;
   const FLEET_FAST_CATCHUP_DIST = 135;
-  const FLEET_CATCHUP_WAIT_DUR = 10.0;
+  const FLEET_CATCHUP_WAIT_DUR = 30.0;
 
   let fleetInitialized = false;
   let fleetAnchorX = 0;
@@ -4079,11 +4079,13 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   let lowRollVel = 0;
   let lowRollAcc = 0;
 
+  const SHUTTLE_MAX_SPEED = WEST_RAIL_MAX_SPEED; // Matches Silver Zephyr (17.5 m/s)
+
   const MAX_ACC_XZ = 0.08;
   const MAX_ACC_Y = 0.1;
   const MAX_JERK_XZ = 0.075;
   const MAX_JERK_Y = 0.095;
-  const MAX_SPEED_XZ = 1.65;
+  const MAX_SPEED_XZ = SHUTTLE_MAX_SPEED;
   const MAX_SPEED_Y = 1.15;
   const KP_XZ = 0.0484;
   const KD_XZ = 0.405;
@@ -4122,7 +4124,6 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   let shuttleDockClampIdx = 2; // Central forward belly docking clamp (z = 70), alternates with index 1 (z = -30)
   const SHUTTLE_DOCK_DURATION = 10.0; // Seconds clamped beneath Colossus before departing
 
-  const SHUTTLE_MAX_SPEED = WEST_RAIL_MAX_SPEED; // Matches Silver Zephyr (17.5 m/s)
   const SHUTTLE_TURN_SPEED = 7.5;
   const SHUTTLE_MAX_ACCEL = 0.48; // Slow stately acceleration / deceleration (m/s^2)
   const SHUTTLE_MAX_YAW_RATE = 0.085; // Slow wide turning (~4.9 deg/s)
@@ -4495,6 +4496,12 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
           (anchorDist > FLEET_FAST_CATCHUP_DIST || flagshipDist > FLEET_FAST_CATCHUP_DIST));
 
       if (relocPhase === 'idle') {
+        const distToCurrSq = Math.hypot(lowTargetSqX - playerPos.x, lowTargetSqZ - playerPos.z);
+        if (distToCurrSq > 105) {
+          const sq = pickPlazaNear(playerPos.x, playerPos.z, openPlazas, 110, skyObstacles);
+          lowTargetSqX = sq.x;
+          lowTargetSqZ = sq.z;
+        }
         if (needsCatchup) {
           driftAnchorTowardPlayer();
           catchupWaitTimer += fadeDt;
@@ -4506,12 +4513,6 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         } else {
           catchupWaitTimer = 0;
           driftAnchorTowardPlayer();
-          const distToCurrSq = Math.hypot(lowTargetSqX - playerPos.x, lowTargetSqZ - playerPos.z);
-          if (openPlazas.length > 0 && distToCurrSq > 105 && flagshipDist <= 140) {
-            const sq = pickPlazaNear(playerPos.x, playerPos.z, openPlazas, 110, skyObstacles);
-            lowTargetSqX = sq.x;
-            lowTargetSqZ = sq.z;
-          }
         }
       } else if (relocPhase === 'fading_out') {
         relocTimer += fadeDt;
@@ -4644,13 +4645,39 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
 
         const errX = targetX - lowPosX;
         const errZ = targetZ - lowPosZ;
-        let desAx = KP_XZ * errX + KD_XZ * (targetVx - lowVelX);
-        let desAz = KP_XZ * errZ + KD_XZ * (targetVz - lowVelZ);
+        const errDist = Math.hypot(errX, errZ);
+        let desAx: number;
+        let desAz: number;
+        if (errDist > 1e-4) {
+          const linSpeed = (KP_XZ / KD_XZ) * errDist;
+          const brakeSpeed = Math.sqrt(2.0 * (MAX_ACC_XZ * 0.8) * errDist);
+          const approachSpeed = Math.min(linSpeed, brakeSpeed, MAX_SPEED_XZ);
+          let desVx = targetVx + (errX / errDist) * approachSpeed;
+          let desVz = targetVz + (errZ / errDist) * approachSpeed;
+          const desVLen = Math.hypot(desVx, desVz);
+          if (desVLen > MAX_SPEED_XZ) {
+            const vScale = MAX_SPEED_XZ / desVLen;
+            desVx *= vScale;
+            desVz *= vScale;
+          }
+          desAx = KD_XZ * (desVx - lowVelX);
+          desAz = KD_XZ * (desVz - lowVelZ);
+        } else {
+          desAx = KD_XZ * (targetVx - lowVelX);
+          desAz = KD_XZ * (targetVz - lowVelZ);
+        }
+        const trackAccMag = Math.hypot(desAx, desAz);
+        if (trackAccMag > MAX_ACC_XZ) {
+          const scaleTrack = MAX_ACC_XZ / trackAccMag;
+          desAx *= scaleTrack;
+          desAz *= scaleTrack;
+        }
 
         const spdNow = Math.hypot(lowVelX, lowVelZ);
         const lookFwdX = spdNow > 0.08 ? lowVelX / spdNow : lowFwdX;
         const lookFwdZ = spdNow > 0.08 ? lowVelZ / spdNow : lowFwdZ;
-        const lookAheadDist = Math.min(34, spdNow * 14.0);
+        const lookAheadDist = Math.min(180, spdNow * 14.0);
+        const lookSteps = Math.max(5, Math.ceil((halfLen * 2.0 + lookAheadDist) / 22.0));
 
         let maxNeededAlt = 0;
         let avoidAx = 0;
@@ -4665,7 +4692,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
             const obCx = (b.minX + b.maxX) * 0.5;
             const obCz = (b.minZ + b.maxZ) * 0.5;
             const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
-            const softR = obR + halfLen + 28.0;
+            const softR = obR + halfLen + 28.0 + spdNow * 3.5;
             const vx = lowPosX - obCx;
             const vz = lowPosZ - obCz;
             const dist = Math.hypot(vx, vz);
@@ -4684,8 +4711,8 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
 
           let minDistSq = Infinity;
           let hit = false;
-          for (let s = 0; s <= 5; s++) {
-            const offset = -halfLen + (s / 5) * (halfLen * 2.0 + lookAheadDist);
+          for (let s = 0; s <= lookSteps; s++) {
+            const offset = -halfLen + (s / lookSteps) * (halfLen * 2.0 + lookAheadDist);
             const sx = lowPosX + lookFwdX * offset;
             const sz = lowPosZ + lookFwdZ * offset;
             const cxBox = sx < b.minX ? b.minX : sx > b.maxX ? b.maxX : sx;
