@@ -2226,15 +2226,15 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   // Tier 2 Ceiling / Tier 3 Deck Roof Slab (topY = 17.10m — cleanly below Tier 3's 17.14m teak floor!) with stairwell opening for Interior Stair #2!
   const st2Hx0 = shipCx - 5.2;
   const st2Hx1 = shipCx - 3.0;
-  const st2Hz0 = 368.6;
-  const st2Hz1 = 375.8;
+  const st2Hz0 = 370.0;
+  const st2Hz1 = 377.2;
   addSlabWithOpening(shipCx - 10.8, shipCx + 10.8, aftZ - 11.3, aftZ + 13.3, 17.1, 0.24, st2Hx0, st2Hx1, st2Hz0, st2Hz1, shipDeckMat, 17.1, true);
   // Interior Staircase #2 (Tier 2 13.34m -> Tier 3 17.14m, climbing NORTH along Z, cleanly west of Stair #3 foot!)
   addShipStairFlight({
     minX: shipCx - 5.1,
     maxX: shipCx - 3.1,
-    minZ: 368.6,
-    maxZ: 375.6,
+    minZ: 370.0,
+    maxZ: 377.0,
     axis: 'z',
     dir: -1,
     yLow: t2Y,
@@ -2245,13 +2245,14 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
 
   // ===========================================================================
   // TIER 3 HOLLOW WALKABLE CAPTAIN'S SEA CABIN & RADIO/CHART ROOM (y = 17.14..21.0m)
-  // x ∈ [shipCx - 8.25, shipCx + 8.25], z ∈ [366.0, 383.0]
+  // x ∈ [shipCx - 8.25, shipCx + 8.25], z ∈ [367.4, 383.0] (front aligned with Bridge ceiling!)
   // ===========================================================================
   const t3Y = 17.14;
   const t3H = 3.86;
+  const t3NorthH = INDUSTRIAL_SHIP_BRIDGE_Y - 0.34 - 17.1; // 3.56m: meets underside of Bridge Wing Deck (20.66m) cleanly with zero coplanar!
   const t3MinX = shipCx - 8.25;
   const t3MaxX = shipCx + 8.25;
-  const t3MinZ = aftZ - 10.0; // 366.0
+  const t3MinZ = aftZ - 8.6; // 367.4 — flush with Bridge Wing Deck ceiling front edge & expands Tier 2 forward walkway!
   const t3MaxZ = aftZ + 7.0; // 383.0
   const t3T = 0.36;
 
@@ -2261,14 +2262,14 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   addDetailedRailing(st2Hx1 + 0.1, t3Y, st2Hz0, st2Hx1 + 0.1, t3Y, st2Hz1 + 0.1, { railH: 0.96, postStep: 1.8, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
   addDetailedRailing(st2Hx0 - 0.1, t3Y, st2Hz1 + 0.1, st2Hx1 + 0.1, t3Y, st2Hz1 + 0.1, { railH: 0.96, postStep: 1.2, postMat: mahoganyMat, topMat: brassMat, midMat: mahoganyMat, toeBoard: false, addCollider: true, colliderHalfThick: 0.08, colliderMinYOffset: 0.08, finialMat: brassMat });
 
-  // Tier 3 Pierced Exterior Walls: North door (x=shipCx), Starboard door (z=370.5), Port & South walls
-  addCabinWallSeg(6.95, t3H, t3T, shipCx - 4.78, 17.1, t3MinZ + t3T * 0.5);
-  addCabinWallSeg(6.95, t3H, t3T, shipCx + 4.78, 17.1, t3MinZ + t3T * 0.5);
-  addCabinWallSeg(2.6, t3H - 2.6, t3T, shipCx, 17.1 + 2.6, t3MinZ + t3T * 0.5);
+  // Tier 3 Pierced Exterior Walls: North door (x=shipCx, flush under Bridge ceiling), Starboard door (z=370.5), Port & South walls
+  addCabinWallSeg(6.95, t3NorthH, t3T, shipCx - 4.78, 17.1, t3MinZ + t3T * 0.5);
+  addCabinWallSeg(6.95, t3NorthH, t3T, shipCx + 4.78, 17.1, t3MinZ + t3T * 0.5);
+  addCabinWallSeg(2.6, t3NorthH - 2.6, t3T, shipCx, 17.1 + 2.6, t3MinZ + t3T * 0.5);
   addCabinWallSeg(16.5, t3H, t3T, shipCx, 17.1, t3MaxZ - t3T * 0.5);
-  addCabinWallSeg(t3T, t3H, 16.4, t3MinX + t3T * 0.5, 17.1, aftZ - 1.5);
-  addCabinWallSeg(t3T, t3H, 3.3, t3MaxX - t3T * 0.5, 17.1, 367.85);
-  addCabinWallSeg(t3T, t3H, 11.2, t3MaxX - t3T * 0.5, 17.1, 377.2);
+  addCabinWallSeg(t3T, t3H, 14.88, t3MinX + t3T * 0.5, 17.1, 375.2); // z = 367.76..382.64
+  addCabinWallSeg(t3T, t3H, 1.64, t3MaxX - t3T * 0.5, 17.1, 368.58); // z = 367.76..369.40
+  addCabinWallSeg(t3T, t3H, 11.04, t3MaxX - t3T * 0.5, 17.1, 377.12); // z = 371.60..382.64
   addCabinWallSeg(t3T, t3H - 2.5, 2.2, t3MaxX - t3T * 0.5, 17.1 + 2.5, 370.5);
   // Tier 3 Interior Wainscoting, Ceiling Beams, Brass Voice-Tube Pipe & Wall Chart!
   for (const bzT3 of [369.0, 374.5, 379.5]) {
@@ -2276,7 +2277,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   }
   addBox(15.5, 0.92, 0.08, shipCx, t3Y + 0.46, t3MaxZ - t3T - 0.04, mahoganyMat, 8);
   addBox(3.4, 1.6, 0.08, shipCx - 0.5, t3Y + 1.85, t3MaxZ - t3T - 0.06, chartMat, 4); // Framed Atlantic wall chart
-  addCyl(0.08, 0.08, 3.6, 8, shipCx + 3.2, t3Y + 1.8, 368.4, brassMat); // Brass voice-tube pipe up to Wheelhouse!
+  addCyl(0.08, 0.08, 3.6, 8, shipCx + 3.0, t3Y + 1.8, 369.15, brassMat); // Brass voice-tube pipe aligned up to Wheelhouse!
   addCyl(0.14, 0.2, 0.16, 8, shipCx, 20.65, 370.2, brassMat);
   addCyl(0.09, 0.09, 0.12, 6, shipCx, 20.53, 370.2, warmWinMat);
   // Tier 3 Furnishings: Captain's Night Sea Berth (Aft-Port) + Large Chart/Plotting Table & Shortwave Radio Racks (Starboard)
@@ -2285,9 +2286,9 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   addBox(0.95, 0.12, 0.45, shipCx - 6.8, t3Y + 0.78, 377.7, pillowMat, 2);
   addBox(0.62, 0.68, 0.62, shipCx - 6.8, t3Y + 0.34, 380.4, mahoganyMat, 2); // Sea nightstand
   colliders.push({ minX: shipCx - 7.6, maxX: shipCx - 6.0, minZ: 377.2, maxZ: 380.8, minY: t3Y, maxY: t3Y + 1.2 });
-  // Starboard Radio & Weather Plotting Room
-  addBox(2.8, 0.92, 1.5, shipCx + 5.2, t3Y + 0.46, 368.4, mahoganyMat, 6);
-  addBox(2.3, 0.03, 1.15, shipCx + 5.2, t3Y + 0.94, 368.4, chartMat, 4);
+  // Starboard Radio & Weather Plotting Room (plotting table aft-starboard, clear of North & Starboard doorways!)
+  addBox(2.8, 0.92, 1.5, shipCx + 5.2, t3Y + 0.46, 379.5, mahoganyMat, 6);
+  addBox(2.3, 0.03, 1.15, shipCx + 5.2, t3Y + 0.94, 379.5, chartMat, 4);
   addBox(2.6, 2.0, 0.85, shipCx + 5.2, t3Y + 1.0, 376.4, steelDarkMat, 6); // Shortwave radio rack
   addBox(0.6, 0.35, 0.08, shipCx + 4.6, t3Y + 1.45, 375.94, gaugeGlowMat, 2);
   addBox(0.6, 0.35, 0.08, shipCx + 5.8, t3Y + 1.45, 375.94, warmWinMat, 2);
@@ -2295,7 +2296,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
   addBox(0.24, 0.08, 0.14, shipCx + 5.2, t3Y + 0.9, 375.65, brassMat, 2); // Brass Morse telegraph key
   addCyl(0.24, 0.24, 0.54, 8, shipCx + 5.2, t3Y + 0.27, 374.8, steelDarkMat); // Radio operator swivel stool
   colliders.push(
-    { minX: shipCx + 3.7, maxX: shipCx + 6.7, minZ: 367.6, maxZ: 369.2, minY: t3Y, maxY: t3Y + 1.3 },
+    { minX: shipCx + 3.7, maxX: shipCx + 6.7, minZ: 378.7, maxZ: 380.3, minY: t3Y, maxY: t3Y + 1.3 },
     { minX: shipCx + 3.8, maxX: shipCx + 6.6, minZ: 375.4, maxZ: 377.0, minY: t3Y, maxY: t3Y + 2.1 }
   );
   lightAnchors.push(
@@ -2309,7 +2310,7 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
       addCyl(0.3, 0.3, 0.18, 10, shipCx + wx, deckY + 2.25, aftZ - 16.08, warmWinMat, Math.PI * 0.5, 0, 0);
     }
     if (Math.abs(wx) > 2.0 && Math.abs(wx) <= 8.0) addBox(1.2, 0.9, 0.16, shipCx + wx, 15.3, aftZ - 11.08, warmWinMat, 4);
-    if (Math.abs(wx) > 2.0 && Math.abs(wx) <= 6.0) addBox(1.2, 0.9, 0.16, shipCx + wx, 19.2, aftZ - 10.08, warmWinMat, 4);
+    if (Math.abs(wx) > 2.0 && Math.abs(wx) <= 6.0) addBox(1.2, 0.9, 0.16, shipCx + wx, 19.2, t3MinZ - 0.08, warmWinMat, 4);
   }
 
   // Organized Tier 1 Boat Deck Perimeter Railings (cleanly open at Exterior Flight 1 top x ∈ [shipCx + 10.45, shipCx + 12.55]!)
