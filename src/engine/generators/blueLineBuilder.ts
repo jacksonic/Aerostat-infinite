@@ -306,8 +306,12 @@ export interface BlueLineBuilder {
 }
 
 export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder {
-  const { mats, regMat, blueSigMat, pushStaticBoxCaster } = ctx;
+  const { mats, regGeo, regMat, blueSigMat, pushStaticBoxCaster } = ctx;
   const egypt = createBlueLineEgyptianKit(ctx);
+
+  // Shared bulb geometries reused across all Blue Line tunnel columns
+  const tunnelSconceBulbGeo = regGeo(new THREE.SphereGeometry(0.14, 7, 6));
+  const tunnelBeaconBulbGeo = regGeo(new THREE.SphereGeometry(0.10, 6, 6));
 
   // Royal sapphire-blue ceramic mosaic accent material for Blue Line walls, ribs & trim
   const blueMosaicMat = regMat(
@@ -559,6 +563,104 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     return geo;
   };
 
+  interface BlueTiePlacement {
+    x: number;
+    y: number;
+    z: number;
+    cosYaw: number;
+    sinYaw: number;
+  }
+
+  /**
+   * Builds all wooden cross-ties (0.24 × 0.10 × 2.45m) directly into a single BufferGeometry
+   * without creating per-tie THREE.Group/BoxGeometry/Mesh objects or running mergeGeometries.
+   */
+  const buildBlueTiesGeometry = (ties: readonly BlueTiePlacement[]): THREE.BufferGeometry => {
+    const count = ties.length;
+    const vertsPerTie = 36; // 6 faces * 2 triangles * 3 vertices
+    const positions = new Float32Array(count * vertsPerTie * 3);
+    const normals = new Float32Array(count * vertsPerTie * 3);
+    const uvs = new Float32Array(count * vertsPerTie * 2);
+
+    const hx = 0.12;
+    const hy = 0.05;
+    const hz = 1.225;
+    const uW = 0.24 / 4;
+    const uH = 0.10 / 4;
+    const uD = 2.45 / 4;
+
+    let vp = 0;
+    let vu = 0;
+    const pushTri = (
+      ax: number, ay: number, az: number, au: number, av: number,
+      bx: number, by: number, bz: number, bu: number, bv: number,
+      cx: number, cy: number, cz: number, cu: number, cv: number,
+      nx: number, ny: number, nz: number
+    ) => {
+      positions[vp] = ax; positions[vp + 1] = ay; positions[vp + 2] = az;
+      normals[vp] = nx; normals[vp + 1] = ny; normals[vp + 2] = nz;
+      positions[vp + 3] = bx; positions[vp + 4] = by; positions[vp + 5] = bz;
+      normals[vp + 3] = nx; normals[vp + 4] = ny; normals[vp + 5] = nz;
+      positions[vp + 6] = cx; positions[vp + 7] = cy; positions[vp + 8] = cz;
+      normals[vp + 6] = nx; normals[vp + 7] = ny; normals[vp + 8] = nz;
+      vp += 9;
+      uvs[vu] = au; uvs[vu + 1] = av;
+      uvs[vu + 2] = bu; uvs[vu + 3] = bv;
+      uvs[vu + 4] = cu; uvs[vu + 5] = cv;
+      vu += 6;
+    };
+
+    const pushQuad = (
+      p0x: number, p0y: number, p0z: number, u0: number, v0: number,
+      p1x: number, p1y: number, p1z: number, u1: number, v1: number,
+      p2x: number, p2y: number, p2z: number, u2: number, v2: number,
+      p3x: number, p3y: number, p3z: number, u3: number, v3: number,
+      nx: number, ny: number, nz: number
+    ) => {
+      pushTri(p0x, p0y, p0z, u0, v0, p1x, p1y, p1z, u1, v1, p2x, p2y, p2z, u2, v2, nx, ny, nz);
+      pushTri(p0x, p0y, p0z, u0, v0, p2x, p2y, p2z, u2, v2, p3x, p3y, p3z, u3, v3, nx, ny, nz);
+    };
+
+    for (let i = 0; i < count; i++) {
+      const t = ties[i];
+      const ux = t.cosYaw;
+      const uz = -t.sinYaw;
+      const wx = t.sinYaw;
+      const wz = t.cosYaw;
+      const dux = ux * hx;
+      const duz = uz * hx;
+      const dwx = wx * hz;
+      const dwz = wz * hz;
+
+      const y0 = t.y - hy;
+      const y1 = t.y + hy;
+      // 4 XZ corners: nn=(-u,-w), pn=(+u,-w), pp=(+u,+w), np=(-u,+w)
+      const nnx = t.x - dux - dwx; const nnz = t.z - duz - dwz;
+      const pnx = t.x + dux - dwx; const pnz = t.z + duz - dwz;
+      const ppx = t.x + dux + dwx; const ppz = t.z + duz + dwz;
+      const npx = t.x - dux + dwx; const npz = t.z - duz + dwz;
+
+      // +Y top
+      pushQuad(npx, y1, npz, 0, 0, ppx, y1, ppz, uW, 0, pnx, y1, pnz, uW, uD, nnx, y1, nnz, 0, uD, 0, 1, 0);
+      // -Y bottom
+      pushQuad(nnx, y0, nnz, 0, 0, pnx, y0, pnz, uW, 0, ppx, y0, ppz, uW, uD, npx, y0, npz, 0, uD, 0, -1, 0);
+      // +X front
+      pushQuad(ppx, y0, ppz, 0, 0, pnx, y0, pnz, uD, 0, pnx, y1, pnz, uD, uH, ppx, y1, ppz, 0, uH, ux, 0, uz);
+      // -X back
+      pushQuad(nnx, y0, nnz, 0, 0, npx, y0, npz, uD, 0, npx, y1, npz, uD, uH, nnx, y1, nnz, 0, uH, -ux, 0, -uz);
+      // +Z right
+      pushQuad(npx, y0, npz, 0, 0, ppx, y0, ppz, uW, 0, ppx, y1, ppz, uW, uH, npx, y1, npz, 0, uH, wx, 0, wz);
+      // -Z left
+      pushQuad(pnx, y0, pnz, 0, 0, nnx, y0, nnz, uW, 0, nnx, y1, nnz, uW, uH, pnx, y1, pnz, 0, uH, -wx, 0, -wz);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    return geo;
+  };
+
   function attachBlueLineTunnel(rec: CityBlockRecord, rng: () => number): void {
     const slices = getBlueTunnelSlicesForBlock(rec.bx, rec.bz);
     if (!slices || slices.length === 0) return;
@@ -611,6 +713,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     const wallH = BLUE_CEIL_Y - (BLUE_RAIL_Y - 0.30); // ~6.47m
     const wallMidY = (BLUE_CEIL_Y + (BLUE_RAIL_Y - 0.30)) * 0.5;
     const slabHalfV = BLUE_TUNNEL_HALF_V + 0.40;
+    const tiePlacements: BlueTiePlacement[] = [];
 
     for (let si = 0; si < slices.length; si++) {
       const { s0, s1 } = slices[si];
@@ -696,15 +799,19 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       // 4. World-phase-aligned wooden cross-ties along both tracks (seamless spacing across block boundaries!)
       const tieSpacing = 1.5;
       const firstTieS = Math.ceil(s0 / tieSpacing) * tieSpacing;
+      const tieY = BLUE_RAIL_Y - 0.08;
       for (let ts = firstTieS; ts < s1 - 0.15; ts += tieSpacing) {
         evalBlueCenterlinePoint(ts, _pt0);
-        const yaw = Math.atan2(-_pt0.tz, _pt0.tx);
-        const tGrp = new THREE.Group();
-        tGrp.position.set(_pt0.x - cx, BLUE_RAIL_Y - 0.08, _pt0.z - cz);
-        tGrp.rotation.y = yaw;
-        addLocalBox(tGrp, mats.weatheredWood, 0.24, 0.10, 2.45, 0, 0, -BLUE_TRACK_HALF_SEP, 4);
-        addLocalBox(tGrp, mats.weatheredWood, 0.24, 0.10, 2.45, 0, 0, BLUE_TRACK_HALF_SEP, 4);
-        bakeGroup.add(tGrp);
+        const lx = _pt0.x - cx;
+        const lz = _pt0.z - cz;
+        const cosYaw = _pt0.tx;
+        const sinYaw = -_pt0.tz;
+        const offX = _pt0.nx * BLUE_TRACK_HALF_SEP;
+        const offZ = _pt0.nz * BLUE_TRACK_HALF_SEP;
+        tiePlacements.push(
+          { x: lx - offX, y: tieY, z: lz - offZ, cosYaw, sinYaw },
+          { x: lx + offX, y: tieY, z: lz + offZ, cosYaw, sinYaw }
+        );
       }
 
       // 5. World-phase-aligned central support columns, warm wall sconces & cone lights
@@ -727,11 +834,11 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
           for (const side of [-1, 1] as const) {
             const sv = side * (BLUE_TUNNEL_HALF_V - 0.38);
             addLocalBox(cGrp, mats.agedBrass, 0.32, 0.16, 0.22, 0, BLUE_FLOOR_Y + 3.25, sv, 4);
-            const bulb = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.14, 7, 6)), mats.windowWarmLit);
+            const bulb = new THREE.Mesh(tunnelSconceBulbGeo, mats.windowWarmLit);
             bulb.position.set(0, BLUE_FLOOR_Y + 3.10, sv);
             cGrp.add(bulb);
           }
-          const beacon = new THREE.Mesh(regTmp(new THREE.SphereGeometry(0.10, 6, 6)), blueSigMat);
+          const beacon = new THREE.Mesh(tunnelBeaconBulbGeo, blueSigMat);
           beacon.position.set(0, BLUE_FLOOR_Y + 2.6, 0.24);
           cGrp.add(beacon);
 
@@ -772,6 +879,12 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
         bakeGroup.add(cGrp);
         colIdx++;
       }
+    }
+
+    if (tiePlacements.length > 0) {
+      const tiesMesh = new THREE.Mesh(buildBlueTiesGeometry(tiePlacements), mats.weatheredWood);
+      tiesMesh.receiveShadow = true;
+      ug.add(tiesMesh);
     }
 
     const baked = bakeGroupToParts(bakeGroup, (g) => g);
@@ -2143,6 +2256,7 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
     }
 
     // 5. Curved Twin Steel Tracks (R_inner = 28.8m Track 1 & R_outer = 39.2m Track 0) + Radial Wooden Sleepers
+    const unionTies: BlueTiePlacement[] = [];
     for (const rTrack of [BLUE_UNION_ARC_R - BLUE_TRACK_HALF_SEP, BLUE_UNION_ARC_R + BLUE_TRACK_HALF_SEP]) {
       addCurvedArcSlab(rTrack - 1.75, rTrack + 1.75, BLUE_RAIL_Y - 0.24, BLUE_RAIL_Y - 0.04, -vaultHalfA, vaultHalfA, 32, mats.gravelBallast);
       addCurvedArcSlab(rTrack - 0.77, rTrack - 0.66, BLUE_RAIL_Y - 0.08, BLUE_RAIL_Y + 0.04, -vaultHalfA, vaultHalfA, 36, mats.streetcarRailSteel);
@@ -2151,12 +2265,21 @@ export function createBlueLineBuilder(ctx: CityBuilderContext): BlueLineBuilder 
       const tieCount = Math.round((rTrack * (vaultHalfA * 2)) / 1.45);
       for (let i = 0; i < tieCount; i++) {
         const a = -vaultHalfA + ((vaultHalfA * 2) * (i + 0.5)) / tieCount;
-        const tGrp = new THREE.Group();
-        tGrp.position.set(BLUE_UNION_ARC_CX + rTrack * Math.sin(a), BLUE_RAIL_Y - 0.08, BLUE_UNION_ARC_CZ + rTrack * Math.cos(a));
-        tGrp.rotation.y = a;
-        addBox(tGrp, mats.weatheredWood, 0.24, 0.10, 2.45, 0, 0, 0, 4);
-        bakeGroup.add(tGrp);
+        const sa = Math.sin(a);
+        const ca = Math.cos(a);
+        unionTies.push({
+          x: BLUE_UNION_ARC_CX + rTrack * sa,
+          y: BLUE_RAIL_Y - 0.08,
+          z: BLUE_UNION_ARC_CZ + rTrack * ca,
+          cosYaw: ca,
+          sinYaw: sa,
+        });
       }
+    }
+    if (unionTies.length > 0) {
+      const unionTiesMesh = new THREE.Mesh(buildBlueTiesGeometry(unionTies), mats.weatheredWood);
+      unionTiesMesh.receiveShadow = true;
+      undergroundGroup.add(unionTiesMesh);
     }
 
     // 6. Radial Egyptian Vault Ribs, Fluted Papyrus Columns, Twin Sphinxes, 8 Wall Statues, Curved Benches, Plaques & Lotus Lanterns!

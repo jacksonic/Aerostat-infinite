@@ -13,6 +13,7 @@ import {
   PlayerPose,
   RainSpoutPoint,
   StaticCarHeadlightRig,
+  StaticOccluderRecord,
   TrafficVehicleObstacle,
   WaterShaderMode,
   WeatherMode,
@@ -259,6 +260,52 @@ const _blendedOvercastHemiGround = new THREE.Color();
 const _blendedOvercastKeyColor = new THREE.Color();
 const _blendedOvercastRimColor = new THREE.Color();
 const EMPTY_AIRSHIP_GROUPS: THREE.Group[] = [];
+const EMPTY_STATIC_OCCLUDERS: StaticOccluderRecord[] = [];
+const SILENT_SPRUCE_STATUS = {
+  worldX: 0,
+  worldY: 0,
+  worldZ: 0,
+  altitudeM: 0,
+  engineRpm: 0,
+  powerLoad: 0,
+  waterSplash: 0,
+};
+const SILENT_ZEPP_STATUS = {
+  elevationFactor: 0,
+  pan: 0,
+};
+const SILENT_STREETCAR_STATUS = {
+  rumbleIntensity: 0,
+  pan: 0,
+  clackIntensity: 0,
+  curveSqueal: 0,
+  curveGrind: 0,
+  curvePan: 0,
+};
+const SILENT_TRUCK_STATUS = {
+  nearestDist: 9999,
+  engineIntensity: 0,
+  engineRpm: 0,
+  engineLurch: 0,
+  enginePan: 0,
+  brakeSqueal: 0,
+  brakePan: 0,
+};
+const SILENT_CAR_STATUS = {
+  nearestDist: 9999,
+  engineIntensity: 0,
+  engineRpm: 0,
+  enginePan: 0,
+  brakeSqueal: 0,
+  brakePan: 0,
+};
+const SILENT_CHURCH_ORGAN_STATUS = {
+  proximity: 0,
+  insideChurch: false,
+  pan: 0,
+  lightsOut: false,
+  lightLevel: 1,
+};
 const _dustDrawSize = new THREE.Vector2();
 
 const LIGHT_POOL_SIZE = 16;
@@ -2491,7 +2538,7 @@ export class ExplorationEngine {
     this.setFlightLodActive(false, true);
     this.lastStreamBx = Math.round(this.playerPos.x / GRID_STEP);
     this.lastStreamBz = Math.round(this.playerPos.z / GRID_STEP);
-    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z);
+    this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z, undefined, this.playerPos.y);
     this.perfMonitor.resetWarmup();
     this.emitTelemetryNow();
   }
@@ -6444,7 +6491,9 @@ export class ExplorationEngine {
     } else if (!this.isPausedByModal) {
       // Advance hotel doors, elevators, and the Empire State crane BEFORE player movement
       // so moving vertical platforms, their colliders, and player/camera elevation lock to exact Frame-N height.
-      this.city.updateHotelDoors(this.playerPos, delta, elapsed);
+      if (!this.city.isBlueTunnelOnlyMode()) {
+        this.city.updateHotelDoors(this.playerPos, delta, elapsed);
+      }
 
       // Smooth damped camera look
       this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 18, delta);
@@ -6475,9 +6524,11 @@ export class ExplorationEngine {
       const curBz = Math.round(this.playerPos.z / GRID_STEP);
       this.lastStreamBx = curBx;
       this.lastStreamBz = curBz;
-      this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z, 5.5);
+      this.city.updateAroundPlayer(this.playerPos.x, this.playerPos.z, 5.5, this.playerPos.y);
     } else {
-      this.city.updateHotelDoors(this.playerPos, delta, elapsed);
+      if (!this.city.isBlueTunnelOnlyMode()) {
+        this.city.updateHotelDoors(this.playerPos, delta, elapsed);
+      }
       const pausedHotelInfo = this.city.getHotelLocationInfo(
         this.playerPos.x,
         this.playerPos.y,
@@ -6782,15 +6833,20 @@ export class ExplorationEngine {
     this.city.cullBlocks(_frustum, this.playerPos, elapsed, this.camera.position);
     const closedHotelKey = this.city.getActiveClosedHotelKey();
     const isolatedInClosedHotel = closedHotelKey !== null;
-    this.moonSky.group.visible = !isolatedInClosedHotel;
-    this.zeppelins.group.visible = !isolatedInClosedHotel;
-    this.spruceGoose.setRenderEnabled(!isolatedInClosedHotel);
+    const isolatedInBlueTunnel =
+      !isolatedInClosedHotel && !this.wireframeMode && this.city.isBlueTunnelOnlyMode();
+    const hideSurfaceGroups = isolatedInClosedHotel || isolatedInBlueTunnel;
+    this.moonSky.group.visible = !hideSurfaceGroups;
+    this.zeppelins.group.visible = !hideSurfaceGroups;
+    this.spruceGoose.setRenderEnabled(!hideSurfaceGroups);
     this.subwayTrains.group.visible = !isolatedInClosedHotel;
-    this.streetcars.group.visible = !isolatedInClosedHotel;
-    this.drivingTrucks.group.visible = !isolatedInClosedHotel;
-    this.drivingCars.group.visible = !isolatedInClosedHotel;
+    this.streetcars.group.visible = !hideSurfaceGroups;
+    this.drivingTrucks.group.visible = !hideSurfaceGroups;
+    this.drivingCars.group.visible = !hideSurfaceGroups;
     this.dustPoints.visible = !isolatedInClosedHotel;
-    this.city.updateGreenYardSignals(this.subwayTrains.getGreenYardSimulation());
+    if (!isolatedInBlueTunnel) {
+      this.city.updateGreenYardSignals(this.subwayTrains.getGreenYardSimulation());
+    }
 
     if (this.isExploring && !this.isPausedByModal) {
       this.updateRaycasting();
@@ -6802,17 +6858,23 @@ export class ExplorationEngine {
     const playerOpenAirFactor =
       this.ridingAirship || this.ridingSpruceGoose
         ? 1.0
-        : this.city.getOpenAirFactor(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+        : isolatedInBlueTunnel
+          ? 0.0
+          : this.city.getOpenAirFactor(this.playerPos.x, this.playerPos.y, this.playerPos.z);
 
     // Update Hughes H-4 Hercules ("Spruce Goose") before camera lock so Frame-N matrixWorld has zero jitter
-    const spruceStatus = this.spruceGoose.update(
-      elapsed,
-      delta,
-      this.playerPos,
-      this.ridingSpruceGoose,
-      this.shadowVolumesOn
-    );
-    this.spruceGoose.getWorldPosition(this.spruceGooseWorldPosScratch);
+    const spruceStatus = isolatedInBlueTunnel
+      ? SILENT_SPRUCE_STATUS
+      : this.spruceGoose.update(
+          elapsed,
+          delta,
+          this.playerPos,
+          this.ridingSpruceGoose,
+          this.shadowVolumesOn
+        );
+    if (!isolatedInBlueTunnel) {
+      this.spruceGoose.getWorldPosition(this.spruceGooseWorldPosScratch);
+    }
 
     if (this.ridingSpruceGoose) {
       const currYaw = this.spruceGoose.getYaw();
@@ -6858,18 +6920,20 @@ export class ExplorationEngine {
     }
 
     // Update overhead Zeppelins first when aboard so camera locks to exact frame-N matrixWorld (zero jitter)
-    const zeppStatus = this.zeppelins.update(
-      elapsed,
-      delta,
-      this.playerPos,
-      _frustum,
-      this.city.getSkyObstacles(),
-      this.city.getOpenPlazas(),
-      this.ridingAirship,
-      this.shadowVolumesOn,
-      undefined,
-      playerOpenAirFactor
-    );
+    const zeppStatus = isolatedInBlueTunnel
+      ? SILENT_ZEPP_STATUS
+      : this.zeppelins.update(
+          elapsed,
+          delta,
+          this.playerPos,
+          _frustum,
+          this.city.getSkyObstacles(),
+          this.city.getOpenPlazas(),
+          this.ridingAirship,
+          this.shadowVolumesOn,
+          undefined,
+          playerOpenAirFactor
+        );
     if (this.ridingAirship) {
       const currYaw = this.zeppelins.getFlagshipYaw();
       const deltaYaw = Math.atan2(
@@ -6963,12 +7027,15 @@ export class ExplorationEngine {
     // Assign pooled PointLights to closest frustum-visible flickering anchors
     this.updateLightPool(elapsed, delta);
     this.mats.updateFountainWater(elapsed);
-    this.mats.updateOceanWater(elapsed);
+    if (!isolatedInBlueTunnel) {
+      this.mats.updateOceanWater(elapsed);
+    }
     this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
 
     // Update underground Subway Trains & spatial audio (hide monorails when player is inside a hotel)
     const insideHotel =
       !this.wireframeMode &&
+      !isolatedInBlueTunnel &&
       this.city.isInsideHotelAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
     const disableSurfaceLights =
       isDaytimePreset(this.currentPreset) || this.sunAmount >= 0.45;
@@ -6979,78 +7046,86 @@ export class ExplorationEngine {
       _frustum,
       this.city.getActiveSubwayZones(),
       {
-        hideMonorails: insideHotel,
+        hideMonorails: insideHotel || isolatedInBlueTunnel,
         disableSurfaceHeadlights: disableSurfaceLights,
         isOpenAirAt: this.city.isOpenAirAt,
+        blueOnly: isolatedInBlueTunnel,
       }
     );
-    const streetcarStatus = this.streetcars.update(
-      elapsed,
-      this.playerPos,
-      this.yaw,
-      _frustum,
-      { hideForHotel: insideHotel }
-    );
-    this.westRail.group.visible = !insideHotel;
-    if (!insideHotel) {
-      this.westRail.update(elapsed, this.playerPos, _frustum, disableSurfaceLights);
-    }
     const skiChaletSys = this.city.getSkiChaletSystem();
-    const surfaceLandmarkVisible =
-      !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4);
-    skiChaletSys.update(
-      delta,
-      elapsed,
-      this.playerPos,
-      _frustum,
-      surfaceLandmarkVisible,
-      this.overcastAmount
-    );
-    this.city
-      .getSalvageMarketSystem()
-      .update(delta, elapsed, this.playerPos, surfaceLandmarkVisible);
-    this.city
-      .getScienceInstallationSystem()
-      .update(delta, elapsed, this.playerPos, surfaceLandmarkVisible);
-    this.streetcars.getActiveVehicleObstacles(this.vehicleObstacleScratch);
-    this.city.getNearbyParkedCarObstacles(
-      this.playerPos.x,
-      this.playerPos.z,
-      260,
-      this.vehicleObstacleScratch
-    );
-    const sharedObsCount = this.vehicleObstacleScratch.length;
-    this.drivingCars.getActiveVehicleObstacles(this.vehicleObstacleScratch);
-    const truckStatus = this.drivingTrucks.update(
-      delta,
-      elapsed,
-      this.playerPos,
-      this.yaw,
-      _frustum,
-      this.vehicleObstacleScratch,
-      { hideForHotel: insideHotel }
-    );
-    this.carObstacleScratch.length = 0;
-    for (let i = 0; i < sharedObsCount; i++) {
-      this.carObstacleScratch.push(this.vehicleObstacleScratch[i]);
+    let streetcarStatus = SILENT_STREETCAR_STATUS;
+    let truckStatus = SILENT_TRUCK_STATUS;
+    let carStatus = SILENT_CAR_STATUS;
+    if (isolatedInBlueTunnel) {
+      this.westRail.group.visible = false;
+    } else {
+      streetcarStatus = this.streetcars.update(
+        elapsed,
+        this.playerPos,
+        this.yaw,
+        _frustum,
+        { hideForHotel: insideHotel }
+      );
+      this.westRail.group.visible = !insideHotel;
+      if (!insideHotel) {
+        this.westRail.update(elapsed, this.playerPos, _frustum, disableSurfaceLights);
+      }
+      const surfaceLandmarkVisible =
+        !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4);
+      skiChaletSys.update(
+        delta,
+        elapsed,
+        this.playerPos,
+        _frustum,
+        surfaceLandmarkVisible,
+        this.overcastAmount
+      );
+      this.city
+        .getSalvageMarketSystem()
+        .update(delta, elapsed, this.playerPos, surfaceLandmarkVisible);
+      this.city
+        .getScienceInstallationSystem()
+        .update(delta, elapsed, this.playerPos, surfaceLandmarkVisible);
+      this.streetcars.getActiveVehicleObstacles(this.vehicleObstacleScratch);
+      this.city.getNearbyParkedCarObstacles(
+        this.playerPos.x,
+        this.playerPos.z,
+        260,
+        this.vehicleObstacleScratch
+      );
+      const sharedObsCount = this.vehicleObstacleScratch.length;
+      this.drivingCars.getActiveVehicleObstacles(this.vehicleObstacleScratch);
+      truckStatus = this.drivingTrucks.update(
+        delta,
+        elapsed,
+        this.playerPos,
+        this.yaw,
+        _frustum,
+        this.vehicleObstacleScratch,
+        { hideForHotel: insideHotel }
+      );
+      this.carObstacleScratch.length = 0;
+      for (let i = 0; i < sharedObsCount; i++) {
+        this.carObstacleScratch.push(this.vehicleObstacleScratch[i]);
+      }
+      this.drivingTrucks.getActiveVehicleObstacles(this.carObstacleScratch);
+      carStatus = this.drivingCars.update(
+        delta,
+        elapsed,
+        this.playerPos,
+        this.yaw,
+        _frustum,
+        this.carObstacleScratch,
+        { hideForHotel: insideHotel }
+      );
+      this.scienceJeep.update(
+        delta,
+        elapsed,
+        this.playerPos,
+        this.ridingJeep ? this.ridingJeep.jeepId : null,
+        insideHotel
+      );
     }
-    this.drivingTrucks.getActiveVehicleObstacles(this.carObstacleScratch);
-    const carStatus = this.drivingCars.update(
-      delta,
-      elapsed,
-      this.playerPos,
-      this.yaw,
-      _frustum,
-      this.carObstacleScratch,
-      { hideForHotel: insideHotel }
-    );
-    this.scienceJeep.update(
-      delta,
-      elapsed,
-      this.playerPos,
-      this.ridingJeep ? this.ridingJeep.jeepId : null,
-      insideHotel
-    );
 
     // Smoothly blend sky starfield reveal & optical eyepiece FOV when riding the observatory telescope
     this.telescopeModeBlend = THREE.MathUtils.damp(
@@ -7319,11 +7394,9 @@ export class ExplorationEngine {
       pianoProximity = bestProx;
     }
 
-    const churchOrgan = this.city.getChurchOrganAudioStatus(
-      this.playerPos,
-      this.yaw,
-      elapsed
-    );
+    const churchOrgan = isolatedInBlueTunnel
+      ? SILENT_CHURCH_ORGAN_STATUS
+      : this.city.getChurchOrganAudioStatus(this.playerPos, this.yaw, elapsed);
 
     this.audio.updateSpatial(
       zeppStatus.elevationFactor,
@@ -7351,11 +7424,15 @@ export class ExplorationEngine {
     const useCarEngine = carEngWeighted > truckStatus.engineIntensity;
     const useCarBrake = carStatus.brakeSqueal > truckStatus.brakeSqueal;
     this.audio.updateTruckAudio(
-      insideHotel ? 0 : Math.max(truckStatus.engineIntensity, carEngWeighted),
+      insideHotel || isolatedInBlueTunnel
+        ? 0
+        : Math.max(truckStatus.engineIntensity, carEngWeighted),
       useCarEngine ? Math.min(1, carStatus.engineRpm * 1.15) : truckStatus.engineRpm,
       useCarEngine ? 0.05 : truckStatus.engineLurch,
       useCarEngine ? carStatus.enginePan : truckStatus.enginePan,
-      insideHotel ? 0 : Math.max(truckStatus.brakeSqueal, carStatus.brakeSqueal),
+      insideHotel || isolatedInBlueTunnel
+        ? 0
+        : Math.max(truckStatus.brakeSqueal, carStatus.brakeSqueal),
       useCarBrake ? carStatus.brakePan : truckStatus.brakePan,
       undergroundFactor
     );
@@ -7375,7 +7452,7 @@ export class ExplorationEngine {
           )
         : 0;
     this.audio.updateSpruceGooseAudio(
-      isolatedInClosedHotel ? 0 : sgProx,
+      isolatedInClosedHotel || isolatedInBlueTunnel ? 0 : sgProx,
       spruceStatus.engineRpm,
       spruceStatus.powerLoad,
       spruceStatus.waterSplash,
@@ -7500,106 +7577,129 @@ export class ExplorationEngine {
         fountainFogDensity,
         this.perfMonitor.isHighlightsEnabled()
       );
-      const skyBg =
-        this.scene.background instanceof THREE.Color ? this.scene.background : _targetSkyColor;
-      this.moonSky.update(
-        elapsed,
-        this.camera.position,
-        skyBg,
-        this.keyLight.color,
-        this.overcastAmount,
-        this.telescopeModeBlend,
-        this.telescopeZoomBlend,
-        this.sunAmount
-      );
-
-      let hasShelter = false;
-      if (this.rainIntensity > 0.004 && playerOpenAirFactor > 0.01) {
-        hasShelter = this.city.getNearbyRainShelters(
-          this.playerPos.x,
-          this.playerPos.y,
-          this.playerPos.z,
-          this.rainSheltersScratch
+      if (isolatedInBlueTunnel) {
+        this.rainSystem.group.visible = false;
+        this.audio.updateRainAmbience(this.rainIntensity, 0.0, true);
+        this.distantMountains.update(
+          false,
+          this.camera.position,
+          _targetSkyColor,
+          this.keyLight.color,
+          this.hemiLight.color,
+          this.keyLight.intensity,
+          this.hemiLight.intensity,
+          0.0102
         );
-        this.streetcars.getActiveVehicleObstacles(this.rainVehicleScratch);
-        this.drivingTrucks.getActiveVehicleObstacles(this.rainVehicleScratch);
-        this.drivingCars.getActiveVehicleObstacles(this.rainVehicleScratch);
-        this.scienceJeep.appendVehicleObstacle(this.rainVehicleScratch);
-        this.city.getNearbyRainSpouts(
-          this.playerPos.x,
-          this.playerPos.z,
-          this.rainSpoutScratch
+        this.riverWaterfalls.update(
+          false,
+          elapsed,
+          this.camera.position,
+          _targetSkyColor,
+          this.keyLight.color,
+          this.hemiLight.color
         );
       } else {
-        this.rainSheltersScratch.length = 0;
-        this.rainVehicleScratch.length = 0;
-        this.rainSpoutScratch.length = 0;
+        const skyBg =
+          this.scene.background instanceof THREE.Color ? this.scene.background : _targetSkyColor;
+        this.moonSky.update(
+          elapsed,
+          this.camera.position,
+          skyBg,
+          this.keyLight.color,
+          this.overcastAmount,
+          this.telescopeModeBlend,
+          this.telescopeZoomBlend,
+          this.sunAmount
+        );
+
+        let hasShelter = false;
+        if (this.rainIntensity > 0.004 && playerOpenAirFactor > 0.01) {
+          hasShelter = this.city.getNearbyRainShelters(
+            this.playerPos.x,
+            this.playerPos.y,
+            this.playerPos.z,
+            this.rainSheltersScratch
+          );
+          this.streetcars.getActiveVehicleObstacles(this.rainVehicleScratch);
+          this.drivingTrucks.getActiveVehicleObstacles(this.rainVehicleScratch);
+          this.drivingCars.getActiveVehicleObstacles(this.rainVehicleScratch);
+          this.scienceJeep.appendVehicleObstacle(this.rainVehicleScratch);
+          this.city.getNearbyRainSpouts(
+            this.playerPos.x,
+            this.playerPos.z,
+            this.rainSpoutScratch
+          );
+        } else {
+          this.rainSheltersScratch.length = 0;
+          this.rainVehicleScratch.length = 0;
+          this.rainSpoutScratch.length = 0;
+        }
+
+        const groundAtPlayer =
+          this.playerPos.y > -2.0
+            ? this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, 0.5)
+            : -16.0;
+
+        const vehicleShelterObb = this.computeRidingVehicleRainShelterObb(elapsed);
+
+        this.rainSystem.update({
+          dt: delta,
+          elapsed,
+          camera: this.camera,
+          playerPos: this.playerPos,
+          drawingBufferHeight: _dustDrawSize.y,
+          weatherMode: this.weatherMode,
+          rainIntensity: this.rainIntensity,
+          openAirFactor: playerOpenAirFactor,
+          fogColor: fountainFogColor,
+          fogDensity: fountainFogDensity,
+          groundFloorY: groundAtPlayer,
+          shelterBoxes: this.rainSheltersScratch,
+          vehicleShelterObb,
+          vehicleShelterObb2: this.rainVehicleHasSecondary
+            ? this.rainVehicleShelterScratch2
+            : null,
+          vehicles: this.rainVehicleScratch,
+          getGroundY: (vx, vz) => this.city.getGroundHeightAt(vx, vz, 0.5),
+          candidateSpouts: this.rainSpoutScratch,
+        });
+
+        const rainSheltered =
+          hasShelter ||
+          this.ridingAirship ||
+          this.ridingSpruceGoose ||
+          this.ridingTelescope ||
+          Boolean(this.ridingJeep) ||
+          Boolean(this.ridingCar) ||
+          Boolean(this.ridingStreetcar) ||
+          Boolean(this.ridingWestRail) ||
+          Boolean(this.ridingCableCar) ||
+          Boolean(this.ridingTrain) ||
+          Boolean(this.ridingTruck && this.ridingTruckScratch.isVan);
+        this.audio.updateRainAmbience(this.rainIntensity, playerOpenAirFactor, rainSheltered);
+
+        const showMountains = !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4);
+        const activeFogDensity =
+          this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.density : 0.0102;
+        this.distantMountains.update(
+          showMountains,
+          this.camera.position,
+          skyBg,
+          this.keyLight.color,
+          this.hemiLight.color,
+          this.keyLight.intensity,
+          this.hemiLight.intensity,
+          activeFogDensity
+        );
+        this.riverWaterfalls.update(
+          showMountains,
+          elapsed,
+          this.camera.position,
+          skyBg,
+          this.keyLight.color,
+          this.hemiLight.color
+        );
       }
-
-      const groundAtPlayer =
-        this.playerPos.y > -2.0
-          ? this.city.getGroundHeightAt(this.playerPos.x, this.playerPos.z, 0.5)
-          : -16.0;
-
-      const vehicleShelterObb = this.computeRidingVehicleRainShelterObb(elapsed);
-
-      this.rainSystem.update({
-        dt: delta,
-        elapsed,
-        camera: this.camera,
-        playerPos: this.playerPos,
-        drawingBufferHeight: _dustDrawSize.y,
-        weatherMode: this.weatherMode,
-        rainIntensity: this.rainIntensity,
-        openAirFactor: playerOpenAirFactor,
-        fogColor: fountainFogColor,
-        fogDensity: fountainFogDensity,
-        groundFloorY: groundAtPlayer,
-        shelterBoxes: this.rainSheltersScratch,
-        vehicleShelterObb,
-        vehicleShelterObb2: this.rainVehicleHasSecondary
-          ? this.rainVehicleShelterScratch2
-          : null,
-        vehicles: this.rainVehicleScratch,
-        getGroundY: (vx, vz) => this.city.getGroundHeightAt(vx, vz, 0.5),
-        candidateSpouts: this.rainSpoutScratch,
-      });
-
-      const rainSheltered =
-        hasShelter ||
-        this.ridingAirship ||
-        this.ridingSpruceGoose ||
-        this.ridingTelescope ||
-        Boolean(this.ridingJeep) ||
-        Boolean(this.ridingCar) ||
-        Boolean(this.ridingStreetcar) ||
-        Boolean(this.ridingWestRail) ||
-        Boolean(this.ridingCableCar) ||
-        Boolean(this.ridingTrain) ||
-        Boolean(this.ridingTruck && this.ridingTruckScratch.isVan);
-      this.audio.updateRainAmbience(this.rainIntensity, playerOpenAirFactor, rainSheltered);
-
-      const showMountains = !insideHotel && (playerOpenAirFactor > 0.05 || this.playerPos.y >= -2.4);
-      const activeFogDensity =
-        this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.density : 0.0102;
-      this.distantMountains.update(
-        showMountains,
-        this.camera.position,
-        skyBg,
-        this.keyLight.color,
-        this.hemiLight.color,
-        this.keyLight.intensity,
-        this.hemiLight.intensity,
-        activeFogDensity
-      );
-      this.riverWaterfalls.update(
-        showMountains,
-        elapsed,
-        this.camera.position,
-        skyBg,
-        this.keyLight.color,
-        this.hemiLight.color
-      );
     } else {
       this.rainSystem.group.visible = false;
       this.audio.updateRainAmbience(this.rainIntensity, 1.0, true);
@@ -7629,7 +7729,7 @@ export class ExplorationEngine {
     }
 
     if (this.shadowVolumesOn && !this.wireframeMode) {
-      if (isolatedInClosedHotel) {
+      if (isolatedInClosedHotel || isolatedInBlueTunnel) {
         this.searchlightScratch.length = 0;
         this.airshipLightScratch.length = 0;
       } else {
@@ -7657,11 +7757,25 @@ export class ExplorationEngine {
         }
       }
       const nearSubwayGarden =
-        !isolatedInClosedHotel && this.city.isNearSubwayGarden(this.playerPos.x, this.playerPos.z);
-      const nearMonorail = !insideHotel && this.city.isNearMonorail(this.playerPos.x, this.playerPos.z);
-      const nearGreenYard = !insideHotel && this.city.isNearGreenYard(this.playerPos.x, this.playerPos.z);
-      const nearRedYard = !insideHotel && this.city.isNearRedYard(this.playerPos.x, this.playerPos.z);
-      const nearEmpire = !insideHotel && this.city.isNearEmpire(this.playerPos.x, this.playerPos.z);
+        !isolatedInClosedHotel &&
+        !isolatedInBlueTunnel &&
+        this.city.isNearSubwayGarden(this.playerPos.x, this.playerPos.z);
+      const nearMonorail =
+        !insideHotel &&
+        !isolatedInBlueTunnel &&
+        this.city.isNearMonorail(this.playerPos.x, this.playerPos.z);
+      const nearGreenYard =
+        !insideHotel &&
+        !isolatedInBlueTunnel &&
+        this.city.isNearGreenYard(this.playerPos.x, this.playerPos.z);
+      const nearRedYard =
+        !insideHotel &&
+        !isolatedInBlueTunnel &&
+        this.city.isNearRedYard(this.playerPos.x, this.playerPos.z);
+      const nearEmpire =
+        !insideHotel &&
+        !isolatedInBlueTunnel &&
+        this.city.isNearEmpire(this.playerPos.x, this.playerPos.z);
       if (this.ridingAirship || (playerOpenAirFactor < 0.05 && this.playerPos.y < -2.4)) {
         this.carHeadlightScratch.length = 0;
         this.hotelInteriorLightScratch.length = 0;
@@ -7786,7 +7900,7 @@ export class ExplorationEngine {
 
       this.undergroundLightScratch.length = 0;
       this.trainHeadlightScratch.length = 0;
-      if (!insideHotel) {
+      if (!insideHotel && !isolatedInBlueTunnel) {
         this.streetcars.getHeadlights(this.streetcarHeadlightScratch);
         this.streetcars.getInteriorLights(this.streetcarInteriorLightScratch);
         this.westRail.getHeadlights(this.westRailHeadlightScratch);
@@ -8027,6 +8141,7 @@ export class ExplorationEngine {
         openAirFactor: playerOpenAirFactor,
         showGardenTrains:
           !isolatedInClosedHotel &&
+          !isolatedInBlueTunnel &&
           (nearSubwayGarden ||
             nearMonorail ||
             nearGreenYard ||
@@ -8054,10 +8169,15 @@ export class ExplorationEngine {
         playerFlashlight:
           this.playerFlashlightData.intensity > 0.01 ? this.playerFlashlightData : null,
         pointLights: this.pointLightScratch,
-        surfaceOccluders: this.city.getSurfaceOccluders(),
+        surfaceOccluders: isolatedInBlueTunnel
+          ? EMPTY_STATIC_OCCLUDERS
+          : this.city.getSurfaceOccluders(),
         undergroundOccluders: this.city.getUndergroundOccluders(),
         interiorOccluders: this.city.getVisibleHotelInteriorOccluders(),
-        airshipGroups: isolatedInClosedHotel ? EMPTY_AIRSHIP_GROUPS : this.airshipGroups,
+        airshipGroups:
+          isolatedInClosedHotel || isolatedInBlueTunnel
+            ? EMPTY_AIRSHIP_GROUPS
+            : this.airshipGroups,
         hotelDoors: this.city.getVisibleHotelDoors(),
         appendDynamicTrainOccluders: this.appendCombinedTrainOccluders,
         appendDirectionalTrainOccluders: this.appendCombinedDirectionalTrainOccluders,

@@ -527,6 +527,7 @@ export interface CityBlockRecord {
   };
   hasDiagonalTunnel?: boolean;
   hasBlueTunnel?: boolean;
+  blueOnly?: boolean;
   blueStation?: BlueStationZone;
   beachWaterMesh?: THREE.Mesh;
   cargoShipGroup?: THREE.Group;

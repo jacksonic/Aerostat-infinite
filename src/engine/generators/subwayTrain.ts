@@ -199,6 +199,7 @@ export interface SubwayTrainSystem {
       hideMonorails?: boolean;
       disableSurfaceHeadlights?: boolean;
       isOpenAirAt?: (x: number, y: number, z: number) => boolean;
+      blueOnly?: boolean;
     }
   ) => SubwayAudioStatus;
   syncGreenYardSimulation: (elapsed: number) => void;
@@ -5105,6 +5106,34 @@ export function createSubwayTrainSystem(
     return null;
   };
 
+  const _blueAudioPtScratch: BlueTrackPoint = {
+    x: 0,
+    z: 0,
+    tx: -1,
+    tz: 0,
+    nx: 0,
+    nz: -1,
+    curvature: 0,
+  };
+  const makeBlueAudioEvaluator =
+    (track: 0 | 1) =>
+    (q: number, out?: MonoTrackPoint): MonoTrackPoint => {
+      const res = out ?? _audioCurvePt;
+      evalBlueTrackPoint(track, q, _blueAudioPtScratch);
+      res.x = _blueAudioPtScratch.x;
+      res.z = _blueAudioPtScratch.z;
+      res.tx = _blueAudioPtScratch.tx;
+      res.tz = _blueAudioPtScratch.tz;
+      res.u = 0;
+      res.v = 0;
+      res.tu = 1;
+      res.tv = 0;
+      res.curvature = _blueAudioPtScratch.curvature;
+      return res;
+    };
+  const evalBlueAudio0 = makeBlueAudioEvaluator(0);
+  const evalBlueAudio1 = makeBlueAudioEvaluator(1);
+
   const update = (
     elapsed: number,
     playerPos: THREE.Vector3,
@@ -5115,11 +5144,13 @@ export function createSubwayTrainSystem(
       hideMonorails?: boolean;
       disableSurfaceHeadlights?: boolean;
       isOpenAirAt?: (x: number, y: number, z: number) => boolean;
+      blueOnly?: boolean;
     }
   ): SubwayAudioStatus => {
     const hideMonorails = Boolean(options?.hideMonorails);
     const disableSurfaceHeadlights = Boolean(options?.disableSurfaceHeadlights);
     const isOpenAirAt = options?.isOpenAirAt;
+    const blueOnly = Boolean(options?.blueOnly);
     const isSlotHeadlightOpenAir = (
       cabGroup: THREE.Group,
       beamOriginLocalX: number,
@@ -5152,13 +5183,15 @@ export function createSubwayTrainSystem(
     }
 
     rankedStations.length = 0;
-    for (let i = 0; i < stations.length; i++) {
-      const z = stations[i];
-      const dx = z.worldX - playerPos.x;
-      const dz = z.worldZ - playerPos.z;
-      rankedStations.push({ zone: z, distSq: dx * dx + dz * dz });
+    if (!blueOnly) {
+      for (let i = 0; i < stations.length; i++) {
+        const z = stations[i];
+        const dx = z.worldX - playerPos.x;
+        const dz = z.worldZ - playerPos.z;
+        rankedStations.push({ zone: z, distSq: dx * dx + dz * dz });
+      }
+      rankedStations.sort((a, b) => a.distSq - b.distSq);
     }
-    rankedStations.sort((a, b) => a.distSq - b.distSq);
 
     let slotIdx = 0;
     let yardSlotIdx = 0;
@@ -5300,6 +5333,7 @@ export function createSubwayTrainSystem(
       }
     };
 
+    if (!blueOnly) {
     // 1. Continuous per-line E-W Green IRT Trains (y = -7.02)
     activeEwLineZs.length = 0;
     for (let i = 0; i < stations.length; i++) {
@@ -5707,27 +5741,11 @@ export function createSubwayTrainSystem(
         processRedTrain(id);
       }
     }
+    }
 
     // 2b. Deep Grand Loop Blue Line Articulated Trains (y = -24.0, curved Union vault + alternating island/side stations)
     if (playerPos.y < -12.0) {
       const _blueStateScratch = _redStateScratch;
-      const _blueAudioPtScratch: BlueTrackPoint = { x: 0, z: 0, tx: -1, tz: 0, nx: 0, nz: -1, curvature: 0 };
-      const evalBlueAudioTrack = (track: 0 | 1) => (q: number, out?: MonoTrackPoint): MonoTrackPoint => {
-        const res = out ?? _audioCurvePt;
-        evalBlueTrackPoint(track, q, _blueAudioPtScratch);
-        res.x = _blueAudioPtScratch.x;
-        res.z = _blueAudioPtScratch.z;
-        res.tx = _blueAudioPtScratch.tx;
-        res.tz = _blueAudioPtScratch.tz;
-        res.u = 0;
-        res.v = 0;
-        res.tu = 1;
-        res.tv = 0;
-        res.curvature = _blueAudioPtScratch.curvature;
-        return res;
-      };
-      const evalBlueAudio0 = evalBlueAudioTrack(0);
-      const evalBlueAudio1 = evalBlueAudioTrack(1);
 
       for (let trk = 0; trk < 2; trk++) {
         const track = trk as 0 | 1;
@@ -5854,6 +5872,21 @@ export function createSubwayTrainSystem(
           slot.group.updateMatrixWorld();
         }
       }
+    }
+
+    if (blueOnly) {
+      return {
+        nearestTrainDist,
+        pan: nearestPan,
+        trainIntensity: nearestIntensity,
+        clackIntensity: nearestClack,
+        isNearestElevated: nearestIsElevated,
+        curveSqueal,
+        curveGrind,
+        curvePan,
+        curvePitchFactor,
+        curveIsElevated,
+      };
     }
 
     // 3. Elevated 45° Yellow Line Hanging Monorail Trains + Harbor & Country Turnaround Loops

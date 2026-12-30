@@ -179,6 +179,7 @@ import {
 } from './generators/blueLineBuilder';
 import {
   BLUE_RAIL_Y,
+  getBlueLineStationAtBlock,
   hasBlueTunnelAtBlock,
   hasBlueTunnelFootprintAtBlock,
   isBlueLineStationBlock,
@@ -219,7 +220,13 @@ export interface CityGenerator {
   rootGroup: THREE.Group;
   shadowVolumeRoot: THREE.Group;
   activeBlocks: Map<string, CityBlockRecord>;
-  updateAroundPlayer: (playerX: number, playerZ: number, budgetMs?: number) => void;
+  updateAroundPlayer: (
+    playerX: number,
+    playerZ: number,
+    budgetMs?: number,
+    playerY?: number
+  ) => void;
+  isBlueTunnelOnlyMode: () => boolean;
   cullBlocks: (
     frustum: THREE.Frustum,
     playerPos: THREE.Vector3,
@@ -452,6 +459,9 @@ export function createCityGenerator(
   let lastFlightStreamBx = Number.NaN;
   let lastFlightStreamBz = Number.NaN;
   let flightChunksComplete = false;
+  let blueTunnelOnlyMode = false;
+  let surfaceOccludersDirty = false;
+  let carHeadlightsDirty = false;
 
   const activeBlocks = new Map<string, CityBlockRecord>();
 
@@ -527,56 +537,78 @@ export function createCityGenerator(
     cachedUndergroundOccluders.length = 0;
     cachedCarRigs.length = 0;
     cachedParkedCars.length = 0;
-    for (let i = 0; i < titanicHarbor.skyObstacles.length; i++) {
-      cachedSkyObstacles.push(titanicHarbor.skyObstacles[i]);
+    if (!blueTunnelOnlyMode) {
+      for (let i = 0; i < titanicHarbor.skyObstacles.length; i++) {
+        cachedSkyObstacles.push(titanicHarbor.skyObstacles[i]);
+      }
+      for (let i = 0; i < industrialPier.skyObstacles.length; i++) {
+        cachedSkyObstacles.push(industrialPier.skyObstacles[i]);
+      }
+      for (let i = 0; i < skiChalet.skyObstacles.length; i++) {
+        cachedSkyObstacles.push(skiChalet.skyObstacles[i]);
+      }
+      for (let i = 0; i < salvageMarket.skyObstacles.length; i++) {
+        cachedSkyObstacles.push(salvageMarket.skyObstacles[i]);
+      }
+      for (let i = 0; i < scienceInstallation.skyObstacles.length; i++) {
+        cachedSkyObstacles.push(scienceInstallation.skyObstacles[i]);
+      }
+      for (let i = 0; i < empireLandmark.skyObstacles.length; i++) {
+        cachedSkyObstacles.push(empireLandmark.skyObstacles[i]);
+      }
+      for (let i = 0; i < CHATSWORTH_SKY_OBSTACLES.length; i++) {
+        cachedSkyObstacles.push(CHATSWORTH_SKY_OBSTACLES[i]);
+      }
+      for (let i = 0; i < titanicHarbor.lightAnchors.length; i++) {
+        cachedLightAnchors.push(titanicHarbor.lightAnchors[i]);
+      }
+      for (let i = 0; i < industrialPier.lightAnchors.length; i++) {
+        cachedLightAnchors.push(industrialPier.lightAnchors[i]);
+      }
+      for (let i = 0; i < skiChalet.lightAnchors.length; i++) {
+        cachedLightAnchors.push(skiChalet.lightAnchors[i]);
+      }
+      for (let i = 0; i < salvageMarket.lightAnchors.length; i++) {
+        cachedLightAnchors.push(salvageMarket.lightAnchors[i]);
+      }
+      for (let i = 0; i < scienceInstallation.lightAnchors.length; i++) {
+        cachedLightAnchors.push(scienceInstallation.lightAnchors[i]);
+      }
     }
-    for (let i = 0; i < industrialPier.skyObstacles.length; i++) {
-      cachedSkyObstacles.push(industrialPier.skyObstacles[i]);
+    const blockOccStartMap = blueTunnelOnlyMode ? null : rebuildSurfaceOccluders();
+    if (blueTunnelOnlyMode) {
+      surfaceOccludersDirty = true;
+    } else {
+      surfaceOccludersDirty = false;
     }
-    for (let i = 0; i < skiChalet.skyObstacles.length; i++) {
-      cachedSkyObstacles.push(skiChalet.skyObstacles[i]);
-    }
-    for (let i = 0; i < salvageMarket.skyObstacles.length; i++) {
-      cachedSkyObstacles.push(salvageMarket.skyObstacles[i]);
-    }
-    for (let i = 0; i < scienceInstallation.skyObstacles.length; i++) {
-      cachedSkyObstacles.push(scienceInstallation.skyObstacles[i]);
-    }
-    for (let i = 0; i < empireLandmark.skyObstacles.length; i++) {
-      cachedSkyObstacles.push(empireLandmark.skyObstacles[i]);
-    }
-    for (let i = 0; i < CHATSWORTH_SKY_OBSTACLES.length; i++) {
-      cachedSkyObstacles.push(CHATSWORTH_SKY_OBSTACLES[i]);
-    }
-    for (let i = 0; i < titanicHarbor.lightAnchors.length; i++) {
-      cachedLightAnchors.push(titanicHarbor.lightAnchors[i]);
-    }
-    for (let i = 0; i < industrialPier.lightAnchors.length; i++) {
-      cachedLightAnchors.push(industrialPier.lightAnchors[i]);
-    }
-    for (let i = 0; i < skiChalet.lightAnchors.length; i++) {
-      cachedLightAnchors.push(skiChalet.lightAnchors[i]);
-    }
-    for (let i = 0; i < salvageMarket.lightAnchors.length; i++) {
-      cachedLightAnchors.push(salvageMarket.lightAnchors[i]);
-    }
-    for (let i = 0; i < scienceInstallation.lightAnchors.length; i++) {
-      cachedLightAnchors.push(scienceInstallation.lightAnchors[i]);
-    }
-    const blockOccStartMap = rebuildSurfaceOccluders();
     for (const rec of activeBlocks.values()) {
       cachedBlocks.push(rec);
-      if (rec.kind === 'plaza' || rec.kind === 'garden') {
-        cachedOpenPlazas.push({ x: rec.bx * GRID_STEP, z: rec.bz * GRID_STEP });
-      }
-      if (rec.romanGarden) {
-        cachedGardens.push(rec.romanGarden);
-      }
-      for (let i = 0; i < rec.skyObstacles.length; i++) {
-        cachedSkyObstacles.push(rec.skyObstacles[i]);
-      }
-      for (let i = 0; i < rec.artifacts.length; i++) {
-        cachedArtifacts.push(rec.artifacts[i]);
+      if (!blueTunnelOnlyMode) {
+        if (rec.kind === 'plaza' || rec.kind === 'garden') {
+          cachedOpenPlazas.push({ x: rec.bx * GRID_STEP, z: rec.bz * GRID_STEP });
+        }
+        if (rec.romanGarden) {
+          cachedGardens.push(rec.romanGarden);
+        }
+        for (let i = 0; i < rec.skyObstacles.length; i++) {
+          cachedSkyObstacles.push(rec.skyObstacles[i]);
+        }
+        for (let i = 0; i < rec.artifacts.length; i++) {
+          cachedArtifacts.push(rec.artifacts[i]);
+        }
+        if (rec.carHeadlights) {
+          for (let i = 0; i < rec.carHeadlights.length; i++) {
+            cachedCarRigs.push(rec.carHeadlights[i]);
+          }
+        }
+        if (rec.parkedCar) {
+          cachedParkedCars.push(rec.parkedCar);
+        }
+        if (rec.parkedCars) {
+          for (let pi = 0; pi < rec.parkedCars.length; pi++) {
+            cachedParkedCars.push(rec.parkedCars[pi]);
+          }
+        }
       }
       if (rec.subwayStation) {
         cachedSubwayZones.push(rec.subwayStation);
@@ -589,20 +621,13 @@ export function createCityGenerator(
           cachedUndergroundOccluders.push(rec.undergroundOccluders[i]);
         }
       }
-      if (rec.carHeadlights) {
-        for (let i = 0; i < rec.carHeadlights.length; i++) {
-          cachedCarRigs.push(rec.carHeadlights[i]);
-        }
-      }
-      if (rec.parkedCar) {
-        cachedParkedCars.push(rec.parkedCar);
-      }
-      if (rec.parkedCars) {
-        for (let pi = 0; pi < rec.parkedCars.length; pi++) {
-          cachedParkedCars.push(rec.parkedCars[pi]);
-        }
-      }
     }
+
+    if (blueTunnelOnlyMode) {
+      carHeadlightsDirty = true;
+      return;
+    }
+    carHeadlightsDirty = false;
 
     // Re-bake vehicle headlight shadow volumes against all loaded surface occluders (including adjacent blocks,
     // subway entrances, fences, crates, bollards & neighboring buildings) whenever a block's 3x3 neighborhood changes.
@@ -619,7 +644,7 @@ export function createCityGenerator(
         }
       }
       const neighborKey = String(neighborMask);
-      const blockOccStart = blockOccStartMap.get(rec.key) ?? 0;
+      const blockOccStart = blockOccStartMap!.get(rec.key) ?? 0;
 
       for (let i = 0; i < rec.carHeadlights.length; i++) {
         const rig = rec.carHeadlights[i];
@@ -1035,6 +1060,77 @@ export function createCityGenerator(
     return rec;
   }
 
+  function createBlueOnlyBlock(bx: number, bz: number): CityBlockRecord {
+    const key = `${bx},${bz}`;
+    const rng = mulberry32(hashCoords(seed, bx, bz));
+    const cx = bx * GRID_STEP;
+    const cz = bz * GRID_STEP;
+    const isUnion = bx === 0 && bz === 0;
+    const blueSpec = isUnion ? undefined : getBlueLineStationAtBlock(bx, bz);
+
+    const group = new THREE.Group();
+    group.position.set(cx, 0, cz);
+    const surfaceGroup = new THREE.Group();
+    surfaceGroup.visible = false;
+    group.add(surfaceGroup);
+    const undergroundGroup = new THREE.Group();
+    undergroundGroup.visible = false;
+    group.add(undergroundGroup);
+
+    const rec: CityBlockRecord = {
+      key,
+      bx,
+      bz,
+      kind: isUnion ? 'union' : classifyBlockKind(bx, bz),
+      name: isUnion ? 'Union Station' : (blueSpec?.name ?? 'Blue Line Tunnel'),
+      group,
+      surfaceGroup,
+      undergroundGroup,
+      boundingBox: new THREE.Box3(
+        new THREE.Vector3(cx - 46, -27, cz - 46),
+        new THREE.Vector3(cx + 46, -11, cz + 46)
+      ),
+      colliders: [],
+      skyObstacles: [],
+      artifacts: [],
+      lightAnchors: [],
+      surfaceOccluders: [],
+      undergroundOccluders: [],
+      tunnelLights: [],
+      hasBlueTunnel: true,
+      blueOnly: true,
+    };
+
+    if (isUnion) {
+      blueLineBuilder.buildUnionBlueVault(
+        0,
+        0,
+        undergroundGroup,
+        rec.colliders,
+        rec.lightAnchors,
+        rec.tunnelLights!,
+        rec.undergroundOccluders!
+      );
+      // Lightweight ceiling cap above the Red Island transfer pit so looking straight up from
+      // Union's Blue platform never sees void before climbing Flight 2 upgrades (0,0) to full.
+      const pitCap = new THREE.Mesh(
+        new THREE.BoxGeometry(14, 0.3, 14),
+        mats.sootConcrete
+      );
+      pitCap.position.set(5, -11.4, 5);
+      pitCap.receiveShadow = true;
+      undergroundGroup.add(pitCap);
+    } else if (blueSpec) {
+      blueLineBuilder.attachBlueLineStation(rec, rng);
+    }
+
+    if (hasBlueTunnelAtBlock(bx, bz)) {
+      blueLineBuilder.attachBlueLineTunnel(rec, rng);
+    }
+
+    return rec;
+  }
+
   function disposeBlockRecord(record: CityBlockRecord): void {
     rootGroup.remove(record.group);
     if (record.shadowVolumeMesh) {
@@ -1277,9 +1373,41 @@ export function createCityGenerator(
     }
   };
 
-  const updateAroundPlayer = (playerX: number, playerZ: number, budgetMs?: number) => {
+  const computeBlueTunnelOnlyMode = (
+    playerX: number,
+    playerZ: number,
+    playerY?: number
+  ): boolean => {
+    if (flightLodMode || mats.isWireframeEnabled() || playerY === undefined) {
+      return false;
+    }
+    // At Union Station (0,0), exit early as the player walks up Flight 2 toward Mid-Landing (-20.0)
+    // so full Union Station (Red Island + vault) is ready before reaching Flight 1.
+    if (Math.abs(playerX) < 35 && Math.abs(playerZ) < 35) {
+      return blueTunnelOnlyMode ? playerY < -20.5 : playerY < -21.2;
+    }
+    // Everywhere else on the Blue Line (trains/platforms at -22.28, trackbed at -23.46),
+    // exit as the player climbs toward the crosswalk bridge (-16.48) or mezzanine (-13.28).
+    return blueTunnelOnlyMode ? playerY < -16.8 : playerY < -17.5;
+  };
+
+  const isBlueTunnelOnlyMode = (): boolean => blueTunnelOnlyMode;
+
+  const updateAroundPlayer = (
+    playerX: number,
+    playerZ: number,
+    budgetMs?: number,
+    playerY?: number
+  ) => {
     if (flightLodMode) {
       return;
+    }
+    const nextBlueOnly = computeBlueTunnelOnlyMode(playerX, playerZ, playerY);
+    if (nextBlueOnly !== blueTunnelOnlyMode) {
+      blueTunnelOnlyMode = nextBlueOnly;
+      lastGroundStreamBx = Number.NaN;
+      lastGroundStreamBz = Number.NaN;
+      groundStreamComplete = false;
     }
     const centerBx = Math.round(playerX / GRID_STEP);
     const centerBz = Math.round(playerZ / GRID_STEP);
@@ -1305,53 +1433,82 @@ export function createCityGenerator(
     let changed = false;
     let lodChanged = false;
 
-    for (let dz = -RADIUS; dz <= RADIUS; dz++) {
-      for (let dx = -RADIUS; dx <= RADIUS; dx++) {
-        const bx = centerBx + dx;
-        const bz = centerBz + dz;
-        const key = `${bx},${bz}`;
-        groundNeededFullScratch.add(key);
-        if (!activeBlocks.has(key)) {
-          groundPendingFullScratch.push({ bx, bz, key, distSq: dx * dx + dz * dz });
+    if (blueTunnelOnlyMode) {
+      // Deep underground on the Blue Line: ONLY the Blue Line tunnel and stations are visible.
+      // Never generate surface skyscrapers, hotels, street props, or LOD1 blocks while riding/walking the tunnel!
+      // Keep any already-loaded in-range blocks so descending & immediately ascending incurs zero rebuilds;
+      // they evict naturally once out of RADIUS as the train moves away.
+      for (let dz = -RADIUS; dz <= RADIUS; dz++) {
+        for (let dx = -RADIUS; dx <= RADIUS; dx++) {
+          const bx = centerBx + dx;
+          const bz = centerBz + dz;
+          const key = `${bx},${bz}`;
+          const existing = activeBlocks.get(key);
+          if (existing) {
+            groundNeededFullScratch.add(key);
+            continue;
+          }
+          const isBlueBlock =
+            (bx === 0 && bz === 0) ||
+            isBlueLineStationBlock(bx, bz) ||
+            hasBlueTunnelAtBlock(bx, bz);
+          if (isBlueBlock) {
+            groundNeededFullScratch.add(key);
+            groundPendingFullScratch.push({ bx, bz, key, distSq: dx * dx + dz * dz });
+          }
         }
       }
-    }
-
-    // Keep the full 80-story Empire State Building loaded for 20 blocks (+1 margin for smooth fade-out)
-    if (
-      Math.hypot(centerBx - EMPIRE_BX, centerBz - EMPIRE_BZ) <=
-      EMPIRE_FULL_VISIBLE_BLOCKS + 1
-    ) {
-      if (!groundNeededFullScratch.has(EMPIRE_BLOCK_KEY)) {
-        groundNeededFullScratch.add(EMPIRE_BLOCK_KEY);
-        if (!activeBlocks.has(EMPIRE_BLOCK_KEY)) {
-          const edx = EMPIRE_BX - centerBx;
-          const edz = EMPIRE_BZ - centerBz;
-          groundPendingFullScratch.push({
-            bx: EMPIRE_BX,
-            bz: EMPIRE_BZ,
-            key: EMPIRE_BLOCK_KEY,
-            distSq: edx * edx + edz * edz,
-          });
+    } else {
+      for (let dz = -RADIUS; dz <= RADIUS; dz++) {
+        for (let dx = -RADIUS; dx <= RADIUS; dx++) {
+          const bx = centerBx + dx;
+          const bz = centerBz + dz;
+          const key = `${bx},${bz}`;
+          groundNeededFullScratch.add(key);
+          const existing = activeBlocks.get(key);
+          if (!existing || existing.blueOnly) {
+            groundPendingFullScratch.push({ bx, bz, key, distSq: dx * dx + dz * dz });
+          }
         }
       }
-    }
 
-    // Stream dynamic LOD1 large-geometry blocks covering all corner/handoff blocks & +4 blocks past the fog cutoff
-    for (let dz = -LOD_RADIUS; dz <= LOD_RADIUS; dz++) {
-      for (let dx = -LOD_RADIUS; dx <= LOD_RADIUS; dx++) {
-        const adx = Math.abs(dx);
-        const adz = Math.abs(dz);
-        const minDx = Math.max(0, (adx - 1) * GRID_STEP);
-        const minDz = Math.max(0, (adz - 1) * GRID_STEP);
-        if (minDx * minDx + minDz * minDz >= LOD_MIN_DIST_CUTOFF_SQ) continue;
+      // Keep the full 80-story Empire State Building loaded for 20 blocks (+1 margin for smooth fade-out)
+      if (
+        Math.hypot(centerBx - EMPIRE_BX, centerBz - EMPIRE_BZ) <=
+        EMPIRE_FULL_VISIBLE_BLOCKS + 1
+      ) {
+        if (!groundNeededFullScratch.has(EMPIRE_BLOCK_KEY)) {
+          groundNeededFullScratch.add(EMPIRE_BLOCK_KEY);
+          const existingEmpire = activeBlocks.get(EMPIRE_BLOCK_KEY);
+          if (!existingEmpire || existingEmpire.blueOnly) {
+            const edx = EMPIRE_BX - centerBx;
+            const edz = EMPIRE_BZ - centerBz;
+            groundPendingFullScratch.push({
+              bx: EMPIRE_BX,
+              bz: EMPIRE_BZ,
+              key: EMPIRE_BLOCK_KEY,
+              distSq: edx * edx + edz * edz,
+            });
+          }
+        }
+      }
 
-        const bx = centerBx + dx;
-        const bz = centerBz + dz;
-        const key = `${bx},${bz}`;
-        groundNeededLodScratch.add(key);
-        if (!lodBlocks.has(key)) {
-          groundPendingLodScratch.push({ bx, bz, key, distSq: dx * dx + dz * dz });
+      // Stream dynamic LOD1 large-geometry blocks covering all corner/handoff blocks & +4 blocks past the fog cutoff
+      for (let dz = -LOD_RADIUS; dz <= LOD_RADIUS; dz++) {
+        for (let dx = -LOD_RADIUS; dx <= LOD_RADIUS; dx++) {
+          const adx = Math.abs(dx);
+          const adz = Math.abs(dz);
+          const minDx = Math.max(0, (adx - 1) * GRID_STEP);
+          const minDz = Math.max(0, (adz - 1) * GRID_STEP);
+          if (minDx * minDx + minDz * minDz >= LOD_MIN_DIST_CUTOFF_SQ) continue;
+
+          const bx = centerBx + dx;
+          const bz = centerBz + dz;
+          const key = `${bx},${bz}`;
+          groundNeededLodScratch.add(key);
+          if (!lodBlocks.has(key)) {
+            groundPendingLodScratch.push({ bx, bz, key, distSq: dx * dx + dz * dz });
+          }
         }
       }
     }
@@ -1361,19 +1518,32 @@ export function createCityGenerator(
       if (isBudgeted && groundPendingFullScratch.length > 1) {
         groundPendingFullScratch.sort((a, b) => a.distSq - b.distSq);
       }
+      // On the surface, keep the immediate 3x3 (distSq <= 2) synchronous.
+      // Underground (or in Blue tunnel-only mode), only the immediate block(s) bypass the frame budget
+      // so ascending out of a Blue station or cruising the tunnel never freezes a frame.
+      const syncDistLimitSq = blueTunnelOnlyMode
+        ? 1
+        : playerY !== undefined && playerY < -2.4
+          ? 0
+          : 2;
       for (let i = 0; i < groundPendingFullScratch.length; i++) {
         const item = groundPendingFullScratch[i];
-        // Always ensure the player's immediate 3x3 neighborhood (distSq <= 2) is loaded;
-        // throttle outer ring blocks to stay within the per-frame budget.
         if (
           isBudgeted &&
-          item.distSq > 2 &&
+          item.distSq > syncDistLimitSq &&
           builtFullCount > 0 &&
           performance.now() - startMs >= budgetMs!
         ) {
           break;
         }
-        const rec = createBlock(item.bx, item.bz);
+        const prevRec = activeBlocks.get(item.key);
+        if (prevRec) {
+          disposeBlockRecord(prevRec);
+          activeBlocks.delete(item.key);
+        }
+        const rec = blueTunnelOnlyMode
+          ? createBlueOnlyBlock(item.bx, item.bz)
+          : createBlock(item.bx, item.bz);
         if (wireOn) {
           mats.applyWireframeToObject(rec.group, true);
         }
@@ -1420,14 +1590,40 @@ export function createCityGenerator(
       }
     }
 
-    for (const [key, lodRec] of lodBlocks.entries()) {
-      if (!groundNeededLodScratch.has(key)) {
-        if (lodRec) {
-          lodRootGroup.remove(lodRec.mesh);
-          lodRec.mesh.geometry.dispose();
-          lodChanged = true;
+    if (blueTunnelOnlyMode) {
+      // Evict stale surface LOD1 blocks that fall outside LOD_RADIUS without building any new ones
+      if (lodBlocks.size > 0) {
+        for (const [key, lodRec] of lodBlocks.entries()) {
+          let lbx: number;
+          let lbz: number;
+          if (lodRec) {
+            lbx = Math.round((lodRec.boundingBox.min.x + lodRec.boundingBox.max.x) * 0.5 / GRID_STEP);
+            lbz = Math.round((lodRec.boundingBox.min.z + lodRec.boundingBox.max.z) * 0.5 / GRID_STEP);
+          } else {
+            const comma = key.indexOf(',');
+            lbx = Number(key.slice(0, comma));
+            lbz = Number(key.slice(comma + 1));
+          }
+          if (Math.abs(lbx - centerBx) > LOD_RADIUS || Math.abs(lbz - centerBz) > LOD_RADIUS) {
+            if (lodRec) {
+              lodRootGroup.remove(lodRec.mesh);
+              lodRec.mesh.geometry.dispose();
+              lodChanged = true;
+            }
+            lodBlocks.delete(key);
+          }
         }
-        lodBlocks.delete(key);
+      }
+    } else {
+      for (const [key, lodRec] of lodBlocks.entries()) {
+        if (!groundNeededLodScratch.has(key)) {
+          if (lodRec) {
+            lodRootGroup.remove(lodRec.mesh);
+            lodRec.mesh.geometry.dispose();
+            lodChanged = true;
+          }
+          lodBlocks.delete(key);
+        }
       }
     }
 
@@ -1444,7 +1640,7 @@ export function createCityGenerator(
       }
     }
 
-    if (changed) {
+    if (changed || (!blueTunnelOnlyMode && (surfaceOccludersDirty || carHeadlightsDirty))) {
       rebuildCaches();
     }
   };
@@ -2062,6 +2258,65 @@ export function createCityGenerator(
         }
         if (rec.blueStation) {
           rec.blueStation.isUndergroundVisible = false;
+        }
+      }
+      return;
+    }
+
+    // When the player is deep underground on the Blue Line (tunnel/platform/train, never open-air),
+    // render ONLY Blue Line underground geometry and hide every surface block, landmark, LOD & moonlight shadow volume.
+    if (blueTunnelOnlyMode && !wireframeActive) {
+      titanicHarbor.group.visible = false;
+      titanicHarbor.shadowVolumeMesh.visible = false;
+      titanicHarbor.interiorShadowVolumeMesh.visible = false;
+      industrialPier.group.visible = false;
+      industrialPier.shadowVolumeMesh.visible = false;
+      skiChalet.group.visible = false;
+      skiChalet.shadowVolumeGroup.visible = false;
+      salvageMarket.group.visible = false;
+      salvageMarket.shadowVolumeGroup.visible = false;
+      scienceInstallation.group.visible = false;
+      scienceInstallation.shadowVolumeGroup.visible = false;
+      empireLandmark.update(false);
+      botanicalGardens.updateLighthouse(elapsed, false, playerPos);
+      lodRootGroup.visible = false;
+      flightLodRootGroup.visible = false;
+      for (let i = 0; i < cachedBlocks.length; i++) {
+        const rec = cachedBlocks[i];
+        const isBlueBlock = Boolean(
+          rec.hasBlueTunnel || rec.blueStation || rec.subwayStation?.hasBlueLowerLevel
+        );
+        let showBlue = false;
+        if (isBlueBlock) {
+          const dx = rec.bx * GRID_STEP - px;
+          const dz = rec.bz * GRID_STEP - pz;
+          const distSq = dx * dx + dz * dz;
+          showBlue =
+            distSq < 88 * 88 ||
+            (distSq < 250 * 250 && frustum.intersectsBox(rec.boundingBox));
+        }
+        rec.group.visible = showBlue;
+        rec.surfaceGroup.visible = false;
+        if (rec.hotelShellGroup) rec.hotelShellGroup.visible = false;
+        if (rec.hotelInteriorGroup) rec.hotelInteriorGroup.visible = false;
+        if (rec.hotelInterior) rec.hotelInterior.isVisible = false;
+        if (rec.hotelInteriorShadowMesh) rec.hotelInteriorShadowMesh.visible = false;
+        if (rec.shadowVolumeMesh) rec.shadowVolumeMesh.visible = false;
+        if (rec.monorailGroup) rec.monorailGroup.visible = false;
+        if (rec.monorailShadowMesh) rec.monorailShadowMesh.visible = false;
+        if (rec.streetcarShadowMesh) rec.streetcarShadowMesh.visible = false;
+        if (rec.westRailShadowMesh) rec.westRailShadowMesh.visible = false;
+        if (rec.cargoShipGroup) rec.cargoShipGroup.visible = false;
+        if (rec.cargoShipShadowMesh) rec.cargoShipShadowMesh.visible = false;
+        if (rec.undergroundGroup) {
+          rec.undergroundGroup.visible = showBlue;
+        }
+        if (rec.blueStation) {
+          rec.blueStation.isUndergroundVisible = showBlue;
+        }
+        if (rec.subwayStation) {
+          rec.subwayStation.isUndergroundVisible =
+            showBlue && Boolean(rec.subwayStation.hasBlueLowerLevel);
         }
       }
       return;
@@ -2944,18 +3199,7 @@ export function createCityGenerator(
       }
     }
 
-    const rec = activeBlocks.get(`${bx},${bz}`);
-    if (!rec) return 0.0;
-
-    const cx = rec.bx * GRID_STEP;
-    const cz = rec.bz * GRID_STEP;
-
-    const loopY = getRedLineLoopGroundHeightAt(x, z, currentFootY);
-    if (loopY !== null) {
-      return loopY;
-    }
-
-    // World-space lookup for Union Station's 45° Red Line diagonal corners extending past ±35m into adjacent blocks
+    // World-space lookup for Union Station's 45° Red Line diagonal & Curved Blue Vault extending past ±35m into adjacent blocks
     if (
       currentFootY < -10.5 &&
       Math.abs(x) <= 42.5 &&
@@ -2966,6 +3210,22 @@ export function createCityGenerator(
       if (vaultY !== null) {
         return vaultY;
       }
+    }
+
+    const rec = activeBlocks.get(`${bx},${bz}`);
+    if (!rec) {
+      if (currentFootY < -20.5 && hasBlueTunnelFootprintAtBlock(bx, bz)) {
+        return BLUE_RAIL_Y - 0.16;
+      }
+      return 0.0;
+    }
+
+    const cx = rec.bx * GRID_STEP;
+    const cz = rec.bz * GRID_STEP;
+
+    const loopY = getRedLineLoopGroundHeightAt(x, z, currentFootY);
+    if (loopY !== null) {
+      return loopY;
     }
 
     if (rec.blueStation && currentFootY < -4.8) {
@@ -3569,6 +3829,10 @@ export function createCityGenerator(
   };
 
   const getVisibleHotelDoors = (): DynamicHotelDoorState[] => {
+    if (blueTunnelOnlyMode) {
+      cachedDoorStates.length = 0;
+      return cachedDoorStates;
+    }
     let idx = 0;
     for (let i = 0; i < cachedBlocks.length; i++) {
       const rec = cachedBlocks[i];
@@ -3655,6 +3919,7 @@ export function createCityGenerator(
   };
   const getVisibleHotelInteriorOccluders = (): StaticOccluderRecord[] => {
     cachedInteriorOccluders.length = 0;
+    if (blueTunnelOnlyMode) return cachedInteriorOccluders;
     if (lastClosedHotelKey === null && titanicHarbor.isInteriorVisible()) {
       for (let j = 0; j < titanicHarbor.interiorOccluders.length; j++) {
         cachedInteriorOccluders.push(titanicHarbor.interiorOccluders[j]);
@@ -3672,6 +3937,7 @@ export function createCityGenerator(
 
   const getVisibleHotelInteriorLights = (out: ConeLightData[]): void => {
     out.length = 0;
+    if (blueTunnelOnlyMode) return;
     if (lastClosedHotelKey === null && titanicHarbor.isInteriorVisible()) {
       for (let j = 0; j < titanicHarbor.interiorLights.length; j++) {
         if (titanicHarbor.interiorLights[j].intensity > 0.005) {
@@ -3690,7 +3956,7 @@ export function createCityGenerator(
 
   const getVisibleMonorailStationLights = (out: ConeLightData[]): void => {
     out.length = 0;
-    if (lastPlayerInsideHotel) return;
+    if (lastPlayerInsideHotel || blueTunnelOnlyMode) return;
     for (let i = 0; i < cachedBlocks.length; i++) {
       const rec = cachedBlocks[i];
       if (!rec.group.visible || !rec.monorailGroup?.visible || !rec.monorailStation?.stationLights) {
@@ -3704,7 +3970,7 @@ export function createCityGenerator(
 
   const getVisibleYardLights = (out: ConeLightData[]): void => {
     out.length = 0;
-    if (lastPlayerInsideHotel) return;
+    if (lastPlayerInsideHotel || blueTunnelOnlyMode) return;
     for (let i = 0; i < cachedBlocks.length; i++) {
       const rec = cachedBlocks[i];
       if (!rec.group.visible || !rec.surfaceGroup.visible || !rec.greenYardLights) continue;
@@ -4009,6 +4275,7 @@ export function createCityGenerator(
     shadowVolumeRoot,
     activeBlocks,
     updateAroundPlayer,
+    isBlueTunnelOnlyMode,
     cullBlocks,
     updateHotelDoors,
     getVisibleHotelDoors,
@@ -4084,6 +4351,9 @@ export function createCityGenerator(
       lastGroundStreamBx = Number.NaN;
       lastGroundStreamBz = Number.NaN;
       groundStreamComplete = false;
+      blueTunnelOnlyMode = false;
+      surfaceOccludersDirty = false;
+      carHeadlightsDirty = false;
       disposeFlightLodChunks();
       blockLod.dispose();
       rebuildCaches();
