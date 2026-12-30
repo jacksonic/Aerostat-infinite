@@ -118,6 +118,7 @@ import {
   worldToLocalXZ,
 } from './generators/shared';
 import { getMountainHeightAt } from './generators/mountains';
+import { PeopleShatterSystem } from './peopleShatter';
 import { createStreetPropsGenerator } from './generators/streetProps';
 import { StreetcarNetwork, createStreetcarNetwork } from './generators/streetcarNetwork';
 import { createStreetcarTrackGenerator } from './generators/streetcarTrack';
@@ -306,6 +307,7 @@ export interface CityGenerator {
   getSalvageMarketSystem: () => SalvageMarketSystem;
   getScienceInstallationSystem: () => ScienceInstallationSystem;
   getIndustrialPierSystem: () => IndustrialPierSystem;
+  getPeopleShatterSystem: () => PeopleShatterSystem;
   getBlockAt: (x: number, z: number) => CityBlockRecord | undefined;
   findNearestHotelEntrance: (x: number, z: number) => THREE.Vector3 | null;
   findNearestSubwayEntrance: (
@@ -353,6 +355,7 @@ export function createCityGenerator(
   });
   const streetcarTrack = createStreetcarTrackGenerator(builderCtx, streetcarNetwork);
   const streetProps = createStreetPropsGenerator(builderCtx);
+  rootGroup.add(streetProps.peopleShatter.group);
   const westTerminal = createWestTerminalGenerator(builderCtx, streetProps);
   const westRailTrack = createWestRailTrackGenerator(builderCtx, streetProps);
   const subway = createSubwayStationGenerator(builderCtx, streetProps);
@@ -1153,6 +1156,7 @@ export function createCityGenerator(
   }
 
   function disposeBlockRecord(record: CityBlockRecord): void {
+    streetProps.peopleShatter.unregisterBlock(record.bx, record.bz);
     rootGroup.remove(record.group);
     if (record.shadowVolumeMesh) {
       shadowVolumeRoot.remove(record.shadowVolumeMesh);
@@ -4483,6 +4487,7 @@ export function createCityGenerator(
     getSalvageMarketSystem: () => salvageMarket,
     getScienceInstallationSystem: () => scienceInstallation,
     getIndustrialPierSystem: () => industrialPier,
+    getPeopleShatterSystem: () => streetProps.peopleShatter,
     getBlockAt,
     findNearestHotelEntrance,
     findNearestSubwayEntrance,
@@ -4529,6 +4534,7 @@ export function createCityGenerator(
       salvageMarket.dispose();
       scienceInstallation.dispose();
       riverBlock.dispose();
+      streetProps.peopleShatter.dispose();
       builderCtx.dispose();
     },
   };

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MaterialLibrary } from '../materials';
 import {
   OccluderTemplate,
@@ -21,6 +22,31 @@ export type PersonStyle =
   | 'country_man';
 
 export type PersonZone = 'downtown' | 'midtown' | 'country';
+
+export type PersonPieceKind =
+  | 'head'
+  | 'torso'
+  | 'lower'
+  | 'armL'
+  | 'armR'
+  | 'legL'
+  | 'legR'
+  | 'prop';
+
+export interface PersonShatterPieceTemplate {
+  kind: PersonPieceKind;
+  parts: BakedStaticPart[];
+  /** Piece center of mass in standing person-root local space. */
+  localOrigin: THREE.Vector3;
+  /** Half-extents around localOrigin in piece-local space. */
+  halfExtents: THREE.Vector3;
+  /** Relative mass used for impact velocity, upward lift, and bounce tuning. */
+  mass: number;
+  /** Closed, watertight CCW-outward occluder centered at piece local origin. */
+  occluder: OccluderTemplate;
+  /** Non-uniform scale applied to occluder to match piece dimensions. */
+  occluderScale: THREE.Vector3;
+}
 
 export interface PersonShadowSpec {
   parent: THREE.Object3D;
@@ -2471,6 +2497,11 @@ export interface PeopleGenerator {
     poseIdx: number,
     variantSeed: number
   ) => BuiltPerson;
+  getShatterPieces: (
+    style: PersonStyle,
+    poseIdx: number,
+    variantSeed: number
+  ) => readonly PersonShatterPieceTemplate[];
   pickStyleForZone: (zone: PersonZone, bx: number, bz: number, idx: number) => PersonStyle;
 }
 
@@ -2479,6 +2510,7 @@ export function createPeopleGenerator(
   regGeo: <T extends THREE.BufferGeometry>(g: T) => T
 ): PeopleGenerator {
   // Watertight CCW outward shadow occluder templates matching all articulated parts & accessories
+  const unitOctPrismOccluder = createClosedPrismOccluderTemplate(0.5, 0.5, 1.0, 8);
   const personHeadOccluder = createClosedPrismOccluderTemplate(0.092, 0.1, 0.22, 8);
   const clocheHatOccluder = createClosedPrismOccluderTemplate(0.165, 0.18, 0.085, 10);
   const topHatBrimOccluder = createClosedPrismOccluderTemplate(0.132, 0.132, 0.022, 10);
@@ -2677,6 +2709,7 @@ export function createPeopleGenerator(
   );
 
   const cache = new Map<string, CachedPersonTemplate>();
+  const pieceCache = new Map<string, PersonShatterPieceTemplate[]>();
   const _offsetMat = new THREE.Matrix4();
   const _quat = new THREE.Quaternion();
   const _scale = new THREE.Vector3();
@@ -2709,36 +2742,42 @@ export function createPeopleGenerator(
     headPivot.add(hair);
   }
 
-  /** Builds a cached baked sculpted mannequin template for `(style, pose, variantBucket)`. */
-  function getOrBuildTemplate(
+  /** Assembles the posed sculpted mannequin hierarchy with anatomical `pieceKind` tags for baking or shattering. */
+  function assembleMannequin(
     style: PersonStyle,
-    poseIdx: number,
-    variantBucket: number
-  ): CachedPersonTemplate {
-    const poseNum = ((poseIdx % POSES.length) + POSES.length) % POSES.length;
-    const vb = ((variantBucket % 4) + 4) % 4;
-    const cacheKey = `${style}_${poseNum}_${vb}`;
-    const existing = cache.get(cacheKey);
-    if (existing) return existing;
-
+    poseNum: number,
+    vb: number
+  ): {
+    root: THREE.Group;
+    pose: PoseConfig;
+    rawSpecs: PersonShadowSpec[];
+    tmpPoseGeos: THREE.BufferGeometry[];
+  } {
     const pose = POSES[poseNum];
     const root = new THREE.Group();
     const bodyRoot = new THREE.Group();
+    bodyRoot.userData.pieceKind = 'lower' as PersonPieceKind;
     root.add(bodyRoot);
 
     const torsoPivot = new THREE.Group();
+    torsoPivot.userData.pieceKind = 'torso' as PersonPieceKind;
     const headPivot = new THREE.Group();
+    headPivot.userData.pieceKind = 'head' as PersonPieceKind;
     const armLPivot = new THREE.Group();
+    armLPivot.userData.pieceKind = 'armL' as PersonPieceKind;
     const forearmLPivot = new THREE.Group();
     const handLPivot = new THREE.Group();
     const armRPivot = new THREE.Group();
+    armRPivot.userData.pieceKind = 'armR' as PersonPieceKind;
     const forearmRPivot = new THREE.Group();
     const handRPivot = new THREE.Group();
 
     const thighLPivot = new THREE.Group();
+    thighLPivot.userData.pieceKind = 'legL' as PersonPieceKind;
     const shinLPivot = new THREE.Group();
     const ankleLPivot = new THREE.Group();
     const thighRPivot = new THREE.Group();
+    thighRPivot.userData.pieceKind = 'legR' as PersonPieceKind;
     const shinRPivot = new THREE.Group();
     const ankleRPivot = new THREE.Group();
 
@@ -3547,6 +3586,7 @@ export function createPeopleGenerator(
 
       if (isTux) {
         const caneG = new THREE.Group();
+        caneG.userData.pieceKind = 'prop' as PersonPieceKind;
         const shaft = new THREE.Mesh(caneCrookFullGeo, mats.mahoganyWood);
         const ferrule = new THREE.Mesh(caneFerruleGeo, mats.agedBrass);
         ferrule.position.y = 0.041;
@@ -3561,6 +3601,7 @@ export function createPeopleGenerator(
         });
       } else if (isCountry && vb === 1) {
         const staffG = new THREE.Group();
+        staffG.userData.pieceKind = 'prop' as PersonPieceKind;
         const shaft = new THREE.Mesh(staffShaftGeo, mats.weatheredWood);
         staffG.add(shaft);
         staffG.position.set(-0.3, 0, 0.14);
@@ -3629,9 +3670,12 @@ export function createPeopleGenerator(
       headPivot.rotation
     );
     tmpPoseGeos.push(posedHeadGeo);
-    torsoPivot.add(
-      new THREE.Mesh(posedHeadGeo, isFeminine ? mats.porcelainFaceFem : mats.porcelainFaceMasc)
+    const posedHeadMesh = new THREE.Mesh(
+      posedHeadGeo,
+      isFeminine ? mats.porcelainFaceFem : mats.porcelainFaceMasc
     );
+    posedHeadMesh.userData.pieceKind = 'head' as PersonPieceKind;
+    torsoPivot.add(posedHeadMesh);
 
     root.updateMatrixWorld(true);
     _invTorsoMat.copy(torsoPivot.matrixWorld).invert();
@@ -3646,9 +3690,12 @@ export function createPeopleGenerator(
       _handInTorsoMat.multiplyMatrices(_invTorsoMat, hPivot.matrixWorld);
       const handDownDir = new THREE.Vector3(0, -1, 0).transformDirection(_handInTorsoMat).normalize();
       const handOutDir = new THREE.Vector3(side, 0, 0).transformDirection(_handInTorsoMat).normalize();
+      const armPieceHolder = new THREE.Group();
+      armPieceHolder.userData.pieceKind = (side > 0 ? 'armL' : 'armR') as PersonPieceKind;
+      torsoPivot.add(armPieceHolder);
       tmpPoseGeos.push(
         ...buildSculptedPosedArmMeshes(
-          torsoPivot,
+          armPieceHolder,
           side,
           pShoulder,
           pElbow,
@@ -3675,9 +3722,12 @@ export function createPeopleGenerator(
         const pHip = new THREE.Vector3().setFromMatrixPosition(tPivot.matrixWorld).applyMatrix4(_invBodyMat);
         const pKnee = new THREE.Vector3().setFromMatrixPosition(sPivot.matrixWorld).applyMatrix4(_invBodyMat);
         const pAnkle = new THREE.Vector3().setFromMatrixPosition(ankPivot.matrixWorld).applyMatrix4(_invBodyMat);
+        const legPieceHolder = new THREE.Group();
+        legPieceHolder.userData.pieceKind = (side > 0 ? 'legL' : 'legR') as PersonPieceKind;
+        bodyRoot.add(legPieceHolder);
         tmpPoseGeos.push(
           ...buildSculptedPosedLegMesh(
-            bodyRoot,
+            legPieceHolder,
             side,
             pHip,
             pKnee,
@@ -3709,6 +3759,23 @@ export function createPeopleGenerator(
         root.updateMatrixWorld(true);
       }
     }
+
+    return { root, pose, rawSpecs, tmpPoseGeos };
+  }
+
+  /** Builds a cached baked sculpted mannequin template for `(style, pose, variantBucket)`. */
+  function getOrBuildTemplate(
+    style: PersonStyle,
+    poseIdx: number,
+    variantBucket: number
+  ): CachedPersonTemplate {
+    const poseNum = ((poseIdx % POSES.length) + POSES.length) % POSES.length;
+    const vb = ((variantBucket % 4) + 4) % 4;
+    const cacheKey = `${style}_${poseNum}_${vb}`;
+    const existing = cache.get(cacheKey);
+    if (existing) return existing;
+
+    const { root, pose, rawSpecs, tmpPoseGeos } = assembleMannequin(style, poseNum, vb);
 
     // 4. Pre-compute watertight shadow occluder matrices in person-root local space
     const bakedShadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }> = [];
@@ -3742,6 +3809,192 @@ export function createPeopleGenerator(
     return template;
   }
 
+  const PIECE_MASS: Record<PersonPieceKind, number> = {
+    head: 2.2,
+    torso: 5.5,
+    lower: 6.4,
+    armL: 1.6,
+    armR: 1.75,
+    legL: 2.8,
+    legR: 2.8,
+    prop: 0.9,
+  };
+
+  const PIECE_ORDER: readonly PersonPieceKind[] = [
+    'head',
+    'torso',
+    'lower',
+    'armL',
+    'armR',
+    'legL',
+    'legR',
+    'prop',
+  ];
+
+  /** Resolves the nearest ancestor anatomical `pieceKind` tag for a mesh inside `root`. */
+  function resolveMeshPieceKind(obj: THREE.Object3D): PersonPieceKind {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      const kind = cur.userData?.pieceKind as PersonPieceKind | undefined;
+      if (kind) return kind;
+      cur = cur.parent;
+    }
+    return 'torso';
+  }
+
+  /**
+   * Lazily builds and caches the exact sculpted mannequin partitioned into 5–8 large
+   * anatomical rigid-body pieces, each recentered around its geometric center of mass
+   * with original materials and a watertight CCW-outward shadow occluder.
+   */
+  function getOrBuildShatterPieces(
+    style: PersonStyle,
+    poseIdx: number,
+    variantBucket: number
+  ): readonly PersonShatterPieceTemplate[] {
+    const poseNum = ((poseIdx % POSES.length) + POSES.length) % POSES.length;
+    const vb = ((variantBucket % 4) + 4) % 4;
+    const cacheKey = `${style}_${poseNum}_${vb}`;
+    const existing = pieceCache.get(cacheKey);
+    if (existing) return existing;
+
+    const { root, tmpPoseGeos } = assembleMannequin(style, poseNum, vb);
+    root.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+
+    const meshesByKind = new Map<PersonPieceKind, THREE.Mesh[]>();
+    root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        const kind = resolveMeshPieceKind(mesh);
+        let list = meshesByKind.get(kind);
+        if (!list) {
+          list = [];
+          meshesByKind.set(kind, list);
+        }
+        list.push(mesh);
+      }
+    });
+
+    const relMat = new THREE.Matrix4();
+    const shiftMat = new THREE.Matrix4();
+    const centeredMat = new THREE.Matrix4();
+    const vertScratch = new THREE.Vector3();
+    const box = new THREE.Box3();
+    const pieces: PersonShatterPieceTemplate[] = [];
+
+    for (let k = 0; k < PIECE_ORDER.length; k++) {
+      const kind = PIECE_ORDER[k];
+      const meshes = meshesByKind.get(kind);
+      if (!meshes || meshes.length === 0) continue;
+
+      // 1. Compute exact piece bounding box in person-root local space
+      box.makeEmpty();
+      for (let i = 0; i < meshes.length; i++) {
+        const mesh = meshes[i];
+        const posAttr = mesh.geometry.attributes.position;
+        if (!posAttr) continue;
+        relMat.multiplyMatrices(invRoot, mesh.matrixWorld);
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          vertScratch.fromBufferAttribute(posAttr, vi).applyMatrix4(relMat);
+          box.expandByPoint(vertScratch);
+        }
+      }
+      if (box.isEmpty()) continue;
+
+      const localOrigin = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const halfExtents = size.clone().multiplyScalar(0.5);
+      shiftMat.makeTranslation(-localOrigin.x, -localOrigin.y, -localOrigin.z);
+
+      // 2. Bake meshes into material-merged geometries recentered around (0, 0, 0)
+      const matBuckets = new Map<
+        THREE.Material,
+        { mat: THREE.Material; renderOrder: number; receiveShadow: boolean; geos: THREE.BufferGeometry[] }
+      >();
+
+      for (let i = 0; i < meshes.length; i++) {
+        const mesh = meshes[i];
+        const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        if (!mat) continue;
+        let bucket = matBuckets.get(mat);
+        if (!bucket) {
+          bucket = {
+            mat,
+            renderOrder: mesh.renderOrder,
+            receiveShadow: true,
+            geos: [],
+          };
+          matBuckets.set(mat, bucket);
+        }
+        const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+        if (!g.attributes.normal) {
+          g.computeVertexNormals();
+        }
+        if (!g.attributes.uv) {
+          g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+        }
+        for (const attrName of Object.keys(g.attributes)) {
+          if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+            g.deleteAttribute(attrName);
+          }
+        }
+        relMat.multiplyMatrices(invRoot, mesh.matrixWorld);
+        centeredMat.multiplyMatrices(shiftMat, relMat);
+        g.applyMatrix4(centeredMat);
+        bucket.geos.push(g);
+      }
+
+      const parts: BakedStaticPart[] = [];
+      for (const bucket of matBuckets.values()) {
+        if (bucket.geos.length === 0) continue;
+        let finalGeo: THREE.BufferGeometry;
+        if (bucket.geos.length === 1) {
+          finalGeo = regGeo(bucket.geos[0]);
+        } else {
+          const merged = mergeGeometries(bucket.geos, false);
+          for (let j = 0; j < bucket.geos.length; j++) bucket.geos[j].dispose();
+          if (!merged) continue;
+          finalGeo = regGeo(merged);
+        }
+        finalGeo.computeBoundingBox();
+        finalGeo.computeBoundingSphere();
+        parts.push({
+          geo: finalGeo,
+          mat: bucket.mat,
+          renderOrder: bucket.renderOrder,
+          receiveShadow: true,
+        });
+      }
+      if (parts.length === 0) continue;
+
+      const isLimb = kind === 'armL' || kind === 'armR' || kind === 'legL' || kind === 'legR';
+      const isProp = kind === 'prop';
+      const xzScale = isProp ? 0.75 : isLimb ? 0.62 : 0.84;
+      const yScale = isProp ? 0.94 : isLimb ? 0.86 : 0.9;
+      const occluder = isProp ? UNIT_BOX_OCCLUDER : unitOctPrismOccluder;
+      const occluderScale = new THREE.Vector3(
+        Math.max(0.032, size.x * xzScale),
+        Math.max(0.038, size.y * yScale),
+        Math.max(0.032, size.z * xzScale)
+      );
+
+      pieces.push({
+        kind,
+        parts,
+        localOrigin,
+        halfExtents,
+        mass: PIECE_MASS[kind],
+        occluder,
+        occluderScale,
+      });
+    }
+
+    for (let i = 0; i < tmpPoseGeos.length; i++) tmpPoseGeos[i].dispose();
+    pieceCache.set(cacheKey, pieces);
+    return pieces;
+  }
+
   function buildPerson(
     style: PersonStyle,
     poseIdx: number,
@@ -3770,6 +4023,14 @@ export function createPeopleGenerator(
     };
   }
 
+  function getShatterPieces(
+    style: PersonStyle,
+    poseIdx: number,
+    variantSeed: number
+  ): readonly PersonShatterPieceTemplate[] {
+    return getOrBuildShatterPieces(style, poseIdx, Math.abs(variantSeed) % 4);
+  }
+
   function pickStyleForZone(
     zone: PersonZone,
     bx: number,
@@ -3788,6 +4049,7 @@ export function createPeopleGenerator(
 
   return {
     buildPerson,
+    getShatterPieces,
     pickStyleForZone,
   };
 }

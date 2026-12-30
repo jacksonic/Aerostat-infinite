@@ -330,6 +330,7 @@ export class AtmosphericAudioEngine {
   private started = false;
   private muted = false;
   private volume = 0.72;
+  private shatterNoiseBuffer: AudioBuffer | null = null;
 
   private chordIndex = 0;
 
@@ -1951,6 +1952,111 @@ export class AtmosphericAudioEngine {
     osc.stop(now + 0.05);
   }
 
+  /**
+   * Plays a crisp hollow porcelain/plaster mannequin impact burst followed by staggered
+   * tumbling clatters on the pavement, scaled by impact speed and stereo panned.
+   */
+  public playMannequinShatter(impactSpeed = 4.5, pan = 0): void {
+    this.initAndStart();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    if (!this.shatterNoiseBuffer) {
+      const len = Math.floor(ctx.sampleRate * 0.35);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        ch[i] = Math.random() * 2 - 1;
+      }
+      this.shatterNoiseBuffer = buf;
+    }
+
+    const strength = Math.max(0.5, Math.min(1.25, 0.48 + impactSpeed * 0.085));
+    const panner = ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+    panner.connect(this.masterGain);
+
+    // 1. Hollow body thud at impact
+    const thudOsc = ctx.createOscillator();
+    thudOsc.type = 'triangle';
+    thudOsc.frequency.setValueAtTime(185, now);
+    thudOsc.frequency.exponentialRampToValueAtTime(72, now + 0.095);
+    const thudGain = ctx.createGain();
+    thudGain.gain.setValueAtTime(0.0001, now);
+    thudGain.gain.linearRampToValueAtTime(0.16 * strength, now + 0.006);
+    thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.115);
+    thudGain.gain.linearRampToValueAtTime(0, now + 0.125);
+    thudOsc.connect(thudGain);
+    thudGain.connect(panner);
+    thudOsc.start(now);
+    thudOsc.stop(now + 0.13);
+
+    // 2. Crisp porcelain fracture crack transient
+    const crackSrc = ctx.createBufferSource();
+    crackSrc.buffer = this.shatterNoiseBuffer;
+    const crackFilter = ctx.createBiquadFilter();
+    crackFilter.type = 'bandpass';
+    crackFilter.frequency.setValueAtTime(1920, now);
+    crackFilter.Q.setValueAtTime(1.7, now);
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.0001, now);
+    crackGain.gain.linearRampToValueAtTime(0.22 * strength, now + 0.006);
+    crackGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+    crackGain.gain.linearRampToValueAtTime(0, now + 0.095);
+    crackSrc.connect(crackFilter);
+    crackFilter.connect(crackGain);
+    crackGain.connect(panner);
+    crackSrc.start(now, 0, 0.11);
+
+    // 3. Staggered hollow ceramic piece bounces & settling clatters
+    const clatters: ReadonlyArray<{ delay: number; freq: number; gain: number; dur: number }> = [
+      { delay: 0.16, freq: 620, gain: 0.1, dur: 0.068 },
+      { delay: 0.27, freq: 960, gain: 0.095, dur: 0.06 },
+      { delay: 0.39, freq: 490, gain: 0.085, dur: 0.064 },
+      { delay: 0.52, freq: 1180, gain: 0.072, dur: 0.052 },
+      { delay: 0.67, freq: 760, gain: 0.055, dur: 0.048 },
+    ];
+
+    for (let i = 0; i < clatters.length; i++) {
+      const c = clatters[i];
+      const t = now + c.delay + (Math.random() - 0.5) * 0.025;
+      const pitchJitter = 0.92 + Math.random() * 0.16;
+
+      // Damped hollow ceramic modal ping
+      const pingOsc = ctx.createOscillator();
+      pingOsc.type = 'sine';
+      pingOsc.frequency.setValueAtTime(c.freq * pitchJitter, t);
+      pingOsc.frequency.exponentialRampToValueAtTime(c.freq * pitchJitter * 0.86, t + c.dur);
+      const pingGain = ctx.createGain();
+      pingGain.gain.setValueAtTime(0.0001, t);
+      pingGain.gain.linearRampToValueAtTime(c.gain * 0.62 * strength, t + 0.005);
+      pingGain.gain.exponentialRampToValueAtTime(0.0001, t + c.dur);
+      pingGain.gain.linearRampToValueAtTime(0, t + c.dur + 0.008);
+      pingOsc.connect(pingGain);
+      pingGain.connect(panner);
+      pingOsc.start(t);
+      pingOsc.stop(t + c.dur + 0.012);
+
+      // Short pavement knock noise
+      const knockSrc = ctx.createBufferSource();
+      knockSrc.buffer = this.shatterNoiseBuffer;
+      const knockFilter = ctx.createBiquadFilter();
+      knockFilter.type = 'bandpass';
+      knockFilter.frequency.setValueAtTime(c.freq * 1.45 * pitchJitter, t);
+      knockFilter.Q.setValueAtTime(2.6, t);
+      const knockGain = ctx.createGain();
+      knockGain.gain.setValueAtTime(0.0001, t);
+      knockGain.gain.linearRampToValueAtTime(c.gain * strength, t + 0.005);
+      knockGain.gain.exponentialRampToValueAtTime(0.0001, t + c.dur * 0.85);
+      knockGain.gain.linearRampToValueAtTime(0, t + c.dur * 0.85 + 0.008);
+      knockSrc.connect(knockFilter);
+      knockFilter.connect(knockGain);
+      knockGain.connect(panner);
+      knockSrc.start(t, (i * 0.05) % 0.2, c.dur + 0.012);
+    }
+  }
+
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
@@ -1968,6 +2074,7 @@ export class AtmosphericAudioEngine {
   public dispose(): void {
     if (this.musicTimer !== null) clearInterval(this.musicTimer);
     if (this.padTimer !== null) clearInterval(this.padTimer);
+    this.shatterNoiseBuffer = null;
     if (this.ctx) {
       const ctxToClose = this.ctx;
       const master = this.masterGain;

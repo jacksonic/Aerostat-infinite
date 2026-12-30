@@ -53,6 +53,7 @@ import {
   PersonZone,
   createPeopleGenerator,
 } from './people';
+import { PeopleShatterSystem, createPeopleShatterSystem } from '../peopleShatter';
 
 export type { PersonShadowSpec, PersonStyle, PersonZone };
 
@@ -79,6 +80,7 @@ export interface StreetPropsGenerator {
   lampGlobeGeo: THREE.SphereGeometry;
   ledgerBookGeo: THREE.BoxGeometry;
   ledgerPenGeo: THREE.CylinderGeometry;
+  peopleShatter: PeopleShatterSystem;
   buildStreetlamp: (matsLib: MaterialLibrary) => THREE.Group;
   buildVintageCar: (
     matsLib: MaterialLibrary,
@@ -196,6 +198,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   } = ctx;
 
   const peopleGen = createPeopleGenerator(mats, regGeo);
+  const peopleShatter = createPeopleShatterSystem(peopleGen, mats);
 
   const _poseBlockObj = new THREE.Object3D();
   const _partOffsetMat = new THREE.Matrix4();
@@ -1474,41 +1477,59 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       built.group.position.set(sx, sy, sz);
       built.group.rotation.y = spot.rotY;
 
-      if (crowdCasters) {
-        _poseBlockObj.position.set(cx, 0, cz);
-        _poseBlockObj.rotation.set(0, rotSteps * (Math.PI / 2), 0);
-        _poseBlockObj.updateMatrixWorld(true);
-        built.group.updateMatrixWorld(true);
+      // Compute exact world-space shadow occluder transforms & register as dynamic standing person
+      // (so both standing and shattered piece shadows update instantaneously on player impact).
+      void crowdCasters;
+      const [worldX, worldZ] = localToWorldXZ(sx, sz, cx, cz, rotSteps);
+      const worldYaw = rotSteps * (Math.PI / 2) + spot.rotY;
+      _poseBlockObj.position.set(cx, 0, cz);
+      _poseBlockObj.rotation.set(0, rotSteps * (Math.PI / 2), 0);
+      _poseBlockObj.updateMatrixWorld(true);
+      built.group.updateMatrixWorld(true);
 
-        for (let s = 0; s < built.shadowSpecs.length; s++) {
-          const spec = built.shadowSpecs[s];
-          if (spec.localMatrix) {
-            _partLocalMat.multiplyMatrices(built.group.matrixWorld, spec.localMatrix);
+      const worldShadowSpecs: Array<{ template: PersonShadowSpec['template']; worldMatrix: THREE.Matrix4 }> = [];
+      for (let s = 0; s < built.shadowSpecs.length; s++) {
+        const spec = built.shadowSpecs[s];
+        if (spec.localMatrix) {
+          _partLocalMat.multiplyMatrices(built.group.matrixWorld, spec.localMatrix);
+        } else {
+          if (spec.rot) {
+            _partEuler.copy(spec.rot);
+            _partQuat.setFromEuler(_partEuler);
           } else {
-            if (spec.rot) {
-              _partEuler.copy(spec.rot);
-              _partQuat.setFromEuler(_partEuler);
-            } else {
-              _partQuat.identity();
-            }
-            if (spec.scale) {
-              _partScale.copy(spec.scale);
-            } else {
-              _partScale.set(1, 1, 1);
-            }
-            _partOffsetMat.compose(spec.offset, _partQuat, _partScale);
-            _partLocalMat.multiplyMatrices(spec.parent.matrixWorld, _partOffsetMat);
+            _partQuat.identity();
           }
-          const worldMat = new THREE.Matrix4().multiplyMatrices(
-            _poseBlockObj.matrixWorld,
-            _partLocalMat
-          );
-          crowdCasters.push({
-            template: spec.template,
-            matrix: worldMat,
-          });
+          if (spec.scale) {
+            _partScale.copy(spec.scale);
+          } else {
+            _partScale.set(1, 1, 1);
+          }
+          _partOffsetMat.compose(spec.offset, _partQuat, _partScale);
+          _partLocalMat.multiplyMatrices(spec.parent.matrixWorld, _partOffsetMat);
         }
+        const worldMat = new THREE.Matrix4().multiplyMatrices(
+          _poseBlockObj.matrixWorld,
+          _partLocalMat
+        );
+        worldShadowSpecs.push({
+          template: spec.template,
+          worldMatrix: worldMat,
+        });
       }
+
+      peopleShatter.registerPerson({
+        bx,
+        bz,
+        worldX,
+        worldY: sy,
+        worldZ,
+        worldYaw,
+        style,
+        poseIdx,
+        variantSeed,
+        group: built.group,
+        shadowSpecs: worldShadowSpecs,
+      });
 
       targetGroup.add(built.group);
       placedCount++;
@@ -1569,6 +1590,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     lampGlobeGeo,
     ledgerBookGeo,
     ledgerPenGeo,
+    peopleShatter,
     buildStreetlamp,
     buildVintageCar,
     build1920sTruck,

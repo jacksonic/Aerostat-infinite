@@ -752,6 +752,9 @@ export class ExplorationEngine {
           .getIndustrialPierSystem()
           .appendDynamicShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
         ptr = this.scienceJeep.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+        ptr = this.city
+          .getPeopleShatterSystem()
+          .appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
       }
     }
     return ptr;
@@ -829,6 +832,9 @@ export class ExplorationEngine {
       getBuffer,
       ptr
     );
+    ptr = this.city
+      .getPeopleShatterSystem()
+      .appendDirectionalShadowOccluders(lightDir, extrudeDist, bias, cameraPos, getBuffer, ptr);
     return ptr;
   };
   private ridingTrain: {
@@ -7354,6 +7360,49 @@ export class ExplorationEngine {
         this.mats.updateDistanceFade(this.camera.position.x, this.camera.position.z);
       }
     }
+
+    const peopleShatter = this.city.getPeopleShatterSystem();
+    peopleShatter.group.visible = !insideHotel && !isolatedInBlueTunnel;
+    if (
+      this.isExploring &&
+      !this.wireframeMode &&
+      !insideHotel &&
+      !isolatedInBlueTunnel &&
+      !this.ridingAirship &&
+      !this.ridingSpruceGoose &&
+      !this.ridingTelescope &&
+      !this.ridingTrain &&
+      !this.ridingStreetcar &&
+      !this.ridingWestRail &&
+      !this.ridingCableCar &&
+      !this.ridingIndustrialTrain &&
+      !this.ridingCar &&
+      !this.ridingTruck &&
+      !this.ridingJeep &&
+      this.playerPos.y >= -1.8
+    ) {
+      const impacts = peopleShatter.checkPlayerCollisions(
+        this.playerPos.x,
+        this.playerPos.y - 1.72,
+        this.playerPos.z,
+        this.velocity.x,
+        this.velocity.z
+      );
+      if (impacts.length > 0) {
+        const rightX = Math.cos(this.yaw);
+        const rightZ = -Math.sin(this.yaw);
+        for (let i = 0; i < impacts.length; i++) {
+          const ev = impacts[i];
+          const dx = ev.worldX - this.playerPos.x;
+          const dz = ev.worldZ - this.playerPos.z;
+          const horiz = Math.hypot(dx, dz);
+          const pan = horiz > 0.05 ? (dx * rightX + dz * rightZ) / horiz : 0;
+          this.audio.playMannequinShatter(ev.impactSpeed, pan);
+        }
+      }
+    }
+    peopleShatter.update(delta, this.city.getGroundHeightAt, this.city.getCollidersNear);
+
     const undergroundFactor = 1 - playerOpenAirFactor;
     const streetcarRumble = insideHotel ? 0 : streetcarStatus.rumbleIntensity;
     const useStreetcarTrainAudio =
@@ -8170,7 +8219,8 @@ export class ExplorationEngine {
             this.city.getSkiChaletSystem().hasVisibleCars() ||
             this.city.getScienceInstallationSystem().hasVisibleDynamicCasters() ||
             this.city.getIndustrialPierSystem().isNearComplex() ||
-            this.scienceJeep.isVisible()),
+            this.scienceJeep.isVisible() ||
+            this.city.getPeopleShatterSystem().hasActiveCasters()),
         shadowTintHex: this.currentShadowTint.getHex(),
         shadowOpacity: this.currentShadowOpacity,
         fogDensity,
