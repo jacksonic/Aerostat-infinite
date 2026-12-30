@@ -1945,23 +1945,36 @@ export function createBlockLodGenerator(
           const guardLen = Math.max(12.0, br.guardMax - br.guardMin);
           const guardMid = (br.guardMin + br.guardMax) * 0.5;
           const ribOff = br.totalHalfW + 0.24;
+          const isRusticLod =
+            br.style === 'country_wood' || br.style === 'country_wood_covered';
+          const deckCol = isRusticLod ? COL_WOOD_WEATH : COL_LIMESTONE;
           if (br.axis === 'EW') {
             const lx = midAlong - cx;
             const lz = br.centerPerp - cz;
-            b.pushBox(spanLen, 1.4, deckW, lx, deckY - 0.5, lz, COL_LIMESTONE);
+            b.pushBox(spanLen, 1.4, deckW, lx, deckY - 0.5, lz, deckCol);
             if (br.style === 'tied_arch' || br.style === 'country_truss') {
               const gLx = guardMid - cx;
               b.pushBox(guardLen, 6.2, 0.9, gLx, deckY + 3.4, lz - ribOff, COL_STEEL);
               b.pushBox(guardLen, 6.2, 0.9, gLx, deckY + 3.4, lz + ribOff, COL_STEEL);
+            } else if (br.style === 'country_wood_covered') {
+              const gLx = guardMid - cx;
+              b.pushBox(guardLen, 5.5, 0.6, gLx, deckY + 2.85, lz - ribOff, COL_BARN_RED);
+              b.pushBox(guardLen, 5.5, 0.6, gLx, deckY + 2.85, lz + ribOff, COL_BARN_RED);
+              b.pushBox(guardLen + 0.8, 2.2, deckW + 2.2, gLx, deckY + 6.7, lz, COL_SLATE_ROOF);
             }
           } else {
             const lx = br.centerPerp - cx;
             const lz = midAlong - cz;
-            b.pushBox(deckW, 1.4, spanLen, lx, deckY - 0.5, lz, COL_LIMESTONE);
+            b.pushBox(deckW, 1.4, spanLen, lx, deckY - 0.5, lz, deckCol);
             if (br.style === 'tied_arch' || br.style === 'country_truss') {
               const gLz = guardMid - cz;
               b.pushBox(0.9, 6.2, guardLen, lx - ribOff, deckY + 3.4, gLz, COL_STEEL);
               b.pushBox(0.9, 6.2, guardLen, lx + ribOff, deckY + 3.4, gLz, COL_STEEL);
+            } else if (br.style === 'country_wood_covered') {
+              const gLz = guardMid - cz;
+              b.pushBox(0.6, 5.5, guardLen, lx - ribOff, deckY + 2.85, gLz, COL_BARN_RED);
+              b.pushBox(0.6, 5.5, guardLen, lx + ribOff, deckY + 2.85, gLz, COL_BARN_RED);
+              b.pushBox(deckW + 2.2, 2.2, guardLen + 0.8, lx, deckY + 6.7, gLz, COL_SLATE_ROOF);
             }
           }
         }

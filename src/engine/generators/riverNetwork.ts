@@ -80,7 +80,9 @@ export type RiverBridgeStyle =
   | 'tied_arch'
   | 'beaux_arts'
   | 'country_stone'
-  | 'country_truss';
+  | 'country_truss'
+  | 'country_wood'
+  | 'country_wood_covered';
 
 export interface RiverSegment {
   branchId: RiverBranchId;
@@ -388,14 +390,16 @@ function pickBridgeStyle(
   isCanal: boolean,
   midX: number,
   midZ: number,
-  idx: number
+  idx: number,
+  rusticOrdinal = 0
 ): RiverBridgeStyle {
   if (isCanal) return 'art_deco_canal';
   const rBlocks = Math.hypot(midX, midZ) / GRID_STEP;
   if (rBlocks <= MIDTOWN_RADIUS_BLOCKS + 0.5) {
     return Math.abs(idx) % 2 === 0 ? 'tied_arch' : 'beaux_arts';
   }
-  return Math.abs(idx) % 2 === 0 ? 'country_stone' : 'country_truss';
+  // Country & farm-scrub areas: farm rustic wood bridges, with exactly 10% covered bridges
+  return rusticOrdinal % 10 === 3 ? 'country_wood_covered' : 'country_wood';
 }
 
 function ensureRiverNetworkInit(): void {
@@ -563,6 +567,7 @@ function ensureRiverNetworkInit(): void {
 
   // 3. Precompute blocked longitudinal N-S streets and crossing N-S bridges FIRST
   // so E-W bridges know every open intersecting N-S street & T-junction!
+  let rusticBridgeOrdinal = 0;
   for (let bz = WATERFRONT_BZ; bz >= -74; bz--) {
     const cz = bz * GRID_STEP;
     for (let sx = -52; sx <= -5; sx++) {
@@ -593,8 +598,14 @@ function ensureRiverNetworkInit(): void {
         } else {
           const z0 = cz - 35.0;
           const z1 = cz + 35.0;
-          const style = pickBridgeStyle(false, wx, cz, sx);
           const rMid = Math.hypot(wx, cz) / GRID_STEP;
+          const style = pickBridgeStyle(
+            false,
+            wx,
+            cz,
+            sx,
+            rMid > MIDTOWN_RADIUS_BLOCKS + 0.5 ? rusticBridgeOrdinal++ : 0
+          );
           const span: RiverBridgeSpan = {
             axis: 'NS',
             streetIdx: sx,
@@ -710,7 +721,13 @@ function ensureRiverNetworkInit(): void {
       }
 
       const spanLen = Math.max(24.0, spanMax - spanMin);
-      const style = pickBridgeStyle(canal, midX, wz, sz);
+      const style = pickBridgeStyle(
+        canal,
+        midX,
+        wz,
+        sz,
+        !canal && !isCity ? rusticBridgeOrdinal++ : 0
+      );
       // Gentle arch rise + long C2-smooth quintic ramps keep track grades <= ~4.0% and Midtown landing inclines tiny!
       const archRise = canal ? 1.30 : isCity ? 1.24 : 1.12;
       const rampLen = Math.min(spanLen * 0.48, spanLen >= 135.0 ? 56.0 : 46.0);

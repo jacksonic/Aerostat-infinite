@@ -9,6 +9,7 @@ import {
 } from '../../types/world';
 import {
   StaticShadowCaster,
+  UNIT_BOX_OCCLUDER,
   buildStaticOccluderRecord,
   buildStaticPerspectiveShadowVolumeGeometry,
 } from '../shadowVolumes';
@@ -491,6 +492,84 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     })
   );
 
+  // Farm rustic wood & covered bridge materials (built from shared countryTextures, registered for disposal)
+  const rusticDeckPlankMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: ct.churchWoodFloor.map,
+      bumpMap: ct.churchWoodFloor.bumpMap,
+      bumpScale: 0.07,
+      color: 0x9b8467,
+      roughness: 0.9,
+      metalness: 0.02,
+    })
+  );
+
+  const rusticTimberMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: ct.barnSiding.map,
+      bumpMap: ct.barnSiding.bumpMap,
+      bumpScale: 0.08,
+      color: 0x826d56,
+      roughness: 0.92,
+      metalness: 0.02,
+    })
+  );
+
+  const rusticDarkBeamMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: ct.barnSiding.map,
+      bumpMap: ct.barnSiding.bumpMap,
+      bumpScale: 0.07,
+      color: 0x4b3d31,
+      roughness: 0.9,
+      metalness: 0.03,
+    })
+  );
+
+  const coveredBarnRedMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: ct.barnSiding.map,
+      bumpMap: ct.barnSiding.bumpMap,
+      bumpScale: 0.08,
+      color: 0x7e342a,
+      roughness: 0.88,
+      metalness: 0.02,
+    })
+  );
+
+  const coveredShingleRoofMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: ct.roofShingle.map,
+      bumpMap: ct.roofShingle.bumpMap,
+      bumpScale: 0.09,
+      color: 0x494037,
+      roughness: 0.92,
+      metalness: 0.02,
+    })
+  );
+
+  const coveredTrimCreamMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: ct.houseSiding.map,
+      bumpMap: ct.houseSiding.bumpMap,
+      bumpScale: 0.05,
+      color: 0xb9ae99,
+      roughness: 0.86,
+      metalness: 0.02,
+    })
+  );
+
+  const rusticFieldStoneMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: ct.fieldStone.map,
+      bumpMap: ct.fieldStone.bumpMap,
+      bumpScale: 0.1,
+      color: 0x8c8579,
+      roughness: 0.94,
+      metalness: 0.02,
+    })
+  );
+
   const bridgeLanternMat = regMat(
     new THREE.MeshStandardMaterial({
       color: 0xffe4aa,
@@ -618,6 +697,9 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     };
 
     const yawAlign = isEW ? 0 : -Math.PI / 2;
+    const _casterPos = new THREE.Vector3();
+    const _casterScale = new THREE.Vector3();
+    const _casterMat = new THREE.Matrix4();
     const addBox = (
       alongS: number,
       y: number,
@@ -628,33 +710,23 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       mat: THREE.Material,
       pitchRad = 0,
       castShadow = true,
-      uvRef = 10
+      uvRef = 10,
+      rollRad = 0
     ) => {
       const [lx, lz] = toLocalXZ(alongS, perpT);
       const geo = regTmp(applyBoxWorldUVs(new THREE.BoxGeometry(lenAlong, h, widPerp), lenAlong, h, widPerp, uvRef));
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(lx, y, lz);
-      mesh.rotation.order = 'YXZ';
-      mesh.rotation.y = yawAlign;
-      mesh.rotation.z = pitchRad;
+      mesh.rotation.order = 'YZX';
+      mesh.rotation.set(rollRad, yawAlign, pitchRad);
       mesh.receiveShadow = true;
       targetGroup.add(mesh);
       if (castShadow) {
-        pushStaticBoxCaster(
-          casters,
-          blockCx,
-          blockCz,
-          0,
-          lx,
-          y,
-          lz,
-          lenAlong,
-          h,
-          widPerp,
-          0,
-          yawAlign,
-          pitchRad
-        );
+        mesh.updateMatrix();
+        _casterPos.set(blockCx + lx, y, blockCz + lz);
+        _casterScale.set(lenAlong, h, widPerp);
+        _casterMat.compose(_casterPos, mesh.quaternion, _casterScale);
+        casters.push({ template: UNIT_BOX_OCCLUDER, matrix: _casterMat.clone() });
       }
     };
 
@@ -702,17 +774,50 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       return false;
     };
 
+    // Precompute overhead superstructure span bounds (strictly clear of cross-street gaps on both sides)
+    const pickLongestSeg = (segs: ReadonlyArray<[number, number]>): [number, number] | null => {
+      let best: [number, number] | null = null;
+      for (let i = 0; i < segs.length; i++) {
+        if (!best || segs[i][1] - segs[i][0] > best[1] - best[0]) best = segs[i];
+      }
+      return best;
+    };
+    const longMinus = pickLongestSeg(guardSegsBySide[-1]);
+    const longPlus = pickLongestSeg(guardSegsBySide[1]);
+    const superMinS =
+      longMinus && longPlus
+        ? Math.max(4.0, longMinus[0], longPlus[0])
+        : Math.max(4.0, span.guardMin - span.spanMin);
+    const superMaxS =
+      longMinus && longPlus
+        ? Math.min(spanLen - 4.0, longMinus[1], longPlus[1])
+        : Math.min(spanLen - 4.0, span.guardMax - span.spanMin);
+
     // 1. Segmented Gradual-Ramp Roadway Deck, Clear Pedestrian Sidewalks & Structural Deck Belly
     const segCount = Math.max(8, Math.round(spanLen / 7.5));
     const ds = spanLen / segCount;
     const roadW = span.roadHalfW * 2.0;
     const sideW = span.totalHalfW - span.roadHalfW;
     const sideMid = span.roadHalfW + sideW * 0.5;
-    const isCountry = span.style === 'country_stone' || span.style === 'country_truss';
-    const deckRoadMat = isCountry ? mats.sootConcrete : mats.asphalt;
-    const deckTrimMat = span.style === 'country_stone' ? mats.sootConcrete : mats.limestone;
-    const railMat =
-      span.style === 'art_deco_canal' || span.style === 'tied_arch'
+    const isRusticWood =
+      span.style === 'country_wood' || span.style === 'country_wood_covered';
+    const isCoveredWood =
+      span.style === 'country_wood_covered' && superMaxS - superMinS >= 20.0;
+    const isCountry =
+      span.style === 'country_stone' || span.style === 'country_truss' || isRusticWood;
+    const deckRoadMat = isRusticWood
+      ? rusticDeckPlankMat
+      : isCountry
+        ? mats.sootConcrete
+        : mats.asphalt;
+    const deckTrimMat = isRusticWood
+      ? rusticTimberMat
+      : span.style === 'country_stone'
+        ? mats.sootConcrete
+        : mats.limestone;
+    const railMat = isRusticWood
+      ? rusticDarkBeamMat
+      : span.style === 'art_deco_canal' || span.style === 'tied_arch'
         ? bridgeSteelMat
         : span.style === 'country_truss'
           ? bridgeTrussMat
@@ -729,8 +834,15 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       const segLen = Math.hypot(ds, dy) + 0.08;
       const pitch = Math.atan2(dy, ds);
 
-      // Asphalt/concrete roadway slab + deep structural deck belly
-      addBox(sMid, yMid - 0.36, 0, segLen, 0.72, roadW, deckRoadMat, pitch, true, 12);
+      // Roadway slab (weathered timber planks on rustic bridges, concrete/asphalt on urban bridges)
+      addBox(sMid, yMid - 0.36, 0, segLen, 0.72, roadW, deckRoadMat, pitch, true, isRusticWood ? 6 : 12);
+
+      // Heavy longitudinal timber stringer girders underneath rustic wood bridges
+      if (isRusticWood) {
+        for (const strPerp of [-5.8, -2.9, 0, 2.9, 5.8]) {
+          addBox(sMid, yMid - 0.86, strPerp, segLen + 0.04, 0.44, 0.36, rusticDarkBeamMat, pitch, Math.abs(strPerp) > 4.0, 6);
+        }
+      }
 
       // Dashed golden road centerline (downtown & midtown)
       if (!isCountry && i % 2 === 0) {
@@ -764,6 +876,10 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           const sLen = Math.hypot(wDs, dy) + 0.06;
           const pitch = Math.atan2(dy, wDs);
           addBox(sm, ym - 0.24, side * sideMid, sLen, 0.76, sideW + 0.1, deckTrimMat, pitch, true, 8);
+          // Heavy timber wheel-guard curb separating farm wagon/car roadway from plank walkway
+          if (isRusticWood) {
+            addBox(sm, ym + 0.22, side * (span.roadHalfW + 0.12), sLen, 0.20, 0.22, rusticDarkBeamMat, pitch, false, 6);
+          }
         }
       }
 
@@ -944,7 +1060,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     }
 
     // 1b. Outer-Rim Bridge Guard Rails & Parapet Colliders:
-    // Mounted strictly OUTSIDE the clear pedestrian sidewalk (inner face at totalHalfW = 8.4m)
+    // Mounted strictly OUTSIDE the clear pedestrian sidewalk (inner face at totalHalfW = 8.4m / 7.4m)
     // and ONLY over actual chasm guardSegments (never across canal esplanades, bank sidewalks,
     // house frontages, or open intersecting streets/turning streetcar tracks!).
     const railH = span.style === 'country_stone' || span.style === 'beaux_arts' ? 1.02 : 1.1;
@@ -957,7 +1073,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       for (let gi = 0; gi < segs.length; gi++) {
         const [g0, g1] = segs[gi];
         const gLen = g1 - g0;
-        const gSteps = Math.max(1, Math.round(gLen / 7.5));
+        const gSteps = Math.max(1, Math.round(gLen / (isRusticWood ? 3.2 : 7.5)));
         const gDs = gLen / gSteps;
 
         for (let k = 0; k < gSteps; k++) {
@@ -971,10 +1087,35 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           const sLen = Math.hypot(gDs, dy) + 0.06;
           const pitch = Math.atan2(dy, gDs);
 
-          // Supporting outer stone fascia ledger under the outer-rim guard rail
-          addBox(sm, ym - 0.24, paraPerp, sLen, 0.76, 0.36, deckTrimMat, pitch, false, 6);
+          // Supporting outer fascia ledger under the outer-rim guard rail
+          addBox(
+            sm,
+            ym - 0.24,
+            paraPerp,
+            sLen,
+            0.76,
+            0.36,
+            isRusticWood ? rusticDarkBeamMat : deckTrimMat,
+            pitch,
+            false,
+            6
+          );
 
-          if (span.style === 'beaux_arts' || span.style === 'country_stone') {
+          // Inside the covered bridge house span, the timber barn walls serve as the enclosure
+          if (isCoveredWood && sm >= superMinS - 0.2 && sm <= superMaxS + 0.2) {
+            continue;
+          }
+
+          if (isRusticWood) {
+            // Rustic split-timber farm guard rail: heavy curb rail, twin rough-sawn planks & stout timber posts
+            addBox(sm, ym + 0.14 + 0.14, paraPerp, sLen, 0.24, 0.26, rusticDarkBeamMat, pitch, true, 6);
+            addBox(sm, ym + 0.14 + 0.58, paraPerp, sLen, 0.14, 0.16, rusticTimberMat, pitch, true, 6);
+            addBox(sm, ym + 0.14 + 1.04, paraPerp, sLen, 0.16, 0.18, rusticTimberMat, pitch, true, 6);
+            addBox(sa, pa.y + 0.14 + 0.58, paraPerp, 0.22, 1.18, 0.24, rusticDarkBeamMat, 0, true, 4);
+            if (k === gSteps - 1) {
+              addBox(sb, pb.y + 0.14 + 0.58, paraPerp, 0.22, 1.18, 0.24, rusticDarkBeamMat, 0, true, 4);
+            }
+          } else if (span.style === 'beaux_arts' || span.style === 'country_stone') {
             addBox(sm, ym + 0.14 + railH * 0.5, paraPerp, sLen, railH, 0.30, deckTrimMat, pitch, true, 6);
             addBox(sm, ym + 0.14 + railH + 0.07, paraPerp, sLen + 0.04, 0.14, 0.40, mats.limestone, pitch, false, 6);
           } else {
@@ -1000,31 +1141,12 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       }
     }
 
-    // 2. Massive Rusticated Stone Abutments, Decorative Landing Skirting, Skewback Piers & Mid-River Cutwater Piers
+    // 2. Massive Rusticated Stone Abutments, Decorative Landing Skirting, Timber Trestle Bents & River Piers
     const waterY = evalRiverWaterSurfaceYAt(
       isEW ? (span.spanMin + span.spanMax) * 0.5 : span.centerPerp,
       isEW ? span.centerPerp : (span.spanMin + span.spanMax) * 0.5
     );
     const pierBotY = waterY - 4.2;
-
-    // Precompute overhead superstructure span bounds (used both for skewback piers & overhead arch/truss!)
-    const pickLongestSeg = (segs: ReadonlyArray<[number, number]>): [number, number] | null => {
-      let best: [number, number] | null = null;
-      for (let i = 0; i < segs.length; i++) {
-        if (!best || segs[i][1] - segs[i][0] > best[1] - best[0]) best = segs[i];
-      }
-      return best;
-    };
-    const longMinus = pickLongestSeg(guardSegsBySide[-1]);
-    const longPlus = pickLongestSeg(guardSegsBySide[1]);
-    const superMinS =
-      longMinus && longPlus
-        ? Math.max(4.0, longMinus[0], longPlus[0])
-        : Math.max(4.0, span.guardMin - span.spanMin);
-    const superMaxS =
-      longMinus && longPlus
-        ? Math.min(spanLen - 4.0, longMinus[1], longPlus[1])
-        : Math.min(spanLen - 4.0, span.guardMax - span.spanMin);
 
     const archStartS = Math.max(4.0, span.guardMin - span.spanMin);
     const archEndS = Math.min(spanLen - 4.0, span.guardMax - span.spanMin);
@@ -1041,17 +1163,122 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     };
 
     // End abutments anchoring spanMin & spanMax deep below riverbed
+    const endAbutMat = isRusticWood ? rusticFieldStoneMat : mats.sootConcrete;
     for (const endIdx of [0, 1] as const) {
       const sEnd = endIdx === 0 ? 1.8 : spanLen - 1.8;
       const yEnd = endIdx === 0 ? baseYMin : baseYMax;
       const hAbut = Math.max(2.0, yEnd - 0.15 - pierBotY);
-      addBox(sEnd, pierBotY + hAbut * 0.5, 0, 4.4, hAbut, span.totalHalfW * 2.0 + 0.4, mats.sootConcrete, 0, true, 10);
+      addBox(sEnd, pierBotY + hAbut * 0.5, 0, 4.4, hAbut, span.totalHalfW * 2.0 + 0.4, endAbutMat, 0, true, 8);
     }
 
-    // 2a. Decorative Masonry Landing Skirting & Monumental Arch-Springing Skewback Piers (Midtown & Country):
-    // Encloses the entire space under landing approaches and buries all under-deck arch toes & tied-arch
-    // springing shoes cleanly inside solid rusticated masonry with pilasters, molded cornices & blind-arch relief.
-    if (!span.isCanal) {
+    // 2a. Rustic Farm Bridge Fieldstone Wing Embankments & Multi-Pile Timber Trestle Bents
+    if (isRusticWood) {
+      const approachRanges: Array<[number, number]> = [
+        [0.0, Math.min(spanLen * 0.44, archStartS)],
+        [Math.max(spanLen * 0.56, archEndS), spanLen],
+      ];
+      for (let rIdx = 0; rIdx < approachRanges.length; rIdx++) {
+        const [r0, r1] = approachRanges[rIdx];
+        const rLen = r1 - r0;
+        if (rLen < 3.0) continue;
+        const steps = Math.max(2, Math.round(rLen / 6.5));
+        const stepDs = rLen / steps;
+        const coreHalfW = span.totalHalfW - 0.08;
+        for (let k = 0; k < steps; k++) {
+          const sa = r0 + k * stepDs;
+          const sb = sa + stepDs;
+          const sm = (sa + sb) * 0.5;
+          const pa = evalBridgeProfileY(span, span.spanMin + sa, baseYMin, baseYMax);
+          const pb = evalBridgeProfileY(span, span.spanMin + sb, baseYMin, baseYMax);
+          const ym = (pa.y + pb.y) * 0.5;
+          const dy = pb.y - pa.y;
+          const pitch = Math.atan2(dy, stepDs);
+          const topY = Math.min(pa.y, pb.y) - 0.52;
+          const coreH = Math.max(1.4, topY - pierBotY);
+
+          // Dry-laid river fieldstone embankment core under rustic approaches
+          addBox(sm, pierBotY + coreH * 0.5, 0, stepDs + 0.14, coreH, coreHalfW * 2.0, rusticFieldStoneMat, 0, true, 8);
+          for (const side of [-1, 1] as const) {
+            if (isInJunctionProjectionZone(side, sm, 0.8)) continue;
+            // Heavy timber crib retaining log along upper embankment shoulder
+            addBox(sm, ym - 0.58, side * (span.totalHalfW + 0.08), Math.hypot(stepDs, dy) + 0.08, 0.34, 0.36, rusticDarkBeamMat, pitch, false, 6);
+            // Stout vertical timber crib post bracing the stone wing embankment
+            const postH = Math.max(1.4, pa.y - 0.48 - pierBotY);
+            addBox(sa, pierBotY + postH * 0.5, side * (span.totalHalfW + 0.14), 0.38, postH, 0.38, rusticDarkBeamMat, 0, true, 6);
+          }
+        }
+      }
+
+      // Authentic multi-pile timber trestle bents with diagonal X-bracing & waterline fieldstone rock cribs
+      const chasmLen = Math.max(10.0, archEndS - archStartS);
+      const bentCount = Math.max(2, Math.round(chasmLen / 12.5));
+      const bentDs = chasmLen / bentCount;
+      const pilePerps = [-6.4, -3.2, 0, 3.2, 6.4];
+
+      for (let bi = 0; bi <= bentCount; bi++) {
+        const sBent = archStartS + bi * bentDs;
+        const deckY = evalBridgeProfileY(span, span.spanMin + sBent, baseYMin, baseYMax).y;
+        const capY = deckY - 0.96;
+        const pileTopY = capY - 0.22;
+        const pileH = Math.max(2.0, pileTopY - pierBotY);
+
+        // Heavy transverse timber cap beam spanning all 5 pilings under the deck stringers
+        addBox(sBent, capY, 0, 0.52, 0.46, span.totalHalfW * 2.0 + 0.9, rusticDarkBeamMat, 0, true, 6);
+
+        // 5 stout vertical creosote timber pilings driven deep into the riverbed
+        for (let pi = 0; pi < pilePerps.length; pi++) {
+          const pp = pilePerps[pi];
+          addBox(sBent, pierBotY + pileH * 0.5, pp, 0.42, pileH, 0.42, rusticDarkBeamMat, 0, pi === 0 || pi === 4 || pi === 2, 6);
+        }
+
+        // Fieldstone rock-filled timber crib footing protecting piling bases at waterline
+        const cribTopY = Math.min(capY - 1.1, waterY + 0.55);
+        const cribH = cribTopY - pierBotY;
+        if (cribH > 0.8) {
+          addBox(sBent, pierBotY + cribH * 0.5, 0, 1.75, cribH, span.totalHalfW * 2.0 + 1.5, rusticFieldStoneMat, 0, true, 8);
+          addBox(sBent, cribTopY + 0.1, 0, 1.92, 0.24, span.totalHalfW * 2.0 + 1.65, rusticDarkBeamMat, 0, false, 6);
+        }
+
+        // Transverse diagonal timber X-bracing between outer & middle pilings above waterline
+        const braceBotY = Math.max(pierBotY + 0.8, cribTopY + 0.12);
+        const braceTopY = capY - 0.22;
+        const braceH = braceTopY - braceBotY;
+        if (braceH > 0.85) {
+          const braceMidY = (braceBotY + braceTopY) * 0.5;
+          for (const bayMidP of [-4.8, -1.6, 1.6, 4.8]) {
+            const diagLen = Math.hypot(3.2, braceH);
+            const diagAng = Math.atan2(braceH, 3.2);
+            addBox(sBent + 0.22, braceMidY, bayMidP, 0.16, 0.22, diagLen, rusticTimberMat, 0, false, 4, diagAng);
+            addBox(sBent - 0.22, braceMidY, bayMidP, 0.16, 0.22, diagLen, rusticTimberMat, 0, false, 4, -diagAng);
+          }
+        }
+
+        // Longitudinal diagonal timber knee-braces rising from outer pilings to deck stringers
+        if (braceH > 0.8) {
+          for (const side of [-1, 1] as const) {
+            const kp = side * 6.4;
+            for (const dir of [-1, 1] as const) {
+              if ((bi === 0 && dir < 0) || (bi === bentCount && dir > 0)) continue;
+              addBox(
+                sBent + dir * 1.15,
+                capY - 0.85,
+                kp,
+                2.55,
+                0.26,
+                0.26,
+                rusticDarkBeamMat,
+                dir * 0.68,
+                true,
+                4
+              );
+            }
+          }
+        }
+      }
+    } else if (!span.isCanal) {
+      // 2a (Urban/Stone). Decorative Masonry Landing Skirting & Monumental Arch-Springing Skewback Piers (Midtown & Country):
+      // Encloses the entire space under landing approaches and buries all under-deck arch toes & tied-arch
+      // springing shoes cleanly inside solid rusticated masonry with pilasters, molded cornices & blind-arch relief.
       const springStartS =
         span.style === 'tied_arch' || span.style === 'country_truss' ? superMinS : archStartS;
       const springEndS =
@@ -1346,82 +1573,372 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           addBox(sA, yA + trussH, 0, 0.36, 0.36, ribPerp * 2.0, bridgeTrussMat, 0, true, 6);
         }
       }
-    }
+    } else if (isCoveredWood) {
+      // Classic Rural Timber Covered Bridge House:
+      // Barn-red board-and-batten siding with scenic river-view windows, exposed interior timber lattice
+      // trusses, overhead tie-beams & knee-braces (clear headroom >= 5.3m for trucks/vans!), pitched
+      // cedar-shingle gable roof with deep eaves, cream portal trim, and warm hanging barn lanterns.
+      const c0 = superMinS;
+      const c1 = superMaxS;
+      const cLen = c1 - c0;
+      const wallPerp = span.totalHalfW + 0.24; // 7.64m -> clears 12m road + both 1.4m walkways completely!
+      const eaveH = 5.65;
+      const roofRise = 3.15;
+      const roofHalfSpan = wallPerp + 0.92;
+      const roofSlopeW = Math.hypot(roofHalfSpan, roofRise);
+      const roofAng = Math.atan2(roofRise, roofHalfSpan);
+      const bayCount = Math.max(4, Math.round(cLen / 5.2));
+      const bayDs = cLen / bayCount;
 
-    // 5. Monumental Art Deco Obelisk Pylons & Bridge Lamps:
-    // Mounted on projecting stone corbel pedestals STRICTLY OUTSIDE the outer guard rail
-    // (totalHalfW + 0.72) at the actual chasm guard ends so sidewalks & cross-streets stay 100% clear!
-    const pylonH =
-      span.style === 'art_deco_canal'
-        ? 6.8
-        : span.style === 'beaux_arts' || span.style === 'tied_arch'
-          ? 5.2
-          : 3.2;
+      for (let b = 0; b < bayCount; b++) {
+        const sA = c0 + b * bayDs;
+        const sB = sA + bayDs;
+        const sM = (sA + sB) * 0.5;
+        const yA = evalBridgeProfileY(span, span.spanMin + sA, baseYMin, baseYMax).y;
+        const yB = evalBridgeProfileY(span, span.spanMin + sB, baseYMin, baseYMax).y;
+        const yM = (yA + yB) * 0.5;
+        const dy = yB - yA;
+        const bLen = Math.hypot(bayDs, dy) + 0.08;
+        const pitch = Math.atan2(dy, bayDs);
 
-    for (const side of [-1, 1] as const) {
-      const segs = guardSegsBySide[side];
-      if (segs.length === 0) continue;
-      const pylonEnds = [segs[0][0], segs[segs.length - 1][1]];
-      const pOut = side * (span.totalHalfW + 0.72);
-      for (let ei = 0; ei < pylonEnds.length; ei++) {
-        const sEnd = pylonEnds[ei];
-        const yBase = evalBridgeProfileY(span, span.spanMin + sEnd, baseYMin, baseYMax).y;
-        // Projecting granite pedestal supporting the obelisk outside the sidewalk
-        addBox(sEnd, yBase - 0.55, pOut, 1.45, 1.35, 1.35, mats.sootConcrete, 0, true, 6);
-        // Stepped Art Deco stone obelisk pylon
-        addBox(sEnd, yBase + pylonH * 0.42, pOut, 1.18, pylonH * 0.84, 1.18, mats.limestone, 0, true, 6);
-        addBox(sEnd, yBase + pylonH * 0.88, pOut, 0.86, pylonH * 0.24, 0.86, mats.limestone, 0, true, 6);
-        // Glowing frosted-amber Art Deco crown lantern
-        const crownY = yBase + pylonH + 0.50;
-        addBox(sEnd, crownY, pOut, 0.62, 0.92, 0.62, bridgeLanternMat, 0, false, 4);
-        addBox(sEnd, crownY + 0.54, pOut, 0.36, 0.28, 0.36, mats.agedBrass, 0, true, 4);
+        for (const side of [-1, 1] as const) {
+          const wp = side * wallPerp;
+          const innerP = side * (wallPerp - 0.20);
 
-        const [lx, lz] = toLocalXZ(sEnd, pOut);
-        pushLightAnchor(
-          lightAnchors,
-          blockCx,
-          blockCz,
-          0,
-          lx,
-          crownY,
-          lz,
-          0xffd590,
-          9.5,
-          28,
-          1.45,
-          rng() * Math.PI * 2,
-          false
-        );
-      }
-    }
+          // Lower solid barn-red board-and-batten wainscot wall (yDeck + 0.14 .. yDeck + 2.60)
+          addBox(sM, yM + 1.37, wp, bLen, 2.46, 0.24, coveredBarnRedMat, pitch, true, 6);
+          // Upper barn-red frieze cladding below eaves (yDeck + 4.05 .. yDeck + eaveH)
+          addBox(sM, yM + 4.85, wp, bLen, 1.60, 0.24, coveredBarnRedMat, pitch, true, 6);
 
-    // Intermediate ornate bridge lamp standards mounted strictly on the outer rail rim (never blocking sidewalks!)
-    const lampCount = Math.max(2, Math.floor(spanLen / 28.0));
-    for (let li = 1; li < lampCount; li++) {
-      const sLamp = (spanLen * li) / lampCount;
-      const yDeck = evalBridgeProfileY(span, span.spanMin + sLamp, baseYMin, baseYMax).y + 0.14;
-      for (const side of [-1, 1] as const) {
-        if (!isInsideGuardSegs(side, sLamp, 2.2)) continue;
-        const p = side * (span.totalHalfW + 0.18);
-        addBox(sLamp, yDeck + 2.4, p, 0.18, 4.4, 0.18, mats.rustedIron, 0, true, 4);
-        addBox(sLamp, yDeck + 4.75, p, 0.42, 0.56, 0.42, bridgeLanternMat, 0, false, 4);
-        if (li % 2 === 1) {
-          const [lx, lz] = toLocalXZ(sLamp, p);
+          // Scenic river-view window bay (yDeck + 2.60 .. 4.05) framed by dark timber sill, header & center mullion
+          addBox(sM, yM + 2.62, wp, bLen, 0.14, 0.30, rusticDarkBeamMat, pitch, false, 4);
+          addBox(sM, yM + 4.03, wp, bLen, 0.14, 0.30, rusticDarkBeamMat, pitch, false, 4);
+          addBox(sM, yM + 3.32, wp, 0.22, 1.44, 0.24, rusticDarkBeamMat, 0, true, 4);
+
+          // Narrow barn-red corner/bay wall piers flanking each post so moonlight streams through crisp window bays
+          addBox(sA + 0.34, yA + 3.32, wp, 0.68, 1.46, 0.24, coveredBarnRedMat, 0, true, 4);
+          addBox(sB - 0.34, yB + 3.32, wp, 0.68, 1.46, 0.24, coveredBarnRedMat, 0, true, 4);
+
+          // Exposed interior timber lattice truss chords & diagonal X-bracing
+          addBox(sM, yM + 0.32, innerP, bLen, 0.32, 0.26, rusticDarkBeamMat, pitch, false, 6);
+          addBox(sM, yM + eaveH - 0.18, innerP, bLen, 0.34, 0.28, rusticDarkBeamMat, pitch, true, 6);
+          const trussDiagL = Math.hypot(bayDs, eaveH - 0.6);
+          const trussDiagAng = Math.atan2(eaveH - 0.6, bayDs);
+          addBox(sM, yM + eaveH * 0.5, innerP, trussDiagL, 0.20, 0.18, rusticTimberMat, trussDiagAng, false, 4);
+          addBox(sM, yM + eaveH * 0.5, innerP, trussDiagL, 0.20, 0.18, rusticTimberMat, -trussDiagAng, false, 4);
+
+          // Pitched cedar-shingle gable roof slope (left & right halves, overhanging deep eaves!)
+          addBox(
+            sM,
+            yM + eaveH + roofRise * 0.5 + 0.08,
+            side * (roofHalfSpan * 0.5),
+            bLen + 0.06,
+            0.26,
+            roofSlopeW,
+            coveredShingleRoofMat,
+            pitch,
+            true,
+            6,
+            side * roofAng
+          );
+          // Weathered timber fascia eave board along outer roof drip edge
+          addBox(
+            sM,
+            yM + eaveH + 0.04,
+            side * (roofHalfSpan - 0.06),
+            bLen + 0.06,
+            0.28,
+            0.16,
+            coveredTrimCreamMat,
+            pitch,
+            false,
+            4
+          );
+        }
+
+        // Continuous dark timber ridge cap sealing the gable roof peak watertight
+        addBox(sM, yM + eaveH + roofRise + 0.16, 0, bLen + 0.06, 0.30, 0.44, rusticDarkBeamMat, pitch, true, 6);
+
+        // Interior hanging barn lantern every 3 bays along the overhead tie-beams (high above trucks!)
+        if (b % 3 === 1) {
+          const lanY = yM + eaveH - 0.78;
+          addBox(sM, yM + eaveH - 0.42, 0, 0.06, 0.46, 0.06, mats.rustedIron, 0, false, 2);
+          addBox(sM, lanY, 0, 0.34, 0.44, 0.34, bridgeLanternMat, 0, false, 4);
+          addBox(sM, lanY + 0.25, 0, 0.46, 0.10, 0.46, mats.rustedIron, 0, false, 2);
+          const [lx, lz] = toLocalXZ(sM, 0);
           pushLightAnchor(
             lightAnchors,
             blockCx,
             blockCz,
             0,
             lx,
-            yDeck + 4.75,
+            lanY,
             lz,
-            0xffcf80,
-            7.5,
+            0xffc874,
+            8.5,
             24,
+            1.4,
+            rng() * Math.PI * 2,
+            false
+          );
+        }
+      }
+
+      // Interior structural timber bents (king-posts, overhead tie-beams, knee-braces & gable rafters) at every bay post
+      for (let b = 0; b <= bayCount; b++) {
+        const sP = c0 + b * bayDs;
+        const yP = evalBridgeProfileY(span, span.spanMin + sP, baseYMin, baseYMax).y;
+        const tieY = yP + eaveH - 0.16;
+
+        // Overhead transverse timber tie-beam (underside at yP + 5.30m -> clears all trucks & vans!)
+        addBox(sP, tieY, 0, 0.32, 0.38, wallPerp * 2.0 + 0.12, rusticDarkBeamMat, 0, true, 6);
+        // Central gable king-post rising from tie-beam up to ridge beam
+        addBox(sP, tieY + roofRise * 0.5, 0, 0.26, roofRise - 0.12, 0.26, rusticDarkBeamMat, 0, false, 4);
+
+        for (const side of [-1, 1] as const) {
+          // Vertical interior wall king-post
+          addBox(sP, yP + eaveH * 0.5, side * (wallPerp - 0.14), 0.34, eaveH, 0.34, rusticDarkBeamMat, 0, true, 6);
+          // Upper-corner 45° timber knee-brace (kept above yP + 4.2m well clear of traffic)
+          addBox(
+            sP,
+            tieY - 0.68,
+            side * (wallPerp - 0.82),
+            0.22,
+            0.22,
+            1.65,
+            rusticDarkBeamMat,
+            0,
+            false,
+            4,
+            side * 0.785
+          );
+        }
+      }
+
+      // Iconic Barn-Red Gable End Portals with Cream Trim, Bargeboards, Louver Vents & Entry Lanterns
+      for (const endIdx of [0, 1] as const) {
+        const sEnd = endIdx === 0 ? c0 : c1;
+        const outDir = endIdx === 0 ? -1 : 1;
+        const yEnd = evalBridgeProfileY(span, span.spanMin + sEnd, baseYMin, baseYMax).y;
+
+        // Stepped barn-red gable pediment triangle cleanly filling above the drive-through portal up to roof peak
+        const gableCourses = 5;
+        const courseH = roofRise / gableCourses;
+        for (let ci = 0; ci < gableCourses; ci++) {
+          const frac = (ci + 0.5) / gableCourses;
+          const cw = Math.max(0.9, roofHalfSpan * 2.0 * (1.0 - (ci + 0.85) / gableCourses));
+          addBox(
+            sEnd + outDir * 0.08,
+            yEnd + eaveH + frac * roofRise - 0.06,
+            0,
+            0.28,
+            courseH + 0.08,
+            cw,
+            coveredBarnRedMat,
+            0,
+            true,
+            6
+          );
+        }
+
+        // Cream rural portal header lintel & vertical side jamb trim boards
+        addBox(sEnd + outDir * 0.22, yEnd + eaveH - 0.16, 0, 0.24, 0.44, wallPerp * 2.0 + 0.46, coveredTrimCreamMat, 0, true, 6);
+        for (const side of [-1, 1] as const) {
+          addBox(sEnd + outDir * 0.22, yEnd + eaveH * 0.5, side * (wallPerp + 0.08), 0.28, eaveH, 0.38, coveredTrimCreamMat, 0, true, 6);
+          // Sloped cream gable bargeboard fascia framing the overhanging eaves
+          addBox(
+            sEnd + outDir * 0.32,
+            yEnd + eaveH + roofRise * 0.5 + 0.06,
+            side * (roofHalfSpan * 0.5),
+            0.34,
+            0.32,
+            roofSlopeW + 0.14,
+            coveredTrimCreamMat,
+            0,
+            true,
+            6,
+            side * roofAng
+          );
+          // Flanking warm portal barn lanterns mounted on timber brackets outside the drive-through mouth
+          const lanY = yEnd + 3.55;
+          const lanPerp = side * (wallPerp + 0.42);
+          addBox(sEnd + outDir * 0.32, lanY + 0.28, side * (wallPerp + 0.24), 0.14, 0.12, 0.42, mats.rustedIron, 0, false, 2);
+          addBox(sEnd + outDir * 0.32, lanY, lanPerp, 0.36, 0.48, 0.36, bridgeLanternMat, 0, false, 4);
+          const [lx, lz] = toLocalXZ(sEnd + outDir * 0.32, lanPerp);
+          pushLightAnchor(
+            lightAnchors,
+            blockCx,
+            blockCz,
+            0,
+            lx,
+            lanY,
+            lz,
+            0xffcf82,
+            9.0,
+            26,
             1.45,
             rng() * Math.PI * 2,
             false
           );
+        }
+
+        // Centered decorative timber diamond louver vent on the gable pediment
+        addBox(sEnd + outDir * 0.26, yEnd + eaveH + roofRise * 0.44, 0, 0.14, 1.05, 1.05, coveredTrimCreamMat, 0, false, 4, Math.PI * 0.25);
+        addBox(sEnd + outDir * 0.30, yEnd + eaveH + roofRise * 0.44, 0, 0.10, 0.72, 0.72, rusticDarkBeamMat, 0, false, 4, Math.PI * 0.25);
+      }
+    }
+
+    // 5. Bridge Portal Pylons / Rustic Entry Posts & Bridge Lanterns:
+    if (isRusticWood) {
+      // Open farm rustic wood bridges get weathered timber entry posts with hung farm barn lanterns
+      // (covered bridges already feature their illuminated barn-red gable portals!).
+      if (!isCoveredWood) {
+        for (const side of [-1, 1] as const) {
+          const segs = guardSegsBySide[side];
+          if (segs.length === 0) continue;
+          const postEnds = [segs[0][0], segs[segs.length - 1][1]];
+          const pOut = side * (span.totalHalfW + 0.46);
+          for (let ei = 0; ei < postEnds.length; ei++) {
+            const sEnd = postEnds[ei];
+            const yBase = evalBridgeProfileY(span, span.spanMin + sEnd, baseYMin, baseYMax).y;
+            // Heavy chamfered timber portal post seated on fieldstone base
+            addBox(sEnd, yBase - 0.15, pOut, 0.76, 0.85, 0.76, rusticFieldStoneMat, 0, true, 4);
+            addBox(sEnd, yBase + 1.25, pOut, 0.40, 2.35, 0.40, rusticDarkBeamMat, 0, true, 4);
+            addBox(sEnd, yBase + 2.48, pOut, 0.56, 0.16, 0.56, rusticTimberMat, 0, true, 4);
+            // Warm rustic amber barn lantern perched on iron post cap
+            const crownY = yBase + 2.78;
+            addBox(sEnd, crownY, pOut, 0.36, 0.46, 0.36, bridgeLanternMat, 0, false, 4);
+            addBox(sEnd, crownY + 0.28, pOut, 0.46, 0.10, 0.46, mats.rustedIron, 0, false, 2);
+
+            const [lx, lz] = toLocalXZ(sEnd, pOut);
+            pushLightAnchor(
+              lightAnchors,
+              blockCx,
+              blockCz,
+              0,
+              lx,
+              crownY,
+              lz,
+              0xffcf82,
+              8.0,
+              24,
+              1.4,
+              rng() * Math.PI * 2,
+              false
+            );
+          }
+        }
+
+        // Sparse rustic timber lantern posts along the outer guard rail rim
+        const lampCount = Math.max(2, Math.floor(spanLen / 38.0));
+        for (let li = 1; li < lampCount; li++) {
+          const sLamp = (spanLen * li) / lampCount;
+          const yDeck = evalBridgeProfileY(span, span.spanMin + sLamp, baseYMin, baseYMax).y + 0.14;
+          for (const side of [-1, 1] as const) {
+            if (!isInsideGuardSegs(side, sLamp, 2.5)) continue;
+            const p = side * (span.totalHalfW + 0.18);
+            addBox(sLamp, yDeck + 1.9, p, 0.22, 3.6, 0.22, rusticDarkBeamMat, 0, true, 4);
+            addBox(sLamp, yDeck + 3.62, side * (span.totalHalfW - 0.04), 0.14, 0.14, 0.55, rusticDarkBeamMat, 0, false, 4);
+            const lanY = yDeck + 3.36;
+            const lanPerp = side * (span.totalHalfW - 0.22);
+            addBox(sLamp, lanY, lanPerp, 0.34, 0.44, 0.34, bridgeLanternMat, 0, false, 4);
+            if (li % 2 === 1) {
+              const [lx, lz] = toLocalXZ(sLamp, lanPerp);
+              pushLightAnchor(
+                lightAnchors,
+                blockCx,
+                blockCz,
+                0,
+                lx,
+                lanY,
+                lz,
+                0xffc978,
+                7.0,
+                22,
+                1.4,
+                rng() * Math.PI * 2,
+                false
+              );
+            }
+          }
+        }
+      }
+    } else {
+      // Monumental Art Deco Obelisk Pylons & Bridge Lamps (Canal, Midtown & Masonry/Steel Bridges):
+      // Mounted on projecting stone corbel pedestals STRICTLY OUTSIDE the outer guard rail
+      // (totalHalfW + 0.72) at the actual chasm guard ends so sidewalks & cross-streets stay 100% clear!
+      const pylonH =
+        span.style === 'art_deco_canal'
+          ? 6.8
+          : span.style === 'beaux_arts' || span.style === 'tied_arch'
+            ? 5.2
+            : 3.2;
+
+      for (const side of [-1, 1] as const) {
+        const segs = guardSegsBySide[side];
+        if (segs.length === 0) continue;
+        const pylonEnds = [segs[0][0], segs[segs.length - 1][1]];
+        const pOut = side * (span.totalHalfW + 0.72);
+        for (let ei = 0; ei < pylonEnds.length; ei++) {
+          const sEnd = pylonEnds[ei];
+          const yBase = evalBridgeProfileY(span, span.spanMin + sEnd, baseYMin, baseYMax).y;
+          // Projecting granite pedestal supporting the obelisk outside the sidewalk
+          addBox(sEnd, yBase - 0.55, pOut, 1.45, 1.35, 1.35, mats.sootConcrete, 0, true, 6);
+          // Stepped Art Deco stone obelisk pylon
+          addBox(sEnd, yBase + pylonH * 0.42, pOut, 1.18, pylonH * 0.84, 1.18, mats.limestone, 0, true, 6);
+          addBox(sEnd, yBase + pylonH * 0.88, pOut, 0.86, pylonH * 0.24, 0.86, mats.limestone, 0, true, 6);
+          // Glowing frosted-amber Art Deco crown lantern
+          const crownY = yBase + pylonH + 0.50;
+          addBox(sEnd, crownY, pOut, 0.62, 0.92, 0.62, bridgeLanternMat, 0, false, 4);
+          addBox(sEnd, crownY + 0.54, pOut, 0.36, 0.28, 0.36, mats.agedBrass, 0, true, 4);
+
+          const [lx, lz] = toLocalXZ(sEnd, pOut);
+          pushLightAnchor(
+            lightAnchors,
+            blockCx,
+            blockCz,
+            0,
+            lx,
+            crownY,
+            lz,
+            0xffd590,
+            9.5,
+            28,
+            1.45,
+            rng() * Math.PI * 2,
+            false
+          );
+        }
+      }
+
+      // Intermediate ornate bridge lamp standards mounted strictly on the outer rail rim (never blocking sidewalks!)
+      const lampCount = Math.max(2, Math.floor(spanLen / 28.0));
+      for (let li = 1; li < lampCount; li++) {
+        const sLamp = (spanLen * li) / lampCount;
+        const yDeck = evalBridgeProfileY(span, span.spanMin + sLamp, baseYMin, baseYMax).y + 0.14;
+        for (const side of [-1, 1] as const) {
+          if (!isInsideGuardSegs(side, sLamp, 2.2)) continue;
+          const p = side * (span.totalHalfW + 0.18);
+          addBox(sLamp, yDeck + 2.4, p, 0.18, 4.4, 0.18, mats.rustedIron, 0, true, 4);
+          addBox(sLamp, yDeck + 4.75, p, 0.42, 0.56, 0.42, bridgeLanternMat, 0, false, 4);
+          if (li % 2 === 1) {
+            const [lx, lz] = toLocalXZ(sLamp, p);
+            pushLightAnchor(
+              lightAnchors,
+              blockCx,
+              blockCz,
+              0,
+              lx,
+              yDeck + 4.75,
+              lz,
+              0xffcf80,
+              7.5,
+              24,
+              1.45,
+              rng() * Math.PI * 2,
+              false
+            );
+          }
         }
       }
     }
