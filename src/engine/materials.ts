@@ -68,6 +68,25 @@ export interface MaterialLibrary {
   silkIvory: THREE.MeshPhysicalMaterial;
   furStole: THREE.MeshStandardMaterial;
   porcelainSkin: THREE.MeshStandardMaterial;
+  mannequinLip: THREE.MeshStandardMaterial;
+  mannequinBrow: THREE.MeshStandardMaterial;
+  mannequinBlush: THREE.MeshStandardMaterial;
+  hairBlonde: THREE.MeshStandardMaterial;
+  hairChestnut: THREE.MeshStandardMaterial;
+  hairDark: THREE.MeshStandardMaterial;
+  midtownTweed: THREE.MeshStandardMaterial;
+  midtownNavy: THREE.MeshStandardMaterial;
+  midtownCamel: THREE.MeshStandardMaterial;
+  midtownClaret: THREE.MeshStandardMaterial;
+  midtownSage: THREE.MeshStandardMaterial;
+  countryDenim: THREE.MeshStandardMaterial;
+  countryFlannel: THREE.MeshStandardMaterial;
+  countryChambray: THREE.MeshStandardMaterial;
+  countryCalico: THREE.MeshStandardMaterial;
+  countryApron: THREE.MeshStandardMaterial;
+  countryStraw: THREE.MeshStandardMaterial;
+  leatherBrown: THREE.MeshStandardMaterial;
+  leatherBlack: THREE.MeshStandardMaterial;
   letterParchment: THREE.MeshStandardMaterial;
   waxSealCrimson: THREE.MeshStandardMaterial;
   hotelCarpet: THREE.MeshStandardMaterial;
@@ -3766,9 +3785,183 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
 
   const porcelainSkin = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xcab09a,
-      roughness: 0.64,
+      color: 0xd5baa3,
+      roughness: 0.44,
+      metalness: 0.03,
+    })
+  );
+
+  const mannequinLip = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x994c4f,
+      roughness: 0.34,
+      metalness: 0.04,
+    })
+  );
+
+  const mannequinBrow = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x221b18,
+      roughness: 0.46,
       metalness: 0.02,
+    })
+  );
+
+  const mannequinBlush = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc89a87,
+      roughness: 0.50,
+      metalness: 0.02,
+    })
+  );
+
+  const hairBlonde = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb18e54,
+      roughness: 0.46,
+      metalness: 0.06,
+    })
+  );
+
+  const hairChestnut = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x522e1d,
+      roughness: 0.50,
+      metalness: 0.04,
+    })
+  );
+
+  const hairDark = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1d1816,
+      roughness: 0.42,
+      metalness: 0.05,
+    })
+  );
+
+  const midtownTweed = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c5347,
+      bumpMap: fabricBump,
+      bumpScale: 1.75,
+      roughness: 0.86,
+      metalness: 0.02,
+    })
+  );
+
+  const midtownNavy = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x253347,
+      bumpMap: fabricBump,
+      bumpScale: 1.55,
+      roughness: 0.80,
+      metalness: 0.03,
+    })
+  );
+
+  const midtownCamel = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x9b7e57,
+      bumpMap: fabricBump,
+      bumpScale: 1.5,
+      roughness: 0.80,
+      metalness: 0.02,
+    })
+  );
+
+  const midtownClaret = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6c2d34,
+      bumpMap: fabricBump,
+      bumpScale: 1.4,
+      roughness: 0.72,
+      metalness: 0.04,
+    })
+  );
+
+  const midtownSage = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x476459,
+      bumpMap: fabricBump,
+      bumpScale: 1.45,
+      roughness: 0.76,
+      metalness: 0.03,
+    })
+  );
+
+  const countryDenim = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x354964,
+      bumpMap: fabricBump,
+      bumpScale: 1.85,
+      roughness: 0.88,
+      metalness: 0.02,
+    })
+  );
+
+  const countryFlannel = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x8e4c34,
+      bumpMap: fabricBump,
+      bumpScale: 1.7,
+      roughness: 0.86,
+      metalness: 0.02,
+    })
+  );
+
+  const countryChambray = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6a7d8d,
+      bumpMap: fabricBump,
+      bumpScale: 1.55,
+      roughness: 0.84,
+      metalness: 0.02,
+    })
+  );
+
+  const countryCalico = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xa68964,
+      bumpMap: fabricBump,
+      bumpScale: 1.5,
+      roughness: 0.82,
+      metalness: 0.02,
+    })
+  );
+
+  const countryApron = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdbd5c7,
+      bumpMap: fabricBump,
+      bumpScale: 1.2,
+      roughness: 0.82,
+      metalness: 0.02,
+    })
+  );
+
+  const countryStraw = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc2a467,
+      bumpMap: fabricBump,
+      bumpScale: 2.1,
+      roughness: 0.88,
+      metalness: 0.02,
+    })
+  );
+
+  const leatherBrown = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x4f321e,
+      roughness: 0.54,
+      metalness: 0.06,
+    })
+  );
+
+  const leatherBlack = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x18191d,
+      roughness: 0.38,
+      metalness: 0.08,
     })
   );
 
@@ -6529,6 +6722,25 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     silkIvory,
     furStole,
     porcelainSkin,
+    mannequinLip,
+    mannequinBrow,
+    mannequinBlush,
+    hairBlonde,
+    hairChestnut,
+    hairDark,
+    midtownTweed,
+    midtownNavy,
+    midtownCamel,
+    midtownClaret,
+    midtownSage,
+    countryDenim,
+    countryFlannel,
+    countryChambray,
+    countryCalico,
+    countryApron,
+    countryStraw,
+    leatherBrown,
+    leatherBlack,
     letterParchment,
     waxSealCrimson,
     hotelCarpet,

@@ -30,6 +30,7 @@ import {
   WindowBatch,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  getCityZone,
   getLowriseRotSteps,
   isGreenLineSubwayBlock,
   isGreenLineTerminusLoop,
@@ -1876,11 +1877,12 @@ export function createBrownstoneGenerator(
       pushStaticPrismCaster(staticCasters, pedestalOccluder, cx, cz, rotSteps, artifactPosX, 0.14 + 0.43, 0);
     }
 
-    // 3 evening strollers on outer sidewalks (clear of front stoops at |z| <= 21.6 and south subway cutout)
+    // Evening strollers on outer sidewalks (3 in Downtown, 1 Midtown person per block in Midtown)
+    const isMidtownBlock = getCityZone(bx, bz) === 'midtown';
     const rawCrowd = [
-      { x: -12.0, z: 22.7, y: 0.14, rotY: 0.4 + rng() * 0.8, withLetter: true },
+      { x: -12.0, z: 22.7, y: 0.14, rotY: 0.4 + rng() * 0.8, withLetter: !isMidtownBlock },
       { x: 11.5, z: 22.6, y: 0.14, rotY: -2.1 + rng() * 0.6, withLetter: false },
-      { x: -14.0, z: -22.7, y: 0.14, rotY: 1.8 + rng() * 0.6, withLetter: rng() > 0.45 },
+      { x: -14.0, z: -22.7, y: 0.14, rotY: 1.8 + rng() * 0.6, withLetter: !isMidtownBlock && rng() > 0.45 },
     ];
     const filteredCrowd = hasSouthSubwayEntry
       ? rawCrowd.filter((spot) => {
@@ -1888,9 +1890,15 @@ export function createBrownstoneGenerator(
           return !(wlx >= 6.8 && wlx <= 19.6 && wlz >= -25.4 && wlz <= -19.4);
         })
       : rawCrowd;
+    const orderedCrowd = isMidtownBlock && filteredCrowd.length > 1
+      ? (() => {
+          const start = Math.abs(hashCoords(seed, bx, bz, 821)) % filteredCrowd.length;
+          return [...filteredCrowd.slice(start), ...filteredCrowd.slice(0, start)];
+        })()
+      : filteredCrowd;
     placeStreetCrowdAndLetters(
       localRotGroup,
-      filteredCrowd,
+      orderedCrowd,
       bx,
       bz,
       cx,
@@ -1901,7 +1909,8 @@ export function createBrownstoneGenerator(
       rng,
       artifacts,
       lightAnchors,
-      staticCasters
+      staticCasters,
+      isMidtownBlock ? { zone: 'midtown', maxCount: 1, colliders } : undefined
     );
 
     const parkedCars: TrafficVehicleObstacle[] = [];

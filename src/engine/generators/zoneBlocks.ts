@@ -225,6 +225,7 @@ export function createZoneBlocksGenerator(
     pushVintageCarCasters,
     build1920sTruck,
     push1920sTruckCasters,
+    placeStreetCrowdAndLetters,
   } = streetProps;
   const {
     addGroundWithSubwayCutout,
@@ -2313,6 +2314,43 @@ export function createZoneBlocksGenerator(
       localRotGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageLightMat, leafAccent));
 
     flushWindowBatch(localRotGroup, windowBatch);
+
+    // 1 Midtown resident strolling along front sidewalk (clear of houses, trees, cars, and subway stairwell)
+    const rawSmallHouseSpots = [
+      { x: 3.5, z: 26.2, y: 0.14, rotY: 0.35 + rng() * 0.9, withLetter: false },
+      { x: -3.5, z: -26.2, y: 0.14, rotY: -2.4 + rng() * 0.9, withLetter: false },
+      { x: 13.5, z: 26.2, y: 0.14, rotY: -0.55 + rng() * 0.8, withLetter: false },
+      { x: -13.5, z: -26.2, y: 0.14, rotY: 2.3 + rng() * 0.8, withLetter: false },
+      { x: -23.5, z: 25.8, y: 0.14, rotY: 0.8 + rng() * 0.7, withLetter: false },
+    ].filter((spot) => {
+      if ((hasSubway || hasSouthSubwayEntry) && spot.x > 4 && spot.z < -16) return false;
+      if (hasSouthSubwayEntry) {
+        const [wlx, wlz] = localToWorldXZ(spot.x, spot.z, 0, 0, rotSteps);
+        if (wlx >= 6.8 && wlx <= 19.6 && wlz >= -25.4 && wlz <= -19.4) return false;
+      }
+      return true;
+    });
+    if (rawSmallHouseSpots.length > 0) {
+      const start = Math.abs(hashCoords(seed, bx, bz, 839)) % rawSmallHouseSpots.length;
+      const ordered = [...rawSmallHouseSpots.slice(start), ...rawSmallHouseSpots.slice(0, start)];
+      placeStreetCrowdAndLetters(
+        localRotGroup,
+        ordered,
+        bx,
+        bz,
+        cx,
+        cz,
+        rotSteps,
+        key,
+        'Midtown Bungalow Terrace',
+        rng,
+        artifacts,
+        lightAnchors,
+        staticCasters,
+        { zone: 'midtown', maxCount: 1, colliders, colliderPad: 0.7 }
+      );
+    }
+
     const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
       finalizeBlockShadowMesh(staticCasters);
     const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
@@ -2712,6 +2750,43 @@ export function createZoneBlocksGenerator(
       localRotGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageOakMat, leafPrimary));
     if (leafAccent.length > 0)
       localRotGroup.add(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageLightMat, leafAccent));
+
+    // 1 Midtown stroller on gravel park footpaths / court edge (clear of gazebo, fountain, benches & subway stairwell)
+    const rawParkSpots = [
+      { x: -11.5, z: 0.9, y: 0.24, rotY: 0.65 + rng() * 0.9, withLetter: false },
+      { x: 11.5, z: -0.9, y: 0.24, rotY: -2.2 + rng() * 0.9, withLetter: false },
+      { x: 0.9, z: 11.5, y: 0.24, rotY: -0.45 + rng() * 0.8, withLetter: false },
+      { x: -0.9, z: -11.5, y: 0.24, rotY: 2.6 + rng() * 0.8, withLetter: false },
+      { x: -5.8, z: 4.8, y: 0.25, rotY: -0.8 + rng() * 0.7, withLetter: false },
+      { x: 5.8, z: 4.8, y: 0.25, rotY: 0.8 + rng() * 0.7, withLetter: false },
+    ].filter((spot) => {
+      if ((hasSubway || hasSouthSubwayEntry) && spot.x > 4 && spot.z < -8) return false;
+      if (hasSouthSubwayEntry) {
+        const [wlx, wlz] = localToWorldXZ(spot.x, spot.z, 0, 0, rotSteps);
+        if (wlx >= 6.8 && wlx <= 19.6 && wlz >= -25.4 && wlz <= -19.4) return false;
+      }
+      return true;
+    });
+    if (rawParkSpots.length > 0) {
+      const start = Math.abs(hashCoords(seed, bx, bz, 853)) % rawParkSpots.length;
+      const ordered = [...rawParkSpots.slice(start), ...rawParkSpots.slice(0, start)];
+      placeStreetCrowdAndLetters(
+        localRotGroup,
+        ordered,
+        bx,
+        bz,
+        cx,
+        cz,
+        rotSteps,
+        key,
+        'Midtown Neighborhood Park',
+        rng,
+        artifacts,
+        lightAnchors,
+        staticCasters,
+        { zone: 'midtown', maxCount: 1, colliders, colliderPad: 0.7 }
+      );
+    }
 
     const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
       finalizeBlockShadowMesh(staticCasters);
@@ -4302,6 +4377,37 @@ export function createZoneBlocksGenerator(
     if (trunkMats.length > 0) addInst(buildInstancedMeshFromMatrices(unitCylGeo, barkMat, trunkMats));
     if (leafPrimary.length > 0) addInst(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageOakMat, leafPrimary));
     if (leafAccent.length > 0) addInst(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageAutumnMat, leafAccent));
+
+    // 1 Country villager on interior village gravel lanes / central green (after blockY shift, clear of church/cottages/well)
+    const rawVillageSpots = [
+      { x: -11.0, z: 1.1, y: blockY + 0.07, rotY: 0.7 + rng() * 0.9, withLetter: false },
+      { x: 11.0, z: -1.1, y: blockY + 0.07, rotY: -2.1 + rng() * 0.9, withLetter: false },
+      { x: 1.1, z: 11.5, y: blockY + 0.07, rotY: -0.4 + rng() * 0.8, withLetter: false },
+      { x: -1.1, z: -11.5, y: blockY + 0.07, rotY: 2.5 + rng() * 0.8, withLetter: false },
+      { x: 4.8, z: 3.4, y: blockY + 0.078, rotY: -1.2 + rng() * 0.8, withLetter: false },
+      { x: -4.8, z: -3.4, y: blockY + 0.078, rotY: 1.2 + rng() * 0.8, withLetter: false },
+    ];
+    const villageStart = Math.abs(hashCoords(seed, bx, bz, 877)) % rawVillageSpots.length;
+    const orderedVillageSpots = [
+      ...rawVillageSpots.slice(villageStart),
+      ...rawVillageSpots.slice(0, villageStart),
+    ];
+    placeStreetCrowdAndLetters(
+      surfaceGroup,
+      orderedVillageSpots,
+      bx,
+      bz,
+      cx,
+      cz,
+      0,
+      key,
+      centerVariant === 0 ? 'Countryside Parish Village' : 'Countryside Village',
+      rng,
+      artifacts,
+      lightAnchors,
+      staticCasters,
+      { zone: 'country', maxCount: 1, colliders, colliderPad: 0.75 }
+    );
 
     const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
       finalizeBlockShadowMesh(staticCasters);
@@ -6162,6 +6268,64 @@ export function createZoneBlocksGenerator(
     if (trunkMats.length > 0) addInst(buildInstancedMeshFromMatrices(unitCylGeo, barkMat, trunkMats));
     if (leafPrimary.length > 0) addInst(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageOakMat, leafPrimary));
     if (leafAccent.length > 0) addInst(buildInstancedMeshFromMatrices(foliageBlobGeo, foliageLightMat, leafAccent));
+
+    // 1 Country farmer / resident per farm block on clear yard or cart track (never in Scrub!)
+    const rawFarmSpots =
+      farmType === 0
+        ? [
+            { x: -15.5, z: 8.5, y: blockY + 0.07, rotY: 0.35 + rng() * 0.9, withLetter: false },
+            { x: -15.5, z: 18.0, y: blockY + 0.07, rotY: -0.4 + rng() * 0.9, withLetter: false },
+            { x: -1.5, z: 19.5, y: blockY + 0.106, rotY: -0.8 + rng() * 0.9, withLetter: false },
+            { x: -6.5, z: 8.0, y: blockY + 0.045, rotY: 0.9 + rng() * 0.8, withLetter: false },
+          ]
+        : farmType === 1
+          ? [
+              { x: 0.5, z: 14.5, y: blockY + 0.08, rotY: 0.5 + rng() * 0.9, withLetter: false },
+              { x: 0.5, z: 21.5, y: blockY + 0.08, rotY: -0.5 + rng() * 0.9, withLetter: false },
+              { x: 1.0, z: 7.5, y: blockY + 0.08, rotY: 1.1 + rng() * 0.8, withLetter: false },
+              { x: 9.5, z: 22.5, y: blockY + 0.08, rotY: -1.2 + rng() * 0.8, withLetter: false },
+            ]
+          : farmType === 2
+            ? [
+                { x: 0.0, z: 14.0, y: blockY + 0.07, rotY: 0.4 + rng() * 1.0, withLetter: false },
+                { x: 0.0, z: 4.0, y: blockY + 0.07, rotY: -0.8 + rng() * 1.0, withLetter: false },
+                { x: 0.0, z: -8.0, y: blockY + 0.07, rotY: 1.2 + rng() * 1.0, withLetter: false },
+                { x: 11.5, z: -5.5, y: blockY + 0.045, rotY: -0.4 + rng() * 0.8, withLetter: false },
+              ]
+            : isMonoLoopBlock
+              ? [
+                  { x: -19.0, z: 16.0, y: blockY + 0.045, rotY: 0.6 + rng() * 0.9, withLetter: false },
+                  { x: 18.0, z: -16.0, y: blockY + 0.045, rotY: -2.2 + rng() * 0.9, withLetter: false },
+                  { x: -18.0, z: -12.0, y: blockY + 0.045, rotY: 1.3 + rng() * 0.9, withLetter: false },
+                  { x: 18.0, z: 14.0, y: blockY + 0.045, rotY: -0.7 + rng() * 0.9, withLetter: false },
+                ]
+              : [
+                  { x: 0.0, z: 18.5, y: blockY + 0.07, rotY: 0.3 + rng() * 0.9, withLetter: false },
+                  { x: -16.0, z: -8.5, y: blockY + 0.045, rotY: 0.2 + rng() * 0.9, withLetter: false },
+                  { x: -6.5, z: 8.0, y: blockY + 0.045, rotY: -0.8 + rng() * 0.9, withLetter: false },
+                  { x: 8.5, z: 3.0, y: blockY + 0.045, rotY: 1.6 + rng() * 0.9, withLetter: false },
+                ];
+    const farmStart = Math.abs(hashCoords(seed, bx, bz, 887)) % rawFarmSpots.length;
+    const orderedFarmSpots = [
+      ...rawFarmSpots.slice(farmStart),
+      ...rawFarmSpots.slice(0, farmStart),
+    ];
+    placeStreetCrowdAndLetters(
+      surfaceGroup,
+      orderedFarmSpots,
+      bx,
+      bz,
+      cx,
+      cz,
+      0,
+      key,
+      blockLabel,
+      rng,
+      artifacts,
+      lightAnchors,
+      staticCasters,
+      { zone: 'country', maxCount: 1, colliders, colliderPad: 0.75 }
+    );
 
     const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
       finalizeBlockShadowMesh(staticCasters);

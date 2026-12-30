@@ -21,6 +21,7 @@ import {
 } from '../shadowVolumes';
 import {
   BLOCK_SIZE,
+  COUNTRY_WILDERNESS_BLOCKS,
   CityBuilderContext,
   GRID_STEP,
   INDUSTRIAL_PIER_BX,
@@ -916,6 +917,36 @@ export function createWaterfrontGenerator(
       if (leafMatsB.length > 0)
         surfaceGroup.add(buildInstancedMeshFromMatrices(coastRockGeo, coastLeafAltMat, leafMatsB));
 
+      // 1 Midtown stroller along coastal esplanade promenade or park gravel walk
+      const rawMidCoastSpots = [
+        { x: -11.0, z: 30.2, y: 0.16, rotY: 0.25 + rng() * 0.7, withLetter: false },
+        { x: 11.0, z: 30.2, y: 0.16, rotY: -0.45 + rng() * 0.7, withLetter: false },
+        { x: -13.5, z: 17.5, y: 0.185, rotY: 0.65 + rng() * 0.9, withLetter: false },
+        { x: 13.5, z: 17.5, y: 0.185, rotY: -0.9 + rng() * 0.9, withLetter: false },
+        { x: 0.0, z: 30.2, y: 0.16, rotY: (rng() - 0.5) * 0.8, withLetter: false },
+      ];
+      const midCoastStart = Math.abs(hashCoords(seed, bx, bz, 863)) % rawMidCoastSpots.length;
+      const orderedMidCoastSpots = [
+        ...rawMidCoastSpots.slice(midCoastStart),
+        ...rawMidCoastSpots.slice(0, midCoastStart),
+      ];
+      placeStreetCrowdAndLetters(
+        surfaceGroup,
+        orderedMidCoastSpots,
+        bx,
+        bz,
+        cx,
+        cz,
+        0,
+        key,
+        'Midtown Coastal Park & Cottages',
+        rng,
+        artifacts,
+        lightAnchors,
+        staticCasters,
+        { zone: 'midtown', maxCount: 1, colliders, colliderPad: 0.75 }
+      );
+
       const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
         finalizeBlockShadowMesh(staticCasters);
       const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
@@ -1489,6 +1520,49 @@ export function createWaterfrontGenerator(
         surfaceGroup.add(buildInstancedMeshFromMatrices(coastPebbleGeo, coastGraniteMat, pebbleMats));
       if (tuftMats.length > 0)
         surfaceGroup.add(buildInstancedMeshFromMatrices(coastTuftGeo, coastDuneGrassMat, tuftMats));
+
+      // 1 Country resident strolling along dry upper bluff/beach (Scrub coastline r >= COUNTRY_WILDERNESS_BLOCKS has no people)
+      if (Math.hypot(bx, bz) < COUNTRY_WILDERNESS_BLOCKS) {
+        const rawCountryCoastSpots: Array<{ x: number; z: number; y: number; rotY: number; withLetter: boolean }> = [];
+        for (const lx of [-16.0, -6.0, 6.0, 16.0, 0.0]) {
+          if (lx < beachStartX + 3.0 || lx > beachEndX - 3.0) continue;
+          const prof = getCountryBeachProfile(cx + lx, bx, bz);
+          const lz = prof.zBluff + 2.4;
+          if (hasSouthSubwayEntry && lx >= 6.8 && lx <= 19.6 && lz >= -25.4 && lz <= -19.4) continue;
+          const py = evalCountryBeachY(cx + lx, lz, bx, bz);
+          if (py < 0.25) continue;
+          rawCountryCoastSpots.push({
+            x: lx,
+            z: lz,
+            y: py,
+            rotY: (rng() - 0.5) * 1.1,
+            withLetter: false,
+          });
+        }
+        if (rawCountryCoastSpots.length > 0) {
+          const coastStart = Math.abs(hashCoords(seed, bx, bz, 881)) % rawCountryCoastSpots.length;
+          const orderedCoastSpots = [
+            ...rawCountryCoastSpots.slice(coastStart),
+            ...rawCountryCoastSpots.slice(0, coastStart),
+          ];
+          placeStreetCrowdAndLetters(
+            surfaceGroup,
+            orderedCoastSpots,
+            bx,
+            bz,
+            cx,
+            cz,
+            0,
+            key,
+            'Natural Rocky Coastline & Beach',
+            rng,
+            artifacts,
+            lightAnchors,
+            staticCasters,
+            { zone: 'country', maxCount: 1, colliders, colliderPad: 0.8 }
+          );
+        }
+      }
 
       const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
         finalizeBlockShadowMesh(staticCasters);

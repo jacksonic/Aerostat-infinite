@@ -1,19 +1,21 @@
 import * as THREE from 'three';
 import { STREET_LETTERS } from '../../data/historicalArchive';
-import { LightAnchor, StoryArtifactTemplate, WorldArtifact } from '../../types/world';
+import {
+  CollisionBox,
+  LightAnchor,
+  StoryArtifactTemplate,
+  WorldArtifact,
+} from '../../types/world';
 import { hashCoords } from '../../utils/prng';
 import { MaterialLibrary } from '../materials';
-import {
-  OccluderTemplate,
-  StaticShadowCaster,
-  UNIT_BOX_OCCLUDER,
-  createClosedPrismOccluderTemplate,
-} from '../shadowVolumes';
+import { StaticShadowCaster } from '../shadowVolumes';
 import {
   CityBuilderContext,
   GRID_STEP,
   STREET_WIDTH,
+  getCityZone,
   isInsideOppositeUnionPlatform,
+  isWildernessBlock,
   localToWorldXZ,
 } from './shared';
 import { isNearMonorailColumnFoot } from './monorailPath';
@@ -45,13 +47,24 @@ import {
   bakeVintageCarGroup,
   populateVintageCarBody,
 } from './vintageCar';
+import {
+  PersonShadowSpec,
+  PersonStyle,
+  PersonZone,
+  createPeopleGenerator,
+} from './people';
 
-export interface PersonShadowSpec {
-  parent: THREE.Object3D;
-  template: OccluderTemplate;
-  offset: THREE.Vector3;
-  rot?: THREE.Euler;
-  scale?: THREE.Vector3;
+export type { PersonShadowSpec, PersonStyle, PersonZone };
+
+export interface StreetCrowdOptions {
+  /** Override city zone wardrobe selection (defaults to getCityZone(bx, bz)). */
+  zone?: PersonZone;
+  /** Maximum number of people to place from the candidate spots list. */
+  maxCount?: number;
+  /** Optional world-space colliders to avoid overlapping when picking a spot. */
+  colliders?: CollisionBox[];
+  /** Horizontal clearance radius around colliders in meters (default 0.65). */
+  colliderPad?: number;
 }
 
 export interface TruckBuildOptions {
@@ -84,7 +97,7 @@ export interface StreetPropsGenerator {
   buildArmchair: (matsLib: MaterialLibrary) => THREE.Group;
   buildLuggageStack: (matsLib: MaterialLibrary) => THREE.Group;
   buildGlamorousPerson: (
-    style: 'gown' | 'tuxedo',
+    style: PersonStyle,
     poseIdx: number,
     variantSeed: number
   ) => {
@@ -116,7 +129,8 @@ export interface StreetPropsGenerator {
     rng: () => number,
     artifacts: WorldArtifact[],
     lightAnchors: LightAnchor[],
-    crowdCasters?: StaticShadowCaster[]
+    crowdCasters?: StaticShadowCaster[],
+    options?: StreetCrowdOptions
   ) => void;
   pushLuggageCasters: (
     casters: StaticShadowCaster[],
@@ -181,19 +195,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     isPointInStreetcarClearance,
   } = ctx;
 
-  // Articulated standing-person occluder templates (heads, 1934 hats, gowns, tailored torsos, limbs, canes)
-  const personHeadOccluder = createClosedPrismOccluderTemplate(0.092, 0.102, 0.21, 8);
-  const clocheHatOccluder = createClosedPrismOccluderTemplate(0.165, 0.18, 0.085, 10);
-  const topHatBrimOccluder = createClosedPrismOccluderTemplate(0.185, 0.185, 0.028, 10);
-  const topHatCrownOccluder = createClosedPrismOccluderTemplate(0.122, 0.11, 0.19, 10);
-  const gownSkirtOccluder = createClosedPrismOccluderTemplate(0.145, 0.305, 1.02, 10);
-  const gownBodiceOccluder = createClosedPrismOccluderTemplate(0.185, 0.15, 0.42, 8);
-  const tuxTorsoOccluder = createClosedPrismOccluderTemplate(0.2, 0.16, 0.6, 8);
-  const tuxWaistOccluder = createClosedPrismOccluderTemplate(0.16, 0.18, 0.26, 8);
-  const armPrismOccluder = createClosedPrismOccluderTemplate(0.048, 0.04, 0.52, 6);
-  const legPrismOccluder = createClosedPrismOccluderTemplate(0.068, 0.056, 0.43, 6);
-  const shinPrismOccluder = createClosedPrismOccluderTemplate(0.056, 0.046, 0.43, 6);
-  const canePrismOccluder = createClosedPrismOccluderTemplate(0.022, 0.02, 0.88, 6);
+  const peopleGen = createPeopleGenerator(mats, regGeo);
 
   const _poseBlockObj = new THREE.Object3D();
   const _partOffsetMat = new THREE.Matrix4();
@@ -339,54 +341,6 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   const letterSheetGeo = regGeo(new THREE.BoxGeometry(0.28, 0.012, 0.36));
   const letterEnvelopeGeo = regGeo(new THREE.BoxGeometry(0.27, 0.016, 0.16));
   const letterWaxSealGeo = regGeo(new THREE.CylinderGeometry(0.032, 0.036, 0.012, 12));
-
-  // Glamorous 1934 Street Figure Shared Geometries
-  const gownLathePoints = [
-    new THREE.Vector2(0.31, 0.0),
-    new THREE.Vector2(0.26, 0.22),
-    new THREE.Vector2(0.21, 0.48),
-    new THREE.Vector2(0.22, 0.8),
-    new THREE.Vector2(0.145, 1.02),
-    new THREE.Vector2(0.19, 1.24),
-    new THREE.Vector2(0.17, 1.38),
-    new THREE.Vector2(0.06, 1.41),
-  ];
-  const gownLatheGeo = regGeo(new THREE.LatheGeometry(gownLathePoints, 14));
-  const furStoleGeo = regGeo(new THREE.TorusGeometry(0.175, 0.055, 8, 16, Math.PI * 1.42));
-  const pearlCollarGeo = regGeo(new THREE.TorusGeometry(0.092, 0.017, 6, 14));
-  const personNeckGeo = regGeo(new THREE.CylinderGeometry(0.045, 0.054, 0.12, 8));
-  const personHeadGeo = regGeo(new THREE.SphereGeometry(0.104, 12, 10));
-  personHeadGeo.scale(0.88, 1.08, 0.96);
-  const personHairBobGeo = regGeo(new THREE.SphereGeometry(0.112, 12, 10));
-  personHairBobGeo.scale(0.92, 0.96, 1.04);
-  const personHairSlickGeo = regGeo(new THREE.SphereGeometry(0.106, 10, 8));
-  personHairSlickGeo.scale(0.9, 0.92, 1.02);
-  const clocheGeo = regGeo(
-    new THREE.SphereGeometry(0.118, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)
-  );
-  const clocheBrimGeo = regGeo(new THREE.CylinderGeometry(0.16, 0.175, 0.024, 12));
-  const hairPinGeo = regGeo(new THREE.BoxGeometry(0.06, 0.016, 0.025));
-  const personUpperArmGeo = regGeo(new THREE.CylinderGeometry(0.04, 0.035, 0.27, 8));
-  const personForearmGeo = regGeo(new THREE.CylinderGeometry(0.035, 0.027, 0.28, 8));
-  const personHandGeo = regGeo(new THREE.SphereGeometry(0.033, 8, 6));
-  const clutchGeo = regGeo(new THREE.BoxGeometry(0.22, 0.055, 0.12));
-
-  const tuxTorsoGeo = regGeo(new THREE.CylinderGeometry(0.2, 0.155, 0.56, 10));
-  tuxTorsoGeo.scale(1.18, 1, 0.72);
-  const tuxWaistGeo = regGeo(new THREE.CylinderGeometry(0.155, 0.18, 0.24, 10));
-  tuxWaistGeo.scale(1.12, 1, 0.74);
-  const shirtFrontGeo = regGeo(new THREE.BoxGeometry(0.125, 0.34, 0.035));
-  const bowTieGeo = regGeo(new THREE.BoxGeometry(0.092, 0.03, 0.025));
-  const pocketSquareGeo = regGeo(new THREE.BoxGeometry(0.05, 0.04, 0.02));
-  const tuxSleeveGeo = regGeo(new THREE.CylinderGeometry(0.048, 0.038, 0.52, 8));
-  const tuxThighGeo = regGeo(new THREE.CylinderGeometry(0.072, 0.058, 0.44, 8));
-  const tuxShinGeo = regGeo(new THREE.CylinderGeometry(0.056, 0.044, 0.44, 8));
-  const dressShoeGeo = regGeo(new THREE.BoxGeometry(0.088, 0.058, 0.22));
-  const topHatBrimGeo = regGeo(new THREE.CylinderGeometry(0.185, 0.185, 0.02, 14));
-  const topHatCrownGeo = regGeo(new THREE.CylinderGeometry(0.122, 0.11, 0.19, 14));
-  const topHatBandGeo = regGeo(new THREE.CylinderGeometry(0.114, 0.112, 0.036, 14));
-  const caneShaftGeo = regGeo(new THREE.CylinderGeometry(0.015, 0.012, 0.88, 6));
-  const caneTipGeo = regGeo(new THREE.CylinderGeometry(0.017, 0.017, 0.11, 6));
 
   const pushLuggageCasters = (
     casters: StaticShadowCaster[],
@@ -1232,7 +1186,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   }
 
   function buildGlamorousPerson(
-    style: 'gown' | 'tuxedo',
+    style: PersonStyle,
     poseIdx: number,
     variantSeed: number
   ): {
@@ -1240,306 +1194,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     letterOffset: THREE.Vector3;
     shadowSpecs: PersonShadowSpec[];
   } {
-    const g = new THREE.Group();
-    const bodyRoot = new THREE.Group();
-    g.add(bodyRoot);
-
-    const headPivot = new THREE.Group();
-    const armLPivot = new THREE.Group();
-    const armRPivot = new THREE.Group();
-    const shadowSpecs: PersonShadowSpec[] = [];
-
-    let thighLPivot: THREE.Group | null = null;
-    let thighRPivot: THREE.Group | null = null;
-    let shinLPivot: THREE.Group | null = null;
-    let shinRPivot: THREE.Group | null = null;
-
-    if (style === 'gown') {
-      const gownMats = [
-        mats.gownEmerald,
-        mats.gownGold,
-        mats.gownSapphire,
-        mats.velvetCrimson,
-      ];
-      const gownMat = gownMats[variantSeed % gownMats.length];
-      const gloveMat = variantSeed % 3 === 0 ? mats.tuxedoWool : mats.silkIvory;
-      const hairMat = variantSeed % 3 === 1 ? mats.gownGold : mats.mahoganyWood;
-
-      const gown = new THREE.Mesh(gownLatheGeo, gownMat);
-      bodyRoot.add(gown);
-
-      const stole = new THREE.Mesh(furStoleGeo, mats.furStole);
-      stole.position.set(0, 1.32, -0.01);
-      stole.rotation.set(Math.PI / 2 - 0.15, 0, Math.PI * 0.29);
-      bodyRoot.add(stole);
-
-      const pearls = new THREE.Mesh(pearlCollarGeo, mats.silkIvory);
-      pearls.position.set(0, 1.39, 0.01);
-      pearls.rotation.x = Math.PI / 2;
-      bodyRoot.add(pearls);
-
-      const neck = new THREE.Mesh(personNeckGeo, mats.porcelainSkin);
-      neck.position.set(0, 1.44, 0);
-      bodyRoot.add(neck);
-
-      headPivot.position.set(0, 1.5, 0);
-      const head = new THREE.Mesh(personHeadGeo, mats.porcelainSkin);
-      head.position.y = 0.06;
-      const hair = new THREE.Mesh(personHairBobGeo, hairMat);
-      hair.position.set(0, 0.075, -0.022);
-      headPivot.add(head, hair);
-
-      shadowSpecs.push(
-        { parent: bodyRoot, template: gownSkirtOccluder, offset: new THREE.Vector3(0, 0.51, 0) },
-        { parent: bodyRoot, template: gownBodiceOccluder, offset: new THREE.Vector3(0, 1.23, 0) },
-        { parent: headPivot, template: personHeadOccluder, offset: new THREE.Vector3(0, 0.065, 0) }
-      );
-
-      if (variantSeed % 2 === 0) {
-        const cloche = new THREE.Mesh(clocheGeo, gownMat);
-        cloche.position.set(0.01, 0.1, -0.01);
-        cloche.rotation.set(-0.18, 0, 0.22);
-        const brim = new THREE.Mesh(clocheBrimGeo, gownMat);
-        brim.position.set(0.01, 0.095, 0);
-        brim.rotation.set(-0.18, 0, 0.22);
-        headPivot.add(cloche, brim);
-
-        shadowSpecs.push({
-          parent: headPivot,
-          template: clocheHatOccluder,
-          offset: new THREE.Vector3(0.01, 0.11, -0.005),
-          rot: new THREE.Euler(-0.18, 0, 0.22),
-        });
-      } else {
-        const pin = new THREE.Mesh(hairPinGeo, mats.agedBrass);
-        pin.position.set(0.095, 0.11, 0.02);
-        pin.rotation.z = -0.35;
-        headPivot.add(pin);
-      }
-      bodyRoot.add(headPivot);
-
-      for (const [side, pivot] of [
-        [1, armLPivot],
-        [-1, armRPivot],
-      ] as const) {
-        pivot.position.set(side * 0.19, 1.32, 0);
-        const upper = new THREE.Mesh(personUpperArmGeo, mats.porcelainSkin);
-        upper.position.y = -0.13;
-        const fore = new THREE.Mesh(personForearmGeo, gloveMat);
-        fore.position.y = -0.36;
-        const hand = new THREE.Mesh(personHandGeo, gloveMat);
-        hand.position.y = -0.51;
-        pivot.add(upper, fore, hand);
-        bodyRoot.add(pivot);
-
-        shadowSpecs.push({
-          parent: pivot,
-          template: armPrismOccluder,
-          offset: new THREE.Vector3(0, -0.26, 0),
-        });
-      }
-
-      // Evening clutch resting neatly at her side
-      const clutch = new THREE.Mesh(
-        clutchGeo,
-        variantSeed % 2 === 0 ? mats.agedBrass : mats.gownGold
-      );
-      clutch.position.set(-0.34, 0.03, 0.18);
-      clutch.rotation.y = 0.62;
-      g.add(clutch);
-    } else {
-      const jacketMat = variantSeed % 2 === 0 ? mats.tuxedoWool : mats.carSedanDark;
-      const hairMat = variantSeed % 3 === 0 ? mats.mahoganyWood : mats.tuxedoWool;
-
-      thighLPivot = new THREE.Group();
-      thighRPivot = new THREE.Group();
-      shinLPivot = new THREE.Group();
-      shinRPivot = new THREE.Group();
-
-      for (const [side, tPivot, sPivot] of [
-        [1, thighLPivot, shinLPivot],
-        [-1, thighRPivot, shinRPivot],
-      ] as const) {
-        tPivot.position.set(side * 0.1, 0.84, 0);
-        const thigh = new THREE.Mesh(tuxThighGeo, jacketMat);
-        thigh.position.y = -0.21;
-        sPivot.position.set(0, -0.42, 0);
-        const shin = new THREE.Mesh(tuxShinGeo, jacketMat);
-        shin.position.y = -0.21;
-        const shoe = new THREE.Mesh(dressShoeGeo, mats.carTire);
-        shoe.position.set(0, -0.41, 0.055);
-        sPivot.add(shin, shoe);
-        tPivot.add(thigh, sPivot);
-        bodyRoot.add(tPivot);
-
-        shadowSpecs.push(
-          { parent: tPivot, template: legPrismOccluder, offset: new THREE.Vector3(0, -0.21, 0) },
-          { parent: sPivot, template: shinPrismOccluder, offset: new THREE.Vector3(0, -0.21, 0) },
-          {
-            parent: sPivot,
-            template: UNIT_BOX_OCCLUDER,
-            offset: new THREE.Vector3(0, -0.41, 0.055),
-            scale: new THREE.Vector3(0.095, 0.065, 0.22),
-          }
-        );
-      }
-
-      const waist = new THREE.Mesh(tuxWaistGeo, jacketMat);
-      waist.position.y = 0.88;
-      const torso = new THREE.Mesh(tuxTorsoGeo, jacketMat);
-      torso.position.y = 1.18;
-      const shirt = new THREE.Mesh(shirtFrontGeo, mats.silkIvory);
-      shirt.position.set(0, 1.21, 0.125);
-      const bow = new THREE.Mesh(
-        bowTieGeo,
-        variantSeed % 2 === 0 ? mats.silkIvory : mats.velvetCrimson
-      );
-      bow.position.set(0, 1.39, 0.145);
-      const pocketSq = new THREE.Mesh(pocketSquareGeo, mats.silkIvory);
-      pocketSq.position.set(0.11, 1.29, 0.132);
-      const neck = new THREE.Mesh(personNeckGeo, mats.porcelainSkin);
-      neck.position.y = 1.47;
-      bodyRoot.add(waist, torso, shirt, bow, pocketSq, neck);
-
-      headPivot.position.set(0, 1.53, 0);
-      const head = new THREE.Mesh(personHeadGeo, mats.porcelainSkin);
-      head.position.y = 0.06;
-      const hair = new THREE.Mesh(personHairSlickGeo, hairMat);
-      hair.position.set(0, 0.08, -0.015);
-      headPivot.add(head, hair);
-
-      shadowSpecs.push(
-        {
-          parent: bodyRoot,
-          template: tuxWaistOccluder,
-          offset: new THREE.Vector3(0, 0.87, 0),
-          scale: new THREE.Vector3(1.12, 1, 0.74),
-        },
-        {
-          parent: bodyRoot,
-          template: tuxTorsoOccluder,
-          offset: new THREE.Vector3(0, 1.16, 0),
-          scale: new THREE.Vector3(1.18, 1, 0.74),
-        },
-        { parent: headPivot, template: personHeadOccluder, offset: new THREE.Vector3(0, 0.065, 0) }
-      );
-
-      // Worn silk top hat on upright gentleman
-      if (variantSeed % 2 === 0) {
-        const hatGroup = new THREE.Group();
-        const brim = new THREE.Mesh(topHatBrimGeo, mats.tuxedoWool);
-        const crown = new THREE.Mesh(topHatCrownGeo, mats.tuxedoWool);
-        crown.position.y = 0.1;
-        const band = new THREE.Mesh(topHatBandGeo, mats.velvetCrimson);
-        band.position.y = 0.03;
-        hatGroup.add(brim, crown, band);
-        hatGroup.position.set(0, 0.135, -0.01);
-        hatGroup.rotation.set(-0.04, 0, 0.05);
-        headPivot.add(hatGroup);
-
-        shadowSpecs.push(
-          { parent: hatGroup, template: topHatBrimOccluder, offset: new THREE.Vector3(0, 0, 0) },
-          { parent: hatGroup, template: topHatCrownOccluder, offset: new THREE.Vector3(0, 0.1, 0) }
-        );
-      }
-      bodyRoot.add(headPivot);
-
-      for (const [side, pivot] of [
-        [1, armLPivot],
-        [-1, armRPivot],
-      ] as const) {
-        pivot.position.set(side * 0.23, 1.36, 0);
-        const sleeve = new THREE.Mesh(tuxSleeveGeo, jacketMat);
-        sleeve.position.y = -0.25;
-        const hand = new THREE.Mesh(personHandGeo, mats.porcelainSkin);
-        hand.position.y = -0.52;
-        pivot.add(sleeve, hand);
-        bodyRoot.add(pivot);
-
-        shadowSpecs.push({
-          parent: pivot,
-          template: armPrismOccluder,
-          offset: new THREE.Vector3(0, -0.26, 0),
-        });
-      }
-
-      // Standing brass-tipped cane planted vertically beside right hand
-      const caneGroup = new THREE.Group();
-      const shaft = new THREE.Mesh(caneShaftGeo, mats.mahoganyWood);
-      const tip = new THREE.Mesh(caneTipGeo, mats.agedBrass);
-      tip.position.y = 0.44;
-      caneGroup.add(shaft, tip);
-      caneGroup.position.set(-0.28, 0.44, 0.18);
-      caneGroup.rotation.set(0.08, 0, 0.05);
-      g.add(caneGroup);
-
-      shadowSpecs.push({
-        parent: caneGroup,
-        template: canePrismOccluder,
-        offset: new THREE.Vector3(0, 0, 0),
-      });
-    }
-
-    // Apply one of 4 natural upright standing 1934 street poses
-    const pose = poseIdx % 4;
-    const letterOffset = new THREE.Vector3(0.45, 0, 0.42);
-    bodyRoot.position.set(0, style === 'gown' ? 0.0 : 0.02, 0);
-    bodyRoot.rotation.set(0, 0, 0);
-
-    if (pose === 0) {
-      // Skyward gaze toward overhead airships
-      headPivot.rotation.set(-0.26, 0.2, 0.04);
-      armLPivot.rotation.set(-0.34, 0, 0.15);
-      armRPivot.rotation.set(0.16, 0, -0.18);
-      if (thighLPivot && thighRPivot && shinLPivot && shinRPivot) {
-        thighLPivot.rotation.set(-0.14, 0, 0.06);
-        shinLPivot.rotation.set(0.18, 0, 0);
-        thighRPivot.rotation.set(0.16, 0, -0.06);
-        shinRPivot.rotation.set(0.06, 0, 0);
-      }
-      letterOffset.set(0.45, 0, 0.42);
-    } else if (pose === 1) {
-      // Hand on hip / poise
-      bodyRoot.rotation.set(0.02, 0, -0.03);
-      headPivot.rotation.set(0.04, -0.28, -0.05);
-      armLPivot.rotation.set(0.14, 0, 0.44);
-      armRPivot.rotation.set(-0.22, 0, -0.16);
-      if (thighLPivot && thighRPivot && shinLPivot && shinRPivot) {
-        thighLPivot.rotation.set(0.06, 0, 0.09);
-        thighRPivot.rotation.set(-0.08, 0, -0.09);
-      }
-      letterOffset.set(-0.48, 0, 0.36);
-    } else if (pose === 2) {
-      // Checking pocket watch / reading telegram
-      bodyRoot.rotation.set(0.04, 0, 0);
-      headPivot.rotation.set(0.24, 0.16, 0);
-      armLPivot.rotation.set(-0.92, -0.35, 0.22);
-      armRPivot.rotation.set(0.14, 0, -0.15);
-      if (thighLPivot && thighRPivot && shinLPivot && shinRPivot) {
-        thighLPivot.rotation.set(0.1, 0, 0.07);
-        thighRPivot.rotation.set(-0.1, 0, -0.07);
-      }
-      letterOffset.set(0.32, 0, 0.56);
-    } else {
-      // Mid-stride conversational gesture
-      bodyRoot.rotation.set(-0.02, 0, 0.02);
-      headPivot.rotation.set(-0.08, -0.22, 0.06);
-      armLPivot.rotation.set(-0.18, 0, 0.28);
-      armRPivot.rotation.set(-0.55, 0.25, -0.32);
-      if (thighLPivot && thighRPivot && shinLPivot && shinRPivot) {
-        thighLPivot.rotation.set(0.22, 0, 0.05);
-        shinLPivot.rotation.set(0.12, 0, 0);
-        thighRPivot.rotation.set(-0.2, 0, -0.05);
-        shinRPivot.rotation.set(0.24, 0, 0);
-      }
-      letterOffset.set(-0.36, 0, 0.52);
-    }
-
-    return {
-      group: g,
-      letterOffset,
-      shadowSpecs,
-    };
+    return peopleGen.buildPerson(style, poseIdx, variantSeed);
   }
 
   function buildArtifactProp(
@@ -1721,14 +1376,42 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     rng: () => number,
     artifacts: WorldArtifact[],
     lightAnchors: LightAnchor[],
-    crowdCasters?: StaticShadowCaster[]
+    crowdCasters?: StaticShadowCaster[],
+    options?: StreetCrowdOptions
   ): void {
-    const isBlockedForPerson = (wx: number, wz: number): boolean =>
+    // Roadless outer Scrub / Wilderness never spawns people
+    if (isWildernessBlock(bx, bz)) return;
+
+    const personZone: PersonZone = options?.zone ?? getCityZone(bx, bz);
+    const maxCount = options?.maxCount ?? spots.length;
+    const colliders = options?.colliders;
+    const colliderPad = options?.colliderPad ?? 0.65;
+
+    const isInsideCollider = (wx: number, wz: number, py: number): boolean => {
+      if (!colliders || colliders.length === 0) return false;
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        const minY = c.minY ?? -10;
+        if (py >= c.maxY || py + 1.85 <= minY) continue;
+        if (
+          wx >= c.minX - colliderPad &&
+          wx <= c.maxX + colliderPad &&
+          wz >= c.minZ - colliderPad &&
+          wz <= c.maxZ + colliderPad
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const isBlockedForPerson = (wx: number, wz: number, py: number): boolean =>
       isPointInStreetcarClearance(wx, wz, 0.85) ||
       isPointInWestRailClearance(wx, wz, 0.85) ||
       isInsideOppositeUnionPlatform(wx, wz, 0.45) ||
       isPointOnOpenVehicleRoad(wx, wz, 1.15) ||
-      isNearMonorailColumnFoot(seed, wx, wz, 1.35);
+      isNearMonorailColumnFoot(seed, wx, wz, 1.35) ||
+      isInsideCollider(wx, wz, py);
 
     const isBlockedForLetter = (wx: number, wz: number): boolean =>
       isPointInStreetcarClearance(wx, wz, 0.75) ||
@@ -1737,12 +1420,18 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       isPointOnOpenVehicleRoad(wx, wz, 0.85) ||
       isNearMonorailColumnFoot(seed, wx, wz, 1.35);
 
-    spots.forEach((spot, idx) => {
+    let placedCount = 0;
+    for (let idx = 0; idx < spots.length; idx++) {
+      if (placedCount >= maxCount) break;
+      const spot = spots[idx];
       let sx = spot.x;
       let sy = spot.y;
       let sz = spot.z;
       const [initWx, initWz] = localToWorldXZ(sx, sz, cx, cz, rotSteps);
-      if (isBlockedForPerson(initWx, initWz)) {
+      if (isBlockedForPerson(initWx, initWz, sy)) {
+        // When choosing 1 from a candidate list, try remaining clean candidates first before nudging
+        if (maxCount < spots.length) continue;
+
         const candidates: Array<[number, number]> = [];
         for (const inset of [26.6, 25.0, 23.5]) {
           const ix = Math.abs(spot.x) > inset ? Math.sign(spot.x) * inset : spot.x;
@@ -1765,21 +1454,21 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         for (let c = 0; c < candidates.length; c++) {
           const [nx, nz] = candidates[c];
           const [cwx, cwz] = localToWorldXZ(nx, nz, cx, cz, rotSteps);
-          if (!isBlockedForPerson(cwx, cwz)) {
+          if (!isBlockedForPerson(cwx, cwz, sy)) {
             sx = nx;
             sz = nz;
-            if (sy < 0.14 && Math.abs(sx) <= 28.8 && Math.abs(sz) <= 28.8) {
+            if (personZone !== 'country' && sy < 0.14 && Math.abs(sx) <= 28.8 && Math.abs(sz) <= 28.8) {
               sy = 0.14;
             }
             picked = true;
             break;
           }
         }
-        if (!picked) return;
+        if (!picked) continue;
       }
 
-      const style: 'gown' | 'tuxedo' = (bx + bz + idx) % 2 === 0 ? 'gown' : 'tuxedo';
-      const poseIdx = Math.floor(rng() * 4);
+      const style = peopleGen.pickStyleForZone(personZone, bx, bz, placedCount);
+      const poseIdx = Math.floor(rng() * 6);
       const variantSeed = Math.abs(hashCoords(seed, bx + idx, bz - idx, 61 + idx));
       const built = buildGlamorousPerson(style, poseIdx, variantSeed);
       built.group.position.set(sx, sy, sz);
@@ -1793,19 +1482,23 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
 
         for (let s = 0; s < built.shadowSpecs.length; s++) {
           const spec = built.shadowSpecs[s];
-          if (spec.rot) {
-            _partEuler.copy(spec.rot);
-            _partQuat.setFromEuler(_partEuler);
+          if (spec.localMatrix) {
+            _partLocalMat.multiplyMatrices(built.group.matrixWorld, spec.localMatrix);
           } else {
-            _partQuat.identity();
+            if (spec.rot) {
+              _partEuler.copy(spec.rot);
+              _partQuat.setFromEuler(_partEuler);
+            } else {
+              _partQuat.identity();
+            }
+            if (spec.scale) {
+              _partScale.copy(spec.scale);
+            } else {
+              _partScale.set(1, 1, 1);
+            }
+            _partOffsetMat.compose(spec.offset, _partQuat, _partScale);
+            _partLocalMat.multiplyMatrices(spec.parent.matrixWorld, _partOffsetMat);
           }
-          if (spec.scale) {
-            _partScale.copy(spec.scale);
-          } else {
-            _partScale.set(1, 1, 1);
-          }
-          _partOffsetMat.compose(spec.offset, _partQuat, _partScale);
-          _partLocalMat.multiplyMatrices(spec.parent.matrixWorld, _partOffsetMat);
           const worldMat = new THREE.Matrix4().multiplyMatrices(
             _poseBlockObj.matrixWorld,
             _partLocalMat
@@ -1818,6 +1511,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       }
 
       targetGroup.add(built.group);
+      placedCount++;
 
       if (spot.withLetter) {
         const cosR = Math.cos(spot.rotY);
@@ -1827,7 +1521,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         let lx = sx + offX;
         let lz = sz + offZ;
         let [wax, waz] = localToWorldXZ(lx, lz, cx, cz, rotSteps);
-        let letterYaw = rng() * Math.PI * 2;
+        const letterYaw = rng() * Math.PI * 2;
         if (isBlockedForLetter(wax, waz)) {
           const flippedX = sx - offX;
           const flippedZ = sz - offZ;
@@ -1842,7 +1536,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
             const inZ = sz - Math.sign(sz || 1) * 0.55;
             const [ix, iz] = localToWorldXZ(inX, inZ, cx, cz, rotSteps);
             if (isBlockedForLetter(ix, iz)) {
-              return;
+              continue;
             }
             lx = inX;
             lz = inZ;
@@ -1868,7 +1562,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         targetGroup.add(builtLetter.group);
         artifacts.push(builtLetter.artifact);
       }
-    });
+    }
   }
 
   return {

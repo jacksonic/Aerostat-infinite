@@ -27,6 +27,7 @@ import {
   WindowBatch,
   applyBoxWorldUVs,
   bakeGroupToParts,
+  getCityZone,
   getLowriseRotSteps,
   isInsideOppositeUnionPlatform,
   isYellowMonorailBlock,
@@ -1840,11 +1841,12 @@ export function createStorefrontGenerator(
       pushStaticPrismCaster(staticCasters, pedestalOccluder, cx, cz, rotSteps, artifactPosX, ALLEY_TOP_Y + 0.43, 0);
     }
 
-    // 3 evening pedestrians along sidewalks (never crossing south subway cutout or alley monorail bent)
+    // Evening pedestrians along sidewalks (3 in Downtown, 1 Midtown person per block in Midtown)
+    const isMidtownBlock = getCityZone(bx, bz) === 'midtown';
     const rawCrowd = [
-      { x: -11.5, z: 22.3, y: 0.14, rotY: 0.35 + rng() * 0.8, withLetter: true },
+      { x: -11.5, z: 22.3, y: 0.14, rotY: 0.35 + rng() * 0.8, withLetter: !isMidtownBlock },
       { x: 10.5, z: 22.4, y: 0.14, rotY: -2.4 + rng() * 0.6, withLetter: false },
-      { x: -12.8, z: -22.3, y: 0.14, rotY: 1.7 + rng() * 0.7, withLetter: rng() > 0.45 },
+      { x: -12.8, z: -22.3, y: 0.14, rotY: 1.7 + rng() * 0.7, withLetter: !isMidtownBlock && rng() > 0.45 },
     ];
     const filteredCrowd = hasSouthSubwayEntry
       ? rawCrowd.filter((spot) => {
@@ -1852,9 +1854,15 @@ export function createStorefrontGenerator(
           return !(wlx >= 6.8 && wlx <= 19.6 && wlz >= -25.4 && wlz <= -19.4);
         })
       : rawCrowd;
+    const orderedCrowd = isMidtownBlock && filteredCrowd.length > 1
+      ? (() => {
+          const start = Math.abs(hashCoords(seed, bx, bz, 823)) % filteredCrowd.length;
+          return [...filteredCrowd.slice(start), ...filteredCrowd.slice(0, start)];
+        })()
+      : filteredCrowd;
     placeStreetCrowdAndLetters(
       localRotGroup,
-      filteredCrowd,
+      orderedCrowd,
       bx,
       bz,
       cx,
@@ -1865,7 +1873,8 @@ export function createStorefrontGenerator(
       rng,
       artifacts,
       lightAnchors,
-      staticCasters
+      staticCasters,
+      isMidtownBlock ? { zone: 'midtown', maxCount: 1, colliders } : undefined
     );
 
     if (hasSubway) {
