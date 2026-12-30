@@ -4036,11 +4036,10 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
 
   const FLEET_FADE_OUT_DUR = 5.0;
   const FLEET_FADE_IN_DUR = 5.0;
-  const FLEET_DRIFT_MAX_SPEED = 4.5;
-  const FLEET_CATCHUP_ANCHOR_DIST = 175;
-  const FLEET_CATCHUP_FLAGSHIP_DIST = 210;
+  const FLEET_CATCHUP_ANCHOR_DIST = 525;
+  const FLEET_CATCHUP_FLAGSHIP_DIST = 630;
   const FLEET_FAST_PLAYER_SPEED = 10.5;
-  const FLEET_FAST_CATCHUP_DIST = 135;
+  const FLEET_FAST_CATCHUP_DIST = 405;
   const FLEET_CATCHUP_WAIT_DUR = 30.0;
 
   let fleetInitialized = false;
@@ -4079,6 +4078,19 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   let lowRollVel = 0;
   let lowRollAcc = 0;
 
+  let highKinematicsInit = false;
+  let highPosX = 0;
+  let highPosZ = 0;
+  let highVelX = 0;
+  let highVelZ = 0;
+  let highAccX = 0;
+  let highAccZ = 0;
+  let highFwdX = 1;
+  let highFwdZ = 0;
+  let highYaw = Math.PI * 0.5;
+  let highYawVel = 0;
+  let highRoll = 0;
+
   const SHUTTLE_MAX_SPEED = WEST_RAIL_MAX_SPEED; // Matches Silver Zephyr (17.5 m/s)
 
   const MAX_ACC_XZ = 0.08;
@@ -4102,6 +4114,16 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
   const KJ_YAW = 1.2;
   const MAX_ROLL_ACC = 0.018;
   const MAX_ROLL_JERK = 0.025;
+
+  const HIGH_MAX_SPEED_XZ = SHUTTLE_MAX_SPEED;
+  const HIGH_MAX_ACC_XZ = 0.26;
+  const HIGH_BRAKE_ACC_XZ = 0.12;
+  const HIGH_MAX_JERK_XZ = 0.24;
+  const HIGH_KP_XZ = 0.08;
+  const HIGH_KD_XZ = 0.52;
+  const HIGH_KJ_XZ = 1.6;
+  const HIGH_MAX_YAW_VEL = 0.16;
+  const HIGH_MAX_YAW_ACC = 0.055;
 
   // Colossus-to-player courier airship state (never teleports or fades out; slow turn & accel, Silver Zephyr max speed)
   let shuttleInit = false;
@@ -4377,6 +4399,44 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     lowRollAcc = 0;
   };
 
+  const snapHighCirclerToTarget = (elapsed: number, skyObstacles: CollisionBox[]): void => {
+    const a1 = actors[1];
+    if (!a1 || a1.isColossusShuttle) return;
+    const ang = a1.phase + elapsed * a1.angularSpeed;
+    const cosA = Math.cos(ang);
+    const sinA = Math.sin(ang);
+    const rawX = fleetAnchorX + a1.center.x + cosA * a1.radiusX;
+    const rawZ = fleetAnchorZ + a1.center.y + sinA * a1.radiusZ;
+    const targetVx = -sinA * a1.radiusX * a1.angularSpeed;
+    const targetVz = cosA * a1.radiusZ * a1.angularSpeed;
+    const y = a1.altitude + Math.sin(elapsed * 0.35 + a1.bobPhase) * 2.4;
+    const highHalfLen = 38 * a1.scaleFactor;
+    const highDrop = 11.4 * a1.scaleFactor;
+    const safe = deflectAroundTallTowers(
+      rawX,
+      rawZ,
+      y,
+      highDrop,
+      highHalfLen + 14.0,
+      skyObstacles,
+      targetVx,
+      targetVz
+    );
+    highKinematicsInit = true;
+    highPosX = safe.x;
+    highPosZ = safe.z;
+    highVelX = targetVx;
+    highVelZ = targetVz;
+    highAccX = -cosA * a1.radiusX * a1.angularSpeed * a1.angularSpeed;
+    highAccZ = -sinA * a1.radiusZ * a1.angularSpeed * a1.angularSpeed;
+    const vLen = Math.max(0.0001, Math.hypot(targetVx, targetVz));
+    highFwdX = targetVx / vLen;
+    highFwdZ = targetVz / vLen;
+    highYaw = Math.atan2(highFwdX, highFwdZ);
+    highYawVel = 0;
+    highRoll = a1.angularSpeed > 0 ? -0.028 : 0.028;
+  };
+
   const relocateFleetToPlayerArea = (
     elapsed: number,
     playerPos: THREE.Vector3,
@@ -4396,6 +4456,7 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
     lowTargetSqX = sq.x;
     lowTargetSqZ = sq.z;
     snapFlagshipToTarget(elapsed, skyObstacles);
+    snapHighCirclerToTarget(elapsed, skyObstacles);
   };
 
   const setRenderEnabled = (enabled: boolean): void => {
@@ -4480,15 +4541,6 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         ? Math.hypot(playerPos.x - lowPosX, playerPos.z - lowPosZ)
         : Math.hypot(playerPos.x - lowTargetSqX, playerPos.z - lowTargetSqZ);
 
-      const driftAnchorTowardPlayer = () => {
-        if (anchorDist <= 1e-4) return;
-        const rawStep = anchorDist * (1 - Math.exp(-0.22 * dt));
-        const maxStep = FLEET_DRIFT_MAX_SPEED * dt;
-        const frac = Math.min(rawStep, maxStep) / anchorDist;
-        fleetAnchorX += (playerPos.x - fleetAnchorX) * frac;
-        fleetAnchorZ += (playerPos.z - fleetAnchorZ) * frac;
-      };
-
       const needsCatchup =
         anchorDist > FLEET_CATCHUP_ANCHOR_DIST ||
         flagshipDist > FLEET_CATCHUP_FLAGSHIP_DIST ||
@@ -4503,7 +4555,6 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
           lowTargetSqZ = sq.z;
         }
         if (needsCatchup) {
-          driftAnchorTowardPlayer();
           catchupWaitTimer += fadeDt;
           if (catchupWaitTimer >= FLEET_CATCHUP_WAIT_DUR) {
             relocPhase = 'fading_out';
@@ -4512,7 +4563,6 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
           }
         } else {
           catchupWaitTimer = 0;
-          driftAnchorTowardPlayer();
         }
       } else if (relocPhase === 'fading_out') {
         relocTimer += fadeDt;
@@ -4526,7 +4576,12 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
           fleetOpacity = THREE.MathUtils.clamp(1 - relocTimer / FLEET_FADE_OUT_DUR, 0, 1);
         }
       } else if (relocPhase === 'fading_in') {
-        driftAnchorTowardPlayer();
+        const distToCurrSq = Math.hypot(lowTargetSqX - playerPos.x, lowTargetSqZ - playerPos.z);
+        if (distToCurrSq > 105) {
+          const sq = pickPlazaNear(playerPos.x, playerPos.z, openPlazas, 110, skyObstacles);
+          lowTargetSqX = sq.x;
+          lowTargetSqZ = sq.z;
+        }
         relocTimer += fadeDt;
         if (relocTimer >= FLEET_FADE_IN_DUR - 1e-5) {
           fleetOpacity = 1.0;
@@ -5227,47 +5282,213 @@ export function createZeppelinFleet(mats: MaterialLibrary): ZeppelinFleet {
         }
       } else {
         const ang = a.phase + elapsed * a.angularSpeed;
-        const nextAng = ang + a.angularSpeed * 0.25;
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        const orbitOffX = a.center.x + cosA * a.radiusX;
+        const orbitOffZ = a.center.y + sinA * a.radiusZ;
+        const orbitCenterX = playerInsideFlagship ? lowTargetSqX : playerPos.x;
+        const orbitCenterZ = playerInsideFlagship ? lowTargetSqZ : playerPos.z;
 
-        const anchorX = fleetAnchorX + a.center.x;
-        const anchorZ = fleetAnchorZ + a.center.y;
-
-        const rawX = anchorX + Math.cos(ang) * a.radiusX;
-        const rawZ = anchorZ + Math.sin(ang) * a.radiusZ;
-        const rawNx = anchorX + Math.cos(nextAng) * a.radiusX;
-        const rawNz = anchorZ + Math.sin(nextAng) * a.radiusZ;
-        const tanX = rawNx - rawX;
-        const tanZ = rawNz - rawZ;
+        const rawX = orbitCenterX + orbitOffX;
+        const rawZ = orbitCenterZ + orbitOffZ;
+        const targetVx = -sinA * a.radiusX * a.angularSpeed;
+        const targetVz = cosA * a.radiusZ * a.angularSpeed;
+        const orbitAx = -cosA * a.radiusX * a.angularSpeed * a.angularSpeed;
+        const orbitAz = -sinA * a.radiusZ * a.angularSpeed * a.angularSpeed;
         y = a.altitude + Math.sin(elapsed * 0.35 + a.bobPhase) * 2.4;
 
         const highHalfLen = 38 * a.scaleFactor;
         const highDrop = 11.4 * a.scaleFactor;
-        const curSafe = deflectAroundTallTowers(
+        const targetSafe = deflectAroundTallTowers(
           rawX,
           rawZ,
           y,
           highDrop,
           highHalfLen + 14.0,
           skyObstacles,
-          tanX,
-          tanZ
-        );
-        const nxtSafe = deflectAroundTallTowers(
-          rawNx,
-          rawNz,
-          y,
-          highDrop,
-          highHalfLen + 14.0,
-          skyObstacles,
-          tanX,
-          tanZ
+          targetVx,
+          targetVz
         );
 
-        x = curSafe.x;
-        z = curSafe.z;
-        nx = nxtSafe.x;
+        if (!highKinematicsInit) {
+          highKinematicsInit = true;
+          highPosX = targetSafe.x;
+          highPosZ = targetSafe.z;
+          highVelX = targetVx;
+          highVelZ = targetVz;
+          highAccX = orbitAx;
+          highAccZ = orbitAz;
+          const vLen0 = Math.max(0.0001, Math.hypot(targetVx, targetVz));
+          highFwdX = targetVx / vLen0;
+          highFwdZ = targetVz / vLen0;
+          highYaw = Math.atan2(highFwdX, highFwdZ);
+          highYawVel = 0;
+          highRoll = a.angularSpeed > 0 ? -0.028 : 0.028;
+        }
+
+        const errX = targetSafe.x - highPosX;
+        const errZ = targetSafe.z - highPosZ;
+        const errDist = Math.hypot(errX, errZ);
+        let desAx: number;
+        let desAz: number;
+        if (errDist > 1e-4) {
+          const linSpeed = (HIGH_KP_XZ / HIGH_KD_XZ) * errDist;
+          const brakeSpeed = Math.sqrt(2.0 * HIGH_BRAKE_ACC_XZ * errDist);
+          const approachSpeed = Math.min(linSpeed, brakeSpeed, HIGH_MAX_SPEED_XZ);
+          let desVx = targetVx + (errX / errDist) * approachSpeed;
+          let desVz = targetVz + (errZ / errDist) * approachSpeed;
+          const desVLen = Math.hypot(desVx, desVz);
+          if (desVLen > HIGH_MAX_SPEED_XZ) {
+            const vScale = HIGH_MAX_SPEED_XZ / desVLen;
+            desVx *= vScale;
+            desVz *= vScale;
+          }
+          desAx = orbitAx + HIGH_KD_XZ * (desVx - highVelX);
+          desAz = orbitAz + HIGH_KD_XZ * (desVz - highVelZ);
+        } else {
+          desAx = orbitAx + HIGH_KD_XZ * (targetVx - highVelX);
+          desAz = orbitAz + HIGH_KD_XZ * (targetVz - highVelZ);
+        }
+        const trackAccMag = Math.hypot(desAx, desAz);
+        if (trackAccMag > HIGH_MAX_ACC_XZ) {
+          const scaleTrack = HIGH_MAX_ACC_XZ / trackAccMag;
+          desAx *= scaleTrack;
+          desAz *= scaleTrack;
+        }
+
+        const highSpdNow = Math.hypot(highVelX, highVelZ);
+        const lookFwdX = highSpdNow > 0.08 ? highVelX / highSpdNow : highFwdX;
+        const lookFwdZ = highSpdNow > 0.08 ? highVelZ / highSpdNow : highFwdZ;
+        let avoidAx = 0;
+        let avoidAz = 0;
+        for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+          const b = skyObstacles[bIdx];
+          if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + highDrop + 8.0 <= y) continue;
+          const obCx = (b.minX + b.maxX) * 0.5;
+          const obCz = (b.minZ + b.maxZ) * 0.5;
+          const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
+          const softR = obR + highHalfLen + 28.0 + highSpdNow * 3.5;
+          const vx = highPosX - obCx;
+          const vz = highPosZ - obCz;
+          const dist = Math.hypot(vx, vz);
+          if (dist < softR) {
+            const nxOb = dist > 1e-3 ? vx / dist : 0;
+            const nzOb = dist > 1e-3 ? vz / dist : 1;
+            const proximity = 1.0 - dist / softR;
+            const repulse = HIGH_MAX_ACC_XZ * (0.45 + 1.15 * proximity);
+            const tangSign = nxOb * lookFwdZ - nzOb * lookFwdX >= 0 ? -1 : 1;
+            avoidAx += nxOb * repulse - nzOb * tangSign * repulse * 0.35;
+            avoidAz += nzOb * repulse + nxOb * tangSign * repulse * 0.35;
+          }
+        }
+
+        desAx += avoidAx;
+        desAz += avoidAz;
+        const desAccMag = Math.hypot(desAx, desAz);
+        if (desAccMag > HIGH_MAX_ACC_XZ) {
+          const scaleAcc = HIGH_MAX_ACC_XZ / desAccMag;
+          desAx *= scaleAcc;
+          desAz *= scaleAcc;
+        }
+
+        const jerkX = THREE.MathUtils.clamp(
+          (desAx - highAccX) * HIGH_KJ_XZ,
+          -HIGH_MAX_JERK_XZ,
+          HIGH_MAX_JERK_XZ
+        );
+        const jerkZ = THREE.MathUtils.clamp(
+          (desAz - highAccZ) * HIGH_KJ_XZ,
+          -HIGH_MAX_JERK_XZ,
+          HIGH_MAX_JERK_XZ
+        );
+        highAccX += jerkX * dt;
+        highAccZ += jerkZ * dt;
+        const accMag = Math.hypot(highAccX, highAccZ);
+        if (accMag > HIGH_MAX_ACC_XZ) {
+          const scaleAcc = HIGH_MAX_ACC_XZ / accMag;
+          highAccX *= scaleAcc;
+          highAccZ *= scaleAcc;
+        }
+
+        highVelX += highAccX * dt;
+        highVelZ += highAccZ * dt;
+        const velMag = Math.hypot(highVelX, highVelZ);
+        if (velMag > HIGH_MAX_SPEED_XZ) {
+          const scaleVel = HIGH_MAX_SPEED_XZ / velMag;
+          highVelX *= scaleVel;
+          highVelZ *= scaleVel;
+        }
+
+        highPosX += highVelX * dt;
+        highPosZ += highVelZ * dt;
+
+        // Hard horizontal safety envelope around supertall towers reaching high-circler altitude
+        for (let pass = 0; pass < 3; pass++) {
+          let moved = false;
+          for (let bIdx = 0; bIdx < skyObstacles.length; bIdx++) {
+            const b = skyObstacles[bIdx];
+            if (b.maxY < TALL_TOWER_MIN_Y || b.maxY + highDrop + 6.0 <= y) continue;
+            const obCx = (b.minX + b.maxX) * 0.5;
+            const obCz = (b.minZ + b.maxZ) * 0.5;
+            const obR = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5);
+            const hardR = obR + highHalfLen + 14.0;
+            const vx = highPosX - obCx;
+            const vz = highPosZ - obCz;
+            const dist = Math.hypot(vx, vz);
+            if (dist < hardR) {
+              const nxOb = dist > 1e-3 ? vx / dist : 0;
+              const nzOb = dist > 1e-3 ? vz / dist : 1;
+              highPosX = obCx + nxOb * hardR;
+              highPosZ = obCz + nzOb * hardR;
+              const inward = highVelX * nxOb + highVelZ * nzOb;
+              if (inward < 0) {
+                highVelX -= nxOb * inward;
+                highVelZ -= nzOb * inward;
+              }
+              moved = true;
+            }
+          }
+          if (!moved) break;
+        }
+
+        if (velMag > 0.05) {
+          const targetYaw = Math.atan2(highVelX, highVelZ);
+          const yawErr = Math.atan2(
+            Math.sin(targetYaw - highYaw),
+            Math.cos(targetYaw - highYaw)
+          );
+          const desYawVel = THREE.MathUtils.clamp(
+            yawErr * 0.72,
+            -HIGH_MAX_YAW_VEL,
+            HIGH_MAX_YAW_VEL
+          );
+          highYawVel += THREE.MathUtils.clamp(
+            desYawVel - highYawVel,
+            -HIGH_MAX_YAW_ACC * dt,
+            HIGH_MAX_YAW_ACC * dt
+          );
+          highYaw += highYawVel * dt;
+          highFwdX = Math.sin(highYaw);
+          highFwdZ = Math.cos(highYaw);
+        }
+
+        const latAcc = highFwdZ * highAccX - highFwdX * highAccZ;
+        const targetRoll = THREE.MathUtils.clamp(
+          -highYawVel * 0.55 - latAcc * 0.18,
+          -0.075,
+          0.075
+        );
+        highRoll = THREE.MathUtils.damp(highRoll, targetRoll, 2.2, dt);
+        bankAngle = highRoll;
+
+        fleetAnchorX = highPosX - orbitOffX;
+        fleetAnchorZ = highPosZ - orbitOffZ;
+
+        x = highPosX;
+        z = highPosZ;
+        nx = x + highFwdX * 6.0;
         ny = y;
-        nz = nxtSafe.z;
+        nz = z + highFwdZ * 6.0;
       }
 
       _currPos.set(x, y, z);
