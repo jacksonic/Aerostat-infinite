@@ -27,12 +27,15 @@ export interface RegisteredStandingPerson {
   poseIdx: number;
   variantSeed: number;
   group: THREE.Group;
+  highDetailGroup?: THREE.Group;
+  lodGroup?: THREE.Group;
   shadowSpecs: Array<{ template: OccluderTemplate; worldMatrix: THREE.Matrix4 }>;
 }
 
 interface StandingPersonEntry extends RegisteredStandingPerson {
   blockKey: string;
   shattered: boolean;
+  isLod: boolean;
 }
 
 interface ShatteredPieceBody {
@@ -80,6 +83,11 @@ export interface PeopleShatterSystem {
   unregisterBlock: (bx: number, bz: number) => void;
   setWireframe: (enabled: boolean) => void;
   /**
+   * Switches standing people dynamically between full sculpted high-detail meshes and
+   * lightweight silhouette LOD meshes at 1 city block (70 m) with 8 m hysteresis.
+   */
+  updateLod: (camX: number, camZ: number) => void;
+  /**
    * Detects collisions between the player cylinder and standing street people,
    * bursting collided people into large sculpted pieces launched along the impact vector.
    */
@@ -113,6 +121,9 @@ const GRAVITY = 9.81;
 const MAX_SHATTERED_CLUSTERS = 28;
 const STANDING_SHADOW_MAX_DIST_SQ = 108 * 108;
 const PIECE_SHADOW_MAX_DIST_SQ = 92 * 92;
+/** Switch standing people to low-poly LOD at 1 city block (70 m); switch back inside 62 m. */
+const PERSON_LOD_ENTER_DIST_SQ = GRID_STEP * GRID_STEP;
+const PERSON_LOD_EXIT_DIST_SQ = (GRID_STEP - 8) * (GRID_STEP - 8);
 
 function makeBlockKey(bx: number, bz: number): string {
   return `${bx},${bz}`;
@@ -136,6 +147,9 @@ export function createPeopleShatterSystem(
   const clusters: ShatteredPersonCluster[] = [];
   let standingCount = 0;
   let wireframeOn = false;
+  let hasLastCam = false;
+  let lastCamX = 0;
+  let lastCamZ = 0;
 
   // Pre-allocated scratch math objects (zero per-frame heap allocations!)
   const _rotMat = new THREE.Matrix4();
@@ -153,12 +167,51 @@ export function createPeopleShatterSystem(
       list = [];
       peopleByBlock.set(blockKey, list);
     }
+    let initLod = false;
+    if (hasLastCam && person.highDetailGroup && person.lodGroup) {
+      const dx = person.worldX - lastCamX;
+      const dz = person.worldZ - lastCamZ;
+      if (dx * dx + dz * dz > PERSON_LOD_ENTER_DIST_SQ) {
+        initLod = true;
+        person.highDetailGroup.visible = false;
+        person.lodGroup.visible = true;
+      }
+    }
     list.push({
       ...person,
       blockKey,
       shattered: false,
+      isLod: initLod,
     });
     standingCount++;
+  }
+
+  function updateLod(camX: number, camZ: number): void {
+    hasLastCam = true;
+    lastCamX = camX;
+    lastCamZ = camZ;
+    if (standingCount === 0) return;
+
+    for (const list of peopleByBlock.values()) {
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
+        if (entry.shattered || !entry.highDetailGroup || !entry.lodGroup) continue;
+        const dx = entry.worldX - camX;
+        const dz = entry.worldZ - camZ;
+        const distSq = dx * dx + dz * dz;
+        if (!entry.isLod) {
+          if (distSq > PERSON_LOD_ENTER_DIST_SQ) {
+            entry.isLod = true;
+            entry.highDetailGroup.visible = false;
+            entry.lodGroup.visible = true;
+          }
+        } else if (distSq < PERSON_LOD_EXIT_DIST_SQ) {
+          entry.isLod = false;
+          entry.highDetailGroup.visible = true;
+          entry.lodGroup.visible = false;
+        }
+      }
+    }
   }
 
   function removeClusterAt(idx: number): void {
@@ -840,6 +893,7 @@ export function createPeopleShatterSystem(
     registerPerson,
     unregisterBlock,
     setWireframe,
+    updateLod,
     checkPlayerCollisions,
     update,
     hasActiveCasters,

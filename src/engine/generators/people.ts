@@ -62,12 +62,15 @@ export interface PersonShadowSpec {
 
 export interface BuiltPerson {
   group: THREE.Group;
+  highDetailGroup: THREE.Group;
+  lodGroup: THREE.Group;
   letterOffset: THREE.Vector3;
   shadowSpecs: PersonShadowSpec[];
 }
 
 interface CachedPersonTemplate {
   parts: BakedStaticPart[];
+  lodParts: BakedStaticPart[];
   shadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }>;
   letterOffset: THREE.Vector3;
 }
@@ -419,20 +422,29 @@ function buildSculptedPosedArmMeshes(
   isTailoredSleeve = false
 ): THREE.BufferGeometry[] {
   const created: THREE.BufferGeometry[] = [];
-  // Anchor arm root deep inside the sloped anatomical shoulder dome for a completely seamless deltoid blend!
-  const shoulderAnchor = shoulderPos.clone();
-  shoulderAnchor.x -= side * (feminine ? 0.036 : 0.044);
-  shoulderAnchor.y += 0.004;
+  // Smooth 3-point curved anatomical shoulder arch (eliminates abrupt 90-deg arm-root kink & armpit pinch!)
+  const shoulderInner = shoulderPos.clone();
+  shoulderInner.x -= side * (feminine ? 0.056 : 0.068);
+  shoulderInner.y -= feminine ? 0.01 : 0.012;
+  shoulderInner.z -= 0.004;
+
+  const shoulderCrest = shoulderPos.clone();
+  shoulderCrest.x -= side * (feminine ? 0.014 : 0.018);
+  shoulderCrest.y += feminine ? 0.011 : 0.014;
+
+  const deltoidDrop = shoulderPos.clone().lerp(elbowPos, 0.22);
+  deltoidDrop.x += side * (feminine ? 0.011 : 0.015);
+  deltoidDrop.z -= 0.002;
 
   // Steer forearm wrist collar along the posed hand axis (eliminates wrist kink & twist pinch!)
   const foreDir = wristPos.clone().sub(elbowPos).normalize();
   const wristBlendDir = foreDir.clone().lerp(handDownDir, 0.72).normalize();
   const wristAnchor = wristPos.clone().addScaledVector(wristBlendDir, 0.015);
 
-  const upperMid = shoulderPos.clone().lerp(elbowPos, 0.48);
+  const upperMid = shoulderPos.clone().lerp(elbowPos, 0.56);
   const foreMid = elbowPos.clone().lerp(wristPos, 0.46);
-  upperMid.x += side * (feminine ? 0.007 : 0.011);
-  const pts = [shoulderAnchor, shoulderPos, upperMid, elbowPos, foreMid, wristPos, wristAnchor];
+  upperMid.x += side * (feminine ? 0.006 : 0.009);
+  const pts = [shoulderInner, shoulderCrest, deltoidDrop, upperMid, elbowPos, foreMid, wristPos, wristAnchor];
   const refNormal = new THREE.Vector3(side, 0, 0);
   const handScale = feminine ? 0.92 : 1.05;
 
@@ -441,33 +453,44 @@ function buildSculptedPosedArmMeshes(
     let rx: number;
     let rz: number;
     if (isTailoredSleeve) {
-      rx = THREE.MathUtils.lerp(0.06, 0.036, Math.pow(t, 0.85)) * (feminine ? 0.82 : 1.04);
-      rz = rx * (0.94 + 0.08 * gaussian(t, 0.52, 0.16));
-      if (t < 0.16) {
-        // Rounded tailored sleeve head cap seating smoothly into the sloped shoulder dome
-        const cap = smoothstep(0, 0.16, t);
-        rx *= 0.94 + 0.12 * cap;
-        rz *= 0.9 + 0.14 * cap;
+      rx = THREE.MathUtils.lerp(0.062, 0.036, Math.pow(t, 0.86)) * (feminine ? 0.84 : 1.05);
+      rz = rx * (0.96 + 0.08 * gaussian(t, 0.52, 0.16));
+      // Full, crisp 1930s roped tailored sleevehead seating cleanly into the jacket armhole
+      const headCap = gaussian(t, 0.11, 0.095);
+      rx += headCap * (feminine ? 0.007 : 0.011);
+      rz += headCap * (feminine ? 0.008 : 0.012);
+      if (t < 0.09) {
+        const k = smoothstep(0, 0.09, t);
+        rx *= 0.88 + 0.12 * k;
+        rz *= 0.86 + 0.14 * k;
       }
       return [rx, rz];
     }
 
-    // Anatomical arm muscle landmarks: rounded deltoid cap -> bicep/tricep -> elbow -> brachioradialis -> wrist
-    const deltoid = gaussian(t, 0.13, 0.115) * 0.015 * s;
-    const puff = isPuffSleeve ? gaussian(t, 0.18, 0.13) * 0.025 : 0;
-    const bicep = gaussian(t, 0.33, 0.13) * 0.006 * s;
-    const elbow = gaussian(t, 0.52, 0.07) * 0.0028 * s;
-    const brachio = gaussian(t, 0.65, 0.12) * 0.007 * s;
+    // Anatomical arm muscle landmarks: broad 3-head deltoid dome -> V-insertion -> bicep/tricep -> elbow -> forearm -> wrist
+    const deltoidDome = gaussian(t, 0.11, 0.095) * 0.018 * s;
+    const deltoidTaper = gaussian(t, 0.24, 0.075) * 0.0055 * s;
+    const puff = isPuffSleeve ? gaussian(t, 0.17, 0.125) * 0.026 : 0;
+    const bicep = gaussian(t, 0.36, 0.12) * 0.0058 * s;
+    const elbow = gaussian(t, 0.53, 0.068) * 0.0026 * s;
+    const brachio = gaussian(t, 0.66, 0.115) * 0.0068 * s;
 
     const base = THREE.MathUtils.lerp(0.039, 0.021, Math.pow(t, 0.88)) * s;
-    rx = base + deltoid + puff + bicep * 0.72 + elbow + brachio * 0.82;
-    rz = base * (1.08 - 0.08 * smoothstep(0.68, 1.0, t)) + deltoid + puff + bicep + elbow + brachio;
-    if (t < 0.1) {
-      const k = smoothstep(0, 0.1, t);
-      rx *= 0.92 + 0.08 * k;
-      rz *= 0.9 + 0.1 * k;
+    rx = base + deltoidDome * 0.94 + deltoidTaper + puff + bicep * 0.72 + elbow + brachio * 0.82;
+    rz =
+      base * (1.08 - 0.08 * smoothstep(0.68, 1.0, t)) +
+      deltoidDome * 1.04 +
+      deltoidTaper * 0.92 +
+      puff +
+      bicep +
+      elbow +
+      brachio;
+    if (t < 0.08) {
+      const k = smoothstep(0, 0.08, t);
+      rx *= 0.88 + 0.12 * k;
+      rz *= 0.86 + 0.14 * k;
     }
-    // At the wrist end (t > 0.88), match the sculpted hand's exact oval wrist collar (0.0205 × 0.0245 * handScale)!
+    // At the wrist end (t > 0.86), match the sculpted hand's exact oval wrist collar!
     if (t > 0.86) {
       const wk = smoothstep(0.86, 1.0, t);
       rx = THREE.MathUtils.lerp(rx, 0.0208 * handScale, wk);
@@ -476,33 +499,37 @@ function buildSculptedPosedArmMeshes(
     return [rx, rz];
   };
 
-  // Subtle fabric fold around inner elbow on tailored sleeves, or anatomical deltoid/olecranon contour on bare arms
+  // Sculpted 3-head deltoid contour (anterior, lateral & posterior heads) or tailored sleevehead drape
   const profileFn = isTailoredSleeve
-    ? (t: number, theta: number) => 1.0 + Math.sin(theta * 3 + t * 8) * 0.032 * gaussian(t, 0.54, 0.14)
+    ? (t: number, theta: number) =>
+        1.0 +
+        0.055 * Math.cos(theta) * gaussian(t, 0.1, 0.08) + // rounded outer tailored shoulder roping
+        Math.sin(theta * 3 + t * 8) * 0.03 * gaussian(t, 0.54, 0.14)
     : (t: number, theta: number) =>
         1.0 +
-        0.045 * Math.cos(theta) * gaussian(t, 0.12, 0.09) + // rounded outer deltoid fullness
-        0.035 * Math.sin(theta) * gaussian(t, 0.32, 0.12);  // subtle anterior bicep peak
+        0.062 * Math.cos(theta) * gaussian(t, 0.12, 0.09) + // convex lateral deltoid cap
+        0.03 * Math.cos(theta * 2) * gaussian(t, 0.14, 0.09) + // anterior & posterior deltoid fullness
+        0.035 * Math.sin(theta) * gaussian(t, 0.35, 0.12); // anterior bicep peak
 
   if (splitT <= 0.02 || splitT >= 0.98 || upperMat === lowerMat) {
     const mat = splitT >= 0.98 ? upperMat : lowerMat;
-    const geo = loftClosedSplineTube(pts, 18, 12, armRadius, {
+    const geo = loftClosedSplineTube(pts, 20, 12, armRadius, {
       refNormal,
       targetEndNormal: handOutDir,
       twistStartU: 0.48,
       profileFn,
-      capBulgeStart: 0.3,
+      capBulgeStart: 0.38,
       capBulgeEnd: 0.16,
     });
     created.push(geo);
     parent.add(new THREE.Mesh(geo, mat));
   } else {
-    const upperGeo = loftClosedSplineTube(pts, 10, 12, armRadius, {
+    const upperGeo = loftClosedSplineTube(pts, 11, 12, armRadius, {
       refNormal,
       profileFn,
       tStart: 0,
       tEnd: Math.min(0.98, splitT + 0.02),
-      capBulgeStart: 0.3,
+      capBulgeStart: 0.38,
       capBulgeEnd: 0.12,
     });
     const lowerGeo = loftClosedSplineTube(pts, 10, 12, (t) => {
@@ -1243,8 +1270,8 @@ function createSculptedFeminineBodiceGeo(
   shoulderR: number,
   sweetheartCut = false
 ): THREE.BufferGeometry {
-  const segsR = 24;
-  const segsH = 14;
+  const segsR = 28;
+  const segsH = 20;
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
   const pos = geo.attributes.position;
@@ -1256,8 +1283,7 @@ function createSculptedFeminineBodiceGeo(
     const r = Math.hypot(px, pz);
     const t = Math.max(0, Math.min(1, (py - yBot) / (yTop - yBot)));
     if (r < 1e-4) {
-      // Gently crown the top neck-root center slightly so the upper shoulder dome stays convex
-      if (t > 0.99) pos.setXYZ(i, 0, py + (sweetheartCut ? -0.004 : 0.012), -0.004);
+      if (t > 0.99) pos.setXYZ(i, 0, py + (sweetheartCut ? -0.004 : 0.016), -0.004);
       continue;
     }
     const ux = px / r;
@@ -1269,29 +1295,43 @@ function createSculptedFeminineBodiceGeo(
       const k = smoothstep(0.0, 0.28, t);
       rx = THREE.MathUtils.lerp(waistR * 1.24, waistR, k);
       rz = THREE.MathUtils.lerp(waistR * 0.9, waistR * 0.7, k);
-    } else if (t < 0.72) {
-      const k = smoothstep(0.28, 0.72, t);
+    } else if (t < 0.68) {
+      const k = smoothstep(0.28, 0.68, t);
       rx = THREE.MathUtils.lerp(waistR, bustR, k);
       rz = THREE.MathUtils.lerp(waistR * 0.7, bustR * 0.74, k);
+    } else if (t < 0.87) {
+      // Broaden smoothly into full anatomical biacromial shoulder crest right at deltoid sockets
+      const k = smoothstep(0.68, 0.87, t);
+      rx = THREE.MathUtils.lerp(bustR, shoulderR * 1.05, k);
+      rz = THREE.MathUtils.lerp(bustR * 0.74, shoulderR * 0.57, k);
     } else {
-      const k = smoothstep(0.72, 1.0, t);
-      rx = THREE.MathUtils.lerp(bustR, shoulderR, k);
-      rz = THREE.MathUtils.lerp(bustR * 0.74, shoulderR * 0.54, k);
+      // Convex trapezius-clavicle shoulder yoke arching smoothly inward into the neck base (no flat cylinder rim!)
+      const u = (t - 0.87) / 0.13;
+      const dome = Math.pow(Math.max(0.0, 1.0 - u * u), 0.58);
+      const neckRx = sweetheartCut ? shoulderR * 0.72 : 0.068;
+      const neckRz = sweetheartCut ? shoulderR * 0.44 : 0.056;
+      rx = THREE.MathUtils.lerp(neckRx, shoulderR * 1.05, dome);
+      rz = THREE.MathUtils.lerp(neckRz, shoulderR * 0.57, dome);
     }
 
     let x = ux * rx * r;
     let y = py;
     let z = uz * rz * r;
 
-    // Anatomical domed shoulder slope: high at trapezius/neck root, sloping smoothly downward to deltoid sockets!
+    // Anatomical shoulder slope: elevated trapezius near neck, sloping gracefully (~16 deg) to rounded acromion!
     if (t > 0.74) {
       const topMask = smoothstep(0.74, 1.0, t);
-      const shoulderDrop = (0.036 * ux * ux + 0.013 * uz * uz) * topMask * r;
-      y -= shoulderDrop;
-      // Gently round the shoulder corner inward at very top rim so sleeves/arms blend seamlessly
-      const rimRound = smoothstep(0.88, 1.0, t);
-      x *= 1.0 - 0.08 * rimRound;
-      z *= 1.0 - 0.09 * rimRound;
+      const trapLift = gaussian(ux, 0, 0.42) * 0.015 * topMask;
+      const acromionSlope = (0.032 * ux * ux + 0.01 * uz * uz) * topMask * r;
+      y += trapLift - acromionSlope;
+    }
+
+    // Subtle anterior axillary fold (pectoral-to-shoulder bridge) & posterior scapular-deltoid tie-in
+    const axillaEnv = gaussian(t, 0.82, 0.075) * gaussian(Math.abs(ux), 0.86, 0.18) * r;
+    if (uz > 0.05) {
+      z += 0.0065 * axillaEnv * smoothstep(0.05, 0.55, uz);
+    } else if (uz < -0.05) {
+      z -= 0.0055 * axillaEnv * smoothstep(-0.05, -0.55, uz);
     }
 
     // Anatomical dual-mound bust contour + sternum valley + delto-pectoral hollow (+Z)
@@ -1301,14 +1341,13 @@ function createSculptedFeminineBodiceGeo(
       const sternum = gaussian(ux, 0, 0.14) * bustY;
       const fMask = smoothstep(0.1, 0.65, uz);
       z += (0.044 * bustY * mound - 0.011 * sternum) * fMask * r;
-      // Subtle ribcage taper under bust
       const underBust = gaussian(t, 0.36, 0.1) * fMask;
       z -= 0.0085 * underBust * r;
 
-      // Subtle collarbone (clavicle) ridge & delto-pectoral hollow near upper chest
-      const clav = gaussian(t, 0.9, 0.055) * gaussian(Math.abs(ux), 0.44, 0.28) * fMask;
-      const deltoPec = gaussian(t, 0.82, 0.075) * gaussian(Math.abs(ux), 0.78, 0.16) * fMask;
-      z += (0.007 * clav - 0.0045 * deltoPec) * r;
+      // Sculpted collarbone (clavicle) ridge & delto-pectoral hollow near upper chest
+      const clav = gaussian(t, 0.9, 0.05) * gaussian(Math.abs(ux), 0.46, 0.28) * fMask;
+      const deltoPec = gaussian(t, 0.82, 0.07) * gaussian(Math.abs(ux), 0.76, 0.15) * fMask;
+      z += (0.0075 * clav - 0.0045 * deltoPec) * r;
 
       // Curved sweetheart neckline dip on evening gown bodice
       if (sweetheartCut && t > 0.76) {
@@ -1316,7 +1355,6 @@ function createSculptedFeminineBodiceGeo(
         y -= dip;
       }
     } else if (uz < -0.1) {
-      // Natural lumbar curve, subtle scapula contours & spinal furrow down back
       const bMask = smoothstep(-0.1, -0.7, uz);
       const lumbar = gaussian(t, 0.3, 0.18) * bMask;
       const scap = gaussian(t, 0.74, 0.13) * gaussian(Math.abs(ux), 0.42, 0.24) * bMask;
@@ -1392,9 +1430,9 @@ function createSculptedSkirtGeo(
 }
 
 /**
- * Anatomically sculpted masculine tailored jacket/tuxedo/vest/overcoat torso with domed sloped
- * shoulders (no flat cylinder top!), sculpted pectoral chest, sternum valley, tapered waist,
- * back scapulae, Savile Row dinner-jacket lapel-V recess & cutaway front hem, and flared coat hem.
+ * Anatomically sculpted masculine tailored jacket/tuxedo/vest/overcoat torso with structured
+ * biacromial shoulder yoke, natural trapezius slope, sculpted pectoral chest, sternum valley,
+ * tapered waist, back scapulae, Savile Row dinner-jacket lapel-V recess & cutaway front hem.
  */
 function createSculptedMensTorsoGeo(
   yBot: number,
@@ -1405,8 +1443,8 @@ function createSculptedMensTorsoGeo(
   isOvercoat: boolean,
   isTuxedo = false
 ): THREE.BufferGeometry {
-  const segsR = 26;
-  const segsH = 16;
+  const segsR = 28;
+  const segsH = 22;
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
   const pos = geo.attributes.position;
@@ -1418,38 +1456,59 @@ function createSculptedMensTorsoGeo(
     const r = Math.hypot(px, pz);
     const t = Math.max(0, Math.min(1, (py - yBot) / (yTop - yBot)));
     if (r < 1e-4) {
-      if (t > 0.99) pos.setXYZ(i, 0, py + 0.014, -0.005);
+      if (t > 0.99) pos.setXYZ(i, 0, py + 0.018, -0.005);
       continue;
     }
     const ux = px / r;
     const uz = pz / r;
 
     const waistT = isOvercoat ? 0.56 : 0.34;
+    const shoulderPeakT = 0.87;
+    const shoulderBroadRx = chestRx * (isTuxedo || isOvercoat ? 1.055 : 1.03);
+    const shoulderBroadRz = chestRx * 0.65;
     let rx: number;
     let rz: number;
     if (t < waistT) {
       const k = smoothstep(0, waistT, t);
       rx = THREE.MathUtils.lerp(hemRx, waistRx, k);
       rz = THREE.MathUtils.lerp(hemRx * 0.78, waistRx * 0.71, k);
-    } else if (t < 0.85) {
-      const k = smoothstep(waistT, 0.85, t);
-      rx = THREE.MathUtils.lerp(waistRx, chestRx, k);
-      rz = THREE.MathUtils.lerp(waistRx * 0.71, chestRx * 0.66, k);
+    } else if (t < shoulderPeakT) {
+      const k = smoothstep(waistT, shoulderPeakT, t);
+      // Slight lateral latissimus V-taper broadening solidly into structured acromion shoulder line
+      rx = THREE.MathUtils.lerp(waistRx, shoulderBroadRx, Math.pow(k, 0.86));
+      rz = THREE.MathUtils.lerp(waistRx * 0.71, shoulderBroadRz, k);
     } else {
-      const k = smoothstep(0.85, 1.0, t);
-      rx = THREE.MathUtils.lerp(chestRx, chestRx * 0.76, k);
-      rz = THREE.MathUtils.lerp(chestRx * 0.66, chestRx * 0.48, k);
+      // Smooth convex Savile Row shoulder cap arching naturally along trapezius into collar root (no bottle-neck pinch!)
+      const u = (t - shoulderPeakT) / (1.0 - shoulderPeakT);
+      const dome = Math.pow(Math.max(0.0, 1.0 - u * u), 0.56);
+      rx = THREE.MathUtils.lerp(0.084, shoulderBroadRx, dome);
+      rz = THREE.MathUtils.lerp(0.068, shoulderBroadRz, dome);
     }
 
     let x = ux * rx * r;
     let y = py;
     let z = uz * rz * r;
 
-    // Anatomical domed shoulder slope: high at trapezius/collar root, sloping smoothly out to deltoids!
-    if (t > 0.78) {
-      const topMask = smoothstep(0.78, 1.0, t);
-      const shoulderDrop = (0.04 * ux * ux + 0.014 * uz * uz) * topMask * r;
-      y -= shoulderDrop;
+    // Structured anatomical shoulder slope: strong trapezius near collar, gentle ~14 deg slope out to crisp acromion caps
+    if (t > 0.76) {
+      const topMask = smoothstep(0.76, 1.0, t);
+      const trapLift = gaussian(ux, 0, 0.4) * 0.017 * topMask;
+      const shoulderDrop = (0.032 * ux * ux + 0.011 * uz * uz) * topMask * r;
+      // Subtle tailored shoulder pad elevation right at the lateral crest on jackets/tuxedos/overcoats
+      const padCrest =
+        (isTuxedo || isOvercoat ? 0.0085 : 0.005) *
+        gaussian(Math.abs(ux), 0.86, 0.16) *
+        gaussian(t, 0.88, 0.065) *
+        r;
+      y += trapLift - shoulderDrop + padCrest;
+    }
+
+    // Anterior pectoral-to-deltoid tie-in & posterior scapular-deltoid contour for seamless armhole transition
+    const axillaEnv = gaussian(t, 0.84, 0.075) * gaussian(Math.abs(ux), 0.86, 0.18) * r;
+    if (uz > 0.05) {
+      z += 0.0075 * axillaEnv * smoothstep(0.05, 0.55, uz);
+    } else if (uz < -0.05) {
+      z -= 0.0065 * axillaEnv * smoothstep(-0.05, -0.55, uz);
     }
 
     if (uz > 0.15) {
@@ -1477,7 +1536,6 @@ function createSculptedMensTorsoGeo(
         }
       }
     } else if (uz < -0.15) {
-      // Subtle scapula fullness, dorsal spine hollow, tailored back waist taper & subtle center vent
       const backMask = smoothstep(-0.15, -0.7, uz);
       const scap = gaussian(t, 0.74, 0.14) * gaussian(Math.abs(ux), 0.44, 0.26) * backMask;
       const spine = gaussian(ux, 0, 0.15) * smoothstep(waistT, 0.88, t) * backMask;
@@ -2724,6 +2782,25 @@ export function createPeopleGenerator(
   // Non-primitive sculpted continuous Head + Face + Jaw + Neck/Trapezius/Clavicle & sculpted anatomical Ears
   const headFemGeo = regGeo(createSculptedMannequinHeadGeo(true));
   const headMascGeo = regGeo(createSculptedMannequinHeadGeo(false));
+  const headFemLodGeo = regGeo(createSculptedMannequinHeadGeo(true, true));
+  const headMascLodGeo = regGeo(createSculptedMannequinHeadGeo(false, true));
+  const lodHairCapGeo = regGeo(new THREE.SphereGeometry(0.088, 10, 7));
+  const lodFemTorsoGeo = regGeo(new THREE.CylinderGeometry(0.145, 0.115, 0.42, 10, 1));
+  const lodMascTorsoGeo = regGeo(new THREE.CylinderGeometry(0.195, 0.155, 0.56, 10, 1));
+  const lodOvercoatTorsoGeo = regGeo(new THREE.CylinderGeometry(0.205, 0.245, 0.96, 10, 1));
+  const lodGownSkirtGeo = regGeo(new THREE.CylinderGeometry(0.125, 0.31, 1.03, 10, 1));
+  const lodDaySkirtGeo = regGeo(new THREE.CylinderGeometry(0.125, 0.26, 0.68, 10, 1));
+  const lodPelvisGeo = regGeo(new THREE.CylinderGeometry(0.155, 0.165, 0.22, 10, 1));
+  const lodShoeGeo = regGeo(new THREE.BoxGeometry(0.085, 0.065, 0.205));
+  const lodTopHatCrownGeo = regGeo(new THREE.CylinderGeometry(0.084, 0.08, 0.15, 8));
+  const lodTopHatBrimGeo = regGeo(new THREE.CylinderGeometry(0.125, 0.125, 0.018, 10));
+  const lodFedoraCrownGeo = regGeo(new THREE.CylinderGeometry(0.09, 0.1, 0.11, 8));
+  const lodFedoraBrimGeo = regGeo(new THREE.CylinderGeometry(0.16, 0.16, 0.018, 10));
+  const lodStrawBrimGeo = regGeo(new THREE.CylinderGeometry(0.23, 0.23, 0.018, 10));
+  const lodHardHatGeo = regGeo(new THREE.SphereGeometry(0.122, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.56));
+  const lodHardHatBrimGeo = regGeo(new THREE.CylinderGeometry(0.138, 0.145, 0.016, 10));
+  const lodCapGeo = regGeo(new THREE.SphereGeometry(0.105, 8, 6));
+  const lodCaneGeo = regGeo(new THREE.CylinderGeometry(0.013, 0.011, 0.9, 5));
   const earLGeo = regGeo(createSculptedEarGeo(1));
   const earRGeo = regGeo(createSculptedEarGeo(-1));
 
@@ -4543,13 +4620,324 @@ export function createPeopleGenerator(
     const parts = bakeGroupToParts(root, regGeo);
     for (let i = 0; i < tmpPoseGeos.length; i++) tmpPoseGeos[i].dispose();
 
+    // 6. Build ultra-lightweight (~750-950 tri) pose- and wardrobe-matched 1-block distance LOD
+    const lodParts = buildLodParts(style, poseNum, vb);
+
     const template: CachedPersonTemplate = {
       parts,
+      lodParts,
       shadowSpecs: bakedShadowSpecs,
       letterOffset: new THREE.Vector3(...pose.letterOffset),
     };
     cache.set(cacheKey, template);
     return template;
+  }
+
+  /**
+   * Builds a frugal (~750-950 triangle) pose-accurate, color-matched distance LOD silhouette
+   * used automatically when a standing person is >= 1 city block (70 m) from the camera.
+   */
+  function buildLodParts(
+    style: PersonStyle,
+    poseNum: number,
+    vb: number
+  ): BakedStaticPart[] {
+    const pose = POSES[poseNum];
+    const root = new THREE.Group();
+    const bodyRoot = new THREE.Group();
+    root.add(bodyRoot);
+    const torsoPivot = new THREE.Group();
+    const headPivot = new THREE.Group();
+    const tmpGeos: THREE.BufferGeometry[] = [];
+
+    const isFeminine =
+      style === 'gown' ||
+      style === 'midtown_woman' ||
+      style === 'country_woman' ||
+      style === 'industrial_woman';
+    const hairPaletteFem = [mats.hairDark, mats.hairBlonde, mats.hairChestnut, mats.hairDark];
+    const hairPaletteMasc = [mats.hairDark, mats.hairChestnut, mats.hairDark, mats.hairBlonde];
+    const hairMat = isFeminine ? hairPaletteFem[vb] : hairPaletteMasc[vb];
+
+    let torsoMat: THREE.Material = mats.tuxedoWool;
+    let lowerMat: THREE.Material = mats.tuxedoWool;
+    let armMat: THREE.Material = mats.tuxedoWool;
+    let legMat: THREE.Material = mats.tuxedoWool;
+    let shoeMat: THREE.Material = mats.leatherBlack;
+    let isOvercoat = false;
+    let wearsSkirt = false;
+
+    if (style === 'gown') {
+      const gownMats = [mats.gownEmerald, mats.gownGold, mats.gownSapphire, mats.velvetCrimson];
+      torsoMat = gownMats[vb];
+      lowerMat = gownMats[vb];
+      armMat = vb % 2 === 0 ? mats.silkIvory : mats.tuxedoWool;
+      shoeMat = gownMats[vb];
+      wearsSkirt = true;
+    } else if (style === 'midtown_woman' || style === 'country_woman') {
+      const isMid = style === 'midtown_woman';
+      const dressMats = isMid
+        ? [mats.midtownClaret, mats.midtownNavy, mats.midtownSage, mats.midtownCamel]
+        : [mats.countryCalico, mats.countryDenim, mats.countryFlannel, mats.countryChambray];
+      const blouseMats = isMid
+        ? [mats.silkIvory, mats.midtownCamel, mats.silkIvory, mats.midtownClaret]
+        : [mats.countryApron, mats.countryChambray, mats.countryApron, mats.countryFlannel];
+      lowerMat = dressMats[vb];
+      torsoMat = isMid && vb % 2 === 0 ? lowerMat : blouseMats[vb];
+      armMat = isMid ? torsoMat : mats.porcelainSkin;
+      legMat = isMid ? mats.porcelainSkin : mats.tuxedoWool;
+      shoeMat = isMid ? (vb % 2 === 0 ? mats.leatherBlack : mats.leatherBrown) : mats.leatherBrown;
+      wearsSkirt = true;
+    } else if (style === 'industrial_woman') {
+      const coverallMats = [
+        mats.industrialCoverall,
+        mats.industrialOlive,
+        mats.industrialCharcoal,
+        mats.countryDenim,
+      ];
+      const shirtMats = [
+        mats.countryChambray,
+        mats.industrialOlive,
+        mats.countryApron,
+        mats.industrialCoverall,
+      ];
+      lowerMat = coverallMats[vb];
+      torsoMat = shirtMats[vb];
+      armMat = vb === 1 ? mats.leatherBrown : torsoMat;
+      legMat = vb === 2 ? mats.tuxedoWool : lowerMat;
+      shoeMat = vb % 2 === 0 ? mats.leatherBlack : mats.leatherBrown;
+      wearsSkirt = vb === 2;
+    } else if (style === 'industrial_man') {
+      const coverallMats = [
+        mats.industrialCoverall,
+        mats.industrialCharcoal,
+        mats.industrialOlive,
+        mats.countryDenim,
+      ];
+      const topMats = [
+        mats.industrialCoverall,
+        mats.countryChambray,
+        mats.industrialOlive,
+        mats.industrialCharcoal,
+      ];
+      torsoMat = vb === 0 ? mats.leatherBrown : topMats[vb];
+      lowerMat = coverallMats[vb];
+      armMat = topMats[vb];
+      legMat = lowerMat;
+      shoeMat = vb % 2 === 0 ? mats.leatherBlack : mats.leatherBrown;
+    } else {
+      const isTux = style === 'tuxedo';
+      const isMid = style === 'midtown_man';
+      const isCountry = style === 'country_man';
+      isOvercoat = isMid && vb % 2 === 1;
+      const midtownSuitMats = [mats.midtownTweed, mats.midtownCamel, mats.midtownNavy, mats.midtownTweed];
+      const countryShirtMats = [mats.countryFlannel, mats.countryChambray, mats.countryApron, mats.countryFlannel];
+      torsoMat = isTux
+        ? vb % 2 === 0
+          ? mats.tuxedoWool
+          : mats.carSedanDark
+        : isMid
+          ? midtownSuitMats[vb]
+          : countryShirtMats[vb];
+      lowerMat = isTux
+        ? torsoMat
+        : isMid
+          ? vb === 1
+            ? mats.midtownTweed
+            : torsoMat
+          : isCountry && vb % 2 === 0
+            ? mats.countryDenim
+            : mats.midtownTweed;
+      armMat = torsoMat;
+      legMat = lowerMat;
+      shoeMat = isTux || (isMid && vb % 2 === 0) ? mats.leatherBlack : mats.leatherBrown;
+    }
+
+    // Pose skeleton
+    if (style === 'gown') {
+      bodyRoot.rotation.set(0, 0, 0);
+      torsoPivot.rotation.set(pose.bodyTiltX, pose.torsoTwistY, pose.bodyTiltZ);
+      torsoPivot.position.set(0, 1.02, 0);
+    } else {
+      bodyRoot.rotation.set(pose.bodyTiltX, 0, pose.bodyTiltZ);
+      torsoPivot.rotation.set(0, pose.torsoTwistY, 0);
+      torsoPivot.position.set(0, isFeminine ? 1.0 : 0.96, 0);
+    }
+    bodyRoot.add(torsoPivot);
+
+    // Lower body (skirt or pelvis + simplified legs/shoes)
+    if (style === 'gown') {
+      const sk = new THREE.Mesh(lodGownSkirtGeo, lowerMat);
+      sk.position.set(0, 0.52, 0);
+      sk.scale.set(1.0, 1.0, 0.82);
+      bodyRoot.add(sk);
+    } else {
+      if (wearsSkirt) {
+        const sk = new THREE.Mesh(lodDaySkirtGeo, lowerMat);
+        sk.position.set(0, 0.69, 0);
+        sk.scale.set(1.0, 1.0, 0.78);
+        bodyRoot.add(sk);
+      } else {
+        const pelv = new THREE.Mesh(lodPelvisGeo, lowerMat);
+        pelv.position.set(0, 0.91, 0);
+        pelv.scale.set(isFeminine ? 0.92 : 1.0, 1.0, 0.76);
+        bodyRoot.add(pelv);
+      }
+      const legScale = !isFeminine || (style === 'industrial_woman' && vb !== 2) ? 1.0 : 0.65;
+      const hipX = isFeminine ? 0.092 : 0.1;
+      for (const side of [1, -1] as const) {
+        const thRot = side === 1 ? pose.thighLRot : pose.thighRRot;
+        const shRot = side === 1 ? pose.shinLRot : pose.shinRRot;
+        const tG = new THREE.Group();
+        tG.position.set(side * hipX, 0.88, 0);
+        tG.rotation.set(thRot[0] * legScale, thRot[1], thRot[2] * legScale);
+        const sG = new THREE.Group();
+        sG.position.set(0, -0.43, 0);
+        sG.rotation.set(shRot[0] * legScale, shRot[1], shRot[2]);
+        const legGeo = new THREE.CylinderGeometry(
+          isFeminine && wearsSkirt ? 0.048 : 0.068,
+          isFeminine && wearsSkirt ? 0.036 : 0.052,
+          0.44,
+          6
+        );
+        const shinGeo = new THREE.CylinderGeometry(
+          isFeminine && wearsSkirt ? 0.042 : 0.058,
+          isFeminine && wearsSkirt ? 0.028 : 0.045,
+          0.43,
+          6
+        );
+        tmpGeos.push(legGeo, shinGeo);
+        const legCyl = new THREE.Mesh(legGeo, legMat);
+        legCyl.position.y = -0.21;
+        const shinCyl = new THREE.Mesh(shinGeo, legMat);
+        shinCyl.position.y = -0.21;
+        const shoe = new THREE.Mesh(lodShoeGeo, shoeMat);
+        shoe.position.set(0, -0.42, 0.045);
+        tG.add(legCyl, sG);
+        sG.add(shinCyl, shoe);
+        bodyRoot.add(tG);
+      }
+    }
+
+    // Torso
+    const tMesh = new THREE.Mesh(
+      isOvercoat ? lodOvercoatTorsoGeo : isFeminine ? lodFemTorsoGeo : lodMascTorsoGeo,
+      torsoMat
+    );
+    tMesh.position.set(0, isOvercoat ? 0.08 : isFeminine ? 0.21 : 0.26, 0);
+    tMesh.scale.set(1.0, 1.0, 0.68);
+    torsoPivot.add(tMesh);
+
+    // Low-poly posed arms (6-sided, 2 segments per arm)
+    const shX = isFeminine ? 0.175 : 0.21;
+    const shY = isFeminine ? 0.365 : 0.425;
+    for (const side of [1, -1] as const) {
+      const aRot = side === 1 ? pose.armLRot : pose.armRRot;
+      const fRot = side === 1 ? pose.forearmLRot : pose.forearmRRot;
+      const aG = new THREE.Group();
+      aG.position.set(side * shX, shY, 0);
+      aG.rotation.set(...aRot);
+      const fG = new THREE.Group();
+      fG.position.set(0, isFeminine ? -0.26 : -0.28, 0);
+      fG.rotation.set(...fRot);
+      const uGeo = new THREE.CylinderGeometry(isFeminine ? 0.042 : 0.055, isFeminine ? 0.034 : 0.045, isFeminine ? 0.27 : 0.29, 6);
+      const lGeo = new THREE.CylinderGeometry(isFeminine ? 0.034 : 0.044, isFeminine ? 0.025 : 0.034, isFeminine ? 0.27 : 0.29, 6);
+      tmpGeos.push(uGeo, lGeo);
+      const uMesh = new THREE.Mesh(uGeo, armMat);
+      uMesh.position.y = -0.135;
+      const lMesh = new THREE.Mesh(lGeo, armMat);
+      lMesh.position.y = -0.135;
+      aG.add(uMesh, fG);
+      fG.add(lMesh);
+      torsoPivot.add(aG);
+    }
+
+    // Low-poly UV-aligned head+neck + hair cap + hat silhouette
+    headPivot.position.set(0, isFeminine ? 0.488 : 0.545, 0.012);
+    headPivot.rotation.set(...pose.headRot);
+    torsoPivot.add(headPivot);
+
+    const posedLodHead = createPosedMannequinHeadGeo(
+      isFeminine ? headFemLodGeo : headMascLodGeo,
+      headPivot.position,
+      headPivot.rotation
+    );
+    tmpGeos.push(posedLodHead);
+    torsoPivot.add(
+      new THREE.Mesh(posedLodHead, isFeminine ? mats.porcelainFaceFem : mats.porcelainFaceMasc)
+    );
+
+    const hairCap = new THREE.Mesh(lodHairCapGeo, hairMat);
+    hairCap.position.set(0, isFeminine ? 0.1 : 0.105, -0.022);
+    hairCap.scale.set(0.96, 1.04, 1.08);
+    headPivot.add(hairCap);
+
+    // Style-accurate hat silhouette
+    if (style === 'tuxedo' && vb % 2 === 0) {
+      const brim = new THREE.Mesh(lodTopHatBrimGeo, mats.tuxedoSatin);
+      brim.position.set(0, 0.165, -0.01);
+      const crown = new THREE.Mesh(lodTopHatCrownGeo, mats.tuxedoSatin);
+      crown.position.set(0, 0.24, -0.01);
+      headPivot.add(brim, crown);
+    } else if ((style === 'tuxedo' && vb % 2 === 1) || (style === 'midtown_man' && vb !== 2)) {
+      const hMat = style === 'tuxedo' ? mats.tuxedoWool : torsoMat;
+      const brim = new THREE.Mesh(lodFedoraBrimGeo, hMat);
+      brim.position.set(0, 0.158, -0.01);
+      const crown = new THREE.Mesh(lodFedoraCrownGeo, hMat);
+      crown.position.set(0, 0.21, -0.01);
+      headPivot.add(brim, crown);
+    } else if ((style === 'country_woman' || style === 'country_man') && vb !== 3) {
+      const brim = new THREE.Mesh(lodStrawBrimGeo, mats.countryStraw);
+      brim.position.set(0, 0.152, -0.012);
+      const crown = new THREE.Mesh(lodFedoraCrownGeo, mats.countryStraw);
+      crown.position.set(0, 0.205, -0.012);
+      headPivot.add(brim, crown);
+    } else if (
+      (style === 'industrial_man' && (vb === 0 || vb === 2)) ||
+      (style === 'industrial_woman' && vb === 1)
+    ) {
+      const hMat =
+        style === 'industrial_man' && vb === 0
+          ? mats.industrialHelmetSteel
+          : mats.industrialHelmetAmber;
+      const dome = new THREE.Mesh(lodHardHatGeo, hMat);
+      dome.position.set(0, 0.135, -0.01);
+      const brim = new THREE.Mesh(lodHardHatBrimGeo, hMat);
+      brim.position.set(0, 0.135, -0.005);
+      headPivot.add(dome, brim);
+    } else if (style === 'industrial_woman' && (vb === 0 || vb === 2)) {
+      const kMat = vb === 0 ? mats.industrialSafetyRed : mats.industrialCoverall;
+      const wrap = new THREE.Mesh(lodCapGeo, kMat);
+      wrap.position.set(0, 0.125, -0.014);
+      headPivot.add(wrap);
+    } else if (style === 'industrial_man' && vb === 3) {
+      const beanie = new THREE.Mesh(lodCapGeo, mats.industrialCoverall);
+      beanie.position.set(0, 0.135, -0.012);
+      headPivot.add(beanie);
+    } else if (style === 'midtown_woman') {
+      const hat = new THREE.Mesh(lodCapGeo, lowerMat);
+      hat.scale.set(1.22, 0.52, 1.18);
+      hat.position.set(0.01, 0.162, -0.014);
+      headPivot.add(hat);
+    }
+
+    if (style === 'tuxedo') {
+      const cane = new THREE.Mesh(lodCaneGeo, mats.mahoganyWood);
+      cane.position.set(-0.295, 0.45, 0.16);
+      root.add(cane);
+    }
+
+    // Ground cleanly to y = 0
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+    if (Number.isFinite(box.min.y)) {
+      bodyRoot.position.y -= box.min.y;
+      root.updateMatrixWorld(true);
+    }
+
+    const lodParts = bakeGroupToParts(root, regGeo);
+    for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    return lodParts;
   }
 
   const PIECE_MASS: Record<PersonPieceKind, number> = {
@@ -4745,12 +5133,24 @@ export function createPeopleGenerator(
   ): BuiltPerson {
     const tpl = getOrBuildTemplate(style, poseIdx, Math.abs(variantSeed) % 4);
     const group = new THREE.Group();
+    const highDetailGroup = new THREE.Group();
     for (let i = 0; i < tpl.parts.length; i++) {
       const part = tpl.parts[i];
       const mesh = new THREE.Mesh(part.geo, part.mat);
       mesh.receiveShadow = true;
-      group.add(mesh);
+      highDetailGroup.add(mesh);
     }
+
+    const lodGroup = new THREE.Group();
+    lodGroup.visible = false;
+    for (let i = 0; i < tpl.lodParts.length; i++) {
+      const part = tpl.lodParts[i];
+      const mesh = new THREE.Mesh(part.geo, part.mat);
+      mesh.receiveShadow = true;
+      lodGroup.add(mesh);
+    }
+
+    group.add(highDetailGroup, lodGroup);
 
     const shadowSpecs: PersonShadowSpec[] = tpl.shadowSpecs.map((s) => ({
       parent: group,
@@ -4761,6 +5161,8 @@ export function createPeopleGenerator(
 
     return {
       group,
+      highDetailGroup,
+      lodGroup,
       letterOffset: tpl.letterOffset.clone(),
       shadowSpecs,
     };

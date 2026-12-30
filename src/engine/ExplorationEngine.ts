@@ -7401,6 +7401,7 @@ export class ExplorationEngine {
         }
       }
     }
+    peopleShatter.updateLod(this.camera.position.x, this.camera.position.z);
     peopleShatter.update(delta, this.city.getGroundHeightAt, this.city.getCollidersNear);
 
     const undergroundFactor = 1 - playerOpenAirFactor;
