@@ -1222,26 +1222,310 @@ export function createIndustrialComplexGenerator(
       colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, w * 0.5, d * 0.5, baseY + rackH, baseY));
     };
 
-    const addSmokestack = (px: number, pz: number, rBot: number, rTop: number, h: number, brick: boolean) => {
-      // Heavy concrete/brick octagonal-feeling plinth
+    const addSmokestack = (
+      px: number,
+      pz: number,
+      rBot: number,
+      rTop: number,
+      h: number,
+      brick: boolean,
+      ladderFace: 'N' | 'S' | 'E' | 'W' = 'W',
+      stackTag = 'stack'
+    ) => {
+      // Heavy concrete/brick square plinth (y = 0.14..3.34)
+      const yBase = 0.14;
       const baseH = 3.2;
-      addSolidBox(rBot * 2.4, baseH, rBot * 2.4, px, 0.14, pz, brick ? mats.darkBrick : industrialConcreteMat, {
+      const plinthHalf = rBot * 1.2;
+      addSolidBox(plinthHalf * 2, baseH, plinthHalf * 2, px, yBase, pz, brick ? mats.darkBrick : industrialConcreteMat, {
         refU: 8,
         addSky: true,
       });
+      const shaftBotY = yBase + baseH;
       const shaftH = h - baseH;
-      const shaftCy = 0.14 + baseH + shaftH * 0.5;
-      addCyl(rTop, rBot, shaftH, 10, px, shaftCy, pz, brick ? mats.darkBrick : blastSteelMat);
-      // Reinforcing iron bands & flared rim crown
+      const shaftCy = shaftBotY + shaftH * 0.5;
+      addCyl(rTop, rBot, shaftH, 12, px, shaftCy, pz, brick ? mats.darkBrick : blastSteelMat);
+      // Reinforcing iron bands & flared soot-blackened rim crown
       for (let f = 0.22; f <= 0.88; f += 0.22) {
         const rr = THREE.MathUtils.lerp(rBot, rTop, f) + 0.08;
-        addCyl(rr, rr, 0.32, 10, px, 0.14 + baseH + shaftH * f, pz, structSteelMat);
+        addCyl(rr, rr, 0.32, 12, px, shaftBotY + shaftH * f, pz, structSteelMat);
       }
-      addCyl(rTop + 0.28, rTop + 0.06, 0.85, 10, px, 0.14 + h - 0.35, pz, mats.sootConcrete);
-      // Watertight tapered prism shadow caster
+      addCyl(rTop + 0.28, rTop + 0.06, 0.85, 12, px, yBase + h - 0.35, pz, mats.sootConcrete);
+
+      // Upper 360° cantilevered steel inspection catwalk gallery just below the flared crown rim
+      const deckY = yBase + h - 2.2;
+      const fDeck = THREE.MathUtils.clamp((deckY - shaftBotY) / shaftH, 0, 1);
+      const rShaftDeck = THREE.MathUtils.lerp(rBot, rTop, fDeck);
+      const rDeckOut = rShaftDeck + 1.48;
+      const rRail = rDeckOut - 0.06;
+
+      const isNS = ladderFace === 'N' || ladderFace === 'S';
+      const out = ladderFace === 'E' || ladderFace === 'S' ? 1 : -1;
+      const nx = isNS ? 0 : out;
+      const nz = isNS ? out : 0;
+      const tx = isNS ? 1 : 0;
+      const tz = isNS ? 0 : 1;
+      const kGate = ladderFace === 'E' ? 0 : ladderFace === 'S' ? 3 : ladderFace === 'W' ? 6 : 9;
+
+      // Single-piece 330° 12-sided annular steel catwalk deck (zero coplanars, crisp 30° open ladder hatch at kGate!)
+      const deckShape = new THREE.Shape();
+      for (let si = 0; si <= 11; si++) {
+        const a = (kGate + 0.5 + si) * (Math.PI / 6);
+        const x = Math.cos(a) * rDeckOut;
+        const y = Math.sin(a) * rDeckOut;
+        if (si === 0) deckShape.moveTo(x, y);
+        else deckShape.lineTo(x, y);
+      }
+      for (let si = 11; si >= 0; si--) {
+        const a = (kGate + 0.5 + si) * (Math.PI / 6);
+        deckShape.lineTo(Math.cos(a) * (rShaftDeck - 0.08), Math.sin(a) * (rShaftDeck - 0.08));
+      }
+      deckShape.closePath();
+      const deckGeo = new THREE.ExtrudeGeometry(deckShape, { depth: 0.14, bevelEnabled: false });
+      deckGeo.rotateX(Math.PI * 0.5); // maps (sx, sy, 0..0.14) -> (sx, 0..-0.14, sy), preserving CCW outward winding!
+      tmpGeos.push(deckGeo);
+      const deckMesh = new THREE.Mesh(deckGeo, structSteelMat);
+      deckMesh.position.set(px, deckY, pz);
+      deckMesh.receiveShadow = true;
+      bakeGroup.add(deckMesh);
+
+      // 12 radial steel knee-brace corbel brackets supporting the catwalk deck from the chimney shaft
+      for (let k = 0; k < 12; k++) {
+        const a = (k + 0.5) * (Math.PI / 6);
+        const cosA = Math.cos(a);
+        const sinA = Math.sin(a);
+        const brIn = rShaftDeck - 0.06;
+        const brOut = rDeckOut - 0.14;
+        const brSpan = brOut - brIn;
+        const brDrop = 1.05;
+        const brLen = Math.hypot(brSpan, brDrop);
+        const brMidR = (brIn + brOut) * 0.5;
+        const brPitch = Math.atan2(brDrop, brSpan);
+        const bg = new THREE.BoxGeometry(brLen, 0.08, 0.08);
+        bg.rotateZ(brPitch);
+        bg.rotateY(-a);
+        tmpGeos.push(bg);
+        const bm = new THREE.Mesh(bg, structSteelMat);
+        bm.position.set(px + cosA * brMidR, deckY - 0.14 - brDrop * 0.5, pz + sinA * brMidR);
+        bm.receiveShadow = true;
+        bakeGroup.add(bm);
+      }
+
+      // Yellow safety coaming stripes flanking both radial edges of the 30° ladder hatch (proud of deckY -> zero coplanar!)
+      for (const edgeOff of [-0.5, 0.5] as const) {
+        const aEdge = (kGate + edgeOff) * (Math.PI / 6);
+        const stripLen = rDeckOut - rShaftDeck - 0.14;
+        const stripMidR = (rShaftDeck + rDeckOut) * 0.5;
+        const tanOff = edgeOff > 0 ? 0.06 : -0.06;
+        addBox(
+          stripLen,
+          0.03,
+          0.11,
+          px + Math.cos(aEdge) * stripMidR - Math.sin(aEdge) * tanOff,
+          deckY + 0.015,
+          pz + Math.sin(aEdge) * stripMidR + Math.cos(aEdge) * tanOff,
+          mats.subwaySafetyYellow,
+          2,
+          0,
+          -aEdge,
+          0
+        );
+      }
+
+      // Full 360° 12-sided steel perimeter safety railing around the outer catwalk edge
+      for (let k = 0; k < 12; k++) {
+        const a0 = (k - 0.5) * (Math.PI / 6);
+        const a1 = (k + 0.5) * (Math.PI / 6);
+        const x0 = px + rRail * Math.cos(a0);
+        const z0 = pz + rRail * Math.sin(a0);
+        const x1 = px + rRail * Math.cos(a1);
+        const z1 = pz + rRail * Math.sin(a1);
+        const mx = (x0 + x1) * 0.5;
+        const mz = (z0 + z1) * 0.5;
+        const segLen = Math.hypot(x1 - x0, z1 - z0);
+        const ry = Math.atan2(-(z1 - z0), x1 - x0);
+        addBox(segLen, 0.055, 0.055, mx, deckY + 1.02, mz, structSteelMat, 2, 0, ry, 0);
+        addBox(segLen, 0.045, 0.045, mx, deckY + 0.52, mz, structSteelMat, 2, 0, ry, 0);
+        addBox(0.055, 1.02, 0.055, x0, deckY + 0.51, z0, structSteelMat, 2);
+        colliders.push(
+          localRotatedBoxToWorldOBB(cx + mx, cz + mz, ry, 0, 0, segLen * 0.5, 0.12, deckY + 1.35, deckY - 0.1)
+        );
+      }
+
+      // Tapered climbable caged steel chimney ladder hugging the shaft from ground pad up through the catwalk hatch!
+      const rLadBot = plinthHalf + 0.16;
+      const rLadTop = rShaftDeck + 0.24;
+      const ladSpanY = deckY - yBase;
+      const ladDr = rLadTop - rLadBot;
+      const ladRailLen = Math.hypot(ladDr, ladSpanY);
+      const ladTiltRx = isNS ? Math.atan2(nz * ladDr, ladSpanY) : 0;
+      const ladTiltRz = isNS ? 0 : -Math.atan2(nx * ladDr, ladSpanY);
+      const ladMidR = (rLadBot + rLadTop) * 0.5;
+      const railHalf = 0.28;
+
+      // Twin tapered vertical side rails + upper hatch grab handles anchored cleanly into the upper chimney wall
+      for (const sgn of [-1, 1] as const) {
+        addBox(
+          0.06,
+          ladRailLen,
+          0.06,
+          px + nx * ladMidR + tx * sgn * railHalf,
+          yBase + ladSpanY * 0.5,
+          pz + nz * ladMidR + tz * sgn * railHalf,
+          structSteelMat,
+          2,
+          ladTiltRx,
+          0,
+          ladTiltRz
+        );
+        // Vertical grab-handle extensions above deckY + inward tie-back bars into the brick shaft (leaving catwalk sides 100% open!)
+        addBox(
+          0.06,
+          1.05,
+          0.06,
+          px + nx * rLadTop + tx * sgn * railHalf,
+          deckY + 0.525,
+          pz + nz * rLadTop + tz * sgn * railHalf,
+          structSteelMat,
+          2
+        );
+        const tieLen = rLadTop - rShaftDeck + 0.12;
+        addBox(
+          isNS ? 0.055 : tieLen,
+          0.055,
+          isNS ? tieLen : 0.055,
+          px + nx * (rLadTop - tieLen * 0.5) + tx * sgn * railHalf,
+          deckY + 1.02,
+          pz + nz * (rLadTop - tieLen * 0.5) + tz * sgn * railHalf,
+          structSteelMat,
+          2
+        );
+      }
+
+      // Steel ladder rungs every 0.40m locked cleanly onto the tapered side rails
+      for (let ry = yBase + 0.42; ry <= deckY - 0.08; ry += 0.40) {
+        const f = (ry - yBase) / ladSpanY;
+        const rAtY = THREE.MathUtils.lerp(rLadBot, rLadTop, f);
+        addBox(
+          isNS ? railHalf * 2 : 0.045,
+          0.045,
+          isNS ? 0.045 : railHalf * 2,
+          px + nx * rAtY,
+          ry,
+          pz + nz * rAtY,
+          structSteelMat,
+          2
+        );
+      }
+
+      // Horizontal wall standoff anchor brackets every 3.4m tying rails into plinth & tapered shaft
+      for (let by = yBase + 1.8; by <= deckY - 0.4; by += 3.4) {
+        const f = (by - yBase) / ladSpanY;
+        const rAtY = THREE.MathUtils.lerp(rLadBot, rLadTop, f);
+        const rWallAtY =
+          by <= shaftBotY
+            ? plinthHalf
+            : THREE.MathUtils.lerp(rBot, rTop, THREE.MathUtils.clamp((by - shaftBotY) / shaftH, 0, 1));
+        const bLen = Math.max(0.18, rAtY - rWallAtY + 0.12);
+        for (const sgn of [-1, 1] as const) {
+          addBox(
+            isNS ? 0.05 : bLen,
+            0.05,
+            isNS ? bLen : 0.05,
+            px + nx * (rAtY - bLen * 0.5) + tx * sgn * railHalf,
+            by,
+            pz + nz * (rAtY - bLen * 0.5) + tz * sgn * railHalf,
+            structSteelMat,
+            2
+          );
+        }
+      }
+
+      // Open-back tapered yellow safety cage hoops + 3 tapered vertical cage stringers (terminating cleanly beneath catwalk deck!)
+      const cageHalf = 0.44;
+      const cageDepth = 0.72;
+      const cageBotY = yBase + 2.8;
+      const cageTopY = deckY - 0.22;
+      if (cageTopY > cageBotY + 1.0) {
+        for (let hy = cageBotY; hy <= cageTopY + 0.05; hy += 1.85) {
+          const f = (hy - yBase) / ladSpanY;
+          const rAtY = THREE.MathUtils.lerp(rLadBot, rLadTop, f);
+          for (const sgn of [-1, 1] as const) {
+            addBox(
+              isNS ? 0.045 : cageDepth,
+              0.045,
+              isNS ? cageDepth : 0.045,
+              px + nx * (rAtY + cageDepth * 0.5) + tx * sgn * cageHalf,
+              hy,
+              pz + nz * (rAtY + cageDepth * 0.5) + tz * sgn * cageHalf,
+              mats.subwaySafetyYellow,
+              2
+            );
+          }
+          addBox(
+            isNS ? cageHalf * 2 + 0.045 : 0.045,
+            0.045,
+            isNS ? 0.045 : cageHalf * 2 + 0.045,
+            px + nx * (rAtY + cageDepth),
+            hy,
+            pz + nz * (rAtY + cageDepth),
+            mats.subwaySafetyYellow,
+            2
+          );
+        }
+        const fBot = (cageBotY - yBase) / ladSpanY;
+        const fTop = (cageTopY - yBase) / ladSpanY;
+        const rCageMid = THREE.MathUtils.lerp(rLadBot, rLadTop, (fBot + fTop) * 0.5) + cageDepth;
+        const cageSpanY = cageTopY - cageBotY;
+        const cageStrLen = Math.hypot(ladDr * (fTop - fBot), cageSpanY);
+        for (const tOff of [-cageHalf, 0, cageHalf]) {
+          addBox(
+            0.04,
+            cageStrLen,
+            0.04,
+            px + nx * rCageMid + tx * tOff,
+            (cageBotY + cageTopY) * 0.5,
+            pz + nz * rCageMid + tz * tOff,
+            structSteelMat,
+            2,
+            ladTiltRx,
+            0,
+            ladTiltRz
+          );
+        }
+      }
+
+      // Walkable catwalk floor & tapered two-tier shaft colliders (narrow octagonal core at deckY so player walks 360° freely!)
+      floors.push({ minX: px - rDeckOut, maxX: px + rDeckOut, minZ: pz - rDeckOut, maxZ: pz + rDeckOut, y: deckY });
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, rBot * 1.05, rBot * 1.05, deckY - 0.14, yBase));
+      const upperCoreHalf = rShaftDeck * 0.96;
+      colliders.push(localRotatedBoxToWorldOBB(cx + px, cz + pz, 0, 0, 0, upperCoreHalf, upperCoreHalf, yBase + h + 0.5, deckY - 0.14));
+      colliders.push(localRotatedBoxToWorldOBB(cx + px, cz + pz, Math.PI * 0.25, 0, 0, upperCoreHalf, upperCoreHalf, yBase + h + 0.5, deckY - 0.14));
+
+      // Watertight tapered prism shadow caster for chimney shaft + annular crown deck caster
       pushStaticPrismCaster(staticCasters, unitTaperStackOccluder, cx, cz, 0, px, shaftCy, pz, rBot, shaftH, rBot);
-      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, px, pz, rBot * 1.15, rBot * 1.15, 0.14 + h, 0.14));
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, rBot * 1.1, rBot * 1.1, 0.14 + h, 0.14));
+      pushStaticPrismCaster(staticCasters, unitCyl10Occluder, cx, cz, 0, px, deckY - 0.07, pz, rDeckOut, 0.14, rDeckOut);
+      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, px, pz, rBot * 1.15, rBot * 1.15, yBase + h, yBase));
+      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, px, pz, rDeckOut + 0.25, rDeckOut + 0.25, yBase + h + 0.5, deckY - 1.2));
+
+      // Register climbable tapered chimney WorldLadder (dismounting 32° tangentially onto the solid steel gallery!)
+      const aTop = kGate * (Math.PI / 6) + (32 * Math.PI) / 180;
+      const rTopSpot = rShaftDeck + 0.78;
+      ladders.push({
+        id: `ind_chimney_${bx}_${bz}_${stackTag}`,
+        label: `Industrial Smokestack (${Math.round(h)}m)`,
+        bottomX: cx + px + nx * (rLadBot + 1.15),
+        bottomY: yBase,
+        bottomZ: cz + pz + nz * (rLadBot + 1.15),
+        topX: cx + px + Math.cos(aTop) * rTopSpot,
+        topY: deckY,
+        topZ: cz + pz + Math.sin(aTop) * rTopSpot,
+        climbX: cx + px + nx * (rLadBot + 0.44),
+        climbZ: cz + pz + nz * (rLadBot + 0.44),
+        climbTopX: cx + px + nx * (rLadTop + 0.44),
+        climbTopZ: cz + pz + nz * (rLadTop + 0.44),
+        climbSpeed: 5.2,
+        faceYaw: Math.atan2(nx, nz),
+      });
     };
 
     const addWaterTank = (px: number, yRoof: number, pz: number) => {
@@ -1954,8 +2238,8 @@ export function createIndustrialComplexGenerator(
         addCableSpoolsAndCulverts(-19.5, 20.0);
         addOilSpill(-17.0, 16.5, 2.6, 2.1, 0.14, 0.8);
 
-        // Towering Brick Smokestack
-        addSmokestack(20.5, 2.0, 2.4, 1.55, 48.0 + (furnaceNum % 2) * 5.0, true);
+        // Towering Brick Smokestack (west ladder facing unobstructed foundry courtyard)
+        addSmokestack(20.5, 2.0, 2.4, 1.55, 48.0 + (furnaceNum % 2) * 5.0, true, 'W', 'furnace');
 
         // Molten furnace glow light + dim work lights
         pushLightAnchor(lightAnchors, cx, cz, 0, fx + 7.4, 3.4, fz, 0xd95014, 0.65, 22, 1.9, furnaceNum * 1.1, false);
@@ -2026,9 +2310,9 @@ export function createIndustrialComplexGenerator(
           addOilSpill(3.5, 16.8, 2.2, 1.5, 0.14, 0.4);
         }
 
-        addSmokestack(-21.0, -23.5, 2.1, 1.35, 45.0, true);
+        addSmokestack(-21.0, -23.5, 2.1, 1.35, 45.0, true, 'E', 'power_nw');
         if (!hasSubwayExclusion) {
-          addSmokestack(14.0, -16.0, 2.1, 1.35, 42.0, true);
+          addSmokestack(14.0, -16.0, 2.1, 1.35, 42.0, true, 'W', 'power_ne');
         }
         addYardLightPole(2.0, 24.0, 11.5);
       } else {
@@ -2134,7 +2418,7 @@ export function createIndustrialComplexGenerator(
         addPipeRack(-19.0, -25.0, 2.5, -25.0, 6.0);
         addSteelCoilAndBeamStack(-11.0, -14.0, corrugatedRustMat);
         addOilSpill(-11.0, -7.2, 2.4, 1.8, 0.14, 0.3);
-        addSmokestack(-24.5, -23.0, 2.0, 1.25, 41.0 + (col % 2) * 5.0, col % 2 === 0);
+        addSmokestack(-24.5, -23.0, 2.0, 1.25, 41.0 + (col % 2) * 5.0, col % 2 === 0, 'S', 'hearth_nw');
 
         if (!hasSubwayExclusion) {
           addBulkMound(15.0, -14.5, 13.5, 5.2, 11.5, col % 2 === 0 ? coalPileMat : ironOreMat, 0);
