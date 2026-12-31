@@ -7378,8 +7378,7 @@ export class ExplorationEngine {
       !this.ridingIndustrialTrain &&
       !this.ridingCar &&
       !this.ridingTruck &&
-      !this.ridingJeep &&
-      this.playerPos.y >= -1.8
+      !this.ridingJeep
     ) {
       const impacts = peopleShatter.checkPlayerCollisions(
         this.playerPos.x,

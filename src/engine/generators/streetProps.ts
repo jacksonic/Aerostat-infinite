@@ -1415,10 +1415,11 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     };
 
     const isBlockedForPerson = (wx: number, wz: number, py: number): boolean =>
-      isPointInStreetcarClearance(wx, wz, 0.85) ||
-      isPointInWestRailClearance(wx, wz, 0.85) ||
-      isInsideOppositeUnionPlatform(wx, wz, 0.45) ||
-      isPointOnOpenVehicleRoad(wx, wz, 1.15) ||
+      (py >= -1.0 &&
+        (isPointInStreetcarClearance(wx, wz, 0.85) ||
+          isPointInWestRailClearance(wx, wz, 0.85) ||
+          isInsideOppositeUnionPlatform(wx, wz, 0.45) ||
+          isPointOnOpenVehicleRoad(wx, wz, 1.15))) ||
       isNearMonorailColumnFoot(seed, wx, wz, 1.35) ||
       isInsideCollider(wx, wz, py);
 
@@ -1466,7 +1467,13 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
           if (!isBlockedForPerson(cwx, cwz, sy)) {
             sx = nx;
             sz = nz;
-            if (personZone !== 'country' && sy < 0.14 && Math.abs(sx) <= 28.8 && Math.abs(sz) <= 28.8) {
+            if (
+              personZone !== 'country' &&
+              sy >= -0.05 &&
+              sy < 0.14 &&
+              Math.abs(sx) <= 28.8 &&
+              Math.abs(sz) <= 28.8
+            ) {
               sy = 0.14;
             }
             picked = true;
