@@ -1397,6 +1397,95 @@ function createSculptedFeminineBodiceGeo(
 }
 
 /**
+ * Anatomically sculpted bare upper chest / décolletage for strapless & sweetheart evening gowns.
+ * Intentionally flat across the anterior sternum/manubrium (zero bust mounds — the bust belongs
+ * strictly to the gown bodice below), with subtle clavicles, suprasternal hollow, delto-pectoral
+ * transition, and smoothly domed sloped shoulders tapering seamlessly into the neck base.
+ */
+function createSculptedDecolletageGeo(
+  yBot: number,
+  yTop: number,
+  shoulderR: number,
+  segsR = 26,
+  segsH = 14
+): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
+  geo.translate(0, (yTop + yBot) * 0.5, 0);
+  const pos = geo.attributes.position;
+
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const pz = pos.getZ(i);
+    const r = Math.hypot(px, pz);
+    const t = Math.max(0, Math.min(1, (py - yBot) / (yTop - yBot)));
+    if (r < 1e-4) {
+      if (t > 0.99) pos.setXYZ(i, 0, py + 0.014, -0.004);
+      continue;
+    }
+    const ux = px / r;
+    const uz = pz / r;
+
+    // Flat, slender upper-thorax profile that tucks cleanly inside the sweetheart bodice below
+    // and arches smoothly across the clavicles & trapezius into the neck collar above.
+    let rx: number;
+    let rz: number;
+    if (t < 0.54) {
+      const k = smoothstep(0.0, 0.54, t);
+      rx = THREE.MathUtils.lerp(shoulderR * 0.84, shoulderR * 1.04, k);
+      rz = THREE.MathUtils.lerp(0.084, 0.078, k);
+    } else {
+      const u = (t - 0.54) / 0.46;
+      const dome = Math.pow(Math.max(0.0, 1.0 - u * u), 0.58);
+      rx = THREE.MathUtils.lerp(0.068, shoulderR * 1.04, dome);
+      rz = THREE.MathUtils.lerp(0.056, 0.078, dome);
+    }
+
+    let x = ux * rx * r;
+    let y = py;
+    let z = uz * rz * r;
+
+    // Anatomical shoulder slope: elevated trapezius near neck, sloping gracefully (~16 deg) to rounded acromion
+    if (t > 0.42) {
+      const topMask = smoothstep(0.42, 1.0, t);
+      const trapLift = gaussian(ux, 0, 0.42) * 0.015 * topMask;
+      const acromionSlope = (0.032 * ux * ux + 0.01 * uz * uz) * topMask * r;
+      y += trapLift - acromionSlope;
+    }
+
+    // Subtle axillary tie-in at shoulder sockets
+    const axillaEnv = gaussian(t, 0.56, 0.14) * gaussian(Math.abs(ux), 0.86, 0.18) * r;
+    if (uz > 0.05) {
+      z += 0.004 * axillaEnv * smoothstep(0.05, 0.55, uz);
+    } else if (uz < -0.05) {
+      z -= 0.004 * axillaEnv * smoothstep(-0.05, -0.55, uz);
+    }
+
+    if (uz > 0.1) {
+      const fMask = smoothstep(0.1, 0.68, uz);
+      // Planar upper chest wall (manubrium / flat décolletage) — strictly no breast protrusion!
+      const flatPlane = gaussian(ux, 0, 0.52) * (1 - 0.45 * t) * fMask;
+      z -= 0.0065 * flatPlane * r;
+
+      // Delicate collarbone (clavicle) ridges, suprasternal hollow & subtle delto-pectoral groove
+      const clav = gaussian(t, 0.72, 0.09) * gaussian(Math.abs(ux), 0.46, 0.26) * fMask;
+      const sternalNotch = gaussian(t, 0.76, 0.09) * gaussian(ux, 0, 0.15) * fMask;
+      const deltoPec = gaussian(t, 0.56, 0.13) * gaussian(Math.abs(ux), 0.76, 0.15) * fMask;
+      z += (0.0045 * clav - 0.003 * sternalNotch - 0.0035 * deltoPec) * r;
+    } else if (uz < -0.1) {
+      const bMask = smoothstep(-0.1, -0.7, uz);
+      const scap = gaussian(t, 0.46, 0.22) * gaussian(Math.abs(ux), 0.42, 0.24) * bMask;
+      const spine = gaussian(ux, 0, 0.14) * smoothstep(0.05, 0.85, t) * bMask;
+      z += (-0.006 * scap + 0.006 * spine) * r;
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
  * Sculpted pleated bias-cut or A-line skirt with 3-harmonic cloth drapery folds, weighted hem
  * fullness, and anatomical hip oval.
  */
@@ -2815,7 +2904,7 @@ export function createPeopleGenerator(
   const midMarcelBobGeo = regGeo(createSculptedHairWithWavesGeo('marcel', true));
   const midBunHairGeo = regGeo(createSculptedHairWithWavesGeo('bun', true));
   const midMensHairGeo = regGeo(createSculptedHairWithWavesGeo('mens', true));
-  const midGownDecolletageGeo = regGeo(createSculptedFeminineBodiceGeo(1.16, 1.435, 0.112, 0.15, 0.156, false, 16, 8));
+  const midGownDecolletageGeo = regGeo(createSculptedDecolletageGeo(1.22, 1.435, 0.156, 16, 8));
   const midGownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.98, 1.39, 0.115, 0.158, 0.152, true, 16, 10));
   const midGownSkirtGeo = regGeo(createSculptedSkirtGeo(0.005, 1.045, 0.33, 0.195, 0.118, 12, 0.04, 0.78, 18, 8));
   const midMidtownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.955, 1.42, 0.122, 0.162, 0.17, false, 16, 10));
@@ -2863,7 +2952,7 @@ export function createPeopleGenerator(
   const mensHairGeo = regGeo(createSculptedHairWithWavesGeo('mens'));
 
   // Non-primitive sculpted feminine torsos, décolletage & pleated skirts (deepened waist overlap -> zero twist seam!)
-  const gownDecolletageGeo = regGeo(createSculptedFeminineBodiceGeo(1.16, 1.435, 0.112, 0.15, 0.156, false));
+  const gownDecolletageGeo = regGeo(createSculptedDecolletageGeo(1.22, 1.435, 0.156, 26, 14));
   const gownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.98, 1.39, 0.115, 0.158, 0.152, true));
   const gownSkirtGeo = regGeo(createSculptedSkirtGeo(0.005, 1.045, 0.33, 0.195, 0.118, 12, 0.04, 0.78));
   const gownSashGeo = regGeo(createBodyHuggingBandGeo(0.119, 0.088, 0.044, 0.013));
@@ -2912,8 +3001,8 @@ export function createPeopleGenerator(
 
   // Sculpted glamour accessories (catenary-draped multi-bead pearl strands hugging clavicles)
   const furStoleGeo = regGeo(createSculptedFurStoleGeo());
-  const pearlStrandGeo = regGeo(createDrapedPearlNecklaceGeo(0.084, 0.048, 0.095, 0.068, 22, 0.0082));
-  const pearlStrandLowerGeo = regGeo(createDrapedPearlNecklaceGeo(0.096, 0.084, 0.11, 0.072, 26, 0.0076));
+  const pearlStrandGeo = regGeo(createDrapedPearlNecklaceGeo(0.082, 0.048, 0.07, 0.068, 22, 0.0082));
+  const pearlStrandLowerGeo = regGeo(createDrapedPearlNecklaceGeo(0.094, 0.084, 0.075, 0.072, 26, 0.0076));
   const earringGeo = regGeo(new THREE.SphereGeometry(0.008, 6, 5));
   earringGeo.scale(0.85, 1.3, 0.85);
   const hairPinGeo = regGeo(createRoundedBagGeo(0.068, 0.018, 0.014, 0.005));
