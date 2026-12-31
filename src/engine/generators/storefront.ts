@@ -65,6 +65,10 @@ import {
   addTeaService,
   createHouseholdPropMaterials,
 } from './householdProps';
+import {
+  createStorefrontGoodsMaterials,
+  populateUniqueStorefrontInterior,
+} from './storefrontGoods';
 
 const STOREFRONT_SHOPS: ReadonlyArray<{ name: string; subtitle: string }> = [
   { name: 'H. Vance & Sons', subtitle: 'Clothiers · Tailors' },
@@ -176,11 +180,10 @@ export function createStorefrontGenerator(
   const aptRugOliveMat = regMat(new THREE.MeshLambertMaterial({ color: 0x3b4d3e }));
   const aptEnamelMat = regMat(new THREE.MeshLambertMaterial({ color: 0xbfc5c2 }));
   const shopShelfWoodMat = regMat(new THREE.MeshLambertMaterial({ color: 0x5c3c28 }));
-  const shopGoodsRedMat = regMat(new THREE.MeshLambertMaterial({ color: 0x8e3b2e }));
   const shopGoodsBlueMat = regMat(new THREE.MeshLambertMaterial({ color: 0x3c5a6a }));
-  const shopGoodsGoldMat = regMat(new THREE.MeshLambertMaterial({ color: 0xc29548 }));
   const shopBulbMat = regMat(new THREE.MeshBasicMaterial({ color: 0xffcf88 }));
   const propMats = createHouseholdPropMaterials(regMat);
+  const goodsMats = createStorefrontGoodsMaterials(regMat);
 
   function buildStorefrontBlock(
     bx: number,
@@ -759,54 +762,59 @@ export function createStorefrontGenerator(
           pushIntBox(0.04, gfLinerH, innerD - 0.08, sx + sgn * (shopW * 0.5 - wallT - 0.025), (shopFloorY + gfTopY) * 0.5, row.zCenter, shopPlasterMat, 6);
         }
 
-        // Front window display pedestals directly behind both plate-glass bays (visible from sidewalk, cast shadows!)
-        const styleIdx = shopHash % 4;
-        const primaryGoods = styleIdx === 0 ? shopGoodsRedMat : styleIdx === 1 ? shopGoodsBlueMat : shopGoodsGoldMat;
-        const accentGoods = styleIdx === 0 ? shopGoodsGoldMat : styleIdx === 1 ? shopGoodsRedMat : shopGoodsBlueMat;
+        // Store-specific sculpted window displays, brass cash register, counter showcase & open-bay stocked shelving!
+        const shopIdx = shopHash % STOREFRONT_SHOPS.length;
+        const shopPlacer: HouseholdPropPlacer = {
+          addMesh: (geo, x, y, z, mat, rotX = 0, rotY = 0, rotZ = 0) => {
+            intTmpGeos.push(geo);
+            const m = new THREE.Mesh(geo, mat);
+            m.position.set(x, y, z);
+            if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
+            intGroup.add(m);
+          },
+        };
+        populateUniqueStorefrontInterior({
+          shopIdx,
+          sx,
+          zCenter: row.zCenter,
+          frontWallZ,
+          rearWallZ,
+          wallT,
+          shopW,
+          shopFloorY,
+          outZ,
+          inZ,
+          mats,
+          propMats,
+          goodsMats,
+          woodMat: shopShelfWoodMat,
+          floorMat: shopFloorMat,
+          glassMat: shopGlassMat,
+          placer: shopPlacer,
+          pushIntBox,
+        });
+
+        // Preserve exact walkability colliders for front display pedestals, sales counter, rear & side shelving!
         for (const side of [-1, 1] as const) {
           const dispX = sx + side * 3.00;
           const pedZ = frontWallZ + inZ * 0.96;
-          pushIntBox(2.55, 0.68, 0.88, dispX, shopFloorY + 0.34, pedZ, shopShelfWoodMat, 4, 0, 0, 0, true);
-          pushIntBox(0.54, 0.42, 0.46, dispX - 0.65, shopFloorY + 0.89, pedZ, primaryGoods, 2, 0, 0.22, 0, true);
-          pushIntBox(0.46, 0.56, 0.42, dispX + 0.15, shopFloorY + 0.96, pedZ, accentGoods, 2, 0, -0.18, 0, true);
-          pushIntBox(0.38, 0.30, 0.38, dispX + 0.80, shopFloorY + 0.83, pedZ, mats.agedBrass, 2, 0, 0.12, 0);
           colliders.push(
             localBoxToWorldAABB(cx, cz, rotSteps, dispX, pedZ, 1.32, 0.48, shopFloorY + 1.2, 0)
           );
         }
-
-        // Rear mahogany sales counter (4.8m wide -> wide 2.1m walk-around aisles on BOTH sides leading straight to back alley door!)
         const counterZ = row.zCenter + inZ * 2.35;
-        pushIntBox(4.8, 0.96, 0.86, sx, shopFloorY + 0.48, counterZ, shopShelfWoodMat, 4, 0, 0, 0, true);
-        pushIntBox(4.96, 0.06, 0.96, sx, shopFloorY + 0.99, counterZ, shopFloorMat, 4);
-        // Brass cash register + showcase box on counter
-        pushIntBox(0.44, 0.34, 0.36, sx - 1.35, shopFloorY + 1.19, counterZ, mats.agedBrass, 2, 0, 0.08, 0, true);
-        pushIntBox(1.35, 0.28, 0.58, sx + 0.75, shopFloorY + 1.16, counterZ, primaryGoods, 3, 0, 0, 0, true);
         colliders.push(
           localBoxToWorldAABB(cx, cz, rotSteps, sx, counterZ, 2.50, 0.52, shopFloorY + 1.35, 0)
         );
-
-        // Twin flanking stocked wall shelving bays along Rear interior wall (leaving wide 2.6m clear passage to back alley doorway!)
         const rearShelfZ = rearWallZ - inZ * (wallT + 0.32);
         for (const side of [-1, 1] as const) {
           const rsX = sx + side * 2.95;
-          pushIntBox(3.30, 2.38, 0.48, rsX, shopFloorY + 1.19, rearShelfZ, shopShelfWoodMat, 4, 0, 0, 0, true);
-          for (let r = 0; r < 4; r++) {
-            const sy = shopFloorY + 0.48 + r * 0.48;
-            pushIntBox(2.96, 0.24, 0.28, rsX, sy, rearShelfZ - inZ * 0.14, r % 2 === 0 ? primaryGoods : accentGoods, 3);
-          }
           colliders.push(
             localBoxToWorldAABB(cx, cz, rotSteps, rsX, rearShelfZ, 1.70, 0.30, shopFloorY + 2.45, 0)
           );
         }
-
         for (const sgn of [-1, 1] as const) {
           const sideShelfX = sx + sgn * (shopW * 0.5 - wallT - 0.32);
-          pushIntBox(0.48, 2.25, 6.2, sideShelfX, shopFloorY + 1.125, row.zCenter + outZ * 0.6, shopShelfWoodMat, 4, 0, 0, 0, true);
-          for (let r = 0; r < 3; r++) {
-            const sy = shopFloorY + 0.54 + r * 0.56;
-            pushIntBox(0.28, 0.26, 5.6, sideShelfX - sgn * 0.14, sy, row.zCenter + outZ * 0.6, r === 1 ? accentGoods : primaryGoods, 3);
-          }
           colliders.push(
             localBoxToWorldAABB(cx, cz, rotSteps, sideShelfX, row.zCenter + outZ * 0.6, 0.30, 3.16, shopFloorY + 2.3, 0)
           );
