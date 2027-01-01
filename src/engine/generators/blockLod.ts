@@ -62,6 +62,7 @@ import {
   evalRiverWaterSurfaceYAt,
   getOwnedRiverBridgesForBlock,
   isRiverCanalBlock,
+  isRiverWaterfrontMouthBlock,
 } from './riverNetwork';
 
 /**
@@ -1886,6 +1887,17 @@ export function createBlockLodGenerator(
           b.pushBox(6.0, 0.3, GRID_STEP, bankSign * 32.0, -0.15, 0, COL_ASPHALT);
           b.pushBox(8.5, 2.4, GRID_STEP, bankSign * 24.75, -1.06, 0, COL_SIDEWALK);
           b.pushBox(5.5, 1.3, GRID_STEP, bankSign * 17.75, -1.8, 0, COL_LIMESTONE);
+
+          if (isRiverWaterfrontMouthBlock(bx, bz)) {
+            // Decorative ocean-jutting Art Deco pier, semicircular prow, monumental gateway tower & verdigris bronze statue
+            const pierX = bankSign * 19.5;
+            b.pushBox(9.4, 2.4, 18.5, pierX, -1.06, 44.25, COL_SIDEWALK);
+            b.pushCylinder(4.7, 4.7, 2.4, 10, pierX, -1.06, 53.5, COL_SIDEWALK);
+            b.pushBox(4.4, 3.0, 4.4, pierX, 1.64, 49.0, COL_STOREFRONT_CHARCOAL);
+            b.pushCylinder(1.75, 2.05, 8.6, 8, pierX, 7.3, 49.0, COL_LIMESTONE);
+            b.pushCylinder(1.5, 1.5, 2.0, 8, pierX, 12.6, 49.0, COL_BRASS);
+            b.pushCylinder(0.85, 1.25, 5.2, 8, pierX, 16.9, 49.0, COL_COPPER);
+          }
         } else {
           const rBlocks = Math.hypot(bx, bz);
           const bankHex =
@@ -1952,7 +1964,25 @@ export function createBlockLodGenerator(
             const lx = midAlong - cx;
             const lz = br.centerPerp - cz;
             b.pushBox(spanLen, 1.4, deckW, lx, deckY - 0.5, lz, deckCol);
-            if (br.style === 'tied_arch' || br.style === 'country_truss') {
+            if (br.style === 'art_deco_canal') {
+              const variant = Math.abs(br.streetIdx) % 4;
+              const towerOff = br.totalHalfW + 0.90;
+              for (const side of [-1, 1] as const) {
+                const isOceanSide = br.streetIdx === 1 && side === 1;
+                const tH = isOceanSide ? 7.8 : variant === 2 ? 7.4 : 6.6;
+                const hasStatue = isOceanSide || variant === 1 || variant === 3;
+                for (const tWorldX of [br.guardMin + 0.15, br.guardMax - 0.15]) {
+                  const tLx = tWorldX - cx;
+                  const tLz = lz + side * towerOff;
+                  b.pushBox(1.75, tH, 1.75, tLx, deckY + tH * 0.5, tLz, COL_LIMESTONE);
+                  if (hasStatue) {
+                    b.pushBox(0.95, isOceanSide ? 2.8 : 2.2, 0.95, tLx, deckY + tH + (isOceanSide ? 1.4 : 1.1), tLz, COL_COPPER);
+                  } else {
+                    b.pushBox(0.75, 1.8, 0.75, tLx, deckY + tH + 0.9, tLz, COL_BRASS);
+                  }
+                }
+              }
+            } else if (br.style === 'tied_arch' || br.style === 'country_truss') {
               const gLx = guardMid - cx;
               b.pushBox(guardLen, 6.2, 0.9, gLx, deckY + 3.4, lz - ribOff, COL_STEEL);
               b.pushBox(guardLen, 6.2, 0.9, gLx, deckY + 3.4, lz + ribOff, COL_STEEL);

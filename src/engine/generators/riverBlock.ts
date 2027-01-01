@@ -12,6 +12,7 @@ import {
   UNIT_BOX_OCCLUDER,
   buildStaticOccluderRecord,
   buildStaticPerspectiveShadowVolumeGeometry,
+  createClosedPrismOccluderTemplate,
 } from '../shadowVolumes';
 import {
   CityBuilderContext,
@@ -31,6 +32,7 @@ import {
 import { getMountainHeightAt } from './mountains';
 import {
   RIVER_CANAL_CENTER_X,
+  RIVER_CANAL_EAST_BX,
   RIVER_CANAL_NORTH_BZ,
   RIVER_CANAL_PROMENADE_Y,
   RIVER_CANAL_WATER_HALF_W,
@@ -300,6 +302,19 @@ export function getRiverGroundHeightAt(
     return br.deckY;
   }
 
+  // 1b. Walkable Decorative Art Deco Ocean Piers jutting south from the Harbor Mouth (SEAWALL_Z = 105..128.2)
+  if (wz >= 104.6 && wz <= 128.6) {
+    const westPierX = RIVER_CANAL_WEST_BX * GRID_STEP - 19.5; // -579.5
+    const eastPierX = RIVER_CANAL_EAST_BX * GRID_STEP + 19.5; // -470.5
+    for (const pierWorldX of [westPierX, eastPierX]) {
+      const dxP = Math.abs(wx - pierWorldX);
+      if (dxP <= 4.75) {
+        if (wz <= 123.5) return 0.14;
+        if (Math.hypot(wx - pierWorldX, wz - 123.5) <= 4.75) return 0.14;
+      }
+    }
+  }
+
   const bx = Math.round(wx / GRID_STEP);
   const bz = Math.round(wz / GRID_STEP);
   if (!isRiverBlock(bx, bz)) return null;
@@ -312,6 +327,10 @@ export function getRiverGroundHeightAt(
     const lz = wz - cz;
     const isWestHalf = bx === RIVER_CANAL_WEST_BX;
     const bankCoord = isWestHalf ? -lx : lx; // +35 = outer avenue, +20.6 = upper wall, +15.2 = water edge
+    if (isRiverWaterfrontMouthBlock(bx, bz) && lz >= 29.0 && bankCoord >= 20.5) {
+      // Flush waterfront quay esplanade apron matching adjacent waterfront.ts blocks (y = 0.14)
+      return 0.14;
+    }
     if (bankCoord >= 29.0) return 0.0; // Outer canal-side avenue road
     if (bankCoord >= 20.6) return 0.14; // Upper canal esplanade sidewalk
     if (bankCoord >= 18.0 && Math.abs(lz) <= 4.7) {
@@ -658,6 +677,365 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
   const foliageGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 1));
   const foamRingGeo = regGeo(new THREE.RingGeometry(0.85, 1.48, 12));
   foamRingGeo.rotateX(-Math.PI / 2);
+
+  // Monumental Downtown Art Deco bridge tower, curve & sculpture materials
+  const decoBronzeStatueMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b6a5d,
+      roughness: 0.42,
+      metalness: 0.68,
+    })
+  );
+  const decoGildedMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xcba458,
+      roughness: 0.3,
+      metalness: 0.85,
+    })
+  );
+  const decoDarkGraniteMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x262930,
+      roughness: 0.48,
+      metalness: 0.18,
+    })
+  );
+  const decoFrostedGlassMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffe9be,
+      emissive: new THREE.Color(0xffc86d),
+      emissiveIntensity: 1.25,
+      roughness: 0.22,
+      metalness: 0.05,
+    })
+  );
+  const unitCylOccluder = createClosedPrismOccluderTemplate(1.0, 1.0, 1.0, 10);
+  const _decoPos = new THREE.Vector3();
+  const _decoScale = new THREE.Vector3();
+  const _decoMat4 = new THREE.Matrix4();
+
+  const emitDecoBox = (
+    targetGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    casters: StaticShadowCaster[],
+    blockCx: number,
+    blockCz: number,
+    lx: number,
+    y: number,
+    lz: number,
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material,
+    rotX = 0,
+    rotY = 0,
+    rotZ = 0,
+    castShadow = true,
+    uvRef = 8
+  ) => {
+    const geo = applyBoxWorldUVs(new THREE.BoxGeometry(w, h, d), w, h, d, uvRef);
+    tmpGeos.push(geo);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(lx, y, lz);
+    mesh.rotation.order = 'YZX';
+    mesh.rotation.set(rotX, rotY, rotZ);
+    mesh.receiveShadow = true;
+    targetGroup.add(mesh);
+    if (castShadow) {
+      mesh.updateMatrix();
+      _decoPos.set(blockCx + lx, y, blockCz + lz);
+      _decoScale.set(w, h, d);
+      _decoMat4.compose(_decoPos, mesh.quaternion, _decoScale);
+      casters.push({ template: UNIT_BOX_OCCLUDER, matrix: _decoMat4.clone() });
+    }
+  };
+
+  const emitDecoCyl = (
+    targetGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    casters: StaticShadowCaster[],
+    blockCx: number,
+    blockCz: number,
+    lx: number,
+    y: number,
+    lz: number,
+    rTop: number,
+    rBot: number,
+    h: number,
+    mat: THREE.Material,
+    segs = 12,
+    castShadow = true,
+    rotY = 0
+  ) => {
+    const geo = new THREE.CylinderGeometry(rTop, rBot, h, segs);
+    tmpGeos.push(geo);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(lx, y, lz);
+    mesh.rotation.y = rotY;
+    mesh.receiveShadow = true;
+    targetGroup.add(mesh);
+    if (castShadow) {
+      const rAvg = Math.max(0.08, (rTop + rBot) * 0.5);
+      mesh.updateMatrix();
+      _decoPos.set(blockCx + lx, y, blockCz + lz);
+      _decoScale.set(rAvg, h, rAvg);
+      _decoMat4.compose(_decoPos, mesh.quaternion, _decoScale);
+      casters.push({ template: unitCylOccluder, matrix: _decoMat4.clone() });
+    }
+  };
+
+  /**
+   * Sweeps a 6-segment quarter-ellipse Art Deco volute scroll curve rising from (radiusOut, 0)
+   * horizontally up to (0, riseH) vertically along unit direction (dirX, dirZ), accented by a proud gilded rib.
+   */
+  const emitDecoScrollCurve = (
+    targetGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    casters: StaticShadowCaster[],
+    blockCx: number,
+    blockCz: number,
+    baseLx: number,
+    baseY: number,
+    baseLz: number,
+    dirX: number,
+    dirZ: number,
+    radiusOut: number,
+    riseH: number,
+    width: number,
+    thick: number,
+    mat: THREE.Material,
+    trimMat: THREE.Material | null,
+    castShadow = true
+  ) => {
+    const steps = 6;
+    const yaw = Math.atan2(-dirZ, dirX);
+    for (let i = 0; i < steps; i++) {
+      const a0 = (i / steps) * (Math.PI * 0.5);
+      const a1 = ((i + 1) / steps) * (Math.PI * 0.5);
+      // Quarter-ellipse curving smoothly inward from outer toe (r = radiusOut, y = 0) up into shaft (r = 0, y = riseH)
+      const r0 = radiusOut * Math.cos(a0);
+      const y0 = riseH * Math.sin(a0);
+      const r1 = radiusOut * Math.cos(a1);
+      const y1 = riseH * Math.sin(a1);
+      const rM = (r0 + r1) * 0.5;
+      const yM = (y0 + y1) * 0.5;
+      const dr = r1 - r0;
+      const dy = y1 - y0;
+      const segLen = Math.hypot(dr, dy) + 0.08;
+      const pitch = Math.atan2(dy, dr);
+
+      emitDecoBox(
+        targetGroup,
+        tmpGeos,
+        casters,
+        blockCx,
+        blockCz,
+        baseLx + dirX * rM,
+        baseY + yM,
+        baseLz + dirZ * rM,
+        segLen,
+        thick,
+        width,
+        mat,
+        0,
+        yaw,
+        pitch,
+        castShadow,
+        6
+      );
+      if (trimMat) {
+        const outOff = thick * 0.44;
+        const stepLen = Math.max(0.01, Math.hypot(dr, dy));
+        const nR = dy / stepLen;
+        const nY = -dr / stepLen;
+        emitDecoBox(
+          targetGroup,
+          tmpGeos,
+          casters,
+          blockCx,
+          blockCz,
+          baseLx + dirX * (rM + nR * outOff),
+          baseY + yM + nY * outOff,
+          baseLz + dirZ * (rM + nR * outOff),
+          segLen,
+          thick * 0.28,
+          width * 0.46,
+          trimMat,
+          0,
+          yaw,
+          pitch,
+          false,
+          4
+        );
+      }
+    }
+  };
+
+  /**
+   * Sculpted 1930s Metropolis Art Deco bridge & harbor gateway statue (verdigris bronze & gilded gold).
+   * - 'winged_guardian': Heroic winged figure holding a glowing gilded beacon orb/torch aloft.
+   * - 'deco_eagle': Stylized upright Art Deco winged eagle crest perched on a gilded orb.
+   * facingYaw follows Three.js Y-rotation where local +X points in (cos(yaw), -sin(yaw)).
+   */
+  const emitArtDecoStatue = (
+    targetGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    casters: StaticShadowCaster[],
+    lightAnchors: LightAnchor[],
+    blockCx: number,
+    blockCz: number,
+    lx: number,
+    baseY: number,
+    lz: number,
+    facingYaw: number,
+    scale: number,
+    kind: 'winged_guardian' | 'deco_eagle',
+    rng: () => number,
+    emitTorchLight = false
+  ) => {
+    const fwdX = Math.cos(facingYaw);
+    const fwdZ = -Math.sin(facingYaw);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+    const atLocal = (f: number, up: number, r: number): [number, number, number] => [
+      lx + (f * fwdX + r * rightX) * scale,
+      baseY + up * scale,
+      lz + (f * fwdZ + r * rightZ) * scale,
+    ];
+
+    // Fluted dark-granite & gilded-brass Art Deco statue plinth collar
+    emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, lx, baseY + 0.14 * scale, lz, 0.56 * scale, 0.66 * scale, 0.28 * scale, decoDarkGraniteMat, 10, true);
+    emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, lx, baseY + 0.31 * scale, lz, 0.52 * scale, 0.56 * scale, 0.08 * scale, decoGildedMat, 10, false);
+
+    if (kind === 'winged_guardian') {
+      // Sculpted vertical-fluted Art Deco verdigris-bronze robe & heroic torso
+      emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, lx, baseY + 1.05 * scale, lz, 0.28 * scale, 0.44 * scale, 1.42 * scale, decoBronzeStatueMat, 10, true);
+      // Gilded vertical robe pleat & chest chevron breastplate
+      const [pxF, pyF, pzF] = atLocal(0.32, 1.08, 0);
+      emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, pxF, pyF, pzF, 0.14 * scale, 1.28 * scale, 0.18 * scale, decoGildedMat, 0, facingYaw, 0, false, 4);
+      // Broad Art Deco shoulders & upper chest
+      const [sx, sy, sz] = atLocal(0.02, 1.88, 0);
+      emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, sx, sy, sz, 0.38 * scale, 0.48 * scale, 0.86 * scale, decoBronzeStatueMat, 0, facingYaw, 0, true, 4);
+      const [cx2, cy2, cz2] = atLocal(0.21, 1.92, 0);
+      emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, cx2, cy2, cz2, 0.10 * scale, 0.32 * scale, 0.58 * scale, decoGildedMat, 0, facingYaw, 0, false, 4);
+
+      // Stylized serene Art Deco head & radiating gilded sunburst crown
+      const [hx, hy, hz] = atLocal(0.06, 2.34, 0);
+      emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, hx, hy, hz, 0.17 * scale, 0.15 * scale, 0.36 * scale, decoBronzeStatueMat, 10, true);
+      const [crx, cry, crz] = atLocal(0.04, 2.56, 0);
+      emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, crx, cry, crz, 0.12 * scale, 0.24 * scale, 0.36 * scale, decoGildedMat, 0, facingYaw, 0.12, true, 4);
+
+      // Raised right arm holding aloft a glowing gilded Art Deco Beacon Torch / Orb
+      const [ax, ay, az] = atLocal(0.22, 2.38, 0.38);
+      emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, ax, ay, az, 0.16 * scale, 0.72 * scale, 0.16 * scale, decoBronzeStatueMat, 0.12, facingYaw, -0.28, true, 4);
+      const [tx, ty, tz] = atLocal(0.32, 2.86, 0.42);
+      emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, ty - 0.12 * scale, tz, 0.16 * scale, 0.08 * scale, 0.24 * scale, decoGildedMat, 8, false);
+      emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, ty + 0.08 * scale, tz, 0.15 * scale, 0.15 * scale, 0.28 * scale, bridgeLanternMat, 8, false);
+      if (emitTorchLight) {
+        pushLightAnchor(
+          lightAnchors,
+          blockCx,
+          blockCz,
+          0,
+          tx,
+          ty + 0.08 * scale,
+          tz,
+          0xffd88a,
+          12.0,
+          36,
+          1.4,
+          rng() * Math.PI * 2,
+          false
+        );
+      }
+
+      // Left arm & vertical gilded Art Deco heraldic staff
+      const [lax, lay, laz] = atLocal(0.14, 1.56, -0.44);
+      emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, lax, lay, laz, 0.15 * scale, 0.62 * scale, 0.15 * scale, decoBronzeStatueMat, 0, facingYaw, 0.15, true, 4);
+      const [stx, sty, stz] = atLocal(0.22, 1.48, -0.50);
+      emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, stx, sty, stz, 0.05 * scale, 0.05 * scale, 2.35 * scale, decoGildedMat, 6, false);
+
+      // Sweeping 4-tier curved Art Deco wings unfurling heroically backward & upward on both sides
+      for (const wSide of [-1, 1] as const) {
+        for (let tier = 0; tier < 4; tier++) {
+          const t = tier / 3;
+          const bladeLen = (0.78 + t * 0.72) * scale;
+          const bladeH = (0.28 - t * 0.04) * scale;
+          const fOff = -0.26 - tier * 0.20;
+          const uOff = 1.62 + tier * 0.30;
+          const rOff = wSide * (0.34 + tier * 0.24);
+          const [wx, wy, wz] = atLocal(fOff, uOff, rOff);
+          const wingPitch = 0.42 + t * 0.36;
+          const wingYaw = facingYaw + wSide * (0.38 - t * 0.08);
+          emitDecoBox(
+            targetGroup,
+            tmpGeos,
+            casters,
+            blockCx,
+            blockCz,
+            wx,
+            wy,
+            wz,
+            bladeLen,
+            bladeH,
+            0.10 * scale,
+            tier === 3 ? decoGildedMat : decoBronzeStatueMat,
+            wSide * 0.18,
+            wingYaw,
+            -wingPitch,
+            true,
+            4
+          );
+        }
+      }
+    } else {
+      // 'deco_eagle': Iconic 1930s Art Deco Winged Eagle Crest perched on a gilded brass globe
+      emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, lx, baseY + 0.62 * scale, lz, 0.34 * scale, 0.34 * scale, 0.54 * scale, decoGildedMat, 10, true);
+      // Upright sculpted Art Deco eagle torso & proud puffed chest
+      const [bx, by, bz] = atLocal(0.06, 1.32, 0);
+      emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, bx, by, bz, 0.24 * scale, 0.34 * scale, 0.96 * scale, decoBronzeStatueMat, 10, true);
+      // Tapered tail plume sweeping downward behind
+      const [tlx, tly, tlz] = atLocal(-0.34, 0.92, 0);
+      emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tlx, tly, tlz, 0.56 * scale, 0.22 * scale, 0.34 * scale, decoBronzeStatueMat, 0, facingYaw, 0.55, true, 4);
+      // Sharp stylized Art Deco eagle head & gilded beak facing outward
+      const [hx, hy, hz] = atLocal(0.18, 1.94, 0);
+      emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, hx, hy, hz, 0.42 * scale, 0.30 * scale, 0.26 * scale, decoBronzeStatueMat, 0, facingYaw, -0.1, true, 4);
+      const [bkx, bky, bkz] = atLocal(0.42, 1.90, 0);
+      emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, bkx, bky, bkz, 0.22 * scale, 0.14 * scale, 0.14 * scale, decoGildedMat, 0, facingYaw, -0.25, false, 4);
+
+      // Sweeping 3-tier aerodynamic Art Deco eagle wings with gilded leading edges
+      for (const wSide of [-1, 1] as const) {
+        for (let tier = 0; tier < 3; tier++) {
+          const t = tier / 2;
+          const bladeLen = (0.85 + t * 0.65) * scale;
+          const fOff = -0.18 - tier * 0.18;
+          const uOff = 1.24 + tier * 0.28;
+          const rOff = wSide * (0.42 + tier * 0.30);
+          const [wx, wy, wz] = atLocal(fOff, uOff, rOff);
+          const wingYaw = facingYaw + wSide * (0.58 - t * 0.10);
+          emitDecoBox(
+            targetGroup,
+            tmpGeos,
+            casters,
+            blockCx,
+            blockCz,
+            wx,
+            wy,
+            wz,
+            bladeLen,
+            0.24 * scale,
+            0.10 * scale,
+            tier === 2 ? decoGildedMat : decoBronzeStatueMat,
+            wSide * 0.22,
+            wingYaw,
+            -(0.35 + t * 0.32),
+            true,
+            4
+          );
+        }
+      }
+    }
+  };
 
   /**
    * Builds a high-detail fancy road bridge mesh + watertight shadow casters + walkable parapet colliders + bridge lamps.
@@ -1867,47 +2245,276 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         }
       }
     } else {
-      // Monumental Art Deco Obelisk Pylons & Bridge Lamps (Canal, Midtown & Masonry/Steel Bridges):
+      // Monumental Bridge Towers, Art Deco Variations & Bridge Lamps:
       // Mounted on projecting stone corbel pedestals STRICTLY OUTSIDE the outer guard rail
-      // (totalHalfW + 0.72) at the actual chasm guard ends so sidewalks & cross-streets stay 100% clear!
+      // at the actual chasm guard ends so sidewalks & cross-streets stay 100% clear, with solid
+      // end-return collars sealing every bridge guard rail seamlessly into its tower podium!
+      const isCanalStyle = span.style === 'art_deco_canal';
       const pylonH =
-        span.style === 'art_deco_canal'
+        isCanalStyle
           ? 6.8
           : span.style === 'beaux_arts' || span.style === 'tied_arch'
             ? 5.2
             : 3.2;
+      const canalVariant = Math.abs(span.streetIdx) % 4;
 
       for (const side of [-1, 1] as const) {
         const segs = guardSegsBySide[side];
         if (segs.length === 0) continue;
         const pylonEnds = [segs[0][0], segs[segs.length - 1][1]];
-        const pOut = side * (span.totalHalfW + 0.72);
+        const pOut = side * (span.totalHalfW + (isCanalStyle ? 0.90 : 0.72));
+        const paraPerp = side * (span.totalHalfW + 0.16);
+        const collarMidPerp = (paraPerp + pOut) * 0.5;
+        const collarW = Math.abs(pOut - paraPerp) + 0.30;
+
         for (let ei = 0; ei < pylonEnds.length; ei++) {
           const sEnd = pylonEnds[ei];
           const yBase = evalBridgeProfileY(span, span.spanMin + sEnd, baseYMin, baseYMax).y;
-          // Projecting granite pedestal supporting the obelisk outside the sidewalk
-          addBox(sEnd, yBase - 0.55, pOut, 1.45, 1.35, 1.35, mats.sootConcrete, 0, true, 6);
-          // Stepped Art Deco stone obelisk pylon
-          addBox(sEnd, yBase + pylonH * 0.42, pOut, 1.18, pylonH * 0.84, 1.18, mats.limestone, 0, true, 6);
-          addBox(sEnd, yBase + pylonH * 0.88, pOut, 0.86, pylonH * 0.24, 0.86, mats.limestone, 0, true, 6);
-          // Glowing frosted-amber Art Deco crown lantern
-          const crownY = yBase + pylonH + 0.50;
-          addBox(sEnd, crownY, pOut, 0.62, 0.92, 0.62, bridgeLanternMat, 0, false, 4);
-          addBox(sEnd, crownY + 0.54, pOut, 0.36, 0.28, 0.36, mats.agedBrass, 0, true, 4);
 
-          const [lx, lz] = toLocalXZ(sEnd, pOut);
+          // Zero-gap end-return masonry collar tying the bridge outer guard rail cleanly into the tower pedestal
+          addBox(sEnd, yBase + 0.14 + 0.56, collarMidPerp, 0.42, 1.12, collarW, mats.limestone, 0, true, 6);
+          addBox(sEnd, yBase + 0.14 + 1.14, collarMidPerp, 0.48, 0.14, collarW + 0.08, decoGildedMat, 0, false, 4);
+
+          if (!isCanalStyle) {
+            // Midtown / Beaux-Arts / Masonry / Steel Obelisk Pylons
+            addBox(sEnd, yBase - 0.55, pOut, 1.45, 1.35, 1.35, mats.sootConcrete, 0, true, 6);
+            addBox(sEnd, yBase + pylonH * 0.42, pOut, 1.18, pylonH * 0.84, 1.18, mats.limestone, 0, true, 6);
+            addBox(sEnd, yBase + pylonH * 0.88, pOut, 0.86, pylonH * 0.24, 0.86, mats.limestone, 0, true, 6);
+            const crownY = yBase + pylonH + 0.50;
+            addBox(sEnd, crownY, pOut, 0.62, 0.92, 0.62, bridgeLanternMat, 0, false, 4);
+            addBox(sEnd, crownY + 0.54, pOut, 0.36, 0.28, 0.36, mats.agedBrass, 0, true, 4);
+
+            const [lx, lz] = toLocalXZ(sEnd, pOut);
+            pushLightAnchor(
+              lightAnchors,
+              blockCx,
+              blockCz,
+              0,
+              lx,
+              crownY,
+              lz,
+              0xffd590,
+              9.5,
+              28,
+              1.45,
+              rng() * Math.PI * 2,
+              false
+            );
+            continue;
+          }
+
+          // --- DOWNTOWN ART DECO CANAL BRIDGE TOWERS (4 distinct architectural variants + Ocean-Side Shoreline Towers) ---
+          // Shift 0.15m canalward so the 1.80m podium straddles the upper canal balustrade (wallX = ±20.65)
+          // with zero corner crack while leaving the 8.5m canal esplanade completely unobstructed.
+          const sTower = ei === 0 ? sEnd + 0.15 : sEnd - 0.15;
+          const [tx, tz] = toLocalXZ(sTower, pOut);
+          const canalDirX = ei === 0 ? 1 : -1; // Points inward over the canal water
+          const sideDirZ = side; // Points away from bridge deck (-1 north, +1 south)
+          const isShorelineOceanTower = span.streetIdx === 1 && side === 1;
+          const canalFacingYaw = ei === 0 ? 0 : Math.PI;
+
+          // Heavy rusticated granite corbel pedestal descending cleanly into the canal wall (zero floating parts!)
+          const corbelH = 3.15;
+          emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, yBase - 1.65 + corbelH * 0.5, tz, 1.82, corbelH, 1.82, decoDarkGraniteMat, 0, 0, 0, true, 8);
+          const podiumTopY = yBase + 1.50;
+          // Stepped limestone & gilded brass dado plinth
+          emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, podiumTopY + 0.18, tz, 1.94, 0.36, 1.94, mats.limestone, 0, 0, 0, true, 6);
+          emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, podiumTopY + 0.42, tz, 1.78, 0.14, 1.78, decoGildedMat, 0, 0, 0, false, 4);
+
+          // Tower base collider (strictly outside bridge sidewalk and clear of canal walkway)
+          colliders.push(
+            localBoxToWorldAABB(blockCx, blockCz, 0, tx, tz, 0.92, 0.92, yBase + 9.0, yBase - 1.2)
+          );
+
+          let lanternY = podiumTopY + 6.5;
+
+          if (isShorelineOceanTower) {
+            // SPECIAL OCEAN-SIDE SHORELINE BRIDGE TOWERS (sz = 1, south side facing the harbor mouth & ocean!):
+            // Fluted limestone cylinder, sweeping ocean-facing Art Deco scroll curves, frosted lantern drum,
+            // and a heroic sculpted Winged Guardian statue gazing south over the ocean!
+            const shaftBaseY = podiumTopY + 0.48;
+            // Lower octagonal granite & limestone transition collar
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, shaftBaseY + 0.55, tz, 0.84, 0.96, 1.10, mats.limestone, 12, true);
+            // Sweeping Art Deco volute scroll curves flowing outward toward the ocean (+Z) & canal (canalDirX)
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, shaftBaseY + 0.05, tz + 0.58, 0, 1, 1.35, 3.05, 0.44, 0.38, mats.limestone, decoGildedMat, true);
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.58, shaftBaseY + 0.05, tz, canalDirX, 0, 1.25, 2.85, 0.42, 0.36, mats.limestone, decoGildedMat, true);
+            // Tall fluted cylindrical limestone tower shaft
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, shaftBaseY + 3.20, tz, 0.68, 0.78, 4.40, mats.limestone, 12, true);
+            // 4 dark-granite vertical shadow-flutes & 2 gilded brass chevron speed-rings
+            for (const [fx, fz] of [
+              [0.74, 0],
+              [-0.74, 0],
+              [0, 0.74],
+              [0, -0.74],
+            ] as const) {
+              emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + fx, shaftBaseY + 3.15, tz + fz, 0.16, 4.10, 0.16, decoDarkGraniteMat, 0, 0, 0, false, 4);
+            }
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, shaftBaseY + 2.35, tz, 0.84, 0.84, 0.18, decoGildedMat, 12, false);
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, shaftBaseY + 5.15, tz, 0.80, 0.80, 0.22, decoGildedMat, 12, false);
+            // Glowing frosted-glass Art Deco lantern drum caged by 4 gilded mullions
+            lanternY = shaftBaseY + 5.95;
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.58, 0.58, 1.32, decoFrostedGlassMat, 12, false);
+            for (const ang of [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
+              emitDecoBox(
+                targetGroup,
+                tmpGeos,
+                casters,
+                blockCx,
+                blockCz,
+                tx + Math.cos(ang) * 0.62,
+                lanternY,
+                tz + Math.sin(ang) * 0.62,
+                0.10,
+                1.40,
+                0.10,
+                decoGildedMat,
+                0,
+                0,
+                0,
+                false,
+                4
+              );
+            }
+            // Curved Art Deco stepped dome collar supporting the ocean-facing statue
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY + 0.90, tz, 0.56, 0.78, 0.48, mats.limestone, 12, true);
+            emitArtDecoStatue(
+              targetGroup,
+              tmpGeos,
+              casters,
+              lightAnchors,
+              blockCx,
+              blockCz,
+              tx,
+              lanternY + 1.14,
+              tz,
+              -Math.PI * 0.5, // Facing due south (+Z) out over the harbor & ocean!
+              0.96,
+              'winged_guardian',
+              rng,
+              false
+            );
+          } else if (canalVariant === 0) {
+            // VARIANT 0: Stepped Ziggurat Sunburst Spire with Sweeping Deco Curves
+            const base = podiumTopY + 0.48;
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.55, tz, 1.46, 3.10, 1.46, mats.limestone, 0, 0, 0, true, 6);
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 3.15, tz, 1.54, 0.16, 1.54, decoGildedMat, 0, 0, 0, false, 4);
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 4.25, tz, 1.12, 2.05, 1.12, mats.limestone, 0, 0, 0, true, 6);
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 5.32, tz, 1.18, 0.14, 1.18, decoDarkGraniteMat, 0, 0, 0, false, 4);
+            // Recessed vertical luminous light slots on 4 faces
+            for (const [fx, fz, wS, dS] of [
+              [0.74, 0, 0.08, 0.24],
+              [-0.74, 0, 0.08, 0.24],
+              [0, 0.74, 0.24, 0.08],
+              [0, -0.74, 0.24, 0.08],
+            ] as const) {
+              emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + fx, base + 1.70, tz + fz, wS, 2.40, dS, decoFrostedGlassMat, 0, 0, 0, false, 4);
+            }
+            // Twin sweeping Art Deco scroll buttresses (canalward & outer flank)
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.56, base + 0.05, tz, canalDirX, 0, 1.12, 2.55, 0.36, 0.32, mats.limestone, decoGildedMat, true);
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.05, tz + sideDirZ * 0.56, 0, sideDirZ, 1.12, 2.55, 0.36, 0.32, mats.limestone, decoGildedMat, true);
+            // Glowing sunburst lantern tier + tiered gilded spire needle
+            lanternY = base + 5.95;
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.74, 1.12, 0.74, decoFrostedGlassMat, 0, 0, 0, false, 4);
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY + 0.72, tz, 0.88, 0.28, 0.88, decoDarkGraniteMat, 0, 0, 0, true, 4);
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY + 1.55, tz, 0.06, 0.34, 1.45, decoGildedMat, 8, true);
+          } else if (canalVariant === 1) {
+            // VARIANT 1: Streamline Moderne Fluted Drum crowned by a Winged Art Deco Eagle Statue
+            const base = podiumTopY + 0.48;
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 2.25, tz, 0.66, 0.76, 4.50, mats.limestone, 12, true);
+            // Horizontal brass speed-rings & vertical dark-granite ribs
+            for (const ry of [1.15, 2.75, 4.35]) {
+              emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + ry, tz, 0.80, 0.80, 0.14, decoGildedMat, 12, false);
+            }
+            for (const ang of [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75]) {
+              emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + Math.cos(ang) * 0.70, base + 2.25, tz + Math.sin(ang) * 0.70, 0.14, 4.10, 0.14, decoDarkGraniteMat, 0, ang, 0, false, 4);
+            }
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.54, base + 0.05, tz, canalDirX, 0, 1.05, 2.40, 0.34, 0.30, mats.limestone, decoGildedMat, true);
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.05, tz + sideDirZ * 0.54, 0, sideDirZ, 1.05, 2.40, 0.34, 0.30, mats.limestone, decoGildedMat, true);
+            // Glowing frosted lantern collar
+            lanternY = base + 5.05;
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.56, 0.56, 1.04, decoFrostedGlassMat, 12, false);
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY + 0.64, tz, 0.64, 0.70, 0.26, mats.limestone, 12, true);
+            emitArtDecoStatue(
+              targetGroup,
+              tmpGeos,
+              casters,
+              lightAnchors,
+              blockCx,
+              blockCz,
+              tx,
+              lanternY + 0.77,
+              tz,
+              canalFacingYaw,
+              0.88,
+              'deco_eagle',
+              rng,
+              false
+            );
+          } else if (canalVariant === 2) {
+            // VARIANT 2: Aerodynamic Swept-Fin Octagonal Beacon Pylon with 4 Curved Wing-Fins
+            const base = podiumTopY + 0.48;
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 2.65, tz, 0.48, 0.78, 5.30, mats.limestone, 8, true, Math.PI / 8);
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.85, tz, 0.84, 0.90, 1.70, decoDarkGraniteMat, 8, true, Math.PI / 8);
+            // Dramatic curved Deco aerodynamic wing-fins along canal & outer flanks, plus elevated upper crown fins
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.52, base + 0.15, tz, canalDirX, 0, 1.25, 3.30, 0.34, 0.30, mats.limestone, decoGildedMat, true);
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.15, tz + sideDirZ * 0.52, 0, sideDirZ, 1.25, 3.30, 0.34, 0.30, mats.limestone, decoGildedMat, true);
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx - canalDirX * 0.48, base + 1.80, tz, -canalDirX, 0, 0.85, 2.30, 0.28, 0.26, decoDarkGraniteMat, decoGildedMat, true);
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 2.10, tz - sideDirZ * 0.44, 0, -sideDirZ, 0.62, 2.00, 0.26, 0.24, decoDarkGraniteMat, decoGildedMat, true);
+            // Tall luminous frosted beacon lantern + scalloped gilded brazier finial
+            lanternY = base + 6.05;
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.46, 0.52, 1.48, decoFrostedGlassMat, 8, false, Math.PI / 8);
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY + 0.88, tz, 0.58, 0.38, 0.34, decoGildedMat, 8, true, Math.PI / 8);
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY + 1.55, tz, 0.05, 0.22, 1.05, decoGildedMat, 8, true);
+          } else {
+            // VARIANT 3: Open-Arcade Deco Lantern Belfry crowned by a Winged Guardian Statue
+            const base = podiumTopY + 0.48;
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.65, tz, 1.40, 3.30, 1.40, mats.limestone, 0, 0, 0, true, 6);
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.65, tz, 1.46, 2.60, 0.34, decoDarkGraniteMat, 0, 0, 0, false, 4);
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.65, tz, 0.34, 2.60, 1.46, decoDarkGraniteMat, 0, 0, 0, false, 4);
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 3.40, tz, 1.54, 0.24, 1.54, decoGildedMat, 0, 0, 0, true, 4);
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.54, base + 0.05, tz, canalDirX, 0, 1.08, 2.50, 0.36, 0.30, mats.limestone, decoGildedMat, true);
+            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.05, tz + sideDirZ * 0.54, 0, sideDirZ, 1.08, 2.50, 0.36, 0.30, mats.limestone, decoGildedMat, true);
+            // Open 4-pier Art Deco lantern arcade framing glowing frosted glass core
+            lanternY = base + 4.45;
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.44, 0.44, 1.72, decoFrostedGlassMat, 10, false);
+            for (const cxOff of [-0.54, 0.54]) {
+              for (const czOff of [-0.54, 0.54]) {
+                emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + cxOff, lanternY, tz + czOff, 0.22, 1.88, 0.22, mats.limestone, 0, 0, 0, true, 4);
+              }
+            }
+            // Curved cupola dome + Winged Guardian statue facing across the canal
+            emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY + 1.06, tz, 1.46, 0.24, 1.46, mats.limestone, 0, 0, 0, true, 4);
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY + 1.42, tz, 0.46, 0.72, 0.50, decoDarkGraniteMat, 10, true);
+            emitArtDecoStatue(
+              targetGroup,
+              tmpGeos,
+              casters,
+              lightAnchors,
+              blockCx,
+              blockCz,
+              tx,
+              lanternY + 1.67,
+              tz,
+              canalFacingYaw,
+              0.82,
+              'winged_guardian',
+              rng,
+              false
+            );
+          }
+
           pushLightAnchor(
             lightAnchors,
             blockCx,
             blockCz,
             0,
-            lx,
-            crownY,
-            lz,
-            0xffd590,
-            9.5,
-            28,
-            1.45,
+            tx,
+            lanternY,
+            tz,
+            isShorelineOceanTower ? 0xffe09c : 0xffd590,
+            isShorelineOceanTower ? 13.0 : 10.5,
+            isShorelineOceanTower ? 36 : 30,
+            1.42,
             rng() * Math.PI * 2,
             false
           );
@@ -2081,7 +2688,13 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     // 3. Bankside Boulevard Asphalt Strip, Upper Sidewalk Promenade, Stepped Granite Canal Wall & Lower Waterside Walk
     // Outer avenue strip: lx in [-35, -29] (west) or [+29, +35] (east)
     const roadX = bankSign * 32.0;
-    addBox(roadX, -0.15, 0, 6.0, 0.3, GRID_STEP, mats.asphalt, false, 16);
+    if (isHarborMouth) {
+      // Stop asphalt cleanly at the waterfront quay esplanade (lz = 29..35) so quay deck matches waterfront.ts with zero coplanars
+      addBox(roadX, -0.15, -3.0, 6.0, 0.3, 64.0, mats.asphalt, false, 16);
+      addBox(roadX, -2.53, 32.0, 6.0, 5.34, 6.0, mats.sidewalk, true, 12);
+    } else {
+      addBox(roadX, -0.15, 0, 6.0, 0.3, GRID_STEP, mats.asphalt, false, 16);
+    }
 
     // Upper stone esplanade sidewalk: lx in [-29, -20.5] (west) or [+20.5, +29] (east)
     const upperX = bankSign * 24.75;
@@ -2123,18 +2736,26 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       localBoxToWorldAABB(cx, cz, 0, edgeX, 0, 0.35, 35.0, -0.05, -5.0)
     );
 
-    // Upper promenade balustrade wall trimmed strictly between E-W bridge abutments (±26.2) and central stair gap (±5.0)
+    // Upper promenade balustrade wall sealed tightly into E-W bridge tower pedestals (±26.75) and central stair gap (±4.85),
+    // extending all the way to the waterfront seawall (+34.72) on harbor mouth blocks (bz = 1) so zero shoreline gap exists!
     const wallX = bankSign * 20.65;
+    const southBalustradeEnd = isHarborMouth ? 34.72 : 26.75;
     for (const segZ of [
-      [-26.2, -5.0],
-      [5.0, 26.2],
+      [-26.75, -4.85],
+      [4.85, southBalustradeEnd],
     ] as const) {
       const len = segZ[1] - segZ[0];
       const midZ = (segZ[0] + segZ[1]) * 0.5;
       addBox(wallX, 0.58, midZ, 0.42, 0.92, len, mats.limestone, true, 8);
+      addBox(wallX, 1.08, midZ, 0.52, 0.12, len + 0.04, mats.limestone, false, 6);
       colliders.push(
         localBoxToWorldAABB(cx, cz, 0, wallX, midZ, 0.32, len * 0.5, 2.2, RIVER_CANAL_PROMENADE_Y)
       );
+    }
+    // Crisp limestone end-piers framing the central stairs & bridge-end terminations
+    for (const pierZ of [-26.65, -4.85, 4.85, isHarborMouth ? 34.62 : 26.65]) {
+      addBox(wallX, 0.68, pierZ, 0.62, 1.12, 0.62, mats.limestone, true, 4);
+      addBox(wallX, 1.28, pierZ, 0.48, 0.10, 0.48, decoGildedMat, false, 4);
     }
 
     // Stepped stone staircase connecting Upper Esplanade (y = 0.14) down to Lower Canal Promenade (y = -1.15) at lz ∈ [-4.5, +4.5]
@@ -2168,30 +2789,280 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       );
     }
 
-    // 4. Special Canal Landmarks: Harbor Mouth Breakwater Beacons (bz = 1) & North Canal Lock Gatehouse (bz = -18)
+    // 4. Special Canal Landmarks: Ocean-Side Decorative Piers & Monumental Gateway Towers (bz = 1) & North Lock Gatehouse (bz = -18)
     if (isHarborMouth) {
-      // Twin Art Deco Harbor Mouth Breakwater Obelisks at south canal entrance (lz = 33.2)
-      const pierX = bankSign * 17.5;
-      addBox(pierX, 4.6, 33.2, 4.8, 12.2, 4.8, mats.limestone, true, 8);
-      addBox(pierX, 11.4, 33.2, 3.2, 1.8, 3.2, mats.limestone, true, 6);
+      // (a) Continuous Ocean Seawall & Balustrade matching adjacent waterfront.ts blocks (bx = -9 & bx = -6)
+      // Spans lx from outer edge (±35.0) inward to the pier gateway pier (±24.10), leaving a grand 3.45m wide
+      // ceremonial walkway opening (lx ∈ [±20.65, ±24.10]) directly onto the walkable decorative ocean pier!
+      const seawallSpan = 10.90; // 35.0 - 24.10
+      const seawallMidX = bankSign * (24.10 + seawallSpan * 0.5);
+      addBox(seawallMidX, -2.55, 34.42, seawallSpan, 5.2, 1.25, mats.sootConcrete, true, 12);
+      addBox(seawallMidX, 0.16, 34.72, seawallSpan, 0.22, 0.68, mats.limestone, false, 10);
+      addBox(seawallMidX, 0.57, 34.62, seawallSpan, 0.86, 0.24, mats.rustedIron, true, 8);
+      addBox(seawallMidX, 1.06, 34.62, seawallSpan, 0.16, 0.36, mats.limestone, false, 8);
+      // Matching seawall piers (including grand framed gateway pier at ±24.10)
+      addBox(bankSign * 32.5, 0.77, 34.62, 0.65, 1.26, 0.56, mats.limestone, true, 4);
+      addBox(bankSign * 24.10, 0.86, 34.62, 0.78, 1.44, 0.78, mats.limestone, true, 4);
+      addBox(bankSign * 24.10, 1.64, 34.62, 0.58, 0.14, 0.58, decoGildedMat, false, 4);
+      // Solid seawall railing collider continuous with waterfront.ts (minZ = cz+34.25, maxZ = cz+35.15)
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, seawallMidX, 34.70, seawallSpan * 0.5 + 0.15, 0.45, 2.4, -0.5)
+      );
+
+      // (b) Pier North-Flank Balustrade & Lower Canal Promenade South Bulkhead Seal (lx ∈ [±14.95, ±20.65], lz = 34.62)
+      // Guards BOTH the 1.29m drop from the pier deck north onto the lower canal promenade AND seals the south end of the lower promenade!
+      const innerBulkSpan = 5.75; // 20.65 - 14.90
+      const innerBulkMidX = bankSign * (14.90 + innerBulkSpan * 0.5);
+      addBox(innerBulkMidX, 0.57, 34.62, innerBulkSpan, 0.86, 0.28, mats.rustedIron, true, 6);
+      addBox(innerBulkMidX, 1.06, 34.62, innerBulkSpan, 0.16, 0.40, mats.limestone, false, 6);
+      addBox(bankSign * 14.95, 0.86, 34.62, 0.78, 1.44, 0.78, mats.limestone, true, 4);
+      addBox(bankSign * 14.95, 1.64, 34.62, 0.58, 0.14, 0.58, decoGildedMat, false, 4);
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, innerBulkMidX, 34.65, innerBulkSpan * 0.5 + 0.12, 0.40, 2.4, -2.0)
+      );
+
+      // (c) Walkable Decorative Art Deco Ocean Pier jutting 23.2m south into the ocean (lz = +35.0 .. +58.2)
+      const pierX = bankSign * 19.5; // Center world X: -579.5 (west) / -470.5 (east)
+      const pierW = 9.4; // lx ∈ [±14.8 .. ±24.2]
+      const pierStartZ = 35.0;
+      const prowCenterZ = 53.5;
+      const pierStraightLen = prowCenterZ - pierStartZ; // 18.5m straight + 4.7m curved prow = 23.2m ocean projection!
+      const pierMidZ = (pierStartZ + prowCenterZ) * 0.5;
+
+      // Main stone promenade deck (top y = +0.14 flush with upper esplanade) & solid submerged granite body
+      addBox(pierX, -2.63, pierMidZ, pierW, 5.54, pierStraightLen, mats.sidewalk, true, 12);
+      // Lower stepped granite sea-apron wave ledge (top y = -1.15) flanking both sides of the pier
+      addBox(pierX, -3.28, pierMidZ, pierW + 1.9, 4.26, pierStraightLen, decoDarkGraniteMat, true, 10);
+      // Gilded Art Deco wave-trim stringcourse running along both pier flanks
+      for (const flankSign of [-1, 1] as const) {
+        addBox(pierX + flankSign * (pierW * 0.5 + 0.06), -0.35, pierMidZ, 0.14, 0.24, pierStraightLen, decoGildedMat, false, 6);
+        // Sweeping Art Deco curved cutwater buttresses descending from the pier cornice down onto the wave apron
+        for (const cutZ of [38.5, 44.0, 49.5]) {
+          emitDecoScrollCurve(
+            staticBakeGroup,
+            tmpGeos,
+            staticCasters,
+            cx,
+            cz,
+            pierX + flankSign * (pierW * 0.5 - 0.10),
+            -1.15,
+            cutZ,
+            flankSign,
+            0,
+            0.95,
+            1.22,
+            0.46,
+            0.34,
+            mats.limestone,
+            decoGildedMat,
+            true
+          );
+          // Bronze harbor mooring bollard on the lower wave-apron
+          addBox(pierX + flankSign * (pierW * 0.5 + 0.58), -0.82, cutZ + 2.2, 0.34, 0.66, 0.34, mats.agedBrass, true, 3);
+        }
+      }
+
+      // Curved Semi-Circular Art Deco Ocean Prow Drum (centered at pierX, lz = 53.5, r = 4.70m -> reaches lz = 58.2!)
+      // Top set at y = +0.132 (8mm below rectangular deck) and lower wave-drum at y = -1.16 (10mm below) -> zero coplanar z-fighting!
+      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, -2.634, prowCenterZ, 4.70, 4.70, 5.532, mats.sidewalk, 16, true);
+      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, -3.28, prowCenterZ, 5.65, 5.85, 4.24, decoDarkGraniteMat, 16, true);
+      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, -0.35, prowCenterZ, 4.78, 4.78, 0.24, decoGildedMat, 16, false);
+
+      // Continuous Pier Parapet Railings along both straight flanks (lz = 34.62 .. 53.5) + solid colliders
+      for (const flankSign of [-1, 1] as const) {
+        const railX = pierX + flankSign * 4.55;
+        const flankLen = prowCenterZ - 34.62;
+        const flankMidZ = (34.62 + prowCenterZ) * 0.5;
+        addBox(railX, 0.57, flankMidZ, 0.26, 0.86, flankLen, mats.rustedIron, true, 6);
+        addBox(railX, 1.06, flankMidZ, 0.38, 0.16, flankLen + 0.06, mats.limestone, false, 6);
+        for (const postZ of [39.5, 44.5, 49.0, 53.5]) {
+          addBox(railX, 0.77, postZ, 0.58, 1.26, 0.58, mats.limestone, true, 4);
+        }
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, railX, flankMidZ, 0.30, flankLen * 0.5 + 0.12, 2.4, -0.5)
+        );
+      }
+
+      // 8-Segment Curved Semi-Circular Ocean Prow Parapet Railing & Colliders wrapping cleanly from flank to flank!
+      const prowSegs = 8;
+      const prowRailR = 4.55;
+      for (let ps = 0; ps < prowSegs; ps++) {
+        const a0 = (ps / prowSegs) * Math.PI;
+        const a1 = ((ps + 1) / prowSegs) * Math.PI;
+        const x0 = pierX + Math.cos(a0) * prowRailR;
+        const z0 = prowCenterZ + Math.sin(a0) * prowRailR;
+        const x1 = pierX + Math.cos(a1) * prowRailR;
+        const z1 = prowCenterZ + Math.sin(a1) * prowRailR;
+        const mx = (x0 + x1) * 0.5;
+        const mz = (z0 + z1) * 0.5;
+        const dx = x1 - x0;
+        const dz = z1 - z0;
+        const sLen = Math.hypot(dx, dz) + 0.14;
+        const yaw = Math.atan2(-dz, dx);
+
+        emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, mx, 0.57, mz, sLen, 0.86, 0.26, mats.rustedIron, 0, yaw, 0, true, 4);
+        emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, mx, 1.06, mz, sLen + 0.06, 0.16, 0.38, mats.limestone, 0, yaw, 0, false, 4);
+        if (ps > 0 && ps % 2 === 0) {
+          emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, x0, 0.77, z0, 0.56, 1.26, 0.56, mats.limestone, 0, -a0, 0, true, 4);
+        }
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, mx, mz, Math.abs(dx) * 0.5 + 0.26, Math.abs(dz) * 0.5 + 0.26, 2.4, -0.5)
+        );
+      }
+
+      // Flanking Art Deco Pier Promenade Lanterns leading out to the Monumental Ocean Tower
+      for (const lampZ of [39.5, 44.5]) {
+        for (const flankSign of [-1, 1] as const) {
+          const lxP = pierX + flankSign * 4.55;
+          addBox(lxP, 2.55, lampZ, 0.20, 2.4, 0.20, mats.rustedIron, true, 4);
+          addBox(lxP, 4.02, lampZ, 0.44, 0.58, 0.44, decoFrostedGlassMat, false, 4);
+          addBox(lxP, 4.40, lampZ, 0.32, 0.18, 0.32, decoGildedMat, false, 4);
+        }
+        pushLightAnchor(
+          lightAnchors,
+          cx,
+          cz,
+          0,
+          pierX,
+          4.1,
+          lampZ,
+          0xffd590,
+          8.5,
+          24,
+          1.45,
+          rng() * Math.PI * 2,
+          false
+        );
+      }
+
+      // (d) MONUMENTAL OCEAN-SIDE ART DECO GATEWAY TOWER (pierX, lz = 49.0, ~19.6m total height!)
+      // Surrounded by a 2.0m walkable promenade on both sides so players can walk all the way out to the semicircular ocean prow!
+      const towerZ = 49.0;
       const beaconMat = isWestHalf ? canalBeaconRedMat : canalBeaconGreenMat;
       const beaconColor = isWestHalf ? 0xff6244 : 0x4ae890;
-      addBox(pierX, 13.0, 33.2, 1.7, 1.6, 1.7, beaconMat, false, 4);
-      addBox(pierX, 14.3, 33.2, 0.9, 1.1, 0.9, mats.agedBrass, true, 4);
-      colliders.push(localBoxToWorldAABB(cx, cz, 0, pierX, 33.2, 2.5, 2.5, 14.0, -2.0));
-      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, pierX, 33.2, 3.5, 3.5, 16.0, 0));
+
+      // Stepped dark-granite & limestone octagonal/square podium base (4.2m wide -> leaves 2.35m walkway on both sides!)
+      emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, 1.34, towerZ, 4.20, 2.40, 4.20, decoDarkGraniteMat, 0, 0, 0, true, 8);
+      emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, 2.74, towerZ, 4.45, 0.42, 4.45, mats.limestone, 0, 0, 0, true, 6);
+      emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, 3.04, towerZ, 4.05, 0.20, 4.05, decoGildedMat, 0, 0, 0, false, 4);
+
+      // 4 Grand Sweeping Art Deco Scroll Curve Buttresses rising from the podium corners in all 4 cardinal directions
+      for (const [dxS, dzS] of [
+        [0, 1],
+        [0, -1],
+        [1, 0],
+        [-1, 0],
+      ] as const) {
+        emitDecoScrollCurve(
+          staticBakeGroup,
+          tmpGeos,
+          staticCasters,
+          cx,
+          cz,
+          pierX + dxS * 1.48,
+          2.60,
+          towerZ + dzS * 1.48,
+          dxS,
+          dzS,
+          1.35,
+          3.85,
+          0.66,
+          0.46,
+          mats.limestone,
+          decoGildedMat,
+          true
+        );
+      }
+
+      // Fluted Cylindrical Art Deco Limestone Shaft (y = 3.14 .. 11.40) with 8 dark-granite vertical flutes & gilded speed-rings
+      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, 7.25, towerZ, 1.72, 2.02, 8.25, mats.limestone, 12, true);
+      for (let fi = 0; fi < 8; fi++) {
+        const ang = (fi / 8) * Math.PI * 2;
+        const rFlute = 1.92;
+        emitDecoBox(
+          staticBakeGroup,
+          tmpGeos,
+          staticCasters,
+          cx,
+          cz,
+          pierX + Math.cos(ang) * rFlute,
+          7.15,
+          towerZ + Math.sin(ang) * rFlute,
+          0.24,
+          7.60,
+          0.24,
+          fi % 2 === 0 ? decoDarkGraniteMat : decoFrostedGlassMat,
+          0,
+          -ang,
+          0,
+          false,
+          4
+        );
+      }
+      for (const ry of [5.4, 8.2, 11.15]) {
+        emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, ry, towerZ, 2.08 - (ry - 5.4) * 0.03, 2.08 - (ry - 5.4) * 0.03, 0.24, decoGildedMat, 12, false);
+      }
+
+      // Circular Observation Collar & Glowing Port-Red / Starboard-Green Harbor Navigation Beacon Drum (y = 11.4 .. 13.4)
+      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, 11.52, towerZ, 2.12, 1.85, 0.48, mats.limestone, 12, true);
+      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, 12.60, towerZ, 1.48, 1.48, 1.85, beaconMat, 12, false);
+      for (let bi = 0; bi < 8; bi++) {
+        const ang = (bi / 8) * Math.PI * 2;
+        emitDecoBox(
+          staticBakeGroup,
+          tmpGeos,
+          staticCasters,
+          cx,
+          cz,
+          pierX + Math.cos(ang) * 1.56,
+          12.60,
+          towerZ + Math.sin(ang) * 1.56,
+          0.14,
+          1.98,
+          0.14,
+          decoGildedMat,
+          0,
+          -ang,
+          0,
+          false,
+          4
+        );
+      }
+
+      // Curved Stepped Art Deco Dome Collar & Monumental 5.3m Winged Guardian Statue gazing south out over the ocean!
+      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, 13.78, towerZ, 1.35, 1.92, 0.62, mats.limestone, 12, true);
+      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, 14.20, towerZ, 1.24, 1.38, 0.24, decoGildedMat, 12, false);
+      emitArtDecoStatue(
+        staticBakeGroup,
+        tmpGeos,
+        staticCasters,
+        lightAnchors,
+        cx,
+        cz,
+        pierX,
+        14.32,
+        towerZ,
+        -Math.PI * 0.5, // Facing due south (+Z) out over the ocean!
+        1.85,
+        'winged_guardian',
+        rng,
+        true
+      );
+
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, pierX, towerZ, 2.25, 2.25, 18.0, -2.0));
+      skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, pierX, towerZ, 3.6, 3.6, 22.0, 0));
       pushLightAnchor(
         lightAnchors,
         cx,
         cz,
         0,
         pierX,
-        13.0,
-        33.2,
+        12.60,
+        towerZ,
         beaconColor,
-        16.0,
-        48,
-        1.35,
+        18.0,
+        54,
+        1.32,
         rng() * Math.PI * 2,
         false,
         undefined,
@@ -2230,8 +3101,19 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     // 6. Bake static canal geometry
     const bakedParts = bakeGroupToParts(staticBakeGroup, regGeo);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
+    const canalBox = new THREE.Box3(
+      new THREE.Vector3(cx - 42, -8, cz - 42),
+      new THREE.Vector3(cx + 42, isHarborMouth ? 26 : 22, cz + (isHarborMouth ? 64 : 42))
+    );
+    const canalOrigin = new THREE.Vector3(cx, 0, cz);
+    const partBox = new THREE.Box3();
     for (let i = 0; i < bakedParts.length; i++) {
       const p = bakedParts[i];
+      if (!p.geo.boundingBox) p.geo.computeBoundingBox();
+      if (p.geo.boundingBox) {
+        partBox.copy(p.geo.boundingBox).translate(canalOrigin);
+        canalBox.union(partBox);
+      }
       const m = new THREE.Mesh(p.geo, p.mat);
       m.receiveShadow = p.receiveShadow;
       m.renderOrder = p.renderOrder;
@@ -2252,10 +3134,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       name: getRiverZoneLabel(bx, bz),
       group: blockGroup,
       surfaceGroup,
-      boundingBox: new THREE.Box3(
-        new THREE.Vector3(cx - 42, -8, cz - 42),
-        new THREE.Vector3(cx + 42, 22, cz + 42)
-      ),
+      boundingBox: canalBox,
       colliders,
       skyObstacles,
       artifacts: [],
