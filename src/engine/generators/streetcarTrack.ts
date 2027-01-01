@@ -145,24 +145,98 @@ export function createStreetcarTrackGenerator(
       x1: number,
       y1: number,
       z1: number,
-      nx: number,
-      nz: number,
+      nx0: number,
+      nz0: number,
+      nx1: number,
+      nz1: number,
       latOff: number,
       width: number,
       height: number,
       yCenterOff: number,
       mat: THREE.Material
     ) => {
-      const ax = x0 + nx * latOff - cx;
-      const az = z0 + nz * latOff - cz;
-      const bx = x1 + nx * latOff - cx;
-      const bz = z1 + nz * latOff - cz;
+      const ax = x0 + nx0 * latOff - cx;
+      const az = z0 + nz0 * latOff - cz;
+      const bx = x1 + nx1 * latOff - cx;
+      const bz = z1 + nz1 * latOff - cz;
       const dx = bx - ax;
       const dy = y1 - y0;
       const dz = bz - az;
       const horiz = Math.hypot(dx, dz);
       const len = Math.hypot(horiz, dy);
       if (len < 0.02) return;
+
+      // Curved rail segments use distinct endpoint normals: build an exact radial-mitered
+      // hexahedral prism so both inner and outer rails match their true concentric radii
+      // with zero outer-rail gaps and zero coplanar overlap at segment joints.
+      if (Math.hypot(nx1 - nx0, nz1 - nz0) >= 1e-5) {
+        const halfW = width * 0.5;
+        const halfH = height * 0.5;
+        const offL = latOff - halfW;
+        const offR = latOff + halfW;
+
+        const x0L = x0 + nx0 * offL - cx;
+        const z0L = z0 + nz0 * offL - cz;
+        const x0R = x0 + nx0 * offR - cx;
+        const z0R = z0 + nz0 * offR - cz;
+
+        const x1L = x1 + nx1 * offL - cx;
+        const z1L = z1 + nz1 * offL - cz;
+        const x1R = x1 + nx1 * offR - cx;
+        const z1R = z1 + nz1 * offR - cz;
+
+        const y0B = y0 + yCenterOff - halfH;
+        const y0T = y0 + yCenterOff + halfH;
+        const y1B = y1 + yCenterOff - halfH;
+        const y1T = y1 + yCenterOff + halfH;
+
+        const positions = new Float32Array(36 * 3);
+        const uvs = new Float32Array(36 * 2);
+        let pIdx = 0;
+        let uIdx = 0;
+        const pushQuad = (
+          ax_: number, ay_: number, az_: number,
+          bx_: number, by_: number, bz_: number,
+          cx_: number, cy_: number, cz_: number,
+          dx_: number, dy_: number, dz_: number
+        ) => {
+          positions[pIdx++] = ax_; positions[pIdx++] = ay_; positions[pIdx++] = az_;
+          positions[pIdx++] = bx_; positions[pIdx++] = by_; positions[pIdx++] = bz_;
+          positions[pIdx++] = cx_; positions[pIdx++] = cy_; positions[pIdx++] = cz_;
+          positions[pIdx++] = ax_; positions[pIdx++] = ay_; positions[pIdx++] = az_;
+          positions[pIdx++] = cx_; positions[pIdx++] = cy_; positions[pIdx++] = cz_;
+          positions[pIdx++] = dx_; positions[pIdx++] = dy_; positions[pIdx++] = dz_;
+          uvs[uIdx++] = 0; uvs[uIdx++] = 0;
+          uvs[uIdx++] = 1; uvs[uIdx++] = 0;
+          uvs[uIdx++] = 1; uvs[uIdx++] = 1;
+          uvs[uIdx++] = 0; uvs[uIdx++] = 0;
+          uvs[uIdx++] = 1; uvs[uIdx++] = 1;
+          uvs[uIdx++] = 0; uvs[uIdx++] = 1;
+        };
+
+        // Top (+U)
+        pushQuad(x0L, y0T, z0L, x0R, y0T, z0R, x1R, y1T, z1R, x1L, y1T, z1L);
+        // Bottom (-U)
+        pushQuad(x0L, y0B, z0L, x1L, y1B, z1L, x1R, y1B, z1R, x0R, y0B, z0R);
+        // Right (+N)
+        pushQuad(x0R, y0B, z0R, x1R, y1B, z1R, x1R, y1T, z1R, x0R, y0T, z0R);
+        // Left (-N)
+        pushQuad(x0L, y0B, z0L, x0L, y0T, z0L, x1L, y1T, z1L, x1L, y1B, z1L);
+        // Start cap (-T)
+        pushQuad(x0L, y0B, z0L, x0R, y0B, z0R, x0R, y0T, z0R, x0L, y0T, z0L);
+        // End cap (+T)
+        pushQuad(x1L, y1B, z1L, x1L, y1T, z1L, x1R, y1T, z1R, x1R, y1B, z1R);
+
+        const geo = regTmp(new THREE.BufferGeometry());
+        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        geo.computeVertexNormals();
+
+        const m = new THREE.Mesh(geo, mat);
+        m.receiveShadow = true;
+        bakeGroup.add(m);
+        return;
+      }
 
       const geo = regTmp(new THREE.BoxGeometry(width, height, len + 0.015));
       const m = new THREE.Mesh(geo, mat);
@@ -635,8 +709,10 @@ export function createStreetcarTrackGenerator(
       x1: number,
       y1: number,
       z1: number,
-      nx: number,
-      nz: number
+      nx0: number,
+      nz0: number,
+      nx1 = nx0,
+      nz1 = nz0
     ) => {
       for (const railSide of [-1, 1] as const) {
         addLocalRailStrip(
@@ -646,8 +722,10 @@ export function createStreetcarTrackGenerator(
           x1,
           y1,
           z1,
-          nx,
-          nz,
+          nx0,
+          nz0,
+          nx1,
+          nz1,
           railSide * 0.695,
           0.20,
           0.018,
@@ -661,8 +739,10 @@ export function createStreetcarTrackGenerator(
           x1,
           y1,
           z1,
-          nx,
-          nz,
+          nx0,
+          nz0,
+          nx1,
+          nz1,
           railSide * 0.755,
           0.075,
           0.022,
@@ -923,20 +1003,20 @@ export function createStreetcarTrackGenerator(
       const arcKey = `${Math.round(seg.cx * 5)},${Math.round(seg.cz * 5)},${Math.round(seg.radius * 5)}`;
       const midPt = network.evalTrackPoint(track, (seg.qStart + seg.qEnd) * 0.5);
 
-      const subCount = 12;
+      const subCount = Math.max(12, Math.ceil(Math.abs(seg.sweepAngle) / (Math.PI / 24)));
       const dq = (seg.qEnd - seg.qStart) / subCount;
       let prevPt = { ...network.evalTrackPoint(track, seg.qStart) };
 
       for (let s = 1; s <= subCount; s++) {
-        const nextPt = network.evalTrackPoint(track, seg.qStart + dq * s);
+        const qNext = s === subCount ? seg.qEnd : seg.qStart + dq * s;
+        const nextPt = network.evalTrackPoint(track, qNext);
         const midX = (prevPt.x + nextPt.x) * 0.5;
         const midZ = (prevPt.z + nextPt.z) * 0.5;
         const subKey = `${arcKey}:${s}`;
         if (ownsPoint(midX, midZ) && !emittedArcKeys.has(subKey)) {
           emittedArcKeys.add(subKey);
-          const avgTx = (prevPt.tx + nextPt.tx) * 0.5;
-          const avgTz = (prevPt.tz + nextPt.tz) * 0.5;
-          const tLen = Math.max(1e-4, Math.hypot(avgTx, avgTz));
+          const prevTLen = Math.max(1e-4, Math.hypot(prevPt.tx, prevPt.tz));
+          const nextTLen = Math.max(1e-4, Math.hypot(nextPt.tx, nextPt.tz));
           emitStraightRailsAndWire(
             prevPt.x,
             prevPt.y,
@@ -944,8 +1024,10 @@ export function createStreetcarTrackGenerator(
             nextPt.x,
             nextPt.y,
             nextPt.z,
-            -avgTz / tLen,
-            avgTx / tLen
+            -prevPt.tz / prevTLen,
+            prevPt.tx / prevTLen,
+            -nextPt.tz / nextTLen,
+            nextPt.tx / nextTLen
           );
         }
         prevPt = { ...nextPt };
