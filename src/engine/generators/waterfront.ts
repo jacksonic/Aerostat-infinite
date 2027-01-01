@@ -10,6 +10,7 @@ import {
   LightAnchor,
   RainShelterBox,
   StaticCarHeadlightRig,
+  StaticOccluderRecord,
   WorldArtifact,
 } from '../../types/world';
 import { hashCoords } from '../../utils/prng';
@@ -42,6 +43,7 @@ import {
   isYellowMonorailBlock,
   localBoxToWorldAABB,
   localToWorldXZ,
+  pushBakedBox,
   pushLightAnchor,
   pushRainShelterBox,
 } from './shared';
@@ -73,7 +75,7 @@ import {
 import {
   MidtownHouseInteriorCtx,
   MidtownHouseLightSpec,
-  bakeMidtownHouseInteriorLights,
+  bakeMidtownHouseInteriorLightRange,
   buildWalkableMidtownHouse,
   createMidtownHouseInteriorMaterials,
 } from './midtownHouseInterior';
@@ -682,12 +684,7 @@ export function createWaterfrontGenerator(
         rz = 0,
         uvRef = 16
       ) => {
-        const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
-        tmpGeos.push(g);
-        const m = new THREE.Mesh(g, mat);
-        m.position.set(px, py, pz);
-        m.rotation.set(rx, ry, rz);
-        bakeGroup.add(m);
+        pushBakedBox(bakeGroup, bw, bh, bd, px, py, pz, mat, uvRef, rx, ry, rz);
       };
 
       // North sidewalk bordering street (z in [-29, -24]) + sweeping coastal park lawn strictly inside BLOCK_SIZE (keeps N-S streetcar roads clear!)
@@ -748,6 +745,7 @@ export function createWaterfrontGenerator(
       const mhStairs: HotelStairFlight[] = [];
       const interiorLightSpecs: MidtownHouseLightSpec[] = [];
       const rainShelters: RainShelterBox[] = [];
+      const deferredInteriorSteps: Array<() => void> = [];
       const coastBctx: MidtownHouseInteriorCtx = {
         cx,
         cz,
@@ -765,6 +763,8 @@ export function createWaterfrontGenerator(
         stairs: mhStairs,
         lightSpecs: interiorLightSpecs,
         pushStaticBoxCaster,
+        deferredInteriorSteps,
+        deferredIntParent: hotelInteriorGroup,
       };
 
       // Detailed 1930s Coastal Clapboard Cottages facing the Ocean (walkable 2-story interiors!)
@@ -986,18 +986,7 @@ export function createWaterfrontGenerator(
       const { mesh: shadowVolumeMesh, bounds: shadowVolumeBounds } =
         finalizeBlockShadowMesh(staticCasters);
       const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
-      const interiorShadow = finalizeBlockShadowMesh(interiorCasters, 22);
-      interiorShadow.mesh.visible = false;
-      const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
-      const coastInteriorLights = bakeMidtownHouseInteriorLights(
-        key,
-        cx,
-        cz,
-        0,
-        interiorLightSpecs,
-        surfaceOccluders,
-        interiorOccs
-      );
+      const coastInteriorLights: ConeLightData[] = [];
       const coastInterior: HotelInteriorZone = {
         worldX: cx,
         worldZ: cz,
@@ -1011,14 +1000,14 @@ export function createWaterfrontGenerator(
         stairs: mhStairs,
         isVisible: false,
         doorOpenAmount: 1,
-        interiorOccluders: interiorOccs,
+        interiorOccluders: [],
         interiorLights: coastInteriorLights,
       };
       const boundingBox = new THREE.Box3(
         new THREE.Vector3(cx - 38, -6, cz - 38),
         new THREE.Vector3(cx + 38, 16, cz + 38)
       );
-      return {
+      const record: CityBlockRecord = {
         key,
         bx,
         bz,
@@ -1036,9 +1025,35 @@ export function createWaterfrontGenerator(
         rainShelters,
         shadowVolumeMesh,
         shadowVolumeBounds,
-        hotelInteriorShadowMesh: interiorShadow.mesh,
         surfaceOccluders,
+        deferredInteriorSteps,
       };
+      deferredInteriorSteps.push(() => {
+        const interiorShadow = finalizeBlockShadowMesh(interiorCasters, 22);
+        interiorShadow.mesh.visible = coastInterior.isVisible;
+        record.hotelInteriorShadowMesh = interiorShadow.mesh;
+        const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
+        coastInterior.interiorOccluders = interiorOccs;
+        const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...interiorOccs];
+        const LIGHTS_PER_STEP = 4;
+        for (let start = 0; start < interiorLightSpecs.length; start += LIGHTS_PER_STEP) {
+          const end = Math.min(interiorLightSpecs.length, start + LIGHTS_PER_STEP);
+          deferredInteriorSteps.push(() => {
+            bakeMidtownHouseInteriorLightRange(
+              key,
+              cx,
+              cz,
+              0,
+              interiorLightSpecs,
+              lightOccPool,
+              start,
+              end,
+              coastInteriorLights
+            );
+          });
+        }
+      });
+      return record;
     }
 
     if (zone === 'country') {

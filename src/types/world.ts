@@ -555,6 +555,9 @@ export interface CityBlockRecord {
   rainShelters?: RainShelterBox[];
   ladders?: WorldLadder[];
   lightAnchors: LightAnchor[];
+  /** Incremental interior geometry & perspective-light shadow bake steps drained as the player approaches. */
+  deferredInteriorSteps?: Array<() => void>;
+  deferredInteriorCursor?: number;
 }
 
 export type WaterShaderMode = 'waves' | 'specular' | 'flat';

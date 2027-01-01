@@ -39,6 +39,7 @@ import {
   localBoxToWorldAABB,
   localDirToWorld,
   localToWorldXZ,
+  pushBakedBox,
   pushLightAnchor,
   pushRainShelterBox,
   pushRainSpout,
@@ -77,6 +78,7 @@ import {
   BrownstoneInteriorBuilderCtx,
   BrownstoneLightSpec,
   Rect2D,
+  buildBrownstoneStructuralSlabs,
   buildCrossBlockBasementConnector,
   buildSingleBrownstoneInterior,
   createBrownstoneInteriorMaterials,
@@ -339,12 +341,7 @@ export function createBrownstoneGenerator(
       rotY = 0,
       rotZ = 0
     ) => {
-      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
-      tmpGeos.push(geo);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(px, py, pz);
-      if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
-      extGroup.add(m);
+      pushBakedBox(extGroup, bw, bh, bd, px, py, pz, mat, refU, rotX, rotY, rotZ);
     };
 
     const pushCylinder = (
@@ -590,6 +587,8 @@ export function createBrownstoneGenerator(
       lightSpecs: interiorLightSpecs,
       pushStaticBoxCaster,
     };
+
+    const deferredInteriorSteps: Array<() => void> = [];
 
     let stoopLanternLights = 0;
 
@@ -1219,8 +1218,8 @@ export function createBrownstoneGenerator(
           y: BS_BASEMENT_FLOOR_Y,
         });
 
-        // 5. Build Multi-Floor Brownstone Interior (Basement + 2 or 3 Floors, Internal Stairs, Fine Furniture & Dim Lamps!)
-        buildSingleBrownstoneInterior(bctx, {
+        // 5. Emit structural inter-floor slabs immediately & defer furnished interior baking until player approaches
+        const houseInteriorParams = {
           hx,
           zCenter: row.zCenter,
           outZ,
@@ -1235,6 +1234,23 @@ export function createBrownstoneGenerator(
           isTunnelHouse: hasInteriorTunnelPit,
           hasWestGalleryEntry,
           hasBasementLamp: (houseIdx + rowIdx) % 2 === 0,
+        };
+        buildBrownstoneStructuralSlabs(bctx, houseInteriorParams);
+        deferredInteriorSteps.push(() => {
+          const houseIntGroup = new THREE.Group();
+          const houseTmpGeos: THREE.BufferGeometry[] = [];
+          bctx.intGroup = houseIntGroup;
+          bctx.tmpIntGeos = houseTmpGeos;
+          buildSingleBrownstoneInterior(bctx, houseInteriorParams, true);
+          const bakedHouseParts = bakeGroupToParts(houseIntGroup, (g) => g);
+          for (let gi = 0; gi < houseTmpGeos.length; gi++) houseTmpGeos[gi].dispose();
+          for (let pi = 0; pi < bakedHouseParts.length; pi++) {
+            const part = bakedHouseParts[pi];
+            const m = new THREE.Mesh(part.geo, part.mat);
+            m.castShadow = !isSoftwareGl;
+            m.receiveShadow = true;
+            localIntRotGroup.add(m);
+          }
         });
 
         // Rain shelter enclosing the entire house + basement
@@ -1994,59 +2010,7 @@ export function createBrownstoneGenerator(
     const staticShadow = finalizeBlockShadowMesh(staticCasters);
     const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
 
-    // Pre-bake moonlight interior shadow mesh (visible only when proximity-culled interior is active)
-    const interiorShadow = finalizeBlockShadowMesh(interiorCasters, 22);
-    interiorShadow.mesh.visible = false;
-    const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
-
-    // Pre-bake perspective shadow volumes for every very dim brownstone room & basement light!
-    const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...interiorOccs];
     const bsInteriorLights: ConeLightData[] = [];
-    for (let li = 0; li < interiorLightSpecs.length; li++) {
-      const ls = interiorLightSpecs[li];
-      const [ox, oz] = localToWorldXZ(ls.x, ls.z, cx, cz, rotSteps);
-      const oy = ls.y;
-      const dir = localDirToWorld(ls.dx, ls.dy, ls.dz, rotSteps).normalize();
-      const outerRad = THREE.MathUtils.degToRad(ls.outerDeg);
-      const cone: ConeLightData = {
-        id: `${key}_bs_int_${li}`,
-        origin: new THREE.Vector3(ox, oy, oz),
-        direction: dir,
-        cosInner: Math.cos(THREE.MathUtils.degToRad(ls.innerDeg)),
-        cosOuter: Math.cos(outerRad),
-        sinOuter: Math.sin(outerRad),
-        range: ls.range,
-        color: ls.color,
-        intensity: ls.intensity,
-        isUnderground: false,
-        includeDynamicVehicles: false,
-      };
-      const maxRange = ls.range + 2.5;
-      const filteredPool = lightOccPool.filter((occ) => {
-        const r = occ.sphereRadius;
-        if (occ.sphereCenter.y + r < ls.floorMinY - 0.5 || occ.sphereCenter.y - r > ls.floorMaxY + 0.5) {
-          return false;
-        }
-        const dx = occ.sphereCenter.x - ox;
-        const dy = occ.sphereCenter.y - oy;
-        const dz = occ.sphereCenter.z - oz;
-        const dSq = dx * dx + dy * dy + dz * dz;
-        const lim = maxRange + r;
-        if (dSq > lim * lim) return false;
-        if (r < 1.6 && dSq < 0.35 * 0.35) return false;
-        return true;
-      });
-      cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
-        filteredPool,
-        cone,
-        ls.range + 2.5,
-        -1,
-        -1,
-        0.03
-      );
-      bsInteriorLights.push(cone);
-    }
-
     const bsInterior: HotelInteriorZone = {
       worldX: cx,
       worldZ: cz,
@@ -2060,7 +2024,7 @@ export function createBrownstoneGenerator(
       stairs: bsStairs,
       isVisible: false,
       doorOpenAmount: 1,
-      interiorOccluders: interiorOccs,
+      interiorOccluders: [],
       interiorLights: bsInteriorLights,
     };
 
@@ -2073,7 +2037,7 @@ export function createBrownstoneGenerator(
       new THREE.Vector3(cx + extX, maxY, cz + extZ)
     );
 
-    return {
+    const record: CityBlockRecord = {
       key,
       bx,
       bz,
@@ -2091,14 +2055,77 @@ export function createBrownstoneGenerator(
       hotelInterior: bsInterior,
       shadowVolumeMesh: staticShadow.mesh,
       shadowVolumeBounds: staticShadow.bounds,
-      hotelInteriorShadowMesh: interiorShadow.mesh,
       surfaceOccluders,
       undergroundOccluders,
       parkedCars: parkedCars.length > 0 ? parkedCars : undefined,
       rainSpouts,
       rainShelters,
       lightAnchors,
+      deferredInteriorSteps,
     };
+
+    // After all per-house interiors are built, bake the interior moonlight shadow volume & queue batched cone-light bakes.
+    deferredInteriorSteps.push(() => {
+      const interiorShadow = finalizeBlockShadowMesh(interiorCasters, 22);
+      interiorShadow.mesh.visible = bsInterior.isVisible;
+      record.hotelInteriorShadowMesh = interiorShadow.mesh;
+      const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
+      bsInterior.interiorOccluders = interiorOccs;
+      const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...interiorOccs];
+
+      const LIGHTS_PER_STEP = 2;
+      for (let start = 0; start < interiorLightSpecs.length; start += LIGHTS_PER_STEP) {
+        const end = Math.min(interiorLightSpecs.length, start + LIGHTS_PER_STEP);
+        deferredInteriorSteps.push(() => {
+          for (let li = start; li < end; li++) {
+            const ls = interiorLightSpecs[li];
+            const [ox, oz] = localToWorldXZ(ls.x, ls.z, cx, cz, rotSteps);
+            const oy = ls.y;
+            const dir = localDirToWorld(ls.dx, ls.dy, ls.dz, rotSteps).normalize();
+            const outerRad = THREE.MathUtils.degToRad(ls.outerDeg);
+            const cone: ConeLightData = {
+              id: `${key}_bs_int_${li}`,
+              origin: new THREE.Vector3(ox, oy, oz),
+              direction: dir,
+              cosInner: Math.cos(THREE.MathUtils.degToRad(ls.innerDeg)),
+              cosOuter: Math.cos(outerRad),
+              sinOuter: Math.sin(outerRad),
+              range: ls.range,
+              color: ls.color,
+              intensity: ls.intensity,
+              isUnderground: false,
+              includeDynamicVehicles: false,
+            };
+            const maxRange = ls.range + 2.5;
+            const filteredPool = lightOccPool.filter((occ) => {
+              const r = occ.sphereRadius;
+              if (occ.sphereCenter.y + r < ls.floorMinY - 0.5 || occ.sphereCenter.y - r > ls.floorMaxY + 0.5) {
+                return false;
+              }
+              const dx = occ.sphereCenter.x - ox;
+              const dy = occ.sphereCenter.y - oy;
+              const dz = occ.sphereCenter.z - oz;
+              const dSq = dx * dx + dy * dy + dz * dz;
+              const lim = maxRange + r;
+              if (dSq > lim * lim) return false;
+              if (r < 1.6 && dSq < 0.35 * 0.35) return false;
+              return true;
+            });
+            cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+              filteredPool,
+              cone,
+              ls.range + 2.5,
+              -1,
+              -1,
+              0.03
+            );
+            bsInteriorLights.push(cone);
+          }
+        });
+      }
+    });
+
+    return record;
   }
 
   return {

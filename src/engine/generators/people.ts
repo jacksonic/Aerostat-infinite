@@ -70,8 +70,8 @@ export interface BuiltPerson {
 }
 
 interface CachedPersonTemplate {
-  parts: BakedStaticPart[];
-  midLodParts: BakedStaticPart[];
+  parts: BakedStaticPart[] | null;
+  midLodParts: BakedStaticPart[] | null;
   lodParts: BakedStaticPart[];
   shadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }>;
   letterOffset: THREE.Vector3;
@@ -2847,8 +2847,23 @@ export interface PeopleGenerator {
   buildPerson: (
     style: PersonStyle,
     poseIdx: number,
-    variantSeed: number
+    variantSeed: number,
+    lazyLod?: boolean
   ) => BuiltPerson;
+  isMidLodCached: (style: PersonStyle, poseIdx: number, variantSeed: number) => boolean;
+  isHighDetailCached: (style: PersonStyle, poseIdx: number, variantSeed: number) => boolean;
+  populateMidLodGroup: (
+    targetGroup: THREE.Group,
+    style: PersonStyle,
+    poseIdx: number,
+    variantSeed: number
+  ) => void;
+  populateHighDetailGroup: (
+    targetGroup: THREE.Group,
+    style: PersonStyle,
+    poseIdx: number,
+    variantSeed: number
+  ) => void;
   getShatterPieces: (
     style: PersonStyle,
     poseIdx: number,
@@ -4725,21 +4740,9 @@ export function createPeopleGenerator(
     return { root, pose, rawSpecs, tmpPoseGeos };
   }
 
-  /** Builds a cached baked sculpted mannequin template for `(style, pose, variantBucket)`. */
-  function getOrBuildTemplate(
-    style: PersonStyle,
-    poseIdx: number,
-    variantBucket: number
-  ): CachedPersonTemplate {
-    const poseNum = ((poseIdx % POSES.length) + POSES.length) % POSES.length;
-    const vb = ((variantBucket % 4) + 4) % 4;
-    const cacheKey = `${style}_${poseNum}_${vb}`;
-    const existing = cache.get(cacheKey);
-    if (existing) return existing;
-
-    const { root, pose, rawSpecs, tmpPoseGeos } = assembleMannequin(style, poseNum, vb);
-
-    // 4. Pre-compute watertight shadow occluder matrices in person-root local space
+  function bakeShadowSpecsFromRaw(
+    rawSpecs: PersonShadowSpec[]
+  ): Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }> {
     const bakedShadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }> = [];
     for (let s = 0; s < rawSpecs.length; s++) {
       const spec = rawSpecs[s];
@@ -4757,26 +4760,66 @@ export function createPeopleGenerator(
       const localMatrix = new THREE.Matrix4().multiplyMatrices(spec.parent.matrixWorld, _offsetMat);
       bakedShadowSpecs.push({ template: spec.template, localMatrix });
     }
+    return bakedShadowSpecs;
+  }
 
-    // 5. Bake the entire sculpted mannequin into merged material buckets & dispose temp pose limb geos
-    const parts = bakeGroupToParts(root, regGeo);
-    for (let i = 0; i < tmpPoseGeos.length; i++) tmpPoseGeos[i].dispose();
+  /**
+   * Builds (or returns cached) lightweight LOD2 mannequin template + watertight shadow specs
+   * for `(style, pose, variantBucket)`. Mid-detail (LOD1) and high-detail (LOD0) meshes are
+   * built lazily on demand when the player approaches so block streaming never stalls on
+   * high-poly mannequin construction.
+   */
+  function getOrBuildLodTemplate(
+    style: PersonStyle,
+    poseIdx: number,
+    variantBucket: number
+  ): CachedPersonTemplate {
+    const poseNum = ((poseIdx % POSES.length) + POSES.length) % POSES.length;
+    const vb = ((variantBucket % 4) + 4) % 4;
+    const cacheKey = `${style}_${poseNum}_${vb}`;
+    const existing = cache.get(cacheKey);
+    if (existing) return existing;
 
-    // 6. Build sculpted half-block medium-detail LOD (~3.0k-4.6k tris, 35 m - 70 m)
-    const midLodParts = buildMidLodParts(style, poseNum, vb);
-
-    // 7. Build ultra-lightweight (~600-900 tri) pose- and wardrobe-matched 1-block distance LOD (>= 70 m)
-    const lodParts = buildLodParts(style, poseNum, vb);
-
+    const { lodParts, shadowSpecs } = buildLodParts(style, poseNum, vb);
+    const pose = POSES[poseNum];
     const template: CachedPersonTemplate = {
-      parts,
-      midLodParts,
+      parts: null,
+      midLodParts: null,
       lodParts,
-      shadowSpecs: bakedShadowSpecs,
+      shadowSpecs,
       letterOffset: new THREE.Vector3(...pose.letterOffset),
     };
     cache.set(cacheKey, template);
     return template;
+  }
+
+  function ensureMidLodParts(
+    style: PersonStyle,
+    poseIdx: number,
+    variantBucket: number
+  ): BakedStaticPart[] {
+    const tpl = getOrBuildLodTemplate(style, poseIdx, variantBucket);
+    if (tpl.midLodParts) return tpl.midLodParts;
+    const poseNum = ((poseIdx % POSES.length) + POSES.length) % POSES.length;
+    const vb = ((variantBucket % 4) + 4) % 4;
+    tpl.midLodParts = buildMidLodParts(style, poseNum, vb);
+    return tpl.midLodParts;
+  }
+
+  function ensureHighDetailParts(
+    style: PersonStyle,
+    poseIdx: number,
+    variantBucket: number
+  ): BakedStaticPart[] {
+    const tpl = getOrBuildLodTemplate(style, poseIdx, variantBucket);
+    if (tpl.parts) return tpl.parts;
+    const poseNum = ((poseIdx % POSES.length) + POSES.length) % POSES.length;
+    const vb = ((variantBucket % 4) + 4) % 4;
+    const { root, rawSpecs, tmpPoseGeos } = assembleMannequin(style, poseNum, vb);
+    tpl.parts = bakeGroupToParts(root, regGeo);
+    tpl.shadowSpecs = bakeShadowSpecsFromRaw(rawSpecs);
+    for (let i = 0; i < tmpPoseGeos.length; i++) tmpPoseGeos[i].dispose();
+    return tpl.parts;
   }
 
   /**
@@ -5708,7 +5751,10 @@ export function createPeopleGenerator(
     style: PersonStyle,
     poseNum: number,
     vb: number
-  ): BakedStaticPart[] {
+  ): {
+    lodParts: BakedStaticPart[];
+    shadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }>;
+  } {
     const pose = POSES[poseNum];
     const root = new THREE.Group();
     const bodyRoot = new THREE.Group();
@@ -5716,6 +5762,7 @@ export function createPeopleGenerator(
     const torsoPivot = new THREE.Group();
     const headPivot = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
+    const rawSpecs: PersonShadowSpec[] = [];
 
     const isFeminine =
       style === 'gown' ||
@@ -5838,17 +5885,35 @@ export function createPeopleGenerator(
       sk.position.set(0, 0.52, 0);
       sk.scale.set(1.0, 1.0, 0.82);
       bodyRoot.add(sk);
+      rawSpecs.push({
+        parent: bodyRoot,
+        template: gownSkirtOccluder,
+        offset: new THREE.Vector3(0, 0.52, 0),
+        scale: new THREE.Vector3(1.0, 1.0, 0.82),
+      });
     } else {
       if (wearsSkirt) {
         const sk = new THREE.Mesh(lodDaySkirtGeo, lowerMat);
         sk.position.set(0, 0.69, 0);
         sk.scale.set(1.0, 1.0, 0.78);
         bodyRoot.add(sk);
+        rawSpecs.push({
+          parent: bodyRoot,
+          template: style === 'country_woman' ? countrySkirtOccluder : midtownSkirtOccluder,
+          offset: new THREE.Vector3(0, 0.69, 0),
+          scale: new THREE.Vector3(1.0, 1.0, 0.78),
+        });
       } else {
         const pelv = new THREE.Mesh(lodPelvisGeo, lowerMat);
         pelv.position.set(0, 0.91, 0);
         pelv.scale.set(isFeminine ? 0.92 : 1.0, 1.0, 0.76);
         bodyRoot.add(pelv);
+        rawSpecs.push({
+          parent: bodyRoot,
+          template: tuxWaistOccluder,
+          offset: new THREE.Vector3(0, 0.91, 0),
+          scale: new THREE.Vector3(isFeminine ? 0.92 : 1.0, 1.0, 0.76),
+        });
       }
       const legScale = !isFeminine || (style === 'industrial_woman' && vb !== 2) ? 1.0 : 0.65;
       const hipX = isFeminine ? 0.092 : 0.1;
@@ -5883,6 +5948,14 @@ export function createPeopleGenerator(
         tG.add(legCyl, sG);
         sG.add(shinCyl, shoe);
         bodyRoot.add(tG);
+        if (!wearsSkirt) {
+          rawSpecs.push({ parent: tG, template: legPrismOccluder, offset: new THREE.Vector3(0, -0.21, 0) });
+        }
+        rawSpecs.push({
+          parent: sG,
+          template: isFeminine && wearsSkirt ? calfFOccluder : shinPrismOccluder,
+          offset: new THREE.Vector3(0, -0.21, 0),
+        });
       }
     }
 
@@ -5894,6 +5967,16 @@ export function createPeopleGenerator(
     tMesh.position.set(0, isOvercoat ? 0.08 : isFeminine ? 0.21 : 0.26, 0);
     tMesh.scale.set(1.0, 1.0, 0.68);
     torsoPivot.add(tMesh);
+    rawSpecs.push({
+      parent: torsoPivot,
+      template: isOvercoat
+        ? overcoatSkirtOccluder
+        : isFeminine
+          ? gownBodiceOccluder
+          : tuxTorsoOccluder,
+      offset: new THREE.Vector3(0, isOvercoat ? 0.16 : isFeminine ? 0.22 : 0.28, 0),
+      scale: new THREE.Vector3(1.0, 1.0, 0.72),
+    });
 
     // Low-poly posed arms (6-sided, 2 segments per arm)
     const shX = isFeminine ? 0.175 : 0.21;
@@ -5917,12 +6000,29 @@ export function createPeopleGenerator(
       aG.add(uMesh, fG);
       fG.add(lMesh);
       torsoPivot.add(aG);
+      rawSpecs.push(
+        {
+          parent: aG,
+          template: isFeminine ? upperArmF_Occ : upperArmM_Occ,
+          offset: new THREE.Vector3(0, -0.135, 0),
+        },
+        {
+          parent: fG,
+          template: isFeminine ? forearmF_Occ : forearmM_Occ,
+          offset: new THREE.Vector3(0, -0.135, 0),
+        }
+      );
     }
 
     // Low-poly UV-aligned head+neck + hair cap + hat silhouette
     headPivot.position.set(0, isFeminine ? 0.488 : 0.545, 0.012);
     headPivot.rotation.set(...pose.headRot);
     torsoPivot.add(headPivot);
+    rawSpecs.push({
+      parent: headPivot,
+      template: personHeadOccluder,
+      offset: new THREE.Vector3(0, isFeminine ? 0.095 : 0.105, 0),
+    });
 
     const posedLodHead = createPosedMannequinHeadGeo(
       isFeminine ? headFemLodGeo : headMascLodGeo,
@@ -5946,6 +6046,10 @@ export function createPeopleGenerator(
       const crown = new THREE.Mesh(lodTopHatCrownGeo, mats.tuxedoSatin);
       crown.position.set(0, 0.24, -0.01);
       headPivot.add(brim, crown);
+      rawSpecs.push(
+        { parent: headPivot, template: topHatBrimOccluder, offset: new THREE.Vector3(0, 0.165, -0.01) },
+        { parent: headPivot, template: topHatCrownOccluder, offset: new THREE.Vector3(0, 0.24, -0.01) }
+      );
     } else if ((style === 'tuxedo' && vb % 2 === 1) || (style === 'midtown_man' && vb !== 2)) {
       const hMat = style === 'tuxedo' ? mats.tuxedoWool : torsoMat;
       const brim = new THREE.Mesh(lodFedoraBrimGeo, hMat);
@@ -5953,12 +6057,20 @@ export function createPeopleGenerator(
       const crown = new THREE.Mesh(lodFedoraCrownGeo, hMat);
       crown.position.set(0, 0.21, -0.01);
       headPivot.add(brim, crown);
+      rawSpecs.push(
+        { parent: headPivot, template: fedoraBrimOccluder, offset: new THREE.Vector3(0, 0.158, -0.01) },
+        { parent: headPivot, template: fedoraCrownOccluder, offset: new THREE.Vector3(0, 0.21, -0.01) }
+      );
     } else if ((style === 'country_woman' || style === 'country_man') && vb !== 3) {
       const brim = new THREE.Mesh(lodStrawBrimGeo, mats.countryStraw);
       brim.position.set(0, 0.152, -0.012);
       const crown = new THREE.Mesh(lodFedoraCrownGeo, mats.countryStraw);
       crown.position.set(0, 0.205, -0.012);
       headPivot.add(brim, crown);
+      rawSpecs.push(
+        { parent: headPivot, template: strawBrimOccluder, offset: new THREE.Vector3(0, 0.152, -0.012) },
+        { parent: headPivot, template: strawCrownOccluder, offset: new THREE.Vector3(0, 0.205, -0.012) }
+      );
     } else if (
       (style === 'industrial_man' && (vb === 0 || vb === 2)) ||
       (style === 'industrial_woman' && vb === 1)
@@ -5972,6 +6084,7 @@ export function createPeopleGenerator(
       const brim = new THREE.Mesh(lodHardHatBrimGeo, hMat);
       brim.position.set(0, 0.135, -0.005);
       headPivot.add(dome, brim);
+      rawSpecs.push({ parent: headPivot, template: hardHatOccluder, offset: new THREE.Vector3(0, 0.15, -0.01) });
     } else if (style === 'industrial_woman' && (vb === 0 || vb === 2)) {
       const kMat = vb === 0 ? mats.industrialSafetyRed : mats.industrialCoverall;
       const wrap = new THREE.Mesh(lodCapGeo, kMat);
@@ -5981,17 +6094,20 @@ export function createPeopleGenerator(
       const beanie = new THREE.Mesh(lodCapGeo, mats.industrialCoverall);
       beanie.position.set(0, 0.135, -0.012);
       headPivot.add(beanie);
+      rawSpecs.push({ parent: headPivot, template: watchCapOccluder, offset: new THREE.Vector3(0, 0.14, -0.012) });
     } else if (style === 'midtown_woman') {
       const hat = new THREE.Mesh(lodCapGeo, lowerMat);
       hat.scale.set(1.22, 0.52, 1.18);
       hat.position.set(0.01, 0.162, -0.014);
       headPivot.add(hat);
+      rawSpecs.push({ parent: headPivot, template: clocheHatOccluder, offset: new THREE.Vector3(0.01, 0.155, -0.014) });
     }
 
     if (style === 'tuxedo') {
       const cane = new THREE.Mesh(lodCaneGeo, mats.mahoganyWood);
       cane.position.set(-0.295, 0.45, 0.16);
       root.add(cane);
+      rawSpecs.push({ parent: root, template: canePrismOccluder, offset: new THREE.Vector3(-0.295, 0.45, 0.16) });
     }
 
     // Ground cleanly to y = 0
@@ -6002,9 +6118,10 @@ export function createPeopleGenerator(
       root.updateMatrixWorld(true);
     }
 
+    const shadowSpecs = bakeShadowSpecsFromRaw(rawSpecs);
     const lodParts = bakeGroupToParts(root, regGeo);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
-    return lodParts;
+    return { lodParts, shadowSpecs };
   }
 
   const PIECE_MASS: Record<PersonPieceKind, number> = {
@@ -6193,37 +6310,84 @@ export function createPeopleGenerator(
     return pieces;
   }
 
-  function buildPerson(
+  function appendBakedPartsToGroup(target: THREE.Group, parts: BakedStaticPart[]): void {
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const mesh = new THREE.Mesh(part.geo, part.mat);
+      mesh.receiveShadow = true;
+      target.add(mesh);
+    }
+  }
+
+  function resolveCacheKey(style: PersonStyle, poseIdx: number, variantSeed: number): string {
+    const poseNum = ((poseIdx % POSES.length) + POSES.length) % POSES.length;
+    const vb = (((Math.abs(variantSeed) % 4) % 4) + 4) % 4;
+    return `${style}_${poseNum}_${vb}`;
+  }
+
+  function isMidLodCached(style: PersonStyle, poseIdx: number, variantSeed: number): boolean {
+    const existing = cache.get(resolveCacheKey(style, poseIdx, variantSeed));
+    return existing !== undefined && existing.midLodParts !== null;
+  }
+
+  function isHighDetailCached(style: PersonStyle, poseIdx: number, variantSeed: number): boolean {
+    const existing = cache.get(resolveCacheKey(style, poseIdx, variantSeed));
+    return existing !== undefined && existing.parts !== null;
+  }
+
+  function populateMidLodGroup(
+    targetGroup: THREE.Group,
     style: PersonStyle,
     poseIdx: number,
     variantSeed: number
+  ): void {
+    if (targetGroup.children.length > 0) return;
+    const parts = ensureMidLodParts(style, poseIdx, Math.abs(variantSeed) % 4);
+    appendBakedPartsToGroup(targetGroup, parts);
+  }
+
+  function populateHighDetailGroup(
+    targetGroup: THREE.Group,
+    style: PersonStyle,
+    poseIdx: number,
+    variantSeed: number
+  ): void {
+    if (targetGroup.children.length > 0) return;
+    const parts = ensureHighDetailParts(style, poseIdx, Math.abs(variantSeed) % 4);
+    appendBakedPartsToGroup(targetGroup, parts);
+  }
+
+  function buildPerson(
+    style: PersonStyle,
+    poseIdx: number,
+    variantSeed: number,
+    lazyLod = false
   ): BuiltPerson {
-    const tpl = getOrBuildTemplate(style, poseIdx, Math.abs(variantSeed) % 4);
+    const vb = Math.abs(variantSeed) % 4;
+    const tpl = getOrBuildLodTemplate(style, poseIdx, vb);
     const group = new THREE.Group();
+
     const highDetailGroup = new THREE.Group();
-    for (let i = 0; i < tpl.parts.length; i++) {
-      const part = tpl.parts[i];
-      const mesh = new THREE.Mesh(part.geo, part.mat);
-      mesh.receiveShadow = true;
-      highDetailGroup.add(mesh);
-    }
-
     const midLodGroup = new THREE.Group();
-    midLodGroup.visible = false;
-    for (let i = 0; i < tpl.midLodParts.length; i++) {
-      const part = tpl.midLodParts[i];
-      const mesh = new THREE.Mesh(part.geo, part.mat);
-      mesh.receiveShadow = true;
-      midLodGroup.add(mesh);
-    }
-
     const lodGroup = new THREE.Group();
-    lodGroup.visible = false;
-    for (let i = 0; i < tpl.lodParts.length; i++) {
-      const part = tpl.lodParts[i];
-      const mesh = new THREE.Mesh(part.geo, part.mat);
-      mesh.receiveShadow = true;
-      lodGroup.add(mesh);
+    appendBakedPartsToGroup(lodGroup, tpl.lodParts);
+
+    if (!lazyLod) {
+      appendBakedPartsToGroup(highDetailGroup, ensureHighDetailParts(style, poseIdx, vb));
+      appendBakedPartsToGroup(midLodGroup, ensureMidLodParts(style, poseIdx, vb));
+      midLodGroup.visible = false;
+      lodGroup.visible = false;
+    } else {
+      // Populate already-cached finer tiers for free; leave cold tiers empty for throttled upgrades
+      if (tpl.parts) {
+        appendBakedPartsToGroup(highDetailGroup, tpl.parts);
+      }
+      if (tpl.midLodParts) {
+        appendBakedPartsToGroup(midLodGroup, tpl.midLodParts);
+      }
+      highDetailGroup.visible = false;
+      midLodGroup.visible = false;
+      lodGroup.visible = true;
     }
 
     group.add(highDetailGroup, midLodGroup, lodGroup);
@@ -6274,6 +6438,10 @@ export function createPeopleGenerator(
 
   return {
     buildPerson,
+    isMidLodCached,
+    isHighDetailCached,
+    populateMidLodGroup,
+    populateHighDetailGroup,
     getShatterPieces,
     pickStyleForZone,
   };

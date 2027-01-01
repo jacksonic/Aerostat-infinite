@@ -12,10 +12,11 @@ import {
 } from '../shadowVolumes';
 import { MaterialLibrary } from '../materials';
 import {
-  applyBoxWorldUVs,
+  bakeGroupToParts,
   localBoxToWorldAABB,
   localDirToWorld,
   localToWorldXZ,
+  pushBakedBox,
 } from './shared';
 import {
   HouseholdPropMaterials,
@@ -215,6 +216,12 @@ export interface MidtownHouseInteriorCtx {
     rotY?: number,
     rotZ?: number
   ) => void;
+  /** Optional list to queue per-house deferred interior geometry baking onto. */
+  deferredInteriorSteps?: Array<() => void>;
+  /** Target parent group for deferred baked house interior meshes. */
+  deferredIntParent?: THREE.Group;
+  /** Optional vertical world offset (e.g., country block elevation) applied to deferred colliders, floors, stairs, casters, and lights. */
+  deferredYOffset?: number;
 }
 
 export interface MidtownHouseShellParams {
@@ -276,8 +283,6 @@ export function buildWalkableMidtownHouse(
     imats,
     extGroup,
     tmpExtGeos,
-    intGroup,
-    tmpIntGeos,
     colliders,
     staticCasters,
     interiorCasters,
@@ -286,6 +291,8 @@ export function buildWalkableMidtownHouse(
     lightSpecs,
     pushStaticBoxCaster,
   } = bctx;
+  let activeIntGroup = bctx.intGroup;
+  let activeTmpIntGeos = bctx.tmpIntGeos;
 
   const {
     lx,
@@ -398,21 +405,24 @@ export function buildWalkableMidtownHouse(
     castTo: 'none' | 'static' | 'interior' = 'none'
   ) => {
     if (bw < 0.005 || bh < 0.005 || bd < 0.005) return;
-    const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
     const blkX = toBlkX(hx, hz);
     const blkZ = toBlkZ(hx, hz);
     const blkY = baseY + hyRel;
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(blkX, blkY, blkZ);
-    m.rotation.order = 'YXZ';
-    m.rotation.set(rotX, yaw + rotYLocal, rotZ);
-    if (target === 'ext') {
-      tmpExtGeos.push(geo);
-      extGroup.add(m);
-    } else {
-      tmpIntGeos.push(geo);
-      intGroup.add(m);
-    }
+    pushBakedBox(
+      target === 'ext' ? extGroup : activeIntGroup,
+      bw,
+      bh,
+      bd,
+      blkX,
+      blkY,
+      blkZ,
+      mat,
+      refU,
+      rotX,
+      yaw + rotYLocal,
+      rotZ,
+      'YXZ'
+    );
     if (castTo === 'static' || castTo === 'interior') {
       let cRx = rotX;
       let cRy = yaw + rotYLocal;
@@ -482,7 +492,7 @@ export function buildWalkableMidtownHouse(
   const pm = imats.props;
   const propPlacer: HouseholdPropPlacer = {
     addMesh: (geo, u, yRel, v, mat, rotX = 0, rotY = 0, rotZ = 0) => {
-      tmpIntGeos.push(geo);
+      activeTmpIntGeos.push(geo);
       const hx = uToHx(u);
       const blkX = toBlkX(hx, v);
       const blkZ = toBlkZ(hx, v);
@@ -492,7 +502,7 @@ export function buildWalkableMidtownHouse(
       const mappedRotY = mirror === -1 ? Math.atan2(-Math.sin(rotY), Math.cos(rotY)) : rotY;
       const mappedRotZ = mirror === -1 ? -rotZ : rotZ;
       m.rotation.set(rotX, yaw + mappedRotY, mappedRotZ);
-      intGroup.add(m);
+      activeIntGroup.add(m);
     },
   };
   const livingRugMat = houseHash % 2 === 0 ? pm.rugPersianCrimson : pm.rugPersianEmerald;
@@ -1082,6 +1092,51 @@ export function buildWalkableMidtownHouse(
   // Ground floor walkable finish (+2cm above foundation, zero coplanar!)
   pushUVFloor(-halfIW, halfIW, -halfID, halfID, f1FloorRel);
 
+  // Stairwell constants for 2-story houses (generous 1.48m wide open chute along +u wall!)
+  const stairW = 1.48;
+  const stairU0 = halfIW - stairW; // >= +2.49m even in narrowest house!
+  const stairVLow = 1.55; // Bottom step (leaves >= 1.92m open front entry landing!)
+  const stairVHigh = -1.78; // Top step (leaves >= 1.69m open upstairs landing!)
+  const cutU0 = stairU0 - 0.04;
+  const cutV0 = stairVHigh;
+  const cutV1 = stairVLow + 0.10;
+  const fpV = 1.48;
+
+  if (stories === 2) {
+    // Floor 2 structural slab with clean stairwell cutout (u in [stairU0 - 0.04, halfIW], v in [stairVHigh, stairVLow + 0.10])
+    const slabRects: Array<[number, number, number, number]> = [
+      [-halfIW, cutU0, -halfID, halfID],
+      [cutU0, halfIW, -halfID, cutV0],
+      [cutU0, halfIW, cutV1, halfID],
+    ];
+    for (let i = 0; i < slabRects.length; i++) {
+      const [ru0, ru1, rv0, rv1] = slabRects[i];
+      const hx0 = uToHx(ru0);
+      const hx1 = uToHx(ru1);
+      const bw = Math.abs(hx1 - hx0);
+      const bd = Math.abs(rv1 - rv0);
+      if (bw < 0.02 || bd < 0.02) continue;
+      // Structural ceiling/floor slab in extGroup + staticCasters (separates F1 & F2 lighting cleanly!)
+      pushHouseBox(
+        'ext',
+        bw,
+        f2SlabTopRel - f1CeilRel,
+        bd,
+        (hx0 + hx1) * 0.5,
+        (f1CeilRel + f2SlabTopRel) * 0.5,
+        (rv0 + rv1) * 0.5,
+        imats.plasterCream,
+        6,
+        0,
+        0,
+        0,
+        'static'
+      );
+      pushUVFloor(ru0, ru1, rv0, rv1, f2FloorRel);
+    }
+  }
+
+  const buildFurnishedInterior = () => {
   // Living/Dining/Foyer hardwood + Checkered Linoleum Kitchen zone
   const kitU0 = stories === 2 ? 0.65 : 0.72;
   const kitV1 = stories === 2 ? -0.35 : 0.18;
@@ -1113,48 +1168,7 @@ export function buildWalkableMidtownHouse(
   pushUVBox(-halfIW + 0.002, -halfIW + 0.028, f1FloorRel + 0.002, f1FloorRel + 0.12, 2.46, halfID - 0.02, imats.wainscot, 3);
   pushUVBox(halfIW - 0.028, halfIW - 0.002, f1FloorRel + 0.002, f1FloorRel + 0.12, 0.10, halfID - 0.02, imats.wainscot, 3);
 
-  // Stairwell constants for 2-story houses (generous 1.48m wide open chute along +u wall!)
-  const stairW = 1.48;
-  const stairU0 = halfIW - stairW; // >= +2.49m even in narrowest house!
-  const stairVLow = 1.55; // Bottom step (leaves >= 1.92m open front entry landing!)
-  const stairVHigh = -1.78; // Top step (leaves >= 1.69m open upstairs landing!)
-
   if (stories === 2) {
-    // Floor 2 structural slab with clean stairwell cutout (u in [stairU0 - 0.04, halfIW], v in [stairVHigh, stairVLow + 0.10])
-    const cutU0 = stairU0 - 0.04;
-    const cutV0 = stairVHigh;
-    const cutV1 = stairVLow + 0.10;
-    const slabRects: Array<[number, number, number, number]> = [
-      [-halfIW, cutU0, -halfID, halfID],
-      [cutU0, halfIW, -halfID, cutV0],
-      [cutU0, halfIW, cutV1, halfID],
-    ];
-    for (let i = 0; i < slabRects.length; i++) {
-      const [ru0, ru1, rv0, rv1] = slabRects[i];
-      const hx0 = uToHx(ru0);
-      const hx1 = uToHx(ru1);
-      const bw = Math.abs(hx1 - hx0);
-      const bd = Math.abs(rv1 - rv0);
-      if (bw < 0.02 || bd < 0.02) continue;
-      // Structural ceiling/floor slab in extGroup + staticCasters (separates F1 & F2 lighting cleanly!)
-      pushHouseBox(
-        'ext',
-        bw,
-        f2SlabTopRel - f1CeilRel,
-        bd,
-        (hx0 + hx1) * 0.5,
-        (f1CeilRel + f2SlabTopRel) * 0.5,
-        (rv0 + rv1) * 0.5,
-        imats.plasterCream,
-        6,
-        0,
-        0,
-        0,
-        'static'
-      );
-      pushUVFloor(ru0, ru1, rv0, rv1, f2FloorRel);
-    }
-
     // Floor 2 flooring finish (hardwood in bedrooms/hallway + pale tile in front-right en-suite bath!)
     const bathU0 = halfIW - 2.02;
     const bathV0 = cutV1; // +1.65
@@ -1207,7 +1221,6 @@ export function buildWalkableMidtownHouse(
   pushUVCollider(umbU - 0.15, hallU + 0.45, hallV - 0.22, halfID, f1FloorRel - 0.05, f1FloorRel + 1.1);
 
   // --- LIVING ROOM (Front-Left: u in [-halfIW, -0.95], v in [0.0, +halfID]) ---
-  const fpV = 1.48;
   // Brick Hearth & Carved Wood Fireplace Mantel on -u wall
   pushUVBox(-halfIW, -halfIW + 0.46, f1FloorRel, f1FloorRel + 1.22, fpV - 0.86, fpV - 0.44, brickMat, 3, true);
   pushUVBox(-halfIW, -halfIW + 0.46, f1FloorRel, f1FloorRel + 1.22, fpV + 0.44, fpV + 0.86, brickMat, 3, true);
@@ -1839,6 +1852,55 @@ export function buildWalkableMidtownHouse(
     pushUVBox(f2LampU - 0.13, f2LampU + 0.13, f2CeilRel - 0.40, f2CeilRel - 0.28, f2LampV - 0.13, f2LampV + 0.13, imats.dimBulb, 2);
     pushHouseLight(f2LampU, f2CeilRel - 0.42, f2LampV, -0.14, -0.96, -0.16, 9.5, 0xff9e4a, 0.13, f2SlabTopRel - 0.1, f2CeilRel + 0.2);
   }
+  };
+
+  if (bctx.deferredInteriorSteps && bctx.deferredIntParent) {
+    const targetParent = bctx.deferredIntParent;
+    const yOff = bctx.deferredYOffset ?? 0;
+    bctx.deferredInteriorSteps.push(() => {
+      const houseIntGroup = new THREE.Group();
+      const houseTmpGeos: THREE.BufferGeometry[] = [];
+      activeIntGroup = houseIntGroup;
+      activeTmpIntGeos = houseTmpGeos;
+      const colStart = colliders.length;
+      const casterStart = interiorCasters.length;
+      const floorStart = floors.length;
+      const stairStart = stairs.length;
+      const lightStart = lightSpecs.length;
+      buildFurnishedInterior();
+      if (yOff !== 0) {
+        for (let i = colStart; i < colliders.length; i++) {
+          colliders[i].minY = (colliders[i].minY ?? 0) + yOff;
+          colliders[i].maxY += yOff;
+        }
+        for (let i = casterStart; i < interiorCasters.length; i++) {
+          interiorCasters[i].matrix.elements[13] += yOff;
+        }
+        for (let i = floorStart; i < floors.length; i++) {
+          floors[i].y += yOff;
+        }
+        for (let i = stairStart; i < stairs.length; i++) {
+          stairs[i].yLow += yOff;
+          stairs[i].yHigh += yOff;
+        }
+        for (let i = lightStart; i < lightSpecs.length; i++) {
+          lightSpecs[i].y += yOff;
+          lightSpecs[i].floorMinY += yOff;
+          lightSpecs[i].floorMaxY += yOff;
+        }
+      }
+      const bakedParts = bakeGroupToParts(houseIntGroup, (g) => g);
+      for (let gi = 0; gi < houseTmpGeos.length; gi++) houseTmpGeos[gi].dispose();
+      for (let pi = 0; pi < bakedParts.length; pi++) {
+        const mesh = new THREE.Mesh(bakedParts[pi].geo, bakedParts[pi].mat);
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        targetParent.add(mesh);
+      }
+    });
+  } else {
+    buildFurnishedInterior();
+  }
 
   return {
     mirror,
@@ -1851,21 +1913,22 @@ export function buildWalkableMidtownHouse(
 }
 
 /**
- * Converts collected MidtownHouseLightSpecs into pre-baked shadow-casting ConeLightData entries
- * matching the exact pipeline used by brownstones & hotels.
+ * Bakes a contiguous slice `[startIdx, endIdx)` of MidtownHouseLightSpecs into ConeLightData entries
+ * against a pre-combined occluder pool, pushing results directly onto `out`.
  */
-export function bakeMidtownHouseInteriorLights(
+export function bakeMidtownHouseInteriorLightRange(
   key: string,
   cx: number,
   cz: number,
   rotSteps: number,
   lightSpecs: MidtownHouseLightSpec[],
-  surfaceOccluders: StaticOccluderRecord[],
-  interiorOccluders: StaticOccluderRecord[]
-): ConeLightData[] {
-  const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...interiorOccluders];
-  const out: ConeLightData[] = [];
-  for (let li = 0; li < lightSpecs.length; li++) {
+  lightOccPool: StaticOccluderRecord[],
+  startIdx: number,
+  endIdx: number,
+  out: ConeLightData[]
+): void {
+  const stop = Math.min(lightSpecs.length, endIdx);
+  for (let li = startIdx; li < stop; li++) {
     const ls = lightSpecs[li];
     const [ox, oz] = localToWorldXZ(ls.x, ls.z, cx, cz, rotSteps);
     const oy = ls.y;
@@ -1909,5 +1972,33 @@ export function bakeMidtownHouseInteriorLights(
     );
     out.push(cone);
   }
+}
+
+/**
+ * Converts collected MidtownHouseLightSpecs into pre-baked shadow-casting ConeLightData entries
+ * matching the exact pipeline used by brownstones & hotels.
+ */
+export function bakeMidtownHouseInteriorLights(
+  key: string,
+  cx: number,
+  cz: number,
+  rotSteps: number,
+  lightSpecs: MidtownHouseLightSpec[],
+  surfaceOccluders: StaticOccluderRecord[],
+  interiorOccluders: StaticOccluderRecord[]
+): ConeLightData[] {
+  const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...interiorOccluders];
+  const out: ConeLightData[] = [];
+  bakeMidtownHouseInteriorLightRange(
+    key,
+    cx,
+    cz,
+    rotSteps,
+    lightSpecs,
+    lightOccPool,
+    0,
+    lightSpecs.length,
+    out
+  );
   return out;
 }

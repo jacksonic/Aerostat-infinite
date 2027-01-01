@@ -37,6 +37,8 @@ interface StandingPersonEntry extends RegisteredStandingPerson {
   blockKey: string;
   shattered: boolean;
   lodLevel: 0 | 1 | 2;
+  midLodBuilt: boolean;
+  highDetailBuilt: boolean;
 }
 
 interface ShatteredPieceBody {
@@ -89,7 +91,7 @@ export interface PeopleShatterSystem {
    * - LOD1 (half-block sculpted mid detail): 35 m – 70 m
    * - LOD2 (full-block lightweight silhouette): >= 1 city block (70 m, exit hysteresis 62 m)
    */
-  updateLod: (camX: number, camZ: number) => void;
+  updateLod: (camX: number, camZ: number, allowColdBuild?: boolean) => void;
   /**
    * Detects collisions between the player cylinder and standing street people,
    * bursting collided people into large sculpted pieces launched along the impact vector.
@@ -130,6 +132,9 @@ const PERSON_LOD1_EXIT_DIST_SQ = (GRID_STEP * 0.5 - 5) * (GRID_STEP * 0.5 - 5);
 /** Switch standing people to low-poly LOD2 at 1 city block (70 m); exit back inside 62 m. */
 const PERSON_LOD2_ENTER_DIST_SQ = GRID_STEP * GRID_STEP;
 const PERSON_LOD2_EXIT_DIST_SQ = (GRID_STEP - 8) * (GRID_STEP - 8);
+/** Pre-warm lazy LOD1 and LOD0 templates ahead of switch thresholds so upgrades are ready before arrival. */
+const PERSON_LOD1_PREWARM_DIST_SQ = (GRID_STEP + 18) * (GRID_STEP + 18);
+const PERSON_LOD0_PREWARM_DIST_SQ = (GRID_STEP * 0.5 + 14) * (GRID_STEP * 0.5 + 14);
 
 function makeBlockKey(bx: number, bz: number): string {
   return `${bx},${bz}`;
@@ -165,20 +170,69 @@ export function createPeopleShatterSystem(
   const _horizLong = new THREE.Vector3();
   const _torqueAxis = new THREE.Vector3();
   const _impactScratch: PersonShatterImpactEvent[] = [];
+  const _pendingLodUpgrades: Array<{
+    entry: StandingPersonEntry;
+    tier: 0 | 1;
+    distSq: number;
+  }> = [];
 
   function applyLodVisibility(
-    target: { highDetailGroup?: THREE.Group; midLodGroup?: THREE.Group; lodGroup?: THREE.Group },
+    target: {
+      highDetailGroup?: THREE.Group;
+      midLodGroup?: THREE.Group;
+      lodGroup?: THREE.Group;
+      highDetailBuilt?: boolean;
+      midLodBuilt?: boolean;
+    },
     level: 0 | 1 | 2
   ): void {
     if (!target.highDetailGroup || !target.lodGroup) return;
-    if (target.midLodGroup) {
-      target.highDetailGroup.visible = level === 0;
-      target.midLodGroup.visible = level === 1;
-      target.lodGroup.visible = level === 2;
-    } else {
-      target.highDetailGroup.visible = level !== 2;
-      target.lodGroup.visible = level === 2;
+    const hasHigh = target.highDetailBuilt ?? target.highDetailGroup.children.length > 0;
+    const hasMid =
+      target.midLodGroup !== undefined &&
+      (target.midLodBuilt ?? target.midLodGroup.children.length > 0);
+    let effective: 0 | 1 | 2 = level;
+    if (effective === 0 && !hasHigh) {
+      effective = hasMid ? 1 : 2;
+    } else if (effective === 1 && !hasMid) {
+      effective = 2;
     }
+    if (target.midLodGroup) {
+      target.highDetailGroup.visible = effective === 0;
+      target.midLodGroup.visible = effective === 1;
+      target.lodGroup.visible = effective === 2;
+    } else {
+      target.highDetailGroup.visible = effective !== 2;
+      target.lodGroup.visible = effective === 2;
+    }
+  }
+
+  function attachMidLod(entry: StandingPersonEntry): void {
+    if (entry.midLodBuilt || !entry.midLodGroup) return;
+    peopleGen.populateMidLodGroup(
+      entry.midLodGroup,
+      entry.style,
+      entry.poseIdx,
+      entry.variantSeed
+    );
+    if (wireframeOn) {
+      mats.applyWireframeToObject(entry.midLodGroup, true);
+    }
+    entry.midLodBuilt = true;
+  }
+
+  function attachHighDetail(entry: StandingPersonEntry): void {
+    if (entry.highDetailBuilt || !entry.highDetailGroup) return;
+    peopleGen.populateHighDetailGroup(
+      entry.highDetailGroup,
+      entry.style,
+      entry.poseIdx,
+      entry.variantSeed
+    );
+    if (wireframeOn) {
+      mats.applyWireframeToObject(entry.highDetailGroup, true);
+    }
+    entry.highDetailBuilt = true;
   }
 
   function registerPerson(person: RegisteredStandingPerson): void {
@@ -188,7 +242,11 @@ export function createPeopleShatterSystem(
       list = [];
       peopleByBlock.set(blockKey, list);
     }
-    let initLod: 0 | 1 | 2 = 0;
+    const midLodBuilt = Boolean(person.midLodGroup && person.midLodGroup.children.length > 0);
+    const highDetailBuilt = Boolean(
+      person.highDetailGroup && person.highDetailGroup.children.length > 0
+    );
+    let initLod: 0 | 1 | 2 = 2;
     if (hasLastCam && person.highDetailGroup && person.lodGroup) {
       const dx = person.worldX - lastCamX;
       const dz = person.worldZ - lastCamZ;
@@ -197,23 +255,30 @@ export function createPeopleShatterSystem(
         initLod = 2;
       } else if (person.midLodGroup && distSq > PERSON_LOD1_ENTER_DIST_SQ) {
         initLod = 1;
+      } else {
+        initLod = 0;
       }
-      applyLodVisibility(person, initLod);
     }
-    list.push({
+    const entry: StandingPersonEntry = {
       ...person,
       blockKey,
       shattered: false,
       lodLevel: initLod,
-    });
+      midLodBuilt,
+      highDetailBuilt,
+    };
+    applyLodVisibility(entry, initLod);
+    list.push(entry);
     standingCount++;
   }
 
-  function updateLod(camX: number, camZ: number): void {
+  function updateLod(camX: number, camZ: number, allowColdBuild = true): void {
     hasLastCam = true;
     lastCamX = camX;
     lastCamZ = camZ;
     if (standingCount === 0) return;
+
+    _pendingLodUpgrades.length = 0;
 
     for (const list of peopleByBlock.values()) {
       for (let i = 0; i < list.length; i++) {
@@ -238,9 +303,67 @@ export function createPeopleShatterSystem(
           if (entry.lodLevel !== 2 && distSq > PERSON_LOD2_ENTER_DIST_SQ) nextLod = 2;
           else if (entry.lodLevel === 2 && distSq < PERSON_LOD2_EXIT_DIST_SQ) nextLod = 0;
         }
-        if (nextLod !== entry.lodLevel) {
+
+        let upgradedNow = false;
+        if (
+          entry.midLodGroup &&
+          !entry.midLodBuilt &&
+          (nextLod === 1 || distSq < PERSON_LOD1_PREWARM_DIST_SQ)
+        ) {
+          if (peopleGen.isMidLodCached(entry.style, entry.poseIdx, entry.variantSeed)) {
+            attachMidLod(entry);
+            upgradedNow = true;
+          } else if (allowColdBuild) {
+            _pendingLodUpgrades.push({ entry, tier: 1, distSq });
+          }
+        }
+        if (
+          !entry.highDetailBuilt &&
+          (nextLod === 0 || distSq < PERSON_LOD0_PREWARM_DIST_SQ)
+        ) {
+          if (peopleGen.isHighDetailCached(entry.style, entry.poseIdx, entry.variantSeed)) {
+            attachHighDetail(entry);
+            upgradedNow = true;
+          } else if (allowColdBuild) {
+            _pendingLodUpgrades.push({ entry, tier: 0, distSq });
+          }
+        }
+
+        if (nextLod !== entry.lodLevel || upgradedNow) {
           entry.lodLevel = nextLod;
           applyLodVisibility(entry, nextLod);
+        }
+      }
+    }
+
+    // Build at most ONE cold mannequin LOD template per frame (nearest-first), then attach it
+    // to any other waiting people that share that newly cached template for free.
+    if (allowColdBuild && _pendingLodUpgrades.length > 0) {
+      if (_pendingLodUpgrades.length > 1) {
+        _pendingLodUpgrades.sort((a, b) => a.distSq - b.distSq);
+      }
+      let builtCold = false;
+      for (let i = 0; i < _pendingLodUpgrades.length; i++) {
+        const item = _pendingLodUpgrades[i];
+        const e = item.entry;
+        if (item.tier === 0) {
+          if (e.highDetailBuilt) continue;
+          const isCached = peopleGen.isHighDetailCached(e.style, e.poseIdx, e.variantSeed);
+          if (!isCached) {
+            if (builtCold) continue;
+            builtCold = true;
+          }
+          attachHighDetail(e);
+          applyLodVisibility(e, e.lodLevel);
+        } else {
+          if (e.midLodBuilt) continue;
+          const isCached = peopleGen.isMidLodCached(e.style, e.poseIdx, e.variantSeed);
+          if (!isCached) {
+            if (builtCold) continue;
+            builtCold = true;
+          }
+          attachMidLod(e);
+          applyLodVisibility(e, e.lodLevel);
         }
       }
     }

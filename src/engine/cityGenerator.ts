@@ -229,6 +229,7 @@ export interface CityGenerator {
   ) => void;
   isBlueTunnelOnlyMode: () => boolean;
   isBlueExitRamping: () => boolean;
+  didStreamHeavyWorkThisFrame: () => boolean;
   cullBlocks: (
     frustum: THREE.Frustum,
     playerPos: THREE.Vector3,
@@ -471,6 +472,10 @@ export function createCityGenerator(
   let blueExitStartBz = 0;
   let surfaceOccludersDirty = false;
   let carHeadlightsDirty = false;
+  let deferredInteriorsDirty = false;
+  let surfaceCooldownFrames = 0;
+  let lastStreamDidHeavyWork = false;
+  const deferredInteriorScratch: Array<{ rec: CityBlockRecord; distSq: number }> = [];
 
   const activeBlocks = new Map<string, CityBlockRecord>();
 
@@ -537,8 +542,52 @@ export function createCityGenerator(
     return cachedBlockOccStartMap;
   };
 
-  // Re-bake vehicle headlight shadow volumes against all loaded surface occluders (including adjacent blocks,
-  // subway entrances, fences, crates, bollards & neighboring buildings) incrementally within a per-frame budget.
+  const carHeadlightOccScratch: StaticOccluderRecord[] = [];
+  const appendNearbyLandmarkOccluders = (
+    bx: number,
+    bz: number,
+    out: StaticOccluderRecord[]
+  ): void => {
+    const wx = bx * GRID_STEP;
+    const wz = bz * GRID_STEP;
+    // Titanic harbor & industrial pier live along the south waterfront (bz >= 0)
+    if (bz >= 0) {
+      for (let i = 0; i < titanicHarbor.surfaceOccluders.length; i++) {
+        out.push(titanicHarbor.surfaceOccluders[i]);
+      }
+      for (let i = 0; i < industrialPier.surfaceOccluders.length; i++) {
+        out.push(industrialPier.surfaceOccluders[i]);
+      }
+    }
+    if (wz < -6860.0) {
+      for (let i = 0; i < skiChalet.surfaceOccluders.length; i++) {
+        out.push(skiChalet.surfaceOccluders[i]);
+      }
+    }
+    if (
+      wx >= SALVAGE_CLEAR_MIN_X - 80 &&
+      wx <= SALVAGE_CLEAR_MAX_X + 80 &&
+      wz >= SALVAGE_CLEAR_MIN_Z - 80 &&
+      wz <= SALVAGE_CLEAR_MAX_Z + 80
+    ) {
+      for (let i = 0; i < salvageMarket.surfaceOccluders.length; i++) {
+        out.push(salvageMarket.surfaceOccluders[i]);
+      }
+    }
+    if (
+      wx >= SCIENCE_BASE_CLEAR_MIN_X - 80 &&
+      wx <= SCIENCE_BASE_CLEAR_MAX_X + 80 &&
+      wz >= SCIENCE_BASE_CLEAR_MIN_Z - 80 &&
+      wz <= SCIENCE_BASE_CLEAR_MAX_Z + 80
+    ) {
+      for (let i = 0; i < scienceInstallation.surfaceOccluders.length; i++) {
+        out.push(scienceInstallation.surfaceOccluders[i]);
+      }
+    }
+  };
+
+  // Re-bake vehicle headlight shadow volumes against the local 3x3 neighborhood of loaded surface
+  // occluders (headlight range is 24m, so blocks >= 2 steps away can never intersect) within a per-frame budget.
   const bakePendingCarHeadlights = (
     maxRigs = Infinity,
     budgetMs?: number,
@@ -561,7 +610,39 @@ export function createCityGenerator(
         }
       }
       const neighborKey = String(neighborMask);
-      const blockOccStart = cachedBlockOccStartMap.get(rec.key) ?? 0;
+
+      let hasPendingRig = false;
+      for (let i = 0; i < rec.carHeadlights.length; i++) {
+        if (rec.carHeadlights[i].bakedNeighborKey !== neighborKey) {
+          hasPendingRig = true;
+          break;
+        }
+      }
+      if (!hasPendingRig) continue;
+
+      // Build compact 3x3 neighborhood occluder pool once for this block
+      carHeadlightOccScratch.length = 0;
+      let selfBlockStart = 0;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nb = activeBlocks.get(`${rec.bx + dx},${rec.bz + dz}`);
+          if (!nb || nb.blueOnly) continue;
+          if (nb === rec) {
+            selfBlockStart = carHeadlightOccScratch.length;
+          }
+          if (nb.surfaceOccluders) {
+            for (let oi = 0; oi < nb.surfaceOccluders.length; oi++) {
+              carHeadlightOccScratch.push(nb.surfaceOccluders[oi]);
+            }
+          }
+          if (cargoShipsVisible && nb.cargoShipOccluders) {
+            for (let oi = 0; oi < nb.cargoShipOccluders.length; oi++) {
+              carHeadlightOccScratch.push(nb.cargoShipOccluders[oi]);
+            }
+          }
+        }
+      }
+      appendNearbyLandmarkOccluders(rec.bx, rec.bz, carHeadlightOccScratch);
 
       for (let i = 0; i < rec.carHeadlights.length; i++) {
         const rig = rec.carHeadlights[i];
@@ -573,12 +654,12 @@ export function createCityGenerator(
           return false;
         }
         const exStart =
-          rig.selfOccluderStart !== undefined ? blockOccStart + rig.selfOccluderStart : -1;
+          rig.selfOccluderStart !== undefined ? selfBlockStart + rig.selfOccluderStart : -1;
         const exEnd =
-          rig.selfOccluderEnd !== undefined ? blockOccStart + rig.selfOccluderEnd : exStart;
+          rig.selfOccluderEnd !== undefined ? selfBlockStart + rig.selfOccluderEnd : exStart;
         rig.light.staticShadowGeometry?.dispose();
         rig.light.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
-          cachedSurfaceOccluders,
+          carHeadlightOccScratch,
           rig.light,
           rig.light.range + 10,
           exStart,
@@ -1156,6 +1237,8 @@ export function createCityGenerator(
   }
 
   function disposeBlockRecord(record: CityBlockRecord): void {
+    record.deferredInteriorSteps = undefined;
+    record.deferredInteriorCursor = undefined;
     streetProps.peopleShatter.unregisterBlock(record.bx, record.bz);
     rootGroup.remove(record.group);
     if (record.shadowVolumeMesh) {
@@ -1417,6 +1500,137 @@ export function createCityGenerator(
 
   const isBlueTunnelOnlyMode = (): boolean => blueTunnelOnlyMode;
   const isBlueExitRamping = (): boolean => blueExitRampActive;
+  const didStreamHeavyWorkThisFrame = (): boolean => lastStreamDidHeavyWork;
+
+  const hasUrgentSurfaceWork = (centerBx: number, centerBz: number): boolean => {
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const existing = activeBlocks.get(`${centerBx + dx},${centerBz + dz}`);
+        if (!existing || existing.blueOnly) return true;
+      }
+    }
+    const curRec = activeBlocks.get(`${centerBx},${centerBz}`);
+    if (
+      curRec?.deferredInteriorSteps &&
+      (curRec.deferredInteriorCursor ?? 0) < curRec.deferredInteriorSteps.length
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  /**
+   * Drains incremental interior mesh & perspective-light shadow bake closures for nearby blocks:
+   * - `distSq === 0` (player's current block) always completes synchronously so walking/teleporting
+   *   into any building immediately has full floors, stairs, colliders, geometry, and lights.
+   * - `0 < distSq <= 2` (~70–105 m, well before interiors become visible at 58 m) drains within the
+   *   frame budget on frames where no full/LOD blocks were built.
+   */
+  const drainDeferredInteriors = (
+    centerBx: number,
+    centerBz: number,
+    isBudgeted: boolean,
+    allowNearby: boolean,
+    budgetMs: number,
+    startMs: number,
+    wireOn: boolean,
+    maxSteps: number
+  ): { ranAny: boolean; allNearbyDone: boolean } => {
+    deferredInteriorScratch.length = 0;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const distSq = dx * dx + dz * dz;
+        if (distSq > 0 && !allowNearby) continue;
+        const rec = activeBlocks.get(`${centerBx + dx},${centerBz + dz}`);
+        if (!rec?.deferredInteriorSteps) continue;
+        const cur = rec.deferredInteriorCursor ?? 0;
+        if (cur < rec.deferredInteriorSteps.length) {
+          deferredInteriorScratch.push({ rec, distSq });
+        }
+      }
+    }
+
+    if (deferredInteriorScratch.length === 0) {
+      let hasAnyRemaining = false;
+      if (!allowNearby) {
+        for (let dz = -1; dz <= 1 && !hasAnyRemaining; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dz === 0) continue;
+            const rec = activeBlocks.get(`${centerBx + dx},${centerBz + dz}`);
+            if (
+              rec?.deferredInteriorSteps &&
+              (rec.deferredInteriorCursor ?? 0) < rec.deferredInteriorSteps.length
+            ) {
+              hasAnyRemaining = true;
+              break;
+            }
+          }
+        }
+      }
+      return { ranAny: false, allNearbyDone: !hasAnyRemaining };
+    }
+
+    if (deferredInteriorScratch.length > 1) {
+      deferredInteriorScratch.sort((a, b) => a.distSq - b.distSq);
+    }
+
+    let ranSteps = 0;
+    let allNearbyDone = true;
+    for (let i = 0; i < deferredInteriorScratch.length; i++) {
+      const { rec, distSq } = deferredInteriorScratch[i];
+      const steps = rec.deferredInteriorSteps;
+      if (!steps) continue;
+      let cursor = rec.deferredInteriorCursor ?? 0;
+      let ranForRec = false;
+      while (cursor < steps.length) {
+        if (
+          distSq > 0 &&
+          isBudgeted &&
+          (ranSteps >= maxSteps ||
+            (ranSteps > 0 && performance.now() - startMs >= budgetMs * 0.5))
+        ) {
+          allNearbyDone = false;
+          break;
+        }
+        const fn = steps[cursor];
+        cursor++;
+        rec.deferredInteriorCursor = cursor;
+        fn();
+        ranSteps++;
+        ranForRec = true;
+      }
+      if (ranForRec && wireOn && rec.hotelInteriorGroup) {
+        mats.applyWireframeToObject(rec.hotelInteriorGroup, true);
+      }
+      if (cursor >= steps.length) {
+        rec.deferredInteriorSteps = undefined;
+        rec.deferredInteriorCursor = undefined;
+      } else {
+        allNearbyDone = false;
+      }
+      if (!allNearbyDone && distSq > 0) {
+        break;
+      }
+    }
+
+    if (allNearbyDone && !allowNearby) {
+      for (let dz = -1; dz <= 1 && allNearbyDone; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          const rec = activeBlocks.get(`${centerBx + dx},${centerBz + dz}`);
+          if (
+            rec?.deferredInteriorSteps &&
+            (rec.deferredInteriorCursor ?? 0) < rec.deferredInteriorSteps.length
+          ) {
+            allNearbyDone = false;
+            break;
+          }
+        }
+      }
+    }
+
+    return { ranAny: ranSteps > 0, allNearbyDone };
+  };
 
   const updateAroundPlayer = (
     playerX: number,
@@ -1424,6 +1638,7 @@ export function createCityGenerator(
     budgetMs?: number,
     playerY?: number
   ) => {
+    lastStreamDidHeavyWork = false;
     if (flightLodMode) {
       return;
     }
@@ -1437,6 +1652,8 @@ export function createCityGenerator(
       lastGroundStreamBx = Number.NaN;
       lastGroundStreamBz = Number.NaN;
       groundStreamComplete = false;
+      deferredInteriorsDirty = true;
+      surfaceCooldownFrames = 0;
       if (!nextBlueOnly && isBudgeted && playerY !== undefined && playerY < -2.4) {
         // Player just started ascending out of the Blue Line: smoothly pace full-block,
         // LOD1, surface occluder, and parked-car shadow loading across the stairwell climb.
@@ -1470,13 +1687,25 @@ export function createCityGenerator(
         if (blueExitCooldownFrames > 0) blueExitCooldownFrames--;
         return;
       }
+    } else if (isBudgeted && !blueTunnelOnlyMode && surfaceCooldownFrames > 0) {
+      // After a heavy outer-ring block build or deferred interior bake, yield a clean frame
+      // whenever no immediate 3x3 block or current-block interior is waiting.
+      if (!hasUrgentSurfaceWork(centerBx, centerBz)) {
+        surfaceCooldownFrames--;
+        return;
+      }
+      surfaceCooldownFrames = 0;
+    }
+
+    const cellChanged = centerBx !== lastGroundStreamBx || centerBz !== lastGroundStreamBz;
+    if (cellChanged) {
+      deferredInteriorsDirty = true;
     }
 
     if (
       groundStreamComplete &&
-      centerBx === lastGroundStreamBx &&
-      centerBz === lastGroundStreamBz &&
-      (blueTunnelOnlyMode || (!surfaceOccludersDirty && !carHeadlightsDirty))
+      !cellChanged &&
+      (blueTunnelOnlyMode || (!surfaceOccludersDirty && !carHeadlightsDirty && !deferredInteriorsDirty))
     ) {
       return;
     }
@@ -1609,7 +1838,8 @@ export function createCityGenerator(
           isBudgeted &&
           item.distSq > syncDistLimitSq &&
           builtFullCount > 0 &&
-          (builtFullCount >= maxFullPerFrame || performance.now() - startMs >= effectiveBudgetMs!)
+          (builtFullCount >= maxFullPerFrame ||
+            performance.now() - startMs >= effectiveBudgetMs! * 0.55)
         ) {
           break;
         }
@@ -1622,6 +1852,9 @@ export function createCityGenerator(
         const rec = blueTunnelOnlyMode
           ? createBlueOnlyBlock(item.bx, item.bz)
           : createBlock(item.bx, item.bz);
+        if (rec.deferredInteriorSteps && rec.deferredInteriorSteps.length > 0) {
+          deferredInteriorsDirty = true;
+        }
         if (wireOn) {
           mats.applyWireframeToObject(rec.group, true);
         }
@@ -1651,11 +1884,21 @@ export function createCityGenerator(
           }
         }
       }
+      if (isBudgeted && !blueExitRampActive && builtFullCount > 0) {
+        const fullElapsed = performance.now() - startMs;
+        if (fullElapsed >= 4.0) {
+          lastStreamDidHeavyWork = true;
+        }
+        if (fullElapsed >= 10.0 && builtFullCount < groundPendingFullScratch.length) {
+          surfaceCooldownFrames = 1;
+        }
+      }
     }
 
     let builtLodCount = 0;
     const skipLodThisFrame =
-      blueExitRampActive && isBudgeted && groundPendingFullScratch.length > 0;
+      (blueExitRampActive && isBudgeted && groundPendingFullScratch.length > 0) ||
+      (isBudgeted && builtFullCount > 0 && performance.now() - startMs >= effectiveBudgetMs!);
     if (!skipLodThisFrame && groundPendingLodScratch.length > 0) {
       if (isBudgeted && groundPendingLodScratch.length > 1) {
         groundPendingLodScratch.sort((a, b) => a.distSq - b.distSq);
@@ -1760,6 +2003,44 @@ export function createCityGenerator(
       rebuildCaches(deferSurfaceCaches);
     }
 
+    let ranDeferredInterior = false;
+    if (!blueTunnelOnlyMode && deferredInteriorsDirty) {
+      const isFlyingHigh = playerY !== undefined && playerY > 24.0;
+      const allowNearbyDeferred =
+        isBudgeted &&
+        builtFullCount === 0 &&
+        builtLodCount === 0 &&
+        !isFlyingHigh &&
+        (!blueExitRampActive || allFullBuilt);
+      const deferredMaxSteps = blueExitRampActive ? 1 : 4;
+      const deferredRes = drainDeferredInteriors(
+        centerBx,
+        centerBz,
+        isBudgeted,
+        allowNearbyDeferred,
+        effectiveBudgetMs ?? 5.5,
+        startMs,
+        wireOn,
+        deferredMaxSteps
+      );
+      ranDeferredInterior = deferredRes.ranAny;
+      deferredInteriorsDirty = !deferredRes.allNearbyDone;
+      if (ranDeferredInterior && isBudgeted) {
+        lastStreamDidHeavyWork = true;
+        const totalElapsed = performance.now() - startMs;
+        if (blueExitRampActive) {
+          const finishMs = performance.now();
+          blueExitCooldownFrames = Math.max(blueExitCooldownFrames, isDeepExitClimb ? 2 : 1);
+          blueExitNextWorkMs = Math.max(
+            blueExitNextWorkMs,
+            finishMs + (isDeepExitClimb ? 42 : isMidExitClimb ? 30 : 20)
+          );
+        } else if (totalElapsed >= 9.0 && deferredInteriorsDirty) {
+          surfaceCooldownFrames = Math.max(surfaceCooldownFrames, 1);
+        }
+      }
+    }
+
     if (
       !blueTunnelOnlyMode &&
       (!blueExitRampActive ||
@@ -1767,7 +2048,7 @@ export function createCityGenerator(
         (playerY !== undefined && playerY >= -2.4))
     ) {
       if (surfaceOccludersDirty) {
-        if (!isBudgeted || (builtFullCount === 0 && builtLodCount === 0)) {
+        if (!isBudgeted || (builtFullCount === 0 && builtLodCount === 0 && !ranDeferredInterior)) {
           rebuildCaches(false);
           if (blueExitRampActive && isBudgeted) {
             const finishMs = performance.now();
@@ -1779,13 +2060,13 @@ export function createCityGenerator(
         if (!isBudgeted) {
           bakePendingCarHeadlights();
           carHeadlightsDirty = false;
-        } else if (builtFullCount === 0 && builtLodCount === 0) {
-          const allBaked = bakePendingCarHeadlights(
-            blueExitRampActive ? 1 : 4,
-            effectiveBudgetMs,
-            startMs
-          );
+        } else if (builtFullCount === 0 && builtLodCount === 0 && !ranDeferredInterior) {
+          const hlStart = performance.now();
+          const allBaked = bakePendingCarHeadlights(1, effectiveBudgetMs, startMs);
           carHeadlightsDirty = !allBaked;
+          if (performance.now() - hlStart >= 3.0) {
+            lastStreamDidHeavyWork = true;
+          }
           if (blueExitRampActive && !allBaked) {
             const finishMs = performance.now();
             blueExitCooldownFrames = Math.max(blueExitCooldownFrames, isDeepExitClimb ? 2 : 1);
@@ -1801,7 +2082,8 @@ export function createCityGenerator(
     groundStreamComplete =
       allFullBuilt &&
       allLodBuilt &&
-      (blueTunnelOnlyMode || (!surfaceOccludersDirty && !carHeadlightsDirty));
+      (blueTunnelOnlyMode ||
+        (!surfaceOccludersDirty && !carHeadlightsDirty && !deferredInteriorsDirty));
 
     if (blueExitRampActive && groundStreamComplete) {
       blueExitRampActive = false;
@@ -4442,6 +4724,7 @@ export function createCityGenerator(
     updateAroundPlayer,
     isBlueTunnelOnlyMode,
     isBlueExitRamping,
+    didStreamHeavyWorkThisFrame,
     cullBlocks,
     updateHotelDoors,
     getVisibleHotelDoors,

@@ -2389,23 +2389,8 @@ export function createHotelGenerator(
     for (let cy = ceilY - 0.9; cy >= floorYs[0] + 6.8; cy -= blockChandSpacing) {
       blockChandYs.push(cy);
     }
-    hotelInterior.interiorLights = blockChandYs.map((cy, idx) =>
-      bakeInteriorLight(
-        `int_chand_${idx}`,
-        0,
-        cy - 0.35,
-        3.4,
-        0,
-        -0.985,
-        -0.174,
-        0.62,
-        1.48,
-        Math.max(28, blockChandSpacing + 16),
-        0xffcf88,
-        0.68,
-        true
-      )
-    );
+    const hotelLights: ConeLightData[] = [];
+    hotelInterior.interiorLights = hotelLights;
 
     // Dim warm moving light inside the open birdcage elevator cab casting cage-bar & lattice-door shadows around it
     if (hotelInterior.elevator) {
@@ -2427,11 +2412,35 @@ export function createHotelGenerator(
         includeDynamicDoors: true,
       };
       hotelInterior.elevator.cabLight = cabLight;
-      hotelInterior.interiorLights.push(cabLight);
+      hotelLights.push(cabLight);
     }
 
-    const interiorShadow = finalizeBlockShadowMesh(interiorCasters, Math.max(44, ceilY + 12));
-    interiorShadow.mesh.visible = false;
+    const deferredInteriorSteps: Array<() => void> = [];
+    for (let ci = 0; ci < blockChandYs.length; ci += 2) {
+      const endCi = Math.min(blockChandYs.length, ci + 2);
+      deferredInteriorSteps.push(() => {
+        for (let idx = ci; idx < endCi; idx++) {
+          const cy = blockChandYs[idx];
+          hotelLights.push(
+            bakeInteriorLight(
+              `int_chand_${idx}`,
+              0,
+              cy - 0.35,
+              3.4,
+              0,
+              -0.985,
+              -0.174,
+              0.62,
+              1.48,
+              Math.max(28, blockChandSpacing + 16),
+              0xffcf88,
+              0.68,
+              true
+            )
+          );
+        }
+      });
+    }
 
     const staticCasters: StaticShadowCaster[] = [];
     for (const [colX, colZ, topY] of entColSpecs) {
@@ -2600,7 +2609,7 @@ export function createHotelGenerator(
     // Front entrance marquee portico canopy
     pushRainShelterBox(rainShelters, cx, cz, rotSteps, 0, 20.0, 5.85, 2.55, -0.5, 5.7);
 
-    return {
+    const record: CityBlockRecord = {
       key,
       bx,
       bz,
@@ -2617,14 +2626,22 @@ export function createHotelGenerator(
       hotelInterior,
       shadowVolumeMesh: staticShadow.mesh,
       shadowVolumeBounds: staticShadow.bounds,
-      hotelInteriorShadowMesh: interiorShadow.mesh,
       surfaceOccluders,
       carHeadlights,
       parkedCar,
       rainSpouts,
       rainShelters,
       lightAnchors,
+      deferredInteriorSteps,
     };
+
+    deferredInteriorSteps.push(() => {
+      const interiorShadow = finalizeBlockShadowMesh(interiorCasters, Math.max(44, ceilY + 12));
+      interiorShadow.mesh.visible = hotelInterior.isVisible;
+      record.hotelInteriorShadowMesh = interiorShadow.mesh;
+    });
+
+    return record;
   }
 
   return {

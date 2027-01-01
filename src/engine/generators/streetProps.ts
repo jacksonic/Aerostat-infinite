@@ -1194,7 +1194,8 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
   function buildGlamorousPerson(
     style: PersonStyle,
     poseIdx: number,
-    variantSeed: number
+    variantSeed: number,
+    lazyLod = false
   ): {
     group: THREE.Group;
     highDetailGroup: THREE.Group;
@@ -1203,7 +1204,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     letterOffset: THREE.Vector3;
     shadowSpecs: PersonShadowSpec[];
   } {
-    return peopleGen.buildPerson(style, poseIdx, variantSeed);
+    return peopleGen.buildPerson(style, poseIdx, variantSeed, lazyLod);
   }
 
   function buildArtifactProp(
@@ -1486,7 +1487,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       const style = peopleGen.pickStyleForZone(personZone, bx, bz, placedCount);
       const poseIdx = Math.floor(rng() * 6);
       const variantSeed = Math.abs(hashCoords(seed, bx + idx, bz - idx, 61 + idx));
-      const built = buildGlamorousPerson(style, poseIdx, variantSeed);
+      const built = buildGlamorousPerson(style, poseIdx, variantSeed, true);
       built.group.position.set(sx, sy, sz);
       built.group.rotation.y = spot.rotY;
 

@@ -34,6 +34,7 @@ import {
   localBoxToWorldAABB,
   localDirToWorld,
   localToWorldXZ,
+  pushBakedBox,
   pushLightAnchor,
   pushRainShelterBox,
   pushRainSpout,
@@ -296,8 +297,26 @@ export function createStorefrontGenerator(
 
     const extGroup = new THREE.Group();
     const tmpGeos: THREE.BufferGeometry[] = [];
-    const intGroup = new THREE.Group();
-    const intTmpGeos: THREE.BufferGeometry[] = [];
+    let intGroup = new THREE.Group();
+    let intTmpGeos: THREE.BufferGeometry[] = [];
+    const deferredInteriorSteps: Array<() => void> = [];
+    const bakeDeferredIntStep = (buildFn: () => void) => {
+      deferredInteriorSteps.push(() => {
+        const stepGroup = new THREE.Group();
+        const stepTmpGeos: THREE.BufferGeometry[] = [];
+        intGroup = stepGroup;
+        intTmpGeos = stepTmpGeos;
+        buildFn();
+        const bakedStep = bakeGroupToParts(stepGroup, (g) => g);
+        for (let gi = 0; gi < stepTmpGeos.length; gi++) stepTmpGeos[gi].dispose();
+        for (let pi = 0; pi < bakedStep.length; pi++) {
+          const m = new THREE.Mesh(bakedStep[pi].geo, bakedStep[pi].mat);
+          m.castShadow = false;
+          m.receiveShadow = true;
+          localIntRotGroup.add(m);
+        }
+      });
+    };
     const winDummy = new THREE.Object3D();
 
     const pushBox = (
@@ -313,12 +332,7 @@ export function createStorefrontGenerator(
       rotY = 0,
       rotZ = 0
     ) => {
-      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
-      tmpGeos.push(geo);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(px, py, pz);
-      if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
-      extGroup.add(m);
+      pushBakedBox(extGroup, bw, bh, bd, px, py, pz, mat, refU, rotX, rotY, rotZ);
     };
 
     const pushIntBox = (
@@ -335,12 +349,7 @@ export function createStorefrontGenerator(
       rotZ = 0,
       castLightShadow = false
     ) => {
-      const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
-      intTmpGeos.push(geo);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(px, py, pz);
-      if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
-      intGroup.add(m);
+      pushBakedBox(intGroup, bw, bh, bd, px, py, pz, mat, refU, rotX, rotY, rotZ);
       if (castLightShadow) {
         pushStaticBoxCaster(interiorCasters, cx, cz, rotSteps, px, py, pz, bw, bh, bd, rotX, rotY, rotZ);
       }
@@ -743,99 +752,103 @@ export function createStorefrontGenerator(
         signMesh.rotation.y = outZ > 0 ? 0 : Math.PI;
         extGroup.add(signMesh);
 
-        // 3B. Proximity-Culled Walkable 1930s Shop Interior (open front-to-back passage into alley + shadow-casting fixtures!)
-        // Oak plank floor strictly inside walls (top y = 0.155 -> +15mm above 0.14 sidewalk, zero coplanar!)
-        pushIntBox(innerW, 0.03, innerD, sx, shopFloorY - 0.015, row.zCenter, shopFloorMat, 5);
-        // Plaster ceiling soffit + 3 exposed dark wood ceiling joists
-        pushIntBox(innerW, 0.04, innerD, sx, gfTopY - 0.02, row.zCenter, shopPlasterMat, 6);
-        for (const bzOff of [-3.6, 0.0, 3.6]) {
-          pushIntBox(innerW - 0.04, 0.16, 0.16, sx, gfTopY - 0.12, row.zCenter + bzOff, shopShelfWoodMat, 4);
-        }
-        // Thin cream plaster interior wall liners inset cleanly off masonry faces (split around open rear alley door!)
-        const gfLinerH = gfTopY - shopFloorY - 0.08;
-        const rearLinerZ = rearWallZ - inZ * (wallT + 0.025);
-        for (const side of [-1, 1] as const) {
-          pushIntBox(rearPierW - 0.06, gfLinerH, 0.04, sx + side * (rearDoorHalf + rearPierW * 0.5), (shopFloorY + gfTopY) * 0.5, rearLinerZ, shopPlasterMat, 6);
-        }
-        pushIntBox(rearDoorHalf * 2 + 0.04, gfTopY - rearDoorTopY - 0.04, 0.04, sx, rearDoorTopY + (gfTopY - rearDoorTopY) * 0.5 - 0.02, rearLinerZ, shopPlasterMat, 4);
-        for (const sgn of [-1, 1] as const) {
-          pushIntBox(0.04, gfLinerH, innerD - 0.08, sx + sgn * (shopW * 0.5 - wallT - 0.025), (shopFloorY + gfTopY) * 0.5, row.zCenter, shopPlasterMat, 6);
-        }
+        // 3B. Proximity-Culled Walkable 1930s Shop Interior (deferred until player approaches!)
+        bakeDeferredIntStep(() => {
+          // Oak plank floor strictly inside walls (top y = 0.155 -> +15mm above 0.14 sidewalk, zero coplanar!)
+          pushIntBox(innerW, 0.03, innerD, sx, shopFloorY - 0.015, row.zCenter, shopFloorMat, 5);
+          // Plaster ceiling soffit + 3 exposed dark wood ceiling joists
+          pushIntBox(innerW, 0.04, innerD, sx, gfTopY - 0.02, row.zCenter, shopPlasterMat, 6);
+          for (const bzOff of [-3.6, 0.0, 3.6]) {
+            pushIntBox(innerW - 0.04, 0.16, 0.16, sx, gfTopY - 0.12, row.zCenter + bzOff, shopShelfWoodMat, 4);
+          }
+          // Thin cream plaster interior wall liners inset cleanly off masonry faces (split around open rear alley door!)
+          const gfLinerH = gfTopY - shopFloorY - 0.08;
+          const rearLinerZ = rearWallZ - inZ * (wallT + 0.025);
+          for (const side of [-1, 1] as const) {
+            pushIntBox(rearPierW - 0.06, gfLinerH, 0.04, sx + side * (rearDoorHalf + rearPierW * 0.5), (shopFloorY + gfTopY) * 0.5, rearLinerZ, shopPlasterMat, 6);
+          }
+          pushIntBox(rearDoorHalf * 2 + 0.04, gfTopY - rearDoorTopY - 0.04, 0.04, sx, rearDoorTopY + (gfTopY - rearDoorTopY) * 0.5 - 0.02, rearLinerZ, shopPlasterMat, 4);
+          for (const sgn of [-1, 1] as const) {
+            pushIntBox(0.04, gfLinerH, innerD - 0.08, sx + sgn * (shopW * 0.5 - wallT - 0.025), (shopFloorY + gfTopY) * 0.5, row.zCenter, shopPlasterMat, 6);
+          }
 
-        // Store-specific sculpted window displays, brass cash register, counter showcase & open-bay stocked shelving!
-        const shopIdx = shopHash % STOREFRONT_SHOPS.length;
-        const shopPlacer: HouseholdPropPlacer = {
-          addMesh: (geo, x, y, z, mat, rotX = 0, rotY = 0, rotZ = 0) => {
-            intTmpGeos.push(geo);
-            const m = new THREE.Mesh(geo, mat);
-            m.position.set(x, y, z);
-            if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
-            intGroup.add(m);
-          },
-        };
-        populateUniqueStorefrontInterior({
-          shopIdx,
-          sx,
-          zCenter: row.zCenter,
-          frontWallZ,
-          rearWallZ,
-          wallT,
-          shopW,
-          shopFloorY,
-          outZ,
-          inZ,
-          mats,
-          propMats,
-          goodsMats,
-          woodMat: shopShelfWoodMat,
-          floorMat: shopFloorMat,
-          glassMat: shopGlassMat,
-          placer: shopPlacer,
-          pushIntBox,
-        });
+          // Store-specific sculpted window displays, brass cash register, counter showcase & open-bay stocked shelving!
+          const shopIdx = shopHash % STOREFRONT_SHOPS.length;
+          const shopPlacer: HouseholdPropPlacer = {
+            addMesh: (geo, x, y, z, mat, rotX = 0, rotY = 0, rotZ = 0) => {
+              intTmpGeos.push(geo);
+              const m = new THREE.Mesh(geo, mat);
+              m.position.set(x, y, z);
+              if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
+              intGroup.add(m);
+            },
+          };
+          populateUniqueStorefrontInterior({
+            shopIdx,
+            sx,
+            zCenter: row.zCenter,
+            frontWallZ,
+            rearWallZ,
+            wallT,
+            shopW,
+            shopFloorY,
+            outZ,
+            inZ,
+            mats,
+            propMats,
+            goodsMats,
+            woodMat: shopShelfWoodMat,
+            floorMat: shopFloorMat,
+            glassMat: shopGlassMat,
+            placer: shopPlacer,
+            pushIntBox,
+          });
 
-        // Preserve exact walkability colliders for front display pedestals, sales counter, rear & side shelving!
-        for (const side of [-1, 1] as const) {
-          const dispX = sx + side * 3.00;
-          const pedZ = frontWallZ + inZ * 0.96;
+          // Preserve exact walkability colliders for front display pedestals, sales counter, rear & side shelving!
+          for (const side of [-1, 1] as const) {
+            const dispX = sx + side * 3.00;
+            const pedZ = frontWallZ + inZ * 0.96;
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, rotSteps, dispX, pedZ, 1.32, 0.48, shopFloorY + 1.2, 0)
+            );
+          }
+          const counterZ = row.zCenter + inZ * 2.35;
           colliders.push(
-            localBoxToWorldAABB(cx, cz, rotSteps, dispX, pedZ, 1.32, 0.48, shopFloorY + 1.2, 0)
+            localBoxToWorldAABB(cx, cz, rotSteps, sx, counterZ, 2.50, 0.52, shopFloorY + 1.35, 0)
           );
-        }
-        const counterZ = row.zCenter + inZ * 2.35;
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sx, counterZ, 2.50, 0.52, shopFloorY + 1.35, 0)
-        );
-        const rearShelfZ = rearWallZ - inZ * (wallT + 0.32);
-        for (const side of [-1, 1] as const) {
-          const rsX = sx + side * 2.95;
-          colliders.push(
-            localBoxToWorldAABB(cx, cz, rotSteps, rsX, rearShelfZ, 1.70, 0.30, shopFloorY + 2.45, 0)
-          );
-        }
-        for (const sgn of [-1, 1] as const) {
-          const sideShelfX = sx + sgn * (shopW * 0.5 - wallT - 0.32);
-          colliders.push(
-            localBoxToWorldAABB(cx, cz, rotSteps, sideShelfX, row.zCenter + outZ * 0.6, 0.30, 3.16, shopFloorY + 2.3, 0)
-          );
-        }
+          const rearShelfZ = rearWallZ - inZ * (wallT + 0.32);
+          for (const side of [-1, 1] as const) {
+            const rsX = sx + side * 2.95;
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, rotSteps, rsX, rearShelfZ, 1.70, 0.30, shopFloorY + 2.45, 0)
+            );
+          }
+          for (const sgn of [-1, 1] as const) {
+            const sideShelfX = sx + sgn * (shopW * 0.5 - wallT - 0.32);
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, rotSteps, sideShelfX, row.zCenter + outZ * 0.6, 0.30, 3.16, shopFloorY + 2.3, 0)
+            );
+          }
 
-        // Hanging warm globe ceiling pendant fixture at shop center + dim atmospheric shadow-casting interior cone light!
-        const gfLampZ = row.zCenter + outZ * 0.6;
-        pushIntBox(0.04, 0.52, 0.04, sx, gfTopY - 0.28, gfLampZ, mats.agedBrass, 2);
-        pushIntBox(0.26, 0.20, 0.26, sx, gfTopY - 0.58, gfLampZ, shopBulbMat, 2);
-        interiorLightSpecs.push({
-          x: sx,
-          y: gfTopY - 0.64,
-          z: gfLampZ,
-          dx: 0,
-          dy: -0.94,
-          dz: outZ * 0.34,
-          innerDeg: 34,
-          outerDeg: 74,
-          range: 14.0,
-          color: 0xffb45c,
-          intensity: 0.30,
+          // Hanging warm globe ceiling pendant fixture at shop center + dim atmospheric shadow-casting interior cone light!
+          const gfLampZ = row.zCenter + outZ * 0.6;
+          pushIntBox(0.04, 0.52, 0.04, sx, gfTopY - 0.28, gfLampZ, mats.agedBrass, 2);
+          pushIntBox(0.26, 0.20, 0.26, sx, gfTopY - 0.58, gfLampZ, shopBulbMat, 2);
+          // Swung-open rusted iron rear service door tucked cleanly inside left jamb (leaves full walk-through!)
+          pushIntBox(0.07, 2.38, 1.12, sx - 0.72, shopFloorY + 1.19, rearWallMidZ - inZ * 0.64, mats.rustedIron, 4, 0, inZ * 0.22, 0, true);
+          interiorLightSpecs.push({
+            x: sx,
+            y: gfTopY - 0.64,
+            z: gfLampZ,
+            dx: 0,
+            dy: -0.94,
+            dz: outZ * 0.34,
+            innerDeg: 34,
+            outerDeg: 74,
+            range: 14.0,
+            color: 0xffb45c,
+            intensity: 0.30,
+          });
         });
 
         // Ground-floor walkable slab extending across both front and rear doorway thresholds seamlessly!
@@ -928,154 +941,158 @@ export function createStorefrontGenerator(
           addAptSashWindow(sx + feDir * rwOff, rearWallMidZ, rearWallZ, inZ);
         }
 
-        // 4B. Proximity-Culled Walkable 1930s Upstairs Apartment Interior (living area, bedroom nook, kitchenette, dining table & dim pendant!)
-        // Oak plank floor (y = 3.92..3.95, top = aptFloorY) + plaster ceiling soffit + plaster party-wall liners
-        pushIntBox(innerW, 0.03, innerD, sx, aptFloorY - 0.015, row.zCenter, shopFloorMat, 5);
-        pushIntBox(innerW, 0.04, innerD, sx, aptCeilY - 0.02, row.zCenter, aptPlasterMat, 6);
-        const aptLinerH = aptCeilY - aptFloorY - 0.06;
-        for (const sgn of [-1, 1] as const) {
-          pushIntBox(0.04, aptLinerH, innerD - 0.08, sx + sgn * (shopW * 0.5 - wallT - 0.025), (aptFloorY + aptCeilY) * 0.5, row.zCenter, aptPlasterMat, 6);
-        }
-        // Upstairs apartment open 1.56m rear doorway frame & swung-open wood door leaf tucked along -feDir jamb
+        // Upstairs apartment open 1.56m rear doorway exterior frame
         pushBox(0.08, aptDoorTopY - aptFloorY, wallT + 0.06, feDoorX - feDir * 0.76, (aptFloorY + aptDoorTopY) * 0.5, rearWallMidZ, mats.storefrontWoodDark, 3);
         pushBox(0.08, aptDoorTopY - aptFloorY, wallT + 0.06, feDoorX + feDir * 0.76, (aptFloorY + aptDoorTopY) * 0.5, rearWallMidZ, mats.storefrontWoodDark, 3);
         pushBox(1.62, 0.10, wallT + 0.06, feDoorX, aptDoorTopY + 0.03, rearWallMidZ, mats.storefrontWoodDark, 3);
         pushBox(1.56, 0.03, wallT + 0.04, feDoorX, aptFloorY - 0.015, rearWallMidZ, mats.rustedIron, 2);
-        pushIntBox(0.06, 2.16, 1.04, feDoorX - feDir * 0.68, aptFloorY + 1.08, rearWallMidZ - inZ * 0.60, mats.mahoganyWood, 3, 0, feDir * inZ * 0.22, 0, true);
 
-        // Living Area (Street-facing half of apartment, near the 3 street windows)
-        const rugMat = (shopHash & 1) === 0 ? aptRugBurgundyMat : aptRugOliveMat;
-        const persianRugMat = (shopHash & 1) === 0 ? propMats.rugPersianCrimson : propMats.rugPersianEmerald;
-        const aptThrowA = (shopHash & 1) === 0 ? propMats.pillowDamaskBurgundy : propMats.pillowDamaskForest;
-        const aptThrowB = propMats.pillowTartanOchre;
-        const aptPlacer: HouseholdPropPlacer = {
-          addMesh: (geo, x, y, z, mat, rotX = 0, rotY = 0, rotZ = 0) => {
-            intTmpGeos.push(geo);
-            const m = new THREE.Mesh(geo, mat);
-            m.position.set(x, y, z);
-            if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
-            intGroup.add(m);
-          },
-        };
-        const livingZ = row.zCenter + outZ * 2.95;
-        // Woven Persian Area Rug (+2mm clear of floor, exact [0..1] medallion UVs -> zero bottom coplanar!)
-        aptPlacer.addMesh(new THREE.BoxGeometry(4.6, 0.016, 3.1), sx, aptFloorY + 0.010, livingZ, persianRugMat);
-        // 1930s upholstered sofa facing the front street windows with sculpted woven throw pillows + coffee table
-        const sofaX = sx - feDir * 0.35;
-        const sofaZ = row.zCenter + outZ * 1.95;
-        pushIntBox(2.25, 0.44, 0.86, sofaX, aptFloorY + 0.22, sofaZ, rugMat, 3, 0, 0, 0, true);
-        pushIntBox(2.25, 0.52, 0.22, sofaX, aptFloorY + 0.66, sofaZ - outZ * 0.32, rugMat, 3, 0, 0, 0, true);
-        for (const aSgn of [-1, 1] as const) {
-          pushIntBox(0.20, 0.34, 0.86, sofaX + aSgn * 1.02, aptFloorY + 0.56, sofaZ, rugMat, 2);
-        }
-        addSculptedPillow(aptPlacer, sofaX - 0.64, aptFloorY + 0.44, sofaZ - outZ * 0.10, 0.34, 0.28, 0.22, aptThrowA, -outZ * 0.24, 0.20, 0.12);
-        addSculptedPillow(aptPlacer, sofaX, aptFloorY + 0.44, sofaZ - outZ * 0.12, 0.32, 0.25, 0.20, propMats.pillowLinen, -outZ * 0.26, 0, 0);
-        addSculptedPillow(aptPlacer, sofaX + 0.64, aptFloorY + 0.44, sofaZ - outZ * 0.10, 0.34, 0.28, 0.22, aptThrowB, -outZ * 0.24, -0.20, -0.12);
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sofaX, sofaZ, 1.18, 0.48, aptFloorY + 1.1, aptFloorY - 0.1)
-        );
-        const coffeeZ = row.zCenter + outZ * 3.35;
-        pushIntBox(1.36, 0.07, 0.68, sofaX, aptFloorY + 0.44, coffeeZ, shopShelfWoodMat, 3, 0, 0, 0, true);
-        for (const lx of [-0.58, 0.58] as const) {
-          for (const lz of [-0.26, 0.26] as const) {
-            pushIntBox(0.06, 0.42, 0.06, sofaX + lx, aptFloorY + 0.21, coffeeZ + lz, shopShelfWoodMat, 2);
+        // 4B. Proximity-Culled Walkable 1930s Upstairs Apartment Interior (deferred until player approaches!)
+        bakeDeferredIntStep(() => {
+          // Oak plank floor (y = 3.92..3.95, top = aptFloorY) + plaster ceiling soffit + plaster party-wall liners
+          pushIntBox(innerW, 0.03, innerD, sx, aptFloorY - 0.015, row.zCenter, shopFloorMat, 5);
+          pushIntBox(innerW, 0.04, innerD, sx, aptCeilY - 0.02, row.zCenter, aptPlasterMat, 6);
+          const aptLinerH = aptCeilY - aptFloorY - 0.06;
+          for (const sgn of [-1, 1] as const) {
+            pushIntBox(0.04, aptLinerH, innerD - 0.08, sx + sgn * (shopW * 0.5 - wallT - 0.025), (aptFloorY + aptCeilY) * 0.5, row.zCenter, aptPlasterMat, 6);
           }
-        }
-        addOpenBook(aptPlacer, propMats, sofaX - 0.32, aptFloorY + 0.475, coffeeZ, shopGoodsBlueMat, 0.18);
-        addTeaService(aptPlacer, propMats, sofaX + 0.14, aptFloorY + 0.475, coffeeZ + 0.04, false);
-        addCandlestick(aptPlacer, propMats, sofaX + 0.44, aptFloorY + 0.475, coffeeZ - 0.10, { candleH: 0.12, scale: 0.85 });
-        addCeramicVase(aptPlacer, propMats, sofaX + 0.42, aptFloorY + 0.475, coffeeZ + 0.14, { mat: propMats.ceramicCobalt, scale: 0.78 });
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, sofaX, coffeeZ, 0.72, 0.38, aptFloorY + 0.7, aptFloorY - 0.1)
-        );
-        // Bookshelf against the -feDir party wall (stocked with gold-stamped multi-spine vintage books + fern on top!)
-        const bookWallX = sx - feDir * (innerW * 0.5 - 0.28);
-        pushIntBox(0.42, 2.04, 2.35, bookWallX, aptFloorY + 1.02, livingZ, shopShelfWoodMat, 4, 0, 0, 0, true);
-        for (let r = 0; r < 4; r++) {
-          pushIntBox(0.24, 0.25, 2.05, bookWallX + feDir * 0.11, aptFloorY + 0.38 + r * 0.44, livingZ, (r + shopHash) % 2 === 0 ? propMats.bookSpinesA : propMats.bookSpinesB, 1.2);
-        }
-        addPottedPlant(aptPlacer, propMats, bookWallX, aptFloorY + 2.04, livingZ - 0.55, 0.58, false);
-        addCeramicVase(aptPlacer, propMats, bookWallX, aptFloorY + 2.04, livingZ + 0.55, { mat: propMats.porcelainFloral, scale: 0.86 });
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, bookWallX, livingZ, 0.28, 1.24, aptFloorY + 2.1, aptFloorY - 0.1)
-        );
+          // Swung-open wood door leaf tucked along -feDir jamb
+          pushIntBox(0.06, 2.16, 1.04, feDoorX - feDir * 0.68, aptFloorY + 1.08, rearWallMidZ - inZ * 0.60, mats.mahoganyWood, 3, 0, feDir * inZ * 0.22, 0, true);
 
-        // Bedroom Nook (-feDir back corner, near rear window #1, clear of fire escape door!)
-        const bedX = sx - feDir * 3.35;
-        const bedZ = row.zCenter + inZ * 3.55;
-        pushIntBox(1.56, 0.34, 2.14, bedX, aptFloorY + 0.17, bedZ, shopShelfWoodMat, 3, 0, 0, 0, true);
-        pushIntBox(1.48, 0.22, 2.04, bedX, aptFloorY + 0.45, bedZ, propMats.pillowLinen, 3);
-        pushIntBox(1.48, 0.08, 1.32, bedX, aptFloorY + 0.59, bedZ - inZ * 0.32, propMats.quiltPatchwork, 2);
-        addSculptedPillow(aptPlacer, bedX - 0.34, aptFloorY + 0.56, bedZ + inZ * 0.72, 0.54, 0.17, 0.36, propMats.pillowLinen, inZ * 0.16, 0.04, 0);
-        addSculptedPillow(aptPlacer, bedX + 0.34, aptFloorY + 0.56, bedZ + inZ * 0.72, 0.54, 0.17, 0.36, propMats.pillowLinen, inZ * 0.16, -0.04, 0);
-        addSculptedPillow(aptPlacer, bedX, aptFloorY + 0.57, bedZ + inZ * 0.46, 0.34, 0.21, 0.24, aptThrowA, inZ * 0.28, 0.06, 0);
-        pushIntBox(1.60, 1.06, 0.10, bedX, aptFloorY + 0.53, bedZ + inZ * 1.04, shopShelfWoodMat, 3, 0, 0, 0, true);
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, bedX, bedZ, 0.84, 1.14, aptFloorY + 1.2, aptFloorY - 0.1)
-        );
-        // Bedside nightstand with pleated silk table lamp & brass twin-bell alarm clock
-        const standX = sx - feDir * 2.05;
-        const standZ = bedZ + inZ * 0.72;
-        pushIntBox(0.50, 0.56, 0.46, standX, aptFloorY + 0.28, standZ, shopShelfWoodMat, 2, 0, 0, 0, true);
-        addTableLamp(aptPlacer, propMats, standX - feDir * 0.04, aptFloorY + 0.56, standZ + inZ * 0.05, { ceramicBase: (shopHash & 1) === 0, scale: 0.90 });
-        addAlarmClock(aptPlacer, propMats, standX + feDir * 0.13, aptFloorY + 0.56, standZ - inZ * 0.11, inZ > 0 ? '-v' : '+v');
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, standX, standZ, 0.30, 0.28, aptFloorY + 1.0, aptFloorY - 0.1)
-        );
-
-        // Kitchenette Counter & Enamel Stove along +feDir party wall with copper kettle, ceramic canisters & breadboard!
-        const kitchX = sx + feDir * (innerW * 0.5 - 0.38);
-        const kitchZ = row.zCenter + outZ * 0.25;
-        pushIntBox(0.64, 0.86, 3.30, kitchX, aptFloorY + 0.43, kitchZ, shopShelfWoodMat, 4, 0, 0, 0, true);
-        pushIntBox(0.68, 0.06, 3.36, kitchX, aptFloorY + 0.89, kitchZ, aptEnamelMat, 3);
-        pushIntBox(0.66, 0.92, 0.86, kitchX, aptFloorY + 0.46, kitchZ + outZ * 2.15, aptEnamelMat, 3, 0, 0, 0, true);
-        pushIntBox(0.38, 0.68, 2.60, kitchX + feDir * 0.13, aptFloorY + 1.88, kitchZ, shopShelfWoodMat, 3, 0, 0, 0, true);
-        addCopperKettle(aptPlacer, propMats, kitchX, aptFloorY + 0.92, kitchZ + outZ * 2.12);
-        addBreadBoard(aptPlacer, propMats, kitchX - feDir * 0.04, aptFloorY + 0.92, kitchZ - outZ * 0.65, shopShelfWoodMat);
-        aptPlacer.addMesh(new THREE.CylinderGeometry(0.052, 0.052, 0.15, 8), kitchX + feDir * 0.10, aptFloorY + 0.996, kitchZ + outZ * 0.85, propMats.ceramicCobalt);
-        aptPlacer.addMesh(new THREE.CylinderGeometry(0.044, 0.044, 0.12, 8), kitchX + feDir * 0.10, aptFloorY + 0.981, kitchZ + outZ * 0.68, propMats.porcelainFloral);
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, kitchX, kitchZ + outZ * 0.45, 0.40, 2.25, aptFloorY + 2.2, aptFloorY - 0.1)
-        );
-        // Dining table + 2 chairs with embroidered lace runner, lit candle, fruit bowl & porcelain place settings!
-        const dinX = sx + feDir * 1.45;
-        const dinZ = row.zCenter + inZ * 0.95;
-        pushIntBox(1.30, 0.07, 0.88, dinX, aptFloorY + 0.74, dinZ, shopShelfWoodMat, 3, 0, 0, 0, true);
-        aptPlacer.addMesh(new THREE.BoxGeometry(1.06, 0.008, 0.36), dinX, aptFloorY + 0.781, dinZ, propMats.laceDoily);
-        addCandlestick(aptPlacer, propMats, dinX - 0.24, aptFloorY + 0.785, dinZ, { redWax: true, candleH: 0.14 });
-        addFruitBowl(aptPlacer, propMats, dinX + 0.26, aptFloorY + 0.785, dinZ, 0.88);
-        addPlaceSetting(aptPlacer, propMats, dinX, aptFloorY + 0.777, dinZ - 0.28);
-        addPlaceSetting(aptPlacer, propMats, dinX, aptFloorY + 0.777, dinZ + 0.28);
-        for (const lx of [-0.55, 0.55] as const) {
-          for (const lz of [-0.34, 0.34] as const) {
-            pushIntBox(0.06, 0.72, 0.06, dinX + lx, aptFloorY + 0.36, dinZ + lz, shopShelfWoodMat, 2);
+          // Living Area (Street-facing half of apartment, near the 3 street windows)
+          const rugMat = (shopHash & 1) === 0 ? aptRugBurgundyMat : aptRugOliveMat;
+          const persianRugMat = (shopHash & 1) === 0 ? propMats.rugPersianCrimson : propMats.rugPersianEmerald;
+          const aptThrowA = (shopHash & 1) === 0 ? propMats.pillowDamaskBurgundy : propMats.pillowDamaskForest;
+          const aptThrowB = propMats.pillowTartanOchre;
+          const aptPlacer: HouseholdPropPlacer = {
+            addMesh: (geo, x, y, z, mat, rotX = 0, rotY = 0, rotZ = 0) => {
+              intTmpGeos.push(geo);
+              const m = new THREE.Mesh(geo, mat);
+              m.position.set(x, y, z);
+              if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
+              intGroup.add(m);
+            },
+          };
+          const livingZ = row.zCenter + outZ * 2.95;
+          // Woven Persian Area Rug (+2mm clear of floor, exact [0..1] medallion UVs -> zero bottom coplanar!)
+          aptPlacer.addMesh(new THREE.BoxGeometry(4.6, 0.016, 3.1), sx, aptFloorY + 0.010, livingZ, persianRugMat);
+          // 1930s upholstered sofa facing the front street windows with sculpted woven throw pillows + coffee table
+          const sofaX = sx - feDir * 0.35;
+          const sofaZ = row.zCenter + outZ * 1.95;
+          pushIntBox(2.25, 0.44, 0.86, sofaX, aptFloorY + 0.22, sofaZ, rugMat, 3, 0, 0, 0, true);
+          pushIntBox(2.25, 0.52, 0.22, sofaX, aptFloorY + 0.66, sofaZ - outZ * 0.32, rugMat, 3, 0, 0, 0, true);
+          for (const aSgn of [-1, 1] as const) {
+            pushIntBox(0.20, 0.34, 0.86, sofaX + aSgn * 1.02, aptFloorY + 0.56, sofaZ, rugMat, 2);
           }
-        }
-        for (const cSgn of [-1, 1] as const) {
-          const czC = dinZ + cSgn * 0.64;
-          pushIntBox(0.44, 0.06, 0.44, dinX, aptFloorY + 0.44, czC, shopShelfWoodMat, 2, 0, 0, 0, true);
-          pushIntBox(0.44, 0.46, 0.06, dinX, aptFloorY + 0.70, czC + cSgn * 0.19, shopShelfWoodMat, 2, 0, 0, 0, true);
-        }
-        colliders.push(
-          localBoxToWorldAABB(cx, cz, rotSteps, dinX, dinZ, 0.72, 0.92, aptFloorY + 1.0, aptFloorY - 0.1)
-        );
+          addSculptedPillow(aptPlacer, sofaX - 0.64, aptFloorY + 0.44, sofaZ - outZ * 0.10, 0.34, 0.28, 0.22, aptThrowA, -outZ * 0.24, 0.20, 0.12);
+          addSculptedPillow(aptPlacer, sofaX, aptFloorY + 0.44, sofaZ - outZ * 0.12, 0.32, 0.25, 0.20, propMats.pillowLinen, -outZ * 0.26, 0, 0);
+          addSculptedPillow(aptPlacer, sofaX + 0.64, aptFloorY + 0.44, sofaZ - outZ * 0.10, 0.34, 0.28, 0.22, aptThrowB, -outZ * 0.24, -0.20, -0.12);
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, sofaX, sofaZ, 1.18, 0.48, aptFloorY + 1.1, aptFloorY - 0.1)
+          );
+          const coffeeZ = row.zCenter + outZ * 3.35;
+          pushIntBox(1.36, 0.07, 0.68, sofaX, aptFloorY + 0.44, coffeeZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+          for (const lx of [-0.58, 0.58] as const) {
+            for (const lz of [-0.26, 0.26] as const) {
+              pushIntBox(0.06, 0.42, 0.06, sofaX + lx, aptFloorY + 0.21, coffeeZ + lz, shopShelfWoodMat, 2);
+            }
+          }
+          addOpenBook(aptPlacer, propMats, sofaX - 0.32, aptFloorY + 0.475, coffeeZ, shopGoodsBlueMat, 0.18);
+          addTeaService(aptPlacer, propMats, sofaX + 0.14, aptFloorY + 0.475, coffeeZ + 0.04, false);
+          addCandlestick(aptPlacer, propMats, sofaX + 0.44, aptFloorY + 0.475, coffeeZ - 0.10, { candleH: 0.12, scale: 0.85 });
+          addCeramicVase(aptPlacer, propMats, sofaX + 0.42, aptFloorY + 0.475, coffeeZ + 0.14, { mat: propMats.ceramicCobalt, scale: 0.78 });
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, sofaX, coffeeZ, 0.72, 0.38, aptFloorY + 0.7, aptFloorY - 0.1)
+          );
+          // Bookshelf against the -feDir party wall (stocked with gold-stamped multi-spine vintage books + fern on top!)
+          const bookWallX = sx - feDir * (innerW * 0.5 - 0.28);
+          pushIntBox(0.42, 2.04, 2.35, bookWallX, aptFloorY + 1.02, livingZ, shopShelfWoodMat, 4, 0, 0, 0, true);
+          for (let r = 0; r < 4; r++) {
+            pushIntBox(0.24, 0.25, 2.05, bookWallX + feDir * 0.11, aptFloorY + 0.38 + r * 0.44, livingZ, (r + shopHash) % 2 === 0 ? propMats.bookSpinesA : propMats.bookSpinesB, 1.2);
+          }
+          addPottedPlant(aptPlacer, propMats, bookWallX, aptFloorY + 2.04, livingZ - 0.55, 0.58, false);
+          addCeramicVase(aptPlacer, propMats, bookWallX, aptFloorY + 2.04, livingZ + 0.55, { mat: propMats.porcelainFloral, scale: 0.86 });
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, bookWallX, livingZ, 0.28, 1.24, aptFloorY + 2.1, aptFloorY - 0.1)
+          );
 
-        // Hanging warm ceiling pendant in upstairs apartment + dim atmospheric shadow-casting interior cone light!
-        const aptLampZ = row.zCenter + outZ * 0.20;
-        pushIntBox(0.035, 0.48, 0.035, sx, aptCeilY - 0.26, aptLampZ, mats.agedBrass, 2);
-        pushIntBox(0.24, 0.18, 0.24, sx, aptCeilY - 0.54, aptLampZ, shopBulbMat, 2);
-        interiorLightSpecs.push({
-          x: sx,
-          y: aptCeilY - 0.58,
-          z: aptLampZ,
-          dx: -feDir * 0.12,
-          dy: -0.95,
-          dz: outZ * 0.28,
-          innerDeg: 34,
-          outerDeg: 74,
-          range: 13.0,
-          color: 0xffa64d,
-          intensity: 0.26,
+          // Bedroom Nook (-feDir back corner, near rear window #1, clear of fire escape door!)
+          const bedX = sx - feDir * 3.35;
+          const bedZ = row.zCenter + inZ * 3.55;
+          pushIntBox(1.56, 0.34, 2.14, bedX, aptFloorY + 0.17, bedZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+          pushIntBox(1.48, 0.22, 2.04, bedX, aptFloorY + 0.45, bedZ, propMats.pillowLinen, 3);
+          pushIntBox(1.48, 0.08, 1.32, bedX, aptFloorY + 0.59, bedZ - inZ * 0.32, propMats.quiltPatchwork, 2);
+          addSculptedPillow(aptPlacer, bedX - 0.34, aptFloorY + 0.56, bedZ + inZ * 0.72, 0.54, 0.17, 0.36, propMats.pillowLinen, inZ * 0.16, 0.04, 0);
+          addSculptedPillow(aptPlacer, bedX + 0.34, aptFloorY + 0.56, bedZ + inZ * 0.72, 0.54, 0.17, 0.36, propMats.pillowLinen, inZ * 0.16, -0.04, 0);
+          addSculptedPillow(aptPlacer, bedX, aptFloorY + 0.57, bedZ + inZ * 0.46, 0.34, 0.21, 0.24, aptThrowA, inZ * 0.28, 0.06, 0);
+          pushIntBox(1.60, 1.06, 0.10, bedX, aptFloorY + 0.53, bedZ + inZ * 1.04, shopShelfWoodMat, 3, 0, 0, 0, true);
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, bedX, bedZ, 0.84, 1.14, aptFloorY + 1.2, aptFloorY - 0.1)
+          );
+          // Bedside nightstand with pleated silk table lamp & brass twin-bell alarm clock
+          const standX = sx - feDir * 2.05;
+          const standZ = bedZ + inZ * 0.72;
+          pushIntBox(0.50, 0.56, 0.46, standX, aptFloorY + 0.28, standZ, shopShelfWoodMat, 2, 0, 0, 0, true);
+          addTableLamp(aptPlacer, propMats, standX - feDir * 0.04, aptFloorY + 0.56, standZ + inZ * 0.05, { ceramicBase: (shopHash & 1) === 0, scale: 0.90 });
+          addAlarmClock(aptPlacer, propMats, standX + feDir * 0.13, aptFloorY + 0.56, standZ - inZ * 0.11, inZ > 0 ? '-v' : '+v');
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, standX, standZ, 0.30, 0.28, aptFloorY + 1.0, aptFloorY - 0.1)
+          );
+
+          // Kitchenette Counter & Enamel Stove along +feDir party wall with copper kettle, ceramic canisters & breadboard!
+          const kitchX = sx + feDir * (innerW * 0.5 - 0.38);
+          const kitchZ = row.zCenter + outZ * 0.25;
+          pushIntBox(0.64, 0.86, 3.30, kitchX, aptFloorY + 0.43, kitchZ, shopShelfWoodMat, 4, 0, 0, 0, true);
+          pushIntBox(0.68, 0.06, 3.36, kitchX, aptFloorY + 0.89, kitchZ, aptEnamelMat, 3);
+          pushIntBox(0.66, 0.92, 0.86, kitchX, aptFloorY + 0.46, kitchZ + outZ * 2.15, aptEnamelMat, 3, 0, 0, 0, true);
+          pushIntBox(0.38, 0.68, 2.60, kitchX + feDir * 0.13, aptFloorY + 1.88, kitchZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+          addCopperKettle(aptPlacer, propMats, kitchX, aptFloorY + 0.92, kitchZ + outZ * 2.12);
+          addBreadBoard(aptPlacer, propMats, kitchX - feDir * 0.04, aptFloorY + 0.92, kitchZ - outZ * 0.65, shopShelfWoodMat);
+          aptPlacer.addMesh(new THREE.CylinderGeometry(0.052, 0.052, 0.15, 8), kitchX + feDir * 0.10, aptFloorY + 0.996, kitchZ + outZ * 0.85, propMats.ceramicCobalt);
+          aptPlacer.addMesh(new THREE.CylinderGeometry(0.044, 0.044, 0.12, 8), kitchX + feDir * 0.10, aptFloorY + 0.981, kitchZ + outZ * 0.68, propMats.porcelainFloral);
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, kitchX, kitchZ + outZ * 0.45, 0.40, 2.25, aptFloorY + 2.2, aptFloorY - 0.1)
+          );
+          // Dining table + 2 chairs with embroidered lace runner, lit candle, fruit bowl & porcelain place settings!
+          const dinX = sx + feDir * 1.45;
+          const dinZ = row.zCenter + inZ * 0.95;
+          pushIntBox(1.30, 0.07, 0.88, dinX, aptFloorY + 0.74, dinZ, shopShelfWoodMat, 3, 0, 0, 0, true);
+          aptPlacer.addMesh(new THREE.BoxGeometry(1.06, 0.008, 0.36), dinX, aptFloorY + 0.781, dinZ, propMats.laceDoily);
+          addCandlestick(aptPlacer, propMats, dinX - 0.24, aptFloorY + 0.785, dinZ, { redWax: true, candleH: 0.14 });
+          addFruitBowl(aptPlacer, propMats, dinX + 0.26, aptFloorY + 0.785, dinZ, 0.88);
+          addPlaceSetting(aptPlacer, propMats, dinX, aptFloorY + 0.777, dinZ - 0.28);
+          addPlaceSetting(aptPlacer, propMats, dinX, aptFloorY + 0.777, dinZ + 0.28);
+          for (const lx of [-0.55, 0.55] as const) {
+            for (const lz of [-0.34, 0.34] as const) {
+              pushIntBox(0.06, 0.72, 0.06, dinX + lx, aptFloorY + 0.36, dinZ + lz, shopShelfWoodMat, 2);
+            }
+          }
+          for (const cSgn of [-1, 1] as const) {
+            const czC = dinZ + cSgn * 0.64;
+            pushIntBox(0.44, 0.06, 0.44, dinX, aptFloorY + 0.44, czC, shopShelfWoodMat, 2, 0, 0, 0, true);
+            pushIntBox(0.44, 0.46, 0.06, dinX, aptFloorY + 0.70, czC + cSgn * 0.19, shopShelfWoodMat, 2, 0, 0, 0, true);
+          }
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, rotSteps, dinX, dinZ, 0.72, 0.92, aptFloorY + 1.0, aptFloorY - 0.1)
+          );
+
+          // Hanging warm ceiling pendant in upstairs apartment + dim atmospheric shadow-casting interior cone light!
+          const aptLampZ = row.zCenter + outZ * 0.20;
+          pushIntBox(0.035, 0.48, 0.035, sx, aptCeilY - 0.26, aptLampZ, mats.agedBrass, 2);
+          pushIntBox(0.24, 0.18, 0.24, sx, aptCeilY - 0.54, aptLampZ, shopBulbMat, 2);
+          interiorLightSpecs.push({
+            x: sx,
+            y: aptCeilY - 0.58,
+            z: aptLampZ,
+            dx: -feDir * 0.12,
+            dy: -0.95,
+            dz: outZ * 0.28,
+            innerDeg: 34,
+            outerDeg: 74,
+            range: 13.0,
+            color: 0xffa64d,
+            intensity: 0.26,
+          });
         });
 
         // Walkable upstairs apartment floor slab
@@ -1092,8 +1109,6 @@ export function createStorefrontGenerator(
         pushBox(0.10, rearDoorTopY - shopFloorY, wallT + 0.08, sx + rearDoorHalf + 0.04, (shopFloorY + rearDoorTopY) * 0.5, rearWallMidZ, mats.rustedIron, 3);
         pushBox(rearDoorHalf * 2 + 0.18, 0.10, wallT + 0.08, sx, rearDoorTopY + 0.03, rearWallMidZ, mats.rustedIron, 3);
         pushBox(rearDoorHalf * 2, 0.03, wallT + 0.06, sx, shopFloorY - 0.015, rearWallMidZ, mats.sootConcrete, 2);
-        // Swung-open rusted iron rear service door tucked cleanly inside left jamb (leaves full walk-through!)
-        pushIntBox(0.07, 2.38, 1.12, sx - 0.72, shopFloorY + 1.19, rearWallMidZ - inZ * 0.64, mats.rustedIron, 4, 0, inZ * 0.22, 0, true);
         const stepZ = rearWallZ + inZ * 0.30;
         if (!isNearMonoLeg(sx, stepZ, 2.0, 1.8)) {
           pushBox(1.52, 0.04, 0.56, sx, ALLEY_TOP_Y - 0.01, stepZ, mats.sootConcrete, 4);
@@ -1952,49 +1967,7 @@ export function createStorefrontGenerator(
       new THREE.Vector3(cx + extX, maxY, cz + extZ)
     );
 
-    const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
-    const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...interiorOccs];
     const shopInteriorLights: ConeLightData[] = [];
-    for (let li = 0; li < interiorLightSpecs.length; li++) {
-      const ls = interiorLightSpecs[li];
-      const [ox, oz] = localToWorldXZ(ls.x, ls.z, cx, cz, rotSteps);
-      const oy = ls.y;
-      const dir = localDirToWorld(ls.dx, ls.dy, ls.dz, rotSteps).normalize();
-      const outerRad = THREE.MathUtils.degToRad(ls.outerDeg);
-      const cone: ConeLightData = {
-        id: `${key}_shop_int_${li}`,
-        origin: new THREE.Vector3(ox, oy, oz),
-        direction: dir,
-        cosInner: Math.cos(THREE.MathUtils.degToRad(ls.innerDeg)),
-        cosOuter: Math.cos(outerRad),
-        sinOuter: Math.sin(outerRad),
-        range: ls.range,
-        color: ls.color,
-        intensity: ls.intensity,
-        isUnderground: false,
-        includeDynamicVehicles: false,
-      };
-      const maxDistSq = (ls.range + 4.5) * (ls.range + 4.5);
-      const filteredPool = lightOccPool.filter((occ) => {
-        const dx = occ.sphereCenter.x - ox;
-        const dy = occ.sphereCenter.y - oy;
-        const dz = occ.sphereCenter.z - oz;
-        const dSq = dx * dx + dy * dy + dz * dz;
-        if (dSq > maxDistSq + occ.sphereRadius * occ.sphereRadius) return false;
-        if (occ.sphereRadius < 2.2 && dSq < 0.45 * 0.45) return false;
-        return true;
-      });
-      cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
-        filteredPool,
-        cone,
-        ls.range + 3.0,
-        -1,
-        -1,
-        0.035
-      );
-      shopInteriorLights.push(cone);
-    }
-
     const shopInterior: HotelInteriorZone = {
       worldX: cx,
       worldZ: cz,
@@ -2008,9 +1981,61 @@ export function createStorefrontGenerator(
       stairs: shopStairs,
       isVisible: false,
       doorOpenAmount: 1,
-      interiorOccluders: interiorOccs,
+      interiorOccluders: [],
       interiorLights: shopInteriorLights,
     };
+
+    // After all per-bay shop & apartment interiors are built, finalize interior occluders & batch-bake cone lights.
+    deferredInteriorSteps.push(() => {
+      const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
+      shopInterior.interiorOccluders = interiorOccs;
+      const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...interiorOccs];
+      const LIGHTS_PER_STEP = 2;
+      for (let start = 0; start < interiorLightSpecs.length; start += LIGHTS_PER_STEP) {
+        const end = Math.min(interiorLightSpecs.length, start + LIGHTS_PER_STEP);
+        deferredInteriorSteps.push(() => {
+          for (let li = start; li < end; li++) {
+            const ls = interiorLightSpecs[li];
+            const [ox, oz] = localToWorldXZ(ls.x, ls.z, cx, cz, rotSteps);
+            const oy = ls.y;
+            const dir = localDirToWorld(ls.dx, ls.dy, ls.dz, rotSteps).normalize();
+            const outerRad = THREE.MathUtils.degToRad(ls.outerDeg);
+            const cone: ConeLightData = {
+              id: `${key}_shop_int_${li}`,
+              origin: new THREE.Vector3(ox, oy, oz),
+              direction: dir,
+              cosInner: Math.cos(THREE.MathUtils.degToRad(ls.innerDeg)),
+              cosOuter: Math.cos(outerRad),
+              sinOuter: Math.sin(outerRad),
+              range: ls.range,
+              color: ls.color,
+              intensity: ls.intensity,
+              isUnderground: false,
+              includeDynamicVehicles: false,
+            };
+            const maxDistSq = (ls.range + 4.5) * (ls.range + 4.5);
+            const filteredPool = lightOccPool.filter((occ) => {
+              const dx = occ.sphereCenter.x - ox;
+              const dy = occ.sphereCenter.y - oy;
+              const dz = occ.sphereCenter.z - oz;
+              const dSq = dx * dx + dy * dy + dz * dz;
+              if (dSq > maxDistSq + occ.sphereRadius * occ.sphereRadius) return false;
+              if (occ.sphereRadius < 2.2 && dSq < 0.45 * 0.45) return false;
+              return true;
+            });
+            cone.staticShadowGeometry = buildStaticPerspectiveShadowVolumeGeometry(
+              filteredPool,
+              cone,
+              ls.range + 3.0,
+              -1,
+              -1,
+              0.035
+            );
+            shopInteriorLights.push(cone);
+          }
+        });
+      }
+    });
 
     return {
       key,
@@ -2036,6 +2061,7 @@ export function createStorefrontGenerator(
       rainSpouts,
       rainShelters,
       lightAnchors,
+      deferredInteriorSteps,
     };
   }
 

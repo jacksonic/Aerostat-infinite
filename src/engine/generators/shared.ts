@@ -3,7 +3,6 @@ import {
   FountainParticleLibrary,
   createFountainParticleLibrary,
 } from './fountainParticles';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CollisionBox, LightAnchor, RainShelterBox, RainSpoutPoint } from '../../types/world';
 import { generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
 import { MaterialLibrary } from '../materials';
@@ -1592,33 +1591,126 @@ export interface BakedStaticPart {
   receiveShadow: boolean;
 }
 
+const _bakeInvRoot = new THREE.Matrix4();
+const _bakeWorldMat = new THREE.Matrix4();
+const _bakeInstMat = new THREE.Matrix4();
+const _bakeRelMat = new THREE.Matrix4();
+const _bakeBoxMat = new THREE.Matrix4();
+const _bakeBoxPos = new THREE.Vector3();
+const _bakeBoxQuat = new THREE.Quaternion();
+const _bakeBoxEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+const _bakeUnitScale = new THREE.Vector3(1, 1, 1);
+const _bakeTmpMat4 = new THREE.Matrix4();
+const _bakeNormalMat = new THREE.Matrix3();
+
+// Precomputed 36-vertex unit box tables (matching THREE.BoxGeometry(1, 1, 1) + applyBoxWorldUVs exactly)
+const _UNIT_BOX_POS = new Float32Array(36 * 3);
+const _UNIT_BOX_NORM = new Float32Array(36 * 3);
+const _UNIT_BOX_UV = new Float32Array(36 * 2);
+const _UNIT_BOX_FACE_KIND = new Uint8Array(36); // 0: |nx|>0.5, 1: |ny|>0.5, 2: |nz|>0.5
+{
+  const unit = new THREE.BoxGeometry(1, 1, 1);
+  const pos = unit.attributes.position;
+  const norm = unit.attributes.normal;
+  const uv = unit.attributes.uv;
+  const idx = unit.index!;
+  for (let i = 0; i < 36; i++) {
+    const vi = idx.getX(i);
+    const i3 = i * 3;
+    const i2 = i * 2;
+    _UNIT_BOX_POS[i3] = pos.getX(vi);
+    _UNIT_BOX_POS[i3 + 1] = pos.getY(vi);
+    _UNIT_BOX_POS[i3 + 2] = pos.getZ(vi);
+    const nx = norm.getX(vi);
+    const ny = norm.getY(vi);
+    const nz = norm.getZ(vi);
+    _UNIT_BOX_NORM[i3] = nx;
+    _UNIT_BOX_NORM[i3 + 1] = ny;
+    _UNIT_BOX_NORM[i3 + 2] = nz;
+    _UNIT_BOX_UV[i2] = uv.getX(vi);
+    _UNIT_BOX_UV[i2 + 1] = uv.getY(vi);
+    _UNIT_BOX_FACE_KIND[i] = Math.abs(nx) > 0.5 ? 0 : Math.abs(ny) > 0.5 ? 1 : 2;
+  }
+  unit.dispose();
+}
+
+interface BakedBoxList {
+  mats: THREE.Material[];
+  /** 13 floats per box: bw, bh, bd, px, py, pz, rx, ry, rz, refU, refV, vOffset, rotOrderCode (0=XYZ, 1=YXZ) */
+  data: number[];
+}
+
+/**
+ * Queues a world-UV box directly onto `group` for zero-allocation merging inside `bakeGroupToParts`.
+ * Produces identical positions, normals, and UVs to `applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU, refV, vOffset)`
+ * placed on a `THREE.Mesh` inside `group`, without allocating temporary `BoxGeometry` or `Mesh` objects.
+ */
+export function pushBakedBox(
+  group: THREE.Object3D,
+  bw: number,
+  bh: number,
+  bd: number,
+  px: number,
+  py: number,
+  pz: number,
+  mat: THREE.Material,
+  refU = 8,
+  rotX = 0,
+  rotY = 0,
+  rotZ = 0,
+  rotOrder: THREE.EulerOrder = 'XYZ',
+  refV = refU,
+  vOffset = 0
+): void {
+  let list = group.userData.__bakedBoxes as BakedBoxList | undefined;
+  if (!list) {
+    list = { mats: [], data: [] };
+    group.userData.__bakedBoxes = list;
+  }
+  list.mats.push(mat);
+  list.data.push(
+    bw,
+    bh,
+    bd,
+    px,
+    py,
+    pz,
+    rotX,
+    rotY,
+    rotZ,
+    refU,
+    refV,
+    vOffset,
+    rotOrder === 'YXZ' ? 1 : 0
+  );
+}
+
 export function bakeGroupToParts(
   group: THREE.Group,
   regGeoFn: <T extends THREE.BufferGeometry>(g: T) => T
 ): BakedStaticPart[] {
   group.updateMatrixWorld(true);
-  const invRoot = new THREE.Matrix4().copy(group.matrixWorld).invert();
-  const relMat = new THREE.Matrix4();
-  const instMat = new THREE.Matrix4();
-  const worldMat = new THREE.Matrix4();
+  _bakeInvRoot.copy(group.matrixWorld).invert();
 
   type Bucket = {
     mat: THREE.Material;
     renderOrder: number;
     receiveShadow: boolean;
     geos: THREE.BufferGeometry[];
+    matrices: number[];
+    /** 22 floats per box: 16-float transform matrix (without bw/bh/bd scale) + bw, bh, bd, refU, refV, vOffset */
+    boxes: number[];
+    totalVerts: number;
   };
   const buckets = new Map<string, Bucket>();
   const matIds = new WeakMap<THREE.Material, number>();
   let nextMatId = 1;
 
-  const pushGeoForMat = (
-    src: THREE.BufferGeometry,
-    xform: THREE.Matrix4,
+  const getOrCreateBucket = (
     mat: THREE.Material,
     renderOrder: number,
     receiveShadow: boolean
-  ) => {
+  ): Bucket => {
     let mid = matIds.get(mat);
     if (mid === undefined) {
       mid = nextMatId++;
@@ -1627,36 +1719,108 @@ export function bakeGroupToParts(
     const key = `${mid}_${renderOrder}_${receiveShadow ? 1 : 0}`;
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { mat, renderOrder, receiveShadow, geos: [] };
+      bucket = {
+        mat,
+        renderOrder,
+        receiveShadow,
+        geos: [],
+        matrices: [],
+        boxes: [],
+        totalVerts: 0,
+      };
       buckets.set(key, bucket);
     }
-    const g = src.index ? src.toNonIndexed() : src.clone();
-    if (!g.attributes.normal) {
-      g.computeVertexNormals();
+    return bucket;
+  };
+
+  const pushGeoForMat = (
+    src: THREE.BufferGeometry,
+    xform: THREE.Matrix4,
+    mat: THREE.Material,
+    renderOrder: number,
+    receiveShadow: boolean
+  ) => {
+    const posAttr = src.attributes.position;
+    if (!posAttr || posAttr.count === 0) return;
+    const vertCount = src.index ? src.index.count : posAttr.count;
+    if (vertCount === 0) return;
+
+    const bucket = getOrCreateBucket(mat, renderOrder, receiveShadow);
+    bucket.geos.push(src);
+    const e = xform.elements;
+    const matsArr = bucket.matrices;
+    for (let k = 0; k < 16; k++) {
+      matsArr.push(e[k]);
     }
-    if (!g.attributes.uv) {
-      const count = g.attributes.position.count;
-      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
-    }
-    for (const attrName of Object.keys(g.attributes)) {
-      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
-        g.deleteAttribute(attrName);
-      }
-    }
-    g.applyMatrix4(xform);
-    bucket.geos.push(g);
+    bucket.totalVerts += vertCount;
   };
 
   group.traverse((obj) => {
+    const boxList = obj.userData?.__bakedBoxes as BakedBoxList | undefined;
+    if (boxList && boxList.mats.length > 0) {
+      _bakeWorldMat.multiplyMatrices(_bakeInvRoot, obj.matrixWorld);
+      const we = _bakeWorldMat.elements;
+      const bMats = boxList.mats;
+      const bData = boxList.data;
+      const count = bMats.length;
+      for (let bi = 0; bi < count; bi++) {
+        const off = bi * 13;
+        const bw = bData[off];
+        const bh = bData[off + 1];
+        const bd = bData[off + 2];
+        const px = bData[off + 3];
+        const py = bData[off + 4];
+        const pz = bData[off + 5];
+        const rx = bData[off + 6];
+        const ry = bData[off + 7];
+        const rz = bData[off + 8];
+        const refU = bData[off + 9];
+        const refV = bData[off + 10];
+        const vOffset = bData[off + 11];
+        const rotOrderCode = bData[off + 12];
+
+        const bucket = getOrCreateBucket(bMats[bi], 0, false);
+        const dst = bucket.boxes;
+        if (rx === 0 && ry === 0 && rz === 0) {
+          dst.push(
+            we[0], we[1], we[2], we[3],
+            we[4], we[5], we[6], we[7],
+            we[8], we[9], we[10], we[11],
+            we[0] * px + we[4] * py + we[8] * pz + we[12],
+            we[1] * px + we[5] * py + we[9] * pz + we[13],
+            we[2] * px + we[6] * py + we[10] * pz + we[14],
+            we[15],
+            bw, bh, bd, refU, refV, vOffset
+          );
+        } else {
+          _bakeBoxPos.set(px, py, pz);
+          _bakeBoxEuler.set(rx, ry, rz, rotOrderCode === 1 ? 'YXZ' : 'XYZ');
+          _bakeBoxQuat.setFromEuler(_bakeBoxEuler);
+          _bakeBoxMat.compose(_bakeBoxPos, _bakeBoxQuat, _bakeUnitScale);
+          _bakeRelMat.multiplyMatrices(_bakeWorldMat, _bakeBoxMat);
+          const re = _bakeRelMat.elements;
+          dst.push(
+            re[0], re[1], re[2], re[3],
+            re[4], re[5], re[6], re[7],
+            re[8], re[9], re[10], re[11],
+            re[12], re[13], re[14], re[15],
+            bw, bh, bd, refU, refV, vOffset
+          );
+        }
+        bucket.totalVerts += 36;
+      }
+      obj.userData.__bakedBoxes = undefined;
+    }
+
     if ((obj as THREE.InstancedMesh).isInstancedMesh) {
       const inst = obj as THREE.InstancedMesh;
       const mat = Array.isArray(inst.material) ? inst.material[0] : inst.material;
       if (!mat) return;
-      worldMat.multiplyMatrices(invRoot, inst.matrixWorld);
+      _bakeWorldMat.multiplyMatrices(_bakeInvRoot, inst.matrixWorld);
       for (let i = 0; i < inst.count; i++) {
-        inst.getMatrixAt(i, instMat);
-        relMat.multiplyMatrices(worldMat, instMat);
-        pushGeoForMat(inst.geometry, relMat, mat, inst.renderOrder, inst.receiveShadow);
+        inst.getMatrixAt(i, _bakeInstMat);
+        _bakeRelMat.multiplyMatrices(_bakeWorldMat, _bakeInstMat);
+        pushGeoForMat(inst.geometry, _bakeRelMat, mat, inst.renderOrder, inst.receiveShadow);
       }
       return;
     }
@@ -1664,25 +1828,341 @@ export function bakeGroupToParts(
       const mesh = obj as THREE.Mesh;
       const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       if (!mat) return;
-      relMat.multiplyMatrices(invRoot, mesh.matrixWorld);
-      pushGeoForMat(mesh.geometry, relMat, mat, mesh.renderOrder, mesh.receiveShadow);
+      _bakeRelMat.multiplyMatrices(_bakeInvRoot, mesh.matrixWorld);
+      pushGeoForMat(mesh.geometry, _bakeRelMat, mat, mesh.renderOrder, mesh.receiveShadow);
     }
   });
 
   const parts: BakedStaticPart[] = [];
+  const tmpE = _bakeTmpMat4.elements;
   for (const bucket of buckets.values()) {
-    if (bucket.geos.length === 0) continue;
-    let finalGeo: THREE.BufferGeometry;
-    if (bucket.geos.length === 1) {
-      finalGeo = regGeoFn(bucket.geos[0]);
-    } else {
-      const merged = mergeGeometries(bucket.geos, false);
-      for (let i = 0; i < bucket.geos.length; i++) {
-        bucket.geos[i].dispose();
+    const totalVerts = bucket.totalVerts;
+    if (totalVerts === 0) continue;
+
+    const outPos = new Float32Array(totalVerts * 3);
+    const outNorm = new Float32Array(totalVerts * 3);
+    const outUv = new Float32Array(totalVerts * 2);
+
+    let dstVert = 0;
+    const geos = bucket.geos;
+    const matrices = bucket.matrices;
+    for (let gi = 0; gi < geos.length; gi++) {
+      const src = geos[gi];
+      const posAttr = src.attributes.position as THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+      const normAttr = src.attributes.normal as
+        | THREE.BufferAttribute
+        | THREE.InterleavedBufferAttribute
+        | undefined;
+      const uvAttr = src.attributes.uv as
+        | THREE.BufferAttribute
+        | THREE.InterleavedBufferAttribute
+        | undefined;
+      const indexAttr = src.index;
+
+      const mOff = gi * 16;
+      const m0 = matrices[mOff];
+      const m1 = matrices[mOff + 1];
+      const m2 = matrices[mOff + 2];
+      const m3 = matrices[mOff + 3];
+      const m4 = matrices[mOff + 4];
+      const m5 = matrices[mOff + 5];
+      const m6 = matrices[mOff + 6];
+      const m7 = matrices[mOff + 7];
+      const m8 = matrices[mOff + 8];
+      const m9 = matrices[mOff + 9];
+      const m10 = matrices[mOff + 10];
+      const m11 = matrices[mOff + 11];
+      const m12 = matrices[mOff + 12];
+      const m13 = matrices[mOff + 13];
+      const m14 = matrices[mOff + 14];
+      const m15 = matrices[mOff + 15];
+
+      tmpE[0] = m0; tmpE[1] = m1; tmpE[2] = m2; tmpE[3] = m3;
+      tmpE[4] = m4; tmpE[5] = m5; tmpE[6] = m6; tmpE[7] = m7;
+      tmpE[8] = m8; tmpE[9] = m9; tmpE[10] = m10; tmpE[11] = m11;
+      tmpE[12] = m12; tmpE[13] = m13; tmpE[14] = m14; tmpE[15] = m15;
+      _bakeNormalMat.getNormalMatrix(_bakeTmpMat4);
+      const ne = _bakeNormalMat.elements;
+      const n0 = ne[0], n1 = ne[1], n2 = ne[2];
+      const n3 = ne[3], n4 = ne[4], n5 = ne[5];
+      const n6 = ne[6], n7 = ne[7], n8 = ne[8];
+
+      const vertCount = indexAttr ? indexAttr.count : posAttr.count;
+      const startDst = dstVert;
+      const posFast = !(posAttr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute;
+      const normFast =
+        normAttr !== undefined &&
+        !(normAttr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute;
+      const uvFast =
+        uvAttr !== undefined &&
+        !(uvAttr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute;
+
+      const posArr = posFast ? (posAttr as THREE.BufferAttribute).array : null;
+      const normArr = normFast ? (normAttr as THREE.BufferAttribute).array : null;
+      const uvArr = uvFast ? (uvAttr as THREE.BufferAttribute).array : null;
+      const idxArr = indexAttr ? indexAttr.array : null;
+
+      if (posFast && normFast && uvFast && posArr && normArr && uvArr) {
+        if (idxArr) {
+          for (let i = 0; i < vertCount; i++) {
+            const vi = idxArr[i];
+            const s3 = vi * 3;
+            const s2 = vi * 2;
+            const d3 = dstVert * 3;
+            const d2 = dstVert * 2;
+            const px = posArr[s3];
+            const py = posArr[s3 + 1];
+            const pz = posArr[s3 + 2];
+            outPos[d3] = m0 * px + m4 * py + m8 * pz + m12;
+            outPos[d3 + 1] = m1 * px + m5 * py + m9 * pz + m13;
+            outPos[d3 + 2] = m2 * px + m6 * py + m10 * pz + m14;
+
+            const nx = normArr[s3];
+            const ny = normArr[s3 + 1];
+            const nz = normArr[s3 + 2];
+            const rnx = n0 * nx + n3 * ny + n6 * nz;
+            const rny = n1 * nx + n4 * ny + n7 * nz;
+            const rnz = n2 * nx + n5 * ny + n8 * nz;
+            const lenSq = rnx * rnx + rny * rny + rnz * rnz;
+            if (lenSq > 0) {
+              const invLen = 1 / Math.sqrt(lenSq);
+              outNorm[d3] = rnx * invLen;
+              outNorm[d3 + 1] = rny * invLen;
+              outNorm[d3 + 2] = rnz * invLen;
+            } else {
+              outNorm[d3] = 0;
+              outNorm[d3 + 1] = 1;
+              outNorm[d3 + 2] = 0;
+            }
+
+            outUv[d2] = uvArr[s2];
+            outUv[d2 + 1] = uvArr[s2 + 1];
+            dstVert++;
+          }
+        } else {
+          for (let i = 0; i < vertCount; i++) {
+            const s3 = i * 3;
+            const s2 = i * 2;
+            const d3 = dstVert * 3;
+            const d2 = dstVert * 2;
+            const px = posArr[s3];
+            const py = posArr[s3 + 1];
+            const pz = posArr[s3 + 2];
+            outPos[d3] = m0 * px + m4 * py + m8 * pz + m12;
+            outPos[d3 + 1] = m1 * px + m5 * py + m9 * pz + m13;
+            outPos[d3 + 2] = m2 * px + m6 * py + m10 * pz + m14;
+
+            const nx = normArr[s3];
+            const ny = normArr[s3 + 1];
+            const nz = normArr[s3 + 2];
+            const rnx = n0 * nx + n3 * ny + n6 * nz;
+            const rny = n1 * nx + n4 * ny + n7 * nz;
+            const rnz = n2 * nx + n5 * ny + n8 * nz;
+            const lenSq = rnx * rnx + rny * rny + rnz * rnz;
+            if (lenSq > 0) {
+              const invLen = 1 / Math.sqrt(lenSq);
+              outNorm[d3] = rnx * invLen;
+              outNorm[d3 + 1] = rny * invLen;
+              outNorm[d3 + 2] = rnz * invLen;
+            } else {
+              outNorm[d3] = 0;
+              outNorm[d3 + 1] = 1;
+              outNorm[d3 + 2] = 0;
+            }
+
+            outUv[d2] = uvArr[s2];
+            outUv[d2 + 1] = uvArr[s2 + 1];
+            dstVert++;
+          }
+        }
+      } else {
+        for (let i = 0; i < vertCount; i++) {
+          const vi = idxArr ? idxArr[i] : i;
+          const d3 = dstVert * 3;
+          const d2 = dstVert * 2;
+          const px = posAttr.getX(vi);
+          const py = posAttr.getY(vi);
+          const pz = posAttr.getZ(vi);
+          outPos[d3] = m0 * px + m4 * py + m8 * pz + m12;
+          outPos[d3 + 1] = m1 * px + m5 * py + m9 * pz + m13;
+          outPos[d3 + 2] = m2 * px + m6 * py + m10 * pz + m14;
+
+          if (normAttr) {
+            const nx = normAttr.getX(vi);
+            const ny = normAttr.getY(vi);
+            const nz = normAttr.getZ(vi);
+            const rnx = n0 * nx + n3 * ny + n6 * nz;
+            const rny = n1 * nx + n4 * ny + n7 * nz;
+            const rnz = n2 * nx + n5 * ny + n8 * nz;
+            const lenSq = rnx * rnx + rny * rny + rnz * rnz;
+            if (lenSq > 0) {
+              const invLen = 1 / Math.sqrt(lenSq);
+              outNorm[d3] = rnx * invLen;
+              outNorm[d3 + 1] = rny * invLen;
+              outNorm[d3 + 2] = rnz * invLen;
+            }
+          }
+          if (uvAttr) {
+            outUv[d2] = uvAttr.getX(vi);
+            outUv[d2 + 1] = uvAttr.getY(vi);
+          }
+          dstVert++;
+        }
+
+        // Compute flat triangle normals in-place if source geometry lacked a normal attribute
+        if (!normAttr) {
+          for (let v = startDst; v + 2 < dstVert; v += 3) {
+            const i0 = v * 3;
+            const i1 = (v + 1) * 3;
+            const i2 = (v + 2) * 3;
+            const abx = outPos[i1] - outPos[i0];
+            const aby = outPos[i1 + 1] - outPos[i0 + 1];
+            const abz = outPos[i1 + 2] - outPos[i0 + 2];
+            const acx = outPos[i2] - outPos[i0];
+            const acy = outPos[i2 + 1] - outPos[i0 + 1];
+            const acz = outPos[i2 + 2] - outPos[i0 + 2];
+            let fnx = aby * acz - abz * acy;
+            let fny = abz * acx - abx * acz;
+            let fnz = abx * acy - aby * acx;
+            const lenSq = fnx * fnx + fny * fny + fnz * fnz;
+            if (lenSq > 0) {
+              const inv = 1 / Math.sqrt(lenSq);
+              fnx *= inv;
+              fny *= inv;
+              fnz *= inv;
+            } else {
+              fnx = 0;
+              fny = 1;
+              fnz = 0;
+            }
+            outNorm[i0] = fnx; outNorm[i0 + 1] = fny; outNorm[i0 + 2] = fnz;
+            outNorm[i1] = fnx; outNorm[i1 + 1] = fny; outNorm[i1 + 2] = fnz;
+            outNorm[i2] = fnx; outNorm[i2 + 1] = fny; outNorm[i2 + 2] = fnz;
+          }
+        }
       }
-      if (!merged) continue;
-      finalGeo = regGeoFn(merged);
     }
+
+    // Direct zero-allocation write for queued pushBakedBox entries
+    const boxes = bucket.boxes;
+    for (let bo = 0; bo < boxes.length; bo += 22) {
+      const m0 = boxes[bo];
+      const m1 = boxes[bo + 1];
+      const m2 = boxes[bo + 2];
+      const m4 = boxes[bo + 4];
+      const m5 = boxes[bo + 5];
+      const m6 = boxes[bo + 6];
+      const m8 = boxes[bo + 8];
+      const m9 = boxes[bo + 9];
+      const m10 = boxes[bo + 10];
+      const m12 = boxes[bo + 12];
+      const m13 = boxes[bo + 13];
+      const m14 = boxes[bo + 14];
+      const bw = boxes[bo + 16];
+      const bh = boxes[bo + 17];
+      const bd = boxes[bo + 18];
+      const refU = boxes[bo + 19];
+      const refV = boxes[bo + 20];
+      const vOffset = boxes[bo + 21];
+
+      const uScaleX = bd / refU;
+      const vScaleX = bh / refV;
+      const uScaleY = bw / refU;
+      const vScaleY = bd / refV;
+      const uScaleZ = bw / refU;
+      const vScaleZ = bh / refV;
+
+      const isAxisAlignedIdentity =
+        m0 === 1 && m5 === 1 && m10 === 1 &&
+        m1 === 0 && m2 === 0 && m4 === 0 && m6 === 0 && m8 === 0 && m9 === 0;
+
+      if (isAxisAlignedIdentity) {
+        for (let i = 0; i < 36; i++) {
+          const s3 = i * 3;
+          const s2 = i * 2;
+          const d3 = dstVert * 3;
+          const d2 = dstVert * 2;
+          outPos[d3] = _UNIT_BOX_POS[s3] * bw + m12;
+          outPos[d3 + 1] = _UNIT_BOX_POS[s3 + 1] * bh + m13;
+          outPos[d3 + 2] = _UNIT_BOX_POS[s3 + 2] * bd + m14;
+          outNorm[d3] = _UNIT_BOX_NORM[s3];
+          outNorm[d3 + 1] = _UNIT_BOX_NORM[s3 + 1];
+          outNorm[d3 + 2] = _UNIT_BOX_NORM[s3 + 2];
+          const fk = _UNIT_BOX_FACE_KIND[i];
+          if (fk === 0) {
+            outUv[d2] = _UNIT_BOX_UV[s2] * uScaleX;
+            outUv[d2 + 1] = _UNIT_BOX_UV[s2 + 1] * vScaleX + vOffset;
+          } else if (fk === 1) {
+            outUv[d2] = _UNIT_BOX_UV[s2] * uScaleY;
+            outUv[d2 + 1] = _UNIT_BOX_UV[s2 + 1] * vScaleY;
+          } else {
+            outUv[d2] = _UNIT_BOX_UV[s2] * uScaleZ;
+            outUv[d2 + 1] = _UNIT_BOX_UV[s2 + 1] * vScaleZ + vOffset;
+          }
+          dstVert++;
+        }
+      } else {
+        tmpE[0] = m0; tmpE[1] = m1; tmpE[2] = m2; tmpE[3] = boxes[bo + 3];
+        tmpE[4] = m4; tmpE[5] = m5; tmpE[6] = m6; tmpE[7] = boxes[bo + 7];
+        tmpE[8] = m8; tmpE[9] = m9; tmpE[10] = m10; tmpE[11] = boxes[bo + 11];
+        tmpE[12] = m12; tmpE[13] = m13; tmpE[14] = m14; tmpE[15] = boxes[bo + 15];
+        _bakeNormalMat.getNormalMatrix(_bakeTmpMat4);
+        const ne = _bakeNormalMat.elements;
+        const n0 = ne[0], n1 = ne[1], n2 = ne[2];
+        const n3 = ne[3], n4 = ne[4], n5 = ne[5];
+        const n6 = ne[6], n7 = ne[7], n8 = ne[8];
+
+        for (let i = 0; i < 36; i++) {
+          const s3 = i * 3;
+          const s2 = i * 2;
+          const d3 = dstVert * 3;
+          const d2 = dstVert * 2;
+          const px = _UNIT_BOX_POS[s3] * bw;
+          const py = _UNIT_BOX_POS[s3 + 1] * bh;
+          const pz = _UNIT_BOX_POS[s3 + 2] * bd;
+          outPos[d3] = m0 * px + m4 * py + m8 * pz + m12;
+          outPos[d3 + 1] = m1 * px + m5 * py + m9 * pz + m13;
+          outPos[d3 + 2] = m2 * px + m6 * py + m10 * pz + m14;
+
+          const nx = _UNIT_BOX_NORM[s3];
+          const ny = _UNIT_BOX_NORM[s3 + 1];
+          const nz = _UNIT_BOX_NORM[s3 + 2];
+          const rnx = n0 * nx + n3 * ny + n6 * nz;
+          const rny = n1 * nx + n4 * ny + n7 * nz;
+          const rnz = n2 * nx + n5 * ny + n8 * nz;
+          const lenSq = rnx * rnx + rny * rny + rnz * rnz;
+          if (lenSq > 0) {
+            const invLen = 1 / Math.sqrt(lenSq);
+            outNorm[d3] = rnx * invLen;
+            outNorm[d3 + 1] = rny * invLen;
+            outNorm[d3 + 2] = rnz * invLen;
+          } else {
+            outNorm[d3] = 0;
+            outNorm[d3 + 1] = 1;
+            outNorm[d3 + 2] = 0;
+          }
+
+          const fk = _UNIT_BOX_FACE_KIND[i];
+          if (fk === 0) {
+            outUv[d2] = _UNIT_BOX_UV[s2] * uScaleX;
+            outUv[d2 + 1] = _UNIT_BOX_UV[s2 + 1] * vScaleX + vOffset;
+          } else if (fk === 1) {
+            outUv[d2] = _UNIT_BOX_UV[s2] * uScaleY;
+            outUv[d2 + 1] = _UNIT_BOX_UV[s2 + 1] * vScaleY;
+          } else {
+            outUv[d2] = _UNIT_BOX_UV[s2] * uScaleZ;
+            outUv[d2 + 1] = _UNIT_BOX_UV[s2 + 1] * vScaleZ + vOffset;
+          }
+          dstVert++;
+        }
+      }
+    }
+
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(outNorm, 3));
+    merged.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
+    const finalGeo = regGeoFn(merged);
     finalGeo.computeBoundingBox();
     finalGeo.computeBoundingSphere();
     parts.push({

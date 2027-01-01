@@ -6,7 +6,7 @@ import {
 } from '../../types/world';
 import { StaticShadowCaster } from '../shadowVolumes';
 import { MaterialLibrary } from '../materials';
-import { applyBoxWorldUVs, localBoxToWorldAABB } from './shared';
+import { localBoxToWorldAABB, pushBakedBox } from './shared';
 import {
   HouseholdPropMaterials,
   HouseholdPropPlacer,
@@ -259,12 +259,7 @@ export function createIntBoxPusher(bctx: BrownstoneInteriorBuilderCtx) {
     rotZ = 0,
     castShadow = false
   ) => {
-    const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
-    bctx.tmpIntGeos.push(geo);
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(px, py, pz);
-    if (rotX !== 0 || rotY !== 0 || rotZ !== 0) m.rotation.set(rotX, rotY, rotZ);
-    bctx.intGroup.add(m);
+    pushBakedBox(bctx.intGroup, bw, bh, bd, px, py, pz, mat, refU, rotX, rotY, rotZ);
     if (castShadow) {
       bctx.pushStaticBoxCaster(
         bctx.interiorCasters,
@@ -304,9 +299,55 @@ export interface HouseInteriorParams {
   hasBasementLamp: boolean;
 }
 
-export function buildSingleBrownstoneInterior(
+/**
+ * Emits only the structural inter-floor slabs (into extGroup & staticCasters) for a brownstone house
+ * so exterior moonlight/cone shadows and floor separation stay complete even when interior geometry is deferred.
+ */
+export function buildBrownstoneStructuralSlabs(
   bctx: BrownstoneInteriorBuilderCtx,
   p: HouseInteriorParams
+): void {
+  const { cx, cz, rotSteps, imats } = bctx;
+  const { hx, zCenter, inZ, doorSide, numFloors } = p;
+  const uToX = (u: number) => hx + doorSide * u;
+  const vToZ = (v: number) => zCenter + inZ * v;
+
+  const emitSlab = (slabBotY: number, slabTopY: number, cutV0: number, cutV1: number) => {
+    const cutU0 = 1.74;
+    const rects: Array<[number, number, number, number]> = [
+      [-3.30, cutU0, -6.32, 6.32],
+      [cutU0, 3.30, -6.32, cutV0],
+      [cutU0, 3.30, cutV1, 6.32],
+    ];
+    for (let i = 0; i < rects.length; i++) {
+      const [ru0, ru1, rv0, rv1] = rects[i];
+      if (rv1 - rv0 < 0.04) continue;
+      const x0 = uToX(ru0);
+      const x1 = uToX(ru1);
+      const z0 = vToZ(rv0);
+      const z1 = vToZ(rv1);
+      const bw = Math.abs(x1 - x0);
+      const bh = slabTopY - slabBotY;
+      const bd = Math.abs(z1 - z0);
+      const mx = (x0 + x1) * 0.5;
+      const my = (slabBotY + slabTopY) * 0.5;
+      const mz = (z0 + z1) * 0.5;
+      pushBakedBox(bctx.extGroup, bw, bh, bd, mx, my, mz, imats.plasterCream, 6);
+      bctx.pushStaticBoxCaster(bctx.staticCasters, cx, cz, rotSteps, mx, my, mz, bw, bh, bd);
+    }
+  };
+
+  emitSlab(BS_BASEMENT_CEIL_Y, BS_F1_SLAB_TOP, 1.60, 4.80);
+  emitSlab(BS_F1_CEIL_Y, BS_F2_SLAB_TOP, -3.10, 1.65);
+  if (numFloors === 3) {
+    emitSlab(BS_F2_CEIL_3F, BS_F3_SLAB_TOP, -3.10, 1.45);
+  }
+}
+
+export function buildSingleBrownstoneInterior(
+  bctx: BrownstoneInteriorBuilderCtx,
+  p: HouseInteriorParams,
+  skipStructuralSlabs = false
 ): void {
   const { cx, cz, rotSteps, mats, imats, colliders, floors, stairs, lightSpecs } = bctx;
   const pushIntBox = createIntBoxPusher(bctx);
@@ -549,23 +590,21 @@ export function buildSingleBrownstoneInterior(
     for (let i = 0; i < rects.length; i++) {
       const [ru0, ru1, rv0, rv1] = rects[i];
       if (rv1 - rv0 < 0.04) continue;
-      // Structural floor slab in extGroup + staticCasters (blocks moonlight & cone light between floors!)
-      const x0 = uToX(ru0);
-      const x1 = uToX(ru1);
-      const z0 = vToZ(rv0);
-      const z1 = vToZ(rv1);
-      const bw = Math.abs(x1 - x0);
-      const bh = slabTopY - slabBotY;
-      const bd = Math.abs(z1 - z0);
-      const mx = (x0 + x1) * 0.5;
-      const my = (slabBotY + slabTopY) * 0.5;
-      const mz = (z0 + z1) * 0.5;
-      const sGeo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 6);
-      bctx.tmpExtGeos.push(sGeo);
-      const sMesh = new THREE.Mesh(sGeo, imats.plasterCream);
-      sMesh.position.set(mx, my, mz);
-      bctx.extGroup.add(sMesh);
-      bctx.pushStaticBoxCaster(bctx.staticCasters, cx, cz, rotSteps, mx, my, mz, bw, bh, bd);
+      if (!skipStructuralSlabs) {
+        // Structural floor slab in extGroup + staticCasters (blocks moonlight & cone light between floors!)
+        const x0 = uToX(ru0);
+        const x1 = uToX(ru1);
+        const z0 = vToZ(rv0);
+        const z1 = vToZ(rv1);
+        const bw = Math.abs(x1 - x0);
+        const bh = slabTopY - slabBotY;
+        const bd = Math.abs(z1 - z0);
+        const mx = (x0 + x1) * 0.5;
+        const my = (slabBotY + slabTopY) * 0.5;
+        const mz = (z0 + z1) * 0.5;
+        pushBakedBox(bctx.extGroup, bw, bh, bd, mx, my, mz, imats.plasterCream, 6);
+        bctx.pushStaticBoxCaster(bctx.staticCasters, cx, cz, rotSteps, mx, my, mz, bw, bh, bd);
+      }
       // Warm walnut hardwood flooring finish (+2cm above slab, zero coplanar!)
       pushUVBox(ru0 + 0.01, ru1 - 0.01, slabTopY, floorY, rv0 + 0.01, rv1 - 0.01, imats.hardwood, 5);
       pushUVFloor(ru0, ru1, rv0, rv1, floorY);
@@ -1305,11 +1344,7 @@ export function buildCrossBlockBasementConnector(
     refU = 6,
     castStatic = true
   ) => {
-    const geo = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, refU);
-    cp.tmpExtGeos.push(geo);
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(px, py, pz);
-    cp.extGroup.add(m);
+    pushBakedBox(cp.extGroup, bw, bh, bd, px, py, pz, mat, refU);
     if (castStatic) {
       bctx.pushStaticBoxCaster(cp.staticCasters, cx, cz, rotSteps, px, py, pz, bw, bh, bd);
     }

@@ -7400,7 +7400,9 @@ export class ExplorationEngine {
         }
       }
     }
-    peopleShatter.updateLod(this.camera.position.x, this.camera.position.z);
+    const allowColdPersonLodBuild =
+      !this.city.didStreamHeavyWorkThisFrame() && !this.city.isBlueExitRamping();
+    peopleShatter.updateLod(this.camera.position.x, this.camera.position.z, allowColdPersonLodBuild);
     peopleShatter.update(delta, this.city.getGroundHeightAt, this.city.getCollidersNear);
 
     const undergroundFactor = 1 - playerOpenAirFactor;

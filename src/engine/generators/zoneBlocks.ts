@@ -47,6 +47,7 @@ import {
   localBoxToWorldAABB,
   localDirToWorld,
   localToWorldXZ,
+  pushBakedBox,
   pushLightAnchor,
   pushRainShelterBox,
   pushRainSpout,
@@ -74,7 +75,7 @@ import {
 import {
   MidtownHouseInteriorCtx,
   MidtownHouseLightSpec,
-  bakeMidtownHouseInteriorLights,
+  bakeMidtownHouseInteriorLightRange,
   buildWalkableMidtownHouse,
   createMidtownHouseInteriorMaterials,
 } from './midtownHouseInterior';
@@ -1582,13 +1583,7 @@ export function createZoneBlocksGenerator(
       rz = 0,
       uvRef = 8
     ) => {
-      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, uvRef);
-      tmpGeos.push(g);
-      const m = new THREE.Mesh(g, mat);
-      m.position.set(px, py, pz);
-      m.rotation.set(rx, ry, rz);
-      hGroup.add(m);
-      return m;
+      pushBakedBox(hGroup, bw, bh, bd, px, py, pz, mat, uvRef, rx, ry, rz);
     };
 
     const foundH = 0.65;
@@ -2108,7 +2103,10 @@ export function createZoneBlocksGenerator(
       stairs: mhStairs,
       lightSpecs: interiorLightSpecs,
       pushStaticBoxCaster,
+      deferredInteriorSteps: [],
+      deferredIntParent: localIntRotGroup,
     };
+    const deferredInteriorSteps = mhBctx.deferredInteriorSteps!;
     const addBox = (
       bw: number,
       bh: number,
@@ -2118,11 +2116,7 @@ export function createZoneBlocksGenerator(
       pz: number,
       mat: THREE.Material
     ) => {
-      const g = applyBoxWorldUVs(new THREE.BoxGeometry(bw, bh, bd), bw, bh, bd, 16);
-      tmpGeos.push(g);
-      const m = new THREE.Mesh(g, mat);
-      m.position.set(px, py, pz);
-      bakeGroup.add(m);
+      pushBakedBox(bakeGroup, bw, bh, bd, px, py, pz, mat, 16);
     };
 
     // Residential lawn pad inside sidewalk rim (leave subway kiosk corner clear)
@@ -2355,18 +2349,7 @@ export function createZoneBlocksGenerator(
       finalizeBlockShadowMesh(staticCasters);
     const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
 
-    const interiorShadow = finalizeBlockShadowMesh(interiorCasters, 22);
-    interiorShadow.mesh.visible = false;
-    const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
-    const mhInteriorLights = bakeMidtownHouseInteriorLights(
-      key,
-      cx,
-      cz,
-      rotSteps,
-      interiorLightSpecs,
-      surfaceOccluders,
-      interiorOccs
-    );
+    const mhInteriorLights: ConeLightData[] = [];
     const mhInterior: HotelInteriorZone = {
       worldX: cx,
       worldZ: cz,
@@ -2380,7 +2363,7 @@ export function createZoneBlocksGenerator(
       stairs: mhStairs,
       isVisible: false,
       doorOpenAmount: 1,
-      interiorOccluders: interiorOccs,
+      interiorOccluders: [],
       interiorLights: mhInteriorLights,
     };
 
@@ -2389,7 +2372,7 @@ export function createZoneBlocksGenerator(
       new THREE.Vector3(cx + 38, 16, cz + 38)
     );
 
-    return {
+    const record: CityBlockRecord = {
       key,
       bx,
       bz,
@@ -2407,14 +2390,42 @@ export function createZoneBlocksGenerator(
       hotelInterior: mhInterior,
       shadowVolumeMesh,
       shadowVolumeBounds,
-      hotelInteriorShadowMesh: interiorShadow.mesh,
       surfaceOccluders,
       undergroundOccluders: undergroundOccluders.length > 0 ? undergroundOccluders : undefined,
       parkedCars: parkedCars.length > 0 ? parkedCars : undefined,
       rainSpouts,
       rainShelters,
       lightAnchors,
+      deferredInteriorSteps,
     };
+
+    deferredInteriorSteps.push(() => {
+      const interiorShadow = finalizeBlockShadowMesh(interiorCasters, 22);
+      interiorShadow.mesh.visible = mhInterior.isVisible;
+      record.hotelInteriorShadowMesh = interiorShadow.mesh;
+      const interiorOccs = interiorCasters.map(buildStaticOccluderRecord);
+      mhInterior.interiorOccluders = interiorOccs;
+      const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...interiorOccs];
+      const LIGHTS_PER_STEP = 4;
+      for (let start = 0; start < interiorLightSpecs.length; start += LIGHTS_PER_STEP) {
+        const end = Math.min(interiorLightSpecs.length, start + LIGHTS_PER_STEP);
+        deferredInteriorSteps.push(() => {
+          bakeMidtownHouseInteriorLightRange(
+            key,
+            cx,
+            cz,
+            rotSteps,
+            interiorLightSpecs,
+            lightOccPool,
+            start,
+            end,
+            mhInteriorLights
+          );
+        });
+      }
+    });
+
+    return record;
   }
 
   /**
@@ -4157,6 +4168,16 @@ export function createZoneBlocksGenerator(
     }
 
     // 3-4 Detailed Country Cottages facing the central village lanes (all with walkable furnished interiors!)
+    const villageInteriorGroup = storeInteriorGroup ?? new THREE.Group();
+    if (!storeInteriorGroup) {
+      villageInteriorGroup.visible = false;
+      blockGroup.add(villageInteriorGroup);
+    }
+    const cottageDeferredParent = new THREE.Group();
+    cottageDeferredParent.position.y = blockY;
+    villageInteriorGroup.add(cottageDeferredParent);
+    const deferredInteriorSteps: Array<() => void> = [];
+
     const cottageIntRoot = new THREE.Group();
     const cottageIntBake = new THREE.Group();
     cottageIntBake.position.y = blockY;
@@ -4183,6 +4204,9 @@ export function createZoneBlocksGenerator(
       stairs: cottageStairs,
       lightSpecs: cottageLightSpecs,
       pushStaticBoxCaster,
+      deferredInteriorSteps,
+      deferredIntParent: cottageDeferredParent,
+      deferredYOffset: blockY,
     };
 
     const cottageLots: Array<{ x: number; z: number; yaw: number }> = [
@@ -4356,11 +4380,6 @@ export function createZoneBlocksGenerator(
       surfaceGroup.add(mesh);
     }
 
-    const villageInteriorGroup = storeInteriorGroup ?? new THREE.Group();
-    if (!storeInteriorGroup) {
-      villageInteriorGroup.visible = false;
-      blockGroup.add(villageInteriorGroup);
-    }
     const bakedCottageIntParts = bakeGroupToParts(cottageIntRoot, (g) => g);
     for (let i = 0; i < cottageIntTmpGeos.length; i++) cottageIntTmpGeos[i].dispose();
     for (let i = 0; i < bakedCottageIntParts.length; i++) {
@@ -4413,19 +4432,8 @@ export function createZoneBlocksGenerator(
       finalizeBlockShadowMesh(staticCasters);
     const surfaceOccluders = staticCasters.map(buildStaticOccluderRecord);
 
-    const cottageInteriorShadow = finalizeBlockShadowMesh(cottageInteriorCasters, 22);
-    cottageInteriorShadow.mesh.visible = false;
-    const cottageInteriorOccs = cottageInteriorCasters.map(buildStaticOccluderRecord);
-    const cottageLights = bakeMidtownHouseInteriorLights(
-      key,
-      cx,
-      cz,
-      0,
-      cottageLightSpecs,
-      surfaceOccluders,
-      cottageInteriorOccs
-    );
-
+    const syncFloorsEnd = cottageFloors.length;
+    const syncStairsEnd = cottageStairs.length;
     if (churchInterior) {
       churchInterior.minX = -26.0;
       churchInterior.maxX = 26.0;
@@ -4434,15 +4442,11 @@ export function createZoneBlocksGenerator(
       churchInterior.ceilY = Math.max(churchInterior.ceilY ?? 14.0, 11.0 + blockY);
       churchInterior.floors.push(...cottageFloors);
       churchInterior.stairs.push(...cottageStairs);
-      if (churchInterior.interiorOccluders) {
-        churchInterior.interiorOccluders.push(...cottageInteriorOccs);
-      } else {
-        churchInterior.interiorOccluders = cottageInteriorOccs;
+      if (!churchInterior.interiorOccluders) {
+        churchInterior.interiorOccluders = [];
       }
-      if (churchInterior.interiorLights) {
-        churchInterior.interiorLights.push(...cottageLights);
-      } else {
-        churchInterior.interiorLights = cottageLights;
+      if (!churchInterior.interiorLights) {
+        churchInterior.interiorLights = [];
       }
     } else {
       churchInterior = {
@@ -4458,17 +4462,18 @@ export function createZoneBlocksGenerator(
         stairs: cottageStairs,
         isVisible: false,
         doorOpenAmount: 1,
-        interiorOccluders: cottageInteriorOccs,
-        interiorLights: cottageLights,
+        interiorOccluders: [],
+        interiorLights: [],
       };
     }
+    const villageInteriorZone = churchInterior;
 
     const boundingBox = new THREE.Box3(
       new THREE.Vector3(cx - 38, -1, cz - 38),
       new THREE.Vector3(cx + 38, 30 + blockY, cz + 38)
     );
 
-    return {
+    const record: CityBlockRecord = {
       key,
       bx,
       bz,
@@ -4481,15 +4486,54 @@ export function createZoneBlocksGenerator(
       colliders,
       skyObstacles,
       artifacts,
-      hotelInterior: churchInterior,
+      hotelInterior: villageInteriorZone,
       shadowVolumeMesh,
       shadowVolumeBounds,
-      hotelInteriorShadowMesh: cottageInteriorShadow.mesh,
       surfaceOccluders,
       rainSpouts,
       rainShelters,
       lightAnchors,
+      deferredInteriorSteps,
     };
+
+    deferredInteriorSteps.push(() => {
+      if (villageInteriorZone.floors !== cottageFloors) {
+        for (let i = syncFloorsEnd; i < cottageFloors.length; i++) {
+          villageInteriorZone.floors.push(cottageFloors[i]);
+        }
+      }
+      if (villageInteriorZone.stairs !== cottageStairs) {
+        for (let i = syncStairsEnd; i < cottageStairs.length; i++) {
+          villageInteriorZone.stairs.push(cottageStairs[i]);
+        }
+      }
+      const cottageInteriorShadow = finalizeBlockShadowMesh(cottageInteriorCasters, 22);
+      cottageInteriorShadow.mesh.visible = villageInteriorZone.isVisible;
+      record.hotelInteriorShadowMesh = cottageInteriorShadow.mesh;
+      const cottageInteriorOccs = cottageInteriorCasters.map(buildStaticOccluderRecord);
+      villageInteriorZone.interiorOccluders!.push(...cottageInteriorOccs);
+      const lightOccPool: StaticOccluderRecord[] = [...surfaceOccluders, ...cottageInteriorOccs];
+      const targetLights = villageInteriorZone.interiorLights!;
+      const LIGHTS_PER_STEP = 4;
+      for (let start = 0; start < cottageLightSpecs.length; start += LIGHTS_PER_STEP) {
+        const end = Math.min(cottageLightSpecs.length, start + LIGHTS_PER_STEP);
+        deferredInteriorSteps.push(() => {
+          bakeMidtownHouseInteriorLightRange(
+            key,
+            cx,
+            cz,
+            0,
+            cottageLightSpecs,
+            lightOccPool,
+            start,
+            end,
+            targetLights
+          );
+        });
+      }
+    });
+
+    return record;
   }
 
   /**
