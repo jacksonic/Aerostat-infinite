@@ -7376,7 +7376,7 @@ export class ExplorationEngine {
         const pan = horiz > 0.05 ? (dx * rightX + dz * rightZ) / horiz : 0;
         const distAtten = THREE.MathUtils.clamp(1.15 - ev.dist / 8.5, 0.28, 1.0);
         const angleFactor = 0.65 + 0.35 * Math.min(1, ev.turnAngleRad / maxTurnRad);
-        this.audio.playMannequinHeadSqueak(ev.durationSec, distAtten * angleFactor, pan);
+        this.audio.playMannequinHeadCreak(ev.durationSec, distAtten * angleFactor, pan);
       }
     }
     const allowColdPersonLodBuild =

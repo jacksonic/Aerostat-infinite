@@ -2362,10 +2362,10 @@ export class AtmosphericAudioEngine {
   }
 
   /**
-   * Plays a dry, hollow squeaky-plastic stick-slip friction sound as a standing mannequin
-   * slowly twists its head toward a motionless nearby player.
+   * Plays a low-pitched, hollow stick-slip creaking sound as a standing mannequin
+   * slowly turns its head toward a motionless nearby player.
    */
-  public playMannequinHeadSqueak(durationSec = 0.85, intensity = 1.0, pan = 0): void {
+  public playMannequinHeadCreak(durationSec = 0.85, intensity = 1.0, pan = 0): void {
     this.initAndStart();
     if (!this.isAudioRunning() || !this.ctx || !this.masterGain || this.muted) return;
     const ctx = this.ctx;
@@ -2385,9 +2385,9 @@ export class AtmosphericAudioEngine {
       this.shatterNoiseBuffer = buf;
     }
 
-    const totalDur = Math.max(0.45, Math.min(1.25, durationSec));
-    const gainScale = Math.max(0.2, Math.min(1.1, intensity));
-    const pitchJitter = 0.91 + Math.random() * 0.2;
+    const totalDur = Math.max(0.48, Math.min(1.25, durationSec));
+    const gainScale = Math.max(0.22, Math.min(1.1, intensity));
+    const pitchJitter = 0.9 + Math.random() * 0.2;
     const panVal = Math.max(-0.85, Math.min(0.85, pan));
 
     const panner = ctx.createStereoPanner();
@@ -2395,124 +2395,155 @@ export class AtmosphericAudioEngine {
     panner.pan.setValueAtTime(panVal, startTime);
     panner.connect(this.masterGain);
 
-    // Three staggered stick-slip plastic joint friction pulses: break-free catch -> main squeak -> settle creak
+    // Three staggered low-rate stick-slip creak swells:
+    // low impulse rate (12–30 Hz) excites hollow low-mid cavity resonances (175 / 385 / 780 Hz)
     const pulses: ReadonlyArray<{
       offsetFrac: number;
       durFrac: number;
-      fStart: number;
-      fMid: number;
-      fEnd: number;
+      rateStart: number;
+      rateMid: number;
+      rateEnd: number;
+      formantLow: number;
+      formantMid: number;
       amp: number;
-      vibHz: number;
-      vibDepth: number;
+      wobbleHz: number;
+      wobbleDepth: number;
     }> = [
       {
         offsetFrac: 0.0,
-        durFrac: 0.22,
-        fStart: 1360,
-        fMid: 2040,
-        fEnd: 1740,
-        amp: 0.068,
-        vibHz: 52,
-        vibDepth: 48,
+        durFrac: 0.24,
+        rateStart: 15,
+        rateMid: 24,
+        rateEnd: 17,
+        formantLow: 175,
+        formantMid: 370,
+        amp: 0.34,
+        wobbleHz: 9,
+        wobbleDepth: 3.2,
       },
       {
-        offsetFrac: 0.24,
-        durFrac: 0.45,
-        fStart: 1580,
-        fMid: 2420,
-        fEnd: 1540,
-        amp: 0.095,
-        vibHz: 44,
-        vibDepth: 66,
+        offsetFrac: 0.23,
+        durFrac: 0.48,
+        rateStart: 20,
+        rateMid: 31,
+        rateEnd: 14,
+        formantLow: 192,
+        formantMid: 405,
+        amp: 0.44,
+        wobbleHz: 7.5,
+        wobbleDepth: 4.5,
       },
       {
         offsetFrac: 0.72,
-        durFrac: 0.26,
-        fStart: 1690,
-        fMid: 1510,
-        fEnd: 1210,
-        amp: 0.056,
-        vibHz: 38,
-        vibDepth: 38,
+        durFrac: 0.27,
+        rateStart: 19,
+        rateMid: 15,
+        rateEnd: 11,
+        formantLow: 162,
+        formantMid: 335,
+        amp: 0.3,
+        wobbleHz: 6.2,
+        wobbleDepth: 2.6,
       },
     ];
 
     for (let i = 0; i < pulses.length; i++) {
       const p = pulses[i];
       const t0 = startTime + p.offsetFrac * totalDur;
-      const dur = Math.max(0.085, p.durFrac * totalDur);
-      const tMid = t0 + dur * 0.42;
+      const dur = Math.max(0.11, p.durFrac * totalDur);
+      const tMid = t0 + dur * 0.44;
       const tEnd = t0 + dur;
       const isLast = i === pulses.length - 1;
 
-      const f0 = p.fStart * pitchJitter;
-      const f1 = p.fMid * pitchJitter;
-      const f2 = p.fEnd * pitchJitter;
-
-      // Primary hollow-plastic squeak oscillator (sawtooth filtered through tight vinyl cavity formant)
+      // Low-rate sawtooth stick-slip impulse train (individual dry catches at 11–31 Hz)
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
-      osc.frequency.value = f0;
-      osc.frequency.setValueAtTime(f0, t0);
-      osc.frequency.exponentialRampToValueAtTime(f1, tMid);
-      osc.frequency.exponentialRampToValueAtTime(f2, tEnd);
+      const r0 = p.rateStart * pitchJitter;
+      const r1 = p.rateMid * pitchJitter;
+      const r2 = p.rateEnd * pitchJitter;
+      osc.frequency.value = r0;
+      osc.frequency.setValueAtTime(r0, t0);
+      osc.frequency.exponentialRampToValueAtTime(r1, tMid);
+      osc.frequency.exponentialRampToValueAtTime(r2, tEnd);
 
-      // Subtle stick-slip FM chatter
-      const vibOsc = ctx.createOscillator();
-      vibOsc.type = 'sine';
-      vibOsc.frequency.value = p.vibHz * (0.94 + Math.random() * 0.12);
-      const vibGain = ctx.createGain();
-      vibGain.gain.value = p.vibDepth;
-      vibOsc.connect(vibGain);
-      vibGain.connect(osc.frequency);
+      // Irregular tension wobble modulating the stick-slip rate
+      const wobbleOsc = ctx.createOscillator();
+      wobbleOsc.type = 'sine';
+      wobbleOsc.frequency.value = p.wobbleHz * (0.9 + Math.random() * 0.2);
+      const wobbleGain = ctx.createGain();
+      wobbleGain.gain.value = p.wobbleDepth;
+      wobbleOsc.connect(wobbleGain);
+      wobbleGain.connect(osc.frequency);
 
-      // Primary hollow plastic cavity formant
+      // Primary deep hollow cavity groan resonance (~160–215 Hz)
       const formant1 = ctx.createBiquadFilter();
       formant1.type = 'bandpass';
-      formant1.frequency.value = f1 * 0.96;
-      formant1.frequency.setValueAtTime(f0 * 1.04, t0);
-      formant1.frequency.exponentialRampToValueAtTime(f1 * 0.98, tMid);
-      formant1.frequency.exponentialRampToValueAtTime(f2 * 1.02, tEnd);
-      formant1.Q.value = 8.2;
+      const fLow = p.formantLow * pitchJitter;
+      formant1.frequency.value = fLow;
+      formant1.frequency.setValueAtTime(fLow * 0.94, t0);
+      formant1.frequency.exponentialRampToValueAtTime(fLow * 1.08, tMid);
+      formant1.frequency.exponentialRampToValueAtTime(fLow * 0.88, tEnd);
+      formant1.Q.value = 5.4;
 
-      // Thin secondary vinyl overtone resonance
+      // Secondary low-mid creaking body formant (~330–430 Hz)
       const formant2 = ctx.createBiquadFilter();
       formant2.type = 'bandpass';
-      formant2.frequency.value = Math.min(6800, f1 * 2.04);
-      formant2.Q.value = 5.4;
+      const fMid = p.formantMid * pitchJitter;
+      formant2.frequency.value = fMid;
+      formant2.frequency.setValueAtTime(fMid * 0.95, t0);
+      formant2.frequency.exponentialRampToValueAtTime(fMid * 1.1, tMid);
+      formant2.frequency.exponentialRampToValueAtTime(fMid * 0.86, tEnd);
+      formant2.Q.value = 6.8;
 
-      const overtoneGain = ctx.createGain();
-      overtoneGain.gain.value = 0.34;
+      const f2Gain = ctx.createGain();
+      f2Gain.gain.value = 0.88;
+
+      // Subtle dry mid-range joint grain (~760 Hz) so the creak reads as tactile friction
+      const formant3 = ctx.createBiquadFilter();
+      formant3.type = 'bandpass';
+      formant3.frequency.value = 760 * pitchJitter;
+      formant3.Q.value = 4.4;
+
+      const f3Gain = ctx.createGain();
+      f3Gain.gain.value = 0.34;
 
       const pulseGain = ctx.createGain();
       pulseGain.gain.value = 0;
       pulseGain.gain.setValueAtTime(0, t0);
-      pulseGain.gain.linearRampToValueAtTime(p.amp * gainScale, t0 + 0.014);
-      pulseGain.gain.linearRampToValueAtTime(p.amp * 0.88 * gainScale, tMid);
-      pulseGain.gain.linearRampToValueAtTime(p.amp * 0.32 * gainScale, Math.max(tMid + 0.01, tEnd - 0.018));
+      pulseGain.gain.linearRampToValueAtTime(p.amp * gainScale, t0 + 0.016);
+      pulseGain.gain.linearRampToValueAtTime(p.amp * 0.9 * gainScale, tMid);
+      pulseGain.gain.linearRampToValueAtTime(
+        p.amp * 0.34 * gainScale,
+        Math.max(tMid + 0.012, tEnd - 0.022)
+      );
       pulseGain.gain.linearRampToValueAtTime(0, tEnd);
 
       osc.connect(formant1);
       osc.connect(formant2);
+      osc.connect(formant3);
       formant1.connect(pulseGain);
-      formant2.connect(overtoneGain);
-      overtoneGain.connect(pulseGain);
+      formant2.connect(f2Gain);
+      f2Gain.connect(pulseGain);
+      formant3.connect(f3Gain);
+      f3Gain.connect(pulseGain);
       pulseGain.connect(panner);
 
-      // Dry plastic-on-plastic friction grain synced to the same pulse envelope
+      // Warm low-mid dry friction rub bed beneath the creak
       const rubSrc = ctx.createBufferSource();
       rubSrc.buffer = this.shatterNoiseBuffer;
       rubSrc.loop = true;
       const rubFilter = ctx.createBiquadFilter();
       rubFilter.type = 'bandpass';
-      rubFilter.frequency.value = 2650 * pitchJitter;
-      rubFilter.Q.value = 3.6;
+      rubFilter.frequency.value = 490 * pitchJitter;
+      rubFilter.Q.value = 2.4;
       const rubGain = ctx.createGain();
       rubGain.gain.value = 0;
       rubGain.gain.setValueAtTime(0, t0);
-      rubGain.gain.linearRampToValueAtTime(p.amp * 0.42 * gainScale, t0 + 0.012);
-      rubGain.gain.linearRampToValueAtTime(p.amp * 0.16 * gainScale, Math.max(t0 + 0.025, tEnd - 0.016));
+      rubGain.gain.linearRampToValueAtTime(p.amp * 0.14 * gainScale, t0 + 0.016);
+      rubGain.gain.linearRampToValueAtTime(
+        p.amp * 0.06 * gainScale,
+        Math.max(t0 + 0.03, tEnd - 0.02)
+      );
       rubGain.gain.linearRampToValueAtTime(0, tEnd);
       rubSrc.connect(rubFilter);
       rubFilter.connect(rubGain);
@@ -2520,11 +2551,13 @@ export class AtmosphericAudioEngine {
 
       const cleanupNodes: AudioNode[] = [
         osc,
-        vibOsc,
-        vibGain,
+        wobbleOsc,
+        wobbleGain,
         formant1,
         formant2,
-        overtoneGain,
+        f2Gain,
+        formant3,
+        f3Gain,
         pulseGain,
         rubSrc,
         rubFilter,
@@ -2534,11 +2567,11 @@ export class AtmosphericAudioEngine {
       this.disconnectOnEnded(osc, cleanupNodes);
 
       osc.start(t0);
-      vibOsc.start(t0);
+      wobbleOsc.start(t0);
       rubSrc.start(t0, (i * 0.09) % 0.22);
-      osc.stop(tEnd + 0.025);
-      vibOsc.stop(tEnd + 0.025);
-      rubSrc.stop(tEnd + 0.025);
+      osc.stop(tEnd + 0.03);
+      wobbleOsc.stop(tEnd + 0.03);
+      rubSrc.stop(tEnd + 0.03);
     }
   }
 
