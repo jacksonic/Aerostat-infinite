@@ -2464,7 +2464,6 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
           const sTower = ei === 0 ? sEnd + 0.15 : sEnd - 0.15;
           const [tx, tz] = toLocalXZ(sTower, pOut);
           const canalDirX = ei === 0 ? 1 : -1; // Points inward over the canal water
-          const sideDirZ = side; // Points away from bridge deck (-1 north, +1 south)
           const isShorelineOceanTower = span.streetIdx === 1 && side === 1;
           const canalFacingYaw = ei === 0 ? 0 : Math.PI;
 
@@ -2549,7 +2548,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
               false
             );
           } else if (canalVariant === 0) {
-            // VARIANT 0: Stepped Ziggurat Sunburst Spire with Streamlined Deco Fins
+            // VARIANT 0: Stepped Ziggurat Sunburst Spire
             const base = podiumTopY + 0.48;
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.55, tz, 1.46, 3.10, 1.46, mats.limestone, 0, 0, 0, true, 6);
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 3.15, tz, 1.54, 0.16, 1.54, decoGildedMat, 0, 0, 0, false, 4);
@@ -2564,9 +2563,6 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             ] as const) {
               emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + fx, base + 1.70, tz + fz, wS, 2.40, dS, decoFrostedGlassMat, 0, 0, 0, false, 4);
             }
-            // Twin streamlined Art Deco fins curving out from the ziggurat shaft and back in cleanly
-            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.72, base + 0.25, tz, canalDirX, 0, 0.58, 2.70, 0.34, mats.limestone, decoGildedMat, true);
-            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.25, tz + sideDirZ * 0.72, 0, sideDirZ, 0.58, 2.70, 0.34, mats.limestone, decoGildedMat, true);
             // Glowing sunburst lantern tier + tiered gilded spire needle
             lanternY = base + 5.95;
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.74, 1.12, 0.74, decoFrostedGlassMat, 0, 0, 0, false, 4);
@@ -2583,8 +2579,6 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             for (const ang of [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75]) {
               emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + Math.cos(ang) * 0.70, base + 2.25, tz + Math.sin(ang) * 0.70, 0.14, 4.10, 0.14, decoDarkGraniteMat, 0, ang, 0, false, 4);
             }
-            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.70, base + 0.35, tz, canalDirX, 0, 0.58, 3.70, 0.32, mats.limestone, decoGildedMat, true);
-            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.35, tz + sideDirZ * 0.70, 0, sideDirZ, 0.58, 3.70, 0.32, mats.limestone, decoGildedMat, true);
             // Glowing frosted lantern collar
             lanternY = base + 5.05;
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.56, 0.56, 1.04, decoFrostedGlassMat, 12, false);
@@ -2606,15 +2600,12 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
               false
             );
           } else if (canalVariant === 2) {
-            // VARIANT 2: Aerodynamic Swept-Fin Octagonal Beacon Pylon with 4 Curved Wing-Fins
+            // VARIANT 2: Tapered Octagonal Art Deco Beacon Pylon with Gilded Speed-Rings & Brazier Finial
             const base = podiumTopY + 0.48;
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 2.65, tz, 0.48, 0.78, 5.30, mats.limestone, 8, true, Math.PI / 8);
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.85, tz, 0.84, 0.90, 1.70, decoDarkGraniteMat, 8, true, Math.PI / 8);
-            // 4 sculpted aerodynamic Art Deco curved fins swelling out and tapering back into the octagonal shaft
-            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.66, base + 0.35, tz, canalDirX, 0, 0.72, 4.35, 0.32, mats.limestone, decoGildedMat, true);
-            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.35, tz + sideDirZ * 0.66, 0, sideDirZ, 0.72, 4.35, 0.32, mats.limestone, decoGildedMat, true);
-            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx - canalDirX * 0.56, base + 1.80, tz, -canalDirX, 0, 0.52, 2.75, 0.28, decoDarkGraniteMat, decoGildedMat, true);
-            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.95, tz - sideDirZ * 0.54, 0, -sideDirZ, 0.42, 2.60, 0.26, decoDarkGraniteMat, decoGildedMat, true);
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.74, tz, 0.84, 0.84, 0.18, decoGildedMat, 8, false, Math.PI / 8);
+            emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 5.18, tz, 0.60, 0.60, 0.18, decoGildedMat, 8, false, Math.PI / 8);
             // Tall luminous frosted beacon lantern + scalloped gilded brazier finial
             lanternY = base + 6.05;
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.46, 0.52, 1.48, decoFrostedGlassMat, 8, false, Math.PI / 8);
@@ -2627,8 +2618,6 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.65, tz, 1.46, 2.60, 0.34, decoDarkGraniteMat, 0, 0, 0, false, 4);
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.65, tz, 0.34, 2.60, 1.46, decoDarkGraniteMat, 0, 0, 0, false, 4);
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 3.40, tz, 1.54, 0.24, 1.54, decoGildedMat, 0, 0, 0, true, 4);
-            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.69, base + 0.25, tz, canalDirX, 0, 0.58, 2.90, 0.34, mats.limestone, decoGildedMat, true);
-            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.25, tz + sideDirZ * 0.69, 0, sideDirZ, 0.58, 2.90, 0.34, mats.limestone, decoGildedMat, true);
             // Open 4-pier Art Deco lantern arcade framing glowing frosted glass core
             lanternY = base + 4.45;
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.44, 0.44, 1.72, decoFrostedGlassMat, 10, false);
