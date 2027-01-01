@@ -224,15 +224,28 @@ const CHURCH_ORGAN_CHORD_SEC = 2.5;
 
 interface ActiveOrganVoice {
   oscs: OscillatorNode[];
-  env: GainNode;
+  releaseGain: GainNode;
   endTime: number;
+  released: boolean;
 }
+
+interface ParamSmoothState {
+  target: number;
+  time: number;
+}
+
+const SCHEDULE_LOOKAHEAD_SEC = 0.02;
 
 export class AtmosphericAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
   private musicGain: GainNode | null = null;
   private ambienceGain: GainNode | null = null;
+  private paramStates = new WeakMap<AudioParam, ParamSmoothState>();
+  private isResuming = false;
+  private hasTriggeredInitialPad = false;
+  private lastShatterScheduledAt = 0;
 
   // Zeppelin spatial rumble nodes
   private zeppGain: GainNode | null = null;
@@ -317,6 +330,7 @@ export class AtmosphericAudioEngine {
   private organPan = 0;
   private organActive = false;
   private organMinorMode = false;
+  private organModeSwitchCooldown = 0;
   private organChordIndex = 0;
   private organChordClock = 0;
   private organOrnamentPlayed = false;
@@ -342,30 +356,121 @@ export class AtmosphericAudioEngine {
     [110.0, 164.81, 207.65, 261.63, 329.63], // A7#9
   ];
 
-  private smoothLoopEdge(data: Float32Array, sampleRate: number): void {
-    const fadeSamples = Math.min(Math.floor(sampleRate * 0.02), Math.floor(data.length / 4));
-    if (fadeSamples <= 1) return;
-    const len = data.length;
-    for (let i = 0; i < fadeSamples; i++) {
-      const t = i / fadeSamples;
-      const tailIdx = len - fadeSamples + i;
-      // Blend end smoothly toward start so looping AudioBuffer wraps without a sample discontinuity pop
-      data[tailIdx] = data[tailIdx] * (1 - t) + data[i] * t;
+  /**
+   * Generates a truly seamless looping AudioBuffer by running a warmup period,
+   * synthesizing an extra crossfade tail past the loop length, blending that
+   * tail into the start with an equal-power sin/cos window (so out[N-1] flows
+   * continuously into out[0] with zero sample jump or RMS dip), and removing DC offset.
+   */
+  private createSeamlessLoopBuffer(
+    ctx: AudioContext,
+    durationSec: number,
+    sampleFn: (sampleIndex: number) => number,
+    warmupSec = 0.08,
+    fadeSec = 0.15
+  ): AudioBuffer {
+    const sampleRate = ctx.sampleRate;
+    const loopSamples = Math.max(256, Math.floor(sampleRate * durationSec));
+    const fadeSamples = Math.min(Math.floor(sampleRate * fadeSec), Math.floor(loopSamples / 4));
+    const warmupSamples = Math.floor(sampleRate * warmupSec);
+
+    for (let i = 0; i < warmupSamples; i++) {
+      sampleFn(-warmupSamples + i);
     }
+
+    const totalSamples = loopSamples + fadeSamples;
+    const raw = new Float32Array(totalSamples);
+    for (let i = 0; i < totalSamples; i++) {
+      raw[i] = sampleFn(i);
+    }
+
+    const buffer = ctx.createBuffer(1, loopSamples, sampleRate);
+    const out = buffer.getChannelData(0);
+
+    for (let i = 0; i < fadeSamples; i++) {
+      const u = i / fadeSamples;
+      const wTail = Math.cos(u * Math.PI * 0.5);
+      const wHead = Math.sin(u * Math.PI * 0.5);
+      out[i] = raw[loopSamples + i] * wTail + raw[i] * wHead;
+    }
+    for (let i = fadeSamples; i < loopSamples; i++) {
+      out[i] = raw[i];
+    }
+
+    // Remove residual DC offset so gain ramps never produce a DC thump
+    let sum = 0;
+    for (let i = 0; i < loopSamples; i++) {
+      sum += out[i];
+    }
+    const mean = sum / loopSamples;
+    if (Math.abs(mean) > 1e-6) {
+      for (let i = 0; i < loopSamples; i++) {
+        out[i] -= mean;
+      }
+    }
+
+    return buffer;
+  }
+
+  /**
+   * Schedules a clickless exponential parameter transition while skipping redundant
+   * or over-frequent AudioParam timeline writes that contend with the audio thread.
+   */
+  private smoothParam(
+    param: AudioParam,
+    target: number,
+    now: number,
+    timeConstant: number,
+    epsilon = 1e-4,
+    minIntervalSec = 0.025
+  ): void {
+    if (!Number.isFinite(target)) return;
+    const prev = this.paramStates.get(param);
+    if (prev) {
+      const delta = Math.abs(target - prev.target);
+      if (delta <= epsilon) return;
+      if (now - prev.time < minIntervalSec && delta < epsilon * 20) return;
+    }
+    const safeTime = prev ? Math.max(now, prev.time + 0.001) : now;
+    param.setTargetAtTime(target, safeTime, timeConstant);
+    this.paramStates.set(param, { target, time: safeTime });
+  }
+
+  private disconnectOnEnded(source: AudioScheduledSourceNode, nodes: AudioNode[]): void {
+    source.onended = () => {
+      for (let i = 0; i < nodes.length; i++) {
+        try {
+          nodes[i].disconnect();
+        } catch {
+          // Ignore already-disconnected nodes
+        }
+      }
+    };
+  }
+
+  private isAudioRunning(): boolean {
+    return Boolean(this.ctx && this.ctx.state === 'running');
   }
 
   public initAndStart(): void {
     if (this.started) {
-      if (this.ctx && this.ctx.state === 'suspended') {
+      if (this.ctx && this.ctx.state === 'suspended' && !this.isResuming) {
         const ctx = this.ctx;
+        this.isResuming = true;
         if (this.masterGain) {
           const now = ctx.currentTime;
           const target = this.muted ? 0 : this.volume;
-          this.masterGain.gain.cancelScheduledValues(now);
-          this.masterGain.gain.setValueAtTime(0.0001, now);
-          this.masterGain.gain.linearRampToValueAtTime(target, now + 0.015);
+          this.masterGain.gain.setValueAtTime(0, now);
+          this.masterGain.gain.setTargetAtTime(target, now + 0.01, 0.025);
+          this.paramStates.set(this.masterGain.gain, { target, time: now + 0.01 });
         }
-        void ctx.resume();
+        void ctx.resume().finally(() => {
+          this.isResuming = false;
+          if (!this.hasTriggeredInitialPad && this.isAudioRunning()) {
+            this.hasTriggeredInitialPad = true;
+            this.triggerPadChord();
+          }
+        });
       }
       return;
     }
@@ -384,10 +489,27 @@ export class AtmosphericAudioEngine {
 
       const now = ctx.currentTime;
       const master = ctx.createGain();
-      // Start at near-zero and ramp over 15ms to avoid an instantaneous DC pop on startup
-      master.gain.setValueAtTime(0.0001, now);
-      master.gain.linearRampToValueAtTime(this.muted ? 0 : this.volume, now + 0.015);
-      master.connect(ctx.destination);
+      const targetMaster = this.muted ? 0 : this.volume;
+      // Start at exact zero and smoothly approach target so startup produces zero DC pop
+      master.gain.value = 0;
+      master.gain.setValueAtTime(0, now);
+      master.gain.setTargetAtTime(targetMaster, now + 0.01, 0.025);
+      this.paramStates.set(master.gain, { target: targetMaster, time: now + 0.01 });
+
+      // Protective soft-limiter before destination prevents hard digital clipping pops when layers stack
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -4;
+        limiter.knee.value = 8;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.004;
+        limiter.release.value = 0.14;
+        master.connect(limiter);
+        limiter.connect(ctx.destination);
+        this.masterLimiter = limiter;
+      } else {
+        master.connect(ctx.destination);
+      }
       this.masterGain = master;
 
       const musicGain = ctx.createGain();
@@ -412,6 +534,13 @@ export class AtmosphericAudioEngine {
       this.setupChurchOrgan(ctx, master);
       this.startSoundtrackLoops();
 
+      ctx.onstatechange = () => {
+        if (!this.hasTriggeredInitialPad && this.isAudioRunning()) {
+          this.hasTriggeredInitialPad = true;
+          this.triggerPadChord();
+        }
+      };
+
       this.started = true;
     } catch {
       // Ignore if autoplay blocked until next interaction
@@ -419,12 +548,9 @@ export class AtmosphericAudioEngine {
   }
 
   private setupWindAndVinyl(ctx: AudioContext, dest: AudioNode): void {
-    // 3-second pink noise buffer for swirling canyon wind
-    const bufferSize = ctx.sampleRate * 3;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
+    // 3-second seamless pink noise buffer for swirling canyon wind
     let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    for (let i = 0; i < bufferSize; i++) {
+    const buffer = this.createSeamlessLoopBuffer(ctx, 3, () => {
       const white = Math.random() * 2 - 1;
       b0 = 0.99886 * b0 + white * 0.0555179;
       b1 = 0.99332 * b1 + white * 0.0750759;
@@ -432,10 +558,10 @@ export class AtmosphericAudioEngine {
       b3 = 0.86650 * b3 + white * 0.3104856;
       b4 = 0.55000 * b4 + white * 0.5329522;
       b5 = -0.7616 * b5 - white * 0.0168980;
-      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
+      const sample = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
       b6 = white * 0.115926;
-    }
-    this.smoothLoopEdge(data, ctx.sampleRate);
+      return sample;
+    });
 
     const windSrc = ctx.createBufferSource();
     windSrc.buffer = buffer;
@@ -458,8 +584,10 @@ export class AtmosphericAudioEngine {
 
     const now = ctx.currentTime;
     const windGain = ctx.createGain();
-    windGain.gain.setValueAtTime(0.0001, now);
-    windGain.gain.linearRampToValueAtTime(0.42, now + 0.015);
+    windGain.gain.value = 0;
+    windGain.gain.setValueAtTime(0, now);
+    windGain.gain.setTargetAtTime(0.42, now + 0.01, 0.04);
+    this.paramStates.set(windGain.gain, { target: 0.42, time: now + 0.01 });
     this.windGain = windGain;
 
     windSrc.connect(windFilter);
@@ -471,21 +599,31 @@ export class AtmosphericAudioEngine {
   }
 
   private setupRainAmbience(ctx: AudioContext, dest: AudioNode): void {
-    // 4-second filtered broadband noise loop with subtle droplet impulses for natural rain wash
-    const bufferSize = ctx.sampleRate * 4;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
+    // 4-second seamless broadband rain wash with soft Hann-windowed droplet micro-grains
     let b0 = 0, b1 = 0, b2 = 0;
-    for (let i = 0; i < bufferSize; i++) {
+    let dropRemain = 0;
+    let dropLen = 1;
+    let dropAmp = 0;
+    const sampleRate = ctx.sampleRate;
+    const buffer = this.createSeamlessLoopBuffer(ctx, 4, () => {
       const white = Math.random() * 2 - 1;
       b0 = 0.997 * b0 + white * 0.03;
       b1 = 0.985 * b1 + white * 0.055;
       b2 = 0.945 * b2 + white * 0.11;
-      // Occasional soft micro-patter droplet ticks mixed into steady rain bed
-      const patter = Math.random() < 0.0018 ? (Math.random() * 2 - 1) * 0.28 : 0;
-      data[i] = (b0 + b1 + b2 + white * 0.24) * 0.22 + patter;
-    }
-    this.smoothLoopEdge(data, ctx.sampleRate);
+      // Soft multi-sample raindrop patter (avoids harsh 1-sample Dirac pop spikes)
+      if (dropRemain <= 0 && Math.random() < 0.0009) {
+        dropLen = Math.max(24, Math.floor(sampleRate * (0.0018 + Math.random() * 0.0018)));
+        dropRemain = dropLen;
+        dropAmp = 0.032 + Math.random() * 0.034;
+      }
+      let patter = 0;
+      if (dropRemain > 0) {
+        const p = 1 - dropRemain / dropLen;
+        patter = (Math.random() * 2 - 1) * dropAmp * Math.sin(p * Math.PI);
+        dropRemain--;
+      }
+      return (b0 + b1 + b2 + white * 0.24) * 0.22 + patter;
+    });
 
     const rainSrc = ctx.createBufferSource();
     rainSrc.buffer = buffer;
@@ -503,7 +641,9 @@ export class AtmosphericAudioEngine {
 
     const now = ctx.currentTime;
     const rainGain = ctx.createGain();
-    rainGain.gain.setValueAtTime(0.0001, now);
+    rainGain.gain.value = 0;
+    rainGain.gain.setValueAtTime(0, now);
+    this.paramStates.set(rainGain.gain, { target: 0, time: now });
     this.rainGain = rainGain;
 
     rainSrc.connect(rainLowCut);
@@ -515,35 +655,31 @@ export class AtmosphericAudioEngine {
   }
 
   public updateRainAmbience(rainIntensity: number, openAirFactor: number, sheltered: boolean): void {
-    if (!this.ctx || !this.rainGain || !this.rainHighFilter) return;
+    if (!this.isAudioRunning() || !this.ctx || !this.rainGain || !this.rainHighFilter) return;
     const now = this.ctx.currentTime;
     const clampedRain = Math.max(0, Math.min(1, rainIntensity));
     const clampedOpen = Math.max(0, Math.min(1, openAirFactor));
     // Indoors/under roof hears a warm muffled roof rain patter; underground fades out cleanly
     const shelterGainScale = sheltered ? 0.36 : 1.0;
     const targetGain =
-      clampedRain <= 0.005
-        ? 0.0001
-        : Math.max(0.0001, clampedRain * 0.48 * clampedOpen * shelterGainScale);
+      clampedRain <= 0.005 || clampedOpen <= 0.005
+        ? 0
+        : clampedRain * 0.48 * clampedOpen * shelterGainScale;
     const targetCutoff = sheltered
       ? 680 + clampedRain * 380
       : 2200 + clampedRain * 2200;
-    this.rainGain.gain.setTargetAtTime(targetGain, now, 0.18);
-    this.rainHighFilter.frequency.setTargetAtTime(targetCutoff, now, 0.2);
+    this.smoothParam(this.rainGain.gain, targetGain, now, 0.18, 2e-4);
+    this.smoothParam(this.rainHighFilter.frequency, targetCutoff, now, 0.2, 2.0);
   }
 
   private setupTelescopeDriveAudio(ctx: AudioContext, dest: AudioNode): void {
     // Low warm 1930s electric worm-gear & steel dome-roller rumble
-    const bufferSize = ctx.sampleRate * 2;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
     let last = 0;
-    for (let i = 0; i < bufferSize; i++) {
+    const buffer = this.createSeamlessLoopBuffer(ctx, 2, () => {
       const white = Math.random() * 2 - 1;
       last = (last + 0.04 * white) / 1.04;
-      data[i] = last * 1.9;
-    }
-    this.smoothLoopEdge(data, ctx.sampleRate);
+      return last * 1.9;
+    });
 
     const rollerSrc = ctx.createBufferSource();
     rollerSrc.buffer = buffer;
@@ -569,7 +705,9 @@ export class AtmosphericAudioEngine {
 
     const now = ctx.currentTime;
     const motorGain = ctx.createGain();
-    motorGain.gain.setValueAtTime(0.0001, now);
+    motorGain.gain.value = 0;
+    motorGain.gain.setValueAtTime(0, now);
+    this.paramStates.set(motorGain.gain, { target: 0, time: now });
     this.telescopeMotorGain = motorGain;
 
     rollerSrc.connect(motorFilter);
@@ -586,6 +724,7 @@ export class AtmosphericAudioEngine {
 
   public updateTelescopeMotor(slewNorm: number): void {
     if (
+      !this.isAudioRunning() ||
       !this.ctx ||
       !this.telescopeMotorGain ||
       !this.telescopeMotorOsc ||
@@ -595,26 +734,22 @@ export class AtmosphericAudioEngine {
     }
     const now = this.ctx.currentTime;
     const clamped = Math.max(0, Math.min(1, slewNorm));
-    const targetGain = clamped <= 0.01 ? 0.0001 : 0.018 + clamped * 0.095;
+    const targetGain = clamped <= 0.01 ? 0 : 0.018 + clamped * 0.095;
     const targetFreq = 54 + clamped * 22;
     const targetCutoff = 140 + clamped * 190;
-    this.telescopeMotorGain.gain.setTargetAtTime(targetGain, now, 0.12);
-    this.telescopeMotorOsc.frequency.setTargetAtTime(targetFreq, now, 0.12);
-    this.telescopeMotorFilter.frequency.setTargetAtTime(targetCutoff, now, 0.12);
+    this.smoothParam(this.telescopeMotorGain.gain, targetGain, now, 0.12, 2e-4);
+    this.smoothParam(this.telescopeMotorOsc.frequency, targetFreq, now, 0.12, 0.15);
+    this.smoothParam(this.telescopeMotorFilter.frequency, targetCutoff, now, 0.12, 0.5);
   }
 
   private setupSubwayRumble(ctx: AudioContext, dest: AudioNode): void {
     // Filtered rumble noise + sub-bass rail vibration (44 Hz + 66 Hz)
-    const bufferSize = ctx.sampleRate * 2;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
     let last = 0;
-    for (let i = 0; i < bufferSize; i++) {
+    const buffer = this.createSeamlessLoopBuffer(ctx, 2, () => {
       const white = Math.random() * 2 - 1;
       last = (last + 0.06 * white) / 1.06;
-      data[i] = last * 2.2;
-    }
-    this.smoothLoopEdge(data, ctx.sampleRate);
+      return last * 2.2;
+    });
 
     const noiseSrc = ctx.createBufferSource();
     noiseSrc.buffer = buffer;
@@ -637,8 +772,11 @@ export class AtmosphericAudioEngine {
     filter.Q.value = 1.1;
     this.trainFilter = filter;
 
+    const now = ctx.currentTime;
     const trainGain = ctx.createGain();
-    trainGain.gain.value = 0.0001;
+    trainGain.gain.value = 0;
+    trainGain.gain.setValueAtTime(0, now);
+    this.paramStates.set(trainGain.gain, { target: 0, time: now });
     this.trainGain = trainGain;
 
     const panner = ctx.createStereoPanner();
@@ -660,14 +798,12 @@ export class AtmosphericAudioEngine {
 
   private setupCurveSquealAndGrind(ctx: AudioContext, dest: AudioNode): void {
     // Gritty metallic noise buffer with subtle chatter modulation for flange-on-rail contact
-    const bufferSize = ctx.sampleRate * 3;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      const white = Math.random() * 2 - 1;
-      data[i] = white * (0.78 + 0.22 * Math.sin(i * 0.041));
-    }
-    this.smoothLoopEdge(data, ctx.sampleRate);
+    const buffer = this.createSeamlessLoopBuffer(
+      ctx,
+      3,
+      (i) => (Math.random() * 2 - 1) * (0.78 + 0.22 * Math.sin(i * 0.041)),
+      0
+    );
 
     const noiseSrc = ctx.createBufferSource();
     noiseSrc.buffer = buffer;
@@ -678,9 +814,13 @@ export class AtmosphericAudioEngine {
     panner.connect(dest);
     this.curvePanner = panner;
 
+    const now = ctx.currentTime;
+
     // 1. Heavy Flange Grinding Branch (340 Hz low churn + 1080 Hz metallic scrape)
     const grindGain = ctx.createGain();
-    grindGain.gain.value = 0.0001;
+    grindGain.gain.value = 0;
+    grindGain.gain.setValueAtTime(0, now);
+    this.paramStates.set(grindGain.gain, { target: 0, time: now });
     grindGain.connect(panner);
     this.grindGain = grindGain;
 
@@ -715,14 +855,16 @@ export class AtmosphericAudioEngine {
 
     // 2. High-Pitched Wheel-Flange Squealing Branch (resonant noise band + inharmonic steel bending modes)
     const squealGain = ctx.createGain();
-    squealGain.gain.value = 0.0001;
+    squealGain.gain.value = 0;
+    squealGain.gain.setValueAtTime(0, now);
+    this.paramStates.set(squealGain.gain, { target: 0, time: now });
     squealGain.connect(panner);
     this.squealGain = squealGain;
 
     const squealNoiseFilter = ctx.createBiquadFilter();
     squealNoiseFilter.type = 'bandpass';
     squealNoiseFilter.frequency.value = 2250;
-    squealNoiseFilter.Q.value = 18;
+    squealNoiseFilter.Q.value = 12;
     this.squealNoiseFilter = squealNoiseFilter;
 
     const squealNoiseMix = ctx.createGain();
@@ -779,6 +921,8 @@ export class AtmosphericAudioEngine {
   }
 
   private setupTruckAudio(ctx: AudioContext, dest: AudioNode): void {
+    const now = ctx.currentTime;
+
     // 1. Underpowered 1920s 4-cylinder chugging engine (low sawtooth + harmonic triangle + cylinder-chug AM)
     const engPanner = ctx.createStereoPanner();
     engPanner.pan.value = 0;
@@ -786,7 +930,9 @@ export class AtmosphericAudioEngine {
     this.truckEnginePanner = engPanner;
 
     const engGain = ctx.createGain();
-    engGain.gain.value = 0.0001;
+    engGain.gain.value = 0;
+    engGain.gain.setValueAtTime(0, now);
+    this.paramStates.set(engGain.gain, { target: 0, time: now });
     engGain.connect(engPanner);
     this.truckEngineGain = engGain;
 
@@ -829,14 +975,12 @@ export class AtmosphericAudioEngine {
     chugLfo.start();
 
     // 2. Rough mechanical drum brake squeal (gritty filtered chatter noise + resonant dry-shoe tone)
-    const brkBufferSize = ctx.sampleRate * 2;
-    const brkBuffer = ctx.createBuffer(1, brkBufferSize, ctx.sampleRate);
-    const brkData = brkBuffer.getChannelData(0);
-    for (let i = 0; i < brkBufferSize; i++) {
-      const white = Math.random() * 2 - 1;
-      brkData[i] = white * (0.65 + 0.35 * Math.sin(i * 0.068));
-    }
-    this.smoothLoopEdge(brkData, ctx.sampleRate);
+    const brkBuffer = this.createSeamlessLoopBuffer(
+      ctx,
+      2,
+      (i) => (Math.random() * 2 - 1) * (0.65 + 0.35 * Math.sin(i * 0.068)),
+      0
+    );
     const brkNoiseSrc = ctx.createBufferSource();
     brkNoiseSrc.buffer = brkBuffer;
     brkNoiseSrc.loop = true;
@@ -847,14 +991,16 @@ export class AtmosphericAudioEngine {
     this.truckBrakePanner = brkPanner;
 
     const brkGain = ctx.createGain();
-    brkGain.gain.value = 0.0001;
+    brkGain.gain.value = 0;
+    brkGain.gain.setValueAtTime(0, now);
+    this.paramStates.set(brkGain.gain, { target: 0, time: now });
     brkGain.connect(brkPanner);
     this.truckBrakeGain = brkGain;
 
     const brkNoiseFilter = ctx.createBiquadFilter();
     brkNoiseFilter.type = 'bandpass';
     brkNoiseFilter.frequency.value = 1780;
-    brkNoiseFilter.Q.value = 13;
+    brkNoiseFilter.Q.value = 10;
     this.truckBrakeNoiseFilter = brkNoiseFilter;
 
     const brkOsc = ctx.createOscillator();
@@ -916,8 +1062,10 @@ export class AtmosphericAudioEngine {
 
     const now = ctx.currentTime;
     const zeppGain = ctx.createGain();
-    zeppGain.gain.setValueAtTime(0.0001, now);
-    zeppGain.gain.linearRampToValueAtTime(0.05, now + 0.015);
+    zeppGain.gain.value = 0;
+    zeppGain.gain.setValueAtTime(0, now);
+    zeppGain.gain.setTargetAtTime(0.05, now + 0.01, 0.04);
+    this.paramStates.set(zeppGain.gain, { target: 0.05, time: now + 0.01 });
     this.zeppGain = zeppGain;
 
     const panner = ctx.createStereoPanner();
@@ -975,7 +1123,9 @@ export class AtmosphericAudioEngine {
     this.spruceBladeLfo = bladeLfo;
 
     const engGain = ctx.createGain();
-    engGain.gain.setValueAtTime(0.0001, now);
+    engGain.gain.value = 0;
+    engGain.gain.setValueAtTime(0, now);
+    this.paramStates.set(engGain.gain, { target: 0, time: now });
     this.spruceEngineGain = engGain;
 
     oscA.connect(engFilter);
@@ -990,16 +1140,12 @@ export class AtmosphericAudioEngine {
     bladeLfo.start();
 
     // Harbor water planing spray & foaming wake noise (seamless crossfaded buffer)
-    const bufLen = ctx.sampleRate * 2;
-    const wakeBuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
-    const wakeData = wakeBuf.getChannelData(0);
     let last = 0;
-    for (let i = 0; i < bufLen; i++) {
+    const wakeBuf = this.createSeamlessLoopBuffer(ctx, 2, () => {
       const w = Math.random() * 2 - 1;
       last = last * 0.68 + w * 0.32;
-      wakeData[i] = last * 0.35;
-    }
-    this.smoothLoopEdge(wakeData, ctx.sampleRate);
+      return last * 0.35;
+    });
 
     const wakeSrc = ctx.createBufferSource();
     wakeSrc.buffer = wakeBuf;
@@ -1012,7 +1158,9 @@ export class AtmosphericAudioEngine {
     this.spruceWakeFilter = wakeFilter;
 
     const wakeGain = ctx.createGain();
-    wakeGain.gain.setValueAtTime(0.0001, now);
+    wakeGain.gain.value = 0;
+    wakeGain.gain.setValueAtTime(0, now);
+    this.paramStates.set(wakeGain.gain, { target: 0, time: now });
     this.spruceWakeGain = wakeGain;
 
     wakeSrc.connect(wakeFilter);
@@ -1022,21 +1170,27 @@ export class AtmosphericAudioEngine {
   }
 
   private startSoundtrackLoops(): void {
-    this.triggerPadChord();
-    this.padTimer = window.setInterval(() => {
+    if (this.isAudioRunning()) {
+      this.hasTriggeredInitialPad = true;
       this.triggerPadChord();
+    }
+    this.padTimer = window.setInterval(() => {
+      if (this.isAudioRunning()) {
+        this.hasTriggeredInitialPad = true;
+        this.triggerPadChord();
+      }
     }, 8200);
 
     this.musicTimer = window.setInterval(() => {
-      if (Math.random() > 0.28) {
+      if (this.isAudioRunning() && Math.random() > 0.28) {
         this.triggerMelodicNote();
       }
     }, 1850);
   }
 
   private triggerPadChord(): void {
-    if (!this.ctx || !this.musicGain || this.muted) return;
-    const now = this.ctx.currentTime;
+    if (!this.isAudioRunning() || !this.ctx || !this.musicGain || this.muted) return;
+    const startTime = this.ctx.currentTime + SCHEDULE_LOOKAHEAD_SEC;
     const chord = this.chords[this.chordIndex % this.chords.length];
     this.chordIndex++;
 
@@ -1046,55 +1200,65 @@ export class AtmosphericAudioEngine {
       if (!this.ctx || !this.musicGain) return;
       const osc = this.ctx.createOscillator();
       osc.type = i === 0 ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(freq * 0.5, now);
+      const targetFreq = freq * 0.5;
+      const detune = (Math.random() - 0.5) * 8;
+      osc.frequency.value = targetFreq;
+      osc.frequency.setValueAtTime(targetFreq, startTime);
       // Slight vintage tape drift
-      osc.detune.setValueAtTime((Math.random() - 0.5) * 8, now);
+      osc.detune.value = detune;
+      osc.detune.setValueAtTime(detune, startTime);
 
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
       filter.frequency.value = 460;
 
       const env = this.ctx.createGain();
-      env.gain.setValueAtTime(0.0001, now);
-      env.gain.linearRampToValueAtTime(0.085, now + 2.6);
-      env.gain.linearRampToValueAtTime(0.06, now + 5.8);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + 8.6);
-      env.gain.linearRampToValueAtTime(0, now + 8.615);
+      env.gain.value = 0;
+      env.gain.setValueAtTime(0, startTime);
+      env.gain.linearRampToValueAtTime(0.085, startTime + 2.6);
+      env.gain.linearRampToValueAtTime(0.06, startTime + 5.8);
+      env.gain.exponentialRampToValueAtTime(0.0001, startTime + 8.6);
+      env.gain.linearRampToValueAtTime(0, startTime + 8.63);
 
       osc.connect(filter);
       filter.connect(env);
       env.connect(this.musicGain);
 
-      osc.start(now);
-      osc.stop(now + 8.8);
+      this.disconnectOnEnded(osc, [osc, filter, env]);
+      osc.start(startTime);
+      osc.stop(startTime + 8.75);
     });
   }
 
   private triggerMelodicNote(): void {
-    if (!this.ctx || !this.musicGain || this.muted) return;
-    const now = this.ctx.currentTime;
+    if (!this.isAudioRunning() || !this.ctx || !this.musicGain || this.muted) return;
+    const startTime = this.ctx.currentTime + SCHEDULE_LOOKAHEAD_SEC;
     const chord = this.chords[(this.chordIndex - 1 + this.chords.length) % this.chords.length];
     const freq = chord[Math.floor(Math.random() * chord.length)] * (Math.random() > 0.65 ? 2 : 1);
 
     // Muffled upright piano / celesta harmonic tone
     const osc1 = this.ctx.createOscillator();
     osc1.type = 'triangle';
-    osc1.frequency.setValueAtTime(freq, now);
+    osc1.frequency.value = freq;
+    osc1.frequency.setValueAtTime(freq, startTime);
 
     const osc2 = this.ctx.createOscillator();
     osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(freq * 2, now);
+    osc2.frequency.value = freq * 2;
+    osc2.frequency.setValueAtTime(freq * 2, startTime);
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1150, now);
-    filter.frequency.exponentialRampToValueAtTime(320, now + 2.4);
+    filter.frequency.value = 1150;
+    filter.frequency.setValueAtTime(1150, startTime);
+    filter.frequency.exponentialRampToValueAtTime(320, startTime + 2.4);
 
     const env = this.ctx.createGain();
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(0.075, now + 0.035);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + 3.2);
-    env.gain.linearRampToValueAtTime(0, now + 3.215);
+    env.gain.value = 0;
+    env.gain.setValueAtTime(0, startTime);
+    env.gain.linearRampToValueAtTime(0.075, startTime + 0.035);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + 3.2);
+    env.gain.linearRampToValueAtTime(0, startTime + 3.225);
 
     const hGain = this.ctx.createGain();
     hGain.gain.value = 0.25;
@@ -1105,13 +1269,15 @@ export class AtmosphericAudioEngine {
     filter.connect(env);
     env.connect(this.musicGain);
 
-    osc1.start(now);
-    osc2.start(now);
-    osc1.stop(now + 3.4);
-    osc2.stop(now + 3.4);
+    this.disconnectOnEnded(osc1, [osc1, osc2, hGain, filter, env]);
+    osc1.start(startTime);
+    osc2.start(startTime);
+    osc1.stop(startTime + 3.35);
+    osc2.stop(startTime + 3.35);
   }
 
   private setupTitanicPiano(ctx: AudioContext, master: GainNode): void {
+    const now = ctx.currentTime;
     const bus = ctx.createGain();
     bus.gain.value = 1.0;
 
@@ -1124,7 +1290,9 @@ export class AtmosphericAudioEngine {
     panner.pan.value = 0;
 
     const pianoMaster = ctx.createGain();
-    pianoMaster.gain.value = 0.0001;
+    pianoMaster.gain.value = 0;
+    pianoMaster.gain.setValueAtTime(0, now);
+    this.paramStates.set(pianoMaster.gain, { target: 0, time: now });
 
     bus.connect(filter);
     filter.connect(panner);
@@ -1161,25 +1329,27 @@ export class AtmosphericAudioEngine {
   }
 
   private triggerPianoBarNote(note: PianoBarNote, delaySec = 0): void {
-    if (!this.ctx || !this.pianoBusGain || this.muted) return;
-    const startTime = this.ctx.currentTime + Math.max(0, delaySec);
+    if (!this.isAudioRunning() || !this.ctx || !this.pianoBusGain || this.muted) return;
+    const startTime = this.ctx.currentTime + SCHEDULE_LOOKAHEAD_SEC + Math.max(0, delaySec);
     const freq = 440 * Math.pow(2, (note.midi - 69) / 12);
     const durSec = Math.max(0.45, note.dur * PIANO_BEAT_SEC);
 
     const osc1 = this.ctx.createOscillator();
     osc1.type = 'triangle';
+    const detune = (note.hand === 'L' ? -2.2 : 1.8) + (Math.random() - 0.5) * 3.5;
+    osc1.frequency.value = freq;
     osc1.frequency.setValueAtTime(freq, startTime);
-    osc1.detune.setValueAtTime(
-      (note.hand === 'L' ? -2.2 : 1.8) + (Math.random() - 0.5) * 3.5,
-      startTime
-    );
+    osc1.detune.value = detune;
+    osc1.detune.setValueAtTime(detune, startTime);
 
     const osc2 = this.ctx.createOscillator();
     osc2.type = 'sine';
+    osc2.frequency.value = freq * 2;
     osc2.frequency.setValueAtTime(freq * 2, startTime);
 
     const osc3 = this.ctx.createOscillator();
     osc3.type = 'sine';
+    osc3.frequency.value = freq * 3;
     osc3.frequency.setValueAtTime(freq * 3, startTime);
 
     const h2Gain = this.ctx.createGain();
@@ -1192,6 +1362,7 @@ export class AtmosphericAudioEngine {
     noteFilter.type = 'lowpass';
     const peakCutoff = Math.min(4800, freq * (3.0 + note.vel * 2.4));
     const tailCutoff = Math.max(260, freq * 1.35);
+    noteFilter.frequency.value = peakCutoff;
     noteFilter.frequency.setValueAtTime(peakCutoff, startTime);
     noteFilter.frequency.exponentialRampToValueAtTime(
       tailCutoff,
@@ -1200,14 +1371,15 @@ export class AtmosphericAudioEngine {
 
     const peakGain = (note.hand === 'L' ? 0.13 : 0.16) * note.vel;
     const env = this.ctx.createGain();
-    env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.016);
+    env.gain.value = 0;
+    env.gain.setValueAtTime(0, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.018);
     env.gain.linearRampToValueAtTime(
       peakGain * 0.54,
       startTime + Math.min(0.24, durSec * 0.35)
     );
     env.gain.exponentialRampToValueAtTime(0.0001, startTime + durSec);
-    env.gain.linearRampToValueAtTime(0, startTime + durSec + 0.015);
+    env.gain.linearRampToValueAtTime(0, startTime + durSec + 0.02);
 
     osc1.connect(noteFilter);
     osc2.connect(h2Gain);
@@ -1218,6 +1390,7 @@ export class AtmosphericAudioEngine {
     env.connect(this.pianoBusGain);
 
     const stopTime = startTime + durSec + 0.08;
+    this.disconnectOnEnded(osc1, [osc1, osc2, osc3, h2Gain, h3Gain, noteFilter, env]);
     osc1.start(startTime);
     osc2.start(startTime);
     osc3.start(startTime);
@@ -1260,6 +1433,7 @@ export class AtmosphericAudioEngine {
   }
 
   private setupChurchOrgan(ctx: AudioContext, master: GainNode): void {
+    const now = ctx.currentTime;
     const bus = ctx.createGain();
     bus.gain.value = 1.0;
 
@@ -1272,7 +1446,9 @@ export class AtmosphericAudioEngine {
     panner.pan.value = 0;
 
     const organMaster = ctx.createGain();
-    organMaster.gain.value = 0.0001;
+    organMaster.gain.value = 0;
+    organMaster.gain.setValueAtTime(0, now);
+    this.paramStates.set(organMaster.gain, { target: 0, time: now });
 
     bus.connect(filter);
     filter.connect(panner);
@@ -1317,20 +1493,17 @@ export class AtmosphericAudioEngine {
   private releaseActiveOrganVoices(fadeSec = 0.18): void {
     if (!this.ctx || this.activeOrganVoices.length === 0) return;
     const now = this.ctx.currentTime;
-    const safeFade = Math.max(0.015, fadeSec);
+    const releaseStart = now + 0.01;
+    const safeFade = Math.max(0.02, fadeSec);
     for (let i = 0; i < this.activeOrganVoices.length; i++) {
       const v = this.activeOrganVoices[i];
-      if (v.endTime <= now) continue;
+      if (v.released || v.endTime <= releaseStart) continue;
+      v.released = true;
       try {
-        const gainParam = v.env.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioParam };
-        if (typeof gainParam.cancelAndHoldAtTime === 'function') {
-          gainParam.cancelAndHoldAtTime(now);
-        } else {
-          gainParam.cancelScheduledValues(now);
-          gainParam.setValueAtTime(Math.max(0.0001, gainParam.value), now);
-        }
-        gainParam.linearRampToValueAtTime(0, now + safeFade);
-        const stopAt = now + safeFade + 0.03;
+        // Dedicated releaseGain has no prior automation events, so ramping 1 -> 0 is click-free on every browser
+        v.releaseGain.gain.setValueAtTime(1.0, releaseStart);
+        v.releaseGain.gain.linearRampToValueAtTime(0, releaseStart + safeFade);
+        const stopAt = Math.min(v.endTime, releaseStart + safeFade + 0.04);
         for (let oi = 0; oi < v.oscs.length; oi++) {
           v.oscs[oi].stop(stopAt);
         }
@@ -1342,8 +1515,8 @@ export class AtmosphericAudioEngine {
   }
 
   private triggerChurchOrganChord(chordIdx: number, minorMode: boolean): void {
-    if (!this.ctx || !this.organBusGain || this.muted) return;
-    const now = this.ctx.currentTime;
+    if (!this.isAudioRunning() || !this.ctx || !this.organBusGain || this.muted) return;
+    const startTime = this.ctx.currentTime + SCHEDULE_LOOKAHEAD_SEC;
 
     // Cleanly crossfade out any still-sounding pipes so chords switch like real wind-chests
     this.releaseActiveOrganVoices(0.16);
@@ -1355,7 +1528,7 @@ export class AtmosphericAudioEngine {
     const holdSec = CHURCH_ORGAN_CHORD_SEC + 0.18;
     const attackSec = 0.14;
     const releaseSec = 0.36;
-    const endTime = now + holdSec + releaseSec + 0.06;
+    const endTime = startTime + holdSec + releaseSec + 0.08;
 
     const voiceGains = [0.16, 0.11, 0.11, 0.13]; // [Bass, Tenor, Alto, Soprano]
 
@@ -1366,17 +1539,25 @@ export class AtmosphericAudioEngine {
       // 8' Principal (warm sawtooth) + 8' Gedackt Flute (detuned triangle) + 16' Bourdon (bass) / 4' Octave (upper)
       const oscPrincipal = this.ctx.createOscillator();
       oscPrincipal.type = 'sawtooth';
-      oscPrincipal.frequency.setValueAtTime(freq, now);
-      oscPrincipal.detune.setValueAtTime((vi % 2 === 0 ? -2.1 : 2.1), now);
+      const pDetune = vi % 2 === 0 ? -2.1 : 2.1;
+      oscPrincipal.frequency.value = freq;
+      oscPrincipal.frequency.setValueAtTime(freq, startTime);
+      oscPrincipal.detune.value = pDetune;
+      oscPrincipal.detune.setValueAtTime(pDetune, startTime);
 
       const oscFlute = this.ctx.createOscillator();
       oscFlute.type = 'triangle';
-      oscFlute.frequency.setValueAtTime(freq, now);
-      oscFlute.detune.setValueAtTime(vi % 2 === 0 ? 2.6 : -2.6, now);
+      const fDetune = vi % 2 === 0 ? 2.6 : -2.6;
+      oscFlute.frequency.value = freq;
+      oscFlute.frequency.setValueAtTime(freq, startTime);
+      oscFlute.detune.value = fDetune;
+      oscFlute.detune.setValueAtTime(fDetune, startTime);
 
       const oscRank = this.ctx.createOscillator();
       oscRank.type = 'sine';
-      oscRank.frequency.setValueAtTime(vi === 0 ? freq * 0.5 : freq * 2.0, now);
+      const rankFreq = vi === 0 ? freq * 0.5 : freq * 2.0;
+      oscRank.frequency.value = rankFreq;
+      oscRank.frequency.setValueAtTime(rankFreq, startTime);
 
       const principalGain = this.ctx.createGain();
       principalGain.gain.value = minorMode ? 0.52 : 0.60;
@@ -1390,16 +1571,22 @@ export class AtmosphericAudioEngine {
       const voiceFilter = this.ctx.createBiquadFilter();
       voiceFilter.type = 'lowpass';
       const cutoffMult = minorMode ? 2.3 : 3.3;
-      voiceFilter.frequency.setValueAtTime(Math.min(3400, Math.max(360, freq * cutoffMult)), now);
+      const cutoffHz = Math.min(3400, Math.max(360, freq * cutoffMult));
+      voiceFilter.frequency.value = cutoffHz;
+      voiceFilter.frequency.setValueAtTime(cutoffHz, startTime);
       voiceFilter.Q.value = 0.7;
 
       const peak = voiceGains[vi];
       const env = this.ctx.createGain();
-      env.gain.setValueAtTime(0.0001, now);
-      env.gain.linearRampToValueAtTime(peak, now + attackSec);
-      env.gain.linearRampToValueAtTime(peak * 0.94, now + holdSec);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + holdSec + releaseSec);
-      env.gain.linearRampToValueAtTime(0, now + holdSec + releaseSec + 0.015);
+      env.gain.value = 0;
+      env.gain.setValueAtTime(0, startTime);
+      env.gain.linearRampToValueAtTime(peak, startTime + attackSec);
+      env.gain.linearRampToValueAtTime(peak * 0.94, startTime + holdSec);
+      env.gain.exponentialRampToValueAtTime(0.0001, startTime + holdSec + releaseSec);
+      env.gain.linearRampToValueAtTime(0, startTime + holdSec + releaseSec + 0.02);
+
+      const releaseGain = this.ctx.createGain();
+      releaseGain.gain.value = 1.0;
 
       oscPrincipal.connect(principalGain);
       principalGain.connect(voiceFilter);
@@ -1408,67 +1595,92 @@ export class AtmosphericAudioEngine {
       oscRank.connect(rankGain);
       rankGain.connect(voiceFilter);
       voiceFilter.connect(env);
-      env.connect(this.organBusGain);
+      env.connect(releaseGain);
+      releaseGain.connect(this.organBusGain);
 
-      oscPrincipal.start(now);
-      oscFlute.start(now);
-      oscRank.start(now);
+      this.disconnectOnEnded(oscPrincipal, [
+        oscPrincipal,
+        oscFlute,
+        oscRank,
+        principalGain,
+        fluteGain,
+        rankGain,
+        voiceFilter,
+        env,
+        releaseGain,
+      ]);
+
+      oscPrincipal.start(startTime);
+      oscFlute.start(startTime);
+      oscRank.start(startTime);
       oscPrincipal.stop(endTime);
       oscFlute.stop(endTime);
       oscRank.stop(endTime);
 
       this.activeOrganVoices.push({
         oscs: [oscPrincipal, oscFlute, oscRank],
-        env,
+        releaseGain,
         endTime,
+        released: false,
       });
     }
   }
 
   private triggerChurchOrganMelodyNote(midi: number, minorMode: boolean): void {
-    if (!this.ctx || !this.organBusGain || this.muted) return;
-    const now = this.ctx.currentTime;
+    if (!this.isAudioRunning() || !this.ctx || !this.organBusGain || this.muted) return;
+    const startTime = this.ctx.currentTime + SCHEDULE_LOOKAHEAD_SEC;
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
     const durSec = CHURCH_ORGAN_CHORD_SEC * 0.48;
-    const endTime = now + durSec + 0.34;
+    const endTime = startTime + durSec + 0.36;
 
     const osc1 = this.ctx.createOscillator();
     osc1.type = 'triangle';
-    osc1.frequency.setValueAtTime(freq, now);
+    osc1.frequency.value = freq;
+    osc1.frequency.setValueAtTime(freq, startTime);
 
     const osc2 = this.ctx.createOscillator();
     osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(freq * 2.0, now);
+    osc2.frequency.value = freq * 2.0;
+    osc2.frequency.setValueAtTime(freq * 2.0, startTime);
 
     const h2Gain = this.ctx.createGain();
     h2Gain.gain.value = minorMode ? 0.24 : 0.36;
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(minorMode ? 1500 : 2400, now);
+    const cutoffHz = minorMode ? 1500 : 2400;
+    filter.frequency.value = cutoffHz;
+    filter.frequency.setValueAtTime(cutoffHz, startTime);
 
     const env = this.ctx.createGain();
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(0.095, now + 0.11);
-    env.gain.linearRampToValueAtTime(0.085, now + durSec);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + durSec + 0.28);
-    env.gain.linearRampToValueAtTime(0, now + durSec + 0.295);
+    env.gain.value = 0;
+    env.gain.setValueAtTime(0, startTime);
+    env.gain.linearRampToValueAtTime(0.095, startTime + 0.11);
+    env.gain.linearRampToValueAtTime(0.085, startTime + durSec);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + durSec + 0.28);
+    env.gain.linearRampToValueAtTime(0, startTime + durSec + 0.30);
+
+    const releaseGain = this.ctx.createGain();
+    releaseGain.gain.value = 1.0;
 
     osc1.connect(filter);
     osc2.connect(h2Gain);
     h2Gain.connect(filter);
     filter.connect(env);
-    env.connect(this.organBusGain);
+    env.connect(releaseGain);
+    releaseGain.connect(this.organBusGain);
 
-    osc1.start(now);
-    osc2.start(now);
+    this.disconnectOnEnded(osc1, [osc1, osc2, h2Gain, filter, env, releaseGain]);
+    osc1.start(startTime);
+    osc2.start(startTime);
     osc1.stop(endTime);
     osc2.stop(endTime);
 
     this.activeOrganVoices.push({
       oscs: [osc1, osc2],
-      env,
+      releaseGain,
       endTime,
+      released: false,
     });
   }
 
@@ -1512,7 +1724,11 @@ export class AtmosphericAudioEngine {
     organLightsOut = false,
     organInsideChurch = false
   ): void {
-    if (!this.ctx || !this.started) return;
+    if (!this.isAudioRunning() || !this.ctx || !this.started) return;
+    if (!this.hasTriggeredInitialPad) {
+      this.hasTriggeredInitialPad = true;
+      this.triggerPadChord();
+    }
     const now = this.ctx.currentTime;
     const safeDelta = Math.min(Math.max(delta, 0), 0.25);
 
@@ -1531,16 +1747,16 @@ export class AtmosphericAudioEngine {
     if (this.musicGain) {
       const duckFactor = Math.max(clampedProx * 0.78, clampedOrganProx * 0.92);
       const targetMusicGain = 0.48 * (1 - duckFactor);
-      this.musicGain.gain.setTargetAtTime(targetMusicGain, now, 0.35);
+      this.smoothParam(this.musicGain.gain, targetMusicGain, now, 0.35, 3e-4);
     }
 
     if (this.pianoMasterGain && this.pianoFilter && this.pianoPanner) {
       const easedProx = clampedProx * (0.45 + 0.55 * clampedProx);
-      const targetPianoGain = clampedProx > 0.005 ? Math.max(0.0001, easedProx * 0.62) : 0.0001;
+      const targetPianoGain = clampedProx > 0.005 ? easedProx * 0.62 : 0;
       const targetCutoff = 520 + clampedProx * 3900;
-      this.pianoMasterGain.gain.setTargetAtTime(targetPianoGain, now, 0.22);
-      this.pianoFilter.frequency.setTargetAtTime(targetCutoff, now, 0.25);
-      this.pianoPanner.pan.setTargetAtTime(clampedPianoPan, now, 0.14);
+      this.smoothParam(this.pianoMasterGain.gain, targetPianoGain, now, 0.22, 2e-4);
+      this.smoothParam(this.pianoFilter.frequency, targetCutoff, now, 0.25, 2.0);
+      this.smoothParam(this.pianoPanner.pan, clampedPianoPan, now, 0.14, 0.005);
     }
 
     if (clampedProx > 0.02) {
@@ -1572,16 +1788,18 @@ export class AtmosphericAudioEngine {
     }
 
     // Spatial Country Church Pipe Organ (sacred major hymn when lit -> haunting minor chords when lights go out!)
+    if (this.organModeSwitchCooldown > 0) {
+      this.organModeSwitchCooldown = Math.max(0, this.organModeSwitchCooldown - safeDelta);
+    }
     if (this.organMasterGain && this.organFilter && this.organPanner) {
       const easedOrganProx = clampedOrganProx * (0.45 + 0.55 * clampedOrganProx);
-      const targetOrganGain =
-        clampedOrganProx > 0.005 ? Math.max(0.0001, easedOrganProx * 0.68) : 0.0001;
+      const targetOrganGain = clampedOrganProx > 0.005 ? easedOrganProx * 0.68 : 0;
       const baseCutoff = organInsideChurch
-        ? (organLightsOut ? 1480 : 2650)
+        ? (this.organMinorMode ? 1480 : 2650)
         : 420 + clampedOrganProx * 1250;
-      this.organMasterGain.gain.setTargetAtTime(targetOrganGain, now, 0.20);
-      this.organFilter.frequency.setTargetAtTime(baseCutoff, now, 0.18);
-      this.organPanner.pan.setTargetAtTime(clampedOrganPan, now, 0.14);
+      this.smoothParam(this.organMasterGain.gain, targetOrganGain, now, 0.20, 2e-4);
+      this.smoothParam(this.organFilter.frequency, baseCutoff, now, 0.18, 2.0);
+      this.smoothParam(this.organPanner.pan, clampedOrganPan, now, 0.14, 0.005);
     }
 
     if (clampedOrganProx > 0.015) {
@@ -1589,12 +1807,14 @@ export class AtmosphericAudioEngine {
       if (!this.organActive) {
         this.organActive = true;
         this.organMinorMode = organLightsOut;
+        this.organModeSwitchCooldown = 0.75;
         this.organChordClock = 0;
         this.organOrnamentPlayed = false;
         this.triggerChurchOrganChord(this.organChordIndex, this.organMinorMode);
-      } else if (organLightsOut !== this.organMinorMode) {
-        // Immediate harmonic shift the instant the church lights flicker out (or return!)
+      } else if (organLightsOut !== this.organMinorMode && this.organModeSwitchCooldown <= 0) {
+        // Immediate harmonic shift on blackout onset/recovery, debounced across the 0.65s sputter window
         this.organMinorMode = organLightsOut;
+        this.organModeSwitchCooldown = 0.75;
         this.organChordClock = 0;
         this.organOrnamentPlayed = false;
         this.triggerChurchOrganChord(this.organChordIndex, this.organMinorMode);
@@ -1622,6 +1842,7 @@ export class AtmosphericAudioEngine {
       }
       if (this.organAwayTimer >= 5.0) {
         this.organActive = false;
+        this.organModeSwitchCooldown = 0;
         this.organChordIndex = 0;
         this.organChordClock = 0;
         this.organOrnamentPlayed = false;
@@ -1632,15 +1853,15 @@ export class AtmosphericAudioEngine {
     if (this.zeppGain && this.zeppFilter && this.zeppPanner) {
       const targetGain = (0.04 + elevationFactor * 0.28) * surfaceScale;
       const targetCutoff = 72 + elevationFactor * 115;
-      this.zeppGain.gain.setTargetAtTime(targetGain, now, 0.25);
-      this.zeppFilter.frequency.setTargetAtTime(targetCutoff, now, 0.25);
-      this.zeppPanner.pan.setTargetAtTime(pan, now, 0.2);
+      this.smoothParam(this.zeppGain.gain, targetGain, now, 0.25, 2e-4);
+      this.smoothParam(this.zeppFilter.frequency, targetCutoff, now, 0.25, 0.4);
+      this.smoothParam(this.zeppPanner.pan, Math.min(1, Math.max(-1, pan)), now, 0.2, 0.005);
     }
 
     if (this.windFilter && this.windGain) {
       // Subtle wind rush increase while briskly walking, dampened underground
-      this.windFilter.Q.setTargetAtTime(1.5 + Math.min(speed / 8, 1.0), now, 0.3);
-      this.windGain.gain.setTargetAtTime(0.42 * surfaceScale, now, 0.25);
+      this.smoothParam(this.windFilter.Q, 1.5 + Math.min(speed / 8, 1.0), now, 0.3, 0.01);
+      this.smoothParam(this.windGain.gain, 0.42 * surfaceScale, now, 0.25, 3e-4);
     }
 
     const trainOpenness = isNearestElevated
@@ -1649,20 +1870,17 @@ export class AtmosphericAudioEngine {
 
     if (this.trainGain && this.trainFilter && this.trainPanner) {
       // Same-altitude trains roar vividly; through-earth/street separations hear muffled subterranean bass
-      const targetTrainGain = trainIntensity * (0.12 + trainOpenness * 0.36);
+      const targetTrainGain =
+        trainIntensity > 0.003 ? trainIntensity * (0.12 + trainOpenness * 0.36) : 0;
       const targetTrainCutoff = 115 + trainIntensity * (85 + trainOpenness * 680);
-      this.trainGain.gain.setTargetAtTime(
-        Math.max(0.0001, targetTrainGain),
-        now,
-        0.12
-      );
-      this.trainFilter.frequency.setTargetAtTime(targetTrainCutoff, now, 0.14);
-      this.trainPanner.pan.setTargetAtTime(trainPan, now, 0.1);
+      this.smoothParam(this.trainGain.gain, targetTrainGain, now, 0.12, 2e-4);
+      this.smoothParam(this.trainFilter.frequency, targetTrainCutoff, now, 0.14, 1.0);
+      this.smoothParam(this.trainPanner.pan, Math.min(1, Math.max(-1, trainPan)), now, 0.1, 0.005);
     }
 
     // Rhythmic steel rail-joint clack-clack when a train passes nearby in the same acoustic space
     if (clackIntensity > 0.15 && trainOpenness > 0.45) {
-      this.clackAccum += delta * (4.4 + clackIntensity * 2.2);
+      this.clackAccum += safeDelta * (4.4 + clackIntensity * 2.2);
       if (this.clackAccum >= 1) {
         this.clackAccum = 0;
         this.playRailClack(clackIntensity, trainPan);
@@ -1672,7 +1890,7 @@ export class AtmosphericAudioEngine {
     }
 
     // Steel wheel-flange squealing & grinding on curved/loop subway and elevated monorail tracks
-    this.curveModPhase += delta;
+    this.curveModPhase += safeDelta;
     const tMod = this.curveModPhase;
     const rawSlip =
       0.52 +
@@ -1690,19 +1908,19 @@ export class AtmosphericAudioEngine {
       : 0.05 + undergroundFactor * 0.95;
 
     if (this.grindGain && this.grindLowFilter && this.grindMidFilter && this.curvePanner) {
-      const targetGrindGain = Math.max(0.0001, curveGrind * 0.24 * curveOpenness);
-      this.grindGain.gain.setTargetAtTime(targetGrindGain, now, 0.08);
-      this.grindLowFilter.frequency.setTargetAtTime(
-        290 + curvePitchFactor * 170,
-        now,
-        0.1
-      );
-      this.grindMidFilter.frequency.setTargetAtTime(
-        (860 + curvePitchFactor * 540) * (0.35 + 0.65 * curveOpenness),
-        now,
-        0.1
-      );
-      this.curvePanner.pan.setTargetAtTime(curvePan, now, 0.09);
+      const targetGrindGain = curveGrind > 0.003 ? curveGrind * 0.24 * curveOpenness : 0;
+      this.smoothParam(this.grindGain.gain, targetGrindGain, now, 0.08, 2e-4);
+      if (targetGrindGain > 0 || curveSqueal > 0.003) {
+        this.smoothParam(this.grindLowFilter.frequency, 290 + curvePitchFactor * 170, now, 0.1, 1.0);
+        this.smoothParam(
+          this.grindMidFilter.frequency,
+          (860 + curvePitchFactor * 540) * (0.35 + 0.65 * curveOpenness),
+          now,
+          0.1,
+          2.0
+        );
+        this.smoothParam(this.curvePanner.pan, Math.min(1, Math.max(-1, curvePan)), now, 0.09, 0.005);
+      }
     }
 
     if (
@@ -1712,26 +1930,28 @@ export class AtmosphericAudioEngine {
       this.squealOscA &&
       this.squealOscB
     ) {
-      const targetSquealGain = Math.max(
-        0.0001,
-        curveSqueal * 0.085 * squealOpenness * slipWave
-      );
-      const baseNoiseFreq = 1850 + curvePitchFactor * 980 + pitchDrift;
-      const baseOscFreq = 1880 + curvePitchFactor * 680 + pitchDrift;
-      this.squealGain.gain.setTargetAtTime(targetSquealGain, now, 0.06);
-      this.squealNoiseFilter.frequency.setTargetAtTime(baseNoiseFreq, now, 0.08);
-      this.squealToneFilter.frequency.setTargetAtTime(baseNoiseFreq + 90, now, 0.08);
-      this.squealOscA.frequency.setTargetAtTime(baseOscFreq, now, 0.08);
-      this.squealOscB.frequency.setTargetAtTime(
-        (1880 + curvePitchFactor * 680) * 1.465 - pitchDrift * 0.6,
-        now,
-        0.08
-      );
+      const targetSquealGain =
+        curveSqueal > 0.003 ? curveSqueal * 0.085 * squealOpenness * slipWave : 0;
+      this.smoothParam(this.squealGain.gain, targetSquealGain, now, 0.06, 1.5e-4);
+      if (targetSquealGain > 0) {
+        const baseNoiseFreq = 1850 + curvePitchFactor * 980 + pitchDrift;
+        const baseOscFreq = 1880 + curvePitchFactor * 680 + pitchDrift;
+        this.smoothParam(this.squealNoiseFilter.frequency, baseNoiseFreq, now, 0.08, 3.0);
+        this.smoothParam(this.squealToneFilter.frequency, baseNoiseFreq + 90, now, 0.08, 3.0);
+        this.smoothParam(this.squealOscA.frequency, baseOscFreq, now, 0.08, 2.0);
+        this.smoothParam(
+          this.squealOscB.frequency,
+          (1880 + curvePitchFactor * 680) * 1.465 - pitchDrift * 0.6,
+          now,
+          0.08,
+          2.0
+        );
+      }
     }
 
     // Footstep cadence synced with movement speed
     if (speed > 0.8) {
-      this.stepAccum += delta * (speed * 0.36);
+      this.stepAccum += safeDelta * (speed * 0.36);
       if (this.stepAccum >= 1) {
         this.stepAccum = 0;
         this.playFootstep();
@@ -1758,7 +1978,7 @@ export class AtmosphericAudioEngine {
     this.lastTruckEngineIntensity = clampedEng;
     this.lastTruckBrakeSqueal = clampedBrk;
 
-    if (!this.ctx || !this.started) return;
+    if (!this.isAudioRunning() || !this.ctx || !this.started) return;
     const now = this.ctx.currentTime;
 
     if (
@@ -1769,18 +1989,29 @@ export class AtmosphericAudioEngine {
       this.truckChugLfo &&
       this.truckEnginePanner
     ) {
-      const targetGain = Math.max(0.0001, clampedEng * 0.24 * (0.75 + clampedLurch * 0.45));
-      const baseHz = 34 + clampedRpm * 46 - clampedLurch * 6;
-      this.truckEngineGain.gain.setTargetAtTime(targetGain, now, 0.08);
-      this.truckEngineFilter.frequency.setTargetAtTime(
-        135 + clampedRpm * 240 + clampedLurch * 90,
-        now,
-        0.09
-      );
-      this.truckEngineOscA.frequency.setTargetAtTime(baseHz, now, 0.06);
-      this.truckEngineOscB.frequency.setTargetAtTime(baseHz * 2.0, now, 0.06);
-      this.truckChugLfo.frequency.setTargetAtTime(8.0 + clampedRpm * 11.5, now, 0.1);
-      this.truckEnginePanner.pan.setTargetAtTime(Math.min(1, Math.max(-1, enginePan)), now, 0.08);
+      const targetGain =
+        clampedEng > 0.003 ? clampedEng * 0.24 * (0.75 + clampedLurch * 0.45) : 0;
+      this.smoothParam(this.truckEngineGain.gain, targetGain, now, 0.08, 2e-4);
+      if (targetGain > 0) {
+        const baseHz = 34 + clampedRpm * 46 - clampedLurch * 6;
+        this.smoothParam(
+          this.truckEngineFilter.frequency,
+          135 + clampedRpm * 240 + clampedLurch * 90,
+          now,
+          0.09,
+          1.0
+        );
+        this.smoothParam(this.truckEngineOscA.frequency, baseHz, now, 0.06, 0.2);
+        this.smoothParam(this.truckEngineOscB.frequency, baseHz * 2.0, now, 0.06, 0.3);
+        this.smoothParam(this.truckChugLfo.frequency, 8.0 + clampedRpm * 11.5, now, 0.1, 0.1);
+        this.smoothParam(
+          this.truckEnginePanner.pan,
+          Math.min(1, Math.max(-1, enginePan)),
+          now,
+          0.08,
+          0.005
+        );
+      }
     }
 
     if (
@@ -1789,12 +2020,32 @@ export class AtmosphericAudioEngine {
       this.truckBrakeOsc &&
       this.truckBrakePanner
     ) {
-      const brkGainVal = Math.max(0.0001, clampedBrk * 0.095);
-      const jitter = Math.sin(this.curveModPhase * 17.5) * 90;
-      this.truckBrakeGain.gain.setTargetAtTime(brkGainVal, now, 0.04);
-      this.truckBrakeNoiseFilter.frequency.setTargetAtTime(1650 + clampedBrk * 520 + jitter, now, 0.06);
-      this.truckBrakeOsc.frequency.setTargetAtTime(1520 + clampedBrk * 380 - jitter * 0.4, now, 0.06);
-      this.truckBrakePanner.pan.setTargetAtTime(Math.min(1, Math.max(-1, brakePan)), now, 0.07);
+      const brkGainVal = clampedBrk > 0.003 ? clampedBrk * 0.095 : 0;
+      this.smoothParam(this.truckBrakeGain.gain, brkGainVal, now, 0.045, 1.5e-4);
+      if (brkGainVal > 0) {
+        const jitter = Math.sin(this.curveModPhase * 17.5) * 90;
+        this.smoothParam(
+          this.truckBrakeNoiseFilter.frequency,
+          1650 + clampedBrk * 520 + jitter,
+          now,
+          0.08,
+          3.0
+        );
+        this.smoothParam(
+          this.truckBrakeOsc.frequency,
+          1520 + clampedBrk * 380 - jitter * 0.4,
+          now,
+          0.08,
+          2.0
+        );
+        this.smoothParam(
+          this.truckBrakePanner.pan,
+          Math.min(1, Math.max(-1, brakePan)),
+          now,
+          0.07,
+          0.005
+        );
+      }
     }
   }
 
@@ -1814,7 +2065,7 @@ export class AtmosphericAudioEngine {
     playerAboard = false,
     undergroundFactor = 0
   ): void {
-    if (!this.ctx || !this.started) return;
+    if (!this.isAudioRunning() || !this.ctx || !this.started) return;
     const now = this.ctx.currentTime;
     const surfaceScale = playerAboard ? 1.0 : Math.max(0.04, 1 - undergroundFactor * 0.9);
     const prox = Math.min(1, Math.max(0, proximity)) * surfaceScale;
@@ -1832,124 +2083,152 @@ export class AtmosphericAudioEngine {
       this.sprucePanner
     ) {
       // Aboard the cabin: rich muted bass resonance through birch hull; outside: brighter open-air prop roar
-      const engLevel = rpm > 0.01 ? prox * (0.04 + rpm * 0.14 + load * 0.11) : 0;
-      const targetGain = Math.max(0.0001, engLevel * (playerAboard ? 0.78 : 1.0));
-      const baseHz = 28 + rpm * 44 + load * 12;
-      const cutoff = playerAboard
-        ? 110 + rpm * 160 + load * 95
-        : 150 + rpm * 290 + load * 165;
-
-      this.spruceEngineGain.gain.setTargetAtTime(targetGain, now, 0.14);
-      this.spruceEngineFilter.frequency.setTargetAtTime(cutoff, now, 0.14);
-      this.spruceOscA.frequency.setTargetAtTime(baseHz, now, 0.1);
-      this.spruceOscB.frequency.setTargetAtTime(baseHz * 1.515, now, 0.1);
-      this.spruceOscSub.frequency.setTargetAtTime(baseHz * 0.5, now, 0.12);
-      this.spruceBladeLfo.frequency.setTargetAtTime(5.5 + rpm * 14.0, now, 0.12);
-      this.sprucePanner.pan.setTargetAtTime(playerAboard ? 0 : Math.min(1, Math.max(-1, pan)), now, 0.1);
+      const engLevel = rpm > 0.01 && prox > 0.003 ? prox * (0.04 + rpm * 0.14 + load * 0.11) : 0;
+      const targetGain = engLevel * (playerAboard ? 0.78 : 1.0);
+      this.smoothParam(this.spruceEngineGain.gain, targetGain, now, 0.14, 2e-4);
+      if (targetGain > 0 || prox * splash > 0.003) {
+        const baseHz = 28 + rpm * 44 + load * 12;
+        const cutoff = playerAboard
+          ? 110 + rpm * 160 + load * 95
+          : 150 + rpm * 290 + load * 165;
+        this.smoothParam(this.spruceEngineFilter.frequency, cutoff, now, 0.14, 1.0);
+        this.smoothParam(this.spruceOscA.frequency, baseHz, now, 0.1, 0.2);
+        this.smoothParam(this.spruceOscB.frequency, baseHz * 1.515, now, 0.1, 0.25);
+        this.smoothParam(this.spruceOscSub.frequency, baseHz * 0.5, now, 0.12, 0.15);
+        this.smoothParam(this.spruceBladeLfo.frequency, 5.5 + rpm * 14.0, now, 0.12, 0.1);
+        this.smoothParam(
+          this.sprucePanner.pan,
+          playerAboard ? 0 : Math.min(1, Math.max(-1, pan)),
+          now,
+          0.1,
+          0.005
+        );
+      }
     }
 
     if (this.spruceWakeGain && this.spruceWakeFilter) {
-      const wakeTarget = Math.max(0.0001, prox * splash * (playerAboard ? 0.14 : 0.18));
-      this.spruceWakeGain.gain.setTargetAtTime(wakeTarget, now, 0.14);
-      this.spruceWakeFilter.frequency.setTargetAtTime(420 + splash * 780, now, 0.14);
+      const wakeTarget =
+        prox * splash > 0.003 ? prox * splash * (playerAboard ? 0.14 : 0.18) : 0;
+      this.smoothParam(this.spruceWakeGain.gain, wakeTarget, now, 0.14, 2e-4);
+      if (wakeTarget > 0) {
+        this.smoothParam(this.spruceWakeFilter.frequency, 420 + splash * 780, now, 0.14, 2.0);
+      }
     }
   }
 
   private playRailClack(intensity: number, pan: number): void {
-    if (!this.ctx || !this.ambienceGain || this.muted) return;
-    const now = this.ctx.currentTime;
+    if (!this.isAudioRunning() || !this.ctx || !this.ambienceGain || this.muted) return;
+    const baseTime = this.ctx.currentTime + SCHEDULE_LOOKAHEAD_SEC;
     const panner = this.ctx.createStereoPanner();
-    panner.pan.value = pan;
+    panner.pan.value = Math.min(1, Math.max(-1, pan));
     panner.connect(this.ambienceGain);
 
-    // Classic double-axle wheel-over-rail-joint clack-clack (0ms and +90ms)
+    // Classic double-axle wheel-over-rail-joint clack-clack (0ms and +85ms)
     for (let k = 0; k < 2; k++) {
-      const t = now + k * 0.085;
+      const t = baseTime + k * 0.085;
+      const startFreq = k === 0 ? 158 : 142;
       const osc = this.ctx.createOscillator();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(k === 0 ? 158 : 142, t);
+      osc.frequency.value = startFreq;
+      osc.frequency.setValueAtTime(startFreq, t);
       osc.frequency.exponentialRampToValueAtTime(52, t + 0.055);
 
       const env = this.ctx.createGain();
-      env.gain.setValueAtTime(0.0001, t);
-      env.gain.linearRampToValueAtTime(0.085 * intensity, t + 0.006);
+      env.gain.value = 0;
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(0.085 * intensity, t + 0.008);
       env.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
-      env.gain.linearRampToValueAtTime(0, t + 0.082);
+      env.gain.linearRampToValueAtTime(0, t + 0.088);
 
       osc.connect(env);
       env.connect(panner);
+      this.disconnectOnEnded(osc, k === 1 ? [osc, env, panner] : [osc, env]);
       osc.start(t);
-      osc.stop(t + 0.088);
+      osc.stop(t + 0.115);
     }
   }
 
   private playFootstep(): void {
-    if (!this.ctx || !this.ambienceGain || this.muted) return;
-    const now = this.ctx.currentTime;
+    if (!this.isAudioRunning() || !this.ctx || !this.ambienceGain || this.muted) return;
+    const startTime = this.ctx.currentTime + SCHEDULE_LOOKAHEAD_SEC;
     this.stepToggle = !this.stepToggle;
 
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
     const baseFreq = this.stepToggle ? 92 : 84;
-    osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(34, now + 0.085);
+    osc.frequency.value = baseFreq;
+    osc.frequency.setValueAtTime(baseFreq, startTime);
+    osc.frequency.exponentialRampToValueAtTime(34, startTime + 0.085);
 
     const env = this.ctx.createGain();
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(0.07, now + 0.01);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
-    env.gain.linearRampToValueAtTime(0, now + 0.118);
+    env.gain.value = 0;
+    env.gain.setValueAtTime(0, startTime);
+    env.gain.linearRampToValueAtTime(0.07, startTime + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.11);
+    env.gain.linearRampToValueAtTime(0, startTime + 0.125);
 
     osc.connect(env);
     env.connect(this.ambienceGain);
-    osc.start(now);
-    osc.stop(now + 0.125);
+    this.disconnectOnEnded(osc, [osc, env]);
+    osc.start(startTime);
+    osc.stop(startTime + 0.155);
   }
 
   public playDiscoveryChime(): void {
     this.initAndStart();
-    if (!this.ctx || !this.masterGain || this.muted) return;
-    const now = this.ctx.currentTime;
+    if (!this.isAudioRunning() || !this.ctx || !this.masterGain || this.muted) return;
+    const baseTime = this.ctx.currentTime + SCHEDULE_LOOKAHEAD_SEC;
     const notes = [440, 523.25, 659.25, 880]; // Warm A minor7 archival chime
 
     notes.forEach((freq, idx) => {
       if (!this.ctx || !this.masterGain) return;
-      const t = now + idx * 0.075;
+      const t = baseTime + idx * 0.075;
       const osc = this.ctx.createOscillator();
       osc.type = 'sine';
+      osc.frequency.value = freq;
       osc.frequency.setValueAtTime(freq, t);
 
       const env = this.ctx.createGain();
-      env.gain.setValueAtTime(0.0001, t);
+      env.gain.value = 0;
+      env.gain.setValueAtTime(0, t);
       env.gain.linearRampToValueAtTime(0.09, t + 0.02);
       env.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
-      env.gain.linearRampToValueAtTime(0, t + 1.915);
+      env.gain.linearRampToValueAtTime(0, t + 1.92);
 
       osc.connect(env);
       env.connect(this.masterGain);
+      this.disconnectOnEnded(osc, [osc, env]);
       osc.start(t);
-      osc.stop(t + 2.0);
+      osc.stop(t + 2.02);
     });
   }
 
   public playFlashlightClick(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
-    const now = this.ctx.currentTime;
+    if (!this.isAudioRunning() || !this.ctx || !this.masterGain || this.muted) return;
+    const startTime = this.ctx.currentTime + 0.015;
     const osc = this.ctx.createOscillator();
     osc.type = 'square';
-    osc.frequency.setValueAtTime(920, now);
-    osc.frequency.exponentialRampToValueAtTime(240, now + 0.03);
+    osc.frequency.value = 920;
+    osc.frequency.setValueAtTime(920, startTime);
+    osc.frequency.exponentialRampToValueAtTime(240, startTime + 0.03);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 3200;
 
     const env = this.ctx.createGain();
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(0.05, now + 0.006);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
-    env.gain.linearRampToValueAtTime(0, now + 0.044);
+    env.gain.value = 0;
+    env.gain.setValueAtTime(0, startTime);
+    env.gain.linearRampToValueAtTime(0.05, startTime + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.038);
+    env.gain.linearRampToValueAtTime(0, startTime + 0.05);
 
-    osc.connect(env);
+    osc.connect(filter);
+    filter.connect(env);
     env.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.05);
+    this.disconnectOnEnded(osc, [osc, filter, env]);
+    osc.start(startTime);
+    osc.stop(startTime + 0.075);
   }
 
   /**
@@ -1958,9 +2237,14 @@ export class AtmosphericAudioEngine {
    */
   public playMannequinShatter(impactSpeed = 4.5, pan = 0): void {
     this.initAndStart();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.isAudioRunning() || !this.ctx || !this.masterGain || this.muted) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
+    // Stagger simultaneous multi-mannequin collisions slightly to avoid phase-stacked clipping pops
+    const minStart = now + SCHEDULE_LOOKAHEAD_SEC;
+    if (this.lastShatterScheduledAt - now > 0.12) return;
+    const startTime = Math.max(minStart, this.lastShatterScheduledAt + 0.022);
+    this.lastShatterScheduledAt = startTime;
 
     if (!this.shatterNoiseBuffer) {
       const len = Math.floor(ctx.sampleRate * 0.35);
@@ -1973,41 +2257,50 @@ export class AtmosphericAudioEngine {
     }
 
     const strength = Math.max(0.5, Math.min(1.25, 0.48 + impactSpeed * 0.085));
+    const panVal = Math.max(-0.85, Math.min(0.85, pan));
     const panner = ctx.createStereoPanner();
-    panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+    panner.pan.value = panVal;
+    panner.pan.setValueAtTime(panVal, startTime);
     panner.connect(this.masterGain);
 
     // 1. Hollow body thud at impact
     const thudOsc = ctx.createOscillator();
     thudOsc.type = 'triangle';
-    thudOsc.frequency.setValueAtTime(185, now);
-    thudOsc.frequency.exponentialRampToValueAtTime(72, now + 0.095);
+    thudOsc.frequency.value = 185;
+    thudOsc.frequency.setValueAtTime(185, startTime);
+    thudOsc.frequency.exponentialRampToValueAtTime(72, startTime + 0.095);
     const thudGain = ctx.createGain();
-    thudGain.gain.setValueAtTime(0.0001, now);
-    thudGain.gain.linearRampToValueAtTime(0.16 * strength, now + 0.006);
-    thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.115);
-    thudGain.gain.linearRampToValueAtTime(0, now + 0.125);
+    thudGain.gain.value = 0;
+    thudGain.gain.setValueAtTime(0, startTime);
+    thudGain.gain.linearRampToValueAtTime(0.16 * strength, startTime + 0.008);
+    thudGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.115);
+    thudGain.gain.linearRampToValueAtTime(0, startTime + 0.128);
     thudOsc.connect(thudGain);
     thudGain.connect(panner);
-    thudOsc.start(now);
-    thudOsc.stop(now + 0.13);
+    this.disconnectOnEnded(thudOsc, [thudOsc, thudGain]);
+    thudOsc.start(startTime);
+    thudOsc.stop(startTime + 0.155);
 
     // 2. Crisp porcelain fracture crack transient
     const crackSrc = ctx.createBufferSource();
     crackSrc.buffer = this.shatterNoiseBuffer;
     const crackFilter = ctx.createBiquadFilter();
     crackFilter.type = 'bandpass';
-    crackFilter.frequency.setValueAtTime(1920, now);
-    crackFilter.Q.setValueAtTime(1.7, now);
+    crackFilter.frequency.value = 1920;
+    crackFilter.frequency.setValueAtTime(1920, startTime);
+    crackFilter.Q.value = 1.7;
+    crackFilter.Q.setValueAtTime(1.7, startTime);
     const crackGain = ctx.createGain();
-    crackGain.gain.setValueAtTime(0.0001, now);
-    crackGain.gain.linearRampToValueAtTime(0.22 * strength, now + 0.006);
-    crackGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
-    crackGain.gain.linearRampToValueAtTime(0, now + 0.095);
+    crackGain.gain.value = 0;
+    crackGain.gain.setValueAtTime(0, startTime);
+    crackGain.gain.linearRampToValueAtTime(0.22 * strength, startTime + 0.008);
+    crackGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.085);
+    crackGain.gain.linearRampToValueAtTime(0, startTime + 0.098);
     crackSrc.connect(crackFilter);
     crackFilter.connect(crackGain);
     crackGain.connect(panner);
-    crackSrc.start(now, 0, 0.11);
+    this.disconnectOnEnded(crackSrc, [crackSrc, crackFilter, crackGain]);
+    crackSrc.start(startTime, 0, 0.125);
 
     // 3. Staggered hollow ceramic piece bounces & settling clatters
     const clatters: ReadonlyArray<{ delay: number; freq: number; gain: number; dur: number }> = [
@@ -2020,54 +2313,69 @@ export class AtmosphericAudioEngine {
 
     for (let i = 0; i < clatters.length; i++) {
       const c = clatters[i];
-      const t = now + c.delay + (Math.random() - 0.5) * 0.025;
+      const t = startTime + c.delay + (Math.random() - 0.5) * 0.025;
       const pitchJitter = 0.92 + Math.random() * 0.16;
+      const isLast = i === clatters.length - 1;
 
       // Damped hollow ceramic modal ping
+      const pingFreq = c.freq * pitchJitter;
       const pingOsc = ctx.createOscillator();
       pingOsc.type = 'sine';
-      pingOsc.frequency.setValueAtTime(c.freq * pitchJitter, t);
-      pingOsc.frequency.exponentialRampToValueAtTime(c.freq * pitchJitter * 0.86, t + c.dur);
+      pingOsc.frequency.value = pingFreq;
+      pingOsc.frequency.setValueAtTime(pingFreq, t);
+      pingOsc.frequency.exponentialRampToValueAtTime(pingFreq * 0.86, t + c.dur);
       const pingGain = ctx.createGain();
-      pingGain.gain.setValueAtTime(0.0001, t);
-      pingGain.gain.linearRampToValueAtTime(c.gain * 0.62 * strength, t + 0.005);
+      pingGain.gain.value = 0;
+      pingGain.gain.setValueAtTime(0, t);
+      pingGain.gain.linearRampToValueAtTime(c.gain * 0.62 * strength, t + 0.006);
       pingGain.gain.exponentialRampToValueAtTime(0.0001, t + c.dur);
-      pingGain.gain.linearRampToValueAtTime(0, t + c.dur + 0.008);
+      pingGain.gain.linearRampToValueAtTime(0, t + c.dur + 0.012);
       pingOsc.connect(pingGain);
       pingGain.connect(panner);
+      this.disconnectOnEnded(pingOsc, isLast ? [pingOsc, pingGain, panner] : [pingOsc, pingGain]);
       pingOsc.start(t);
-      pingOsc.stop(t + c.dur + 0.012);
+      pingOsc.stop(t + c.dur + 0.035);
 
       // Short pavement knock noise
       const knockSrc = ctx.createBufferSource();
       knockSrc.buffer = this.shatterNoiseBuffer;
       const knockFilter = ctx.createBiquadFilter();
       knockFilter.type = 'bandpass';
-      knockFilter.frequency.setValueAtTime(c.freq * 1.45 * pitchJitter, t);
+      const knockFreq = c.freq * 1.45 * pitchJitter;
+      knockFilter.frequency.value = knockFreq;
+      knockFilter.frequency.setValueAtTime(knockFreq, t);
+      knockFilter.Q.value = 2.6;
       knockFilter.Q.setValueAtTime(2.6, t);
       const knockGain = ctx.createGain();
-      knockGain.gain.setValueAtTime(0.0001, t);
-      knockGain.gain.linearRampToValueAtTime(c.gain * strength, t + 0.005);
+      knockGain.gain.value = 0;
+      knockGain.gain.setValueAtTime(0, t);
+      knockGain.gain.linearRampToValueAtTime(c.gain * strength, t + 0.006);
       knockGain.gain.exponentialRampToValueAtTime(0.0001, t + c.dur * 0.85);
-      knockGain.gain.linearRampToValueAtTime(0, t + c.dur * 0.85 + 0.008);
+      knockGain.gain.linearRampToValueAtTime(0, t + c.dur * 0.85 + 0.012);
       knockSrc.connect(knockFilter);
       knockFilter.connect(knockGain);
       knockGain.connect(panner);
-      knockSrc.start(t, (i * 0.05) % 0.2, c.dur + 0.012);
+      this.disconnectOnEnded(knockSrc, [knockSrc, knockFilter, knockGain]);
+      knockSrc.start(t, (i * 0.05) % 0.2, c.dur + 0.025);
     }
   }
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.08);
+      const now = this.ctx.currentTime;
+      const target = muted ? 0 : this.volume;
+      this.masterGain.gain.setTargetAtTime(target, now, 0.05);
+      this.paramStates.set(this.masterGain.gain, { target, time: now });
     }
   }
 
   public setVolume(vol: number): void {
     this.volume = vol;
     if (this.masterGain && this.ctx && !this.muted) {
-      this.masterGain.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.08);
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.setTargetAtTime(vol, now, 0.05);
+      this.paramStates.set(this.masterGain.gain, { target: vol, time: now });
     }
   }
 
@@ -2075,25 +2383,33 @@ export class AtmosphericAudioEngine {
     if (this.musicTimer !== null) clearInterval(this.musicTimer);
     if (this.padTimer !== null) clearInterval(this.padTimer);
     this.shatterNoiseBuffer = null;
+    this.activeOrganVoices.length = 0;
     if (this.ctx) {
       const ctxToClose = this.ctx;
       const master = this.masterGain;
+      const limiter = this.masterLimiter;
+      ctxToClose.onstatechange = null;
       this.ctx = null;
       this.masterGain = null;
+      this.masterLimiter = null;
       if (master && ctxToClose.state === 'running') {
         const now = ctxToClose.currentTime;
-        const gainParam = master.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioParam };
-        if (typeof gainParam.cancelAndHoldAtTime === 'function') {
-          gainParam.cancelAndHoldAtTime(now);
-        } else {
-          gainParam.cancelScheduledValues(now);
-          gainParam.setValueAtTime(gainParam.value, now);
-        }
-        gainParam.linearRampToValueAtTime(0, now + 0.015);
+        // Exponential fade-out requires no cancelScheduledValues and finishes cleanly before playback buffers drain
+        master.gain.setTargetAtTime(0, now, 0.014);
         window.setTimeout(() => {
+          try {
+            limiter?.disconnect();
+          } catch {
+            // Ignore disconnect errors on shutdown
+          }
           void ctxToClose.close();
-        }, 25);
+        }, 110);
       } else {
+        try {
+          limiter?.disconnect();
+        } catch {
+          // Ignore disconnect errors on shutdown
+        }
         void ctxToClose.close();
       }
     }
