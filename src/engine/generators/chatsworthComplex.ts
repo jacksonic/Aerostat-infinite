@@ -2429,20 +2429,27 @@ export function createChatsworthComplexGenerator(
       addExtBox(1.6, ringBeamH, obsHalf * 2 - 3.2, -(obsHalf - 0.8), ringMidY, 0, stainlessMat);
       addExtBox(1.6, ringBeamH, obsHalf * 2 - 3.2, obsHalf - 0.8, ringMidY, 0, stainlessMat);
 
+      // Full-span sealed Observation Roof / Crown Base Ceiling Deck closing all 4 corners between the
+      // square spandrel ring beam (±12.4 m) and circular sunburst crown dome (r = 13.55 m) — zero sky leaks!
+      const roofDeckThick = 0.42;
+      const roofDeckMidY = obsArchTopY - 0.25; // y = 161.12..161.54 m (cleanly below ring beam top 161.58 m)
+      addExtBox(obsHalf * 2 - 3.16, roofDeckThick, obsHalf * 2 - 3.16, 0, roofDeckMidY, 0, brushedSteelMat);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, roofDeckMidY, 0, obsHalf * 2 - 0.1, roofDeckThick, obsHalf * 2 - 0.1);
+
       // Central Elevator & Stair Penthouse Pavilion on Observation Platform (open portals N, S, E, W)
-      const pentH = 6.2;
+      const pentSoffitBotY = roofDeckMidY - roofDeckThick * 0.5 - 0.26; // 160.86 m
+      const pentH = pentSoffitBotY - obsY; // 5.68 m (posts meet penthouse soffit cleanly with zero overlap)
       const pentMidY = obsY + pentH * 0.5;
       // 4 Corner posts of penthouse strictly outside stairwell outer rails (±4.46) & landings (-5.05/+2.25)
       for (const sx of [-5.05, 5.05]) {
         for (const sz of [-5.65, 2.85]) {
           addExtBox(0.7, pentH, 0.7, sx, pentMidY, sz, darkGraniteMat);
-          addExtBox(0.8, 0.25, 0.8, sx, obsY + pentH - 0.2, sz, mats.agedBrass);
+          addExtBox(0.8, 0.25, 0.8, sx, pentSoffitBotY - 0.16, sz, mats.agedBrass);
           pushWallCollider(sx, sz, 0.36, 0.36, obsY, obsY + pentH);
         }
       }
-      // Penthouse flat roof capping the elevator machinery & stairwell at y = 161.38 m
-      addExtBox(10.9, 0.42, 9.3, 0, obsY + pentH, -1.40, stainlessMat);
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, 0, obsY + pentH, -1.40, 10.9, 0.42, 9.3);
+      // Coffered stainless-steel penthouse ceiling drop cleanly beneath the full-span roof deck (y = 160.86..161.12 m)
+      addExtBox(10.9, 0.26, 9.3, 0, pentSoffitBotY + 0.13, -1.40, stainlessMat);
 
       // 4 Vintage Brass Observation Telescopes along the N, E, S, W parapets
       const scopeMats: THREE.Matrix4[] = [];

@@ -231,7 +231,8 @@ interface LodMeshBuilder {
     ly: number,
     lz: number,
     hex: number,
-    rotY?: number
+    rotY?: number,
+    includeBottom?: boolean
   ) => void;
   pushGableRoof: (
     w: number,
@@ -251,7 +252,8 @@ interface LodMeshBuilder {
     lx: number,
     ly: number,
     lz: number,
-    hex: number
+    hex: number,
+    includeBottom?: boolean
   ) => void;
   pushBarrelVault: (
     rx: number,
@@ -463,7 +465,8 @@ function createLodMeshBuilder(): LodMeshBuilder {
     ly: number,
     lz: number,
     hex: number,
-    rotY = 0
+    rotY = 0,
+    includeBottom = false
   ) => {
     const hw = w * 0.5;
     const hh = h * 0.5;
@@ -479,7 +482,7 @@ function createLodMeshBuilder(): LodMeshBuilder {
     const y0 = ly - hh;
     const y1 = ly + hh;
 
-    // +Y top (skip -Y bottom for grounded boxes — invisible from exterior)
+    // +Y top (skip -Y bottom for grounded boxes unless includeBottom is set for elevated roofs/bridges)
     pushQuad(
       tx(-hw, -hd),
       y1,
@@ -498,6 +501,27 @@ function createLodMeshBuilder(): LodMeshBuilder {
       0,
       hex
     );
+    if (includeBottom) {
+      // -Y bottom (CCW when viewed from below looking up toward +Y)
+      pushQuad(
+        tx(-hw, -hd),
+        y0,
+        tz(-hw, -hd),
+        tx(hw, -hd),
+        y0,
+        tz(hw, -hd),
+        tx(hw, hd),
+        y0,
+        tz(hw, hd),
+        tx(-hw, hd),
+        y0,
+        tz(-hw, hd),
+        0,
+        -1,
+        0,
+        hex
+      );
+    }
     // +Z front
     pushQuad(
       tx(-hw, hd),
@@ -680,7 +704,8 @@ function createLodMeshBuilder(): LodMeshBuilder {
     lx: number,
     ly: number,
     lz: number,
-    hex: number
+    hex: number,
+    includeBottom = false
   ) => {
     const y0 = ly - h * 0.5;
     const y1 = ly + h * 0.5;
@@ -749,6 +774,24 @@ function createLodMeshBuilder(): LodMeshBuilder {
           nx,
           ny,
           nz,
+          hex
+        );
+      }
+      if (includeBottom && rBot > 0.001) {
+        // Bottom cap (-Y outward normal, CCW when viewed from below)
+        pushTri(
+          lx,
+          y0,
+          lz,
+          lx + c0 * rBot,
+          y0,
+          lz + s0 * rBot,
+          lx + c1 * rBot,
+          y0,
+          lz + s1 * rBot,
+          0,
+          -1,
+          0,
           hex
         );
       }
@@ -1259,13 +1302,22 @@ export function createBlockLodGenerator(
         b.pushBox(34.0, 23.2, 34.0, 0, 11.6, 0, colGraniteWall);
         b.pushBox(30.0, 57.2, 30.0, 0, 51.8, 0, colGraniteWall);
         b.pushBox(28.0, 74.8, 28.0, 0, 117.8, 0, colGraniteWall);
-        // Observation deck corner piers & rounded crown base collar (155.2..162.8)
+        // Observation platform waist-high parapet (155.2..156.42, trimmed cleanly between corner piers)
+        b.pushBox(23.2, 1.22, 0.56, 0, 155.81, -13.72, colGraniteWall);
+        b.pushBox(23.2, 1.22, 0.56, 0, 155.81, 13.72, colGraniteWall);
+        b.pushBox(0.56, 1.22, 23.2, -13.72, 155.81, 0, colGraniteWall);
+        b.pushBox(0.56, 1.22, 23.2, 13.72, 155.81, 0, colGraniteWall);
+        // Observation deck corner piers (flush with 28x28 shaft, 155.2..160.5) & central elevator penthouse
         for (const sx of [-1, 1] as const) {
           for (const sz of [-1, 1] as const) {
-            b.pushBox(2.6, 6.4, 2.6, sx * 12.4, 158.4, sz * 12.4, colGraniteWall);
+            b.pushBox(2.4, 5.3, 2.4, sx * 12.8, 157.85, sz * 12.8, colGraniteWall);
           }
         }
-        b.pushCylinder(12.95, 13.55, 1.4, 12, 0, 162.1, 0, COL_CRYSTAL_IRON);
+        b.pushBox(10.9, 5.3, 9.3, 0, 157.85, -1.4, COL_STEEL);
+        // Full-span sealed Observation Roof / Crown Base Ring Slab (160.5..161.6) WITH bottom face so zero sky/holes show from below!
+        b.pushBox(28.0, 1.1, 28.0, 0, 161.05, 0, COL_CRYSTAL_IRON, 0, true);
+        // Rounded crown base collar (161.54..162.9) seated cleanly into sealed roof slab
+        b.pushCylinder(12.95, 13.55, 1.36, 16, 0, 162.22, 0, COL_CRYSTAL_IRON, true);
         // Rounded 7-tier terraced stainless-steel Chatsworth sunburst crown (161.6..205.5)
         const tiers: Array<[number, number, number]> = [
           [10.7, 12.6, 6.2],
@@ -1279,20 +1331,20 @@ export function createBlockLodGenerator(
         let cy = 161.6;
         for (let t = 0; t < tiers.length; t++) {
           const [rt, rb, th] = tiers[t];
-          b.pushCylinder(rt, rb, th, 12, 0, cy + th * 0.5, 0, COL_CRYSTAL_IRON);
+          b.pushCylinder(rt, rb, th + 0.06, 16, 0, cy + th * 0.5 - 0.03, 0, COL_CRYSTAL_IRON, true);
           cy += th;
         }
-        // Soaring needle spire (205.5..230.3)
-        b.pushCylinder(0.1, 1.85, 24.8, 8, 0, cy + 12.4, 0, COL_CRYSTAL_IRON);
-        // 4 NESW Open-Air Walkways at Floor 6 (15..35m) & Floor 19 (14..35m)
+        // Soaring needle spire (205.44..230.3, bottom-capped to seal lantern base overhang)
+        b.pushCylinder(0.1, 1.85, 24.86, 10, 0, cy + 12.37, 0, COL_CRYSTAL_IRON, true);
+        // 4 NESW Open-Air Walkways at Floor 6 (15..35m) & Floor 19 (14..35m) with sealed undersides
         for (const [by, span, mid] of [
           [lowerBridgeY, 20.0, 25.0],
           [upperBridgeY, 21.0, 24.5],
         ] as const) {
-          b.pushBox(bridgeW, bridgeDeckH, span, 0, by, -mid, COL_CRYSTAL_IRON);
-          b.pushBox(bridgeW, bridgeDeckH, span, 0, by, mid, COL_CRYSTAL_IRON);
-          b.pushBox(span, bridgeDeckH, bridgeW, mid, by, 0, COL_CRYSTAL_IRON);
-          b.pushBox(span, bridgeDeckH, bridgeW, -mid, by, 0, COL_CRYSTAL_IRON);
+          b.pushBox(bridgeW, bridgeDeckH, span, 0, by, -mid, COL_CRYSTAL_IRON, 0, true);
+          b.pushBox(bridgeW, bridgeDeckH, span, 0, by, mid, COL_CRYSTAL_IRON, 0, true);
+          b.pushBox(span, bridgeDeckH, bridgeW, mid, by, 0, COL_CRYSTAL_IRON, 0, true);
+          b.pushBox(span, bridgeDeckH, bridgeW, -mid, by, 0, COL_CRYSTAL_IRON, 0, true);
         }
       } else {
         // Flanking NESW Art Deco Annex Skyscraper (19 floors: 0..85.2) + crown (85.2..97.9) + finial (105.9)
@@ -1304,13 +1356,13 @@ export function createBlockLodGenerator(
         b.pushCylinder(0.08, 0.95, 8.0, 6, 0, 101.9, 0, COL_CRYSTAL_IRON);
         for (const by of [lowerBridgeY, upperBridgeY] as const) {
           if (role === 'north') {
-            b.pushBox(bridgeW, bridgeDeckH, 22.6, 0, by, 23.7, COL_CRYSTAL_IRON);
+            b.pushBox(bridgeW, bridgeDeckH, 22.6, 0, by, 23.7, COL_CRYSTAL_IRON, 0, true);
           } else if (role === 'south') {
-            b.pushBox(bridgeW, bridgeDeckH, 22.6, 0, by, -23.7, COL_CRYSTAL_IRON);
+            b.pushBox(bridgeW, bridgeDeckH, 22.6, 0, by, -23.7, COL_CRYSTAL_IRON, 0, true);
           } else if (role === 'east') {
-            b.pushBox(22.6, bridgeDeckH, bridgeW, -23.7, by, 0, COL_CRYSTAL_IRON);
+            b.pushBox(22.6, bridgeDeckH, bridgeW, -23.7, by, 0, COL_CRYSTAL_IRON, 0, true);
           } else {
-            b.pushBox(22.6, bridgeDeckH, bridgeW, 23.7, by, 0, COL_CRYSTAL_IRON);
+            b.pushBox(22.6, bridgeDeckH, bridgeW, 23.7, by, 0, COL_CRYSTAL_IRON, 0, true);
           }
         }
       }
