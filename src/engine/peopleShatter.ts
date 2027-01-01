@@ -23,6 +23,8 @@ export interface RegisteredStandingPerson {
   worldY: number;
   worldZ: number;
   worldYaw: number;
+  headPivotWorld?: THREE.Vector3;
+  restHeadLocalYaw?: number;
   style: PersonStyle;
   poseIdx: number;
   variantSeed: number;
@@ -30,7 +32,7 @@ export interface RegisteredStandingPerson {
   highDetailGroup?: THREE.Group;
   midLodGroup?: THREE.Group;
   lodGroup?: THREE.Group;
-  shadowSpecs: Array<{ template: OccluderTemplate; worldMatrix: THREE.Matrix4 }>;
+  shadowSpecs: Array<{ template: OccluderTemplate; worldMatrix: THREE.Matrix4; isHead?: boolean }>;
 }
 
 interface StandingPersonEntry extends RegisteredStandingPerson {
@@ -39,6 +41,18 @@ interface StandingPersonEntry extends RegisteredStandingPerson {
   lodLevel: 0 | 1 | 2;
   midLodBuilt: boolean;
   highDetailBuilt: boolean;
+  headTurnYaw: number;
+  headTurnStartYaw: number;
+  headTurnTargetYaw: number;
+  headTurnAnimT: number;
+  headTurnAnimDur: number;
+  headTurnAnimating: boolean;
+  headTurnedForCurrentStill: boolean;
+  dynamicHeadGeo?: THREE.BufferGeometry;
+  baseHeadPos?: Float32Array;
+  baseHeadNorm?: Float32Array;
+  headTwistWeights?: Float32Array;
+  baseHeadShadowMatrices?: Map<number, THREE.Matrix4>;
 }
 
 interface ShatteredPieceBody {
@@ -79,6 +93,15 @@ export interface PersonShatterImpactEvent {
   pieceCount: number;
 }
 
+export interface PersonHeadTurnEvent {
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  turnAngleRad: number;
+  durationSec: number;
+  dist: number;
+}
+
 export interface PeopleShatterSystem {
   /** World-space container holding all active shattered mannequin pieces. */
   group: THREE.Group;
@@ -92,6 +115,17 @@ export interface PeopleShatterSystem {
    * - LOD2 (full-block lightweight silhouette): >= 1 city block (70 m, exit hysteresis 62 m)
    */
   updateLod: (camX: number, camZ: number, allowColdBuild?: boolean) => void;
+  /**
+   * Tracks motionless player proximity and smoothly rotates nearby mannequins' heads
+   * toward the player (up to 15 degrees) after 5 seconds of standing still.
+   */
+  updateHeadTracking: (
+    dt: number,
+    playerX: number,
+    playerFootY: number,
+    playerZ: number,
+    playerCanTrigger: boolean
+  ) => PersonHeadTurnEvent[];
   /**
    * Detects collisions between the player cylinder and standing street people,
    * bursting collided people into large sculpted pieces launched along the impact vector.
@@ -126,6 +160,13 @@ const GRAVITY = 9.81;
 const MAX_SHATTERED_CLUSTERS = 28;
 const STANDING_SHADOW_MAX_DIST_SQ = 108 * 108;
 const PIECE_SHADOW_MAX_DIST_SQ = 92 * 92;
+/** Distance and dwell thresholds for the eerie motionless-player mannequin head turn. */
+const HEAD_TURN_NEAR_DIST = 6.5;
+const HEAD_TURN_NEAR_DIST_SQ = HEAD_TURN_NEAR_DIST * HEAD_TURN_NEAR_DIST;
+const HEAD_TURN_STILL_SECONDS = 5.0;
+const MAX_HEAD_TURN_RAD = THREE.MathUtils.degToRad(15);
+const MIN_HEAD_TURN_DELTA_RAD = THREE.MathUtils.degToRad(1.2);
+const PLAYER_STILL_ANCHOR_RADIUS_SQ = 0.12 * 0.12;
 /** Switch standing people to sculpted half-block LOD1 at 35 m (exit back to LOD0 inside 30 m). */
 const PERSON_LOD1_ENTER_DIST_SQ = (GRID_STEP * 0.5) * (GRID_STEP * 0.5);
 const PERSON_LOD1_EXIT_DIST_SQ = (GRID_STEP * 0.5 - 5) * (GRID_STEP * 0.5 - 5);
@@ -156,20 +197,31 @@ export function createPeopleShatterSystem(
 
   const peopleByBlock = new Map<string, StandingPersonEntry[]>();
   const clusters: ShatteredPersonCluster[] = [];
+  const activeHeadTurnEntries = new Set<StandingPersonEntry>();
+  const turnedInStillEntries = new Set<StandingPersonEntry>();
   let standingCount = 0;
   let wireframeOn = false;
   let hasLastCam = false;
   let lastCamX = 0;
   let lastCamZ = 0;
+  let hasStillAnchor = false;
+  let stillAnchorX = 0;
+  let stillAnchorY = 0;
+  let stillAnchorZ = 0;
+  let playerStillTime = 0;
 
   // Pre-allocated scratch math objects (zero per-frame heap allocations!)
   const _rotMat = new THREE.Matrix4();
+  const _pivotToOriginMat = new THREE.Matrix4();
+  const _originToPivotMat = new THREE.Matrix4();
+  const _headTurnMat = new THREE.Matrix4();
   const _deltaQuat = new THREE.Quaternion();
   const _axis = new THREE.Vector3();
   const _wLong = new THREE.Vector3();
   const _horizLong = new THREE.Vector3();
   const _torqueAxis = new THREE.Vector3();
   const _impactScratch: PersonShatterImpactEvent[] = [];
+  const _headTurnScratch: PersonHeadTurnEvent[] = [];
   const _pendingLodUpgrades: Array<{
     entry: StandingPersonEntry;
     tier: 0 | 1;
@@ -221,6 +273,151 @@ export function createPeopleShatterSystem(
     entry.midLodBuilt = true;
   }
 
+  function disposeDynamicHeadGeo(entry: StandingPersonEntry): void {
+    if (entry.dynamicHeadGeo) {
+      entry.dynamicHeadGeo.dispose();
+      entry.dynamicHeadGeo = undefined;
+      entry.baseHeadPos = undefined;
+      entry.baseHeadNorm = undefined;
+      entry.headTwistWeights = undefined;
+    }
+  }
+
+  /**
+   * Smoothly applies a yaw offset (radians, up to ±15°) to a standing mannequin's head:
+   * - Rotates hair, ears, hats, earrings, and goggles rigidly around the head pivot.
+   * - Lazily clones the sculpted head+neck mesh once and smoothly twists vertices above the
+   *   collarbones (keeping trapezius/shoulders locked so strapless gowns & collars stay seamless).
+   * - Updates world-space shadow occluders belonging to the head/hat hierarchy.
+   */
+  function applyEntryHeadYaw(entry: StandingPersonEntry, yaw: number): void {
+    entry.headTurnYaw = yaw;
+
+    // 1. Rotate rigid head accessories (hair, ears, hat, goggles, earrings) around headPivot
+    if (entry.highDetailGroup && entry.highDetailBuilt) {
+      let headAccGroup: THREE.Object3D | undefined;
+      let faceMesh: THREE.Mesh | undefined;
+      const children = entry.highDetailGroup.children;
+      for (let i = 0; i < children.length; i++) {
+        const ch = children[i];
+        if (ch.name === 'PersonHeadAccessoryGroup') {
+          headAccGroup = ch;
+        } else if (ch.name === 'PersonHeadFaceMesh' && (ch as THREE.Mesh).isMesh) {
+          faceMesh = ch as THREE.Mesh;
+        }
+      }
+      if (headAccGroup) {
+        headAccGroup.rotation.y = yaw;
+      }
+
+      // 2. Smoothly twist sculpted face+neck mesh while keeping shoulders/collarbones pinned
+      if (faceMesh) {
+        if (!entry.dynamicHeadGeo) {
+          const cloned = faceMesh.geometry.clone();
+          const posAttr = cloned.attributes.position;
+          const normAttr = cloned.attributes.normal;
+          if (posAttr && normAttr) {
+            const count = posAttr.count;
+            const basePos = new Float32Array(count * 3);
+            const baseNorm = new Float32Array(count * 3);
+            const weights = new Float32Array(count);
+            for (let vi = 0; vi < count; vi++) {
+              const x = posAttr.getX(vi);
+              const y = posAttr.getY(vi);
+              const z = posAttr.getZ(vi);
+              basePos[vi * 3] = x;
+              basePos[vi * 3 + 1] = y;
+              basePos[vi * 3 + 2] = z;
+              baseNorm[vi * 3] = normAttr.getX(vi);
+              baseNorm[vi * 3 + 1] = normAttr.getY(vi);
+              baseNorm[vi * 3 + 2] = normAttr.getZ(vi);
+              // Smooth ramp across cylindrical neck (y in [-0.082, -0.016] relative to headPivot):
+              // 0 at collarbones/trapezius, 1 from chin/jaw through entire skull & face
+              const t = Math.max(0, Math.min(1, (y - -0.082) / (-0.016 - -0.082)));
+              weights[vi] = t * t * (3 - 2 * t);
+            }
+            entry.dynamicHeadGeo = cloned;
+            entry.baseHeadPos = basePos;
+            entry.baseHeadNorm = baseNorm;
+            entry.headTwistWeights = weights;
+            faceMesh.geometry = cloned;
+          } else {
+            cloned.dispose();
+          }
+        }
+
+        if (entry.dynamicHeadGeo && entry.baseHeadPos && entry.baseHeadNorm && entry.headTwistWeights) {
+          const posAttr = entry.dynamicHeadGeo.attributes.position as THREE.BufferAttribute;
+          const normAttr = entry.dynamicHeadGeo.attributes.normal as THREE.BufferAttribute;
+          const posArr = posAttr.array as Float32Array;
+          const normArr = normAttr.array as Float32Array;
+          const basePos = entry.baseHeadPos;
+          const baseNorm = entry.baseHeadNorm;
+          const weights = entry.headTwistWeights;
+          const cosFull = Math.cos(yaw);
+          const sinFull = Math.sin(yaw);
+          const count = weights.length;
+
+          for (let vi = 0; vi < count; vi++) {
+            const w = weights[vi];
+            const i3 = vi * 3;
+            if (w <= 0) {
+              posArr[i3] = basePos[i3];
+              posArr[i3 + 1] = basePos[i3 + 1];
+              posArr[i3 + 2] = basePos[i3 + 2];
+              normArr[i3] = baseNorm[i3];
+              normArr[i3 + 1] = baseNorm[i3 + 1];
+              normArr[i3 + 2] = baseNorm[i3 + 2];
+            } else {
+              const c = w >= 1 ? cosFull : Math.cos(yaw * w);
+              const s = w >= 1 ? sinFull : Math.sin(yaw * w);
+              const bx = basePos[i3];
+              const bz = basePos[i3 + 2];
+              posArr[i3] = bx * c + bz * s;
+              posArr[i3 + 1] = basePos[i3 + 1];
+              posArr[i3 + 2] = -bx * s + bz * c;
+
+              const bnx = baseNorm[i3];
+              const bnz = baseNorm[i3 + 2];
+              normArr[i3] = bnx * c + bnz * s;
+              normArr[i3 + 1] = baseNorm[i3 + 1];
+              normArr[i3 + 2] = -bnx * s + bnz * c;
+            }
+          }
+          posAttr.needsUpdate = true;
+          normAttr.needsUpdate = true;
+        }
+      }
+    }
+
+    // 3. Rotate head/hat shadow occluders around world-space head pivot so shadows stay 1:1 synced
+    if (entry.headPivotWorld) {
+      const specs = entry.shadowSpecs;
+      if (!entry.baseHeadShadowMatrices) {
+        for (let s = 0; s < specs.length; s++) {
+          if (specs[s].isHead) {
+            if (!entry.baseHeadShadowMatrices) {
+              entry.baseHeadShadowMatrices = new Map();
+            }
+            entry.baseHeadShadowMatrices.set(s, specs[s].worldMatrix.clone());
+          }
+        }
+      }
+      if (entry.baseHeadShadowMatrices && entry.baseHeadShadowMatrices.size > 0) {
+        const px = entry.headPivotWorld.x;
+        const py = entry.headPivotWorld.y;
+        const pz = entry.headPivotWorld.z;
+        _pivotToOriginMat.makeTranslation(-px, -py, -pz);
+        _rotMat.makeRotationY(yaw);
+        _originToPivotMat.makeTranslation(px, py, pz);
+        _headTurnMat.multiplyMatrices(_originToPivotMat, _rotMat).multiply(_pivotToOriginMat);
+        for (const [idx, baseMat] of entry.baseHeadShadowMatrices.entries()) {
+          specs[idx].worldMatrix.multiplyMatrices(_headTurnMat, baseMat);
+        }
+      }
+    }
+  }
+
   function attachHighDetail(entry: StandingPersonEntry): void {
     if (entry.highDetailBuilt || !entry.highDetailGroup) return;
     peopleGen.populateHighDetailGroup(
@@ -233,6 +430,9 @@ export function createPeopleShatterSystem(
       mats.applyWireframeToObject(entry.highDetailGroup, true);
     }
     entry.highDetailBuilt = true;
+    if (Math.abs(entry.headTurnYaw) > 1e-4) {
+      applyEntryHeadYaw(entry, entry.headTurnYaw);
+    }
   }
 
   function registerPerson(person: RegisteredStandingPerson): void {
@@ -266,6 +466,13 @@ export function createPeopleShatterSystem(
       lodLevel: initLod,
       midLodBuilt,
       highDetailBuilt,
+      headTurnYaw: 0,
+      headTurnStartYaw: 0,
+      headTurnTargetYaw: 0,
+      headTurnAnimT: 1,
+      headTurnAnimDur: 0.85,
+      headTurnAnimating: false,
+      headTurnedForCurrentStill: false,
     };
     applyLodVisibility(entry, initLod);
     list.push(entry);
@@ -380,7 +587,11 @@ export function createPeopleShatterSystem(
     const list = peopleByBlock.get(blockKey);
     if (list) {
       for (let i = 0; i < list.length; i++) {
-        if (!list[i].shattered) standingCount--;
+        const e = list[i];
+        if (!e.shattered) standingCount--;
+        activeHeadTurnEntries.delete(e);
+        turnedInStillEntries.delete(e);
+        disposeDynamicHeadGeo(e);
       }
       peopleByBlock.delete(blockKey);
     }
@@ -413,6 +624,10 @@ export function createPeopleShatterSystem(
   ): number {
     entry.shattered = true;
     entry.group.visible = false;
+    entry.headTurnAnimating = false;
+    activeHeadTurnEntries.delete(entry);
+    turnedInStillEntries.delete(entry);
+    disposeDynamicHeadGeo(entry);
     standingCount = Math.max(0, standingCount - 1);
 
     // Enforce bounded cluster count (evict oldest settled cluster first)
@@ -475,6 +690,11 @@ export function createPeopleShatterSystem(
       const offZ = -lx * sinY + lz * cosY;
       const pos = new THREE.Vector3(entry.worldX + offX, entry.worldY + ly, entry.worldZ + offZ);
       const quat = baseQuat.clone();
+      if (tpl.kind === 'head' && Math.abs(entry.headTurnYaw) > 1e-4) {
+        _axis.set(0, 1, 0);
+        _deltaQuat.setFromAxisAngle(_axis, entry.headTurnYaw);
+        quat.premultiply(_deltaQuat);
+      }
 
       meshGroup.position.copy(pos);
       meshGroup.quaternion.copy(quat);
@@ -1034,8 +1254,150 @@ export function createPeopleShatterSystem(
     return ptr;
   };
 
+  function resetStillness(playerX: number, playerFootY: number, playerZ: number): void {
+    stillAnchorX = playerX;
+    stillAnchorY = playerFootY;
+    stillAnchorZ = playerZ;
+    hasStillAnchor = true;
+    playerStillTime = 0;
+    if (turnedInStillEntries.size > 0) {
+      for (const e of turnedInStillEntries) {
+        e.headTurnedForCurrentStill = false;
+      }
+      turnedInStillEntries.clear();
+    }
+  }
+
+  function updateHeadTracking(
+    dt: number,
+    playerX: number,
+    playerFootY: number,
+    playerZ: number,
+    playerCanTrigger: boolean
+  ): PersonHeadTurnEvent[] {
+    _headTurnScratch.length = 0;
+    const clampedDt = Math.min(Math.max(dt, 0), 0.1);
+
+    // 1. Track player stillness anchor and trigger nearby mannequin head turns after 5 s motionless
+    if (!playerCanTrigger || standingCount === 0) {
+      resetStillness(playerX, playerFootY, playerZ);
+    } else if (!hasStillAnchor) {
+      resetStillness(playerX, playerFootY, playerZ);
+    } else {
+      const mx = playerX - stillAnchorX;
+      const my = playerFootY - stillAnchorY;
+      const mz = playerZ - stillAnchorZ;
+      if (mx * mx + my * my + mz * mz > PLAYER_STILL_ANCHOR_RADIUS_SQ) {
+        resetStillness(playerX, playerFootY, playerZ);
+      } else {
+        playerStillTime += clampedDt;
+        if (playerStillTime >= HEAD_TURN_STILL_SECONDS) {
+          const pbx = Math.round(playerX / GRID_STEP);
+          const pbz = Math.round(playerZ / GRID_STEP);
+          for (let dx = -1; dx <= 1; dx++) {
+            for (let dz = -1; dz <= 1; dz++) {
+              const list = peopleByBlock.get(makeBlockKey(pbx + dx, pbz + dz));
+              if (!list) continue;
+              for (let i = 0; i < list.length; i++) {
+                const entry = list[i];
+                if (entry.shattered || entry.headTurnedForCurrentStill) continue;
+                if (Math.abs(playerFootY - entry.worldY) > 2.2) continue;
+
+                const toPlayerX = playerX - entry.worldX;
+                const toPlayerZ = playerZ - entry.worldZ;
+                const distSq = toPlayerX * toPlayerX + toPlayerZ * toPlayerZ;
+                if (distSq > HEAD_TURN_NEAR_DIST_SQ || distSq < 1e-4) continue;
+
+                entry.headTurnedForCurrentStill = true;
+                turnedInStillEntries.add(entry);
+
+                // Compute shortest yaw angle from mannequin's resting face direction to player, clamped to ±15°
+                const toPlayerYaw = Math.atan2(toPlayerX, toPlayerZ);
+                const restingHeadWorldYaw = entry.worldYaw + (entry.restHeadLocalYaw ?? 0);
+                let deltaYaw = toPlayerYaw - restingHeadWorldYaw;
+                while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
+                while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+                const targetYaw = THREE.MathUtils.clamp(
+                  deltaYaw,
+                  -MAX_HEAD_TURN_RAD,
+                  MAX_HEAD_TURN_RAD
+                );
+                const turnAmount = Math.abs(targetYaw - entry.headTurnYaw);
+                if (turnAmount < MIN_HEAD_TURN_DELTA_RAD) continue;
+
+                // Ensure high-detail head meshes are populated before starting the visual turn
+                if (entry.highDetailGroup && !entry.highDetailBuilt) {
+                  attachHighDetail(entry);
+                  entry.lodLevel = 0;
+                  applyLodVisibility(entry, 0);
+                }
+
+                const durationSec = 0.52 + (turnAmount / MAX_HEAD_TURN_RAD) * 0.58;
+                entry.headTurnStartYaw = entry.headTurnYaw;
+                entry.headTurnTargetYaw = targetYaw;
+                entry.headTurnAnimT = 0;
+                entry.headTurnAnimDur = durationSec;
+                entry.headTurnAnimating = true;
+                activeHeadTurnEntries.add(entry);
+
+                _headTurnScratch.push({
+                  worldX: entry.headPivotWorld ? entry.headPivotWorld.x : entry.worldX,
+                  worldY: entry.headPivotWorld ? entry.headPivotWorld.y : entry.worldY + 1.56,
+                  worldZ: entry.headPivotWorld ? entry.headPivotWorld.z : entry.worldZ,
+                  turnAngleRad: turnAmount,
+                  durationSec,
+                  dist: Math.sqrt(distSq),
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Advance active stiff-plastic mannequin head turn animations
+    if (activeHeadTurnEntries.size > 0 && clampedDt > 0) {
+      for (const entry of activeHeadTurnEntries) {
+        if (entry.shattered || !entry.headTurnAnimating) {
+          activeHeadTurnEntries.delete(entry);
+          continue;
+        }
+        entry.headTurnAnimT = Math.min(
+          1,
+          entry.headTurnAnimT + clampedDt / Math.max(0.1, entry.headTurnAnimDur)
+        );
+        const t = entry.headTurnAnimT;
+        // Smooth ease-in-out with subtle stick-slip plastic joint resistance
+        const eased = THREE.MathUtils.clamp(
+          t * t * (3 - 2 * t) + 0.026 * Math.sin(t * Math.PI * 3) * Math.sin(t * Math.PI),
+          0,
+          1
+        );
+        const curYaw = THREE.MathUtils.lerp(entry.headTurnStartYaw, entry.headTurnTargetYaw, eased);
+        applyEntryHeadYaw(entry, curYaw);
+
+        if (t >= 1) {
+          applyEntryHeadYaw(entry, entry.headTurnTargetYaw);
+          entry.headTurnAnimating = false;
+          activeHeadTurnEntries.delete(entry);
+        }
+      }
+    }
+
+    return _headTurnScratch;
+  }
+
   function dispose(): void {
+    for (const list of peopleByBlock.values()) {
+      for (let i = 0; i < list.length; i++) {
+        disposeDynamicHeadGeo(list[i]);
+      }
+    }
     peopleByBlock.clear();
+    activeHeadTurnEntries.clear();
+    turnedInStillEntries.clear();
+    hasStillAnchor = false;
+    playerStillTime = 0;
     standingCount = 0;
     for (let i = clusters.length - 1; i >= 0; i--) {
       group.remove(clusters[i].rootGroup);
@@ -1049,6 +1411,7 @@ export function createPeopleShatterSystem(
     unregisterBlock,
     setWireframe,
     updateLod,
+    updateHeadTracking,
     checkPlayerCollisions,
     update,
     hasActiveCasters,

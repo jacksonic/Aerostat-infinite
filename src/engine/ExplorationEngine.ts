@@ -7320,7 +7320,7 @@ export class ExplorationEngine {
 
     const peopleShatter = this.city.getPeopleShatterSystem();
     peopleShatter.group.visible = !insideHotel && !isolatedInBlueTunnel;
-    if (
+    const canInteractWithPeople =
       this.isExploring &&
       !this.wireframeMode &&
       !insideHotel &&
@@ -7335,8 +7335,8 @@ export class ExplorationEngine {
       !this.ridingIndustrialTrain &&
       !this.ridingCar &&
       !this.ridingTruck &&
-      !this.ridingJeep
-    ) {
+      !this.ridingJeep;
+    if (canInteractWithPeople) {
       const impacts = peopleShatter.checkPlayerCollisions(
         this.playerPos.x,
         this.playerPos.y - 1.72,
@@ -7355,6 +7355,28 @@ export class ExplorationEngine {
           const pan = horiz > 0.05 ? (dx * rightX + dz * rightZ) / horiz : 0;
           this.audio.playMannequinShatter(ev.impactSpeed, pan);
         }
+      }
+    }
+    const headTurns = peopleShatter.updateHeadTracking(
+      delta,
+      this.playerPos.x,
+      this.playerPos.y - 1.72,
+      this.playerPos.z,
+      canInteractWithPeople
+    );
+    if (headTurns.length > 0) {
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+      const maxTurnRad = THREE.MathUtils.degToRad(15);
+      for (let i = 0; i < headTurns.length; i++) {
+        const ev = headTurns[i];
+        const dx = ev.worldX - this.playerPos.x;
+        const dz = ev.worldZ - this.playerPos.z;
+        const horiz = Math.hypot(dx, dz);
+        const pan = horiz > 0.05 ? (dx * rightX + dz * rightZ) / horiz : 0;
+        const distAtten = THREE.MathUtils.clamp(1.15 - ev.dist / 8.5, 0.28, 1.0);
+        const angleFactor = 0.65 + 0.35 * Math.min(1, ev.turnAngleRad / maxTurnRad);
+        this.audio.playMannequinHeadSqueak(ev.durationSec, distAtten * angleFactor, pan);
       }
     }
     const allowColdPersonLodBuild =

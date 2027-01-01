@@ -58,6 +58,8 @@ export interface PersonShadowSpec {
   scale?: THREE.Vector3;
   /** Pre-baked transform in person-root local space (used by cached baked mannequins). */
   localMatrix?: THREE.Matrix4;
+  /** True when this occluder belongs to the rotatable head/hat hierarchy. */
+  isHead?: boolean;
 }
 
 export interface BuiltPerson {
@@ -66,15 +68,23 @@ export interface BuiltPerson {
   midLodGroup: THREE.Group;
   lodGroup: THREE.Group;
   letterOffset: THREE.Vector3;
+  /** Local-space neck/head pivot position for subtle interactive head rotation. */
+  headPivotPos: THREE.Vector3;
+  /** Resting face-forward yaw offset (radians) in person-root local space. */
+  restHeadLocalYaw: number;
   shadowSpecs: PersonShadowSpec[];
 }
 
 interface CachedPersonTemplate {
   parts: BakedStaticPart[] | null;
+  headAccessoryParts: BakedStaticPart[] | null;
+  headFacePart: BakedStaticPart | null;
   midLodParts: BakedStaticPart[] | null;
   lodParts: BakedStaticPart[];
-  shadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }>;
+  shadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4; isHead: boolean }>;
   letterOffset: THREE.Vector3;
+  headPivotPos: THREE.Vector3;
+  restHeadLocalYaw: number;
 }
 
 interface PoseConfig {
@@ -3396,6 +3406,8 @@ export function createPeopleGenerator(
     vb: number
   ): {
     root: THREE.Group;
+    headPivot: THREE.Group;
+    posedHeadMesh: THREE.Mesh;
     pose: PoseConfig;
     rawSpecs: PersonShadowSpec[];
     tmpPoseGeos: THREE.BufferGeometry[];
@@ -4900,13 +4912,17 @@ export function createPeopleGenerator(
       }
     }
 
-    return { root, pose, rawSpecs, tmpPoseGeos };
+    return { root, headPivot, posedHeadMesh, pose, rawSpecs, tmpPoseGeos };
   }
 
   function bakeShadowSpecsFromRaw(
     rawSpecs: PersonShadowSpec[]
-  ): Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }> {
-    const bakedShadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }> = [];
+  ): Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4; isHead: boolean }> {
+    const bakedShadowSpecs: Array<{
+      template: OccluderTemplate;
+      localMatrix: THREE.Matrix4;
+      isHead: boolean;
+    }> = [];
     for (let s = 0; s < rawSpecs.length; s++) {
       const spec = rawSpecs[s];
       if (spec.rot) {
@@ -4921,9 +4937,91 @@ export function createPeopleGenerator(
       }
       _offsetMat.compose(spec.offset, _quat, _scale);
       const localMatrix = new THREE.Matrix4().multiplyMatrices(spec.parent.matrixWorld, _offsetMat);
-      bakedShadowSpecs.push({ template: spec.template, localMatrix });
+      bakedShadowSpecs.push({
+        template: spec.template,
+        localMatrix,
+        isHead: resolveMeshPieceKind(spec.parent) === 'head',
+      });
     }
     return bakedShadowSpecs;
+  }
+
+  /**
+   * Bakes a filtered subset of meshes into material-merged geometries in `root` space,
+   * optionally recentering vertices around `originShift` (e.g., `headPivotPos`).
+   */
+  function bakeMeshListToParts(
+    meshes: THREE.Mesh[],
+    invRoot: THREE.Matrix4,
+    originShift: THREE.Vector3 | null
+  ): BakedStaticPart[] {
+    if (meshes.length === 0) return [];
+    const shiftMat = originShift
+      ? new THREE.Matrix4().makeTranslation(-originShift.x, -originShift.y, -originShift.z)
+      : null;
+    const relMat = new THREE.Matrix4();
+    const finalMat = new THREE.Matrix4();
+    const matBuckets = new Map<
+      THREE.Material,
+      { mat: THREE.Material; renderOrder: number; geos: THREE.BufferGeometry[] }
+    >();
+
+    for (let i = 0; i < meshes.length; i++) {
+      const mesh = meshes[i];
+      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (!mat) continue;
+      let bucket = matBuckets.get(mat);
+      if (!bucket) {
+        bucket = { mat, renderOrder: mesh.renderOrder, geos: [] };
+        matBuckets.set(mat, bucket);
+      }
+      const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      if (!g.attributes.normal) {
+        g.computeVertexNormals();
+      }
+      if (!g.attributes.uv) {
+        g.setAttribute(
+          'uv',
+          new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)
+        );
+      }
+      for (const attrName of Object.keys(g.attributes)) {
+        if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+          g.deleteAttribute(attrName);
+        }
+      }
+      relMat.multiplyMatrices(invRoot, mesh.matrixWorld);
+      if (shiftMat) {
+        finalMat.multiplyMatrices(shiftMat, relMat);
+        g.applyMatrix4(finalMat);
+      } else {
+        g.applyMatrix4(relMat);
+      }
+      bucket.geos.push(g);
+    }
+
+    const parts: BakedStaticPart[] = [];
+    for (const bucket of matBuckets.values()) {
+      if (bucket.geos.length === 0) continue;
+      let finalGeo: THREE.BufferGeometry;
+      if (bucket.geos.length === 1) {
+        finalGeo = regGeo(bucket.geos[0]);
+      } else {
+        const merged = mergeGeometries(bucket.geos, false);
+        for (let j = 0; j < bucket.geos.length; j++) bucket.geos[j].dispose();
+        if (!merged) continue;
+        finalGeo = regGeo(merged);
+      }
+      finalGeo.computeBoundingBox();
+      finalGeo.computeBoundingSphere();
+      parts.push({
+        geo: finalGeo,
+        mat: bucket.mat,
+        renderOrder: bucket.renderOrder,
+        receiveShadow: true,
+      });
+    }
+    return parts;
   }
 
   /**
@@ -4943,14 +5041,18 @@ export function createPeopleGenerator(
     const existing = cache.get(cacheKey);
     if (existing) return existing;
 
-    const { lodParts, shadowSpecs } = buildLodParts(style, poseNum, vb);
+    const { lodParts, shadowSpecs, headPivotPos } = buildLodParts(style, poseNum, vb);
     const pose = POSES[poseNum];
     const template: CachedPersonTemplate = {
       parts: null,
+      headAccessoryParts: null,
+      headFacePart: null,
       midLodParts: null,
       lodParts,
       shadowSpecs,
       letterOffset: new THREE.Vector3(...pose.letterOffset),
+      headPivotPos,
+      restHeadLocalYaw: pose.torsoTwistY + pose.headRot[1],
     };
     cache.set(cacheKey, template);
     return template;
@@ -4973,16 +5075,43 @@ export function createPeopleGenerator(
     style: PersonStyle,
     poseIdx: number,
     variantBucket: number
-  ): BakedStaticPart[] {
+  ): CachedPersonTemplate {
     const tpl = getOrBuildLodTemplate(style, poseIdx, variantBucket);
-    if (tpl.parts) return tpl.parts;
+    if (tpl.parts) return tpl;
     const poseNum = ((poseIdx % POSES.length) + POSES.length) % POSES.length;
     const vb = ((variantBucket % 4) + 4) % 4;
-    const { root, rawSpecs, tmpPoseGeos } = assembleMannequin(style, poseNum, vb);
-    tpl.parts = bakeGroupToParts(root, regGeo);
+    const { root, headPivot, posedHeadMesh, rawSpecs, tmpPoseGeos } = assembleMannequin(
+      style,
+      poseNum,
+      vb
+    );
+    root.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const headPivotPos = new THREE.Vector3()
+      .setFromMatrixPosition(headPivot.matrixWorld)
+      .applyMatrix4(invRoot);
+
+    const bodyMeshes: THREE.Mesh[] = [];
+    const headAccMeshes: THREE.Mesh[] = [];
+    root.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      if (mesh === posedHeadMesh) return;
+      if (resolveMeshPieceKind(mesh) === 'head') {
+        headAccMeshes.push(mesh);
+      } else {
+        bodyMeshes.push(mesh);
+      }
+    });
+
+    tpl.headPivotPos.copy(headPivotPos);
+    tpl.parts = bakeMeshListToParts(bodyMeshes, invRoot, null);
+    tpl.headAccessoryParts = bakeMeshListToParts(headAccMeshes, invRoot, headPivotPos);
+    const faceBaked = bakeMeshListToParts([posedHeadMesh], invRoot, headPivotPos);
+    tpl.headFacePart = faceBaked.length > 0 ? faceBaked[0] : null;
     tpl.shadowSpecs = bakeShadowSpecsFromRaw(rawSpecs);
     for (let i = 0; i < tmpPoseGeos.length; i++) tmpPoseGeos[i].dispose();
-    return tpl.parts;
+    return tpl;
   }
 
   /**
@@ -5916,7 +6045,8 @@ export function createPeopleGenerator(
     vb: number
   ): {
     lodParts: BakedStaticPart[];
-    shadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4 }>;
+    shadowSpecs: Array<{ template: OccluderTemplate; localMatrix: THREE.Matrix4; isHead: boolean }>;
+    headPivotPos: THREE.Vector3;
   } {
     const pose = POSES[poseNum];
     const root = new THREE.Group();
@@ -5924,6 +6054,7 @@ export function createPeopleGenerator(
     root.add(bodyRoot);
     const torsoPivot = new THREE.Group();
     const headPivot = new THREE.Group();
+    headPivot.userData.pieceKind = 'head' as PersonPieceKind;
     const tmpGeos: THREE.BufferGeometry[] = [];
     const rawSpecs: PersonShadowSpec[] = [];
 
@@ -6282,10 +6413,11 @@ export function createPeopleGenerator(
       root.updateMatrixWorld(true);
     }
 
+    const headPivotPos = new THREE.Vector3().setFromMatrixPosition(headPivot.matrixWorld);
     const shadowSpecs = bakeShadowSpecsFromRaw(rawSpecs);
     const lodParts = bakeGroupToParts(root, regGeo);
     for (let i = 0; i < tmpGeos.length; i++) tmpGeos[i].dispose();
-    return { lodParts, shadowSpecs };
+    return { lodParts, shadowSpecs, headPivotPos };
   }
 
   const PIECE_MASS: Record<PersonPieceKind, number> = {
@@ -6510,6 +6642,30 @@ export function createPeopleGenerator(
     appendBakedPartsToGroup(targetGroup, parts);
   }
 
+  function populateHighDetailFromTemplate(
+    targetGroup: THREE.Group,
+    tpl: CachedPersonTemplate
+  ): void {
+    if (!tpl.parts) return;
+    appendBakedPartsToGroup(targetGroup, tpl.parts);
+
+    if (tpl.headAccessoryParts && tpl.headAccessoryParts.length > 0) {
+      const headAccGroup = new THREE.Group();
+      headAccGroup.name = 'PersonHeadAccessoryGroup';
+      headAccGroup.position.copy(tpl.headPivotPos);
+      appendBakedPartsToGroup(headAccGroup, tpl.headAccessoryParts);
+      targetGroup.add(headAccGroup);
+    }
+
+    if (tpl.headFacePart) {
+      const faceMesh = new THREE.Mesh(tpl.headFacePart.geo, tpl.headFacePart.mat);
+      faceMesh.name = 'PersonHeadFaceMesh';
+      faceMesh.receiveShadow = true;
+      faceMesh.position.copy(tpl.headPivotPos);
+      targetGroup.add(faceMesh);
+    }
+  }
+
   function populateHighDetailGroup(
     targetGroup: THREE.Group,
     style: PersonStyle,
@@ -6517,8 +6673,8 @@ export function createPeopleGenerator(
     variantSeed: number
   ): void {
     if (targetGroup.children.length > 0) return;
-    const parts = ensureHighDetailParts(style, poseIdx, Math.abs(variantSeed) % 4);
-    appendBakedPartsToGroup(targetGroup, parts);
+    const tpl = ensureHighDetailParts(style, poseIdx, Math.abs(variantSeed) % 4);
+    populateHighDetailFromTemplate(targetGroup, tpl);
   }
 
   function buildPerson(
@@ -6537,14 +6693,14 @@ export function createPeopleGenerator(
     appendBakedPartsToGroup(lodGroup, tpl.lodParts);
 
     if (!lazyLod) {
-      appendBakedPartsToGroup(highDetailGroup, ensureHighDetailParts(style, poseIdx, vb));
+      populateHighDetailFromTemplate(highDetailGroup, ensureHighDetailParts(style, poseIdx, vb));
       appendBakedPartsToGroup(midLodGroup, ensureMidLodParts(style, poseIdx, vb));
       midLodGroup.visible = false;
       lodGroup.visible = false;
     } else {
       // Populate already-cached finer tiers for free; leave cold tiers empty for throttled upgrades
       if (tpl.parts) {
-        appendBakedPartsToGroup(highDetailGroup, tpl.parts);
+        populateHighDetailFromTemplate(highDetailGroup, tpl);
       }
       if (tpl.midLodParts) {
         appendBakedPartsToGroup(midLodGroup, tpl.midLodParts);
@@ -6561,6 +6717,7 @@ export function createPeopleGenerator(
       template: s.template,
       offset: new THREE.Vector3(),
       localMatrix: s.localMatrix,
+      isHead: s.isHead,
     }));
 
     return {
@@ -6569,6 +6726,8 @@ export function createPeopleGenerator(
       midLodGroup,
       lodGroup,
       letterOffset: tpl.letterOffset.clone(),
+      headPivotPos: tpl.headPivotPos.clone(),
+      restHeadLocalYaw: tpl.restHeadLocalYaw,
       shadowSpecs,
     };
   }

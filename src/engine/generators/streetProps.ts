@@ -48,6 +48,7 @@ import {
   populateVintageCarBody,
 } from './vintageCar';
 import {
+  BuiltPerson,
   PersonShadowSpec,
   PersonStyle,
   PersonZone,
@@ -55,7 +56,7 @@ import {
 } from './people';
 import { PeopleShatterSystem, createPeopleShatterSystem } from '../peopleShatter';
 
-export type { PersonShadowSpec, PersonStyle, PersonZone };
+export type { BuiltPerson, PersonShadowSpec, PersonStyle, PersonZone };
 
 export interface StreetCrowdOptions {
   /** Override city zone wardrobe selection (defaults to getCityZone(bx, bz)). */
@@ -102,14 +103,7 @@ export interface StreetPropsGenerator {
     style: PersonStyle,
     poseIdx: number,
     variantSeed: number
-  ) => {
-    group: THREE.Group;
-    highDetailGroup: THREE.Group;
-    midLodGroup: THREE.Group;
-    lodGroup: THREE.Group;
-    letterOffset: THREE.Vector3;
-    shadowSpecs: PersonShadowSpec[];
-  };
+  ) => BuiltPerson;
   buildArtifactProp: (
     template: StoryArtifactTemplate,
     instanceId: string,
@@ -1196,14 +1190,7 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
     poseIdx: number,
     variantSeed: number,
     lazyLod = false
-  ): {
-    group: THREE.Group;
-    highDetailGroup: THREE.Group;
-    midLodGroup: THREE.Group;
-    lodGroup: THREE.Group;
-    letterOffset: THREE.Vector3;
-    shadowSpecs: PersonShadowSpec[];
-  } {
+  ): BuiltPerson {
     return peopleGen.buildPerson(style, poseIdx, variantSeed, lazyLod);
   }
 
@@ -1501,7 +1488,11 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
       _poseBlockObj.updateMatrixWorld(true);
       built.group.updateMatrixWorld(true);
 
-      const worldShadowSpecs: Array<{ template: PersonShadowSpec['template']; worldMatrix: THREE.Matrix4 }> = [];
+      const worldShadowSpecs: Array<{
+        template: PersonShadowSpec['template'];
+        worldMatrix: THREE.Matrix4;
+        isHead?: boolean;
+      }> = [];
       for (let s = 0; s < built.shadowSpecs.length; s++) {
         const spec = built.shadowSpecs[s];
         if (spec.localMatrix) {
@@ -1528,8 +1519,14 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         worldShadowSpecs.push({
           template: spec.template,
           worldMatrix: worldMat,
+          isHead: spec.isHead,
         });
       }
+
+      const headPivotWorld = built.headPivotPos
+        .clone()
+        .applyMatrix4(built.group.matrixWorld)
+        .applyMatrix4(_poseBlockObj.matrixWorld);
 
       peopleShatter.registerPerson({
         bx,
@@ -1538,6 +1535,8 @@ export function createStreetPropsGenerator(ctx: CityBuilderContext): StreetProps
         worldY: sy,
         worldZ,
         worldYaw,
+        headPivotWorld,
+        restHeadLocalYaw: built.restHeadLocalYaw,
         style,
         poseIdx,
         variantSeed,
