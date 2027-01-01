@@ -335,7 +335,7 @@ export function createMannequinFaceTextures(feminine: boolean): {
   }
 
   // Luminous soft-focus porcelain center glow (forehead ivory, soft rose nose tip, delicate chin sheen)
-  drawRadial(ctx, size, 0, 0.72, 0.48, 0.15, 'rgba(255, 249, 240, 0.16)', 'rgba(255, 249, 240, 0.0)');
+  drawRadial(ctx, size, 0, 0.68, 0.44, 0.11, 'rgba(255, 249, 240, 0.15)', 'rgba(255, 249, 240, 0.0)');
   drawRadial(ctx, size, 0, lm.noseTipYN, 0.115, 0.046, feminine ? 'rgba(212, 134, 126, 0.12)' : 'rgba(192, 128, 114, 0.09)', 'rgba(212, 134, 126, 0.0)');
   if (!feminine) {
     // Very subtle clean-shaven cool-warm balance along masculine lower jaw

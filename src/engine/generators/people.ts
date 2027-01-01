@@ -221,6 +221,73 @@ function gaussian(x: number, center: number, width: number): number {
 // ============================================================================
 
 /**
+ * Welds vertex normals across duplicated UV-seam vertices (e.g. theta = 0 and theta = 2π on
+ * lofted tubes, deformed cylinders, and deformed spheres) when their face normals agree
+ * (`dot >= minDot`), preserving sharp cap corners while eliminating cylindrical lighting seams.
+ */
+function stitchSmoothSeamNormals(geo: THREE.BufferGeometry, minDot = 0.35): void {
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  if (!pos || !norm) return;
+
+  const buckets = new Map<string, number[]>();
+  const q = 5000; // 0.2 mm quantization
+  for (let i = 0; i < pos.count; i++) {
+    const key = `${Math.round(pos.getX(i) * q)},${Math.round(pos.getY(i) * q)},${Math.round(pos.getZ(i) * q)}`;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [i];
+      buckets.set(key, list);
+    } else {
+      list.push(i);
+    }
+  }
+
+  const origX = new Float32Array(pos.count);
+  const origY = new Float32Array(pos.count);
+  const origZ = new Float32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    origX[i] = norm.getX(i);
+    origY[i] = norm.getY(i);
+    origZ[i] = norm.getZ(i);
+  }
+
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    for (let a = 0; a < list.length; a++) {
+      const ia = list[a];
+      const ax = origX[ia];
+      const ay = origY[ia];
+      const az = origZ[ia];
+      let sx = ax;
+      let sy = ay;
+      let sz = az;
+      let merged = false;
+      for (let b = 0; b < list.length; b++) {
+        if (a === b) continue;
+        const ib = list[b];
+        const bx = origX[ib];
+        const by = origY[ib];
+        const bz = origZ[ib];
+        if (ax * bx + ay * by + az * bz >= minDot) {
+          sx += bx;
+          sy += by;
+          sz += bz;
+          merged = true;
+        }
+      }
+      if (merged) {
+        const len = Math.hypot(sx, sy, sz);
+        if (len > 1e-6) {
+          norm.setXYZ(ia, sx / len, sy / len, sz / len);
+        }
+      }
+    }
+  }
+  norm.needsUpdate = true;
+}
+
+/**
  * Sweeps a closed, watertight, strictly CCW-outward sculpted tube along a 3D Catmull-Rom
  * spline using twist-free parallel-transport (Bishop) frames.
  *
@@ -399,6 +466,7 @@ function loftClosedSplineTube(
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -425,18 +493,18 @@ function buildSculptedPosedArmMeshes(
   lowDetail = false
 ): THREE.BufferGeometry[] {
   const created: THREE.BufferGeometry[] = [];
-  // Smooth 3-point curved anatomical shoulder arch (eliminates abrupt 90-deg arm-root kink & armpit pinch!)
-  const shoulderInner = shoulderPos.clone();
-  shoulderInner.x -= side * (feminine ? 0.056 : 0.068);
-  shoulderInner.y -= feminine ? 0.01 : 0.012;
-  shoulderInner.z -= 0.004;
+  // Smooth low-curvature shoulder arch aligned with the posed upper-arm axis so the spline
+  // radius of curvature always stays well above the arm tube radius (zero armpit ring fold-over!)
+  const upperDir = elbowPos.clone().sub(shoulderPos).normalize();
+  const shoulderCrest = shoulderPos.clone().addScaledVector(upperDir, -0.022);
+  shoulderCrest.x -= side * (feminine ? 0.01 : 0.013);
 
-  const shoulderCrest = shoulderPos.clone();
-  shoulderCrest.x -= side * (feminine ? 0.014 : 0.018);
-  shoulderCrest.y += feminine ? 0.011 : 0.014;
+  const shoulderInner = shoulderCrest.clone().addScaledVector(upperDir, -0.046);
+  shoulderInner.x -= side * (feminine ? 0.024 : 0.032);
+  shoulderInner.z -= 0.003;
 
-  const deltoidDrop = shoulderPos.clone().lerp(elbowPos, 0.22);
-  deltoidDrop.x += side * (feminine ? 0.011 : 0.015);
+  const deltoidDrop = shoulderPos.clone().lerp(elbowPos, 0.28);
+  deltoidDrop.x += side * (feminine ? 0.008 : 0.011);
   deltoidDrop.z -= 0.002;
 
   // Steer forearm wrist collar along the posed hand axis (eliminates wrist kink & twist pinch!)
@@ -444,7 +512,7 @@ function buildSculptedPosedArmMeshes(
   const wristBlendDir = foreDir.clone().lerp(handDownDir, 0.72).normalize();
   const wristAnchor = wristPos.clone().addScaledVector(wristBlendDir, 0.015);
 
-  const upperMid = shoulderPos.clone().lerp(elbowPos, 0.56);
+  const upperMid = shoulderPos.clone().lerp(elbowPos, 0.58);
   const foreMid = elbowPos.clone().lerp(wristPos, 0.46);
   upperMid.x += side * (feminine ? 0.006 : 0.009);
   const pts = [shoulderInner, shoulderCrest, deltoidDrop, upperMid, elbowPos, foreMid, wristPos, wristAnchor];
@@ -459,21 +527,21 @@ function buildSculptedPosedArmMeshes(
       rx = THREE.MathUtils.lerp(0.062, 0.036, Math.pow(t, 0.86)) * (feminine ? 0.84 : 1.05);
       rz = rx * (0.96 + 0.08 * gaussian(t, 0.52, 0.16));
       // Full, crisp 1930s roped tailored sleevehead seating cleanly into the jacket armhole
-      const headCap = gaussian(t, 0.11, 0.095);
+      const headCap = gaussian(t, 0.14, 0.095);
       rx += headCap * (feminine ? 0.007 : 0.011);
       rz += headCap * (feminine ? 0.008 : 0.012);
-      if (t < 0.09) {
-        const k = smoothstep(0, 0.09, t);
-        rx *= 0.88 + 0.12 * k;
-        rz *= 0.86 + 0.14 * k;
+      if (t < 0.14) {
+        const k = smoothstep(0, 0.14, t);
+        rx *= 0.58 + 0.42 * k;
+        rz *= 0.58 + 0.42 * k;
       }
       return [rx, rz];
     }
 
     // Anatomical arm muscle landmarks: broad 3-head deltoid dome -> V-insertion -> bicep/tricep -> elbow -> forearm -> wrist
-    const deltoidDome = gaussian(t, 0.11, 0.095) * 0.018 * s;
-    const deltoidTaper = gaussian(t, 0.24, 0.075) * 0.0055 * s;
-    const puff = isPuffSleeve ? gaussian(t, 0.17, 0.125) * 0.026 : 0;
+    const deltoidDome = gaussian(t, 0.14, 0.095) * 0.018 * s;
+    const deltoidTaper = gaussian(t, 0.25, 0.075) * 0.0055 * s;
+    const puff = isPuffSleeve ? gaussian(t, 0.19, 0.125) * 0.026 : 0;
     const bicep = gaussian(t, 0.36, 0.12) * 0.0058 * s;
     const elbow = gaussian(t, 0.53, 0.068) * 0.0026 * s;
     const brachio = gaussian(t, 0.66, 0.115) * 0.0068 * s;
@@ -488,10 +556,10 @@ function buildSculptedPosedArmMeshes(
       bicep +
       elbow +
       brachio;
-    if (t < 0.08) {
-      const k = smoothstep(0, 0.08, t);
-      rx *= 0.88 + 0.12 * k;
-      rz *= 0.86 + 0.14 * k;
+    if (t < 0.14) {
+      const k = smoothstep(0, 0.14, t);
+      rx *= 0.58 + 0.42 * k;
+      rz *= 0.58 + 0.42 * k;
     }
     // At the wrist end (t > 0.86), match the sculpted hand's exact oval wrist collar!
     if (t > 0.86) {
@@ -1088,20 +1156,22 @@ function createSculptedHairWithWavesGeo(
     const uy = pos.getY(i);
     const uz = pos.getZ(i);
 
-    const scaleX = style === 'mens' ? 0.088 : style === 'marcel' ? 0.083 : 0.081;
+    const scaleX = style === 'mens' ? 0.089 : style === 'marcel' ? 0.084 : 0.082;
     const scaleY = style === 'mens' ? 0.118 : 0.114;
-    const scaleZ = style === 'mens' ? 0.114 : style === 'marcel' ? 0.108 : 0.105;
+    const scaleZ = style === 'mens' ? 0.117 : style === 'marcel' ? 0.111 : 0.109;
 
     let x = ux * scaleX;
     let y = uy * scaleY;
     let z = uz * scaleZ;
 
-    // Carve clean natural hairline around classical forehead (yN ≈ 0.84), temples & full face
-    const hairlineY = style === 'mens' ? 0.56 : 0.58;
-    if (uz > 0.05 && uy < hairlineY + 0.12) {
-      const cut = smoothstep(0.05, 0.42, uz) * smoothstep(hairlineY + 0.12, hairlineY - 0.16, uy);
-      z -= 0.052 * cut;
-      x *= 1.0 - 0.18 * cut;
+    // Carve natural lowered hairline (yN ≈ 0.72–0.74, ~20–29 mm above brows) framing forehead & temples
+    const hairlineY = style === 'mens' ? 0.4 : style === 'marcel' ? 0.37 : 0.39;
+    if (uz > 0.08 && uy < hairlineY + 0.12) {
+      const poleClear = smoothstep(-0.82, -0.35, uy);
+      const cut =
+        smoothstep(0.08, 0.44, uz) * smoothstep(hairlineY + 0.12, hairlineY - 0.14, uy) * poleClear;
+      z -= 0.052 * cut * uz;
+      x *= 1.0 - 0.16 * cut;
     }
 
     if (style === 'marcel') {
@@ -1111,11 +1181,12 @@ function createSculptedHairWithWavesGeo(
       x += Math.sign(ux) * ripple;
       z += ripple * 0.55;
       if (uy < -0.15) {
-        const drop = smoothstep(-0.15, -0.82, uy) * smoothstep(0.38, -0.2, uz);
-        y -= 0.022 * drop;
+        const poleFade = smoothstep(-1.0, -0.55, uy);
+        const drop = smoothstep(-0.15, -0.65, uy) * smoothstep(0.38, -0.2, uz) * poleFade;
+        y -= 0.015 * drop;
         const tuck = smoothstep(-0.55, -0.95, uy);
-        x *= 1.0 + 0.09 * drop - 0.2 * tuck;
-        z -= 0.012 * drop;
+        x *= 1.0 + 0.08 * drop - 0.2 * tuck;
+        z -= 0.009 * drop;
       }
       const partLift = gaussian(ux, -0.28, 0.34) * smoothstep(0.35, 0.9, uy);
       y += 0.009 * partLift;
@@ -1144,6 +1215,7 @@ function createSculptedHairWithWavesGeo(
     pos.setXYZ(i, x, y, z);
   }
   base.computeVertexNormals();
+  stitchSmoothSeamNormals(base);
   tmpGeos.push(base);
   g.add(new THREE.Mesh(base, mat));
 
@@ -1180,23 +1252,23 @@ function createSculptedHairWithWavesGeo(
   };
 
   if (style === 'marcel') {
-    // Swept side-part bang wave across upper forehead
+    // Swept side-part bang wave draping gracefully across the lowered forehead hairline
     addLock(
       [
-        new THREE.Vector3(-0.045, 0.105, 0.055),
-        new THREE.Vector3(0.015, 0.095, 0.085),
-        new THREE.Vector3(0.068, 0.062, 0.068),
-        new THREE.Vector3(0.092, 0.01, 0.028),
+        new THREE.Vector3(-0.046, 0.084, 0.072),
+        new THREE.Vector3(0.015, 0.072, 0.095),
+        new THREE.Vector3(0.068, 0.048, 0.076),
+        new THREE.Vector3(0.092, 0.006, 0.034),
       ],
-      0.018,
-      0.011
+      0.019,
+      0.012
     );
     // Cascading Marcel S-wave side curls hugging cheeks & tucked under jaw
     for (const side of [-1, 1] as const) {
       addLock(
         [
-          new THREE.Vector3(side * 0.072, 0.068, 0.042),
-          new THREE.Vector3(side * 0.094, 0.02, 0.016),
+          new THREE.Vector3(side * 0.072, 0.064, 0.052),
+          new THREE.Vector3(side * 0.094, 0.018, 0.02),
           new THREE.Vector3(side * 0.088, -0.036, 0.028),
           new THREE.Vector3(side * 0.068, -0.084, -0.008),
           new THREE.Vector3(side * 0.032, -0.096, -0.058),
@@ -1216,17 +1288,17 @@ function createSculptedHairWithWavesGeo(
       );
     }
   } else if (style === 'bun') {
-    // Swept side temple hair bands flowing cleanly back into a coiled helical chignon bun!
+    // Swept side temple hair bands flowing cleanly from the lowered hairline into a coiled helical chignon bun!
     for (const side of [-1, 1] as const) {
       addLock(
         [
-          new THREE.Vector3(side * 0.045, 0.085, 0.055),
-          new THREE.Vector3(side * 0.086, 0.036, 0.015),
+          new THREE.Vector3(side * 0.042, 0.07, 0.072),
+          new THREE.Vector3(side * 0.085, 0.032, 0.024),
           new THREE.Vector3(side * 0.078, -0.012, -0.052),
           new THREE.Vector3(side * 0.028, -0.028, -0.104),
         ],
-        0.017,
-        0.012
+        0.018,
+        0.013
       );
     }
     // Coiled helical braid spiral forming the sculpted chignon bun at the nape
@@ -1244,25 +1316,25 @@ function createSculptedHairWithWavesGeo(
     }
     addLock(coilPts, 0.019, 0.016, 14);
   } else {
-    // Gentleman's sculpted pomade sweep wave on top-left, right temple flow & natural sideburns
+    // Gentleman's sculpted pomade sweep wave framing the lowered hairline, right temple flow & natural sideburns
     addLock(
       [
-        new THREE.Vector3(-0.032, 0.11, 0.052),
-        new THREE.Vector3(0.025, 0.116, 0.068),
-        new THREE.Vector3(0.074, 0.094, 0.036),
-        new THREE.Vector3(0.088, 0.048, -0.028),
+        new THREE.Vector3(-0.034, 0.092, 0.068),
+        new THREE.Vector3(0.024, 0.096, 0.084),
+        new THREE.Vector3(0.074, 0.078, 0.05),
+        new THREE.Vector3(0.088, 0.042, -0.022),
       ],
-      0.018,
-      0.012
+      0.019,
+      0.013
     );
     addLock(
       [
-        new THREE.Vector3(-0.056, 0.094, 0.032),
-        new THREE.Vector3(-0.082, 0.062, 0.008),
-        new THREE.Vector3(-0.084, 0.018, -0.042),
+        new THREE.Vector3(-0.054, 0.082, 0.052),
+        new THREE.Vector3(-0.082, 0.054, 0.018),
+        new THREE.Vector3(-0.084, 0.016, -0.04),
       ],
-      0.014,
-      0.01
+      0.015,
+      0.011
     );
     // Crisp sculpted sideburns framing temples just ahead of ears
     for (const side of [-1, 1] as const) {
@@ -1393,6 +1465,7 @@ function createSculptedFeminineBodiceGeo(
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -1482,6 +1555,7 @@ function createSculptedDecolletageGeo(
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -1543,6 +1617,7 @@ function createSculptedSkirtGeo(
     pos.setXYZ(i, x, py + hemWave, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -1669,6 +1744,7 @@ function createSculptedMensTorsoGeo(
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -1730,6 +1806,7 @@ function createSculptedMensPelvisGeo(segsR = 22, segsH = 10): THREE.BufferGeomet
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -1761,6 +1838,7 @@ function createBodyHuggingBandGeo(
     pos.setXYZ(i, ux * (rx + flatR), flatY, uz * (rz + flatR));
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -1808,6 +1886,7 @@ function createCurvedChestPanelGeo(
     pos.setXYZ(i, px, py, pz - curveBack);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -1886,6 +1965,7 @@ function createExtrudedLapelGeo(side: 1 | -1, isPeak: boolean): THREE.BufferGeom
     pos.setXYZ(i, px, py, pz - curveBack);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -1967,6 +2047,7 @@ function createSculptedNecktieGeo(): THREE.BufferGeometry {
     pos.setZ(i, pos.getZ(i) + chestCurve);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2152,6 +2233,7 @@ function createTuxedoShirtFrontGeo(): THREE.BufferGeometry {
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2183,6 +2265,7 @@ function createPleatedCummerbundGeo(): THREE.BufferGeometry {
     pos.setXYZ(i, ux * rx * r, y, uz * rz * r);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2223,6 +2306,7 @@ function createEveningWaistcoatGeo(): THREE.BufferGeometry {
     pos.setXYZ(i, px, py, pz - curveBack);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2348,31 +2432,41 @@ function createSculptedCountryApronGeo(): THREE.BufferGeometry {
       indices.push(ai, ci, bi, ai, di, ci);
     }
   }
-  // Stitch perimeter edges watertight
+  // Stitch perimeter edges watertight with dedicated rim vertices so front/back shell normals never bleed across the 8 mm edge
+  const posArr: number[] = Array.from(positions);
+  const uvArr: number[] = Array.from(uvs);
+  const pushRimQuad = (i0: number, i1: number, i2: number, i3: number) => {
+    const base = posArr.length / 3;
+    for (const src of [i0, i1, i2, i3]) {
+      posArr.push(positions[src * 3], positions[src * 3 + 1], positions[src * 3 + 2]);
+      uvArr.push(uvs[src * 2], uvs[src * 2 + 1]);
+    }
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
   for (let i = 0; i < Nu; i++) {
     // Bottom hem (j = 0)
     const a = i;
     const b = i + 1;
-    indices.push(a, faceVerts + b, b, a, faceVerts + a, faceVerts + b);
+    pushRimQuad(a, faceVerts + a, faceVerts + b, b);
     // Top waist (j = Nv)
     const ta = Nv * cols + i;
     const tb = Nv * cols + i + 1;
-    indices.push(ta, tb, faceVerts + tb, ta, faceVerts + tb, faceVerts + ta);
+    pushRimQuad(ta, tb, faceVerts + tb, faceVerts + ta);
   }
   for (let j = 0; j < Nv; j++) {
     // Left edge (i = 0)
     const la = j * cols;
     const lb = (j + 1) * cols;
-    indices.push(la, lb, faceVerts + lb, la, faceVerts + lb, faceVerts + la);
+    pushRimQuad(la, lb, faceVerts + lb, faceVerts + la);
     // Right edge (i = Nu)
     const ra = j * cols + Nu;
     const rb = (j + 1) * cols + Nu;
-    indices.push(ra, faceVerts + rb, rb, ra, faceVerts + ra, faceVerts + rb);
+    pushRimQuad(ra, faceVerts + ra, faceVerts + rb, rb);
   }
 
   const clothGeo = new THREE.BufferGeometry();
-  clothGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  clothGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  clothGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(posArr), 3));
+  clothGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvArr), 2));
   clothGeo.setIndex(indices);
   clothGeo.computeVertexNormals();
   tmpGeos.push(clothGeo);
@@ -2388,18 +2482,28 @@ function createSculptedCountryApronGeo(): THREE.BufferGeometry {
   g.add(band);
 
   for (const side of [-1, 1] as const) {
-    // Curved ribbon bow loop at lower back
+    // Curved ribbon bow loop at lower back (open loop arc & tapered ribbon cross-section to prevent self-folding)
     const loopPts = [
-      new THREE.Vector3(0, 0.985, -0.108),
-      new THREE.Vector3(side * 0.048, 1.01, -0.142),
-      new THREE.Vector3(side * 0.068, 0.975, -0.148),
-      new THREE.Vector3(side * 0.036, 0.955, -0.125),
-      new THREE.Vector3(0, 0.982, -0.108),
+      new THREE.Vector3(side * 0.006, 0.992, -0.114),
+      new THREE.Vector3(side * 0.052, 1.018, -0.148),
+      new THREE.Vector3(side * 0.074, 0.982, -0.158),
+      new THREE.Vector3(side * 0.044, 0.952, -0.136),
+      new THREE.Vector3(side * 0.006, 0.976, -0.114),
     ];
-    const loopGeo = loftClosedSplineTube(loopPts, 8, 6, () => [0.008, 0.019], {
-      capBulgeStart: 0.1,
-      capBulgeEnd: 0.1,
-    });
+    const loopGeo = loftClosedSplineTube(
+      loopPts,
+      10,
+      6,
+      (t) => {
+        const taper = 0.55 + 0.45 * Math.sin(t * Math.PI);
+        return [0.006 * taper, 0.011 * taper];
+      },
+      {
+        refNormal: new THREE.Vector3(0, 0, 1),
+        capBulgeStart: 0.1,
+        capBulgeEnd: 0.1,
+      }
+    );
     tmpGeos.push(loopGeo);
     g.add(new THREE.Mesh(loopGeo, mat));
 
@@ -2584,6 +2688,7 @@ function createSculptedTopHatCrownGeo(): THREE.BufferGeometry {
     pos.setXYZ(i, (px / r) * rx * r, py, (pz / r) * rz * r);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2610,6 +2715,7 @@ function createPinchedHatCrownGeo(pinched: boolean): THREE.BufferGeometry {
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2641,6 +2747,7 @@ function createSculptedHatBrimGeo(
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2663,6 +2770,7 @@ function createSculptedBeretGeo(): THREE.BufferGeometry {
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2702,6 +2810,7 @@ function createSculptedHardHatGeo(): THREE.BufferGeometry {
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2729,6 +2838,7 @@ function createSculptedWatchCapGeo(): THREE.BufferGeometry {
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2755,6 +2865,7 @@ function createSculptedKerchiefWrapGeo(): THREE.BufferGeometry {
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2798,6 +2909,7 @@ function createSculptedFoundryApronGeo(feminine: boolean): THREE.BufferGeometry 
     pos.setXYZ(i, x, py, z);
   }
   geo.computeVertexNormals();
+  stitchSmoothSeamNormals(geo);
   return geo;
 }
 
@@ -2840,6 +2952,7 @@ function createSculptedLunchboxDomeGeo(): THREE.BufferGeometry {
     if (y < 0) pos.setY(i, y * 0.08);
   }
   closed.computeVertexNormals();
+  stitchSmoothSeamNormals(closed);
   return closed;
 }
 
@@ -2876,40 +2989,39 @@ export function createPeopleGenerator(
   mats: MaterialLibrary,
   regGeo: <T extends THREE.BufferGeometry>(g: T) => T
 ): PeopleGenerator {
-  // Watertight CCW outward shadow occluder templates matching all articulated parts & accessories
+  // Watertight CCW outward shadow occluder templates inscribed strictly inside their visual parts
+  // so every body part, garment, hat, and prop casts full shadows without self-shadowing its lit side!
   const unitOctPrismOccluder = createClosedPrismOccluderTemplate(0.5, 0.5, 1.0, 8);
-  // Inscribed anatomically tapered head shadow occluder (wider at cranium, narrower at jaw)
-  // so it casts full head shadows without ever protruding in front of the face to self-shadow it!
   const personHeadOccluder = createClosedPrismOccluderTemplate(0.056, 0.044, 0.148, 8);
-  const clocheHatOccluder = createClosedPrismOccluderTemplate(0.165, 0.18, 0.085, 10);
-  const topHatBrimOccluder = createClosedPrismOccluderTemplate(0.132, 0.132, 0.022, 10);
-  const topHatCrownOccluder = createClosedPrismOccluderTemplate(0.094, 0.086, 0.165, 10);
-  const fedoraBrimOccluder = createClosedPrismOccluderTemplate(0.172, 0.172, 0.024, 10);
-  const fedoraCrownOccluder = createClosedPrismOccluderTemplate(0.1, 0.104, 0.118, 10);
-  const strawBrimOccluder = createClosedPrismOccluderTemplate(0.245, 0.245, 0.024, 10);
-  const strawCrownOccluder = createClosedPrismOccluderTemplate(0.11, 0.115, 0.11, 10);
-  const beretOccluder = createClosedPrismOccluderTemplate(0.145, 0.125, 0.065, 10);
-  const hardHatOccluder = createClosedPrismOccluderTemplate(0.115, 0.148, 0.11, 10);
-  const watchCapOccluder = createClosedPrismOccluderTemplate(0.096, 0.112, 0.098, 10);
+  const clocheHatOccluder = createClosedPrismOccluderTemplate(0.102, 0.135, 0.066, 10);
+  const topHatBrimOccluder = createClosedPrismOccluderTemplate(0.106, 0.106, 0.01, 10);
+  const topHatCrownOccluder = createClosedPrismOccluderTemplate(0.07, 0.066, 0.146, 10);
+  const fedoraBrimOccluder = createClosedPrismOccluderTemplate(0.14, 0.14, 0.01, 10);
+  const fedoraCrownOccluder = createClosedPrismOccluderTemplate(0.076, 0.082, 0.1, 10);
+  const strawBrimOccluder = createClosedPrismOccluderTemplate(0.165, 0.165, 0.008, 10);
+  const strawCrownOccluder = createClosedPrismOccluderTemplate(0.082, 0.094, 0.09, 10);
+  const beretOccluder = createClosedPrismOccluderTemplate(0.102, 0.092, 0.042, 10);
+  const hardHatOccluder = createClosedPrismOccluderTemplate(0.09, 0.115, 0.09, 10);
+  const watchCapOccluder = createClosedPrismOccluderTemplate(0.08, 0.09, 0.08, 10);
 
-  const gownSkirtOccluder = createClosedPrismOccluderTemplate(0.145, 0.31, 1.03, 10);
-  const midtownSkirtOccluder = createClosedPrismOccluderTemplate(0.138, 0.26, 0.68, 10);
-  const countrySkirtOccluder = createClosedPrismOccluderTemplate(0.145, 0.29, 0.78, 10);
-  const overcoatSkirtOccluder = createClosedPrismOccluderTemplate(0.175, 0.255, 0.64, 10);
-  const gownBodiceOccluder = createClosedPrismOccluderTemplate(0.175, 0.145, 0.44, 8);
-  const tuxTorsoOccluder = createClosedPrismOccluderTemplate(0.205, 0.165, 0.58, 8);
-  const tuxWaistOccluder = createClosedPrismOccluderTemplate(0.165, 0.182, 0.24, 8);
+  const gownSkirtOccluder = createClosedPrismOccluderTemplate(0.108, 0.24, 0.98, 10);
+  const midtownSkirtOccluder = createClosedPrismOccluderTemplate(0.112, 0.205, 0.64, 10);
+  const countrySkirtOccluder = createClosedPrismOccluderTemplate(0.116, 0.225, 0.74, 10);
+  const overcoatSkirtOccluder = createClosedPrismOccluderTemplate(0.152, 0.208, 0.58, 10);
+  const gownBodiceOccluder = createClosedPrismOccluderTemplate(0.136, 0.102, 0.36, 8);
+  const tuxTorsoOccluder = createClosedPrismOccluderTemplate(0.172, 0.138, 0.5, 8);
+  const tuxWaistOccluder = createClosedPrismOccluderTemplate(0.142, 0.148, 0.2, 8);
 
-  const upperArmF_Occ = createClosedPrismOccluderTemplate(0.042, 0.036, 0.27, 6);
-  const forearmF_Occ = createClosedPrismOccluderTemplate(0.036, 0.028, 0.26, 6);
-  const upperArmM_Occ = createClosedPrismOccluderTemplate(0.052, 0.044, 0.29, 6);
-  const forearmM_Occ = createClosedPrismOccluderTemplate(0.044, 0.036, 0.28, 6);
-  const legPrismOccluder = createClosedPrismOccluderTemplate(0.068, 0.056, 0.43, 6);
-  const shinPrismOccluder = createClosedPrismOccluderTemplate(0.056, 0.042, 0.43, 6);
-  const calfFOccluder = createClosedPrismOccluderTemplate(0.046, 0.034, 0.42, 6);
-  const canePrismOccluder = createClosedPrismOccluderTemplate(0.02, 0.018, 0.88, 6);
-  const staffPrismOccluder = createClosedPrismOccluderTemplate(0.022, 0.02, 1.32, 6);
-  const basketOccluder = createClosedPrismOccluderTemplate(0.135, 0.105, 0.22, 8);
+  const upperArmF_Occ = createClosedPrismOccluderTemplate(0.032, 0.026, 0.24, 6);
+  const forearmF_Occ = createClosedPrismOccluderTemplate(0.024, 0.019, 0.23, 6);
+  const upperArmM_Occ = createClosedPrismOccluderTemplate(0.04, 0.034, 0.26, 6);
+  const forearmM_Occ = createClosedPrismOccluderTemplate(0.031, 0.025, 0.25, 6);
+  const legPrismOccluder = createClosedPrismOccluderTemplate(0.055, 0.045, 0.4, 6);
+  const shinPrismOccluder = createClosedPrismOccluderTemplate(0.043, 0.035, 0.4, 6);
+  const calfFOccluder = createClosedPrismOccluderTemplate(0.032, 0.022, 0.39, 6);
+  const canePrismOccluder = createClosedPrismOccluderTemplate(0.0075, 0.007, 0.78, 6);
+  const staffPrismOccluder = createClosedPrismOccluderTemplate(0.013, 0.011, 1.28, 6);
+  const basketOccluder = createClosedPrismOccluderTemplate(0.116, 0.084, 0.172, 8);
 
   // Non-primitive sculpted continuous Head + Face + Jaw + Neck/Trapezius/Clavicle & sculpted anatomical Ears
   const headFemGeo = regGeo(createSculptedMannequinHeadGeo(true));
@@ -3210,7 +3322,7 @@ export function createPeopleGenerator(
         parent: boxG,
         template: UNIT_BOX_OCCLUDER,
         offset: new THREE.Vector3(0, -0.17, 0),
-        scale: new THREE.Vector3(0.14, 0.19, 0.34),
+        scale: new THREE.Vector3(0.12, 0.165, 0.3),
       });
     } else if (propIdx === 2) {
       // Foreman/inspector clipboard + rolled blueprint scroll
@@ -3247,7 +3359,7 @@ export function createPeopleGenerator(
         parent: lunchG,
         template: UNIT_BOX_OCCLUDER,
         offset: new THREE.Vector3(0, -0.15, 0),
-        scale: new THREE.Vector3(0.12, 0.19, 0.24),
+        scale: new THREE.Vector3(0.105, 0.165, 0.21),
       });
     }
   }
@@ -3467,8 +3579,18 @@ export function createPeopleGenerator(
       }
 
       rawSpecs.push(
-        { parent: bodyRoot, template: gownSkirtOccluder, offset: new THREE.Vector3(0, 0.52, 0) },
-        { parent: torsoPivot, template: gownBodiceOccluder, offset: new THREE.Vector3(0, 0.21, 0) },
+        {
+          parent: bodyRoot,
+          template: gownSkirtOccluder,
+          offset: new THREE.Vector3(0, 0.52, 0),
+          scale: new THREE.Vector3(1.0, 1.0, 0.74),
+        },
+        {
+          parent: torsoPivot,
+          template: gownBodiceOccluder,
+          offset: new THREE.Vector3(0, 0.19, 0),
+          scale: new THREE.Vector3(1.0, 1.0, 0.66),
+        },
         {
           parent: headPivot,
           template: personHeadOccluder,
@@ -3539,7 +3661,7 @@ export function createPeopleGenerator(
             parent: sPivot,
             template: UNIT_BOX_OCCLUDER,
             offset: new THREE.Vector3(0, -0.39, 0.045),
-            scale: new THREE.Vector3(0.085, 0.068, 0.2),
+            scale: new THREE.Vector3(0.072, 0.058, 0.17),
           }
         );
       }
@@ -3669,7 +3791,7 @@ export function createPeopleGenerator(
               parent: bagG,
               template: UNIT_BOX_OCCLUDER,
               offset: new THREE.Vector3(0, -0.145, 0),
-              scale: new THREE.Vector3(0.24, 0.18, 0.08),
+              scale: new THREE.Vector3(0.21, 0.155, 0.068),
             });
           } else if (vb % 2 === 0) {
             const baskG = new THREE.Group();
@@ -3705,8 +3827,14 @@ export function createPeopleGenerator(
           parent: bodyRoot,
           template: isMidtown ? midtownSkirtOccluder : countrySkirtOccluder,
           offset: new THREE.Vector3(0, isMidtown ? 0.68 : 0.62, 0),
+          scale: new THREE.Vector3(1.0, 1.0, 0.7),
         },
-        { parent: torsoPivot, template: gownBodiceOccluder, offset: new THREE.Vector3(0, 0.21, 0) },
+        {
+          parent: torsoPivot,
+          template: gownBodiceOccluder,
+          offset: new THREE.Vector3(0, 0.19, 0),
+          scale: new THREE.Vector3(1.0, 1.0, 0.66),
+        },
         {
           parent: headPivot,
           template: personHeadOccluder,
@@ -3771,7 +3899,7 @@ export function createPeopleGenerator(
             parent: sPivot,
             template: UNIT_BOX_OCCLUDER,
             offset: new THREE.Vector3(0, -0.39, 0.048),
-            scale: new THREE.Vector3(0.09, 0.068, 0.21),
+            scale: new THREE.Vector3(0.076, 0.058, 0.18),
           }
         );
       }
@@ -3919,8 +4047,16 @@ export function createPeopleGenerator(
           parent: bodyRoot,
           template: wearsTrousers ? tuxWaistOccluder : midtownSkirtOccluder,
           offset: new THREE.Vector3(0, wearsTrousers ? 0.89 : 0.68, 0),
+          scale: wearsTrousers
+            ? new THREE.Vector3(0.9, 0.94, 0.62)
+            : new THREE.Vector3(1.0, 1.0, 0.7),
         },
-        { parent: torsoPivot, template: gownBodiceOccluder, offset: new THREE.Vector3(0, 0.21, 0) },
+        {
+          parent: torsoPivot,
+          template: gownBodiceOccluder,
+          offset: new THREE.Vector3(0, 0.19, 0),
+          scale: new THREE.Vector3(1.0, 1.0, 0.66),
+        },
         {
           parent: headPivot,
           template: personHeadOccluder,
@@ -3983,7 +4119,7 @@ export function createPeopleGenerator(
             parent: sPivot,
             template: UNIT_BOX_OCCLUDER,
             offset: new THREE.Vector3(0, -0.405, 0.055),
-            scale: new THREE.Vector3(0.098, 0.072, 0.235),
+            scale: new THREE.Vector3(0.082, 0.062, 0.2),
           }
         );
       }
@@ -4149,13 +4285,13 @@ export function createPeopleGenerator(
           parent: bodyRoot,
           template: tuxWaistOccluder,
           offset: new THREE.Vector3(0, 0.9, 0),
-          scale: new THREE.Vector3(1.08, 1.0, 0.74),
+          scale: new THREE.Vector3(1.0, 1.0, 0.66),
         },
         {
           parent: torsoPivot,
           template: tuxTorsoOccluder,
           offset: new THREE.Vector3(0, 0.22, 0),
-          scale: new THREE.Vector3(1.06, 1.0, 0.72),
+          scale: new THREE.Vector3(1.0, 1.0, 0.64),
         },
         {
           parent: headPivot,
@@ -4232,7 +4368,7 @@ export function createPeopleGenerator(
             parent: sPivot,
             template: UNIT_BOX_OCCLUDER,
             offset: new THREE.Vector3(0, -0.405, 0.055),
-            scale: new THREE.Vector3(0.095, 0.068, 0.23),
+            scale: new THREE.Vector3(0.08, 0.058, 0.195),
           }
         );
       }
@@ -4563,7 +4699,7 @@ export function createPeopleGenerator(
             parent: caseG,
             template: UNIT_BOX_OCCLUDER,
             offset: new THREE.Vector3(0, -0.21, 0),
-            scale: new THREE.Vector3(0.09, 0.28, 0.38),
+            scale: new THREE.Vector3(0.078, 0.25, 0.34),
           });
         } else if (isMidtown && side === 1 && vb === 3) {
           const paper = new THREE.Mesh(newspaperGeo, mats.letterParchment);
@@ -4617,13 +4753,13 @@ export function createPeopleGenerator(
           parent: bodyRoot,
           template: isOvercoat ? overcoatSkirtOccluder : tuxWaistOccluder,
           offset: new THREE.Vector3(0, isOvercoat ? 0.78 : 0.9, 0),
-          scale: isOvercoat ? new THREE.Vector3(1.0, 1.0, 0.82) : new THREE.Vector3(1.08, 1.0, 0.74),
+          scale: isOvercoat ? new THREE.Vector3(1.0, 1.0, 0.68) : new THREE.Vector3(1.0, 1.0, 0.66),
         },
         {
           parent: torsoPivot,
           template: tuxTorsoOccluder,
           offset: new THREE.Vector3(0, 0.22, 0),
-          scale: new THREE.Vector3(1.06, 1.0, 0.72),
+          scale: new THREE.Vector3(1.0, 1.0, 0.64),
         },
         {
           parent: headPivot,
@@ -5916,7 +6052,7 @@ export function createPeopleGenerator(
         parent: bodyRoot,
         template: gownSkirtOccluder,
         offset: new THREE.Vector3(0, 0.52, 0),
-        scale: new THREE.Vector3(1.0, 1.0, 0.82),
+        scale: new THREE.Vector3(1.0, 1.0, 0.74),
       });
     } else {
       if (wearsSkirt) {
@@ -5928,7 +6064,7 @@ export function createPeopleGenerator(
           parent: bodyRoot,
           template: style === 'country_woman' ? countrySkirtOccluder : midtownSkirtOccluder,
           offset: new THREE.Vector3(0, 0.69, 0),
-          scale: new THREE.Vector3(1.0, 1.0, 0.78),
+          scale: new THREE.Vector3(1.0, 1.0, 0.7),
         });
       } else {
         const pelv = new THREE.Mesh(lodPelvisGeo, lowerMat);
@@ -5939,7 +6075,7 @@ export function createPeopleGenerator(
           parent: bodyRoot,
           template: tuxWaistOccluder,
           offset: new THREE.Vector3(0, 0.91, 0),
-          scale: new THREE.Vector3(isFeminine ? 0.92 : 1.0, 1.0, 0.76),
+          scale: new THREE.Vector3(isFeminine ? 0.9 : 1.0, 1.0, isFeminine ? 0.62 : 0.66),
         });
       }
       const legScale = !isFeminine || (style === 'industrial_woman' && vb !== 2) ? 1.0 : 0.65;
@@ -6001,8 +6137,8 @@ export function createPeopleGenerator(
         : isFeminine
           ? gownBodiceOccluder
           : tuxTorsoOccluder,
-      offset: new THREE.Vector3(0, isOvercoat ? 0.16 : isFeminine ? 0.22 : 0.28, 0),
-      scale: new THREE.Vector3(1.0, 1.0, 0.72),
+      offset: new THREE.Vector3(0, isOvercoat ? 0.16 : isFeminine ? 0.19 : 0.24, 0),
+      scale: new THREE.Vector3(1.0, 1.0, isOvercoat ? 0.68 : isFeminine ? 0.66 : 0.64),
     });
 
     // Low-poly posed arms (6-sided, 2 segments per arm)
@@ -6063,8 +6199,8 @@ export function createPeopleGenerator(
     );
 
     const hairCap = new THREE.Mesh(lodHairCapGeo, hairMat);
-    hairCap.position.set(0, isFeminine ? 0.1 : 0.105, -0.022);
-    hairCap.scale.set(0.96, 1.04, 1.08);
+    hairCap.position.set(0, isFeminine ? 0.094 : 0.1, -0.015);
+    hairCap.scale.set(0.98, 1.04, 1.12);
     headPivot.add(hairCap);
 
     // Style-accurate hat silhouette
@@ -6313,8 +6449,8 @@ export function createPeopleGenerator(
 
       const isLimb = kind === 'armL' || kind === 'armR' || kind === 'legL' || kind === 'legR';
       const isProp = kind === 'prop';
-      const xzScale = isProp ? 0.75 : isLimb ? 0.62 : 0.84;
-      const yScale = isProp ? 0.94 : isLimb ? 0.86 : 0.9;
+      const xzScale = isProp ? 0.64 : isLimb ? 0.54 : 0.66;
+      const yScale = isProp ? 0.86 : isLimb ? 0.8 : 0.8;
       const occluder = isProp ? UNIT_BOX_OCCLUDER : unitOctPrismOccluder;
       const occluderScale = new THREE.Vector3(
         Math.max(0.032, size.x * xzScale),
