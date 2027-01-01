@@ -837,11 +837,40 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     }
   };
 
+  const pushExtrudedProfileMesh = (
+    targetGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    shape: THREE.Shape,
+    width: number,
+    lx: number,
+    baseY: number,
+    lz: number,
+    yaw: number,
+    mat: THREE.Material,
+    uvRef = 6
+  ) => {
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: false, curveSegments: 1 });
+    geo.translate(0, 0, -width * 0.5);
+    const uvAttr = geo.attributes.uv;
+    if (uvAttr && uvRef > 0) {
+      for (let i = 0; i < uvAttr.count; i++) {
+        uvAttr.setXY(i, uvAttr.getX(i) / uvRef, uvAttr.getY(i) / uvRef);
+      }
+      uvAttr.needsUpdate = true;
+    }
+    tmpGeos.push(geo);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(lx, baseY, lz);
+    mesh.rotation.y = yaw;
+    mesh.receiveShadow = true;
+    targetGroup.add(mesh);
+  };
+
   /**
-   * Sweeps a 6-segment quarter-ellipse Art Deco volute scroll curve rising from (radiusOut, 0)
-   * horizontally up to (0, riseH) vertically along unit direction (dirX, dirZ), accented by a proud gilded rib.
+   * Solid curved Art Deco buttress grounded flat on a horizontal ledge/deck at y = baseY and
+   * anchored cleanly into a vertical wall behind (x <= 0) along unit direction (dirX, dirZ).
    */
-  const emitDecoScrollCurve = (
+  const emitDecoGroundedButtress = (
     targetGroup: THREE.Group,
     tmpGeos: THREE.BufferGeometry[],
     casters: StaticShadowCaster[],
@@ -855,71 +884,144 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     radiusOut: number,
     riseH: number,
     width: number,
-    thick: number,
     mat: THREE.Material,
     trimMat: THREE.Material | null,
     castShadow = true
   ) => {
-    const steps = 6;
     const yaw = Math.atan2(-dirZ, dirX);
-    for (let i = 0; i < steps; i++) {
-      const a0 = (i / steps) * (Math.PI * 0.5);
-      const a1 = ((i + 1) / steps) * (Math.PI * 0.5);
-      // Quarter-ellipse curving smoothly inward from outer toe (r = radiusOut, y = 0) up into shaft (r = 0, y = riseH)
-      const r0 = radiusOut * Math.cos(a0);
-      const y0 = riseH * Math.sin(a0);
-      const r1 = radiusOut * Math.cos(a1);
-      const y1 = riseH * Math.sin(a1);
-      const rM = (r0 + r1) * 0.5;
-      const yM = (y0 + y1) * 0.5;
-      const dr = r1 - r0;
-      const dy = y1 - y0;
-      const segLen = Math.hypot(dr, dy) + 0.08;
-      const pitch = Math.atan2(dy, dr);
+    const embed = 0.14;
+    const steps = 10;
 
-      emitDecoBox(
-        targetGroup,
-        tmpGeos,
-        casters,
-        blockCx,
-        blockCz,
-        baseLx + dirX * rM,
-        baseY + yM,
-        baseLz + dirZ * rM,
-        segLen,
-        thick,
-        width,
-        mat,
-        0,
-        yaw,
-        pitch,
-        castShadow,
-        6
-      );
-      if (trimMat) {
-        const outOff = thick * 0.44;
-        const stepLen = Math.max(0.01, Math.hypot(dr, dy));
-        const nR = dy / stepLen;
-        const nY = -dr / stepLen;
-        emitDecoBox(
-          targetGroup,
-          tmpGeos,
-          casters,
-          blockCx,
-          blockCz,
-          baseLx + dirX * (rM + nR * outOff),
-          baseY + yM + nY * outOff,
-          baseLz + dirZ * (rM + nR * outOff),
-          segLen,
-          thick * 0.28,
-          width * 0.46,
-          trimMat,
-          0,
-          yaw,
-          pitch,
-          false,
-          4
-        );
+    // Closed CCW 2D buttress polygon: flat bottom on ledge, smooth quarter-ellipse up into wall, solid back inside wall
+    const bodyShape = new THREE.Shape();
+    bodyShape.moveTo(-embed, 0);
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * (Math.PI * 0.5);
+      bodyShape.lineTo(radiusOut * Math.cos(a), riseH * Math.sin(a));
+    }
+    bodyShape.lineTo(-embed, riseH);
+    bodyShape.closePath();
+    pushExtrudedProfileMesh(targetGroup, tmpGeos, bodyShape, width, baseLx, baseY, baseLz, yaw, mat, 6);
+
+    if (trimMat) {
+      const trimShape = new THREE.Shape();
+      const outPad = 0.045;
+      const inDepth = 0.12;
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * (Math.PI * 0.5);
+        const r = radiusOut * Math.cos(a) + Math.cos(a) * outPad;
+        const y = Math.max(0, riseH * Math.sin(a) + Math.sin(a) * outPad);
+        if (i === 0) trimShape.moveTo(r, y);
+        else trimShape.lineTo(r, y);
+      }
+      for (let i = steps; i >= 0; i--) {
+        const a = (i / steps) * (Math.PI * 0.5);
+        const r = Math.max(-embed * 0.5, radiusOut * Math.cos(a) - Math.cos(a) * inDepth);
+        const y = Math.max(0, riseH * Math.sin(a) - Math.sin(a) * inDepth);
+        trimShape.lineTo(r, y);
+      }
+      trimShape.closePath();
+      pushExtrudedProfileMesh(targetGroup, tmpGeos, trimShape, width * 0.44, baseLx, baseY, baseLz, yaw, trimMat, 4);
+    }
+
+    if (castShadow) {
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      for (const [f0, f1] of [
+        [0.0, 0.45],
+        [0.42, 0.88],
+      ] as const) {
+        const aMid = ((f0 + f1) * 0.5) * (Math.PI * 0.5);
+        const rSpan = Math.max(0.14, radiusOut * Math.cos(aMid) + 0.06);
+        const hSpan = (f1 - f0) * riseH;
+        const yMid = baseY + (f0 + f1) * 0.5 * riseH;
+        const rCenter = rSpan * 0.5 - 0.04;
+        _decoPos.set(blockCx + baseLx + dirX * rCenter, yMid, blockCz + baseLz + dirZ * rCenter);
+        _decoScale.set(rSpan, hSpan, width);
+        _decoMat4.compose(_decoPos, q, _decoScale);
+        casters.push({ template: UNIT_BOX_OCCLUDER, matrix: _decoMat4.clone() });
+      }
+    }
+  };
+
+  /**
+   * Streamlined solid Art Deco wall-mounted curved fin (used when there is no horizontal wall underneath):
+   * emerges smoothly out of the vertical tower wall at baseY, swells horizontally to maxOut, and curves
+   * cleanly back into the wall at baseY + finH — zero floating horizontal toes!
+   */
+  const emitDecoCurvedFin = (
+    targetGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    casters: StaticShadowCaster[],
+    blockCx: number,
+    blockCz: number,
+    baseLx: number,
+    baseY: number,
+    baseLz: number,
+    dirX: number,
+    dirZ: number,
+    maxOut: number,
+    finH: number,
+    width: number,
+    mat: THREE.Material,
+    trimMat: THREE.Material | null,
+    castShadow = true
+  ) => {
+    const yaw = Math.atan2(-dirZ, dirX);
+    const embed = 0.18;
+    const steps = 12;
+    const evalFinOut = (t: number): number => {
+      const s = Math.sin(t * Math.PI);
+      if (s <= 1e-5) return 0;
+      return maxOut * Math.pow(s, 0.72) * (1.0 + 0.18 * Math.cos(t * Math.PI));
+    };
+
+    // Closed CCW 2D streamlined fin polygon: starts inside wall at bottom, curves out & back into wall at top
+    const finShape = new THREE.Shape();
+    finShape.moveTo(-embed, 0);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      finShape.lineTo(evalFinOut(t), t * finH);
+    }
+    finShape.lineTo(-embed, finH);
+    finShape.closePath();
+    pushExtrudedProfileMesh(targetGroup, tmpGeos, finShape, width, baseLx, baseY, baseLz, yaw, mat, 6);
+
+    if (trimMat) {
+      const trimShape = new THREE.Shape();
+      const outPad = 0.045;
+      const inDepth = 0.11;
+      for (let i = 0; i <= steps; i++) {
+        const t = 0.03 + (i / steps) * 0.94;
+        const rx = evalFinOut(t) + outPad;
+        const ry = t * finH;
+        if (i === 0) trimShape.moveTo(rx, ry);
+        else trimShape.lineTo(rx, ry);
+      }
+      for (let i = steps; i >= 0; i--) {
+        const t = 0.03 + (i / steps) * 0.94;
+        trimShape.lineTo(Math.max(-embed * 0.5, evalFinOut(t) - inDepth), t * finH);
+      }
+      trimShape.closePath();
+      pushExtrudedProfileMesh(targetGroup, tmpGeos, trimShape, width * 0.44, baseLx, baseY, baseLz, yaw, trimMat, 4);
+    }
+
+    if (castShadow) {
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      for (const [t0, t1] of [
+        [0.10, 0.40],
+        [0.38, 0.68],
+        [0.65, 0.90],
+      ] as const) {
+        const tM = (t0 + t1) * 0.5;
+        const rOut = evalFinOut(tM);
+        const rSpan = Math.max(0.14, rOut + 0.08);
+        const hSpan = (t1 - t0) * finH;
+        const yMid = baseY + tM * finH;
+        const rCenter = rSpan * 0.5 - 0.06;
+        _decoPos.set(blockCx + baseLx + dirX * rCenter, yMid, blockCz + baseLz + dirZ * rCenter);
+        _decoScale.set(rSpan, hSpan, width);
+        _decoMat4.compose(_decoPos, q, _decoScale);
+        casters.push({ template: UNIT_BOX_OCCLUDER, matrix: _decoMat4.clone() });
       }
     }
   };
@@ -2383,14 +2485,14 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
 
           if (isShorelineOceanTower) {
             // SPECIAL OCEAN-SIDE SHORELINE BRIDGE TOWERS (sz = 1, south side facing the harbor mouth & ocean!):
-            // Fluted limestone cylinder, sweeping ocean-facing Art Deco scroll curves, frosted lantern drum,
+            // Fluted limestone cylinder, sweeping ocean-facing Art Deco curved fins, frosted lantern drum,
             // and a heroic sculpted Winged Guardian statue gazing south over the ocean!
             const shaftBaseY = podiumTopY + 0.48;
             // Lower octagonal granite & limestone transition collar
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, shaftBaseY + 0.55, tz, 0.84, 0.96, 1.10, mats.limestone, 12, true);
-            // Sweeping Art Deco volute scroll curves flowing outward toward the ocean (+Z) & canal (canalDirX)
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, shaftBaseY + 0.05, tz + 0.58, 0, 1, 1.35, 3.05, 0.44, 0.38, mats.limestone, decoGildedMat, true);
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.58, shaftBaseY + 0.05, tz, canalDirX, 0, 1.25, 2.85, 0.42, 0.36, mats.limestone, decoGildedMat, true);
+            // Streamlined Art Deco curved fins emerging cleanly from the fluted shaft and curving back in below the crown
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, shaftBaseY + 0.55, tz + 0.72, 0, 1, 0.72, 4.20, 0.40, mats.limestone, decoGildedMat, true);
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.72, shaftBaseY + 0.55, tz, canalDirX, 0, 0.64, 3.95, 0.38, mats.limestone, decoGildedMat, true);
             // Tall fluted cylindrical limestone tower shaft
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, shaftBaseY + 3.20, tz, 0.68, 0.78, 4.40, mats.limestone, 12, true);
             // 4 dark-granite vertical shadow-flutes & 2 gilded brass chevron speed-rings
@@ -2447,7 +2549,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
               false
             );
           } else if (canalVariant === 0) {
-            // VARIANT 0: Stepped Ziggurat Sunburst Spire with Sweeping Deco Curves
+            // VARIANT 0: Stepped Ziggurat Sunburst Spire with Streamlined Deco Fins
             const base = podiumTopY + 0.48;
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.55, tz, 1.46, 3.10, 1.46, mats.limestone, 0, 0, 0, true, 6);
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 3.15, tz, 1.54, 0.16, 1.54, decoGildedMat, 0, 0, 0, false, 4);
@@ -2462,9 +2564,9 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             ] as const) {
               emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + fx, base + 1.70, tz + fz, wS, 2.40, dS, decoFrostedGlassMat, 0, 0, 0, false, 4);
             }
-            // Twin sweeping Art Deco scroll buttresses (canalward & outer flank)
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.56, base + 0.05, tz, canalDirX, 0, 1.12, 2.55, 0.36, 0.32, mats.limestone, decoGildedMat, true);
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.05, tz + sideDirZ * 0.56, 0, sideDirZ, 1.12, 2.55, 0.36, 0.32, mats.limestone, decoGildedMat, true);
+            // Twin streamlined Art Deco fins curving out from the ziggurat shaft and back in cleanly
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.72, base + 0.25, tz, canalDirX, 0, 0.58, 2.70, 0.34, mats.limestone, decoGildedMat, true);
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.25, tz + sideDirZ * 0.72, 0, sideDirZ, 0.58, 2.70, 0.34, mats.limestone, decoGildedMat, true);
             // Glowing sunburst lantern tier + tiered gilded spire needle
             lanternY = base + 5.95;
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.74, 1.12, 0.74, decoFrostedGlassMat, 0, 0, 0, false, 4);
@@ -2481,8 +2583,8 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             for (const ang of [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75]) {
               emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + Math.cos(ang) * 0.70, base + 2.25, tz + Math.sin(ang) * 0.70, 0.14, 4.10, 0.14, decoDarkGraniteMat, 0, ang, 0, false, 4);
             }
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.54, base + 0.05, tz, canalDirX, 0, 1.05, 2.40, 0.34, 0.30, mats.limestone, decoGildedMat, true);
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.05, tz + sideDirZ * 0.54, 0, sideDirZ, 1.05, 2.40, 0.34, 0.30, mats.limestone, decoGildedMat, true);
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.70, base + 0.35, tz, canalDirX, 0, 0.58, 3.70, 0.32, mats.limestone, decoGildedMat, true);
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.35, tz + sideDirZ * 0.70, 0, sideDirZ, 0.58, 3.70, 0.32, mats.limestone, decoGildedMat, true);
             // Glowing frosted lantern collar
             lanternY = base + 5.05;
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.56, 0.56, 1.04, decoFrostedGlassMat, 12, false);
@@ -2508,11 +2610,11 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             const base = podiumTopY + 0.48;
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 2.65, tz, 0.48, 0.78, 5.30, mats.limestone, 8, true, Math.PI / 8);
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.85, tz, 0.84, 0.90, 1.70, decoDarkGraniteMat, 8, true, Math.PI / 8);
-            // Dramatic curved Deco aerodynamic wing-fins along canal & outer flanks, plus elevated upper crown fins
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.52, base + 0.15, tz, canalDirX, 0, 1.25, 3.30, 0.34, 0.30, mats.limestone, decoGildedMat, true);
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.15, tz + sideDirZ * 0.52, 0, sideDirZ, 1.25, 3.30, 0.34, 0.30, mats.limestone, decoGildedMat, true);
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx - canalDirX * 0.48, base + 1.80, tz, -canalDirX, 0, 0.85, 2.30, 0.28, 0.26, decoDarkGraniteMat, decoGildedMat, true);
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 2.10, tz - sideDirZ * 0.44, 0, -sideDirZ, 0.62, 2.00, 0.26, 0.24, decoDarkGraniteMat, decoGildedMat, true);
+            // 4 sculpted aerodynamic Art Deco curved fins swelling out and tapering back into the octagonal shaft
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.66, base + 0.35, tz, canalDirX, 0, 0.72, 4.35, 0.32, mats.limestone, decoGildedMat, true);
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.35, tz + sideDirZ * 0.66, 0, sideDirZ, 0.72, 4.35, 0.32, mats.limestone, decoGildedMat, true);
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx - canalDirX * 0.56, base + 1.80, tz, -canalDirX, 0, 0.52, 2.75, 0.28, decoDarkGraniteMat, decoGildedMat, true);
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.95, tz - sideDirZ * 0.54, 0, -sideDirZ, 0.42, 2.60, 0.26, decoDarkGraniteMat, decoGildedMat, true);
             // Tall luminous frosted beacon lantern + scalloped gilded brazier finial
             lanternY = base + 6.05;
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.46, 0.52, 1.48, decoFrostedGlassMat, 8, false, Math.PI / 8);
@@ -2525,8 +2627,8 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.65, tz, 1.46, 2.60, 0.34, decoDarkGraniteMat, 0, 0, 0, false, 4);
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 1.65, tz, 0.34, 2.60, 1.46, decoDarkGraniteMat, 0, 0, 0, false, 4);
             emitDecoBox(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 3.40, tz, 1.54, 0.24, 1.54, decoGildedMat, 0, 0, 0, true, 4);
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.54, base + 0.05, tz, canalDirX, 0, 1.08, 2.50, 0.36, 0.30, mats.limestone, decoGildedMat, true);
-            emitDecoScrollCurve(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.05, tz + sideDirZ * 0.54, 0, sideDirZ, 1.08, 2.50, 0.36, 0.30, mats.limestone, decoGildedMat, true);
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx + canalDirX * 0.69, base + 0.25, tz, canalDirX, 0, 0.58, 2.90, 0.34, mats.limestone, decoGildedMat, true);
+            emitDecoCurvedFin(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, base + 0.25, tz + sideDirZ * 0.69, 0, sideDirZ, 0.58, 2.90, 0.34, mats.limestone, decoGildedMat, true);
             // Open 4-pier Art Deco lantern arcade framing glowing frosted glass core
             lanternY = base + 4.45;
             emitDecoCyl(targetGroup, tmpGeos, casters, blockCx, blockCz, tx, lanternY, tz, 0.44, 0.44, 1.72, decoFrostedGlassMat, 10, false);
@@ -2913,21 +3015,20 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       for (const flankSign of [-1, 1] as const) {
         addBox(pierX + flankSign * (pierHalfW + 0.04), -0.35, pierMidZ, 0.12, 0.24, pierStraightLen, decoGildedMat, false, 6);
         for (const cutZ of [38.5, 44.0, 49.5]) {
-          emitDecoScrollCurve(
+          emitDecoGroundedButtress(
             staticBakeGroup,
             tmpGeos,
             staticCasters,
             cx,
             cz,
-            pierX + flankSign * (pierHalfW - 0.08),
+            pierX + flankSign * pierHalfW,
             -1.15,
             cutZ,
             flankSign,
             0,
-            0.88,
-            1.20,
-            0.44,
-            0.32,
+            0.86,
+            1.24,
+            0.46,
             mats.limestone,
             decoGildedMat,
             true
@@ -3020,28 +3121,49 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, 2.74, towerZ, 4.45, 0.42, 4.45, mats.limestone, 0, 0, 0, true, 6);
       emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, 3.04, towerZ, 4.05, 0.20, 4.05, decoGildedMat, 0, 0, 0, false, 4);
 
-      // 4 Grand Sweeping Art Deco Scroll Curve Buttresses rising from the podium corners in all 4 cardinal directions
+      // 2 Solid Grounded Curved Buttresses on the north & south podium faces resting directly on the pier deck (y = 0.14)
+      for (const dzS of [-1, 1] as const) {
+        emitDecoGroundedButtress(
+          staticBakeGroup,
+          tmpGeos,
+          staticCasters,
+          cx,
+          cz,
+          pierX,
+          0.14,
+          towerZ + dzS * 2.10,
+          0,
+          dzS,
+          0.72,
+          2.40,
+          0.66,
+          mats.limestone,
+          decoGildedMat,
+          true
+        );
+      }
+
+      // 4 Grand Streamlined Art Deco Curved Fins emerging cleanly from the fluted shaft and curving back in below the collar!
       for (const [dxS, dzS] of [
         [0, 1],
         [0, -1],
         [1, 0],
         [-1, 0],
       ] as const) {
-        emitDecoScrollCurve(
+        emitDecoCurvedFin(
           staticBakeGroup,
           tmpGeos,
           staticCasters,
           cx,
           cz,
-          pierX + dxS * 1.48,
-          2.60,
-          towerZ + dzS * 1.48,
+          pierX + dxS * 1.90,
+          3.30,
+          towerZ + dzS * 1.90,
           dxS,
           dzS,
-          1.35,
-          3.85,
-          0.66,
-          0.46,
+          0.85,
+          5.60,
+          0.54,
           mats.limestone,
           decoGildedMat,
           true
@@ -3124,6 +3246,8 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       );
 
       colliders.push(localBoxToWorldAABB(cx, cz, 0, pierX, towerZ, 2.25, 2.25, 18.0, -2.0));
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, pierX, towerZ - 2.46, 0.36, 0.38, 2.6, 0.0));
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, pierX, towerZ + 2.46, 0.36, 0.38, 2.6, 0.0));
       skyObstacles.push(localBoxToWorldAABB(cx, cz, 0, pierX, towerZ, 3.6, 3.6, 22.0, 0));
       pushLightAnchor(
         lightAnchors,
