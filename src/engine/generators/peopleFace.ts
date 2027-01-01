@@ -1275,7 +1275,10 @@ export function createSculptedMannequinHeadGeo(
     }
   }
 
-  // Strictly CCW outward indexed triangles (+az × +y = +Z outward on front face!)
+  // Strictly CCW outward indexed triangles (+az × +y = +Z outward on front face!),
+  // with quad diagonals mirrored symmetrically across the vertical centerline (i = Nu / 2)
+  // so left/right facial normals and lighting are 100% mirror-symmetric (N.x === 0 at x = 0)!
+  const halfNu = Nu >> 1;
   const indices: number[] = [];
   for (let j = 0; j < Nv; j++) {
     for (let i = 0; i < Nu; i++) {
@@ -1286,7 +1289,11 @@ export function createSculptedMannequinHeadGeo(
       if (j === 0) {
         indices.push(a, c, d);
       } else if (j < Nv - 1) {
-        indices.push(a, b, c, a, c, d);
+        if (i < halfNu) {
+          indices.push(a, b, c, a, c, d);
+        } else {
+          indices.push(a, b, d, b, c, d);
+        }
       } else {
         indices.push(a, b, d);
       }
@@ -1297,26 +1304,93 @@ export function createSculptedMannequinHeadGeo(
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
-  geo.computeVertexNormals();
   geo.userData.gridNu = Nu;
   geo.userData.gridNv = Nv;
 
-  // Stitch smooth normals across the back-of-skull UV seam (i = 0 and i = Nu)
-  const norm = geo.attributes.normal;
-  for (let j = 1; j < Nv; j++) {
-    const a = j * cols;
-    const b = j * cols + Nu;
-    let nx = norm.getX(a) + norm.getX(b);
-    let ny = norm.getY(a) + norm.getY(b);
-    let nz = norm.getZ(a) + norm.getZ(b);
-    const len = Math.hypot(nx, ny, nz) || 1;
-    nx /= len;
-    ny /= len;
-    nz /= len;
-    norm.setXYZ(a, nx, ny, nz);
-    norm.setXYZ(b, nx, ny, nz);
-  }
+  finalizeHeadNormals(geo, Nu, Nv);
   return geo;
+}
+
+/**
+ * Computes unit vertex normals for the head grid, unifies pole cap normals (zero degenerate seam
+ * normals), stitches the back-of-skull UV seam, and applies a gentle 1-pass normal relaxation
+ * on medium/high detail heads so directional moonlight & flashlights glide smoothly over sculpted features.
+ */
+function finalizeHeadNormals(geo: THREE.BufferGeometry, Nu: number, Nv: number): void {
+  geo.computeVertexNormals();
+  const cols = Nu + 1;
+  const norm = geo.attributes.normal as THREE.BufferAttribute | undefined;
+  if (!norm || norm.count < cols * (Nv + 1)) return;
+
+  // 1. Unify bottom (j = 0) and top (j = Nv) pole normals across all columns i = 0..Nu
+  for (const poleRow of [0, Nv] as const) {
+    let px = 0;
+    let py = 0;
+    let pz = 0;
+    for (let i = 0; i < Nu; i++) {
+      const idx = poleRow * cols + i;
+      px += norm.getX(idx);
+      py += norm.getY(idx);
+      pz += norm.getZ(idx);
+    }
+    const len = Math.hypot(px, py, pz) || 1;
+    px /= len;
+    py /= len;
+    pz /= len;
+    for (let i = 0; i <= Nu; i++) {
+      norm.setXYZ(poleRow * cols + i, px, py, pz);
+    }
+  }
+
+  // 2. Stitch smooth normals across the back-of-skull UV seam (i = 0 and i = Nu)
+  const stitchSeam = () => {
+    for (let j = 1; j < Nv; j++) {
+      const a = j * cols;
+      const b = j * cols + Nu;
+      let nx = norm.getX(a) + norm.getX(b);
+      let ny = norm.getY(a) + norm.getY(b);
+      let nz = norm.getZ(a) + norm.getZ(b);
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+      norm.setXYZ(a, nx, ny, nz);
+      norm.setXYZ(b, nx, ny, nz);
+    }
+  };
+  stitchSeam();
+
+  // 3. Gentle 1-pass normal relaxation on high/mid detail grids to remove single-row shading bands
+  if (Nu > 14) {
+    const src = new Float32Array(norm.array as Float32Array);
+    const blend = 0.28;
+    for (let j = 1; j < Nv; j++) {
+      for (let i = 0; i < Nu; i++) {
+        const idx = j * cols + i;
+        const iL = i === 0 ? Nu - 1 : i - 1;
+        const iR = i === Nu - 1 ? 0 : i + 1;
+        const n0 = j * cols + iL;
+        const n1 = j * cols + iR;
+        const n2 = (j - 1) * cols + i;
+        const n3 = (j + 1) * cols + i;
+        const ax = (src[n0 * 3] + src[n1 * 3] + src[n2 * 3] + src[n3 * 3]) * 0.25;
+        const ay = (src[n0 * 3 + 1] + src[n1 * 3 + 1] + src[n2 * 3 + 1] + src[n3 * 3 + 1]) * 0.25;
+        const az = (src[n0 * 3 + 2] + src[n1 * 3 + 2] + src[n2 * 3 + 2] + src[n3 * 3 + 2]) * 0.25;
+        let nx = src[idx * 3] * (1 - blend) + ax * blend;
+        let ny = src[idx * 3 + 1] * (1 - blend) + ay * blend;
+        let nz = src[idx * 3 + 2] * (1 - blend) + az * blend;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len;
+        ny /= len;
+        nz /= len;
+        norm.setXYZ(idx, nx, ny, nz);
+      }
+      const s0 = j * cols;
+      norm.setXYZ(j * cols + Nu, norm.getX(s0), norm.getY(s0), norm.getZ(s0));
+    }
+  }
+
+  norm.needsUpdate = true;
 }
 
 /**
@@ -1355,29 +1429,10 @@ export function createPosedMannequinHeadGeo(
     pos.setXYZ(i, v.x, v.y, v.z);
   }
   pos.needsUpdate = true;
-  geo.computeVertexNormals();
 
-  // Re-stitch smooth normals across the back-of-skull UV seam after cervical twist
-  const Nu = (baseHeadGeo.userData.gridNu as number | undefined) ?? 44;
-  const Nv = (baseHeadGeo.userData.gridNv as number | undefined) ?? 42;
-  const cols = Nu + 1;
-  const norm = geo.attributes.normal as THREE.BufferAttribute;
-  if (norm && norm.count >= cols * (Nv + 1)) {
-    for (let j = 1; j < Nv; j++) {
-      const a = j * cols;
-      const b = j * cols + Nu;
-      let nx = norm.getX(a) + norm.getX(b);
-      let ny = norm.getY(a) + norm.getY(b);
-      let nz = norm.getZ(a) + norm.getZ(b);
-      const len = Math.hypot(nx, ny, nz) || 1;
-      nx /= len;
-      ny /= len;
-      nz /= len;
-      norm.setXYZ(a, nx, ny, nz);
-      norm.setXYZ(b, nx, ny, nz);
-    }
-    norm.needsUpdate = true;
-  }
+  const Nu = (baseHeadGeo.userData.gridNu as number | undefined) ?? 58;
+  const Nv = (baseHeadGeo.userData.gridNv as number | undefined) ?? 50;
+  finalizeHeadNormals(geo, Nu, Nv);
 
   return geo;
 }

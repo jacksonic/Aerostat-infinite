@@ -2878,7 +2878,9 @@ export function createPeopleGenerator(
 ): PeopleGenerator {
   // Watertight CCW outward shadow occluder templates matching all articulated parts & accessories
   const unitOctPrismOccluder = createClosedPrismOccluderTemplate(0.5, 0.5, 1.0, 8);
-  const personHeadOccluder = createClosedPrismOccluderTemplate(0.092, 0.1, 0.22, 8);
+  // Inscribed anatomically tapered head shadow occluder (wider at cranium, narrower at jaw)
+  // so it casts full head shadows without ever protruding in front of the face to self-shadow it!
+  const personHeadOccluder = createClosedPrismOccluderTemplate(0.056, 0.044, 0.148, 8);
   const clocheHatOccluder = createClosedPrismOccluderTemplate(0.165, 0.18, 0.085, 10);
   const topHatBrimOccluder = createClosedPrismOccluderTemplate(0.132, 0.132, 0.022, 10);
   const topHatCrownOccluder = createClosedPrismOccluderTemplate(0.094, 0.086, 0.165, 10);
@@ -3467,7 +3469,12 @@ export function createPeopleGenerator(
       rawSpecs.push(
         { parent: bodyRoot, template: gownSkirtOccluder, offset: new THREE.Vector3(0, 0.52, 0) },
         { parent: torsoPivot, template: gownBodiceOccluder, offset: new THREE.Vector3(0, 0.21, 0) },
-        { parent: headPivot, template: personHeadOccluder, offset: new THREE.Vector3(0, 0.095, 0) }
+        {
+          parent: headPivot,
+          template: personHeadOccluder,
+          offset: new THREE.Vector3(0, 0.096, -0.015),
+          scale: new THREE.Vector3(0.92, 1.0, 1.12),
+        }
       );
     } else if (style === 'midtown_woman' || style === 'country_woman') {
       const isMidtown = style === 'midtown_woman';
@@ -3700,7 +3707,12 @@ export function createPeopleGenerator(
           offset: new THREE.Vector3(0, isMidtown ? 0.68 : 0.62, 0),
         },
         { parent: torsoPivot, template: gownBodiceOccluder, offset: new THREE.Vector3(0, 0.21, 0) },
-        { parent: headPivot, template: personHeadOccluder, offset: new THREE.Vector3(0, 0.095, 0) }
+        {
+          parent: headPivot,
+          template: personHeadOccluder,
+          offset: new THREE.Vector3(0, 0.096, -0.015),
+          scale: new THREE.Vector3(0.92, 1.0, 1.12),
+        }
       );
     } else if (style === 'industrial_woman') {
       // 1930s Metropolis Industrial Zone Woman: Factory Machinist, Assembly Inspector, Shop Drafter
@@ -3909,7 +3921,12 @@ export function createPeopleGenerator(
           offset: new THREE.Vector3(0, wearsTrousers ? 0.89 : 0.68, 0),
         },
         { parent: torsoPivot, template: gownBodiceOccluder, offset: new THREE.Vector3(0, 0.21, 0) },
-        { parent: headPivot, template: personHeadOccluder, offset: new THREE.Vector3(0, 0.095, 0) }
+        {
+          parent: headPivot,
+          template: personHeadOccluder,
+          offset: new THREE.Vector3(0, 0.096, -0.015),
+          scale: new THREE.Vector3(0.92, 1.0, 1.12),
+        }
       );
     } else if (style === 'industrial_man') {
       // 1930s Metropolis Industrial Zone Man: Steelworker/Riveter, Machinist, Foreman, Dockworker
@@ -4140,7 +4157,12 @@ export function createPeopleGenerator(
           offset: new THREE.Vector3(0, 0.22, 0),
           scale: new THREE.Vector3(1.06, 1.0, 0.72),
         },
-        { parent: headPivot, template: personHeadOccluder, offset: new THREE.Vector3(0, 0.105, 0) }
+        {
+          parent: headPivot,
+          template: personHeadOccluder,
+          offset: new THREE.Vector3(0, 0.104, -0.015),
+          scale: new THREE.Vector3(0.96, 1.04, 1.16),
+        }
       );
     } else {
       const isTux = style === 'tuxedo';
@@ -4603,7 +4625,12 @@ export function createPeopleGenerator(
           offset: new THREE.Vector3(0, 0.22, 0),
           scale: new THREE.Vector3(1.06, 1.0, 0.72),
         },
-        { parent: headPivot, template: personHeadOccluder, offset: new THREE.Vector3(0, 0.105, 0) }
+        {
+          parent: headPivot,
+          template: personHeadOccluder,
+          offset: new THREE.Vector3(0, 0.104, -0.015),
+          scale: new THREE.Vector3(0.96, 1.04, 1.16),
+        }
       );
     }
 
@@ -6021,7 +6048,8 @@ export function createPeopleGenerator(
     rawSpecs.push({
       parent: headPivot,
       template: personHeadOccluder,
-      offset: new THREE.Vector3(0, isFeminine ? 0.095 : 0.105, 0),
+      offset: new THREE.Vector3(0, isFeminine ? 0.096 : 0.104, -0.015),
+      scale: isFeminine ? new THREE.Vector3(0.92, 1.0, 1.12) : new THREE.Vector3(0.96, 1.04, 1.16),
     });
 
     const posedLodHead = createPosedMannequinHeadGeo(
