@@ -30,14 +30,11 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   discoveredCount: 0,
   totalSeenInWorld: 0,
   flashlightOn: false,
-  highlightsEnabled: true,
-  highlightsMode: 'on',
   fidelityMode: 'auto',
   fidelityLevel: 'high',
   waterShaderMode: 'waves',
   weatherMode: 'clear',
   wireframeMode: false,
-  zephyrDisabled: false,
   fountainParticleScale: 1,
   fps: 60,
   frameTimeMs: 16.7,
@@ -276,10 +273,6 @@ export default function App() {
     engineRef.current?.toggleFlashlight();
   };
 
-  const handleToggleHighlights = () => {
-    engineRef.current?.cycleHighlightsMode();
-  };
-
   const handleChangeFidelity = (mode: FidelityMode) => {
     engineRef.current?.setFidelityMode(mode, true);
   };
@@ -299,10 +292,6 @@ export default function App() {
   const handleWireframeVerticalChange = useCallback((dir: -1 | 0 | 1) => {
     engineRef.current?.setWireframeVerticalInput(dir);
   }, []);
-
-  const handleToggleZephyr = () => {
-    engineRef.current?.toggleZephyrDisabled();
-  };
 
   const handleToggleMute = () => {
     const next = !muted;
@@ -440,13 +429,11 @@ export default function App() {
           onToggleDock={() => setDockCollapsed((prev) => !prev)}
           onToggleTouchControls={() => setTouchControlsVisible((prev) => !prev)}
           onToggleFlashlight={handleToggleFlashlight}
-          onToggleHighlights={handleToggleHighlights}
           onChangeFidelity={handleChangeFidelity}
           onToggleWaterEffects={handleToggleWaterEffects}
           onCycleWeather={handleCycleWeather}
           onToggleWireframe={handleToggleWireframe}
           onWireframeVerticalChange={handleWireframeVerticalChange}
-          onToggleZephyr={handleToggleZephyr}
           onToggleMute={handleToggleMute}
           onChangePreset={handleChangePreset}
           onOpenArchive={handleOpenArchive}

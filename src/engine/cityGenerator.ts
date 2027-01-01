@@ -318,7 +318,6 @@ export interface CityGenerator {
   setCargoShipsVisible: (visible: boolean) => void;
   areCargoShipsVisible: () => boolean;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
-  setSpecularEnabled: (enabled: boolean) => void;
   setAtmosphereSun: (sunAmount: number) => void;
   setFountainParticleScale: (scale: number) => void;
   getFountainParticleStats: () => {
@@ -330,8 +329,7 @@ export interface CityGenerator {
     pointScale: number,
     camPos: THREE.Vector3,
     fogColor: THREE.Color,
-    fogDensity: number,
-    highlightsEnabled: boolean
+    fogDensity: number
   ) => void;
   setFlightLodMode: (active: boolean) => void;
   isFlightLodMode: () => boolean;
@@ -490,10 +488,9 @@ export function createCityGenerator(
   const cachedDoorStates: DynamicHotelDoorState[] = [];
   let cargoShipsVisible = true;
   let currentWaterMode: WaterShaderMode = 'waves';
-  let specularLightingEnabled = true;
   const getActiveOceanMaterial = (): THREE.Material => {
     if (currentWaterMode === 'flat') return mats.oceanWaterFlat;
-    return currentWaterMode === 'specular' && specularLightingEnabled
+    return currentWaterMode === 'specular'
       ? mats.oceanWaterSpecular
       : mats.oceanWater;
   };
@@ -4582,14 +4579,6 @@ export function createCityGenerator(
     syncBeachWaterMaterials();
   };
 
-  const setSpecularEnabled = (enabled: boolean): void => {
-    specularLightingEnabled = enabled;
-    titanicHarbor.setSpecularEnabled(enabled);
-    industrialPier.setSpecularEnabled(enabled);
-    riverBlock.setSpecularEnabled(enabled);
-    syncBeachWaterMaterials();
-  };
-
   const setAtmosphereSun = (sunAmount: number): void => {
     riverBlock.setAtmosphereSun(sunAmount);
   };
@@ -4608,8 +4597,7 @@ export function createCityGenerator(
     pointScale: number,
     camPos: THREE.Vector3,
     fogColor: THREE.Color,
-    fogDensity: number,
-    highlightsEnabled: boolean
+    fogDensity: number
   ): void => {
     riverBlock.update(elapsed);
     builderCtx.fountainParticles.update(
@@ -4617,8 +4605,7 @@ export function createCityGenerator(
       pointScale,
       camPos,
       fogColor,
-      fogDensity,
-      highlightsEnabled
+      fogDensity
     );
   };
 
@@ -4777,7 +4764,6 @@ export function createCityGenerator(
     setCargoShipsVisible,
     areCargoShipsVisible,
     setWaterShaderMode,
-    setSpecularEnabled,
     setAtmosphereSun,
     setFountainParticleScale,
     getFountainParticleStats,

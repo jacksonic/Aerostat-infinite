@@ -23,7 +23,6 @@ import {
   QrCode,
   RefreshCw,
   Ship,
-  Sparkles,
   Sun,
   TrainFront,
   Volume2,
@@ -71,13 +70,11 @@ interface ExplorerHudProps {
   onToggleDock: () => void;
   onToggleTouchControls: () => void;
   onToggleFlashlight: () => void;
-  onToggleHighlights: () => void;
   onChangeFidelity: (mode: FidelityMode) => void;
   onToggleWaterEffects: () => void;
   onCycleWeather: () => void;
   onToggleWireframe: () => void;
   onWireframeVerticalChange: (dir: -1 | 0 | 1) => void;
-  onToggleZephyr: () => void;
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
   onOpenArchive: () => void;
@@ -111,13 +108,11 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleDock,
   onToggleTouchControls,
   onToggleFlashlight,
-  onToggleHighlights,
   onChangeFidelity,
   onToggleWaterEffects,
   onCycleWeather,
   onToggleWireframe,
   onWireframeVerticalChange,
-  onToggleZephyr,
   onToggleMute,
   onChangePreset,
   onOpenArchive,
@@ -199,20 +194,6 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
       : telemetry.weatherMode === 'rain'
         ? 'Rain'
         : 'Clear';
-  const highlightsModeLabel =
-    telemetry.highlightsMode === 'on'
-      ? 'On'
-      : telemetry.highlightsMode === 'off'
-        ? 'Off'
-        : 'Auto';
-  const highlightsStatusText =
-    telemetry.highlightsMode === 'auto'
-      ? telemetry.highlightsEnabled
-        ? 'Auto (On)'
-        : 'Auto (Off)'
-      : telemetry.highlightsMode === 'on'
-        ? 'On'
-        : 'Off';
 
   return (
     <>
@@ -244,10 +225,6 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <span>{telemetry.renderCalls} calls</span>
           <span aria-hidden="true">·</span>
           <span>{triLabel}</span>
-          <span aria-hidden="true">·</span>
-          <span className={!telemetry.highlightsEnabled ? 'text-[#D96B52]' : undefined}>
-            Highlights: {highlightsStatusText}
-          </span>
         </div>
       </div>
 
@@ -601,37 +578,6 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
             <span>{isTouchDevice ? 'Lamp' : 'Lamp (F)'}</span>
           </button>
 
-          {/* Highlights (Specular & Fancy Shaders) Tri-State Cycler */}
-          <button
-            type="button"
-            onClick={onToggleHighlights}
-            title="Cycle highlights (specular & fancy shaders): Off → On → Auto (<30 / >60 FPS) (V)"
-            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              telemetry.highlightsMode === 'off'
-                ? 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
-                : telemetry.highlightsMode === 'on'
-                  ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/60'
-                  : telemetry.highlightsEnabled
-                    ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
-                    : 'bg-[#1B1E28] text-[#C7BFB0] border border-[#D96B52]/45'
-            }`}
-          >
-            <Sparkles
-              className={`w-3.5 h-3.5 ${
-                telemetry.highlightsMode === 'off'
-                  ? 'text-[#9A9284]'
-                  : telemetry.highlightsEnabled
-                    ? 'text-[#C89B54]'
-                    : 'text-[#D96B52]'
-              }`}
-            />
-            <span>
-              {isTouchDevice
-                ? `Highlights: ${highlightsModeLabel}`
-                : `Highlights: ${highlightsModeLabel} (V)`}
-            </span>
-          </button>
-
           {/* Fidelity Segmented Control (Auto / Low / High) */}
           <div
             role="group"
@@ -754,24 +700,6 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           >
             <Grid3x3 className="w-3.5 h-3.5" />
             <span>Wireframe: {telemetry.wireframeMode ? 'On' : 'Off'}</span>
-          </button>
-
-          {/* Disable Silver Zephyr (West Line Trains) Toggle */}
-          <button
-            type="button"
-            onClick={(e) => {
-              onToggleZephyr();
-              e.currentTarget.blur();
-            }}
-            title="Toggle rendering of all West Line Silver Zephyr trains"
-            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              telemetry.zephyrDisabled
-                ? 'bg-[#C89B54] text-[#0B0D12]'
-                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
-            }`}
-          >
-            <TrainFront className="w-3.5 h-3.5" />
-            <span>{telemetry.zephyrDisabled ? 'Enable Zephyr' : 'Disable Zephyr'}</span>
           </button>
 
           {/* Audio Toggle */}

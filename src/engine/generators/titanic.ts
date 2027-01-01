@@ -82,7 +82,6 @@ export interface TitanicHarborSystem {
   isInteriorVisible: () => boolean;
   getGroundHeightAt: (x: number, z: number, currentFootY?: number) => number | null;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
-  setSpecularEnabled: (enabled: boolean) => void;
   update: (
     playerPos: THREE.Vector3,
     shadowVolumesEnabled: boolean,
@@ -7753,7 +7752,6 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   let lastPowerSignature = -1;
 
   let currentWaterMode: WaterShaderMode = 'waves';
-  let specularLightingEnabled = true;
 
   const applyOceanMaterial = (): void => {
     if (currentWaterMode === 'flat') {
@@ -7761,7 +7759,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       flatOceanMesh.visible = true;
     } else {
       oceanMesh.material =
-        currentWaterMode === 'specular' && specularLightingEnabled
+        currentWaterMode === 'specular'
           ? mats.oceanWaterSpecular
           : mats.oceanWater;
       oceanMesh.visible = true;
@@ -7772,57 +7770,6 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   const setWaterShaderMode = (mode: WaterShaderMode): void => {
     currentWaterMode = mode;
     applyOceanMaterial();
-  };
-
-  interface LocalHighlightBaseline {
-    roughness: number;
-    metalness: number;
-    envMapIntensity: number;
-    clearcoat?: number;
-    specularIntensity?: number;
-  }
-  const localHighlightBaselines = new Map<THREE.Material, LocalHighlightBaseline>();
-
-  const setSpecularEnabled = (enabled: boolean): void => {
-    specularLightingEnabled = enabled;
-    applyOceanMaterial();
-    for (let i = 0; i < localMats.length; i++) {
-      const m = localMats[i];
-      if (!(m instanceof THREE.MeshStandardMaterial)) continue;
-      let base = localHighlightBaselines.get(m);
-      if (!base) {
-        base = {
-          roughness: m.roughness,
-          metalness: m.metalness,
-          envMapIntensity: m.envMapIntensity,
-          clearcoat: m instanceof THREE.MeshPhysicalMaterial ? m.clearcoat : undefined,
-          specularIntensity: m instanceof THREE.MeshPhysicalMaterial ? m.specularIntensity : undefined,
-        };
-        localHighlightBaselines.set(m, base);
-      }
-      const prevCoat = m instanceof THREE.MeshPhysicalMaterial ? m.clearcoat : 0;
-      if (enabled) {
-        m.roughness = base.roughness;
-        m.metalness = base.metalness;
-        m.envMapIntensity = base.envMapIntensity;
-        if (m instanceof THREE.MeshPhysicalMaterial) {
-          m.clearcoat = base.clearcoat ?? 0;
-          m.specularIntensity = base.specularIntensity ?? 1;
-        }
-      } else {
-        m.roughness = 1.0;
-        m.metalness = 0.0;
-        m.envMapIntensity = 0.0;
-        if (m instanceof THREE.MeshPhysicalMaterial) {
-          m.clearcoat = 0;
-          m.specularIntensity = 0;
-        }
-      }
-      const nextCoat = m instanceof THREE.MeshPhysicalMaterial ? m.clearcoat : 0;
-      if ((prevCoat > 0) !== (nextCoat > 0)) {
-        m.needsUpdate = true;
-      }
-    }
   };
 
   const update = (
@@ -7929,7 +7876,6 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     isInteriorVisible: () => interiorVisible,
     getGroundHeightAt,
     setWaterShaderMode,
-    setSpecularEnabled,
     update,
     dispose: () => {
       geos.forEach((g) => g.dispose());

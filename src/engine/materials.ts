@@ -148,7 +148,6 @@ export interface MaterialLibrary {
   awningStripedBurgundy: THREE.MeshStandardMaterial;
   awningStripedForest: THREE.MeshStandardMaterial;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
-  setHighlightsEnabled: (enabled: boolean) => void;
   setWireframeEnabled: (enabled: boolean) => void;
   isWireframeEnabled: () => boolean;
   setFlightLodActive: (active: boolean) => void;
@@ -2656,67 +2655,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     textures.push(t);
     return t;
   };
-  interface MaterialHighlightBaseline {
-    roughness: number;
-    metalness: number;
-    envMapIntensity: number;
-    roughnessMap: THREE.Texture | null;
-    clearcoat?: number;
-    clearcoatRoughness?: number;
-    sheen?: number;
-    sheenRoughness?: number;
-    specularIntensity?: number;
-  }
-  const highlightBaselines = new Map<THREE.Material, MaterialHighlightBaseline>();
-  let highlightsEnabled = true;
-
-  const applyHighlightStateToMaterial = (m: THREE.Material, enabled: boolean): void => {
-    const base = highlightBaselines.get(m);
-    if (!base || !(m instanceof THREE.MeshStandardMaterial)) return;
-
-    const prevHasRough = m.roughnessMap !== null;
-    let prevClearcoat = 0;
-    let prevSheen = 0;
-    if (m instanceof THREE.MeshPhysicalMaterial) {
-      prevClearcoat = m.clearcoat;
-      prevSheen = m.sheen;
-    }
-
-    if (enabled) {
-      m.roughness = base.roughness;
-      m.metalness = base.metalness;
-      m.envMapIntensity = base.envMapIntensity;
-      m.roughnessMap = base.roughnessMap;
-      if (m instanceof THREE.MeshPhysicalMaterial) {
-        m.clearcoat = base.clearcoat ?? 0;
-        m.clearcoatRoughness = base.clearcoatRoughness ?? 0;
-        m.sheen = base.sheen ?? 0;
-        m.sheenRoughness = base.sheenRoughness ?? 1;
-        m.specularIntensity = base.specularIntensity ?? 1;
-      }
-    } else {
-      m.roughness = 1.0;
-      m.metalness = 0.0;
-      m.envMapIntensity = 0.0;
-      m.roughnessMap = null;
-      if (m instanceof THREE.MeshPhysicalMaterial) {
-        m.clearcoat = 0;
-        m.sheen = 0;
-        m.specularIntensity = 0;
-      }
-    }
-
-    const nextHasRough = m.roughnessMap !== null;
-    const clearcoatChanged =
-      m instanceof THREE.MeshPhysicalMaterial &&
-      (prevClearcoat > 0) !== (m.clearcoat > 0);
-    const sheenChanged =
-      m instanceof THREE.MeshPhysicalMaterial &&
-      (prevSheen > 0) !== (m.sheen > 0);
-    if (prevHasRough !== nextHasRough || clearcoatChanged || sheenChanged) {
-      m.needsUpdate = true;
-    }
-  };
 
   interface WireframeMaterialBaseline {
     wireframe: boolean;
@@ -2901,25 +2839,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
 
   const regMat = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
-    if (m instanceof THREE.MeshStandardMaterial) {
-      const base: MaterialHighlightBaseline = {
-        roughness: m.roughness,
-        metalness: m.metalness,
-        envMapIntensity: m.envMapIntensity,
-        roughnessMap: m.roughnessMap,
-      };
-      if (m instanceof THREE.MeshPhysicalMaterial) {
-        base.clearcoat = m.clearcoat;
-        base.clearcoatRoughness = m.clearcoatRoughness;
-        base.sheen = m.sheen;
-        base.sheenRoughness = m.sheenRoughness;
-        base.specularIntensity = m.specularIntensity;
-      }
-      highlightBaselines.set(m, base);
-      if (!highlightsEnabled) {
-        applyHighlightStateToMaterial(m, false);
-      }
-    }
     if (wireframeEnabled) {
       applyWireframeToMaterial(m, true);
     }
@@ -4571,8 +4490,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
   beachSurf.uniforms.uOceanSun = oceanSunUniform;
 
   const syncOceanSpecularUniform = (): void => {
-    oceanSpecularUniform.value =
-      waterShaderMode === 'specular' && highlightsEnabled ? 1.0 : 0.0;
+    oceanSpecularUniform.value = waterShaderMode === 'specular' ? 1.0 : 0.0;
   };
 
   const setWaterShaderMode = (mode: WaterShaderMode): void => {
@@ -4580,15 +4498,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     const animated = mode !== 'flat';
     waterFxEnabledUniform.value = animated ? 1.0 : 0.0;
     fountainWater.bumpScale = animated ? 1.45 : 0;
-    syncOceanSpecularUniform();
-  };
-
-  const setHighlightsEnabled = (enabled: boolean): void => {
-    if (highlightsEnabled === enabled) return;
-    highlightsEnabled = enabled;
-    for (let i = 0; i < materials.length; i++) {
-      applyHighlightStateToMaterial(materials[i], enabled);
-    }
     syncOceanSpecularUniform();
   };
 
@@ -6910,7 +6819,6 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): MaterialLi
     awningStripedBurgundy,
     awningStripedForest,
     setWaterShaderMode,
-    setHighlightsEnabled,
     setWireframeEnabled,
     isWireframeEnabled,
     setFlightLodActive,

@@ -980,8 +980,7 @@ export interface FountainParticleLibrary {
     pointScale: number,
     camPos: THREE.Vector3,
     fogColor: THREE.Color,
-    fogDensity: number,
-    highlightsEnabled: boolean
+    fogDensity: number
   ) => void;
 }
 
@@ -990,7 +989,6 @@ export function createFountainParticleLibrary(
   regMat: <T extends THREE.Material>(m: T) => T
 ): FountainParticleLibrary {
   const uTime = { value: 0 };
-  const uHighlights = { value: 1.0 };
   const uFogColor = { value: new THREE.Color(0x090f18) };
   const uFogDensity = { value: 0.008 };
 
@@ -1001,7 +999,6 @@ export function createFountainParticleLibrary(
         uGravity: { value: GRAVITY },
         uPointScale: { value: 400 },
         uParticleScale: { value: 1.0 },
-        uHighlights,
         uFogColor,
         uFogDensity,
         uCameraPos: { value: new THREE.Vector3() },
@@ -1067,7 +1064,6 @@ export function createFountainParticleLibrary(
         }
       `,
       fragmentShader: `
-        uniform float uHighlights;
         uniform vec3 uFogColor;
 
         varying float vAlpha;
@@ -1091,7 +1087,7 @@ export function createFountainParticleLibrary(
           if (alpha <= 0.004) discard;
 
           vec2 glintDelta = uv - vec2(-0.1, -0.1);
-          float glint = exp(-dot(glintDelta, glintDelta) * 34.0) * (0.55 + 0.45 * vShimmer) * uHighlights;
+          float glint = exp(-dot(glintDelta, glintDelta) * 34.0) * (0.55 + 0.45 * vShimmer);
 
           vec3 aquaBase = vec3(0.49, 0.77, 0.87);
           vec3 frothWhite = vec3(0.90, 0.97, 1.00);
@@ -1114,7 +1110,6 @@ export function createFountainParticleLibrary(
     new THREE.ShaderMaterial({
       uniforms: {
         uTime,
-        uHighlights,
         uFogColor,
         uFogDensity,
       },
@@ -1132,7 +1127,6 @@ export function createFountainParticleLibrary(
       `,
       fragmentShader: `
         uniform float uTime;
-        uniform float uHighlights;
         uniform vec3 uFogColor;
         varying vec2 vUv;
         varying float vFogFactor;
@@ -1154,7 +1148,7 @@ export function createFountainParticleLibrary(
           vec3 aqua = vec3(0.42, 0.78, 0.86);
           vec3 foam = vec3(0.92, 0.98, 1.00);
           float whiteMix = clamp(shimmer * 0.55 + lipFoam * 0.65 + plungeFoam * 0.72, 0.0, 1.0);
-          vec3 col = mix(aqua, foam, whiteMix) + vec3(0.14, 0.19, 0.22) * pow(shimmer, 3.0) * uHighlights;
+          vec3 col = mix(aqua, foam, whiteMix) + vec3(0.14, 0.19, 0.22) * pow(shimmer, 3.0);
           col = mix(col, uFogColor, vFogFactor);
           gl_FragColor = vec4(col, alpha);
         }
@@ -1171,7 +1165,6 @@ export function createFountainParticleLibrary(
     new THREE.ShaderMaterial({
       uniforms: {
         uTime,
-        uHighlights,
         uFogColor,
         uFogDensity,
       },
@@ -1189,7 +1182,6 @@ export function createFountainParticleLibrary(
       `,
       fragmentShader: `
         uniform float uTime;
-        uniform float uHighlights;
         uniform vec3 uFogColor;
         varying vec2 vUv;
         varying float vFogFactor;
@@ -1216,7 +1208,7 @@ export function createFountainParticleLibrary(
           vec3 aqua = vec3(0.46, 0.82, 0.89);
           vec3 white = vec3(0.94, 0.99, 1.0);
           vec3 col = mix(aqua, white, clamp(0.42 + foamAmt * 0.65, 0.0, 1.0));
-          col += vec3(0.12, 0.16, 0.18) * wave * uHighlights;
+          col += vec3(0.12, 0.16, 0.18) * wave;
           col = mix(col, uFogColor, vFogFactor);
           gl_FragColor = vec4(col, alpha);
         }
@@ -1293,7 +1285,6 @@ export function createFountainParticleLibrary(
     new THREE.ShaderMaterial({
       uniforms: {
         uTime,
-        uHighlights,
         uFogColor,
         uFogDensity,
       },
@@ -1321,7 +1312,6 @@ export function createFountainParticleLibrary(
       `,
       fragmentShader: `
         uniform float uTime;
-        uniform float uHighlights;
         uniform vec3 uFogColor;
         varying vec2 vUv;
         varying vec2 vMeters;
@@ -1369,7 +1359,7 @@ export function createFountainParticleLibrary(
           vec3 col = mix(deepTurquoise, brightAqua, clamp(streaks * 1.15, 0.0, 1.0));
           col = mix(col, foamWhite, smoothstep(0.35, 0.96, foamMix));
           // Sparkling golden-cyan specular glints catching station temple lamps
-          float glint = pow(clamp(nB * nC * 2.1, 0.0, 1.0), 3.0) * uHighlights;
+          float glint = pow(clamp(nB * nC * 2.1, 0.0, 1.0), 3.0);
           col += vec3(0.24, 0.34, 0.36) * glint;
 
           float alpha = clamp((0.34 + 0.38 * streaks + 0.24 * topWeirFoam + 0.32 * botPlungeFoam) * sideFade * vertMask, 0.0, 0.88);
@@ -1389,7 +1379,6 @@ export function createFountainParticleLibrary(
     new THREE.ShaderMaterial({
       uniforms: {
         uTime,
-        uHighlights,
         uFogColor,
         uFogDensity,
       },
@@ -1410,7 +1399,6 @@ export function createFountainParticleLibrary(
       `,
       fragmentShader: `
         uniform float uTime;
-        uniform float uHighlights;
         uniform vec3 uFogColor;
         varying vec2 vUv;
         varying float vWidthM;
@@ -1433,7 +1421,7 @@ export function createFountainParticleLibrary(
           vec3 aqua = vec3(0.34, 0.78, 0.86);
           vec3 white = vec3(0.95, 0.99, 1.0);
           vec3 col = mix(aqua, white, clamp(0.45 + foam * 0.6, 0.0, 1.0));
-          col += vec3(0.14, 0.18, 0.20) * ripple * uHighlights;
+          col += vec3(0.14, 0.18, 0.20) * ripple;
           col = mix(col, uFogColor, vFogFactor);
           gl_FragColor = vec4(col, alpha);
         }
@@ -1538,15 +1526,13 @@ export function createFountainParticleLibrary(
     pointScale: number,
     camPos: THREE.Vector3,
     fogColor: THREE.Color,
-    fogDensity: number,
-    highlightsEnabled: boolean
+    fogDensity: number
   ): void => {
     uTime.value = elapsed;
     material.uniforms.uPointScale.value = Math.max(1.0, pointScale);
     material.uniforms.uCameraPos.value.copy(camPos);
     uFogColor.value.copy(fogColor);
     uFogDensity.value = fogDensity;
-    uHighlights.value = highlightsEnabled ? 1.0 : 0.0;
   };
 
   return {

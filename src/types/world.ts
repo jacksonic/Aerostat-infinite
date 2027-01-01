@@ -561,7 +561,6 @@ export interface CityBlockRecord {
 }
 
 export type WaterShaderMode = 'waves' | 'specular' | 'flat';
-export type HighlightsMode = 'off' | 'on' | 'auto';
 export type FidelityMode = 'auto' | 'low' | 'high';
 export type FidelityLevel = 'low' | 'high';
 
@@ -614,14 +613,11 @@ export interface ExplorerTelemetry {
   discoveredCount: number;
   totalSeenInWorld: number;
   flashlightOn: boolean;
-  highlightsEnabled: boolean;
-  highlightsMode: HighlightsMode;
   fidelityMode: FidelityMode;
   fidelityLevel: FidelityLevel;
   waterShaderMode: WaterShaderMode;
   weatherMode: WeatherMode;
   wireframeMode: boolean;
-  zephyrDisabled: boolean;
   fountainParticleScale: number;
   fps: number;
   frameTimeMs: number;

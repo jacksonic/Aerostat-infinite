@@ -157,7 +157,6 @@ export interface IndustrialPierSystem {
     startEyePos: THREE.Vector3,
     outPos: THREE.Vector3
   ) => { landX: number; landY: number; landZ: number };
-  setSpecularEnabled: (enabled: boolean) => void;
   update: (
     playerPos: THREE.Vector3,
     shadowVolumesEnabled: boolean,
@@ -3069,34 +3068,6 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     return null;
   };
 
-  // --- Specular toggle hygiene ---
-  interface HighlightBase {
-    roughness: number;
-    metalness: number;
-    envMapIntensity: number;
-  }
-  const highlightBases = new Map<THREE.Material, HighlightBase>();
-  const setSpecularEnabled = (enabled: boolean): void => {
-    for (let i = 0; i < localMats.length; i++) {
-      const m = localMats[i];
-      if (!(m instanceof THREE.MeshStandardMaterial)) continue;
-      let base = highlightBases.get(m);
-      if (!base) {
-        base = { roughness: m.roughness, metalness: m.metalness, envMapIntensity: m.envMapIntensity };
-        highlightBases.set(m, base);
-      }
-      if (enabled) {
-        m.roughness = base.roughness;
-        m.metalness = base.metalness;
-        m.envMapIntensity = base.envMapIntensity;
-      } else {
-        m.roughness = 1.0;
-        m.metalness = 0.0;
-        m.envMapIntensity = 0.0;
-      }
-    }
-  };
-
   // ===========================================================================
   // 7. COAL HEAP CONVEYOR LOADING -> SHUNT UP RAMP -> PIER DUMP STATE MACHINE
   // ===========================================================================
@@ -3578,7 +3549,6 @@ export function createIndustrialPierSystem(mats: MaterialLibrary): IndustrialPie
     getHopperRiderState,
     getHopperExitWorldPos,
     evalDumpChutePosition,
-    setSpecularEnabled,
     update,
     appendDirectionalShadowOccluders,
     appendDynamicShadowOccluders,

@@ -67,7 +67,6 @@ export interface RiverBlockGenerator {
   ) => CityBlockRecord;
   attachOwnedBridgesToBlock: (rec: CityBlockRecord, rng: () => number) => void;
   setWaterShaderMode: (mode: WaterShaderMode) => void;
-  setSpecularEnabled: (enabled: boolean) => void;
   setAtmosphereSun: (sunAmount: number) => void;
   update: (elapsed: number) => void;
   dispose: () => void;
@@ -389,11 +388,10 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
   const uSunAmount = { value: 0.0 };
 
   let currentMode: WaterShaderMode = 'waves';
-  let specularEnabled = true;
 
   const syncWaterUniforms = () => {
     uWaterFxEnabled.value = currentMode === 'flat' ? 0.0 : 1.0;
-    uSpecularEnabled.value = currentMode === 'specular' && specularEnabled ? 1.0 : 0.0;
+    uSpecularEnabled.value = currentMode === 'specular' ? 1.0 : 0.0;
   };
 
   const riverWaterMat = regMat(
@@ -4436,10 +4434,6 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     attachOwnedBridgesToBlock,
     setWaterShaderMode: (mode) => {
       currentMode = mode;
-      syncWaterUniforms();
-    },
-    setSpecularEnabled: (enabled) => {
-      specularEnabled = enabled;
       syncWaterUniforms();
     },
     setAtmosphereSun: (sunAmount) => {

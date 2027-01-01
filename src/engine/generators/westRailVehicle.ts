@@ -70,8 +70,6 @@ export interface WestRailCarPose {
 
 export interface WestRailSystem {
   group: THREE.Group;
-  setTrainsEnabled: (enabled: boolean) => void;
-  isTrainsEnabled: () => boolean;
   update: (
     elapsed: number,
     focusPos: THREE.Vector3,
@@ -2786,27 +2784,6 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     }
   };
 
-  let trainsEnabled = true;
-
-  const setTrainsEnabled = (enabled: boolean): void => {
-    trainsEnabled = enabled;
-    if (!enabled) {
-      activeHeadlights.length = 0;
-      for (let p = 0; p < POOL_SIZE; p++) {
-        const slot = slots[p];
-        slot.active = false;
-        for (let ci = 0; ci < 4; ci++) {
-          slot.cars[ci].group.visible = false;
-        }
-        for (let gi = 0; gi < 3; gi++) {
-          slot.gangways[gi].group.visible = false;
-        }
-      }
-    }
-  };
-
-  const isTrainsEnabled = (): boolean => trainsEnabled;
-
   // Maximum render distance for Silver Zephyr trains: 3 city blocks (210 m) from the player
   const MAX_TRAIN_RENDER_DIST = 3 * GRID_STEP;
   const MAX_TRAIN_RENDER_DIST_SQ = MAX_TRAIN_RENDER_DIST * MAX_TRAIN_RENDER_DIST;
@@ -2822,7 +2799,7 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
 
     let usedSlots = 0;
     // Fast lateral reject: if the player is more than 3 blocks (+ siding offset) east/west of the corridor, skip all trains
-    if (trainsEnabled && Math.abs(focusPos.x - WEST_RAIL_X) <= MAX_TRAIN_RENDER_DIST + 8.0) {
+    if (Math.abs(focusPos.x - WEST_RAIL_X) <= MAX_TRAIN_RENDER_DIST + 8.0) {
       const activeIds = findActiveWestRailTrainIds(
         elapsed,
         focusQ,
@@ -2961,12 +2938,10 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
         cSlot.westAux.root.position.set(westGateX, 0.14, worldZ - 5.65);
         cSlot.eastAux.root.position.set(eastGateX, 0.14, worldZ + 5.65);
 
-        const gateProg = trainsEnabled ? cState.gateProgress : 0;
-        const flashing = trainsEnabled ? cState.flashing : false;
-        applyCrossingPostVisuals(cSlot.westPrimary, gateProg, flashing, cState.flashSide, -1);
-        applyCrossingPostVisuals(cSlot.eastPrimary, gateProg, flashing, cState.flashSide, 1);
-        applyCrossingPostVisuals(cSlot.westAux, gateProg, flashing, cState.flashSide, 1);
-        applyCrossingPostVisuals(cSlot.eastAux, gateProg, flashing, cState.flashSide, -1);
+        applyCrossingPostVisuals(cSlot.westPrimary, cState.gateProgress, cState.flashing, cState.flashSide, -1);
+        applyCrossingPostVisuals(cSlot.eastPrimary, cState.gateProgress, cState.flashing, cState.flashSide, 1);
+        applyCrossingPostVisuals(cSlot.westAux, cState.gateProgress, cState.flashing, cState.flashSide, 1);
+        applyCrossingPostVisuals(cSlot.eastAux, cState.gateProgress, cState.flashing, cState.flashSide, -1);
       }
     }
     for (let i = usedCrossings; i < CROSSING_POOL_SIZE; i++) {
@@ -2990,7 +2965,6 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     elapsed: number,
     maxDist = 2.6
   ): WestRailCarPose | null {
-    if (!trainsEnabled) return null;
     if (wz < WEST_RAIL_TUNNEL_PORTAL_Z + 14.0) return null;
     if (wy < -0.5 || wy > WEST_RAIL_FLOOR_Y + 1.2) return null;
     const focusQ = Math.max(0, -wz);
@@ -3019,7 +2993,6 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     playerRadius: number,
     elapsed: number
   ): { x: number; z: number } | null {
-    if (!trainsEnabled) return null;
     if (wy > 7.2 || wy < -0.6) return null;
     const focusQ = Math.max(0, -wz);
     const ids = findActiveWestRailTrainIds(elapsed, focusQ, 160.0);
@@ -3262,7 +3235,6 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
   const _yAxis = new THREE.Vector3(0, 1, 0);
 
   const appendShadowOccluders: DynamicTrainOccluderAppender = (cone, extrudeDist, bias, getBuffer, ptr) => {
-    if (!trainsEnabled) return ptr;
     const detailDistSq = 85 * 85;
     for (let p = 0; p < POOL_SIZE; p++) {
       const slot = slots[p];
@@ -3335,7 +3307,6 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
     getBuffer,
     ptr
   ) => {
-    if (!trainsEnabled) return ptr;
     const detailDistSq = 140 * 140;
     for (let p = 0; p < POOL_SIZE; p++) {
       const slot = slots[p];
@@ -3404,8 +3375,6 @@ export function createWestRailSystem(_mats: MaterialLibrary, seed = 42): WestRai
 
   return {
     group,
-    setTrainsEnabled,
-    isTrainsEnabled,
     update,
     getTrainStateById: (trainId, elapsed, out) => evalWestRailTrainById(trainId, elapsed, out),
     getCarPoseById: (trainId, carIdx, elapsed, out = { ...tmpPose }) => {

@@ -7,7 +7,6 @@ import {
   ExplorerTelemetry,
   FidelityLevel,
   FidelityMode,
-  HighlightsMode,
   LadderPromptState,
   LightAnchor,
   PlayerPose,
@@ -469,9 +468,7 @@ export class ExplorationEngine {
   private rainVehicleHasSecondary = false;
   private wireframeMode = false;
   private wireframeVerticalInput = 0;
-  private zephyrDisabled = false;
   private perfMonitor = new PerformanceMonitor();
-  private appliedHighlightsEnabled = true;
   private appliedFidelityLevel: FidelityLevel = 'high';
   private lastRenderCalls = 0;
   private lastRenderTriangles = 0;
@@ -1485,8 +1482,6 @@ export class ExplorationEngine {
 
     if (e.code === 'KeyF') {
       this.toggleFlashlight();
-    } else if (e.code === 'KeyV') {
-      this.cycleHighlightsMode();
     } else if (e.code === 'KeyO') {
       this.cycleWaterShaderMode();
     } else if (e.code === 'KeyP') {
@@ -2103,13 +2098,6 @@ export class ExplorationEngine {
     return this.flashlightOn;
   }
 
-  public cycleHighlightsMode(): HighlightsMode {
-    const { mode, highlightsEnabled } = this.perfMonitor.cycleHighlightsMode();
-    this.applyHighlightsState(highlightsEnabled);
-    this.audio.playFlashlightClick();
-    return mode;
-  }
-
   public setFidelityMode(mode: FidelityMode, playSound = false): FidelityMode {
     const prevMode = this.perfMonitor.getFidelityMode();
     const { mode: nextMode, fidelityLevel } = this.perfMonitor.setFidelityMode(mode);
@@ -2222,18 +2210,6 @@ export class ExplorationEngine {
     return this.wireframeMode;
   }
 
-  public toggleZephyrDisabled(): boolean {
-    this.zephyrDisabled = !this.zephyrDisabled;
-    this.westRail.setTrainsEnabled(!this.zephyrDisabled);
-    if (this.zephyrDisabled) {
-      this.ridingWestRail = null;
-      this.westRailHeadlightScratch.length = 0;
-    }
-    this.audio.playFlashlightClick();
-    this.emitTelemetryNow();
-    return this.zephyrDisabled;
-  }
-
   private getDefaultPixelRatio(): number {
     return this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
   }
@@ -2247,19 +2223,6 @@ export class ExplorationEngine {
     if (level !== this.appliedFidelityLevel) {
       this.appliedFidelityLevel = level;
       this.renderer.setPixelRatio(this.getTargetPixelRatio(level));
-    }
-    this.emitTelemetryNow();
-  }
-
-  private applyHighlightsState(enabled: boolean): void {
-    if (enabled !== this.appliedHighlightsEnabled) {
-      this.appliedHighlightsEnabled = enabled;
-      this.scene.environment = enabled ? this.pmremTexture : null;
-      this.scene.environmentIntensity = enabled
-        ? THREE.MathUtils.lerp(0.20, 0.46, this.sunAmount)
-        : 0;
-      this.mats.setHighlightsEnabled(enabled);
-      this.city.setSpecularEnabled(enabled);
     }
     this.emitTelemetryNow();
   }
@@ -2316,7 +2279,6 @@ export class ExplorationEngine {
     this.scene.add(this.riverWaterfalls.group);
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setWaterShaderMode(this.waterShaderMode);
-    this.city.setSpecularEnabled(this.appliedHighlightsEnabled);
     this.city.setAtmosphereSun(this.sunAmount);
     this.perfMonitor.resetWarmup();
     this.scene.add(this.city.rootGroup);
@@ -5767,14 +5729,12 @@ export class ExplorationEngine {
       lambda,
       delta
     );
-    this.scene.environmentIntensity = this.appliedHighlightsEnabled
-      ? THREE.MathUtils.damp(
-          this.scene.environmentIntensity,
-          envFloor + (outdoorEnv - envFloor) * exteriorLightScale,
-          lambda,
-          delta
-        )
-      : 0;
+    this.scene.environmentIntensity = THREE.MathUtils.damp(
+      this.scene.environmentIntensity,
+      envFloor + (outdoorEnv - envFloor) * exteriorLightScale,
+      lambda,
+      delta
+    );
 
     this.currentShadowTint.lerp(_targetShadowTint, lerpAlpha);
     this.currentShadowOpacity = THREE.MathUtils.damp(
@@ -6442,14 +6402,11 @@ export class ExplorationEngine {
       discoveredCount: this.discoveredIds.size,
       totalSeenInWorld: this.city.getAllArtifacts().length,
       flashlightOn: this.flashlightOn,
-      highlightsEnabled: this.perfMonitor.isHighlightsEnabled(),
-      highlightsMode: this.perfMonitor.getHighlightsMode(),
       fidelityMode: this.perfMonitor.getFidelityMode(),
       fidelityLevel: this.perfMonitor.getFidelityLevel(),
       waterShaderMode: this.waterShaderMode,
       weatherMode: this.weatherMode,
       wireframeMode: this.wireframeMode,
-      zephyrDisabled: this.zephyrDisabled,
       fountainParticleScale: this.perfMonitor.getFountainParticleScale(),
       fps: Math.round(this.perfMonitor.getFps()),
       frameTimeMs: this.perfMonitor.getFrameTimeMs(),
@@ -6472,9 +6429,6 @@ export class ExplorationEngine {
 
     const rawDelta = this.clock.getDelta();
     const perf = this.perfMonitor.sample(rawDelta);
-    if (perf.highlightsChanged) {
-      this.applyHighlightsState(perf.highlightsEnabled);
-    }
     if (perf.fidelityChanged) {
       this.applyFidelityLevel(perf.fidelityLevel);
     }
@@ -7644,8 +7598,7 @@ export class ExplorationEngine {
         _dustDrawSize.y * 0.5,
         this.camera.position,
         fountainFogColor,
-        fountainFogDensity,
-        this.perfMonitor.isHighlightsEnabled()
+        fountainFogDensity
       );
       if (isolatedInBlueTunnel) {
         this.rainSystem.group.visible = false;
