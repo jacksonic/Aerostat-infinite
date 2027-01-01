@@ -1890,9 +1890,9 @@ export function createBlockLodGenerator(
 
           if (isRiverWaterfrontMouthBlock(bx, bz)) {
             // Decorative ocean-jutting Art Deco pier, semicircular prow, monumental gateway tower & verdigris bronze statue
-            const pierX = bankSign * 19.5;
-            b.pushBox(9.4, 2.4, 18.5, pierX, -1.06, 44.25, COL_SIDEWALK);
-            b.pushCylinder(4.7, 4.7, 2.4, 10, pierX, -1.06, 53.5, COL_SIDEWALK);
+            const pierX = bankSign * 19.6;
+            b.pushBox(9.2, 2.4, 18.5, pierX, -1.06, 44.25, COL_SIDEWALK);
+            b.pushCylinder(4.6, 4.6, 2.4, 10, pierX, -1.06, 53.5, COL_SIDEWALK);
             b.pushBox(4.4, 3.0, 4.4, pierX, 1.64, 49.0, COL_STOREFRONT_CHARCOAL);
             b.pushCylinder(1.75, 2.05, 8.6, 8, pierX, 7.3, 49.0, COL_LIMESTONE);
             b.pushCylinder(1.5, 1.5, 2.0, 8, pierX, 12.6, 49.0, COL_BRASS);

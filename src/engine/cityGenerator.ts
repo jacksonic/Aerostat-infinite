@@ -3579,14 +3579,14 @@ export function createCityGenerator(
       return industrialGroundY;
     }
 
-    const harborGroundY = titanicHarbor.getGroundHeightAt(x, z, currentFootY);
-    if (harborGroundY !== null) {
-      return harborGroundY;
-    }
-
     const riverGroundY = getRiverGroundHeightAt(seed, x, z, currentFootY);
     if (riverGroundY !== null) {
       return riverGroundY;
+    }
+
+    const harborGroundY = titanicHarbor.getGroundHeightAt(x, z, currentFootY);
+    if (harborGroundY !== null) {
+      return harborGroundY;
     }
 
     // Underground Green Line under-river curved cast-iron tunnel trackbed & maintenance walkways

@@ -303,14 +303,14 @@ export function getRiverGroundHeightAt(
   }
 
   // 1b. Walkable Decorative Art Deco Ocean Piers jutting south from the Harbor Mouth (SEAWALL_Z = 105..128.2)
-  if (wz >= 104.6 && wz <= 128.6) {
-    const westPierX = RIVER_CANAL_WEST_BX * GRID_STEP - 19.5; // -579.5
-    const eastPierX = RIVER_CANAL_EAST_BX * GRID_STEP + 19.5; // -470.5
+  if (wz >= 104.3 && wz <= 128.3) {
+    const westPierX = RIVER_CANAL_WEST_BX * GRID_STEP - 19.6; // -579.6 (lx = -19.6, flush with canal wall at -15.0)
+    const eastPierX = RIVER_CANAL_EAST_BX * GRID_STEP + 19.6; // -470.4 (lx = +19.6, flush with canal wall at +15.0)
     for (const pierWorldX of [westPierX, eastPierX]) {
       const dxP = Math.abs(wx - pierWorldX);
-      if (dxP <= 4.75) {
+      if (dxP <= 4.65) {
         if (wz <= 123.5) return 0.14;
-        if (Math.hypot(wx - pierWorldX, wz - 123.5) <= 4.75) return 0.14;
+        if (Math.hypot(wx - pierWorldX, wz - 123.5) <= 4.65) return 0.14;
       }
     }
   }
@@ -780,6 +780,59 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
       _decoPos.set(blockCx + lx, y, blockCz + lz);
       _decoScale.set(rAvg, h, rAvg);
       _decoMat4.compose(_decoPos, mesh.quaternion, _decoScale);
+      casters.push({ template: unitCylOccluder, matrix: _decoMat4.clone() });
+    }
+  };
+
+  /**
+   * Emits a true semicircular half-drum extending strictly southward (+Z) from lz across x ∈ [lx - radius, lx + radius]
+   * and y ∈ [yMin, yMin + h], with world-scale UVs and zero overlap into the straight pier flanks north of lz.
+   */
+  const emitDecoHalfDrum = (
+    targetGroup: THREE.Group,
+    tmpGeos: THREE.BufferGeometry[],
+    casters: StaticShadowCaster[],
+    blockCx: number,
+    blockCz: number,
+    lx: number,
+    yMin: number,
+    lz: number,
+    radius: number,
+    h: number,
+    mat: THREE.Material,
+    segs = 16,
+    castShadow = true,
+    uvRef = 12
+  ) => {
+    const shape = new THREE.Shape();
+    // CCW 2D semicircle in XY (x = cos(a)*R, y = -sin(a)*R for a = PI..0) -> after rotateX(-PI/2) extends strictly +Z!
+    for (let i = 0; i <= segs; i++) {
+      const a = Math.PI * (1 - i / segs);
+      const sx = Math.cos(a) * radius;
+      const sy = -Math.sin(a) * radius;
+      if (i === 0) shape.moveTo(sx, sy);
+      else shape.lineTo(sx, sy);
+    }
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, curveSegments: 1 });
+    geo.rotateX(-Math.PI / 2);
+    const uvAttr = geo.attributes.uv;
+    if (uvAttr && uvRef > 0) {
+      for (let i = 0; i < uvAttr.count; i++) {
+        uvAttr.setXY(i, uvAttr.getX(i) / uvRef, uvAttr.getY(i) / uvRef);
+      }
+      uvAttr.needsUpdate = true;
+    }
+    tmpGeos.push(geo);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(lx, yMin, lz);
+    mesh.receiveShadow = true;
+    targetGroup.add(mesh);
+    if (castShadow) {
+      const rCast = Math.max(0.08, radius * 0.96);
+      _decoPos.set(blockCx + lx, yMin + h * 0.5, blockCz + lz);
+      _decoScale.set(rCast, h, rCast);
+      _decoMat4.compose(_decoPos, new THREE.Quaternion(), _decoScale);
       casters.push({ template: unitCylOccluder, matrix: _decoMat4.clone() });
     }
   };
@@ -2595,7 +2648,9 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     const waterSpanX = waterMaxX - waterMinX;
     const waterMidX = (waterMinX + waterMaxX) * 0.5;
     const waterMinZ = -35.0;
-    const waterMaxZ = 35.0;
+    // On harbor mouth blocks (bz = 1), stop canal water cleanly at lz = 33.02 where the main ocean plane starts (SEAWALL_Z - 2.0 = 103.0)
+    // so there is zero coplanar water-on-water overlap at the canal mouth!
+    const waterMaxZ = isHarborMouth ? 33.02 : 35.0;
     const waterSpanZ = waterMaxZ - waterMinZ;
     const waterMidZ = (waterMinZ + waterMaxZ) * 0.5;
 
@@ -2635,10 +2690,10 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     // 2. Dark Submerged Canal Bed Floor (y = -5.0 m), split clear of Green Line under-river ramp
     if (!hasGreenSubway) {
       const bedMesh = new THREE.Mesh(
-        regTmp(new THREE.BoxGeometry(waterSpanX + 2.0, 0.4, waterSpanZ)),
+        regTmp(new THREE.BoxGeometry(waterSpanX + 2.0, 0.4, GRID_STEP)),
         mats.sootConcrete
       );
-      bedMesh.position.set(waterMidX, -5.0, waterMidZ);
+      bedMesh.position.set(waterMidX, -5.0, 0);
       staticBakeGroup.add(bedMesh);
     } else {
       for (const [z0, z1] of [
@@ -2688,41 +2743,54 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
     // 3. Bankside Boulevard Asphalt Strip, Upper Sidewalk Promenade, Stepped Granite Canal Wall & Lower Waterside Walk
     // Outer avenue strip: lx in [-35, -29] (west) or [+29, +35] (east)
     const roadX = bankSign * 32.0;
-    if (isHarborMouth) {
-      // Stop asphalt cleanly at the waterfront quay esplanade (lz = 29..35) so quay deck matches waterfront.ts with zero coplanars
-      addBox(roadX, -0.15, -3.0, 6.0, 0.3, 64.0, mats.asphalt, false, 16);
-      addBox(roadX, -2.53, 32.0, 6.0, 5.34, 6.0, mats.sidewalk, true, 12);
-    } else {
-      addBox(roadX, -0.15, 0, 6.0, 0.3, GRID_STEP, mats.asphalt, false, 16);
-    }
-
     // Upper stone esplanade sidewalk: lx in [-29, -20.5] (west) or [+20.5, +29] (east)
     const upperX = bankSign * 24.75;
     // Lower waterside stone promenade at y = RIVER_CANAL_PROMENADE_Y (-1.15m), width 5.5m (lx 15..20.5)
     const lowerX = bankSign * 17.75;
-    if (!hasGreenSubway) {
-      addBox(upperX, -2.53, 0, 8.5, 5.34, GRID_STEP, mats.sidewalk, true, 12);
-      addBox(lowerX, -3.18, 0, 5.5, 4.06, GRID_STEP, mats.limestone, true, 10);
+
+    if (isHarborMouth) {
+      // Stop asphalt cleanly at lz = 29.0, and stop quay/esplanade foundation bodies at lz = 33.80 behind the seawall face
+      // so zero coplanar faces overlap seawallFace (lz = 33.80..35.05) or the ocean pier (lz >= 35.0)!
+      addBox(roadX, -0.15, -3.0, 6.0, 0.3, 64.0, mats.asphalt, false, 16);
+      addBox(roadX, -2.53, 31.40, 6.0, 5.34, 4.80, mats.sidewalk, true, 12);
+      addBox(upperX, -2.53, -0.60, 8.5, 5.34, 68.80, mats.sidewalk, true, 12);
+      // Pier-approach esplanade strip (lx ∈ [±20.5, ±24.2]) runs cleanly through lz = 33.80..35.0 right onto the ocean pier!
+      addBox(bankSign * 22.35, -2.53, 34.40, 3.70, 5.34, 1.20, mats.sidewalk, true, 12);
+      // Thin flush quay deck cap over seawall top (lz = 33.80..34.42, lx ∈ [±24.2, ±35.0]) meeting coping cleanly
+      addBox(bankSign * 29.60, 0.07, 34.11, 10.80, 0.14, 0.62, mats.sidewalk, false, 12);
+      // Lower waterside promenade ends cleanly at lz = 34.25 against the solid granite pier north bulkhead
+      addBox(lowerX, -3.18, -0.375, 5.5, 4.06, 69.25, mats.limestone, true, 10);
+      // Solid granite pier north bulkhead (lx ∈ [±15.0, ±20.5], lz ∈ [34.25, 35.00]) sealing lower promenade & supporting north balustrade!
+      addBox(lowerX, -2.63, 34.625, 5.5, 5.54, 0.75, mats.limestone, true, 10);
     } else {
-      for (const [z0, z1] of [
-        [-35.0, 3.4],
-        [15.4, 35.0],
-      ] as const) {
-        const dZ = z1 - z0;
-        const mZ = (z0 + z1) * 0.5;
-        addBox(upperX, -2.53, mZ, 8.5, 5.34, dZ, mats.sidewalk, true, 12);
-        addBox(lowerX, -3.18, mZ, 5.5, 4.06, dZ, mats.limestone, true, 10);
+      addBox(roadX, -0.15, 0, 6.0, 0.3, GRID_STEP, mats.asphalt, false, 16);
+      if (!hasGreenSubway) {
+        addBox(upperX, -2.53, 0, 8.5, 5.34, GRID_STEP, mats.sidewalk, true, 12);
+        addBox(lowerX, -3.18, 0, 5.5, 4.06, GRID_STEP, mats.limestone, true, 10);
+      } else {
+        for (const [z0, z1] of [
+          [-35.0, 3.4],
+          [15.4, 35.0],
+        ] as const) {
+          const dZ = z1 - z0;
+          const mZ = (z0 + z1) * 0.5;
+          addBox(upperX, -2.53, mZ, 8.5, 5.34, dZ, mats.sidewalk, true, 12);
+          addBox(lowerX, -3.18, mZ, 5.5, 4.06, dZ, mats.limestone, true, 10);
+        }
+        // Over the curved Green Line tunnel (lz ∈ [3.4, 15.4]): trim soffit cleanly above the cast-iron tunnel roof
+        addBox(upperX, -0.605, 9.4, 8.5, 1.49, 12.0, mats.sidewalk, true, 12);
+        addBox(lowerX, -2.2, 9.4, 5.5, 2.1, 12.0, mats.limestone, true, 10);
       }
-      // Over the curved Green Line tunnel (lz ∈ [3.4, 15.4]): trim soffit cleanly above the cast-iron tunnel roof
-      addBox(upperX, -0.605, 9.4, 8.5, 1.49, 12.0, mats.sidewalk, true, 12);
-      addBox(lowerX, -2.2, 9.4, 5.5, 2.1, 12.0, mats.limestone, true, 10);
     }
 
-    // Heavy granite coping lip & protective wrought-iron water railing along the lower canal edge (lx = ±15.2)
+    // Heavy granite coping lip & protective wrought-iron water railing along the lower canal edge (lx = ±15.22)
+    // Trimmed at lz = 34.25 on harbor mouth blocks so it butts cleanly into the solid pier north bulkhead!
     const edgeX = bankSign * 15.22;
-    addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 0.08, 0, 0.56, 0.16, GRID_STEP, mats.limestone, false, 6);
-    addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 1.02, 0, 0.14, 0.1, GRID_STEP, bridgeSteelMat, true, 4);
-    addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 0.58, 0, 0.1, 0.08, GRID_STEP, bridgeSteelMat, false, 4);
+    const edgeLen = isHarborMouth ? 69.25 : GRID_STEP;
+    const edgeMidZ = isHarborMouth ? -0.375 : 0;
+    addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 0.08, edgeMidZ, 0.56, 0.16, edgeLen, mats.limestone, false, 6);
+    addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 1.02, edgeMidZ, 0.14, 0.1, edgeLen, bridgeSteelMat, true, 4);
+    addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 0.58, edgeMidZ, 0.1, 0.08, edgeLen, bridgeSteelMat, false, 4);
     for (let lz = -31.5; lz <= 31.5; lz += 7.0) {
       addBox(edgeX, RIVER_CANAL_PROMENADE_Y + 0.55, lz, 0.22, 1.08, 0.22, bridgeSteelMat, true, 4);
       // Bronze mooring bollards along canal wall
@@ -2733,7 +2801,7 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
 
     // Protective collider along lower canal water edge (maxY = -0.05 blocks lower promenade at -1.15 while staying cleanly below bridge decks >= +0.15!)
     colliders.push(
-      localBoxToWorldAABB(cx, cz, 0, edgeX, 0, 0.35, 35.0, -0.05, -5.0)
+      localBoxToWorldAABB(cx, cz, 0, edgeX, edgeMidZ, 0.35, edgeLen * 0.5, -0.05, -5.0)
     );
 
     // Upper promenade balustrade wall sealed tightly into E-W bridge tower pedestals (±26.75) and central stair gap (±4.85),
@@ -2791,52 +2859,59 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
 
     // 4. Special Canal Landmarks: Ocean-Side Decorative Piers & Monumental Gateway Towers (bz = 1) & North Lock Gatehouse (bz = -18)
     if (isHarborMouth) {
+      // Pier centerline sits at lx = ±19.60, width = 9.20m (lx ∈ [±15.00, ±24.20]) so the canal-side pier wall
+      // aligns dead-flush with the canal embankment (lx = ±15.00) with zero jog!
+      const pierX = bankSign * 19.60; // Center world X: -579.6 (west) / -470.4 (east)
+      const pierW = 9.20;
+      const pierHalfW = pierW * 0.5; // 4.60m
+      const railOff = 4.38; // Outer railing cap at 4.38 + 0.18 = 4.56m < 4.60m -> 100% supported on solid stone!
+      const outerGateX = bankSign * (19.60 + railOff); // ±23.98 (meets pier outer flank railing directly!)
+      const innerCornerX = bankSign * (19.60 - railOff); // ±15.22 (meets pier canal-side railing directly!)
+
       // (a) Continuous Ocean Seawall & Balustrade matching adjacent waterfront.ts blocks (bx = -9 & bx = -6)
-      // Spans lx from outer edge (±35.0) inward to the pier gateway pier (±24.10), leaving a grand 3.45m wide
-      // ceremonial walkway opening (lx ∈ [±20.65, ±24.10]) directly onto the walkable decorative ocean pier!
-      const seawallSpan = 10.90; // 35.0 - 24.10
-      const seawallMidX = bankSign * (24.10 + seawallSpan * 0.5);
-      addBox(seawallMidX, -2.55, 34.42, seawallSpan, 5.2, 1.25, mats.sootConcrete, true, 12);
+      // Spans lx from outer edge (±35.0) inward to outer pier face (±24.20) for seawall masonry, and to outerGateX (±23.98) for railing!
+      const seawallSpan = 10.80; // 35.0 - 24.20
+      const seawallMidX = bankSign * (24.20 + seawallSpan * 0.5);
+      addBox(seawallMidX, -2.60, 34.425, seawallSpan, 5.20, 1.25, mats.sootConcrete, true, 12);
       addBox(seawallMidX, 0.16, 34.72, seawallSpan, 0.22, 0.68, mats.limestone, false, 10);
-      addBox(seawallMidX, 0.57, 34.62, seawallSpan, 0.86, 0.24, mats.rustedIron, true, 8);
-      addBox(seawallMidX, 1.06, 34.62, seawallSpan, 0.16, 0.36, mats.limestone, false, 8);
-      // Matching seawall piers (including grand framed gateway pier at ±24.10)
+      const railSpanOuter = 35.0 - 23.98;
+      const railMidOuter = bankSign * (23.98 + railSpanOuter * 0.5);
+      addBox(railMidOuter, 0.57, 34.62, railSpanOuter, 0.86, 0.24, mats.rustedIron, true, 8);
+      addBox(railMidOuter, 1.06, 34.62, railSpanOuter, 0.16, 0.36, mats.limestone, false, 8);
+      // Matching seawall piers (including grand framed gateway pier centered on outerGateX)
       addBox(bankSign * 32.5, 0.77, 34.62, 0.65, 1.26, 0.56, mats.limestone, true, 4);
-      addBox(bankSign * 24.10, 0.86, 34.62, 0.78, 1.44, 0.78, mats.limestone, true, 4);
-      addBox(bankSign * 24.10, 1.64, 34.62, 0.58, 0.14, 0.58, decoGildedMat, false, 4);
+      addBox(outerGateX, 0.86, 34.62, 0.72, 1.44, 0.72, mats.limestone, true, 4);
+      addBox(outerGateX, 1.64, 34.62, 0.54, 0.14, 0.54, decoGildedMat, false, 4);
       // Solid seawall railing collider continuous with waterfront.ts (minZ = cz+34.25, maxZ = cz+35.15)
       colliders.push(
-        localBoxToWorldAABB(cx, cz, 0, seawallMidX, 34.70, seawallSpan * 0.5 + 0.15, 0.45, 2.4, -0.5)
+        localBoxToWorldAABB(cx, cz, 0, railMidOuter, 34.70, railSpanOuter * 0.5 + 0.15, 0.45, 2.4, -0.5)
       );
 
-      // (b) Pier North-Flank Balustrade & Lower Canal Promenade South Bulkhead Seal (lx ∈ [±14.95, ±20.65], lz = 34.62)
+      // (b) Pier North-Flank Balustrade solidly grounded on the granite pier north bulkhead (lx ∈ [±15.22, ±20.65], lz = 34.62)
       // Guards BOTH the 1.29m drop from the pier deck north onto the lower canal promenade AND seals the south end of the lower promenade!
-      const innerBulkSpan = 5.75; // 20.65 - 14.90
-      const innerBulkMidX = bankSign * (14.90 + innerBulkSpan * 0.5);
-      addBox(innerBulkMidX, 0.57, 34.62, innerBulkSpan, 0.86, 0.28, mats.rustedIron, true, 6);
-      addBox(innerBulkMidX, 1.06, 34.62, innerBulkSpan, 0.16, 0.40, mats.limestone, false, 6);
-      addBox(bankSign * 14.95, 0.86, 34.62, 0.78, 1.44, 0.78, mats.limestone, true, 4);
-      addBox(bankSign * 14.95, 1.64, 34.62, 0.58, 0.14, 0.58, decoGildedMat, false, 4);
+      const innerBulkSpan = 20.65 - 15.22;
+      const innerBulkMidX = bankSign * (15.22 + innerBulkSpan * 0.5);
+      addBox(innerBulkMidX, 0.57, 34.62, innerBulkSpan, 0.86, 0.24, mats.rustedIron, true, 6);
+      addBox(innerBulkMidX, 1.06, 34.62, innerBulkSpan, 0.16, 0.36, mats.limestone, false, 6);
+      addBox(innerCornerX, 0.86, 34.62, 0.72, 1.44, 0.72, mats.limestone, true, 4);
+      addBox(innerCornerX, 1.64, 34.62, 0.54, 0.14, 0.54, decoGildedMat, false, 4);
       colliders.push(
-        localBoxToWorldAABB(cx, cz, 0, innerBulkMidX, 34.65, innerBulkSpan * 0.5 + 0.12, 0.40, 2.4, -2.0)
+        localBoxToWorldAABB(cx, cz, 0, innerBulkMidX, 34.65, innerBulkSpan * 0.5 + 0.18, 0.40, 2.4, -2.0)
       );
 
-      // (c) Walkable Decorative Art Deco Ocean Pier jutting 23.2m south into the ocean (lz = +35.0 .. +58.2)
-      const pierX = bankSign * 19.5; // Center world X: -579.5 (west) / -470.5 (east)
-      const pierW = 9.4; // lx ∈ [±14.8 .. ±24.2]
+      // (c) Walkable Decorative Art Deco Ocean Pier jutting 23.1m south into the ocean (lz = +35.0 .. +58.1)
       const pierStartZ = 35.0;
       const prowCenterZ = 53.5;
-      const pierStraightLen = prowCenterZ - pierStartZ; // 18.5m straight + 4.7m curved prow = 23.2m ocean projection!
+      const pierStraightLen = prowCenterZ - pierStartZ; // 18.5m straight + 4.6m curved prow = 23.1m ocean projection!
       const pierMidZ = (pierStartZ + prowCenterZ) * 0.5;
 
       // Main stone promenade deck (top y = +0.14 flush with upper esplanade) & solid submerged granite body
       addBox(pierX, -2.63, pierMidZ, pierW, 5.54, pierStraightLen, mats.sidewalk, true, 12);
-      // Lower stepped granite sea-apron wave ledge (top y = -1.15) flanking both sides of the pier
-      addBox(pierX, -3.28, pierMidZ, pierW + 1.9, 4.26, pierStraightLen, decoDarkGraniteMat, true, 10);
-      // Gilded Art Deco wave-trim stringcourse running along both pier flanks
+      // Lower stepped granite sea-apron wave ledge (top y = -1.15, projecting 0.90m outside both flanks)
+      addBox(pierX, -3.285, pierMidZ, pierW + 1.80, 4.27, pierStraightLen, decoDarkGraniteMat, true, 10);
+      // Gilded Art Deco wave-trim stringcourse & sweeping curved cutwater buttresses along both pier flanks
       for (const flankSign of [-1, 1] as const) {
-        addBox(pierX + flankSign * (pierW * 0.5 + 0.06), -0.35, pierMidZ, 0.14, 0.24, pierStraightLen, decoGildedMat, false, 6);
-        // Sweeping Art Deco curved cutwater buttresses descending from the pier cornice down onto the wave apron
+        addBox(pierX + flankSign * (pierHalfW + 0.04), -0.35, pierMidZ, 0.12, 0.24, pierStraightLen, decoGildedMat, false, 6);
         for (const cutZ of [38.5, 44.0, 49.5]) {
           emitDecoScrollCurve(
             staticBakeGroup,
@@ -2844,48 +2919,47 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
             staticCasters,
             cx,
             cz,
-            pierX + flankSign * (pierW * 0.5 - 0.10),
+            pierX + flankSign * (pierHalfW - 0.08),
             -1.15,
             cutZ,
             flankSign,
             0,
-            0.95,
-            1.22,
-            0.46,
-            0.34,
+            0.88,
+            1.20,
+            0.44,
+            0.32,
             mats.limestone,
             decoGildedMat,
             true
           );
           // Bronze harbor mooring bollard on the lower wave-apron
-          addBox(pierX + flankSign * (pierW * 0.5 + 0.58), -0.82, cutZ + 2.2, 0.34, 0.66, 0.34, mats.agedBrass, true, 3);
+          addBox(pierX + flankSign * (pierHalfW + 0.54), -0.82, cutZ + 2.2, 0.34, 0.66, 0.34, mats.agedBrass, true, 3);
         }
       }
 
-      // Curved Semi-Circular Art Deco Ocean Prow Drum (centered at pierX, lz = 53.5, r = 4.70m -> reaches lz = 58.2!)
-      // Top set at y = +0.132 (8mm below rectangular deck) and lower wave-drum at y = -1.16 (10mm below) -> zero coplanar z-fighting!
-      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, -2.634, prowCenterZ, 4.70, 4.70, 5.532, mats.sidewalk, 16, true);
-      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, -3.28, prowCenterZ, 5.65, 5.85, 4.24, decoDarkGraniteMat, 16, true);
-      emitDecoCyl(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, -0.35, prowCenterZ, 4.78, 4.78, 0.24, decoGildedMat, 16, false);
+      // True Semi-Circular Extruded Art Deco Ocean Prow (extends strictly south lz ∈ [53.5, 58.1] — zero box overlap & zero z-fighting!)
+      emitDecoHalfDrum(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, -5.40, prowCenterZ, pierHalfW, 5.54, mats.sidewalk, 16, true, 12);
+      emitDecoHalfDrum(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, -5.42, prowCenterZ, pierHalfW + 0.90, 4.27, decoDarkGraniteMat, 16, true, 10);
+      emitDecoHalfDrum(staticBakeGroup, tmpGeos, staticCasters, cx, cz, pierX, -0.47, prowCenterZ, pierHalfW + 0.08, 0.24, decoGildedMat, 16, false, 6);
 
       // Continuous Pier Parapet Railings along both straight flanks (lz = 34.62 .. 53.5) + solid colliders
       for (const flankSign of [-1, 1] as const) {
-        const railX = pierX + flankSign * 4.55;
+        const railX = pierX + flankSign * railOff;
         const flankLen = prowCenterZ - 34.62;
         const flankMidZ = (34.62 + prowCenterZ) * 0.5;
-        addBox(railX, 0.57, flankMidZ, 0.26, 0.86, flankLen, mats.rustedIron, true, 6);
-        addBox(railX, 1.06, flankMidZ, 0.38, 0.16, flankLen + 0.06, mats.limestone, false, 6);
+        addBox(railX, 0.57, flankMidZ, 0.24, 0.86, flankLen, mats.rustedIron, true, 6);
+        addBox(railX, 1.06, flankMidZ, 0.36, 0.16, flankLen + 0.04, mats.limestone, false, 6);
         for (const postZ of [39.5, 44.5, 49.0, 53.5]) {
-          addBox(railX, 0.77, postZ, 0.58, 1.26, 0.58, mats.limestone, true, 4);
+          addBox(railX, 0.77, postZ, 0.44, 1.26, 0.44, mats.limestone, true, 4);
         }
         colliders.push(
-          localBoxToWorldAABB(cx, cz, 0, railX, flankMidZ, 0.30, flankLen * 0.5 + 0.12, 2.4, -0.5)
+          localBoxToWorldAABB(cx, cz, 0, railX, flankMidZ, 0.28, flankLen * 0.5 + 0.12, 2.4, -0.5)
         );
       }
 
-      // 8-Segment Curved Semi-Circular Ocean Prow Parapet Railing & Colliders wrapping cleanly from flank to flank!
+      // 8-Segment Curved Semi-Circular Ocean Prow Parapet Railing & Colliders (inset cleanly inside the 4.60m prow deck!)
       const prowSegs = 8;
-      const prowRailR = 4.55;
+      const prowRailR = railOff;
       for (let ps = 0; ps < prowSegs; ps++) {
         const a0 = (ps / prowSegs) * Math.PI;
         const a1 = ((ps + 1) / prowSegs) * Math.PI;
@@ -2900,20 +2974,20 @@ export function createRiverBlockGenerator(ctx: CityBuilderContext): RiverBlockGe
         const sLen = Math.hypot(dx, dz) + 0.14;
         const yaw = Math.atan2(-dz, dx);
 
-        emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, mx, 0.57, mz, sLen, 0.86, 0.26, mats.rustedIron, 0, yaw, 0, true, 4);
-        emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, mx, 1.06, mz, sLen + 0.06, 0.16, 0.38, mats.limestone, 0, yaw, 0, false, 4);
+        emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, mx, 0.57, mz, sLen, 0.86, 0.24, mats.rustedIron, 0, yaw, 0, true, 4);
+        emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, mx, 1.06, mz, sLen + 0.04, 0.16, 0.36, mats.limestone, 0, yaw, 0, false, 4);
         if (ps > 0 && ps % 2 === 0) {
-          emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, x0, 0.77, z0, 0.56, 1.26, 0.56, mats.limestone, 0, -a0, 0, true, 4);
+          emitDecoBox(staticBakeGroup, tmpGeos, staticCasters, cx, cz, x0, 0.77, z0, 0.44, 1.26, 0.44, mats.limestone, 0, -a0, 0, true, 4);
         }
         colliders.push(
-          localBoxToWorldAABB(cx, cz, 0, mx, mz, Math.abs(dx) * 0.5 + 0.26, Math.abs(dz) * 0.5 + 0.26, 2.4, -0.5)
+          localBoxToWorldAABB(cx, cz, 0, mx, mz, Math.abs(dx) * 0.5 + 0.24, Math.abs(dz) * 0.5 + 0.24, 2.4, -0.5)
         );
       }
 
       // Flanking Art Deco Pier Promenade Lanterns leading out to the Monumental Ocean Tower
       for (const lampZ of [39.5, 44.5]) {
         for (const flankSign of [-1, 1] as const) {
-          const lxP = pierX + flankSign * 4.55;
+          const lxP = pierX + flankSign * railOff;
           addBox(lxP, 2.55, lampZ, 0.20, 2.4, 0.20, mats.rustedIron, true, 4);
           addBox(lxP, 4.02, lampZ, 0.44, 0.58, 0.44, decoFrostedGlassMat, false, 4);
           addBox(lxP, 4.40, lampZ, 0.32, 0.18, 0.32, decoGildedMat, false, 4);
