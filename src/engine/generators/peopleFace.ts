@@ -51,48 +51,48 @@ export function getFaceLandmarks(feminine: boolean): FaceLandmarks {
     ? {
         headH: 0.216,
         chinY: -0.022,
-        eyeAz: 0.425,
-        eyeYN: 0.505,
-        eyeHalfAz: 0.195,
-        eyeHalfYN: 0.027,
-        browPeakAz: 0.47,
-        browBaseYN: 0.59,
+        eyeAz: 0.43,
+        eyeYN: 0.506,
+        eyeHalfAz: 0.205,
+        eyeHalfYN: 0.0305,
+        browPeakAz: 0.485,
+        browBaseYN: 0.598,
         browArchLift: 0.036,
-        noseTipYN: 0.348,
-        alarAz: 0.215,
-        alarYN: 0.326,
-        nostrilAz: 0.128,
-        nostrilYN: 0.306,
-        mouthYN: 0.205,
-        mouthHalfAz: 0.42,
-        upperLipH: 0.029,
-        lowerLipH: 0.034,
-        cheekAz: 0.72,
-        cheekYN: 0.39,
-        chinBossYN: 0.062,
+        noseTipYN: 0.352,
+        alarAz: 0.196,
+        alarYN: 0.33,
+        nostrilAz: 0.116,
+        nostrilYN: 0.312,
+        mouthYN: 0.208,
+        mouthHalfAz: 0.405,
+        upperLipH: 0.0305,
+        lowerLipH: 0.0355,
+        cheekAz: 0.71,
+        cheekYN: 0.402,
+        chinBossYN: 0.064,
       }
     : {
         headH: 0.226,
         chinY: -0.02,
-        eyeAz: 0.42,
-        eyeYN: 0.5,
-        eyeHalfAz: 0.188,
-        eyeHalfYN: 0.024,
-        browPeakAz: 0.45,
-        browBaseYN: 0.582,
-        browArchLift: 0.022,
-        noseTipYN: 0.342,
-        alarAz: 0.23,
-        alarYN: 0.322,
-        nostrilAz: 0.14,
-        nostrilYN: 0.3,
-        mouthYN: 0.202,
-        mouthHalfAz: 0.38,
-        upperLipH: 0.025,
-        lowerLipH: 0.031,
-        cheekAz: 0.74,
-        cheekYN: 0.385,
-        chinBossYN: 0.062,
+        eyeAz: 0.422,
+        eyeYN: 0.502,
+        eyeHalfAz: 0.194,
+        eyeHalfYN: 0.0265,
+        browPeakAz: 0.46,
+        browBaseYN: 0.586,
+        browArchLift: 0.02,
+        noseTipYN: 0.345,
+        alarAz: 0.218,
+        alarYN: 0.325,
+        nostrilAz: 0.13,
+        nostrilYN: 0.305,
+        mouthYN: 0.204,
+        mouthHalfAz: 0.375,
+        upperLipH: 0.0245,
+        lowerLipH: 0.0305,
+        cheekAz: 0.73,
+        cheekYN: 0.394,
+        chinBossYN: 0.063,
       };
 }
 
@@ -113,24 +113,32 @@ function gaussian(x: number, center: number, width: number): number {
 }
 
 function evalBrowYN(absAz: number, lm: FaceLandmarks): number {
-  const arch = gaussian(absAz, lm.browPeakAz, 0.19) * lm.browArchLift;
-  const tailDrop = smoothstep(lm.browPeakAz, lm.browPeakAz + 0.25, absAz) * 0.024;
-  const innerDrop = gaussian(absAz, 0.1, 0.12) * 0.01;
+  const arch = gaussian(absAz, lm.browPeakAz, 0.21) * lm.browArchLift;
+  const tailDrop = smoothstep(lm.browPeakAz, lm.browPeakAz + 0.26, absAz) * 0.019;
+  const innerDrop = gaussian(absAz, 0.1, 0.13) * 0.007;
   return lm.browBaseYN + arch - tailDrop - innerDrop;
+}
+
+function evalMouthLineYN(absAz: number, lm: FaceLandmarks): number {
+  const t = Math.min(1, absAz / lm.mouthHalfAz);
+  // Subtle serene smile curl lifting the oral corners gently instead of drooping
+  const centerDip = Math.cos(t * Math.PI) * 0.002;
+  const cornerSmileLift = Math.pow(t, 2.2) * 0.0042;
+  return lm.mouthYN - 0.001 + centerDip + cornerSmileLift;
 }
 
 function evalUpperLipTopYN(absAz: number, lm: FaceLandmarks): number {
   const t = Math.min(1, absAz / lm.mouthHalfAz);
-  const env = Math.pow(Math.max(0, 1 - t * t), 0.78);
-  const bowDip = gaussian(absAz, 0, lm.mouthHalfAz * 0.16) * lm.upperLipH * 0.3;
-  const bowPeak = gaussian(absAz, lm.mouthHalfAz * 0.28, lm.mouthHalfAz * 0.22) * lm.upperLipH * 0.24;
-  return lm.mouthYN + lm.upperLipH * env + bowPeak - bowDip;
+  const env = Math.pow(Math.max(0, 1 - t * t), 0.74);
+  const bowDip = gaussian(absAz, 0, lm.mouthHalfAz * 0.17) * lm.upperLipH * 0.26;
+  const bowPeak = gaussian(absAz, lm.mouthHalfAz * 0.27, lm.mouthHalfAz * 0.24) * lm.upperLipH * 0.22;
+  return evalMouthLineYN(absAz, lm) + lm.upperLipH * env + bowPeak - bowDip;
 }
 
 function evalLowerLipBotYN(absAz: number, lm: FaceLandmarks): number {
   const t = Math.min(1, absAz / lm.mouthHalfAz);
-  const env = Math.pow(Math.max(0, 1 - t * t), 0.72);
-  return lm.mouthYN - lm.lowerLipH * env;
+  const env = Math.pow(Math.max(0, 1 - t * t), 0.68);
+  return evalMouthLineYN(absAz, lm) - lm.lowerLipH * env;
 }
 
 /**
@@ -192,157 +200,157 @@ export function createMannequinFaceTextures(feminine: boolean): {
     targetCtx.restore();
   };
 
-  // Soft anatomical porcelain warmth, cheek blush, orbital AO, and nostril depth
+  // Soft, luminous porcelain warmth, rose-petal cheek blush, velvety eye shading, and gentle facial planes
   for (const side of [-1, 1] as const) {
-    // Rosy bisque cheekbone blush + subtle zygomatic specular lift
+    // Broad soft rose-peach cheek blush + luminous cheekbone highlight
     drawRadial(
       ctx,
       size,
-      side * lm.cheekAz,
-      lm.cheekYN,
-      0.28,
-      0.095,
-      feminine ? 'rgba(186, 102, 92, 0.22)' : 'rgba(174, 114, 96, 0.095)',
-      'rgba(186, 102, 92, 0.0)'
+      side * (lm.cheekAz - 0.04),
+      lm.cheekYN - 0.008,
+      0.34,
+      0.115,
+      feminine ? 'rgba(208, 120, 114, 0.19)' : 'rgba(182, 122, 106, 0.085)',
+      'rgba(208, 120, 114, 0.0)'
     );
     drawRadial(
       ctx,
       size,
-      side * (lm.cheekAz + 0.06),
-      lm.cheekYN + 0.036,
-      0.16,
+      side * (lm.cheekAz + 0.02),
+      lm.cheekYN + 0.038,
+      0.2,
+      0.058,
+      'rgba(255, 249, 242, 0.19)',
+      'rgba(255, 249, 242, 0.0)'
+    );
+    // Luminous under-eye brightening (soft youthful midface glow — no dark eye bags!)
+    drawRadial(
+      ctx,
+      size,
+      side * (lm.eyeAz + 0.02),
+      lm.eyeYN - lm.eyeHalfYN * 2.15,
+      0.22,
       0.048,
-      'rgba(255, 246, 236, 0.14)',
-      'rgba(255, 246, 236, 0.0)'
+      feminine ? 'rgba(255, 247, 238, 0.15)' : 'rgba(255, 247, 238, 0.09)',
+      'rgba(255, 247, 238, 0.0)'
     );
-    // Subtle soft eyeshadow & upper orbital crease depth
+    // Soft velvety 1930s glamour eyeshadow & upper orbital blend (never harsh or muddy)
     drawRadial(
       ctx,
       size,
-      side * lm.eyeAz,
+      side * (lm.eyeAz + 0.025),
       lm.eyeYN + 0.026,
-      0.23,
-      0.056,
-      feminine ? 'rgba(98, 70, 62, 0.28)' : 'rgba(104, 78, 66, 0.22)',
-      'rgba(98, 70, 62, 0.0)'
+      0.24,
+      0.052,
+      feminine ? 'rgba(128, 92, 88, 0.17)' : 'rgba(116, 88, 76, 0.12)',
+      'rgba(128, 92, 88, 0.0)'
     );
-    // Inner orbital / nasion-bridge shadow (sculptural portrait depth beside nasal bridge)
+    // Whisper-soft inner orbital depth beside nasal bridge
     drawRadial(
       ctx,
       size,
-      side * (lm.eyeAz - lm.eyeHalfAz * 0.94),
+      side * (lm.eyeAz - lm.eyeHalfAz * 0.96),
       lm.eyeYN + 0.008,
-      0.092,
-      0.048,
-      'rgba(96, 68, 56, 0.26)',
-      'rgba(96, 68, 56, 0.0)'
+      0.088,
+      0.042,
+      'rgba(116, 86, 74, 0.11)',
+      'rgba(116, 86, 74, 0.0)'
     );
-    // Subtle brow-bone highlight arch directly beneath outer eyebrow
+    // Soft pearl brow-bone highlight arch directly beneath outer eyebrow
     drawRadial(
       ctx,
       size,
-      side * (lm.browPeakAz + 0.04),
-      lm.browBaseYN - 0.012,
-      0.14,
-      0.024,
-      'rgba(255, 246, 236, 0.16)',
-      'rgba(255, 246, 236, 0.0)'
-    );
-    // Subtle lower-lid tear trough & palpebromalar groove shading
-    drawRadial(
-      ctx,
-      size,
-      side * lm.eyeAz,
-      lm.eyeYN - lm.eyeHalfYN * 1.5,
-      0.17,
+      side * (lm.browPeakAz + 0.03),
+      lm.browBaseYN - 0.014,
+      0.16,
       0.026,
-      'rgba(110, 80, 68, 0.16)',
-      'rgba(110, 80, 68, 0.0)'
+      feminine ? 'rgba(255, 249, 242, 0.21)' : 'rgba(255, 248, 240, 0.12)',
+      'rgba(255, 249, 242, 0.0)'
     );
-    // Delicate warm subsurface shadow along nasal sidewalls & alar wings
+    // Delicate warm glow along nasal sidewalls (keeps nose slim & refined without harsh stripes)
     drawRadial(
       ctx,
       size,
-      side * 0.14,
-      0.41,
-      0.068,
-      0.092,
-      'rgba(136, 94, 78, 0.16)',
-      'rgba(136, 94, 78, 0.0)'
+      side * 0.132,
+      0.415,
+      0.064,
+      0.086,
+      'rgba(148, 108, 94, 0.09)',
+      'rgba(148, 108, 94, 0.0)'
     );
-    // Sculpted nostril openings (tucked precisely into 3D recessed nostrils!)
+    // Refined soft nostril openings (tucked gently into 3D nostrils without harsh black holes)
     drawRadial(
       ctx,
       size,
       side * lm.nostrilAz,
       lm.nostrilYN,
-      0.056,
-      0.018,
-      'rgba(56, 34, 28, 0.70)',
-      'rgba(56, 34, 28, 0.0)'
+      0.046,
+      0.015,
+      'rgba(82, 54, 46, 0.44)',
+      'rgba(82, 54, 46, 0.0)'
     );
-    // Delicate alar crease around nasal wings + faint nasolabial transition
+    // Whisper-soft alar wing contour
     drawRadial(
       ctx,
       size,
-      side * (lm.alarAz + 0.036),
-      lm.alarYN - 0.008,
-      0.06,
-      0.026,
-      'rgba(100, 70, 58, 0.22)',
-      'rgba(100, 70, 58, 0.0)'
+      side * (lm.alarAz + 0.03),
+      lm.alarYN - 0.006,
+      0.052,
+      0.022,
+      'rgba(122, 88, 76, 0.10)',
+      'rgba(122, 88, 76, 0.0)'
     );
-    // Subtle oral commissure shadow pockets at mouth corners
+    // Feather-soft oral corner shading (avoids stern frown pockets)
     drawRadial(
       ctx,
       size,
       side * (lm.mouthHalfAz * 1.02),
-      lm.mouthYN - 0.003,
-      0.052,
-      0.02,
-      'rgba(86, 54, 46, 0.24)',
-      'rgba(86, 54, 46, 0.0)'
+      evalMouthLineYN(lm.mouthHalfAz, lm),
+      0.044,
+      0.016,
+      'rgba(116, 76, 68, 0.09)',
+      'rgba(116, 76, 68, 0.0)'
     );
-    // Subtle temple & mandibular jaw plane shading separating front face from side planes
+    // Gentle soft-focus side-plane blending on temples & jaw
     drawRadial(
       ctx,
       size,
-      side * 0.88,
+      side * 0.9,
       0.62,
-      0.2,
+      0.22,
       0.11,
-      'rgba(116, 88, 74, 0.13)',
-      'rgba(116, 88, 74, 0.0)'
+      'rgba(128, 98, 86, 0.06)',
+      'rgba(128, 98, 86, 0.0)'
     );
     drawRadial(
       ctx,
       size,
-      side * 0.84,
-      0.22,
-      0.24,
+      side * 0.86,
+      0.21,
+      0.26,
       0.125,
-      'rgba(110, 82, 68, 0.14)',
-      'rgba(110, 82, 68, 0.0)'
+      feminine ? 'rgba(124, 96, 84, 0.06)' : 'rgba(118, 92, 80, 0.09)',
+      'rgba(124, 96, 84, 0.0)'
     );
   }
 
-  // Subtle classical portrait three-color-zone porcelain warmth (forehead ivory, mid-face rosy warmth, jaw plane)
-  drawRadial(ctx, size, 0, 0.73, 0.44, 0.14, 'rgba(255, 246, 232, 0.12)', 'rgba(255, 246, 232, 0.0)');
-  drawRadial(ctx, size, 0, lm.noseTipYN, 0.125, 0.05, feminine ? 'rgba(198, 118, 106, 0.16)' : 'rgba(184, 116, 100, 0.13)', 'rgba(196, 118, 106, 0.0)');
+  // Luminous soft-focus porcelain center glow (forehead ivory, soft rose nose tip, delicate chin sheen)
+  drawRadial(ctx, size, 0, 0.72, 0.48, 0.15, 'rgba(255, 249, 240, 0.16)', 'rgba(255, 249, 240, 0.0)');
+  drawRadial(ctx, size, 0, lm.noseTipYN, 0.115, 0.046, feminine ? 'rgba(212, 134, 126, 0.12)' : 'rgba(192, 128, 114, 0.09)', 'rgba(212, 134, 126, 0.0)');
   if (!feminine) {
-    // Very delicate cool-taupe jaw & lower-cheek shadow lending sculpted masculine structure
-    drawRadial(ctx, size, 0, 0.115, 0.56, 0.115, 'rgba(112, 102, 98, 0.105)', 'rgba(112, 102, 98, 0.0)');
+    // Very subtle clean-shaven cool-warm balance along masculine lower jaw
+    drawRadial(ctx, size, 0, 0.115, 0.56, 0.11, 'rgba(126, 112, 106, 0.065)', 'rgba(126, 112, 106, 0.0)');
   }
-  // Subtle specular bridge highlight, philtrum ridge & chin boss; clean shadow under nose & lower lip
-  drawRadial(ctx, size, 0, 0.415, 0.056, 0.105, 'rgba(255, 247, 238, 0.21)', 'rgba(255, 247, 238, 0.0)');
-  drawRadial(ctx, size, 0, lm.noseTipYN + 0.008, 0.052, 0.022, 'rgba(255, 248, 240, 0.22)', 'rgba(255, 248, 240, 0.0)');
-  drawRadial(ctx, size, 0, lm.noseTipYN - 0.052, 0.12, 0.025, 'rgba(92, 64, 52, 0.23)', 'rgba(92, 64, 52, 0.0)');
-  drawRadial(ctx, size, 0, lm.chinBossYN, 0.135, 0.044, 'rgba(255, 246, 236, 0.16)', 'rgba(255, 246, 236, 0.0)');
-  drawRadial(ctx, size, 0, lm.mouthYN - lm.lowerLipH - 0.026, 0.165, 0.026, 'rgba(96, 66, 54, 0.26)', 'rgba(96, 66, 54, 0.0)');
-  // Subtle under-chin submental shadow transitioning smoothly down into neck (fades out cleanly before yN = -0.18)
-  drawRadial(ctx, size, 0, -0.042, 0.64, 0.064, 'rgba(90, 62, 50, 0.22)', 'rgba(90, 62, 50, 0.0)');
+  // Delicate nasal bridge, tip & chin highlights; whisper-soft shadows under nose & lower lip
+  drawRadial(ctx, size, 0, 0.42, 0.052, 0.105, 'rgba(255, 250, 244, 0.22)', 'rgba(255, 250, 244, 0.0)');
+  drawRadial(ctx, size, 0, lm.noseTipYN + 0.008, 0.046, 0.02, 'rgba(255, 250, 245, 0.24)', 'rgba(255, 250, 245, 0.0)');
+  drawRadial(ctx, size, 0, lm.noseTipYN - 0.048, 0.105, 0.021, 'rgba(116, 84, 72, 0.11)', 'rgba(116, 84, 72, 0.0)');
+  drawRadial(ctx, size, 0, lm.chinBossYN, 0.145, 0.046, 'rgba(255, 249, 242, 0.18)', 'rgba(255, 249, 242, 0.0)');
+  drawRadial(ctx, size, 0, lm.mouthYN - lm.lowerLipH - 0.024, 0.15, 0.022, 'rgba(118, 86, 74, 0.12)', 'rgba(118, 86, 74, 0.0)');
+  // Soft under-chin transition into neck
+  drawRadial(ctx, size, 0, -0.042, 0.64, 0.062, 'rgba(108, 78, 66, 0.13)', 'rgba(108, 78, 66, 0.0)');
 
-  // --- 2. HIGH-DETAIL PAINTED-PORCELAIN EYES ---
+  // --- 2. LUMINOUS, EXPRESSIVE PAINTED-PORCELAIN EYES ---
   for (const side of [-1, 1] as const) {
     const [ex, ey] = toXY(side * lm.eyeAz, lm.eyeYN);
     const rx = (lm.eyeHalfAz / (Math.PI * 2)) * size;
@@ -353,22 +361,22 @@ export function createMannequinFaceTextures(feminine: boolean): {
       const outerX = ex + side * rx;
       const ryP = ry + padY;
       ctx.beginPath();
-      ctx.moveTo(innerX, ey + ry * 0.18);
+      ctx.moveTo(innerX, ey + ry * 0.2);
       ctx.bezierCurveTo(
-        ex - side * rx * 0.36,
-        ey - ryP * 1.18,
+        ex - side * rx * 0.34,
+        ey - ryP * 1.2,
         ex + side * rx * 0.44,
-        ey - ryP * 1.18,
+        ey - ryP * 1.22,
         outerX,
-        ey - ry * 0.12
+        ey - ry * 0.18
       );
       ctx.bezierCurveTo(
         ex + side * rx * 0.42,
         ey + ryP * 0.96,
-        ex - side * rx * 0.36,
+        ex - side * rx * 0.34,
         ey + ryP * 0.98,
         innerX,
-        ey + ry * 0.18
+        ey + ry * 0.2
       );
       ctx.closePath();
     };
@@ -377,178 +385,197 @@ export function createMannequinFaceTextures(feminine: boolean): {
     traceAlmondEye(0);
     ctx.clip();
 
-    // Warm realistic sclera with soft corner ambient occlusion & delicate rosy inner/outer warmth
-    const scleraGrad = ctx.createRadialGradient(ex, ey, rx * 0.14, ex, ey, rx * 1.16);
-    scleraGrad.addColorStop(0, '#f3ede5');
-    scleraGrad.addColorStop(0.68, '#e3d8cb');
-    scleraGrad.addColorStop(0.92, '#c8afa0');
-    scleraGrad.addColorStop(1, '#ae9486');
+    // Bright, clear pearl-ivory sclera with gentle rosy corner warmth
+    const scleraGrad = ctx.createRadialGradient(ex, ey, rx * 0.16, ex, ey, rx * 1.18);
+    scleraGrad.addColorStop(0, '#fbf8f3');
+    scleraGrad.addColorStop(0.7, '#efe8df');
+    scleraGrad.addColorStop(0.92, '#d8c2b6');
+    scleraGrad.addColorStop(1, '#c4a89c');
     ctx.fillStyle = scleraGrad;
     ctx.fillRect(ex - rx * 1.25, ey - ry * 1.4, rx * 2.5, ry * 2.8);
 
-    // Subtle warm lacrimal caruncle pink at inner canthus
-    ctx.fillStyle = 'rgba(188, 112, 104, 0.64)';
+    // Delicate warm rose lacrimal caruncle at inner corner + subtle inner tear-duct highlight
+    ctx.fillStyle = 'rgba(206, 134, 128, 0.56)';
     ctx.beginPath();
-    ctx.arc(ex - side * rx * 0.88, ey + ry * 0.14, ry * 0.36, 0, Math.PI * 2);
+    ctx.arc(ex - side * rx * 0.88, ey + ry * 0.15, ry * 0.32, 0, Math.PI * 2);
     ctx.fill();
 
-    // Multi-layered realistic iris (dark limbal ring, organic stromal crypts, caustic bounce, warm collarette, deep pupil)
-    const irisR = ry * 0.95;
+    // Radiant multi-layered jewel iris (luminous cerulean-aquamarine fem / warm golden-hazel masc)
+    const irisR = ry * 0.97;
     const irisY = ey - ry * 0.03;
-    const irisGrad = ctx.createRadialGradient(ex, irisY, irisR * 0.18, ex, irisY, irisR);
+    const irisGrad = ctx.createRadialGradient(ex, irisY, irisR * 0.16, ex, irisY, irisR);
     if (feminine) {
-      irisGrad.addColorStop(0, '#7297aa');
-      irisGrad.addColorStop(0.4, '#47697c');
-      irisGrad.addColorStop(0.72, '#253c4c');
-      irisGrad.addColorStop(0.89, '#121d26');
-      irisGrad.addColorStop(1, '#0b1016');
+      irisGrad.addColorStop(0, '#96c8dc');
+      irisGrad.addColorStop(0.38, '#5c93ad');
+      irisGrad.addColorStop(0.72, '#2f556e');
+      irisGrad.addColorStop(0.89, '#192e3d');
+      irisGrad.addColorStop(1, '#101d28');
     } else {
-      irisGrad.addColorStop(0, '#7d6e58');
-      irisGrad.addColorStop(0.42, '#534739');
-      irisGrad.addColorStop(0.74, '#2d251d');
-      irisGrad.addColorStop(0.89, '#171310');
-      irisGrad.addColorStop(1, '#0d0b09');
+      irisGrad.addColorStop(0, '#9d8766');
+      irisGrad.addColorStop(0.4, '#6d5a42');
+      irisGrad.addColorStop(0.74, '#3c3024');
+      irisGrad.addColorStop(0.89, '#1f1913');
+      irisGrad.addColorStop(1, '#130f0c');
     }
     ctx.fillStyle = irisGrad;
     ctx.beginPath();
     ctx.arc(ex, irisY, irisR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle lower-iris caustic refraction crescent (light entering cornea & illuminating opposite lower iris!)
+    // Rich sunlit lower-iris caustic refraction glow (gives living luminosity to the gaze!)
     const causticGrad = ctx.createRadialGradient(
-      ex - irisR * 0.18,
+      ex - irisR * 0.16,
       irisY + irisR * 0.42,
-      irisR * 0.05,
-      ex - irisR * 0.18,
+      irisR * 0.04,
+      ex - irisR * 0.16,
       irisY + irisR * 0.42,
-      irisR * 0.62
+      irisR * 0.66
     );
-    causticGrad.addColorStop(0, feminine ? 'rgba(170, 214, 232, 0.42)' : 'rgba(206, 174, 126, 0.36)');
-    causticGrad.addColorStop(1, 'rgba(170, 214, 232, 0.0)');
+    causticGrad.addColorStop(0, feminine ? 'rgba(202, 238, 250, 0.54)' : 'rgba(232, 196, 142, 0.46)');
+    causticGrad.addColorStop(1, 'rgba(202, 238, 250, 0.0)');
     ctx.fillStyle = causticGrad;
     ctx.beginPath();
-    ctx.arc(ex, irisY, irisR * 0.88, 0, Math.PI * 2);
+    ctx.arc(ex, irisY, irisR * 0.9, 0, Math.PI * 2);
     ctx.fill();
 
-    // Warm inner collarette ring around pupil
-    ctx.strokeStyle = feminine ? 'rgba(184, 206, 198, 0.38)' : 'rgba(198, 160, 108, 0.40)';
-    ctx.lineWidth = 1.4;
+    // Delicate luminous inner collarette halo around pupil
+    ctx.strokeStyle = feminine ? 'rgba(210, 236, 234, 0.46)' : 'rgba(222, 184, 128, 0.44)';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.arc(ex, irisY, irisR * 0.55, 0, Math.PI * 2);
+    ctx.arc(ex, irisY, irisR * 0.54, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Fine irregular radial iris stromal fibers & dark crypt flecks
+    // Fine silky radial iris stromal fibers
     for (let s = 0; s < 32; s++) {
       const a = (s / 32) * Math.PI * 2 + Math.sin(s * 2.7) * 0.04;
       const isDarkCrypt = s % 4 === 0;
       ctx.strokeStyle = isDarkCrypt
-        ? 'rgba(12, 14, 18, 0.28)'
+        ? 'rgba(18, 24, 32, 0.22)'
         : feminine
-          ? 'rgba(162, 202, 220, 0.28)'
-          : 'rgba(182, 160, 128, 0.26)';
-      ctx.lineWidth = isDarkCrypt ? 1.1 : 0.85;
+          ? 'rgba(196, 230, 244, 0.34)'
+          : 'rgba(206, 182, 146, 0.30)';
+      ctx.lineWidth = isDarkCrypt ? 1.0 : 0.85;
       ctx.beginPath();
-      ctx.moveTo(ex + Math.cos(a) * irisR * 0.4, irisY + Math.sin(a) * irisR * 0.4);
-      ctx.lineTo(ex + Math.cos(a) * irisR * 0.87, irisY + Math.sin(a) * irisR * 0.87);
+      ctx.moveTo(ex + Math.cos(a) * irisR * 0.38, irisY + Math.sin(a) * irisR * 0.38);
+      ctx.lineTo(ex + Math.cos(a) * irisR * 0.88, irisY + Math.sin(a) * irisR * 0.88);
       ctx.stroke();
     }
 
-    // Deep crisp pupil
-    ctx.fillStyle = '#07080b';
+    // Crisp deep velvet pupil
+    ctx.fillStyle = '#090b10';
     ctx.beginPath();
-    ctx.arc(ex, irisY, irisR * 0.4, 0, Math.PI * 2);
+    ctx.arc(ex, irisY, irisR * 0.37, 0, Math.PI * 2);
     ctx.fill();
 
-    // Soft upper eyelid cast shadow across top of eyeball & iris
-    const lidShadow = ctx.createLinearGradient(ex, ey - ry * 1.15, ex, ey + ry * 0.3);
-    lidShadow.addColorStop(0, 'rgba(12, 8, 6, 0.72)');
-    lidShadow.addColorStop(0.45, 'rgba(12, 8, 6, 0.22)');
-    lidShadow.addColorStop(1, 'rgba(12, 8, 6, 0.0)');
+    // Soft upper eyelid cast shadow (light enough to let jewel iris color shine cleanly!)
+    const lidShadow = ctx.createLinearGradient(ex, ey - ry * 1.15, ex, ey + ry * 0.22);
+    lidShadow.addColorStop(0, 'rgba(18, 12, 10, 0.46)');
+    lidShadow.addColorStop(0.45, 'rgba(18, 12, 10, 0.14)');
+    lidShadow.addColorStop(1, 'rgba(18, 12, 10, 0.0)');
     ctx.fillStyle = lidShadow;
-    ctx.fillRect(ex - rx * 1.25, ey - ry * 1.35, rx * 2.5, ry * 1.75);
+    ctx.fillRect(ex - rx * 1.25, ey - ry * 1.35, rx * 2.5, ry * 1.65);
 
-    // Crisp glossy studio catchlights (curved window highlight + soft secondary reflection)
-    ctx.fillStyle = 'rgba(255, 254, 250, 0.94)';
+    // Sparkling studio catchlights (curved upper highlight + bright pinpoint + gentle lower glint)
+    ctx.fillStyle = 'rgba(255, 255, 252, 0.96)';
     ctx.beginPath();
-    ctx.ellipse(ex + irisR * 0.28, irisY - irisR * 0.25, irisR * 0.19, irisR * 0.14, -0.35, 0, Math.PI * 2);
+    ctx.ellipse(ex + irisR * 0.27, irisY - irisR * 0.24, irisR * 0.21, irisR * 0.15, -0.35, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255, 248, 238, 0.42)';
+    ctx.fillStyle = 'rgba(255, 252, 246, 0.56)';
     ctx.beginPath();
-    ctx.arc(ex - irisR * 0.28, irisY + irisR * 0.26, irisR * 0.095, 0, Math.PI * 2);
+    ctx.arc(ex - irisR * 0.27, irisY + irisR * 0.27, irisR * 0.11, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
 
-    // Crisp supratarsal upper eyelid crease + subtle upper tarsal lid sheen
-    ctx.strokeStyle = feminine ? 'rgba(88, 58, 48, 0.56)' : 'rgba(88, 60, 48, 0.45)';
-    ctx.lineWidth = feminine ? 2.3 : 2.0;
+    // Subtle pearl shimmer at inner corner of eye
+    drawRadial(
+      ctx,
+      size,
+      side * (lm.eyeAz - lm.eyeHalfAz * 1.02),
+      lm.eyeYN - 0.004,
+      0.036,
+      0.013,
+      feminine ? 'rgba(255, 250, 244, 0.28)' : 'rgba(255, 248, 240, 0.12)',
+      'rgba(255, 250, 244, 0.0)'
+    );
+
+    // Whisper-soft supratarsal upper eyelid crease (blended rather than hard-drawn)
+    ctx.strokeStyle = feminine ? 'rgba(118, 82, 72, 0.28)' : 'rgba(112, 82, 70, 0.26)';
+    ctx.lineWidth = feminine ? 2.1 : 1.9;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(ex - side * rx * 0.86, ey - ry * 0.86);
-    ctx.quadraticCurveTo(ex + side * rx * 0.08, ey - ry * 1.74, ex + side * rx * 1.08, ey - ry * 0.64);
+    ctx.moveTo(ex - side * rx * 0.82, ey - ry * 0.86);
+    ctx.quadraticCurveTo(ex + side * rx * 0.1, ey - ry * 1.72, ex + side * rx * 1.08, ey - ry * 0.68);
     ctx.stroke();
 
-    // Sculpted upper lash line + fine 1930s fanned lashes
-    ctx.strokeStyle = '#18110f';
-    ctx.lineWidth = feminine ? 4.2 : 2.9;
+    // Sleek tapered upper lash line (delicate inner taper -> graceful winged outer fullness)
+    ctx.strokeStyle = feminine ? '#241815' : '#2a1e1a';
+    ctx.lineWidth = feminine ? 3.2 : 2.3;
     ctx.beginPath();
-    ctx.moveTo(ex - side * rx * 0.96, ey + ry * 0.14);
+    ctx.moveTo(ex - side * rx * 0.94, ey + ry * 0.16);
     ctx.bezierCurveTo(
-      ex - side * rx * 0.36,
-      ey - ry * 1.18,
+      ex - side * rx * 0.34,
+      ey - ry * 1.2,
       ex + side * rx * 0.46,
-      ey - ry * 1.18,
-      ex + side * rx * (feminine ? 1.1 : 1.0),
-      ey - ry * (feminine ? 0.18 : 0.1)
+      ey - ry * 1.22,
+      ex + side * rx * (feminine ? 1.12 : 1.0),
+      ey - ry * (feminine ? 0.26 : 0.16)
     );
     ctx.stroke();
 
     if (feminine) {
-      ctx.lineWidth = 1.5;
+      // Delicate, wispy 1930s fanned outer lashes
+      ctx.strokeStyle = 'rgba(34, 22, 18, 0.78)';
+      ctx.lineWidth = 1.25;
       for (let li = 0; li < 11; li++) {
-        const lt = 0.14 + (li / 10) * 0.84;
-        const lx = ex + side * rx * (-0.42 + lt * 1.42);
-        const ly = ey - ry * (0.98 * Math.sin(lt * Math.PI * 0.84));
+        const lt = 0.18 + (li / 10) * 0.82;
+        const lx = ex + side * rx * (-0.38 + lt * 1.4);
+        const ly = ey - ry * (1.02 * Math.sin(lt * Math.PI * 0.82));
         ctx.beginPath();
         ctx.moveTo(lx, ly);
-        ctx.lineTo(lx + side * (3.0 + li * 0.65), ly - (3.8 + li * 0.38));
+        ctx.quadraticCurveTo(
+          lx + side * (1.8 + li * 0.42),
+          ly - (2.0 + li * 0.18),
+          lx + side * (3.2 + li * 0.68),
+          ly - (4.2 + li * 0.38)
+        );
         ctx.stroke();
       }
     }
 
-    // Subtle wet lower-lid waterline highlight & delicate lower lash ticks
-    ctx.strokeStyle = 'rgba(246, 224, 212, 0.46)';
+    // Bright wet lower-lid waterline highlight & whisper-soft lower lash rim
+    ctx.strokeStyle = 'rgba(255, 238, 230, 0.56)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(ex - side * rx * 0.78, ey + ry * 0.24);
-    ctx.quadraticCurveTo(ex, ey + ry * 0.88, ex + side * rx * 0.86, ey + ry * 0.04);
+    ctx.quadraticCurveTo(ex, ey + ry * 0.88, ex + side * rx * 0.86, ey + ry * 0.02);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(54, 36, 30, 0.42)';
-    ctx.lineWidth = 1.7;
+    ctx.strokeStyle = feminine ? 'rgba(84, 58, 52, 0.24)' : 'rgba(78, 56, 48, 0.26)';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.moveTo(ex - side * rx * 0.86, ey + ry * 0.28);
-    ctx.quadraticCurveTo(ex, ey + ry * 1.0, ex + side * rx * 0.94, ey + ry * 0.06);
+    ctx.moveTo(ex - side * rx * 0.82, ey + ry * 0.28);
+    ctx.quadraticCurveTo(ex, ey + ry * 0.98, ex + side * rx * 0.92, ey + ry * 0.04);
     ctx.stroke();
 
-    // Subtle lower-lid fine lash strokes
-    ctx.strokeStyle = 'rgba(42, 28, 22, 0.32)';
-    ctx.lineWidth = 0.95;
+    // Very fine lower-lid lash strokes
+    ctx.strokeStyle = 'rgba(64, 44, 38, 0.22)';
+    ctx.lineWidth = 0.85;
     for (let li = 0; li < 7; li++) {
-      const lt = 0.22 + (li / 6) * 0.64;
-      const lx = ex + side * rx * (-0.45 + lt * 1.32);
+      const lt = 0.24 + (li / 6) * 0.62;
+      const lx = ex + side * rx * (-0.42 + lt * 1.28);
       const ly = ey + ry * (0.86 * Math.sin(lt * Math.PI));
       ctx.beginPath();
       ctx.moveTo(lx, ly);
-      ctx.lineTo(lx + side * 1.6, ly + (feminine ? 3.2 : 2.1));
+      ctx.lineTo(lx + side * 1.5, ly + (feminine ? 2.8 : 1.9));
       ctx.stroke();
     }
 
-    // Multi-layered directional feathered 1930s eyebrows matching evalBrowYN
-    const browStartAz = lm.eyeAz - lm.eyeHalfAz * 1.02;
-    const browSpanAz = lm.eyeHalfAz * 2.28;
-    ctx.strokeStyle = feminine ? 'rgba(64, 44, 34, 0.24)' : 'rgba(58, 42, 34, 0.30)';
-    ctx.lineWidth = feminine ? 4.8 : 8.4;
+    // Gracefully groomed, softly feathered eyebrows matching evalBrowYN
+    const browStartAz = lm.eyeAz - lm.eyeHalfAz * 0.98;
+    const browSpanAz = lm.eyeHalfAz * 2.24;
+    ctx.strokeStyle = feminine ? 'rgba(86, 62, 50, 0.16)' : 'rgba(76, 56, 46, 0.20)';
+    ctx.lineWidth = feminine ? 3.8 : 6.8;
     ctx.lineCap = 'round';
     ctx.beginPath();
     for (let bi = 0; bi <= 12; bi++) {
@@ -559,27 +586,26 @@ export function createMannequinFaceTextures(feminine: boolean): {
     }
     ctx.stroke();
 
-    const browStrokes = feminine ? 44 : 56;
-    ctx.strokeStyle = feminine ? 'rgba(36, 24, 19, 0.88)' : 'rgba(40, 28, 22, 0.82)';
+    const browStrokes = feminine ? 44 : 52;
+    ctx.strokeStyle = feminine ? 'rgba(62, 44, 35, 0.72)' : 'rgba(56, 40, 32, 0.74)';
     for (let bi = 0; bi < browStrokes; bi++) {
       const bt = bi / (browStrokes - 1);
       const absAz = browStartAz + bt * browSpanAz;
       const bYN = evalBrowYN(absAz, lm);
       const [bx, by] = toXY(side * absAz, bYN);
       const taper = Math.sin(bt * Math.PI);
-      const thick = (feminine ? 4.0 : 7.2) * (0.3 + 0.7 * taper);
-      // Natural hair flow: nearly upright at inner brow head, sweeping outward toward tail
-      const horizReach = THREE.MathUtils.lerp(1.4, 4.4, bt);
-      const vertLift = THREE.MathUtils.lerp(0.65, 0.28, bt) * thick;
-      ctx.lineWidth = Math.max(1.0, thick * 0.36);
+      const thick = (feminine ? 3.1 : 5.8) * (0.28 + 0.72 * taper);
+      const horizReach = THREE.MathUtils.lerp(1.4, 4.2, bt);
+      const vertLift = THREE.MathUtils.lerp(0.62, 0.25, bt) * thick;
+      ctx.lineWidth = Math.max(0.85, thick * 0.32);
       ctx.beginPath();
-      ctx.moveTo(bx - side * horizReach * 0.45, by + vertLift * 0.55);
-      ctx.lineTo(bx + side * horizReach * 0.75, by - vertLift * 0.55);
+      ctx.moveTo(bx - side * horizReach * 0.45, by + vertLift * 0.52);
+      ctx.lineTo(bx + side * horizReach * 0.75, by - vertLift * 0.52);
       ctx.stroke();
     }
   }
 
-  // --- 3. SCULPTED CUPID'S-BOW LIPS ---
+  // --- 3. LUSH, SOFTLY SCULPTED CUPID'S-BOW LIPS ---
   const lipSamples = 32;
   const traceLipPath = (targetCtx: CanvasRenderingContext2D, s: number) => {
     targetCtx.beginPath();
@@ -603,36 +629,37 @@ export function createMannequinFaceTextures(feminine: boolean): {
   const lipRad = (lm.mouthHalfAz / (Math.PI * 2)) * size;
   const lipGrad = ctx.createRadialGradient(mx, my + 3, lipRad * 0.1, mx, my, lipRad * 1.15);
   if (feminine) {
-    lipGrad.addColorStop(0, 'rgba(178, 76, 80, 0.92)');
-    lipGrad.addColorStop(0.62, 'rgba(148, 55, 60, 0.88)');
-    lipGrad.addColorStop(1, 'rgba(124, 48, 52, 0.50)');
+    // Classic warm velvet rose-petal / soft Hollywood coral-crimson
+    lipGrad.addColorStop(0, 'rgba(196, 86, 94, 0.88)');
+    lipGrad.addColorStop(0.62, 'rgba(170, 68, 78, 0.80)');
+    lipGrad.addColorStop(1, 'rgba(154, 68, 74, 0.34)');
   } else {
-    lipGrad.addColorStop(0, 'rgba(174, 118, 102, 0.42)');
-    lipGrad.addColorStop(0.66, 'rgba(162, 110, 95, 0.28)');
-    lipGrad.addColorStop(1, 'rgba(162, 110, 95, 0.04)');
+    lipGrad.addColorStop(0, 'rgba(182, 122, 108, 0.36)');
+    lipGrad.addColorStop(0.66, 'rgba(172, 118, 104, 0.22)');
+    lipGrad.addColorStop(1, 'rgba(172, 118, 104, 0.03)');
   }
   ctx.fillStyle = lipGrad;
   ctx.fill();
 
-  // Subtle shade on upper lip plane (tilts slightly downward in studio moonlight!)
+  // Gentle upper-lip plane shading
   ctx.clip();
   const upperLipShade = ctx.createLinearGradient(mx, my - 18, mx, my + 4);
-  upperLipShade.addColorStop(0, 'rgba(48, 22, 20, 0.16)');
-  upperLipShade.addColorStop(1, 'rgba(48, 22, 20, 0.02)');
+  upperLipShade.addColorStop(0, 'rgba(72, 28, 30, 0.10)');
+  upperLipShade.addColorStop(1, 'rgba(72, 28, 30, 0.01)');
   ctx.fillStyle = upperLipShade;
   ctx.fillRect(mx - lipRad * 1.2, my - 22, lipRad * 2.4, 24);
 
-  // Satin sheen highlight on central lower lip pillows & Cupid's bow ridge
+  // Soft dewy satin highlight on lower lip pillows & Cupid's bow crest
   for (const side of [-1, 1] as const) {
     drawRadial(
       ctx,
       size,
-      side * lm.mouthHalfAz * 0.22,
-      lm.mouthYN - lm.lowerLipH * 0.46,
-      0.082,
-      0.012,
-      feminine ? 'rgba(255, 228, 224, 0.34)' : 'rgba(255, 234, 224, 0.16)',
-      'rgba(255, 228, 224, 0.0)'
+      side * lm.mouthHalfAz * 0.21,
+      lm.mouthYN - lm.lowerLipH * 0.44,
+      0.088,
+      0.014,
+      feminine ? 'rgba(255, 236, 234, 0.42)' : 'rgba(255, 238, 230, 0.18)',
+      'rgba(255, 236, 234, 0.0)'
     );
   }
   drawRadial(
@@ -640,28 +667,27 @@ export function createMannequinFaceTextures(feminine: boolean): {
     size,
     0,
     lm.mouthYN + lm.upperLipH * 1.04,
-    0.085,
-    0.008,
-    'rgba(255, 246, 238, 0.24)',
-    'rgba(255, 246, 238, 0.0)'
+    0.09,
+    0.009,
+    'rgba(255, 250, 244, 0.28)',
+    'rgba(255, 250, 244, 0.0)'
   );
 
-  // Crisp mouth parting line & subtle corner depth
-  ctx.strokeStyle = feminine ? 'rgba(72, 20, 24, 0.80)' : 'rgba(98, 62, 52, 0.58)';
-  ctx.lineWidth = feminine ? 2.6 : 2.2;
+  // Delicate, softly upturned serene mouth parting line
+  ctx.strokeStyle = feminine ? 'rgba(104, 34, 42, 0.56)' : 'rgba(116, 76, 66, 0.40)';
+  ctx.lineWidth = feminine ? 2.0 : 1.7;
   ctx.lineCap = 'round';
   ctx.beginPath();
   for (let i = 0; i <= 22; i++) {
-    const az = THREE.MathUtils.lerp(-lm.mouthHalfAz * 0.98, lm.mouthHalfAz * 0.98, i / 22);
-    const wave = Math.cos((az / lm.mouthHalfAz) * Math.PI) * 0.0028;
-    const [lx, ly] = toXY(az, lm.mouthYN - 0.001 + wave);
+    const az = THREE.MathUtils.lerp(-lm.mouthHalfAz * 0.96, lm.mouthHalfAz * 0.96, i / 22);
+    const [lx, ly] = toXY(az, evalMouthLineYN(Math.abs(az), lm));
     if (i === 0) ctx.moveTo(lx, ly);
     else ctx.lineTo(lx, ly);
   }
   ctx.stroke();
   ctx.restore();
 
-  // --- 4. 512x512 MICRO-BUMP MAP (subtle porcelain skin micro-grain, eyelid margins, alar crease, philtrum, lip lines) ---
+  // --- 4. 512x512 SILKY PORCELAIN BUMP MAP (smooth subtle lid rims, soft nostrils, plump lips — zero harsh speckles/wrinkles) ---
   const bCanvas = document.createElement('canvas');
   bCanvas.width = auxSize;
   bCanvas.height = auxSize;
@@ -669,51 +695,40 @@ export function createMannequinFaceTextures(feminine: boolean): {
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, auxSize, auxSize);
 
-  // Ultra-subtle deterministic skin/porcelain micro-grain across facial plane
-  for (let gi = 0; gi < 420; gi++) {
-    const h1 = ((gi * 2654435761) >>> 0) / 4294967296;
-    const h2 = (((gi * 2246822519 + 137) >>> 0) / 4294967296);
-    const gx = (0.32 + h1 * 0.36) * auxSize;
-    const gy = (0.22 + h2 * 0.58) * auxSize;
-    const lum = gi % 2 === 0 ? 134 : 122;
-    bCtx.fillStyle = `rgb(${lum},${lum},${lum})`;
-    bCtx.fillRect(gx, gy, 1.5, 1.5);
-  }
-
   for (const side of [-1, 1] as const) {
     const [ex, ey] = toXY(side * lm.eyeAz, lm.eyeYN, auxSize);
     const rx = (lm.eyeHalfAz / (Math.PI * 2)) * auxSize;
     const ry = (lm.eyeHalfYN / FACE_YNORM_SPAN) * auxSize;
-    // Recessed supratarsal crease
-    bCtx.strokeStyle = '#464646';
-    bCtx.lineWidth = 2.1;
+    // Gentle supratarsal lid crease
+    bCtx.strokeStyle = '#686868';
+    bCtx.lineWidth = 1.8;
     bCtx.beginPath();
-    bCtx.moveTo(ex - side * rx * 0.84, ey - ry * 0.86);
-    bCtx.quadraticCurveTo(ex + side * rx * 0.08, ey - ry * 1.72, ex + side * rx * 1.06, ey - ry * 0.62);
+    bCtx.moveTo(ex - side * rx * 0.82, ey - ry * 0.86);
+    bCtx.quadraticCurveTo(ex + side * rx * 0.1, ey - ry * 1.7, ex + side * rx * 1.06, ey - ry * 0.66);
     bCtx.stroke();
-    // Raised upper & lower eyelid margin rims
-    bCtx.strokeStyle = '#b4b4b4';
-    bCtx.lineWidth = 2.3;
-    bCtx.beginPath();
-    bCtx.moveTo(ex - side * rx * 0.92, ey + ry * 0.14);
-    bCtx.quadraticCurveTo(ex, ey - ry * 1.16, ex + side * rx * 0.98, ey - ry * 0.12);
-    bCtx.stroke();
+    // Smooth raised upper & lower eyelid margins
     bCtx.strokeStyle = '#9e9e9e';
-    bCtx.lineWidth = 1.5;
+    bCtx.lineWidth = 2.0;
     bCtx.beginPath();
-    bCtx.moveTo(ex - side * rx * 0.82, ey + ry * 0.24);
-    bCtx.quadraticCurveTo(ex, ey + ry * 0.96, ex + side * rx * 0.9, ey + ry * 0.06);
+    bCtx.moveTo(ex - side * rx * 0.92, ey + ry * 0.16);
+    bCtx.quadraticCurveTo(ex, ey - ry * 1.18, ex + side * rx * 0.98, ey - ry * 0.16);
     bCtx.stroke();
-    // Recessed nostril pits & alar nasal wing crease
-    drawRadial(bCtx, auxSize, side * lm.nostrilAz, lm.nostrilYN, 0.056, 0.018, 'rgba(22,22,22,0.94)', 'rgba(128,128,128,0)');
-    drawRadial(bCtx, auxSize, side * (lm.alarAz + 0.036), lm.alarYN - 0.005, 0.05, 0.023, 'rgba(68,68,68,0.76)', 'rgba(128,128,128,0)');
-    // Subtle raised philtrum columns
-    drawRadial(bCtx, auxSize, side * 0.075, 0.255, 0.032, 0.028, 'rgba(160,160,160,0.60)', 'rgba(128,128,128,0)');
-    // Fine raised brow hair micro-bump
-    bCtx.strokeStyle = 'rgba(154, 154, 154, 0.45)';
-    bCtx.lineWidth = feminine ? 2.4 : 4.2;
+    bCtx.strokeStyle = '#909090';
+    bCtx.lineWidth = 1.3;
     bCtx.beginPath();
-    const bStart = lm.eyeAz - lm.eyeHalfAz * 1.0;
+    bCtx.moveTo(ex - side * rx * 0.8, ey + ry * 0.24);
+    bCtx.quadraticCurveTo(ex, ey + ry * 0.96, ex + side * rx * 0.9, ey + ry * 0.04);
+    bCtx.stroke();
+    // Softly recessed nostrils & whisper-soft alar contour
+    drawRadial(bCtx, auxSize, side * lm.nostrilAz, lm.nostrilYN, 0.046, 0.015, 'rgba(54,54,54,0.72)', 'rgba(128,128,128,0)');
+    drawRadial(bCtx, auxSize, side * (lm.alarAz + 0.03), lm.alarYN - 0.004, 0.044, 0.02, 'rgba(98,98,98,0.42)', 'rgba(128,128,128,0)');
+    // Delicate philtrum columns
+    drawRadial(bCtx, auxSize, side * 0.072, 0.258, 0.03, 0.025, 'rgba(144,144,144,0.40)', 'rgba(128,128,128,0)');
+    // Soft subtle brow micro-relief
+    bCtx.strokeStyle = 'rgba(142, 142, 142, 0.30)';
+    bCtx.lineWidth = feminine ? 2.0 : 3.4;
+    bCtx.beginPath();
+    const bStart = lm.eyeAz - lm.eyeHalfAz * 0.98;
     const bSpan = lm.eyeHalfAz * 2.24;
     for (let i = 0; i <= 10; i++) {
       const absAz = bStart + (i / 10) * bSpan;
@@ -723,64 +738,52 @@ export function createMannequinFaceTextures(feminine: boolean): {
     }
     bCtx.stroke();
   }
-  // Raised vermilion lip border, delicate vertical lip texture lines & recessed mouth parting crease
+  // Smooth, plush raised lips & delicate mouth parting line (no harsh vertical wrinkles!)
   bCtx.save();
   traceLipPath(bCtx, auxSize);
-  bCtx.fillStyle = '#9e9e9e';
+  bCtx.fillStyle = '#929292';
   bCtx.fill();
-  bCtx.clip();
-  bCtx.strokeStyle = 'rgba(100, 100, 100, 0.48)';
-  bCtx.lineWidth = 0.85;
-  for (let li = -8; li <= 8; li++) {
-    const az = (li / 9) * lm.mouthHalfAz * 0.9;
-    const [lx1, ly1] = toXY(az, lm.mouthYN + lm.upperLipH * 0.85, auxSize);
-    const [lx2, ly2] = toXY(az * 1.04, lm.mouthYN - lm.lowerLipH * 0.88, auxSize);
-    bCtx.beginPath();
-    bCtx.moveTo(lx1, ly1);
-    bCtx.lineTo(lx2, ly2);
-    bCtx.stroke();
-  }
   bCtx.restore();
-  bCtx.strokeStyle = '#3e3e3e';
-  bCtx.lineWidth = 1.7;
+  bCtx.strokeStyle = '#626262';
+  bCtx.lineWidth = 1.4;
   bCtx.beginPath();
   for (let i = 0; i <= 16; i++) {
-    const az = THREE.MathUtils.lerp(-lm.mouthHalfAz * 0.96, lm.mouthHalfAz * 0.96, i / 16);
-    const [lx, ly] = toXY(az, lm.mouthYN, auxSize);
+    const az = THREE.MathUtils.lerp(-lm.mouthHalfAz * 0.94, lm.mouthHalfAz * 0.94, i / 16);
+    const [lx, ly] = toXY(az, evalMouthLineYN(Math.abs(az), lm), auxSize);
     if (i === 0) bCtx.moveTo(lx, ly);
     else bCtx.lineTo(lx, ly);
   }
   bCtx.stroke();
 
-  // --- 5. 512x512 ROUGHNESS MAP (glossy wet eyes, T-zone natural sheen, satin lips, matte brows) ---
+  // --- 5. 512x512 ROUGHNESS MAP (glossy wet eyes, luminous satin skin, velvety dewy lips, soft brows) ---
   const rCanvas = document.createElement('canvas');
   rCanvas.width = auxSize;
   rCanvas.height = auxSize;
   const rCtx = rCanvas.getContext('2d')!;
-  rCtx.fillStyle = '#787878'; // ~0.47 soft bisque porcelain base
+  rCtx.fillStyle = '#767676'; // ~0.46 silky satin bisque porcelain base
   rCtx.fillRect(0, 0, auxSize, auxSize);
 
-  // Subtle realistic T-zone & cheekbone specular variation (nose tip, forehead center & cheekbones catch moonlight crisply!)
-  drawRadial(rCtx, auxSize, 0, 0.72, 0.34, 0.12, 'rgba(92,92,92,0.55)', 'rgba(120,120,120,0)');
-  drawRadial(rCtx, auxSize, 0, 0.41, 0.08, 0.12, 'rgba(84,84,84,0.62)', 'rgba(120,120,120,0)');
-  drawRadial(rCtx, auxSize, 0, lm.chinBossYN, 0.14, 0.05, 'rgba(94,94,94,0.45)', 'rgba(120,120,120,0)');
+  // Soft luminous T-zone & cheekbone specular sheen
+  drawRadial(rCtx, auxSize, 0, 0.72, 0.36, 0.13, 'rgba(90,90,90,0.52)', 'rgba(118,118,118,0)');
+  drawRadial(rCtx, auxSize, 0, 0.415, 0.075, 0.115, 'rgba(84,84,84,0.58)', 'rgba(118,118,118,0)');
+  drawRadial(rCtx, auxSize, 0, lm.chinBossYN, 0.14, 0.05, 'rgba(92,92,92,0.44)', 'rgba(118,118,118,0)');
 
   for (const side of [-1, 1] as const) {
-    drawRadial(rCtx, auxSize, side * lm.cheekAz, lm.cheekYN + 0.03, 0.18, 0.06, 'rgba(90,90,90,0.48)', 'rgba(120,120,120,0)');
+    drawRadial(rCtx, auxSize, side * lm.cheekAz, lm.cheekYN + 0.032, 0.2, 0.065, 'rgba(86,86,86,0.52)', 'rgba(118,118,118,0)');
     const [ex, ey] = toXY(side * lm.eyeAz, lm.eyeYN, auxSize);
     const rx = (lm.eyeHalfAz / (Math.PI * 2)) * auxSize;
     const ry = (lm.eyeHalfYN / FACE_YNORM_SPAN) * auxSize;
-    rCtx.fillStyle = '#121212'; // glossy wet eyeball specular glint
+    rCtx.fillStyle = '#101010'; // glossy luminous wet eyeball specular glint
     rCtx.beginPath();
     rCtx.ellipse(ex, ey, rx * 0.94, ry * 0.95, 0, 0, Math.PI * 2);
     rCtx.fill();
 
-    // Matte eyebrows
-    rCtx.strokeStyle = '#c4c4c4';
-    rCtx.lineWidth = feminine ? 3 : 5;
+    // Soft matte eyebrows
+    rCtx.strokeStyle = '#bcbcbc';
+    rCtx.lineWidth = feminine ? 2.6 : 4.4;
     rCtx.beginPath();
-    const rBrowStart = lm.eyeAz - lm.eyeHalfAz * 1.02;
-    const rBrowSpan = lm.eyeHalfAz * 2.28;
+    const rBrowStart = lm.eyeAz - lm.eyeHalfAz * 0.98;
+    const rBrowSpan = lm.eyeHalfAz * 2.24;
     for (let i = 0; i <= 12; i++) {
       const absAz = rBrowStart + (i / 12) * rBrowSpan;
       const [bx, by] = toXY(side * absAz, evalBrowYN(absAz, lm), auxSize);
@@ -791,7 +794,7 @@ export function createMannequinFaceTextures(feminine: boolean): {
   }
 
   traceLipPath(rCtx, auxSize);
-  rCtx.fillStyle = feminine ? '#383838' : '#626262';
+  rCtx.fillStyle = feminine ? '#343434' : '#606060';
   rCtx.fill();
 
   const map = new THREE.CanvasTexture(cCanvas);
@@ -996,220 +999,225 @@ export function createSculptedMannequinHeadGeo(
           }
 
           if (!lowPoly) {
-            // Subtle crisp inferior mandibular border (jawline shadow ledge) + masculine gonial corner
+            // Smooth, graceful mandibular contour (delicate oval feminine jaw, clean refined masculine jaw)
             if (yN > 0.04 && yN < 0.34 && cosAz > -0.25) {
               const jawLine =
-                gaussian(yN, THREE.MathUtils.lerp(0.055, 0.21, smoothstep(0.25, 1.02, absAz)), 0.036) *
+                gaussian(yN, THREE.MathUtils.lerp(0.055, 0.21, smoothstep(0.25, 1.02, absAz)), 0.042) *
                 smoothstep(0.18, 0.85, absAz) *
                 smoothstep(-0.25, 0.35, cosAz);
-              x += Math.sign(az) * (feminine ? 0.0022 : 0.0052) * jawLine;
-              z += 0.0018 * jawLine;
+              x += Math.sign(az) * (feminine ? 0.0012 : 0.0038) * jawLine;
+              z += 0.0012 * jawLine;
               if (!feminine) {
                 const gonial =
-                  gaussian(yN, 0.2, 0.08) *
-                  gaussian(absAz, 0.98, 0.24) *
+                  gaussian(yN, 0.2, 0.085) *
+                  gaussian(absAz, 0.98, 0.26) *
                   smoothstep(-0.2, 0.4, cosAz);
-                x += Math.sign(az) * 0.0042 * gonial;
+                x += Math.sign(az) * 0.003 * gonial;
               }
             }
 
-            // Sculpted Chin Boss (graceful bony mental protuberance sitting cleanly beneath mentolabial sulcus)
+            // Softly rounded classical chin contour
             if (cosAz > 0.3 && yN > 0.005 && yN < 0.18) {
               const chin =
-                gaussian(yN, lm.chinBossYN, 0.048) *
-                gaussian(az, 0, feminine ? 0.26 : 0.35) *
+                gaussian(yN, lm.chinBossYN, 0.052) *
+                gaussian(az, 0, feminine ? 0.28 : 0.36) *
                 smoothstep(0.35, 0.88, cosAz);
-              z += (feminine ? 0.0064 : 0.0084) * chin;
-              yOut -= 0.002 * chin;
-              sw = Math.min(sw, 0.22);
+              z += (feminine ? 0.0046 : 0.0064) * chin;
+              yOut -= 0.0012 * chin;
+              sw = Math.min(sw, 0.32);
             }
 
-            // 3. High-Detail Anatomical Facial Sculpting on Front Hemisphere (+Z)
+            // 3. Soft, Luminous Classical Facial Sculpting on Front Hemisphere (+Z)
             if (cosAz > 0.05 && yN > 0.03 && yN < 0.92) {
               const frontMask = smoothstep(0.05, 0.45, cosAz);
 
-              // Subtle Loomis planar forehead: slight central plane flattening + frontal eminences + crisp temporal ridge
+              // Smooth rounded classical forehead & gentle temple transition (no gaunt sunken temples!)
               if (yN > 0.56) {
-                const fhPlane = gaussian(az, 0, 0.45) * gaussian(yN, 0.74, 0.12) * frontMask;
-                const fhBoss = gaussian(absAz, 0.34, 0.18) * gaussian(yN, 0.72, 0.09) * frontMask;
-                z += -0.0022 * fhPlane + 0.0022 * fhBoss;
+                const fhPlane = gaussian(az, 0, 0.48) * gaussian(yN, 0.74, 0.13) * frontMask;
+                const fhBoss = gaussian(absAz, 0.34, 0.2) * gaussian(yN, 0.72, 0.1) * frontMask;
+                z += -0.0012 * fhPlane + 0.0015 * fhBoss;
               }
               const temple =
-                gaussian(yN, 0.62, 0.12) * gaussian(absAz, 0.96, 0.22) * frontMask;
+                gaussian(yN, 0.62, 0.13) * gaussian(absAz, 0.96, 0.24) * frontMask;
               const temporalCrest =
-                gaussian(yN, 0.66, 0.1) * gaussian(absAz, 0.74, 0.1) * frontMask;
-              x -= Math.sign(az) * 0.0046 * temple;
-              z += 0.0018 * temporalCrest;
+                gaussian(yN, 0.66, 0.11) * gaussian(absAz, 0.74, 0.12) * frontMask;
+              x -= Math.sign(az) * (feminine ? 0.0022 : 0.0032) * temple;
+              z += (feminine ? 0.0008 : 0.0012) * temporalCrest;
 
-              // Arched supraorbital brow ridge + distinct glabella keystone & nasion root dip
+              // Gently arched supraorbital brow ridge & smooth glabella/nasion transition (no heavy overhanging brow!)
               const browCenter = evalBrowYN(absAz, lm);
               const browMask = smoothstep(0.84, 0.56, absAz) * smoothstep(0.42, 0.85, cosAz);
-              const browRidge = gaussian(yN, browCenter, 0.034) * browMask;
-              const glabella = gaussian(az, 0, 0.14) * gaussian(yN, lm.browBaseYN - 0.014, 0.036);
-              const nasionDip = gaussian(az, 0, 0.11) * gaussian(yN, lm.eyeYN + 0.016, 0.028);
+              const browRidge = gaussian(yN, browCenter, 0.04) * browMask;
+              const glabella = gaussian(az, 0, 0.16) * gaussian(yN, lm.browBaseYN - 0.014, 0.04);
+              const nasionDip = gaussian(az, 0, 0.13) * gaussian(yN, lm.eyeYN + 0.016, 0.032);
               z +=
-                (feminine ? 0.0066 : 0.0102) * browRidge -
-                0.0028 * glabella -
-                0.0032 * nasionDip;
+                (feminine ? 0.0038 : 0.0064) * browRidge -
+                0.0014 * glabella -
+                0.0018 * nasionDip;
 
-              // Recessed orbital sockets + lateral orbital rim + inner canthus hollow + 3D eyeball + eyelids
+              // Softly nestled orbital sockets (avoids skull-like deep eye shadows under moonlight) + convex eyeball + smooth eyelids
               const dEyeAz = absAz - lm.eyeAz;
               const dEyeYN = yN - lm.eyeYN;
-              const orbitDist = Math.hypot(dEyeAz / 0.255, dEyeYN / 0.066);
-              const orbitHollow = Math.exp(-orbitDist * orbitDist * 1.45) * smoothstep(0.38, 0.85, cosAz);
+              const orbitDist = Math.hypot(dEyeAz / 0.265, dEyeYN / 0.072);
+              const orbitHollow = Math.exp(-orbitDist * orbitDist * 1.35) * smoothstep(0.38, 0.85, cosAz);
               const latOrbRim =
-                gaussian(absAz, lm.eyeAz + lm.eyeHalfAz * 1.24, 0.075) *
-                gaussian(yN, lm.eyeYN + 0.008, 0.055) *
+                gaussian(absAz, lm.eyeAz + lm.eyeHalfAz * 1.24, 0.085) *
+                gaussian(yN, lm.eyeYN + 0.008, 0.06) *
                 frontMask;
               const innerCanthus =
-                gaussian(absAz, lm.eyeAz - lm.eyeHalfAz * 1.02, 0.062) *
-                gaussian(yN, lm.eyeYN - 0.005, 0.022) *
+                gaussian(absAz, lm.eyeAz - lm.eyeHalfAz * 1.02, 0.068) *
+                gaussian(yN, lm.eyeYN - 0.005, 0.025) *
                 smoothstep(0.45, 0.88, cosAz);
-              z += -0.008 * orbitHollow + 0.0026 * latOrbRim - 0.0028 * innerCanthus;
+              z +=
+                -(feminine ? 0.0046 : 0.0058) * orbitHollow +
+                0.0016 * latOrbRim -
+                0.0015 * innerCanthus;
 
               const ballDist = Math.hypot(dEyeAz / (lm.eyeHalfAz * 1.04), dEyeYN / (lm.eyeHalfYN * 1.32));
               if (ballDist < 1.35) {
-                const ballBulge = Math.max(0, 1 - ballDist * ballDist) * 0.0062;
+                const ballBulge = Math.max(0, 1 - ballDist * ballDist) * 0.0054;
                 z += ballBulge;
-                sw = Math.min(sw, 0.12);
+                sw = Math.min(sw, 0.22);
               }
 
               if (Math.abs(dEyeAz) < lm.eyeHalfAz * 1.28 && Math.abs(dEyeYN) < 0.085) {
                 const eyeNorm = dEyeAz / (lm.eyeHalfAz * 1.15);
                 const eyeCos = Math.cos(Math.min(Math.PI * 0.5, Math.abs(eyeNorm) * (Math.PI * 0.5)));
-                // Graceful +3 deg positive lateral canthal tilt
-                const canthalTilt = eyeNorm * 0.0055;
+                // Graceful positive lateral canthal tilt
+                const canthalTilt = eyeNorm * (feminine ? 0.0068 : 0.0048);
                 const upperRim = lm.eyeYN + canthalTilt + lm.eyeHalfYN * (0.95 * eyeCos + 0.08);
                 const lowerRim = lm.eyeYN + canthalTilt - lm.eyeHalfYN * (0.86 * eyeCos + 0.06);
-                const crease = upperRim + 0.022;
+                const crease = upperRim + 0.023;
 
-                const upperLid = gaussian(yN, upperRim, 0.0115) * eyeCos;
-                const creaseDip = gaussian(yN, crease, 0.0095) * eyeCos;
-                const lowerLid = gaussian(yN, lowerRim, 0.0105) * eyeCos;
-                const tearTrough = gaussian(yN, lowerRim - 0.024, 0.017) * eyeCos;
+                const upperLid = gaussian(yN, upperRim, 0.013) * eyeCos;
+                const creaseDip = gaussian(yN, crease, 0.0115) * eyeCos;
+                const lowerLid = gaussian(yN, lowerRim, 0.012) * eyeCos;
+                const tearTrough = gaussian(yN, lowerRim - 0.025, 0.02) * eyeCos;
 
-                z += 0.0046 * upperLid - 0.0032 * creaseDip + 0.0027 * lowerLid - 0.002 * tearTrough;
-                sw = Math.min(sw, 0.1);
+                z +=
+                  0.0034 * upperLid -
+                  0.0018 * creaseDip +
+                  0.002 * lowerLid -
+                  (feminine ? 0.0005 : 0.001) * tearTrough;
+                sw = Math.min(sw, 0.2);
               }
 
-              // Sweeping zygomatic arch, sculpted cheekbone crest, subtle nasolabial fullness & buccal plane
+              // Soft, youthful, high-set cheekbones with smooth malar fullness (no harsh gaunt buccal hollows!)
               const cheek =
-                gaussian(yN, lm.cheekYN, 0.072) *
-                gaussian(absAz, lm.cheekAz, 0.24) *
+                gaussian(yN, lm.cheekYN, 0.086) *
+                gaussian(absAz, lm.cheekAz, 0.27) *
                 smoothstep(0.18, 0.72, cosAz);
+              const malarApple =
+                gaussian(yN, lm.cheekYN - 0.012, 0.078) *
+                gaussian(absAz, lm.cheekAz - 0.14, 0.24) *
+                smoothstep(0.32, 0.8, cosAz);
               const zygoArch =
-                gaussian(yN, lm.cheekYN + 0.02, 0.042) *
-                gaussian(absAz, 0.92, 0.22) *
+                gaussian(yN, lm.cheekYN + 0.02, 0.048) *
+                gaussian(absAz, 0.92, 0.24) *
                 smoothstep(0.05, 0.48, cosAz);
-              const nasolabialAz = THREE.MathUtils.lerp(
-                lm.alarAz + 0.09,
-                lm.mouthHalfAz + 0.14,
-                smoothstep(0.33, 0.19, yN)
-              );
-              const nasolabial =
-                gaussian(absAz, nasolabialAz, 0.082) *
-                smoothstep(0.17, 0.24, yN) *
-                smoothstep(0.36, 0.28, yN) *
-                smoothstep(0.4, 0.85, cosAz);
               const buccal =
-                gaussian(yN, 0.245, 0.068) *
-                gaussian(absAz, 0.66, 0.19) *
+                gaussian(yN, 0.245, 0.075) *
+                gaussian(absAz, 0.68, 0.21) *
                 smoothstep(0.22, 0.75, cosAz);
               z +=
-                (feminine ? 0.0074 : 0.0064) * cheek +
-                0.0018 * nasolabial -
-                (feminine ? 0.0032 : 0.0024) * buccal;
-              x += Math.sign(az) * (0.0044 * cheek + 0.0028 * zygoArch);
+                (feminine ? 0.0056 : 0.005) * cheek +
+                (feminine ? 0.0024 : 0.001) * malarApple -
+                (feminine ? 0.0008 : 0.0014) * buccal;
+              x += Math.sign(az) * ((feminine ? 0.0032 : 0.0036) * cheek + 0.0018 * zygoArch);
 
-              // Sculpted Classical Nose (crisp dorsum ridge, pinched sidewalls, supratip break, infratip sill, alar wings & nostrils)
+              // Refined Classical Nose (slender soft dorsum, delicate tip with subtle graceful lift, soft alar wings)
               if (absAz < 0.42 && yN > 0.25 && yN < 0.56) {
                 const bridgeSpan = smoothstep(0.535, 0.47, yN) * smoothstep(0.295, 0.348, yN);
-                const bridgeWidth = THREE.MathUtils.lerp(0.106, 0.072, smoothstep(0.34, 0.51, yN));
+                const bridgeWidth = THREE.MathUtils.lerp(
+                  feminine ? 0.094 : 0.104,
+                  feminine ? 0.068 : 0.074,
+                  smoothstep(0.34, 0.51, yN)
+                );
                 const bridgeProf = gaussian(az, 0, bridgeWidth);
                 const sidewallPinch =
-                  gaussian(absAz, bridgeWidth * 1.48, 0.055) *
+                  gaussian(absAz, bridgeWidth * 1.52, 0.062) *
                   smoothstep(0.52, 0.46, yN) *
                   smoothstep(0.32, 0.37, yN);
                 const dorsum =
-                  (feminine ? 0.008 : 0.0088) *
-                  THREE.MathUtils.lerp(1.16, 0.24, smoothstep(0.34, 0.53, yN));
+                  (feminine ? 0.0068 : 0.008) *
+                  THREE.MathUtils.lerp(1.12, 0.24, smoothstep(0.34, 0.53, yN));
                 const supratip = feminine
-                  ? gaussian(yN, lm.noseTipYN + 0.036, 0.018) * gaussian(az, 0, 0.085) * 0.0012
+                  ? gaussian(yN, lm.noseTipYN + 0.036, 0.02) * gaussian(az, 0, 0.088) * 0.001
                   : 0;
-                const tip = gaussian(yN, lm.noseTipYN, 0.03) * gaussian(az, 0, 0.102);
+                const tip = gaussian(yN, lm.noseTipYN, 0.032) * gaussian(az, 0, feminine ? 0.092 : 0.102);
                 const infratipSill =
-                  gaussian(yN, lm.nostrilYN - 0.012, 0.015) * gaussian(az, 0, 0.16);
-                const alar = gaussian(yN, lm.alarYN, 0.024) * gaussian(absAz, lm.alarAz, 0.068);
+                  gaussian(yN, lm.nostrilYN - 0.012, 0.017) * gaussian(az, 0, 0.155);
+                const alar = gaussian(yN, lm.alarYN, 0.026) * gaussian(absAz, lm.alarAz, 0.066);
                 const alarGroove =
-                  gaussian(yN, lm.alarYN - 0.004, 0.022) * gaussian(absAz, lm.alarAz + 0.072, 0.042);
+                  gaussian(yN, lm.alarYN - 0.004, 0.024) * gaussian(absAz, lm.alarAz + 0.072, 0.048);
                 const nostril =
-                  gaussian(yN, lm.nostrilYN, 0.015) * gaussian(absAz, lm.nostrilAz, 0.05);
+                  gaussian(yN, lm.nostrilYN, 0.016) * gaussian(absAz, lm.nostrilAz, 0.046);
                 const columella =
-                  gaussian(yN, lm.nostrilYN + 0.007, 0.019) * gaussian(az, 0, 0.044);
+                  gaussian(yN, lm.nostrilYN + 0.007, 0.02) * gaussian(az, 0, 0.042);
 
                 z +=
                   dorsum * bridgeSpan * bridgeProf -
-                  0.0018 * sidewallPinch -
+                  0.0009 * sidewallPinch -
                   supratip +
-                  (feminine ? 0.0086 : 0.0094) * tip -
-                  0.0032 * infratipSill +
-                  (feminine ? 0.0062 : 0.0074) * alar -
-                  0.0028 * alarGroove -
-                  0.0048 * nostril +
-                  0.0031 * columella;
-                yOut -= 0.0018 * tip;
-                sw = Math.min(sw, 0.1);
+                  (feminine ? 0.0074 : 0.0084) * tip -
+                  0.002 * infratipSill +
+                  (feminine ? 0.0044 : 0.0058) * alar -
+                  0.0013 * alarGroove -
+                  0.003 * nostril +
+                  0.0022 * columella;
+                // Gentle refined tip poise (avoids downward droop on feminine nose)
+                yOut += (feminine ? 0.0006 : -0.0008) * tip;
+                sw = Math.min(sw, 0.22);
               }
 
-              // Sculpted Philtrum, Cupid's-Bow Upper Lip (with white-roll rim & central tubercle), Modiolus Corners & Double-Pillow Lower Lip
+              // Soft, Full Cupid's-Bow Lips with Serene Upturned Corners & Gentle Philtrum/Chin Curve
               if (absAz < lm.mouthHalfAz * 1.48 && yN > 0.07 && yN < 0.31) {
                 const philtrumDip =
-                  gaussian(az, 0, 0.048) *
+                  gaussian(az, 0, 0.052) *
                   smoothstep(0.295, 0.27, yN) *
-                  smoothstep(0.225, 0.25, yN);
+                  smoothstep(0.228, 0.252, yN);
                 const philtrumCols =
-                  gaussian(absAz, 0.078, 0.036) *
+                  gaussian(absAz, 0.076, 0.04) *
                   smoothstep(0.29, 0.265, yN) *
-                  smoothstep(0.22, 0.245, yN);
+                  smoothstep(0.225, 0.248, yN);
 
+                const mouthLine = evalMouthLineYN(absAz, lm);
                 const upperTop = evalUpperLipTopYN(absAz, lm);
                 const lowerBot = evalLowerLipBotYN(absAz, lm);
-                const lipSpan = smoothstep(lm.mouthHalfAz * 1.08, lm.mouthHalfAz * 0.72, absAz);
+                const lipSpan = smoothstep(lm.mouthHalfAz * 1.08, lm.mouthHalfAz * 0.7, absAz);
 
-                const upperMid = (upperTop + lm.mouthYN) * 0.5;
-                const upperHalf = Math.max(0.0085, (upperTop - lm.mouthYN) * 0.5);
-                const lowerMid = (lm.mouthYN + lowerBot) * 0.5;
-                const lowerHalf = Math.max(0.0095, (lm.mouthYN - lowerBot) * 0.5);
+                const upperMid = (upperTop + mouthLine) * 0.5;
+                const upperHalf = Math.max(0.0095, (upperTop - mouthLine) * 0.54);
+                const lowerMid = (mouthLine + lowerBot) * 0.5;
+                const lowerHalf = Math.max(0.0105, (mouthLine - lowerBot) * 0.54);
 
                 const upperMound = gaussian(yN, upperMid, upperHalf) * lipSpan;
-                const vermilionRoll = gaussian(yN, upperTop, 0.007) * lipSpan;
-                const upperTubercle = gaussian(az, 0, 0.09) * gaussian(yN, lm.mouthYN + 0.011, 0.01);
+                const vermilionRoll = gaussian(yN, upperTop, 0.0085) * lipSpan;
+                const upperTubercle = gaussian(az, 0, 0.095) * gaussian(yN, mouthLine + 0.011, 0.011);
                 const lowerMound = gaussian(yN, lowerMid, lowerHalf) * lipSpan;
                 const lowerPillows =
-                  gaussian(absAz, lm.mouthHalfAz * 0.27, lm.mouthHalfAz * 0.22) *
-                  gaussian(yN, lowerMid, lowerHalf * 0.88);
-                const mouthPart = gaussian(yN, lm.mouthYN - 0.001, 0.008) * lipSpan;
+                  gaussian(absAz, lm.mouthHalfAz * 0.26, lm.mouthHalfAz * 0.24) *
+                  gaussian(yN, lowerMid, lowerHalf * 0.92);
+                const mouthPart = gaussian(yN, mouthLine, 0.0085) * lipSpan;
                 const cornerDimple =
-                  gaussian(absAz, lm.mouthHalfAz * 1.01, 0.064) * gaussian(yN, lm.mouthYN, 0.025);
-                const modiolus =
-                  gaussian(absAz, lm.mouthHalfAz * 1.18, 0.075) * gaussian(yN, lm.mouthYN - 0.006, 0.032);
+                  gaussian(absAz, lm.mouthHalfAz * 1.01, 0.068) *
+                  gaussian(yN, evalMouthLineYN(lm.mouthHalfAz, lm), 0.026);
                 const labiomental =
-                  gaussian(yN, lm.mouthYN - lm.lowerLipH - 0.036, 0.03) *
-                  gaussian(az, 0, 0.31);
+                  gaussian(yN, lm.mouthYN - lm.lowerLipH - 0.036, 0.034) *
+                  gaussian(az, 0, 0.32);
 
                 z +=
-                  -0.0022 * philtrumDip +
-                  0.0019 * philtrumCols +
-                  (feminine ? 0.0072 : 0.0058) * upperMound +
-                  (feminine ? 0.0014 : 0.001) * vermilionRoll +
-                  (feminine ? 0.0016 : 0.0011) * upperTubercle +
-                  (feminine ? 0.0066 : 0.0054) * lowerMound +
-                  (feminine ? 0.0015 : 0.0011) * lowerPillows -
-                  0.0046 * mouthPart -
-                  0.0032 * cornerDimple +
-                  0.0014 * modiolus -
-                  0.0048 * labiomental;
-                sw = Math.min(sw, 0.1);
+                  -0.0012 * philtrumDip +
+                  0.0011 * philtrumCols +
+                  (feminine ? 0.0064 : 0.005) * upperMound +
+                  (feminine ? 0.001 : 0.0007) * vermilionRoll +
+                  (feminine ? 0.0013 : 0.0009) * upperTubercle +
+                  (feminine ? 0.006 : 0.0046) * lowerMound +
+                  (feminine ? 0.0013 : 0.0009) * lowerPillows -
+                  0.0024 * mouthPart -
+                  0.0013 * cornerDimple -
+                  0.0026 * labiomental;
+                sw = Math.min(sw, 0.22);
               }
             }
           }
@@ -1227,7 +1235,7 @@ export function createSculptedMannequinHeadGeo(
     }
   }
 
-  // 2-pass volume-preserving Taubin (λ/μ) surface relaxation for smooth porcelain skin contours
+  // 3-pass volume-preserving Taubin (λ/μ) surface relaxation for silky-smooth porcelain skin gradients
   if (!lowPoly) {
     const tmpPos = new Float32Array(positions.length);
     const runLaplacianStep = (factor: number) => {
@@ -1261,9 +1269,9 @@ export function createSculptedMannequinHeadGeo(
       }
       positions.set(tmpPos);
     };
-    for (let pass = 0; pass < 2; pass++) {
-      runLaplacianStep(0.30);
-      runLaplacianStep(-0.315);
+    for (let pass = 0; pass < 3; pass++) {
+      runLaplacianStep(0.32);
+      runLaplacianStep(-0.332);
     }
   }
 
