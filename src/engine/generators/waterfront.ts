@@ -213,6 +213,7 @@ export function createWaterfrontGenerator(
     isSoftwareGl,
     regGeo,
     regMat,
+    regTex,
     streetPlaneGeo,
     sidewalkGeo,
     lampPoleOccluder,
@@ -380,6 +381,82 @@ export function createWaterfrontGenerator(
   const coastFlowerMat = regMat(new THREE.MeshStandardMaterial({ color: 0xc94a4f, roughness: 0.82 }));
   const coastIronMat = regMat(
     new THREE.MeshStandardMaterial({ color: 0x282d32, roughness: 0.55, metalness: 0.62 })
+  );
+  const hangarAlumMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0xbac2ca, roughness: 0.34, metalness: 0.78 })
+  );
+  const hangarToolRedMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x8e241c, roughness: 0.42, metalness: 0.32 })
+  );
+  const hangarOilMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x0b0d10,
+      roughness: 0.08,
+      metalness: 0.28,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  const createTerminalPlaqueMat = (
+    title: string,
+    subtitle: string,
+    bg: string,
+    border: string,
+    titleColor: string,
+    subColor: string
+  ): THREE.MeshStandardMaterial => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const c = canvas.getContext('2d');
+    if (c) {
+      c.fillStyle = bg;
+      c.fillRect(0, 0, 512, 128);
+      c.strokeStyle = border;
+      c.lineWidth = 6;
+      c.strokeRect(6, 6, 500, 116);
+      c.strokeStyle = 'rgba(240,232,210,0.4)';
+      c.lineWidth = 1.5;
+      c.strokeRect(14, 14, 484, 100);
+      c.fillStyle = titleColor;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.font = 'bold 30px Georgia, serif';
+      c.fillText(title, 256, 48, 464);
+      c.fillStyle = subColor;
+      c.font = '600 17px sans-serif';
+      c.fillText(subtitle, 256, 90, 464);
+    }
+    const tex = regTex(new THREE.CanvasTexture(canvas));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return regMat(
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        emissiveMap: tex,
+        emissive: 0x4e422e,
+        emissiveIntensity: 0.34,
+        roughness: 0.48,
+        metalness: 0.16,
+      })
+    );
+  };
+  const whiteStarBannerMat = createTerminalPlaqueMat(
+    'WHITE STAR LINE · FIRST CLASS',
+    'RMS TITANIC EMBARKATION · PIER 54 · METROPOLIS',
+    '#1b1512',
+    '#cfa75c',
+    '#f6ecd4',
+    '#d8be84'
+  );
+  const hughesFlightBoardMat = createTerminalPlaqueMat(
+    'HUGHES AIRCRAFT · PIER 58',
+    'FLIGHT 1 · H-4 HERCULES "SPRUCE GOOSE" · BOARDING',
+    '#142030',
+    '#c8a252',
+    '#f0ead8',
+    '#d6be86'
   );
   const coastRockGeo = regGeo(new THREE.DodecahedronGeometry(1.0, 0));
   const coastPebbleGeo = regGeo(new THREE.DodecahedronGeometry(0.45, 0));
@@ -1760,6 +1837,7 @@ export function createWaterfrontGenerator(
 
     const extGroup = new THREE.Group();
     const extTmpGeos: THREE.BufferGeometry[] = [];
+    const rainShelters: RainShelterBox[] = [];
     const terminalNames = [
       'Cunard Line · Pier 56',
       'French Line · Pier 52',
@@ -1775,24 +1853,436 @@ export function createWaterfrontGenerator(
           ? 'Pier 58 · Hughes Flying Boat Terminal'
           : terminalNames[Math.abs(bx) % terminalNames.length];
 
+    // Local geometry helpers baked into extGroup for ultra-low draw calls
+    const INT_FLOOR_Y = 0.172;
+    const addArchBox = (
+      w: number,
+      h: number,
+      d: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      uvRef = 14,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g =
+        uvRef > 0
+          ? applyBoxWorldUVs(new THREE.BoxGeometry(w, h, d), w, h, d, uvRef)
+          : new THREE.BoxGeometry(w, h, d);
+      extTmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      if (rx !== 0 || ry !== 0 || rz !== 0) m.rotation.set(rx, ry, rz);
+      extGroup.add(m);
+    };
+    const addArchCyl = (
+      rt: number,
+      rb: number,
+      h: number,
+      segs: number,
+      px: number,
+      py: number,
+      pz: number,
+      mat: THREE.Material,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      const g = new THREE.CylinderGeometry(rt, rb, h, segs);
+      extTmpGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(px, py, pz);
+      if (rx !== 0 || ry !== 0 || rz !== 0) m.rotation.set(rx, ry, rz);
+      extGroup.add(m);
+    };
+    const addWallPanel = (
+      w: number,
+      h: number,
+      d: number,
+      px: number,
+      yBot: number,
+      pz: number,
+      mat: THREE.Material,
+      uvRef = 20,
+      addCol = true
+    ) => {
+      const py = yBot + h * 0.5;
+      addArchBox(w, h, d, px, py, pz, mat, uvRef);
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, px, py, pz, w, h, d);
+      if (addCol) {
+        colliders.push(
+          localBoxToWorldAABB(cx, cz, 0, px, pz, w * 0.5 + 0.04, d * 0.5 + 0.04, yBot + h, yBot)
+        );
+      }
+    };
+    const addPendantFixture = (
+      lx: number,
+      ceilY: number,
+      lz: number,
+      drop: number,
+      intensity: number,
+      dist: number,
+      phase: number
+    ) => {
+      const lampY = ceilY - drop;
+      addArchCyl(0.03, 0.03, drop, 6, lx, ceilY - drop * 0.5, lz, coastIronMat);
+      addArchCyl(0.26, 0.44, 0.16, 8, lx, lampY + 0.08, lz, coastIronMat);
+      addArchCyl(0.11, 0.11, 0.15, 6, lx, lampY - 0.04, lz, mats.windowWarmLit);
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        lx,
+        lampY - 0.12,
+        lz,
+        0xffd088,
+        intensity,
+        dist,
+        1.75,
+        phase,
+        false
+      );
+    };
+    const addFancyChandelier = (
+      lx: number,
+      ceilY: number,
+      lz: number,
+      drop: number,
+      phase: number
+    ) => {
+      const cyPos = ceilY - drop;
+      addArchCyl(0.045, 0.045, drop, 6, lx, ceilY - drop * 0.5, lz, mats.agedBrass);
+      addArchCyl(0.95, 0.85, 0.14, 12, lx, cyPos, lz, mats.agedBrass);
+      addArchCyl(0.55, 0.42, 0.24, 10, lx, cyPos - 0.22, lz, mats.chandelierCrystal);
+      for (let g = 0; g < 6; g++) {
+        const ang = (g / 6) * Math.PI * 2;
+        addArchCyl(
+          0.09,
+          0.09,
+          0.16,
+          6,
+          lx + Math.cos(ang) * 0.88,
+          cyPos + 0.1,
+          lz + Math.sin(ang) * 0.88,
+          mats.windowWarmLit
+        );
+      }
+      pushLightAnchor(
+        lightAnchors,
+        cx,
+        cz,
+        0,
+        lx,
+        cyPos - 0.25,
+        lz,
+        0xffd592,
+        13,
+        19,
+        1.75,
+        phase,
+        false
+      );
+    };
+    const addPottedPalm = (px: number, pz: number) => {
+      addArchCyl(0.46, 0.34, 0.72, 10, px, INT_FLOOR_Y + 0.36, pz, mats.romanTravertine);
+      addArchCyl(0.5, 0.44, 0.12, 10, px, INT_FLOOR_Y + 0.74, pz, mats.agedBrass);
+      addArchCyl(0.11, 0.14, 1.35, 6, px, INT_FLOOR_Y + 1.38, pz, mats.mahoganyWood);
+      for (let fi = 0; fi < 6; fi++) {
+        const a = (fi / 6) * Math.PI * 2;
+        addArchBox(
+          0.32,
+          0.08,
+          1.25,
+          px + Math.sin(a) * 0.48,
+          INT_FLOOR_Y + 2.02,
+          pz + Math.cos(a) * 0.48,
+          mats.cypressFoliage,
+          0,
+          0.36,
+          a,
+          0
+        );
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, px, pz, 0.52, 0.52, 2.4, INT_FLOOR_Y));
+    };
+    const addCargoCrateStack = (
+      sx: number,
+      sz: number,
+      cols: number,
+      rows: number,
+      tiers: number,
+      yaw = 0
+    ) => {
+      const cw = 1.25;
+      const ch = 1.02;
+      const cd = 1.15;
+      const gap = 0.14;
+      const totalW = cols * cw + (cols - 1) * gap;
+      const totalD = rows * cd + (rows - 1) * gap;
+      for (let t = 0; t < tiers; t++) {
+        for (let ci = 0; ci < cols; ci++) {
+          for (let ri = 0; ri < rows; ri++) {
+            if (t === tiers - 1 && tiers > 1 && (ci + ri) % 2 === 1 && cols > 1) continue;
+            const lx = -totalW * 0.5 + cw * 0.5 + ci * (cw + gap);
+            const lz = -totalD * 0.5 + cd * 0.5 + ri * (cd + gap);
+            const cosY = Math.cos(yaw);
+            const sinY = Math.sin(yaw);
+            const rx = sx + lx * cosY + lz * sinY;
+            const rz = sz - lx * sinY + lz * cosY;
+            addArchBox(
+              cw,
+              ch,
+              cd,
+              rx,
+              INT_FLOOR_Y + ch * 0.5 + t * (ch + 0.02),
+              rz,
+              mats.crateWood,
+              4,
+              0,
+              yaw + (t * 0.08 - 0.04),
+              0
+            );
+          }
+        }
+      }
+      colliders.push(
+        localBoxToWorldAABB(
+          cx,
+          cz,
+          0,
+          sx,
+          sz,
+          totalW * 0.52,
+          totalD * 0.52,
+          INT_FLOOR_Y + tiers * ch + 0.2,
+          INT_FLOOR_Y
+        )
+      );
+    };
+    const addShelfRack = (rx: number, rz: number, len: number, alongZ: boolean) => {
+      const depth = 1.3;
+      const rackH = 3.5;
+      const w = alongZ ? depth : len;
+      const d = alongZ ? len : depth;
+      const postCount = Math.max(2, Math.round(len / 3.4) + 1);
+      for (let pi = 0; pi < postCount; pi++) {
+        const off = -len * 0.5 + 0.14 + (pi / (postCount - 1)) * (len - 0.28);
+        for (const sgn of [-1, 1]) {
+          const px = alongZ ? rx + sgn * (depth * 0.44) : rx + off;
+          const pz = alongZ ? rz + off : rz + sgn * (depth * 0.44);
+          addArchBox(0.11, rackH, 0.11, px, INT_FLOOR_Y + rackH * 0.5, pz, mats.rustedIron, 2);
+        }
+      }
+      for (const sy of [0.22, 1.38, 2.52]) {
+        addArchBox(w, 0.08, d, rx, INT_FLOOR_Y + sy, rz, mats.weatheredWood, 4);
+      }
+      const bays = Math.max(2, Math.floor(len / 1.9));
+      for (let bi = 0; bi < bays; bi++) {
+        const boff = -len * 0.5 + 0.95 + (bi / Math.max(1, bays - 1)) * Math.max(0.1, len - 1.9);
+        for (const [sy, bh] of [
+          [0.26, 0.86],
+          [1.42, 0.78],
+          [2.56, 0.72],
+        ] as const) {
+          if ((bi + Math.round(sy * 10)) % 4 === 3) continue;
+          const bxCrate = alongZ ? rx : rx + boff;
+          const bzCrate = alongZ ? rz + boff : rz;
+          addArchBox(
+            alongZ ? 0.96 : 1.15,
+            bh,
+            alongZ ? 1.15 : 0.96,
+            bxCrate,
+            INT_FLOOR_Y + sy + bh * 0.5,
+            bzCrate,
+            bi % 2 === 0 ? mats.crateWood : mats.weatheredWood,
+            4
+          );
+        }
+      }
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, rx, rz, w * 0.52, d * 0.52, INT_FLOOR_Y + rackH, INT_FLOOR_Y)
+      );
+    };
+
     if (bx === 0) {
-      // Landmark Pier 54 Grand Headhouse (x: -27..+4, z: -8..+16 -> preserves North plaza + East Pier Approach + South Quay!)
+      // Landmark Pier 54 Grand Headhouse (x: -27..+4, z: -8..+16 -> WALKABLE Beaux-Arts White Star First-Class Concourse!)
       const hx = -11.5;
       const hz = 4.0;
       const hw = 31.0;
       const hd = 24.0;
+      const lowH = 7.2;
+      const wt = 0.56;
+      const xMin = hx - hw * 0.5; // -27.0
+      const xMax = hx + hw * 0.5; // +4.0
+      const zMin = hz - hd * 0.5; // -8.0
+      const zMax = hz + hd * 0.5; // +16.0
 
-      const lowerBody = new THREE.Mesh(
-        applyBoxWorldUVs(new THREE.BoxGeometry(hw, 7.2, hd), hw, 7.2, hd, 20),
-        mats.limestone
-      );
-      lowerBody.position.set(hx, 3.74, hz);
+      // Hollow Limestone Ground-Floor Concourse Walls (y = 0.14..7.34) with 6 Open Arched Embarkation Portals!
+      addWallPanel(hw, lowH, wt, hx, 0.14, zMin + wt * 0.5, mats.limestone, 20); // Solid North wall
+      addWallPanel(wt, lowH, hd - wt * 2, xMin + wt * 0.5, 0.14, hz, mats.limestone, 20); // Solid West wall
+
+      // East Wall (facing Pier 54 Approach): 3 open 4.0m × 4.4m portals at z = -2.5, 4.0, 10.5
+      const eastPiers: Array<[number, number]> = [
+        [zMin + wt, -4.5],
+        [-0.5, 2.0],
+        [6.0, 8.5],
+        [12.5, zMax - wt],
+      ];
+      for (const [z0, z1] of eastPiers) {
+        addWallPanel(wt, lowH, z1 - z0, xMax - wt * 0.5, 0.14, (z0 + z1) * 0.5, mats.limestone, 20);
+      }
+      for (const az of [-2.5, 4.0, 10.5]) {
+        addWallPanel(wt, lowH - 4.4, 4.0, xMax - wt * 0.5, 0.14 + 4.4, az, mats.limestone, 20);
+        addArchBox(wt + 0.14, 0.16, 4.2, xMax - wt * 0.5, 4.58, az, mats.agedBrass, 6);
+        addArchBox(0.1, 0.85, 3.6, xMax + 0.04, 5.2, az, mats.windowWarmLit, 0);
+      }
+
+      // South Wall (facing Titanic Bow Quay): 3 open 4.4m × 4.4m portals at x = -21.0, -11.5, -2.0
+      const southPiers: Array<[number, number]> = [
+        [xMin, -23.2],
+        [-18.8, -13.7],
+        [-9.3, -4.2],
+        [0.2, xMax],
+      ];
+      for (const [x0, x1] of southPiers) {
+        addWallPanel(x1 - x0, lowH, wt, (x0 + x1) * 0.5, 0.14, zMax - wt * 0.5, mats.limestone, 20);
+      }
+      for (const ax of [-21.0, -11.5, -2.0]) {
+        addWallPanel(4.4, lowH - 4.4, wt, ax, 0.14 + 4.4, zMax - wt * 0.5, mats.limestone, 20);
+        addArchBox(4.6, 0.16, wt + 0.14, ax, 4.58, zMax - wt * 0.5, mats.agedBrass, 6);
+        addArchBox(4.0, 0.85, 0.1, ax, 5.2, zMax + 0.04, mats.windowWarmLit, 0);
+      }
+
+      // Concourse Ceiling Slab (y = 7.04..7.34) sealing cleanly under Upper Story
+      addWallPanel(hw - 0.3, 0.3, hd - 0.3, hx, 7.04, hz, mats.hotelPlasterGilt, 16, false);
+
+      // Upper Brick Story (y = 7.34..13.74) — solid above concourse ceiling
       const upperBody = new THREE.Mesh(
         applyBoxWorldUVs(new THREE.BoxGeometry(hw - 0.8, 6.4, hd - 0.8), hw - 0.8, 6.4, hd - 0.8, 20),
         mats.darkBrick
       );
       upperBody.position.set(hx, 10.54, hz);
-      extGroup.add(lowerBody, upperBody);
+      extGroup.add(upperBody);
+      colliders.push(
+        localBoxToWorldAABB(cx, cz, 0, hx, hz, hw * 0.5 + 0.1, hd * 0.5 + 0.1, 24, 7.1)
+      );
+      pushStaticBoxCaster(staticCasters, cx, cz, 0, hx, 10.54, hz, hw - 0.8, 6.4, hd - 0.8);
+      pushRainShelterBox(rainShelters, cx, cz, 0, hx, hz, hw * 0.5, hd * 0.5, 0.1, 7.4);
+
+      // --- FANCY EDWARDIAN WHITE STAR FIRST-CLASS BOARDING CONCOURSE INTERIOR ---
+      // Polished veined marble floor + plush crimson carpet promenade cross-runners
+      addArchBox(hw - wt * 2 + 0.06, 0.064, hd - wt * 2 + 0.06, hx, INT_FLOOR_Y - 0.032, hz, mats.lobbyMarble, 10);
+      addArchBox(27.6, 0.016, 3.4, -10.5, INT_FLOOR_Y + 0.008, 4.0, mats.hotelCarpet, 6);
+      addArchBox(3.4, 0.016, 18.8, -11.5, INT_FLOOR_Y + 0.008, 6.0, mats.hotelCarpet, 6);
+      // Mahogany interior wainscoting & gilt plaster upper pilasters on North & West walls
+      addArchBox(hw - wt * 2 - 0.04, 1.45, 0.1, hx, INT_FLOOR_Y + 0.725, zMin + wt + 0.05, mats.mahoganyWood, 8);
+      addArchBox(0.1, 1.45, hd - wt * 2 - 0.04, xMin + wt + 0.05, INT_FLOOR_Y + 0.725, hz, mats.mahoganyWood, 8);
+      for (const pxPil of [-23.0, -17.0, -11.5, -6.0, 0.0]) {
+        addArchBox(0.42, 5.4, 0.18, pxPil, INT_FLOOR_Y + 4.15, zMin + wt + 0.09, mats.hotelPlasterGilt, 8);
+      }
+      // Coffered white-and-gilt transverse ceiling beams + 4 fluted interior columns
+      for (const bxCol of [-16.5, -6.5]) {
+        for (const bzCol of [0.2, 8.2]) {
+          addArchBox(0.86, 0.42, 0.86, bxCol, INT_FLOOR_Y + 0.21, bzCol, mats.romanTravertine, 4);
+          addArchCyl(0.32, 0.36, 6.1, 12, bxCol, INT_FLOOR_Y + 3.46, bzCol, mats.limestone);
+          addArchBox(0.84, 0.32, 0.84, bxCol, 6.86, bzCol, mats.agedBrass, 4);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, bxCol, bzCol, 0.48, 0.48, 7.1, INT_FLOOR_Y));
+          pushStaticBoxCaster(staticCasters, cx, cz, 0, bxCol, 3.6, bzCol, 0.72, 6.8, 0.72);
+        }
+        addArchBox(0.46, 0.38, hd - wt * 2, bxCol, 6.85, hz, mats.hotelPlasterGilt, 12);
+      }
+      for (const bzBeam of [0.2, 8.2]) {
+        addArchBox(hw - wt * 2, 0.38, 0.46, hx, 6.85, bzBeam, mats.hotelPlasterGilt, 12);
+      }
+
+      // White Star Line First-Class Ticket & Purser Check-In Counter along North Wall (x ∈ [-21.5, -2.5], z = -5.2)
+      const cntX = -12.0;
+      const cntZ = -5.2;
+      const cntW = 19.0;
+      addArchBox(cntW, 1.06, 1.24, cntX, INT_FLOOR_Y + 0.53, cntZ, mats.mahoganyWood, 8);
+      addArchBox(cntW + 0.24, 0.09, 1.42, cntX, INT_FLOOR_Y + 1.1, cntZ, mats.lobbyMarble, 8);
+      addArchBox(cntW, 0.14, 0.06, cntX, INT_FLOOR_Y + 0.09, cntZ + 0.65, mats.agedBrass, 6); // Brass footrest rail
+      // Brass teller grille cages with 4 arched First-Class ticket bays & glowing emerald banker's lamps
+      addArchBox(cntW, 0.12, 0.14, cntX, INT_FLOOR_Y + 2.34, cntZ + 0.48, mats.agedBrass, 6);
+      for (let ti = 0; ti <= 4; ti++) {
+        const pxPost = cntX - cntW * 0.5 + 0.4 + ti * ((cntW - 0.8) / 4);
+        addArchBox(0.16, 1.24, 0.16, pxPost, INT_FLOOR_Y + 1.72, cntZ + 0.48, mats.agedBrass, 4);
+        if (ti < 4) {
+          const midTx = pxPost + (cntW - 0.8) / 8;
+          // Flanking brass teller bars leaving central ticket window open
+          for (const barOff of [-1.45, -1.15, 1.15, 1.45]) {
+            addArchCyl(0.025, 0.025, 1.18, 6, midTx + barOff, INT_FLOOR_Y + 1.72, cntZ + 0.48, mats.agedBrass);
+          }
+          // Glowing green-shaded Edwardian banker's desk lamp
+          addArchCyl(0.08, 0.11, 0.34, 8, midTx + 0.65, INT_FLOOR_Y + 1.32, cntZ + 0.05, mats.agedBrass);
+          addArchBox(0.28, 0.13, 0.18, midTx + 0.65, INT_FLOOR_Y + 1.52, cntZ + 0.05, mats.gownEmerald, 0);
+          addArchBox(0.2, 0.07, 0.12, midTx + 0.65, INT_FLOOR_Y + 1.44, cntZ + 0.05, mats.windowWarmLit, 0);
+        }
+      }
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, cntX, cntZ, cntW * 0.5 + 0.1, 0.78, 2.5, INT_FLOOR_Y));
+
+      // Ornate North Wall Embarkation Banner, Departure Board & Illuminated Terminal Clock (0..1 unit UVs!)
+      addArchBox(7.2, 1.76, 0.12, hx, 4.7, zMin + wt + 0.12, mats.agedBrass, 6);
+      addArchBox(6.8, 1.5, 0.08, hx, 4.7, zMin + wt + 0.22, whiteStarBannerMat, 0);
+      addArchBox(4.3, 1.7, 0.14, -20.2, 4.4, zMin + wt + 0.14, mats.mahoganyWood, 6);
+      addArchBox(3.9, 1.4, 0.08, -20.2, 4.4, zMin + wt + 0.22, mats.unionDepartureBoard, 0);
+      addArchBox(2.2, 2.2, 0.14, -2.8, 4.5, zMin + wt + 0.14, mats.agedBrass, 4);
+      addArchCyl(0.86, 0.86, 0.1, 16, -2.8, 4.5, zMin + wt + 0.22, mats.unionClockFace, Math.PI * 0.5, 0, 0);
+
+      // Two Plush Crimson Velvet & Mahogany Double-Sided Edwardian Waiting Sofa Islands (clear of all 6 portals!)
+      for (const [sx, sz] of [
+        [-20.6, 0.2],
+        [-20.6, 8.8],
+      ] as const) {
+        const sw = 5.4;
+        addArchBox(sw, 0.44, 1.42, sx, INT_FLOOR_Y + 0.22, sz, mats.mahoganyWood, 6);
+        addArchBox(sw - 0.18, 0.16, 1.32, sx, INT_FLOOR_Y + 0.52, sz, mats.velvetCrimson, 4);
+        addArchBox(sw, 0.66, 0.24, sx, INT_FLOOR_Y + 0.9, sz, mats.mahoganyWood, 6);
+        addArchBox(sw - 0.22, 0.52, 0.28, sx, INT_FLOOR_Y + 0.88, sz, mats.velvetCrimson, 4);
+        for (const axEnd of [-sw * 0.5 + 0.08, 0, sw * 0.5 - 0.08]) {
+          addArchBox(0.14, 0.34, 1.42, sx + axEnd, INT_FLOOR_Y + 0.68, sz, mats.agedBrass, 2);
+        }
+        colliders.push(localBoxToWorldAABB(cx, cz, 0, sx, sz, sw * 0.5 + 0.08, 0.78, 1.4, INT_FLOOR_Y));
+      }
+
+      // Brass Velvet-Rope Queue Stanchions guiding First-Class passengers toward Pier 54 Approach
+      for (const qx of [-16.0, -13.0, -10.0, -7.0, -4.0]) {
+        addArchCyl(0.14, 0.18, 0.08, 8, qx, INT_FLOOR_Y + 0.04, -2.5, mats.agedBrass);
+        addArchCyl(0.035, 0.035, 0.92, 8, qx, INT_FLOOR_Y + 0.5, -2.5, mats.agedBrass);
+        addArchCyl(0.07, 0.07, 0.09, 8, qx, INT_FLOOR_Y + 0.98, -2.5, mats.agedBrass);
+        if (qx < -4.5) {
+          addArchBox(2.9, 0.055, 0.055, qx + 1.5, INT_FLOOR_Y + 0.78, -2.5, mats.velvetCrimson, 0);
+        }
+      }
+
+      // Brass Luggage Hand-Cart with Stacked Steamer Trunks near West Wall
+      addArchBox(1.5, 0.14, 2.5, -24.8, INT_FLOOR_Y + 0.22, 4.0, mats.mahoganyWood, 4);
+      addArchBox(1.42, 0.85, 0.95, -24.8, INT_FLOOR_Y + 0.72, 3.45, mats.mahoganyWood, 4);
+      addArchBox(1.22, 0.68, 0.82, -24.8, INT_FLOOR_Y + 0.64, 4.55, mats.carInteriorLeather, 4);
+      addArchBox(1.1, 0.56, 0.78, -24.8, INT_FLOOR_Y + 1.42, 3.5, mats.crateWood, 4);
+      for (const lxCart of [-25.5, -24.1]) {
+        addArchCyl(0.035, 0.035, 1.85, 6, lxCart, INT_FLOOR_Y + 1.15, 2.8, mats.agedBrass);
+        addArchCyl(0.035, 0.035, 1.85, 6, lxCart, INT_FLOOR_Y + 1.15, 5.2, mats.agedBrass);
+      }
+      addArchBox(1.44, 0.06, 0.06, -24.8, INT_FLOOR_Y + 2.05, 2.8, mats.agedBrass, 2);
+      addArchBox(1.44, 0.06, 0.06, -24.8, INT_FLOOR_Y + 2.05, 5.2, mats.agedBrass, 2);
+      colliders.push(localBoxToWorldAABB(cx, cz, 0, -24.8, 4.0, 0.85, 1.35, 2.1, INT_FLOOR_Y));
+
+      // Ornate Marble Planter Urns & Lush Potted Palms flanking the Concourse
+      addPottedPalm(-14.6, 13.0);
+      addPottedPalm(-8.4, 13.0);
+      addPottedPalm(1.2, 0.6);
+      addPottedPalm(1.2, 7.4);
+
+      // 4 Dim Warm Edwardian Brass & Crystal Chandeliers
+      addFancyChandelier(-19.5, 7.04, 4.0, 1.55, 0.4);
+      addFancyChandelier(-11.5, 7.04, 4.0, 1.55, 1.5);
+      addFancyChandelier(-3.5, 7.04, 4.0, 1.55, 2.6);
+      addFancyChandelier(-11.5, 7.04, 11.4, 1.55, 3.7);
 
       appendBuildingExteriorDetails(extGroup, extTmpGeos, {
         x: hx,
@@ -1834,18 +2324,6 @@ export function createWaterfrontGenerator(
         pushStaticBoxCaster(staticCasters, cx, cz, 0, tx, 18.2, 13.4, 4.6, 8.8, 4.6);
       }
 
-      // Arched Embarkation Portals facing East (Pier 54 Approach) & South (Titanic Bow Quay)
-      for (const az of [-2.5, 4.0, 10.5]) {
-        const portal = new THREE.Mesh(new THREE.BoxGeometry(0.32, 4.6, 4.0), mats.windowWarmLit);
-        portal.position.set(hx + hw * 0.5 + 0.04, 2.45, az);
-        surfaceGroup.add(portal);
-      }
-      for (const ax of [-21, -11.5, -2]) {
-        const portal = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.6, 0.32), mats.windowWarmLit);
-        portal.position.set(ax, 2.45, hz + hd * 0.5 + 0.04);
-        surfaceGroup.add(portal);
-      }
-
       const marqueeMat = mats.createMarqueeMaterial('PIER 54 · WHITE STAR');
       const eastMarquee = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.45, 12.5), marqueeMat);
       eastMarquee.position.set(hx + hw * 0.5 + 0.35, 6.45, hz);
@@ -1854,13 +2332,9 @@ export function createWaterfrontGenerator(
       surfaceGroup.add(eastMarquee, southMarquee);
 
       addWindowsGrid(windowBatch, hw - 0.8, 6.4, hd - 0.8, 7.34, rng, false, hx, hz);
-      colliders.push(
-        localBoxToWorldAABB(cx, cz, 0, hx, hz, hw * 0.5 + 0.2, hd * 0.5 + 0.2, 24)
-      );
       skyObstacles.push(
         localBoxToWorldAABB(cx, cz, 0, hx, hz, hw * 0.5 + 1.0, hd * 0.5 + 1.0, 25.0)
       );
-      pushStaticBoxCaster(staticCasters, cx, cz, 0, hx, 7.1, hz, hw, 13.8, hd);
 
       // Luggage steamer trunks & Pier 54 entrance lamps
       const trunkSpot = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.9, 1.1), mats.mahoganyWood);
@@ -1893,12 +2367,13 @@ export function createWaterfrontGenerator(
       );
     } else {
       const hasMonorailTunnel = isYellowMonorailBlock(bx, bz);
-      // Neighboring Transatlantic Shipping Headhouses & Customs Sheds
+      // Neighboring Transatlantic Shipping Headhouses, Customs Sheds & Hughes Flying Boat Terminal
       const shedSpecs = [
         { x: -15.0, z: 6.5, w: 23.0, d: 24.0, h: 12.0 + Math.floor(rng() * 5) },
         { x: 14.0, z: 7.5, w: 21.0, d: 22.0, h: 10.0 + Math.floor(rng() * 4) },
       ];
       shedSpecs.forEach((b, idx) => {
+        const isHughesBuilding = bx === SPRUCE_GOOSE_PIER_BX && idx === 0;
         const wallMat = idx === 0 ? mats.darkBrick : mats.terracotta;
         const carvesMonorail =
           hasMonorailTunnel && doesBoxIntersectMonorailTunnel(b.x, b.z, b.w, b.d, 0.14, b.h);
@@ -1906,6 +2381,70 @@ export function createWaterfrontGenerator(
           b.h = Math.max(b.h, Math.ceil(MONO_TUNNEL_MAX_Y + 3.0));
         }
 
+        // --- WALKABLE HOLLOW GROUND FLOOR (y = 0.14..6.20m) FOR EVERY DOCKSIDE WAREHOUSE & HUGHES BUILDING ---
+        const groundH = 6.06; // y = 0.14 .. 6.20m (always safely below MONO_TUNNEL_MIN_Y = 10.75m!)
+        const upperY0 = 0.14 + groundH; // 6.20m
+        const upperH = Math.max(1.0, b.h - groundH);
+        const wt = 0.48;
+        const xMin = b.x - b.w * 0.5;
+        const xMax = b.x + b.w * 0.5;
+        const zMin = b.z - b.d * 0.5;
+        const zMax = b.z + b.d * 0.5;
+        const southDoorW = isHughesBuilding ? 5.0 : 4.6;
+        const southDoorH = 4.2;
+        const sideDoorW = 4.2;
+        const sideDoorH = 4.0;
+        const sideDoorOnEast = idx === 0;
+
+        // North Wall (solid, backing onto rear freight yard)
+        addWallPanel(b.w, groundH, wt, b.x, 0.14, zMin + wt * 0.5, wallMat, 20);
+
+        // South Wall (dockside quay): centered open freight/terminal doorway + slid-open bay door leaf
+        const sLeftW = (b.w - southDoorW) * 0.5;
+        addWallPanel(sLeftW, groundH, wt, xMin + sLeftW * 0.5, 0.14, zMax - wt * 0.5, wallMat, 20);
+        addWallPanel(sLeftW, groundH, wt, xMax - sLeftW * 0.5, 0.14, zMax - wt * 0.5, wallMat, 20);
+        addWallPanel(southDoorW, groundH - southDoorH, wt, b.x, 0.14 + southDoorH, zMax - wt * 0.5, wallMat, 20);
+        addArchBox(southDoorW + 0.5, 0.24, wt + 0.14, b.x, 0.14 + southDoorH + 0.12, zMax - wt * 0.5, coastIronMat, 4);
+        // Slid-open sliding bay door leaf parked proud of wall beside South entrance (zero coplanar!)
+        addArchBox(
+          southDoorW * 0.52,
+          southDoorH - 0.14,
+          0.12,
+          b.x + southDoorW * 0.5 + southDoorW * 0.28,
+          0.14 + (southDoorH - 0.14) * 0.5,
+          zMax + 0.12,
+          isHughesBuilding ? mats.monorailSteel : mats.weatheredWood,
+          4
+        );
+
+        // East & West Walls: solid outer flank, open pier-avenue doorway on the central-avenue flank
+        const sideSpan = b.d - wt * 2;
+        const sideSegLen = (sideSpan - sideDoorW) * 0.5;
+        if (sideDoorOnEast) {
+          addWallPanel(wt, groundH, sideSpan, xMin + wt * 0.5, 0.14, b.z, wallMat, 20);
+          addWallPanel(wt, groundH, sideSegLen, xMax - wt * 0.5, 0.14, zMin + wt + sideSegLen * 0.5, wallMat, 20);
+          addWallPanel(wt, groundH, sideSegLen, xMax - wt * 0.5, 0.14, zMax - wt - sideSegLen * 0.5, wallMat, 20);
+          addWallPanel(wt, groundH - sideDoorH, sideDoorW, xMax - wt * 0.5, 0.14 + sideDoorH, b.z, wallMat, 20);
+          addArchBox(wt + 0.14, 0.24, sideDoorW + 0.45, xMax - wt * 0.5, 0.14 + sideDoorH + 0.12, b.z, coastIronMat, 4);
+        } else {
+          addWallPanel(wt, groundH, sideSpan, xMax - wt * 0.5, 0.14, b.z, wallMat, 20);
+          addWallPanel(wt, groundH, sideSegLen, xMin + wt * 0.5, 0.14, zMin + wt + sideSegLen * 0.5, wallMat, 20);
+          addWallPanel(wt, groundH, sideSegLen, xMin + wt * 0.5, 0.14, zMax - wt - sideSegLen * 0.5, wallMat, 20);
+          addWallPanel(wt, groundH - sideDoorH, sideDoorW, xMin + wt * 0.5, 0.14 + sideDoorH, b.z, wallMat, 20);
+          addArchBox(wt + 0.14, 0.24, sideDoorW + 0.45, xMin + wt * 0.5, 0.14 + sideDoorH + 0.12, b.z, coastIronMat, 4);
+        }
+
+        // Ground-floor interior ceiling slab (y = 5.94..6.20) + concrete floor (top = INT_FLOOR_Y)
+        addWallPanel(b.w - 0.2, 0.26, b.d - 0.2, b.x, upperY0 - 0.26, b.z, mats.sootConcrete, 14, false);
+        addArchBox(b.w - wt * 2 + 0.06, 0.064, b.d - wt * 2 + 0.06, b.x, INT_FLOOR_Y - 0.032, b.z, mats.sootConcrete, 12);
+        pushRainShelterBox(rainShelters, cx, cz, 0, b.x, b.z, b.w * 0.5, b.d * 0.5, 0.1, upperY0 + 0.2);
+
+        // Exposed overhead steel ceiling trusses / rafters spanning the ground floor
+        for (let rzBeam = zMin + 4.5; rzBeam <= zMax - 4.0; rzBeam += 4.8) {
+          addArchBox(b.w - wt * 2 - 0.1, 0.28, 0.24, b.x, upperY0 - 0.4, rzBeam, coastIronMat, 8);
+        }
+
+        // Upper Story (y = 6.20 .. b.h + 0.14) — preserves Yellow Monorail tunnel seamlessly when present!
         if (carvesMonorail) {
           appendBoxWithMonorailTunnel(
             extGroup,
@@ -1914,8 +2453,8 @@ export function createWaterfrontGenerator(
             b.z,
             b.w,
             b.d,
-            0.14,
-            b.h,
+            upperY0,
+            upperH,
             wallMat,
             20
           );
@@ -1937,12 +2476,363 @@ export function createWaterfrontGenerator(
               );
             }
           }
+          colliders.push(
+            localBoxToWorldAABB(
+              cx,
+              cz,
+              0,
+              b.x,
+              b.z,
+              b.w * 0.5 + 0.15,
+              b.d * 0.5 + 0.15,
+              MONO_TUNNEL_MIN_Y,
+              upperY0 - 0.1
+            ),
+            localBoxToWorldAABB(
+              cx,
+              cz,
+              0,
+              b.x,
+              b.z,
+              b.w * 0.5 + 0.15,
+              b.d * 0.5 + 0.15,
+              b.h + 2,
+              MONO_TUNNEL_MAX_Y
+            )
+          );
+          const midBandH = MONO_TUNNEL_MIN_Y - upperY0;
+          if (midBandH > 0.05) {
+            pushStaticBoxCaster(
+              staticCasters,
+              cx,
+              cz,
+              0,
+              b.x,
+              upperY0 + midBandH * 0.5,
+              b.z,
+              b.w,
+              midBandH,
+              b.d
+            );
+          }
+          const highH = b.h + 0.14 - MONO_TUNNEL_MAX_Y;
+          if (highH > 0.05) {
+            pushStaticBoxCaster(
+              staticCasters,
+              cx,
+              cz,
+              0,
+              b.x,
+              MONO_TUNNEL_MAX_Y + highH * 0.5,
+              b.z,
+              b.w,
+              highH,
+              b.d
+            );
+          }
         } else {
-          const bodyGeo = applyBoxWorldUVs(new THREE.BoxGeometry(b.w, b.h, b.d), b.w, b.h, b.d, 20);
-          extTmpGeos.push(bodyGeo);
-          const body = new THREE.Mesh(bodyGeo, wallMat);
-          body.position.set(b.x, b.h * 0.5 + 0.14, b.z);
-          extGroup.add(body);
+          const upperGeo = applyBoxWorldUVs(
+            new THREE.BoxGeometry(b.w, upperH, b.d),
+            b.w,
+            upperH,
+            b.d,
+            20
+          );
+          extTmpGeos.push(upperGeo);
+          const upperMesh = new THREE.Mesh(upperGeo, wallMat);
+          upperMesh.position.set(b.x, upperY0 + upperH * 0.5, b.z);
+          extGroup.add(upperMesh);
+          colliders.push(
+            localBoxToWorldAABB(
+              cx,
+              cz,
+              0,
+              b.x,
+              b.z,
+              b.w * 0.5 + 0.15,
+              b.d * 0.5 + 0.15,
+              b.h + 2,
+              upperY0 - 0.1
+            )
+          );
+          pushStaticBoxCaster(
+            staticCasters,
+            cx,
+            cz,
+            0,
+            b.x,
+            upperY0 + upperH * 0.5,
+            b.z,
+            b.w,
+            upperH,
+            b.d
+          );
+        }
+
+        // --- FURNISHED GROUND-FLOOR INTERIORS ---
+        if (isHughesBuilding) {
+          // =================================================================
+          // PIER 58 · HUGHES SPRUCE GOOSE BUILDING INTERIOR
+          // Passenger waiting seats, aviation cargo crates & dismantled R-4360 radial engine on the floor!
+          // Interior clear bounds: x ∈ [-26.0, -4.0], z ∈ [-5.0, +18.0]
+          // =================================================================
+          // Yellow painted hangar safety lane striping dividing Passenger Lounge (West) & Maintenance/Cargo Bay (East)
+          addArchBox(0.14, 0.014, 18.2, -14.8, INT_FLOOR_Y + 0.007, 6.2, mats.subwaySafetyYellow, 0);
+          addArchBox(9.2, 0.014, 0.14, -10.2, INT_FLOOR_Y + 0.007, 6.2, mats.subwaySafetyYellow, 0);
+
+          // Framed Hughes Aircraft Flight 1 Departure Board on North Wall (0..1 unit UVs!)
+          addArchBox(5.9, 1.64, 0.12, -19.2, 3.65, zMin + wt + 0.1, coastIronMat, 4);
+          addArchBox(5.6, 1.4, 0.08, -19.2, 3.65, zMin + wt + 0.18, hughesFlightBoardMat, 0);
+
+          // Hughes Check-In / Manifest Podium near NW Passenger Area
+          addArchBox(3.4, 1.06, 0.96, -20.2, INT_FLOOR_Y + 0.53, -1.6, mats.mahoganyWood, 4);
+          addArchBox(3.56, 0.08, 1.12, -20.2, INT_FLOOR_Y + 1.1, -1.6, mats.agedBrass, 4);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, -20.2, -1.6, 1.82, 0.62, 1.35, INT_FLOOR_Y));
+
+          // 1. PASSENGER WAITING SEATS — 3 Rows of 4 Sculpted 1940s Leather-and-Chrome Aviation Terminal Seats!
+          const seatRowZs = [2.4, 6.2, 10.0];
+          const seatColXs = [-23.8, -21.8, -19.8, -17.8];
+          for (const rzSeat of seatRowZs) {
+            // Shared chrome base beam linking the 4 seats in each row
+            addArchBox(7.2, 0.08, 0.18, -20.8, INT_FLOOR_Y + 0.24, rzSeat, mats.chromeTrim, 4);
+            for (const lxFoot of [-24.1, -20.8, -17.5]) {
+              addArchBox(0.1, 0.24, 0.54, lxFoot, INT_FLOOR_Y + 0.12, rzSeat, coastIronMat, 2);
+            }
+            for (const sxSeat of seatColXs) {
+              // Plush brown-leather aviation bucket seat cushion + angled backrest + chrome armrests
+              addArchBox(1.38, 0.14, 0.58, sxSeat, INT_FLOOR_Y + 0.42, rzSeat + 0.06, mats.carInteriorLeather, 2);
+              addArchBox(1.36, 0.58, 0.13, sxSeat, INT_FLOOR_Y + 0.78, rzSeat - 0.22, mats.carInteriorLeather, 2, -0.18, 0, 0);
+              for (const armOff of [-0.72, 0.72]) {
+                addArchBox(0.07, 0.36, 0.56, sxSeat + armOff, INT_FLOOR_Y + 0.56, rzSeat + 0.02, mats.chromeTrim, 2);
+              }
+            }
+            colliders.push(
+              localBoxToWorldAABB(cx, cz, 0, -20.8, rzSeat, 3.8, 0.46, INT_FLOOR_Y + 1.15, INT_FLOOR_Y)
+            );
+          }
+
+          // 2. AVIATION CARGO CRATES & SPARE SPRUCE WING-SPAR BUNDLES (North-East & NW Corners!)
+          addCargoCrateStack(-11.4, -2.5, 3, 2, 2, 0.05);
+          addCargoCrateStack(-6.4, -2.2, 2, 2, 2, -0.12);
+          addCargoCrateStack(-24.4, -2.8, 1, 2, 2, 0.08);
+          // Long laminated spruce aircraft wing-spar crates along North-East aisle edge
+          addArchBox(4.8, 0.46, 0.85, -9.2, INT_FLOOR_Y + 0.23, 1.4, mats.weatheredWood, 4, 0, 0.04, 0);
+          addArchBox(4.4, 0.38, 0.72, -9.2, INT_FLOOR_Y + 0.65, 1.4, mats.crateWood, 4, 0, -0.03, 0);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, -9.2, 1.4, 2.5, 0.5, INT_FLOOR_Y + 1.0, INT_FLOOR_Y));
+          // Aviation 100-octane avgas steel drums beside NE crates
+          for (const [dxDrum, dzDrum, isRed] of [
+            [-5.2, 1.2, true],
+            [-5.2, 2.1, false],
+            [-6.1, 1.65, true],
+          ] as const) {
+            addArchCyl(0.32, 0.32, 0.92, 10, dxDrum, INT_FLOOR_Y + 0.46, dzDrum, isRed ? hangarToolRedMat : coastIronMat);
+          }
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, -5.6, 1.65, 0.85, 0.85, INT_FLOOR_Y + 1.0, INT_FLOOR_Y));
+
+          // 3. DISMANTLED PRATT & WHITNEY R-4360 RADIAL AIRCRAFT ENGINE ON THE FLOOR!
+          // Positioned in Center-East workshop bay (x ∈ [-13.2, -5.4], z ∈ [8.5, 16.0]) — clear of both doors!
+          const engX = -9.6;
+          const engZ = 11.4;
+          // Heavy sheet-steel oil drip tray + glossy dark aviation motor-oil slick on the floor
+          addArchBox(4.2, 0.036, 3.8, engX, INT_FLOOR_Y + 0.018, engZ, coastIronMat, 6);
+          addArchCyl(1.45, 1.55, 0.012, 14, engX + 0.25, INT_FLOOR_Y + 0.042, engZ - 0.1, hangarOilMat);
+          addArchCyl(0.75, 0.82, 0.012, 10, engX - 1.35, INT_FLOOR_Y + 0.042, engZ + 0.85, hangarOilMat);
+
+          // Timber engine cradle chocks + Central Finned Brushed-Aluminum Radial Crankcase Core & Reduction Gear Nose
+          addArchBox(1.5, 0.22, 0.28, engX, INT_FLOOR_Y + 0.14, engZ - 0.45, mats.weatheredWood, 2);
+          addArchBox(1.5, 0.22, 0.28, engX, INT_FLOOR_Y + 0.14, engZ + 0.45, mats.weatheredWood, 2);
+          // Main multi-row radial crankcase drum (horizontal along Z)
+          addArchCyl(0.62, 0.62, 1.24, 14, engX, INT_FLOOR_Y + 0.78, engZ, hangarAlumMat, Math.PI * 0.5, 0, 0);
+          addArchCyl(0.67, 0.67, 0.16, 14, engX, INT_FLOOR_Y + 0.78, engZ - 0.34, coastIronMat, Math.PI * 0.5, 0, 0);
+          addArchCyl(0.67, 0.67, 0.16, 14, engX, INT_FLOOR_Y + 0.78, engZ + 0.34, coastIronMat, Math.PI * 0.5, 0, 0);
+          // Tapered forward reduction-gear nose housing + protruding chrome propeller shaft
+          addArchCyl(0.28, 0.54, 0.58, 12, engX, INT_FLOOR_Y + 0.78, engZ + 0.88, coastIronMat, Math.PI * 0.5, 0, 0);
+          addArchCyl(0.11, 0.11, 0.62, 10, engX, INT_FLOOR_Y + 0.78, engZ + 1.38, mats.chromeTrim, Math.PI * 0.5, 0, 0);
+          // Exposed bronze planetary gear carrier & crankshaft master-rod journal at open rear flange!
+          addArchCyl(0.46, 0.46, 0.18, 12, engX, INT_FLOOR_Y + 0.78, engZ - 0.68, mats.agedBrass, Math.PI * 0.5, 0, 0);
+          addArchCyl(0.18, 0.18, 0.42, 8, engX, INT_FLOOR_Y + 0.78, engZ - 0.88, mats.chromeTrim, Math.PI * 0.5, 0, 0);
+          // 4 remaining radial cylinders still bolted to upper half of crankcase (half-stripped engine look!)
+          for (const cAng of [-1.05, -0.35, 0.35, 1.05]) {
+            const cxCyl = engX + Math.sin(cAng) * 0.82;
+            const cyCyl = INT_FLOOR_Y + 0.78 + Math.cos(cAng) * 0.82;
+            addArchCyl(0.17, 0.16, 0.52, 10, cxCyl, cyCyl, engZ + 0.12, coastIronMat, 0, 0, -cAng);
+            addArchCyl(0.2, 0.19, 0.18, 10, engX + Math.sin(cAng) * 1.1, INT_FLOOR_Y + 0.78 + Math.cos(cAng) * 1.1, engZ + 0.12, hangarAlumMat, 0, 0, -cAng);
+          }
+
+          // 8 Detached Finned Radial Cylinder Jugs Laid Out on Timber Planks on the Floor!
+          addArchBox(3.6, 0.06, 0.52, engX, INT_FLOOR_Y + 0.06, engZ - 1.48, mats.weatheredWood, 4);
+          addArchBox(3.6, 0.06, 0.52, engX, INT_FLOOR_Y + 0.06, engZ + 1.62, mats.weatheredWood, 4);
+          for (let ci = 0; ci < 4; ci++) {
+            const lxJug = engX - 1.35 + ci * 0.9;
+            // North row: upright finned cylinder jugs with silver heads & twin brass pushrod tubes
+            addArchCyl(0.16, 0.15, 0.44, 10, lxJug, INT_FLOOR_Y + 0.31, engZ - 1.48, coastIronMat);
+            addArchCyl(0.2, 0.19, 0.16, 10, lxJug, INT_FLOOR_Y + 0.58, engZ - 1.48, hangarAlumMat);
+            addArchCyl(0.025, 0.025, 0.48, 6, lxJug + 0.16, INT_FLOOR_Y + 0.34, engZ - 1.36, mats.agedBrass);
+            // South row: horizontal laid-down cylinder jugs & exposed pistons!
+            addArchCyl(0.16, 0.15, 0.44, 10, lxJug, INT_FLOOR_Y + 0.25, engZ + 1.62, coastIronMat, 0, 0.25 * (ci - 1.5), Math.PI * 0.5);
+            addArchCyl(0.2, 0.19, 0.16, 10, lxJug + 0.28, INT_FLOOR_Y + 0.25, engZ + 1.62, hangarAlumMat, 0, 0.25 * (ci - 1.5), Math.PI * 0.5);
+          }
+
+          // Dismantled 4-Blade Hamilton Standard Propeller Assembly resting on Wooden Chocks beside the Engine!
+          const propX = -6.7;
+          const propZ = 12.8;
+          addArchBox(0.32, 0.24, 1.8, propX, INT_FLOOR_Y + 0.12, propZ, mats.weatheredWood, 2);
+          addArchCyl(0.28, 0.34, 0.46, 12, propX, INT_FLOOR_Y + 0.36, propZ, hangarAlumMat);
+          addArchCyl(0.18, 0.26, 0.24, 12, propX, INT_FLOOR_Y + 0.68, propZ, mats.chromeTrim);
+          for (let bi = 0; bi < 4; bi++) {
+            const bAng = (bi / 4) * Math.PI * 2 + 0.35;
+            const bxBlade = propX + Math.cos(bAng) * 0.92;
+            const bzBlade = propZ + Math.sin(bAng) * 0.92;
+            addArchBox(1.55, 0.045, 0.24, bxBlade, INT_FLOOR_Y + 0.36, bzBlade, coastIronMat, 0, 0.14, -bAng, 0);
+            // Yellow aviation safety blade tip
+            addArchBox(
+              0.24,
+              0.05,
+              0.22,
+              propX + Math.cos(bAng) * 1.64,
+              INT_FLOOR_Y + 0.36,
+              propZ + Math.sin(bAng) * 1.64,
+              mats.taxiYellow,
+              0,
+              0.14,
+              -bAng,
+              0
+            );
+          }
+
+          // Detached Circular Brushed-Aluminum NACA Engine Cowling Ring & Copper Exhaust Collector Arc on the Floor!
+          const cowlX = -12.8;
+          const cowlZ = 13.0;
+          const cowlR = 0.78;
+          for (let si = 0; si < 12; si++) {
+            const a = (si / 12) * Math.PI * 2;
+            addArchBox(
+              0.44,
+              0.56,
+              0.08,
+              cowlX + Math.cos(a) * cowlR,
+              INT_FLOOR_Y + 0.28,
+              cowlZ + Math.sin(a) * cowlR,
+              hangarAlumMat,
+              0,
+              0,
+              -a + Math.PI * 0.5,
+              0
+            );
+          }
+          // Curved copper/rust exhaust collector manifold arc lying beside the cowling
+          for (let ei = 0; ei < 6; ei++) {
+            const a = -0.5 + (ei / 5) * Math.PI * 1.1;
+            addArchCyl(
+              0.09,
+              0.09,
+              0.38,
+              8,
+              cowlX + 0.4 + Math.cos(a) * 0.62,
+              INT_FLOOR_Y + 0.11,
+              cowlZ - 1.55 + Math.sin(a) * 0.62,
+              mats.rustedIron,
+              Math.PI * 0.5,
+              0,
+              a
+            );
+          }
+
+          // Overhead Steel A-Frame Engine Hoist Gantry straddling the dismantled crankcase!
+          for (const gxLeg of [engX - 2.15, engX + 2.15]) {
+            addArchBox(0.14, 0.14, 2.6, gxLeg, INT_FLOOR_Y + 0.08, engZ, coastIronMat, 2);
+            addArchBox(0.12, 3.9, 0.12, gxLeg, INT_FLOOR_Y + 1.98, engZ - 0.55, mats.subwaySafetyYellow, 4, 0.24, 0, 0);
+            addArchBox(0.12, 3.9, 0.12, gxLeg, INT_FLOOR_Y + 1.98, engZ + 0.55, mats.subwaySafetyYellow, 4, -0.24, 0, 0);
+          }
+          addArchBox(4.55, 0.24, 0.22, engX, INT_FLOOR_Y + 3.92, engZ, mats.subwaySafetyYellow, 6);
+          addArchBox(0.46, 0.36, 0.38, engX, INT_FLOOR_Y + 3.68, engZ, coastIronMat, 2);
+          addArchCyl(0.03, 0.03, 1.85, 6, engX, INT_FLOOR_Y + 2.62, engZ, mats.chromeTrim);
+          addArchCyl(0.1, 0.1, 0.22, 8, engX, INT_FLOOR_Y + 1.65, engZ, mats.agedBrass);
+
+          // Mechanic's Red Rolling Tool Chest & Parts Workbench near SE Corner (clear of South & East doors!)
+          addArchBox(1.15, 1.12, 0.68, -6.0, INT_FLOOR_Y + 0.56, 16.0, hangarToolRedMat, 2);
+          addArchBox(1.06, 0.06, 0.04, -6.0, INT_FLOOR_Y + 0.88, 15.64, mats.chromeTrim, 0);
+          addArchBox(1.06, 0.06, 0.04, -6.0, INT_FLOOR_Y + 0.62, 15.64, mats.chromeTrim, 0);
+          addArchBox(1.06, 0.06, 0.04, -6.0, INT_FLOOR_Y + 0.36, 15.64, mats.chromeTrim, 0);
+          addArchBox(2.4, 0.88, 0.88, -8.2, INT_FLOOR_Y + 0.44, 16.6, mats.weatheredWood, 4);
+          addArchBox(0.45, 0.06, 0.1, -8.5, INT_FLOOR_Y + 0.91, 16.5, mats.chromeTrim, 0, 0, 0.3, 0);
+          addArchCyl(0.12, 0.14, 0.26, 8, -7.6, INT_FLOOR_Y + 1.01, 16.55, mats.agedBrass);
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, engX, engZ, 2.25, 1.85, INT_FLOOR_Y + 1.6, INT_FLOOR_Y),
+            localBoxToWorldAABB(cx, cz, 0, propX, propZ, 1.55, 1.55, INT_FLOOR_Y + 0.9, INT_FLOOR_Y),
+            localBoxToWorldAABB(cx, cz, 0, cowlX, cowlZ, 0.92, 0.92, INT_FLOOR_Y + 0.7, INT_FLOOR_Y),
+            localBoxToWorldAABB(cx, cz, 0, -7.2, 16.3, 2.3, 0.75, INT_FLOOR_Y + 1.2, INT_FLOOR_Y)
+          );
+
+          // 4 Dim Overhead Hangar Pendant Lamps
+          addPendantFixture(-20.4, upperY0 - 0.26, 3.0, 0.95, 12, 18, 0.5);
+          addPendantFixture(-20.4, upperY0 - 0.26, 11.5, 0.95, 12, 18, 1.4);
+          addPendantFixture(-9.6, upperY0 - 0.26, 2.5, 0.95, 12, 18, 2.3);
+          addPendantFixture(-9.6, upperY0 - 0.26, 11.5, 0.95, 13, 19, 3.2);
+        } else {
+          // =================================================================
+          // WALKABLE DOCKSIDE MARITIME FREIGHT WAREHOUSE INTERIOR
+          // Shelving racks, cargo crate pallets, barrels, oil drums, tally desk & hand-truck!
+          // =================================================================
+          const whVariant = Math.abs(bx * 3 + idx * 7) % 3;
+          const outerSign = sideDoorOnEast ? -1 : 1; // Side opposite the pier-avenue doorway
+
+          // 2 Interior Steel Support Columns cleanly clear of South & Pier-Avenue doorways
+          for (const dzCol of [-5.2, 5.2]) {
+            const colX = b.x + outerSign * 2.8;
+            addArchBox(0.42, groundH - 0.26, 0.42, colX, 0.14 + (groundH - 0.26) * 0.5, b.z + dzCol, mats.rustedIron, 4);
+            colliders.push(localBoxToWorldAABB(cx, cz, 0, colX, b.z + dzCol, 0.26, 0.26, upperY0, INT_FLOOR_Y));
+          }
+
+          // Yellow painted central freight aisle stripes connecting South Quay door into warehouse
+          addArchBox(0.12, 0.014, b.d - 6.0, b.x - 2.3, INT_FLOOR_Y + 0.007, b.z + 1.0, mats.subwaySafetyYellow, 0);
+          addArchBox(0.12, 0.014, b.d - 6.0, b.x + 2.3, INT_FLOOR_Y + 0.007, b.z + 1.0, mats.subwaySafetyYellow, 0);
+
+          // Multi-tier Timber & Iron Shelving Racks along North wall & outer flank wall
+          addShelfRack(b.x, zMin + wt + 1.05, b.w - 4.6, false);
+          addShelfRack(b.x + outerSign * (b.w * 0.5 - wt - 1.05), b.z + 1.2, b.d - 6.6, true);
+
+          // Stacked Cargo Crates on pallets (varied layout per warehouse, leaving >= 4m wide L-shaped walkways!)
+          const crateBayX = b.x + outerSign * (b.w * 0.22);
+          addCargoCrateStack(crateBayX, b.z - 2.8, 2, 2, whVariant === 0 ? 3 : 2, whVariant * 0.12 - 0.06);
+          addCargoCrateStack(crateBayX, b.z + 4.8, 2, 1, 2, -0.08);
+          addCargoCrateStack(b.x - outerSign * (b.w * 0.28), zMin + wt + 4.4, 2, 2, 2, 0.06);
+
+          // Maritime Wooden Cargo Barrels & Steel Oil Drums + subtle floor oil drip
+          const drumBaseX = b.x - outerSign * (b.w * 0.34);
+          const drumBaseZ = zMax - wt - 2.6;
+          for (let di = 0; di < 4; di++) {
+            const dxD = drumBaseX + (di % 2) * 0.86;
+            const dzD = drumBaseZ + Math.floor(di / 2) * 0.86;
+            addArchCyl(
+              0.32,
+              0.32,
+              0.92,
+              8,
+              dxD,
+              INT_FLOOR_Y + 0.46,
+              dzD,
+              whVariant === 1 ? mats.mahoganyWood : di % 2 === 0 ? coastIronMat : mats.shipHullRed
+            );
+          }
+          addArchCyl(0.72, 0.78, 0.012, 10, drumBaseX + 0.4, INT_FLOOR_Y + 0.008, drumBaseZ + 0.5, hangarOilMat);
+          colliders.push(
+            localBoxToWorldAABB(cx, cz, 0, drumBaseX + 0.43, drumBaseZ + 0.43, 0.88, 0.88, INT_FLOOR_Y + 1.0, INT_FLOOR_Y)
+          );
+
+          // Shipping Clerk's Timber Tally Desk, Platform Scale & Sack Hand-Truck near South Quay Doorway
+          const deskX = b.x + outerSign * 5.2;
+          const deskZ = zMax - wt - 1.9;
+          addArchBox(1.85, 0.9, 1.0, deskX, INT_FLOOR_Y + 0.45, deskZ, mats.mahoganyWood, 4);
+          addArchBox(0.55, 0.05, 0.42, deskX - 0.3, INT_FLOOR_Y + 0.93, deskZ, mats.letterParchment, 0);
+          addArchBox(1.05, 0.14, 1.15, deskX - outerSign * 1.9, INT_FLOOR_Y + 0.07, deskZ, coastIronMat, 2);
+          addArchBox(0.14, 1.24, 0.14, deskX - outerSign * 1.9, INT_FLOOR_Y + 0.68, deskZ - 0.45, mats.rustedIron, 2);
+          addArchBox(0.56, 1.22, 0.09, deskX - outerSign * 0.9, INT_FLOOR_Y + 0.62, deskZ + 0.45, mats.weatheredWood, 2, -0.26, 0, 0);
+          colliders.push(localBoxToWorldAABB(cx, cz, 0, deskX, deskZ, 1.05, 0.62, INT_FLOOR_Y + 1.1, INT_FLOOR_Y));
+
+          // 2 Dim Overhead Industrial Warehouse Pendant Lamps
+          addPendantFixture(b.x, upperY0 - 0.26, b.z - 4.2, 0.95, 10, 17, Math.abs(bx) * 0.7 + idx * 1.5);
+          addPendantFixture(b.x, upperY0 - 0.26, b.z + 4.4, 0.95, 10, 17, Math.abs(bx) * 0.7 + idx * 1.5 + 2.1);
         }
 
         appendBuildingExteriorDetails(extGroup, extTmpGeos, {
@@ -1984,11 +2874,7 @@ export function createWaterfrontGenerator(
           surfaceGroup.add(mSign);
         }
 
-        // Warm lit ground cargo doors
-        const cargoDoor = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.2, 0.28), mats.windowWarmLit);
-        cargoDoor.position.set(b.x, 2.24, b.z + b.d * 0.5 + 0.04);
-        surfaceGroup.add(cargoDoor);
-
+        // Upper-story windows only (ground floor y < 6.4 has real walk-in doorways & hollow interior!)
         addWindowsGrid(
           windowBatch,
           b.w,
@@ -1999,70 +2885,11 @@ export function createWaterfrontGenerator(
           false,
           b.x,
           b.z,
-          carvesMonorail
-            ? (lx, ly, lz) => isPointInMonorailTunnel(lx, ly, lz, 0.65, 0.45)
-            : undefined
+          (lx, ly, lz) =>
+            ly < upperY0 + 0.2 ||
+            (carvesMonorail && isPointInMonorailTunnel(lx, ly, lz, 0.65, 0.45))
         );
 
-        if (carvesMonorail) {
-          colliders.push(
-            localBoxToWorldAABB(
-              cx,
-              cz,
-              0,
-              b.x,
-              b.z,
-              b.w * 0.5 + 0.15,
-              b.d * 0.5 + 0.15,
-              MONO_TUNNEL_MIN_Y,
-              -1
-            ),
-            localBoxToWorldAABB(
-              cx,
-              cz,
-              0,
-              b.x,
-              b.z,
-              b.w * 0.5 + 0.15,
-              b.d * 0.5 + 0.15,
-              b.h + 2,
-              MONO_TUNNEL_MAX_Y
-            )
-          );
-          const lowH = MONO_TUNNEL_MIN_Y - 0.14;
-          pushStaticBoxCaster(
-            staticCasters,
-            cx,
-            cz,
-            0,
-            b.x,
-            0.14 + lowH * 0.5,
-            b.z,
-            b.w,
-            lowH,
-            b.d
-          );
-          const highH = b.h + 0.14 - MONO_TUNNEL_MAX_Y;
-          if (highH > 0.05) {
-            pushStaticBoxCaster(
-              staticCasters,
-              cx,
-              cz,
-              0,
-              b.x,
-              MONO_TUNNEL_MAX_Y + highH * 0.5,
-              b.z,
-              b.w,
-              highH,
-              b.d
-            );
-          }
-        } else {
-          colliders.push(
-            localBoxToWorldAABB(cx, cz, 0, b.x, b.z, b.w * 0.5 + 0.15, b.d * 0.5 + 0.15, b.h + 2)
-          );
-          pushStaticBoxCaster(staticCasters, cx, cz, 0, b.x, b.h * 0.5 + 0.14, b.z, b.w, b.h, b.d);
-        }
         skyObstacles.push(
           localBoxToWorldAABB(cx, cz, 0, b.x, b.z, b.w * 0.5 + 0.5, b.d * 0.5 + 0.5, b.h + 3)
         );
@@ -3146,6 +3973,7 @@ export function createWaterfrontGenerator(
       surfaceOccluders,
       carHeadlights,
       lightAnchors,
+      rainShelters,
     };
   }
 

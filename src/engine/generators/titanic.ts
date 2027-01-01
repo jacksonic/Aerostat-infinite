@@ -22,7 +22,7 @@ import {
   createTriangularPrismOccluderTemplate,
 } from '../shadowVolumes';
 import { buildTitanicEngineRoom } from './titanicEngineRoom';
-import { OCEAN_START_BZ, WATERFRONT_BZ } from './shared';
+import { OCEAN_START_BZ, WATERFRONT_BZ, bakeGroupToParts } from './shared';
 
 export { OCEAN_START_BZ, WATERFRONT_BZ };
 export const SEAWALL_Z = 105.0; // South edge of bz = 1 street/quay band
@@ -1840,18 +1840,297 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     }
   );
 
-  // Pier 54 Embarkation & Freight Annex Shed (x = 12.6 .. 21.4, z = 114 .. 186)
+  // Pier 54 Walkable White Star Line First-Class Embarkation & Boarding Hall (x = 12.6 .. 21.4, z = 114 .. 186)
   const shedX = 17.0;
   const shedZ = 150.0;
   const shedW = 8.8;
   const shedD = 72.0;
   const shedH = 8.4;
-  const shedBody = new THREE.Mesh(
-    regGeo(new THREE.BoxGeometry(shedW, shedH, shedD)),
-    pierBrickMat
+  const shedWT = 0.44;
+  const shedMinX = shedX - shedW * 0.5; // 12.6
+  const shedMaxX = shedX + shedW * 0.5; // 21.4
+  const shedMinZ = shedZ - shedD * 0.5; // 114.0
+  const shedMaxZ = shedZ + shedD * 0.5; // 186.0
+  const shedFloorTop = PIER_DECK_Y + 0.032; // 0.282m (cleanly proud of PIER_DECK_Y = 0.25m, zero coplanar!)
+  const shedPortalH = 4.2;
+
+  const shedBakeGroup = new THREE.Group();
+  const shedTmpGeos: THREE.BufferGeometry[] = [];
+  const addShedBox = (
+    w: number,
+    h: number,
+    d: number,
+    px: number,
+    py: number,
+    pz: number,
+    mat: THREE.Material,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    shedTmpGeos.push(g);
+    const m = new THREE.Mesh(g, mat);
+    m.position.set(px, py, pz);
+    if (rx !== 0 || ry !== 0 || rz !== 0) m.rotation.set(rx, ry, rz);
+    shedBakeGroup.add(m);
+  };
+  const addShedCyl = (
+    rt: number,
+    rb: number,
+    h: number,
+    segs: number,
+    px: number,
+    py: number,
+    pz: number,
+    mat: THREE.Material,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ) => {
+    const g = new THREE.CylinderGeometry(rt, rb, h, segs);
+    shedTmpGeos.push(g);
+    const m = new THREE.Mesh(g, mat);
+    m.position.set(px, py, pz);
+    if (rx !== 0 || ry !== 0 || rz !== 0) m.rotation.set(rx, ry, rz);
+    shedBakeGroup.add(m);
+  };
+  const addShedWall = (
+    w: number,
+    h: number,
+    d: number,
+    px: number,
+    yBot: number,
+    pz: number,
+    mat: THREE.Material = pierBrickMat,
+    addCol = true
+  ) => {
+    const py = yBot + h * 0.5;
+    addShedBox(w, h, d, px, py, pz, mat);
+    pushBoxOccluder(surfaceOccluders, true, px, py, pz, w * 0.5, h * 0.5, d * 0.5);
+    if (addCol) {
+      colliders.push({
+        minX: px - w * 0.5 - 0.05,
+        maxX: px + w * 0.5 + 0.05,
+        minZ: pz - d * 0.5 - 0.05,
+        maxZ: pz + d * 0.5 + 0.05,
+        minY: yBot - 0.2,
+        maxY: yBot + h + 0.1,
+      });
+    }
+  };
+
+  // 1. Hollow Brick & Limestone Outer Walls with 5 Open West Boarding Portals + Open North & South Entrances!
+  // East Wall (solid outer harbor wall, inset between North & South walls to eliminate corner coplanars)
+  addShedWall(shedWT, shedH, shedD - shedWT * 2, shedMaxX - shedWT * 0.5, PIER_DECK_Y, shedZ);
+
+  // North & South Walls: centered 4.4m × 4.2m open Edwardian walk-in entrances (x ∈ [14.8, 19.2])
+  for (const wallZ of [shedMinZ + shedWT * 0.5, shedMaxZ - shedWT * 0.5]) {
+    addShedWall(2.2, shedH, shedWT, shedMinX + 1.1, PIER_DECK_Y, wallZ);
+    addShedWall(2.2, shedH, shedWT, shedMaxX - 1.1, PIER_DECK_Y, wallZ);
+    addShedWall(4.4, shedH - shedPortalH, shedWT, shedX, PIER_DECK_Y + shedPortalH, wallZ);
+    // Limestone portal surround & brass transom bar
+    addShedBox(0.32, shedPortalH + 0.2, shedWT + 0.12, shedX - 2.28, PIER_DECK_Y + (shedPortalH + 0.2) * 0.5, wallZ, pierLimestoneMat);
+    addShedBox(0.32, shedPortalH + 0.2, shedWT + 0.12, shedX + 2.28, PIER_DECK_Y + (shedPortalH + 0.2) * 0.5, wallZ, pierLimestoneMat);
+    addShedBox(4.9, 0.36, shedWT + 0.14, shedX, PIER_DECK_Y + shedPortalH + 0.18, wallZ, pierLimestoneMat);
+    addShedBox(4.5, 0.12, shedWT + 0.18, shedX, PIER_DECK_Y + shedPortalH - 0.04, wallZ, mats.agedBrass);
+  }
+
+  // West Wall (facing RMS Titanic's boarding ramps): 5 open 4.6m × 4.2m embarkation portals at bz = 122, 136, 150, 164, 178!
+  const westBayZs = [122, 136, 150, 164, 178];
+  const westWallPiers: Array<[number, number]> = [
+    [shedMinZ + shedWT, 119.7],
+    [124.3, 133.7],
+    [138.3, 147.7],
+    [152.3, 161.7],
+    [166.3, 175.7],
+    [180.3, shedMaxZ - shedWT],
+  ];
+  for (const [z0, z1] of westWallPiers) {
+    addShedWall(shedWT, shedH, z1 - z0, shedMinX + shedWT * 0.5, PIER_DECK_Y, (z0 + z1) * 0.5);
+  }
+  for (const bz of westBayZs) {
+    addShedWall(shedWT, shedH - shedPortalH, 4.6, shedMinX + shedWT * 0.5, PIER_DECK_Y + shedPortalH, bz);
+    // Ornamental limestone jambs, crown lintel, brass threshold bar & glowing upper transom glass above open portal
+    addShedBox(shedWT + 0.14, shedPortalH + 0.2, 0.34, shedMinX + shedWT * 0.5, PIER_DECK_Y + (shedPortalH + 0.2) * 0.5, bz - 2.36, pierLimestoneMat);
+    addShedBox(shedWT + 0.14, shedPortalH + 0.2, 0.34, shedMinX + shedWT * 0.5, PIER_DECK_Y + (shedPortalH + 0.2) * 0.5, bz + 2.36, pierLimestoneMat);
+    addShedBox(shedWT + 0.16, 0.38, 5.1, shedMinX + shedWT * 0.5, PIER_DECK_Y + shedPortalH + 0.19, bz, pierLimestoneMat);
+    addShedBox(shedWT + 0.2, 0.12, 4.68, shedMinX + shedWT * 0.5, PIER_DECK_Y + shedPortalH - 0.04, bz, mats.agedBrass);
+    addShedBox(0.1, 0.82, 4.2, shedMinX - 0.04, PIER_DECK_Y + shedPortalH + 0.86, bz, pierWarmLampMat);
+  }
+
+  // Interior Ceiling Slab sealing cleanly beneath the existing cornice & clerestory gable roof
+  addShedWall(shedW - 0.2, 0.42, shedD - 0.2, shedX, PIER_DECK_Y + shedH - 0.42, shedZ, mats.hotelPlasterGilt, false);
+
+  // 2. Fancy Edwardian White Star First-Class Boarding Lounge Interior (x ∈ [13.04, 20.96], z ∈ [114.44, 185.56])
+  // Polished veined marble floor + plush crimson promenade carpet runner & portal cross-runners
+  addShedBox(shedW - shedWT * 2 + 0.04, 0.064, shedD - shedWT * 2 + 0.04, shedX, shedFloorTop - 0.032, shedZ, mats.lobbyMarble);
+  addShedBox(2.6, 0.016, shedD - 2.4, 16.3, shedFloorTop + 0.008, shedZ, mats.hotelCarpet);
+  for (const bz of westBayZs) {
+    addShedBox(2.05, 0.016, 2.8, 14.05, shedFloorTop + 0.008, bz, mats.hotelCarpet);
+  }
+  // Mahogany interior wainscoting along East wall + limestone pilasters & coffered ceiling beams every 7m
+  addShedBox(0.1, 1.5, shedD - shedWT * 2 - 0.1, shedMaxX - shedWT - 0.05, shedFloorTop + 0.75, shedZ, mats.mahoganyWood);
+  addShedBox(0.14, 0.1, shedD - shedWT * 2 - 0.1, shedMaxX - shedWT - 0.06, shedFloorTop + 1.52, shedZ, mats.agedBrass);
+  for (let pzPil = 119; pzPil <= 181; pzPil += 7) {
+    addShedBox(0.24, 6.2, 0.42, shedMaxX - shedWT - 0.12, shedFloorTop + 4.6, pzPil, mats.hotelPlasterGilt);
+    addShedBox(shedW - shedWT * 2 - 0.1, 0.36, 0.38, shedX, PIER_DECK_Y + shedH - 0.6, pzPil, mats.hotelPlasterGilt);
+  }
+
+  // Two Ornate White Star First-Class Purser & Customs Ticket Counters (East side between portals at z = 129 & z = 157!)
+  const pierSignTex = regTex(
+    buildPierSignTexture('PIER 54 · WHITE STAR LINE', 'RMS TITANIC · NORTH ATLANTIC BERTH')
   );
-  shedBody.position.set(shedX, PIER_DECK_Y + shedH * 0.5, shedZ);
-  pierGroup.add(shedBody);
+  const pierSignMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: pierSignTex,
+      emissiveMap: pierSignTex,
+      emissive: 0xd8a85a,
+      emissiveIntensity: 0.72,
+      roughness: 0.4,
+    })
+  );
+  for (const deskZ of [129, 157]) {
+    const deskX = 19.65;
+    const deskLen = 7.2;
+    addShedBox(1.15, 1.06, deskLen, deskX, shedFloorTop + 0.53, deskZ, mats.mahoganyWood);
+    addShedBox(1.32, 0.09, deskLen + 0.2, deskX, shedFloorTop + 1.1, deskZ, mats.lobbyMarble);
+    addShedBox(0.06, 0.12, deskLen, deskX - 0.6, shedFloorTop + 0.09, deskZ, mats.agedBrass);
+    // Brass teller grille cage & 3 arched check-in windows with emerald banker's lamps
+    addShedBox(0.14, 0.12, deskLen, deskX - 0.46, shedFloorTop + 2.28, deskZ, mats.agedBrass);
+    for (let wi = 0; wi <= 3; wi++) {
+      const wzPost = deskZ - deskLen * 0.5 + 0.25 + wi * ((deskLen - 0.5) / 3);
+      addShedBox(0.14, 1.18, 0.14, deskX - 0.46, shedFloorTop + 1.69, wzPost, mats.agedBrass);
+      if (wi < 3) {
+        const midWz = wzPost + (deskLen - 0.5) / 6;
+        for (const barOff of [-0.72, 0.72]) {
+          addShedCyl(0.022, 0.022, 1.12, 6, deskX - 0.46, shedFloorTop + 1.69, midWz + barOff, mats.agedBrass);
+        }
+        addShedCyl(0.07, 0.1, 0.32, 8, deskX - 0.05, shedFloorTop + 1.3, midWz + 0.35, mats.agedBrass);
+        addShedBox(0.18, 0.12, 0.28, deskX - 0.05, shedFloorTop + 1.5, midWz + 0.35, mats.gownEmerald);
+        addShedBox(0.12, 0.07, 0.2, deskX - 0.05, shedFloorTop + 1.42, midWz + 0.35, pierWarmLampMat);
+      }
+    }
+    // Framed White Star Line gilt plaque mounted on East wall behind each counter
+    addShedBox(0.1, 1.52, 5.4, shedMaxX - shedWT - 0.08, shedFloorTop + 3.65, deskZ, mats.agedBrass);
+    const wallPlaque = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(5.1, 1.28)), pierSignMat);
+    wallPlaque.position.set(shedMaxX - shedWT - 0.15, shedFloorTop + 3.65, deskZ);
+    wallPlaque.rotation.y = -Math.PI * 0.5;
+    pierGroup.add(wallPlaque);
+    colliders.push({
+      minX: deskX - 0.72,
+      maxX: deskX + 0.72,
+      minZ: deskZ - deskLen * 0.5 - 0.1,
+      maxZ: deskZ + deskLen * 0.5 + 0.1,
+      minY: PIER_DECK_Y,
+      maxY: shedFloorTop + 2.4,
+    });
+  }
+
+  // Plush Crimson Velvet & Carved Mahogany Edwardian Waiting Benches + Potted Palms along East Promenade!
+  for (const benchZ of [118.8, 143.0, 171.0, 181.2]) {
+    const bxBench = 19.95;
+    const bLen = 4.6;
+    addShedBox(0.86, 0.42, bLen, bxBench, shedFloorTop + 0.21, benchZ, mats.mahoganyWood);
+    addShedBox(0.76, 0.15, bLen - 0.16, bxBench - 0.04, shedFloorTop + 0.49, benchZ, mats.velvetCrimson);
+    addShedBox(0.18, 0.72, bLen, bxBench + 0.34, shedFloorTop + 0.84, benchZ, mats.mahoganyWood);
+    addShedBox(0.12, 0.56, bLen - 0.2, bxBench + 0.22, shedFloorTop + 0.84, benchZ, mats.velvetCrimson);
+    for (const armZ of [-bLen * 0.5 + 0.08, 0, bLen * 0.5 - 0.08]) {
+      addShedBox(0.82, 0.3, 0.12, bxBench - 0.02, shedFloorTop + 0.65, benchZ + armZ, mats.agedBrass);
+    }
+    colliders.push({
+      minX: bxBench - 0.52,
+      maxX: bxBench + 0.52,
+      minZ: benchZ - bLen * 0.5 - 0.08,
+      maxZ: benchZ + bLen * 0.5 + 0.08,
+      minY: PIER_DECK_Y,
+      maxY: shedFloorTop + 1.3,
+    });
+    // Flanking marble urns & potted palms
+    for (const pzPalm of [benchZ - bLen * 0.5 - 0.85, benchZ + bLen * 0.5 + 0.85]) {
+      if (pzPalm < shedMinZ + 1.4 || pzPalm > shedMaxZ - 1.4) continue;
+      addShedCyl(0.38, 0.28, 0.64, 8, 20.1, shedFloorTop + 0.32, pzPalm, mats.romanTravertine);
+      addShedCyl(0.09, 0.12, 1.15, 6, 20.1, shedFloorTop + 1.18, pzPalm, mats.mahoganyWood);
+      for (let fi = 0; fi < 5; fi++) {
+        const a = (fi / 5) * Math.PI * 2;
+        addShedBox(
+          0.26,
+          0.07,
+          0.98,
+          20.1 + Math.sin(a) * 0.38,
+          shedFloorTop + 1.72,
+          pzPalm + Math.cos(a) * 0.38,
+          mats.cypressFoliage,
+          0.34,
+          a,
+          0
+        );
+      }
+    }
+  }
+
+  // Brass Velvet-Rope Queue Stanchions framing the North Entry & First-Class Baggage Trunk Trolley at z = 176.5
+  for (const qz of [118.5, 121.5, 124.5, 146.5, 149.5, 152.5]) {
+    addShedCyl(0.13, 0.17, 0.07, 8, 18.2, shedFloorTop + 0.035, qz, mats.agedBrass);
+    addShedCyl(0.032, 0.032, 0.88, 6, 18.2, shedFloorTop + 0.48, qz, mats.agedBrass);
+    if (qz === 118.5 || qz === 121.5 || qz === 146.5 || qz === 149.5) {
+      addShedBox(0.05, 0.05, 2.9, 18.2, shedFloorTop + 0.74, qz + 1.5, mats.velvetCrimson);
+    }
+  }
+  // Stacked First-Class Steamer Trunks & Brass Baggage Cart near South-East Bay
+  addShedBox(1.3, 0.12, 2.3, 19.8, shedFloorTop + 0.2, 176.4, mats.mahoganyWood);
+  addShedBox(1.18, 0.78, 0.92, 19.8, shedFloorTop + 0.65, 175.9, mats.mahoganyWood);
+  addShedBox(1.06, 0.64, 0.84, 19.8, shedFloorTop + 0.58, 176.9, mats.carInteriorLeather);
+  addShedBox(0.92, 0.5, 0.72, 19.8, shedFloorTop + 1.28, 175.95, mats.crateWood);
+  colliders.push({
+    minX: 19.05,
+    maxX: 20.55,
+    minZ: 175.15,
+    maxZ: 177.65,
+    minY: PIER_DECK_Y,
+    maxY: shedFloorTop + 1.8,
+  });
+
+  // 5 Ornate Tiered Brass & Crystal Edwardian Chandeliers (shore-powered warm atmospheric lighting!)
+  for (let ci = 0; ci < westBayZs.length; ci++) {
+    const chZ = westBayZs[ci];
+    const chY = PIER_DECK_Y + 6.15;
+    addShedCyl(0.04, 0.04, 1.85, 6, shedX, PIER_DECK_Y + 7.05, chZ, mats.agedBrass);
+    addShedCyl(0.88, 0.78, 0.13, 12, shedX, chY, chZ, mats.agedBrass);
+    addShedCyl(0.48, 0.36, 0.22, 10, shedX, chY - 0.2, chZ, mats.chandelierCrystal);
+    for (let gi = 0; gi < 6; gi++) {
+      const ang = (gi / 6) * Math.PI * 2;
+      addShedCyl(
+        0.08,
+        0.08,
+        0.15,
+        6,
+        shedX + Math.cos(ang) * 0.8,
+        chY + 0.09,
+        chZ + Math.sin(ang) * 0.8,
+        pierWarmLampMat
+      );
+    }
+    lightAnchors.push({
+      worldPos: new THREE.Vector3(shedX, chY - 0.25, chZ),
+      color: 0xffd38a,
+      baseIntensity: 13,
+      distance: 20,
+      decay: 1.75,
+      phase: ci * 1.3 + 0.4,
+      isUnderground: false,
+      isShoreLight: true,
+    });
+  }
+
+  // Bake all Pier 54 Boarding Hall geometry by material for ultra-low draw calls!
+  const bakedShedParts = bakeGroupToParts(shedBakeGroup, (g) => regGeo(g));
+  for (let i = 0; i < shedTmpGeos.length; i++) shedTmpGeos[i].dispose();
+  for (let i = 0; i < bakedShedParts.length; i++) {
+    const m = new THREE.Mesh(bakedShedParts[i].geo, bakedShedParts[i].mat);
+    m.receiveShadow = true;
+    pierGroup.add(m);
+  }
 
   const shedCornice = new THREE.Mesh(
     regGeo(new THREE.BoxGeometry(shedW + 0.5, 0.5, shedD + 0.5)),
@@ -1907,37 +2186,6 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     (shedD - 3.6) * 0.5
   );
 
-  const bayGeo = regGeo(new THREE.BoxGeometry(0.18, 4.4, 5.2));
-  const bayFrameGeo = regGeo(new THREE.BoxGeometry(0.28, 4.9, 5.8));
-  for (let bz = 122; bz <= 178; bz += 14) {
-    const frame = new THREE.Mesh(bayFrameGeo, pierLimestoneMat);
-    frame.position.set(shedX - shedW * 0.5 - 0.05, PIER_DECK_Y + 2.45, bz);
-    const pane = new THREE.Mesh(bayGeo, pierWarmLampMat);
-    pane.position.set(shedX - shedW * 0.5 - 0.12, PIER_DECK_Y + 2.35, bz);
-    pierGroup.add(frame, pane);
-    pushBoxOccluder(
-      surfaceOccluders,
-      true,
-      shedX - shedW * 0.5 - 0.05,
-      PIER_DECK_Y + 2.45,
-      bz,
-      0.14,
-      2.45,
-      2.9
-    );
-  }
-  const pierSignTex = regTex(
-    buildPierSignTexture('PIER 54 · WHITE STAR LINE', 'RMS TITANIC · NORTH ATLANTIC BERTH')
-  );
-  const pierSignMat = regMat(
-    new THREE.MeshStandardMaterial({
-      map: pierSignTex,
-      emissiveMap: pierSignTex,
-      emissive: 0xd8a85a,
-      emissiveIntensity: 0.72,
-      roughness: 0.4,
-    })
-  );
   const northSign = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(7.6, 1.9)), pierSignMat);
   northSign.position.set(shedX, PIER_DECK_Y + 6.8, shedZ - shedD * 0.5 - 0.08);
   northSign.rotation.y = Math.PI;
@@ -1946,25 +2194,15 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   westSign.rotation.y = -Math.PI * 0.5;
   pierGroup.add(northSign, westSign);
 
+  // Upper roof/clerestory collider + gabled shed roof prism caster
   colliders.push({
     minX: shedX - shedW * 0.5 - 0.2,
     maxX: shedX + shedW * 0.5 + 0.2,
     minZ: shedZ - shedD * 0.5 - 0.2,
     maxZ: shedZ + shedD * 0.5 + 0.2,
-    minY: -0.2,
+    minY: PIER_DECK_Y + shedH - 0.4,
     maxY: PIER_DECK_Y + shedH + 4.5,
   });
-  // Brick shed walls + gabled shed roof prism caster
-  pushBoxOccluder(
-    surfaceOccluders,
-    true,
-    shedX,
-    PIER_DECK_Y + (shedH + 1.8) * 0.5,
-    shedZ,
-    shedW * 0.5 + 0.1,
-    (shedH + 1.8) * 0.5,
-    shedD * 0.5
-  );
   const gableTemplate = createTriangularPrismOccluderTemplate();
   pushTemplateOccluder(
     gableTemplate,
@@ -2062,11 +2300,11 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     });
   }
 
-  // Stacked steamer trunks & cargo crates beside Pier Shed (shifted clear of x=4..7.2 boarding ramp corridor!)
+  // Stacked steamer trunks & cargo crates beside Pier Shed (shifted clear of x=4..7.2 boarding ramp corridor & open shed portals!)
   const cratePositions: Array<[number, number, number, number, number, number]> = [
     [11.4, 126, 1.3, 0.9, 1.0, 0.2],
     [11.3, 127.4, 1.1, 0.8, 0.85, -0.35],
-    [11.5, 162, 1.5, 1.0, 1.1, 0.15],
+    [11.5, 157.5, 1.5, 1.0, 1.1, 0.15],
     [11.2, 204, 1.4, 0.85, 0.95, 0.4],
     [11.5, 205.5, 1.1, 0.7, 0.8, -0.2],
     [18.8, 212, 1.8, 1.2, 1.3, 0.1],
