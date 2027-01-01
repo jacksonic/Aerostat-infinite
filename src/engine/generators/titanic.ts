@@ -975,6 +975,515 @@ function buildTimberPlankTextures(): {
   };
 }
 
+function buildEdwardianMarbleTileTextures(maxAniso: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const S = 512;
+  const [c, ctx] = makeCanvas(S, S);
+  const [b, bCtx] = makeCanvas(S, S);
+  const [r, rCtx] = makeCanvas(S, S);
+
+  // Warm ivory / cream Edwardian marble base
+  ctx.fillStyle = '#ddd3bf';
+  ctx.fillRect(0, 0, S, S);
+  bCtx.fillStyle = '#d4d4d4';
+  bCtx.fillRect(0, 0, S, S);
+  rCtx.fillStyle = '#525252';
+  rCtx.fillRect(0, 0, S, S);
+
+  // Subtle diagonal marble veining (tileable across 512x512 via periodic offsets)
+  for (let v = 0; v < 28; v++) {
+    const startX = (v * 73) % S;
+    const startY = (v * 131) % S;
+    const alpha = 0.08 + (v % 4) * 0.035;
+    ctx.strokeStyle = v % 3 === 0 ? `rgba(116, 102, 82, ${alpha})` : `rgba(248, 242, 228, ${alpha * 1.4})`;
+    ctx.lineWidth = 1.2 + (v % 3) * 0.9;
+    for (const ox of [-S, 0, S]) {
+      for (const oy of [-S, 0, S]) {
+        ctx.beginPath();
+        ctx.moveTo(startX + ox, startY + oy);
+        ctx.bezierCurveTo(
+          startX + ox + 48,
+          startY + oy + 26,
+          startX + ox + 96,
+          startY + oy - 18,
+          startX + ox + 150,
+          startY + oy + 32
+        );
+        ctx.stroke();
+      }
+    }
+  }
+
+  // 4×4 checkered Edwardian linoleum-marble tiles with corner cabochon diamond inlays
+  const tile = S / 4; // 128px
+  for (let gy = 0; gy < 4; gy++) {
+    for (let gx = 0; gx < 4; gx++) {
+      const x = gx * tile;
+      const y = gy * tile;
+      const alt = (gx + gy) % 2 === 1;
+      // Subtle warm/cool stone tone shift between alternating tiles
+      ctx.fillStyle = alt ? 'rgba(186, 174, 152, 0.34)' : 'rgba(242, 236, 222, 0.24)';
+      ctx.fillRect(x + 3, y + 3, tile - 6, tile - 6);
+
+      // Inner hairline border inside each marble tile
+      ctx.strokeStyle = alt ? 'rgba(92, 78, 60, 0.32)' : 'rgba(128, 112, 90, 0.28)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 12, y + 12, tile - 24, tile - 24);
+
+      // Center muted-teal & walnut geometric medallion dot on alternating tiles
+      if (alt) {
+        const cx = x + tile * 0.5;
+        const cy = y + tile * 0.5;
+        ctx.fillStyle = '#53615c';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 16);
+        ctx.lineTo(cx + 16, cy);
+        ctx.lineTo(cx, cy + 16);
+        ctx.lineTo(cx - 16, cy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#b99352';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 7);
+        ctx.lineTo(cx + 7, cy);
+        ctx.lineTo(cx, cy + 7);
+        ctx.lineTo(cx - 7, cy);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Crisp dark grout lines + recessed bump + matte grout roughness
+      ctx.strokeStyle = '#6a5d4c';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x + 1.5, y + 1.5, tile - 3, tile - 3);
+      bCtx.strokeStyle = '#404040';
+      bCtx.lineWidth = 4;
+      bCtx.strokeRect(x + 1.5, y + 1.5, tile - 3, tile - 3);
+      rCtx.strokeStyle = '#dcdcdc';
+      rCtx.lineWidth = 5;
+      rCtx.strokeRect(x + 1.5, y + 1.5, tile - 3, tile - 3);
+    }
+  }
+
+  // Dark walnut diamond cabochons at every tile intersection (tileable!)
+  for (let iy = 0; iy <= 4; iy++) {
+    for (let ix = 0; ix <= 4; ix++) {
+      const cx = ix * tile;
+      const cy = iy * tile;
+      ctx.fillStyle = '#443528';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 15);
+      ctx.lineTo(cx + 15, cy);
+      ctx.lineTo(cx, cy + 15);
+      ctx.lineTo(cx - 15, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#bda06b';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      rCtx.fillStyle = '#6a6a6a';
+      rCtx.beginPath();
+      rCtx.moveTo(cx, cy - 14);
+      rCtx.lineTo(cx + 14, cy);
+      rCtx.lineTo(cx, cy + 14);
+      rCtx.lineTo(cx - 14, cy);
+      rCtx.closePath();
+      rCtx.fill();
+    }
+  }
+
+  const map = makeColorTex(c, 1, 1);
+  const bumpMap = makeBumpTex(b, 1, 1);
+  const roughnessMap = makeBumpTex(r, 1, 1);
+  map.anisotropy = maxAniso;
+  bumpMap.anisotropy = maxAniso;
+  roughnessMap.anisotropy = maxAniso;
+  return { map, bumpMap, roughnessMap };
+}
+
+function buildAxminsterCarpetTextures(maxAniso: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const S = 512;
+  const [c, ctx] = makeCanvas(S, S);
+  const [b, bCtx] = makeCanvas(S, S);
+
+  // Rich Edwardian crimson wool pile base
+  ctx.fillStyle = '#5e1118';
+  ctx.fillRect(0, 0, S, S);
+  bCtx.fillStyle = '#7e7e7e';
+  bCtx.fillRect(0, 0, S, S);
+
+  // Fine woven wool cross-hatch grain
+  for (let y = 0; y < S; y += 4) {
+    ctx.fillStyle = y % 8 === 0 ? 'rgba(32, 4, 8, 0.22)' : 'rgba(130, 30, 38, 0.14)';
+    ctx.fillRect(0, y, S, 2);
+    bCtx.fillStyle = y % 8 === 0 ? '#686868' : '#929292';
+    bCtx.fillRect(0, y, S, 2);
+  }
+  for (let x = 0; x < S; x += 4) {
+    ctx.fillStyle = x % 8 === 0 ? 'rgba(26, 4, 7, 0.18)' : 'rgba(146, 38, 44, 0.10)';
+    ctx.fillRect(x, 0, 2, S);
+    bCtx.fillStyle = x % 8 === 0 ? '#707070' : '#8a8a8a';
+    bCtx.fillRect(x, 0, 1, S);
+  }
+
+  // Interlocking gold & burgundy Edwardian damask lattice + rosettes (2×2 seamless repeat)
+  const cell = S / 2; // 256px
+  for (let gy = 0; gy < 2; gy++) {
+    for (let gx = 0; gx < 2; gx++) {
+      const cx = gx * cell + cell * 0.5;
+      const cy = gy * cell + cell * 0.5;
+
+      // Outer gilded ogee diamond trellis
+      ctx.strokeStyle = 'rgba(196, 152, 74, 0.68)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 118);
+      ctx.lineTo(cx + 118, cy);
+      ctx.lineTo(cx, cy + 118);
+      ctx.lineTo(cx - 118, cy);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Secondary deep claret frame
+      ctx.fillStyle = 'rgba(72, 12, 20, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 88);
+      ctx.lineTo(cx + 88, cy);
+      ctx.lineTo(cx, cy + 88);
+      ctx.lineTo(cx - 88, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(214, 174, 96, 0.52)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // 8-petal Tudor / Edwardian gilded wool medallion
+      for (let p = 0; p < 8; p++) {
+        const a = (p / 8) * Math.PI * 2;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(a);
+        ctx.fillStyle = p % 2 === 0 ? 'rgba(198, 156, 76, 0.72)' : 'rgba(148, 38, 42, 0.78)';
+        ctx.beginPath();
+        ctx.ellipse(0, -34, 10, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        bCtx.save();
+        bCtx.translate(cx, cy);
+        bCtx.rotate(a);
+        bCtx.fillStyle = '#aaaaaa';
+        bCtx.beginPath();
+        bCtx.ellipse(0, -34, 9, 20, 0, 0, Math.PI * 2);
+        bCtx.fill();
+        bCtx.restore();
+      }
+
+      // Medallion center boss
+      ctx.fillStyle = '#d4aa5a';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#581016';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Corner gold fleurons at tile joints
+  for (let iy = 0; iy <= 2; iy++) {
+    for (let ix = 0; ix <= 2; ix++) {
+      const cx = ix * cell;
+      const cy = iy * cell;
+      ctx.fillStyle = 'rgba(198, 156, 78, 0.64)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4a0d13';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const map = makeColorTex(c, 1, 1);
+  const bumpMap = makeBumpTex(b, 1, 1);
+  map.anisotropy = maxAniso;
+  bumpMap.anisotropy = maxAniso;
+  return { map, bumpMap };
+}
+
+function buildCarvedOakPanelTextures(maxAniso: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const S = 512;
+  const [c, ctx] = makeCanvas(S, S);
+  const [b, bCtx] = makeCanvas(S, S);
+
+  // Warm polished English oak base
+  ctx.fillStyle = '#684024';
+  ctx.fillRect(0, 0, S, S);
+  bCtx.fillStyle = '#909090';
+  bCtx.fillRect(0, 0, S, S);
+
+  // Rich vertical wood grain striations
+  for (let x = 0; x < S; x += 2) {
+    const wave = Math.sin(x * 0.085) * 10 + Math.cos(x * 0.23) * 6;
+    const tone = Math.round(wave);
+    ctx.fillStyle = `rgb(${102 + tone}, ${62 + Math.round(tone * 0.65)}, ${35 + Math.round(tone * 0.45)})`;
+    ctx.fillRect(x, 0, 2, S);
+    const bv = 136 + Math.round(tone * 0.7);
+    bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bCtx.fillRect(x, 0, 2, S);
+  }
+
+  // 2×2 Edwardian chamfered oak wainscoting panels with beveled stiles & rails
+  const cell = S / 2; // 256px
+  for (let gy = 0; gy < 2; gy++) {
+    for (let gx = 0; gx < 2; gx++) {
+      const x = gx * cell;
+      const y = gy * cell;
+      // Outer stile shadow
+      ctx.strokeStyle = 'rgba(28, 15, 7, 0.75)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(x + 2, y + 2, cell - 4, cell - 4);
+
+      // Recessed chamfered inner molding
+      ctx.fillStyle = 'rgba(42, 22, 11, 0.32)';
+      ctx.fillRect(x + 22, y + 22, cell - 44, cell - 44);
+      // Raised inner center field
+      ctx.fillStyle = 'rgba(130, 82, 46, 0.28)';
+      ctx.fillRect(x + 36, y + 36, cell - 72, cell - 72);
+
+      // Top/Left catch-light bevel + Bottom/Right deep bevel
+      ctx.strokeStyle = 'rgba(182, 128, 76, 0.45)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x + 36, y + cell - 36);
+      ctx.lineTo(x + 36, y + 36);
+      ctx.lineTo(x + cell - 36, y + 36);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(28, 14, 6, 0.65)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x + cell - 36, y + 36);
+      ctx.lineTo(x + cell - 36, y + cell - 36);
+      ctx.lineTo(x + 36, y + cell - 36);
+      ctx.stroke();
+
+      // Subtle gilded rosette corner pin inside panel
+      ctx.fillStyle = 'rgba(196, 152, 74, 0.38)';
+      ctx.beginPath();
+      ctx.arc(x + cell * 0.5, y + cell * 0.5, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Matching bump relief for chamfered groove & raised field
+      bCtx.strokeStyle = '#383838';
+      bCtx.lineWidth = 10;
+      bCtx.strokeRect(x + 26, y + 26, cell - 52, cell - 52);
+      bCtx.strokeStyle = '#d8d8d8';
+      bCtx.lineWidth = 4;
+      bCtx.strokeRect(x + 36, y + 36, cell - 72, cell - 72);
+    }
+  }
+
+  const map = makeColorTex(c, 1, 1);
+  const bumpMap = makeBumpTex(b, 1, 1);
+  map.anisotropy = maxAniso;
+  bumpMap.anisotropy = maxAniso;
+  return { map, bumpMap };
+}
+
+function buildDamaskLinenTextures(maxAniso: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const S = 256;
+  const [c, ctx] = makeCanvas(S, S);
+  const [b, bCtx] = makeCanvas(S, S);
+
+  ctx.fillStyle = '#f3ede0';
+  ctx.fillRect(0, 0, S, S);
+  bCtx.fillStyle = '#888888';
+  bCtx.fillRect(0, 0, S, S);
+
+  // Fine woven damask warp/weft
+  for (let i = 0; i < S; i += 4) {
+    ctx.fillStyle = i % 8 === 0 ? 'rgba(218, 208, 190, 0.35)' : 'rgba(255, 252, 245, 0.35)';
+    ctx.fillRect(0, i, S, 1);
+    ctx.fillRect(i, 0, 1, S);
+    bCtx.fillStyle = i % 8 === 0 ? '#767676' : '#9c9c9c';
+    bCtx.fillRect(0, i, S, 1);
+    bCtx.fillRect(i, 0, 1, S);
+  }
+
+  // Subtle satin-woven White Star damask floral diamonds
+  const step = 64;
+  for (let y = 0; y < S; y += step) {
+    for (let x = 0; x < S; x += step) {
+      const cx = x + step * 0.5;
+      const cy = y + step * 0.5;
+      ctx.strokeStyle = 'rgba(222, 212, 192, 0.65)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 22);
+      ctx.lineTo(cx + 22, cy);
+      ctx.lineTo(cx, cy + 22);
+      ctx.lineTo(cx - 22, cy);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 253, 247, 0.55)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+      ctx.fill();
+      bCtx.fillStyle = '#a8a8a8';
+      bCtx.beginPath();
+      bCtx.arc(cx, cy, 8, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+  }
+
+  const map = makeColorTex(c, 1, 1);
+  const bumpMap = makeBumpTex(b, 1, 1);
+  map.anisotropy = maxAniso;
+  bumpMap.anisotropy = maxAniso;
+  return { map, bumpMap };
+}
+
+function buildEdwardianPlasterTextures(maxAniso: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const S = 512;
+  const [c, ctx] = makeCanvas(S, S);
+  const [b, bCtx] = makeCanvas(S, S);
+
+  // Warm cream plasterwork base
+  ctx.fillStyle = '#e7ddc6';
+  ctx.fillRect(0, 0, S, S);
+  bCtx.fillStyle = '#8e8e8e';
+  bCtx.fillRect(0, 0, S, S);
+
+  // 2×2 coffered Edwardian Adam-style plaster ceiling panels with relief rosettes
+  const cell = S / 2;
+  for (let gy = 0; gy < 2; gy++) {
+    for (let gx = 0; gx < 2; gx++) {
+      const x = gx * cell;
+      const y = gy * cell;
+      const cx = x + cell * 0.5;
+      const cy = y + cell * 0.5;
+
+      // Coffer beam border
+      ctx.strokeStyle = '#c4b596';
+      ctx.lineWidth = 14;
+      ctx.strokeRect(x + 7, y + 7, cell - 14, cell - 14);
+      // Inner recessed molding & subtle gilt hairline
+      ctx.strokeStyle = '#b49456';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(x + 26, y + 26, cell - 52, cell - 52);
+
+      // Plaster ceiling medallion rosette
+      ctx.strokeStyle = '#cbbba0';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 46, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(186, 152, 86, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+      ctx.stroke();
+
+      for (let p = 0; p < 12; p++) {
+        const a = (p / 12) * Math.PI * 2;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(a);
+        ctx.fillStyle = '#f2ead8';
+        ctx.beginPath();
+        ctx.ellipse(0, -22, 4.5, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Bump map for coffered beams & rosette relief
+      bCtx.strokeStyle = '#d8d8d8';
+      bCtx.lineWidth = 14;
+      bCtx.strokeRect(x + 7, y + 7, cell - 14, cell - 14);
+      bCtx.strokeStyle = '#505050';
+      bCtx.lineWidth = 6;
+      bCtx.strokeRect(x + 22, y + 22, cell - 44, cell - 44);
+      bCtx.strokeStyle = '#d2d2d2';
+      bCtx.lineWidth = 5;
+      bCtx.beginPath();
+      bCtx.arc(cx, cy, 44, 0, Math.PI * 2);
+      bCtx.stroke();
+    }
+  }
+
+  const map = makeColorTex(c, 1, 1);
+  const bumpMap = makeBumpTex(b, 1, 1);
+  map.anisotropy = maxAniso;
+  bumpMap.anisotropy = maxAniso;
+  return { map, bumpMap };
+}
+
+function buildPierBrickTextures(maxAniso: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const S = 512;
+  const [c, ctx] = makeCanvas(S, S);
+  const [b, bCtx] = makeCanvas(S, S);
+
+  // Weathered harbor mortar background
+  ctx.fillStyle = '#6c645a';
+  ctx.fillRect(0, 0, S, S);
+  bCtx.fillStyle = '#383838';
+  bCtx.fillRect(0, 0, S, S);
+
+  // 16 courses of Flemish-bond harbor red-brown brick
+  const rows = 16;
+  const rowH = S / rows; // 32px
+  const cols = 8;
+  const colW = S / cols; // 64px
+  for (let row = 0; row < rows; row++) {
+    const offset = (row % 2) * (colW * 0.5);
+    const y = row * rowH;
+    for (let col = -1; col <= cols; col++) {
+      const x = col * colW + offset;
+      const hash = ((row * 37 + col * 19) & 31) - 15;
+      const rCol = THREE.MathUtils.clamp(96 + hash, 68, 124);
+      const gCol = THREE.MathUtils.clamp(52 + Math.round(hash * 0.55), 36, 72);
+      const bCol = THREE.MathUtils.clamp(42 + Math.round(hash * 0.45), 28, 60);
+      ctx.fillStyle = `rgb(${rCol}, ${gCol}, ${bCol})`;
+      ctx.fillRect(x + 2, y + 2, colW - 4, rowH - 4);
+      // Slight soot darkening near top edge of each brick
+      ctx.fillStyle = 'rgba(22, 16, 14, 0.22)';
+      ctx.fillRect(x + 2, y + 2, colW - 4, 5);
+      // Raised brick face in bump map
+      const bv = 178 + Math.round(hash * 1.4);
+      bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      bCtx.fillRect(x + 2, y + 2, colW - 4, rowH - 4);
+    }
+  }
+
+  const map = makeColorTex(c, 1, 1);
+  const bumpMap = makeBumpTex(b, 1, 1);
+  map.anisotropy = maxAniso;
+  bumpMap.anisotropy = maxAniso;
+  return { map, bumpMap };
+}
+
 function buildNameplateTexture(text: string, subtext?: string): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(512, 128);
   ctx.fillStyle = '#12151a';
@@ -1230,6 +1739,31 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   regTex(plankTex.map);
   regTex(plankTex.bumpMap);
 
+  const marbleTileTex = buildEdwardianMarbleTileTextures(texAniso);
+  regTex(marbleTileTex.map);
+  regTex(marbleTileTex.bumpMap);
+  regTex(marbleTileTex.roughnessMap);
+
+  const axminsterTex = buildAxminsterCarpetTextures(texAniso);
+  regTex(axminsterTex.map);
+  regTex(axminsterTex.bumpMap);
+
+  const carvedOakTex = buildCarvedOakPanelTextures(texAniso);
+  regTex(carvedOakTex.map);
+  regTex(carvedOakTex.bumpMap);
+
+  const damaskLinenTex = buildDamaskLinenTextures(texAniso);
+  regTex(damaskLinenTex.map);
+  regTex(damaskLinenTex.bumpMap);
+
+  const edwardianPlasterTex = buildEdwardianPlasterTextures(texAniso);
+  regTex(edwardianPlasterTex.map);
+  regTex(edwardianPlasterTex.bumpMap);
+
+  const pierBrickTex = buildPierBrickTextures(texAniso);
+  regTex(pierBrickTex.map);
+  regTex(pierBrickTex.bumpMap);
+
   const hullBlackMat = regMat(
     new THREE.MeshStandardMaterial({
       map: hullPlateTex.map,
@@ -1298,22 +1832,25 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   const interiorOakMat = regMat(
     new THREE.MeshStandardMaterial({
-      map: plankTex.map,
-      bumpMap: plankTex.bumpMap,
-      bumpScale: 1.2,
-      color: 0x5c3720,
-      roughness: 0.48,
+      map: carvedOakTex.map,
+      bumpMap: carvedOakTex.bumpMap,
+      bumpScale: 1.35,
+      color: 0xd9b894,
+      roughness: 0.44,
       metalness: 0.08,
     })
   );
 
   const interiorWallCreamMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xe6dcc4,
+      map: edwardianPlasterTex.map,
+      bumpMap: edwardianPlasterTex.bumpMap,
+      bumpScale: 0.85,
+      color: 0xf6efe0,
       roughness: 0.62,
       metalness: 0.04,
       emissive: 0x241d12,
-      emissiveIntensity: 0.25,
+      emissiveIntensity: 0.24,
     })
   );
 
@@ -1333,20 +1870,26 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   const interiorTileFloorMat = regMat(
     new THREE.MeshStandardMaterial({
-      map: mats.lobbyMarble.map,
-      roughness: 0.34,
-      metalness: 0.12,
-      color: 0xd8cdb8,
+      map: marbleTileTex.map,
+      bumpMap: marbleTileTex.bumpMap,
+      bumpScale: 0.55,
+      roughnessMap: marbleTileTex.roughnessMap,
+      roughness: 0.68,
+      metalness: 0.1,
+      color: 0xf5efe2,
     })
   );
 
   const linenClothMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf4eee0,
-      roughness: 0.85,
+      map: damaskLinenTex.map,
+      bumpMap: damaskLinenTex.bumpMap,
+      bumpScale: 0.45,
+      color: 0xfaf6ec,
+      roughness: 0.82,
       metalness: 0.02,
       emissive: 0x241d14,
-      emissiveIntensity: 0.18,
+      emissiveIntensity: 0.16,
     })
   );
 
@@ -1426,8 +1969,11 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   const shipCarpetMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x6b141a,
-      roughness: 0.92,
+      map: axminsterTex.map,
+      bumpMap: axminsterTex.bumpMap,
+      bumpScale: 0.75,
+      color: 0xeadcd0,
+      roughness: 0.9,
       metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -1445,9 +1991,73 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   const pierBrickMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x4b2f28,
-      roughness: 0.88,
+      map: pierBrickTex.map,
+      bumpMap: pierBrickTex.bumpMap,
+      bumpScale: 1.4,
+      color: 0xd0beb4,
+      roughness: 0.86,
+      metalness: 0.05,
+    })
+  );
+
+  const porcelainMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfaf7ef,
+      roughness: 0.16,
+      metalness: 0.05,
+    })
+  );
+
+  const silverwareMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdce2e8,
+      roughness: 0.18,
+      metalness: 0.92,
+    })
+  );
+
+  const emeraldShadeMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x195e3a,
+      emissive: 0x0d3b22,
+      emissiveIntensity: 0.45,
+      roughness: 0.24,
+      metalness: 0.12,
+    })
+  );
+
+  const ebonyLacquerMat = regMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x0c0b0e,
+      roughness: 0.13,
       metalness: 0.06,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.1,
+    })
+  );
+
+  const emberGlowMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xff7028,
+      emissive: 0xff4c12,
+      emissiveIntensity: 2.2,
+      roughness: 0.55,
+    })
+  );
+
+  const cafeTrellisWhiteMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xebe6d8,
+      roughness: 0.54,
+      metalness: 0.04,
+    })
+  );
+
+  const cafeIvyMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2a5430,
+      roughness: 0.78,
+      metalness: 0.02,
     })
   );
 
@@ -1851,7 +2461,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   const shedMaxX = shedX + shedW * 0.5; // 21.4
   const shedMinZ = shedZ - shedD * 0.5; // 114.0
   const shedMaxZ = shedZ + shedD * 0.5; // 186.0
-  const shedFloorTop = PIER_DECK_Y + 0.032; // 0.282m (cleanly proud of PIER_DECK_Y = 0.25m, zero coplanar!)
+  const shedFloorTop = PIER_DECK_Y + 0.045; // 0.295m (cleanly proud of PIER_DECK_Y = 0.25m, zero coplanar!)
   const shedPortalH = 4.2;
 
   const shedBakeGroup = new THREE.Group();
@@ -1869,6 +2479,17 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     rz = 0
   ) => {
     const g = new THREE.BoxGeometry(w, h, d);
+    if (mat === pierBrickMat) {
+      applyBoxWorldUVs(g, w, h, d, 2.6, 2.6, px, py, pz);
+    } else if (mat === interiorTileFloorMat || mat === shipCarpetMat) {
+      applyBoxWorldUVs(g, w, h, d, 2.4, 2.4, px, py, pz);
+    } else if (mat === interiorOakMat || mat === mats.mahoganyWood) {
+      applyBoxWorldUVs(g, w, h, d, 2.2, 2.2, px, py, pz);
+    } else if (mat === interiorWallCreamMat || mat === mats.hotelPlasterGilt) {
+      applyBoxWorldUVs(g, w, h, d, 3.2, 3.2, px, py, pz);
+    } else if (mat === mats.lobbyMarble) {
+      applyBoxWorldUVs(g, w, h, d, 2.8, 2.8, px, py, pz);
+    }
     shedTmpGeos.push(g);
     const m = new THREE.Mesh(g, mat);
     m.position.set(px, py, pz);
@@ -1960,21 +2581,26 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   }
 
   // Interior Ceiling Slab sealing cleanly beneath the existing cornice & clerestory gable roof
-  addShedWall(shedW - 0.2, 0.42, shedD - 0.2, shedX, PIER_DECK_Y + shedH - 0.42, shedZ, mats.hotelPlasterGilt, false);
+  addShedWall(shedW - 0.2, 0.42, shedD - 0.2, shedX, PIER_DECK_Y + shedH - 0.42, shedZ, interiorWallCreamMat, false);
 
   // 2. Fancy Edwardian White Star First-Class Boarding Lounge Interior (x ∈ [13.04, 20.96], z ∈ [114.44, 185.56])
-  // Polished veined marble floor + plush crimson promenade carpet runner & portal cross-runners
-  addShedBox(shedW - shedWT * 2 + 0.04, 0.064, shedD - shedWT * 2 + 0.04, shedX, shedFloorTop - 0.032, shedZ, mats.lobbyMarble);
-  addShedBox(2.6, 0.016, shedD - 2.4, 16.3, shedFloorTop + 0.008, shedZ, mats.hotelCarpet);
+  // Inset veined Edwardian marble floor (zero wall overlap) + strictly non-overlapping Axminster carpet runners
+  addShedBox(shedW - shedWT * 2 - 0.02, 0.064, shedD - shedWT * 2 - 0.02, shedX, shedFloorTop - 0.032, shedZ, interiorTileFloorMat);
+  // Main North-South promenade runner (x ∈ [15.00, 17.60]), seated 1mm into marble so bottom never floats
+  addShedBox(2.6, 0.024, shedD - 2.4, 16.3, shedFloorTop + 0.011, shedZ, shipCarpetMat);
+  // West embarkation portal cross-runners trimmed cleanly to x ∈ [13.05, 14.99] (zero overlap with main runner!)
   for (const bz of westBayZs) {
-    addShedBox(2.05, 0.016, 2.8, 14.05, shedFloorTop + 0.008, bz, mats.hotelCarpet);
+    addShedBox(1.94, 0.024, 2.8, 14.02, shedFloorTop + 0.011, bz, shipCarpetMat);
   }
-  // Mahogany interior wainscoting along East wall + limestone pilasters & coffered ceiling beams every 7m
-  addShedBox(0.1, 1.5, shedD - shedWT * 2 - 0.1, shedMaxX - shedWT - 0.05, shedFloorTop + 0.75, shedZ, mats.mahoganyWood);
-  addShedBox(0.14, 0.1, shedD - shedWT * 2 - 0.1, shedMaxX - shedWT - 0.06, shedFloorTop + 1.52, shedZ, mats.agedBrass);
+  // Carved oak interior wainscoting along East wall (lifted +4mm off marble) + pilasters trimmed cleanly between rail & ceiling beams
+  addShedBox(0.1, 1.49, shedD - shedWT * 2 - 0.1, shedMaxX - shedWT - 0.055, shedFloorTop + 0.75, shedZ, interiorOakMat);
+  addShedBox(0.14, 0.09, shedD - shedWT * 2 - 0.1, shedMaxX - shedWT - 0.065, shedFloorTop + 1.54, shedZ, mats.agedBrass);
+  const pilBotY = shedFloorTop + 1.59;
+  const beamBotY = PIER_DECK_Y + shedH - 0.79;
+  const pilH = beamBotY - pilBotY;
   for (let pzPil = 119; pzPil <= 181; pzPil += 7) {
-    addShedBox(0.24, 6.2, 0.42, shedMaxX - shedWT - 0.12, shedFloorTop + 4.6, pzPil, mats.hotelPlasterGilt);
-    addShedBox(shedW - shedWT * 2 - 0.1, 0.36, 0.38, shedX, PIER_DECK_Y + shedH - 0.6, pzPil, mats.hotelPlasterGilt);
+    addShedBox(0.24, pilH, 0.42, shedMaxX - shedWT - 0.125, pilBotY + pilH * 0.5, pzPil, interiorWallCreamMat);
+    addShedBox(shedW - shedWT * 2 - 0.1, 0.36, 0.38, shedX, PIER_DECK_Y + shedH - 0.6, pzPil, interiorWallCreamMat);
   }
 
   // Two Ornate White Star First-Class Purser & Customs Ticket Counters (East side between portals at z = 129 & z = 157!)
@@ -4284,6 +4910,16 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       applyBoxWorldUVs(boxGeo, w, h, d, 3.2, 3.2, sx, y, s);
     } else if (mat === interiorWallpaperMat) {
       applyBoxWorldUVs(boxGeo, w, h, d, 1.6, 1.6, sx, y, s);
+    } else if (mat === interiorTileFloorMat) {
+      applyBoxWorldUVs(boxGeo, w, h, d, 2.4, 2.4, sx, y, s);
+    } else if (mat === shipCarpetMat) {
+      applyBoxWorldUVs(boxGeo, w, h, d, 2.4, 2.4, sx, y, s);
+    } else if (mat === interiorOakMat) {
+      applyBoxWorldUVs(boxGeo, w, h, d, 2.2, 2.2, sx, y, s);
+    } else if (mat === interiorWallCreamMat) {
+      applyBoxWorldUVs(boxGeo, w, h, d, 3.2, 3.2, sx, y, s);
+    } else if (mat === linenClothMat) {
+      applyBoxWorldUVs(boxGeo, w, h, d, 1.6, 1.6, sx, y, s);
     }
     const m = new THREE.Mesh(regGeo(boxGeo), mat);
     m.position.set(sx, y, s);
@@ -4379,8 +5015,8 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
 
   // Build D-Deck Continuous Marble & Z-Fight-Free Carpet Runner (top exactly at D_DECK_Y = 3.25)
   addIntMesh(interiorTileFloorMat, 0.8, D_DECK_Y - 0.16, -29.0, 25.6, 0.32, 66.0);
-  addIntMesh(shipCarpetMat, 0, D_DECK_Y + 0.018, -46.0, 4.2, 0.018, 22.0);
-  addIntMesh(shipCarpetMat, 0, D_DECK_Y + 0.018, -4.0, 6.2, 0.018, 14.0);
+  addIntMesh(shipCarpetMat, 0, D_DECK_Y + 0.011, -46.0, 4.2, 0.024, 22.0);
+  addIntMesh(shipCarpetMat, 0, D_DECK_Y + 0.011, -4.0, 6.2, 0.024, 14.0);
 
   // Upper Interior Floor Slabs (Mid, C, B, A Decks) with inset ceiling soffits & non-overlapping carpets
   // Skip i = 0 (D-Deck main) & i = 1 (D-Deck Bow Cabin floor, built separately below)
@@ -4415,10 +5051,10 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       addIntMesh(
         shipCarpetMat,
         fx,
-        fl.y + 0.018,
+        fl.y + 0.011,
         fz,
         Math.max(1.8, w - 1.8),
-        0.018,
+        0.024,
         Math.max(1.8, d - 1.8)
       );
     }
@@ -5134,8 +5770,167 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     interiorWallpaperMat,
     false
   );
+  // Reusable baked interior decor builder (merged per material via bakeGroupToParts at end of interior rooms)
+  const interiorDecorGroup = new THREE.Group();
+  const interiorDecorTmpGeos: THREE.BufferGeometry[] = [];
+  const addDecorBox = (
+    w: number,
+    h: number,
+    d: number,
+    sx: number,
+    y: number,
+    s: number,
+    mat: THREE.Material,
+    ry = 0,
+    rx = 0,
+    rz = 0
+  ) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (mat === interiorOakMat) {
+      applyBoxWorldUVs(g, w, h, d, 2.2, 2.2, sx, y, s);
+    } else if (mat === interiorTileFloorMat || mat === shipCarpetMat) {
+      applyBoxWorldUVs(g, w, h, d, 2.4, 2.4, sx, y, s);
+    } else if (mat === interiorWallCreamMat) {
+      applyBoxWorldUVs(g, w, h, d, 3.2, 3.2, sx, y, s);
+    } else if (mat === linenClothMat) {
+      applyBoxWorldUVs(g, w, h, d, 1.6, 1.6, sx, y, s);
+    }
+    interiorDecorTmpGeos.push(g);
+    const m = new THREE.Mesh(g, mat);
+    m.position.set(sx, y, s);
+    if (rx !== 0 || ry !== 0 || rz !== 0) m.rotation.set(rx, ry, rz);
+    interiorDecorGroup.add(m);
+  };
+  const addDecorCyl = (
+    rt: number,
+    rb: number,
+    h: number,
+    segs: number,
+    sx: number,
+    y: number,
+    s: number,
+    mat: THREE.Material,
+    ry = 0,
+    rx = 0,
+    rz = 0
+  ) => {
+    const g = new THREE.CylinderGeometry(rt, rb, h, segs);
+    interiorDecorTmpGeos.push(g);
+    const m = new THREE.Mesh(g, mat);
+    m.position.set(sx, y, s);
+    if (rx !== 0 || ry !== 0 || rz !== 0) m.rotation.set(rx, ry, rz);
+    interiorDecorGroup.add(m);
+  };
+  const addDecorSphere = (
+    radius: number,
+    wSegs: number,
+    hSegs: number,
+    sx: number,
+    y: number,
+    s: number,
+    mat: THREE.Material,
+    scaleY = 1
+  ) => {
+    const g = new THREE.SphereGeometry(radius, wSegs, hSegs);
+    if (scaleY !== 1) g.scale(1, scaleY, 1);
+    interiorDecorTmpGeos.push(g);
+    const m = new THREE.Mesh(g, mat);
+    m.position.set(sx, y, s);
+    interiorDecorGroup.add(m);
+  };
+  // Sculpted 4-legged Edwardian dining/parlor chair (or Parisian wrought-iron bistro chair when isBistro = true)
+  const addEdwardianChair = (
+    sx: number,
+    baseY: number,
+    s: number,
+    yaw: number,
+    isBistro = false
+  ) => {
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const tx = (lx: number, lz: number) => sx + lx * cosY + lz * sinY;
+    const tz = (lx: number, lz: number) => s - lx * sinY + lz * cosY;
+    const frameMat = isBistro ? pierIronMat : interiorOakMat;
+    const seatMat = isBistro ? interiorWallCreamMat : mats.velvetCrimson;
+    const legR = isBistro ? 0.018 : 0.028;
+    // 4 legs
+    for (const [lx, lz] of [
+      [-0.21, -0.2],
+      [0.21, -0.2],
+      [-0.21, 0.2],
+      [0.21, 0.2],
+    ]) {
+      addDecorCyl(legR, legR * 0.85, 0.45, 6, tx(lx, lz), baseY + 0.225, tz(lx, lz), frameMat);
+    }
+    // Seat frame + plush upholstered cushion
+    addDecorBox(0.48, 0.06, 0.46, sx, baseY + 0.45, s, frameMat, yaw);
+    addDecorBox(0.44, 0.08, 0.42, sx, baseY + 0.51, s, seatMat, yaw);
+    // Backrest uprights (+Z local = back of chair)
+    for (const lx of [-0.2, 0.2]) {
+      addDecorCyl(
+        legR * 0.9,
+        legR * 0.9,
+        0.54,
+        6,
+        tx(lx, 0.2),
+        baseY + 0.74,
+        tz(lx, 0.2),
+        frameMat
+      );
+    }
+    // Backrest crest rail + padded medallion back
+    addDecorBox(0.46, 0.07, 0.055, tx(0, 0.2), baseY + 0.99, tz(0, 0.2), frameMat, yaw);
+    if (isBistro) {
+      addDecorBox(0.36, 0.045, 0.04, tx(0, 0.2), baseY + 0.74, tz(0, 0.2), frameMat, yaw);
+      addDecorBox(0.04, 0.34, 0.04, tx(0, 0.2), baseY + 0.78, tz(0, 0.2), frameMat, yaw);
+    } else {
+      addDecorBox(0.34, 0.34, 0.065, tx(0, 0.19), baseY + 0.78, tz(0, 0.19), seatMat, yaw);
+    }
+  };
+  // Classical marble urn potted parlor palm
+  const addPottedPalm = (sx: number, baseY: number, s: number, scale = 1) => {
+    addDecorBox(0.56 * scale, 0.09 * scale, 0.56 * scale, sx, baseY + 0.045 * scale, s, shipGoldMat);
+    addDecorCyl(0.32 * scale, 0.23 * scale, 0.6 * scale, 10, sx, baseY + 0.38 * scale, s, mats.romanTravertine);
+    addDecorCyl(0.35 * scale, 0.32 * scale, 0.07 * scale, 10, sx, baseY + 0.71 * scale, s, shipGoldMat);
+    addDecorCyl(0.07 * scale, 0.1 * scale, 1.08 * scale, 6, sx, baseY + 1.24 * scale, s, interiorOakMat);
+    for (let fi = 0; fi < 6; fi++) {
+      const a = (fi / 6) * Math.PI * 2 + 0.3;
+      addDecorBox(
+        0.24 * scale,
+        0.05 * scale,
+        0.92 * scale,
+        sx + Math.sin(a) * 0.36 * scale,
+        baseY + 1.72 * scale,
+        s + Math.cos(a) * 0.36 * scale,
+        cafeIvyMat,
+        a,
+        0.36,
+        0
+      );
+    }
+  };
+  // Edwardian emerald-shaded brass banker's / desk lamp
+  const addBankersLamp = (sx: number, baseY: number, s: number, yaw = 0) => {
+    addDecorCyl(0.085, 0.105, 0.04, 8, sx, baseY + 0.02, s, shipGoldMat);
+    addDecorCyl(0.018, 0.022, 0.28, 6, sx, baseY + 0.17, s, shipGoldMat);
+    addDecorBox(0.24, 0.11, 0.14, sx, baseY + 0.33, s, emeraldShadeMat, yaw);
+    addDecorBox(0.17, 0.05, 0.09, sx, baseY + 0.27, s, shipWarmWindowMat, yaw);
+  };
+  // Stocked row of leather-bound books on a bookcase shelf
+  const bookMats = [mats.velvetCrimson, emeraldShadeMat, hullBlackMat, interiorOakMat, shipGoldMat];
+  const addBookRow = (sx: number, shelfY: number, s: number, spanW: number, depthOff: number, seed: number) => {
+    const count = Math.max(4, Math.floor(spanW / 0.11));
+    const step = spanW / count;
+    for (let bi = 0; bi < count; bi++) {
+      const bh = 0.22 + ((bi * 7 + seed * 3) % 5) * 0.024;
+      const bw = step * 0.82;
+      const bx = sx - spanW * 0.5 + (bi + 0.5) * step;
+      addDecorBox(bw, bh, 0.2, bx, shelfY + bh * 0.5 + 0.01, s + depthOff, bookMats[(bi + seed) % bookMats.length]);
+    }
+  };
+
   // Central Crimson Corridor Carpet Runner (s = -61.6 .. -44.2)
-  addIntMesh(shipCarpetMat, 0, C_DECK_Y + 0.018, -52.9, 3.3, 0.018, 17.4);
+  addIntMesh(shipCarpetMat, 0, C_DECK_Y + 0.011, -52.9, 3.3, 0.024, 17.4);
   // Corridor Partition Walls (sx = -2.4 & +2.4, with Suite Doorways at s = -58.5..-55.8 & -49.5..-46.8)
   buildInteriorSideDoorWall(-2.4, C_DECK_Y, 3.79, -61.88, -44.18, [[-58.5, -55.8], [-49.5, -46.8]], -1, interiorWallpaperMat);
   buildInteriorSideDoorWall(2.4, C_DECK_Y, 3.79, -61.88, -44.18, [[-58.5, -55.8], [-49.5, -46.8]], 1, interiorWallpaperMat);
@@ -5160,32 +5955,58 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   for (const st of forwardSuites) {
     const deskX = st.wallX;
     const roomCx = st.side < 0 ? -7.0 : 7.6;
-    // Suite Persian Area Rug
-    addIntMesh(shipCarpetMat, roomCx, C_DECK_Y + 0.018, st.sMid, 4.8, 0.018, 5.4);
-    // Mahogany & Brass Cabin Bedstead (centered near hull window wall)
+    const foreFlag = st.sMid < -53 ? -1 : 1;
+    // Suite Axminster Area Rug (seated flush into marble)
+    addIntMesh(shipCarpetMat, roomCx, C_DECK_Y + 0.011, st.sMid, 4.8, 0.024, 5.4);
+    // Mahogany & Brass Cabin Bedstead with plump damask pillows, gilded finials & bedside nightstand
     const bedX = roomCx - st.side * 1.1;
-    const bedS = st.sMid + (st.sMid < -53 ? -1.8 : 1.8);
+    const bedS = st.sMid + foreFlag * 1.8;
     addIntMesh(interiorOakMat, bedX, C_DECK_Y + 0.28, bedS, 1.85, 0.42, 2.25);
-    addIntMesh(interiorOakMat, bedX, C_DECK_Y + 0.85, bedS + (st.sMid < -53 ? -1.04 : 1.04), 1.9, 1.55, 0.14);
+    addIntMesh(interiorOakMat, bedX, C_DECK_Y + 0.85, bedS + foreFlag * 1.04, 1.9, 1.55, 0.14);
     addIntMesh(linenClothMat, bedX, C_DECK_Y + 0.56, bedS, 1.72, 0.22, 2.05);
-    addIntMesh(mats.velvetCrimson, bedX, C_DECK_Y + 0.68, bedS + (st.sMid < -53 ? 0.35 : -0.35), 1.74, 0.08, 1.25);
-    addIntMesh(shipGoldMat, bedX - 0.88, C_DECK_Y + 0.9, bedS + (st.sMid < -53 ? 1.04 : -1.04), 0.1, 1.1, 0.1);
-    addIntMesh(shipGoldMat, bedX + 0.88, C_DECK_Y + 0.9, bedS + (st.sMid < -53 ? 1.04 : -1.04), 0.1, 1.1, 0.1);
+    addIntMesh(mats.velvetCrimson, bedX, C_DECK_Y + 0.68, bedS - foreFlag * 0.35, 1.74, 0.08, 1.25);
+    // Twin plump white damask pillows + brass finials on all 4 posts
+    for (const pxOff of [-0.42, 0.42]) {
+      addDecorBox(0.68, 0.16, 0.42, bedX + pxOff, C_DECK_Y + 0.74, bedS + foreFlag * 0.72, linenClothMat);
+    }
+    for (const pxOff of [-0.88, 0.88]) {
+      addIntMesh(shipGoldMat, bedX + pxOff, C_DECK_Y + 0.9, bedS - foreFlag * 1.04, 0.09, 1.1, 0.09);
+      addDecorSphere(0.075, 8, 6, bedX + pxOff, C_DECK_Y + 1.5, bedS - foreFlag * 1.04, shipGoldMat);
+      addDecorSphere(0.085, 8, 6, bedX + pxOff, C_DECK_Y + 1.66, bedS + foreFlag * 1.04, shipGoldMat);
+    }
+    // Bedside mahogany nightstand + warm brass lamp
+    const nsX = bedX + st.side * 1.32;
+    const nsS = bedS + foreFlag * 0.65;
+    addDecorBox(0.56, 0.66, 0.54, nsX, C_DECK_Y + 0.33, nsS, interiorOakMat);
+    addDecorBox(0.62, 0.05, 0.58, nsX, C_DECK_Y + 0.68, nsS, interiorTileFloorMat);
+    addDecorCyl(0.055, 0.075, 0.26, 8, nsX, C_DECK_Y + 0.83, nsS, shipGoldMat);
+    addDecorCyl(0.11, 0.17, 0.18, 10, nsX, C_DECK_Y + 1.02, nsS, shipWarmWindowMat);
     addShipCol(bedX - 1.0, bedX + 1.0, bedS - 1.2, bedS + 1.2, C_DECK_Y - 0.1, C_DECK_Y + 1.6);
     pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + bedX, C_DECK_Y + 0.48, TITANIC_CENTER_Z + bedS, 0.94, 0.48, 1.12, 0, 0, 0, true);
 
-    // Tall Mahogany Wardrobe / Armoire against transverse divider (s = -53.55 or -52.45)
+    // Tall Carved Oak Wardrobe / Armoire with crown molding & twin brass handles against transverse divider
     const wardS = st.sMid < -53 ? -53.65 : -52.35;
     const wardX = roomCx + st.side * 1.6;
     addIntMesh(interiorOakMat, wardX, C_DECK_Y + 1.15, wardS, 1.6, 2.3, 0.72);
-    addIntMesh(shipGoldMat, wardX, C_DECK_Y + 1.15, wardS + (st.sMid < -53 ? -0.37 : 0.37), 0.12, 0.25, 0.04);
+    addDecorBox(1.74, 0.14, 0.82, wardX, C_DECK_Y + 2.35, wardS, interiorOakMat);
+    for (const hx of [-0.14, 0.14]) {
+      addDecorBox(0.04, 0.22, 0.05, wardX + hx, C_DECK_Y + 1.18, wardS + foreFlag * 0.37, shipGoldMat);
+    }
     addShipCol(wardX - 0.85, wardX + 0.85, wardS - 0.42, wardS + 0.42, C_DECK_Y - 0.1, C_DECK_Y + 2.4);
     pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + wardX, C_DECK_Y + 1.15, TITANIC_CENTER_Z + wardS, 0.8, 1.15, 0.36, 0, 0, 0, true);
 
-    // Writing Desk, Brass Lamp & Velvet Armchair beneath Hull Porthole/Window
+    // Writing Desk, Emerald Banker's Lamp, Parchment Stationery, Gilded Vanity Mirror & Sculpted Edwardian Chair
     addIntMesh(interiorOakMat, deskX, C_DECK_Y + 0.42, st.sMid, 0.85, 0.84, 1.75);
-    addIntMesh(shipWarmWindowMat, deskX, C_DECK_Y + 1.05, st.sMid + 0.45, 0.24, 0.32, 0.24);
-    addIntMesh(mats.velvetCrimson, deskX - st.side * 0.95, C_DECK_Y + 0.36, st.sMid, 0.65, 0.72, 0.68);
+    addDecorBox(0.92, 0.055, 1.82, deskX, C_DECK_Y + 0.86, st.sMid, mats.mahoganyWood);
+    addBankersLamp(deskX, C_DECK_Y + 0.89, st.sMid + 0.52, Math.PI * 0.5);
+    // Open White Star stationery folio & brass inkwell
+    addDecorBox(0.32, 0.014, 0.42, deskX - st.side * 0.08, C_DECK_Y + 0.896, st.sMid - 0.12, linenClothMat, 0.08);
+    addDecorCyl(0.04, 0.045, 0.07, 8, deskX + st.side * 0.16, C_DECK_Y + 0.925, st.sMid - 0.48, shipGoldMat);
+    // Gilded vanity mirror framed proudly on desk back
+    addDecorBox(0.08, 0.96, 1.18, deskX + st.side * 0.38, C_DECK_Y + 1.48, st.sMid, shipGoldMat);
+    addDecorBox(0.04, 0.8, 1.02, deskX + st.side * 0.34, C_DECK_Y + 1.48, st.sMid, shipDarkPaneMat);
+    // Sculpted velvet & oak armchair facing the writing desk
+    addEdwardianChair(deskX - st.side * 0.92, C_DECK_Y, st.sMid, st.side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
     addShipCol(deskX - 1.35, deskX + 0.55, st.sMid - 0.95, st.sMid + 0.95, C_DECK_Y - 0.1, C_DECK_Y + 1.4);
     pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + deskX, C_DECK_Y + 0.42, TITANIC_CENTER_Z + st.sMid, 0.42, 0.42, 0.88, 0, 0, 0, true);
   }
@@ -5194,7 +6015,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   // NEW FORWARD CABIN AREA #2: D-DECK BOW CABIN PASSAGE ("SCOTLAND ROAD", s = -86..-62, y = 3.25)
   // =========================================================================
   addIntMesh(interiorTileFloorMat, 0, D_DECK_Y - 0.16, -74.0, 17.2, 0.32, 24.0);
-  addIntMesh(shipCarpetMat, 0, D_DECK_Y + 0.018, -73.8, 2.6, 0.018, 23.2);
+  addIntMesh(shipCarpetMat, 0, D_DECK_Y + 0.011, -73.8, 2.6, 0.024, 23.2);
   // Paneled Cream Ceiling & Occluder at y = 6.95 (safely inside hull below C/B-Deck ramp)
   addIntMesh(interiorWallCreamMat, 0, D_DECK_Y + 3.85, -74.0, 17.4, 0.22, 24.2);
   pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X, D_DECK_Y + 3.85, TITANIC_CENTER_Z - 74.0, 8.7, 0.14, 12.1, 0, 0, 0, true);
@@ -5229,37 +6050,97 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   for (const side of [-1, 1] as const) {
     for (const cs of [-82.5, -65.5]) {
       const bx = side * 6.8;
-      // Two-tier oak bunk bed against side bulkhead
+      // Two-tier oak bunk bed against side bulkhead + folded blankets & pillows
       addIntMesh(interiorOakMat, bx, D_DECK_Y + 0.52, cs, 1.35, 0.2, 2.3);
       addIntMesh(linenClothMat, bx, D_DECK_Y + 0.68, cs, 1.24, 0.14, 2.15);
+      addDecorBox(0.75, 0.13, 0.36, bx, D_DECK_Y + 0.81, cs - 0.78, porcelainMat);
       addIntMesh(interiorOakMat, bx, D_DECK_Y + 1.72, cs, 1.35, 0.2, 2.3);
       addIntMesh(linenClothMat, bx, D_DECK_Y + 1.88, cs, 1.24, 0.14, 2.15);
+      addDecorBox(0.75, 0.13, 0.36, bx, D_DECK_Y + 2.01, cs - 0.78, porcelainMat);
       for (const dz of [-1.1, 1.1]) {
         addIntMesh(interiorOakMat, bx - side * 0.62, D_DECK_Y + 1.1, cs + dz, 0.12, 2.2, 0.12);
       }
       addShipCol(bx - 0.8, bx + 0.8, cs - 1.25, cs + 1.25, D_DECK_Y - 0.1, D_DECK_Y + 2.4);
       pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + bx, D_DECK_Y + 1.05, TITANIC_CENTER_Z + cs, 0.68, 1.05, 1.15, 0, 0, 0, true);
-      // Sea Trunk & Mess Bench
+      // Brass-banded Sea Trunk & Mess Bench
       const tx = side * 4.2;
       const ts = cs + (cs < -73 ? 2.5 : -2.5);
       addIntMesh(mats.mahoganyWood, tx, D_DECK_Y + 0.34, ts, 1.15, 0.68, 0.72);
+      for (const bxOff of [-0.36, 0.36]) {
+        addDecorBox(0.06, 0.7, 0.75, tx + bxOff, D_DECK_Y + 0.35, ts, shipGoldMat);
+      }
       addShipCol(tx - 0.65, tx + 0.65, ts - 0.45, ts + 0.45, D_DECK_Y - 0.1, D_DECK_Y + 0.9);
       pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + tx, D_DECK_Y + 0.34, TITANIC_CENTER_Z + ts, 0.58, 0.34, 0.36, 0, 0, 0, true);
     }
   }
 
   // --- Interior Rooms & Rich Furnishing (D/C/B/A Decks) ---
-  // 1) D-Deck Purser's Reception Counter + Reception Lounge Settees & Luggage (Facing Forward Shell Door s = -58)
+  // 1) D-Deck Purser's Reception Counter + Reception Lounge Settees, Luggage Trolley & Potted Palms
   addIntMesh(interiorOakMat, -6.4, D_DECK_Y + 0.56, -54.0, 5.2, 1.12, 1.35);
-  addIntMesh(shipGoldMat, -6.4, D_DECK_Y + 1.15, -54.0, 5.3, 0.08, 1.45);
-  addIntMesh(shipGoldMat, -6.4, D_DECK_Y + 1.75, -53.4, 4.6, 1.15, 0.08);
+  addDecorBox(5.38, 0.08, 1.48, -6.4, D_DECK_Y + 1.15, -54.0, interiorTileFloorMat);
+  addDecorBox(5.26, 0.12, 0.06, -6.4, D_DECK_Y + 0.09, -53.3, shipGoldMat); // Brass foot kickplate
+  // Open ornate brass teller grille cage (3 arched inquiry windows instead of a solid brass wall!)
+  addDecorBox(5.1, 0.1, 0.12, -6.4, D_DECK_Y + 2.32, -53.42, shipGoldMat);
+  for (let pi = 0; pi <= 3; pi++) {
+    const pxPost = -8.8 + pi * 1.6;
+    addDecorBox(0.11, 1.14, 0.11, pxPost, D_DECK_Y + 1.74, -53.42, shipGoldMat);
+    if (pi < 3) {
+      const midPx = pxPost + 0.8;
+      for (const barOff of [-0.52, -0.34, 0.34, 0.52]) {
+        addDecorCyl(0.016, 0.016, 1.08, 6, midPx + barOff, D_DECK_Y + 1.74, -53.42, shipGoldMat);
+      }
+    }
+  }
+  // Emerald Purser banker's lamps, open passenger manifest ledger & brass service bell
+  addBankersLamp(-7.8, D_DECK_Y + 1.19, -53.88, 0);
+  addBankersLamp(-5.0, D_DECK_Y + 1.19, -53.88, 0);
+  addDecorBox(0.54, 0.04, 0.36, -6.4, D_DECK_Y + 1.21, -53.82, mats.mahoganyWood, 0.08);
+  addDecorBox(0.48, 0.03, 0.31, -6.4, D_DECK_Y + 1.235, -53.82, linenClothMat, 0.08);
+  addDecorCyl(0.06, 0.08, 0.06, 8, -5.85, D_DECK_Y + 1.22, -53.65, shipGoldMat);
   addShipCol(-9.1, -3.7, -54.8, -53.2, D_DECK_Y - 0.2, D_DECK_Y + 2.6);
   pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X - 6.4, D_DECK_Y + 0.7, TITANIC_CENTER_Z - 54.0, 2.6, 0.7, 0.68, 0, 0, 0, true);
-  // Starboard Reception Velvet Settee & Steamer Trunk Island (creates crisp foyer shadows from titanic_foyer_ch!)
-  addIntMesh(mats.velvetCrimson, 6.2, D_DECK_Y + 0.34, -53.5, 1.3, 0.68, 3.2);
-  addIntMesh(interiorOakMat, 6.2, D_DECK_Y + 0.72, -53.5, 0.28, 0.95, 3.2);
+
+  // Starboard Reception Double-Sided Crimson Velvet Settee with Carved Oak Plinth & Brass Armrests
+  addDecorBox(1.36, 0.22, 3.26, 6.2, D_DECK_Y + 0.11, -53.5, interiorOakMat);
+  addIntMesh(mats.velvetCrimson, 6.2, D_DECK_Y + 0.36, -53.5, 1.32, 0.34, 3.2);
+  addIntMesh(interiorOakMat, 6.2, D_DECK_Y + 0.76, -53.5, 0.26, 0.92, 3.24);
+  addDecorBox(0.36, 0.56, 3.04, 6.2, D_DECK_Y + 0.78, -53.5, mats.velvetCrimson);
+  for (const armS of [-55.02, -53.5, -51.98]) {
+    addDecorBox(1.34, 0.28, 0.1, 6.2, D_DECK_Y + 0.62, armS, shipGoldMat);
+  }
   addShipCol(5.45, 6.95, -55.2, -51.8, D_DECK_Y - 0.1, D_DECK_Y + 1.4);
   pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + 6.2, D_DECK_Y + 0.55, TITANIC_CENTER_Z - 53.5, 0.65, 0.55, 1.6, 0, 0, 0, true);
+
+  // First-Class Brass Bellhop Luggage Trolley with Stacked Leather Steamer Trunks (clear of Starboard shell door!)
+  {
+    const lx = 9.9;
+    const ls = -53.8;
+    addDecorBox(1.04, 0.1, 1.72, lx, D_DECK_Y + 0.16, ls, mats.velvetCrimson);
+    addDecorBox(1.12, 0.08, 1.8, lx, D_DECK_Y + 0.12, ls, shipGoldMat);
+    // Brass hoop cage & wheels
+    for (const wz of [-0.72, 0.72]) {
+      for (const wx of [-0.46, 0.46]) {
+        addDecorCyl(0.08, 0.08, 0.05, 8, lx + wx, D_DECK_Y + 0.08, ls + wz, pierIronMat, 0, 0, Math.PI * 0.5);
+        addDecorCyl(0.024, 0.024, 1.56, 6, lx + wx, D_DECK_Y + 0.94, ls + wz, shipGoldMat);
+      }
+      addDecorBox(0.96, 0.05, 0.05, lx, D_DECK_Y + 1.72, ls + wz, shipGoldMat);
+    }
+    addDecorBox(0.05, 0.05, 1.52, lx, D_DECK_Y + 1.78, ls, shipGoldMat);
+    // Stacked steamer trunks with brass corner bands
+    addDecorBox(0.84, 0.56, 0.96, lx, D_DECK_Y + 0.49, ls - 0.22, mats.mahoganyWood);
+    addDecorBox(0.86, 0.08, 0.98, lx, D_DECK_Y + 0.49, ls - 0.22, shipGoldMat);
+    addDecorBox(0.68, 0.44, 0.62, lx, D_DECK_Y + 0.43, ls + 0.52, mats.carInteriorLeather, 0.12);
+    addDecorBox(0.64, 0.36, 0.74, lx - 0.04, D_DECK_Y + 0.95, ls - 0.18, mats.crateWood, -0.09);
+    addShipCol(lx - 0.68, lx + 0.68, ls - 1.02, ls + 1.02, D_DECK_Y - 0.1, D_DECK_Y + 1.85);
+    pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + lx, D_DECK_Y + 0.55, TITANIC_CENTER_Z + ls, 0.56, 0.55, 0.9, 0, 0, 0, true);
+  }
+
+  // Twin Marble-Urn Potted Palms flanking the foot of the Grand Staircase (s = -36.0, sx = ±3.6)
+  for (const pxPalm of [-3.6, 3.6]) {
+    addPottedPalm(pxPalm, D_DECK_Y, -36.0, 1.05);
+    addShipCol(pxPalm - 0.42, pxPalm + 0.42, -36.42, -35.58, D_DECK_Y - 0.1, D_DECK_Y + 1.9);
+    pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + pxPalm, D_DECK_Y + 0.85, TITANIC_CENTER_Z - 36.0, 0.34, 0.85, 0.34, 0, 0, 0, true);
+  }
 
   // Fluted Reception Hall, C-Deck, B-Deck & A-Deck Columns (every column is a crisp cylinder + box shadow caster!)
   const pillarPositions: Array<[number, number, number, number]> = [
@@ -5307,7 +6188,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     );
   }
 
-  // 2) First-Class Dining Saloon (s = -10 .. +3.5, D-Deck) — now with Chair Shadow Casters too!
+  // 2) First-Class Dining Saloon (s = -10 .. +3.5, D-Deck) — Fine China, Crystal Goblets, Sculpted Chairs & Carving Buffets!
   const tablePositions: Array<[number, number]> = [
     [-7.8, -8.2],
     [0.0, -8.2],
@@ -5325,20 +6206,69 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     const cloth = new THREE.Mesh(tblTopGeo, linenClothMat);
     cloth.position.set(tx, D_DECK_Y + 0.82, ts);
     const lamp = new THREE.Mesh(lampShadeGeo, shipWarmWindowMat);
-    lamp.position.set(tx, D_DECK_Y + 1.15, ts);
+    lamp.position.set(tx, D_DECK_Y + 1.2, ts);
     interiorGroup.add(ped, cloth, lamp);
+    // Ornate brass table lamp base & stem + silver centerpiece dish
+    addDecorCyl(0.11, 0.15, 0.05, 8, tx, D_DECK_Y + 0.915, ts, shipGoldMat);
+    addDecorCyl(0.025, 0.032, 0.24, 8, tx, D_DECK_Y + 1.04, ts, shipGoldMat);
     pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + tx, D_DECK_Y + 0.39, TITANIC_CENTER_Z + ts, 0.24, 0.39, 0.24, 0, 0, 0, true);
     pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + tx, D_DECK_Y + 0.82, TITANIC_CENTER_Z + ts, 1.08, 0.08, 1.08, 0, 0, 0, true);
 
     for (let c = 0; c < 4; c++) {
       const ang = (c / 4) * Math.PI * 2 + Math.PI * 0.25;
-      const cx = tx + Math.cos(ang) * 1.42;
-      const cs = ts + Math.sin(ang) * 1.42;
-      addIntMesh(mats.velvetCrimson, cx, D_DECK_Y + 0.26, cs, 0.52, 0.52, 0.52, -ang);
-      addIntMesh(interiorOakMat, cx + Math.cos(ang) * 0.2, D_DECK_Y + 0.65, cs + Math.sin(ang) * 0.2, 0.48, 0.72, 0.12, -ang + Math.PI * 0.5);
+      // Fine First-Class place setting on the damask cloth: gilded porcelain plate, silverware & stemmed wine goblet
+      const pxPlate = tx + Math.cos(ang) * 0.78;
+      const psPlate = ts + Math.sin(ang) * 0.78;
+      addDecorCyl(0.19, 0.16, 0.022, 10, pxPlate, D_DECK_Y + 0.902, psPlate, shipGoldMat);
+      addDecorCyl(0.155, 0.14, 0.026, 10, pxPlate, D_DECK_Y + 0.908, psPlate, porcelainMat);
+      // Silverware flatware flanking the dinner plate
+      const perpX = -Math.sin(ang);
+      const perpS = Math.cos(ang);
+      addDecorBox(0.025, 0.012, 0.22, pxPlate + perpX * 0.24, D_DECK_Y + 0.897, psPlate + perpS * 0.24, silverwareMat, Math.atan2(Math.cos(ang), Math.sin(ang)));
+      addDecorBox(0.025, 0.012, 0.22, pxPlate - perpX * 0.24, D_DECK_Y + 0.897, psPlate - perpS * 0.24, silverwareMat, Math.atan2(Math.cos(ang), Math.sin(ang)));
+      // Crystal wine goblet
+      const gx = tx + Math.cos(ang - 0.24) * 0.54;
+      const gs = ts + Math.sin(ang - 0.24) * 0.54;
+      addDecorCyl(0.036, 0.04, 0.012, 8, gx, D_DECK_Y + 0.897, gs, silverwareMat);
+      addDecorCyl(0.01, 0.01, 0.09, 6, gx, D_DECK_Y + 0.945, gs, silverwareMat);
+      addDecorCyl(0.042, 0.026, 0.08, 8, gx, D_DECK_Y + 1.02, gs, porcelainMat);
+
+      // Sculpted 4-legged oak & crimson-velvet Edwardian dining chair facing the table center
+      const cx = tx + Math.cos(ang) * 1.44;
+      const cs = ts + Math.sin(ang) * 1.44;
+      addEdwardianChair(cx, D_DECK_Y, cs, Math.atan2(Math.cos(ang), Math.sin(ang)));
       pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + cx, D_DECK_Y + 0.48, TITANIC_CENTER_Z + cs, 0.26, 0.48, 0.26, 0, 0, 0, true);
     }
     addShipCol(tx - 1.4, tx + 1.4, ts - 1.4, ts + 1.4, D_DECK_Y - 0.1, D_DECK_Y + 1.6);
+  }
+
+  // Twin Grand Mahogany Carving Sideboards & Silver Cloche Buffets flanking Aft Engine Room Doorway (s = +3.35)
+  for (const bufX of [-6.0, 6.0]) {
+    const bufS = 3.35;
+    addDecorBox(4.0, 0.92, 0.82, bufX, D_DECK_Y + 0.46, bufS, interiorOakMat);
+    addDecorBox(4.16, 0.07, 0.92, bufX, D_DECK_Y + 0.955, bufS, interiorTileFloorMat);
+    addDecorBox(4.0, 0.12, 0.05, bufX, D_DECK_Y + 0.08, bufS - 0.42, shipGoldMat);
+    // 3 gleaming silver serving trays & domed cloches
+    for (const cOff of [-1.15, 0, 1.15]) {
+      addDecorCyl(0.32, 0.3, 0.025, 10, bufX + cOff, D_DECK_Y + 1.005, bufS, silverwareMat);
+      addDecorSphere(0.24, 10, 8, bufX + cOff, D_DECK_Y + 1.02, bufS, silverwareMat, 0.72);
+      addDecorSphere(0.04, 6, 6, bufX + cOff, D_DECK_Y + 1.21, bufS, shipGoldMat);
+    }
+    // Twin brass 3-branch buffet candelabras on left & right ends
+    for (const kOff of [-1.72, 1.72]) {
+      addDecorCyl(0.08, 0.11, 0.05, 8, bufX + kOff, D_DECK_Y + 1.015, bufS, shipGoldMat);
+      addDecorCyl(0.022, 0.026, 0.38, 6, bufX + kOff, D_DECK_Y + 1.22, bufS, shipGoldMat);
+      addDecorBox(0.32, 0.03, 0.03, bufX + kOff, D_DECK_Y + 1.38, bufS, shipGoldMat);
+      for (const cSub of [-0.14, 0, 0.14]) {
+        addDecorCyl(0.018, 0.018, 0.14, 6, bufX + kOff + cSub, D_DECK_Y + 1.46, bufS, porcelainMat);
+        addDecorSphere(0.026, 6, 6, bufX + kOff + cSub, D_DECK_Y + 1.56, bufS, shipWarmWindowMat);
+      }
+    }
+    // Gilded framed wall mirror / overmantel panel above each buffet (proud of aft bulkhead at s = 4.1)
+    addDecorBox(3.1, 1.24, 0.08, bufX, D_DECK_Y + 2.38, 3.84, shipGoldMat);
+    addDecorBox(2.86, 1.02, 0.05, bufX, D_DECK_Y + 2.38, 3.8, shipDarkPaneMat);
+    addShipCol(bufX - 2.15, bufX + 2.15, bufS - 0.55, bufS + 0.55, D_DECK_Y - 0.1, D_DECK_Y + 1.6);
+    pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + bufX, D_DECK_Y + 0.48, TITANIC_CENTER_Z + bufS, 2.05, 0.48, 0.44, 0, 0, 0, true);
   }
 
   // 2b) D-Deck Grand Staircase Atrium Concert Grand Piano (behind main staircase at sx = 0, s = -18.8)
@@ -5397,12 +6327,12 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
       })
     );
 
-    // Woven Persian Carpet beneath the Grand Piano
+    // Woven Persian Carpet beneath the Grand Piano (seated 1mm into marble, zero floating gap)
     const rugMesh = new THREE.Mesh(
-      regGeo(new THREE.BoxGeometry(5.2, 0.018, 4.8)),
+      regGeo(new THREE.BoxGeometry(5.2, 0.024, 4.8)),
       pianoRugMat
     );
-    rugMesh.position.set(pianoX, D_DECK_Y + 0.018, pianoS + 0.2);
+    rugMesh.position.set(pianoX, D_DECK_Y + 0.011, pianoS + 0.2);
     rugMesh.rotation.y = pianoYaw;
     interiorGroup.add(rugMesh);
 
@@ -5920,7 +6850,7 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     interiorGroup.add(sconceMount, sconceCone, sconceBulb);
   }
 
-  // 3) C-Deck Mezzanine Aft Settees & Reading Tables (s = -8 .. -2, y = C_DECK_Y)
+  // 3) C-Deck Mezzanine Aft Reading Gallery: Marble Fireplace Hearth, Mahogany Bookcases, Reading Tables & Potted Palms
   for (const [tx, ts] of [
     [-5.5, -5.0],
     [5.5, -5.0],
@@ -5931,13 +6861,69 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     top.scale.set(0.86, 1, 0.86);
     top.position.set(tx, C_DECK_Y + 0.82, ts);
     const lamp = new THREE.Mesh(lampShadeGeo, shipWarmWindowMat);
-    lamp.position.set(tx, C_DECK_Y + 1.14, ts);
+    lamp.position.set(tx, C_DECK_Y + 1.19, ts);
     interiorGroup.add(ped, top, lamp);
+    addDecorCyl(0.1, 0.14, 0.05, 8, tx, C_DECK_Y + 0.91, ts, shipGoldMat);
+    addDecorCyl(0.022, 0.028, 0.23, 8, tx, C_DECK_Y + 1.03, ts, shipGoldMat);
+    // Porcelain teacups & leather-bound book on reading table
+    addDecorCyl(0.1, 0.09, 0.014, 8, tx - 0.44, C_DECK_Y + 0.897, ts + 0.28, porcelainMat);
+    addDecorCyl(0.055, 0.042, 0.065, 8, tx - 0.44, C_DECK_Y + 0.935, ts + 0.28, porcelainMat);
+    addDecorBox(0.24, 0.04, 0.32, tx + 0.44, C_DECK_Y + 0.91, ts - 0.24, mats.velvetCrimson, 0.35);
+    // 2 sculpted Edwardian armchairs flanking each reading table
+    addEdwardianChair(tx - 1.24, C_DECK_Y, ts, -Math.PI * 0.5);
+    addEdwardianChair(tx + 1.24, C_DECK_Y, ts, Math.PI * 0.5);
     pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + tx, C_DECK_Y + 0.45, TITANIC_CENTER_Z + ts, 0.9, 0.45, 0.9, 0, 0, 0, true);
-    addShipCol(tx - 1.1, tx + 1.1, ts - 1.1, ts + 1.1, C_DECK_Y - 0.1, C_DECK_Y + 1.5);
+    addShipCol(tx - 1.25, tx + 1.25, ts - 1.1, ts + 1.1, C_DECK_Y - 0.1, C_DECK_Y + 1.5);
+  }
+  // Ornate Edwardian Marble Fireplace Hearth & Glowing Coal Fire centered on solid C-Deck Aft Bulkhead (s = +1.55)
+  {
+    const fpS = 1.55;
+    addDecorBox(2.9, 0.12, 0.98, 0, C_DECK_Y + 0.06, fpS - 0.08, interiorTileFloorMat); // Hearthstone
+    addDecorBox(2.55, 1.38, 0.62, 0, C_DECK_Y + 0.78, fpS + 0.05, interiorWallCreamMat); // Carved marble surround
+    addDecorBox(1.22, 0.96, 0.44, 0, C_DECK_Y + 0.6, fpS - 0.07, hullBlackMat); // Cast-iron firebox recess
+    // Glowing coal embers & iron fire grate bars
+    addDecorBox(0.92, 0.18, 0.3, 0, C_DECK_Y + 0.24, fpS - 0.06, emberGlowMat);
+    for (let gi = -3; gi <= 3; gi++) {
+      addDecorBox(0.03, 0.24, 0.03, gi * 0.14, C_DECK_Y + 0.28, fpS - 0.24, pierIronMat);
+    }
+    addDecorBox(2.84, 0.12, 0.76, 0, C_DECK_Y + 1.52, fpS + 0.02, interiorOakMat); // Carved oak mantel shelf
+    // Brass Edwardian mantle clock & twin brass candlesticks on the mantel
+    addDecorBox(0.46, 0.38, 0.2, 0, C_DECK_Y + 1.77, fpS + 0.02, interiorOakMat);
+    addDecorCyl(0.13, 0.13, 0.04, 12, 0, C_DECK_Y + 1.78, fpS - 0.09, porcelainMat, 0, Math.PI * 0.5);
+    addDecorCyl(0.15, 0.15, 0.03, 12, 0, C_DECK_Y + 1.78, fpS - 0.075, shipGoldMat, 0, Math.PI * 0.5);
+    for (const cxC of [-1.05, 1.05]) {
+      addDecorCyl(0.05, 0.07, 0.26, 8, cxC, C_DECK_Y + 1.71, fpS + 0.02, shipGoldMat);
+      addDecorSphere(0.03, 6, 6, cxC, C_DECK_Y + 1.88, fpS + 0.02, shipWarmWindowMat);
+    }
+    // Carved gilded overmantel mirror framed above the fireplace
+    addDecorBox(2.1, 1.32, 0.1, 0, C_DECK_Y + 2.66, 1.86, shipGoldMat);
+    addDecorBox(1.86, 1.08, 0.06, 0, C_DECK_Y + 2.66, 1.81, shipDarkPaneMat);
+    addShipCol(-1.55, 1.55, fpS - 0.58, 2.1, C_DECK_Y - 0.1, C_DECK_Y + 3.2);
+    pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X, C_DECK_Y + 0.85, TITANIC_CENTER_Z + fpS, 1.38, 0.85, 0.38, 0, 0, 0, true);
+  }
+  // Twin Carved Mahogany Bookcases stocked with leather-bound volumes flanking the C-Deck Fireplace
+  for (const [bkIdx, bkX] of [
+    [1, -3.55],
+    [2, 3.55],
+  ] as const) {
+    const bkS = 1.62;
+    addDecorBox(2.35, 2.48, 0.48, bkX, C_DECK_Y + 1.24, bkS, interiorOakMat);
+    addDecorBox(2.5, 0.14, 0.58, bkX, C_DECK_Y + 2.52, bkS, interiorOakMat);
+    for (let sh = 0; sh < 4; sh++) {
+      const sy = C_DECK_Y + 0.42 + sh * 0.5;
+      addDecorBox(2.18, 0.05, 0.42, bkX, sy, bkS - 0.04, mats.mahoganyWood);
+      addBookRow(bkX, sy + 0.025, bkS, 2.04, -0.14, bkIdx * 11 + sh * 5);
+    }
+    addShipCol(bkX - 1.28, bkX + 1.28, bkS - 0.34, 2.1, C_DECK_Y - 0.1, C_DECK_Y + 2.65);
+    pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + bkX, C_DECK_Y + 1.25, TITANIC_CENTER_Z + bkS, 1.2, 1.25, 0.28, 0, 0, 0, true);
+  }
+  // Potted palms flanking C-Deck Forward Mezzanine Overlook
+  for (const pxPalm of [-7.5, 7.5]) {
+    addPottedPalm(pxPalm, C_DECK_Y, -36.8, 0.95);
+    addShipCol(pxPalm - 0.38, pxPalm + 0.38, -37.18, -36.42, C_DECK_Y - 0.1, C_DECK_Y + 1.8);
   }
 
-  // 4) B-Deck Café Parisien Bistro Tables (s = -10 .. +1.2, y = B_DECK_Y) & Fore Salon Settees
+  // 4) B-Deck Café Parisien: Parisian Bistro Tables, Wrought-Iron Chairs, Pastry Stands & White Ivy Garden Trellises!
   for (const [tx, ts] of [
     [-6.5, -5.5],
     [0.0, -5.5],
@@ -5949,22 +6935,117 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     top.scale.set(0.82, 1, 0.82);
     top.position.set(tx, B_DECK_Y + 0.82, ts);
     const lamp = new THREE.Mesh(lampShadeGeo, shipWarmWindowMat);
-    lamp.position.set(tx, B_DECK_Y + 1.12, ts);
+    lamp.position.set(tx, B_DECK_Y + 1.18, ts);
     interiorGroup.add(ped, top, lamp);
+    addDecorCyl(0.09, 0.13, 0.04, 8, tx, B_DECK_Y + 0.91, ts, shipGoldMat);
+    addDecorCyl(0.02, 0.024, 0.22, 6, tx, B_DECK_Y + 1.03, ts, shipGoldMat);
+    // 2-tier silver Parisian pastry stand & espresso cups
+    addDecorCyl(0.18, 0.16, 0.018, 10, tx + 0.42, B_DECK_Y + 0.902, ts + 0.22, silverwareMat);
+    addDecorCyl(0.016, 0.016, 0.2, 6, tx + 0.42, B_DECK_Y + 1.0, ts + 0.22, silverwareMat);
+    addDecorCyl(0.12, 0.11, 0.016, 10, tx + 0.42, B_DECK_Y + 1.09, ts + 0.22, silverwareMat);
+    for (let c = 0; c < 4; c++) {
+      const ang = (c / 4) * Math.PI * 2 + Math.PI * 0.25;
+      // Espresso cup & saucer
+      const ex = tx + Math.cos(ang) * 0.62;
+      const es = ts + Math.sin(ang) * 0.62;
+      addDecorCyl(0.085, 0.075, 0.014, 8, ex, B_DECK_Y + 0.897, es, porcelainMat);
+      addDecorCyl(0.048, 0.036, 0.055, 8, ex, B_DECK_Y + 0.93, es, porcelainMat);
+      // Wrought-iron & cream Parisian bistro chair
+      const cx = tx + Math.cos(ang) * 1.24;
+      const cs = ts + Math.sin(ang) * 1.24;
+      addEdwardianChair(cx, B_DECK_Y, cs, Math.atan2(Math.cos(ang), Math.sin(ang)), true);
+      pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + cx, B_DECK_Y + 0.46, TITANIC_CENTER_Z + cs, 0.22, 0.46, 0.22, 0, 0, 0, true);
+    }
     pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + tx, B_DECK_Y + 0.39, TITANIC_CENTER_Z + ts, 0.2, 0.39, 0.2, 0, 0, 0, true);
     pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + tx, B_DECK_Y + 0.82, TITANIC_CENTER_Z + ts, 0.88, 0.08, 0.88, 0, 0, 0, true);
-    addShipCol(tx - 1.05, tx + 1.05, ts - 1.05, ts + 1.05, B_DECK_Y - 0.1, B_DECK_Y + 1.5);
+    addShipCol(tx - 1.15, tx + 1.15, ts - 1.15, ts + 1.15, B_DECK_Y - 0.1, B_DECK_Y + 1.5);
+  }
+  // Iconic Café Parisien white wooden lattice trellises & climbing green ivy on side wall piers & aft window boxes (clear of doors!)
+  for (const side of [-1, 1] as const) {
+    const trX = side * 11.42;
+    for (const pierS of [-10.2, -5.6, -1.0]) {
+      // White wooden garden planter box + vertical lattice strips + emerald ivy clusters
+      addDecorBox(0.32, 0.56, 1.48, trX, B_DECK_Y + 0.28, pierS, cafeTrellisWhiteMat);
+      addDecorBox(0.05, 2.7, 0.05, trX + side * 0.08, B_DECK_Y + 1.9, pierS - 0.62, cafeTrellisWhiteMat);
+      addDecorBox(0.05, 2.7, 0.05, trX + side * 0.08, B_DECK_Y + 1.9, pierS + 0.62, cafeTrellisWhiteMat);
+      for (let ti = 0; ti < 5; ti++) {
+        addDecorBox(0.04, 0.04, 1.28, trX + side * 0.08, B_DECK_Y + 0.85 + ti * 0.55, pierS, cafeTrellisWhiteMat);
+      }
+      // Climbing ivy vine tufts
+      for (let vi = 0; vi < 6; vi++) {
+        addDecorBox(
+          0.14,
+          0.26,
+          0.32,
+          trX + side * 0.02,
+          B_DECK_Y + 0.72 + vi * 0.42,
+          pierS + ((vi % 2 === 0 ? -1 : 1) * 0.28),
+          cafeIvyMat,
+          0,
+          0.25 * (vi % 2 === 0 ? 1 : -1),
+          0
+        );
+      }
+    }
+    // Potted palms under B-Deck aft windows (sx = ±4.2, s = +1.25 — completely clear of all 3 aft doors!)
+    addPottedPalm(side * 4.2, B_DECK_Y, 1.25, 0.95);
+    addShipCol(side * 4.2 - 0.38, side * 4.2 + 0.38, 0.87, 1.63, B_DECK_Y - 0.1, B_DECK_Y + 1.8);
   }
 
-  // 5) A-Deck Reading & Music Lounge Baby Grand Piano & Velvet Lounge Tables (s = -10 .. -6, y = A_DECK_Y)
-  addIntMesh(hullBlackMat, -4.6, A_DECK_Y + 0.82, -8.8, 2.2, 0.32, 2.6);
-  addIntMesh(hullBlackMat, -5.5, A_DECK_Y + 0.41, -7.7, 0.16, 0.82, 0.16);
-  addIntMesh(hullBlackMat, -3.7, A_DECK_Y + 0.41, -7.7, 0.16, 0.82, 0.16);
-  addIntMesh(hullBlackMat, -4.6, A_DECK_Y + 0.41, -9.9, 0.16, 0.82, 0.16);
-  addIntMesh(linenClothMat, -4.6, A_DECK_Y + 0.72, -7.4, 1.5, 0.08, 0.38); // Piano keyboard
-  addIntMesh(interiorOakMat, -4.6, A_DECK_Y + 0.45, -6.5, 1.1, 0.16, 0.45); // Bench
-  addShipCol(-5.8, -3.4, -10.2, -6.2, A_DECK_Y - 0.1, A_DECK_Y + 1.5);
-  pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X - 4.6, A_DECK_Y + 0.65, TITANIC_CENTER_Z - 8.8, 1.1, 0.55, 1.3, 0, 0, 0, true);
+  // 5) A-Deck Reading & Music Lounge: Glossy Ebony Baby Grand Piano, Reading Armchairs, Sheet-Music Credenza & Potted Palms
+  {
+    const px = -4.6;
+    const ps = -8.8;
+    // Glossy ebony rim & curved tail approximation (stepped cabinet + rounded tail cylinder + open lid!)
+    addDecorBox(1.62, 0.28, 1.38, px, A_DECK_Y + 0.84, ps + 0.46, ebonyLacquerMat);
+    addDecorBox(1.24, 0.28, 0.94, px - 0.16, A_DECK_Y + 0.84, ps - 0.56, ebonyLacquerMat);
+    addDecorCyl(0.62, 0.62, 0.28, 14, px - 0.16, A_DECK_Y + 0.84, ps - 1.0, ebonyLacquerMat);
+    // Warm spruce soundboard & gleaming brass harp strings visible beneath the open lid
+    addDecorBox(1.42, 0.04, 1.18, px, A_DECK_Y + 0.97, ps + 0.38, interiorOakMat);
+    addDecorBox(1.06, 0.04, 0.86, px - 0.16, A_DECK_Y + 0.97, ps - 0.52, interiorOakMat);
+    for (let si = 0; si < 9; si++) {
+      const strX = px - 0.6 + si * 0.14;
+      const strLen = 1.95 - si * 0.11;
+      addDecorBox(0.014, 0.014, strLen, strX, A_DECK_Y + 1.005, ps + 0.82 - strLen * 0.5, shipGoldMat);
+    }
+    // Propped-open glossy ebony lid angled gracefully up on the bass/port side + brass prop stick
+    addDecorBox(1.58, 0.045, 2.24, px - 0.12, A_DECK_Y + 1.38, ps - 0.12, ebonyLacquerMat, 0, 0, -0.44);
+    addDecorCyl(0.014, 0.014, 0.82, 6, px + 0.56, A_DECK_Y + 1.38, ps + 0.05, shipGoldMat, 0, 0, 0.12);
+    // 3 tapered ebony legs with brass casters + central brass pedal lyre
+    for (const [lx, ls] of [
+      [px - 0.68, ps + 1.02],
+      [px + 0.68, ps + 1.02],
+      [px - 0.16, ps - 1.36],
+    ]) {
+      addDecorCyl(0.068, 0.042, 0.66, 8, lx, A_DECK_Y + 0.37, ls, ebonyLacquerMat);
+      addDecorCyl(0.045, 0.045, 0.06, 8, lx, A_DECK_Y + 0.03, ls, shipGoldMat);
+    }
+    addDecorBox(0.32, 0.08, 0.14, px, A_DECK_Y + 0.12, ps + 0.66, ebonyLacquerMat);
+    for (const pdOff of [-0.09, 0, 0.09]) {
+      addDecorBox(0.03, 0.025, 0.14, px + pdOff, A_DECK_Y + 0.09, ps + 0.74, shipGoldMat);
+    }
+    // Keyboard bed, crisp ivory white keys & ebony black accidentals + music desk
+    addDecorBox(1.58, 0.1, 0.42, px, A_DECK_Y + 0.73, ps + 1.28, ebonyLacquerMat);
+    addDecorBox(1.42, 0.045, 0.24, px, A_DECK_Y + 0.795, ps + 1.35, porcelainMat);
+    for (let ki = 0; ki < 14; ki++) {
+      if (ki % 7 === 2 || ki % 7 === 6) continue;
+      addDecorBox(0.035, 0.032, 0.13, px - 0.62 + ki * 0.095, A_DECK_Y + 0.825, ps + 1.29, ebonyLacquerMat);
+    }
+    addDecorBox(0.62, 0.28, 0.025, px, A_DECK_Y + 1.12, ps + 1.02, linenClothMat, 0, -0.26);
+    // Tufted crimson-velvet ebony piano bench with 4 legs
+    addDecorBox(1.06, 0.08, 0.44, px, A_DECK_Y + 0.44, ps + 2.18, ebonyLacquerMat);
+    addDecorBox(1.0, 0.075, 0.38, px, A_DECK_Y + 0.51, ps + 2.18, mats.velvetCrimson);
+    for (const [bx, bz] of [
+      [-0.46, -0.16],
+      [0.46, -0.16],
+      [-0.46, 0.16],
+      [0.46, 0.16],
+    ]) {
+      addDecorCyl(0.028, 0.022, 0.42, 6, px + bx, A_DECK_Y + 0.21, ps + 2.18 + bz, ebonyLacquerMat);
+    }
+    addShipCol(-5.8, -3.4, -10.4, -6.2, A_DECK_Y - 0.1, A_DECK_Y + 1.6);
+    pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X - 4.6, A_DECK_Y + 0.65, TITANIC_CENTER_Z - 8.8, 0.95, 0.55, 1.3, 0, 0, 0, true);
+  }
 
   for (const [tx, ts] of [[4.8, -8.8]]) {
     const ped = new THREE.Mesh(tblPedGeo, interiorOakMat);
@@ -5973,17 +7054,44 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
     top.scale.set(0.84, 1, 0.84);
     top.position.set(tx, A_DECK_Y + 0.82, ts);
     const lamp = new THREE.Mesh(lampShadeGeo, shipWarmWindowMat);
-    lamp.position.set(tx, A_DECK_Y + 1.12, ts);
+    lamp.position.set(tx, A_DECK_Y + 1.18, ts);
     interiorGroup.add(ped, top, lamp);
+    addDecorCyl(0.1, 0.13, 0.04, 8, tx, A_DECK_Y + 0.91, ts, shipGoldMat);
+    addDecorCyl(0.022, 0.028, 0.22, 6, tx, A_DECK_Y + 1.03, ts, shipGoldMat);
+    // Silver tea service tray + open reading book + 3 Edwardian reading chairs
+    addDecorCyl(0.24, 0.22, 0.018, 10, tx - 0.36, A_DECK_Y + 0.9, ts + 0.24, silverwareMat);
+    addDecorCyl(0.075, 0.09, 0.18, 8, tx - 0.36, A_DECK_Y + 0.99, ts + 0.24, silverwareMat);
+    addDecorBox(0.26, 0.035, 0.34, tx + 0.42, A_DECK_Y + 0.91, ts - 0.2, emeraldShadeMat, -0.22);
+    for (const ang of [Math.PI * 0.2, Math.PI * 0.95, Math.PI * 1.65]) {
+      const cx = tx + Math.cos(ang) * 1.28;
+      const cs = ts + Math.sin(ang) * 1.28;
+      addEdwardianChair(cx, A_DECK_Y, cs, Math.atan2(Math.cos(ang), Math.sin(ang)));
+    }
     pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + tx, A_DECK_Y + 0.45, TITANIC_CENTER_Z + ts, 0.9, 0.45, 0.9, 0, 0, 0, true);
-    addShipCol(tx - 1.1, tx + 1.1, ts - 1.1, ts + 1.1, A_DECK_Y - 0.1, A_DECK_Y + 1.5);
+    addShipCol(tx - 1.2, tx + 1.2, ts - 1.2, ts + 1.2, A_DECK_Y - 0.1, A_DECK_Y + 1.5);
+  }
+  // Low Carved Mahogany Sheet-Music Credenza tucked cleanly beneath A-Deck starboard aft window (h = 0.82m, below 0.85m sill!)
+  {
+    const crX = 4.9;
+    const crS = -5.58;
+    addDecorBox(2.8, 0.78, 0.56, crX, A_DECK_Y + 0.39, crS, interiorOakMat);
+    addDecorBox(2.92, 0.05, 0.62, crX, A_DECK_Y + 0.805, crS, interiorTileFloorMat);
+    addBookRow(crX, A_DECK_Y + 0.44, crS, 2.4, -0.16, 17);
+    addBankersLamp(crX + 0.95, A_DECK_Y + 0.83, crS, 0);
+    addShipCol(crX - 1.5, crX + 1.5, crS - 0.38, -5.0, A_DECK_Y - 0.1, A_DECK_Y + 1.2);
+    pushBoxOccluder(interiorOccluders, false, TITANIC_CENTER_X + crX, A_DECK_Y + 0.42, TITANIC_CENTER_Z + crS, 1.45, 0.42, 0.3, 0, 0, 0, true);
+  }
+  // Potted palms framing A-Deck Grand Dome Staircase landing
+  for (const pxPalm of [-3.4, 3.4]) {
+    addPottedPalm(pxPalm, A_DECK_Y, -28.4, 0.9);
+    addShipCol(pxPalm - 0.36, pxPalm + 0.36, -28.76, -28.04, A_DECK_Y - 0.1, A_DECK_Y + 1.7);
   }
 
   // 5b) Command Bridge Lower Chart/Marconi Room (y = BOAT_DECK_Y) & Upper Wheelhouse + Wings (y = BRIDGE_Y)
   addIntMesh(interiorOakMat, 0, BOAT_DECK_Y + 0.018, -49.5, 13.7, 0.028, 8.7);
-  addIntMesh(shipCarpetMat, 0, BOAT_DECK_Y + 0.042, -47.4, 11.4, 0.016, 2.8);
+  addIntMesh(shipCarpetMat, 0, BOAT_DECK_Y + 0.04, -47.4, 11.4, 0.02, 2.8);
 
-  // North Atlantic Chart Table in Lower Chart Room (sx = 0, s = -52.6)
+  // North Atlantic Chart Table in Lower Chart Room (sx = 0, s = -52.6) with Brass Navigation Tools & Rolled Charts
   const chartTex = regTex(buildAtlanticChartTexture());
   const chartMapMat = regMat(
     new THREE.MeshStandardMaterial({
@@ -5996,25 +7104,57 @@ export function createTitanicHarborSystem(mats: MaterialLibrary): TitanicHarborS
   const chartTop = new THREE.Mesh(regGeo(new THREE.PlaneGeometry(2.25, 1.12)), chartMapMat);
   chartTop.rotation.x = -Math.PI * 0.5;
   chartTop.position.set(0, BOAT_DECK_Y + 0.975, -52.6);
-  const chartLamp = new THREE.Mesh(lampShadeGeo, shipGoldMat);
-  chartLamp.position.set(-0.85, BOAT_DECK_Y + 1.24, -52.95);
-  interiorGroup.add(chartTop, chartLamp);
+  interiorGroup.add(chartTop);
+  addBankersLamp(-0.92, BOAT_DECK_Y + 0.96, -52.95, 0.25);
+  // Brass parallel ruler, chart dividers, brass compass bowl & rolled North Atlantic charts
+  addDecorBox(0.46, 0.014, 0.06, 0.12, BOAT_DECK_Y + 0.985, -52.42, shipGoldMat, 0.34);
+  addDecorBox(0.46, 0.014, 0.06, 0.16, BOAT_DECK_Y + 0.985, -52.32, shipGoldMat, 0.34);
+  addDecorCyl(0.11, 0.12, 0.07, 10, 0.88, BOAT_DECK_Y + 0.995, -52.88, shipGoldMat);
+  addDecorCyl(0.085, 0.085, 0.02, 10, 0.88, BOAT_DECK_Y + 1.035, -52.88, porcelainMat);
+  addDecorCyl(0.042, 0.042, 0.72, 8, 0.96, BOAT_DECK_Y + 1.005, -52.28, linenClothMat, 0.2, 0, Math.PI * 0.5);
   addShipCol(-1.38, 1.38, -53.35, -51.85, BOAT_DECK_Y - 0.1, BOAT_DECK_Y + 1.5);
   pushBoxOccluder(interiorOccluders, true, TITANIC_CENTER_X, BOAT_DECK_Y + 0.48, TITANIC_CENTER_Z - 52.6, 1.28, 0.48, 0.68);
 
-  // Captain's Study Desk (Port: sx = -4.6, s = -51.8) & Marconi Wireless Telegraph Station (Starboard: sx = +4.6, s = -51.8)
+  // Captain's Study Desk (Port: sx = -4.6, s = -51.8) with Emerald Banker's Lamp, Ship's Logbook, Spyglass & Sculpted Chair
   addIntMesh(mats.mahoganyWood, -4.6, BOAT_DECK_Y + 0.46, -51.8, 1.75, 0.85, 0.95);
-  addIntMesh(shipGoldMat, -5.1, BOAT_DECK_Y + 1.08, -52.0, 0.24, 0.32, 0.24);
-  addIntMesh(mats.velvetCrimson, -4.6, BOAT_DECK_Y + 0.40, -50.85, 0.65, 0.72, 0.65);
+  addBankersLamp(-5.15, BOAT_DECK_Y + 0.885, -52.0, -0.2);
+  addDecorBox(0.44, 0.04, 0.32, -4.55, BOAT_DECK_Y + 0.905, -51.76, interiorOakMat, 0.06);
+  addDecorBox(0.38, 0.03, 0.27, -4.55, BOAT_DECK_Y + 0.93, -51.76, linenClothMat, 0.06);
+  // Brass Captain's spyglass telescope resting on the desk
+  addDecorCyl(0.032, 0.044, 0.48, 8, -4.02, BOAT_DECK_Y + 0.925, -51.92, shipGoldMat, 0.42, 0, Math.PI * 0.5);
+  addEdwardianChair(-4.6, BOAT_DECK_Y, -50.82, 0);
   addShipCol(-5.55, -3.65, -52.45, -50.45, BOAT_DECK_Y - 0.1, BOAT_DECK_Y + 1.5);
   pushBoxOccluder(interiorOccluders, true, TITANIC_CENTER_X - 4.6, BOAT_DECK_Y + 0.44, TITANIC_CENTER_Z - 51.8, 0.88, 0.44, 0.48);
 
+  // Marconi Wireless Telegraph Station (Starboard: sx = +4.6, s = -51.8) — Spark-Gap Coils, Morse Key & Glowing Valves!
   addIntMesh(interiorOakMat, 4.6, BOAT_DECK_Y + 0.46, -51.8, 1.85, 0.85, 0.95);
-  addIntMesh(shipGoldMat, 4.3, BOAT_DECK_Y + 1.05, -51.9, 0.45, 0.34, 0.32); // Brass Marconi tuner coil
-  addIntMesh(pierIronMat, 4.9, BOAT_DECK_Y + 1.08, -51.9, 0.34, 0.36, 0.24); // Radio valve console
-  addIntMesh(interiorOakMat, 4.6, BOAT_DECK_Y + 0.34, -50.9, 0.55, 0.60, 0.52); // Operator stool
+  // Twin copper/brass Marconi induction spark-gap coils
+  addDecorBox(0.56, 0.05, 0.36, 4.24, BOAT_DECK_Y + 0.91, -51.94, ebonyLacquerMat);
+  addDecorCyl(0.085, 0.085, 0.36, 10, 4.14, BOAT_DECK_Y + 1.08, -51.94, shipGoldMat, 0, 0, Math.PI * 0.5);
+  addDecorCyl(0.085, 0.085, 0.36, 10, 4.38, BOAT_DECK_Y + 1.08, -51.94, shipGoldMat, 0, 0, Math.PI * 0.5);
+  // Radio valve console with 3 glowing amber vacuum tubes
+  addDecorBox(0.46, 0.34, 0.24, 4.96, BOAT_DECK_Y + 1.055, -51.96, pierIronMat);
+  for (const vxOff of [-0.12, 0, 0.12]) {
+    addDecorCyl(0.028, 0.028, 0.11, 8, 4.96 + vxOff, BOAT_DECK_Y + 1.28, -51.96, shipWarmWindowMat);
+  }
+  // Brass Morse telegraph sending key on ebony plinth + wireless logbook
+  addDecorBox(0.14, 0.03, 0.22, 4.58, BOAT_DECK_Y + 0.9, -51.56, ebonyLacquerMat);
+  addDecorBox(0.03, 0.035, 0.18, 4.58, BOAT_DECK_Y + 0.935, -51.56, shipGoldMat);
+  addDecorCyl(0.032, 0.032, 0.025, 8, 4.58, BOAT_DECK_Y + 0.96, -51.49, ebonyLacquerMat);
+  addDecorBox(0.32, 0.025, 0.26, 4.16, BOAT_DECK_Y + 0.9, -51.55, linenClothMat, -0.14);
+  // Operator chair
+  addEdwardianChair(4.6, BOAT_DECK_Y, -50.86, 0);
   addShipCol(3.6, 5.6, -52.45, -50.5, BOAT_DECK_Y - 0.1, BOAT_DECK_Y + 1.5);
   pushBoxOccluder(interiorOccluders, true, TITANIC_CENTER_X + 4.6, BOAT_DECK_Y + 0.44, TITANIC_CENTER_Z - 51.8, 0.92, 0.44, 0.48);
+
+  // Bake all rich Edwardian interior furniture & decor into ultra-lean per-material meshes!
+  const bakedInteriorDecor = bakeGroupToParts(interiorDecorGroup, (g) => regGeo(g));
+  for (let i = 0; i < interiorDecorTmpGeos.length; i++) interiorDecorTmpGeos[i].dispose();
+  for (let i = 0; i < bakedInteriorDecor.length; i++) {
+    const m = new THREE.Mesh(bakedInteriorDecor[i].geo, bakedInteriorDecor[i].mat);
+    m.receiveShadow = true;
+    interiorGroup.add(m);
+  }
 
   // Upper Wheelhouse: Carved Ship's Helm Wheel (sx = 0, s = -53.5) with pedestal, hub, spokes & rim shadow volumes
   const helmGroup = new THREE.Group();

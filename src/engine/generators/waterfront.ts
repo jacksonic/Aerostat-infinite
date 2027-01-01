@@ -2174,29 +2174,31 @@ export function createWaterfrontGenerator(
       pushRainShelterBox(rainShelters, cx, cz, 0, hx, hz, hw * 0.5, hd * 0.5, 0.1, 7.4);
 
       // --- FANCY EDWARDIAN WHITE STAR FIRST-CLASS BOARDING CONCOURSE INTERIOR ---
-      // Polished veined marble floor + plush crimson carpet promenade cross-runners
-      addArchBox(hw - wt * 2 + 0.06, 0.064, hd - wt * 2 + 0.06, hx, INT_FLOOR_Y - 0.032, hz, mats.lobbyMarble, 10);
-      addArchBox(27.6, 0.016, 3.4, -10.5, INT_FLOOR_Y + 0.008, 4.0, mats.hotelCarpet, 6);
-      addArchBox(3.4, 0.016, 18.8, -11.5, INT_FLOOR_Y + 0.008, 6.0, mats.hotelCarpet, 6);
-      // Mahogany interior wainscoting & gilt plaster upper pilasters on North & West walls
-      addArchBox(hw - wt * 2 - 0.04, 1.45, 0.1, hx, INT_FLOOR_Y + 0.725, zMin + wt + 0.05, mats.mahoganyWood, 8);
-      addArchBox(0.1, 1.45, hd - wt * 2 - 0.04, xMin + wt + 0.05, INT_FLOOR_Y + 0.725, hz, mats.mahoganyWood, 8);
+      // Polished veined marble floor cleanly inset inside walls (3.2cm proud of sidewalk, zero wall/floor coplanars!)
+      addArchBox(hw - wt * 2 - 0.02, 0.064, hd - wt * 2 - 0.02, hx, INT_FLOOR_Y - 0.032, hz, mats.lobbyMarble, 8);
+      // Non-overlapping plush crimson carpet promenade runners (N-S arms butt cleanly against E-W runner -> ZERO crossing coplanar!)
+      addArchBox(27.6, 0.026, 3.4, -10.5, INT_FLOOR_Y + 0.012, 4.0, mats.hotelCarpet, 6);
+      addArchBox(3.4, 0.026, 5.68, -11.5, INT_FLOOR_Y + 0.012, -0.55, mats.hotelCarpet, 6); // North arm: z ∈ [-3.39, 2.29]
+      addArchBox(3.4, 0.026, 9.68, -11.5, INT_FLOOR_Y + 0.012, 10.55, mats.hotelCarpet, 6); // South arm: z ∈ [5.71, 15.39]
+      // Mahogany interior wainscoting & gilt plaster upper pilasters on North & West walls (trimmed at NW corner -> zero coplanar!)
+      addArchBox(hw - wt * 2 - 0.04, 1.45, 0.1, hx, INT_FLOOR_Y + 0.729, zMin + wt + 0.05, mats.mahoganyWood, 8);
+      addArchBox(0.1, 1.45, hd - wt * 2 - 0.16, xMin + wt + 0.05, INT_FLOOR_Y + 0.729, hz + 0.06, mats.mahoganyWood, 8);
       for (const pxPil of [-23.0, -17.0, -11.5, -6.0, 0.0]) {
         addArchBox(0.42, 5.4, 0.18, pxPil, INT_FLOOR_Y + 4.15, zMin + wt + 0.09, mats.hotelPlasterGilt, 8);
       }
-      // Coffered white-and-gilt transverse ceiling beams + 4 fluted interior columns
+      // Coffered white-and-gilt transverse ceiling beams (staggered 2cm at crossings -> zero coplanar!) + 4 fluted interior columns
       for (const bxCol of [-16.5, -6.5]) {
         for (const bzCol of [0.2, 8.2]) {
-          addArchBox(0.86, 0.42, 0.86, bxCol, INT_FLOOR_Y + 0.21, bzCol, mats.romanTravertine, 4);
+          addArchBox(0.86, 0.42, 0.86, bxCol, INT_FLOOR_Y + 0.214, bzCol, mats.romanTravertine, 4);
           addArchCyl(0.32, 0.36, 6.1, 12, bxCol, INT_FLOOR_Y + 3.46, bzCol, mats.limestone);
           addArchBox(0.84, 0.32, 0.84, bxCol, 6.86, bzCol, mats.agedBrass, 4);
           colliders.push(localBoxToWorldAABB(cx, cz, 0, bxCol, bzCol, 0.48, 0.48, 7.1, INT_FLOOR_Y));
           pushStaticBoxCaster(staticCasters, cx, cz, 0, bxCol, 3.6, bzCol, 0.72, 6.8, 0.72);
         }
-        addArchBox(0.46, 0.38, hd - wt * 2, bxCol, 6.85, hz, mats.hotelPlasterGilt, 12);
+        addArchBox(0.46, 0.38, hd - wt * 2 - 0.04, bxCol, 6.85, hz, mats.hotelPlasterGilt, 12);
       }
       for (const bzBeam of [0.2, 8.2]) {
-        addArchBox(hw - wt * 2, 0.38, 0.46, hx, 6.85, bzBeam, mats.hotelPlasterGilt, 12);
+        addArchBox(hw - wt * 2 - 0.04, 0.34, 0.46, hx, 6.87, bzBeam, mats.hotelPlasterGilt, 12);
       }
 
       // White Star Line First-Class Ticket & Purser Check-In Counter along North Wall (x ∈ [-21.5, -2.5], z = -5.2)
@@ -2436,7 +2438,7 @@ export function createWaterfrontGenerator(
 
         // Ground-floor interior ceiling slab (y = 5.94..6.20) + concrete floor (top = INT_FLOOR_Y)
         addWallPanel(b.w - 0.2, 0.26, b.d - 0.2, b.x, upperY0 - 0.26, b.z, mats.sootConcrete, 14, false);
-        addArchBox(b.w - wt * 2 + 0.06, 0.064, b.d - wt * 2 + 0.06, b.x, INT_FLOOR_Y - 0.032, b.z, mats.sootConcrete, 12);
+        addArchBox(b.w - wt * 2 - 0.02, 0.064, b.d - wt * 2 - 0.02, b.x, INT_FLOOR_Y - 0.032, b.z, mats.sootConcrete, 12);
         pushRainShelterBox(rainShelters, cx, cz, 0, b.x, b.z, b.w * 0.5, b.d * 0.5, 0.1, upperY0 + 0.2);
 
         // Exposed overhead steel ceiling trusses / rafters spanning the ground floor
@@ -2578,7 +2580,7 @@ export function createWaterfrontGenerator(
           // =================================================================
           // Yellow painted hangar safety lane striping dividing Passenger Lounge (West) & Maintenance/Cargo Bay (East)
           addArchBox(0.14, 0.014, 18.2, -14.8, INT_FLOOR_Y + 0.007, 6.2, mats.subwaySafetyYellow, 0);
-          addArchBox(9.2, 0.014, 0.14, -10.2, INT_FLOOR_Y + 0.007, 6.2, mats.subwaySafetyYellow, 0);
+          addArchBox(9.12, 0.014, 0.14, -10.16, INT_FLOOR_Y + 0.007, 6.2, mats.subwaySafetyYellow, 0);
 
           // Framed Hughes Aircraft Flight 1 Departure Board on North Wall (0..1 unit UVs!)
           addArchBox(5.9, 1.64, 0.12, -19.2, 3.65, zMin + wt + 0.1, coastIronMat, 4);
