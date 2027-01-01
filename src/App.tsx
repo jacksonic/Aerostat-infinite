@@ -15,7 +15,6 @@ import {
   AUTOSAVE_INTERVAL_MS,
   SavedLocation,
   buildLocationUrl,
-  clearLocationFromUrl,
   copyText,
   loadAutosave,
   readLocationFromUrl,
@@ -68,9 +67,17 @@ export default function App() {
   );
 
   // A shared location link takes priority over the local auto-save.
-  const [initialLocation] = useState<SavedLocation | null>(
-    () => readLocationFromUrl() ?? loadAutosave()
-  );
+  const [initialLocation] = useState<SavedLocation | null>(() => {
+    const fromUrl = readLocationFromUrl();
+    const fromSave = loadAutosave();
+    if (fromUrl) {
+      return {
+        ...fromUrl,
+        fidelityMode: fromUrl.fidelityMode ?? fromSave?.fidelityMode,
+      };
+    }
+    return fromSave;
+  });
 
   const [seed, setSeed] = useState<number>(initialLocation?.seed ?? 193408);
   const [entered, setEntered] = useState<boolean>(false);
@@ -78,6 +85,10 @@ export default function App() {
   const [muted, setMuted] = useState<boolean>(false);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [contextLost, setContextLost] = useState<boolean>(false);
+  const [qrVisible, setQrVisible] = useState<boolean>(false);
+  const [qrUrl, setQrUrl] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.href : ''
+  );
 
   const [telemetry, setTelemetry] = useState<ExplorerTelemetry>(INITIAL_TELEMETRY);
   const [activeDossier, setActiveDossier] = useState<DiscoveredEntry | null>(null);
@@ -148,8 +159,6 @@ export default function App() {
     if (initialLocation?.preset) engine.setAtmospherePreset(initialLocation.preset, true);
     if (initialLocation?.weatherMode) engine.setWeatherMode(initialLocation.weatherMode);
     if (initialLocation?.fidelityMode) engine.setFidelityMode(initialLocation.fidelityMode);
-    // The link has been consumed; later reloads resume from the auto-save.
-    clearLocationFromUrl();
 
     return () => {
       engine.dispose();
@@ -159,22 +168,58 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Silent auto-save of seed, location and atmosphere to localStorage.
+  // Silent auto-save of seed, location, view angle, weather, and world time
+  // to localStorage and the browser URL (updating the bottom-right QR code).
   const presetRef = useRef(preset);
   useEffect(() => {
     presetRef.current = preset;
   }, [preset]);
+  const enteredRef = useRef(entered);
+  useEffect(() => {
+    enteredRef.current = entered;
+  }, [entered]);
+
+  const syncCurrentLocationUrl = useCallback((): string | null => {
+    const engine = engineRef.current;
+    if (!engine) return null;
+    const url = buildLocationUrl(
+      engine.getSeed(),
+      engine.getPlayerPose(),
+      presetRef.current,
+      engine.getWeatherMode()
+    );
+    try {
+      window.history.replaceState(window.history.state, '', url);
+    } catch {
+      // Ignore history errors in restricted/sandboxed origins.
+    }
+    setQrUrl(url);
+    return url;
+  }, []);
+
   useEffect(() => {
     const save = () => {
       const engine = engineRef.current;
       if (!engine) return;
+      const currentSeed = engine.getSeed();
+      const pose = engine.getPlayerPose();
+      const weatherMode = engine.getWeatherMode();
       writeAutosave({
-        seed: engine.getSeed(),
-        pose: engine.getPlayerPose(),
+        seed: currentSeed,
+        pose,
         preset: presetRef.current,
-        weatherMode: engine.getWeatherMode(),
+        weatherMode,
         fidelityMode: engine.getFidelityMode(),
       });
+      if (enteredRef.current) {
+        const url = buildLocationUrl(currentSeed, pose, presetRef.current, weatherMode);
+        try {
+          window.history.replaceState(window.history.state, '', url);
+        } catch {
+          // Ignore history errors in restricted/sandboxed origins.
+        }
+        setQrUrl(url);
+      }
     };
     const timer = window.setInterval(save, AUTOSAVE_INTERVAL_MS);
     window.addEventListener('pagehide', save);
@@ -219,10 +264,12 @@ export default function App() {
 
   const handleEnter = () => {
     setEntered(true);
+    enteredRef.current = true;
     if (isTouchDevice || window.innerWidth < 768) {
       setDockCollapsed(true);
     }
     engineRef.current?.enterExploration(!isTouchDevice);
+    syncCurrentLocationUrl();
   };
 
   const handleToggleFlashlight = () => {
@@ -265,6 +312,7 @@ export default function App() {
 
   const handleChangePreset = (p: AtmospherePreset) => {
     setPreset(p);
+    presetRef.current = p;
     engineRef.current?.setAtmospherePreset(p);
   };
 
@@ -313,12 +361,20 @@ export default function App() {
   };
 
   const handleShareLocation = useCallback(async (): Promise<boolean> => {
-    const engine = engineRef.current;
-    if (!engine) return false;
-    const url = buildLocationUrl(engine.getSeed(), engine.getPlayerPose());
-    window.history.replaceState(window.history.state, '', url);
+    const url = syncCurrentLocationUrl();
+    if (!url) return false;
     return copyText(url);
-  }, []);
+  }, [syncCurrentLocationUrl]);
+
+  const handleToggleQr = useCallback(() => {
+    setQrVisible((prev) => {
+      const next = !prev;
+      if (next) {
+        syncCurrentLocationUrl();
+      }
+      return next;
+    });
+  }, [syncCurrentLocationUrl]);
 
   const handleTouchMove = useCallback((x: number, y: number) => {
     engineRef.current?.setTouchMove(x, y);
@@ -379,6 +435,8 @@ export default function App() {
           dockCollapsed={dockCollapsed}
           isTouchDevice={isTouchDevice}
           touchControlsVisible={touchControlsVisible}
+          qrVisible={qrVisible}
+          qrUrl={qrUrl}
           onToggleDock={() => setDockCollapsed((prev) => !prev)}
           onToggleTouchControls={() => setTouchControlsVisible((prev) => !prev)}
           onToggleFlashlight={handleToggleFlashlight}
@@ -400,6 +458,7 @@ export default function App() {
           onTeleportShip={handleTeleportShip}
           onNewSeed={handleNewRandomCity}
           onShareLocation={handleShareLocation}
+          onToggleQr={handleToggleQr}
           onLockPointer={() => engineRef.current?.requestPointerLock()}
           onTouchMove={handleTouchMove}
           onInspectHovered={handleInspectHovered}

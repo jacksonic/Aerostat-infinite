@@ -6486,12 +6486,13 @@ export class ExplorationEngine {
     this.subwayTrains.syncGreenYardSimulation(elapsed);
 
     let speed = 0;
+    let cameraYaw = this.yaw;
+    let cameraPitch = this.pitch;
     if (!this.isExploring) {
       // Gentle atmospheric title-screen vista slowly panning up toward hotel & Zeppelins
-      this.yaw = Math.sin(elapsed * 0.14) * 0.24;
-      this.pitch = 0.22 + Math.sin(elapsed * 0.18) * 0.07;
-      this.targetYaw = this.yaw;
-      this.targetPitch = this.pitch;
+      // without overwriting restored player yaw/pitch before entering exploration.
+      cameraYaw = Math.sin(elapsed * 0.14) * 0.24;
+      cameraPitch = 0.22 + Math.sin(elapsed * 0.18) * 0.07;
       this.camera.position.set(
         Math.sin(elapsed * 0.12) * 3.2,
         2.3,
@@ -6511,6 +6512,8 @@ export class ExplorationEngine {
       // Smooth damped camera look
       this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 18, delta);
       this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 18, delta);
+      cameraYaw = this.yaw;
+      cameraPitch = this.pitch;
 
       speed = this.resolveMovement(delta, elapsed);
 
@@ -6566,7 +6569,7 @@ export class ExplorationEngine {
       }
     }
 
-    _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+    _euler.set(cameraPitch, cameraYaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
     // Match gentle rigid-body rocking, centrifugal banking, lateral sway, and brake-slippage shudder when riding inside a rail vehicle

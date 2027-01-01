@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -20,6 +20,7 @@ import {
   Moon,
   MousePointerClick,
   Navigation,
+  QrCode,
   RefreshCw,
   Ship,
   Sparkles,
@@ -37,6 +38,7 @@ import {
   FidelityMode,
   isDaytimePreset,
 } from '../types/world';
+import { encodeQrCode, qrMatrixToSvgPath } from '../utils/qrCode';
 import { TouchControls } from './TouchControls';
 
 function isRidePromptActionable(prompt: string | null | undefined): boolean {
@@ -64,6 +66,8 @@ interface ExplorerHudProps {
   dockCollapsed: boolean;
   isTouchDevice: boolean;
   touchControlsVisible: boolean;
+  qrVisible: boolean;
+  qrUrl: string;
   onToggleDock: () => void;
   onToggleTouchControls: () => void;
   onToggleFlashlight: () => void;
@@ -85,6 +89,7 @@ interface ExplorerHudProps {
   onTeleportShip: () => void;
   onNewSeed: () => void;
   onShareLocation: () => Promise<boolean>;
+  onToggleQr: () => void;
   onLockPointer: () => void;
   onTouchMove: (x: number, y: number) => void;
   onInspectHovered: () => void;
@@ -101,6 +106,8 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   dockCollapsed,
   isTouchDevice,
   touchControlsVisible,
+  qrVisible,
+  qrUrl,
   onToggleDock,
   onToggleTouchControls,
   onToggleFlashlight,
@@ -122,6 +129,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onTeleportShip,
   onNewSeed,
   onShareLocation,
+  onToggleQr,
   onLockPointer,
   onTouchMove,
   onInspectHovered,
@@ -135,6 +143,19 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   const [shareState, setShareState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [activeVertDir, setActiveVertDir] = useState<-1 | 0 | 1>(0);
   const shareResetTimer = useRef<number | null>(null);
+  const qrSvg = useMemo(() => {
+    if (!qrVisible || !qrUrl) return null;
+    try {
+      const quietZone = 4;
+      const matrix = encodeQrCode(qrUrl, 'M');
+      return {
+        viewBoxSize: matrix.size + quietZone * 2,
+        path: qrMatrixToSvgPath(matrix, quietZone),
+      };
+    } catch {
+      return null;
+    }
+  }, [qrVisible, qrUrl]);
   useEffect(
     () => () => {
       if (shareResetTimer.current !== null) window.clearTimeout(shareResetTimer.current);
@@ -930,7 +951,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           <button
             type="button"
             onClick={handleShareClick}
-            title="Save your location and city seed to the URL and copy the link"
+            title="Save your location, view angle, weather, world time, and city seed to the URL and copy the link"
             className="min-h-[40px] inline-flex items-center gap-1.5 bg-[#171B24] px-3 py-1.5 text-xs font-medium text-[#C7BFB0] hover:text-[#F3ECE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {shareState === 'copied' ? (
@@ -946,8 +967,68 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
                   : 'Copy Link'}
             </span>
           </button>
+
+          {/* Bottom-Right QR Code Toggle */}
+          <button
+            type="button"
+            onClick={(e) => {
+              onToggleQr();
+              e.currentTarget.blur();
+            }}
+            aria-pressed={qrVisible}
+            title="Show or hide a bottom-right QR code for the current URL (updated on autosave)"
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              qrVisible
+                ? 'bg-[#C89B54] text-[#0B0D12]'
+                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+            }`}
+          >
+            <QrCode
+              className={`w-3.5 h-3.5 ${qrVisible ? 'text-[#0B0D12]' : 'text-[#C89B54]'}`}
+            />
+            <span>QR Code</span>
+          </button>
         </div>
       </div>
+
+      {/* Bottom-Right QR Code for Current URL (Updated on Autosave) */}
+      {qrVisible && qrSvg && (
+        <div
+          aria-label="QR code for current location URL"
+          className={`pointer-events-none fixed right-4 sm:right-6 z-20 select-none transition-[bottom] duration-200 ${
+            touchControlsVisible
+              ? telemetry.ridingTelescope
+                ? dockCollapsed
+                  ? 'bottom-44'
+                  : 'bottom-60 sm:bottom-56'
+                : hovered
+                  ? dockCollapsed
+                    ? 'bottom-28'
+                    : 'bottom-44 sm:bottom-40'
+                  : dockCollapsed
+                    ? 'bottom-12'
+                    : 'bottom-28 sm:bottom-24'
+              : dockCollapsed
+                ? 'bottom-4 sm:bottom-5'
+                : 'bottom-28 sm:bottom-24 min-[1720px]:bottom-5'
+          }`}
+        >
+          <div className="border border-[#C89B54]/45 bg-[#0B0D12]/92 p-2 shadow-2xl">
+            <div className="bg-white p-1">
+              <svg
+                viewBox={`0 0 ${qrSvg.viewBoxSize} ${qrSvg.viewBoxSize}`}
+                className="block w-28 h-28 sm:w-32 sm:h-32"
+                shapeRendering="crispEdges"
+                role="img"
+                aria-label="QR code linking to current city location, view angle, weather, and world time"
+              >
+                <rect width={qrSvg.viewBoxSize} height={qrSvg.viewBoxSize} fill="#FFFFFF" />
+                <path d={qrSvg.path} fill="#0B0D12" />
+              </svg>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };
