@@ -14,6 +14,7 @@ import {
 } from './shared';
 import { isGreenYardBlock } from './greenYardPath';
 import { getStraightMonorailBentUs, isNearMonorailColumnFoot } from './monorailPath';
+import { evalRiverBridgeDeckAt, evalRiverFieldAt, isRiverBlock } from './riverNetwork';
 import { isEWStreetOpen, isNSStreetOpen } from './streetcarNetwork';
 import { isPointInWestRailClearance } from './westRailNetwork';
 import { formatStreetAddress, generateHotelName, hashCoords, mulberry32 } from '../../utils/prng';
@@ -96,6 +97,61 @@ export function isTruckEWRoadOpen(seed: number, bx: number, sz: number): boolean
   return isEWStreetOpen(seed, bx, sz);
 }
 
+const ZERO_BRIDGE_BASE_Y = () => 0;
+
+function isPointInRiverOrBridge(wx: number, wz: number): boolean {
+  const rf = evalRiverFieldAt(wx, wz);
+  if (rf.inInfluence && rf.distFromCenter <= rf.halfWidth + rf.bankWidth) {
+    return true;
+  }
+  return evalRiverBridgeDeckAt(wx, wz, ZERO_BRIDGE_BASE_Y, 1.5).onBridge;
+}
+
+/**
+ * Returns true if a truck bay's parking spot, alley/gate mouth, or ±9m street turning envelope
+ * falls over the river channel, carved riverbanks, or a river bridge span/ramp.
+ */
+function isTruckBayBlockedByRiver(
+  parkX: number,
+  parkZ: number,
+  mouthX: number,
+  mouthZ: number,
+  streetAxis: 'NS' | 'EW',
+  streetIndex: number
+): boolean {
+  if (isPointInRiverOrBridge(parkX, parkZ) || isPointInRiverOrBridge(mouthX, mouthZ)) {
+    return true;
+  }
+  const streetX = streetAxis === 'NS' ? (streetIndex - 0.5) * GRID_STEP : mouthX;
+  const streetZ = streetAxis === 'EW' ? (streetIndex - 0.5) * GRID_STEP : mouthZ;
+  if (isPointInRiverOrBridge(streetX, streetZ)) return true;
+  if (streetAxis === 'EW') {
+    return (
+      isPointInRiverOrBridge(streetX - 9.0, streetZ) ||
+      isPointInRiverOrBridge(streetX + 9.0, streetZ)
+    );
+  }
+  return (
+    isPointInRiverOrBridge(streetX, streetZ - 9.0) ||
+    isPointInRiverOrBridge(streetX, streetZ + 9.0)
+  );
+}
+
+function isCarBayBlockedByRiver(
+  parkX: number,
+  parkZ: number,
+  approachX: number,
+  approachZ: number,
+  departX: number,
+  departZ: number
+): boolean {
+  return (
+    isPointInRiverOrBridge(parkX, parkZ) ||
+    isPointInRiverOrBridge(approachX, approachZ) ||
+    isPointInRiverOrBridge(departX, departZ)
+  );
+}
+
 /**
  * Deterministic delivery truck bay inside eligible storefront back alleys.
  * Returns null if neither alley mouth connects cleanly to an open street.
@@ -135,6 +191,9 @@ export function getStorefrontYardBay(
     if (!open) continue;
 
     const [parkX, parkZ] = localToWorldXZ(mouthSign * 13.0, 0, cx, cz, rotSteps);
+    if (isTruckBayBlockedByRiver(parkX, parkZ, mouthX, mouthZ, streetAxis, streetIndex)) {
+      continue;
+    }
     const fwdVec = localDirToWorld(-mouthSign, 0, 0, rotSteps);
 
     return {
@@ -191,7 +250,7 @@ function getMonorailFootLocalXZForBlock(
 
 /**
  * Deterministic delivery truck bay inside eligible waterfront dock yards (`bz === WATERFRONT_BZ`).
- * Excludes fenced yards and South subway stair cutouts while keeping clear of monorail A-frame legs.
+ * Excludes river mouth blocks, fenced yards, and South subway stair cutouts while keeping clear of monorail A-frame legs.
  */
 export function getDockYardBay(
   seed: number,
@@ -199,6 +258,8 @@ export function getDockYardBay(
   bz: number
 ): TruckYardBay | null {
   if (bz !== WATERFRONT_BZ) return null;
+  if (isRiverBlock(bx, bz)) return null;
+  if (classifyBlockKind(seed, bx, bz) !== 'waterfront') return null;
   if (getCityZone(bx, bz) !== 'downtown') return null;
 
   const cx = bx * GRID_STEP;
@@ -289,6 +350,11 @@ export function getDockYardBay(
       const bayX = xTries[xi];
       if (bayX - 2.75 < c.minX + 0.55 || bayX + 2.75 > c.maxX - 0.55) continue;
       if (!isBayXClearOfMono(bayX)) continue;
+      const parkX = cx + bayX;
+      const parkZ = cz - 17.5;
+      const mouthX = cx + bayX;
+      const mouthZ = cz - 29.0;
+      if (isTruckBayBlockedByRiver(parkX, parkZ, mouthX, mouthZ, 'EW', WATERFRONT_BZ)) continue;
       return {
         id: `dock:${bx},${bz}:${c.slotIdx}`,
         kind: 'dock_yard',
@@ -297,13 +363,13 @@ export function getDockYardBay(
         rotSteps: 0,
         yardSlotIdx: c.slotIdx,
         mouthSign: -1,
-        parkX: cx + bayX,
+        parkX,
         parkY: DOCK_YARD_TOP_Y,
-        parkZ: cz - 17.5,
+        parkZ,
         parkFwdX: 0,
         parkFwdZ: 1,
-        mouthX: cx + bayX,
-        mouthZ: cz - 29.0,
+        mouthX,
+        mouthZ,
         streetAxis: 'EW',
         streetIndex: WATERFRONT_BZ,
         entrySide: 1,
@@ -346,6 +412,7 @@ export function getFarmYardBay(
   const mouthZ = cz + 29.0;
 
   if (
+    isTruckBayBlockedByRiver(parkX, parkZ, mouthX, mouthZ, 'EW', streetIndex) ||
     isInsideOppositeUnionPlatform(mouthX, mouthZ, 2.8) ||
     isPointInWestRailClearance(parkX, parkZ, 2.8) ||
     isPointInWestRailClearance(mouthX, mouthZ, 2.8) ||
@@ -409,6 +476,7 @@ export function getVillageStoreYardBay(
   const mouthZ = cz - 29.0;
 
   if (
+    isTruckBayBlockedByRiver(parkX, parkZ, mouthX, mouthZ, 'EW', streetIndex) ||
     isInsideOppositeUnionPlatform(mouthX, mouthZ, 2.8) ||
     isPointInWestRailClearance(parkX, parkZ, 2.8) ||
     isPointInWestRailClearance(mouthX, mouthZ, 2.8) ||
@@ -452,6 +520,7 @@ export function getYardBayForBlock(
   bx: number,
   bz: number
 ): TruckYardBay | null {
+  if (isRiverBlock(bx, bz)) return null;
   if (bz === WATERFRONT_BZ) return getDockYardBay(seed, bx, bz);
   const kind = classifyBlockKind(seed, bx, bz);
   if (kind === 'storefront') return getStorefrontYardBay(seed, bx, bz);
@@ -597,8 +666,9 @@ export function getHotelCarBay(
   const [approachX, approachZ] = localToWorldXZ(19.5, laneLocalZ, cx, cz, rotSteps);
   const [departX, departZ] = localToWorldXZ(-4.2, laneLocalZ, cx, cz, rotSteps);
 
-  // Skip bays blocked by the Opposite Union streetcar platform or overlapping streetcar tracks at the curb
+  // Skip bays blocked by the Opposite Union streetcar platform, river/bridges, or overlapping streetcar tracks at the curb
   if (
+    isCarBayBlockedByRiver(parkX, parkZ, approachX, approachZ, departX, departZ) ||
     isInsideOppositeUnionPlatform(parkX, parkZ, 2.8) ||
     isInsideOppositeUnionPlatform(approachX, approachZ, 2.2) ||
     isInsideOppositeUnionPlatform(departX, departZ, 2.2)
@@ -672,6 +742,7 @@ export function getBrownstoneCarBays(
     const [exitCurbX, exitCurbZ] = localToWorldXZ(-0.5, 29.0, cx, cz, effRot);
 
     if (
+      isCarBayBlockedByRiver(parkX, parkZ, approachX, approachZ, departX, departZ) ||
       isInsideOppositeUnionPlatform(parkX, parkZ, 2.8) ||
       isInsideOppositeUnionPlatform(approachX, approachZ, 2.2) ||
       isInsideOppositeUnionPlatform(departX, departZ, 2.2)
@@ -815,6 +886,7 @@ export function getCountryHouseCarBays(
     const [departX, departZ] = localToWorldXZ(sp.departLocalX, laneLocalZ, cx, cz, sp.effRot);
 
     if (
+      isCarBayBlockedByRiver(parkX, parkZ, approachX, approachZ, departX, departZ) ||
       isInsideOppositeUnionPlatform(parkX, parkZ, 2.8) ||
       isInsideOppositeUnionPlatform(approachX, approachZ, 2.2) ||
       isInsideOppositeUnionPlatform(departX, departZ, 2.2)
