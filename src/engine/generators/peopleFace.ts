@@ -839,9 +839,9 @@ export function createSculptedMannequinHeadGeo(
   const lowPoly = mode === 'low';
   const midPoly = mode === 'mid';
   const lm = getFaceLandmarks(feminine);
-  const Nu = lowPoly ? 14 : midPoly ? 24 : 58;
-  const Nv = lowPoly ? 12 : midPoly ? 20 : 50;
-  const neckRows = lowPoly ? 3 : midPoly ? 5 : 12; // j=0 closed chest pole; j=1..neckRows spans yNorm in [-0.46, 0.00]
+  const Nu = lowPoly ? 10 : midPoly ? 16 : 38;
+  const Nv = lowPoly ? 8 : midPoly ? 14 : 34;
+  const neckRows = lowPoly ? 2 : midPoly ? 4 : 8; // j=0 closed chest pole; j=1..neckRows spans yNorm in [-0.46, 0.00]
 
   // Classical cranial half-dimensions
   const headH = lm.headH; // 0.216 fem, 0.226 masc
@@ -1443,7 +1443,7 @@ export function createPosedMannequinHeadGeo(
  * CCW outward winding for both left (+1) and right (-1) sides.
  */
 export function createSculptedEarGeo(side: 1 | -1): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1, 18, 14);
+  const geo = new THREE.SphereGeometry(1, 10, 8);
   const pos = geo.attributes.position;
 
   for (let i = 0; i < pos.count; i++) {
