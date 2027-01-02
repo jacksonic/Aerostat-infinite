@@ -5069,7 +5069,7 @@ export function createChatsworthComplexGenerator(
       key,
       bx,
       bz,
-      name: `${ROLE_DISPLAY_NAME[role]} (${formatStreetAddress(bx, bz)})`,
+      name: `${ROLE_DISPLAY_NAME[role]} (${formatStreetAddress(bx, bz).intersection})`,
       kind: 'chatsworth',
       group: blockGroup,
       surfaceGroup,
