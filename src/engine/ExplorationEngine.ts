@@ -467,6 +467,7 @@ export class ExplorationEngine {
   };
   private rainVehicleHasSecondary = false;
   private wireframeMode = false;
+  private peopleEnabled = true;
   private wireframeVerticalInput = 0;
   private perfMonitor = new PerformanceMonitor();
   private appliedFidelityLevel: FidelityLevel = 'high';
@@ -749,9 +750,11 @@ export class ExplorationEngine {
           .getIndustrialPierSystem()
           .appendDynamicShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
         ptr = this.scienceJeep.appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
-        ptr = this.city
-          .getPeopleShatterSystem()
-          .appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+        if (this.peopleEnabled) {
+          ptr = this.city
+            .getPeopleShatterSystem()
+            .appendShadowOccluders(cone, extrudeDist, bias, getBuffer, ptr);
+        }
       }
     }
     return ptr;
@@ -829,9 +832,11 @@ export class ExplorationEngine {
       getBuffer,
       ptr
     );
-    ptr = this.city
-      .getPeopleShatterSystem()
-      .appendDirectionalShadowOccluders(lightDir, extrudeDist, bias, cameraPos, getBuffer, ptr);
+    if (this.peopleEnabled) {
+      ptr = this.city
+        .getPeopleShatterSystem()
+        .appendDirectionalShadowOccluders(lightDir, extrudeDist, bias, cameraPos, getBuffer, ptr);
+    }
     return ptr;
   };
   private ridingTrain: {
@@ -2210,6 +2215,14 @@ export class ExplorationEngine {
     return this.wireframeMode;
   }
 
+  public togglePeopleRendering(): boolean {
+    this.peopleEnabled = !this.peopleEnabled;
+    this.city.getPeopleShatterSystem().setRenderEnabled(this.peopleEnabled);
+    this.audio.playFlashlightClick();
+    this.emitTelemetryNow();
+    return this.peopleEnabled;
+  }
+
   private getDefaultPixelRatio(): number {
     return this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
   }
@@ -2280,6 +2293,7 @@ export class ExplorationEngine {
     this.city = createCityGenerator(this.seed, this.mats, this.isSoftwareGl);
     this.city.setWaterShaderMode(this.waterShaderMode);
     this.city.setAtmosphereSun(this.sunAmount);
+    this.city.getPeopleShatterSystem().setRenderEnabled(this.peopleEnabled);
     this.perfMonitor.resetWarmup();
     this.scene.add(this.city.rootGroup);
     this.shadowVolumes.attachStaticCityRoot(this.city.shadowVolumeRoot);
@@ -6407,6 +6421,7 @@ export class ExplorationEngine {
       waterShaderMode: this.waterShaderMode,
       weatherMode: this.weatherMode,
       wireframeMode: this.wireframeMode,
+      peopleEnabled: this.peopleEnabled,
       fountainParticleScale: this.perfMonitor.getFountainParticleScale(),
       fps: Math.round(this.perfMonitor.getFps()),
       frameTimeMs: this.perfMonitor.getFrameTimeMs(),
@@ -7319,70 +7334,72 @@ export class ExplorationEngine {
     }
 
     const peopleShatter = this.city.getPeopleShatterSystem();
-    peopleShatter.group.visible = !insideHotel && !isolatedInBlueTunnel;
-    const canInteractWithPeople =
-      this.isExploring &&
-      !this.wireframeMode &&
-      !insideHotel &&
-      !isolatedInBlueTunnel &&
-      !this.ridingAirship &&
-      !this.ridingSpruceGoose &&
-      !this.ridingTelescope &&
-      !this.ridingTrain &&
-      !this.ridingStreetcar &&
-      !this.ridingWestRail &&
-      !this.ridingCableCar &&
-      !this.ridingIndustrialTrain &&
-      !this.ridingCar &&
-      !this.ridingTruck &&
-      !this.ridingJeep;
-    if (canInteractWithPeople) {
-      const impacts = peopleShatter.checkPlayerCollisions(
+    peopleShatter.group.visible = this.peopleEnabled && !insideHotel && !isolatedInBlueTunnel;
+    if (this.peopleEnabled) {
+      const canInteractWithPeople =
+        this.isExploring &&
+        !this.wireframeMode &&
+        !insideHotel &&
+        !isolatedInBlueTunnel &&
+        !this.ridingAirship &&
+        !this.ridingSpruceGoose &&
+        !this.ridingTelescope &&
+        !this.ridingTrain &&
+        !this.ridingStreetcar &&
+        !this.ridingWestRail &&
+        !this.ridingCableCar &&
+        !this.ridingIndustrialTrain &&
+        !this.ridingCar &&
+        !this.ridingTruck &&
+        !this.ridingJeep;
+      if (canInteractWithPeople) {
+        const impacts = peopleShatter.checkPlayerCollisions(
+          this.playerPos.x,
+          this.playerPos.y - 1.72,
+          this.playerPos.z,
+          this.velocity.x,
+          this.velocity.z
+        );
+        if (impacts.length > 0) {
+          const rightX = Math.cos(this.yaw);
+          const rightZ = -Math.sin(this.yaw);
+          for (let i = 0; i < impacts.length; i++) {
+            const ev = impacts[i];
+            const dx = ev.worldX - this.playerPos.x;
+            const dz = ev.worldZ - this.playerPos.z;
+            const horiz = Math.hypot(dx, dz);
+            const pan = horiz > 0.05 ? (dx * rightX + dz * rightZ) / horiz : 0;
+            this.audio.playMannequinShatter(ev.impactSpeed, pan);
+          }
+        }
+      }
+      const headTurns = peopleShatter.updateHeadTracking(
+        delta,
         this.playerPos.x,
         this.playerPos.y - 1.72,
         this.playerPos.z,
-        this.velocity.x,
-        this.velocity.z
+        canInteractWithPeople
       );
-      if (impacts.length > 0) {
+      if (headTurns.length > 0) {
         const rightX = Math.cos(this.yaw);
         const rightZ = -Math.sin(this.yaw);
-        for (let i = 0; i < impacts.length; i++) {
-          const ev = impacts[i];
+        const maxTurnRad = THREE.MathUtils.degToRad(15);
+        for (let i = 0; i < headTurns.length; i++) {
+          const ev = headTurns[i];
           const dx = ev.worldX - this.playerPos.x;
           const dz = ev.worldZ - this.playerPos.z;
           const horiz = Math.hypot(dx, dz);
           const pan = horiz > 0.05 ? (dx * rightX + dz * rightZ) / horiz : 0;
-          this.audio.playMannequinShatter(ev.impactSpeed, pan);
+          const distAtten = THREE.MathUtils.clamp(1.15 - ev.dist / 8.5, 0.28, 1.0);
+          const angleFactor = 0.65 + 0.35 * Math.min(1, ev.turnAngleRad / maxTurnRad);
+          this.audio.playMannequinHeadCreak(ev.durationSec, distAtten * angleFactor, pan);
         }
       }
+      const allowColdPersonLodBuild =
+        !this.city.didStreamHeavyWorkThisFrame() && !this.city.isBlueExitRamping();
+      peopleShatter.updateLod(this.camera.position.x, this.camera.position.z, allowColdPersonLodBuild);
+      peopleShatter.update(delta, this.city.getGroundHeightAt, this.city.getCollidersNear);
     }
-    const headTurns = peopleShatter.updateHeadTracking(
-      delta,
-      this.playerPos.x,
-      this.playerPos.y - 1.72,
-      this.playerPos.z,
-      canInteractWithPeople
-    );
-    if (headTurns.length > 0) {
-      const rightX = Math.cos(this.yaw);
-      const rightZ = -Math.sin(this.yaw);
-      const maxTurnRad = THREE.MathUtils.degToRad(15);
-      for (let i = 0; i < headTurns.length; i++) {
-        const ev = headTurns[i];
-        const dx = ev.worldX - this.playerPos.x;
-        const dz = ev.worldZ - this.playerPos.z;
-        const horiz = Math.hypot(dx, dz);
-        const pan = horiz > 0.05 ? (dx * rightX + dz * rightZ) / horiz : 0;
-        const distAtten = THREE.MathUtils.clamp(1.15 - ev.dist / 8.5, 0.28, 1.0);
-        const angleFactor = 0.65 + 0.35 * Math.min(1, ev.turnAngleRad / maxTurnRad);
-        this.audio.playMannequinHeadCreak(ev.durationSec, distAtten * angleFactor, pan);
-      }
-    }
-    const allowColdPersonLodBuild =
-      !this.city.didStreamHeavyWorkThisFrame() && !this.city.isBlueExitRamping();
-    peopleShatter.updateLod(this.camera.position.x, this.camera.position.z, allowColdPersonLodBuild);
-    peopleShatter.update(delta, this.city.getGroundHeightAt, this.city.getCollidersNear);
 
     const undergroundFactor = 1 - playerOpenAirFactor;
     const streetcarRumble = insideHotel ? 0 : streetcarStatus.rumbleIntensity;

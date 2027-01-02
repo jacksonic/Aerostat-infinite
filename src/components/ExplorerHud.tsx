@@ -25,6 +25,7 @@ import {
   Ship,
   Sun,
   TrainFront,
+  Users,
   Volume2,
   VolumeX,
   Waves,
@@ -74,6 +75,7 @@ interface ExplorerHudProps {
   onToggleWaterEffects: () => void;
   onCycleWeather: () => void;
   onToggleWireframe: () => void;
+  onTogglePeople: () => void;
   onWireframeVerticalChange: (dir: -1 | 0 | 1) => void;
   onToggleMute: () => void;
   onChangePreset: (p: AtmospherePreset) => void;
@@ -112,6 +114,7 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
   onToggleWaterEffects,
   onCycleWeather,
   onToggleWireframe,
+  onTogglePeople,
   onWireframeVerticalChange,
   onToggleMute,
   onChangePreset,
@@ -700,6 +703,29 @@ export const ExplorerHud: React.FC<ExplorerHudProps> = ({
           >
             <Grid3x3 className="w-3.5 h-3.5" />
             <span>Wireframe: {telemetry.wireframeMode ? 'On' : 'Off'}</span>
+          </button>
+
+          {/* People Rendering Toggle (Performance Debugging) */}
+          <button
+            type="button"
+            aria-pressed={telemetry.peopleEnabled}
+            onClick={(e) => {
+              onTogglePeople();
+              e.currentTarget.blur();
+            }}
+            title="Toggle people rendering and shadows (performance debugging)"
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              telemetry.peopleEnabled
+                ? 'bg-[#262C3B] text-[#F3ECE0] border border-[#C89B54]/45'
+                : 'bg-[#171B24] text-[#C7BFB0] hover:text-[#F3ECE0]'
+            }`}
+          >
+            <Users
+              className={`w-3.5 h-3.5 ${
+                telemetry.peopleEnabled ? 'text-[#C89B54]' : 'text-[#9A9284]'
+              }`}
+            />
+            <span>People: {telemetry.peopleEnabled ? 'On' : 'Off'}</span>
           </button>
 
           {/* Audio Toggle */}

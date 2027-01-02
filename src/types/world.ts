@@ -618,6 +618,7 @@ export interface ExplorerTelemetry {
   waterShaderMode: WaterShaderMode;
   weatherMode: WeatherMode;
   wireframeMode: boolean;
+  peopleEnabled: boolean;
   fountainParticleScale: number;
   fps: number;
   frameTimeMs: number;

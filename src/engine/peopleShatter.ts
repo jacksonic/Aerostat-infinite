@@ -108,6 +108,9 @@ export interface PeopleShatterSystem {
   registerPerson: (person: RegisteredStandingPerson) => void;
   unregisterBlock: (bx: number, bz: number) => void;
   setWireframe: (enabled: boolean) => void;
+  /** Enables or disables rendering, LOD updates, and shadow extrusion for all people. */
+  setRenderEnabled: (enabled: boolean) => void;
+  isRenderEnabled: () => boolean;
   /**
    * Switches standing people dynamically across 3 LOD tiers:
    * - LOD0 (high detail): < 0.5 city block (35 m, exit hysteresis 30 m)
@@ -201,6 +204,7 @@ export function createPeopleShatterSystem(
   const turnedInStillEntries = new Set<StandingPersonEntry>();
   let standingCount = 0;
   let wireframeOn = false;
+  let renderEnabled = true;
   let hasLastCam = false;
   let lastCamX = 0;
   let lastCamZ = 0;
@@ -475,6 +479,7 @@ export function createPeopleShatterSystem(
       headTurnedForCurrentStill: false,
     };
     applyLodVisibility(entry, initLod);
+    entry.group.visible = renderEnabled;
     list.push(entry);
     standingCount++;
   }
@@ -483,7 +488,7 @@ export function createPeopleShatterSystem(
     hasLastCam = true;
     lastCamX = camX;
     lastCamZ = camZ;
-    if (standingCount === 0) return;
+    if (!renderEnabled || standingCount === 0) return;
 
     _pendingLodUpgrades.length = 0;
 
@@ -605,6 +610,32 @@ export function createPeopleShatterSystem(
   function setWireframe(enabled: boolean): void {
     wireframeOn = enabled;
     mats.applyWireframeToObject(group, enabled);
+  }
+
+  function setRenderEnabled(enabled: boolean): void {
+    if (renderEnabled === enabled) return;
+    renderEnabled = enabled;
+    for (const list of peopleByBlock.values()) {
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
+        entry.group.visible = renderEnabled && !entry.shattered;
+      }
+    }
+    if (!renderEnabled) {
+      group.visible = false;
+      hasStillAnchor = false;
+      playerStillTime = 0;
+      if (turnedInStillEntries.size > 0) {
+        for (const e of turnedInStillEntries) {
+          e.headTurnedForCurrentStill = false;
+        }
+        turnedInStillEntries.clear();
+      }
+    }
+  }
+
+  function isRenderEnabled(): boolean {
+    return renderEnabled;
   }
 
   function updatePieceOccluderMatrix(piece: ShatteredPieceBody): void {
@@ -1106,7 +1137,7 @@ export function createPeopleShatterSystem(
   }
 
   function hasActiveCasters(): boolean {
-    return standingCount > 0 || clusters.length > 0;
+    return renderEnabled && (standingCount > 0 || clusters.length > 0);
   }
 
   const appendDirectionalShadowOccluders: DynamicTrainDirectionalOccluderAppender = (
@@ -1117,6 +1148,7 @@ export function createPeopleShatterSystem(
     getBuffer,
     ptr
   ) => {
+    if (!renderEnabled) return ptr;
     const camBx = Math.round(cameraPos.x / GRID_STEP);
     const camBz = Math.round(cameraPos.z / GRID_STEP);
 
@@ -1186,6 +1218,7 @@ export function createPeopleShatterSystem(
     getBuffer,
     ptr
   ) => {
+    if (!renderEnabled) return ptr;
     const midDist = Math.min(cone.range * 0.45, 48);
     const coneBx = Math.round((cone.origin.x + cone.direction.x * midDist) / GRID_STEP);
     const coneBz = Math.round((cone.origin.z + cone.direction.z * midDist) / GRID_STEP);
@@ -1410,6 +1443,8 @@ export function createPeopleShatterSystem(
     registerPerson,
     unregisterBlock,
     setWireframe,
+    setRenderEnabled,
+    isRenderEnabled,
     updateLod,
     updateHeadTracking,
     checkPlayerCollisions,

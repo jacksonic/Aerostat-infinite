@@ -35,6 +35,7 @@ const INITIAL_TELEMETRY: ExplorerTelemetry = {
   waterShaderMode: 'waves',
   weatherMode: 'clear',
   wireframeMode: false,
+  peopleEnabled: true,
   fountainParticleScale: 1,
   fps: 60,
   frameTimeMs: 16.7,
@@ -289,6 +290,10 @@ export default function App() {
     engineRef.current?.toggleWireframeMode();
   };
 
+  const handleTogglePeople = () => {
+    engineRef.current?.togglePeopleRendering();
+  };
+
   const handleWireframeVerticalChange = useCallback((dir: -1 | 0 | 1) => {
     engineRef.current?.setWireframeVerticalInput(dir);
   }, []);
@@ -433,6 +438,7 @@ export default function App() {
           onToggleWaterEffects={handleToggleWaterEffects}
           onCycleWeather={handleCycleWeather}
           onToggleWireframe={handleToggleWireframe}
+          onTogglePeople={handleTogglePeople}
           onWireframeVerticalChange={handleWireframeVerticalChange}
           onToggleMute={handleToggleMute}
           onChangePreset={handleChangePreset}
