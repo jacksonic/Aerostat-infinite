@@ -38,7 +38,7 @@ export interface RegisteredStandingPerson {
 interface StandingPersonEntry extends RegisteredStandingPerson {
   blockKey: string;
   shattered: boolean;
-  lodLevel: 0 | 1 | 2;
+  lodLevel: 0 | 1 | 2 | 3;
   midLodBuilt: boolean;
   highDetailBuilt: boolean;
   headTurnYaw: number;
@@ -112,10 +112,11 @@ export interface PeopleShatterSystem {
   setRenderEnabled: (enabled: boolean) => void;
   isRenderEnabled: () => boolean;
   /**
-   * Switches standing people dynamically across 3 LOD tiers:
-   * - LOD0 (high detail): < 0.5 city block (35 m, exit hysteresis 30 m)
-   * - LOD1 (half-block sculpted mid detail): 35 m – 70 m
-   * - LOD2 (full-block lightweight silhouette): >= 1 city block (70 m, exit hysteresis 62 m)
+   * Switches standing people dynamically across LOD tiers and 1-block culling:
+   * - LOD0 (high detail): < 10 m (exit hysteresis 8.5 m)
+   * - LOD1 (sculpted mid detail): 10 m – 30 m (exit hysteresis 26 m)
+   * - LOD2 (lightweight silhouette): 30 m – 1 city block (70 m, exit hysteresis 64 m)
+   * - Culled (hidden): > 1 city block (70 m)
    */
   updateLod: (camX: number, camZ: number, allowColdBuild?: boolean) => void;
   /**
@@ -161,8 +162,8 @@ const PERSON_HEIGHT = 1.78;
 const PLAYER_HEIGHT = 1.75;
 const GRAVITY = 9.81;
 const MAX_SHATTERED_CLUSTERS = 28;
-const STANDING_SHADOW_MAX_DIST_SQ = 108 * 108;
-const PIECE_SHADOW_MAX_DIST_SQ = 92 * 92;
+const STANDING_SHADOW_MAX_DIST_SQ = GRID_STEP * GRID_STEP;
+const PIECE_SHADOW_MAX_DIST_SQ = GRID_STEP * GRID_STEP;
 /** Distance and dwell thresholds for the eerie motionless-player mannequin head turn. */
 const HEAD_TURN_NEAR_DIST = 6.5;
 const HEAD_TURN_NEAR_DIST_SQ = HEAD_TURN_NEAR_DIST * HEAD_TURN_NEAR_DIST;
@@ -170,15 +171,18 @@ const HEAD_TURN_STILL_SECONDS = 5.0;
 const MAX_HEAD_TURN_RAD = THREE.MathUtils.degToRad(15);
 const MIN_HEAD_TURN_DELTA_RAD = THREE.MathUtils.degToRad(1.2);
 const PLAYER_STILL_ANCHOR_RADIUS_SQ = 0.12 * 0.12;
-/** Switch standing people to sculpted half-block LOD1 at 35 m (exit back to LOD0 inside 30 m). */
-const PERSON_LOD1_ENTER_DIST_SQ = (GRID_STEP * 0.5) * (GRID_STEP * 0.5);
-const PERSON_LOD1_EXIT_DIST_SQ = (GRID_STEP * 0.5 - 5) * (GRID_STEP * 0.5 - 5);
-/** Switch standing people to low-poly LOD2 at 1 city block (70 m); exit back inside 62 m. */
-const PERSON_LOD2_ENTER_DIST_SQ = GRID_STEP * GRID_STEP;
-const PERSON_LOD2_EXIT_DIST_SQ = (GRID_STEP - 8) * (GRID_STEP - 8);
+/** Switch standing people to sculpted mid-detail LOD1 at 10 m (exit back to LOD0 inside 8.5 m). */
+const PERSON_LOD1_ENTER_DIST_SQ = 10 * 10;
+const PERSON_LOD1_EXIT_DIST_SQ = 8.5 * 8.5;
+/** Switch standing people to low-poly LOD2 at 30 m (exit back to LOD1 inside 26 m). */
+const PERSON_LOD2_ENTER_DIST_SQ = 30 * 30;
+const PERSON_LOD2_EXIT_DIST_SQ = 26 * 26;
+/** Cull standing people completely past 1 city block (70 m); restore LOD2 inside 64 m. */
+const PERSON_CULL_ENTER_DIST_SQ = GRID_STEP * GRID_STEP;
+const PERSON_CULL_EXIT_DIST_SQ = (GRID_STEP - 6) * (GRID_STEP - 6);
 /** Pre-warm lazy LOD1 and LOD0 templates ahead of switch thresholds so upgrades are ready before arrival. */
-const PERSON_LOD1_PREWARM_DIST_SQ = (GRID_STEP + 18) * (GRID_STEP + 18);
-const PERSON_LOD0_PREWARM_DIST_SQ = (GRID_STEP * 0.5 + 14) * (GRID_STEP * 0.5 + 14);
+const PERSON_LOD1_PREWARM_DIST_SQ = 42 * 42;
+const PERSON_LOD0_PREWARM_DIST_SQ = 18 * 18;
 
 function makeBlockKey(bx: number, bz: number): string {
   return `${bx},${bz}`;
@@ -232,34 +236,30 @@ export function createPeopleShatterSystem(
     distSq: number;
   }> = [];
 
-  function applyLodVisibility(
-    target: {
-      highDetailGroup?: THREE.Group;
-      midLodGroup?: THREE.Group;
-      lodGroup?: THREE.Group;
-      highDetailBuilt?: boolean;
-      midLodBuilt?: boolean;
-    },
-    level: 0 | 1 | 2
-  ): void {
-    if (!target.highDetailGroup || !target.lodGroup) return;
-    const hasHigh = target.highDetailBuilt ?? target.highDetailGroup.children.length > 0;
+  function applyLodVisibility(entry: StandingPersonEntry, level: 0 | 1 | 2 | 3): void {
+    if (level === 3) {
+      entry.group.visible = false;
+      return;
+    }
+    entry.group.visible = renderEnabled && !entry.shattered;
+    if (!entry.highDetailGroup || !entry.lodGroup) return;
+    const hasHigh = entry.highDetailBuilt || entry.highDetailGroup.children.length > 0;
     const hasMid =
-      target.midLodGroup !== undefined &&
-      (target.midLodBuilt ?? target.midLodGroup.children.length > 0);
+      entry.midLodGroup !== undefined &&
+      (entry.midLodBuilt || entry.midLodGroup.children.length > 0);
     let effective: 0 | 1 | 2 = level;
     if (effective === 0 && !hasHigh) {
       effective = hasMid ? 1 : 2;
     } else if (effective === 1 && !hasMid) {
       effective = 2;
     }
-    if (target.midLodGroup) {
-      target.highDetailGroup.visible = effective === 0;
-      target.midLodGroup.visible = effective === 1;
-      target.lodGroup.visible = effective === 2;
+    if (entry.midLodGroup) {
+      entry.highDetailGroup.visible = effective === 0;
+      entry.midLodGroup.visible = effective === 1;
+      entry.lodGroup.visible = effective === 2;
     } else {
-      target.highDetailGroup.visible = effective !== 2;
-      target.lodGroup.visible = effective === 2;
+      entry.highDetailGroup.visible = effective !== 2;
+      entry.lodGroup.visible = effective === 2;
     }
   }
 
@@ -450,12 +450,14 @@ export function createPeopleShatterSystem(
     const highDetailBuilt = Boolean(
       person.highDetailGroup && person.highDetailGroup.children.length > 0
     );
-    let initLod: 0 | 1 | 2 = 2;
+    let initLod: 0 | 1 | 2 | 3 = 2;
     if (hasLastCam && person.highDetailGroup && person.lodGroup) {
       const dx = person.worldX - lastCamX;
       const dz = person.worldZ - lastCamZ;
       const distSq = dx * dx + dz * dz;
-      if (distSq > PERSON_LOD2_ENTER_DIST_SQ) {
+      if (distSq > PERSON_CULL_ENTER_DIST_SQ) {
+        initLod = 3;
+      } else if (distSq > PERSON_LOD2_ENTER_DIST_SQ) {
         initLod = 2;
       } else if (person.midLodGroup && distSq > PERSON_LOD1_ENTER_DIST_SQ) {
         initLod = 1;
@@ -479,7 +481,6 @@ export function createPeopleShatterSystem(
       headTurnedForCurrentStill: false,
     };
     applyLodVisibility(entry, initLod);
-    entry.group.visible = renderEnabled;
     list.push(entry);
     standingCount++;
   }
@@ -502,22 +503,38 @@ export function createPeopleShatterSystem(
         let nextLod = entry.lodLevel;
         if (entry.midLodGroup) {
           if (entry.lodLevel === 0) {
-            if (distSq > PERSON_LOD2_ENTER_DIST_SQ) nextLod = 2;
+            if (distSq > PERSON_CULL_ENTER_DIST_SQ) nextLod = 3;
+            else if (distSq > PERSON_LOD2_ENTER_DIST_SQ) nextLod = 2;
             else if (distSq > PERSON_LOD1_ENTER_DIST_SQ) nextLod = 1;
           } else if (entry.lodLevel === 1) {
-            if (distSq > PERSON_LOD2_ENTER_DIST_SQ) nextLod = 2;
+            if (distSq > PERSON_CULL_ENTER_DIST_SQ) nextLod = 3;
+            else if (distSq > PERSON_LOD2_ENTER_DIST_SQ) nextLod = 2;
             else if (distSq < PERSON_LOD1_EXIT_DIST_SQ) nextLod = 0;
+          } else if (entry.lodLevel === 2) {
+            if (distSq > PERSON_CULL_ENTER_DIST_SQ) nextLod = 3;
+            else if (distSq < PERSON_LOD1_EXIT_DIST_SQ) nextLod = 0;
+            else if (distSq < PERSON_LOD2_EXIT_DIST_SQ) nextLod = 1;
           } else {
             if (distSq < PERSON_LOD1_EXIT_DIST_SQ) nextLod = 0;
             else if (distSq < PERSON_LOD2_EXIT_DIST_SQ) nextLod = 1;
+            else if (distSq < PERSON_CULL_EXIT_DIST_SQ) nextLod = 2;
           }
         } else {
-          if (entry.lodLevel !== 2 && distSq > PERSON_LOD2_ENTER_DIST_SQ) nextLod = 2;
-          else if (entry.lodLevel === 2 && distSq < PERSON_LOD2_EXIT_DIST_SQ) nextLod = 0;
+          if (entry.lodLevel === 0) {
+            if (distSq > PERSON_CULL_ENTER_DIST_SQ) nextLod = 3;
+            else if (distSq > PERSON_LOD2_ENTER_DIST_SQ) nextLod = 2;
+          } else if (entry.lodLevel === 2) {
+            if (distSq > PERSON_CULL_ENTER_DIST_SQ) nextLod = 3;
+            else if (distSq < PERSON_LOD2_EXIT_DIST_SQ) nextLod = 0;
+          } else {
+            if (distSq < PERSON_LOD2_EXIT_DIST_SQ) nextLod = 0;
+            else if (distSq < PERSON_CULL_EXIT_DIST_SQ) nextLod = 2;
+          }
         }
 
         let upgradedNow = false;
         if (
+          nextLod !== 3 &&
           entry.midLodGroup &&
           !entry.midLodBuilt &&
           (nextLod === 1 || distSq < PERSON_LOD1_PREWARM_DIST_SQ)
@@ -530,6 +547,7 @@ export function createPeopleShatterSystem(
           }
         }
         if (
+          nextLod !== 3 &&
           !entry.highDetailBuilt &&
           (nextLod === 0 || distSq < PERSON_LOD0_PREWARM_DIST_SQ)
         ) {
@@ -618,7 +636,7 @@ export function createPeopleShatterSystem(
     for (const list of peopleByBlock.values()) {
       for (let i = 0; i < list.length; i++) {
         const entry = list[i];
-        entry.group.visible = renderEnabled && !entry.shattered;
+        entry.group.visible = renderEnabled && !entry.shattered && entry.lodLevel !== 3;
       }
     }
     if (!renderEnabled) {
@@ -1160,7 +1178,7 @@ export function createPeopleShatterSystem(
           if (!list) continue;
           for (let i = 0; i < list.length; i++) {
             const entry = list[i];
-            if (entry.shattered) continue;
+            if (entry.shattered || entry.lodLevel === 3) continue;
             const ddx = entry.worldX - cameraPos.x;
             const ddz = entry.worldZ - cameraPos.z;
             if (ddx * ddx + ddz * ddz > STANDING_SHADOW_MAX_DIST_SQ) continue;
@@ -1231,7 +1249,7 @@ export function createPeopleShatterSystem(
           if (!list) continue;
           for (let i = 0; i < list.length; i++) {
             const entry = list[i];
-            if (entry.shattered) continue;
+            if (entry.shattered || entry.lodLevel === 3) continue;
             if (!sphereIntersectsCone(entry.worldX, entry.worldY + 0.9, entry.worldZ, 1.15, cone)) {
               continue;
             }
