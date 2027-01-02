@@ -592,10 +592,10 @@ function buildSculptedPosedArmMeshes(
         0.03 * Math.cos(theta * 2) * gaussian(t, 0.14, 0.09) + // anterior & posterior deltoid fullness
         0.035 * Math.sin(theta) * gaussian(t, 0.35, 0.12); // anterior bicep peak
 
-  const radialSegs = lowDetail ? 6 : 8;
+  const radialSegs = lowDetail ? 5 : 6;
   if (splitT <= 0.02 || splitT >= 0.98 || upperMat === lowerMat) {
     const mat = splitT >= 0.98 ? upperMat : lowerMat;
-    const geo = loftClosedSplineTube(pts, lowDetail ? 6 : 13, radialSegs, armRadius, {
+    const geo = loftClosedSplineTube(pts, lowDetail ? 4 : 9, radialSegs, armRadius, {
       refNormal,
       targetEndNormal: handOutDir,
       twistStartU: 0.48,
@@ -606,7 +606,7 @@ function buildSculptedPosedArmMeshes(
     created.push(geo);
     parent.add(new THREE.Mesh(geo, mat));
   } else {
-    const upperGeo = loftClosedSplineTube(pts, lowDetail ? 4 : 7, radialSegs, armRadius, {
+    const upperGeo = loftClosedSplineTube(pts, lowDetail ? 3 : 5, radialSegs, armRadius, {
       refNormal,
       profileFn,
       tStart: 0,
@@ -614,7 +614,7 @@ function buildSculptedPosedArmMeshes(
       capBulgeStart: 0.38,
       capBulgeEnd: 0.12,
     });
-    const lowerGeo = loftClosedSplineTube(pts, lowDetail ? 4 : 7, radialSegs, (t) => {
+    const lowerGeo = loftClosedSplineTube(pts, lowDetail ? 3 : 5, radialSegs, (t) => {
       const [rx, rz] = armRadius(t);
       const shrink = cuffMat === upperMat ? 0.89 : 0.97;
       // Preserve exact wrist radius at t -> 1 so bare/gloved forearm locks 1:1 with hand collar
@@ -635,7 +635,7 @@ function buildSculptedPosedArmMeshes(
     parent.add(new THREE.Mesh(lowerGeo, lowerMat));
 
     if (cuffMat && !lowDetail) {
-      const cuffGeo = loftClosedSplineTube(pts, 2, 8, (t) => {
+      const cuffGeo = loftClosedSplineTube(pts, 1, 6, (t) => {
         const [rx, rz] = armRadius(t);
         const swell = 1.08 + 0.08 * Math.sin(((t - (splitT - 0.035)) / 0.07) * Math.PI);
         return [rx * swell, rz * swell];
@@ -653,7 +653,7 @@ function buildSculptedPosedArmMeshes(
 
   // Optional crisp white French shirt cuff peeking cleanly out of tailored men's sleeve onto wrist
   if (!lowDetail && isTailoredSleeve && cuffMat && upperMat === lowerMat) {
-    const cuffGeo = loftClosedSplineTube(pts, 2, 8, (t) => {
+    const cuffGeo = loftClosedSplineTube(pts, 1, 6, (t) => {
       const [rx, rz] = armRadius(t);
       return [rx * 0.88, rz * 0.88];
     }, {
@@ -741,7 +741,7 @@ function buildSculptedPosedLegMesh(
     : (t: number, theta: number) =>
         1.0 + Math.cos(theta * 2) * (-0.045 * smoothstep(0.15, 0.85, t));
 
-  const geo = loftClosedSplineTube(pts, lowDetail ? 6 : 12, lowDetail ? 6 : 8, legRadius, {
+  const geo = loftClosedSplineTube(pts, lowDetail ? 4 : 8, lowDetail ? 5 : 6, legRadius, {
     refNormal,
     profileFn,
     capBulgeStart: 0.25,
@@ -751,7 +751,7 @@ function buildSculptedPosedLegMesh(
   parent.add(new THREE.Mesh(geo, mat));
 
   if (trouserCuff && !lowDetail) {
-    const cuffGeo = loftClosedSplineTube(pts, 2, 8, (t) => {
+    const cuffGeo = loftClosedSplineTube(pts, 1, 6, (t) => {
       const [rx, rz] = legRadius(t);
       return [rx * 1.08, rz * 1.08];
     }, {
@@ -779,7 +779,7 @@ function buildSculptedPosedLegMesh(
     }
     const stripeGeo = loftClosedSplineTube(
       stripePts,
-      8,
+      6,
       4,
       () => [0.0032, 0.0085],
       { refNormal, capBulgeStart: 0.1, capBulgeEnd: 0.1 }
@@ -815,8 +815,8 @@ function createSculptedOrganicHandGeo(side: 1 | -1, scale = 1.0): THREE.BufferGe
   ];
   const palmGeo = loftClosedSplineTube(
     palmPts,
-    5,
-    8,
+    4,
+    6,
     (t) => {
       // Exact wrist oval matching arm end radius -> sculpted palm -> knuckle bridge
       const rx = THREE.MathUtils.lerp(0.0205, 0.0128, Math.pow(t, 0.78)) * s;
@@ -849,8 +849,8 @@ function createSculptedOrganicHandGeo(side: 1 | -1, scale = 1.0): THREE.BufferGe
   ];
   const thenarGeo = loftClosedSplineTube(
     thenarPts,
-    3,
-    5,
+    2,
+    4,
     (t) => {
       const env = 0.65 + 0.35 * Math.sin(t * Math.PI);
       return [0.0125 * env * s, 0.0155 * env * s];
@@ -888,8 +888,8 @@ function createSculptedOrganicHandGeo(side: 1 | -1, scale = 1.0): THREE.BufferGe
     );
     const fGeo = loftClosedSplineTube(
       [p0, p1, p2, p3],
+      3,
       4,
-      5,
       (t) => {
         // Subtle anatomical PIP & DIP knuckle joint swells + gentle distal fingertip pad
         const pip = gaussian(t, 0.42, 0.085) * 0.00095 * s;
@@ -912,8 +912,8 @@ function createSculptedOrganicHandGeo(side: 1 | -1, scale = 1.0): THREE.BufferGe
   ];
   const thumbGeo = loftClosedSplineTube(
     thumbPts,
+    3,
     4,
-    5,
     (t) => {
       const ip = gaussian(t, 0.58, 0.1) * 0.0008 * s;
       const r = THREE.MathUtils.lerp(0.0118, 0.0064, Math.pow(t, 0.82)) * s + ip;
@@ -958,8 +958,8 @@ function createSculptedShoeLastGeo(
   ];
   const lastGeo = loftClosedSplineTube(
     bodyPts,
-    lowDetail ? 5 : 8,
-    lowDetail ? 5 : 9,
+    lowDetail ? 4 : 6,
+    lowDetail ? 4 : 6,
     (t) => {
       const wScale = isFem ? 0.84 : kind === 'oxford' ? 0.98 : 1.1;
       const hScale = isFem ? 0.66 : kind === 'oxford' ? 0.95 : 1.12;
@@ -1000,8 +1000,8 @@ function createSculptedShoeLastGeo(
     ];
     const hGeo = loftClosedSplineTube(
       heelPts,
-      lowDetail ? 2 : 3,
-      lowDetail ? 5 : 6,
+      lowDetail ? 1 : 2,
+      lowDetail ? 4 : 5,
       (t) => {
         const topR = kind === 'heel' ? 0.017 : 0.022;
         const botR = kind === 'heel' ? 0.0085 : 0.015;
@@ -1024,8 +1024,8 @@ function createSculptedShoeLastGeo(
       ];
       const counterGeo = loftClosedSplineTube(
         counterPts,
-        5,
-        5,
+        4,
+        4,
         (t) => {
           const m = 0.55 + 0.45 * Math.sin(t * Math.PI);
           return [0.0055 * m, 0.014 * m];
@@ -1043,8 +1043,8 @@ function createSculptedShoeLastGeo(
     ];
     const hGeo = loftClosedSplineTube(
       heelPts,
-      lowDetail ? 1 : 2,
-      lowDetail ? 5 : 6,
+      1,
+      lowDetail ? 4 : 5,
       () => [kind === 'boot' ? 0.044 : 0.039, kind === 'boot' ? 0.044 : 0.038],
       { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.05, capBulgeEnd: 0.05 }
     );
@@ -1060,8 +1060,8 @@ function createSculptedShoeLastGeo(
       ];
       const laceGeo = loftClosedSplineTube(
         lacePts,
-        3,
-        5,
+        2,
+        4,
         (t) => [THREE.MathUtils.lerp(0.022, 0.014, t), THREE.MathUtils.lerp(0.011, 0.007, t)],
         { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.25, capBulgeEnd: 0.3 }
       );
@@ -1079,8 +1079,8 @@ function createSculptedShoeLastGeo(
     ];
     const soleGeo = loftClosedSplineTube(
       solePts,
-      3,
-      5,
+      2,
+      4,
       (t) => {
         const w = (isFem ? 0.032 : kind === 'boot' ? 0.048 : 0.042) * (1 - 0.55 * Math.pow(t, 1.8));
         return [w, kind === 'boot' ? 0.01 : 0.007];
@@ -1100,8 +1100,8 @@ function createSculptedShoeLastGeo(
     ];
     const shaftGeo = loftClosedSplineTube(
       shaftPts,
-      lowDetail ? 2 : 4,
-      lowDetail ? 5 : 7,
+      lowDetail ? 2 : 3,
+      lowDetail ? 4 : 5,
       (t) => {
         const collarRoll = gaussian(t, 0.95, 0.08) * 0.0045;
         return [
@@ -1135,8 +1135,8 @@ function createSculptedInstepGeo(kind: 'heel' | 'pump'): THREE.BufferGeometry {
   ];
   return loftClosedSplineTube(
     pts,
+    4,
     5,
-    7,
     (t) => {
       const rx = THREE.MathUtils.lerp(0.0255, 0.022, t) + gaussian(t, 0.52, 0.22) * 0.003;
       const rz = THREE.MathUtils.lerp(0.027, 0.0155, Math.pow(t, 0.85));
@@ -1159,7 +1159,7 @@ function createSculptedHairWithWavesGeo(
   const tmpGeos: THREE.BufferGeometry[] = [];
 
   // 1. Base contoured cranial hair shell (strictly clearing the sculpted face!)
-  const base = new THREE.SphereGeometry(1, lowDetail ? 10 : 16, lowDetail ? 7 : 12);
+  const base = new THREE.SphereGeometry(1, lowDetail ? 8 : 12, lowDetail ? 5 : 8);
   const pos = base.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const ux = pos.getX(i);
@@ -1231,7 +1231,7 @@ function createSculptedHairWithWavesGeo(
 
   if (lowDetail) {
     if (style === 'bun') {
-      const bunBall = new THREE.SphereGeometry(0.044, 6, 5);
+      const bunBall = new THREE.SphereGeometry(0.044, 5, 4);
       bunBall.scale(1.05, 0.92, 0.88);
       tmpGeos.push(bunBall);
       const bunMesh = new THREE.Mesh(bunBall, mat);
@@ -1248,8 +1248,8 @@ function createSculptedHairWithWavesGeo(
   const addLock = (pts: THREE.Vector3[], rxMax: number, rzMax: number, segs = 6) => {
     const lockGeo = loftClosedSplineTube(
       pts,
-      Math.max(4, Math.round(segs * 0.72)),
-      5,
+      Math.max(3, Math.round(segs * 0.55)),
+      4,
       (t) => {
         const env = Math.sin(t * Math.PI);
         const w = 0.25 + 0.75 * Math.pow(env, 0.65);
@@ -1379,8 +1379,8 @@ function createSculptedFeminineBodiceGeo(
   bustR: number,
   shoulderR: number,
   sweetheartCut = false,
-  segsR = 20,
-  segsH = 13
+  segsR = 14,
+  segsH = 9
 ): THREE.BufferGeometry {
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
@@ -1489,8 +1489,8 @@ function createSculptedDecolletageGeo(
   yBot: number,
   yTop: number,
   shoulderR: number,
-  segsR = 18,
-  segsH = 9
+  segsR = 13,
+  segsH = 6
 ): THREE.BufferGeometry {
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
@@ -1582,8 +1582,8 @@ function createSculptedSkirtGeo(
   pleats: number,
   pleatDepth: number,
   hipT = 0.78,
-  segsR = 20,
-  segsH = 10
+  segsR = 15,
+  segsH = 7
 ): THREE.BufferGeometry {
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
@@ -1644,8 +1644,8 @@ function createSculptedMensTorsoGeo(
   chestRx: number,
   isOvercoat: boolean,
   isTuxedo = false,
-  segsR = 20,
-  segsH = 13
+  segsR = 14,
+  segsH = 9
 ): THREE.BufferGeometry {
   const geo = new THREE.CylinderGeometry(1, 1, yTop - yBot, segsR, segsH, false);
   geo.translate(0, (yTop + yBot) * 0.5, 0);
@@ -1763,7 +1763,7 @@ function createSculptedMensTorsoGeo(
  * Features natural hip taper matching the torso waist, rounded posterior gluteal contour, tailored
  * flat front rise, and an arched saddle/crotch bridging seamlessly into both upper trouser legs.
  */
-function createSculptedMensPelvisGeo(segsR = 14, segsH = 6): THREE.BufferGeometry {
+function createSculptedMensPelvisGeo(segsR = 10, segsH = 4): THREE.BufferGeometry {
   const h = 0.24;
   const geo = new THREE.CylinderGeometry(1, 1, h, segsR, segsH, false);
   geo.translate(0, 0.005, 0); // local y in [-0.115, +0.125]
@@ -1830,7 +1830,7 @@ function createBodyHuggingBandGeo(
   bandH: number,
   thickness: number
 ): THREE.BufferGeometry {
-  const geo = new THREE.TorusGeometry(1, 1, 5, 16);
+  const geo = new THREE.TorusGeometry(1, 0.5, 4, 12);
   geo.rotateX(Math.PI / 2);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -1840,11 +1840,12 @@ function createBodyHuggingBandGeo(
     const r = Math.hypot(px, pz) || 1;
     const ux = px / r;
     const uz = pz / r;
-    // Distance from major unit circle ring (in [-1, +1])
-    const dr = r - 1;
+    // Normalized radial & vertical offsets from major unit ring (in [-1, +1])
+    const dr = (r - 1) * 2;
+    const pyNorm = py * 2;
     // Flatten outer/inner face slightly into a crisp tailored strap cross-section
     const flatR = Math.sign(dr) * Math.pow(Math.abs(dr), 0.72) * thickness;
-    const flatY = Math.sign(py) * Math.pow(Math.abs(py), 0.72) * (bandH * 0.5);
+    const flatY = Math.sign(pyNorm) * Math.pow(Math.abs(pyNorm), 0.72) * (bandH * 0.5);
     pos.setXYZ(i, ux * (rx + flatR), flatY, uz * (rz + flatR));
   }
   geo.computeVertexNormals();
@@ -1879,7 +1880,7 @@ function createCurvedChestPanelGeo(
 
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: thickness,
-    curveSegments: 4,
+    curveSegments: 2,
     bevelEnabled: true,
     bevelThickness: 0.0035,
     bevelSize: 0.0035,
@@ -1914,7 +1915,7 @@ function createDrapedPearlNecklaceGeo(
 ): THREE.BufferGeometry {
   const g = new THREE.Group();
   const mat = new THREE.MeshBasicMaterial();
-  const beadGeo = new THREE.SphereGeometry(beadR, 5, 4);
+  const beadGeo = new THREE.SphereGeometry(beadR, 4, 3);
   for (let i = 0; i < beadCount; i++) {
     const a = (i / beadCount) * Math.PI * 2; // 0 = front center (+Z), PI = back nape (-Z)
     const frontFactor = 0.5 + 0.5 * Math.cos(a); // 1 at front, 0 at back
@@ -1958,7 +1959,7 @@ function createExtrudedLapelGeo(side: 1 | -1, isPeak: boolean): THREE.BufferGeom
 
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: 0.012,
-    curveSegments: 3,
+    curveSegments: 2,
     bevelEnabled: true,
     bevelThickness: 0.004,
     bevelSize: 0.0035,
@@ -1995,7 +1996,7 @@ function createSculptedBowTieGeo(): THREE.BufferGeometry {
   shape.quadraticCurveTo(-0.057, 0, -0.05, 0.02);
   const wingGeo = new THREE.ExtrudeGeometry(shape, {
     depth: 0.01,
-    curveSegments: 3,
+    curveSegments: 2,
     bevelEnabled: true,
     bevelThickness: 0.0038,
     bevelSize: 0.0028,
@@ -2042,7 +2043,7 @@ function createSculptedNecktieGeo(): THREE.BufferGeometry {
 
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: 0.008,
-    curveSegments: 3,
+    curveSegments: 2,
     bevelEnabled: true,
     bevelThickness: 0.003,
     bevelSize: 0.0025,
@@ -2073,8 +2074,8 @@ function createSculptedCollarGeo(feminine: boolean): THREE.BufferGeometry {
   }
   return loftClosedSplineTube(
     pts,
-    10,
-    5,
+    7,
+    4,
     (t) => {
       const tip = Math.sin(t * Math.PI);
       return [0.0085 + 0.0055 * tip, 0.02 + 0.007 * tip];
@@ -2102,8 +2103,8 @@ function createWingTipCollarGeo(): THREE.BufferGeometry {
   }
   const bandGeo = loftClosedSplineTube(
     bandPts,
-    10,
-    5,
+    7,
+    4,
     () => [0.0065, 0.022],
     { refNormal: new THREE.Vector3(0, 1, 0), capBulgeStart: 0.2, capBulgeEnd: 0.2 }
   );
@@ -2121,7 +2122,7 @@ function createWingTipCollarGeo(): THREE.BufferGeometry {
     wing.closePath();
     const wGeo = new THREE.ExtrudeGeometry(wing, {
       depth: 0.004,
-      curveSegments: 2,
+      curveSegments: 1,
       bevelEnabled: true,
       bevelThickness: 0.0018,
       bevelSize: 0.0015,
@@ -2155,8 +2156,8 @@ function createTuxedoSatinCollarRollGeo(): THREE.BufferGeometry {
   }
   return loftClosedSplineTube(
     pts,
-    10,
-    5,
+    7,
+    4,
     (t) => {
       const m = 0.68 + 0.32 * Math.sin(t * Math.PI);
       return [0.0095 * m, 0.02 * m];
@@ -2170,8 +2171,8 @@ function createTuxedoSatinCollarRollGeo(): THREE.BufferGeometry {
  * tuxedo satin peak lapels, curved seamlessly around the sternum and upper chest.
  */
 function createTuxedoShirtFrontGeo(): THREE.BufferGeometry {
-  const Nu = 12;
-  const Nv = 6;
+  const Nu = 8;
+  const Nv = 4;
   const thickness = 0.012;
   const cols = Nu + 1;
   const faceVerts = cols * (Nv + 1);
@@ -2251,8 +2252,8 @@ function createTuxedoShirtFrontGeo(): THREE.BufferGeometry {
  * Sculpted 4-pleat silk satin cummerbund wrapping snugly around the gentleman's tuxedo waist.
  */
 function createPleatedCummerbundGeo(): THREE.BufferGeometry {
-  const segsR = 16;
-  const segsH = 7;
+  const segsR = 12;
+  const segsH = 5;
   const h = 0.088;
   const geo = new THREE.CylinderGeometry(1, 1, h, segsR, segsH, false);
   const pos = geo.attributes.position;
@@ -2300,7 +2301,7 @@ function createEveningWaistcoatGeo(): THREE.BufferGeometry {
 
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: 0.012,
-    curveSegments: 3,
+    curveSegments: 2,
     bevelEnabled: true,
     bevelThickness: 0.0035,
     bevelSize: 0.003,
@@ -2333,7 +2334,7 @@ function createFoldedPocketSquareGeo(): THREE.BufferGeometry {
   shape.closePath();
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: 0.005,
-    curveSegments: 2,
+    curveSegments: 1,
     bevelEnabled: true,
     bevelThickness: 0.0015,
     bevelSize: 0.0015,
@@ -2347,8 +2348,8 @@ function createFoldedPocketSquareGeo(): THREE.BufferGeometry {
 function createBoutonniereGeo(): THREE.BufferGeometry {
   const g = new THREE.Group();
   const mat = new THREE.MeshBasicMaterial();
-  const budGeo = new THREE.SphereGeometry(0.0095, 8, 6);
-  const petalGeo = new THREE.SphereGeometry(0.0075, 7, 5);
+  const budGeo = new THREE.SphereGeometry(0.0095, 5, 4);
+  const petalGeo = new THREE.SphereGeometry(0.0075, 5, 3);
   petalGeo.scale(1.15, 0.9, 0.65);
 
   const bud = new THREE.Mesh(budGeo, mat);
@@ -2378,8 +2379,8 @@ function createSculptedCountryApronGeo(): THREE.BufferGeometry {
   const tmpGeos: THREE.BufferGeometry[] = [];
 
   // 1. Solid thin curved pleated apron cloth wrapping front half of skirt (y = 0.34..0.99)
-  const Nu = 12;
-  const Nv = 5;
+  const Nu = 8;
+  const Nv = 4;
   const thickness = 0.008;
   const cols = Nu + 1;
   const rows = Nv + 1;
@@ -2483,7 +2484,7 @@ function createSculptedCountryApronGeo(): THREE.BufferGeometry {
   g.add(new THREE.Mesh(clothGeo, mat));
 
   // 2. Waist sash & sculpted back bow + curved fluttering tie tails
-  const bandGeo = new THREE.TorusGeometry(0.132, 0.015, 5, 14);
+  const bandGeo = new THREE.TorusGeometry(0.132, 0.015, 4, 10);
   bandGeo.rotateX(Math.PI / 2);
   bandGeo.scale(1.04, 1.0, 0.78);
   const band = new THREE.Mesh(bandGeo, mat);
@@ -2502,8 +2503,8 @@ function createSculptedCountryApronGeo(): THREE.BufferGeometry {
     ];
     const loopGeo = loftClosedSplineTube(
       loopPts,
-      7,
       5,
+      4,
       (t) => {
         const taper = 0.55 + 0.45 * Math.sin(t * Math.PI);
         return [0.006 * taper, 0.011 * taper];
@@ -2525,8 +2526,8 @@ function createSculptedCountryApronGeo(): THREE.BufferGeometry {
     ];
     const tailGeo = loftClosedSplineTube(
       tailPts,
+      3,
       4,
-      5,
       (t) => [0.006, THREE.MathUtils.lerp(0.016, 0.024, t)],
       { refNormal: new THREE.Vector3(0, 0, 1), capBulgeStart: 0.1, capBulgeEnd: 0.15 }
     );
@@ -2558,8 +2559,8 @@ function createSculptedFurStoleGeo(): THREE.BufferGeometry {
   ];
   return loftClosedSplineTube(
     pts,
-    14,
-    7,
+    10,
+    5,
     (t) => {
       const endTaper = smoothstep(0, 0.14, t) * smoothstep(1.0, 0.86, t);
       const r = 0.022 + 0.036 * Math.pow(endTaper, 0.65);
@@ -2592,7 +2593,7 @@ function createSculptedOverallBibGeo(): THREE.BufferGeometry {
   bibShape.closePath();
   const bibGeo = new THREE.ExtrudeGeometry(bibShape, {
     depth: 0.016,
-    curveSegments: 2,
+    curveSegments: 1,
     bevelEnabled: true,
     bevelThickness: 0.004,
     bevelSize: 0.004,
@@ -2622,8 +2623,8 @@ function createSculptedOverallBibGeo(): THREE.BufferGeometry {
     ];
     const strapGeo = loftClosedSplineTube(
       strapPts,
-      7,
       5,
+      4,
       () => [0.02, 0.008],
       { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.1, capBulgeEnd: 0.1 }
     );
@@ -2632,7 +2633,7 @@ function createSculptedOverallBibGeo(): THREE.BufferGeometry {
   }
 
   // Waistband
-  const waistGeo = new THREE.TorusGeometry(0.168, 0.017, 5, 14);
+  const waistGeo = new THREE.TorusGeometry(0.168, 0.017, 4, 10);
   waistGeo.rotateX(Math.PI / 2);
   waistGeo.scale(1.03, 1.0, 0.75);
   const wb = new THREE.Mesh(waistGeo, mat);
@@ -2663,7 +2664,7 @@ function createRoundedBagGeo(w: number, h: number, d: number, r = 0.022): THREE.
   shape.quadraticCurveTo(-hw, -hh, -hw + cr, -hh);
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: Math.max(0.008, d - cr * 0.6),
-    curveSegments: 2,
+    curveSegments: 1,
     bevelEnabled: true,
     bevelThickness: cr * 0.35,
     bevelSize: cr * 0.25,
@@ -2680,7 +2681,7 @@ function createRoundedBagGeo(w: number, h: number, d: number, r = 0.022): THREE.
  */
 function createSculptedTopHatCrownGeo(): THREE.BufferGeometry {
   const h = 0.16;
-  const geo = new THREE.CylinderGeometry(1, 1, h, 16, 6, false);
+  const geo = new THREE.CylinderGeometry(1, 1, h, 12, 4, false);
   geo.translate(0, h * 0.5, 0);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -2704,7 +2705,7 @@ function createSculptedTopHatCrownGeo(): THREE.BufferGeometry {
 
 /** Sculpted pinched-crown 1930s Fedora / Homburg crown geometry (snug oval cranial fit). */
 function createPinchedHatCrownGeo(pinched: boolean): THREE.BufferGeometry {
-  const geo = new THREE.CylinderGeometry(0.088, 0.098, 0.122, 14, 5, false);
+  const geo = new THREE.CylinderGeometry(0.088, 0.098, 0.122, 11, 4, false);
   geo.translate(0, 0.061, 0);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -2737,7 +2738,7 @@ function createSculptedHatBrimGeo(
   sideCurl: number,
   waveAmp = 0
 ): THREE.BufferGeometry {
-  const geo = new THREE.CylinderGeometry(outerR, outerR, 0.011, 16, 2, false);
+  const geo = new THREE.CylinderGeometry(outerR, outerR, 0.011, 12, 1, false);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
@@ -2763,7 +2764,7 @@ function createSculptedHatBrimGeo(
 
 /** Sculpted soft draped wool beret (organic asymmetric folded puff). */
 function createSculptedBeretGeo(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(0.132, 13, 8);
+  const geo = new THREE.SphereGeometry(0.132, 10, 6);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
@@ -2786,7 +2787,7 @@ function createSculptedBeretGeo(): THREE.BufferGeometry {
 
 /** Sculpted 1930s riveted Machine Age steel/bakelite safety hard hat with central crown rib & curved safety brim. */
 function createSculptedHardHatGeo(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(0.114, 16, 10);
+  const geo = new THREE.SphereGeometry(0.114, 12, 7);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
@@ -2826,7 +2827,7 @@ function createSculptedHardHatGeo(): THREE.BufferGeometry {
 
 /** Sculpted dockworker/boilermaker ribbed knit watch cap with rolled folded cuff band. */
 function createSculptedWatchCapGeo(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(0.104, 15, 9);
+  const geo = new THREE.SphereGeometry(0.104, 11, 6);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i) * 0.96;
@@ -2854,7 +2855,7 @@ function createSculptedWatchCapGeo(): THREE.BufferGeometry {
 
 /** Sculpted 1930s factory woman's knotted head-kerchief / bandana wrapping the crown. */
 function createSculptedKerchiefWrapGeo(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(0.106, 14, 9);
+  const geo = new THREE.SphereGeometry(0.106, 11, 6);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i) * 0.97;
@@ -2884,7 +2885,7 @@ function createSculptedFoundryApronGeo(feminine: boolean): THREE.BufferGeometry 
   const yBot = feminine ? 0.56 : 0.54;
   const yTop = feminine ? 1.3 : 1.36;
   const h = yTop - yBot;
-  const geo = new THREE.CylinderGeometry(1, 1, h, 14, 9, false);
+  const geo = new THREE.CylinderGeometry(1, 1, h, 10, 6, false);
   geo.translate(0, yBot + h * 0.5, 0);
   const pos = geo.attributes.position;
 
@@ -2933,8 +2934,8 @@ function createSculptedWrenchGeo(): THREE.BufferGeometry {
       new THREE.Vector3(0, -0.33, 0.014),
       new THREE.Vector3(0, -0.37, 0.036),
     ],
-    8,
     6,
+    5,
     (t) => {
       if (t > 0.76) {
         const jawT = smoothstep(0.76, 0.96, t);
@@ -2948,7 +2949,7 @@ function createSculptedWrenchGeo(): THREE.BufferGeometry {
 
 /** Sculpted 1930s domed-top industrial worker's steel lunch pail dome lid. */
 function createSculptedLunchboxDomeGeo(): THREE.BufferGeometry {
-  const closed = new THREE.CylinderGeometry(0.058, 0.058, 0.23, 10, 1, false);
+  const closed = new THREE.CylinderGeometry(0.058, 0.058, 0.23, 8, 1, false);
   closed.rotateZ(Math.PI * 0.5);
   closed.rotateY(Math.PI * 0.5);
   const pos = closed.attributes.position;
@@ -3038,44 +3039,44 @@ export function createPeopleGenerator(
   const midMarcelBobGeo = regGeo(createSculptedHairWithWavesGeo('marcel', true));
   const midBunHairGeo = regGeo(createSculptedHairWithWavesGeo('bun', true));
   const midMensHairGeo = regGeo(createSculptedHairWithWavesGeo('mens', true));
-  const midGownDecolletageGeo = regGeo(createSculptedDecolletageGeo(1.22, 1.435, 0.156, 12, 6));
-  const midGownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.98, 1.39, 0.115, 0.158, 0.152, true, 12, 7));
-  const midGownSkirtGeo = regGeo(createSculptedSkirtGeo(0.005, 1.045, 0.33, 0.195, 0.118, 12, 0.04, 0.78, 14, 6));
-  const midMidtownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.955, 1.42, 0.122, 0.162, 0.17, false, 12, 7));
-  const midMidtownSkirtGeo = regGeo(createSculptedSkirtGeo(0.35, 1.03, 0.26, 0.198, 0.124, 14, 0.034, 0.74, 12, 6));
-  const midCountryBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.945, 1.42, 0.125, 0.164, 0.172, false, 12, 7));
-  const midCountrySkirtGeo = regGeo(createSculptedSkirtGeo(0.24, 1.015, 0.3, 0.205, 0.128, 12, 0.042, 0.75, 12, 6));
-  const midMensTuxedoTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.81, 1.455, 0.188, 0.155, 0.21, false, true, 12, 7));
-  const midMensJacketTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.82, 1.455, 0.192, 0.162, 0.208, false, false, 12, 7));
-  const midMensOvercoatTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.46, 1.465, 0.266, 0.178, 0.218, true, false, 12, 7));
-  const midMensShirtTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.88, 1.445, 0.166, 0.156, 0.194, false, false, 12, 7));
-  const midMensPelvisGeo = regGeo(createSculptedMensPelvisGeo(10, 4));
+  const midGownDecolletageGeo = regGeo(createSculptedDecolletageGeo(1.22, 1.435, 0.156, 9, 4));
+  const midGownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.98, 1.39, 0.115, 0.158, 0.152, true, 9, 5));
+  const midGownSkirtGeo = regGeo(createSculptedSkirtGeo(0.005, 1.045, 0.33, 0.195, 0.118, 12, 0.04, 0.78, 10, 4));
+  const midMidtownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.955, 1.42, 0.122, 0.162, 0.17, false, 9, 5));
+  const midMidtownSkirtGeo = regGeo(createSculptedSkirtGeo(0.35, 1.03, 0.26, 0.198, 0.124, 14, 0.034, 0.74, 9, 4));
+  const midCountryBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.945, 1.42, 0.125, 0.164, 0.172, false, 9, 5));
+  const midCountrySkirtGeo = regGeo(createSculptedSkirtGeo(0.24, 1.015, 0.3, 0.205, 0.128, 12, 0.042, 0.75, 9, 4));
+  const midMensTuxedoTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.81, 1.455, 0.188, 0.155, 0.21, false, true, 9, 5));
+  const midMensJacketTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.82, 1.455, 0.192, 0.162, 0.208, false, false, 9, 5));
+  const midMensOvercoatTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.46, 1.465, 0.266, 0.178, 0.218, true, false, 9, 5));
+  const midMensShirtTorsoGeo = regGeo(createSculptedMensTorsoGeo(0.88, 1.445, 0.166, 0.156, 0.194, false, false, 9, 5));
+  const midMensPelvisGeo = regGeo(createSculptedMensPelvisGeo(8, 3));
   const midHeelShoeGeo = regGeo(createSculptedShoeLastGeo('heel', true));
   const midPumpShoeGeo = regGeo(createSculptedShoeLastGeo('pump', true));
   const midOxfordShoeGeo = regGeo(createSculptedShoeLastGeo('oxford', true));
   const midWorkBootGeo = regGeo(createSculptedShoeLastGeo('boot', true));
-  const midHandFGeo = regGeo(new THREE.SphereGeometry(0.032, 6, 4));
+  const midHandFGeo = regGeo(new THREE.SphereGeometry(0.032, 5, 3));
   midHandFGeo.scale(0.74, 2.2, 0.96);
   midHandFGeo.translate(0, -0.068, 0.006);
-  const midHandMGeo = regGeo(new THREE.SphereGeometry(0.036, 6, 4));
+  const midHandMGeo = regGeo(new THREE.SphereGeometry(0.036, 5, 3));
   midHandMGeo.scale(0.78, 2.25, 0.98);
   midHandMGeo.translate(0, -0.075, 0.008);
-  const lodHairCapGeo = regGeo(new THREE.SphereGeometry(0.088, 7, 5));
-  const lodFemTorsoGeo = regGeo(new THREE.CylinderGeometry(0.145, 0.115, 0.42, 7, 1));
-  const lodMascTorsoGeo = regGeo(new THREE.CylinderGeometry(0.195, 0.155, 0.56, 7, 1));
-  const lodOvercoatTorsoGeo = regGeo(new THREE.CylinderGeometry(0.205, 0.245, 0.96, 7, 1));
-  const lodGownSkirtGeo = regGeo(new THREE.CylinderGeometry(0.125, 0.31, 1.03, 7, 1));
-  const lodDaySkirtGeo = regGeo(new THREE.CylinderGeometry(0.125, 0.26, 0.68, 7, 1));
-  const lodPelvisGeo = regGeo(new THREE.CylinderGeometry(0.155, 0.165, 0.22, 6, 1));
+  const lodHairCapGeo = regGeo(new THREE.SphereGeometry(0.088, 6, 4));
+  const lodFemTorsoGeo = regGeo(new THREE.CylinderGeometry(0.145, 0.115, 0.42, 6, 1));
+  const lodMascTorsoGeo = regGeo(new THREE.CylinderGeometry(0.195, 0.155, 0.56, 6, 1));
+  const lodOvercoatTorsoGeo = regGeo(new THREE.CylinderGeometry(0.205, 0.245, 0.96, 6, 1));
+  const lodGownSkirtGeo = regGeo(new THREE.CylinderGeometry(0.125, 0.31, 1.03, 6, 1));
+  const lodDaySkirtGeo = regGeo(new THREE.CylinderGeometry(0.125, 0.26, 0.68, 6, 1));
+  const lodPelvisGeo = regGeo(new THREE.CylinderGeometry(0.155, 0.165, 0.22, 5, 1));
   const lodShoeGeo = regGeo(new THREE.BoxGeometry(0.085, 0.065, 0.205));
-  const lodTopHatCrownGeo = regGeo(new THREE.CylinderGeometry(0.084, 0.08, 0.15, 6));
-  const lodTopHatBrimGeo = regGeo(new THREE.CylinderGeometry(0.125, 0.125, 0.018, 7));
-  const lodFedoraCrownGeo = regGeo(new THREE.CylinderGeometry(0.09, 0.1, 0.11, 6));
-  const lodFedoraBrimGeo = regGeo(new THREE.CylinderGeometry(0.16, 0.16, 0.018, 7));
-  const lodStrawBrimGeo = regGeo(new THREE.CylinderGeometry(0.23, 0.23, 0.018, 7));
-  const lodHardHatGeo = regGeo(new THREE.SphereGeometry(0.122, 7, 4, 0, Math.PI * 2, 0, Math.PI * 0.56));
-  const lodHardHatBrimGeo = regGeo(new THREE.CylinderGeometry(0.138, 0.145, 0.016, 7));
-  const lodCapGeo = regGeo(new THREE.SphereGeometry(0.105, 6, 4));
+  const lodTopHatCrownGeo = regGeo(new THREE.CylinderGeometry(0.084, 0.08, 0.15, 5));
+  const lodTopHatBrimGeo = regGeo(new THREE.CylinderGeometry(0.125, 0.125, 0.018, 6));
+  const lodFedoraCrownGeo = regGeo(new THREE.CylinderGeometry(0.09, 0.1, 0.11, 5));
+  const lodFedoraBrimGeo = regGeo(new THREE.CylinderGeometry(0.16, 0.16, 0.018, 6));
+  const lodStrawBrimGeo = regGeo(new THREE.CylinderGeometry(0.23, 0.23, 0.018, 6));
+  const lodHardHatGeo = regGeo(new THREE.SphereGeometry(0.122, 6, 3, 0, Math.PI * 2, 0, Math.PI * 0.56));
+  const lodHardHatBrimGeo = regGeo(new THREE.CylinderGeometry(0.138, 0.145, 0.016, 6));
+  const lodCapGeo = regGeo(new THREE.SphereGeometry(0.105, 5, 3));
   const lodCaneGeo = regGeo(new THREE.CylinderGeometry(0.013, 0.011, 0.9, 4));
   const earLGeo = regGeo(createSculptedEarGeo(1));
   const earRGeo = regGeo(createSculptedEarGeo(-1));
@@ -3086,7 +3087,7 @@ export function createPeopleGenerator(
   const mensHairGeo = regGeo(createSculptedHairWithWavesGeo('mens'));
 
   // Non-primitive sculpted feminine torsos, décolletage & pleated skirts (deepened waist overlap -> zero twist seam!)
-  const gownDecolletageGeo = regGeo(createSculptedDecolletageGeo(1.22, 1.435, 0.156, 18, 9));
+  const gownDecolletageGeo = regGeo(createSculptedDecolletageGeo(1.22, 1.435, 0.156, 13, 6));
   const gownBodiceGeo = regGeo(createSculptedFeminineBodiceGeo(0.98, 1.39, 0.115, 0.158, 0.152, true));
   const gownSkirtGeo = regGeo(createSculptedSkirtGeo(0.005, 1.045, 0.33, 0.195, 0.118, 12, 0.04, 0.78));
   const gownSashGeo = regGeo(createBodyHuggingBandGeo(0.119, 0.088, 0.044, 0.013));
@@ -3123,9 +3124,9 @@ export function createPeopleGenerator(
   const pocketWeltGeo = regGeo(createRoundedBagGeo(0.062, 0.011, 0.008, 0.003));
   const hipPocketWeltGeo = regGeo(createRoundedBagGeo(0.088, 0.012, 0.009, 0.003));
   const boutonniereGeo = regGeo(createBoutonniereGeo());
-  const buttonGeo = regGeo(new THREE.SphereGeometry(0.0085, 6, 4));
+  const buttonGeo = regGeo(new THREE.SphereGeometry(0.0085, 5, 3));
   buttonGeo.scale(1, 1, 0.52);
-  const shirtStudGeo = regGeo(new THREE.SphereGeometry(0.0052, 5, 4));
+  const shirtStudGeo = regGeo(new THREE.SphereGeometry(0.0052, 4, 3));
   shirtStudGeo.scale(1, 1, 0.58);
   const beltGeo = regGeo(createBodyHuggingBandGeo(0.164, 0.119, 0.036, 0.013));
   const femBeltGeo = regGeo(createBodyHuggingBandGeo(0.125, 0.093, 0.032, 0.012));
@@ -3135,9 +3136,9 @@ export function createPeopleGenerator(
 
   // Sculpted glamour accessories (catenary-draped multi-bead pearl strands hugging clavicles)
   const furStoleGeo = regGeo(createSculptedFurStoleGeo());
-  const pearlStrandGeo = regGeo(createDrapedPearlNecklaceGeo(0.082, 0.048, 0.07, 0.068, 16, 0.0085));
-  const pearlStrandLowerGeo = regGeo(createDrapedPearlNecklaceGeo(0.094, 0.084, 0.075, 0.072, 19, 0.008));
-  const earringGeo = regGeo(new THREE.SphereGeometry(0.008, 5, 4));
+  const pearlStrandGeo = regGeo(createDrapedPearlNecklaceGeo(0.082, 0.048, 0.07, 0.068, 13, 0.0085));
+  const pearlStrandLowerGeo = regGeo(createDrapedPearlNecklaceGeo(0.094, 0.084, 0.075, 0.072, 15, 0.008));
+  const earringGeo = regGeo(new THREE.SphereGeometry(0.008, 4, 3));
   earringGeo.scale(0.85, 1.3, 0.85);
   const hairPinGeo = regGeo(createRoundedBagGeo(0.068, 0.018, 0.014, 0.005));
 
@@ -3157,16 +3158,16 @@ export function createPeopleGenerator(
 
   // Sculpted period hats
   const clocheCrownGeo = regGeo(
-    new THREE.SphereGeometry(0.114, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58)
+    new THREE.SphereGeometry(0.114, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.58)
   );
   const clocheBrimGeo = regGeo(createSculptedHatBrimGeo(0.102, 0.162, 0.028, -0.015, 0.006));
-  const clocheBandGeo = regGeo(new THREE.CylinderGeometry(0.113, 0.115, 0.026, 12));
+  const clocheBandGeo = regGeo(new THREE.CylinderGeometry(0.113, 0.115, 0.026, 10));
 
   // Sleek reduced-circumference oval silk opera top hat (27% slimmer circumference, curled D'Orsay brim)
   const topHatBrimGeo = regGeo(createSculptedHatBrimGeo(0.078, 0.124, -0.008, 0.026));
   topHatBrimGeo.scale(0.94, 1.0, 1.02);
   const topHatCrownGeo = regGeo(createSculptedTopHatCrownGeo());
-  const topHatBandGeo = regGeo(new THREE.CylinderGeometry(0.0788, 0.0795, 0.032, 14));
+  const topHatBandGeo = regGeo(new THREE.CylinderGeometry(0.0788, 0.0795, 0.032, 11));
   topHatBandGeo.scale(1.0, 1.0, 1.205);
 
   const homburgCrownGeo = regGeo(createPinchedHatCrownGeo(false));
@@ -3174,13 +3175,13 @@ export function createPeopleGenerator(
 
   const fedoraCrownGeo = regGeo(createPinchedHatCrownGeo(true));
   const fedoraBrimGeo = regGeo(createSculptedHatBrimGeo(0.095, 0.164, 0.025, 0.02));
-  const fedoraBandGeo = regGeo(new THREE.CylinderGeometry(0.097, 0.099, 0.027, 14));
+  const fedoraBandGeo = regGeo(new THREE.CylinderGeometry(0.097, 0.099, 0.027, 11));
   fedoraBandGeo.scale(0.93, 1.0, 1.13);
 
-  const flatCapCrownGeo = regGeo(new THREE.SphereGeometry(0.116, 10, 7));
+  const flatCapCrownGeo = regGeo(new THREE.SphereGeometry(0.116, 8, 5));
   flatCapCrownGeo.scale(0.96, 0.44, 1.14);
   const flatCapPeakGeo = regGeo(
-    new THREE.CylinderGeometry(0.086, 0.096, 0.012, 9, 1, false, -Math.PI * 0.45, Math.PI * 0.9)
+    new THREE.CylinderGeometry(0.086, 0.096, 0.012, 7, 1, false, -Math.PI * 0.45, Math.PI * 0.9)
   );
 
   const beretGeo = regGeo(createSculptedBeretGeo());
@@ -3188,15 +3189,15 @@ export function createPeopleGenerator(
 
   const strawSunBrimGeo = regGeo(createSculptedHatBrimGeo(0.104, 0.255, 0.022, -0.012, 0.016));
   const strawFarmBrimGeo = regGeo(createSculptedHatBrimGeo(0.106, 0.238, 0.014, 0.03, 0.007));
-  const strawCrownGeo = regGeo(new THREE.CylinderGeometry(0.094, 0.108, 0.105, 12));
+  const strawCrownGeo = regGeo(new THREE.CylinderGeometry(0.094, 0.108, 0.105, 10));
 
   // Sculpted rounded hand-held & standing props
   const clutchBodyGeo = regGeo(createRoundedBagGeo(0.19, 0.095, 0.036, 0.014));
   const clutchClaspGeo = regGeo(createRoundedBagGeo(0.044, 0.018, 0.042, 0.004));
   const handbagBodyGeo = regGeo(createRoundedBagGeo(0.24, 0.18, 0.082, 0.024));
-  const handbagHandleGeo = regGeo(new THREE.TorusGeometry(0.068, 0.0095, 5, 10, Math.PI));
+  const handbagHandleGeo = regGeo(new THREE.TorusGeometry(0.068, 0.0095, 4, 8, Math.PI));
   const briefcaseBodyGeo = regGeo(createRoundedBagGeo(0.086, 0.28, 0.38, 0.02));
-  const briefcaseHandleGeo = regGeo(new THREE.TorusGeometry(0.055, 0.0105, 5, 9, Math.PI));
+  const briefcaseHandleGeo = regGeo(new THREE.TorusGeometry(0.055, 0.0105, 4, 7, Math.PI));
   briefcaseHandleGeo.rotateY(Math.PI / 2);
   const briefcaseClaspGeo = regGeo(createRoundedBagGeo(0.092, 0.032, 0.026, 0.005));
   const newspaperGeo = regGeo(createRoundedBagGeo(0.032, 0.26, 0.19, 0.008));
@@ -3210,8 +3211,8 @@ export function createPeopleGenerator(
         new THREE.Vector3(0, 0.91, -0.062),
         new THREE.Vector3(0, 0.865, -0.086),
       ],
-      10,
-      6,
+      7,
+      5,
       (t) => {
         const r = THREE.MathUtils.lerp(0.01, 0.0135, smoothstep(0, 0.8, t));
         return [r, r];
@@ -3219,11 +3220,11 @@ export function createPeopleGenerator(
       { refNormal: new THREE.Vector3(1, 0, 0), capBulgeStart: 0.1, capBulgeEnd: 0.4 }
     )
   );
-  const caneFerruleGeo = regGeo(new THREE.CylinderGeometry(0.0115, 0.01, 0.082, 6));
-  const basketBodyGeo = regGeo(new THREE.CylinderGeometry(0.135, 0.095, 0.19, 10));
-  const basketRimGeo = regGeo(new THREE.TorusGeometry(0.136, 0.014, 5, 12));
+  const caneFerruleGeo = regGeo(new THREE.CylinderGeometry(0.0115, 0.01, 0.082, 5));
+  const basketBodyGeo = regGeo(new THREE.CylinderGeometry(0.135, 0.095, 0.19, 8));
+  const basketRimGeo = regGeo(new THREE.TorusGeometry(0.136, 0.014, 4, 9));
   basketRimGeo.rotateX(Math.PI / 2);
-  const basketHandleGeo = regGeo(new THREE.TorusGeometry(0.128, 0.012, 5, 12, Math.PI));
+  const basketHandleGeo = regGeo(new THREE.TorusGeometry(0.128, 0.012, 4, 9, Math.PI));
   const staffShaftGeo = regGeo(
     loftClosedSplineTube(
       [
@@ -3232,8 +3233,8 @@ export function createPeopleGenerator(
         new THREE.Vector3(-0.005, 0.9, -0.004),
         new THREE.Vector3(0.004, 1.32, 0.002),
       ],
-      7,
-      6,
+      5,
+      5,
       (t) => {
         const r = THREE.MathUtils.lerp(0.014, 0.019, t);
         return [r, r];
@@ -3247,20 +3248,20 @@ export function createPeopleGenerator(
   const watchCapGeo = regGeo(createSculptedWatchCapGeo());
   const kerchiefWrapGeo = regGeo(createSculptedKerchiefWrapGeo());
   const kerchiefKnotGeo = regGeo(createRoundedBagGeo(0.056, 0.026, 0.026, 0.008));
-  const goggleCupGeo = regGeo(new THREE.CylinderGeometry(0.021, 0.023, 0.018, 8));
+  const goggleCupGeo = regGeo(new THREE.CylinderGeometry(0.021, 0.023, 0.018, 6));
   goggleCupGeo.rotateX(Math.PI * 0.5);
-  const goggleLensGeo = regGeo(new THREE.CylinderGeometry(0.0165, 0.0165, 0.006, 8));
+  const goggleLensGeo = regGeo(new THREE.CylinderGeometry(0.0165, 0.0165, 0.006, 6));
   goggleLensGeo.rotateX(Math.PI * 0.5);
   const goggleStrapGeo = regGeo(createBodyHuggingBandGeo(0.111, 0.123, 0.014, 0.004));
   const foundryApronFemGeo = regGeo(createSculptedFoundryApronGeo(true));
   const foundryApronMascGeo = regGeo(createSculptedFoundryApronGeo(false));
   const wrenchGeo = regGeo(createSculptedWrenchGeo());
   const toolboxBodyGeo = regGeo(createRoundedBagGeo(0.135, 0.185, 0.34, 0.016));
-  const toolboxHandleGeo = regGeo(new THREE.TorusGeometry(0.055, 0.0085, 5, 10, Math.PI));
+  const toolboxHandleGeo = regGeo(new THREE.TorusGeometry(0.055, 0.0085, 4, 8, Math.PI));
   toolboxHandleGeo.rotateY(Math.PI * 0.5);
   const lunchboxBodyGeo = regGeo(createRoundedBagGeo(0.115, 0.135, 0.23, 0.014));
   const lunchboxDomeGeo = regGeo(createSculptedLunchboxDomeGeo());
-  const blueprintScrollGeo = regGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.34, 8));
+  const blueprintScrollGeo = regGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.34, 6));
   blueprintScrollGeo.rotateX(Math.PI * 0.5);
   const clipboardGeo = regGeo(createRoundedBagGeo(0.016, 0.28, 0.21, 0.004));
   const toolPouchGeo = regGeo(createRoundedBagGeo(0.052, 0.115, 0.088, 0.014));
@@ -6216,7 +6217,7 @@ export function createPeopleGenerator(
         sG.position.set(0, -0.43, 0);
         sG.rotation.set(shRot[0] * legScale, shRot[1], shRot[2]);
         if (!wearsSkirt) {
-          const legGeo = new THREE.CylinderGeometry(0.068, 0.052, 0.44, 5);
+          const legGeo = new THREE.CylinderGeometry(0.068, 0.052, 0.44, 4);
           tmpGeos.push(legGeo);
           const legCyl = new THREE.Mesh(legGeo, legMat);
           legCyl.position.y = -0.21;
@@ -6226,7 +6227,7 @@ export function createPeopleGenerator(
           isFeminine && wearsSkirt ? 0.042 : 0.058,
           isFeminine && wearsSkirt ? 0.028 : 0.045,
           0.43,
-          5
+          4
         );
         tmpGeos.push(shinGeo);
         const shinCyl = new THREE.Mesh(shinGeo, legMat);
@@ -6266,7 +6267,7 @@ export function createPeopleGenerator(
       scale: new THREE.Vector3(1.0, 1.0, isOvercoat ? 0.68 : isFeminine ? 0.66 : 0.64),
     });
 
-    // Low-poly posed arms (5-sided, 2 segments per arm)
+    // Low-poly posed arms (4-sided, 2 segments per arm)
     const shX = isFeminine ? 0.175 : 0.21;
     const shY = isFeminine ? 0.365 : 0.425;
     for (const side of [1, -1] as const) {
@@ -6278,8 +6279,8 @@ export function createPeopleGenerator(
       const fG = new THREE.Group();
       fG.position.set(0, isFeminine ? -0.26 : -0.28, 0);
       fG.rotation.set(...fRot);
-      const uGeo = new THREE.CylinderGeometry(isFeminine ? 0.042 : 0.055, isFeminine ? 0.034 : 0.045, isFeminine ? 0.27 : 0.29, 5);
-      const lGeo = new THREE.CylinderGeometry(isFeminine ? 0.034 : 0.044, isFeminine ? 0.025 : 0.034, isFeminine ? 0.27 : 0.29, 5);
+      const uGeo = new THREE.CylinderGeometry(isFeminine ? 0.042 : 0.055, isFeminine ? 0.034 : 0.045, isFeminine ? 0.27 : 0.29, 4);
+      const lGeo = new THREE.CylinderGeometry(isFeminine ? 0.034 : 0.044, isFeminine ? 0.025 : 0.034, isFeminine ? 0.27 : 0.29, 4);
       tmpGeos.push(uGeo, lGeo);
       const uMesh = new THREE.Mesh(uGeo, armMat);
       uMesh.position.y = -0.135;
