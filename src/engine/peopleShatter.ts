@@ -112,11 +112,11 @@ export interface PeopleShatterSystem {
   setRenderEnabled: (enabled: boolean) => void;
   isRenderEnabled: () => boolean;
   /**
-   * Switches standing people dynamically across LOD tiers and 1-block culling:
+   * Switches standing people dynamically across LOD tiers and 90 m culling:
    * - LOD0 (high detail): < 10 m (exit hysteresis 8.5 m)
-   * - LOD1 (sculpted mid detail): 10 m – 30 m (exit hysteresis 26 m)
-   * - LOD2 (lightweight silhouette): 30 m – 1 city block (70 m, exit hysteresis 64 m)
-   * - Culled (hidden): > 1 city block (70 m)
+   * - LOD1 (sculpted mid detail): 10 m – 45 m (exit hysteresis 40 m)
+   * - LOD2 (lightweight silhouette): 45 m – 90 m (exit hysteresis 82 m)
+   * - Culled (hidden): > 90 m
    */
   updateLod: (camX: number, camZ: number, allowColdBuild?: boolean) => void;
   /**
@@ -162,8 +162,8 @@ const PERSON_HEIGHT = 1.78;
 const PLAYER_HEIGHT = 1.75;
 const GRAVITY = 9.81;
 const MAX_SHATTERED_CLUSTERS = 28;
-const STANDING_SHADOW_MAX_DIST_SQ = GRID_STEP * GRID_STEP;
-const PIECE_SHADOW_MAX_DIST_SQ = GRID_STEP * GRID_STEP;
+const STANDING_SHADOW_MAX_DIST_SQ = 90 * 90;
+const PIECE_SHADOW_MAX_DIST_SQ = 90 * 90;
 /** Distance and dwell thresholds for the eerie motionless-player mannequin head turn. */
 const HEAD_TURN_NEAR_DIST = 6.5;
 const HEAD_TURN_NEAR_DIST_SQ = HEAD_TURN_NEAR_DIST * HEAD_TURN_NEAR_DIST;
@@ -174,14 +174,14 @@ const PLAYER_STILL_ANCHOR_RADIUS_SQ = 0.12 * 0.12;
 /** Switch standing people to sculpted mid-detail LOD1 at 10 m (exit back to LOD0 inside 8.5 m). */
 const PERSON_LOD1_ENTER_DIST_SQ = 10 * 10;
 const PERSON_LOD1_EXIT_DIST_SQ = 8.5 * 8.5;
-/** Switch standing people to low-poly LOD2 at 30 m (exit back to LOD1 inside 26 m). */
-const PERSON_LOD2_ENTER_DIST_SQ = 30 * 30;
-const PERSON_LOD2_EXIT_DIST_SQ = 26 * 26;
-/** Cull standing people completely past 1 city block (70 m); restore LOD2 inside 64 m. */
-const PERSON_CULL_ENTER_DIST_SQ = GRID_STEP * GRID_STEP;
-const PERSON_CULL_EXIT_DIST_SQ = (GRID_STEP - 6) * (GRID_STEP - 6);
+/** Switch standing people to low-poly LOD2 at 45 m (exit back to LOD1 inside 40 m). */
+const PERSON_LOD2_ENTER_DIST_SQ = 45 * 45;
+const PERSON_LOD2_EXIT_DIST_SQ = 40 * 40;
+/** Cull standing people completely past 90 m; restore LOD2 inside 82 m. */
+const PERSON_CULL_ENTER_DIST_SQ = 90 * 90;
+const PERSON_CULL_EXIT_DIST_SQ = 82 * 82;
 /** Pre-warm lazy LOD1 and LOD0 templates ahead of switch thresholds so upgrades are ready before arrival. */
-const PERSON_LOD1_PREWARM_DIST_SQ = 42 * 42;
+const PERSON_LOD1_PREWARM_DIST_SQ = 58 * 58;
 const PERSON_LOD0_PREWARM_DIST_SQ = 18 * 18;
 
 function makeBlockKey(bx: number, bz: number): string {
