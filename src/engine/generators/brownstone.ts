@@ -1674,10 +1674,17 @@ export function createBrownstoneGenerator(
           pushBox(yw, 0.044, yd, (yr.x0 + yr.x1) * 0.5, YARD_TOP_Y - 0.022, (yr.z0 + yr.z1) * 0.5, yardMat, 6);
         }
 
-        // Rear stone patio apron just past the sunken basement steps
+        // Rear stone patio apron just past the sunken basement steps (trimmed clear of backyard bulkhead masonry!)
         const patioZ = rearWallZ + inZ * 1.85;
-        if (!isNearMonoLeg(stoopX, patioZ, 2.25, 1.95)) {
-          pushBox(2.20, 0.044, 1.10, stoopX, YARD_TOP_Y + 0.004, patioZ, stoneTrimMat, 4);
+        let patioX0 = stoopX - 1.10;
+        let patioX1 = stoopX + 1.10;
+        if (useBackyardBulkhead && rowIdx === 1 && Math.abs(hx - tunnelX) < 0.1) {
+          patioX1 = Math.min(patioX1, tunnelX - 1.14);
+        }
+        const patioW = patioX1 - patioX0;
+        const patioMidX = (patioX0 + patioX1) * 0.5;
+        if (patioW > 0.2 && !isNearMonoLeg(patioMidX, patioZ, 2.25, 1.95)) {
+          pushBox(patioW, 0.044, 1.10, patioMidX, YARD_TOP_Y + 0.004, patioZ, stoneTrimMat, 4);
         }
 
         // Mews back fence with centered rear gate aligned to stoopX

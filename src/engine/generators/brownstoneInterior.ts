@@ -1379,13 +1379,23 @@ export function buildCrossBlockBasementConnector(
       localBoxToWorldAABB(cx, cz, rotSteps, xMin + wallT * 0.5, 0, wallT * 0.5 + 0.04, len * 0.5, BS_F1_SLAB_TOP + 0.2, BS_BASEMENT_SLAB_BOT),
       localBoxToWorldAABB(cx, cz, rotSteps, xMax - wallT * 0.5, 0, wallT * 0.5 + 0.04, len * 0.5, BS_F1_SLAB_TOP + 0.2, BS_BASEMENT_SLAB_BOT)
     );
-    floors.push({
-      minX: xMin + wallT,
-      maxX: xMax - wallT,
-      minZ: zMin - 0.25,
-      maxZ: zMax + 0.25,
-      y: BS_BASEMENT_FLOOR_Y,
-    });
+    floors.push(
+      {
+        minX: xMin + wallT,
+        maxX: xMax - wallT,
+        minZ: zMin - 0.25,
+        maxZ: zMax + 0.25,
+        y: BS_BASEMENT_FLOOR_Y,
+      },
+      // Solid limestone-coped gallery roof so players above the gallery never fall through into the basement level
+      {
+        minX: xMin,
+        maxX: xMax,
+        minZ: zMin - 0.25,
+        maxZ: zMax + 0.25,
+        y: BS_F1_SLAB_TOP + 0.10,
+      }
+    );
     // Dim gallery ceiling bulb
     pushIntBox(0.16, 0.14, 0.16, xMid, BS_BASEMENT_CEIL_Y - 0.12, 0, imats.dimBulb, 2);
     lightSpecs.push({
@@ -1415,10 +1425,12 @@ export function buildCrossBlockBasementConnector(
   // Row 0 descent stair: z = -8.40 (y = -0.56) -> z = -5.80 (y = -2.28)
   const r0TopZ = -8.40;
   const r0BotZ = -5.80;
-  // Row 1 ascent stair: normally z = +5.80 -> +8.40; for backyard_bulkhead: z = +1.55 -> +3.75 (behind mews fence & clears E-W subway at z >= 3.85!)
+  // Row 1 ascent stair: normally z = +5.80 -> +8.40; for backyard_bulkhead: z = +1.95 -> +4.15 (starts cleanly past z = 1.55..1.79 north bulkhead wall!)
   const isBulkhead = cp.mode === 'backyard_bulkhead';
-  const r1BotZ = isBulkhead ? 1.55 : 5.80;
-  const r1TopZ = isBulkhead ? 3.75 : 8.40;
+  const bhZ0 = 1.55;
+  const bhZ1 = 5.84;
+  const r1BotZ = isBulkhead ? 1.95 : 5.80;
+  const r1TopZ = isBulkhead ? 4.15 : 8.40;
 
   const buildTunnelStairs = (zLow: number, zHigh: number, addParapet = true) => {
     const run = Math.abs(zHigh - zLow);
@@ -1493,10 +1505,15 @@ export function buildCrossBlockBasementConnector(
   const tunLen = r1BotZ - r0BotZ;
   const tunMidZ = (r0BotZ + r1BotZ) * 0.5;
   const tunH = BS_TUNNEL_CEIL_Y - BS_TUNNEL_FLOOR_Y; // 2.14m
+  // For backyard_bulkhead, stop the low tunnel ceiling cleanly at the north bulkhead wall (bhZ0) so the bulkhead stairwell stays full height!
+  const ceilMaxZ = isBulkhead ? bhZ0 + 0.08 : r1BotZ + 0.12;
+  const ceilMinZ = r0BotZ - 0.12;
+  const ceilLen = ceilMaxZ - ceilMinZ;
+  const ceilMidZ = (ceilMinZ + ceilMaxZ) * 0.5;
 
   // Floor, ceiling slab (strictly below y = 0.0!), and side brick walls
   pushIntBox(outerHalfW * 2, 0.10, tunLen + 0.24, tx, BS_TUNNEL_FLOOR_Y - 0.05, tunMidZ, imats.basementFloor, 5);
-  pushIntBox(outerHalfW * 2, 0.12, tunLen + 0.24, tx, BS_TUNNEL_CEIL_Y + 0.06, tunMidZ, imats.basementStone, 5, 0, 0, 0, true);
+  pushIntBox(outerHalfW * 2, 0.12, ceilLen, tx, BS_TUNNEL_CEIL_Y + 0.06, ceilMidZ, imats.basementStone, 5, 0, 0, 0, true);
   for (const side of [-1, 1] as const) {
     const wx = tx + side * (clearHalfW + wallT * 0.5);
     pushIntBox(wallT, tunH + 0.12, tunLen + 0.20, wx, BS_TUNNEL_FLOOR_Y + tunH * 0.5, tunMidZ, mats.darkBrick, 6, 0, 0, 0, true);
@@ -1518,26 +1535,35 @@ export function buildCrossBlockBasementConnector(
   // Brick arch ribs & overhead cast-iron steam pipe running down the tunnel ceiling
   const nRibs = isBulkhead ? 3 : 4;
   for (let ri = 0; ri < nRibs; ri++) {
-    const rz = THREE.MathUtils.lerp(r0BotZ + 1.0, r1BotZ - 1.0, ri / (nRibs - 1));
+    const rz = THREE.MathUtils.lerp(ceilMinZ + 1.0, ceilMaxZ - 0.8, ri / (nRibs - 1));
     pushIntBox(clearHalfW * 2, 0.16, 0.22, tx, BS_TUNNEL_CEIL_Y - 0.08, rz, mats.darkBrick, 3, 0, 0, 0, true);
     for (const side of [-1, 1] as const) {
       pushIntBox(0.14, tunH - 0.16, 0.22, tx + side * (clearHalfW - 0.07), BS_TUNNEL_FLOOR_Y + (tunH - 0.16) * 0.5, rz, mats.darkBrick, 3, 0, 0, 0, true);
     }
   }
-  pushIntBox(0.08, 0.08, tunLen, tx + clearHalfW - 0.16, BS_TUNNEL_CEIL_Y - 0.22, tunMidZ, mats.rustedIron, 4);
+  pushIntBox(0.08, 0.08, ceilLen, tx + clearHalfW - 0.16, BS_TUNNEL_CEIL_Y - 0.22, ceilMidZ, mats.rustedIron, 4);
 
-  floors.push({
-    minX: tx - clearHalfW,
-    maxX: tx + clearHalfW,
-    minZ: r0BotZ - 0.08,
-    maxZ: r1BotZ + 0.08,
-    y: BS_TUNNEL_FLOOR_Y,
-  });
+  floors.push(
+    {
+      minX: tx - clearHalfW,
+      maxX: tx + clearHalfW,
+      minZ: r0BotZ - 0.08,
+      maxZ: r1BotZ + 0.08,
+      y: BS_TUNNEL_FLOOR_Y,
+    },
+    // Solid surface ground cap over the buried tunnel so backyard & central mews traffic stays on surface (y = 0.14)
+    // and never falls into BS_TUNNEL_FLOOR_Y (-2.28), while underground players (deltaY = +2.42 > 1.45) pass cleanly beneath!
+    {
+      minX: tx - outerHalfW,
+      maxX: tx + outerHalfW,
+      minZ: ceilMinZ,
+      maxZ: ceilMaxZ,
+      y: 0.14,
+    }
+  );
 
   // Backyard brick cellar bulkhead housing (only for E-W subway rotSteps===0 blocks: covers z in [1.55, 5.84] inside Row 1 backyard!)
   if (isBulkhead) {
-    const bhZ0 = 1.55;
-    const bhZ1 = 5.84;
     const bhLen = bhZ1 - bhZ0;
     const bhMidZ = (bhZ0 + bhZ1) * 0.5;
     const bhTopY = BS_F1_SLAB_TOP;
@@ -1553,17 +1579,26 @@ export function buildCrossBlockBasementConnector(
     pushExtBox(outerHalfW * 2, bhTopY - BS_TUNNEL_CEIL_Y, wallT, tx, BS_TUNNEL_CEIL_Y + (bhTopY - BS_TUNNEL_CEIL_Y) * 0.5, bhZ0 + wallT * 0.5, mats.darkBrick, 6);
     pushExtBox(outerHalfW * 2 + 0.12, 0.16, bhLen + 0.10, tx, bhTopY - 0.06, bhMidZ, mats.limestone, 6);
     colliders.push(
-      localBoxToWorldAABB(cx, cz, rotSteps, tx, bhZ0 + wallT * 0.5, outerHalfW, wallT * 0.5 + 0.04, bhTopY + 0.2, BS_TUNNEL_CEIL_Y - 0.05)
+      localBoxToWorldAABB(cx, cz, rotSteps, tx, bhZ0 + wallT * 0.5, outerHalfW, wallT * 0.5 + 0.04, bhTopY + 0.2, 0.02)
     );
-    // Level floor from top of bulkhead stairs (z = 3.75) straight into Row 1 basement (z = 5.84)
+    // Level floor from top of bulkhead stairs (z = 4.15) straight into Row 1 basement (z = 5.84) + solid roof cap
     pushIntBox(clearHalfW * 2, 0.06, bhZ1 - r1TopZ + 0.2, tx, BS_BASEMENT_FLOOR_Y - 0.03, (r1TopZ + bhZ1) * 0.5, imats.basementFloor, 4);
-    floors.push({
-      minX: tx - clearHalfW,
-      maxX: tx + clearHalfW,
-      minZ: r1TopZ - 0.06,
-      maxZ: bhZ1 + 0.25,
-      y: BS_BASEMENT_FLOOR_Y,
-    });
+    floors.push(
+      {
+        minX: tx - clearHalfW,
+        maxX: tx + clearHalfW,
+        minZ: r1TopZ - 0.06,
+        maxZ: bhZ1 + 0.25,
+        y: BS_BASEMENT_FLOOR_Y,
+      },
+      {
+        minX: tx - outerHalfW,
+        maxX: tx + outerHalfW,
+        minZ: bhZ0 - 0.05,
+        maxZ: bhZ1 + 0.25,
+        y: bhTopY + 0.02,
+      }
+    );
   }
 
   // Two very dim warm bulkhead ceiling lamps inside the subterranean cross-block tunnel
